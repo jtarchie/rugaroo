@@ -24,21 +24,22 @@ type tgNode struct {
 }
 
 type typeGraph struct {
-	c       *Compiler
-	nodes   map[string]*tgNode
-	queue   []*Method
-	queued  map[*Method]bool
-	evals   map[*Method]int
-	cur     *Method
-	gaps    map[string]int
-	methods []*Method
-	last    string             // the latest gap: why the next slot to turn untyped did (a guess, for the report)
-	whyAny  map[string]string  // each untyped slot's
-	bodies  map[string]*Method // a class body inside a top-level body, as a method of the class's metaclass
-	callWhy map[*parser.CallNode]string
-	inInit  map[string]bool // class+ivar: initialize assigns it
-	nar     map[string]Type // what a nil check or an is_a? holds for a local or ivar at this point of the walk
-	main    []*Method       // the top-level bodies, evaluated as methods with no owner
+	c        *Compiler
+	nodes    map[string]*tgNode
+	queue    []*Method
+	queued   map[*Method]bool
+	evals    map[*Method]int
+	cur      *Method
+	gaps     map[string]int
+	methods  []*Method
+	last     string             // the latest gap: why the next slot to turn untyped did (a guess, for the report)
+	whyAny   map[string]string  // each untyped slot's
+	bodies   map[string]*Method // a class body inside a top-level body, as a method of the class's metaclass
+	callWhy  map[*parser.CallNode]string
+	inInit   map[string]bool // class+ivar: initialize assigns it
+	resolved bool
+	nar      map[string]Type // what a nil check or an is_a? holds for a local or ivar at this point of the walk
+	main     []*Method       // the top-level bodies, evaluated as methods with no owner
 }
 
 const tgMaxEvals = 40 // a method re-evaluated this often widens its slots to untyped: a finite lattice in practice
@@ -110,14 +111,22 @@ func (c *Compiler) solveTypeGraph() (*typeGraph, time.Duration, int) {
 	}
 	start := time.Now()
 	steps := 0
-	for len(g.queue) > 0 {
-		m := g.queue[0]
-		g.queue = g.queue[1:]
-		g.queued[m] = false
-		g.evals[m]++
-		g.evalMethod(m)
-		steps++
+	run := func() {
+		for len(g.queue) > 0 {
+			m := g.queue[0]
+			g.queue = g.queue[1:]
+			g.queued[m] = false
+			g.evals[m]++
+			g.evalMethod(m)
+			steps++
+		}
 	}
+	run()
+	g.resolved = true // what is still not known is untyped from here on, as the rounds' last phase has it
+	for _, m := range g.methods {
+		g.enqueue(m)
+	}
+	run()
 	return g, time.Since(start), steps
 }
 
@@ -896,7 +905,13 @@ func (g *typeGraph) flowArgs(callee *Method, args []Type, dyn bool) {
 			extra = append(extra, a)
 			continue
 		}
-		if p.Pending != "" && (!dyn || a != nil && !isAny(a)) && !holdsUnknown(a) {
+		if holdsUnknown(a) { // an empty literal nothing filled: not a use yet, and untyped once everything settled
+			if !g.resolved {
+				continue
+			}
+			a = eraseUnknown(a)
+		}
+		if p.Pending != "" && (!dyn || a != nil && !isAny(a)) {
 			g.flow(paramSlot(p.Pending), a)
 		}
 	}

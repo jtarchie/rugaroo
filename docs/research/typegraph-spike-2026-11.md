@@ -104,3 +104,59 @@ which then has to be checked against MRI program by program.
 following its types; the rounds cannot be made cheap by feeding them. That is the migration the spike sized: the
 gaps in the table above, plus every typing rule that decides a representation (tuples, unions, nil boxing), which the
 graph would then have to own.
+
+## Toward an engine, stage 1 (2026-11-27, branch `typegraph`)
+
+The user's call after the seeding result: build the graph out as a second engine so the two can be compared on equal
+terms. Two tools were added first, then rules in the order the tools ranked them.
+
+- `RUGAROO_TYPEGRAPH=diffs` sorts every slot the compiler typed and the graph typed otherwise by kind (never reached,
+  untyped, nilability, another class, ...) and names why an untyped slot is untyped, one step back to its root.
+- `RUGAROO_TYPEGRAPH=only` is the real test: no round runs, each parameter typed from use takes the graph's type, and
+  the program is built and run against MRI.
+
+Rules added: nil narrowing (`if x`, `x.nil?`, `is_a?`, `case/when`, `return unless x`, `x ||= v`); a dynamic call's
+typed arguments as uses of every gem method of that name; `super`; rest parameters and splats; a subclass's override
+joined into a call on its base; a class body's self and constant scope; compound writes (`a.b ||= v`, `h[k] += v`);
+an empty `[]`, `{}` or `Hash.new` typed by what is stored into it later, with a second phase where what nothing filled
+is untyped; an ivar nil unless `initialize` assigns it; the prelude's arity and no-block twins (`first` with no
+argument).
+
+| program | params same, spike -> now | returns same, spike -> now | graph time |
+|---|---:|---:|---:|
+| `124_liquid` | 65% -> 76% | 59% -> 65% | 5 ms |
+| `123_kramdown` | 29% -> 48% | 60% -> 69% | 8 ms |
+| `116_cuba_web` | 57% -> 65% | 55% -> 73% | 3 ms |
+| `gem_lenient` (fixture) | 81% -> 87% | 59% -> 68% | 7 ms |
+| rubocop | 50% -> 59% | 66% -> 66% | 285 -> 848 ms |
+
+Rubocop's count of calls on an untyped receiver fell from 52,100 to a few thousand; what is left there is mostly calls
+on a value the graph holds as nil (about 6,000), then `send`, `__dir__` and constants by path.
+
+**Compiled from the graph alone** (`=only`), against MRI:
+
+| program | transpile, rounds -> graph | dynamic calls, rounds -> graph | output |
+|---|---:|---:|---|
+| `gem_inference` | 2.2 -> 1.5 s | 14 -> 46 | first 6 of 19 lines, then a `TypeError` |
+| `gem_lenient` | 5.0 -> 2.8 s | 309 -> 302 | first 105 of 297 lines, then a method that does not compile |
+
+**What stage 1 found**
+
+1. **Why the graph is fast is also why it is a second implementation.** It is fast because it only computes types.
+   The rounds are slow because inference *is* code generation in probe mode: it builds Go text and tries
+   alternatives (`try`, `attempt`, `genStmtPastFailure` are on half the profile's stacks). So the graph cannot call
+   the compiler's typer; each typing rule has to exist a second time. Counted in the compiler: 21 sites that record
+   a use, four kinds of key beside a parameter's (rest positions, block parameters, stored blocks, Self), overload
+   arms matched by argument class and literal value, name-mangled twins, open containers, tuples and unions.
+2. **Inference here takes feedback from code generation, which a types-only graph does not have.**
+   `gem_lenient`'s `rows.each { |r| r << "!" }` types `rows` as `Array[String]` in the graph, and the method then
+   does not compile, because a String is a value in rugaroo's Go (decision 405). The rounds see that failure and
+   leave the parameter untyped. Crystal has no such loop because its code generation can express every type its
+   inference produces. A graph engine here needs either that property, or a repair loop (compile, untype the
+   parameters of what failed, solve again), each turn of which costs a final compile.
+3. **The slope:** a day of rules moved agreement by 5 to 20 points a program, and the first program compiled without
+   rounds. It did not get any program to MRI's output.
+
+**Still open, in the order the tools rank them:** calls on a value the graph holds as nil; parameters never reached
+(uncalled attr writers taking their ivar's type, block and `Proc#call` arguments, `send`); overload arms by argument
+class; lambdas and stored blocks; the repair loop of finding 2.
