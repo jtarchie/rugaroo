@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"reflect"
 	"runtime/debug"
@@ -31,14 +32,20 @@ type typeGraph struct {
 	cur     *Method
 	gaps    map[string]int
 	methods []*Method
-	main    []*Method // the top-level bodies, evaluated as methods with no owner
+	last    string             // the latest gap: why the next slot to turn untyped did (a guess, for the report)
+	whyAny  map[string]string  // each untyped slot's
+	bodies  map[string]*Method // a class body inside a top-level body, as a method of the class's metaclass
+	callWhy map[*parser.CallNode]string
+	inInit  map[string]bool // class+ivar: initialize assigns it
+	nar     map[string]Type // what a nil check or an is_a? holds for a local or ivar at this point of the walk
+	main    []*Method       // the top-level bodies, evaluated as methods with no owner
 }
 
 const tgMaxEvals = 40 // a method re-evaluated this often widens its slots to untyped: a finite lattice in practice
 
 // typeGraphReport runs the spike after the compiler's own inference and prints how the two agree.
 func (c *Compiler) typeGraphReport() {
-	if !c.env.TypeGraph {
+	if !c.env.TypeGraph || c.env.GraphOnly {
 		return
 	}
 	defer func() { // a report-only spike never fails a compile
@@ -46,7 +53,43 @@ func (c *Compiler) typeGraphReport() {
 			fmt.Fprintf(os.Stderr, "rugaroo: typegraph: gave up: %v\n%s", r, debug.Stack())
 		}
 	}()
-	g := &typeGraph{c: c, nodes: map[string]*tgNode{}, queued: map[*Method]bool{}, evals: map[*Method]int{}, gaps: map[string]int{}}
+	g, took, steps := c.solveTypeGraph()
+	g.compare(took, steps)
+}
+
+// fillFromGraph gives every parameter typed from use the graph's type: untyped where the graph has a gap, nothing
+// where no call reached it (the final compile then treats it as the rounds' uncalled parameter).
+func (c *Compiler) fillFromGraph(inf *inference) {
+	g, took, steps := c.solveTypeGraph()
+	if inf.types == nil {
+		inf.types = map[pendingKey]Type{}
+	}
+	typed, untyped := 0, 0
+	for _, m := range g.methods {
+		for _, p := range m.Params {
+			n := g.nodes[paramSlot(p.Pending)]
+			if p.Pending == "" || n == nil || n.t == nil {
+				continue
+			}
+			t := eraseUnknown(n.t)
+			if !complete(t) || mentionsVar(t) || isNil(t) {
+				t = TAny{}
+			}
+			if isAny(t) {
+				untyped++
+			} else {
+				typed++
+			}
+			inf.types[p.Pending] = t
+		}
+	}
+	if c.env.Timing {
+		fmt.Fprintf(os.Stderr, "rugaroo: typegraph only: %d parameters typed, %d untyped, %d evaluations, %v\n", typed, untyped, steps, took.Round(time.Millisecond))
+	}
+}
+
+func (c *Compiler) solveTypeGraph() (*typeGraph, time.Duration, int) {
+	g := &typeGraph{c: c, nodes: map[string]*tgNode{}, queued: map[*Method]bool{}, evals: map[*Method]int{}, gaps: map[string]int{}, whyAny: map[string]string{}, bodies: map[string]*Method{}, callWhy: map[*parser.CallNode]string{}, inInit: map[string]bool{}}
 	for _, m := range c.allMethods() {
 		if m.Kind == kindDef && m.Node != nil && m.Node.Body != nil && m.File != nil && !m.File.isPrelude() {
 			g.methods = append(g.methods, m)
@@ -75,8 +118,7 @@ func (c *Compiler) typeGraphReport() {
 		g.evalMethod(m)
 		steps++
 	}
-	took := time.Since(start)
-	g.compare(took, steps)
+	return g, time.Since(start), steps
 }
 
 // allMethods includes the top level's defs, which no class holds.
@@ -126,14 +168,19 @@ func (g *typeGraph) flow(k string, t Type) {
 	case n.evals > tgMaxEvals:
 		nt = TAny{}
 	default:
-		j, ok := join(n.t, t)
-		if !ok {
-			j = TAny{}
-		}
-		nt = j
+		nt = tgJoin(n.t, t)
 	}
-	if n.t != nil && typeEq(nt, n.t) {
+	if n.t != nil && typeEq(nt, n.t) && holdsUnknown(nt) == holdsUnknown(n.t) {
 		return
+	}
+	if isAny(nt) && !isUnknown(nt) && g.whyAny[k] == "" {
+		if g.last == "" {
+			g.last = "two types with no join: " + tgString(n.t) + " and " + tgString(t)
+		}
+		if n.evals > tgMaxEvals {
+			g.last = "changed too often"
+		}
+		g.whyAny[k] = g.last
 	}
 	n.t = nt
 	n.evals++
@@ -156,7 +203,7 @@ func (g *typeGraph) evalMethod(m *Method) {
 		g.flow(retSlot(m), TAny{})
 		return
 	}
-	g.cur = m
+	g.cur, g.nar = m, nil
 	defer func() { g.cur = nil }()
 	for _, p := range m.Params {
 		if p.Pending == "" && p.Type != nil {
@@ -174,24 +221,41 @@ func (g *typeGraph) evalMethod(m *Method) {
 func (g *typeGraph) paramType(m *Method, name string) Type {
 	for _, p := range m.Params {
 		if p.Name == name || strings.TrimLeft(p.Name, "*&") == name {
+			var t Type
 			if p.Pending != "" {
-				return g.read(paramSlot(p.Pending))
+				t = g.read(paramSlot(p.Pending))
+			} else {
+				t = p.Type
 			}
-			return p.Type
+			if p.Rest && !p.KwRest { // `*args` is an Array of what the slot holds
+				if t == nil {
+					t = tgUnknown
+				}
+				if tc, ok := t.(TClass); p.Pending == "" && ok && tc.C.RubyName == "Array" {
+					return t
+				}
+				return TClass{C: g.c.classes["Array"], Args: []Type{t}}
+			}
+			return t
 		}
 	}
 	return nil
 }
 
 func (g *typeGraph) self(m *Method) Type {
-	if m.Owner == nil || m.Owner.IsModule {
-		return TAny{}
+	if m.Owner == nil { // the top level's self is main, an Object
+		return TClass{C: g.c.classes["Object"]}
 	}
 	return TClass{C: m.Owner}
 }
 
 func (g *typeGraph) gap(n parser.Node) Type {
-	g.gaps[fmt.Sprintf("%T", n)]++
+	return g.gapOf(strings.TrimPrefix(fmt.Sprintf("%T", n), "*parser."))
+}
+
+func (g *typeGraph) gapOf(why string) Type {
+	g.gaps[why]++
+	g.last = why
 	return TAny{}
 }
 
@@ -207,13 +271,41 @@ func (g *typeGraph) joinAll(ts []Type) Type {
 			out = t
 			continue
 		}
-		j, ok := join(out, t)
-		if !ok {
-			return TAny{}
-		}
-		out = j
+		out = tgJoin(out, t)
 	}
 	return out
+}
+
+var tgUnknown = TAny{Unknown: true} // an empty literal's element: whatever is stored in it later
+
+// tgJoin is join with containers joined part by part, so `[]` and an Array of Foo are an Array of Foo.
+func tgJoin(a, b Type) Type {
+	ca, ok1 := a.(TClass)
+	cb, ok2 := b.(TClass)
+	if ok1 && ok2 && ca.C == cb.C && len(ca.Args) == len(cb.Args) && len(ca.Args) > 0 {
+		args := make([]Type, len(ca.Args))
+		for i := range args {
+			args[i] = tgJoin(ca.Args[i], cb.Args[i])
+		}
+		return TClass{C: ca.C, Args: args}
+	}
+	oa, ok1 := a.(TOpt)
+	ob, ok2 := b.(TOpt)
+	if ok1 || ok2 {
+		if !ok1 {
+			oa.Elem = a
+		}
+		if !ok2 {
+			ob.Elem = b
+		}
+		if !isNil(oa.Elem) && !isNil(ob.Elem) {
+			return optOf(tgJoin(oa.Elem, ob.Elem))
+		}
+	}
+	if j, ok := join(a, b); ok {
+		return j
+	}
+	return TAny{}
 }
 
 func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocyclo,funlen,gocognit,maintidx // one case per node kind, as the codegen's
@@ -223,9 +315,12 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 	switch n := n.(type) {
 	case *parser.StatementsNode:
 		var last Type = TNil{}
+		old := g.nar
 		for _, s := range n.Body {
 			last = g.eval(m, s)
+			g.afterStmt(m, s)
 		}
+		g.nar = old
 		return last
 	case *parser.BeginNode:
 		v := g.eval(m, n.Statements)
@@ -271,9 +366,22 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 	case *parser.ArrayNode:
 		var ts []Type
 		for _, e := range n.Elements {
+			if sp, ok := e.(*parser.SplatNode); ok { // `[*xs, y]`: xs' elements
+				ts = append(ts, elemOf(g.eval(m, sp.Expression)))
+				continue
+			}
 			ts = append(ts, g.eval(m, e))
 		}
+		if len(n.Elements) == 0 {
+			return TClass{C: g.c.classes["Array"], Args: []Type{tgUnknown}}
+		}
 		return TClass{C: g.c.classes["Array"], Args: []Type{tgKnown(g.joinAll(ts))}}
+	case *parser.SplatNode: // an argument: where its elements land is the call's business (untypeParams)
+		g.eval(m, n.Expression)
+		return TAny{}
+	case *parser.BlockArgumentNode:
+		g.eval(m, n.Expression)
+		return TAny{}
 	case *parser.HashNode:
 		var ks, vs []Type
 		for _, e := range n.Elements {
@@ -281,10 +389,14 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 				ks, vs = append(ks, g.eval(m, a.Key)), append(vs, g.eval(m, a.Value))
 			}
 		}
+		if len(n.Elements) == 0 {
+			return TClass{C: g.c.classes["Hash"], Args: []Type{tgUnknown, tgUnknown}}
+		}
 		return TClass{C: g.c.classes["Hash"], Args: []Type{tgKnown(g.joinAll(ks)), tgKnown(g.joinAll(vs))}}
 	case *parser.LocalVariableWriteNode:
 		v := g.eval(m, n.Value)
 		g.flow(localSlot(m, n.Name), v)
+		g.assigned(n.Name, v, g.read(localSlot(m, n.Name)))
 		return v
 	case *parser.LocalVariableOperatorWriteNode, *parser.LocalVariableOrWriteNode, *parser.LocalVariableAndWriteNode:
 		var name string
@@ -301,6 +413,9 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 		g.flow(localSlot(m, name), v)
 		return g.read(localSlot(m, name))
 	case *parser.LocalVariableReadNode:
+		if t, ok := g.nar[n.Name]; ok {
+			return t
+		}
 		if t := g.paramType(m, n.Name); t != nil {
 			return t
 		}
@@ -325,7 +440,10 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 		if m.Owner == nil {
 			return TAny{}
 		}
-		if t := g.read(ivarSlot(m.Owner, n.Name)); t != nil {
+		if t, ok := g.nar[n.Name]; ok {
+			return t
+		}
+		if t := g.ivar(m.Owner, n.Name); t != nil {
 			return t
 		}
 		if iv := g.c.findIvar(m.Owner, n.Name); iv != nil && iv.Type != nil && !isAny(iv.Type) && g.annotatedIvar(iv) { // an annotation, which no write types
@@ -334,30 +452,92 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 		return nil
 	case *parser.IfNode:
 		g.eval(m, n.Predicate)
-		t := g.eval(m, n.Statements)
+		pos, neg := g.facts(m, n.Predicate)
+		t := g.under(pos, func() Type { return g.eval(m, n.Statements) })
 		var e Type = TNil{}
 		if n.Subsequent != nil {
-			e = g.eval(m, n.Subsequent)
+			e = g.under(neg, func() Type { return g.eval(m, n.Subsequent) })
 		}
 		return g.joinAll([]Type{t, e})
 	case *parser.ElseNode:
 		return g.eval(m, n.Statements)
 	case *parser.UnlessNode:
 		g.eval(m, n.Predicate)
-		t := g.eval(m, n.Statements)
+		pos, neg := g.facts(m, n.Predicate)
+		t := g.under(neg, func() Type { return g.eval(m, n.Statements) })
 		var e Type = TNil{}
 		if n.ElseClause != nil {
-			e = g.eval(m, n.ElseClause)
+			e = g.under(pos, func() Type { return g.eval(m, n.ElseClause) })
 		}
 		return g.joinAll([]Type{t, e})
 	case *parser.AndNode:
-		return g.joinAll([]Type{g.eval(m, n.Left), g.eval(m, n.Right)})
+		l := g.eval(m, n.Left)
+		pos, _ := g.facts(m, n.Left)
+		return g.joinAll([]Type{l, g.under(pos, func() Type { return g.eval(m, n.Right) })})
 	case *parser.OrNode:
 		l := g.eval(m, n.Left)
 		if o, ok := l.(TOpt); ok {
 			l = o.Elem
 		}
-		return g.joinAll([]Type{l, g.eval(m, n.Right)})
+		_, neg := g.facts(m, n.Left)
+		return g.joinAll([]Type{l, g.under(neg, func() Type { return g.eval(m, n.Right) })})
+	case *exprNode: // a node the compiler already typed in a rewrite
+		if n.e.typ != nil {
+			return n.e.typ
+		}
+		return g.eval(m, n.Node)
+	case *parser.RescueModifierNode:
+		return g.joinAll([]Type{g.eval(m, n.Expression), g.eval(m, n.RescueExpression)})
+	case *parser.NumberedReferenceReadNode, *parser.BackReferenceReadNode, *parser.DefinedNode:
+		return TOpt{Elem: g.cls("String")}
+	case *parser.SourceFileNode:
+		return g.cls("String")
+	case *parser.SourceLineNode:
+		return g.cls("Integer")
+	case *parser.ClassVariableWriteNode:
+		v := g.eval(m, n.Value)
+		g.flow("cv:"+n.Name, v)
+		return v
+	case *parser.ClassVariableOrWriteNode:
+		g.flow("cv:"+n.Name, g.eval(m, n.Value))
+		return g.read("cv:" + n.Name)
+	case *parser.ClassVariableReadNode:
+		return g.read("cv:" + n.Name)
+	case *parser.InstanceVariableAndWriteNode:
+		v := g.eval(m, n.Value)
+		if m.Owner != nil {
+			g.flow(ivarSlot(m.Owner, n.Name), v)
+			return g.read(ivarSlot(m.Owner, n.Name))
+		}
+		return v
+	case *parser.CallOperatorWriteNode:
+		return g.attrUpdate(m, n.Receiver, n.ReadName, n.WriteName, n.BinaryOperator, n.Value)
+	case *parser.CallOrWriteNode:
+		return g.attrUpdate(m, n.Receiver, n.ReadName, n.WriteName, "", n.Value)
+	case *parser.CallAndWriteNode:
+		return g.attrUpdate(m, n.Receiver, n.ReadName, n.WriteName, "", n.Value)
+	case *parser.IndexOperatorWriteNode:
+		return g.indexUpdate(m, n.Receiver, n.Arguments, n.BinaryOperator, n.Value)
+	case *parser.IndexOrWriteNode:
+		return g.indexUpdate(m, n.Receiver, n.Arguments, "", n.Value)
+	case *parser.IndexAndWriteNode:
+		return g.indexUpdate(m, n.Receiver, n.Arguments, "", n.Value)
+	case *parser.SuperNode:
+		var args []Type
+		if n.Arguments != nil {
+			for _, a := range n.Arguments.Arguments {
+				args = append(args, g.eval(m, a))
+			}
+		}
+		return g.super(m, n, args)
+	case *parser.ForwardingSuperNode:
+		var args []Type
+		for _, p := range m.Params {
+			if !p.Keyword && !p.KwRest && !p.Rest && !strings.HasPrefix(p.Name, "&") {
+				args = append(args, g.paramType(m, p.Name))
+			}
+		}
+		return g.super(m, n, args)
 	case *parser.WhileNode:
 		g.eval(m, n.Predicate)
 		g.eval(m, n.Statements)
@@ -371,7 +551,7 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 		var ts []Type
 		for _, w := range n.Conditions {
 			if wn, ok := w.(*parser.WhenNode); ok {
-				ts = append(ts, g.eval(m, wn.Statements))
+				ts = append(ts, g.under(g.whenFacts(m, n.Predicate, wn), func() Type { return g.eval(m, wn.Statements) }))
 			}
 		}
 		if n.ElseClause != nil {
@@ -408,11 +588,22 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 		if _, k := g.lookupConstVal(m, n); k != nil {
 			return g.read("k:" + k.RubyName)
 		}
-		return g.gap(n)
+		return g.gapOf("constant " + constName(n))
 	case *parser.CallNode:
 		return g.call(m, n)
-	case *classStmt:
-		return g.eval(m, n.Node)
+	case *classStmt: // a class body's statement: self is the class, constants resolve from its scope
+		if len(n.scope) == 0 {
+			return g.eval(m, n.Node)
+		}
+		cls := n.scope[len(n.scope)-1]
+		key := m.Name + " in " + cls.Name
+		bm := g.bodies[key]
+		if bm == nil {
+			bm = &Method{Name: key, Kind: kindDef, Node: m.Node, Scope: n.scope, Owner: cls.meta}
+			bm.File = n.file
+			g.bodies[key] = bm
+		}
+		return g.eval(bm, n.Node)
 	case *constInit: // a constant's value, read back by name
 		v := g.eval(m, n.k.Value)
 		g.flow("k:"+n.k.RubyName, v)
@@ -459,6 +650,14 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 
 // call reads prelude signatures but never prelude bodies: the core library is typed by its RBS, as Crystal's is by its source.
 func (g *typeGraph) call(m *Method, n *parser.CallNode) Type {
+	t := g.call0(m, n)
+	if isAny(t) {
+		g.callWhy[n] = g.last
+	}
+	return t
+}
+
+func (g *typeGraph) call0(m *Method, n *parser.CallNode) Type {
 	var recv Type
 	if n.Receiver != nil {
 		recv = g.eval(m, n.Receiver)
@@ -474,6 +673,11 @@ func (g *typeGraph) call(m *Method, n *parser.CallNode) Type {
 		}
 		recv = g.self(m)
 	}
+	return g.send(m, n, recv, args)
+}
+
+// send is a call of n's name on a value of type recv, whatever syntax made it.
+func (g *typeGraph) send(m *Method, n *parser.CallNode, recv Type, args []Type) Type {
 	if recv == nil {
 		return nil
 	}
@@ -489,16 +693,21 @@ func (g *typeGraph) call(m *Method, n *parser.CallNode) Type {
 		return g.joinAll(ts)
 	case TClass:
 		return g.callOn(m, n, r, args)
-	case TAny, TFunc, TNil, TOpt, TTuple, TVar, TVoid:
+	case TAny:
+		if r.Unknown { // typed once what it holds is: this method is re-evaluated then
+			return tgUnknown
+		}
+		g.dynCall(m, n, args)
+		return g.gapOf("call on untyped " + g.rootOf(m, n.Receiver))
+	case TFunc, TNil, TOpt, TTuple, TVar, TVoid:
 	}
 	if t, ok := intrinsic(g, n.Name, recv); ok {
 		return t
 	}
-	g.gaps["call on "+fmt.Sprintf("%T", recv)]++
-	return TAny{}
+	return g.gapOf("call on " + strings.TrimPrefix(fmt.Sprintf("%T", recv), "compiler."))
 }
 
-func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type) Type {
+func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type) Type { //nolint:gocognit,cyclop // the receiver kinds in the order the compiler tries them
 	if t, ok := intrinsic(g, n.Name, recv); ok {
 		return t
 	}
@@ -509,35 +718,76 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 	if rc.C.metaOf != nil && n.Name == "new" { // Foo.new: initialize's parameters, an instance
 		inst := rc.C.metaOf
 		if e := inst.lookup("initialize"); e != nil && e.M.File != nil && !e.M.File.isPrelude() {
-			g.flowArgs(e.M, positional(n, args))
+			if slices.ContainsFunc(callArgs(n), isSplat) {
+				g.untypeParams(e.M)
+			} else {
+				g.flowArgs(e.M, positional(n, args), false)
+			}
 			g.flowKeywords(m, e.M, n)
 		}
-		return TClass{C: inst}
+		targs := make([]Type, len(inst.TypeParams)) // Hash.new, Array.new: what they hold is what is stored later
+		for i := range targs {
+			targs[i] = tgUnknown
+		}
+		return TClass{C: inst, Args: targs}
 	}
 	e := rc.C.lookup(n.Name)
+	if e == nil && rc.C.RubyName == "String" && (stringMutators[n.Name] || strings.HasSuffix(n.Name, "!") && rc.C.lookup(strings.TrimSuffix(n.Name, "!")) != nil) {
+		if n.Name == "<<" || n.Name == "concat" || n.Name == "replace" || n.Name == "prepend" || n.Name == "insert" || n.Name == "force_encoding" {
+			return recv
+		}
+		return TOpt{Elem: recv} // a bang method answers nil when it changed nothing
+	}
+	if e == nil && rc.C.IsModule { // a module's self is whichever class includes it
+		var ts []Type
+		for _, inc := range moduleIncluders(rc.C, nil) {
+			if !inc.IsModule && inc.lookup(n.Name) != nil {
+				ts = append(ts, g.callOn(m, n, TClass{C: inc}, args))
+			}
+		}
+		if len(ts) > 0 {
+			return g.joinAll(ts)
+		}
+	}
 	if e == nil {
-		g.gaps["no method "+n.Name]++
-		return TAny{}
+		return g.gapOf("no method " + rc.C.RubyName + "#" + n.Name)
 	}
 	if e.M.File != nil && !e.M.File.isPrelude() && e.M.Kind == kindDef && e.M.Node != nil {
-		return g.invoke(m, e.M, args, n)
+		ts := []Type{g.invoke(m, e.M, args, n)}
+		for _, o := range overriders(rc.C, n.Name, e.Owner, nil) { // a subclass's own definition may be the one that runs
+			ts = append(ts, g.invoke(m, o, args, n))
+		}
+		return g.joinAll(ts)
 	}
 	if t, ok := g.attrCall(e, args); ok {
 		return t
 	}
 	env := map[string]Type{"Self": recv}
-	for k, v := range e.Env {
-		env[k] = subst(v, map[string]Type{})
-	}
-	if len(rc.C.TypeParams) == len(rc.Args) {
-		for i, tp := range rc.C.TypeParams {
+	open := false
+	for i, tp := range rc.C.TypeParams {
+		switch {
+		case i >= len(rc.Args): // a bare `Hash` in a signature
+			env[tp] = TAny{}
+		case isUnknown(rc.Args[i]): // an empty literal's: the arguments say what it holds
+			open = true
+		default:
 			env[tp] = rc.Args[i]
 		}
 	}
+	for k, v := range e.Env { // the owner's type variables in terms of the receiver's (Enumerable's E for a Hash)
+		if t := subst(v, env); !mentionsVar(t) {
+			env[k] = t
+		} else if open {
+			env[k] = tgUnknown
+		}
+	}
 	for i, p := range e.M.Params {
-		if i < len(args) && args[i] != nil && p.Type != nil && !p.Rest && complete(args[i]) {
+		if i < len(args) && args[i] != nil && p.Type != nil && !p.Rest && complete(args[i]) && !holdsUnknown(args[i]) {
 			unify(p.Type, args[i], env)
 		}
+	}
+	if open {
+		g.fill(m, n, rc, env)
 	}
 	if b, ok := n.Block.(*parser.BlockNode); ok && e.M.Block != nil {
 		bt := g.block(m, b, e.M.Block, env)
@@ -546,13 +796,23 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 		}
 	}
 	ret := e.M.Ret
+	if at := g.armRet(e.M, len(positional(n, args))); at != nil {
+		ret = at
+	}
 	if ret == nil {
-		g.gaps["prelude method without a return"]++
-		return TAny{}
+		return g.gapOf("prelude method without a return")
+	}
+	for _, tp := range rc.C.TypeParams {
+		if _, ok := env[tp]; !ok && open {
+			env[tp] = tgUnknown
+		}
 	}
 	out := subst(ret, env)
 	if mentionsVar(out) {
-		return TAny{}
+		return g.gapOf("unbound type variable in " + rc.C.RubyName + "#" + n.Name)
+	}
+	if isAny(out) {
+		g.last = "untyped signature of " + e.Owner.RubyName + "#" + n.Name
 	}
 	return out
 }
@@ -575,7 +835,11 @@ func (g *typeGraph) block(m *Method, b *parser.BlockNode, sig *BlockSig, env map
 
 // invoke is a call of a program method: each argument flows into its parameter, the result is its return slot.
 func (g *typeGraph) invoke(m, callee *Method, args []Type, n *parser.CallNode) Type {
-	g.flowArgs(callee, positional(n, args))
+	if slices.ContainsFunc(callArgs(n), isSplat) { // a splat's elements land where the graph does not follow
+		g.untypeParams(callee)
+	} else {
+		g.flowArgs(callee, positional(n, args), false)
+	}
 	g.flowKeywords(m, callee, n)
 	if b, ok := n.Block.(*parser.BlockNode); ok {
 		if bp, ok := b.Parameters.(*parser.BlockParametersNode); ok && bp.Parameters != nil {
@@ -590,22 +854,351 @@ func (g *typeGraph) invoke(m, callee *Method, args []Type, n *parser.CallNode) T
 		g.eval(m, b.Body)
 	}
 	if !callee.inferRet && callee.Ret != nil {
+		if isAny(callee.Ret) {
+			g.last = "declared untyped return"
+		}
 		return callee.Ret
 	}
-	return g.read(retSlot(callee))
+	t := g.read(retSlot(callee))
+	if isAny(t) {
+		g.last = "return of a program method: " + g.whyAny[retSlot(callee)]
+	}
+	return t
 }
 
-func (g *typeGraph) flowArgs(callee *Method, args []Type) {
-	pos := 0
-	for _, p := range callee.Params {
-		if p.Keyword || p.KwRest || p.Rest {
+// flowArgs binds positional arguments as Ruby does: the leading parameters, then the post ones from the end, the rest
+// between. dyn is a call on an untyped receiver: it types what it passes and never untypes (noteDynUse).
+func (g *typeGraph) flowArgs(callee *Method, args []Type, dyn bool) {
+	var lead, posts []Param
+	var rest *Param
+	for i, p := range callee.Params {
+		switch {
+		case p.Keyword || p.KwRest || strings.HasPrefix(p.Name, "&"):
+		case p.Rest:
+			rest = &callee.Params[i]
+		case p.Post:
+			posts = append(posts, p)
+		default:
+			lead = append(lead, p)
+		}
+	}
+	firstPost := max(len(args)-len(posts), 0)
+	var extra []Type
+	for i, a := range args {
+		var p Param
+		switch {
+		case i >= firstPost && i-firstPost < len(posts):
+			p = posts[i-firstPost]
+		case i < len(lead):
+			p = lead[i]
+		default:
+			extra = append(extra, a)
 			continue
 		}
-		if pos < len(args) && p.Pending != "" {
-			g.flow(paramSlot(p.Pending), args[pos])
+		if p.Pending != "" && (!dyn || a != nil && !isAny(a)) && !holdsUnknown(a) {
+			g.flow(paramSlot(p.Pending), a)
 		}
-		pos++
 	}
+	if rest != nil && rest.Pending != "" && len(extra) > 0 {
+		if e := g.joinAll(extra); e != nil && (!dyn || !isAny(e)) {
+			g.flow(paramSlot(rest.Pending), e)
+		}
+	}
+}
+
+func (g *typeGraph) untypeParams(callee *Method) {
+	for _, p := range callee.Params {
+		if p.Pending != "" && !p.Keyword {
+			g.flow(paramSlot(p.Pending), TAny{})
+		}
+	}
+}
+
+// dynCall is a call on an untyped receiver in gem code: its typed arguments are uses of every gem method of the name.
+func (g *typeGraph) dynCall(m *Method, n *parser.CallNode, args []Type) {
+	if m.File == nil || !g.c.gemFile(m.File) || slices.ContainsFunc(callArgs(n), isSplat) {
+		return
+	}
+	pos := positional(n, args)
+	for _, cm := range g.c.gemMethodsNamed(n.Name) {
+		np := 0
+		rest := false
+		for _, p := range cm.Params {
+			rest = rest || p.Rest
+			if !p.Keyword && !p.KwRest && !p.Rest && !strings.HasPrefix(p.Name, "&") {
+				np++
+			}
+		}
+		if len(pos) <= np || rest {
+			g.flowArgs(cm, pos, true)
+		}
+	}
+}
+
+// overriders are the definitions of name in cls's subclasses, other than from's.
+func overriders(cls *Class, name string, from *Class, out []*Method) []*Method {
+	for _, sub := range cls.Subclasses {
+		if e := sub.lookup(name); e != nil && e.Owner == sub && sub != from && e.M.Kind == kindDef && e.M.Node != nil && !slices.Contains(out, e.M) {
+			out = append(out, e.M)
+		}
+		out = overriders(sub, name, from, out)
+	}
+	return out
+}
+
+// super is a call of the definition m overrides, with args.
+func (g *typeGraph) super(m *Method, n parser.Node, args []Type) (t Type) {
+	if m.Owner == nil {
+		return g.gap(n)
+	}
+	var e *entry
+	func() {
+		defer func() { _ = recover() }() // inheritedSig reports what it cannot resolve as a compile error
+		e = g.c.inheritedSig(m)
+	}()
+	if e == nil {
+		if m.Name == "initialize" {
+			return TNil{}
+		}
+		return g.gap(n)
+	}
+	if e.M.File != nil && !e.M.File.isPrelude() && e.M.Kind == kindDef && e.M.Node != nil {
+		g.flowArgs(e.M, args, false)
+		if !e.M.inferRet && e.M.Ret != nil {
+			return e.M.Ret
+		}
+		return g.read(retSlot(e.M))
+	}
+	if e.M.Ret != nil && !mentionsVar(e.M.Ret) {
+		return e.M.Ret
+	}
+	return TAny{}
+}
+
+// attrUpdate is `recv.name op= value`: a read, the operator, a write.
+func (g *typeGraph) attrUpdate(m *Method, recvN parser.Node, read, write, op string, val parser.Node) Type {
+	var recv Type
+	if recvN != nil {
+		recv = g.eval(m, recvN)
+	} else {
+		recv = g.self(m)
+	}
+	loc := val.GetLocation()
+	cur := g.send(m, &parser.CallNode{Location: loc, Name: read}, recv, nil)
+	res := g.combine(m, loc, cur, op, g.eval(m, val))
+	g.send(m, &parser.CallNode{Location: loc, Name: write}, recv, []Type{res})
+	return res
+}
+
+// indexUpdate is `recv[args] op= value`.
+func (g *typeGraph) indexUpdate(m *Method, recvN parser.Node, an *parser.ArgumentsNode, op string, val parser.Node) Type {
+	recv := g.eval(m, recvN)
+	var args []Type
+	if an != nil {
+		for _, a := range an.Arguments {
+			args = append(args, g.eval(m, a))
+		}
+	}
+	loc := val.GetLocation()
+	cur := g.send(m, &parser.CallNode{Location: loc, Name: "[]"}, recv, args)
+	res := g.combine(m, loc, cur, op, g.eval(m, val))
+	g.send(m, &parser.CallNode{Location: loc, Name: "[]="}, recv, append(slices.Clone(args), res))
+	return res
+}
+
+// combine is the value of `cur op= v`: the operator's result, or for `||=` and `&&=` either side.
+func (g *typeGraph) combine(m *Method, loc parser.Location, cur Type, op string, v Type) Type {
+	if op != "" {
+		return g.send(m, &parser.CallNode{Location: loc, Name: op}, cur, []Type{v})
+	}
+	if o, ok := cur.(TOpt); ok {
+		cur = o.Elem
+	}
+	if isNil(cur) {
+		cur = nil
+	}
+	return g.joinAll([]Type{cur, v})
+}
+
+// under evaluates f with more known about some locals and ivars.
+func (g *typeGraph) under(add map[string]Type, f func() Type) Type {
+	if len(add) == 0 {
+		return f()
+	}
+	old := g.nar
+	g.narrow(add)
+	defer func() { g.nar = old }()
+	return f()
+}
+
+func (g *typeGraph) narrow(add map[string]Type) {
+	if len(add) == 0 {
+		return
+	}
+	nar := maps.Clone(g.nar)
+	if nar == nil {
+		nar = map[string]Type{}
+	}
+	maps.Copy(nar, add)
+	g.nar = nar
+}
+
+// assigned: a write ends what was known of the local; a value that is not nil makes a nilable local its type.
+func (g *typeGraph) assigned(name string, v, slot Type) {
+	_, had := g.nar[name]
+	o, opt := slot.(TOpt)
+	switch {
+	case opt && v != nil && !isOpt(v) && !isNil(v) && !isAny(v):
+		g.narrow(map[string]Type{name: o.Elem})
+	case had:
+		nar := maps.Clone(g.nar)
+		delete(nar, name)
+		g.nar = nar
+	}
+}
+
+func varKey(n parser.Node) string {
+	switch n := n.(type) {
+	case *parser.LocalVariableReadNode:
+		return n.Name
+	case *parser.InstanceVariableReadNode:
+		return n.Name
+	}
+	return ""
+}
+
+// facts is what holds of locals and ivars where pred is truthy, and where it is falsy.
+func (g *typeGraph) facts(m *Method, pred parser.Node) (pos, neg map[string]Type) { //nolint:cyclop // one case per predicate form
+	if pred == nil || reflect.ValueOf(pred).IsNil() {
+		return nil, nil
+	}
+	merge := func(a, b map[string]Type) map[string]Type {
+		if len(a) == 0 {
+			return b
+		}
+		out := maps.Clone(a)
+		maps.Copy(out, b)
+		return out
+	}
+	switch p := pred.(type) {
+	case *parser.ParenthesesNode:
+		if st, ok := p.Body.(*parser.StatementsNode); ok && len(st.Body) == 1 {
+			return g.facts(m, st.Body[0])
+		}
+	case *parser.LocalVariableReadNode, *parser.InstanceVariableReadNode:
+		if o, ok := g.eval(m, p).(TOpt); ok {
+			return map[string]Type{varKey(p): o.Elem}, nil
+		}
+	case *parser.LocalVariableWriteNode:
+		if t := g.read(localSlot(m, p.Name)); t != nil && !isAny(t) && !isNil(t) {
+			return map[string]Type{p.Name: stripOpt(t)}, nil
+		}
+	case *parser.AndNode:
+		lp, _ := g.facts(m, p.Left)
+		rp, _ := g.facts(m, p.Right)
+		return merge(lp, rp), nil
+	case *parser.OrNode:
+		_, ln := g.facts(m, p.Left)
+		_, rn := g.facts(m, p.Right)
+		return nil, merge(ln, rn)
+	case *parser.CallNode:
+		k := varKey(p.Receiver)
+		args := callArgs(p)
+		switch {
+		case p.Name == "!" && p.Receiver != nil:
+			a, b := g.facts(m, p.Receiver)
+			return b, a
+		case k == "":
+		case p.Name == "nil?" && len(args) == 0:
+			if o, ok := g.eval(m, p.Receiver).(TOpt); ok {
+				return nil, map[string]Type{k: o.Elem}
+			}
+		case (p.Name == "==" || p.Name == "!=") && len(args) == 1 && isNilLit(args[0]):
+			if o, ok := g.eval(m, p.Receiver).(TOpt); ok {
+				if p.Name == "==" {
+					return nil, map[string]Type{k: o.Elem}
+				}
+				return map[string]Type{k: o.Elem}, nil
+			}
+		case (p.Name == "is_a?" || p.Name == "kind_of?" || p.Name == "instance_of?") && len(args) == 1:
+			if t := g.instanceOf(m, args[0]); t != nil {
+				return map[string]Type{k: t}, nil
+			}
+		}
+	}
+	return nil, nil
+}
+
+// instanceOf is the type of an instance of the class constant n names; nil when n is not one.
+func (g *typeGraph) instanceOf(m *Method, n parser.Node) Type {
+	tc, ok := g.eval(m, n).(TClass)
+	if !ok || tc.C.metaOf == nil {
+		return nil
+	}
+	inst := tc.C.metaOf
+	args := make([]Type, len(inst.TypeParams))
+	for i := range args {
+		args[i] = TAny{}
+	}
+	return TClass{C: inst, Args: args}
+}
+
+// whenFacts: `case x when Foo` holds x as a Foo in that branch.
+func (g *typeGraph) whenFacts(m *Method, subject parser.Node, w *parser.WhenNode) map[string]Type {
+	k := varKey(subject)
+	if k == "" || len(w.Conditions) != 1 {
+		return nil
+	}
+	if t := g.instanceOf(m, w.Conditions[0]); t != nil {
+		return map[string]Type{k: t}
+	}
+	return nil
+}
+
+// afterStmt carries past a statement what it settled: `return unless x`, `raise if x.nil?`, `x ||= v`.
+func (g *typeGraph) afterStmt(m *Method, s parser.Node) {
+	switch s := s.(type) {
+	case *parser.IfNode:
+		if s.Subsequent == nil && diverges(s.Statements) {
+			_, neg := g.facts(m, s.Predicate)
+			g.narrow(neg)
+		}
+	case *parser.UnlessNode:
+		if s.ElseClause == nil && diverges(s.Statements) {
+			pos, _ := g.facts(m, s.Predicate)
+			g.narrow(pos)
+		}
+	case *parser.LocalVariableOrWriteNode:
+		if o, ok := g.read(localSlot(m, s.Name)).(TOpt); ok && g.neverNil(m, s.Value) {
+			g.narrow(map[string]Type{s.Name: o.Elem})
+		}
+	case *parser.InstanceVariableOrWriteNode:
+		if m.Owner == nil {
+			return
+		}
+		if o, ok := g.read(ivarSlot(m.Owner, s.Name)).(TOpt); ok && g.neverNil(m, s.Value) {
+			g.narrow(map[string]Type{s.Name: o.Elem})
+		}
+	}
+}
+
+func (g *typeGraph) neverNil(m *Method, n parser.Node) bool {
+	t := g.eval(m, n)
+	return t != nil && !isOpt(t) && !isNil(t) && !isAny(t)
+}
+
+// diverges reports a branch that never falls out of its end.
+func diverges(st *parser.StatementsNode) bool {
+	if st == nil || len(st.Body) == 0 {
+		return false
+	}
+	switch l := st.Body[len(st.Body)-1].(type) {
+	case *parser.ReturnNode, *parser.NextNode, *parser.BreakNode:
+		return true
+	case *parser.CallNode:
+		return l.Receiver == nil && (l.Name == "raise" || l.Name == "fail" || l.Name == "exit" || l.Name == "abort" || l.Name == "throw")
+	}
+	return false
 }
 
 // flowKeywords passes a call's `name: value` arguments to the keyword parameters of the same name.
@@ -795,6 +1388,7 @@ func (g *typeGraph) agreement() {
 		}
 		return 100 * float64(a) / float64(b)
 	}
+	g.kinds()
 	fmt.Fprintf(os.Stderr, "rugaroo: typegraph agreement where the compiler typed: params %d of %d same (%.0f%%, %d never reached), returns %d of %d same (%.0f%%, %d never reached)\n",
 		pSame, pTyped, pct(pSame, pTyped), pNone, rSame, rTyped, pct(rSame, rTyped), rNone)
 }
@@ -840,7 +1434,7 @@ func (g *typeGraph) attrCall(e *entry, args []Type) (Type, bool) {
 	if e.M.Kind != kindAttrReader {
 		return nil, false
 	}
-	if t := g.read(ivarSlot(e.Owner, "@"+e.M.Name)); t != nil {
+	if t := g.ivar(e.Owner, "@"+e.M.Name); t != nil {
 		return t, true
 	}
 	if e.M.Ret != nil && !mentionsVar(e.M.Ret) {
@@ -863,7 +1457,7 @@ func complete(t Type) bool {
 	case nil:
 		return false
 	case TClass:
-		return !slices.ContainsFunc(t.Args, func(a Type) bool { return !complete(a) })
+		return len(t.Args) == len(t.C.TypeParams) && !slices.ContainsFunc(t.Args, func(a Type) bool { return !complete(a) })
 	case TOpt:
 		return complete(t.Elem)
 	case TUnion:
@@ -873,4 +1467,230 @@ func complete(t Type) bool {
 	case TAny, TFunc, TNil, TVar, TVoid:
 	}
 	return true
+}
+
+// kinds sorts each slot the compiler typed and the graph typed otherwise by how the two differ, the work list of the
+// graph's missing rules; RUGAROO_TYPEGRAPH=diffs prints samples of each.
+func (g *typeGraph) kinds() {
+	count := map[string]int{}
+	samples := map[string][]string{}
+	whys := map[string]int{}
+	note := func(m *Method, what string, ct Type, n *tgNode) {
+		var gt Type
+		if n != nil {
+			gt = n.t
+		}
+		if gt != nil && sameType(m, ct, gt) {
+			return
+		}
+		k := diffKind(ct, gt)
+		count[k]++
+		if isAny(gt) {
+			slot := "r:" + strings.TrimPrefix(what, "return ")
+			if p, ok := strings.CutPrefix(what, "param "); ok {
+				slot = "p:" + p
+			}
+			whys[g.whyAny[slot]]++
+			what += " [" + g.whyAny[slot] + "]"
+		}
+		if len(samples[k]) < 8 {
+			samples[k] = append(samples[k], fmt.Sprintf("%s: compiler %s, graph %s", what, typeString(ct), tgString(gt)))
+		}
+	}
+	for _, m := range g.methods {
+		for _, p := range m.Params {
+			if p.Pending != "" && p.Type != nil && !isAny(p.Type) {
+				note(m, "param "+string(p.Pending), p.Type, g.nodes[paramSlot(p.Pending)])
+			}
+		}
+		if m.inferRet && m.Ret != nil && !isAny(m.Ret) {
+			note(m, "return "+walkKey(m), m.Ret, g.nodes[retSlot(m)])
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(whys)) {
+		fmt.Fprintf(os.Stderr, "rugaroo: typegraph untyped-by %6d %s\n", whys[k], k)
+	}
+	for _, k := range slices.Sorted(maps.Keys(count)) {
+		fmt.Fprintf(os.Stderr, "rugaroo: typegraph differs %6d %s\n", count[k], k)
+		if g.c.env.GraphDiffs {
+			for _, s := range samples[k] {
+				fmt.Fprintf(os.Stderr, "rugaroo: typegraph     %s\n", s)
+			}
+		}
+	}
+}
+
+func tgString(t Type) string {
+	if t == nil {
+		return "(none)"
+	}
+	if !complete(t) {
+		return "(incomplete)"
+	}
+	return typeString(t)
+}
+
+// diffKind names how the graph's type gt differs from the compiler's ct.
+func diffKind(ct, gt Type) string {
+	switch {
+	case gt == nil:
+		return "never reached"
+	case isAny(gt):
+		return "graph untyped"
+	case isNil(gt):
+		return "graph has only nil"
+	case !complete(gt):
+		return "graph type incomplete"
+	case isVoid(ct):
+		return "compiler void"
+	case typeString(stripOpt(ct)) == typeString(stripOpt(gt)):
+		if isOpt(gt) {
+			return "graph nilable, compiler not"
+		}
+		return "compiler nilable, graph not"
+	case holdsAny(gt):
+		return "graph has an untyped part"
+	case mentionsVar(ct):
+		return "compiler names a type variable"
+	}
+	cc, ok1 := stripOpt(ct).(TClass)
+	gc, ok2 := stripOpt(gt).(TClass)
+	if ok1 && ok2 && cc.C == gc.C {
+		return "same class, other arguments"
+	}
+	if ok1 && ok2 {
+		return "another class"
+	}
+	return fmt.Sprintf("another shape (%T vs %T)", stripOpt(ct), stripOpt(gt))
+}
+
+// rootOf says where an untyped receiver came from, one step back: the report's work list.
+func (g *typeGraph) rootOf(m *Method, n parser.Node) string {
+	switch n := n.(type) {
+	case nil:
+		return "compound assignment"
+	case *parser.LocalVariableReadNode:
+		for _, p := range m.Params {
+			if strings.TrimLeft(p.Name, "*&") == n.Name {
+				switch {
+				case p.Pending == "":
+					return "parameter declared untyped"
+				case strings.HasPrefix(p.Name, "&"):
+					return "block parameter"
+				}
+				return "parameter typed from use: " + g.whyAny[paramSlot(p.Pending)]
+			}
+		}
+		return "local: " + g.whyAny[localSlot(m, n.Name)]
+	case *parser.InstanceVariableReadNode:
+		if m.Owner == nil {
+			return "ivar at the top level"
+		}
+		return "ivar: " + g.whyAny[ivarSlot(m.Owner, n.Name)]
+	case *parser.CallNode:
+		if w := g.callWhy[n]; !strings.HasPrefix(w, "call on untyped") {
+			return "result of " + n.Name + ": " + w
+		}
+		return g.rootOf(m, n.Receiver) // a chain: what its first receiver was
+	case *parser.SelfNode:
+		return "self"
+	}
+	return strings.TrimPrefix(fmt.Sprintf("%T", n), "*parser.")
+}
+
+// fill: a call that stores into an empty literal held by a local or an ivar (`@xs << x`, `h[k] = v`) types what the
+// variable holds, as the compiler's open containers do.
+func (g *typeGraph) fill(m *Method, n *parser.CallNode, rc TClass, env map[string]Type) {
+	args := slices.Clone(rc.Args)
+	changed := false
+	for i, tp := range rc.C.TypeParams {
+		if t, ok := env[tp]; ok && isUnknown(args[i]) && t != nil && complete(t) && !mentionsVar(t) && !isNil(t) {
+			args[i], changed = t, true
+		}
+	}
+	if !changed {
+		return
+	}
+	t := TClass{C: rc.C, Args: args}
+	switch r := n.Receiver.(type) {
+	case *parser.LocalVariableReadNode:
+		for _, p := range m.Params {
+			if strings.TrimLeft(p.Name, "*&") == r.Name {
+				if p.Pending != "" {
+					g.flow(paramSlot(p.Pending), t)
+				}
+				return
+			}
+		}
+		g.flow(localSlot(m, r.Name), t)
+	case *parser.InstanceVariableReadNode:
+		if m.Owner != nil {
+			g.flow(ivarSlot(m.Owner, r.Name), t)
+		}
+	}
+}
+
+// ivar is an ivar's type where it is read: what was written to it, and nil unless initialize assigns it (Crystal's
+// rule and the compiler's).
+func (g *typeGraph) ivar(cls *Class, name string) Type {
+	t := g.read(ivarSlot(cls, name))
+	if t == nil || isAny(t) || isOpt(t) || isNil(t) || g.setInInit(cls, name) {
+		return t
+	}
+	return optOf(t)
+}
+
+func (g *typeGraph) setInInit(cls *Class, name string) bool {
+	key := cls.Name + name
+	if v, ok := g.inInit[key]; ok {
+		return v
+	}
+	found := false
+	if e := cls.lookup("initialize"); e != nil && e.M.Node != nil && e.M.Node.Body != nil {
+		var walk func(n parser.Node)
+		walk = func(n parser.Node) {
+			if found || n == nil || reflect.ValueOf(n).IsNil() {
+				return
+			}
+			switch w := n.(type) {
+			case *parser.InstanceVariableWriteNode:
+				found = found || w.Name == name
+			case *parser.InstanceVariableOrWriteNode:
+				found = found || w.Name == name
+			case *parser.InstanceVariableTargetNode:
+				found = found || w.Name == name
+			}
+			for _, c := range n.CompactChildNodes() {
+				walk(c)
+			}
+		}
+		walk(e.M.Node.Body)
+	}
+	g.inInit[key] = found
+	return found
+}
+
+// armRet is the return of the first of m's overloads that takes argc arguments; nil when m has none or none fits.
+// ponytail: by count only; the compiler also matches each argument's class and literal value (decision 12).
+func (g *typeGraph) armRet(m *Method, argc int) (t Type) {
+	defer func() {
+		if recover() != nil { // resolveType reports an unknown name as a compile error
+			t = nil
+		}
+	}()
+	sc := typeScope{class: m.Owner, lex: m.Scope, srcPos: srcPos{m.File, m.Line}}
+	for _, arm := range m.arms {
+		req := 0
+		for _, p := range arm.Params {
+			if !p.Optional {
+				req++
+			}
+		}
+		if argc < req || argc > len(arm.Params) {
+			continue
+		}
+		sc.methodTPs = arm.TypeParams
+		return g.c.resolveType(arm.Return, sc)
+	}
+	return nil
 }

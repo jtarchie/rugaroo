@@ -420,6 +420,7 @@ type options struct {
 	infer        *inference
 	generic      map[pendingKey]bool // RUGAROO_INFER_GENERIC: the parameters the final pass types with a type parameter (decision 503)
 	round        bool
+	graphOnly    bool // this round only solves the type graph (RUGAROO_TYPEGRAPH=only)
 	inferDone    bool
 	seed         *Inference               // types from an earlier compile of these sources, updated by this one
 	allLibs      bool                     // load every prelude lib, required or not (the stub generator, decision 154)
@@ -635,8 +636,30 @@ func compileOnce(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	return out, err
 }
 
+// roundPass is what an inference round does once the program is linked: its uses, or the graph's types in their place.
+func (c *Compiler) roundPass(opts *options, tick func(string)) error {
+	if opts.graphOnly {
+		c.fillFromGraph(opts.infer)
+		tick("graph")
+		return errInferRound
+	}
+	c.inferenceRound(opts, tick)
+	tick("r-update")
+	return errInferRound
+}
+
 // inferRounds runs decision 146's rounds until nothing changes; the error is one that stopped them.
 func inferRounds(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) (roundErr error) {
+	if opts.env.GraphOnly {
+		opts.round, opts.graphOnly = true, true
+		_, err := compileWith(ctx, preludeFS, sources, opts, false)
+		opts.round, opts.graphOnly = false, false
+		opts.infer.settling, opts.infer.resolved = true, true
+		if errors.Is(err, errInferRound) {
+			return nil
+		}
+		return err
+	}
 	rounds := maxInferRounds
 	if opts.env.InferUnknown {
 		rounds *= 6 // three phases, each to its fixed point (the state only goes up); a type travels one call level per round
@@ -823,9 +846,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	tick("ivars")
 	c.ivarsDiscovered = true
 	if c.round {
-		c.inferenceRound(opts, tick)
-		tick("r-update")
-		return nil, errInferRound
+		return nil, c.roundPass(opts, tick)
 	}
 	c.refineIvars()
 	c.markIvarBits() // ivars are final; inference below sees defined?(@x)'s String?
