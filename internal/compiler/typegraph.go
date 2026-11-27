@@ -5,7 +5,6 @@ import (
 	"maps"
 	"os"
 	"reflect"
-	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -54,105 +53,10 @@ type typeGraph struct {
 
 const tgMaxEvals = 40 // a method re-evaluated this often widens its slots to untyped: a finite lattice in practice
 
-// typeGraphReport runs the spike after the compiler's own inference and prints how the two agree.
-func (c *Compiler) typeGraphReport() {
-	if !c.env.TypeGraph || c.env.GraphOnly {
-		return
-	}
-	defer func() { // a report-only spike never fails a compile
-		if r := recover(); r != nil {
-			fmt.Fprintf(os.Stderr, "rugaroo: typegraph: gave up: %v\n%s", r, debug.Stack())
-		}
-	}()
-	g, took, steps := c.solveTypeGraph()
-	g.compare(took, steps)
-	if ref := os.Getenv("RUGAROO_TYPEGRAPH_REF"); ref != "" { // the rounds' parameter types, for refCompare's fast loop
-		var b strings.Builder
-		for _, m := range g.methods {
-			for _, p := range m.Params {
-				if p.Pending != "" && p.Type != nil {
-					fmt.Fprintf(&b, "%s\t%s\n", p.Pending, typeString(p.Type))
-				}
-			}
-		}
-		_ = os.WriteFile(ref, []byte(b.String()), 0o600) //nolint:gosec // a developer names the file
-	}
-}
-
-// refCompare is the fast loop on a large program: the graph's parameter types against the rounds', saved by an
-// earlier report run (RUGAROO_TYPEGRAPH_REF), with no rounds and no code generation. RUGAROO_TYPEGRAPH_STOP=1 ends
-// the compile there.
-func (g *typeGraph) refCompare() {
-	ref := os.Getenv("RUGAROO_TYPEGRAPH_REF")
-	data, err := os.ReadFile(ref) //nolint:gosec // a developer names the file
-	if ref == "" || err != nil {
-		return
-	}
-	want := map[string]string{}
-	for line := range strings.SplitSeq(string(data), "\n") {
-		if k, t, ok := strings.Cut(line, "\t"); ok {
-			want[k] = t
-		}
-	}
-	var same, typedBoth, lost, gained int
-	why := map[string]int{}
-	var samples []string
-	for _, m := range g.methods {
-		for _, p := range m.Params {
-			w, ok := want[string(p.Pending)]
-			if p.Pending == "" || !ok {
-				continue
-			}
-			gt := eraseUnknown(g.param(p.Pending, false))
-			gs := "untyped"
-			if gt != nil && complete(gt) && !isNil(gt) {
-				gs = typeString(gt)
-			}
-			switch {
-			case w == gs:
-				same++
-			case w == "untyped":
-				gained++
-			case gs == "untyped":
-				lost++
-				r := g.whyAny[paramSlot(p.Pending)]
-				if gt == nil {
-					r = "never reached"
-				}
-				r, _, _ = strings.Cut(r, " @")
-				if i := strings.LastIndex(r, ": "); i >= 0 && !strings.HasPrefix(r, "two types") && !strings.HasPrefix(r, "a union") {
-					r = r[i+2:]
-				}
-				why[strings.TrimRight(r, ")")]++
-				if len(samples) < 300 {
-					samples = append(samples, fmt.Sprintf("%s: rounds %s [%s]", p.Pending, w, g.whyAny[paramSlot(p.Pending)]))
-				}
-			default:
-				typedBoth++
-			}
-		}
-	}
-	fmt.Fprintf(os.Stderr, "rugaroo: typegraph ref: %d same, %d typed otherwise, %d typed by the rounds only, %d typed by the graph only\n", same, typedBoth, lost, gained)
-	keys := slices.SortedFunc(maps.Keys(why), func(a, b string) int { return why[b] - why[a] })
-	for i, k := range keys {
-		if i == 25 {
-			break
-		}
-		fmt.Fprintf(os.Stderr, "rugaroo: typegraph ref lost %5d %s\n", why[k], k)
-	}
-	for _, s := range samples {
-		fmt.Fprintf(os.Stderr, "rugaroo: typegraph ref sample %s\n", s)
-	}
-	if os.Getenv("RUGAROO_TYPEGRAPH_STOP") != "" {
-		os.Exit(0)
-	}
-}
-
 // fillFromGraph gives every parameter typed from use the graph's type: untyped where the graph has a gap, nothing
 // where no call reached it (the final compile then treats it as the rounds' uncalled parameter).
 func (c *Compiler) fillFromGraph(inf *inference) {
 	g, took, steps := c.solveTypeGraph()
-	g.refCompare()
 	if inf.types == nil {
 		inf.types = map[pendingKey]Type{}
 	}
@@ -928,8 +832,29 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 		return TClass{C: g.c.classes["Hash"], Args: []Type{tgKnown(g.joinAll(ks)), tgKnown(partJoinAll(vs))}}
 	case *parser.BreakNode, *parser.NextNode:
 		return nil
+	case *parser.GlobalVariableWriteNode: // `$kept = grow(s)`: a slot of its own, as an ivar's
+		v := g.eval(m, n.Value)
+		if at := g.annotated(m, n); at != nil {
+			v = at
+		}
+		g.flow("g:"+n.Name, v)
+		return v
+	case *parser.GlobalVariableOrWriteNode:
+		g.flow("g:"+n.Name, g.eval(m, n.Value))
+		return g.read("g:" + n.Name)
+	case *parser.GlobalVariableOperatorWriteNode:
+		g.flow("g:"+n.Name, g.eval(m, n.Value))
+		return g.read("g:" + n.Name)
+	case *parser.GlobalVariableReadNode:
+		if t := g.read("g:" + n.Name); t != nil && !g.resolved {
+			return t
+		}
+		return g.gapOf("global " + n.Name) // a global is anyone's to write (a library, another file): untyped where read
 	case *parser.RegularExpressionNode, *parser.InterpolatedRegularExpressionNode:
 		return g.cls("Regexp")
+	}
+	for _, child := range n.CompactChildNodes() { // a node kind with no rule: what it holds still runs (its calls pass arguments)
+		g.eval(m, child)
 	}
 	return g.gap(n)
 }
@@ -1697,78 +1622,6 @@ func (g *typeGraph) flowKeywords(m, callee *Method, n *parser.CallNode) {
 	}
 }
 
-// compare reports the graph's types beside the compiler's: parameters typed from use and inferred returns.
-func (g *typeGraph) compare(took time.Duration, steps int) {
-	var pSame, pDiff, pGraphNone, pCompAny, pTotal int
-	var diffs []string
-	for _, m := range g.methods {
-		for _, p := range m.Params {
-			if p.Pending == "" {
-				continue
-			}
-			pTotal++
-			gt := g.nodes[paramSlot(p.Pending)]
-			ct := p.Type
-			switch {
-			case gt == nil || gt.t == nil:
-				pGraphNone++
-			case isAny(ct) && !isAny(gt.t):
-				pCompAny++
-			case sameType(m, ct, gt.t):
-				pSame++
-			default:
-				pDiff++
-				if len(diffs) < 12 {
-					diffs = append(diffs, fmt.Sprintf("param %s: compiler %s, graph %s", p.Pending, typeString(ct), typeString(gt.t)))
-				}
-			}
-		}
-	}
-	var rSame, rDiff, rGraphNone, rCompAny, rTotal int
-	for _, m := range g.methods {
-		if !m.inferRet || m.Ret == nil {
-			continue
-		}
-		rTotal++
-		gt := g.nodes[retSlot(m)]
-		switch {
-		case gt == nil || gt.t == nil:
-			rGraphNone++
-		case isAny(m.Ret) && !isAny(gt.t):
-			rCompAny++
-		case sameType(m, m.Ret, gt.t):
-			rSame++
-		default:
-			rDiff++
-			if len(diffs) < 24 {
-				diffs = append(diffs, fmt.Sprintf("return %s: compiler %s, graph %s", walkKey(m), typeString(m.Ret), typeString(gt.t)))
-			}
-		}
-	}
-	type kv struct {
-		k string
-		n int
-	}
-	gaps := make([]kv, 0, len(g.gaps))
-	for k, n := range g.gaps {
-		gaps = append(gaps, kv{k, n})
-	}
-	slices.SortFunc(gaps, func(a, b kv) int { return b.n - a.n })
-	fmt.Fprintf(os.Stderr, "rugaroo: typegraph: %d methods, %d evaluations, %d slots, %v\n", len(g.methods), steps, len(g.nodes), took.Round(time.Millisecond))
-	g.agreement()
-	fmt.Fprintf(os.Stderr, "rugaroo: typegraph params: %d same, %d differ, %d graph has none, %d compiler untyped where graph typed, of %d\n", pSame, pDiff, pGraphNone, pCompAny, pTotal)
-	fmt.Fprintf(os.Stderr, "rugaroo: typegraph returns: %d same, %d differ, %d graph has none, %d compiler untyped where graph typed, of %d\n", rSame, rDiff, rGraphNone, rCompAny, rTotal)
-	for i, kvp := range gaps {
-		if i == 15 {
-			break
-		}
-		fmt.Fprintf(os.Stderr, "rugaroo: typegraph gap %6d %s\n", kvp.n, kvp.k)
-	}
-	for _, d := range diffs {
-		fmt.Fprintf(os.Stderr, "rugaroo: typegraph %s\n", d)
-	}
-}
-
 // lookupClass resolves a constant by the method's lexical scope, as Ruby does; a non-class constant is nil here.
 func (g *typeGraph) lookupClass(m *Method, n parser.Node) (k *Class) {
 	defer func() {
@@ -1778,27 +1631,6 @@ func (g *typeGraph) lookupClass(m *Method, n parser.Node) (k *Class) {
 	}()
 	k, _ = g.c.lookupConst(m.File, n, m.Scope)
 	return k
-}
-
-// sameType compares the way a reader would: the compiler's Self and an owner's own type parameters name the graph's concrete class.
-func sameType(m *Method, compiler, graph Type) bool {
-	if typeString(compiler) == typeString(graph) {
-		return true
-	}
-	if m.Owner == nil {
-		return false
-	}
-	env := map[string]Type{"Self": TClass{C: m.Owner}}
-	if tc, ok := graph.(TClass); ok && tc.C == m.Owner && len(tc.Args) == 0 {
-		return isVarOf(compiler, m.Owner) || typeString(subst(compiler, env)) == typeString(graph)
-	}
-	return typeString(subst(compiler, env)) == typeString(graph)
-}
-
-// isVarOf: the compiler's `Array[E]` in an Array method is the receiver itself.
-func isVarOf(t Type, cls *Class) bool {
-	tc, ok := t.(TClass)
-	return ok && tc.C == cls && slices.ContainsFunc(tc.Args, func(a Type) bool { _, v := a.(TVar); return v })
 }
 
 // elemOf is what one target of a multiple assignment from v holds.
@@ -1825,43 +1657,6 @@ func (g *typeGraph) lookupConstVal(m *Method, n parser.Node) (cls *Class, k *Con
 // annotatedIvar: only a declared type stands without a write; a discovered one is the compiler's answer, not an input.
 func (g *typeGraph) annotatedIvar(iv *Ivar) bool {
 	return iv.Owner != nil && iv.Owner.File != nil && iv.Owner.File.isPrelude()
-}
-
-// agreement is the comparison on what the compiler typed: of those slots, how many the graph gives the same type.
-func (g *typeGraph) agreement() {
-	var pTyped, pSame, pNone, rTyped, rSame, rNone int
-	for _, m := range g.methods {
-		for _, p := range m.Params {
-			if p.Pending == "" || p.Type == nil || isAny(p.Type) {
-				continue
-			}
-			pTyped++
-			switch gt := g.nodes[paramSlot(p.Pending)]; {
-			case gt == nil || gt.t == nil:
-				pNone++
-			case sameType(m, p.Type, gt.t):
-				pSame++
-			}
-		}
-		if m.inferRet && m.Ret != nil && !isAny(m.Ret) {
-			rTyped++
-			switch gt := g.nodes[retSlot(m)]; {
-			case gt == nil || gt.t == nil:
-				rNone++
-			case sameType(m, m.Ret, gt.t):
-				rSame++
-			}
-		}
-	}
-	pct := func(a, b int) float64 {
-		if b == 0 {
-			return 0
-		}
-		return 100 * float64(a) / float64(b)
-	}
-	g.kinds()
-	fmt.Fprintf(os.Stderr, "rugaroo: typegraph agreement where the compiler typed: params %d of %d same (%.0f%%, %d never reached), returns %d of %d same (%.0f%%, %d never reached)\n",
-		pSame, pTyped, pct(pSame, pTyped), pNone, rSame, rTyped, pct(rSame, rTyped), rNone)
 }
 
 // positional drops the trailing keyword hash a call's argument list ends with: it is not a positional argument.
@@ -1957,66 +1752,6 @@ func complete(t Type) bool {
 	return true
 }
 
-// kinds sorts each slot the compiler typed and the graph typed otherwise by how the two differ, the work list of the
-// graph's missing rules; RUGAROO_TYPEGRAPH=diffs prints samples of each.
-func (g *typeGraph) kinds() {
-	count := map[string]int{}
-	samples := map[string][]string{}
-	whys := map[string]int{}
-	note := func(m *Method, what string, ct Type, n *tgNode) {
-		var gt Type
-		if n != nil {
-			gt = n.t
-		}
-		if gt != nil && sameType(m, ct, gt) {
-			return
-		}
-		k := diffKind(ct, gt)
-		count[k]++
-		if isAny(gt) {
-			slot := "r:" + strings.TrimPrefix(what, "return ")
-			if p, ok := strings.CutPrefix(what, "param "); ok {
-				slot = "p:" + p
-			}
-			whys[g.whyAny[slot]]++
-			what += " [" + g.whyAny[slot] + "]"
-		}
-		if len(samples[k]) < 8 {
-			samples[k] = append(samples[k], fmt.Sprintf("%s: compiler %s, graph %s", what, typeString(ct), tgString(gt)))
-		}
-	}
-	for _, m := range g.methods {
-		for _, p := range m.Params {
-			if p.Pending != "" && p.Type != nil && !isAny(p.Type) {
-				note(m, "param "+string(p.Pending), p.Type, g.nodes[paramSlot(p.Pending)])
-			}
-		}
-		if m.inferRet && m.Ret != nil && !isAny(m.Ret) {
-			note(m, "return "+walkKey(m), m.Ret, g.nodes[retSlot(m)])
-		}
-	}
-	if g.c.env.GraphDiffs { // typed by the graph alone: where a wrong type would come from
-		for _, m := range g.methods {
-			for _, p := range m.Params {
-				if n := g.nodes[paramSlot(p.Pending)]; p.Pending != "" && isAny(p.Type) && n != nil && n.t != nil && !isAny(n.t) {
-					fmt.Fprintf(os.Stderr, "rugaroo: typegraph over param %s: graph %s\n", p.Pending, tgString(n.t))
-				}
-			}
-		}
-	}
-	for _, k := range slices.Sorted(maps.Keys(whys)) {
-		fmt.Fprintf(os.Stderr, "rugaroo: typegraph untyped-by %6d %s\n", whys[k], k)
-	}
-	for _, k := range slices.Sorted(maps.Keys(count)) {
-		fmt.Fprintf(os.Stderr, "rugaroo: typegraph differs %6d %s\n", count[k], k)
-		if g.c.env.GraphDiffs {
-			for _, s := range samples[k] {
-				fmt.Fprintf(os.Stderr, "rugaroo: typegraph     %s\n", s)
-			}
-		}
-	}
-}
-
 func tgString(t Type) string {
 	if t == nil {
 		return "(none)"
@@ -2025,40 +1760,6 @@ func tgString(t Type) string {
 		return "(incomplete)"
 	}
 	return typeString(t)
-}
-
-// diffKind names how the graph's type gt differs from the compiler's ct.
-func diffKind(ct, gt Type) string {
-	switch {
-	case gt == nil:
-		return "never reached"
-	case isAny(gt):
-		return "graph untyped"
-	case isNil(gt):
-		return "graph has only nil"
-	case !complete(gt):
-		return "graph type incomplete"
-	case isVoid(ct):
-		return "compiler void"
-	case typeString(stripOpt(ct)) == typeString(stripOpt(gt)):
-		if isOpt(gt) {
-			return "graph nilable, compiler not"
-		}
-		return "compiler nilable, graph not"
-	case holdsAny(gt):
-		return "graph has an untyped part"
-	case mentionsVar(ct):
-		return "compiler names a type variable"
-	}
-	cc, ok1 := stripOpt(ct).(TClass)
-	gc, ok2 := stripOpt(gt).(TClass)
-	if ok1 && ok2 && cc.C == gc.C {
-		return "same class, other arguments"
-	}
-	if ok1 && ok2 {
-		return "another class"
-	}
-	return fmt.Sprintf("another shape (%T vs %T)", stripOpt(ct), stripOpt(gt))
 }
 
 // rootOf says where an untyped receiver came from, one step back: the report's work list.

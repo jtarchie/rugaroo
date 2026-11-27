@@ -375,55 +375,6 @@ func (f *fctx) noteRecUse(p Param, an parser.Node, t Type) {
 	}
 }
 
-// inferRecords settles each parameter's shape after a round: off unless every recorded use of the parameter was a
-// record (a dynamic call by name, a variable, a non-empty default are not), a field untyped when one call passed
-// it something untyped, and optional when a call left it out.
-func (c *Compiler) inferRecords(inf *inference, next map[pendingKey]Type, order map[*File]int) {
-	boolean := TClass{C: c.classes["Boolean"]}
-	for _, mk := range slices.Sorted(maps.Keys(c.uses)) {
-		p, ok := strings.CutSuffix(string(mk), "%")
-		if !ok {
-			continue
-		}
-		key := pendingKey(p)
-		marks := len(c.lastPassUses(mk, order))
-		_, flagged := next[recBadKey(key)]
-		_, was := inf.types[recBadKey(key)]
-		if flagged || was || marks != len(c.lastPassUses(key, order)) {
-			// off for good: a use that was no record (parser's `check_duplicate_arg(this_arg, map)` handing on its own
-			// `map = {}`) may not be recorded in a later round, and the counts would then agree
-			next[recBadKey(key)] = boolean
-			continue
-		}
-		prefix := p + "%"
-		if !slices.ContainsFunc(slices.Collect(maps.Keys(c.uses)), func(fk pendingKey) bool {
-			name, ok := strings.CutPrefix(string(fk), prefix)
-			return ok && name != "" && name != "!" && !strings.HasPrefix(name, "?")
-		}) {
-			// only ever `{}`: nothing says its keys are Symbols. rubocop's `self.offenses_by = {}` keys it by class
-			// later, and Hash[Symbol, untyped] raised TypeError at the first write (decision 499)
-			next[recBadKey(key)] = boolean
-			continue
-		}
-		// every call passes a literal with Symbol keys, so the parameter is that Hash and not the join of the literals'
-		// own types (`{}` beside `{src: scanner}`), which is untyped: its reads are then Hash reads, not dynamic calls
-		next[key] = TClass{C: c.classes["Hash"], Args: []Type{TClass{C: c.classes["Symbol"]}, TAny{}}}
-		for _, fk := range slices.Sorted(maps.Keys(c.uses)) {
-			name, ok := strings.CutPrefix(string(fk), prefix)
-			if !ok || name == "" || name == "!" || strings.HasPrefix(name, "?") {
-				continue
-			}
-			uses := c.lastPassUses(fk, order)
-			if slices.ContainsFunc(uses, func(u paramUse) bool { return isAny(u.typ) }) {
-				next[fk] = TAny{}
-			}
-			if len(uses) < marks {
-				next[recOptKey(key, name)] = boolean
-			}
-		}
-	}
-}
-
 // paramShape is the shape the rounds gave the parameter of key k; nil when they gave none.
 func (c *Compiler) paramShape(k pendingKey) recShape {
 	if k == "" || c.infer == nil || !c.env.InferUnknown {

@@ -130,7 +130,7 @@ func (c *Compiler) ffiStructC(f *File, at parser.Node, owner, name string, depth
 	}
 	var body strings.Builder
 	for i, fl := range l.fields {
-		ct := ""
+		var ct string
 		switch {
 		case fl.byRef:
 			ct = "void *"

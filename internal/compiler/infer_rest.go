@@ -3,7 +3,6 @@ package compiler
 import (
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/danielgatis/go-ruby-prism/parser"
 )
@@ -24,18 +23,6 @@ func restPosKey(k pendingKey, j int) pendingKey {
 		return k + "@*"
 	}
 	return k + pendingKey("@"+strconv.Itoa(j))
-}
-
-func isRestPosKey(k pendingKey) bool {
-	i := strings.LastIndexByte(string(k), '@')
-	if i < 0 || i == len(k)-1 {
-		return false
-	}
-	if k[i+1:] == "*" {
-		return true
-	}
-	_, err := strconv.Atoi(string(k[i+1:]))
-	return err == nil
 }
 
 // noteRestPos records the j-th rest argument of a call (j < 0: a splat among them).

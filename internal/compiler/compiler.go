@@ -284,8 +284,6 @@ type refineState struct {
 	retUses             map[pendingKey][]paramUse // the round's uses: those of the return walks that counted, then collectUses' emissions
 	retStack            []*Method                 // the methods whose returns are being inferred, innermost last
 	walks               *walkLog                  // a round's return walks: what each read (incremental.go)
-	reused              int                       // the round's return walks taken from the last round
-	changedNow          map[string]bool           // the positions whose types changed since the last round's walks
 	generic             map[pendingKey]bool       // decision 503's candidates (options.generic)
 	retTainted          map[*Method]bool          // return walks whose uses do not count: one read a recursion's provisional return or past a failure
 	rs                  *roundStats               // this inference round's counters, under RUGAROO_TIMING or RUGAROO_ROUND_DUMP
@@ -618,44 +616,6 @@ var errWidenRedo = errors.New("parameters widened")
 
 const maxWidenRedo = 4
 
-// inferenceRound is decision 146's round after link: ivars refined, returns inferred, and the parameter uses gathered.
-func (c *Compiler) inferenceRound(opts *options, tick func(string)) {
-	c.rs = c.newRoundStats()
-	_ = catchCompileError(c.refineIvars)
-	tick("r-refine")
-	c.retUses, c.retWalked = map[pendingKey][]paramUse{}, map[*Method]bool{} // the return walks record the uses (decision 491)
-	var reuse map[*Method]*walkRec
-	if opts.infer != nil {
-		c.walks = &walkLog{recs: map[string]*walkRec{}, bufs: map[*Method]map[pendingKey][]paramUse{}}
-		reuse = c.planReuse(opts.infer) // a walk whose inputs did not change is the last round's (decision 502)
-	}
-	for _, m := range c.inferredMethods() {
-		if r := reuse[m]; r != nil {
-			c.presetWalk(m, r)
-		} else {
-			m.Ret = nil
-		}
-	}
-	c.uses = c.retUses
-	for _, m := range c.inferredMethods() {
-		_ = catchCompileError(func() { c.inferRet(m) })
-	}
-	if c.walks != nil {
-		c.propagateReuse(opts.infer, reuse)
-	}
-	c.rs.compareRets()
-	if opts.infer != nil {
-		c.reportIncremental(opts.infer)
-	}
-	tick("r-rets")
-	c.collectUses()
-	tick("r-uses")
-	if !c.instMissing { // what a template stood in for is not evidence: the restart has the instance (decision 308)
-		c.updateInference(opts.infer)
-	}
-	c.rs.report(c, opts.infer)
-}
-
 // widenRedo reports a final pass that widened parameters (noteWidenPending), with the widened types in opts for the
 // next one.
 func (c *Compiler) widenRedo(opts *options) bool {
@@ -735,69 +695,24 @@ func compileOnce(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	return out, err
 }
 
-// roundPass is what an inference round does once the program is linked: its uses, or the graph's types in their place.
+// roundPass is the inference pass once the program is linked: the type graph solves it (decision 504).
 func (c *Compiler) roundPass(opts *options, tick func(string)) error {
 	if opts.graphCheck {
 		c.checkUnionBodies()
 		tick("graph-check")
 		return errInferRound
 	}
-	if opts.graphOnly {
-		c.fillFromGraph(opts.infer)
-		tick("graph")
-		if c.instMissing { // the graph named a generic instance this compile lacks: the pass runs again with it
-			return errNeedInstances
-		}
-		return errInferRound
+	c.fillFromGraph(opts.infer)
+	tick("graph")
+	if c.instMissing { // the graph named a generic instance this compile lacks: the pass runs again with it
+		return errNeedInstances
 	}
-	c.inferenceRound(opts, tick)
-	tick("r-update")
 	return errInferRound
 }
 
-// inferRounds runs decision 146's rounds until nothing changes; the error is one that stopped them.
-func inferRounds(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) (roundErr error) {
-	if opts.env.GraphOnly {
-		return graphPass(ctx, preludeFS, sources, opts, compileWith)
-	}
-	rounds := maxInferRounds
-	if opts.env.InferUnknown {
-		rounds *= 6 // three phases, each to its fixed point (the state only goes up); a type travels one call level per round
-	}
-	for range rounds {
-		opts.round = true
-		_, err := compileWith(ctx, preludeFS, sources, opts, false)
-		opts.round = false
-		if errors.Is(err, errNeedInstances) {
-			opts.instRestarts++
-			continue // the next round creates the generic instance this one named (decision 308)
-		}
-		if err != nil && !errors.Is(err, errInferRound) {
-			roundErr = err // it stopped inference: the final compile's untyped parameters are its doing
-			if opts.env.InferDebug {
-				fmt.Fprintln(os.Stderr, "rugaroo: infer round failed:", err)
-			}
-		}
-		early := opts.infer.settled >= settledRounds && !opts.env.InferUnknown // not-known-yet rounds end by themselves
-		done := !errors.Is(err, errInferRound) || !opts.infer.changed || early
-		if done && opts.env.InferUnknown && opts.infer != nil && !opts.infer.resolved && (err == nil || errors.Is(err, errInferRound)) {
-			if opts.infer.settling {
-				opts.infer.resolved = true
-			}
-			opts.infer.settling, opts.infer.settled = true, 0
-			continue
-		}
-		if !errors.Is(err, errInferRound) || !opts.infer.changed {
-			break
-		}
-		if early {
-			// a large gem program's rounds never converge: a few parameters flip until the cap, each round a full dry
-			// run. The first settled round untypes what an untyped call reaches and stops decision 383's drops; the
-			// next ones carry that through, and the final pass redoes what is still off (errWidenRedo). decision 444
-			break
-		}
-	}
-	return roundErr
+// inferRounds types the program's parameters with the type graph (decision 504): one solve, its repairs, no rounds.
+func inferRounds(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) error {
+	return graphPass(ctx, preludeFS, sources, opts, compileWith)
 }
 
 // panicToError is compileWith's recover: compileError and needInfer are the compiler's own control flow; any other panic is a compiler bug, returned as an internalError so a CLI or server reports it instead of dying with a Go trace.
@@ -957,7 +872,6 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.inferReturns()
 	c.relinkOverrides()
 	tick("infer")
-	c.typeGraphReport()
 	c.goFuncs = map[string]goFunc{}
 	c.emitProgram()
 	opts.goFuncs = c.goFuncs

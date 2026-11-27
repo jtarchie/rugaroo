@@ -262,14 +262,6 @@ func (c *Compiler) shownWarnings() []string {
 	return slices.DeleteFunc(slices.Clone(c.Warnings), func(w string) bool { return strings.HasPrefix(w, dynSiteMark) })
 }
 
-// noteWhy records the rule that decided key's type this round, with the uses it read (RUGAROO_UNTYPED_REPORT).
-func (c *Compiler) noteWhy(key pendingKey, uses []paramUse, rule string) {
-	if c.infer == nil || c.infer.why == nil {
-		return
-	}
-	c.infer.why[key] = rule + "; " + usesText(uses)
-}
-
 // useWhy is the root of an untyped argument n, for the report's list of a parameter's uses.
 func (f *fctx) useWhy(n parser.Node, t Type) string {
 	if f.c.env.UntypedReport == "" || f.pass != 2 || t == nil || !isAny(stripOpt(t)) {
@@ -286,54 +278,6 @@ func (f *fctx) useWhy(n parser.Node, t Type) string {
 		}
 	})
 	return text
-}
-
-// usesText lists a parameter's uses by type: how many calls passed each, and where the first is.
-func usesText(uses []paramUse) string {
-	if len(uses) == 0 {
-		return "no uses recorded"
-	}
-	type group struct {
-		label string
-		at    string
-		n     int
-	}
-	var gs []*group
-	byLabel := map[string]*group{}
-	for _, u := range uses {
-		var lb strings.Builder
-		lb.WriteString(typeString(u.typ))
-		for _, flag := range []struct {
-			on   bool
-			text string
-		}{{u.deflt, " (its default)"}, {u.dyn, " (dynamic call by name)"}, {u.widen, " (widening)"}, {u.anyRest, " (untyped rest)"}, {u.why != "", " <- " + u.why}} {
-			if flag.on {
-				lb.WriteString(flag.text)
-			}
-		}
-		label := lb.String()
-		g := byLabel[label]
-		if g == nil {
-			g = &group{label: label, at: u.at().String()}
-			byLabel[label] = g
-			gs = append(gs, g)
-		}
-		g.n++
-	}
-	const shown = 4
-	parts := make([]string, 0, shown+1)
-	for i, g := range gs {
-		if i == shown {
-			parts = append(parts, fmt.Sprintf("and %d more types", len(gs)-shown))
-			break
-		}
-		times := ""
-		if g.n > 1 {
-			times = fmt.Sprintf(" x%d", g.n)
-		}
-		parts = append(parts, g.label+times+" at "+g.at)
-	}
-	return "uses: " + strings.Join(parts, ", ")
 }
 
 // amendWhy puts what growState or the final pass did to key in front of the round's own reason.
