@@ -1067,17 +1067,7 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 			}
 			inst = ic
 		}
-		if e := inst.lookup("initialize"); e != nil && e.M.File != nil && (!e.M.File.isPrelude() || slices.ContainsFunc(e.M.Params, func(p Param) bool { return p.Pending != "" })) {
-			if e.M.File.isPrelude() {
-				g.preludePending[e.M] = true
-			}
-			if slices.ContainsFunc(callArgs(n), isSplat) {
-				g.untypeParams(e.M)
-			} else {
-				g.flowArgs(e.M, positionalFor(e.M, n, args), false)
-			}
-			g.flowKeywords(m, e.M, n)
-		}
+		g.construct(m, inst, n, args)
 		targs := make([]Type, len(inst.TypeParams)) // Hash.new, Array.new: what they hold is what is stored later
 		for i := range targs {
 			targs[i] = tgUnknown
@@ -2943,4 +2933,21 @@ func (g *typeGraph) templateCall(m *Method, n *parser.CallNode, rc TClass, args 
 	}
 	g.fill(m, n, rc, env)
 	return tgUnknown
+}
+
+// construct passes `inst.new(args)`'s arguments to initialize when its parameters are the graph's to type.
+func (g *typeGraph) construct(m *Method, inst *Class, n *parser.CallNode, args []Type) {
+	e := inst.lookup("initialize")
+	if e == nil || e.M.File == nil || e.M.File.isPrelude() && !slices.ContainsFunc(e.M.Params, func(p Param) bool { return p.Pending != "" }) {
+		return
+	}
+	if e.M.File.isPrelude() {
+		g.preludePending[e.M] = true
+	}
+	if slices.ContainsFunc(callArgs(n), isSplat) {
+		g.untypeParams(e.M)
+	} else {
+		g.flowArgs(e.M, positionalFor(e.M, n, args), false)
+	}
+	g.flowKeywords(m, e.M, n)
 }
