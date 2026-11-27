@@ -172,14 +172,7 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 			}
 			if isAny(t) {
 				untyped++
-				if inf.why == nil {
-					inf.why = map[pendingKey]string{}
-				}
-				r, _, _ := strings.Cut(g.whyAny[paramSlot(p.Pending)], " @")
-				if r == "" {
-					r = "no typed use reached it"
-				}
-				inf.why[p.Pending] = "the type graph left it untyped: " + r // RUGAROO_UNTYPED_REPORT's reason
+				g.noteWhy(inf, p.Pending)
 			} else {
 				typed++
 			}
@@ -2816,4 +2809,16 @@ func (g *typeGraph) show(k string, t Type) {
 	if show := os.Getenv("RUGAROO_TYPEGRAPH_SHOW"); show != "" && strings.Contains(k, show) && g.cur != nil {
 		fmt.Fprintf(os.Stderr, "rugaroo: typegraph flow %s <- %s in %s @%s [%s]\n", k, tgString(t), walkKey(g.cur), g.at, g.last)
 	}
+}
+
+// noteWhy gives RUGAROO_UNTYPED_REPORT the graph's reason for an untyped parameter.
+func (g *typeGraph) noteWhy(inf *inference, k pendingKey) {
+	if inf.why == nil {
+		inf.why = map[pendingKey]string{}
+	}
+	r, _, _ := strings.Cut(g.whyAny[paramSlot(k)], " @")
+	if r == "" {
+		r = "no typed use reached it"
+	}
+	inf.why[k] = "the type graph left it untyped: " + r
 }
