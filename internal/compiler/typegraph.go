@@ -822,7 +822,11 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 	if ca := callArgs(n); (n.Name == "send" || n.Name == "public_send" || n.Name == "__send__") && len(ca) > 0 && len(args) == len(ca) {
 		return g.sendByName(m, n, rc, ca, args)
 	}
-	if rc.C.metaOf != nil && n.Name == "new" { // Foo.new: initialize's parameters, an instance
+	ownNew := false
+	if e := rc.C.lookup("new"); e != nil && e.Owner == rc.C && e.M.Kind == kindDef && e.M.Node != nil && e.M.File != nil && e.M.File.isPrelude() { // a class with its own `def self.new` (OptionParser): a call like any other
+		ownNew = true
+	}
+	if rc.C.metaOf != nil && n.Name == "new" && !ownNew { // Foo.new: initialize's parameters, an instance
 		inst := rc.C.metaOf
 		if e := inst.lookup("initialize"); e != nil && e.M.File != nil && !e.M.File.isPrelude() {
 			if slices.ContainsFunc(callArgs(n), isSplat) {
@@ -836,7 +840,11 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 		for i := range targs {
 			targs[i] = tgUnknown
 		}
-		return TClass{C: inst, Args: targs}
+		out := TClass{C: inst, Args: targs}
+		if b, ok := n.Block.(*parser.BlockNode); ok { // `Foo.new do |x| ... end`: initialize's block
+			g.newBlock(m, b, inst, out)
+		}
+		return out
 	}
 	e := rc.C.lookup(n.Name)
 	if e == nil && rc.C.RubyName == "String" && (stringMutators[n.Name] || strings.HasSuffix(n.Name, "!") && rc.C.lookup(strings.TrimSuffix(n.Name, "!")) != nil) {
@@ -1882,6 +1890,11 @@ func twinFor(cls *Class, e *entry, n *parser.CallNode, argc int) *entry {
 			return en
 		}
 	}
+	if n.Block != nil && e.M.Block == nil {
+		if bl := cls.lookup(base + "block"); bl != nil {
+			return bl
+		}
+	}
 	return e
 }
 
@@ -2003,4 +2016,25 @@ func (g *typeGraph) reassigned(m *Method, name string, v Type) {
 		}
 		g.flow(paramSlot(p.Pending), v)
 	}
+}
+
+// newBlock evaluates the block given to Foo.new: its parameters are what initialize's signature or its yields pass.
+func (g *typeGraph) newBlock(m *Method, b *parser.BlockNode, inst *Class, self Type) {
+	e := inst.lookup("initialize")
+	switch {
+	case e != nil && e.M.Block != nil && (e.M.File == nil || e.M.File.isPrelude()):
+		g.block(m, b, e.M.Block, map[string]Type{"Self": self})
+		return
+	case e != nil && e.M.Node != nil:
+		if bp, ok := b.Parameters.(*parser.BlockParametersNode); ok && bp.Parameters != nil {
+			for i, r := range bp.Parameters.Requireds {
+				if rp, ok := r.(*parser.RequiredParameterNode); ok {
+					if t := g.read(yieldSlot(e.M, i)); t != nil {
+						g.flow(localSlot(m, rp.Name), t)
+					}
+				}
+			}
+		}
+	}
+	g.eval(m, b.Body)
 }
