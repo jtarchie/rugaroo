@@ -628,6 +628,11 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 		g.flow(localSlot(m, n.Name), v)
 		g.assigned(n.Name, v, g.read(localSlot(m, n.Name)))
 		g.reassigned(m, n.Name, v)
+		if isNil(v) { // `foo(obj = nil)`: the value is the local's, a nil of its type (as code generation types it)
+			if t := g.read(localSlot(m, n.Name)); t != nil {
+				return t
+			}
+		}
 		return v
 	case *parser.LocalVariableOperatorWriteNode, *parser.LocalVariableOrWriteNode, *parser.LocalVariableAndWriteNode:
 		var name string
