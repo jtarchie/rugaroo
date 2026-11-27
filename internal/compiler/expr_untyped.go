@@ -552,6 +552,17 @@ func (f *fctx) genRespondTo(n parser.Node, recv expr, args []parser.Node) (expr,
 	return expr{code: "Boolean(false)", typ: f.cls("Boolean")}, true
 }
 
+// dynTwin is the prelude method a dynamic call's shape names instead of name.
+func (f *fctx) dynTwin(name string, args []parser.Node) (string, []parser.Node) {
+	if (name == "end_with?" || name == "start_with?") && len(args) == 1 && isSplat(args[0]) { // `path.end_with?(*EXTS)` on an untyped path: the list may be empty, which is false in Ruby
+		return "__" + strings.TrimSuffix(name, "?") + "_any", []parser.Node{args[0].(*parser.SplatNode).Expression}
+	}
+	if (name == "unpack" || name == "unpack1") && f.lenient() { // a gem's 64-bit fields wrap (decision 324)
+		return "__" + name + "_wrap", args
+	}
+	return name, args
+}
+
 // genDynCall sends a method to an untyped value: see docs/dynamic-dispatch.md.
 // Like MRI, only a call with an explicit receiver (other than self) cannot
 // reach a private method; send (implicitCall) can.
@@ -562,12 +573,7 @@ func (f *fctx) genDynCall(n parser.Node, recv expr, name string, args []parser.N
 	if e, ok := f.gemDynShortcut(n, recv, name, args); ok && !unk {
 		return e
 	}
-	if (name == "end_with?" || name == "start_with?") && len(args) == 1 && isSplat(args[0]) { // `path.end_with?(*EXTS)` on an untyped path: the list may be empty, which is false in Ruby
-		name, args = "__"+strings.TrimSuffix(name, "?")+"_any", []parser.Node{args[0].(*parser.SplatNode).Expression}
-	}
-	if (name == "unpack" || name == "unpack1") && f.lenient() { // a gem's 64-bit fields wrap (decision 324)
-		name = "__" + name + "_wrap"
-	}
+	name, args = f.dynTwin(name, args)
 	if e, ok := f.dynContainerCall(n, recv, name, args); ok && !unk {
 		return e
 	}
