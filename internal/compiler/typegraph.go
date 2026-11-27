@@ -341,6 +341,7 @@ func (g *typeGraph) flow(k string, t Type) {
 
 func paramSlot(k pendingKey) string { return "p:" + string(k) }
 func dynSlot(k pendingKey) string   { return "d:" + string(k) }
+func weakSlot(k pendingKey) string  { return "w:" + string(k) }
 
 // param is a parameter's type from its uses: what static calls pass, widened by what dynamic calls of its name pass.
 // Dynamic calls alone never type it: they may be meant for another class's method (decision 331).
@@ -354,6 +355,13 @@ func (g *typeGraph) param(k pendingKey, read bool) Type {
 		}
 		if n := g.nodes[dynSlot(k)]; n != nil {
 			d = n.t
+		}
+	}
+	if s == nil && g.resolved { // only uses holding untyped: they are its type
+		if read {
+			s = g.read(weakSlot(k))
+		} else if n := g.nodes[weakSlot(k)]; n != nil {
+			s = n.t
 		}
 	}
 	switch {
@@ -891,13 +899,17 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 		return v
 	case *parser.RangeNode:
 		return TClass{C: g.c.classes["Range"], Args: []Type{tgKnown(g.joinAll([]Type{g.eval(m, n.Left), g.eval(m, n.Right)}))}}
-	case *parser.KeywordHashNode:
+	case *parser.KeywordHashNode: // `f(a: 1)` or `["a" => 10]`: a Hash like a literal's, keys typed as they are written
+		var ks, vs []Type
 		for _, e := range n.Elements {
-			if a, ok := e.(*parser.AssocNode); ok {
-				g.eval(m, a.Value)
+			a, ok := e.(*parser.AssocNode)
+			if !ok {
+				g.eval(m, e)
+				return TClass{C: g.c.classes["Hash"], Args: []Type{TAny{}, TAny{}}} // a `**h` splat: its keys are h's
 			}
+			ks, vs = append(ks, g.eval(m, a.Key)), append(vs, g.eval(m, a.Value))
 		}
-		return TClass{C: g.c.classes["Hash"], Args: []Type{g.cls("Symbol"), TAny{}}}
+		return TClass{C: g.c.classes["Hash"], Args: []Type{tgKnown(g.joinAll(ks)), tgKnown(partJoinAll(vs))}}
 	case *parser.BreakNode, *parser.NextNode:
 		return nil
 	case *parser.RegularExpressionNode, *parser.InterpolatedRegularExpressionNode:
@@ -1094,7 +1106,7 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 			return TClass{C: g.c.classes["Array"], Args: []Type{g.cls("Integer")}}
 		}
 	}
-	e = twinFor(rc.C, e, n, len(positional(n, args)))
+	e = twinFor(rc.C, e, n, positional(n, args))
 	env := map[string]Type{"Self": recv}
 	open := false
 	for i, tp := range rc.C.TypeParams {
@@ -1151,7 +1163,7 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 		}
 	}
 	ret := e.M.Ret
-	if at := g.armRet(e.M, len(positional(n, args))); at != nil {
+	if at := g.armRet(e.M, positional(n, args)); at != nil {
 		ret = at
 	}
 	if ret == nil {
@@ -1285,6 +1297,8 @@ func (g *typeGraph) flowArgs(callee *Method, args []Type, dyn bool) { //nolint:c
 		}
 		switch {
 		case p.Pending == "":
+		case !dyn && a != nil && holdsAny(a) && callee.File != nil && !g.c.gemFile(callee.File):
+			g.flow(weakSlot(p.Pending), a) // a user parameter's use holding untyped is left out of its join (joinUses)
 		case !dyn:
 			if isAny(a) && !isUnknown(a) && g.cur != nil { // the report's root: which caller passed it untyped, and why that was
 				g.last = "untyped argument (" + g.last + ")"
@@ -2129,9 +2143,10 @@ func (g *typeGraph) setInInit(cls *Class, name string) bool {
 	return found
 }
 
-// armRet is the return of the first of m's overloads that takes argc arguments; nil when m has none or none fits.
-// ponytail: by count only; the compiler also matches each argument's class and literal value (decision 12).
-func (g *typeGraph) armRet(m *Method, argc int) (t Type) {
+// armRet is the return of the first of m's overloads its arguments fit, by count and each argument's class; nil when
+// m has none or none fits. ponytail: literal-value arms (decision 12) are matched by class only.
+func (g *typeGraph) armRet(m *Method, args []Type) (t Type) {
+	argc := len(args)
 	defer func() {
 		if recover() != nil { // resolveType reports an unknown name as a compile error
 			t = nil
@@ -2149,6 +2164,17 @@ func (g *typeGraph) armRet(m *Method, argc int) (t Type) {
 			continue
 		}
 		sc.methodTPs = arm.TypeParams
+		fitsAll := true
+		for i, a := range args {
+			pt := g.c.resolveType(arm.Params[i].Type, sc)
+			if a != nil && complete(a) && !holdsAny(a) && !mentionsVar(pt) && !isAny(pt) && !fits(a, pt) {
+				fitsAll = false
+				break
+			}
+		}
+		if !fitsAll {
+			continue
+		}
 		return g.c.resolveType(arm.Return, sc)
 	}
 	return nil
@@ -2156,8 +2182,21 @@ func (g *typeGraph) armRet(m *Method, argc int) (t Type) {
 
 // twinFor is the prelude definition a call's shape picks: `first` with no argument is `__first_0`, `each` with no
 // block `__each_enum`; e itself when the class has no such twin.
-func twinFor(cls *Class, e *entry, n *parser.CallNode, argc int) *entry {
+func twinFor(cls *Class, e *entry, n *parser.CallNode, args []Type) *entry {
+	argc := len(args)
 	base := "__" + overloadBase(e.M.Name) + "_"
+	if argc >= 1 && classTwins(e.M.Name) && !slices.ContainsFunc(callArgs(n), isSplat) { // `xs[1..2]` is `__idx_range` (decision 12)
+		if c, ok := stripOpt(args[0]).(TClass); ok {
+			if r := cls.lookup(base + snake(c.C.RubyName)); r != nil && argc >= requiredArgs(r.M) && argc <= len(r.M.Params) {
+				return r
+			}
+		}
+	}
+	if argc < requiredArgs(e.M) || argc > len(e.M.Params) && !slices.ContainsFunc(e.M.Params, func(p Param) bool { return p.Rest }) {
+		if r := cls.lookup(base + strconv.Itoa(argc)); r != nil { // a count the method cannot take: `__<name>_<count>`
+			return r
+		}
+	}
 	if argc == 0 && len(e.M.Params) > 0 {
 		if z := cls.lookup(base + "0"); z != nil {
 			return z
