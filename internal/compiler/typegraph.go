@@ -251,8 +251,15 @@ func retSlot(m *Method) string { return "r:" + walkKey(m) }
 func localSlot(m *Method, name string) string {
 	return "l:" + walkKey(m) + ":" + name
 }
-func ivarSlot(cls *Class, name string) string { return "i:" + cls.Name + name }
-func yieldSlot(m *Method, i int) string       { return "y:" + walkKey(m) + ":" + strconv.Itoa(i) }
+
+// ivarSlot is one slot for an ivar across a class's hierarchy: a subclass reads what its base's initialize wrote.
+func ivarSlot(cls *Class, name string) string {
+	for cls.Super != nil && !cls.Super.universal && !cls.IsModule {
+		cls = cls.Super
+	}
+	return "i:" + cls.Name + name
+}
+func yieldSlot(m *Method, i int) string { return "y:" + walkKey(m) + ":" + strconv.Itoa(i) }
 
 // evalMethod is one pass over m's body: its locals, ivar writes, calls' arguments and returns flow into their slots.
 func (g *typeGraph) evalMethod(m *Method) {
@@ -460,11 +467,7 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 		v := g.eval(m, n.Value)
 		g.flow(localSlot(m, n.Name), v)
 		g.assigned(n.Name, v, g.read(localSlot(m, n.Name)))
-		for _, p := range m.Params { // a parameter assigned in its body holds that value too
-			if p.Pending != "" && p.Name == n.Name && v != nil && (g.resolved || !holdsUnknown(v)) {
-				g.flow(paramSlot(p.Pending), eraseUnknown(v))
-			}
-		}
+		g.reassigned(m, n.Name, v)
 		return v
 	case *parser.LocalVariableOperatorWriteNode, *parser.LocalVariableOrWriteNode, *parser.LocalVariableAndWriteNode:
 		var name string
@@ -478,7 +481,11 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 			name, val = x.Name, x.Value
 		}
 		v := g.eval(m, val)
+		if op, ok := n.(*parser.LocalVariableOperatorWriteNode); ok { // `x += v`: the operator's result
+			v = g.send(m, &parser.CallNode{Location: op.Location, Name: op.BinaryOperator}, g.eval(m, &parser.LocalVariableReadNode{Location: op.Location, Name: name}), []Type{v})
+		}
 		g.flow(localSlot(m, name), v)
+		g.reassigned(m, name, v)
 		return g.read(localSlot(m, name))
 	case *parser.LocalVariableReadNode:
 		if t, ok := g.nar[n.Name]; ok {
@@ -489,6 +496,9 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 		}
 		if t := g.read(localSlot(m, n.Name)); t != nil {
 			return t
+		}
+		if g.resolved { // nothing typed it (a block parameter the graph does not follow): untyped, not absent
+			return g.gapOf("local nothing typed")
 		}
 		return nil
 	case *parser.InstanceVariableWriteNode:
@@ -651,10 +661,14 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 			return TClass{C: k.meta}
 		}
 		if t := g.read("k:" + constName(n)); t != nil {
-			return t
+			return eraseUnknownIf(g.resolved, t)
 		}
 		if _, k := g.lookupConstVal(m, n); k != nil {
-			return g.read("k:" + k.RubyName)
+			t := g.read("k:" + k.RubyName)
+			if t == nil && g.resolved {
+				return g.gapOf("constant never typed: " + k.RubyName)
+			}
+			return t
 		}
 		return g.gapOf("constant " + constName(n))
 	case *parser.CallNode:
@@ -725,7 +739,22 @@ func (g *typeGraph) call(m *Method, n *parser.CallNode) Type {
 	return t
 }
 
+// blockName is the name of m's `&block` parameter, "" when it has none.
+func blockName(m *Method) string {
+	if m.Node == nil || m.Node.Parameters == nil || m.Node.Parameters.Block == nil || m.Node.Parameters.Block.Name == nil {
+		return ""
+	}
+	return *m.Node.Parameters.Block.Name
+}
+
 func (g *typeGraph) call0(m *Method, n *parser.CallNode) Type {
+	if r, ok := n.Receiver.(*parser.LocalVariableReadNode); ok && r.Name == blockName(m) && (n.Name == "call" || n.Name == "()" || n.Name == "[]" || n.Name == "yield") {
+		for i, a := range callArgs(n) { // `block.call(x)` is `yield x`
+			g.flow(yieldSlot(m, i), g.eval(m, a))
+		}
+		g.last = "a block's value"
+		return TAny{}
+	}
 	var recv Type
 	if n.Receiver != nil {
 		recv = g.eval(m, n.Receiver)
@@ -767,7 +796,14 @@ func (g *typeGraph) send(m *Method, n *parser.CallNode, recv Type, args []Type) 
 		}
 		g.dynCall(m, n, args)
 		return g.gapOf("call on untyped " + g.rootOf(m, n.Receiver))
-	case TFunc, TNil, TOpt, TTuple, TVar, TVoid:
+	case TNil:
+		if nc := g.c.classes["NilClass"]; nc != nil && nc.lookup(n.Name) != nil {
+			return g.callOn(m, n, TClass{C: nc}, args)
+		}
+		if !g.resolved { // only nil so far: its other writes may not have been walked yet
+			return tgUnknown
+		}
+	case TFunc, TOpt, TTuple, TVar, TVoid:
 	}
 	if t, ok := intrinsic(g, n.Name, recv); ok {
 		return t
@@ -925,6 +961,15 @@ func (g *typeGraph) invoke(m, callee *Method, args []Type, n *parser.CallNode) T
 		}
 		g.eval(m, b.Body)
 	}
+	if ba, ok := n.Block.(*parser.BlockArgumentNode); ok { // `&block` handed on: what the callee yields, this method's block receives
+		if r, ok := ba.Expression.(*parser.LocalVariableReadNode); ok && r.Name == blockName(m) {
+			for i := range 6 {
+				if t := g.read(yieldSlot(callee, i)); t != nil {
+					g.flow(yieldSlot(m, i), t)
+				}
+			}
+		}
+	}
 	if !callee.inferRet && callee.Ret != nil {
 		if isAny(callee.Ret) {
 			g.last = "declared untyped return"
@@ -940,7 +985,7 @@ func (g *typeGraph) invoke(m, callee *Method, args []Type, n *parser.CallNode) T
 
 // flowArgs binds positional arguments as Ruby does: the leading parameters, then the post ones from the end, the rest
 // between. dyn is a call on an untyped receiver: it types what it passes and never untypes (noteDynUse).
-func (g *typeGraph) flowArgs(callee *Method, args []Type, dyn bool) {
+func (g *typeGraph) flowArgs(callee *Method, args []Type, dyn bool) { //nolint:cyclop // Ruby's argument binding, one case a parameter kind
 	var lead, posts []Param
 	var rest *Param
 	for i, p := range callee.Params {
@@ -964,8 +1009,14 @@ func (g *typeGraph) flowArgs(callee *Method, args []Type, dyn bool) {
 		case i < len(lead):
 			p = lead[i]
 		default:
+			if a == nil && g.resolved {
+				a = TAny{}
+			}
 			extra = append(extra, a)
 			continue
+		}
+		if a == nil && g.resolved { // a value nothing typed, passed all the same: the parameter cannot be narrower than it
+			a = g.gapOf("argument nothing typed")
 		}
 		if holdsUnknown(a) { // an empty literal nothing filled: not a use yet, and untyped once everything settled
 			if !g.resolved {
@@ -1510,6 +1561,8 @@ func intrinsic(g *typeGraph, name string, recv Type) (Type, bool) {
 	switch name {
 	case "raise", "fail", "exit", "abort", "throw":
 		return nil, true
+	case "__dir__", "__method__":
+		return TOpt{Elem: g.cls("String")}, true
 	case "is_a?", "kind_of?", "instance_of?", "respond_to?", "nil?", "==", "!=", "!", "equal?", "eql?", "frozen?", "block_given?", "===", "=~":
 		return g.cls("Boolean"), true
 	case "class":
@@ -1929,4 +1982,25 @@ func (g *typeGraph) sendByName(m *Method, n *parser.CallNode, rc TClass, ca []pa
 	}
 	walk(rc.C)
 	return TAny{}
+}
+
+func eraseUnknownIf(resolved bool, t Type) Type {
+	if resolved {
+		return eraseUnknown(t)
+	}
+	return t
+}
+
+// reassigned: a parameter assigned in its body holds that value too (`args += extra`, `opts = defaults.merge(opts)`).
+func (g *typeGraph) reassigned(m *Method, name string, v Type) {
+	for _, p := range m.Params {
+		if p.Pending == "" || strings.TrimLeft(p.Name, "*") != name || v == nil || !g.resolved && holdsUnknown(v) {
+			continue
+		}
+		v = eraseUnknown(v)
+		if p.Rest {
+			v = elemOf(v)
+		}
+		g.flow(paramSlot(p.Pending), v)
+	}
 }
