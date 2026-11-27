@@ -19,6 +19,7 @@ import (
 
 // tgNode is one slot of the graph: a parameter, a return, a local, an ivar or a yield.
 type tgNode struct {
+	from    string // file:line of the first typed flow into a parameter slot
 	t       Type
 	readers map[*Method]bool
 	evals   int
@@ -173,10 +174,24 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 			} else {
 				typed++
 			}
+			if n := g.nodes[paramSlot(p.Pending)]; n != nil && n.from != "" {
+				if inf.from == nil {
+					inf.from = map[pendingKey]string{}
+				}
+				inf.from[p.Pending] = n.from
+			}
+			if holdsUnion(t) && m.File != nil && !c.gemFile(m.File) {
+				inf.graphUnions = true
+			}
 			inf.types[p.Pending] = t
 		}
 	}
 	g.fillLambdas(inf)
+	for k, n := range g.nodes { // a stored block's self, from where it ran
+		if key, ok := strings.CutPrefix(k, "s:"); ok && n.t != nil && complete(n.t) && !holdsAny(n.t) {
+			inf.types[pendingKey(key)] = n.t
+		}
+	}
 	blocks := g.fillBlocks(inf)
 	if c.env.Timing {
 		fmt.Fprintf(os.Stderr, "rugaroo: typegraph only: %d block parameters; ", blocks)
@@ -284,8 +299,16 @@ func (g *typeGraph) flow(k string, t Type) {
 		t = TNil{}
 	}
 	n := g.node(k)
+	if n.t == nil && g.at != "" && strings.HasPrefix(k, "p:") && !isAny(t) && !isNil(t) {
+		n.from = g.at // the first call that typed it, for a mismatch's message
+	}
 	if show := os.Getenv("RUGAROO_TYPEGRAPH_SHOW"); show != "" && strings.Contains(k, show) && g.cur != nil { // debugging: each type flowing into a slot
 		fmt.Fprintf(os.Stderr, "rugaroo: typegraph flow %s <- %s in %s @%s [%s]\n", k, tgString(t), walkKey(g.cur), g.at, g.last)
+	}
+	if n.t != nil && g.noUnion(k) {
+		if j := tgJoin(n.t, t); holdsUnion(j) && !holdsUnion(n.t) && !holdsUnion(t) {
+			return // demoted (decision 150): a use with no common class is left out, its call reports the mismatch
+		}
 	}
 	var nt Type
 	switch {
@@ -499,7 +522,7 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 		old := g.nar
 		for _, s := range n.Body {
 			if m.File != nil {
-				g.at = m.File.Name + ":" + strconv.Itoa(m.File.line(s.GetLocation().StartOffset))
+				g.at = srcPos{m.File, m.File.line(s.GetLocation().StartOffset)}.String()
 			}
 			last = g.eval(m, s)
 			g.afterStmt(m, s)
@@ -610,6 +633,9 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 	case *parser.LocalVariableReadNode:
 		if t, ok := g.nar[n.Name]; ok {
 			return t
+		}
+		if n.Name == blockName(m) && m.Owner != nil { // the method's own &block: a Proc whose self is where it runs (decision 164)
+			return TFunc{Proc: true, Ret: TAny{}, SelfPending: selfKey(m)}
 		}
 		if t := g.paramType(m, n.Name); t != nil {
 			return t
@@ -910,6 +936,15 @@ func blockName(m *Method) string {
 }
 
 func (g *typeGraph) call0(m *Method, n *parser.CallNode) Type {
+	if ba, ok := n.Block.(*parser.BlockArgumentNode); ok && selfEvals[n.Name] && ba.Expression != nil { // `x.instance_eval(&blk)`: blk's self is x
+		if f, ok := stripOpt(g.eval(m, ba.Expression)).(TFunc); ok && f.SelfPending != "" {
+			self := g.self(m)
+			if n.Receiver != nil {
+				self = g.eval(m, n.Receiver)
+			}
+			g.flow(selfSlot(f.SelfPending), self)
+		}
+	}
 	if b, ok := n.Block.(*parser.BlockNode); ok && n.Receiver == nil && (n.Name == "lambda" || n.Name == "proc") && len(callArgs(n)) == 0 {
 		g.blockSeen[b] = true
 		var params *parser.ParametersNode
@@ -2427,6 +2462,9 @@ func (g *typeGraph) callLambda(f TFunc, name string, args []Type) (Type, bool) {
 	if name != "call" && name != "()" && name != "[]" && name != "yield" && name != "===" {
 		return nil, false
 	}
+	if f.SelfPending != "" && g.cur != nil { // `blk.call`: a stored block runs with the caller's self
+		g.flow(selfSlot(f.SelfPending), g.self(g.cur))
+	}
 	if f.Src == "" { // a function type the compiler declared (a discovered ivar, a signature): its result is declared
 		if f.Ret == nil || mentionsVar(f.Ret) || holdsVoid(f.Ret) {
 			return g.gapOf("a function type with no result"), true
@@ -2636,4 +2674,37 @@ func envOf(cls *Class, args []Type) map[string]Type {
 		}
 	}
 	return env
+}
+
+var selfEvals = map[string]bool{"instance_eval": true, "instance_exec": true, "class_eval": true, "module_eval": true,
+	"class_exec": true, "module_exec": true}
+
+func selfSlot(k pendingKey) string { return "s:" + string(k) }
+
+// noUnion reports a parameter slot whose union broke its method's body (decision 150).
+func (g *typeGraph) noUnion(k string) bool {
+	key, ok := strings.CutPrefix(k, "p:")
+	return ok && g.c.infer != nil && g.c.infer.noUnion[pendingKey(key)]
+}
+
+// checkUnionBodies tries the body of each user method with a union-typed parameter under the graph's types, and
+// demotes the unions of one that does not compile, as a round's collectUses does.
+func (c *Compiler) checkUnionBodies() {
+	for _, m := range c.userMethods() {
+		if c.gemFile(m.File) || !slices.ContainsFunc(m.Params, func(p Param) bool { return p.Pending != "" && holdsUnion(p.Type) }) {
+			continue
+		}
+		err := catchCompileError(func() {
+			c.inferRet(m)
+			if m.Owner == nil {
+				c.emitTopDef(m)
+			} else {
+				c.emitMethod(m)
+			}
+		})
+		c.out.Reset()
+		if err != nil {
+			c.demoteUnions(m)
+		}
+	}
 }

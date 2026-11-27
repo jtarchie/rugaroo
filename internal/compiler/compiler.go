@@ -421,6 +421,7 @@ type options struct {
 	generic      map[pendingKey]bool // RUGAROO_INFER_GENERIC: the parameters the final pass types with a type parameter (decision 503)
 	round        bool
 	graphOnly    bool // this round only solves the type graph (RUGAROO_TYPEGRAPH=only)
+	graphCheck   bool // and this one tries the bodies of user methods the graph gave a union parameter
 	inferDone    bool
 	seed         *Inference               // types from an earlier compile of these sources, updated by this one
 	allLibs      bool                     // load every prelude lib, required or not (the stub generator, decision 154)
@@ -536,6 +537,25 @@ type compileFn func(context.Context, fs.FS, []Source, *options, bool) ([]byte, e
 
 // graphPass links the program and types its parameters from the graph, in place of the rounds.
 func graphPass(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options, compile compileFn) error {
+	for range maxGraphRepairs {
+		err := graphSolve(ctx, preludeFS, sources, opts, compile)
+		if err != nil || !opts.infer.graphUnions {
+			return err
+		}
+		// a user parameter the graph typed as a union: its methods' bodies are tried once under the graph's types, and
+		// a union that breaks one is joined without unions in the next solve, as the rounds do (decision 150)
+		opts.infer.graphUnions, opts.graphCheck = false, true
+		demoted := len(opts.infer.noUnion)
+		_ = graphSolve(ctx, preludeFS, sources, opts, compile)
+		opts.graphCheck = false
+		if len(opts.infer.noUnion) == demoted {
+			return nil
+		}
+	}
+	return nil
+}
+
+func graphSolve(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options, compile compileFn) error {
 	inferDone := opts.inferDone
 	opts.round, opts.graphOnly, opts.inferDone = true, true, false
 	_, err := compile(ctx, preludeFS, sources, opts, false)
@@ -713,6 +733,11 @@ func compileOnce(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 
 // roundPass is what an inference round does once the program is linked: its uses, or the graph's types in their place.
 func (c *Compiler) roundPass(opts *options, tick func(string)) error {
+	if opts.graphCheck {
+		c.checkUnionBodies()
+		tick("graph-check")
+		return errInferRound
+	}
 	if opts.graphOnly {
 		c.fillFromGraph(opts.infer)
 		tick("graph")
