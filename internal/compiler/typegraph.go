@@ -88,7 +88,28 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 			inf.types[p.Pending] = t
 		}
 	}
+	blocks := 0
+	for _, m := range g.methods { // what each method yields types its block's parameters (decision 146's keys)
+		if m.Block == nil {
+			continue
+		}
+		for i, k := range m.Block.Pending {
+			if k == "" {
+				continue
+			}
+			var t Type = TAny{}
+			if n := g.nodes[yieldSlot(m, i)]; n != nil && n.t != nil {
+				t = eraseUnknown(n.t)
+			}
+			if !complete(t) || mentionsVar(t) || isNil(t) || holdsVoid(t) {
+				t = TAny{}
+			}
+			inf.types[k] = t
+			blocks++
+		}
+	}
 	if c.env.Timing {
+		fmt.Fprintf(os.Stderr, "rugaroo: typegraph only: %d block parameters; ", blocks)
 		fmt.Fprintf(os.Stderr, "rugaroo: typegraph only: %d parameters typed, %d untyped, %d evaluations, %v\n", typed, untyped, steps, took.Round(time.Millisecond))
 	}
 }
@@ -373,6 +394,9 @@ func tgJoin(a, b Type) Type {
 		}
 	}
 	if j, ok := join(a, b); ok {
+		if u, isU := stripOpt(j).(TUnion); isU && slices.ContainsFunc(u.Members, holdsAny) {
+			return TAny{} // a union member holding untyped is a Go type no value of another instantiation matches
+		}
 		return j
 	}
 	return TAny{}
@@ -905,6 +929,19 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 	if open {
 		g.fill(m, n, rc, env)
 	}
+	if ba, ok := n.Block.(*parser.BlockArgumentNode); ok && e.M.Block != nil { // `&block` handed to a core method: its block signature is what this method yields
+		if r, ok := ba.Expression.(*parser.LocalVariableReadNode); ok && r.Name == blockName(m) {
+			ps := e.M.Block.Params
+			if tt, ok := firstType(ps).(TTuple); ok && len(ps) == 1 { // Hash#each yields one [K, V]: a block takes it as two
+				ps = tt.Elems
+			}
+			for i, bp := range ps {
+				if t := subst(bp, env); !mentionsVar(t) {
+					g.flow(yieldSlot(m, i), t)
+				}
+			}
+		}
+	}
 	if b, ok := n.Block.(*parser.BlockNode); ok && e.M.Block != nil {
 		bt := g.block(m, b, e.M.Block, env)
 		if e.M.Block.Ret != nil && bt != nil {
@@ -936,9 +973,13 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 // block evaluates a block literal with its parameters typed from the method's block signature, and answers its value.
 func (g *typeGraph) block(m *Method, b *parser.BlockNode, sig *BlockSig, env map[string]Type) Type {
 	if bp, ok := b.Parameters.(*parser.BlockParametersNode); ok && bp.Parameters != nil {
+		ps := sig.Params
+		if tt, ok := firstType(ps).(TTuple); ok && len(ps) == 1 && len(bp.Parameters.Requireds) > 1 { // `|k, v|` over one yielded pair
+			ps = tt.Elems
+		}
 		for i, r := range bp.Parameters.Requireds {
-			if rp, ok := r.(*parser.RequiredParameterNode); ok && i < len(sig.Params) {
-				t := subst(sig.Params[i], env)
+			if rp, ok := r.(*parser.RequiredParameterNode); ok && i < len(ps) {
+				t := subst(ps[i], env)
 				if mentionsVar(t) {
 					t = TAny{}
 				}

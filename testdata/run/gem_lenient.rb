@@ -56,6 +56,7 @@ require "eqlnodish"
 require "fetchish"
 require "kwdefish"
 require "hashsubsetish"
+require "wrapcfg"
 p Foo::ORDERINGS
 p Foo::FLAGS
 p Foo::RETURN_IN_ORDER
@@ -260,3 +261,7 @@ p Fetchish.reverse([:>=, 1].first), Fetchish.reverse([:!=, 1].first), Fetchish.r
 kw_node = { node: Kwdefish::Node.new("if"), size: 1 }[:node] # untyped, as rubocop's AST node is
 kw_extra = [7, 8]
 p Kwdefish.report(kw_node, *kw_extra) { |n| n + 1 }, Kwdefish.report(kw_node, 1, span: Kwdefish::Span.new(1, 2)), Kwdefish.report(kw_node, span: Kwdefish::Span.new(3, 4))
+# a parameter holding a wrapper or a Hash of anything: each member of what it holds is reached (type graph)
+cfg_check = Wrapcheck.new(Wrapcfg.new({ "Style" => { "Enabled" => "pending", "Max" => 3 }, "Top" => "x" }))
+cfg_check.validate
+p cfg_check.seen
