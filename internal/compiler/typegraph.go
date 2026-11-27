@@ -38,6 +38,7 @@ type typeGraph struct {
 	callWhy  map[*parser.CallNode]string
 	inInit   map[string]bool // class+ivar: initialize assigns it
 	resolved bool
+	writers  map[string][]*Class
 	nar      map[string]Type // what a nil check or an is_a? holds for a local or ivar at this point of the walk
 	main     []*Method       // the top-level bodies, evaluated as methods with no owner
 }
@@ -176,6 +177,9 @@ func (g *typeGraph) flow(k string, t Type) {
 		return
 	}
 	n := g.node(k)
+	if show := os.Getenv("RUGAROO_TYPEGRAPH_SHOW"); show != "" && strings.Contains(k, show) && g.cur != nil { // debugging: each type flowing into a slot
+		fmt.Fprintf(os.Stderr, "rugaroo: typegraph flow %s <- %s in %s\n", k, tgString(t), walkKey(g.cur))
+	}
 	var nt Type
 	switch {
 	case n.t == nil:
@@ -947,6 +951,11 @@ func (g *typeGraph) dynCall(m *Method, n *parser.CallNode, args []Type) {
 		return
 	}
 	pos := positional(n, args)
+	if ivar, ok := strings.CutSuffix(n.Name, "="); ok && len(pos) == 1 && pos[0] != nil && !isAny(pos[0]) && !holdsUnknown(pos[0]) {
+		for _, cls := range g.attrWriters()[n.Name] { // `x.value = v` on an untyped x writes every class's @value
+			g.flow(ivarSlot(cls, "@"+ivar), pos[0])
+		}
+	}
 	for _, cm := range g.c.gemMethodsNamed(n.Name) {
 		np := 0
 		rest := false
@@ -1461,6 +1470,12 @@ func (g *typeGraph) attrCall(e *entry, args []Type) (Type, bool) {
 	if e.M.Kind != kindAttrReader {
 		return nil, false
 	}
+	if !e.M.inferRet && e.M.Ret != nil && !mentionsVar(e.M.Ret) { // a signature declares it
+		if isAny(e.M.Ret) {
+			g.last = "attr declared untyped: " + e.Owner.RubyName + "#" + e.M.Name
+		}
+		return e.M.Ret, true
+	}
 	if t := g.ivar(e.Owner, "@"+e.M.Name); t != nil {
 		return t, true
 	}
@@ -1631,7 +1646,7 @@ func (g *typeGraph) fill(m *Method, n *parser.CallNode, rc TClass, env map[strin
 	args := slices.Clone(rc.Args)
 	changed := false
 	for i, tp := range rc.C.TypeParams {
-		if t, ok := env[tp]; ok && isUnknown(args[i]) && t != nil && complete(t) && !mentionsVar(t) && !isNil(t) {
+		if t, ok := env[tp]; ok && isUnknown(args[i]) && t != nil && !holdsUnknown(t) && complete(t) && !mentionsVar(t) && !isNil(t) {
 			args[i], changed = t, true
 		}
 	}
@@ -1643,7 +1658,11 @@ func (g *typeGraph) fill(m *Method, n *parser.CallNode, rc TClass, env map[strin
 	case *parser.LocalVariableReadNode:
 		for _, p := range m.Params {
 			if strings.TrimLeft(p.Name, "*&") == r.Name {
-				if p.Pending != "" {
+				switch {
+				case p.Pending == "":
+				case p.Rest && len(args) == 1: // a rest parameter's slot is what it holds
+					g.flow(paramSlot(p.Pending), args[0])
+				case !p.Rest:
 					g.flow(paramSlot(p.Pending), t)
 				}
 				return
@@ -1761,4 +1780,19 @@ func partJoinAll(ts []Type) Type {
 		}
 	}
 	return out
+}
+
+// attrWriters indexes the program's attr writers by name.
+func (g *typeGraph) attrWriters() map[string][]*Class {
+	if g.writers == nil {
+		g.writers = map[string][]*Class{}
+		for _, cls := range g.c.classList {
+			for _, m := range cls.MethodList {
+				if m.Kind == kindAttrWriter && m.Owner == cls && (m.File == nil || !m.File.isPrelude()) {
+					g.writers[m.Name] = append(g.writers[m.Name], cls)
+				}
+			}
+		}
+	}
+	return g.writers
 }
