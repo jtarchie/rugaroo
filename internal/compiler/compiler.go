@@ -559,6 +559,10 @@ func graphSolve(ctx context.Context, preludeFS fs.FS, sources []Source, opts *op
 	inferDone := opts.inferDone
 	opts.round, opts.graphOnly, opts.inferDone = true, true, false
 	_, err := compile(ctx, preludeFS, sources, opts, false)
+	for i := 0; errors.Is(err, errNeedInstances) && i < maxInstanceRestarts; i++ {
+		opts.instRestarts++
+		_, err = compile(ctx, preludeFS, sources, opts, false)
+	}
 	opts.round, opts.graphOnly, opts.inferDone = false, false, inferDone
 	opts.infer.settling, opts.infer.resolved = true, true
 	if errors.Is(err, errInferRound) {
@@ -741,6 +745,9 @@ func (c *Compiler) roundPass(opts *options, tick func(string)) error {
 	if opts.graphOnly {
 		c.fillFromGraph(opts.infer)
 		tick("graph")
+		if c.instMissing { // the graph named a generic instance this compile lacks: the pass runs again with it
+			return errNeedInstances
+		}
 		return errInferRound
 	}
 	c.inferenceRound(opts, tick)

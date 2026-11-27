@@ -210,6 +210,9 @@ func (c *Compiler) solveTypeGraph() (*typeGraph, time.Duration, int) {
 		}
 	}
 	for _, m := range c.allMethods() {
+		if m.Owner != nil && m.Owner.isTemplate() { // a template is never compiled: its instances are (decision 308)
+			continue
+		}
 		if m.Kind == kindDef && m.Node != nil && m.Node.Body != nil && m.File != nil && (!m.File.isPrelude() || pendingFiles[m.File]) {
 			g.methods = append(g.methods, m)
 			g.enqueue(m)
@@ -1057,6 +1060,13 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 	}
 	if rc.C.metaOf != nil && n.Name == "new" && !ownNew { // Foo.new: initialize's parameters, an instance
 		inst := rc.C.metaOf
+		if inst.isTemplate() { // the instance the compiler built for these arguments (decision 308)
+			ic := g.instanceFor(m, inst, args, n)
+			if ic == nil { // an open `X.new`: later calls bind its arguments (decision 310)
+				return TClass{C: inst, Args: slices.Repeat([]Type{tgUnknown}, len(inst.TypeParams))}
+			}
+			inst = ic
+		}
 		if e := inst.lookup("initialize"); e != nil && e.M.File != nil && (!e.M.File.isPrelude() || slices.ContainsFunc(e.M.Params, func(p Param) bool { return p.Pending != "" })) {
 			if e.M.File.isPrelude() {
 				g.preludePending[e.M] = true
@@ -1077,6 +1087,9 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 			g.newBlock(m, b, inst, out)
 		}
 		return out
+	}
+	if rc.C.isTemplate() {
+		return g.templateCall(m, n, rc, args)
 	}
 	e := rc.C.lookup(n.Name)
 	if e == nil && rc.C.RubyName == "String" && (stringMutators[n.Name] || strings.HasSuffix(n.Name, "!") && rc.C.lookup(strings.TrimSuffix(n.Name, "!")) != nil) {
@@ -2855,4 +2868,79 @@ func (g *typeGraph) numericMix(rc TClass, name string, args []Type) (Type, bool)
 		return a, true
 	}
 	return nil, false
+}
+
+// instanceFor is the instance of template tmpl a `tmpl.new(args)` in m builds, when the compiler made one: a helper's is
+// its outer instance's arguments (decision 311), else what initialize's parameters bind from the arguments.
+func (g *typeGraph) instanceFor(m *Method, tmpl *Class, args []Type, n *parser.CallNode) *Class {
+	if tmpl.helperOf != nil && m.Owner != nil {
+		if targs := helperArgs(tmpl, m.Owner); targs != nil {
+			return g.inst(tmpl, targs, m)
+		}
+	}
+	e := tmpl.lookup("initialize")
+	if e == nil {
+		return nil
+	}
+	env := map[string]Type{}
+	pos := positionalFor(e.M, n, args)
+	for i, p := range e.M.Params {
+		if i < len(pos) && p.Type != nil && pos[i] != nil && complete(pos[i]) && !holdsUnknown(pos[i]) {
+			unify(p.Type, pos[i], env)
+		}
+	}
+	targs := make([]Type, len(tmpl.TypeParams))
+	for i, tp := range tmpl.TypeParams {
+		t, ok := env[tp]
+		if !ok || mentionsVar(t) {
+			return nil
+		}
+		targs[i] = t
+	}
+	return g.inst(tmpl, targs, m)
+}
+
+// inst is tmpl's instance at args; one the compile has not made is requested, and the graph's pass runs again with it
+// (decision 308's restart).
+func (g *typeGraph) inst(tmpl *Class, args []Type, m *Method) (ic *Class) {
+	if ic = g.c.insts[instKey(tmpl, args)]; ic != nil {
+		return ic
+	}
+	defer func() {
+		if recover() != nil { // instOf reports polymorphic recursion as a compile error: the graph only skips it
+			ic = nil
+		}
+	}()
+	var at srcPos
+	if m.File != nil && m.Node != nil {
+		at = srcPos{m.File, m.File.line(m.Node.Location.StartOffset)}
+	}
+	return g.c.instOf(tmpl, args, at)
+}
+
+// templateCall is a call on a value typed as a template: its instance's method once the arguments are closed; on an
+// open one, the call's arguments bind the template's parameters into the variable that holds it (decision 310).
+func (g *typeGraph) templateCall(m *Method, n *parser.CallNode, rc TClass, args []Type) Type {
+	if len(rc.Args) == len(rc.C.TypeParams) && !slices.ContainsFunc(rc.Args, func(a Type) bool { return a == nil || holdsUnknown(a) || !complete(a) }) {
+		if ic := g.inst(rc.C, rc.Args, m); ic != nil {
+			return g.callOn(m, n, TClass{C: ic}, args)
+		}
+		return g.gapOf("no instance yet " + instKey(rc.C, rc.Args))
+	}
+	e := rc.C.lookup(n.Name)
+	if e == nil {
+		return g.gapOf("no method " + rc.C.RubyName + "#" + n.Name)
+	}
+	env := map[string]Type{}
+	pos := positionalFor(e.M, n, args)
+	for i, p := range e.M.Params {
+		if i < len(pos) && p.Type != nil && pos[i] != nil && complete(pos[i]) && !holdsUnknown(pos[i]) {
+			unify(p.Type, pos[i], env)
+		}
+	}
+	if len(rc.Args) != len(rc.C.TypeParams) {
+		rc.Args = slices.Repeat([]Type{tgUnknown}, len(rc.C.TypeParams))
+	}
+	g.fill(m, n, rc, env)
+	return tgUnknown
 }
