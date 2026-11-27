@@ -1052,7 +1052,7 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 		return g.sendByName(m, n, rc, ca, args)
 	}
 	ownNew := false
-	if e := rc.C.lookup("new"); e != nil && e.Owner != nil && e.Owner.metaOf != nil && e.M.Kind == kindDef && e.M.File != nil && e.M.File.isPrelude() { // the core class's own `def self.new` (Hash, OptionParser) // a class with its own `def self.new` (OptionParser): a call like any other
+	if e := rc.C.lookup("new"); e != nil && e.Owner != nil && e.Owner.metaOf != nil && e.M.File != nil && e.M.File.isPrelude() { // the core class's own `def self.new` (Hash, OptionParser) // a class with its own `def self.new` (OptionParser): a call like any other
 		ownNew = true
 	}
 	if rc.C.metaOf != nil && n.Name == "new" && !ownNew { // Foo.new: initialize's parameters, an instance
@@ -1110,6 +1110,9 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 		return g.joinAll(ts)
 	}
 	if t, ok := g.attrCall(e, args); ok {
+		return t
+	}
+	if t, ok := g.numericMix(rc, n.Name, args); ok {
 		return t
 	}
 	if slices.ContainsFunc(e.M.Params, func(p Param) bool { return p.Pending != "" }) { // a core method typed from use (Observable#add_observer)
@@ -2821,4 +2824,31 @@ func (g *typeGraph) noteWhy(inf *inference, k pendingKey) {
 		r = "no typed use reached it"
 	}
 	inf.why[k] = "the type graph left it untyped: " + r
+}
+
+var mixedArith = map[string]bool{"+": true, "-": true, "*": true, "/": true, "%": true, "**": true, "modulo": true, "fdiv": true, "div": true}
+
+// numericMix is the compiler's numericMix: Integer and Float operands give a Float (div an Integer), an Integer or Float
+// with a union of them gives that union.
+func (g *typeGraph) numericMix(rc TClass, name string, args []Type) (Type, bool) {
+	if !mixedArith[name] || len(args) != 1 || args[0] == nil || !isNumeric(rc) {
+		return nil, false
+	}
+	a := stripOpt(args[0])
+	if !isNumeric(a) || typeEq(a, rc) {
+		return nil, false
+	}
+	if name == "div" {
+		return g.cls("Integer"), true
+	}
+	if isClass(a, "Float") || isClass(rc, "Float") {
+		if isUnion(a) {
+			return a, true
+		}
+		return g.cls("Float"), true
+	}
+	if isUnion(a) {
+		return a, true
+	}
+	return nil, false
 }
