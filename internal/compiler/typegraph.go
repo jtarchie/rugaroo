@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/rugaroo/internal/rbs"
 )
 
 // RUGAROO_TYPEGRAPH spike: does Crystal-style propagation with a cheap evaluator agree with codegen-driven inference?
@@ -24,25 +25,29 @@ type tgNode struct {
 }
 
 type typeGraph struct {
-	c         *Compiler
-	nodes     map[string]*tgNode
-	queue     []*Method
-	queued    map[*Method]bool
-	evals     map[*Method]int
-	cur       *Method
-	gaps      map[string]int
-	methods   []*Method
-	last      string             // the latest gap: why the next slot to turn untyped did (a guess, for the report)
-	whyAny    map[string]string  // each untyped slot's
-	bodies    map[string]*Method // a class body inside a top-level body, as a method of the class's metaclass
-	callWhy   map[*parser.CallNode]string
-	inInit    map[string]bool // class+ivar: initialize assigns it
-	resolved  bool
-	writers   map[string][]*Class
-	blockSeen map[*parser.BlockNode]bool // blocks a call rule walked, in the call being evaluated
-	at        string                     // file:line of the statement being evaluated (the report)
-	nar       map[string]Type            // what a nil check or an is_a? holds for a local or ivar at this point of the walk
-	main      []*Method                  // the top-level bodies, evaluated as methods with no owner
+	c          *Compiler
+	nodes      map[string]*tgNode
+	queue      []*Method
+	queued     map[*Method]bool
+	evals      map[*Method]int
+	cur        *Method
+	gaps       map[string]int
+	methods    []*Method
+	last       string             // the latest gap: why the next slot to turn untyped did (a guess, for the report)
+	whyAny     map[string]string  // each untyped slot's
+	bodies     map[string]*Method // a class body inside a top-level body, as a method of the class's metaclass
+	callWhy    map[*parser.CallNode]string
+	inInit     map[string]bool // class+ivar: initialize assigns it
+	resolved   bool
+	writers    map[string][]*Method
+	blockSeen  map[*parser.BlockNode]bool // blocks a call rule walked, in the call being evaluated
+	at         string                     // file:line of the statement being evaluated (the report)
+	lambdas    map[lambdaSrc]int          // lambda literals seen: how many parameters each takes
+	lambdaArgc map[lambdaSrc]map[int]bool
+	lamAlias   map[lambdaSrc]lambdaSrc
+	lamIn      map[lambdaSrc]*Method // the method each lambda literal is written in
+	nar        map[string]Type       // what a nil check or an is_a? holds for a local or ivar at this point of the walk
+	main       []*Method             // the top-level bodies, evaluated as methods with no owner
 }
 
 const tgMaxEvals = 40 // a method re-evaluated this often widens its slots to untyped: a finite lattice in practice
@@ -150,14 +155,14 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 		inf.types = map[pendingKey]Type{}
 	}
 	typed, untyped := 0, 0
-	for _, m := range g.methods {
+	for _, m := range g.pendingMethods() {
 		for _, p := range m.Params {
 			pt := g.param(p.Pending, false)
 			if p.Pending == "" || pt == nil {
 				continue
 			}
 			t := eraseUnknown(pt)
-			if !complete(t) || mentionsVar(t) || isNil(t) || holdsVoid(t) {
+			if !complete(t) || mentionsVar(t) || isNil(t) || holdsVoid(t) || holdsFunc(t) {
 				t = TAny{}
 			}
 			if w, ok := inf.graphKeep[p.Pending]; ok { // a final pass widened it: that stands
@@ -171,26 +176,8 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 			inf.types[p.Pending] = t
 		}
 	}
-	blocks := 0
-	for _, m := range g.methods { // what each method yields types its block's parameters (decision 146's keys)
-		if m.Block == nil {
-			continue
-		}
-		for i, k := range m.Block.Pending {
-			if k == "" {
-				continue
-			}
-			var t Type = TAny{}
-			if n := g.nodes[yieldSlot(m, i)]; n != nil && n.t != nil {
-				t = eraseUnknown(n.t)
-			}
-			if !complete(t) || mentionsVar(t) || isNil(t) || holdsVoid(t) {
-				t = TAny{}
-			}
-			inf.types[k] = t
-			blocks++
-		}
-	}
+	g.fillLambdas(inf)
+	blocks := g.fillBlocks(inf)
 	if c.env.Timing {
 		fmt.Fprintf(os.Stderr, "rugaroo: typegraph only: %d block parameters; ", blocks)
 		fmt.Fprintf(os.Stderr, "rugaroo: typegraph only: %d parameters typed, %d untyped, %d evaluations, %v\n", typed, untyped, steps, took.Round(time.Millisecond))
@@ -198,7 +185,7 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 }
 
 func (c *Compiler) solveTypeGraph() (*typeGraph, time.Duration, int) {
-	g := &typeGraph{c: c, nodes: map[string]*tgNode{}, queued: map[*Method]bool{}, evals: map[*Method]int{}, gaps: map[string]int{}, whyAny: map[string]string{}, bodies: map[string]*Method{}, callWhy: map[*parser.CallNode]string{}, inInit: map[string]bool{}, blockSeen: map[*parser.BlockNode]bool{}}
+	g := &typeGraph{c: c, nodes: map[string]*tgNode{}, queued: map[*Method]bool{}, evals: map[*Method]int{}, gaps: map[string]int{}, whyAny: map[string]string{}, bodies: map[string]*Method{}, callWhy: map[*parser.CallNode]string{}, inInit: map[string]bool{}, blockSeen: map[*parser.BlockNode]bool{}, lambdas: map[lambdaSrc]int{}, lambdaArgc: map[lambdaSrc]map[int]bool{}, lamAlias: map[lambdaSrc]lambdaSrc{}, lamIn: map[lambdaSrc]*Method{}}
 	for _, m := range c.allMethods() {
 		if m.Kind == kindDef && m.Node != nil && m.Node.Body != nil && m.File != nil && !m.File.isPrelude() {
 			g.methods = append(g.methods, m)
@@ -225,6 +212,8 @@ func (c *Compiler) solveTypeGraph() (*typeGraph, time.Duration, int) {
 			g.whyAny[paramSlot(k)] = "its method did not compile with it typed"
 		}
 	}
+	tgAlias = g.alias
+	defer func() { tgAlias = nil }()
 	run := func() {
 		for len(g.queue) > 0 {
 			m := g.queue[0]
@@ -242,7 +231,7 @@ func (c *Compiler) solveTypeGraph() (*typeGraph, time.Duration, int) {
 	}
 	run()
 	took := time.Since(start)
-	for _, m := range g.methods { // each parameter's slot now holds its final type, dynamic uses joined in
+	for _, m := range g.pendingMethods() { // each parameter's slot now holds its final type, dynamic uses joined in
 		for _, p := range m.Params {
 			if t := g.param(p.Pending, false); p.Pending != "" && t != nil {
 				g.node(paramSlot(p.Pending)).t = t
@@ -296,7 +285,7 @@ func (g *typeGraph) flow(k string, t Type) {
 	}
 	n := g.node(k)
 	if show := os.Getenv("RUGAROO_TYPEGRAPH_SHOW"); show != "" && strings.Contains(k, show) && g.cur != nil { // debugging: each type flowing into a slot
-		fmt.Fprintf(os.Stderr, "rugaroo: typegraph flow %s <- %s in %s\n", k, tgString(t), walkKey(g.cur))
+		fmt.Fprintf(os.Stderr, "rugaroo: typegraph flow %s <- %s in %s @%s [%s]\n", k, tgString(t), walkKey(g.cur), g.at, g.last)
 	}
 	var nt Type
 	switch {
@@ -460,6 +449,14 @@ var tgUnknown = TAny{Unknown: true} // an empty literal's element: whatever is s
 
 // tgJoin is join with containers joined part by part, so `[]` and an Array of Foo are an Array of Foo.
 func tgJoin(a, b Type) Type {
+	if j, ok := tupleJoin(a, b); ok {
+		return j
+	}
+	if fa, ok := a.(TFunc); ok && fa.Src != "" && tgAlias != nil {
+		if fb, ok := b.(TFunc); ok && fb.Src != "" { // two lambdas one slot holds are one function type (the compiler's procAlias)
+			return TFunc{Proc: true, Src: tgAlias(fa.Src, fb.Src), Ret: TAny{}}
+		}
+	}
 	ca, ok1 := a.(TClass)
 	cb, ok2 := b.(TClass)
 	if ok1 && ok2 && ca.C == cb.C && len(ca.Args) == len(cb.Args) && len(ca.Args) > 0 {
@@ -562,6 +559,9 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 		if len(n.Elements) == 0 {
 			return TClass{C: g.c.classes["Array"], Args: []Type{tgUnknown}}
 		}
+		if tt, ok := tupleOf(n, ts); ok {
+			return tt
+		}
 		return TClass{C: g.c.classes["Array"], Args: []Type{tgKnown(g.joinAll(ts))}}
 	case *parser.SplatNode: // an argument: where its elements land is the call's business (untypeParams)
 		g.eval(m, n.Expression)
@@ -582,6 +582,9 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 		return TClass{C: g.c.classes["Hash"], Args: []Type{tgKnown(g.joinAll(ks)), tgKnown(partJoinAll(vs))}}
 	case *parser.LocalVariableWriteNode:
 		v := g.eval(m, n.Value)
+		if at := g.annotated(m, n); at != nil { // `x = [...] #: Array[untyped]`: the annotation is the local's type
+			v = at
+		}
 		g.flow(localSlot(m, n.Name), v)
 		g.assigned(n.Name, v, g.read(localSlot(m, n.Name)))
 		g.reassigned(m, n.Name, v)
@@ -676,6 +679,12 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 		}
 		_, neg := g.facts(m, n.Left)
 		return g.joinAll([]Type{l, g.under(neg, func() Type { return g.eval(m, n.Right) })})
+	case *parser.LambdaNode:
+		var params *parser.ParametersNode
+		if bp, ok := n.Parameters.(*parser.BlockParametersNode); ok {
+			params = bp.Parameters
+		}
+		return g.lambda(m, n, params, n.Body)
 	case *exprNode: // a node the compiler already typed in a rewrite
 		if n.e.typ != nil {
 			return n.e.typ
@@ -820,9 +829,32 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 		return g.cls("Symbol")
 	case *parser.MultiWriteNode:
 		v := g.eval(m, n.Value)
-		for _, t := range n.Lefts {
-			if lw, ok := t.(*parser.LocalVariableTargetNode); ok {
-				g.flow(localSlot(m, lw.Name), elemOf(v))
+		var each []Type
+		if an, ok := n.Value.(*parser.ArrayNode); ok && len(an.Elements) == len(n.Lefts) && !slices.ContainsFunc(an.Elements, isSplat) {
+			each = make([]Type, len(an.Elements)) // `a, b = x, y`: each target its own value
+			for i, e := range an.Elements {
+				each[i] = g.eval(m, e)
+			}
+		}
+		for i, t := range n.Lefts {
+			et := elemOf(v)
+			if tt, ok := stripOpt(v).(TTuple); ok && i < len(tt.Elems) && n.Rest == nil { // a pair unpacks by position
+				et = tt.Elems[i]
+			}
+			if v == nil {
+				et = nil
+			}
+			if each != nil {
+				et = each[i]
+			}
+			switch lw := t.(type) {
+			case *parser.LocalVariableTargetNode:
+				g.flow(localSlot(m, lw.Name), et)
+				g.reassigned(m, lw.Name, et)
+			case *parser.InstanceVariableTargetNode:
+				if m.Owner != nil {
+					g.flow(ivarSlot(m.Owner, lw.Name), et)
+				}
 			}
 		}
 		return v
@@ -878,6 +910,14 @@ func blockName(m *Method) string {
 }
 
 func (g *typeGraph) call0(m *Method, n *parser.CallNode) Type {
+	if b, ok := n.Block.(*parser.BlockNode); ok && n.Receiver == nil && (n.Name == "lambda" || n.Name == "proc") && len(callArgs(n)) == 0 {
+		g.blockSeen[b] = true
+		var params *parser.ParametersNode
+		if bp, ok := b.Parameters.(*parser.BlockParametersNode); ok {
+			params = bp.Parameters
+		}
+		return g.lambda(m, n, params, b.Body)
+	}
 	if r, ok := n.Receiver.(*parser.LocalVariableReadNode); ok && r.Name == blockName(m) && (n.Name == "call" || n.Name == "()" || n.Name == "[]" || n.Name == "yield") {
 		for i, a := range callArgs(n) { // `block.call(x)` is `yield x`
 			g.flow(yieldSlot(m, i), g.eval(m, a))
@@ -926,6 +966,10 @@ func (g *typeGraph) send(m *Method, n *parser.CallNode, recv Type, args []Type) 
 		}
 		g.dynCall(m, n, args)
 		return g.gapOf("call on untyped " + g.rootOf(m, n.Receiver))
+	case TFunc:
+		if t, ok := g.callLambda(r, n.Name, args); ok {
+			return t
+		}
 	case TNil:
 		if nc := g.c.classes["NilClass"]; nc != nil && nc.lookup(n.Name) != nil {
 			return g.callOn(m, n, TClass{C: nc}, args)
@@ -933,7 +977,9 @@ func (g *typeGraph) send(m *Method, n *parser.CallNode, recv Type, args []Type) 
 		if !g.resolved { // only nil so far: its other writes may not have been walked yet
 			return tgUnknown
 		}
-	case TFunc, TOpt, TTuple, TVar, TVoid:
+	case TTuple: // a pair answers Array's methods on the Array of its fields
+		return g.callOn(m, n, TClass{C: g.c.classes["Array"], Args: []Type{tgKnown(partJoinAll(r.Elems))}}, args)
+	case TOpt, TVar, TVoid:
 	}
 	if t, ok := intrinsic(g, n.Name, recv); ok {
 		return t
@@ -1237,8 +1283,11 @@ func (g *typeGraph) dynCall(m *Method, n *parser.CallNode, args []Type) {
 	}
 	pos := positional(n, args)
 	if ivar, ok := strings.CutSuffix(n.Name, "="); ok && len(pos) == 1 && pos[0] != nil && !isAny(pos[0]) && !holdsUnknown(pos[0]) {
-		for _, cls := range g.attrWriters()[n.Name] { // `x.value = v` on an untyped x writes every class's @value
-			g.flow(ivarSlot(cls, "@"+ivar), pos[0])
+		for _, w := range g.attrWriters()[n.Name] { // `x.value = v` on an untyped x writes every class's @value
+			g.flow(ivarSlot(w.Owner, "@"+ivar), pos[0])
+			if len(w.Params) == 1 && w.Params[0].Pending != "" {
+				g.flow(dynSlot(w.Params[0].Pending), pos[0])
+			}
 		}
 	}
 	for _, cm := range g.c.gemMethodsNamed(n.Name) {
@@ -1755,6 +1804,15 @@ func intrinsic(g *typeGraph, name string, recv Type) (Type, bool) {
 func (g *typeGraph) attrCall(e *entry, args []Type) (Type, bool) {
 	if ivar, ok := strings.CutSuffix(e.M.Name, "="); ok && e.M.Kind == kindAttrWriter && len(args) == 1 {
 		g.flow(ivarSlot(e.Owner, "@"+ivar), args[0])
+		if len(e.M.Params) == 1 && e.M.Params[0].Pending != "" { // the writer's parameter is a parameter like any other
+			a := args[0]
+			if a == nil && g.resolved {
+				a = TAny{}
+			}
+			if a != nil && (g.resolved || !holdsUnknown(a)) {
+				g.flow(paramSlot(e.M.Params[0].Pending), eraseUnknown(a))
+			}
+		}
 		return args[0], true
 	}
 	if e.M.Kind != kindAttrReader {
@@ -2087,13 +2145,13 @@ func partJoinAll(ts []Type) Type {
 }
 
 // attrWriters indexes the program's attr writers by name.
-func (g *typeGraph) attrWriters() map[string][]*Class {
+func (g *typeGraph) attrWriters() map[string][]*Method {
 	if g.writers == nil {
-		g.writers = map[string][]*Class{}
+		g.writers = map[string][]*Method{}
 		for _, cls := range g.c.classList {
 			for _, m := range cls.MethodList {
 				if m.Kind == kindAttrWriter && m.Owner == cls && (m.File == nil || !m.File.isPrelude()) {
-					g.writers[m.Name] = append(g.writers[m.Name], cls)
+					g.writers[m.Name] = append(g.writers[m.Name], m)
 				}
 			}
 		}
@@ -2252,4 +2310,251 @@ func isAssignName(name string) bool {
 		return false
 	}
 	return strings.HasSuffix(name, "=")
+}
+
+// pendingMethods are the methods whose parameters the graph types: the ones it walks, and the attr writers, which
+// have no body to walk.
+func (g *typeGraph) pendingMethods() []*Method {
+	out := slices.Clone(g.methods)
+	for _, ws := range g.attrWriters() {
+		out = append(out, ws...)
+	}
+	return out
+}
+
+var tgAlias func(a, b lambdaSrc) lambdaSrc // the solving graph's alias: set while it runs
+
+// lamRoot is the lambda whose slots src shares.
+func (g *typeGraph) lamRoot(src lambdaSrc) lambdaSrc {
+	for {
+		to, ok := g.lamAlias[src]
+		if !ok {
+			return src
+		}
+		src = to
+	}
+}
+
+// alias makes two lambdas share parameter and result slots; what the absorbed one held flows into the other's.
+func (g *typeGraph) alias(a, b lambdaSrc) lambdaSrc {
+	x, y := g.lamRoot(a), g.lamRoot(b)
+	if x == y {
+		return x
+	}
+	if y < x {
+		x, y = y, x
+	}
+	g.lamAlias[y] = x
+	for i := range 8 {
+		if n := g.nodes["la:"+string(y)+strconv.Itoa(i)]; n != nil && n.t != nil {
+			g.flow("la:"+string(x)+strconv.Itoa(i), n.t)
+		}
+	}
+	if n := g.nodes["lr:"+string(y)]; n != nil {
+		g.flow("lr:"+string(x), n.t)
+		for r := range n.readers {
+			g.enqueue(r)
+		}
+	}
+	for src, m := range g.lamIn { // the literals now read other slots
+		if g.lamRoot(src) == x {
+			g.enqueue(m)
+		}
+	}
+	return x
+}
+
+func (g *typeGraph) lambdaArg(src lambdaSrc, i int) string {
+	return "la:" + string(g.lamRoot(src)) + strconv.Itoa(i)
+}
+func (g *typeGraph) lambdaRet(src lambdaSrc) string { return "lr:" + string(g.lamRoot(src)) }
+
+// lambda is a lambda literal in m: a value whose calls type its parameters and whose body types its calls. The type
+// carries only where it was written; its parameters and result live in slots keyed by that.
+func (g *typeGraph) lambda(m *Method, n parser.Node, params *parser.ParametersNode, body parser.Node) Type {
+	if m.File == nil {
+		return g.gapOf("lambda outside a file")
+	}
+	src := lambdaSrcAt(m.File, n.GetLocation().StartOffset)
+	np := 0
+	if params != nil {
+		for i, r := range params.Requireds {
+			rp, ok := r.(*parser.RequiredParameterNode)
+			if !ok {
+				continue
+			}
+			np = i + 1
+			t := g.read(g.lambdaArg(src, i))
+			if t == nil && g.resolved {
+				t = TAny{}
+			}
+			g.flow(localSlot(m, rp.Name), t)
+		}
+	}
+	g.lambdas[src] = max(g.lambdas[src], np)
+	g.lamIn[src] = m
+	old := g.nar
+	g.nar = nil
+	v := g.eval(m, body)
+	g.nar = old
+	if v == nil && g.resolved {
+		v = TNil{}
+	}
+	g.flow(g.lambdaRet(src), v)
+	return TFunc{Proc: true, Src: src, Ret: TAny{}} // Ret only so the type prints: the result is the slot's
+}
+
+// callLambda is `f.call(args)`, `f.(args)`, `f[args]` on a lambda the graph saw written.
+func (g *typeGraph) callLambda(f TFunc, name string, args []Type) (Type, bool) {
+	if f.Src == "" || name != "call" && name != "()" && name != "[]" && name != "yield" && name != "===" {
+		return nil, false
+	}
+	for i, a := range args {
+		if a == nil && g.resolved {
+			a = TAny{}
+		}
+		if a != nil && (g.resolved || !holdsUnknown(a)) {
+			g.flow(g.lambdaArg(f.Src, i), eraseUnknown(a))
+		}
+	}
+	if g.lambdaArgc[f.Src] == nil {
+		g.lambdaArgc[f.Src] = map[int]bool{}
+	}
+	g.lambdaArgc[f.Src][len(args)] = true
+	t := g.read(g.lambdaRet(f.Src))
+	if t == nil {
+		if g.resolved {
+			return g.gapOf("lambda whose body nothing typed"), true
+		}
+		return tgUnknown, true
+	}
+	if isAny(t) {
+		g.last = "a lambda's untyped result"
+	}
+	return t, true
+}
+
+// holdsFunc reports a type with a lambda part: the graph's lambda types name a source, not a Go signature.
+func holdsFunc(t Type) bool {
+	switch t := t.(type) {
+	case TFunc:
+		return true
+	case TOpt:
+		return holdsFunc(t.Elem)
+	case TClass:
+		return slices.ContainsFunc(t.Args, holdsFunc)
+	case TTuple:
+		return slices.ContainsFunc(t.Elems, holdsFunc)
+	case TUnion:
+		return slices.ContainsFunc(t.Members, holdsFunc)
+	case TAny, TNil, TVar, TVoid:
+	}
+	return false
+}
+
+// tupleOf is the compiler's rule for a mixed literal (decision 22): two or three elements, not all of one type, none
+// nil or untyped, are a tuple.
+func tupleOf(n *parser.ArrayNode, ts []Type) (Type, bool) {
+	if len(ts) < 2 || len(ts) > 3 || slices.ContainsFunc(n.Elements, isSplat) {
+		return nil, false
+	}
+	same := true
+	for _, t := range ts {
+		if t == nil || isNil(t) || isAny(t) {
+			return nil, false
+		}
+		same = same && typeEq(t, ts[0])
+	}
+	if same {
+		return nil, false
+	}
+	return TTuple{Elems: slices.Clone(ts)}, true
+}
+
+// annotated is the type a `#: T` comment on a local's assignment declares, nil when there is none.
+func (g *typeGraph) annotated(m *Method, n parser.Node) (t Type) {
+	if m.File == nil {
+		return nil
+	}
+	a := strings.TrimSpace(m.File.trailingAnnotation(n))
+	if a == "" {
+		return nil
+	}
+	defer func() {
+		if recover() != nil {
+			t = nil
+		}
+	}()
+	rt, err := rbs.ParseType(a)
+	if err != nil {
+		return nil
+	}
+	return g.c.resolveType(rt, typeScope{class: m.Owner, lex: m.Scope, methodTPs: m.TypeParams, srcPos: srcPos{m.File, m.File.line(n.GetLocation().StartOffset)}})
+}
+
+// tupleJoin joins two values when either is a pair: pairs of one shape element by element, a pair with anything else
+// untyped, since a pair is a Go struct no other type's value fits.
+func tupleJoin(a, b Type) (Type, bool) {
+	_, ta := stripOpt(a).(TTuple)
+	_, tb := stripOpt(b).(TTuple)
+	if !ta && !tb || typeEq(stripOpt(a), stripOpt(b)) || isNil(a) || isNil(b) || isUnknown(a) || isUnknown(b) {
+		return nil, false
+	}
+	if j, ok := joinTuples(stripOpt(a), stripOpt(b)); ok {
+		if isOpt(a) || isOpt(b) {
+			return optOf(j), true
+		}
+		return j, true
+	}
+	tgJoinWhy = "a pair joined with another type: " + tgString(a) + " and " + tgString(b)
+	return TAny{}, true
+}
+
+// fillLambdas gives each lambda literal's parameters the graph's types, under the compiler's own keys.
+func (g *typeGraph) fillLambdas(inf *inference) {
+	for src, n := range g.lambdas { // a lambda's parameters are typed by its calls, under the compiler's own keys
+		for i := range n {
+			t := TAny{}
+			var at Type = t
+			if nd := g.nodes[g.lambdaArg(src, i)]; nd != nil && nd.t != nil {
+				at = eraseUnknown(nd.t)
+			}
+			if !complete(at) || mentionsVar(at) || isNil(at) || holdsVoid(at) || holdsFunc(at) {
+				at = t
+			}
+			inf.types[src.arg(i)] = at
+		}
+		for other, ks := range g.lambdaArgc { // a call through any alias counts for each literal
+			if g.lamRoot(other) == g.lamRoot(src) {
+				for k := range ks {
+					inf.types[src.argc(k)] = TNil{}
+				}
+			}
+		}
+	}
+}
+
+// fillBlocks gives each method's block parameters what the method yields; the count filled.
+func (g *typeGraph) fillBlocks(inf *inference) int {
+	blocks := 0
+	for _, m := range g.methods { // what each method yields types its block's parameters (decision 146's keys)
+		if m.Block == nil {
+			continue
+		}
+		for i, k := range m.Block.Pending {
+			if k == "" {
+				continue
+			}
+			var t Type = TAny{}
+			if n := g.nodes[yieldSlot(m, i)]; n != nil && n.t != nil {
+				t = eraseUnknown(n.t)
+			}
+			if !complete(t) || mentionsVar(t) || isNil(t) || holdsVoid(t) {
+				t = TAny{}
+			}
+			inf.types[k] = t
+			blocks++
+		}
+	}
+	return blocks
 }
