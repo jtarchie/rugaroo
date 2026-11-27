@@ -191,3 +191,14 @@ checks the rounds' own report text.
 repair loop once, the compiler's own widening pass of decision 444 three times), about 70 s. One combined repair pass
 is the next speed lever.
 
+**The corpus** (`scripts/gen-compare`, 348 inputs: examples, testdata, benchmarks, spinel's benchmarks): 319 generate
+the same Go under both engines, 29 differ, none newly compiles, none newly fails (3 did: mixed Integer/Float
+arithmetic and `Array.new(n) { }`, both fixed).
+
+**Runtime benchmarks** (26 workloads, programs built by each engine): flat except two. The kramdown workload's
+output differed from MRI under the graph (a constructor reached only through `klass.new` on an untyped class was
+typed from its parameter's default: fixed, fixture `gem_lenient/dnewish.rb`). `pairing_heap` runs 2.5x slower:
+the gem's classes are generic (`Node[E, P]`), the compiler compiles one class per instantiation (decision 308), and
+the graph does not model instantiation, so those methods' parameters stay untyped (50 dynamic calls; output still
+correct). That is the one known gap in kind.
+
