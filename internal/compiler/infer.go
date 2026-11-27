@@ -77,6 +77,7 @@ type inference struct {
 	procAlias    map[lambdaSrc]lambdaSrc
 	graphForce   map[pendingKey]bool // RUGAROO_TYPEGRAPH=only: parameters a failed method made untyped (graphRepair)
 	graphRepairs int
+	graphKeep    map[pendingKey]Type   // and those a final pass widened (widenRedo), kept over the next solve
 	walks        map[string]*walkRec   // the last round's return walks (incremental.go)
 	walkTypes    map[pendingKey]string // the types those walks read
 	walkSig      string                // and the rest of the state they read (stateSig)

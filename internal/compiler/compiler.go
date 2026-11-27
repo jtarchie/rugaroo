@@ -642,6 +642,12 @@ func (c *Compiler) widenRedo(opts *options) bool {
 	for k, t := range c.widenPending {
 		opts.infer.amendWhy(k, fmt.Sprintf("the final pass passed it a value that does not fit %s, the rounds' type: %s now (decision 444)", typeString(opts.infer.types[k]), typeString(t)))
 		opts.infer.types[k] = t
+		if c.env.GraphOnly {
+			if opts.infer.graphKeep == nil {
+				opts.infer.graphKeep = map[pendingKey]Type{}
+			}
+			opts.infer.graphKeep[k] = t
+		}
 	}
 	if opts.env.Timing {
 		fmt.Fprintf(os.Stderr, "rugaroo: final pass again: %d parameters widened to an untyped container\n", len(c.widenPending))

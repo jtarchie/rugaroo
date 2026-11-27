@@ -74,8 +74,11 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 				continue
 			}
 			t := eraseUnknown(pt)
-			if !complete(t) || mentionsVar(t) || isNil(t) {
+			if !complete(t) || mentionsVar(t) || isNil(t) || holdsVoid(t) {
 				t = TAny{}
+			}
+			if w, ok := inf.graphKeep[p.Pending]; ok { // a final pass widened it: that stands
+				t = w
 			}
 			if isAny(t) {
 				untyped++
@@ -183,6 +186,9 @@ func (g *typeGraph) read(k string) Type {
 func (g *typeGraph) flow(k string, t Type) {
 	if t == nil {
 		return
+	}
+	if isVoid(t) { // a call for its effect, used as a value: nil
+		t = TNil{}
 	}
 	n := g.node(k)
 	if show := os.Getenv("RUGAROO_TYPEGRAPH_SHOW"); show != "" && strings.Contains(k, show) && g.cur != nil { // debugging: each type flowing into a slot
@@ -1860,4 +1866,24 @@ func (g *typeGraph) attrWriters() map[string][]*Class {
 		}
 	}
 	return g.writers
+}
+
+// holdsVoid reports a type with a void part, which Go has no type for.
+func holdsVoid(t Type) bool {
+	switch t := t.(type) {
+	case TVoid:
+		return true
+	case TOpt:
+		return holdsVoid(t.Elem)
+	case TClass:
+		return slices.ContainsFunc(t.Args, holdsVoid)
+	case TTuple:
+		return slices.ContainsFunc(t.Elems, holdsVoid)
+	case TUnion:
+		return slices.ContainsFunc(t.Members, holdsVoid)
+	case TFunc:
+		return slices.ContainsFunc(t.Params, holdsVoid)
+	case TAny, TNil, TVar:
+	}
+	return false
 }
