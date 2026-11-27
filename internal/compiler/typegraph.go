@@ -172,6 +172,14 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 			}
 			if isAny(t) {
 				untyped++
+				if inf.why == nil {
+					inf.why = map[pendingKey]string{}
+				}
+				r, _, _ := strings.Cut(g.whyAny[paramSlot(p.Pending)], " @")
+				if r == "" {
+					r = "no typed use reached it"
+				}
+				inf.why[p.Pending] = "the type graph left it untyped: " + r // RUGAROO_UNTYPED_REPORT's reason
 			} else {
 				typed++
 			}
