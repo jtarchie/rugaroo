@@ -58,6 +58,7 @@ require "kwdefish"
 require "hashsubsetish"
 require "wrapcfg"
 require "ewish"
+require "consish"
 p Foo::ORDERINGS
 p Foo::FLAGS
 p Foo::RETURN_IN_ORDER
@@ -268,3 +269,5 @@ cfg_check.validate
 p cfg_check.seen
 # end_with?(*list) on an untyped receiver, the list empty at run time: false, as MRI's (rubocop's ResultCache.digest)
 p Ewish.pick({ a: "main.rb", b: 3 }[:a])
+# each_cons(2) { |a, b| }: the yielded Array spreads over the block's parameters (rubocop's BlockAlignment)
+p Consish.new.target("ab", ["a", "abc"]), Consish.new.target("z", [])

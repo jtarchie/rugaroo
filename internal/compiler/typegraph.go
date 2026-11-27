@@ -989,6 +989,9 @@ func (g *typeGraph) block(m *Method, b *parser.BlockNode, sig *BlockSig, env map
 		if tt, ok := firstType(ps).(TTuple); ok && len(ps) == 1 && len(bp.Parameters.Requireds) > 1 { // `|k, v|` over one yielded pair
 			ps = tt.Elems
 		}
+		if at, ok := firstType(ps).(TClass); ok && len(ps) == 1 && len(bp.Parameters.Requireds) > 1 && at.C.RubyName == "Array" && len(at.Args) == 1 {
+			ps = slices.Repeat([]Type{at.Args[0]}, len(bp.Parameters.Requireds)) // `each_cons(2) { |a, b| }`: the yielded Array's elements
+		}
 		for i, r := range bp.Parameters.Requireds {
 			if rp, ok := r.(*parser.RequiredParameterNode); ok && i < len(ps) {
 				t := subst(ps[i], env)
