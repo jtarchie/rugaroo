@@ -562,6 +562,9 @@ func (f *fctx) genDynCall(n parser.Node, recv expr, name string, args []parser.N
 	if e, ok := f.gemDynShortcut(n, recv, name, args); ok && !unk {
 		return e
 	}
+	if (name == "end_with?" || name == "start_with?") && len(args) == 1 && isSplat(args[0]) { // `path.end_with?(*EXTS)` on an untyped path: the list may be empty, which is false in Ruby
+		name, args = "__"+strings.TrimSuffix(name, "?")+"_any", []parser.Node{args[0].(*parser.SplatNode).Expression}
+	}
 	if (name == "unpack" || name == "unpack1") && f.lenient() { // a gem's 64-bit fields wrap (decision 324)
 		name = "__" + name + "_wrap"
 	}

@@ -57,6 +57,7 @@ require "fetchish"
 require "kwdefish"
 require "hashsubsetish"
 require "wrapcfg"
+require "ewish"
 p Foo::ORDERINGS
 p Foo::FLAGS
 p Foo::RETURN_IN_ORDER
@@ -265,3 +266,5 @@ p Kwdefish.report(kw_node, *kw_extra) { |n| n + 1 }, Kwdefish.report(kw_node, 1,
 cfg_check = Wrapcheck.new(Wrapcfg.new({ "Style" => { "Enabled" => "pending", "Max" => 3 }, "Top" => "x" }))
 cfg_check.validate
 p cfg_check.seen
+# end_with?(*list) on an untyped receiver, the list empty at run time: false, as MRI's (rubocop's ResultCache.digest)
+p Ewish.pick({ a: "main.rb", b: 3 }[:a])
