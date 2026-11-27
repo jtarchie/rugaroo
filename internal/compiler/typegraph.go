@@ -47,6 +47,7 @@ type typeGraph struct {
 	lambdaArgc map[lambdaSrc]map[int]bool
 	lamAlias   map[lambdaSrc]lambdaSrc
 	lamIn      map[lambdaSrc]*Method // the method each lambda literal is written in
+	preludePending map[*Method]bool // core methods with parameters typed from use that a call reached
 	nar        map[string]Type       // what a nil check or an is_a? holds for a local or ivar at this point of the walk
 	main       []*Method             // the top-level bodies, evaluated as methods with no owner
 }
@@ -200,7 +201,7 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 }
 
 func (c *Compiler) solveTypeGraph() (*typeGraph, time.Duration, int) {
-	g := &typeGraph{c: c, nodes: map[string]*tgNode{}, queued: map[*Method]bool{}, evals: map[*Method]int{}, gaps: map[string]int{}, whyAny: map[string]string{}, bodies: map[string]*Method{}, callWhy: map[*parser.CallNode]string{}, inInit: map[string]bool{}, blockSeen: map[*parser.BlockNode]bool{}, lambdas: map[lambdaSrc]int{}, lambdaArgc: map[lambdaSrc]map[int]bool{}, lamAlias: map[lambdaSrc]lambdaSrc{}, lamIn: map[lambdaSrc]*Method{}}
+	g := &typeGraph{c: c, nodes: map[string]*tgNode{}, queued: map[*Method]bool{}, evals: map[*Method]int{}, gaps: map[string]int{}, whyAny: map[string]string{}, bodies: map[string]*Method{}, callWhy: map[*parser.CallNode]string{}, inInit: map[string]bool{}, blockSeen: map[*parser.BlockNode]bool{}, lambdas: map[lambdaSrc]int{}, lambdaArgc: map[lambdaSrc]map[int]bool{}, lamAlias: map[lambdaSrc]lambdaSrc{}, lamIn: map[lambdaSrc]*Method{}, preludePending: map[*Method]bool{}}
 	for _, m := range c.allMethods() {
 		if m.Kind == kindDef && m.Node != nil && m.Node.Body != nil && m.File != nil && !m.File.isPrelude() {
 			g.methods = append(g.methods, m)
@@ -1100,6 +1101,10 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 	}
 	if t, ok := g.attrCall(e, args); ok {
 		return t
+	}
+	if slices.ContainsFunc(e.M.Params, func(p Param) bool { return p.Pending != "" }) { // a core method typed from use (Observable#add_observer)
+		g.preludePending[e.M] = true
+		g.flowArgs(e.M, positionalFor(e.M, n, args), false)
 	}
 	if n.Name == "unpack" && rc.C.RubyName == "String" && n.Block == nil { // starred integer directives (decision 465)
 		if lit, ok := firstStringArg(callArgs(n)); ok && unpackIntsRe.MatchString(lit) {
@@ -2421,6 +2426,9 @@ func isAssignName(name string) bool {
 // have no body to walk.
 func (g *typeGraph) pendingMethods() []*Method {
 	out := slices.Clone(g.methods)
+	for m := range g.preludePending {
+		out = append(out, m)
+	}
 	for _, ws := range g.attrWriters() {
 		out = append(out, ws...)
 	}
@@ -2629,12 +2637,11 @@ func (g *typeGraph) fillLambdas(inf *inference) {
 	for src, n := range g.lambdas { // a lambda's parameters are typed by its calls, under the compiler's own keys
 		for i := range n {
 			t := TAny{}
-			var at Type = t
 			nd := g.nodes[g.lambdaArg(src, i)]
 			if nd == nil || nd.t == nil {
 				continue // no call reaches it: the compiler's own warning says so
 			}
-			at = eraseUnknown(nd.t)
+			at := eraseUnknown(nd.t)
 			if !complete(at) || mentionsVar(at) || isNil(at) || holdsVoid(at) || holdsFunc(at) {
 				at = t
 			}
