@@ -547,6 +547,17 @@ func graphPass(ctx context.Context, preludeFS fs.FS, sources []Source, opts *opt
 	return err
 }
 
+// redo is why the final pass has to run again, nil when it stands.
+func (c *Compiler) redo(opts *options) error {
+	if c.widenRedo(opts) {
+		return errWidenRedo
+	}
+	if c.graphRepair(opts) {
+		return errGraphRepair
+	}
+	return nil
+}
+
 // graphRepair notes the typed parameters of each gem method that did not compile, the feedback the rounds take from
 // code generation; true when the graph has to be solved again without them.
 func (c *Compiler) graphRepair(opts *options) bool {
@@ -652,7 +663,10 @@ func compileOnce(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 		for errors.Is(err, errWidenRedo) || errors.Is(err, errGraphRepair) {
 			opts.skipped = nil
 			if errors.Is(err, errGraphRepair) {
-				graphPass(ctx, preludeFS, sources, opts, final)
+				gerr := graphPass(ctx, preludeFS, sources, opts, final)
+				if gerr != nil {
+					return nil, gerr
+				}
 			}
 			out, err = final(ctx, preludeFS, sources, opts, dynEvery)
 		}
@@ -913,11 +927,9 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 		c.errorf(nil, nil, "%d errors:\n%s", len(c.kept), strings.Join(c.kept, "\n"))
 	}
 	tick("emit")
-	if c.widenRedo(opts) {
-		return nil, errWidenRedo
-	}
-	if c.graphRepair(opts) {
-		return nil, errGraphRepair
+	err = c.redo(opts)
+	if err != nil {
+		return nil, err
 	}
 	src := []byte(c.out.String())
 	lazy := map[string]bool{}

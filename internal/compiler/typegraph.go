@@ -69,11 +69,11 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 	typed, untyped := 0, 0
 	for _, m := range g.methods {
 		for _, p := range m.Params {
-			n := g.nodes[paramSlot(p.Pending)]
-			if p.Pending == "" || n == nil || n.t == nil {
+			pt := g.param(p.Pending, false)
+			if p.Pending == "" || pt == nil {
 				continue
 			}
-			t := eraseUnknown(n.t)
+			t := eraseUnknown(pt)
 			if !complete(t) || mentionsVar(t) || isNil(t) {
 				t = TAny{}
 			}
@@ -134,7 +134,15 @@ func (c *Compiler) solveTypeGraph() (*typeGraph, time.Duration, int) {
 		g.enqueue(m)
 	}
 	run()
-	return g, time.Since(start), steps
+	took := time.Since(start)
+	for _, m := range g.methods { // each parameter's slot now holds its final type, dynamic uses joined in
+		for _, p := range m.Params {
+			if t := g.param(p.Pending, false); p.Pending != "" && t != nil {
+				g.node(paramSlot(p.Pending)).t = t
+			}
+		}
+	}
+	return g, took, steps
 }
 
 // allMethods includes the top level's defs, which no class holds.
@@ -209,7 +217,31 @@ func (g *typeGraph) flow(k string, t Type) {
 }
 
 func paramSlot(k pendingKey) string { return "p:" + string(k) }
-func retSlot(m *Method) string      { return "r:" + walkKey(m) }
+func dynSlot(k pendingKey) string   { return "d:" + string(k) }
+
+// param is a parameter's type from its uses: what static calls pass, widened by what dynamic calls of its name pass.
+// Dynamic calls alone never type it: they may be meant for another class's method (decision 331).
+func (g *typeGraph) param(k pendingKey, read bool) Type {
+	var s, d Type
+	if read {
+		s, d = g.read(paramSlot(k)), g.read(dynSlot(k))
+	} else {
+		if n := g.nodes[paramSlot(k)]; n != nil {
+			s = n.t
+		}
+		if n := g.nodes[dynSlot(k)]; n != nil {
+			d = n.t
+		}
+	}
+	switch {
+	case s == nil && d != nil && g.resolved:
+		return TAny{}
+	case s == nil || d == nil:
+		return s
+	}
+	return tgJoin(s, d)
+}
+func retSlot(m *Method) string { return "r:" + walkKey(m) }
 func localSlot(m *Method, name string) string {
 	return "l:" + walkKey(m) + ":" + name
 }
@@ -240,25 +272,31 @@ func (g *typeGraph) evalMethod(m *Method) {
 func (g *typeGraph) paramType(m *Method, name string) Type {
 	for _, p := range m.Params {
 		if p.Name == name || strings.TrimLeft(p.Name, "*&") == name {
-			var t Type
-			if p.Pending != "" {
-				t = g.read(paramSlot(p.Pending))
-			} else {
-				t = p.Type
-			}
-			if p.Rest && !p.KwRest { // `*args` is an Array of what the slot holds
-				if t == nil {
-					t = tgUnknown
-				}
-				if tc, ok := t.(TClass); p.Pending == "" && ok && tc.C.RubyName == "Array" {
-					return t
-				}
-				return TClass{C: g.c.classes["Array"], Args: []Type{t}}
-			}
-			return t
+			return g.paramValue(p)
 		}
 	}
 	return nil
+}
+
+func (g *typeGraph) paramValue(p Param) Type {
+	t := p.Type
+	if p.Pending != "" {
+		t = g.param(p.Pending, true)
+		if t == nil && g.resolved && !p.Rest { // no call types it: the compiled parameter is untyped, and so is what it reaches
+			g.last = "parameter no call reaches"
+			t = TAny{}
+		}
+	}
+	if !p.Rest || p.KwRest {
+		return t
+	}
+	if t == nil { // `*args` is an Array of what the slot holds
+		t = tgUnknown
+	}
+	if tc, ok := t.(TClass); p.Pending == "" && ok && tc.C.RubyName == "Array" {
+		return t
+	}
+	return TClass{C: g.c.classes["Array"], Args: []Type{t}}
 }
 
 func (g *typeGraph) self(m *Method) Type {
@@ -926,13 +964,19 @@ func (g *typeGraph) flowArgs(callee *Method, args []Type, dyn bool) {
 			}
 			a = eraseUnknown(a)
 		}
-		if p.Pending != "" && (!dyn || a != nil && !isAny(a)) {
+		switch {
+		case p.Pending == "":
+		case !dyn:
 			g.flow(paramSlot(p.Pending), a)
+		case a != nil && (g.resolved || !isAny(a)): // an untyped value counts once everything settled
+			g.flow(dynSlot(p.Pending), a)
 		}
 	}
 	if rest != nil && rest.Pending != "" && len(extra) > 0 {
-		if e := g.joinAll(extra); e != nil && (!dyn || !isAny(e)) {
+		if e := g.joinAll(extra); e != nil && !dyn {
 			g.flow(paramSlot(rest.Pending), e)
+		} else if e != nil && (g.resolved || !isAny(e)) {
+			g.flow(dynSlot(rest.Pending), e)
 		}
 	}
 }
@@ -947,7 +991,19 @@ func (g *typeGraph) untypeParams(callee *Method) {
 
 // dynCall is a call on an untyped receiver in gem code: its typed arguments are uses of every gem method of the name.
 func (g *typeGraph) dynCall(m *Method, n *parser.CallNode, args []Type) {
-	if m.File == nil || !g.c.gemFile(m.File) || slices.ContainsFunc(callArgs(n), isSplat) {
+	if m.File == nil || !g.c.gemFile(m.File) {
+		return
+	}
+	if si := slices.IndexFunc(callArgs(n), isSplat); si >= 0 {
+		if g.resolved { // where its elements land is not known: every parameter from there on (noteDynSplat)
+			for _, cm := range g.c.gemMethodsNamed(n.Name) {
+				for i := si; i < len(cm.Params); i++ {
+					if p := cm.Params[i]; p.Pending != "" && !p.Keyword && !p.KwRest {
+						g.flow(dynSlot(p.Pending), TAny{})
+					}
+				}
+			}
+		}
 		return
 	}
 	pos := positional(n, args)
@@ -1549,6 +1605,15 @@ func (g *typeGraph) kinds() {
 			note(m, "return "+walkKey(m), m.Ret, g.nodes[retSlot(m)])
 		}
 	}
+	if g.c.env.GraphDiffs { // typed by the graph alone: where a wrong type would come from
+		for _, m := range g.methods {
+			for _, p := range m.Params {
+				if n := g.nodes[paramSlot(p.Pending)]; p.Pending != "" && isAny(p.Type) && n != nil && n.t != nil && !isAny(n.t) {
+					fmt.Fprintf(os.Stderr, "rugaroo: typegraph over param %s: graph %s\n", p.Pending, tgString(n.t))
+				}
+			}
+		}
+	}
 	for _, k := range slices.Sorted(maps.Keys(whys)) {
 		fmt.Fprintf(os.Stderr, "rugaroo: typegraph untyped-by %6d %s\n", whys[k], k)
 	}
@@ -1762,7 +1827,7 @@ func twinFor(cls *Class, e *entry, n *parser.CallNode, argc int) *entry {
 // their union.
 func partJoin(a, b Type) Type {
 	j := tgJoin(a, b)
-	if isUnion(stripOpt(j)) && !isUnion(stripOpt(a)) && !isUnion(stripOpt(b)) && !(isNumeric(stripOpt(a)) && isNumeric(stripOpt(b))) {
+	if isUnion(stripOpt(j)) && !isUnion(stripOpt(a)) && !isUnion(stripOpt(b)) && (!isNumeric(stripOpt(a)) || !isNumeric(stripOpt(b))) {
 		return TAny{}
 	}
 	return j
