@@ -1095,6 +1095,8 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 	}
 	if open {
 		g.fill(m, n, rc, env)
+	} else if containerMutators[n.Name] {
+		g.widen(m, n, rc, e.M, args)
 	}
 	if ba, ok := n.Block.(*parser.BlockArgumentNode); ok && e.M.Block != nil { // `&block` handed to a core method: its block signature is what this method yields
 		if r, ok := ba.Expression.(*parser.LocalVariableReadNode); ok && r.Name == blockName(m) {
@@ -2588,4 +2590,50 @@ func positionalFor(callee *Method, n *parser.CallNode, args []Type) []Type {
 		return positional(n, args)
 	}
 	return args
+}
+
+// containerMutators store into their receiver: what they are given widens what a variable holding it holds.
+var containerMutators = map[string]bool{"push": true, "<<": true, "append": true, "unshift": true, "prepend": true,
+	"insert": true, "[]=": true, "store": true, "add": true, "concat": true, "merge!": true, "update": true}
+
+// widen is a store into a typed container a local or ivar holds: the arguments' own binding of the container's type
+// variables flows into the variable, so a second push of another type widens it as the compiler's open containers do.
+func (g *typeGraph) widen(m *Method, n *parser.CallNode, rc TClass, callee *Method, args []Type) {
+	env := map[string]Type{}
+	for i, p := range callee.Params {
+		if p.Type == nil || p.Keyword || p.KwRest {
+			continue
+		}
+		last := i
+		if p.Rest {
+			last = len(args) - 1
+		}
+		for j := i; j <= last && j < len(args); j++ {
+			if args[j] != nil && complete(args[j]) && !holdsUnknown(args[j]) {
+				unify(p.Type, args[j], env)
+			}
+		}
+	}
+	targs := make([]Type, len(rc.C.TypeParams))
+	bound := false
+	for i, tp := range rc.C.TypeParams {
+		if t, ok := env[tp]; ok && t != nil && !mentionsVar(t) {
+			targs[i], bound = t, true
+			continue
+		}
+		targs[i] = tgUnknown
+	}
+	if bound {
+		g.fill(m, n, TClass{C: rc.C, Args: slices.Repeat([]Type{tgUnknown}, len(targs))}, envOf(rc.C, targs))
+	}
+}
+
+func envOf(cls *Class, args []Type) map[string]Type {
+	env := map[string]Type{}
+	for i, tp := range cls.TypeParams {
+		if i < len(args) && !isUnknown(args[i]) {
+			env[tp] = args[i]
+		}
+	}
+	return env
 }
