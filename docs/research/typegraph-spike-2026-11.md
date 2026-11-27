@@ -160,3 +160,34 @@ on a value the graph holds as nil (about 6,000), then `send`, `__dir__` and cons
 **Still open, in the order the tools rank them:** calls on a value the graph holds as nil; parameters never reached
 (uncalled attr writers taking their ivar's type, block and `Proc#call` arguments, `send`); overload arms by argument
 class; lambdas and stored blocks; the repair loop of finding 2.
+
+## The graph as the engine (2026-11-27, branch `typegraph`)
+
+`RUGAROO_TYPEGRAPH=only`: no inference round runs; the graph types every parameter typed from use (and block,
+lambda and stored-block parameters, and a stored block's self) and code generation follows. Code generation stays the
+judge of what Go can express: a gem method that does not compile under the graph's types has its parameters untyped
+and the graph is solved again (the repair loop), and a user method whose union parameter breaks its body is demoted
+as the rounds do (decision 150). How each rule was found is in `typegraph-methodology.md`.
+
+**Rubocop, built from the graph alone:**
+
+| | rounds | graph only |
+|---|---:|---:|
+| output == MRI on the 11 check inputs | 11/11 | 11/11 |
+| cop errors / autocorrected files == MRI | 0 / identical | 0 / identical |
+| dynamic call sites | 29,835 | 29,590 |
+| transpile, back to back | 394 s | 163-201 s |
+| of which inference | ~310 s of rounds | under 4 s of graph solve |
+
+**The other gem programs, no rounds:** all == MRI. Dynamic call sites, graph / rounds: kramdown 708 / 760, liquid
+429 / 476, cuba 108 / 100, `gem_lenient` 341 / 309, `gem_inference` 47 / 14. The graph types fewer in the two
+fixtures, which exist to pin the rounds' gem rules one case each.
+
+**The whole test suite:** green in the default lane. With the graph as the engine, 3 failures, all wording: two
+programs both lanes reject at the same line, the graph's message naming another expected type, and one test that
+checks the rounds' own report text.
+
+**Where the graph lane's time goes now:** the solve is seconds; code generation runs five times on rubocop (the
+repair loop once, the compiler's own widening pass of decision 444 three times), about 70 s. One combined repair pass
+is the next speed lever.
+
