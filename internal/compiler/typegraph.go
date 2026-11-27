@@ -783,6 +783,9 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 	if !ok {
 		return TAny{}
 	}
+	if ca := callArgs(n); (n.Name == "send" || n.Name == "public_send" || n.Name == "__send__") && len(ca) > 0 && len(args) == len(ca) {
+		return g.sendByName(m, n, rc, ca, args)
+	}
 	if rc.C.metaOf != nil && n.Name == "new" { // Foo.new: initialize's parameters, an instance
 		inst := rc.C.metaOf
 		if e := inst.lookup("initialize"); e != nil && e.M.File != nil && !e.M.File.isPrelude() {
@@ -1886,4 +1889,44 @@ func holdsVoid(t Type) bool {
 	case TAny, TNil, TVar:
 	}
 	return false
+}
+
+// sendByName is `send(name, args)` on a known class: a literal name is that call, a name with a literal prefix or
+// suffix (`"convert_#{type}"`) reaches the class's matching methods, whose parameters its arguments type (decision
+// 353). The result of a computed send is untyped.
+func (g *typeGraph) sendByName(m *Method, n *parser.CallNode, rc TClass, ca []parser.Node, args []Type) Type {
+	if lit := literalName(ca[0]); lit != "" {
+		return g.callOn(m, &parser.CallNode{Location: n.Location, Name: lit, Block: n.Block}, rc, args[1:])
+	}
+	g.last = "computed send"
+	pre, suf, ok := namePattern(ca[0])
+	if !ok || slices.ContainsFunc(ca[1:], func(a parser.Node) bool {
+		switch a.(type) {
+		case *parser.SplatNode, *parser.KeywordHashNode, *parser.BlockArgumentNode, *parser.ForwardingArgumentsNode:
+			return true
+		}
+		return false
+	}) {
+		return TAny{}
+	}
+	seen := map[*Method]bool{}
+	var walk func(k *Class)
+	walk = func(k *Class) {
+		for _, e := range k.methodSet() {
+			cm := e.M
+			if seen[cm] || len(cm.Name) < len(pre)+len(suf) || !strings.HasPrefix(cm.Name, pre) || !strings.HasSuffix(cm.Name, suf) {
+				continue
+			}
+			seen[cm] = true
+			if len(args)-1 > len(cm.Params) || slices.ContainsFunc(cm.Params[:len(args)-1], func(p Param) bool { return p.Rest || p.Keyword || p.KwRest }) {
+				continue
+			}
+			g.flowArgs(cm, args[1:], false)
+		}
+		for _, sub := range k.Subclasses {
+			walk(sub)
+		}
+	}
+	walk(rc.C)
+	return TAny{}
 }
