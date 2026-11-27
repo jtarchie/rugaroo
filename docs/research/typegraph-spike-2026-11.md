@@ -202,3 +202,28 @@ the gem's classes are generic (`Node[E, P]`), the compiler compiles one class pe
 the graph does not model instantiation, so those methods' parameters stay untyped (50 dynamic calls; output still
 correct). That is the one known gap in kind.
 
+**ruby/spec, both lanes on this branch:**
+
+| | rounds | graph only |
+|---|---:|---:|
+| core | 9,555 | 9,527 |
+| library | 1,951 | 1,951 |
+| language | 1,194 | 1,217 |
+| total | 12,700 | 12,695 |
+| spec programs that fail outright | 0 | 3 |
+
+Most of core's difference is `core/enumerable` (-61), where the two engines type the specs' mixed-value helpers
+differently and each lane rejects a different set of examples; `core/file/stat` (+24), `core/kernel` (+7) and
+language (+23) go the other way. The three programs: two delegate specs, where an override of a method
+`DelegateClass(...)` synthesizes is typed apart from the method it overrides (untyping both in a repair pass did not
+reconcile them: tried and reverted), and `language/order_spec.rb`, whose generated Go does not build (the repair loop
+covers compiler errors, not Go build errors).
+
+## What flipping the default would mean
+
+Measured: same correctness on everything that runs against MRI (rubocop, the gem programs, the suite, the corpus),
+fewer dynamic calls on the large programs, about 2x faster inference-bound transpiles, and ruby/spec within 5
+examples. Known gaps: generic class instantiations (`pairing_heap` 2.5x slower at run time), the three spec programs
+above, and two error messages worded differently. Not run in the graph lane: the int-overflow, eager-regexp and cgo
+suite lanes.
+
