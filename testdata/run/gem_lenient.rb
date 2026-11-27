@@ -60,6 +60,7 @@ require "wrapcfg"
 require "ewish"
 require "consish"
 require "kwposish"
+require "dnewish"
 p Foo::ORDERINGS
 p Foo::FLAGS
 p Foo::RETURN_IN_ORDER
@@ -275,3 +276,5 @@ p Consish.new.target("ab", ["a", "abc"]), Consish.new.target("z", [])
 # keywords to a method that takes none are a trailing Hash in its *args (kramdown's new_block_el)
 kw_box = Kwposish.make(:header, nil, nil, level: 1, raw_text: "t")
 p kw_box.type, kw_box.options
+# a constructor reached only through an untyped class value takes what that call passes (kramdown's StringScanner)
+p Dnewish.make([Dnewish::Scan, 1].first, "a", nil).line, Dnewish.make([Dnewish::Scan, 1].first, "b", 7).line

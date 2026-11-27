@@ -819,7 +819,7 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 		}
 		return TAny{}
 	case *parser.ConstantReadNode, *parser.ConstantPathNode:
-		k := g.c.classes[constName(n)]
+		k := g.c.classes[strings.TrimPrefix(constName(n), "::")] // `::Kramdown::Utils::StringScanner`
 		if k == nil {
 			k = g.lookupClass(m, n)
 		}
@@ -1376,7 +1376,11 @@ func (g *typeGraph) dynCall(m *Method, n *parser.CallNode, args []Type) {
 			}
 		}
 	}
-	for _, cm := range g.c.gemMethodsNamed(n.Name) {
+	name := n.Name
+	if name == "new" { // `klass.new(...)` on an untyped class: what it passes reaches the constructors, as a dynamic use
+		name = "initialize"
+	}
+	for _, cm := range g.c.gemMethodsNamed(name) {
 		np := 0
 		rest := false
 		for _, p := range cm.Params {
