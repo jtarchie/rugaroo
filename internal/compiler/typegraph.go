@@ -26,30 +26,30 @@ type tgNode struct {
 }
 
 type typeGraph struct {
-	c          *Compiler
-	nodes      map[string]*tgNode
-	queue      []*Method
-	queued     map[*Method]bool
-	evals      map[*Method]int
-	cur        *Method
-	gaps       map[string]int
-	methods    []*Method
-	last       string             // the latest gap: why the next slot to turn untyped did (a guess, for the report)
-	whyAny     map[string]string  // each untyped slot's
-	bodies     map[string]*Method // a class body inside a top-level body, as a method of the class's metaclass
-	callWhy    map[*parser.CallNode]string
-	inInit     map[string]bool // class+ivar: initialize assigns it
-	resolved   bool
-	writers    map[string][]*Method
-	blockSeen  map[*parser.BlockNode]bool // blocks a call rule walked, in the call being evaluated
-	at         string                     // file:line of the statement being evaluated (the report)
-	lambdas    map[lambdaSrc]int          // lambda literals seen: how many parameters each takes
-	lambdaArgc map[lambdaSrc]map[int]bool
-	lamAlias   map[lambdaSrc]lambdaSrc
-	lamIn      map[lambdaSrc]*Method // the method each lambda literal is written in
-	preludePending map[*Method]bool // core methods with parameters typed from use that a call reached
-	nar        map[string]Type       // what a nil check or an is_a? holds for a local or ivar at this point of the walk
-	main       []*Method             // the top-level bodies, evaluated as methods with no owner
+	c              *Compiler
+	nodes          map[string]*tgNode
+	queue          []*Method
+	queued         map[*Method]bool
+	evals          map[*Method]int
+	cur            *Method
+	gaps           map[string]int
+	methods        []*Method
+	last           string             // the latest gap: why the next slot to turn untyped did (a guess, for the report)
+	whyAny         map[string]string  // each untyped slot's
+	bodies         map[string]*Method // a class body inside a top-level body, as a method of the class's metaclass
+	callWhy        map[*parser.CallNode]string
+	inInit         map[string]bool // class+ivar: initialize assigns it
+	resolved       bool
+	writers        map[string][]*Method
+	blockSeen      map[*parser.BlockNode]bool // blocks a call rule walked, in the call being evaluated
+	at             string                     // file:line of the statement being evaluated (the report)
+	lambdas        map[lambdaSrc]int          // lambda literals seen: how many parameters each takes
+	lambdaArgc     map[lambdaSrc]map[int]bool
+	lamAlias       map[lambdaSrc]lambdaSrc
+	lamIn          map[lambdaSrc]*Method // the method each lambda literal is written in
+	preludePending map[*Method]bool      // core methods with parameters typed from use that a call reached
+	nar            map[string]Type       // what a nil check or an is_a? holds for a local or ivar at this point of the walk
+	main           []*Method             // the top-level bodies, evaluated as methods with no owner
 }
 
 const tgMaxEvals = 40 // a method re-evaluated this often widens its slots to untyped: a finite lattice in practice
@@ -202,8 +202,14 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 
 func (c *Compiler) solveTypeGraph() (*typeGraph, time.Duration, int) {
 	g := &typeGraph{c: c, nodes: map[string]*tgNode{}, queued: map[*Method]bool{}, evals: map[*Method]int{}, gaps: map[string]int{}, whyAny: map[string]string{}, bodies: map[string]*Method{}, callWhy: map[*parser.CallNode]string{}, inInit: map[string]bool{}, blockSeen: map[*parser.BlockNode]bool{}, lambdas: map[lambdaSrc]int{}, lambdaArgc: map[lambdaSrc]map[int]bool{}, lamAlias: map[lambdaSrc]lambdaSrc{}, lamIn: map[lambdaSrc]*Method{}, preludePending: map[*Method]bool{}}
+	pendingFiles := map[*File]bool{} // core-library files written in Ruby with parameters typed from use (prism.rb): their bodies call each other
 	for _, m := range c.allMethods() {
-		if m.Kind == kindDef && m.Node != nil && m.Node.Body != nil && m.File != nil && !m.File.isPrelude() {
+		if m.File != nil && m.File.isPrelude() && slices.ContainsFunc(m.Params, func(p Param) bool { return p.Pending != "" }) {
+			pendingFiles[m.File] = true
+		}
+	}
+	for _, m := range c.allMethods() {
+		if m.Kind == kindDef && m.Node != nil && m.Node.Body != nil && m.File != nil && (!m.File.isPrelude() || pendingFiles[m.File]) {
 			g.methods = append(g.methods, m)
 			g.enqueue(m)
 		}
@@ -1050,7 +1056,10 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 	}
 	if rc.C.metaOf != nil && n.Name == "new" && !ownNew { // Foo.new: initialize's parameters, an instance
 		inst := rc.C.metaOf
-		if e := inst.lookup("initialize"); e != nil && e.M.File != nil && !e.M.File.isPrelude() {
+		if e := inst.lookup("initialize"); e != nil && e.M.File != nil && (!e.M.File.isPrelude() || slices.ContainsFunc(e.M.Params, func(p Param) bool { return p.Pending != "" })) {
+			if e.M.File.isPrelude() {
+				g.preludePending[e.M] = true
+			}
 			if slices.ContainsFunc(callArgs(n), isSplat) {
 				g.untypeParams(e.M)
 			} else {
@@ -2295,7 +2304,11 @@ func (g *typeGraph) sendByName(m *Method, n *parser.CallNode, rc TClass, ca []pa
 	}
 	g.last = "computed send"
 	pre, suf, ok := namePattern(ca[0])
-	if !ok || slices.ContainsFunc(ca[1:], func(a parser.Node) bool {
+	optionalOnly := !ok // decision 423: a wholly computed name in user code types only defaulted parameters
+	if optionalOnly && (len(args) == 1 || m.File == nil || g.c.gemFile(m.File)) {
+		return TAny{}
+	}
+	if slices.ContainsFunc(ca[1:], func(a parser.Node) bool {
 		switch a.(type) {
 		case *parser.SplatNode, *parser.KeywordHashNode, *parser.BlockArgumentNode, *parser.ForwardingArgumentsNode:
 			return true
@@ -2314,6 +2327,14 @@ func (g *typeGraph) sendByName(m *Method, n *parser.CallNode, rc TClass, ca []pa
 			}
 			seen[cm] = true
 			if len(args)-1 > len(cm.Params) || slices.ContainsFunc(cm.Params[:len(args)-1], func(p Param) bool { return p.Rest || p.Keyword || p.KwRest }) {
+				continue
+			}
+			if optionalOnly {
+				for i, a := range args[1:] {
+					if p := cm.Params[i]; p.Pending != "" && p.Default != nil && a != nil {
+						g.flow(paramSlot(p.Pending), a)
+					}
+				}
 				continue
 			}
 			g.flowArgs(cm, args[1:], false)
