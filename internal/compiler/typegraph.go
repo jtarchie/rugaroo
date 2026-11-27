@@ -762,6 +762,7 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 	if t, ok := g.attrCall(e, args); ok {
 		return t
 	}
+	e = twinFor(rc.C, e, n, len(positional(n, args)))
 	env := map[string]Type{"Self": recv}
 	open := false
 	for i, tp := range rc.C.TypeParams {
@@ -1693,4 +1694,21 @@ func (g *typeGraph) armRet(m *Method, argc int) (t Type) {
 		return g.c.resolveType(arm.Return, sc)
 	}
 	return nil
+}
+
+// twinFor is the prelude definition a call's shape picks: `first` with no argument is `__first_0`, `each` with no
+// block `__each_enum`; e itself when the class has no such twin.
+func twinFor(cls *Class, e *entry, n *parser.CallNode, argc int) *entry {
+	base := "__" + overloadBase(e.M.Name) + "_"
+	if argc == 0 && len(e.M.Params) > 0 {
+		if z := cls.lookup(base + "0"); z != nil {
+			return z
+		}
+	}
+	if n.Block == nil && e.M.Block != nil {
+		if en := cls.lookup(base + "enum"); en != nil {
+			return en
+		}
+	}
+	return e
 }
