@@ -2680,6 +2680,7 @@ func (g *typeGraph) fillLambdas(inf *inference) {
 
 // fillBlocks gives each method's block parameters what the method yields; the count filled.
 func (g *typeGraph) fillBlocks(inf *inference) int {
+	seen := map[pendingKey]Type{}
 	blocks := 0
 	for _, m := range g.methods { // what each method yields types its block's parameters (decision 146's keys)
 		if m.Block == nil {
@@ -2696,6 +2697,13 @@ func (g *typeGraph) fillBlocks(inf *inference) int {
 			if !complete(t) || mentionsVar(t) || isNil(t) || holdsVoid(t) {
 				t = TAny{}
 			}
+			if prev, ok := seen[k]; ok { // overrides share their base's block key: their yields join
+				t = tgJoin(prev, t)
+				if !complete(t) || holdsVoid(t) || holdsFunc(t) {
+					t = TAny{}
+				}
+			}
+			seen[k] = t
 			inf.types[k] = t
 			blocks++
 		}
