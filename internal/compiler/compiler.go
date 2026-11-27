@@ -526,6 +526,58 @@ func (c *Compiler) collectLazy(ctx context.Context, path string, uf *File) {
 	}
 }
 
+// errGraphRepair: a final pass under the graph's types left methods that do not compile; their parameters are
+// untyped in the next solve.
+var errGraphRepair = errors.New("graph repaired")
+
+const maxGraphRepairs = 6
+
+type compileFn func(context.Context, fs.FS, []Source, *options, bool) ([]byte, error)
+
+// graphPass links the program and types its parameters from the graph, in place of the rounds.
+func graphPass(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options, compile compileFn) error {
+	inferDone := opts.inferDone
+	opts.round, opts.graphOnly, opts.inferDone = true, true, false
+	_, err := compile(ctx, preludeFS, sources, opts, false)
+	opts.round, opts.graphOnly, opts.inferDone = false, false, inferDone
+	opts.infer.settling, opts.infer.resolved = true, true
+	if errors.Is(err, errInferRound) {
+		return nil
+	}
+	return err
+}
+
+// graphRepair notes the typed parameters of each gem method that did not compile, the feedback the rounds take from
+// code generation; true when the graph has to be solved again without them.
+func (c *Compiler) graphRepair(opts *options) bool {
+	if !c.env.GraphOnly || opts.infer == nil || opts.infer.graphRepairs >= maxGraphRepairs {
+		return false
+	}
+	added := 0
+	for _, m := range c.allMethods() {
+		if m.poison == "" {
+			continue
+		}
+		for _, p := range m.Params {
+			if p.Pending != "" && !isAny(p.Type) && !opts.infer.graphForce[p.Pending] {
+				if opts.infer.graphForce == nil {
+					opts.infer.graphForce = map[pendingKey]bool{}
+				}
+				opts.infer.graphForce[p.Pending] = true
+				added++
+			}
+		}
+	}
+	if added == 0 {
+		return false
+	}
+	opts.infer.graphRepairs++
+	if c.env.Timing {
+		fmt.Fprintf(os.Stderr, "rugaroo: typegraph repair %d: %d parameters of methods that did not compile are untyped\n", opts.infer.graphRepairs, added)
+	}
+	return true
+}
+
 // errWidenRedo: the final pass widened parameters the rounds typed too narrowly; it runs again (decision 444).
 var errWidenRedo = errors.New("parameters widened")
 
@@ -597,8 +649,11 @@ func compileOnce(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	final := compileWith
 	compileWith := func(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options, dynEvery bool) ([]byte, error) {
 		out, err := final(ctx, preludeFS, sources, opts, dynEvery)
-		for errors.Is(err, errWidenRedo) {
+		for errors.Is(err, errWidenRedo) || errors.Is(err, errGraphRepair) {
 			opts.skipped = nil
+			if errors.Is(err, errGraphRepair) {
+				graphPass(ctx, preludeFS, sources, opts, final)
+			}
 			out, err = final(ctx, preludeFS, sources, opts, dynEvery)
 		}
 		return out, err
@@ -651,14 +706,7 @@ func (c *Compiler) roundPass(opts *options, tick func(string)) error {
 // inferRounds runs decision 146's rounds until nothing changes; the error is one that stopped them.
 func inferRounds(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) (roundErr error) {
 	if opts.env.GraphOnly {
-		opts.round, opts.graphOnly = true, true
-		_, err := compileWith(ctx, preludeFS, sources, opts, false)
-		opts.round, opts.graphOnly = false, false
-		opts.infer.settling, opts.infer.resolved = true, true
-		if errors.Is(err, errInferRound) {
-			return nil
-		}
-		return err
+		return graphPass(ctx, preludeFS, sources, opts, compileWith)
 	}
 	rounds := maxInferRounds
 	if opts.env.InferUnknown {
@@ -867,6 +915,9 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	tick("emit")
 	if c.widenRedo(opts) {
 		return nil, errWidenRedo
+	}
+	if c.graphRepair(opts) {
+		return nil, errGraphRepair
 	}
 	src := []byte(c.out.String())
 	lazy := map[string]bool{}

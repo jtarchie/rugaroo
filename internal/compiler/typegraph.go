@@ -111,6 +111,12 @@ func (c *Compiler) solveTypeGraph() (*typeGraph, time.Duration, int) {
 	}
 	start := time.Now()
 	steps := 0
+	if c.infer != nil {
+		for k := range c.infer.graphForce {
+			g.node(paramSlot(k)).t = TAny{}
+			g.whyAny[paramSlot(k)] = "its method did not compile with it typed"
+		}
+	}
 	run := func() {
 		for len(g.queue) > 0 {
 			m := g.queue[0]
@@ -294,7 +300,7 @@ func tgJoin(a, b Type) Type {
 	if ok1 && ok2 && ca.C == cb.C && len(ca.Args) == len(cb.Args) && len(ca.Args) > 0 {
 		args := make([]Type, len(ca.Args))
 		for i := range args {
-			args[i] = tgJoin(ca.Args[i], cb.Args[i])
+			args[i] = partJoin(ca.Args[i], cb.Args[i])
 		}
 		return TClass{C: ca.C, Args: args}
 	}
@@ -401,11 +407,16 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 		if len(n.Elements) == 0 {
 			return TClass{C: g.c.classes["Hash"], Args: []Type{tgUnknown, tgUnknown}}
 		}
-		return TClass{C: g.c.classes["Hash"], Args: []Type{tgKnown(g.joinAll(ks)), tgKnown(g.joinAll(vs))}}
+		return TClass{C: g.c.classes["Hash"], Args: []Type{tgKnown(g.joinAll(ks)), tgKnown(partJoinAll(vs))}}
 	case *parser.LocalVariableWriteNode:
 		v := g.eval(m, n.Value)
 		g.flow(localSlot(m, n.Name), v)
 		g.assigned(n.Name, v, g.read(localSlot(m, n.Name)))
+		for _, p := range m.Params { // a parameter assigned in its body holds that value too
+			if p.Pending != "" && p.Name == n.Name && v != nil && (g.resolved || !holdsUnknown(v)) {
+				g.flow(paramSlot(p.Pending), eraseUnknown(v))
+			}
+		}
 		return v
 	case *parser.LocalVariableOperatorWriteNode, *parser.LocalVariableOrWriteNode, *parser.LocalVariableAndWriteNode:
 		var name string
@@ -1726,4 +1737,28 @@ func twinFor(cls *Class, e *entry, n *parser.CallNode, argc int) *entry {
 		}
 	}
 	return e
+}
+
+// partJoin joins what a container holds: values of unrelated classes make it untyped, where a variable would hold
+// their union.
+func partJoin(a, b Type) Type {
+	j := tgJoin(a, b)
+	if isUnion(stripOpt(j)) && !isUnion(stripOpt(a)) && !isUnion(stripOpt(b)) && !(isNumeric(stripOpt(a)) && isNumeric(stripOpt(b))) {
+		return TAny{}
+	}
+	return j
+}
+
+func partJoinAll(ts []Type) Type {
+	var out Type
+	for _, t := range ts {
+		switch {
+		case t == nil:
+		case out == nil:
+			out = t
+		default:
+			out = partJoin(out, t)
+		}
+	}
+	return out
 }
