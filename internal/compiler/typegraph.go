@@ -302,9 +302,7 @@ func (g *typeGraph) flow(k string, t Type) {
 	if n.t == nil && g.at != "" && strings.HasPrefix(k, "p:") && !isAny(t) && !isNil(t) {
 		n.from = g.at // the first call that typed it, for a mismatch's message
 	}
-	if show := os.Getenv("RUGAROO_TYPEGRAPH_SHOW"); show != "" && strings.Contains(k, show) && g.cur != nil { // debugging: each type flowing into a slot
-		fmt.Fprintf(os.Stderr, "rugaroo: typegraph flow %s <- %s in %s @%s [%s]\n", k, tgString(t), walkKey(g.cur), g.at, g.last)
-	}
+	g.show(k, t)
 	if n.t != nil && g.noUnion(k) {
 		if j := tgJoin(n.t, t); holdsUnion(j) && !holdsUnion(n.t) && !holdsUnion(t) {
 			return // demoted (decision 150): a use with no common class is left out, its call reports the mismatch
@@ -2086,8 +2084,13 @@ func (g *typeGraph) fill(m *Method, n *parser.CallNode, rc TClass, env map[strin
 // rule and the compiler's).
 func (g *typeGraph) ivar(cls *Class, name string) Type {
 	if iv := g.c.findIvar(cls, name); iv != nil && iv.Type != nil && !holdsAny(iv.Type) && complete(iv.Type) { // a container discovery left open is the graph's to fill
-		g.read(ivarSlot(cls, name)) // still a reader: the slot may change what the compiler's discovery saw
-		return iv.Type              // the compiler's own ivar type, which code generation will use
+		// discovery ran before any parameter was typed: what the graph sees written joins in, unless the graph's own
+		// view is the weaker one (an untyped part discovery knows better)
+		s := g.read(ivarSlot(cls, name))
+		if s == nil || holdsAny(s) || holdsUnknown(s) {
+			return iv.Type
+		}
+		return tgJoin(iv.Type, s)
 	}
 	t := g.read(ivarSlot(cls, name))
 	if t == nil || isAny(t) || isOpt(t) || isNil(t) || g.setInInit(cls, name) {
@@ -2706,5 +2709,12 @@ func (c *Compiler) checkUnionBodies() {
 		if err != nil {
 			c.demoteUnions(m)
 		}
+	}
+}
+
+// show is RUGAROO_TYPEGRAPH_SHOW: each type flowing into a slot whose key holds the text, with where and why.
+func (g *typeGraph) show(k string, t Type) {
+	if show := os.Getenv("RUGAROO_TYPEGRAPH_SHOW"); show != "" && strings.Contains(k, show) && g.cur != nil {
+		fmt.Fprintf(os.Stderr, "rugaroo: typegraph flow %s <- %s in %s @%s [%s]\n", k, tgString(t), walkKey(g.cur), g.at, g.last)
 	}
 }
