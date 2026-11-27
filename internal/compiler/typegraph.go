@@ -24,23 +24,24 @@ type tgNode struct {
 }
 
 type typeGraph struct {
-	c        *Compiler
-	nodes    map[string]*tgNode
-	queue    []*Method
-	queued   map[*Method]bool
-	evals    map[*Method]int
-	cur      *Method
-	gaps     map[string]int
-	methods  []*Method
-	last     string             // the latest gap: why the next slot to turn untyped did (a guess, for the report)
-	whyAny   map[string]string  // each untyped slot's
-	bodies   map[string]*Method // a class body inside a top-level body, as a method of the class's metaclass
-	callWhy  map[*parser.CallNode]string
-	inInit   map[string]bool // class+ivar: initialize assigns it
-	resolved bool
-	writers  map[string][]*Class
-	nar      map[string]Type // what a nil check or an is_a? holds for a local or ivar at this point of the walk
-	main     []*Method       // the top-level bodies, evaluated as methods with no owner
+	c         *Compiler
+	nodes     map[string]*tgNode
+	queue     []*Method
+	queued    map[*Method]bool
+	evals     map[*Method]int
+	cur       *Method
+	gaps      map[string]int
+	methods   []*Method
+	last      string             // the latest gap: why the next slot to turn untyped did (a guess, for the report)
+	whyAny    map[string]string  // each untyped slot's
+	bodies    map[string]*Method // a class body inside a top-level body, as a method of the class's metaclass
+	callWhy   map[*parser.CallNode]string
+	inInit    map[string]bool // class+ivar: initialize assigns it
+	resolved  bool
+	writers   map[string][]*Class
+	blockSeen map[*parser.BlockNode]bool // blocks a call rule walked, in the call being evaluated
+	nar       map[string]Type            // what a nil check or an is_a? holds for a local or ivar at this point of the walk
+	main      []*Method                  // the top-level bodies, evaluated as methods with no owner
 }
 
 const tgMaxEvals = 40 // a method re-evaluated this often widens its slots to untyped: a finite lattice in practice
@@ -115,7 +116,7 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 }
 
 func (c *Compiler) solveTypeGraph() (*typeGraph, time.Duration, int) {
-	g := &typeGraph{c: c, nodes: map[string]*tgNode{}, queued: map[*Method]bool{}, evals: map[*Method]int{}, gaps: map[string]int{}, whyAny: map[string]string{}, bodies: map[string]*Method{}, callWhy: map[*parser.CallNode]string{}, inInit: map[string]bool{}}
+	g := &typeGraph{c: c, nodes: map[string]*tgNode{}, queued: map[*Method]bool{}, evals: map[*Method]int{}, gaps: map[string]int{}, whyAny: map[string]string{}, bodies: map[string]*Method{}, callWhy: map[*parser.CallNode]string{}, inInit: map[string]bool{}, blockSeen: map[*parser.BlockNode]bool{}}
 	for _, m := range c.allMethods() {
 		if m.Kind == kindDef && m.Node != nil && m.Node.Body != nil && m.File != nil && !m.File.isPrelude() {
 			g.methods = append(g.methods, m)
@@ -756,9 +757,16 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 
 // call reads prelude signatures but never prelude bodies: the core library is typed by its RBS, as Crystal's is by its source.
 func (g *typeGraph) call(m *Method, n *parser.CallNode) Type {
+	b, hasBlock := n.Block.(*parser.BlockNode)
+	if hasBlock {
+		delete(g.blockSeen, b)
+	}
 	t := g.call0(m, n)
 	if isAny(t) {
 		g.callWhy[n] = g.last
+	}
+	if hasBlock && !g.blockSeen[b] { // a block no rule walked (an untyped receiver, a method the graph does not know): its body still runs
+		g.blockUntyped(m, b)
 	}
 	return t
 }
@@ -877,6 +885,9 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 		}
 		return TOpt{Elem: recv} // a bang method answers nil when it changed nothing
 	}
+	if plain, bang := strings.CutSuffix(n.Name, "!"); e == nil && bang && rc.C.lookup(plain) != nil { // `xs.sort!`: the compiler rebinds the plain method's result
+		return g.callOn(m, &parser.CallNode{Location: n.Location, Name: plain, Block: n.Block, Arguments: n.Arguments}, recv, args)
+	}
 	if e == nil && rc.C.IsModule { // a module's self is whichever class includes it
 		var ts []Type
 		for _, inc := range moduleIncluders(rc.C, nil) {
@@ -972,6 +983,7 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 
 // block evaluates a block literal with its parameters typed from the method's block signature, and answers its value.
 func (g *typeGraph) block(m *Method, b *parser.BlockNode, sig *BlockSig, env map[string]Type) Type {
+	g.blockSeen[b] = true
 	if bp, ok := b.Parameters.(*parser.BlockParametersNode); ok && bp.Parameters != nil {
 		ps := sig.Params
 		if tt, ok := firstType(ps).(TTuple); ok && len(ps) == 1 && len(bp.Parameters.Requireds) > 1 { // `|k, v|` over one yielded pair
@@ -999,6 +1011,7 @@ func (g *typeGraph) invoke(m, callee *Method, args []Type, n *parser.CallNode) T
 	}
 	g.flowKeywords(m, callee, n)
 	if b, ok := n.Block.(*parser.BlockNode); ok {
+		g.blockSeen[b] = true
 		if bp, ok := b.Parameters.(*parser.BlockParametersNode); ok && bp.Parameters != nil {
 			for i, r := range bp.Parameters.Requireds {
 				if rp, ok := r.(*parser.RequiredParameterNode); ok {
@@ -2061,6 +2074,7 @@ func (g *typeGraph) reassigned(m *Method, name string, v Type) {
 
 // newBlock evaluates the block given to Foo.new: its parameters are what initialize's signature or its yields pass.
 func (g *typeGraph) newBlock(m *Method, b *parser.BlockNode, inst *Class, self Type) {
+	g.blockSeen[b] = true
 	e := inst.lookup("initialize")
 	switch {
 	case e != nil && e.M.Block != nil && (e.M.File == nil || e.M.File.isPrelude()):
@@ -2074,6 +2088,19 @@ func (g *typeGraph) newBlock(m *Method, b *parser.BlockNode, inst *Class, self T
 						g.flow(localSlot(m, rp.Name), t)
 					}
 				}
+			}
+		}
+	}
+	g.eval(m, b.Body)
+}
+
+// blockUntyped walks a block whose parameters nothing types: untyped once the graph has settled.
+func (g *typeGraph) blockUntyped(m *Method, b *parser.BlockNode) {
+	g.blockSeen[b] = true
+	if bp, ok := b.Parameters.(*parser.BlockParametersNode); ok && bp.Parameters != nil && g.resolved {
+		for _, r := range bp.Parameters.Requireds {
+			if rp, ok := r.(*parser.RequiredParameterNode); ok {
+				g.flow(localSlot(m, rp.Name), TAny{})
 			}
 		}
 	}
