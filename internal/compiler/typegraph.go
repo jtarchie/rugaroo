@@ -40,6 +40,7 @@ type typeGraph struct {
 	resolved  bool
 	writers   map[string][]*Class
 	blockSeen map[*parser.BlockNode]bool // blocks a call rule walked, in the call being evaluated
+	at        string                     // file:line of the statement being evaluated (the report)
 	nar       map[string]Type            // what a nil check or an is_a? holds for a local or ivar at this point of the walk
 	main      []*Method                  // the top-level bodies, evaluated as methods with no owner
 }
@@ -58,12 +59,93 @@ func (c *Compiler) typeGraphReport() {
 	}()
 	g, took, steps := c.solveTypeGraph()
 	g.compare(took, steps)
+	if ref := os.Getenv("RUGAROO_TYPEGRAPH_REF"); ref != "" { // the rounds' parameter types, for refCompare's fast loop
+		var b strings.Builder
+		for _, m := range g.methods {
+			for _, p := range m.Params {
+				if p.Pending != "" && p.Type != nil {
+					fmt.Fprintf(&b, "%s\t%s\n", p.Pending, typeString(p.Type))
+				}
+			}
+		}
+		_ = os.WriteFile(ref, []byte(b.String()), 0o600) //nolint:gosec // a developer names the file
+	}
+}
+
+// refCompare is the fast loop on a large program: the graph's parameter types against the rounds', saved by an
+// earlier report run (RUGAROO_TYPEGRAPH_REF), with no rounds and no code generation. RUGAROO_TYPEGRAPH_STOP=1 ends
+// the compile there.
+func (g *typeGraph) refCompare() {
+	ref := os.Getenv("RUGAROO_TYPEGRAPH_REF")
+	data, err := os.ReadFile(ref) //nolint:gosec // a developer names the file
+	if ref == "" || err != nil {
+		return
+	}
+	want := map[string]string{}
+	for line := range strings.SplitSeq(string(data), "\n") {
+		if k, t, ok := strings.Cut(line, "\t"); ok {
+			want[k] = t
+		}
+	}
+	var same, typedBoth, lost, gained int
+	why := map[string]int{}
+	var samples []string
+	for _, m := range g.methods {
+		for _, p := range m.Params {
+			w, ok := want[string(p.Pending)]
+			if p.Pending == "" || !ok {
+				continue
+			}
+			gt := eraseUnknown(g.param(p.Pending, false))
+			gs := "untyped"
+			if gt != nil && complete(gt) && !isNil(gt) {
+				gs = typeString(gt)
+			}
+			switch {
+			case w == gs:
+				same++
+			case w == "untyped":
+				gained++
+			case gs == "untyped":
+				lost++
+				r := g.whyAny[paramSlot(p.Pending)]
+				if gt == nil {
+					r = "never reached"
+				}
+				r, _, _ = strings.Cut(r, " @")
+				if i := strings.LastIndex(r, ": "); i >= 0 && !strings.HasPrefix(r, "two types") && !strings.HasPrefix(r, "a union") {
+					r = r[i+2:]
+				}
+				why[strings.TrimRight(r, ")")]++
+				if len(samples) < 300 {
+					samples = append(samples, fmt.Sprintf("%s: rounds %s [%s]", p.Pending, w, g.whyAny[paramSlot(p.Pending)]))
+				}
+			default:
+				typedBoth++
+			}
+		}
+	}
+	fmt.Fprintf(os.Stderr, "rugaroo: typegraph ref: %d same, %d typed otherwise, %d typed by the rounds only, %d typed by the graph only\n", same, typedBoth, lost, gained)
+	keys := slices.SortedFunc(maps.Keys(why), func(a, b string) int { return why[b] - why[a] })
+	for i, k := range keys {
+		if i == 25 {
+			break
+		}
+		fmt.Fprintf(os.Stderr, "rugaroo: typegraph ref lost %5d %s\n", why[k], k)
+	}
+	for _, s := range samples {
+		fmt.Fprintf(os.Stderr, "rugaroo: typegraph ref sample %s\n", s)
+	}
+	if os.Getenv("RUGAROO_TYPEGRAPH_STOP") != "" {
+		os.Exit(0)
+	}
 }
 
 // fillFromGraph gives every parameter typed from use the graph's type: untyped where the graph has a gap, nothing
 // where no call reached it (the final compile then treats it as the rounds' uncalled parameter).
 func (c *Compiler) fillFromGraph(inf *inference) {
 	g, took, steps := c.solveTypeGraph()
+	g.refCompare()
 	if inf.types == nil {
 		inf.types = map[pendingKey]Type{}
 	}
@@ -228,6 +310,9 @@ func (g *typeGraph) flow(k string, t Type) {
 	if n.t != nil && typeEq(nt, n.t) && holdsUnknown(nt) == holdsUnknown(n.t) {
 		return
 	}
+	if isAny(nt) && !isAny(t) && tgJoinWhy != "" {
+		g.last, tgJoinWhy = tgJoinWhy, ""
+	}
 	if isAny(nt) && !isUnknown(nt) && g.whyAny[k] == "" {
 		if g.last == "" {
 			g.last = "two types with no join: " + tgString(n.t) + " and " + tgString(t)
@@ -235,7 +320,7 @@ func (g *typeGraph) flow(k string, t Type) {
 		if n.evals > tgMaxEvals {
 			g.last = "changed too often"
 		}
-		g.whyAny[k] = g.last
+		g.whyAny[k] = g.last + " @" + g.at
 	}
 	n.t = nt
 	n.evals++
@@ -263,6 +348,9 @@ func (g *typeGraph) param(k pendingKey, read bool) Type {
 	}
 	switch {
 	case s == nil && d != nil && g.resolved:
+		if g.whyAny[paramSlot(k)] == "" {
+			g.whyAny[paramSlot(k)] = "only dynamic calls of its name pass it a type"
+		}
 		return TAny{}
 	case s == nil || d == nil:
 		return s
@@ -396,6 +484,7 @@ func tgJoin(a, b Type) Type {
 	}
 	if j, ok := join(a, b); ok {
 		if u, isU := stripOpt(j).(TUnion); isU && slices.ContainsFunc(u.Members, holdsAny) {
+			tgJoinWhy = "a union with a member holding untyped: " + tgString(a) + " and " + tgString(b)
 			return TAny{} // a union member holding untyped is a Go type no value of another instantiation matches
 		}
 		return j
@@ -412,6 +501,9 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 		var last Type = TNil{}
 		old := g.nar
 		for _, s := range n.Body {
+			if m.File != nil {
+				g.at = m.File.Name + ":" + strconv.Itoa(m.File.line(s.GetLocation().StartOffset))
+			}
 			last = g.eval(m, s)
 			g.afterStmt(m, s)
 		}
@@ -689,6 +781,9 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 			return eraseUnknownIf(g.resolved, t)
 		}
 		if _, k := g.lookupConstVal(m, n); k != nil {
+			if k.Type != nil && k.File != nil && k.File.isPrelude() { // the core library's constants are declared
+				return k.Type
+			}
 			t := g.read("k:" + k.RubyName)
 			if t == nil && g.resolved {
 				return g.gapOf("constant never typed: " + k.RubyName)
@@ -762,6 +857,9 @@ func (g *typeGraph) call(m *Method, n *parser.CallNode) Type {
 		delete(g.blockSeen, b)
 	}
 	t := g.call0(m, n)
+	if ca := callArgs(n); len(ca) > 0 && isAssignName(n.Name) { // `a[i] = v` and `x.attr = v` are v, whatever the writer returns
+		t = g.eval(m, ca[len(ca)-1])
+	}
 	if isAny(t) {
 		g.callWhy[n] = g.last
 	}
@@ -972,6 +1070,9 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 		}
 	}
 	out := subst(ret, env)
+	if mentionsVar(out) { // a method's own type variable nothing bound (a block returning untyped): that part is untyped, the container still typed
+		out = untypeVars(out)
+	}
 	if mentionsVar(out) {
 		return g.gapOf("unbound type variable in " + rc.C.RubyName + "#" + n.Name)
 	}
@@ -1092,6 +1193,9 @@ func (g *typeGraph) flowArgs(callee *Method, args []Type, dyn bool) { //nolint:c
 		switch {
 		case p.Pending == "":
 		case !dyn:
+			if isAny(a) && !isUnknown(a) && g.cur != nil { // the report's root: which caller passed it untyped, and why that was
+				g.last = "untyped argument (" + g.last + ")"
+			}
 			g.flow(paramSlot(p.Pending), a)
 		case a != nil && (g.resolved || !isAny(a)): // an untyped value counts once everything settled
 			g.flow(dynSlot(p.Pending), a)
@@ -1173,6 +1277,9 @@ func (g *typeGraph) super(m *Method, n parser.Node, args []Type) (t Type) {
 		defer func() { _ = recover() }() // inheritedSig reports what it cannot resolve as a compile error
 		e = g.c.inheritedSig(m)
 	}()
+	if e == nil && m.Owner.Super != nil { // a definition a module of the superclass brings
+		e = m.Owner.Super.lookup(m.Name)
+	}
 	if e == nil {
 		if m.Name == "initialize" {
 			return TNil{}
@@ -2108,4 +2215,41 @@ func (g *typeGraph) blockUntyped(m *Method, b *parser.BlockNode) {
 		}
 	}
 	g.eval(m, b.Body)
+}
+
+var tgJoinWhy string // the report's: why the last join gave untyped
+
+// untypeVars replaces each type variable left in t by untyped.
+func untypeVars(t Type) Type {
+	switch x := t.(type) {
+	case TVar:
+		return TAny{}
+	case TOpt:
+		return optOf(untypeVars(x.Elem))
+	case TClass:
+		args := make([]Type, len(x.Args))
+		for i, a := range x.Args {
+			args[i] = untypeVars(a)
+		}
+		x.Args = args
+		return x
+	case TTuple:
+		es := make([]Type, len(x.Elems))
+		for i, e := range x.Elems {
+			es[i] = untypeVars(e)
+		}
+		x.Elems = es
+		return x
+	case TAny, TFunc, TNil, TUnion, TVoid:
+	}
+	return t
+}
+
+// isAssignName reports a writer's name (`x=`, `[]=`), not a comparison's.
+func isAssignName(name string) bool {
+	switch name {
+	case "==", "!=", "<=", ">=", "===":
+		return false
+	}
+	return strings.HasSuffix(name, "=")
 }
