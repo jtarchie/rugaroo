@@ -1044,7 +1044,7 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 		return g.sendByName(m, n, rc, ca, args)
 	}
 	ownNew := false
-	if e := rc.C.lookup("new"); e != nil && e.Owner == rc.C && e.M.Kind == kindDef && e.M.Node != nil && e.M.File != nil && e.M.File.isPrelude() { // a class with its own `def self.new` (OptionParser): a call like any other
+	if e := rc.C.lookup("new"); e != nil && e.Owner != nil && e.Owner.metaOf != nil && e.M.Kind == kindDef && e.M.File != nil && e.M.File.isPrelude() { // the core class's own `def self.new` (Hash, OptionParser) // a class with its own `def self.new` (OptionParser): a call like any other
 		ownNew = true
 	}
 	if rc.C.metaOf != nil && n.Name == "new" && !ownNew { // Foo.new: initialize's parameters, an instance
@@ -1134,7 +1134,11 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 		}
 		for j := i; j <= last && j < len(args); j++ {
 			if args[j] != nil && complete(args[j]) && !holdsUnknown(args[j]) {
-				unify(p.Type, args[j], env)
+				pt := p.Type
+				if o, ok := pt.(TOpt); ok && !isOpt(args[j]) && !isNil(args[j]) { // `(?V?)` given a V
+					pt = o.Elem
+				}
+				unify(pt, args[j], env)
 			}
 		}
 	}
@@ -1175,6 +1179,9 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 		}
 	}
 	out := subst(ret, env)
+	if mentionsVar(out) && (n.Name == "new" || strings.HasPrefix(n.Name, "__new")) { // `Hash.new(d)`: what no argument binds, later stores do
+		out = untypeVarsTo(out, tgUnknown)
+	}
 	if mentionsVar(out) { // a method's own type variable nothing bound (a block returning untyped): that part is untyped, the container still typed
 		out = untypeVars(out)
 	}
@@ -2373,23 +2380,26 @@ func (g *typeGraph) blockUntyped(m *Method, b *parser.BlockNode) {
 var tgJoinWhy string // the report's: why the last join gave untyped
 
 // untypeVars replaces each type variable left in t by untyped.
-func untypeVars(t Type) Type {
+func untypeVars(t Type) Type { return untypeVarsTo(t, TAny{}) }
+
+// untypeVarsTo replaces each type variable left in t by to.
+func untypeVarsTo(t, to Type) Type {
 	switch x := t.(type) {
 	case TVar:
-		return TAny{}
+		return to
 	case TOpt:
-		return optOf(untypeVars(x.Elem))
+		return optOf(untypeVarsTo(x.Elem, to))
 	case TClass:
 		args := make([]Type, len(x.Args))
 		for i, a := range x.Args {
-			args[i] = untypeVars(a)
+			args[i] = untypeVarsTo(a, to)
 		}
 		x.Args = args
 		return x
 	case TTuple:
 		es := make([]Type, len(x.Elems))
 		for i, e := range x.Elems {
-			es[i] = untypeVars(e)
+			es[i] = untypeVarsTo(e, to)
 		}
 		x.Elems = es
 		return x
@@ -2620,9 +2630,11 @@ func (g *typeGraph) fillLambdas(inf *inference) {
 		for i := range n {
 			t := TAny{}
 			var at Type = t
-			if nd := g.nodes[g.lambdaArg(src, i)]; nd != nil && nd.t != nil {
-				at = eraseUnknown(nd.t)
+			nd := g.nodes[g.lambdaArg(src, i)]
+			if nd == nil || nd.t == nil {
+				continue // no call reaches it: the compiler's own warning says so
 			}
+			at = eraseUnknown(nd.t)
 			if !complete(at) || mentionsVar(at) || isNil(at) || holdsVoid(at) || holdsFunc(at) {
 				at = t
 			}
@@ -2690,7 +2702,11 @@ func (g *typeGraph) widen(m *Method, n *parser.CallNode, rc TClass, callee *Meth
 		}
 		for j := i; j <= last && j < len(args); j++ {
 			if args[j] != nil && complete(args[j]) && !holdsUnknown(args[j]) {
-				unify(p.Type, args[j], env)
+				pt := p.Type
+				if o, ok := pt.(TOpt); ok && !isOpt(args[j]) && !isNil(args[j]) { // `(?V?)` given a V
+					pt = o.Elem
+				}
+				unify(pt, args[j], env)
 			}
 		}
 	}
