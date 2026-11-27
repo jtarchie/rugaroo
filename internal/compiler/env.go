@@ -17,13 +17,10 @@ type envConfig struct {
 	KeepGoing     bool   // RUGAROO_KEEP_GOING: record a collect error and go on
 	DispatchDebug string // RUGAROO_DISPATCH_DEBUG: "all", or any other non-empty value for Kernel/Object/module owners
 	InferUnknown  bool   // an explicit not-known-yet type while types are solved (decision 499); always on (decision 504)
-	InferUses     string // RUGAROO_INFER_USES: print each round's recorded uses of the parameters whose key holds this text (file:line:col:Class#name)
 	TreeCheck     bool   // RUGAROO_TREE_CHECK: report each def whose syntax tree a pass rewrote in place (decision 478)
 	NoFileReuse   bool   // RUGAROO_NO_FILE_REUSE: parse the sources again in every round and pass (A/B for decision 479)
-	NoIncremental bool   // RUGAROO_NO_INCREMENTAL: every round walks every return again (A/B for decision 502)
 	InferGeneric  bool   // RUGAROO_INFER_GENERIC: a user parameter whose calls disagree takes a type parameter (decision 503)
 	GraphOnly     bool   // the type graph types every parameter typed from use; always on (decision 504)
-	RoundDump     string // RUGAROO_ROUND_DUMP: a file each inference round appends its state to (parameters, kept ivar typings, returns)
 	ArmDebug      bool   // RUGAROO_ARM_DEBUG: print why an arm of an untyped receiver's block call does not compile
 	GopoisonDump  string // RUGAROO_GOPOISON_DUMP: path prefix for the Go before rejected gem methods become stubs
 	UntypedWhy    bool   // RUGAROO_UNTYPED_WHY: each dynamic-call warning names where its untyped receiver came from
@@ -55,10 +52,7 @@ func loadEnv() envConfig {
 		KeepGoing:     set("RUGAROO_KEEP_GOING"),
 		DispatchDebug: os.Getenv("RUGAROO_DISPATCH_DEBUG"),
 		InferUnknown:  true, // the type graph's two phases (decision 504)
-		InferUses:     os.Getenv("RUGAROO_INFER_USES"),
-		RoundDump:     os.Getenv("RUGAROO_ROUND_DUMP"),
 		NoFileReuse:   os.Getenv("RUGAROO_NO_FILE_REUSE") != "",
-		NoIncremental: os.Getenv("RUGAROO_NO_INCREMENTAL") != "",
 		InferGeneric:  os.Getenv("RUGAROO_INFER_GENERIC") != "",
 		GraphOnly:     true, // the type graph is the inference engine (decision 504)
 		TreeCheck:     os.Getenv("RUGAROO_TREE_CHECK") != "",

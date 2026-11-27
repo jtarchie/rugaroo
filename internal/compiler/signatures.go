@@ -1184,7 +1184,7 @@ func protoOptShape(m *Method) bool {
 	return !slices.ContainsFunc(m.Params, func(p Param) bool { return p.Default == nil || p.Rest || p.Keyword || p.KwRest })
 }
 
-// genericCandidates are the user parameters whose calls disagree after the rounds (decision 503): typed as a union, or
+// genericCandidates are the user parameters whose calls disagree after inference (decision 503): typed as a union, or
 // with the union that broke their method's body. Only under RUGAROO_INFER_GENERIC.
 func genericCandidates(opts *options) map[pendingKey]bool {
 	if !opts.env.InferGeneric || opts.infer == nil {

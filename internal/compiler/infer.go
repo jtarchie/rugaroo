@@ -818,10 +818,10 @@ func holdsUnion(t Type) bool {
 	return false
 }
 
-// debugInfer prints what a round's dry run could not compile, under RUGAROO_INFER_DEBUG.
+// debugInfer prints what a method's trial compile (inferRet) could not compile, under RUGAROO_INFER_DEBUG.
 func (c *Compiler) debugInfer(err *compileError) {
 	if err != nil && c.env.InferDebug {
-		fmt.Fprintln(os.Stderr, "rugaroo: infer round:", err.Error())
+		fmt.Fprintln(os.Stderr, "rugaroo: infer:", err.Error())
 	}
 }
 
