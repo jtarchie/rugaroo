@@ -1077,13 +1077,20 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 	for k, v := range e.Env { // the owner's type variables in terms of the receiver's (Enumerable's E for a Hash)
 		if t := subst(v, env); !mentionsVar(t) {
 			env[k] = t
-		} else if open {
-			env[k] = tgUnknown
-		}
+		} // else left for the arguments to bind; what they do not is not known (below)
 	}
 	for i, p := range e.M.Params {
-		if i < len(args) && args[i] != nil && p.Type != nil && !p.Rest && complete(args[i]) && !holdsUnknown(args[i]) {
-			unify(p.Type, args[i], env)
+		if p.Type == nil || p.Keyword || p.KwRest {
+			continue
+		}
+		last := i
+		if p.Rest { // `push(*items)`: each remaining argument is one of them
+			last = len(args) - 1
+		}
+		for j := i; j <= last && j < len(args); j++ {
+			if args[j] != nil && complete(args[j]) && !holdsUnknown(args[j]) {
+				unify(p.Type, args[j], env)
+			}
 		}
 	}
 	if open {
@@ -2041,7 +2048,7 @@ func (g *typeGraph) fill(m *Method, n *parser.CallNode, rc TClass, env map[strin
 // ivar is an ivar's type where it is read: what was written to it, and nil unless initialize assigns it (Crystal's
 // rule and the compiler's).
 func (g *typeGraph) ivar(cls *Class, name string) Type {
-	if iv := g.c.findIvar(cls, name); iv != nil && iv.Type != nil && !isAny(iv.Type) && !holdsUnknown(iv.Type) && complete(iv.Type) {
+	if iv := g.c.findIvar(cls, name); iv != nil && iv.Type != nil && !holdsAny(iv.Type) && complete(iv.Type) { // a container discovery left open is the graph's to fill
 		g.read(ivarSlot(cls, name)) // still a reader: the slot may change what the compiler's discovery saw
 		return iv.Type              // the compiler's own ivar type, which code generation will use
 	}
@@ -2415,8 +2422,14 @@ func (g *typeGraph) lambda(m *Method, n parser.Node, params *parser.ParametersNo
 
 // callLambda is `f.call(args)`, `f.(args)`, `f[args]` on a lambda the graph saw written.
 func (g *typeGraph) callLambda(f TFunc, name string, args []Type) (Type, bool) {
-	if f.Src == "" || name != "call" && name != "()" && name != "[]" && name != "yield" && name != "===" {
+	if name != "call" && name != "()" && name != "[]" && name != "yield" && name != "===" {
 		return nil, false
+	}
+	if f.Src == "" { // a function type the compiler declared (a discovered ivar, a signature): its result is declared
+		if f.Ret == nil || mentionsVar(f.Ret) || holdsVoid(f.Ret) {
+			return g.gapOf("a function type with no result"), true
+		}
+		return f.Ret, true
 	}
 	for i, a := range args {
 		if a == nil && g.resolved {
