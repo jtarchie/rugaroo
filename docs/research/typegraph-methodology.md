@@ -55,6 +55,23 @@ Counting the rubocop builds: eight builds, each failing later than the last.
 | a rule of the old engine not carried over | dynamic calls never type a parameter alone; mixed hash values are untyped; a yielded pair or Array spreads over block parameters | each was one rule, found by a failing program, not by reading the old code |
 | a bug the old engine hid | `end_with?(*list)` on an untyped receiver with an empty list raised | better or worse typing moves code onto paths nothing had exercised |
 
+## Closing the typing gap (gate 2)
+
+- **Rank by cost, not by count.** Diffing the untyped-roots report of the two engines by dynamic call sites showed
+  one ivar (the Ruby parser lexer's `@herebody_s`) worth 643 sites, more than the whole gap. Counting parameters had
+  hidden it: it is one parameter among 13,000.
+- **A 20-second comparison loop.** The rounds' parameter types for rubocop are saved once (`RUGAROO_TYPEGRAPH_REF`);
+  the graph then solves and compares against them with no rounds and no code generation (`RUGAROO_TYPEGRAPH_STOP`).
+  The flow trace now prints the source line of each write, so "why is this local untyped" is one run.
+- **Following one root down.** That ivar was untyped because a lexer local was; that local was untyped because of
+  lambdas stored in an ivar (no lambda model), pairs unpacked by position (no tuples), and locals assigned an untyped
+  value. Each layer was a missing piece of the language, found by the trace, not by reading code.
+- **A rule that met the target and was wrong.** Keeping a local typed when an untyped value is assigned to it brought
+  rubocop below the rounds' dynamic call count, and broke rubocop: the compiler widens such a local, it does not
+  convert at the assignment, so a Proc held where an Array was expected raised. The check against MRI caught it;
+  the count alone would have shipped it. A precision rule has to describe what code generation will do, not what
+  would be convenient for it to do.
+
 ## Observations worth carrying elsewhere
 
 - **Separating "what are the types" from "emit code" is where the speed is.** The same program, the same rules,
