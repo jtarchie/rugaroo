@@ -59,6 +59,7 @@ require "hashsubsetish"
 require "wrapcfg"
 require "ewish"
 require "consish"
+require "kwposish"
 p Foo::ORDERINGS
 p Foo::FLAGS
 p Foo::RETURN_IN_ORDER
@@ -271,3 +272,6 @@ p cfg_check.seen
 p Ewish.pick({ a: "main.rb", b: 3 }[:a])
 # each_cons(2) { |a, b| }: the yielded Array spreads over the block's parameters (rubocop's BlockAlignment)
 p Consish.new.target("ab", ["a", "abc"]), Consish.new.target("z", [])
+# keywords to a method that takes none are a trailing Hash in its *args (kramdown's new_block_el)
+kw_box = Kwposish.make(:header, nil, nil, level: 1, raw_text: "t")
+p kw_box.type, kw_box.options

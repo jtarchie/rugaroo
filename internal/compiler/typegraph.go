@@ -1008,7 +1008,7 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 			if slices.ContainsFunc(callArgs(n), isSplat) {
 				g.untypeParams(e.M)
 			} else {
-				g.flowArgs(e.M, positional(n, args), false)
+				g.flowArgs(e.M, positionalFor(e.M, n, args), false)
 			}
 			g.flowKeywords(m, e.M, n)
 		}
@@ -1055,6 +1055,11 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 	}
 	if t, ok := g.attrCall(e, args); ok {
 		return t
+	}
+	if n.Name == "unpack" && rc.C.RubyName == "String" && n.Block == nil { // starred integer directives (decision 465)
+		if lit, ok := firstStringArg(callArgs(n)); ok && unpackIntsRe.MatchString(lit) {
+			return TClass{C: g.c.classes["Array"], Args: []Type{g.cls("Integer")}}
+		}
 	}
 	e = twinFor(rc.C, e, n, len(positional(n, args)))
 	env := map[string]Type{"Self": recv}
@@ -1157,7 +1162,7 @@ func (g *typeGraph) invoke(m, callee *Method, args []Type, n *parser.CallNode) T
 	if slices.ContainsFunc(callArgs(n), isSplat) { // a splat's elements land where the graph does not follow
 		g.untypeParams(callee)
 	} else {
-		g.flowArgs(callee, positional(n, args), false)
+		g.flowArgs(callee, positionalFor(callee, n, args), false)
 	}
 	g.flowKeywords(m, callee, n)
 	if b, ok := n.Block.(*parser.BlockNode); ok {
@@ -2036,6 +2041,10 @@ func (g *typeGraph) fill(m *Method, n *parser.CallNode, rc TClass, env map[strin
 // ivar is an ivar's type where it is read: what was written to it, and nil unless initialize assigns it (Crystal's
 // rule and the compiler's).
 func (g *typeGraph) ivar(cls *Class, name string) Type {
+	if iv := g.c.findIvar(cls, name); iv != nil && iv.Type != nil && !isAny(iv.Type) && !holdsUnknown(iv.Type) && complete(iv.Type) {
+		g.read(ivarSlot(cls, name)) // still a reader: the slot may change what the compiler's discovery saw
+		return iv.Type              // the compiler's own ivar type, which code generation will use
+	}
 	t := g.read(ivarSlot(cls, name))
 	if t == nil || isAny(t) || isOpt(t) || isNil(t) || g.setInInit(cls, name) {
 		return t
@@ -2557,4 +2566,13 @@ func (g *typeGraph) fillBlocks(inf *inference) int {
 		}
 	}
 	return blocks
+}
+
+// positionalFor is the positional arguments callee receives: a trailing `k: v` hash is one of them when callee takes
+// no keywords, as Ruby passes it (`new_block_el(*args)` called with `level: 1`).
+func positionalFor(callee *Method, n *parser.CallNode, args []Type) []Type {
+	if slices.ContainsFunc(callee.Params, func(p Param) bool { return p.Keyword || p.KwRest }) {
+		return positional(n, args)
+	}
+	return args
 }
