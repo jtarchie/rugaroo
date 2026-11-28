@@ -26,7 +26,7 @@ the test inputs, and it runs 1.4-5.3x faster than `ruby` (`docs/research/rubocop
 - `setup`: copies the installed gems into the work dir once and applies the patches (`GEM_DIR` to use other gems).
   The work dir is `RUBOCOP_WORK`, else `$TMPDIR/rugaroo-rubocop`: outside any project, because rubocop reads the
   `.rubocop.yml` above its inputs (this repository's loads Bundler, which is not compiled).
-- `build [rugaroo]`: traces `main.rb` under MRI and builds `$W/rubocop`. `DEBUG=1` builds with `-gcflags='-N -l'`.
+- `build [rugaroo]`: traces `main.rb` under MRI and builds `$W/rubocop`. `DEBUG=1` builds with `-gcflags=-l` (no inlining): on `116_cuba_web` 23% less compile CPU and 20% less peak memory than the default, and a binary 1.2-1.7x slower; adding `-N` saved 8% more CPU and ran 1.7-3.3x slower than the default.
 - `check path...`: compiled vs MRI on each file or directory (relative to the work dir): SAME, or DIFF with the cops
   that raised. Copy inputs into the work dir.
 - `bench path...`: median of 5 interleaved runs, MRI vs compiled.

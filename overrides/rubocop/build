@@ -2,7 +2,7 @@
 # usage: ./build [rugaroo]   (default: this checkout's cmd/rugaroo)
 # Traces main.rb (rubocop on $W/a.rb) under MRI and builds the compiled rubocop to $W/rubocop (see setup for $W).
 # Every registered cop is compiled, not only those the trace loaded (decision 444). DEBUG=1 builds with
-# -gcflags='-N -l' (faster build, slower binary).
+# -gcflags=-l (no inlining: about a quarter less build CPU and memory; -N as well saves under 10% more and runs up to twice as slow).
 set -e
 cd "$(dirname "$0")"
 . ./setup
@@ -12,7 +12,7 @@ if [ -z "$rugaroo" ]; then
   rugaroo=$W/rugaroo
 fi
 flags=()
-[ -n "$DEBUG" ] && flags=(-gcflags '-N -l')
+[ -n "$DEBUG" ] && flags=(-gcflags=-l)
 cd "$W"
 cp "$here/main.rb" main.rb
 echo "MRI:      $(ruby $I main.rb --cache false --no-parallel a.rb 2>/dev/null | tail -1)"

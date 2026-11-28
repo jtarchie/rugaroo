@@ -1,7 +1,7 @@
 #!/bin/bash
 # usage: ./bench file|dir...   (paths relative to $W; see setup)
 # Median of 5 wall-clock runs of MRI's rubocop and $W/rubocop on each path, interleaved so machine load hits both.
-# Build without DEBUG=1 first: a -N -l binary is slower than MRI on large files.
+# Build without DEBUG=1 first: a -l binary is slower.
 cd "$(dirname "$0")"
 . ./setup
 cd "$W"
