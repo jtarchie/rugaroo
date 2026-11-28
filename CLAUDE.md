@@ -24,6 +24,7 @@ RUGAROO_NO_PRUNE=1 go run ./cmd/rugaroo build -work ...  # emit the whole prelud
 go -C scripts/gen-encoding-fixes run .        # regenerate MRI's corrections to x/text's encoding tables, Encoding constants and names (decision 380); rerun after a Ruby or x/text upgrade
 RUGAROO_INFER_DEBUG=1 go run ./cmd/rugaroo run x.rb    # what each method's trial compile during inference could not compile
 RUGAROO_TYPEGRAPH_SHOW='Lexer#p' go run ./cmd/rugaroo gen ... >/dev/null  # every type flowing into the type graph's slots whose key holds the text, with method, line and reason: why a parameter got its type (decision 504)
+RUGAROO_TYPEGRAPH_STOP=1 RUGAROO_TYPEGRAPH_CHECK=1 RUGAROO_TYPEGRAPH_DUMP=types.tsv go run ./cmd/rugaroo gen ... >/dev/null  # the fast loop for a typing rule: solve and stop before codegen (rubocop: ~25 s, not minutes); CHECK lists gem calls wider than their parameter (must be 0), DUMP writes every slot's type to diff two compilers; SHOW works here too
 RUGAROO_PRUNE_DEBUG=1 go test -run TestBootAutoload .  # gem programs: why each method name was reached, live gem classes (decision 169)
 RUGAROO_DISPATCH_DEBUG=1 go run ./cmd/rugaroo build x.rb   # why a Kernel/Object name keeps a Go method instead of a type-switch dispatcher (decisions 212-213); =all for every owner
 RUGAROO_GEM_WARNINGS=1 go run ./cmd/rugaroo gen ...       # also print gem files' warnings (skipped statements, nil constants: decision 205)

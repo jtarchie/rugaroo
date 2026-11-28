@@ -81,3 +81,21 @@ Counting the rubocop builds: eight builds, each failing later than the last.
   follows function count.
 - **An inference engine can be validated against another one cheaply** when both run in the same process on the
   same program: the old engine was the oracle for the new one's trend, and MRI the oracle for correctness.
+
+## Loops rebuilt (2026-11-28)
+
+A day of rule work was spent waiting: each question about rubocop cost a 3-10 minute transpile, and the one bug class
+the fixtures missed cost a 25-minute Go build to see. What changed:
+
+- **Solve and stop** (`RUGAROO_TYPEGRAPH_STOP=1`). The solve is reached about 20 s into a rubocop compile; the rest is
+  code generation a typing question does not need. The flow trace, a dump of every slot's type
+  (`RUGAROO_TYPEGRAPH_DUMP`) and the check below all run in that window.
+- **An invariant instead of a build** (`RUGAROO_TYPEGRAPH_CHECK=1`). After the solve, each gem call's settled argument
+  type is compared with the parameter's final type; an argument untyped where the parameter is typed is a run-time
+  conversion that can raise. Slots only grow, so a rule that sets a use aside can leave a parameter narrower than a
+  call that passed a typed value early and an untyped one later. On the commit that broke rubocop the check lists
+  102 such calls, the crashing one among them; after the fix, 0 of 27,947.
+- **A watchdog.** A solve past 50 evaluations a method on average stops and names the methods evaluated most. The
+  one non-terminating rule of this work (a type nesting deeper each pass) was found by a 24-minute hang.
+- **The scripts did the work twice.** The five-program check still compiled each program for two engines after one
+  was deleted, and transpiled twice per engine: 2-10 minutes became under 2.

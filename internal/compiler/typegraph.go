@@ -41,6 +41,7 @@ type typeGraph struct {
 	resolved       bool
 	writers        map[string][]*Method
 	blockSeen      map[*parser.BlockNode]bool // blocks a call rule walked, in the call being evaluated
+	uses           map[string]Type            // RUGAROO_TYPEGRAPH_CHECK: each gem call's argument by "file:line\tparameter key"
 	at             string                     // file:line of the statement being evaluated (the report)
 	lambdas        map[lambdaSrc]int          // lambda literals seen: how many parameters each takes
 	lambdaArgc     map[lambdaSrc]map[int]bool
@@ -54,6 +55,8 @@ type typeGraph struct {
 }
 
 const tgMaxDepth = 6 // containers nested deeper are untyped
+
+const tgMaxSteps = 50 // evaluations a method on average before the solve is reported as not settling (rubocop: under 4)
 
 const tgMaxEvals = 40 // a method re-evaluated this often widens its slots to untyped: a finite lattice in practice
 
@@ -97,6 +100,7 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 	}
 	g.fillLambdas(inf)
 	g.fillShapes(inf)
+	g.dump(inf)
 	for k, n := range g.nodes { // a stored block's self, from where it ran
 		if key, ok := strings.CutPrefix(k, "s:"); ok && n.t != nil && complete(n.t) && !holdsAny(n.t) {
 			inf.types[pendingKey(key)] = n.t
@@ -163,9 +167,11 @@ func (c *Compiler) solveTypeGraph() (*typeGraph, time.Duration, int) {
 			g.evals[m]++
 			g.evalMethod(m)
 			steps++
+			g.watch(steps)
 		}
 	}
 	run()
+	g.uses = checkUses()
 	g.resolved = true // what is still not known is untyped from here on, as the rounds' last phase has it
 	for _, m := range g.methods {
 		g.enqueue(m)
@@ -3071,6 +3077,7 @@ func (g *typeGraph) flowParam(callee *Method, p Param, a Type, dyn bool) {
 		}
 		a = eraseUnknown(a)
 	}
+	g.noteUse(p, a, dyn)
 	switch {
 	case p.Pending == "":
 	case !dyn && a != nil && holdsAny(a) && (!isAny(a) || callee.File != nil && !g.c.gemFile(callee.File)):
@@ -3097,4 +3104,107 @@ func nilsOnly(args []Type) []Type {
 		}
 	}
 	return out
+}
+
+// checkUses is the record RUGAROO_TYPEGRAPH_CHECK fills, nil without it.
+func checkUses() map[string]Type {
+	if os.Getenv("RUGAROO_TYPEGRAPH_CHECK") == "" {
+		return nil
+	}
+	return map[string]Type{}
+}
+
+// noteUse records, for the check, the settled type a gem's static call passes: the last evaluation's.
+func (g *typeGraph) noteUse(p Param, a Type, dyn bool) {
+	if !dyn && g.resolved && g.uses != nil && p.Pending != "" && a != nil && g.gemKey[p.Pending] {
+		g.uses[g.at+"\t"+string(p.Pending)] = a
+	}
+}
+
+// watch stops a solve that does not settle, naming where: a rule under which a slot never stops changing.
+func (g *typeGraph) watch(steps int) {
+	if steps > tgMaxSteps*(len(g.methods)+200) {
+		panic(g.runaway(steps))
+	}
+}
+
+// runaway reports a solve that does not settle: the methods evaluated most, where a slot keeps changing.
+func (g *typeGraph) runaway(steps int) string {
+	ms := slices.Clone(g.methods)
+	slices.SortStableFunc(ms, func(a, b *Method) int { return g.evals[b] - g.evals[a] })
+	var b strings.Builder
+	fmt.Fprintf(&b, "rugaroo: the type graph did not settle in %d evaluations of %d methods; evaluated most:", steps, len(ms))
+	for _, m := range ms[:min(len(ms), 10)] {
+		fmt.Fprintf(&b, "\n  %d %s#%s", g.evals[m], m.Owner.RubyName, m.Name)
+	}
+	return b.String()
+}
+
+// dump is RUGAROO_TYPEGRAPH_DUMP=path: every slot's type and each parameter's final type (P:), sorted, so two
+// compilers' solves of a program diff as text. RUGAROO_TYPEGRAPH_STOP=1 exits after the first solve, before any code
+// is generated: seconds on a program whose compile takes minutes (the flow trace too).
+func (g *typeGraph) dump(inf *inference) {
+	if path := os.Getenv("RUGAROO_TYPEGRAPH_DUMP"); path != "" {
+		lines := make([]string, 0, len(g.nodes)+len(inf.types))
+		for k, n := range g.nodes {
+			if n.t != nil {
+				lines = append(lines, k+"\t"+tgString(n.t))
+			}
+		}
+		for k, t := range inf.types {
+			lines = append(lines, "P:"+string(k)+"\t"+tgString(t))
+		}
+		slices.Sort(lines)
+		err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600) //nolint:gosec // the developer's own path
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "rugaroo: "+err.Error())
+		}
+	}
+	g.check(inf)
+	if os.Getenv("RUGAROO_TYPEGRAPH_STOP") != "" {
+		os.Exit(0)
+	}
+}
+
+// check is RUGAROO_TYPEGRAPH_CHECK=1: each gem call whose settled argument is wider than the parameter it reaches, so
+// the call converts at run time and raises on a value that does not fit. A slot only grows, so a rule that sets a use
+// aside can leave the parameter narrower than a call: this finds it in the solve, not in the built program.
+func (g *typeGraph) check(inf *inference) {
+	var bad []string
+	for site, a := range g.uses {
+		at, k, _ := strings.Cut(site, "\t")
+		if pt := inf.types[pendingKey(k)]; pt != nil && narrowerThan(pt, a) {
+			bad = append(bad, fmt.Sprintf("rugaroo: typegraph check: %s passes %s to %s typed %s", at, tgString(a), k, tgString(pt)))
+		}
+	}
+	slices.Sort(bad)
+	for _, l := range bad {
+		fmt.Fprintln(os.Stderr, l)
+	}
+	if g.uses != nil {
+		fmt.Fprintf(os.Stderr, "rugaroo: typegraph check: %d of %d gem call arguments are wider than their parameter\n", len(bad), len(g.uses))
+	}
+}
+
+// narrowerThan is whether parameter type p is typed where argument a is untyped: a itself, or a part of the same
+// container class.
+func narrowerThan(p, a Type) bool {
+	p, a = stripOpt(p), stripOpt(a)
+	if isAny(p) || isNil(a) {
+		return false
+	}
+	if isAny(a) {
+		return true
+	}
+	pc, ok1 := p.(TClass)
+	ac, ok2 := a.(TClass)
+	if !ok1 || !ok2 || pc.C != ac.C || len(pc.Args) != len(ac.Args) {
+		return false
+	}
+	for i := range pc.Args {
+		if narrowerThan(pc.Args[i], ac.Args[i]) {
+			return true
+		}
+	}
+	return false
 }
