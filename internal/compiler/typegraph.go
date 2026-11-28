@@ -222,6 +222,7 @@ func (g *typeGraph) flow(k string, t Type) {
 	if isVoid(t) { // a call for its effect, used as a value: nil
 		t = TNil{}
 	}
+	t = g.closeTemplate(t)
 	n := g.node(k)
 	if n.t == nil && g.at != "" && strings.HasPrefix(k, "p:") && !isAny(t) && !isNil(t) {
 		n.from = g.at // the first call that typed it, for a mismatch's message
@@ -1782,10 +1783,11 @@ func (g *typeGraph) attrCall(e *entry, args []Type) (Type, bool) {
 	return nil, true
 }
 
-// tgKnown stands untyped for a part nothing has typed yet: a type holds no nil part.
+// tgKnown stands not-known-yet for a part nothing has typed yet: a type holds no nil part, and the part is typed by
+// the time the graph settles (or untyped then).
 func tgKnown(t Type) Type {
 	if t == nil {
-		return TAny{}
+		return tgUnknown
 	}
 	return t
 }
@@ -2889,6 +2891,32 @@ func (c *Compiler) paramResult(inf *inference, m *Method, k pendingKey, pt Type)
 	}
 	if w, ok := inf.graphKeep[k]; ok {
 		t = w
+	}
+	return t
+}
+
+// closeTemplate is t with a template at closed arguments as its instance (decision 308), and one at arguments not
+// known yet as not known: what code generation names is the instance.
+func (g *typeGraph) closeTemplate(t Type) Type {
+	switch x := t.(type) {
+	case TOpt:
+		e := g.closeTemplate(x.Elem)
+		if isUnknown(e) {
+			return e
+		}
+		return optOf(e)
+	case TClass:
+		if x.C.isTemplate() && len(x.Args) == len(x.C.TypeParams) {
+			if slices.ContainsFunc(x.Args, holdsUnknown) {
+				return tgUnknown
+			}
+			if !slices.ContainsFunc(x.Args, func(a Type) bool { return holdsAny(a) || !complete(a) }) {
+				if ic := g.c.insts[instKey(x.C, x.Args)]; ic != nil {
+					return TClass{C: ic}
+				}
+			}
+		}
+	case TAny, TFunc, TNil, TTuple, TUnion, TVar, TVoid:
 	}
 	return t
 }
