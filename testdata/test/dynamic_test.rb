@@ -3673,4 +3673,74 @@ module DynamicTests
       assert_equal [1, "x"], [DispOther.new.disp_bump, DispOther.new.disp_extra]
     end
   end
+
+  # decision 505: the class that defines a method answers a dynamic call through the arm its subclasses share
+  class ArmBase
+    #: (Integer) -> String
+    def arm_label(n) = "#{arm_kind}:#{n}"
+
+    #: () -> String
+    def arm_kind = "base"
+
+    #: () -> Integer
+    def to_int = 2
+
+    #: () -> String
+    def to_str = "str"
+
+    private
+
+    #: () -> String
+    def arm_secret = "secret:#{arm_kind}"
+  end
+
+  class ArmKid < ArmBase
+    #: () -> String
+    def arm_kind = "kid"
+  end
+
+  class ArmOther < ArmBase
+    #: () -> String
+    def arm_kind = "other"
+  end
+
+  class ArmGrandKid < ArmKid
+  end
+
+  class OwnerArmTest < Minitest::Test
+    #: () -> Array[untyped]
+    def arm_objects = [ArmBase.new, ArmKid.new, ArmOther.new, ArmGrandKid.new].map { |o| dynamic_ident(o) }
+
+    def test_owner_and_subclasses_answer
+      assert_equal %w[base:1 kid:1 other:1 kid:1], arm_objects.map { |o| o.arm_label(1) }
+      assert_equal %w[base kid other kid], arm_objects.map(&:arm_kind)
+      assert_equal %w[base:3 kid:3 other:3 kid:3], arm_objects.map { |o| o.public_send(:arm_label, 3) }
+    end
+
+    def test_private_method_of_the_owner
+      assert_equal %w[secret:base secret:kid secret:other secret:kid], arm_objects.map { |o| o.send(:arm_secret) }
+      assert_equal [false, false, false, false], arm_objects.map { |o| o.respond_to?(:arm_secret) }
+      raised = begin
+        arm_objects.first.arm_secret
+        nil
+      rescue NoMethodError => e
+        e.class
+      end
+      assert_equal NoMethodError, raised
+    end
+
+    def test_implicit_conversions_reach_a_subclass
+      assert_equal [[2, "str"]] * 4, arm_objects.map { |o| [o.to_int, o.to_str] }
+      assert_equal %w[c c c c], arm_objects.map { |o| %w[a b c d][o] }
+      assert_equal %w[xstr xstr xstr xstr], arm_objects.map { |o| "x" + o }
+    end
+
+    def test_class_objects_answer_module_methods
+      mods = [ArmBase, ArmKid, Comparable, Module, Class].map { |m| dynamic_ident(m) }
+      assert_equal %w[DynamicTests::ArmBase DynamicTests::ArmKid Comparable Module Class], mods.map(&:name)
+      assert_equal [true, true, true, true, true], mods.map { |m| m.const_defined?(:String) }
+      assert_equal [true, true, false, false, false], mods.map { |m| m.method_defined?(:arm_label) }
+      assert_equal [true, true, true, true, true], mods.map { |m| m.is_a?(Module) }
+    end
+  end
 end

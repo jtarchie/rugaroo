@@ -109,7 +109,8 @@ func (c *Compiler) includedEntry(cls *Class, name string) *entry {
 }
 
 func (c *Compiler) dynWrappers(name string) ([]dynWrapper, []*dynArm) {
-	var own []dynWrapper
+	var own, ws []dynWrapper
+	var bare []*Class // struct classes that answer name with no wrapper of their own
 	arms := map[string]*dynArm{}
 	var keys []string
 	for _, cls := range c.classList {
@@ -121,27 +122,36 @@ func (c *Compiler) dynWrappers(name string) ([]dynWrapper, []*dynArm) {
 				e, private = alt, alt.M.Private && !rubyPrivate[name]
 			}
 		}
-		if e == nil {
-			continue
+		w := dynWrapper{cls: cls, e: e, private: private}
+		if e != nil {
+			w.body = c.dynWrapperBodyOrWarn(cls, e, name)
 		}
-		w := dynWrapper{cls: cls, e: e, private: private, body: c.dynWrapperBodyOrWarn(cls, e, name)}
 		if w.body == "" {
+			if cls.isStruct() && cls.lookup(name) != nil {
+				bare = append(bare, cls)
+			}
 			continue
 		}
 		w.body = c.freeCall(cls, e, w.body)
-		iface, body, ok := c.dynShareable(w, name)
+		ws = append(ws, w)
+	}
+	asserted := c.dynAsserted(name)
+	for _, w := range ws {
+		// the owner joins its subclasses' arm unless Go reaches the wrapper by method, on it or promoted to a class below that has none (decision 505)
+		ownerArm := w.cls == w.e.Owner && !asserted && !slices.ContainsFunc(bare, func(b *Class) bool { return b.isSubclassOf(w.cls) })
+		iface, body, ok := c.dynShareable(w, name, ownerArm)
 		if !ok {
 			own = append(own, w)
 			continue
 		}
-		key := fmt.Sprintf("%t\x00%s\x00%s", private, iface, body)
+		key := fmt.Sprintf("%t\x00%s\x00%s", w.private, iface, body)
 		a := arms[key]
 		if a == nil {
-			a = &dynArm{iface: iface, body: body, private: private}
+			a = &dynArm{iface: iface, body: body, private: w.private}
 			arms[key] = a
 			keys = append(keys, key)
 		}
-		a.ids = append(a.ids, strconv.Itoa(c.classID(cls)))
+		a.ids = append(a.ids, strconv.Itoa(c.classID(w.cls)))
 		a.members = append(a.members, w)
 	}
 	var shared []*dynArm
@@ -153,6 +163,11 @@ func (c *Compiler) dynWrappers(name string) ([]dynWrapper, []*dynArm) {
 		}
 	}
 	return own, shared
+}
+
+// dynAsserted: Go code asserts name's wrapper by method (rbConv's DynToInt, rbHashViewArg's DynToHash, const_missing, a numeric tower's coerce), so a subclass in a shared arm answers it through its owner's promoted wrapper.
+func (c *Compiler) dynAsserted(name string) bool {
+	return name == "const_missing" || name == "coerce" || towerOps[name] || c.goCalled()["Dyn"+goMethodName(name)]
 }
 
 // freeCall rewrites a wrapper's forwarder call of a Kernel method (`self.Sleep(`) into the free func over
@@ -218,7 +233,7 @@ func (c *Compiler) re(pattern string) *regexp.Regexp {
 // interface its self must satisfy: a struct class (it has a _ClassID) reaching
 // a prelude or generated method whose body only calls that method on self, or passes self
 // to a universal owner's free func, whose Self is any.
-func (c *Compiler) dynShareable(w dynWrapper, name string) (iface, body string, ok bool) {
+func (c *Compiler) dynShareable(w dynWrapper, name string, ownerArm bool) (iface, body string, ok bool) {
 	cls, e := w.cls, w.e
 	if !c.shareableClass(w, name) {
 		return "", "", false
@@ -269,7 +284,8 @@ func (c *Compiler) dynShareable(w dynWrapper, name string) (iface, body string, 
 		rest = strings.ReplaceAll(rest, call, "")
 	}
 	names := c.re(`\b` + regexp.QuoteMeta(cls.Name) + `(I|_Meta|_class)?\b`) // the class's own Go names, not a substring (rbArity holds an A)
-	if strings.Contains(rest, "self") && selfIdent.MatchString(rest) || strings.Contains(body+iface, cls.Name) && names.MatchString(body+iface) {
+	// an owner's own wrapper is a Go method promoted to every struct below it, compiled per class and never called: its body names it only as its subclasses' bodies do, so it shares their arm (decision 505)
+	if strings.Contains(rest, "self") && selfIdent.MatchString(rest) || !ownerArm && strings.Contains(body+iface, cls.Name) && names.MatchString(body+iface) {
 		return "", "", false
 	}
 	return iface, body, true
