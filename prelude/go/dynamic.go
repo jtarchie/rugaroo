@@ -165,7 +165,7 @@ func rbDescribe(v any) string {
 	case Boolean:
 		return strconv.FormatBool(bool(r))
 	case rbModule:
-		return r._Kind() + " " + string(r.Name())
+		return r._Desc().descKind + " " + string(r.Name())
 	}
 	return "an instance of " + rbClassName(v)
 }

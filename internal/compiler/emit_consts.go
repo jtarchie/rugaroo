@@ -247,15 +247,25 @@ func (c *Compiler) emitConstTable(cls *Class) {
 	if desc != nil && desc.IsModule {
 		kind = "module"
 	}
-	c.w("func (self *%s) _Kind() string { return %q }\n\n", cls.Name, kind)
-	c.w("func (self *%s) _IsInstance(v any) bool { return %s }\n\n", cls.Name, c.isInstanceTest(desc))
+	// One static descriptor behind one method, where each piece was a method of its own on every class object
+	// (decision 506). descID is the class it describes (decision 82), -1 for Module's and Class's own instances;
+	// Module#=== reads it through the ancestry table (decision 76), and descAll answers for a universal class.
+	fields := []string{fmt.Sprintf("descKind: %q", kind), fmt.Sprintf("descID: %d", c.classID(desc))}
 	if desc != nil {
-		c.w("func (self *%s) _DescID() int { return %d }\n\n", cls.Name, c.classID(desc))
-		c.emitDescendants(cls, desc)
+		if desc.universal {
+			fields = append(fields, "descAll: true")
+		}
+		fields = append(fields, c.descLists(desc)...)
 	}
-	c.emitMethodTable(cls, desc)
-	c.emitPrivateMethodTable(cls, desc)
-	c.emitSingletonMethodTable(cls, desc)
+	fields = append(fields, c.descMethodTables(cls, desc)...)
+	c.w("var %s_desc = rbClassDesc{\n", cls.Name)
+	for _, f := range fields {
+		if f != "" {
+			c.w("\t%s,\n", f)
+		}
+	}
+	c.w("}\n\n")
+	c.w("func (self *%s) _Desc() *rbClassDesc { return &%s_desc }\n\n", cls.Name, cls.Name)
 	if desc == nil {
 		c.w("func (self *%s) _Consts(string) []rbConst { return nil }\n\n", cls.Name)
 		return

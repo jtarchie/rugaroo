@@ -1362,3 +1362,14 @@ ivar_run_it do
   @reached = true
 end
 p @reached
+-- include_result_is_module.rb --
+# warning: main.rb:10: dynamic call: new on Module
+# Module#include is typed Module, not self (decision 506): a call on its result that needs the class is a dynamic call, with this warning
+module IncludeSelfMod
+end
+
+class IncludeSelfFoo
+  def v = 1
+end
+
+p IncludeSelfFoo.include(IncludeSelfMod).new.v

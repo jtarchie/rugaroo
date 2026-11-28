@@ -235,10 +235,18 @@ func (c *Compiler) dispatchableOwner(owner *Class, m *Method) string {
 		return "not plain method"
 	case !c.plainSelf(m):
 		return "not plainSelf"
+	case c.moduleCmp(m): // Go code reaches it as rbModuleSpaceship, never by method
 	case stdMethodNames[m.GoName] || genericProtocol[m.Name] || c.goCalled()[m.GoName] || !owner.universal && c.universalHas(m.Name):
 		return "protocol/goCalled"
 	}
 	return ""
+}
+
+// moduleCmp reports Module#<=>: a protocol name everywhere else, but on a class object rbCmpFailed calls the one
+// implementation, so it dispatches like any Module method instead of costing every metaclass cmpNil, Op_cmp and a
+// pinned DynOp_cmp (decision 506).
+func (c *Compiler) moduleCmp(m *Method) bool {
+	return m.Name == "<=>" && m.Owner == c.classes["Module"]
 }
 
 // includerRoot is the one class method every includer of mod resolves name to, read from the topmost class of each

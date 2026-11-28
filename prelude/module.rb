@@ -20,7 +20,7 @@ class Module < Object
   def inspect = name
 
   # Case equality: obj is an instance of this class (or includes this
-  # module). The class object's generated _IsInstance answers (decision 76).
+  # module). The class object's descriptor answers (decisions 76, 506).
   #: (untyped) -> bool
   def ===(obj) = %x{ Boolean(rbIsInstanceOf(self, obj)) }
 
@@ -43,13 +43,7 @@ class Module < Object
   # protected.
   #: (?bool) -> Array[Symbol]
   def public_instance_methods(inherit = true) = %x{
-    out := &Array[Symbol]{}
-    for _, m := range any(self).(interface{ _Methods() []rbConst })._Methods() {
-      if bool(inherit) || !m.inherited {
-        out.s = append(out.s, Symbol(m.name))
-      }
-    }
-    return out
+    return rbMethodNames(rbDescOf(self).descMethods, bool(inherit))
   }
 
   #: (?bool) -> Array[Symbol]
@@ -58,36 +52,20 @@ class Module < Object
   # Protected instance methods, from their own generated table (decision 331).
   #: (?bool) -> Array[Symbol]
   def protected_instance_methods(inherit = true) = %x{
-    out := &Array[Symbol]{}
-    for _, m := range any(self).(interface{ _ProtectedMethods() []rbConst })._ProtectedMethods() {
-      if bool(inherit) || !m.inherited {
-        out.s = append(out.s, Symbol(m.name))
-      }
-    }
-    return out
+    return rbMethodNames(rbDescOf(self).descProtectedMethods, bool(inherit))
   }
 
   # Private instance methods from a generated table (decision 181).
   #: (?bool) -> Array[Symbol]
   def private_instance_methods(inherit = true) = %x{
-    out := &Array[Symbol]{}
-    for _, m := range any(self).(interface{ _PrivateMethods() []rbConst })._PrivateMethods() {
-      if bool(inherit) || !m.inherited {
-        out.s = append(out.s, Symbol(m.name))
-      }
-    }
-    return out
+    return rbMethodNames(rbDescOf(self).descPrivateMethods, bool(inherit))
   }
 
   # Its own singleton methods (Kernel's module functions too), from a generated table (decision 181).
   # ponytail: an extended module's methods and a superclass's singletons are left out.
   #: (?bool) -> Array[Symbol]
   def singleton_methods(all = true) = %x{
-    out := &Array[Symbol]{}
-    for _, m := range any(self).(interface{ _SingletonMethods() []rbConst })._SingletonMethods() {
-      out.s = append(out.s, Symbol(m.name))
-    }
-    return out
+    return rbMethodNames(rbDescOf(self).descSingletonMethods, true)
   }
 
   # public_methods(false) is the singleton methods; with true MRI adds Module's and Object's, which this leaves out (ponytail).
@@ -110,54 +88,32 @@ class Module < Object
   #: () -> Array[Module]
   def ancestors = %x{
     out := &Array[ModuleI]{}
-    if t, ok := any(self).(interface{ _Ancestors() []any }); ok {
-      for _, k := range t._Ancestors() {
-        out.s = append(out.s, k.(ModuleI))
-      }
+    all, _ := rbAncestorsOf(self)
+    for _, k := range all {
+      out.s = append(out.s, k.(ModuleI))
     }
     return out
   }
 
   # -1 when other is an ancestor, 1 when a descendant, 0 for itself, nil for an unrelated module or anything else.
   #: (untyped) -> Integer?
-  def <=>(other) = %x{
-    o, ok := other.(interface{ _Ancestors() []any })
-    t, ok2 := any(self).(interface{ _Ancestors() []any })
-    if !ok || !ok2 {
-      return rbOpt[Integer]{}
-    }
-    if rbIdentical(self, other) {
-      return rbSome(Integer(0))
-    }
-    for _, k := range t._Ancestors() {
-      if rbIdentical(k, other) {
-        return rbSome(Integer(-1))
-      }
-    }
-    for _, k := range o._Ancestors() {
-      if rbIdentical(k, self) {
-        return rbSome(Integer(1))
-      }
-    }
-    return rbOpt[Integer]{}
-  }
+  def <=>(other) = %x{ rbModuleSpaceship(self, other) }
 
   #: () -> Array[Module]
   def included_modules = %x{
     out := &Array[ModuleI]{}
-    if t, ok := any(self).(interface{ _Ancestors() []any }); ok {
-      for _, k := range t._Ancestors() {
-        if m, ok := k.(interface{ _Kind() string }); ok && m._Kind() == "module" {
-          out.s = append(out.s, k.(ModuleI))
-        }
+    all, _ := rbAncestorsOf(self)
+    for _, k := range all {
+      if rbIsModuleObj(k) {
+        out.s = append(out.s, k.(ModuleI))
       }
     }
     return out
   }
 
-  # Module#include called at run time (liquid's `send(:include, filter)`): only a module the traced run saw this
-  # class include, compiled in as a latent include (decision 331). A class body's `include` is collected statically.
-  #: (*untyped) -> self
+  # Run-time include (liquid's `send(:include, filter)`) takes only a latent include the traced run saw (decision 331); typed Module, not self, as a `-> self` body costs every class object a forwarder and a wrapper (decision 506).
+
+  #: (*untyped) -> Module
   def include(*mods)
     mods.each { |m| __include_at_run(m) }
     self
@@ -169,14 +125,13 @@ class Module < Object
   # Whether mod is among the modules self includes, its ancestors' too (Homebrew's `cmd_class&.include?(ShellCommand)`).
   #: (untyped) -> bool
   def include?(mod) = %x{
-    if k, ok := mod.(interface{ _Kind() string }); !ok || k._Kind() != "module" {
+    if !rbIsModuleObj(mod) {
       panic(NewTypeError(Ref(String("wrong argument type " + rbClassName(mod) + " (expected Module)"))))
     }
-    if t, ok := any(self).(interface{ _Ancestors() []any }); ok {
-      for _, k := range t._Ancestors() {
-        if m, ok := k.(interface{ _Kind() string }); ok && m._Kind() == "module" && k == mod {
-          return true
-        }
+    all, _ := rbAncestorsOf(self)
+    for _, k := range all {
+      if k == mod {
+        return true
       }
     }
     return false
@@ -229,11 +184,7 @@ class Class < Module
   # The parent's class object; nil above Object, whose BasicObject has none in rugaroo.
   #: () -> Class?
   def superclass = %x{
-    t, ok := any(self).(interface{ _Superclass() any })
-    if !ok {
-      return nil
-    }
-    k, ok := t._Superclass().(ClassI)
+    k, ok := rbDescOf(self).descSuperclass.(ClassI)
     if !ok {
       return nil
     }
@@ -243,10 +194,8 @@ class Class < Module
   #: () -> Array[Class]
   def subclasses = %x{
     out := &Array[ClassI]{}
-    if t, ok := any(self).(interface{ _Subclasses() []any }); ok {
-      for _, k := range t._Subclasses() {
-        out.s = append(out.s, k.(ClassI))
-      }
+    for _, k := range rbDescOf(self).descSubclasses {
+      out.s = append(out.s, k.(ClassI))
     }
     return out
   }

@@ -17,8 +17,90 @@ type rbConst struct {
 }
 
 type rbModule interface {
-	_Kind() string // "class" or "module", for messages
+	_Desc() *rbClassDesc
 	Name() String
+}
+
+// rbClassDesc is a class object's generated metadata: one static value per class behind one `_Desc` method, where
+// each piece was a method of its own on every class object (decision 506). Only its reader selects a field, and the
+// pruner drops an unselected field from every literal, so the tables (and every class they name) stay only in
+// programs that reflect (decision 49).
+type rbClassDesc struct {
+	descKind                    string // "class" or "module", for messages
+	descID                      int    // the class it describes (decision 82); -1 for Module's and Class's own instances
+	descAll                     bool   // every value is an instance: Object, Kernel, BasicObject
+	descAncestors               []any
+	descLatent                  []any // run-time includes boot saw (decision 331)
+	descDescendants             []any // definition order
+	descSubclasses              []any // newest first
+	descSuperclass              any
+	descMethods                 []rbConst
+	descPrivateMethods          []rbConst
+	descProtectedMethods        []rbConst
+	descSingletonMethods        []rbConst
+	descPrivateSingletonMethods []rbConst
+}
+
+// rbDescOf is a class object's descriptor, or nil for any other value.
+func rbDescOf(m any) *rbClassDesc {
+	if t, ok := m.(interface{ _Desc() *rbClassDesc }); ok {
+		return t._Desc()
+	}
+	return nil
+}
+
+// rbIsModuleObj reports whether m is a module's object (not a class's).
+func rbIsModuleObj(m any) bool {
+	d := rbDescOf(m)
+	return d != nil && d.descKind == "module"
+}
+
+// rbAncestorsOf is Module#ancestors' generated list; false for a value that has none (not a class object, or a
+// Module.new one). The list is shared: a caller copies before changing it.
+func rbAncestorsOf(m any) ([]any, bool) {
+	d := rbDescOf(m)
+	if d == nil || d.descID < 0 {
+		return nil, false
+	}
+	if d.descLatent != nil {
+		return rbActiveAncestors(m, d), true
+	}
+	return d.descAncestors, true
+}
+
+// rbModuleSpaceship is Module#<=>: -1 when other is an ancestor, 1 when a descendant, 0 for itself, nil for an
+// unrelated module or anything else. Go code reaches it here (rbCmpFailed): a class object has no Go method for it.
+func rbModuleSpaceship(self, other any) rbOpt[Integer] {
+	o, ok := rbAncestorsOf(other)
+	t, ok2 := rbAncestorsOf(self)
+	if !ok || !ok2 {
+		return rbOpt[Integer]{}
+	}
+	if rbIdentical(self, other) {
+		return rbSome(Integer(0))
+	}
+	for _, k := range t {
+		if rbIdentical(k, other) {
+			return rbSome(Integer(-1))
+		}
+	}
+	for _, k := range o {
+		if rbIdentical(k, self) {
+			return rbSome(Integer(1))
+		}
+	}
+	return rbOpt[Integer]{}
+}
+
+// rbMethodNames is a generated method-name table as Symbols, the inherited ones left out unless inherit.
+func rbMethodNames(table []rbConst, inherit bool) *Array[Symbol] {
+	out := &Array[Symbol]{}
+	for _, m := range table {
+		if inherit || !m.inherited {
+			out.s = append(out.s, Symbol(m.name))
+		}
+	}
+	return out
 }
 
 // rbConstTable is a class object's generated constant table. Only constant reflection asks for
@@ -149,22 +231,18 @@ func rbConstLookup(m rbModule, name any, inherit, missing bool) (any, string) {
 	return val, ""
 }
 
-// rbInstanceTest is a class object's generated _IsInstance (decision 76). It is asked for only
-// here, not declared by ModuleI, so the pruner keeps the tests only in programs that use them.
-type rbInstanceTest interface{ _IsInstance(v any) bool }
-
-// rbIsInstanceOf is Module#===, and is_a? with a class value.
+// rbIsInstanceOf is Module#===, and is_a? with a class value: the class's ID in the value's ancestry (decision 76).
 func rbIsInstanceOf(k, v any) bool {
-	t, ok := rbUnbox(k).(rbInstanceTest)
-	if !ok {
+	d := rbDescOf(rbUnbox(k))
+	if d == nil {
 		panic(NewTypeError(Ref(String("class or module required"))))
 	}
-	return t._IsInstance(v)
+	return d.descAll || d.descID >= 0 && rbKindOf(v, d.descID)
 }
 
 // rbDescendants is a class object's generated descendant list, in definition order.
 func rbDescendants(k any) []any {
-	return k.(interface{ _Descendants() []any })._Descendants()
+	return rbDescOf(k).descDescendants
 }
 
 // rbClassVarRead is a class variable first assigned in a method, read
@@ -180,17 +258,15 @@ func rbClassVarRead[T any](set bool, v T, name, owner string) T {
 // ancestors, above when self is among other's; true or false when related, nil when not, TypeError for a non-module.
 // orEqual is <= and >=; above is > and >=.
 func rbModuleCmp(self, other any, above, orEqual bool) *Boolean {
-	if _, ok := other.(interface{ _Kind() string }); !ok {
+	if rbDescOf(other) == nil {
 		panic(NewTypeError(Ref(String("compared with non class/module"))))
 	}
 	if above {
 		self, other = other, self
 	}
 	anc := func(m any) []any {
-		if t, ok := m.(interface{ _Ancestors() []any }); ok {
-			return t._Ancestors()
-		}
-		return nil
+		all, _ := rbAncestorsOf(m)
+		return all
 	}
 	switch {
 	case self == other:
@@ -205,12 +281,11 @@ func rbModuleCmp(self, other any, above, orEqual bool) *Boolean {
 
 // rbActiveAncestors is a class object's ancestors without the latent includes (decision 331) its own include calls
 // have not made yet. ponytail: a subclass object sees its parent's latent includes only once it includes them itself.
-func rbActiveAncestors(self any, all []any) []any {
-	latent := self.(interface{ _Latent() []any })._Latent()
+func rbActiveAncestors(self any, d *rbClassDesc) []any {
 	on, _ := rbIvarGet(self, Symbol("@__rugaroo_included")).(*Array[any])
-	out := make([]any, 0, len(all))
-	for _, k := range all {
-		if slices.Contains(latent, k) && (on == nil || !slices.Contains(on.s, k)) {
+	out := make([]any, 0, len(d.descAncestors))
+	for _, k := range d.descAncestors {
+		if slices.Contains(d.descLatent, k) && (on == nil || !slices.Contains(on.s, k)) {
 			continue
 		}
 		out = append(out, k)
@@ -222,7 +297,7 @@ func rbActiveAncestors(self any, all []any) []any {
 // include? and ancestors on this class object; a module the class already has is MRI's no-op; any other is a module
 // the closed world cannot add, so it raises.
 func rbIncludeAtRun(self, mod any) {
-	if t, ok := self.(interface{ _Latent() []any }); ok && slices.Contains(t._Latent(), mod) {
+	if d := rbDescOf(self); d != nil && slices.Contains(d.descLatent, mod) {
 		on, _ := rbIvarGet(self, Symbol("@__rugaroo_included")).(*Array[any])
 		if on == nil {
 			on = &Array[any]{}
@@ -233,7 +308,7 @@ func rbIncludeAtRun(self, mod any) {
 		rbIvarSet(self, Symbol("@__rugaroo_included"), on)
 		return
 	}
-	if t, ok := self.(interface{ _Ancestors() []any }); ok && slices.Contains(t._Ancestors(), mod) {
+	if all, _ := rbAncestorsOf(self); slices.Contains(all, mod) {
 		return
 	}
 	panic(NewNotImplementedError(Ref(String("rugaroo: " + rbClassName(mod) + " is included at run time where the traced run did not include it (decision 331)"))))

@@ -284,8 +284,9 @@ func (c *Compiler) dynShareable(w dynWrapper, name string, ownerArm bool) (iface
 		rest = strings.ReplaceAll(rest, call, "")
 	}
 	names := c.re(`\b` + regexp.QuoteMeta(cls.Name) + `(I|_Meta|_class)?\b`) // the class's own Go names, not a substring (rbArity holds an A)
-	// an owner's own wrapper is a Go method promoted to every struct below it, compiled per class and never called: its body names it only as its subclasses' bodies do, so it shares their arm (decision 505)
-	if strings.Contains(rest, "self") && selfIdent.MatchString(rest) || !ownerArm && strings.Contains(body+iface, cls.Name) && names.MatchString(body+iface) {
+	// an owner's own wrapper is a Go method promoted to every struct below it, compiled per class and never called: its body names it only as its subclasses' bodies do, so it shares their arm (decision 505); Module's `<=>` too, though Go asserts DynOp_cmp, as rbCmpFailed answers a class object without it (decision 506)
+	ownName := !ownerArm && !c.moduleCmp(e.M) && strings.Contains(body+iface, cls.Name) && names.MatchString(body+iface)
+	if strings.Contains(rest, "self") && selfIdent.MatchString(rest) || ownName {
 		return "", "", false
 	}
 	return iface, body, true
@@ -352,7 +353,7 @@ func unboxLeafSelf(cls *Class, body string) string {
 // parameters (the same text for every instantiation, so one arm instead of a case per element type in _DynGenN, #96).
 func (c *Compiler) shareableClass(w dynWrapper, name string) bool {
 	cls := w.cls
-	if dynPinned[name] {
+	if dynPinned[name] && !c.moduleCmp(w.e.M) {
 		return false
 	}
 	if len(cls.TypeParams) > 0 {

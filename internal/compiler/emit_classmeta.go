@@ -11,24 +11,24 @@ import (
 	"strings"
 )
 
-// emitDescendants gives a class object its descendant classes in definition
-// order, which is the order MRI's inherited hooks would see them (rugaroo's
-// classes are all declared statically). Only rbDescendants asks for it.
-func (c *Compiler) emitDescendants(meta, desc *Class) {
+// descLists is the fields of a class object's descriptor that name other class objects: its descendant classes in
+// definition order, which is the order MRI's inherited hooks would see them (rugaroo's classes are all declared
+// statically; only rbDescendants reads them), its ancestors, and a class's direct subclasses and superclass.
+func (c *Compiler) descLists(desc *Class) []string {
 	var subs []string
 	for _, k := range c.classList {
 		if k != desc && !k.IsModule && k.metaOf == nil && k.meta != nil && k.isSubclassOf(desc) {
-			subs = append(subs, classVar(k))
+			subs = append(subs, classObj(k))
 		}
 	}
-	c.w("func (self *%s) _Descendants() []any { return []any{%s} }\n\n", meta.Name, strings.Join(subs, ", "))
+	fields := []string{descList("descDescendants", "any", subs)}
 	var anc []string
 	viaPrepend := map[*Class]bool{} // M's own modules come with it, before the class, and are not listed again (decision 444)
 	for _, k := range fullAncestors(desc) {
 		for i := len(k.prepended) - 1; i >= 0; i-- { // `prepend M` puts M before the class (decision 199)
 			for _, m := range fullAncestors(k.prepended[i]) {
 				if m.meta != nil && !viaPrepend[m] {
-					anc = append(anc, classVar(m))
+					anc = append(anc, classObj(m))
 				}
 				viaPrepend[m] = true
 			}
@@ -37,39 +37,44 @@ func (c *Compiler) emitDescendants(meta, desc *Class) {
 			continue
 		}
 		if k.meta != nil && (!k.hidden || k == desc) {
-			anc = append(anc, classVar(k))
+			anc = append(anc, classObj(k))
 		}
 	}
 	var latent []string // run-time includes boot saw: listed once this object's include call ran (decision 331)
 	for k := desc; k != nil && !k.IsModule; k = k.Super {
 		for _, inc := range k.Includes {
 			if inc.latent && inc.Mod != nil && inc.Mod.meta != nil {
-				latent = append(latent, classVar(inc.Mod))
+				latent = append(latent, classObj(inc.Mod))
 			}
 		}
 	}
-	if len(latent) > 0 {
-		c.w("func (self *%s) _Latent() []any { return []any{%s} }\n\n", meta.Name, strings.Join(latent, ", "))
-		c.w("func (self *%s) _Ancestors() []any { return rbActiveAncestors(self, []any{%s}) }\n\n", meta.Name, strings.Join(anc, ", "))
-	} else {
-		c.w("func (self *%s) _Ancestors() []any { return []any{%s} }\n\n", meta.Name, strings.Join(anc, ", "))
-	}
+	fields = append(fields, descList("descLatent", "any", latent), descList("descAncestors", "any", anc))
 	if desc.IsModule {
-		return
+		return fields
 	}
 	// Class#subclasses: the direct ones, newest first as MRI lists them
 	var direct []string
 	for _, k := range slices.Backward(c.classList) {
 		if k.Super == desc && k.metaOf == nil && k.meta != nil {
-			direct = append(direct, classVar(k))
+			direct = append(direct, classObj(k))
 		}
 	}
-	c.w("func (self *%s) _Subclasses() []any { return []any{%s} }\n\n", meta.Name, strings.Join(direct, ", "))
-	sup := "nil"
+	fields = append(fields, descList("descSubclasses", "any", direct))
 	if desc.Super != nil && desc.Super.meta != nil {
-		sup = classVar(desc.Super)
+		fields = append(fields, "descSuperclass: "+classObj(desc.Super))
 	}
-	c.w("func (self *%s) _Superclass() any { return %s }\n\n", meta.Name, sup)
+	return fields
+}
+
+// classObj is a class object as a descriptor names it: the address of its value, which is classVar's value.
+func classObj(cls *Class) string { return "&" + classVar(cls) + "Obj" }
+
+// descList is one slice field of a descriptor literal, or "" for an empty one (the zero value reads the same).
+func descList(field, elem string, items []string) string {
+	if len(items) == 0 {
+		return ""
+	}
+	return field + ": []" + elem + "{" + strings.Join(items, ", ") + "}"
 }
 
 // fullAncestors is Module#ancestors: k, its modules (last included first,
@@ -100,17 +105,17 @@ func fullAncestors(k *Class) []*Class {
 	return out
 }
 
-// emitMethodTable gives a class object the names of its public instance
-// methods, its ancestors' included (decision 77). Object, Kernel and
-// BasicObject are left out; MRI lists theirs too. Only
-// Module#public_instance_methods selects _Methods, so the pruner drops the
-// tables from programs that don't reflect.
-func (c *Compiler) emitMethodTable(cls, desc *Class) {
+// descMethodTables is the method-name fields of a class object's descriptor. descMethods is the names of its public
+// instance methods, its ancestors' included (decision 77): Object, Kernel and BasicObject are left out; MRI lists
+// theirs too. Only Module#public_instance_methods selects it, so the pruner drops the tables from programs that
+// don't reflect. descPrivateMethods and descProtectedMethods are its private and protected halves (decisions 181,
+// 331: liquid's Strainer.add_filter asks both).
+func (c *Compiler) descMethodTables(cls, desc *Class) []string {
+	fields := c.descSingletonTables(cls, desc)
 	if desc == nil {
-		c.w("func (self *%s) _Methods() []rbConst { return nil }\n\n", cls.Name)
-		return
+		return fields
 	}
-	c.w("func (self *%s) _Methods() []rbConst {\n\treturn []rbConst{\n", cls.Name)
+	var pub []string
 	seen := map[string]bool{}
 	for _, k := range desc.ancestors() {
 		for _, m := range k.reflected() {
@@ -121,54 +126,43 @@ func (c *Compiler) emitMethodTable(cls, desc *Class) {
 				continue // a nested describe runs only its own tests: MRI undefines the rest (nuke_test_methods!)
 			}
 			seen[m.Name] = true
-			c.w("\t\t{%q, nil, %t},\n", m.Name, k != desc)
+			pub = append(pub, fmt.Sprintf("{%q, nil, %t}", m.Name, k != desc))
 		}
 	}
-	c.w("\t}\n}\n\n")
+	return append(fields, descList("descMethods", "rbConst", pub),
+		descVisibility(desc, "descPrivateMethods", func(m *Method) bool { return m.Private }),
+		descVisibility(desc, "descProtectedMethods", func(m *Method) bool { return m.Protected && !m.Private }))
 }
 
-// emitSingletonMethodTable lists a class object's own public methods (`def self.x`), and Kernel's module functions
+// descSingletonTables lists a class object's own public methods (`def self.x`), and Kernel's module functions
 // (each Kernel method is callable as `Kernel.x`), for Module#singleton_methods and public_methods(false) (decision 181).
-func (c *Compiler) emitSingletonMethodTable(cls, desc *Class) {
-	c.w("func (self *%s) _SingletonMethods() []rbConst {\n\treturn []rbConst{\n", cls.Name)
+func (c *Compiler) descSingletonTables(cls, desc *Class) []string {
+	var pub, priv []string
 	seen := map[string]bool{}
-	add := func(ms []*Method, priv bool) {
+	add := func(ms []*Method, private bool) {
 		for _, m := range ms {
-			if (m.Private && !priv) || m.Node == nil || m.Name == "initialize" || strings.HasPrefix(m.Name, "__") || seen[m.Name] { // m.Node nil: generated (`new`, `name`)
+			if (m.Private && !private) || m.Node == nil || m.Name == "initialize" || strings.HasPrefix(m.Name, "__") || seen[m.Name] { // m.Node nil: generated (`new`, `name`)
 				continue
 			}
 			seen[m.Name] = true
-			c.w("\t\t{%q, nil, false},\n", m.Name)
+			pub = append(pub, fmt.Sprintf("{%q, nil, false}", m.Name))
 		}
 	}
 	add(cls.MethodList, false)
 	if desc != nil && desc.RubyName == "Kernel" {
 		add(desc.MethodList, true)
 	}
-	c.w("\t}\n}\n\n")
 	// its private ones (`private_class_method :new`), for a class object's private_methods (matrix's specs, decision 416)
-	c.w("func (self *%s) _PrivateSingletonMethods() []rbConst {\n\treturn []rbConst{\n", cls.Name)
 	for _, m := range cls.MethodList {
 		if m.Private && m.Name != "initialize" && !strings.HasPrefix(m.Name, "__") {
-			c.w("\t\t{%q, nil, false},\n", m.Name)
+			priv = append(priv, fmt.Sprintf("{%q, nil, false}", m.Name))
 		}
 	}
-	c.w("\t}\n}\n\n")
+	return []string{descList("descSingletonMethods", "rbConst", pub), descList("descPrivateSingletonMethods", "rbConst", priv)}
 }
 
-// emitPrivateMethodTable is emitMethodTable's private half, for Module#private_instance_methods only (decision 181),
-// and its protected one for protected_instance_methods (liquid's Strainer.add_filter asks both, decision 331).
-func (c *Compiler) emitPrivateMethodTable(cls, desc *Class) {
-	c.emitVisibilityTable(cls, desc, "_PrivateMethods", func(m *Method) bool { return m.Private })
-	c.emitVisibilityTable(cls, desc, "_ProtectedMethods", func(m *Method) bool { return m.Protected && !m.Private })
-}
-
-func (c *Compiler) emitVisibilityTable(cls, desc *Class, fn string, has func(*Method) bool) {
-	if desc == nil {
-		c.w("func (self *%s) %s() []rbConst { return nil }\n\n", cls.Name, fn)
-		return
-	}
-	c.w("func (self *%s) %s() []rbConst {\n\treturn []rbConst{\n", cls.Name, fn)
+func descVisibility(desc *Class, field string, has func(*Method) bool) string {
+	var out []string
 	seen := map[string]bool{}
 	for _, k := range desc.ancestors() {
 		for _, m := range k.reflected() {
@@ -177,24 +171,11 @@ func (c *Compiler) emitVisibilityTable(cls, desc *Class, fn string, has func(*Me
 			}
 			seen[m.Name] = true // a redefinition hides an ancestor's of another visibility
 			if has(m) && m.Name != "initialize" && !strings.HasPrefix(m.Name, "__") {
-				c.w("\t\t{%q, nil, %t},\n", m.Name, k != desc)
+				out = append(out, fmt.Sprintf("{%q, nil, %t}", m.Name, k != desc))
 			}
 		}
 	}
-	c.w("\t}\n}\n\n")
-}
-
-// isInstanceTest is Module#=== for desc's class object, over an untyped v:
-// the run-time half of is_a? (decision 76), a lookup in the generated
-// ancestry table by class ID (decision 82).
-func (c *Compiler) isInstanceTest(desc *Class) string {
-	switch {
-	case desc == nil:
-		return "false"
-	case desc.universal:
-		return "true"
-	}
-	return fmt.Sprintf("rbKindOf(v, %d)", c.classID(desc))
+	return descList(field, "rbConst", out)
 }
 
 // emitClassMeta gives every Go type that holds a Ruby value its class ID,

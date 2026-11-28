@@ -7018,6 +7018,21 @@ module ObjectTests
     def test_module_spaceship
       assert_equal([-1, 1, 0, nil, nil], [IOError <=> StandardError, StandardError <=> IOError, IOError <=> IOError, IOError <=> ArgumentError, IOError <=> 1])
     end
+
+    # Class objects have no Go method for `<=>` (decision 506): sort, min and max reach Module's through rbCmp's fallback.
+    def test_class_objects_sort_by_spaceship
+      ks = [StandardError, IOError, Exception]
+      assert_equal([IOError, StandardError, Exception], ks.sort)
+      assert_equal([IOError, Exception], [ks.min, ks.max])
+      assert_equal([1, -1], [StandardError.send(:<=>, IOError), IOError.public_send(:<=>, StandardError)])
+      raised = begin
+        [IOError, ArgumentError].sort
+        nil
+      rescue ArgumentError => e
+        e.class
+      end
+      assert_equal(ArgumentError, raised)
+    end
   end
 
   class ObjectReopenSelfTest < Minitest::Test

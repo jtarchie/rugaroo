@@ -427,7 +427,7 @@ func (c *Compiler) emitStructClass(cls *Class) {
 	}
 	isModule := cls.isSubclassOf(c.classes["Module"])
 	if isModule {
-		c.w("\t_Kind() string\n")
+		c.w("\t_Desc() *rbClassDesc\n")
 	}
 	c.w("}\n\n")
 	c.emitSelfAccessor(cls)
@@ -448,7 +448,9 @@ func (c *Compiler) emitStructClass(cls *Class) {
 	}
 	if cls.metaOf != nil {
 		// a metaclass has exactly one instance: the class object
-		c.w("var %s = &%s{}\n\n", classVar(cls.metaOf), cls.Name)
+		// a named value, so a descriptor's `&X_classObj` is static data: Go copies a pointer variable's value into
+		// another initializer only before the first package-level call (cmd/compile's staticcopy, go.dev/issue/51913)
+		c.w("var %sObj %s\n\nvar %s = &%sObj\n\n", classVar(cls.metaOf), cls.Name, classVar(cls.metaOf), classVar(cls.metaOf))
 		if len(ownIvarModules(cls)) > 0 || len(cls.IvarList) > 0 { // class-level ivars by name: an `inherited`'s `child.instance_eval { @env = ... }` on an untyped child (decisions 241, 259)
 			c.emitIvarList(cls)
 		}

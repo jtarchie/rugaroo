@@ -11,14 +11,11 @@ module Kernel
   # A class object's private class methods (`private_class_method :new`); nil for any other object.
   #: () -> Array[Symbol]?
   def __private_singleton = %x{
-    t, ok := any(self).(interface{ _PrivateSingletonMethods() []rbConst })
-    if !ok {
+    d := rbDescOf(self)
+    if d == nil {
       return nil
     }
-    out := &Array[Symbol]{}
-    for _, m := range t._PrivateSingletonMethods() {
-      out.s = append(out.s, Symbol(m.name))
-    }
+    out := rbMethodNames(d.descPrivateSingletonMethods, true)
     return &out
   }
 

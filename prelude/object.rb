@@ -88,8 +88,8 @@ module Kernel
   # Exact class, unlike is_a?: the generated class IDs are equal (decision 82).
   #: (Module) -> bool
   def instance_of?(klass) = %x{
-    d, ok := any(klass).(interface{ _DescID() int })
-    return Boolean(ok && rbRubyClassID(rbClassID(self)) == d._DescID())
+    d := rbDescOf(klass)
+    return Boolean(d != nil && d.descID >= 0 && rbRubyClassID(rbClassID(self)) == d.descID)
   }
 
   # Objects, Array, Hash and Struct values are mutable; frozen classes override. nil reaches here held untyped (NilClass has no Go type).

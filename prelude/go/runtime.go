@@ -856,7 +856,7 @@ func rbConvError(a any, want string) any {
 	case Boolean:
 		name = strconv.FormatBool(bool(r))
 	case rbModule:
-		name = strings.ToUpper(r._Kind()[:1]) + r._Kind()[1:]
+		name = strings.ToUpper(r._Desc().descKind[:1]) + r._Desc().descKind[1:]
 	}
 	return NewTypeError(Ref(String("no implicit conversion of " + name + " into " + want)))
 }
@@ -1202,6 +1202,10 @@ func rbCmpFailed(a, b any) Integer {
 	if c, ok := a.(interface{ DynOp_cmp(...any) any }); ok {
 		if r, ok := c.DynOp_cmp(b).(Integer); ok {
 			return r
+		}
+	} else if rbDescOf(a) != nil { // a class object: Module#<=> is one func, not a wrapper on each (decision 506)
+		if r := rbModuleSpaceship(a, b); r.ok {
+			return r.v
 		}
 	}
 	panic(rbCmpErr(a, b))

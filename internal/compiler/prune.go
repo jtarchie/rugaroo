@@ -54,6 +54,8 @@ type pruner struct {
 	stubs         map[*ast.FuncDecl]bool
 	pending       map[*ast.CaseClause][]string // type-switch cases waiting for their declared type names to be kept
 	parked        map[*ast.Field]parkedField   // named interfaces' unselected methods: visited (their types kept) only once selected, as sweep slims them otherwise
+	descFields    map[*ast.KeyValueExpr]string // a class descriptor's fields no kept code selects yet, by field name: sweep drops them, and the classes only they name (decision 506)
+	descLits      []*ast.CompositeLit          // the kept descriptor literals, for sweep
 	cur           ast.Node                     // the node being visited, for why
 	why           map[ast.Node]ast.Node        // the node whose visit first kept each kept node (RUGAROO_PRUNE_WHY=1 dumps the chains)
 	lazy          map[string]bool              // prelude constants: main's assignment to one waits for something else to name it
@@ -82,7 +84,7 @@ type pruner struct {
 
 // newPruner drops what main cannot reach, like the linker, so a program compiles only the prelude it uses; names match unscoped, which only over-keeps. Declarations arrive in batches (add, then run): the dynamic dispatchers are emitted only for what the first batch reaches.
 func newPruner(lazy map[string]bool) *pruner {
-	p := &pruner{lazy: lazy, deferred: map[ast.Stmt]string{}, byName: map[string][]ast.Node{}, constBlock: map[ast.Node]*ast.GenDecl{}, kept: map[ast.Node]bool{}, names: map[string]bool{}, methodNames: map[string]bool{}, declared: map[string]bool{}, asserted: map[string]bool{}, named: map[*ast.InterfaceType]bool{}, stubs: map[*ast.FuncDecl]bool{}, pending: map[*ast.CaseClause][]string{}, written: newShapeSet(), made: newShapeSet(), funcFields: map[string][]*ast.FuncType{}, methodsByName: map[string][]*ast.FuncDecl{}, parsedShapes: map[string]*ast.FuncType{}, addrOf: map[*ast.FuncDecl]map[string]bool{}, settled: map[argKey]bool{}, tparamOwner: map[*ast.Field]*ast.FuncDecl{}, typeSwitchOf: map[*ast.AssignStmt]*ast.TypeSwitchStmt{}, strLits: map[string]bool{}, typeParams: map[string]bool{}, parked: map[*ast.Field]parkedField{}, why: map[ast.Node]ast.Node{}, scoped: map[string]map[string]bool{}, ifaceName: map[*ast.InterfaceType]string{}, recvMethods: map[string]map[string]bool{}, recvIfaces: map[string][]string{}, ifaceAnc: map[string][]string{}, scopedBy: map[string][]string{}}
+	p := &pruner{lazy: lazy, deferred: map[ast.Stmt]string{}, descFields: map[*ast.KeyValueExpr]string{}, byName: map[string][]ast.Node{}, constBlock: map[ast.Node]*ast.GenDecl{}, kept: map[ast.Node]bool{}, names: map[string]bool{}, methodNames: map[string]bool{}, declared: map[string]bool{}, asserted: map[string]bool{}, named: map[*ast.InterfaceType]bool{}, stubs: map[*ast.FuncDecl]bool{}, pending: map[*ast.CaseClause][]string{}, written: newShapeSet(), made: newShapeSet(), funcFields: map[string][]*ast.FuncType{}, methodsByName: map[string][]*ast.FuncDecl{}, parsedShapes: map[string]*ast.FuncType{}, addrOf: map[*ast.FuncDecl]map[string]bool{}, settled: map[argKey]bool{}, tparamOwner: map[*ast.Field]*ast.FuncDecl{}, typeSwitchOf: map[*ast.AssignStmt]*ast.TypeSwitchStmt{}, strLits: map[string]bool{}, typeParams: map[string]bool{}, parked: map[*ast.Field]parkedField{}, why: map[ast.Node]ast.Node{}, scoped: map[string]map[string]bool{}, ifaceName: map[*ast.InterfaceType]string{}, recvMethods: map[string]map[string]bool{}, recvIfaces: map[string][]string{}, ifaceAnc: map[string][]string{}, scopedBy: map[string][]string{}}
 	for n := range stdMethodNames {
 		p.methodNames[n] = true
 	}
@@ -825,6 +827,7 @@ func (p *pruner) run() {
 				p.queue = append(p.queue, m)
 			}
 		}
+		p.releaseDesc()
 		for cc, names := range p.pending {
 			if !slices.ContainsFunc(names, func(n string) bool { return !p.names[n] }) {
 				delete(p.pending, cc)
@@ -1038,6 +1041,8 @@ func (p *pruner) visit(x ast.Node) bool {
 		}
 	case *ast.SelectorExpr:
 		return p.visitSelector(x)
+	case *ast.CompositeLit:
+		return p.visitDesc(x)
 	case *ast.InterfaceType:
 		for _, m := range x.Methods.List {
 			for _, mn := range m.Names {
@@ -1059,6 +1064,43 @@ func (p *pruner) visit(x ast.Node) bool {
 		}
 	}
 	return true
+}
+
+// classDescType is the prelude's descriptor struct (prelude/go/module.go), one literal per class object.
+const classDescType = "rbClassDesc"
+
+// visitDesc visits a class descriptor's literal field by field: one no kept code selects waits in descFields, so a
+// method table or a subclass list keeps what it names only in a program that reads it, as its own method did. It
+// reports true for any other literal, which visit then walks.
+func (p *pruner) visitDesc(x *ast.CompositeLit) bool {
+	if id, ok := x.Type.(*ast.Ident); !ok || id.Name != classDescType {
+		return true
+	}
+	ast.Inspect(x.Type, p.visit)
+	p.descLits = append(p.descLits, x)
+	for _, e := range x.Elts {
+		kv, ok := e.(*ast.KeyValueExpr)
+		if !ok {
+			ast.Inspect(e, p.visit)
+			continue
+		}
+		if key, ok := kv.Key.(*ast.Ident); ok && !p.methodNames[key.Name] {
+			p.descFields[kv] = key.Name
+			continue
+		}
+		ast.Inspect(kv.Value, p.visit)
+	}
+	return false
+}
+
+// releaseDesc queues the descriptor fields kept code has selected since they were parked.
+func (p *pruner) releaseDesc() {
+	for kv, name := range p.descFields {
+		if p.methodNames[name] {
+			delete(p.descFields, kv)
+			p.queue = append(p.queue, kv.Value)
+		}
+	}
 }
 
 // visitSelector records what a selector selects: nothing for a std package's member (Obj == nil: not a local such as
@@ -1594,6 +1636,13 @@ func (p *pruner) sweep(f *ast.File) {
 				n.Body = inlineDefaultOnly(n.Body)
 			}
 			return true
+		})
+	}
+	for _, lit := range p.descLits {
+		lit.Elts = slices.DeleteFunc(lit.Elts, func(e ast.Expr) bool {
+			kv, ok := e.(*ast.KeyValueExpr)
+			_, parked := p.descFields[kv]
+			return ok && parked
 		})
 	}
 	var dead [][2]token.Pos // main's unreached constant assignments, each with the //line before it
