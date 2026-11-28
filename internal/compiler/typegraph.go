@@ -1380,14 +1380,8 @@ func (g *typeGraph) dynCall(m *Method, n *parser.CallNode, args []Type) {
 		return
 	}
 	if si := slices.IndexFunc(callArgs(n), isSplat); si >= 0 {
-		if g.resolved { // where its elements land is not known: every parameter from there on (noteDynSplat)
-			for _, cm := range g.c.gemMethodsNamed(n.Name) {
-				for i := si; i < len(cm.Params); i++ {
-					if p := cm.Params[i]; p.Pending != "" && !p.Keyword && !p.KwRest {
-						g.flow(dynSlot(p.Pending), TAny{})
-					}
-				}
-			}
+		for _, cm := range g.c.gemMethodsNamed(n.Name) {
+			g.dynSplat(cm, args, si)
 		}
 		return
 	}
@@ -1419,6 +1413,28 @@ func (g *typeGraph) dynCall(m *Method, n *parser.CallNode, args []Type) {
 		}
 		if len(pos) <= np || rest {
 			g.flowArgs(cm, pos, true)
+		}
+	}
+}
+
+// dynSplat is a dynamic call that may reach cm with a splat as its argument si: the arguments before it land by
+// position, and where the splat's elements land is not known, so every parameter from there on is untyped once the
+// graph has settled (noteDynSplat), a rest before it and what follows that rest included.
+func (g *typeGraph) dynSplat(cm *Method, args []Type, si int) {
+	from := si
+	for i, p := range cm.Params {
+		if p.Rest && !p.KwRest {
+			from = min(from, i)
+		}
+	}
+	for i := 0; i < from && i < len(cm.Params) && i < len(args); i++ {
+		if p := cm.Params[i]; !p.Keyword && !p.KwRest && !strings.HasPrefix(p.Name, "&") {
+			g.flowParam(cm, p, args[i], true)
+		}
+	}
+	for i := from; g.resolved && i < len(cm.Params); i++ {
+		if p := cm.Params[i]; p.Pending != "" && !p.Keyword && !p.KwRest {
+			g.flow(dynSlot(p.Pending), TAny{})
 		}
 	}
 }

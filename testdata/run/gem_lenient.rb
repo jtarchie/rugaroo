@@ -63,6 +63,7 @@ require "kwposish"
 require "dnewish"
 require "narrowish"
 require "restish"
+require "splatish"
 p Foo::ORDERINGS
 p Foo::FLAGS
 p Foo::RETURN_IN_ORDER
@@ -285,3 +286,5 @@ narrow_extra = { b: { y: 2 }, c: "wide" }
 p Narrowish.new.fold({ a: { x: 1 }, b: { x: 1 }, c: { x: 1 }, d: 4 }, narrow_extra)
 # `a, b = nil`, a rest, the targets after it and a nested target each take what the value gives them (decision 244)
 p Restish.new(true).pick, Restish.new(false).pick, Restish.new(true).split(%w[a b c d]), Restish.new(true).nested([:k, [2, 9]])
+# a dynamic call's arguments before its splat land by position (liquid's context.invoke(filter_name, output, *filter_args))
+p Splatish.new.direct, Splatcall.new.run([Splatish.new, 1].first, ["y"]), Splatcall.new.run([Splatish.new, 1].first, ["y", "!"])
