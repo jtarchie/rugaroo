@@ -393,6 +393,30 @@ func (c *Compiler) emitDynFallback(name, gn string) {
 	c.w("\t\treturn r.DynMethodMissing(append([]any{Symbol(%q)}, args...)...)\n\t}\n", name)
 }
 
+// dynArgsCopy is a dispatcher's args copied for a callee escape analysis cannot follow; none allocates nothing.
+const dynArgsCopy = "append([]any(nil), args...)"
+
+// emitDynOwnSwitch: a static call per own wrapper, so args does not escape the way the interface assertion's call would.
+func (c *Compiler) emitDynOwnSwitch(own []dynWrapper, gn string) {
+	var cases []string
+	for _, w := range own {
+		if w.private || len(w.cls.TypeParams) > 0 || w.cls.IsModule { // a generic type is unnameable here; a module's is an interface that matches other classes
+			continue
+		}
+		if t := c.recvType(w.cls); !slices.Contains(cases, t) {
+			cases = append(cases, t)
+		}
+	}
+	if len(cases) == 0 {
+		return
+	}
+	c.w("\tswitch r := recv.(type) {\n")
+	for _, t := range cases {
+		c.w("\tcase %s:\n\t\treturn r.Dyn%s(args...)\n", t, gn)
+	}
+	c.w("\t}\n")
+}
+
 // emitDynName emits rbDynName(how, recv, args...): the public wrapper, the
 // private one unless the call had a receiver (how is rbCall), then
 // method_missing, then NoMethodError. Wrappers whose bodies are the same
@@ -427,7 +451,9 @@ func (c *Compiler) emitDynName(name string) {
 	// the arms go first: their class IDs are exact, and a class they serve
 	// may still embed its parent's DynX, promoted by Go with the parent as self
 	c.emitDynArms(shared)
-	c.w("\tif r, ok := recv.(interface{ Dyn%s(...any) any }); ok {\n\t\treturn r.Dyn%s(args...)\n\t}\n", gn, gn)
+	c.emitDynOwnSwitch(own, gn)
+	// escape analysis cannot follow an interface method: a copy keeps the caller's args on its stack for the paths above
+	c.w("\tif r, ok := recv.(interface{ Dyn%s(...any) any }); ok {\n\t\treturn r.Dyn%s(%s...)\n\t}\n", gn, gn, dynArgsCopy)
 	if fn := seqNames[name]; fn != "" {
 		c.w("\tif s, ok := recv.(rbView); ok {\n\t\tif v, ok := %s(%q, s, args); ok {\n\t\t\treturn v\n\t\t}\n\t}\n", fn, name)
 	}
@@ -435,7 +461,7 @@ func (c *Compiler) emitDynName(name string) {
 		c.w("\tif s, ok := recv.(rbHashView); ok {\n\t\tif v, ok := %s(%q, s, args); ok {\n\t\t\treturn v\n\t\t}\n\t}\n", fn, name)
 	}
 	if genPublic {
-		c.w("\tif r, ok := recv.(interface{ %s(string, []any) (any, bool) }); ok {\n\t\tif v, ok := r.%s(%q, args); ok {\n\t\t\treturn v\n\t\t}\n\t}\n", gen, gen, name)
+		c.w("\tif r, ok := recv.(interface{ %s(string, []any) (any, bool) }); ok {\n\t\tif v, ok := r.%s(%q, %s); ok {\n\t\t\treturn v\n\t\t}\n\t}\n", gen, gen, name, dynArgsCopy)
 	}
 	if procCallNames[name] { // Proc#call's aliases, as the typed path (genProcCall) has them
 		c.w("\tif r, ok := rbDynProcCall(recv, args); ok {\n\t\treturn r\n\t}\n")
@@ -456,10 +482,10 @@ func (c *Compiler) emitDynName(name string) {
 		c.w("\tif _, ok := recv.(*Object); ok || rbIsProc(recv) {\n\t\tself := recv\n%s\t}\n", kernel)
 	}
 	if hidden {
-		c.w("\tif r, ok := recv.(interface{ _Dyn%s(...any) any }); ok && how != rbCall {\n\t\treturn r._Dyn%s(args...)\n\t}\n", gn, gn)
+		c.w("\tif r, ok := recv.(interface{ _Dyn%s(...any) any }); ok && how != rbCall {\n\t\treturn r._Dyn%s(%s...)\n\t}\n", gn, gn, dynArgsCopy)
 	}
 	if genPrivate {
-		c.w("\tif r, ok := recv.(interface{ %s(string, []any) (any, bool) }); ok && how != rbCall {\n\t\tif v, ok := r.%s(%q, args); ok {\n\t\t\treturn v\n\t\t}\n\t}\n", gen, gen, dynPrivKey+name)
+		c.w("\tif r, ok := recv.(interface{ %s(string, []any) (any, bool) }); ok && how != rbCall {\n\t\tif v, ok := r.%s(%q, %s); ok {\n\t\t\treturn v\n\t\t}\n\t}\n", gen, gen, dynPrivKey+name, dynArgsCopy)
 	}
 	c.emitDynFallback(name, gn)
 	if hidden {

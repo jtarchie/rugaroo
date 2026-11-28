@@ -81,6 +81,8 @@ linters:
         # Import blocklist (crypto/md5, crypto/sha1): Digest::MD5 and Digest::SHA1 are what the program asked for; the call sites carry //nolint:gosec, and the import issue sits on main.go's import block, which no //line directive covers.
         - G501
         - G505
+        # Path traversal by taint: a Ruby program's File.directory?(path) on request data is what it asked for, and the taint only shows once a dynamic call is a static call (decision 508's own-wrapper switch let 116_cuba_web's request path reach File_Meta_DirectoryQ); reported at the //line-remapped def line, where no //nolint can sit.
+        - G703
     staticcheck:
       checks:
         - all

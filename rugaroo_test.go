@@ -667,6 +667,56 @@ end
 	}
 }
 
+// TestDynArgsStayOnStack: a dispatcher that leaks args heap-allocates every call site's argument slice (arm: one, own wrapper: get).
+func TestDynArgsStayOnStack(t *testing.T) {
+	t.Parallel()
+	requireToolchain(t)
+	src := []byte(`class A
+  #: (A) -> Integer
+  def one(a) = a.equal?(self) ? 1 : 0
+
+  #: (Integer) -> Integer
+  def get(n) = n
+end
+
+class B < A
+  #: (Integer) -> Integer
+  def get(n) = n + 1
+end
+
+#: (untyped) -> untyped
+def ident(v) = v
+
+x = ident(B.new)
+p x.one(x), x.get(2), ident(A.new).get(3)
+`)
+	out, _, err := compileSafe("main.rb", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out = regexp.MustCompile(`(?m)^//line .*\n`).ReplaceAll(out, nil) // -m reports Ruby positions under a //line
+	dir := t.TempDir()
+	writeModule(t, dir)
+	err = os.WriteFile(filepath.Join(dir, "main.go"), out, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, stderr, code, err := runIO(t, dir, progIO{}, "go", "build", "-gcflags=-m", "-o", os.DevNull, ".")
+	if err != nil || code != 0 {
+		t.Fatalf("go build: %v\n%s", err, stderr)
+	}
+	lines := strings.Split(string(out), "\n")
+	for _, name := range []string{"rbDynOne", "rbDynGet"} {
+		at := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, "func "+name+"(") })
+		if at < 0 {
+			t.Fatalf("no %s in the generated code", name)
+		}
+		if leak := fmt.Sprintf("main.go:%d:", at+1); regexp.MustCompile(regexp.QuoteMeta(leak) + `\d+: leaking param: args\b`).MatchString(stderr) {
+			t.Errorf("%s leaks args:\n%s", name, lines[at])
+		}
+	}
+}
+
 // TestErrors compiles each file of testdata/errors/*.txtar as main.rb.
 // Every `# error: text` must appear in the compile error (so compilation
 // must fail), and every `# warning: text` in some warning; with no expected

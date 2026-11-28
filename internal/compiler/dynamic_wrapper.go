@@ -554,7 +554,7 @@ func (c *Compiler) emitDynCall(f *fctx, e *entry, recv expr, env map[string]Type
 			t := subst(rest.Type, env)
 			code := fmt.Sprintf("rbRest[%s](args, %d, %q)...", c.goType(t), k, t.String())
 			if isAny(t) {
-				code = fmt.Sprintf("args[%d:]...", k) // untyped takes anything, nil included
+				code = fmt.Sprintf("append([]any(nil), args[%d:]...)...", k) // untyped takes anything, nil included; a copy as rbRest makes, so a callee keeping its rest does not leak the caller's args
 			}
 			nodes = append(nodes, &exprNode{e: expr{code: code, typ: t}})
 		}
