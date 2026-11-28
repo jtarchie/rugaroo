@@ -53,6 +53,14 @@ type typeGraph struct {
 	gemKey         map[pendingKey]bool    // parameters of gem methods
 	nar            map[string]Type        // what a nil check or an is_a? holds for a local or ivar at this point of the walk
 	main           []*Method              // the top-level bodies, evaluated as methods with no owner
+	kills          []tgKill               // narrowings a write ended since the method's walk began, innermost construct last
+	loops          []map[string]Type      // what was known at each enclosing loop or block body's start
+}
+
+// tgKill is a local or ivar whose narrowing a write ended; fixed when a block wrote it, which may run any time later.
+type tgKill struct {
+	name  string
+	fixed bool
 }
 
 const tgMaxDepth = 6 // containers nested deeper are untyped
@@ -350,7 +358,18 @@ func (g *typeGraph) shadow(ps []parser.Node) func() {
 		}
 	}
 	tgShadow, g.nar = sh, nar
-	return func() { tgShadow, g.nar = oldS, oldN }
+	mark := len(g.kills)
+	return func() {
+		tgShadow = oldS
+		kept := g.kills[:mark]
+		for _, k := range g.kills[mark:] { // a write to the block's own parameter is not one to the method's local of that name
+			if sh[k.name] == oldS[k.name] {
+				kept = append(kept, k)
+			}
+		}
+		g.kills = kept
+		g.leave(oldN, mark, nil)
+	}
 }
 
 // ivarSlot is one slot for an ivar across a class's hierarchy: a subclass reads what its base's initialize wrote.
@@ -376,7 +395,7 @@ func (g *typeGraph) evalMethod(m *Method) {
 		g.flow(retSlot(m), TAny{})
 		return
 	}
-	g.cur, g.nar = m, nil
+	g.cur, g.nar, g.kills, g.loops = m, nil, g.kills[:0], g.loops[:0]
 	defer func() { g.cur = nil }()
 	for _, p := range m.Params {
 		if p.Pending == "" && p.Type != nil {
@@ -520,17 +539,7 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 	}
 	switch n := n.(type) {
 	case *parser.StatementsNode:
-		var last Type = TNil{}
-		old := g.nar
-		for _, s := range n.Body {
-			if m.File != nil {
-				g.at = srcPos{m.File, m.File.line(s.GetLocation().StartOffset)}.String()
-			}
-			last = g.eval(m, s)
-			g.afterStmt(m, s)
-		}
-		g.nar = old
-		return last
+		return g.stmts(m, n, false)
 	case *parser.BeginNode:
 		v := g.eval(m, n.Statements)
 		for r := n.RescueClause; r != nil; r = r.Subsequent {
@@ -644,6 +653,9 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 			v = g.send(m, &parser.CallNode{Location: op.Location, Name: op.BinaryOperator}, g.eval(m, &parser.LocalVariableReadNode{Location: op.Location, Name: name}), []Type{v})
 		}
 		g.flow(localSlot(m, name), v)
+		if _, or := n.(*parser.LocalVariableOrWriteNode); !or { // `x ||= v` leaves a narrowed x as it is: afterStmt has its rule
+			g.assigned(name, v, g.read(localSlot(m, name)))
+		}
 		g.reassigned(m, name, v)
 		return g.read(localSlot(m, name))
 	case *parser.LocalVariableReadNode:
@@ -673,6 +685,7 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 		v := g.eval(m, n.Value)
 		if m.Owner != nil {
 			g.flow(ivarSlot(m.Owner, n.Name), v)
+			g.assigned(n.Name, nil, nil)
 		}
 		return v
 	case *parser.InstanceVariableOrWriteNode:
@@ -699,10 +712,10 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 	case *parser.IfNode:
 		g.eval(m, n.Predicate)
 		pos, neg := g.facts(m, n.Predicate)
-		t := g.under(pos, func() Type { return g.eval(m, n.Statements) })
+		t := g.under(pos, func() Type { return g.branch(m, n.Statements) })
 		var e Type = TNil{}
 		if n.Subsequent != nil {
-			e = g.under(neg, func() Type { return g.eval(m, n.Subsequent) })
+			e = g.under(neg, func() Type { return g.branch(m, n.Subsequent) })
 		}
 		return g.joinAll([]Type{t, e})
 	case *parser.ElseNode:
@@ -710,10 +723,10 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 	case *parser.UnlessNode:
 		g.eval(m, n.Predicate)
 		pos, neg := g.facts(m, n.Predicate)
-		t := g.under(neg, func() Type { return g.eval(m, n.Statements) })
+		t := g.under(neg, func() Type { return g.branch(m, n.Statements) })
 		var e Type = TNil{}
 		if n.ElseClause != nil {
-			e = g.under(pos, func() Type { return g.eval(m, n.ElseClause) })
+			e = g.under(pos, func() Type { return g.branch(m, n.ElseClause) })
 		}
 		return g.joinAll([]Type{t, e})
 	case *parser.AndNode:
@@ -792,11 +805,11 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 		return g.super(m, n, args)
 	case *parser.WhileNode:
 		g.eval(m, n.Predicate)
-		g.eval(m, n.Statements)
+		g.loopBody(m, n.Statements, false)
 		return TNil{}
 	case *parser.UntilNode:
 		g.eval(m, n.Predicate)
-		g.eval(m, n.Statements)
+		g.loopBody(m, n.Statements, false)
 		return TNil{}
 	case *parser.CaseNode:
 		g.eval(m, n.Predicate)
@@ -903,10 +916,12 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 			switch lw := t.(type) {
 			case *parser.LocalVariableTargetNode:
 				g.flow(localSlot(m, lw.Name), et)
+				g.assigned(lw.Name, nil, nil)
 				g.reassigned(m, lw.Name, et)
 			case *parser.InstanceVariableTargetNode:
 				if m.Owner != nil {
 					g.flow(ivarSlot(m.Owner, lw.Name), et)
+					g.assigned(lw.Name, nil, nil)
 				}
 			}
 		}
@@ -1280,7 +1295,7 @@ func (g *typeGraph) block(m *Method, b *parser.BlockNode, sig *BlockSig, env map
 			}
 		}
 	}
-	return g.eval(m, b.Body)
+	return g.loopBody(m, b.Body, true)
 }
 
 // invoke is a call of a program method: each argument flows into its parameter, the result is its return slot.
@@ -1305,7 +1320,7 @@ func (g *typeGraph) invoke(m, callee *Method, args []Type, n *parser.CallNode) T
 				}
 			}
 		}
-		g.eval(m, b.Body)
+		g.loopBody(m, b.Body, true)
 		unshadow()
 	}
 	if ba, ok := n.Block.(*parser.BlockArgumentNode); ok { // `&block` handed on: what the callee yields, this method's block receives
@@ -1523,10 +1538,112 @@ func (g *typeGraph) under(add map[string]Type, f func() Type) Type {
 	if len(add) == 0 {
 		return f()
 	}
-	old := g.nar
+	old, mark := g.nar, len(g.kills)
 	g.narrow(add)
-	defer func() { g.nar = old }()
+	defer func() { g.leave(old, mark, nil) }()
 	return f()
+}
+
+// stmts evaluates a statement list; what was known before it holds again after it, less what a write in it ended.
+func (g *typeGraph) stmts(m *Method, n *parser.StatementsNode, branch bool) Type {
+	var last Type = TNil{}
+	old, mark := g.nar, len(g.kills)
+	for _, s := range n.Body {
+		if m.File != nil {
+			g.at = srcPos{m.File, m.File.line(s.GetLocation().StartOffset)}.String()
+		}
+		last = g.eval(m, s)
+		g.afterStmt(m, s)
+	}
+	if branch {
+		g.leave(old, mark, n)
+	} else {
+		g.leave(old, mark, nil)
+	}
+	return last
+}
+
+// branch evaluates an if or unless branch, the one construct that may put back a narrowing it ended (decision 357).
+func (g *typeGraph) branch(m *Method, n parser.Node) Type {
+	switch x := n.(type) {
+	case *parser.StatementsNode:
+		if x != nil {
+			return g.stmts(m, x, true)
+		}
+	case *parser.ElseNode:
+		if x != nil && x.Statements != nil {
+			return g.stmts(m, x.Statements, true)
+		}
+	}
+	return g.eval(m, n)
+}
+
+// loopBody evaluates a loop's or a block's body; a block may run any time later, so no branch puts back what it wrote.
+func (g *typeGraph) loopBody(m *Method, body parser.Node, block bool) Type {
+	mark := len(g.kills)
+	g.loops = append(g.loops, g.nar)
+	v := g.eval(m, body)
+	g.loops = g.loops[:len(g.loops)-1]
+	for i := mark; block && i < len(g.kills); i++ {
+		g.kills[i].fixed = true
+	}
+	return v
+}
+
+// leave makes old what is known again, less each narrowing a write since mark ended, as code generation's unnarrow
+// drops the view in every enclosing scope. A branch st (leaveBranch's rule, decision 357) puts one back when it never
+// falls through or ends with the same narrowing again, unless it can jump out of a loop the narrowing began outside.
+func (g *typeGraph) leave(old map[string]Type, mark int, st *parser.StatementsNode) {
+	now := g.nar
+	g.nar = old
+	if len(g.kills) == mark {
+		return
+	}
+	var ends, jumps bool
+	if st != nil {
+		ends = terminates(st)
+		jumps = len(g.loops) > 0 && anyNode(st, func(x parser.Node) bool {
+			switch x.(type) {
+			case *parser.BreakNode, *parser.NextNode, *parser.RedoNode, *parser.RetryNode:
+				return true
+			}
+			return false
+		})
+	}
+	kept := g.kills[:mark]
+	var nar map[string]Type
+	for _, k := range g.kills[mark:] {
+		ot, in := old[k.name]
+		if !in {
+			kept = append(kept, k)
+			continue
+		}
+		if st != nil && !k.fixed {
+			nt, again := now[k.name]
+			again = ends || again && typeEq(nt, ot)
+			outer, began := g.loopStart()[k.name]
+			if again && (!jumps || !began || !typeEq(outer, ot)) {
+				continue
+			}
+		}
+		if nar == nil {
+			nar = maps.Clone(old)
+		}
+		delete(nar, k.name)
+		kept = append(kept, k)
+	}
+	g.kills = kept
+	if nar != nil {
+		g.nar = nar
+	}
+}
+
+// loopStart is what was known where the innermost loop or block body began.
+func (g *typeGraph) loopStart() map[string]Type {
+	if len(g.loops) == 0 {
+		return nil
+	}
+	return g.loops[len(g.loops)-1]
 }
 
 func (g *typeGraph) narrow(add map[string]Type) {
@@ -1543,6 +1660,7 @@ func (g *typeGraph) narrow(add map[string]Type) {
 
 // assigned: a write ends what was known of the local; a value that is not nil makes a nilable local its type.
 func (g *typeGraph) assigned(name string, v, slot Type) {
+	g.kills = append(g.kills, tgKill{name: name})
 	_, had := g.nar[name]
 	o, opt := slot.(TOpt)
 	switch {
@@ -2214,7 +2332,7 @@ func (g *typeGraph) newBlock(m *Method, b *parser.BlockNode, inst *Class, self T
 			}
 		}
 	}
-	g.eval(m, b.Body)
+	g.loopBody(m, b.Body, true)
 }
 
 // blockUntyped walks a block whose parameters nothing types: untyped once the graph has settled.
@@ -2230,7 +2348,7 @@ func (g *typeGraph) blockUntyped(m *Method, b *parser.BlockNode) {
 			}
 		}
 	}
-	g.eval(m, b.Body)
+	g.loopBody(m, b.Body, true)
 }
 
 var tgJoinWhy string // the report's: why the last join gave untyped
@@ -2358,10 +2476,10 @@ func (g *typeGraph) lambda(m *Method, n parser.Node, params *parser.ParametersNo
 	}
 	g.lambdas[src] = max(g.lambdas[src], np)
 	g.lamIn[src] = m
-	old := g.nar
+	old, mark := g.nar, len(g.kills)
 	g.nar = nil
-	v := g.eval(m, body)
-	g.nar = old
+	v := g.loopBody(m, body, true)
+	g.leave(old, mark, nil)
 	if v == nil && g.resolved {
 		v = TNil{}
 	}

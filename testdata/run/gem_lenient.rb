@@ -61,6 +61,7 @@ require "ewish"
 require "consish"
 require "kwposish"
 require "dnewish"
+require "narrowish"
 p Foo::ORDERINGS
 p Foo::FLAGS
 p Foo::RETURN_IN_ORDER
@@ -278,3 +279,6 @@ kw_box = Kwposish.make(:header, nil, nil, level: 1, raw_text: "t")
 p kw_box.type, kw_box.options
 # a constructor reached only through an untyped class value takes what that call passes (kramdown's StringScanner)
 p Dnewish.make([Dnewish::Scan, 1].first, "a", nil).line, Dnewish.make([Dnewish::Scan, 1].first, "b", 7).line
+# a write inside a branch ends an is_a? narrowing for what follows the branch (rubocop's ConfigLoaderResolver#merge_with_default)
+narrow_extra = { b: { y: 2 }, c: "wide" }
+p Narrowish.new.fold({ a: { x: 1 }, b: { x: 1 }, c: { x: 1 }, d: 4 }, narrow_extra)
