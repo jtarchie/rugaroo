@@ -190,6 +190,13 @@ type dynState struct {
 	callable      map[string]bool         // what the _Call tables switch over, once kept code asks for _Call (callableNames)
 	dynEach       bool                    // a gem file calls each with a block on an untyped receiver: emit rbEachAny (decision 176)
 	dynEachV      bool                    // ... forwarding a block whose value each reads: emit rbEachAnyV (decision 418)
+
+	sendIn         map[string][]string       // per hash suffix, the names a computed send on an untyped receiver may hold (decision 509)
+	sendNames      *sendNames                // the name sets, solved once per type-graph solve (sendNameSites)
+	methodNameSet  map[string]bool           // allMethodNames(false), for definesMethod
+	callRecv       map[*parser.CallNode]Type // the settled graph's receiver type at each call it walked
+	respondFwd     bool                      // a respond_to_missing? passes its name on: rbRespondsByName over the names forwardNames lists
+	respondFwdOpen bool                      // a typed respond_to? with an unbounded name reaches a respond_to_missing?: the forwarder needs every name
 }
 
 // memoState: memos and re-entrancy flags of the analysis helpers.

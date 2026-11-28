@@ -41,14 +41,15 @@ type needInfer struct{}
 // inference is what the rounds learned: each parameter key's type, from
 // the last round's compile (rehome moves it into the next one's classes).
 type inference struct {
-	types   map[pendingKey]Type
-	noUnion map[pendingKey]bool   // parameters whose union type broke their method's body: joined without unions from then on (decision 150)
-	none    map[pendingKey]bool   // pending in the last round and typed by no call: a seeded compile reports them without rounds
-	noDrop  map[pendingKey]bool   // still untyped when rounds converged with its method's untyped returns dropped: no longer dropped (decision 383)
-	from    map[pendingKey]string // the first call each type came from, file:line, for a mismatch's message
-	hardAny map[pendingKey]bool   // a method (by its first pending parameter) that returned untyped with every parameter typed: its result is never provisional again (decision 466)
-	why     map[pendingKey]string // RUGAROO_UNTYPED_REPORT: the rule that decided each key in the last round, and the uses it read (noteWhy)
-	changed bool
+	types    map[pendingKey]Type
+	callRecv map[*parser.CallNode]Type // the settled graph's receiver types, for the compile that follows (decision 509)
+	noUnion  map[pendingKey]bool       // parameters whose union type broke their method's body: joined without unions from then on (decision 150)
+	none     map[pendingKey]bool       // pending in the last round and typed by no call: a seeded compile reports them without rounds
+	noDrop   map[pendingKey]bool       // still untyped when rounds converged with its method's untyped returns dropped: no longer dropped (decision 383)
+	from     map[pendingKey]string     // the first call each type came from, file:line, for a mismatch's message
+	hardAny  map[pendingKey]bool       // a method (by its first pending parameter) that returned untyped with every parameter typed: its result is never provisional again (decision 466)
+	why      map[pendingKey]string     // RUGAROO_UNTYPED_REPORT: the rule that decided each key in the last round, and the uses it read (noteWhy)
+	changed  bool
 	// resolved: the rounds reached their fixed point with not-known-yet values (RUGAROO_INFER_UNKNOWN); what is still
 	// not known is untyped from here on, and the rounds go on so a typed parameter such a value reaches is untyped too
 	resolved bool

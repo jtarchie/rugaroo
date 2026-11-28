@@ -3743,4 +3743,26 @@ module DynamicTests
       assert_equal [true, true, true, true, true], mods.map { |m| m.is_a?(Module) }
     end
   end
+
+  # decision 509: names from a frozen %i[] constant, a literal argument, respond_to? over the same set
+  class NameProbe
+    def x = 1
+    def y = 2
+    def z(n) = n * 10
+  end
+
+  NAME_PROBE_NAMES = %i[x y].freeze
+
+  class SendNamesBoundedTest < Minitest::Test
+    def names_of(obj) = NAME_PROBE_NAMES.map { |n| obj.send(n) }
+
+    def pass(obj, m, v) = obj.public_send(m, v)
+
+    def test_names_the_walk_bounds
+      assert_equal [1, 2], names_of(dynamic_ident(NameProbe.new))
+      assert_equal 40, pass(dynamic_ident(NameProbe.new), :z, 4)
+      assert_equal [true, true], NAME_PROBE_NAMES.map { |n| dynamic_ident(NameProbe.new).respond_to?(n) }
+      assert_equal [false, false], NAME_PROBE_NAMES.map { |n| dynamic_ident(1).respond_to?(n) }
+    end
+  end
 end

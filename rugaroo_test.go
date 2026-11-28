@@ -717,6 +717,42 @@ p x.one(x), x.get(2), ident(A.new).get(3)
 	}
 }
 
+// TestSendNamesBounded: a bounded name set needs no every-name switch (decision 509).
+func TestSendNamesBounded(t *testing.T) {
+	t.Parallel()
+	src := []byte(`class Probe
+  def x = 1
+  def y = 2
+  def z(n) = n * 10
+end
+
+NAMES = %i[x y].freeze
+
+#: (untyped) -> Array[untyped]
+def each_name(obj) = NAMES.map { |n| obj.send(n) }
+
+#: (untyped, Symbol, untyped) -> untyped
+def pass(obj, m, v) = obj.public_send(m, v)
+
+#: (untyped) -> bool
+def answers(obj) = NAMES.all? { |n| obj.respond_to?(n) }
+
+p each_name(Probe.new), pass(Probe.new, :z, 4), answers(Probe.new)
+`)
+	out, _, err := compileSafe("main.rb", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"func rbSendByName", "func rbRespondsByName"} {
+		if bytes.Contains(out, []byte(name)) {
+			t.Errorf("generated code has %s", name)
+		}
+	}
+	if !bytes.Contains(out, []byte("func rbSendIn_")) || !bytes.Contains(out, []byte("func rbRespondsIn_")) {
+		t.Error("generated code has no rbSendIn_/rbRespondsIn_ switch")
+	}
+}
+
 // TestErrors compiles each file of testdata/errors/*.txtar as main.rb.
 // Every `# error: text` must appear in the compile error (so compilation
 // must fail), and every `# warning: text` in some warning; with no expected

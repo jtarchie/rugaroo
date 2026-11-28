@@ -173,6 +173,7 @@ func (c *Compiler) emitTables() {
 		c.emitCallTables()
 	}
 	c.emitSendOn()
+	c.emitSendIn()
 	c.emitAliasKeys()
 	c.emitClassOf()
 	c.emitModIsA()

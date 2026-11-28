@@ -28,6 +28,7 @@ func (c *Compiler) emitDynamic(reached, selected func(string) bool) bool {
 		c.noteDyn("<=>") // rbCmp falls back to DynOp_cmp, and which instantiations see untyped values is unknown here
 		c.noteDyn("+")   // rbViewSum's fallback for elements that are not numbers
 		c.noteDyn("===") // the views' grep/count/include-pattern fallbacks
+		c.noteForwardNames()
 		if c.dynAll {
 			for _, name := range c.allMethodNames(!c.dynAllStrict) {
 				c.noteDyn(name)
@@ -46,7 +47,7 @@ func (c *Compiler) emitDynamic(reached, selected func(string) bool) bool {
 		}
 	}
 	c.dynEvery = c.dynEvery || c.dynAll && reached("rbSendByName")
-	c.respondEvery = c.respondEvery || c.dynEvery || c.dynAll && reached("rbRespondsByName") // decision 319: markers only, no wrappers; the eager retry sets both at once
+	c.respondEvery = c.respondEvery || c.dynEvery || (c.dynAll || c.respondFwd) && reached("rbRespondsByName") // decision 319: markers only, no wrappers; the eager retry sets both at once
 	if !c.dynEvery && c.callable == nil && selected("_Call") {
 		c.callable = c.callableNames()
 	}

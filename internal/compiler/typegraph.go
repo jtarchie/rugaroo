@@ -73,6 +73,7 @@ const tgMaxEvals = 40 // a method re-evaluated this often widens its slots to un
 // where no call reached it (the final compile then treats it as the rounds' uncalled parameter).
 func (c *Compiler) fillFromGraph(inf *inference) {
 	g, took, steps := c.solveTypeGraph()
+	inf.callRecv = c.callRecv
 	if inf.types == nil {
 		inf.types = map[pendingKey]Type{}
 	}
@@ -123,6 +124,7 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 }
 
 func (c *Compiler) solveTypeGraph() (*typeGraph, time.Duration, int) {
+	c.callRecv, c.sendNames = map[*parser.CallNode]Type{}, nil // a solve after a repair retypes receivers: the name sets follow it
 	g := &typeGraph{c: c, nodes: map[string]*tgNode{}, queued: map[*Method]bool{}, evals: map[*Method]int{}, gaps: map[string]int{}, whyAny: map[string]string{}, bodies: map[string]*Method{}, callWhy: map[*parser.CallNode]string{}, inInit: map[string]bool{}, blockSeen: map[*parser.BlockNode]bool{}, lambdas: map[lambdaSrc]int{}, lambdaArgc: map[lambdaSrc]map[int]bool{}, lamAlias: map[lambdaSrc]lambdaSrc{}, lamIn: map[lambdaSrc]*Method{}, preludePending: map[*Method]bool{}, recs: map[pendingKey]*recAcc{}, gemKey: map[pendingKey]bool{}}
 	pendingFiles := map[*File]bool{} // core-library files written in Ruby with parameters typed from use (prism.rb): their bodies call each other
 	for _, m := range c.allMethods() {
@@ -1020,6 +1022,13 @@ func (g *typeGraph) call0(m *Method, n *parser.CallNode) Type {
 			return g.invoke(m, d, args, n)
 		}
 		recv = g.self(m)
+	}
+	if g.resolved && recv != nil { // the receiver classes decision 509's name walk resolves this call to
+		seen := recv
+		if old, ok := g.c.callRecv[n]; ok {
+			seen = tgJoin(old, recv)
+		}
+		g.c.callRecv[n] = seen
 	}
 	return g.send(m, n, recv, args)
 }
@@ -3335,6 +3344,9 @@ func (g *typeGraph) dump(inf *inference) {
 	}
 	g.check(inf)
 	if os.Getenv("RUGAROO_TYPEGRAPH_STOP") != "" {
+		if g.c.env.PruneDebug {
+			g.c.dumpSendNames()
+		}
 		os.Exit(0)
 	}
 }

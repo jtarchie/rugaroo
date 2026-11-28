@@ -123,7 +123,7 @@ func (f *fctx) procBlock(ba *parser.BlockArgumentNode) *parser.BlockNode {
 			call.Receiver = held
 			ba = &parser.BlockArgumentNode{Location: ba.Location, Expression: held}
 		}
-		if kind != "Method" { // it may be a Symbol when it runs (rubocop's `sort_by!(&order)`, :itself or a lambda): `x.__send__(sym, *rest)`
+		if names, ok := f.c.boundedSendNames(f.f, ba.Expression); kind != "Method" && (!ok || len(names) > 0) { // it may be a Symbol when it runs, unless the walk shows it never holds a name (decision 509; rubocop's `sort_by!(&order)`, :itself or a lambda): `x.__send__(sym, *rest)`
 			read := func() parser.Node { return &parser.LocalVariableReadNode{Location: loc, Name: xs} }
 			mk := func(recv parser.Node, name string, args ...parser.Node) *parser.CallNode {
 				c := &parser.CallNode{Location: loc, Receiver: recv, Name: name}

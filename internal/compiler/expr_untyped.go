@@ -793,7 +793,7 @@ func (f *fctx) ownSendOrName(n parser.Node, recv expr, name string, args []parse
 // genSend compiles send/public_send/__send__. A literal name is an
 // ordinary call (send may reach private methods); a computed one switches
 // over every method name at run time.
-func (f *fctx) genSend(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
+func (f *fctx) genSend(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr { //nolint:gocognit // one branch per receiver kind and name shape
 	if lit := literalName(args[0]); lit != "" {
 		if name != "public_send" {
 			f.implicitCall = true
@@ -829,7 +829,17 @@ func (f *fctx) genSend(n parser.Node, recv expr, name string, args []parser.Node
 			f.noteDynSite(n, nil, recv.typ, fmt.Sprintf("dynamic call: %s with a computed name", name))
 			f.warn(n, "dynamic call: %s with a computed name", name)
 		}
+	} else if names, ok := f.c.boundedSendNames(f.f, args[0]); ok && !isSplat(args[0]) { // decision 509: only the names the operand may hold
+		f.c.debugSendSite(f.f, n, args[0], names, true)
+		fn = "rbSendIn_" + f.c.noteSendIn(names)
+		if f.m == nil || !f.m.quietDynamic {
+			f.noteDynSite(n, nil, recv.typ, fmt.Sprintf("dynamic call: %s with a computed name", name))
+			f.warn(n, "dynamic call: %s with a computed name on %s", name, recv.typ)
+		}
 	} else {
+		if !isSplat(args[0]) {
+			f.c.debugSendSite(f.f, n, args[0], nil, false)
+		}
 		f.noteDynAll()
 		if f.m == nil || !f.m.quietDynamic {
 			f.noteDynSite(n, n, recv.typ, fmt.Sprintf("dynamic call: %s with a computed name on %s", name, recv.typ))
@@ -1005,7 +1015,16 @@ func (f *fctx) genDynRespondTo(n parser.Node, recv expr, args []parser.Node) exp
 	fn := "rbRespondsByName"
 	if on := f.sendOnClasses(recv.typ); on != nil {
 		fn = "rbRespondsOn_" + f.c.noteSendOn(on)
+		if _, ok := f.c.boundedSendNames(f.f, args[0]); !ok && f.c.answersMissing(on) { // its unmatched name may reach a forwarding respond_to_missing?
+			f.c.respondFwdOpen = true
+		}
+	} else if names, ok := f.c.boundedSendNames(f.f, args[0]); ok {
+		f.c.debugSendSite(f.f, n, args[0], names, true)
+		fn = "rbRespondsIn_" + f.c.noteSendIn(names)
+	} else if f.respondForward(args[0]) { // decision 509: the names other respond_to? calls ask, emitted with the tables
+		f.c.respondFwd = true
 	} else {
+		f.c.debugSendSite(f.f, n, args[0], nil, false)
 		f.noteDynAll()
 	}
 	nameExpr := f.genExpr(args[0], nil)
