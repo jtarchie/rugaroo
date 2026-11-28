@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/danielgatis/go-ruby-prism/parser"
 
@@ -239,7 +240,7 @@ func inferCachePath(sources []Source, opts *options) string {
 	}
 	env := opts.env // what changes the output, not the diagnostics
 	env.NoWasmCache, env.InferDebug, env.Timing, env.ErrStack, env.GemWarnings, env.PruneDebug, env.PruneWhy, env.UntypedWhy = false, false, false, false, false, false, false, false
-	env.DispatchDebug, env.GopoisonDump, env.ArmDebug, env.NoOutputCache = "", "", false, false
+	env.DispatchDebug, env.GopoisonDump, env.ArmDebug, env.NoOutputCache, env.CacheMaxMB = "", "", false, false, ""
 	_, _ = fmt.Fprintf(h, "lp %q\ngems %q\n%v %v %v %v %v\n%#v\n", opts.loadPath, opts.gemDirs, opts.mainLast, opts.allLibs, opts.skipTests, opts.noPrune, opts.purego, env)
 	return filepath.Join(base, "rugaroo", "infer", hex.EncodeToString(h.Sum(nil))[:32]+".json")
 }
@@ -490,6 +491,7 @@ func writeInferCache(path string, opts *options) error {
 		return fmt.Errorf("infer cache: %w", err)
 	}
 	writeAtomic(path, data)
+	evictLRU(filepath.Dir(path), opts.env.cacheMax()/4, path) // a quarter of the output cache's budget: rubocop's entry is 15 MB beside its 87 MB of Go
 	return nil
 }
 
@@ -610,7 +612,7 @@ func outputCachePath(inferPath string, sources []Source, opts *options) string {
 		_, _ = fmt.Fprintf(h, "src %s %x\n", s.Name, sum)
 	}
 	env := opts.env
-	env.Timing, env.NoWasmCache, env.NoOutputCache = false, false, false
+	env.Timing, env.NoWasmCache, env.NoOutputCache, env.CacheMaxMB = false, false, false, ""
 	_, _ = fmt.Fprintf(h, "%#v\n%v\n", env, opts.pruneGems)
 	if opts.post != nil {
 		_, _ = fmt.Fprintf(h, "go %s\n", goToolchain())
@@ -648,6 +650,8 @@ func readOutputCache(path string, opts *options) ([]byte, bool) {
 		return nil, false
 	}
 	opts.warnings, opts.skipped, opts.inputs, opts.branchReads = hd.Warnings, hd.Skipped, hd.Inputs, hd.Branches
+	now := time.Now()
+	_ = os.Chtimes(path, now, now) // the mtime is the last use, which evictLRU keeps longest
 	return code, true
 }
 
@@ -660,6 +664,61 @@ func saveOutputCache(path string, out []byte, opts *options) {
 		return
 	}
 	writeAtomic(path, slices.Concat(head, []byte("\n"), out))
+	evictLRU(filepath.Dir(path), opts.env.cacheMax(), path)
+}
+
+const defaultCacheMax = 2 << 30
+
+// cacheMax is the output cache's byte budget: RUGAROO_CACHE_MAX_MB, else 2 GB.
+func (e envConfig) cacheMax() int64 {
+	mb, err := strconv.ParseInt(e.CacheMaxMB, 10, 64)
+	if err != nil || mb <= 0 {
+		return defaultCacheMax
+	}
+	return mb << 20
+}
+
+// evictLRU drops dir's oldest-used entries (mtime, touched on a hit) past maxBytes; no lock: an open reader keeps its file, a later one misses and compiles.
+func evictLRU(dir string, maxBytes int64, keep string) {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	type entry struct {
+		path string
+		size int64
+		mod  time.Time
+	}
+	var all []entry
+	var total int64
+	for _, de := range ents {
+		info, ierr := de.Info()
+		if ierr != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		p := filepath.Join(dir, de.Name())
+		if strings.HasPrefix(de.Name(), "entry-") && time.Since(info.ModTime()) > time.Hour { // a writer that died before its rename
+			_ = os.Remove(p)
+			continue
+		}
+		total += info.Size()
+		all = append(all, entry{p, info.Size(), info.ModTime()})
+	}
+	if total <= maxBytes {
+		return
+	}
+	slices.SortFunc(all, func(a, b entry) int { return a.mod.Compare(b.mod) })
+	for _, e := range all {
+		if total <= maxBytes {
+			return
+		}
+		if e.path == keep || strings.HasPrefix(filepath.Base(e.path), "entry-") {
+			continue
+		}
+		if os.Remove(e.path) == nil {
+			total -= e.size
+		}
+	}
 }
 
 // writeAtomic: a concurrent compile reads the old entry or the new, never a part.

@@ -30,6 +30,7 @@ func TestLoadEnv(t *testing.T) {
 		"RUGAROO_REGEXP_COMPILE": func(e envConfig) string { return e.RegexpCompile },
 		"RUGAROO_COMPILER":       func(e envConfig) string { return e.Compiler },
 		"RUGAROO_RBS_COLLECTION": func(e envConfig) string { return e.RBSCollection },
+		"RUGAROO_CACHE_MAX_MB":   func(e envConfig) string { return e.CacheMaxMB },
 	}
 	for name := range flags {
 		t.Setenv(name, "")

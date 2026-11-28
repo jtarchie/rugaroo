@@ -29,6 +29,7 @@ var cliBinary = sync.OnceValues(func() (string, error) {
 })
 
 func TestMain(m *testing.M) {
+	_ = os.Setenv("RUGAROO_NO_INFER_CACHE", "1") // subprocess CLIs compile for real: each run's fresh binary would only fill the user's cache with entries no later run can hit (decision 510)
 	code := m.Run()
 	bin, err := cliBinary()
 	if err == nil {

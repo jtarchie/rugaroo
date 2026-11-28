@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/danielgatis/go-ruby-prism/parser"
 
@@ -187,5 +188,33 @@ func TestOutputCache(t *testing.T) {
 	binaryID = func() string { return "another compiler" }
 	if _, _, n := run(); n == 0 {
 		t.Error("another compiler binary was answered from the cache")
+	}
+}
+
+// TestEvictLRU: past the cap the least recently used entries go, the one just written stays, and a dead writer's temp file is swept (decision 510).
+func TestEvictLRU(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	put := func(name string, age time.Duration) string {
+		t.Helper()
+		p := filepath.Join(dir, name)
+		err := os.WriteFile(p, make([]byte, 100), 0o600) //nolint:gosec,nolintlint // under t.TempDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = os.Chtimes(p, now.Add(-age), now.Add(-age))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	oldest, old, recent, kept := put("a.go", 4*time.Hour), put("b.go", 3*time.Hour), put("c.go", time.Hour), put("d.go", 5*time.Hour)
+	dead := put("entry-1", 2*time.Hour)
+	evictLRU(dir, 250, kept)
+	for p, want := range map[string]bool{oldest: false, old: false, recent: true, kept: true, dead: false} {
+		_, err := os.Stat(p)
+		if (err == nil) != want {
+			t.Errorf("%s: kept %v, want %v", filepath.Base(p), err == nil, want)
+		}
 	}
 }

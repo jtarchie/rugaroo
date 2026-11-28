@@ -31,6 +31,7 @@ type envConfig struct {
 	CGO           bool   // RUGAROO_CGO: Fiddle's backend is cgo, not purego; the CLI's --cgo sets it (decision 426)
 	Compiler      string // RUGAROO_COMPILER: the Go compiler the output is for, gc (default) or tinygo; the CLI's -compiler sets it (decision 443)
 	NoOutputCache bool   // RUGAROO_NO_OUTPUT_CACHE: compile even when the output cache holds this program's Go (decision 510)
+	CacheMaxMB    string // RUGAROO_CACHE_MAX_MB: the output cache's size cap in MB (2048 by default; the inference cache gets a quarter)
 	RBSCollection string // RUGAROO_RBS_COLLECTION: an `rbs collection install` directory to read gem signatures from (decision 457)
 }
 
@@ -68,6 +69,7 @@ func loadEnv() envConfig {
 		Compiler:      os.Getenv("RUGAROO_COMPILER"),
 		RBSCollection: os.Getenv("RUGAROO_RBS_COLLECTION"),
 		NoOutputCache: set("RUGAROO_NO_OUTPUT_CACHE"),
+		CacheMaxMB:    os.Getenv("RUGAROO_CACHE_MAX_MB"),
 	}
 }
 
