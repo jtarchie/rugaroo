@@ -1,0 +1,22 @@
+--- a/lib/parallel.rb	2026-11-28 08:52:29
++++ b/lib/parallel.rb	2026-11-28 08:52:45
+@@ -546,9 +546,7 @@
+ 
+     # ractors cannot execute blocks, so run the callback directly when not using ractors
+     def ractor_block(options)
+-      klass, method_name = options[:ractor] ||
+-        raise(ArgumentError, "pass the code you want to execute as `ractor: [ClassName, :method_name]`")
+-      ->(*args) { klass.send(method_name, *args) }
++      raise NotImplementedError, "Parallel's ractor: option is not compiled (rugaroo gem patch): #{options[:ractor].inspect}"
+     end
+ 
+     def ractor_build(use_port)
+@@ -558,7 +556,7 @@
+           (klass, method_name), item, index, with_index, discard_results = receive
+           break if index == :break
+           begin
+-            value = with_index ? klass.send(method_name, item, index) : klass.send(method_name, item)
++            value = raise(NotImplementedError, "Parallel's ractor: option is not compiled (rugaroo gem patch): #{klass}.#{method_name}")
+             value = nil if discard_results
+             result = [nil, value, item, index]
+           rescue StandardError => e

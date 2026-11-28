@@ -1,7 +1,7 @@
 # overrides/rubocop
 
 Compiles the rubocop CLI with rugaroo (#149, decision 444): rubocop 1.92.1, rubocop-ast 1.50.0, parser 3.3.13.0 and
-regexp_parser 2.13.1, every registered cop, no `eval`. The compiled binary's stdout and exit status equal MRI's on
+regexp_parser 2.13.1 (and parallel 2.3.0), every registered cop, no `eval`. The compiled binary's stdout and exit status equal MRI's on
 the test inputs, and it runs 1.4-5.3x faster than `ruby` (`docs/research/rubocop/results-2026-11-12.md`).
 
 - `gem-patches/<gem>-<version>.patch`: applied with `patch -p1` to a copy of the installed gem. Each one replaces a
@@ -22,6 +22,11 @@ the test inputs, and it runs 1.4-5.3x faster than `ruby` (`docs/research/rubocop
   of cop classes (`Base#ready` makes new cop objects for every file, so objects cannot be the key). Same output as
   MRI; 250 files of a Rails app: compiled 44.81G -> 42.39G instructions (-5.4%), MRI -4.8%. It skips any override of
   `relevant_file?`/`excluded_file?` for cops without Include/Exclude: none in rubocop or the plugins installed here.
+- **Parallel's Ractor mode** (2026-11-28): `parallel-2.3.0.patch` makes `ractor_block` raise `NotImplementedError`
+  naming the option, and the Ractor worker's `klass.send(method_name, ...)` a raise. That `send` took its name from
+  `options[:ractor]`, so it could name any method: the one computed send on an untyped receiver with no bounded name
+  set, which kept every method name's dispatcher and wrapper in the binary. *Behaviour dropped: Parallel's ractor:
+  option; rubocop never passes it.*
 - `main.rb`: `exe/rubocop`'s non-server path (`--server` is not supported).
 - `setup`: copies the installed gems into the work dir once and applies the patches (`GEM_DIR` to use other gems).
   The work dir is `RUBOCOP_WORK`, else `$TMPDIR/rugaroo-rubocop`: outside any project, because rubocop reads the
