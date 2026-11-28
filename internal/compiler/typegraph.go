@@ -53,6 +53,8 @@ type typeGraph struct {
 	main           []*Method              // the top-level bodies, evaluated as methods with no owner
 }
 
+const tgMaxDepth = 6 // containers nested deeper are untyped
+
 const tgMaxEvals = 40 // a method re-evaluated this often widens its slots to untyped: a finite lattice in practice
 
 // fillFromGraph gives every parameter typed from use the graph's type: untyped where the graph has a gap, nothing
@@ -223,6 +225,10 @@ func (g *typeGraph) flow(k string, t Type) {
 		t = TNil{}
 	}
 	t = g.closeTemplate(t)
+	if typeDepth(t) > tgMaxDepth { // a type that nests as it flows round a cycle (`f([x])` from f): untyped, or it never settles
+		g.last = "a type nested deeper than " + strconv.Itoa(tgMaxDepth)
+		t = TAny{}
+	}
 	n := g.node(k)
 	if n.t == nil && g.at != "" && strings.HasPrefix(k, "p:") && !isAny(t) && !isNil(t) {
 		n.from = g.at // the first call that typed it, for a mismatch's message
@@ -282,11 +288,36 @@ func (g *typeGraph) param(k pendingKey, read bool) Type {
 			d = n.t
 		}
 	}
-	if s == nil && g.resolved { // only uses holding untyped: they are its type
+	if s == nil && g.resolved { // only uses holding untyped: a user parameter's type (decision 447), a gem's untyped (361)
 		if read {
 			s = g.read(weakSlot(k))
 		} else if n := g.nodes[weakSlot(k)]; n != nil {
 			s = n.t
+		}
+		if a := g.recs[k]; s != nil && g.gemKey[k] && a != nil && !a.bad && a.calls > 0 {
+			s = TAny{} // an options Hash read by key: its record shape types the reads, on an untyped Hash (infer_record.go)
+		}
+	}
+	if u := g.peek("u:"+string(k), read); s != nil && u != nil && g.resolved {
+		// a gem parameter the program's own call passes a container of untyped values: that container, as the final
+		// pass widens one for a gem's call; untyped when the classes differ
+		sc, ok1 := stripOpt(s).(TClass)
+		uc, ok2 := stripOpt(u).(TClass)
+		if !ok1 || !ok2 || sc.C != uc.C {
+			return TAny{}
+		}
+		s = tgJoin(eraseUnknown(u), TNil{})
+		if !isOpt(u) && !isOpt(g.peek(paramSlot(k), false)) {
+			s = eraseUnknown(u)
+		}
+	}
+	if w := g.peek(weakSlot(k), read); s != nil && w != nil && g.resolved && g.gemKey[k] {
+		// a gem parameter passed a container of untyped values of another class than its typed uses': no conversion
+		// fits (the final pass widens only between core classes), so it is untyped
+		sc, ok1 := stripOpt(s).(TClass)
+		wc, ok2 := stripOpt(w).(TClass)
+		if !ok1 || !ok2 || sc.C != wc.C {
+			return TAny{}
 		}
 	}
 	switch {
@@ -360,7 +391,11 @@ func (g *typeGraph) evalMethod(m *Method) {
 			g.flow(localSlot(m, p.Name), p.Type)
 		}
 		if p.Pending != "" && p.Default != nil { // a default types its parameter when no call passes it
-			g.flow(paramSlot(p.Pending), g.eval(m, p.Default))
+			if dt := g.eval(m, p.Default); dt != nil && holdsAny(dt) && !isAny(dt) {
+				g.flow(weakSlot(p.Pending), dt) // `opts = {}`: holds nothing typed, so no use that types it (decision 361)
+			} else {
+				g.flow(paramSlot(p.Pending), dt)
+			}
 			if !p.Rest && !p.Keyword && !p.KwRest && g.evals[m] == 1 {
 				g.noteShape(m, p.Pending, p.Default)
 			}
@@ -560,6 +595,11 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 		if tt, ok := tupleOf(n, ts); ok {
 			return tt
 		}
+		if slices.ContainsFunc(ts, func(t Type) bool { return t == nil || isUnknown(t) }) {
+			// an element not known yet must not drop out of the literal's type: the Array would be one of its other
+			// elements' class, and the late value converted to it at run time
+			return TClass{C: g.c.classes["Array"], Args: []Type{tgUnknown}}
+		}
 		return TClass{C: g.c.classes["Array"], Args: []Type{tgKnown(g.joinAll(ts))}}
 	case *parser.SplatNode: // an argument: where its elements land is the call's business (untypeParams)
 		g.eval(m, n.Expression)
@@ -577,7 +617,11 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 		if len(n.Elements) == 0 {
 			return TClass{C: g.c.classes["Hash"], Args: []Type{tgUnknown, tgUnknown}}
 		}
-		return TClass{C: g.c.classes["Hash"], Args: []Type{tgKnown(g.joinAll(ks)), tgKnown(partJoinAll(vs))}}
+		vt := tgKnown(partJoinAll(vs))
+		if slices.ContainsFunc(vs, func(t Type) bool { return t == nil || isUnknown(t) }) {
+			vt = tgUnknown // as an Array literal's: a value not known yet is not left out
+		}
+		return TClass{C: g.c.classes["Hash"], Args: []Type{tgKnown(g.joinAll(ks)), vt}}
 	case *parser.LocalVariableWriteNode:
 		v := g.eval(m, n.Value)
 		if at := g.annotated(m, n); at != nil { // `x = [...] #: Array[untyped]`: the annotation is the local's type
@@ -1329,6 +1373,9 @@ func (g *typeGraph) flowArgs(callee *Method, args []Type, dyn bool) { //nolint:c
 		if a == nil && g.resolved { // a value nothing typed, passed all the same: the parameter cannot be narrower than it
 			a = g.gapOf("argument nothing typed")
 		}
+		if o, ok := a.(TOpt); ok && isAny(o.Elem) { // a nilable untyped value is an untyped value
+			a = o.Elem
+		}
 		if holdsUnknown(a) { // an empty literal nothing filled: not a use yet, and untyped once everything settled
 			if !g.resolved {
 				continue
@@ -1337,8 +1384,11 @@ func (g *typeGraph) flowArgs(callee *Method, args []Type, dyn bool) { //nolint:c
 		}
 		switch {
 		case p.Pending == "":
-		case !dyn && a != nil && holdsAny(a) && callee.File != nil && !g.c.gemFile(callee.File):
-			g.flow(weakSlot(p.Pending), a) // a user parameter's use holding untyped is left out of its join (joinUses)
+		case !dyn && a != nil && holdsAny(a) && (!isAny(a) || callee.File != nil && !g.c.gemFile(callee.File)):
+			g.flow(weakSlot(p.Pending), a) // a use holding untyped is left out of the join (joinUses); a gem's wholly untyped one untypes
+			if g.gemKey[p.Pending] && g.cur != nil && (g.cur.File == nil || !g.c.gemFile(g.cur.File)) {
+				g.flow("u:"+string(p.Pending), a) // from the program's own code, where the final pass widens nothing (noteWidenPending)
+			}
 		case !dyn:
 			if isAny(a) && !isUnknown(a) && g.cur != nil { // the report's root: which caller passed it untyped, and why that was
 				g.last = "untyped argument (" + g.last + ")"
@@ -2160,6 +2210,10 @@ func (g *typeGraph) reassigned(m *Method, name string, v Type) {
 		if p.Rest {
 			v = elemOf(v)
 		}
+		if holdsAny(v) && !isAny(v) { // as a call's argument holding untyped: left out of the join
+			g.flow(weakSlot(p.Pending), v)
+			continue
+		}
 		g.flow(paramSlot(p.Pending), v)
 	}
 }
@@ -2934,9 +2988,6 @@ func (c *Compiler) paramResult(inf *inference, m *Method, k pendingKey, pt Type)
 	if !complete(t) || mentionsVar(t) || isNil(t) || holdsVoid(t) || holdsFunc(t) {
 		t = TAny{}
 	}
-	if holdsAny(t) && m.File != nil && c.gemFile(m.File) {
-		t = TAny{}
-	}
 	if w, ok := inf.graphKeep[k]; ok {
 		t = w
 	}
@@ -2996,4 +3047,15 @@ func (g *typeGraph) callOwnBlock(m *Method, ca []parser.Node) {
 	}
 	g.lambdas[src] = max(g.lambdas[src], len(ca))
 	g.lambdaArgc[src][len(ca)] = true
+}
+
+// peek is a slot's type, registering the method being evaluated as a reader when read is set.
+func (g *typeGraph) peek(k string, read bool) Type {
+	if read {
+		return g.read(k)
+	}
+	if n := g.nodes[k]; n != nil {
+		return n.t
+	}
+	return nil
 }
