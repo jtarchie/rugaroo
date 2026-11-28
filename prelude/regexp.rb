@@ -78,9 +78,11 @@ class Regexp < Object
   #: (String, Integer) -> MatchData?
   def __match_2(s, pos) = %x{
     str := string(s)
-    n := Integer(utf8.RuneCountInString(str))
-    if len(str) >= rbStrFactMin {
+    var n Integer
+    if len(str) >= rbStrFactMin { // the cached count: no pass over a long String per call (decision 464)
       n = Integer(rbStrFactOf(str, rbFactChars).chars)
+    } else {
+      n = Integer(utf8.RuneCountInString(str))
     }
     if pos < 0 {
       pos += n
@@ -91,7 +93,12 @@ class Regexp < Object
     from, _ := rbCharOffset(str, int(pos))
     var loc []int
     if len(self.src) > 1 && self.src[0] == 92 && self.src[1] == 'G' { // a leading backslash-G is pos itself: the text from there, searched from its start (decision 444)
-      if loc = slices.Clone(rbFindLoc(self, str[from:])); loc != nil {
+      if rbValidUTF8(str) { // so is its suffix: rbFindLoc would validate it and cache that, per call, over the whole String's index (decision 483)
+        loc = slices.Clone(self.rx().FindStringSubmatchIndex(str[from:]))
+      } else {
+        loc = slices.Clone(rbFindLoc(self, str[from:]))
+      }
+      if loc != nil {
         for i := range loc {
           if loc[i] >= 0 {
             loc[i] += from
@@ -135,7 +142,7 @@ class Regexp < Object
     if loc == nil {
       return rbOpt[Integer]{}
     }
-    return rbSome(Integer(rbStrLen(str[:loc[0]])))
+    return rbSome(Integer(rbPrefixChars(str, loc[0])))
   }
 
   # Ruby's rb_reg_quote: metacharacters, space and the whitespace escapes.

@@ -928,11 +928,17 @@ func rbStrAt(s String, i Integer) (String, bool) {
 		return rbBinAt(s, i)
 	}
 	if i < 0 {
-		if i += Integer(utf8.RuneCountInString(string(s))); i < 0 {
+		var n int
+		if len(s) >= rbStrFactMin { // the cached count, not one more pass (decision 464)
+			n = rbStrFactOf(string(s), rbFactChars).chars
+		} else {
+			n = utf8.RuneCountInString(string(s))
+		}
+		if i += Integer(n); i < 0 {
 			return "", false
 		}
 	}
-	b, ok := rbRuneOffset(string(s), int(i))
+	b, ok := rbRuneOffsetLong(string(s), int(i)) // far into a long String: its cached index, not a walk from byte 0 (decision 483)
 	if !ok || b >= len(s) {
 		return "", false
 	}

@@ -739,7 +739,7 @@ func rbMatchOffset(m *MatchData, n Integer, side int) *Integer {
 	if m.bin { // a binary subject's characters are bytes (decision 352)
 		return Ref(Integer(b))
 	}
-	return Ref(Integer(utf8.RuneCountInString(m.subj[:b])))
+	return Ref(Integer(rbRuneCountLong(m.subj, b)))
 }
 
 // rbMatchCapture is a named group's local after `/(?<name>..)/ =~ s`: nil without a match.
@@ -765,7 +765,7 @@ func rbMatchSet(lm ***MatchData, m **MatchData) *Integer {
 	if m == nil {
 		return nil
 	}
-	return Ref(Integer(utf8.RuneCountInString((*m).subj[:(*m).loc[0]])))
+	return Ref(Integer(rbRuneCountLong((*m).subj, (*m).loc[0])))
 }
 
 // rbMatchSetBin is rbMatchSet for a binary subject: =~ is a byte index (decision 352).

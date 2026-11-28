@@ -1713,6 +1713,37 @@ continued"
       end
     end
 
+    # s[i] and match(re, pos) far into a long non-ASCII String go through its cached index (decision 483)
+    def test_index_and_match_pos_long_non_ascii
+      [4096, 4100, 4159].each do |len|
+        s = (0...len).map { |i| (i % 7).zero? ? "é" : ((i % 5).zero? ? " " : ((i % 26) + 97).chr) }.join
+        u = s #: untyped
+        chars = s.chars
+        bin = s.b
+        ks = [0, 1, 63, 64, 65, 127, 128, 129, 130, 1000, 4031, 4032, 4095, len - 1, len, len + 1, len + 500,
+              -1, -2, -63, -64, -65, -128, -129, -1000, -len + 1, -len, -len - 1, -len - 500]
+        ks.each do |k|
+          in_range = k >= -len && k < len
+          want = in_range ? chars[k] : nil
+          assert_equal [k, want], [k, s[k]]
+          assert_equal [k, want], [k, u[k]]
+          pos = k.negative? ? k + len : k
+          any = s.match(/\G./, k)
+          assert_equal [k, in_range ? pos : nil, want], [k, any && any.begin(0), any && any[0]]
+          space = s.match(/\G\s/, k)
+          assert_equal [k, want == " " ? pos : nil], [k, space && space.begin(0)]
+          dyn = u.match(/\G\s/, k)
+          assert_equal [k, want == " " ? pos : nil], [k, dyn && dyn.begin(0)]
+          later = s.match(/é/, k)
+          assert_equal [k, k >= -len && k <= len ? chars[pos..].index("é")&.+(pos) : nil], [k, later && later.begin(0)]
+          byte = bin[k]
+          assert_equal [k, k >= -bin.bytesize && k < bin.bytesize ? s.getbyte(k) : nil], [k, byte && byte.getbyte(0)]
+        end
+        t = "#{s}ZZ#{s}ZQ"
+        assert_equal [len, len, len, (2 * len) + 2], [t =~ /ZZ/, t.index(/ZZ/), t.rindex(/ZZ/), t.rindex(/Z/)]
+      end
+    end
+
     def test_scan_groups_block
       firsts = [] #: Array[String?]
       back = "a {{x}} {{y}}".scan(/\{\{(.*?)\}\}/) { |g| firsts << g.first }

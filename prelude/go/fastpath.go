@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"math/big"
+	"sort"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -126,7 +127,7 @@ func rbStrFactOf(s string, level int) *rbStrFact {
 		if level == rbFactChars && e.valid {
 			e.chars = utf8.RuneCountInString(s)
 		}
-		if level == rbFactIndex && e.valid && len(s) <= math.MaxUint32 {
+		if level == rbFactIndex && e.valid && !e.ascii && len(s) <= math.MaxUint32 {
 			e.idx, e.chars = rbCharIndex(s)
 		}
 		e.level = level
@@ -200,7 +201,30 @@ func rbCharCount(s string, b int) int {
 	if rbASCIIFact(s) {
 		return b
 	}
+	return rbRuneCountLong(s, b)
+}
+
+// rbRuneCountLong is utf8.RuneCountInString(s[:b]) through a long String's cached index, rbRuneOffsetLong's inverse: a match's begin far into one source counts a stride, not the source (decision 483).
+func rbRuneCountLong(s string, b int) int {
+	if len(s) >= 4*rbStrFactMin && b >= rbStrFactMin && !rbStrMutable.Load() {
+		f := rbStrFactOf(s, rbFactIndex)
+		if f.ascii {
+			return b
+		}
+		if f.idx != nil {
+			j := sort.Search(len(f.idx), func(i int) bool { return int(f.idx[i]) > b }) - 1
+			return j*rbIdxStride + utf8.RuneCountInString(s[f.idx[j]:b])
+		}
+	}
 	return utf8.RuneCountInString(s[:b])
+}
+
+// rbPrefixChars is rbStrLen(s[:b]) under the whole String's cached facts: a long prefix's own cache entry could take the slot of s's index (decision 483).
+func rbPrefixChars(s string, b int) int {
+	if b >= rbStrFactMin && rbValidUTF8(s) {
+		return rbRuneCountLong(s, b)
+	}
+	return rbStrLen(s[:b])
 }
 
 // rbFormatFast is rbFormatOne for the flag-free %d, %s and %f with only a width (and a precision on %f): strconv and a space pad, no fmt parse. ok is false for everything else.

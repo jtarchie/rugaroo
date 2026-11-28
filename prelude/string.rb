@@ -762,7 +762,7 @@ class String < Object
     if loc == nil {
       return rbOpt[Integer]{}
     }
-    return rbSome(Integer(rbStrLen(string(self)[:loc[0]])))
+    return rbSome(Integer(rbPrefixChars(string(self), loc[0])))
   }
 
   #: (Regexp) -> Integer?
