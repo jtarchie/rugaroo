@@ -943,9 +943,7 @@ func (g *typeGraph) call0(m *Method, n *parser.CallNode) Type {
 		return g.lambda(m, n, params, b.Body)
 	}
 	if r, ok := n.Receiver.(*parser.LocalVariableReadNode); ok && r.Name == blockName(m) && (n.Name == "call" || n.Name == "()" || n.Name == "[]" || n.Name == "yield") {
-		for i, a := range callArgs(n) { // `block.call(x)` is `yield x`
-			g.flow(yieldSlot(m, i), g.eval(m, a))
-		}
+		g.callOwnBlock(m, callArgs(n))
 		g.last = "a block's value"
 		return TAny{}
 	}
@@ -2919,4 +2917,28 @@ func (g *typeGraph) closeTemplate(t Type) Type {
 	case TAny, TFunc, TNil, TTuple, TUnion, TVar, TVoid:
 	}
 	return t
+}
+
+// callOwnBlock is `block.call(args)` on m's own &block: a yield of args, and a call of the stored block whose keys
+// type the block a caller gives (expr_blockfwd).
+func (g *typeGraph) callOwnBlock(m *Method, ca []parser.Node) {
+	var src lambdaSrc
+	if m.Block != nil && m.Block.Src.storedBlock() {
+		src = m.Block.Src
+	}
+	for i, a := range ca {
+		t := g.eval(m, a)
+		g.flow(yieldSlot(m, i), t)
+		if src != "" && t != nil {
+			g.flow(g.lambdaArg(src, i), t)
+		}
+	}
+	if src == "" {
+		return
+	}
+	g.lambdas[src] = max(g.lambdas[src], len(ca))
+	if g.lambdaArgc[src] == nil {
+		g.lambdaArgc[src] = map[int]bool{}
+	}
+	g.lambdaArgc[src][len(ca)] = true
 }
