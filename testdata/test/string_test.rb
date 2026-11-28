@@ -1714,6 +1714,19 @@ continued"
     end
 
     # s[i] and match(re, pos) far into a long non-ASCII String go through its cached index (decision 483)
+    def test_match_p_from_a_position
+      s = "ab cd é f"
+      u = s #: untyped
+      assert_equal [false, true, true, false], [s.match?(/\s/, 8), s.match?(/\s/, 7), s.match?(/\G\s/, 2), s.match?(/\G\s/, 3)]
+      assert_equal [true, false, true, false], [/d/.match?(s, 4), /d/.match?(s, 5), s.match?(/f/, -1), s.match?(/é/, -1)]
+      assert_equal [false, false, true], [s.match?(/a/, 99), s.match?(/a/, -99), u.match?(/é/, 6)]
+      long = ("é" * 2000) + " x"
+      assert_equal [true, false, true], [long.match?(/\G\s/, 2000), long.match?(/\G\s/, 1999), long.match?(/x/, 2001)]
+      "zz" =~ /z/
+      s.match?(/a/, 0)
+      assert_equal "z", $~[0]
+    end
+
     def test_index_and_match_pos_long_non_ascii
       [4096, 4100, 4159].each do |len|
         s = (0...len).map { |i| (i % 7).zero? ? "é" : ((i % 5).zero? ? " " : ((i % 26) + 97).chr) }.join

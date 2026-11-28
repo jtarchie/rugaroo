@@ -74,6 +74,10 @@ class Regexp < Object
     return &m
   }
 
+  # match?(s, pos): whether a match starts at or after character pos.
+  #: (String, Integer) -> bool
+  def __match_q_2(s, pos) = !__match_2(s, pos).nil?
+
   # The first match starting at or after character pos (negative counts from the end), with the whole String as context.
   #: (String, Integer) -> MatchData?
   def __match_2(s, pos) = %x{
@@ -513,6 +517,9 @@ class String
 
   #: (Regexp, Integer) -> MatchData?
   def __match_2(re, pos) = re.match(self, pos)
+
+  #: (Regexp, Integer) -> bool
+  def __match_q_2(re, pos) = re.match?(self, pos)
 
   # match with a block: the block's value on a match, else nil (decision 444).
   #: [U] (Regexp) { (MatchData) -> U } -> U?
