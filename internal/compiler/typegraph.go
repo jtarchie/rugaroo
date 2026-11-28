@@ -69,16 +69,7 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 			if p.Pending == "" || pt == nil {
 				continue
 			}
-			t := eraseUnknown(pt)
-			if !complete(t) || mentionsVar(t) || isNil(t) || holdsVoid(t) || holdsFunc(t) {
-				t = TAny{}
-			}
-			if holdsAny(t) && m.File != nil && c.gemFile(m.File) { // a gem's container of untyped values: untyped, as the rounds left it (decisions 361, 447)
-				t = TAny{}
-			}
-			if w, ok := inf.graphKeep[p.Pending]; ok { // a final pass widened it: that stands
-				t = w
-			}
+			t := c.paramResult(inf, m, p.Pending, pt)
 			if isAny(t) && m.File != nil && !m.File.isPrelude() && !c.gemFile(m.File) {
 				untyped++ // user code: left for the compiler, which warns that no call types it (decision 146)
 				g.noteWhy(inf, p.Pending)
@@ -2856,4 +2847,21 @@ func (g *typeGraph) sendReaches(k *Class, cm *Method, args []Type, optionalOnly 
 	default:
 		g.flowArgs(cm, args, false)
 	}
+}
+
+// paramResult is the type a parameter's graph type pt becomes for code generation: untyped where Go has no type for
+// it, a gem's container of untyped values untyped as the rounds left it (decisions 361, 447), a final pass's widening
+// kept.
+func (c *Compiler) paramResult(inf *inference, m *Method, k pendingKey, pt Type) Type {
+	t := eraseUnknown(pt)
+	if !complete(t) || mentionsVar(t) || isNil(t) || holdsVoid(t) || holdsFunc(t) {
+		t = TAny{}
+	}
+	if holdsAny(t) && m.File != nil && c.gemFile(m.File) {
+		t = TAny{}
+	}
+	if w, ok := inf.graphKeep[k]; ok {
+		t = w
+	}
+	return t
 }
