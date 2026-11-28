@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/danielgatis/go-ruby-prism/parser"
@@ -413,15 +414,46 @@ func lastNode(args []parser.Node) parser.Node {
 }
 
 func (c *Compiler) indexBootBranches(bs []boot.BranchInfo) {
-	c.bootBranches = map[branchKey]boot.BranchInfo{}
-	for _, b := range bs {
-		c.bootBranches[branchKey{Loc: boot.Loc{File: realPath(b.File), Line: b.Line}, col: b.Col}] = b
-	}
+	c.bootBranches = indexBranches(bs)
 }
+
+func indexBranches(bs []boot.BranchInfo) map[branchKey]boot.BranchInfo {
+	out := map[branchKey]boot.BranchInfo{}
+	for _, b := range bs {
+		out[branchKey{Loc: boot.Loc{File: realPath(b.File), Line: b.Line}, col: b.Col}] = b
+	}
+	return out
+}
+
+// bootBranch is boot's record of the branch at k, noted for the caches (decision 510).
+func (c *Compiler) bootBranch(k branchKey) (boot.BranchInfo, bool) {
+	b, seen := c.bootBranches[k]
+	if c.branchReads != nil {
+		c.branchReads[k.String()] = branchRan(b, seen)
+	}
+	return b, seen
+}
+
+// branchRan is all the compiler reads of a branch: which arms ran at all, not how often.
+func branchRan(b boot.BranchInfo, seen bool) string {
+	if !seen {
+		return "-"
+	}
+	var s strings.Builder
+	fmt.Fprintf(&s, "%t %t", b.Then > 0, b.Else > 0)
+	for _, a := range b.Arms {
+		if a.Count > 0 {
+			fmt.Fprintf(&s, " %d:%d", a.Line, a.Col)
+		}
+	}
+	return s.String()
+}
+
+func (k branchKey) String() string { return k.Loc.String() + ":" + strconv.Itoa(k.col) }
 
 // bootTook is the condition value MRI's load phase saw for the if (or unless) at loc, when boot ran it (decision 201).
 func (c *Compiler) bootTook(f *File, loc parser.Location, unless bool) (value, ok bool) {
-	b, seen := c.bootBranches[f.branchKey(loc.StartOffset)]
+	b, seen := c.bootBranch(f.branchKey(loc.StartOffset))
 	switch {
 	case !seen || b.Then > 0 && b.Else > 0 || b.Then == 0 && b.Else == 0:
 		return false, false // not reached, or both arms ran (in a method body run twice): no single answer
@@ -438,7 +470,7 @@ func (c *Compiler) loadTimeArm(f *File, n parser.Node, scope []*Class) ([]parser
 	case *parser.IfNode, *parser.UnlessNode:
 		return c.takenBranch(f, n, scope)
 	case *parser.CaseNode:
-		b, seen := c.bootBranches[f.branchKey(n.Location.StartOffset)]
+		b, seen := c.bootBranch(f.branchKey(n.Location.StartOffset))
 		if !seen {
 			return nil, false
 		}

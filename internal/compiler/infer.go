@@ -43,6 +43,10 @@ type needInfer struct{}
 type inference struct {
 	types    map[pendingKey]Type
 	callRecv map[*parser.CallNode]Type // the settled graph's receiver types, for the compile that follows (decision 509)
+	recvAt   map[string]Type           // a cache hit's: what the cold final pass found, by callKey, as its nodes are another process's
+	recvUsed map[string]Type           // the final pass's lookups that found a type (a re-parsed file's calls, a Struct's generated members, find none), for the cache
+	recvMiss map[string]bool           // and those that did not
+	recvBad  bool                      // a key both found and missed, or found two types: the cache could not answer as the pass did
 	noUnion  map[pendingKey]bool       // parameters whose union type broke their method's body: joined without unions from then on (decision 150)
 	none     map[pendingKey]bool       // pending in the last round and typed by no call: a seeded compile reports them without rounds
 	noDrop   map[pendingKey]bool       // still untyped when rounds converged with its method's untyped returns dropped: no longer dropped (decision 383)

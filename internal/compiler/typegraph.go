@@ -73,7 +73,7 @@ const tgMaxEvals = 40 // a method re-evaluated this often widens its slots to un
 // where no call reached it (the final compile then treats it as the rounds' uncalled parameter).
 func (c *Compiler) fillFromGraph(inf *inference) {
 	g, took, steps := c.solveTypeGraph()
-	inf.callRecv = c.callRecv
+	inf.callRecv, inf.recvAt, inf.recvUsed, inf.recvMiss, inf.recvBad = c.callRecv, nil, nil, nil, false // the final pass looks these up afresh
 	if inf.types == nil {
 		inf.types = map[pendingKey]Type{}
 	}

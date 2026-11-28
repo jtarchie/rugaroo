@@ -327,29 +327,26 @@ func compileTraced(ctx context.Context, preludeFS, gemSigs fs.FS, sources []Sour
 	}
 	aug = append(aug, Source{Name: main, Src: data, Path: main})
 	opts := options{gemDirs: gemDirs, gemSigs: gemSigs, pruneGems: true, autoloaded: autoloaded, boot: m, mainLast: true}
+	opts.post = func(out []byte) []byte { // inside compile, so the output cache keeps the checked Go and its warnings
+		tick("compile")
+		if dump := opts.env.GopoisonDump; dump != "" { // debugging: the Go before its rejected gem methods become stubs
+			_ = os.WriteFile(dump+".0", out, 0o600)
+		}
+		out = stubRejected(ctx, out, func(fn, msg string) (string, bool) {
+			g, ok := opts.goFuncs[fn]
+			if ok {
+				opts.warnings = append(opts.warnings, fmt.Sprintf("%s does not type-check in Go, so calling it raises NotImplementedError: %s (decision 205)", g.key, msg))
+			}
+			if !ok && strings.Contains(fn, ".") && (strings.HasPrefix(msg, "cannot use self (") && strings.Contains(msg, "does not implement") || strings.Contains(msg, " does not satisfy ")) {
+				// a forwarder to a mixin method whose constraint the class cannot meet (rubocop's RedundantLineBreak): MRI raises ArgumentError in that call, so the forwarder raises (decision 444)
+				opts.warnings = append(opts.warnings, fmt.Sprintf("%s does not type-check in Go, so calling it raises NotImplementedError: %s (decision 205)", fn, msg))
+				return "rugaroo: " + fn + " does not compile: Go rejects it: " + msg, true
+			}
+			return "rugaroo: " + g.name + " does not compile: Go rejects it: " + msg, ok
+		})
+		tick("gocheck")
+		return out
+	}
 	out, err := compile(ctx, preludeFS, aug, &opts)
-	warnings := opts.warnings
-	tick("compile")
-	if err != nil {
-		return out, warnings, err
-	}
-	if dump := opts.env.GopoisonDump; dump != "" { // debugging: the Go before its rejected gem methods become stubs
-		_ = os.WriteFile(dump+".0", out, 0o600)
-	}
-	out = stubRejected(ctx, out, func(fn, msg string) (string, bool) {
-		g, ok := opts.goFuncs[fn]
-		if ok {
-			warnings = append(warnings, fmt.Sprintf("%s does not type-check in Go, so calling it raises NotImplementedError: %s (decision 205)", g.key, msg))
-		}
-		if !ok && strings.Contains(fn, ".") && (strings.HasPrefix(msg, "cannot use self (") && strings.Contains(msg, "does not implement") || strings.Contains(msg, " does not satisfy ")) {
-			// a class's forwarder to a mixin's method whose constraint the class cannot meet (rubocop's RedundantLineBreak
-			// has its own register_offense(node) under Alignment's (node, message_node)): MRI raises ArgumentError inside
-			// that call; here the forwarder raises (decision 444)
-			warnings = append(warnings, fmt.Sprintf("%s does not type-check in Go, so calling it raises NotImplementedError: %s (decision 205)", fn, msg))
-			return "rugaroo: " + fn + " does not compile: Go rejects it: " + msg, true
-		}
-		return "rugaroo: " + g.name + " does not compile: Go rejects it: " + msg, ok
-	})
-	tick("gocheck")
-	return out, warnings, nil
+	return out, opts.warnings, err
 }

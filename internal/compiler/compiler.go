@@ -239,6 +239,7 @@ type bootFacts struct {
 	valueCalls       map[string]int                        // names of calls whose value is used, 2 with a block (callValueUsed)
 	smSites          map[*parser.CallNode]*parser.CallNode // a gem's run-time define_singleton_method: the call recording it (decision 324)
 	bootBranches     map[branchKey]boot.BranchInfo         // each if/unless boot ran, by where it starts (decision 201)
+	branchReads      map[string]string                     // options.branchReads
 	bootConstClasses map[string]string                     // constant -> the class boot saw it name (decision 203)
 	evalSites        map[boot.Loc]bool                     // where each string eval boot compiled is: a no-op (decision 204)
 	evalUnits        map[boot.Loc][]evalUnit               // where an instance_eval boot ran that defined classes: each source and its parsed file, whose load-time statements run at the call (decision 324)
@@ -446,6 +447,9 @@ type options struct {
 	instAt       map[string]srcPos        // where each was first named
 	instRestarts int                      // compiles and rounds rerun for a missing instance (RUGAROO_TIMING)
 	inputs       map[string]string        // out: the final compile's input files and their hashes (decision 430)
+	cacheHit     bool                     // opts.infer is a cold compile's finished inference: no solve runs (decision 510)
+	branchReads  map[string]string        // out: each boot branch any pass asked about, and what it ran (branchRan): the caches' key, as MRI's counts vary
+	post         func([]byte) []byte      // runs on the compiled Go before the output cache keeps it (the traced compile's gocheck)
 	refineIn     map[string]*refineRecord // refineIvars' records from the cache, by refineKind (decision 433)
 	refineOut    map[string]*refineRecord // out: this compile's, for the cache
 	roundRefine  map[string]*refineRecord // the previous inference round's candidates and kept typings, tried first by the next (decision 444)
@@ -475,15 +479,15 @@ func (e internalError) Is(target error) bool { return target == ErrInternal }
 
 // SkippedTest is a test method skipTests turned into a minitest skip.
 type SkippedTest struct {
-	File   string
-	Line   int
-	Name   string // the Go method's Ruby name: test_0001_desc for an `it`
-	Reason string // the compile error, without its file:line
+	File   string `json:"file"`
+	Line   int    `json:"line"`
+	Name   string `json:"name"`   // the Go method's Ruby name: test_0001_desc for an `it`
+	Reason string `json:"reason"` // the compile error, without its file:line
 }
 
 func compileFresh(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
 	for range maxInstanceRestarts {
-		opts.round, opts.inferDone = false, false
+		opts.round, opts.inferDone = false, opts.cacheHit
 		out, err := compileOnce(ctx, preludeFS, sources, opts)
 		var drop lazyDrop
 		if errors.As(err, &drop) && !opts.droppedLazy[drop.path] { // compile again without it
@@ -807,6 +811,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 		c.booted = true
 		dms = opts.boot.DefineMethods
 		c.indexBootBranches(opts.boot.Branches)
+		c.branchReads = opts.bootReads()
 		c.bootConstClasses = opts.boot.ConstClasses
 		c.bootDelegators = parseDelegators(opts.boot.Delegators)
 		c.bootLoadPath = opts.boot.LoadPath
@@ -1337,11 +1342,16 @@ func (c *Compiler) findRequireUncached(required string) string {
 	} else if bundledGems[first] && preludeLibs[required] == "" && c.preludeFS != nil { // prism and prism/x, not the prism/prism backend
 		dirs = append(slices.Clip(dirs), c.useBundled(first))
 	}
-	return resolveOnPath(dirs, name)
+	return resolveOnPath(dirs, name, func(p string) {
+		abs, err := filepath.Abs(p)
+		if err == nil {
+			c.noteInput(abs, nil, fs.ErrNotExist)
+		}
+	})
 }
 
-// resolveOnPath is the file name (already `.rb`-suffixed, OS separators) names in dirs: an absolute name as itself, as MRI loads it, else its first match that stays inside its dir.
-func resolveOnPath(dirs []string, name string) string {
+// resolveOnPath is the file name (already `.rb`-suffixed, OS separators) names in dirs: an absolute name as itself, as MRI loads it, else its first match that stays inside its dir; miss sees each absent candidate, as one created later shadows the match (decision 510).
+func resolveOnPath(dirs []string, name string, miss func(string)) string {
 	if filepath.IsAbs(name) {
 		dirs = []string{""}
 	}
@@ -1354,6 +1364,7 @@ func resolveOnPath(dirs []string, name string) string {
 		if err == nil && !info.IsDir() {
 			return target
 		}
+		miss(target)
 	}
 	return ""
 }

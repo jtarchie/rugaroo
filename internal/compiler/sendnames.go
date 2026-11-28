@@ -1731,10 +1731,10 @@ func (s *sendNames) callNamed(n parser.Node, recv nval, recvN parser.Node, name 
 func (s *sendNames) targets(n parser.Node, name string) ([]*snDef, bool) {
 	if call, ok := n.(*parser.CallNode); ok {
 		if os.Getenv("SNTRACE") == name {
-			t, ok := s.recvs()[call]
+			t, ok := s.recv(call)
 			fmt.Fprintf(os.Stderr, "sntrace %s:%d %v %v\n", s.file.Name, s.file.line(call.Location.StartOffset), t, ok)
 		}
-		if t, ok := s.recvs()[call]; ok {
+		if t, ok := s.recv(call); ok {
 			if ks, ok := s.recvClasses(t, nil); ok {
 				return s.lookupIn(ks, name)
 			}
@@ -1813,7 +1813,7 @@ func (s *sendNames) reachOn(n parser.Node, v nameSet) []*snDef {
 	if !ok {
 		return s.reach(v)
 	}
-	t, ok := s.recvs()[call]
+	t, ok := s.recv(call)
 	if !ok {
 		return s.reach(v)
 	}
@@ -2153,12 +2153,24 @@ func (s *sendNames) pos(n parser.Node) string {
 	return fmt.Sprintf("%s:%d", s.file.Name, s.file.line(n.GetLocation().StartOffset))
 }
 
-// recvs is this compile's solve's receiver types, else the round's that typed this compile.
-func (s *sendNames) recvs() map[*parser.CallNode]Type {
-	if len(s.c.callRecv) == 0 && s.c.infer != nil {
-		return s.c.infer.callRecv
+// recv is the receiver type this compile's solve gave call, else the solve's that typed this compile (a cache hit's by callKey).
+func (s *sendNames) recv(call *parser.CallNode) (Type, bool) {
+	inf := s.c.infer
+	if len(s.c.callRecv) > 0 || inf == nil {
+		t, ok := s.c.callRecv[call]
+		return t, ok
 	}
-	return s.c.callRecv
+	k := callKey(s.file, call)
+	if inf.recvAt != nil {
+		t, ok := inf.recvAt[k]
+		if ok {
+			t = s.c.rehome(t)
+		}
+		return t, ok
+	}
+	t, ok := inf.callRecv[call]
+	inf.noteRecv(k, t, ok)
+	return t, ok
 }
 
 // forwardNames is every defined name a respond_to_missing? that passes its name on may be asked (decision 509): the

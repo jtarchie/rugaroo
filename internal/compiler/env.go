@@ -30,6 +30,7 @@ type envConfig struct {
 	NilCheck      string // RUGAROO_NIL_CHECK: compile (default) or runtime; the CLI's --nil-check sets it (decision 393)
 	CGO           bool   // RUGAROO_CGO: Fiddle's backend is cgo, not purego; the CLI's --cgo sets it (decision 426)
 	Compiler      string // RUGAROO_COMPILER: the Go compiler the output is for, gc (default) or tinygo; the CLI's -compiler sets it (decision 443)
+	NoOutputCache bool   // RUGAROO_NO_OUTPUT_CACHE: compile even when the output cache holds this program's Go (decision 510)
 	RBSCollection string // RUGAROO_RBS_COLLECTION: an `rbs collection install` directory to read gem signatures from (decision 457)
 }
 
@@ -66,5 +67,11 @@ func loadEnv() envConfig {
 		CGO:           set("RUGAROO_CGO"),
 		Compiler:      os.Getenv("RUGAROO_COMPILER"),
 		RBSCollection: os.Getenv("RUGAROO_RBS_COLLECTION"),
+		NoOutputCache: set("RUGAROO_NO_OUTPUT_CACHE"),
 	}
+}
+
+// diagnostic: a debugging setting that prints from inside the compile, which an output cache hit would not run.
+func (e envConfig) diagnostic() bool {
+	return e.InferDebug || e.ConstDebug || e.ErrStack || e.PruneDebug || e.PruneWhy || e.DispatchDebug != "" || e.TreeCheck || e.ArmDebug || e.GopoisonDump != "" || os.Getenv("RUGAROO_UNSUPPORTED_STACK") != ""
 }
