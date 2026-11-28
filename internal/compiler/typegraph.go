@@ -152,7 +152,7 @@ func (c *Compiler) solveTypeGraph() (*typeGraph, time.Duration, int) {
 		}
 	}
 	tgAlias = g.alias
-	defer func() { tgAlias = nil }()
+	defer func() { tgAlias, tgShadow = nil, nil }()
 	run := func() {
 		for len(g.queue) > 0 {
 			m := g.queue[0]
@@ -301,8 +301,33 @@ func (g *typeGraph) param(k pendingKey, read bool) Type {
 	return tgJoin(s, d)
 }
 func retSlot(m *Method) string { return "r:" + walkKey(m) }
+
+// tgShadow maps a block parameter's name to its own slot's while the block's body is walked (the solving graph's):
+// `|x|` is the block's x, not the method's local of that name.
+var tgShadow map[string]string
+
 func localSlot(m *Method, name string) string {
+	if a, ok := tgShadow[name]; ok {
+		name = a
+	}
 	return "l:" + walkKey(m) + ":" + name
+}
+
+// shadow gives the block parameters among ps slots of their own until the returned func runs.
+func (g *typeGraph) shadow(ps []parser.Node) func() {
+	oldS, oldN := tgShadow, g.nar
+	sh, nar := maps.Clone(tgShadow), maps.Clone(g.nar)
+	if sh == nil {
+		sh = map[string]string{}
+	}
+	for _, r := range ps {
+		if rp, ok := r.(*parser.RequiredParameterNode); ok {
+			sh[rp.Name] = rp.Name + "@" + strconv.Itoa(rp.Location.StartOffset)
+			delete(nar, rp.Name)
+		}
+	}
+	tgShadow, g.nar = sh, nar
+	return func() { tgShadow, g.nar = oldS, oldN }
 }
 
 // ivarSlot is one slot for an ivar across a class's hierarchy: a subclass reads what its base's initialize wrote.
@@ -596,8 +621,10 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 			}
 			return TFunc{Proc: true, Ret: TAny{}, SelfPending: selfKey(m), Src: src}
 		}
-		if t := g.paramType(m, n.Name); t != nil {
-			return t
+		if _, shadowed := tgShadow[n.Name]; !shadowed {
+			if t := g.paramType(m, n.Name); t != nil {
+				return t
+			}
 		}
 		if t := g.read(localSlot(m, n.Name)); t != nil {
 			return t
@@ -992,7 +1019,7 @@ func (g *typeGraph) send(m *Method, n *parser.CallNode, recv Type, args []Type) 
 		g.dynCall(m, n, args)
 		return g.gapOf("call on untyped " + g.rootOf(m, n.Receiver))
 	case TFunc:
-		if t, ok := g.callLambda(r, n.Name, args); ok {
+		if t, ok := g.callLambda(r, n.Name, args, slices.ContainsFunc(callArgs(n), isSplat)); ok {
 			return t
 		}
 	case TNil:
@@ -1199,6 +1226,7 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 func (g *typeGraph) block(m *Method, b *parser.BlockNode, sig *BlockSig, env map[string]Type) Type {
 	g.blockSeen[b] = true
 	if bp, ok := b.Parameters.(*parser.BlockParametersNode); ok && bp.Parameters != nil {
+		defer g.shadow(bp.Parameters.Requireds)()
 		ps := sig.Params
 		if tt, ok := firstType(ps).(TTuple); ok && len(ps) == 1 && len(bp.Parameters.Requireds) > 1 { // `|k, v|` over one yielded pair
 			ps = tt.Elems
@@ -1230,7 +1258,9 @@ func (g *typeGraph) invoke(m, callee *Method, args []Type, n *parser.CallNode) T
 	g.flowKeywords(m, callee, n)
 	if b, ok := n.Block.(*parser.BlockNode); ok {
 		g.blockSeen[b] = true
+		unshadow := func() {}
 		if bp, ok := b.Parameters.(*parser.BlockParametersNode); ok && bp.Parameters != nil {
+			unshadow = g.shadow(bp.Parameters.Requireds)
 			for i, r := range bp.Parameters.Requireds {
 				if rp, ok := r.(*parser.RequiredParameterNode); ok {
 					if t := g.read(yieldSlot(callee, i)); t != nil {
@@ -1240,6 +1270,7 @@ func (g *typeGraph) invoke(m, callee *Method, args []Type, n *parser.CallNode) T
 			}
 		}
 		g.eval(m, b.Body)
+		unshadow()
 	}
 	if ba, ok := n.Block.(*parser.BlockArgumentNode); ok { // `&block` handed on: what the callee yields, this method's block receives
 		if r, ok := ba.Expression.(*parser.LocalVariableReadNode); ok && r.Name == blockName(m) {
@@ -2143,6 +2174,7 @@ func (g *typeGraph) newBlock(m *Method, b *parser.BlockNode, inst *Class, self T
 		return
 	case e != nil && e.M.Node != nil:
 		if bp, ok := b.Parameters.(*parser.BlockParametersNode); ok && bp.Parameters != nil {
+			defer g.shadow(bp.Parameters.Requireds)()
 			for i, r := range bp.Parameters.Requireds {
 				if rp, ok := r.(*parser.RequiredParameterNode); ok {
 					if t := g.read(yieldSlot(e.M, i)); t != nil {
@@ -2158,6 +2190,9 @@ func (g *typeGraph) newBlock(m *Method, b *parser.BlockNode, inst *Class, self T
 // blockUntyped walks a block whose parameters nothing types: untyped once the graph has settled.
 func (g *typeGraph) blockUntyped(m *Method, b *parser.BlockNode) {
 	g.blockSeen[b] = true
+	if bp, ok := b.Parameters.(*parser.BlockParametersNode); ok && bp.Parameters != nil {
+		defer g.shadow(bp.Parameters.Requireds)()
+	}
 	if bp, ok := b.Parameters.(*parser.BlockParametersNode); ok && bp.Parameters != nil && g.resolved {
 		for _, r := range bp.Parameters.Requireds {
 			if rp, ok := r.(*parser.RequiredParameterNode); ok {
@@ -2277,6 +2312,7 @@ func (g *typeGraph) lambda(m *Method, n parser.Node, params *parser.ParametersNo
 	src := lambdaSrcAt(m.File, n.GetLocation().StartOffset)
 	np := 0
 	if params != nil {
+		defer g.shadow(params.Requireds)()
 		for i, r := range params.Requireds {
 			rp, ok := r.(*parser.RequiredParameterNode)
 			if !ok {
@@ -2304,7 +2340,7 @@ func (g *typeGraph) lambda(m *Method, n parser.Node, params *parser.ParametersNo
 }
 
 // callLambda is `f.call(args)`, `f.(args)`, `f[args]` on a lambda the graph saw written.
-func (g *typeGraph) callLambda(f TFunc, name string, args []Type) (Type, bool) {
+func (g *typeGraph) callLambda(f TFunc, name string, args []Type, splat bool) (Type, bool) {
 	if name != "call" && name != "()" && name != "[]" && name != "yield" && name != "===" {
 		return nil, false
 	}
@@ -2316,6 +2352,20 @@ func (g *typeGraph) callLambda(f TFunc, name string, args []Type) (Type, bool) {
 			return g.gapOf("a function type with no result"), true
 		}
 		return f.Ret, true
+	}
+	if splat { // `f.call(v, *rest)`: any count, and which value lands where is not known (the compiler's variadic block)
+		if g.lambdaArgc[f.Src] == nil {
+			g.lambdaArgc[f.Src] = map[int]bool{}
+		}
+		g.lambdaArgc[f.Src][maxStoredBlockArgs+1] = true
+		for i := range g.lambdas[f.Src] {
+			g.flow(g.lambdaArg(f.Src, i), TAny{})
+		}
+		t := g.read(g.lambdaRet(f.Src))
+		if t == nil {
+			return tgUnknown, true
+		}
+		return t, true
 	}
 	for i, a := range args {
 		if a == nil && g.resolved {
@@ -2926,19 +2976,24 @@ func (g *typeGraph) callOwnBlock(m *Method, ca []parser.Node) {
 	if m.Block != nil && m.Block.Src.storedBlock() {
 		src = m.Block.Src
 	}
+	splat := slices.ContainsFunc(ca, isSplat)
 	for i, a := range ca {
 		t := g.eval(m, a)
 		g.flow(yieldSlot(m, i), t)
-		if src != "" && t != nil {
+		if src != "" && t != nil && !splat {
 			g.flow(g.lambdaArg(src, i), t)
 		}
 	}
 	if src == "" {
 		return
 	}
-	g.lambdas[src] = max(g.lambdas[src], len(ca))
 	if g.lambdaArgc[src] == nil {
 		g.lambdaArgc[src] = map[int]bool{}
 	}
+	if slices.ContainsFunc(ca, isSplat) { // `task.call(*args)`: any count (the compiler's variadic block)
+		g.lambdaArgc[src][maxStoredBlockArgs+1] = true
+		return
+	}
+	g.lambdas[src] = max(g.lambdas[src], len(ca))
 	g.lambdaArgc[src][len(ca)] = true
 }
