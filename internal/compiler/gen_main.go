@@ -18,6 +18,7 @@ func (c *Compiler) emitMain() {
 		f := c.newFctx(file, nil, nil)
 		f.indent = indent
 		f.retVar = ""
+		f.mainBody = true
 		f.genBody(&parser.StatementsNode{Body: stmts}, nil, tail{}, nil)
 		return f.buf.String()
 	}

@@ -52,6 +52,9 @@ func (f *fctx) declareLocal(name string, typ Type) *local {
 		info = &localInfo{declBlock: f.block, declRuby: f.rbScope, typ: typ}
 		f.locals[key] = info
 	}
+	if dv := f.declVersion; dv != nil && dv.key == key {
+		info.ver = dv
+	}
 	if info.declPass != f.pass || !isAncestorBlock(info.declRuby, f.rbScope) {
 		// or the Ruby scope it was declared in is not this one's ancestor: its block is being generated again in another
 		// Go scope (a condition compiled twice, an arm per receiver class), and the reads that follow are this copy's
@@ -72,7 +75,7 @@ func (f *fctx) declareLocal(name string, typ Type) *local {
 			info.typ = j
 		}
 	}
-	goName := goLocalName(name)
+	goName := goLocalName(key.name) // a version's own name (decision 507)
 	if f.pass == 2 && info.typ != nil {
 		typ = info.typ
 	}
@@ -142,7 +145,7 @@ func (f *fctx) assignLocal(n parser.Node, name string, val expr, annotated Type)
 		}
 	}
 	narrowed := existing != nil && existing.base != nil
-	if e, ok := f.reassignView(n, name, info, existing, val, annotated); ok {
+	if e, ok := f.rebindOrView(n, name, info, existing, val, annotated); ok {
 		return e
 	}
 	if narrowed {
@@ -198,6 +201,14 @@ func (f *fctx) rebindFuncLocal(name string, existing *local, val expr, annotated
 	f.emit("%s := %s", v.goName, val.code)
 	f.emit("_ = %s", v.goName)
 	return expr{code: v.goName, typ: v.typ, stmt: true, done: true}, true
+}
+
+// rebindOrView: a write that starts a new version of the local (decision 507), else one into a narrowAssign view.
+func (f *fctx) rebindOrView(n parser.Node, name string, info *localInfo, existing *local, val expr, annotated Type) (expr, bool) {
+	if e, ok := f.rebindLocal(n, name, existing, val, annotated); ok {
+		return e, true
+	}
+	return f.reassignView(n, name, info, existing, val, annotated)
 }
 
 // reassignView writes a narrowAssign view's class again: the view stays, its var takes the value too (decision 283).

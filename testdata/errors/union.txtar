@@ -61,6 +61,13 @@ x = 1
 x = "s" if ARGV.empty?
 x = en if ARGV.size > 1
 puts x.inspect
+-- rebind_branch_merge.rb --
+# error: is assigned both Integer and Enumerable[Integer]
+#: () -> Enumerable[Integer]
+def en2 = [1]
+x = 1
+x = en2 if ARGV.empty?
+puts x.inspect
 -- proc_member_signature.rb --
 # error: main.rb:5: ^(Integer) -> Float where ^(Integer) -> Integer | ^(String) -> String is expected
 #: ((^(Integer) -> Integer) | (^(String) -> String)) -> Integer

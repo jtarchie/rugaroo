@@ -63,12 +63,19 @@ type fctx struct {
 	nilElemLocals    map[string]bool      // a gem method's locals that store nil into an element (`segment[i] = nil`, decision 411)
 	dropFailing      bool                 // a recursive method's first inference pass: a statement that fails drops out of the return join (decision 355)
 	locals           map[localKey]*localInfo
-	refined          map[localKey]Type // `x = []`/`{}` typed by what is put in it (analyze)
-	openArgs         map[int]localKey  // an open literal passed as a memo (`each_with_object({})`): its offset -> the block param it binds (decision 344)
-	convs            map[int]bool      // pass 1's rbAs/OptOf conversion sites, by offset
-	nilDefer         *nilDeferral      // the nil sites the local typings analyze kept are checked at (decision 440)
-	retTypes         *[]Type           // `return` values, while inferring the method's return type
-	unset            map[localKey]bool // locals read where they may be unassigned (maybeUnset)
+	refined          map[localKey]Type        // `x = []`/`{}` typed by what is put in it (analyze)
+	openArgs         map[int]localKey         // an open literal passed as a memo (`each_with_object({})`): its offset -> the block param it binds (decision 344)
+	convs            map[int]bool             // pass 1's rbAs/OptOf conversion sites, by offset
+	nilDefer         *nilDeferral             // the nil sites the local typings analyze kept are checked at (decision 440)
+	retTypes         *[]Type                  // `return` values, while inferring the method's return type
+	unset            map[localKey]bool        // locals read where they may be unassigned (maybeUnset)
+	rebinds          map[parser.Node]bool     // statement writes that may start a new version of their local (rebindWrites, decision 507)
+	rebindNames      map[string]bool          // the body's local names, which a version's name avoids
+	rebindAt         map[parser.Node]localKey // pass 1's verdict: the version each rebinding write declares
+	declVersion      *versionDecl             // the version declareAssign is declaring
+	stmtNode         parser.Node              // the statement genStmt is generating
+	stmtScope        *scope                   // its Go scope: a version declared there is read by the statements after it
+	mainBody         bool                     // main's top level (a file's own statements), which versions locals as a method does
 	scope            *scope
 	block            string
 	rbScope          string    // the block path where the current Ruby scope (method or block) starts
@@ -170,6 +177,7 @@ type localInfo struct {
 	// binary values were read from (decision 352)
 	bin, text bool
 	binDeps   []*localInfo
+	ver       *versionDecl // a version of a local, from a rebinding write (decision 507)
 }
 
 // noteBinStmt: `s.force_encoding("BINARY")` as a statement retags s in place in MRI, so the local is binary from here
@@ -344,6 +352,22 @@ func (f *fctx) leaveRubyBlock(saved, savedRuby string) {
 // localKey resolves name as Ruby does: to the innermost enclosing block
 // that owns it, else to the method.
 func (f *fctx) localKey(name string) localKey {
+	k := f.rootLocalKey(name)
+	if dv := f.declVersion; dv != nil && dv.base == k {
+		return dv.key
+	}
+	if len(f.rebindAt) > 0 && f.scope != nil { // a version in scope is the local here (decision 507)
+		if v := f.scope.lookup(name); v != nil {
+			if o := v.owner(); o != nil && o.ver != nil && o.ver.base == k {
+				return o.ver.key
+			}
+		}
+	}
+	return k
+}
+
+// rootLocalKey is the Ruby local name resolves to, whichever version of it is in scope.
+func (f *fctx) rootLocalKey(name string) localKey {
 	for i := len(f.rbFrames) - 1; i >= 0; i-- {
 		if slices.Contains(f.rbFrames[i].locals, name) {
 			return localKey{f.rbFrames[i].key, name}
@@ -375,7 +399,7 @@ func (f *fctx) sameScopeLocal(name string) *local {
 		return nil
 	}
 	info.hoist = true
-	return &local{name: name, goName: goLocalName(name), typ: info.typ, declared: true, info: info}
+	return &local{name: name, goName: goLocalName(f.localKey(name).name), typ: info.typ, declared: true, info: info}
 }
 
 func (f *fctx) leaveBlock(saved string) {
@@ -688,6 +712,9 @@ func (f *fctx) eachEditStmt(n parser.Node) parser.Node {
 }
 
 func (f *fctx) genStmt(n parser.Node, t tail) {
+	savedStmt, savedScope := f.stmtNode, f.stmtScope
+	f.stmtNode, f.stmtScope = n, f.scope
+	defer func() { f.stmtNode, f.stmtScope = savedStmt, savedScope }()
 	if f.genStandIn(n, t) || f.noopStmt(n, t) || f.genLogicJump(n, t) {
 		return
 	}

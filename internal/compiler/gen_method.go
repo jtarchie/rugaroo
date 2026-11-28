@@ -16,6 +16,7 @@ func (f *fctx) genBody(body parser.Node, params []*local, t tail, prologue func(
 	f.scopeRoot, f.appendProofs, f.ivarBufs = body, nil, nil
 	defer func() { f.scopeRoot, f.appendProofs, f.ivarBufs = savedRoot, savedProofs, savedBufs }()
 	f.unset = maybeUnset(body, params)
+	defer f.setRebinds(body, params)()
 	if f.intMode() == "promote" {
 		f.promoted = growthLocals(body)
 	}
@@ -26,6 +27,7 @@ func (f *fctx) genBody(body parser.Node, params []*local, t tail, prologue func(
 	rbScope, rbFrames, breakCatch := f.rbScope, slices.Clone(f.rbFrames), f.breakCatch
 	fresh := func() {
 		f.locals = map[localKey]*localInfo{}
+		f.rebindAt = map[parser.Node]localKey{}
 		for _, p := range params {
 			f.locals[localKey{methodScope, p.name}] = &localInfo{declBlock: "", typ: p.typ, annotated: true, reads: 1, noHoist: true, param: true}
 		}

@@ -838,7 +838,7 @@ func (f *fctx) appendBufRef(name string) string {
 			}
 		}
 	}
-	return "&" + appendBuf(name)
+	return "&" + appendBuf(f.localKey(name).name) // a version's buffer is its own (decision 507)
 }
 
 // proofErrorf is errorf for an edit the alias proof refused: marked, so a retry that leaves the receiver untyped, whose

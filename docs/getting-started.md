@@ -105,6 +105,13 @@ pt.x = 5
 puts pt
 ```
 
+A local can change type as the program goes, as in Ruby: `n = 5` and then
+`n = n.to_s` gives `n` a new variable of the new type from there on, so
+`n.upcase` after it is a String call ([decision 507](decisions/507.md)).
+Where both values could reach the same read (a write inside an `if` that
+is read after it, inside a loop that reads it before writing, inside a
+block), the local keeps one type, the union of what it is given.
+
 Annotate when the compiler asks (a warning names the spot), and on methods
 that are your program's public surface, so a wrong call fails to compile
 instead of misbehaving. Annotations are [rbs-inline](https://github.com/soutaro/rbs-inline)

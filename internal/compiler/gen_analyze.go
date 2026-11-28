@@ -43,13 +43,7 @@ func (f *fctx) probe(fn func()) {
 				li.declPass = 0
 			}
 		}
-		if sc != nil { // locals the discarded output declared (`x = begin v = 1 end`, `xs << (w = 5)`) are not declared yet
-			for name := range sc.vars {
-				if _, ok := had[name]; !ok {
-					delete(sc.vars, name)
-				}
-			}
-		}
+		restoreScope(sc, had) // locals the discarded output declared (`x = begin v = 1 end`, `xs << (w = 5)`) are not declared yet
 	}()
 	fn()
 }
@@ -234,13 +228,7 @@ func (f *fctx) try(fn func()) *compileError {
 		labels := f.labels
 		*f = saved
 		f.labels = labels
-		if sc != nil { // a local the failed attempt declared is not declared (`push(*(sw = mk(o)))`, decision 244)
-			for name := range sc.vars {
-				if _, ok := had[name]; !ok {
-					delete(sc.vars, name)
-				}
-			}
-		}
+		restoreScope(sc, had) // a local the failed attempt declared is not declared (`push(*(sw = mk(o)))`, decision 244)
 	}
 	return err
 }

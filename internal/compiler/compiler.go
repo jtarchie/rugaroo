@@ -210,6 +210,7 @@ type memoState struct {
 	srcCache            *fileCache                    // the compile's parsed source files, kept across its passes (decision 479)
 	filesUsed           []fileKey                     // those this pass took or put
 	blockWrites         map[blockWriteKey]bool        // blockWritesLocal's answers, this compile: a pure walk of a body, asked per call in it
+	rebindCache         map[parser.Node]rebindResult  // rebindWrites per body, this compile (decision 507)
 	discovering         bool                          // discoverIvars is walking the classes (unknownNow)
 	pendingSigs         int                           // signatures rendered while their return was still being inferred: memos taken across one are provisional
 	goCalledNames       map[string]bool               // memo of goCalled
