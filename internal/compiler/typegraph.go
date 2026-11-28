@@ -930,6 +930,9 @@ func (g *typeGraph) call0(m *Method, n *parser.CallNode) Type {
 	for _, a := range ca {
 		args = append(args, g.eval(m, a))
 	}
+	if t, ok := g.safeNav(m, n, recv, args); ok {
+		return t
+	}
 	if n.Receiver == nil {
 		if d := g.c.topDefs[n.Name]; d != nil && (m.Owner == nil || m.Owner.lookup(n.Name) == nil) { // a top-level def is a private method of every object
 			return g.invoke(m, d, args, n)
@@ -983,7 +986,18 @@ func (g *typeGraph) send(m *Method, n *parser.CallNode, recv Type, args []Type) 
 	return g.gapOf("call on " + strings.TrimPrefix(fmt.Sprintf("%T", recv), "compiler."))
 }
 
-func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type) Type { //nolint:gocognit,cyclop // the receiver kinds in the order the compiler tries them
+func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type) Type {
+	t := g.callOn0(m, n, recv, args)
+	if rc, ok := recv.(TClass); ok && n.Name == "new" && rc.C.metaOf != nil { // `Sub.new` through a base's own `self.new` is a Sub
+		if tc, ok := stripOpt(t).(TClass); ok && tc.C != rc.C.metaOf && rc.C.metaOf.isSubclassOf(tc.C) {
+			g.construct(m, rc.C.metaOf, n, args)
+			return TClass{C: rc.C.metaOf}
+		}
+	}
+	return t
+}
+
+func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Type) Type { //nolint:gocognit,cyclop // the receiver kinds in the order the compiler tries them
 	if t, ok := intrinsic(g, n.Name, recv); ok {
 		return t
 	}
@@ -2057,25 +2071,7 @@ func (g *typeGraph) sendByName(m *Method, n *parser.CallNode, rc TClass, ca []pa
 				continue
 			}
 			seen[cm] = true
-			if len(args)-1 > len(cm.Params) || slices.ContainsFunc(cm.Params[:len(args)-1], func(p Param) bool { return p.Rest || p.Keyword || p.KwRest }) {
-				continue
-			}
-			if optionalOnly && (cm.Kind == kindAttrWriter || cm.attrWriter) && len(args) == 2 { // a computed send may be `value=`: what it writes is unknown
-				g.flow(ivarSlot(k, "@"+strings.TrimSuffix(cm.Name, "=")), TAny{})
-				if len(cm.Params) == 1 && cm.Params[0].Pending != "" {
-					g.flow(paramSlot(cm.Params[0].Pending), TAny{})
-				}
-				continue
-			}
-			if optionalOnly {
-				for i, a := range args[1:] {
-					if p := cm.Params[i]; p.Pending != "" && p.Default != nil && a != nil {
-						g.flow(paramSlot(p.Pending), a)
-					}
-				}
-				continue
-			}
-			g.flowArgs(cm, args[1:], false)
+			g.sendReaches(k, cm, args[1:], optionalOnly)
 		}
 		for _, sub := range k.Subclasses {
 			walk(sub)
@@ -2791,5 +2787,56 @@ func (g *typeGraph) fillShapes(inf *inference) {
 				}
 			}
 		}
+	}
+}
+
+// safeNav is `x&.y` as genSafeNav types it: on a nilable receiver (or a union holding nil) the call on the rest, made
+// nilable (nil when that call gives nothing); on any other receiver a plain call.
+func (g *typeGraph) safeNav(m *Method, n *parser.CallNode, recv Type, args []Type) (Type, bool) {
+	if n.Receiver == nil || !n.IsSAFE_NAVIGATION() {
+		return nil, false
+	}
+	var inner Type
+	switch r := recv.(type) {
+	case TOpt:
+		inner = r.Elem
+	case TUnion:
+		if !slices.ContainsFunc(r.Members, isNil) {
+			return nil, false
+		}
+		inner = unionOf(slices.DeleteFunc(slices.Clone(r.Members), isNil)...)
+	default:
+		return nil, false
+	}
+	t := g.send(m, n, inner, args)
+	switch {
+	case t == nil || isAny(t):
+		return t, true
+	case isVoid(stripOpt(t)) || isNil(stripOpt(t)):
+		return TNil{}, true
+	}
+	return optOf(t), true
+}
+
+// sendReaches passes a send's arguments to cm, one of the methods its name may be: all of them for a pattern name, for
+// a wholly computed one only the defaulted parameters (decision 423), and an attr writer's ivar untyped.
+func (g *typeGraph) sendReaches(k *Class, cm *Method, args []Type, optionalOnly bool) {
+	if len(args) > len(cm.Params) || slices.ContainsFunc(cm.Params[:len(args)], func(p Param) bool { return p.Rest || p.Keyword || p.KwRest }) {
+		return
+	}
+	switch {
+	case optionalOnly && (cm.Kind == kindAttrWriter || cm.attrWriter) && len(args) == 1: // it may be `value=`: what it writes is unknown
+		g.flow(ivarSlot(k, "@"+strings.TrimSuffix(cm.Name, "=")), TAny{})
+		if len(cm.Params) == 1 && cm.Params[0].Pending != "" {
+			g.flow(paramSlot(cm.Params[0].Pending), TAny{})
+		}
+	case optionalOnly:
+		for i, a := range args {
+			if p := cm.Params[i]; p.Pending != "" && p.Default != nil && a != nil {
+				g.flow(paramSlot(p.Pending), a)
+			}
+		}
+	default:
+		g.flowArgs(cm, args, false)
 	}
 }
