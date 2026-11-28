@@ -315,6 +315,14 @@ func yieldSlot(m *Method, i int) string { return "y:" + walkKey(m) + ":" + strco
 
 // evalMethod is one pass over m's body: its locals, ivar writes, calls' arguments and returns flow into their slots.
 func (g *typeGraph) evalMethod(m *Method) {
+	if m.attrWriter && len(m.Params) == 1 && m.Params[0].Pending != "" { // an attr writer no call reaches writes nothing (decision 445)
+		g.cur = m
+		reached := g.param(m.Params[0].Pending, true) != nil // a reader: the first call re-queues it
+		g.cur = nil
+		if !reached {
+			return
+		}
+	}
 	if g.evals[m] > tgMaxEvals {
 		g.flow(retSlot(m), TAny{})
 		return
@@ -405,6 +413,14 @@ var tgUnknown = TAny{Unknown: true} // an empty literal's element: whatever is s
 
 // tgJoin is join with containers joined part by part, so `[]` and an Array of Foo are an Array of Foo.
 func tgJoin(a, b Type) Type {
+	if fa, ok := a.(TFunc); ok { // `block || :<=.to_proc`: the block a call site gave keeps its identity
+		if fb, ok := b.(TFunc); ok && (fa.Src == "") != (fb.Src == "") {
+			if fa.Src == "" {
+				return fb
+			}
+			return fa
+		}
+	}
 	if j, ok := tupleJoin(a, b); ok {
 		return j
 	}
@@ -573,7 +589,11 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 			return t
 		}
 		if n.Name == blockName(m) && m.Owner != nil { // the method's own &block: a Proc whose self is where it runs (decision 164)
-			return TFunc{Proc: true, Ret: TAny{}, SelfPending: selfKey(m)}
+			var src lambdaSrc
+			if m.Block != nil {
+				src = m.Block.Src // its calls type the block given to m (expr_blockfwd's keys)
+			}
+			return TFunc{Proc: true, Ret: TAny{}, SelfPending: selfKey(m), Src: src}
 		}
 		if t := g.paramType(m, n.Name); t != nil {
 			return t
@@ -1721,6 +1741,10 @@ func intrinsic(g *typeGraph, name string, recv Type) (Type, bool) {
 		}
 	case "freeze", "dup", "clone", "itself", "tap":
 		return recv, true
+	case "to_proc":
+		if tc, ok := recv.(TClass); ok && tc.C.RubyName == "Symbol" {
+			return TFunc{Proc: true, Ret: TAny{}}, true
+		}
 	}
 	return nil, false
 }
@@ -2300,6 +2324,9 @@ func (g *typeGraph) callLambda(f TFunc, name string, args []Type) (Type, bool) {
 		if a != nil && (g.resolved || !holdsUnknown(a)) {
 			g.flow(g.lambdaArg(f.Src, i), eraseUnknown(a))
 		}
+	}
+	if f.Src.storedBlock() { // a stored block: as many parameters as its calls pass
+		g.lambdas[f.Src] = max(g.lambdas[f.Src], len(args))
 	}
 	if g.lambdaArgc[f.Src] == nil {
 		g.lambdaArgc[f.Src] = map[int]bool{}
