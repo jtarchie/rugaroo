@@ -167,6 +167,25 @@ module FlowLocalsTests
       assert_equal "s", show.call
     end
 
+    def test_block_param_rebound_in_modifier_if
+      words = "a b"
+      words = words.split.each_with_object({}) do |word, hash|
+        word = word.upcase if word == "a"
+        hash[word] = 1
+      end
+      assert_equal({ "A" => 1, "b" => 1 }, words)
+    end
+
+    def test_block_param_rebound_in_if
+      out = %w[x yy].map do |w|
+        if w.size > 1
+          w = w * 2
+        end
+        w.size
+      end
+      assert_equal [1, 4], out
+    end
+
     def test_block_write_joins
       x = 0
       [1, 2].each { |n| x += n }

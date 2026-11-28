@@ -410,8 +410,7 @@ func (f *fctx) bindBlockParams(n parser.Node, names blockParams, yields []Type) 
 				pro()
 			})
 		case i < len(names):
-			v := f.blockParam(names[i].Name, yields[i])
-			goParams = append(goParams, v.goName)
+			goParams = append(goParams, f.plainBlockParam(n, names[i].Name, yields[i], &destructure))
 		default:
 			goParams = append(goParams, "_")
 		}
@@ -428,6 +427,51 @@ func (f *fctx) bindBlockParams(n parser.Node, names blockParams, yields []Type) 
 			}
 		}
 	}
+}
+
+// plainBlockParam: a gem's param a branch or nested write rebinds may take any class (gemish's `word = sym if ...`): untyped over its Go param.
+func (f *fctx) plainBlockParam(n parser.Node, name string, t Type, destructure *[]func()) string {
+	if !f.lenient() || isAny(t) || !blockWritesParam(n, name) {
+		return f.blockParam(name, t).goName
+	}
+	p := f.newTmp()
+	*destructure = append(*destructure, func() {
+		v := f.blockParam(name, TAny{})
+		f.emit("var %s any = %s", v.goName, f.coerce(n, expr{code: p, typ: t}, TAny{}))
+	})
+	return p
+}
+
+// blockWritesParam: the block of call n writes its param name, after renameReassignedParams took the top-level writes.
+func blockWritesParam(n parser.Node, name string) bool {
+	var body parser.Node
+	switch x := n.(type) {
+	case *parser.CallNode:
+		if b, ok := x.Block.(*parser.BlockNode); ok {
+			body = b.Body
+		}
+	case *parser.BlockNode:
+		body = x.Body
+	}
+	return body != nil && walkNode(body, func(x parser.Node) (bool, bool) {
+		switch b := x.(type) {
+		case *parser.DefNode:
+			return false, false
+		case *parser.BlockNode:
+			if slices.Contains(b.Locals, name) {
+				return false, false
+			}
+		case *parser.LambdaNode:
+			if slices.Contains(b.Locals, name) {
+				return false, false
+			}
+		}
+		if _, read := x.(*parser.LocalVariableReadNode); read {
+			return false, true
+		}
+		p := localNamePtr(x)
+		return p != nil && *p == name, true
+	})
 }
 
 // tupleUnionYield is the tuples of the one yielded value when it is a union of nothing else and the block names
