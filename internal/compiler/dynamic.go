@@ -151,10 +151,11 @@ func (c *Compiler) dynNeeded(name string, reached, selected func(string) bool) b
 }
 
 // dynWrapped is one Dyn wrapper emitted on a class; own when a user file defines the method.
-// goName is "" for a class a shared arm of the dispatcher serves.
+// goName is "" for a class a shared arm of the dispatcher serves; arm is that arm when the class is the method's owner (decision 505).
 type dynWrapped struct {
 	name, goName string
 	own          bool
+	arm          *dynArm
 }
 
 // callByName: what minitest calls by name, tests and the predicates and operators of
@@ -199,6 +200,17 @@ func (c *Compiler) emitCallTables() {
 		}
 		c.w("func (self %s) _Call(name string, args ...any) (any, bool) {\n", c.recvType(cls))
 		call := func(w dynWrapped) string {
+			if w.arm != nil {
+				// the owner had its own wrapper to call here before it joined the arm: the arm's body, not rbDynX, which would keep the dispatcher and all its other arms reach in a program of typed assertions (decisions 93, 505)
+				param, typ := "_", "any"
+				if w.arm.iface != "" {
+					typ = w.arm.iface
+				}
+				if selfIdent.MatchString(w.arm.body) {
+					param = "self"
+				}
+				return fmt.Sprintf("func(%s %s) any {\n%s}(self)", param, typ, w.arm.body)
+			}
 			if w.goName == "" {
 				return fmt.Sprintf("rbDyn%s(rbFCall, self, args...)", goMethodName(w.name))
 			}
@@ -457,9 +469,13 @@ func (c *Compiler) emitDynName(name string) {
 	for _, w := range own {
 		c.emitDynWrapper(w.cls, w.e, name, w.private, w.body)
 	}
-	for _, a := range shared { // _Call reaches a shared arm through the dispatcher
+	for _, a := range shared { // _Call reaches a shared arm through the dispatcher, the owner by the arm's body
 		for _, w := range a.members {
-			c.dynWrapped[w.cls] = append(c.dynWrapped[w.cls], dynWrapped{name: name, own: !c.dynGenerated(w.e)})
+			d := dynWrapped{name: name, own: !c.dynGenerated(w.e)}
+			if w.cls == w.e.Owner {
+				d.arm = a
+			}
+			c.dynWrapped[w.cls] = append(c.dynWrapped[w.cls], d)
 		}
 	}
 }
