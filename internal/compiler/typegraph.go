@@ -71,7 +71,7 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 			if p.Pending == "" || pt == nil {
 				continue
 			}
-			t := c.paramResult(inf, m, p.Pending, pt)
+			t := c.paramResult(inf, p.Pending, pt)
 			if isAny(t) && m.File != nil && !m.File.isPrelude() && !c.gemFile(m.File) {
 				untyped++ // user code: left for the compiler, which warns that no call types it (decision 146)
 				g.noteWhy(inf, p.Pending)
@@ -298,26 +298,10 @@ func (g *typeGraph) param(k pendingKey, read bool) Type {
 			s = TAny{} // an options Hash read by key: its record shape types the reads, on an untyped Hash (infer_record.go)
 		}
 	}
-	if u := g.peek("u:"+string(k), read); s != nil && u != nil && g.resolved {
-		// a gem parameter the program's own call passes a container of untyped values: that container, as the final
-		// pass widens one for a gem's call; untyped when the classes differ
-		sc, ok1 := stripOpt(s).(TClass)
-		uc, ok2 := stripOpt(u).(TClass)
-		if !ok1 || !ok2 || sc.C != uc.C {
-			return TAny{}
-		}
-		s = tgJoin(eraseUnknown(u), TNil{})
-		if !isOpt(u) && !isOpt(g.peek(paramSlot(k), false)) {
-			s = eraseUnknown(u)
-		}
-	}
-	if w := g.peek(weakSlot(k), read); s != nil && w != nil && g.resolved && g.gemKey[k] {
-		// a gem parameter passed a container of untyped values of another class than its typed uses': no conversion
-		// fits (the final pass widens only between core classes), so it is untyped
-		sc, ok1 := stripOpt(s).(TClass)
-		wc, ok2 := stripOpt(w).(TClass)
-		if !ok1 || !ok2 || sc.C != wc.C {
-			return TAny{}
+	if g.resolved && s != nil {
+		s = g.widenedByUses(k, s, read)
+		if isAny(s) {
+			return s
 		}
 	}
 	switch {
@@ -1340,7 +1324,7 @@ func (g *typeGraph) invoke(m, callee *Method, args []Type, n *parser.CallNode) T
 
 // flowArgs binds positional arguments as Ruby does: the leading parameters, then the post ones from the end, the rest
 // between. dyn is a call on an untyped receiver: it types what it passes and never untypes (noteDynUse).
-func (g *typeGraph) flowArgs(callee *Method, args []Type, dyn bool) { //nolint:cyclop // Ruby's argument binding, one case a parameter kind
+func (g *typeGraph) flowArgs(callee *Method, args []Type, dyn bool) {
 	var lead, posts []Param
 	var rest *Param
 	for i, p := range callee.Params {
@@ -1364,39 +1348,13 @@ func (g *typeGraph) flowArgs(callee *Method, args []Type, dyn bool) { //nolint:c
 		case i < len(lead):
 			p = lead[i]
 		default:
-			if a == nil && g.resolved {
+			if a == nil && g.resolved && !dyn {
 				a = TAny{}
 			}
 			extra = append(extra, a)
 			continue
 		}
-		if a == nil && g.resolved { // a value nothing typed, passed all the same: the parameter cannot be narrower than it
-			a = g.gapOf("argument nothing typed")
-		}
-		if o, ok := a.(TOpt); ok && isAny(o.Elem) { // a nilable untyped value is an untyped value
-			a = o.Elem
-		}
-		if holdsUnknown(a) { // an empty literal nothing filled: not a use yet, and untyped once everything settled
-			if !g.resolved {
-				continue
-			}
-			a = eraseUnknown(a)
-		}
-		switch {
-		case p.Pending == "":
-		case !dyn && a != nil && holdsAny(a) && (!isAny(a) || callee.File != nil && !g.c.gemFile(callee.File)):
-			g.flow(weakSlot(p.Pending), a) // a use holding untyped is left out of the join (joinUses); a gem's wholly untyped one untypes
-			if g.gemKey[p.Pending] && g.cur != nil && (g.cur.File == nil || !g.c.gemFile(g.cur.File)) {
-				g.flow("u:"+string(p.Pending), a) // from the program's own code, where the final pass widens nothing (noteWidenPending)
-			}
-		case !dyn:
-			if isAny(a) && !isUnknown(a) && g.cur != nil { // the report's root: which caller passed it untyped, and why that was
-				g.last = "untyped argument (" + g.last + ")"
-			}
-			g.flow(paramSlot(p.Pending), a)
-		case a != nil && (g.resolved || !isAny(a)): // an untyped value counts once everything settled
-			g.flow(dynSlot(p.Pending), a)
-		}
+		g.flowParam(callee, p, a, dyn)
 	}
 	if rest != nil && rest.Pending != "" && len(extra) > 0 {
 		if e := g.joinAll(extra); e != nil && !dyn {
@@ -1442,8 +1400,12 @@ func (g *typeGraph) dynCall(m *Method, n *parser.CallNode, args []Type) {
 		}
 	}
 	name := n.Name
-	if name == "new" { // `klass.new(...)` on an untyped class: what it passes reaches the constructors, as a dynamic use
-		name = "initialize"
+	if name == "new" {
+		// `klass.new(...)` on an untyped class may be any constructor of that many arguments. Joining every such call's
+		// classes into every constructor would untype them all, so only a nil it passes is taken: the parameter is nilable
+		// (kramdown's StringScanner.new(source, nil) over a `line = 1` default). ponytail: another class passed this way
+		// is checked where the constructor converts it, as the rounds had it.
+		name, pos = "initialize", nilsOnly(pos)
 	}
 	for _, cm := range g.c.gemMethodsNamed(name) {
 		np := 0
@@ -2983,7 +2945,7 @@ func (g *typeGraph) sendReaches(k *Class, cm *Method, args []Type, optionalOnly 
 // paramResult is the type a parameter's graph type pt becomes for code generation: untyped where Go has no type for
 // it, a gem's container of untyped values untyped as the rounds left it (decisions 361, 447), a final pass's widening
 // kept.
-func (c *Compiler) paramResult(inf *inference, m *Method, k pendingKey, pt Type) Type {
+func (c *Compiler) paramResult(inf *inference, k pendingKey, pt Type) Type {
 	t := eraseUnknown(pt)
 	if !complete(t) || mentionsVar(t) || isNil(t) || holdsVoid(t) || holdsFunc(t) {
 		t = TAny{}
@@ -3058,4 +3020,72 @@ func (g *typeGraph) peek(k string, read bool) Type {
 		return n.t
 	}
 	return nil
+}
+
+// widenedByUses is a parameter's typed-use join s against its uses holding untyped: for a gem parameter the program's
+// own call passes a container of untyped values, that container (as the final pass widens one for a gem's call); and
+// untyped where such a use is of another class, which no conversion fits.
+func (g *typeGraph) widenedByUses(k pendingKey, s Type, read bool) Type {
+	sc, typed := stripOpt(s).(TClass)
+	if u := g.peek("u:"+string(k), read); u != nil {
+		if uc, ok := stripOpt(u).(TClass); !typed || !ok || sc.C != uc.C {
+			return TAny{}
+		}
+		s = eraseUnknown(u)
+		if isOpt(u) || isOpt(g.peek(paramSlot(k), false)) {
+			s = optOf(stripOpt(s))
+		}
+	}
+	if w := g.peek(weakSlot(k), read); w != nil && g.gemKey[k] {
+		if wc, ok := stripOpt(w).(TClass); !typed || !ok || sc.C != wc.C {
+			return TAny{}
+		}
+	}
+	return s
+}
+
+// flowParam is one argument a for parameter p of callee: a static call's into the parameter's join (or beside it when
+// it holds untyped), a dynamic call's into the uses that only widen.
+func (g *typeGraph) flowParam(callee *Method, p Param, a Type, dyn bool) {
+	if a == nil && dyn {
+		return // a dynamic call's argument the graph has nothing for: no use
+	}
+	if a == nil && g.resolved { // a value nothing typed, passed all the same: the parameter cannot be narrower than it
+		a = g.gapOf("argument nothing typed")
+	}
+	if o, ok := a.(TOpt); ok && isAny(o.Elem) { // a nilable untyped value is an untyped value
+		a = o.Elem
+	}
+	if holdsUnknown(a) { // an empty literal nothing filled: not a use yet, and untyped once everything settled
+		if !g.resolved {
+			return
+		}
+		a = eraseUnknown(a)
+	}
+	switch {
+	case p.Pending == "":
+	case !dyn && a != nil && holdsAny(a) && (!isAny(a) || callee.File != nil && !g.c.gemFile(callee.File)):
+		g.flow(weakSlot(p.Pending), a) // a use holding untyped is left out of the join (joinUses); a gem's wholly untyped one untypes
+		if g.gemKey[p.Pending] && g.cur != nil && (g.cur.File == nil || !g.c.gemFile(g.cur.File)) {
+			g.flow("u:"+string(p.Pending), a) // from the program's own code, where the final pass widens nothing (noteWidenPending)
+		}
+	case !dyn:
+		if isAny(a) && !isUnknown(a) && g.cur != nil { // the report's root: which caller passed it untyped, and why that was
+			g.last = "untyped argument (" + g.last + ")"
+		}
+		g.flow(paramSlot(p.Pending), a)
+	case a != nil && (g.resolved || !isAny(a)): // an untyped value counts once everything settled
+		g.flow(dynSlot(p.Pending), a)
+	}
+}
+
+// nilsOnly keeps of a call's arguments only that one may be nil.
+func nilsOnly(args []Type) []Type {
+	out := make([]Type, len(args))
+	for i, t := range args {
+		if t != nil && (isNil(t) || isOpt(t)) {
+			out[i] = TNil{}
+		}
+	}
+	return out
 }
