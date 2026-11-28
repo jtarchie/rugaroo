@@ -1709,7 +1709,7 @@ func (g *typeGraph) flowKeywords(m, callee *Method, n *parser.CallNode) {
 			}
 			for _, p := range callee.Params {
 				if p.Keyword && p.Pending != "" && p.Name == sym.Unescaped.Value {
-					g.flow(paramSlot(p.Pending), g.eval(m, as.Value))
+					g.flowParam(callee, p, g.eval(m, as.Value), false)
 				}
 			}
 		}
@@ -1858,6 +1858,12 @@ func tgString(t Type) string {
 	if !complete(t) {
 		return "(incomplete)"
 	}
+	if isUnknown(t) {
+		return "(not known yet)"
+	}
+	if holdsUnknown(t) {
+		return typeString(t) + " (parts not known yet)"
+	}
 	return typeString(t)
 }
 
@@ -1938,8 +1944,8 @@ func (g *typeGraph) ivar(cls *Class, name string) Type {
 		// discovery ran before any parameter was typed: what the graph sees written joins in, unless the graph's own
 		// view is the weaker one (an untyped part discovery knows better)
 		s := g.read(ivarSlot(cls, name))
-		if isAny(s) && !isUnknown(s) { // a write of an untyped value (a computed send's attr writer): untyped
-			return s
+		if g.read("sw:"+ivarSlot(cls, name)) != nil { // a computed send may be its attr writer: untyped
+			return TAny{}
 		}
 		if s == nil || holdsAny(s) || holdsUnknown(s) {
 			return iv.Type
@@ -2927,6 +2933,7 @@ func (g *typeGraph) sendReaches(k *Class, cm *Method, args []Type, optionalOnly 
 	}
 	switch {
 	case optionalOnly && (cm.Kind == kindAttrWriter || cm.attrWriter) && len(args) == 1: // it may be `value=`: what it writes is unknown
+		g.flow("sw:"+ivarSlot(k, "@"+strings.TrimSuffix(cm.Name, "=")), TAny{})
 		g.flow(ivarSlot(k, "@"+strings.TrimSuffix(cm.Name, "=")), TAny{})
 		if len(cm.Params) == 1 && cm.Params[0].Pending != "" {
 			g.flow(paramSlot(cm.Params[0].Pending), TAny{})
