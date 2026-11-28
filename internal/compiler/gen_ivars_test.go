@@ -193,3 +193,41 @@ p render_one(c.get)
 		t.Errorf("a computed send reaches value=, so @value stays untyped; warnings: %q", ws)
 	}
 }
+
+// The type graph's work list has one order: src's readers re-queued in a map's order let `both` see one call widened and not the other in one run of five, a pair that untyped show's parameter.
+func TestTypeGraphOneOrder(t *testing.T) {
+	gem := `class Fmt
+  def run = show(both)
+
+  def show(pair) = pair.size
+
+  def both
+    a = indent
+    b = offs
+    src(true)
+    [a, b]
+  end
+
+  def indent = src(true)
+
+  def offs = src(false)
+
+  def src(flag) = flag ? "  " : late
+
+  def late = late2
+
+  def late2 = late3
+
+  def late3 = nil
+end
+`
+	for i := range 16 {
+		out, err := compileGemApp(t, map[string]string{"fmt.rb": gem}, "require \"fmt\"\np Fmt.new.run\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out, "func Fmt_Show(self *Fmt, pair *Array[*String]) Integer {") {
+			t.Fatalf("run %d: Fmt#show's parameter is not an Array of String?", i)
+		}
+	}
+}

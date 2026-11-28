@@ -21,6 +21,7 @@ type tgNode struct {
 	from    string // file:line of the first typed flow into a parameter slot
 	t       Type
 	readers map[*Method]bool
+	order   []*Method // readers in the order they first read: a map's order would make the work list, and so the solve, differ run to run
 	evals   int
 }
 
@@ -216,8 +217,9 @@ func (g *typeGraph) node(k string) *tgNode {
 // read registers the reader so a later change to the slot re-evaluates it, as Crystal's observers do.
 func (g *typeGraph) read(k string) Type {
 	n := g.node(k)
-	if g.cur != nil {
+	if g.cur != nil && !n.readers[g.cur] {
 		n.readers[g.cur] = true
+		n.order = append(n.order, g.cur)
 	}
 	return n.t
 }
@@ -271,7 +273,7 @@ func (g *typeGraph) flow(k string, t Type) {
 	}
 	n.t = nt
 	n.evals++
-	for m := range n.readers {
+	for _, m := range n.order {
 		g.enqueue(m)
 	}
 }
@@ -1181,8 +1183,8 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 			env[tp] = rc.Args[i]
 		}
 	}
-	for k, v := range e.Env { // the owner's type variables in terms of the receiver's (Enumerable's E for a Hash)
-		if t := subst(v, env); !mentionsVar(t) {
+	for _, k := range slices.Sorted(maps.Keys(e.Env)) { // the owner's type variables in terms of the receiver's (Enumerable's E for a Hash)
+		if t := subst(e.Env[k], env); !mentionsVar(t) {
 			env[k] = t
 		} // else left for the arguments to bind; what they do not is not known (below)
 	}
@@ -2314,13 +2316,13 @@ func (g *typeGraph) alias(a, b lambdaSrc) lambdaSrc {
 	}
 	if n := g.nodes["lr:"+string(y)]; n != nil {
 		g.flow("lr:"+string(x), n.t)
-		for r := range n.readers {
+		for _, r := range n.order {
 			g.enqueue(r)
 		}
 	}
-	for src, m := range g.lamIn { // the literals now read other slots
+	for _, src := range slices.Sorted(maps.Keys(g.lamIn)) { // the literals now read other slots; sorted, so the work list is one order
 		if g.lamRoot(src) == x {
-			g.enqueue(m)
+			g.enqueue(g.lamIn[src])
 		}
 	}
 	return x
