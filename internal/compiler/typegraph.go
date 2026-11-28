@@ -45,10 +45,11 @@ type typeGraph struct {
 	lambdas        map[lambdaSrc]int          // lambda literals seen: how many parameters each takes
 	lambdaArgc     map[lambdaSrc]map[int]bool
 	lamAlias       map[lambdaSrc]lambdaSrc
-	lamIn          map[lambdaSrc]*Method // the method each lambda literal is written in
-	preludePending map[*Method]bool      // core methods with parameters typed from use that a call reached
-	nar            map[string]Type       // what a nil check or an is_a? holds for a local or ivar at this point of the walk
-	main           []*Method             // the top-level bodies, evaluated as methods with no owner
+	lamIn          map[lambdaSrc]*Method  // the method each lambda literal is written in
+	preludePending map[*Method]bool       // core methods with parameters typed from use that a call reached
+	recs           map[pendingKey]*recAcc // options-Hash shapes the calls of each parameter pass
+	nar            map[string]Type        // what a nil check or an is_a? holds for a local or ivar at this point of the walk
+	main           []*Method              // the top-level bodies, evaluated as methods with no owner
 }
 
 const tgMaxEvals = 40 // a method re-evaluated this often widens its slots to untyped: a finite lattice in practice
@@ -74,6 +75,11 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 			if w, ok := inf.graphKeep[p.Pending]; ok { // a final pass widened it: that stands
 				t = w
 			}
+			if isAny(t) && m.File != nil && !m.File.isPrelude() && !c.gemFile(m.File) {
+				untyped++ // user code: left for the compiler, which warns that no call types it (decision 146)
+				g.noteWhy(inf, p.Pending)
+				continue
+			}
 			if isAny(t) {
 				untyped++
 				g.noteWhy(inf, p.Pending)
@@ -93,6 +99,7 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 		}
 	}
 	g.fillLambdas(inf)
+	g.fillShapes(inf)
 	for k, n := range g.nodes { // a stored block's self, from where it ran
 		if key, ok := strings.CutPrefix(k, "s:"); ok && n.t != nil && complete(n.t) && !holdsAny(n.t) {
 			inf.types[pendingKey(key)] = n.t
@@ -106,7 +113,7 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 }
 
 func (c *Compiler) solveTypeGraph() (*typeGraph, time.Duration, int) {
-	g := &typeGraph{c: c, nodes: map[string]*tgNode{}, queued: map[*Method]bool{}, evals: map[*Method]int{}, gaps: map[string]int{}, whyAny: map[string]string{}, bodies: map[string]*Method{}, callWhy: map[*parser.CallNode]string{}, inInit: map[string]bool{}, blockSeen: map[*parser.BlockNode]bool{}, lambdas: map[lambdaSrc]int{}, lambdaArgc: map[lambdaSrc]map[int]bool{}, lamAlias: map[lambdaSrc]lambdaSrc{}, lamIn: map[lambdaSrc]*Method{}, preludePending: map[*Method]bool{}}
+	g := &typeGraph{c: c, nodes: map[string]*tgNode{}, queued: map[*Method]bool{}, evals: map[*Method]int{}, gaps: map[string]int{}, whyAny: map[string]string{}, bodies: map[string]*Method{}, callWhy: map[*parser.CallNode]string{}, inInit: map[string]bool{}, blockSeen: map[*parser.BlockNode]bool{}, lambdas: map[lambdaSrc]int{}, lambdaArgc: map[lambdaSrc]map[int]bool{}, lamAlias: map[lambdaSrc]lambdaSrc{}, lamIn: map[lambdaSrc]*Method{}, preludePending: map[*Method]bool{}, recs: map[pendingKey]*recAcc{}}
 	pendingFiles := map[*File]bool{} // core-library files written in Ruby with parameters typed from use (prism.rb): their bodies call each other
 	for _, m := range c.allMethods() {
 		if m.File != nil && m.File.isPrelude() && slices.ContainsFunc(m.Params, func(p Param) bool { return p.Pending != "" }) {
@@ -318,6 +325,9 @@ func (g *typeGraph) evalMethod(m *Method) {
 		}
 		if p.Pending != "" && p.Default != nil { // a default types its parameter when no call passes it
 			g.flow(paramSlot(p.Pending), g.eval(m, p.Default))
+			if !p.Rest && !p.Keyword && !p.KwRest && g.evals[m] == 1 {
+				g.noteShape(m, p.Pending, p.Default)
+			}
 		}
 	}
 	v := g.eval(m, m.Node.Body)
@@ -1175,6 +1185,7 @@ func (g *typeGraph) invoke(m, callee *Method, args []Type, n *parser.CallNode) T
 		g.untypeParams(callee)
 	} else {
 		g.flowArgs(callee, positionalFor(callee, n, args), false)
+		g.noteShapes(m, callee, n)
 	}
 	g.flowKeywords(m, callee, n)
 	if b, ok := n.Block.(*parser.BlockNode); ok {
@@ -1839,6 +1850,9 @@ func (g *typeGraph) ivar(cls *Class, name string) Type {
 		// discovery ran before any parameter was typed: what the graph sees written joins in, unless the graph's own
 		// view is the weaker one (an untyped part discovery knows better)
 		s := g.read(ivarSlot(cls, name))
+		if isAny(s) && !isUnknown(s) { // a write of an untyped value (a computed send's attr writer): untyped
+			return s
+		}
 		if s == nil || holdsAny(s) || holdsUnknown(s) {
 			return iv.Type
 		}
@@ -2044,6 +2058,13 @@ func (g *typeGraph) sendByName(m *Method, n *parser.CallNode, rc TClass, ca []pa
 			}
 			seen[cm] = true
 			if len(args)-1 > len(cm.Params) || slices.ContainsFunc(cm.Params[:len(args)-1], func(p Param) bool { return p.Rest || p.Keyword || p.KwRest }) {
+				continue
+			}
+			if optionalOnly && (cm.Kind == kindAttrWriter || cm.attrWriter) && len(args) == 2 { // a computed send may be `value=`: what it writes is unknown
+				g.flow(ivarSlot(k, "@"+strings.TrimSuffix(cm.Name, "=")), TAny{})
+				if len(cm.Params) == 1 && cm.Params[0].Pending != "" {
+					g.flow(paramSlot(cm.Params[0].Pending), TAny{})
+				}
 				continue
 			}
 			if optionalOnly {
@@ -2654,6 +2675,121 @@ func (g *typeGraph) construct(m *Method, inst *Class, n *parser.CallNode, args [
 		g.untypeParams(e.M)
 	} else {
 		g.flowArgs(e.M, positionalFor(e.M, n, args), false)
+		g.noteShapes(m, e.M, n)
 	}
 	g.flowKeywords(m, e.M, n)
+}
+
+// recAcc is what the calls of one parameter pass as an options Hash (infer_record.go's record shapes): how many
+// calls, whether one passed no literal shape, and each field's type and how many calls had it.
+type recAcc struct {
+	calls  int
+	bad    bool
+	fields map[string]Type
+	seen   map[string]int
+	done   map[parser.Node]bool // values counted: a method evaluated again must not count them again
+}
+
+func (g *typeGraph) shapeAcc(k pendingKey) *recAcc {
+	a := g.recs[k]
+	if a == nil {
+		a = &recAcc{fields: map[string]Type{}, seen: map[string]int{}, done: map[parser.Node]bool{}}
+		g.recs[k] = a
+	}
+	return a
+}
+
+// noteShapes records the shape of each positional argument of n for callee's parameters.
+func (g *typeGraph) noteShapes(m, callee *Method, n *parser.CallNode) {
+	var pos []Param
+	for _, p := range callee.Params {
+		if !p.Keyword && !p.KwRest && !strings.HasPrefix(p.Name, "&") {
+			pos = append(pos, p)
+		}
+	}
+	ca := callArgs(n)
+	if len(ca) > 0 && slices.ContainsFunc(callee.Params, func(p Param) bool { return p.Keyword || p.KwRest }) {
+		if _, kw := ca[len(ca)-1].(*parser.KeywordHashNode); kw { // keywords, not a positional Hash
+			ca = ca[:len(ca)-1]
+		}
+	}
+	for i, an := range ca {
+		if i >= len(pos) || pos[i].Rest {
+			break
+		}
+		if p := pos[i]; p.Pending != "" {
+			g.addShape(m, g.shapeAcc(p.Pending), an)
+		}
+	}
+}
+
+// noteShape records a parameter's default as one use of its shape.
+func (g *typeGraph) noteShape(m *Method, k pendingKey, def parser.Node) {
+	g.addShape(m, g.shapeAcc(k), def)
+}
+
+// addShape counts one value passed to a parameter: a Hash literal with Symbol-literal keys gives its fields; anything
+// else means the shape is not to be trusted.
+func (g *typeGraph) addShape(m *Method, a *recAcc, an parser.Node) {
+	if a.done[an] {
+		return
+	}
+	a.done[an] = true
+	a.calls++
+	var elems []parser.Node
+	switch h := an.(type) {
+	case *parser.HashNode:
+		elems = h.Elements
+	case *parser.KeywordHashNode:
+		elems = h.Elements
+	default:
+		a.bad = true
+		return
+	}
+	for _, e := range elems {
+		as, ok := e.(*parser.AssocNode)
+		if !ok {
+			a.bad = true
+			return
+		}
+		sym, ok := as.Key.(*parser.SymbolNode)
+		if !ok {
+			a.bad = true
+			return
+		}
+		name := sym.Unescaped.Value
+		t := g.eval(m, as.Value)
+		if prev, ok := a.fields[name]; ok {
+			t = tgJoin(prev, t)
+		}
+		a.fields[name] = t
+		a.seen[name]++
+	}
+}
+
+// fillShapes writes the record keys code generation reads (paramShape): the mark, each field's type, optional fields.
+func (g *typeGraph) fillShapes(inf *inference) {
+	for _, m := range g.pendingMethods() {
+		for _, p := range m.Params {
+			a := g.recs[p.Pending]
+			if p.Pending == "" || a == nil || a.calls == 0 {
+				continue
+			}
+			if a.bad {
+				inf.types[recBadKey(p.Pending)] = g.cls("Boolean")
+				continue
+			}
+			inf.types[recMarkKey(p.Pending)] = g.cls("Boolean")
+			for name, t := range a.fields {
+				t = eraseUnknown(t)
+				if t == nil || !complete(t) || mentionsVar(t) || holdsVoid(t) || holdsFunc(t) {
+					t = TAny{}
+				}
+				inf.types[recKey(p.Pending, name)] = t
+				if a.seen[name] < a.calls {
+					inf.types[recOptKey(p.Pending, name)] = g.cls("Boolean")
+				}
+			}
+		}
+	}
 }

@@ -36,7 +36,7 @@ func TestLoadEnv(t *testing.T) {
 	for name := range values {
 		t.Setenv(name, "")
 	}
-	if got := loadEnv(); got != (envConfig{InferUnknown: true}) { // the not-known-yet rounds are the default (decision 499)
+	if got := loadEnv(); got != (envConfig{InferUnknown: true, GraphOnly: true}) { // the type graph, always (decision 504)
 		t.Fatalf("empty environment: %+v", got)
 	}
 	for name, field := range flags {
