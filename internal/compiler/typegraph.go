@@ -902,29 +902,7 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 				each[i] = g.eval(m, e)
 			}
 		}
-		for i, t := range n.Lefts {
-			et := elemOf(v)
-			if tt, ok := stripOpt(v).(TTuple); ok && i < len(tt.Elems) && n.Rest == nil { // a pair unpacks by position
-				et = tt.Elems[i]
-			}
-			if v == nil {
-				et = nil
-			}
-			if each != nil {
-				et = each[i]
-			}
-			switch lw := t.(type) {
-			case *parser.LocalVariableTargetNode:
-				g.flow(localSlot(m, lw.Name), et)
-				g.assigned(lw.Name, nil, nil)
-				g.reassigned(m, lw.Name, et)
-			case *parser.InstanceVariableTargetNode:
-				if m.Owner != nil {
-					g.flow(ivarSlot(m.Owner, lw.Name), et)
-					g.assigned(lw.Name, nil, nil)
-				}
-			}
-		}
+		g.destructure(m, v, each, n.Lefts, n.Rest, n.Rights)
 		return v
 	case *parser.InstanceVariableOperatorWriteNode:
 		v := g.eval(m, n.Value)
@@ -1542,6 +1520,65 @@ func (g *typeGraph) under(add map[string]Type, f func() Type) Type {
 	g.narrow(add)
 	defer func() { g.leave(old, mark, nil) }()
 	return f()
+}
+
+// destructure flows a multiple assignment's value v into its targets as code generation's destructureInto splits it:
+// nil makes every target nil and a rest an empty Array of untyped (decision 244), an Array's rest is that Array.
+func (g *typeGraph) destructure(m *Method, v Type, each []Type, lefts []parser.Node, rest parser.Node, rights []parser.Node) {
+	tt, tuple := stripOpt(v).(TTuple)
+	mid := len(tt.Elems) - len(lefts) - len(rights) // the fields a rest takes; negative when a pair is too short to split by position
+	for i, t := range lefts {
+		et := elemOf(v)
+		switch {
+		case each != nil:
+			et = each[i]
+		case v == nil:
+			et = nil
+		case isNil(v):
+			et = TNil{}
+		case tuple && i < len(tt.Elems) && rest == nil: // a pair unpacks by position
+			et = tt.Elems[i]
+		}
+		g.target(m, t, et)
+	}
+	for j, t := range rights {
+		et := elemOf(v)
+		switch {
+		case v == nil:
+			et = nil
+		case isNil(v):
+			et = TNil{}
+		case tuple && mid >= 0 && !isOpt(v):
+			et = tt.Elems[len(lefts)+mid+j]
+		}
+		g.target(m, t, et)
+	}
+	if sp, ok := rest.(*parser.SplatNode); ok && v != nil {
+		rt := Type(TClass{C: g.c.classes["Array"], Args: []Type{TAny{}}})
+		if ac, ok := stripOpt(v).(TClass); ok && ac.C.RubyName == "Array" && len(ac.Args) == 1 {
+			rt = ac
+		} else if tuple && mid > 0 && !isOpt(v) {
+			rt = TClass{C: g.c.classes["Array"], Args: []Type{joinOrAny(tt.Elems[len(lefts) : len(lefts)+mid])}}
+		}
+		g.target(m, sp.Expression, rt)
+	}
+}
+
+// target is one target of a multiple assignment given et; a nested `(a, b)` splits it again.
+func (g *typeGraph) target(m *Method, t parser.Node, et Type) {
+	switch lw := t.(type) {
+	case *parser.LocalVariableTargetNode:
+		g.flow(localSlot(m, lw.Name), et)
+		g.assigned(lw.Name, nil, nil)
+		g.reassigned(m, lw.Name, et)
+	case *parser.InstanceVariableTargetNode:
+		if m.Owner != nil {
+			g.flow(ivarSlot(m.Owner, lw.Name), et)
+			g.assigned(lw.Name, nil, nil)
+		}
+	case *parser.MultiTargetNode:
+		g.destructure(m, et, nil, lw.Lefts, lw.Rest, lw.Rights)
+	}
 }
 
 // stmts evaluates a statement list; what was known before it holds again after it, less what a write in it ended.

@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -191,6 +192,24 @@ p render_one(c.get)
 	_, ws = compileSrc(t, src+"c.send(ARGV.first || \"value=\", 1)\n")
 	if !slices.ContainsFunc(ws, func(w string) bool { return strings.Contains(w, "render_one's parameter v is untyped") }) {
 		t.Errorf("a computed send reaches value=, so @value stays untyped; warnings: %q", ws)
+	}
+}
+
+// The type graph gives `a, b = nil` targets nil, a rest the Array and nested targets their parts, as destructureInto assigns them (decision 244): untyped or nothing left these parameters `any`.
+func TestTypeGraphMultiWrite(t *testing.T) {
+	gem, err := os.ReadFile("../../testdata/run/gem_lenient/restish.rb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := "require \"restish\"\np Restish.new(true).pick, Restish.new(true).split(%w[a b c d]), Restish.new(true).nested([:k, [2, 9]])\n"
+	out, err := compileGemApp(t, map[string]string{"restish.rb": string(gem)}, app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"func Restish_Label(self *Restish, text *String) String {", "func Restish_Count(self *Restish, list *Array[String]) Integer {", "func Restish_Span(self *Restish, low Integer, high Integer) Integer {"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %s", want)
+		}
 	}
 }
 

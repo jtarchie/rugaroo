@@ -62,6 +62,7 @@ require "consish"
 require "kwposish"
 require "dnewish"
 require "narrowish"
+require "restish"
 p Foo::ORDERINGS
 p Foo::FLAGS
 p Foo::RETURN_IN_ORDER
@@ -282,3 +283,5 @@ p Dnewish.make([Dnewish::Scan, 1].first, "a", nil).line, Dnewish.make([Dnewish::
 # a write inside a branch ends an is_a? narrowing for what follows the branch (rubocop's ConfigLoaderResolver#merge_with_default)
 narrow_extra = { b: { y: 2 }, c: "wide" }
 p Narrowish.new.fold({ a: { x: 1 }, b: { x: 1 }, c: { x: 1 }, d: 4 }, narrow_extra)
+# `a, b = nil`, a rest, the targets after it and a nested target each take what the value gives them (decision 244)
+p Restish.new(true).pick, Restish.new(false).pick, Restish.new(true).split(%w[a b c d]), Restish.new(true).nested([:k, [2, 9]])
