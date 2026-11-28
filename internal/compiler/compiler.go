@@ -535,8 +535,12 @@ type compileFn func(context.Context, fs.FS, []Source, *options, bool) ([]byte, e
 
 // graphPass links the program and types its parameters from the graph, in place of the rounds.
 func graphPass(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options, compile compileFn) error {
-	for range maxGraphRepairs {
+	for i := range maxGraphRepairs {
 		err := graphSolve(ctx, preludeFS, sources, opts, compile)
+		if err == nil && i == 0 && opts.infer.graphShapes { // ivar discovery ran before the record shapes existed: once more with them
+			opts.infer.graphShapes = false
+			err = graphSolve(ctx, preludeFS, sources, opts, compile)
+		}
 		if err != nil || !opts.infer.graphUnions {
 			return err
 		}

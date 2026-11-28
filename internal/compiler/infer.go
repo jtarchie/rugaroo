@@ -64,6 +64,7 @@ type inference struct {
 	graphForce   map[pendingKey]bool // RUGAROO_TYPEGRAPH=only: parameters a failed method made untyped (graphRepair)
 	graphRepairs int
 	graphUnions  bool                // the last graph solve typed a user parameter as a union
+	graphShapes  bool                // and gave a parameter a record shape (infer_record.go)
 	graphKeep    map[pendingKey]Type // and those a final pass widened (widenRedo), kept over the next solve
 }
 

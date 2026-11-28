@@ -48,6 +48,7 @@ type typeGraph struct {
 	lamIn          map[lambdaSrc]*Method  // the method each lambda literal is written in
 	preludePending map[*Method]bool       // core methods with parameters typed from use that a call reached
 	recs           map[pendingKey]*recAcc // options-Hash shapes the calls of each parameter pass
+	gemKey         map[pendingKey]bool    // parameters of gem methods
 	nar            map[string]Type        // what a nil check or an is_a? holds for a local or ivar at this point of the walk
 	main           []*Method              // the top-level bodies, evaluated as methods with no owner
 }
@@ -70,6 +71,9 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 			}
 			t := eraseUnknown(pt)
 			if !complete(t) || mentionsVar(t) || isNil(t) || holdsVoid(t) || holdsFunc(t) {
+				t = TAny{}
+			}
+			if holdsAny(t) && m.File != nil && c.gemFile(m.File) { // a gem's container of untyped values: untyped, as the rounds left it (decisions 361, 447)
 				t = TAny{}
 			}
 			if w, ok := inf.graphKeep[p.Pending]; ok { // a final pass widened it: that stands
@@ -113,7 +117,7 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 }
 
 func (c *Compiler) solveTypeGraph() (*typeGraph, time.Duration, int) {
-	g := &typeGraph{c: c, nodes: map[string]*tgNode{}, queued: map[*Method]bool{}, evals: map[*Method]int{}, gaps: map[string]int{}, whyAny: map[string]string{}, bodies: map[string]*Method{}, callWhy: map[*parser.CallNode]string{}, inInit: map[string]bool{}, blockSeen: map[*parser.BlockNode]bool{}, lambdas: map[lambdaSrc]int{}, lambdaArgc: map[lambdaSrc]map[int]bool{}, lamAlias: map[lambdaSrc]lambdaSrc{}, lamIn: map[lambdaSrc]*Method{}, preludePending: map[*Method]bool{}, recs: map[pendingKey]*recAcc{}}
+	g := &typeGraph{c: c, nodes: map[string]*tgNode{}, queued: map[*Method]bool{}, evals: map[*Method]int{}, gaps: map[string]int{}, whyAny: map[string]string{}, bodies: map[string]*Method{}, callWhy: map[*parser.CallNode]string{}, inInit: map[string]bool{}, blockSeen: map[*parser.BlockNode]bool{}, lambdas: map[lambdaSrc]int{}, lambdaArgc: map[lambdaSrc]map[int]bool{}, lamAlias: map[lambdaSrc]lambdaSrc{}, lamIn: map[lambdaSrc]*Method{}, preludePending: map[*Method]bool{}, recs: map[pendingKey]*recAcc{}, gemKey: map[pendingKey]bool{}}
 	pendingFiles := map[*File]bool{} // core-library files written in Ruby with parameters typed from use (prism.rb): their bodies call each other
 	for _, m := range c.allMethods() {
 		if m.File != nil && m.File.isPrelude() && slices.ContainsFunc(m.Params, func(p Param) bool { return p.Pending != "" }) {
@@ -121,6 +125,13 @@ func (c *Compiler) solveTypeGraph() (*typeGraph, time.Duration, int) {
 		}
 	}
 	for _, m := range c.allMethods() {
+		if m.File != nil && c.gemFile(m.File) {
+			for _, p := range m.Params {
+				if p.Pending != "" {
+					g.gemKey[p.Pending] = true
+				}
+			}
+		}
 		if m.Owner != nil && m.Owner.isTemplate() { // a template is never compiled: its instances are (decision 308)
 			continue
 		}
@@ -790,7 +801,12 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 	case *parser.DefNode, *parser.AliasMethodNode, *parser.UndefNode:
 		return g.cls("Symbol")
 	case *parser.MultiWriteNode:
-		v := g.eval(m, n.Value)
+		var v Type
+		if sp, ok := n.Value.(*parser.SplatNode); ok { // `a, b = *env`: env's elements by position
+			v = g.eval(m, sp.Expression)
+		} else {
+			v = g.eval(m, n.Value)
+		}
 		var each []Type
 		if an, ok := n.Value.(*parser.ArrayNode); ok && len(an.Elements) == len(n.Lefts) && !slices.ContainsFunc(an.Elements, isSplat) {
 			each = make([]Type, len(an.Elements)) // `a, b = x, y`: each target its own value
@@ -2776,6 +2792,7 @@ func (g *typeGraph) fillShapes(inf *inference) {
 				continue
 			}
 			inf.types[recMarkKey(p.Pending)] = g.cls("Boolean")
+			inf.graphShapes = true
 			for name, t := range a.fields {
 				t = eraseUnknown(t)
 				if t == nil || !complete(t) || mentionsVar(t) || holdsVoid(t) || holdsFunc(t) {
