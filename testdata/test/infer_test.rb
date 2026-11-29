@@ -22,6 +22,13 @@ def infer_mixed_opts(o)
   o.map { |k, v| "#{k}=#{v}" }
 end
 
+# a parameter fed only by to_s, nil?, ==, is_a? or hash of an untyped value takes String, Boolean or Integer (decision 516)
+#: (untyped) -> untyped
+def infer_opaque(o) = o
+def infer_shout(s) = s.upcase + "!"
+def infer_yes(b) = b ? "yes" : "no"
+def infer_bucket(h) = h.is_a?(Integer)
+
 #: (Integer, ?Integer, ?Integer) -> Array[Integer]
 def infer_three(a, b = 10, c = 20) = [a, b, c]
 
@@ -764,6 +771,14 @@ module InferTests
     def test_constant_shadowing_a_core_class
       h = ShadowBuilder.new.build(1, 3)
       assert_equal [ShadowSpan, 1, 3], [h.range.class, h.range.from, h.range.to]
+    end
+  end
+
+  class UniversalCallTest < Minitest::Test
+    def test_universal_results_type_parameters
+      v = infer_opaque("s")
+      assert_equal ["S!", "no", "yes", "no", "yes", true], [infer_shout(v.to_s), infer_yes(v.nil?), infer_yes(v == "s"), infer_yes(v.is_a?(Integer)), infer_yes(v.kind_of?(String)), infer_bucket(v.hash)]
+      assert_equal "yes", infer_yes(!infer_opaque(nil))
     end
   end
 

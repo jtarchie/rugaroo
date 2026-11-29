@@ -1078,6 +1078,25 @@ func (g *typeGraph) call0(m *Method, n *parser.CallNode) Type {
 	return g.send(m, n, recv, args)
 }
 
+// universalRet is the type code generation's universalCall (and its is_a? narrowing) gives a call on an untyped value
+// whatever the value holds: rbToS, rbInspect, rbEq, rbIdentical, rbIsA, rbHash (decision 516).
+func (g *typeGraph) universalRet(n *parser.CallNode) Type {
+	if n.Block != nil {
+		return nil
+	}
+	switch argc := len(callArgs(n)); {
+	case argc == 0 && (n.Name == "to_s" || n.Name == "inspect"):
+		return g.cls("String")
+	case argc == 0 && (n.Name == "nil?" || n.Name == "!"):
+		return g.cls("Boolean")
+	case argc == 1 && (n.Name == "==" || n.Name == "!=" || n.Name == "equal?" || n.Name == "is_a?" || n.Name == "kind_of?"):
+		return g.cls("Boolean")
+	case argc == 0 && n.Name == "hash":
+		return g.cls("Integer")
+	}
+	return nil
+}
+
 // send is a call of n's name on a value of type recv, whatever syntax made it.
 func (g *typeGraph) send(m *Method, n *parser.CallNode, recv Type, args []Type) Type {
 	if recv == nil {
@@ -1100,6 +1119,9 @@ func (g *typeGraph) send(m *Method, n *parser.CallNode, recv Type, args []Type) 
 			return tgUnknown
 		}
 		g.dynCall(m, n, args)
+		if t := g.universalRet(n); t != nil {
+			return t
+		}
 		return g.gapOf("call on untyped " + g.rootOf(m, n.Receiver))
 	case TFunc:
 		if t, ok := g.callLambda(r, n.Name, args, slices.ContainsFunc(callArgs(n), isSplat)); ok {

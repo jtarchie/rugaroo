@@ -282,3 +282,30 @@ func TestTypeGraphIvarWriteValue(t *testing.T) {
 		t.Error("Buf#bsearch's parameters are not typed (Coll's dynamic bsearch reaches the private method)")
 	}
 }
+
+// A call on an untyped value that code generation answers inline whatever the value holds (to_s, nil?, ==, is_a?, hash) has that type in the graph, and types the parameters it reaches (decision 516).
+func TestTypeGraphUniversalRet(t *testing.T) {
+	gem := `class Univ
+  def initialize(v)
+    @v = v
+  end
+
+  def run = [label(@v.to_s), flag(@v.nil?), flag(@v == 1), flag(@v.is_a?(Integer)), num(@v.hash)]
+
+  def label(s) = s.upcase
+
+  def flag(b) = b ? 1 : 2
+
+  def num(h) = h.class
+end
+`
+	out, err := compileGemApp(t, map[string]string{"univ.rb": gem}, "require \"univ\"\np Univ.new([1, \"a\"].first).run\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"func Univ_Label(self *Univ, s String) String {", "func Univ_Flag(self *Univ, b Boolean) Integer {", "func Univ_Num(self *Univ, h Integer)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+}
