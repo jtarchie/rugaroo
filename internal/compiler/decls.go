@@ -124,6 +124,9 @@ func (c *Compiler) emitNext(reached, selected func(string) bool, kept keptCode) 
 			c.emitProcTables()
 			c.emitStringLits()
 			c.procsAt = len(c.keptProcs()) + len(c.keptStrLits())
+		case c.env.DynCount && !c.dynHitsOut: // RUGAROO_DYN_COUNT: after every body, so every site has its id
+			c.dynHitsOut = true
+			c.emitDynHits()
 		default:
 			return nil, nil
 		}

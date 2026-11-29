@@ -317,6 +317,9 @@ type tableState struct {
 	strLits        map[string]bool // String literal texts: String#frozen? knows them by identity
 	tablesOut      bool
 	tablesAt       tableInputs         // tableInputs when the tables went out
+	dynHitIDs      map[string]int      // RUGAROO_DYN_COUNT: a dynamic call site's counter, by "file:line name on type" (dynhits.go)
+	dynHitKeys     []string            // the same, by id
+	dynHitsOut     bool                // the counters and their table are emitted (emitNext's last round)
 	procsOut       bool                // rbIsProc/rbDyn_procCall emitted, after every other table (emitProcTables)
 	procsAt        int                 // len(keptProcs()) then
 	optConv        map[string]bool     // class T?s bound to a method type parameter: rbOptClassFrom's cases (decision 295)

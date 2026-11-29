@@ -599,8 +599,15 @@ func (f *fctx) genDynCall(n parser.Node, recv expr, name string, args []parser.N
 	case call != nil && hookNames[name] && isClassObjHook(call.Receiver): // the runtime calls a hook, private or not (ruby-macho's `private def inherited`)
 		how = "rbFCall"
 	}
+	recvAny := func() string { // after the arguments, as before the counter
+		rc := f.coerce(n, recv, TAny{})
+		if unk {
+			return rc
+		}
+		return f.dynHit(n, fmt.Sprintf("%s on %s argc=%d%s", name, typeString(recv.typ), len(args), kwShape(args)), rc)
+	}
 	if spread, ok := f.anySpread(args); ok { // `x.m(a, *rest, *more, **kw)` untyped: one slice into the wrapper's ...any (decision 227)
-		return expr{code: rbDynFn(name) + "(" + how + ", " + f.coerce(n, recv, TAny{}) + ", " + spread + "...)", typ: TAny{Unknown: unk}}
+		return expr{code: rbDynFn(name) + "(" + how + ", " + recvAny() + ", " + spread + "...)", typ: TAny{Unknown: unk}}
 	}
 	argCodes := f.anyArgs(args)
 	if i := slices.IndexFunc(argCodes, func(c string) bool { return strings.HasSuffix(c, "...") }); i >= 0 {
@@ -609,9 +616,9 @@ func (f *fctx) genDynCall(n parser.Node, recv expr, name string, args []parser.N
 		if len(argCodes) > i+1 {
 			spread = "append(" + spread + ", " + strings.Join(argCodes[i+1:], ", ") + ")"
 		}
-		return expr{code: rbDynFn(name) + "(" + how + ", " + f.coerce(n, recv, TAny{}) + ", " + spread + "...)", typ: TAny{Unknown: unk}}
+		return expr{code: rbDynFn(name) + "(" + how + ", " + recvAny() + ", " + spread + "...)", typ: TAny{Unknown: unk}}
 	}
-	codes := append([]string{how, f.coerce(n, recv, TAny{})}, argCodes...)
+	codes := append([]string{how, recvAny()}, argCodes...)
 	return expr{code: rbDynFn(name) + "(" + strings.Join(codes, ", ") + ")", typ: TAny{Unknown: unk}}
 }
 
