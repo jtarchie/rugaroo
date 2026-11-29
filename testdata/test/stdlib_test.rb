@@ -1951,7 +1951,7 @@ module StdlibTests
       assert_equal [IO, IO, true, false, true, nil], [r.class, w.class, w.is_a?(IO), r.sync, w.sync, r.pid]
       assert_equal true, r.inspect.match?(/\A#<IO:fd \d+>\z/) # the number is the kernel's next free descriptor
       assert_equal [true, true, false, false], [r.fileno > 2, r.to_i == r.fileno, r.closed?, w.tty?]
-      assert_equal false, File.open(File::NULL, "w") { |f| IO.new(f.fileno).tty? } # a character device, not a terminal (decision 401)
+      assert_equal false, File.open(File::NULL, "w") { |f| IO.new(f.fileno, autoclose: false).tty? } # autoclose: false, or the borrowed IO's GC closes a reused fd (a later spawn's EBADF, MRI too); a character device, not a terminal (decision 401)
       w << "a" << "b"
       w.print "c"
       w.puts "d"
@@ -2385,6 +2385,22 @@ module StdlibTests
       out_w.close
       status = Process.detach(pid).value
       assert_equal ["v\n", 3], [out_r.read, status.exitstatus]
+    end
+
+    # A borrowed IO (autoclose: false) collected by GC leaves the fd alone, so later pipes reusing its number still spawn.
+    def test_spawn_after_borrowed_io_collected
+      got = 30.times.map do
+        File.open(File::NULL, "w") { |f| IO.new(f.fileno, autoclose: false).tty? }
+        out_r, out_w = IO.pipe
+        GC.start # the borrowed IO's finalizer runs now, its fd number already the pipe's
+        pid = Process.spawn({ "SPAWN_T" => "x" }, ["/bin/sh", "sh"], "-c", "echo $SPAWN_T", out: out_w)
+        out_w.close
+        Process.wait(pid)
+        s = out_r.read
+        out_r.close
+        s
+      end
+      assert_equal ["x\n"], got.uniq
     end
 
     # Process.detach's thread answers pid; IO.popen takes an env Hash leading the Array and spawn's options (decision 241).
