@@ -681,6 +681,26 @@ module EnumeratorTests
       assert_equal 1_667, (1..5_000).each_slice(3).count
     end
 
+    # slabs grow from 8 windows, doubling (decision 521): windows kept across each refill stay their own
+    def test_windows_across_slab_refills
+      src = (1..60).to_a
+      cons = src.each_cons(2).to_a
+      cons[7] << 0
+      cons[8][0] = -1
+      cons[23][1] = -2
+      assert_equal [[8, 9, 0], [-1, 10], [24, -2], [25, 26]], [cons[7], cons[8], cons[23], cons[24]]
+      assert_equal 59, cons.size
+      assert_equal (1..60).to_a, src
+      slices = src.each_slice(3).to_a
+      slices[7] << 99
+      slices[8][0] = 0
+      assert_equal [[22, 23, 24, 99], [0, 26, 27], [28, 29, 30]], slices[7, 3]
+      assert_equal 20, slices.size
+      assert_equal 60, slices.map(&:object_id).uniq.size + 40
+      big = (1..3_000).each_cons(2).to_a
+      assert_equal [[1, 2], [2_048, 2_049], [2_999, 3_000]], [big[0], big[2_047], big[-1]]
+    end
+
     def test_zip_pairs
       a = [1, 2, 3]
       pairs = a.zip([10, 20])

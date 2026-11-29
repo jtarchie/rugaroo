@@ -190,15 +190,19 @@ func (e *Enumerator[E]) rbSize() *Integer {
 	return e.size()
 }
 
-// rbSlabRun is how many windows of n elements one slab holds: rbSlices and rbCons carve their windows from shared
-// backing arrays (one allocation per run, not per window), each capped at n so an append reallocates rather than
-// writing into its neighbour; a window a block keeps pins at most ~4,096 elements (decision 348).
+// rbSlabRun is how many windows of n elements one slab holds at most: rbSlices and rbCons carve their windows from
+// shared backing arrays (one allocation per slab, not per window), each capped at n so an append reallocates rather
+// than writing into its neighbour; a window a block keeps pins at most ~4,096 elements (decision 348).
 func rbSlabRun(n int) int { return max(1, 4096/max(n, 1)) }
 
-// rbSlabArray is a fresh Array over w, its header from hdrs (refilled when empty).
-func rbSlabArray[E comparable](hdrs *[]Array[E], w []E, run int) *Array[E] {
+// rbSlabNext is the next slab's window count after one of k: 8 first, doubling up to run. each_cons(2) over a node's
+// three tokens took a 2,048-window slab (and as many headers, ~100 KB) for its two windows (decision 521).
+func rbSlabNext(k, run int) int { return min(run, max(8, 2*k)) }
+
+// rbSlabArray is a fresh Array over w, its header from hdrs (refilled with k when empty, as the window slab is).
+func rbSlabArray[E comparable](hdrs *[]Array[E], w []E, k int) *Array[E] {
 	if len(*hdrs) == 0 {
-		*hdrs = make([]Array[E], run)
+		*hdrs = make([]Array[E], max(k, 1)) // k is 0 for each_slice past 4,096: a header each
 	}
 	a := &(*hdrs)[0]
 	*hdrs = (*hdrs)[1:]
@@ -209,7 +213,7 @@ func rbSlabArray[E comparable](hdrs *[]Array[E], w []E, run int) *Array[E] {
 // rbSlices is each_slice(n) as a sequence: each slice a fresh Array, the last possibly shorter.
 func rbSlices[E comparable](seq func(func(E) bool), n int) func(func(*Array[E]) bool) {
 	return func(yield func(*Array[E]) bool) {
-		run := rbSlabRun(n)
+		run, k := rbSlabRun(n), 0
 		var slab []E
 		var hdrs []Array[E]
 		var cur []E
@@ -219,7 +223,8 @@ func rbSlices[E comparable](seq func(func(E) bool), n int) func(func(*Array[E]) 
 				case n > 4096: // each_slice(10**9) on a short list: grow, as before, rather than allocate n up front
 					cur = []E{}
 				case len(slab) < n:
-					slab = make([]E, n*run)
+					k = rbSlabNext(k, run)
+					slab = make([]E, n*k)
 					fallthrough
 				default:
 					cur, slab = slab[:0:n], slab[n:]
@@ -227,14 +232,14 @@ func rbSlices[E comparable](seq func(func(E) bool), n int) func(func(*Array[E]) 
 			}
 			cur = append(cur, x)
 			if len(cur) == n {
-				if !yield(rbSlabArray(&hdrs, cur, run)) {
+				if !yield(rbSlabArray(&hdrs, cur, k)) {
 					return
 				}
 				cur = nil
 			}
 		}
 		if len(cur) > 0 {
-			yield(rbSlabArray(&hdrs, cur, run))
+			yield(rbSlabArray(&hdrs, cur, k))
 		}
 	}
 }
@@ -242,7 +247,7 @@ func rbSlices[E comparable](seq func(func(E) bool), n int) func(func(*Array[E]) 
 // rbCons is each_cons(n) as a sequence: each window a fresh Array (a copy, as MRI's), from a slab.
 func rbCons[E comparable](seq func(func(E) bool), n int) func(func(*Array[E]) bool) {
 	return func(yield func(*Array[E]) bool) {
-		run := rbSlabRun(n)
+		run, k := rbSlabRun(n), 0
 		var slab []E
 		var hdrs []Array[E]
 		win := make([]E, 0, n) // slid in place: `win = win[1:]` gave up capacity and reallocated every few elements
@@ -255,12 +260,13 @@ func rbCons[E comparable](seq func(func(E) bool), n int) func(func(*Array[E]) bo
 			}
 			if len(win) == n {
 				if len(slab) < n {
-					slab = make([]E, n*run)
+					k = rbSlabNext(k, run)
+					slab = make([]E, n*k)
 				}
 				w := slab[:n:n]
 				slab = slab[n:]
 				copy(w, win)
-				if !yield(rbSlabArray(&hdrs, w, run)) {
+				if !yield(rbSlabArray(&hdrs, w, k)) {
 					return
 				}
 			}
