@@ -887,6 +887,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 		return nil, c.roundPass(opts, tick)
 	}
 	c.refineIvars()
+	tick("refine")
 	c.markIvarBits() // ivars are final; inference below sees defined?(@x)'s String?
 	c.markValueClasses()
 	if opts.skipTests {
@@ -921,6 +922,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 		opts.whyReport = c.untypedReport()
 	}
 	c.codegen.report(formatted, ferr)
+	c.typeAgree(formatted)
 	if errors.Is(ferr, errPruneIncomplete) {
 		return nil, ferr
 	}

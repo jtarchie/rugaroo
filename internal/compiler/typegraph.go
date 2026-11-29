@@ -55,12 +55,20 @@ type typeGraph struct {
 	main           []*Method              // the top-level bodies, evaluated as methods with no owner
 	kills          []tgKill               // narrowings a write ended since the method's walk began, innermost construct last
 	loops          []map[string]Type      // what was known at each enclosing loop or block body's start
+	seen           *tgRecord              // RUGAROO_CODEGEN_CHECK only
 }
 
 // tgKill is a local or ivar whose narrowing a write ended; fixed when a block wrote it, which may run any time later.
 type tgKill struct {
 	name  string
 	fixed bool
+}
+
+// tgRecord: the settled graph's node values, callees and slots, so RUGAROO_CODEGEN_CHECK can say where codegen parts from it.
+type tgRecord struct {
+	vals   map[parser.Node]Type
+	callee map[*parser.CallNode]*Method
+	slots  map[string]Type
 }
 
 const tgMaxDepth = 6 // containers nested deeper are untyped
@@ -117,6 +125,13 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 		}
 	}
 	blocks := g.fillBlocks(inf)
+	if g.seen != nil {
+		g.seen.slots = map[string]Type{}
+		for k, n := range g.nodes {
+			g.seen.slots[k] = n.t
+		}
+		inf.seen = g.seen
+	}
 	if c.env.Timing {
 		fmt.Fprintf(os.Stderr, "rugaroo: typegraph only: %d block parameters; ", blocks)
 		fmt.Fprintf(os.Stderr, "rugaroo: typegraph only: %d parameters typed, %d untyped, %d evaluations, %v\n", typed, untyped, steps, took.Round(time.Millisecond))
@@ -126,6 +141,9 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 func (c *Compiler) solveTypeGraph() (*typeGraph, time.Duration, int) {
 	c.callRecv, c.sendNames = map[*parser.CallNode]Type{}, nil // a solve after a repair retypes receivers: the name sets follow it
 	g := &typeGraph{c: c, nodes: map[string]*tgNode{}, queued: map[*Method]bool{}, evals: map[*Method]int{}, gaps: map[string]int{}, whyAny: map[string]string{}, bodies: map[string]*Method{}, callWhy: map[*parser.CallNode]string{}, inInit: map[string]bool{}, blockSeen: map[*parser.BlockNode]bool{}, lambdas: map[lambdaSrc]int{}, lambdaArgc: map[lambdaSrc]map[int]bool{}, lamAlias: map[lambdaSrc]lambdaSrc{}, lamIn: map[lambdaSrc]*Method{}, preludePending: map[*Method]bool{}, recs: map[pendingKey]*recAcc{}, gemKey: map[pendingKey]bool{}}
+	if c.env.CodegenCheck {
+		g.seen = &tgRecord{vals: map[parser.Node]Type{}, callee: map[*parser.CallNode]*Method{}}
+	}
 	pendingFiles := map[*File]bool{} // core-library files written in Ruby with parameters typed from use (prism.rb): their bodies call each other
 	for _, m := range c.allMethods() {
 		if m.File != nil && m.File.isPrelude() && slices.ContainsFunc(m.Params, func(p Param) bool { return p.Pending != "" }) {
@@ -547,7 +565,15 @@ func tgJoin(a, b Type) Type {
 	return TAny{}
 }
 
-func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocyclo,funlen,gocognit,maintidx // one case per node kind, as the codegen's
+func (g *typeGraph) eval(m *Method, n parser.Node) Type {
+	t := g.eval0(m, n)
+	if g.seen != nil && g.resolved && n != nil {
+		g.seen.vals[n] = t
+	}
+	return t
+}
+
+func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyclo,funlen,gocognit,maintidx // one case per node kind, as the codegen's
 	if n == nil || reflect.ValueOf(n).IsNil() { // prism leaves an absent else or body as a nil pointer in the interface
 		return TNil{}
 	}
@@ -1306,6 +1332,9 @@ func (g *typeGraph) block(m *Method, b *parser.BlockNode, sig *BlockSig, env map
 
 // invoke is a call of a program method: each argument flows into its parameter, the result is its return slot.
 func (g *typeGraph) invoke(m, callee *Method, args []Type, n *parser.CallNode) Type {
+	if g.seen != nil && g.resolved {
+		g.seen.callee[n] = callee
+	}
 	if slices.ContainsFunc(callArgs(n), isSplat) { // a splat's elements land where the graph does not follow
 		g.untypeParams(callee)
 	} else {

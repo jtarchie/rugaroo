@@ -43,6 +43,7 @@ type needInfer struct{}
 type inference struct {
 	types    map[pendingKey]Type
 	callRecv map[*parser.CallNode]Type // the settled graph's receiver types, for the compile that follows (decision 509)
+	seen     *tgRecord                 // RUGAROO_CODEGEN_CHECK: the last solve's node values, callees and slots
 	recvAt   map[string]Type           // a cache hit's: what the cold final pass found, by callKey, as its nodes are another process's
 	recvUsed map[string]Type           // the final pass's lookups that found a type (a re-parsed file's calls, a Struct's generated members, find none), for the cache
 	recvMiss map[string]bool           // and those that did not
