@@ -64,6 +64,7 @@ require "dnewish"
 require "narrowish"
 require "restish"
 require "splatish"
+require "ivarownish"
 p Foo::ORDERINGS
 p Foo::FLAGS
 p Foo::RETURN_IN_ORDER
@@ -288,3 +289,5 @@ p Narrowish.new.fold({ a: { x: 1 }, b: { x: 1 }, c: { x: 1 }, d: 4 }, narrow_ext
 p Restish.new(true).pick, Restish.new(false).pick, Restish.new(true).split(%w[a b c d]), Restish.new(true).nested([:k, [2, 9]])
 # a dynamic call's arguments before its splat land by position (liquid's context.invoke(filter_name, output, *filter_args))
 p Splatish.new.direct, Splatcall.new.run([Splatish.new, 1].first, ["y"]), Splatcall.new.run([Splatish.new, 1].first, ["y", "!"])
+# sibling subclasses of a base that never names @builder own one field each (Racc::Parser's parsers)
+p Ivarown.new.run("a"), Ivarother.new.run(:b), Ivarown.new.label

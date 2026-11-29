@@ -376,6 +376,18 @@ func (g *typeGraph) shadow(ps []parser.Node) func() {
 
 // ivarSlot is one slot for an ivar across a class's hierarchy: a subclass reads what its base's initialize wrote.
 func ivarSlot(cls *Class, name string) string {
+	var owner *Class
+	for k := cls; k != nil && !k.universal; k = k.Super {
+		if k.Ivars[name] != nil {
+			owner = k // the field discovery declared (declareIvar): two sibling hierarchies under one base (Racc::Parser's parsers) are two fields
+		}
+		if k.IsModule {
+			break
+		}
+	}
+	if owner != nil {
+		return "i:" + owner.Name + name
+	}
 	for cls.Super != nil && !cls.Super.universal && !cls.IsModule {
 		cls = cls.Super
 	}

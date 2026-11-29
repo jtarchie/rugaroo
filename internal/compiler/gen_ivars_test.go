@@ -250,3 +250,18 @@ end
 		}
 	}
 }
+
+// Sibling subclasses of a base that never names an ivar own one field each: a shared slot let the untyped one untype the other's calls (decision 511).
+func TestTypeGraphIvarOwner(t *testing.T) {
+	src, err := os.ReadFile("../../testdata/run/gem_lenient/ivarownish.rb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := compileGemApp(t, map[string]string{"ivarownish.rb": string(src)}, "require \"ivarownish\"\np Ivarown.new.run(\"a\"), Ivarother.new.run(:b)\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "func Ivarbld_Wrap(self *Ivarbld, text String) String {") {
+		t.Error("Ivarbld#wrap's parameter is not a String")
+	}
+}
