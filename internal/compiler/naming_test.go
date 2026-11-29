@@ -5,6 +5,7 @@ import (
 	"go/token"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -343,5 +344,57 @@ func TestGoMethodNameNonASCIIInjective(t *testing.T) {
 			t.Errorf("goMethodName(%q) and (%q) both = %q", prev, n, g)
 		}
 		seen[g] = n
+	}
+}
+
+// dispatchPrefixes + goMethodName name per-method code (rbDynKw for `kw`); a fixed helper under one must continue with `_` + ASCII lowercase, which goMethodName never starts with.
+var dispatchPrefixes = []string{"rbDyn", "rbResponds", "rbHas_Private", "_Responds", "_Dyn", "Dyn"}
+
+// handWrappers are Dyn methods written in Go on purpose: they are that Ruby name's wrapper, which the compiler then skips.
+var handWrappers = map[string]bool{"DynWithIndex": true, "DynEachWithIndex": true}
+
+var helperSpace = regexp.MustCompile(`\A_[a-z]`)
+
+// TestHelperNamesMissDispatchers: no helper declared in prelude/go or emitted as fixed text by the compiler takes a name a Ruby method's dispatcher or wrapper can take (decision 3).
+func TestHelperNamesMissDispatchers(t *testing.T) {
+	declRe := regexp.MustCompile(`(?m)^(?:func|type|var|const)\s+(?:\([^)]*\)\s*)?([A-Za-z_][A-Za-z0-9_]*)`)
+	emitRe := regexp.MustCompile(`"[^"\n]*\bfunc\s+(?:\([^)]*\)\s*)?([A-Za-z_][A-Za-z0-9_%]*)`)
+	check := func(where, name string) {
+		for _, p := range dispatchPrefixes {
+			rest, ok := strings.CutPrefix(name, p)
+			if !ok || rest == "" || strings.HasPrefix(rest, "%s") || handWrappers[name] {
+				continue
+			}
+			if !helperSpace.MatchString(rest) {
+				t.Errorf("%s: helper %s can meet the %s name of a Ruby method; name it %s_<lowercase>...", where, name, p, p)
+			}
+		}
+	}
+	scan := func(glob string, re *regexp.Regexp) {
+		files, err := filepath.Glob(glob)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range files {
+			if strings.HasSuffix(path, "_test.go") {
+				continue
+			}
+			src, err := os.ReadFile(path) //nolint:gosec // a glob over the repo's own sources
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, m := range re.FindAllStringSubmatch(string(src), -1) {
+				check(path, m[1])
+			}
+		}
+	}
+	scan("../../prelude/go/[a-z]*.go", declRe)
+	scan("../../prelude/*.rb", declRe)
+	scan("../../prelude/*/*.rb", declRe)
+	scan("*.go", emitRe)
+	for _, n := range []string{"kw", "proc_call", "by_name", "in_", "on__foo", "__write", "_x", "a__b", "Kw", "empty_q", "a_1", "=="} {
+		if g := goMethodName(n); helperSpace.MatchString(g) {
+			t.Errorf("goMethodName(%q) = %q starts with `_` + lowercase, the helpers' space", n, g)
+		}
 	}
 }

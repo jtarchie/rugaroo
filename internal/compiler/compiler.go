@@ -195,7 +195,7 @@ type dynState struct {
 	sendNames      *sendNames                // the name sets, solved once per type-graph solve (sendNameSites)
 	methodNameSet  map[string]bool           // allMethodNames(false), for definesMethod
 	callRecv       map[*parser.CallNode]Type // the settled graph's receiver type at each call it walked
-	respondFwd     bool                      // a respond_to_missing? passes its name on: rbRespondsByName over the names forwardNames lists
+	respondFwd     bool                      // a respond_to_missing? passes its name on: rbResponds_byName over the names forwardNames lists
 	respondFwdOpen bool                      // a typed respond_to? with an unbounded name reaches a respond_to_missing?: the forwarder needs every name
 }
 
@@ -314,12 +314,12 @@ type tableState struct {
 	strLits        map[string]bool // String literal texts: String#frozen? knows them by identity
 	tablesOut      bool
 	tablesAt       tableInputs         // tableInputs when the tables went out
-	procsOut       bool                // rbIsProc/rbDynProcCall emitted, after every other table (emitProcTables)
+	procsOut       bool                // rbIsProc/rbDyn_procCall emitted, after every other table (emitProcTables)
 	procsAt        int                 // len(keptProcs()) then
 	optConv        map[string]bool     // class T?s bound to a method type parameter: rbOptClassFrom's cases (decision 295)
 	coIncludedMemo map[*Class][]*Class // coIncluded's answer per module (decision 497)
 	procTypes      map[string]bool     // Proc Go types rendered (*func(...)), probes and dry-runs too: rbIsProc lists those keptProcs finds in kept code (decision 431)
-	procFuncs      map[string]TFunc    // the type each procTypes entry renders, for rbDynProcCall
+	procFuncs      map[string]TFunc    // the type each procTypes entry renders, for rbDyn_procCall
 	procShapes     map[string]string   // per procTypes entry: its funcShape, once (keptProcs)
 	keptView       keptCode            // the pruner's view of the kept program (emitNext sets it)
 	procMinArity   map[string]int      // per procTypes entry: the fewest arguments a gem lambda of that Go type takes (decision 416)

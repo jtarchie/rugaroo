@@ -169,7 +169,7 @@ class Hash < Object
       panic(NewTypeError(Ref(String("wrong default_proc type " + rbClassName(pr) + " (expected Proc)"))))
     }
     self.defProc = func(owner *Hash[K, V], k K) V {
-      r, _ := rbDynProcCall(pr, []any{owner, k})
+      r, _ := rbDyn_procCall(pr, []any{owner, k})
       return rbAs[V](r, "value")
     }
     return pr}

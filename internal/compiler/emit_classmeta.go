@@ -229,7 +229,7 @@ func (c *Compiler) emitClassMeta() {
 	}
 }
 
-// emitProcTables emits rbIsProc and rbDynProcCall last, once kept code has stopped growing: their cases are the Proc
+// emitProcTables emits rbIsProc and rbDyn_procCall last, once kept code has stopped growing: their cases are the Proc
 // types kept code makes (decision 431). Func types carry no methods, so a type switch lists them.
 func (c *Compiler) emitProcTables() {
 	c.w("func rbIsProc(a any) bool {\n")
@@ -270,9 +270,9 @@ func (c *Compiler) keptProcs() []string {
 	return out
 }
 
-// emitDynProcCall emits rbDynProcCall: `call` on a Proc held untyped, switching over the program's Proc types (amends decision 47).
+// emitDynProcCall emits rbDyn_procCall: `call` on a Proc held untyped, switching over the program's Proc types (amends decision 47).
 func (c *Compiler) emitDynProcCall(procs []string) {
-	c.w("func rbDynProcCall(recv any, args []any) (any, bool) {\n")
+	c.w("func rbDyn_procCall(recv any, args []any) (any, bool) {\n")
 	c.w("\tswitch p := recv.(type) {\n")
 	for _, p := range procs {
 		t := c.procFuncs[p]

@@ -519,7 +519,7 @@ func (c *Compiler) emitDynCall(f *fctx, e *entry, recv expr, env map[string]Type
 	c.dynBlocklessEnum(f, e, recv)
 	var kwh *exprNode // the call's keywords, passed on as **kwh (#51)
 	if m.hasKeywords() {
-		f.emit("kwh, args := rbDynKw(args, %d)", req)
+		f.emit("kwh, args := rbDyn_kw(args, %d)", req)
 		kwh = &exprNode{e: expr{code: "kwh", typ: TClass{C: c.classes["Hash"], Args: []Type{TClass{C: c.classes["Symbol"]}, TAny{}}}}}
 	}
 	maxArgs := req + opt

@@ -47,7 +47,7 @@ func (c *Compiler) emitDynamic(reached, selected func(string) bool) bool {
 		}
 	}
 	c.dynEvery = c.dynEvery || c.dynAll && reached("rbSendByName")
-	c.respondEvery = c.respondEvery || c.dynEvery || (c.dynAll || c.respondFwd) && reached("rbRespondsByName") // decision 319: markers only, no wrappers; the eager retry sets both at once
+	c.respondEvery = c.respondEvery || c.dynEvery || (c.dynAll || c.respondFwd) && reached("rbResponds_byName") // decision 319: markers only, no wrappers; the eager retry sets both at once
 	if !c.dynEvery && c.callable == nil && selected("_Call") {
 		c.callable = c.callableNames()
 	}
@@ -439,7 +439,7 @@ func (c *Compiler) emitDynName(name string) {
 		c.w("\tif r, ok := recv.(interface{ %s(string, []any) (any, bool) }); ok {\n\t\tif v, ok := r.%s(%q, args); ok {\n\t\t\treturn v\n\t\t}\n\t}\n", gen, gen, name)
 	}
 	if procCallNames[name] { // Proc#call's aliases, as the typed path (genProcCall) has them
-		c.w("\tif r, ok := rbDynProcCall(recv, args); ok {\n\t\treturn r\n\t}\n")
+		c.w("\tif r, ok := rbDyn_procCall(recv, args); ok {\n\t\treturn r\n\t}\n")
 	}
 	kernel := c.nilKernelBody(name) // built once: a body that cannot cross `any` warns
 	if m := c.classes["NilClass"].Methods[name]; m != nil && m.File != nil && !m.File.isPrelude() {

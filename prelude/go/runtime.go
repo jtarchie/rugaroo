@@ -2127,7 +2127,7 @@ func rbBlockArgAny(p any) rbBlockArg {
 		panic(NewTypeError(Ref(String("wrong argument type " + rbClassName(p) + " (expected Proc)"))))
 	}
 	return rbBlockArg{fn: func(xs ...any) any {
-		v, ok := rbDynProcCall(p, xs)
+		v, ok := rbDyn_procCall(p, xs)
 		if !ok {
 			panic(NewTypeError(Ref(String("rugaroo: this Proc cannot be passed on as a block dynamically"))))
 		}

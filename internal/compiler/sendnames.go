@@ -2110,7 +2110,7 @@ func (c *Compiler) definesMethod(name string) bool {
 	return c.methodNameSet[name]
 }
 
-// emitSendIn emits each noted name set's rbSendIn_K and rbRespondsIn_K: rbSendByName over those names only.
+// emitSendIn emits each noted name set's rbSendIn_K and rbResponds_in_K: rbSendByName over those names only.
 func (c *Compiler) emitSendIn() {
 	for _, key := range slices.Sorted(maps.Keys(c.sendIn)) {
 		var names []string
@@ -2124,7 +2124,7 @@ func (c *Compiler) emitSendIn() {
 		c.w("\tif r, ok := recv.(interface{ DynMethodMissing(...any) any }); ok {\n")
 		c.w("\t\treturn r.DynMethodMissing(append([]any{Symbol(name)}, args...)...)\n\t}\n")
 		c.w("\tpanic(rbNoMethod(name, recv, false))\n}\n\n")
-		c.w("func rbRespondsIn_%s(recv any, name string, priv bool) Boolean {\n", key)
+		c.w("func rbResponds_in_%s(recv any, name string, priv bool) Boolean {\n", key)
 		c.emitNameCases(c.sendIn[key], func(n string) string { return "rbResponds" + goMethodName(n) + "(recv, priv)" })
 		c.w("\tif r, ok := recv.(interface{ DynRespondToMissingQ(...any) any }); ok {\n")
 		c.w("\t\treturn Boolean(rbTruthy(r.DynRespondToMissingQ(Symbol(name), Boolean(priv))))\n\t}\n")

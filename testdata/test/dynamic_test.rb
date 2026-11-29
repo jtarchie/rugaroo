@@ -3765,4 +3765,20 @@ module DynamicTests
       assert_equal [false, false], NAME_PROBE_NAMES.map { |n| dynamic_ident(1).respond_to?(n) }
     end
   end
+
+  # Methods whose dispatcher names once met runtime helpers (rbDynKw, rbDynProcCall, rbRespondsByName, rbDynKeep).
+  class HelperNamed
+    def kw(a:, b: 2) = a + b
+    def proc_call(v) = v * 2
+    def by_name = :by_name
+    def keep(v) = [v]
+  end
+
+  class HelperNamedDispatchTest < Minitest::Test
+    def test_dispatcher_names_miss_helpers
+      h = dynamic_ident(HelperNamed.new) #: untyped
+      assert_equal [4, 11, 6, :by_name, [1]], [h.kw(a: 2), h.kw(a: 1, b: 10), h.proc_call(3), h.by_name, h.keep(1)]
+      assert_equal [true, true], [h.respond_to?(:by_name), h.respond_to?(:kw)]
+    end
+  end
 end

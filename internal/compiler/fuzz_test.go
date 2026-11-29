@@ -28,6 +28,9 @@ func FuzzGoMethodName(f *testing.F) {
 		if !token.IsIdentifier(ga) || !token.IsIdentifier(gb) {
 			t.Fatalf("goMethodName(%q) = %q, goMethodName(%q) = %q: not both Go identifiers", a, ga, b, gb)
 		}
+		if helperSpace.MatchString(ga) {
+			t.Fatalf("goMethodName(%q) = %q starts with `_` + lowercase, where dispatcher-prefixed helpers live", a, ga)
+		}
 		if a != b && ga == gb {
 			t.Fatalf("goMethodName collision: %q and %q both map to %q", a, b, ga)
 		}

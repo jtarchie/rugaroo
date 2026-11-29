@@ -686,7 +686,7 @@ func (f *fctx) dynContainerCall(n parser.Node, recv expr, name string, args []pa
 }
 
 // anySpread is args as one []any when any of them is a splat: each splat's elements (an Array's own, else rbSplatAny's
-// MRI to_a), the rest in place, keywords last as a Hash (rbDynKw takes them back). ok is false without a splat.
+// MRI to_a), the rest in place, keywords last as a Hash (rbDyn_kw takes them back). ok is false without a splat.
 func (f *fctx) anySpread(args []parser.Node) (string, bool) {
 	if !slices.ContainsFunc(args, func(a parser.Node) bool { _, ok := a.(*parser.SplatNode); return ok }) {
 		return "", false
@@ -735,7 +735,7 @@ func (f *fctx) anyArgs(args []parser.Node) []string {
 		if _, ok := a.(*parser.SplatNode); ok {
 			f.errorf(a, "splat arguments in a dynamic call are not supported")
 		}
-		if kh, ok := a.(*parser.KeywordHashNode); ok { // keywords travel as a Hash; the wrapper's rbDynKw takes them back
+		if kh, ok := a.(*parser.KeywordHashNode); ok { // keywords travel as a Hash; the wrapper's rbDyn_kw takes them back
 			a = &parser.HashNode{Location: kh.Location, Elements: kh.Elements}
 		}
 		e := f.genExpr(a, nil)
@@ -1012,15 +1012,15 @@ func (f *fctx) genDynRespondTo(n parser.Node, recv expr, args []parser.Node) exp
 		f.c.noteRespond(lit)
 		return expr{code: "rbResponds" + goMethodName(lit) + "(" + r + ", " + includeAll() + ")", typ: f.cls("Boolean")}
 	}
-	fn := "rbRespondsByName"
+	fn := "rbResponds_byName"
 	if on := f.sendOnClasses(recv.typ); on != nil {
-		fn = "rbRespondsOn_" + f.c.noteSendOn(on)
+		fn = "rbResponds_on_" + f.c.noteSendOn(on)
 		if _, ok := f.c.boundedSendNames(f.f, args[0]); !ok && f.c.answersMissing(on) { // its unmatched name may reach a forwarding respond_to_missing?
 			f.c.respondFwdOpen = true
 		}
 	} else if names, ok := f.c.boundedSendNames(f.f, args[0]); ok {
 		f.c.debugSendSite(f.f, n, args[0], names, true)
-		fn = "rbRespondsIn_" + f.c.noteSendIn(names)
+		fn = "rbResponds_in_" + f.c.noteSendIn(names)
 	} else if f.respondForward(args[0]) { // decision 509: the names other respond_to? calls ask, emitted with the tables
 		f.c.respondFwd = true
 	} else {

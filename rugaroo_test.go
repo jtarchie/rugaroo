@@ -660,7 +660,7 @@ end
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"func rbRespondsByName", "func rbDyn"} {
+	for _, name := range []string{"func rbResponds_byName", "func rbDyn"} {
 		if bytes.Contains(out, []byte(name)) {
 			t.Errorf("generated code has %s", name)
 		}
@@ -693,13 +693,13 @@ p each_name(Probe.new), pass(Probe.new, :z, 4), answers(Probe.new)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"func rbSendByName", "func rbRespondsByName"} {
+	for _, name := range []string{"func rbSendByName", "func rbResponds_byName"} {
 		if bytes.Contains(out, []byte(name)) {
 			t.Errorf("generated code has %s", name)
 		}
 	}
-	if !bytes.Contains(out, []byte("func rbSendIn_")) || !bytes.Contains(out, []byte("func rbRespondsIn_")) {
-		t.Error("generated code has no rbSendIn_/rbRespondsIn_ switch")
+	if !bytes.Contains(out, []byte("func rbSendIn_")) || !bytes.Contains(out, []byte("func rbResponds_in_")) {
+		t.Error("generated code has no rbSendIn_/rbResponds_in_ switch")
 	}
 }
 

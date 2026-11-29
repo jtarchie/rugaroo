@@ -130,7 +130,7 @@ func (c *Compiler) emitNameSwitches() {
 		c.w("\t\treturn r.DynMethodMissing(append([]any{Symbol(name)}, args...)...)\n\t}\n")
 		c.w("\tpanic(rbNoMethod(name, recv, false))\n}\n\n")
 	}
-	c.w("func rbRespondsByName(recv any, name string, priv bool) Boolean {\n\tswitch name {\n")
+	c.w("func rbResponds_byName(recv any, name string, priv bool) Boolean {\n\tswitch name {\n")
 	for _, name := range slices.Sorted(slices.Values(c.respondNames)) {
 		c.w("\tcase %q:\n\t\treturn rbResponds%s(recv, priv)\n", name, goMethodName(name))
 	}
@@ -139,7 +139,7 @@ func (c *Compiler) emitNameSwitches() {
 	c.w("\treturn false\n}\n\n")
 }
 
-// noteSendOn asks for rbSendOn_K and rbRespondsOn_K, K the Go names of the struct classes a computed send or
+// noteSendOn asks for rbSendOn_K and rbResponds_on_K, K the Go names of the struct classes a computed send or
 // respond_to?'s receiver may hold (decision 316), and returns K. The switch covers what those classes and their
 // subclasses answer, so only those names need dispatchers, not every name in the program (rbSendByName).
 func (c *Compiler) noteSendOn(classes []*Class) string {
@@ -185,7 +185,7 @@ func (c *Compiler) sendOnNames(classes []*Class) []string {
 	return slices.Sorted(maps.Keys(seen))
 }
 
-// emitSendOn emits each noted class's rbSendOn_C and rbRespondsOn_C (decision 316): rbSendByName and rbRespondsByName
+// emitSendOn emits each noted class's rbSendOn_C and rbResponds_on_C (decision 316): rbSendByName and rbResponds_byName
 // over that class's names only, with the same method_missing and respond_to_missing? fallbacks.
 func (c *Compiler) emitSendOn() {
 	for _, key := range slices.Sorted(maps.Keys(c.sendOn)) {
@@ -195,7 +195,7 @@ func (c *Compiler) emitSendOn() {
 		c.w("\tif r, ok := recv.(interface{ DynMethodMissing(...any) any }); ok {\n")
 		c.w("\t\treturn r.DynMethodMissing(append([]any{Symbol(name)}, args...)...)\n\t}\n")
 		c.w("\tpanic(rbNoMethod(name, recv, false))\n}\n\n")
-		c.w("func rbRespondsOn_%s(recv any, name string, priv bool) Boolean {\n", key)
+		c.w("func rbResponds_on_%s(recv any, name string, priv bool) Boolean {\n", key)
 		c.emitNameCases(names, func(n string) string { return "rbResponds" + goMethodName(n) + "(recv, priv)" })
 		c.w("\tif r, ok := recv.(interface{ DynRespondToMissingQ(...any) any }); ok {\n")
 		c.w("\t\treturn Boolean(rbTruthy(r.DynRespondToMissingQ(Symbol(name), Boolean(priv))))\n\t}\n")
