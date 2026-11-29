@@ -1090,6 +1090,10 @@ class Array < Object
   #: () -> untyped
   def _make = %x{ return &Array[E]{} }
 
+  # A new Array of elements i...j, copied as E: through _at and _set each element was boxed and unboxed (decision 528).
+  #: (Integer, Integer) -> untyped
+  def _sub(i, j) = %x{ return &Array[E]{s: append([]E(nil), self.s[i:j]...)} }
+
   #: (untyped) -> void
   def _append(v) = %x{ self.s = append(self.s, rbAs[E](v, "element")) }
 

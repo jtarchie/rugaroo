@@ -17,6 +17,7 @@ type rbView interface {
 	_Resize(n Integer)
 	_Drop(n Integer)
 	_Make() any
+	_Sub(i, j Integer) any
 	rbCheckFrozen()
 	rbFrozen() bool
 }
@@ -194,12 +195,12 @@ func rbViewTakeDrop(s rbView, args []any, take bool) any {
 	if n < 0 {
 		panic(NewArgumentError(Ref(String("attempt to " + what + " negative size"))))
 	}
-	xs := rbViewElems(s)
-	n = min(n, len(xs))
+	l := int(s._Len())
+	n = min(n, l)
 	if take {
-		return rbViewFrom(s, xs[:n])
+		return s._Sub(0, Integer(n))
 	}
-	return rbViewFrom(s, xs[n:])
+	return s._Sub(Integer(n), Integer(l))
 }
 
 // rbViewCall answers a dynamic call of name on the view, or false when name is not one of its names.
@@ -887,8 +888,7 @@ func rbViewBlockCall(name string, s rbView, args []any) (any, bool) { //nolint:c
 		if n < 0 {
 			panic(NewArgumentError(Ref(String("negative array size"))))
 		}
-		xs := rbViewElems(s)
-		return rbViewFrom(s, xs[:min(n, len(xs))]), true
+		return s._Sub(0, Integer(min(n, int(s._Len())))), true
 	case "filter_map":
 		rbArity(len(args), 0, 0)
 		out := &Array[any]{}
@@ -1279,7 +1279,7 @@ func rbViewCore(name string, s rbView, args []any) (any, bool) { //nolint:cyclop
 		return s, true
 	case "dup":
 		rbArity(len(args), 0, 0)
-		return rbViewFrom(s, rbViewElems(s)), true
+		return s._Sub(0, s._Len()), true
 	case "clear":
 		rbArity(len(args), 0, 0)
 		s.rbCheckFrozen()
@@ -1333,7 +1333,7 @@ func rbViewCore(name string, s rbView, args []any) (any, bool) { //nolint:cyclop
 			if k < 0 {
 				panic(NewArgumentError(Ref(String("negative array size"))))
 			}
-			return rbViewFrom(s, rbViewElems(s)[max(n-k, 0):]), true
+			return s._Sub(max(n-k, 0), n), true
 		}
 		rbArity(len(args), 0, 0)
 		return rbViewAt(s, -1), true
@@ -1456,12 +1456,7 @@ func rbViewIdx2(s rbView, start, count Integer) any {
 	if start < 0 || start > n || count < 0 {
 		return nil
 	}
-	end := min(start+count, n)
-	xs := make([]any, 0, end-start) // only the slice's own elements: a stack's `[-n, n]` must not copy the stack
-	for i := start; i < end; i++ {
-		xs = append(xs, s._At(i))
-	}
-	return rbViewFrom(s, xs)
+	return s._Sub(start, min(start+count, n)) // only the slice's own elements: a stack's `[-n, n]` must not copy the stack
 }
 
 // rbViewChecked converts xs to the array's element type before anything is written, as a typed call converts its

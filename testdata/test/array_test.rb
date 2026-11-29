@@ -3520,3 +3520,37 @@ module ArrayTests
     end
   end
 end
+
+module ArrayTests
+  # A dynamic call's sub-array of a typed Array is a copy of E's, apart from the source (decision 528)
+  class ArrayViewSubTest < Minitest::Test
+    def test_slices_copy
+      a = array_ident(%w[a b c d e])
+      s = a[1..]
+      s << "z"
+      t = a[1, 2]
+      t[0] = "q"
+      assert_equal [%w[a b c d e], %w[b c d e z], %w[q c]], [a, s, t]
+      assert_equal [%w[d e], [], nil, nil], [a[-2, 5], a[5, 1], a[6, 1], a[1, -1]]
+    end
+
+    def test_first_last_take_drop_dup
+      a = array_ident([1, 2, 300])
+      assert_equal [[1, 2], [2, 300], [1, 2, 300], [300], [], [1, 2, 300]], [a.first(2), a.last(2), a.take(9), a.drop(2), a.drop(5), a.last(7)]
+      d = a.dup
+      d[0] = 9
+      assert_equal [[1, 2, 300], [9, 2, 300], 3], [a, d, a[0, 2].sum]
+    end
+  end
+
+  # include? with an untyped argument compares a Symbol, Integer or String element without boxing it (decision 530)
+  class ArrayIncludeUntypedTest < Minitest::Test
+    def test_include_untyped
+      syms = %i[a b]
+      strs = %w[a b]
+      ints = [1, 300]
+      assert_equal [true, false, false, true, false], [syms.include?(array_ident(:b)), syms.include?(array_ident("b")), syms.include?(array_ident(nil)), strs.include?(array_ident("b")), strs.include?(array_ident(:b))]
+      assert_equal [true, true, false, true], [ints.include?(array_ident(300)), ints.include?(array_ident(300.0)), ints.member?(array_ident(4)), strs.include?(array_ident(+"a"))]
+    end
+  end
+end
