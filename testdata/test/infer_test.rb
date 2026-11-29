@@ -33,8 +33,15 @@ def infer_pair_loop(text)
   [infer_pair_make(text), seen.flatten]
 end
 
-# A Hash read by a def before the one that fills it, and its pairs sorted (decision 524).
+# A Hash read by a def before the one that fills it, its pairs sorted, and an is_a? that splits a union (decisions 524, 525).
 def infer_book_line(name, size) = "#{name.upcase}=#{size + 1}"
+def infer_split(flag)
+  v = flag ? 1 : "s"
+  v.is_a?(String) ? infer_book_shout(v) : infer_book_half(v)
+end
+
+def infer_book_shout(text) = text.upcase
+def infer_book_half(n) = n / 2
 
 def infer_pair_text(src) = src.upcase
 def infer_pair_make(text) = "#{text}!"
@@ -822,6 +829,7 @@ module InferTests
       book.add("b", 2)
       book.add("a", 1)
       assert_equal ["A=2", "B=3"], book.sorted!.copy_into(Book.new).lines
+      assert_equal ["S", 0], [infer_split(false), infer_split(true)]
     end
   end
 

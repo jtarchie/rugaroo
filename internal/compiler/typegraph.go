@@ -1998,13 +1998,78 @@ func (g *typeGraph) facts(m *Method, pred parser.Node) (pos, neg map[string]Type
 				}
 				return map[string]Type{k: o.Elem}, nil
 			}
-		case (p.Name == "is_a?" || p.Name == "kind_of?" || p.Name == "instance_of?") && len(args) == 1:
+		case (p.Name == "is_a?" || p.Name == "kind_of?") && len(args) == 1:
+			if t := g.instanceOf(m, args[0]); t != nil {
+				return g.isAFact(m, p.Receiver, k, t)
+			}
+		case p.Name == "instance_of?" && len(args) == 1:
 			if t := g.instanceOf(m, args[0]); t != nil {
 				return map[string]Type{k: t}, nil
 			}
 		}
 	}
 	return nil, nil
+}
+
+// isAFact is `x.is_a?(C)`'s facts for the variable k that x reads: not known yet while x is (decision 524).
+func (g *typeGraph) isAFact(m *Method, recv parser.Node, k string, t Type) (pos, neg map[string]Type) {
+	cur := g.eval(m, recv)
+	if isUnknown(cur) && !g.resolved {
+		return map[string]Type{k: tgUnknown}, nil
+	}
+	p, n := isAFacts(cur, t)
+	if n != nil {
+		return map[string]Type{k: p}, map[string]Type{k: n}
+	}
+	return map[string]Type{k: p}, nil
+}
+
+// isAFacts is what `x.is_a?(C)` tells of x, whose type is cur: true, the members of cur that are a C (a member
+// above C is a C; nothing of cur is a C, plain C); false, for a union, the members that are not, nil when none can
+// be ruled out. An untyped x is a C when true and unknown when false, as before.
+func isAFacts(cur, t Type) (pos, neg Type) {
+	tc := classOf(t)
+	if tc == nil || len(t.(TClass).Args) > 0 {
+		return t, nil
+	}
+	members := []Type{stripOpt(cur)}
+	if u, ok := stripOpt(cur).(TUnion); ok {
+		members = u.Members
+	}
+	var in, out []Type
+	for _, mem := range members {
+		mc := classOf(mem)
+		switch {
+		case isNil(mem):
+			out = append(out, mem)
+		case mc != nil && mc.isSubclassOf(tc):
+			in = append(in, mem)
+		case mc != nil && tc.isSubclassOf(mc):
+			in = append(in, t)
+			out = append(out, mem)
+		default:
+			out = append(out, mem)
+		}
+	}
+	if isOpt(cur) {
+		out = append(out, TNil{})
+	}
+	pos = t
+	classless := slices.ContainsFunc(members, func(mem Type) bool { return !isNil(mem) && classOf(mem) == nil }) // a tuple is an Array
+	if len(in) > 0 && !tc.IsModule && !tc.universal && !classless && !slices.ContainsFunc(members, holdsAny) {   // a subclass of a member may include a module the member does not
+		pos = unionOf(in...)
+	}
+	if _, ok := stripOpt(cur).(TUnion); ok && len(out) < len(members)+boolInt(isOpt(cur)) && len(out) > 0 && !slices.ContainsFunc(out, holdsAny) {
+		neg = unionOf(out...)
+	}
+	return pos, neg
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // instanceOf is the type of an instance of the class constant n names; nil when n is not one.

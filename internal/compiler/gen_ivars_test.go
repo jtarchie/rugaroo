@@ -330,8 +330,8 @@ func TestTypeGraphTransientPair(t *testing.T) {
 }
 
 // TestTypeGraphOpenContainer: a Hash ivar iterated by a method the graph walks before the one that fills it yields
-// not-known-yet block parameters, not untyped ones; a Hash's sort_by splits its pairs and to_h rebuilds the Hash
-// (decision 524).
+// not-known-yet block parameters, not untyped ones; a Hash's sort_by splits its pairs and to_h rebuilds the Hash;
+// an is_a? on a union leaves the other members in its false branch (decisions 524, 525).
 func TestTypeGraphOpenContainer(t *testing.T) {
 	src, err := os.ReadFile("../../testdata/run/gem_lenient/badgeish.rb")
 	if err != nil {
@@ -344,6 +344,7 @@ func TestTypeGraphOpenContainer(t *testing.T) {
 	for _, want := range []string{
 		"func Badgeish_Reg_Add(self *Badgeish_Reg, name String, item *Badgeish_Item)",
 		"func Badgeish_Reg_Label(self *Badgeish_Reg, name String) String {",
+		"func Badgeish_Reg_Tag(self *Badgeish_Reg, item *Badgeish_Item) String {",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %s", want)
