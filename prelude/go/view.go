@@ -1418,6 +1418,15 @@ func rbViewEnum(recv any, elems func(any) *Array[any]) *Enumerator[any] {
 	if o, ok := rbDelegateObj(recv); ok {
 		recv = o
 	}
+	if a, ok := recv.(*Array[any]); ok { // most receivers at boot: no per-element interface call
+		return &Enumerator[any]{seq: func(yield func(any) bool) {
+			for i := 0; i < len(a.s); i++ {
+				if !yield(a.s[i]) {
+					return
+				}
+			}
+		}}
+	}
 	v, ok := recv.(rbView)
 	if !ok {
 		v = elems(recv)
