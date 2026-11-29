@@ -385,9 +385,16 @@ func refineContainer(t Type, open bool, elems [2][]Type, gem, shapes bool) Type 
 			args[i] = u // a stack of entries of several shapes (kramdown's `[tree, src, ial]` and `[tree, text_type]`)
 			continue
 		}
+		if len(typed) == 0 && len(elems[i]) > 0 && i == 0 && len(args) == 2 && !slices.ContainsFunc(elems[i], func(t Type) bool { return !isAny(stripOpt(t)) }) {
+			args[i] = TAny{} // every key stored is untyped: the keys stay untyped, which says nothing against typing the values
+			continue
+		}
 		if args[i] = joinOrAny(typed); len(typed) == 0 || holdsAny(args[i]) {
 			return nil
 		}
+	}
+	if slices.IndexFunc(args, func(t Type) bool { return !isAny(t) }) < 0 {
+		return nil
 	}
 	if isOpt(t) { // a container ivar a gem resets to nil stays optional (decision 410)
 		return TOpt{Elem: TClass{C: c.C, Args: args}}

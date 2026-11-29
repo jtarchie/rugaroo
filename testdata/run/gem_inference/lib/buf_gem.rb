@@ -24,7 +24,26 @@ class BufGem
     @name = name.to_s
     @source = nil
     @first_line = first_line
+    @line_index_for_position = {}
     self.source = source if source
+  end
+
+  #: (untyped) -> untyped
+  def line_for_position(position)
+    line_index_for_position(position) + @first_line
+  end
+
+  def line_index_for_position(position)
+    @line_index_for_position[position] || begin
+      index = line_begins.bsearch_index { |b| position < b } || line_begins.size
+      index -= 1
+      @line_index_for_position[position] = index unless @line_index_for_position.frozen?
+      index
+    end
+  end
+
+  def line_begins
+    @line_begins ||= [0] + @source.each_char.with_index.select { |c, _| c == "\n" }.map { |_, i| i + 1 }
   end
 
   def source

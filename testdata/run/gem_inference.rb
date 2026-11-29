@@ -25,6 +25,7 @@ puts CycLexer.new.advance(30_000)
 
 buffer = BufGem.new("x.rb", source: "puts 1\r\nputs 2\n")
 puts buffer.source.size
+puts [0, 5, 7, 12, 7].map { |pos| buffer.line_for_position(pos) }.join(",")
 
 text = "hello world 12345 Ruby to Go\n" * 200
 total = 0

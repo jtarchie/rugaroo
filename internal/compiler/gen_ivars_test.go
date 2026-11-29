@@ -33,6 +33,20 @@ func TestIncluderClassWritesAnyForm(t *testing.T) {
 	}
 }
 
+// A cache Hash keyed by untyped positions keeps its Integer values typed, so `cache[k] || compute` is an Integer (decision 533).
+func TestUntypedKeyHashIvarTyped(t *testing.T) {
+	gem := "class Buf\n  def initialize\n    @cache = {}\n  end\n\n  #: (untyped) -> untyped\n  def line(pos)\n    index(pos) + 1\n  end\n\n  def index(pos)\n    @cache[pos] || begin\n      i = pos.to_s.size - 1\n      @cache[pos] = i\n      i\n    end\n  end\nend\n"
+	out, err := compileGemApp(t, map[string]string{"buf.rb": gem}, "require \"buf\"\nb = Buf.new\nputs b.line(10)\nputs b.line(\"ab\")\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"cache *Hash[any, Integer]", "func Buf_Index(self *Buf, pos any) Integer"} {
+		if !strings.Contains(strings.Join(strings.Fields(out), " "), want) {
+			t.Errorf("want %q in the generated Go", want)
+		}
+	}
+}
+
 // Values read back out of storage (kramdown's env save/restore) leave @tree to its typed writes; an untyped return (liquid's Cycle @name) still declares untyped (decision 392).
 func TestStoredIvarTyped(t *testing.T) {
 	gem := `class Node
