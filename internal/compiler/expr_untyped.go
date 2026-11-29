@@ -905,7 +905,7 @@ func (f *fctx) genSend(n parser.Node, recv expr, name string, args []parser.Node
 			spread, fn, f.coerce(n, recv, TAny{}), how, tail), typ: TAny{}}
 	}
 	nameExpr := f.genExpr(args[0], nil)
-	codes := []string{f.coerce(n, recv, TAny{}), "rbConstName(" + f.coerce(args[0], nameExpr, TAny{}) + ")", how}
+	codes := []string{f.coerce(n, recv, TAny{}), f.constName(args[0], nameExpr), how}
 	if spread, ok := f.anySpread(args[1:]); ok { // `send(m, state, *args)`
 		if blockArg != "" {
 			spread = "append(" + spread + ", " + blockArg + ")"
@@ -1070,7 +1070,7 @@ func (f *fctx) genDynRespondTo(n parser.Node, recv expr, args []parser.Node) exp
 		f.noteDynAll()
 	}
 	nameExpr := f.genExpr(args[0], nil)
-	return expr{code: fn + "(" + r + ", rbConstName(" + f.coerce(args[0], nameExpr, TAny{}) + "), " + includeAll() + ")", typ: f.cls("Boolean")}
+	return expr{code: fn + "(" + r + ", " + f.constName(args[0], nameExpr) + ", " + includeAll() + ")", typ: f.cls("Boolean")}
 }
 
 // sendOnClasses are the classes a computed send or respond_to? on a receiver of type t can be scoped to (decision
@@ -1320,7 +1320,7 @@ func (f *fctx) sendSwitch(n parser.Node, recv expr, on []*Class, args []parser.N
 	pinned := f.pinArgs(args, len(args))
 	nameExpr := f.genExpr(pinned[0], nil)
 	key := f.newTmp()
-	f.emit("%s := rbConstName(%s)", key, f.coerce(args[0], nameExpr, TAny{}))
+	f.emit("%s := %s", key, f.constName(args[0], nameExpr))
 	tmp := f.newTmp()
 	goT := f.c.goType(res)
 	if strings.TrimLeft(goT, "*") == "" { // arms answering only nil
