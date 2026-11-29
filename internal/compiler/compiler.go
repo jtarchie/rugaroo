@@ -291,6 +291,9 @@ type refineState struct {
 	dryTry              bool                      // inside a refineIvars try (not its untyped baseline)
 	baseFailed          map[*Method]bool          // gem methods that fail in refineIvars' untyped baseline: their failure vetoes nothing
 	widenPending        map[pendingKey]Type       // noteWidenPending's parameters (decision 444)
+	aliasErrs           []compileError            // container copies a callee may write to or keep (decision 526): errors once the pass stands
+	heldMemo            map[string]bool           // paramHeld's answers
+	pendingMethods      map[pendingKey]*Method    // pendingMethod's index
 	widenAt             map[pendingKey]string     // RUGAROO_TIMING: the call that widened each
 	retWalked           map[*Method]bool          // a round's methods whose return walk recorded their uses, so collectUses does not emit them (decision 491)
 	retUses             map[pendingKey][]paramUse // the round's uses: those of the return walks that counted, then collectUses' emissions
@@ -598,6 +601,9 @@ func (c *Compiler) redo(opts *options) error {
 	}
 	if c.graphRepair(opts) {
 		return errGraphRepair
+	}
+	if len(c.aliasErrs) > 0 { // only a pass that stands: a widened parameter may take the copy away (decision 526)
+		return c.aliasErrs[0]
 	}
 	return nil
 }

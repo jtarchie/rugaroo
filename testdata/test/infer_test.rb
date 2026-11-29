@@ -840,3 +840,64 @@ module InferTests
     end
   end
 end
+
+# A container holding untyped reaches its callee as itself, not as a converted copy or a union missing a member (decision 526).
+def infer_alias_store(h, k, v)
+  h[k] = v
+end
+
+def infer_alias_push(xs, v)
+  xs << v
+end
+
+def infer_alias_texts(xs)
+  xs.map { |x| x.to_s }
+end
+
+module InferTests
+  class AliasMark
+  end
+
+  class AliasBox
+    attr_reader :items
+
+    def initialize
+      @items = []
+      @items << 1
+      @items << "s"
+    end
+  end
+
+  class AliasArgTest < Minitest::Test
+    def test_hash_written_through_a_parameter
+      h = {}
+      h["x"] = "str"
+      h["y"] = AliasMark
+      infer_alias_store(h, "z", AliasMark)
+      infer_alias_store(h, "w", "late")
+      assert_equal [4, "late"], [h.size, h["w"]]
+      o = {}
+      o[:a] = 1
+      o[:b] = "s"
+      infer_alias_store(o, :k, 1)
+      infer_alias_store({ z: 2 }, :k, 3)
+      assert_equal({ a: 1, b: "s", k: 1 }, o)
+    end
+
+    def test_ivar_array_written_through_a_parameter
+      b = AliasBox.new
+      infer_alias_push(b.items, 3)
+      infer_alias_push([1, 2], 4)
+      assert_equal [1, "s", 3], b.items
+    end
+
+    def test_untyped_element_reaches_a_union_parameter
+      ys = []
+      ys << 1
+      ys << "two"
+      ys << AliasMark
+      assert_equal ["1", "s", "a", "2.5", ""], infer_alias_texts([1, "s", :a, 2.5, nil])
+      assert_equal ["1", "two", "InferTests::AliasMark"], infer_alias_texts(ys)
+    end
+  end
+end

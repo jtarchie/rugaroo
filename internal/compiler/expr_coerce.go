@@ -478,7 +478,9 @@ func (f *fctx) coerceArg(n parser.Node, a expr, p Param, env map[string]Type) st
 			defer func() { f.convSite = saved }()
 		}
 		f.noteWidenPending(n, a, p)
-		return f.coercePending(p, func() string { q := p; q.Pending = ""; return f.coerceArg(n, a, q, env) })
+		code := f.coercePending(p, func() string { q := p; q.Pending = ""; return f.coerceArg(n, a, q, env) })
+		f.noteArgCopy(n, a, p, code)
+		return code
 	}
 	if p.Want != nil && !isAny(a.typ) {
 		f.probe(func() { f.coerce(n, a, subst(p.Want, env)) }) // for its compile errors only: its statements (a tuple's temporary) would run the argument twice
@@ -642,7 +644,11 @@ func (f *fctx) coerceToOpt(n parser.Node, e expr, to TOpt) string {
 // that does not fit. The parameter becomes the untyped container and the final pass runs again (decision 444).
 func (f *fctx) noteWidenPending(n parser.Node, a expr, p Param) {
 	c := f.c
-	if c.round || c.infer == nil || c.inDryRun || f.discover || f.probeDepth > 0 || !f.lenient() {
+	if c.round || c.infer == nil || c.inDryRun || f.discover || f.probeDepth > 0 {
+		return
+	}
+	if !f.lenient() {
+		f.widenUserContainer(n, a, p)
 		return
 	}
 	if len(c.retStack) > 0 { // a return-inference walk: a recursive gem callee's return is untyped there until the outer walk types it (Buffer#line_begins, decision 512)
@@ -683,6 +689,37 @@ func (f *fctx) noteWidenPending(n parser.Node, a expr, p Param) {
 	var t Type = ac
 	if isOpt(p.Type) {
 		t = TOpt{Elem: ac}
+	}
+	c.widenParam(p.Pending, t)
+}
+
+// widenUserContainer: converting a caller's container that holds untyped is a copy the callee's writes never reach (decision 526).
+func (f *fctx) widenUserContainer(n parser.Node, a expr, p Param) {
+	c := f.c
+	if f.pass != 2 || len(c.retStack) > 0 { // an earlier pass's locals, and a return walk's callee returns, are provisional (decision 512)
+		return
+	}
+	pc, ok := stripOpt(p.Type).(TClass)
+	ac, ok2 := stripOpt(a.typ).(TClass)
+	if !ok || !ok2 || pc.C != ac.C || len(pc.Args) == 0 || len(pc.Args) != len(ac.Args) || !holdsAny(ac) || typeEq(pc, ac) {
+		return
+	}
+	args := slices.Clone(pc.Args)
+	for i, t := range ac.Args {
+		if holdsAny(t) {
+			args[i] = t
+		}
+	}
+	var t Type = TClass{C: pc.C, Args: args}
+	if typeEq(t, pc) {
+		return
+	}
+	if !c.widenChain { // no pass left to widen in: the copy stays, so it is an error
+		pn := strings.TrimLeft(p.Name, "*&")
+		c.aliasErrs = append(c.aliasErrs, compileError{pos: srcPos{f.f, f.f.shownLine(n.GetLocation().StartOffset)}, msg: fmt.Sprintf("%s is passed where %s is %s, a converted copy: annotate the parameter (`# @rbs %s: %s`)", a.typ, pn, p.Type, pn, t)})
+	}
+	if isOpt(p.Type) {
+		t = TOpt{Elem: t}
 	}
 	c.widenParam(p.Pending, t)
 }

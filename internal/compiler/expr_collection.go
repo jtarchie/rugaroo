@@ -116,6 +116,10 @@ func (f *fctx) splatToArray(el parser.Node, sp *parser.SplatNode, e expr) expr {
 			f.emit("%s.s = append(%s.s, (%s).s...)", out, out, f.coerce(el, a, at))
 			f.indent--
 		}
+		if slices.ContainsFunc(u.Members, isNil) {
+			f.emit("case nil:") // nil spreads as nothing
+		}
+		f.unionMiss(sw, u)
 		f.emit("}")
 		return expr{code: out, typ: at}
 	}

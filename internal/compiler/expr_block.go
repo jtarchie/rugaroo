@@ -528,6 +528,11 @@ func (f *fctx) bindTupleUnionParams(n parser.Node, names blockParams, tts []TTup
 			}
 			f.indent--
 		}
+		ms := make([]Type, len(tts))
+		for i, tt := range tts {
+			ms[i] = tt
+		}
+		f.unionMiss(t, TUnion{Members: ms})
 		f.emit("}")
 		for _, v := range vars {
 			f.noteUnused(v)
@@ -1163,6 +1168,7 @@ func (f *fctx) genUnionIterCall(n *parser.CallNode, u TUnion, t tail) bool {
 		f.indent--
 		f.leaveBlock(saved)
 	}
+	f.unionMiss(sw, u)
 	f.switches--
 	f.emit("}")
 	if t.kind != tailNone {

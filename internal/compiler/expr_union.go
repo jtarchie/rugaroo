@@ -268,12 +268,19 @@ func (f *fctx) unionSwitch(n parser.Node, subj string, u TUnion, arm func(m Type
 		f.indent--
 		f.leaveBlock(saved)
 	}
+	f.unionMiss(sw, u)
 	f.switches--
 	f.emit("}")
 	if tmp == "" {
 		return expr{typ: TVoid{}, done: true}
 	}
 	return expr{code: tmp, typ: res}
+}
+
+// unionMiss: an untyped container's element under a signature's union can be of no member; it raises as rbAs does, never the zero value (decision 526).
+func (f *fctx) unionMiss(sw string, u Type) {
+	f.emit("default:")
+	f.emit("\tpanic(rbConvError(%s, %q))", sw, u.String())
 }
 
 // attempt runs gen as it is emitted, unless it fails to compile: then what

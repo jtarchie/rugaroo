@@ -76,6 +76,19 @@ func (f *fctx) noteCodegen(n parser.Node, e expr, to Type, code string) {
 	if seen := c.graphSeen(); seen != nil {
 		l += f.graphSide(seen, n, site)
 	}
+	if k, ok := strings.CutPrefix(site, "arg "); ok && kind == "copy" { // decision 526: whether the callee may see the copy's writes go missing
+		h := "read"
+		m := c.pendingMethod(pendingKey(k))
+		switch {
+		case deepCopy(e.typ, to):
+			h = "deep"
+		case m == nil:
+			h = "unknown"
+		case c.paramHeld(m, strings.TrimLeft(m.paramName(pendingKey(k)), "*&")):
+			h = "held"
+		}
+		l += "\tH=" + h
+	}
 	c.codegen.sites[l] = codegenSite{kind: kind, line: l, m: f.m, fn: fn}
 }
 

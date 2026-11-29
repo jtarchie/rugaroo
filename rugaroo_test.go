@@ -1689,6 +1689,30 @@ p h.pop
 	}
 }
 
+// TestUnionSwitchMiss checks decision 526's default arm, which MRI cannot: a signature's union over an untyped container's element of no member raises, where the switch fell through to an empty String.
+func TestUnionSwitchMiss(t *testing.T) {
+	requireToolchain(t)
+	t.Parallel()
+	gen := transpile(t, "union_miss.rb", []byte(`class Mark
+end
+
+# @rbs xs: Array[Integer | String]
+# @rbs return: void
+def show(xs)
+  xs.each { |x| puts x.to_s }
+end
+
+ys = []
+ys << 1
+ys << Mark
+show(ys)
+`))
+	got := binOutput(t, gen, progIO{}, goBuild(t, gen, "-l"), nil)
+	if got.Stdout != "1\n" || got.Code != 1 || !strings.Contains(got.Stderr, "no implicit conversion of Class into Integer | String (TypeError)") {
+		t.Errorf("exit %d, stdout %q, stderr %q", got.Code, got.Stdout, got.Stderr)
+	}
+}
+
 // TestIvarCyclesTyped checks decision 383's typing, which minitest cannot see: an ivar typed only through a call whose
 // parameter it types, a class body's unannotated `@levar = 1`, and counters bumped through their attr writers
 // (`l.score += n`, decision 394) compile with no dynamic call.

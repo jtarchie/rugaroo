@@ -28,3 +28,13 @@ def takes_int(n) = n + 1
 def wrap(x) = takes_int(x)
 p wrap(1)
 p wrap("a")
+-- copy_to_held_param.rb --
+# error: main.rb:7: Array[Integer] passed to add_nil(xs), typed Array[Integer?] from its calls, would be a converted copy that add_nil may change or keep
+# decision 526: MRI appends to a itself; a copy would lose the write
+def add_nil(xs)
+  xs << nil
+end
+a = [1]
+add_nil(a)
+add_nil([2, nil])
+p a

@@ -550,6 +550,7 @@ func (f *fctx) destructureUnion(n parser.Node, v expr, u TUnion, lefts []parser.
 			}
 		}
 	}
+	f.unionMiss(sw, u)
 	f.emit("}")
 	for i, l := range lefts {
 		f.assignTarget(l, flatOpt(expr{code: vars[i], typ: ts[i]}))
