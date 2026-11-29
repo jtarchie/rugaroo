@@ -49,6 +49,9 @@ func (idx *rbKeyIndex[K]) find(k K) (key K, h uint64, byValue bool) {
 		}
 		return k, h, true
 	}
+	if a, ok := any(&k).(*any); ok && rbPlainAnyKey(a) { // an untyped Integer, Symbol, true/false or nil, or a box of one: Go's == is eql?, so it is its own key and never bucketed (decision 527)
+		return k, 0, false
+	}
 	if h, byValue = rbValueKey(k); !byValue {
 		return k, 0, false
 	}
@@ -71,7 +74,31 @@ func rbIdxHash[K comparable](k K) (uint64, bool) {
 	if p, ok := any(&k).(**String); ok && *p != nil {
 		return uint64((**p).Hash()), true
 	}
+	if a, ok := any(&k).(*any); ok && rbPlainKind(*a) {
+		return 0, false
+	}
 	return rbValueKey(k)
+}
+
+// rbPlainKind: kinds rbPlainKey trusts Go's == for, less Float (-0.0, NaN) and String (its box holds a mutable String).
+func rbPlainKind(v any) bool {
+	switch v.(type) {
+	case nil, Integer, Symbol, Boolean:
+		return true
+	}
+	return false
+}
+
+// rbPlainAnyKey unboxes a box of a plain value in place, so `Integer?` 1 and 1 are one key whichever came first.
+func rbPlainAnyKey(a *any) bool {
+	if rbPlainKind(*a) {
+		return true
+	}
+	if p, ok := rbKeyUnbox(*a); ok && rbPlainKind(p) {
+		*a = p
+		return true
+	}
+	return false
 }
 
 func (idx *rbKeyIndex[K]) add(k K, h uint64) {

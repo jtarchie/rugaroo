@@ -2851,3 +2851,52 @@ module HashTests
     end
   end
 end
+
+#: (untyped) -> untyped
+def hash_untyped(v) = v
+
+#: (bool) -> Integer?
+def hash_opt_int(b) = b ? 5 : nil
+
+module HashTests
+  # Untyped Integer, Symbol, true/false and nil keys are their own keys, and an Integer? box is the Integer it holds (decision 527)
+  class HashPlainUntypedKeyTest < Minitest::Test
+    def test_boxed_then_plain_and_back
+      h = hash_untyped({})
+      h[hash_opt_int(true)] = :boxed
+      assert_equal :boxed, h[5]
+      h[5] = :plain
+      assert_equal [[5, :plain]], h.to_a
+      g = hash_untyped({})
+      g[5] = :plain
+      assert_equal :plain, g[hash_opt_int(true)]
+      g[hash_opt_int(false)] = :nil
+      assert_equal [:nil, 2], [g[nil], g.size]
+    end
+
+    def test_plain_kinds_stay_apart
+      h = hash_untyped({})
+      [1, 1.0, :a, "a", true, nil, [1], [1.0]].each_with_index { |k, i| h[k] = i }
+      assert_equal 8, h.size
+      assert_equal [0, 1, 2, 3, 4, 5, 6], [h[1], h[1.0], h[:a], h["a"], h[true], h[nil], h[[1]]]
+      assert_equal 6, h[[1].dup]
+    end
+
+    def test_delete_then_add_and_many_keys
+      h = hash_untyped({})
+      40.times { |i| h[i] = i * 2 }
+      h.delete(7)
+      h.delete(:none)
+      h[7] = :back
+      assert_equal [40, :back, 78], [h.size, h[7], h[39]]
+      assert_equal [7, 39], [h.keys.last, h.keys[-2]]
+    end
+
+    def test_uniq_and_tally_on_mixed
+      xs = hash_untyped([1, 1.0, :a, :a, nil, nil, [1], [1], 300, 300])
+      assert_equal [1, 1.0, :a, nil, [1], 300], xs.uniq
+      assert_equal({ 1 => 1, 1.0 => 1, a: 2, nil => 2, [1] => 2, 300 => 2 }, xs.tally)
+      assert_equal [1.0, nil, nil], xs - [1, :a, [1], 300]
+    end
+  end
+end
