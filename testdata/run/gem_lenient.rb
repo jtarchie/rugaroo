@@ -65,6 +65,7 @@ require "narrowish"
 require "restish"
 require "splatish"
 require "ivarownish"
+require "lineish"
 p Foo::ORDERINGS
 p Foo::FLAGS
 p Foo::RETURN_IN_ORDER
@@ -291,3 +292,5 @@ p Restish.new(true).pick, Restish.new(false).pick, Restish.new(true).split(%w[a 
 p Splatish.new.direct, Splatcall.new.run([Splatish.new, 1].first, ["y"]), Splatcall.new.run([Splatish.new, 1].first, ["y", "!"])
 # sibling subclasses of a base that never names @builder own one field each (Racc::Parser's parsers)
 p Ivarown.new.run("a"), Ivarother.new.run(:b), Ivarown.new.label
+# a line table built from a typed literal and untyped pushes reaches a private method by value, not a copy (Parser::Source::Buffer#bsearch)
+p Lineish.demo([+"ab\ncd\nef", 1].first)

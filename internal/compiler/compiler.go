@@ -291,6 +291,7 @@ type refineState struct {
 	dryTry              bool                      // inside a refineIvars try (not its untyped baseline)
 	baseFailed          map[*Method]bool          // gem methods that fail in refineIvars' untyped baseline: their failure vetoes nothing
 	widenPending        map[pendingKey]Type       // noteWidenPending's parameters (decision 444)
+	widenAt             map[pendingKey]string     // RUGAROO_TIMING: the call that widened each
 	retWalked           map[*Method]bool          // a round's methods whose return walk recorded their uses, so collectUses does not emit them (decision 491)
 	retUses             map[pendingKey][]paramUse // the round's uses: those of the return walks that counted, then collectUses' emissions
 	retStack            []*Method                 // the methods whose returns are being inferred, innermost last
@@ -654,7 +655,7 @@ func (c *Compiler) widenRedo(opts *options) bool {
 	if opts.env.Timing {
 		fmt.Fprintf(os.Stderr, "rugaroo: final pass again: %d parameters widened to an untyped container\n", len(c.widenPending))
 		for _, k := range slices.Sorted(maps.Keys(c.widenPending)) {
-			fmt.Fprintf(os.Stderr, "rugaroo: final pass again: %s is %s\n", k, typeString(c.widenPending[k]))
+			fmt.Fprintf(os.Stderr, "rugaroo: final pass again: %s is %s (%s)\n", k, typeString(c.widenPending[k]), c.widenAt[k])
 		}
 	}
 	return true
@@ -892,9 +893,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.relinkOverrides()
 	tick("infer")
 	c.goFuncs = map[string]goFunc{}
-	if c.env.CodegenCheck {
-		c.codegen = &codegenCheck{sites: map[string]codegenSite{}}
-	}
+	c.codegen = newCodegenCheck(c.env)
 	c.emitProgram()
 	opts.goFuncs = c.goFuncs
 	if len(c.kept) > 0 {
@@ -918,9 +917,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	if c.env.UntypedReport != "" {
 		opts.whyReport = c.untypedReport()
 	}
-	if c.codegen != nil && ferr == nil {
-		c.codegen.report(formatted)
-	}
+	c.codegen.report(formatted, ferr)
 	if errors.Is(ferr, errPruneIncomplete) {
 		return nil, ferr
 	}

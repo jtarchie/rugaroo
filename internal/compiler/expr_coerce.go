@@ -477,7 +477,7 @@ func (f *fctx) coerceArg(n parser.Node, a expr, p Param, env map[string]Type) st
 			f.convSite = argSite(p)
 			defer func() { f.convSite = saved }()
 		}
-		f.noteWidenPending(a, p)
+		f.noteWidenPending(n, a, p)
 		return f.coercePending(p, func() string { q := p; q.Pending = ""; return f.coerceArg(n, a, q, env) })
 	}
 	if p.Want != nil && !isAny(a.typ) {
@@ -640,10 +640,23 @@ func (f *fctx) coerceToOpt(n parser.Node, e expr, to TOpt) string {
 // Hash[Symbol, Boolean] in every round and is untyped in the final pass, which sees every store), so the parameter took a
 // type its caller does not have, and the call would convert the Hash at run time: a copy that raises on the first value
 // that does not fit. The parameter becomes the untyped container and the final pass runs again (decision 444).
-func (f *fctx) noteWidenPending(a expr, p Param) {
+func (f *fctx) noteWidenPending(n parser.Node, a expr, p Param) {
 	c := f.c
 	if c.round || c.infer == nil || c.inDryRun || f.discover || f.probeDepth > 0 || !f.lenient() {
 		return
+	}
+	if len(c.retStack) > 0 { // a return-inference walk: a recursive gem callee's return is untyped there until the outer walk types it (Buffer#line_begins, decision 512)
+		return
+	}
+	if c.env.Timing && n != nil { // which call widened it, for the final-pass-again lines
+		defer func() {
+			if _, ok := c.widenPending[p.Pending]; ok && c.widenAt[p.Pending] == "" {
+				if c.widenAt == nil {
+					c.widenAt = map[pendingKey]string{}
+				}
+				c.widenAt[p.Pending] = fmt.Sprintf("%s:%d passes %s", f.f.Name, f.f.shownLine(n.GetLocation().StartOffset), typeString(a.typ))
+			}
+		}()
 	}
 	pc, ok := stripOpt(p.Type).(TClass)
 	if ok && isAny(a.typ) && c.typedContainer(pc) {

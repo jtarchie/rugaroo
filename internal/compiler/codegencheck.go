@@ -102,8 +102,18 @@ func (c *Compiler) convKind(e expr, to Type, code string) string {
 	return "other"
 }
 
+func newCodegenCheck(env envConfig) *codegenCheck {
+	if !env.CodegenCheck {
+		return nil
+	}
+	return &codegenCheck{sites: map[string]codegenSite{}}
+}
+
 // report skips sites in functions the pruner dropped or stubbed: they never run.
-func (k *codegenCheck) report(formatted []byte) {
+func (k *codegenCheck) report(formatted []byte, err error) {
+	if k == nil || err != nil {
+		return
+	}
 	src := string(formatted)
 	kept := map[string]map[string]int{}
 	var lines []string

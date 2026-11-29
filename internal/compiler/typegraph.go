@@ -700,13 +700,14 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 		if m.Owner != nil {
 			g.flow(ivarSlot(m.Owner, n.Name), v)
 			g.assigned(n.Name, nil, nil)
+			return g.ivarWritten(m.Owner, n.Name, v, v)
 		}
 		return v
 	case *parser.InstanceVariableOrWriteNode:
 		v := g.eval(m, n.Value)
 		if m.Owner != nil {
 			g.flow(ivarSlot(m.Owner, n.Name), v)
-			return g.read(ivarSlot(m.Owner, n.Name))
+			return g.ivarWritten(m.Owner, n.Name, g.read(ivarSlot(m.Owner, n.Name)), v)
 		}
 		return v
 	case *parser.InstanceVariableReadNode:
@@ -922,7 +923,7 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 		v := g.eval(m, n.Value)
 		if m.Owner != nil {
 			g.flow(ivarSlot(m.Owner, n.Name), v)
-			return g.read(ivarSlot(m.Owner, n.Name))
+			return g.ivarWritten(m.Owner, n.Name, g.read(ivarSlot(m.Owner, n.Name)), v)
 		}
 		return v
 	case *parser.RangeNode:
@@ -1400,9 +1401,14 @@ func (g *typeGraph) dynCall(m *Method, n *parser.CallNode, args []Type) {
 	if m.File == nil || !g.c.gemFile(m.File) {
 		return
 	}
+	// an explicit receiver other than self cannot reach a private method: MRI raises NoMethodError, the dispatcher rbPrivateMethod
+	_, selfRecv := n.Receiver.(*parser.SelfNode)
+	unreachable := func(cm *Method) bool { return cm.Private && n.Receiver != nil && !selfRecv && n.Name != "new" } // new reaches the private initialize
 	if si := slices.IndexFunc(callArgs(n), isSplat); si >= 0 {
 		for _, cm := range g.c.gemMethodsNamed(n.Name) {
-			g.dynSplat(cm, args, si)
+			if !unreachable(cm) {
+				g.dynSplat(cm, args, si)
+			}
 		}
 		return
 	}
@@ -1424,6 +1430,9 @@ func (g *typeGraph) dynCall(m *Method, n *parser.CallNode, args []Type) {
 		name, pos = "initialize", nilsOnly(pos)
 	}
 	for _, cm := range g.c.gemMethodsNamed(name) {
+		if unreachable(cm) {
+			continue
+		}
 		np := 0
 		rest := false
 		for _, p := range cm.Params {
@@ -2140,23 +2149,44 @@ func (g *typeGraph) fill(m *Method, n *parser.CallNode, rc TClass, env map[strin
 // ivar is an ivar's type where it is read: what was written to it, and nil unless initialize assigns it (Crystal's
 // rule and the compiler's).
 func (g *typeGraph) ivar(cls *Class, name string) Type {
-	if iv := g.c.findIvar(cls, name); iv != nil && iv.Type != nil && !holdsAny(iv.Type) && complete(iv.Type) { // a container discovery left open is the graph's to fill
-		// discovery ran before any parameter was typed: what the graph sees written joins in, unless the graph's own
-		// view is the weaker one (an untyped part discovery knows better)
-		s := g.read(ivarSlot(cls, name))
-		if g.read("sw:"+ivarSlot(cls, name)) != nil { // a computed send may be its attr writer: untyped
-			return TAny{}
-		}
-		if s == nil || holdsAny(s) || holdsUnknown(s) {
-			return iv.Type
-		}
-		return tgJoin(iv.Type, s)
+	if t := g.declaredIvar(cls, name); t != nil {
+		return t
 	}
 	t := g.read(ivarSlot(cls, name))
 	if t == nil || isAny(t) || isOpt(t) || isNil(t) || g.setInInit(cls, name) {
 		return t
 	}
 	return optOf(t)
+}
+
+// declaredIvar is the ivar's type where code generation declared it, nil where the graph's slot is the type.
+func (g *typeGraph) declaredIvar(cls *Class, name string) Type {
+	iv := g.c.findIvar(cls, name)
+	if iv == nil || iv.Type == nil || holdsAny(iv.Type) || !complete(iv.Type) { // a container discovery left open is the graph's to fill
+		return nil
+	}
+	// discovery ran before any parameter was typed: what the graph sees written joins in, unless the graph's own
+	// view is the weaker one (an untyped part discovery knows better)
+	s := g.read(ivarSlot(cls, name))
+	if g.read("sw:"+ivarSlot(cls, name)) != nil { // a computed send may be its attr writer: untyped
+		return TAny{}
+	}
+	if s == nil || holdsAny(s) || holdsUnknown(s) {
+		return iv.Type
+	}
+	return tgJoin(iv.Type, s)
+}
+
+// ivarWritten: codegen converts the stored value to a declared ivar's type and the expression is the ivar, so callers see that type, non-nil when what was stored is (expr_vars.go's ivarWritten; decision 512).
+func (g *typeGraph) ivarWritten(cls *Class, name string, def, stored Type) Type {
+	t := g.declaredIvar(cls, name)
+	if t == nil || isAny(t) {
+		return def
+	}
+	if stored != nil && !isOpt(stored) && !isNil(stored) && !isAny(stored) {
+		return stripOpt(t)
+	}
+	return t
 }
 
 func (g *typeGraph) setInInit(cls *Class, name string) bool {

@@ -265,3 +265,20 @@ func TestTypeGraphIvarOwner(t *testing.T) {
 		t.Error("Ivarbld#wrap's parameter is not a String")
 	}
 }
+
+func TestTypeGraphIvarWriteValue(t *testing.T) {
+	src, err := os.ReadFile("../../testdata/run/gem_lenient/lineish.rb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := compileGemApp(t, map[string]string{"lineish.rb": string(src)}, "require \"lineish\"\np Lineish.demo([+\"ab\\ncd\", 1].first)\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "return Lineish_Buf_Bsearch(self, Lineish_Buf_LineBegins(self), position)") {
+		t.Error("Buf#line_for converts the line table where it passes it to bsearch")
+	}
+	if !strings.Contains(out, "func Lineish_Buf_Bsearch(self *Lineish_Buf, line_begins *Array[Integer], position Integer) Integer {") {
+		t.Error("Buf#bsearch's parameters are not typed (Coll's dynamic bsearch reaches the private method)")
+	}
+}
