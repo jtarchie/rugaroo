@@ -15,13 +15,16 @@ func (f *fctx) dynEach(n parser.Node, recv expr, b *parser.BlockNode) expr {
 	f.c.dynEach = true
 	if k == 0 { // liquid's `@input.each { return false }`: each element runs the block, which takes none (decision 331)
 		clo := f.genClosure(n, b, &BlockSig{Ret: TVoid{}}, nil)
-		return expr{code: fmt.Sprintf("rbEachAny(%s, 1, func(_ ...any) { (%s)() })", recv.code, clo), typ: TAny{}}
+		return expr{code: fmt.Sprintf("rbEachAny1(%s, func(any) { (%s)() })", recv.code, clo), typ: TAny{}}
 	}
 	params, xs := make([]Type, k), make([]string, k) // 3+ parameters splat each element across them, as MRI's
 	for i := range k {
 		params[i], xs[i] = TAny{}, fmt.Sprintf("xs_[%d]", i)
 	}
 	clo := f.genClosure(n, b, &BlockSig{Params: params, Ret: TVoid{}}, nil)
+	if k == 1 { // the closure is a func(any) already: no []any per element (decision 529)
+		return expr{code: fmt.Sprintf("rbEachAny1(%s, %s)", recv.code, clo), typ: TAny{}}
+	}
 	return expr{code: fmt.Sprintf("rbEachAny(%s, %d, func(xs_ ...any) { (%s)(%s) })", recv.code, k, clo, strings.Join(xs, ", ")), typ: TAny{}}
 }
 

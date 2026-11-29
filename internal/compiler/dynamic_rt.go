@@ -192,6 +192,9 @@ func (c *Compiler) emitDynEach() {
 		c.w("\tdefault:\n\t\tpanic(rbNoMethod(\"each\", recv, false))\n\t}\n\treturn recv\n}\n\n")
 	}
 	c.emitDynEachV()
+	// rbEachAny1 is rbEachAny for a block of one, called with the value itself: an untyped Array's elements without rbEachAny's []any per call of the block (decision 529)
+	c.w("func rbEachAny1(recv any, blk func(any)) any {\n\tif a, ok := recv.(*Array[any]); ok {\n\t\tfor _, x := range a.s {\n\t\t\tblk(x)\n\t\t}\n\t\treturn recv\n\t}\n")
+	c.w("\treturn rbEachAny(recv, 1, func(xs ...any) { blk(xs[0]) })\n}\n\n")
 	// rbElemsAny is an untyped receiver's elements as an Array[untyped] (decision 224): an Array's own, else what its each yields
 	c.w("func rbElemsAny(recv any) *Array[any] {\n")
 	c.w("\tif o, ok := rbDelegateObj(recv); ok {\n\t\trecv = o\n\t}\n")
