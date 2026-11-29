@@ -3160,11 +3160,13 @@ func (c *Compiler) checkUnionBodies() {
 	}
 }
 
-// show is RUGAROO_TYPEGRAPH_SHOW: each type flowing into a slot whose key holds the text, with where and why.
+// show is RUGAROO_TYPEGRAPH_SHOW: each type flowing into a slot whose key holds the text (or one of `|`-separated texts), with where and why.
 func (g *typeGraph) show(k string, t Type) {
-	if show := os.Getenv("RUGAROO_TYPEGRAPH_SHOW"); show != "" && strings.Contains(k, show) && g.cur != nil {
-		fmt.Fprintf(os.Stderr, "rugaroo: typegraph flow %s <- %s in %s @%s [%s]\n", k, tgString(t), walkKey(g.cur), g.at, g.last)
+	show := os.Getenv("RUGAROO_TYPEGRAPH_SHOW")
+	if show == "" || g.cur == nil || !slices.ContainsFunc(strings.Split(show, "|"), func(s string) bool { return strings.Contains(k, s) }) {
+		return
 	}
+	fmt.Fprintf(os.Stderr, "rugaroo: typegraph flow %s <- %s in %s @%s [%s]\n", k, tgString(t), walkKey(g.cur), g.at, g.last)
 }
 
 // noteWhy gives RUGAROO_UNTYPED_REPORT the graph's reason for an untyped parameter.

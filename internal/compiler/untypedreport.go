@@ -429,7 +429,11 @@ func (c *Compiler) untypedReport() string {
 			}
 			fmt.Fprintf(&b, "      through: %s\n", strings.Join(vias[:min(3, len(vias))], ", "))
 		}
-		fmt.Fprintf(&b, "      sites: %s\n", strings.Join(e.sites[:min(3, len(e.sites))], "; "))
+		n := min(3, len(e.sites))
+		if c.env.UntypedReport != "1" { // a file lists every site, so RUGAROO_DYN_HITS counts join each to its root
+			n = len(e.sites)
+		}
+		fmt.Fprintf(&b, "      sites: %s\n", strings.Join(e.sites[:n], "; "))
 	}
 	return b.String()
 }

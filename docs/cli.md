@@ -88,7 +88,7 @@ For the compiler:
 | `RUGAROO_RBS_COLLECTION=dir` | An `rbs collection install` directory to read gem signatures from, besides a `.gem_rbs_collection/` next to the program ([decision 457](decisions/457.md)). |
 | `RUGAROO_GEM_WARNINGS=1` | Also print warnings from gem files (hidden by default, since they are not yours to fix). |
 | `RUGAROO_UNTYPED_WHY=1` | Each dynamic-call warning also names where the untyped value came from. |
-| `RUGAROO_UNTYPED_REPORT=1` | Print one report of where untyped values start: each root (a parameter, a return value, an instance variable, a signature) ranked by how many dynamic calls it is behind, with what left it untyped. `=path` writes the report to a file instead of stderr. |
+| `RUGAROO_UNTYPED_REPORT=1` | Print one report of where untyped values start: each root (a parameter, a return value, an instance variable, a signature) ranked by how many dynamic calls it is behind, with what left it untyped. `=path` writes the report to a file instead of stderr, listing every call site under its root (stderr shows three). |
 | `RUGAROO_INFER_DEBUG=1` | Show what each method's trial compile during inference could not compile. |
 | `RUGAROO_TYPEGRAPH_SHOW=text` | Print every type that flows into a parameter, local, ivar or return whose inference key contains `text`, with the method and line it came from: why a parameter got its type ([decision 504](decisions/504.md)). |
 | `RUGAROO_TYPEGRAPH_STOP=1` | Stop after the type graph is solved, before any Go is generated. With `RUGAROO_TYPEGRAPH_SHOW`, `_DUMP` or `_CHECK` it answers a typing question in seconds on a program whose compile takes minutes. |
