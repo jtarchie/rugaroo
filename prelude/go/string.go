@@ -294,11 +294,27 @@ func rbASCIIFact(s string) bool {
 	return rbStrFactOf(s, rbFactASCII).ascii
 }
 
-// rbASCIILongPrefix reports s[:e] is all ASCII for an e of rbStrFactMin or more: the whole String's cached fact first
-// (a loop slicing one large String asks again and again), then the prefix's scan. A shorter prefix is scanned where
-// it is asked, so an index near the start costs the one call it always did.
+// rbASCIIPrefix is the length of s's ASCII prefix, rbASCII's scan stopped at the first high byte.
+func rbASCIIPrefix(s string) int {
+	i := 0
+	for ; i+8 <= len(s); i += 8 {
+		w := uint64(s[i]) | uint64(s[i+1])<<8 | uint64(s[i+2])<<16 | uint64(s[i+3])<<24 | uint64(s[i+4])<<32 | uint64(s[i+5])<<40 | uint64(s[i+6])<<48 | uint64(s[i+7])<<56
+		if w&0x8080808080808080 != 0 {
+			break
+		}
+	}
+	for i < len(s) && s[i] < utf8.RuneSelf {
+		i++
+	}
+	return i
+}
+
+// rbASCIILongPrefix reports s[:e] is all ASCII for an e of rbStrFactMin or more, from the String's cached ASCII prefix:
+// a lexer slicing one large non-ASCII source at every token asks again and again, and a scan of s[:e] each time was
+// quadratic (decision 520). A shorter prefix is scanned where it is asked, so an index near the start costs the one
+// call it always did.
 func rbASCIILongPrefix(s string, e int) bool {
-	return rbASCIIFact(s) || rbASCII(s[:e])
+	return e <= rbStrFactOf(s, rbFactASCII).asciiN
 }
 
 // rbCapitalizeASCII is capitalize of an ASCII s, a new String in one allocation.

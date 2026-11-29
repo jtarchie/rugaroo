@@ -63,12 +63,13 @@ func rbReadUntil(r *bufio.Reader, want []byte) []byte {
 // rbStrFact is what MRI keeps on a String as its coderange and length: computed once for a large String, then read
 // again by every index, slice, length and match against the same bytes (decision 464).
 type rbStrFact struct {
-	p     *byte // the key: the String's data pointer and length. Holding p keeps the bytes from being reused.
-	n     int
-	level int // how much is known: rbFactASCII, then valid, then chars. An ASCII String knows all three.
-	ascii bool
-	valid bool // valid UTF-8
-	chars int  // its length in characters: bytes unless valid and not ASCII
+	p      *byte // the key: the String's data pointer and length. Holding p keeps the bytes from being reused.
+	n      int
+	level  int // how much is known: rbFactASCII, then valid, then chars. An ASCII String knows all three.
+	ascii  bool
+	asciiN int  // the length of its ASCII prefix: len(s) when ascii; a character index below it is a byte index (decision 520)
+	valid  bool // valid UTF-8
+	chars  int  // its length in characters: bytes unless valid and not ASCII
 	// idx is the byte offset of every rbIdxStride-th character of a valid, non-ASCII String (level rbFactIndex): a
 	// character index is then a short walk from the nearest one, not one from the start (decision 483).
 	idx []uint32
@@ -115,8 +116,8 @@ func rbStrFactOf(s string, level int) *rbStrFact {
 		c := *e
 		e = &c
 	} else {
-		e = &rbStrFact{p: p, n: len(s), level: rbFactASCII, chars: len(s)}
-		if e.ascii = rbASCII(s); e.ascii {
+		e = &rbStrFact{p: p, n: len(s), level: rbFactASCII, chars: len(s), asciiN: rbASCIIPrefix(s)}
+		if e.ascii = e.asciiN == len(s); e.ascii {
 			e.valid, e.level = true, rbFactChars
 		}
 	}

@@ -3066,6 +3066,64 @@ module StringTests
       assert_equal 300, base.length
     end
 
+    # an index inside a long String's ASCII prefix is a byte index; past its first multibyte character it is not (decision 520)
+    def test_ascii_prefix_then_non_ascii
+      [255, 256, 257, 1000].each do |n|
+        s = ("a" * n) + "é" + ("b" * 300) + "ü" + "c"
+        chars = s.chars
+        [0, 255, 256, n - 1, n, n + 1, n + 2, n + 300, n + 301, n + 302, n + 303].each do |k|
+          assert_equal [n, k, chars[k]], [n, k, s[k]]
+          assert_equal [n, k, chars[k, 3]&.join], [n, k, s[k, 3]]
+        end
+        assert_equal chars[n - 2..n + 2].join, s[n - 2..n + 2]
+        b = s.b
+        assert_equal [n, "\xC3".b, "\xA9".b], [n, b[n], b[n + 1]]
+        assert_equal "b" * 3, b[n + 2, 3]
+      end
+    end
+
+    #: (String) -> String
+    def str_fact_early_high(s)
+      t = s.dup
+      t.setbyte(10, 0xC3)
+      t.setbyte(11, 0xA9)
+      t
+    end
+
+    def test_ascii_prefix_after_mutation
+      s = "x" * 600
+      assert_equal "x", s[500]
+      s << "é"
+      s << ("y" * 300)
+      assert_equal ["x", "é", "y", "y"], [s[599], s[600], s[601], s[900]]
+      assert_equal "xéy", s[599, 3]
+      t = str_fact_early_high(s)
+      assert_equal ["é", "x", "x", "é", "y"], [t[10], t[11], t[598], t[599], t[600]]
+      assert_equal "xxé", t[597, 3]
+      u = "z" * 400
+      assert_equal "z", u[399]
+      u = u[0, 100].to_s + "ö" + u[101..].to_s
+      assert_equal ["ö", "z", "zzz"], [u[100], u[399], u[397, 3]]
+      v = "w" * 400
+      v = v.sub("wwwww", "wwwwwñ")
+      assert_equal ["ñ", "w", "w"], [v[5], v[400], v[6]]
+      assert_nil v[401]
+    end
+
+    # pieces read from one buffer and frozen, as prism's loader does: each frozen, its neighbours and copies not (decision 522)
+    def test_frozen_slices_of_one_buffer
+      io = StringIO.new("abcdefghij" * 3_000)
+      frozen = Array.new(2_000) { io.read(7).to_s.freeze }
+      loose = Array.new(500) { io.read(5).to_s }
+      GC.start
+      assert(frozen.all?(&:frozen?))
+      refute(loose.any?(&:frozen?))
+      refute frozen[1_000].dup.frozen?
+      refute (+frozen[3]).frozen?
+      assert_equal "abcdefg", frozen[0]
+      assert_equal %w[abcde fghij], loose.last(2)
+    end
+
     def test_threads
       s = "0123456789" * 30
       t = "é123456789" * 30
