@@ -25,6 +25,20 @@ func rbGetGoTag() unsafe.Pointer // the label slot's accessors: runtime/pprof's,
 //go:linkname rbSetGoTag runtime/pprof.runtime_setProfLabel
 func rbSetGoTag(*rbGoTag) // takes the tag's own pointer type (the same word as unsafe.Pointer), so no conversion is written
 
+//go:linkname rbFindObject runtime.findObject
+func rbFindObject(p, refBase, refOff uintptr) (base *byte, s unsafe.Pointer, objIndex uintptr) // the runtime's lookup of the heap object holding p, kept for linkname users (go.dev/issue/67401); base nil outside the heap, and a pointer, not a uintptr, so it holds the object
+
+// rbObjectBase is the start of the heap object holding the live p, else p. A weak handle is a record on the
+// object's span, in a list sorted by offset, one per distinct address: the strings prism's loader freezes are slices
+// of one serialized buffer, so a handle per slice walked a list as long as the strings frozen before it. Their
+// object's start is one handle for all, and as live as any of them (decision 522).
+func rbObjectBase(p *byte) *byte {
+	if b, _, _ := rbFindObject(uintptr(unsafe.Pointer(p)), 0, 0); b != nil { //nolint:gosec // an address to look up; p is held
+		return b
+	}
+	return p
+}
+
 // rbUntagGoroutine is a no-op here: the label slot dies with its goroutine.
 func rbUntagGoroutine() {}
 

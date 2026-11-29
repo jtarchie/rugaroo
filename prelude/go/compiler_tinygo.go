@@ -46,6 +46,9 @@ func rbGetGoTag() unsafe.Pointer {
 
 func rbSetGoTag(t *rbGoTag) { rbTinyGoTags.Store(rbTinyTask(), t) }
 
+// rbObjectBase is p: TinyGo's weak handles are not gc's per-span lists (decision 522).
+func rbObjectBase(p *byte) *byte { return p }
+
 // rbUntagGoroutine drops the ending goroutine's entry: the key keeps its task, and through it the goroutine's stack, alive.
 func rbUntagGoroutine() { rbTinyGoTags.Delete(rbTinyTask()) }
 

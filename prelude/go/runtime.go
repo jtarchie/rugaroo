@@ -1393,7 +1393,7 @@ func rbFrozenConvert() {
 			weaks := make([]weak.Pointer[byte], len(keys))
 			for k, e := range ents {
 				if e.strong {
-					weaks[k] = weak.Make(unsafe.StringData(e.s)) //nolint:gosec // its own bytes
+					weaks[k] = weak.Make(rbObjectBase(unsafe.StringData(e.s))) //nolint:gosec // its own bytes
 				}
 			}
 			sh.mu.Lock()
