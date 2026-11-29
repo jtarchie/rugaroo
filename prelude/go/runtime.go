@@ -1029,6 +1029,17 @@ func rbEq[T comparable](a, b T) Boolean {
 	return Boolean(x == y)
 }
 
+// rbEqVar: rbEq[any] boxed x per call; for these classes the prelude's == is Go's == (decision 530).
+func rbEqVar[T comparable](x T, v any) Boolean {
+	if w, ok := v.(T); ok {
+		switch any(x).(type) {
+		case Symbol, Integer, String:
+			return Boolean(x == w)
+		}
+	}
+	return rbEq[any](x, v)
+}
+
 // Hash keys, uniq and tally match by Ruby's eql?/hash. For most keys that
 // is Go ==: strings, numbers, symbols, and objects by identity. Arrays,
 // hashes, Regexps, Structs and anything else defining both eql? and hash

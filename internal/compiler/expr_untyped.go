@@ -443,7 +443,7 @@ func (f *fctx) universalCall(n parser.Node, recv expr, name string, args []parse
 		a := one(recv.typ)
 		code := "rbEq(" + recv.code + ", " + f.coerce(args[0], a, recv.typ) + ")"
 		if isAny(recv.typ) || isNil(recv.typ) || isAbstract(recv.typ) || isAny(a.typ) { // `x == v` with v untyped: Enumerable#include?
-			code = "rbEq[any](" + recv.code + ", " + f.coerce(args[0], a, TAny{}) + ")"
+			code = f.c.eqUntyped(recv.typ) + "(" + recv.code + ", " + f.coerce(args[0], a, TAny{}) + ")"
 		}
 		return expr{code: code, typ: f.cls("Boolean")}
 	case "equal?":
@@ -1479,4 +1479,32 @@ func (f *fctx) redeclareBlockLocals(block parser.Node) {
 			li.declPass = -1
 		}
 	}
+}
+
+// eqUntyped is the helper for `x == v` with v untyped: rbEqVar for an x of a type parameter, not boxed when v is its own Go type (decision 530).
+func (c *Compiler) eqUntyped(t Type) string {
+	if !isAny(t) && !isNil(t) && !isAbstract(t) && c.preludeEq() {
+		return "rbEqVar"
+	}
+	return "rbEq[any]"
+}
+
+// preludeEq reports whether Symbol, Integer and String keep the prelude's ==, which is Go's == for two of one class.
+func (c *Compiler) preludeEq() bool {
+	for _, name := range []string{"Symbol", "Integer", "String"} {
+		if k := c.classes[name]; k != nil {
+			if e := k.lookup("=="); e == nil || e.M.File == nil || !e.M.File.isPrelude() {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// constName is a send or respond_to? name as a Go string: a Symbol or String one directly, since rbConstName's untyped parameter boxed it per call (decision 532).
+func (f *fctx) constName(n parser.Node, name expr) string {
+	if c, ok := name.typ.(TClass); ok && (c.C.RubyName == "Symbol" || c.C.RubyName == "String") {
+		return "string(" + name.code + ")"
+	}
+	return "rbConstName(" + f.coerce(n, name, TAny{}) + ")"
 }
