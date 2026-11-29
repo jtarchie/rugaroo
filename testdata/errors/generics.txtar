@@ -64,3 +64,12 @@ class Best
 end
 p Best.new(3).get
 p Best.new(Object.new).get
+-- type_param_where_class.rb --
+# error: main.rb:6: T where Integer is expected
+# a method type parameter is no Integer: Go rejects the pass, MRI raises TypeError for wrap("a") at run time
+#: (Integer) -> Integer
+def takes_int(n) = n + 1
+#: [T] (T) -> Integer
+def wrap(x) = takes_int(x)
+p wrap(1)
+p wrap("a")
