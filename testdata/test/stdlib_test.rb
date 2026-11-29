@@ -1341,6 +1341,19 @@ module StdlibTests
       end)
     end
 
+    # A wildcard segment sorts only its matches and stats only to descend (decision 531): order and types as MRI's
+    def test_glob_wildcard_order
+      in_tree(lambda do
+        %w[zz.gemspec m.gemspec a.gemspec].each { |f| File.write(f, "") }
+        Dir.mkdir("d.gemspec")
+        File.symlink("a", "la")
+        assert_equal ["a.gemspec", "d.gemspec", "m.gemspec", "zz.gemspec"], Dir.glob("*.gemspec")
+        assert_equal ["a/1.rb", "a/b", "la/1.rb", "la/b"], Dir.glob("*a/*")
+        assert_equal ["a/b/", "la/b/"], Dir.glob("*a/*/")
+        assert_equal [".", ".hid"], Dir.glob(".*")
+      end)
+    end
+
     def test_dir_and_file
       in_tree(lambda do
         assert_equal ["1.rb", "b"], Dir.chdir("a") { Dir.glob("*") }

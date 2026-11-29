@@ -302,15 +302,15 @@ func rbGlobWalk(dir, prefix string, segs []string, flags int, out *[]string) {
 		rbGlobStep(p, prefix+seg, fi.IsDir(), rest, flags, out)
 		return
 	}
+	if seg != "**" {
+		rbGlobNames(dir, prefix, seg, rest, flags, out)
+		return
+	}
 	es, err := os.ReadDir(dir)
 	if err != nil {
 		return
 	}
-	dotSelf := flags&rbFnmDotmatch != 0 && flags&rbGlobDeep == 0 && len(rest) == 0
-	if seg != "**" && (strings.HasPrefix(seg, ".") || dotSelf) && rbGlobMatch(seg, ".", flags) { // a dot pattern matches `.` (never `..`), as MRI 3.1+; DOTMATCH's last `*` too, short of `**`'s depth
-		rbGlobStep(dir, prefix+".", true, rest, flags, out)
-	}
-	if seg == "**" && flags&rbFnmDotmatch != 0 && flags&rbGlobDeep == 0 && len(rest) == 1 && rbGlobMatch(rest[0], ".", flags) {
+	if flags&rbFnmDotmatch != 0 && flags&rbGlobDeep == 0 && len(rest) == 1 && rbGlobMatch(rest[0], ".", flags) {
 		*out = append(*out, prefix+".") // `a/**/*` with DOTMATCH: a/. itself, at zero depth only
 	}
 	for _, e := range es { // ReadDir sorts by name
@@ -324,25 +324,52 @@ func rbGlobWalk(dir, prefix string, segs []string, flags int, out *[]string) {
 			fi, err := os.Stat(p)
 			isDir = err == nil && fi.IsDir()
 		}
-		if seg == "**" {
-			hidden := strings.HasPrefix(name, ".") && flags&rbFnmDotmatch == 0
-			if rbGlobMatch(rest[0], name, flags) || rest[0] == "" && !hidden {
-				if rest[0] == "" {
-					if plainDir {
-						*out = append(*out, prefix+name+"/")
-					}
-				} else {
-					rbGlobStep(p, prefix+name, isDir, rest[1:], flags&^rbGlobDeep, out)
+		hidden := strings.HasPrefix(name, ".") && flags&rbFnmDotmatch == 0
+		if rbGlobMatch(rest[0], name, flags) || rest[0] == "" && !hidden {
+			if rest[0] == "" {
+				if plainDir {
+					*out = append(*out, prefix+name+"/")
 				}
+			} else {
+				rbGlobStep(p, prefix+name, isDir, rest[1:], flags&^rbGlobDeep, out)
 			}
-			if plainDir && !hidden {
-				rbGlobWalk(p, prefix+name+"/", segs, flags|rbGlobDeep, out)
-			}
-			continue
 		}
+		if plainDir && !hidden {
+			rbGlobWalk(p, prefix+name+"/", segs, flags|rbGlobDeep, out)
+		}
+	}
+}
+
+// rbGlobNames is a wildcard segment short of `**`: a large directory's listing is mostly misses, so names come unsorted, only matches are sorted, and a match is stat'ed only to descend into it (decision 531).
+func rbGlobNames(dir, prefix, seg string, rest []string, flags int, out *[]string) {
+	f, err := os.Open(dir) //nolint:gosec // the program's own glob
+	if err != nil {
+		return
+	}
+	names, err := f.Readdirnames(-1)
+	_ = f.Close()
+	if err != nil {
+		return
+	}
+	dotSelf := flags&rbFnmDotmatch != 0 && flags&rbGlobDeep == 0 && len(rest) == 0
+	if (strings.HasPrefix(seg, ".") || dotSelf) && rbGlobMatch(seg, ".", flags) { // a dot pattern matches `.` (never `..`), as MRI 3.1+; DOTMATCH's last `*` too, short of `**`'s depth
+		rbGlobStep(dir, prefix+".", true, rest, flags, out)
+	}
+	matched := names[:0]
+	for _, name := range names {
 		if rbGlobMatch(seg, name, flags) {
-			rbGlobStep(p, prefix+name, isDir, rest, flags&^rbGlobDeep, out)
+			matched = append(matched, name)
 		}
+	}
+	slices.Sort(matched)
+	for _, name := range matched {
+		p := filepath.Join(dir, name)
+		isDir := false
+		if len(rest) > 0 { // a symlink counts as what it leads to, one leading nowhere as no directory (decision 473)
+			fi, err := os.Stat(p)
+			isDir = err == nil && fi.IsDir()
+		}
+		rbGlobStep(p, prefix+name, isDir, rest, flags&^rbGlobDeep, out)
 	}
 }
 
