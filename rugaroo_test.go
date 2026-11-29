@@ -656,7 +656,7 @@ class T < Minitest::Test
   end
 end
 `)
-	out, _, err := compileSafe("main.rb", src)
+	out, _, err := compileSafe(src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -689,7 +689,7 @@ def answers(obj) = NAMES.all? { |n| obj.respond_to?(n) }
 
 p each_name(Probe.new), pass(Probe.new, :z, 4), answers(Probe.new)
 `)
-	out, _, err := compileSafe("main.rb", src)
+	out, _, err := compileSafe(src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -805,7 +805,7 @@ func TestErrors(t *testing.T) {
 				if len(wantErrs)+len(wantWarns) == 0 {
 					t.Fatal("case declares no `# error:` or `# warning:`")
 				}
-				_, warnings, err := compileSafe("main.rb", f.Data)
+				_, warnings, err := compileSafe(f.Data)
 				switch {
 				case len(wantErrs) > 0 && err == nil:
 					t.Errorf("compiled; want error %q", wantErrs)
@@ -875,8 +875,8 @@ func testExample(t *testing.T, dir, gen string) {
 
 // compileSafe is Compile with an internal compiler panic turned into an
 // error, so one bad case fails its test instead of the whole binary.
-func compileSafe(name string, src []byte) (code []byte, warnings []string, err error) {
-	return compileSafeWith(name, src, Compile)
+func compileSafe(src []byte) (code []byte, warnings []string, err error) {
+	return compileSafeWith("main.rb", src, Compile)
 }
 
 func compileSafeWith(name string, src []byte, compile func(context.Context, string, []byte, ...string) ([]byte, []string, error)) (code []byte, warnings []string, err error) {

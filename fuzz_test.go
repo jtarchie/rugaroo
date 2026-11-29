@@ -26,7 +26,7 @@ func FuzzCompile(f *testing.F) {
 		}
 	}
 	f.Fuzz(func(t *testing.T, src []byte) {
-		_, _, err := compileSafe("main.rb", src)
+		_, _, err := compileSafe(src)
 		if err != nil && (errors.Is(err, compiler.ErrInternal) || strings.HasPrefix(err.Error(), "compiler panic") || strings.Contains(err.Error(), "generated Go does not parse")) {
 			t.Fatal(err)
 		}
