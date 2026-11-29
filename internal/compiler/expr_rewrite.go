@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // genCallRewrite is a call compiled as another expression: Regexp.last_match on the caller's $~ (decision 232), a

@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 func (f *fctx) genCase(n *parser.CaseNode, t tail) {

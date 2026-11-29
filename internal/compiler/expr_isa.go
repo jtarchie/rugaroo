@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 func isIsA(n *parser.CallNode) bool {

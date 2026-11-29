@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 
 	"github.com/jtarchie/rugaroo/internal/boot"
 )
@@ -495,10 +495,10 @@ func defForwardArgs(d *parser.DefNode) (string, bool) {
 		return "", false
 	}
 	if ps.Block != nil {
-		if ps.Block.Name == nil {
+		if amperParam(ps).Name == nil {
 			return "", false
 		}
-		out = append(out, "&"+*ps.Block.Name)
+		out = append(out, "&"+*amperParam(ps).Name)
 	}
 	return strings.Join(out, ", "), true
 }

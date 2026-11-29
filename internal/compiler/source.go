@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 
 	"github.com/jtarchie/rugaroo/internal/boot"
 )
@@ -108,7 +108,9 @@ func parseFile(ctx context.Context, p *parser.Parser, name string, src []byte, o
 	for _, e := range res.Errors {
 		return nil, fmt.Errorf("%s:%d: syntax error: %s", name, f.line(e.Location.StartOffset), e.Message)
 	}
-	fillAnonForwards(f.Root)
+	if nb := fillAnonForwards(f.Root); nb != nil {
+		return nil, fmt.Errorf("%s:%d: unsupported syntax: a `&nil` parameter (Ruby 4.1)", name, f.line(nb.GetLocation().StartOffset))
+	}
 	if origin != originPrelude {
 		lowerSingletonDefs(f.Root)
 		lowerBlockParamWrites(f.Root)
@@ -303,15 +305,22 @@ const (
 	anonBlock  = "__anon_block"
 )
 
-// fillAnonForwards gives each anonymous forward (`g(*)`, `g(**)`, `g(&)`) a
-// read of its parameter's local, so later passes see ordinary arguments.
-func fillAnonForwards(n parser.Node) {
+// amperParam is ps's `&b`/`&` parameter: prism 2 types the field Node for `&nil`, which parseFile rejects.
+func amperParam(ps *parser.ParametersNode) *parser.BlockParameterNode {
+	b, _ := ps.Block.(*parser.BlockParameterNode)
+	return b
+}
+
+// fillAnonForwards gives each anonymous forward (`g(*)`, `g(**)`, `g(&)`) a read of its parameter's local, so later passes see ordinary arguments; it answers the first Ruby 4.1 `&nil` parameter, which prism 2 parses and MRI 4.0 rejects (decision 514).
+func fillAnonForwards(n parser.Node) (noBlock parser.Node) {
 	read := func(name string, loc parser.Location) parser.Node {
 		return &parser.LocalVariableReadNode{Name: name, Location: loc}
 	}
 	switch n := n.(type) {
 	case nil:
-		return
+		return nil
+	case *parser.NoBlockParameterNode:
+		return n
 	case *parser.ArgumentsNode:
 		for _, a := range n.Arguments {
 			if sp, ok := a.(*parser.SplatNode); ok && sp.Expression == nil {
@@ -334,6 +343,9 @@ func fillAnonForwards(n parser.Node) {
 		}
 	}
 	for _, ch := range n.CompactChildNodes() {
-		fillAnonForwards(ch)
+		if nb := fillAnonForwards(ch); nb != nil && noBlock == nil {
+			noBlock = nb
+		}
 	}
+	return noBlock
 }

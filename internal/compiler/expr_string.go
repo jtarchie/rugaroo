@@ -3,7 +3,7 @@ package compiler
 import (
 	"fmt"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // genMatchWrite is `/(?<year>\d+)/ =~ s`: =~ through Regexp#match, then

@@ -13,7 +13,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 
 	"github.com/jtarchie/rugaroo/internal/boot"
 )

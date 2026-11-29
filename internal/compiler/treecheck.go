@@ -8,7 +8,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // treeSums is RUGAROO_TREE_CHECK's picture of the parsed files right after the require scan: one sum per def (and one

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // edit replaces src[start:end]; removals keep their newlines so later errors' line numbers still match the file.

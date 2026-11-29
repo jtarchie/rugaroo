@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // reopenedMarker is the program's own definition of name on TrueClass, FalseClass or NilClass (`class FalseClass; def

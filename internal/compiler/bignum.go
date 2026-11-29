@@ -3,7 +3,7 @@ package compiler
 import (
 	"slices"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // --int-overflow=promote (decision 372): Bignum exists only in that mode, so the default build never reaches these.

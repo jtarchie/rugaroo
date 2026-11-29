@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // ---- blocks
@@ -1093,7 +1093,7 @@ func (f *fctx) splitBlockForward(n *parser.CallNode, t tail) bool {
 		return false
 	}
 	lv, ok := ba.Expression.(*parser.LocalVariableReadNode)
-	if !ok || f.m.Node == nil || f.m.Node.Parameters == nil || f.m.Node.Parameters.Block == nil || f.m.Node.Parameters.Block.Name == nil || *f.m.Node.Parameters.Block.Name != lv.Name {
+	if !ok || f.m.Node == nil || f.m.Node.Parameters == nil || f.m.Node.Parameters.Block == nil || amperParam(f.m.Node.Parameters).Name == nil || *amperParam(f.m.Node.Parameters).Name != lv.Name {
 		return false
 	}
 	blk := f.genExpr(lv, nil)

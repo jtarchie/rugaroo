@@ -108,7 +108,7 @@ linters:
           allow:
             - "$gostd"
             - "github.com/jtarchie/rugaroo"
-            - "github.com/danielgatis/go-ruby-prism/parser"
+            - "github.com/jtarchie/go-ruby-prism/parser"
           deny:
             - pkg: "github.com/jtarchie/rugaroo/internal"
               desc: cmd/ reaches the compiler only through the root package
@@ -119,7 +119,8 @@ linters:
             - "**/internal/compiler/**"
           allow:
             - "$gostd"
-            - "github.com/danielgatis/go-ruby-prism/parser"
+            - "github.com/jtarchie/go-ruby-prism/parser"
+            - "github.com/jtarchie/go-ruby-prism/wasm" # TestPrismWasm: the program's prism.wasm is the parser's (decision 514)
             - "github.com/tetratelabs/wazero" # the parser's compilation cache (decision 156); already its dependency
             - "github.com/jtarchie/rugaroo/internal/rbs"
             - "github.com/jtarchie/rugaroo/internal/boot" # the gem load phase at compile time (decision 161)

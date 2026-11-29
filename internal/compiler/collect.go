@@ -4,7 +4,7 @@ import (
 	"context"
 	"slices"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // collect declares the classes, modules, methods and constants of f's top-level statements (the first pass over a file).

@@ -3,7 +3,7 @@ package compiler
 import (
 	"fmt"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // Decision 389: `xs.zip(ys)` chained into a block builds no Array of pairs.

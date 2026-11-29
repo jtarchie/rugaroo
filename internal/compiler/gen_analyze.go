@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // probe runs gen without emitting, restoring the output/temp state after, even when gen panics with a compile error.

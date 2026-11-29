@@ -1,6 +1,6 @@
 package compiler
 
-import "github.com/danielgatis/go-ruby-prism/parser"
+import "github.com/jtarchie/go-ruby-prism/parser"
 
 // loopStopVar names the StopIteration a rewritten `loop` rescues; not a Ruby identifier a program can write.
 const loopStopVar = "loop_stop__"

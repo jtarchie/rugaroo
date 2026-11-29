@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // mspec decides a mock's answers at run time; one with literal answers becomes its own class here, so the compiler sees its methods (decision 179).

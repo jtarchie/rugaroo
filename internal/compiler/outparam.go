@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // outParamName is an out parameter's Go name: the *String the caller's local is reached through.

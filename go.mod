@@ -3,8 +3,8 @@ module github.com/jtarchie/rugaroo
 go 1.26.0
 
 require (
-	github.com/danielgatis/go-ruby-prism v1.3.0
 	github.com/dlclark/regexp2 v1.12.0
+	github.com/jtarchie/go-ruby-prism v1.4.0
 	github.com/tetratelabs/wazero v1.12.0
 	golang.org/x/tools v0.52.0
 )

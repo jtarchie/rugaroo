@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // Decision 509: what the walk cannot follow is Top, so a bounded name set is a proof and a site may switch over it alone.
@@ -1053,8 +1053,8 @@ func (s *sendNames) defaults(params parser.Node) {
 			s.flow(s.local(o.Name), s.ev(o.Value))
 		}
 	}
-	if ps.Block != nil && ps.Block.Name != nil {
-		s.flow(s.local(*ps.Block.Name), nval{n: snOther}) // a block is a Proc or nil, never a name
+	if ps.Block != nil && amperParam(ps).Name != nil {
+		s.flow(s.local(*amperParam(ps).Name), nval{n: snOther}) // a block is a Proc or nil, never a name
 	}
 }
 
@@ -1891,7 +1891,7 @@ func (s *sendNames) block(recv nval, name string, block parser.Node, defs []*snD
 			s.topReach(v.n, "a computed name passed as a block to "+name+" at "+s.pos(b)+" ("+v.n.why+")")
 		}
 		if rd, ok := b.Expression.(*parser.LocalVariableReadNode); ok && s.cur != nil && s.cur.node.Parameters != nil &&
-			s.cur.node.Parameters.Block != nil && s.cur.node.Parameters.Block.Name != nil && *s.cur.node.Parameters.Block.Name == rd.Name {
+			s.cur.node.Parameters.Block != nil && amperParam(s.cur.node.Parameters).Name != nil && *amperParam(s.cur.node.Parameters).Name == rd.Name {
 			s.forwardBlock(recv, name, defs, opaque)
 		}
 		return nil

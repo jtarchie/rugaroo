@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // Sorbet's types are run-time calls; rewriting them into `#:` annotations at parse time keeps the rest of the compiler Sorbet-blind (decision 196).
@@ -325,10 +325,10 @@ func (f *File) attachSig(sig *parser.CallNode, target parser.Node) {
 // sorbetBlockAlias puts the type behind a block parameter's `T.type_alias` of this file (brew's
 // `block: SearchBlockType`) in its place: an RBS block type is written out, never an alias.
 func (f *File) sorbetBlockAlias(s sigChain, d *parser.DefNode) {
-	if d.Parameters == nil || d.Parameters.Block == nil || d.Parameters.Block.Name == nil {
+	if d.Parameters == nil || d.Parameters.Block == nil || amperParam(d.Parameters).Name == nil {
 		return
 	}
-	name := *d.Parameters.Block.Name
+	name := *amperParam(d.Parameters).Name
 	if c, ok := s.params[name].(*parser.ConstantReadNode); ok && f.sorbetAliasExprs[c.Name] != nil {
 		s.params[name] = f.sorbetAliasExprs[c.Name]
 	}
@@ -383,7 +383,7 @@ func (s sigChain) methodType(d *parser.DefNode) string {
 		if r, ok := p.KeywordRest.(*parser.KeywordRestParameterNode); ok && r.Name != nil {
 			parts = append(parts, "**"+typeOf(r, *r.Name))
 		}
-		if b := p.Block; b != nil && b.Name != nil {
+		if b := amperParam(p); b != nil && b.Name != nil {
 			block = sorbetBlock(s.params[*b.Name], b)
 			used[*b.Name] = true
 		}

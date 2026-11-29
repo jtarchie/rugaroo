@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // genLambda builds a Proc value (`->(x) { }`, `lambda { |x| }`, `proc { }`)

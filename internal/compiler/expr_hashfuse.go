@@ -1,7 +1,7 @@
 package compiler
 
 import (
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // Fused `h[k] op= v` and `h[k] = (h[k] || d) op v` (decision 350): a hit updates the entry in place with one lookup; a miss keeps the unfused code for defaults, order and iteration errors.

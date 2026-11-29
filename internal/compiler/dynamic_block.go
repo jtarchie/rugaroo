@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // dynBlockable reports a block-taking method a dynamic call with a block reaches (decision 243): only names some gem

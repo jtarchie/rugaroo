@@ -42,7 +42,7 @@ s = "é"
 s.unicode_normalize!
 puts s
 -- regexp_high_escape.rb --
-# error: main.rb:2: invalid multibyte escape: /a\xff/
+# error: main.rb:2: syntax error: invalid multibyte escape: /a\xff/
 p(/a\xff/ =~ "a")
 -- force_encoding_latin1.rb --
 # warning: main.rb:2: force_encoding("ISO-8859-1") keeps the bytes and reads them as UTF-8: a String carries no encoding tag (decision 439); convert the text with encode("UTF-8", "ISO-8859-1")

@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // Spinel's ffi_* forms become the ffi gem's spelling (decision 375 compiles it) on their own line, so positions hold (decision 375).

@@ -3,7 +3,7 @@ package compiler
 import (
 	"slices"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // truthyQuiet is a value's Ruby truthiness as Go, or "" when it is always true.

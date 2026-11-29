@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // addConst records `NAME = value` declared in scope.

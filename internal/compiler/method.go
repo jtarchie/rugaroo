@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	parser "github.com/danielgatis/go-ruby-prism/parser"
+	parser "github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // methodFn reports whether t is a Method or UnboundMethod (kind), and its Proc type F when it still has one (decision 141).
@@ -556,7 +556,7 @@ func methodParams(m *Method, overloaded bool) (ps [][2]string, arity int) {
 		ps = append(ps, [2]string{"nokey", ""})
 	}
 	if pn.Block != nil {
-		ps = append(ps, [2]string{"block", name(pn.Block.Name, "&")})
+		ps = append(ps, [2]string{"block", name(amperParam(pn).Name, "&")})
 	}
 	// MRI counts the keywords as one more argument, required when any keyword is
 	if keyreq {

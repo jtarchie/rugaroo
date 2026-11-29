@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // Positional types through a `*args` forwarder, in the not-known-yet rounds (docs/research/inference-2026-11.md).

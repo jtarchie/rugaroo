@@ -4,7 +4,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // mtLitAsserts are the assertions that send a Symbol, and their typed

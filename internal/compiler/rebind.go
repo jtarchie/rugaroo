@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // rebindScan finds the statement writes of one body that may start a new version of their local (decision 507).

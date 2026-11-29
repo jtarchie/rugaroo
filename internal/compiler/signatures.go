@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 
 	"github.com/jtarchie/rugaroo/internal/rbs"
 )
@@ -291,7 +291,7 @@ func (c *Compiler) overrideYieldShape(m *Method) (int, bool, *Method, bool) {
 	if m.Owner == nil || m.File == nil || !c.gemFile(m.File) {
 		return 0, false, nil, false
 	}
-	if ps := m.Node.Parameters; ps != nil && ps.Block != nil && ps.Block.Name != nil {
+	if ps := m.Node.Parameters; ps != nil && ps.Block != nil && amperParam(ps).Name != nil {
 		// `def post(*args, &task)` keeps its block as a value (concurrent-ruby's ExecutorService#post): any arity reaches
 		// it, so it stays (*untyped) -> untyped, not an override's yield shape, which RubyExecutorService#post inherited and
 		// so passed the posted block one of its two values (decision 257)

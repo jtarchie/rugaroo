@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // Record shapes: what each Symbol key of an options Hash holds, in the not-known-yet rounds

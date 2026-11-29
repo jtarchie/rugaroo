@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // RUGAROO_UNTYPED_REPORT (debug only) ranks untypedWhy's roots by dynamic-call sites; each reason is recorded where the compiler decides it, never rebuilt afterwards, and a kind with nothing recorded says so.

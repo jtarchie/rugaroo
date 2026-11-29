@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	parser "github.com/danielgatis/go-ruby-prism/parser"
+	parser "github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // Pattern matching (decision 143): case/in, `v => pat` and `v in pat`. Each pattern is a chain of Go ifs, one per check, with the rest of the match nested in the success branch; bindings are ordinary local writes.
@@ -661,7 +661,7 @@ func (f *fctx) patFind(pm *patMatch, p *parser.FindPatternNode, subj expr, then 
 					if sp := p.Left; sp != nil && sp.Expression != nil {
 						f.genPat(pm, sp.Expression, expr{code: "rbMidSplat(" + d + ", 0, len(" + d + ".s)-" + i + ")", typ: s.arr.typ}, func(expr) {})
 					}
-					if sp, ok := p.Right.(*parser.SplatNode); ok && sp.Expression != nil {
+					if sp := p.Right; sp != nil && sp.Expression != nil {
 						f.genPat(pm, sp.Expression, expr{code: "rbMidSplat(" + d + ", " + i + "+" + strconv.Itoa(n) + ", 0)", typ: s.arr.typ}, func(expr) {})
 					}
 					f.emit("%s = true", found)

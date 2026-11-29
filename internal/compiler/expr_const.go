@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // insideClass reports code in cls's own class or instance methods (or a subclass's), where a private class method may be called.

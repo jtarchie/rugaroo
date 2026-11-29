@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 
 	"github.com/jtarchie/rugaroo/internal/rbs"
 )
@@ -435,8 +435,8 @@ func delegatorParams(m *Method) (params, args []string, ok bool) {
 	if ps == nil {
 		return nil, nil, true
 	}
-	if ps.Block != nil && ps.Block.Name != nil {
-		block = "&" + *ps.Block.Name
+	if ps.Block != nil && amperParam(ps).Name != nil {
+		block = "&" + *amperParam(ps).Name
 	}
 	for _, n := range slices.Concat(ps.Requireds, ps.Optionals) {
 		switch p := n.(type) {

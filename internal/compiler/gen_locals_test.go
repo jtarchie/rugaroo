@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	parser "github.com/danielgatis/go-ruby-prism/parser"
+	parser "github.com/jtarchie/go-ruby-prism/parser"
 )
 
 func firstBlock(n parser.Node) *parser.BlockNode {

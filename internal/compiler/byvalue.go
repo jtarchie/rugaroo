@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strconv"
 
-	parser "github.com/danielgatis/go-ruby-prism/parser"
+	parser "github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // identityNames tell MRI's one object from its copies: any of them in user or gem code keeps Data a pointer (decision 441).

@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // A gem's run-time `extend M` on an object sets a flag ivar; each def M overrides checks it first (decision 324).

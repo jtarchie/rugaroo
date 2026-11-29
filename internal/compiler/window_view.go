@@ -1,6 +1,6 @@
 package compiler
 
-import "github.com/danielgatis/go-ruby-prism/parser"
+import "github.com/jtarchie/go-ruby-prism/parser"
 
 // Decision 386: a block that provably cannot keep, mutate or hand on its window gets one Array refilled per window.
 

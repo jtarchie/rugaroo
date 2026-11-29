@@ -1,6 +1,6 @@
 package compiler
 
-import "github.com/danielgatis/go-ruby-prism/parser"
+import "github.com/jtarchie/go-ruby-prism/parser"
 
 // ---- a shift/pop an emptiness guard proves non-nil (decision 391)
 

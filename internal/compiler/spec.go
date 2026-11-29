@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // MRI builds specs with Class.new and define_method at run time; a closed world compiles them to classes and methods instead (decision 83).

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 	"github.com/jtarchie/rugaroo/internal/rbs"
 )
 
@@ -989,10 +989,10 @@ func (g *typeGraph) call(m *Method, n *parser.CallNode) Type {
 
 // blockName is the name of m's `&block` parameter, "" when it has none.
 func blockName(m *Method) string {
-	if m.Node == nil || m.Node.Parameters == nil || m.Node.Parameters.Block == nil || m.Node.Parameters.Block.Name == nil {
+	if m.Node == nil || m.Node.Parameters == nil || m.Node.Parameters.Block == nil || amperParam(m.Node.Parameters).Name == nil {
 		return ""
 	}
-	return *m.Node.Parameters.Block.Name
+	return *amperParam(m.Node.Parameters).Name
 }
 
 func (g *typeGraph) call0(m *Method, n *parser.CallNode) Type {

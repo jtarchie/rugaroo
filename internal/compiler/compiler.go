@@ -25,7 +25,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 	"github.com/jtarchie/rugaroo/internal/boot"
 	"github.com/jtarchie/rugaroo/internal/rbs"
 	"github.com/tetratelabs/wazero"

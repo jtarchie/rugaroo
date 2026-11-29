@@ -1,7 +1,7 @@
 package compiler
 
 import (
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // lowerSingletonDefs gives a fresh object's `def x.m` its own anonymous class, which the closed world compiles (decision 364).
@@ -79,8 +79,8 @@ func lowerBlockParamWrites(n parser.Node) {
 	if n == nil {
 		return
 	}
-	if d, ok := n.(*parser.DefNode); ok && d.Parameters != nil && d.Parameters.Block != nil && d.Parameters.Block.Name != nil && d.Body != nil {
-		b := *d.Parameters.Block.Name
+	if d, ok := n.(*parser.DefNode); ok && d.Parameters != nil && d.Parameters.Block != nil && amperParam(d.Parameters).Name != nil && d.Body != nil {
+		b := *amperParam(d.Parameters).Name
 		if writesLocal(d.Body, b) {
 			shadow := b + "_rugaroo"
 			renameLocal(d.Body, b, shadow)

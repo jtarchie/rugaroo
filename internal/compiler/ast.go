@@ -1,6 +1,6 @@
 package compiler
 
-import "github.com/danielgatis/go-ruby-prism/parser"
+import "github.com/jtarchie/go-ruby-prism/parser"
 
 // walkNode is a pre-order walk for stateless predicates (hit stops it, !descend prunes); walks threading state down keep their own recursion.
 func walkNode(n parser.Node, visit func(parser.Node) (hit, descend bool)) bool {

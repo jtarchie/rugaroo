@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // selfChangingBlocks are the calls whose block runs with another self: an `@x` there is not main's.

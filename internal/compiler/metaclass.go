@@ -1,7 +1,7 @@
 package compiler
 
 import (
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // buildMetas gives every struct class, and every class or module with

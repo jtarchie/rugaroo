@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"slices"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // nilCheckComment is a source's `# nil_check: mode` line (decision 393).

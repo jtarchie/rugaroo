@@ -1,11 +1,11 @@
-github.com/danielgatis/go-ruby-prism v1.3.0 h1:Ph6IChlzoqnyrqF8PnVU1/TkEmhI1pJ3CnKZz/v9pEY=
-github.com/danielgatis/go-ruby-prism v1.3.0/go.mod h1:YITcl/5Ul2NQpyauZ8DRk0+848nGsSMg9K/w0sF/n0Q=
 github.com/dlclark/regexp2 v1.12.0 h1:0j4c5qQmnC6XOWNjP3PIXURXN2gWx76rd3KvgdPkCz8=
 github.com/dlclark/regexp2 v1.12.0/go.mod h1:DHkYz0B9wPfa6wondMfaivmHpzrQ3v9q8cnmRbL6yW8=
 github.com/ebitengine/purego v0.11.2 h1:WWiTx8rD8zYdOwSj8O/NiNbsOvSAgJMTlyV1XlbUSeU=
 github.com/ebitengine/purego v0.11.2/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
 github.com/goccy/go-yaml v1.19.2 h1:PmFC1S6h8ljIz6gMRBopkjP1TVT7xuwrButHID66PoM=
 github.com/goccy/go-yaml v1.19.2/go.mod h1:XBurs7gK8ATbW4ZPGKgcbrY1Br56PdM69F7LkFRi1kA=
+github.com/jtarchie/go-ruby-prism v1.4.0 h1:ItpQb2POigIR66skylb9+qBdIR5kRIdGns3KttdDuvs=
+github.com/jtarchie/go-ruby-prism v1.4.0/go.mod h1:SBMzw0jkh1/gY6JByegrNVmrOHMXA5MWft6l55mUAcI=
 github.com/tetratelabs/wazero v1.12.0 h1:DuWcpNu/FzgEXgGBDp8J1Spc+CWOvvtvVyjKlaZopYU=
 github.com/tetratelabs/wazero v1.12.0/go.mod h1:LvKtzl2RqO4gyF27BiXU+nKAjcV8f38U+kP/q2vgxh0=
 golang.org/x/sys v0.49.0 h1:XbzkgYJHdqh/8m2Uu0W/dQv8nktxx4BFHp1M0gROTXA=

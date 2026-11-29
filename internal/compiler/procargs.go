@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // procArgs is the rest a block with a complex parameter list is lowered to (lowerProcArgs).

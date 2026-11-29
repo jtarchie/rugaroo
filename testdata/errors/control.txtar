@@ -211,3 +211,7 @@ p [pr].size
 pr = ->(x, by: 2) { x * by }
 a, pr = 1, ->(x) { x }
 p a, pr.call(1)
+-- amper_nil.rb --
+# error: main.rb:2: unsupported syntax: a `&nil` parameter (Ruby 4.1)
+def f(&nil) = 1
+p f

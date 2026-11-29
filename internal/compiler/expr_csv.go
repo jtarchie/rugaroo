@@ -1,7 +1,7 @@
 package compiler
 
 import (
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // csvOptions are the CSV options rugaroo implements; any other literal key

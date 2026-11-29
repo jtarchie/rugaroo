@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // procRunNames are the calls that run a Proc value with the arguments as given.
@@ -264,10 +264,10 @@ func flattenProcParams(ps *parser.ParametersNode) {
 	}
 	if ps.Block != nil {
 		name := "_"
-		if ps.Block.Name != nil {
-			name = *ps.Block.Name
+		if amperParam(ps).Name != nil {
+			name = *amperParam(ps).Name
 		}
-		reqs = append(reqs, &parser.RequiredParameterNode{Location: ps.Block.Location, Name: name})
+		reqs = append(reqs, &parser.RequiredParameterNode{Location: amperParam(ps).Location, Name: name})
 	}
 	ps.Requireds, ps.Keywords, ps.KeywordRest, ps.Block = reqs, nil, nil, nil
 }

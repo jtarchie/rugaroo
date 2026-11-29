@@ -13,11 +13,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jtarchie/go-ruby-prism/wasm"
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
 )
 
-// TestPrismWasm: the compiled programs' prism runtime is one release across prismwasm.go, vendored/prism, prismVersion and prelude/prism.rb (decisions 427, 513), independent of go-ruby-prism's.
+// TestPrismWasm: prismwasm.go, the compiler's go-ruby-prism, vendored/prism, prismVersion and prelude/prism.rb are one prism release (decisions 427, 513, 514).
 func TestPrismWasm(t *testing.T) {
 	src, err := os.ReadFile("../../prelude/go/prismwasm.go")
 	if err != nil {
@@ -41,6 +42,9 @@ func TestPrismWasm(t *testing.T) {
 	}
 	if got := sha256.Sum256(bin); hex.EncodeToString(got[:]) != string(sum[1]) {
 		t.Fatalf("prismwasm.go's bytes are not the sha256 its comment records (%x): run scripts/prism-wasm", got)
+	}
+	if !bytes.Equal(bin, wasm.Bytes()) {
+		t.Fatal("prismwasm.go is not go-ruby-prism's prism.wasm, the compiler's parser (decision 514): run scripts/prism-wasm")
 	}
 	ctx := context.Background()
 	rt := wazero.NewRuntime(ctx)

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 
 	"github.com/jtarchie/rugaroo/internal/rbs"
 )
@@ -519,8 +519,8 @@ func (c *Compiler) defParams(m *Method, ps *parser.ParametersNode) (names []stri
 			c.errorf(m.File, ps, "a &block parameter needs a block in the signature (`#: () { (T) -> U } -> R`)")
 		}
 		m.BlockParam = anonBlock // `def f(&)`: g(&) forwards it
-		if ps.Block.Name != nil {
-			m.BlockParam = *ps.Block.Name
+		if amperParam(ps).Name != nil {
+			m.BlockParam = *amperParam(ps).Name
 		}
 	}
 	return names, defaults, rest

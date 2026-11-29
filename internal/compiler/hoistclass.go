@@ -3,7 +3,7 @@ package compiler
 import (
 	"context"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // scanDefBody is scanAnon of a def's body: a class statement there (only ruby/spec's `it` rewrite puts one in a

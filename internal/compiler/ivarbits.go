@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"slices"
 
-	parser "github.com/danielgatis/go-ruby-prism/parser"
+	parser "github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // ivarSetField: bit k records IvarList[k] was assigned (decision 153); the trailing `_` keeps it off every ivar's name.

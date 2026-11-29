@@ -3,7 +3,7 @@ package compiler
 import (
 	"context"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // synthOpt says how a generated source is placed against the declaration that asked for it.

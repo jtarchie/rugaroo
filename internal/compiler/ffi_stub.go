@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // Under --cgo a by-value FFI::Struct goes through a C stub typed from the literal layout, so the C compiler does the ABI (decision 426).

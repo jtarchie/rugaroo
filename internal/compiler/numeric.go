@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // numTower orders the number classes as MRI's coerce converts between them: a mix of two runs as the higher one (decision 142); Bignum exists only under --int-overflow=promote (decision 372).

@@ -3,7 +3,7 @@ package compiler
 import (
 	"strconv"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // procParam is one entry of Proc#parameters: its kind and name ("" for an unnamed destructuring one).
@@ -80,7 +80,7 @@ func procParams(lambda bool, params parser.Node, moved map[*parser.BlockParamete
 			out = append(out, procParam{kind: "nokey"})
 		}
 		if ps.Block != nil {
-			out = append(out, procParam{kind: "block", name: derefName(ps.Block.Name, "&")})
+			out = append(out, procParam{kind: "block", name: derefName(amperParam(ps).Name, "&")})
 		}
 	}
 	return out

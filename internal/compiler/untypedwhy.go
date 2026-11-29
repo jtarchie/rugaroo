@@ -3,7 +3,7 @@ package compiler
 import (
 	"slices"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // RUGAROO_UNTYPED_WHY (debug only): the root a dynamic call's untyped receiver came from, so work on typing gem code

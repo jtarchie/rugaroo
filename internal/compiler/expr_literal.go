@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // definedIf is `defined?`'s answer kind (a frozen literal) when the Go bool cond holds at run time, else nil.

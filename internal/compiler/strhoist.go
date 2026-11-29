@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // strHoist names the Go locals holding a String local's length and rbStrLenA's byte-index bound, set before a loop that cannot change it.

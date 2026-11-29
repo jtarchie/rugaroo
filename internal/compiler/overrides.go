@@ -3,7 +3,7 @@ package compiler
 import (
 	"slices"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // markSuperBridges flags module methods whose `super` finds nothing in the

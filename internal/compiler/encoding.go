@@ -3,7 +3,7 @@ package compiler
 import (
 	"strings"
 
-	"github.com/danielgatis/go-ruby-prism/parser"
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // rugarooEncodings mirrors prelude/go/encoding.go's rbEncAliases: the names rugaroo can transcode (decision 136).
