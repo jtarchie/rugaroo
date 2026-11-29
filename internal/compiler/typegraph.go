@@ -52,6 +52,7 @@ type typeGraph struct {
 	recs           map[pendingKey]*recAcc // options-Hash shapes the calls of each parameter pass
 	gemKey         map[pendingKey]bool    // parameters of gem methods
 	nar            map[string]Type        // what a nil check or an is_a? holds for a local or ivar at this point of the walk
+	fl             *flowLocals            // RUGAROO_FLOW_LOCALS_MEASURE (typegraph_flow.go); nil when unset
 	main           []*Method              // the top-level bodies, evaluated as methods with no owner
 	kills          []tgKill               // narrowings a write ended since the method's walk began, innermost construct last
 	loops          []map[string]Type      // what was known at each enclosing loop or block body's start
@@ -118,6 +119,7 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 	}
 	g.fillLambdas(inf)
 	g.fillShapes(inf)
+	g.flowReport()
 	g.dump(inf)
 	for k, n := range g.nodes { // a stored block's self, from where it ran
 		if key, ok := strings.CutPrefix(k, "s:"); ok && n.t != nil && complete(n.t) && !holdsAny(n.t) {
@@ -141,6 +143,7 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 func (c *Compiler) solveTypeGraph() (*typeGraph, time.Duration, int) {
 	c.callRecv, c.sendNames = map[*parser.CallNode]Type{}, nil // a solve after a repair retypes receivers: the name sets follow it
 	g := &typeGraph{c: c, nodes: map[string]*tgNode{}, queued: map[*Method]bool{}, evals: map[*Method]int{}, gaps: map[string]int{}, whyAny: map[string]string{}, bodies: map[string]*Method{}, callWhy: map[*parser.CallNode]string{}, inInit: map[string]bool{}, blockSeen: map[*parser.BlockNode]bool{}, lambdas: map[lambdaSrc]int{}, lambdaArgc: map[lambdaSrc]map[int]bool{}, lamAlias: map[lambdaSrc]lambdaSrc{}, lamIn: map[lambdaSrc]*Method{}, preludePending: map[*Method]bool{}, recs: map[pendingKey]*recAcc{}, gemKey: map[pendingKey]bool{}}
+	g.fl = newFlowLocals()
 	if c.env.CodegenCheck {
 		g.seen = &tgRecord{vals: map[parser.Node]Type{}, callee: map[*parser.CallNode]*Method{}}
 	}
@@ -428,6 +431,7 @@ func (g *typeGraph) evalMethod(m *Method) {
 		return
 	}
 	g.cur, g.nar, g.kills, g.loops = m, nil, g.kills[:0], g.loops[:0]
+	g.flowReset()
 	defer func() { g.cur = nil }()
 	for _, p := range m.Params {
 		if p.Pending == "" && p.Type != nil {
@@ -581,8 +585,15 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 	case *parser.StatementsNode:
 		return g.stmts(m, n, false)
 	case *parser.BeginNode:
+		guarded := g.flowOn() && (n.RescueClause != nil || n.EnsureClause != nil)
+		if guarded && g.flowHasRetry(n) {
+			defer g.flowLoop(n)()
+		}
 		v := g.eval(m, n.Statements)
 		for r := n.RescueClause; r != nil; r = r.Subsequent {
+			if guarded {
+				g.flowKill(n, "written under a rescue or ensure")
+			}
 			if lv, ok := r.Reference.(*parser.LocalVariableTargetNode); ok { // `rescue E => e`: the first class named, else StandardError
 				et := g.cls("StandardError")
 				if len(r.Exceptions) > 0 {
@@ -591,11 +602,18 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 					}
 				}
 				g.flow(localSlot(m, lv.Name), et)
+				g.flowWrite(m, lv.Name, et, lv.Location.StartOffset)
 			}
 			v = g.joinAll([]Type{v, g.eval(m, r.Statements)})
 		}
+		if guarded {
+			g.flowKill(n, "written under a rescue or ensure")
+		}
 		if n.EnsureClause != nil {
 			g.eval(m, n.EnsureClause.Statements)
+		}
+		if guarded {
+			g.flowKill(n, "written under a rescue or ensure")
 		}
 		return v
 	case *parser.ParenthesesNode:
@@ -674,6 +692,7 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 		g.flow(localSlot(m, n.Name), v)
 		g.assigned(n.Name, v, g.read(localSlot(m, n.Name)))
 		g.reassigned(m, n.Name, v)
+		g.flowWrite(m, n.Name, v, n.Location.StartOffset)
 		if isNil(v) { // `foo(obj = nil)`: the value is the local's, a nil of its type (as code generation types it)
 			if t := g.read(localSlot(m, n.Name)); t != nil {
 				return t
@@ -693,6 +712,7 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 		}
 		v := g.eval(m, val)
 		if op, ok := n.(*parser.LocalVariableOperatorWriteNode); ok { // `x += v`: the operator's result
+			g.flowRecv(m, &parser.LocalVariableReadNode{Location: op.Location, Name: name})
 			v = g.send(m, &parser.CallNode{Location: op.Location, Name: op.BinaryOperator}, g.eval(m, &parser.LocalVariableReadNode{Location: op.Location, Name: name}), []Type{v})
 		}
 		g.flow(localSlot(m, name), v)
@@ -700,30 +720,13 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 			g.assigned(name, v, g.read(localSlot(m, name)))
 		}
 		g.reassigned(m, name, v)
+		g.flowOpWrite(m, n, name, val, v)
 		return g.read(localSlot(m, name))
 	case *parser.LocalVariableReadNode:
-		if t, ok := g.nar[n.Name]; ok {
-			return t
+		if g.fl != nil {
+			return g.flowRead(m, n)
 		}
-		if n.Name == blockName(m) && m.Owner != nil { // the method's own &block: a Proc whose self is where it runs (decision 164)
-			var src lambdaSrc
-			if m.Block != nil {
-				src = m.Block.Src // its calls type the block given to m (expr_blockfwd's keys)
-			}
-			return TFunc{Proc: true, Ret: TAny{}, SelfPending: selfKey(m), Src: src}
-		}
-		if _, shadowed := tgShadow[n.Name]; !shadowed {
-			if t := g.paramType(m, n.Name); t != nil {
-				return t
-			}
-		}
-		if t := g.read(localSlot(m, n.Name)); t != nil {
-			return t
-		}
-		if g.resolved { // nothing typed it (a block parameter the graph does not follow): untyped, not absent
-			return g.gapOf("local nothing typed")
-		}
-		return nil
+		return g.localRead(m, n)
 	case *parser.InstanceVariableWriteNode:
 		v := g.eval(m, n.Value)
 		if m.Owner != nil {
@@ -756,34 +759,50 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 	case *parser.IfNode:
 		g.eval(m, n.Predicate)
 		pos, neg := g.facts(m, n.Predicate)
-		t := g.under(pos, func() Type { return g.branch(m, n.Statements) })
+		br := g.flowBranch(n.Statements, n.Subsequent)
+		t := br.arm(diverges(n.Statements), func() Type { return g.under(pos, func() Type { return g.branch(m, n.Statements) }) })
 		var e Type = TNil{}
 		if n.Subsequent != nil {
-			e = g.under(neg, func() Type { return g.branch(m, n.Subsequent) })
+			e = br.arm(flowDiverges(n.Subsequent), func() Type { return g.under(neg, func() Type { return g.branch(m, n.Subsequent) }) })
+		} else {
+			br.fall()
 		}
+		br.done()
 		return g.joinAll([]Type{t, e})
 	case *parser.ElseNode:
 		return g.eval(m, n.Statements)
 	case *parser.UnlessNode:
 		g.eval(m, n.Predicate)
 		pos, neg := g.facts(m, n.Predicate)
-		t := g.under(neg, func() Type { return g.branch(m, n.Statements) })
+		br := g.flowBranch(n.Statements, n.ElseClause)
+		t := br.arm(diverges(n.Statements), func() Type { return g.under(neg, func() Type { return g.branch(m, n.Statements) }) })
 		var e Type = TNil{}
 		if n.ElseClause != nil {
-			e = g.under(pos, func() Type { return g.branch(m, n.ElseClause) })
+			e = br.arm(flowDiverges(n.ElseClause), func() Type { return g.under(pos, func() Type { return g.branch(m, n.ElseClause) }) })
+		} else {
+			br.fall()
 		}
+		br.done()
 		return g.joinAll([]Type{t, e})
 	case *parser.AndNode:
 		l := g.eval(m, n.Left)
 		pos, _ := g.facts(m, n.Left)
-		return g.joinAll([]Type{l, g.under(pos, func() Type { return g.eval(m, n.Right) })})
+		br := g.flowBranch(n.Right)
+		br.fall()
+		r := br.arm(false, func() Type { return g.under(pos, func() Type { return g.eval(m, n.Right) }) })
+		br.done()
+		return g.joinAll([]Type{l, r})
 	case *parser.OrNode:
 		l := g.eval(m, n.Left)
 		if o, ok := l.(TOpt); ok {
 			l = o.Elem
 		}
 		_, neg := g.facts(m, n.Left)
-		return g.joinAll([]Type{l, g.under(neg, func() Type { return g.eval(m, n.Right) })})
+		br := g.flowBranch(n.Right)
+		br.fall()
+		r := br.arm(false, func() Type { return g.under(neg, func() Type { return g.eval(m, n.Right) }) })
+		br.done()
+		return g.joinAll([]Type{l, r})
 	case *parser.LambdaNode:
 		var params *parser.ParametersNode
 		if bp, ok := n.Parameters.(*parser.BlockParametersNode); ok {
@@ -796,7 +815,11 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 		}
 		return g.eval(m, n.Node)
 	case *parser.RescueModifierNode:
-		return g.joinAll([]Type{g.eval(m, n.Expression), g.eval(m, n.RescueExpression)})
+		a := g.eval(m, n.Expression)
+		g.flowKill(n, "written under a rescue or ensure")
+		b := g.eval(m, n.RescueExpression)
+		g.flowKill(n, "written under a rescue or ensure")
+		return g.joinAll([]Type{a, b})
 	case *parser.NumberedReferenceReadNode, *parser.BackReferenceReadNode, *parser.DefinedNode:
 		return TOpt{Elem: g.cls("String")}
 	case *parser.SourceFileNode:
@@ -848,26 +871,33 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 		}
 		return g.super(m, n, args)
 	case *parser.WhileNode:
+		defer g.flowLoop(n)()
 		g.eval(m, n.Predicate)
 		g.loopBody(m, n.Statements, false)
 		return TNil{}
 	case *parser.UntilNode:
+		defer g.flowLoop(n)()
 		g.eval(m, n.Predicate)
 		g.loopBody(m, n.Statements, false)
 		return TNil{}
 	case *parser.CaseNode:
 		g.eval(m, n.Predicate)
 		var ts []Type
+		br := g.flowBranch(n)
 		for _, w := range n.Conditions {
 			if wn, ok := w.(*parser.WhenNode); ok {
-				ts = append(ts, g.under(g.whenFacts(m, n.Predicate, wn), func() Type { return g.eval(m, wn.Statements) }))
+				ts = append(ts, br.arm(diverges(wn.Statements), func() Type {
+					return g.under(g.whenFacts(m, n.Predicate, wn), func() Type { return g.eval(m, wn.Statements) })
+				}))
 			}
 		}
 		if n.ElseClause != nil {
-			ts = append(ts, g.eval(m, n.ElseClause))
+			ts = append(ts, br.arm(flowDiverges(n.ElseClause), func() Type { return g.eval(m, n.ElseClause) }))
 		} else {
 			ts = append(ts, TNil{})
+			br.fall()
 		}
+		br.done()
 		return g.joinAll(ts)
 	case *parser.ReturnNode:
 		if n.Arguments != nil && len(n.Arguments.Arguments) == 1 {
@@ -917,6 +947,7 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 		if len(n.scope) == 0 {
 			return g.eval(m, n.Node)
 		}
+		defer g.flowScope()()
 		cls := n.scope[len(n.scope)-1]
 		key := m.Name + " in " + cls.Name
 		bm := g.bodies[key]
@@ -933,8 +964,10 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 	case *loadFile: // the required file's own top level is a body of its own
 		return TNil{}
 	case *parser.ClassNode:
+		defer g.flowScope()()
 		return g.eval(m, n.Body)
 	case *parser.ModuleNode:
+		defer g.flowScope()()
 		return g.eval(m, n.Body)
 	case *parser.DefNode, *parser.AliasMethodNode, *parser.UndefNode:
 		return g.cls("Symbol")
@@ -952,6 +985,7 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 				each[i] = g.eval(m, e)
 			}
 		}
+		g.flowKill(n, "a multiple assignment's target")
 		g.destructure(m, v, each, n.Lefts, n.Rest, n.Rights)
 		return v
 	case *parser.InstanceVariableOperatorWriteNode:
@@ -997,10 +1031,40 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 	case *parser.RegularExpressionNode, *parser.InterpolatedRegularExpressionNode:
 		return g.cls("Regexp")
 	}
+	if _, ok := n.(*parser.ForNode); ok {
+		defer g.flowLoop(n)()
+	}
 	for _, child := range n.CompactChildNodes() { // a node kind with no rule: what it holds still runs (its calls pass arguments)
 		g.eval(m, child)
 	}
+	g.flowKill(n, "written in a construct the graph has no rule for")
 	return g.gap(n)
+}
+
+// localRead is a local's type where it is read: a narrowing, a parameter's type, else its slot.
+func (g *typeGraph) localRead(m *Method, n *parser.LocalVariableReadNode) Type {
+	if t, ok := g.nar[n.Name]; ok {
+		return t
+	}
+	if n.Name == blockName(m) && m.Owner != nil { // the method's own &block: a Proc whose self is where it runs (decision 164)
+		var src lambdaSrc
+		if m.Block != nil {
+			src = m.Block.Src // its calls type the block given to m (expr_blockfwd's keys)
+		}
+		return TFunc{Proc: true, Ret: TAny{}, SelfPending: selfKey(m), Src: src}
+	}
+	if _, shadowed := tgShadow[n.Name]; !shadowed {
+		if t := g.paramType(m, n.Name); t != nil {
+			return t
+		}
+	}
+	if t := g.read(localSlot(m, n.Name)); t != nil {
+		return t
+	}
+	if g.resolved { // nothing typed it (a block parameter the graph does not follow): untyped, not absent
+		return g.gapOf("local nothing typed")
+	}
+	return nil
 }
 
 // call reads prelude signatures but never prelude bodies: the core library is typed by its RBS, as Crystal's is by its source.
@@ -1055,6 +1119,7 @@ func (g *typeGraph) call0(m *Method, n *parser.CallNode) Type {
 	}
 	var recv Type
 	if n.Receiver != nil {
+		g.flowRecv(m, n.Receiver)
 		recv = g.eval(m, n.Receiver)
 	}
 	ca := callArgs(n)
@@ -1333,6 +1398,7 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 // block evaluates a block literal with its parameters typed from the method's block signature, and answers its value.
 func (g *typeGraph) block(m *Method, b *parser.BlockNode, sig *BlockSig, env map[string]Type) Type {
 	g.blockSeen[b] = true
+	defer g.flowBlock(m, b.Location.StartOffset)()
 	if bp, ok := b.Parameters.(*parser.BlockParametersNode); ok && bp.Parameters != nil {
 		defer g.shadow(bp.Parameters.Requireds)()
 		ps := sig.Params
@@ -1380,7 +1446,9 @@ func (g *typeGraph) invoke(m, callee *Method, args []Type, n *parser.CallNode) T
 				}
 			}
 		}
+		unflow := g.flowBlock(m, b.Location.StartOffset)
 		g.loopBody(m, b.Body, true)
+		unflow()
 		unshadow()
 	}
 	if ba, ok := n.Block.(*parser.BlockArgumentNode); ok { // `&block` handed on: what the callee yields, this method's block receives
@@ -1576,6 +1644,7 @@ func (g *typeGraph) super(m *Method, n parser.Node, args []Type) (t Type) {
 func (g *typeGraph) attrUpdate(m *Method, recvN parser.Node, read, write, op string, val parser.Node) Type {
 	var recv Type
 	if recvN != nil {
+		g.flowRecv(m, recvN)
 		recv = g.eval(m, recvN)
 	} else {
 		recv = g.self(m)
@@ -1589,6 +1658,7 @@ func (g *typeGraph) attrUpdate(m *Method, recvN parser.Node, read, write, op str
 
 // indexUpdate is `recv[args] op= value`.
 func (g *typeGraph) indexUpdate(m *Method, recvN parser.Node, an *parser.ArgumentsNode, op string, val parser.Node) Type {
+	g.flowRecv(m, recvN)
 	recv := g.eval(m, recvN)
 	var args []Type
 	if an != nil {
@@ -1677,6 +1747,7 @@ func (g *typeGraph) target(m *Method, t parser.Node, et Type) {
 		g.flow(localSlot(m, lw.Name), et)
 		g.assigned(lw.Name, nil, nil)
 		g.reassigned(m, lw.Name, et)
+		g.flowWrite(m, lw.Name, et, lw.Location.StartOffset)
 	case *parser.InstanceVariableTargetNode:
 		if m.Owner != nil {
 			g.flow(ivarSlot(m.Owner, lw.Name), et)
@@ -2482,6 +2553,7 @@ func (g *typeGraph) reassigned(m *Method, name string, v Type) {
 // newBlock evaluates the block given to Foo.new: its parameters are what initialize's signature or its yields pass.
 func (g *typeGraph) newBlock(m *Method, b *parser.BlockNode, inst *Class, self Type) {
 	g.blockSeen[b] = true
+	defer g.flowBlock(m, b.Location.StartOffset)()
 	e := inst.lookup("initialize")
 	switch {
 	case e != nil && e.M.Block != nil && (e.M.File == nil || e.M.File.isPrelude()):
@@ -2505,6 +2577,7 @@ func (g *typeGraph) newBlock(m *Method, b *parser.BlockNode, inst *Class, self T
 // blockUntyped walks a block whose parameters nothing types: untyped once the graph has settled.
 func (g *typeGraph) blockUntyped(m *Method, b *parser.BlockNode) {
 	g.blockSeen[b] = true
+	defer g.flowBlock(m, b.Location.StartOffset)()
 	if bp, ok := b.Parameters.(*parser.BlockParametersNode); ok && bp.Parameters != nil {
 		defer g.shadow(bp.Parameters.Requireds)()
 	}
@@ -2625,6 +2698,7 @@ func (g *typeGraph) lambda(m *Method, n parser.Node, params *parser.ParametersNo
 		return g.gapOf("lambda outside a file")
 	}
 	src := lambdaSrcAt(m.File, n.GetLocation().StartOffset)
+	defer g.flowBlock(m, n.GetLocation().StartOffset)()
 	np := 0
 	if params != nil {
 		defer g.shadow(params.Requireds)()
