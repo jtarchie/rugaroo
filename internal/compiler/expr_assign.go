@@ -132,7 +132,7 @@ func (f *fctx) genOrAssignIvar(n *parser.InstanceVariableOrWriteNode) expr {
 		f.indent++
 		saved := f.enterBlock()
 		v := f.genExpr(n.Value, iv.Type)
-		f.emit("%s = %s", code, f.coerce(n.Value, v, iv.Type))
+		f.emit("%s = %s", code, f.coerceSite("ivar "+iv.Name, n.Value, v, iv.Type))
 		f.leaveBlock(saved)
 		f.indent--
 		f.emit("}")
@@ -592,7 +592,7 @@ func (f *fctx) assignTarget(target parser.Node, v expr) {
 		iv := f.ivar(t, t.Name, v.typ)
 		f.storageWrite = false
 		f.storing++ // a destructured store's conversion vetoes the ivar's typing as a plain one does (rubocop's `@options, paths = Options.new.parse(args)`; decision 444)
-		code := f.coerce(t, v, iv.Type)
+		code := f.coerceSite("ivar "+iv.Name, t, v, iv.Type)
 		f.storing--
 		f.emit("%s = %s", f.ivarCode(iv), code)
 		f.markIvar(iv)

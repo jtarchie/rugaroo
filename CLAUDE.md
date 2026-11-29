@@ -36,6 +36,7 @@ RUGAROO_INFER_GENERIC=1 go run ./cmd/rugaroo run x.rb      # a program that fail
 RUGAROO_TREE_CHECK=1 go run ./cmd/rugaroo gen ...         # each def whose syntax tree a pass rewrote in place (what decision 479's cache drops)
 RUGAROO_GEM_WARNINGS=1 RUGAROO_UNTYPED_WHY=1 go run ./cmd/rugaroo gen ...  # each dynamic-call warning names the root of its untyped receiver (sig untyped, widened local, unannotated return, ...)
 RUGAROO_UNTYPED_REPORT=1 go run ./cmd/rugaroo gen ... >/dev/null  # one report: the roots of untyped receivers ranked by dynamic-call sites, each with the rule and uses (or writes, returns, sig) that left it untyped; =path writes a file; both inference lanes (internal/compiler/untypedreport.go)
+RUGAROO_CODEGEN_CHECK=1 go run ./cmd/rugaroo gen ... >/dev/null  # each conversion the final pass emits at an argument, return or ivar store (copy/box/assert/opt/union/other) and a count by kind: `copy` is a container rebuilt per call where the graph's type and codegen's disagree (decision 512)
 RUGAROO_BACKTRACE=1 ./prog                       # a built program reports an uncaught exception as MRI does, file:line and from lines (decision 178)
 RUGAROO_GO_STACK=1 ./prog                        # a Go runtime panic turned into a Ruby exception carries its Go stack (decision 324)
 RUGAROO_COST=1 go test -run TestCompileCost -v .    # compiled functions + compile time/memory of 005_word_count, 064_observable, 116_cuba_web (#96); or a comma list of examples

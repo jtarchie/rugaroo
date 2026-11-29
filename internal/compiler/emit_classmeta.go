@@ -350,6 +350,9 @@ func (c *Compiler) classID(cls *Class) int {
 
 // noteArgBoxes records a T? box for each concrete type argument: generic code may hold E? (*E) of it.
 func (c *Compiler) noteArgBoxes(args []Type) {
+	if c.quietTypes {
+		return
+	}
 	for _, a := range args {
 		var vars []string
 		if freeVars(a, &vars); len(vars) > 0 {

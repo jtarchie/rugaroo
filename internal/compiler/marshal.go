@@ -11,6 +11,9 @@ var marshalKinds = map[string]bool{"Array": true, "Hash": true, "Set": true, "Ra
 
 // noteMarshal records a value type Marshal may meet as its exact Go type (decision 137); one with a type variable is generic code's, never a value's.
 func (c *Compiler) noteMarshal(t Type) {
+	if c.quietTypes {
+		return
+	}
 	switch t := t.(type) {
 	case TOpt:
 		c.noteMarshal(t.Elem)

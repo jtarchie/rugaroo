@@ -22,9 +22,16 @@ func (f *fctx) coerce(n parser.Node, e expr, to Type) string {
 	if e.code == "nil" && valOpt(to) { // a nil relabeled as Integer? (`@x = nil #: Integer?`): rbOpt's zero (decision 396)
 		return f.c.goType(to) + "{}"
 	}
+	if f.c.codegen != nil {
+		f.convDepth++
+		defer func() { f.convDepth-- }() // a compile error unwinds through here
+	}
 	code := f.coerce0(n, e, to)
 	if f.lenient() && code == e.code && f.pass == 2 {
-		return f.goTypeGuard(n, e, to)
+		code = f.goTypeGuard(n, e, to)
+	}
+	if f.convDepth == 1 {
+		f.noteCodegen(n, e, to, code)
 	}
 	return code
 }
@@ -465,6 +472,11 @@ func (f *fctx) coerceClass(n parser.Node, e expr, to TClass) string {
 // parameter holds typed arguments to T and passes untyped ones as they are.
 func (f *fctx) coerceArg(n parser.Node, a expr, p Param, env map[string]Type) string {
 	if p.Pending != "" {
+		if f.c.codegen != nil {
+			saved := f.convSite
+			f.convSite = argSite(p)
+			defer func() { f.convSite = saved }()
+		}
 		f.noteWidenPending(a, p)
 		return f.coercePending(p, func() string { q := p; q.Pending = ""; return f.coerceArg(n, a, q, env) })
 	}
@@ -472,7 +484,7 @@ func (f *fctx) coerceArg(n parser.Node, a expr, p Param, env map[string]Type) st
 		f.probe(func() { f.coerce(n, a, subst(p.Want, env)) }) // for its compile errors only: its statements (a tuple's temporary) would run the argument twice
 	}
 	t := subst(p.Type, env)
-	code := f.coerce(n, a, t)
+	code := f.coerceSite(f.argLabel(p), n, a, t)
 	if c := boxedLeafOpt(p.Type, env); c != nil && code != "nil" {
 		return "rbBoxNil[" + c.objType() + "](" + code + ")" // a generic V? with V = *C (or CI) is Go **C (or *CI) (decisions 360, 378)
 	}

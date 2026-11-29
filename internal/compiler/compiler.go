@@ -121,6 +121,8 @@ type Compiler struct {
 	autoloads             map[string]bool            // `autoload :X` constants by qualified name: defined? answers for them (decision 167)
 	pendingAutoloads      []pendingAutoload          // gem autoloads whose path is computed: placed by the constant's file once every file is collected (decision 175)
 	out                   strings.Builder
+	codegen               *codegenCheck   // RUGAROO_CODEGEN_CHECK, nil without it
+	quietTypes            bool            // goType without noting what the program needs: the check must not change the output
 	convs                 map[string]bool // conversion sites emitted during a refineIvars dry run
 	Warnings              []string
 	methodRequiresRuntime bool                              // traced mode (-main): a require in a method resolves at run time, not at compile time (decisions 197, 288)
@@ -890,6 +892,9 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.relinkOverrides()
 	tick("infer")
 	c.goFuncs = map[string]goFunc{}
+	if c.env.CodegenCheck {
+		c.codegen = &codegenCheck{sites: map[string]codegenSite{}}
+	}
 	c.emitProgram()
 	opts.goFuncs = c.goFuncs
 	if len(c.kept) > 0 {
@@ -912,6 +917,9 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	opts.warnings = c.shownWarnings() // the tail's bodies warn too
 	if c.env.UntypedReport != "" {
 		opts.whyReport = c.untypedReport()
+	}
+	if c.codegen != nil && ferr == nil {
+		c.codegen.report(formatted)
 	}
 	if errors.Is(ferr, errPruneIncomplete) {
 		return nil, ferr

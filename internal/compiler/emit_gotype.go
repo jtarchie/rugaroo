@@ -38,7 +38,7 @@ func (c *Compiler) goFuncType(t TFunc) string {
 	}
 	if t.Proc {
 		var vars []string
-		if freeVars(t, &vars); len(vars) == 0 {
+		if freeVars(t, &vars); len(vars) == 0 && !c.quietTypes {
 			c.procTypes["*"+s] = true
 			c.procFuncs["*"+s] = t
 		}
@@ -77,7 +77,7 @@ func (c *Compiler) goType(t Type) string {
 		}
 		s := "*" + c.goType(t.Elem)
 		var vars []string
-		if freeVars(t, &vars); len(vars) == 0 && s != "*" {
+		if freeVars(t, &vars); len(vars) == 0 && s != "*" && !c.quietTypes {
 			if _, fn := t.Elem.(TFunc); !fn {
 				c.boxes[s] = isOpt(t.Elem)
 			}
@@ -468,7 +468,7 @@ func (c *Compiler) leafOptType(t TOpt) string {
 		return "rbOpt[" + c.goType(t.Elem) + "]"
 	}
 	s := c.goType(t.Elem)
-	if !leafRecv(t.Elem) { // an interface: a nil one boxed into any is already nil
+	if !leafRecv(t.Elem) || c.quietTypes { // an interface: a nil one boxed into any is already nil
 		return s
 	}
 	if c.leafBoxes == nil {

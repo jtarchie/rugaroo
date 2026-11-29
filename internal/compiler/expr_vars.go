@@ -85,7 +85,7 @@ func (f *fctx) genIvarWrite1(n *parser.InstanceVariableWriteNode) expr {
 	}
 	code := f.ivarCode(iv)
 	f.storing++
-	f.emit("%s = %s", code, f.coerce(n, val, iv.Type))
+	f.emit("%s = %s", code, f.coerceSite("ivar "+iv.Name, n, val, iv.Type))
 	f.storing--
 	f.markIvar(iv)
 	return f.ivarWritten(n, iv, val, code)
@@ -215,7 +215,7 @@ func (f *fctx) provisionalIvarValue(n *parser.InstanceVariableWriteNode, val exp
 	iv := f.c.findIvar(f.owner, n.Name)
 	switch {
 	case iv != nil:
-		return expr{code: f.coerce(n, val, iv.Type), typ: iv.Type}, iv.Type
+		return expr{code: f.coerceSite("ivar "+iv.Name, n, val, iv.Type), typ: iv.Type}, iv.Type
 	case f.discover:
 		return val, nil
 	}
@@ -265,7 +265,7 @@ func (f *fctx) genIvarExpr(n parser.Node) expr {
 		val := f.genOp(n, cur, n.BinaryOperator, n.Value)
 		f.unnarrow(ivarNarrowKey(n.Name))
 		f.joinIvar(iv, val)
-		f.emit("%s = %s", code, f.coerce(n, val, iv.Type))
+		f.emit("%s = %s", code, f.coerceSite("ivar "+iv.Name, n, val, iv.Type))
 		f.markIvar(iv)
 		if isOpt(iv.Type) && !isAny(stripOpt(iv.Type)) && !isOpt(val.typ) && !isNil(val.typ) && !isAny(val.typ) {
 			f.narrowIvar(iv)

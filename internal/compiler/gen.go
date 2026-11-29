@@ -57,6 +57,8 @@ type fctx struct {
 	pass             int  // 0 = ivar discovery, 1 = local analysis, 2 = emit
 	bodyUnit         bool // a class body's grouped statements: its constant assignments are statements (decision 170)
 	discover         bool
+	convSite         string // RUGAROO_CODEGEN_CHECK: what the coerce in progress binds (an argument, return, ivar)
+	convDepth        int
 	nilGuarded       map[parser.Node]bool // calls on a T? local that raise NoMethodError on nil: the local survives them non-nil (decision 357)
 	nestedDone       map[parser.Node]bool // discovery: compound statements whose branch bodies discoverNested already dry-ran
 	promoted         map[string]bool      // --int-overflow=promote: locals typed Bignum from their first write (decision 372)
@@ -483,7 +485,7 @@ func (f *fctx) applyTail(n parser.Node, e expr, t tail) {
 			// decisions 428, 444)
 			code = fmt.Sprintf("rbAsOrZero[%s](%s)", f.c.goType(t.typ), e.code)
 		} else {
-			code = f.coerce(n, e, t.typ)
+			code = f.coerceSite("ret", n, e, t.typ)
 		}
 		if f.begins > 0 {
 			f.emit("%s = %s", f.retVar, code)
@@ -857,7 +859,7 @@ func (f *fctx) genReturn(n *parser.ReturnNode) {
 		switch {
 		case f.ret != nil && !isVoid(f.ret):
 			v = f.newTmp() // typed, so an untyped constant (`return false`) is boxed as the method's Boolean, not Go's bool
-			f.emit("var %s %s = %s", v, f.c.goType(f.ret), f.coerce(n, e, f.ret))
+			f.emit("var %s %s = %s", v, f.c.goType(f.ret), f.coerceSite("ret", n, e, f.ret))
 		case n.Arguments != nil:
 			f.emitExprStmt(n, e)
 		}
@@ -895,11 +897,11 @@ func (f *fctx) genReturn(n *parser.ReturnNode) {
 		e = expr{code: "nil", typ: TNil{}}
 	}
 	if f.begins > 0 {
-		f.emit("%s = %s", f.retVar, f.coerce(n, e, f.ret))
+		f.emit("%s = %s", f.retVar, f.coerceSite("ret", n, e, f.ret))
 		f.leaveWrapper(jumpReturn)
 		return
 	}
-	f.emit("return %s", f.coerce(n, e, f.ret))
+	f.emit("return %s", f.coerceSite("ret", n, e, f.ret))
 }
 
 // rewrite returns n's desugared form, building it once so every pass (probe and emit) sees the same nodes.
