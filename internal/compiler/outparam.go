@@ -188,6 +188,7 @@ func (f *fctx) outArgs(n parser.Node, m *Method, args []parser.Node, codes []str
 			codes[off+i] = "rbStrOut{&" + tmp + ", nil}"
 			continue
 		}
+		f.dropHoisted(codes[off+i])
 		if f.lenient() { // a gem caller: no alias proof and no shared buffer; the callee rebinds its copy and writes it back on return
 			codes[off+i] = "rbStrOut{&" + f.genExpr(lv, nil).code + ", nil}"
 			continue
@@ -199,6 +200,15 @@ func (f *fctx) outArgs(n parser.Node, m *Method, args []parser.Node, codes []str
 			li.appended = true // its buffer goes along, so the callee appends in place
 		}
 		codes[off+i] = "rbStrOut{&" + f.genExpr(lv, nil).code + ", " + f.appendBufRef(lv.Name) + "}"
+	}
+}
+
+// dropHoisted: an argument hoisted for evaluation order (`tN_ := local`) that outArgs passes by address instead is otherwise an unused Go variable.
+func (f *fctx) dropHoisted(code string) {
+	var n int
+	_, err := fmt.Sscanf(code, "t%d_", &n)
+	if err == nil && code == fmt.Sprintf("t%d_", n) {
+		f.emit("_ = %s", code)
 	}
 }
 

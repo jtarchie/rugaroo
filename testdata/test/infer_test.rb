@@ -736,6 +736,37 @@ module InferTests
     end
   end
 
+  class ShadowSpan
+    attr_reader :from, :to
+
+    def initialize(from, to)
+      @from = from
+      @to = to
+    end
+  end
+
+  class ShadowHolder
+    attr_reader :range
+
+    def initialize(range)
+      @range = range
+    end
+  end
+
+  # a class's own `Range = ShadowSpan` shadows core Range, as rubocop-ast's PrismCompiler does (decision 515)
+  class ShadowBuilder
+    Range = ShadowSpan
+
+    def build(a, b) = ShadowHolder.new(Range.new(a, b))
+  end
+
+  class ShadowConstTest < Minitest::Test
+    def test_constant_shadowing_a_core_class
+      h = ShadowBuilder.new.build(1, 3)
+      assert_equal [ShadowSpan, 1, 3], [h.range.class, h.range.from, h.range.to]
+    end
+  end
+
   class MixedLiteralTest < Minitest::Test
     def test_array_of_mixed_hashes
       assert_equal ["0:a:2", "1:b:4"], infer_mixed_rows([{ title: "a", price: 1 }, { title: "b", price: 2 }])

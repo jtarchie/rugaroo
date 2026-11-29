@@ -1,0 +1,258 @@
+diff -ruN rubocop-ast-1.54.0/lib/rubocop/ast/node/casgn_node.rb rubocop-ast-1.54.0/lib/rubocop/ast/node/casgn_node.rb
+--- rubocop-ast-1.54.0/lib/rubocop/ast/node/casgn_node.rb	2026-11-28 21:13:56
++++ rubocop-ast-1.54.0/lib/rubocop/ast/node/casgn_node.rb	2026-11-28 21:14:02
+@@ -8,8 +8,8 @@
+     class CasgnNode < Node
+       include ConstantNode
+ 
+-      alias name short_name
+-      alias lhs short_name
++      def name = short_name
++      def lhs = short_name
+ 
+       # The expression being assigned to the variable.
+       #
+diff -ruN rubocop-ast-1.54.0/lib/rubocop/ast/node/mixin/collection_node.rb rubocop-ast-1.54.0/lib/rubocop/ast/node/mixin/collection_node.rb
+--- rubocop-ast-1.54.0/lib/rubocop/ast/node/mixin/collection_node.rb	2026-11-28 21:13:56
++++ rubocop-ast-1.54.0/lib/rubocop/ast/node/mixin/collection_node.rb	2026-11-28 21:14:02
+@@ -10,7 +10,9 @@
+         (Array.instance_methods - Object.instance_methods - [:to_a]).freeze
+       private_constant :ARRAY_METHODS
+ 
+-      def_delegators :to_a, *ARRAY_METHODS
++      def to_a = children
++
++      def_delegators :to_a, :last, :to_h, :&, :*, :+, :-, :at, :fetch, :union, :difference, :intersection, :intersect?, :push, :append, :pop, :shift, :unshift, :each_index, :rfind, :find, :rotate, :rotate!, :join, :sort!, :sort_by!, :collect!, :map!, :filter!, :keep_if, :select!, :sort, :delete_at, :values_at, :transpose, :delete_if, :detect, :find_index, :uniq!, :compact!, :select, :filter, :reject, :collect, :map, :fill, :flatten, :rassoc, :reject!, :combination, :count, :assoc, :permutation, :bsearch, :repeated_permutation, :repeated_combination, :flatten!, :minmax, :bsearch_index, :all?, :any?, :product, :|, :reverse_each, :deconstruct, :one?, :none?, :first, :zip, :take, :take_while, :drop, :drop_while, :<<, :fetch_values, :cycle, :sum, :uniq, :compact, :[], :[]=, :include?, :empty?, :replace, :insert, :index, :rindex, :max, :clear, :min, :length, :size, :each, :to_ary, :reverse, :concat, :shuffle!, :prepend, :sample, :reverse!, :shuffle, :pack, :delete, :slice, :slice!, :dig, :each_cons, :each_with_object, :chunk, :slice_before, :slice_after, :slice_when, :chunk_while, :lazy, :chain, :to_set, :entries, :sort_by, :grep, :grep_v, :find_all, :filter_map, :flat_map, :collect_concat, :inject, :reduce, :partition, :group_by, :tally, :min_by, :max_by, :minmax_by, :member?, :each_with_index, :each_entry, :each_slice
+     end
+   end
+ end
+diff -ruN rubocop-ast-1.54.0/lib/rubocop/ast/node_pattern.rb rubocop-ast-1.54.0/lib/rubocop/ast/node_pattern.rb
+--- rubocop-ast-1.54.0/lib/rubocop/ast/node_pattern.rb	2026-11-28 21:13:56
++++ rubocop-ast-1.54.0/lib/rubocop/ast/node_pattern.rb	2026-11-28 21:41:57
+@@ -48,6 +48,10 @@
+         # If the node matches, and no block is provided, the new method will
+         # return the captures, or `true` if there were none.
+         def def_node_matcher(method_name, pattern_str, **keyword_defaults)
++          # Already defined here (a precompiled build): nothing to compile.
++          return method_name if keyword_defaults.empty? &&
++                                (method_defined?(method_name, false) || private_method_defined?(method_name, false))
++
+           if NodePattern.lazy_compilation
+             def_node_pattern_method_lazily(:def_node_matcher, method_name, pattern_str,
+                                            keyword_defaults, caller_locations(1, 1).first)
+@@ -63,6 +67,10 @@
+         # as soon as it finds a descendant which matches. Otherwise, it will
+         # yield all descendants which match.
+         def def_node_search(method_name, pattern_str, **keyword_defaults)
++          # Already defined here (a precompiled build): nothing to compile.
++          return method_name if keyword_defaults.empty? &&
++                                (method_defined?(method_name, false) || private_method_defined?(method_name, false))
++
+           if NodePattern.lazy_compilation
+             def_node_pattern_method_lazily(:def_node_search, method_name, pattern_str,
+                                            keyword_defaults, caller_locations(1, 1).first)
+diff -ruN rubocop-ast-1.54.0/lib/rubocop/ast/parser_source.rb rubocop-ast-1.54.0/lib/rubocop/ast/parser_source.rb
+--- rubocop-ast-1.54.0/lib/rubocop/ast/parser_source.rb	2026-11-28 21:13:56
++++ rubocop-ast-1.54.0/lib/rubocop/ast/parser_source.rb	2026-11-28 21:41:57
+@@ -29,12 +29,8 @@
+ 
+       VENDOR_DIR = File.join(__dir__, 'vendor', 'parser')
+ 
+-      VENDORED = begin
+-        require 'parser/version'
+-        false
+-      rescue LoadError
+-        true
+-      end
++      # rugaroo: always the copy, so the `prism` engine runs under MRI too and the `parser` gem is not compiled in
++      VENDORED = true
+       private_constant :VENDORED
+ 
+       # Whether the classes come from the copy that ships with this gem,
+@@ -51,12 +47,40 @@
+                          'target Ruby versions 3.3 and above.'
+       end
+ 
+-      begin
+-        FILES.each { |file| require vendored? ? File.join(VENDOR_DIR, file) : "parser/#{file}" }
+-      rescue LoadError
+-        # A version of `parser` that lays out its files in another way.
+-        require 'parser'
+-      end
++      # rugaroo: each require written out, so a compiled program loads them here and in this order (a computed
++      # require is placed by the trace's load list, after the files that read their constants)
++      require_relative 'vendor/parser/version'
++      require_relative 'vendor/parser/messages'
++      require_relative 'vendor/parser/deprecation'
++      require_relative 'vendor/parser/ast/node'
++      require_relative 'vendor/parser/meta'
++      require_relative 'vendor/parser/source/buffer'
++      require_relative 'vendor/parser/source/range'
++      require_relative 'vendor/parser/source/comment'
++      require_relative 'vendor/parser/source/comment/associator'
++      require_relative 'vendor/parser/source/tree_rewriter'
++      require_relative 'vendor/parser/source/tree_rewriter/action'
++      require_relative 'vendor/parser/source/map'
++      require_relative 'vendor/parser/source/map/operator'
++      require_relative 'vendor/parser/source/map/collection'
++      require_relative 'vendor/parser/source/map/constant'
++      require_relative 'vendor/parser/source/map/variable'
++      require_relative 'vendor/parser/source/map/keyword'
++      require_relative 'vendor/parser/source/map/definition'
++      require_relative 'vendor/parser/source/map/method_definition'
++      require_relative 'vendor/parser/source/map/send'
++      require_relative 'vendor/parser/source/map/index'
++      require_relative 'vendor/parser/source/map/condition'
++      require_relative 'vendor/parser/source/map/ternary'
++      require_relative 'vendor/parser/source/map/for'
++      require_relative 'vendor/parser/source/map/rescue_body'
++      require_relative 'vendor/parser/source/map/heredoc'
++      require_relative 'vendor/parser/source/map/objc_kwarg'
++      require_relative 'vendor/parser/syntax_error'
++      require_relative 'vendor/parser/clobbering_error'
++      require_relative 'vendor/parser/unknown_encoding_in_magic_comment_error'
++      require_relative 'vendor/parser/diagnostic'
++      require_relative 'vendor/parser/diagnostic/engine'
+ 
+       # Loads the rest of `parser` when something refers to a constant that
+       # is not part of the files above, like `Parser::Base` or
+diff -ruN rubocop-ast-1.54.0/lib/rubocop/ast/processed_source.rb rubocop-ast-1.54.0/lib/rubocop/ast/processed_source.rb
+--- rubocop-ast-1.54.0/lib/rubocop/ast/processed_source.rb	2026-11-28 21:13:56
++++ rubocop-ast-1.54.0/lib/rubocop/ast/processed_source.rb	2026-11-28 21:41:57
+@@ -112,8 +112,8 @@
+       # Subclasses of the prism translation parsers with lazily built tokens.
+       # @api private
+       def self.lazy_tokens_parser_class(base)
+-        @lazy_tokens_parser_classes ||= {}
+-        @lazy_tokens_parser_classes[base] ||= Class.new(base) { include PrismLazyTokens }
++        # rugaroo: the `prism` engine only; no `Class.new(base)` (decision 145) and no translation layer compiled in
++        raise NotImplementedError, "no prism translation parser in this build: #{base}"
+       end
+ 
+       def initialize(
+@@ -315,7 +315,7 @@
+         # Combine the position and the index into a single integer to get a
+         # stable sort without allocating an array per token for the key.
+         size = tokens.size
+-        tokens.sort_by.with_index { |token, i| (token.begin_pos * size) + i }
++        tokens.each_with_index.sort_by { |token, i| (token.begin_pos * size) + i }.map(&:first)
+       end
+ 
+       # `__END__` only starts a data section when it isn't nested inside a
+@@ -409,76 +409,12 @@
+       def parser_class(ruby_version, parser_engine)
+         ParserSource.ensure_parser_gem(parser_engine)
+ 
+-        case parser_engine
+-        when :parser_whitequark
+-          case ruby_version
+-          when 1.9
+-            require 'parser/ruby19'
+-            Parser::Ruby19
+-          when 2.0
+-            require 'parser/ruby20'
+-            Parser::Ruby20
+-          when 2.1
+-            require 'parser/ruby21'
+-            Parser::Ruby21
+-          when 2.2
+-            require 'parser/ruby22'
+-            Parser::Ruby22
+-          when 2.3
+-            require 'parser/ruby23'
+-            Parser::Ruby23
+-          when 2.4
+-            require 'parser/ruby24'
+-            Parser::Ruby24
+-          when 2.5
+-            require 'parser/ruby25'
+-            Parser::Ruby25
+-          when 2.6
+-            require 'parser/ruby26'
+-            Parser::Ruby26
+-          when 2.7
+-            require 'parser/ruby27'
+-            Parser::Ruby27
+-          when 2.8, 3.0
+-            require 'parser/ruby30'
+-            Parser::Ruby30
+-          when 3.1
+-            require 'parser/ruby31'
+-            Parser::Ruby31
+-          when 3.2
+-            require 'parser/ruby32'
+-            Parser::Ruby32
+-          when 3.3
+-            require 'parser/ruby33'
+-            Parser::Ruby33
+-          when 3.4
+-            require 'parser/ruby34'
+-            Parser::Ruby34
+-          else
+-            raise ArgumentError, 'RuboCop supports target Ruby versions 3.4 and below with ' \
+-                                 "`parser`. Specified target Ruby version: #{ruby_version.inspect}"
+-          end
+-        when :parser_prism
+-          case ruby_version
+-          when 3.3
+-            Prism::Translation::Parser33
+-          when 3.4
+-            Prism::Translation::Parser34
+-          when 3.5, 4.0
+-            Prism::Translation::Parser40
+-          when 4.1
+-            Prism::Translation::Parser41
+-          else
+-            raise ArgumentError, 'RuboCop supports target Ruby versions 3.3 and above with Prism. ' \
+-                                 "Specified target Ruby version: #{ruby_version.inspect}"
+-          end
+-        end
++        # rugaroo: the `prism` engine only (the `parser` gem is not compiled in, so ensure_parser_gem raised above)
++        raise ArgumentError, "no #{parser_engine} parser engine in this build: target Ruby #{ruby_version.inspect}"
+       end
+ 
+       def translation_parser(ruby_version, prism)
+-        parser_class = self.class.lazy_tokens_parser_class(parser_class(ruby_version, :parser_prism))
+-
+-        prism ? parser_class.new(BuilderPrism.new, parser: prism) : parser_class.new(BuilderPrism.new)
++        parser_class(ruby_version, :parser_prism) # rugaroo: raises (the `prism` engine only)
+       end
+ 
+       # rubocop:disable-next Metrics/AbcSize, Metrics/MethodLength
+@@ -494,7 +430,7 @@
+                           when :parser_prism
+                             translation_parser(ruby_version, prism)
+                           else
+-                            parser_class(ruby_version, parser_engine).new(Builder.new)
++                            parser_class(ruby_version, parser_engine) # rugaroo: raises (the `prism` engine only)
+                           end
+ 
+         parser_instance.tap do |parser|
+diff -ruN rubocop-ast-1.54.0/lib/rubocop/ast/vendor/parser/source/buffer.rb rubocop-ast-1.54.0/lib/rubocop/ast/vendor/parser/source/buffer.rb
+--- rubocop-ast-1.54.0/lib/rubocop/ast/vendor/parser/source/buffer.rb	2026-11-28 21:13:56
++++ rubocop-ast-1.54.0/lib/rubocop/ast/vendor/parser/source/buffer.rb	2026-11-28 21:15:07
+@@ -189,11 +189,8 @@
+ 
+         @source = input.gsub("\r\n".freeze, "\n".freeze).freeze
+ 
+-        if !@source.ascii_only? &&
+-           @source.encoding != Encoding::UTF_32LE &&
+-           @source.encoding != Encoding::BINARY
+-          @slice_source = @source.encode(Encoding::UTF_32LE)
+-        end
++        # rugaroo: no UTF-32LE copy to slice by character (a compiled String carries no encoding, decision 136);
++        # @source[start, length] below reads the same characters.
+       end
+ 
+       def slice(start, length = nil)
+diff -ruN rubocop-ast-1.54.0/lib/rubocop/ast.rb rubocop-ast-1.54.0/lib/rubocop/ast.rb
+--- rubocop-ast-1.54.0/lib/rubocop/ast.rb	2026-11-28 21:13:56
++++ rubocop-ast-1.54.0/lib/rubocop/ast.rb	2026-11-28 21:41:57
+@@ -110,5 +110,5 @@
+ 
+ # The builders pull in the parsers of `parser` and of the Prism translation
+ # layer, which the `prism` parser engine does not need.
+-RuboCop::AST.autoload :Builder, "#{__dir__}/ast/builder"
+-RuboCop::AST.autoload :BuilderPrism, "#{__dir__}/ast/builder_prism"
++# rugaroo: not registered: both builders need the `parser` gem, which this build leaves out (the `prism` engine only);
++# rugaroo keeps an autoload by its short name, and NodePattern::Parser's `self.class::Builder` names one

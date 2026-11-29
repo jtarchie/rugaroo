@@ -134,7 +134,7 @@ sq = SubSeqish.new([3, 1, 2])
 p sq.map { |e| e * 2 }, sq.sort, sq.to_h, sq.first_two, sq.each_with_index.to_a, sq.select(&:odd?)
 p BlkConstWidth::INDEX > 0, BlkConstWidth::FIRST == BlkConstWidth::INDEX + 1, BlkConstWidth.idx == BlkConstWidth::INDEX
 p AutoishUser.show
-p Outish.new.build(%w[a bc]), Outish.new.build(%w[a bc]).bytesize
+p Outish.new.build(%w[a bc]), Outish.new.build(%w[a bc]).bytesize, Outish.new.hex("x41")
 p Unitish::NAMES.frozen?, Unitish::COUNT, Unitish::ARG.size
 p Metaish::TYPE_COUNT, Metaish::TYPE_SET.include?(:sym)
 p Rexish.new(":abc (12) word").tokens

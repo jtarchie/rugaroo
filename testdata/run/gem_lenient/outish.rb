@@ -11,6 +11,13 @@ class Outish
     result
   end
 
+  # a later argument that can raise hoists `result` first, as rubocop-ast's PrismLexer#escape_read does (decision 515)
+  def hex(digits)
+    result = +""
+    nest(result, digits[1..].to_i(16))
+    result
+  end
+
   private
 
   def push_part(result, part)
@@ -20,6 +27,6 @@ class Outish
   end
 
   def nest(result, part)
-    result.append_as_bytes(part.size + 0x30)
+    result.append_as_bytes(part.is_a?(Integer) ? part : part.size + 0x30)
   end
 end

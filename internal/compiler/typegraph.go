@@ -855,7 +855,13 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type { //nolint:cyclop,gocycl
 		}
 		return TAny{}
 	case *parser.ConstantReadNode, *parser.ConstantPathNode:
-		k := g.c.classes[strings.TrimPrefix(constName(n), "::")] // `::Kramdown::Utils::StringScanner`
+		var k *Class
+		if _, bare := n.(*parser.ConstantReadNode); bare { // lexical scope first: PrismCompiler's `Range = ::Parser::Source::Range` shadows core Range
+			k = g.lookupClass(m, n)
+		}
+		if k == nil {
+			k = g.c.classes[strings.TrimPrefix(constName(n), "::")] // `::Kramdown::Utils::StringScanner`
+		}
 		if k == nil {
 			k = g.lookupClass(m, n)
 		}

@@ -4,7 +4,7 @@
 # MRI side of the test suite loads. Run: BUNDLE_GEMFILE=gemfiles/rubocop.gemfile bundle exec rubocop
 source "https://rubygems.org"
 
-gem "rubocop"
+gem "rubocop", "1.93.0"
 
 # Newer json gems get installed system-wide and then win for plain `ruby`, which the test suite
 # uses as the MRI oracle; stay on the version already there.

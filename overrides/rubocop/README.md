@@ -1,22 +1,24 @@
 # overrides/rubocop
 
-Compiles the rubocop CLI with rugaroo (#149, decision 444): rubocop 1.92.1, rubocop-ast 1.50.0, parser 3.3.13.0 and
-regexp_parser 2.13.1 (and parallel 2.3.0), every registered cop, no `eval`. The compiled binary's stdout and exit status equal MRI's on
-the test inputs, and it runs 1.4-5.3x faster than `ruby` (`docs/research/rubocop/results-2026-11-12.md`).
+Compiles the rubocop CLI with rugaroo (#149, decision 444): rubocop 1.93.0, rubocop-ast 1.54.0 on its `prism`
+engine, regexp_parser 2.13.1 (and parallel 2.3.0, racc 1.8.1), every registered cop, no `eval`, and no parser gem.
+The compiled binary's stdout and exit status equal MRI's on the test inputs (`docs/research/rubocop/results-2026-11-12.md`
+has the 1.92.1 numbers, decision 515 the 1.93 ones).
 
 - `gem-patches/<gem>-<version>.patch`: applied with `patch -p1` to a copy of the installed gem. Each one replaces a
   dynamic Ruby feature a compiled program cannot do, or rewrites a line the same way under MRI. Two drop behaviour:
   ERB in `.rubocop.yml` raises `RuboCop::Error`, and the config duplicate-key warning is gone. Decision 444 lists
-  every hunk and why. `parser-3.3.13.0.patch` (2026-11-16) has three more: no UTF-32LE copy of a non-ASCII source to
-  slice by character (a compiled String carries no encoding), and `Lexer::Dedenter#dedent` returning the dedented
-  String, which `Builders::Default#dedent_string` puts back into the node, instead of editing Strings in place
-  through shared references. Under MRI the ASTs are unchanged.
-- **Prism only** (2026-11-23, decision 496): `rubocop-ast-1.50.0.patch` names the four lazy-token prism parsers
-  (`LazyParser33`..`41`) instead of `Class.new(base)`, makes `parser_prism` the engine for every target and raises
-  for `ParserEngine: parser_whitequark`, so the parser gem's grammars (`parser/rubyNN`) are not compiled in.
-  `rubocop-1.92.1.patch` moves `TargetRuby::DEFAULT_VERSION` from 2.7 to 3.3, prism's lowest, so a project with no
-  target still runs. TargetRubyVersion below 3.3 is an error, as it is for prism under MRI.
-- **Per-file setup cached** (2026-11-23): `rubocop-1.92.1.patch` works out once per cop class what
+  every hunk and why.
+- **Prism engine only, no parser gem** (2026-11-28, decision 515; was decision 496's translation layer):
+  rubocop-ast 1.54 builds its nodes straight from Prism 2's tree (`PrismCompiler`) and ships a copy of the parser
+  gem's source layer (`vendor/parser`: buffers, ranges, source maps, diagnostics). `rubocop-ast-1.54.0.patch` always
+  loads that copy (`ParserSource::VENDORED = true`, so MRI runs the same files), with each `require_relative` written
+  out instead of a loop, makes `parser_whitequark` and `parser_prism` raise (no `Prism::Translation`, no
+  `Class.new(base)`), drops the `Builder`/`BuilderPrism` autoloads (both need the parser gem), keeps the vendored
+  buffer from making a UTF-32LE copy (a compiled String carries no encoding) and keeps the matcher hunks.
+  `rubocop-1.93.0.patch` moves `TargetRuby::DEFAULT_VERSION` from 2.7 to 3.3, prism's lowest, so a project with no
+  target still runs. TargetRubyVersion below 3.3 is an error, as it is for the prism engine under MRI without parser.
+- **Per-file setup cached** (2026-11-23): `rubocop-1.93.0.patch` works out once per cop class what
   `Team#roundup_relevant_cops` redid for every cop of every file (enabled, Ruby/Rails target, and whether the cop has
   Include/Exclude patterns at all), and `Commissioner` keeps its callback and restricted maps as positions per list
   of cop classes (`Base#ready` makes new cop objects for every file, so objects cannot be the key). Same output as
