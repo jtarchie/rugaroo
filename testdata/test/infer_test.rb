@@ -33,6 +33,9 @@ def infer_pair_loop(text)
   [infer_pair_make(text), seen.flatten]
 end
 
+# A Hash read by a def before the one that fills it, and its pairs sorted (decision 524).
+def infer_book_line(name, size) = "#{name.upcase}=#{size + 1}"
+
 def infer_pair_text(src) = src.upcase
 def infer_pair_make(text) = "#{text}!"
 def infer_shout(s) = s.upcase + "!"
@@ -43,6 +46,20 @@ def infer_bucket(h) = h.is_a?(Integer)
 def infer_three(a, b = 10, c = 20) = [a, b, c]
 
 module InferTests
+  # a Hash read before it is filled (decision 524)
+  class Book
+    def initialize = @by_name = {}
+
+    def copy_into(other)
+      @by_name.each { |name, size| other.add(name, size) }
+      other
+    end
+
+    def sorted! = (@by_name = @by_name.sort_by { |name, _size| name }.to_h) && self
+    def add(name, size) = @by_name[name] = size
+    def lines = @by_name.map { |name, size| infer_book_line(name, size) }
+  end
+
   class FallbackBlock
     def run(&blk) = blk.call(1, 2)
     def maybe(&blk) = blk ? blk.call(5) : :none
@@ -796,6 +813,15 @@ module InferTests
     def test_pair_destructured_after_its_element_is_typed
       src, seen = infer_pair_loop("a")
       assert_equal ["A!", ["a"]], [infer_pair_text(src), seen]
+    end
+  end
+
+  class OpenContainerTest < Minitest::Test
+    def test_hash_read_before_it_is_filled
+      book = Book.new
+      book.add("b", 2)
+      book.add("a", 1)
+      assert_equal ["A=2", "B=3"], book.sorted!.copy_into(Book.new).lines
     end
   end
 

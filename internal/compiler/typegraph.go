@@ -1214,6 +1214,9 @@ func (g *typeGraph) send(m *Method, n *parser.CallNode, recv Type, args []Type) 
 
 func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type) Type {
 	t := g.callOn0(m, n, recv, args)
+	if !g.resolved && t != nil && holdsUntyped(t) && holdsUnknown(recv) { // `{}.sort_by { }.to_h` before anything is stored: not known yet, not untyped for good
+		return tgUnknown
+	}
 	if rc, ok := recv.(TClass); ok && n.Name == "new" && rc.C.metaOf != nil { // `Sub.new` through a base's own `self.new` is a Sub
 		if tc, ok := stripOpt(t).(TClass); ok && tc.C != rc.C.metaOf && rc.C.metaOf.isSubclassOf(tc.C) {
 			g.construct(m, rc.C.metaOf, n, args)
@@ -1325,6 +1328,11 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 			env[k] = t
 		} // else left for the arguments to bind; what they do not is not known (below)
 	}
+	if e.M.SelfType != nil && complete(recv) && !holdsUnknown(recv) { // `# @self Array[[K, V]]`: the receiver binds the method's K and V, as callEnv has it (decision 92)
+		if senv := maps.Clone(env); unify(e.M.SelfType, recv, senv) { // one that does not fit is another overload's (selfOverload): it binds nothing
+			env = senv
+		}
+	}
 	for i, p := range e.M.Params {
 		if p.Type == nil || p.Keyword || p.KwRest {
 			continue
@@ -1362,7 +1370,11 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 		}
 	}
 	if b, ok := n.Block.(*parser.BlockNode); ok && e.M.Block != nil {
-		bt := g.block(m, b, e.M.Block, env)
+		benv := env
+		if open && !g.resolved { // `{}.each { |k, v| }` before anything is stored: what it yields is not known yet either
+			benv = openEnv(rc.C, e, maps.Clone(env))
+		}
+		bt := g.block(m, b, e.M.Block, benv)
 		if e.M.Block.Ret != nil && bt != nil {
 			unify(e.M.Block.Ret, bt, env)
 		}
@@ -1378,6 +1390,9 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 		if _, ok := env[tp]; !ok && open {
 			env[tp] = tgUnknown
 		}
+	}
+	if open && !g.resolved { // `{}.find { }`: its [K, V] is not known yet, not an untyped pair
+		env = openEnv(rc.C, e, env)
 	}
 	out := subst(ret, env)
 	if mentionsVar(out) && (n.Name == "new" || strings.HasPrefix(n.Name, "__new")) { // `Hash.new(d)`: what no argument binds, later stores do
@@ -1395,24 +1410,57 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 	return out
 }
 
+// openEnv binds what env leaves of an open receiver's type parameters to not known yet, and the owner's variables in
+// terms of them (Enumerable's E for a Hash), before the fixed point (decision 524).
+func openEnv(cls *Class, e *entry, env map[string]Type) map[string]Type {
+	for _, tp := range cls.TypeParams {
+		if _, ok := env[tp]; !ok {
+			env[tp] = tgUnknown
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(e.Env)) {
+		if _, ok := env[k]; !ok {
+			if t := subst(e.Env[k], env); !mentionsVar(t) {
+				env[k] = t
+			}
+		}
+	}
+	return env
+}
+
+// splitYield is what a block of n parameters takes of a yield of ps: one yielded pair or Array spreads over them, a
+// type variable bound to a pair included (Hash#sort_by's E, decision 524).
+func splitYield(ps []Type, n int, env map[string]Type) []Type {
+	if len(ps) != 1 || n < 2 {
+		return ps
+	}
+	if t := subst(ps[0], env); !mentionsVar(t) {
+		ps = []Type{t}
+	}
+	if tt, ok := ps[0].(TTuple); ok { // `|k, v|` over one yielded pair
+		return tt.Elems
+	}
+	if at, ok := ps[0].(TClass); ok && at.C.RubyName == "Array" && len(at.Args) == 1 {
+		return slices.Repeat([]Type{at.Args[0]}, n) // `each_cons(2) { |a, b| }`: the yielded Array's elements
+	}
+	return ps
+}
+
 // block evaluates a block literal with its parameters typed from the method's block signature, and answers its value.
 func (g *typeGraph) block(m *Method, b *parser.BlockNode, sig *BlockSig, env map[string]Type) Type {
 	g.blockSeen[b] = true
 	defer g.flowBlock(m, b.Location.StartOffset)()
 	if bp, ok := b.Parameters.(*parser.BlockParametersNode); ok && bp.Parameters != nil {
 		defer g.shadow(bp.Parameters.Requireds)()
-		ps := sig.Params
-		if tt, ok := firstType(ps).(TTuple); ok && len(ps) == 1 && len(bp.Parameters.Requireds) > 1 { // `|k, v|` over one yielded pair
-			ps = tt.Elems
-		}
-		if at, ok := firstType(ps).(TClass); ok && len(ps) == 1 && len(bp.Parameters.Requireds) > 1 && at.C.RubyName == "Array" && len(at.Args) == 1 {
-			ps = slices.Repeat([]Type{at.Args[0]}, len(bp.Parameters.Requireds)) // `each_cons(2) { |a, b| }`: the yielded Array's elements
-		}
+		ps := splitYield(sig.Params, len(bp.Parameters.Requireds), env)
 		for i, r := range bp.Parameters.Requireds {
 			if rp, ok := r.(*parser.RequiredParameterNode); ok && i < len(ps) {
 				t := subst(ps[i], env)
 				if mentionsVar(t) {
 					t = TAny{}
+				}
+				if !g.resolved && holdsUnknown(t) { // a pair of parts not known yet is not known yet as a whole (decision 523)
+					t = tgUnknown
 				}
 				g.flow(localSlot(m, rp.Name), t)
 			}
@@ -2523,6 +2571,24 @@ func (g *typeGraph) sendByName(m *Method, n *parser.CallNode, rc TClass, ca []pa
 	}
 	walk(rc.C)
 	return TAny{}
+}
+
+// holdsUntyped reports whether t is or contains untyped other than not known yet.
+func holdsUntyped(t Type) bool {
+	switch t := t.(type) {
+	case TAny:
+		return !t.Unknown
+	case TOpt:
+		return holdsUntyped(t.Elem)
+	case TClass:
+		return slices.ContainsFunc(t.Args, holdsUntyped)
+	case TTuple:
+		return slices.ContainsFunc(t.Elems, holdsUntyped)
+	case TUnion:
+		return slices.ContainsFunc(t.Members, holdsUntyped)
+	case TFunc, TNil, TVar, TVoid:
+	}
+	return false
 }
 
 func eraseUnknownIf(resolved bool, t Type) Type {

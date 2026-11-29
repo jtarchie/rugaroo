@@ -68,6 +68,7 @@ require "splatish"
 require "ivarownish"
 require "lineish"
 require "yieldvalish"
+require "badgeish"
 require "viewish"
 require "lookish"
 p Foo::ORDERINGS
@@ -308,3 +309,5 @@ p Viewish.run(Viewish::Src.new([[+"a", "b", "c"], 1].first))
 p Lookish.run(Lookish::Cfg.new([{ "a" => ["x"], "b" => nil }, 1].first), [[4, 5], 1].first)
 # an inspection loop: the source its block answers the yield, and the pair it returns destructured (Runner#do_inspection_loop)
 p Yieldvalish.demo(["a", 1].first)
+# a registry: a Hash iterated before it is filled, sorted by its pairs (Cop::Registry)
+p Badgeish.demo(["a", 1].first)
