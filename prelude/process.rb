@@ -133,8 +133,18 @@ module Process
 
   # Process.spawn / wait / wait2 / waitpid (decision 107): a child started like
   # system's (decision 97's shell rule), reaped by wait, which sets $?.
-  #: (String, *String) -> Integer
-  def self.spawn(cmd, *args) = %x{ return rbSpawn(string(cmd), rest_) }
+  #: (String, *String, **untyped) -> Integer
+  def self.spawn(cmd, *args, **opts) = %x{
+    if opts == nil || opts.live == 0 {
+      return rbSpawn(string(cmd), rest_)
+    }
+    full := make([]any, 0, len(rest_)+1)
+    full = append(full, cmd)
+    for _, a := range rest_ {
+      full = append(full, a)
+    }
+    return rbSpawnFull(full, opts)
+  }
 
   # spawn's general form: an env Hash first, [program, argv0], options (decision 233). Calls whose first argument
   # is not a String reach it (decision 12's `__<name>_<class>`): Homebrew's SystemCommand#exec3.

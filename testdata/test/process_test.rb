@@ -104,6 +104,33 @@ module ProcessTests
         assert_equal ["Errno::EACCES: Permission denied - D/plain"] * 2 + ["Errno::ENOENT: No such file or directory - D/missing"], got
       end
     end
+
+    # A String command with redirection keywords: out:/err: to a pipe's writer, in:/out: to Files.
+    def test_spawn_string_command_redirects
+      got = [] #: Array[String]
+      r, w = IO.pipe
+      Process.wait(Process.spawn("echo out; echo err >&2", out: w, err: w))
+      w.close
+      got << r.read
+      r.close
+      r2, w2 = IO.pipe
+      Process.wait(Process.spawn("echo", "two", "args", out: w2))
+      w2.close
+      got << r2.read
+      r2.close
+      Dir.mktmpdir do |d|
+        src = File.join(d, "in")
+        dst = File.join(d, "out")
+        File.write(src, "from file\n")
+        File.open(src) do |f|
+          File.open(dst, "w") { |o| Process.wait(Process.spawn("cat", in: f, out: o)) }
+        end
+        got << File.read(dst)
+      end
+      Process.wait(Process.spawn("true"))
+      got << $?.to_i.to_s
+      assert_equal ["out\nerr\n", "two args\n", "from file\n", "0"], got
+    end
   end
 
   class FindTest < Minitest::Test
