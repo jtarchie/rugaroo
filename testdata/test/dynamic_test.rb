@@ -3781,4 +3781,21 @@ module DynamicTests
       assert_equal [true, true], [h.respond_to?(:by_name), h.respond_to?(:kw)]
     end
   end
+
+  class CmpBase; end
+  class CmpSub < CmpBase; end
+  class CmpOther; end
+
+  # A class object held untyped: its class is Class (a module's Module), and < <= > >= are ancestry tests.
+  class UntypedClassObjectTest < Minitest::Test
+    def test_class_object_class_and_ordering
+      k = dynamic_ident(CmpSub) #: untyped
+      m = dynamic_ident(Comparable) #: untyped
+      assert_equal [true, false, false, true, false], [k.instance_of?(Class), k.instance_of?(Module), k.instance_of?(CmpSub), m.instance_of?(Module), m.instance_of?(Class)]
+      assert_equal [true, false, true], [CmpSub.instance_of?(Class), CmpSub.instance_of?(CmpBase), Comparable.instance_of?(Module)]
+      assert_equal [true, nil, true, false, false, true], [k < CmpBase, k < CmpOther, k <= CmpSub, k > CmpBase, k >= CmpBase, dynamic_ident(Integer) < Comparable]
+      e = assert_raises(TypeError) { k < 1 }
+      assert_equal "compared with non class/module", e.message
+    end
+  end
 end

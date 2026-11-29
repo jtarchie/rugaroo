@@ -441,6 +441,9 @@ func (c *Compiler) emitDynName(name string) {
 	if procCallNames[name] { // Proc#call's aliases, as the typed path (genProcCall) has them
 		c.w("\tif r, ok := rbDyn_procCall(recv, args); ok {\n\t\treturn r\n\t}\n")
 	}
+	if moduleCmpNames[name] { // a class object's ancestry test, as the typed path (moduleCmp) has it: no Module method answers it
+		c.w("\tif rbDescOf(recv) != nil && len(args) == 1 {\n\t\tif r := rbModuleCmp(recv, args[0], %t, %t); r != nil {\n\t\t\treturn *r\n\t\t}\n\t\treturn nil\n\t}\n", name[0] == '>', len(name) == 2)
+	}
 	kernel := c.nilKernelBody(name) // built once: a body that cannot cross `any` warns
 	if m := c.classes["NilClass"].Methods[name]; m != nil && m.File != nil && !m.File.isPrelude() {
 		// a reopened NilClass answers nil before Object/Kernel, as markerCall does for a typed nil (decision 281)
@@ -483,6 +486,8 @@ func (c *Compiler) emitDynName(name string) {
 
 // procCallNames are Proc#call and its aliases: a dispatcher of one of them also calls a Proc held untyped.
 var procCallNames = map[string]bool{"call": true, "[]": true, "yield": true, "===": true}
+
+var moduleCmpNames = map[string]bool{"<": true, "<=": true, ">": true, ">=": true}
 
 // emitDynTail ends a dispatcher: what every receiver answers by Kernel when nothing above did, else NoMethodError.
 func (c *Compiler) emitDynTail(name string) {

@@ -89,6 +89,12 @@ module Kernel
   #: (Module) -> bool
   def instance_of?(klass) = %x{
     d := rbDescOf(klass)
+    if sd := rbDescOf(self); sd != nil && d != nil { // a class object's class is Class (a module's Module), not the metaclass its ID names
+      if sd.descKind == "module" {
+        return Boolean(d.descID == (*Module)(nil)._ClassID())
+      }
+      return Boolean(d.descID == (*Class)(nil)._ClassID())
+    }
     return Boolean(d != nil && d.descID >= 0 && rbRubyClassID(rbClassID(self)) == d.descID)
   }
 
