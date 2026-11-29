@@ -325,6 +325,23 @@ func (f *fctx) dynEnumBlock(n parser.Node, recv expr, name string, args []parser
 	arrT := TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}
 	tmp, r := f.newTmp(), f.newTmp()
 	f.emit("var %s any", tmp)
+	hashOn := r + "._ToAny()"
+	fetched := name == "fetch" && len(args) == 1 && !isSplat(args[0])
+	if fetched { // a Hash's fetch looks the key up in place; only a miss runs the block, on an empty Hash (decision 518)
+		rv, kt, lk, v := f.newTmp(), f.newTmp(), f.newTmp(), f.newTmp()
+		f.emit("%s := %s", rv, recv.code)
+		f.emit("%s := %s", kt, f.coerce(args[0], f.genExpr(args[0], nil), TAny{}))
+		args = []parser.Node{&exprNode{e: expr{code: kt, typ: TAny{}}}}
+		f.emit("%s = rbFetchMiss", tmp)
+		f.emit("if %s, ok := rbUnbox(%s).(interface{ _Lookup(k any) any }); ok {", lk, rv)
+		f.emit("if %s := %s._Lookup(%s); %s != rbNoKey {", v, lk, kt, v)
+		f.emit("%s = %s", tmp, v)
+		f.emit("}")
+		f.emit("}")
+		f.emit("if %s == rbFetchMiss {", tmp)
+		recv = expr{code: rv, typ: TAny{}}
+		hashOn = "rbFetchMissView(" + r + ")"
+	}
 	f.emit("switch %s := rbUnbox(%s).(type) {", r, recv.code)
 	branch := func(head string, on expr) {
 		f.emit("%s", head)
@@ -361,7 +378,7 @@ func (f *fctx) dynEnumBlock(n parser.Node, recv expr, name string, args []parser
 		}
 		f.indent--
 	}
-	branch("case Hash_Any:", expr{code: r + "._ToAny()", typ: hashT})
+	branch("case Hash_Any:", expr{code: hashOn, typ: hashT})
 	if env := f.c.classes["ENVClass"]; env != nil && env.lookup("to_h") != nil { // ENV is Hash-like: its pairs, as a Hash (decision 229)
 		branch("case *ENVClass:", expr{code: r + ".ToH()._ToAny()", typ: hashT})
 	}
@@ -383,6 +400,9 @@ func (f *fctx) dynEnumBlock(n parser.Node, recv expr, name string, args []parser
 		branch("default:", expr{code: "rbElemsAny(" + r + ")", typ: arrT})
 	}
 	f.emit("}")
+	if fetched {
+		f.emit("}")
+	}
 	return expr{code: tmp, typ: TAny{}}
 }
 

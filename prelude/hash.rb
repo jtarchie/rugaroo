@@ -828,6 +828,24 @@ class Hash < Object
     return out
   }
 
+  #: (untyped) -> untyped
+  def _lookup(k) = %x{
+    var kk K
+    u := rbUnbox(k)
+    if x, ok := u.(K); ok {
+      kk = x
+    } else if x, ok := rbOptFrom[K](kk, u); ok {
+      kk = x
+    } else if _, untyped := any(&kk).(*any); !untyped || u != nil {
+      return rbNoKey
+    }
+    v, found := self.rbGet(kk)
+    if !found {
+      return rbNoKey
+    }
+    return rbUnbox(v)
+  }
+
   #: (untyped) -> bool
   def _has(k) = %x{
     _, ok := self.rbGet(rbAs[K](k, "key"))

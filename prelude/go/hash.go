@@ -130,6 +130,19 @@ func (*Hash[K, V]) rbFrom(v any) (*Hash[K, V], bool) {
 // _DefAny is the Hash.new(default) value, boxed, and whether there is one.
 func (self *Hash[K, V]) _DefAny() (any, bool) { return self.defVal, self.hasDef }
 
+type rbSentinel struct{ _ byte }
+
+// rbNoKey is _Lookup's miss and rbFetchMiss a dynamic fetch not answered yet: values no Ruby object is (decision 518).
+var rbNoKey, rbFetchMiss any = &rbSentinel{}, &rbSentinel{}
+
+// rbFetchMissView is what a dynamic fetch's block runs on after _Lookup missed: an empty Hash, not a copy of h.
+func rbFetchMissView(h Hash_Any) *Hash[any, any] {
+	if _, ok := h.(interface{ _Lookup(k any) any }); ok {
+		return NewHash[any, any]()
+	}
+	return h._ToAny()
+}
+
 // rbEachAny yields each pair unboxed, as _ToAny's copy holds them.
 func (self *Hash[K, V]) rbEachAny(yield func(k, v any) bool) {
 	for i := int(self.head); i < len(self.ents); i++ {

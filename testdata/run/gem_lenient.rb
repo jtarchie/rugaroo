@@ -68,6 +68,7 @@ require "splatish"
 require "ivarownish"
 require "lineish"
 require "viewish"
+require "lookish"
 p Foo::ORDERINGS
 p Foo::FLAGS
 p Foo::RETURN_IN_ORDER
@@ -302,3 +303,5 @@ p Ivarown.new.run("a"), Ivarother.new.run(:b), Ivarown.new.label
 p Lineish.demo([+"ab\ncd\nef", 1].first)
 # a typed Array behind an untyped value, read by find/select/any?/map in place: a find stops at its hit, a push in the block is seen
 p Viewish.run(Viewish::Src.new([[+"a", "b", "c"], 1].first))
+# a typed Hash behind an untyped value: fetch finds a key in place, and runs its block only on a miss
+p Lookish.run(Lookish::Cfg.new([{ "a" => ["x"], "b" => nil }, 1].first), [[4, 5], 1].first)
