@@ -20,7 +20,7 @@ func TestReachCyclicClassReportsError(t *testing.T) {
 		p = filepath.Join(dir, p)
 		err := os.MkdirAll(filepath.Dir(p), 0o750)
 		if err == nil {
-			err = os.WriteFile(p, []byte(s), 0o600)
+			err = os.WriteFile(p, []byte(s), 0o600) //nolint:gosec // a path under t.TempDir()
 		}
 		if err != nil {
 			t.Fatal(err)

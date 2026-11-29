@@ -24,7 +24,7 @@ func sigReturn(t *testing.T, c *Compiler, name string) string {
 func TestSigsMergeUserWins(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, src string) {
-		err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o600)
+		err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o600) //nolint:gosec // a path under t.TempDir()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -120,7 +120,7 @@ func TestRBSCollection(t *testing.T) {
 		p := filepath.Join(dir, rel)
 		werr := os.MkdirAll(filepath.Dir(p), 0o750)
 		if werr == nil {
-			werr = os.WriteFile(p, []byte(src), 0o600)
+			werr = os.WriteFile(p, []byte(src), 0o600) //nolint:gosec // a path under t.TempDir()
 		}
 		if werr != nil {
 			t.Fatal(werr)
