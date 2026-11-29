@@ -67,6 +67,7 @@ require "restish"
 require "splatish"
 require "ivarownish"
 require "lineish"
+require "viewish"
 p Foo::ORDERINGS
 p Foo::FLAGS
 p Foo::RETURN_IN_ORDER
@@ -299,3 +300,5 @@ p Splatish.new.direct, Splatcall.new.run([Splatish.new, 1].first, ["y"]), Splatc
 p Ivarown.new.run("a"), Ivarother.new.run(:b), Ivarown.new.label
 # a line table built from a typed literal and untyped pushes reaches a private method by value, not a copy (Parser::Source::Buffer#bsearch)
 p Lineish.demo([+"ab\ncd\nef", 1].first)
+# a typed Array behind an untyped value, read by find/select/any?/map in place: a find stops at its hit, a push in the block is seen
+p Viewish.run(Viewish::Src.new([[+"a", "b", "c"], 1].first))

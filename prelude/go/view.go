@@ -1411,6 +1411,24 @@ func rbViewNorm(i, n Integer) Integer {
 	return i
 }
 
+// rbViewEnum reads a typed Array in place by index, as Array#each does: no Array[untyped] copy, and find/any? stop early (decision 517).
+func rbViewEnum(recv any, elems func(any) *Array[any]) *Enumerator[any] {
+	if o, ok := rbDelegateObj(recv); ok {
+		recv = o
+	}
+	v, ok := recv.(rbView)
+	if !ok {
+		v = elems(recv)
+	}
+	return &Enumerator[any]{seq: func(yield func(any) bool) {
+		for i := Integer(0); i < v._Len(); i++ {
+			if !yield(rbUnbox(v._At(i))) {
+				return
+			}
+		}
+	}}
+}
+
 // rbViewAt is the element at i (from the end when negative) as Ruby sees it, nil outside the array.
 func rbViewAt(s rbView, i Integer) any {
 	n := s._Len()

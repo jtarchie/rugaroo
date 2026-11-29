@@ -377,9 +377,21 @@ func (f *fctx) dynEnumBlock(n parser.Node, recv expr, name string, args []parser
 		t := TClass{C: o}
 		branch("case "+f.c.goType(t)+":", expr{code: r, typ: t})
 	}
-	branch("default:", expr{code: "rbElemsAny(" + r + ")", typ: arrT})
+	if viewEnumNames[name] {
+		branch("default:", expr{code: "rbViewEnum(" + r + ", rbElemsAny)", typ: TClass{C: f.c.classes["Enumerator"], Args: []Type{TAny{}}}})
+	} else {
+		branch("default:", expr{code: "rbElemsAny(" + r + ")", typ: arrT})
+	}
 	f.emit("}")
 	return expr{code: tmp, typ: TAny{}}
+}
+
+// viewEnumNames: Enumerable answers these as Array does and never returns the receiver, so a view can stand in (decision 517).
+var viewEnumNames = map[string]bool{
+	"any?": true, "all?": true, "none?": true, "one?": true, "find": true, "detect": true, "select": true, "filter": true,
+	"find_all": true, "reject": true, "partition": true, "map": true, "collect": true, "flat_map": true, "filter_map": true,
+	"count": true, "min_by": true, "max_by": true, "sort_by": true, "group_by": true, "inject": true, "reduce": true,
+	"each_with_object": true,
 }
 
 // universalCall handles Kernel-level methods on values of unknown type.
