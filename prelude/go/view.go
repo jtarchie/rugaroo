@@ -1420,8 +1420,8 @@ func rbViewEnum(recv any, elems func(any) *Array[any]) *Enumerator[any] {
 	}
 	if a, ok := recv.(*Array[any]); ok { // most receivers at boot: no per-element interface call
 		return &Enumerator[any]{seq: func(yield func(any) bool) {
-			for i := 0; i < len(a.s); i++ {
-				if !yield(a.s[i]) {
+			for i := 0; ; i++ { // the length is read each step: the block may push
+				if i >= len(a.s) || !yield(a.s[i]) {
 					return
 				}
 			}
