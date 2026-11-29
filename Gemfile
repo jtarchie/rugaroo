@@ -41,7 +41,7 @@ gem "sqlite3", "~> 2.10"
 gem "ffi", "~> 1.17"
 
 # MRI's side of the prism oracle (prism_test, example 136) at the release rugaroo bundles in vendored/prism (decision 427).
-gem "prism", "1.9.0"
+gem "prism", "2.1.0"
 
 # MRI's oracle runs on this bundle (testdata/mri_gems.rb, decision 481): non-default gems tests require, at the measured version.
 gem "abbrev", "0.1.2"

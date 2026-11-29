@@ -10,7 +10,7 @@ module Kernel
 end
 
 module Prism
-  VERSION = "1.9.0"
+  VERSION = "2.1.0"
   BACKEND = :CEXT # prism.rb's own assignment sits under an ENV check that cannot fold
 
   class << self
@@ -143,28 +143,38 @@ module Prism
 
     #: (untyped) -> Integer
     def dump_options_version(version)
-      current = version == "current"
-      v = current ? RUBY_VERSION : version
-      case v
-      when nil, "latest"
+      case version
+      when "current"
+        version_string_to_number(RUBY_VERSION) || raise(CurrentVersionError, RUBY_VERSION)
+      when "latest"
         0
-      when /\A3\.3(\.\d+)?\z/
-        1
-      when /\A3\.4(\.\d+)?\z/
-        2
-      when /\A3\.5(\.\d+)?\z/, /\A4\.0(\.\d+)?\z/
-        3
-      when /\A4\.1(\.\d+)?\z/
-        4
+      when "nearest", nil
+        version_string_to_number(RUBY_VERSION) || (RUBY_VERSION < "3.3" ? 1 : 0)
       else
-        raise CurrentVersionError, RUBY_VERSION if current
-
-        raise ArgumentError, "invalid version: #{version}"
+        version_string_to_number(version) || raise(ArgumentError, "invalid version: #{version}")
       end
     end
 
+    #: (untyped) -> Integer?
+    def version_string_to_number(version)
+      case version
+      when /\A3\.3(\.\d+)?\z/ then 1
+      when /\A3\.4(\.\d+)?\z/ then 2
+      when /\A3\.5(\.\d+)?\z/, /\A4\.0(\.\d+)?\z/ then 3
+      when /\A4\.1(\.\d+)?\z/ then 4
+      end
+    end
+
+    DUMP_OPTIONS_KEYS = %i[attach_comments command_line encoding filepath freeze frozen_string_literal line main_script partial_script scopes version].freeze
+
     #: (Hash[Symbol, untyped]) -> String
     def dump_options(options)
+      # ponytail: raise_error: needs pm_serialize_parse_errors_format exported and its message formats; dropped as a no-op is wrong, so it raises
+      raise NotImplementedError, "Prism raise_error: is not supported compiled" if options.delete(:raise_error)
+
+      unknown = options.keys - DUMP_OPTIONS_KEYS
+      raise ArgumentError, "unknown keyword: #{unknown.first}" unless unknown.empty?
+
       out = ""
       if options[:filepath]
         filepath = String(options[:filepath])
@@ -187,7 +197,8 @@ module Prism
         options[:encoding] == false ? 1 : 0,
         options.fetch(:main_script, false) ? 1 : 0,
         options.fetch(:partial_script, false) ? 1 : 0,
-        options.fetch(:freeze, false) ? 1 : 0
+        options.fetch(:freeze, false) ? 1 : 0,
+        options.fetch(:attach_comments, false) ? 1 : 0
       ].pack("C*")
       scopes = options[:scopes] #: Array[untyped]?
       if scopes
@@ -233,6 +244,18 @@ module Prism
         @io = FastStringIO.new(serialized)
         @source = source
       end
+
+      #: (bool) -> (Location | Integer)
+      def load_location(freeze) # serialize.rb's `#: Location` cast lies about the packed Integer, as its comment admits
+        return load_location_object(freeze) if freeze
+
+        (load_varuint << 32) | load_varuint
+      end
+
+      #: (bool) -> (Location | Integer)?
+      def load_optional_location(freeze)
+        load_location(freeze) if io.getbyte != 0
+      end
     end
   end
 
@@ -246,6 +269,9 @@ module Prism
 
       #: (String) -> bool
       def method_name?(string) = __query(Prism.__prism_call(7, string, string.encoding.name))
+
+      #: (String) -> bool
+      def keyword?(string) = __query(Prism.__prism_call(8, string, string.encoding.name))
 
       private
 

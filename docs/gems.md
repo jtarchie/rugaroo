@@ -96,11 +96,11 @@ which calls libsqlite3 through `fiddle` (no cgo). The program writes
 machine that runs the binary needs libsqlite3. Proof:
 [example 122](../examples/122_sqlite3/main.rb).
 
-`require "prism"` is bundled too: the prism gem's own Ruby (1.9.0), compiled
-as an installed gem is, with its C extension replaced by the prism.wasm rugaroo
-itself parses with. No installed gem or `ruby` is needed. Proof:
-[example 136](../examples/136_prism_parse/main.rb)
-([decision 427](decisions/427.md)).
+`require "prism"` is bundled too: the prism gem's own Ruby (2.1.0), compiled
+as an installed gem is, with its C extension replaced by a prism.wasm of the same
+release that runs in the program (built by `scripts/prism-wasm`). No installed gem
+or `ruby` is needed. Proof: [example 136](../examples/136_prism_parse/main.rb)
+([decisions 427](decisions/427.md), [513](decisions/513.md)).
 
 ## Large programs: Homebrew
 

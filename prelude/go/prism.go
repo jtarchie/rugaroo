@@ -27,9 +27,10 @@ const (
 	rbPrismQueryLocal
 	rbPrismQueryConstant
 	rbPrismQueryMethodName
+	rbPrismQueryKeyword
 )
 
-var rbPrismExports = [...]string{"pm_serialize_parse", "pm_serialize_lex", "pm_serialize_parse_comments", "pm_serialize_parse_lex", "pm_parse_success_p", "pm_string_query_local", "pm_string_query_constant", "pm_string_query_method_name"}
+var rbPrismExports = [...]string{"pm_serialize_parse", "pm_serialize_lex", "pm_serialize_parse_comments", "pm_serialize_parse_lex", "pm_serialize_parse_success_p", "pm_string_query_local", "pm_string_query_constant", "pm_string_query_method_name", "pm_string_query_keyword"}
 
 // rbPrismModule shares the compiler's wazero cache (decision 156): same bytes and wazero, so ~7 ms instead of a ~160 ms AOT compile.
 var rbPrismModule = sync.OnceValues(func() (wazero.Runtime, wazero.CompiledModule) {
@@ -59,22 +60,23 @@ var rbPrismModule = sync.OnceValues(func() (wazero.Runtime, wazero.CompiledModul
 
 // rbPrismInstance is one instantiation: its memory is not safe for two goroutines, so a call takes one from rbPrismPool.
 type rbPrismInstance struct {
-	mem                                  api.Memory
-	calloc, free                         api.Function
-	bufSizeof, bufInit, bufValue, bufLen api.Function
-	bufFree                              api.Function
-	fns                                  [len(rbPrismExports)]api.Function
+	mem                      api.Memory
+	malloc, free             api.Function
+	bufNew, bufValue, bufLen api.Function
+	bufFree                  api.Function
+	fns                      [len(rbPrismExports)]api.Function
 }
 
 var rbPrismPool = sync.Pool{New: func() any {
 	rt, mod := rbPrismModule()
-	m, err := rt.InstantiateModule(context.Background(), mod, wazero.NewModuleConfig().WithName(""))
+	// a WASI reactor: _initialize runs its constructors before any export is called
+	m, err := rt.InstantiateModule(context.Background(), mod, wazero.NewModuleConfig().WithName("").WithStartFunctions("_initialize"))
 	if err != nil {
 		panic(NewRuntimeError(Ref(String("prism.wasm: " + err.Error()))))
 	}
-	in := &rbPrismInstance{mem: m.Memory(), calloc: m.ExportedFunction("calloc"), free: m.ExportedFunction("free"),
-		bufSizeof: m.ExportedFunction("pm_buffer_sizeof"), bufInit: m.ExportedFunction("pm_buffer_init"),
-		bufValue: m.ExportedFunction("pm_buffer_value"), bufLen: m.ExportedFunction("pm_buffer_length"), bufFree: m.ExportedFunction("pm_buffer_free")}
+	in := &rbPrismInstance{mem: m.Memory(), malloc: m.ExportedFunction("malloc"), free: m.ExportedFunction("free"),
+		bufNew: m.ExportedFunction("pm_buffer_new"), bufValue: m.ExportedFunction("pm_buffer_value"),
+		bufLen: m.ExportedFunction("pm_buffer_length"), bufFree: m.ExportedFunction("pm_buffer_free")}
 	for i, name := range rbPrismExports {
 		in.fns[i] = m.ExportedFunction(name)
 	}
@@ -95,8 +97,8 @@ func (in *rbPrismInstance) wasmCall(f api.Function, args ...uint64) uint64 {
 
 // cstr copies s into wasm memory with a NUL after it; the caller frees it.
 func (in *rbPrismInstance) cstr(s string) uint64 {
-	p := in.wasmCall(in.calloc, 1, uint64(len(s))+1)
-	if p == 0 || !in.mem.WriteString(uint32(p), s) {
+	p := in.wasmCall(in.malloc, uint64(len(s))+1)
+	if p == 0 || !in.mem.WriteString(uint32(p), s) || !in.mem.WriteByte(uint32(p+uint64(len(s))), 0) {
 		panic(NewNoMemoryError(Ref(String("prism.wasm: out of memory"))))
 	}
 	return p
@@ -109,8 +111,8 @@ func rbPrismSerialize(fn int, src, opts string) String {
 	sp, op := in.cstr(src), in.cstr(opts)
 	defer in.wasmCall(in.free, sp)
 	defer in.wasmCall(in.free, op)
-	buf := in.wasmCall(in.calloc, in.wasmCall(in.bufSizeof), 1)
-	if buf == 0 || in.wasmCall(in.bufInit, buf) == 0 {
+	buf := in.wasmCall(in.bufNew)
+	if buf == 0 {
 		panic(NewNoMemoryError(Ref(String("prism.wasm: out of memory"))))
 	}
 	defer in.wasmCall(in.bufFree, buf) // frees the pm_buffer_t too
@@ -122,7 +124,7 @@ func rbPrismSerialize(fn int, src, opts string) String {
 	return String(b) // a copy: the instance's memory is reused
 }
 
-// rbPrismCall is pm_parse_success_p (src, opts) or a pm_string_query_* (src, encoding name): its int result.
+// rbPrismCall is pm_serialize_parse_success_p (src, opts) or a pm_string_query_* (src, encoding name): its int result.
 func rbPrismCall(fn int, src, arg string) Integer {
 	in := rbPrismPool.Get().(*rbPrismInstance)
 	defer rbPrismPool.Put(in)

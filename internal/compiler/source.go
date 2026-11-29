@@ -238,6 +238,17 @@ func (f *File) sigComment(ln int) (string, bool) {
 	return sig, found
 }
 
+// sigLines counts the `#:` lines before code line ln: rbs-inline reads two or more as overloads.
+func (f *File) sigLines(ln int) int {
+	n := 0
+	for _, c := range f.leading[ln] {
+		if strings.HasPrefix(c.text, ":") {
+			n++
+		}
+	}
+	return n
+}
+
 // annotations returns the `@rbs ...`, `@go_type ...`, `@self ...` and `@dynamic` directives attached
 // to the code line ln.
 func (f *File) annotations(ln int) map[string][]string {

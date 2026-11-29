@@ -261,6 +261,10 @@ func (f *fctx) lenientOpt(n parser.Node, e expr, o TOpt, to TClass) (string, boo
 	if valOpt(o) && typeEq(o.Elem, to) {
 		return fmt.Sprintf("rbMustO(%s, %q)", e.code, o.Elem.String()), true
 	}
+	if oc, ok := o.Elem.(TClass); ok && leafOpt(o) && oc.C != to.C && to.C.isStruct() && to.C.isSubclassOf(oc.C) && len(to.C.TypeParams) == 0 {
+		// a superclass's nil-able interface narrowed to a subclass (prism 2's `x = stack.pop #: StatementsNode` of a Node?, decision 513): asserted where it lands
+		return f.noteConv(n, fmt.Sprintf("rbAs[%s](any(%s), %q)", f.c.goType(to), e.code, to.String())), true
+	}
 	if f.c.goType(e.typ) != "*"+f.c.goType(o.Elem) {
 		return "", false
 	}

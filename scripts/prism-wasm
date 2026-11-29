@@ -1,10 +1,41 @@
 #!/bin/sh
-# Writes prelude/go/prismwasm.go: go-ruby-prism's prism.wasm, gzipped and base64'd, for require "prism"'s backend (decision 427). Rerun after bumping go-ruby-prism.
+# Writes prelude/go/prismwasm.go: prism.wasm for require "prism"'s backend (decisions 427, 513), gzipped and base64'd.
+# Built here from the released prism gem's C sources (it ships the generated ones, so no `rake templates`) with the
+# WASI SDK in Docker, as go-ruby-prism's Dockerfile.wasm does, but exporting what prelude/go/prism.go calls: prism's
+# own `make wasm` exports only what its JavaScript package needs. The compiler's own parser is go-ruby-prism's wasm,
+# a separate blob and release (decision 513). Rerun with scripts/vendor-prism <version> when moving prism; update
+# the pins below. Needs docker and network.
 set -eu
 cd "$(dirname "$0")/.."
-wasm="$(go list -m -f '{{.Dir}}' github.com/danielgatis/go-ruby-prism)/wasm/prism.wasm"
+version=2.1.0
+gem_sha256=1c0a7c6dea0e93183390fb123f007564dbe663198e2f86ad87204151147601f3 # prism-2.1.0.gem (platform ruby), rubygems.org
+wasi_sdk=25                                                                  # wasi-sdk-25.0, clang 19
+base=debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+exports=malloc,free,pm_version,pm_buffer_new,pm_buffer_value,pm_buffer_length,pm_buffer_free,pm_serialize_parse,pm_serialize_lex,pm_serialize_parse_comments,pm_serialize_parse_lex,pm_serialize_parse_success_p,pm_string_query_local,pm_string_query_constant,pm_string_query_method_name,pm_string_query_keyword
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+curl -fsSL -o "$tmp/prism.gem" "https://rubygems.org/downloads/prism-$version.gem"
+echo "$gem_sha256  $tmp/prism.gem" | shasum -a 256 -c - >/dev/null
+mkdir "$tmp/src" && tar -xOf "$tmp/prism.gem" data.tar.gz | tar -xzf - -C "$tmp/src" # a .gem is a tar; no ruby needed
+mkdir -p "$tmp/src/javascript/src"
+docker build -q --no-cache --output "type=local,dest=$tmp/out" -f - "$tmp" >/dev/null <<EOF
+FROM $base AS build
+RUN apt-get update && apt-get install -y --no-install-recommends curl make ca-certificates && rm -rf /var/lib/apt/lists/*
+ARG TARGETARCH
+RUN case "\${TARGETARCH}" in amd64) a=x86_64 ;; arm64) a=arm64 ;; *) exit 1 ;; esac \\
+ && curl -fsSL -o /tmp/w.tgz "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-$wasi_sdk/wasi-sdk-$wasi_sdk.0-\$a-linux.tar.gz" \\
+ && mkdir -p /opt/wasi-sdk && tar xzf /tmp/w.tgz -C /opt/wasi-sdk --strip-components=1
+COPY src /src
+RUN make -C /src wasm SOEXT=so WASI_SDK_PATH=/opt/wasi-sdk "WASM_EXPORTS=-Wl,--export=$(echo "$exports" | sed 's/,/,--export=/g')"
+FROM scratch
+COPY --from=build /src/javascript/src/prism.wasm /prism.wasm
+EOF
+sum=$(shasum -a 256 "$tmp/out/prism.wasm" | cut -d' ' -f1)
 {
-	printf '//go:build rugaroo_prelude\n\npackage prelude\n\n// rbPrismWasm is go-ruby-prism %s'"'"'s prism.wasm, gzipped and base64'"'"'d by scripts/prism-wasm (decision 427).\nconst rbPrismWasm = "' "$(go list -m -f '{{.Version}}' github.com/danielgatis/go-ruby-prism)"
-	gzip -9cn "$wasm" | base64 | tr -d '\n'
+	printf '//go:build rugaroo_prelude\n\npackage prelude\n\n'
+	printf '// rbPrismWasm is prism %s'"'"'s prism.wasm (wasi-sdk %s, sha256 %s), gzipped and base64'"'"'d by scripts/prism-wasm (decision 513).\n' "$version" "$wasi_sdk" "$sum"
+	printf 'const rbPrismWasm = "'
+	gzip -9cn "$tmp/out/prism.wasm" | base64 | tr -d '\n'
 	printf '"\n'
 } > prelude/go/prismwasm.go
+echo "prism.wasm $version: $(wc -c < "$tmp/out/prism.wasm" | tr -d ' ') bytes, sha256 $sum"

@@ -48,6 +48,7 @@ require "matchish"
 require "sockish"
 require "buildish"
 require "prismish"
+require "prism2ish"
 require "lazyish"
 require "captureish"
 require "sharedivarish"
@@ -240,6 +241,10 @@ p prismish.semicolon_typed(6, 9), prismish.semicolon_typed(6, nil)
 p prismish.kept_lines
 p prismish.percent?("%i["), prismish.percent?("["), prismish.percent?(nil)
 p prismish.least_indent(["  a", " b"]), prismish.least_indent([])
+# prism 2's load_nodes in miniature (decision 513)
+prism2ish = Prism2ish::Loader.new.load([0, 1, 0, 2, 3, 2])
+puts prism2ish
+p prism2ish.names if prism2ish.is_a?(Prism2ish::Many)
 lazy_src = LazyishSrc.new(3, [LazyishLazy.new, 1].first)
 p lazy_src.ast, lazy_src.toks
 plain_src = LazyishSrc.new(2, [LazyishBase.new, 1].first)

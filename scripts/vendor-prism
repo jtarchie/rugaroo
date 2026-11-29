@@ -1,17 +1,22 @@
 #!/bin/sh
 # Copies the prism gem's lib/ and sig/ at prism.wasm's release into vendored/prism/ (decision 427): rugaroo compiles that Ruby
 # for `require "prism"`, so no installed gem or `ruby` is needed at build time. Rerun with scripts/prism-wasm after a
-# go-ruby-prism bump, with the new release as the argument; TestPrismWasm holds the versions together.
+# prism move, with the new release as the argument; TestPrismWasm holds the versions together (decision 513).
 set -eu
 cd "$(dirname "$0")/.."
-version=${1:-1.9.0}
+version=${1:-2.1.0}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-(cd "$tmp" && gem fetch prism -v "$version" >/dev/null 2>&1 && gem unpack "prism-$version.gem" >/dev/null 2>&1)
+(cd "$tmp" && gem fetch prism -v "$version" --platform ruby >/dev/null 2>&1 && gem unpack "prism-$version.gem" >/dev/null 2>&1)
 src="$tmp/prism-$version"
 rm -rf vendored/prism
 mkdir -p vendored/prism
 cp -R "$src/lib" "$src/sig" "$src/LICENSE.md" vendored/prism/
 # the C extension and its FFI twin: prelude/prism.rb stands in for both
-rm -f vendored/prism/lib/prism/prism.bundle vendored/prism/lib/prism/prism.so vendored/prism/lib/prism/ffi.rb
+rm -rf vendored/prism/lib/prism/prism.bundle vendored/prism/lib/prism/prism.so vendored/prism/lib/prism/ffi.rb vendored/prism/lib/prism/[0-9]*.[0-9]*
+# prism.rb tries the platform gem's precompiled lib/prism/<ruby>/prism first, a require_relative of an interpolated path
+# that rugaroo cannot load at compile time; the ruby-platform gem has none, so under MRI it falls through to this too
+ruby -e 'p = ARGV[0]; s = File.read(p); a = s.index("  begin\n    # The precompiled"); t = "    require \"prism/prism\"\n  end\n"
+  b = s.index(t, a) or abort("vendor-prism: prism.rb changed")
+  File.write(p, s[0...a] + "  require \"prism/prism\" # rugaroo: scripts/vendor-prism\n" + s[(b + t.length)..])' vendored/prism/lib/prism.rb
 scripts/prism-sig # rugaroo's patches to the shipped sig, which must follow each copy

@@ -220,7 +220,7 @@ class Array < Object
   def slice(r) = self[r]
 
   # The Range form of MRI's slice!: removes and returns self[r] (kramdown's `@warnings.slice!(0...n)`).
-  # ponytail: slice!(i) and slice!(start, len) are not here; add them as overloads when a program needs them.
+  # ponytail: slice!(i) is not here; add it as an overload when a program needs it.
   #: (Range[Integer]) -> Array[E]?
   def slice!(r)
     s = r.__slice(size)
@@ -228,6 +228,15 @@ class Array < Object
 
     out = __idx_2(s[0], s[1])
     __cut(s[0], s[1])
+    out
+  end
+
+  #: (Integer, Integer) -> Array[E]?
+  def __slice_bang_2(start, count) # prism 2's serialize.rb pops each node's child list with `stack.slice!(-n, n)`
+    out = __idx_2(start, count)
+    return nil unless out
+
+    __cut(start < 0 ? start + size : start, count)
     out
   end
 

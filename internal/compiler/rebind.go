@@ -19,6 +19,7 @@ type rebindScan struct {
 	params map[string]bool
 	memo   map[mentionKey]bool
 	caps   map[parser.Node]map[string]int // per scope: the first closure mentioning each name, by order
+	gem    bool                           // gem code: a loop body's case whose every branch writes first counts as a clean first mention
 }
 
 type scopedName struct {
@@ -37,25 +38,25 @@ type rebindResult struct {
 }
 
 // rebindWrites is rebindScan's answer for body, once per compile: genBody runs for each pass and attempt, and a gem's lexer method is thousands of writes.
-func (c *Compiler) rebindWrites(body parser.Node, params []*local) (map[parser.Node]bool, map[string]bool) {
+func (c *Compiler) rebindWrites(body parser.Node, params []*local, gem bool) (map[parser.Node]bool, map[string]bool) {
 	if r, ok := c.rebindCache[body]; ok {
 		return r.writes, r.names
 	}
 	if c.rebindCache == nil {
 		c.rebindCache = map[parser.Node]rebindResult{}
 	}
-	w, n := rebindWrites(body, params)
+	w, n := rebindWrites(body, params, gem)
 	c.rebindCache[body] = rebindResult{w, n}
 	return w, n
 }
 
 // rebindWrites answers the writes of body that may version their local, and the local names body uses.
-func rebindWrites(body parser.Node, params []*local) (map[parser.Node]bool, map[string]bool) {
+func rebindWrites(body parser.Node, params []*local, gem bool) (map[parser.Node]bool, map[string]bool) {
 	if body == nil {
 		return nil, nil
 	}
 	a := &rebindScan{parent: map[parser.Node]parser.Node{}, order: map[parser.Node]int{}, scope: map[parser.Node]parser.Node{}, bad: map[parser.Node]bool{}, names: map[string]bool{},
-		writes: map[scopedName]int{}, params: map[string]bool{}, memo: map[mentionKey]bool{}, caps: map[parser.Node]map[string]int{}}
+		writes: map[scopedName]int{}, params: map[string]bool{}, memo: map[mentionKey]bool{}, caps: map[parser.Node]map[string]int{}, gem: gem}
 	for _, p := range params {
 		a.params[p.name] = true
 	}
@@ -294,12 +295,30 @@ func (a *rebindScan) cleanFirst(body *parser.StatementsNode, name string) bool {
 	if body == nil {
 		return true
 	}
-	for _, s := range body.Body {
-		if a.mentions(s, name) {
-			return cleanWrite(s, name)
+	for i, s := range body.Body {
+		if !a.mentions(s, name) {
+			continue
 		}
+		if c, ok := s.(*parser.CaseNode); ok && a.gem && a.caseCleanFirst(c, name) { // prism 2's load_nodes: one `when` per node kind, each writing its field_x locals first (decision 513)
+			return !slices.ContainsFunc(body.Body[i+1:], func(x parser.Node) bool { return a.mentions(x, name) })
+		}
+		return cleanWrite(s, name)
 	}
 	return true
+}
+
+// caseCleanFirst: no subject or condition of c mentions name, and every branch writes it cleanly before any read.
+func (a *rebindScan) caseCleanFirst(c *parser.CaseNode, name string) bool {
+	if c.Predicate != nil && mentionsLocal(c.Predicate, name) {
+		return false
+	}
+	for _, w := range c.Conditions {
+		wn, ok := w.(*parser.WhenNode)
+		if !ok || slices.ContainsFunc(wn.Conditions, func(x parser.Node) bool { return mentionsLocal(x, name) }) || !a.cleanFirst(wn.Statements, name) {
+			return false
+		}
+	}
+	return c.ElseClause == nil || a.cleanFirst(c.ElseClause.Statements, name)
 }
 
 // beginClausesClear: the clauses of b that may run after its part from (rescue, else, ensure) do not mention name.
@@ -392,7 +411,7 @@ func (f *fctx) setRebinds(body parser.Node, params []*local) func() {
 	saved, savedNames := f.rebinds, f.rebindNames
 	f.rebinds, f.rebindNames = nil, nil
 	if f.mainBody || f.m != nil && f.m.Node != nil && body == f.m.Node.Body { // a class body's locals stay one variable each (decision 170)
-		f.rebinds, f.rebindNames = f.c.rebindWrites(body, params)
+		f.rebinds, f.rebindNames = f.c.rebindWrites(body, params, f.lenient())
 	}
 	return func() { f.rebinds, f.rebindNames = saved, savedNames }
 }
@@ -402,8 +421,14 @@ type versionDecl struct{ base, key localKey }
 
 // rebindLocal: an allowed `x = v` of another type than x's so far starts x's next Go variable; pass 2 follows pass 1 (decision 507).
 func (f *fctx) rebindLocal(n parser.Node, name string, existing *local, val expr, annotated Type) (expr, bool) {
-	if !f.rebinds[n] || n != f.stmtNode || f.scope != f.stmtScope || annotated != nil {
+	// gem code: a write's `#: T` types only its value, as rbs-inline's assertion does (prism 2's serialize.rb reuses each `field_x` per node kind; decision 513)
+	gemAnnotated := annotated != nil && f.lenient()
+	if !f.rebinds[n] || n != f.stmtNode || f.scope != f.stmtScope || annotated != nil && !gemAnnotated {
 		return expr{}, false
+	}
+	typ := val.typ
+	if gemAnnotated {
+		typ = annotated
 	}
 	key, ok := f.rebindAt[n]
 	if f.pass == 2 { // pass 1 decided, even where pass 2 declared nothing for the old version (a gem's unread `a, b = nil`)
@@ -412,17 +437,17 @@ func (f *fctx) rebindLocal(n parser.Node, name string, existing *local, val expr
 		}
 		f.declVersion = &versionDecl{base: f.rootLocalKey(name), key: key}
 		defer func() { f.declVersion = nil }()
-		return f.declareAssign(n, name, val.typ, val, nil), true
+		return f.declareAssign(n, name, typ, val, annotated), true
 	}
 	var info *localInfo
 	if existing != nil {
 		info = existing.owner()
 	}
 	switch {
-	case info == nil || info.annotated && !info.param || info.typ == nil: // a `#: T` local stays T; a parameter's type is its callers'
+	case info == nil || info.annotated && !info.param && !f.lenient() || info.typ == nil: // a user `#: T` local stays T; a parameter's type is its callers'
 		delete(f.rebindAt, n)
 		return expr{}, false
-	case val.provisional || isVoid(val.typ) || isNil(val.typ) || val.code == "nil" || typeEq(info.typ, val.typ):
+	case val.provisional || isVoid(typ) || isNil(typ) || val.code == "nil" || typeEq(info.typ, typ):
 		delete(f.rebindAt, n)
 		return expr{}, false
 	case !ok:
@@ -431,7 +456,7 @@ func (f *fctx) rebindLocal(n parser.Node, name string, existing *local, val expr
 	}
 	f.declVersion = &versionDecl{base: f.rootLocalKey(name), key: key}
 	defer func() { f.declVersion = nil }()
-	return f.declareAssign(n, name, val.typ, val, nil), true
+	return f.declareAssign(n, name, typ, val, annotated), true
 }
 
 // newVersionKey names x's next version x__vN, a name no local of the body has.

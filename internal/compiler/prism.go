@@ -1,4 +1,4 @@
 package compiler
 
-// prismVersion is the release of prismwasm.go and vendored/prism, which must match: serialize.rb rejects other versions' bytes (decision 427).
-const prismVersion = "1.9.0"
+// prismVersion is the release of prelude/go/prismwasm.go, vendored/prism and prelude/prism.rb, which must match: serialize.rb rejects other versions' bytes (decisions 427, 513). The compiler's own parser, go-ruby-prism, is a separate release.
+const prismVersion = "2.1.0"

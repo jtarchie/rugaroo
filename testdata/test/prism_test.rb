@@ -48,7 +48,7 @@ module PrismTests
     end
 
     def test_lex
-      types = Prism.lex("a + 1").value.map { |pair| pair[0].type }
+      types = Prism.lex("a + 1").value.map(&:type) # 2.x: a Token, not [Token, state]
       assert_equal [:IDENTIFIER, :PLUS, :INTEGER, :EOF], types
       assert_equal 2, Prism.parse_lex("x").value.size
     end
@@ -67,7 +67,7 @@ module PrismTests
     end
 
     def test_version
-      assert_equal "1.9.0", Prism::VERSION
+      assert_equal "2.1.0", Prism::VERSION
     end
   end
 end

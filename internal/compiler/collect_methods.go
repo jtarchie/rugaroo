@@ -198,10 +198,18 @@ func (c *Compiler) defAnnotations(f *File, cls *Class, n *parser.DefNode, m *Met
 	}
 }
 
+// inlineSig is a def's `#:` sig; a gem's rbs-inline overloads (prism 2's `each_child_node`: an Enumerator without a block) are none, so the def infers as decision 12's arms of differing blocks do (decision 513).
+func (c *Compiler) inlineSig(f *File, line int) (string, bool) {
+	if c.gemFile(f) && f.sigLines(line) > 1 {
+		return "", false
+	}
+	return f.sigComment(line)
+}
+
 func (c *Compiler) addDef(f *File, cls *Class, n *parser.DefNode, private bool, scope []*Class) {
 	line := f.line(n.Location.StartOffset)
 	m := &Method{Name: n.Name, GoName: goMethodName(n.Name), Owner: cls, Node: n, srcPos: srcPos{f, line}, Private: private || cls != nil && cls.metaOf == nil && rubyPrivate[n.Name], Scope: scope}
-	if sig, found := f.sigComment(line); found {
+	if sig, found := c.inlineSig(f, line); found {
 		if sig == "" {
 			c.errorf(f, n, "overloaded signatures (#|) are not supported")
 		}

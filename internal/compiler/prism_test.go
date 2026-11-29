@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"io"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -17,7 +17,7 @@ import (
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
 )
 
-// TestPrismWasm: one wasm (go-ruby-prism's), one version across it, vendored/prism, prismVersion and prelude/prism.rb (decision 427).
+// TestPrismWasm: the compiled programs' prism runtime is one release across prismwasm.go, vendored/prism, prismVersion and prelude/prism.rb (decisions 427, 513), independent of go-ruby-prism's.
 func TestPrismWasm(t *testing.T) {
 	src, err := os.ReadFile("../../prelude/go/prismwasm.go")
 	if err != nil {
@@ -35,24 +35,29 @@ func TestPrismWasm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir, err := exec.CommandContext(t.Context(), "go", "list", "-m", "-f", "{{.Dir}}", "github.com/danielgatis/go-ruby-prism").Output()
-	if err != nil {
-		t.Fatal(err)
+	sum := regexp.MustCompile(`sha256 ([0-9a-f]{64})`).FindSubmatch(src)
+	if sum == nil {
+		t.Fatal("prismwasm.go's comment names no sha256: run scripts/prism-wasm")
 	}
-	want, err := os.ReadFile(filepath.Join(strings.TrimSpace(string(dir)), "wasm", "prism.wasm"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(bin, want) {
-		t.Fatal("prelude/go/prismwasm.go is not go-ruby-prism's prism.wasm: run scripts/prism-wasm")
+	if got := sha256.Sum256(bin); hex.EncodeToString(got[:]) != string(sum[1]) {
+		t.Fatalf("prismwasm.go's bytes are not the sha256 its comment records (%x): run scripts/prism-wasm", got)
 	}
 	ctx := context.Background()
 	rt := wazero.NewRuntime(ctx)
 	defer func() { _ = rt.Close(ctx) }()
 	wasi_snapshot_preview1.MustInstantiate(ctx, rt)
-	mod, err := rt.Instantiate(ctx, bin)
+	mod, err := rt.InstantiateWithConfig(ctx, bin, wazero.NewModuleConfig().WithStartFunctions("_initialize"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	helper, err := os.ReadFile("../../prelude/go/prism.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range regexp.MustCompile(`"((?:pm_\w+)|malloc|free|_initialize)"`).FindAllSubmatch(helper, -1) {
+		if mod.ExportedFunction(string(name[1])) == nil {
+			t.Errorf("prism.wasm does not export %s, which prelude/go/prism.go calls: add it to scripts/prism-wasm", name[1])
+		}
 	}
 	out, err := mod.ExportedFunction("pm_version").Call(ctx)
 	if err != nil {
