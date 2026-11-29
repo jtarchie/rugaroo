@@ -64,8 +64,10 @@ func rbViewSorted(s rbView) []any {
 
 func rbViewFrom(s rbView, xs []any) any {
 	out := s._Make()
-	for _, x := range xs {
-		out.(rbView)._Append(x)
+	v := out.(rbView)
+	v._Resize(Integer(len(xs))) // one allocation of the final size: appending grew it by doubling (decision 519)
+	for i, x := range xs {
+		v._Set(Integer(i), x)
 	}
 	return out
 }
