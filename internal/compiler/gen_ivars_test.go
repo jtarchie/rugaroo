@@ -309,3 +309,22 @@ end
 		}
 	}
 }
+
+// A pair literal whose element is not known yet is not an Array the pair it becomes joins into untyped (decision 523).
+func TestTypeGraphTransientPair(t *testing.T) {
+	src, err := os.ReadFile("../../testdata/run/gem_lenient/yieldvalish.rb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := compileGemApp(t, map[string]string{"yieldvalish.rb": string(src)}, "require \"yieldvalish\"\np Yieldvalish.demo([\"a\", 1].first)\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"func Yieldvalish_Loop_Describe(self *Yieldvalish_Loop, src *Yieldvalish_Src) any {",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+}

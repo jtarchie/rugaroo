@@ -67,6 +67,7 @@ require "restish"
 require "splatish"
 require "ivarownish"
 require "lineish"
+require "yieldvalish"
 require "viewish"
 require "lookish"
 p Foo::ORDERINGS
@@ -305,3 +306,5 @@ p Lineish.demo([+"ab\ncd\nef", 1].first)
 p Viewish.run(Viewish::Src.new([[+"a", "b", "c"], 1].first))
 # a typed Hash behind an untyped value: fetch finds a key in place, and runs its block only on a miss
 p Lookish.run(Lookish::Cfg.new([{ "a" => ["x"], "b" => nil }, 1].first), [[4, 5], 1].first)
+# an inspection loop: the source its block answers the yield, and the pair it returns destructured (Runner#do_inspection_loop)
+p Yieldvalish.demo(["a", 1].first)

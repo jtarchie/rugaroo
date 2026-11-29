@@ -25,6 +25,16 @@ end
 # a parameter fed only by to_s, nil?, ==, is_a? or hash of an untyped value takes String, Boolean or Integer (decision 516)
 #: (untyped) -> untyped
 def infer_opaque(o) = o
+
+# A pair whose first element a def below types: the destructured source reaches infer_pair_text typed (decision 523).
+def infer_pair_loop(text)
+  seen = []
+  seen << infer_opaque(text)
+  [infer_pair_make(text), seen.flatten]
+end
+
+def infer_pair_text(src) = src.upcase
+def infer_pair_make(text) = "#{text}!"
 def infer_shout(s) = s.upcase + "!"
 def infer_yes(b) = b ? "yes" : "no"
 def infer_bucket(h) = h.is_a?(Integer)
@@ -779,6 +789,13 @@ module InferTests
       v = infer_opaque("s")
       assert_equal ["S!", "no", "yes", "no", "yes", true], [infer_shout(v.to_s), infer_yes(v.nil?), infer_yes(v == "s"), infer_yes(v.is_a?(Integer)), infer_yes(v.kind_of?(String)), infer_bucket(v.hash)]
       assert_equal "yes", infer_yes(!infer_opaque(nil))
+    end
+  end
+
+  class PairLiteralTest < Minitest::Test
+    def test_pair_destructured_after_its_element_is_typed
+      src, seen = infer_pair_loop("a")
+      assert_equal ["A!", ["a"]], [infer_pair_text(src), seen]
     end
   end
 

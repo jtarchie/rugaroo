@@ -637,6 +637,9 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 			return tt
 		}
 		if slices.ContainsFunc(ts, func(t Type) bool { return t == nil || isUnknown(t) }) {
+			if !g.resolved && len(ts) >= 2 && len(ts) <= 3 && !slices.ContainsFunc(n.Elements, isSplat) {
+				return tgUnknown // a pair-shaped literal read as Array now would join the pair it becomes into untyped for good
+			}
 			// an element not known yet must not drop out of the literal's type: the Array would be one of its other
 			// elements' class, and the late value converted to it at run time
 			return TClass{C: g.c.classes["Array"], Args: []Type{tgUnknown}}
@@ -2001,6 +2004,9 @@ func elemOf(v Type) Type {
 	if tt, ok := v.(TTuple); ok && len(tt.Elems) > 0 {
 		return joinAllUnion(tt.Elems)
 	}
+	if isUnknown(v) { // what a value not known yet holds is not known yet either, not untyped for good
+		return v
+	}
 	return TAny{}
 }
 
@@ -2770,7 +2776,7 @@ func tupleJoin(a, b Type) (Type, bool) {
 	if !ta && !tb || typeEq(stripOpt(a), stripOpt(b)) || isNil(a) || isNil(b) || isUnknown(a) || isUnknown(b) {
 		return nil, false
 	}
-	if j, ok := joinTuples(stripOpt(a), stripOpt(b)); ok {
+	if j, ok := tgJoinTuples(stripOpt(a), stripOpt(b)); ok {
 		if isOpt(a) || isOpt(b) {
 			return optOf(j), true
 		}
@@ -2778,6 +2784,25 @@ func tupleJoin(a, b Type) (Type, bool) {
 	}
 	tgJoinWhy = "a pair joined with another type: " + tgString(a) + " and " + tgString(b)
 	return TAny{}, true
+}
+
+// tgJoinTuples joins pairs element by element as tgJoin joins containers: [S, Array[String]] and [S, Array[untyped]] are one pair (decision 523).
+func tgJoinTuples(a, b Type) (Type, bool) {
+	ta, ok1 := a.(TTuple)
+	tb, ok2 := b.(TTuple)
+	if !ok1 || !ok2 || len(ta.Elems) != len(tb.Elems) {
+		return nil, false
+	}
+	out := make([]Type, len(ta.Elems))
+	for i, x := range ta.Elems {
+		y := tb.Elems[i]
+		j := tgJoin(x, y)
+		if isAny(j) || isUnion(stripOpt(j)) && !isUnion(stripOpt(x)) && !isUnion(stripOpt(y)) {
+			return nil, false
+		}
+		out[i] = j
+	}
+	return TTuple{Elems: out}, true
 }
 
 // fillLambdas gives each lambda literal's parameters the graph's types, under the compiler's own keys.
