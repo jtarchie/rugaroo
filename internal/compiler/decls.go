@@ -94,6 +94,7 @@ func (c *Compiler) emitNext(reached, selected func(string) bool, kept keptCode) 
 	c.emitDynamic(reached, selected)
 	c.emitSends(reached)
 	c.emitUnions(reached) // a helper is a function like any other: emitted once kept code names it (decision 432)
+	c.emitFastOps()
 	marshal := reached("rbMDumpGen") || reached("rbMLoadGen")
 	// Marshal's cases were rendered with the tables: a later value type, or a class they skipped and something now reaches, needs them redone
 	stale := marshal && len(c.marshalSeen) != c.marshalAt || slices.ContainsFunc(c.marshalSkipped, reached)

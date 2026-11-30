@@ -688,6 +688,11 @@ func (f *fctx) genDynCall(n parser.Node, recv expr, name string, args []parser.N
 		}
 		return f.dynHit(n, fmt.Sprintf("%s on %s argc=%d%s", name, typeString(recv.typ), len(args), kwShape(args)), rc)
 	}
+	if !unk {
+		if e, ok := f.fastIntOp(name, args, how, recvAny); ok {
+			return e
+		}
+	}
 	if spread, ok := f.anySpread(args); ok { // `x.m(a, *rest, *more, **kw)` untyped: one slice into the wrapper's ...any (decision 227)
 		return expr{code: rbDynFn(name) + "(" + how + ", " + recvAny() + ", " + spread + "...)", typ: TAny{Unknown: unk}}
 	}

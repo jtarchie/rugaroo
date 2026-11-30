@@ -316,23 +316,24 @@ type refineState struct {
 }
 
 type tableState struct {
-	pkgVars        map[string]bool // package-level var declarations (regexp literals, rbDATA, once-guards), named by what they are; the pruner drops the unnamed
-	strLits        map[string]bool // String literal texts: String#frozen? knows them by identity
-	tablesOut      bool
-	tablesAt       tableInputs         // tableInputs when the tables went out
-	dynHitIDs      map[string]int      // RUGAROO_DYN_COUNT: a dynamic call site's counter, by "file:line name on type" (dynhits.go)
-	dynHitKeys     []string            // the same, by id
-	dynHitsOut     bool                // the counters and their table are emitted (emitNext's last round)
-	procsOut       bool                // rbIsProc/rbDyn_procCall emitted, after every other table (emitProcTables)
-	procsAt        int                 // len(keptProcs()) then
-	optConv        map[string]bool     // class T?s bound to a method type parameter: rbOptClassFrom's cases (decision 295)
-	coIncludedMemo map[*Class][]*Class // coIncluded's answer per module (decision 497)
-	procTypes      map[string]bool     // Proc Go types rendered (*func(...)), probes and dry-runs too: rbIsProc lists those keptProcs finds in kept code (decision 431)
-	procFuncs      map[string]TFunc    // the type each procTypes entry renders, for rbDyn_procCall
-	procShapes     map[string]string   // per procTypes entry: its funcShape, once (keptProcs)
-	keptView       keptCode            // the pruner's view of the kept program (emitNext sets it)
-	procMinArity   map[string]int      // per procTypes entry: the fewest arguments a gem lambda of that Go type takes (decision 416)
-	argBoxes       map[string]bool     // T? boxes of generic type arguments, which generic code may hold
+	pkgVars             map[string]bool // package-level var declarations (regexp literals, rbDATA, once-guards), named by what they are; the pruner drops the unnamed
+	strLits             map[string]bool // String literal texts: String#frozen? knows them by identity
+	tablesOut           bool
+	tablesAt            tableInputs         // tableInputs when the tables went out
+	dynHitIDs           map[string]int      // RUGAROO_DYN_COUNT: a dynamic call site's counter, by "file:line name on type" (dynhits.go)
+	dynHitKeys          []string            // the same, by id
+	fastOps, fastOpsOut map[string]bool     // decision 535: the Integer fast-path helpers sites call ("< I"), and those written
+	dynHitsOut          bool                // the counters and their table are emitted (emitNext's last round)
+	procsOut            bool                // rbIsProc/rbDyn_procCall emitted, after every other table (emitProcTables)
+	procsAt             int                 // len(keptProcs()) then
+	optConv             map[string]bool     // class T?s bound to a method type parameter: rbOptClassFrom's cases (decision 295)
+	coIncludedMemo      map[*Class][]*Class // coIncluded's answer per module (decision 497)
+	procTypes           map[string]bool     // Proc Go types rendered (*func(...)), probes and dry-runs too: rbIsProc lists those keptProcs finds in kept code (decision 431)
+	procFuncs           map[string]TFunc    // the type each procTypes entry renders, for rbDyn_procCall
+	procShapes          map[string]string   // per procTypes entry: its funcShape, once (keptProcs)
+	keptView            keptCode            // the pruner's view of the kept program (emitNext sets it)
+	procMinArity        map[string]int      // per procTypes entry: the fewest arguments a gem lambda of that Go type takes (decision 416)
+	argBoxes            map[string]bool     // T? boxes of generic type arguments, which generic code may hold
 	// concrete T? Go types (*T) rendered anywhere, for rbUnbox; the value
 	// says whether T is itself optional
 	boxes     map[string]bool

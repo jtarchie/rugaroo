@@ -21,6 +21,7 @@ require "blockfwd_gem"
 require "littok_gem"
 require "hagish_gem"
 require "strblock_gem"
+require "fastop_gem"
 
 puts CycLexer.new.advance(30_000)
 
@@ -71,3 +72,13 @@ p sb.build_offset_cache("h\u00e9llo w\u00f6rld")
 p sb.build_offset_cache(StrBlockChars.new)
 p sb.build_offset_cache("plain").call(3)
 p sb.lines("a\nbb\nccc")
+
+fo = FastOpGem.new
+p [fo.search(5, [0, 3, 7, 12]), fo.search(FastOpPos.new(8), [0, 3, 7, 12]), fo.search(2.5, [0, 3, 7, 12])]
+p fo.both(3, 400), fo.both(2.5, 1), fo.both(400, 2.5)
+begin
+  fo.both("ab", "c")
+rescue NoMethodError => e
+  p e.class
+end
+p fo.shift(7), fo.shift(1.5), fo.shift(FastOpPos.new(1))
