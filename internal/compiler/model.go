@@ -597,7 +597,7 @@ func (m *Method) String() string {
 	case m.Owner != nil && m.Owner.metaOf != nil:
 		return m.Owner.RubyName + "." + m.Name
 	case m.Owner != nil:
-		owner = m.Owner.Name
+		owner = m.Owner.RubyName
 	}
 	return fmt.Sprintf("%s#%s", owner, m.Name)
 }
