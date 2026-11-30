@@ -2,7 +2,7 @@
 
 **Rule:** A String that user code appends to through an alias (`<<`, `concat`, `append_as_bytes`, `replace`, `clear`) where decisions 382 and 405 refuse the append is a `*StrBuf`, chosen by a whole-program alias analysis run only when the program would otherwise fail on that refusal: every place the String can be read or written becomes a `*StrBuf`, a plain String turns into one only where it is newly made, a `*StrBuf` becomes a plain String only where the reader cannot keep it, and any flow the analysis cannot follow is a compile error; each String that became mutable is a warning, and every program that compiles without it emits the same Go.
 
-*Status: design, not built. The Rule states what is true once it is built. Spiked 2026-11-30 on branch `strings/strbuf-spike` (S1, most of S2 and S3): **viable with changes**. §9 has the findings; lines marked **Spike:** below say where the text above them did not hold. The prelude and gem boundary (S6) was spiked the same day on branch `strings/strbuf-s6`: **viable with changes**, §10.*
+*Status: design, not built. The Rule states what is true once it is built. Spiked 2026-11-30 on branch `strings/strbuf-spike` (S1, most of S2 and S3): **viable with changes**. §9 has the findings; lines marked **Spike:** below say where the text above them did not hold. The prelude and gem boundary (S6) was spiked the same day on branch `strings/strbuf-s6`: **viable with changes**, §10. The rule that a gem takes a mutable String only as a snapshot was measured against treating gem methods as user methods, on branch `strings/strbuf-gemseam`: **keep it**, §11.*
 
 **Mutable Strings shared by reference** (amends 58, 382, 405; 2026-11-30; spinel P9, #128). *See also decisions 150, 332, 395, 455, 504, 526, 542.* Design only: this file fixes the design before any code. The research is docs/research/shared-strings-2026-11.md (option B). `trB.patch` and `csvB.patch` there are the Go this design must emit, and they were measured at csv +3-7% (noise) and template −14% against today's rewrites.
 
@@ -231,7 +231,7 @@ Codegen mostly types forward on its own once the sources are `TStrBuf`. Locals a
 A prelude `%x{}` method with a `String` parameter receives `x.str()`. That is MRI-correct only if the method neither keeps the String past the call nor hands it back.
 - **Keepers.** `StringIO.new(s)` (MRI's StringIO writes into s), `Exception#initialize`'s message, `Thread#name=`, `instance_variable_set`, `define_method`, `Struct` members, and `ObjectSpace`. An M value passed to one is an error.
 - **Making the list complete mechanically.** A test (`TestStrBufKeepers`) builds the prelude against its stubs (decision 154's path, `go vet -tags rugaroo_prelude ./prelude/go`) with `-gcflags=-m`. Every `String` or `any` parameter reported as `leaking param: x` to the heap (not "to result") must be in `strKeepers` (error) or `strCopiers` (it copies, with a reason). Escape analysis over-reports, so the list errs toward errors: fail closed.
-- **Ruby-bodied prelude and gem methods** are walked by the analysis like user code. An M value may enter one only as a parameter it only reads: it is not stored, returned, appended to, or passed on except to another such parameter. That parameter takes a snapshot. A method whose parameter would join M is an error: a prelude ivar or field cannot change its Go type, and a gem's lenient append on a copy (decisions 330, 405) would lose the append silently. **This departs from research §2 B ("or keeps decision 405's copy path")**: that path appends on a copy for any non-local argument, which for a shared String is exactly a lost append. Fail closed instead.
+- **Ruby-bodied prelude and gem methods** are walked by the analysis like user code. An M value may enter one only as a parameter it only reads: it is not stored, returned, appended to, or passed on except to another such parameter. That parameter takes a snapshot. A method whose parameter would join M is an error: a prelude ivar or field cannot change its Go type, and a gem's lenient append on a copy (decisions 330, 405) would lose the append silently. **This departs from research §2 B ("or keeps decision 405's copy path")**: that path appends on a copy for any non-local argument, which for a shared String is exactly a lost append. Fail closed instead. **Spike (§11): measured with this rule lifted for kramdown and liquid; it stands.** No program gained, one was lost, and 15 of 26 errors moved into the gem.
 
 **Spike (S6, §10.2): `TestStrBufKeepers` does not work; drop it.** Go's escape analysis answers "may the bytes outlive the call", and the question is "does MRI keep the object". The two differ both ways. `StringIO.new(s)`, the first keeper this section names, is reported as not leaking, because the Go body copies the bytes; `String#size`, `upcase` and `to_i` are reported as leaking to the heap. Of 1,637 String parameters of prelude methods, 1,248 (76%) are flagged. The path named above cannot work at all: the stubs have `panic(0)` bodies, and `%x{}` bodies are not in `prelude/go`. Keepers come from MRI instead (§3.3's generator, extended to arguments), and a Go-bodied method outside the allow list stays refused. `Thread#name=` is not a keeper: MRI stores a frozen copy.
 
@@ -717,3 +717,119 @@ No calendar estimate is given: the one rate measured is lines per slice of a spi
 **Byte-identical Go.** `scripts/gen-compare OLD NEW --spinel ... -j 2`, OLD at a75e474f and NEW at 7abbea7e: **356 inputs, 351 the same (2 fail on both), 0 different, 0 newly failing, 5 newly compiling** (`bm_csv_build` and the four mutable-String test files, one of them this slice's gem test), in 254 s. The compile-cost run above was at 17e656a8; the Go it measures is the same at 7abbea7e, by this comparison.
 
 **Tests.** `go test ./internal/...`, `TestErrors`, `TestRun` for `strbuf_`, `string_` and `gem_`, `TestMinitest/strbuf`, `TestPreludeGo` and `TestStrBufSelfReturns` pass (`go test ./internal/...` and the whole of `TestErrors` at 17e656a8, the rest at 7abbea7e). The full suite was not run.
+
+## 11. Gem seam spike (2026-11-30, branch `strings/strbuf-gemseam`)
+
+**Verdict: keep the seam.** With it lifted for kramdown and liquid, no program compiles that fails today, one that compiles today stops compiling, and of today's 26 compile errors 15 move from the user's line to a line inside the gem and one becomes an internal error. The reason is the one §3.2 gave, in a stronger form than it was stated: a parameter has one flavor for all its callers, and in these gems the callers that matter are ones the compiler cannot list one by one (a dynamic dispatcher, a class object's `new` over a hierarchy, an untyped value). The gem's own callers with a String that is not fresh exist too, at 4 sites, but a dynamic caller is in the way in 15 of the 17 programs that fail inside the gem. For kramdown's source the spike stopped at the first of them and did not go on (§11.3), so its depth is a floor. In a small, fully typed gem the seam does cost programs (§11.5: 15 of 30 compile with it lifted against 3), so lifting it is worth another look once a gem is found where that matters; the conditions are in §11.7.
+
+The question was whether "a mutable String may enter gem code only as a read-only parameter, which takes a snapshot" (§3.2) earns its keep, or whether gem methods can be treated as user methods are: their parameters join M, and what cannot be followed is a compile error.
+
+### 11.1 What was built
+
+`RUGAROO_STRBUF_GEM_SEAM=off` (a measuring switch, never set in a build; 230 lines in `internal/compiler/strgemseam.go` and about 60 changed in eight other files), for gem files under an installed `kramdown-*` or `liquid-*` directory (`RUGAROO_STRBUF_GEM_MATCH` names others):
+- **The analysis walks those files** as it walks user files: `strflow.go` gives their parameters, locals and fresh sites places. Their calls are **not** resolved by name, as user calls are. kramdown and liquid define `parse`, `render`, `each`, `[]`, `<<` and `to_s`; a name table over them would join every user `rows[0]` and `buf << x` to gem parameters. Instead codegen, which has each call's resolved callee, reports a flavor mismatch at an argument: a mutable String into a gem parameter that is not, or a plain String into one that is. The place on the other side becomes a seed and the program is compiled again. One compile finds every such argument, so the number of compiles is the depth of the call chain plus two, not the number of parameters.
+- **A seeded place is in Back**, so its other origins must be fresh or are errors. That is §9.3's "no W2" for every gem parameter the String reaches. A gem place that is in M and not seeded can still get the first spike's view, as user code does: one site in the corpus (`standardfilters.rb:423`, `default`'s `default_value` into its return) and one in §11.5 (`[s, s.size]`), neither in a program that compiled.
+- **The same refusals as user code**: `strOn` is true in those files, so `coerce` is the one conversion point there too, a gem's `s << x` on a mutable parameter is `.app` and not decision 405's copy, and the walk's snapshot (§10.4) is not taken.
+- **A refusal in gem code is a compile error.** That took three additions, each a hole found by running (§11.6).
+- **Ivars**, which slice 4 has not built: an open gem's ivar may hold the pointer, typed forward by `discoverIvars`, with `coerce` refusing a plain String stored into it. The analysis has no ivar place, so nothing flows backward through one: a second store of a String that is not fresh is an error where S4 might have made it mutable. This is a limit of the measurement.
+- Eleven of §10.6's thirteen one-line leaf arms, which the gem compiles reached (`selfInContainer` first).
+- `RUGAROO_STRBUF_GEM_SEAM=walk`: the seam lifted only where the walk does not prove a reader, so a proven reader keeps its snapshot.
+- `RUGAROO_STRBUF_GEM_REPORT=file`: every seed with the call that asked for it, every gem parameter in M per compile, every refusal.
+
+### 11.2 The programs
+
+31 programs, each run by MRI 4.0.9 unchanged, each with a String that is in M (appended to through a second name, an Array element, or a method parameter) and each compiled from a traced run as examples 123 and 124 are. 14 use kramdown and 17 liquid. They pass the String as `Kramdown::Document.new`'s source (8), as an option value (2), as `Liquid::Template.parse`'s source (4), in `render`'s assigns or `template.assigns` (8), to a gem method called directly (`Kramdown::Utils.camelize`, `Kramdown::Element.new`, `Liquid::StandardFilters` included in a class, `Liquid::Lexer.new`, `Liquid::Tokenizer.new`: 5); two only append the gem's results to a shared buffer, and two pass `.dup`. In 8 of them MRI's output depends on the gem holding the object and not a copy (an option value or an assign edited before it is read, a filter that appends in place, `truncate` and `default` returning their input, an Element's text). Four were changed after a first run for limits that have nothing to do with gems (`out << untyped` needs `.to_s`, twice; a helper named `to_html`; a block on an untyped receiver).
+
+| | seam (today) | seam off | off, readers keep their snapshot (`walk`) |
+|---|---:|---:|---:|
+| (a) equals MRI | 5 | 4 | 5 |
+| (b) compile error | 26 | 27 | 26 |
+| ... reported at the user's line | 26 | 10 | 10 |
+| ... reported at a line of the gem | 0 | 16 | 15 |
+| ... an internal error (an unbuilt `coerce0` arm) | 0 | 1 | 1 |
+| (c) compiles, differs from MRI | 0 | 0 | 0 |
+| (d) crash | 0 | 0 | 0 |
+
+- The five that equal MRI today are the two `.dup` programs, the two that only take results from the gem, and `Kramdown::Utils.camelize(name)`, which the walk proves a reader. With the seam off `camelize`'s parameter joins M and fails (below), so that program is lost; `walk` keeps it.
+- The ten errors at the user's line in every mode carry the String inside a Hash (`render("name" => buf)`, `footnote_backlink: buf`, `t.assigns["title"] = buf`): a container of mutable Strings into an untyped parameter is code D at the call whoever the callee is. The seam never comes into it.
+- (c) is 0 because nothing that would show it compiles. None of the 8 programs whose output depends on sharing got past a refusal, so this count says nothing about silent loss in real gems; §11.5 is the evidence there is.
+
+### 11.3 Where the 17 errors inside the gems land
+
+Refusals of the last compile, all of them (a gem method that does not compile is stubbed, so the compile goes on past each):
+
+| programs | M reached | refusals |
+|---|---|---|
+| 8, `Kramdown::Document.new(buf)` | `Document#initialize(source)`, `Parser::Base.parse(source)`: depth 2, **where the spike stopped** | `parser/base.rb:74` `new(source, options)` in a class method: `new` on a class object that may be any subclass, compiled as a switch over the subclasses' constructors with untyped arguments (D as built); `Kramdown::Document`'s class object answers `new` to a dynamic call (D) |
+| 4, `Liquid::Template.parse(buf)` | `Template.parse`, `Template#parse`, `Template#tokenize`, `Tokenizer#initialize`, then the ivar `Tokenizer@source`: depth 4 | `tags/include.rb:98`: `Template.parse(source, ...)` with a partial read from the file system, untyped (**a gem caller with a String that is not fresh**); 5 dynamic dispatchers that reach those methods (D); `Tokenizer`'s class object (D) |
+| 1, `StandardFilters` included | `upcase`, `truncate`, `append` (both parameters), `default`: depth 1 | 18 dynamic dispatchers: filters are called by `send` (D); `default` returns its input into an untyped return (D) |
+| 1, `Liquid::Lexer.new(buf)` | `Lexer#initialize(input)` | `StringScanner.new(input)`, a keeper (K); `parser.rb:4` `Lexer.new(input)` with an untyped String (**gem caller**); the class object (D) |
+| 1, `Liquid::Tokenizer.new(buf)` | `Tokenizer#initialize(source)` | `template.rb:224` `Tokenizer.new(source, ...)` with an untyped String (**gem caller**); the class object (D) |
+| 1, `Kramdown::Utils.camelize(buf)` | `camelize(name)` | the parameter is `String?`, because `document.rb:114` calls it with `$1` (**gem caller**: its argument's type is the parameter's) |
+| 1, `Kramdown::Element.new(:text, buf)` | `Element#initialize(value)` | internal error: `coerce0` has no user error for a mutable String into the untyped `@value` (D by design) |
+
+- **Hypothesis ("a gem-internal String that is not fresh reaches the parameter, deep in the gem")**: 4 sites, in 7 of the 17 programs. None is on the path the user's String took, and the user can change none of them.
+- **Counter-hypothesis ("rare, and they stay at entry points")**: half right. They are few and one call from an entry point. But they are not what decides: 15 of the 17 programs also hit a dynamic caller (30 distinct refusals: 23 dispatchers, 3 class objects, 4 untyped receivers or returns), which is the same rule, one flavor per method, against callers that are not even listed.
+- Forward flow was not the obstacle where it could be seen: with ivars let through, liquid's source ends in `@source.split`, a read.
+- **kramdown's depth 2 is the spike's limit, not the gem's.** §2.3's override-family rule would make `source` mutable in every parser's `initialize` and go on; the spike has no family for a class object's `new` and refuses there. Tried: seeding `initialize` through the generated `new` changes nothing, because this call does not go through it. Read, not run: past it `Base#initialize` stores `@source`, and `Parser::Kramdown#adapt_source` does `source.gsub!` and `source.chomp!` on it, which a mutable String refuses (§4), still inside the gem. So the 8 kramdown-source programs show where the error lands and that a dynamic `new` is on the chain; they do not show how far M would spread.
+- Slice 4 would not change a row. The one ivar a chain reached (`Tokenizer@source`) was let through; `Element@value` is untyped whatever S4 does.
+
+### 11.4 Propagation and cost
+
+- **Gem parameters in M**: 14 distinct over the corpus (kramdown 4, a floor; liquid 10), at most 5 in one program; 1 gem ivar. Depth from the user's call: 1 for 10 of them, 2 for 2, 3 and 4 for one each (`Template#tokenize`, `Tokenizer#initialize`).
+- **Compiles per program**: 3 to 7 with the seam off where the String reaches a gem parameter (4 for kramdown's source, 6 for liquid's, 7 for the filters); a failing program today takes 2.
+- **Wall time to the error**: kramdown source programs 8 s with the seam, 42 to 60 s without; liquid 2 to 4 s against 5 to 14 s. A mutable-String compile keeps no inference between attempts (§9.5), so each attempt pays the gem's rounds again.
+
+### 11.5 A gem written for the purpose
+
+30 one-method gems (`-gem`, lifted by `RUGAROO_STRBUF_GEM_MATCH`), each called with a mutable String that is appended to after the call, so each output depends on what the gem did with the object:
+
+| | seam | seam off |
+|---|---:|---:|
+| equals MRI | 3 | 15 |
+| compile error | 27 | 15 |
+| differs from MRI | 0 | 0 |
+| crash | 0 | 0 (3 before §11.6's second fix) |
+
+The 12 gained: a method that returns its parameter, appends to it, appends through a local alias of it, returns it or a literal, appends to a default literal, freezes it, rebinds it with `+=`, returns `s.to_s`, compares it by identity, appends in a branch beside one that does not compile, or passes it to `send(:name, s)`; and one whose other caller in the gem passes a fresh literal. The 15 still refused are an ivar, Array or Hash the String is stored in (typed untyped or String), a `case`, a computed `send`, a Struct member, a keyword or rest parameter, `method_missing`, an attribute, a bang method, `each_char`, a tuple returned to untyped, a method that yields it, and a gem caller that passes `words.first`, which makes the parameter `String?`.
+
+So where every caller is typed and in view, treating gem methods as user methods works, loses no append in 30 programs, and compiles 12 more than the seam does. That is the seam's cost. It was not found in kramdown or liquid.
+
+### 11.6 Fail closed in gem code is not free
+
+Gem code is compiled leniently: what does not compile is stubbed, not refused (decisions 205, 244, 251). With the seam off that met the mutable-String rules in three ways, each found by running:
+- **The first kramdown program generated Go that does not build.** A class object's `new` is emitted from `initialize`'s parameters as they were before the analysis typed them, with no `coerce`: `NewKramdown_Document(source)` was handed a `String` for a `*StrBuf`. Only Go's type checker stood there. The spike refuses it as code D.
+- **A refusal inside a gem method became a body that raises NotImplementedError** (decision 205) and a warning nobody sees without `RUGAROO_GEM_WARNINGS`. Three of §11.5's 30 programs compiled and raised at run time (a bang method, `each_char`, a Struct member) until the refusal was recorded where the method is stubbed, in whatever pass raises it. Loud, but at run time, and only when the method runs.
+- **A dynamic dispatcher's argument for a mutable parameter** was an internal error (`dynArg`), as §10.6 lists.
+
+With the seam, no mutable-String rule runs in gem code, so none of the three exists.
+
+### 11.7 Verdict, and what lifting the seam would need
+
+Keep §3.2 as it is: a gem method takes a mutable String only through a parameter the walk proves it only reads, as a snapshot; anything else is a compile error at the user's call, fixed there with `.dup`.
+
+- **It costs nothing measured on real gems**: 0 of 31 programs gained with it off, 1 lost. For the 8 kramdown-source programs that is measured only to depth 2; what lies past it was read, not run (§11.3).
+- **It keeps errors where the user can act.** All 26 are at the user's line today. With it off 16 errors name a line of an unmodified gem (15 of those 26, and the program that was lost), and the fix is still `.dup` at the user's call, which the message no longer points to.
+- **It keeps three failure classes out** (§11.6) and the compile at 2 attempts.
+- **The mechanism the seam was built against is real but is not the main one.** A typed gem caller with a String that is not fresh: 4 sites. A caller that cannot be listed: 30 refusals. Both follow from one flavor per method.
+
+What would change the answer is a gem like §11.5's: typed, no dynamic dispatch on the methods a String passes through. If one turns up (pairing_heap, cuba and rack were not tried), lift the seam for it under these conditions, all of which the spike built or found missing:
+1. a refusal anywhere in gem code is a compile error, before decision 205's stub can take it;
+2. the error is reported at the user's call that sent the String in (the report already has that edge), with the gem line as the reason;
+3. dispatchers and class objects refuse a mutable parameter by code D;
+4. a proven reader keeps its snapshot (`walk`), so nothing that compiles today is lost;
+5. on any refusal in the gem, fall back to today's error. That makes lifting the seam only ever add programs.
+
+### 11.8 Invariants and limits
+
+**Byte-identical Go.** `scripts/gen-compare OLD NEW --spinel ... -j 2` with OLD at a75e474f, NEW at 73f20dbc's code before its lint rewrites and `RUGAROO_STRBUF_GEM_SEAM=off` exported: **358 inputs, 351 the same (2 fail on both), 0 different among programs that compile at a75e474f, 0 newly failing, 6 newly compiling**, in 288 s. The one input reported as a difference is this branch's new kramdown test, which fails on both: at a75e474f for having a refused append, with the seam off for `camelize` (§11.2); it compiles with the seam. The switch is read only by a compile that has mutable Strings, so examples 123 and 124 are among the 351. At the branch's last code, the same comparison over examples 116, 120, 123, 124 and every `strbuf` input: 10 inputs, 4 the same, 0 different among programs that compile at a75e474f, 5 newly compiling, and the same kramdown test.
+
+**Tests.** `testdata/run/strbuf_gem_kramdown_output.rb` and `strbuf_gem_liquid_output.rb` keep what compiles with the seam (the `.dup` forms, results appended to a shared buffer, a proven reader); `TestRun` now honors `# trace:` as `TestExamples` does. The refusals are not in `TestErrors`, which compiles one file with no gem (§10.7). `go test ./internal/...`, `TestRun/^strbuf`, `TestMinitest/^strbuf$`, `TestErrors/(strings|strbuf)`, `TestStrBufSelfReturns`, `TestPreludeGo` and `TestGofmt` pass; the full suite was not run. The new code is lint-clean; the branch under it is not (§9.4).
+
+**Limits.**
+- Two gems. cuba, rack and pairing_heap were not run.
+- A class object's `new` over a hierarchy is refused, not followed as an override family: kramdown's source chain stops at depth 2 (§11.3).
+- No ivar place in the analysis (S4); see §11.1.
+- A Hash that carries the String (10 of 31 programs) never reaches the question.
+- Silent loss in real gems was not observable: nothing that depends on sharing compiled.
+- Calls inside an open gem are followed one compile per level; the design's recorded graph (§2.3 step 1) would do it in one.
