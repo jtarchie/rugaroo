@@ -357,6 +357,33 @@ func (f *fctx) destructureLenient(v expr, t TTuple, lefts []parser.Node) {
 // destructureInto assigns tuple or Array v (held in a temporary) to the
 // leading targets, a `*rest` target and the trailing ones, as Ruby: an
 // Array gives each target its element or nil, rest the middle.
+// destructureTuple is destructureInto of a tuple: each target takes its field, a splat the middle ones as an Array.
+func (f *fctx) destructureTuple(n parser.Node, v expr, t TTuple, lefts []parser.Node, rest, restT parser.Node, rights []parser.Node) {
+	lead, trail, m := len(lefts), len(rights), len(t.Elems)
+	if rest == nil && trail == 0 && m != lead && f.lenient() { // `a, b, c = four`: the first fields, then nil (decision 233)
+		f.destructureLenient(v, t, lefts)
+		return
+	}
+	if rest == nil && m != lead || rest != nil && m < lead+trail {
+		f.errorf(n, "%d targets for a %d-tuple", lead+trail, m)
+	}
+	for i, l := range lefts {
+		f.assignTarget(l, expr{code: fmt.Sprintf("%s.F%d", v.code, i), typ: t.Elems[i]})
+	}
+	if restT != nil {
+		midTs := t.Elems[lead : m-trail]
+		et := joinOrAny(midTs)
+		parts := make([]string, len(midTs))
+		for i, mt := range midTs {
+			parts[i] = f.coerce(n, expr{code: fmt.Sprintf("%s.F%d", v.code, lead+i), typ: mt}, et)
+		}
+		f.assignTarget(restT, expr{code: arrayLit(f.c.goType(et), parts), typ: TClass{C: f.c.classes["Array"], Args: []Type{et}}})
+	}
+	for j, r := range rights {
+		f.assignTarget(r, expr{code: fmt.Sprintf("%s.F%d", v.code, m-trail+j), typ: t.Elems[m-trail+j]})
+	}
+}
+
 func (f *fctx) destructureInto(n parser.Node, v expr, lefts []parser.Node, rest parser.Node, rights []parser.Node) {
 	lead, trail := len(lefts), len(rights)
 	var restT parser.Node // the rest's target; nil for a bare `*`
@@ -371,29 +398,7 @@ func (f *fctx) destructureInto(n parser.Node, v expr, lefts []parser.Node, rest 
 	case TStrBuf:
 		panic(strBufUnhandled("destructureInto"))
 	case TTuple:
-		m := len(t.Elems)
-		if rest == nil && trail == 0 && m != lead && f.lenient() { // `a, b, c = four`: the first fields, then nil (decision 233)
-			f.destructureLenient(v, t, lefts)
-			return
-		}
-		if rest == nil && m != lead || rest != nil && m < lead+trail {
-			f.errorf(n, "%d targets for a %d-tuple", lead+trail, m)
-		}
-		for i, l := range lefts {
-			f.assignTarget(l, expr{code: fmt.Sprintf("%s.F%d", v.code, i), typ: t.Elems[i]})
-		}
-		if restT != nil {
-			midTs := t.Elems[lead : m-trail]
-			et := joinOrAny(midTs)
-			parts := make([]string, len(midTs))
-			for i, mt := range midTs {
-				parts[i] = f.coerce(n, expr{code: fmt.Sprintf("%s.F%d", v.code, lead+i), typ: mt}, et)
-			}
-			f.assignTarget(restT, expr{code: arrayLit(f.c.goType(et), parts), typ: TClass{C: f.c.classes["Array"], Args: []Type{et}}})
-		}
-		for j, r := range rights {
-			f.assignTarget(r, expr{code: fmt.Sprintf("%s.F%d", v.code, m-trail+j), typ: t.Elems[m-trail+j]})
-		}
+		f.destructureTuple(n, v, t, lefts, rest, restT, rights)
 	case TOpt:
 		if a, ok := f.optArrayOrEmpty(v); ok {
 			f.destructureInto(n, a, lefts, rest, rights)

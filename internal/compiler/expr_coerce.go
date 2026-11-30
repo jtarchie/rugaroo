@@ -95,10 +95,8 @@ func (f *fctx) coerce0(n parser.Node, e expr, to Type) string {
 	if typeEq(e.typ, to) {
 		return e.code
 	}
-	if f.c.strMut != nil && (holdsStrBuf(e.typ) || holdsStrBuf(to)) {
-		if code, ok := f.strCoerce(n, e, to); ok {
-			return code
-		}
+	if code, ok := f.strCoerceIf(n, e, to); ok {
+		return code
 	}
 	f.checkProcShape(n, e, to)
 	if e.view != "" && isAny(to) {
@@ -120,8 +118,6 @@ func (f *fctx) coerce0(n parser.Node, e expr, to Type) string {
 		}
 	}
 	switch to := to.(type) {
-	case TStrBuf:
-		panic(strBufUnhandled("coerce0"))
 	case TUnion:
 		return f.coerceToUnion(n, e, to)
 	case TAny:
@@ -133,24 +129,31 @@ func (f *fctx) coerce0(n parser.Node, e expr, to Type) string {
 	case TVar:
 		return f.coerceToVar(n, e, to)
 	case TTuple:
-		if isAny(e.typ) || isClass(e.typ, "Array") { // `T.cast(pair, [A, B])`: an Array (or untyped holding one) as a tuple (rbAs, decision 22)
-			return f.noteConv(n, fmt.Sprintf("rbAs[%s](%s, %q)", f.c.goType(to), f.coerceToAny(e), to.String()))
-		}
-		if from, ok := e.typ.(TTuple); ok && len(from.Elems) == len(to.Elems) && f.c.goType(from) != f.c.goType(to) {
-			// `T.cast(pair, [T::Array[Formula], ...])` of a `[Array[Formula | Keg], ...]`: each element converts
-			t := f.newTmp()
-			f.emit("%s := %s", t, e.code)
-			codes := make([]string, len(to.Elems))
-			for i := range to.Elems {
-				el := expr{code: fmt.Sprintf("%s.F%d", t, i), typ: from.Elems[i]}
-				if f.c.goType(from.Elems[i]) != f.c.goType(to.Elems[i]) { // a cast may narrow: checked at run time, as from untyped
-					el = expr{code: f.coerceToAny(el), typ: TAny{}}
-				}
-				codes[i] = f.coerce(n, el, to.Elems[i])
-			}
-			return f.c.goType(to) + "{" + strings.Join(codes, ", ") + "}"
-		}
+		return f.coerceToTuple(n, e, to)
 	case TFunc, TNil, TVoid: // converted by the general rules below
+	case TStrBuf: // strCoerceIf decided it
+	}
+	return e.code
+}
+
+// coerceToTuple converts e to the tuple to: an Array or untyped value by rbAs, a tuple of other element types element by element.
+func (f *fctx) coerceToTuple(n parser.Node, e expr, to TTuple) string {
+	if isAny(e.typ) || isClass(e.typ, "Array") { // `T.cast(pair, [A, B])`: an Array (or untyped holding one) as a tuple (rbAs, decision 22)
+		return f.noteConv(n, fmt.Sprintf("rbAs[%s](%s, %q)", f.c.goType(to), f.coerceToAny(e), to.String()))
+	}
+	if from, ok := e.typ.(TTuple); ok && len(from.Elems) == len(to.Elems) && f.c.goType(from) != f.c.goType(to) {
+		// `T.cast(pair, [T::Array[Formula], ...])` of a `[Array[Formula | Keg], ...]`: each element converts
+		t := f.newTmp()
+		f.emit("%s := %s", t, e.code)
+		codes := make([]string, len(to.Elems))
+		for i := range to.Elems {
+			el := expr{code: fmt.Sprintf("%s.F%d", t, i), typ: from.Elems[i]}
+			if f.c.goType(from.Elems[i]) != f.c.goType(to.Elems[i]) { // a cast may narrow: checked at run time, as from untyped
+				el = expr{code: f.coerceToAny(el), typ: TAny{}}
+			}
+			codes[i] = f.coerce(n, el, to.Elems[i])
+		}
+		return f.c.goType(to) + "{" + strings.Join(codes, ", ") + "}"
 	}
 	return e.code
 }

@@ -209,7 +209,6 @@ func (w *strWalker) is(n parser.Node) bool {
 	return false
 }
 
-//nolint:gocyclo // one arm per node kind; kept: the value goes where the walk does not follow (a store, a return, an argument)
 func (w *strWalker) expr(n parser.Node, kept bool) {
 	if n == nil || w.bad != nil {
 		return
@@ -286,7 +285,6 @@ func (w *strWalker) mentions(n parser.Node) bool {
 	})
 }
 
-//nolint:gocyclo // the receiver, the arguments and the block each have their own rule
 func (w *strWalker) call(n *parser.CallNode, kept bool) {
 	args := callArgs(n)
 	if n.Receiver == nil && w.p != strSelf && w.m.BlockParam != "" && n.Name == "call" {

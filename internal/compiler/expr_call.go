@@ -169,19 +169,8 @@ func (f *fctx) genCall(n *parser.CallNode, expected Type) expr {
 
 func (f *fctx) genCall0(n *parser.CallNode, expected Type) expr {
 	defer f.afterCall(n) // after the arguments, which still read narrowed ivars
-	if f.strOn() {
-		if n.Receiver != nil {
-			if t := f.probeType(n.Receiver, nil); isStrBuf(stripOpt(t)) {
-				return f.strBufCall(n, f.genExpr(n.Receiver, nil))
-			}
-		}
-		if e, ok := f.strPrintValue(n); ok {
-			return e
-		}
-		if e, ok := f.strIdentity(n); ok {
-			return e
-		}
-		n = f.strLateArgs(n)
+	if e, ok := f.strCall(&n); ok {
+		return e
 	}
 	if e, ok := f.genFusedIndexAssign(n); ok {
 		return e
@@ -653,7 +642,7 @@ func (f *fctx) ownSend(t Type, name string) bool {
 func (f *fctx) dispatch(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
 	switch t := recv.typ.(type) {
 	case TStrBuf:
-		panic(strBufUnhandled("dispatch"))
+		f.strForeignCall(n, name)
 	case TOpt:
 		return f.optCall(n, recv, name, args, block)
 	case TUnion:
@@ -767,7 +756,7 @@ func (f *fctx) undefinedCall(n parser.Node, t TClass, recv expr, name string, ar
 		// whose RuboCop subclass includes the method's module; decision 444)
 		return f.universalBlockCall(n, expr{code: f.coerce(n, recv, TAny{}), typ: TAny{}}, name, args, block)
 	}
-	if f.strAppendRefused(n, t, recv, name) {
+	if f.strAppendRefused(n, t, name) {
 		return recv
 	}
 	f.whyUndefined(n, t, recv, name)

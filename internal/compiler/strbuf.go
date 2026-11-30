@@ -113,6 +113,8 @@ func (f *fctx) strCoerce(n parser.Node, e expr, to Type) (string, bool) {
 	switch {
 	case typeEq(e.typ, to):
 		return e.code, true
+	case isNil(e.typ) && isStrBuf(to):
+		f.strErrorf(n, "nil reaches a String appended to through an alias (decision NNN), which may not be nil here; start it fresh (`+\"\"`)")
 	case isNil(e.typ):
 		return "", false
 	case f.pass != 2: // the analysis pass joins what a local is assigned; the emitting pass checks every flavor change
@@ -224,118 +226,132 @@ func strArgHand(m *Method) bool {
 	return strSnapOwners[owner.RubyName] && m.Name != "initialize" && m.Name != "new"
 }
 
-//nolint:cyclop,gocyclo // one arm per method that is not a read of the snapshot
+// strBufCall compiles a call on a mutable String: an append or identity on the pointer, else a read of its snapshot.
 func (f *fctx) strBufCall(n *parser.CallNode, recv expr) expr {
+	recv = f.strBufRecv(n, recv)
 	args := callArgs(n)
-	if isOpt(recv.typ) {
-		if n.IsSAFE_NAVIGATION() {
-			f.strErrorf(n, "&.%s on a mutable String that may be nil is not supported yet (decision NNN)", n.Name)
-		}
-		recv = expr{code: fmt.Sprintf("rbStrBufNN(%s, %q)", recv.code, n.Name), typ: TStrBuf{}}
+	if e, ok := f.strBufAppend(n, recv, args); ok {
+		return e
 	}
+	if e, ok := f.strBufSelf(n, recv, args); ok {
+		return e
+	}
+	f.strRecvCheck(n, len(args))
+	return f.strLate(n, recv, args)
+}
+
+// strBufRecv refuses what a mutable receiver does not support, and opens a nil-able one with MRI's NoMethodError for nil.
+func (f *fctx) strBufRecv(n *parser.CallNode, recv expr) expr {
 	if n.Block != nil {
 		f.strErrorf(n, "undefined method %s for String: the String is appended to through an alias (decision NNN) and may change while %s reads it; iterate over a copy (`.dup`)", n.Name, n.Name)
 	}
 	if strBufDeny[n.Name] || strings.HasSuffix(n.Name, "!") && n.Name != "!" {
 		f.strErrorf(n, "undefined method %s for String: the String is appended to through an alias (decision NNN), and %s keeps or changes the String itself, which mutable Strings do not support yet; call it on a copy (`.dup`)", n.Name, n.Name)
 	}
-	self := expr{code: recv.code, typ: TStrBuf{}}
-	str := f.cls("String")
-	appArg := func(a parser.Node) string {
-		if isSplat(a) {
-			f.strErrorf(a, "a splat argument to String#%s is not supported", n.Name)
-		}
-		x := f.genExpr(a, nil)
-		switch {
-		case isStrBuf(x.typ):
-			return x.code + ".str()"
-		case typeEq(x.typ, str):
-			return x.code
-		case typeEq(x.typ, TOpt{Elem: str}):
-			return "rbMustStr(" + x.code + ")"
-		}
-		if isUnknown(x.typ) && f.c.unknownNow() { // an inference round: the argument's type is not settled yet
-			return "String(\"\")"
-		}
-		if appendArgAtRunTime(x.typ) {
-			return "rbAppendArg(" + f.coerce(a, x, TAny{}) + ")"
-		}
-		f.errorf(a, "String#%s takes a String here, not %s (append an Integer codepoint as i.chr(Encoding::UTF_8))", n.Name, x.typ)
-		return ""
+	if !isOpt(recv.typ) {
+		return recv
 	}
+	if n.IsSAFE_NAVIGATION() {
+		f.strErrorf(n, "&.%s on a mutable String that may be nil is not supported yet (decision NNN)", n.Name)
+	}
+	return expr{code: fmt.Sprintf("rbStrBufNN(%s, %q)", recv.code, n.Name), typ: TStrBuf{}}
+}
+
+// strAppArg is the String an argument of an append on a mutable String adds.
+func (f *fctx) strAppArg(n *parser.CallNode, a parser.Node) string {
+	if isSplat(a) {
+		f.strErrorf(a, "a splat argument to String#%s is not supported", n.Name)
+	}
+	x := f.genExpr(a, nil)
+	str := f.cls("String")
+	switch {
+	case isStrBuf(x.typ):
+		return x.code + ".str()"
+	case typeEq(x.typ, str):
+		return x.code
+	case typeEq(x.typ, TOpt{Elem: str}):
+		return "rbMustStr(" + x.code + ")"
+	case isUnknown(x.typ) && f.c.unknownNow(): // an inference round: the argument's type is not settled yet
+		return "String(\"\")"
+	case appendArgAtRunTime(x.typ):
+		return "rbAppendArg(" + f.coerce(a, x, TAny{}) + ")"
+	}
+	f.errorf(a, "String#%s takes a String here, not %s (append an Integer codepoint as i.chr(Encoding::UTF_8))", n.Name, x.typ)
+	return ""
+}
+
+// strBufAppend is the append family on a mutable String: in place, its value the String itself.
+func (f *fctx) strBufAppend(n *parser.CallNode, recv expr, args []parser.Node) (expr, bool) {
 	switch n.Name {
-	case "<<":
+	case "<<", "replace":
 		if len(args) != 1 {
-			f.strErrorf(n, "wrong number of arguments for String#<<")
+			f.strErrorf(n, "wrong number of arguments for String#%s", n.Name)
 		}
-		if x := f.probeType(args[0], nil); isClass(x, "Integer") {
-			return expr{code: recv.code + ".appInt(" + f.genExpr(args[0], nil).code + ")", typ: TStrBuf{}}
+		if n.Name == "<<" && isClass(f.probeType(args[0], nil), "Integer") {
+			return expr{code: recv.code + ".appInt(" + f.genExpr(args[0], nil).code + ")", typ: TStrBuf{}}, true
 		}
-		return expr{code: recv.code + ".app(" + appArg(args[0]) + ")", typ: TStrBuf{}}
-	case "concat":
-		if len(args) == 0 {
-			return self
-		}
+		method := map[string]string{"<<": "app", "replace": "replace"}[n.Name]
+		return expr{code: recv.code + "." + method + "(" + f.strAppArg(n, args[0]) + ")", typ: TStrBuf{}}, true
+	case "concat", "append_as_bytes":
 		r := f.newTmp()
 		f.emit("%s := %s", r, recv.code)
 		tmps := make([]string, len(args))
 		for i, a := range args { // MRI's concat reads every argument before it appends
 			tmps[i] = f.newTmp()
-			f.emit("%s := String(%s)", tmps[i], appArg(a))
+			code := "rbBytesArg(" + f.coerce(a, f.strSnap(f.genExpr(a, nil)), TAny{}) + ")"
+			if n.Name == "concat" {
+				code = f.strAppArg(n, a)
+			}
+			f.emit("%s := String(%s)", tmps[i], code)
 		}
 		for _, t := range tmps {
 			f.emit("%s.app(%s)", r, t)
 		}
-		return expr{code: r, typ: TStrBuf{}, done: true}
-	case "append_as_bytes":
-		r := f.newTmp()
-		f.emit("%s := %s", r, recv.code)
-		for _, a := range args {
-			x := f.strSnap(f.genExpr(a, nil))
-			f.emit("%s.app(rbBytesArg(%s))", r, f.coerce(a, x, TAny{}))
-		}
-		return expr{code: r, typ: TStrBuf{}, done: true}
-	case "replace":
-		if len(args) != 1 {
-			f.strErrorf(n, "wrong number of arguments for String#replace")
-		}
-		return expr{code: recv.code + ".replace(" + appArg(args[0]) + ")", typ: TStrBuf{}}
+		return expr{code: r, typ: TStrBuf{}, done: true}, true
 	case "clear":
-		return expr{code: recv.code + ".clear()", typ: TStrBuf{}}
-	case "freeze":
-		return expr{code: recv.code + ".freeze()", typ: TStrBuf{}}
-	case "frozen?":
-		return expr{code: "Boolean(" + recv.code + ".frozen)", typ: f.cls("Boolean")}
-	case "to_s", "to_str", "itself":
-		if len(args) == 0 {
-			return self
-		}
-	case "+@":
-		return expr{code: recv.code + ".uplus()", typ: TStrBuf{}}
-	case "equal?":
-		if len(args) == 1 {
-			x := f.genExpr(args[0], nil)
-			if isStrBuf(x.typ) {
-				return expr{code: "Boolean(" + recv.code + " == " + x.code + ")", typ: f.cls("Boolean")}
-			}
-			if holdsStrBuf(x.typ) {
-				f.strErrorf(n, "equal? of a mutable String and %s is not supported yet (decision NNN)", x.typ)
-			}
-			return expr{code: "rbNever(" + recv.code + ", " + f.coerce(args[0], x, TAny{}) + ")", typ: f.cls("Boolean")}
-		}
-	case "object_id", "__id__":
-		return expr{code: "rbStrBufID(" + recv.code + ")", typ: f.cls("Integer")}
-	case "dup":
-		if len(args) == 0 {
-			return expr{code: "rbStrClone(" + recv.code + ".str())", typ: str}
-		}
-	case "clone":
-		if len(args) == 0 {
-			return expr{code: recv.code + ".cloneStr()", typ: str}
-		}
+		return expr{code: recv.code + ".clear()", typ: TStrBuf{}}, true
 	}
-	f.strRecvCheck(n, len(args))
-	return f.strLate(n, recv, args)
+	return expr{}, false
+}
+
+// strBufSelf is what a mutable String answers about the object itself: identity, freezing, copies.
+func (f *fctx) strBufSelf(n *parser.CallNode, recv expr, args []parser.Node) (expr, bool) {
+	str, boolean := f.cls("String"), f.cls("Boolean")
+	if len(args) > 0 {
+		if n.Name == "equal?" && len(args) == 1 {
+			return f.strBufEqual(n, recv, args[0]), true
+		}
+		return expr{}, false
+	}
+	switch n.Name {
+	case "freeze":
+		return expr{code: recv.code + ".freeze()", typ: TStrBuf{}}, true
+	case "frozen?":
+		return expr{code: "Boolean(" + recv.code + ".frozen)", typ: boolean}, true
+	case "to_s", "to_str", "itself":
+		return expr{code: recv.code, typ: TStrBuf{}}, true
+	case "+@":
+		return expr{code: recv.code + ".uplus()", typ: TStrBuf{}}, true
+	case "object_id", "__id__":
+		return expr{code: "rbStrBufID(" + recv.code + ")", typ: f.cls("Integer")}, true
+	case "dup":
+		return expr{code: "rbStrClone(" + recv.code + ".str())", typ: str}, true
+	case "clone":
+		return expr{code: recv.code + ".cloneStr()", typ: str}, true
+	}
+	return expr{}, false
+}
+
+// strBufEqual is `buf.equal?(x)`: a pointer compare with another mutable String, never true of anything else.
+func (f *fctx) strBufEqual(n *parser.CallNode, recv expr, a parser.Node) expr {
+	x := f.genExpr(a, nil)
+	if isStrBuf(x.typ) {
+		return expr{code: "Boolean(" + recv.code + " == " + x.code + ")", typ: f.cls("Boolean")}
+	}
+	if holdsStrBuf(x.typ) {
+		f.strErrorf(n, "equal? of a mutable String and %s is not supported yet (decision NNN)", x.typ)
+	}
+	return expr{code: "rbNever(" + recv.code + ", " + f.coerce(a, x, TAny{}) + ")", typ: f.cls("Boolean")}
 }
 
 // strLate snapshots the receiver after the arguments ran: an argument may append to it, and MRI's method sees that.
@@ -614,7 +630,7 @@ func (f *fctx) strIvarStore(n parser.Node, name string, t Type) {
 
 // strAppendRefused is the immutable-String error for an append whose receiver may be shared: a seed of the mutable-String
 // retry, marked so no untyped retry turns it into a NoMethodError at run time (decision NNN, §2.1). true: noted, go on.
-func (f *fctx) strAppendRefused(n parser.Node, t TClass, recv expr, name string) bool {
+func (f *fctx) strAppendRefused(n parser.Node, t TClass, name string) bool {
 	c, ok := n.(*parser.CallNode)
 	if !ok || t.C.RubyName != "String" || !strAppendFamily[name] || f.lenient() || c.Receiver == nil {
 		return false
@@ -660,4 +676,91 @@ func (f *fctx) strLatePin(e expr, n parser.Node, late bool) expr {
 	t := f.newTmp()
 	f.emit("%s := %s", t, e.code)
 	return expr{code: t, typ: e.typ}
+}
+
+// strForeignCall refuses a call on a mutable String where strBufCall does not run: gem code, which takes one only as an
+// argument it reads (decision NNN, §3.2), or a path that built the call itself.
+func (f *fctx) strForeignCall(n parser.Node, name string) {
+	where := "here"
+	if f.m != nil && f.lenient() {
+		where = "in gem code (" + f.m.String() + "), which takes a mutable String only as an argument it reads"
+	}
+	f.strErrorf(n, "undefined method %s for String: a String appended to through an alias (decision NNN) reaches a call of %s %s; hand it a copy (`.dup`)", name, name, where)
+}
+
+// strLinkTypes gives the parameters in M their flavor once signatures are resolved; never in a round, whose graph would
+// read String! as a type it does not have (decision NNN, §2.3).
+func (c *Compiler) strLinkTypes() {
+	if c.strMut == nil || c.round {
+		return
+	}
+	for _, cls := range c.classList {
+		for _, m := range cls.MethodList {
+			c.strParamTypes(m)
+		}
+	}
+	for _, m := range c.topDefList {
+		c.strParamTypes(m)
+	}
+	c.strSynthNews()
+}
+
+// strCall compiles a call the mutable-String rules take over: one on a mutable receiver, `p(buf)`'s value, `x.equal?(buf)`;
+// else it may rewrite *n so a mutable argument's snapshot is taken after the later arguments ran.
+func (f *fctx) strCall(n **parser.CallNode) (expr, bool) {
+	if !f.strOn() {
+		return expr{}, false
+	}
+	c := *n
+	if c.Receiver != nil && isStrBuf(stripOpt(f.probeType(c.Receiver, nil))) {
+		return f.strBufCall(c, f.genExpr(c.Receiver, nil)), true
+	}
+	if e, ok := f.strPrintValue(c); ok {
+		return e, true
+	}
+	if e, ok := f.strIdentity(c); ok {
+		return e, true
+	}
+	*n = f.strLateArgs(c)
+	return expr{}, false
+}
+
+// strCoerceIf is strCoerce for a program with mutable Strings; it decides every coercion to a mutable String.
+func (f *fctx) strCoerceIf(n parser.Node, e expr, to Type) (string, bool) {
+	if f.c.strMut == nil || !holdsStrBuf(e.typ) && !holdsStrBuf(to) {
+		return "", false
+	}
+	return f.strCoerce(n, e, to)
+}
+
+// strArgValue is a mutable String argument to a reader that keeps nothing (S1) or to a Hash key (S4): its snapshot.
+func (f *fctx) strArgValue(m *Method, p Param, a expr) expr {
+	if isStrBuf(stripOpt(a.typ)) && (f.strArgSnap(m, p, false) || strKeyParam(m, p)) {
+		return f.strSnap(a)
+	}
+	return a
+}
+
+// strArgHeld lets a container of mutable Strings into a reader that keeps nothing while its argument is coerced; the result undoes it.
+func (f *fctx) strArgHeld(m *Method, p Param, a expr) func() {
+	if !holdsStrBuf(a.typ) || !f.strArgSnap(m, p, !isStrBuf(stripOpt(a.typ))) {
+		return func() {}
+	}
+	f.strSnapOK++
+	return func() { f.strSnapOK-- }
+}
+
+// strDoomedErr is what a collecting compile reports: the first refused append it noted, whatever happened after.
+func (c *Compiler) strDoomedErr(out []byte, err error, sources []Source, opts *options) ([]byte, error) {
+	if c == nil || c.strDoomed == nil {
+		return out, err
+	}
+	return nil, panicToError(*c.strDoomed, sources, opts.mainLast, opts.env.ErrStack)
+}
+
+// strRaiseIvarErr raises the first mutable String stored in an ivar, which ivar discovery's dry runs swallowed.
+func (c *Compiler) strRaiseIvarErr() {
+	if c.strIvarErr != nil {
+		panic(*c.strIvarErr)
+	}
 }

@@ -900,10 +900,8 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 		if r := recover(); r != nil {
 			err = panicToError(r, sources, opts.mainLast, opts.env.ErrStack)
 		}
-		if c != nil && c.strDoomed != nil { // the rest of the program ran on only to find its other refused appends
-			out, err = nil, panicToError(*c.strDoomed, sources, opts.mainLast, opts.env.ErrStack)
-		}
-		if c != nil && c.instMissing { // whatever failed may be the template standing in for a missing instance
+		out, err = c.strDoomedErr(out, err, sources, opts) // the rest of the program ran on only to find its other refused appends
+		if c != nil && c.instMissing {                     // whatever failed may be the template standing in for a missing instance
 			out, err = nil, errNeedInstances
 		}
 	}()
@@ -1015,9 +1013,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 		cls.shapeFixed = true
 	}
 	c.discoverIvars()
-	if c.strIvarErr != nil {
-		panic(*c.strIvarErr)
-	}
+	c.strRaiseIvarErr()
 	tick("ivars")
 	c.ivarsDiscovered = true
 	if c.round {

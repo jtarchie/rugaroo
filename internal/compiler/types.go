@@ -262,8 +262,6 @@ func stripOpt(t Type) Type {
 
 func typeEq(a, b Type) bool {
 	switch a := a.(type) {
-	case TStrBuf:
-		return isStrBuf(b)
 	case TClass:
 		b, ok := b.(TClass)
 		if !ok || a.C != b.C || len(a.Args) != len(b.Args) {
@@ -303,6 +301,18 @@ func typeEq(a, b Type) bool {
 			}
 		}
 		return true
+	case TAny, TNil, TVoid, TStrBuf:
+		return sameLeaf(a, b)
+	case TUnion:
+		b, ok := b.(TUnion)
+		return ok && slices.EqualFunc(a.Members, b.Members, typeEq)
+	}
+	return false
+}
+
+// sameLeaf: a and b are the same member-less type.
+func sameLeaf(a, b Type) bool {
+	switch a.(type) {
 	case TAny:
 		_, ok := b.(TAny)
 		return ok
@@ -312,9 +322,9 @@ func typeEq(a, b Type) bool {
 	case TVoid:
 		_, ok := b.(TVoid)
 		return ok
-	case TUnion:
-		b, ok := b.(TUnion)
-		return ok && slices.EqualFunc(a.Members, b.Members, typeEq)
+	case TStrBuf:
+		return isStrBuf(b)
+	case TClass, TOpt, TTuple, TVar, TFunc, TUnion:
 	}
 	return false
 }

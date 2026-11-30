@@ -49,17 +49,7 @@ func (c *Compiler) link(ctx context.Context) {
 	for _, m := range c.topDefList {
 		c.resolveMethod(m)
 	}
-	if c.strMut != nil && !c.round { // the graph solves in a round: String! is no member of its lattice (decision NNN, §2.3)
-		for _, cls := range c.classList {
-			for _, m := range cls.MethodList {
-				c.strParamTypes(m)
-			}
-		}
-		for _, m := range c.topDefList {
-			c.strParamTypes(m)
-		}
-		c.strSynthNews()
-	}
+	c.strLinkTypes()
 	c.markOutParams()
 	c.markCalleeDefaults()
 	c.markSuperBridges()

@@ -775,19 +775,7 @@ func (f *fctx) userAppend(n *parser.CallNode) (expr, bool) {
 			if isSplat(a) {
 				f.errorf(a, "a splat argument to String#%s is not supported", n.Name)
 			}
-			x := f.genExpr(a, nil)
-			switch {
-			case n.Name == "append_as_bytes": // a String's bytes or an Integer's low byte, checked at run time as MRI does
-				codes[j] = "rbBytesArg(" + f.coerce(a, x, TAny{}) + ")"
-			case typeEq(x.typ, TOpt{Elem: str}): // `s << nil` raises TypeError in MRI too
-				codes[j] = "rbMustStr(" + x.code + ")"
-			case typeEq(x.typ, str):
-				codes[j] = x.code
-			case appendArgAtRunTime(x.typ): // converted when it runs, as String#+ takes an untyped argument (decision NNN, §8 Q1)
-				codes[j] = "rbAppendArg(" + f.coerce(a, x, TAny{}) + ")"
-			default:
-				f.errorf(a, "String#%s takes a String here, not %s (append an Integer codepoint as i.chr(Encoding::UTF_8))", n.Name, x.typ)
-			}
+			codes[j] = f.appendArgCode(n.Name, a, f.genExpr(a, nil))
 			if len(args) > 1 {
 				tmp := f.newTmp()
 				f.emit("%s := String(%s)", tmp, codes[j])
@@ -917,6 +905,23 @@ func (f *fctx) userRebind(n *parser.CallNode) (expr, bool) {
 	return e, true
 }
 
+// appendArgCode is the String an argument of a local's append adds.
+func (f *fctx) appendArgCode(name string, a parser.Node, x expr) string {
+	str := f.cls("String")
+	switch {
+	case name == "append_as_bytes": // a String's bytes or an Integer's low byte, checked at run time as MRI does
+		return "rbBytesArg(" + f.coerce(a, x, TAny{}) + ")"
+	case typeEq(x.typ, TOpt{Elem: str}): // `s << nil` raises TypeError in MRI too
+		return "rbMustStr(" + x.code + ")"
+	case typeEq(x.typ, str):
+		return x.code
+	case appendArgAtRunTime(x.typ): // converted when it runs, as String#+ takes an untyped argument (decision NNN, §8 Q1)
+		return "rbAppendArg(" + f.coerce(a, x, TAny{}) + ")"
+	}
+	f.errorf(a, "String#%s takes a String here, not %s (append an Integer codepoint as i.chr(Encoding::UTF_8))", name, x.typ)
+	return ""
+}
+
 // appendArgAtRunTime: an argument of `<<`/`concat` of this type may be a String or an Integer codepoint only when it runs.
 func appendArgAtRunTime(t Type) bool {
 	switch t := stripOpt(t).(type) {
@@ -924,6 +929,7 @@ func appendArgAtRunTime(t Type) bool {
 		return true
 	case TClass:
 		return t.C.RubyName == "Integer"
+	case TFunc, TNil, TOpt, TStrBuf, TTuple, TVar, TVoid:
 	}
 	return false
 }
