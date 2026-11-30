@@ -1059,6 +1059,9 @@ func (s *strFlow) solve(seeds []strKey) *strMutable {
 			if back[p] {
 				continue // a missed source: the closure put every origin of Back in Back, so this is unreachable
 			}
+			if s.c.strOpenGem(e.file) {
+				s.c.strGemNote("view\tgem\t%s:%d", e.file.Name, e.file.line(e.node.GetLocation().StartOffset))
+			}
 			res.view[k] = true
 		}
 	}
