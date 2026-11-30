@@ -78,7 +78,7 @@ func (f *fctx) genIvarWrite1(n *parser.InstanceVariableWriteNode) expr {
 		val = expr{code: f.coerce(n, val, stripOpt(iv.Type)), typ: stripOpt(iv.Type)}
 	}
 	if ann == nil {
-		f.joinIvar(iv, val)
+		f.joinIvar(iv, val, n.Value)
 	}
 	if !fitsValue(val, iv.Type) && (!f.lenient() || !isAny(val.typ)) { // a gem's `@v = T.let(v, T.untyped)` converts where it lands (decision 225)
 		f.errorf(n, "cannot assign %s to %s, which is %s%s", val.typ, n.Name, iv.Type, noJoinReason(iv, val.typ))
@@ -100,8 +100,18 @@ func (f *fctx) untypedParamOver(v parser.Node, val expr, iv *Ivar) bool {
 
 // joinIvar widens a user ivar its first write declared to the join of its writes, as a local is (decisions 15, 150);
 // an open `[]`/`{}` one is typed by refineIvars instead.
-func (f *fctx) joinIvar(iv *Ivar, val expr) {
-	if !f.discover || f.lenient() || !iv.joins || iv.open || val.provisional || isAny(val.typ) || isVoid(val.typ) || fitsValue(val, iv.Type) {
+func (f *fctx) joinIvar(iv *Ivar, val expr, value parser.Node) {
+	if !f.discover || f.lenient() || !iv.joins || iv.open || val.provisional || isAny(val.typ) || isVoid(val.typ) {
+		return
+	}
+	if t, ok := untypedOver(stripOpt(iv.Type), val.typ, true, isContainerLit(value)); ok { // `@list = list` after `@list = [2, 5]`: fits only through a copy that raises on a Symbol (decision 536)
+		if isOpt(iv.Type) {
+			t = optOf(t)
+		}
+		iv.Type = t
+		return
+	}
+	if fitsValue(val, iv.Type) {
 		return
 	}
 	if j, ok := join(iv.Type, val.typ); ok && !isAny(j) { // else the write's own error says why (noJoinReason)
@@ -264,7 +274,7 @@ func (f *fctx) genIvarExpr(n parser.Node) expr {
 		}
 		val := f.genOp(n, cur, n.BinaryOperator, n.Value)
 		f.unnarrow(ivarNarrowKey(n.Name))
-		f.joinIvar(iv, val)
+		f.joinIvar(iv, val, nil) // the stored value is the operator's result, never a literal
 		f.emit("%s = %s", code, f.coerceSite("ivar "+iv.Name, n, val, iv.Type))
 		f.markIvar(iv)
 		if isOpt(iv.Type) && !isAny(stripOpt(iv.Type)) && !isOpt(val.typ) && !isNil(val.typ) && !isAny(val.typ) {

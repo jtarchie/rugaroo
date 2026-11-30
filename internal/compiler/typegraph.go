@@ -2418,6 +2418,9 @@ func (g *typeGraph) declaredIvar(cls *Class, name string) Type {
 	if g.read("sw:"+ivarSlot(cls, name)) != nil { // a computed send may be its attr writer: untyped
 		return TAny{}
 	}
+	if t, ok := untypedOver(iv.Type, s, true, false); ok && !holdsUnknown(s) { // discovery's Array[Integer] from `c ? [2, 5] : list` read the untyped rest param as not yet known (decision 536)
+		return t
+	}
 	if s == nil || holdsAny(s) || holdsUnknown(s) {
 		return iv.Type
 	}

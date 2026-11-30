@@ -408,9 +408,12 @@ func (f *fctx) noteReassign(n parser.Node, name string, info *localInfo, existin
 	if !isAncestorBlock(info.declBlock, f.block) {
 		info.hoist = true
 	}
+	wide := false
 	if f.pass < 2 && !info.annotated && !val.provisional { // spinel's bottom: the next round types it (decision 358)
 		if hashKeysWider(info.typ, val.typ) && f.lenient() { // `opts = opts.merge(198 => io)`: the Hash of untyped keys (decision 257)
 			info.typ = val.typ
+		} else if j, ok := untypedOver(info.typ, val.typ, true, writesContainerLit(n)); ok && !f.lenient() { // `x = [1]; x = list` with list Array[untyped] (decision 536)
+			info.typ, wide = j, true
 		} else if j, ok := join(info.typ, val.typ); ok {
 			if isAny(j) && !isAny(info.typ) {
 				f.noteAnyJoin(n, name)
@@ -423,9 +426,15 @@ func (f *fctx) noteReassign(n parser.Node, name string, info *localInfo, existin
 			f.errorf(n, "%s is assigned both %s and %s", name, info.typ, val.typ)
 		}
 	}
-	if f.pass == 2 || isNil(val.typ) || f.lenient() && !typeEq(existing.typ, info.typ) && !isVoid(val.typ) {
+	if f.pass == 2 || wide || isNil(val.typ) || f.lenient() && !typeEq(existing.typ, info.typ) && !isVoid(val.typ) { // wide: discovery's ivar write after it must see the untyped elements too
 		existing.typ = info.typ // `s = "a"; s = nil` widens s to String? (decision 14); a gem's retyped local reads untyped (241)
 	}
+}
+
+// writesContainerLit: the write stores an Array or Hash literal, which can take any instantiation.
+func writesContainerLit(n parser.Node) bool {
+	w, ok := n.(*parser.LocalVariableWriteNode)
+	return !ok || isContainerLit(w.Value)
 }
 
 // narrowSet: a maybe-unset local is T? only for the paths that skip its assignments, so after one it is non-nil.

@@ -113,6 +113,9 @@ func (f *fctx) joinAllFrom(n parser.Node, types []Type, lits []bool) Type {
 		}
 		f.aliasProcs(out, t)
 		j, ok := join(out, t)
+		if !ok && !f.lenient() { // `list.empty? ? [2, 5] : list` with list Array[untyped]: list's, not a checked copy into the literal's (decision 536)
+			j, ok = untypedOver(out, t, outLit, lit)
+		}
 		if !ok && f.lenient() { // a gem's `dir.directory? ? dir.children : []`: the literal's untyped elements take the other's
 			if k, ok2 := untypedContainerJoin(out, t, outLit, lit); ok2 {
 				j, ok = k, true
@@ -138,7 +141,6 @@ func untypedContainerJoin(a, b Type, aLit, bLit bool) (Type, bool) {
 	if !ok1 || !ok2 || ca.C != cb.C || len(ca.Args) == 0 || len(ca.Args) != len(cb.Args) {
 		return nil, false
 	}
-	allAny := func(ts []Type) bool { return !slices.ContainsFunc(ts, func(t Type) bool { return !isAny(t) }) }
 	switch { // the typed one, unless it is no more typed (brew's `cond ? [x.soname, x.needed] : [nil, []]`, Array[Array?])
 	case allAny(cb.Args) && !bLit:
 		return b, true
@@ -157,6 +159,38 @@ func untypedContainerJoin(a, b Type, aLit, bLit bool) (Type, bool) {
 	}
 	return nil, false
 }
+
+// untypedOver: a non-literal container of untyped elements beats its typed twin, whose checked copy would raise where MRI runs (decisions 414, 536).
+func untypedOver(a, b Type, aLit, bLit bool) (Type, bool) {
+	ca, ok1 := a.(TClass)
+	cb, ok2 := b.(TClass)
+	if !ok1 || !ok2 || ca.C != cb.C || len(ca.Args) == 0 || len(ca.Args) != len(cb.Args) {
+		return nil, false
+	}
+	switch {
+	case !bLit && coversUntyped(cb.Args, ca.Args):
+		return b, true
+	case !aLit && coversUntyped(ca.Args, cb.Args):
+		return a, true
+	}
+	return nil, false
+}
+
+// coversUntyped: Hash[Symbol, untyped] over Hash[Symbol, Integer], each part untyped or the same, one strictly wider.
+func coversUntyped(xs, ys []Type) bool {
+	wider := false
+	for i, x := range xs {
+		switch {
+		case isAny(x):
+			wider = wider || !isAny(ys[i])
+		case !typeEq(x, ys[i]):
+			return false
+		}
+	}
+	return wider
+}
+
+func allAny(ts []Type) bool { return !slices.ContainsFunc(ts, func(t Type) bool { return !isAny(t) }) }
 
 // untypedContainer is the Array or Hash of untyped that holds a's and b's elements, when both are one of those classes.
 func untypedContainer(a, b Type) (Type, bool) {

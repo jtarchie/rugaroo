@@ -901,3 +901,96 @@ module InferTests
     end
   end
 end
+
+# A rest param super(*list) leaves untyped keeps its untyped elements beside a literal's Integer (was a TypeError on :go; decision 536).
+module InferTests
+  class UntypedTwoVars
+    def initialize(*list)
+      ints = [1, 2].map { |i| i * 2 }
+      @list = list.empty? ? ints : list
+    end
+
+    def to_a = @list
+  end
+
+  class UntypedTwoVarsKid < UntypedTwoVars
+    def initialize(*list) = super(*list)
+  end
+
+  class UntypedNumerous
+    include Enumerable
+
+    def initialize(*list)
+      @list = list.empty? ? [2, 5, 3, 6, 1, 4] : list
+    end
+
+    def each
+      @list.each { |i| yield i }
+    end
+  end
+
+  class UntypedCounter < UntypedNumerous
+    def initialize(*list)
+      super(*list)
+      @calls = 0
+    end
+  end
+
+  class UntypedIfWrite
+    def initialize(*list)
+      if list.empty?
+        @list = [2, 5]
+      else
+        @list = list
+      end
+    end
+
+    def to_a = @list
+  end
+
+  class UntypedLocal
+    def initialize(*list)
+      x = [1]
+      x = list unless list.empty?
+      @list = x
+    end
+
+    def to_a = @list
+  end
+
+  class UntypedOpts
+    def initialize(**opts)
+      @h = opts.empty? ? { a: 1 } : opts
+    end
+
+    def to_h = @h
+  end
+
+  class UntypedIfWriteKid < UntypedIfWrite
+    def initialize(*list) = super(*list)
+  end
+
+  class UntypedLocalKid < UntypedLocal
+    def initialize(*list) = super(*list)
+  end
+
+  class UntypedOptsKid < UntypedOpts
+    def initialize(**opts) = super(**opts)
+  end
+
+  class UntypedRestTest < Minitest::Test
+    def test_literal_branch_takes_the_untyped_rest
+      assert_equal [3, 2, 1, :go], UntypedNumerous.new(3, 2, 1, :go).to_a
+      assert_equal [1, 2, 3, 4, 5, 6], UntypedNumerous.new.sort
+      assert_equal [1, :go], UntypedNumerous.new(3, 2, 1, :go).drop_while { |x| x != 1 }
+      assert_equal [4, 5], UntypedCounter.new(4, 5).to_a
+      assert_equal [[1, :d], [2, 4], [6]], [UntypedTwoVars.new(1, :d).to_a, UntypedTwoVars.new.to_a, UntypedTwoVarsKid.new(6).to_a]
+    end
+
+    def test_ivar_and_local_writes_take_the_untyped_rest
+      assert_equal [[1, :a], [2, 5], [3]], [UntypedIfWrite.new(1, :a).to_a, UntypedIfWrite.new.to_a, UntypedIfWriteKid.new(3).to_a]
+      assert_equal [[1, :c], [1], [5]], [UntypedLocal.new(1, :c).to_a, UntypedLocal.new.to_a, UntypedLocalKid.new(5).to_a]
+      assert_equal [{ x: :y }, { a: 1 }, { z: 1 }], [UntypedOpts.new(x: :y).to_h, UntypedOpts.new.to_h, UntypedOptsKid.new(z: 1).to_h]
+    end
+  end
+end
