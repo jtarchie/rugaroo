@@ -136,6 +136,8 @@ loops) plus a few small applications (a template engine, a CSV pipeline, a
 Lisp). Neither compiler was tuned against the other's suite, so this is the
 away game for rugaroo, as `benchmarks/` is for spinel.
 
+Build status re-checked on 2026-11-30 at commit f671803d (decisions 537-539; 3, 355 and 404 amended), spinel `14f3ade5`, all 74 programs: under `--nil-check=runtime` rugaroo builds 69 and each prints what spinel's `.expected` holds (50 by default). New since the table: `bm_micro_lisp` (mutual recursion, decision 355) at 0.007s against spinel's 0.005s and MRI's 0.049s, and `bm_stark_field` builds again (decision 526 refused it on 2026-11-29; decision 537) at 0.12s against 0.10s, as in the table; median of 5. `bm_fannkuch` now finishes. The five it does not build: `bm_csv_build` and `bm_template_render` (a String appended through an Array element, an ivar or an attribute; decision 58), `bm_send_bmethod` (`define_method`), `bm_throw` (`return` out of a block, decision 4), `bm_tree_walker_frames` (`+` on a `Boolean | Integer` union). The table below is not re-timed.
+
 Re-measured on 2026-11-22 at commit 84f7e1d0 (decisions 470-489) with spinel rebuilt from its head that day (`14f3ade5`), every program under `--nil-check=runtime` (bm_fannkuch left out: it does not end there), median of 5 runs:
 rugaroo builds 67 of the 73 programs, spinel all of them; on the 67 both ran, MRI 104.9s, rugaroo 5.32s (19.7x MRI),
 spinel 5.05s (20.8x). rugaroo is as fast or faster on 17 rows. It trails most on `bm_getivar_module`, `bm_getivar` and
@@ -285,14 +287,13 @@ includes the 8 programs rugaroo does not build.
   `bm_partial_sums` (2.6-2.8x: Go's pure-Go `math.Sin`/`Cos` on arm64).
 - Rows under 10 ms are mostly process start-up for both binaries.
 
-Why 26 do not compile by default, by the first error each reports (18 of them build with `--nil-check=runtime`):
+Why 24 do not compile by default on 2026-11-30, by the first error each reports (19 of them build with `--nil-check=runtime`):
 
 | cause | programs | |
 |---|---:|---|
-| a possibly-nil value used as non-nil (`Array#[]`, `Hash#[]` (decision 5) and friends return `T?`; #129) | 18 | fannkuch, fasta, handle_readonly_param, histogram, huffman, jekyll_lite, json_parse, matmul, nqueens, reader_index, ruby_xor, sinatra_mini, spectral_norm, stark_field, str_readonly_param, sudoku, template, tree_walker |
-| `String#<<` on a String the caller or a container also holds (a parameter, an Array element; decision 382, #128) | 3 | csv_build, handle_read_loop, template_render |
-| a recursive method with no typed non-recursive path (decision 355) | 2 | micro_lisp, tree_walker_frames |
-| an ivar assigned several types (`Array \| Integer \| String`; #127) | 1 | poly_cells |
+| a possibly-nil value used as non-nil (`Array#[]`, `Hash#[]` (decision 5) and friends return `T?`; #129) | 19 | fannkuch, fasta, handle_read_loop, handle_readonly_param, histogram, huffman, jekyll_lite, json_parse, matmul, nqueens, reader_index, ruby_xor, sinatra_mini, spectral_norm, stark_field, str_readonly_param, sudoku, template, tree_walker |
+| `String#<<` on a String an Array element, ivar or attribute also holds (decision 58; #128) | 2 | csv_build, template_render |
+| a method a member of a union lacks (`+` on `Boolean \| Integer`; decision 150) | 1 | tree_walker_frames |
 | `define_method` | 1 | send_bmethod |
 | `return` out of a block (decision 4) | 1 | throw |
 
@@ -301,6 +302,6 @@ rugaroo the most programs here: by default it makes a program prove `a[i]` is
 not `nil` before using it as the element type. `--nil-check=runtime` (decision
 393) puts a run-time check in its place, as spinel and MRI do, and is the
 program's choice; `NIL_CHECK=runtime[:name,...]` passes it to rugaroo only. With
-it, all 18 compile and print what MRI prints (the † rows; three of them also
+it, all 19 compile and print what MRI prints (the † rows; three of them also
 need `setbyte` on a String only they hold, decision 395, and `bm_fannkuch` and
 `bm_stark_field` needed decision 396's by-value `Integer?`, #133).
