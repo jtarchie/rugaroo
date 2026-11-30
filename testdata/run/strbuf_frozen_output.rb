@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+
 # A frozen literal that reaches a String appended to through an alias raises FrozenError, as MRI does (decision NNN).
 
 # frozen_lit
@@ -22,6 +23,7 @@ sbf0_case
 def sbf1_pick(c)
   c ? "lit" : +"buf"
 end
+
 def sbf1_case
   a = sbf1_pick(false)
   b = a

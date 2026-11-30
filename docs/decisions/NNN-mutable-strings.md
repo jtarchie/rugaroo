@@ -1,12 +1,12 @@
 # Decision NNN
 
-**Rule:** A String that user code appends to through an alias (`<<`, `concat`, `append_as_bytes`, `replace`, `clear`) where decisions 382 and 405 refuse the append is a `*StrBuf`, chosen by a whole-program alias analysis run only when the program would otherwise fail on that refusal: every place the String can be read or written becomes a `*StrBuf`, a plain String turns into one only where it is newly made, a `*StrBuf` becomes a plain String only where the reader cannot keep it, and any flow the analysis cannot follow is a compile error; each String that became mutable is a warning, and every program that compiles without it emits the same Go.
+**Rule:** A String that user code appends to through an alias (`<<`, `concat`, `append_as_bytes`, `replace`, `clear`) where decisions 382 and 405 refuse the append is a `*StrBuf`, chosen by an alias analysis run only when the program would otherwise fail on that refusal: the String's whole alias class (every place that may hold it, and every place it may come from) is a `*StrBuf`, a plain String turns into one only where it is newly made, a `*StrBuf` is read as a plain String only where the reader cannot keep it, and any flow the analysis cannot follow is a compile error; each String that became mutable is a warning, `<<`/`concat` take an untyped argument converted when it runs, and a program that compiles without the analysis emits the same Go, except where an append decision 382 wrongly proved or the untyped retry hid now works or is a compile error.
 
-*Status: design, not built. The Rule states what is true once it is built. Spiked 2026-11-30 on branch `strings/strbuf-spike` (S1, most of S2 and S3): **viable with changes**. §9 has the findings; lines marked **Spike:** below say where the text above them did not hold. The prelude and gem boundary (S6) was spiked the same day on branch `strings/strbuf-s6`: **viable with changes**, §10. The rule that a gem takes a mutable String only as a snapshot was measured against treating gem methods as user methods, on branch `strings/strbuf-gemseam`: **keep it**, §11.*
+*Status: phase A built on branch `strings/strbuf` (locals, parameters, returns, Array elements and Hash values, block parameters, `replace`/`clear`, frozen literals, the prelude and gem boundary). Instance variables and attributes (S4) are phase B: until then a mutable String stored in an ivar is a compile error with its own text. The check mode, the stress lane and the remaining switch arms are phase C (§7). The spikes that led here are the evidence appendix, §9 to §11; §12 is phase A's measurements.*
 
-**Mutable Strings shared by reference** (amends 58, 382, 405; 2026-11-30; spinel P9, #128). *See also decisions 150, 332, 395, 455, 504, 526, 542.* Design only: this file fixes the design before any code. The research is docs/research/shared-strings-2026-11.md (option B). `trB.patch` and `csvB.patch` there are the Go this design must emit, and they were measured at csv +3-7% (noise) and template −14% against today's rewrites.
+**Mutable Strings shared by reference** (amends 58, 382, 405; 2026-11-30; spinel P9, #128). *See also decisions 150, 205, 332, 395, 455, 504, 526, 542.* The research is docs/research/shared-strings-2026-11.md (option B). `trB.patch` and `csvB.patch` there are the Go this design emits, measured at csv +3-7% (noise) and template −14% against today's rewrites.
 
-Today a String is `type String string`. `<<` compiles on a local proven unaliased (382) and through an out parameter (405). Everything else is a compile error:
+Before this decision a String is `type String string`. `<<` compiles on a local proven unaliased (382) and through an out parameter (405). Everything else is a compile error:
 - an element through a block parameter (`rows.each { |r| r << "\n" }`);
 - an ivar (`@out << x`) or an attribute (`pg.out << x`);
 - an instance method's parameter;
@@ -21,7 +21,7 @@ The user's direction:
 
 ## 1. The type
 
-`prelude/go/strbuf.go`, a new file. The pruner drops it unless a program names `StrBuf`, as `unioncheck.go` (decision 542) is dropped.
+`prelude/go/strbuf.go`. The pruner drops it from every program that names no `StrBuf`, as `unioncheck.go` (decision 542) is dropped.
 
 ```go
 // StrBuf is a Ruby String appended to through an alias: shared by pointer, as MRI shares its String.
@@ -33,175 +33,121 @@ type StrBuf struct {
 
 | method | body | notes |
 |---|---|---|
-| `str() String` | `String(unsafe.String(unsafe.SliceData(x.b), len(x.b)))` | Free. Bytes are only ever written past `len` (decision 332), so a snapshot never changes. `//nolint:gosec` with the reason. |
-| `app(t String) *StrBuf` | `if x.frozen { strBufFrozen(x) }; x.b = append(x.b, t...); return x` | Returns x so a chain `buf.app(a).app(b)` is MRI's `buf << a << b`. It **must inline**: research measured 2,554M against 2,144M instructions when it did not. |
-| `appInt(i Integer) *StrBuf` | MRI's codepoint append (`s << 65`), with RangeError | Out of line. |
-| `appBytes(a any) *StrBuf` | `append_as_bytes` through `rbBytesArg` | Out of line. |
+| `str() String` | `String(unsafe.String(unsafe.SliceData(x.b), len(x.b)))` | Free. Bytes are only ever written past `len` (decision 332), so a snapshot never changes. |
+| `app(t String) *StrBuf` | `if x.frozen { strBufFrozen(x) }; x.b = append(x.b, t...); return x` | Returns x, so `buf << a << b` chains. It must inline: research measured 2,554M against 2,144M instructions when it did not. |
+| `appInt(i Integer) *StrBuf` | `rbUTF8Chr(i)` appended | MRI's codepoint append with its RangeErrors (`-1 out of char range`, `invalid codepoint 0xD800 in UTF-8`). |
 | `replace(t String) *StrBuf` | frozen check, then `x.b = t[:len:len]` as a zero-copy slice of t's bytes | Never writes into the old array (§1.1). |
 | `clear() *StrBuf` | frozen check, then `x.b = nil` | Never truncates in place (§1.1). |
 | `freeze() *StrBuf` | sets `frozen` | |
+| `uplus() *StrBuf` | x, or an unfrozen copy of a frozen x | `+s`. |
+| `cloneStr() String` | a plain copy, frozen when x is | `s.clone`. |
 
-- `strBufFrozen(x *StrBuf)` is `//go:noinline` and calls `rbFrozenErr(x.str())`. It is the out-of-line FrozenError path that lets `app` inline. Before writing any helper on the hot path, check with `go build -gcflags=-m` that `app` and `str` inline.
-- Constructors:
-  - `rbStrBuf(s String) *StrBuf` copies s, for a new String: a literal, `+""`, `String.new`, `dup`.
-  - `rbStrBufOwn(b []byte) *StrBuf` takes over a buffer codegen has just built (an interpolation's `[]byte`, as `t6_` in trB) and copies nothing.
-  - `rbStrBufView(s String) *StrBuf` is `&StrBuf{b: unsafe.Slice(...)[:len:len]}`. It is used only into a place no append reaches (§2.4). Its cap is its len, so a later `append` reallocates and never writes over s's bytes. It is memory-safe even if the analysis is wrong.
-- A frozen literal (`frozen_string_literal: true`) that reaches a `*StrBuf` place is one package variable per site: `var rbLitBuf_N = &StrBuf{b: ..., frozen: true}`. As in MRI, every run of that line gives the same object, and appending to it raises FrozenError.
-- `bytesize`/`size` of an ASCII-only buffer may read `len(x.b)` directly, as trB does. Everything else goes through `str()`.
+- `strBufFrozen(x *StrBuf)` is `//go:noinline` and calls `rbFrozenErr(x.str())`: the out-of-line FrozenError path that lets `app` inline.
+- Constructors: `rbStrBuf(s String)` copies s, for a new String (a literal, `+""`, `String.new`, `dup`, an interpolation); `&StrBuf{}` is `+""`.
+- `rbStrBufView(s String)` is `&StrBuf{b: s's bytes[:len:len]}`. It is used for one thing only: the compared operand of a container reader (`rows.include?("a")`, `index`, `count`, `member?`, `find_index`, `rindex`), which reads it and drops it. No place ever holds a view (§2.4).
+- A frozen literal (`frozen_string_literal: true`) that reaches a `*StrBuf` place is one package variable per site, `var rbLitBuf_N = &StrBuf{b: ..., frozen: true}`. As in MRI, every run of that line gives the same object, and appending to it raises FrozenError.
+- Helpers: `rbStrBufOpt(**StrBuf) *String` (a nil-able one's snapshot or nil), `rbStrBufNN` (a nil-able receiver: MRI's NoMethodError on nil), `rbStrBufID` (`object_id` from the pointer), `rbNever` (`equal?` against anything that is not a mutable String).
+- `rbAppendArg(a any) String` is the untyped argument of `<<` or `concat` (§8, question 1): a String, an Integer's codepoint (`rbUTF8Chr`), an object's `to_str`, a mutable String's bytes (a single-type `case`, dropped from programs without `StrBuf`), else `rbAs[String]`'s "no implicit conversion of X into String". It is used for user code's appends on any String, not only a mutable one; gem code keeps its lenient path (decisions 330, 405).
 
 ### 1.1 Do `replace` and `clear` fit the snapshot rule?
 
 Yes, in this form. Decision 332's invariant is that no byte below the length of any String already handed out is ever written:
-- `clear` as `x.b = x.b[:0]` would let the next append overwrite bytes that live snapshots cover.
-- `x.b = nil` keeps the old array for those snapshots, and the next append starts a new one.
+- `clear` as `x.b = x.b[:0]` would let the next append overwrite bytes that live snapshots cover; `x.b = nil` keeps the old array for those snapshots, and the next append starts a new one.
 - `replace(t)` installs t's bytes with cap = len, so the next append copies first.
 
-Both are in v1. `setbyte`, `[]=`, `insert`, `prepend` and the bang methods write below the length. They stay compile errors on a `*StrBuf` (decisions 136 and 395 as today). Making them work needs copy-on-write, which is out of scope.
+`setbyte`, `[]=`, `insert`, `prepend` and the bang methods write below the length. They stay compile errors on a `*StrBuf` (decisions 136 and 395). Making them work needs copy-on-write, which is out of scope.
 
 ## 2. Which Strings become `*StrBuf`
 
 ### 2.1 Trigger: only a program that fails today
 
-The analysis runs only when a compile ends in an **append refusal**. That is one of:
-- a `proofErrorf` error (`expr_strappend.go`, decisions 382, 395, 405);
-- `whyUndefined`'s "Strings are immutable" for an append-family name (`expr_call.go`);
-- 405's "takes a local String variable".
+The analysis runs only when a compile ends in an **append refusal**, a compile error marked as a proof error (no untyped retry may hide it) that names its receiver:
+- decision 382's refusal of a local (`expr_strappend.go`);
+- decision 405's refusal of a local passed to an out parameter;
+- the immutable-String error for an append-family call on any other receiver (`strAppendRefused`): an element (`rows[0] << x`), a call's value (`make.out << x`, `(c ? a : b) << x`), a nil-able local. Before this decision that error was not a proof error, so the untyped-locals retry (`searchLocals`) could hide it: `rows = [+"a"]; rows[0] << "x"` compiled and raised NoMethodError when the line ran. It is now a proof error, so such a program either works or is a compile error (§8, question 10). An ivar, a class variable, a global, a constant or `self` as the receiver keeps today's error unmarked.
 
-These are hard errors: `proofErrorf` already marks them, so no retry turns them into a compile with a warning. Gem code never produces them. Its appends are the lenient rebinding of decisions 330/405 and its NotImplementedError arm, which are not changed here.
+A program that compiles today never refuses an append, so it never reaches the analysis and its Go is byte-identical by construction. The two exceptions are deliberate: the hidden refusal above, and decision 382's proof of a "fresh" call, which judged a call by its name. `def strip = @s; x = k.strip; x << "b"` appended to a copy and lost the append; `x = h.delete(:k)` (Hash#delete returns the stored value) and `t = s.capitalize` (MRI's `"".capitalize` is the receiver itself) did the same. A call counts as a new String now only if it resolves to the prelude's String method (or Array's `join`, `*`, `inspect`, or any prelude `inspect`), its name and argument count are not in MRI's kept-receiver table (§3.3), and on an untyped receiver only if no user or gem method has the name (`freshCallee`). Those programs now refuse the append, and so reach the analysis. gen-compare found none in the corpus (§12).
 
-On such a failure the compiler:
-1. collects the seeds;
-2. runs the analysis (§2.3);
-3. compiles once more with the result, which is a set of places, a set of allocation sites and the boundary cuts.
+**The retry.** Decision 382's proof needs types (it runs only on a String-typed local, and asks whether a callee's parameter is an out parameter), so the seeds cannot all be found from syntax before a compile: a syntactic scan cannot tell `rows << x` on an Array from an append, and seeding a local 382 would have proven spreads the class into returns and arguments that then fail closed (a `to_s` that returns it is code P). Instead:
+1. The first compile runs as before and notes the receiver of every append it refuses, in any pass.
+2. If it fails on a refused append, a second compile runs with those receivers as seeds. It is a **collecting** compile: a refused append on a receiver that is not a seed is noted and the compile goes on, with the receiver standing in for the call, so one compile finds every other refusal. If it noted none, its output is the result.
+3. Only if the second noted more does a third compile run, with every seed. A refusal there is the program's compile error.
 
-**Spike: the trigger as written misses most element appends.** `whyUndefined`'s "Strings are immutable" is a plain error today, not a `proofErrorf`, so the untyped-locals retry (`searchLocals`) hides it: `rows = [+"a"]; rows[0] << "x"`, `x = rows[0]; x << "1"` and `rows.map { |r| r }[0] << "1"` all **compile on main** and raise NoMethodError when the line runs. They never fail, so they never trigger. The spike marks that refusal as a proof error when the receiver is an element read or a nil-able local: 11 of the 176 attack programs then went from "compiles, raises NoMethodError" to equal to MRI, and 2 to a compile error. That changes the Go of programs that compile today, so the invariant below needs the words "without a refused append hidden by the untyped retry" (§9.4 has the measured count). A refusal that main reports as `undefined local x` (`u = +"q"; v = u; u.replace(s)`) and a dynamic `<<` inside a method whose parameter is untyped are still out of the trigger's reach.
+So a program pays at most three compiles, two when the first found every alias class (`bm_csv_build`), three when the first compile stopped before reaching the others (the 107-case `testdata/run/strbuf_output.rb`). A mutable-String compile keeps no inference cache; the output cache still answers it.
 
-A program that compiles today never reaches step 1, so its Go is byte-identical **by construction**. Its compile cost is also unchanged: TestCompileCost and gen-compare are the measurement (§6). The ponytail is the extra compile for programs that use the feature. If that shows up on a large program, the upgrade is a syntactic pre-scan for append receivers that are not locals.
+### 2.2 Verdict for each receiver kind
 
-**Seed collection.** The retry compiles with `f.strSeeds` set. In that mode a refusal records its receiver's place and emits a placeholder, where it would otherwise panic. The compile runs to the end, so one pass finds every refused site, including ones inside probes (§2.2 lists them per receiver kind).
+A **place** is a node of the analysis: a local (every parameter is its local), a method's return, a method's yield position, or a container's **element path** `K/e` (an Array's element, a Hash's value) for a place K holding the container.
 
-**Spike: one pass does not find every site.** A local refusal can record and go on, but an element refusal (`whyUndefined`) has no value to put in its place and ends the pass, and so does any plain error the placeholder causes later. The spike's loop (compile, add the seed, compile again recording what it can) took **12 compiles** for one file with 101 independent cases (2.04 s against 0.34 s for a single compile of a program that size) and 2 for `bm_csv_build`. Decision 382's proof is syntactic, so the fix is the pre-scan this section called an upgrade: before any code is generated, run `appendProof` for every append-family call on a local and take every non-local receiver as it is. That gives all seeds with no collecting compile, 2 compiles in total, and makes the pre-scan part of S1.
-
-### 2.2 Verdict for each receiver kind (v1)
-
-A **place** is a graph slot key (decision 504): `l:` local (and every parameter, which the graph flows into its local slot), `iv:` ivar (one per class hierarchy, decision 511), `r:` return, `y:` yield position, or a container's **element path** `K/e` (Array element, Hash value) for a place K holding the container.
-
-| refused receiver today | v1 |
+| refused receiver | now |
 |---|---|
-| local, 382 "stored or passed before its last append", "assigned a String that something else may hold" with a followable source, "the value of `s <<` is stored", "freeze may keep" | seed |
-| local, "appended to inside a block that may run after its call returns" (lambda, proc, `define_method`) | seed. A Go closure captures the variable, so the pointer is shared and MRI's semantics hold. |
-| local captured by `Thread.new`/`Ractor.new`/`Fiber.new`... (382's `runsLater` thread names) | still an error (§4 T). Concurrent `append` on one slice loses bytes. |
-| block parameter over an element (`each`, `each_with_index`, `each_with_object`'s memo, ...) | seed: the place is the element path of the receiver |
-| ivar `@x <<` in any method, attribute `obj.x <<` through an `attr_reader`/`attr_accessor` | seed: the ivar's place (the reader's return is an edge from it) |
-| parameter of an instance method, a block, or a class method with a non-local argument (`V.into(+"a")`); 405's "stored or passed" in the callee | seed: the parameter's local place |
-| element read as a receiver (`rows[0] << x`, `rows.last << x`, `h[:k] << x`) | seed: the element path |
-| call result as a receiver (`make.out << x` where `make` is a user method) | seed: the callee's return place |
-| constant (`BUF << x`), global (`$out << x`), class variable | still an error in v1 (§4 O). Constants and globals are read from code the analysis does not walk as flow (`const_get`, other files' `$x`). |
-| `String?` receiver (`@out << x` with `@out` nilable) | seed: the place becomes `String!?` (§2.6) |
-| union or untyped receiver | unchanged (decisions 150, 542, dyn) |
-| Struct member, `instance_variable_get`, `send(:<<)`, `method(:<<)` | still an error (§4 O) |
+| local, 382's "stored or passed before its last append", "assigned a String that something else may hold" with a followable source, "the value of `s <<` is stored", "freeze may keep" | seed |
+| local appended to inside a block that may run after its call returns (lambda, proc, `define_method`) | seed: a Go closure captures the variable, so the pointer is shared |
+| local captured by `Thread.new`, `Ractor.new`, `Fiber.new`, ... | error (§4 T) |
+| block parameter over an element (`each`, `each_with_index`, `each_with_object`'s memo, `map`, ...) | seed: the receiver's element path |
+| parameter of an instance method, a block, a class method, `initialize` (bound from `X.new(...)`); 405's "stored or passed" in the callee | seed: the parameter's place |
+| element read (`rows[0] << x`, `rows.last << x`, `h[:k] << x`, `rows.delete_at(0)`) | seed: the element path |
+| computed receiver (`(c ? a : b) << x`) | seed: each arm's places |
+| a user method's value (`build << x`) | seed: the method's return place |
+| an attribute (`obj.name << x`), a Struct member | error O: the analysis does not follow where the String comes from (phase B for attributes) |
+| ivar (`@x << x`), constant, global, class variable | today's error (phase B for ivars) |
+| a union or untyped receiver | unchanged (decisions 150, 542, dyn) |
 
-### 2.3 The analysis: one flavor per alias class
+### 2.3 The analysis: one alias class
 
-`String!` is an inference-only flavor of String: RBS cannot spell it, `rbs validate` never sees it, and `#: String` annotations stay valid. It is **not** a new member of the graph's lattice. The graph only grows slots forward (`flow`), while this needs backward reach, and keeping it out guarantees no other slot's type moves. It is a separate pass, `internal/compiler/strflow.go`, over the settled graph:
+`String!` names the flavor in messages and in this text. It is not a member of the type graph's lattice (decision 504): keeping it out guarantees no other slot's type moves, and the spike found that a round which saw it mistyped the method's other parameters (§9.8). The analysis is `internal/compiler/strflow.go`, a walk of the syntax of every user file run before `link`:
 
-1. **Record.** Re-solve the graph with `tgRecord` on, as `RUGAROO_CODEGEN_CHECK` does: each node's value type and each call's resolved callee.
-2. **Edges.** Walk every method body (user, prelude Ruby bodies, gem bodies) once. For every String-typed value moved into a place, add the edge `origin(value) -> place`. A move is an assignment, an argument into a parameter, a value into a return, `yield` into a block parameter, a store into a container, or a self-returning call.
+1. **Edges.** Every value moved into a place adds the edge `origin -> place`: an assignment, an argument into the parameter of every user method of the call's name (a class object's `new` binds `initialize`'s), a value into a return, `yield` into the yield position a block given to the method reads, a store into a container (`<<`, `push`, `[]=`, a literal), a read from one (`[]`, `first`, `fetch`, `delete_at`, ...), a self-returning call (§3.3). A container moved from place A to place B unifies `A/e` and `B/e` (union-find): both names hold one Array. Anything else is an **opaque** origin: a constant, a global, an ivar, an attribute, a library call's value that is not a new String.
+2. **Fresh sites** are the allocation sites decision 382 calls fresh (§2.5).
+3. **Close.** The class is the seeds' connected component over the edges, both directions: every place a seed's String may reach, and every place it may have come from, and theirs, until nothing changes. A class this closed has no wrap cut: every origin of every place in it is a fresh site or a compile error.
+4. **Check.** In the class, an opaque origin is error O, a local used inside a thread block is error T, and a parameter of a method that `send`/`method(:name)` names is error D.
 
-   A value in a dropped position is not moved anywhere and adds no edge: a statement's value, or the value of a block whose iterator ignores it (382's list: `each`, `each_with_index`, `times`, ...). csv:17 and template:19 are this case: `add_field`/`render_item` return the buffer into an `each_with_index` block.
+Codegen then reads the fresh sites (built as `*StrBuf`, W1), the parameters to type `*StrBuf`, and the container parameters whose element type becomes `Array[String!]`. Everything else is typed forward by codegen as usual: a local by its assignment, a return by `probe`, an open container by its stores. **`coerce` is the one point where a flavor may change**, and it refuses every change that is not an S cut (§2.4): a plain String into a `*StrBuf` place, a `*StrBuf` into a plain String, untyped, a union or a tuple place. So a flow the walk missed is a compile error at that point, never a copy.
 
-   `origin(e)` is one of:
-   - a place: a local, parameter or ivar read; an attribute reader, which is its ivar's place; a user method's return place; an element read, which is the container's `K/e`;
-   - a fresh site (§2.5);
-   - the union of the arms of `if`/`case`/`||`/`&&`;
-   - opaque.
+Callees are joined by name, not resolved: a name shared by two user methods joins both, which can only make a class wider (an error where a precise answer would compile), never miss a flow. A call on a receiver to a name a library method also has (`k.strip(s)`) adds an opaque origin besides the user method's return.
 
-   An element path follows the container, not the String. When a container moves from place A to place B, `A/e` and `B/e` are **unified** with union-find, because both names hold one Array. Nesting is followed to depth 2 (`K/e/e`). Deeper is opaque.
-3. **Close.**
-   - Start with S = the seeds.
-   - **Back** = every place that can reach S along edges (backward closure).
-   - **M** = every place reachable from Back (forward closure). M is every place that holds a `*StrBuf`.
-   - Add to S every append receiver in M, including 382 locals and 405 parameters that M now reaches, and repeat until nothing changes.
+**Methods the runtime calls with a fixed Go signature.** A user `to_s`, `inspect`, `message`, `to_str`, `hash`, `<=>`, `==` or `each` is called by the runtime through a Go interface whose signature has a plain String. A `*StrBuf` into its return or parameter is error P: a snapshot there would be silent loss (`t = obj.to_s; obj.add("x"); t`).
 
-   At the end, every place in M that receives an append is in Back.
-4. **Check the cuts** (§2.4) and the opaque flows (§4). Any violation is the compile error of §4. The first one in source order is reported.
+**Dynamic reach.** A method with a mutable parameter that a dynamic call can reach would get a plain String there. Three paths refuse it as code D: `send`/`public_send`/`method` naming it (the walk), an untyped receiver's dispatcher (`dynArg`, raised at the method's definition), and a class object's `new` over an `initialize` with a mutable parameter (its parameters are typed `*StrBuf` too, so a dispatcher reaching it refuses).
 
-Codegen then reads `c.strMut` (the places in M), `c.strFresh` (the allocation sites to build as `*StrBuf`), `c.strView` (wrap edges) and `c.strSnap` (snapshot cuts).
+### 2.4 The cuts: where a flavor may change
 
-**Methods the runtime calls with a fixed Go signature.** A user method that overrides a prelude-rooted method is called by the runtime through a Go interface: `to_s` via `rbToS`'s `I_ToS` (`ToS() String`), and likewise `inspect`, `message`, `to_str`, `hash`, `<=>`, `==` and `each`. Its return or parameter place cannot be `*StrBuf`. If M reaches one (`def to_s = @out`), that is error P (§4). A snapshot there would be silent loss: `t = obj.to_s; obj.add("x"); t`.
-
-**Override families and dynamic reach.**
-- One Go signature per method. A parameter or return place in M makes the same position of every override and super method in its family M too (one place per family).
-- A method with an M parameter whose name is called dynamically anywhere is an error: a dynamic call with a plain String would bind a view, and the callee's appends would never reach the caller. Dynamic calls are an untyped receiver, `send`/`public_send` with a computed name, or `method(:name)`. The graph's `d:` slots and `callWhy` already know these calls.
-
-### 2.4 The two cuts: where a flavor may change
-
-Every edge joins two places of one flavor. Only two kinds of edge may change it.
-
-- **Wrap: String into `String!`.** Allowed in two cases:
-  - **(W1)** at a fresh site (§2.5), which allocates a `*StrBuf`;
-  - **(W2)** into a place from which no append receiver is reachable, that is a place in M but not in Back. The place gets `rbStrBufView(s)`. Nothing appends through it, so the original's other holders lose nothing.
-
-  Anything else that brings a plain String into Back is a missed source: a compile error, never a copy.
-
-  **Spike: W2 is wrong as written; drop it from v1.** A view is a second object over the same bytes, so everything but the bytes differs from MRI. All three are silent, and all three compile in the spike:
-  - `def same(x, y) = x.equal?(y)`, called with a mutable String elsewhere and here as `same(a, a)` with `a` plain: MRI true, two views false.
-  - `def fr(x) = x.freeze` on a view freezes the view; `a.frozen?` stays false.
-  - `def oid(x) = x.object_id`: `oid(a) == oid(a)` is false.
-
-  `freeze`, `equal?` and `object_id` are not appends, so "no append receiver is reachable" does not cover them. v1 should have one class, not Back and M: every origin of every place in M is a fresh site (W1) or the error O, and `coerce(String -> TStrBuf)` is never legal. The cost is an error where an opaque String (`ARGV[0]`, `gets`) reaches a parameter that a mutable String also reaches; the message's `.dup` fixes it. Views can come back later with identity and freeze delegated to the source String.
-- **Snapshot: `String!` into String.** `x.str()`, allowed only where the reader can neither keep, return nor append to the value, nor run an append to the same buffer while it holds the snapshot:
-  - **(S1)** the String arguments of prelude methods in the non-keeping set (§3.2);
-  - **(S2)** the receiver of a read-only String method (not in the self-return table, §3.3);
+- **W1, wrap: String into `String!`**, only at a fresh site, which allocates a `*StrBuf` (§2.5). There is no other wrap. A view (a second object over a String's bytes) differs from MRI in everything but the bytes: `equal?`, `freeze` and `object_id` through it were wrong in the spike (§9.2). The one `rbStrBufView` left is a container reader's compare operand (§1), which no place holds.
+- **S, snapshot: `String!` into String**, `x.str()`, only where the reader can neither keep, return nor append to the value:
+  - **(S1)** the String arguments of a prelude method MRI's table does not list as keeping them, on the allow list, or of a gem method the walk proves only reads them (§3.2);
+  - **(S2)** the receiver of a String method that does not return or keep it (§3.3);
   - **(S3)** an interpolation part;
   - **(S4)** a Hash key (MRI dups and freezes it);
   - **(S5)** an operand of `==`, `<=>`, `eql?`, `hash`, `=~`, `match?`, `start_with?`, `include?`;
-  - **(S6)** `puts`/`print`/`p`/`pp`/`warn`/`format`/`printf` arguments (`p`'s value: §3.3), and the untyped parameters of Ruby-bodied prelude methods that the walk proves non-keeping (§3.2), such as minitest's `assert_equal`, `assert_includes` and `__mt_trace`. The snapshot is boxed there. Never `assert_same`: two snapshots of two empty buffers share a nil data pointer and length 0, so identity through them is wrong. Tests compare identity with `assert buf.equal?(x)`, which compiles to a pointer compare;
-  - **(S7)** `_Ivars` and `inspect` reflection (as trB).
+  - **(S6)** `puts`/`print`/`p`/`pp`/`warn`/`format`/`printf` arguments, and minitest's assertions (never `assert_same`: two snapshots of two empty buffers share a nil data pointer; tests compare identity with `assert buf.equal?(x)`, a pointer compare);
+  - **(S7)** `inspect` reflection.
 
-  Any other edge from M to a non-M String place is a compile error.
+**An S cut is a late read.** MRI passes the object and reads its bytes when the reader runs, after every operand is evaluated. So at an S cut the operand is held as its pointer, every other operand of the same call, interpolation or Hash literal is evaluated in order into a temporary (the ones before the mutable String too, so no call runs out of order), and only then is the snapshot taken. These printed something other than MRI before the rule: `puts t, s << "x"`, `format("%s %s", t, s << "y")`, `t.include?(s << "b")`, `t == (s << "c")`, `"#{t}#{s << "y"}#{t}"`, `{ t => (s << "x").size }.keys` (MRI copies a key when the Hash is built, after the literal's last pair ran).
 
-  **Spike: an S cut is a late read, and the text above does not say when the snapshot is taken.** MRI passes the object and reads its bytes when the reader runs, after every operand is evaluated. Taking `x.str()` where the operand is evaluated loses an append made by a later operand. All of these printed something other than MRI before the spike fixed them:
-  - `puts t, s << "x"` and `format("%s %s", t, s << "y")` (an earlier argument, a later one appends);
-  - `t.include?(s << "b")`, `t == (s << "c")`, `t + (s << "d")` (the receiver, an argument appends);
-  - `"#{t}#{s << "y"}#{t}"` (MRI's first part shows the append: decision 489 pins earlier parts by value, which is the wrong way round here).
+At an S cut a `String!?` (a nil-able `*StrBuf`) is nil or its snapshot: `rbStrBufOpt` where the reader takes `String?`.
 
-  The rule: at an S cut the operand is held as its pointer, every other operand of the same call or interpolation is evaluated in order, and only then is the snapshot taken. Go evaluates `f(a.str(), g())` left to right, so every operand that runs a call goes to a temporary first, the ones before the mutable String too: the spike's first version pinned only the later ones, and `puts note(a, "1"), b, note(a, "2")` ran the second `note` first.
-
-  One form is still wrong in the spike: a Hash literal's key. `{ t => (s << "x").size }.keys` is `["ax"]` in MRI, which copies the key when the pair is stored, after its value ran. The spike snapshots the key where it is evaluated and prints `["a"]`. Decision 98's pinning of earlier pairs stands in the way as decision 489's did for interpolation.
-
-  At an S-cut, a `String!?` (a nil-able `*StrBuf`) is nil or `x.str()`: `rbStrBufOpt(x) *String` where the reader takes `String?`, and a boxed nil or a boxed snapshot where it takes untyped. `print rows[12345]` in bm_csv_build is this case.
-
-These are compile-time assertions at codegen's one conversion point, `f.coerce`. `TStrBuf` is a new sealed `Type` (decision 119): `TStrBuf{}`, Ruby class String, Go type `*StrBuf`, `goType` `*StrBuf`. So `coerce(TStrBuf -> String)` exists only for a site tagged S1-S7, and `coerce(String -> TStrBuf)` only for W1/W2. Every other path fails to coerce, an internal error naming decision NNN. Because the type is new, no existing `typeEq(x.typ, f.cls("String"))` path takes a `*StrBuf` by accident, and a missed case is an error, never a silent copy.
+`TStrBuf` is a sealed `Type` member (decision 119): Go type `*StrBuf`, Ruby class String. No `typeEq(x.typ, String)` path takes it by accident. A type switch arm it reaches but does not support yet is an internal error naming this decision: fail closed, but a bug (§10.6 lists them; phase C).
 
 ### 2.5 Allocation sites (W1)
 
-A fresh site in Back or M is built as a `*StrBuf`. These are 382's `fresh` list:
-- a String literal: `rbStrBuf` (copy), as MRI copies a literal per evaluation;
+A fresh site in the class is built as a `*StrBuf`:
+- a String literal: `rbStrBuf` (a copy, as MRI makes a new String per evaluation); a frozen literal under `frozen_string_literal: true` is one frozen package variable per site;
 - `+"lit"` and `+""`: `&StrBuf{}` for the empty one;
 - `String.new` (with or without `capacity:`), `String.new(s)`;
-- an interpolation: `rbStrBufOwn` over the `[]byte` codegen already builds;
-- `format`/`sprintf`, and calls that always return a new String: `dup`, `+`, `*`, `%`, `join`, `gsub`, `upcase`, `center`, ... (382's list): `rbStrBuf(result)`. For a String result that is already a fresh Go string, `rbStrBufView` is enough, since nothing else holds it.
-- `s += x` on an M place: `s = rbStrBuf(s.str() + x)`. That is a new object, and MRI's `+=` rebinds, so aliases keep the old one (research §2).
+- an interpolation;
+- `format`/`sprintf`, and the calls that always return a new String (decision 382's list: `dup`, `+`, `*`, `%`, `join`, `gsub`, `upcase`, `center`, ...), checked by the resolved callee (`freshCallee`, §2.1): a call named like one that resolves to a user or gem method, Hash#delete, or `capitalize` is not a fresh site, and codegen refuses it with error O;
+- `s += x` on a place in the class: `rbStrBuf(s.str() + x)`, a new object, as MRI's `+=` rebinds and aliases keep the old one.
 
-A frozen literal under `frozen_string_literal: true` is a fresh site with `frozen: true`, one per site (§1).
+`+s` of a String already in the class is s itself when unfrozen and a copy when frozen (`uplus`).
 
-`+s` where s is not fresh is **not** a fresh site:
-- if s is in M, it is s itself when unfrozen and `rbStrBuf(s.str())` when frozen;
-- if s is a plain String, it is opaque into Back (382 already refuses `+y`).
+### 2.6 Forward types
 
-### 2.6 Forward types: elements, ivars, parameters, returns, nil, unions, generics
-
-Codegen mostly types forward on its own once the sources are `TStrBuf`. Locals are typed by assignment, returns by `probe`, and open containers by their stores. The analysis sets only what codegen does not infer:
-
-- **Parameters.** Every parameter place in M is `TStrBuf`. **Spike:** the same holds for a parameter whose *element path* is in M (`def decorate(rows) = rows.each { |r| r << ";" }`): its `Array[String]`, inferred or annotated, becomes `Array[String!]`. Without it the retry ends in the same refusal. Annotated locals (`rows = [] #: Array[String]`), globals, annotated returns and `yield` positions (`BlockSig`) need the same rewrite and do not have it in the spike: they fail closed. The types must be applied where the graph cannot read them (the spike does it in `link` on non-round compiles only): a round that saw `TStrBuf` in `Param.Type` left the method's other parameters untyped. For one typed from use, `fillFromGraph`'s `inf.types[k]` is replaced after the solve. For an annotated `#: (String)` one, the method's resolved `Param.Type` is replaced: the annotation still says String, and the flavor is the compiler's choice. An M parameter of a 405 out-parameter method stops being `rbStrOut`: the callee takes `*StrBuf`, with no prologue copy and no deferred write-back (csvB's `rb_AddField`).
-- **Wrap views (W2).** A view is a new object. It carries the source's frozen state, `frozen: rbStrFrozen(s, false)`, so `frozen?` and FrozenError answer as for the source.
-- **Ivars.** `discoverIvars` declares an M ivar's field `*StrBuf`, and `attr_reader`/`attr_writer` pass the pointer (trB's `Page_Out`).
-- **Block parameters.** A block parameter over `Array[String!]` is `*StrBuf` through the generic instantiation `Array_Each[*StrBuf]`. One fed by a user `yield` takes the type of its `y:` place.
-- **Elements.** `Array[String!]` is `*Array[*StrBuf]` and a Hash's values `*Hash[K, *StrBuf]`. Keys are always snapshots (S4), so `Hash[String!, V]` never exists. Go compiles one GC-shape instantiation for all pointer type arguments, so no new generic code is instantiated (research: −7 and −16 functions). A generic signature's `E?` with `E = String!` follows decision 360's leaf rule, with `*StrBuf` counted as a leaf: Go's `**StrBuf` result is opened with `rbFlat`, and an argument is boxed with `rbBoxPtr`. csvB's `(*Array_Op_idx[*StrBuf](...)).str()` derefs that box directly. With `rbFlat` the result is the nil-able `*StrBuf` of §2.6's nil rule, and the S-cut handles the nil. Tuples (`[buf, 1]`) and user generic classes holding an M place are errors in v1 (§4 O). **Spike:** "`Hash[String!, V]` never exists" is not self-enforcing. `h = {}; h[buf] = 1` typed the open literal `Hash[String!, Integer]` from its store evidence (`noteElems`), which would hash by pointer; so would a Set, a Range, and any method's own type parameter (`Kernel#Array`, `[a, b].max`). The spike's guard is one check where a class type is rendered (`goType`): a type argument holding `String!` must be Array's E or Hash's V, else a compile error. S4 then needs the snapshot at every place a key is taken: K-typed arguments, Hash literals, and the open-literal evidence. The leaf rule for `E?` was not built: the leaf paths (`nilObj`, `boxedLeafOpt`, `optAny`, `leafOptType`) take a `*Class`, and the spike used the ordinary `**StrBuf` box that `csvB.patch` shows.
-- **nil.** `String!?` is `*StrBuf` with nil as nil, like a leaf class's `C?` (decisions 359-360). There is no `Ref` box, and `&.` and nil checks compare the pointer. Under `--nil-check=runtime`, an append to a nil `*StrBuf` raises MRI's NoMethodError for nil.
-- **Unions.** In v1 a place in M may only be String or `String?`. A union holding `String!` with any other non-nil member is an error (§4 U). If plain String and `String!` meet in one place, the place is `String!` (W1/W2 decide whether that is legal). They never coexist as two union members of one Ruby class.
-- **382 and 405 outside M are unchanged.** A local or out parameter that M does not reach keeps `rbStrAppend`, `rbBuf_` and `rbStrOut` exactly as today. Inside M, M wins: its `rbBuf_` is not declared and its appends are `.app`. One method's parameters have one flavor (§2.3), so no call passes `rbStrOut` to a `*StrBuf` parameter or the reverse.
+- **Parameters.** Every parameter place in the class is `*StrBuf`, set after `link` resolves signatures (never in an inference round). A parameter whose element path is in the class (`def decorate(rows) = rows.each { |r| r << ";" }`) has its `Array[String]` (inferred or annotated) become `Array[String!]`. An annotated `#: (String)` parameter still says String; the flavor is the compiler's choice. A 405 out-parameter method's parameter in the class stops being `rbStrOut`: the callee takes `*StrBuf`, with no prologue copy and no deferred write-back (csvB's `rb_AddField`).
+- **Elements.** `Array[String!]` is `*Array[*StrBuf]` and a Hash's values `*Hash[K, *StrBuf]`; a block parameter over one is `*StrBuf` through `Array_Each[*StrBuf]`. Go compiles one GC-shape instantiation for all pointer type arguments, so no new generic code is instantiated. A mutable String may be a type argument only as an Array's E or a Hash's V, checked where a class type is rendered (`goType`): `Hash[String!, V]` from an open literal's store, a Set, a Range or a method's own type parameter would hash or keep the pointer, and are a compile error. S4 snapshots every key: K-typed arguments, Hash literals, and the open-literal evidence.
+- **nil.** `String!?` is `**StrBuf` boxed with `Ref`; a call on one opens it with MRI's NoMethodError for nil (`rbStrBufNN`). nil into a bare `*StrBuf` place is refused.
+- **Unions, tuples.** A place in the class may only be String or `String?`. A union holding `String!` with another non-nil member, or a tuple holding it, is error U.
+- **Ivars (phase B).** A `*StrBuf` stored in an ivar is a compile error ("mutable Strings in instance variables are not supported yet"), raised after ivar discovery, whose dry runs would otherwise swallow it. A container of them in an ivar is typed forward and every store into it is coerced, as for a local.
+- **382 and 405 outside the class are unchanged.** A local or out parameter the class does not reach keeps `rbStrAppend`, `rbBuf_` and `rbStrOut` exactly as before.
 
 ## 3. Boundaries
 
@@ -209,225 +155,126 @@ Codegen mostly types forward on its own once the sources are `TStrBuf`. Locals a
 
 | where a `*StrBuf` goes | code |
 |---|---|
-| a user place | it is itself in M, so the pointer passes |
-| `puts`/`p`/`print`/interpolation/`format` (S3, S6) | `x.str()` |
-| a String method call on it (S2) | `String.M(x.str(), ...)`; the result is a new String in MRI too |
-| `==`, `eql?`, `hash`, `<=>` (S5) | on `x.str()`; with another M value, `y.str()` |
-| `equal?` | both in M: `x == y` (pointer). One in M and one not: `false`, since a plain String is never the same object as a `*StrBuf`. Never on a snapshot, whose identity side table (`rbStrID`) means something else. |
-| `object_id` | from the pointer, as other objects. Never from a snapshot. |
-| `frozen?` / `freeze` | the flag. Never `rbStrFrozen` on a snapshot, whose (pointer, length) key would answer for a different String. |
-| Hash key (S4) | `x.str()` when not frozen: MRI's dup+freeze, and later appends cannot reach the key. When frozen, MRI keeps the object itself and rugaroo keeps a snapshot: `h.keys[0].equal?(buf)` differs, accepted. |
-| `dup` / `clone` | in M: `rbStrBuf(x.str())`, keeping `frozen` for `clone`. Not in M: today's `String#dup` on the snapshot, which copies when the result would share the receiver's pointer and length (`rbNewStr`). So `equal?` and `freeze` never see two Strings with one identity. |
-| `-x` (dedup) | a frozen plain String copy, never appended |
-| a container method on `Array[String!]`/`Hash[_, String!]` | only the methods in the container table (§3.4). Any other is an error. |
-| `untyped`, `any`, a dynamic call's argument, a dyn wrapper's parameter | **error** (§4 D), the user's rule. `*StrBuf` is never boxed into a Ruby-level `any`. |
+| a user place | it is in the class, so the pointer passes |
+| `puts`/`p`/`print`/interpolation/`format` (S3, S6) | `x.str()`, late |
+| a String method call on it (S2) | `String.M(x.str(), ...)`, late; refused if MRI's table says the method returns or keeps the receiver |
+| `==`, `eql?`, `hash`, `<=>` (S5) | on `x.str()` |
+| `equal?` | both mutable: `x == y` (pointer). One mutable and one not: `false`. |
+| `object_id` | from the pointer |
+| `frozen?` / `freeze` | the flag |
+| Hash key (S4) | `x.str()` when the Hash is built: MRI's dup+freeze. A frozen key keeps a snapshot where MRI keeps the object, so `h.keys[0].equal?(buf)` differs (accepted, §8 question 7). |
+| `dup` / `clone` | a plain copy (`clone` keeps `frozen`); a fresh site when the copy is appended to |
+| a container method on `Array[String!]`/`Hash[_, String!]` | only the methods in the container table (§3.4), else error C |
+| `untyped`, a union, a dynamic call's argument, a dyn wrapper's parameter | error D. A `*StrBuf` is never boxed into a Ruby-level `any`: with the pointer let in on purpose, 9 of 33 reads were silently wrong (type switches with a `case String:` arm, §10.5), and no interface on `*StrBuf` reaches them. |
+| gem code | only as an argument the gem method provably only reads (§3.2); a call on a mutable String inside gem code, or a gem passing a plain String into a mutable parameter, is a compile error |
 
-**Spike: a raw `*StrBuf` in an `any` prints `#<String>`, silently.** `names = [+"a"]; rows = []; rows << names[0]; rows.each { |r| r << "!" }; puts rows.join(",")` printed `#<String>` because the element type was `String!?`, whose box `rbUnbox` opened to the bare pointer (fixed: a box of a `*StrBuf` opens recursively). The runtime's `any` readers (`rbToS`, `rbInspect`, `rbEq`, `rbHash`) have no arm for it and none fails loudly. Give `*StrBuf` the runtime's own interfaces (`ToS`, `Inspect`) so that a pointer that does reach `any` reads its current bytes, which is what MRI does with the object. **Spike (S6, §10.5): the interfaces add nothing, and a leak is not a read.** With the pointer let into `any` on purpose, 14 of 33 reads equal MRI, with or without `ToS` and `Inspect` on `*StrBuf` (`rbUnbox`'s arm already opens it for `rbToS`, `rbInspect`, `rbEq`), and 9 are silently wrong (`"abc" == x`, an untyped Hash key, `case x when String`, `is_a?`, `eql?`, `hash`, `uniq`, `respond_to?`, `equal?`): they are type switches with a `case String:` arm, which no interface on `*StrBuf` reaches. Error D is the defense; there is no second line.
+The compiler-emitted `rbUnbox` gets a `case *StrBuf: return v.str()` arm only in a program with mutable Strings, so that container helpers which box `E` into `any` (`join`, `inspect`, `include?`, `==`) read the bytes; every other program's `rbUnbox` is byte-identical.
 
-**`rbUnbox` gets a `*StrBuf` arm only inside container helpers.** The generic helpers in the container table (`join`, `inspect`, `include?`, `==`, `hash`, `sort`, `uniq`) box `E` into `any` internally and switch on `String`. The compiler-emitted `rbUnbox` (`emit_generics.go` `emitBoxes`) gains `case *StrBuf: return v.str()`, but **only when `c.strMut` is non-empty**, so every other program's `rbUnbox` stays byte-identical. A helper that switches on `any(e)` without `rbUnbox` would miss the arm. It is therefore listed in the container table only after its own test against MRI on `Array[*StrBuf]`.
+### 3.2 Library methods: who may take a snapshot (S1)
 
-### 3.2 Prelude methods: who may take a snapshot (S1)
+A prelude or gem method's String parameter receives `x.str()` only if the method neither keeps the String past the call nor hands it back:
+1. **MRI's table refuses first.** `scripts/gen-strbuf-selfreturns` (§3.3) also records which methods keep or return an *argument* (`partition`, `rpartition`, `clamp`, `upto`, `each_line`, `gsub`, ...): those refuse.
+2. **A prelude method** takes a snapshot only on the allow list (String, Symbol, Integer, Float, Regexp, MatchData and Comparable methods other than `initialize`/`new`; Kernel's printing and converting functions; minitest's assertions but `assert_same`). The prelude's Ruby bodies are rugaroo's, not MRI's, so the walk below may refuse there and never permit. Go escape analysis does not decide this: it answers whether the bytes outlive the call, and the question is whether MRI keeps the object (§10.2).
+3. **A gem method** takes a snapshot where `internal/compiler/strwalk.go` proves the parameter only read: not stored, returned, appended to, passed on except to another such parameter, read in a block only on the parameter itself or a literal, and the same for every override of a self call. A rest parameter's elements and a container argument are not covered by a String parameter's proof and refuse.
+4. Anything else into a library method is a compile error at the user's call (code K or the flow-not-followed text); the rewrite is `.dup`.
 
-A prelude `%x{}` method with a `String` parameter receives `x.str()`. That is MRI-correct only if the method neither keeps the String past the call nor hands it back.
-- **Keepers.** `StringIO.new(s)` (MRI's StringIO writes into s), `Exception#initialize`'s message, `Thread#name=`, `instance_variable_set`, `define_method`, `Struct` members, and `ObjectSpace`. An M value passed to one is an error.
-- **Making the list complete mechanically.** A test (`TestStrBufKeepers`) builds the prelude against its stubs (decision 154's path, `go vet -tags rugaroo_prelude ./prelude/go`) with `-gcflags=-m`. Every `String` or `any` parameter reported as `leaking param: x` to the heap (not "to result") must be in `strKeepers` (error) or `strCopiers` (it copies, with a reason). Escape analysis over-reports, so the list errs toward errors: fail closed.
-- **Ruby-bodied prelude and gem methods** are walked by the analysis like user code. An M value may enter one only as a parameter it only reads: it is not stored, returned, appended to, or passed on except to another such parameter. That parameter takes a snapshot. A method whose parameter would join M is an error: a prelude ivar or field cannot change its Go type, and a gem's lenient append on a copy (decisions 330, 405) would lose the append silently. **This departs from research §2 B ("or keeps decision 405's copy path")**: that path appends on a copy for any non-local argument, which for a shared String is exactly a lost append. Fail closed instead. **Spike (§11): measured with this rule lifted for kramdown and liquid; it stands.** No program gained, one was lost, and 15 of 26 errors moved into the gem.
-
-**Spike (S6, §10.2): `TestStrBufKeepers` does not work; drop it.** Go's escape analysis answers "may the bytes outlive the call", and the question is "does MRI keep the object". The two differ both ways. `StringIO.new(s)`, the first keeper this section names, is reported as not leaking, because the Go body copies the bytes; `String#size`, `upcase` and `to_i` are reported as leaking to the heap. Of 1,637 String parameters of prelude methods, 1,248 (76%) are flagged. The path named above cannot work at all: the stubs have `panic(0)` bodies, and `%x{}` bodies are not in `prelude/go`. Keepers come from MRI instead (§3.3's generator, extended to arguments), and a Go-bodied method outside the allow list stays refused. `Thread#name=` is not a keeper: MRI stores a frozen copy.
-
-**Spike (S6, §10.1): the walk is built, and it answers for rugaroo's body, not for MRI.** That is the right question for a gem (MRI runs the same Ruby) and the wrong one for the prelude, whose Ruby is rugaroo's own: `String#chomp` in the prelude returns `self` when `$/` is nil and MRI returns a new String, so the walk calls it a keeper; a prelude method that copies where MRI keeps would be called a reader. For the prelude the walk may only *refuse*; what may take a snapshot there is MRI's table plus the allow list. "A parameter it only reads" also needs more words than the paragraph above has. Each of these compiled and lost an append, or would have, until it was closed:
-- a rest parameter (`*xs`) is an Array of the arguments, so `xs[0]`, `xs.each { |x| ... }` hand out the argument itself (`Hash.[]` stored it);
-- the rule reads the parameter as a String. A *container* of mutable Strings passed to the same parameter (`assert_equal(rows, ...)`) is not covered by it: `p.each { |x| keep(x) }` is a read of a String and a keep of an element;
-- **overrides**: `def via(s) = width(s)` is a reader only if every `width` that can run there is. A subclass's `width` that stores its argument printed stale text. The answer for a call on self is the worst over the callee and every override of it;
-- `p(s)` and `pp(s)` are the argument itself when their value is used;
-- a block: `map { s.size }` is a read only if `map` runs the block before it returns. On self or an untyped receiver it may be a method that stores the block (`Rack::Builder#map` does). The walk trusts a block only on the parameter itself or a literal;
-- a computed receiver: `(t || s) << x` appends to the parameter.
+**The gem seam stays** (§11): gem methods are not treated as user methods. Lifting it for kramdown and liquid gained no program, lost one, and moved 15 of 26 errors from the user's line into the gem. With mutable Strings in the program, a gem method that does not compile for one is a compile error, never decision 205's stub that raises NotImplementedError when it runs.
 
 ### 3.3 Methods that return their receiver or argument
 
-MRI returns the object itself from:
-- `to_s`, `to_str`, `itself`, `freeze`, `+@` (unfrozen), `-@` (frozen, not interned), `force_encoding`, `then`/`yield_self`'s block argument, `tap`;
-- the append family (`<<`, `concat`, `append_as_bytes`, `replace`, `clear`);
-- `Kernel#p(x)` with one argument;
-- `String(x)` and `String.try_convert(x)` of a String.
+MRI returns the object itself from `to_s`, `to_str`, `itself`, `freeze`, `+@` (unfrozen), `-@`, `force_encoding`, `then`/`yield_self`'s block argument, `tap`, the append family, `Kernel#p(x)` with one argument, and `String(x)` of a String. On a mutable String each is the edge `receiver -> value`, so the value is the `*StrBuf`; a snapshot there would be silent loss (`t = buf.to_s; buf << "x"; puts t`). `p(buf)`'s value is the pointer.
 
-On an M value, each is the edge `receiver -> result`, so the result is the `*StrBuf`. A snapshot here is silent loss: `t = buf.to_s; buf << "x"; puts t`.
-- **Ruby-bodied ones** (`force_encoding` returns `self`) are found by the walk.
-- **`%x{}` ones** come from `strSelfReturns`, which `scripts/gen-strbuf-selfreturns` generates. It runs MRI over every public instance method of String, Kernel and Object with sample arguments and records which return the receiver or an argument (`equal?`). It is committed, and a test fails when it is stale (pattern: `scripts/gen-encoding-fixes`).
+`scripts/gen-strbuf-selfreturns` runs MRI over 582 public methods of String, Symbol, Integer, Float, Regexp and MatchData with sample arguments, blockless and on an unfrozen receiver, and writes `internal/compiler/strbuf_selfreturns.go`: `strRecvKept` (the value is or holds the receiver: 88 entries, keyed by name and argument count) and `strArgKept` (the value is or holds an argument: 18). `TestStrBufSelfReturns` fails when it is stale. Every path that compiles a String method on a mutable receiver asks it (`strBufCall`, `genMethodCall0` for `map(&:capitalize)`), and so does decision 382's fresh check. The probe samples, so a method that returns its receiver only for an input no sample has is missed; the check mode (§5) is the second line.
 
-**Spike: a reader can hand back its argument, too.** `"a,b".partition(sep)[1]` is `sep` itself in MRI (and `rpartition`'s). The spike's S1 rule passed `sep.str()`, so `sep << "!"` did not show through `parts[1]`: a lost append, in a method on a plain receiver that no receiver table looks at. A hand list closes these two. §3.2's keeper test skips a parameter that leaks "to result", so the generated table is the only defence here: it must record returned *arguments* for every prelude method a snapshot may enter, and its sample arguments must make the method return them (a separator that occurs in the receiver).
+### 3.4 The container table
 
-A method that is neither in the table nor walked yields a plain String: a new object, as MRI's are. Sample arguments may miss a case that only returns self for some inputs (`+@` when unfrozen). The check mode (§5) is the second line.
-
-**Spike (S6, §10.3): built, and it found what the hand list missed.** `scripts/gen-strbuf-selfreturns` probes 582 public methods of String, Symbol, Integer, Float, Regexp and MatchData under MRI 4.0.9 (about 4 s of CPU) and writes `internal/compiler/strbuf_selfreturns.go`; `TestStrBufSelfReturns` fails when it is stale. Changes to the text above:
-- **Arguments, not only receivers.** `"a,b".partition(sep)[1]` is `sep`, `"a".clamp(lo, hi)` is `lo` or `hi`, a blockless `"a".upto(last)` keeps `last` in its Enumerator. The table has two halves: `strRecvKept` (88 entries) and `strArgKept` (18).
-- **Keeping, not only returning.** The probe also asks `ObjectSpace.reachable_objects_from(result)`, which finds the Enumerators (`each_char`, `gsub(pat)`, `upto`) and `lines(nil)`, whose Array holds the receiver.
-- **Keyed by name and argument count, blockless, unfrozen receiver.** `gsub/1` keeps (an Enumerator), `gsub/2` does not. A block on a mutable String is already error I. A frozen receiver cannot lose an append, so a hit seen only there (`match` on a frozen String keeps it in the MatchData) is left out: identity alone differs, as for a frozen Hash key (§8, 7).
-- **Inherited methods.** `clamp` belongs to Comparable; "String, Kernel and Object" must read "every public method the class answers".
-- **Every path that calls a String method must ask the table.** `rows.map(&:capitalize)` goes through `genMethodCall0`, not `strBufCall`, with its own hand list: it was silent until the table was asked there too.
-- **`"".capitalize` is the receiver itself** in MRI 4.0.9 (only for the empty String). The table refuses `capitalize` on a mutable String for that one input. A sampled probe finds such cases only if a sample hits them; the check mode (§5) stays the second line.
-
-### 3.4 The container table (v1)
-
-These are the methods on `Array[String!]` or `Hash[K, String!]` that the analysis follows and the generated code supports. Each moves elements or values along edges (`<<`/`push`/`[]=`/`unshift`/`insert`/literal → `K/e`; `[]`/`first`/`last`/`fetch`/`pop`/`shift`/`dig` ← `K/e`) or only reads them:
-- `Array`: `<<`, `push`, `unshift`, `insert`, `[]`, `[]=`, `first`, `last`, `fetch`, `pop`, `shift`, `each`, `each_with_index`, `each_with_object`, `map` and `map!` (the block's value is a new element path), `select`/`reject`/`filter` (results share `K/e`), `size`/`length`/`empty?`, `sum { }`, `count`, `join` (S1), `inspect`/`to_s`/`p` (S7), `include?`/`index`/`==` (S5), `dup` (copies the Array, shares elements: `K/e` unified), `concat`, `+` (unified).
-- `Hash` values: `[]`, `[]=`, `fetch`, `each`, `each_value`, `values`, `store`, `key?`, `size`, `dig`.
-
-Anything else on such a container is an error (§4 C) until it is added with its own test. Every addition is one table row and one test. Notable exclusions: `zip`, `sort`/`sort_by`, `uniq`, `group_by`, `partition`, `each_slice`, `flat_map`, and Set.
+The methods on `Array[String!]` or `Hash[K, String!]` that the analysis follows and the generated code supports: `<<`, `push`, `unshift`, `insert`, `[]`, `[]=`, `first`, `last`, `fetch`, `pop`, `shift`, `at`, `dig`, `delete`, `delete_at`, `slice`, `take`, `drop`, `reverse`, `each`, `each_with_index`, `each_index`, `reverse_each`, `each_with_object`, `map`, `select`, `filter`, `reject`, `find`, `detect`, `any?`, `all?`, `none?`, `size`, `length`, `empty?`, `count`, `sum`, `dup`, `concat`, `+`, `clear`, `join`, `inspect`, `to_s`, `include?`, `index`, `==`, `freeze`, `frozen?`, `equal?`, `nil?`, and for a Hash `store`, `each_value`, `values`, `key?`, `keys`, `each_key`, `each_pair`. Anything else on such a container is error C until it is added with its own test (`zip`, `sort`, `sort_by`, `uniq`, `group_by`, `partition`, `each_slice`, `flat_map`, Set).
 
 ## 4. Fail closed: what stays a compile error
 
-Every error starts as today's append error does, then names the String, why it became mutable, the flow and a rewrite:
+Every error says what was appended to through an alias, the flow that stops it, and a rewrite.
+
+| code | the flow | text (abridged) |
+|---|---|---|
+| D | a mutable String into untyped or a union; a method with a mutable parameter that `send`/`method(:x)` names, that an untyped receiver's dispatcher reaches, or whose class object's `new` a dispatcher reaches | "a mutable String ... reaches an untyped value here, which rugaroo does not follow; pass a copy (`.dup`) or annotate the value" / "`add` has a mutable String parameter and is called dynamically on line L" / "`A#add` has a mutable String parameter ..., and it is called on an untyped receiver, where a plain String would arrive" |
+| O | an origin of the class the analysis cannot follow: a constant, a global, an ivar, an attribute, a Struct member, a library call's value that is not a new String (a user method `strip`, `o.b`), the receiver itself | "`t` is appended to through an alias on line L, so rugaroo shares it as a mutable String (decision NNN), but it may hold the String from `BUF` on line L, which something else may still hold; start it fresh (`+\"\"`, `String.new`, or `BUF.dup`)" / "rugaroo does not follow where the String `o.name` comes from" |
+| K | a mutable String into a library method that keeps, returns or may change it | "mutable String flow not followed: ... reaches a String here that the analysis did not make mutable; pass a copy (`.dup`)"; a call on it inside gem code: "reaches a call of upcase in gem code (Sbg.call_name), which takes a mutable String only as an argument it reads" |
+| C | a container of mutable Strings to a method outside §3.4 | "undefined method zip for Array: its Strings are appended to through an alias (decision NNN), and mutable Strings do not support zip on their container yet" |
+| U | `String!` in a union with a non-nil member, a tuple, a Set, a Hash key, a generic type parameter | "is held in [String!, Integer] here, which mutable Strings do not support yet; keep the String in its own variable" / "branches have incompatible types String! and Integer" |
+| P | a mutable String into the value of a user `to_s`, `inspect`, `message`, `to_str`, `hash`, `<=>`, `==` or `each` | "reaches the value of `Pg#to_s` here, and the runtime calls `to_s` expecting a plain String; return a copy (`.dup`)" |
+| T | a place in the class used by a block that may run on another thread | "it is shared with a block that may run on another thread (line L); build a String per thread and join them" |
+| I | a mutable String as the receiver of a String method with a block, of one MRI says keeps or returns it (`each_char` without a block, `"".capitalize`), or of `setbyte`, `[]=`, `insert`, `prepend` and the bang methods | "undefined method each_char for String: the String is appended to through an alias (decision NNN), and each_char keeps or changes the String itself, which mutable Strings do not support yet; call it on a copy (`.dup`)" |
+| X | any other flavor change `coerce` meets | "mutable String flow not followed: <from> -> <to> (decision NNN)" |
+| (ivar) | a mutable String stored in an ivar (phase B) | "is stored in `@v` here, and mutable Strings in instance variables are not supported yet; store a copy (`.dup`)" |
+
+Each String that becomes mutable is one warning per allocation site:
 
 ```
-undefined method << for String: `@out` is appended to through an alias on line 34, so rugaroo shares it as a mutable String (decision NNN), but <flow>; <rewrite>
+warning: bm_csv_build.rb:16: `+""` is a mutable String (*StrBuf): appended to through `r` (decision NNN)
 ```
-
-| code | the flow | `<flow>` text | `<rewrite>` text |
-|---|---|---|---|
-| D | an M value into untyped, a dynamic call, a dyn wrapper, `send`, `method(:x)`, or an M parameter of a method called dynamically | "it reaches `x` on line L, which is untyped" / "it is passed to `obj.name` on line L, a call on an untyped receiver" / "`name` has a mutable String parameter and is called dynamically on line L" | "annotate it `#: String`, or type the receiver" |
-| O | a source in Back the analysis cannot follow: a parameter of an opaque caller, an element of a container it cannot follow, a constant, global or class variable, a Struct member, a non-fresh prelude or gem return, an opaque `||` arm | "it may hold the String from `<expr>` on line L, which something else may still hold" | "start it fresh (`+\"\"`, `String.new`, or `<expr>.dup`) and append to that" |
-| K | an M value into a prelude keeper or a gem or prelude method that would keep, return or append to it | "it is passed to StringIO.new on line L, which keeps it" / "Gem#m may keep or change it" | "use the StringIO as the buffer" / "pass `buf.dup` and append its result" |
-| C | a container of M values to a method outside §3.4, or nested deeper than 2 | "its container `rows` is passed to Array#zip on line L, which mutable Strings do not support yet" | "iterate with `each`/`map`" |
-| U | `String!` in a union with a non-nil member, or a tuple or user generic holding it | "it is in `String \| Integer` on line L" | "keep the String in its own variable" |
-| P | an M value into the return or a parameter of a user method overriding a prelude-rooted method the runtime calls with a fixed Go signature (`to_s`, `inspect`, `message`, `to_str`, `hash`, `<=>`, `==`, `each`) | "`Page#to_s` returns it on line L, and the runtime calls `to_s` expecting a plain String" | "return `@out.dup`" |
-| T | an M place used by a block that may run on another thread (`Thread.new`, `Ractor.new`, `Thread::Queue#push`, `Timeout.timeout`, a WEBrick handler) | "it is shared with a block that may run on another thread (line L)" | "build a String per thread and join them" |
-| I | an M value as the receiver of a String method with a block (`each_char`, `each_line`, `gsub { }`, `scan { }`, ...) whose block appends to the same alias class, or of a blockless enumerator (`each_char` without a block), which keeps the receiver | "it is changed while `each_char` reads it on line L" | "iterate over `buf.dup`" |
-| X | any other edge that changes flavor without a W or S tag | (internal) "mutable String flow not followed: <from> -> <to> (decision NNN)" | file a bug |
-
-`setbyte`, `[]=`, `insert`, `prepend` and the bang methods on an M value keep their errors from decisions 136 and 395.
-
-Each String that becomes mutable is one warning per allocation site, deduplicated:
-
-```
-warning: bm_template_render.rb:7: `+""` is a mutable String (*StrBuf): appended to through `buf` (line 12) and `pg.out` (line 34) (decision NNN)
-```
-
-Up to three appending places are named, then "and N more".
-
-**What today's `testdata/errors/strings.txtar` cases become:**
-- `shovel`, `shovel_param`, `out_param_returned_kept`, `shovel_passed`, `shovel_loop_store`, `shovel_value`, `shovel_element`, `string_shovel`, `out_param_not_a_local`, `out_param_stored` and `shovel_retry` compile and match MRI. They move to `testdata/test/strbuf_test.rb`, each with a `# warning:` twin left in the txtar.
-- `shovel_lambda` compiles: the closure captures the pointer.
-- `shovel_freeze` compiles and raises FrozenError as MRI does. It moves to a `testdata/run` file, since it exits 1.
-- `shovel_thread` stays an error, with code T's text.
-- `shovel_not_fresh` (`ARGV.first || +"x"`) stays an error, with code O's text.
-- All `setbyte_*` cases are unchanged.
 
 ## 5. Silent loss: how each way is ruled out
 
 A lost append is a program that compiles and prints something other than MRI. The ways it could happen, and what rules each out:
 
-1. **A missed source.** A plain String held elsewhere enters a place that is appended to. Ruled out by W at `coerce`: String to `TStrBuf` only at a fresh site or into a place no append receiver reaches. Always on.
-2. **A missed sink.** A `*StrBuf` reaches a user place typed String, so a stale copy is read after a later append. Ruled out by S at `coerce`: `TStrBuf` to String only at S1-S7. A user place is always in M by forward closure, and otherwise there is no coercion (code X).
-3. **A stale snapshot kept by a reader.** A prelude method keeps the snapshot, or an S-cut value is held across a later append. S1 needs a non-keeping parameter: ~~the `-m` keeper test~~ MRI's kept-argument table for the probed classes, the allow list for other Go bodies, and the walk for gem bodies (S6 spike, §10: escape analysis cannot tell). S2-S6 produce values MRI also makes new (a String method's result, a dup-frozen key, an interpolation). A self-returner is an edge, never a snapshot (§3.3).
-4. **A self-returning method missing from the table.** Generated from MRI and tested for staleness (§3.3), and checked at run time in the check mode (below). The same table must list methods that return or keep an *argument* (S6 spike: `partition`, `clamp`, `upto` were silent in the first spike).
-5. **A dynamic call with a plain String into an M parameter.** Code D.
-6. **An override with a different flavor.** One place per override family (§2.3).
-7. **Gem lenient paths.** The 330 rebinding append and 405's copy append: M may not enter appending gem code (code K). Measured (§10.4): a gem parameter that is stored, returned or appended to is a compile error; one the walk cannot follow is too.
-14. **(S6 spike.) A container of mutable Strings into a reader proven for a String.** The walk's proof is about a String parameter; a container argument is refused unless the callee is on the allow list (printing, comparing).
-15. **(S6 spike.) A rest parameter's elements.** `*xs` holds the argument; the walk follows only what asks the Array about itself (`size`, `empty?`, `join`).
-8. **Container conversions.** `rbAs`, decision 526's copies, and `Array[String]` from `Array[String!]` would copy snapshots. `TStrBuf` has no such conversion, so they are code X. Container methods are only those in §3.4.
-9. **Threads.** Racing `append`s on one slice. Code T.
-10. **Iterating while appending.** Code I.
-11. **A stale 382 verdict.** Pass 1 and pass 2 disagree, and an M local gets `rbStrAppend` on a copy. M overrides 382, and the check mode asserts that no M local declares `rbBuf_`.
-12. **The graph moving after the analysis.** Decision 504's repair loop (untyping a gem's parameters, demoting a union) re-solves. The analysis runs on the final solve, and the check mode compares every M place's declared Go type with `*StrBuf`.
-13. **Reflection.** `instance_variable_get`/`set`, `Marshal`, `ObjectSpace` and `define_method` are opaque (O, K).
+1. **A missed source** (a plain String held elsewhere enters the class). `coerce` turns a plain String into a `*StrBuf` only at a fresh site; the closed class puts every origin in the class, so an opaque one is error O.
+2. **A missed sink** (a `*StrBuf` reaches a plain String place, read stale after a later append). `coerce` turns one into a plain String only at an S cut.
+3. **A stale snapshot kept by a reader.** S1 needs MRI's table, the allow list, or the walk of a gem body. S2 to S6 produce values MRI also makes new. A self-returner is an edge, never a snapshot.
+4. **A snapshot taken early.** Every S cut is a late read (§2.4).
+5. **A self-returning method missing from the table.** Generated from MRI and tested for staleness; the check mode (phase C) adds a run-time check.
+6. **A dynamic call with a plain String into a mutable parameter.** Code D, by name for `send`/`method`, and at every dispatcher and class-object `new`.
+7. **An override with a different flavor.** Callees are joined by name, so every method of the name is in the class.
+8. **Gem lenient paths.** A mutable String enters gem code only as a proven-read argument; a refusal inside gem code is a compile error, not decision 205's stub.
+9. **A container of mutable Strings into a reader proven for a String**, or a rest parameter's elements: refused unless on the allow list.
+10. **Container conversions** (`rbAs`, decision 526's copies, `Array[String]` from `Array[String!]`). `TStrBuf` has none, so they are code X.
+11. **Threads.** Code T.
+12. **Iterating while appending.** Code I.
+13. **A stale 382 verdict.** Inside the class, the class wins: no `rbBuf_` is declared and appends are `.app`.
+14. **The graph moving after the analysis.** The analysis is syntactic and runs before `link`; `coerce` checks the final types.
+15. **Reflection** (`instance_variable_get`/`set`, `Marshal`, `ObjectSpace`, `define_method`): opaque or refused.
+16. **A fresh call that is not one.** Decided by the resolved callee and MRI's table (§2.5), in decision 382's proof and at W1.
 
-**Check mode: `RUGAROO_STRBUF_CHECK=1`.** The assertions in 1, 2 and 8 are always on, since they are compile errors. The check mode adds to them:
-- **(a) Report.** One line per place in M: place, why it is in M (seed, back from, forward from), and its Go type in the final code (`agree`/`DISAGREE`). One line per W/S cut, by kind, with counts, as `RUGAROO_CODEGEN_CHECK` reports conversions.
-- **(b) Compile-time checks.** No M local declares `rbBuf_`. No M parameter is `rbStrOut`. Every user append site compiles to exactly one of `rbStrAppend` (382), an out parameter (405), or `.app`/`.replace`/`.clear`. Any violation exits non-zero.
-- **(c) Run-time checks.** The binary is built with the `rugaroo_strbuf_check` tag, and each S2 String-method call on a `*StrBuf` receiver asserts that the result is not the snapshot itself (same data pointer and same length). A failure means a self-returner is missing from the table. It is never set in a normal build.
+**Check mode (phase C): `RUGAROO_STRBUF_CHECK=1`.** (a) A report: one line per place in the class with why it is there and its Go type in the final code (`agree`/`DISAGREE`), and one line per cut by kind. (b) Compile-time checks: no class local declares `rbBuf_`, no class parameter is `rbStrOut`, every user append compiles to exactly one of `rbStrAppend`, an out parameter, or `.app`/`.replace`/`.clear`. (c) Run-time checks under the `rugaroo_strbuf_check` build tag: each S2 call on a `*StrBuf` receiver asserts that the value is not the snapshot itself.
 
-**Stress lane: `RUGAROO_STRBUF_ALL=1`.** Every user String place that reaches or is reached by any append becomes a seed, so the boundary code runs across the whole suite. `TestMinitest` under it must equal MRI. A program that hits a fail-closed error under it is counted, not failed. Run it per batch like the int-overflow lanes (decision 372), not in default `go test`.
+**Stress lane (phase C): `RUGAROO_STRBUF_ALL=1`.** Every user String place that reaches or is reached by any append becomes a seed, so the boundary code runs across the suite. `TestMinitest` under it must equal MRI; a program that hits a fail-closed error under it is counted, not failed.
 
-## 6. Tests and acceptance
+## 6. Tests
 
-**`testdata/test/strbuf_test.rb`** (`module StrbufTests`, helpers prefixed `strbuf_`), checked against MRI by the trace oracle. Each test below also needs a `# warning:` expectation in the txtar. Tests:
-- `test_element`: `rows.each { |r| r << "\n" }`, then `rows.join`, `rows[1]`, `rows.size`.
-- `test_element_index`: `rows[0] << "x"`, `rows.last << "y"`.
-- `test_ivar`: `@out << x` in two methods, read through the reader.
-- `test_attr_into_out_param`: `fill(pg.out)` where `fill` appends; the caller then reads `pg.out` (bm_template_render's shape).
-- `test_attr_writer`: `pg.out = s; s << "x"; pg.out`.
-- `test_two_objects_share`: `a.out = b.out = +""; a.out << "1"; b.out`.
-- `test_param_append_seen`: an instance method appends to its parameter, and the caller sees it.
-- `test_returned_then_appended`: `t = build; t << "x"` where `build` returns its ivar, then the ivar is read.
-- `test_alias_local`: `t = s; s << "b"; t` (today's `shovel`).
-- `test_append_value_kept`: `t = (s << "b"); s << "c"; t`.
-- `test_hash_key_snapshot`: `h[buf] = 1; buf << "x"; h.keys`, `h[buf]`, `h.key?(...)`.
-- `test_hash_value_shared`: `h[:a] = buf; h[:a] << "x"; buf`.
-- `test_frozen_literal`: `# frozen_string_literal: true` in its own file `strbuf_frozen_test.rb`, then `rescue FrozenError` with a class check.
-- `test_freeze`: `buf.freeze`, `frozen?`, append in `begin/rescue FrozenError`.
-- `test_dup_is_new`: `d = buf.dup; buf << "x"; d`, and `d.equal?(buf)`.
-- `test_identity`: `t = s; t.equal?(s)`, `s.to_s.equal?(s)`, `s.itself`, `(+s).equal?(s)`.
-- `test_plus_equal_rebinds`: `t = s; s += "x"; t` (unchanged) and `s.equal?(t)` (false).
-- `test_replace_clear_shared`: `t = s; s.replace("z"); t`, then `s.clear; t`, with snapshots taken before each still holding their bytes.
-- `test_nil_ivar`: `@out = nil` then `@out = +""`, then `@out&.<<("x")`.
-- `test_lambda_capture`: `add = -> { s << "b" }` (today's `shovel_lambda`).
-- `test_concat_self`: `s.concat(s, s)` and `s << s` on M.
-- `test_codepoint`: `buf << 65`.
-- `test_interpolation_snapshot`: `t = "#{buf}"; buf << "x"; t`.
+- `testdata/test/strbuf_test.rb` (`module StrbufTests`, helpers prefixed `strbuf_`) against MRI by the trace oracle: aliases, the append's value kept, elements (block parameter, index, local), rows built, a parameter appended to and seen, a container parameter, a returned parameter appended to, Hash keys and values, `freeze`, `dup`, identity, `+=`, `replace`/`clear`, a lambda, `concat` of itself, a codepoint, interpolation, later arguments that append, untyped append arguments (codepoint, RangeError, TypeError), a Hash literal's key copied when built, an element deleted and appended to, a computed receiver, `new` binding `initialize`.
+- `testdata/test/strbuf_frozen_test.rb`: a frozen literal appended to through an alias raises FrozenError.
+- `testdata/run/strbuf_output.rb`: 108 cases from the spikes' attack corpus, each printing what MRI prints, plus `strbuf_frozen_output.rb` (exits 1 on FrozenError), `strbuf_gem_output.rb` (a fixture gem's proven readers), `strbuf_gem_kramdown_output.rb` and `strbuf_gem_liquid_output.rb` (the `.dup` forms the seam asks for; `# trace:`).
+- `testdata/errors/strbuf.txtar`: a case per fail-closed code reachable without ivars (D: untyped value, dynamic call, `send`-named parameter, dispatcher; O: constant, global, Struct member, attribute receiver, a user `strip` that keeps or returns, an attribute named like a new-String method; K: StringIO, exception message, annotated signature; C: `sort`, `zip`; U: tuple, union, Set member; P: `to_s`; T: thread; I: `each_char` with and without a block, `gsub` with a block, `tap`, `clamp`, `capitalize`, `setbyte`; the ivar store) and a warnings-only case. `testdata/errors/strings.txtar` keeps decision 382's cases that compile now as `# warning:` twins.
+- `TestStrBufSelfReturns`: MRI's table is current.
 
-`testdata/test` loads as one program (decision 84). So one fail-closed flow anywhere in this file, or in any other file a mutable String reaches, fails the whole suite program. That includes an assertion helper outside S6. Keep each case's buffer local to its test.
-
-**`testdata/errors/strbuf.txtar`.** One case per code in §4:
-- `strbuf_untyped`, `strbuf_dyn_call`, `strbuf_dyn_reached_param`;
-- `strbuf_opaque_source` (`ARGV.first`), `strbuf_constant`, `strbuf_global`, `strbuf_struct_member`;
-- `strbuf_stringio_keeps`, `strbuf_gem_appends`;
-- `strbuf_container_zip`, `strbuf_union`, `strbuf_tuple`;
-- `strbuf_thread`, `strbuf_each_char_appends`, `strbuf_blockless_enum`;
-- `strbuf_to_s_override` (code P);
-- `strbuf_setbyte` (decision 395's error kept);
-- `strbuf_warns`: only `# warning:` lines, checking the warning's text.
-
-**Unit tests.**
-- `TestStrBufKeepers` (§3.2).
-- `TestStrBufSelfReturns` (§3.3: the table is current).
-- `TestStrFlow` on small programs, asserting the place sets M and Back and the cut kinds, as `TestTypeGraph*` do.
-
-**Acceptance.**
-1. Spinel's `bm_csv_build` and `bm_template_render`, under `/Users/jtarchie/workspace/transpiler-compare/spinel-src/spinel/benchmark` (read-only: never edit files there), compile in the default mode and under `--nil-check=runtime`, and their output equals `.expected`.
-   - `bm_csv_build` today stops at `:29` (the element block parameter), and nothing else stops it. The research's `csv_map.rb.txt` is the same program with only line 29 rewritten to `map!`, and it compiles in the default mode today, with nil warnings only.
-   - `bm_template_render` today stops at `:13` in every mode, **including `--union-check=runtime`**. Decision 542 changes only union type switches, and `item[:title]` is untyped, not a union. The refusal is `userAppend`'s own check (`expr_strappend.go`: "String#<< takes a String here, not untyped"), while `"a" + item[:title]` and `include?(item[:title])` already compile through `rbAs[String]`. With line 13 patched to `.to_s`, it stops at `:8` (`@out <<`, the generic immutable error), which this design covers. Making line 13 compile is open question 1. Hash-literal unions are not the route (research §5, rejected).
-   - Expected speed: near the research's `csvB`/`trB`. Template at least −10% instructions against today's rewrite (`tr0`), and csv within ±10% of `csv0`, GOMAXPROCS=1, 11 runs, as in research §3.
-2. `scripts/gen-compare OLD NEW` over everything (examples, testdata, benchmarks, and spinel under `--nil-check=runtime`) shows **0 different** for every program that compiles under OLD. Only newly compiling ones change.
+**Acceptance** (§12 has phase A's numbers):
+1. Spinel's `bm_csv_build` and `bm_template_render` (read-only: never edit files under the spinel checkout) compile in the default mode and under `--nil-check=runtime`, and print their `.expected`. `bm_csv_build` does in phase A; `bm_template_render` stops at its line 8 (`@out <<`, phase B) now that line 13 compiles.
+2. `scripts/gen-compare OLD NEW` over examples, testdata, benchmarks and spinel under `--nil-check=runtime` shows 0 different among programs that compile under OLD.
 3. `RUGAROO_COST=1 go test -run TestCompileCost` is unchanged.
-4. The full suite, the `RUGAROO_STRBUF_ALL` lane counted as in §5, and `RUGAROO_STRBUF_CHECK=1` over `testdata/test` and the two spinel programs report no `DISAGREE` and no violations.
-5. Docs: the String row in docs/support.md and the README's limits line change from "immutable except ..." to this rule (update every sibling mention). Decision 58's Rule line is rewritten at merge, and 382 and 405 get see-also lines.
+4. The full suite; in phase C, the stress lane and the check mode report no `DISAGREE`.
+5. Docs (phase C): the String row in docs/support.md and the README's limits line change from "immutable except ..." to this rule; decision 58's Rule line is rewritten at merge, and 382 and 405 get see-also lines.
 
-## 7. Work plan
+## 7. Phases
 
-Each slice lands green and is tested on its own. ~~Sizes are working days for one person.~~ The day and week figures below were guesses with no measured basis and are superseded by §10.7, which sizes the remaining slices in counted units.
+- **A (built).** The type, the trigger and retry, the analysis for locals, parameters, returns, yields, elements and Hash values, the cuts with late reads, the container table, the prelude and gem boundary with MRI's tables and the walk, `rbAppendArg`, codes D, O, K, C, U, P, T, I and the ivar refusal, the warning.
+- **B: ivars and attributes.** An ivar place in the analysis (`@x` read, write, `||=`, `&&=`, op-assign; `attr_reader`/`attr_writer`/`attr_accessor`), `discoverIvars` typing a field `*StrBuf`, `emitIvarList`'s arm, `String!?` for a nil-able ivar, and `bm_template_render`. Tests: §6's `test_ivar`, `test_attr_into_out_param`, `test_attr_writer`, `test_two_objects_share`, `test_returned_then_appended` (its ivar form), `test_nil_ivar`.
+- **C: the rest.** The 31 type switch arms that raise an internal error (§10.6: 13 one-line leaf arms, 11 user-error texts, 7 real behaviours including pattern matching and `a, b = buf`), the check mode and the stress lane, gem support in `TestErrors` (the fixture-gem refusals are checked by hand today), docs/support.md, the README and an example program, and the decision 58/382/405 cross-references.
 
-1. **S1, the smallest end-to-end slice: locals in one method (3-4 d).** This is the recommended first slice.
-   - The `StrBuf` file and `TStrBuf`.
-   - The retry trigger and seed collection.
-   - `strflow.go` with local places only. Every non-local edge is opaque (O/D), so the analysis is fail-closed from day one.
-   - The W/S cuts at `coerce` for fresh sites, `puts`/`p`/interpolation/String methods, `==`, `equal?`, `freeze`.
-   - The warning.
+## 8. Questions, answered
 
-   Proves: `t = s; s << "b"; p t`, `shovel_value`, `shovel_lambda`, `shovel_freeze`. Gate: `gen-compare` 0 different, `TestCompileCost` unchanged. These invariants are checked first, while the change is small.
-2. **S2: parameters and returns, user methods of every kind (3-4 d).** Override families, dynamic-reach error D, and the 405 interplay (M parameters drop `rbStrOut`). Proves: `test_param_append_seen`, `test_returned_then_appended`, `out_param_*`, `shovel_param`.
-3. **S3: Array elements and block parameters (4-5 d).** Element paths with union-find, the Array half of the container table, the conditional `rbUnbox` arm, and code C. Proves: `test_element*`, `string_shovel`, `shovel_loop_store`, and **`bm_csv_build`**.
-4. **S4: ivars and attributes (3 d).** `discoverIvars`, reader and writer, `_Ivars`, and `String!?`. Proves: `test_ivar`, `test_attr_*`, `test_two_objects_share`, `test_nil_ivar`, and `bm_template_render` with line 13 patched.
-5. **S5: Hash values and keys, `replace`/`clear`, `dup`/`+@`/`-@`, frozen literals (2-3 d).**
-6. **S6: the prelude and gem boundary (3-4 d).** The walk of Ruby-bodied prelude and gem methods, `TestStrBufKeepers`, `scripts/gen-strbuf-selfreturns` and its table, and codes K and I.
-7. **S7: the check mode and stress lane, the rest of the error txtar, docs, and the numbers (3 d).** gen-compare over everything, both benchmarks timed, TestCompileCost.
-8. **Separately, if the user agrees (open question 1, 0.5 d):** `<<`/`concat` take an untyped argument as `+` already does. This unblocks `bm_template_render` as written.
+1. **An untyped argument to `<<`/`concat`: yes, on by default** (`rbAppendArg`, §1). `+`, `include?` and the other String methods already take an untyped argument this way.
+2. **A read-only parameter takes a snapshot instead of joining the class: no.** It is safe only if nothing the callee runs appends to the same class during the call, which is another proof; the cost is a `*StrBuf` per plain caller into such a parameter.
+3. **Threads: an error** (code T).
+4. **A frozen literal reaching an appended place: compiles, and raises FrozenError when it runs**, as MRI does.
+5. **One warning per allocation site.**
+6. **The extra compiles: accepted**, at most two more (§2.1).
+7. **Frozen Hash keys: accepted** (§3.1).
+8. **Every refusal of decision 382 is a seed: yes.**
+9. **Unions, tuples and user generic classes holding `String!`: errors** (code U).
+10. **A refusal the untyped retry hid becomes work or a compile error: yes** (§2.1).
 
-~~The total is about 4-5 weeks. That is in the research's 4-6 week range~~ (a guess; see §10.7), and the walk will have follow-up bugs, as spinel's did.
+# Evidence appendix
 
-## 8. Open questions for the user
-
-1. **Line 13: an untyped argument to `<<`/`concat`.** Recommended: yes, on by default. Compile it as `+` already does, with one run-time conversion `rbAppendArg(any)`: a String appends, a `*StrBuf` appends its snapshot, an Integer appends its codepoint (MRI's, which `rbAs[String]` would get wrong), and anything else raises MRI's TypeError "no implicit conversion of X into String". `+`, `include?` and the other String methods already accept untyped arguments this way, so this removes an inconsistency rather than loosening typing. It still turns a user-code compile error into a run-time check, so it is your call (memory: no silent user-code loosening). The alternative is to gate it under `--union-check=runtime`.
-2. **Should a read-only parameter take a snapshot instead of joining M?** Example: `def show(s) = puts s`, called with a `*StrBuf` and with literals. Recommended: not in v1. It is safe only if nothing the callee runs appends to the same alias class during the call, which is another proof. The cost of not doing it is a 32-byte view per plain caller into such a parameter.
-3. **Threads (code T).** Recommended: keep the error in v1. A mutex per `StrBuf` would follow the no-global-locks rule, but it adds a lock to every append for a shape no corpus program has.
-4. **A frozen literal reaching an appended place.** Recommended: compile it and raise FrozenError at run time as MRI does, with the warning saying so. A compile error would be safer but is not MRI.
-5. **How fine-grained the warning is.** Recommended: one warning per allocation site, naming up to three appending places, as in §4. One per place would be noisier for one String.
-6. **The extra compile on the trigger path (§2.1).** Recommended: accept it. Only programs that fail today pay. Add the syntactic pre-scan only if a large program shows it.
-7. **Frozen Hash keys.** MRI keeps a frozen key's object, and rugaroo keeps a snapshot, so `h.keys[0].equal?(buf)` differs. Recommended: accept and document it.
-8. **Should every refusal of decision 382 become a seed?** That covers an aliased local (`t = s; s << x`), a lambda capture, `freeze` before an append, the append's value kept, and a store in a loop. It goes beyond the receivers you listed (elements, ivars and attributes, parameters), so about a dozen `strings.txtar` errors start compiling, each with a warning (§4). Recommended: yes. Each is "appended to through an alias", MRI's output is the check, and keeping them as errors needs a second rule for which aliases count. The alternative is to seed only non-local receivers, block parameters and parameters, and keep 382's local refusals as errors.
-9. **Unions, tuples and user generic classes holding `String!`.** Recommended: errors in v1 (code U), and add them when a program needs one.
-10. **(From the spike.) May a refusal that the untyped retry hides today become a hard error?** `rows[0] << "x"` on an `Array[String]` compiles on main and raises NoMethodError when it runs. For the trigger to see it, it must fail to compile first, and then it either works as a mutable String or is a compile error with this design's text. Recommended: yes. Decision 382 already made that choice for a block parameter ("no untyped retry may hide it"), no corpus program changes (§9.4), and the alternative leaves every element append out of the feature. It is still a user-code outcome changing, so it is your call.
+Sections 9 to 11 are the three spikes' findings as they were written, kept as the evidence for §1 to §8. Where they say "the text above" or name a § rule, they mean the design text the spike tested, which §1 to §8 now replace; §12 is phase A.
 
 ## 9. Spike findings (2026-11-30, branch `strings/strbuf-spike`)
 
@@ -540,9 +387,9 @@ Each compile here is rounds plus a final pass, and the retry throws the first co
 - Nil-able locals (`s = nil; s ||= +""`), unions, tuples, `E?` as a leaf, `yield` positions, annotated places other than parameters: all fail closed.
 - *(Since spiked: §10.4.)* Gems. No gem program was compiled with a mutable String in it.
 
-### 9.7 Slices and estimates, revised
+### 9.7 Slices, revised
 
-*Superseded by §10.7.* The day figures that stood here, and the "4-6 weeks" total, were guesses: nothing measured stood behind them. §10.7 sizes each remaining slice in units that were counted (switch arms, methods to classify, node kinds, tests), and says which numbers are extrapolated.
+*Superseded by §10.7*, which sizes the remaining slices in counted units.
 
 ### 9.8 Assumptions
 

@@ -36,6 +36,7 @@ sb2_case
 def sb3_decorate(rows)
   rows.each { |r| r << ";" }
 end
+
 def sb3_case
   rows = [+"a", +"b"]
   sb3_decorate(rows)
@@ -48,6 +49,7 @@ sb3_case
 def sb4_len(s) = s.size
 #: (String) -> String
 def sb4_shout(s) = s.upcase
+
 def sb4_case
   a = +"a"
   b = a
@@ -243,6 +245,7 @@ def sb22_counter
   buf = +""
   [-> { buf << "x" }, -> { buf }]
 end
+
 def sb22_case
   inc, get = sb22_counter
   inc.call
@@ -285,6 +288,7 @@ sb25_case
 def sb26_label(flag, buf)
   flag ? buf : "none"
 end
+
 def sb26_case
   s = +"a"
   t = s
@@ -368,9 +372,11 @@ def sb33_build(flag)
   t = s
   s << "b"
   return t if flag
+
   s << "c"
   s
 end
+
 def sb33_case
   p sb33_build(true), sb33_build(false)
 end
@@ -412,6 +418,7 @@ def sb36_build
   end
   t
 end
+
 def sb36_case
   p sb36_build
 end
@@ -427,6 +434,7 @@ rescue => e
 ensure
   log << "done"
 end
+
 def sb37_case
   a = +""
   b = a
@@ -579,6 +587,7 @@ sb50_case
 
 # impure_before_buf
 def sb51_note(buf, x) = (buf << x).size
+
 def sb51_case
   a = +"a"
   b = a
@@ -718,6 +727,7 @@ sb62_case
 def sb63_add(s)
   s << "!"
 end
+
 def sb63_case
   s = +"a"
   t = s
@@ -732,6 +742,7 @@ def sb64_add(s)
   s << "!"
   s
 end
+
 def sb64_case
   s = +"a"
   t = sb64_add(s)
@@ -746,6 +757,7 @@ def sb65_app(s = +"d")
   s << "x"
   t
 end
+
 def sb65_case
   p sb65_app
   p sb65_app
@@ -759,9 +771,11 @@ class Sb66Keeper
   def initialize
     @kept = []
   end
+
   def keep(s)
     @kept << s
   end
+
   def all = @kept
 end
 k = Sb66Keeper.new
@@ -778,6 +792,7 @@ sb66_case
 def sb67_app(buf:, suffix: "x")
   buf << suffix
 end
+
 def sb67_case
   a = +"a"
   b = a
@@ -792,6 +807,7 @@ def sb68_show(s)
   puts s
   puts s.size
 end
+
 def sb68_case
   s = +"a"
   t = s
@@ -808,6 +824,7 @@ def sb69_make
   s << "1"
   t
 end
+
 def sb69_case
   x = sb69_make
   y = x
@@ -818,6 +835,7 @@ sb69_case
 
 # method_return_param
 def sb70_ident(s) = s
+
 def sb70_case
   a = +"a"
   b = sb70_ident(a)
@@ -842,9 +860,11 @@ sb71_case
 def sb72_fill(buf)
   buf << "f"
 end
+
 def sb72_fill2(buf)
   buf << "g"
 end
+
 def sb72_case
   a = +"a"
   sb72_fill(a)
@@ -860,6 +880,7 @@ sb72_case
 def sb73_fill(buf)
   buf << "f"
 end
+
 def sb73_case
   a = +"a"
   sb73_fill(a)
@@ -896,6 +917,7 @@ def sb76_two
   b = a
   return a, b
 end
+
 def sb76_case
   x, y = sb76_two
   x << "!"
@@ -918,11 +940,13 @@ sb77_case
 def sb78_decorate(rows)
   rows.each { |r| r << ";" }
 end
+
 def sb78_build
   out = []
   3.times { |i| out << +"r#{i}" }
   out
 end
+
 def sb78_case
   rows = sb78_build
   first = rows[0]
@@ -956,6 +980,7 @@ def sb81_app(buf)
   buf << "!"
   buf
 end
+
 def sb81_case
   a = +"a"
   b = a
@@ -1007,6 +1032,7 @@ def sb85_note(buf, s)
   buf << s
   buf.size
 end
+
 def sb85_case
   a = +"a"
   b = a
@@ -1038,6 +1064,7 @@ def sb87_pair
   s = +"a"
   [s, s]
 end
+
 def sb87_case
   a, b = sb87_pair
   a << "x"
@@ -1080,6 +1107,7 @@ sb90_case
 # shovel_into_literal_method
 def sb91_greeting = "hi"
 def sb91_fresh = +"hi"
+
 def sb91_case
   a = sb91_greeting
   a << "!"
@@ -1250,6 +1278,7 @@ def sb104_twice(x)
   y << y
   y
 end
+
 def sb104_case
   a = "ab".dup
   s = +"s"
@@ -1296,6 +1325,7 @@ sb106_case
 class Sb107ToStr
   def to_str = "ts"
 end
+
 def sb107_show(xs)
   s = +""
   t = s
@@ -1308,6 +1338,7 @@ def sb107_show(xs)
   end
   t
 end
+
 def sb107_case
   vals = ["a", 66, -1, 0x110000, 0xD800, 0x10FFFF, nil, :sym, 1.5, Sb107ToStr.new] #: Array[untyped]
   p sb107_show(vals)
