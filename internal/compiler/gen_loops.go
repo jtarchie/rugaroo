@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -175,22 +176,21 @@ func (f *fctx) reNarrowLoop(writes func(name string) bool, gen func()) {
 func (f *fctx) probeLoopWrites(names []string, gen func()) (got map[string][]Type, ok bool) {
 	type held struct {
 		sc   *scope
-		view *local
+		vars map[string]*local
 	}
-	var views []held
+	var scopes []held // the probe's writes drop views in enclosing scopes too, its own and other locals' (a bang's write-back)
+	for sc := f.scope; sc != nil; sc = sc.parent {
+		scopes = append(scopes, held{sc, maps.Clone(sc.vars)})
+	}
 	f.loopWrites = map[string][]Type{}
 	for _, name := range names {
-		for sc := f.scope; sc != nil; sc = sc.parent {
-			if v := sc.vars[name]; v != nil && v.base != nil {
-				views = append(views, held{sc, v})
-			}
-		}
 		f.loopWrites[name] = nil
 	}
 	killed := len(f.scope.killed)
 	defer func() {
-		for _, h := range views {
-			h.sc.vars[h.view.name] = h.view
+		for _, h := range scopes {
+			clear(h.sc.vars)
+			maps.Copy(h.sc.vars, h.vars)
 		}
 		f.scope.killed = f.scope.killed[:killed]
 		f.quiet--
