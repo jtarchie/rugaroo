@@ -322,6 +322,8 @@ func growsTypeParams(cls *Class, e *entry) bool {
 	var grows func(t Type) bool
 	grows = func(t Type) bool {
 		switch t := t.(type) {
+		case TStrBuf:
+			panic(strBufUnhandled("growsTypeParams"))
 		case TOpt:
 			return grows(t.Elem)
 		case TTuple:

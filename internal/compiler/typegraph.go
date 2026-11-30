@@ -1286,6 +1286,8 @@ func (g *typeGraph) send(m *Method, n *parser.CallNode, recv Type, args []Type) 
 		recv = o.Elem
 	}
 	switch r := recv.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("send"))
 	case TUnion:
 		ts := make([]Type, 0, len(r.Members))
 		for _, mem := range r.Members {
@@ -2422,6 +2424,8 @@ func tgKnown(t Type) Type {
 // complete reports a type with no nil part anywhere, which unify and String may then read.
 func complete(t Type) bool {
 	switch t := t.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("complete"))
 	case nil:
 		return false
 	case TClass:
@@ -2713,6 +2717,8 @@ func (g *typeGraph) attrWriters() map[string][]*Method {
 // holdsVoid reports a type with a void part, which Go has no type for.
 func holdsVoid(t Type) bool {
 	switch t := t.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("holdsVoid"))
 	case TVoid:
 		return true
 	case TOpt:
@@ -2774,6 +2780,8 @@ func (g *typeGraph) sendByName(m *Method, n *parser.CallNode, rc TClass, ca []pa
 // holdsUntyped reports whether t is or contains untyped other than not known yet.
 func holdsUntyped(t Type) bool {
 	switch t := t.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("holdsUntyped"))
 	case TAny:
 		return !t.Unknown
 	case TOpt:
@@ -2863,6 +2871,8 @@ func untypeVars(t Type) Type { return untypeVarsTo(t, TAny{}) }
 // untypeVarsTo replaces each type variable left in t by to.
 func untypeVarsTo(t, to Type) Type {
 	switch x := t.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("untypeVarsTo"))
 	case TVar:
 		return to
 	case TOpt:
@@ -3051,6 +3061,8 @@ func (g *typeGraph) callLambda(f TFunc, name string, args []Type, splat bool) (T
 // holdsFunc reports a type with a lambda part: the graph's lambda types name a source, not a Go signature.
 func holdsFunc(t Type) bool {
 	switch t := t.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("holdsFunc"))
 	case TFunc:
 		return true
 	case TOpt:
@@ -3627,6 +3639,8 @@ func (c *Compiler) paramResult(inf *inference, k pendingKey, pt Type) Type {
 // known yet as not known: what code generation names is the instance.
 func (g *typeGraph) closeTemplate(t Type) Type {
 	switch x := t.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("closeTemplate"))
 	case TOpt:
 		e := g.closeTemplate(x.Elem)
 		if isUnknown(e) {

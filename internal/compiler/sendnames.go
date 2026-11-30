@@ -1776,6 +1776,8 @@ func (s *sendNames) lookupIn(ks []*Class, name string) ([]*snDef, bool) {
 // recvClasses is every class a value of type t may be an instance of; false when the graph's type does not say.
 func (s *sendNames) recvClasses(t Type, out []*Class) ([]*Class, bool) {
 	switch t := t.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("recvClasses"))
 	case TOpt:
 		out = append(out, s.c.classes["NilClass"])
 		return s.recvClasses(t.Elem, out)
@@ -2259,6 +2261,8 @@ func (c *Compiler) dumpSendNames() {
 // mayHoldName: a value of type t may be a String or a Symbol.
 func (c *Compiler) mayHoldName(t Type) bool {
 	switch t := t.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("mayHoldName"))
 	case TOpt:
 		return c.mayHoldName(t.Elem)
 	case TUnion:

@@ -70,6 +70,8 @@ func growsOwnClass(cls *Class, e entry) bool {
 	var grows func(t Type) bool
 	grows = func(t Type) bool {
 		switch t := t.(type) {
+		case TStrBuf:
+			panic(strBufUnhandled("growsOwnClass"))
 		case TClass:
 			if t.C == cls && mentionsVar(t) {
 				for i, a := range t.Args {

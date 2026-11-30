@@ -50,6 +50,8 @@ func (c *Compiler) goFuncType(t TFunc) string {
 // goType renders a resolved Ruby type as a Go type.
 func (c *Compiler) goType(t Type) string {
 	switch t := t.(type) {
+	case TStrBuf:
+		return "*StrBuf"
 	case TClass:
 		cls := t.C
 		switch {
@@ -484,6 +486,8 @@ func selfInContainer(m *Method) bool {
 	var in func(t Type, nested bool) bool
 	in = func(t Type, nested bool) bool {
 		switch t := t.(type) {
+		case TStrBuf:
+			panic(strBufUnhandled("selfInContainer"))
 		case TVar:
 			return nested && t.Name == "Self"
 		case TOpt:

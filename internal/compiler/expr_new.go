@@ -233,6 +233,8 @@ func kwMap(kw *parser.KeywordHashNode) (byName map[string]parser.Node, order []s
 func (f *fctx) genDataWith(n parser.Node, recv expr, args []parser.Node) (expr, bool) {
 	var cls *Class
 	switch t := recv.typ.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("genDataWith"))
 	case TClass:
 		cls = t.C
 	case TVar:

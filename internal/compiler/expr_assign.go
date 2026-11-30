@@ -368,6 +368,8 @@ func (f *fctx) destructureInto(n parser.Node, v expr, lefts []parser.Node, rest 
 		f.errorf(rest, "unsupported rest target %s", nodeType(rest))
 	}
 	switch t := v.typ.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("destructureInto"))
 	case TTuple:
 		m := len(t.Elems)
 		if rest == nil && trail == 0 && m != lead && f.lenient() { // `a, b, c = four`: the first fields, then nil (decision 233)

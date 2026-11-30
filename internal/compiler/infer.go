@@ -638,6 +638,8 @@ func (c *Compiler) sameParamShape(m, parent *Method) bool {
 // rehome rebuilds a type from an earlier compile with this one's classes, by name.
 func (c *Compiler) rehome(t Type) Type {
 	switch t := t.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("rehome"))
 	case TClass:
 		var cls *Class
 		if t.C.metaOf != nil {
@@ -815,6 +817,8 @@ func (c *Compiler) demoteUnions(m *Method) {
 // holdsUnion reports whether t is or contains a union.
 func holdsUnion(t Type) bool {
 	switch t := t.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("holdsUnion"))
 	case TUnion:
 		return true
 	case TOpt:

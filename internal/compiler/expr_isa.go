@@ -115,6 +115,8 @@ func (f *fctx) isA(n parser.Node, recv expr, cls *Class) string {
 		t = TAny{}
 	}
 	switch t := t.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("isA"))
 	case TClass:
 		switch {
 		case t.C.isSubclassOf(cls):
@@ -236,6 +238,8 @@ func (f *fctx) numericAtRunTime(t Type) bool {
 		t = TClass{C: f.owner}
 	}
 	switch t := t.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("numericAtRunTime"))
 	case TAny, TUnion, TVar: // a union's member is chosen at run time
 		return true
 	case TClass:

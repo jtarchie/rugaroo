@@ -201,7 +201,7 @@ func (f *fctx) interpParts(ps []parser.Node, parts []interpPart) []interpPart {
 				f.errorf(p, "interpolation must contain a single expression")
 			}
 			mark := f.buf.Len()
-			e := f.genExpr(st.Body[0], nil)
+			e := f.strSnap(f.genExpr(st.Body[0], nil))
 			ip := interpPart{code: f.toS(st.Body[0], e), kind: 'o', node: st.Body[0]}
 			switch {
 			case isClass(e.typ, "String"):

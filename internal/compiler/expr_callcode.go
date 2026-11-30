@@ -811,6 +811,8 @@ func (f *fctx) dispatchCall(e *entry, recv expr, argList string) (string, bool) 
 // time), or nil: a class-typed value, or self in a struct class body.
 func (f *fctx) staticStruct(recv expr) *Class {
 	switch t := recv.typ.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("staticStruct"))
 	case TClass:
 		if t.C.isStruct() && len(t.C.TypeParams) == 0 && !t.C.hashBase && !t.C.universal {
 			return t.C
@@ -834,6 +836,8 @@ func (f *fctx) methodExprType(m *Method, recv expr) string {
 		return ""
 	}
 	switch t := recv.typ.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("methodExprType"))
 	case TClass:
 		if t.C.universal || t.C.IsModule || len(t.C.TypeParams) > 0 {
 			return ""
@@ -894,6 +898,8 @@ func (f *fctx) hasForwarder(recvT Type, e *entry) bool {
 		return false
 	}
 	switch t := recvT.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("hasForwarder"))
 	case TClass:
 		if t.C.universal || t.C.IsModule {
 			return false

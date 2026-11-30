@@ -47,6 +47,9 @@ func (f *fctx) genExpr(n parser.Node, expected Type) expr {
 		}
 	}
 	e := f.genExpr0(n, expected)
+	if f.c.strMut != nil {
+		e = f.strFreshWrap(n, e)
+	}
 	switch n.(type) {
 	case *parser.YieldNode, *parser.SuperNode, *parser.ForwardingSuperNode: // the block or the parent may reassign ivars
 		f.unnarrowIvars()
@@ -442,6 +445,8 @@ func (f *fctx) endlessWhenNil(n *parser.RangeNode, code string, elem Type, t TCl
 // mentionsSelf reports whether t holds the Self type variable.
 func mentionsSelf(t Type) bool {
 	switch t := t.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("mentionsSelf"))
 	case TVar:
 		return t.Name == "Self"
 	case TOpt:

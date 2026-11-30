@@ -16,15 +16,16 @@ type Type interface {
 	isType()
 }
 
-func (TClass) isType() {}
-func (TOpt) isType()   {}
-func (TTuple) isType() {}
-func (TVar) isType()   {}
-func (TFunc) isType()  {}
-func (TAny) isType()   {}
-func (TNil) isType()   {}
-func (TVoid) isType()  {}
-func (TUnion) isType() {}
+func (TClass) isType()  {}
+func (TOpt) isType()    {}
+func (TTuple) isType()  {}
+func (TVar) isType()    {}
+func (TFunc) isType()   {}
+func (TAny) isType()    {}
+func (TNil) isType()    {}
+func (TVoid) isType()   {}
+func (TUnion) isType()  {}
+func (TStrBuf) isType() {}
 
 type (
 	// TClass is an instance of a class or module, possibly with type args.
@@ -62,6 +63,8 @@ type (
 	// more members, none a union, T? or untyped, nil (TNil) last if
 	// present, the rest sorted by String().
 	TUnion struct{ Members []Type }
+	// TStrBuf is a String appended to through an alias: Go's *StrBuf, shared by pointer (decision NNN).
+	TStrBuf struct{}
 )
 
 func (t TClass) String() string {
@@ -76,6 +79,7 @@ func (t TClass) String() string {
 	}
 	return t.C.RubyName + "[" + joinTypes(t.Args) + "]"
 }
+func (TStrBuf) String() string  { return "String!" }
 func (t TOpt) String() string   { return t.Elem.String() + "?" }
 func (t TTuple) String() string { return "[" + joinTypes(t.Elems) + "]" }
 func (t TVar) String() string   { return t.Name }
@@ -121,6 +125,8 @@ func joinTypes(ts []Type) string {
 
 func isVoid(t Type) bool {
 	switch t.(type) {
+	case TStrBuf:
+		return false
 	case TVoid, TNil, nil:
 		return true
 	case TAny, TClass, TFunc, TOpt, TTuple, TUnion, TVar: // values, not the absence of one
@@ -139,6 +145,8 @@ func eraseUnknown(t Type) Type {
 		return t
 	}
 	switch x := t.(type) {
+	case TStrBuf:
+		return t
 	case TAny:
 		return TAny{}
 	case TOpt:
@@ -172,6 +180,8 @@ func eraseUnknown(t Type) Type {
 // holdsUnknown reports whether t is or contains a not-known-yet type.
 func holdsUnknown(t Type) bool {
 	switch t := t.(type) {
+	case TStrBuf:
+		return false
 	case TAny:
 		return t.Unknown
 	case TOpt:
@@ -190,6 +200,8 @@ func holdsUnknown(t Type) bool {
 // holdsAny reports whether t is or contains untyped.
 func holdsAny(t Type) bool {
 	switch t := t.(type) {
+	case TStrBuf:
+		return false
 	case TAny:
 		return true
 	case TOpt:
@@ -250,6 +262,8 @@ func stripOpt(t Type) Type {
 
 func typeEq(a, b Type) bool {
 	switch a := a.(type) {
+	case TStrBuf:
+		return isStrBuf(b)
 	case TClass:
 		b, ok := b.(TClass)
 		if !ok || a.C != b.C || len(a.Args) != len(b.Args) {
@@ -316,6 +330,8 @@ func subst(t Type, env map[string]Type) Type {
 		return t
 	}
 	switch t := t.(type) {
+	case TStrBuf:
+		return t
 	case TVar:
 		if r, ok := env[t.Name]; ok {
 			return r
@@ -360,6 +376,8 @@ func subst(t Type, env map[string]Type) Type {
 // Returns false on a structural mismatch (never an error: Go decides).
 func unify(pattern, actual Type, env map[string]Type) bool {
 	switch p := pattern.(type) {
+	case TStrBuf:
+		return isStrBuf(actual)
 	case TVar:
 		if bound, ok := env[p.Name]; ok {
 			// Prefer the more specific binding: nil upgrades to T? later.
@@ -449,6 +467,8 @@ func unifyAll(ps, as []Type, env map[string]Type) bool {
 // freeVars lists the type variables mentioned in t, in order of appearance.
 func freeVars(t Type, out *[]string) {
 	switch t := t.(type) {
+	case TStrBuf:
+		return
 	case TVar:
 		for _, n := range *out {
 			if n == t.Name {
@@ -587,6 +607,8 @@ func isModuleType(t Type) bool {
 // than a module or Object (the universal union already), a tuple or a proc.
 func unionable(t Type) bool {
 	switch t := t.(type) {
+	case TStrBuf:
+		return false
 	case TClass:
 		return !t.C.IsModule && !t.C.universal
 	case TTuple:
@@ -605,12 +627,16 @@ func unionable(t Type) bool {
 func fits(t, to Type) bool {
 	if tu, ok := t.(TUnion); ok {
 		switch to.(type) {
+		case TStrBuf:
+			return false
 		case TAny, TVar, TUnion:
 		case TClass, TFunc, TNil, TOpt, TTuple, TVoid:
 			return !slices.ContainsFunc(tu.Members, func(m Type) bool { return !memberFits(m, to) }) // every member, or a narrowing is needed
 		}
 	}
 	switch to := to.(type) {
+	case TStrBuf:
+		return isStrBuf(t)
 	case TClass:
 		c, ok := t.(TClass)
 		if !ok {
@@ -641,6 +667,8 @@ func fits(t, to Type) bool {
 		}
 	case TUnion:
 		switch t := t.(type) {
+		case TStrBuf:
+			return false
 		case TUnion:
 			return !slices.ContainsFunc(t.Members, func(m Type) bool { return !fits(m, to) })
 		case TOpt:
@@ -660,6 +688,8 @@ func fits(t, to Type) bool {
 // the wrong member: the kinds must agree.
 func memberFits(t, m Type) bool {
 	switch m := m.(type) {
+	case TStrBuf:
+		return isStrBuf(t)
 	case TNil:
 		return isNil(t)
 	case TOpt:
@@ -696,6 +726,8 @@ func unionOf(ts ...Type) Type {
 	var add func(t Type) bool
 	add = func(t Type) bool {
 		switch t := t.(type) {
+		case TStrBuf:
+			panic(strBufUnhandled("unionOf"))
 		case TAny:
 			return false
 		case TNil, TVoid:
@@ -805,6 +837,33 @@ func unionHas(u, t Type) bool {
 	}
 	if uu, ok := u.(TUnion); ok {
 		return slices.ContainsFunc(uu.Members, func(m Type) bool { return typeEq(m, t) })
+	}
+	return false
+}
+
+// strBufUnhandled is the internal error of a type switch no mutable String may reach yet (decision NNN): fail closed.
+func strBufUnhandled(where string) string {
+	return "mutable String (*StrBuf) reached " + where + ", which does not support it yet (decision NNN)"
+}
+
+func isStrBuf(t Type) bool { _, ok := t.(TStrBuf); return ok }
+
+// holdsStrBuf: t is, or holds in a type argument, optional or tuple, a mutable String.
+func holdsStrBuf(t Type) bool {
+	switch t := t.(type) {
+	case TStrBuf:
+		return true
+	case TClass:
+		return slices.ContainsFunc(t.Args, holdsStrBuf)
+	case TOpt:
+		return holdsStrBuf(t.Elem)
+	case TTuple:
+		return slices.ContainsFunc(t.Elems, holdsStrBuf)
+	case TUnion:
+		return slices.ContainsFunc(t.Members, holdsStrBuf)
+	case TFunc:
+		return slices.ContainsFunc(t.Params, holdsStrBuf) || t.Ret != nil && holdsStrBuf(t.Ret)
+	case TVar, TAny, TNil, TVoid:
 	}
 	return false
 }

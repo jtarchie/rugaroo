@@ -17,6 +17,8 @@ func (c *Compiler) emitIvarList(cls *Class) {
 		field := ivarPath("self", iv)
 		val, opt, isNilCode := field, isAny(iv.Type), "false"
 		switch t := iv.Type.(type) {
+		case TStrBuf:
+			panic(strBufUnhandled("emitIvarList"))
 		case TOpt:
 			val, opt = c.optAny(val, t), true
 		case TFunc:

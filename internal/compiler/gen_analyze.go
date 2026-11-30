@@ -2,7 +2,10 @@ package compiler
 
 import (
 	"cmp"
+	"fmt"
 	"maps"
+	"os"
+	"runtime/debug"
 	"slices"
 	"strings"
 
@@ -158,6 +161,9 @@ func (f *fctx) analyze(fresh func(), run func(int)) {
 				return nil, true
 			}
 		}
+		if err != nil && os.Getenv("SBDEBUG") != "" {
+			fmt.Fprintf(os.Stderr, "SBDEBUG attempt %v: %s\n", set, err.Error())
+		}
 		if err != nil && err.proof && proofErr == nil && d == nil { // a decision 440 retry gets past nil errors the typing failed on before
 			proofErr = err
 		}
@@ -239,6 +245,9 @@ func catchCompileError(fn func()) (ce *compileError) {
 		if r := recover(); r != nil {
 			e, ok := r.(compileError)
 			if !ok {
+				if _, rt := r.(interface{ RuntimeError() }); rt && os.Getenv("SBDEBUG") != "" {
+					fmt.Fprintf(os.Stderr, "SBDEBUG %v\n%s\n", r, debug.Stack())
+				}
 				panic(r)
 			}
 			ce = &e

@@ -169,6 +169,11 @@ func (f *fctx) genCall(n *parser.CallNode, expected Type) expr {
 
 func (f *fctx) genCall0(n *parser.CallNode, expected Type) expr {
 	defer f.afterCall(n) // after the arguments, which still read narrowed ivars
+	if n.Receiver != nil && f.strOn() {
+		if t := f.probeType(n.Receiver, nil); isStrBuf(stripOpt(t)) {
+			return f.strBufCall(n, f.genExpr(n.Receiver, nil))
+		}
+	}
 	if e, ok := f.genFusedIndexAssign(n); ok {
 		return e
 	}
@@ -290,6 +295,8 @@ func (f *fctx) genSafeNav(n *parser.CallNode) expr {
 func (f *fctx) resolve(recvT Type, name string) *entry {
 	var e *entry
 	switch t := recvT.(type) {
+	case TStrBuf:
+		return nil
 	case TClass:
 		e = t.C.lookup(name)
 	case TVar:
@@ -342,6 +349,11 @@ func (f *fctx) genMethodCall(n parser.Node, recv expr, name string, args []parse
 }
 
 func (f *fctx) genMethodCall0(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
+	f.strContainerCall(n, recv, name)
+	if f.strViewPop > 0 {
+		f.strViewPop--
+		defer func() { f.strViewOK-- }()
+	}
 	if storeNames[name] && (isClass(recv.typ, "Hash") || isClass(recv.typ, "Array")) {
 		f.storing++
 		defer func() { f.storing-- }()
@@ -625,6 +637,8 @@ func (f *fctx) ownSend(t Type, name string) bool {
 // dispatch resolves a call by the receiver's static type.
 func (f *fctx) dispatch(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
 	switch t := recv.typ.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("dispatch"))
 	case TOpt:
 		return f.optCall(n, recv, name, args, block)
 	case TUnion:

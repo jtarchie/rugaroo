@@ -330,6 +330,8 @@ func (f *fctx) narrowUnion(v *local, keep func(Type) bool) (narrowInfo, bool) {
 	}
 	to := unionOf(rest...)
 	switch to := to.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("narrowUnion"))
 	case TUnion:
 		return narrowInfo{local: v, typ: to, code: v.goName}, true
 	case TNil:

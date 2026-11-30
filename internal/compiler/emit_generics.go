@@ -86,6 +86,8 @@ func (c *Compiler) emitUnions(reached func(string) bool) {
 			}
 			exact = append(exact, g)
 			switch m := m.(type) {
+			case TStrBuf:
+				panic(strBufUnhandled("emitUnions"))
 			case TTuple:
 				conv = append(conv, g)
 				tuples = append(tuples, g)
@@ -147,6 +149,9 @@ func (c *Compiler) emitBoxes() {
 	c.w("func rbUnbox(a any) any {\n\tswitch v := a.(type) {\n")
 	for _, b := range leaves { // generic code holding E = C? of a leaf: a nil *C is nil, any other the object (decision 360)
 		c.w("\tcase %s:\n\t\tif v == nil {\n\t\t\treturn nil\n\t\t}\n", b)
+	}
+	if c.strMut != nil { // a mutable String inside generic code is read as its snapshot (decision NNN, §3.1)
+		c.w("\tcase *StrBuf:\n\t\tif v == nil {\n\t\t\treturn nil\n\t\t}\n\t\treturn v.str()\n")
 	}
 	for _, b := range unbox {
 		if all[b] {

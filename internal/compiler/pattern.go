@@ -466,6 +466,8 @@ func (f *fctx) patNarrow(e expr, cls *Class) expr {
 		return expr{code: code, typ: base, view: e.view}
 	}
 	switch b := base.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("patNarrow"))
 	case TVar:
 		if b.Name == "Self" && f.owner != nil && !f.owner.IsModule {
 			if f.owner.isSubclassOf(cls) {
@@ -693,6 +695,8 @@ func (f *fctx) patFind(pm *patMatch, p *parser.FindPatternNode, subj expr, then 
 func (f *fctx) patDeconstruct(pm *patMatch, p parser.Node, subj expr, needArray bool, then func(seq)) {
 	f.patShape(pm, p, subj, "deconstruct", func(s expr) {
 		switch t := s.typ.(type) {
+		case TStrBuf:
+			panic(strBufUnhandled("patDeconstruct"))
 		case TTuple:
 			if !needArray {
 				elems := make([]expr, len(t.Elems))
@@ -747,6 +751,8 @@ func (f *fctx) patShape(pm *patMatch, p parser.Node, subj expr, method string, t
 		t = TClass{C: f.owner}
 	}
 	switch tt := t.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("patShape"))
 	case TNil:
 		f.patIf(pm, "false", noResp, nil)
 		return
@@ -798,6 +804,8 @@ func (f *fctx) unionShapeMember(u TUnion, method string) (Type, bool) {
 	for _, m := range u.Members {
 		answers := false
 		switch mt := m.(type) {
+		case TStrBuf:
+			panic(strBufUnhandled("unionShapeMember"))
 		case TTuple:
 			answers = method == "deconstruct"
 		case TClass:

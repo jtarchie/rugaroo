@@ -34,6 +34,9 @@ func (f *fctx) argcOr(argc string) string {
 func (f *fctx) genArgs(n parser.Node, m *Method, env map[string]Type, args []parser.Node, exprs []expr) ([]string, int) {
 	var codes []string
 	restIdx := -1
+	savedM := f.strArgM
+	f.strArgM = m
+	defer func() { f.strArgM = savedM }()
 	call := nilCall{m: m, recv: f.nilRecv}
 	f.nilRecv = nil
 	kw := &kwArgs{named: map[string]*parser.AssocNode{}, used: map[string]bool{}}
@@ -85,6 +88,12 @@ func (f *fctx) genArgs(n parser.Node, m *Method, env map[string]Type, args []par
 		prev := f.nilArg
 		f.nilArg = nilCall{m: call.m, recv: call.recv, param: p.Type}
 		defer func() { f.nilArg = prev }()
+		if isStrBuf(stripOpt(a.typ)) && strArgSnap(m, p) {
+			a = f.strSnap(a)
+		} else if holdsStrBuf(a.typ) && strArgSnap(m, p) {
+			f.strSnapOK++
+			defer func() { f.strSnapOK-- }()
+		}
 		codes = append(codes, f.coerceArg(an, a, p, env))
 	}
 	for _, p := range m.Params {
@@ -577,8 +586,18 @@ func (f *fctx) genRestArgs(n parser.Node, p Param, env map[string]Type, args []p
 		f.noteUse(p, an, a.typ)
 		f.noteRestPos(p, an, len(codes), a.typ)
 		f.noteAnyRest(p, an, a.typ)
+		held := holdsStrBuf(a.typ) && strArgSnap(f.strArgM, p)
+		if isStrBuf(stripOpt(a.typ)) && held {
+			a, held = f.strSnap(a), false
+		}
+		if held {
+			f.strSnapOK++
+		}
 		unify(p.Type, a.typ, env)
 		codes = append(codes, f.coerceArg(an, a, p, env))
+		if held {
+			f.strSnapOK--
+		}
 	}
 	if splats == nil {
 		return codes
@@ -904,6 +923,8 @@ func (f *fctx) selfOverload(m *Method, owner *Class, name string, recvT Type, ar
 // `@self Array[U?]` form needs elements that really are optional (Go's *U).
 func optShape(pattern, actual Type) bool {
 	switch p := pattern.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("optShape"))
 	case TOpt:
 		a, ok := actual.(TOpt)
 		return ok && optShape(p.Elem, a.Elem)

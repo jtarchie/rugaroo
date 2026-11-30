@@ -359,6 +359,9 @@ func (c *Compiler) noteArgBoxes(args []Type) {
 			continue
 		}
 		switch a.(type) {
+		case TStrBuf:
+			c.argBoxes["**StrBuf"] = true // opened to its snapshot by rbUnbox
+			continue
 		case TFunc, TAny, TVoid, TUnion: // a union is any: E? of it is a member set, not a box (decision 150)
 			continue
 		case TClass, TNil, TOpt, TTuple, TVar: // a concrete argument type: boxed below (nil is skipped there)

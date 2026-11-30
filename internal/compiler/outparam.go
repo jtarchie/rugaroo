@@ -194,7 +194,7 @@ func (f *fctx) outArgs(n parser.Node, m *Method, args []parser.Node, codes []str
 			continue
 		}
 		if why := f.appendWhy(lv.Name); why != "" {
-			f.proofErrorf(n, "%s appends to `%s`: Strings are immutable in rugaroo, and %s (decision 405)", m.Name, lv.Name, why)
+			f.proofErrorf(lv, n, "%s appends to `%s`: Strings are immutable in rugaroo, and %s (decision 405)", m.Name, lv.Name, why)
 		}
 		if li := f.localInfo(lv.Name); li != nil {
 			li.appended = true // its buffer goes along, so the callee appends in place
@@ -255,6 +255,8 @@ func (f *fctx) untypedOutParam(c *parser.CallNode, arg parser.Node) string {
 // mayHoldStr: a value of t may be a String (unknown types may).
 func mayHoldStr(t Type) bool {
 	switch t := stripOpt(t).(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("mayHoldStr"))
 	case TClass:
 		return t.C.RubyName == "String"
 	case TUnion:

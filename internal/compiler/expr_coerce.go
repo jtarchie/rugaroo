@@ -47,6 +47,8 @@ func (f *fctx) goTypeGuard(n parser.Node, e expr, to Type) string {
 		return e.code
 	}
 	switch t := to.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("goTypeGuard"))
 	case TVar:
 		if st, ok := f.selfType.(TVar); t.Name == "Self" && ok && st.Name == "Self" { // only inside a generic method body
 			return "any(" + e.code + ").(Self)"
@@ -93,6 +95,11 @@ func (f *fctx) coerce0(n parser.Node, e expr, to Type) string {
 	if typeEq(e.typ, to) {
 		return e.code
 	}
+	if f.c.strMut != nil && (holdsStrBuf(e.typ) || holdsStrBuf(to)) {
+		if code, ok := f.strCoerce(n, e, to); ok {
+			return code
+		}
+	}
 	f.checkProcShape(n, e, to)
 	if e.view != "" && isAny(to) {
 		return e.view // the value itself, not a converted copy
@@ -113,6 +120,8 @@ func (f *fctx) coerce0(n parser.Node, e expr, to Type) string {
 		}
 	}
 	switch to := to.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("coerce0"))
 	case TUnion:
 		return f.coerceToUnion(n, e, to)
 	case TAny:
@@ -153,6 +162,8 @@ func (f *fctx) coerceToAny(e expr) string {
 		return "nil"
 	case isOpt(e.typ):
 		switch e.typ.(TOpt).Elem.(type) {
+		case TStrBuf:
+			panic(strBufUnhandled("coerceToAny"))
 		case TVar, TOpt: // E? with E = T?: Opt leaves the inner box
 			return "rbUnbox(Opt(" + e.code + "))"
 		case TAny, TClass, TFunc, TNil, TTuple, TUnion, TVoid: // a plain T?: Opt boxes it below
@@ -187,6 +198,8 @@ func (f *fctx) coerceToVar(n parser.Node, e expr, to TVar) string {
 // and anything else is a compile error.
 func (f *fctx) coerceToUnion(n parser.Node, e expr, to TUnion) string {
 	switch t := e.typ.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("coerceToUnion"))
 	case TAny:
 		return f.noteConv(n, f.c.unionFn(to)+"("+e.code+")")
 	case TUnion:
@@ -281,6 +294,8 @@ func (f *fctx) instantiationMember(t Type, u TUnion) Type {
 // the target is a union, which coerceToUnion handles.
 func (f *fctx) coerceFromUnion(n parser.Node, e expr, u TUnion, to Type) (string, bool) {
 	switch to := to.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("coerceFromUnion"))
 	case TUnion:
 		return "", false
 	case TAny, TVar, TNil: // nil is an any too: a local first typed nil takes the value as it is, as for T?
@@ -537,6 +552,8 @@ func sameButUntyped(a, b Type) bool {
 		return true
 	}
 	switch a := a.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("sameButUntyped"))
 	case TClass:
 		b, ok := b.(TClass)
 		if !ok || a.C != b.C || len(a.Args) != len(b.Args) {
@@ -598,6 +615,8 @@ func (f *fctx) implicitConv(n parser.Node, e expr, to TClass) (string, bool) {
 // structValued: t's Go values are interfaces of struct classes (a class, a union of classes, a class object) or nil.
 func structValued(t Type) bool {
 	switch t := t.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("structValued"))
 	case TNil:
 		return true
 	case TClass:

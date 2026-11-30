@@ -84,13 +84,15 @@ type Compiler struct {
 	topDefList            []*Method
 	verbatim              []verbatim
 	mainStmts             []parser.Node
-	classStmts            []*classStmt     // class/module body statements that run at load time (decision 166)
-	classBodyLits         []classBodyLit   // unannotated class-body `@x = 1`s, declared after discovery if still untyped (decision 383)
-	bodyGroup             *classStmt       // collecting a class body with locals: its statements, as one unit (decision 170)
-	mainFile              *File            // the first user file: $0, and the generated header
-	userFiles             []*File          // in load order
-	loadCode              map[*File]string // a required file's top level, generated, for the loadFile that splices it
-	required              map[*File]bool   // user files require_relative loaded: they run where required, not as a top level of their own
+	classStmts            []*classStmt      // class/module body statements that run at load time (decision 166)
+	classBodyLits         []classBodyLit    // unannotated class-body `@x = 1`s, declared after discovery if still untyped (decision 383)
+	bodyGroup             *classStmt        // collecting a class body with locals: its statements, as one unit (decision 170)
+	mainFile              *File             // the first user file: $0, and the generated header
+	userFiles             []*File           // in load order
+	strMut                *strMutable       // the mutable Strings this compile's alias analysis chose, or nil (decision NNN)
+	strLitBufs            map[strKey]string // a frozen literal built as a *StrBuf: its package variable
+	loadCode              map[*File]string  // a required file's top level, generated, for the loadFile that splices it
+	required              map[*File]bool    // user files require_relative loaded: they run where required, not as a top level of their own
 	stmtFile              map[parser.Node]*File
 	selfTyped             map[*Class]bool // a module whose constraint names Self (decision 208)
 	files                 []*File
@@ -359,6 +361,7 @@ type compileError struct {
 	untyped bool   // a parameter inference left untyped (decision 146): a failed round's own error explains it better
 	proof   bool   // an in-place String edit the alias proof refused (decisions 382, 395, 405): no untyped retry may hide it
 	nilVeto bool   // decision 20's T? where T is expected (decision 440)
+	seed    strKey // a proof error's receiver, which the mutable-String retry starts from (decision NNN)
 }
 
 // Error is `file:line: msg`, or msg alone when there is no position.
@@ -472,6 +475,7 @@ type options struct {
 	widenRedo    int                      // final passes rerun by noteWidenPending
 	whyReport    string                   // RUGAROO_UNTYPED_REPORT: the last compile's report (emitUntypedReport)
 	droppedLazy  map[string]bool          // lazy autoload files that did not compile: left out (collectLazy)
+	strSeeds     []strKey                 // receivers whose append an earlier compile refused: the alias analysis starts from them (decision NNN)
 }
 
 // ErrInternal marks an error that is a compiler bug (a panic that was neither a compile error nor an inference request), not a fault in the user's program.
@@ -502,6 +506,27 @@ type SkippedTest struct {
 }
 
 func compileFresh(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
+	for {
+		out, err := compileFreshOnce(ctx, preludeFS, sources, opts)
+		var ce compileError
+		if !errors.As(err, &ce) || !ce.proof || ce.seed.file == "" || slices.Contains(opts.strSeeds, ce.seed) || len(opts.strSeeds) >= maxStrSeeds {
+			return out, err
+		}
+		if opts.env.Timing {
+			fmt.Fprintf(os.Stderr, "rugaroo: mutable Strings: compiling again from the append refused at %s:%d\n", ce.seed.file, ce.seed.off)
+		}
+		opts.strSeeds = append(opts.strSeeds, ce.seed)
+		if opts.seed == nil {
+			opts.infer = nil
+		}
+		opts.warnings, opts.skipped, opts.goFuncs, opts.refineIn, opts.refineOut = nil, nil, nil, nil, nil
+	}
+}
+
+// maxStrSeeds bounds the compiles one program's refused appends may cost: each adds the receiver of one refusal.
+const maxStrSeeds = 16
+
+func compileFreshOnce(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
 	for range maxInstanceRestarts {
 		opts.round, opts.inferDone = false, opts.cacheHit
 		out, err := compileOnce(ctx, preludeFS, sources, opts)
@@ -949,6 +974,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	}
 	c.makeInstances(&opts.instances, opts.instAt)
 	c.nameGo()
+	c.strFlowRun(opts.strSeeds)
 	c.link(ctx)
 	c.checkAbstractIncludes()
 	c.guardConsts() // before any body is typed: defined?(X) on a guarded constant is String?

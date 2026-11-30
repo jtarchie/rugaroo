@@ -237,6 +237,8 @@ func (f *fctx) constMissing(n parser.Node) string {
 // metaOfType returns the metaclass a receiver type denotes, if any.
 func (f *fctx) metaOfType(t Type) *Class {
 	switch t := t.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("metaOfType"))
 	case TClass:
 		if t.C.metaOf != nil {
 			return t.C
@@ -256,6 +258,8 @@ func (f *fctx) metaOfType(t Type) *Class {
 func (f *fctx) genClassOf(n parser.Node, recv expr) (expr, bool) {
 	var cls *Class
 	switch t := recv.typ.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("genClassOf"))
 	case TClass:
 		cls = t.C
 		if cls.Name == "Bignum" { // MRI's class of every integer (decision 372)

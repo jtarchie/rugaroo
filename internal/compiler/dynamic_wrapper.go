@@ -890,6 +890,8 @@ func (c *Compiler) dynArg(t Type, i int) string {
 		arg = fmt.Sprintf("rbArg(args, %d)", i)
 	}
 	switch t := t.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("dynArg"))
 	case TAny:
 		return arg
 	case TOpt:

@@ -79,6 +79,8 @@ func encodeRef(t Type) (*cachedType, error) {
 
 func encodeType(t Type) (cachedType, error) {
 	switch t := t.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("encodeType"))
 	case nil:
 		return cachedType{}, nil
 	case TClass:
@@ -575,7 +577,7 @@ func compileInferCached(ctx context.Context, preludeFS fs.FS, sources []Source, 
 		opts.warnings, opts.skipped, opts.goFuncs, opts.instRestarts, opts.widenRedo, opts.branchReads = nil, nil, nil, 0, 0, nil
 	}
 	out, err := compileFresh(ctx, preludeFS, sources, opts)
-	if err == nil {
+	if err == nil && len(opts.strSeeds) == 0 { // ponytail: a mutable-String compile keeps no inference; the output cache still answers it
 		saveInferCache(path, opts)
 	}
 	return out, err
