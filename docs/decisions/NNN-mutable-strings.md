@@ -222,7 +222,7 @@ Codegen mostly types forward on its own once the sources are `TStrBuf`. Locals a
 | a container method on `Array[String!]`/`Hash[_, String!]` | only the methods in the container table (§3.4). Any other is an error. |
 | `untyped`, `any`, a dynamic call's argument, a dyn wrapper's parameter | **error** (§4 D), the user's rule. `*StrBuf` is never boxed into a Ruby-level `any`. |
 
-**Spike: a raw `*StrBuf` in an `any` prints `#<String>`, silently.** `names = [+"a"]; rows = []; rows << names[0]; rows.each { |r| r << "!" }; puts rows.join(",")` printed `#<String>` because the element type was `String!?`, whose box `rbUnbox` opened to the bare pointer (fixed: a box of a `*StrBuf` opens recursively). The runtime's `any` readers (`rbToS`, `rbInspect`, `rbEq`, `rbHash`) have no arm for it and none fails loudly. Give `*StrBuf` the runtime's own interfaces (`ToS`, `Inspect`) so that a pointer that does reach `any` reads its current bytes, which is what MRI does with the object. **Spike (S6, §10.5): that covers printing only.** With the pointer let into `any` on purpose, 14 of 33 reads equal MRI and 9 are silently wrong (`"abc" == x`, an untyped Hash key, `case x when String`, `is_a?`, `eql?`, `hash`, `uniq`, `respond_to?`, `equal?`): they are type switches with a `case String:` arm, which no interface on `*StrBuf` reaches. Error D is the defense; the interfaces are not a second line.
+**Spike: a raw `*StrBuf` in an `any` prints `#<String>`, silently.** `names = [+"a"]; rows = []; rows << names[0]; rows.each { |r| r << "!" }; puts rows.join(",")` printed `#<String>` because the element type was `String!?`, whose box `rbUnbox` opened to the bare pointer (fixed: a box of a `*StrBuf` opens recursively). The runtime's `any` readers (`rbToS`, `rbInspect`, `rbEq`, `rbHash`) have no arm for it and none fails loudly. Give `*StrBuf` the runtime's own interfaces (`ToS`, `Inspect`) so that a pointer that does reach `any` reads its current bytes, which is what MRI does with the object. **Spike (S6, §10.5): the interfaces add nothing, and a leak is not a read.** With the pointer let into `any` on purpose, 14 of 33 reads equal MRI, with or without `ToS` and `Inspect` on `*StrBuf` (`rbUnbox`'s arm already opens it for `rbToS`, `rbInspect`, `rbEq`), and 9 are silently wrong (`"abc" == x`, an untyped Hash key, `case x when String`, `is_a?`, `eql?`, `hash`, `uniq`, `respond_to?`, `equal?`): they are type switches with a `case String:` arm, which no interface on `*StrBuf` reaches. Error D is the defense; there is no second line.
 
 **`rbUnbox` gets a `*StrBuf` arm only inside container helpers.** The generic helpers in the container table (`join`, `inspect`, `include?`, `==`, `hash`, `sort`, `uniq`) box `E` into `any` internally and switch on `String`. The compiler-emitted `rbUnbox` (`emit_generics.go` `emitBoxes`) gains `case *StrBuf: return v.str()`, but **only when `c.strMut` is non-empty**, so every other program's `rbUnbox` stays byte-identical. A helper that switches on `any(e)` without `rbUnbox` would miss the arm. It is therefore listed in the container table only after its own test against MRI on `Array[*StrBuf]`.
 
@@ -235,9 +235,13 @@ A prelude `%x{}` method with a `String` parameter receives `x.str()`. That is MR
 
 **Spike (S6, §10.2): `TestStrBufKeepers` does not work; drop it.** Go's escape analysis answers "may the bytes outlive the call", and the question is "does MRI keep the object". The two differ both ways. `StringIO.new(s)`, the first keeper this section names, is reported as not leaking, because the Go body copies the bytes; `String#size`, `upcase` and `to_i` are reported as leaking to the heap. Of 1,637 String parameters of prelude methods, 1,248 (76%) are flagged. The path named above cannot work at all: the stubs have `panic(0)` bodies, and `%x{}` bodies are not in `prelude/go`. Keepers come from MRI instead (§3.3's generator, extended to arguments), and a Go-bodied method outside the allow list stays refused. `Thread#name=` is not a keeper: MRI stores a frozen copy.
 
-**Spike (S6, §10.1): the walk is built, and it answers for rugaroo's body, not for MRI.** That is the right question for a gem (MRI runs the same Ruby) and the wrong one for the prelude, whose Ruby is rugaroo's own: `String#chomp` in the prelude returns `self` when `$/` is nil and MRI returns a new String, so the walk calls it a keeper; a prelude method that copies where MRI keeps would be called a reader. For the prelude the walk may only *refuse*; what may take a snapshot there is MRI's table plus the allow list. Two holes a "read-only parameter" rule has, both found by reading the walk's answers and closed:
+**Spike (S6, §10.1): the walk is built, and it answers for rugaroo's body, not for MRI.** That is the right question for a gem (MRI runs the same Ruby) and the wrong one for the prelude, whose Ruby is rugaroo's own: `String#chomp` in the prelude returns `self` when `$/` is nil and MRI returns a new String, so the walk calls it a keeper; a prelude method that copies where MRI keeps would be called a reader. For the prelude the walk may only *refuse*; what may take a snapshot there is MRI's table plus the allow list. "A parameter it only reads" also needs more words than the paragraph above has. Each of these compiled and lost an append, or would have, until it was closed:
 - a rest parameter (`*xs`) is an Array of the arguments, so `xs[0]`, `xs.each { |x| ... }` hand out the argument itself (`Hash.[]` stored it);
-- the rule reads the parameter as a String. A *container* of mutable Strings passed to the same parameter (`assert_equal(rows, ...)`) is not covered by it: `p.each { |x| keep(x) }` is a read of a String and a keep of an element.
+- the rule reads the parameter as a String. A *container* of mutable Strings passed to the same parameter (`assert_equal(rows, ...)`) is not covered by it: `p.each { |x| keep(x) }` is a read of a String and a keep of an element;
+- **overrides**: `def via(s) = width(s)` is a reader only if every `width` that can run there is. A subclass's `width` that stores its argument printed stale text. The answer for a call on self is the worst over the callee and every override of it;
+- `p(s)` and `pp(s)` are the argument itself when their value is used;
+- a block: `map { s.size }` is a read only if `map` runs the block before it returns. On self or an untyped receiver it may be a method that stores the block (`Rack::Builder#map` does). The walk trusts a block only on the parameter itself or a literal;
+- a computed receiver: `(t || s) << x` appends to the parameter.
 
 ### 3.3 Methods that return their receiver or argument
 
@@ -256,10 +260,11 @@ On an M value, each is the edge `receiver -> result`, so the result is the `*Str
 A method that is neither in the table nor walked yields a plain String: a new object, as MRI's are. Sample arguments may miss a case that only returns self for some inputs (`+@` when unfrozen). The check mode (§5) is the second line.
 
 **Spike (S6, §10.3): built, and it found what the hand list missed.** `scripts/gen-strbuf-selfreturns` probes 582 public methods of String, Symbol, Integer, Float, Regexp and MatchData under MRI 4.0.9 (about 4 s of CPU) and writes `internal/compiler/strbuf_selfreturns.go`; `TestStrBufSelfReturns` fails when it is stale. Changes to the text above:
-- **Arguments, not only receivers.** `"a,b".partition(sep)[1]` is `sep`, `"a".clamp(lo, hi)` is `lo` or `hi`, a blockless `"a".upto(last)` keeps `last` in its Enumerator. The table has two halves: `strRecvKept` (98 entries) and `strArgKept` (18).
+- **Arguments, not only receivers.** `"a,b".partition(sep)[1]` is `sep`, `"a".clamp(lo, hi)` is `lo` or `hi`, a blockless `"a".upto(last)` keeps `last` in its Enumerator. The table has two halves: `strRecvKept` (88 entries) and `strArgKept` (18).
 - **Keeping, not only returning.** The probe also asks `ObjectSpace.reachable_objects_from(result)`, which finds the Enumerators (`each_char`, `gsub(pat)`, `upto`) and `lines(nil)`, whose Array holds the receiver.
 - **Keyed by name and argument count, blockless, unfrozen receiver.** `gsub/1` keeps (an Enumerator), `gsub/2` does not. A block on a mutable String is already error I. A frozen receiver cannot lose an append, so a hit seen only there (`match` on a frozen String keeps it in the MatchData) is left out: identity alone differs, as for a frozen Hash key (§8, 7).
 - **Inherited methods.** `clamp` belongs to Comparable; "String, Kernel and Object" must read "every public method the class answers".
+- **Every path that calls a String method must ask the table.** `rows.map(&:capitalize)` goes through `genMethodCall0`, not `strBufCall`, with its own hand list: it was silent until the table was asked there too.
 - **`"".capitalize` is the receiver itself** in MRI 4.0.9 (only for the empty String). The table refuses `capitalize` on a mutable String for that one input. A sampled probe finds such cases only if a sample hits them; the check mode (§5) stays the second line.
 
 ### 3.4 The container table (v1)
@@ -409,7 +414,7 @@ Each slice lands green and is tested on its own. ~~Sizes are working days for on
 7. **S7: the check mode and stress lane, the rest of the error txtar, docs, and the numbers (3 d).** gen-compare over everything, both benchmarks timed, TestCompileCost.
 8. **Separately, if the user agrees (open question 1, 0.5 d):** `<<`/`concat` take an untyped argument as `+` already does. This unblocks `bm_template_render` as written.
 
-The total is about 4-5 weeks. That is in the research's 4-6 week range, and the walk will have follow-up bugs, as spinel's did.
+~~The total is about 4-5 weeks. That is in the research's 4-6 week range~~ (a guess; see §10.7), and the walk will have follow-up bugs, as spinel's did.
 
 ## 8. Open questions for the user
 
@@ -490,7 +495,7 @@ About 1,600 lines in three new files plus 350 in existing ones, on top of a75e47
 3. **S cuts are late reads (§2.4).** Pointer first, snapshot when the reader runs. Decision 489's pinning must know.
 4. **No W2 in v1 (§2.4).** One class: every origin of an M place is fresh or an error.
 5. **Where `String!` may be a type argument (§2.6).** Array's E and Hash's V only, checked in one place. S4 lists every key position.
-6. **`*StrBuf` reads correctly from `any` (§3.1)**, by the runtime's own interfaces, so a leak is a read, not `#<String>`. *S6 spike: only for printing; see §10.5.*
+6. **`*StrBuf` reads correctly from `any` (§3.1)**, by the runtime's own interfaces, so a leak is a read, not `#<String>`. *S6 spike: dropped. The interfaces change none of 33 leaked reads; see §10.5.*
 7. **W1 from resolved callees**, not names (the 382 hole above).
 8. **Flavor errors only in the emitting pass.** Locals are typed by an analysis pass that starts from untyped containers; an error there stops the pass before `rows` is found to be `Array[String!]`.
 9. **§2.6 is incomplete**: container-typed parameters (built), annotated locals, globals and returns, and `yield` positions (not built; they fail closed).
@@ -530,10 +535,10 @@ Each compile here is rounds plus a final pass, and the retry throws the first co
 ### 9.6 Not built, so not covered by the verdict
 
 - Ivars and attributes (S4), so `bm_template_render` was not tried.
-- The prelude boundary (S6). The spike's S1 rule is an allow list by owner class (String, Symbol, Integer, Float, Regexp, MatchData, Comparable, a few Kernel and Object readers, minitest assertions). `TestStrBufKeepers`, the walk of Ruby-bodied prelude and gem methods, and the generated self-return table are untested ideas. The deny list of self-returners is by hand; `clamp` is one a hand list misses.
+- *(Since spiked: §10.)* The prelude boundary (S6). The spike's S1 rule is an allow list by owner class (String, Symbol, Integer, Float, Regexp, MatchData, Comparable, a few Kernel and Object readers, minitest assertions). `TestStrBufKeepers`, the walk of Ruby-bodied prelude and gem methods, and the generated self-return table are untested ideas. The deny list of self-returners is by hand; `clamp` is one a hand list misses.
 - The check mode and the stress lane (S7).
 - Nil-able locals (`s = nil; s ||= +""`), unions, tuples, `E?` as a leaf, `yield` positions, annotated places other than parameters: all fail closed.
-- Gems. No gem program was compiled with a mutable String in it.
+- *(Since spiked: §10.4.)* Gems. No gem program was compiled with a mutable String in it.
 
 ### 9.7 Slices and estimates, revised
 
@@ -556,13 +561,13 @@ Each compile here is rounds plus a final pass, and the retry throws the first co
 
 **Verdict for S6: viable with changes.** The boundary can be made fail closed, and a mutable String passed to gem code that only reads it now compiles and equals MRI. Two of the design's three mechanical ideas did not survive: escape analysis cannot find keepers (§10.2), and the runtime's interfaces do not make a leaked pointer safe (§10.5). The third, asking MRI, works better than designed and found four silent mismatches in the first spike (§10.3). The walk works on gems and is the wrong tool for the prelude (§10.1).
 
-Built on top of 88228853 (781 lines of compiler, script and runtime; 91 of tests):
+Built on top of 88228853 (858 lines of compiler and script; 97 of tests):
 - `scripts/gen-strbuf-selfreturns` and its table `internal/compiler/strbuf_selfreturns.go`, checked by `TestStrBufSelfReturns`.
 - `internal/compiler/strwalk.go`: the walk of §3.2, one memoized answer per (method, parameter): read, keeps, unknown, or Go body.
-- `strArgRule`: MRI's table, then the walk, then the first spike's allow list.
+- `strArgRule`: MRI's table refuses first; then a gem method is decided by the walk, and a prelude method by the first spike's allow list, where the walk can only refuse.
 - `RUGAROO_STRBUF_REPORT=file`: every String or untyped parameter of the library methods compiled in, with the walk's answer, and every library callee a mutable String reached.
 - `RUGAROO_STRBUF_LEAK=1`, a measuring switch that lets a `*StrBuf` box into untyped (§10.5).
-- Tests: `testdata/run/strbuf_gem_output.rb` with its gem `testdata/run/strbuf_gem/`, three cases in `testdata/errors/strbuf.txtar`.
+- Tests: `testdata/run/strbuf_gem_output.rb` with its gem `testdata/run/strbuf_gem/`, four cases in `testdata/errors/strbuf.txtar`.
 
 ### 10.1 Decision 1, the walk of Ruby bodies: held for gems, changed for the prelude
 
@@ -570,25 +575,29 @@ The walk ran over the whole prelude (every library required, 1,248 methods with 
 
 | answer | parameters | |
 |---|---:|---|
-| Go body (`%x{}`), the walk sees nothing | 818 | 48% |
-| read only | 130 | 8% |
-| keeps (stored, returned, appended to, passed to a keeper) | 239 | 14% |
-| unknown | 509 | 30% |
+| Go body (`%x{}`), the walk sees nothing | 807 | 48% |
+| read only | 105 | 6% |
+| keeps (stored, returned, appended to, passed to a keeper) | 237 | 14% |
+| unknown | 547 | 32% |
 
-Of the 509 unknown, 289 are "passed to a method on a receiver the walk does not type": the walk is syntactic and resolves only calls on self. 41 are a parameter captured by a lambda (minitest's lazy failure message, `-> { diff(exp, act) }`), 8 a method that yields.
+Of the 547 unknown, 320 are "passed to a method on a receiver the walk does not type": the walk is syntactic and resolves only calls on self. 94 are a rest parameter's elements, 78 a parameter captured by a lambda (minitest's lazy failure message, `-> { diff(exp, act) }`), 28 a read inside a block the callee may keep, 8 an override with other parameters, 3 a method that yields, 16 other.
 
 **What a realistic program's mutable String reaches.** In `testdata/run/strbuf_output.rb` (105 cases) it reaches 51 distinct library (method, parameter) pairs:
 - 39 as the receiver of a String method: 32 Go bodies, 6 Ruby bodies the walk calls readers, 1 it calls a keeper (`chomp`, below);
 - 12 as an argument: 9 Go bodies on the allow list, and 3 (`puts`, `print`, `p`) where the allow list overrides the walk, which refuses their rest parameter;
 - none where the walk alone decided.
 
+Six more are container methods' type-variable parameters (`Array#<<`, `push`, `Hash#[]=`, ...), which the container table decides, not this rule.
+
 In `testdata/test/strbuf_test.rb` the one Ruby-bodied callee is a minitest assertion, also refused by the walk (the lambda) and passed by the allow list. So for the prelude the walk decides nothing a program needs today: three quarters of what is reached is Go, and the Ruby-bodied readers that matter are the ones a syntactic walk cannot prove.
 
 **The walk answers for the body it reads.** `String#chomp` in the prelude is `return self if rs.nil?`; MRI's returns a new String. The walk says keeper; MRI says reader. For a receiver that is harmless (a prelude body returning `self` returns the snapshot, a new String, as MRI's is), so the receiver side is decided by MRI's table and the walk's answer there is only reported. The opposite error is possible by construction: a prelude body that copies where MRI keeps reads as a reader. None was found in 34 read verdicts checked by hand (25 drawn at random, 9 constructors and setters), but the prelude is not written to mirror MRI's identity, so the walk may refuse there and never permit.
 
-**Two holes in "a parameter it only reads"**, found by reading the read verdicts and closed (§3.2): a rest parameter's elements (`Hash.[]` was called a reader), and a container of mutable Strings passed where the proof is about a String.
+**The allow list against the walk.** Of the 244 prelude parameters the allow list lets a snapshot into, 130 are Go bodies, 14 the walk also calls readers, 96 it cannot follow, and 4 it calls keepers (`Kernel#printf`'s arguments, the capture name of `str[re, name]` three times). None of the 4 is a keeper in MRI; the walk reads `case n` and a splat as passing on.
 
-**Changed:** in the prelude, a snapshot is allowed by MRI's table and the allow list; the walk only refuses. In gems the walk decides (§10.4).
+**Six holes in "a parameter it only reads"**, closed (§3.2). Two were found by reading the read verdicts: a rest parameter's elements (`Hash.[]` was called a reader), and a container of mutable Strings passed where the proof is about a String. Four were found by review after the first version passed its tests, three of them silent when run: an override of a callee, `p`'s value, a block on a receiver that keeps it, and a computed receiver. The walk is 500 lines and had six soundness holes in a day; that is its real cost, and why it only refuses in the prelude.
+
+**Changed:** in the prelude, a snapshot is allowed by the allow list where MRI's table does not refuse; the walk is reported, and it permits nothing. In gems the walk decides (§10.4).
 
 ### 10.2 Decision 2, keepers from Go escape analysis: broke
 
@@ -605,7 +614,7 @@ Tried as designed and in the one form that can work. As designed (`go vet -tags 
 - **Why.** Escape analysis follows Go's bytes. A snapshot's bytes never change, so keeping them is harmless; what matters is whether MRI keeps the *object*, which the Go body does not say.
 - Of the keepers §3.2 lists, `Thread#name=` is not one: MRI stores a frozen copy (`t.name = s; s << "b"; t.name` is the old text).
 
-**Replaced by:** MRI's table for the classes probed (§10.3), and the allow list for every other Go body: 818 parameters in 650 methods of 100 classes are Go-bodied, 121 of them in the seven allowed owner classes, and the rest are refused until someone adds the method with its test. That is fail closed and is sized in §10.7.
+**Replaced by:** MRI's table for the classes probed (§10.3), and the allow list for every other Go body: 807 parameters in 640 methods of 100 classes are Go-bodied, 130 of them on the allow list, and the rest are refused until someone adds the method with its test. That is fail closed and is sized in §10.7.
 
 ### 10.3 Decision 3, the self-return table from MRI: held, and widened
 
@@ -625,7 +634,9 @@ For a mutable String as an **argument** the design had no table. MRI names 12 me
 
 `partition` was found by hand in the same hours on the other branch; the other two were not. `"a".clamp(buf, "z")` was already refused by an unrelated check.
 
-**What the probe cannot do.** It samples: a method that returns its receiver only for an input no sample has is missed (`capitalize` was caught only because the empty String is a sample). It covers six classes; `Kernel#String(x)`, `Array(x)` and the keeper classes (StringIO, Exception) are not probed.
+A fourth, `rows.map(&:capitalize)`, took another path to the same method and stayed silent until the table was asked there (§3.3).
+
+**What the probe cannot do.** It samples: a method that returns its receiver only for an input no sample has is missed (`capitalize` was caught only because the empty String is a sample). It covers six classes; `Kernel#String(x)`, `Array(x)` and the keeper classes (StringIO, Exception) are not probed. Six calls loop forever and are cut by a 0.5 s timeout; with 5 s the table is the same.
 
 ### 10.4 Decision 4, gems: held
 
@@ -642,35 +653,35 @@ A fixture gem (`testdata/run/strbuf_gem/sb_gem.rb`, compiled with `-gem`) with e
 | `echo(s)` | `s` | compile error |
 | `add_tail(s)` | `s << "-tail"` | compile error (decision 405's own check) |
 
-Before this slice all eight were errors. The four read-only ones are the committed test; the four errors were run by hand (TestErrors compiles one file, with no gem).
+Before this slice all eight were errors (checked with a compiler built at 88228853). The four read-only ones are the committed test; the four errors were run by hand (TestErrors compiles one file, with no gem). So were four attacks on the walk, all compile errors now: a subclass overriding `width` to store its argument and called through `via` (**silent before the fix**: MRI `"ab?"`, rugaroo `"ab"`), `def dbg(s) = p(s)` (silent before), a block given to a `map` that stores it (silent before), and `(t || s) << "x"`.
 
 **Real gems.** The walk over each gem's methods as the examples compile them:
 
 | gem (example) | String or untyped parameters | read | keeps | unknown |
 |---|---:|---:|---:|---:|
-| kramdown (123) | 160 | 49 | 39 | 72 |
-| liquid (124) | 372 | 92 | 101 | 178 |
-| cuba and rack (116) | 117 | 21 | 33 | 61 |
+| kramdown (123) | 160 | 46 | 36 | 78 |
+| liquid (124) | 372 | 83 | 101 | 188 |
+| cuba and rack (116) | 117 | 20 | 33 | 62 (and 2 Go bodies) |
 | pairing_heap (120) | 28 | 1 | 24 | 3 |
-| total | 677 | 163 (24%) | 197 (29%) | 315 (47%) |
+| total | 677 | 150 (22%) | 194 (29%) | 331 (49%) |
 
-Three in four gem parameters refuse a mutable String, and the entry points are among them:
+Nearly four in five gem parameters refuse a mutable String, and the entry points are among them:
 - `Kramdown::Document.new(buf)` is a compile error (the source is passed to a parser the walk does not type); `Kramdown::Document.new(buf.dup)` compiles and prints MRI's HTML.
 - `Liquid::Template.parse(buf)` is a compile error; `parse(buf.dup)` equals MRI.
 - `template.render({ "name" => buf })` is a compile error: a Hash holding a mutable String into an untyped parameter.
 - liquid's filters read `input.to_s.upcase`. Until the walk learned that `p.to_s` of a String is `p`, nearly all 48 `input` parameters were refused; 18 are readers now, 5 keep, 25 are unknown (passed to `Utils.to_number`, a call on a constant).
 
-So for plausible user code, a mutable String handed to kramdown or liquid means writing `.dup` at the call. That is correct and loud, and it is what §3.2 chose over decision 405's copy path. Two things to fix before it ships: the message is the generic "mutable String flow not followed ... annotate it to take both", not code K's text naming the gem method; and a typed walk (callees from the recorded graph, §2.3 step 1) would turn most of the 315 unknown into an answer.
+So for plausible user code, a mutable String handed to kramdown or liquid means writing `.dup` at the call. That is correct and loud, and it is what §3.2 chose over decision 405's copy path. Two things to fix before it ships: the message is the generic "mutable String flow not followed ... annotate it to take both", not code K's text naming the gem method; and a typed walk (callees from the recorded graph, §2.3 step 1) would turn most of the 331 unknown into an answer.
 
 ### 10.5 Decision 5, the runtime's `any` readers: broke
 
-`*StrBuf` got `ToS` and `Inspect`. Then, with `RUGAROO_STRBUF_LEAK=1` letting `x = buf #: untyped` box the bare pointer, 33 reads of `x`:
+With `RUGAROO_STRBUF_LEAK=1` letting `x = buf #: untyped` box the bare pointer, 33 reads of `x`, run twice: with `ToS` and `Inspect` added to `*StrBuf`, and without. The two runs are identical:
 
 - **14 equal MRI:** `puts`, `p`, `inspect`, interpolation, `format`, `to_s`, `x == "abc"`, `nil?`, `[x].include?`, `"abcd".start_with?(x)`, `sort`, `join`, `[x, x].uniq`, and `p x` after a later append (the pointer reads the current bytes, as MRI does).
 - **9 silently wrong:** `"abc" == x` (false), an untyped Hash key (`h[x] = 1; h["abc"]` is nil), `case x when String` (falls to `else`), `x.is_a?(String)` (false), `x.eql?("abc")`, `x.hash`, `["abc", x].uniq.size` (2), `x.respond_to?(:upcase)` (false), `x.equal?(buf)` (false).
 - **10 raise NoMethodError:** every dynamic call (`x.size`, `x.upcase`, `x + "z"`, `x.class`, `x.dup`, ...). Loud.
 
-The 14 work because `rbToS`, `rbInspect`, `rbEq` and `rbCmp` open their operand with `rbUnbox` first, which has the `*StrBuf` arm. Everything else is a type switch with a `case String:` arm: 35 in `prelude/go` and 220 in an unpruned generated program, plus every dynamic dispatcher. No method on `*StrBuf` reaches those. So a leak is not "a read"; it is wrong answers. Error D at `coerce` is the only defense, and §5 must not count the interfaces as a second one. The two methods stay (they cost nothing and make the commonest leak print right).
+The 14 work because `rbToS`, `rbInspect`, `rbEq` and `rbCmp` open their operand with `rbUnbox` first, which has the `*StrBuf` arm. Everything else is a type switch with a `case String:` arm: 35 in `prelude/go` and 220 in an unpruned generated program, plus every dynamic dispatcher. No method on `*StrBuf` reaches those. So the interfaces change nothing, and a leak is not "a read": it is wrong answers. Error D at `coerce` is the only defense. The two methods were removed again.
 
 ### 10.6 Decision 6, the 50 `TStrBuf` arms that raise an internal error
 
@@ -691,10 +702,10 @@ What S1-S3 cost, counted from the diff a75e474f..88228853: 1,972 lines of compil
 
 | slice | counted | not built |
 |---|---|---|
-| **S1-S3 leftovers** | 4 open silent mismatches (3 from W2 views, 1 Hash-literal key read early); 2 lint findings above the complexity limit (`genArgs`, `strBufCall`) | drop W2 (delete, not add); the seed pre-scan (§9.3, 2) |
+| **S1-S3 leftovers** | 4 open silent mismatches (3 from W2 views, 1 Hash-literal key read early); 14 lint findings in the first spike's code (complexity limits in `genArgs`, `strBufCall`, `genCall0` and `strflow.go`) | drop W2 (delete, not add); the seed pre-scan (§9.3, 2) |
 | **S4 ivars, attributes** | 7 of 7 ivar and attribute programs are compile errors today (none wrong); 1 nil-able local raises NoMethodError at run time; 7 of §6's 23 listed tests are missing and 6 of them are S4's | an ivar place in `strflow.go` (it has none): 5 Prism node kinds (`@x` read, write, `\|\|=`, `&&=`, op-assign) and 3 macros (`attr_reader`, `attr_writer`, `attr_accessor`); `discoverIvars` typing; 1 switch arm (`emitIvarList`); the nil-able `String!?` leaf rule, 4 functions (§2.6); `bm_template_render`. *Extrapolated:* one new place kind, about one slice at the rate above |
 | **S5 Hash, replace/clear, dup, frozen** | built in the first spike: 5 of its 6 listed tests exist and pass | 1 open mismatch (the Hash-literal key); 1 test file (`strbuf_frozen_test.rb` as a minitest) |
-| **S6 prelude and gems** | built here: 781 lines, the table (116 entries from 582 methods), the walk, 4 tests | code K's two message texts; a gem error case in TestErrors (it has no `# gem:` support); the probe for Kernel functions and keeper classes; Go-bodied methods outside the allow list, **demand driven**: 818 parameters in 650 methods of 100 classes exist, 121 are allowed, each further method is one table row and one test; the typed walk for gems (315 unknown parameters in 4 gems) |
+| **S6 prelude and gems** | built here: 858 lines, the table (106 entries from 582 methods), the walk, 5 tests | code K's two message texts; a gem error case in TestErrors (it has no `# gem:` support); the probe for Kernel functions and keeper classes; Go-bodied methods outside the allow list, **demand driven**: 807 Go-bodied parameters in 640 methods of 100 classes exist, 130 are allowed, each further method is one table row and one test; the typed walk for gems (331 unknown parameters in 4 gems) |
 | **S7 check mode, stress lane, errors, docs** | 31 switch arms (13 one-line, 11 error texts, 7 real, §10.6); 11 of §6's 18 listed error cases have no case under any name (constant, global, Struct member, gem append, union, tuple, blockless enumerator, `to_s` override, `setbyte`, warnings-only, dynamically reached parameter) | check mode: 3 parts (report, compile-time checks, run-time checks), 0 built; stress lane, 0 built; docs: 5 files (support.md, README, decisions 58, 382, 405) |
 
 No calendar estimate is given: the one rate measured is lines per slice of a spike that skipped lint, error texts and the check mode, and it does not transfer to the parts that are mostly lists and tests.
@@ -703,6 +714,6 @@ No calendar estimate is given: the one rate measured is lines per slice of a spi
 
 **Compile cost.** `RUGAROO_COST=1 go test -run TestCompileCost`: functions, instantiations and archive size are the same as §9.4's (005_word_count 2,108 / 984 / 4 MB; 064_observable 7,805 / 2,543 / 17 MB; 116_cuba_web 29,970 / 9,828 / 68 MB).
 
-**Byte-identical Go.** `scripts/gen-compare OLD NEW --spinel ... -j 2`, OLD at a75e474f and NEW at 17e656a8: **356 inputs, 351 the same (2 fail on both), 0 different, 0 newly failing, 5 newly compiling** (`bm_csv_build` and the four mutable-String test files, one of them this slice's gem test), in 290 s. `prelude/go/strbuf.go`'s two new methods and the generated table reach no program that names no `StrBuf`.
+**Byte-identical Go.** `scripts/gen-compare OLD NEW --spinel ... -j 2`, OLD at a75e474f and NEW at 7abbea7e: **356 inputs, 351 the same (2 fail on both), 0 different, 0 newly failing, 5 newly compiling** (`bm_csv_build` and the four mutable-String test files, one of them this slice's gem test), in 254 s. The compile-cost run above was at 17e656a8; the Go it measures is the same at 7abbea7e, by this comparison.
 
-**Tests.** `go test ./internal/...`, `TestErrors`, `TestRun` for `strbuf_`, `string_` and `gem_`, `TestMinitest/strbuf`, `TestPreludeGo` and `TestStrBufSelfReturns` pass. The full suite was not run.
+**Tests.** `go test ./internal/...`, `TestErrors`, `TestRun` for `strbuf_`, `string_` and `gem_`, `TestMinitest/strbuf`, `TestPreludeGo` and `TestStrBufSelfReturns` pass (`go test ./internal/...` and the whole of `TestErrors` at 17e656a8, the rest at 7abbea7e). The full suite was not run.
