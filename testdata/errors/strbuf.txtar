@@ -211,3 +211,9 @@ al = buf
 t = "a".clamp(buf, "z")
 al << "x"
 p t
+-- strbuf_mri_recv_symbol_proc.rb --
+# error: capitalize on a mutable String (decision NNN) is not supported here
+rows = [+"a", +""]
+cs = rows.map(&:capitalize)
+rows.each { |r| r << "x" }
+p cs

@@ -170,12 +170,18 @@ func (f *fctx) strArgRule(m *Method, p Param) (bool, string) {
 	if strArgKept[f.strArgShape] != "" || strArgReturned[m.Name] {
 		return false, "refused: MRI keeps or returns the argument"
 	}
-	v := f.c.strParamUse(m, p.Name)
+	v := strVerdict{strUseUnknown, "a rest or keyword parameter"}
+	if i := strParamIndex(m, p.Name); i >= 0 {
+		v = f.c.strFamilyUse(m, i)
+	}
 	hand := m.File.isPrelude() && strArgHand(m)
 	switch v.use {
 	case strUseRead:
 		if hand {
 			return true, "snapshot: walk and hand list"
+		}
+		if m.File.isPrelude() { // the prelude's body is rugaroo's, not MRI's: there the walk may refuse, never permit (decision NNN, §10.1)
+			return false, "refused: a prelude reader outside the hand list"
 		}
 		return true, "snapshot: walk only"
 	case strUseGo:

@@ -109,8 +109,3 @@ func rbStrBufNN(x **StrBuf, name string) *StrBuf {
 	}
 	return *x
 }
-
-// ToS and Inspect are the runtime's own interfaces (rbToS, rbInspect): a pointer that reaches untyped reads its current bytes, as MRI reads the object.
-func (x *StrBuf) ToS() String { return x.str() }
-
-func (x *StrBuf) Inspect() String { return String.Inspect(x.str()) }

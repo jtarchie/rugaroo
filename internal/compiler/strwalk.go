@@ -73,6 +73,71 @@ func (c *Compiler) strParamUse(m *Method, p string) strVerdict {
 	return v
 }
 
+// strFamilyUse is the worst answer among m and every method that may run in its place: an override in a subclass, or any method of the name when m's owner is a module.
+func (c *Compiler) strFamilyUse(m *Method, idx int) strVerdict {
+	if c.strByName == nil {
+		c.strByName = map[string][]*Method{}
+		for _, o := range c.allMethods() {
+			c.strByName[o.Name] = append(c.strByName[o.Name], o)
+		}
+	}
+	worst := c.strParamUse(m, strParamName(m, idx))
+	for _, o := range c.strByName[m.Name] {
+		if o == m || o.Owner == nil || m.Owner == nil || worst.use == strUseKeeps {
+			continue
+		}
+		if !m.Owner.IsModule && !o.Owner.IsModule && !o.Owner.isSubclassOf(m.Owner) {
+			continue
+		}
+		name := strParamName(o, idx)
+		if name == "" {
+			return strVerdict{strUseUnknown, fmt.Sprintf("%s#%s overrides it with other parameters", o.Owner.RubyName, o.Name)}
+		}
+		if v := c.strParamUse(o, name); v.use > worst.use {
+			worst = strVerdict{v.use, fmt.Sprintf("overridden in %s: %s", o.Owner.RubyName, v.why)}
+		}
+	}
+	return worst
+}
+
+// strParamName is m's idx-th positional parameter (-1 is self), or "" where it has none or collects several.
+func strParamName(m *Method, idx int) string {
+	if idx < 0 {
+		return strSelf
+	}
+	pos := 0
+	for _, p := range m.Params {
+		if p.Keyword || p.KwRest {
+			continue
+		}
+		if p.Rest {
+			return ""
+		}
+		if pos == idx {
+			return p.Name
+		}
+		pos++
+	}
+	return ""
+}
+
+func strParamIndex(m *Method, name string) int {
+	pos := 0
+	for _, p := range m.Params {
+		if p.Keyword || p.KwRest {
+			continue
+		}
+		if p.Name == name {
+			if p.Rest {
+				return -2
+			}
+			return pos
+		}
+		pos++
+	}
+	return -2
+}
+
 func (c *Compiler) strWalk(m *Method, p string) strVerdict {
 	body := m.Node.Body
 	if st, ok := body.(*parser.StatementsNode); ok && len(st.Body) == 1 {
@@ -204,7 +269,7 @@ func (w *strWalker) expr(n parser.Node, kept bool) {
 		}
 	case *parser.DefNode, *parser.ClassNode, *parser.ModuleNode, *parser.SingletonClassNode:
 	case *parser.CallNode:
-		w.call(x)
+		w.call(x, kept)
 	default:
 		for _, ch := range n.CompactChildNodes() {
 			w.expr(ch, true)
@@ -222,7 +287,7 @@ func (w *strWalker) mentions(n parser.Node) bool {
 }
 
 //nolint:gocyclo // the receiver, the arguments and the block each have their own rule
-func (w *strWalker) call(n *parser.CallNode) {
+func (w *strWalker) call(n *parser.CallNode, kept bool) {
 	args := callArgs(n)
 	if n.Receiver == nil && w.p != strSelf && w.m.BlockParam != "" && n.Name == "call" {
 		w.yields = true
@@ -238,7 +303,7 @@ func (w *strWalker) call(n *parser.CallNode) {
 		w.reads++
 		w.selfCall(n)
 	default:
-		w.expr(n.Receiver, false)
+		w.expr(n.Receiver, true) // `(t || s) << x`: what the receiver evaluates to may be the parameter
 	}
 	for i, a := range args {
 		if !w.is(a) {
@@ -252,6 +317,9 @@ func (w *strWalker) call(n *parser.CallNode) {
 			continue
 		}
 		w.reads++
+		if kept && n.Receiver == nil && (n.Name == "p" || n.Name == "pp") {
+			w.fail(strUseKeeps, n, "`%s(%s)` is the argument itself", n.Name, w.p)
+		}
 		w.argCall(n, i, len(args))
 	}
 	switch b := n.Block.(type) {
@@ -260,7 +328,7 @@ func (w *strWalker) call(n *parser.CallNode) {
 			w.yieldsIn(b)
 			return
 		}
-		if !strWalkIters[n.Name] {
+		if !strWalkIters[n.Name] || !w.runsBlockNow(n.Receiver) {
 			w.fail(strUseUnknown, n, "`%s` is read inside the block of %s, which may keep the block", w.p, n.Name)
 			return
 		}
@@ -271,6 +339,15 @@ func (w *strWalker) call(n *parser.CallNode) {
 		}
 		w.expr(b.Expression, true)
 	}
+}
+
+// runsBlockNow: the receiver is the parameter or a literal, so the iterator is a core one, which runs its block before it returns.
+func (w *strWalker) runsBlockNow(recv parser.Node) bool {
+	switch recv.(type) {
+	case *parser.IntegerNode, *parser.RangeNode, *parser.ArrayNode, *parser.StringNode:
+		return true
+	}
+	return recv != nil && w.is(recv)
 }
 
 // yieldsIn notes a yield inside a block that does not mention the parameter: the caller's block still runs during the call.
@@ -304,7 +381,7 @@ func (w *strWalker) selfCall(n *parser.CallNode) {
 		w.fail(strUseUnknown, n, "self calls %s, which the walk cannot resolve", n.Name)
 		return
 	}
-	if v := w.c.strParamUse(callee, strSelf); v.use != strUseRead {
+	if v := w.c.strFamilyUse(callee, -1); v.use != strUseRead {
 		w.fail(v.use, n, "self calls %s: %s", n.Name, v.why)
 	}
 }
@@ -356,20 +433,13 @@ func (w *strWalker) argCall(n *parser.CallNode, i, argc int) {
 		w.fail(strUseUnknown, n, "`%s` is passed to %s beside a splat", w.p, n.Name)
 		return
 	}
-	pos := 0
-	for _, cp := range callee.Params {
-		if cp.Keyword || cp.KwRest {
-			continue
-		}
-		if cp.Rest || pos == i {
-			if v := w.c.strParamUse(callee, cp.Name); v.use != strUseRead {
-				w.fail(v.use, n, "`%s` is passed to %s: %s", w.p, n.Name, v.why)
-			}
-			return
-		}
-		pos++
+	if strParamName(callee, i) == "" {
+		w.fail(strUseUnknown, n, "`%s` is passed to %s into a rest parameter or past its parameters", w.p, n.Name)
+		return
 	}
-	w.fail(strUseUnknown, n, "`%s` is passed to %s past its parameters", w.p, n.Name)
+	if v := w.c.strFamilyUse(callee, i); v.use != strUseRead {
+		w.fail(v.use, n, "`%s` is passed to %s: %s", w.p, n.Name, v.why)
+	}
 }
 
 // strReport prints, under RUGAROO_STRBUF_REPORT, what the walk says of every String or untyped parameter of the library methods compiled in (decision NNN, §10).
@@ -396,7 +466,11 @@ func (c *Compiler) strReport() {
 				continue
 			}
 			v := c.strParamUse(m, p.Name)
-			rows = append(rows, fmt.Sprintf("%s\t%s\t%s\t%s\t%v\t%s\t%s\t%s", origin, m.File.Name, owner, m.Name, p.Type, p.Name, v.use, v.why))
+			hand := "-"
+			if m.File.isPrelude() && strArgHand(m) {
+				hand = "hand"
+			}
+			rows = append(rows, fmt.Sprintf("%s\t%s\t%s\t%s\t%v\t%s\t%s\t%s\t%s", origin, m.File.Name, owner, m.Name, p.Type, p.Name, v.use, v.why, hand))
 		}
 		if owner == "String" || owner == "Comparable" || owner == "Kernel" || owner == "Object" {
 			v := c.strParamUse(m, strSelf)

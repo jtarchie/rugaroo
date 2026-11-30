@@ -92,6 +92,7 @@ type Compiler struct {
 	strMut                *strMutable                       // the mutable Strings this compile's alias analysis chose, or nil (decision NNN)
 	strLitBufs            map[strKey]string                 // a frozen literal built as a *StrBuf: its package variable
 	strUses               map[*Method]map[string]strVerdict // the walk's answer per library method and parameter (decision NNN, §3.2)
+	strByName             map[string][]*Method              // every method by name, for the overrides of a walked callee
 	strReached            []string                          // RUGAROO_STRBUF_REPORT: the library callees a mutable String reached
 	strCollect            *[]strKey                         // non-nil: a refused append records its receiver and the compile goes on
 	loadCode              map[*File]string                  // a required file's top level, generated, for the loadFile that splices it
