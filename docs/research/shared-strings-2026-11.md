@@ -150,3 +150,10 @@ Every patch was dry-run against freshly generated Go and reproduces the measured
 - (a) Is MRI-exact sharing for these shapes worth B's 4-6 weeks plus its silent-loss risk, or does it stay a documented limit, with spinel at 72/74 (`--union-check=runtime`)?
 - (b) Amend decision 58 as in step 2 (recommended: yes).
 - (c) The independent line-13 blocker: relax `String#<<` for an untyped argument under a run-time check flag, type mixed-value Hash literals as unions, or leave it. Both relax a user-code error. Recommended: the union typing, because it keeps types static.
+
+## 5. Follow-up: mixed-value Hash literals as unions (tried, rejected, 2026-11-30)
+
+§1's line-13 blocker (`buf << item[:title]` with `item` a `Hash[Symbol, untyped]` literal) was attempted on branch `spinel/hash-literal-union` (b7ee51ef, 5902c3c0, 6342d570; not merged):
+- **What it did.** A user Hash literal whose values are 2-4 plain classes got their union as its value type (`Hash[Symbol, Integer | String]`), and user `s << x` took `String | Integer | nil` as MRI does. The union Hash and `Hash[K, untyped]` are one Go type, so any escape to a wider view (an untyped parameter, `p h`, `assert_equal`, a sig, `**h`) or an untyped value stored into it had to make the whole program compile again without unions to stay sound.
+- **Result.** Nothing newly failed in any mode (gen-compare over examples, testdata and spinel) and the full suite passed, but `bm_template_render` only moved from line 13 to line 8 (`@out <<` through an attribute, decision 58's limit), so spinel stays at 72/74. 15 corpus programs took the recompile and emitted base's Go at about 2x `gen` time (`string_test.rb` 3.6 s -> 6.9 s): one escape anywhere drops every union.
+- **Why rejected.** A program-wide retry, an inference-cache version, escape bookkeeping and keyword-Hash/`[]=` exclusions, for no program that newly runs and a slower compile for some that do. What would help is per-key value types (`h[:title]` a String, `h[:price]` an Integer), a record type: a larger design, not started.
