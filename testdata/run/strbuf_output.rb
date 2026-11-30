@@ -488,8 +488,49 @@ def sb41_case
 end
 sb41_case
 
-# hash_value
+# group_tally
 def sb44_case
+  a = +"k"
+  b = a
+  rows = [a, +"z"]
+  rows.each { |r| r << "!" }
+  p rows.map { |r| r.size }
+  p rows.each_with_object({}) { |r, h| h[r] = r.size }
+  p b
+end
+sb44_case
+
+# hash_key
+def sb45_case
+  buf = +"a"
+  t = buf
+  h = {}
+  h[buf] = 1
+  buf << "x"
+  p h.keys
+  p h[buf]
+  p h["a"]
+  p h.key?("ax")
+  p t
+end
+sb45_case
+
+# hash_key_only
+def sb46_case
+  buf = +"a"
+  t = buf
+  h = {}
+  h[buf] = 1
+  buf << "x"
+  p h[buf], h["a"], h.key?("a"), h.size, t
+  g = { buf => 2 }
+  buf << "y"
+  p g["ax"], g[t], g.fetch("ax", 0)
+end
+sb46_case
+
+# hash_value
+def sb47_case
   buf = +"a"
   h = { k: buf }
   h[:k] << "x"
@@ -497,10 +538,10 @@ def sb44_case
   buf << "y"
   puts h[:k]
 end
-sb44_case
+sb47_case
 
 # hash_value_idx
-def sb45_case
+def sb48_case
   buf = +"a"
   h = { k: buf }
   h[:k] << "x"
@@ -511,10 +552,10 @@ def sb45_case
   h.each_value { |v| v << "!" }
   puts h[:j], buf
 end
-sb45_case
+sb48_case
 
 # heredoc
-def sb46_case
+def sb49_case
   s = +<<~T
     hello
   T
@@ -522,10 +563,10 @@ def sb46_case
   s << "world\n"
   print t
 end
-sb46_case
+sb49_case
 
 # identity
-def sb47_case
+def sb50_case
   s = +"a"
   t = s
   s << "b"
@@ -534,10 +575,19 @@ def sb47_case
   u = s.dup
   p u.object_id == s.object_id, u == s, u.eql?(s), u.hash == s.hash
 end
-sb47_case
+sb50_case
+
+# impure_before_buf
+def sb51_note(buf, x) = (buf << x).size
+def sb51_case
+  a = +"a"
+  b = a
+  puts sb51_note(a, "1"), b, sb51_note(a, "2")
+end
+sb51_case
 
 # interp
-def sb48_case
+def sb52_case
   s = +"a"
   t = s
   i = "#{s}"
@@ -546,27 +596,27 @@ def sb48_case
   j = "#{t}"
   p j.equal?(t)
 end
-sb48_case
+sb52_case
 
 # interp_mutate_inside
-def sb49_case
+def sb53_case
   s = +"a"
   t = s
   puts "#{s << "x"}#{t}"
   puts "#{t}#{s << "y"}#{t}"
 end
-sb49_case
+sb53_case
 
 # iter_array_append
-def sb50_case
+def sb54_case
   rows = [+"a", +"b"]
   rows.each_with_index { |r, i| r << i.to_s; rows[0] << "!" }
   p rows[0], rows[1]
 end
-sb50_case
+sb54_case
 
 # join_sum
-def sb51_case
+def sb55_case
   rows = [+"a", +"b"]
   rows.each { |r| r << "!" }
   puts rows.join(","), rows.sum { |r| r.size }, rows.include?("a!"), rows.index("b!")
@@ -575,10 +625,10 @@ def sb51_case
   p rows.to_s
   puts rows.inspect
 end
-sb51_case
+sb55_case
 
 # late_args
-def sb52_case
+def sb56_case
   s = +"a"
   t = s
   puts t, s << "x"
@@ -588,18 +638,18 @@ def sb52_case
   p t + (s << "d")
   p "abcd".index(t, (s << "!").size - 99)
 end
-sb52_case
+sb56_case
 
 # late_recv_string
-def sb53_case
+def sb57_case
   s = +"a"
   t = s
   p "axb".include?(t), "ax".start_with?(t, (s << "x")), [t, s << "z"].size
 end
-sb53_case
+sb57_case
 
 # local_string_opt
-def sb54_case
+def sb58_case
   rows = [+"a", +"b"]
   x = rows[0]
   y = rows.first
@@ -610,10 +660,10 @@ def sb54_case
   z = rows[5]
   p z
 end
-sb54_case
+sb58_case
 
 # loop_alias_fresh
-def sb55_case
+def sb59_case
   out = []
   prev = +""
   4.times do |i|
@@ -624,10 +674,10 @@ def sb55_case
   end
   puts out.join(" ")
 end
-sb55_case
+sb59_case
 
 # loop_rebind
-def sb56_case
+def sb60_case
   acc = []
   s = +""
   3.times do |i|
@@ -638,10 +688,10 @@ def sb56_case
   s << "?"
   puts acc[0], acc[1], acc[2]
 end
-sb56_case
+sb60_case
 
 # loop_store
-def sb57_case
+def sb61_case
   acc = []
   s = +""
   3.times do |i|
@@ -650,10 +700,10 @@ def sb57_case
   end
   puts acc[0], acc[1], acc[2]
 end
-sb57_case
+sb61_case
 
 # map_alias
-def sb58_case
+def sb62_case
   rows = [+"a", +"b"]
   same = rows.map { |r| r }
   same[0] << "1"
@@ -662,50 +712,50 @@ def sb58_case
   up[0] << "2"
   puts rows[0], up[0]
 end
-sb58_case
+sb62_case
 
 # method_append
-def sb59_add(s)
+def sb63_add(s)
   s << "!"
 end
-def sb59_case
+def sb63_case
   s = +"a"
   t = s
-  sb59_add(s)
-  sb59_add(t)
+  sb63_add(s)
+  sb63_add(t)
   p s, t
 end
-sb59_case
+sb63_case
 
 # method_append_ret
-def sb60_add(s)
+def sb64_add(s)
   s << "!"
   s
 end
-def sb60_case
+def sb64_case
   s = +"a"
-  t = sb60_add(s)
+  t = sb64_add(s)
   t << "?"
   p s, t, s.equal?(t)
 end
-sb60_case
+sb64_case
 
 # method_default_arg
-def sb61_app(s = +"d")
+def sb65_app(s = +"d")
   t = s
   s << "x"
   t
 end
-def sb61_case
-  p sb61_app
-  p sb61_app
+def sb65_case
+  p sb65_app
+  p sb65_app
   a = +"a"
-  p sb61_app(a), a
+  p sb65_app(a), a
 end
-sb61_case
+sb65_case
 
 # method_keep
-class Sb62Keeper
+class Sb66Keeper
   def initialize
     @kept = []
   end
@@ -714,70 +764,70 @@ class Sb62Keeper
   end
   def all = @kept
 end
-k = Sb62Keeper.new
+k = Sb66Keeper.new
 s = +"a"
 t = s
 k.keep(s)
 s << "b"
 p k.all, t
-def sb62_case
+def sb66_case
 end
-sb62_case
+sb66_case
 
 # method_kwarg
-def sb63_app(buf:, suffix: "x")
+def sb67_app(buf:, suffix: "x")
   buf << suffix
 end
-def sb63_case
+def sb67_case
   a = +"a"
   b = a
-  sb63_app(buf: a)
-  sb63_app(buf: b, suffix: "y")
+  sb67_app(buf: a)
+  sb67_app(buf: b, suffix: "y")
   p a, b
 end
-sb63_case
+sb67_case
 
 # method_readonly
-def sb64_show(s)
+def sb68_show(s)
   puts s
   puts s.size
 end
-def sb64_case
+def sb68_case
   s = +"a"
   t = s
   s << "b"
-  sb64_show(t)
-  sb64_show("lit")
+  sb68_show(t)
+  sb68_show("lit")
 end
-sb64_case
+sb68_case
 
 # method_return_local
-def sb65_make
+def sb69_make
   s = +"m"
   t = s
   s << "1"
   t
 end
-def sb65_case
-  x = sb65_make
+def sb69_case
+  x = sb69_make
   y = x
   x << "2"
   p x, y
 end
-sb65_case
+sb69_case
 
 # method_return_param
-def sb66_ident(s) = s
-def sb66_case
+def sb70_ident(s) = s
+def sb70_case
   a = +"a"
-  b = sb66_ident(a)
+  b = sb70_ident(a)
   a << "1"
   p b, b.equal?(a)
 end
-sb66_case
+sb70_case
 
 # mixed_382
-def sb67_case
+def sb71_case
   a = +"a"
   a << "1"
   s = +"s"
@@ -786,75 +836,75 @@ def sb67_case
   a << "3"
   p a, s, t
 end
-sb67_case
+sb71_case
 
 # mixed_405
-def sb68_fill(buf)
+def sb72_fill(buf)
   buf << "f"
 end
-def sb68_fill2(buf)
+def sb72_fill2(buf)
   buf << "g"
 end
-def sb68_case
+def sb72_case
   a = +"a"
-  sb68_fill(a)
+  sb72_fill(a)
   s = +"s"
   t = s
-  sb68_fill2(s)
-  sb68_fill(a)
+  sb72_fill2(s)
+  sb72_fill(a)
   p a, s, t
 end
-sb68_case
+sb72_case
 
 # mixed_405_min
-def sb69_fill(buf)
+def sb73_fill(buf)
   buf << "f"
 end
-def sb69_case
+def sb73_case
   a = +"a"
-  sb69_fill(a)
+  sb73_fill(a)
   s = +"s"
   t = s
-  sb69_fill(s)
-  sb69_fill(a)
+  sb73_fill(s)
+  sb73_fill(a)
   p a, s, t
 end
-sb69_case
+sb73_case
 
 # multi_assign
-def sb70_case
+def sb74_case
   a, b = +"x", +"y"
   c = a
   a << "1"
   b << "2"
   p a, b, c
 end
-sb70_case
+sb74_case
 
 # multi_assign_same
-def sb71_case
+def sb75_case
   s = +"q"
   a, b = s, s
   a << "1"
   p a, b, s
 end
-sb71_case
+sb75_case
 
 # multi_return
-def sb72_two
+def sb76_two
   a = +"a"
   b = a
   return a, b
 end
-def sb72_case
-  x, y = sb72_two
+def sb76_case
+  x, y = sb76_two
   x << "!"
   p y
 end
-sb72_case
+sb76_case
 
 # nested
-def sb73_case
+def sb77_case
   grid = [[+"a", +"b"], [+"c"]]
   grid.each { |row| row.each { |c| c << "!" } }
   puts grid[0][0], grid[0][1], grid[1][0]
@@ -862,63 +912,63 @@ def sb73_case
   x[0] << "?"
   puts grid[1][0]
 end
-sb73_case
+sb77_case
 
 # nested_method_container
-def sb74_decorate(rows)
+def sb78_decorate(rows)
   rows.each { |r| r << ";" }
 end
-def sb74_build
+def sb78_build
   out = []
   3.times { |i| out << +"r#{i}" }
   out
 end
-def sb74_case
-  rows = sb74_build
+def sb78_case
+  rows = sb78_build
   first = rows[0]
-  sb74_decorate(rows)
+  sb78_decorate(rows)
   puts rows.join, first
 end
-sb74_case
+sb78_case
 
 # obj_id_stable
-def sb75_case
+def sb79_case
   s = +"a"
   t = s
   i1 = s.object_id
   s << "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
   p i1 == t.object_id, i1 == s.object_id
 end
-sb75_case
+sb79_case
 
 # p_returns
-def sb76_case
+def sb80_case
   s = +"a"
   t = p(s)
   s << "b"
   p t
 end
-sb76_case
+sb80_case
 
 # param_reassign
-def sb77_app(buf)
+def sb81_app(buf)
   buf = buf.dup if buf.size > 2
   buf << "!"
   buf
 end
-def sb77_case
+def sb81_case
   a = +"a"
   b = a
-  r1 = sb77_app(a)
+  r1 = sb81_app(a)
   long = +"long"
   l2 = long
-  r2 = sb77_app(long)
+  r2 = sb81_app(long)
   p a, b, r1, long, l2, r2
 end
-sb77_case
+sb81_case
 
 # plain_into_container
-def sb78_case
+def sb82_case
   name = "lit"
   names = %w[a b]
   rows = []
@@ -928,10 +978,10 @@ def sb78_case
   p name, names[0], names[1]
   puts rows.join(",")
 end
-sb78_case
+sb82_case
 
 # plus_equal
-def sb79_case
+def sb83_case
   s = +"a"
   t = s
   s += "x"
@@ -939,36 +989,36 @@ def sb79_case
   s << "y"
   p t, s
 end
-sb79_case
+sb83_case
 
 # puts_array
-def sb80_case
+def sb84_case
   rows = [+"a", +"b"]
   rows.each { |r| r << "!" }
   puts rows
   print rows, "\n"
   p rows.first, rows.last
 end
-sb80_case
+sb84_case
 
 # reader_method_mutates
-$sb81_log = [] #: Array[String]
-def sb81_note(buf, s)
+$sb85_log = [] #: Array[String]
+def sb85_note(buf, s)
   buf << s
   buf.size
 end
-def sb81_case
+def sb85_case
   a = +"a"
   b = a
-  p b.center(sb81_note(a, "bc") + 4, "*")
-  p b.ljust(sb81_note(a, "d") + 2, ".") + b
-  p "#{b}#{sb81_note(a, "e")}#{b}"
-  puts b, sb81_note(a, "f"), b
+  p b.center(sb85_note(a, "bc") + 4, "*")
+  p b.ljust(sb85_note(a, "d") + 2, ".") + b
+  p "#{b}#{sb85_note(a, "e")}#{b}"
+  puts b, sb85_note(a, "f"), b
 end
-sb81_case
+sb85_case
 
 # replace_clear
-def sb82_case
+def sb86_case
   s = +"abc"
   t = s
   snap = s.dup
@@ -981,22 +1031,22 @@ def sb82_case
   s << "new"
   p t
 end
-sb82_case
+sb86_case
 
 # return_in_array
-def sb83_pair
+def sb87_pair
   s = +"a"
   [s, s]
 end
-def sb83_case
-  a, b = sb83_pair
+def sb87_case
+  a, b = sb87_pair
   a << "x"
   p b
 end
-sb83_case
+sb87_case
 
 # safe_nav
-def sb84_case
+def sb88_case
   s = +"a"
   t = s
   t&.<<("b")
@@ -1004,19 +1054,19 @@ def sb84_case
   x = s&.size
   p x
 end
-sb84_case
+sb88_case
 
 # select_alias
-def sb85_case
+def sb89_case
   rows = [+"a", +"bb", +"c"]
   short = rows.select { |r| r.size == 1 }
   short.each { |r| r << "!" }
   puts rows[0], rows[1], rows[2]
 end
-sb85_case
+sb89_case
 
 # self_assign_plus
-def sb86_case
+def sb90_case
   s = +"a"
   t = s
   s = s + "b"
@@ -1025,24 +1075,24 @@ def sb86_case
   s << "d"
   p s, t, u
 end
-sb86_case
+sb90_case
 
 # shovel_into_literal_method
-def sb87_greeting = "hi"
-def sb87_fresh = +"hi"
-def sb87_case
-  a = sb87_greeting
+def sb91_greeting = "hi"
+def sb91_fresh = +"hi"
+def sb91_case
+  a = sb91_greeting
   a << "!"
-  b = sb87_greeting
-  c = sb87_fresh
+  b = sb91_greeting
+  c = sb91_fresh
   d = c
   c << "?"
   p a, b, d
 end
-sb87_case
+sb91_case
 
 # snapshot_freeze_table
-def sb88_case
+def sb92_case
   s = +"abc"
   t = s
   a = s.strip
@@ -1052,10 +1102,10 @@ def sb88_case
   s << "d"
   p t, a
 end
-sb88_case
+sb92_case
 
 # snapshot_share
-def sb89_case
+def sb93_case
   s = +"abc"
   t = s
   a = s + ""
@@ -1072,10 +1122,23 @@ def sb89_case
   s << "X"
   p t, a, b, c, d, e, f, g, h
 end
-sb89_case
+sb93_case
+
+# snapshot_then_382
+def sb94_case
+  s = +"  abc  "
+  t = s
+  a = t.strip
+  a << "X"
+  s << "Y"
+  b = t.upcase
+  b << "Z"
+  p a, b, t
+end
+sb94_case
 
 # str_new
-def sb90_case
+def sb95_case
   s = String.new
   t = s
   s << "a"
@@ -1087,10 +1150,10 @@ def sb90_case
   w << "c"
   p t, v, z
 end
-sb90_case
+sb95_case
 
 # swap
-def sb91_case
+def sb96_case
   a = +"a"
   b = +"b"
   k = a
@@ -1099,20 +1162,20 @@ def sb91_case
   b << "2"
   p a, b, k
 end
-sb91_case
+sb96_case
 
 # ternary_fresh
-def sb92_case
+def sb97_case
   c = ARGV.empty?
   s = c ? +"a" : +"b"
   t = s
   s << "x"
   p t
 end
-sb92_case
+sb97_case
 
 # to_s_self
-def sb93_case
+def sb98_case
   s = +"a"
   t = s.to_s
   u = s.to_str
@@ -1121,10 +1184,10 @@ def sb93_case
   s << "b"
   p t, u, v
 end
-sb93_case
+sb98_case
 
 # truthiness
-def sb94_case
+def sb99_case
   s = +"a"
   t = s
   s << "b"
@@ -1139,39 +1202,39 @@ def sb94_case
   x = t&.size
   p x
 end
-sb94_case
+sb99_case
 
 # uminus
-def sb95_case
+def sb100_case
   s = +"a"
   t = s
   u = -s
   s << "b"
   p t, u, u.frozen?, s.frozen?
 end
-sb95_case
+sb100_case
 
 # uplus
-def sb96_case
+def sb101_case
   s = +"a"
   t = +s
   t << "b"
   p s, t, t.equal?(s)
 end
-sb96_case
+sb101_case
 
 # uplus_frozen
-def sb97_case
+def sb102_case
   s = "a".freeze
   t = +s
   u = t
   t << "b"
   p s, t, u, t.equal?(s)
 end
-sb97_case
+sb102_case
 
 # version_locals
-def sb98_case
+def sb103_case
   c = ARGV.empty?
   s = +"a"
   t = s
@@ -1179,10 +1242,25 @@ def sb98_case
   s << "x"
   p s, t
 end
-sb98_case
+sb103_case
+
+# view_dup_append
+def sb104_twice(x)
+  y = x.dup
+  y << y
+  y
+end
+def sb104_case
+  a = "ab".dup
+  s = +"s"
+  t = s
+  s << "x"
+  p sb104_twice(a), sb104_twice(t), a, t
+end
+sb104_case
 
 # view_identity
-def sb99_case
+def sb105_case
   a = +"plain"
   s = +"s"
   t = s
@@ -1191,10 +1269,10 @@ def sb99_case
   s << "x"
   p u, u.equal?(a), t
 end
-sb99_case
+sb105_case
 
 # while_alias
-def sb100_case
+def sb106_case
   bufs = []
   i = 0
   while i < 3
@@ -1212,4 +1290,4 @@ def sb100_case
   last << "?"
   puts bufs[2]
 end
-sb100_case
+sb106_case

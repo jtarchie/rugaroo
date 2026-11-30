@@ -22,6 +22,10 @@ var strSnapOwners = setOf("String", "Symbol", "Integer", "Float", "Regexp", "Mat
 
 var strSnapKernel = setOf("puts", "print", "p", "pp", "warn", "format", "sprintf", "printf", "Integer", "Float", "write", "<<")
 
+// strArgReturned are methods MRI answers with an argument itself (`"a,b".partition(sep)[1]` is sep): a snapshot there is a stale copy.
+// ponytail: by hand, found by attack; the design's generated table (§3.3) must cover arguments as well as receivers.
+var strArgReturned = setOf("partition", "rpartition")
+
 // strSnapReads compare or test their argument and keep nothing; equal? is not one: a snapshot has no identity to compare.
 var strSnapReads = setOf("==", "!=", "eql?", "===", "=~", "!~", "is_a?", "kind_of?", "instance_of?", "<=>", "respond_to?")
 
@@ -139,7 +143,7 @@ func (f *fctx) strCoerce(n parser.Node, e expr, to Type) (string, bool) {
 
 // strArgSnap: m reads its String arguments and keeps none, so a mutable String passes its snapshot (decision NNN, S1).
 func strArgSnap(m *Method, p Param) bool {
-	if m == nil || m.File == nil || !m.File.isPrelude() || mentionsVar(p.Type) {
+	if m == nil || m.File == nil || !m.File.isPrelude() || mentionsVar(p.Type) || strArgReturned[m.Name] {
 		return false
 	}
 	if m.Owner == nil {
@@ -403,8 +407,8 @@ func (f *fctx) strLateArgs(n *parser.CallNode) *parser.CallNode {
 		return n
 	}
 	pinned := slices.Clone(args)
-	for i := first; i < len(args); i++ {
-		if _, lit := args[i].(*parser.StringNode); lit {
+	for i := range args { // every operand, in order: one left in the call would run after the pinned ones
+		if _, lit := args[i].(*parser.StringNode); lit || i < first && allPure(args[i:i+1]) {
 			continue
 		}
 		x := f.genExpr(args[i], nil)

@@ -183,3 +183,10 @@ h = Hash.new(+"")
 h[:a] << "x"
 h[:b] << "y"
 puts h[:c]
+-- strbuf_arg_returned.rb --
+# error: mutable String flow not followed
+sep = +","
+t = sep
+parts = "a,b".partition(sep)
+sep << "!"
+p parts[1], t

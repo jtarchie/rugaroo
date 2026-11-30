@@ -74,7 +74,7 @@ On such a failure the compiler:
 2. runs the analysis (§2.3);
 3. compiles once more with the result, which is a set of places, a set of allocation sites and the boundary cuts.
 
-**Spike: the trigger as written misses most element appends.** `whyUndefined`'s "Strings are immutable" is a plain error today, not a `proofErrorf`, so the untyped-locals retry (`searchLocals`) hides it: `rows = [+"a"]; rows[0] << "x"`, `x = rows[0]; x << "1"` and `rows.map { |r| r }[0] << "1"` all **compile on main** and raise NoMethodError when the line runs. They never fail, so they never trigger. The spike marks that refusal as a proof error when the receiver is an element read or a nil-able local: 11 of the 168 attack programs then went from "compiles, raises NoMethodError" to equal to MRI, and 2 to a compile error. That changes the Go of programs that compile today, so the invariant below needs the words "without a refused append hidden by the untyped retry" (§9.4 has the measured count). A refusal that main reports as `undefined local x` (`u = +"q"; v = u; u.replace(s)`) and a dynamic `<<` inside a method whose parameter is untyped are still out of the trigger's reach.
+**Spike: the trigger as written misses most element appends.** `whyUndefined`'s "Strings are immutable" is a plain error today, not a `proofErrorf`, so the untyped-locals retry (`searchLocals`) hides it: `rows = [+"a"]; rows[0] << "x"`, `x = rows[0]; x << "1"` and `rows.map { |r| r }[0] << "1"` all **compile on main** and raise NoMethodError when the line runs. They never fail, so they never trigger. The spike marks that refusal as a proof error when the receiver is an element read or a nil-able local: 11 of the 176 attack programs then went from "compiles, raises NoMethodError" to equal to MRI, and 2 to a compile error. That changes the Go of programs that compile today, so the invariant below needs the words "without a refused append hidden by the untyped retry" (§9.4 has the measured count). A refusal that main reports as `undefined local x` (`u = +"q"; v = u; u.replace(s)`) and a dynamic `<<` inside a method whose parameter is untyped are still out of the trigger's reach.
 
 A program that compiles today never reaches step 1, so its Go is byte-identical **by construction**. Its compile cost is also unchanged: TestCompileCost and gen-compare are the measurement (§6). The ponytail is the extra compile for programs that use the feature. If that shows up on a large program, the upgrade is a syntactic pre-scan for append receivers that are not locals.
 
@@ -166,7 +166,9 @@ Every edge joins two places of one flavor. Only two kinds of edge may change it.
   - `t.include?(s << "b")`, `t == (s << "c")`, `t + (s << "d")` (the receiver, an argument appends);
   - `"#{t}#{s << "y"}#{t}"` (MRI's first part shows the append: decision 489 pins earlier parts by value, which is the wrong way round here).
 
-  The rule: at an S cut the operand is held as its pointer, every later operand of the same call or interpolation is evaluated, and only then is the snapshot taken. Go evaluates `f(a.str(), g())` left to right, so later operands that run a call go to temporaries first.
+  The rule: at an S cut the operand is held as its pointer, every other operand of the same call or interpolation is evaluated in order, and only then is the snapshot taken. Go evaluates `f(a.str(), g())` left to right, so every operand that runs a call goes to a temporary first, the ones before the mutable String too: the spike's first version pinned only the later ones, and `puts note(a, "1"), b, note(a, "2")` ran the second `note` first.
+
+  One form is still wrong in the spike: a Hash literal's key. `{ t => (s << "x").size }.keys` is `["ax"]` in MRI, which copies the key when the pair is stored, after its value ran. The spike snapshots the key where it is evaluated and prints `["a"]`. Decision 98's pinning of earlier pairs stands in the way as decision 489's did for interpolation.
 
   At an S-cut, a `String!?` (a nil-able `*StrBuf`) is nil or `x.str()`: `rbStrBufOpt(x) *String` where the reader takes `String?`, and a boxed nil or a boxed snapshot where it takes untyped. `print rows[12345]` in bm_csv_build is this case.
 
@@ -242,6 +244,8 @@ MRI returns the object itself from:
 On an M value, each is the edge `receiver -> result`, so the result is the `*StrBuf`. A snapshot here is silent loss: `t = buf.to_s; buf << "x"; puts t`.
 - **Ruby-bodied ones** (`force_encoding` returns `self`) are found by the walk.
 - **`%x{}` ones** come from `strSelfReturns`, which `scripts/gen-strbuf-selfreturns` generates. It runs MRI over every public instance method of String, Kernel and Object with sample arguments and records which return the receiver or an argument (`equal?`). It is committed, and a test fails when it is stale (pattern: `scripts/gen-encoding-fixes`).
+
+**Spike: a reader can hand back its argument, too.** `"a,b".partition(sep)[1]` is `sep` itself in MRI (and `rpartition`'s). The spike's S1 rule passed `sep.str()`, so `sep << "!"` did not show through `parts[1]`: a lost append, in a method on a plain receiver that no receiver table looks at. A hand list closes these two. §3.2's keeper test skips a parameter that leaks "to result", so the generated table is the only defence here: it must record returned *arguments* for every prelude method a snapshot may enter, and its sample arguments must make the method return them (a separator that occurs in the receiver).
 
 A method that is neither in the table nor walked yields a plain String: a new object, as MRI's are. Sample arguments may miss a case that only returns self for some inputs (`+@` when unfrozen). The check mode (§5) is the second line.
 
@@ -407,34 +411,36 @@ The total is about 4-5 weeks. That is in the research's 4-6 week range, and the 
 
 ## 9. Spike findings (2026-11-30, branch `strings/strbuf-spike`)
 
-**Verdict: viable with changes.** The central claim held under attack: a flow the analysis misses became a compile error, never a lost append. What did not hold is the text around the two cuts (§2.4), the trigger (§2.1) and three "by construction" claims. Each has a small, known fix (§9.3). The parts that were not built are not covered by this verdict (§9.6).
+**Verdict: viable with changes.** The central claim held under attack: no flow the analysis missed lost an append; each became a compile error. Every silent mismatch came from a cut instead: when a snapshot is taken (7 forms, 1 still open), what a view is (3, open, by design), and a reader that hands its argument back (1). So the text around the cuts (§2.4, §3.3), the trigger (§2.1) and three "by construction" claims do not hold as written. Each has a known fix (§9.3). The parts that were not built are not covered by this verdict (§9.6).
+
+The branch answers two questions "yes" that the user has not answered: §8's question 8 (every refusal of decision 382 is a seed) and the new question 10 (a refusal the untyped retry hides becomes a hard error). Both change what user code compiles.
 
 ### 9.1 What was built
 
 About 1,600 lines in three new files plus 350 in existing ones, on top of a75e474f:
 - `prelude/go/strbuf.go`: the type of §1, plus `uplus`, `cloneStr`, `rbStrBufNN` (a nil-able receiver) and `rbStrBufID`.
-- `TStrBuf`, a sealed `Type` member. `gochecksumtype` listed **70** type switches. Each got an arm that is an internal error; 20 then got a real arm as the corpus reached them, and 50 are still internal errors. Two of 170 attack programs reach one (`case buf in String`, a union with a view).
+- `TStrBuf`, a sealed `Type` member. `gochecksumtype` listed **70** type switches. Each got an arm that is an internal error; 20 then got a real arm as the corpus reached them, and 50 are still internal errors. Two of 176 attack programs reach one (`case buf in String`, a union with a view).
 - The retry in `compileFresh`: a proof error carries its receiver, the compile runs again with it as a seed.
 - `internal/compiler/strflow.go`: the alias analysis, **syntactic** (no recorded graph): places are locals, parameters, returns, yields and element paths with union-find; callees are resolved by name; anything else is opaque. It covers locals, positional and keyword parameters, defaults, returns, Array elements, Hash values, block parameters of `each`-like calls, multiple assignment, and container-typed parameters.
 - `internal/compiler/strbuf.go`: codegen. Fresh sites (W1), views (W2), calls on a mutable String, the S cuts with late snapshots, the container table, the type-argument guard, and `strCoerce`, the one place a flavor changes (called from `coerce0`).
-- Tests: `testdata/run/strbuf_output.rb` (101 attack cases in one program, equal to MRI), `testdata/run/strbuf_frozen_output.rb`, `testdata/test/strbuf_test.rb` (20 tests, trace oracle), `testdata/errors/strbuf.txtar` (23 flows that fail closed). In `testdata/errors/strings.txtar`, 8 cases now compile (kept as `# warning:` twins) and 6 have a new error text.
+- Tests: `testdata/run/strbuf_output.rb` (105 attack cases in one program, equal to MRI), `testdata/run/strbuf_frozen_output.rb`, `testdata/test/strbuf_test.rb` (20 tests, trace oracle), `testdata/errors/strbuf.txtar` (24 flows that fail closed). In `testdata/errors/strings.txtar`, 8 cases now compile (kept as `# warning:` twins) and 6 have a new error text; one of the 6, `out_param_stored`, now pins an internal error (an ivar typed `String!` reaches `emitIvarList`).
 
 `bm_csv_build` compiles in the default mode and under `--nil-check=runtime` and prints its `.expected`. Its Go is `csvB.patch`'s: `rb_AddField(line *StrBuf, ...)`, `Array_Each[*StrBuf]`, `r.app("\n")`.
 
 ### 9.2 The attack
 
-170 small programs, each run under MRI 4.0.9, main (a75e474f) and the spike. They cover assignment aliases, multiple assignment, swap, Array and Hash storage, `dup`/`clone`/`+@`/`-@`, `freeze` and frozen literals, Hash keys, methods that read, append, keep and return, closures, procs, method objects, `send`, untyped values, interpolation, `equal?`/`object_id`, `==`/`hash`, iteration while appending, nested containers, `map`/`select`, `each_with_object`, `inject`, splats, default and keyword arguments, `ensure`/`rescue`, early return, and the rugaroo seams (382 and 405 beside M, per-version locals, snapshots sharing bytes, generic helpers).
+176 small programs, each run under MRI 4.0.9, main (a75e474f) and the spike. They cover assignment aliases, multiple assignment, swap, Array and Hash storage, `dup`/`clone`/`+@`/`-@`, `freeze` and frozen literals, Hash keys, methods that read, append, keep and return, closures, procs, method objects, `send`, untyped values, interpolation, `equal?`/`object_id`, `==`/`hash`, iteration while appending, nested containers, `map`/`select`, `each_with_object`, `inject`, splats, default and keyword arguments, `ensure`/`rescue`, early return, and the rugaroo seams (382 and 405 beside M, per-version locals, snapshots sharing bytes, generic helpers).
 
 | class | spike | of which |
 |---|---:|---|
-| (a) equal to MRI | 106 | 95 did not compile on main; 11 compiled on main and raised NoMethodError |
-| (b) compile error | 52 | 50 fail on main too; 2 compiled on main and raised NoMethodError |
+| (a) equal to MRI | 107 | 96 did not compile on main; 11 compiled on main and raised NoMethodError |
+| (b) compile error | 56 | 54 fail on main too; 2 compiled on main and raised NoMethodError |
 | (b) internal error | 2 | an unhandled `TStrBuf` switch arm: fail closed, but a bug |
 | (b) generated Go does not build | 1 | `u = nil; x = u \|\| t`: "declared and not used". Main does the same without any mutable String |
-| (c) compiles, differs from MRI | 9 | 3 new (all W2, §2.4); 6 the same on main |
+| (c) compiles, differs from MRI | 10 | 4 new (3 are W2, 1 is the Hash literal key, both §2.4); 6 the same on main |
 | (d) crash | 0 | |
 
-**The 3 new (c), all the W2 view cut as designed** (repros in §2.4): `equal?` between two views of one String, `freeze` through a view, `object_id` of a view.
+**The 4 new (c)** (repros in §2.4): three are the W2 view cut as designed (`equal?` between two views of one String, `freeze` through a view, `object_id` of a view), and one is the Hash literal key read early.
 
 **The 6 (c) that main has too** (none involves a mutable String; each is worth its own issue):
 - **A lost append on main today (decision 382).** `fresh` judges a call by its name, so a user method named like a String method is taken for a new String:
@@ -454,11 +460,13 @@ About 1,600 lines in three new files plus 350 in existing ones, on top of a75e47
 - `"lit".frozen?` is true; MRI 4.0 says false.
 - Three programs append through an untyped parameter (`method(:add)`, `send(:add, s)`, `two(*args)`): a dynamic `<<` that raises NoMethodError. Loud, and out of the trigger's reach.
 
-**Silent mismatches found and closed during the spike.** An implementation that follows the text of §§1-5 literally has all four:
+**Silent mismatches found and closed during the spike.** An implementation that follows the text of §§1-5 literally has the first five; the sixth was the spike's own:
 1. The S cuts taken early (§2.4): 6 forms, from `puts t, s << "x"` to `"#{t}#{s << "y"}"`.
 2. A bare `*StrBuf` inside generic code printed `#<String>` (§3.1).
 3. `Hash[String!, Integer]` from an open literal's store, hashed by pointer; caught by the type-argument guard before it ran (§2.6).
 4. `t = p(s)` took the snapshot as `p`'s value (§3.3 names it; nothing forced it).
+5. `"a,b".partition(sep)[1]` took the snapshot of `sep` where MRI returns `sep` (§3.3): a lost append.
+6. Pinning only the operands after a mutable String swapped the order of two calls (§2.4).
 
 ### 9.3 What the design must change
 
@@ -475,9 +483,11 @@ About 1,600 lines in three new files plus 350 in existing ones, on top of a75e47
 
 ### 9.4 The invariants, measured
 
-**Byte-identical Go.** `scripts/gen-compare OLD NEW --spinel ... -j 2` with OLD at a75e474f and NEW at the spike's head, over examples, `testdata/run`, `testdata/test`, benchmarks and spinel's 74 programs under `--nil-check=runtime`: **355 inputs, 351 the same, 0 different, 0 newly failing, 4 newly compiling** (`bm_csv_build` and the spike's three new test files). `bm_template_render` fails on both, at line 13, as §6 says. So no program in the corpus sits in §2.1's "compiles today behind a hidden refusal" class; the attack corpus has 13 that do (11 now equal MRI, 2 are now compile errors), all written for the purpose.
+**Byte-identical Go.** `scripts/gen-compare OLD NEW --spinel ... -j 2` with OLD at a75e474f and NEW at the spike's last code commit, over examples, `testdata/run`, `testdata/test`, benchmarks and spinel's 74 programs under `--nil-check=runtime`: **355 inputs, 351 the same (2 fail on both), 0 different, 0 newly failing, 4 newly compiling** (`bm_csv_build` and the spike's three new test files). `bm_template_render` is one of the 2 that fail on both, at line 13, as §6 says. The same run at ae46ca55 gave the same counts. So no program in the corpus sits in §2.1's "compiles today behind a hidden refusal" class; the attack corpus has 13 that do (11 now equal MRI, 2 are now compile errors), all written for the purpose.
 
-**Compile cost.** `RUGAROO_COST=1 go test -run TestCompileCost`, before and after: functions, instantiations and archive size are identical for all three programs (005_word_count 2,108 compiled / 984 instantiated / 4 MB; 064_observable 7,805 / 2,543 / 17 MB; 116_cuba_web 29,970 / 9,828 / 68 MB). Wall and CPU moved within noise (cuba 6.99 s -> 7.07 s wall, 20.58 s -> 20.64 s CPU). `prelude/go/strbuf.go` is pruned from every program that names no `StrBuf`.
+**Compile cost.** `RUGAROO_COST=1 go test -run TestCompileCost`, before and after: functions, instantiations and archive size are identical for all three programs (005_word_count 2,108 compiled / 984 instantiated / 4 MB; 064_observable 7,805 / 2,543 / 17 MB; 116_cuba_web 29,970 / 9,828 / 68 MB). Wall and CPU moved within noise (cuba 6.99 s -> 7.07 s wall, 20.58 s -> 20.64 s CPU, measured at ae46ca55 at load 4; the rerun at the last code commit had the same counts, at load 40). `prelude/go/strbuf.go` is pruned from every program that names no `StrBuf`.
+
+**Full suite.** `go test ./...` once, at ae46ca55 (760 s): it fails only `TestVendoredMirror` and `TestVendoredGemsMRI` (this worktree has no `gems/` submodule) and `TestDesignIndex` (this file's name). The last code commit came after it (the operand order of late reads, `partition`): it changes only code a mutable-String compile runs, and was checked by the narrow tests (`TestRun/^strbuf`, `TestMinitest/^(strbuf|string)$`, `TestErrors/(strings|strbuf)`), the gen-compare above and TestCompileCost. The branch is not lint-clean: cyclop and gocognit findings in `genCall0`, `coerce0`, `link`, `typeEq`, `genArgs`, `destructureInto` and the two new files.
 
 ### 9.5 Timings
 
@@ -498,7 +508,7 @@ The research's "within noise of the rewrite" holds.
 | `bm_csv_build.rb`, main (fails) | 1 | 0.23 s |
 | `bm_csv_build.rb`, spike | 2 | 0.51 s |
 | 5 unrelated alias classes in one file | 4 | 0.76 s |
-| `testdata/run/strbuf_output.rb` (101 cases) | 12 | 2.04 s |
+| the first 101 attack cases in one file | 12 | 2.04 s |
 
 Each compile here is rounds plus a final pass, and the retry throws the first compile's inference away (the spike resets `opts.infer`). A warm run answers from the output cache (0.06 s). `go build` of the result is seconds, so the extra compile is not what a user waits for; the pre-scan of §9.3 item 2 caps it at 2.
 
@@ -526,7 +536,7 @@ The total stays at 4-6 weeks. The spike's happy path came quickly; the cost is i
 
 | assumption | result |
 |---|---|
-| A missed flow is a compile error, never a lost append | **Held** for appends: 0 lost in 170 programs, with an analysis far cruder than §2.3's |
+| A missed flow is a compile error, never a lost append | **Held**: in 176 programs no mismatch came from a flow the analysis missed, with an analysis far cruder than §2.3's. The mismatches all came from the cuts |
 | A new sealed type keeps every `typeEq(String)` path from taking it by accident | **Held** for `typeEq`. **Broke** for type variables (K, a method's own T) and for generic runtime code, which take any type |
 | `coerce` is the one conversion point | **Held**: every rewrite that boxes an argument itself (`format`'s lowering) failed there, not silently. It does not see *when* a snapshot is taken |
 | Programs that compile today emit the same Go, by construction | **Broke** in the letter (§2.1): the trigger must turn a hidden refusal into a hard error |
