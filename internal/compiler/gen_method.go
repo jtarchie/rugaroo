@@ -227,6 +227,14 @@ func (c *Compiler) emitMethod(m *Method) {
 }
 
 func (c *Compiler) emitMethod0(m *Method) {
+	if m.Node != nil && m.Kind != kindPrimitive && m.File != nil && !m.File.isPrelude() && blockReturns(m.Node.Body, false) {
+		c.unwindRetry(m, func() { c.emitMethod1(m) })
+		return
+	}
+	c.emitMethod1(m)
+}
+
+func (c *Compiler) emitMethod1(m *Method) {
 	cls := m.Owner
 	if m.Kind == kindSynth {
 		c.emitSynth(m)
@@ -325,6 +333,14 @@ func valueInit(m *Method) bool {
 }
 
 func (c *Compiler) emitTopDef(m *Method) {
+	if m.File != nil && !m.File.isPrelude() && blockReturns(m.Node.Body, false) {
+		c.unwindRetry(m, func() { c.emitTopDef1(m) })
+		return
+	}
+	c.emitTopDef1(m)
+}
+
+func (c *Compiler) emitTopDef1(m *Method) {
 	params, ret := c.sig(m, nil)
 	namedRet := (containsRescue(m.Node.Body) || c.unwindsReturn(m)) && ret != ""
 	retDecl := ret
@@ -332,8 +348,13 @@ func (c *Compiler) emitTopDef(m *Method) {
 		retDecl = "(ret_ " + ret + ")"
 	}
 	c.lineDirective(m.File, m.Line)
-	c.labels[m.GoName] = "Object#" + m.Name
-	c.w("func %s%s(%s) %s {\n", m.GoName, topTypeParamDecl(m), params, retDecl)
+	name := m.GoName
+	if c.flagTwin {
+		name += blockRetSuffix
+		params = "rbStop_ *bool" + comma(params)
+	}
+	c.labels[name] = "Object#" + m.Name
+	c.w("func %s%s(%s) %s {\n", name, topTypeParamDecl(m), params, retDecl)
 	c.emitBody(m, namedRet)
 	c.w("}\n\n")
 }
@@ -380,9 +401,7 @@ func (c *Compiler) emitBody(m *Method, namedRet bool) {
 	f := c.newFctx(m.File, m.Owner, m)
 	f.hasNamedRet = namedRet
 	f.retVar = "ret_"
-	if c.unwindsReturn(m) {
-		f.returnUnwind(m, namedRet)
-	}
+	f.openReturns(m, namedRet)
 	params := c.paramLocals(m)
 	prologue := func() {
 		for i, p := range m.Params {

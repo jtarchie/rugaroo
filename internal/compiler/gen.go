@@ -107,6 +107,10 @@ type fctx struct {
 	hasNamedRet      bool
 	branchLenient    bool                     // a gem method's retry: an if/else branch that does not compile raises if reached (decision 251)
 	retTok           string                   // a gem method whose block returns: the per-call token its rbReturn panics carry (decision 247)
+	flagRet          *flagRet                 // the call whose block's returns set its flag (decision 541)
+	stmtCall         parser.Node              // the call genCallStmt is generating as a statement
+	stopParam        string                   // a returned-flag twin's flag parameter
+	blockCalls       []blockCall              // the calls whose literal blocks enclose the current position, innermost last (decision 541)
 	rescues          int                      // nesting depth of rescue clause bodies, where `raise` sets the new exception's cause (r_)
 	yielderFed       *[]Type                  // what a probed Enumerator.new block feeds its yielder (inferYielder)
 	recLocals        map[string]recShape      // recOfLocal's answers, this def
@@ -151,6 +155,12 @@ type localKey struct {
 }
 
 const methodScope = -1
+
+// blockCall is a call whose literal block is being generated: depth is f.closures inside the block.
+type blockCall struct {
+	depth  int
+	callee *Method
+}
 
 // rbFrame is a Ruby block scope: the names prism puts in it (params,
 // `|x; y|` block locals, locals first assigned inside) are its own.
@@ -847,6 +857,12 @@ func (f *fctx) genReturn(n *parser.ReturnNode) {
 		f.closureValue(n, n.Arguments) // a lambda's return leaves only the lambda
 		return
 	}
+	if f.closures > 0 {
+		if f.genFlagReturn(n) {
+			return
+		}
+		f.userClosureReturn(n)
+	}
 	if f.closures > 0 && f.retTok != "" { // unwinds to the method (decision 247)
 		e := expr{code: "nil", typ: TNil{}}
 		switch {
@@ -866,7 +882,7 @@ func (f *fctx) genReturn(n *parser.ReturnNode) {
 		case n.Arguments != nil:
 			f.emitExprStmt(n, e)
 		}
-		f.emit("panic(&rbReturn{tok: %s, v: %s})", f.retTok, v)
+		f.emit("panic(rbReturnOf(%s, %s))", f.retTok, v)
 		return
 	}
 	if f.closures > 0 && f.lenient() { // gem code (decision 172): fails only if it runs
@@ -966,6 +982,9 @@ func (f *fctx) genCallStmt(n *parser.CallNode, t tail) {
 			}
 		}
 	}
+	savedStmt := f.stmtCall
+	f.stmtCall = n
+	defer func() { f.stmtCall = savedStmt }()
 	var e expr
 	if t.kind == tailNone || t.kind == tailReturn && t.typ != nil && isVoid(t.typ) {
 		e = f.genCall(n, t.typ) // value unused: a setter needs no temp for it
@@ -1001,7 +1020,42 @@ func (f *fctx) cannotRespond(pred parser.Node) bool {
 // rbReturn with this call's token, and the method recovers it as its result (decision 247). An iterator's blocks
 // are loops, where return is plain Go.
 func (c *Compiler) unwindsReturn(m *Method) bool {
-	return c.pruneGems && m.Node != nil && !m.Iterator && c.gemFile(m.File) && blockReturns(m.Node.Body, false)
+	return m.closureRet || c.pruneGems && m.Node != nil && !m.Iterator && c.gemFile(m.File) && blockReturns(m.Node.Body, false)
+}
+
+// userBlockReturn: an iterator method's body is itself a closure the token's recover would not cover (decision 541).
+func (f *fctx) userBlockReturn() bool {
+	return f.m != nil && f.m.Node != nil && !f.m.Iterator && !f.lenient() && f.m.File != nil && !f.m.File.isPrelude()
+}
+
+// asyncBlocks run their block on another goroutine, where no recover of the method's call can take its `return`.
+var asyncBlocks = map[string]bool{"Thread.new": true, "Thread.start": true, "Thread.fork": true, "Fiber.new": true, "Ractor.new": true}
+
+// asyncBlockCall is the enclosing call, inside the method or lambda, whose block runs on another goroutine.
+func (f *fctx) asyncBlockCall() *Method {
+	for _, b := range f.blockCalls {
+		if b.depth > f.lambdaClosure && b.depth <= f.closures && b.callee.Owner != nil && b.callee.Owner.metaOf != nil &&
+			asyncBlocks[b.callee.Owner.metaOf.RubyName+"."+b.callee.Name] {
+			return b.callee
+		}
+	}
+	return nil
+}
+
+// unwindRetry: the token's header and prologue precede the body that discovers it needs them (decision 541).
+func (c *Compiler) unwindRetry(m *Method, emit func()) {
+	before := m.closureRet
+	saved := c.out
+	c.out = strings.Builder{}
+	emit()
+	if !before && m.closureRet {
+		c.out = saved
+		emit()
+		return
+	}
+	body := c.out.String()
+	c.out = saved
+	c.out.WriteString(body)
 }
 
 // blockReturns reports a `return` inside a block of n (inBlock: n is one), not in a lambda's or a nested def.

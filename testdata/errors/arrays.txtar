@@ -1,12 +1,4 @@
 Compile errors and warnings for Array, Enumerable, tuples, splats and blocks over collections.
--- return_in_closure.rb --
-# error: main.rb:4: non-local return from a block is not supported (docs/design.md decision 4)
-#: (Array[Integer]) -> Integer
-def f(nums)
-  nums.map { |n| return n }
-  0
-end
-puts f([1])
 -- break_in_closure.rb --
 # error: main.rb:3: break inside a non-iterator block is not supported
 nums = [1, 2] #: Array[Integer]

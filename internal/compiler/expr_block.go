@@ -1324,6 +1324,13 @@ func (f *fctx) genIterLoop(n *parser.CallNode, e *entry, recv expr) {
 
 // genYield compiles `yield`: a direct call of the block, or a Proc call when the method's block is optional.
 func (f *fctx) genYield(n *parser.YieldNode) expr {
+	if f.stopParam != "" {
+		return f.stopAfterYield(n, f.genYield0(n))
+	}
+	return f.genYield0(n)
+}
+
+func (f *fctx) genYield0(n *parser.YieldNode) expr {
 	args := []parser.Node{}
 	if n.Arguments != nil {
 		args = n.Arguments.Arguments

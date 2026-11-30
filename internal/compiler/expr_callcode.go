@@ -539,6 +539,7 @@ func (f *fctx) callMethod0(n parser.Node, e *entry, recv expr, args []parser.Nod
 			return r
 		}
 	}
+	var fl *flagRet
 	if m.Block != nil {
 		if r, ok := f.gemIterValue(n, m, recv, block); ok {
 			return r
@@ -555,7 +556,8 @@ func (f *fctx) callMethod0(n parser.Node, e *entry, recv expr, args []parser.Nod
 			f.errorf(n, "the block's keyword parameters would take %s's yielded keywords: not supported (decision 369)", m.Name)
 		}
 		f.paramlessBlockEnv(n, m, env)
-		blkCode := f.blockArg(n, m, env, block)
+		var blkCode string
+		blkCode, fl = f.blockArgFlag(n, m, env, block)
 		if restIdx >= 0 {
 			codes = slices.Insert(codes, restIdx, blkCode)
 		} else {
@@ -568,6 +570,9 @@ func (f *fctx) callMethod0(n parser.Node, e *entry, recv expr, args []parser.Nod
 	f.valOptNils(m, codes, restIdx, env)
 	ret := subst(m.Ret, env)
 	out := expr{code: flatCall(f.callCode(e, recv, codes, env), m, env), typ: ret}
+	if fl != nil {
+		out = f.flagTwinCall(fl, m, out)
+	}
 	out = f.blocklessReturn(n, m, block, env, out)
 	if m.Name == "const_get" && m.Owner.RubyName == "Module" {
 		if t := f.constGetType(recv, args); t != nil {

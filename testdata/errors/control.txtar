@@ -44,27 +44,29 @@ class TwoArgs < StandardError
   end
 end
 raise TwoArgs, "only one"
--- return_in_closure.rb --
-# error: main.rb:4: non-local return from a block is not supported (docs/design.md decision 4)
-#: (Array[Integer]) -> Integer
-def first_even(xs)
-  xs.map { |x| return x if x.even? }
-  0
+-- return_in_closure_at_top_level.rb --
+# error: main.rb:6: non-local return from a block is not supported (docs/design.md decision 4)
+def ylds(n)
+  r = yield n
+  r
 end
--- return_in_closure_of_rescuing_iterator.rb --
-# error: main.rb:11: non-local return from a block is not supported
-#: () { (Integer) -> void } -> void
-def guarded
-  [1, 2].each { |i| yield i }
-rescue => e
-  puts e.message
+ylds(1) { |x| return }
+puts "after"
+-- return_in_closure_of_iterator_method.rb --
+# error: main.rb:3: non-local return from a block is not supported (docs/design.md decision 4)
+def each_pair
+  [1, 2].map { |x| return if x > 5; x }
+  yield 1
 end
-
+each_pair { |x| puts x }
+-- return_in_thread_block.rb --
+# error: main.rb:4: non-local return from a block Thread.new runs on another goroutine is not supported
 #: () -> Integer
-def use
-  guarded { |i| return i }
-  0
+def threaded
+  t = Thread.new { return 5 }
+  t.value
 end
+puts threaded
 -- break_with_value.rb --
 # error: main.rb:3: break with a value is not supported
 while true

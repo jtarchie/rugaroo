@@ -54,13 +54,6 @@ x = 1.upto(3) { |i| puts i }
 # error: main.rb:3: break inside a non-iterator block is not supported
 # rbs_inline: enabled
 x = 3.then { |i| break }
--- then_return.rb --
-# error: main.rb:5: non-local return from a block is not supported (docs/design.md decision 4)
-# rbs_inline: enabled
-#: () -> Integer
-def f
-  3.then { |i| return i }
-end
 -- bignum_literal.rb --
 # warning: main.rb:3: Integer literal 9223372036854775808 does not fit in 64 bits: there is no Bignum, so evaluating it raises RangeError
 # rbs_inline: enabled

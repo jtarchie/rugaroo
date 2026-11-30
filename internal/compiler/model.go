@@ -167,6 +167,8 @@ const (
 
 // Method is a Ruby method definition.
 type Method struct {
+	flagOK       int8                 // flagCallee's answer: 1 yes, -1 no, 0 not asked
+	closureRet   bool                 // user code: a `return` inside one of its closure blocks returns from it (decision 541)
 	ivarUse      *bool                // mentionsIvar's answer, once asked
 	attrWriter   bool                 // an unannotated attr_writer/attr_accessor's `def x=(v) = @x = v` (addModuleAttr)
 	aliasOf      string               // an alias's copy: the name its body was defined under, which its `super` looks up (decision 444)

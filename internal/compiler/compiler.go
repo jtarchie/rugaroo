@@ -108,6 +108,9 @@ type Compiler struct {
 	lazyAutoloads         map[string]bool            // autoload files boot registered and never loaded (decision 444)
 	droppedLazy           map[string]bool            // of those, the ones that did not compile (options.droppedLazy)
 	constNamed            map[string]bool            // names the kept files read as constants (neededAutoloads)
+	flagTwin              bool                       // emitting a top-level def's returned-flag twin (decision 541)
+	flagTwins             []*Method                  // the defs whose twins calls asked for, in order
+	flagTwinSeen          map[*Method]bool           // flagTwins as a set
 	pruneGems             bool                       // a gem program: unreached gem methods are dropped (decision 169)
 	usedBundled           bool                       // a bundled gem's lib joined the gem dirs (decision 427)
 	gemNilIvars           []gemNilIvar               // gem ivars discovery saw only nil assigned to (decision 169)

@@ -6432,3 +6432,315 @@ module ControlTests
     end
   end
 end
+
+# Helpers for non-local `return` from a block (decision 541).
+# The yielding helpers use the block's value, so the block is a Go closure and not a loop body.
+def control_br_yield1
+  yield
+end
+
+#: () { () -> untyped } -> untyped
+def control_br_yield2
+  control_br_yield1 { yield }
+end
+
+def control_br_loop1
+  yield
+  :after
+end
+
+def control_br_in_loop
+  control_br_loop1 { return 9 }
+  0
+end
+
+def control_br_one
+  control_br_yield1 { return 1 }
+  2
+end
+
+def control_br_two
+  control_br_yield2 { return "two" }
+  "none"
+end
+
+def control_br_ens(log)
+  log << "in"
+  r = yield
+  log << "after"
+  r
+ensure
+  log << "ensure"
+end
+
+def control_br_through_ensure(log)
+  control_br_ens(log) { return "r" }
+  "no"
+end
+
+def control_br_owner_ensure(log)
+  control_br_yield1 { return 5 }
+  6
+ensure
+  log << "owner"
+end
+
+def control_br_rescuer(log)
+  yield
+rescue Exception # rubocop:disable Lint/RescueException
+  log << "rescued"
+  :rescued
+end
+
+def control_br_through_rescue(log)
+  control_br_rescuer(log) { return :out }
+  :fell
+end
+
+def control_br_each(xs)
+  n = 0
+  i = 0
+  while i < xs.size
+    v = yield(xs[i])
+    n += 1 if v
+    i += 1
+  end
+  n
+end
+
+def control_br_find(xs, want)
+  control_br_each(xs) { |x| return x * 2 if x == want }
+  -1
+end
+
+def control_br_loop_in_block
+  control_br_yield1 do
+    i = 0
+    while i < 10
+      i += 1
+      return i if i == 3
+    end
+  end
+  0
+end
+
+def control_br_nested
+  control_br_yield1 do
+    [1, 2, 3].map do |x|
+      return x * 10 if x == 2
+
+      x
+    end
+  end
+  0
+end
+
+def control_br_nested_outer(xs)
+  xs.each { |x| control_br_yield1 { return x if x > 1 } }
+  0
+end
+
+def control_br_guarded
+  [1, 2].each { |i| yield i }
+  nil
+rescue StandardError
+  nil
+end
+
+def control_br_use_guarded
+  control_br_guarded { |i| return i * 7 }
+  0
+end
+
+def control_br_then
+  3.then { |i| return i + 1 }
+end
+
+def control_br_yield_n(n)
+  r = yield n
+  r
+end
+
+def control_br_break_or_return(n)
+  control_br_yield_n(n) do |x|
+    break if x == 1
+    return x * 10 if x == 2
+
+    x
+  end
+  -1
+end
+
+def control_br_tail_if(n)
+  if n.positive?
+    yield n
+  else
+    yield 0
+  end
+end
+
+def control_br_use_tail_if(n)
+  control_br_tail_if(n) { |x| return x + 100 }
+  -1
+end
+
+def control_br_loop_rescue(log)
+  i = 0
+  begin
+    while i < 3
+      v = yield i
+      log << v.to_s
+      i += 1
+    end
+  rescue StandardError
+    log << "rescued"
+  end
+  -1
+end
+
+def control_br_use_loop_rescue(log)
+  control_br_loop_rescue(log) do |x|
+    return x if x == 1
+
+    x
+  end
+  -2
+end
+
+def control_br_rec(n)
+  return 0 if n.zero?
+
+  control_br_yield1 { return control_br_rec(n - 1) + 1 }
+  -100
+end
+
+module ControlTests
+  class BlockReturner
+    def initialize
+      @log = [] #: Array[String]
+    end
+
+    attr_reader :log
+
+    def each_twice
+      a = yield 1
+      @log << "between"
+      yield 2
+      @log << "done"
+      a
+    end
+
+    def first_over(n)
+      each_twice { |x| return x if x > n }
+      nil
+    end
+
+    def guarded
+      @log << "open"
+      r = yield
+      @log << "used"
+      r
+    ensure
+      @log << "closed"
+    end
+
+    def through_guarded
+      guarded { return 3 }
+      0
+    end
+  end
+
+  class BlockKeeper
+    def initialize
+      @blk = nil
+    end
+
+    def keep(&blk)
+      @blk = blk
+    end
+
+    def arm
+      keep { return 2 }
+      nil
+    end
+
+    def fire
+      b = @blk
+      b ? b.call : 0
+    end
+  end
+
+  class ControlBlockReturnTest < Minitest::Test
+    def test_return_after_its_method_returned_raises_local_jump_error
+      k = BlockKeeper.new
+      assert_nil k.arm
+      msg = ""
+      begin
+        k.fire
+      rescue LocalJumpError => e
+        msg = e.message
+      end
+      assert_equal "unexpected return", msg
+    end
+
+    def test_return_through_one_and_two_yielding_methods
+      assert_equal 1, control_br_one
+      assert_equal "two", control_br_two
+      assert_equal 9, control_br_in_loop
+    end
+
+    def test_return_runs_ensure_in_between_and_in_owner
+      log = [] #: Array[String]
+      assert_equal "r", control_br_through_ensure(log)
+      assert_equal ["in", "ensure"], log
+      log2 = [] #: Array[String]
+      assert_equal 5, control_br_owner_ensure(log2)
+      assert_equal ["owner"], log2
+    end
+
+    def test_return_passes_rescue_exception
+      log = [] #: Array[String]
+      assert_equal :out, control_br_through_rescue(log)
+      assert_equal [], log
+    end
+
+    def test_return_value_used
+      assert_equal 11, control_br_one + 10
+      assert_equal 6, control_br_find([1, 2, 3], 3)
+      assert_equal(-1, control_br_find([1, 2, 3], 9))
+      assert_equal 3, control_br_rec(3)
+      assert_equal 7, control_br_use_guarded
+      assert_equal 4, control_br_then
+    end
+
+    def test_return_inside_loop_inside_block
+      assert_equal 3, control_br_loop_in_block
+    end
+
+    def test_return_from_nested_blocks
+      assert_equal 20, control_br_nested
+      assert_equal 2, control_br_nested_outer([1, 2, 3])
+      assert_equal 0, control_br_nested_outer([1])
+    end
+
+    def test_return_from_block_in_instance_method
+      r = BlockReturner.new
+      assert_equal 1, r.first_over(0)
+      assert_equal [], r.log
+      assert_equal 2, r.first_over(1)
+      assert_equal ["between"], r.log
+      assert_nil r.first_over(5)
+      r2 = BlockReturner.new
+      assert_equal 3, r2.through_guarded
+      assert_equal ["open", "closed"], r2.log
+    end
+
+    def test_return_beside_break_and_in_twin_shapes
+      assert_equal [-1, 20, -1], [control_br_break_or_return(1), control_br_break_or_return(2), control_br_break_or_return(3)]
+      assert_equal [101, 100], [control_br_use_tail_if(1), control_br_use_tail_if(0)]
+      log = [] #: Array[String]
+      assert_equal 1, control_br_use_loop_rescue(log)
+      assert_equal ["0"], log
+    end
+  end
+end

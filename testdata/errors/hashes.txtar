@@ -67,14 +67,6 @@ h.each { |pair| puts pair[2].inspect }
 def n(*a) = a.size
 h = { "a" => 1 } #: Hash[String, Integer]
 puts n(*h)
--- return_in_map_block.rb --
-# error: main.rb:4: non-local return from a block is not supported (docs/design.md decision 4)
-#: (Hash[String, Integer]) -> String?
-def first_big(h)
-  h.map { |k, v| return k if v > 1 }
-  nil
-end
-puts first_big({ "a" => 2 }).inspect
 -- break_in_select_block.rb --
 # error: main.rb:3: break inside a non-iterator block is not supported
 h = { "a" => 1 } #: Hash[String, Integer]
