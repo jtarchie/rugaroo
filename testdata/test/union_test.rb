@@ -732,7 +732,63 @@ module UnionTests
     def total = @total
   end
 
+  module UnionTagged
+    def tag = "tagged"
+  end
+
+  class UnionNum
+    include UnionTagged
+    attr_reader :v
+
+    def initialize(v) = @v = v
+  end
+
+  class UnionNeg
+    attr_reader :v
+
+    def initialize(v) = @v = v
+  end
+
+  # never built: its branch cannot run, and its ivar is untyped (decision 404)
+  class UnionSeq
+    attr_reader :xs
+
+    def initialize(xs) = @xs = xs
+  end
+
+  class UnionVisitor
+    def visit(node)
+      if node.is_a?(UnionNum)
+        node.v
+      elsif node.is_a?(UnionSeq)
+        r = 0
+        node.xs.each { |x| r += visit(x) }
+        r
+      elsif node.is_a?(UnionNeg)
+        -node.v
+      else
+        0
+      end
+    end
+
+    def kind(node)
+      if node.is_a?(UnionBase)
+        node.name
+      elsif node.is_a?(UnionTagged)
+        node.tag
+      else
+        "other"
+      end
+    end
+  end
+
   class UnionIvarTest < Minitest::Test
+    def test_is_a_that_cannot_hold
+      vis = UnionVisitor.new
+      assert_equal [3, -4, 0], [vis.visit(UnionNum.new(3)), vis.visit(UnionNeg.new(4)), vis.visit(nil)]
+      assert_equal ["derived", "tagged", "other"], [vis.kind(UnionDerived.new), vis.kind(UnionNum.new(1)), vis.kind(UnionNeg.new(2))]
+    end
+
     def test_untyped_into_union_ivar
       b = UnionWriterBox.new
       assert_equal "1", b.show

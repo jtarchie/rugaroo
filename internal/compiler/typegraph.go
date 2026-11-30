@@ -864,6 +864,12 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 		return nil
 	case *parser.IfNode:
 		g.eval(m, n.Predicate)
+		if g.isANever(m, n.Predicate) { // codegen does not compile the branch: typing it fed impossible values in (decision 404)
+			if n.Subsequent == nil {
+				return TNil{}
+			}
+			return g.eval(m, n.Subsequent)
+		}
 		pos, neg := g.facts(m, n.Predicate)
 		br := g.flowBranch(n.Statements, n.Subsequent)
 		t := br.arm(diverges(n.Statements), func() Type { return g.under(pos, func() Type { return g.branch(m, n.Statements) }) })
@@ -2132,6 +2138,20 @@ func (g *typeGraph) isAFact(m *Method, recv parser.Node, k string, t Type) (pos,
 		return map[string]Type{k: p}, map[string]Type{k: n}
 	}
 	return map[string]Type{k: p}, nil
+}
+
+// isANever is `x.is_a?(C)` on a variable whose known class or union of classes holds nothing that can be a C (decision 404).
+func (g *typeGraph) isANever(m *Method, pred parser.Node) bool {
+	p, ok := pred.(*parser.CallNode)
+	if !ok || !isIsA(p) || varKey(p.Receiver) == "" {
+		return false
+	}
+	t, ok := g.instanceOf(m, p.Arguments.Arguments[0]).(TClass)
+	if !ok {
+		return false
+	}
+	cur := g.eval(m, p.Receiver)
+	return cur != nil && !isUnknown(cur) && cannotBeA(cur, t.C)
 }
 
 // isAFacts is what `x.is_a?(C)` tells of x, whose type is cur: true, the members of cur that are a C (a member

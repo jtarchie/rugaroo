@@ -11,6 +11,11 @@ func (f *fctx) genIf(n parser.Node, pred parser.Node, then parser.Node, els pars
 	isA, folded := f.foldedIsA(pred)
 	folded = folded && isA == negate                                          // only a branch that cannot run is dropped: one that always runs keeps its if, so the code after it stays reachable for go vet
 	if f.c.absentGuard(f.f, pred, f.lex) || f.cannotRespond(pred) || folded { // the guarded branch names what no file defines: it cannot run (decision 167)
+		if lv, ok := pred.(*parser.CallNode); ok && folded {
+			if r, local := lv.Receiver.(*parser.LocalVariableReadNode); local {
+				f.emit("_ = %s", f.readLocal(r).goName) // a local only the dropped test read: Go still wants it used
+			}
+		}
 		taken := els
 		if negate && !folded {
 			taken = then
@@ -423,17 +428,34 @@ func (f *fctx) foldedIsA(pred parser.Node) (value, ok bool) {
 	if cls == nil || cls.IsModule || cls.universal || slices.Contains([]string{"TrueClass", "FalseClass", "NilClass"}, cls.RubyName) {
 		return false, false
 	}
-	t, isClass := f.probeType(call.Receiver, nil).(TClass)
-	if !isClass || isAbstract(t) || t.C.RubyName == "Bignum" || t.C.IsModule {
-		return false, false
-	}
-	switch {
-	case t.C.isSubclassOf(cls):
+	t := f.probeType(call.Receiver, nil)
+	if tc, isClass := t.(TClass); isClass && !isAbstract(t) && tc.C.RubyName != "Bignum" && tc.C.isSubclassOf(cls) {
 		return true, true
-	case cls.isSubclassOf(t.C):
-		return false, false
 	}
-	return false, true
+	return false, cannotBeA(t, cls)
+}
+
+// cannotBeA: t, a concrete class or a union (or T?) of them, holds nothing that is or could be a cls, so `is_a?(cls)` is false (decision 404).
+func cannotBeA(t Type, cls *Class) bool {
+	if cls == nil || cls.IsModule || cls.universal || slices.Contains([]string{"TrueClass", "FalseClass", "NilClass"}, cls.RubyName) {
+		return false
+	}
+	members := []Type{stripOpt(t)}
+	if u, ok := members[0].(TUnion); ok {
+		members = u.Members
+	}
+	classes := 0
+	for _, mem := range members {
+		if isNil(mem) {
+			continue
+		}
+		mt, ok := mem.(TClass)
+		if !ok || isAbstract(mt) || mt.C.RubyName == "Bignum" || mt.C.isSubclassOf(cls) || cls.isSubclassOf(mt.C) {
+			return false
+		}
+		classes++
+	}
+	return classes > 0 // a bare nil may be a provisional type, an ivar's initial write before its others are seen
 }
 
 func (f *fctx) genCond(n parser.Node) (string, []narrowInfo) {
