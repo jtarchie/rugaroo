@@ -57,6 +57,9 @@ type typeGraph struct {
 	kills          []tgKill               // narrowings a write ended since the method's walk began, innermost construct last
 	loops          []map[string]Type      // what was known at each enclosing loop or block body's start
 	seen           *tgRecord              // RUGAROO_CODEGEN_CHECK only
+	lits           []bool                 // the call flowArgs binds: which positional arguments are Array literals (decision 538)
+	litArg, lit    bool                   // flowParam's argument is one; the flow into its p: slot is
+	fresh          map[pendingKey]bool    // parameters litParam typed
 }
 
 // tgKill is a local or ivar whose narrowing a write ended; fixed when a block wrote it, which may run any time later.
@@ -87,6 +90,7 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 		inf.types = map[pendingKey]Type{}
 	}
 	typed, untyped := 0, 0
+	inf.fresh = nil
 	for _, m := range g.pendingMethods() {
 		for _, p := range m.Params {
 			pt := g.param(p.Pending, false)
@@ -97,6 +101,7 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 			if isAny(t) && m.File != nil && !m.File.isPrelude() && !c.gemFile(m.File) {
 				untyped++ // user code: left for the compiler, which warns that no call types it (decision 146)
 				g.noteWhy(inf, p.Pending)
+				delete(inf.types, p.Pending) // a demoted solve's earlier type must not stand (decision 538)
 				continue
 			}
 			if isAny(t) {
@@ -116,6 +121,9 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 			}
 			inf.types[p.Pending] = t
 		}
+	}
+	if len(g.fresh) > 0 {
+		inf.fresh = maps.Clone(g.fresh)
 	}
 	g.fillLambdas(inf)
 	g.fillShapes(inf)
@@ -142,7 +150,7 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 
 func (c *Compiler) solveTypeGraph() (*typeGraph, time.Duration, int) {
 	c.callRecv, c.sendNames = map[*parser.CallNode]Type{}, nil // a solve after a repair retypes receivers: the name sets follow it
-	g := &typeGraph{c: c, nodes: map[string]*tgNode{}, queued: map[*Method]bool{}, evals: map[*Method]int{}, gaps: map[string]int{}, whyAny: map[string]string{}, bodies: map[string]*Method{}, callWhy: map[*parser.CallNode]string{}, inInit: map[string]bool{}, blockSeen: map[*parser.BlockNode]bool{}, lambdas: map[lambdaSrc]int{}, lambdaArgc: map[lambdaSrc]map[int]bool{}, lamAlias: map[lambdaSrc]lambdaSrc{}, lamIn: map[lambdaSrc]*Method{}, preludePending: map[*Method]bool{}, recs: map[pendingKey]*recAcc{}, gemKey: map[pendingKey]bool{}}
+	g := &typeGraph{c: c, nodes: map[string]*tgNode{}, queued: map[*Method]bool{}, evals: map[*Method]int{}, gaps: map[string]int{}, whyAny: map[string]string{}, bodies: map[string]*Method{}, callWhy: map[*parser.CallNode]string{}, inInit: map[string]bool{}, blockSeen: map[*parser.BlockNode]bool{}, lambdas: map[lambdaSrc]int{}, lambdaArgc: map[lambdaSrc]map[int]bool{}, lamAlias: map[lambdaSrc]lambdaSrc{}, lamIn: map[lambdaSrc]*Method{}, preludePending: map[*Method]bool{}, recs: map[pendingKey]*recAcc{}, gemKey: map[pendingKey]bool{}, fresh: map[pendingKey]bool{}}
 	g.fl = newFlowLocals()
 	if c.env.CodegenCheck {
 		g.seen = &tgRecord{vals: map[parser.Node]Type{}, callee: map[*parser.CallNode]*Method{}}
@@ -213,7 +221,7 @@ func (c *Compiler) solveTypeGraph() (*typeGraph, time.Duration, int) {
 	for _, m := range g.pendingMethods() { // each parameter's slot now holds its final type, dynamic uses joined in
 		for _, p := range m.Params {
 			if t := g.param(p.Pending, false); p.Pending != "" && t != nil {
-				g.node(paramSlot(p.Pending)).t = t
+				g.settle(p.Pending, t)
 			}
 		}
 	}
@@ -264,6 +272,7 @@ func (g *typeGraph) flow(k string, t Type) {
 		t = TNil{}
 	}
 	t = g.closeTemplate(t)
+	g.markNonLit(k)
 	if g.noOptStore(k) { // its callers pass the element without nil: a T? stored or passed in is checked at run time
 		t = stripArgOpts(t)
 	}
@@ -288,7 +297,7 @@ func (g *typeGraph) flow(k string, t Type) {
 	case n.evals > tgMaxEvals:
 		nt = TAny{}
 	default:
-		nt = tgJoin(n.t, t)
+		nt = slotJoin(k, n.t, t)
 	}
 	if n.t != nil && typeEq(nt, n.t) && holdsUnknown(nt) == holdsUnknown(n.t) {
 		return
@@ -312,9 +321,100 @@ func (g *typeGraph) flow(k string, t Type) {
 	}
 }
 
-func paramSlot(k pendingKey) string { return "p:" + string(k) }
-func dynSlot(k pendingKey) string   { return "d:" + string(k) }
-func weakSlot(k pendingKey) string  { return "w:" + string(k) }
+// settle makes t parameter k's final type, noting a literal union (decision 538) in place of its p: join.
+func (g *typeGraph) settle(k pendingKey, t Type) {
+	n := g.node(paramSlot(k))
+	if g.litParam(k, n.t, false) != nil {
+		g.fresh[k] = true
+	}
+	n.t = t
+}
+
+func paramSlot(k pendingKey) string  { return "p:" + string(k) }
+func dynSlot(k pendingKey) string    { return "d:" + string(k) }
+func weakSlot(k pendingKey) string   { return "w:" + string(k) }
+func litSlot(k pendingKey) string    { return "f:" + string(k) }
+func nonLitSlot(k pendingKey) string { return "n:" + string(k) }
+
+// litParam: the f: union for a parameter only Array literals reach, where the p: join went untyped (decision 538).
+func (g *typeGraph) litParam(k pendingKey, s Type, read bool) Type {
+	if s == nil || isAny(s) || g.c.infer != nil && (g.c.infer.noUnion[k] || g.c.infer.noFresh[k]) {
+		return nil
+	}
+	f := g.peek(litSlot(k), read)
+	if f == nil || g.peek(nonLitSlot(k), read) != nil || g.peek(dynSlot(k), read) != nil || !holdsUnion(f) || holdsUnion(s) {
+		return nil
+	}
+	return f
+}
+
+// markNonLit notes a use of a parameter that is not an Array literal passed straight in (its n: slot).
+func (g *typeGraph) markNonLit(k string) {
+	if !g.lit && (strings.HasPrefix(k, "p:") || strings.HasPrefix(k, "w:")) {
+		g.flow("n:"+k[2:], TNil{})
+	}
+}
+
+// slotJoin is the join for slot k: an f: slot keeps literals' element unions.
+func slotJoin(k string, a, b Type) Type {
+	if strings.HasPrefix(k, "f:") {
+		return litJoin(a, b)
+	}
+	return tgJoin(a, b)
+}
+
+// litJoin keeps plain-class element unions that tgJoin would make untyped, since a fresh literal is never a copy (decision 538).
+func litJoin(a, b Type) Type {
+	ca, ok1 := a.(TClass)
+	cb, ok2 := b.(TClass)
+	if ok1 && ok2 && ca.C == cb.C && ca.C.RubyName == "Array" && len(ca.Args) == 1 && len(cb.Args) == 1 {
+		if j := tgJoin(ca.Args[0], cb.Args[0]); plainMembers(j) {
+			return TClass{C: ca.C, Args: []Type{j}}
+		}
+	}
+	return tgJoin(a, b)
+}
+
+// plainMembers: t is a plain class, nil, or a union (or optional) of them.
+func plainMembers(t Type) bool {
+	ms := []Type{stripOpt(t)}
+	if u, ok := ms[0].(TUnion); ok {
+		ms = u.Members
+	}
+	for _, m := range ms {
+		switch m := m.(type) {
+		case TNil:
+		case TClass:
+			if len(m.Args) > 0 {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// literalArgs marks which arguments of a call from program code to a program method are Array literals (no splat).
+func (g *typeGraph) literalArgs(m, callee *Method, n *parser.CallNode, args []Type) []bool {
+	if !g.userCode(m) || !g.userCode(callee) || len(callArgs(n)) != len(args) { // args not the node's own: no position to trust
+		return nil
+	}
+	var lits []bool
+	for i, a := range callArgs(n) {
+		if an, ok := a.(*parser.ArrayNode); ok && len(an.Elements) > 0 && !slices.ContainsFunc(an.Elements, isSplat) {
+			if lits == nil {
+				lits = make([]bool, len(callArgs(n)))
+			}
+			lits[i] = true
+		}
+	}
+	return lits
+}
+
+func (g *typeGraph) userCode(m *Method) bool {
+	return m != nil && m.File != nil && !m.File.isPrelude() && !g.c.gemFile(m.File)
+}
 
 // param is a parameter's type from its uses: what static calls pass, widened by what dynamic calls of its name pass.
 // Dynamic calls alone never type it: they may be meant for another class's method (decision 331).
@@ -329,6 +429,9 @@ func (g *typeGraph) param(k pendingKey, read bool) Type {
 		if n := g.nodes[dynSlot(k)]; n != nil {
 			d = n.t
 		}
+	}
+	if f := g.litParam(k, s, read); f != nil {
+		s = f
 	}
 	if s == nil && g.resolved { // only uses holding untyped: a user parameter's type (decision 447), a gem's untyped (361)
 		if read {
@@ -1480,7 +1583,9 @@ func (g *typeGraph) invoke(m, callee *Method, args []Type, n *parser.CallNode) T
 	if slices.ContainsFunc(callArgs(n), isSplat) { // a splat's elements land where the graph does not follow
 		g.untypeParams(callee)
 	} else {
+		g.lits = g.literalArgs(m, callee, n, args)
 		g.flowArgs(callee, positionalFor(callee, n, args), false)
+		g.lits = nil
 		g.noteShapes(m, callee, n)
 	}
 	g.flowKeywords(m, callee, n)
@@ -1556,7 +1661,9 @@ func (g *typeGraph) flowArgs(callee *Method, args []Type, dyn bool) {
 			extra = append(extra, a)
 			continue
 		}
+		g.litArg = !dyn && i < len(g.lits) && g.lits[i]
 		g.flowParam(callee, p, a, dyn)
+		g.litArg = false
 	}
 	if rest != nil && rest.Pending != "" && len(extra) > 0 {
 		if e := g.joinAll(extra); e != nil && !dyn {
@@ -3307,7 +3414,9 @@ func (g *typeGraph) construct(m *Method, inst *Class, n *parser.CallNode, args [
 	if slices.ContainsFunc(callArgs(n), isSplat) {
 		g.untypeParams(e.M)
 	} else {
+		g.lits = g.literalArgs(m, e.M, n, args)
 		g.flowArgs(e.M, positionalFor(e.M, n, args), false)
+		g.lits = nil
 		g.noteShapes(m, e.M, n)
 	}
 	g.flowKeywords(m, e.M, n)
@@ -3587,6 +3696,8 @@ func (g *typeGraph) widenedByUses(k pendingKey, s Type, read bool) Type {
 // flowParam is one argument a for parameter p of callee: a static call's into the parameter's join (or beside it when
 // it holds untyped), a dynamic call's into the uses that only widen.
 func (g *typeGraph) flowParam(callee *Method, p Param, a Type, dyn bool) {
+	lit := g.litArg
+	g.litArg = false
 	if a == nil && dyn {
 		return // a dynamic call's argument the graph has nothing for: no use
 	}
@@ -3614,9 +3725,19 @@ func (g *typeGraph) flowParam(callee *Method, p Param, a Type, dyn bool) {
 		if isAny(a) && !isUnknown(a) && g.cur != nil { // the report's root: which caller passed it untyped, and why that was
 			g.last = "untyped argument (" + g.last + ")"
 		}
-		g.flow(paramSlot(p.Pending), a)
+		g.flowStatic(p.Pending, a, lit)
 	case a != nil && (g.resolved || !isAny(a)): // an untyped value counts once everything settled
 		g.flow(dynSlot(p.Pending), a)
+	}
+}
+
+// flowStatic is a static call's argument into p:, and into f: too when it is an Array literal (decision 538).
+func (g *typeGraph) flowStatic(k pendingKey, a Type, lit bool) {
+	g.lit = lit
+	g.flow(paramSlot(k), a)
+	g.lit = false
+	if lit {
+		g.flow(litSlot(k), a)
 	}
 }
 

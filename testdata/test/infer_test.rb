@@ -1118,3 +1118,127 @@ def infer_cyc_c(n)
 
   return infer_cyc_a(n - 1)
 end
+
+# Array literals passed straight to one parameter give it their elements' class union, not Array[untyped] (decision 538).
+module InferTests
+  class LitNum
+    attr_reader :v
+
+    def initialize(v) = @v = v
+  end
+
+  class LitVar
+    attr_reader :name
+
+    def initialize(n) = @name = n
+  end
+
+  class LitSub
+    attr_reader :l, :r
+
+    def initialize(l, r)
+      @l = l
+      @r = r
+    end
+  end
+
+  class LitCall
+    attr_reader :name, :args
+
+    def initialize(n, a)
+      @name = n
+      @args = a
+    end
+  end
+
+  class LitFn
+    attr_reader :params, :body
+
+    def initialize(p, b)
+      @params = p
+      @body = b
+    end
+  end
+
+  class LitInterp
+    def initialize
+      @fns = {} #: Hash[String, LitFn]
+    end
+
+    def define(name, fn) = @fns[name] = fn
+
+    def visit(node, env)
+      if node.is_a?(LitNum)
+        node.v
+      elsif node.is_a?(LitVar)
+        env.fetch(node.name)
+      elsif node.is_a?(LitSub)
+        visit(node.l, env) - visit(node.r, env)
+      elsif node.is_a?(LitCall)
+        fn = @fns[node.name]
+        frame = {}
+        i = 0
+        fn.params.each do |x|
+          frame[x] = visit(node.args[i], env)
+          i += 1
+        end
+        visit(fn.body, frame)
+      else
+        0
+      end
+    end
+  end
+
+  # one caller passes a local, not a literal: the parameter keeps the join it has today
+  class LitBox
+    attr_reader :xs
+
+    def initialize(xs) = @xs = xs
+  end
+
+  class LitCell
+    attr_reader :name, :args
+
+    def initialize(n, a)
+      @name = n
+      @args = a
+    end
+  end
+
+  class LitRunner
+    attr_reader :seen
+
+    def initialize = @seen = []
+
+    def run(node)
+      if node.is_a?(LitCell)
+        @seen << node.name
+        run(node.args[0])
+      end
+      0
+    end
+  end
+
+  class FreshLiteralUnionTest < Minitest::Test
+    def test_literals_of_two_classes_reach_one_parameter
+      ip = LitInterp.new
+      ip.define("dec", LitFn.new(["n"], LitSub.new(LitVar.new("n"), LitNum.new(1))))
+      assert_equal 6, ip.visit(LitCall.new("dec", [LitSub.new(LitNum.new(9), LitNum.new(2))]), {})
+      assert_equal 23, ip.visit(LitCall.new("dec", [LitNum.new(24)]), {})
+      assert_equal(-1, ip.visit(LitCall.new("dec", [LitCall.new("dec", [LitNum.new(1)])]), {}))
+    end
+
+    def test_a_local_caller_keeps_the_join
+      ys = [LitNum.new(1)]
+      a = LitBox.new(ys)
+      b = LitBox.new([LitVar.new("v")])
+      assert_equal [1, "v"], [a.xs[0].v, b.xs[0].name]
+    end
+
+    def test_an_element_of_the_union_reaches_a_parameter_typed_by_another_caller
+      r = LitRunner.new
+      assert_equal 0, r.run(LitCell.new("outer", [LitCell.new("inner", [7])]))
+      assert_equal %w[outer inner], r.seen
+    end
+  end
+end

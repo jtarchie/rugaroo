@@ -711,17 +711,27 @@ func compileOnce(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	final := compileWith
 	compileWith := func(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options, dynEvery bool) ([]byte, error) {
 		out, err := final(ctx, preludeFS, sources, opts, dynEvery)
-		for errors.Is(err, errWidenRedo) || errors.Is(err, errGraphRepair) {
-			opts.skipped = nil
-			if errors.Is(err, errGraphRepair) {
-				gerr := graphPass(ctx, preludeFS, sources, opts, final)
-				if gerr != nil {
-					return nil, gerr
+		for {
+			for errors.Is(err, errWidenRedo) || errors.Is(err, errGraphRepair) {
+				opts.skipped = nil
+				if errors.Is(err, errGraphRepair) {
+					gerr := graphPass(ctx, preludeFS, sources, opts, final)
+					if gerr != nil {
+						return nil, gerr
+					}
 				}
+				out, err = final(ctx, preludeFS, sources, opts, dynEvery)
+			}
+			if !demoteFresh(opts, err) {
+				return out, err
+			}
+			opts.skipped = nil
+			gerr := graphPass(ctx, preludeFS, sources, opts, final)
+			if gerr != nil {
+				return nil, gerr
 			}
 			out, err = final(ctx, preludeFS, sources, opts, dynEvery)
 		}
-		return out, err
 	}
 	out, err := compileWith(ctx, preludeFS, sources, opts, false)
 	if errors.Is(err, errNeedInfer) {
@@ -754,6 +764,29 @@ func compileOnce(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 		opts.noNilDefer = false
 	}
 	return out, err
+}
+
+// demoteFresh: a literal element union that fails the final pass falls back to the p: join, once (decision 538).
+func demoteFresh(opts *options, err error) bool {
+	var ce compileError
+	if opts.infer == nil || len(opts.infer.fresh) == 0 || !errors.As(err, &ce) {
+		return false
+	}
+	if opts.nilDeferred && !opts.noNilDefer && ce.nilVeto { // compileOnce's retry without decision 440 comes first
+		return false
+	}
+	if opts.infer.noFresh == nil {
+		opts.infer.noFresh = map[pendingKey]bool{}
+	}
+	for k := range opts.infer.fresh {
+		opts.infer.noFresh[k] = true
+		delete(opts.infer.types, k) // the next solve's ivar discovery must not see the union again
+	}
+	opts.infer.fresh = nil
+	if opts.env.Timing {
+		fmt.Fprintln(os.Stderr, "rugaroo: typegraph: literal unions demoted after a compile error (decision 538)")
+	}
+	return true
 }
 
 // roundPass is the inference pass once the program is linked: the type graph solves it (decision 504).

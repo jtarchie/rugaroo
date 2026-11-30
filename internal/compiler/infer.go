@@ -49,6 +49,8 @@ type inference struct {
 	recvMiss map[string]bool           // and those that did not
 	recvBad  bool                      // a key both found and missed, or found two types: the cache could not answer as the pass did
 	noUnion  map[pendingKey]bool       // parameters whose union type broke their method's body: joined without unions from then on (decision 150)
+	fresh    map[pendingKey]bool       // parameters the last solve gave an Array literals' element union (decision 538)
+	noFresh  map[pendingKey]bool       // and those a failed final pass demoted: their p: join from then on
 	none     map[pendingKey]bool       // pending in the last round and typed by no call: a seeded compile reports them without rounds
 	noDrop   map[pendingKey]bool       // still untyped when rounds converged with its method's untyped returns dropped: no longer dropped (decision 383)
 	from     map[pendingKey]string     // the first call each type came from, file:line, for a mismatch's message
