@@ -1,0 +1,18 @@
+--- main.go
++++ main.go
+@@ -3385,12 +3385,10 @@
+ //line csv_map.rb:27
+ 		i = Integer.Op_plus(i, 1)
+ 	}
+-//line csv_map.rb:29
+-	Array_MapBang[String](rows, func(r String) String {
+-//line csv_map.rb:29
+-		return String.Op_plus(r, "\n")
+ //line csv_map.rb:29
+-	})
++	for k := range rows.s {
++		rows.s[k] = rbStrAppend(nil, rows.s[k], "\n")
++	}
+ //line csv_map.rb:30
+ 	total := Integer(0)
+ //line csv_map.rb:31

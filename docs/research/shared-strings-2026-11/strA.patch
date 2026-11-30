@@ -1,0 +1,72 @@
+--- main.go
++++ main.go
+@@ -4166,14 +4166,26 @@
+ }
+ 
+ var rb_main = &Object{}
++
++// RStr models design A: every String is a shared object (bytes plus a frozen flag) reached by pointer.
++type RStr struct {
++	b      []byte
++	frozen bool
++}
+ 
++//go:noinline
++func box(s String) *RStr { return &RStr{b: unsafe.Slice(unsafe.StringData(string(s)), len(s))} } //nolint:gosec // model only
++
++func (x *RStr) str() String { return String(unsafe.String(unsafe.SliceData(x.b), len(x.b))) } //nolint:gosec // model only
++
++
+ func main() {
+ 	rbTrapSignals()
+ 	defer rbFlush()
+ 	defer rbTopRecover()
+ 
+ //line strings.rb:3
+-	parts := (&Array[String]{})
++	parts := (&Array[*RStr]{})
+ //line strings.rb:4
+ 	var t1_ Integer = 100000
+ 	for i := range t1_ {
+@@ -4184,12 +4196,20 @@
+ 		t3_ = strconv.AppendInt(t3_, int64(i), 10)
+ 		t3_ = append(t3_, "-"...)
+ 		t3_ = strconv.AppendInt(t3_, int64(Integer.Op_mul(i, 2)), 10)
+-		Array_Op_shl[String](parts, String(t3_))
++		Array_Op_shl[*RStr](parts, box(String(t3_)))
+ 	}
+ //line strings.rb:5
+-	joined := Array_Join[String](parts, ",")
++	ps := make([]string, len(parts.s))
++	for k, x := range parts.s {
++		ps[k] = string(x.str())
++	}
++	joined := box(String(strings.Join(ps, ",")))
+ //line strings.rb:6
+-	words := String.Split(joined, Ref[String](","))
++	ws := String.Split(joined.str(), Ref[String](","))
++	words := &Array[*RStr]{s: make([]*RStr, len(ws.s))}
++	for k, w := range ws.s {
++		words.s[k] = box(w)
++	}
+ //line strings.rb:7
+ 	var rbBlk1t Integer
+ 	rbBlk2a := words
+@@ -4199,7 +4219,7 @@
+ 		}
+ 		w := rbBlk2a.s[rbBlk2i]
+ //line strings.rb:7
+-		rbBlk1t = rbBlk1t.Op_plus(String.Length(w))
++		rbBlk1t = rbBlk1t.Op_plus(String.Length(w.str()))
+ //line strings.rb:7
+ 	}
+ 	Kernel_Puts(rb_main, rbBlk1t)
+@@ -4219,7 +4239,7 @@
+ 
+ //line prelude/enumerable.rb:547
+ 
+-	Kernel_Puts(rb_main, Opt(Enumerable___First0_onArray[String](words)))
++	Kernel_Puts(rb_main, words.s[0].str())
+ }
+ func (self Float) Op_cmp(other Float) Integer {
+ 	if r := self.cmpNil(other); r.ok {

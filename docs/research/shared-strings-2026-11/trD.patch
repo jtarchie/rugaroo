@@ -1,0 +1,83 @@
+--- main.go
++++ main.go
+@@ -5339,26 +5339,22 @@
+ 
+ //line tr_rw.rb:7
+ func rb_Tag(buf_out rbStrOut, name String, text String) String {
+-	buf := *buf_out.s
+-	defer func() { *buf_out.s = buf }()
+ //line tr_rw.rb:7
+ //line tr_rw.rb:7
+-	buf = rbStrAppend(buf_out.b, buf, "<")
+-	buf = rbStrAppend(buf_out.b, buf, name)
+-	buf = rbStrAppend(buf_out.b, buf, ">")
+-	buf = rbStrAppend(buf_out.b, buf, text)
+-	buf = rbStrAppend(buf_out.b, buf, "</")
+-	buf = rbStrAppend(buf_out.b, buf, name)
+-	buf = rbStrAppend(buf_out.b, buf, ">\n")
+-	return buf
++	*buf_out.s = rbStrAppend(buf_out.b, *buf_out.s, "<")
++	*buf_out.s = rbStrAppend(buf_out.b, *buf_out.s, name)
++	*buf_out.s = rbStrAppend(buf_out.b, *buf_out.s, ">")
++	*buf_out.s = rbStrAppend(buf_out.b, *buf_out.s, text)
++	*buf_out.s = rbStrAppend(buf_out.b, *buf_out.s, "</")
++	*buf_out.s = rbStrAppend(buf_out.b, *buf_out.s, name)
++	*buf_out.s = rbStrAppend(buf_out.b, *buf_out.s, ">\n")
++	return *buf_out.s
+ }
+ 
+ //line tr_rw.rb:9
+ func rb_RenderItem(buf_out rbStrOut, item *Hash[Symbol, any], i Integer) String {
+-	buf := *buf_out.s
+-	defer func() { *buf_out.s = buf }()
+ //line tr_rw.rb:10
+-	buf = rbStrAppend(buf_out.b, buf, "<li class=\"")
++	*buf_out.s = rbStrAppend(buf_out.b, *buf_out.s, "<li class=\"")
+ 	var t1_ String
+ //line tr_rw.rb:10
+ 	if bool(Integer.EvenQ(i)) {
+@@ -5368,32 +5364,30 @@
+ //line tr_rw.rb:10
+ 		t1_ = "odd"
+ 	}
+-	buf = rbStrAppend(buf_out.b, buf, (t1_))
+-	buf = rbStrAppend(buf_out.b, buf, "\">")
++	*buf_out.s = rbStrAppend(buf_out.b, *buf_out.s, (t1_))
++	*buf_out.s = rbStrAppend(buf_out.b, *buf_out.s, "\">")
+ //line tr_rw.rb:11
+-	buf = rbStrAppend(buf_out.b, buf, rbToS(Opt(Hash_Op_idx[Symbol, any](item, Symbol("title")))))
+-	buf = rbStrAppend(buf_out.b, buf, " - ")
+-	buf = rbStrAppend(buf_out.b, buf, rbToS(Opt(Hash_Op_idx[Symbol, any](item, Symbol("price")))))
++	*buf_out.s = rbStrAppend(buf_out.b, *buf_out.s, rbToS(Opt(Hash_Op_idx[Symbol, any](item, Symbol("title")))))
++	*buf_out.s = rbStrAppend(buf_out.b, *buf_out.s, " - ")
++	*buf_out.s = rbStrAppend(buf_out.b, *buf_out.s, rbToS(Opt(Hash_Op_idx[Symbol, any](item, Symbol("price")))))
+ //line tr_rw.rb:12
+-	buf = rbStrAppend(buf_out.b, buf, "</li>\n")
+-	return buf
++	*buf_out.s = rbStrAppend(buf_out.b, *buf_out.s, "</li>\n")
++	return *buf_out.s
+ }
+ 
+ //line tr_rw.rb:15
+ func rb_RenderList(buf_out rbStrOut, items *Array[*Hash[Symbol, any]]) String {
+-	buf := *buf_out.s
+-	defer func() { *buf_out.s = buf }()
+-//line tr_rw.rb:16
+-	buf = rbStrAppend(buf_out.b, buf, "<ul>\n")
++//line tr_rw.rb:16
++	*buf_out.s = rbStrAppend(buf_out.b, *buf_out.s, "<ul>\n")
+ //line tr_rw.rb:17
+ 	for it, i := range Array_EachWithIndex[*Hash[Symbol, any]](items) {
+ //line tr_rw.rb:17
+-		rb_RenderItem(rbStrOut{&buf, buf_out.b}, it, i)
++		rb_RenderItem(buf_out, it, i)
+ 	}
+ //line tr_rw.rb:18
+-	buf = rbStrAppend(buf_out.b, buf, "</ul>\n")
++	*buf_out.s = rbStrAppend(buf_out.b, *buf_out.s, "</ul>\n")
+ //line tr_rw.rb:19
+-	return buf
++	return *buf_out.s
+ }
+ 
+ var rb_main = &Object{}

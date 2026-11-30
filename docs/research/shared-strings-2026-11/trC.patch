@@ -1,0 +1,49 @@
+--- main.go
++++ main.go
+@@ -4046,7 +4046,8 @@
+ 
+ //line tr_rw.rb:2
+ type Page struct {
+-	out String
++	out     String
++	rbBuf_out []byte
+ }
+ 
+ func (self *Page) _Page() *Page { return self }
+@@ -5421,23 +5422,14 @@
+ //line tr_rw.rb:25
+ 	var t4_ Integer = 60000
+ 	for n := range t4_ {
+-		var rbBuf_buf []byte
+ //line tr_rw.rb:26
+ 		var page *Page = NewPage()
+-//line tr_rw.rb:27
+-		buf := String.Op_pos(String(""))
+-//line tr_rw.rb:28
+-		t7_ := buf
+ 		var t5_ [64]byte
+ 		t6_ := t5_[:0]
+ 		t6_ = append(t6_, "Catalog "...)
+ 		t6_ = strconv.AppendInt(t6_, int64(Integer.Op_mod(n, 7)), 10)
+-		_ = t7_
+-		rb_Tag(rbStrOut{&buf, &rbBuf_buf}, "h1", String(t6_))
+-//line tr_rw.rb:29
+-		rb_RenderList(rbStrOut{&buf, &rbBuf_buf}, items)
+-//line tr_rw.rb:30
+-		Page_OutSet(page, buf)
++		rb_Tag(rbStrOut{&page.out, &page.rbBuf_out}, "h1", String(t6_))
++		rb_RenderList(rbStrOut{&page.out, &page.rbBuf_out}, items)
+ //line tr_rw.rb:31
+ 		if bool(Boolean(Integer.Op_mod(n, 300) == 0)) {
+ //line tr_rw.rb:31
+@@ -5449,7 +5441,9 @@
+ //line tr_rw.rb:34
+ 	for pg, i := range Array_EachWithIndex[*Page](kept) {
+ //line tr_rw.rb:34
+-		Page_OutSet(pg, rbConcat(Page_Out(pg), "<footer>", Integer.ToS(i), "</footer>\n"))
++		pg.out = rbStrAppend(&pg.rbBuf_out, pg.out, "<footer>")
++		pg.out = rbStrAppend(&pg.rbBuf_out, pg.out, Integer.ToS(i))
++		pg.out = rbStrAppend(&pg.rbBuf_out, pg.out, "</footer>\n")
+ 	}
+ //line tr_rw.rb:35
+ 	Kernel_Puts(rb_main, Array_Size[*Page](kept))

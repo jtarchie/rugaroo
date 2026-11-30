@@ -1,0 +1,191 @@
+--- main.go
++++ main.go
+@@ -4046,7 +4046,7 @@
+ 
+ //line tr_rw.rb:2
+ type Page struct {
+-	out String
++	out *StrBuf
+ }
+ 
+ func (self *Page) _Page() *Page { return self }
+@@ -4054,9 +4054,9 @@
+ func (self *Page) _Ivars(name string) []rbIvar {
+ 	switch name {
+ 	case "":
+-		return []rbIvar{{"@out", self._Page().out, false, false}}
++		return []rbIvar{{"@out", self._Page().out.str(), false, false}}
+ 	case "@out":
+-		return []rbIvar{{"@out", self._Page().out, false, false}}
++		return []rbIvar{{"@out", self._Page().out.str(), false, false}}
+ 	}
+ 	return nil
+ }
+@@ -5316,84 +5316,57 @@
+ func (self *Fiber) ToS() String {
+ //line prelude/fiber.rb:28
+ 	return (*Fiber).Inspect(self)
+-}
+-
+-//line tr_rw.rb:3
+-func Page_Out(self *Page) String {
+-//line tr_rw.rb:3
+-	return self._Page().out
+ }
+ 
+-//line tr_rw.rb:3
+-func Page_OutSet(self *Page, out String) String {
+-//line tr_rw.rb:3
+-	self._Page().out = out
+-	return self._Page().out
++// StrBuf is design B's shared String: one object per Ruby String the program appends to through an alias.
++type StrBuf struct {
++	b      []byte
++	frozen bool
+ }
+ 
+-//line tr_rw.rb:4
+-func Page_Initialize(self *Page) {
+-//line tr_rw.rb:4
+-	self._Page().out = String.Op_pos(String(""))
++// strBufFrozen is the out-of-line FrozenError path, so app stays inlinable.
++//
++//go:noinline
++func strBufFrozen(x *StrBuf) { rbFrozenErr(x.str()) }
++
++// str snapshots the bytes; appends only write past len (decision 332), so the snapshot never changes.
++func (x *StrBuf) str() String { return String(unsafe.String(unsafe.SliceData(x.b), len(x.b))) } //nolint:gosec // append-only buffer
++
++func (x *StrBuf) app(t String) *StrBuf {
++	if x.frozen {
++		strBufFrozen(x)
++	}
++	x.b = append(x.b, t...)
++	return x
+ }
+ 
+-//line tr_rw.rb:7
+-func rb_Tag(buf_out rbStrOut, name String, text String) String {
+-	buf := *buf_out.s
+-	defer func() { *buf_out.s = buf }()
+-//line tr_rw.rb:7
+-//line tr_rw.rb:7
+-	buf = rbStrAppend(buf_out.b, buf, "<")
+-	buf = rbStrAppend(buf_out.b, buf, name)
+-	buf = rbStrAppend(buf_out.b, buf, ">")
+-	buf = rbStrAppend(buf_out.b, buf, text)
+-	buf = rbStrAppend(buf_out.b, buf, "</")
+-	buf = rbStrAppend(buf_out.b, buf, name)
+-	buf = rbStrAppend(buf_out.b, buf, ">\n")
+-	return buf
++func Page_Out(self *Page) *StrBuf { return self._Page().out }
++
++func Page_Initialize(self *Page) { self._Page().out = &StrBuf{} }
++
++func rb_Tag(buf *StrBuf, name String, text String) *StrBuf {
++	return buf.app("<").app(name).app(">").app(text).app("</").app(name).app(">\n")
+ }
+ 
+-//line tr_rw.rb:9
+-func rb_RenderItem(buf_out rbStrOut, item *Hash[Symbol, any], i Integer) String {
+-	buf := *buf_out.s
+-	defer func() { *buf_out.s = buf }()
+-//line tr_rw.rb:10
+-	buf = rbStrAppend(buf_out.b, buf, "<li class=\"")
++func rb_RenderItem(buf *StrBuf, item *Hash[Symbol, any], i Integer) *StrBuf {
++	buf.app("<li class=\"")
+ 	var t1_ String
+-//line tr_rw.rb:10
+ 	if bool(Integer.EvenQ(i)) {
+-//line tr_rw.rb:10
+ 		t1_ = "even"
+ 	} else {
+-//line tr_rw.rb:10
+ 		t1_ = "odd"
+ 	}
+-	buf = rbStrAppend(buf_out.b, buf, (t1_))
+-	buf = rbStrAppend(buf_out.b, buf, "\">")
+-//line tr_rw.rb:11
+-	buf = rbStrAppend(buf_out.b, buf, rbToS(Opt(Hash_Op_idx[Symbol, any](item, Symbol("title")))))
+-	buf = rbStrAppend(buf_out.b, buf, " - ")
+-	buf = rbStrAppend(buf_out.b, buf, rbToS(Opt(Hash_Op_idx[Symbol, any](item, Symbol("price")))))
+-//line tr_rw.rb:12
+-	buf = rbStrAppend(buf_out.b, buf, "</li>\n")
+-	return buf
++	buf.app(t1_).app("\">")
++	buf.app(rbToS(Opt(Hash_Op_idx[Symbol, any](item, Symbol("title"))))).app(" - ").app(rbToS(Opt(Hash_Op_idx[Symbol, any](item, Symbol("price")))))
++	return buf.app("</li>\n")
+ }
+ 
+-//line tr_rw.rb:15
+-func rb_RenderList(buf_out rbStrOut, items *Array[*Hash[Symbol, any]]) String {
+-	buf := *buf_out.s
+-	defer func() { *buf_out.s = buf }()
+-//line tr_rw.rb:16
+-	buf = rbStrAppend(buf_out.b, buf, "<ul>\n")
+-//line tr_rw.rb:17
+-	for it, i := range Array_EachWithIndex[*Hash[Symbol, any]](items) {
+-//line tr_rw.rb:17
+-		rb_RenderItem(rbStrOut{&buf, buf_out.b}, it, i)
++func rb_RenderList(buf *StrBuf, items *Array[*Hash[Symbol, any]]) *StrBuf {
++	buf.app("<ul>\n")
++	for it, i := range Array_EachWithIndex[*Hash[Symbol, any]](items) {
++		rb_RenderItem(buf, it, i)
+ 	}
+-//line tr_rw.rb:18
+-	buf = rbStrAppend(buf_out.b, buf, "</ul>\n")
+-//line tr_rw.rb:19
+-	return buf
++	return buf.app("</ul>\n")
+ }
+ 
+ var rb_main = &Object{}
+@@ -5421,35 +5394,26 @@
+ //line tr_rw.rb:25
+ 	var t4_ Integer = 60000
+ 	for n := range t4_ {
+-		var rbBuf_buf []byte
+ //line tr_rw.rb:26
+ 		var page *Page = NewPage()
+-//line tr_rw.rb:27
+-		buf := String.Op_pos(String(""))
+-//line tr_rw.rb:28
+-		t7_ := buf
+ 		var t5_ [64]byte
+ 		t6_ := t5_[:0]
+ 		t6_ = append(t6_, "Catalog "...)
+ 		t6_ = strconv.AppendInt(t6_, int64(Integer.Op_mod(n, 7)), 10)
+-		_ = t7_
+-		rb_Tag(rbStrOut{&buf, &rbBuf_buf}, "h1", String(t6_))
+-//line tr_rw.rb:29
+-		rb_RenderList(rbStrOut{&buf, &rbBuf_buf}, items)
+-//line tr_rw.rb:30
+-		Page_OutSet(page, buf)
++		rb_Tag(Page_Out(page), "h1", String(t6_))
++		rb_RenderList(Page_Out(page), items)
+ //line tr_rw.rb:31
+ 		if bool(Boolean(Integer.Op_mod(n, 300) == 0)) {
+ //line tr_rw.rb:31
+ 			Array_Op_shl[*Page](kept, page)
+ 		}
+ //line tr_rw.rb:32
+-		bytes = Integer.Op_plus(bytes, String.Bytesize(Page_Out(page)))
++		bytes = Integer.Op_plus(bytes, Integer(len(Page_Out(page).b)))
+ 	}
+ //line tr_rw.rb:34
+ 	for pg, i := range Array_EachWithIndex[*Page](kept) {
+ //line tr_rw.rb:34
+-		Page_OutSet(pg, rbConcat(Page_Out(pg), "<footer>", Integer.ToS(i), "</footer>\n"))
++		Page_Out(pg).app("<footer>").app(Integer.ToS(i)).app("</footer>\n")
+ 	}
+ //line tr_rw.rb:35
+ 	Kernel_Puts(rb_main, Array_Size[*Page](kept))
+@@ -5464,7 +5428,7 @@
+ 		}
+ 		pg := rbBlk2a.s[rbBlk2i]
+ //line tr_rw.rb:37
+-		rbBlk1t = rbBlk1t.Op_plus(String.Bytesize(Page_Out(pg)))
++		rbBlk1t = rbBlk1t.Op_plus(Integer(len(Page_Out(pg).b)))
+ //line tr_rw.rb:37
+ 
+ 		// gocritic rejects the one-case switch pruning can leave

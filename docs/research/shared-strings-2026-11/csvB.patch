@@ -1,0 +1,122 @@
+--- main.go
++++ main.go
+@@ -3301,43 +3301,48 @@
+ 	return (*Fiber).Inspect(self)
+ }
+ 
+-//line csv_map.rb:5
+-func rb_AddField(line_out rbStrOut, value *String, first Boolean) String {
+-	line := *line_out.s
+-	defer func() { *line_out.s = line }()
+-//line csv_map.rb:6
++// StrBuf is design B's shared String: one object per Ruby String the program appends to through an alias.
++type StrBuf struct {
++	b      []byte
++	frozen bool
++}
++
++// strBufFrozen is the out-of-line FrozenError path, so app stays inlinable.
++//
++//go:noinline
++func strBufFrozen(x *StrBuf) { rbFrozenErr(x.str()) }
++
++// str snapshots the bytes; appends only write past len (decision 332), so the snapshot never changes.
++func (x *StrBuf) str() String { return String(unsafe.String(unsafe.SliceData(x.b), len(x.b))) } //nolint:gosec // append-only buffer
++
++func (x *StrBuf) app(t String) *StrBuf {
++	if x.frozen {
++		strBufFrozen(x)
++	}
++	x.b = append(x.b, t...)
++	return x
++}
++
++func rb_AddField(line *StrBuf, value *String, first Boolean) *StrBuf {
+ 	if !(bool(first)) {
+-//line csv_map.rb:6
+-		line = rbStrAppend(line_out.b, line, ",")
++		line.app(",")
+ 	}
+-//line csv_map.rb:7
+ 	if value == nil {
+ 		panic(rbNoMethod("include?", nil, false))
+ 	}
+ 	if bool(String.IncludeQ((*value), ",")) || bool(String.IncludeQ((*value), "\"")) {
+-//line csv_map.rb:8
+-		line = rbStrAppend(line_out.b, line, "\"")
+-		line = rbStrAppend(line_out.b, line, String.Gsub((*value), "\"", "\"\""))
+-		line = rbStrAppend(line_out.b, line, "\"")
++		line.app("\"").app(String.Gsub((*value), "\"", "\"\"")).app("\"")
+ 	} else {
+-//line csv_map.rb:10
+-		line = rbStrAppend(line_out.b, line, (*value))
++		line.app((*value))
+ 	}
+-//line csv_map.rb:12
+ 	return line
+ }
+ 
+-//line csv_map.rb:15
+-func rb_BuildRow(fields *Array[*String]) String {
+-	var rbBuf_line []byte
+-//line csv_map.rb:16
+-	line := String.Op_pos(String(""))
+-//line csv_map.rb:17
++func rb_BuildRow(fields *Array[*String]) *StrBuf {
++	line := &StrBuf{}
+ 	for f, i := range Array_EachWithIndex[*String](fields) {
+-//line csv_map.rb:17
+-		rb_AddField(rbStrOut{&line, &rbBuf_line}, f, Boolean(i == 0))
++		rb_AddField(line, f, Boolean(i == 0))
+ 	}
+-//line csv_map.rb:18
+ 	return line
+ }
+ 
+@@ -3351,7 +3356,7 @@
+ //line csv_map.rb:21
+ 	names := (&Array[String]{s: []String{"alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta"}})
+ //line csv_map.rb:22
+-	rows := (&Array[String]{})
++	rows := (&Array[*StrBuf]{})
+ //line csv_map.rb:23
+ 	i := Integer(0)
+ //line csv_map.rb:24
+@@ -3381,29 +3386,27 @@
+ 		t10_ = strconv.AppendInt(t10_, int64(Integer.Op_mod(i, 5)), 10)
+ 		fields := (&Array[*String]{s: []*String{t11_, Ref[String](t12_), Ref[String](t13_), Ref[String](t14_), Ref[String](String(t10_))}})
+ //line csv_map.rb:26
+-		Array_Op_shl[String](rows, rb_BuildRow(fields))
++		Array_Op_shl[*StrBuf](rows, rb_BuildRow(fields))
+ //line csv_map.rb:27
+ 		i = Integer.Op_plus(i, 1)
+ 	}
+ //line csv_map.rb:29
+-	Array_MapBang[String](rows, func(r String) String {
+-//line csv_map.rb:29
+-		return String.Op_plus(r, "\n")
+-//line csv_map.rb:29
+-	})
++	for r := range Array_Each[*StrBuf](rows) {
++		r.app("\n")
++	}
+ //line csv_map.rb:30
+ 	total := Integer(0)
+ //line csv_map.rb:31
+-	for r := range Array_Each[String](rows) {
++	for r := range Array_Each[*StrBuf](rows) {
+ //line csv_map.rb:31
+-		total = Integer.Op_plus(total, String.Bytesize(r))
++		total = Integer.Op_plus(total, String.Bytesize(r.str()))
+ 	}
+ //line csv_map.rb:32
+-	Kernel_Puts(rb_main, Array_Size[String](rows))
++	Kernel_Puts(rb_main, Array_Size[*StrBuf](rows))
+ //line csv_map.rb:33
+ 	Kernel_Puts(rb_main, total)
+ //line csv_map.rb:34
+-	Kernel_Print(rb_main, Opt(Array_Op_idx[String](rows, 12345)))
++	Kernel_Print(rb_main, (*Array_Op_idx[*StrBuf](rows, 12345)).str())
+ }
+ func (self *Array[E]) Inspect() String             { return Array_Inspect[E](self) }
+ func (self *Array[E]) _InspectRec(seen any) String { return Array__InspectRec[E](self, seen) }

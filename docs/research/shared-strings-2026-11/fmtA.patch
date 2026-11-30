@@ -1,0 +1,103 @@
+--- main.go
++++ main.go
+@@ -7041,7 +7041,30 @@
+ var Math_PI Float
+ 
+ var rb_main = &Object{}
++
++// RStr models design A: every String is a shared object (bytes plus a frozen flag) reached by pointer.
++type RStr struct {
++	b      []byte
++	frozen bool
++}
+ 
++//go:noinline
++func box(s String) *RStr { return &RStr{b: unsafe.Slice(unsafe.StringData(string(s)), len(s))} } //nolint:gosec // model only
++
++func (x *RStr) str() String { return String(unsafe.String(unsafe.SliceData(x.b), len(x.b))) } //nolint:gosec // model only
++
++// bs is one fresh String under design A: its object is allocated, then read back.
++func bs(s String) String { return box(s).str() }
++
++// bsa boxes each element, as a String-returning Array builder (lines, split) would under design A.
++func bsa(a *Array[String]) *Array[String] {
++	for i, x := range a.s {
++		a.s[i] = bs(x)
++	}
++	return a
++}
++
++
+ func main() {
+ 	rbTrapSignals()
+ 	defer rbFlush()
+@@ -7060,7 +7083,7 @@
+ 		t4_ := t3_[:0]
+ 		t4_ = append(t4_, "n"...)
+ 		t4_ = strconv.AppendInt(t4_, int64(Integer.Op_mod(i, 97)), 10)
+-		var t5_ String = String(t4_)
++		var t5_ String = bs(String(t4_))
+ 		var t6_ Float = (Float(i) / 7.0)
+ 		var t7_ Integer = i
+ 		t8_ := make([]byte, 0, 36)
+@@ -7072,25 +7095,25 @@
+ 		t8_ = append(t8_, "|"...)
+ 		t8_ = rbFmtInt(t8_, t7_, 'x', 0, false, false, "%")
+ 		t8_ = append(t8_, "\n"...)
+-		(*StringIO).Op_shl(out, String(t8_))
++		(*StringIO).Op_shl(out, bs(String(t8_)))
+ 	}
+ //line format.rb:10
+-	s := (*StringIO).String(out)
++	s := bs((*StringIO).String(out))
+ //line format.rb:11
+-	Kernel_Puts(rb_main, String.Bytesize(s), Opt(Array_Op_idx[String](String.Lines(s), 12345)))
++	Kernel_Puts(rb_main, String.Bytesize(s), Opt(Array_Op_idx[String](bsa(String.Lines(s)), 12345)))
+ //line format.rb:13
+ 	rbBlk1out := Array_Meta___New1[Array_MetaI, String](Array_class, 50000, nil)
+ 	for i := range Integer(len(rbBlk1out.s)) {
+ //line format.rb:13
+-		rbBlk1out.s[i] = rbConcat(String.Rjust(Integer.__ToS1(i, 2), 20, "0"), " ", String.Ljust(Float.ToS((Float(float64(Float(i)*1.5)))), 10, " "), String.Center(Integer.ToS(i), 9, "*"))
++		rbBlk1out.s[i] = bs(rbConcat(bs(String.Rjust(bs(Integer.__ToS1(i, 2)), 20, "0")), " ", bs(String.Ljust(bs(Float.ToS((Float(float64(Float(i)*1.5))))), 10, " ")), bs(String.Center(bs(Integer.ToS(i)), 9, "*"))))
+ //line format.rb:13
+ 	}
+ 	rows := rbBlk1out
+ 
+ //line format.rb:14
+-	buf := Array_Join[String](rows, "\n")
++	buf := bs(Array_Join[String](rows, "\n"))
+ //line format.rb:15
+-	Kernel_Puts(rb_main, String.Size(buf), Opt(Array_Last[String](String.Lines(buf))))
++	Kernel_Puts(rb_main, String.Size(buf), Opt(Array_Last[String](bsa(String.Lines(buf)))))
+ //line format.rb:17
+ 	words := (&Array[String]{s: []String{"alpha", "beta", "gamma", "delta", "epsilon"}})
+ //line format.rb:18
+@@ -7107,23 +7130,23 @@
+ 		}
+ 		w := t10_
+ //line format.rb:21
+-		acc = Integer.Op_plus(acc, String.Length((String.Upcase(w) + "-" + String.Capitalize(w) + "-" + String.Reverse(w) + ":" + Integer.ToS(i))))
++		acc = Integer.Op_plus(acc, String.Length(bs(bs(String.Upcase(w)) + "-" + bs(String.Capitalize(w)) + "-" + bs(String.Reverse(w)) + ":" + bs(Integer.ToS(i)))))
+ 	}
+ //line format.rb:23
+ 	Kernel_Puts(rb_main, acc)
+ //line format.rb:25
+-	Kernel_Puts(rb_main, String.Length(Array_Join[String](Range_Map[Integer, String]((&Range[Integer]{b: 1, e: 100000}), func(i Integer) String {
++	Kernel_Puts(rb_main, String.Length(bs(Array_Join[String](Range_Map[Integer, String]((&Range[Integer]{b: 1, e: 100000}), func(i Integer) String {
+ //line format.rb:25
+ 		var t12_ Float = (Float(i) / 3.0)
+ 		t13_ := make([]byte, 0, 8)
+ 		t13_ = rbFmtFloat(t13_, t12_, 2, 0, false, false, "%.2")
+-		return String(t13_)
++		return bs(String(t13_))
+ //line format.rb:25
+-	}), ",")))
++	}), ","))))
+ //line format.rb:26
+ 	Kernel_Puts(rb_main, Enumerable___SumBlock_onRange[Integer, Integer]((&Range[Integer]{b: 1, e: 100000}), func(i Integer) Integer {
+ //line format.rb:26
+-		return Integer.Op_plus(String.Sum(Integer.ToS(i), 16), Enumerable_Sum_onArray[Integer](Integer.Digits(i, 10)))
++		return Integer.Op_plus(String.Sum(bs(Integer.ToS(i)), 16), Enumerable_Sum_onArray[Integer](Integer.Digits(i, 10)))
+ //line format.rb:26
+ 
+ 		// gocritic rejects the one-case switch pruning can leave

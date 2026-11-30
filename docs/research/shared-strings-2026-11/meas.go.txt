@@ -1,0 +1,28 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"runtime"
+	"runtime/pprof"
+)
+
+func init() {
+	if os.Getenv("MEAS_MEMPROF") != "" {
+		runtime.MemProfileRate = 1 // every allocation, to count String-byte allocations by site
+	}
+}
+
+// rbMeas prints the run's allocation totals on stderr so every variant reports the same counters.
+func rbMeas() {
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	fmt.Fprintf(os.Stderr, "MEAS mallocs=%d totalalloc=%d numgc=%d\n", m.Mallocs, m.TotalAlloc, m.NumGC)
+	if p := os.Getenv("MEAS_MEMPROF"); p != "" {
+		f, err := os.Create(p)
+		if err == nil {
+			_ = pprof.Lookup("allocs").WriteTo(f, 0)
+			_ = f.Close()
+		}
+	}
+}
