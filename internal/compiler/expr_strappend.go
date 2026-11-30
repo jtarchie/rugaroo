@@ -438,9 +438,32 @@ func (p *appendProof) fresh(v parser.Node) bool {
 		case "format", "sprintf":
 			return t.Receiver == nil
 		}
-		return t.Receiver != nil && freshStrCalls[t.Name]
+		return t.Receiver != nil && freshStrCalls[t.Name] && (p.f == nil || p.f.freshCallee(t))
 	}
 	return false
+}
+
+// freshCallee: c, named like a method that returns a new String, is that method: a user method `strip` may return an ivar,
+// Hash#delete returns the stored value, and MRI's `"".capitalize` is the receiver itself (decision NNN, §9.2).
+func (f *fctx) freshCallee(c *parser.CallNode) bool {
+	if strRecvKept[strShape(c)] != "" {
+		return false
+	}
+	cls := classOf(stripOpt(f.probeType(c.Receiver, nil)))
+	if cls == nil { // untyped: the call is dispatched at run time, so no user or gem method may answer the name
+		return !f.c.definesOutsidePrelude(c.Name)
+	}
+	e := cls.lookup(c.Name)
+	if e == nil || e.M.File == nil || !e.M.File.isPrelude() {
+		return false
+	}
+	switch cls.RubyName {
+	case "String":
+		return true
+	case "Array":
+		return c.Name == "join" || c.Name == "*" || c.Name == "inspect"
+	}
+	return c.Name == "inspect"
 }
 
 func (p *appendProof) read(n parser.Node, stack []parser.Node) {
@@ -760,6 +783,8 @@ func (f *fctx) userAppend(n *parser.CallNode) (expr, bool) {
 				codes[j] = "rbMustStr(" + x.code + ")"
 			case typeEq(x.typ, str):
 				codes[j] = x.code
+			case appendArgAtRunTime(x.typ): // converted when it runs, as String#+ takes an untyped argument (decision NNN, §8 Q1)
+				codes[j] = "rbAppendArg(" + f.coerce(a, x, TAny{}) + ")"
 			default:
 				f.errorf(a, "String#%s takes a String here, not %s (append an Integer codepoint as i.chr(Encoding::UTF_8))", n.Name, x.typ)
 			}
@@ -890,4 +915,15 @@ func (f *fctx) userRebind(n *parser.CallNode) (expr, bool) {
 		f.errorf(n, "wrong number of arguments for String#%s", n.Name)
 	}
 	return e, true
+}
+
+// appendArgAtRunTime: an argument of `<<`/`concat` of this type may be a String or an Integer codepoint only when it runs.
+func appendArgAtRunTime(t Type) bool {
+	switch t := stripOpt(t).(type) {
+	case TAny, TUnion:
+		return true
+	case TClass:
+		return t.C.RubyName == "Integer"
+	}
+	return false
 }

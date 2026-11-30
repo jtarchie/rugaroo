@@ -2,7 +2,7 @@
 
 require "minitest/autorun"
 
-# Mutable Strings shared by reference (decision NNN, spike): a String appended to through an alias is one object, as in MRI.
+# Mutable Strings shared by reference (decision NNN): a String appended to through an alias is one object, as in MRI.
 
 def strbuf_add_field(line, value, first)
   line << "," unless first
@@ -22,6 +22,24 @@ end
 
 def strbuf_decorate(rows)
   rows.each { |r| r << ";" }
+end
+
+def strbuf_same(s) = s
+
+def strbuf_append_rescued(s, x)
+  s << x
+  ""
+rescue TypeError, RangeError => e
+  e.class.name
+end
+
+class StrbufWriter
+  attr_reader :size
+
+  def initialize(buf)
+    buf << "init"
+    @size = buf.size
+  end
 end
 
 module StrbufTests
@@ -194,6 +212,70 @@ module StrbufTests
       s << "b"
       assert_equal "a", i
       assert_equal "ab-ab", "#{t}-#{s}"
+    end
+
+    def test_returned_then_appended
+      s = +"a"
+      t = strbuf_same(s)
+      t << "x"
+      assert_equal "ax", s
+      assert s.equal?(t)
+    end
+
+    def test_untyped_append_argument
+      h = { title: "t1", n: 66, none: nil, low: -1, surrogate: 0xD800 }
+      s = +"<"
+      t = s
+      s << h[:title] << "-" << h[:n]
+      s.concat(h[:title], h[:n])
+      assert_equal "<t1-Bt1B", t
+      assert_equal "TypeError", strbuf_append_rescued(s, h[:none])
+      assert_equal "RangeError", strbuf_append_rescued(s, h[:low])
+      assert_equal "RangeError", strbuf_append_rescued(s, h[:surrogate])
+      assert_equal "<t1-Bt1B", t
+      plain = +"p"
+      plain << h[:title] << h[:n]
+      assert_equal "pt1B", plain
+    end
+
+    def test_hash_literal_key_copied_when_built
+      t = +"a"
+      s = t
+      h = { t => (s << "x").size }
+      assert_equal ["ax"], h.keys
+      u = +"q"
+      h2 = { u => 1, "z" => (u << "!").size, u => 2 }
+      assert_equal ["q!", "z"], h2.keys
+      assert_equal 2, h2["q!"]
+    end
+
+    def test_element_deleted
+      a = +"a"
+      rows = [a, +"b"]
+      x = rows.delete_at(0)
+      x << "1"
+      h = { k: +"v" }
+      v = h[:k]
+      y = h.delete(:k)
+      y << "2" if y
+      assert_equal "a1", a
+      assert_equal "v2", v
+    end
+
+    def test_computed_receiver
+      a = +"a"
+      b = +"b"
+      (a.size > 0 ? a : b) << "x"
+      assert_equal "ax", a
+      assert_equal "b", b
+    end
+
+    def test_new_binds_initialize
+      s = +"a"
+      t = s
+      w = StrbufWriter.new(s)
+      assert_equal "ainit", t
+      assert_equal 5, w.size
     end
 
     def test_later_argument_appends

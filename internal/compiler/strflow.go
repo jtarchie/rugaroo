@@ -98,7 +98,7 @@ var strAppendFamily = setOf("<<", "concat", "append_as_bytes", "replace", "clear
 // ponytail: by hand for the spike; the design generates the table from MRI.
 var strSelfReturns = setOf("to_s", "to_str", "itself", "freeze", "force_encoding", "+@", "-@")
 
-var sfElemReads = setOf("[]", "first", "last", "pop", "shift", "fetch", "at", "dig", "min", "max", "sample")
+var sfElemReads = setOf("[]", "first", "last", "pop", "shift", "fetch", "delete_at", "at", "dig", "min", "max", "sample")
 var sfElemBlocks = setOf("each", "each_with_index", "map", "collect", "select", "filter", "reject", "each_value", "map!", "select!", "reject!", "find", "detect", "sum", "count", "any?", "all?", "none?", "reverse_each", "flat_map", "each_with_object", "inject", "reduce", "sort_by", "min_by", "max_by", "partition", "group_by", "find_index", "take_while", "drop_while")
 var sfSameElems = setOf("select", "filter", "reject", "sort", "sort_by", "reverse", "take", "drop", "uniq", "compact", "to_a", "entries", "rotate", "shuffle", "values", "take_while", "drop_while", "concat", "+", "-", "|", "&", "dup", "clone", "replace", "each", "each_with_index", "reverse_each", "freeze", "tap", "itself")
 var sfThreadCalls = setOf("new", "start", "fork", "timeout", "push", "async")
@@ -814,6 +814,9 @@ func (s *strFlow) call(n *parser.CallNode) []int {
 	}
 	switch {
 	case strAppendFamily[n.Name]:
+		if k := strKeyOf(s.file, n.Receiver); s.seedAt[k] == nil { // any receiver codegen refuses names its places here
+			s.seedAt[k] = recv
+		}
 		for _, r := range recv {
 			if s.appends[r] == nil {
 				s.appends[r], s.appFile[r] = n, s.file
@@ -838,6 +841,10 @@ func (s *strFlow) call(n *parser.CallNode) []int {
 			return recv
 		}
 		return arg(len(args) - 1)
+	case strRecvKept[strShape(n)] != "": // MRI answers the receiver itself for some input (`"".capitalize`): codegen refuses it on a mutable one
+		return recv
+	case n.Name == "delete": // Hash#delete and Array#delete answer an element, String#delete a new String
+		return append(elems(recv), s.freshAt(n, false)...)
 	case sfElemReads[n.Name]:
 		s.seedAt[strKeyOf(s.file, n)] = elems(recv)
 		return elems(recv)
@@ -968,6 +975,9 @@ func (s *strFlow) solve(seeds []strKey) *strMutable {
 		pl := s.places[p]
 		switch pl.kind {
 		case sfOpaque:
+			if back[p] && why[p] == p { // the receiver itself: an attribute, a call or a constant the analysis does not follow
+				s.c.errorf(pl.file, pl.node, "undefined method << for String: Strings are immutable in rugaroo, and rugaroo does not follow where the String `%s` comes from, so it cannot share it as a mutable String (decision NNN); append to a local String started fresh (`+\"\"`, `String.new`, or `%s.dup`), and store that", pl.name, pl.name)
+			}
 			if back[p] {
 				s.c.errorf(pl.file, pl.node, "undefined method << for String: %s, but it may hold the String from `%s` on line %d, which something else may still hold; start it fresh (`+\"\"`, `String.new`, or `%s.dup`) and append to that",
 					seedName(p), pl.name, pl.file.line(pl.node.GetLocation().StartOffset), pl.name)

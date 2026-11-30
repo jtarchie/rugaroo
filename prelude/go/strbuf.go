@@ -3,6 +3,8 @@
 package prelude
 
 import (
+	"strconv"
+	"strings"
 	"unsafe"
 )
 
@@ -33,10 +35,7 @@ func (x *StrBuf) appInt(i Integer) *StrBuf {
 	if x.frozen {
 		strBufFrozen(x)
 	}
-	if i < 0 || i > 0x10FFFF {
-		panic(NewRangeError(Ref(String(Integer.ToS(i) + " out of char range"))))
-	}
-	x.b = append(x.b, string(rune(i))...)
+	x.b = append(x.b, rbUTF8Chr(i)...)
 	return x
 }
 
@@ -108,4 +107,33 @@ func rbStrBufNN(x **StrBuf, name string) *StrBuf {
 		panic(rbNoMethod(name, nil, false))
 	}
 	return *x
+}
+
+// rbUTF8Chr is the character `s << i` appends to a UTF-8 String, with MRI's RangeErrors.
+func rbUTF8Chr(i Integer) String {
+	switch {
+	case i < 0 || i > 0x10FFFF:
+		panic(NewRangeError(Ref(String(Integer.ToS(i) + " out of char range"))))
+	case i >= 0xD800 && i < 0xE000:
+		panic(NewRangeError(Ref(String("invalid codepoint 0x" + strings.ToUpper(strconv.FormatInt(int64(i), 16)) + " in UTF-8"))))
+	}
+	return String(string(rune(i)))
+}
+
+// rbAppendArg is the untyped argument of `s << x` or `s.concat(x)`: a String, a mutable String's bytes, an Integer's
+// codepoint, else what implicit conversion to String gives (to_str) or MRI's TypeError, as String#+ takes one.
+func rbAppendArg(a any) String {
+	switch v := rbUnbox(a).(type) {
+	case Integer:
+		return rbUTF8Chr(v)
+	case String:
+		return v
+	case I_ToStr: // a program's object with to_str, as MRI's implicit conversion
+		return v.ToStr()
+	}
+	switch v := a.(type) { // a single-type case: dropped from programs without mutable Strings
+	case *StrBuf:
+		return v.str()
+	}
+	return rbAs[String](a, "String")
 }

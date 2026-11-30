@@ -33,7 +33,7 @@ var strSnapReads = setOf("==", "!=", "eql?", "===", "=~", "!~", "is_a?", "kind_o
 var strContainerTable = setOf("<<", "push", "unshift", "insert", "[]", "[]=", "first", "last", "fetch", "pop", "shift",
 	"each", "each_with_index", "size", "length", "empty?", "map", "select", "filter", "reject", "count", "sum", "dup",
 	"each_with_object", "any?", "all?", "none?", "store", "each_value", "values", "key?", "keys", "each_key", "each_pair", "concat", "+", "reverse_each",
-	"find", "detect", "clear", "join", "inspect", "to_s", "include?", "index", "==", "freeze", "frozen?", "equal?", "nil?", "at", "dig", "each_index", "delete_at", "slice", "take", "drop", "reverse")
+	"find", "detect", "clear", "join", "inspect", "to_s", "include?", "index", "==", "freeze", "frozen?", "equal?", "nil?", "at", "dig", "each_index", "delete_at", "delete", "slice", "take", "drop", "reverse")
 
 // strErrorf is errorf for a flow the mutable-String rules refuse: marked like a proof error, so no untyped retry hides it.
 func (f *fctx) strErrorf(n parser.Node, format string, args ...any) {
@@ -76,6 +76,9 @@ func (f *fctx) strFreshWrap(n parser.Node, e expr) expr {
 	if !m.fresh[k] {
 		return e
 	}
+	if c, ok := n.(*parser.CallNode); ok && c.Receiver != nil && c.Name != "+@" && !f.freshCallee(c) { // W1 by the resolved callee, not the name
+		f.strErrorf(n, "undefined method << for String: `%s` is appended to through an alias, so rugaroo shares it as a mutable String (decision NNN), but it may hold the String from `%s`, which something else may still hold; start it fresh (`+\"\"`, `String.new`, or `.dup`) and append to that", m.why[k], firstLine(f.f.text(n.GetLocation())))
+	}
 	if f.pass == 2 {
 		f.c.warn(f.f, n, "`%s` is a mutable String (*StrBuf): appended to through `%s` (decision NNN)", strings.TrimSpace(firstLine(f.f.text(n.GetLocation()))), m.why[k])
 	}
@@ -107,40 +110,51 @@ func firstLine(s string) string {
 
 // strCoerce is the one place a mutable String changes flavor (decision NNN, §2.4): anything untagged is a compile error.
 func (f *fctx) strCoerce(n parser.Node, e expr, to Type) (string, bool) {
-	if typeEq(e.typ, to) {
+	switch {
+	case typeEq(e.typ, to):
 		return e.code, true
-	}
-	if isNil(e.typ) {
+	case isNil(e.typ):
 		return "", false
-	}
-	if f.pass != 2 { // the analysis pass joins what a local is assigned; the emitting pass checks every flavor change
+	case f.pass != 2: // the analysis pass joins what a local is assigned; the emitting pass checks every flavor change
 		return e.code, true
 	}
-	if o, ok := to.(TOpt); ok && isStrBuf(o.Elem) {
-		if isStrBuf(e.typ) {
-			return "Ref[*StrBuf](" + e.code + ")", true
-		}
+	if o, ok := to.(TOpt); ok && isStrBuf(o.Elem) && isStrBuf(e.typ) {
+		return "Ref[*StrBuf](" + e.code + ")", true
 	}
 	if isStrBuf(to) && isClass(e.typ, "String") {
 		if f.strViewOK > 0 { // a container's compare operand, read and dropped: no place holds the wrapper
 			return "rbStrBufView(" + e.code + ")", true
 		}
-		f.strErrorf(n, "mutable String flow not followed: a String that something else may hold reaches a place that is appended to through an alias (decision NNN); start it fresh (`+\"\"`, `String.new` or `.dup`)")
+		f.strErrorf(n, "undefined method << for String: a String that something else may hold reaches a String appended to through an alias (decision NNN), which rugaroo shares as a mutable String; start it fresh (`+\"\"`, `String.new` or `.dup`)")
 	}
-	if isStrBuf(e.typ) || isStrBuf(stripOpt(e.typ)) {
+	if isStrBuf(stripOpt(e.typ)) {
 		if f.strSnapOK > 0 && !holdsStrBuf(to) {
 			return f.coerce(n, f.strSnap(e), to), true
 		}
-		if isAny(to) || isUnion(to) {
-			f.strErrorf(n, "a mutable String (appended to through an alias, decision NNN) reaches an untyped value here, which rugaroo does not follow; pass a copy (`.dup`) or annotate the value `#: String`")
-		}
-		f.strErrorf(n, "mutable String flow not followed: a String appended to through an alias (decision NNN) reaches a %s here that the analysis did not make mutable; pass a copy (`.dup`)", to)
+		f.strRefuseSink(n, to)
 	}
 	if f.strSnapOK > 0 && isAny(to) && (isClass(e.typ, "Array") || isClass(e.typ, "Hash")) {
 		return "", false // printed or inspected: the container is read through rbUnbox, which opens each String to its snapshot
 	}
+	if _, tuple := e.typ.(TTuple); tuple || isUnion(e.typ) || isUnion(to) { // code U
+		f.strErrorf(n, "a String appended to through an alias (decision NNN) is held in %s here, which mutable Strings do not support yet; keep the String in its own variable", e.typ)
+	}
 	f.strErrorf(n, "mutable String flow not followed: %s -> %s (decision NNN)", e.typ, to)
 	return "", false
+}
+
+// strRuntimeSigs are the methods the runtime calls through a Go interface with a plain String in its signature (code P).
+var strRuntimeSigs = setOf("to_s", "inspect", "message", "to_str", "hash", "<=>", "==", "each")
+
+// strRefuseSink is the compile error for a mutable String where a plain one is taken: untyped (code D), a method the runtime calls with a fixed signature (P), or a place the analysis did not reach.
+func (f *fctx) strRefuseSink(n parser.Node, to Type) {
+	if isAny(to) || isUnion(to) {
+		f.strErrorf(n, "a mutable String (appended to through an alias, decision NNN) reaches an untyped value here, which rugaroo does not follow; pass a copy (`.dup`) or annotate the value `#: String`")
+	}
+	if m := f.m; m != nil && strRuntimeSigs[m.Name] && m.File != nil && !m.File.isPrelude() {
+		f.strErrorf(n, "a String appended to through an alias (decision NNN) reaches the value of `%s` here, and the runtime calls `%s` expecting a plain String; return a copy (`.dup`)", m, m.Name)
+	}
+	f.strErrorf(n, "mutable String flow not followed: a String appended to through an alias (decision NNN) reaches a %s here that the analysis did not make mutable; pass a copy (`.dup`)", to)
 }
 
 // strArgSnap: m reads its String arguments and keeps none, so a mutable String passes its snapshot (decision NNN, S1).
@@ -242,6 +256,9 @@ func (f *fctx) strBufCall(n *parser.CallNode, recv expr) expr {
 		}
 		if isUnknown(x.typ) && f.c.unknownNow() { // an inference round: the argument's type is not settled yet
 			return "String(\"\")"
+		}
+		if appendArgAtRunTime(x.typ) {
+			return "rbAppendArg(" + f.coerce(a, x, TAny{}) + ")"
 		}
 		f.errorf(a, "String#%s takes a String here, not %s (append an Integer codepoint as i.chr(Encoding::UTF_8))", n.Name, x.typ)
 		return ""
@@ -608,4 +625,39 @@ func (f *fctx) strAppendRefused(n parser.Node, t TClass, recv expr, name string)
 		return false
 	}
 	return f.proofErrorf(c.Receiver, n, "undefined method %s for String: Strings are immutable in rugaroo; build a new one (s += x, s = s.sub(...)), write into a StringIO (decision 58), or append to (decision 382) or setbyte (decision 395) a String local nothing else holds", name)
+}
+
+// definesOutsidePrelude: a user or gem class or a top-level def answers name, so a call on an untyped value may reach it.
+func (c *Compiler) definesOutsidePrelude(name string) bool {
+	if m := c.topDefs[name]; m != nil && m.File != nil && !m.File.isPrelude() {
+		return true
+	}
+	for _, cls := range c.classList {
+		if m := cls.Methods[name]; m != nil && m.File != nil && !m.File.isPrelude() {
+			return true
+		}
+	}
+	return false
+}
+
+// strLateKey is a Hash literal's key: a mutable String waits as its pointer and is copied when the Hash is built, as MRI
+// copies a String key on insertion after the literal's pairs all ran (decision NNN, S4).
+func (f *fctx) strLateKey(k expr, n parser.Node, late *bool) expr {
+	if !isStrBuf(stripOpt(k.typ)) {
+		return f.strLatePin(k, n, *late)
+	}
+	*late = true
+	t := f.newTmp()
+	f.emit("%s := %s", t, k.code)
+	return expr{code: t, typ: k.typ} // genHash snapshots it in the call that stores it
+}
+
+// strLatePin runs an operand after a late snapshot into a temporary, so it runs before the snapshot is taken.
+func (f *fctx) strLatePin(e expr, n parser.Node, late bool) expr {
+	if !late || pureRead(n) || e.lit || isVoid(e.typ) {
+		return e
+	}
+	t := f.newTmp()
+	f.emit("%s := %s", t, e.code)
+	return expr{code: t, typ: e.typ}
 }

@@ -19,7 +19,7 @@ rows << (ARGV[0] || "dflt")
 rows.each { |r| r << "!" }
 puts rows[0]
 -- strbuf_untyped_val.rb --
-# error: mutable String flow not followed: [Integer, String!] -> untyped (decision NNN)
+# error: is held in [Integer, String!] here, which mutable Strings do not support yet
 s = +"a"
 t = s
 x = [1, s]
@@ -217,3 +217,157 @@ rows = [+"a", +""]
 cs = rows.map(&:capitalize)
 rows.each { |r| r << "x" }
 p cs
+-- strbuf_constant.rb --
+# error: undefined method << for String: `t` is appended to through an alias on line 4, so rugaroo shares it as a mutable String (decision NNN), but it may hold the String from `BUF` on line 3
+BUF = +"a"
+t = BUF
+t << "x"
+p BUF
+-- strbuf_global.rb --
+# error: but it may hold the String from `$out` on line 3, which something else may still hold
+$out = +"a" #: String
+t = $out
+t << "x"
+p $out
+-- strbuf_struct_member.rb --
+# error: but it may hold the String from `s.name` on line 4
+S = Struct.new(:name)
+s = S.new(+"n")
+t = s.name
+t << "x"
+p s.name
+-- strbuf_tuple.rb --
+# error: main.rb:6: a String appended to through an alias (decision NNN) is held in [String!, Integer] here
+s = +"a"
+t = s
+pair = [t, 1]
+s << "x"
+p pair
+-- strbuf_union.rb --
+# error: main.rb:4: branches have incompatible types String! and Integer
+s = +"a"
+t = s
+x = ARGV.empty? ? t : 1
+s << "x"
+p x
+-- strbuf_container_zip.rb --
+# error: undefined method zip for Array: its Strings are appended to through an alias (decision NNN)
+rows = [+"a", +"b"]
+rows.each { |r| r << "!" }
+p rows.zip([1, 2])
+-- strbuf_blockless_enum.rb --
+# error: undefined method each_char for String: the String is appended to through an alias (decision NNN), and each_char keeps or changes the String itself
+s = +"ab"
+t = s
+e = s.each_char
+s << "c"
+p e.to_a, t
+-- strbuf_setbyte.rb --
+# error: undefined method setbyte for String: the String is appended to through an alias (decision NNN)
+s = +"ab"
+t = s
+s << "c"
+s.setbyte(0, 65)
+p t
+-- strbuf_to_s_override.rb --
+# error: main.rb:7: a String appended to through an alias (decision NNN) reaches the value of `Pg#to_s` here, and the runtime calls `to_s` expecting a plain String
+class Pg
+  def to_s
+    s = +"a"
+    t = s
+    s << "b"
+    t
+  end
+end
+puts Pg.new.to_s
+puts "#{Pg.new}"
+-- strbuf_dyn_reached_param.rb --
+# error: main.rb:6: undefined method << for String: `b` is appended to through an alias on line 2, so rugaroo shares it as a mutable String (decision NNN), but `add` has a mutable String parameter and is called dynamically on line 6
+def add(b) = b << "!"
+s = +"a"
+t = s
+add(s)
+send(:add, +"q")
+p t
+-- strbuf_dyn_call.rb --
+# error: main.rb:6: a mutable String (appended to through an alias, decision NNN) reaches an untyped value here
+s = +"a"
+t = s
+s << "x"
+o = [1, "z"].first #: untyped
+o.foo(t) if o.respond_to?(:foo)
+p t
+-- strbuf_dispatcher.rb --
+# error: main.rb:3: undefined method << for String: `A#add` has a mutable String parameter (a String appended to through an alias reaches it, decision NNN), and it is called on an untyped receiver
+class A
+  def add(b) = b << "!"
+end
+s = +"a"
+t = s
+A.new.add(s)
+o = [A.new, 1].first #: untyped
+o.add(1)
+p t
+-- strbuf_attribute_receiver.rb --
+# error: main.rb:7: undefined method << for String: Strings are immutable in rugaroo, and rugaroo does not follow where the String `o.name` comes from
+class O
+  def initialize = @name = +"n"
+  attr_reader :name
+end
+o = O.new
+o.name << "x"
+p o.name
+-- strbuf_user_strip_keeps.rb --
+# error: main.rb:4: undefined method << for String: `x` is appended to through an alias on line 9, so rugaroo shares it as a mutable String (decision NNN), but it may hold the String from `@s` on line 4
+class Keep
+  def initialize = @s = "a".dup
+  def strip = @s
+  def shown = @s
+end
+k = Keep.new
+x = k.strip
+x << "b"
+p k.shown
+-- strbuf_user_strip_returns_param.rb --
+# error: main.rb:7: undefined method << for String: `x` is appended to through an alias on line 8
+class Keep
+  def strip(s) = s
+end
+k = Keep.new
+s = +"a"
+x = k.strip(s)
+x << "b"
+p s
+-- strbuf_attr_named_like_fresh.rb --
+# error: undefined method << for String: `x` is appended to through an alias, so rugaroo shares it as a mutable String (decision NNN), but it may hold the String from `o.b`
+class O
+  def initialize = @b = +"b"
+  attr_reader :b
+end
+o = O.new
+x = o.b
+y = x
+x << "1"
+p o.b, y
+-- strbuf_capitalize_empty.rb --
+# error: undefined method capitalize for String: the String is appended to through an alias (decision NNN), and MRI's capitalize is or keeps the String itself
+def run
+  s = +""
+  t = s.capitalize
+  t << "x"
+  p s, t
+  u = +"ab"
+  v = u.upcase
+  v << "!"
+  p u, v
+  w = [+"a", +"b"].join("-")
+  w << "?"
+  p w
+end
+run
+-- strbuf_warns.rb --
+# warning: main.rb:2: `+"a"` is a mutable String (*StrBuf): appended to through `s` (decision NNN)
+s = +"a"
+t = s
+s << "b"
+p t

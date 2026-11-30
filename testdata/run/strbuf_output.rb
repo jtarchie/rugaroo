@@ -1291,3 +1291,34 @@ def sb106_case
   puts bufs[2]
 end
 sb106_case
+
+# append_untyped_argument
+class Sb107ToStr
+  def to_str = "ts"
+end
+def sb107_show(xs)
+  s = +""
+  t = s
+  xs.each do |x|
+    begin
+      s << x
+    rescue => e
+      s << "[" << e.class.to_s << ": " << e.message << "]"
+    end
+  end
+  t
+end
+def sb107_case
+  vals = ["a", 66, -1, 0x110000, 0xD800, 0x10FFFF, nil, :sym, 1.5, Sb107ToStr.new] #: Array[untyped]
+  p sb107_show(vals)
+end
+sb107_case
+
+# hash_literal_key_late
+def sb108_case
+  a = +"k"
+  b = a
+  h = { a => 1, "z" => (b << "!").size, b => 2 }
+  p h, h.keys
+end
+sb108_case
