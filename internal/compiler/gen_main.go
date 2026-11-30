@@ -60,9 +60,6 @@ func (c *Compiler) emitSynth(m *Method) {
 			body = "return New" + cls.Name + "In(" + strings.TrimSuffix("self, "+c.argNames(m), ", ") + ")" // the object remembers this class object (decision 259)
 		}
 	}
-	if m.Name == "new" && strGemSeamOff && c.strMut != nil {
-		body = c.strGemSynthNew(m, cls, body)
-	}
 	if m.Name == "new" && cls.isTemplate() { // ponytail: no class-object new on a generic class held untyped; build its erasure instance
 		return
 	}

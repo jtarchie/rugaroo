@@ -58,6 +58,7 @@ func (c *Compiler) link(ctx context.Context) {
 		for _, m := range c.topDefList {
 			c.strParamTypes(m)
 		}
+		c.strSynthNews()
 	}
 	c.markOutParams()
 	c.markCalleeDefaults()

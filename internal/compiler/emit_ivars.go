@@ -18,12 +18,7 @@ func (c *Compiler) emitIvarList(cls *Class) {
 		val, opt, isNilCode := field, isAny(iv.Type), "false"
 		switch t := iv.Type.(type) {
 		case TStrBuf:
-			if !strGemSeamOff || cls.File == nil || !c.strOpenGem(cls.File) {
-				panic(strBufUnhandled("emitIvarList"))
-			}
-			// ponytail: the seam-off measurement lets an open gem's ivar hold the pointer, to see past slice 4; reflection reads its snapshot
-			c.strGemNote("ivar\tgem\t%s\t%s", cls.RubyName, iv.Name)
-			val, opt, isNilCode = "rbStrBufAny("+field+")", true, field+" == nil"
+			panic(strBufUnhandled("emitIvarList"))
 		case TOpt:
 			val, opt = c.optAny(val, t), true
 		case TFunc:

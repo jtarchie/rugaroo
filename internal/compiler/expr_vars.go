@@ -54,6 +54,7 @@ func (f *fctx) genIvarWrite1(n *parser.InstanceVariableWriteNode) expr {
 		exp = f.openType(n.Value) // `@a = Array.new(n, nil)` is open as `@a = []` is
 	}
 	written := f.genExpr(n.Value, exp)
+	f.strIvarStore(n, n.Name, written.typ)
 	f.aliasProcs(exp, written.typ) // `@xfrm = @emit_a`, later `@xfrm = @emit_b`: one slot's lambdas are typed alike
 	val, decl := f.ivarWriteValue(n, written, ann)
 	if decl == nil {

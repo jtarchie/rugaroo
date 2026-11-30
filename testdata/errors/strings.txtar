@@ -321,7 +321,7 @@ module V
 end
 V.into(+"a")
 -- out_param_stored.rb --
-# error: decision NNN
+# error: main.rb:6: undefined method << for String: a String appended to through an alias (decision NNN) is stored in `@kept` here
 module V
   #: (String) -> nil
   def self.into(io)

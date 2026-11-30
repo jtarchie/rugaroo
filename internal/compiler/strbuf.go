@@ -2,7 +2,6 @@ package compiler
 
 import (
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 
@@ -36,12 +35,8 @@ var strContainerTable = setOf("<<", "push", "unshift", "insert", "[]", "[]=", "f
 	"each_with_object", "any?", "all?", "none?", "store", "each_value", "values", "key?", "keys", "each_key", "each_pair", "concat", "+", "reverse_each",
 	"find", "detect", "clear", "join", "inspect", "to_s", "include?", "index", "==", "freeze", "frozen?", "equal?", "nil?", "at", "dig", "each_index", "delete_at", "slice", "take", "drop", "reverse")
 
-// strLeak lets a mutable String box into untyped, to measure what the runtime's readers make of the bare pointer (decision NNN, §10); never set in a build.
-var strLeak = os.Getenv("RUGAROO_STRBUF_LEAK") != ""
-
 // strErrorf is errorf for a flow the mutable-String rules refuse: marked like a proof error, so no untyped retry hides it.
 func (f *fctx) strErrorf(n parser.Node, format string, args ...any) {
-	f.strGemRefuse(n, fmt.Sprintf(format, args...))
 	f.proofErrorf(nil, n, format, args...)
 }
 
@@ -49,7 +44,7 @@ func (f *fctx) strErrorf(n parser.Node, format string, args ...any) {
 var strViewArgs = setOf("include?", "index", "count", "member?", "find_index", "rindex")
 
 func (f *fctx) strOn() bool {
-	return f.c.strMut != nil && (!f.lenient() || f.c.strOpenGem(f.f)) && !f.f.isPrelude()
+	return f.c.strMut != nil && !f.lenient() && !f.f.isPrelude()
 }
 
 // strSnap is a mutable String's bytes as a plain String, for a reader that keeps nothing (decision NNN, the S cuts).
@@ -127,7 +122,7 @@ func (f *fctx) strCoerce(n parser.Node, e expr, to Type) (string, bool) {
 		}
 	}
 	if isStrBuf(to) && isClass(e.typ, "String") {
-		if n != nil && f.f != nil && f.c.strMut.view[strKeyOf(f.f, n)] || f.strViewOK > 0 {
+		if f.strViewOK > 0 { // a container's compare operand, read and dropped: no place holds the wrapper
 			return "rbStrBufView(" + e.code + ")", true
 		}
 		f.strErrorf(n, "mutable String flow not followed: a String that something else may hold reaches a place that is appended to through an alias (decision NNN); start it fresh (`+\"\"`, `String.new` or `.dup`)")
@@ -135,9 +130,6 @@ func (f *fctx) strCoerce(n parser.Node, e expr, to Type) (string, bool) {
 	if isStrBuf(e.typ) || isStrBuf(stripOpt(e.typ)) {
 		if f.strSnapOK > 0 && !holdsStrBuf(to) {
 			return f.coerce(n, f.strSnap(e), to), true
-		}
-		if isAny(to) && strLeak {
-			return "any(" + e.code + ")", true
 		}
 		if isAny(to) || isUnion(to) {
 			f.strErrorf(n, "a mutable String (appended to through an alias, decision NNN) reaches an untyped value here, which rugaroo does not follow; pass a copy (`.dup`) or annotate the value `#: String`")
@@ -166,7 +158,7 @@ func (f *fctx) strArgRule(m *Method, p Param) (bool, string) {
 	if m == nil || m.File == nil || mentionsVar(p.Type) {
 		return false, "refused: no method or a type variable"
 	}
-	if !f.c.strLib(m.File) && (!strGemSeamWalk || !f.c.strOpenGem(m.File)) {
+	if !m.File.isPrelude() && !f.c.gemFile(m.File) {
 		return false, "refused: user method"
 	}
 	if strArgKept[f.strArgShape] != "" || strArgReturned[m.Name] {
@@ -544,4 +536,61 @@ func (f *fctx) strRecvCheck(n *parser.CallNode, argc int) {
 	if e := f.cls("String").(TClass).C.lookup(n.Name); e != nil { // reported, not enforced: a prelude body returning self returns the snapshot, a new String as MRI's is
 		f.strReach(e.M, strSelf, "receiver snapshot")
 	}
+}
+
+// strDynMsg is code D's text: a dynamic call would bind a plain String where the method appends to a shared one.
+func strDynMsg(m, how string) string {
+	if m == "" {
+		m = "a method"
+	}
+	return fmt.Sprintf("undefined method << for String: %s has a mutable String parameter (a String appended to through an alias reaches it, decision NNN), and %s, where a plain String would arrive; type the receiver, or pass a copy (`.dup`) and append to that", m, how)
+}
+
+// strDynRefuse is code D at m's definition: a dispatcher or class object would call it with a plain String.
+func (c *Compiler) strDynRefuse(m *Method, how string) {
+	if m == nil || m.File == nil || m.Node == nil {
+		panic(compileError{proof: true, msg: strDynMsg("", how)})
+	}
+	ce := catchCompileError(func() { c.errorf(m.File, m.Node, "%s", strDynMsg("`"+m.String()+"`", how)) })
+	ce.proof = true
+	panic(*ce)
+}
+
+// strSynthNews gives a class object's `new` its initialize's mutable parameters, so a dispatcher that reaches it refuses by code D.
+func (c *Compiler) strSynthNews() {
+	for _, cls := range c.classList {
+		if cls.meta == nil {
+			continue
+		}
+		nw, init := cls.meta.Methods["new"], cls.lookup("initialize")
+		if nw == nil || nw.Kind != kindSynth || init == nil || init.M == nil {
+			continue
+		}
+		for i, p := range init.M.Params {
+			if i < len(nw.Params) && isStrBuf(p.Type) {
+				nw.Params[i].Type, nw.Params[i].Pending, nw.Params[i].Want = TStrBuf{}, "", nil
+			}
+		}
+	}
+}
+
+// strGemPoison: with mutable Strings in the program, a gem method that does not compile for one is a compile error, never decision 205's stub that raises NotImplementedError.
+func (f *fctx) strGemPoison(err *compileError) {
+	if err.proof && f.c.strMut != nil && f.c.ivarsDiscovered {
+		panic(*err)
+	}
+}
+
+// strIvarStore refuses a mutable String stored in an instance variable: ivar places are not followed yet, so the object would hold a pointer no analysis saw.
+func (f *fctx) strIvarStore(n parser.Node, name string, t Type) {
+	if f.c.strMut == nil || !isStrBuf(stripOpt(t)) { // a container of them is typed forward and every store into it is coerced
+		return
+	}
+	ce := catchCompileError(func() {
+		f.strErrorf(n, "undefined method << for String: a String appended to through an alias (decision NNN) is stored in `%s` here, and mutable Strings in instance variables are not supported yet; store a copy (`.dup`)", name)
+	})
+	if f.c.strIvarErr == nil { // ivar discovery swallows its dry runs' errors: compileWith raises this one after it
+		f.c.strIvarErr = ce
+	}
+	panic(*ce)
 }

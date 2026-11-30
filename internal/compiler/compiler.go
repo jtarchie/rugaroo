@@ -93,9 +93,8 @@ type Compiler struct {
 	strLitBufs            map[strKey]string                 // a frozen literal built as a *StrBuf: its package variable
 	strUses               map[*Method]map[string]strVerdict // the walk's answer per library method and parameter (decision NNN, §3.2)
 	strByName             map[string][]*Method              // every method by name, for the overrides of a walked callee
+	strIvarErr            *compileError                     // the first mutable String stored in an ivar, raised after discoverIvars
 	strReached            []string                          // RUGAROO_STRBUF_REPORT: the library callees a mutable String reached
-	strGemDyn             int                               // dynamic dispatchers refused so far, to tell them apart
-	strGem                *strGemState                      // options.strGem
 	strCollect            *[]strKey                         // non-nil: a refused append records its receiver and the compile goes on
 	loadCode              map[*File]string                  // a required file's top level, generated, for the loadFile that splices it
 	required              map[*File]bool                    // user files require_relative loaded: they run where required, not as a top level of their own
@@ -483,7 +482,6 @@ type options struct {
 	droppedLazy  map[string]bool          // lazy autoload files that did not compile: left out (collectLazy)
 	strSeeds     []strKey                 // receivers whose append an earlier compile refused: the alias analysis starts from them (decision NNN)
 	strCollect   *[]strKey                // non-nil: this compile records every refused receiver and goes on
-	strGem       *strGemState             // the seam-off measurement's seeds and refusals of one compile (decision NNN, §11)
 }
 
 // ErrInternal marks an error that is a compiler bug (a panic that was neither a compile error nor an inference request), not a fault in the user's program.
@@ -515,17 +513,9 @@ type SkippedTest struct {
 
 func compileFresh(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
 	for retries := 0; ; retries++ {
-		if strGemSeamOff {
-			opts.strGem = &strGemState{}
-		}
 		out, err := compileFreshOnce(ctx, preludeFS, sources, opts)
-		if again, gemErr := opts.strGemRetry(err, retries); again {
-			continue
-		} else if gemErr != nil {
-			return nil, gemErr
-		}
 		var ce compileError
-		if !errors.As(err, &ce) || !ce.proof || ce.seed.file == "" || slices.Contains(opts.strSeeds, ce.seed) || retries >= maxStrRetries && (!strGemSeamOff || retries >= 60) {
+		if !errors.As(err, &ce) || !ce.proof || ce.seed.file == "" || slices.Contains(opts.strSeeds, ce.seed) || retries >= maxStrRetries {
 			return out, err
 		}
 		if opts.env.Timing {
@@ -1007,7 +997,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	}
 	c.makeInstances(&opts.instances, opts.instAt)
 	c.nameGo()
-	c.strCollect, c.strGem = opts.strCollect, opts.strGem
+	c.strCollect = opts.strCollect
 	c.strFlowRun(opts.strSeeds)
 	c.link(ctx)
 	c.checkAbstractIncludes()
@@ -1017,6 +1007,9 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 		cls.shapeFixed = true
 	}
 	c.discoverIvars()
+	if c.strIvarErr != nil {
+		panic(*c.strIvarErr)
+	}
 	tick("ivars")
 	c.ivarsDiscovered = true
 	if c.round {

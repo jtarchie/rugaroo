@@ -129,7 +129,7 @@ y = +"y"
 each_buf(x, y) { |s| s << "!" }
 p x, y
 -- strbuf_method_keep_ivar.rb --
-# error: mutable String flow not followed: a String appended to through an alias (decision NNN) reaches a String here
+# error: main.rb:5: undefined method << for String: a String appended to through an alias (decision NNN) is stored in `@v` here, and mutable Strings in instance variables are not supported yet
 class Box
   attr_reader :v
   def initialize(v)

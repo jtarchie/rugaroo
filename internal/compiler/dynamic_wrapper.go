@@ -415,6 +415,9 @@ func (c *Compiler) dynWrapperBodyOrWarn(cls *Class, e *entry, name string) (body
 			if !ok {
 				panic(r)
 			}
+			if ce.proof && c.strMut != nil { // a mutable String parameter a dynamic call would bind a plain String to: code D, never a wrapper that raises
+				c.strDynRefuse(e.M, "it is called on an untyped receiver")
+			}
 			c.warn(nil, nil, "%s#%s cannot be called dynamically: %s", cls.RubyName, name, ce.Error())
 			body = ""
 		}
@@ -891,12 +894,7 @@ func (c *Compiler) dynArg(t Type, i int) string {
 	}
 	switch t := t.(type) {
 	case TStrBuf:
-		if c.strGem == nil {
-			panic(strBufUnhandled("dynArg"))
-		}
-		c.strGemDyn++
-		c.strGemRefuseAt("(dynamic dispatcher)", fmt.Sprintf("wrapper %d", c.strGemDyn), "a method with a mutable String parameter is callable dynamically, where a plain String would arrive (code D)")
-		return "(*StrBuf)(nil)"
+		panic(compileError{proof: true, msg: strDynMsg("", "it is called on an untyped receiver")})
 	case TAny:
 		return arg
 	case TOpt:

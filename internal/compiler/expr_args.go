@@ -79,9 +79,6 @@ func (f *fctx) genArgs(n parser.Node, m *Method, env map[string]Type, args []par
 	posts := 0
 	take := func(p Param, i int) {
 		an, a := f.argAt(n, p, env, args, exprs, i, codes)
-		if strGemSeamOff {
-			a = f.strGemArg(m, p, an, a, exprs == nil)
-		}
 		if isStrBuf(stripOpt(a.typ)) && (f.strArgSnap(m, p, false) || strKeyParam(m, p)) {
 			a = f.strSnap(a)
 		}
