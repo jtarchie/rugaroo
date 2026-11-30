@@ -98,6 +98,7 @@ func (f *fctx) genBody(body parser.Node, params []*local, t tail, prologue func(
 			}
 		}
 		if err != nil {
+			f.strGemPoison(err)
 			f.m.poison = err.Error()
 			fresh()
 			f.poisonedBody(t, prologue)

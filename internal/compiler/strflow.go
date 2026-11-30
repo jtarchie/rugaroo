@@ -68,6 +68,7 @@ type sfDef struct {
 	rest   bool
 	ret    int
 	yields []int
+	gem    bool
 }
 
 type sfScope struct {
@@ -91,6 +92,7 @@ type strFlow struct {
 	thread  int                    // > 0 inside a block that may run on another thread
 	threads map[int]parser.Node
 	frozen  bool
+	gem     bool // the file walked is an open gem's: its calls are resolved by codegen, not by name (decision NNN, §11)
 }
 
 var strAppendFamily = setOf("<<", "concat", "append_as_bytes", "replace", "clear")
@@ -114,12 +116,12 @@ func (c *Compiler) strFlowRun(seeds []strKey) {
 	s.places = append(s.places, sfPlace{}) // id 0 is no place
 	var files []*File
 	for _, uf := range c.userFiles {
-		if uf.Root != nil && !uf.isPrelude() && !c.gemFile(uf) {
+		if uf.Root != nil && !uf.isPrelude() && (!c.gemFile(uf) || c.strOpenGem(uf)) {
 			files = append(files, uf)
 		}
 	}
 	for _, uf := range files {
-		s.file = uf
+		s.file, s.gem = uf, c.strOpenGem(uf)
 		walkNode(uf.Root, func(x parser.Node) (bool, bool) {
 			if d, ok := x.(*parser.DefNode); ok {
 				s.declare(d)
@@ -128,10 +130,11 @@ func (c *Compiler) strFlowRun(seeds []strKey) {
 		})
 	}
 	for _, uf := range files {
-		s.file, s.frozen = uf, frozenLiteralComment.Match(uf.Src)
+		s.file, s.gem, s.frozen = uf, c.strOpenGem(uf), frozenLiteralComment.Match(uf.Src)
 		s.scopes = []*sfScope{{vars: map[string]int{}}}
 		s.stmts(uf.Root.Statements)
 	}
+	c.strGemNote("solve\t%d seeds", len(seeds))
 	c.strMut = s.solve(seeds)
 }
 
@@ -232,9 +235,11 @@ func (s *strFlow) curDef() *sfDef {
 }
 
 func (s *strFlow) declare(d *parser.DefNode) {
-	def := &sfDef{node: d, file: s.file, kws: map[string]int{}}
+	def := &sfDef{node: d, file: s.file, kws: map[string]int{}, gem: s.gem}
 	def.ret = s.place(sfPlace{kind: sfRet, name: "the value of " + d.Name, node: d})
-	s.defs[d.Name] = append(s.defs[d.Name], def)
+	if !s.gem {
+		s.defs[d.Name] = append(s.defs[d.Name], def)
+	}
 	s.byNode[d] = def
 }
 
@@ -267,6 +272,9 @@ func (s *strFlow) params(ps *parser.ParametersNode, def *sfDef) []int {
 	add := func(name string, n parser.Node, idx int, kw string) int {
 		id := s.place(sfPlace{kind: sfLocal, name: name, node: n, def: def, param: idx, kwName: kw})
 		sc.vars[name] = id
+		if s.gem {
+			s.seedAt[strKeyOf(s.file, n)] = []int{id}
+		}
 		return id
 	}
 	pos := slices.Concat(ps.Requireds, ps.Optionals)
@@ -379,8 +387,19 @@ func sfIsFresh(n parser.Node) bool {
 	return (&appendProof{}).fresh(n)
 }
 
-//nolint:cyclop,gocyclo // one arm per syntax node
+// eval also keys an open gem's expressions, so codegen can ask for the one it found flowing into a mutable parameter.
 func (s *strFlow) eval(n parser.Node) []int {
+	out := s.eval0(n)
+	if s.gem && n != nil && len(out) > 0 {
+		if k := strKeyOf(s.file, n); s.seedAt[k] == nil {
+			s.seedAt[k] = out
+		}
+	}
+	return out
+}
+
+//nolint:cyclop,gocyclo,gocognit // one arm per syntax node
+func (s *strFlow) eval0(n parser.Node) []int {
 	switch n := n.(type) {
 	case nil:
 		return nil
@@ -669,6 +688,9 @@ func (s *strFlow) call(n *parser.CallNode) []int {
 	var out []int
 	known := false
 	user := s.defs[n.Name]
+	if s.gem {
+		user = nil
+	}
 	if n.Receiver == nil || user != nil {
 		switch n.Name {
 		case "send", "public_send", "__send__", "method", "public_method", "instance_method", "define_method", "alias_method", "respond_to?":
@@ -713,7 +735,8 @@ func (s *strFlow) call(n *parser.CallNode) []int {
 	}
 	switch n.Name {
 	case "send", "public_send", "__send__", "method", "public_method", "instance_method":
-		if sym, ok := firstArg(raw).(*parser.SymbolNode); ok {
+		if s.gem { // a gem's dynamic call reaches a mutable parameter through a dyn wrapper, which refuses it
+		} else if sym, ok := firstArg(raw).(*parser.SymbolNode); ok {
 			s.dyn[sym.Unescaped.Value] = n
 		} else if s.dynAny == nil {
 			s.dynAny = n
@@ -949,6 +972,11 @@ func (s *strFlow) solve(seeds []strKey) *strMutable {
 		}
 		return fmt.Sprintf("`%s` is appended to through an alias, so rugaroo shares it as a mutable String (decision NNN)", sd.name)
 	}
+	for _, p := range ids { // every one an open gem holds, before the first is reported (decision NNN, §11)
+		if pl := s.places[p]; pl.kind == sfOpaque && back[p] && s.c.strOpenGem(pl.file) {
+			s.c.strGemNote("refused\tgem\t%s:%d\t\torigin not fresh: `%s`", pl.file.Name, pl.file.line(pl.node.GetLocation().StartOffset), pl.name)
+		}
+	}
 	for _, p := range ids {
 		pl := s.places[p]
 		switch pl.kind {
@@ -973,12 +1001,15 @@ func (s *strFlow) solve(seeds []strKey) *strMutable {
 				continue
 			}
 			dk := strKeyOf(pl.def.file, pl.def.node)
-			if n := s.dyn[pl.def.node.Name]; n != nil || s.dynAny != nil {
+			if n := s.dyn[pl.def.node.Name]; !pl.def.gem && (n != nil || s.dynAny != nil) {
 				if n == nil {
 					n = s.dynAny
 				}
 				s.c.errorf(pl.file, n, "undefined method << for String: %s, but `%s` has a mutable String parameter and is called dynamically on line %d; annotate it `#: String`, or type the receiver",
 					seedName(p), pl.def.node.Name, pl.file.line(n.GetLocation().StartOffset))
+			}
+			if pl.def.gem {
+				s.c.strGemNote("mparam\t%s\t%s\t%s", s.c.strWhere(pl.def.file, pl.def.node), pl.def.node.Name, pl.name)
 			}
 			switch {
 			case pl.param >= 0:

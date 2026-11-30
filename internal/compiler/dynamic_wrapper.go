@@ -891,7 +891,12 @@ func (c *Compiler) dynArg(t Type, i int) string {
 	}
 	switch t := t.(type) {
 	case TStrBuf:
-		panic(strBufUnhandled("dynArg"))
+		if c.strGem == nil {
+			panic(strBufUnhandled("dynArg"))
+		}
+		c.strGemDyn++
+		c.strGemRefuseAt("(dynamic dispatcher)", fmt.Sprintf("wrapper %d", c.strGemDyn), "a method with a mutable String parameter is callable dynamically, where a plain String would arrive (code D)")
+		return "(*StrBuf)(nil)"
 	case TAny:
 		return arg
 	case TOpt:

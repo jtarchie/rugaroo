@@ -17,6 +17,7 @@ type File struct {
 	Src       []byte
 	Root      *parser.ProgramNode
 	lines     []int                      // byte offset of each line start
+	strOpen   uint8                      // strOpenGem's answer, once asked: 1 no, 2 yes
 	origin    Origin                     // set at construction for the prelude; a source file's gem-or-user answer is gemFile's, once asked
 	lambdaOpt map[*parser.LambdaNode]int // a gem lambda's optional params, made required with nil defaults (optionalLambdaParams)
 	// lastLinePrints are the bare `print` calls of frames that keep $_ (decision 446): Kernel#print's prints $_, a

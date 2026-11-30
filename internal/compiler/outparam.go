@@ -256,7 +256,7 @@ func (f *fctx) untypedOutParam(c *parser.CallNode, arg parser.Node) string {
 func mayHoldStr(t Type) bool {
 	switch t := stripOpt(t).(type) {
 	case TStrBuf:
-		panic(strBufUnhandled("mayHoldStr"))
+		return true // a leaf, as nil is (decision NNN, §10.6)
 	case TClass:
 		return t.C.RubyName == "String"
 	case TUnion:

@@ -446,7 +446,7 @@ func (f *fctx) endlessWhenNil(n *parser.RangeNode, code string, elem Type, t TCl
 func mentionsSelf(t Type) bool {
 	switch t := t.(type) {
 	case TStrBuf:
-		panic(strBufUnhandled("mentionsSelf"))
+		return false // a leaf, as nil is (decision NNN, §10.6)
 	case TVar:
 		return t.Name == "Self"
 	case TOpt:

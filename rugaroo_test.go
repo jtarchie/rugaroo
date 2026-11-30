@@ -914,7 +914,13 @@ func transpile(t *testing.T, name string, src []byte) string {
 	t.Helper()
 	gen := t.TempDir()
 	writeModule(t, gen)
-	writeGenerated(t, gen, name, src, gemCompile(filepath.Dir(name), src)) // a test file requiring rackup compiles the gem (decision 176)
+	compile := gemCompile(filepath.Dir(name), src) // a test file requiring rackup compiles the gem (decision 176)
+	if len(directives(src, "trace")) > 0 {         // as TestExamples: a gem that requires by computed name is compiled from what an MRI run loads
+		compile = func(ctx context.Context, name string, _ []byte, lp ...string) ([]byte, []string, error) {
+			return CompileTrace(ctx, name, [][]string{nil}, nil, lp...)
+		}
+	}
+	writeGenerated(t, gen, name, src, compile)
 	stablePreludeLines(t, filepath.Join(gen, "main.go"), true)
 	return gen
 }

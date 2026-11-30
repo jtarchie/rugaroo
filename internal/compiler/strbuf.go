@@ -41,13 +41,16 @@ var strLeak = os.Getenv("RUGAROO_STRBUF_LEAK") != ""
 
 // strErrorf is errorf for a flow the mutable-String rules refuse: marked like a proof error, so no untyped retry hides it.
 func (f *fctx) strErrorf(n parser.Node, format string, args ...any) {
+	f.strGemRefuse(n, fmt.Sprintf(format, args...))
 	f.proofErrorf(nil, n, format, args...)
 }
 
 // strViewArgs compare their argument with the elements and keep neither: a plain String passes as a view (decision NNN, S5).
 var strViewArgs = setOf("include?", "index", "count", "member?", "find_index", "rindex")
 
-func (f *fctx) strOn() bool { return f.c.strMut != nil && !f.lenient() && !f.f.isPrelude() }
+func (f *fctx) strOn() bool {
+	return f.c.strMut != nil && (!f.lenient() || f.c.strOpenGem(f.f)) && !f.f.isPrelude()
+}
 
 // strSnap is a mutable String's bytes as a plain String, for a reader that keeps nothing (decision NNN, the S cuts).
 func (f *fctx) strSnap(e expr) expr {
@@ -163,8 +166,7 @@ func (f *fctx) strArgRule(m *Method, p Param) (bool, string) {
 	if m == nil || m.File == nil || mentionsVar(p.Type) {
 		return false, "refused: no method or a type variable"
 	}
-	lib := m.File.isPrelude() || f.c.gemFile(m.File)
-	if !lib {
+	if !f.c.strLib(m.File) && (!strGemSeamWalk || !f.c.strOpenGem(m.File)) {
 		return false, "refused: user method"
 	}
 	if strArgKept[f.strArgShape] != "" || strArgReturned[m.Name] {

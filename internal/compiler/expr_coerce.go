@@ -553,7 +553,7 @@ func sameButUntyped(a, b Type) bool {
 	}
 	switch a := a.(type) {
 	case TStrBuf:
-		panic(strBufUnhandled("sameButUntyped"))
+		return false // a leaf, as nil is (decision NNN, §10.6)
 	case TClass:
 		b, ok := b.(TClass)
 		if !ok || a.C != b.C || len(a.Args) != len(b.Args) {
@@ -616,7 +616,7 @@ func (f *fctx) implicitConv(n parser.Node, e expr, to TClass) (string, bool) {
 func structValued(t Type) bool {
 	switch t := t.(type) {
 	case TStrBuf:
-		panic(strBufUnhandled("structValued"))
+		return false // a leaf, as nil is (decision NNN, §10.6)
 	case TNil:
 		return true
 	case TClass:

@@ -490,7 +490,7 @@ func selfInContainer(m *Method) bool {
 	in = func(t Type, nested bool) bool {
 		switch t := t.(type) {
 		case TStrBuf:
-			panic(strBufUnhandled("selfInContainer"))
+			return false // a leaf, as nil is (decision NNN, §10.6)
 		case TVar:
 			return nested && t.Name == "Self"
 		case TOpt:

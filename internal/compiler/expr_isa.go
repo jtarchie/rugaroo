@@ -239,7 +239,7 @@ func (f *fctx) numericAtRunTime(t Type) bool {
 	}
 	switch t := t.(type) {
 	case TStrBuf:
-		panic(strBufUnhandled("numericAtRunTime"))
+		return false // a leaf, as nil is (decision NNN, §10.6)
 	case TAny, TUnion, TVar: // a union's member is chosen at run time
 		return true
 	case TClass:

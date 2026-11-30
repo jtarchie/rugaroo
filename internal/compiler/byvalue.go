@@ -149,7 +149,7 @@ func (c *Compiler) valueBlocker(cls *Class) string {
 func mentionsValueCandidate(t Type) bool {
 	switch t := t.(type) {
 	case TStrBuf:
-		panic(strBufUnhandled("mentionsValueCandidate"))
+		return false // a leaf, as nil is (decision NNN, §10.6)
 	case TClass:
 		return t.C.value != nil && t.C.value.kind == valueData || t.C.valueAnn || slices.ContainsFunc(t.Args, mentionsValueCandidate)
 	case TOpt:

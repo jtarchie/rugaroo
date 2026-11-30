@@ -170,7 +170,7 @@ func typeDepth(t Type) int {
 	d := 0
 	switch t := t.(type) {
 	case TStrBuf:
-		panic(strBufUnhandled("typeDepth"))
+		return 0 // a leaf, as nil is (decision NNN, §10.6)
 	case TClass:
 		for _, a := range t.Args {
 			d = max(d, typeDepth(a))

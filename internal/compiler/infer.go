@@ -639,7 +639,7 @@ func (c *Compiler) sameParamShape(m, parent *Method) bool {
 func (c *Compiler) rehome(t Type) Type {
 	switch t := t.(type) {
 	case TStrBuf:
-		panic(strBufUnhandled("rehome"))
+		return t // a leaf, as nil is (decision NNN, §10.6)
 	case TClass:
 		var cls *Class
 		if t.C.metaOf != nil {

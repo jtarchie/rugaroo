@@ -109,3 +109,11 @@ func rbStrBufNN(x **StrBuf, name string) *StrBuf {
 	}
 	return *x
 }
+
+// rbStrBufAny is a mutable String's snapshot as an untyped value, nil for none (the seam-off measurement's ivar listing).
+func rbStrBufAny(x *StrBuf) any {
+	if x == nil {
+		return nil
+	}
+	return x.str()
+}
