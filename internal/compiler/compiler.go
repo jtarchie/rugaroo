@@ -57,6 +57,7 @@ type Compiler struct {
 	classes               map[string]*Class
 	classList             []*Class
 	topDefs               map[string]*Method
+	programNames          map[string]bool // programDefines: method names a program class or module defines
 	consts                map[string]*Const
 	topConstNames         []string        // constants declared at top level: Object's table
 	ivarsDiscovered       bool            // discoverIvars has run: a gem body that fails now is poisoned for good (decision 220)

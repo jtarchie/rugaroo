@@ -584,13 +584,31 @@ func (f *fctx) callDropsIvars(n *parser.CallNode) bool {
 	if m == nil {
 		m = f.c.topDefs[n.Name]
 	}
-	return m == nil || (m.File == nil || !m.File.isPrelude()) && m.Kind != kindAttrReader
+	if m == nil {
+		return f.c.programDefines(n.Name) // a module's call to its includer's method; `class`, `raise` are no one's
+	}
+	return (m.File == nil || !m.File.isPrelude()) && m.Kind != kindAttrReader
+}
+
+// programDefines reports whether a class or module of the program (not the prelude) defines name.
+func (c *Compiler) programDefines(name string) bool {
+	if c.programNames == nil {
+		c.programNames = map[string]bool{}
+		for _, cls := range c.classes {
+			for _, m := range cls.MethodList {
+				if m.File == nil || !m.File.isPrelude() {
+					c.programNames[m.Name] = true
+				}
+			}
+		}
+	}
+	return c.programNames[name]
 }
 
 func (f *fctx) hasNarrowedIvar() bool {
 	for sc := f.scope; sc != nil; sc = sc.parent {
 		for name, v := range sc.vars {
-			if v.base != nil && isIvarNarrowKey(name) {
+			if v.base != nil && isSelfViewKey(name) {
 				return true
 			}
 		}
@@ -600,13 +618,13 @@ func (f *fctx) hasNarrowedIvar() bool {
 
 func (f *fctx) unnarrowIvars() {
 	for key := range f.loopWrites { // a loop being probed: whatever it narrowed the ivar to may not hold
-		if isIvarNarrowKey(key) {
+		if isSelfViewKey(key) {
 			f.noteLoopWrite(key, TAny{})
 		}
 	}
 	for sc := f.scope; sc != nil; sc = sc.parent {
 		for name, v := range sc.vars {
-			if v.base != nil && isIvarNarrowKey(name) {
+			if v.base != nil && isSelfViewKey(name) {
 				delete(sc.vars, name)
 			}
 		}

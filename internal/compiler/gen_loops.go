@@ -157,7 +157,7 @@ func (f *fctx) reNarrowLoop(writes func(name string) bool, gen func()) {
 	var names []string
 	for sc := f.scope; sc != nil; sc = sc.parent {
 		for name, v := range sc.vars {
-			if v.base != nil && (isIvarNarrowKey(name) || !strings.Contains(name, ":")) && !slices.Contains(names, name) && writes(name) {
+			if v.base != nil && (isSelfViewKey(name) || !strings.Contains(name, ":")) && !slices.Contains(names, name) && writes(name) {
 				names = append(names, name)
 			}
 		}
@@ -230,10 +230,13 @@ func (f *fctx) widenViews(names []string, got map[string][]Type, round int) []st
 
 // writesKey: an ivar view is also lost at a yield, super or self call to a program method (decision 148).
 func (f *fctx) writesKey(n parser.Node, key string) bool {
-	if !isIvarNarrowKey(key) {
+	if !isSelfViewKey(key) {
 		return assignsLocal(n, key)
 	}
 	name := strings.TrimPrefix(key, "ivar:")
+	if attr, ok := strings.CutPrefix(key, "attr:"); ok {
+		name = "@" + attr
+	}
 	return anyNode(n, func(x parser.Node) bool {
 		switch x := x.(type) {
 		case *parser.InstanceVariableWriteNode:

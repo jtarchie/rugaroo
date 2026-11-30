@@ -7207,3 +7207,63 @@ module ObjectTests
     end
   end
 end
+
+# An attribute reader narrowed by `if cur` loses its view at a self call, as its ivar does: `while cur` must reread it (decision 148).
+module ObjectTests
+  class AttrViewLoopTest < Minitest::Test
+    class Link
+      attr_reader :nxt #: Link?
+
+      #: (Link?) -> void
+      def initialize(nxt) = @nxt = nxt
+    end
+
+    class Walker
+      attr_reader :cur #: Link?
+
+      #: (Link?) -> void
+      def initialize(n) = @cur = n
+
+      #: () -> void
+      def step
+        c = @cur
+        @cur = c.nxt if c
+      end
+
+      #: () -> Integer
+      def count
+        k = 0
+        if cur
+          while cur
+            k += 1
+            step
+          end
+        end
+        k
+      end
+
+      #: () -> bool
+      def cleared_after_step
+        return false unless cur
+
+        step
+        step
+        cur.nil?
+      end
+
+      #: () -> String
+      def kinds
+        return "" unless cur
+
+        [1].map { |_| self.class.name.to_s }.join + cur.class.name.to_s
+      end
+    end
+
+    def test_loop_rereads_attr_after_self_call
+      assert_equal 3, Walker.new(Link.new(Link.new(Link.new(nil)))).count
+      assert_equal 0, Walker.new(nil).count
+      assert_equal "ObjectTests::AttrViewLoopTest::WalkerObjectTests::AttrViewLoopTest::Link", Walker.new(Link.new(nil)).kinds
+      assert_equal [true, false], [Walker.new(Link.new(nil)).cleared_after_step, Walker.new(Link.new(Link.new(Link.new(nil)))).cleared_after_step]
+    end
+  end
+end

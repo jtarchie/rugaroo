@@ -222,6 +222,9 @@ func ivarNarrowKey(ivar string) string { return "ivar:" + ivar } // ivar keeps i
 func attrNarrowKey(name string) string { return "attr:" + name } // name has no "@" or "="
 func isIvarNarrowKey(key string) bool  { return strings.HasPrefix(key, "ivar:") }
 
+// isSelfViewKey: an attribute reader's view reads its ivar, so it is lost where the ivar's is (decision 148).
+func isSelfViewKey(key string) bool { return isIvarNarrowKey(key) || strings.HasPrefix(key, "attr:") }
+
 type narrowInfo struct {
 	local    *local
 	typ      Type
