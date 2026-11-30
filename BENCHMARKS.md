@@ -136,7 +136,7 @@ loops) plus a few small applications (a template engine, a CSV pipeline, a
 Lisp). Neither compiler was tuned against the other's suite, so this is the
 away game for rugaroo, as `benchmarks/` is for spinel.
 
-Build status re-checked on 2026-11-30 at commit f671803d (decisions 537-539; 3, 355 and 404 amended), spinel `14f3ade5`, all 74 programs: under `--nil-check=runtime` rugaroo builds 69 and each prints what spinel's `.expected` holds (50 by default). New since the table: `bm_micro_lisp` (mutual recursion, decision 355) at 0.007s against spinel's 0.005s and MRI's 0.049s, and `bm_stark_field` builds again (decision 526 refused it on 2026-11-29; decision 537) at 0.12s against 0.10s, as in the table; median of 5. `bm_fannkuch` now finishes. The five it does not build: `bm_csv_build` and `bm_template_render` (a String appended through an Array element, an ivar or an attribute; decision 58), `bm_send_bmethod` (`define_method`), `bm_throw` (`return` out of a block, decision 4), `bm_tree_walker_frames` (`+` on a `Boolean | Integer` union). The table below is not re-timed.
+Build status re-checked on 2026-11-30 at commit f671803d (decisions 537-539; 3, 355 and 404 amended), spinel `14f3ade5`, all 74 programs: under `--nil-check=runtime` rugaroo builds 69 and each prints what spinel's `.expected` holds (50 by default). New since the table: `bm_micro_lisp` (mutual recursion, decision 355) at 0.007s against spinel's 0.005s and MRI's 0.049s, and `bm_stark_field` builds again (decision 526 refused it on 2026-11-29; decision 537) at 0.12s against 0.10s, as in the table; median of 5. `bm_fannkuch` now finishes. Later that day at commit bd052375 (decisions 540-542): 71 build under `--nil-check=runtime` (52 by default), adding `bm_send_bmethod` (a literal `define_method` is a def, decision 540) and `bm_throw` (a block's `return`, decision 541); with `--union-check=runtime` too (decision 542), `bm_tree_walker_frames` builds, so 72. The two it does not build: `bm_csv_build` and `bm_template_render` (a String appended through an Array element, an ivar or an attribute; decision 58). The three new ones are not timed (the machine was loaded), and the table below is not re-timed.
 
 Re-measured on 2026-11-22 at commit 84f7e1d0 (decisions 470-489) with spinel rebuilt from its head that day (`14f3ade5`), every program under `--nil-check=runtime` (bm_fannkuch left out: it does not end there), median of 5 runs:
 rugaroo builds 67 of the 73 programs, spinel all of them; on the 67 both ran, MRI 104.9s, rugaroo 5.32s (19.7x MRI),
@@ -287,15 +287,13 @@ includes the 8 programs rugaroo does not build.
   `bm_partial_sums` (2.6-2.8x: Go's pure-Go `math.Sin`/`Cos` on arm64).
 - Rows under 10 ms are mostly process start-up for both binaries.
 
-Why 24 do not compile by default on 2026-11-30, by the first error each reports (19 of them build with `--nil-check=runtime`):
+Why 22 do not compile by default on 2026-11-30, by the first error each reports (19 of them build with `--nil-check=runtime`, and tree_walker_frames with `--union-check=runtime` added):
 
 | cause | programs | |
 |---|---:|---|
 | a possibly-nil value used as non-nil (`Array#[]`, `Hash#[]` (decision 5) and friends return `T?`; #129) | 19 | fannkuch, fasta, handle_read_loop, handle_readonly_param, histogram, huffman, jekyll_lite, json_parse, matmul, nqueens, reader_index, ruby_xor, sinatra_mini, spectral_norm, stark_field, str_readonly_param, sudoku, template, tree_walker |
 | `String#<<` on a String an Array element, ivar or attribute also holds (decision 58; #128) | 2 | csv_build, template_render |
-| a method a member of a union lacks (`+` on `Boolean \| Integer`; decision 150) | 1 | tree_walker_frames |
-| `define_method` | 1 | send_bmethod |
-| `return` out of a block (decision 4) | 1 | throw |
+| a method a member of a union lacks (`+` on `Boolean \| Integer`; decision 150; `--union-check=runtime` raises instead, decision 542) | 1 | tree_walker_frames |
 
 spinel compiles and runs all 73. The nil row is the design choice that costs
 rugaroo the most programs here: by default it makes a program prove `a[i]` is
