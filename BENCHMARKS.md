@@ -136,7 +136,7 @@ loops) plus a few small applications (a template engine, a CSV pipeline, a
 Lisp). Neither compiler was tuned against the other's suite, so this is the
 away game for rugaroo, as `benchmarks/` is for spinel.
 
-Build status re-checked on 2026-11-30 at commit f671803d (decisions 537-539; 3, 355 and 404 amended), spinel `14f3ade5`, all 74 programs: under `--nil-check=runtime` rugaroo builds 69 and each prints what spinel's `.expected` holds (50 by default). New since the table: `bm_micro_lisp` (mutual recursion, decision 355) at 0.007s against spinel's 0.005s and MRI's 0.049s, and `bm_stark_field` builds again (decision 526 refused it on 2026-11-29; decision 537) at 0.12s against 0.10s, as in the table; median of 5. `bm_fannkuch` now finishes. Later that day at commit bd052375 (decisions 540-542): 71 build under `--nil-check=runtime` (52 by default), adding `bm_send_bmethod` (a literal `define_method` is a def, decision 540) and `bm_throw` (a block's `return`, decision 541); with `--union-check=runtime` too (decision 542), `bm_tree_walker_frames` builds, so 72. The two it does not build: `bm_csv_build` and `bm_template_render` (a String appended through an Array element, an ivar or an attribute; decision 58). The three new ones are not timed (the machine was loaded), and the table below is not re-timed.
+Build status re-checked on 2026-11-30 at commit f671803d (decisions 537-539; 3, 355 and 404 amended), spinel `14f3ade5`, all 74 programs: under `--nil-check=runtime` rugaroo builds 69 and each prints what spinel's `.expected` holds (50 by default). New since the table: `bm_micro_lisp` (mutual recursion, decision 355) at 0.007s against spinel's 0.005s and MRI's 0.049s, and `bm_stark_field` builds again (decision 526 refused it on 2026-11-29; decision 537) at 0.12s against 0.10s, as in the table; median of 5. `bm_fannkuch` now finishes. Later that day at commit bd052375 (decisions 540-542): 71 build under `--nil-check=runtime` (52 by default), adding `bm_send_bmethod` (a literal `define_method` is a def, decision 540) and `bm_throw` (a block's `return`, decision 541); with `--union-check=runtime` too (decision 542), `bm_tree_walker_frames` builds, so 72. The two it does not build: `bm_csv_build` and `bm_template_render` (a String appended through an Array element, an ivar or an attribute; decision 58). The three new ones were timed later that day on an idle machine (load 2.4 before, 3.0 after; median of 5; this Ruby has no YJIT): `bm_send_bmethod` 0.008s against spinel's 0.005s and MRI's 0.26s, `bm_throw` 0.010s against 0.005s and 0.26s, `bm_tree_walker_frames` 0.030s against 0.042s and 0.38s (rugaroo ahead of spinel). Their rugaroo cells below come from that run; the rest of the table is not re-timed.
 
 Re-measured on 2026-11-22 at commit 84f7e1d0 (decisions 470-489) with spinel rebuilt from its head that day (`14f3ade5`), every program under `--nil-check=runtime` (bm_fannkuch left out: it does not end there), median of 5 runs:
 rugaroo builds 67 of the 73 programs, spinel all of them; on the 67 both ran, MRI 104.9s, rugaroo 5.32s (19.7x MRI),
@@ -204,7 +204,7 @@ rugaroo with `--nil-check=runtime` (decision 393, below; 47 of them also build b
 | bm_rbtree | 0.52s | 0.18s | 0.019s | 0.032s |
 | bm_reader_index | 11.73s | 11.83s | 0.34s | 0.23s |
 | bm_ruby_xor | 1.43s | 0.38s | 0.075s | 0.092s |
-| bm_send_bmethod | 0.31s | 0.28s | - | 0.006s |
+| bm_send_bmethod | 0.31s | 0.28s | 0.008s | 0.006s |
 | bm_send_cfunc_block | 1.09s | 1.06s | 0.031s | 0.17s |
 | bm_send_rubyfunc_block | 1.83s | 1.04s | 0.074s | 0.070s |
 | bm_setivar | 0.29s | 0.29s | 0.018s | 0.014s |
@@ -228,9 +228,9 @@ rugaroo with `--nil-check=runtime` (decision 393, below; 47 of them also build b
 | bm_template | 0.92s | 0.72s | 0.034s | 0.11s |
 | bm_template_render | 1.39s | 1.18s | - | 0.29s |
 | bm_threaded_render | 6.47s | 5.97s | 0.56s | 0.50s |
-| bm_throw | 0.29s | 0.24s | - | 0.006s |
+| bm_throw | 0.29s | 0.24s | 0.010s | 0.006s |
 | bm_tree_walker | 2.13s | 0.47s | 0.084s | 0.17s |
-| bm_tree_walker_frames | 0.40s | 0.13s | - | 0.043s |
+| bm_tree_walker_frames | 0.40s | 0.13s | 0.030s | 0.043s |
 | bm_wordfreq | 0.057s | 0.058s | 0.008s | 0.005s |
 | total (rows run) | 109.28s | 84.17s | 5.32s | 5.76s |
 | vs MRI | 1.0x | 1.3x | 19.7x | 19.0x |
