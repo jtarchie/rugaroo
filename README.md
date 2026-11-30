@@ -147,8 +147,8 @@ A hot program can go a further 0-15% with a profile of its own run
 Correctness is measured against MRI: every [example](examples/), minitest
 suite and compile-error archive runs against `ruby` under `go test`. As a
 wider probe, `cmd/rubyspec` runs [ruby/spec](https://github.com/ruby/spec):
-12,700 of its examples pass (9,555 in `core`, 1,951 in `library`, 1,194 in `language`;
-73% of the `core` examples that run), and most of the rest are skipped for something rugaroo leaves out by
+12,809 of its examples pass (9,641 in `core`, 1,951 in `library`, 1,217 in `language`;
+74% of the `core` examples that run), and most of the rest are skipped for something rugaroo leaves out by
 design. [docs/support.md](docs/support.md#core-classes--stable) has the rate
 for each core class.
 
