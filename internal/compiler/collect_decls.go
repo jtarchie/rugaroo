@@ -167,7 +167,7 @@ func (c *Compiler) declareHidden(f *File, name string, line int, isModule bool) 
 func (c *Compiler) declare(f *File, name string, line int, isModule, named bool) *Class {
 	cls := c.classes[name]
 	if cls == nil {
-		cls = &Class{Name: goClassName(name), RubyName: name, IsModule: isModule, Methods: map[string]*Method{}, Ivars: map[string]*Ivar{}, srcPos: srcPos{f, line}}
+		cls = &Class{Name: programClassName(f, name), RubyName: name, IsModule: isModule, Methods: map[string]*Method{}, Ivars: map[string]*Ivar{}, srcPos: srcPos{f, line}}
 		cls.universal = name == "BasicObject" || name == "Object" || name == "Kernel"
 		c.classes[name] = cls
 		c.classList = append(c.classList, cls)
@@ -253,6 +253,23 @@ func (c *Compiler) readSuperArgs(f *File, n *parser.ClassNode, cls *Class, line 
 
 // goClassName maps a constant path to a Go identifier.
 func goClassName(rubyName string) string { return strings.ReplaceAll(rubyName, "::", "_") }
+
+// programClassName is goClassName, with a `_` after a program class's name that a generated helper takes (`class Call` vs the dispatch table's `_Call`, decision 3).
+func programClassName(f *File, rubyName string) string {
+	n := goClassName(rubyName)
+	if helperMethodNames[n] && (f == nil || !f.isPrelude()) {
+		return n + "_"
+	}
+	return n
+}
+
+// helperMethodNames: generated `_X` helpers a program class's `_<Class>()` accessor (decision 89) must not equal; TestHelperMethodNames keeps it in step.
+var helperMethodNames = map[string]bool{
+	"Append": true, "At": true, "Call": true, "ClassID": true, "ClassObj": true, "ClassOf": true, "Consts": true, "Copy": true,
+	"DefAny": true, "DelegateObj": true, "Delete": true, "Desc": true, "Drop": true, "Dup": true, "EqAny": true, "FromAny": true,
+	"Get": true, "Has": true, "IvarDel": true, "Ivars": true, "IvarSet": true, "KeysAny": true, "Len": true, "Make": true,
+	"PairsAny": true, "Resize": true, "Set": true, "Store": true, "Sub": true, "ToAny": true, "Tuple": true,
+}
 
 // nameGo keeps user classes and constants off every other package-level Go
 // name: runtime helpers (`Opt`) and what other classes generate (`NewUser`,
