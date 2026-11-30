@@ -22,13 +22,6 @@ func (f *fctx) whyUndefined(n parser.Node, t TClass, recv expr, name string) {
 	if plain := strings.TrimSuffix(name, "!"); t.C.RubyName == "String" && plain != name && t.C.lookup(plain) != nil {
 		f.errorf(n, "undefined method %s for String: Strings are immutable in rugaroo, so assign the result of %s instead (decision 136)", name, plain)
 	}
-	if c, ok := n.(*parser.CallNode); ok && t.C.RubyName == "String" && strAppendFamily[name] && !f.lenient() {
-		r, elem := c.Receiver.(*parser.CallNode)
-		_, local := c.Receiver.(*parser.LocalVariableReadNode)
-		if local || elem && sfElemReads[r.Name] && r.Receiver != nil { // an element, or a nil-able local, appended in place: a seed (decision NNN, §2.2)
-			f.proofErrorf(c.Receiver, n, "undefined method %s for String: Strings are immutable in rugaroo; build a new one (s += x, s = s.sub(...)), write into a StringIO (decision 58), or append to (decision 382) or setbyte (decision 395) a String local nothing else holds", name)
-		}
-	}
 	if t.C.RubyName == "String" && stringMutators[name] {
 		f.errorf(n, "undefined method %s for String: Strings are immutable in rugaroo; build a new one (s += x, s = s.sub(...)), write into a StringIO (decision 58), or append to (decision 382) or setbyte (decision 395) a String local nothing else holds", name)
 	}
@@ -773,6 +766,9 @@ func (f *fctx) undefinedCall(n parser.Node, t TClass, recv expr, name string, ar
 		// with a block too (rubocop-ast's `child.visit_all_descendants(&block)` on a child narrowed to ::AST::Node,
 		// whose RuboCop subclass includes the method's module; decision 444)
 		return f.universalBlockCall(n, expr{code: f.coerce(n, recv, TAny{}), typ: TAny{}}, name, args, block)
+	}
+	if f.strAppendRefused(n, t, recv, name) {
+		return recv
 	}
 	f.whyUndefined(n, t, recv, name)
 	if f.partlyLoaded(t.C, block) { // a gem class whose methods are not all in the closed world (Cask::Cask when the traced run never loaded cask/cask.rb): found, or not, at run time

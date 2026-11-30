@@ -95,7 +95,9 @@ type Compiler struct {
 	strByName             map[string][]*Method              // every method by name, for the overrides of a walked callee
 	strIvarErr            *compileError                     // the first mutable String stored in an ivar, raised after discoverIvars
 	strReached            []string                          // RUGAROO_STRBUF_REPORT: the library callees a mutable String reached
-	strCollect            *[]strKey                         // non-nil: a refused append records its receiver and the compile goes on
+	strSeen               *[]strKey                         // options.strSeen
+	strCollecting         bool                              // options.strCollecting
+	strDoomed             *compileError                     // the first refused append a collecting compile noted: what it reports, whatever follows
 	loadCode              map[*File]string                  // a required file's top level, generated, for the loadFile that splices it
 	required              map[*File]bool                    // user files require_relative loaded: they run where required, not as a top level of their own
 	stmtFile              map[parser.Node]*File
@@ -439,49 +441,50 @@ type Source struct {
 
 // options are a compile's settings beyond its sources.
 type options struct {
-	files        *fileCache    // parsed source files, for the compile's next rounds and passes (decision 479)
-	noNilDefer   bool          // decision 440 off: the recompile after a nil error its dry runs did not see
-	nilDeferred  bool          // out: the last compile kept a typing decision 440's run-time checks allowed
-	purego       bool          // Fiddle's default backend whatever RUGAROO_CGO says: PreludeWhole type-checks without cgo (decision 426)
-	skipTests    bool          // a test_ method that fails to compile becomes a skip (SkippedTest) instead of an error
-	skipped      []SkippedTest // what skipTests skipped
-	warnings     []string
-	loadPath     []string // -I directories, which a user `require` searches first
-	gemDirs      []string // gem lib dirs, searched after loadPath (decision 173)
-	infer        *inference
-	generic      map[pendingKey]bool // RUGAROO_INFER_GENERIC: the parameters the final pass types with a type parameter (decision 503)
-	round        bool
-	graphOnly    bool // this round only solves the type graph (RUGAROO_TYPEGRAPH=only)
-	graphCheck   bool // and this one tries the bodies of user methods the graph gave a union parameter
-	inferDone    bool
-	seed         *Inference               // types from an earlier compile of these sources, updated by this one
-	allLibs      bool                     // load every prelude lib, required or not (the stub generator, decision 154)
-	gemSigs      fs.FS                    // vendored `.rbs` signatures for gems (decision 160), or nil
-	pruneGems    bool                     // drop gem methods no reachable code names (decision 169)
-	autoloaded   map[string][]string      // real path -> constants of each file boot's autoloads loaded (decision 175)
-	mainLast     bool                     // traced mode: the last source is the program's main file, and a require in a method resolves at run time (decisions 197, 288)
-	boot         *boot.Manifest           // what boot recorded: define_method calls (decision 198), branches taken (decision 201)
-	goFuncs      map[string]goFunc        // out: each gem method's Go func name -> its methodKey and name
-	noPrune      bool                     // keep every declaration (RUGAROO_NO_PRUNE=1 also sets it): the whole-prelude program (decision 207)
-	env          envConfig                // the RUGAROO_* environment, read once by compile
-	testHook     func()                   // tests only: runs at the start of compileWith, to inject a panic
-	genCount     *int                     // test hook: genExpr calls, summed over every pass
-	genLimit     *int                     // test hook: the count after which genExpr fails the compile
-	instances    []string                 // generic instances to create before link, by instKey (decision 308)
-	instAt       map[string]srcPos        // where each was first named
-	instRestarts int                      // compiles and rounds rerun for a missing instance (RUGAROO_TIMING)
-	inputs       map[string]string        // out: the final compile's input files and their hashes (decision 430)
-	cacheHit     bool                     // opts.infer is a cold compile's finished inference: no solve runs (decision 510)
-	branchReads  map[string]string        // out: each boot branch any pass asked about, and what it ran (branchRan): the caches' key, as MRI's counts vary
-	post         func([]byte) []byte      // runs on the compiled Go before the output cache keeps it (the traced compile's gocheck)
-	refineIn     map[string]*refineRecord // refineIvars' records from the cache, by refineKind (decision 433)
-	refineOut    map[string]*refineRecord // out: this compile's, for the cache
-	roundRefine  map[string]*refineRecord // the previous inference round's candidates and kept typings, tried first by the next (decision 444)
-	widenRedo    int                      // final passes rerun by noteWidenPending
-	whyReport    string                   // RUGAROO_UNTYPED_REPORT: the last compile's report (emitUntypedReport)
-	droppedLazy  map[string]bool          // lazy autoload files that did not compile: left out (collectLazy)
-	strSeeds     []strKey                 // receivers whose append an earlier compile refused: the alias analysis starts from them (decision NNN)
-	strCollect   *[]strKey                // non-nil: this compile records every refused receiver and goes on
+	files         *fileCache    // parsed source files, for the compile's next rounds and passes (decision 479)
+	noNilDefer    bool          // decision 440 off: the recompile after a nil error its dry runs did not see
+	nilDeferred   bool          // out: the last compile kept a typing decision 440's run-time checks allowed
+	purego        bool          // Fiddle's default backend whatever RUGAROO_CGO says: PreludeWhole type-checks without cgo (decision 426)
+	skipTests     bool          // a test_ method that fails to compile becomes a skip (SkippedTest) instead of an error
+	skipped       []SkippedTest // what skipTests skipped
+	warnings      []string
+	loadPath      []string // -I directories, which a user `require` searches first
+	gemDirs       []string // gem lib dirs, searched after loadPath (decision 173)
+	infer         *inference
+	generic       map[pendingKey]bool // RUGAROO_INFER_GENERIC: the parameters the final pass types with a type parameter (decision 503)
+	round         bool
+	graphOnly     bool // this round only solves the type graph (RUGAROO_TYPEGRAPH=only)
+	graphCheck    bool // and this one tries the bodies of user methods the graph gave a union parameter
+	inferDone     bool
+	seed          *Inference               // types from an earlier compile of these sources, updated by this one
+	allLibs       bool                     // load every prelude lib, required or not (the stub generator, decision 154)
+	gemSigs       fs.FS                    // vendored `.rbs` signatures for gems (decision 160), or nil
+	pruneGems     bool                     // drop gem methods no reachable code names (decision 169)
+	autoloaded    map[string][]string      // real path -> constants of each file boot's autoloads loaded (decision 175)
+	mainLast      bool                     // traced mode: the last source is the program's main file, and a require in a method resolves at run time (decisions 197, 288)
+	boot          *boot.Manifest           // what boot recorded: define_method calls (decision 198), branches taken (decision 201)
+	goFuncs       map[string]goFunc        // out: each gem method's Go func name -> its methodKey and name
+	noPrune       bool                     // keep every declaration (RUGAROO_NO_PRUNE=1 also sets it): the whole-prelude program (decision 207)
+	env           envConfig                // the RUGAROO_* environment, read once by compile
+	testHook      func()                   // tests only: runs at the start of compileWith, to inject a panic
+	genCount      *int                     // test hook: genExpr calls, summed over every pass
+	genLimit      *int                     // test hook: the count after which genExpr fails the compile
+	instances     []string                 // generic instances to create before link, by instKey (decision 308)
+	instAt        map[string]srcPos        // where each was first named
+	instRestarts  int                      // compiles and rounds rerun for a missing instance (RUGAROO_TIMING)
+	inputs        map[string]string        // out: the final compile's input files and their hashes (decision 430)
+	cacheHit      bool                     // opts.infer is a cold compile's finished inference: no solve runs (decision 510)
+	branchReads   map[string]string        // out: each boot branch any pass asked about, and what it ran (branchRan): the caches' key, as MRI's counts vary
+	post          func([]byte) []byte      // runs on the compiled Go before the output cache keeps it (the traced compile's gocheck)
+	refineIn      map[string]*refineRecord // refineIvars' records from the cache, by refineKind (decision 433)
+	refineOut     map[string]*refineRecord // out: this compile's, for the cache
+	roundRefine   map[string]*refineRecord // the previous inference round's candidates and kept typings, tried first by the next (decision 444)
+	widenRedo     int                      // final passes rerun by noteWidenPending
+	whyReport     string                   // RUGAROO_UNTYPED_REPORT: the last compile's report (emitUntypedReport)
+	droppedLazy   map[string]bool          // lazy autoload files that did not compile: left out (collectLazy)
+	strSeeds      []strKey                 // receivers whose append an earlier compile refused: the alias analysis starts from them (decision NNN)
+	strSeen       *[]strKey                // non-nil: the compile notes every receiver whose append it refuses, in any pass
+	strCollecting bool                     // a refused append on a receiver not in strSeeds is noted and the compile goes on to find the others
 }
 
 // ErrInternal marks an error that is a compiler bug (a panic that was neither a compile error nor an inference request), not a fault in the user's program.
@@ -511,31 +514,36 @@ type SkippedTest struct {
 	Reason string `json:"reason"` // the compile error, without its file:line
 }
 
+// compileFresh compiles once; a program that fails on a refused append compiles again with the alias analysis seeded from
+// it, noting every other refused append and going on, and a third time only if that found more (decision NNN, §2.1).
 func compileFresh(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
-	for retries := 0; ; retries++ {
-		out, err := compileFreshOnce(ctx, preludeFS, sources, opts)
+	var seen []strKey
+	opts.strSeen = &seen
+	defer func() { opts.strSeen, opts.strCollecting = nil, false }()
+	out, err := compileFreshOnce(ctx, preludeFS, sources, opts)
+	for attempt := range 2 {
 		var ce compileError
-		if !errors.As(err, &ce) || !ce.proof || ce.seed.file == "" || slices.Contains(opts.strSeeds, ce.seed) || retries >= maxStrRetries {
+		if !errors.As(err, &ce) || !ce.proof || ce.seed.file == "" {
+			return out, err
+		}
+		added := false
+		for _, k := range append(seen, ce.seed) {
+			if !slices.Contains(opts.strSeeds, k) {
+				opts.strSeeds, added = append(opts.strSeeds, k), true
+			}
+		}
+		if !added {
 			return out, err
 		}
 		if opts.env.Timing {
-			fmt.Fprintf(os.Stderr, "rugaroo: mutable Strings: compiling again from the append refused at %s:%d\n", ce.seed.file, ce.seed.off)
+			fmt.Fprintf(os.Stderr, "rugaroo: mutable Strings: compiling again from %d refused appends\n", len(opts.strSeeds))
 		}
-		opts.strSeeds = append(opts.strSeeds, ce.seed)
+		seen = seen[:0]
+		opts.strCollecting = attempt == 0
 		opts.strReset()
-		if retries >= 1 { // a second refusal: one compile that records every refused receiver, not one compile each (decision NNN, §2.1)
-			var found []strKey
-			opts.strCollect = &found
-			_, _ = compileFreshOnce(ctx, preludeFS, sources, opts)
-			opts.strCollect = nil
-			for _, k := range found {
-				if !slices.Contains(opts.strSeeds, k) {
-					opts.strSeeds = append(opts.strSeeds, k)
-				}
-			}
-			opts.strReset()
-		}
+		out, err = compileFreshOnce(ctx, preludeFS, sources, opts)
 	}
+	return out, err
 }
 
 // strReset drops what a failed compile left in opts before the mutable-String retry.
@@ -545,9 +553,6 @@ func (o *options) strReset() {
 	}
 	o.warnings, o.skipped, o.goFuncs, o.refineIn, o.refineOut = nil, nil, nil, nil, nil
 }
-
-// maxStrRetries bounds the compiles a program's refused appends may cost.
-const maxStrRetries = 8
 
 func compileFreshOnce(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
 	for range maxInstanceRestarts {
@@ -895,6 +900,9 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 		if r := recover(); r != nil {
 			err = panicToError(r, sources, opts.mainLast, opts.env.ErrStack)
 		}
+		if c != nil && c.strDoomed != nil { // the rest of the program ran on only to find its other refused appends
+			out, err = nil, panicToError(*c.strDoomed, sources, opts.mainLast, opts.env.ErrStack)
+		}
 		if c != nil && c.instMissing { // whatever failed may be the template standing in for a missing instance
 			out, err = nil, errNeedInstances
 		}
@@ -997,7 +1005,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	}
 	c.makeInstances(&opts.instances, opts.instAt)
 	c.nameGo()
-	c.strCollect = opts.strCollect
+	c.strSeen, c.strCollecting = opts.strSeen, opts.strCollecting
 	c.strFlowRun(opts.strSeeds)
 	c.link(ctx)
 	c.checkAbstractIncludes()

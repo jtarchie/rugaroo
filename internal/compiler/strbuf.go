@@ -37,7 +37,7 @@ var strContainerTable = setOf("<<", "push", "unshift", "insert", "[]", "[]=", "f
 
 // strErrorf is errorf for a flow the mutable-String rules refuse: marked like a proof error, so no untyped retry hides it.
 func (f *fctx) strErrorf(n parser.Node, format string, args ...any) {
-	f.proofErrorf(nil, n, format, args...)
+	_ = f.proofErrorf(nil, n, format, args...)
 }
 
 // strViewArgs compare their argument with the elements and keep neither: a plain String passes as a view (decision NNN, S5).
@@ -593,4 +593,19 @@ func (f *fctx) strIvarStore(n parser.Node, name string, t Type) {
 		f.c.strIvarErr = ce
 	}
 	panic(*ce)
+}
+
+// strAppendRefused is the immutable-String error for an append whose receiver may be shared: a seed of the mutable-String
+// retry, marked so no untyped retry turns it into a NoMethodError at run time (decision NNN, §2.1). true: noted, go on.
+func (f *fctx) strAppendRefused(n parser.Node, t TClass, recv expr, name string) bool {
+	c, ok := n.(*parser.CallNode)
+	if !ok || t.C.RubyName != "String" || !strAppendFamily[name] || f.lenient() || c.Receiver == nil {
+		return false
+	}
+	switch c.Receiver.(type) {
+	case *parser.InstanceVariableReadNode, *parser.ClassVariableReadNode, *parser.GlobalVariableReadNode, *parser.ConstantReadNode,
+		*parser.ConstantPathNode, *parser.SelfNode: // not followed in this version: today's error stands
+		return false
+	}
+	return f.proofErrorf(c.Receiver, n, "undefined method %s for String: Strings are immutable in rugaroo; build a new one (s += x, s = s.sub(...)), write into a StringIO (decision 58), or append to (decision 382) or setbyte (decision 395) a String local nothing else holds", name)
 }

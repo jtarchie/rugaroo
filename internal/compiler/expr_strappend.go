@@ -732,9 +732,9 @@ func (f *fctx) userAppend(n *parser.CallNode) (expr, bool) {
 		return expr{code: v.code, typ: v.typ}, true
 	}
 	if why := f.appendWhy(lv.Name); why != "" {
-		f.proofErrorf(lv, n, "undefined method %s for String: Strings are immutable in rugaroo, and %s (decision 382)", n.Name, why)
-		v := f.genExpr(lv, nil) // only a collecting compile gets here: the receiver stands in for the refused call
-		return expr{code: v.code, typ: v.typ}, true
+		if f.proofErrorf(lv, n, "undefined method %s for String: Strings are immutable in rugaroo, and %s (decision 382)", n.Name, why) {
+			return f.genExpr(lv, nil), true
+		}
 	}
 	_, write, _ := f.stringBangTarget(n, lv)
 	if li := f.localInfo(lv.Name); li != nil {
@@ -808,7 +808,7 @@ func (f *fctx) userSetbyte(n *parser.CallNode) (expr, bool) {
 		return expr{}, false
 	}
 	if why != "" {
-		f.proofErrorf(nil, n, "undefined method setbyte for String: Strings are immutable in rugaroo, and %s (decision 395)", why)
+		_ = f.proofErrorf(nil, n, "undefined method setbyte for String: Strings are immutable in rugaroo, and %s (decision 395)", why)
 	}
 	args := callArgs(n)
 	if len(args) != 2 || isSplat(args[0]) || isSplat(args[1]) {
@@ -845,14 +845,20 @@ func (f *fctx) appendBufRef(name string) string {
 
 // proofErrorf is errorf for an edit the alias proof refused: marked, so a retry that leaves the receiver untyped, whose
 // dynamic `<<` raises NoMethodError on a String at run time, does not turn it into a compile with a warning.
-func (f *fctx) proofErrorf(recv, n parser.Node, format string, args ...any) {
+// With recv, the refused receiver is a seed of decision NNN's retry. In the retry's collecting compile a receiver not
+// seeded yet is noted and the compile goes on (true: the caller puts the receiver in the call's place), so that one
+// compile finds every refusal the first one did not reach.
+func (f *fctx) proofErrorf(recv, n parser.Node, format string, args ...any) bool {
 	ce := catchCompileError(func() { f.errorf(n, format, args...) })
 	ce.proof = true
-	if recv != nil && !f.f.isPrelude() && !f.c.gemFile(f.f) {
+	if recv != nil && f.c.strSeen != nil && !f.f.isPrelude() && !f.c.gemFile(f.f) {
 		ce.seed = strKeyOf(f.f, recv)
-		if f.c.strCollect != nil {
-			*f.c.strCollect = append(*f.c.strCollect, ce.seed)
-			return
+		*f.c.strSeen = append(*f.c.strSeen, ce.seed)
+		if f.c.strCollecting {
+			if f.c.strDoomed == nil {
+				f.c.strDoomed = ce
+			}
+			return true
 		}
 	}
 	panic(*ce)
@@ -871,9 +877,9 @@ func (f *fctx) userRebind(n *parser.CallNode) (expr, bool) {
 		return expr{}, false
 	}
 	if why := f.appendWhy(lv.Name); why != "" {
-		f.proofErrorf(lv, n, "undefined method %s for String: Strings are immutable in rugaroo, and %s (decision 382)", n.Name, why)
-		v := f.genExpr(lv, nil) // only a collecting compile gets here: the receiver stands in for the refused call
-		return expr{code: v.code, typ: v.typ}, true
+		if f.proofErrorf(lv, n, "undefined method %s for String: Strings are immutable in rugaroo, and %s (decision 382)", n.Name, why) {
+			return f.genExpr(lv, nil), true
+		}
 	}
 	_, write, _ := f.stringBangTarget(n, lv)
 	if li := f.localInfo(lv.Name); li != nil {

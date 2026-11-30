@@ -935,6 +935,9 @@ func (s *strFlow) solve(seeds []strKey) *strMutable {
 			}
 			m[p] = true
 			for _, e := range outs[p] {
+				if _, ok := why[e.to]; !ok {
+					why[e.to] = why[p]
+				}
 				fwd = append(fwd, e.to)
 			}
 		}
