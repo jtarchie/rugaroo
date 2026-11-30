@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
@@ -95,10 +96,15 @@ func (f *fctx) popLoop() {
 }
 
 func (f *fctx) genWhile(pred parser.Node, body *parser.StatementsNode, negate bool, doWhile bool, t tail) {
+	gen := func() { f.genWhileLoop(pred, body, negate, t) }
 	if doWhile {
-		f.genDoWhile(pred, body, negate, t)
-		return
+		gen = func() { f.genDoWhile(pred, body, negate, t) }
 	}
+	f.reNarrowLoop(func(key string) bool { return f.writesKey(pred, key) || body != nil && f.writesKey(body, key) }, gen)
+	gen()
+}
+
+func (f *fctx) genWhileLoop(pred parser.Node, body *parser.StatementsNode, negate bool, t tail) {
 	valued := f.loopValue(body, t)
 	defer f.hoistStrLoop(pred, body)()
 	f.pushLoop(loopFor)
@@ -140,6 +146,128 @@ func (f *fctx) genWhile(pred parser.Node, body *parser.StatementsNode, negate bo
 	if valued == nil || t.kind != tailAssign {
 		f.emptyTail(pred, t)
 	}
+}
+
+// reNarrowLoop: a loop's condition and reads rerun after its writes, so a narrowed view must hold what they store (decision 539).
+func (f *fctx) reNarrowLoop(writes func(name string) bool, gen func()) {
+	if f.quiet > 0 { // a loop inside the probe of another: it compiles with the views as they are
+		return
+	}
+	var names []string
+	for sc := f.scope; sc != nil; sc = sc.parent {
+		for name, v := range sc.vars {
+			if v.base != nil && (isIvarNarrowKey(name) || !strings.Contains(name, ":")) && !slices.Contains(names, name) && writes(name) {
+				names = append(names, name)
+			}
+		}
+	}
+	slices.Sort(names)
+	for round := 0; len(names) > 0; round++ {
+		got, ok := f.probeLoopWrites(names, gen)
+		if !ok {
+			return // the real run reports it, or compiles as before when the views are the first ones
+		}
+		names = f.widenViews(names, got, round)
+	}
+}
+
+// probeLoopWrites: the probe's writes drop the views from scope, so they are put back after it.
+func (f *fctx) probeLoopWrites(names []string, gen func()) (got map[string][]Type, ok bool) {
+	type held struct {
+		sc   *scope
+		view *local
+	}
+	var views []held
+	f.loopWrites = map[string][]Type{}
+	for _, name := range names {
+		for sc := f.scope; sc != nil; sc = sc.parent {
+			if v := sc.vars[name]; v != nil && v.base != nil {
+				views = append(views, held{sc, v})
+			}
+		}
+		f.loopWrites[name] = nil
+	}
+	killed := len(f.scope.killed)
+	defer func() {
+		for _, h := range views {
+			h.sc.vars[h.view.name] = h.view
+		}
+		f.scope.killed = f.scope.killed[:killed]
+		f.quiet--
+		got, f.loopWrites = f.loopWrites, nil
+		if r := recover(); r != nil {
+			if _, isErr := r.(compileError); !isErr {
+				panic(r)
+			}
+			ok = false
+		}
+	}()
+	f.quiet++
+	f.probe(gen)
+	return nil, true
+}
+
+// widenViews: a re-narrowed view is probed again, since its wider reads may store wider values (rounds capped at 3).
+func (f *fctx) widenViews(names []string, got map[string][]Type, round int) []string {
+	var again []string
+	for _, name := range names {
+		view, ws := f.scope.lookup(name), got[name]
+		if len(ws) > 0 && !slices.ContainsFunc(ws, func(w Type) bool { return !memberFits(w, view.typ) }) {
+			continue // every write fits the view: it holds
+		}
+		f.unnarrow(name)
+		if round >= 2 || len(ws) == 0 || view.base == nil {
+			continue
+		}
+		joined := unionOf(append([]Type{view.typ}, ws...)...)
+		if nw, ok := f.narrowUnion(view.base, func(m Type) bool { return memberFits(m, joined) }); ok {
+			f.applyNarrow([]narrowInfo{nw})
+			again = append(again, name)
+		}
+	}
+	return again
+}
+
+// writesKey: an ivar view is also lost at a yield, super or self call to a program method (decision 148).
+func (f *fctx) writesKey(n parser.Node, key string) bool {
+	if !isIvarNarrowKey(key) {
+		return assignsLocal(n, key)
+	}
+	name := strings.TrimPrefix(key, "ivar:")
+	return anyNode(n, func(x parser.Node) bool {
+		switch x := x.(type) {
+		case *parser.InstanceVariableWriteNode:
+			return x.Name == name
+		case *parser.InstanceVariableOperatorWriteNode:
+			return x.Name == name
+		case *parser.InstanceVariableOrWriteNode:
+			return x.Name == name
+		case *parser.InstanceVariableAndWriteNode:
+			return x.Name == name
+		case *parser.InstanceVariableTargetNode:
+			return x.Name == name
+		case *parser.YieldNode, *parser.SuperNode, *parser.ForwardingSuperNode:
+			return true
+		case *parser.CallNode:
+			return f.callDropsIvars(x)
+		}
+		return false
+	})
+}
+
+// blockWrites stops at nested statements: each is its own genStmt, which checks its own blocks.
+func (f *fctx) blockWrites(n parser.Node, name string) bool {
+	return walkNode(n, func(x parser.Node) (bool, bool) {
+		switch x := x.(type) {
+		case *parser.BlockNode:
+			return x.Body != nil && f.writesKey(x.Body, name), false
+		case *parser.LambdaNode:
+			return x.Body != nil && f.writesKey(x.Body, name), false
+		case *parser.StatementsNode, *parser.WhileNode, *parser.UntilNode, *parser.ForNode:
+			return false, false
+		}
+		return false, !opensScope(x)
+	})
 }
 
 // loopValue is the tail a `break v` in a value-position loop's body assigns, or nil; an assigned value starts nil,

@@ -1180,6 +1180,13 @@ func (f *fctx) genUnionIterCall(n *parser.CallNode, u TUnion, t tail) bool {
 // genFor is `for x in coll`: coll.each as a range loop whose variables and
 // body locals stay in the enclosing scope, since Ruby's for opens no block.
 func (f *fctx) genFor(n *parser.ForNode, t tail) {
+	f.reNarrowLoop(func(name string) bool {
+		return f.writesKey(n.Index, name) || n.Statements != nil && f.writesKey(n.Statements, name)
+	}, func() { f.genForLoop(n, t) })
+	f.genForLoop(n, t)
+}
+
+func (f *fctx) genForLoop(n *parser.ForNode, t tail) {
 	recvT := f.probeType(n.Collection, nil)
 	e := f.resolve(recvT, "each")
 	if e == nil || !e.M.Iterator {

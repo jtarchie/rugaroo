@@ -123,6 +123,13 @@ func (f *fctx) gemVoidValue(val expr) expr {
 	return val
 }
 
+// noteLoopWrite records a write of type t to what key names, for the loop reNarrowLoop is probing.
+func (f *fctx) noteLoopWrite(key string, t Type) {
+	if ws, ok := f.loopWrites[key]; ok {
+		f.loopWrites[key] = append(ws, t)
+	}
+}
+
 func (f *fctx) assignLocal(n parser.Node, name string, val expr, annotated Type) expr {
 	val = notKnownYet(val) // it widens nothing this round
 	val = f.gemVoidValue(val)
@@ -145,6 +152,7 @@ func (f *fctx) assignLocal(n parser.Node, name string, val expr, annotated Type)
 		}
 	}
 	narrowed := existing != nil && existing.base != nil
+	f.noteLoopWrite(name, val.typ)
 	if e, ok := f.rebindOrView(n, name, info, existing, val, annotated); ok {
 		return e
 	}

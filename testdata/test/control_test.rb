@@ -6296,3 +6296,139 @@ module ControlTests
     end
   end
 end
+
+# A write to a narrowed local (or ivar) inside a loop or a block widens the narrowing for the whole loop: the condition
+# and the reads before the write run again after it (decision 539). Each of these looped forever.
+module ControlTests
+  class LoopNode
+    attr_reader :tail #: LoopNode?
+
+    #: (LoopNode?) -> void
+    def initialize(tail) = @tail = tail
+  end
+
+  class LoopSym; end
+
+  class LoopWalker
+    #: (LoopNode?) -> void
+    def initialize(at) = @at = at
+
+    #: () -> void
+    def step = @at = @at&.tail
+
+    #: () -> Integer
+    def count
+      n = 0
+      if @at
+        while @at
+          n += 1
+          step
+        end
+      end
+      n
+    end
+  end
+
+  class LoopNarrowWalks
+    #: (LoopNode | LoopSym | Integer | nil) -> Integer
+    def by_case(v)
+      case v
+      when LoopNode
+        n = 0
+        while v
+          n += 1
+          v = v.tail
+        end
+        n
+      when LoopSym then -1
+      else 0
+      end
+    end
+
+    #: (LoopNode | Integer | nil) -> Integer
+    def by_is_a(v)
+      return 0 unless v.is_a?(LoopNode)
+      n = 0
+      while v
+        n += 1
+        v = v.tail
+      end
+      n
+    end
+
+    #: (LoopNode | Integer | nil) -> Integer
+    def by_and(v)
+      n = 0
+      if v.is_a?(LoopNode) && n.zero?
+        until v.nil?
+          n += 1
+          v = v.tail
+        end
+      end
+      n
+    end
+
+    #: (LoopNode?) -> Integer
+    def by_loop_block(v)
+      n = 0
+      if v
+        loop do
+          break unless v
+          n += 1
+          v = v.tail
+        end
+      end
+      n
+    end
+
+    #: (LoopNode | Integer | nil) -> Integer
+    def by_times_block(v)
+      n = 0
+      if v.is_a?(LoopNode)
+        5.times do
+          break if v.nil?
+          n += 1
+          v = v.tail
+        end
+      end
+      n
+    end
+
+    #: (LoopNode?) -> Integer
+    def by_do_while(v)
+      return 0 if v.nil?
+      n = 0
+      begin
+        n += 1
+        v = v&.tail
+      end while v
+      n
+    end
+
+    #: (LoopNode | LoopSym | nil) -> Integer
+    def to_nil(v)
+      return 0 if v.nil?
+      n = 0
+      while v
+        n += 1
+        v = nil
+      end
+      n
+    end
+  end
+
+  class ControlLoopNarrowTest < Minitest::Test
+    def test_write_in_loop_widens_narrowing
+      list = LoopNode.new(LoopNode.new(LoopNode.new(nil)))
+      w = LoopNarrowWalks.new
+      assert_equal [3, -1, 0], [w.by_case(list), w.by_case(LoopSym.new), w.by_case(7)]
+      assert_equal [3, 0], [w.by_is_a(list), w.by_is_a(nil)]
+      assert_equal 3, w.by_and(list)
+      assert_equal 3, w.by_loop_block(list)
+      assert_equal 3, w.by_times_block(list)
+      assert_equal 3, w.by_do_while(list)
+      assert_equal [1, 1], [w.to_nil(list), w.to_nil(LoopSym.new)]
+      assert_equal 3, LoopWalker.new(list).count
+    end
+  end
+end

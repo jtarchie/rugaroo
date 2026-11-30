@@ -24,6 +24,8 @@ type fctx struct {
 	nilRecv          Type                          // the receiver of the call whose arguments genArgs is about to generate (decision 393)
 	nilArg           nilCall                       // the call whose argument is being coerced: a nil one raises MRI's error for it (decision 393)
 	probeDepth       int                           // inside probe: output is discarded
+	loopWrites       map[string][]Type             // the loop being probed: the types written to each narrowed local it writes (reNarrowLoop)
+	quiet            int                           // inside reNarrowLoop's probe, whose views may be the stale ones: warn says nothing
 	unionArm         int                           // inside a union argument's arm: a call it cannot make raises there, not dynamic (unionArgCall)
 	erbDepth         int                           // inside a spliced template, where a bare name may be the caller's local
 	curBlock         parser.Node                   // the block of the call overload is resolving
@@ -294,7 +296,7 @@ func (f *fctx) errorf(n parser.Node, format string, args ...any) {
 
 // warn reports from the emitting pass only: earlier passes see provisional types.
 func (f *fctx) warn(n parser.Node, format string, args ...any) {
-	if f.pass == 2 {
+	if f.pass == 2 && f.quiet == 0 {
 		f.c.warn(f.f, n, format, args...)
 	}
 }
@@ -714,6 +716,7 @@ func (f *fctx) eachEditStmt(n parser.Node) parser.Node {
 }
 
 func (f *fctx) genStmt(n parser.Node, t tail) {
+	f.reNarrowLoop(func(name string) bool { return f.blockWrites(n, name) }, func() { f.genStmt(n, t) }) // a block that writes a narrowed local
 	savedStmt, savedScope := f.stmtNode, f.stmtScope
 	f.stmtNode, f.stmtScope = n, f.scope
 	defer func() { f.stmtNode, f.stmtScope = savedStmt, savedScope }()

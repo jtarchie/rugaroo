@@ -60,6 +60,7 @@ func (f *fctx) genIvarWrite1(n *parser.InstanceVariableWriteNode) expr {
 		return val
 	}
 	f.unnarrow(attrNarrowKey(strings.TrimPrefix(n.Name, "@")))
+	f.noteLoopWrite(ivarNarrowKey(n.Name), val.typ)
 	f.unnarrow(ivarNarrowKey(n.Name))
 	iv := f.writtenIvar(n, decl)
 	if f.discover && ann == nil && isEmptyLit(n.Value) {
@@ -273,6 +274,7 @@ func (f *fctx) genIvarExpr(n parser.Node) expr {
 			cur = expr{code: v.goName, typ: v.typ}
 		}
 		val := f.genOp(n, cur, n.BinaryOperator, n.Value)
+		f.noteLoopWrite(ivarNarrowKey(n.Name), val.typ)
 		f.unnarrow(ivarNarrowKey(n.Name))
 		f.joinIvar(iv, val, nil) // the stored value is the operator's result, never a literal
 		f.emit("%s = %s", code, f.coerceSite("ivar "+iv.Name, n, val, iv.Type))
@@ -563,8 +565,15 @@ func (f *fctx) ivarLocal(n *parser.InstanceVariableReadNode) *local {
 // the program defines, which may have reassigned them; prelude methods and
 // attribute readers leave self's ivars alone (decision 148).
 func (f *fctx) afterCall(n *parser.CallNode) {
-	if n.Receiver != nil && !isSelf(n.Receiver) || !f.hasNarrowedIvar() {
-		return
+	if f.hasNarrowedIvar() && f.callDropsIvars(n) {
+		f.unnarrowIvars()
+	}
+}
+
+// callDropsIvars reports whether call n goes through self to a method the program defines (decision 148).
+func (f *fctx) callDropsIvars(n *parser.CallNode) bool {
+	if n.Receiver != nil && !isSelf(n.Receiver) {
+		return false
 	}
 	var m *Method
 	if f.owner != nil {
@@ -575,10 +584,7 @@ func (f *fctx) afterCall(n *parser.CallNode) {
 	if m == nil {
 		m = f.c.topDefs[n.Name]
 	}
-	if m != nil && (m.File != nil && m.File.isPrelude() || m.Kind == kindAttrReader) {
-		return
-	}
-	f.unnarrowIvars()
+	return m == nil || (m.File == nil || !m.File.isPrelude()) && m.Kind != kindAttrReader
 }
 
 func (f *fctx) hasNarrowedIvar() bool {
@@ -593,6 +599,11 @@ func (f *fctx) hasNarrowedIvar() bool {
 }
 
 func (f *fctx) unnarrowIvars() {
+	for key := range f.loopWrites { // a loop being probed: whatever it narrowed the ivar to may not hold
+		if isIvarNarrowKey(key) {
+			f.noteLoopWrite(key, TAny{})
+		}
+	}
 	for sc := f.scope; sc != nil; sc = sc.parent {
 		for name, v := range sc.vars {
 			if v.base != nil && isIvarNarrowKey(name) {
