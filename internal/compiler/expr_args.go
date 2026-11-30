@@ -34,9 +34,12 @@ func (f *fctx) argcOr(argc string) string {
 func (f *fctx) genArgs(n parser.Node, m *Method, env map[string]Type, args []parser.Node, exprs []expr) ([]string, int) {
 	var codes []string
 	restIdx := -1
-	savedM := f.strArgM
-	f.strArgM = m
-	defer func() { f.strArgM = savedM }()
+	savedM, savedShape := f.strArgM, f.strArgShape
+	f.strArgM, f.strArgShape = m, ""
+	if cn, ok := n.(*parser.CallNode); ok {
+		f.strArgShape = fmt.Sprintf("%s/%d", cn.Name, len(callArgs(cn)))
+	}
+	defer func() { f.strArgM, f.strArgShape = savedM, savedShape }()
 	call := nilCall{m: m, recv: f.nilRecv}
 	f.nilRecv = nil
 	kw := &kwArgs{named: map[string]*parser.AssocNode{}, used: map[string]bool{}}
@@ -79,7 +82,7 @@ func (f *fctx) genArgs(n parser.Node, m *Method, env map[string]Type, args []par
 	posts := 0
 	take := func(p Param, i int) {
 		an, a := f.argAt(n, p, env, args, exprs, i, codes)
-		if isStrBuf(stripOpt(a.typ)) && (strArgSnap(m, p) || strKeyParam(m, p)) {
+		if isStrBuf(stripOpt(a.typ)) && (f.strArgSnap(m, p, false) || strKeyParam(m, p)) {
 			a = f.strSnap(a)
 		}
 		f.noteUse(p, an, a.typ)
@@ -91,7 +94,7 @@ func (f *fctx) genArgs(n parser.Node, m *Method, env map[string]Type, args []par
 		prev := f.nilArg
 		f.nilArg = nilCall{m: call.m, recv: call.recv, param: p.Type}
 		defer func() { f.nilArg = prev }()
-		if holdsStrBuf(a.typ) && strArgSnap(m, p) {
+		if holdsStrBuf(a.typ) && f.strArgSnap(m, p, !isStrBuf(stripOpt(a.typ))) {
 			f.strSnapOK++
 			defer func() { f.strSnapOK-- }()
 		}
@@ -587,7 +590,7 @@ func (f *fctx) genRestArgs(n parser.Node, p Param, env map[string]Type, args []p
 		f.noteUse(p, an, a.typ)
 		f.noteRestPos(p, an, len(codes), a.typ)
 		f.noteAnyRest(p, an, a.typ)
-		held := holdsStrBuf(a.typ) && strArgSnap(f.strArgM, p)
+		held := holdsStrBuf(a.typ) && f.strArgSnap(f.strArgM, p, !isStrBuf(stripOpt(a.typ)))
 		if isStrBuf(stripOpt(a.typ)) && held {
 			a, held = f.strSnap(a), false
 		}

@@ -190,3 +190,24 @@ t = sep
 parts = "a,b".partition(sep)
 sep << "!"
 p parts[1], t
+-- strbuf_mri_recv_returned.rb --
+# error: MRI's capitalize is or keeps the String itself
+buf = +""
+al = buf
+t = buf.capitalize
+al << "x"
+p t
+-- strbuf_mri_arg_kept.rb --
+# error: mutable String flow not followed
+buf = +"c"
+al = buf
+e = "a".upto(buf)
+al.replace("e")
+p e.to_a
+-- strbuf_mri_arg_clamp.rb --
+# error: mutable String flow not followed
+buf = +"m"
+al = buf
+t = "a".clamp(buf, "z")
+al << "x"
+p t

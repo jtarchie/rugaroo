@@ -84,16 +84,18 @@ type Compiler struct {
 	topDefList            []*Method
 	verbatim              []verbatim
 	mainStmts             []parser.Node
-	classStmts            []*classStmt      // class/module body statements that run at load time (decision 166)
-	classBodyLits         []classBodyLit    // unannotated class-body `@x = 1`s, declared after discovery if still untyped (decision 383)
-	bodyGroup             *classStmt        // collecting a class body with locals: its statements, as one unit (decision 170)
-	mainFile              *File             // the first user file: $0, and the generated header
-	userFiles             []*File           // in load order
-	strMut                *strMutable       // the mutable Strings this compile's alias analysis chose, or nil (decision NNN)
-	strLitBufs            map[strKey]string // a frozen literal built as a *StrBuf: its package variable
-	strCollect            *[]strKey         // non-nil: a refused append records its receiver and the compile goes on
-	loadCode              map[*File]string  // a required file's top level, generated, for the loadFile that splices it
-	required              map[*File]bool    // user files require_relative loaded: they run where required, not as a top level of their own
+	classStmts            []*classStmt                      // class/module body statements that run at load time (decision 166)
+	classBodyLits         []classBodyLit                    // unannotated class-body `@x = 1`s, declared after discovery if still untyped (decision 383)
+	bodyGroup             *classStmt                        // collecting a class body with locals: its statements, as one unit (decision 170)
+	mainFile              *File                             // the first user file: $0, and the generated header
+	userFiles             []*File                           // in load order
+	strMut                *strMutable                       // the mutable Strings this compile's alias analysis chose, or nil (decision NNN)
+	strLitBufs            map[strKey]string                 // a frozen literal built as a *StrBuf: its package variable
+	strUses               map[*Method]map[string]strVerdict // the walk's answer per library method and parameter (decision NNN, §3.2)
+	strReached            []string                          // RUGAROO_STRBUF_REPORT: the library callees a mutable String reached
+	strCollect            *[]strKey                         // non-nil: a refused append records its receiver and the compile goes on
+	loadCode              map[*File]string                  // a required file's top level, generated, for the loadFile that splices it
+	required              map[*File]bool                    // user files require_relative loaded: they run where required, not as a top level of their own
 	stmtFile              map[parser.Node]*File
 	selfTyped             map[*Class]bool // a module whose constraint names Self (decision 208)
 	files                 []*File
@@ -1021,6 +1023,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.goFuncs = map[string]goFunc{}
 	c.codegen = newCodegenCheck(c.env)
 	c.emitProgram()
+	c.strReport()
 	opts.goFuncs = c.goFuncs
 	if len(c.kept) > 0 {
 		c.errorf(nil, nil, "%d errors:\n%s", len(c.kept), strings.Join(c.kept, "\n"))

@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 
@@ -34,6 +35,9 @@ var strContainerTable = setOf("<<", "push", "unshift", "insert", "[]", "[]=", "f
 	"each", "each_with_index", "size", "length", "empty?", "map", "select", "filter", "reject", "count", "sum", "dup",
 	"each_with_object", "any?", "all?", "none?", "store", "each_value", "values", "key?", "keys", "each_key", "each_pair", "concat", "+", "reverse_each",
 	"find", "detect", "clear", "join", "inspect", "to_s", "include?", "index", "==", "freeze", "frozen?", "equal?", "nil?", "at", "dig", "each_index", "delete_at", "slice", "take", "drop", "reverse")
+
+// strLeak lets a mutable String box into untyped, to measure what the runtime's readers make of the bare pointer (decision NNN, §10); never set in a build.
+var strLeak = os.Getenv("RUGAROO_STRBUF_LEAK") != ""
 
 // strErrorf is errorf for a flow the mutable-String rules refuse: marked like a proof error, so no untyped retry hides it.
 func (f *fctx) strErrorf(n parser.Node, format string, args ...any) {
@@ -129,6 +133,9 @@ func (f *fctx) strCoerce(n parser.Node, e expr, to Type) (string, bool) {
 		if f.strSnapOK > 0 && !holdsStrBuf(to) {
 			return f.coerce(n, f.strSnap(e), to), true
 		}
+		if isAny(to) && strLeak {
+			return "any(" + e.code + ")", true
+		}
 		if isAny(to) || isUnion(to) {
 			f.strErrorf(n, "a mutable String (appended to through an alias, decision NNN) reaches an untyped value here, which rugaroo does not follow; pass a copy (`.dup`) or annotate the value `#: String`")
 		}
@@ -142,10 +149,50 @@ func (f *fctx) strCoerce(n parser.Node, e expr, to Type) (string, bool) {
 }
 
 // strArgSnap: m reads its String arguments and keeps none, so a mutable String passes its snapshot (decision NNN, S1).
-func strArgSnap(m *Method, p Param) bool {
-	if m == nil || m.File == nil || !m.File.isPrelude() || mentionsVar(p.Type) || strArgReturned[m.Name] {
-		return false
+func (f *fctx) strArgSnap(m *Method, p Param, held bool) bool {
+	ok, did := f.strArgRule(m, p)
+	if held && ok && strings.Contains(did, "walk only") { // the walk reads p as a String: of a container it would miss an element kept
+		ok, did = false, "refused: a container of mutable Strings, which the walk does not follow"
 	}
+	f.strReach(m, p.Name, did)
+	return ok
+}
+
+// strArgRule answers from MRI's table first, then the walk of a Ruby body, then the hand list for what neither sees.
+func (f *fctx) strArgRule(m *Method, p Param) (bool, string) {
+	if m == nil || m.File == nil || mentionsVar(p.Type) {
+		return false, "refused: no method or a type variable"
+	}
+	lib := m.File.isPrelude() || f.c.gemFile(m.File)
+	if !lib {
+		return false, "refused: user method"
+	}
+	if strArgKept[f.strArgShape] != "" || strArgReturned[m.Name] {
+		return false, "refused: MRI keeps or returns the argument"
+	}
+	v := f.c.strParamUse(m, p.Name)
+	hand := m.File.isPrelude() && strArgHand(m)
+	switch v.use {
+	case strUseRead:
+		if hand {
+			return true, "snapshot: walk and hand list"
+		}
+		return true, "snapshot: walk only"
+	case strUseGo:
+		if hand {
+			return true, "snapshot: hand list (Go body)"
+		}
+		return false, "refused: Go body outside the hand list"
+	case strUseKeeps, strUseUnknown:
+	}
+	if hand {
+		return true, "snapshot: hand list OVER the walk (" + v.why + ")"
+	}
+	return false, "refused: " + v.why
+}
+
+// strArgHand is the spike's allow list by owner, kept for %x{} bodies and for what the walk refuses but reading the source clears.
+func strArgHand(m *Method) bool {
 	if m.Owner == nil {
 		return strSnapKernel[m.Name]
 	}
@@ -269,6 +316,12 @@ func (f *fctx) strBufCall(n *parser.CallNode, recv expr) expr {
 		if len(args) == 0 {
 			return expr{code: recv.code + ".cloneStr()", typ: str}
 		}
+	}
+	if why := strRecvKept[fmt.Sprintf("%s/%d", n.Name, len(args))]; why != "" {
+		f.strErrorf(n, "undefined method %s for String: the String is appended to through an alias (decision NNN), and MRI's %s is or keeps the String itself (%s), which mutable Strings do not support yet; call it on a copy (`.dup`)", n.Name, n.Name, why)
+	}
+	if e := f.cls("String").(TClass).C.lookup(n.Name); e != nil { // reported, not enforced: a prelude body returning self returns the snapshot, a new String as MRI's is
+		f.strReach(e.M, strSelf, "receiver snapshot")
 	}
 	return f.strLate(n, recv, args)
 }
