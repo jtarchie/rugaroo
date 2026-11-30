@@ -20,7 +20,7 @@ func helperNamesIn(t *testing.T, dir string, found map[string]bool) {
 		t.Fatal(err)
 	}
 	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
+		if strings.HasSuffix(f, "_test.go") || f == "0_stubs.go" { // the stubs TestPreludeGo generates are class types, not helpers
 			continue
 		}
 		src, err := fs.ReadFile(fsys, f)
