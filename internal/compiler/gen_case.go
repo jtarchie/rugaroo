@@ -80,6 +80,9 @@ func (f *fctx) genCase(n *parser.CaseNode, t tail) {
 		build()
 		f.leaveBlock(saved)
 	}
+	if !strings.Contains(strings.Join(arms, "\n")+strings.Join(pre, "\n"), tmp) { // every test folded (`case nil.class when NilClass`)
+		f.emit("_ = %s", tmp)
+	}
 	f.genCaseSwitch(n, t, 0, arms, pre)
 }
 
@@ -307,7 +310,7 @@ func (f *fctx) genTypeCase(n *parser.CaseNode, t tail) {
 	}
 	code := f.coerce(n.Predicate, subj, TAny{})
 	// a Go type switch needs an interface operand: box a @go_type value (Integer, String)
-	if cls, ok := subj.typ.(TClass); !isOpt(subj.typ) && f.c.goType(subj.typ) != "any" && (!ok || !cls.C.isStruct()) {
+	if cls, ok := subj.typ.(TClass); !isOpt(subj.typ) && f.c.goType(subj.typ) != "any" && (!ok || !cls.C.isStruct() || cls.C.metaOf != nil) { // a class object may be its concrete *X_Meta
 		code = "any(" + code + ")"
 	}
 	// a fresh name, not the local's: default and multi-class arms still see the local as declared

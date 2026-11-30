@@ -268,7 +268,13 @@ func (f *fctx) genClassOf(n parser.Node, recv expr) (expr, bool) {
 		if cls != nil && cls.IsModule && !cls.universal { // self is some includer
 			return expr{code: recv.code + "._ClassObj()", typ: TClass{C: f.c.classes["Class"]}}, true
 		}
-	case TAny, TNil, TOpt, TUnion:
+	case TNil:
+		if k := f.c.classes["NilClass"]; k != nil && k.meta != nil {
+			f.discard(recv)
+			return expr{code: classVar(k), typ: TClass{C: k.meta}}, true
+		}
+		return f.dynClassOf(n, recv), true
+	case TAny, TOpt, TUnion:
 		return f.dynClassOf(n, recv), true
 	case TFunc:
 		p := f.c.classes["Proc"]

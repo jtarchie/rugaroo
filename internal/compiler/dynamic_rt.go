@@ -8,20 +8,24 @@ import (
 
 // emitClassOf emits rbClassOf, `.class` for a value known only at run
 // time: a type switch over the @go_type classes, and over each struct
-// hierarchy, whose instances answer _ClassOf. nil is Go nil, not an
-// instance of a class, so its class object is a bare Class named NilClass.
+// hierarchy, whose instances answer _ClassOf. nil answers NilClass_class.
 func (c *Compiler) emitClassOf() {
 	if !c.classOf {
 		return
 	}
-	c.w("type rbNilClass struct{ Class }\n\n")
-	for _, m := range []string{"Name", "ToS", "Inspect"} {
-		c.w("func (*rbNilClass) %s() String { return \"NilClass\" }\n\n", m)
+	nilClass := "rbNilClassObj"
+	if k := c.classes["NilClass"]; k != nil && k.meta != nil { // the prelude's NilClass: `nil.class == NilClass`
+		nilClass = classVar(k)
+	} else {
+		c.w("type rbNilClass struct{ Class }\n\n")
+		for _, m := range []string{"Name", "ToS", "Inspect"} {
+			c.w("func (*rbNilClass) %s() String { return \"NilClass\" }\n\n", m)
+		}
+		c.w("var rbNilClassObj = &rbNilClass{}\n\n")
 	}
-	c.w("var rbNilClassObj = &rbNilClass{}\n\n")
 	c.w("func rbClassOf(a any) ClassI {\n")
 	c.emitClassOfByID()
-	c.w("\tswitch v := a.(type) {\n\tcase nil:\n\t\treturn rbNilClassObj\n")
+	c.w("\tswitch v := a.(type) {\n\tcase nil:\n\t\treturn %s\n", nilClass)
 	for _, cls := range c.classList {
 		switch {
 		case cls.universal || cls.IsModule || cls.meta == nil:

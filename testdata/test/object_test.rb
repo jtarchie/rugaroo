@@ -7180,3 +7180,30 @@ module ObjectTests
     end
   end
 end
+
+# nil's class object is the prelude's NilClass, so it compares equal to the constant (it was a separate stand-in).
+module ObjectTests
+  class NilClassObjectTest < Minitest::Test
+    #: (Integer?) -> Class
+    def class_of(x) = x.class
+
+    def test_nil_class_is_nil_class
+      assert_equal [true, true, true], [nil.class == NilClass, [nil.class] == [NilClass], nil.class.equal?(NilClass)]
+      assert_equal [true, false], [class_of(nil) == NilClass, class_of(1) == NilClass]
+      assert_equal [true, true, true], [true.class == TrueClass, false.class == FalseClass, 1.class == Integer]
+      h = { NilClass => 1, Integer => 2 }
+      assert_equal [1, 2], [h[class_of(nil)], h[class_of(3)]]
+      assert_equal ["NilClass", "NilClass"], [class_of(nil).name, nil.class.to_s]
+      got = case nil.class
+            when NilClass then :instance
+            else :class
+            end
+      assert_equal :class, got
+      got = case 1.class
+            when Integer then :instance
+            else :class
+            end
+      assert_equal :class, got
+    end
+  end
+end
