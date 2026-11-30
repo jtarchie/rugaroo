@@ -15,7 +15,7 @@ anything after the file is passed to the program. Tiers are as in
 
 ## Build flags
 
-For `run`, `build` and `gen`; `test` takes `-I`, `-int-overflow`, `-regexp-compile`, `-nil-check`, `-cgo`, `-compiler`, `-race`,
+For `run`, `build` and `gen`; `test` takes `-I`, `-int-overflow`, `-regexp-compile`, `-nil-check`, `-union-check`, `-cgo`, `-compiler`, `-race`,
 `-gcflags`, `-debug` and `-work`.
 
 | Flag | Tier | What it does |
@@ -26,6 +26,7 @@ For `run`, `build` and `gen`; `test` takes `-I`, `-int-overflow`, `-regexp-compi
 | `-int-overflow mode` | stable (`raise`, `wrap`), experimental (`promote`) | What an Integer result past 64 bits does: `raise` a `RangeError` (the default), `wrap` around as two's complement, or `promote` to a Bignum as MRI does. A `# int_overflow: mode` line in a file does the same for the arithmetic written in that file, whatever the flag says (decision 381). |
 | `-regexp-compile mode` | stable | When a Regexp literal compiles its pattern: `lazy`, at the literal's first use (the default; a program starts without compiling the patterns it never matches), or `eager`, when the program starts (every pattern is compiled before the first line runs, the choice for failing fast and for a first match with no compile in it). A `# regexp_compile: mode` line in a file does the same for the literals written in that file. The same holds for the regexps a gem builds by interpolation while it loads. Results are the same in both modes ([decision 471](decisions/startup-S1.md)). |
 | `-nil-check mode` | experimental (`runtime`) | A possibly-nil value (`T?`) where a `T` is expected: `compile` makes it a compile error until you check it (the default), `runtime` compiles it to a check that raises when it is nil, MRI's own `TypeError`/`ArgumentError` at a core operator (`"x" + nil`, `1 + nil`, `1 < nil`). A `# nil_check: mode` line in a file does the same for the code written in that file (decision 393). Under `compile`, a read that only an unannotated `[]`/`{}` rugaroo typed itself makes possibly-nil is still checked at run time, with a warning (decision 440). |
+| `-union-check mode` | experimental (`runtime`) | A call on a union value (a variable that can hold, say, an `Integer` or `true`) where one member class lacks the method (`x + 1` when `x` may be `true`), or whose union argument holds a member the method cannot take (`1 + x`): `compile` makes it a compile error until you narrow the value (the default), `runtime` compiles it to a type switch where that member raises MRI's own error when it runs (`NoMethodError` "undefined method '+' for true", `TypeError` "true can't be coerced into Integer", `ArgumentError` "comparison of Integer with true failed"; a `TypeError` "no implicit conversion of C into T" at any other method). A call no member can make stays a compile error. A `# union_check: mode` line in a file does the same for the code written in that file (decision 542). |
 | `-cgo` | experimental | Fiddle, FFI and sqlite3 call C through cgo instead of purego, so purego is not linked; needs a C compiler at build time. ([decision 426](decisions/426.md)). |
 | `-compiler gc\|tinygo` | experimental (`tinygo`) | The Go compiler that builds the program: `gc` (the default, the `go` command) or [TinyGo](https://tinygo.org), which needs `tinygo` on PATH and makes binaries several times smaller, builds several times slower and runs many-thread programs poorly. Under `tinygo`, `-race`, `-gcflags` and `-pgo` are errors, and so is a `require` of `socket`, `net/*`, `webrick`, `open-uri`, `open3`, `fiddle`, `ffi`, `sqlite3` or `prism`; no Ruby backtraces (`RUGAROO_BACKTRACE`), and backticks/`system` do not run ([decision 443](decisions/443.md)). |
 | `-race` | stable | Build with Go's race detector. |
@@ -83,6 +84,7 @@ For the compiler:
 | `RUGAROO_INT_OVERFLOW=mode` | The same as `-int-overflow`. |
 | `RUGAROO_REGEXP_COMPILE=mode` | The same as `-regexp-compile`. |
 | `RUGAROO_NIL_CHECK=mode` | The same as `-nil-check`. |
+| `RUGAROO_UNION_CHECK=mode` | The same as `-union-check`. |
 | `RUGAROO_CGO=1` | The same as `-cgo`. |
 | `RUGAROO_COMPILER=tinygo` | The same as `-compiler tinygo`. |
 | `RUGAROO_RBS_COLLECTION=dir` | An `rbs collection install` directory to read gem signatures from, besides a `.gem_rbs_collection/` next to the program ([decision 457](decisions/457.md)). |

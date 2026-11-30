@@ -74,3 +74,25 @@ puts x.inspect
 def run(f) = f.arity
 half = ->(n) { n / 2.0 } #: ^(Integer) -> Float
 p run(half)
+-- union_check_compile_comment.rb --
+# error: main.rb:4: undefined method upcase for Integer (a member of Integer | String)
+# union_check: compile
+#: (Integer | String) -> Integer
+def f(x) = x.upcase.size
+puts f("a")
+-- union_check_bad_mode.rb --
+# error: main.rb: # union_check: "lenient" is not compile or runtime
+# union_check: lenient
+puts 1
+-- union_check_no_member_has_it.rb --
+# error: main.rb:4: undefined method upcase for Float (a member of Float | Integer)
+# union_check: runtime
+#: (Integer | Float) -> Integer
+def f(x) = x.upcase.size
+puts f(1)
+-- union_check_runtime_warns.rb --
+# warning: main.rb:4: undefined method upcase for Integer (a member of Integer | String): raises at run time (--union-check=runtime)
+# union_check: runtime
+#: (Integer | String) -> Integer
+def f(x) = x.upcase.size
+puts f("a")

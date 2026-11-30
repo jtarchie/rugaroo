@@ -160,7 +160,7 @@ func (f *fctx) unionCall(n parser.Node, recv expr, u TUnion, name string, args [
 			return f.genMethodCall(n, expr{code: code + "._ToAny()", typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}, name, args, block), true
 		}
 		return f.genMethodCall(n, expr{code: code, typ: m}, name, args, block), true
-	}, func(m Type, msg string) string { return fmt.Sprintf("%s (a member of %s)", msg, u) })
+	}, func(m Type, msg string) string { return fmt.Sprintf("%s (a member of %s)", msg, u) }, f.unionRecvRaise(name))
 }
 
 // pinArgs evaluates args[:upto] that are not pure into temps, in order, so
@@ -193,7 +193,7 @@ func (f *fctx) pinArgs(args []parser.Node, upto int) []parser.Node {
 // emits a statement that never completes and reports false. The arms' types
 // join into the result: a temp, or nothing when every arm is void. A member
 // whose arm does not compile is an error, worded by fail.
-func (f *fctx) unionSwitch(n parser.Node, subj string, u TUnion, arm func(m Type, code string) (expr, bool), fail func(m Type, msg string) string) expr {
+func (f *fctx) unionSwitch(n parser.Node, subj string, u TUnion, arm func(m Type, code string) (expr, bool), fail func(m Type, msg string) string, raise unionRaise) expr {
 	sw := f.newTmp()
 	code := func(m Type) string {
 		if isNil(m) {
@@ -202,7 +202,9 @@ func (f *fctx) unionSwitch(n parser.Node, subj string, u TUnion, arm func(m Type
 		return sw
 	}
 	var res Type
-	bad := map[int]string{} // a gem's member no arm compiles for: a run-time TypeError (decision 172)
+	bad := map[int]string{}    // a gem's member no arm compiles for: a run-time TypeError (decision 172)
+	failed := map[int]string{} // the arms bad may raise in, by their error
+	var took []Type
 	for i, m := range u.Members {
 		var t Type
 		var err *compileError
@@ -214,17 +216,20 @@ func (f *fctx) unionSwitch(n parser.Node, subj string, u TUnion, arm func(m Type
 			})
 		})
 		switch {
-		case err != nil && f.lenient():
-			bad[i] = fail(m, err.msg)
+		case err != nil && (f.lenient() || raise != nil):
+			failed[i] = fail(m, err.msg)
 		case err != nil:
 			f.errorf(n, "%s", fail(m, err.msg))
 		case t == nil:
 		case res == nil:
+			took = append(took, m)
 			res = t
 		default:
+			took = append(took, m)
 			res = joinUnion(res, t)
 		}
 	}
+	f.unionRaises(n, u, sw, failed, took, raise, bad)
 	if res == nil && len(bad) > 0 { // every arm raises: still a value for whatever reads it
 		res = TAny{}
 	}
@@ -248,9 +253,9 @@ func (f *fctx) unionSwitch(n parser.Node, subj string, u TUnion, arm func(m Type
 			goT = f.c.goType(m)
 		}
 		f.emit("case %s:", goT)
-		if msg, ok := bad[i]; ok {
+		if stmt, ok := bad[i]; ok {
 			f.emit("\t_ = %s", sw)
-			f.emit("\tpanic(NewTypeError(Ref(String(%q))))", "rugaroo: "+msg)
+			f.emit("\t%s", stmt)
 			continue
 		}
 		saved := f.enterBlock()
@@ -351,7 +356,7 @@ func (f *fctx) unionArgCall(n parser.Node, recv expr, name string, args []parser
 		return f.genMethodCall(n, recv, name, margs, block), true
 	}, func(m Type, msg string) string {
 		return fmt.Sprintf("%s (argument %d is %s, and %s is a member; narrow it first)", msg, at+1, u, m)
-	}), true
+	}, f.unionArgRaise(recv, name)), true
 }
 
 // allLiteral reports arguments that are all literals, which are never unions.

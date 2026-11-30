@@ -1242,6 +1242,7 @@ func compileEnv(opts *options) envConfig {
 	env := opts.env
 	env.IntOverflow = checkOverflowMode("--int-overflow", env.IntOverflow)
 	env.NilCheck = checkNilMode("--nil-check", env.NilCheck)
+	env.UnionCheck = checkNilMode("--union-check", env.UnionCheck)
 	env.RegexpCompile = checkRegexpMode("--regexp-compile", env.RegexpCompile)
 	env.CGO = env.CGO && !opts.purego
 	if !slices.Contains([]string{"", "gc", "tinygo"}, env.Compiler) {

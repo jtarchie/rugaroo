@@ -2202,7 +2202,7 @@ type rbReturn struct {
 	v   any
 }
 
-// rbReturnOf: a proc that outlived its method's call raises MRI's LocalJumpError on `return` (decision NNN-p7).
+// rbReturnOf: a proc that outlived its method's call raises MRI's LocalJumpError on `return` (decision 541).
 func rbReturnOf(tok *byte, v any) *rbReturn {
 	if *tok != 0 {
 		panic(NewLocalJumpError(Ref(String("unexpected return"))))

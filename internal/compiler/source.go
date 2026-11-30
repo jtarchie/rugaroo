@@ -30,6 +30,7 @@ type File struct {
 	rxCompile      string  // its own `# regexp_compile: mode` line, which governs when the Regexp literals written in it compile (decision 471)
 	overflow       string  // its own `# int_overflow: mode` line, which governs the Integer arithmetic written in it (decision 381)
 	nilCheck       string  // its own `# nil_check: mode` line, else its require_relative-ing file's; governs the T? uses written in it (decisions 393, 404)
+	unionCheck     string  // its own `# union_check: mode` line, else its require_relative-ing file's; governs the union calls written in it (decision 542)
 
 	// standalone annotation comments by the line they precede (first code line after)
 	leading map[int][]comment
@@ -97,6 +98,9 @@ func parseFile(ctx context.Context, p *parser.Parser, name string, src []byte, o
 		}
 		if m := nilCheckComment.FindSubmatch(src); m != nil {
 			f.nilCheck = checkNilMode(name+": # nil_check", string(m[1]))
+		}
+		if m := unionCheckComment.FindSubmatch(src); m != nil {
+			f.unionCheck = checkNilMode(name+": # union_check", string(m[1]))
 		}
 	}
 	f.lines = []int{0}

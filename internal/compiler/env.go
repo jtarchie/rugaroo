@@ -30,6 +30,7 @@ type envConfig struct {
 	IntOverflow   string // RUGAROO_INT_OVERFLOW: raise (default), wrap or promote; the CLI's --int-overflow sets it (decision 372)
 	RegexpCompile string // RUGAROO_REGEXP_COMPILE: lazy (default) or eager; the CLI's --regexp-compile sets it (decision 471)
 	NilCheck      string // RUGAROO_NIL_CHECK: compile (default) or runtime; the CLI's --nil-check sets it (decision 393)
+	UnionCheck    string // RUGAROO_UNION_CHECK: compile (default) or runtime; the CLI's --union-check sets it (decision 542)
 	CGO           bool   // RUGAROO_CGO: Fiddle's backend is cgo, not purego; the CLI's --cgo sets it (decision 426)
 	Compiler      string // RUGAROO_COMPILER: the Go compiler the output is for, gc (default) or tinygo; the CLI's -compiler sets it (decision 443)
 	NoOutputCache bool   // RUGAROO_NO_OUTPUT_CACHE: compile even when the output cache holds this program's Go (decision 510)
@@ -69,6 +70,7 @@ func loadEnv() envConfig {
 		IntOverflow:   os.Getenv("RUGAROO_INT_OVERFLOW"),
 		RegexpCompile: os.Getenv("RUGAROO_REGEXP_COMPILE"),
 		NilCheck:      os.Getenv("RUGAROO_NIL_CHECK"),
+		UnionCheck:    os.Getenv("RUGAROO_UNION_CHECK"),
 		CGO:           set("RUGAROO_CGO"),
 		Compiler:      os.Getenv("RUGAROO_COMPILER"),
 		RBSCollection: os.Getenv("RUGAROO_RBS_COLLECTION"),

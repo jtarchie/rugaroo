@@ -235,6 +235,9 @@ func (sc *requireScan) spinelFFI() error {
 		if nf.nilCheck == "" {
 			nf.nilCheck = uf.nilCheck // inherited from its require_relative-ing file (decision 404)
 		}
+		if nf.unionCheck == "" {
+			nf.unionCheck = uf.unionCheck
+		}
 		sc.parsed[path] = nf
 		sc.lib("ffi")
 	}
@@ -370,6 +373,9 @@ func (sc *requireScan) require(f *File, call *parser.CallNode, top bool) {
 	uf.path = path
 	if uf.nilCheck == "" && call.Name == "require_relative" { // the program's own files take its mode (decision 404)
 		uf.nilCheck = f.nilCheck
+	}
+	if uf.unionCheck == "" && call.Name == "require_relative" {
+		uf.unionCheck = f.unionCheck
 	}
 	sc.parsed[path] = uf
 	sc.walk(uf)

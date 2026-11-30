@@ -192,5 +192,5 @@ func modeEnv(arg string) string {
 	if !ok || !strings.HasPrefix(arg, "-") {
 		return ""
 	}
-	return map[string]string{"int-overflow": "RUGAROO_INT_OVERFLOW", "regexp-compile": "RUGAROO_REGEXP_COMPILE", "nil-check": "RUGAROO_NIL_CHECK"}[name]
+	return map[string]string{"int-overflow": "RUGAROO_INT_OVERFLOW", "regexp-compile": "RUGAROO_REGEXP_COMPILE", "nil-check": "RUGAROO_NIL_CHECK", "union-check": "RUGAROO_UNION_CHECK"}[name]
 }

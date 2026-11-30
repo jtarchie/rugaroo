@@ -86,6 +86,9 @@ func main() {
 	fs.Func("nil-check", "a possibly-nil value where a value is expected: a `compile` error (the default), or a runtime check that raises on nil as MRI does (decision 393)", func(m string) error {
 		return os.Setenv("RUGAROO_NIL_CHECK", m)
 	})
+	fs.Func("union-check", "a call on a union value where a member lacks the method, or an argument member the method cannot take: a `compile` error (the default), or runtime, where that member raises NoMethodError or TypeError as MRI does (decision 542)", func(m string) error {
+		return os.Setenv("RUGAROO_UNION_CHECK", m)
+	})
 	fs.BoolFunc("cgo", "Fiddle and FFI call C through cgo instead of purego, which is then not linked (needs a C compiler; decision 426)", func(string) error {
 		return os.Setenv("RUGAROO_CGO", "1")
 	})
