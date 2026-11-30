@@ -2,7 +2,6 @@ package compiler
 
 import (
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 
@@ -101,7 +100,6 @@ var strAppendFamily = setOf("<<", "concat", "append_as_bytes", "replace", "clear
 var strSelfReturns = setOf("to_s", "to_str", "itself", "freeze", "force_encoding", "+@", "-@")
 
 var sfElemReads = setOf("[]", "first", "last", "pop", "shift", "fetch", "at", "dig", "min", "max", "sample")
-var sfElemStores = setOf("<<", "push", "append", "unshift", "prepend", "insert", "[]=", "store")
 var sfElemBlocks = setOf("each", "each_with_index", "map", "collect", "select", "filter", "reject", "each_value", "map!", "select!", "reject!", "find", "detect", "sum", "count", "any?", "all?", "none?", "reverse_each", "flat_map", "each_with_object", "inject", "reduce", "sort_by", "min_by", "max_by", "partition", "group_by", "find_index", "take_while", "drop_while")
 var sfSameElems = setOf("select", "filter", "reject", "sort", "sort_by", "reverse", "take", "drop", "uniq", "compact", "to_a", "entries", "rotate", "shuffle", "values", "take_while", "drop_while", "concat", "+", "-", "|", "&", "dup", "clone", "replace", "each", "each_with_index", "reverse_each", "freeze", "tap", "itself")
 var sfThreadCalls = setOf("new", "start", "fork", "timeout", "push", "async")
@@ -135,14 +133,6 @@ func (c *Compiler) strFlowRun(seeds []strKey) {
 		s.stmts(uf.Root.Statements)
 	}
 	c.strMut = s.solve(seeds)
-	if os.Getenv("SBDEBUG") != "" {
-		for _, k := range seeds {
-			fmt.Fprintf(os.Stderr, "SBDEBUG seed %v places %v\n", k, s.seedAt[k])
-		}
-		if c.strMut != nil {
-			fmt.Fprintf(os.Stderr, "SBDEBUG fresh %v\n", c.strMut.fresh)
-		}
-	}
 }
 
 func (s *strFlow) place(p sfPlace) int {
@@ -500,15 +490,16 @@ func (s *strFlow) eval(n parser.Node) []int {
 			s.eval(n.Predicate)
 		}
 		var out []int
-		for _, w := range n.Conditions {
-			if w, ok := w.(*parser.WhenNode); ok {
-				for _, c := range w.Conditions {
-					s.eval(c)
-				}
-				out = append(out, s.stmts(w.Statements)...)
-			} else {
-				out = append(out, s.generic(w)...)
+		for _, cond := range n.Conditions {
+			w, ok := cond.(*parser.WhenNode)
+			if !ok {
+				out = append(out, s.generic(cond)...)
+				continue
 			}
+			for _, c := range w.Conditions {
+				s.eval(c)
+			}
+			out = append(out, s.stmts(w.Statements)...)
 		}
 		if n.ElseClause != nil {
 			out = append(out, s.stmts(n.ElseClause.Statements)...)

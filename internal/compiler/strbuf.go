@@ -2,8 +2,6 @@ package compiler
 
 import (
 	"fmt"
-	"os"
-	"runtime/debug"
 	"slices"
 	"strings"
 
@@ -35,9 +33,6 @@ var strContainerTable = setOf("<<", "push", "unshift", "insert", "[]", "[]=", "f
 
 // strErrorf is errorf for a flow the mutable-String rules refuse: marked like a proof error, so no untyped retry hides it.
 func (f *fctx) strErrorf(n parser.Node, format string, args ...any) {
-	if os.Getenv("SBDEBUG") == "2" {
-		fmt.Fprintf(os.Stderr, "SBDEBUG strErrorf "+format+"\n%s\n", append(args, any(debug.Stack()))...)
-	}
 	f.proofErrorf(nil, n, format, args...)
 }
 
@@ -153,6 +148,9 @@ func strArgSnap(m *Method, p Param) bool {
 	owner := m.Owner
 	if owner.metaOf != nil {
 		owner = owner.metaOf
+	}
+	if strings.HasPrefix(owner.RubyName, "Minitest::") { // an assertion reads its operands: never assert_same, whose snapshot has no identity (decision NNN, S6)
+		return (strings.HasPrefix(m.Name, "assert") || strings.HasPrefix(m.Name, "refute")) && !strings.HasSuffix(m.Name, "same")
 	}
 	switch owner.RubyName {
 	case "Kernel", "Object", "IO", "BasicObject", "Module", "Class":
@@ -459,4 +457,13 @@ func (c *Compiler) strTypeArgs(t TClass) {
 func strKeyParam(m *Method, p Param) bool {
 	v, ok := stripOpt(p.Type).(TVar)
 	return ok && v.Name == "K" && m != nil && m.Owner != nil && m.Owner.RubyName == "Hash" && m.File != nil && m.File.isPrelude()
+}
+
+// strKeyEvidence: an open Hash learns its key type from what is stored, and a mutable String is stored as its frozen copy (decision NNN, S4).
+func (f *fctx) strKeyEvidence(keys []Type) {
+	for i, k := range keys {
+		if isStrBuf(stripOpt(k)) {
+			keys[i] = f.cls("String")
+		}
+	}
 }

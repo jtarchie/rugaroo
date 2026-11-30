@@ -511,9 +511,6 @@ func compileFresh(ctx context.Context, preludeFS fs.FS, sources []Source, opts *
 	for retries := 0; ; retries++ {
 		out, err := compileFreshOnce(ctx, preludeFS, sources, opts)
 		var ce compileError
-		if os.Getenv("SBDEBUG") != "" && errors.As(err, &ce) {
-			fmt.Fprintf(os.Stderr, "SBDEBUG retry %d: proof=%v seed=%v known=%v: %s\n", retries, ce.proof, ce.seed, slices.Contains(opts.strSeeds, ce.seed), ce.msg)
-		}
 		if !errors.As(err, &ce) || !ce.proof || ce.seed.file == "" || slices.Contains(opts.strSeeds, ce.seed) || retries >= maxStrRetries {
 			return out, err
 		}
@@ -525,10 +522,7 @@ func compileFresh(ctx context.Context, preludeFS fs.FS, sources []Source, opts *
 		if retries >= 1 { // a second refusal: one compile that records every refused receiver, not one compile each (decision NNN, §2.1)
 			var found []strKey
 			opts.strCollect = &found
-			_, cerr := compileFreshOnce(ctx, preludeFS, sources, opts)
-			if os.Getenv("SBDEBUG") != "" {
-				fmt.Fprintf(os.Stderr, "SBDEBUG collect: %d seeds, ended with %v\n", len(found), cerr)
-			}
+			_, _ = compileFreshOnce(ctx, preludeFS, sources, opts)
 			opts.strCollect = nil
 			for _, k := range found {
 				if !slices.Contains(opts.strSeeds, k) {

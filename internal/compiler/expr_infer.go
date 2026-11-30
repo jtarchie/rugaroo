@@ -279,6 +279,7 @@ func (f *fctx) noteElems(n *parser.CallNode) {
 		}
 	case hash && (n.Name == "[]=" || n.Name == "store") && len(args) == 2:
 		f.noteElem(open, &elems[0], args[0])
+		f.strKeyEvidence(elems[0])
 		f.noteElem(open, &elems[1], args[1])
 	}
 }
@@ -310,6 +311,7 @@ func (f *fctx) noteIndexWrite(recv parser.Node, args *parser.ArgumentsNode, valu
 		return
 	}
 	f.noteElem(open, &elems[0], callArgs(call)[0])
+	f.strKeyEvidence(elems[0])
 	if value != nil {
 		f.noteElem(open, &elems[1], value)
 	}

@@ -2262,7 +2262,7 @@ func (c *Compiler) dumpSendNames() {
 func (c *Compiler) mayHoldName(t Type) bool {
 	switch t := t.(type) {
 	case TStrBuf:
-		panic(strBufUnhandled("mayHoldName"))
+		return true
 	case TOpt:
 		return c.mayHoldName(t.Elem)
 	case TUnion:
