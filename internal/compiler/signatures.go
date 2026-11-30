@@ -446,6 +446,7 @@ func (c *Compiler) inferRet(m *Method) {
 	run := func(drop bool) {
 		f = c.newFctx(m.File, m.Owner, m)
 		f.retVar = "ret_"
+		f.ret = nil // inferRecursive's candidate types the recursive calls only: a return wider than it widens the join, not fails (decision 355)
 		f.dropFailing = drop
 		if c.unwindsReturn(m) {
 			f.retTok = "rbRetTok_" // a block's return is a returned value too (decision 247)

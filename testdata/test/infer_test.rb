@@ -994,3 +994,127 @@ module InferTests
     end
   end
 end
+
+# Decision 355 (amended): a recursive method's iteration records each return without converting it to the candidate, so a
+# mutual call's wider value (parse_list's Pair?) widens parse's join instead of failing against its first candidate.
+module InferTests
+  class MutNum
+    attr_reader :n
+
+    def initialize(n) = @n = n
+  end
+
+  class MutSym
+    attr_reader :s
+
+    def initialize(s) = @s = s
+  end
+
+  class MutPair
+    attr_reader :head, :tail
+
+    def initialize(h, t)
+      @head = h
+      @tail = t
+    end
+  end
+
+  class MutReader
+    def initialize(toks)
+      @toks = toks
+      @tp = 0
+    end
+
+    def parse
+      t = @toks[@tp]
+      @tp += 1
+      return parse_list if t == "("
+      return MutNum.new(t.to_i) if t =~ /\A\d/
+
+      MutSym.new(t)
+    end
+
+    def parse_list
+      if @toks[@tp] == ")"
+        @tp += 1
+        return nil
+      end
+      h = parse
+      t = parse_list
+      MutPair.new(h, t)
+    end
+  end
+
+  class MutTypedPair
+    attr_reader :head #: MutNum | MutTypedPair | nil
+    attr_reader :tail #: MutTypedPair?
+
+    #: (MutNum | MutTypedPair | nil, MutTypedPair?) -> void
+    def initialize(h, t)
+      @head = h
+      @tail = t
+    end
+  end
+
+  class MutTypedReader
+    #: (Array[String]) -> void
+    def initialize(toks)
+      @toks = toks
+      @tp = 0
+    end
+
+    def parse
+      t = @toks[@tp]
+      @tp += 1
+      return parse_list if t == "("
+
+      MutNum.new(t.to_i)
+    end
+
+    def parse_list
+      if @toks[@tp] == ")"
+        @tp += 1
+        return nil
+      end
+      h = parse
+      t = parse_list
+      MutTypedPair.new(h, t)
+    end
+  end
+
+  class MutTest < Minitest::Test
+    def test_mutual_recursion_widens
+      assert_equal "(a . (1 . ((b . ()) . (() . ()))))", infer_mut_show(MutReader.new(%w[( a 1 ( b ) ( ) )]).parse)
+      assert_equal "7", infer_mut_show(MutReader.new(%w[7]).parse)
+      v = MutTypedReader.new(%w[( 1 ( 2 ) )]).parse
+      got = v.is_a?(MutTypedPair) ? [v.head.class, v.tail&.head.class, v.tail&.tail.nil?] : [v.class]
+      assert_equal [MutNum, MutTypedPair, true], got
+      assert_equal [MutNum, MutSym, MutNum], [infer_cyc_a(0).class, infer_cyc_a(2).class, infer_cyc_a(3).class]
+    end
+  end
+end
+
+def infer_mut_show(v)
+  case v
+  when InferTests::MutNum then v.n.to_s
+  when InferTests::MutSym then v.s.to_s
+  when InferTests::MutPair then "(" + infer_mut_show(v.head) + " . " + infer_mut_show(v.tail) + ")"
+  else "()"
+  end
+end
+
+def infer_cyc_a(n)
+  return InferTests::MutNum.new(n) if n <= 0
+
+  return infer_cyc_b(n - 1)
+end
+
+def infer_cyc_b(n)
+  return infer_cyc_c(n)
+end
+
+def infer_cyc_c(n)
+  return InferTests::MutSym.new("c") if n == 1
+
+  return infer_cyc_a(n - 1)
+end
