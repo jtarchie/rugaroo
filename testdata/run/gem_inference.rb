@@ -20,6 +20,7 @@ require "ver_gem"
 require "blockfwd_gem"
 require "littok_gem"
 require "hagish_gem"
+require "strblock_gem"
 
 puts CycLexer.new.advance(30_000)
 
@@ -64,3 +65,9 @@ ha_cop.check(:a, Hagish::KeyAlign.new)
 ha_cop.check(:b, Hagish::TableAlign.new)
 ha_cop.check(:skip, Hagish::KeyAlign.new)
 p ha_cop.report
+
+sb = StrBlockGem.new
+p sb.build_offset_cache("h\u00e9llo w\u00f6rld")
+p sb.build_offset_cache(StrBlockChars.new)
+p sb.build_offset_cache("plain").call(3)
+p sb.lines("a\nbb\nccc")

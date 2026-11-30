@@ -91,6 +91,50 @@ func (f *fctx) dynStringScan(n parser.Node, recv expr, args []parser.Node) expr 
 	return expr{code: res, typ: TAny{}}
 }
 
+// dynStringIters: String's iterators, which an untyped receiver's block call answers in a String arm (decision 534).
+var dynStringIters = map[string]bool{"each_char": true, "each_byte": true, "each_line": true}
+
+// stringArm: a block of an untyped receiver's String iterator that leaves only by its end, so both arms can hold it.
+func stringArm(recv expr, name string, args []parser.Node, b *parser.BlockNode) bool {
+	return isAny(recv.typ) && dynStringIters[name] && len(args) == 0 && (b.Body == nil || !blockBreaks(b.Body) && !blockBreaksValue(b.Body))
+}
+
+// dynStringBlock is a gem's `x.each_char { |c| }` on an untyped x: a String walks itself with the block typed (rubocop-ast's offset cache), anything else dispatches as before (decision 534).
+func (f *fctx) dynStringBlock(n parser.Node, recv expr, name string, b *parser.BlockNode) expr {
+	r, res, sv := f.newTmp(), f.newTmp(), f.newTmp()
+	f.emit("%s := %s", r, f.coerce(n, recv, TAny{}))
+	f.emit("var %s any", res)
+	str := expr{code: sv, typ: f.cls("String")}
+	var err *compileError
+	f.probe(func() { err = catchCompileError(func() { f.genMethodCall(n, str, name, nil, b) }) })
+	if err != nil {
+		f.emit("_ = %s", res)
+		f.emit("%s = %s", res, f.genDynBlockCall(n, expr{code: r, typ: TAny{}}, name, nil, b).code)
+		return expr{code: res, typ: TAny{}}
+	}
+	f.emit("if %s, ok := %s.(String); ok {", sv, r)
+	f.indent++
+	saved := f.enterBlock()
+	f.redeclareBlockLocals(b)
+	if e := f.genMethodCall(n, str, name, nil, b); isVoid(e.typ) || e.stmt {
+		f.emitExprStmt(n, e)
+		f.emit("%s = %s", res, sv)
+	} else {
+		f.emit("%s = %s", res, f.coerce(n, e, TAny{}))
+	}
+	f.leaveBlock(saved)
+	f.indent--
+	f.emit("} else {")
+	f.indent++
+	saved = f.enterBlock()
+	f.redeclareBlockLocals(b)
+	f.emit("%s = %s", res, f.genDynBlockCall(n, expr{code: r, typ: TAny{}}, name, nil, b).code)
+	f.leaveBlock(saved)
+	f.indent--
+	f.emit("}")
+	return expr{code: res, typ: TAny{}}
+}
+
 // dynBlockArgCall is an untyped receiver's call given `&expr`: a method's own block passed on, or a callable or a
 // Symbol decided when it runs.
 func (f *fctx) dynBlockArgCall(n parser.Node, recv expr, name string, args []parser.Node, ba *parser.BlockArgumentNode) (expr, bool) {
@@ -141,6 +185,9 @@ func (f *fctx) universalBlockCall(n parser.Node, recv expr, name string, args []
 		return f.dynEnumBlock(n, expr{code: f.coerce(n, recv, TAny{}), typ: TAny{}}, name, args, block)
 	}
 	if b, ok := block.(*parser.BlockNode); ok && f.lenient() {
+		if stringArm(recv, name, args, b) {
+			return f.dynStringBlock(n, recv, name, b)
+		}
 		return f.genDynBlockCall(n, recv, name, args, b)
 	}
 	if ba, ok := block.(*parser.BlockArgumentNode); ok && f.lenient() {
