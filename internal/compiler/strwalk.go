@@ -144,7 +144,7 @@ func (w *strWalker) is(n parser.Node) bool {
 	return false
 }
 
-//nolint:cyclop,gocyclo // one arm per node kind; kept: the value goes where the walk does not follow (a store, a return, an argument)
+//nolint:gocyclo // one arm per node kind; kept: the value goes where the walk does not follow (a store, a return, an argument)
 func (w *strWalker) expr(n parser.Node, kept bool) {
 	if n == nil || w.bad != nil {
 		return
@@ -221,7 +221,7 @@ func (w *strWalker) mentions(n parser.Node) bool {
 	})
 }
 
-//nolint:cyclop,gocyclo // the receiver, the arguments and the block each have their own rule
+//nolint:gocyclo // the receiver, the arguments and the block each have their own rule
 func (w *strWalker) call(n *parser.CallNode) {
 	args := callArgs(n)
 	if n.Receiver == nil && w.p != strSelf && w.m.BlockParam != "" && n.Name == "call" {
@@ -405,7 +405,7 @@ func (c *Compiler) strReport() {
 	}
 	sort.Strings(rows)
 	rows = append(rows, c.strReached...)
-	_ = os.WriteFile(path, []byte(strings.Join(rows, "\n")+"\n"), 0o600)
+	_ = os.WriteFile(path, []byte(strings.Join(rows, "\n")+"\n"), 0o600) //nolint:gosec // the developer's own path, as RUGAROO_TYPEGRAPH_DUMP
 }
 
 // strReach notes one library callee a mutable String reached and what the compiler did there, for strReport.

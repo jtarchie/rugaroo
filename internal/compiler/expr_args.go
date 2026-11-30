@@ -35,10 +35,7 @@ func (f *fctx) genArgs(n parser.Node, m *Method, env map[string]Type, args []par
 	var codes []string
 	restIdx := -1
 	savedM, savedShape := f.strArgM, f.strArgShape
-	f.strArgM, f.strArgShape = m, ""
-	if cn, ok := n.(*parser.CallNode); ok {
-		f.strArgShape = fmt.Sprintf("%s/%d", cn.Name, len(callArgs(cn)))
-	}
+	f.strArgM, f.strArgShape = m, strShape(n)
 	defer func() { f.strArgM, f.strArgShape = savedM, savedShape }()
 	call := nilCall{m: m, recv: f.nilRecv}
 	f.nilRecv = nil

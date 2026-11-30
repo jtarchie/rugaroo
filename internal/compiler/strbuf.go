@@ -317,12 +317,7 @@ func (f *fctx) strBufCall(n *parser.CallNode, recv expr) expr {
 			return expr{code: recv.code + ".cloneStr()", typ: str}
 		}
 	}
-	if why := strRecvKept[fmt.Sprintf("%s/%d", n.Name, len(args))]; why != "" {
-		f.strErrorf(n, "undefined method %s for String: the String is appended to through an alias (decision NNN), and MRI's %s is or keeps the String itself (%s), which mutable Strings do not support yet; call it on a copy (`.dup`)", n.Name, n.Name, why)
-	}
-	if e := f.cls("String").(TClass).C.lookup(n.Name); e != nil { // reported, not enforced: a prelude body returning self returns the snapshot, a new String as MRI's is
-		f.strReach(e.M, strSelf, "receiver snapshot")
-	}
+	f.strRecvCheck(n, len(args))
 	return f.strLate(n, recv, args)
 }
 
@@ -522,5 +517,23 @@ func (f *fctx) strKeyEvidence(keys []Type) {
 		if isStrBuf(stripOpt(k)) {
 			keys[i] = f.cls("String")
 		}
+	}
+}
+
+// strShape is a call's name/argc, the key of MRI's tables (strRecvKept, strArgKept).
+func strShape(n parser.Node) string {
+	if cn, ok := n.(*parser.CallNode); ok {
+		return fmt.Sprintf("%s/%d", cn.Name, len(callArgs(cn)))
+	}
+	return ""
+}
+
+// strRecvCheck refuses a call whose value MRI makes the receiver itself: a snapshot there is a stale copy (decision NNN, §3.3).
+func (f *fctx) strRecvCheck(n *parser.CallNode, argc int) {
+	if why := strRecvKept[fmt.Sprintf("%s/%d", n.Name, argc)]; why != "" {
+		f.strErrorf(n, "undefined method %s for String: the String is appended to through an alias (decision NNN), and MRI's %s is or keeps the String itself (%s), which mutable Strings do not support yet; call it on a copy (`.dup`)", n.Name, n.Name, why)
+	}
+	if e := f.cls("String").(TClass).C.lookup(n.Name); e != nil { // reported, not enforced: a prelude body returning self returns the snapshot, a new String as MRI's is
+		f.strReach(e.M, strSelf, "receiver snapshot")
 	}
 }
