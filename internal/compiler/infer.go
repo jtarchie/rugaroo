@@ -69,9 +69,12 @@ type inference struct {
 	procAlias    map[lambdaSrc]lambdaSrc
 	graphForce   map[pendingKey]bool // RUGAROO_TYPEGRAPH=only: parameters a failed method made untyped (graphRepair)
 	graphRepairs int
-	graphUnions  bool                // the last graph solve typed a user parameter as a union
-	graphShapes  bool                // and gave a parameter a record shape (infer_record.go)
-	graphKeep    map[pendingKey]Type // and those a final pass widened (widenRedo), kept over the next solve
+	// noOptStore: parameters whose container elements stay what callers pass under --nil-check=runtime (decision 537)
+	noOptStore      map[pendingKey]bool
+	optStoreRepairs int
+	graphUnions     bool                // the last graph solve typed a user parameter as a union
+	graphShapes     bool                // and gave a parameter a record shape (infer_record.go)
+	graphKeep       map[pendingKey]Type // and those a final pass widened (widenRedo), kept over the next solve
 }
 
 // awaited is the type of a slot no call has typed: not known yet while a round may still type it, else untyped.

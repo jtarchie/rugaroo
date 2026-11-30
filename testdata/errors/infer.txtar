@@ -38,3 +38,14 @@ a = [1]
 add_nil(a)
 add_nil([2, nil])
 p a
+-- copy_to_swapping_param.rb --
+# error: main.rb:9: Array[Integer] passed to swap!(xs), typed Array[Integer?] from its calls, would be a converted copy that swap! may change or keep
+# decision 537 narrows xs only under --nil-check=runtime; the default keeps decision 526's error
+def swap!(xs, i, j)
+  t = xs[i]
+  xs[i] = xs[j]
+  xs[j] = t
+end
+a = Array.new(4, 0)
+swap!(a, 0, 1)
+p a

@@ -34,7 +34,7 @@ var inferCacheOn atomic.Bool
 // SetInferCache turns the inference cache on for this process; the CLI does, tests do not, so the oracle stays cold.
 func SetInferCache(on bool) { inferCacheOn.Store(on) }
 
-const inferCacheVersion = 4 // 4: the solve's whole state, so a hit runs none (decision 510)
+const inferCacheVersion = 5 // 4: the solve's whole state, so a hit runs none (decision 510); 5: no_opt_store (decision 537)
 
 // cachedType is a Type with its classes by Ruby name; decode builds placeholder classes that rehome resolves.
 type cachedType struct {
@@ -198,6 +198,8 @@ type inferCacheFile struct {
 	// what else the last final pass read of the solves (decision 510): a hit is that pass, so it must see all of it
 	HardAny      []pendingKey              `json:"hard_any,omitempty"`
 	GraphForce   []pendingKey              `json:"graph_force,omitempty"`
+	NoOptStore   []pendingKey              `json:"no_opt_store,omitempty"`
+	OptRepairs   int                       `json:"opt_repairs,omitempty"`
 	GraphKeep    map[pendingKey]cachedType `json:"graph_keep,omitempty"`
 	GraphRepairs int                       `json:"graph_repairs,omitempty"`
 	WidenRedo    int                       `json:"widen_redo,omitempty"`
@@ -368,7 +370,8 @@ func (cf *inferCacheFile) inference() *inference {
 		return m
 	}
 	inf.none, inf.noUnion, inf.noDrop = set(cf.None), set(cf.NoUnion), set(cf.NoDrop)
-	inf.hardAny, inf.graphForce = set(cf.HardAny), set(cf.GraphForce)
+	inf.hardAny, inf.graphForce, inf.noOptStore = set(cf.HardAny), set(cf.GraphForce), set(cf.NoOptStore)
+	inf.optStoreRepairs = cf.OptRepairs
 	inf.graphRepairs, inf.settling, inf.resolved = cf.GraphRepairs, cf.Settling, cf.Resolved
 	if cf.GraphKeep != nil {
 		inf.graphKeep = map[pendingKey]Type{}
@@ -469,7 +472,8 @@ func writeInferCache(path string, opts *options) error {
 		return out
 	}
 	cf.None, cf.NoUnion, cf.NoDrop = keys(inf.none), keys(inf.noUnion), keys(inf.noDrop)
-	cf.HardAny, cf.GraphForce = keys(inf.hardAny), keys(inf.graphForce)
+	cf.HardAny, cf.GraphForce, cf.NoOptStore = keys(inf.hardAny), keys(inf.graphForce), keys(inf.noOptStore)
+	cf.OptRepairs = inf.optStoreRepairs
 	cf.GraphRepairs, cf.WidenRedo, cf.Settling, cf.Resolved = inf.graphRepairs, opts.widenRedo, inf.settling, inf.resolved
 	if inf.graphKeep != nil {
 		cf.GraphKeep = map[pendingKey]cachedType{}

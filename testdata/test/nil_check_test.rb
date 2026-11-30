@@ -210,4 +210,63 @@ module NilCheckTests
       end
     end
   end
+
+  # Stores of an Integer? into a parameter keep the callers' Array[Integer], checked at run time (decision 537).
+  class OptStoreTest < Minitest::Test
+    def swap!(xs, i, j)
+      t = xs[i]
+      xs[i] = xs[j]
+      xs[j] = t
+      xs
+    end
+
+    def bump!(xs) = xs[0] += 1
+
+    def put!(xs, h) = xs << h[:k]
+
+    def test_swap_in_range
+      a = Array.new(4, 0)
+      a[1] = 5
+      swap!(a, 0, 1)
+      assert_equal [5, 0, 0, 0], a
+      assert_equal 6, a[0] + 1
+    end
+
+    def test_swapped_then_passed
+      @a = Array.new(3, 0)
+      @a[1] = 5
+      t = @a[0]
+      @a[0] = @a[1]
+      @a[1] = t
+      bump!(@a)
+      b = Array.new(3, 0)
+      b[2] = 7
+      u = b[0]
+      b[0] = b[2]
+      b[2] = u
+      bump!(b)
+      assert_equal [[6, 0, 0], [8, 0, 0]], [@a, b]
+    end
+
+    # MRI stores nil; rugaroo's Array[Integer] cannot hold it and raises TypeError at the store (decision 393's boundary).
+    def test_nil_store
+      a = Array.new(1, 0)
+      put!(a, {k: 2})
+      assert_equal [0, 2], a
+      ok = begin
+        put!(a, {})
+        a == [0, 2, nil]
+      rescue TypeError => e
+        e.class == TypeError
+      end
+      assert ok
+      ok = begin
+        swap!(a, 0, 9)
+        a.size == 10 && a[0].nil?
+      rescue TypeError => e
+        e.class == TypeError
+      end
+      assert ok
+    end
+  end
 end

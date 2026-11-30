@@ -285,34 +285,36 @@ type pathCache struct {
 
 // tableState: what emitTables reads (see tableInputs) and the tables' bookkeeping.
 type refineState struct {
-	refineIn, refineOut map[string]*refineRecord  // decision 433: the cache's records and this compile's
-	roundRefine         map[string]*refineRecord  // options.roundRefine (decision 444)
-	inDryRun            bool                      // inside dryRunIvarUsers
-	dryTry              bool                      // inside a refineIvars try (not its untyped baseline)
-	baseFailed          map[*Method]bool          // gem methods that fail in refineIvars' untyped baseline: their failure vetoes nothing
-	widenPending        map[pendingKey]Type       // noteWidenPending's parameters (decision 444)
-	aliasErrs           []compileError            // container copies a callee may write to or keep (decision 526): errors once the pass stands
-	heldMemo            map[string]bool           // paramHeld's answers
-	pendingMethods      map[pendingKey]*Method    // pendingMethod's index
-	widenAt             map[pendingKey]string     // RUGAROO_TIMING: the call that widened each
-	retWalked           map[*Method]bool          // a round's methods whose return walk recorded their uses, so collectUses does not emit them (decision 491)
-	retUses             map[pendingKey][]paramUse // the round's uses: those of the return walks that counted, then collectUses' emissions
-	retStack            []*Method                 // the methods whose returns are being inferred, innermost last
-	walks               *walkLog                  // a round's return walks: what each read (incremental.go)
-	generic             map[pendingKey]bool       // decision 503's candidates (options.generic)
-	retTainted          map[*Method]bool          // return walks whose uses do not count: one read a recursion's provisional return or past a failure
-	rs                  *roundStats               // this inference round's counters, under RUGAROO_TIMING or RUGAROO_ROUND_DUMP
-	widenChain          bool                      // this pass runs again if it widens a parameter, so it may widen in place (decision 480)
-	pendingParams       map[pendingKey]*Param     // each inferred parameter by its key, built on first use
-	dynSites            map[string]why            // RUGAROO_UNTYPED_REPORT: each dynamic call's root, by its entry in Warnings (noteDynSite)
-	ivarNotes           map[*Ivar]ivarNote        // RUGAROO_UNTYPED_REPORT: why each untyped ivar is (noteIvar)
-	ivarDeclWhy         string                    // RUGAROO_UNTYPED_REPORT: the rule declaring ivars just now, for declareIvar's note
-	refineDrops         map[*Ivar]Type            // RUGAROO_UNTYPED_REPORT: the element typing refineIvars tried for an open ivar and dropped
-	loadedFeatures      bool                      // some gem code reads $LOADED_FEATURES: emit rbLoadedFeatures
-	localSeeds          map[*Method]localSeed     // decision 444
-	nilDefer            *nilDeferral              // the nil sites the ivar typings refineIvars kept are checked at (decision 440)
-	noNilDefer          bool                      // options.noNilDefer
-	nilDeferUsed        *bool                     // options.nilDeferred: a typing kept by decision 440
+	refineIn, refineOut map[string]*refineRecord    // decision 433: the cache's records and this compile's
+	roundRefine         map[string]*refineRecord    // options.roundRefine (decision 444)
+	inDryRun            bool                        // inside dryRunIvarUsers
+	dryTry              bool                        // inside a refineIvars try (not its untyped baseline)
+	baseFailed          map[*Method]bool            // gem methods that fail in refineIvars' untyped baseline: their failure vetoes nothing
+	widenPending        map[pendingKey]Type         // noteWidenPending's parameters (decision 444)
+	aliasErrs           []compileError              // container copies a callee may write to or keep (decision 526): errors once the pass stands
+	optStorePending     map[pendingKey]compileError // such copies only T? element stores made (decision 537): narrowed in the next solve, else the error
+	optArgNil           map[pendingKey]bool         // parameters some call passes a container holding nil: never narrowed
+	heldMemo            map[string]bool             // paramHeld's answers
+	pendingMethods      map[pendingKey]*Method      // pendingMethod's index
+	widenAt             map[pendingKey]string       // RUGAROO_TIMING: the call that widened each
+	retWalked           map[*Method]bool            // a round's methods whose return walk recorded their uses, so collectUses does not emit them (decision 491)
+	retUses             map[pendingKey][]paramUse   // the round's uses: those of the return walks that counted, then collectUses' emissions
+	retStack            []*Method                   // the methods whose returns are being inferred, innermost last
+	walks               *walkLog                    // a round's return walks: what each read (incremental.go)
+	generic             map[pendingKey]bool         // decision 503's candidates (options.generic)
+	retTainted          map[*Method]bool            // return walks whose uses do not count: one read a recursion's provisional return or past a failure
+	rs                  *roundStats                 // this inference round's counters, under RUGAROO_TIMING or RUGAROO_ROUND_DUMP
+	widenChain          bool                        // this pass runs again if it widens a parameter, so it may widen in place (decision 480)
+	pendingParams       map[pendingKey]*Param       // each inferred parameter by its key, built on first use
+	dynSites            map[string]why              // RUGAROO_UNTYPED_REPORT: each dynamic call's root, by its entry in Warnings (noteDynSite)
+	ivarNotes           map[*Ivar]ivarNote          // RUGAROO_UNTYPED_REPORT: why each untyped ivar is (noteIvar)
+	ivarDeclWhy         string                      // RUGAROO_UNTYPED_REPORT: the rule declaring ivars just now, for declareIvar's note
+	refineDrops         map[*Ivar]Type              // RUGAROO_UNTYPED_REPORT: the element typing refineIvars tried for an open ivar and dropped
+	loadedFeatures      bool                        // some gem code reads $LOADED_FEATURES: emit rbLoadedFeatures
+	localSeeds          map[*Method]localSeed       // decision 444
+	nilDefer            *nilDeferral                // the nil sites the ivar typings refineIvars kept are checked at (decision 440)
+	noNilDefer          bool                        // options.noNilDefer
+	nilDeferUsed        *bool                       // options.nilDeferred: a typing kept by decision 440
 }
 
 type tableState struct {
@@ -603,10 +605,40 @@ func (c *Compiler) redo(opts *options) error {
 	if c.graphRepair(opts) {
 		return errGraphRepair
 	}
+	if c.optStoreRepair(opts) {
+		return errGraphRepair
+	}
 	if len(c.aliasErrs) > 0 { // only a pass that stands: a widened parameter may take the copy away (decision 526)
 		return c.aliasErrs[0]
 	}
+	if len(c.optStorePending) > 0 { // no repair left to narrow them in: decision 526's error, never the copy
+		return c.optStorePending[slices.Min(slices.Collect(maps.Keys(c.optStorePending)))]
+	}
 	return nil
+}
+
+// optStoreRepair narrows the held parameters (decision 537) in the next solve; true when it must run.
+func (c *Compiler) optStoreRepair(opts *options) bool {
+	for _, k := range slices.Sorted(maps.Keys(c.optStorePending)) {
+		if c.optArgNil[k] { // a caller really passes nil elements: the copy stays decision 526's error
+			c.aliasErrs = append(c.aliasErrs, c.optStorePending[k])
+			delete(c.optStorePending, k)
+		}
+	}
+	if len(c.optStorePending) == 0 || !c.env.GraphOnly || opts.infer == nil || opts.infer.optStoreRepairs >= maxGraphRepairs {
+		return false
+	}
+	if opts.infer.noOptStore == nil {
+		opts.infer.noOptStore = map[pendingKey]bool{}
+	}
+	for k := range c.optStorePending {
+		opts.infer.noOptStore[k] = true
+	}
+	opts.infer.optStoreRepairs++
+	if c.env.Timing {
+		fmt.Fprintf(os.Stderr, "rugaroo: typegraph repair (decision 537) %d: %d parameters narrowed\n", opts.infer.optStoreRepairs, len(c.optStorePending))
+	}
+	return true
 }
 
 // graphRepair notes the typed parameters of each gem method that did not compile, the feedback the rounds take from

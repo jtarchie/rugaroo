@@ -111,6 +111,12 @@ func (f *fctx) noteArgCopy(n parser.Node, a expr, p Param, code string) {
 	if f.pass != 2 || f.probeDepth > 0 || f.discover || c.round || c.inDryRun || f.lenient() || p.Pending == "" || isAny(p.Type) {
 		return
 	}
+	if !typeEq(a.typ, stripArgOpts(a.typ)) { // a caller whose container holds nil: decision 537 does not narrow its parameter
+		if c.optArgNil == nil {
+			c.optArgNil = map[pendingKey]bool{}
+		}
+		c.optArgNil[p.Pending] = true
+	}
 	if c.convKind(a, p.Type, code) != "copy" {
 		return
 	}
@@ -126,9 +132,19 @@ func (f *fctx) noteArgCopy(n parser.Node, a expr, p Param, code string) {
 	if n != nil {
 		line = f.f.shownLine(n.GetLocation().StartOffset)
 	}
-	c.aliasErrs = append(c.aliasErrs, compileError{pos: srcPos{f.f, line}, msg: fmt.Sprintf(
+	err := compileError{pos: srcPos{f.f, line}, msg: fmt.Sprintf(
 		"%s passed to %s(%s), typed %s from its calls, would be a converted copy that %s may change or keep: give the value that type (`#: %s`)",
-		a.typ, m.Name, pn, p.Type, m.Name, p.Type)})
+		a.typ, m.Name, pn, p.Type, m.Name, p.Type)}
+	if c.nilRuntimeIn(m.File) && typeEq(a.typ, stripArgOpts(p.Type)) && (c.infer == nil || !c.infer.noOptStore[p.Pending]) {
+		if c.optStorePending == nil {
+			c.optStorePending = map[pendingKey]compileError{}
+		}
+		if _, ok := c.optStorePending[p.Pending]; !ok {
+			c.optStorePending[p.Pending] = err // only nil widened it: narrowed in the next solve, its stores checked at run time (decision 537)
+		}
+		return
+	}
+	c.aliasErrs = append(c.aliasErrs, err)
 }
 
 func (m *Method) paramName(key pendingKey) string {
@@ -153,4 +169,20 @@ func (c *Compiler) pendingMethod(key pendingKey) *Method {
 		}
 	}
 	return c.pendingMethods[key]
+}
+
+// stripArgOpts is t with each type argument's nil taken out (`Array[Integer??]` is `Array[Integer]`).
+func stripArgOpts(t Type) Type {
+	tc, ok := t.(TClass)
+	if !ok || len(tc.Args) == 0 {
+		return t
+	}
+	args := make([]Type, len(tc.Args))
+	for i, a := range tc.Args {
+		for isOpt(a) {
+			a = stripOpt(a)
+		}
+		args[i] = a
+	}
+	return TClass{C: tc.C, Args: args}
 }

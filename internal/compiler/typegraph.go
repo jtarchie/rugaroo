@@ -264,6 +264,9 @@ func (g *typeGraph) flow(k string, t Type) {
 		t = TNil{}
 	}
 	t = g.closeTemplate(t)
+	if g.noOptStore(k) { // its callers pass the element without nil: a T? stored or passed in is checked at run time
+		t = stripArgOpts(t)
+	}
 	if typeDepth(t) > tgMaxDepth { // a type that nests as it flows round a cycle (`f([x])` from f): untyped, or it never settles
 		g.last = "a type nested deeper than " + strconv.Itoa(tgMaxDepth)
 		t = TAny{}
@@ -3134,6 +3137,12 @@ var selfEvals = map[string]bool{"instance_eval": true, "instance_exec": true, "c
 	"class_exec": true, "module_exec": true}
 
 func selfSlot(k pendingKey) string { return "s:" + string(k) }
+
+// noOptStore reports a parameter slot whose container's elements are narrowed to what its callers pass (decision 537).
+func (g *typeGraph) noOptStore(k string) bool {
+	key, ok := strings.CutPrefix(k, "p:")
+	return ok && g.c.infer != nil && g.c.infer.noOptStore[pendingKey(key)]
+}
 
 // noUnion reports a parameter slot whose union broke its method's body (decision 150).
 func (g *typeGraph) noUnion(k string) bool {

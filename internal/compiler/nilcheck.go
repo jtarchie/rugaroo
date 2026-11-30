@@ -20,14 +20,17 @@ func checkNilMode(where, mode string) string {
 }
 
 // nilRuntime: a T? where T is expected raises on nil at run time instead of decision 20's error (file's line, else the flag; decision 393).
-func (f *fctx) nilRuntime() bool {
-	if f.f != nil && f.f.isPrelude() {
+func (f *fctx) nilRuntime() bool { return f.c.nilRuntimeIn(f.f) }
+
+// nilRuntimeIn is nilRuntime for code written in file f.
+func (c *Compiler) nilRuntimeIn(f *File) bool {
+	if f != nil && f.isPrelude() {
 		return false
 	}
-	if f.f != nil && f.f.nilCheck != "" {
-		return f.f.nilCheck == "runtime"
+	if f != nil && f.nilCheck != "" {
+		return f.nilCheck == "runtime"
 	}
-	return f.c.env.NilCheck == "runtime"
+	return c.env.NilCheck == "runtime"
 }
 
 // nilSite is where a T? meets a T: the file and the offset of the node coerced.
