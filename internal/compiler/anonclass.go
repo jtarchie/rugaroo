@@ -270,7 +270,7 @@ func outerLocal(body parser.Node) string {
 // anonDefineMethod: a literal name and block are known at compile time, so the call is a def and a no-op (decisions 198, 259, 540); cls nil is the top level, which MRI makes a public Object method.
 func (c *Compiler) anonDefineMethod(ctx context.Context, f *File, cls *Class, n *parser.CallNode, vis *visibility, scope []*Class) bool {
 	user := c.anonRun == nil
-	if n.Name != "define_method" || n.Receiver != nil || c.dmSites[n] || user && (f.isPrelude() || c.gemFile(f)) {
+	if n.Name != "define_method" || n.Receiver != nil || user && (c.dmSites[n] || f.isPrelude() || c.gemFile(f)) { // a per-run Class.new defines the same site once per class
 		return false
 	}
 	blk, ok := n.Block.(*parser.BlockNode)
