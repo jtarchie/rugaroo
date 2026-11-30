@@ -111,7 +111,7 @@ their fixes. Or try it in the browser at the [playground](https://play.rugaroo.d
 | Core classes: `String`, `Array`, `Hash`, `Integer`, `Float`, `Range`, `Set`, `Enumerable`, `Regexp`, `Time`, `File`, `IO`, `Kernel`, ... (Array 87%, Hash 87%, String 76% of the ruby/spec examples that run; per class in docs/support.md) | stable |
 | Standard library: `json`, `csv`, `date`, `time`, `net/http`, `webrick`, `socket`, `fileutils`, `optparse`, `logger`, `erb`, `bigdecimal`, `rexml`, `minitest` and about 25 more | stable |
 | Gems compiled from source (rack, Cuba, pairing_heap; kramdown and liquid through `-trace`), a Rails app transpiled by [roundhouse](https://rubys.github.io/roundhouse/) to its Spinel shape, `fiddle`, `sqlite3`, `prism`, `yaml` (loads by Psych's rules; dump text is not libyaml's), `openssl` (RSA verify, HMAC, PBKDF2), Sorbet signatures, `Ractor`, `--int-overflow=promote`, `--nil-check=runtime` | experimental |
-| `eval`, `define_method` in your own code, in-place String mutation, encodings beyond ten | not supported |
+| `eval`, `define_method` with a computed name or body in your own code, in-place String mutation, encodings beyond ten | not supported |
 
 [docs/support.md](docs/support.md) lists every feature, core class and
 `require` name with its tier and the tests behind it.
@@ -122,7 +122,8 @@ script you can run with `ruby`.
 
 rugaroo compiles a *closed world*: every class and method must be visible when
 the program compiles, and the binary has no interpreter. So there is no `eval`
-and no `define_method` in your own code (a gem's load-time `define_method` is
+and no `define_method` with a computed name or body in your own code (a literal
+`define_method(:x) { }` is a `def`, and a gem's load-time `define_method` is
 compiled in). Strings are immutable Go strings, so `upcase!` is a compile
 error and `<<`, `replace` and `setbyte` work only on a local nothing else holds (built fresh, not
 stored or passed before its last change; `setbyte` also on an ivar built in `initialize`) or through a method's String parameter it appends to; not through a block parameter (an Array element) or an attribute: build new strings (`map! { |r| r + x }`) or use `StringIO`. Integers are 64-bit and

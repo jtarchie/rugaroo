@@ -527,3 +527,45 @@ module MethodTests
     end
   end
 end
+
+# A literal define_method at the top level is a public Object method, unlike a top-level def.
+define_method(:method_dm_zero) { 0 }
+define_method(:method_dm_one) { |arg| arg }
+
+module MethodTests
+  # define_method with a Symbol literal and a literal block compiles as a def: return and next leave the method.
+  class DefineMethodHost
+    define_method(:pick) do |a, b = 2|
+      return a + b if a > 0
+      next -1 if a == 0
+
+      a * b
+    end
+
+    private
+
+    define_method(:secret) { 41 }
+
+    public
+
+    def reveal = secret + 1
+  end
+
+  class DefineMethodTest < Minitest::Test
+    def test_top_level
+      assert_equal 0, method_dm_zero
+      assert_equal 123, method_dm_one(123)
+      assert_equal 0, 5.method_dm_zero
+      assert Object.public_method_defined?(:method_dm_zero)
+    end
+
+    def test_class_body
+      h = DefineMethodHost.new
+      assert_equal 3, h.pick(1)
+      assert_equal(-1, h.pick(0))
+      assert_equal(-9, h.pick(-3, 3))
+      assert_equal 42, h.reveal
+      assert DefineMethodHost.private_method_defined?(:secret)
+    end
+  end
+end

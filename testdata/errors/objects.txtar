@@ -63,10 +63,40 @@ class Flagged
   end
 end
 -- class_body_define_method.rb --
-# error: main.rb:3: define_method is not supported
+# error: main.rb:4: define_method is not supported
 class Dyn
-  define_method(:x) { 1 }
+  name = :x
+  define_method(name) { 1 }
 end
+-- define_method_proc_arg.rb --
+# error: main.rb:3: define_method is not supported
+body = proc { 1 }
+define_method(:x, &body)
+-- define_method_captures_local.rb --
+# error: main.rb:3: define_method x uses the enclosing local v
+v = 1
+define_method(:x) { v }
+-- define_method_or_writes_local.rb --
+# error: main.rb:4: define_method x uses the enclosing local v
+class Memo
+  v = nil
+  define_method(:x) { [1].map { v ||= 1 } }
+end
+-- define_method_multi_writes_local.rb --
+# error: main.rb:3: define_method x uses the enclosing local w
+w = 1
+define_method(:x) { v, w = 1, 2 }
+-- define_method_bare_super.rb --
+# error: main.rb:6: define_method x: bare super in its block
+class Base
+  def x(a) = a
+end
+class Kid < Base
+  define_method(:x) { |a| super }
+end
+-- define_method_numbered_param.rb --
+# error: main.rb:2: define_method x: a block with numbered or `it` parameters has no def form
+define_method(:x) { _1 + 1 }
 -- include_non_constant.rb --
 # error: main.rb:6: unsupported include argument
 module M

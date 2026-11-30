@@ -48,6 +48,7 @@ func (c *Compiler) collectTopCall(ctx context.Context, f *File, n *parser.CallNo
 		}
 	case !f.isPrelude() && isDescribe(n):
 		c.collectDescribe(ctx, f, nil, n)
+	case c.anonDefineMethod(ctx, f, nil, n, nil, nil):
 	case c.collectIOExtend(f, n, nil): // before objectConstExtend, which would drop `ENV.extend(EnvSensitive)` (decision 248)
 	case c.topConstVisibility(f, n), c.objectConstExtend(f, n):
 	case n.Receiver == nil && n.Name == "include" && !f.isPrelude():

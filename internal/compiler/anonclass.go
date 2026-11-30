@@ -230,10 +230,47 @@ func (c *Compiler) declareAnonRun(f *File, call *parser.CallNode, cls *Class, ru
 // a program can call by accident.
 const anonBodyName = "rugaroo_class_body"
 
-// anonDefineMethod is `define_method(:name) do ... end` in a per-run Class.new block: a def of the hidden class at
-// compile time when its block reads no enclosing local, the call itself a no-op (decisions 198, 259).
-func (c *Compiler) anonDefineMethod(ctx context.Context, f *File, cls *Class, n *parser.CallNode, scope []*Class) bool {
-	if c.anonRun == nil || n.Name != "define_method" || n.Receiver != nil {
+// outerLocal is the first local body reads or writes from outside its block: any such use (`v ||= 1`, `v, w = ...`) diverges once it becomes a def.
+func outerLocal(body parser.Node) string {
+	found := ""
+	var walk func(n parser.Node, nest uint32)
+	walk = func(n parser.Node, nest uint32) {
+		if n == nil || found != "" {
+			return
+		}
+		name, depth := "", uint32(0)
+		switch n := n.(type) {
+		case *parser.LocalVariableReadNode:
+			name, depth = n.Name, n.Depth
+		case *parser.LocalVariableWriteNode:
+			name, depth = n.Name, n.Depth
+		case *parser.LocalVariableOperatorWriteNode:
+			name, depth = n.Name, n.Depth
+		case *parser.LocalVariableOrWriteNode:
+			name, depth = n.Name, n.Depth
+		case *parser.LocalVariableAndWriteNode:
+			name, depth = n.Name, n.Depth
+		case *parser.LocalVariableTargetNode:
+			name, depth = n.Name, n.Depth
+		case *parser.BlockNode, *parser.LambdaNode:
+			nest++
+		}
+		if depth > nest {
+			found = name
+			return
+		}
+		for _, ch := range n.CompactChildNodes() {
+			walk(ch, nest)
+		}
+	}
+	walk(body, 0)
+	return found
+}
+
+// anonDefineMethod: a literal name and block are known at compile time, so the call is a def and a no-op (decisions 198, 259, 540); cls nil is the top level, which MRI makes a public Object method.
+func (c *Compiler) anonDefineMethod(ctx context.Context, f *File, cls *Class, n *parser.CallNode, vis *visibility, scope []*Class) bool {
+	user := c.anonRun == nil
+	if n.Name != "define_method" || n.Receiver != nil || c.dmSites[n] || user && (f.isPrelude() || c.gemFile(f)) {
 		return false
 	}
 	blk, ok := n.Block.(*parser.BlockNode)
@@ -245,6 +282,17 @@ func (c *Compiler) anonDefineMethod(ctx context.Context, f *File, cls *Class, n 
 	if !ok {
 		return false
 	}
+	if _, plain := blk.Parameters.(*parser.BlockParametersNode); blk.Parameters != nil && !plain {
+		c.errorf(f, n, "define_method %s: a block with numbered or `it` parameters has no def form; name them (`|x|`)", name)
+	}
+	if user {
+		if outer := outerLocal(blk.Body); outer != "" {
+			c.errorf(f, n, "define_method %s uses the enclosing local %s, which the def it compiles to cannot see; use a constant or an argument (decision 540)", name, outer)
+		}
+		if anyNode(blk.Body, func(x parser.Node) bool { _, z := x.(*parser.ForwardingSuperNode); return z }) {
+			c.errorf(f, n, "define_method %s: bare super in its block raises in MRI; pass the arguments (`super(a)`) (decision 540)", name)
+		}
+	}
 	site := &dmSite{file: f, call: n, block: blk, scope: scope}
 	if caps := c.dmCaptures(site); len(caps) > 0 {
 		c.errorf(f, n, "define_method %s in a Class.new block reads the enclosing local %s; store it on the class (`@x = %s`) and read that (decision 259)", name, caps[0], caps[0])
@@ -252,7 +300,15 @@ func (c *Compiler) anonDefineMethod(ctx context.Context, f *File, cls *Class, n 
 	src := c.defineMethodSource(site, boot.MethodInfo{Name: name})
 	sf, def := c.synthDef(ctx, f, n, "define_method "+name, src, synthOpt{Origin: originSource, Pin: true})
 	def.Name = name
-	c.addDef(sf, cls, def, false, scope)
+	switch {
+	case cls == nil:
+		c.addDef(sf, c.classes["Object"], def, false, nil)
+	case vis != nil:
+		c.addDef(sf, cls, def, vis.private || vis.moduleFunction, scope)
+		c.applyVisibility(sf, cls, def, vis, scope)
+	default:
+		c.addDef(sf, cls, def, false, scope)
+	}
 	if c.dmSites == nil {
 		c.dmSites = map[*parser.CallNode]bool{}
 	}
