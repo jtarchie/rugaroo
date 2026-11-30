@@ -2,6 +2,9 @@ package compiler
 
 import (
 	"fmt"
+	"os"
+	"runtime/debug"
+	"slices"
 	"strings"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
@@ -21,14 +24,20 @@ var strSnapOwners = setOf("String", "Symbol", "Integer", "Float", "Regexp", "Mat
 
 var strSnapKernel = setOf("puts", "print", "p", "pp", "warn", "format", "sprintf", "printf", "Integer", "Float", "write", "<<")
 
+// strSnapReads compare or test their argument and keep nothing; equal? is not one: a snapshot has no identity to compare.
+var strSnapReads = setOf("==", "!=", "eql?", "===", "=~", "!~", "is_a?", "kind_of?", "instance_of?", "<=>", "respond_to?")
+
 // strContainerTable are the container methods a mutable String may be an element under (decision NNN, §3.4).
 var strContainerTable = setOf("<<", "push", "unshift", "insert", "[]", "[]=", "first", "last", "fetch", "pop", "shift",
 	"each", "each_with_index", "size", "length", "empty?", "map", "select", "filter", "reject", "count", "sum", "dup",
-	"each_with_object", "any?", "all?", "none?", "store", "each_value", "values", "key?", "concat", "+", "reverse_each",
+	"each_with_object", "any?", "all?", "none?", "store", "each_value", "values", "key?", "keys", "each_key", "each_pair", "concat", "+", "reverse_each",
 	"find", "detect", "clear", "join", "inspect", "to_s", "include?", "index", "==", "freeze", "frozen?", "equal?", "nil?", "at", "dig", "each_index", "delete_at", "slice", "take", "drop", "reverse")
 
 // strErrorf is errorf for a flow the mutable-String rules refuse: marked like a proof error, so no untyped retry hides it.
 func (f *fctx) strErrorf(n parser.Node, format string, args ...any) {
+	if os.Getenv("SBDEBUG") == "2" {
+		fmt.Fprintf(os.Stderr, "SBDEBUG strErrorf "+format+"\n%s\n", append(args, any(debug.Stack()))...)
+	}
 	f.proofErrorf(nil, n, format, args...)
 }
 
@@ -103,6 +112,9 @@ func (f *fctx) strCoerce(n parser.Node, e expr, to Type) (string, bool) {
 	if isNil(e.typ) {
 		return "", false
 	}
+	if f.pass != 2 { // the analysis pass joins what a local is assigned; the emitting pass checks every flavor change
+		return e.code, true
+	}
 	if o, ok := to.(TOpt); ok && isStrBuf(o.Elem) {
 		if isStrBuf(e.typ) {
 			return "Ref[*StrBuf](" + e.code + ")", true
@@ -118,9 +130,6 @@ func (f *fctx) strCoerce(n parser.Node, e expr, to Type) (string, bool) {
 		if f.strSnapOK > 0 && !holdsStrBuf(to) {
 			return f.coerce(n, f.strSnap(e), to), true
 		}
-		if f.pass != 2 && isAny(to) { // the analysis pass types locals untyped first: only the emitting pass decides
-			return "any(nil)", true
-		}
 		if isAny(to) || isUnion(to) {
 			f.strErrorf(n, "a mutable String (appended to through an alias, decision NNN) reaches an untyped value here, which rugaroo does not follow; pass a copy (`.dup`) or annotate the value `#: String`")
 		}
@@ -128,9 +137,6 @@ func (f *fctx) strCoerce(n parser.Node, e expr, to Type) (string, bool) {
 	}
 	if f.strSnapOK > 0 && isAny(to) && (isClass(e.typ, "Array") || isClass(e.typ, "Hash")) {
 		return "", false // printed or inspected: the container is read through rbUnbox, which opens each String to its snapshot
-	}
-	if f.pass != 2 && isAny(to) {
-		return "any(nil)", true
 	}
 	f.strErrorf(n, "mutable String flow not followed: %s -> %s (decision NNN)", e.typ, to)
 	return "", false
@@ -149,8 +155,8 @@ func strArgSnap(m *Method, p Param) bool {
 		owner = owner.metaOf
 	}
 	switch owner.RubyName {
-	case "Kernel", "Object", "IO":
-		return strSnapKernel[m.Name]
+	case "Kernel", "Object", "IO", "BasicObject", "Module", "Class":
+		return strSnapKernel[m.Name] || strSnapReads[m.Name]
 	}
 	return strSnapOwners[owner.RubyName] && m.Name != "initialize" && m.Name != "new"
 }
@@ -159,7 +165,10 @@ func strArgSnap(m *Method, p Param) bool {
 func (f *fctx) strBufCall(n *parser.CallNode, recv expr) expr {
 	args := callArgs(n)
 	if isOpt(recv.typ) {
-		f.strErrorf(n, "%s on a mutable String that may be nil is not supported yet (decision NNN)", n.Name)
+		if n.IsSAFE_NAVIGATION() {
+			f.strErrorf(n, "&.%s on a mutable String that may be nil is not supported yet (decision NNN)", n.Name)
+		}
+		recv = expr{code: fmt.Sprintf("rbStrBufNN(%s, %q)", recv.code, n.Name), typ: TStrBuf{}}
 	}
 	if n.Block != nil {
 		f.strErrorf(n, "undefined method %s for String: the String is appended to through an alias (decision NNN) and may change while %s reads it; iterate over a copy (`.dup`)", n.Name, n.Name)
@@ -308,7 +317,7 @@ func (f *fctx) strContainerCall(n parser.Node, recv expr, name string) {
 	if !f.strOn() || isStrBuf(recv.typ) || !holdsStrBuf(recv.typ) {
 		return
 	}
-	if _, fn := recv.typ.(TFunc); fn {
+	if _, fn := stripOpt(recv.typ).(TFunc); fn {
 		return
 	}
 	k := classOf(stripOpt(recv.typ))
@@ -331,8 +340,8 @@ func (c *Compiler) strParamTypes(m *Method) {
 	}
 	def := m.Node
 	k := strKeyOf(m.File, def)
-	pos, kw := c.strMut.params[k], c.strMut.kw[k]
-	if pos == nil && kw == nil {
+	pos, kw, held := c.strMut.params[k], c.strMut.kw[k], c.strMut.elems[k]
+	if pos == nil && kw == nil && held == nil {
 		return
 	}
 	i := 0
@@ -344,6 +353,9 @@ func (c *Compiler) strParamTypes(m *Method) {
 			hit = kw[p.Name]
 		case !p.Rest && !p.KwRest && !p.Post:
 			hit = pos[i]
+			if tc, ok := p.Type.(TClass); ok && held[i] && tc.C.RubyName == "Array" && len(tc.Args) == 1 && isClass(tc.Args[0], "String") {
+				p.Type, p.Pending, p.Want = TClass{C: tc.C, Args: []Type{TStrBuf{}}}, "", nil // the container's elements are in M: design §2.6 names only parameters that are Strings
+			}
 			i++
 		}
 		if !hit {
@@ -354,4 +366,97 @@ func (c *Compiler) strParamTypes(m *Method) {
 		}
 		p.Type, p.Pending, p.Want, p.Out, p.OutRet = TStrBuf{}, "", nil, false, false
 	}
+}
+
+// strPrintValue is `x = p(buf)`: p prints the snapshot and its value is the String itself (decision NNN, §3.3).
+func (f *fctx) strPrintValue(n *parser.CallNode) (expr, bool) {
+	args := callArgs(n)
+	if n.Receiver != nil || n.Name != "p" && n.Name != "pp" || len(args) != 1 || n.Block != nil || !isStrBuf(f.probeType(args[0], nil)) {
+		return expr{}, false
+	}
+	x := f.genExpr(args[0], nil)
+	t := f.newTmp()
+	f.emit("%s := %s", t, x.code)
+	c, a := *n, *n.Arguments
+	a.Arguments = []parser.Node{&exprNode{Node: args[0], e: expr{code: t + ".str()", typ: f.cls("String")}}}
+	c.Arguments = &a
+	f.emitExprStmt(n, f.genCall0(&c, nil))
+	return expr{code: t, typ: TStrBuf{}, done: true}, true
+}
+
+// strLateArgs: a later argument may append to a mutable String an earlier one passes, and MRI's method reads it after, so the pointer waits in a temporary and its snapshot is taken at the call.
+func (f *fctx) strLateArgs(n *parser.CallNode) *parser.CallNode {
+	args := callArgs(n)
+	reader := n.Receiver == nil && strSnapKernel[n.Name] && f.c.topDefs[n.Name] == nil // its rewrites box arguments themselves: they get the snapshot
+	if len(args) == 0 || !reader && (len(args) < 2 || allPure(args[1:])) {
+		return n
+	}
+	first := -1
+	for i, a := range args {
+		switch a.(type) {
+		case *parser.KeywordHashNode, *parser.SplatNode, *parser.BlockArgumentNode, *exprNode:
+			return n
+		}
+		if first < 0 && isStrBuf(f.probeType(a, nil)) && (reader || i < len(args)-1 && !allPure(args[i+1:])) {
+			first = i
+		}
+	}
+	if first < 0 {
+		return n
+	}
+	pinned := slices.Clone(args)
+	for i := first; i < len(args); i++ {
+		if _, lit := args[i].(*parser.StringNode); lit {
+			continue
+		}
+		x := f.genExpr(args[i], nil)
+		if isVoid(x.typ) || x.lit || x.done && !isStrBuf(x.typ) {
+			pinned[i] = &exprNode{Node: args[i], e: x}
+			continue
+		}
+		t := f.newTmp()
+		f.emit("%s := %s", t, x.code)
+		x = expr{code: t, typ: x.typ}
+		if reader {
+			x = f.strSnap(x)
+		}
+		pinned[i] = &exprNode{Node: args[i], e: x}
+	}
+	c, a := *n, *n.Arguments
+	a.Arguments = pinned
+	c.Arguments = &a
+	return &c
+}
+
+// strIdentity is `x.equal?(buf)` on a receiver that is no mutable String: never the same object (decision NNN, §3.1).
+func (f *fctx) strIdentity(n *parser.CallNode) (expr, bool) {
+	args := callArgs(n)
+	if n.Name != "equal?" || n.Receiver == nil || len(args) != 1 || !isStrBuf(f.probeType(args[0], nil)) {
+		return expr{}, false
+	}
+	r := f.genExpr(n.Receiver, nil)
+	if holdsStrBuf(r.typ) {
+		f.strErrorf(n, "equal? of %s and a mutable String is not supported yet (decision NNN)", r.typ)
+	}
+	x := f.genExpr(args[0], nil)
+	return expr{code: "rbNever(" + x.code + ", " + f.coerce(n.Receiver, r, TAny{}) + ")", typ: f.cls("Boolean")}, true
+}
+
+// strTypeArgs refuses a mutable String where generic code would hash or keep it: only an Array's element or a Hash's value is followed (decision NNN, §2.6).
+func (c *Compiler) strTypeArgs(t TClass) {
+	for i, a := range t.Args {
+		if !holdsStrBuf(a) {
+			continue
+		}
+		if name := t.C.RubyName; name == "Array" || name == "Hash" && i == 1 {
+			continue
+		}
+		panic(compileError{proof: true, msg: fmt.Sprintf("a String appended to through an alias (decision NNN) is held in a %s, where rugaroo does not follow it: only an Array's elements and a Hash's values may be mutable Strings; store a copy (`.dup`)", t)})
+	}
+}
+
+// strKeyParam: p is a Hash method's key, which MRI dups and freezes: the snapshot is that copy (decision NNN, S4).
+func strKeyParam(m *Method, p Param) bool {
+	v, ok := stripOpt(p.Type).(TVar)
+	return ok && v.Name == "K" && m != nil && m.Owner != nil && m.Owner.RubyName == "Hash" && m.File != nil && m.File.isPrelude()
 }

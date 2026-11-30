@@ -101,3 +101,11 @@ func rbNever(_ *StrBuf, _ any) Boolean { return false }
 func rbStrBufID(x *StrBuf) Integer {
 	return Integer(uintptr(unsafe.Pointer(x)) >> 3) //nolint:gosec // an id, never dereferenced
 }
+
+// rbStrBufNN is a nil-able mutable String as a call's receiver: MRI's NoMethodError on nil.
+func rbStrBufNN(x **StrBuf, name string) *StrBuf {
+	if x == nil || *x == nil {
+		panic(rbNoMethod(name, nil, false))
+	}
+	return *x
+}

@@ -22,6 +22,13 @@ func (f *fctx) whyUndefined(n parser.Node, t TClass, recv expr, name string) {
 	if plain := strings.TrimSuffix(name, "!"); t.C.RubyName == "String" && plain != name && t.C.lookup(plain) != nil {
 		f.errorf(n, "undefined method %s for String: Strings are immutable in rugaroo, so assign the result of %s instead (decision 136)", name, plain)
 	}
+	if c, ok := n.(*parser.CallNode); ok && t.C.RubyName == "String" && strAppendFamily[name] && !f.lenient() {
+		r, elem := c.Receiver.(*parser.CallNode)
+		_, local := c.Receiver.(*parser.LocalVariableReadNode)
+		if local || elem && sfElemReads[r.Name] && r.Receiver != nil { // an element, or a nil-able local, appended in place: a seed (decision NNN, §2.2)
+			f.proofErrorf(c.Receiver, n, "undefined method %s for String: Strings are immutable in rugaroo; build a new one (s += x, s = s.sub(...)), write into a StringIO (decision 58), or append to (decision 382) or setbyte (decision 395) a String local nothing else holds", name)
+		}
+	}
 	if t.C.RubyName == "String" && stringMutators[name] {
 		f.errorf(n, "undefined method %s for String: Strings are immutable in rugaroo; build a new one (s += x, s = s.sub(...)), write into a StringIO (decision 58), or append to (decision 382) or setbyte (decision 395) a String local nothing else holds", name)
 	}
@@ -169,10 +176,19 @@ func (f *fctx) genCall(n *parser.CallNode, expected Type) expr {
 
 func (f *fctx) genCall0(n *parser.CallNode, expected Type) expr {
 	defer f.afterCall(n) // after the arguments, which still read narrowed ivars
-	if n.Receiver != nil && f.strOn() {
-		if t := f.probeType(n.Receiver, nil); isStrBuf(stripOpt(t)) {
-			return f.strBufCall(n, f.genExpr(n.Receiver, nil))
+	if f.strOn() {
+		if n.Receiver != nil {
+			if t := f.probeType(n.Receiver, nil); isStrBuf(stripOpt(t)) {
+				return f.strBufCall(n, f.genExpr(n.Receiver, nil))
+			}
 		}
+		if e, ok := f.strPrintValue(n); ok {
+			return e
+		}
+		if e, ok := f.strIdentity(n); ok {
+			return e
+		}
+		n = f.strLateArgs(n)
 	}
 	if e, ok := f.genFusedIndexAssign(n); ok {
 		return e
@@ -350,6 +366,12 @@ func (f *fctx) genMethodCall(n parser.Node, recv expr, name string, args []parse
 
 func (f *fctx) genMethodCall0(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
 	f.strContainerCall(n, recv, name)
+	if isStrBuf(recv.typ) && f.strOn() { // a call that is not written as one (`s += x`, a `when`): a read of the snapshot
+		if strBufDeny[name] || strAppendFamily[name] || strSelfReturns[name] || block != nil {
+			f.strErrorf(n, "%s on a mutable String (decision NNN) is not supported here; call it on a copy (`.dup`)", name)
+		}
+		recv = f.strSnap(recv)
+	}
 	if f.strViewPop > 0 {
 		f.strViewPop--
 		defer func() { f.strViewOK-- }()

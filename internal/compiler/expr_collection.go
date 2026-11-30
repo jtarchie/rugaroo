@@ -334,7 +334,7 @@ func (f *fctx) genHash(n parser.Node, elements []parser.Node, expected Type) exp
 			f.c.unsupported(f.f, el)
 		}
 		mark := f.buf.Len()
-		k := f.genExpr(a.Key, kT)
+		k := f.strSnap(f.genExpr(a.Key, kT)) // a key is MRI's frozen copy (decision NNN, S4)
 		f.pinExprs(mark, done)
 		done = append(done, k)
 		mark = f.buf.Len()

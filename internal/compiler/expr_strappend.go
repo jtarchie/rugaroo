@@ -733,6 +733,8 @@ func (f *fctx) userAppend(n *parser.CallNode) (expr, bool) {
 	}
 	if why := f.appendWhy(lv.Name); why != "" {
 		f.proofErrorf(lv, n, "undefined method %s for String: Strings are immutable in rugaroo, and %s (decision 382)", n.Name, why)
+		v := f.genExpr(lv, nil) // only a collecting compile gets here: the receiver stands in for the refused call
+		return expr{code: v.code, typ: v.typ}, true
 	}
 	_, write, _ := f.stringBangTarget(n, lv)
 	if li := f.localInfo(lv.Name); li != nil {
@@ -848,6 +850,10 @@ func (f *fctx) proofErrorf(recv, n parser.Node, format string, args ...any) {
 	ce.proof = true
 	if recv != nil && !f.f.isPrelude() && !f.c.gemFile(f.f) {
 		ce.seed = strKeyOf(f.f, recv)
+		if f.c.strCollect != nil {
+			*f.c.strCollect = append(*f.c.strCollect, ce.seed)
+			return
+		}
 	}
 	panic(*ce)
 }
@@ -866,6 +872,8 @@ func (f *fctx) userRebind(n *parser.CallNode) (expr, bool) {
 	}
 	if why := f.appendWhy(lv.Name); why != "" {
 		f.proofErrorf(lv, n, "undefined method %s for String: Strings are immutable in rugaroo, and %s (decision 382)", n.Name, why)
+		v := f.genExpr(lv, nil) // only a collecting compile gets here: the receiver stands in for the refused call
+		return expr{code: v.code, typ: v.typ}, true
 	}
 	_, write, _ := f.stringBangTarget(n, lv)
 	if li := f.localInfo(lv.Name); li != nil {

@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 
@@ -25,6 +26,7 @@ type strMutable struct {
 	frozen map[strKey]bool         // those that are frozen literals
 	view   map[strKey]bool         // expressions whose plain String enters a place no append reaches (W2)
 	params map[strKey]map[int]bool // def node -> positional parameter indexes that are *StrBuf
+	elems  map[strKey]map[int]bool // def node -> positional parameters that hold a container of them
 	kw     map[strKey]map[string]bool
 	why    map[strKey]string // per fresh site: the appending place, for the warning
 }
@@ -82,7 +84,7 @@ type strFlow struct {
 	defs    map[string][]*sfDef
 	byNode  map[*parser.DefNode]*sfDef
 	scopes  []*sfScope
-	readAt  map[strKey]int
+	seedAt  map[strKey][]int
 	appends map[int]parser.Node // place -> its first append site
 	appFile map[int]*File
 	dyn     map[string]parser.Node // method names called by send/method(:x)
@@ -109,7 +111,7 @@ func (c *Compiler) strFlowRun(seeds []strKey) {
 	if len(seeds) == 0 {
 		return
 	}
-	s := &strFlow{c: c, defs: map[string][]*sfDef{}, byNode: map[*parser.DefNode]*sfDef{}, readAt: map[strKey]int{},
+	s := &strFlow{c: c, defs: map[string][]*sfDef{}, byNode: map[*parser.DefNode]*sfDef{}, seedAt: map[strKey][]int{},
 		appends: map[int]parser.Node{}, appFile: map[int]*File{}, dyn: map[string]parser.Node{}, threads: map[int]parser.Node{}}
 	s.places = append(s.places, sfPlace{}) // id 0 is no place
 	var files []*File
@@ -133,6 +135,14 @@ func (c *Compiler) strFlowRun(seeds []strKey) {
 		s.stmts(uf.Root.Statements)
 	}
 	c.strMut = s.solve(seeds)
+	if os.Getenv("SBDEBUG") != "" {
+		for _, k := range seeds {
+			fmt.Fprintf(os.Stderr, "SBDEBUG seed %v places %v\n", k, s.seedAt[k])
+		}
+		if c.strMut != nil {
+			fmt.Fprintf(os.Stderr, "SBDEBUG fresh %v\n", c.strMut.fresh)
+		}
+	}
 }
 
 func (s *strFlow) place(p sfPlace) int {
@@ -185,7 +195,7 @@ func (s *strFlow) unify(a, b int, depth int) {
 func (s *strFlow) edge(from []int, to int, n parser.Node) {
 	for _, o := range from {
 		s.edges = append(s.edges, sfEdge{from: o, to: to, file: s.file, node: n})
-		if k := s.places[s.find(o)].kind; k != sfOpaque && k != sfFresh {
+		if k := s.places[s.find(o)].kind; k != sfOpaque {
 			s.unify(s.elemOf(o), s.elemOf(to), 0)
 		}
 	}
@@ -384,6 +394,8 @@ func (s *strFlow) eval(n parser.Node) []int {
 	switch n := n.(type) {
 	case nil:
 		return nil
+	case *parser.NilNode, *parser.IntegerNode, *parser.FloatNode, *parser.SymbolNode, *parser.TrueNode, *parser.FalseNode:
+		return nil // never a String
 	case *parser.StatementsNode:
 		return s.stmts(n)
 	case *parser.ParenthesesNode:
@@ -412,7 +424,7 @@ func (s *strFlow) eval(n parser.Node) []int {
 		return nil
 	case *parser.LocalVariableReadNode:
 		id := s.local(n.Name, n.Depth)
-		s.readAt[strKeyOf(s.file, n)] = id
+		s.seedAt[strKeyOf(s.file, n)] = []int{id}
 		if s.thread > 0 {
 			s.threads[id] = n
 		}
@@ -616,7 +628,13 @@ func (s *strFlow) multi(n *parser.MultiWriteNode) []int {
 
 //nolint:cyclop,gocyclo // one arm per kind of call
 func (s *strFlow) call(n *parser.CallNode) []int {
-	if n.Name == "+@" && sfIsFresh(n) || n.Name == "new" && sfIsFresh(n) && len(callArgs(n)) == 0 {
+	if n.Name == "+@" && sfIsFresh(n) {
+		return s.freshAt(n, false)
+	}
+	if n.Name == "new" && sfIsFresh(n) { // String.new(s) copies s
+		for _, a := range callArgs(n) {
+			s.eval(a)
+		}
 		return s.freshAt(n, false)
 	}
 	var recv []int
@@ -820,6 +838,7 @@ func (s *strFlow) call(n *parser.CallNode) []int {
 		}
 		return arg(len(args) - 1)
 	case sfElemReads[n.Name]:
+		s.seedAt[strKeyOf(s.file, n)] = elems(recv)
 		return elems(recv)
 	case strSelfReturns[n.Name] || n.Name == "tap" || n.Name == "each" || n.Name == "each_with_index" || n.Name == "append_as_bytes" || n.Name == "clear":
 		return recv
@@ -871,7 +890,7 @@ func (s *strFlow) solve(seeds []strKey) *strMutable {
 	why := map[int]int{} // place -> the seed it was reached from
 	var todo []int
 	for _, k := range seeds {
-		if id, ok := s.readAt[k]; ok {
+		for _, id := range s.seedAt[k] {
 			id = s.find(id)
 			todo = append(todo, id)
 			why[id] = id
@@ -925,7 +944,7 @@ func (s *strFlow) solve(seeds []strKey) *strMutable {
 			}
 		}
 	}
-	res := &strMutable{fresh: map[strKey]bool{}, frozen: map[strKey]bool{}, view: map[strKey]bool{}, params: map[strKey]map[int]bool{},
+	res := &strMutable{fresh: map[strKey]bool{}, frozen: map[strKey]bool{}, view: map[strKey]bool{}, params: map[strKey]map[int]bool{}, elems: map[strKey]map[int]bool{},
 		kw: map[strKey]map[string]bool{}, why: map[strKey]string{}}
 	ids := make([]int, 0, len(m))
 	for p := range m {
@@ -983,6 +1002,19 @@ func (s *strFlow) solve(seeds []strKey) *strMutable {
 				res.kw[dk][pl.kwName] = true
 			}
 		case sfRet, sfElem, sfAnon:
+		}
+	}
+	for i := range s.places {
+		pl := s.places[i]
+		if pl.kind != sfLocal || pl.def == nil || pl.param < 0 || s.find(i) != i && s.places[s.find(i)].kind != sfLocal {
+			continue
+		}
+		if e := s.places[s.find(i)].elem; e != 0 && m[s.find(e)] {
+			dk := strKeyOf(pl.def.file, pl.def.node)
+			if res.elems[dk] == nil {
+				res.elems[dk] = map[int]bool{}
+			}
+			res.elems[dk][pl.param] = true
 		}
 	}
 	// W1/W2: what else flows into a place of M comes from a fresh site (built mutable) or is wrapped as a view

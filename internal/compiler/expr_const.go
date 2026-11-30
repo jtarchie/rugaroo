@@ -238,7 +238,7 @@ func (f *fctx) constMissing(n parser.Node) string {
 func (f *fctx) metaOfType(t Type) *Class {
 	switch t := t.(type) {
 	case TStrBuf:
-		panic(strBufUnhandled("metaOfType"))
+		return nil
 	case TClass:
 		if t.C.metaOf != nil {
 			return t.C

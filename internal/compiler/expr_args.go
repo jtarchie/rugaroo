@@ -79,6 +79,9 @@ func (f *fctx) genArgs(n parser.Node, m *Method, env map[string]Type, args []par
 	posts := 0
 	take := func(p Param, i int) {
 		an, a := f.argAt(n, p, env, args, exprs, i, codes)
+		if isStrBuf(stripOpt(a.typ)) && (strArgSnap(m, p) || strKeyParam(m, p)) {
+			a = f.strSnap(a)
+		}
 		f.noteUse(p, an, a.typ)
 		f.noteRecUse(p, an, a.typ)
 		f.noteWideningUse(m, p, an, a.typ)
@@ -88,9 +91,7 @@ func (f *fctx) genArgs(n parser.Node, m *Method, env map[string]Type, args []par
 		prev := f.nilArg
 		f.nilArg = nilCall{m: call.m, recv: call.recv, param: p.Type}
 		defer func() { f.nilArg = prev }()
-		if isStrBuf(stripOpt(a.typ)) && strArgSnap(m, p) {
-			a = f.strSnap(a)
-		} else if holdsStrBuf(a.typ) && strArgSnap(m, p) {
+		if holdsStrBuf(a.typ) && strArgSnap(m, p) {
 			f.strSnapOK++
 			defer func() { f.strSnapOK-- }()
 		}

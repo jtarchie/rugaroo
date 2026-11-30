@@ -151,6 +151,11 @@ func (c *Compiler) emitBoxes() {
 		c.w("\tcase %s:\n\t\tif v == nil {\n\t\t\treturn nil\n\t\t}\n", b)
 	}
 	if c.strMut != nil { // a mutable String inside generic code is read as its snapshot (decision NNN, §3.1)
+		for b := range all {
+			if strings.HasSuffix(b, "*StrBuf") {
+				all[b] = true // its box opens to the pointer, which the arm above then reads
+			}
+		}
 		c.w("\tcase *StrBuf:\n\t\tif v == nil {\n\t\t\treturn nil\n\t\t}\n\t\treturn v.str()\n")
 	}
 	for _, b := range unbox {

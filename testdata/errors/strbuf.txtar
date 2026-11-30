@@ -1,0 +1,185 @@
+Flows of a String appended to through an alias that rugaroo does not follow stay compile errors (decision NNN, spike): each fails closed.
+-- strbuf_thread.rb --
+# error: but it is shared with a block that may run on another thread
+s = +"a"
+t = s
+th = Thread.new { s << "b" }
+th.join
+p t
+-- strbuf_from_opaque.rb --
+# error: a mutable String (appended to through an alias, decision NNN) reaches an untyped value here, which rugaroo
+s = ARGV.first || +"x"
+t = s
+s << "y"
+p t
+-- strbuf_opaque_into_container.rb --
+# error: a mutable String (appended to through an alias, decision NNN) reaches an untyped value here, which rugaroo
+rows = []
+rows << (ARGV[0] || "dflt")
+rows.each { |r| r << "!" }
+puts rows[0]
+-- strbuf_untyped_val.rb --
+# error: mutable String flow not followed: [Integer, String!] -> untyped (decision NNN)
+s = +"a"
+t = s
+x = [1, s]
+s << "b"
+p x
+p t
+-- strbuf_untyped_param.rb --
+# error: show's parameter x is a Integer | String, and a String appended to through an alias reaches it (decision
+def show(x)
+  p x
+end
+s = +"a"
+t = s
+show(1)
+show(s)
+s << "b"
+show(t)
+-- strbuf_send_append.rb --
+# error: undefined method send for String: the String is appended to through an alias (decision NNN), and send keeps
+s = +"a"
+t = s
+s.send(:<<, "b")
+t.public_send(:concat, "c")
+p s, t
+-- strbuf_container_sort.rb --
+# error: undefined method sort for Array: its Strings are appended to through an alias (decision NNN), and mutable
+rows = [+"b", +"a"]
+rows.each { |r| r << "!" }
+puts rows.sort.first, rows.uniq.size, rows.min, rows.max
+-- strbuf_set_member.rb --
+# error: a String appended to through an alias (decision NNN) is held in a Set[String!], where rugaroo does not follow
+require "set"
+buf = +"a"
+t = buf
+s = Set.new
+s << buf
+buf << "x"
+p s.include?("a"), s.include?("ax"), s.size, t
+-- strbuf_iter_append.rb --
+# error: undefined method each_char for String: the String is appended to through an alias (decision NNN) and may
+s = +"abc"
+t = s
+n = 0
+s.each_char { |c| t << c if (n += 1) < 3 }
+p s
+-- strbuf_tap_then.rb --
+# error: undefined method tap for String: the String is appended to through an alias (decision NNN) and may change
+s = +"a"
+t = s.tap { |x| x << "b" }
+u = s.then { |x| x }
+s << "c"
+p t, u
+-- strbuf_self_return_clamp.rb --
+# error: undefined method clamp for String: the String is appended to through an alias (decision NNN), and clamp keeps
+s = +"b"
+t = s
+u = s.clamp("a", "c")
+s << "x"
+p t, u
+-- strbuf_kernel_string.rb --
+# error: a mutable String (appended to through an alias, decision NNN) reaches an untyped value here, which rugaroo
+s = +"a"
+t = String(s)
+u = Array(s)
+s << "b"
+p t, u
+-- strbuf_stringio.rb --
+# error: mutable String flow not followed: a String appended to through an alias (decision NNN) reaches a String here
+require "stringio"
+s = +"a"
+t = s
+io = StringIO.new(s)
+io.write("ZZ")
+s << "b"
+p t, io.string
+-- strbuf_exception_msg.rb --
+# error: raise needs an exception class, a String, or an exception object (got String!)
+s = +"msg"
+t = s
+begin
+  raise s
+rescue => e
+  s << "!"
+  p e.message, t
+end
+-- strbuf_annotated_sig.rb --
+# error: mutable String flow not followed: a String appended to through an alias (decision NNN) reaches a String here
+# @rbs buf: String
+# @rbs return: String
+def mark(buf)
+  buf << "!"
+  buf
+end
+a = +"a"
+b = a
+c = mark(a)
+c << "?"
+p a, b, c
+-- strbuf_block_yield.rb --
+# error: mutable String flow not followed: a String appended to through an alias (decision NNN) reaches a String here
+def each_buf(a, b)
+  yield a
+  yield b
+end
+x = +"x"
+y = +"y"
+each_buf(x, y) { |s| s << "!" }
+p x, y
+-- strbuf_method_keep_ivar.rb --
+# error: mutable String flow not followed: a String appended to through an alias (decision NNN) reaches a String here
+class Box
+  attr_reader :v
+  def initialize(v)
+    @v = v
+  end
+end
+s = +"a"
+t = s
+b = Box.new(s)
+s << "b"
+p b.v, t
+-- strbuf_range_of_bufs.rb --
+# error: branches have incompatible types String! and String
+a = +"a"
+b = a
+r = (a..(+"c"))
+a << "a"
+p r.first, b
+-- strbuf_gsub_block_append.rb --
+# error: undefined method gsub for String: the String is appended to through an alias (decision NNN) and may change
+s = +"aXa"
+t = s
+r = s.gsub(/a/) { s << "y"; "b" }
+p r, t
+-- strbuf_method_splat.rb --
+# error: so rugaroo shares it as a mutable String (decision NNN), but it may hold the String from `*bufs`
+def app(*bufs)
+  bufs.each { |b| b << "!" }
+end
+a = +"a"
+b = +"b"
+app(a, b)
+p a, b
+-- strbuf_inject.rb --
+# error: so rugaroo shares it as a mutable String (decision NNN), but it may hold the String from `acc`
+words = %w[a b c]
+out = words.inject(+"") { |acc, w| acc << w }
+t = out
+out << "!"
+p t
+-- strbuf_closure_lambda_arg.rb --
+# error: so rugaroo shares it as a mutable String (decision NNN), but it may hold the String from `x`
+add = ->(x) { x << "b" }
+s = +"a"
+t = s
+add.call(s)
+p s, t
+-- strbuf_hash_default_shared.rb --
+# error: undefined method << for String: Strings are immutable in rugaroo; build a new one (s += x, s = s.sub(...)),
+h = Hash.new(+"")
+h[:a] << "x"
+h[:b] << "y"
+puts h[:c]

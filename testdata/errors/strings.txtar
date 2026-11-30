@@ -51,14 +51,14 @@ s = "abc"
 s.upcase!
 puts s
 -- shovel.rb --
-# error: main.rb:5: undefined method << for String: Strings are immutable in rugaroo, and `s` is stored or passed on line 4 before its last append (decision 382)
+# warning: is a mutable String (*StrBuf)
 # rbs_inline: enabled
 s = +"abc"
 t = s
 s << "d"
 puts t
 -- shovel_param.rb --
-# error: main.rb:5: grow appends to `s`: Strings are immutable in rugaroo, and the value of grow (`s` itself) is stored or passed on line 5 before its last append (decision 405)
+# warning: is a mutable String (*StrBuf)
 # rbs_inline: enabled
 def grow(s) = s << "xyz"
 s = +"abc"
@@ -66,7 +66,7 @@ t = grow(s)
 s << "1"
 puts t
 -- out_param_returned_kept.rb --
-# error: main.rb:5: undefined method << for String: Strings are immutable in rugaroo, and the value of grow (`s` itself) is stored or passed on line 6, while the caller's String it appends to is still in use (decision 405)
+# error: mutable String flow not followed
 # rbs_inline: enabled
 def grow(s) = s << "xyz"
 def keep(s)
@@ -77,7 +77,7 @@ end
 s = +"abc"
 keep(s)
 -- shovel_passed.rb --
-# error: `s` is passed to keep on line 8 before its last append
+# error: mutable String flow not followed
 # rbs_inline: enabled
 $kept = [] #: Array[String]
 #: (String) -> void
@@ -89,7 +89,7 @@ s = +"a"
 end
 p $kept
 -- shovel_loop_store.rb --
-# error: `s` is passed to << on line 7 before its last append
+# error: mutable String flow not followed
 # rbs_inline: enabled
 rows = [] #: Array[String]
 s = +""
@@ -99,21 +99,21 @@ s = +""
 end
 p rows
 -- shovel_lambda.rb --
-# error: `s` is appended to inside a block that may run after its call returns
+# warning: is a mutable String (*StrBuf)
 # rbs_inline: enabled
 s = +"a"
 add = -> { s << "b" }
 add.call
 puts s
 -- shovel_thread.rb --
-# error: `s` is captured by a block that may run after its call returns on line 4 before its last append
+# error: it is shared with a block that may run on another thread
 # rbs_inline: enabled
 s = +"a"
 t = Thread.new { puts s }
 s << "b"
 t.join
 -- shovel_retry.rb --
-# error: `s` is passed to keep on line 10 before its last append
+# warning: is a mutable String (*StrBuf)
 # rbs_inline: enabled
 #: (String) -> void
 def keep(x) = puts(x)
@@ -126,27 +126,27 @@ rescue RuntimeError
   retry
 end
 -- shovel_not_fresh.rb --
-# error: `s` is assigned a String that something else may hold (line 3)
+# error: reaches an untyped value here, which rugaroo does not follow
 # rbs_inline: enabled
 s = ARGV.first || +"x"
 s << "y"
 puts s
 -- shovel_freeze.rb --
-# error: `s.freeze` may keep, return or change the String on line 4 before its last append
+# warning: is a mutable String (*StrBuf)
 # rbs_inline: enabled
 s = +"a"
 s.freeze
 s << "b"
 puts s
 -- shovel_value.rb --
-# error: the value of `s <<` (the String itself) is stored or passed on line 4 before its last append
+# warning: is a mutable String (*StrBuf)
 # rbs_inline: enabled
 s = +"a"
 t = (s << "b")
 s << "c"
 puts t
 -- shovel_element.rb --
-# error: main.rb:4: undefined method << for String: Strings are immutable in rugaroo, and `r` is a block parameter, so the String it was given (an Array element, say) would not see the append
+# warning: is a mutable String (*StrBuf)
 # rbs_inline: enabled
 rows = [+"a", +"b"]
 rows.each { |r| r << "\n" }
@@ -300,7 +300,7 @@ Object.puts "x"
 # rbs_inline: enabled
 puts :abc.encoding
 -- string_shovel.rb --
-# error: main.rb:4: undefined method << for String: Strings are immutable in rugaroo
+# warning: is a mutable String (*StrBuf)
 s = +"ab"
 a = [s]
 s << "c"
@@ -321,7 +321,7 @@ module V
 end
 V.into(+"a")
 -- out_param_stored.rb --
-# error: main.rb:5: undefined method << for String: Strings are immutable in rugaroo, and `io` is stored or passed on line 6, while the caller's String it appends to is still in use (decision 405)
+# error: decision NNN
 module V
   #: (String) -> nil
   def self.into(io)

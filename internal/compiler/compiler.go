@@ -91,6 +91,7 @@ type Compiler struct {
 	userFiles             []*File           // in load order
 	strMut                *strMutable       // the mutable Strings this compile's alias analysis chose, or nil (decision NNN)
 	strLitBufs            map[strKey]string // a frozen literal built as a *StrBuf: its package variable
+	strCollect            *[]strKey         // non-nil: a refused append records its receiver and the compile goes on
 	loadCode              map[*File]string  // a required file's top level, generated, for the loadFile that splices it
 	required              map[*File]bool    // user files require_relative loaded: they run where required, not as a top level of their own
 	stmtFile              map[parser.Node]*File
@@ -476,6 +477,7 @@ type options struct {
 	whyReport    string                   // RUGAROO_UNTYPED_REPORT: the last compile's report (emitUntypedReport)
 	droppedLazy  map[string]bool          // lazy autoload files that did not compile: left out (collectLazy)
 	strSeeds     []strKey                 // receivers whose append an earlier compile refused: the alias analysis starts from them (decision NNN)
+	strCollect   *[]strKey                // non-nil: this compile records every refused receiver and goes on
 }
 
 // ErrInternal marks an error that is a compiler bug (a panic that was neither a compile error nor an inference request), not a fault in the user's program.
@@ -506,25 +508,48 @@ type SkippedTest struct {
 }
 
 func compileFresh(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
-	for {
+	for retries := 0; ; retries++ {
 		out, err := compileFreshOnce(ctx, preludeFS, sources, opts)
 		var ce compileError
-		if !errors.As(err, &ce) || !ce.proof || ce.seed.file == "" || slices.Contains(opts.strSeeds, ce.seed) || len(opts.strSeeds) >= maxStrSeeds {
+		if os.Getenv("SBDEBUG") != "" && errors.As(err, &ce) {
+			fmt.Fprintf(os.Stderr, "SBDEBUG retry %d: proof=%v seed=%v known=%v: %s\n", retries, ce.proof, ce.seed, slices.Contains(opts.strSeeds, ce.seed), ce.msg)
+		}
+		if !errors.As(err, &ce) || !ce.proof || ce.seed.file == "" || slices.Contains(opts.strSeeds, ce.seed) || retries >= maxStrRetries {
 			return out, err
 		}
 		if opts.env.Timing {
 			fmt.Fprintf(os.Stderr, "rugaroo: mutable Strings: compiling again from the append refused at %s:%d\n", ce.seed.file, ce.seed.off)
 		}
 		opts.strSeeds = append(opts.strSeeds, ce.seed)
-		if opts.seed == nil {
-			opts.infer = nil
+		opts.strReset()
+		if retries >= 1 { // a second refusal: one compile that records every refused receiver, not one compile each (decision NNN, §2.1)
+			var found []strKey
+			opts.strCollect = &found
+			_, cerr := compileFreshOnce(ctx, preludeFS, sources, opts)
+			if os.Getenv("SBDEBUG") != "" {
+				fmt.Fprintf(os.Stderr, "SBDEBUG collect: %d seeds, ended with %v\n", len(found), cerr)
+			}
+			opts.strCollect = nil
+			for _, k := range found {
+				if !slices.Contains(opts.strSeeds, k) {
+					opts.strSeeds = append(opts.strSeeds, k)
+				}
+			}
+			opts.strReset()
 		}
-		opts.warnings, opts.skipped, opts.goFuncs, opts.refineIn, opts.refineOut = nil, nil, nil, nil, nil
 	}
 }
 
-// maxStrSeeds bounds the compiles one program's refused appends may cost: each adds the receiver of one refusal.
-const maxStrSeeds = 16
+// strReset drops what a failed compile left in opts before the mutable-String retry.
+func (o *options) strReset() {
+	if o.seed == nil {
+		o.infer = nil
+	}
+	o.warnings, o.skipped, o.goFuncs, o.refineIn, o.refineOut = nil, nil, nil, nil, nil
+}
+
+// maxStrRetries bounds the compiles a program's refused appends may cost.
+const maxStrRetries = 8
 
 func compileFreshOnce(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
 	for range maxInstanceRestarts {
@@ -974,6 +999,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	}
 	c.makeInstances(&opts.instances, opts.instAt)
 	c.nameGo()
+	c.strCollect = opts.strCollect
 	c.strFlowRun(opts.strSeeds)
 	c.link(ctx)
 	c.checkAbstractIncludes()

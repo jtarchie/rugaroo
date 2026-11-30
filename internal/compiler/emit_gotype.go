@@ -62,6 +62,9 @@ func (c *Compiler) goType(t Type) string {
 		case cls.GoType != "":
 			name := cls.Name
 			if len(t.Args) > 0 {
+				if c.strMut != nil {
+					c.strTypeArgs(t)
+				}
 				name += "[" + c.goTypes(t.Args) + "]"
 				c.noteArgBoxes(t.Args)
 				c.noteMarshal(t)
