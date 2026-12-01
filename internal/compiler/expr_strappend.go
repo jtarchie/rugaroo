@@ -787,6 +787,8 @@ func (f *fctx) userAppend(n *parser.CallNode) (expr, bool) {
 	if li := f.localInfo(lv.Name); li != nil {
 		li.appended = true
 	}
+	f.strNoteAll(lv)
+	f.strCheckAppend(lv, "rbStrAppend")
 	str := f.cls("String")
 	buf := f.appendBufRef(lv.Name)
 	for i := len(links) - 1; i >= 0; i-- {

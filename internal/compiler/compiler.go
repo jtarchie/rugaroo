@@ -90,6 +90,7 @@ type Compiler struct {
 	mainFile              *File                             // the first user file: $0, and the generated header
 	userFiles             []*File                           // in load order
 	strMut                *strMutable                       // the mutable Strings this compile's alias analysis chose, or nil (decision NNN)
+	strCheck              *strCheckState                    // RUGAROO_STRBUF_CHECK: what the emitting pass did with them
 	strLitBufs            map[strKey]string                 // a frozen literal built as a *StrBuf: its package variable
 	strUses               map[*Method]map[string]strVerdict // the walk's answer per library method and parameter (decision NNN, §3.2)
 	strByName             map[string][]*Method              // every method by name, for the overrides of a walked callee
@@ -524,7 +525,8 @@ func compileFresh(ctx context.Context, preludeFS fs.FS, sources []Source, opts *
 	for attempt := range 2 {
 		var ce compileError
 		refused := errors.As(err, &ce) && ce.proof && ce.seed.file != ""
-		if !refused && !opts.strDoomed {
+		all := err == nil && loadEnv().StrbufAll && slices.ContainsFunc(seen, func(k strKey) bool { return !slices.Contains(opts.strSeeds, k) })
+		if !refused && !opts.strDoomed && !all {
 			return out, err
 		}
 		added := false
@@ -1006,6 +1008,9 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.nameGo()
 	c.strSeen, c.strCollecting = opts.strSeen, opts.strCollecting
 	c.strFlowRun(opts.strSeeds)
+	if c.env.StrbufCheck != "" && c.strMut != nil {
+		c.strCheck = &strCheckState{wrapped: map[strKey]bool{}, cuts: map[string]int{}}
+	}
 	c.link(ctx)
 	c.checkAbstractIncludes()
 	c.guardConsts() // before any body is typed: defined?(X) on a guarded constant is String?
@@ -1034,6 +1039,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.codegen = newCodegenCheck(c.env)
 	c.emitProgram()
 	c.strReport()
+	c.strCheckReport()
 	opts.goFuncs = c.goFuncs
 	if len(c.kept) > 0 {
 		c.errorf(nil, nil, "%d errors:\n%s", len(c.kept), strings.Join(c.kept, "\n"))

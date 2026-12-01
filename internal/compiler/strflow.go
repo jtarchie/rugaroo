@@ -36,6 +36,8 @@ type strMutable struct {
 	why    map[strKey]string // per fresh site: the appending place, for the warning
 	ivars  map[string]bool   // "Owner#@name" of each instance variable that holds one, Owner its last name segment
 	ivElem map[string]bool   // "Owner#@name" of each instance variable whose container's elements are mutable Strings
+	nodes  map[strKey]bool   // every node the walk keyed whose place is in the class (the check mode's)
+	places []strCheckPlace   // the class, for the check mode's report
 }
 
 type sfKind uint8
@@ -1642,6 +1644,9 @@ func (s *strFlow) solve(seeds []strKey) *strMutable {
 		s.check(res, p, why)
 	}
 	s.heldParams(res, m)
+	if s.c.env.StrbufCheck != "" {
+		s.checkPlaces(res, m, ids, why)
+	}
 	for k, id := range s.ivars {
 		if e := s.places[s.find(id)].elem; e != 0 && m[s.find(e)] {
 			o, name, _ := strings.Cut(k, "#")
@@ -1814,5 +1819,32 @@ func (s *strFlow) printPath(p int) {
 			return
 		}
 		p = q
+	}
+}
+
+// checkPlaces keeps the class for RUGAROO_STRBUF_CHECK: its places and every node keyed to one.
+func (s *strFlow) checkPlaces(res *strMutable, m map[int]bool, ids []int, why map[int]int) {
+	res.nodes = map[strKey]bool{}
+	for k, ps := range s.seedAt {
+		if slices.ContainsFunc(ps, func(p int) bool { return m[s.find(p)] }) {
+			res.nodes[k] = true
+		}
+	}
+	for _, p := range ids {
+		pl := s.places[p]
+		cp := strCheckPlace{kind: pl.kind, name: pl.name, why: s.seedName(p, why), param: pl.param, owner: pl.owner}
+		if pl.node != nil && pl.file != nil {
+			cp.at = fmt.Sprintf("%s:%d", pl.file.Name, pl.file.line(pl.node.GetLocation().StartOffset))
+			cp.key = strKeyOf(pl.file, pl.node)
+		}
+		switch {
+		case pl.def != nil && pl.def.node != nil:
+			cp.key = strKeyOf(pl.def.file, pl.def.node)
+		case pl.kind == sfRet:
+			if d, ok := pl.node.(*parser.DefNode); ok {
+				cp.key = strKeyOf(pl.file, d)
+			}
+		}
+		res.places = append(res.places, cp)
 	}
 }
