@@ -136,7 +136,7 @@ loops) plus a few small applications (a template engine, a CSV pipeline, a
 Lisp). Neither compiler was tuned against the other's suite, so this is the
 away game for rugaroo, as `benchmarks/` is for spinel.
 
-Build status re-checked on 2026-11-30 at commit f671803d (decisions 537-539; 3, 355 and 404 amended), spinel `14f3ade5`, all 74 programs: under `--nil-check=runtime` rugaroo builds 69 and each prints what spinel's `.expected` holds (50 by default). New since the table: `bm_micro_lisp` (mutual recursion, decision 355) at 0.007s against spinel's 0.005s and MRI's 0.049s, and `bm_stark_field` builds again (decision 526 refused it on 2026-11-29; decision 537) at 0.12s against 0.10s, as in the table; median of 5. `bm_fannkuch` now finishes. Later that day at commit bd052375 (decisions 540-542): 71 build under `--nil-check=runtime` (52 by default), adding `bm_send_bmethod` (a literal `define_method` is a def, decision 540) and `bm_throw` (a block's `return`, decision 541); with `--union-check=runtime` too (decision 542), `bm_tree_walker_frames` builds, so 72. The two it does not build: `bm_csv_build` and `bm_template_render` (a String appended through an Array element, an ivar or an attribute; decision 58). The three new ones were timed later that day on an idle machine (load 2.4 before, 3.0 after; median of 5; this Ruby has no YJIT): `bm_send_bmethod` 0.008s against spinel's 0.005s and MRI's 0.26s, `bm_throw` 0.010s against 0.005s and 0.26s, `bm_tree_walker_frames` 0.030s against 0.042s and 0.38s (rugaroo ahead of spinel). Their rugaroo cells below come from that run; the rest of the table is not re-timed.
+Build status re-checked on 2026-11-30 at commit f671803d (decisions 537-539; 3, 355 and 404 amended), spinel `14f3ade5`, all 74 programs: under `--nil-check=runtime` rugaroo builds 69 and each prints what spinel's `.expected` holds (50 by default). New since the table: `bm_micro_lisp` (mutual recursion, decision 355) at 0.007s against spinel's 0.005s and MRI's 0.049s, and `bm_stark_field` builds again (decision 526 refused it on 2026-11-29; decision 537) at 0.12s against 0.10s, as in the table; median of 5. `bm_fannkuch` now finishes. Later that day at commit bd052375 (decisions 540-542): 71 build under `--nil-check=runtime` (52 by default), adding `bm_send_bmethod` (a literal `define_method` is a def, decision 540) and `bm_throw` (a block's `return`, decision 541); with `--union-check=runtime` too (decision 542), `bm_tree_walker_frames` builds, so 72. At commit f9f964f4 (decision 543, mutable Strings) `bm_csv_build` and `bm_template_render` build in every mode, a String appended through an Array element, an ivar or an attribute now being a `*StrBuf`: 54 by default, 73 under `--nil-check=runtime`, all 74 with `--union-check=runtime` too. Timed on an idle machine (load 2.9 before, 2.5 after; median of 5): `bm_csv_build` 0.20s against spinel's 0.32s and MRI's 1.78s, `bm_template_render` 0.16s against 0.29s and 1.26s (both ahead of spinel). The three new ones were timed later that day on an idle machine (load 2.4 before, 3.0 after; median of 5; this Ruby has no YJIT): `bm_send_bmethod` 0.008s against spinel's 0.005s and MRI's 0.26s, `bm_throw` 0.010s against 0.005s and 0.26s, `bm_tree_walker_frames` 0.030s against 0.042s and 0.38s (rugaroo ahead of spinel). Their rugaroo cells below come from that run; the rest of the table is not re-timed.
 
 Re-measured on 2026-11-22 at commit 84f7e1d0 (decisions 470-489) with spinel rebuilt from its head that day (`14f3ade5`), every program under `--nil-check=runtime` (bm_fannkuch left out: it does not end there), median of 5 runs:
 rugaroo builds 67 of the 73 programs, spinel all of them; on the 67 both ran, MRI 104.9s, rugaroo 5.32s (19.7x MRI),
@@ -164,7 +164,7 @@ rugaroo with `--nil-check=runtime` (decision 393, below; 47 of them also build b
 | bm_attr_accessor | 1.60s | 1.71s | 0.057s | 0.053s |
 | bm_bigint_fib | 0.057s | 0.064s | 0.007s | 0.005s |
 | bm_binary_trees | 0.081s | 0.069s | 0.009s | 0.008s |
-| bm_csv_build | 1.92s | 1.72s | - | 0.35s |
+| bm_csv_build | 1.92s | 1.72s | 0.20s | 0.35s |
 | bm_csv_process | 0.81s | 0.70s | 0.16s | 0.21s |
 | bm_fasta | 0.059s | 0.061s | 0.007s | 0.005s |
 | bm_fib | 0.60s | 0.15s | 0.031s | 0.029s |
@@ -226,7 +226,7 @@ rugaroo with `--nil-check=runtime` (decision 393, below; 47 of them also build b
 | bm_tak | 0.56s | 0.15s | 0.032s | 0.027s |
 | bm_tarai | 0.45s | 0.12s | 0.027s | 0.022s |
 | bm_template | 0.92s | 0.72s | 0.034s | 0.11s |
-| bm_template_render | 1.39s | 1.18s | - | 0.29s |
+| bm_template_render | 1.39s | 1.18s | 0.16s | 0.29s |
 | bm_threaded_render | 6.47s | 5.97s | 0.56s | 0.50s |
 | bm_throw | 0.29s | 0.24s | 0.010s | 0.006s |
 | bm_tree_walker | 2.13s | 0.47s | 0.084s | 0.17s |
@@ -287,12 +287,11 @@ includes the 8 programs rugaroo does not build.
   `bm_partial_sums` (2.6-2.8x: Go's pure-Go `math.Sin`/`Cos` on arm64).
 - Rows under 10 ms are mostly process start-up for both binaries.
 
-Why 22 do not compile by default on 2026-11-30, by the first error each reports (19 of them build with `--nil-check=runtime`, and tree_walker_frames with `--union-check=runtime` added):
+Why 20 do not compile by default on 2026-11-30 (after decision 543), by the first error each reports (19 of them build with `--nil-check=runtime`, and tree_walker_frames with `--union-check=runtime` added):
 
 | cause | programs | |
 |---|---:|---|
 | a possibly-nil value used as non-nil (`Array#[]`, `Hash#[]` (decision 5) and friends return `T?`; #129) | 19 | fannkuch, fasta, handle_read_loop, handle_readonly_param, histogram, huffman, jekyll_lite, json_parse, matmul, nqueens, reader_index, ruby_xor, sinatra_mini, spectral_norm, stark_field, str_readonly_param, sudoku, template, tree_walker |
-| `String#<<` on a String an Array element, ivar or attribute also holds (decision 58; #128) | 2 | csv_build, template_render |
 | a method a member of a union lacks (`+` on `Boolean \| Integer`; decision 150; `--union-check=runtime` raises instead, decision 542) | 1 | tree_walker_frames |
 
 spinel compiles and runs all 73. The nil row is the design choice that costs
