@@ -53,8 +53,8 @@ func (f *fctx) genArgs(n parser.Node, m *Method, env map[string]Type, args []par
 	if hasRest {
 		expected++
 	}
-	if exprs == nil && hasRest {
-		args = f.splatOverRest(m, args)
+	if exprs == nil {
+		args = f.rewriteSplats(m, args, hasRest)
 		nargs = len(args)
 	}
 	splatTmp, splatAt, splatElem := f.splatArgs(m, args, exprs != nil || hasRest, npos)
@@ -210,6 +210,60 @@ func (f *fctx) splatOverRest(m *Method, args []parser.Node) []parser.Node {
 	}
 	rest := expr{code: fmt.Sprintf("rbMidSplat(%s, %d, 0)", tmp, pre-before), typ: tc}
 	return append(out, &parser.SplatNode{Location: sp.Location, Expression: &exprNode{Node: sp.Expression, e: rest}})
+}
+
+// rewriteSplats is splatOverRest into a *rest, else kwSplatAsPositional.
+func (f *fctx) rewriteSplats(m *Method, args []parser.Node, hasRest bool) []parser.Node {
+	if hasRest {
+		return f.splatOverRest(m, args)
+	}
+	return f.kwSplatAsPositional(m, args)
+}
+
+// kwSplatAsPositional is a trailing `**h` (only splats) into a method without keyword parameters (decision 544): MRI
+// passes nothing for an empty h and h as one positional Hash otherwise, so it becomes a splat of rbKwArgs(h), whose
+// arity and types splatArgs checks at run time.
+func (f *fctx) kwSplatAsPositional(m *Method, args []parser.Node) []parser.Node {
+	if len(args) == 0 || m.hasKeywords() || m.postCount() != 0 || slices.ContainsFunc(args, isSplat) {
+		return args
+	}
+	kh, ok := args[len(args)-1].(*parser.KeywordHashNode)
+	if !ok || len(kh.Elements) == 0 || slices.ContainsFunc(kh.Elements, func(el parser.Node) bool { _, ok := el.(*parser.AssocSplatNode); return !ok }) {
+		return args
+	}
+	if p, ok := kwSplatParam(m, len(args)-1); ok && (mentionsVar(p.Type) || p.Default == nil && takesHash(p.Type)) {
+		// A generic parameter binds its type variables from the Hash's static type, and a required Hash or untyped
+		// one took the Hash as it is before decision 544: both keep the static Hash.
+		return args
+	}
+	h := f.genHash(kh, kh.Elements, nil)
+	code := "&Array[any]{s: rbKwArgs(" + f.coerce(kh, h, TAny{}) + ")}"
+	arr := expr{code: code, typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
+	out := slices.Clone(args[:len(args)-1])
+	return append(out, &parser.SplatNode{Location: kh.Location, Expression: &exprNode{Node: kh, e: arr}})
+}
+
+// kwSplatParam is m's i-th positional parameter, if it has one.
+func kwSplatParam(m *Method, i int) (Param, bool) {
+	for _, p := range m.Params {
+		if p.Keyword || p.Rest {
+			continue
+		}
+		if i == 0 {
+			return p, true
+		}
+		i--
+	}
+	return Param{}, false
+}
+
+// takesHash is a parameter type a Hash argument passes to as it is: untyped, or a Hash.
+func takesHash(t Type) bool {
+	if _, ok := t.(TAny); ok {
+		return true
+	}
+	c, ok := stripOpt(t).(TClass)
+	return ok && c.C != nil && c.C.RubyName == "Hash"
 }
 
 // splatArgs is `f(a, *xs)` into positional parameters (decision 184): xs's length is known only at run time, so the
