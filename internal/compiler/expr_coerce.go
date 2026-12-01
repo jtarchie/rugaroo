@@ -47,6 +47,8 @@ func (f *fctx) goTypeGuard(n parser.Node, e expr, to Type) string {
 		return e.code
 	}
 	switch t := to.(type) {
+	case TStrBuf: // code X: only strCoerce changes a flavor
+		f.strErrorf(n, "mutable String flow not followed: %s -> %s (decision NNN)", e.typ, to)
 	case TVar:
 		if st, ok := f.selfType.(TVar); t.Name == "Self" && ok && st.Name == "Self" { // only inside a generic method body
 			return "any(" + e.code + ").(Self)"
@@ -93,6 +95,9 @@ func (f *fctx) coerce0(n parser.Node, e expr, to Type) string {
 	if typeEq(e.typ, to) {
 		return e.code
 	}
+	if code, ok := f.strCoerceIf(n, e, to); ok {
+		return code
+	}
 	f.checkProcShape(n, e, to)
 	if e.view != "" && isAny(to) {
 		return e.view // the value itself, not a converted copy
@@ -124,24 +129,31 @@ func (f *fctx) coerce0(n parser.Node, e expr, to Type) string {
 	case TVar:
 		return f.coerceToVar(n, e, to)
 	case TTuple:
-		if isAny(e.typ) || isClass(e.typ, "Array") { // `T.cast(pair, [A, B])`: an Array (or untyped holding one) as a tuple (rbAs, decision 22)
-			return f.noteConv(n, fmt.Sprintf("rbAs[%s](%s, %q)", f.c.goType(to), f.coerceToAny(e), to.String()))
-		}
-		if from, ok := e.typ.(TTuple); ok && len(from.Elems) == len(to.Elems) && f.c.goType(from) != f.c.goType(to) {
-			// `T.cast(pair, [T::Array[Formula], ...])` of a `[Array[Formula | Keg], ...]`: each element converts
-			t := f.newTmp()
-			f.emit("%s := %s", t, e.code)
-			codes := make([]string, len(to.Elems))
-			for i := range to.Elems {
-				el := expr{code: fmt.Sprintf("%s.F%d", t, i), typ: from.Elems[i]}
-				if f.c.goType(from.Elems[i]) != f.c.goType(to.Elems[i]) { // a cast may narrow: checked at run time, as from untyped
-					el = expr{code: f.coerceToAny(el), typ: TAny{}}
-				}
-				codes[i] = f.coerce(n, el, to.Elems[i])
-			}
-			return f.c.goType(to) + "{" + strings.Join(codes, ", ") + "}"
-		}
+		return f.coerceToTuple(n, e, to)
 	case TFunc, TNil, TVoid: // converted by the general rules below
+	case TStrBuf: // strCoerceIf decided it
+	}
+	return e.code
+}
+
+// coerceToTuple converts e to the tuple to: an Array or untyped value by rbAs, a tuple of other element types element by element.
+func (f *fctx) coerceToTuple(n parser.Node, e expr, to TTuple) string {
+	if isAny(e.typ) || isClass(e.typ, "Array") { // `T.cast(pair, [A, B])`: an Array (or untyped holding one) as a tuple (rbAs, decision 22)
+		return f.noteConv(n, fmt.Sprintf("rbAs[%s](%s, %q)", f.c.goType(to), f.coerceToAny(e), to.String()))
+	}
+	if from, ok := e.typ.(TTuple); ok && len(from.Elems) == len(to.Elems) && f.c.goType(from) != f.c.goType(to) {
+		// `T.cast(pair, [T::Array[Formula], ...])` of a `[Array[Formula | Keg], ...]`: each element converts
+		t := f.newTmp()
+		f.emit("%s := %s", t, e.code)
+		codes := make([]string, len(to.Elems))
+		for i := range to.Elems {
+			el := expr{code: fmt.Sprintf("%s.F%d", t, i), typ: from.Elems[i]}
+			if f.c.goType(from.Elems[i]) != f.c.goType(to.Elems[i]) { // a cast may narrow: checked at run time, as from untyped
+				el = expr{code: f.coerceToAny(el), typ: TAny{}}
+			}
+			codes[i] = f.coerce(n, el, to.Elems[i])
+		}
+		return f.c.goType(to) + "{" + strings.Join(codes, ", ") + "}"
 	}
 	return e.code
 }
@@ -153,6 +165,8 @@ func (f *fctx) coerceToAny(e expr) string {
 		return "nil"
 	case isOpt(e.typ):
 		switch e.typ.(TOpt).Elem.(type) {
+		case TStrBuf: // code D; strCoerce refuses this first, and coerceToAny has no node to name
+			panic(compileError{proof: true, msg: "a mutable String (appended to through an alias, decision NNN) reaches an untyped value here, which rugaroo does not follow; pass a copy (`.dup`) or annotate the value `#: String`"})
 		case TVar, TOpt: // E? with E = T?: Opt leaves the inner box
 			return "rbUnbox(Opt(" + e.code + "))"
 		case TAny, TClass, TFunc, TNil, TTuple, TUnion, TVoid: // a plain T?: Opt boxes it below
@@ -187,6 +201,8 @@ func (f *fctx) coerceToVar(n parser.Node, e expr, to TVar) string {
 // and anything else is a compile error.
 func (f *fctx) coerceToUnion(n parser.Node, e expr, to TUnion) string {
 	switch t := e.typ.(type) {
+	case TStrBuf: // code U
+		f.strErrorf(n, "a String appended to through an alias (decision NNN) is held in %s here, which mutable Strings do not support yet; keep the String in its own variable", to)
 	case TAny:
 		return f.noteConv(n, f.c.unionFn(to)+"("+e.code+")")
 	case TUnion:
@@ -281,6 +297,8 @@ func (f *fctx) instantiationMember(t Type, u TUnion) Type {
 // the target is a union, which coerceToUnion handles.
 func (f *fctx) coerceFromUnion(n parser.Node, e expr, u TUnion, to Type) (string, bool) {
 	switch to := to.(type) {
+	case TStrBuf: // code U: a union never holds a mutable String, so its String member is a plain one
+		f.strErrorf(n, "a String appended to through an alias (decision NNN) is held in %s here, which mutable Strings do not support yet; keep the String in its own variable", u)
 	case TUnion:
 		return "", false
 	case TAny, TVar, TNil: // nil is an any too: a local first typed nil takes the value as it is, as for T?
@@ -487,8 +505,8 @@ func (f *fctx) coerceArg(n parser.Node, a expr, p Param, env map[string]Type) st
 	}
 	t := subst(p.Type, env)
 	code := f.coerceSite(f.argLabel(p), n, a, t)
-	if c := boxedLeafOpt(p.Type, env); c != nil && code != "nil" {
-		return "rbBoxNil[" + c.objType() + "](" + code + ")" // a generic V? with V = *C (or CI) is Go **C (or *CI) (decisions 360, 378)
+	if c := boxedLeafOpt(p.Type, env); c != "" && code != "nil" {
+		return "rbBoxNil[" + c + "](" + code + ")" // a generic V? with V = *C (or CI) is Go **C (or *CI) (decisions 360, 378)
 	}
 	if boxedValOpt(p.Type, env) {
 		if strings.HasSuffix(code, "]{}") {
@@ -537,6 +555,8 @@ func sameButUntyped(a, b Type) bool {
 		return true
 	}
 	switch a := a.(type) {
+	case TStrBuf:
+		return false // a leaf, as nil is (decision NNN, §10.6)
 	case TClass:
 		b, ok := b.(TClass)
 		if !ok || a.C != b.C || len(a.Args) != len(b.Args) {
@@ -598,6 +618,8 @@ func (f *fctx) implicitConv(n parser.Node, e expr, to TClass) (string, bool) {
 // structValued: t's Go values are interfaces of struct classes (a class, a union of classes, a class object) or nil.
 func structValued(t Type) bool {
 	switch t := t.(type) {
+	case TStrBuf:
+		return false // a leaf, as nil is (decision NNN, §10.6)
 	case TNil:
 		return true
 	case TClass:

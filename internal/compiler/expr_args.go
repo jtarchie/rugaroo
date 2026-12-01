@@ -34,6 +34,9 @@ func (f *fctx) argcOr(argc string) string {
 func (f *fctx) genArgs(n parser.Node, m *Method, env map[string]Type, args []parser.Node, exprs []expr) ([]string, int) {
 	var codes []string
 	restIdx := -1
+	savedM, savedShape := f.strArgM, f.strArgShape
+	f.strArgM, f.strArgShape = m, strShape(n)
+	defer func() { f.strArgM, f.strArgShape = savedM, savedShape }()
 	call := nilCall{m: m, recv: f.nilRecv}
 	f.nilRecv = nil
 	kw := &kwArgs{named: map[string]*parser.AssocNode{}, used: map[string]bool{}}
@@ -76,6 +79,7 @@ func (f *fctx) genArgs(n parser.Node, m *Method, env map[string]Type, args []par
 	posts := 0
 	take := func(p Param, i int) {
 		an, a := f.argAt(n, p, env, args, exprs, i, codes)
+		a = f.strArgValue(an, m, p, a)
 		f.noteUse(p, an, a.typ)
 		f.noteRecUse(p, an, a.typ)
 		f.noteWideningUse(m, p, an, a.typ)
@@ -85,6 +89,7 @@ func (f *fctx) genArgs(n parser.Node, m *Method, env map[string]Type, args []par
 		prev := f.nilArg
 		f.nilArg = nilCall{m: call.m, recv: call.recv, param: p.Type}
 		defer func() { f.nilArg = prev }()
+		defer f.strArgHeld(m, p, a)()
 		codes = append(codes, f.coerceArg(an, a, p, env))
 	}
 	for _, p := range m.Params {
@@ -577,8 +582,18 @@ func (f *fctx) genRestArgs(n parser.Node, p Param, env map[string]Type, args []p
 		f.noteUse(p, an, a.typ)
 		f.noteRestPos(p, an, len(codes), a.typ)
 		f.noteAnyRest(p, an, a.typ)
+		held := holdsStrBuf(a.typ) && f.strArgSnap(an, f.strArgM, p, !isStrBuf(stripOpt(a.typ)))
+		if isStrBuf(stripOpt(a.typ)) && held {
+			a, held = f.strSnap(a), false
+		}
+		if held {
+			f.strSnapOK++
+		}
 		unify(p.Type, a.typ, env)
 		codes = append(codes, f.coerceArg(an, a, p, env))
+		if held {
+			f.strSnapOK--
+		}
 	}
 	if splats == nil {
 		return codes
@@ -904,6 +919,8 @@ func (f *fctx) selfOverload(m *Method, owner *Class, name string, recvT Type, ar
 // `@self Array[U?]` form needs elements that really are optional (Go's *U).
 func optShape(pattern, actual Type) bool {
 	switch p := pattern.(type) {
+	case TStrBuf: // a leaf, as nil is (decision NNN, §10.6)
+		return true
 	case TOpt:
 		a, ok := actual.(TOpt)
 		return ok && optShape(p.Elem, a.Elem)

@@ -1,0 +1,161 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Asks MRI which public String methods hand back the receiver or an argument itself, or keep either
+# (decision NNN, §3.3): a snapshot of a mutable String is wrong at each of them.
+# Usage: scripts/gen-strbuf-selfreturns [--tsv]   (default: writes internal/compiler/strbuf_selfreturns.go)
+
+require "objspace"
+require "timeout"
+
+# Receivers per class: the classes whose prelude methods may take a mutable String's snapshot as an argument (strSnapOwners), and String itself.
+RECEIVERS = {
+  String => [-> { +"m" }, -> { +"" }, -> { "m".dup.freeze }, -> { +"héllo wörld 12" }, -> { +"a" }, -> { +"z" }, -> { +"abcb" }],
+  Symbol => [-> { :m }, -> { :abcb }],
+  Integer => [-> { 5 }, -> { 0 }],
+  Float => [-> { 1.5 }],
+  Regexp => [-> { /b/ }, -> { // }],
+  MatchData => [-> { /b/.match("abcb") }]
+}.freeze
+# Each candidate argument is built fresh, so `equal?` against it means the method returned that object.
+ARGS = [
+  -> { +"b" }, -> { +"y" }, -> { +"" }, -> { 1 }, -> { 0 }, -> { :upcase }, -> { :@iv }, -> { /m/ }, -> { 0..1 }, -> { nil },
+  -> { Encoding::UTF_8 }, -> { String }, -> { { "m" => "n" } }, -> { [+"q"] }, -> { +"%s" }, -> { 1.5 }
+].freeze
+SKIP = %i[display instance_eval instance_exec public_send send __send__ method public_method singleton_method
+          define_singleton_method extend].freeze # run arbitrary code or print: classified by hand (keep the receiver)
+
+Found = Struct.new(:ret_self, :ret_arg, :keeps_self, :keeps_arg, :yields_self, :ok, :examples, :recv_shapes, :arg_shapes)
+
+def holds?(root, obj, depth = 3)
+  return false if depth.zero? || root.equal?(obj)
+
+  ObjectSpace.reachable_objects_from(root).any? do |o|
+    next false if o.is_a?(Module) || o.is_a?(ObjectSpace::InternalObjectWrapper)
+
+    o.equal?(obj) || ((o.is_a?(Array) || o.is_a?(Hash) || o.is_a?(Enumerator) || o.is_a?(Method) || o.is_a?(Proc)) && holds?(o, obj, depth - 1))
+  end
+rescue StandardError
+  false
+end
+
+def probe(name, found, receivers)
+  arities = [0, 1, 2, 3]
+  receivers.each do |mk|
+    arities.each do |n|
+      combos = if n.zero?
+                 [[]]
+               else
+                 ARGS.combination(1).flat_map { |(a)| [[a] * n] } + (n == 2 ? ARGS.first(4).permutation(2).to_a : [])
+               end
+      combos.each do |makers|
+        [false, true].each do |blk|
+          recv = mk.call
+          args = makers.map(&:call)
+          yielded = false
+          thawed = !recv.frozen?
+          begin
+            res = Timeout.timeout(0.5) do
+              if blk
+                recv.public_send(name, *args) do |*ys|
+                  yielded ||= ys.any? { |y| y.equal?(recv) }
+                  ys.first
+                end
+              else
+                recv.public_send(name, *args)
+              end
+            end
+          rescue Exception # rubocop:disable Lint/RescueException
+            next
+          end
+          found.ok += 1
+          ex = "#{recv.frozen? ? "frozen " : ""}#{recv.inspect}.#{name}(#{args.map(&:inspect).join(", ")})#{blk ? " { }" : ""}"
+          str = ->(o) { o.is_a?(String) }
+          plain = !blk && thawed # a block on a mutable String is refused already (code I), and a frozen one cannot lose an append
+          shape = "#{name}/#{args.size}"
+          if res.equal?(recv)
+            found.ret_self += 1
+            found.examples[:ret_self] ||= ex
+            found.recv_shapes[shape] ||= ex if plain
+          elsif holds?(res, recv)
+            found.keeps_self += 1
+            found.examples[:keeps_self] ||= "#{ex} => #{res.class}"
+            found.recv_shapes[shape] ||= "#{ex} => #{res.class}" if plain
+          end
+          args.each do |a|
+            next unless str.call(a)
+
+            if res.equal?(a)
+              found.ret_arg += 1
+              found.examples[:ret_arg] ||= ex
+              found.arg_shapes[shape] ||= ex unless blk
+            elsif holds?(res, a) || holds?(recv, a)
+              found.keeps_arg += 1
+              found.examples[:keeps_arg] ||= "#{ex} => #{res.class}"
+              found.arg_shapes[shape] ||= "#{ex} => #{res.class}" unless blk
+            end
+          end
+          if yielded
+            found.yields_self += 1
+            found.examples[:yields_self] ||= ex
+          end
+        end
+      end
+    end
+  end
+end
+
+rows = {}
+RECEIVERS.each do |cls, receivers|
+  cls.public_instance_methods.sort.each do |name|
+    next if SKIP.include?(name)
+
+    f = Found.new(0, 0, 0, 0, 0, 0, {}, {}, {})
+    $stderr = File.open(File::NULL, "w")
+    probe(name, f, receivers)
+    $stderr = STDERR
+    rows[[cls, name]] = f
+  end
+end
+
+if ARGV.include?("--tsv")
+  rows.each do |(cls, name), f|
+    k = f.examples.keys
+    owner = cls.instance_method(name).owner
+    puts [cls, name, owner, f.ok, if k.empty?
+                                    f.ok.zero? ? "never-ran" : "new"
+                                  else
+                                    k.join(",")
+                                  end, f.examples.values.first].join("\t")
+  end
+  exit
+end
+
+# A mutable receiver has no frozen bytes MRI could share, so a hit seen only on a frozen receiver is still listed: fail closed.
+recv = {}
+arg = {}
+rows.each do |(cls, _name), f|
+  recv.merge!(f.recv_shapes) { |_, old, _| old } if cls == String
+  arg.merge!(f.arg_shapes) { |_, old, _| old }
+end
+SKIP.each { |name| recv[name.to_s] ||= "by hand: runs code on the receiver or keeps it" }
+
+out = +"// Code generated by scripts/gen-strbuf-selfreturns from #{"ruby #{RUBY_VERSION}"}; DO NOT EDIT.\n\npackage compiler\n\n"
+out << "// strRecvKept are the public String methods (name/argc, no block, unfrozen receiver) whose value MRI saw be or hold the receiver itself, each with one call that did (decision NNN, §3.3).\n"
+out << "var strRecvKept = map[string]string{\n"
+recv.sort.each { |name, ex| out << "\t#{name.inspect}: #{ex.inspect},\n" }
+out << "}\n\n// strArgKept are the methods (name/argc, no block) of String, Symbol, Integer, Float, Regexp and MatchData whose value or receiver MRI saw be or hold a String argument itself.\n"
+out << "var strArgKept = map[string]string{\n"
+arg.sort.each { |name, ex| out << "\t#{name.inspect}: #{ex.inspect},\n" }
+out << "}\n"
+path = File.expand_path("../internal/compiler/strbuf_selfreturns.go", __dir__)
+out = IO.popen(%w[gofmt], "r+") do |io|
+  io.write(out)
+  io.close_write
+  io.read
+end
+if ARGV.include?("--check")
+  abort "#{path} is stale: run scripts/gen-strbuf-selfreturns" unless File.exist?(path) && File.read(path) == out
+  exit
+end
+File.write(path, out)

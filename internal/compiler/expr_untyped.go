@@ -597,6 +597,8 @@ func (f *fctx) genRespondTo(n parser.Node, recv expr, args []parser.Node) (expr,
 	_, priv := includeAll.(*parser.TrueNode)
 	var cls *Class
 	switch t := recv.typ.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("genRespondTo"))
 	case TClass:
 		cls = t.C
 	case TVar:
@@ -1133,6 +1135,8 @@ func (f *fctx) genDynRespondTo(n parser.Node, recv expr, args []parser.Node) exp
 func (f *fctx) sendOnClasses(t Type) []*Class {
 	var cls *Class
 	switch t := t.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("sendOnClasses"))
 	case TClass:
 		cls = t.C
 	case TVar:

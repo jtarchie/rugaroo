@@ -805,7 +805,11 @@ func TestErrors(t *testing.T) {
 				if len(wantErrs)+len(wantWarns) == 0 {
 					t.Fatal("case declares no `# error:` or `# warning:`")
 				}
-				_, warnings, err := compileSafe(f.Data)
+				name, compile := "main.rb", Compile
+				if len(directives(f.Data, "gem")) > 0 { // `# gem: dir` and `# load_path: dir`, relative to the archive, as for testdata/run
+					name, compile = filepath.Join(filepath.Dir(path), "main.rb"), gemCompile(filepath.Dir(path), f.Data)
+				}
+				_, warnings, err := compileSafeWith(name, f.Data, compile)
 				switch {
 				case len(wantErrs) > 0 && err == nil:
 					t.Errorf("compiled; want error %q", wantErrs)
@@ -914,7 +918,13 @@ func transpile(t *testing.T, name string, src []byte) string {
 	t.Helper()
 	gen := t.TempDir()
 	writeModule(t, gen)
-	writeGenerated(t, gen, name, src, gemCompile(filepath.Dir(name), src)) // a test file requiring rackup compiles the gem (decision 176)
+	compile := gemCompile(filepath.Dir(name), src) // a test file requiring rackup compiles the gem (decision 176)
+	if len(directives(src, "trace")) > 0 {         // as TestExamples: a gem that requires by computed name is compiled from what an MRI run loads
+		compile = func(ctx context.Context, name string, _ []byte, lp ...string) ([]byte, []string, error) {
+			return CompileTrace(ctx, name, [][]string{nil}, nil, lp...)
+		}
+	}
+	writeGenerated(t, gen, name, src, compile)
 	stablePreludeLines(t, filepath.Join(gen, "main.go"), true)
 	return gen
 }
@@ -2233,5 +2243,13 @@ func TestGemCorpus(t *testing.T) {
 		case have[name] == w && known:
 			t.Errorf("%s now matches MRI: remove it from gemCorpusKnown (%s)", name, reason)
 		}
+	}
+}
+
+// TestStrBufSelfReturns keeps internal/compiler/strbuf_selfreturns.go (MRI's kept-receiver and kept-argument table) in step with its script.
+func TestStrBufSelfReturns(t *testing.T) {
+	out, err := exec.CommandContext(t.Context(), "ruby", "scripts/gen-strbuf-selfreturns", "--check").CombinedOutput()
+	if err != nil {
+		t.Errorf("scripts/gen-strbuf-selfreturns --check: %v (stale table: run scripts/gen-strbuf-selfreturns)\n%s", err, out)
 	}
 }

@@ -306,6 +306,7 @@ func (f *fctx) genHash(n parser.Node, elements []parser.Node, expected Type) exp
 	// Ruby runs the pairs left to right: when a later key or value emitted statements, the earlier ones (generated as
 	// plain Go expressions) are pinned into temporaries first (decision 98), so they are tracked as a flat list.
 	var done []expr
+	late := false // a mutable String key: MRI copies it when the literal is built, after every later pair ran (decision NNN, S4)
 	ks, vs := make([]Type, 0, len(elements)), make([]Type, 0, len(elements))
 	for _, el := range elements {
 		if sp, ok := el.(*parser.AssocSplatNode); ok {
@@ -334,14 +335,14 @@ func (f *fctx) genHash(n parser.Node, elements []parser.Node, expected Type) exp
 			f.c.unsupported(f.f, el)
 		}
 		mark := f.buf.Len()
-		k := f.genExpr(a.Key, kT)
+		k := f.strLateKey(f.genExpr(a.Key, kT), a.Key, &late)
 		f.pinExprs(mark, done)
 		done = append(done, k)
 		mark = f.buf.Len()
-		v := f.genExpr(a.Value, vT)
+		v := f.strLatePin(f.genExpr(a.Value, vT), a.Value, late)
 		f.pinExprs(mark, done)
 		done = append(done, v)
-		ks, vs = append(ks, k.typ), append(vs, v.typ)
+		ks, vs = append(ks, f.strSnap(k).typ), append(vs, v.typ)
 		pairs = append(pairs, kv{k: k, v: v})
 	}
 	for i, d := 0, 0; i < len(pairs); i++ { // the pinned codes
@@ -373,7 +374,7 @@ func (f *fctx) genHash(n parser.Node, elements []parser.Node, expected Type) exp
 			tail.WriteString(", " + f.coerce(p.splat, p.v, TClass{C: f.c.classes["Hash"], Args: []Type{kT, vT}}) + ")")
 			continue
 		}
-		tail.WriteString(", " + f.coerce(n, p.k, kT) + ", " + f.coerce(n, p.v, vT) + ")")
+		tail.WriteString(", " + f.coerce(n, f.strSnap(p.k), kT) + ", " + f.coerce(n, p.v, vT) + ")")
 	}
 	code := open.String() + "NewHash" + targs + "()" + tail.String()
 	return expr{code: code, typ: TClass{C: f.c.classes["Hash"], Args: []Type{kT, vT}}}

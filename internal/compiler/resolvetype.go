@@ -92,6 +92,8 @@ func (c *Compiler) resolveUnion(t rbs.Union, sc typeScope) Type {
 	for i, e := range t.Elems {
 		ms[i] = c.resolveType(e, sc)
 		switch m := stripOpt(ms[i]).(type) {
+		case TStrBuf:
+			panic(strBufUnhandled("resolveUnion"))
 		case TVar, TVoid:
 			if c.gemFile(sc.File) {
 				return TAny{} // gem code: the union is untyped (decision 172); a method's return keeps the members for its callers (retUnion, decision 321)

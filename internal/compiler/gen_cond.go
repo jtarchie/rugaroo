@@ -330,6 +330,8 @@ func (f *fctx) narrowUnion(v *local, keep func(Type) bool) (narrowInfo, bool) {
 	}
 	to := unionOf(rest...)
 	switch to := to.(type) {
+	case TStrBuf: // a union never holds a mutable String (code U): left unnarrowed, coerce refuses it
+		return narrowInfo{}, false
 	case TUnion:
 		return narrowInfo{local: v, typ: to, code: v.goName}, true
 	case TNil:

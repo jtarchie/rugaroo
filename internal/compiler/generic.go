@@ -137,6 +137,10 @@ func (c *Compiler) checkBounds(tmpl *Class, args []Type, at srcPos) {
 		var check func(Type)
 		check = func(t Type) {
 			switch t := t.(type) {
+			case TStrBuf: // a String, for the bound (decision NNN, §10.6)
+				if !c.classes["String"].isSubclassOf(bound) {
+					bad = t
+				}
 			case TClass:
 				if !t.C.isSubclassOf(bound) {
 					bad = t
@@ -167,6 +171,8 @@ const maxInstanceRestarts = 32
 func typeDepth(t Type) int {
 	d := 0
 	switch t := t.(type) {
+	case TStrBuf:
+		return 0 // a leaf, as nil is (decision NNN, §10.6)
 	case TClass:
 		for _, a := range t.Args {
 			d = max(d, typeDepth(a))

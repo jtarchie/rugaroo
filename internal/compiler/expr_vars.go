@@ -45,7 +45,7 @@ func (f *fctx) genIvarWrite1(n *parser.InstanceVariableWriteNode) expr {
 	}
 	var exp, ann Type
 	if t := f.f.trailingAnnotation(n); t != "" && !isLetFlag(n.Name) {
-		ann = f.parseTypeAnn(n, t)
+		ann = f.c.strIvarType(f.owner, n.Name, f.parseTypeAnn(n, t))
 		exp = ann
 	} else if iv := f.c.findIvar(f.owner, n.Name); iv != nil {
 		f.widenNilReset(n, iv)
@@ -54,6 +54,7 @@ func (f *fctx) genIvarWrite1(n *parser.InstanceVariableWriteNode) expr {
 		exp = f.openType(n.Value) // `@a = Array.new(n, nil)` is open as `@a = []` is
 	}
 	written := f.genExpr(n.Value, exp)
+	f.strIvarStore(n, n.Name, written.typ)
 	f.aliasProcs(exp, written.typ) // `@xfrm = @emit_a`, later `@xfrm = @emit_b`: one slot's lambdas are typed alike
 	val, decl := f.ivarWriteValue(n, written, ann)
 	if decl == nil {
@@ -274,6 +275,9 @@ func (f *fctx) genIvarExpr(n parser.Node) expr {
 			cur = expr{code: v.goName, typ: v.typ}
 		}
 		val := f.genOp(n, cur, n.BinaryOperator, n.Value)
+		if n.BinaryOperator != "<<" {
+			val = f.strFreshWrap(n, val) // `@s += x` is a new String: the analysis's fresh site when @s is mutable
+		}
 		f.noteLoopWrite(ivarNarrowKey(n.Name), val.typ)
 		f.unnarrow(ivarNarrowKey(n.Name))
 		f.joinIvar(iv, val, nil) // the stored value is the operator's result, never a literal

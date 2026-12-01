@@ -1,0 +1,459 @@
+# rbs_inline: enabled
+
+require "minitest/autorun"
+
+# Mutable Strings shared by reference (decision NNN): a String appended to through an alias is one object, as in MRI.
+
+def strbuf_add_field(line, value, first)
+  line << "," unless first
+  line << value
+  line
+end
+
+def strbuf_build_row(fields)
+  line = +""
+  fields.each_with_index { |f, i| strbuf_add_field(line, f, i == 0) }
+  line
+end
+
+def strbuf_grow(s)
+  s << "!"
+end
+
+def strbuf_decorate(rows)
+  rows.each { |r| r << ";" }
+end
+
+def strbuf_same(s) = s
+
+def strbuf_append_rescued(s, x)
+  s << x
+  ""
+rescue TypeError, RangeError => e
+  e.class.name
+end
+
+class StrbufWriter
+  attr_reader :size
+
+  def initialize(buf)
+    buf << "init"
+    @size = buf.size
+  end
+end
+
+def strbuf_render_list(buf, items)
+  items.each { |it| buf << "<li>" << it << "</li>" }
+  buf
+end
+
+module StrbufTests
+  # an object holding its page buffer in an ivar
+  class Page
+    attr_reader :out
+
+    def initialize = @out = +""
+    def tag(name, text) = (@out << "<" << name << ">" << text << "</" << name << ">")
+  end
+
+  # an attr_accessor whose String two objects may share
+  class Slot
+    attr_accessor :buf
+
+    def initialize = @buf = +"s"
+    def add(x) = @buf << x
+  end
+
+  # a buffer started later than initialize, nil until then
+  class LazyLog
+    attr_reader :log
+
+    def initialize = @log = nil
+    def start = @log = +""
+    def add(x) = @log << x
+  end
+
+  # a reader that hands out the ivar itself
+  class Holder
+    def initialize = @s = +"h"
+    def get = @s
+    def shown = @s
+  end
+
+  class StrbufTest < Minitest::Test
+    def test_alias_local
+      s = +"a"
+      t = s
+      s << "b"
+      assert_equal "ab", t
+      assert t.equal?(s)
+    end
+
+    def test_append_value_kept
+      s = +"a"
+      t = (s << "b")
+      s << "c"
+      assert_equal "abc", t
+    end
+
+    def test_element
+      rows = [+"a", +"b"]
+      rows.each { |r| r << "\n" }
+      assert_equal "a\nb\n", rows.join
+      assert_equal "b\n", rows[1]
+      assert_equal 2, rows.size
+    end
+
+    def test_element_index
+      rows = [+"a", +"b"]
+      rows[0] << "x"
+      rows.last << "y"
+      assert_equal "ax", rows[0]
+      assert_equal "by", rows[1]
+    end
+
+    def test_element_local
+      rows = [+"a", +"b"]
+      x = rows[0]
+      x << "1"
+      assert_equal "a1", rows[0]
+    end
+
+    def test_built_rows
+      rows = []
+      rows << strbuf_build_row(%w[a b])
+      rows << strbuf_build_row(%w[c])
+      rows.each { |r| r << "\n" }
+      assert_equal "a,b\nc\n", rows.join
+    end
+
+    def test_param_append_seen
+      s = +"a"
+      t = s
+      strbuf_grow(s)
+      strbuf_grow(t)
+      assert_equal "a!!", s
+    end
+
+    def test_container_param
+      rows = [+"a", +"b"]
+      first = rows[0]
+      strbuf_decorate(rows)
+      assert_equal "a;b;", rows.join
+      assert_equal "a;", first
+    end
+
+    def test_hash_key_snapshot
+      buf = +"a"
+      t = buf
+      h = {}
+      h[buf] = 1
+      buf << "x"
+      assert_nil h[buf]
+      assert_equal 1, h["a"]
+      assert_equal "ax", t
+    end
+
+    def test_hash_value_shared
+      buf = +"a"
+      h = { k: buf }
+      h[:k] << "x"
+      assert_equal "ax", buf
+    end
+
+    def test_freeze
+      s = +"a"
+      t = s
+      t.freeze
+      assert s.frozen?
+      raised = false
+      begin
+        s << "x"
+      rescue FrozenError
+        raised = true
+      end
+      assert raised
+      assert_equal "a", s
+    end
+
+    def test_dup_is_new
+      s = +"a"
+      t = s
+      d = s.dup
+      s << "b"
+      assert_equal "a", d
+      assert_equal "ab", t
+      refute d.equal?(s)
+    end
+
+    def test_identity
+      s = +"a"
+      t = s
+      s << "b"
+      assert t.equal?(s)
+      assert s.to_s.equal?(s)
+      assert s.itself.equal?(t)
+      assert((+s).equal?(s))
+      assert s.object_id == t.object_id
+    end
+
+    def test_plus_equal_rebinds
+      s = +"a"
+      t = s
+      s += "x"
+      assert_equal "a", t
+      assert_equal "ax", s
+    end
+
+    def test_replace_clear_shared
+      s = +"abc"
+      t = s
+      snap = s.dup
+      s.replace("z")
+      assert_equal "z", t
+      assert_equal "abc", snap
+      s.clear
+      assert_equal "", t
+      s << "new"
+      assert_equal "new", t
+    end
+
+    def test_lambda_capture
+      s = +"a"
+      add = -> { s << "b" }
+      add.call
+      add.call
+      assert_equal "abb", s
+    end
+
+    def test_concat_self
+      s = +"ab"
+      t = s
+      s.concat(s, s)
+      assert_equal "ababab", t
+      s << s
+      assert_equal "abababababab", t
+    end
+
+    def test_codepoint
+      s = +"a"
+      t = s
+      s << 66
+      assert_equal "aB", t
+    end
+
+    def test_interpolation_snapshot
+      s = +"a"
+      t = s
+      i = "#{s}"
+      s << "b"
+      assert_equal "a", i
+      assert_equal "ab-ab", "#{t}-#{s}"
+    end
+
+    def test_returned_then_appended
+      s = +"a"
+      t = strbuf_same(s)
+      t << "x"
+      assert_equal "ax", s
+      assert s.equal?(t)
+    end
+
+    def test_untyped_append_argument
+      h = { title: "t1", n: 66, none: nil, low: -1, surrogate: 0xD800 }
+      s = +"<"
+      t = s
+      s << h[:title] << "-" << h[:n]
+      s.concat(h[:title], h[:n])
+      assert_equal "<t1-Bt1B", t
+      assert_equal "TypeError", strbuf_append_rescued(s, h[:none])
+      assert_equal "RangeError", strbuf_append_rescued(s, h[:low])
+      assert_equal "RangeError", strbuf_append_rescued(s, h[:surrogate])
+      assert_equal "<t1-Bt1B", t
+      plain = +"p"
+      plain << h[:title] << h[:n]
+      assert_equal "pt1B", plain
+    end
+
+    def test_hash_literal_key_copied_when_built
+      t = +"a"
+      s = t
+      h = { t => (s << "x").size }
+      assert_equal ["ax"], h.keys
+      u = +"q"
+      h2 = { u => 1, "z" => (u << "!").size, u => 2 }
+      assert_equal ["q!", "z"], h2.keys
+      assert_equal 2, h2["q!"]
+    end
+
+    def test_element_deleted
+      a = +"a"
+      rows = [a, +"b"]
+      x = rows.delete_at(0)
+      x << "1"
+      h = { k: +"v" }
+      v = h[:k]
+      y = h.delete(:k)
+      y << "2" if y
+      assert_equal "a1", a
+      assert_equal "v2", v
+    end
+
+    def test_computed_receiver
+      a = +"a"
+      b = +"b"
+      (a.size > 0 ? a : b) << "x"
+      assert_equal "ax", a
+      assert_equal "b", b
+    end
+
+    def test_new_binds_initialize
+      s = +"a"
+      t = s
+      w = StrbufWriter.new(s)
+      assert_equal "ainit", t
+      assert_equal 5, w.size
+    end
+
+    def test_ivar
+      pg = Page.new
+      before = pg.out
+      pg.tag("h1", "t")
+      assert_equal "<h1>t</h1>", pg.out
+      assert_equal "<h1>t</h1>", before
+      assert pg.out.equal?(before)
+    end
+
+    def test_attr_into_out_param
+      pg = Page.new
+      strbuf_render_list(pg.out, %w[a b])
+      pg.out << "<footer>"
+      assert_equal "<li>a</li><li>b</li><footer>", pg.out
+    end
+
+    def test_attr_writer
+      a = Slot.new
+      a.buf = "lit"
+      kept = a.buf
+      a.add("!")
+      assert_equal "lit!", kept
+      a.buf += "?"
+      a.add(".")
+      assert_equal "lit!", kept
+      assert_equal "lit!?.", a.buf
+    end
+
+    def test_two_objects_share
+      a = Slot.new
+      b = Slot.new
+      a.buf = b.buf
+      a.add("1")
+      b.add("2")
+      assert_equal "s12", a.buf
+      assert a.buf.equal?(b.buf)
+      c = a.dup
+      c.add("3")
+      assert_equal "s123", b.buf
+    end
+
+    def test_nil_ivar
+      l = LazyLog.new
+      assert_nil l.log
+      begin
+        l.add("x")
+        flunk "no NoMethodError"
+      rescue NoMethodError => e
+        assert_kind_of NoMethodError, e
+      end
+      l.start
+      kept = l.log
+      l.add("y")
+      assert_equal "y", kept
+    end
+
+    def test_returned_then_appended_ivar
+      h = Holder.new
+      g = h.get
+      g << "1"
+      h.get << "2"
+      assert_equal "h12", h.shown
+      assert_equal "h12", g
+    end
+
+    def test_class_checks_and_patterns
+      buf = +"a"
+      t = buf
+      buf << "b"
+      assert buf.is_a?(String)
+      hit = case buf
+            when Integer then 1
+            when String, Symbol
+              buf << "c"
+              2
+            else 3
+            end
+      assert_equal 2, hit
+      assert_equal "abc", t
+      assert buf.is_a?(Comparable)
+      refute buf.is_a?(Numeric)
+      mod = case buf
+            when Numeric, Enumerable then 1
+            when Comparable then 2
+            end
+      assert_equal 2, mod
+      matched = case buf
+                in String => s then s
+                end
+      assert matched.equal?(t)
+      o = t.empty? ? nil : buf
+      seen = case o
+             when nil then "nil"
+             when String then o
+             end
+      assert_equal "abc", seen
+    end
+
+    def test_destructure_and_splat
+      buf = +"a"
+      t = buf
+      buf << "b"
+      a, b = buf
+      assert_equal "ab", a
+      assert_nil b
+      rows = [+"x", +"y"]
+      rows.each { |r| r << "!" }
+      firsts = []
+      rows.each { |f, *rest| firsts << f + rest.size.to_s }
+      assert_equal ["x!0", "y!0"], firsts
+      assert_equal "ab", t
+    end
+
+    def test_plus_equal_then_aliased
+      s = +"a"
+      t = s
+      t << "0"
+      s += "x"
+      u = s
+      s << "y"
+      strbuf_grow(u)
+      assert_equal "a0", t
+      assert_equal "a0xy!", s
+      assert s.equal?(u)
+    end
+
+    def test_annotated_local_rows
+      rows = [] #: Array[String]
+      3.times { |i| rows << "r#{i}" }
+      rows.each_with_index { |row, i| row << "," << i.to_s }
+      assert_equal "r0,0r1,1r2,2", rows.join
+    end
+
+    def test_later_argument_appends
+      s = +"a"
+      t = s
+      assert_equal "ax ax", format("%s %s", t, s << "x")
+      assert t.include?(s << "b")
+      assert_equal "axby-axby", "#{t}-#{s << "y"}"
+    end
+  end
+end

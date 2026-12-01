@@ -86,6 +86,8 @@ func (c *Compiler) emitUnions(reached func(string) bool) {
 			}
 			exact = append(exact, g)
 			switch m := m.(type) {
+			case TStrBuf: // code U: coerce refuses a union holding one, so this is a union no value reached
+				panic(compileError{proof: true, msg: fmt.Sprintf("a String appended to through an alias (decision NNN) is held in %s here, which mutable Strings do not support yet; keep the String in its own variable", u)})
 			case TTuple:
 				conv = append(conv, g)
 				tuples = append(tuples, g)
@@ -147,6 +149,14 @@ func (c *Compiler) emitBoxes() {
 	c.w("func rbUnbox(a any) any {\n\tswitch v := a.(type) {\n")
 	for _, b := range leaves { // generic code holding E = C? of a leaf: a nil *C is nil, any other the object (decision 360)
 		c.w("\tcase %s:\n\t\tif v == nil {\n\t\t\treturn nil\n\t\t}\n", b)
+	}
+	if c.strMut != nil { // a mutable String inside generic code is read as its snapshot (decision NNN, §3.1)
+		for b := range all {
+			if strings.HasSuffix(b, "*StrBuf") {
+				all[b] = true // its box opens to the pointer, which the arm above then reads
+			}
+		}
+		c.w("\tcase *StrBuf:\n\t\tif v == nil {\n\t\t\treturn nil\n\t\t}\n\t\treturn v.str()\n")
 	}
 	for _, b := range unbox {
 		if all[b] {

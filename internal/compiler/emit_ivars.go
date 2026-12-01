@@ -17,8 +17,13 @@ func (c *Compiler) emitIvarList(cls *Class) {
 		field := ivarPath("self", iv)
 		val, opt, isNilCode := field, isAny(iv.Type), "false"
 		switch t := iv.Type.(type) {
+		case TStrBuf: // inspect reads the bytes when it runs (S7); a pointer boxed into any would leak the flavor
+			val, isNilCode = "rbStrBufAny("+field+")", field+" == nil"
 		case TOpt:
 			val, opt = c.optAny(val, t), true
+			if isStrBuf(t.Elem) {
+				val = "rbStrBufAny(" + field + ")"
+			}
 		case TFunc:
 			isNilCode = field + " == nil"
 		case TVar:

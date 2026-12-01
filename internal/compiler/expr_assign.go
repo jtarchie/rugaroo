@@ -175,7 +175,7 @@ func (f *fctx) genOpWrite(n parser.Node) expr {
 // genOpAssignAttr: `recv.x += v` is recv.x=(recv.x + v), and its value is the new one, not the writer's result.
 func (f *fctx) genOpAssignAttr(n *parser.CallOperatorWriteNode) expr {
 	recv := f.attrRecv(n, n.Receiver, n.IsSAFE_NAVIGATION(), n.ReadName)
-	val := f.genOp(n, f.genMethodCall(n, recv, n.ReadName, nil, nil), n.BinaryOperator, n.Value)
+	val := f.strFreshWrap(n, f.genOp(n, f.genMethodCall(n, recv, n.ReadName, nil, nil), n.BinaryOperator, n.Value))
 	val.code = f.pinSimple(val.code)
 	if f.nilGuarded[n] && isOpt(recv.typ) { // the reader's guard already raised on nil: the writer's receiver is not nil
 		recv = expr{code: derefOpt(recv.code, recv.typ), typ: stripOpt(recv.typ)}
@@ -357,6 +357,33 @@ func (f *fctx) destructureLenient(v expr, t TTuple, lefts []parser.Node) {
 // destructureInto assigns tuple or Array v (held in a temporary) to the
 // leading targets, a `*rest` target and the trailing ones, as Ruby: an
 // Array gives each target its element or nil, rest the middle.
+// destructureTuple is destructureInto of a tuple: each target takes its field, a splat the middle ones as an Array.
+func (f *fctx) destructureTuple(n parser.Node, v expr, t TTuple, lefts []parser.Node, rest, restT parser.Node, rights []parser.Node) {
+	lead, trail, m := len(lefts), len(rights), len(t.Elems)
+	if rest == nil && trail == 0 && m != lead && f.lenient() { // `a, b, c = four`: the first fields, then nil (decision 233)
+		f.destructureLenient(v, t, lefts)
+		return
+	}
+	if rest == nil && m != lead || rest != nil && m < lead+trail {
+		f.errorf(n, "%d targets for a %d-tuple", lead+trail, m)
+	}
+	for i, l := range lefts {
+		f.assignTarget(l, expr{code: fmt.Sprintf("%s.F%d", v.code, i), typ: t.Elems[i]})
+	}
+	if restT != nil {
+		midTs := t.Elems[lead : m-trail]
+		et := joinOrAny(midTs)
+		parts := make([]string, len(midTs))
+		for i, mt := range midTs {
+			parts[i] = f.coerce(n, expr{code: fmt.Sprintf("%s.F%d", v.code, lead+i), typ: mt}, et)
+		}
+		f.assignTarget(restT, expr{code: arrayLit(f.c.goType(et), parts), typ: TClass{C: f.c.classes["Array"], Args: []Type{et}}})
+	}
+	for j, r := range rights {
+		f.assignTarget(r, expr{code: fmt.Sprintf("%s.F%d", v.code, m-trail+j), typ: t.Elems[m-trail+j]})
+	}
+}
+
 func (f *fctx) destructureInto(n parser.Node, v expr, lefts []parser.Node, rest parser.Node, rights []parser.Node) {
 	lead, trail := len(lefts), len(rights)
 	var restT parser.Node // the rest's target; nil for a bare `*`
@@ -368,30 +395,11 @@ func (f *fctx) destructureInto(n parser.Node, v expr, lefts []parser.Node, rest 
 		f.errorf(rest, "unsupported rest target %s", nodeType(rest))
 	}
 	switch t := v.typ.(type) {
+	case TStrBuf: // `a, b = buf`: a String has no to_ary, so it is the first target's (decision NNN)
+		one := TClass{C: f.c.classes["Array"], Args: []Type{t}}
+		f.destructureInto(n, expr{code: "(&Array[*StrBuf]{s: []*StrBuf{" + v.code + "}})", typ: one}, lefts, rest, rights)
 	case TTuple:
-		m := len(t.Elems)
-		if rest == nil && trail == 0 && m != lead && f.lenient() { // `a, b, c = four`: the first fields, then nil (decision 233)
-			f.destructureLenient(v, t, lefts)
-			return
-		}
-		if rest == nil && m != lead || rest != nil && m < lead+trail {
-			f.errorf(n, "%d targets for a %d-tuple", lead+trail, m)
-		}
-		for i, l := range lefts {
-			f.assignTarget(l, expr{code: fmt.Sprintf("%s.F%d", v.code, i), typ: t.Elems[i]})
-		}
-		if restT != nil {
-			midTs := t.Elems[lead : m-trail]
-			et := joinOrAny(midTs)
-			parts := make([]string, len(midTs))
-			for i, mt := range midTs {
-				parts[i] = f.coerce(n, expr{code: fmt.Sprintf("%s.F%d", v.code, lead+i), typ: mt}, et)
-			}
-			f.assignTarget(restT, expr{code: arrayLit(f.c.goType(et), parts), typ: TClass{C: f.c.classes["Array"], Args: []Type{et}}})
-		}
-		for j, r := range rights {
-			f.assignTarget(r, expr{code: fmt.Sprintf("%s.F%d", v.code, m-trail+j), typ: t.Elems[m-trail+j]})
-		}
+		f.destructureTuple(n, v, t, lefts, rest, restT, rights)
 	case TOpt:
 		if a, ok := f.optArrayOrEmpty(v); ok {
 			f.destructureInto(n, a, lefts, rest, rights)

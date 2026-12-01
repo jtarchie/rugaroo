@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -184,6 +185,7 @@ type interpPart struct {
 	int  string      // kind 'i': the Integer expression, written as digits
 	node parser.Node // an embedded part's expression; nil for a literal
 	held bool        // already read into a temporary
+	late bool        // a mutable String's pointer in a temporary: its snapshot is taken when the parts are joined
 }
 
 // interpParts appends the Go string pieces of an interpolation's parts.
@@ -202,7 +204,20 @@ func (f *fctx) interpParts(ps []parser.Node, parts []interpPart) []interpPart {
 			}
 			mark := f.buf.Len()
 			e := f.genExpr(st.Body[0], nil)
-			ip := interpPart{code: f.toS(st.Body[0], e), kind: 'o', node: st.Body[0]}
+			late := isStrBuf(e.typ)
+			if late { // MRI reads a part's bytes when it joins them: a later part's append shows in this one (decision NNN, S3)
+				t := f.newTmp()
+				f.emit("%s := %s", t, e.code)
+				e = expr{code: t + ".str()", typ: f.cls("String")}
+			} else {
+				e = f.strSnap(e)
+			}
+			ip := interpPart{code: f.toS(st.Body[0], e), kind: 'o', node: st.Body[0], held: late, late: late}
+			if !late && !pureRead(st.Body[0]) && slices.ContainsFunc(parts, func(p interpPart) bool { return p.late }) {
+				t := f.newTmp()
+				f.emit("%s := %s", t, ip.code)
+				ip.code, ip.held = t, true
+			}
 			switch {
 			case isClass(e.typ, "String"):
 				ip.kind = 's'

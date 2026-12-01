@@ -24,7 +24,7 @@ func (c *Compiler) declareIvarAnnotations() {
 				owner, name = cls.meta, iv
 			}
 			c.ivarDeclWhy = "an annotation, or the gem's .rbs signature of the attribute (decision 160; the .rbs file is not recorded), says so: "
-			c.declareIvar(owner, name, t, cls.File, d.line)
+			c.declareIvar(owner, name, c.strIvarType(owner, name, t), cls.File, d.line)
 			c.ivarDeclWhy = ""
 		}
 	}

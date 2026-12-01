@@ -36,6 +36,8 @@ type envConfig struct {
 	NoOutputCache bool   // RUGAROO_NO_OUTPUT_CACHE: compile even when the output cache holds this program's Go (decision 510)
 	CacheMaxMB    string // RUGAROO_CACHE_MAX_MB: the output cache's size cap in MB (2048 by default; the inference cache gets a quarter)
 	RBSCollection string // RUGAROO_RBS_COLLECTION: an `rbs collection install` directory to read gem signatures from (decision 457)
+	StrbufAll     bool   // RUGAROO_STRBUF_ALL: every String user code appends to is a mutable String, the stress lane (decision NNN)
+	StrbufCheck   string // RUGAROO_STRBUF_CHECK: the mutable-String check report, to stderr (1) or a file (strcheck.go)
 }
 
 // why reports that untyped values' roots are tracked: for the warnings' text or for the report.
@@ -76,10 +78,12 @@ func loadEnv() envConfig {
 		RBSCollection: os.Getenv("RUGAROO_RBS_COLLECTION"),
 		NoOutputCache: set("RUGAROO_NO_OUTPUT_CACHE"),
 		CacheMaxMB:    os.Getenv("RUGAROO_CACHE_MAX_MB"),
+		StrbufAll:     set("RUGAROO_STRBUF_ALL"),
+		StrbufCheck:   os.Getenv("RUGAROO_STRBUF_CHECK"),
 	}
 }
 
 // diagnostic: a debugging setting that prints from inside the compile, which an output cache hit would not run.
 func (e envConfig) diagnostic() bool {
-	return e.InferDebug || e.ConstDebug || e.ErrStack || e.PruneDebug || e.PruneWhy || e.DispatchDebug != "" || e.TreeCheck || e.ArmDebug || e.GopoisonDump != "" || os.Getenv("RUGAROO_UNSUPPORTED_STACK") != ""
+	return e.InferDebug || e.ConstDebug || e.ErrStack || e.PruneDebug || e.PruneWhy || e.DispatchDebug != "" || e.TreeCheck || e.ArmDebug || e.GopoisonDump != "" || e.StrbufCheck != "" || os.Getenv("RUGAROO_UNSUPPORTED_STACK") != ""
 }

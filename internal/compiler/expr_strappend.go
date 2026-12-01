@@ -438,9 +438,54 @@ func (p *appendProof) fresh(v parser.Node) bool {
 		case "format", "sprintf":
 			return t.Receiver == nil
 		}
-		return t.Receiver != nil && freshStrCalls[t.Name]
+		return t.Receiver != nil && freshStrCalls[t.Name] && (p.f == nil || p.f.freshCallee(t))
 	}
 	return false
+}
+
+// freshCallee: c, named like a method that returns a new String, resolves to one (a user `strip` may return an ivar, Hash#delete an element, MRI's `"".capitalize` its receiver).
+func (f *fctx) freshCallee(c *parser.CallNode) bool {
+	if strRecvKept[strShape(c)] != "" {
+		return false
+	}
+	rt := stripOpt(f.probeType(c.Receiver, nil))
+	if isStrBuf(rt) { // a mutable String: String's methods, on its snapshot
+		rt = f.cls("String")
+	}
+	cls := classOf(rt)
+	if cls == nil { // an untyped or union receiver's dispatch may reach any class's method of the name
+		return f.anyCalleeFresh(c.Name)
+	}
+	e := cls.lookup(c.Name)
+	if e != nil && e.M.File != nil && !e.M.File.isPrelude() {
+		return userReturnsNew(e.M)
+	}
+	if e == nil || e.M.File == nil {
+		return false
+	}
+	switch cls.RubyName {
+	case "String":
+		return true
+	case "Array":
+		return c.Name == "join" || c.Name == "*" || c.Name == "inspect"
+	}
+	return c.Name == "inspect"
+}
+
+// anyCalleeFresh: every method named name a dispatcher may reach returns a new String; by name program-wide, so it does not move between passes (the prelude's keepers: Hash/Array#delete, OpenStruct's method_missing).
+func (f *fctx) anyCalleeFresh(name string) bool {
+	if name == "delete" {
+		return false
+	}
+	for _, k := range f.c.classList {
+		if m := k.Methods[name]; m != nil && m.File != nil && !m.File.isPrelude() && !userReturnsNew(m) {
+			return false
+		}
+		if k.Methods["method_missing"] != nil { // OpenStruct's too: it returns what it stores
+			return false
+		}
+	}
+	return true
 }
 
 func (p *appendProof) read(n parser.Node, stack []parser.Node) {
@@ -574,6 +619,9 @@ func (f *fctx) plusAppend(name string, depth uint32, loc parser.Location, args [
 		}
 	}
 	li.appended, li.plusBuf = true, true
+	at := &parser.LocalVariableReadNode{Name: name, Depth: depth, Location: loc} // the write's key, which the walk gives the local's place
+	f.strNoteAll(at)
+	f.strCheckAppend(at, "rbStrAppend (+=)")
 	buf := f.appendBufRef(name)
 	code := f.genExpr(&parser.LocalVariableReadNode{Name: name, Depth: depth, Location: loc}, nil).code
 	for _, c := range codes {
@@ -732,12 +780,16 @@ func (f *fctx) userAppend(n *parser.CallNode) (expr, bool) {
 		return expr{code: v.code, typ: v.typ}, true
 	}
 	if why := f.appendWhy(lv.Name); why != "" {
-		f.proofErrorf(n, "undefined method %s for String: Strings are immutable in rugaroo, and %s (decision 382)", n.Name, why)
+		if f.proofErrorf(lv, n, "undefined method %s for String: Strings are immutable in rugaroo, and %s (decision 382)", n.Name, why) {
+			return f.genExpr(lv, nil), true
+		}
 	}
 	_, write, _ := f.stringBangTarget(n, lv)
 	if li := f.localInfo(lv.Name); li != nil {
 		li.appended = true
 	}
+	f.strNoteAll(lv)
+	f.strCheckAppend(lv, "rbStrAppend")
 	str := f.cls("String")
 	buf := f.appendBufRef(lv.Name)
 	for i := len(links) - 1; i >= 0; i-- {
@@ -750,17 +802,7 @@ func (f *fctx) userAppend(n *parser.CallNode) (expr, bool) {
 			if isSplat(a) {
 				f.errorf(a, "a splat argument to String#%s is not supported", n.Name)
 			}
-			x := f.genExpr(a, nil)
-			switch {
-			case n.Name == "append_as_bytes": // a String's bytes or an Integer's low byte, checked at run time as MRI does
-				codes[j] = "rbBytesArg(" + f.coerce(a, x, TAny{}) + ")"
-			case typeEq(x.typ, TOpt{Elem: str}): // `s << nil` raises TypeError in MRI too
-				codes[j] = "rbMustStr(" + x.code + ")"
-			case typeEq(x.typ, str):
-				codes[j] = x.code
-			default:
-				f.errorf(a, "String#%s takes a String here, not %s (append an Integer codepoint as i.chr(Encoding::UTF_8))", n.Name, x.typ)
-			}
+			codes[j] = f.appendArgCode(n.Name, a, f.genExpr(a, nil))
 			if len(args) > 1 {
 				tmp := f.newTmp()
 				f.emit("%s := String(%s)", tmp, codes[j])
@@ -806,7 +848,7 @@ func (f *fctx) userSetbyte(n *parser.CallNode) (expr, bool) {
 		return expr{}, false
 	}
 	if why != "" {
-		f.proofErrorf(n, "undefined method setbyte for String: Strings are immutable in rugaroo, and %s (decision 395)", why)
+		_ = f.proofErrorf(nil, n, "undefined method setbyte for String: Strings are immutable in rugaroo, and %s (decision 395)", why)
 	}
 	args := callArgs(n)
 	if len(args) != 2 || isSplat(args[0]) || isSplat(args[1]) {
@@ -843,9 +885,19 @@ func (f *fctx) appendBufRef(name string) string {
 
 // proofErrorf is errorf for an edit the alias proof refused: marked, so a retry that leaves the receiver untyped, whose
 // dynamic `<<` raises NoMethodError on a String at run time, does not turn it into a compile with a warning.
-func (f *fctx) proofErrorf(n parser.Node, format string, args ...any) {
+func (f *fctx) proofErrorf(recv, n parser.Node, format string, args ...any) bool {
 	ce := catchCompileError(func() { f.errorf(n, format, args...) })
 	ce.proof = true
+	if recv != nil && f.c.strSeen != nil && !f.f.isPrelude() && !f.c.gemFile(f.f) { // the refused receiver seeds decision NNN's retry
+		ce.seed = strKeyOf(f.f, recv)
+		*f.c.strSeen = append(*f.c.strSeen, ce.seed)
+		if f.c.strCollecting { // a collecting compile notes it and goes on (true: the caller puts the receiver in the call's place)
+			if f.c.strDoomed == nil {
+				f.c.strDoomed = ce
+			}
+			return true
+		}
+	}
 	panic(*ce)
 }
 
@@ -862,15 +914,79 @@ func (f *fctx) userRebind(n *parser.CallNode) (expr, bool) {
 		return expr{}, false
 	}
 	if why := f.appendWhy(lv.Name); why != "" {
-		f.proofErrorf(n, "undefined method %s for String: Strings are immutable in rugaroo, and %s (decision 382)", n.Name, why)
+		if f.proofErrorf(lv, n, "undefined method %s for String: Strings are immutable in rugaroo, and %s (decision 382)", n.Name, why) {
+			return f.genExpr(lv, nil), true
+		}
 	}
 	_, write, _ := f.stringBangTarget(n, lv)
 	if li := f.localInfo(lv.Name); li != nil {
 		li.appended = true
 	}
+	f.strNoteAll(lv)
+	f.strCheckAppend(lv, "decision 455's rebind")
 	e, ok := f.stringReplaceBang(n, callArgs(n), func() string { return f.genExpr(lv, nil).code }, write)
 	if !ok {
 		f.errorf(n, "wrong number of arguments for String#%s", n.Name)
 	}
 	return e, true
+}
+
+// appendArgCode is the String an argument of a local's append adds.
+func (f *fctx) appendArgCode(name string, a parser.Node, x expr) string {
+	str := f.cls("String")
+	switch {
+	case name == "append_as_bytes": // a String's bytes or an Integer's low byte, checked at run time as MRI does
+		return "rbBytesArg(" + f.coerce(a, x, TAny{}) + ")"
+	case typeEq(x.typ, TOpt{Elem: str}): // `s << nil` raises TypeError in MRI too
+		return "rbMustStr(" + x.code + ")"
+	case typeEq(x.typ, str):
+		return x.code
+	case appendArgAtRunTime(x.typ): // converted when it runs, as String#+ takes an untyped argument (decision NNN, §8 Q1)
+		return "rbAppendArg(" + f.coerce(a, x, TAny{}) + ")"
+	}
+	f.errorf(a, "String#%s takes a String here, not %s (append an Integer codepoint as i.chr(Encoding::UTF_8))", name, x.typ)
+	return ""
+}
+
+// appendArgAtRunTime: an argument of `<<`/`concat` of this type may be a String or an Integer codepoint only when it runs.
+func appendArgAtRunTime(t Type) bool {
+	switch t := stripOpt(t).(type) {
+	case TAny, TUnion:
+		return true
+	case TClass:
+		return t.C.RubyName == "Integer"
+	case TFunc, TNil, TOpt, TStrBuf, TTuple, TVar, TVoid:
+	}
+	return false
+}
+
+// userReturnsNew: every value the user method m can return is a String literal or interpolation, built anew per call.
+func userReturnsNew(m *Method) bool {
+	if m.Node == nil || m.Node.Body == nil || m.File == nil {
+		return false
+	}
+	frozen := frozenLiteralComment.Match(m.File.Src)
+	newStr := func(v parser.Node) bool {
+		switch v := v.(type) {
+		case *parser.StringNode:
+			return !frozen
+		case *parser.InterpolatedStringNode:
+			return true
+		case *parser.CallNode:
+			return v.Name == "+@" && sfLiteralClass(v.Receiver) == "String"
+		}
+		return false
+	}
+	ok := true
+	walkNode(m.Node.Body, func(x parser.Node) (bool, bool) {
+		if r, isRet := x.(*parser.ReturnNode); isRet && (r.Arguments == nil || len(r.Arguments.Arguments) != 1 || !newStr(r.Arguments.Arguments[0])) {
+			ok = false
+		}
+		return !ok, !opensScope(x)
+	})
+	last := m.Node.Body
+	if st, isSt := last.(*parser.StatementsNode); isSt && len(st.Body) > 0 {
+		last = st.Body[len(st.Body)-1]
+	}
+	return ok && newStr(last)
 }

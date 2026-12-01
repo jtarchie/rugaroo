@@ -373,6 +373,8 @@ func (f *fctx) genUnboundMethod(n parser.Node, recv expr, name string, public bo
 func (f *fctx) boundInfo(n parser.Node, e *entry, r expr, name string) string {
 	var cls *Class
 	switch t := r.typ.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("boundInfo"))
 	case TClass:
 		cls = t.C
 	case TVar:

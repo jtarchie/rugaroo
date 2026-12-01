@@ -18,6 +18,8 @@ var valueOps = []string{"equal?", "object_id", "__id__", "freeze", "instance_var
 func (f *fctx) valueAnnRecv(recv expr) *Class {
 	var k *Class
 	switch t := stripOpt(recv.typ).(type) {
+	case TStrBuf:
+		return nil
 	case TClass:
 		k = t.C
 	case TVar:
@@ -146,6 +148,8 @@ func (c *Compiler) valueBlocker(cls *Class) string {
 // mentionsValueCandidate reports a Data or `# @value` class in t: its Go type is still being decided.
 func mentionsValueCandidate(t Type) bool {
 	switch t := t.(type) {
+	case TStrBuf:
+		return false // a leaf, as nil is (decision NNN, §10.6)
 	case TClass:
 		return t.C.value != nil && t.C.value.kind == valueData || t.C.valueAnn || slices.ContainsFunc(t.Args, mentionsValueCandidate)
 	case TOpt:

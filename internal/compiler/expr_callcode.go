@@ -811,6 +811,8 @@ func (f *fctx) dispatchCall(e *entry, recv expr, argList string) (string, bool) 
 // time), or nil: a class-typed value, or self in a struct class body.
 func (f *fctx) staticStruct(recv expr) *Class {
 	switch t := recv.typ.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("staticStruct"))
 	case TClass:
 		if t.C.isStruct() && len(t.C.TypeParams) == 0 && !t.C.hashBase && !t.C.universal {
 			return t.C
@@ -834,6 +836,8 @@ func (f *fctx) methodExprType(m *Method, recv expr) string {
 		return ""
 	}
 	switch t := recv.typ.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("methodExprType"))
 	case TClass:
 		if t.C.universal || t.C.IsModule || len(t.C.TypeParams) > 0 {
 			return ""
@@ -894,6 +898,8 @@ func (f *fctx) hasForwarder(recvT Type, e *entry) bool {
 		return false
 	}
 	switch t := recvT.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("hasForwarder"))
 	case TClass:
 		if t.C.universal || t.C.IsModule {
 			return false
@@ -1340,7 +1346,7 @@ func genericOpt(e expr) expr {
 		return e
 	}
 	if o, ok := e.typ.(TOpt); ok {
-		if c, ok := o.Elem.(TClass); ok && nilObj(c) { // a leaf's C? is *C: Go's generic **C opened (decision 360; `a, b = tokens` of a Struct class, regexp_parser's Lexer)
+		if nilObj(o.Elem) { // a leaf's C? is *C: Go's generic **C opened (decision 360; `a, b = tokens` of a Struct class, regexp_parser's Lexer)
 			e.code = "rbFlatNil(" + e.code + ")"
 			return e
 		}
@@ -1358,7 +1364,7 @@ func flatCall(code string, m *Method, env map[string]Type) string {
 // flatLeafOpt is a call's code with a generic V? result, V = *C a leaf's, opened from Go's **C to the *C its C? is
 // (decision 360).
 func flatLeafOpt(code string, decl Type, env map[string]Type) string {
-	if boxedLeafOpt(decl, env) != nil {
+	if boxedLeafOpt(decl, env) != "" {
 		return "rbFlatNil(" + code + ")"
 	}
 	if boxedValOpt(decl, env) {
@@ -1371,7 +1377,7 @@ func flatLeafOpt(code string, decl Type, env map[string]Type) string {
 		return "rbOptFromPtr(" + code + ")" // the copy: Array#[]'s pointer into its storage must not outlive a write (decision 396)
 	}
 	if t, ok := decl.(TClass); ok && t.C.RubyName == "Array" && len(t.Args) == 1 { // values_at's Array[E?]
-		if c := boxedLeafOpt(t.Args[0], env); c != nil {
+		if c := boxedLeafOpt(t.Args[0], env); c != "" {
 			return "rbFlatArray(" + code + ")"
 		}
 		if boxedValOpt(t.Args[0], env) {
@@ -1391,8 +1397,8 @@ func flatLeafOpt(code string, decl Type, env map[string]Type) string {
 	}
 	if t, ok := decl.(TTuple); ok && len(t.Elems) == 2 { // minmax's [E?, E?] ponytail: other tuple and container shapes keep the boxes
 		a, b := boxedLeafOpt(t.Elems[0], env), boxedLeafOpt(t.Elems[1], env)
-		if a != nil && b != nil {
-			return "rbFlatPair[" + a.objType() + ", " + b.objType() + "](" + code + ")"
+		if a != "" && b != "" {
+			return "rbFlatPair[" + a + ", " + b + "](" + code + ")"
 		}
 		if boxedValOpt(t.Elems[0], env) && boxedValOpt(t.Elems[1], env) {
 			return "rbOptPairFrom(" + code + ")"

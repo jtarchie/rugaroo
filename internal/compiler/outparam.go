@@ -180,7 +180,7 @@ func (f *fctx) outArgs(n parser.Node, m *Method, args []parser.Node, codes []str
 		if lv == nil || f.lenient() && !typeEq(f.probeType(lv, nil), f.cls("String")) {
 			gemCallee := m.File != nil && f.c.gemFile(m.File)
 			if !f.lenient() && (!gemCallee || i >= len(args) || !(&appendProof{f: f}).fresh(args[i])) {
-				f.errorf(n, "%s appends to its `%s` parameter, so it takes a local String variable (decision 405)", m.Name, p.Name)
+				f.outArgRefused(n, m, p, args, i)
 			}
 			// ponytail: a gem's other argument (an ivar, `el.options[:raw_text] = +''`, a dynamic call's) gets the appends on a copy, as before decision 405; writing back to the expression's target is the upgrade
 			tmp := f.newTmp()
@@ -194,13 +194,24 @@ func (f *fctx) outArgs(n parser.Node, m *Method, args []parser.Node, codes []str
 			continue
 		}
 		if why := f.appendWhy(lv.Name); why != "" {
-			f.proofErrorf(n, "%s appends to `%s`: Strings are immutable in rugaroo, and %s (decision 405)", m.Name, lv.Name, why)
+			_ = f.proofErrorf(lv, n, "%s appends to `%s`: Strings are immutable in rugaroo, and %s (decision 405)", m.Name, lv.Name, why)
 		}
 		if li := f.localInfo(lv.Name); li != nil {
 			li.appended = true // its buffer goes along, so the callee appends in place
 		}
+		f.strNoteAll(lv)
+		f.strCheckAppend(lv, "an out parameter (rbStrOut)")
 		codes[off+i] = "rbStrOut{&" + f.genExpr(lv, nil).code + ", " + f.appendBufRef(lv.Name) + "}"
 	}
+}
+
+// outArgRefused is decision 405's error for an argument that is no local; one the analysis can follow (an ivar, an attribute, an element) seeds decision NNN's retry.
+func (f *fctx) outArgRefused(n parser.Node, m *Method, p Param, args []parser.Node, i int) {
+	msg := "%s appends to its `%s` parameter, so it takes a local String variable (decision 405)"
+	if i >= len(args) || f.f.isPrelude() || f.c.gemFile(f.f) {
+		f.errorf(n, msg, m.Name, p.Name)
+	}
+	_ = f.proofErrorf(args[i], n, msg, m.Name, p.Name)
 }
 
 // dropHoisted: an argument hoisted for evaluation order (`tN_ := local`) that outArgs passes by address instead is otherwise an unused Go variable.
@@ -255,6 +266,8 @@ func (f *fctx) untypedOutParam(c *parser.CallNode, arg parser.Node) string {
 // mayHoldStr: a value of t may be a String (unknown types may).
 func mayHoldStr(t Type) bool {
 	switch t := stripOpt(t).(type) {
+	case TStrBuf:
+		return true // a leaf, as nil is (decision NNN, §10.6)
 	case TClass:
 		return t.C.RubyName == "String"
 	case TUnion:

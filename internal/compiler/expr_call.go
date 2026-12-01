@@ -169,6 +169,9 @@ func (f *fctx) genCall(n *parser.CallNode, expected Type) expr {
 
 func (f *fctx) genCall0(n *parser.CallNode, expected Type) expr {
 	defer f.afterCall(n) // after the arguments, which still read narrowed ivars
+	if e, ok := f.strCall(&n); ok {
+		return e
+	}
 	if e, ok := f.genFusedIndexAssign(n); ok {
 		return e
 	}
@@ -290,6 +293,8 @@ func (f *fctx) genSafeNav(n *parser.CallNode) expr {
 func (f *fctx) resolve(recvT Type, name string) *entry {
 	var e *entry
 	switch t := recvT.(type) {
+	case TStrBuf:
+		return nil
 	case TClass:
 		e = t.C.lookup(name)
 	case TVar:
@@ -342,6 +347,17 @@ func (f *fctx) genMethodCall(n parser.Node, recv expr, name string, args []parse
 }
 
 func (f *fctx) genMethodCall0(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
+	f.strContainerCall(n, recv, name)
+	if isStrBuf(recv.typ) && f.strOn() { // a call that is not written as one (`s += x`, a `when`): a read of the snapshot
+		if strBufDeny[name] || strAppendFamily[name] || strSelfReturns[name] || block != nil || strRecvKept[fmt.Sprintf("%s/%d", name, len(args))] != "" || strRecvKept[name] != "" {
+			f.strErrorf(n, "%s on a mutable String (decision NNN) is not supported here; call it on a copy (`.dup`)", name)
+		}
+		recv = f.strSnap(recv)
+	}
+	if f.strViewPop > 0 {
+		f.strViewPop--
+		defer func() { f.strViewOK-- }()
+	}
 	if storeNames[name] && (isClass(recv.typ, "Hash") || isClass(recv.typ, "Array")) {
 		f.storing++
 		defer func() { f.storing-- }()
@@ -625,6 +641,8 @@ func (f *fctx) ownSend(t Type, name string) bool {
 // dispatch resolves a call by the receiver's static type.
 func (f *fctx) dispatch(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
 	switch t := recv.typ.(type) {
+	case TStrBuf:
+		f.strForeignCall(n, name)
 	case TOpt:
 		return f.optCall(n, recv, name, args, block)
 	case TUnion:
@@ -737,6 +755,9 @@ func (f *fctx) undefinedCall(n parser.Node, t TClass, recv expr, name string, ar
 		// with a block too (rubocop-ast's `child.visit_all_descendants(&block)` on a child narrowed to ::AST::Node,
 		// whose RuboCop subclass includes the method's module; decision 444)
 		return f.universalBlockCall(n, expr{code: f.coerce(n, recv, TAny{}), typ: TAny{}}, name, args, block)
+	}
+	if f.strAppendRefused(n, t, name) {
+		return recv
 	}
 	f.whyUndefined(n, t, recv, name)
 	if f.partlyLoaded(t.C, block) { // a gem class whose methods are not all in the closed world (Cask::Cask when the traced run never loaded cask/cask.rb): found, or not, at run time

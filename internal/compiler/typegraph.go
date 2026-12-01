@@ -859,7 +859,7 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 			return t
 		}
 		if iv := g.c.findIvar(m.Owner, n.Name); iv != nil && iv.Type != nil && !isAny(iv.Type) && g.annotatedIvar(iv) { // an annotation, which no write types
-			return iv.Type
+			return g.c.strPlain(iv.Type)
 		}
 		return nil
 	case *parser.IfNode:
@@ -1286,6 +1286,8 @@ func (g *typeGraph) send(m *Method, n *parser.CallNode, recv Type, args []Type) 
 		recv = o.Elem
 	}
 	switch r := recv.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("send"))
 	case TUnion:
 		ts := make([]Type, 0, len(r.Members))
 		for _, mem := range r.Members {
@@ -1779,7 +1781,7 @@ func (g *typeGraph) super(m *Method, n parser.Node, args []Type) (t Type) {
 	}
 	var e *entry
 	func() {
-		defer func() { _ = recover() }() // inheritedSig reports what it cannot resolve as a compile error
+		defer func() { _ = recoverGraph(recover()) }() // inheritedSig reports what it cannot resolve as a compile error
 		e = g.c.inheritedSig(m)
 	}()
 	if e == nil && m.Owner.Super != nil { // a definition a module of the superclass brings
@@ -2302,7 +2304,7 @@ func (g *typeGraph) flowKeywords(m, callee *Method, n *parser.CallNode) {
 // lookupClass resolves a constant by the method's lexical scope, as Ruby does; a non-class constant is nil here.
 func (g *typeGraph) lookupClass(m *Method, n parser.Node) (k *Class) {
 	defer func() {
-		if recover() != nil { // lookupConst reports an unknown name as a compile error: the graph only skips it
+		if recoverGraph(recover()) { // lookupConst reports an unknown name as a compile error: the graph only skips it
 			k = nil
 		}
 	}()
@@ -2327,7 +2329,7 @@ func elemOf(v Type) Type {
 // lookupConstVal is a value constant n names from m's scope, so a constant assigned in another file is one slot.
 func (g *typeGraph) lookupConstVal(m *Method, n parser.Node) (cls *Class, k *Const) {
 	defer func() {
-		if recover() != nil {
+		if recoverGraph(recover()) {
 			cls, k = nil, nil
 		}
 	}()
@@ -2422,6 +2424,8 @@ func tgKnown(t Type) Type {
 // complete reports a type with no nil part anywhere, which unify and String may then read.
 func complete(t Type) bool {
 	switch t := t.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("complete"))
 	case nil:
 		return false
 	case TClass:
@@ -2539,7 +2543,11 @@ func (g *typeGraph) ivar(cls *Class, name string) Type {
 // declaredIvar is the ivar's type where code generation declared it, nil where the graph's slot is the type.
 func (g *typeGraph) declaredIvar(cls *Class, name string) Type {
 	iv := g.c.findIvar(cls, name)
-	if iv == nil || iv.Type == nil || holdsAny(iv.Type) || !complete(iv.Type) { // a container discovery left open is the graph's to fill
+	if iv == nil || iv.Type == nil || holdsAny(iv.Type) {
+		return nil
+	}
+	ivt := g.c.strPlain(iv.Type)
+	if !complete(ivt) { // a container discovery left open is the graph's to fill
 		return nil
 	}
 	// discovery ran before any parameter was typed: what the graph sees written joins in, unless the graph's own
@@ -2548,13 +2556,13 @@ func (g *typeGraph) declaredIvar(cls *Class, name string) Type {
 	if g.read("sw:"+ivarSlot(cls, name)) != nil { // a computed send may be its attr writer: untyped
 		return TAny{}
 	}
-	if t, ok := untypedOver(iv.Type, s, true, false); ok && !holdsUnknown(s) { // discovery's Array[Integer] from `c ? [2, 5] : list` read the untyped rest param as not yet known (decision 536)
+	if t, ok := untypedOver(ivt, s, true, false); ok && !holdsUnknown(s) { // discovery's Array[Integer] from `c ? [2, 5] : list` read the untyped rest param as not yet known (decision 536)
 		return t
 	}
 	if s == nil || holdsAny(s) || holdsUnknown(s) {
-		return iv.Type
+		return ivt
 	}
-	return tgJoin(iv.Type, s)
+	return tgJoin(ivt, s)
 }
 
 // ivarWritten: codegen converts the stored value to a declared ivar's type and the expression is the ivar, so callers see that type, non-nil when what was stored is (expr_vars.go's ivarWritten; decision 512).
@@ -2604,7 +2612,7 @@ func (g *typeGraph) setInInit(cls *Class, name string) bool {
 func (g *typeGraph) armRet(m *Method, args []Type) (t Type) {
 	argc := len(args)
 	defer func() {
-		if recover() != nil { // resolveType reports an unknown name as a compile error
+		if recoverGraph(recover()) { // resolveType reports an unknown name as a compile error
 			t = nil
 		}
 	}()
@@ -2713,6 +2721,8 @@ func (g *typeGraph) attrWriters() map[string][]*Method {
 // holdsVoid reports a type with a void part, which Go has no type for.
 func holdsVoid(t Type) bool {
 	switch t := t.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("holdsVoid"))
 	case TVoid:
 		return true
 	case TOpt:
@@ -2774,6 +2784,8 @@ func (g *typeGraph) sendByName(m *Method, n *parser.CallNode, rc TClass, ca []pa
 // holdsUntyped reports whether t is or contains untyped other than not known yet.
 func holdsUntyped(t Type) bool {
 	switch t := t.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("holdsUntyped"))
 	case TAny:
 		return !t.Unknown
 	case TOpt:
@@ -2863,6 +2875,8 @@ func untypeVars(t Type) Type { return untypeVarsTo(t, TAny{}) }
 // untypeVarsTo replaces each type variable left in t by to.
 func untypeVarsTo(t, to Type) Type {
 	switch x := t.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("untypeVarsTo"))
 	case TVar:
 		return to
 	case TOpt:
@@ -3051,6 +3065,8 @@ func (g *typeGraph) callLambda(f TFunc, name string, args []Type, splat bool) (T
 // holdsFunc reports a type with a lambda part: the graph's lambda types name a source, not a Go signature.
 func holdsFunc(t Type) bool {
 	switch t := t.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("holdsFunc"))
 	case TFunc:
 		return true
 	case TOpt:
@@ -3095,7 +3111,7 @@ func (g *typeGraph) annotated(m *Method, n parser.Node) (t Type) {
 		return nil
 	}
 	defer func() {
-		if recover() != nil {
+		if recoverGraph(recover()) {
 			t = nil
 		}
 	}()
@@ -3384,7 +3400,7 @@ func (g *typeGraph) inst(tmpl *Class, args []Type, m *Method) (ic *Class) {
 		return ic
 	}
 	defer func() {
-		if recover() != nil { // instOf reports polymorphic recursion as a compile error: the graph only skips it
+		if recoverGraph(recover()) { // instOf reports polymorphic recursion as a compile error: the graph only skips it
 			ic = nil
 		}
 	}()
@@ -3627,6 +3643,8 @@ func (c *Compiler) paramResult(inf *inference, k pendingKey, pt Type) Type {
 // known yet as not known: what code generation names is the instance.
 func (g *typeGraph) closeTemplate(t Type) Type {
 	switch x := t.(type) {
+	case TStrBuf:
+		panic(strBufUnhandled("closeTemplate"))
 	case TOpt:
 		e := g.closeTemplate(x.Elem)
 		if isUnknown(e) {
