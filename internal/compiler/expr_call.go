@@ -54,6 +54,9 @@ func (f *fctx) genKernelIntrinsic(n *parser.CallNode, expected Type) (expr, bool
 		if bn, ok := n.Block.(*parser.BlockNode); ok && n.Arguments == nil {
 			return f.genLambda(n, bn, bn.Parameters, expected), true
 		}
+		if e, ok := f.procBlockArgCall(n, expected); ok {
+			return e, true
+		}
 		f.errorf(n, "%s needs a literal block", n.Name)
 	case "block_given?":
 		if n.Arguments != nil || n.Block != nil {
@@ -531,7 +534,12 @@ func (f *fctx) genSpecialClassCall(n *parser.CallNode, cls *Class, expected Type
 		if bn, ok := n.Block.(*parser.BlockNode); ok && n.Arguments == nil { // Proc.new { } is proc { }
 			return f.genLambda(n, bn, bn.Parameters, expected), true
 		}
-		f.errorf(n, "Proc.new needs a literal block")
+		if ba, ok := n.Block.(*parser.BlockArgumentNode); ok && n.Arguments == nil {
+			if e, ok := f.procFromBlockArg(n, ba, expected); ok {
+				return e, true
+			}
+		}
+		f.errorf(n, "Proc.new needs a literal block or a Proc")
 	case n.Name == "new" && cls.universal && !cls.IsModule:
 		// a plain object, made to be unique: specs compare it by identity (#56)
 		if args := callArgs(n); len(args) > 0 {
