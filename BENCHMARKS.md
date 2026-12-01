@@ -129,7 +129,7 @@ checksums, random number generators), not for speed.
 
 ## spinel's benchmark suite
 
-spinel ships its own benchmarks: 73 programs in
+spinel ships its own benchmarks: 74 programs in
 [`benchmark/`](https://github.com/matz/spinel/tree/master/benchmark), mostly
 micro-benchmarks of one VM path (ivar reads and writes, sends, allocation,
 loops) plus a few small applications (a template engine, a CSV pipeline, a
@@ -155,7 +155,7 @@ NIL_CHECK=runtime:bm_fasta,bm_histogram,... INT_OVERFLOW=promote:bm_bigint_fib,b
 `bm_bigint_fib` and `bm_pidigits` build with `--int-overflow=promote` in both
 compilers: spinel promotes their growing locals in its default mode too, and
 the files carry no `# int_overflow:` line (decision 381). In this run every row builds
-rugaroo with `--nil-check=runtime` (decision 393, below; 47 of them also build by default); spinel needs no flag.
+rugaroo with `--nil-check=runtime` (decision 393, below; 47 of them also built by default then, 54 after decision 543); spinel needs no flag. The rows for `bm_csv_build`, `bm_micro_lisp`, `bm_send_bmethod`, `bm_template_render`, `bm_throw` and `bm_tree_walker_frames` were timed later (2026-11-29/30, see above) and are not in the totals.
 
 | workload | MRI | MRI+YJIT | rugaroo | spinel |
 |---|---:|---:|---:|---:|
@@ -186,7 +186,7 @@ rugaroo with `--nil-check=runtime` (decision 393, below; 47 of them also build b
 | bm_loops_times | 1.09s | 0.35s | 0.037s | 0.042s |
 | bm_mandel_term | 0.072s | 0.062s | 0.007s | 0.006s |
 | bm_matmul | 0.41s | 0.41s | 0.021s | 0.011s |
-| bm_micro_lisp | 0.056s | 0.069s | - | 0.006s |
+| bm_micro_lisp | 0.056s | 0.069s | 0.007s | 0.006s |
 | bm_nbody | 0.062s | 0.067s | 0.007s | 0.005s |
 | bm_nested_loop | 0.66s | 0.65s | 0.017s | 0.005s |
 | bm_nil_recv_loop | 1.33s | 0.28s | 0.083s | 0.068s |
@@ -232,7 +232,7 @@ rugaroo with `--nil-check=runtime` (decision 393, below; 47 of them also build b
 | bm_tree_walker | 2.13s | 0.47s | 0.084s | 0.17s |
 | bm_tree_walker_frames | 0.40s | 0.13s | 0.030s | 0.043s |
 | bm_wordfreq | 0.057s | 0.058s | 0.008s | 0.005s |
-| total (rows run) | 109.28s | 84.17s | 5.32s | 5.76s |
+| total (rows run on 2026-11-22) | 109.28s | 84.17s | 5.32s | 5.76s |
 | vs MRI | 1.0x | 1.3x | 19.7x | 19.0x |
 
 The 2026-10-27 run (spinel `baea3e28`, after decision 402), for comparison:
@@ -294,7 +294,7 @@ Why 20 do not compile by default on 2026-11-30 (after decision 543), by the firs
 | a possibly-nil value used as non-nil (`Array#[]`, `Hash#[]` (decision 5) and friends return `T?`; #129) | 19 | fannkuch, fasta, handle_read_loop, handle_readonly_param, histogram, huffman, jekyll_lite, json_parse, matmul, nqueens, reader_index, ruby_xor, sinatra_mini, spectral_norm, stark_field, str_readonly_param, sudoku, template, tree_walker |
 | a method a member of a union lacks (`+` on `Boolean \| Integer`; decision 150; `--union-check=runtime` raises instead, decision 542) | 1 | tree_walker_frames |
 
-spinel compiles and runs all 73. The nil row is the design choice that costs
+spinel compiles and runs all 74. The nil row is the design choice that costs
 rugaroo the most programs here: by default it makes a program prove `a[i]` is
 not `nil` before using it as the element type. `--nil-check=runtime` (decision
 393) puts a run-time check in its place, as spinel and MRI do, and is the
