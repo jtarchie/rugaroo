@@ -2899,4 +2899,45 @@ module HashTests
       assert_equal [1.0, nil, nil], xs - [1, :a, [1], 300]
     end
   end
+
+  class ToHashObj
+    #: () -> Hash[Symbol, Integer]
+    def to_hash = { x: 1 }
+  end
+
+  class BadToHash
+    #: () -> Integer
+    def to_hash = 1
+  end
+
+  class DigObj
+    #: (*untyped) -> untyped
+    def dig(*keys) = keys
+  end
+
+  # Hash.try_convert calls to_hash; Hash#dig hands the rest of its keys to an object's own dig (issue 180)
+  class HashTryConvertTest < Minitest::Test
+    def test_try_convert
+      assert_equal({ a: 1 }, Hash.try_convert({ a: 1 }))
+      assert_equal({ x: 1 }, Hash.try_convert(ToHashObj.new))
+      assert_nil Hash.try_convert(Object.new)
+      assert_nil Hash.try_convert(1)
+    end
+
+    def test_try_convert_bad_result
+      err = begin
+        Hash.try_convert(BadToHash.new)
+        nil
+      rescue TypeError => e
+        e
+      end
+      assert_kind_of TypeError, err
+    end
+
+    def test_dig_through_object
+      h = { pt: DigObj.new }
+      assert_equal [:x], h.dig(:pt, :x)
+      assert_equal %i[x y], h.dig(:pt, :x, :y)
+    end
+  end
 end

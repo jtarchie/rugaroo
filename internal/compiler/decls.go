@@ -81,6 +81,17 @@ func (c *Compiler) emitProgram() {
 
 	c.emitMain()
 	c.noteUserToJson()
+	c.noteUserDig()
+}
+
+// noteUserDig: rbDig (Hash#dig's walk) reaches a user class's dig only through its Go method DynDig, so the name is noted when user code defines one (as noteUserToJson, decision 25).
+func (c *Compiler) noteUserDig() {
+	for _, cls := range c.classList {
+		if m := cls.Methods["dig"]; m != nil && !m.File.isPrelude() {
+			c.noteDyn("dig")
+			return
+		}
+	}
 }
 
 // emitNext is one batch of the rest of the program, given what the pruned program so far reaches: forwarders of reached classes and dispatchers of reached names, until a round adds nothing; then the tables every body has contributed to by now, once; then nil. The tables open paths to more code, so rounds go on after them; a late body that adds to a table's inputs (a tuple type, a literal) is errPruneIncomplete, and the caller recompiles with everything eager.

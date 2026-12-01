@@ -456,7 +456,7 @@ func rbHashSplat[K, V comparable](h, o *Hash[K, V]) *Hash[K, V] {
 // rbDig is Array#dig and Hash#dig: each key indexes the value before it,
 // through its untyped view; nil ends the walk, as MRI's does.
 func rbDig(v any, keys []any) any {
-	for _, k := range keys {
+	for j, k := range keys {
 		switch x := rbUnbox(v).(type) {
 		case nil:
 			return nil
@@ -475,6 +475,8 @@ func rbDig(v any, keys []any) any {
 			v = a[i]
 		case interface{ _ToAny() *Hash[any, any] }:
 			v, _ = x._ToAny().rbGet(rbUnbox(k))
+		case interface{ DynDig(...any) any }: // MRI's rb_obj_dig: an object with its own dig takes the remaining keys
+			return x.DynDig(keys[j:]...)
 		default:
 			panic(NewTypeError(Ref(String(rbClassName(x) + " does not have #dig method"))))
 		}
