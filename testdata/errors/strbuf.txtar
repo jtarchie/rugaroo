@@ -328,16 +328,6 @@ k = Keep.new
 x = k.strip
 x << "b"
 p k.shown
--- strbuf_user_strip_returns_param.rb --
-# error: main.rb:7: undefined method << for String: `x` is appended to through an alias on line 8
-class Keep
-  def strip(s) = s
-end
-k = Keep.new
-s = +"a"
-x = k.strip(s)
-x << "b"
-p s
 -- strbuf_attr_named_like_fresh.rb --
 # error: undefined method << for String: `x` is appended to through an alias, so rugaroo shares it as a mutable String (decision NNN), but it may hold the String from `o.b`
 class O

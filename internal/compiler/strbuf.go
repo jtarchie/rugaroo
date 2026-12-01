@@ -581,6 +581,11 @@ func strDynMsg(m, how string) string {
 
 // strDynRefuse is code D at m's definition: a dispatcher or class object would call it with a plain String.
 func (c *Compiler) strDynRefuse(m *Method, how string) {
+	if m != nil && m.Kind == kindSynth && m.Name == "new" && m.Owner != nil && m.Owner.metaOf != nil { // a class object's new: its initialize
+		if init := m.Owner.metaOf.lookup("initialize"); init != nil {
+			m, how = init.M, "its class object's `new` is called on an untyped value"
+		}
+	}
 	if m == nil || m.File == nil || m.Node == nil {
 		panic(compileError{proof: true, msg: strDynMsg("", how)})
 	}

@@ -1353,3 +1353,17 @@ def sb108_case
   p h, h.keys
 end
 sb108_case
+
+# user_method_named_like_fresh_returns_param
+class Sb109Keep
+  def strip(s) = s
+end
+
+def sb109_case
+  k = Sb109Keep.new
+  s = +"a"
+  x = k.strip(s)
+  x << "b"
+  p s, x.equal?(s)
+end
+sb109_case

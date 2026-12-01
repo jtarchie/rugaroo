@@ -1,9 +1,9 @@
 package compiler
 
 import (
-	"cmp"
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 
@@ -53,6 +53,7 @@ type sfPlace struct {
 	param  int    // positional index in def, or -1
 	kwName string // keyword parameter name in def
 	frozen bool
+	class  string // the class of an object made here (a fresh String, `C.new`), "" when not known
 }
 
 type sfEdge struct {
@@ -69,6 +70,7 @@ type sfDef struct {
 	rest   bool
 	ret    int
 	yields []int
+	owner  string // the class or module whose body holds the def, "" at the top level
 }
 
 type sfScope struct {
@@ -77,21 +79,26 @@ type sfScope struct {
 }
 
 type strFlow struct {
-	c       *Compiler
-	file    *File
-	places  []sfPlace
-	edges   []sfEdge
-	defs    map[string][]*sfDef
-	byNode  map[*parser.DefNode]*sfDef
-	scopes  []*sfScope
-	seedAt  map[strKey][]int
-	appends map[int]parser.Node // place -> its first append site
-	appFile map[int]*File
-	dyn     map[string]parser.Node // method names called by send/method(:x)
-	dynAny  parser.Node            // a send with a computed name
-	thread  int                    // > 0 inside a block that may run on another thread
-	threads map[int]parser.Node
-	frozen  bool
+	c        *Compiler
+	file     *File
+	places   []sfPlace
+	edges    []sfEdge
+	defs     map[string][]*sfDef
+	byNode   map[*parser.DefNode]*sfDef
+	scopes   []*sfScope
+	seedAt   map[strKey][]int
+	appends  map[int]parser.Node // place -> its first append site
+	appFile  map[int]*File
+	dyn      map[string]sfAt // method names self's send/method(:x) calls; any other dynamic call reaches a mutable parameter through a dispatcher or coerce, which refuse it
+	thread   int             // > 0 inside a block that may run on another thread
+	threads  map[int]parser.Node
+	frozen   bool
+	in       map[int][]int       // place -> the origins of its edges so far, for a receiver's kind
+	pending  []*sfCall           // calls on a receiver a user method may answer, bound after the walk
+	supers   map[string]string   // a class's superclass, by last name segment, for the initialize a new runs
+	includes map[string][]string // the modules a class body includes
+	parent   map[int]int         // the closure's path back to a seed, which RUGAROO_STRBUF_WHY prints with an error
+	debugWhy bool
 }
 
 var strAppendFamily = setOf("<<", "concat", "append_as_bytes", "replace", "clear")
@@ -111,7 +118,7 @@ func (c *Compiler) strFlowRun(seeds []strKey) {
 		return
 	}
 	s := &strFlow{c: c, defs: map[string][]*sfDef{}, byNode: map[*parser.DefNode]*sfDef{}, seedAt: map[strKey][]int{},
-		appends: map[int]parser.Node{}, appFile: map[int]*File{}, dyn: map[string]parser.Node{}, threads: map[int]parser.Node{}}
+		appends: map[int]parser.Node{}, appFile: map[int]*File{}, dyn: map[string]sfAt{}, threads: map[int]parser.Node{}, in: map[int][]int{}, parent: map[int]int{}, supers: map[string]string{}, includes: map[string][]string{}}
 	s.places = append(s.places, sfPlace{}) // id 0 is no place
 	var files []*File
 	for _, uf := range c.userFiles {
@@ -121,18 +128,14 @@ func (c *Compiler) strFlowRun(seeds []strKey) {
 	}
 	for _, uf := range files {
 		s.file = uf
-		walkNode(uf.Root, func(x parser.Node) (bool, bool) {
-			if d, ok := x.(*parser.DefNode); ok {
-				s.declare(d)
-			}
-			return false, true
-		})
+		s.declareIn(uf.Root, "")
 	}
 	for _, uf := range files {
 		s.file, s.frozen = uf, frozenLiteralComment.Match(uf.Src)
 		s.scopes = []*sfScope{{vars: map[string]int{}}}
 		s.stmts(uf.Root.Statements)
 	}
+	s.bindPending()
 	c.strMut = s.solve(seeds)
 }
 
@@ -186,6 +189,7 @@ func (s *strFlow) unify(a, b int, depth int) {
 func (s *strFlow) edge(from []int, to int, n parser.Node) {
 	for _, o := range from {
 		s.edges = append(s.edges, sfEdge{from: o, to: to, file: s.file, node: n})
+		s.in[to] = append(s.in[to], o)
 		if k := s.places[s.find(o)].kind; k != sfOpaque {
 			s.unify(s.elemOf(o), s.elemOf(to), 0)
 		}
@@ -198,6 +202,22 @@ func (s *strFlow) opaque(n parser.Node) []int {
 
 func (s *strFlow) freshAt(n parser.Node, frozen bool) []int {
 	return []int{s.place(sfPlace{kind: sfFresh, name: s.text(n), node: n, frozen: frozen})}
+}
+
+// freshStr is a site that makes a new String.
+func (s *strFlow) freshStr(n parser.Node, frozen bool) []int {
+	return []int{s.place(sfPlace{kind: sfFresh, name: s.text(n), node: n, frozen: frozen, class: "String"})}
+}
+
+// sfConstName is a constant's last name segment, "" for any other node.
+func sfConstName(f *File, n parser.Node) string {
+	switch r := n.(type) {
+	case *parser.ConstantReadNode:
+		return r.Name
+	case *parser.ConstantPathNode:
+		return sfLastSeg(f.text(r.GetLocation()))
+	}
+	return ""
 }
 
 func (s *strFlow) text(n parser.Node) string {
@@ -232,8 +252,48 @@ func (s *strFlow) curDef() *sfDef {
 	return nil
 }
 
-func (s *strFlow) declare(d *parser.DefNode) {
-	def := &sfDef{node: d, file: s.file, kws: map[string]int{}}
+// declareIn declares every def under n, each with the class or module whose body holds it ("" at the top level).
+func (s *strFlow) declareIn(n parser.Node, owner string) {
+	walkNode(n, func(x parser.Node) (bool, bool) {
+		switch x := x.(type) {
+		case *parser.ClassNode:
+			name := sfLastSeg(s.file.text(x.ConstantPath.GetLocation()))
+			if x.Superclass != nil {
+				s.supers[name] = sfLastSeg(s.file.text(x.Superclass.GetLocation()))
+			}
+			s.declareIn(x.Body, name)
+			return false, false
+		case *parser.ModuleNode:
+			s.declareIn(x.Body, sfLastSeg(s.file.text(x.ConstantPath.GetLocation())))
+			return false, false
+		case *parser.SingletonClassNode:
+			s.declareIn(x.Body, owner+".self")
+			return false, false
+		case *parser.CallNode:
+			if (x.Name == "include" || x.Name == "extend") && x.Receiver == nil && owner != "" {
+				into := owner
+				if x.Name == "extend" {
+					into += ".self"
+				}
+				for _, a := range callArgs(x) {
+					if m := sfConstName(s.file, a); m != "" {
+						s.includes[into] = append(s.includes[into], m)
+					}
+				}
+			}
+		case *parser.DefNode:
+			o := owner
+			if x.Receiver != nil { // `def self.x`: the class object's method
+				o += ".self"
+			}
+			s.declare(x, o)
+		}
+		return false, true
+	})
+}
+
+func (s *strFlow) declare(d *parser.DefNode, owner string) {
+	def := &sfDef{node: d, file: s.file, kws: map[string]int{}, owner: owner}
 	def.ret = s.place(sfPlace{kind: sfRet, name: "the value of " + d.Name, node: d})
 	s.defs[d.Name] = append(s.defs[d.Name], def)
 	s.byNode[d] = def
@@ -331,6 +391,12 @@ func (s *strFlow) params(ps *parser.ParametersNode, def *sfDef) []int {
 
 // block walks a literal block or lambda; feed gives each positional parameter its origins (nil: not followed).
 func (s *strFlow) block(b parser.Node, feed func(i int) []int) []int {
+	val, _ := s.blockParams(b, feed)
+	return val
+}
+
+// blockParams is block, also answering the block's positional parameters' places (0 for one not followed).
+func (s *strFlow) blockParams(b parser.Node, feed func(i int) []int) ([]int, []int) {
 	var ps parser.Node
 	var body parser.Node
 	switch b := b.(type) {
@@ -339,15 +405,15 @@ func (s *strFlow) block(b parser.Node, feed func(i int) []int) []int {
 	case *parser.LambdaNode:
 		ps, body = b.Parameters, b.Body
 	default:
-		if b != nil {
-			s.eval(b)
-		}
-		return nil
+		s.eval(b)
+		return nil, nil
 	}
 	s.push(nil)
 	defer s.pop()
+	var ids []int
 	if bp, ok := ps.(*parser.BlockParametersNode); ok && bp != nil {
-		for i, id := range s.params(bp.Parameters, nil) {
+		ids = s.params(bp.Parameters, nil)
+		for i, id := range ids {
 			if id == 0 {
 				continue
 			}
@@ -369,9 +435,9 @@ func (s *strFlow) block(b parser.Node, feed func(i int) []int) []int {
 		}
 	}
 	if body == nil {
-		return nil
+		return nil, ids
 	}
-	return s.eval(body)
+	return s.eval(body), ids
 }
 
 func sfIsFresh(n parser.Node) bool {
@@ -403,14 +469,14 @@ func (s *strFlow) eval(n parser.Node) []int {
 	case *parser.MultiWriteNode:
 		return s.multi(n)
 	case *parser.StringNode:
-		return s.freshAt(n, s.frozen)
+		return s.freshStr(n, s.frozen)
 	case *parser.InterpolatedStringNode:
 		for _, p := range n.Parts {
 			if e, ok := p.(*parser.EmbeddedStatementsNode); ok {
 				s.stmts(e.Statements)
 			}
 		}
-		return s.freshAt(n, false)
+		return s.freshStr(n, false)
 	case *parser.ArrayNode:
 		return s.array(n)
 	case *parser.HashNode:
@@ -648,6 +714,12 @@ func (s *strFlow) multi(n *parser.MultiWriteNode) []int {
 	return o
 }
 
+// sfAt is a node and its file.
+type sfAt struct {
+	file *File
+	node parser.Node
+}
+
 // sfCall is one call the analysis walks: its receiver's and arguments' places, and the user methods it may run.
 type sfCall struct {
 	n      *parser.CallNode
@@ -656,8 +728,13 @@ type sfCall struct {
 	args   [][]int
 	kwargs *parser.KeywordHashNode
 	user   []*sfDef
-	ctor   bool // a class object's new: its arguments bind initialize's parameters, its value is the object
-	known  bool // user methods of the name were bound
+	ctor   bool             // a class object's new: its arguments bind initialize's parameters, its value is the object
+	known  bool             // user methods of the name were bound
+	kw     map[string][]int // each keyword argument's places
+	blk    []int            // the literal block's positional parameters
+	value  int              // a deferred call's value, which a bound user method's return flows into
+	file   *File
+	bound  bool
 }
 
 func (c *sfCall) arg(i int) []int {
@@ -682,28 +759,41 @@ func (s *strFlow) call(n *parser.CallNode) []int {
 		for _, a := range callArgs(n) {
 			s.eval(a)
 		}
-		return s.freshAt(n, false)
+		return s.freshStr(n, false)
 	}
 	c := s.callArgs(n)
-	s.bindUser(c)
-	s.bindKwargs(c)
+	deferred := s.deferUser(c)
+	if !deferred {
+		s.bindUser(c)
+		s.bindKwargs(c)
+	}
 	if sfDynNames[n.Name] {
-		if sym, ok := firstArg(c.raw).(*parser.SymbolNode); ok {
-			s.dyn[sym.Unescaped.Value] = n
-		} else if s.dynAny == nil {
-			s.dynAny = n
+		_, self := n.Receiver.(*parser.SelfNode)
+		if sym, ok := firstArg(c.raw).(*parser.SymbolNode); ok && (n.Receiver == nil || self) && sym.Unescaped.Value != "initialize" {
+			s.dyn[sym.Unescaped.Value] = sfAt{s.file, n}
 		}
 	}
 	if n.Block != nil && n.Receiver != nil && sfThreadCalls[n.Name] && sfThreadConst(n.Receiver) {
 		s.thread++
 		defer func() { s.thread-- }()
 	}
+	out := s.callValue(c)
+	if deferred { // a user method bound after the walk returns into this place
+		c.value = s.place(sfPlace{kind: sfAnon, name: "the value of " + s.text(n), node: n})
+		out = append(out, c.value)
+	}
+	return out
+}
+
+// callValue walks the call's block and answers the call's value.
+func (s *strFlow) callValue(c *sfCall) []int {
+	n := c.n
 	if out, ok := s.callBlock(c); ok {
 		return out
 	}
 	switch {
-	case c.known && c.ctor:
-		return s.opaque(n)
+	case c.ctor:
+		return []int{s.place(sfPlace{kind: sfAnon, name: "a new " + s.text(n.Receiver), node: n, class: sfConstName(s.file, n.Receiver)})}
 	case c.known && n.Receiver != nil: // maybe a library method of the same name: that value is not followed
 		return append(s.userRets(c), s.opaque(n)...)
 	case c.known:
@@ -715,7 +805,7 @@ func (s *strFlow) call(n *parser.CallNode) []int {
 }
 
 func (s *strFlow) callArgs(n *parser.CallNode) *sfCall {
-	c := &sfCall{n: n, raw: callArgs(n)}
+	c := &sfCall{n: n, raw: callArgs(n), file: s.file}
 	if n.Receiver != nil {
 		c.recv = s.eval(n.Receiver)
 	}
@@ -736,7 +826,85 @@ func (s *strFlow) callArgs(n *parser.CallNode) *sfCall {
 	if c.ctor = n.Name == "new" && n.Receiver != nil && n.Block == nil; c.ctor {
 		c.user = s.defs["initialize"]
 	}
+	s.evalKwargs(c)
 	return c
+}
+
+// evalKwargs walks the keyword arguments, keeping each symbol key's places for binding.
+func (s *strFlow) evalKwargs(c *sfCall) {
+	if c.kwargs == nil {
+		return
+	}
+	c.kw = map[string][]int{}
+	for _, e := range c.kwargs.Elements {
+		a, ok := e.(*parser.AssocNode)
+		if !ok {
+			s.generic(e)
+			continue
+		}
+		o := s.eval(a.Value)
+		if sym, ok := a.Key.(*parser.SymbolNode); ok {
+			c.kw[sym.Unescaped.Value] = append(c.kw[sym.Unescaped.Value], o...)
+		}
+	}
+}
+
+// deferUser: a call on a receiver other than self that a user method of its name may answer is bound after the walk,
+// when the receiver's origins are all known: a receiver every origin of which is a literal reaches no user method.
+func (s *strFlow) deferUser(c *sfCall) bool {
+	r := c.n.Receiver
+	if r == nil || c.ctor || c.user == nil || sfDynNames[c.n.Name] {
+		return false
+	}
+	if _, self := r.(*parser.SelfNode); self {
+		return false
+	}
+	switch c.n.Name {
+	case "define_method", "alias_method", "respond_to?":
+		return false
+	}
+	s.pending = append(s.pending, c)
+	return true
+}
+
+// bindPending binds each deferred call whose receiver may be a program object, until none changes.
+func (s *strFlow) bindPending() {
+	for changed := true; changed; {
+		changed = false
+		for _, c := range s.pending {
+			if c.bound {
+				continue
+			}
+			s.file = c.file
+			if len(s.callees(c)) == 0 {
+				continue
+			}
+			c.bound, changed = true, true
+			s.bindLate(c)
+		}
+	}
+}
+
+// bindLate joins a deferred call to every user method of its name: arguments, keywords, the block's parameters, the value.
+func (s *strFlow) bindLate(c *sfCall) {
+	c.user = s.callees(c)
+	splat := slices.ContainsFunc(c.raw, isSplat)
+	for _, def := range c.user {
+		for i := range c.raw {
+			s.bindArg(c, def, i, splat)
+		}
+		for name, o := range c.kw {
+			if id := def.kws[name]; id != 0 {
+				s.edge(o, id, c.n)
+			}
+		}
+		for i, id := range c.blk {
+			if id != 0 && i < len(def.yields) {
+				s.edge([]int{def.yields[i]}, id, c.n)
+			}
+		}
+		s.edge([]int{def.ret}, c.value, c.n)
+	}
 }
 
 // bindUser joins each argument to the parameter of every user method of the call's name (callees by name: a wider class, never a missed flow).
@@ -748,6 +916,7 @@ func (s *strFlow) bindUser(c *sfCall) {
 	case "define_method", "alias_method", "respond_to?":
 		return
 	}
+	c.user = s.callees(c)
 	splat := slices.ContainsFunc(c.raw, isSplat)
 	for _, def := range c.user {
 		c.known = true
@@ -755,6 +924,128 @@ func (s *strFlow) bindUser(c *sfCall) {
 			s.bindArg(c, def, i, splat)
 		}
 	}
+}
+
+func sfLastSeg(name string) string { return name[strings.LastIndex(name, ":")+1:] }
+
+// ctorCallees are the initialize methods `C.new` may run: C's own or an ancestor's, when C is a constant the walk saw declared.
+func (s *strFlow) ctorCallees(c *sfCall) []*sfDef {
+	var name string
+	switch r := c.n.Receiver.(type) {
+	case *parser.ConstantReadNode:
+		name = r.Name
+	case *parser.ConstantPathNode:
+		name = sfLastSeg(s.file.text(r.GetLocation()))
+	default:
+		return c.user
+	}
+	var out []*sfDef
+	for seen := map[string]bool{}; name != "" && !seen[name]; name = s.supers[name] {
+		seen[name] = true
+		for _, d := range c.user {
+			if d.owner == name {
+				out = append(out, d)
+			}
+		}
+		if len(out) > 0 {
+			return out // the nearest initialize is the one new runs
+		}
+	}
+	return out
+}
+
+// callees narrows the user methods of the call's name: a top-level def is private, so no receiver but self reaches it, and a
+// receiver built by a literal reaches only a method a core class was reopened with.
+func (s *strFlow) callees(c *sfCall) []*sfDef {
+	r := c.n.Receiver
+	if c.ctor {
+		return s.ctorCallees(c)
+	}
+	if r == nil {
+		return c.user
+	}
+	if _, self := r.(*parser.SelfNode); self {
+		return c.user
+	}
+	classes, known := s.recvClasses(r, c.recv)
+	allowed := map[string]bool{}
+	for k := range classes {
+		maps.Copy(allowed, s.owners(k))
+	}
+	return slices.DeleteFunc(slices.Clone(c.user), func(d *sfDef) bool { return d.owner == "" || known && !allowed[d.owner] })
+}
+
+// recvClasses are the classes the receiver may be, by its origins as far as the walk has seen them: literals, `C.new`,
+// and the locals and elements they flow through; false when any origin is something else.
+func (s *strFlow) recvClasses(r parser.Node, recv []int) (map[string]bool, bool) {
+	if k := sfLiteralClass(r); k != "" {
+		return map[string]bool{k: true}, true
+	}
+	if k := sfConstName(s.file, r); k != "" { // a class object: its own methods, `def self.x` and `class << self`
+		return map[string]bool{k + ".self": true}, true
+	}
+	out, seen := map[string]bool{}, map[int]bool{}
+	todo := slices.Clone(recv)
+	for len(todo) > 0 && len(seen) < 64 {
+		p := todo[len(todo)-1]
+		todo = todo[:len(todo)-1]
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		pl := s.places[p]
+		switch {
+		case pl.class != "":
+			out[pl.class] = true
+		case pl.kind == sfAnon && sfLiteralClass(pl.node) != "":
+			out[sfLiteralClass(pl.node)] = true
+		case (pl.kind == sfLocal || pl.kind == sfElem || pl.kind == sfFresh) && len(s.in[p]) > 0:
+			todo = append(todo, s.in[p]...)
+		default:
+			return nil, false
+		}
+	}
+	return out, len(todo) == 0 && len(out) > 0
+}
+
+// sfLiteralClass is the class of a literal node, "" for any other.
+func sfLiteralClass(n parser.Node) string {
+	switch n.(type) {
+	case *parser.ArrayNode:
+		return "Array"
+	case *parser.HashNode, *parser.KeywordHashNode:
+		return "Hash"
+	case *parser.StringNode, *parser.InterpolatedStringNode:
+		return "String"
+	case *parser.RangeNode:
+		return "Range"
+	case *parser.RegularExpressionNode:
+		return "Regexp"
+	case *parser.IntegerNode:
+		return "Integer"
+	case *parser.SymbolNode:
+		return "Symbol"
+	case *parser.FloatNode:
+		return "Float"
+	}
+	return ""
+}
+
+// owners are the classes and modules whose methods an object of class k answers, as far as the syntax says.
+func (s *strFlow) owners(k string) map[string]bool {
+	out := map[string]bool{"Object": true, "Kernel": true, "BasicObject": true, "Enumerable": true, "Comparable": true, "Module": true, "Class": true}
+	base, meta := strings.CutSuffix(k, ".self")
+	suffix := ""
+	if meta {
+		suffix = ".self"
+	}
+	for seen := map[string]bool{}; base != "" && !seen[base]; base = s.supers[base] {
+		seen[base], out[base+suffix] = true, true
+		for _, m := range s.includes[base+suffix] {
+			out[m] = true
+		}
+	}
+	return out
 }
 
 func (s *strFlow) bindArg(c *sfCall, def *sfDef, i int, splat bool) {
@@ -773,23 +1064,10 @@ func (s *strFlow) bindArg(c *sfCall, def *sfDef, i int, splat bool) {
 }
 
 func (s *strFlow) bindKwargs(c *sfCall) {
-	if c.kwargs == nil {
-		return
-	}
-	for _, e := range c.kwargs.Elements {
-		a, ok := e.(*parser.AssocNode)
-		if !ok {
-			s.generic(e)
-			continue
-		}
-		o := s.eval(a.Value)
-		sym, ok := a.Key.(*parser.SymbolNode)
-		if !ok {
-			continue
-		}
+	for name, o := range c.kw {
 		for _, def := range c.user {
-			if id := def.kws[sym.Unescaped.Value]; id != 0 {
-				s.edge(o, id, a.Value)
+			if id := def.kws[name]; id != 0 {
+				s.edge(o, id, c.n)
 			}
 		}
 	}
@@ -810,7 +1088,8 @@ func (s *strFlow) callBlock(c *sfCall) ([]int, bool) {
 		s.eval(c.n.Block)
 		return nil, false
 	}
-	val := s.block(blk, s.blockFeed(c))
+	val, params := s.blockParams(blk, s.blockFeed(c))
+	c.blk = params
 	switch c.n.Name {
 	case "map", "collect", "flat_map":
 		if c.n.Receiver != nil && !c.known {
@@ -832,10 +1111,13 @@ func (s *strFlow) callBlock(c *sfCall) ([]int, bool) {
 
 // blockFeed gives a block's parameter i its origins, nil where they are not followed.
 func (s *strFlow) blockFeed(c *sfCall) func(int) []int {
-	switch {
-	case c.known:
+	if c.known {
+		lib := s.libraryFeed(c)
 		return func(i int) []int {
 			var from []int
+			if lib != nil && c.n.Receiver != nil { // the receiver may be a library object, whose method yields as MRI's does
+				from = lib(i)
+			}
 			for _, def := range c.user {
 				if i < len(def.yields) {
 					from = append(from, def.yields[i])
@@ -843,6 +1125,13 @@ func (s *strFlow) blockFeed(c *sfCall) func(int) []int {
 			}
 			return from
 		}
+	}
+	return s.libraryFeed(c)
+}
+
+// libraryFeed is blockFeed for a library method of the call's name.
+func (s *strFlow) libraryFeed(c *sfCall) func(int) []int {
+	switch {
 	case c.n.Name == "each_with_object":
 		return func(i int) []int {
 			if i == 0 {
@@ -877,7 +1166,7 @@ func (s *strFlow) kernelCall(c *sfCall) []int {
 			return c.arg(0)
 		}
 	case "format", "sprintf":
-		return s.freshAt(c.n, false)
+		return s.freshStr(c.n, false)
 	}
 	return s.opaque(c.n)
 }
@@ -912,6 +1201,9 @@ func (s *strFlow) libraryCall(c *sfCall) []int {
 		return c.recv
 	case sfSameElems[n.Name] || freshStrCalls[n.Name]:
 		f := s.freshAt(n, false)
+		if n.Name == "dup" || n.Name == "clone" { // a copy is of its receiver's class, which a later call's receiver asks
+			s.in[f[0]] = append(s.in[f[0]], c.recv...)
+		}
 		s.shareElems(f, [][]int{c.recv}, false)
 		s.shareElems(f, c.args, true)
 		return f
@@ -968,6 +1260,9 @@ func sfThreadConst(n parser.Node) bool {
 // it, decision NNN §2.4), then checks it: an opaque origin, a thread, a dynamic call is a compile error.
 func (s *strFlow) solve(seeds []strKey) *strMutable {
 	m, why := s.closure(seeds)
+	if os.Getenv("RUGAROO_STRBUF_WHY") != "" {
+		s.debugWhy = true
+	}
 	if len(m) == 0 {
 		return nil
 	}
@@ -1010,6 +1305,7 @@ func (s *strFlow) closure(seeds []strKey) (map[int]bool, map[int]int) {
 		m[p] = true
 		for _, q := range adj[p] {
 			if _, ok := why[q]; !ok {
+				s.parent[q] = p
 				why[q] = why[p]
 				if appended[q] {
 					why[q] = q
@@ -1035,6 +1331,9 @@ func (s *strFlow) seedName(p int, why map[int]int) string {
 // check records what place p of the class asks of codegen, or raises the error that keeps it from being shared.
 func (s *strFlow) check(res *strMutable, p int, why map[int]int) {
 	pl := s.places[p]
+	if s.debugWhy && pl.kind == sfOpaque {
+		s.printPath(p)
+	}
 	switch pl.kind {
 	case sfOpaque:
 		line := pl.file.line(pl.node.GetLocation().StartOffset)
@@ -1061,9 +1360,12 @@ func (s *strFlow) checkLocal(res *strMutable, p int, why map[int]int) {
 	if pl.def == nil {
 		return
 	}
-	if n := cmp.Or(s.dyn[pl.def.node.Name], s.dynAny); n != nil {
-		s.c.errorf(pl.file, n, "undefined method << for String: %s, but `%s` has a mutable String parameter and is called dynamically on line %d; annotate it `#: String`, or type the receiver",
-			s.seedName(p, why), pl.def.node.Name, pl.file.line(n.GetLocation().StartOffset))
+	if at, ok := s.dyn[pl.def.node.Name]; ok {
+		if s.debugWhy {
+			s.printPath(p)
+		}
+		s.c.errorf(at.file, at.node, "undefined method << for String: %s, but `%s` has a mutable String parameter and is called dynamically on line %d; annotate it `#: String`, or type the receiver",
+			s.seedName(p, why), pl.def.node.Name, at.file.line(at.node.GetLocation().StartOffset))
 	}
 	dk := strKeyOf(pl.def.file, pl.def.node)
 	switch {
@@ -1092,4 +1394,20 @@ func setIn[K comparable](to map[strKey]map[K]bool, k strKey, v K) {
 		to[k] = map[K]bool{}
 	}
 	to[k][v] = true
+}
+
+// printPath writes the closure's path from p back to its seed, one place per line (RUGAROO_STRBUF_WHY).
+func (s *strFlow) printPath(p int) {
+	for range 64 {
+		pl, at := s.places[p], ""
+		if pl.file != nil && pl.node != nil {
+			at = fmt.Sprintf("%s:%d", pl.file.Name, pl.file.line(pl.node.GetLocation().StartOffset))
+		}
+		fmt.Fprintf(os.Stderr, "rugaroo: mutable String path: %s %s\n", pl.name, at)
+		q, ok := s.parent[p]
+		if !ok || q == p {
+			return
+		}
+		p = q
+	}
 }

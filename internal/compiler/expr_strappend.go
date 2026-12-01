@@ -449,7 +449,11 @@ func (f *fctx) freshCallee(c *parser.CallNode) bool {
 	if strRecvKept[strShape(c)] != "" {
 		return false
 	}
-	cls := classOf(stripOpt(f.probeType(c.Receiver, nil)))
+	rt := stripOpt(f.probeType(c.Receiver, nil))
+	if isStrBuf(rt) { // a mutable String: String's methods, on its snapshot
+		rt = f.cls("String")
+	}
+	cls := classOf(rt)
 	if cls == nil { // untyped: the call is dispatched at run time, so no user or gem method may answer the name
 		return !f.c.definesOutsidePrelude(c.Name)
 	}
