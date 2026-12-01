@@ -287,3 +287,8 @@ puts Box.new.above?(2.0, 0)
 a = Array.new(2, 0)
 a[0] = 1.5
 p a
+-- numeric_no_coerce.rb --
+# error: Plain where Integer is expected
+# rbs_inline: enabled
+class Plain; end
+p 3 & Plain.new

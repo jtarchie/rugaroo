@@ -64,7 +64,7 @@ ruby/spec numbers: `go run ./cmd/rubyspec core` on 2026-11-27 (commit aff0308b, 
 | `Hash` | stable | 302 of 347 (87%) | 215 | Insertion-ordered; `Hash#[]` is typed `V?`. |
 | `String` | stable | 1,012 of 1,331 (76%) | 1,004 | Immutable ([decision 58](decisions/058.md)), except appending: `<<`/`concat` on an unaliased local ([decision 382](decisions/382.md)), and on a String something else holds as a shared mutable buffer ([decision 543](decisions/543.md)); and `setbyte` on an unaliased local, or on an ivar in `initialize` ([decision 395](decisions/395.md)). |
 | `Symbol` | stable | 90 of 111 (81%) | 67 |  |
-| `Integer` | stable | 185 of 265 (70%) | 333 | 64-bit; see below. |
+| `Integer` | stable | 185 of 265 (70%) | 333 | 64-bit; operators call an object's `coerce`; see below. |
 | `Float` | stable | 158 of 181 (87%) | 80 |  |
 | `Rational`, `Complex` | stable | 150 of 175 (86%) | 151 | Mixed arithmetic coerces as MRI. |
 | `Numeric` | stable | 27 of 58 (47%) | 257 |  |

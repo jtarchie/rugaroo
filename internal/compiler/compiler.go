@@ -239,6 +239,7 @@ type memoState struct {
 	goCalledNames       map[string]bool               // memo of goCalled
 	renderingConstraint bool                          // constraintNamesSelf is rendering a module interface
 	coerceOwned         *bool                         // memo of ownCoerce
+	coerceUser          *bool                         // memo of userDefinesCoerce
 	bareRaise           int                           // gemBareRaise's memo: 0 unknown, 1 no, 2 yes
 }
 
