@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"syscall"
@@ -21,6 +22,9 @@ const costLog = "RUGAROO_COST_LOG"
 func TestMain(m *testing.M) {
 	log := os.Getenv(costLog)
 	if log == "" || len(os.Args) < 2 {
+		if os.Getenv("GOGC") == "" { // the suite is ~265 compiles in this process, ten at once: at 400 it spends 20% less CPU collecting (612 s against 770 s warm, 6 GB peak; decision 544)
+			debug.SetGCPercent(400)
+		}
 		os.Exit(m.Run())
 	}
 	tool := strings.TrimSuffix(filepath.Base(os.Args[1]), ".exe")

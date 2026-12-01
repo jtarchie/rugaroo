@@ -1379,7 +1379,7 @@ func passCacheKey(t *testing.T, dir, file string, src []byte, gen, gcflags strin
 	goSum, _ := os.ReadFile("go.sum")
 	h := sha256.New()
 	for _, part := range [][]byte{
-		[]byte("pass-v1"), []byte(runtime.Version()), []byte(gcflags), []byte(wd), goSum, code, []byte(want.Stdout), []byte(want.Stderr), []byte(want.Trace), []byte(strconv.Itoa(want.Code)),
+		[]byte("pass-v2"), []byte(runtime.Version()), []byte(gcflags), []byte(os.Getenv("RUGAROO_COMPILER")), []byte(os.Getenv("RUGAROO_CGO")), []byte(wd), goSum, code, []byte(want.Stdout), []byte(want.Stderr), []byte(want.Trace), []byte(strconv.Itoa(want.Code)),
 		[]byte(strings.Join(args, "\x00")), []byte(strings.Join(pio.env, "\x00")), []byte(pio.stdin), mriSources(t, dir, file, src),
 	} {
 		_, _ = fmt.Fprintf(h, "%d\x00", len(part)) // length-prefixed, so no two part lists hash alike
