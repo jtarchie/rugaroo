@@ -80,14 +80,14 @@ u = s.clamp("a", "c")
 s << "x"
 p t, u
 -- strbuf_kernel_string.rb --
-# error: a mutable String (appended to through an alias, decision NNN) reaches an untyped value here, which rugaroo
+# error: reaches `Kernel#String`'s parameter `x`, which may keep, return or change it
 s = +"a"
 t = String(s)
 u = Array(s)
 s << "b"
 p t, u
 -- strbuf_stringio.rb --
-# error: mutable String flow not followed: a String appended to through an alias (decision NNN) reaches a String here
+# error: reaches `StringIO.new`'s parameter `s`, which may keep, return or change it
 require "stringio"
 s = +"a"
 t = s
@@ -171,7 +171,7 @@ h[:a] << "x"
 h[:b] << "y"
 puts h[:c]
 -- strbuf_arg_returned.rb --
-# error: mutable String flow not followed
+# error: reaches `String#partition`'s parameter `sep`, which may keep, return or change it (MRI keeps or returns the argument)
 sep = +","
 t = sep
 parts = "a,b".partition(sep)
@@ -185,7 +185,7 @@ t = buf.capitalize
 al << "x"
 p t
 -- strbuf_mri_arg_kept.rb --
-# error: mutable String flow not followed
+# error: reaches `String#upto`'s parameter `last`, which may keep, return or change it (MRI keeps or returns the argument)
 buf = +"c"
 al = buf
 e = "a".upto(buf)
@@ -507,3 +507,90 @@ x = k.strip #: String
 add(x)
 p x
 p o.strip
+-- strbuf_gem_keeps.rb --
+# gem: ../run/strbuf_gem
+# load_path: ../run/strbuf_gem
+# error: reaches `SbGem::Box#keep`'s parameter `s`, which may keep, return or change it
+require "sb_gem"
+box = SbGem::Box.new
+buf = +"ab"
+al = buf
+box.keep(buf)
+al << "!"
+p box.kept
+-- strbuf_gem_records.rb --
+# gem: ../run/strbuf_gem
+# load_path: ../run/strbuf_gem
+# error: reaches `SbGem::Box#record`'s parameter `s`
+require "sb_gem"
+box = SbGem::Box.new
+buf = +"ab"
+al = buf
+box.record(buf)
+al << "!"
+p box.log
+-- strbuf_gem_echoes.rb --
+# gem: ../run/strbuf_gem
+# load_path: ../run/strbuf_gem
+# error: reaches `SbGem::Box#echo`'s parameter `s`
+require "sb_gem"
+box = SbGem::Box.new
+buf = +"ab"
+al = buf
+t = box.echo(buf)
+al << "!"
+p t
+-- strbuf_gem_appends.rb --
+# gem: ../run/strbuf_gem
+# load_path: ../run/strbuf_gem
+# error: reaches `SbGem::Box#add_tail`'s parameter `s`, which may keep, return or change it (line 35: `s.<<` changes it)
+require "sb_gem"
+box = SbGem::Box.new
+buf = +"ab"
+al = buf
+box.add_tail(buf)
+al << "!"
+p buf
+-- strbuf_gem_block_value.rb --
+# gem: strbuf_gem
+# load_path: strbuf_gem
+# error: main.rb:9: a mutable String (appended to through an alias, decision NNN) reaches an untyped value here
+# A block's value handed to a gem method that keeps it.
+require "sbg"
+buf = +"a"
+al = buf
+al << "b"
+p Sbg.collect { buf }
+-- strbuf_gem_calls_string_method.rb --
+# gem: strbuf_gem
+# load_path: strbuf_gem
+# error: sbg.rb:8: undefined method upcase for String: a String appended to through an alias (decision NNN) reaches a call of upcase in gem code (Sbg.call_name)
+# A gem method calling a String method on a user method's mutable String: a compile error at the gem's line, never decision 205's stub.
+require "sbg"
+class U
+  def initialize = @n = +"a"
+  def name = @n
+end
+u = U.new
+u.name << "b"
+p Sbg.call_name(u)
+-- strbuf_gem_plain_into_mutable_param.rb --
+# gem: strbuf_gem
+# load_path: strbuf_gem
+# error: `U#add` has a mutable String parameter (a String appended to through an alias reaches it, decision NNN), and it is called on an untyped receiver
+# A gem passing a plain String to a user method whose parameter is mutable, through an untyped receiver: code D at the user's method.
+require "sbg"
+class U
+  def initialize = @n = +"a"
+  def add(s)
+    t = s
+    s << "!"
+    @n << t
+  end
+  def n = @n
+end
+u = U.new
+w = +"w"
+u.add(w)
+Sbg.feed(u)
+p u.n

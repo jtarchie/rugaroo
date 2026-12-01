@@ -48,9 +48,11 @@ func (f *fctx) strOn() bool {
 func (f *fctx) strSnap(e expr) expr {
 	switch t := e.typ.(type) {
 	case TStrBuf:
+		f.strCheckCut()
 		return expr{code: e.code + ".str()", typ: f.cls("String")}
 	case TOpt:
 		if isStrBuf(t.Elem) {
+			f.strCheckCut()
 			return expr{code: "rbStrBufOpt(" + e.code + ")", typ: TOpt{Elem: f.cls("String")}}
 		}
 	case TAny, TClass, TFunc, TNil, TTuple, TUnion, TVar, TVoid:
@@ -75,6 +77,9 @@ func (f *fctx) strFreshWrap(n parser.Node, e expr) expr {
 	}
 	if c, ok := n.(*parser.CallNode); ok && c.Receiver != nil && c.Name != "+@" && !f.freshCallee(c) { // W1 by the resolved callee, not the name
 		f.strErrorf(n, "undefined method << for String: `%s` is appended to through an alias, so rugaroo shares it as a mutable String (decision NNN), but it may hold the String from `%s`, which something else may still hold; start it fresh (`+\"\"`, `String.new`, or `.dup`) and append to that", m.why[k], firstLine(f.f.text(n.GetLocation())))
+	}
+	if f.strCheckOn() {
+		f.c.strCheck.wrapped[k] = true
 	}
 	if f.pass == 2 {
 		f.c.warn(f.f, n, "`%s` is a mutable String (*StrBuf): appended to through `%s` (decision NNN)", strings.TrimSpace(firstLine(f.f.text(n.GetLocation()))), m.why[k])
@@ -163,12 +168,15 @@ func (f *fctx) strRefuseSink(n parser.Node, to Type) {
 }
 
 // strArgSnap: m reads its String arguments and keeps none, so a mutable String passes its snapshot (decision NNN, S1).
-func (f *fctx) strArgSnap(m *Method, p Param, held bool) bool {
+func (f *fctx) strArgSnap(n parser.Node, m *Method, p Param, held bool) bool {
 	ok, did := f.strArgRule(m, p)
 	if held && ok && strings.Contains(did, "walk only") { // the walk reads p as a String: of a container it would miss an element kept
 		ok, did = false, "refused: a container of mutable Strings, which the walk does not follow"
 	}
 	f.strReach(m, p.Name, did)
+	if !ok && !held && n != nil && m != nil && m.File != nil && (m.File.isPrelude() || f.c.gemFile(m.File)) && (isClass(stripOpt(p.Type), "String") || isAny(p.Type)) { // code K: coerce would refuse it anyway, without naming the method
+		f.strErrorf(n, "a String appended to through an alias (decision NNN) reaches `%s`'s parameter `%s`, which may keep, return or change it (%s); pass a copy (`.dup`)", m, p.Name, strings.TrimPrefix(did, "refused: "))
+	}
 	return ok
 }
 
@@ -783,8 +791,8 @@ func (f *fctx) strCoerceIf(n parser.Node, e expr, to Type) (string, bool) {
 }
 
 // strArgValue is a mutable String argument to a reader that keeps nothing (S1) or to a Hash key (S4): its snapshot.
-func (f *fctx) strArgValue(m *Method, p Param, a expr) expr {
-	if isStrBuf(stripOpt(a.typ)) && (f.strArgSnap(m, p, false) || strKeyParam(m, p)) {
+func (f *fctx) strArgValue(n parser.Node, m *Method, p Param, a expr) expr {
+	if isStrBuf(stripOpt(a.typ)) && (strKeyParam(m, p) || f.strArgSnap(n, m, p, false)) {
 		return f.strSnap(a)
 	}
 	return a
@@ -792,7 +800,7 @@ func (f *fctx) strArgValue(m *Method, p Param, a expr) expr {
 
 // strArgHeld lets a container of mutable Strings into a reader that keeps nothing while its argument is coerced; the result undoes it.
 func (f *fctx) strArgHeld(m *Method, p Param, a expr) func() {
-	if !holdsStrBuf(a.typ) || !f.strArgSnap(m, p, !isStrBuf(stripOpt(a.typ))) {
+	if !holdsStrBuf(a.typ) || !f.strArgSnap(nil, m, p, !isStrBuf(stripOpt(a.typ))) {
 		return func() {}
 	}
 	f.strSnapOK++

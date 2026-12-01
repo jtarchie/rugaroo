@@ -805,7 +805,11 @@ func TestErrors(t *testing.T) {
 				if len(wantErrs)+len(wantWarns) == 0 {
 					t.Fatal("case declares no `# error:` or `# warning:`")
 				}
-				_, warnings, err := compileSafe(f.Data)
+				name, compile := "main.rb", Compile
+				if len(directives(f.Data, "gem")) > 0 { // `# gem: dir` and `# load_path: dir`, relative to the archive, as for testdata/run
+					name, compile = filepath.Join(filepath.Dir(path), "main.rb"), gemCompile(filepath.Dir(path), f.Data)
+				}
+				_, warnings, err := compileSafeWith(name, f.Data, compile)
 				switch {
 				case len(wantErrs) > 0 && err == nil:
 					t.Errorf("compiled; want error %q", wantErrs)
