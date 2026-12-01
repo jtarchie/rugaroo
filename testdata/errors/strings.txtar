@@ -131,6 +131,57 @@ end
 s = ARGV.first || +"x"
 s << "y"
 puts s
+-- shovel_fresh_name_untyped_receiver.rb --
+# error: `x` is assigned a String that something else may hold (line 9)
+# A dispatch on an untyped receiver may reach a user `strip` that returns a String it keeps: not a new String by its name.
+class Keep
+  def initialize = @s = "a".dup
+  def strip = @s
+  def shown = @s
+end
+k = Keep.new #: untyped
+x = k.strip #: String
+x << "b"
+p k.shown
+-- shovel_fresh_name_union_receiver.rb --
+# error: which something else may still hold
+# rbs_inline: enabled
+class Keep
+  def initialize = @s = "a".dup
+  def strip = @s
+  def shown = @s
+end
+def pick(i) #: Keep | String
+  i > 0 ? Keep.new : "q"
+end
+k = pick(1)
+x = k.strip
+x << "b"
+p(k.is_a?(Keep) ? k.shown : k)
+-- shovel_fresh_name_method_missing.rb --
+# error: `x` is assigned a String that something else may hold (line 10)
+# A method_missing answers every name a dispatch may send, here with a String it keeps.
+class Keep
+  def initialize = @s = "a".dup
+  def method_missing(n, *a) = @s
+  def respond_to_missing?(n, p = false) = true
+  def shown = @s
+end
+k = Keep.new #: untyped
+x = k.strip #: String
+x << "b"
+p k.shown
+-- shovel_fresh_name_alias.rb --
+# error: `x` is assigned a String that something else may hold (line 8)
+class Keep
+  def initialize = @s = "a".dup
+  def shown = @s
+  alias strip shown
+end
+k = Keep.new #: untyped
+x = k.strip #: String
+x << "b"
+p k.shown
 -- shovel_freeze.rb --
 # warning: is a mutable String (*StrBuf)
 # rbs_inline: enabled

@@ -453,8 +453,8 @@ func (f *fctx) freshCallee(c *parser.CallNode) bool {
 		rt = f.cls("String")
 	}
 	cls := classOf(rt)
-	if cls == nil { // ponytail: an untyped or union receiver is judged by the name, as before; its dispatch may reach a user method of the name
-		return true
+	if cls == nil { // an untyped or union receiver's dispatch may reach any class's method of the name
+		return f.anyCalleeFresh(c.Name)
 	}
 	e := cls.lookup(c.Name)
 	if e != nil && e.M.File != nil && !e.M.File.isPrelude() {
@@ -470,6 +470,24 @@ func (f *fctx) freshCallee(c *parser.CallNode) bool {
 		return c.Name == "join" || c.Name == "*" || c.Name == "inspect"
 	}
 	return c.Name == "inspect"
+}
+
+// anyCalleeFresh: every method named name that a dispatcher may reach returns a new String. Program-wide by name, so the
+// answer does not move between passes as a receiver's type does; the prelude's keepers of the list are Hash/Array#delete
+// and OpenStruct's method_missing.
+func (f *fctx) anyCalleeFresh(name string) bool {
+	if name == "delete" {
+		return false
+	}
+	for _, k := range f.c.classList {
+		if m := k.Methods[name]; m != nil && m.File != nil && !m.File.isPrelude() && !userReturnsNew(m) {
+			return false
+		}
+		if k.Methods["method_missing"] != nil { // OpenStruct's too: it returns what it stores
+			return false
+		}
+	}
+	return true
 }
 
 func (p *appendProof) read(n parser.Node, stack []parser.Node) {
