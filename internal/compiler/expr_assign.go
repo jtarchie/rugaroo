@@ -175,7 +175,7 @@ func (f *fctx) genOpWrite(n parser.Node) expr {
 // genOpAssignAttr: `recv.x += v` is recv.x=(recv.x + v), and its value is the new one, not the writer's result.
 func (f *fctx) genOpAssignAttr(n *parser.CallOperatorWriteNode) expr {
 	recv := f.attrRecv(n, n.Receiver, n.IsSAFE_NAVIGATION(), n.ReadName)
-	val := f.genOp(n, f.genMethodCall(n, recv, n.ReadName, nil, nil), n.BinaryOperator, n.Value)
+	val := f.strFreshWrap(n, f.genOp(n, f.genMethodCall(n, recv, n.ReadName, nil, nil), n.BinaryOperator, n.Value))
 	val.code = f.pinSimple(val.code)
 	if f.nilGuarded[n] && isOpt(recv.typ) { // the reader's guard already raised on nil: the writer's receiver is not nil
 		recv = expr{code: derefOpt(recv.code, recv.typ), typ: stripOpt(recv.typ)}

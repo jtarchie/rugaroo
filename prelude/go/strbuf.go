@@ -136,3 +136,11 @@ func rbAppendArg(a any) String {
 	}
 	return rbAs[String](a, "String")
 }
+
+// rbStrBufAny is a mutable String ivar as Kernel#inspect reads it: its bytes now, or nil before it is assigned.
+func rbStrBufAny(x *StrBuf) any {
+	if x == nil {
+		return nil
+	}
+	return x.str()
+}

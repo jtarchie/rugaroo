@@ -14,11 +14,16 @@ import (
 type strKey struct {
 	file     string
 	off, len int
+	name     string // a def's name: one attr_accessor's synthesized defs share their location
 }
 
 func strKeyOf(f *File, n parser.Node) strKey {
 	l := n.GetLocation()
-	return strKey{f.Name, l.StartOffset, l.Length}
+	k := strKey{file: f.Name, off: l.StartOffset, len: l.Length}
+	if d, ok := n.(*parser.DefNode); ok {
+		k.name = d.Name
+	}
+	return k
 }
 
 // strMutable is what the alias analysis chose for one compile: the sites, parameters and views of decision NNN.
@@ -29,6 +34,8 @@ type strMutable struct {
 	elems  map[strKey]map[int]bool // def node -> positional parameters that hold a container of them
 	kw     map[strKey]map[string]bool
 	why    map[strKey]string // per fresh site: the appending place, for the warning
+	ivars  map[string]bool   // "Owner#@name" of each instance variable that holds one, Owner its last name segment
+	ivElem map[string]bool   // "Owner#@name" of each instance variable whose container's elements are mutable Strings
 }
 
 type sfKind uint8
@@ -40,6 +47,7 @@ const (
 	sfAnon
 	sfFresh
 	sfOpaque
+	sfIvar
 )
 
 type sfPlace struct {
@@ -54,6 +62,7 @@ type sfPlace struct {
 	kwName string // keyword parameter name in def
 	frozen bool
 	class  string // the class of an object made here (a fresh String, `C.new`), "" when not known
+	owner  string // an ivar's class or module; "" for one the walk cannot tie to an instance (a class body, `def self.x`, an instance_eval block)
 }
 
 type sfEdge struct {
@@ -99,6 +108,17 @@ type strFlow struct {
 	includes map[string][]string // the modules a class body includes
 	parent   map[int]int         // the closure's path back to a seed, which RUGAROO_STRBUF_WHY prints with an error
 	debugWhy bool
+	ivars    map[string]int // "Owner#@name" -> the ivar's place
+	selfOff  int            // > 0 inside a block whose self the walk does not know (instance_eval, define_method, Class.new)
+	threadAt []sfAt         // every block that may run on another thread: a mutable ivar is reachable from any of them
+	reflect  []sfReflect    // instance_variable_get/set calls, which read or write an ivar by name
+	attrs    []*sfDef       // attr_reader/attr_writer/attr_accessor's defs, walked before the program
+}
+
+// sfReflect is an instance_variable_get/set call and the ivar it names ("" when the name is not a literal).
+type sfReflect struct {
+	at   sfAt
+	name string
 }
 
 var strAppendFamily = setOf("<<", "concat", "append_as_bytes", "replace", "clear")
@@ -117,7 +137,8 @@ func (c *Compiler) strFlowRun(seeds []strKey) {
 		return
 	}
 	s := &strFlow{c: c, defs: map[string][]*sfDef{}, byNode: map[*parser.DefNode]*sfDef{}, seedAt: map[strKey][]int{},
-		appends: map[int]parser.Node{}, appFile: map[int]*File{}, dyn: map[string]sfAt{}, threads: map[int]parser.Node{}, in: map[int][]int{}, parent: map[int]int{}, supers: map[string]string{}, includes: map[string][]string{}}
+		appends: map[int]parser.Node{}, appFile: map[int]*File{}, dyn: map[string]sfAt{}, threads: map[int]parser.Node{}, in: map[int][]int{}, parent: map[int]int{}, supers: map[string]string{}, includes: map[string][]string{},
+		ivars: map[string]int{}}
 	s.places = append(s.places, sfPlace{}) // id 0 is no place
 	var files []*File
 	for _, uf := range c.userFiles {
@@ -129,6 +150,10 @@ func (c *Compiler) strFlowRun(seeds []strKey) {
 		s.file = uf
 		s.declareIn(uf.Root, "")
 	}
+	for _, def := range s.attrs {
+		s.file, s.scopes = def.file, []*sfScope{{vars: map[string]int{}}}
+		s.evalDef(def.node)
+	}
 	for _, uf := range files {
 		s.file, s.frozen = uf, frozenLiteralComment.Match(uf.Src)
 		s.scopes = []*sfScope{{vars: map[string]int{}}}
@@ -136,6 +161,7 @@ func (c *Compiler) strFlowRun(seeds []strKey) {
 	}
 	s.bindPending()
 	s.joinFamilies()
+	s.joinIvars()
 	c.strMut = s.solve(seeds)
 }
 
@@ -200,8 +226,8 @@ func (s *strFlow) opaque(n parser.Node) []int {
 	return []int{s.place(sfPlace{kind: sfOpaque, name: s.text(n), node: n})}
 }
 
-func (s *strFlow) freshAt(n parser.Node, frozen bool) []int {
-	return []int{s.place(sfPlace{kind: sfFresh, name: s.text(n), node: n, frozen: frozen})}
+func (s *strFlow) freshAt(n parser.Node) []int {
+	return []int{s.place(sfPlace{kind: sfFresh, name: s.text(n), node: n})}
 }
 
 // freshStr is a site that makes a new String.
@@ -270,6 +296,9 @@ func (s *strFlow) declareIn(n parser.Node, owner string) {
 			s.declareIn(x.Body, owner+".self")
 			return false, false
 		case *parser.CallNode:
+			if sfAttrMacros[x.Name] && x.Receiver == nil {
+				s.declareAttrs(x, owner)
+			}
 			if (x.Name == "include" || x.Name == "extend") && x.Receiver == nil && owner != "" {
 				into := owner
 				if x.Name == "extend" {
@@ -290,6 +319,32 @@ func (s *strFlow) declareIn(n parser.Node, owner string) {
 		}
 		return false, true
 	})
+}
+
+var sfAttrMacros = setOf("attr", "attr_reader", "attr_writer", "attr_accessor")
+
+// declareAttrs declares an attribute macro's defs as the compiler synthesizes them (addModuleAttr): a reader returns the ivar, a writer stores its one parameter.
+func (s *strFlow) declareAttrs(n *parser.CallNode, owner string) {
+	kind, loc := attrKindOf(n.Name), n.Location
+	for _, a := range callArgs(n) {
+		sym, ok := a.(*parser.SymbolNode)
+		if !ok {
+			continue
+		}
+		name := sym.Unescaped.Value
+		mk := func(dname string, ps *parser.ParametersNode, body parser.Node) {
+			d := &parser.DefNode{Location: loc, Name: dname, NameLoc: loc, DefKeywordLoc: loc, Parameters: ps, Body: &parser.StatementsNode{Location: loc, Body: []parser.Node{body}}}
+			s.declare(d, owner)
+			s.attrs = append(s.attrs, s.byNode[d])
+		}
+		if kind.reads() {
+			mk(name, nil, &parser.InstanceVariableReadNode{Location: loc, Name: "@" + name})
+		}
+		if kind.writes() {
+			ps := &parser.ParametersNode{Location: loc, Requireds: []parser.Node{&parser.RequiredParameterNode{Location: loc, Name: name}}}
+			mk(name+"=", ps, &parser.InstanceVariableWriteNode{Location: loc, Name: "@" + name, Value: &parser.LocalVariableReadNode{Location: loc, Name: name}})
+		}
+	}
 }
 
 func (s *strFlow) declare(d *parser.DefNode, owner string) {
@@ -466,6 +521,13 @@ func (s *strFlow) eval(n parser.Node) []int {
 	case *parser.LocalVariableReadNode, *parser.LocalVariableWriteNode, *parser.LocalVariableOrWriteNode, *parser.LocalVariableAndWriteNode,
 		*parser.LocalVariableOperatorWriteNode, *parser.LocalVariableTargetNode:
 		return s.evalLocal(n)
+	case *parser.InstanceVariableReadNode, *parser.InstanceVariableWriteNode, *parser.InstanceVariableOrWriteNode, *parser.InstanceVariableAndWriteNode,
+		*parser.InstanceVariableOperatorWriteNode, *parser.InstanceVariableTargetNode:
+		return s.evalIvar(n)
+	case *parser.CallOperatorWriteNode, *parser.CallOrWriteNode, *parser.CallAndWriteNode:
+		return s.attrWrite(n)
+	case *sfNode:
+		return n.ids
 	case *parser.MultiWriteNode:
 		return s.multi(n)
 	case *parser.StringNode:
@@ -534,11 +596,123 @@ func (s *strFlow) evalLocal(n parser.Node) []int {
 	case *parser.LocalVariableOperatorWriteNode: // `s += x` rebinds to a new String
 		id = s.local(n.Name, n.Depth)
 		s.eval(n.Value)
-		s.edge(s.freshAt(n, false), id, n)
+		s.edge(s.freshAt(n), id, n)
 	case *parser.LocalVariableTargetNode:
 		id = s.local(n.Name, n.Depth)
 	}
 	return []int{id}
+}
+
+// ivarPlace is the place of instance variable name on the current self: one per class or module and name, joined across an ancestry by joinIvars.
+func (s *strFlow) ivarPlace(name string, n parser.Node) int {
+	owner := ""
+	if def := s.curDef(); def != nil && s.selfOff == 0 && !strings.HasSuffix(def.owner, ".self") {
+		owner = def.owner
+	}
+	if owner == "" { // self is a class object, main, or an object an instance_eval block runs on: not followed
+		return s.place(sfPlace{kind: sfIvar, name: name, node: n})
+	}
+	k := owner + "#" + name
+	if s.ivars[k] == 0 {
+		s.ivars[k] = s.place(sfPlace{kind: sfIvar, name: name, node: n, owner: owner})
+	}
+	return s.ivars[k]
+}
+
+// evalIvar is an instance variable's read or write: its place.
+func (s *strFlow) evalIvar(n parser.Node) []int {
+	var id int
+	switch n := n.(type) {
+	case *parser.InstanceVariableReadNode:
+		id = s.ivarPlace(n.Name, n)
+		s.seedAt[strKeyOf(s.file, n)] = []int{id}
+	case *parser.InstanceVariableWriteNode:
+		id = s.ivarPlace(n.Name, n)
+		s.edge(s.eval(n.Value), id, n.Value)
+	case *parser.InstanceVariableOrWriteNode:
+		id = s.ivarPlace(n.Name, n)
+		s.edge(s.eval(n.Value), id, n.Value)
+	case *parser.InstanceVariableAndWriteNode:
+		id = s.ivarPlace(n.Name, n)
+		s.edge(s.eval(n.Value), id, n.Value)
+	case *parser.InstanceVariableOperatorWriteNode: // `@s += x` rebinds to a new String; `@s <<= x` appends to the one it holds
+		id = s.ivarPlace(n.Name, n)
+		s.eval(n.Value)
+		if n.BinaryOperator != "<<" {
+			s.edge(s.freshAt(n), id, n)
+		}
+	case *parser.InstanceVariableTargetNode:
+		id = s.ivarPlace(n.Name, n)
+	}
+	return []int{id}
+}
+
+// sfNode stands for a value the walk already has the places of, as a synthesized call's argument.
+type sfNode struct {
+	parser.Node
+	ids []int
+}
+
+// attrWrite is `o.x += v`, `o.x ||= v` or `o.x &&= v`: the reader's call, then the writer's with the new value (a new String for an operator, `<<` aside).
+func (s *strFlow) attrWrite(n parser.Node) []int {
+	var recv, value parser.Node
+	var rname, wname, op string
+	switch n := n.(type) {
+	case *parser.CallOperatorWriteNode:
+		recv, value, rname, wname, op = n.Receiver, n.Value, n.ReadName, n.WriteName, n.BinaryOperator
+	case *parser.CallOrWriteNode:
+		recv, value, rname, wname = n.Receiver, n.Value, n.ReadName, n.WriteName
+	case *parser.CallAndWriteNode:
+		recv, value, rname, wname = n.Receiver, n.Value, n.ReadName, n.WriteName
+	}
+	loc := n.GetLocation()
+	cur := s.call(&parser.CallNode{Location: loc, Receiver: recv, Name: rname})
+	val := s.eval(value)
+	switch op {
+	case "":
+	case "<<": // appends to the String the reader answers, then writes that same String back
+		val = cur
+	default:
+		val = s.freshStr(n, false)
+	}
+	s.call(&parser.CallNode{Location: loc, Receiver: recv, Name: wname, Arguments: &parser.ArgumentsNode{Location: loc, Arguments: []parser.Node{&sfNode{Node: n, ids: val}}}})
+	if op != "" {
+		return val
+	}
+	return append(slices.Clone(cur), val...)
+}
+
+// joinIvars makes an ivar one place across a class, its superclasses and the modules they include: one object field.
+func (s *strFlow) joinIvars() {
+	keys := slices.Sorted(maps.Keys(s.ivars))
+	for i, a := range keys {
+		oa, na, _ := strings.Cut(a, "#")
+		for _, b := range keys[i+1:] {
+			ob, nb, _ := strings.Cut(b, "#")
+			if na != nb || !s.inAncestry(oa, ob) && !s.inAncestry(ob, oa) && !s.sharedIncluder(oa, ob) {
+				continue
+			}
+			pa, pb := s.ivars[a], s.ivars[b]
+			s.file = s.places[pa].file
+			s.edge([]int{pa}, pb, s.places[pa].node)
+			s.edge([]int{pb}, pa, s.places[pb].node)
+		}
+	}
+}
+
+// sharedIncluder: some class's ancestry holds both a and b (two modules one class includes, or a module and a class).
+func (s *strFlow) sharedIncluder(a, b string) bool {
+	for k := range s.supers {
+		if s.inAncestry(k, a) && s.inAncestry(k, b) {
+			return true
+		}
+	}
+	for k := range s.includes {
+		if s.inAncestry(k, a) && s.inAncestry(k, b) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *strFlow) array(n *parser.ArrayNode) []int {
@@ -679,8 +853,11 @@ func (s *strFlow) hash(n parser.Node, elems []parser.Node) []int {
 
 func (s *strFlow) multi(n *parser.MultiWriteNode) []int {
 	target := func(t parser.Node) int {
-		if lt, ok := t.(*parser.LocalVariableTargetNode); ok {
+		switch lt := t.(type) {
+		case *parser.LocalVariableTargetNode:
 			return s.local(lt.Name, lt.Depth)
+		case *parser.InstanceVariableTargetNode:
+			return s.ivarPlace(lt.Name, lt)
 		}
 		s.generic(t)
 		return 0
@@ -754,6 +931,40 @@ func (s *strFlow) elems(of []int) []int {
 	return out
 }
 
+// sfSendAsCall is `o.send(:name, args)` on a receiver other than self as the call `o.name(args)`, nil for any other call.
+func sfSendAsCall(n *parser.CallNode) *parser.CallNode {
+	if n.Name != "send" && n.Name != "public_send" && n.Name != "__send__" || n.Receiver == nil || n.Block != nil {
+		return nil
+	}
+	if _, self := n.Receiver.(*parser.SelfNode); self {
+		return nil
+	}
+	args := callArgs(n)
+	sym, ok := firstArg(args).(*parser.SymbolNode)
+	if !ok {
+		return nil
+	}
+	t := *n
+	t.Name = sym.Unescaped.Value
+	t.Arguments = nil
+	if len(args) > 1 {
+		t.Arguments = &parser.ArgumentsNode{Location: n.Arguments.Location, Arguments: args[1:]}
+	}
+	return &t
+}
+
+// sfSelfBlocks run their block with a self the walk does not know: an ivar there is not followed.
+var sfSelfBlocks = setOf("instance_eval", "instance_exec", "class_eval", "class_exec", "module_eval", "module_exec", "define_method", "define_singleton_method")
+
+// sfIvarReflect read or write an ivar by name, which no place of the walk sees.
+var sfIvarReflect = setOf("instance_variable_get", "instance_variable_set", "remove_instance_variable")
+
+// sfClassMaker: `Class.new do ... end` and its kin, whose block's defs and ivars belong to an anonymous class.
+func sfClassMaker(n parser.Node) bool {
+	c, ok := n.(*parser.ConstantReadNode)
+	return ok && (c.Name == "Class" || c.Name == "Module" || c.Name == "Struct" || c.Name == "Data")
+}
+
 var sfDynNames = setOf("send", "public_send", "__send__", "method", "public_method", "instance_method")
 
 func (s *strFlow) call(n *parser.CallNode) []int {
@@ -762,6 +973,9 @@ func (s *strFlow) call(n *parser.CallNode) []int {
 			s.eval(a)
 		}
 		return s.freshStr(n, false)
+	}
+	if t := sfSendAsCall(n); t != nil { // `o.send(:out)` compiles as the typed call `o.out` (§2.3)
+		n = t
 	}
 	c := s.callArgs(n)
 	deferred := s.deferUser(c)
@@ -777,7 +991,19 @@ func (s *strFlow) call(n *parser.CallNode) []int {
 	}
 	if n.Block != nil && n.Receiver != nil && sfThreadCalls[n.Name] && sfThreadConst(n.Receiver) {
 		s.thread++
+		s.threadAt = append(s.threadAt, sfAt{s.file, n})
 		defer func() { s.thread-- }()
+	}
+	if n.Block != nil && (sfSelfBlocks[n.Name] || n.Name == "new" && sfClassMaker(n.Receiver)) {
+		s.selfOff++
+		defer func() { s.selfOff-- }()
+	}
+	if sfIvarReflect[n.Name] {
+		name := ""
+		if sym, ok := firstArg(c.raw).(*parser.SymbolNode); ok {
+			name = sym.Unescaped.Value
+		}
+		s.reflect = append(s.reflect, sfReflect{sfAt{s.file, n}, name})
 	}
 	out := s.callValue(c)
 	if !deferred {
@@ -822,6 +1048,9 @@ func (s *strFlow) callArgs(n *parser.CallNode) *sfCall {
 			s.eval(a.Expression)
 		default:
 			c.args[i] = s.eval(a)
+			if k := strKeyOf(s.file, a); s.seedAt[k] == nil { // an argument decision 405 refuses names it as the seed
+				s.seedAt[k] = c.args[i]
+			}
 		}
 	}
 	c.user = s.defs[n.Name]
@@ -916,8 +1145,7 @@ func (s *strFlow) userOnly(c *sfCall) bool {
 		return false
 	}
 	for k := range classes {
-		cls := s.c.classes[k]
-		if cls == nil || cls.File == nil || cls.File.isPrelude() || s.c.gemFile(cls.File) {
+		if !s.programClass(k) {
 			return false
 		}
 		if !slices.ContainsFunc(c.user, func(d *sfDef) bool { return s.inAncestry(k, d.owner) }) {
@@ -925,6 +1153,21 @@ func (s *strFlow) userOnly(c *sfCall) bool {
 		}
 	}
 	return true
+}
+
+// programClass: every class whose last name segment is k (the walk names classes so) is the program's own, and there is one.
+func (s *strFlow) programClass(k string) bool {
+	found := false
+	for _, cls := range s.c.classList {
+		if cls.metaOf != nil || sfLastSeg(cls.RubyName) != k {
+			continue
+		}
+		if cls.File == nil || cls.File.isPrelude() || s.c.gemFile(cls.File) {
+			return false
+		}
+		found = true
+	}
+	return found
 }
 
 // inAncestry: owner is k, a superclass of k, or a module one of them includes.
@@ -1010,11 +1253,8 @@ func (s *strFlow) callees(c *sfCall) []*sfDef {
 	if c.ctor {
 		return s.ctorCallees(c)
 	}
-	if r == nil {
-		return c.user
-	}
-	if _, self := r.(*parser.SelfNode); self {
-		return c.user
+	if _, self := r.(*parser.SelfNode); self || r == nil {
+		return s.selfCallees(c.user)
 	}
 	classes, known := s.recvClasses(r, c.recv)
 	allowed := map[string]bool{}
@@ -1022,6 +1262,18 @@ func (s *strFlow) callees(c *sfCall) []*sfDef {
 		maps.Copy(allowed, s.owners(k))
 	}
 	return slices.DeleteFunc(slices.Clone(c.user), func(d *sfDef) bool { return d.owner == "" || known && !allowed[d.owner] })
+}
+
+// selfCallees narrows a call on self inside an instance method of K to what an object of K or a subclass answers: K's ancestry, a subclass's override, a module a subclass includes, a top-level def.
+func (s *strFlow) selfCallees(user []*sfDef) []*sfDef {
+	def := s.curDef()
+	if def == nil || s.selfOff > 0 || def.owner == "" || strings.HasSuffix(def.owner, ".self") {
+		return user
+	}
+	k := def.owner
+	return slices.DeleteFunc(slices.Clone(user), func(d *sfDef) bool {
+		return d.owner != "" && !s.inAncestry(k, d.owner) && !s.inAncestry(d.owner, k) && !s.sharedIncluder(k, d.owner)
+	})
 }
 
 // recvClasses are the classes the receiver's origins (literals, `C.new`, class objects, through locals) say it may be; false if any is unknown.
@@ -1047,7 +1299,7 @@ func (s *strFlow) recvClasses(r parser.Node, recv []int) (map[string]bool, bool)
 			out[pl.class] = true
 		case pl.kind == sfAnon && sfLiteralClass(pl.node) != "":
 			out[sfLiteralClass(pl.node)] = true
-		case (pl.kind == sfLocal || pl.kind == sfElem || pl.kind == sfFresh) && len(s.in[p]) > 0:
+		case (pl.kind == sfLocal || pl.kind == sfElem || pl.kind == sfFresh || pl.kind == sfIvar) && len(s.in[p]) > 0:
 			todo = append(todo, s.in[p]...)
 		default:
 			return nil, false
@@ -1238,7 +1490,7 @@ func (s *strFlow) libraryCall(c *sfCall) []int {
 	case strRecvKept[strShape(n)] != "": // MRI answers the receiver itself for some input (`"".capitalize`): codegen refuses it on a mutable one
 		return c.recv
 	case n.Name == "delete": // Hash#delete and Array#delete answer an element, String#delete a new String
-		return append(s.elems(c.recv), s.freshAt(n, false)...)
+		return append(s.elems(c.recv), s.freshAt(n)...)
 	case sfElemReads[n.Name]:
 		s.seedAt[strKeyOf(s.file, n)] = s.elems(c.recv)
 		return s.elems(c.recv)
@@ -1248,7 +1500,7 @@ func (s *strFlow) libraryCall(c *sfCall) []int {
 		s.shareElems(c.recv, c.args, false)
 		return c.recv
 	case sfSameElems[n.Name] || freshStrCalls[n.Name]:
-		f := s.freshAt(n, false)
+		f := s.freshAt(n)
 		if n.Name == "dup" || n.Name == "clone" { // a copy is of its receiver's class, which a later call's receiver asks
 			s.in[f[0]] = append(s.in[f[0]], c.recv...)
 		}
@@ -1314,12 +1566,18 @@ func (s *strFlow) solve(seeds []strKey) *strMutable {
 		return nil
 	}
 	res := &strMutable{fresh: map[strKey]bool{}, frozen: map[strKey]bool{}, params: map[strKey]map[int]bool{}, elems: map[strKey]map[int]bool{},
-		kw: map[strKey]map[string]bool{}, why: map[strKey]string{}}
+		kw: map[strKey]map[string]bool{}, why: map[strKey]string{}, ivars: map[string]bool{}, ivElem: map[string]bool{}}
 	ids := slices.Sorted(maps.Keys(m))
 	for _, p := range ids {
 		s.check(res, p, why)
 	}
 	s.heldParams(res, m)
+	for k, id := range s.ivars {
+		if e := s.places[s.find(id)].elem; e != 0 && m[s.find(e)] {
+			o, name, _ := strings.Cut(k, "#")
+			res.ivElem[sfLastSeg(o)+"#"+name] = true
+		}
+	}
 	return res
 }
 
@@ -1394,8 +1652,38 @@ func (s *strFlow) check(res *strMutable, p int, why map[int]int) {
 		res.fresh[k], res.frozen[k], res.why[k] = true, pl.frozen, s.places[why[p]].name
 	case sfLocal:
 		s.checkLocal(res, p, why)
+	case sfIvar:
+		s.checkIvar(res, p, why)
 	case sfRet, sfElem, sfAnon:
 	}
+}
+
+// checkIvar records an instance variable of the class, or refuses one whose object the walk cannot tie down.
+func (s *strFlow) checkIvar(res *strMutable, p int, why map[int]int) {
+	pl := s.places[p]
+	line := func(at sfAt) int { return at.file.line(at.node.GetLocation().StartOffset) }
+	if s.debugWhy {
+		s.printPath(p)
+	}
+	if pl.owner == "" {
+		held := s.seedName(p, why) + ", but it may be held in `" + pl.name + "` here"
+		if why[p] == p {
+			held = "`" + pl.name + "` is appended to here, and rugaroo shares such a String as a mutable String (decision NNN) only in an object's instance variable"
+		}
+		s.c.errorf(pl.file, pl.node, "undefined method << for String: %s; `%s` is an instance variable of a class object, of main or of a block's self (instance_eval, define_method, Class.new), which rugaroo does not follow; keep the String in an instance variable of an object, or in a local", held, pl.name)
+	}
+	if len(s.threadAt) > 0 {
+		at := s.threadAt[0]
+		s.c.errorf(pl.file, pl.node, "undefined method << for String: %s, and it is held in `%s`, which a block that may run on another thread (line %d) can reach; build a String per thread and join them",
+			s.seedName(p, why), pl.name, line(at))
+	}
+	for _, r := range s.reflect {
+		if r.name == "" || r.name == pl.name {
+			s.c.errorf(r.at.file, r.at.node, "undefined method << for String: %s, and it is held in `%s`, which %s reads or writes by name here, where rugaroo does not follow it; call the attribute instead",
+				s.seedName(p, why), pl.name, r.at.node.(*parser.CallNode).Name)
+		}
+	}
+	res.ivars[sfLastSeg(pl.owner)+"#"+pl.name] = true
 }
 
 func (s *strFlow) checkLocal(res *strMutable, p int, why map[int]int) {

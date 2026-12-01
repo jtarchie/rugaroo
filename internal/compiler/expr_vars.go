@@ -45,7 +45,7 @@ func (f *fctx) genIvarWrite1(n *parser.InstanceVariableWriteNode) expr {
 	}
 	var exp, ann Type
 	if t := f.f.trailingAnnotation(n); t != "" && !isLetFlag(n.Name) {
-		ann = f.parseTypeAnn(n, t)
+		ann = f.c.strIvarType(f.owner, n.Name, f.parseTypeAnn(n, t))
 		exp = ann
 	} else if iv := f.c.findIvar(f.owner, n.Name); iv != nil {
 		f.widenNilReset(n, iv)

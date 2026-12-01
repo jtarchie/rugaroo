@@ -128,19 +128,6 @@ x = +"x"
 y = +"y"
 each_buf(x, y) { |s| s << "!" }
 p x, y
--- strbuf_method_keep_ivar.rb --
-# error: main.rb:5: undefined method << for String: a String appended to through an alias (decision NNN) is stored in `@v` here, and mutable Strings in instance variables are not supported yet
-class Box
-  attr_reader :v
-  def initialize(v)
-    @v = v
-  end
-end
-s = +"a"
-t = s
-b = Box.new(s)
-s << "b"
-p b.v, t
 -- strbuf_range_of_bufs.rb --
 # error: branches have incompatible types String! and String
 a = +"a"
@@ -308,37 +295,6 @@ A.new.add(s)
 o = [A.new, 1].first #: untyped
 o.add(1)
 p t
--- strbuf_attribute_receiver.rb --
-# error: main.rb:7: undefined method << for String: Strings are immutable in rugaroo, and rugaroo does not follow where the String `o.name` comes from
-class O
-  def initialize = @name = +"n"
-  attr_reader :name
-end
-o = O.new
-o.name << "x"
-p o.name
--- strbuf_user_strip_keeps.rb --
-# error: main.rb:4: undefined method << for String: `x` is appended to through an alias on line 9, so rugaroo shares it as a mutable String (decision NNN), but it may hold the String from `@s` on line 4
-class Keep
-  def initialize = @s = "a".dup
-  def strip = @s
-  def shown = @s
-end
-k = Keep.new
-x = k.strip
-x << "b"
-p k.shown
--- strbuf_attr_named_like_fresh.rb --
-# error: undefined method << for String: `x` is appended to through an alias, so rugaroo shares it as a mutable String (decision NNN), but it may hold the String from `o.b`
-class O
-  def initialize = @b = +"b"
-  attr_reader :b
-end
-o = O.new
-x = o.b
-y = x
-x << "1"
-p o.b, y
 -- strbuf_capitalize_empty.rb --
 # error: undefined method capitalize for String: the String is appended to through an alias (decision NNN), and MRI's capitalize is or keeps the String itself
 def run
@@ -395,3 +351,79 @@ class K
 end
 k = K.new; s = +"a"; t = s
 k.both(s); p t
+-- strbuf_class_ivar.rb --
+# error: main.rb:4: undefined method << for String: `@log` is appended to here, and rugaroo shares such a String as a mutable String (decision NNN) only in an object's instance variable; `@log` is an instance variable of a class object
+class Pg
+  def self.setup = @log = +""
+  def self.add(s) = @log << s
+  def self.log = @log
+end
+Pg.setup
+Pg.add("a")
+p Pg.log
+-- strbuf_ivar_get.rb --
+# error: main.rb:7: undefined method << for String: `@out` is appended to through an alias on line 4, so rugaroo shares it as a mutable String (decision NNN), and it is held in `@out`, which instance_variable_get reads or writes by name here
+class Pg
+  def initialize = @out = +"a"
+  def add(s) = @out << s
+end
+o = Pg.new
+t = o.instance_variable_get(:@out)
+o.add("b")
+p t
+-- strbuf_ivar_set_computed.rb --
+# error: which instance_variable_set reads or writes by name here
+class Pg
+  def initialize = @out = +"a"
+  def add(s) = @out << s
+end
+o = Pg.new
+name = ARGV.first || "@out"
+o.instance_variable_set(name, "z")
+o.add("b")
+-- strbuf_ivar_thread.rb --
+# error: main.rb:3: undefined method << for String: `@out` is appended to through an alias on line 4, so rugaroo shares it as a mutable String (decision NNN), and it is held in `@out`, which a block that may run on another thread (line 8) can reach
+class Pg
+  def initialize = @out = +"a"
+  def add(s) = @out << s
+  def out = @out
+end
+o = Pg.new
+Thread.new { o.add("b") }.join
+p o.out
+-- strbuf_ivar_instance_eval.rb --
+# error: main.rb:7: instance variables are only supported in struct classes and modules
+class Pg
+  def initialize = @out = +"a"
+  def out = @out
+end
+o = Pg.new
+o.instance_eval { @out << "b" }
+p o.out
+-- strbuf_ivar_from_constant.rb --
+# error: main.rb:4: undefined method << for String: `@out` is appended to through an alias on line 5, so rugaroo shares it as a mutable String (decision NNN), but it may hold the String from `LOG` on line 4, which something else may still hold
+class Pg
+  LOG = +""
+  def initialize = @out = LOG
+  def add(s) = @out << s
+end
+Pg.new.add("a")
+p Pg::LOG
+-- strbuf_cvar_append.rb --
+# error: main.rb:4: undefined method << for String: Strings are immutable in rugaroo
+class Pg
+  @@log = +""
+  def add(s) = @@log << s
+  def self.log = @@log
+end
+Pg.new.add("a")
+p Pg.log
+-- strbuf_attr_op_shl.rb --
+# error: main.rb:7: undefined method << for String: Strings are immutable in rugaroo
+class Pg
+  attr_accessor :out
+  def initialize = @out = +"a"
+end
+o = Pg.new
+o.out <<= "b"
+p o.out

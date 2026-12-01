@@ -664,7 +664,7 @@ func fits(t, to Type) bool {
 			}
 		}
 	case TOpt:
-		return fits(stripOpt(t), to.Elem)
+		return isNil(t) && isStrBuf(to.Elem) || fits(stripOpt(t), to.Elem) // nil is a String!?'s, never a bare String!'s
 	case TTuple:
 		tt, ok := t.(TTuple)
 		if !ok || len(tt.Elems) != len(to.Elems) {

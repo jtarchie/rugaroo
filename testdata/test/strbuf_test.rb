@@ -42,7 +42,44 @@ class StrbufWriter
   end
 end
 
+def strbuf_render_list(buf, items)
+  items.each { |it| buf << "<li>" << it << "</li>" }
+  buf
+end
+
 module StrbufTests
+  # an object holding its page buffer in an ivar
+  class Page
+    attr_reader :out
+
+    def initialize = @out = +""
+    def tag(name, text) = (@out << "<" << name << ">" << text << "</" << name << ">")
+  end
+
+  # an attr_accessor whose String two objects may share
+  class Slot
+    attr_accessor :buf
+
+    def initialize = @buf = +"s"
+    def add(x) = @buf << x
+  end
+
+  # a buffer started later than initialize, nil until then
+  class LazyLog
+    attr_reader :log
+
+    def initialize = @log = nil
+    def start = @log = +""
+    def add(x) = @log << x
+  end
+
+  # a reader that hands out the ivar itself
+  class Holder
+    def initialize = @s = +"h"
+    def get = @s
+    def shown = @s
+  end
+
   class StrbufTest < Minitest::Test
     def test_alias_local
       s = +"a"
@@ -276,6 +313,71 @@ module StrbufTests
       w = StrbufWriter.new(s)
       assert_equal "ainit", t
       assert_equal 5, w.size
+    end
+
+    def test_ivar
+      pg = Page.new
+      before = pg.out
+      pg.tag("h1", "t")
+      assert_equal "<h1>t</h1>", pg.out
+      assert_equal "<h1>t</h1>", before
+      assert pg.out.equal?(before)
+    end
+
+    def test_attr_into_out_param
+      pg = Page.new
+      strbuf_render_list(pg.out, %w[a b])
+      pg.out << "<footer>"
+      assert_equal "<li>a</li><li>b</li><footer>", pg.out
+    end
+
+    def test_attr_writer
+      a = Slot.new
+      a.buf = "lit"
+      kept = a.buf
+      a.add("!")
+      assert_equal "lit!", kept
+      a.buf += "?"
+      a.add(".")
+      assert_equal "lit!", kept
+      assert_equal "lit!?.", a.buf
+    end
+
+    def test_two_objects_share
+      a = Slot.new
+      b = Slot.new
+      a.buf = b.buf
+      a.add("1")
+      b.add("2")
+      assert_equal "s12", a.buf
+      assert a.buf.equal?(b.buf)
+      c = a.dup
+      c.add("3")
+      assert_equal "s123", b.buf
+    end
+
+    def test_nil_ivar
+      l = LazyLog.new
+      assert_nil l.log
+      begin
+        l.add("x")
+        flunk "no NoMethodError"
+      rescue NoMethodError => e
+        assert_kind_of NoMethodError, e
+      end
+      l.start
+      kept = l.log
+      l.add("y")
+      assert_equal "y", kept
+    end
+
+    def test_returned_then_appended_ivar
+      h = Holder.new
+      g = h.get
+      g << "1"
+      h.get << "2"
+      assert_equal "h12", h.shown
+      assert_equal "h12", g
     end
 
     def test_later_argument_appends

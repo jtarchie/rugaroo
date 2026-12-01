@@ -859,7 +859,7 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 			return t
 		}
 		if iv := g.c.findIvar(m.Owner, n.Name); iv != nil && iv.Type != nil && !isAny(iv.Type) && g.annotatedIvar(iv) { // an annotation, which no write types
-			return iv.Type
+			return g.c.strPlain(iv.Type)
 		}
 		return nil
 	case *parser.IfNode:
@@ -2543,7 +2543,11 @@ func (g *typeGraph) ivar(cls *Class, name string) Type {
 // declaredIvar is the ivar's type where code generation declared it, nil where the graph's slot is the type.
 func (g *typeGraph) declaredIvar(cls *Class, name string) Type {
 	iv := g.c.findIvar(cls, name)
-	if iv == nil || iv.Type == nil || holdsAny(iv.Type) || !complete(iv.Type) { // a container discovery left open is the graph's to fill
+	if iv == nil || iv.Type == nil || holdsAny(iv.Type) {
+		return nil
+	}
+	ivt := g.c.strPlain(iv.Type)
+	if !complete(ivt) { // a container discovery left open is the graph's to fill
 		return nil
 	}
 	// discovery ran before any parameter was typed: what the graph sees written joins in, unless the graph's own
@@ -2552,13 +2556,13 @@ func (g *typeGraph) declaredIvar(cls *Class, name string) Type {
 	if g.read("sw:"+ivarSlot(cls, name)) != nil { // a computed send may be its attr writer: untyped
 		return TAny{}
 	}
-	if t, ok := untypedOver(iv.Type, s, true, false); ok && !holdsUnknown(s) { // discovery's Array[Integer] from `c ? [2, 5] : list` read the untyped rest param as not yet known (decision 536)
+	if t, ok := untypedOver(ivt, s, true, false); ok && !holdsUnknown(s) { // discovery's Array[Integer] from `c ? [2, 5] : list` read the untyped rest param as not yet known (decision 536)
 		return t
 	}
 	if s == nil || holdsAny(s) || holdsUnknown(s) {
-		return iv.Type
+		return ivt
 	}
-	return tgJoin(iv.Type, s)
+	return tgJoin(ivt, s)
 }
 
 // ivarWritten: codegen converts the stored value to a declared ivar's type and the expression is the ivar, so callers see that type, non-nil when what was stored is (expr_vars.go's ivarWritten; decision 512).

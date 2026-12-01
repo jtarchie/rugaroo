@@ -65,7 +65,7 @@ func (f *fctx) strFreshWrap(n parser.Node, e expr) expr {
 		return e
 	}
 	switch n.(type) {
-	case *parser.StringNode, *parser.InterpolatedStringNode, *parser.CallNode:
+	case *parser.StringNode, *parser.InterpolatedStringNode, *parser.CallNode, *parser.CallOperatorWriteNode:
 	default:
 		return e
 	}
@@ -618,7 +618,7 @@ func (f *fctx) strGemPoison(err *compileError) {
 
 // strIvarStore refuses a mutable String stored in an instance variable: ivar places are not followed yet, so the object would hold a pointer no analysis saw.
 func (f *fctx) strIvarStore(n parser.Node, name string, t Type) {
-	if f.c.strMut == nil || !isStrBuf(stripOpt(t)) { // a container of them is typed forward and every store into it is coerced
+	if f.c.strMut == nil || !isStrBuf(stripOpt(t)) || f.strIvarIn(name) { // a container of them is typed forward and every store into it is coerced
 		return
 	}
 	ce := catchCompileError(func() {
@@ -630,6 +630,60 @@ func (f *fctx) strIvarStore(n parser.Node, name string, t Type) {
 	panic(*ce)
 }
 
+// strIvarIn: the analysis put ivar name of the current self's class (or an ancestor's) in the alias class.
+func (f *fctx) strIvarIn(name string) bool {
+	return f.owner != nil && f.c.strIvarOf(f.owner, name, false)
+}
+
+// strIvarOf: ivar name of class k or one of its ancestors is a mutable String place, or with elems holds a container of them.
+func (c *Compiler) strIvarOf(k *Class, name string, elems bool) bool {
+	if c.strMut == nil || k == nil {
+		return false
+	}
+	set := c.strMut.ivars
+	if elems {
+		set = c.strMut.ivElem
+	}
+	for _, a := range k.ancestors() {
+		if set[sfLastSeg(a.RubyName)+"#"+name] {
+			return true
+		}
+	}
+	return false
+}
+
+// strIvarType gives an annotated ivar the analysis put in the class its flavor: `#: String` says String, the representation is the compiler's (§2.6).
+func (c *Compiler) strIvarType(k *Class, name string, t Type) Type {
+	if tc, ok := stripOpt(t).(TClass); ok && len(tc.Args) > 0 && isClass(tc.Args[len(tc.Args)-1], "String") && (tc.C.RubyName == "Array" || tc.C.RubyName == "Hash") && c.strIvarOf(k, name, true) {
+		args := slices.Clone(tc.Args)
+		args[len(args)-1] = TStrBuf{} // an Array's elements, a Hash's values
+		if isOpt(t) {
+			return TOpt{Elem: TClass{C: tc.C, Args: args}}
+		}
+		return TClass{C: tc.C, Args: args}
+	}
+	if !isClass(stripOpt(t), "String") || !c.strIvarOf(k, name, false) {
+		return t
+	}
+	if isOpt(t) {
+		return TOpt{Elem: TStrBuf{}}
+	}
+	return TStrBuf{}
+}
+
+// strAttrTypes gives an annotated attribute's reader and writer their ivar's flavor; an unannotated one's body is typed from the ivar.
+func (c *Compiler) strAttrTypes(m *Method) {
+	switch m.Kind {
+	case kindAttrReader:
+		m.Ret = c.strIvarType(m.Owner, m.Attr, m.Ret)
+	case kindAttrWriter:
+		if len(m.Params) == 1 {
+			m.Params[0].Type = c.strIvarType(m.Owner, m.Attr, m.Params[0].Type)
+		}
+	case kindDef, kindPrimitive, kindSynth: // a def's parameters are strParamTypes'
+	}
+}
+
 // strAppendRefused is the append error marked as a seed, so no untyped retry hides it as a run-time NoMethodError (§2.1); true: noted, go on.
 func (f *fctx) strAppendRefused(n parser.Node, t TClass, name string) bool {
 	c, ok := n.(*parser.CallNode)
@@ -637,8 +691,8 @@ func (f *fctx) strAppendRefused(n parser.Node, t TClass, name string) bool {
 		return false
 	}
 	switch c.Receiver.(type) {
-	case *parser.InstanceVariableReadNode, *parser.ClassVariableReadNode, *parser.GlobalVariableReadNode, *parser.ConstantReadNode,
-		*parser.ConstantPathNode, *parser.SelfNode: // not followed in this version: today's error stands
+	case *parser.ClassVariableReadNode, *parser.GlobalVariableReadNode, *parser.ConstantReadNode,
+		*parser.ConstantPathNode, *parser.SelfNode: // not followed: today's error stands
 		return false
 	}
 	return f.proofErrorf(c.Receiver, n, "undefined method %s for String: Strings are immutable in rugaroo; build a new one (s += x, s = s.sub(...)), write into a StringIO (decision 58), or append to (decision 382) or setbyte (decision 395) a String local nothing else holds", name)
@@ -682,6 +736,7 @@ func (c *Compiler) strLinkTypes() {
 	for _, cls := range c.classList {
 		for _, m := range cls.MethodList {
 			c.strParamTypes(m)
+			c.strAttrTypes(m)
 		}
 	}
 	for _, m := range c.topDefList {
@@ -748,4 +803,31 @@ func (c *Compiler) strRaiseIvarErr() {
 	if c.strIvarErr != nil {
 		panic(*c.strIvarErr)
 	}
+}
+
+// strPlain is t with each mutable String read as a plain one: the type graph never holds the flavor (§2.3), and an ivar's discovered type would bring it in.
+func (c *Compiler) strPlain(t Type) Type {
+	if c.strMut == nil || !holdsStrBuf(t) {
+		return t
+	}
+	switch t := t.(type) {
+	case TStrBuf:
+		return TClass{C: c.classes["String"]}
+	case TClass:
+		args := make([]Type, len(t.Args))
+		for i, a := range t.Args {
+			args[i] = c.strPlain(a)
+		}
+		return TClass{C: t.C, Args: args}
+	case TOpt:
+		return TOpt{Elem: c.strPlain(t.Elem)}
+	case TTuple:
+		elems := make([]Type, len(t.Elems))
+		for i, e := range t.Elems {
+			elems[i] = c.strPlain(e)
+		}
+		return TTuple{Elems: elems}
+	case TAny, TFunc, TNil, TUnion, TVar, TVoid:
+	}
+	return t
 }
