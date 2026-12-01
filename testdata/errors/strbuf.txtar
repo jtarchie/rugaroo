@@ -543,7 +543,7 @@ p t
 -- strbuf_gem_appends.rb --
 # gem: ../run/strbuf_gem
 # load_path: ../run/strbuf_gem
-# error: reaches `SbGem::Box#add_tail`'s parameter `s`, which may keep, return or change it (line 35: `s.<<` changes it)
+# error: add_tail appends to `buf`: Strings are immutable in rugaroo, and `buf` is stored or passed on line 7 before its last append (decision 405)
 require "sb_gem"
 box = SbGem::Box.new
 buf = +"ab"

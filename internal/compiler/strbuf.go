@@ -177,7 +177,7 @@ func (f *fctx) strArgSnap(n parser.Node, m *Method, p Param, held bool) bool {
 		ok, did = false, "refused: a container of mutable Strings, which the walk does not follow"
 	}
 	f.strReach(m, p.Name, did)
-	if !ok && !held && n != nil && m != nil && m.File != nil && (m.File.isPrelude() || f.c.gemFile(m.File)) && (isClass(stripOpt(p.Type), "String") || isAny(p.Type)) { // code K: coerce would refuse it anyway, without naming the method
+	if !ok && !held && n != nil && f.pass == 2 && m != nil && m.File != nil && (m.File.isPrelude() || f.c.gemFile(m.File)) && (isClass(stripOpt(p.Type), "String") || isAny(p.Type)) { // code K: coerce would refuse it anyway, without naming the method
 		f.strErrorf(n, "a String appended to through an alias (decision NNN) reaches `%s`'s parameter `%s`, which may keep, return or change it (%s); pass a copy (`.dup`)", m, p.Name, strings.TrimPrefix(did, "refused: "))
 	}
 	return ok

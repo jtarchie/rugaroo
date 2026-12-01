@@ -394,6 +394,13 @@ module StrbufTests
             end
       assert_equal 2, hit
       assert_equal "abc", t
+      assert buf.is_a?(Comparable)
+      refute buf.is_a?(Numeric)
+      mod = case buf
+            when Numeric, Enumerable then 1
+            when Comparable then 2
+            end
+      assert_equal 2, mod
       matched = case buf
                 in String => s then s
                 end

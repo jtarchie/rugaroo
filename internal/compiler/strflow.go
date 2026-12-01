@@ -600,6 +600,7 @@ func (s *strFlow) evalLocal(n parser.Node) []int {
 		id = s.local(n.Name, n.Depth)
 		s.edge(s.eval(n.Value), id, n.Value)
 		s.writes[strKeyOf(s.file, n)] = id
+		s.seedAt[strKeyOf(s.file, n)] = []int{id} // `s = s + x` appended by decision 382 is keyed by its write
 	case *parser.LocalVariableOrWriteNode:
 		id = s.local(n.Name, n.Depth)
 		s.edge(s.eval(n.Value), id, n.Value)
@@ -609,7 +610,9 @@ func (s *strFlow) evalLocal(n parser.Node) []int {
 	case *parser.LocalVariableOperatorWriteNode: // `s += x` rebinds to a new String
 		id = s.local(n.Name, n.Depth)
 		s.eval(n.Value)
-		s.edge(s.freshAt(n), id, n)
+		f := s.freshAt(n)
+		s.seedAt[strKeyOf(s.file, n)] = []int{id} // after freshAt, which keys the operator's new String: `s += x` appended by decision 382 is keyed by its write
+		s.edge(f, id, n)
 	case *parser.LocalVariableTargetNode:
 		id = s.local(n.Name, n.Depth)
 	}

@@ -78,6 +78,9 @@ func (f *fctx) isA(n parser.Node, recv expr, cls *Class) string {
 	if cls.universal { // every value, nil included, is an Object
 		return "true"
 	}
+	if isStrBuf(recv.typ) { // a mutable String is a String, known statically: no runtime check may box the pointer (decision NNN)
+		return strconv.FormatBool(f.c.classes["String"].isSubclassOf(cls))
+	}
 	if c, ok := f.markerIsA(recv, cls); ok {
 		return c
 	}

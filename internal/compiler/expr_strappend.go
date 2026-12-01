@@ -619,6 +619,9 @@ func (f *fctx) plusAppend(name string, depth uint32, loc parser.Location, args [
 		}
 	}
 	li.appended, li.plusBuf = true, true
+	at := &parser.LocalVariableReadNode{Name: name, Depth: depth, Location: loc} // the write's key, which the walk gives the local's place
+	f.strNoteAll(at)
+	f.strCheckAppend(at, "rbStrAppend (+=)")
 	buf := f.appendBufRef(name)
 	code := f.genExpr(&parser.LocalVariableReadNode{Name: name, Depth: depth, Location: loc}, nil).code
 	for _, c := range codes {
@@ -919,6 +922,8 @@ func (f *fctx) userRebind(n *parser.CallNode) (expr, bool) {
 	if li := f.localInfo(lv.Name); li != nil {
 		li.appended = true
 	}
+	f.strNoteAll(lv)
+	f.strCheckAppend(lv, "decision 455's rebind")
 	e, ok := f.stringReplaceBang(n, callArgs(n), func() string { return f.genExpr(lv, nil).code }, write)
 	if !ok {
 		f.errorf(n, "wrong number of arguments for String#%s", n.Name)
