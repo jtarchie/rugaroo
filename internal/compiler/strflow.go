@@ -953,6 +953,11 @@ func sfSendAsCall(n *parser.CallNode) *parser.CallNode {
 	return &t
 }
 
+// sfAttrAssign: `o.name = v`'s method, whose call's value is v.
+func sfAttrAssign(name string) bool {
+	return strings.HasSuffix(name, "=") && name != "==" && name != "!=" && name != "<=" && name != ">=" && name != "===" && name != "[]="
+}
+
 // sfSelfBlocks run their block with a self the walk does not know: an ivar there is not followed.
 var sfSelfBlocks = setOf("instance_eval", "instance_exec", "class_eval", "class_exec", "module_eval", "module_exec", "define_method", "define_singleton_method")
 
@@ -1019,10 +1024,13 @@ func (s *strFlow) callValue(c *sfCall) []int {
 	if out, ok := s.callBlock(c); ok {
 		return out
 	}
+	_, self := n.Receiver.(*parser.SelfNode)
 	switch {
 	case c.ctor:
 		return []int{s.place(sfPlace{kind: sfAnon, name: "a new " + s.text(n.Receiver), node: n, class: sfConstName(s.file, n.Receiver)})}
-	case c.known && n.Receiver != nil: // maybe a library method of the same name: that value is not followed
+	case sfAttrAssign(n.Name) && len(c.args) > 0: // `o.x = v` is v, whatever the writer returns
+		return c.args[len(c.args)-1]
+	case c.known && n.Receiver != nil && !self: // maybe a library method of the same name: that value is not followed
 		return append(s.userRets(c), s.opaque(n)...)
 	case c.known:
 		return s.userRets(c)

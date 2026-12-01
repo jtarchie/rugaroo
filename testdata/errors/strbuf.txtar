@@ -427,3 +427,39 @@ end
 o = Pg.new
 o.out <<= "b"
 p o.out
+-- strbuf_ivar_reader_dynamic.rb --
+# error: main.rb:3: undefined method << for String: `Pg#out` answers a mutable String (a String appended to through an alias, decision NNN), and it is called on an untyped receiver
+class Pg
+  attr_reader :out
+  def initialize = @out = +"a"
+  def add(s) = @out << s
+end
+def show(x) = x.out
+o = Pg.new
+o.add("b")
+xs = [o, 1]
+v = show(xs[0])
+o.add("c")
+p v
+-- strbuf_ivar_method_object.rb --
+# error: a String appended to through an alias (decision NNN) is held in a Method[^() -> String!], where rugaroo does not follow it
+class Pg
+  attr_reader :out
+  def initialize = @out = +"a"
+  def add(s) = @out << s
+end
+o = Pg.new
+m = o.method(:out)
+v = m.call
+o.add("b")
+p v
+-- strbuf_singleton_attr.rb --
+# error: main.rb:4: undefined method << for String: `the value of Pg.log` is appended to through an alias on line 8, so rugaroo shares it as a mutable String (decision NNN), but it may be held in `@log` here; `@log` is an instance variable of a class object
+class Pg
+  class << self
+    attr_accessor :log
+  end
+end
+Pg.log = +""
+Pg.log << "a"
+p Pg.log

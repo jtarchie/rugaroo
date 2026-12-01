@@ -496,28 +496,235 @@ def iv32_run
   p a.out
 end
 
+# e01_tos
+class Pg33
+  def initialize = @out = +"a"
+  def go
+    x = @out.to_s
+    y = @out.itself
+    z = @out.dup
+    @out << "b"
+    p x, y, z
+  end
+end
+def iv33_run
+  Pg33.new.go
+end
+
+# e02_container
+class Pg34
+  def initialize
+    @out = +"a"
+    @list = [@out]
+    @h = { k: @out }
+  end
+  def add34(s) = @out << s
+  def show = p(@list, @h)
+end
+def iv34_run
+  o = Pg34.new
+  o.add34("b")
+  o.show
+end
+
+# e04_case
+class Pg35
+  def initialize = @out = +"a"
+  def add35(s) = @out << s
+  def kind
+    case @out
+    when "ab" then :ab
+    when /a/ then :a
+    else :none
+    end
+  end
+end
+def iv35_run
+  o = Pg35.new
+  p o.kind
+  o.add35("b")
+  p o.kind
+end
+
+# e11_dupivar_ref
+class Pg36
+  attr_reader :out, :log
+  def initialize
+    @out = +"a"
+    @log = @out
+  end
+  def add36(s) = @out << s
+  def reset = @out = +""
+end
+def iv36_run
+  o = Pg36.new
+  o.add36("b")
+  o.reset
+  o.add36("c")
+  p o.out, o.log
+end
+
+# e12_ivar_to_param_kept
+class Keep37
+  def initialize = @all = []
+  def keep(s) = @all << s
+  def all = @all
+end
+class Pg37
+  def initialize = @out = +"a"
+  def add37(s) = @out << s
+  def give(k) = k.keep(@out)
+end
+def iv37_run
+  k = Keep37.new
+  o = Pg37.new
+  o.give(k)
+  o.add37("b")
+  p k.all
+end
+
+# e14_union2
+class Pg38
+  attr_reader :out
+  def initialize = @out = +"a"
+  def add38(s) = @out << s
+end
+class Other38
+  def out = "other"
+end
+def iv38_run
+  o = Pg38.new
+  x = ARGV.empty? ? o : Other38.new
+  v = x.out
+  o.add38("b")
+  p v
+end
+
+# e15_hash_of_objs
+class Pg39
+  attr_reader :out
+  def initialize = @out = +"a"
+  def add39(s) = @out << s
+end
+def iv39_run
+  h = { a: Pg39.new, b: Pg39.new }
+  h.each_value { |pg| pg.add39("x") }
+  h[:a].add39("y")
+  p h.transform_values(&:out)
+end
+
+# e16_inspect_late
+class Pg40
+  def initialize = @out = +"a"
+  def add40(s) = (@out << s; 1)
+end
+def iv40_run
+  o = Pg40.new
+  p(o.inspect.size > 0, o.add40("b"))
+  puts o.inspect.include?("ab")
+end
+
+# f04_selfcat
+class Pg41
+  attr_reader :out
+  def initialize = @out = +"ab"
+  def dbl = @out << @out
+  def cat2 = @out.concat(@out, @out)
+  def rep = @out.replace("r")
+  def clr = @out.clear
+end
+def iv41_run
+  o = Pg41.new
+  k = o.out
+  o.dbl
+  p k
+  o.cat2
+  p k
+  o.rep
+  p k
+  o.clr
+  p k, k.equal?(o.out)
+end
+
+# f05_selfwriter
+class Pg42
+  attr_accessor :out
+  def initialize(o) = self.out = o
+  def add42(s) = out << s
+end
+def iv42_run
+  s = +"a"
+  o = Pg42.new(s)
+  o.add42("b")
+  p s
+end
+
+# f06_override
+class Base43
+  def initialize = @out = +"a"
+  def out = @out
+  def add43(s) = out << s
+end
+class Sub43 < Base43
+  def out = "fixed"
+end
+def iv43_run
+  b = Base43.new
+  b.add43("1")
+  x = Sub43.new
+  x.add43("2")
+  p b.out, x.out
+end
+
+# f07_alias
+class Pg44
+  attr_reader :out
+  alias_method :o2, :out
+  def initialize = @out = +"a"
+end
+def iv44_run
+  o = Pg44.new
+  o.out << "b"
+  p o.o2
+end
+
+# a20_send
+class Pg45
+  attr_accessor :out
+  def initialize = @out = +"a"
+end
+def iv45_run
+  o = Pg45.new
+  o.out << "b"
+  x = o.send(:out)
+  p x
+  p [o].map(&:out)
+  o.public_send(:out=, "z")
+  p o.out
+end
+
 # strbuf_method_keep_ivar
-class Box33
+class Box46
   attr_reader :v
   def initialize(v)
     @v = v
   end
 end
-def iv33_run
+def iv46_run
   s = +"a"
   t = s
-  b = Box33.new(s)
+  b = Box46.new(s)
   s << "b"
   p b.v, t
 end
 
 # strbuf_attr_named_like_fresh
-class O34
+class O47
   def initialize = @b = +"b"
   attr_reader :b
 end
-def iv34_run
-  o = O34.new
+def iv47_run
+  o = O47.new
   x = o.b
   y = x
   x << "1"
@@ -525,25 +732,25 @@ def iv34_run
 end
 
 # strbuf_user_strip_keeps
-class Keep35
+class Keep48
   def initialize = @s = "a".dup
   def strip = @s
   def shown = @s
 end
-def iv35_run
-  k = Keep35.new
+def iv48_run
+  k = Keep48.new
   x = k.strip
   x << "b"
   p k.shown
 end
 
 # strbuf_attribute_receiver
-class O36
+class O49
   def initialize = @name = +"n"
   attr_reader :name
 end
-def iv36_run
-  o = O36.new
+def iv49_run
+  o = O49.new
   o.name << "x"
   p o.name
 end
@@ -584,3 +791,16 @@ iv33_run
 iv34_run
 iv35_run
 iv36_run
+iv37_run
+iv38_run
+iv39_run
+iv40_run
+iv41_run
+iv42_run
+iv43_run
+iv44_run
+iv45_run
+iv46_run
+iv47_run
+iv48_run
+iv49_run
