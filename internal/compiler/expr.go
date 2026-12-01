@@ -74,18 +74,7 @@ func (f *fctx) genExpr0(n parser.Node, expected Type) expr {
 	case *parser.LocalVariableWriteNode:
 		return f.genLocalWrite(n)
 	case *parser.LocalVariableOperatorWriteNode:
-		fresh := f.c.strMut != nil && f.c.strMut.fresh[strKeyOf(f.f, n)] // `s += x` on a mutable local: a new *StrBuf, as MRI rebinds (§2.5)
-		if n.BinaryOperator == "+" && !fresh {
-			if val, ok := f.plusAppend(n.Name, n.Depth, n.Location, []parser.Node{n.Value}); ok {
-				return f.assignLocal(n, n.Name, val, nil)
-			}
-		}
-		cur := f.genExpr(&parser.LocalVariableReadNode{Name: n.Name, Location: n.Location}, nil)
-		val := f.genOp(n, cur, n.BinaryOperator, n.Value)
-		if fresh {
-			val = f.strFreshWrap(n, val)
-		}
-		return f.assignLocal(n, n.Name, val, nil)
+		return f.genLocalOpWrite(n)
 	case *parser.InstanceVariableReadNode, *parser.InstanceVariableWriteNode, *parser.InstanceVariableOperatorWriteNode,
 		*parser.ClassVariableReadNode, *parser.ClassVariableWriteNode, *parser.ClassVariableOperatorWriteNode, *parser.ClassVariableOrWriteNode:
 		return f.genIvarExpr(n)
@@ -137,6 +126,22 @@ func (f *fctx) genExpr0(n parser.Node, expected Type) expr {
 	}
 	f.c.unsupported(f.f, n)
 	return expr{}
+}
+
+// genLocalOpWrite is `s op= x`; `s += x` on a mutable local is a new *StrBuf, as MRI rebinds (§2.5 of decision NNN).
+func (f *fctx) genLocalOpWrite(n *parser.LocalVariableOperatorWriteNode) expr {
+	fresh := f.c.strMut != nil && f.c.strMut.fresh[strKeyOf(f.f, n)]
+	if n.BinaryOperator == "+" && !fresh {
+		if val, ok := f.plusAppend(n.Name, n.Depth, n.Location, []parser.Node{n.Value}); ok {
+			return f.assignLocal(n, n.Name, val, nil)
+		}
+	}
+	cur := f.genExpr(&parser.LocalVariableReadNode{Name: n.Name, Location: n.Location}, nil)
+	val := f.genOp(n, cur, n.BinaryOperator, n.Value)
+	if fresh {
+		val = f.strFreshWrap(n, val)
+	}
+	return f.assignLocal(n, n.Name, val, nil)
 }
 
 func (f *fctx) genLocalWrite(n *parser.LocalVariableWriteNode) expr {
