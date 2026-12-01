@@ -760,3 +760,5 @@ The mutable-String side (W1) asks the same function; the union-receiver variants
 **Compile cost.** `RUGAROO_COST=1 go test -run TestCompileCost` at a75e474f and here: functions, instantiations and archive size identical (005_word_count 2,108 / 984 / 4 MB; 064_observable 7,805 / 2,543 / 17 MB; 116_cuba_web 29,970 / 9,828 / 68 MB).
 
 **Spinel acceptance.** `bm_csv_build` and `bm_template_render` print their `.expected` in the default mode and under `--nil-check=runtime`.
+
+**Full suite.** `lockf -k ... go test -timeout 60m ./...` at the last code commit: every package passes but the root's `TestDesignIndex`, which fails on this file's name, as expected. The strbuf run, minitest and error tests pass under `RUGAROO_NIL_CHECK=runtime` too, apart from `strbuf_ivar_nil_into_writer`, a decision 20 error case that compiles in that lane by design (as `strings/plus_possibly_nil` does on main). `golangci-lint run ./...` is clean, with no new nolint for complexity.
