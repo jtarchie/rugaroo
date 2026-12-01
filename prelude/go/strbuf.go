@@ -68,11 +68,11 @@ func rbStrBufView(s String) *StrBuf {
 }
 
 // rbStrBufOpt is a nil-able mutable String's snapshot, or nil.
-func rbStrBufOpt(x **StrBuf) *String {
-	if x == nil || *x == nil {
+func rbStrBufOpt(x *StrBuf) *String {
+	if x == nil {
 		return nil
 	}
-	s := (*x).str()
+	s := x.str()
 	return &s
 }
 
@@ -102,11 +102,11 @@ func rbStrBufID(x *StrBuf) Integer {
 }
 
 // rbStrBufNN is a nil-able mutable String as a call's receiver: MRI's NoMethodError on nil.
-func rbStrBufNN(x **StrBuf, name string) *StrBuf {
-	if x == nil || *x == nil {
+func rbStrBufNN(x *StrBuf, name string) *StrBuf {
+	if x == nil {
 		panic(rbNoMethod(name, nil, false))
 	}
-	return *x
+	return x
 }
 
 // rbUTF8Chr is the character `s << i` appends to a UTF-8 String, with MRI's RangeErrors.

@@ -611,10 +611,10 @@ func funcBlockArg(b *parser.BlockArgumentNode, want TFunc, self Type) (string, *
 // closureHead opens a closure's func literal; wrapped when a generic `{ (E) -> U? }` wants Go's *U around the block's
 // own U?: a leaf C's **C (decision 360), an Integer/Float rbOpt's *T (decision 396).
 func (f *fctx) closureHead(sig *BlockSig, env map[string]Type, ps []string, ret Type, retS string) bool {
-	if boxed := boxedLeafOpt(sig.Ret, env); boxed != nil {
+	if boxed := boxedLeafOpt(sig.Ret, env); boxed != "" {
 		f.emit("func(%s) *%s {", strings.Join(ps, ", "), f.c.goType(ret))
 		f.indent++
-		f.emit("return rbBoxNil[%s](func()%s {", boxed.objType(), retS)
+		f.emit("return rbBoxNil[%s](func()%s {", boxed, retS)
 		return true
 	}
 	if boxedValOpt(sig.Ret, env) {

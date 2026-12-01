@@ -505,8 +505,8 @@ func (f *fctx) coerceArg(n parser.Node, a expr, p Param, env map[string]Type) st
 	}
 	t := subst(p.Type, env)
 	code := f.coerceSite(f.argLabel(p), n, a, t)
-	if c := boxedLeafOpt(p.Type, env); c != nil && code != "nil" {
-		return "rbBoxNil[" + c.objType() + "](" + code + ")" // a generic V? with V = *C (or CI) is Go **C (or *CI) (decisions 360, 378)
+	if c := boxedLeafOpt(p.Type, env); c != "" && code != "nil" {
+		return "rbBoxNil[" + c + "](" + code + ")" // a generic V? with V = *C (or CI) is Go **C (or *CI) (decisions 360, 378)
 	}
 	if boxedValOpt(p.Type, env) {
 		if strings.HasSuffix(code, "]{}") {

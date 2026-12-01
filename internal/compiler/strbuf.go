@@ -118,7 +118,7 @@ func (f *fctx) strCoerce(n parser.Node, e expr, to Type) (string, bool) {
 		f.strErrorf(n, "nil reaches a String appended to through an alias (decision NNN), which may not be nil here; start it fresh (`+\"\"`)")
 	}
 	if o, ok := to.(TOpt); ok && isStrBuf(o.Elem) && isStrBuf(e.typ) {
-		return "Ref[*StrBuf](" + e.code + ")", true
+		return e.code, true // a String!? is a *StrBuf, nil its nil (decision 360's leaf rule)
 	}
 	if isStrBuf(to) && isClass(e.typ, "String") {
 		if f.strViewOK > 0 { // a container's compare operand, read and dropped: no place holds the wrapper
@@ -586,7 +586,11 @@ func (c *Compiler) strDynRefuse(m *Method, how string) {
 	if m == nil || m.File == nil || m.Node == nil {
 		panic(compileError{proof: true, msg: strDynMsg("", how)})
 	}
-	ce := catchCompileError(func() { c.errorf(m.File, m.Node, "%s", strDynMsg("`"+m.String()+"`", how)) })
+	msg := strDynMsg("`"+m.String()+"`", how)
+	if !slices.ContainsFunc(m.Params, func(p Param) bool { return holdsStrBuf(p.Type) }) && m.Ret != nil && holdsStrBuf(m.Ret) { // a reader of a mutable ivar: its value would be boxed into any
+		msg = fmt.Sprintf("undefined method << for String: `%s` answers a mutable String (a String appended to through an alias, decision NNN), and %s, where the value would be untyped, which rugaroo does not follow; type the receiver, or return a copy (`.dup`)", m, how)
+	}
+	ce := catchCompileError(func() { c.errorf(m.File, m.Node, "%s", msg) })
 	ce.proof = true
 	panic(*ce)
 }

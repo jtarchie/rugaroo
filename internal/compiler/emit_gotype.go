@@ -366,6 +366,9 @@ func leafOpt(t Type) bool {
 
 // nilObj reports a class whose Go value can be nil: a leaf's *C or another struct class's interface (decision 378).
 func nilObj(t Type) bool {
+	if isStrBuf(t) { // a mutable String's nil is a nil *StrBuf, as a leaf's (decision NNN)
+		return true
+	}
 	c, ok := t.(TClass)
 	return ok && !c.C.byValue && (c.C.leaf() || ifaceObj(c.C))
 }
@@ -456,15 +459,21 @@ func (c *Compiler) optAny(code string, t Type) string {
 
 // boxedLeafOpt is the leaf class C where a signature's X? has a type variable in X bound to C: the generic Go code
 // holds it as *V with V = *C, a **C, where the caller's C? is *C (decision 360).
-func boxedLeafOpt(decl Type, env map[string]Type) *Class {
+func boxedLeafOpt(decl Type, env map[string]Type) string {
 	o, ok := decl.(TOpt)
 	if !ok || !mentionsVar(o.Elem) {
-		return nil
+		return ""
 	}
-	if c, ok := subst(o.Elem, env).(TClass); ok && nilObj(c) {
-		return c.C
+	switch t := subst(o.Elem, env).(type) {
+	case TClass:
+		if nilObj(t) {
+			return t.C.objType()
+		}
+	case TStrBuf:
+		return "*StrBuf"
+	case TAny, TFunc, TNil, TOpt, TTuple, TUnion, TVar, TVoid:
 	}
-	return nil
+	return ""
 }
 
 // leafOptType is a leaf's C?: its *C, nil its nil, noted for the box helpers (decision 360).

@@ -22,7 +22,7 @@ func (c *Compiler) emitIvarList(cls *Class) {
 		case TOpt:
 			val, opt = c.optAny(val, t), true
 			if isStrBuf(t.Elem) {
-				val = "Opt(rbStrBufOpt(" + field + "))"
+				val = "rbStrBufAny(" + field + ")"
 			}
 		case TFunc:
 			isNilCode = field + " == nil"
