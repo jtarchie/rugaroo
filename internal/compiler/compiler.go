@@ -348,6 +348,7 @@ type tableState struct {
 	procFuncs           map[string]TFunc    // the type each procTypes entry renders, for rbDyn_procCall
 	procShapes          map[string]string   // per procTypes entry: its funcShape, once (keptProcs)
 	keptView            keptCode            // the pruner's view of the kept program (emitNext sets it)
+	procSplat           map[lambdaSrc]bool  // proc literals that split a lone Array argument of call across their parameters (decision 544)
 	procMinArity        map[string]int      // per procTypes entry: the fewest arguments a gem lambda of that Go type takes (decision 416)
 	argBoxes            map[string]bool     // T? boxes of generic type arguments, which generic code may hold
 	// concrete T? Go types (*T) rendered anywhere, for rbUnbox; the value
