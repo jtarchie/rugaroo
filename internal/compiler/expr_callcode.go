@@ -62,6 +62,12 @@ func paramlessBlock(n parser.Node) bool {
 	return ok && b.Parameters == nil
 }
 
+// blocklessCall reports a call with no block at all (no literal, no `&blk`): nothing can bind a type parameter the block names.
+func blocklessCall(n parser.Node) bool {
+	c, ok := n.(*parser.CallNode)
+	return ok && c.Block == nil
+}
+
 // paramlessBlockEnv binds, for a block that takes nothing, the type parameters only its parameters name (`Hash.new { 5 }`'s
 // K): untyped, as an empty container's (decision 192); what the block returns still binds the rest.
 func (f *fctx) paramlessBlockEnv(n parser.Node, m *Method, env map[string]Type) {
@@ -98,7 +104,7 @@ func (f *fctx) bindTypeParams(n parser.Node, m *Method, env map[string]Type) {
 				env[tp] = TAny{}
 				continue
 			}
-			if owner := containerOf(m); owner != "" && (m.Block == nil || paramlessBlock(n)) && f.f != nil && !f.f.isPrelude() { // a block with parameters was typed with it already
+			if owner := containerOf(m); owner != "" && (m.Block == nil || paramlessBlock(n) || blocklessCall(n)) && f.f != nil && !f.f.isPrelude() { // a block with parameters was typed with it already
 				// an empty core container nothing types: untyped elements, its calls dynamic (decision 192)
 				f.warn(n, "%s's %s is untyped: nothing in the program gives it a type (annotate `#: %s[...]` for static calls; decision 192)", m, tp, owner)
 				env[tp] = TAny{}

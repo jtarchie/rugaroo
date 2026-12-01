@@ -3553,4 +3553,29 @@ module ArrayTests
       assert_equal [true, true, false, true], [ints.include?(array_ident(300)), ints.include?(array_ident(300.0)), ints.member?(array_ident(4)), strs.include?(array_ident(+"a"))]
     end
   end
+
+  class ClassHolder
+    def initialize
+      @a = Array
+      @h = Hash
+    end
+
+    def build = [@a.new(2), @h[[[1, 2]]], @a[1, 2]]
+  end
+
+  class ArrayNewBracketsTest < Minitest::Test
+    def test_new_and_brackets_untyped
+      a = Array.new(2)
+      klass = Array
+      b = klass.new(2)
+      b[0] = "s"
+      assert_equal [[nil, nil], ["s", nil]], [a, b]
+      assert_equal [1, 2], Array[1, 2]
+      assert_equal [], Array[]
+      c = Array[3]
+      c << 4
+      assert_equal [3, 4], c
+      assert_equal [[nil, nil], { 1 => 2 }, [1, 2]], ClassHolder.new.build
+    end
+  end
 end

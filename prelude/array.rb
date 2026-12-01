@@ -55,6 +55,10 @@ class Array < Object
     }
   }
 
+  # Array[a, b, ...]: a new Array of the arguments.
+  #: [X] (*X) -> Array[X]
+  def self.[](*xs) = xs
+
   # Without a block, n nils (elftools' LazyArray): X is what the caller holds them as.
   #: [X] (Integer) ?{ (Integer) -> X } -> Array[X]
   def self.__new_1(n)
