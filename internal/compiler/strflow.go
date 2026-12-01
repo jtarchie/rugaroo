@@ -80,6 +80,7 @@ type sfDef struct {
 	ret    int
 	yields []int
 	owner  string // the class or module whose body holds the def, "" at the top level
+	done   bool   // its body was walked: params and yields hold every place
 }
 
 type sfScope struct {
@@ -109,6 +110,7 @@ type strFlow struct {
 	parent   map[int]int         // the closure's path back to a seed, which RUGAROO_STRBUF_WHY prints with an error
 	debugWhy bool
 	ivars    map[string]int // "Owner#@name" -> the ivar's place
+	early    []sfEarly      // calls bound before the walk reached their callee's body
 	selfOff  int            // > 0 inside a block whose self the walk does not know (instance_eval, define_method, Class.new)
 	threadAt []sfAt         // every block that may run on another thread: a mutable ivar is reachable from any of them
 	reflect  []sfReflect    // instance_variable_get/set calls, which read or write an ivar by name
@@ -159,6 +161,7 @@ func (c *Compiler) strFlowRun(seeds []strKey) {
 		s.scopes = []*sfScope{{vars: map[string]int{}}}
 		s.stmts(uf.Root.Statements)
 	}
+	s.bindEarly()
 	s.bindPending()
 	s.joinFamilies()
 	s.joinIvars()
@@ -572,6 +575,7 @@ func (s *strFlow) evalDef(n *parser.DefNode) {
 		s.edge(s.eval(n.Body), def.ret, n.Body)
 	}
 	s.pop()
+	def.done = true
 }
 
 // evalLocal is a local variable's read or write: the local's place.
@@ -1246,6 +1250,40 @@ func (s *strFlow) bindUser(c *sfCall) {
 		for i := range c.raw {
 			s.bindArg(c, def, i, splat)
 		}
+		if !def.done { // a def walked later (`list` calling `render_list` defined below it) has no parameter places yet
+			s.early = append(s.early, sfEarly{c, def})
+		}
+	}
+}
+
+// sfEarly is a call bound to a def before the walk reached the def's body.
+type sfEarly struct {
+	c   *sfCall
+	def *sfDef
+}
+
+// bindEarly binds what the walk could not when a call came before its callee's body: arguments, keywords and the block's parameters.
+func (s *strFlow) bindEarly() {
+	for _, e := range s.early {
+		s.file = e.c.file
+		splat := slices.ContainsFunc(e.c.raw, isSplat)
+		for i := range e.c.raw {
+			s.bindArg(e.c, e.def, i, splat)
+		}
+		for name, o := range e.c.kw {
+			if id := e.def.kws[name]; id != 0 {
+				s.edge(o, id, e.c.n)
+			}
+		}
+		for i, id := range e.c.blk {
+			switch {
+			case id == 0:
+			case i < len(e.def.yields):
+				s.edge([]int{e.def.yields[i]}, id, e.c.n)
+			default: // it yields nothing there: not followed
+				s.edge(s.opaque(e.c.n), id, e.c.n)
+			}
+		}
 	}
 }
 
@@ -1451,6 +1489,8 @@ func (s *strFlow) blockFeed(c *sfCall) func(int) []int {
 			for _, def := range c.user {
 				if i < len(def.yields) {
 					from = append(from, def.yields[i])
+				} else if !def.done && from == nil { // its yields are bound once the walk reaches it (bindEarly)
+					from = []int{}
 				}
 			}
 			return from

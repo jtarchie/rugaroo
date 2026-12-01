@@ -820,6 +820,34 @@ def iv53_run
   p o.name
 end
 
+# strbuf_callee_after_caller: an ivar passed to a method whose def comes later in the file
+class Pg54
+  def initialize = @out = +""
+  def list = render54(@out)
+  def via_attr = render54(out)
+  attr_reader :out
+end
+def render54(buf)
+  buf << "<ul>"
+end
+class Pg55
+  def initialize = @out = +"x"
+  def list = fill(@out, tail: "y")
+  def fill(buf, tail:)
+    buf << tail
+  end
+  def show = @out
+end
+def iv54_run
+  pg = Pg54.new
+  pg.list
+  pg.via_attr
+  p pg.out
+  q = Pg55.new
+  q.list
+  p q.show
+end
+
 iv01_run
 iv02_run
 iv03_run
@@ -873,3 +901,4 @@ iv50_run
 iv51_run
 iv52_run
 iv53_run
+iv54_run
