@@ -155,7 +155,7 @@ func TestExamples(t *testing.T) {
 			})
 		}
 	})
-	if t.Failed() || tinygoLane() { // the generated Go's lint is gc's; TestPreludeGo vets TinyGo's helpers
+	if t.Failed() || tinygoLane() || fastLane() { // the generated Go's lint is gc's; TestPreludeGo vets TinyGo's helpers
 		return
 	}
 	lintGenerated(t, mod)
@@ -163,6 +163,17 @@ func TestExamples(t *testing.T) {
 
 // tinygoLane is RUGAROO_COMPILER=tinygo's opt-in lane: TestExamples builds with tinygo (decision 443).
 func tinygoLane() bool { return os.Getenv("RUGAROO_COMPILER") == "tinygo" }
+
+// fastLane is `go test -short`, the edit loop: same programs, same MRI comparison, without the examples' vet and lint, -race, or inlining (decision 544).
+func fastLane() bool { return testing.Short() }
+
+// skipSlow skips, under -short, a single test that takes minutes and checks what the examples and testdata programs mostly cover too (decision 544).
+func skipSlow(t *testing.T) {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("slow; skipped under -short (decision 544)")
+	}
+}
 
 // lintGenerated vets and lints every generated example at once with the generated-code config.
 func lintGenerated(t *testing.T, mod string) {
@@ -224,7 +235,7 @@ func TestRun(t *testing.T) {
 			skipIfMarked(t, src)
 			gen := transpile(t, rb, src) // Compile names it by its base; the path is for require_relative
 			// -l skips inlining, ~40% of compile CPU; TestExamples keeps the default build users get.
-			sameAsRuby(t, filepath.Dir(rb), filepath.Base(rb), goBuild(t, gen, "-l"))
+			sameAsRuby(t, filepath.Dir(rb), filepath.Base(rb), gen, "-l")
 		})
 	}
 }
@@ -259,7 +270,7 @@ func TestMinitest(t *testing.T) {
 			if _, ex := laneSkips(t); len(ex) > 0 {
 				extra = append(extra, "-e", "/^("+strings.Join(ex, "|")+")$/")
 			}
-			sameAsRubyWith(t, filepath.Dir(rb), filepath.Base(rb), goBuild(t, gen, "-l"), extra)
+			sameAsRubyWith(t, filepath.Dir(rb), filepath.Base(rb), gen, "-l", extra)
 		})
 	}
 }
@@ -406,7 +417,7 @@ func TestBootAutoload(t *testing.T) {
 	if keep := os.Getenv("RUGAROO_BOOT_KEEP"); keep != "" { // the generated main.go, for a failing build
 		_ = os.WriteFile(keep, code, 0o600) //nolint:gosec // a developer-chosen path
 	}
-	sameAsRuby(t, dir, "app.rb", goBuild(t, gen, ""))
+	sameAsRuby(t, dir, "app.rb", gen, "")
 
 	// The same lib as the program's own -I code is not a gem's: compiled whole and strictly, so its never-called methods fail (decision 173).
 	_, _, err = compiler.CompileWithBoot(t.Context(), Prelude, GemSigs, srcs, nil, lp...)
@@ -442,7 +453,7 @@ func TestTracedEntry(t *testing.T) {
 		t.Fatal(werr)
 	}
 	stablePreludeLines(t, filepath.Join(gen, "main.go"), true)
-	sameAsRuby(t, dir, "main.rb", goBuild(t, gen, ""))
+	sameAsRuby(t, dir, "main.rb", gen, "")
 }
 
 // TestTraceEval compiles testdata/traced_eval from a run of main.rb: the string its loader instance_evals at run time (a
@@ -467,7 +478,7 @@ func TestTraceEval(t *testing.T) {
 		t.Fatal(werr)
 	}
 	stablePreludeLines(t, filepath.Join(gen, "main.go"), true)
-	sameAsRuby(t, dir, "main.rb", goBuild(t, gen, ""))
+	sameAsRuby(t, dir, "main.rb", gen, "")
 }
 
 // TestTraceRacc: MRI loads racc/cparse, the program has none, so boot must record racc's Ruby `do_parse` (decision 427).
@@ -491,7 +502,7 @@ func TestTraceRacc(t *testing.T) {
 		t.Fatal(werr)
 	}
 	stablePreludeLines(t, filepath.Join(gen, "main.go"), true)
-	sameAsRuby(t, dir, "main.rb", goBuild(t, gen, ""))
+	sameAsRuby(t, dir, "main.rb", gen, "")
 }
 
 // TestTraceDeterministic: a temp dir named in the output makes every regen miss the Go build cache (decision 88).
@@ -542,7 +553,7 @@ func TestTraceRun(t *testing.T) {
 		t.Fatal(werr)
 	}
 	stablePreludeLines(t, filepath.Join(gen, "main.go"), true)
-	sameAsRuby(t, dir, "main.rb", goBuild(t, gen, ""))
+	sameAsRuby(t, dir, "main.rb", gen, "")
 }
 
 var directive = regexp.MustCompile(`(?m)^# (error|warning|skip|args|env|stdin|stderr|load_path|trace|gem): (.*)$`)
@@ -874,7 +885,7 @@ func testExample(t *testing.T, dir, gen string) {
 		t.Fatalf("gofmt: %v %s", err, fmtOut)
 	}
 	// 3. compare with MRI; examples keep inlining, the default build users get
-	sameAsRuby(t, dir, "main.rb", goBuild(t, gen, ""))
+	sameAsRuby(t, dir, "main.rb", gen, "")
 }
 
 // compileSafe is Compile with an internal compiler panic turned into an
@@ -1079,12 +1090,15 @@ func goBuild(t *testing.T, gen string, gcflags string) string {
 		}
 		return bin
 	}
+	if fastLane() && !strings.Contains(gcflags, "-l") { // examples too skip inlining here (decision 544)
+		gcflags += " -l"
+	}
 	// -dwarf=false: debug info is a quarter of each cache entry and no test reads it (decision 88); a repeated -gcflags replaces the earlier one, so it is composed here
 	gcflags = strings.TrimSpace(gcflags + " -dwarf=false")
 	// -trimpath: the build cache hits across temp dirs.
 	args := []string{"build", "-trimpath", "-gcflags=" + gcflags, "-o", bin, "."}
 	code, err := os.ReadFile(filepath.Join(gen, "main.go")) //nolint:gosec // under t.TempDir()
-	if err != nil || len(goStmt.FindAllIndex(code, 2)) > 1 {
+	if !fastLane() && (err != nil || len(goStmt.FindAllIndex(code, 2)) > 1) {
 		// -race only where a program starts goroutines beyond the always-on signal loop: it turns off the compiler's parallel backend, doubling compile time (decision 88)
 		args = slices.Insert(args, 1, "-race")
 	}
@@ -1121,14 +1135,14 @@ var mtTiming = regexp.MustCompile(`(?m)^Finished in .*$| = \d+\.\d\d s = `)
 // mtTimings blanks minitest's timings, the only output that differs between two runs with one seed.
 func mtTimings(s string) string { return mtTiming.ReplaceAllString(s, "<timing>") }
 
-// sameAsRuby runs `ruby file` and bin in dir; stdout and exit code must match, and stderr too under `# stderr: match`.
-func sameAsRuby(t *testing.T, dir, file, bin string) {
+// sameAsRuby runs `ruby file` in dir and the program gen holds, built with gcflags; stdout and exit code must match, and stderr too under `# stderr: match`.
+func sameAsRuby(t *testing.T, dir, file, gen, gcflags string) {
 	t.Helper()
-	sameAsRubyWith(t, dir, file, bin, nil)
+	sameAsRubyWith(t, dir, file, gen, gcflags, nil)
 }
 
 // sameAsRubyWith is sameAsRuby with extra arguments after the file's `# args:`.
-func sameAsRubyWith(t *testing.T, dir, file, bin string, extra []string) {
+func sameAsRubyWith(t *testing.T, dir, file, gen, gcflags string, extra []string) {
 	t.Helper()
 	src, err := os.ReadFile(filepath.Join(dir, file)) //nolint:gosec // test path
 	if err != nil {
@@ -1153,7 +1167,20 @@ func sameAsRubyWith(t *testing.T, dir, file, bin string, extra []string) {
 	if extra != nil && want.Code != 0 {
 		t.Fatalf("MRI fails %s, so the test itself is wrong:\n%s%s", file, want.Stdout, want.Stderr)
 	}
-	got := binOutput(t, dir, pio, bin, args)
+	passed := passCacheKey(t, dir, file, src, gen, gcflags, pio, args, want)
+	if passed != "" {
+		_, serr := os.Stat(passed)
+		if serr == nil {
+			timed("pass", t.Name(), 0, "hit")
+			return
+		}
+		defer func() {
+			if !t.Failed() {
+				_ = writeCacheFile(passed, []byte("ok\n")) // a cache that cannot be written only costs the next run a rerun
+			}
+		}()
+	}
+	got := binOutput(t, dir, pio, goBuild(t, gen, gcflags), args)
 	if mt {
 		want.Stdout, got.Stdout = mtTimings(want.Stdout), mtTimings(got.Stdout)
 	}
@@ -1325,10 +1352,40 @@ func rubyOutput(t *testing.T, dir, file string, src []byte, pio progIO, args []s
 	for _, d := range dirs { // ruby runs in dir, so as written
 		flags = append(flags, "-I", d)
 	}
-	if file == "main.rb" || len(dirs) > 0 { // an example, or a file with a load path: key the cache on the files it requires too
-		src = exampleSources(t, dir)
+	return mriRun(t, dir, mriSources(t, dir, file, src), pio, slices.Concat(flags, []string{file}, args))
+}
+
+// mriSources is what MRI's run of file reads: an example's or a load-path file's whole directory, else the file alone.
+func mriSources(t *testing.T, dir, file string, src []byte) []byte {
+	t.Helper()
+	if file == "main.rb" || len(directives(src, "load_path")) > 0 {
+		return exampleSources(t, dir)
 	}
-	return mriRun(t, dir, src, pio, slices.Concat(flags, []string{file}, args))
+	return src
+}
+
+// passCacheKey is, under -short, the cache path recording that gen's program already matched want on these inputs, so sameAsRuby skips its build and run (decision 544); "" outside -short or with RUGAROO_NO_MRI_CACHE, where every program builds and runs.
+func passCacheKey(t *testing.T, dir, file string, src []byte, gen, gcflags string, pio progIO, args []string, want mriResult) string {
+	t.Helper()
+	cacheDir, err := os.UserCacheDir()
+	if !fastLane() || err != nil || os.Getenv("RUGAROO_NO_MRI_CACHE") != "" {
+		return ""
+	}
+	code, err := os.ReadFile(filepath.Join(gen, "main.go")) //nolint:gosec // under t.TempDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wd, _ := os.Getwd()
+	goSum, _ := os.ReadFile("go.sum")
+	h := sha256.New()
+	for _, part := range [][]byte{
+		[]byte("pass-v1"), []byte(runtime.Version()), []byte(gcflags), []byte(wd), goSum, code, []byte(want.Stdout), []byte(want.Stderr), []byte(want.Trace), []byte(strconv.Itoa(want.Code)),
+		[]byte(strings.Join(args, "\x00")), []byte(strings.Join(pio.env, "\x00")), []byte(pio.stdin), mriSources(t, dir, file, src),
+	} {
+		_, _ = fmt.Fprintf(h, "%d\x00", len(part)) // length-prefixed, so no two part lists hash alike
+		_, _ = h.Write(part)
+	}
+	return filepath.Join(cacheDir, "rugaroo-test", "pass", hex.EncodeToString(h.Sum(nil)))
 }
 
 // rbsCacheKey names the cache entry for an example's rbs-inline + rbs validate pass: Ruby, Gemfile.lock (rbs, rbs-inline and
@@ -1980,6 +2037,7 @@ func TestSpinelBenchmarksTyped(t *testing.T) {
 // TestNilLinksTyped: a gem parameter's untyped use in an early round counted as a kind (decision 331), and a subclass instance
 // discovered before its parent's declared @root untyped (decision 345). Each left ~45 rbDyn calls; NodeVisitor's 5 `stack.pop` sites typed by decision 384.
 func TestPairingHeapGemTyped(t *testing.T) {
+	skipSlow(t)
 	requireToolchain(t)
 	t.Parallel()
 	src, err := os.ReadFile(filepath.Join("benchmarks", "pairing_heap.rb"))
@@ -2188,6 +2246,7 @@ var gemCorpusKnown = map[string]string{
 // each case's output with MRI's (decision 334): one document per feature, as examples and benchmarks give, misses most
 // of a gem's paths.
 func TestGemCorpus(t *testing.T) {
+	skipSlow(t)
 	requireToolchain(t)
 	t.Parallel()
 	gemDir, err := exec.CommandContext(t.Context(), "ruby", "-e", `print Gem::Specification.find_by_name("kramdown").gem_dir`).Output()
