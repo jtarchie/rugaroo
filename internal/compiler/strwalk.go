@@ -10,7 +10,7 @@ import (
 	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
-// strUse is what a Ruby-bodied prelude or gem method does with one parameter (decision NNN, §3.2).
+// strUse is what a Ruby-bodied prelude or gem method does with one parameter (decision 543, §3.2).
 type strUse uint8
 
 const (
@@ -440,7 +440,7 @@ func (w *strWalker) argCall(n *parser.CallNode, i, argc int) {
 	}
 }
 
-// strReport prints, under RUGAROO_STRBUF_REPORT, what the walk says of every String or untyped parameter of the library methods compiled in (decision NNN, §10).
+// strReport prints, under RUGAROO_STRBUF_REPORT, what the walk says of every String or untyped parameter of the library methods compiled in (decision 543, §10).
 func (c *Compiler) strReport() {
 	path := os.Getenv("RUGAROO_STRBUF_REPORT")
 	if path == "" {

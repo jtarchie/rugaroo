@@ -1,4 +1,4 @@
-# A gem for testdata/errors/strbuf.txtar's gem cases (decision NNN, §3.2): what it does with a String it is handed.
+# A gem for testdata/errors/strbuf.txtar's gem cases (decision 543, §3.2): what it does with a String it is handed.
 module Sbg
   def self.collect
     [yield]

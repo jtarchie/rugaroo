@@ -128,7 +128,7 @@ func (f *fctx) genExpr0(n parser.Node, expected Type) expr {
 	return expr{}
 }
 
-// genLocalOpWrite is `s op= x`; `s += x` on a mutable local is a new *StrBuf, as MRI rebinds (§2.5 of decision NNN).
+// genLocalOpWrite is `s op= x`; `s += x` on a mutable local is a new *StrBuf, as MRI rebinds (§2.5 of decision 543).
 func (f *fctx) genLocalOpWrite(n *parser.LocalVariableOperatorWriteNode) expr {
 	fresh := f.c.strMut != nil && f.c.strMut.fresh[strKeyOf(f.f, n)]
 	if n.BinaryOperator == "+" && !fresh {
@@ -455,7 +455,7 @@ func (f *fctx) endlessWhenNil(n *parser.RangeNode, code string, elem Type, t TCl
 func mentionsSelf(t Type) bool {
 	switch t := t.(type) {
 	case TStrBuf:
-		return false // a leaf, as nil is (decision NNN, §10.6)
+		return false // a leaf, as nil is (decision 543, §10.6)
 	case TVar:
 		return t.Name == "Self"
 	case TOpt:

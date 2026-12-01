@@ -1,4 +1,4 @@
-# Mutable Strings held in instance variables and attributes (decision NNN, phase B): each case prints what MRI prints.
+# Mutable Strings held in instance variables and attributes (decision 543, phase B): each case prints what MRI prints.
 # Method names that would join unrelated cases (`add`) carry the case number: callees by name are phase C.
 
 # a01_share

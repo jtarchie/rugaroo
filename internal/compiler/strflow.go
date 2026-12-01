@@ -10,7 +10,7 @@ import (
 	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
-// strKey names a syntax node across the compile's passes: its file and span (decision NNN).
+// strKey names a syntax node across the compile's passes: its file and span (decision 543).
 type strKey struct {
 	file     string
 	off, len int
@@ -26,7 +26,7 @@ func strKeyOf(f *File, n parser.Node) strKey {
 	return k
 }
 
-// strMutable is what the alias analysis chose for one compile: the sites, parameters and views of decision NNN.
+// strMutable is what the alias analysis chose for one compile: the sites, parameters and views of decision 543.
 type strMutable struct {
 	fresh  map[strKey]bool         // allocation sites built as *StrBuf (W1)
 	frozen map[strKey]bool         // those that are frozen literals
@@ -138,7 +138,7 @@ var sfElemBlocks = setOf("each", "each_with_index", "map", "collect", "select", 
 var sfSameElems = setOf("select", "filter", "reject", "sort", "sort_by", "reverse", "take", "drop", "uniq", "compact", "to_a", "entries", "rotate", "shuffle", "values", "take_while", "drop_while", "concat", "+", "-", "|", "&", "dup", "clone", "replace", "each", "each_with_index", "reverse_each", "freeze", "tap", "itself")
 var sfThreadCalls = setOf("new", "start", "fork", "timeout", "push", "async")
 
-// strFlowRun reads only syntax: a flow it cannot follow is an opaque origin, a compile error behind an appended String (decision NNN, §2.3).
+// strFlowRun reads only syntax: a flow it cannot follow is an opaque origin, a compile error behind an appended String (decision 543, §2.3).
 func (c *Compiler) strFlowRun(seeds []strKey) {
 	if len(seeds) == 0 {
 		return
@@ -1719,10 +1719,10 @@ func (s *strFlow) seedName(p int, why map[int]int) string {
 	w := why[p]
 	for q, a := range s.appends {
 		if s.find(q) == w && a != nil {
-			return fmt.Sprintf("`%s` is appended to through an alias on line %d, so rugaroo shares it as a mutable String (decision NNN)", s.places[w].name, s.appFile[q].line(a.GetLocation().StartOffset))
+			return fmt.Sprintf("`%s` is appended to through an alias on line %d, so rugaroo shares it as a mutable String (decision 543)", s.places[w].name, s.appFile[q].line(a.GetLocation().StartOffset))
 		}
 	}
-	return fmt.Sprintf("`%s` is appended to through an alias, so rugaroo shares it as a mutable String (decision NNN)", s.places[w].name)
+	return fmt.Sprintf("`%s` is appended to through an alias, so rugaroo shares it as a mutable String (decision 543)", s.places[w].name)
 }
 
 // check records what place p of the class asks of codegen, or raises the error that keeps it from being shared.
@@ -1735,7 +1735,7 @@ func (s *strFlow) check(res *strMutable, p int, why map[int]int) {
 	case sfOpaque:
 		line := pl.file.line(pl.node.GetLocation().StartOffset)
 		if why[p] == p { // the receiver itself: an attribute, a call or a constant the analysis does not follow
-			s.c.errorf(pl.file, pl.node, "undefined method << for String: Strings are immutable in rugaroo, and rugaroo does not follow where the String `%s` comes from, so it cannot share it as a mutable String (decision NNN); append to a local String started fresh (`+\"\"`, `String.new`, or `%s.dup`), and store that", pl.name, pl.name)
+			s.c.errorf(pl.file, pl.node, "undefined method << for String: Strings are immutable in rugaroo, and rugaroo does not follow where the String `%s` comes from, so it cannot share it as a mutable String (decision 543); append to a local String started fresh (`+\"\"`, `String.new`, or `%s.dup`), and store that", pl.name, pl.name)
 		}
 		s.c.errorf(pl.file, pl.node, "undefined method << for String: %s, but it may hold the String from `%s` on line %d, which something else may still hold; start it fresh (`+\"\"`, `String.new`, or `%s.dup`) and append to that",
 			s.seedName(p, why), pl.name, line, pl.name)
@@ -1760,7 +1760,7 @@ func (s *strFlow) checkIvar(res *strMutable, p int, why map[int]int) {
 	if pl.owner == "" {
 		held := s.seedName(p, why) + ", but it may be held in `" + pl.name + "` here"
 		if why[p] == p {
-			held = "`" + pl.name + "` is appended to here, and rugaroo shares such a String as a mutable String (decision NNN) only in an object's instance variable"
+			held = "`" + pl.name + "` is appended to here, and rugaroo shares such a String as a mutable String (decision 543) only in an object's instance variable"
 		}
 		s.c.errorf(pl.file, pl.node, "undefined method << for String: %s; `%s` is an instance variable of a class object, of main or of a block's self (instance_eval, define_method, Class.new), which rugaroo does not follow; keep the String in an instance variable of an object, or in a local", held, pl.name)
 	}

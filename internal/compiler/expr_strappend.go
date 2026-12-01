@@ -888,7 +888,7 @@ func (f *fctx) appendBufRef(name string) string {
 func (f *fctx) proofErrorf(recv, n parser.Node, format string, args ...any) bool {
 	ce := catchCompileError(func() { f.errorf(n, format, args...) })
 	ce.proof = true
-	if recv != nil && f.c.strSeen != nil && !f.f.isPrelude() && !f.c.gemFile(f.f) { // the refused receiver seeds decision NNN's retry
+	if recv != nil && f.c.strSeen != nil && !f.f.isPrelude() && !f.c.gemFile(f.f) { // the refused receiver seeds decision 543's retry
 		ce.seed = strKeyOf(f.f, recv)
 		*f.c.strSeen = append(*f.c.strSeen, ce.seed)
 		if f.c.strCollecting { // a collecting compile notes it and goes on (true: the caller puts the receiver in the call's place)
@@ -941,7 +941,7 @@ func (f *fctx) appendArgCode(name string, a parser.Node, x expr) string {
 		return "rbMustStr(" + x.code + ")"
 	case typeEq(x.typ, str):
 		return x.code
-	case appendArgAtRunTime(x.typ): // converted when it runs, as String#+ takes an untyped argument (decision NNN, §8 Q1)
+	case appendArgAtRunTime(x.typ): // converted when it runs, as String#+ takes an untyped argument (decision 543, §8 Q1)
 		return "rbAppendArg(" + f.coerce(a, x, TAny{}) + ")"
 	}
 	f.errorf(a, "String#%s takes a String here, not %s (append an Integer codepoint as i.chr(Encoding::UTF_8))", name, x.typ)

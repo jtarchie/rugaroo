@@ -78,7 +78,7 @@ func (f *fctx) isA(n parser.Node, recv expr, cls *Class) string {
 	if cls.universal { // every value, nil included, is an Object
 		return "true"
 	}
-	if isStrBuf(recv.typ) { // a mutable String is a String, known statically: no runtime check may box the pointer (decision NNN)
+	if isStrBuf(recv.typ) { // a mutable String is a String, known statically: no runtime check may box the pointer (decision 543)
 		return strconv.FormatBool(f.c.classes["String"].isSubclassOf(cls))
 	}
 	if c, ok := f.markerIsA(recv, cls); ok {
@@ -118,7 +118,7 @@ func (f *fctx) isA(n parser.Node, recv expr, cls *Class) string {
 		t = TAny{}
 	}
 	switch t := t.(type) {
-	case TStrBuf: // a mutable String is a String (decision NNN)
+	case TStrBuf: // a mutable String is a String (decision 543)
 		return strconv.FormatBool(f.c.classes["String"].isSubclassOf(cls))
 	case TClass:
 		switch {
@@ -242,7 +242,7 @@ func (f *fctx) numericAtRunTime(t Type) bool {
 	}
 	switch t := t.(type) {
 	case TStrBuf:
-		return false // a leaf, as nil is (decision NNN, §10.6)
+		return false // a leaf, as nil is (decision 543, §10.6)
 	case TAny, TUnion, TVar: // a union's member is chosen at run time
 		return true
 	case TClass:

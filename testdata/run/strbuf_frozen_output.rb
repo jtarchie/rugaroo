@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# A frozen literal that reaches a String appended to through an alias raises FrozenError, as MRI does (decision NNN).
+# A frozen literal that reaches a String appended to through an alias raises FrozenError, as MRI does (decision 543).
 
 # frozen_lit
 def sbf0_case

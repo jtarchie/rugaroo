@@ -89,10 +89,10 @@ type Compiler struct {
 	bodyGroup             *classStmt                        // collecting a class body with locals: its statements, as one unit (decision 170)
 	mainFile              *File                             // the first user file: $0, and the generated header
 	userFiles             []*File                           // in load order
-	strMut                *strMutable                       // the mutable Strings this compile's alias analysis chose, or nil (decision NNN)
+	strMut                *strMutable                       // the mutable Strings this compile's alias analysis chose, or nil (decision 543)
 	strCheck              *strCheckState                    // RUGAROO_STRBUF_CHECK: what the emitting pass did with them
 	strLitBufs            map[strKey]string                 // a frozen literal built as a *StrBuf: its package variable
-	strUses               map[*Method]map[string]strVerdict // the walk's answer per library method and parameter (decision NNN, §3.2)
+	strUses               map[*Method]map[string]strVerdict // the walk's answer per library method and parameter (decision 543, §3.2)
 	strByName             map[string][]*Method              // every method by name, for the overrides of a walked callee
 	strIvarErr            *compileError                     // the first mutable String stored in an ivar, raised after discoverIvars
 	strReached            []string                          // RUGAROO_STRBUF_REPORT: the library callees a mutable String reached
@@ -369,7 +369,7 @@ type compileError struct {
 	untyped bool   // a parameter inference left untyped (decision 146): a failed round's own error explains it better
 	proof   bool   // an in-place String edit the alias proof refused (decisions 382, 395, 405): no untyped retry may hide it
 	nilVeto bool   // decision 20's T? where T is expected (decision 440)
-	seed    strKey // a proof error's receiver, which the mutable-String retry starts from (decision NNN)
+	seed    strKey // a proof error's receiver, which the mutable-String retry starts from (decision 543)
 }
 
 // Error is `file:line: msg`, or msg alone when there is no position.
@@ -483,7 +483,7 @@ type options struct {
 	widenRedo     int                      // final passes rerun by noteWidenPending
 	whyReport     string                   // RUGAROO_UNTYPED_REPORT: the last compile's report (emitUntypedReport)
 	droppedLazy   map[string]bool          // lazy autoload files that did not compile: left out (collectLazy)
-	strSeeds      []strKey                 // receivers whose append an earlier compile refused: the alias analysis starts from them (decision NNN)
+	strSeeds      []strKey                 // receivers whose append an earlier compile refused: the alias analysis starts from them (decision 543)
 	strSeen       *[]strKey                // non-nil: the compile notes every receiver whose append it refuses, in any pass
 	strCollecting bool                     // a refused append on a receiver not in strSeeds is noted and the compile goes on to find the others
 	strDoomed     bool                     // the collecting compile noted one: its own result is not the program's
@@ -516,7 +516,7 @@ type SkippedTest struct {
 	Reason string `json:"reason"` // the compile error, without its file:line
 }
 
-// compileFresh compiles once; on a refused append, again with the alias analysis seeded and every other refusal noted (decision NNN, §2.1).
+// compileFresh compiles once; on a refused append, again with the alias analysis seeded and every other refusal noted (decision 543, §2.1).
 func compileFresh(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
 	var seen []strKey
 	opts.strSeen = &seen

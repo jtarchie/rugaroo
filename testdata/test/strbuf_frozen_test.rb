@@ -3,7 +3,7 @@
 
 require "minitest/autorun"
 
-# A frozen literal appended to through an alias is one frozen mutable String: the append raises FrozenError, as in MRI (decision NNN).
+# A frozen literal appended to through an alias is one frozen mutable String: the append raises FrozenError, as in MRI (decision 543).
 
 module StrbufFrozenTests
   class StrbufFrozenTest < Minitest::Test

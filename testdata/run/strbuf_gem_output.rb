@@ -1,6 +1,6 @@
 # gem: strbuf_gem
 # load_path: strbuf_gem
-# A mutable String into gem code (decision NNN, §3.2): a parameter the gem only reads takes a snapshot.
+# A mutable String into gem code (decision 543, §3.2): a parameter the gem only reads takes a snapshot.
 require "sb_gem"
 box = SbGem::Box.new
 buf = +"ab"

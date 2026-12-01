@@ -11,7 +11,7 @@ import (
 	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
-// strCheckPlace is a place of the alias class as RUGAROO_STRBUF_CHECK reports it (decision NNN, §5).
+// strCheckPlace is a place of the alias class as RUGAROO_STRBUF_CHECK reports it (decision 543, §5).
 type strCheckPlace struct {
 	kind  sfKind
 	name  string

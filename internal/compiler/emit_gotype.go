@@ -366,7 +366,7 @@ func leafOpt(t Type) bool {
 
 // nilObj reports a class whose Go value can be nil: a leaf's *C or another struct class's interface (decision 378).
 func nilObj(t Type) bool {
-	if isStrBuf(t) { // a mutable String's nil is a nil *StrBuf, as a leaf's (decision NNN)
+	if isStrBuf(t) { // a mutable String's nil is a nil *StrBuf, as a leaf's (decision 543)
 		return true
 	}
 	c, ok := t.(TClass)
@@ -499,7 +499,7 @@ func selfInContainer(m *Method) bool {
 	in = func(t Type, nested bool) bool {
 		switch t := t.(type) {
 		case TStrBuf:
-			return false // a leaf, as nil is (decision NNN, §10.6)
+			return false // a leaf, as nil is (decision 543, §10.6)
 		case TVar:
 			return nested && t.Name == "Self"
 		case TOpt:

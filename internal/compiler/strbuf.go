@@ -15,7 +15,7 @@ var strBufDeny = setOf("force_encoding", "tap", "then", "yield_self", "clamp", "
 	"each_codepoint", "upto", "encode!", "unicode_normalize!", "scrub!", "object_id=", "instance_variables", "display",
 	"setbyte", "[]=", "insert", "prepend", "then", "freeze!", "unpack1!", "itself!", "presence")
 
-// strSnapOwners are prelude classes whose methods read a String argument and keep none, where MRI's table does not say otherwise (decision NNN, §3.2).
+// strSnapOwners are prelude classes whose methods read a String argument and keep none, where MRI's table does not say otherwise (decision 543, §3.2).
 var strSnapOwners = setOf("String", "Symbol", "Integer", "Float", "Regexp", "MatchData", "Comparable")
 
 var strSnapKernel = setOf("puts", "print", "p", "pp", "warn", "format", "sprintf", "printf", "Integer", "Float", "write", "<<")
@@ -26,7 +26,7 @@ var strArgReturned = setOf("partition", "rpartition")
 // strSnapReads compare or test their argument and keep nothing; equal? is not one: a snapshot has no identity to compare.
 var strSnapReads = setOf("==", "!=", "eql?", "===", "=~", "!~", "is_a?", "kind_of?", "instance_of?", "<=>", "respond_to?")
 
-// strContainerTable are the container methods a mutable String may be an element under (decision NNN, §3.4).
+// strContainerTable are the container methods a mutable String may be an element under (decision 543, §3.4).
 var strContainerTable = setOf("<<", "push", "unshift", "insert", "[]", "[]=", "first", "last", "fetch", "pop", "shift",
 	"each", "each_with_index", "size", "length", "empty?", "map", "select", "filter", "reject", "count", "sum", "dup",
 	"each_with_object", "any?", "all?", "none?", "store", "each_value", "values", "key?", "keys", "each_key", "each_pair", "concat", "+", "reverse_each",
@@ -37,14 +37,14 @@ func (f *fctx) strErrorf(n parser.Node, format string, args ...any) {
 	_ = f.proofErrorf(nil, n, format, args...)
 }
 
-// strViewArgs compare their argument with the elements and keep neither: a plain String passes as a view (decision NNN, S5).
+// strViewArgs compare their argument with the elements and keep neither: a plain String passes as a view (decision 543, S5).
 var strViewArgs = setOf("include?", "index", "count", "member?", "find_index", "rindex")
 
 func (f *fctx) strOn() bool {
 	return f.c.strMut != nil && !f.lenient() && !f.f.isPrelude()
 }
 
-// strSnap is a mutable String's bytes as a plain String, for a reader that keeps nothing (decision NNN, the S cuts).
+// strSnap is a mutable String's bytes as a plain String, for a reader that keeps nothing (decision 543, the S cuts).
 func (f *fctx) strSnap(e expr) expr {
 	switch t := e.typ.(type) {
 	case TStrBuf:
@@ -60,7 +60,7 @@ func (f *fctx) strSnap(e expr) expr {
 	return e
 }
 
-// strFreshWrap builds an allocation site the analysis chose as a *StrBuf (decision NNN, W1).
+// strFreshWrap builds an allocation site the analysis chose as a *StrBuf (decision 543, W1).
 func (f *fctx) strFreshWrap(n parser.Node, e expr) expr {
 	m := f.c.strMut
 	if m != nil && f.f != nil && isStrBuf(stripOpt(e.typ)) && f.strCheckOn() { // a site the walk could not type (`h.delete(k)`) that is already a container's *StrBuf
@@ -79,13 +79,13 @@ func (f *fctx) strFreshWrap(n parser.Node, e expr) expr {
 		return e
 	}
 	if c, ok := n.(*parser.CallNode); ok && c.Receiver != nil && c.Name != "+@" && !f.freshCallee(c) { // W1 by the resolved callee, not the name
-		f.strErrorf(n, "undefined method << for String: `%s` is appended to through an alias, so rugaroo shares it as a mutable String (decision NNN), but it may hold the String from `%s`, which something else may still hold; start it fresh (`+\"\"`, `String.new`, or `.dup`) and append to that", m.why[k], firstLine(f.f.text(n.GetLocation())))
+		f.strErrorf(n, "undefined method << for String: `%s` is appended to through an alias, so rugaroo shares it as a mutable String (decision 543), but it may hold the String from `%s`, which something else may still hold; start it fresh (`+\"\"`, `String.new`, or `.dup`) and append to that", m.why[k], firstLine(f.f.text(n.GetLocation())))
 	}
 	if f.strCheckOn() {
 		f.c.strCheck.wrapped[k] = true
 	}
 	if f.pass == 2 {
-		f.c.warn(f.f, n, "`%s` is a mutable String (*StrBuf): appended to through `%s` (decision NNN)", strings.TrimSpace(firstLine(f.f.text(n.GetLocation()))), m.why[k])
+		f.c.warn(f.f, n, "`%s` is a mutable String (*StrBuf): appended to through `%s` (decision 543)", strings.TrimSpace(firstLine(f.f.text(n.GetLocation()))), m.why[k])
 	}
 	if m.frozen[k] {
 		name := fmt.Sprintf("rbLitBuf_%d", len(f.c.strLitBufs))
@@ -113,7 +113,7 @@ func firstLine(s string) string {
 	return s
 }
 
-// strCoerce is the one place a mutable String changes flavor (decision NNN, §2.4): anything untagged is a compile error.
+// strCoerce is the one place a mutable String changes flavor (decision 543, §2.4): anything untagged is a compile error.
 func (f *fctx) strCoerce(n parser.Node, e expr, to Type) (string, bool) {
 	switch {
 	case typeEq(e.typ, to):
@@ -123,7 +123,7 @@ func (f *fctx) strCoerce(n parser.Node, e expr, to Type) (string, bool) {
 	case f.pass != 2: // the analysis pass joins what a local is assigned; the emitting pass checks every flavor change
 		return e.code, true
 	case isNil(e.typ):
-		f.strErrorf(n, "nil reaches a String appended to through an alias (decision NNN), which may not be nil here; start it fresh (`+\"\"`)")
+		f.strErrorf(n, "nil reaches a String appended to through an alias (decision 543), which may not be nil here; start it fresh (`+\"\"`)")
 	}
 	if o, ok := e.typ.(TOpt); ok && isStrBuf(o.Elem) && isStrBuf(to) { // a String!? where a String! is taken: decision 20's error, or checked under --nil-check=runtime, as a plain String? is
 		if f.nilAt(n) {
@@ -138,7 +138,7 @@ func (f *fctx) strCoerce(n parser.Node, e expr, to Type) (string, bool) {
 		if f.strViewOK > 0 { // a container's compare operand, read and dropped: no place holds the wrapper
 			return "rbStrBufView(" + e.code + ")", true
 		}
-		f.strErrorf(n, "undefined method << for String: a String that something else may hold reaches a String appended to through an alias (decision NNN), which rugaroo shares as a mutable String; start it fresh (`+\"\"`, `String.new` or `.dup`)")
+		f.strErrorf(n, "undefined method << for String: a String that something else may hold reaches a String appended to through an alias (decision 543), which rugaroo shares as a mutable String; start it fresh (`+\"\"`, `String.new` or `.dup`)")
 	}
 	if isStrBuf(stripOpt(e.typ)) {
 		if f.strSnapOK > 0 && !holdsStrBuf(to) {
@@ -150,9 +150,9 @@ func (f *fctx) strCoerce(n parser.Node, e expr, to Type) (string, bool) {
 		return "", false // printed or inspected: the container is read through rbUnbox, which opens each String to its snapshot
 	}
 	if _, tuple := e.typ.(TTuple); tuple || isUnion(e.typ) || isUnion(to) { // code U
-		f.strErrorf(n, "a String appended to through an alias (decision NNN) is held in %s here, which mutable Strings do not support yet; keep the String in its own variable", e.typ)
+		f.strErrorf(n, "a String appended to through an alias (decision 543) is held in %s here, which mutable Strings do not support yet; keep the String in its own variable", e.typ)
 	}
-	f.strErrorf(n, "mutable String flow not followed: %s -> %s (decision NNN)", e.typ, to)
+	f.strErrorf(n, "mutable String flow not followed: %s -> %s (decision 543)", e.typ, to)
 	return "", false
 }
 
@@ -162,15 +162,15 @@ var strRuntimeSigs = setOf("to_s", "inspect", "message", "to_str", "hash", "<=>"
 // strRefuseSink is the compile error for a mutable String where a plain one is taken: untyped (code D), a method the runtime calls with a fixed signature (P), or a place the analysis did not reach.
 func (f *fctx) strRefuseSink(n parser.Node, to Type) {
 	if isAny(to) || isUnion(to) {
-		f.strErrorf(n, "a mutable String (appended to through an alias, decision NNN) reaches an untyped value here, which rugaroo does not follow; pass a copy (`.dup`) or annotate the value `#: String`")
+		f.strErrorf(n, "a mutable String (appended to through an alias, decision 543) reaches an untyped value here, which rugaroo does not follow; pass a copy (`.dup`) or annotate the value `#: String`")
 	}
 	if m := f.m; m != nil && strRuntimeSigs[m.Name] && m.File != nil && !m.File.isPrelude() {
-		f.strErrorf(n, "a String appended to through an alias (decision NNN) reaches the value of `%s` here, and the runtime calls `%s` expecting a plain String; return a copy (`.dup`)", m, m.Name)
+		f.strErrorf(n, "a String appended to through an alias (decision 543) reaches the value of `%s` here, and the runtime calls `%s` expecting a plain String; return a copy (`.dup`)", m, m.Name)
 	}
-	f.strErrorf(n, "mutable String flow not followed: a String appended to through an alias (decision NNN) reaches a %s here that the analysis did not make mutable; pass a copy (`.dup`)", to)
+	f.strErrorf(n, "mutable String flow not followed: a String appended to through an alias (decision 543) reaches a %s here that the analysis did not make mutable; pass a copy (`.dup`)", to)
 }
 
-// strArgSnap: m reads its String arguments and keeps none, so a mutable String passes its snapshot (decision NNN, S1).
+// strArgSnap: m reads its String arguments and keeps none, so a mutable String passes its snapshot (decision 543, S1).
 func (f *fctx) strArgSnap(n parser.Node, m *Method, p Param, held bool) bool {
 	ok, did := f.strArgRule(m, p)
 	if held && ok && strings.Contains(did, "walk only") { // the walk reads p as a String: of a container it would miss an element kept
@@ -178,7 +178,7 @@ func (f *fctx) strArgSnap(n parser.Node, m *Method, p Param, held bool) bool {
 	}
 	f.strReach(m, p.Name, did)
 	if !ok && !held && n != nil && f.pass == 2 && m != nil && m.File != nil && (m.File.isPrelude() || f.c.gemFile(m.File)) && (isClass(stripOpt(p.Type), "String") || isAny(p.Type)) { // code K: coerce would refuse it anyway, without naming the method
-		f.strErrorf(n, "a String appended to through an alias (decision NNN) reaches `%s`'s parameter `%s`, which may keep, return or change it (%s); pass a copy (`.dup`)", m, p.Name, strings.TrimPrefix(did, "refused: "))
+		f.strErrorf(n, "a String appended to through an alias (decision 543) reaches `%s`'s parameter `%s`, which may keep, return or change it (%s); pass a copy (`.dup`)", m, p.Name, strings.TrimPrefix(did, "refused: "))
 	}
 	return ok
 }
@@ -204,7 +204,7 @@ func (f *fctx) strArgRule(m *Method, p Param) (bool, string) {
 		if hand {
 			return true, "snapshot: walk and hand list"
 		}
-		if m.File.isPrelude() { // the prelude's body is rugaroo's, not MRI's: there the walk may refuse, never permit (decision NNN, §10.1)
+		if m.File.isPrelude() { // the prelude's body is rugaroo's, not MRI's: there the walk may refuse, never permit (decision 543, §10.1)
 			return false, "refused: a prelude reader outside the hand list"
 		}
 		return true, "snapshot: walk only"
@@ -230,7 +230,7 @@ func strArgHand(m *Method) bool {
 	if owner.metaOf != nil {
 		owner = owner.metaOf
 	}
-	if strings.HasPrefix(owner.RubyName, "Minitest::") { // an assertion reads its operands: never assert_same, whose snapshot has no identity (decision NNN, S6)
+	if strings.HasPrefix(owner.RubyName, "Minitest::") { // an assertion reads its operands: never assert_same, whose snapshot has no identity (decision 543, S6)
 		return (strings.HasPrefix(m.Name, "assert") || strings.HasPrefix(m.Name, "refute")) && !strings.HasSuffix(m.Name, "same")
 	}
 	switch owner.RubyName {
@@ -257,16 +257,16 @@ func (f *fctx) strBufCall(n *parser.CallNode, recv expr) expr {
 // strBufRecv refuses what a mutable receiver does not support, and opens a nil-able one with MRI's NoMethodError for nil.
 func (f *fctx) strBufRecv(n *parser.CallNode, recv expr) expr {
 	if n.Block != nil {
-		f.strErrorf(n, "undefined method %s for String: the String is appended to through an alias (decision NNN) and may change while %s reads it; iterate over a copy (`.dup`)", n.Name, n.Name)
+		f.strErrorf(n, "undefined method %s for String: the String is appended to through an alias (decision 543) and may change while %s reads it; iterate over a copy (`.dup`)", n.Name, n.Name)
 	}
 	if strBufDeny[n.Name] || strings.HasSuffix(n.Name, "!") && n.Name != "!" {
-		f.strErrorf(n, "undefined method %s for String: the String is appended to through an alias (decision NNN), and %s keeps or changes the String itself, which mutable Strings do not support yet; call it on a copy (`.dup`)", n.Name, n.Name)
+		f.strErrorf(n, "undefined method %s for String: the String is appended to through an alias (decision 543), and %s keeps or changes the String itself, which mutable Strings do not support yet; call it on a copy (`.dup`)", n.Name, n.Name)
 	}
 	if !isOpt(recv.typ) {
 		return recv
 	}
 	if n.IsSAFE_NAVIGATION() {
-		f.strErrorf(n, "&.%s on a mutable String that may be nil is not supported yet (decision NNN)", n.Name)
+		f.strErrorf(n, "&.%s on a mutable String that may be nil is not supported yet (decision 543)", n.Name)
 	}
 	return expr{code: fmt.Sprintf("rbStrBufNN(%s, %q)", recv.code, n.Name), typ: TStrBuf{}}
 }
@@ -363,7 +363,7 @@ func (f *fctx) strBufEqual(n *parser.CallNode, recv expr, a parser.Node) expr {
 		return expr{code: "Boolean(" + recv.code + " == " + x.code + ")", typ: f.cls("Boolean")}
 	}
 	if holdsStrBuf(x.typ) {
-		f.strErrorf(n, "equal? of a mutable String and %s is not supported yet (decision NNN)", x.typ)
+		f.strErrorf(n, "equal? of a mutable String and %s is not supported yet (decision 543)", x.typ)
 	}
 	return expr{code: "rbNever(" + recv.code + ", " + f.coerce(a, x, TAny{}) + ")", typ: f.cls("Boolean")}
 }
@@ -379,7 +379,7 @@ func (f *fctx) strLate(n *parser.CallNode, recv expr, args []parser.Node) expr {
 	pinned := make([]parser.Node, len(args))
 	for i, a := range args {
 		if isSplat(a) {
-			f.strErrorf(a, "a splat argument to a call on a mutable String is not supported yet (decision NNN)")
+			f.strErrorf(a, "a splat argument to a call on a mutable String is not supported yet (decision 543)")
 		}
 		x := f.genExpr(a, nil)
 		if isVoid(x.typ) || x.lit {
@@ -409,7 +409,7 @@ func allPure(args []parser.Node) bool {
 	return true
 }
 
-// strContainerCall checks a call on a container of mutable Strings against the table (decision NNN, §3.4).
+// strContainerCall checks a call on a container of mutable Strings against the table (decision 543, §3.4).
 func (f *fctx) strContainerCall(n parser.Node, recv expr, name string) {
 	if !f.strOn() || isStrBuf(recv.typ) || !holdsStrBuf(recv.typ) {
 		return
@@ -419,18 +419,18 @@ func (f *fctx) strContainerCall(n parser.Node, recv expr, name string) {
 	}
 	k := classOf(stripOpt(recv.typ))
 	if k == nil || k.RubyName != "Array" && k.RubyName != "Hash" {
-		f.strErrorf(n, "%s on %s: a String appended to through an alias (decision NNN) is held in it, and mutable Strings are only followed through an Array or a Hash's values; keep the String in its own variable", name, recv.typ)
+		f.strErrorf(n, "%s on %s: a String appended to through an alias (decision 543) is held in it, and mutable Strings are only followed through an Array or a Hash's values; keep the String in its own variable", name, recv.typ)
 	}
 	if strViewArgs[name] {
 		f.strViewOK++
 		f.strViewPop++
 	}
 	if !strContainerTable[name] {
-		f.strErrorf(n, "undefined method %s for %s: its Strings are appended to through an alias (decision NNN), and mutable Strings do not support %s on their container yet; iterate with `each`/`map`", name, k.RubyName, name)
+		f.strErrorf(n, "undefined method %s for %s: its Strings are appended to through an alias (decision 543), and mutable Strings do not support %s on their container yet; iterate with `each`/`map`", name, k.RubyName, name)
 	}
 }
 
-// strParamTypes gives the parameters the analysis put in M their flavor (decision NNN, §2.6).
+// strParamTypes gives the parameters the analysis put in M their flavor (decision 543, §2.6).
 func (c *Compiler) strParamTypes(m *Method) {
 	if c.strMut == nil || m.Node == nil || m.File == nil {
 		return
@@ -459,13 +459,13 @@ func (c *Compiler) strParamTypes(m *Method) {
 			continue
 		}
 		if !isClass(p.Type, "String") && !isAny(p.Type) && p.Type != nil && !isNil(p.Type) {
-			c.errorf(m.File, def, "%s's parameter %s is a %s, and a String appended to through an alias reaches it (decision NNN): only a String parameter can be mutable", m.Name, p.Name, p.Type)
+			c.errorf(m.File, def, "%s's parameter %s is a %s, and a String appended to through an alias reaches it (decision 543): only a String parameter can be mutable", m.Name, p.Name, p.Type)
 		}
 		p.Type, p.Pending, p.Want, p.Out, p.OutRet = TStrBuf{}, "", nil, false, false
 	}
 }
 
-// strPrintValue is `x = p(buf)`: p prints the snapshot and its value is the String itself (decision NNN, §3.3).
+// strPrintValue is `x = p(buf)`: p prints the snapshot and its value is the String itself (decision 543, §3.3).
 func (f *fctx) strPrintValue(n *parser.CallNode) (expr, bool) {
 	args := callArgs(n)
 	if n.Receiver != nil || n.Name != "p" && n.Name != "pp" || len(args) != 1 || n.Block != nil || !isStrBuf(f.probeType(args[0], nil)) {
@@ -525,7 +525,7 @@ func (f *fctx) strLateArgs(n *parser.CallNode) *parser.CallNode {
 	return &c
 }
 
-// strIdentity is `x.equal?(buf)` on a receiver that is no mutable String: never the same object (decision NNN, §3.1).
+// strIdentity is `x.equal?(buf)` on a receiver that is no mutable String: never the same object (decision 543, §3.1).
 func (f *fctx) strIdentity(n *parser.CallNode) (expr, bool) {
 	args := callArgs(n)
 	if n.Name != "equal?" || n.Receiver == nil || len(args) != 1 || !isStrBuf(f.probeType(args[0], nil)) {
@@ -533,13 +533,13 @@ func (f *fctx) strIdentity(n *parser.CallNode) (expr, bool) {
 	}
 	r := f.genExpr(n.Receiver, nil)
 	if holdsStrBuf(r.typ) {
-		f.strErrorf(n, "equal? of %s and a mutable String is not supported yet (decision NNN)", r.typ)
+		f.strErrorf(n, "equal? of %s and a mutable String is not supported yet (decision 543)", r.typ)
 	}
 	x := f.genExpr(args[0], nil)
 	return expr{code: "rbNever(" + x.code + ", " + f.coerce(n.Receiver, r, TAny{}) + ")", typ: f.cls("Boolean")}, true
 }
 
-// strTypeArgs refuses a mutable String where generic code would hash or keep it: only an Array's element or a Hash's value is followed (decision NNN, §2.6).
+// strTypeArgs refuses a mutable String where generic code would hash or keep it: only an Array's element or a Hash's value is followed (decision 543, §2.6).
 func (c *Compiler) strTypeArgs(t TClass) {
 	for i, a := range t.Args {
 		if !holdsStrBuf(a) {
@@ -548,17 +548,17 @@ func (c *Compiler) strTypeArgs(t TClass) {
 		if name := t.C.RubyName; name == "Array" || name == "Hash" && i == 1 {
 			continue
 		}
-		panic(compileError{proof: true, msg: fmt.Sprintf("a String appended to through an alias (decision NNN) is held in a %s, where rugaroo does not follow it: only an Array's elements and a Hash's values may be mutable Strings; store a copy (`.dup`)", t)})
+		panic(compileError{proof: true, msg: fmt.Sprintf("a String appended to through an alias (decision 543) is held in a %s, where rugaroo does not follow it: only an Array's elements and a Hash's values may be mutable Strings; store a copy (`.dup`)", t)})
 	}
 }
 
-// strKeyParam: p is a Hash method's key, which MRI dups and freezes: the snapshot is that copy (decision NNN, S4).
+// strKeyParam: p is a Hash method's key, which MRI dups and freezes: the snapshot is that copy (decision 543, S4).
 func strKeyParam(m *Method, p Param) bool {
 	v, ok := stripOpt(p.Type).(TVar)
 	return ok && v.Name == "K" && m != nil && m.Owner != nil && m.Owner.RubyName == "Hash" && m.File != nil && m.File.isPrelude()
 }
 
-// strKeyEvidence: an open Hash learns its key type from what is stored, and a mutable String is stored as its frozen copy (decision NNN, S4).
+// strKeyEvidence: an open Hash learns its key type from what is stored, and a mutable String is stored as its frozen copy (decision 543, S4).
 func (f *fctx) strKeyEvidence(keys []Type) {
 	for i, k := range keys {
 		if isStrBuf(stripOpt(k)) {
@@ -575,10 +575,10 @@ func strShape(n parser.Node) string {
 	return ""
 }
 
-// strRecvCheck refuses a call whose value MRI makes the receiver itself: a snapshot there is a stale copy (decision NNN, §3.3).
+// strRecvCheck refuses a call whose value MRI makes the receiver itself: a snapshot there is a stale copy (decision 543, §3.3).
 func (f *fctx) strRecvCheck(n *parser.CallNode, argc int) {
 	if why := strRecvKept[fmt.Sprintf("%s/%d", n.Name, argc)]; why != "" {
-		f.strErrorf(n, "undefined method %s for String: the String is appended to through an alias (decision NNN), and MRI's %s is or keeps the String itself (%s), which mutable Strings do not support yet; call it on a copy (`.dup`)", n.Name, n.Name, why)
+		f.strErrorf(n, "undefined method %s for String: the String is appended to through an alias (decision 543), and MRI's %s is or keeps the String itself (%s), which mutable Strings do not support yet; call it on a copy (`.dup`)", n.Name, n.Name, why)
 	}
 	if e := f.cls("String").(TClass).C.lookup(n.Name); e != nil { // reported, not enforced: a prelude body returning self returns the snapshot, a new String as MRI's is
 		f.strReach(e.M, strSelf, "receiver snapshot")
@@ -590,7 +590,7 @@ func strDynMsg(m, how string) string {
 	if m == "" {
 		m = "a method"
 	}
-	return fmt.Sprintf("undefined method << for String: %s has a mutable String parameter (a String appended to through an alias reaches it, decision NNN), and %s, where a plain String would arrive; type the receiver, or pass a copy (`.dup`) and append to that", m, how)
+	return fmt.Sprintf("undefined method << for String: %s has a mutable String parameter (a String appended to through an alias reaches it, decision 543), and %s, where a plain String would arrive; type the receiver, or pass a copy (`.dup`) and append to that", m, how)
 }
 
 // strDynRefuse is code D at m's definition: a dispatcher or class object would call it with a plain String.
@@ -605,7 +605,7 @@ func (c *Compiler) strDynRefuse(m *Method, how string) {
 	}
 	msg := strDynMsg("`"+m.String()+"`", how)
 	if !slices.ContainsFunc(m.Params, func(p Param) bool { return holdsStrBuf(p.Type) }) && m.Ret != nil && holdsStrBuf(m.Ret) { // a reader of a mutable ivar: its value would be boxed into any
-		msg = fmt.Sprintf("undefined method << for String: `%s` answers a mutable String (a String appended to through an alias, decision NNN), and %s, where the value would be untyped, which rugaroo does not follow; type the receiver, or return a copy (`.dup`)", m, how)
+		msg = fmt.Sprintf("undefined method << for String: `%s` answers a mutable String (a String appended to through an alias, decision 543), and %s, where the value would be untyped, which rugaroo does not follow; type the receiver, or return a copy (`.dup`)", m, how)
 	}
 	ce := catchCompileError(func() { c.errorf(m.File, m.Node, "%s", msg) })
 	ce.proof = true
@@ -643,7 +643,7 @@ func (f *fctx) strIvarStore(n parser.Node, name string, t Type) {
 		return
 	}
 	ce := catchCompileError(func() {
-		f.strErrorf(n, "undefined method << for String: a String appended to through an alias (decision NNN) is stored in `%s` here, an instance variable the analysis did not make mutable; store a copy (`.dup`)", name)
+		f.strErrorf(n, "undefined method << for String: a String appended to through an alias (decision 543) is stored in `%s` here, an instance variable the analysis did not make mutable; store a copy (`.dup`)", name)
 	})
 	if f.c.strIvarErr == nil { // ivar discovery swallows its dry runs' errors: compileWith raises this one after it
 		f.c.strIvarErr = ce
@@ -761,7 +761,7 @@ func (f *fctx) strForeignCall(n parser.Node, name string) {
 	if f.m != nil && f.lenient() {
 		where = "in gem code (" + f.m.String() + "), which takes a mutable String only as an argument it reads"
 	}
-	f.strErrorf(n, "undefined method %s for String: a String appended to through an alias (decision NNN) reaches a call of %s %s; hand it a copy (`.dup`)", name, name, where)
+	f.strErrorf(n, "undefined method %s for String: a String appended to through an alias (decision 543) reaches a call of %s %s; hand it a copy (`.dup`)", name, name, where)
 }
 
 // strLinkTypes types the class's parameters `*StrBuf` once signatures resolve; never in a round, whose graph has no such type (§2.3).

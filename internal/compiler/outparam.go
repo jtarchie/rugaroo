@@ -205,7 +205,7 @@ func (f *fctx) outArgs(n parser.Node, m *Method, args []parser.Node, codes []str
 	}
 }
 
-// outArgRefused is decision 405's error for an argument that is no local; one the analysis can follow (an ivar, an attribute, an element) seeds decision NNN's retry.
+// outArgRefused is decision 405's error for an argument that is no local; one the analysis can follow (an ivar, an attribute, an element) seeds decision 543's retry.
 func (f *fctx) outArgRefused(n parser.Node, m *Method, p Param, args []parser.Node, i int) {
 	msg := "%s appends to its `%s` parameter, so it takes a local String variable (decision 405)"
 	if i >= len(args) || f.f.isPrelude() || f.c.gemFile(f.f) {
@@ -267,7 +267,7 @@ func (f *fctx) untypedOutParam(c *parser.CallNode, arg parser.Node) string {
 func mayHoldStr(t Type) bool {
 	switch t := stripOpt(t).(type) {
 	case TStrBuf:
-		return true // a leaf, as nil is (decision NNN, §10.6)
+		return true // a leaf, as nil is (decision 543, §10.6)
 	case TClass:
 		return t.C.RubyName == "String"
 	case TUnion:

@@ -350,7 +350,7 @@ func (f *fctx) genMethodCall0(n parser.Node, recv expr, name string, args []pars
 	f.strContainerCall(n, recv, name)
 	if isStrBuf(recv.typ) && f.strOn() { // a call that is not written as one (`s += x`, a `when`): a read of the snapshot
 		if strBufDeny[name] || strAppendFamily[name] || strSelfReturns[name] || block != nil || strRecvKept[fmt.Sprintf("%s/%d", name, len(args))] != "" || strRecvKept[name] != "" {
-			f.strErrorf(n, "%s on a mutable String (decision NNN) is not supported here; call it on a copy (`.dup`)", name)
+			f.strErrorf(n, "%s on a mutable String (decision 543) is not supported here; call it on a copy (`.dup`)", name)
 		}
 		recv = f.strSnap(recv)
 	}

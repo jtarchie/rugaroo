@@ -306,7 +306,7 @@ func (f *fctx) genHash(n parser.Node, elements []parser.Node, expected Type) exp
 	// Ruby runs the pairs left to right: when a later key or value emitted statements, the earlier ones (generated as
 	// plain Go expressions) are pinned into temporaries first (decision 98), so they are tracked as a flat list.
 	var done []expr
-	late := false // a mutable String key: MRI copies it when the literal is built, after every later pair ran (decision NNN, S4)
+	late := false // a mutable String key: MRI copies it when the literal is built, after every later pair ran (decision 543, S4)
 	ks, vs := make([]Type, 0, len(elements)), make([]Type, 0, len(elements))
 	for _, el := range elements {
 		if sp, ok := el.(*parser.AssocSplatNode); ok {

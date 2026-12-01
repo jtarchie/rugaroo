@@ -1,4 +1,4 @@
-# Mutable Strings shared by reference (decision NNN): each case appends through an alias and prints what MRI prints.
+# Mutable Strings shared by reference (decision 543): each case appends through an alias and prints what MRI prints.
 
 # alias_assign
 def sb0_case

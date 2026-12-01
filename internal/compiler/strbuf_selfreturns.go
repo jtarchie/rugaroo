@@ -2,7 +2,7 @@
 
 package compiler
 
-// strRecvKept are the public String methods (name/argc, no block, unfrozen receiver) whose value MRI saw be or hold the receiver itself, each with one call that did (decision NNN, §3.3).
+// strRecvKept are the public String methods (name/argc, no block, unfrozen receiver) whose value MRI saw be or hold the receiver itself, each with one call that did (decision 543, §3.3).
 var strRecvKept = map[string]string{
 	"+@/0":                    "\"m\".+@()",
 	"<</1":                    "\"mb\".<<(\"b\")",

@@ -639,7 +639,7 @@ func (c *Compiler) sameParamShape(m, parent *Method) bool {
 func (c *Compiler) rehome(t Type) Type {
 	switch t := t.(type) {
 	case TStrBuf:
-		return t // a leaf, as nil is (decision NNN, §10.6)
+		return t // a leaf, as nil is (decision 543, §10.6)
 	case TClass:
 		var cls *Class
 		if t.C.metaOf != nil {
@@ -817,7 +817,7 @@ func (c *Compiler) demoteUnions(m *Method) {
 // holdsUnion reports whether t is or contains a union.
 func holdsUnion(t Type) bool {
 	switch t := t.(type) {
-	case TStrBuf: // a leaf, as nil is (decision NNN, §10.6)
+	case TStrBuf: // a leaf, as nil is (decision 543, §10.6)
 		return false
 	case TUnion:
 		return true

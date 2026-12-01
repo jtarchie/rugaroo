@@ -63,7 +63,7 @@ type (
 	// more members, none a union, T? or untyped, nil (TNil) last if
 	// present, the rest sorted by String().
 	TUnion struct{ Members []Type }
-	// TStrBuf is a String appended to through an alias: Go's *StrBuf, shared by pointer (decision NNN).
+	// TStrBuf is a String appended to through an alias: Go's *StrBuf, shared by pointer (decision 543).
 	TStrBuf struct{}
 )
 
@@ -849,9 +849,9 @@ func unionHas(u, t Type) bool {
 	return false
 }
 
-// strBufUnhandled is the internal error of a type switch no mutable String may reach yet (decision NNN): fail closed.
+// strBufUnhandled is the internal error of a type switch no mutable String may reach yet (decision 543): fail closed.
 func strBufUnhandled(where string) strBufInternal {
-	return strBufInternal("mutable String (*StrBuf) reached " + where + ", which does not support it yet (decision NNN)")
+	return strBufInternal("mutable String (*StrBuf) reached " + where + ", which does not support it yet (decision 543)")
 }
 
 // strBufInternal is an arm the design says no mutable String reaches (§10.6): an internal error no recover may swallow.

@@ -14,7 +14,7 @@ type fctx struct {
 	strViewPop       int                           // strContainerCall's raise of strViewOK, which genMethodCall0 undoes when the call is generated
 	strArgShape      string                        // that call's name/argc, the key of MRI's kept-argument table
 	strArgM          *Method                       // the method whose arguments are being generated (genArgs), for the snapshot rule
-	strSnapOK        int                           // > 0 while an argument is coerced for a reader that keeps no String: a mutable one passes its snapshot (decision NNN)
+	strSnapOK        int                           // > 0 while an argument is coerced for a reader that keeps no String: a mutable one passes its snapshot (decision 543)
 	iterValue        *tail                         // the value tail the next genIterLoop gives its loop frame, for `break v` (decision 410)
 	iterBroke        *brokeTarget                  // the label the next genIterLoop's valueless break jumps to (decision 417)
 	iterBreakValue   bool                          // the next genIterCall is a gem's iterator in value position whose block breaks (decision 417)

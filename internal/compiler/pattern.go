@@ -466,7 +466,7 @@ func (f *fctx) patNarrow(e expr, cls *Class) expr {
 		return expr{code: code, typ: base, view: e.view}
 	}
 	switch b := base.(type) {
-	case TStrBuf: // String === held: it is itself (decision NNN)
+	case TStrBuf: // String === held: it is itself (decision 543)
 		return expr{code: code, typ: base}
 	case TVar:
 		if b.Name == "Self" && f.owner != nil && !f.owner.IsModule {
@@ -751,9 +751,9 @@ func (f *fctx) patShape(pm *patMatch, p parser.Node, subj expr, method string, t
 		t = TClass{C: f.owner}
 	}
 	switch tt := t.(type) {
-	case TStrBuf: // String answers neither but in a reopening, whose self would be a plain String (decision NNN)
+	case TStrBuf: // String answers neither but in a reopening, whose self would be a plain String (decision 543)
 		if f.c.classes["String"].lookup(method) != nil {
-			f.strErrorf(p, "undefined method %s for String: the String is appended to through an alias (decision NNN), and a pattern takes it apart with %s, which mutable Strings do not support yet; match a copy (`.dup`)", method, method)
+			f.strErrorf(p, "undefined method %s for String: the String is appended to through an alias (decision 543), and a pattern takes it apart with %s, which mutable Strings do not support yet; match a copy (`.dup`)", method, method)
 		}
 		f.errorf(p, "%s pattern never matches String: String has no %s", map[string]string{"deconstruct": "an array", "deconstruct_keys": "a hash"}[method], method)
 	case TNil:

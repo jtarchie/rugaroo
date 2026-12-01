@@ -1,5 +1,5 @@
 # trace: kramdown requires its parser and converters by computed name (decision 296)
-# Mutable Strings beside the unmodified kramdown gem (decision NNN, §3.2 and §11): the gem takes a copy or a snapshot, never the String.
+# Mutable Strings beside the unmodified kramdown gem (decision 543, §3.2 and §11): the gem takes a copy or a snapshot, never the String.
 require "kramdown"
 
 # The copy the seam asks for: the document is of the text at the call, and the buffer goes on growing.

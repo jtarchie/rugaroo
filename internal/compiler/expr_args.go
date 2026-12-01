@@ -919,7 +919,7 @@ func (f *fctx) selfOverload(m *Method, owner *Class, name string, recvT Type, ar
 // `@self Array[U?]` form needs elements that really are optional (Go's *U).
 func optShape(pattern, actual Type) bool {
 	switch p := pattern.(type) {
-	case TStrBuf: // a leaf, as nil is (decision NNN, §10.6)
+	case TStrBuf: // a leaf, as nil is (decision 543, §10.6)
 		return true
 	case TOpt:
 		a, ok := actual.(TOpt)

@@ -48,7 +48,7 @@ func (f *fctx) goTypeGuard(n parser.Node, e expr, to Type) string {
 	}
 	switch t := to.(type) {
 	case TStrBuf: // code X: only strCoerce changes a flavor
-		f.strErrorf(n, "mutable String flow not followed: %s -> %s (decision NNN)", e.typ, to)
+		f.strErrorf(n, "mutable String flow not followed: %s -> %s (decision 543)", e.typ, to)
 	case TVar:
 		if st, ok := f.selfType.(TVar); t.Name == "Self" && ok && st.Name == "Self" { // only inside a generic method body
 			return "any(" + e.code + ").(Self)"
@@ -166,7 +166,7 @@ func (f *fctx) coerceToAny(e expr) string {
 	case isOpt(e.typ):
 		switch e.typ.(TOpt).Elem.(type) {
 		case TStrBuf: // code D; strCoerce refuses this first, and coerceToAny has no node to name
-			panic(compileError{proof: true, msg: "a mutable String (appended to through an alias, decision NNN) reaches an untyped value here, which rugaroo does not follow; pass a copy (`.dup`) or annotate the value `#: String`"})
+			panic(compileError{proof: true, msg: "a mutable String (appended to through an alias, decision 543) reaches an untyped value here, which rugaroo does not follow; pass a copy (`.dup`) or annotate the value `#: String`"})
 		case TVar, TOpt: // E? with E = T?: Opt leaves the inner box
 			return "rbUnbox(Opt(" + e.code + "))"
 		case TAny, TClass, TFunc, TNil, TTuple, TUnion, TVoid: // a plain T?: Opt boxes it below
@@ -202,7 +202,7 @@ func (f *fctx) coerceToVar(n parser.Node, e expr, to TVar) string {
 func (f *fctx) coerceToUnion(n parser.Node, e expr, to TUnion) string {
 	switch t := e.typ.(type) {
 	case TStrBuf: // code U
-		f.strErrorf(n, "a String appended to through an alias (decision NNN) is held in %s here, which mutable Strings do not support yet; keep the String in its own variable", to)
+		f.strErrorf(n, "a String appended to through an alias (decision 543) is held in %s here, which mutable Strings do not support yet; keep the String in its own variable", to)
 	case TAny:
 		return f.noteConv(n, f.c.unionFn(to)+"("+e.code+")")
 	case TUnion:
@@ -298,7 +298,7 @@ func (f *fctx) instantiationMember(t Type, u TUnion) Type {
 func (f *fctx) coerceFromUnion(n parser.Node, e expr, u TUnion, to Type) (string, bool) {
 	switch to := to.(type) {
 	case TStrBuf: // code U: a union never holds a mutable String, so its String member is a plain one
-		f.strErrorf(n, "a String appended to through an alias (decision NNN) is held in %s here, which mutable Strings do not support yet; keep the String in its own variable", u)
+		f.strErrorf(n, "a String appended to through an alias (decision 543) is held in %s here, which mutable Strings do not support yet; keep the String in its own variable", u)
 	case TUnion:
 		return "", false
 	case TAny, TVar, TNil: // nil is an any too: a local first typed nil takes the value as it is, as for T?
@@ -556,7 +556,7 @@ func sameButUntyped(a, b Type) bool {
 	}
 	switch a := a.(type) {
 	case TStrBuf:
-		return false // a leaf, as nil is (decision NNN, §10.6)
+		return false // a leaf, as nil is (decision 543, §10.6)
 	case TClass:
 		b, ok := b.(TClass)
 		if !ok || a.C != b.C || len(a.Args) != len(b.Args) {
@@ -619,7 +619,7 @@ func (f *fctx) implicitConv(n parser.Node, e expr, to TClass) (string, bool) {
 func structValued(t Type) bool {
 	switch t := t.(type) {
 	case TStrBuf:
-		return false // a leaf, as nil is (decision NNN, §10.6)
+		return false // a leaf, as nil is (decision 543, §10.6)
 	case TNil:
 		return true
 	case TClass:

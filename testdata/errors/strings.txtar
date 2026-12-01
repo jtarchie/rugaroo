@@ -362,7 +362,7 @@ s = +"ab"
 s[0] = "x"
 puts s
 -- out_param_not_a_local.rb --
-# warning: main.rb:9: `+"a"` is a mutable String (*StrBuf): appended to through `+"a"` (decision NNN)
+# warning: main.rb:9: `+"a"` is a mutable String (*StrBuf): appended to through `+"a"` (decision 543)
 module V
   #: (String) -> nil
   def self.into(io)
@@ -372,7 +372,7 @@ module V
 end
 V.into(+"a")
 -- out_param_stored.rb --
-# error: main.rb:6: undefined method << for String: `io` is appended to through an alias on line 5, so rugaroo shares it as a mutable String (decision NNN), but it may be held in `@kept` here; `@kept` is an instance variable of a class object
+# error: main.rb:6: undefined method << for String: `io` is appended to through an alias on line 5, so rugaroo shares it as a mutable String (decision 543), but it may be held in `@kept` here; `@kept` is an instance variable of a class object
 module V
   #: (String) -> nil
   def self.into(io)

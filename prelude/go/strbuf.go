@@ -8,7 +8,7 @@ import (
 	"unsafe"
 )
 
-// StrBuf is a Ruby String appended to through an alias: shared by pointer, as MRI shares its String (decision NNN).
+// StrBuf is a Ruby String appended to through an alias: shared by pointer, as MRI shares its String (decision 543).
 type StrBuf struct {
 	b      []byte
 	frozen bool

@@ -3,7 +3,7 @@
 # Appending to a String that more than one name holds. Ruby shares the
 # String object, so every holder sees the append; rugaroo makes such a
 # String a mutable buffer shared by pointer and warns at each one it
-# makes (decision NNN). A String nothing else holds stays a plain Go
+# makes (decision 543). A String nothing else holds stays a plain Go
 # string.
 
 # A page keeps its output in an attribute; helpers append to it.

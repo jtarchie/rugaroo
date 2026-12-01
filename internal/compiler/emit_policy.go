@@ -71,7 +71,7 @@ func growsOwnClass(cls *Class, e entry) bool {
 	grows = func(t Type) bool {
 		switch t := t.(type) {
 		case TStrBuf:
-			return false // a leaf, as nil is (decision NNN, §10.6)
+			return false // a leaf, as nil is (decision 543, §10.6)
 		case TClass:
 			if t.C == cls && mentionsVar(t) {
 				for i, a := range t.Args {

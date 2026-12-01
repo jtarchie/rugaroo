@@ -2,7 +2,7 @@
 
 require "minitest/autorun"
 
-# Mutable Strings shared by reference (decision NNN): a String appended to through an alias is one object, as in MRI.
+# Mutable Strings shared by reference (decision 543): a String appended to through an alias is one object, as in MRI.
 
 def strbuf_add_field(line, value, first)
   line << "," unless first
