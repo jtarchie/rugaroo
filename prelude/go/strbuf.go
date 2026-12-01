@@ -20,7 +20,9 @@ type StrBuf struct {
 func strBufFrozen(x *StrBuf) { rbFrozenErr(x.str()) }
 
 // str snapshots the bytes: appends only write past len (decision 332), so the snapshot never changes.
-func (x *StrBuf) str() String { return String(unsafe.String(unsafe.SliceData(x.b), len(x.b))) } //nolint:gosec // append-only buffer
+func (x *StrBuf) str() String {
+	return String(unsafe.String(unsafe.SliceData(x.b), len(x.b))) //nolint:gosec // append-only buffer
+}
 
 func (x *StrBuf) app(t String) *StrBuf {
 	if x.frozen {
