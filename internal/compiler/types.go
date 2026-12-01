@@ -859,8 +859,7 @@ type strBufInternal string
 
 func (s strBufInternal) String() string { return string(s) }
 
-// recoverGraph is the type graph's recover for a lookup that reports what it cannot resolve as a compile error; a
-// strBufInternal still stops the compile.
+// recoverGraph is the type graph's recover for a lookup that reports what it cannot resolve as a compile error; a strBufInternal still stops the compile.
 func recoverGraph(r any) bool {
 	if _, ok := r.(strBufInternal); ok {
 		panic(r)

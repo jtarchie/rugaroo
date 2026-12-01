@@ -472,9 +472,7 @@ func (f *fctx) freshCallee(c *parser.CallNode) bool {
 	return c.Name == "inspect"
 }
 
-// anyCalleeFresh: every method named name that a dispatcher may reach returns a new String. Program-wide by name, so the
-// answer does not move between passes as a receiver's type does; the prelude's keepers of the list are Hash/Array#delete
-// and OpenStruct's method_missing.
+// anyCalleeFresh: every method named name a dispatcher may reach returns a new String; by name program-wide, so it does not move between passes (the prelude's keepers: Hash/Array#delete, OpenStruct's method_missing).
 func (f *fctx) anyCalleeFresh(name string) bool {
 	if name == "delete" {
 		return false
