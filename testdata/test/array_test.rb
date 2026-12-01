@@ -2552,6 +2552,17 @@ module ArrayTests
       assert_equal [[1, 2, "x", "x", "x", 6], [1, 2, "s"], 6], [ary, a, b.sum]
     end
 
+    def test_literal_rows_widened_by_nested_writes
+      a = [[1, 2], [3, 4]]
+      q = Rational(3, 1)
+      a[1][1] -= a[0][1] * q
+      g = [[1, 2], [3, 4]]
+      g[0][1] -= 1.5
+      t = [[1, 2], [3, 4]]
+      t[1][0] += 10
+      assert_equal [[[1, 2], [3, Rational(-2, 1)]], [[1, 0.5], [3, 4]], [[1, 2], [13, 4]]], [a, g, t]
+    end
+
     def test_index_assign_span
       a = [1, 2, 3, 4]
       a[1, 2] = [7, 8, 9]
