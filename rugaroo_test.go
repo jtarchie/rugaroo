@@ -2242,8 +2242,7 @@ func TestGemCorpus(t *testing.T) {
 	}
 }
 
-// TestStrBufSelfReturns keeps internal/compiler/strbuf_selfreturns.go, MRI's answer to which String methods hand back or
-// keep the receiver or an argument (decision NNN, §3.3), in step with scripts/gen-strbuf-selfreturns.
+// TestStrBufSelfReturns keeps internal/compiler/strbuf_selfreturns.go (MRI's kept-receiver and kept-argument table) in step with its script.
 func TestStrBufSelfReturns(t *testing.T) {
 	out, err := exec.CommandContext(t.Context(), "ruby", "scripts/gen-strbuf-selfreturns", "--check").CombinedOutput()
 	if err != nil {

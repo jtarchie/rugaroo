@@ -103,8 +103,7 @@ type strFlow struct {
 
 var strAppendFamily = setOf("<<", "concat", "append_as_bytes", "replace", "clear")
 
-// strSelfReturns are String methods whose value is the receiver itself (decision NNN, §3.3).
-// ponytail: by hand for the spike; the design generates the table from MRI.
+// strSelfReturns are String methods whose value is the receiver itself; strRecvKept, from MRI, adds the rest (§3.3).
 var strSelfReturns = setOf("to_s", "to_str", "itself", "freeze", "force_encoding", "+@", "-@")
 
 var sfElemReads = setOf("[]", "first", "last", "pop", "shift", "fetch", "delete_at", "at", "dig", "min", "max", "sample")
@@ -136,6 +135,7 @@ func (c *Compiler) strFlowRun(seeds []strKey) {
 		s.stmts(uf.Root.Statements)
 	}
 	s.bindPending()
+	s.joinFamilies()
 	c.strMut = s.solve(seeds)
 }
 
@@ -734,7 +734,9 @@ type sfCall struct {
 	blk    []int            // the literal block's positional parameters
 	value  int              // a deferred call's value, which a bound user method's return flows into
 	file   *File
-	bound  bool
+	bound  map[*sfDef]bool // the user methods a deferred call was bound to
+	lib    []int           // a deferred call's value if a library method answers it
+	libOn  bool            // lib flows into value: the receiver may be an object no user method answers
 }
 
 func (c *sfCall) arg(i int) []int {
@@ -778,11 +780,11 @@ func (s *strFlow) call(n *parser.CallNode) []int {
 		defer func() { s.thread-- }()
 	}
 	out := s.callValue(c)
-	if deferred { // a user method bound after the walk returns into this place
-		c.value = s.place(sfPlace{kind: sfAnon, name: "the value of " + s.text(n), node: n})
-		out = append(out, c.value)
+	if !deferred {
+		return out
 	}
-	return out
+	c.value, c.lib = s.place(sfPlace{kind: sfAnon, name: "the value of " + s.text(n), node: n}), out // bound after the walk
+	return []int{c.value}
 }
 
 // callValue walks the call's block and answers the call's value.
@@ -849,8 +851,7 @@ func (s *strFlow) evalKwargs(c *sfCall) {
 	}
 }
 
-// deferUser: a call on a receiver other than self that a user method of its name may answer is bound after the walk,
-// when the receiver's origins are all known: a receiver every origin of which is a literal reaches no user method.
+// deferUser defers a call on a receiver other than self that a user method may answer: it is bound once the receiver's origins are known.
 func (s *strFlow) deferUser(c *sfCall) bool {
 	r := c.n.Receiver
 	if r == nil || c.ctor || c.user == nil || sfDynNames[c.n.Name] {
@@ -863,6 +864,7 @@ func (s *strFlow) deferUser(c *sfCall) bool {
 	case "define_method", "alias_method", "respond_to?":
 		return false
 	}
+	c.bound = map[*sfDef]bool{}
 	s.pending = append(s.pending, c)
 	return true
 }
@@ -872,42 +874,90 @@ func (s *strFlow) bindPending() {
 	for changed := true; changed; {
 		changed = false
 		for _, c := range s.pending {
-			if c.bound {
-				continue
-			}
 			s.file = c.file
-			if len(s.callees(c)) == 0 {
-				continue
+			for _, def := range s.callees(c) { // a later binding may widen a receiver's classes: bind what it newly allows
+				if !c.bound[def] {
+					c.bound[def], changed = true, true
+					s.bindLate(c, def)
+				}
 			}
-			c.bound, changed = true, true
-			s.bindLate(c)
+			if !c.libOn && !s.userOnly(c) {
+				c.libOn, changed = true, true
+				s.edge(c.lib, c.value, c.n)
+			}
 		}
 	}
 }
 
-// bindLate joins a deferred call to every user method of its name: arguments, keywords, the block's parameters, the value.
-func (s *strFlow) bindLate(c *sfCall) {
-	c.user = s.callees(c)
+// joinFamilies gives an override and the method it overrides one flavor per parameter and return: one Go signature (§2.3).
+func (s *strFlow) joinFamilies() {
+	for _, defs := range s.defs {
+		for i, a := range defs {
+			for _, b := range defs[i+1:] {
+				if a.owner == "" || b.owner == "" || !s.inAncestry(a.owner, b.owner) && !s.inAncestry(b.owner, a.owner) {
+					continue
+				}
+				s.file = a.file
+				for j := range min(len(a.params), len(b.params)) {
+					if a.params[j] != 0 && b.params[j] != 0 {
+						s.edge([]int{a.params[j]}, b.params[j], a.node)
+					}
+				}
+				s.edge([]int{a.ret}, b.ret, a.node)
+			}
+		}
+	}
+}
+
+// userOnly: every class the receiver may be is a program class whose own ancestry defines the method, so no library method answers.
+func (s *strFlow) userOnly(c *sfCall) bool {
+	classes, known := s.recvClasses(c.n.Receiver, c.recv)
+	if !known {
+		return false
+	}
+	for k := range classes {
+		cls := s.c.classes[k]
+		if cls == nil || cls.File == nil || cls.File.isPrelude() || s.c.gemFile(cls.File) {
+			return false
+		}
+		if !slices.ContainsFunc(c.user, func(d *sfDef) bool { return s.inAncestry(k, d.owner) }) {
+			return false
+		}
+	}
+	return true
+}
+
+// inAncestry: owner is k, a superclass of k, or a module one of them includes.
+func (s *strFlow) inAncestry(k, owner string) bool {
+	for seen := map[string]bool{}; k != "" && !seen[k]; k = s.supers[k] {
+		seen[k] = true
+		if k == owner || slices.Contains(s.includes[k], owner) {
+			return true
+		}
+	}
+	return false
+}
+
+// bindLate joins a deferred call to a user method of its name: arguments, keywords, the block's parameters, the value.
+func (s *strFlow) bindLate(c *sfCall, def *sfDef) {
 	splat := slices.ContainsFunc(c.raw, isSplat)
-	for _, def := range c.user {
-		for i := range c.raw {
-			s.bindArg(c, def, i, splat)
-		}
-		for name, o := range c.kw {
-			if id := def.kws[name]; id != 0 {
-				s.edge(o, id, c.n)
-			}
-		}
-		for i, id := range c.blk {
-			if id != 0 && i < len(def.yields) {
-				s.edge([]int{def.yields[i]}, id, c.n)
-			}
-		}
-		s.edge([]int{def.ret}, c.value, c.n)
+	for i := range c.raw {
+		s.bindArg(c, def, i, splat)
 	}
+	for name, o := range c.kw {
+		if id := def.kws[name]; id != 0 {
+			s.edge(o, id, c.n)
+		}
+	}
+	for i, id := range c.blk {
+		if id != 0 && i < len(def.yields) {
+			s.edge([]int{def.yields[i]}, id, c.n)
+		}
+	}
+	s.edge([]int{def.ret}, c.value, c.n)
 }
 
-// bindUser joins each argument to the parameter of every user method of the call's name (callees by name: a wider class, never a missed flow).
+// bindUser joins each argument to the parameter of every user method the call may run.
 func (s *strFlow) bindUser(c *sfCall) {
 	if c.n.Receiver != nil && c.user == nil || sfDynNames[c.n.Name] {
 		return
@@ -954,8 +1004,7 @@ func (s *strFlow) ctorCallees(c *sfCall) []*sfDef {
 	return out
 }
 
-// callees narrows the user methods of the call's name: a top-level def is private, so no receiver but self reaches it, and a
-// receiver built by a literal reaches only a method a core class was reopened with.
+// callees narrows the user methods of the call's name to those its receiver's classes reach (a top-level def is private).
 func (s *strFlow) callees(c *sfCall) []*sfDef {
 	r := c.n.Receiver
 	if c.ctor {
@@ -975,8 +1024,7 @@ func (s *strFlow) callees(c *sfCall) []*sfDef {
 	return slices.DeleteFunc(slices.Clone(c.user), func(d *sfDef) bool { return d.owner == "" || known && !allowed[d.owner] })
 }
 
-// recvClasses are the classes the receiver may be, by its origins as far as the walk has seen them: literals, `C.new`,
-// and the locals and elements they flow through; false when any origin is something else.
+// recvClasses are the classes the receiver's origins (literals, `C.new`, class objects, through locals) say it may be; false if any is unknown.
 func (s *strFlow) recvClasses(r parser.Node, recv []int) (map[string]bool, bool) {
 	if k := sfLiteralClass(r); k != "" {
 		return map[string]bool{k: true}, true
@@ -1256,8 +1304,7 @@ func sfThreadConst(n parser.Node) bool {
 	return false
 }
 
-// solve closes the seeds' alias class over the edges in both directions (one class: every origin of a place in it is in
-// it, decision NNN §2.4), then checks it: an opaque origin, a thread, a dynamic call is a compile error.
+// solve closes the seeds' alias class over the edges both ways (every origin is in the class, §2.4) and checks each place in it.
 func (s *strFlow) solve(seeds []strKey) *strMutable {
 	m, why := s.closure(seeds)
 	if os.Getenv("RUGAROO_STRBUF_WHY") != "" {

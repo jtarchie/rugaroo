@@ -443,8 +443,7 @@ func (p *appendProof) fresh(v parser.Node) bool {
 	return false
 }
 
-// freshCallee: c, named like a method that returns a new String, is that method: a user method `strip` may return an ivar,
-// Hash#delete returns the stored value, and MRI's `"".capitalize` is the receiver itself (decision NNN, §9.2).
+// freshCallee: c, named like a method that returns a new String, resolves to one (a user `strip` may return an ivar, Hash#delete an element, MRI's `"".capitalize` its receiver).
 func (f *fctx) freshCallee(c *parser.CallNode) bool {
 	if strRecvKept[strShape(c)] != "" {
 		return false
@@ -454,11 +453,14 @@ func (f *fctx) freshCallee(c *parser.CallNode) bool {
 		rt = f.cls("String")
 	}
 	cls := classOf(rt)
-	if cls == nil { // untyped: the call is dispatched at run time, so no user or gem method may answer the name
-		return !f.c.definesOutsidePrelude(c.Name)
+	if cls == nil { // ponytail: an untyped or union receiver is judged by the name, as before; its dispatch may reach a user method of the name
+		return true
 	}
 	e := cls.lookup(c.Name)
-	if e == nil || e.M.File == nil || !e.M.File.isPrelude() {
+	if e != nil && e.M.File != nil && !e.M.File.isPrelude() {
+		return userReturnsNew(e.M)
+	}
+	if e == nil || e.M.File == nil {
 		return false
 	}
 	switch cls.RubyName {
@@ -862,16 +864,13 @@ func (f *fctx) appendBufRef(name string) string {
 
 // proofErrorf is errorf for an edit the alias proof refused: marked, so a retry that leaves the receiver untyped, whose
 // dynamic `<<` raises NoMethodError on a String at run time, does not turn it into a compile with a warning.
-// With recv, the refused receiver is a seed of decision NNN's retry. In the retry's collecting compile a receiver not
-// seeded yet is noted and the compile goes on (true: the caller puts the receiver in the call's place), so that one
-// compile finds every refusal the first one did not reach.
 func (f *fctx) proofErrorf(recv, n parser.Node, format string, args ...any) bool {
 	ce := catchCompileError(func() { f.errorf(n, format, args...) })
 	ce.proof = true
-	if recv != nil && f.c.strSeen != nil && !f.f.isPrelude() && !f.c.gemFile(f.f) {
+	if recv != nil && f.c.strSeen != nil && !f.f.isPrelude() && !f.c.gemFile(f.f) { // the refused receiver seeds decision NNN's retry
 		ce.seed = strKeyOf(f.f, recv)
 		*f.c.strSeen = append(*f.c.strSeen, ce.seed)
-		if f.c.strCollecting {
+		if f.c.strCollecting { // a collecting compile notes it and goes on (true: the caller puts the receiver in the call's place)
 			if f.c.strDoomed == nil {
 				f.c.strDoomed = ce
 			}
@@ -936,4 +935,35 @@ func appendArgAtRunTime(t Type) bool {
 	case TFunc, TNil, TOpt, TStrBuf, TTuple, TVar, TVoid:
 	}
 	return false
+}
+
+// userReturnsNew: every value the user method m can return is a String literal or interpolation, built anew per call.
+func userReturnsNew(m *Method) bool {
+	if m.Node == nil || m.Node.Body == nil || m.File == nil {
+		return false
+	}
+	frozen := frozenLiteralComment.Match(m.File.Src)
+	newStr := func(v parser.Node) bool {
+		switch v := v.(type) {
+		case *parser.StringNode:
+			return !frozen
+		case *parser.InterpolatedStringNode:
+			return true
+		case *parser.CallNode:
+			return v.Name == "+@" && sfLiteralClass(v.Receiver) == "String"
+		}
+		return false
+	}
+	ok := true
+	walkNode(m.Node.Body, func(x parser.Node) (bool, bool) {
+		if r, isRet := x.(*parser.ReturnNode); isRet && (r.Arguments == nil || len(r.Arguments.Arguments) != 1 || !newStr(r.Arguments.Arguments[0])) {
+			ok = false
+		}
+		return !ok, !opensScope(x)
+	})
+	last := m.Node.Body
+	if st, isSt := last.(*parser.StatementsNode); isSt && len(st.Body) > 0 {
+		last = st.Body[len(st.Body)-1]
+	}
+	return ok && newStr(last)
 }

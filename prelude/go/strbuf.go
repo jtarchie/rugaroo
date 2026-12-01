@@ -120,8 +120,7 @@ func rbUTF8Chr(i Integer) String {
 	return String(string(rune(i)))
 }
 
-// rbAppendArg is the untyped argument of `s << x` or `s.concat(x)`: a String, a mutable String's bytes, an Integer's
-// codepoint, else what implicit conversion to String gives (to_str) or MRI's TypeError, as String#+ takes one.
+// rbAppendArg is the untyped argument of `s << x`: a String, a mutable String's bytes, an Integer's codepoint, to_str, else MRI's TypeError.
 func rbAppendArg(a any) String {
 	switch v := rbUnbox(a).(type) {
 	case Integer:

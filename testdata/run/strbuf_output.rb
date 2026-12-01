@@ -1367,3 +1367,39 @@ def sb109_case
   p s, x.equal?(s)
 end
 sb109_case
+
+# override_bound_after_walk
+class Sb110Base
+  def add(b) = b << "1"
+end
+
+class Sb110Sub < Sb110Base
+  def add(b) = b << "2"
+end
+
+class Sb110K
+  def run(o, s) = o.add(s)
+  def both(s) = run(Sb110Base.new, s)
+end
+
+def sb110_case
+  k = Sb110K.new
+  s = +"a"
+  t = s
+  k.both(s)
+  k.run(Sb110Sub.new, s)
+  p t
+end
+sb110_case
+
+# user_inspect_literal_is_new
+class Sb111Foo
+  def inspect = "foo"
+end
+
+def sb111_case
+  t = Sb111Foo.new.inspect
+  t << "?"
+  p t
+end
+sb111_case

@@ -485,6 +485,7 @@ type options struct {
 	strSeeds      []strKey                 // receivers whose append an earlier compile refused: the alias analysis starts from them (decision NNN)
 	strSeen       *[]strKey                // non-nil: the compile notes every receiver whose append it refuses, in any pass
 	strCollecting bool                     // a refused append on a receiver not in strSeeds is noted and the compile goes on to find the others
+	strDoomed     bool                     // the collecting compile noted one: its own result is not the program's
 }
 
 // ErrInternal marks an error that is a compiler bug (a panic that was neither a compile error nor an inference request), not a fault in the user's program.
@@ -514,32 +515,32 @@ type SkippedTest struct {
 	Reason string `json:"reason"` // the compile error, without its file:line
 }
 
-// compileFresh compiles once; a program that fails on a refused append compiles again with the alias analysis seeded from
-// it, noting every other refused append and going on, and a third time only if that found more (decision NNN, §2.1).
+// compileFresh compiles once; on a refused append, again with the alias analysis seeded and every other refusal noted (decision NNN, §2.1).
 func compileFresh(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
 	var seen []strKey
 	opts.strSeen = &seen
-	defer func() { opts.strSeen, opts.strCollecting = nil, false }()
+	defer func() { opts.strSeen, opts.strCollecting, opts.strDoomed = nil, false, false }()
 	out, err := compileFreshOnce(ctx, preludeFS, sources, opts)
 	for attempt := range 2 {
 		var ce compileError
-		if !errors.As(err, &ce) || !ce.proof || ce.seed.file == "" {
+		refused := errors.As(err, &ce) && ce.proof && ce.seed.file != ""
+		if !refused && !opts.strDoomed {
 			return out, err
 		}
 		added := false
 		for _, k := range append(seen, ce.seed) {
-			if !slices.Contains(opts.strSeeds, k) {
+			if k.file != "" && !slices.Contains(opts.strSeeds, k) {
 				opts.strSeeds, added = append(opts.strSeeds, k), true
 			}
 		}
-		if !added {
+		if !added && !opts.strDoomed { // a collecting compile's verdict comes from a plain compile, never its own
 			return out, err
 		}
 		if opts.env.Timing {
 			fmt.Fprintf(os.Stderr, "rugaroo: mutable Strings: compiling again from %d refused appends\n", len(opts.strSeeds))
 		}
 		seen = seen[:0]
-		opts.strCollecting = attempt == 0
+		opts.strCollecting, opts.strDoomed = attempt == 0, false
 		opts.strReset()
 		out, err = compileFreshOnce(ctx, preludeFS, sources, opts)
 	}

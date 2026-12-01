@@ -8,22 +8,19 @@ import (
 	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
-// strBufDeny are calls on a mutable String whose value or callee keeps the receiver itself: a snapshot there is a lost append.
-// ponytail: by hand; the design generates the self-returning half from MRI (decision NNN, §3.3).
+// strBufDeny are calls on a mutable String that keep or change the receiver itself, beside what MRI's table (strRecvKept) lists.
 var strBufDeny = setOf("force_encoding", "tap", "then", "yield_self", "clamp", "method", "public_method", "send", "public_send",
 	"__send__", "instance_variable_get", "instance_variable_set", "instance_eval", "instance_exec", "extend", "singleton_class",
 	"define_singleton_method", "to_enum", "enum_for", "each_char", "each_byte", "each_line", "each_grapheme_cluster",
 	"each_codepoint", "upto", "encode!", "unicode_normalize!", "scrub!", "object_id=", "instance_variables", "display",
 	"setbyte", "[]=", "insert", "prepend", "then", "freeze!", "unpack1!", "itself!", "presence")
 
-// strSnapOwners are prelude classes whose methods read a String argument and keep none (decision NNN, S1/S5/S6).
-// ponytail: an allow list by owner; the design derives the keepers from escape analysis (TestStrBufKeepers).
+// strSnapOwners are prelude classes whose methods read a String argument and keep none, where MRI's table does not say otherwise (decision NNN, §3.2).
 var strSnapOwners = setOf("String", "Symbol", "Integer", "Float", "Regexp", "MatchData", "Comparable")
 
 var strSnapKernel = setOf("puts", "print", "p", "pp", "warn", "format", "sprintf", "printf", "Integer", "Float", "write", "<<")
 
-// strArgReturned are methods MRI answers with an argument itself (`"a,b".partition(sep)[1]` is sep): a snapshot there is a stale copy.
-// ponytail: by hand, found by attack; the design's generated table (§3.3) must cover arguments as well as receivers.
+// strArgReturned are methods MRI answers with an argument itself (`"a,b".partition(sep)[1]` is sep), beside strArgKept's shapes.
 var strArgReturned = setOf("partition", "rpartition")
 
 // strSnapReads compare or test their argument and keep nothing; equal? is not one: a snapshot has no identity to compare.
@@ -113,12 +110,12 @@ func (f *fctx) strCoerce(n parser.Node, e expr, to Type) (string, bool) {
 	switch {
 	case typeEq(e.typ, to):
 		return e.code, true
-	case isNil(e.typ) && isStrBuf(to):
-		f.strErrorf(n, "nil reaches a String appended to through an alias (decision NNN), which may not be nil here; start it fresh (`+\"\"`)")
-	case isNil(e.typ):
+	case isNil(e.typ) && !isStrBuf(to):
 		return "", false
 	case f.pass != 2: // the analysis pass joins what a local is assigned; the emitting pass checks every flavor change
 		return e.code, true
+	case isNil(e.typ):
+		f.strErrorf(n, "nil reaches a String appended to through an alias (decision NNN), which may not be nil here; start it fresh (`+\"\"`)")
 	}
 	if o, ok := to.(TOpt); ok && isStrBuf(o.Elem) && isStrBuf(e.typ) {
 		return "Ref[*StrBuf](" + e.code + ")", true
@@ -207,7 +204,7 @@ func (f *fctx) strArgRule(m *Method, p Param) (bool, string) {
 	return false, "refused: " + v.why
 }
 
-// strArgHand is the spike's allow list by owner, kept for %x{} bodies and for what the walk refuses but reading the source clears.
+// strArgHand is the allow list by owner, for %x{} bodies and for what the walk refuses but reading the source clears.
 func strArgHand(m *Method) bool {
 	if m.Owner == nil {
 		return strSnapKernel[m.Name]
@@ -633,8 +630,7 @@ func (f *fctx) strIvarStore(n parser.Node, name string, t Type) {
 	panic(*ce)
 }
 
-// strAppendRefused is the immutable-String error for an append whose receiver may be shared: a seed of the mutable-String
-// retry, marked so no untyped retry turns it into a NoMethodError at run time (decision NNN, §2.1). true: noted, go on.
+// strAppendRefused is the append error marked as a seed, so no untyped retry hides it as a run-time NoMethodError (§2.1); true: noted, go on.
 func (f *fctx) strAppendRefused(n parser.Node, t TClass, name string) bool {
 	c, ok := n.(*parser.CallNode)
 	if !ok || t.C.RubyName != "String" || !strAppendFamily[name] || f.lenient() || c.Receiver == nil {
@@ -648,21 +644,7 @@ func (f *fctx) strAppendRefused(n parser.Node, t TClass, name string) bool {
 	return f.proofErrorf(c.Receiver, n, "undefined method %s for String: Strings are immutable in rugaroo; build a new one (s += x, s = s.sub(...)), write into a StringIO (decision 58), or append to (decision 382) or setbyte (decision 395) a String local nothing else holds", name)
 }
 
-// definesOutsidePrelude: a user or gem class or a top-level def answers name, so a call on an untyped value may reach it.
-func (c *Compiler) definesOutsidePrelude(name string) bool {
-	if m := c.topDefs[name]; m != nil && m.File != nil && !m.File.isPrelude() {
-		return true
-	}
-	for _, cls := range c.classList {
-		if m := cls.Methods[name]; m != nil && m.File != nil && !m.File.isPrelude() {
-			return true
-		}
-	}
-	return false
-}
-
-// strLateKey is a Hash literal's key: a mutable String waits as its pointer and is copied when the Hash is built, as MRI
-// copies a String key on insertion after the literal's pairs all ran (decision NNN, S4).
+// strLateKey holds a mutable Hash-literal key as its pointer: MRI copies the key when the Hash is built, after every pair ran (S4).
 func (f *fctx) strLateKey(k expr, n parser.Node, late *bool) expr {
 	if !isStrBuf(stripOpt(k.typ)) {
 		return f.strLatePin(k, n, *late)
@@ -683,8 +665,7 @@ func (f *fctx) strLatePin(e expr, n parser.Node, late bool) expr {
 	return expr{code: t, typ: e.typ}
 }
 
-// strForeignCall refuses a call on a mutable String where strBufCall does not run: gem code, which takes one only as an
-// argument it reads (decision NNN, §3.2), or a path that built the call itself.
+// strForeignCall refuses a call on a mutable String where strBufCall does not run: gem code (§3.2), or a path that built the call itself.
 func (f *fctx) strForeignCall(n parser.Node, name string) {
 	where := "here"
 	if f.m != nil && f.lenient() {
@@ -693,8 +674,7 @@ func (f *fctx) strForeignCall(n parser.Node, name string) {
 	f.strErrorf(n, "undefined method %s for String: a String appended to through an alias (decision NNN) reaches a call of %s %s; hand it a copy (`.dup`)", name, name, where)
 }
 
-// strLinkTypes gives the parameters in M their flavor once signatures are resolved; never in a round, whose graph would
-// read String! as a type it does not have (decision NNN, §2.3).
+// strLinkTypes types the class's parameters `*StrBuf` once signatures resolve; never in a round, whose graph has no such type (§2.3).
 func (c *Compiler) strLinkTypes() {
 	if c.strMut == nil || c.round {
 		return
@@ -710,8 +690,7 @@ func (c *Compiler) strLinkTypes() {
 	c.strSynthNews()
 }
 
-// strCall compiles a call the mutable-String rules take over: one on a mutable receiver, `p(buf)`'s value, `x.equal?(buf)`;
-// else it may rewrite *n so a mutable argument's snapshot is taken after the later arguments ran.
+// strCall compiles a call on a mutable receiver, `p(buf)`'s value or `x.equal?(buf)`; else it may rewrite *n for late snapshots.
 func (f *fctx) strCall(n **parser.CallNode) (expr, bool) {
 	if !f.strOn() {
 		return expr{}, false
@@ -760,6 +739,7 @@ func (c *Compiler) strDoomedErr(out []byte, err error, sources []Source, opts *o
 	if c == nil || c.strDoomed == nil {
 		return out, err
 	}
+	opts.strDoomed = true
 	return nil, panicToError(*c.strDoomed, sources, opts.mainLast, opts.env.ErrStack)
 }
 

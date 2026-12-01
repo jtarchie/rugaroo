@@ -361,3 +361,37 @@ s = +"a"
 t = s
 s << "b"
 p t
+-- strbuf_class_new_untyped.rb --
+# error: main.rb:3: undefined method << for String: `W#initialize` has a mutable String parameter (a String appended to through an alias reaches it, decision NNN), and its class object's `new` is called on an untyped value
+class W
+  def initialize(buf)
+    buf << "init"
+  end
+end
+s = +"a"
+t = s
+W.new(s)
+k = [W, String].first #: untyped
+k.new(1) if ARGV.size > 5
+p t
+-- strbuf_nil_param.rb --
+# error: main.rb:2: add's parameter b is a String?, and a String appended to through an alias reaches it (decision NNN): only a String parameter can be mutable
+def add(b)
+  b << "x"
+end
+s = +"a"
+t = s
+add(s)
+add(nil) if ARGV.size > 5
+p t
+-- strbuf_override_family.rb --
+# warning: `+"a"` is a mutable String (*StrBuf)
+class Base; def add(b) = b << "1"; end
+class Sub < Base; def add(b) = b << "2"; end
+class Other; def add(b) = b; end
+class K
+  def run(o, s) = o.add(s)
+  def both(s) = run(Base.new, s)
+end
+k = K.new; s = +"a"; t = s
+k.both(s); p t
