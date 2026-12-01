@@ -421,6 +421,26 @@ module StrbufTests
       assert_equal "ab", t
     end
 
+    def test_plus_equal_then_aliased
+      s = +"a"
+      t = s
+      t << "0"
+      s += "x"
+      u = s
+      s << "y"
+      strbuf_grow(u)
+      assert_equal "a0", t
+      assert_equal "a0xy!", s
+      assert s.equal?(u)
+    end
+
+    def test_annotated_local_rows
+      rows = [] #: Array[String]
+      3.times { |i| rows << "r#{i}" }
+      rows.each_with_index { |row, i| row << "," << i.to_s }
+      assert_equal "r0,0r1,1r2,2", rows.join
+    end
+
     def test_later_argument_appends
       s = +"a"
       t = s

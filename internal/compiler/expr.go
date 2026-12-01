@@ -74,13 +74,17 @@ func (f *fctx) genExpr0(n parser.Node, expected Type) expr {
 	case *parser.LocalVariableWriteNode:
 		return f.genLocalWrite(n)
 	case *parser.LocalVariableOperatorWriteNode:
-		if n.BinaryOperator == "+" {
+		fresh := f.c.strMut != nil && f.c.strMut.fresh[strKeyOf(f.f, n)] // `s += x` on a mutable local: a new *StrBuf, as MRI rebinds (§2.5)
+		if n.BinaryOperator == "+" && !fresh {
 			if val, ok := f.plusAppend(n.Name, n.Depth, n.Location, []parser.Node{n.Value}); ok {
 				return f.assignLocal(n, n.Name, val, nil)
 			}
 		}
 		cur := f.genExpr(&parser.LocalVariableReadNode{Name: n.Name, Location: n.Location}, nil)
 		val := f.genOp(n, cur, n.BinaryOperator, n.Value)
+		if fresh {
+			val = f.strFreshWrap(n, val)
+		}
 		return f.assignLocal(n, n.Name, val, nil)
 	case *parser.InstanceVariableReadNode, *parser.InstanceVariableWriteNode, *parser.InstanceVariableOperatorWriteNode,
 		*parser.ClassVariableReadNode, *parser.ClassVariableWriteNode, *parser.ClassVariableOperatorWriteNode, *parser.ClassVariableOrWriteNode:
@@ -142,7 +146,7 @@ func (f *fctx) genLocalWrite(n *parser.LocalVariableWriteNode) expr {
 	}
 	var ann Type
 	if t := f.f.trailingAnnotation(n); t != "" {
-		ann = f.parseTypeAnn(n, t)
+		ann = f.strLocalType(n, f.parseTypeAnn(n, t))
 	}
 	exp := ann
 	if exp == nil {

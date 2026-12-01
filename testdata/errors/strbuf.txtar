@@ -497,7 +497,7 @@ o.out << "b"
 o.out ||= +"z"
 p o.out, k
 -- strbuf_fresh_name_dispatch.rb --
-# error: a String that something else may hold reaches a String appended to through an alias
+# error: mutable String flow not followed: untyped -> String!
 # A dispatch on an untyped receiver reaches OpenStruct's method_missing, which returns the String it stores: not a new String by its name.
 require "ostruct"
 def add(s) = s << "b"

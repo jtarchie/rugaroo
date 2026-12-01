@@ -37,6 +37,8 @@ type strMutable struct {
 	ivars  map[string]bool   // "Owner#@name" of each instance variable that holds one, Owner its last name segment
 	ivElem map[string]bool   // "Owner#@name" of each instance variable whose container's elements are mutable Strings
 	nodes  map[strKey]bool   // every node the walk keyed whose place is in the class (the check mode's)
+	locals map[strKey]bool   // a local's write whose local is in the class, for its `#:` annotation
+	locEl  map[strKey]bool   // one whose container's elements are
 	places []strCheckPlace   // the class, for the check mode's report
 }
 
@@ -113,6 +115,7 @@ type strFlow struct {
 	debugWhy bool
 	ivars    map[string]int // "Owner#@name" -> the ivar's place
 	early    []sfEarly      // calls bound before the walk reached their callee's body
+	writes   map[strKey]int // a local's `x = v`: its place, for an annotation on it
 	selfOff  int            // > 0 inside a block whose self the walk does not know (instance_eval, define_method, Class.new)
 	threadAt []sfAt         // every block that may run on another thread: a mutable ivar is reachable from any of them
 	reflect  []sfReflect    // instance_variable_get/set calls, which read or write an ivar by name
@@ -142,7 +145,7 @@ func (c *Compiler) strFlowRun(seeds []strKey) {
 	}
 	s := &strFlow{c: c, defs: map[string][]*sfDef{}, byNode: map[*parser.DefNode]*sfDef{}, seedAt: map[strKey][]int{},
 		appends: map[int]parser.Node{}, appFile: map[int]*File{}, dyn: map[string]sfAt{}, threads: map[int]parser.Node{}, in: map[int][]int{}, parent: map[int]int{}, supers: map[string]string{}, includes: map[string][]string{},
-		ivars: map[string]int{}}
+		ivars: map[string]int{}, writes: map[strKey]int{}}
 	s.places = append(s.places, sfPlace{}) // id 0 is no place
 	var files []*File
 	for _, uf := range c.userFiles {
@@ -596,6 +599,7 @@ func (s *strFlow) evalLocal(n parser.Node) []int {
 	case *parser.LocalVariableWriteNode:
 		id = s.local(n.Name, n.Depth)
 		s.edge(s.eval(n.Value), id, n.Value)
+		s.writes[strKeyOf(s.file, n)] = id
 	case *parser.LocalVariableOrWriteNode:
 		id = s.local(n.Name, n.Depth)
 		s.edge(s.eval(n.Value), id, n.Value)
@@ -1647,6 +1651,13 @@ func (s *strFlow) solve(seeds []strKey) *strMutable {
 		s.check(res, p, why)
 	}
 	s.heldParams(res, m)
+	res.locals, res.locEl = map[strKey]bool{}, map[strKey]bool{}
+	for k, id := range s.writes {
+		res.locals[k] = m[s.find(id)]
+		if e := s.places[s.find(id)].elem; e != 0 {
+			res.locEl[k] = m[s.find(e)]
+		}
+	}
 	if s.c.env.StrbufCheck != "" {
 		s.checkPlaces(res, m, ids, why)
 	}

@@ -63,11 +63,14 @@ func (f *fctx) strSnap(e expr) expr {
 // strFreshWrap builds an allocation site the analysis chose as a *StrBuf (decision NNN, W1).
 func (f *fctx) strFreshWrap(n parser.Node, e expr) expr {
 	m := f.c.strMut
+	if m != nil && f.f != nil && isStrBuf(stripOpt(e.typ)) && f.strCheckOn() { // a site the walk could not type (`h.delete(k)`) that is already a container's *StrBuf
+		f.c.strCheck.wrapped[strKeyOf(f.f, n)] = true
+	}
 	if m == nil || f.f == nil || !isClass(e.typ, "String") {
 		return e
 	}
 	switch n.(type) {
-	case *parser.StringNode, *parser.InterpolatedStringNode, *parser.CallNode, *parser.CallOperatorWriteNode, *parser.InstanceVariableOperatorWriteNode:
+	case *parser.StringNode, *parser.InterpolatedStringNode, *parser.CallNode, *parser.CallOperatorWriteNode, *parser.InstanceVariableOperatorWriteNode, *parser.LocalVariableOperatorWriteNode:
 	default:
 		return e
 	}
@@ -672,7 +675,22 @@ func (c *Compiler) strIvarOf(k *Class, name string, elems bool) bool {
 
 // strIvarType gives an annotated ivar the analysis put in the class its flavor: `#: String` says String, the representation is the compiler's (§2.6).
 func (c *Compiler) strIvarType(k *Class, name string, t Type) Type {
-	if tc, ok := stripOpt(t).(TClass); ok && len(tc.Args) > 0 && isClass(tc.Args[len(tc.Args)-1], "String") && (tc.C.RubyName == "Array" || tc.C.RubyName == "Hash") && c.strIvarOf(k, name, true) {
+	return strFlavor(t, c.strIvarOf(k, name, false), c.strIvarOf(k, name, true))
+}
+
+// strLocalType gives an annotated local (`rows = [] #: Array[String]`) its flavor, as strIvarType does an ivar.
+func (f *fctx) strLocalType(n parser.Node, t Type) Type {
+	m := f.c.strMut
+	if m == nil || t == nil || !f.strOn() {
+		return t
+	}
+	k := strKeyOf(f.f, n)
+	return strFlavor(t, m.locals[k], m.locEl[k])
+}
+
+// strFlavor is t with its String (self) or its Array's elements or Hash's values (elems) mutable.
+func strFlavor(t Type, self, elems bool) Type {
+	if tc, ok := stripOpt(t).(TClass); ok && len(tc.Args) > 0 && isClass(tc.Args[len(tc.Args)-1], "String") && (tc.C.RubyName == "Array" || tc.C.RubyName == "Hash") && elems {
 		args := slices.Clone(tc.Args)
 		args[len(args)-1] = TStrBuf{} // an Array's elements, a Hash's values
 		if isOpt(t) {
@@ -680,7 +698,7 @@ func (c *Compiler) strIvarType(k *Class, name string, t Type) Type {
 		}
 		return TClass{C: tc.C, Args: args}
 	}
-	if !isClass(stripOpt(t), "String") || !c.strIvarOf(k, name, false) {
+	if !isClass(stripOpt(t), "String") || !self {
 		return t
 	}
 	if isOpt(t) {
