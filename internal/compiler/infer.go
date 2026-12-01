@@ -817,8 +817,8 @@ func (c *Compiler) demoteUnions(m *Method) {
 // holdsUnion reports whether t is or contains a union.
 func holdsUnion(t Type) bool {
 	switch t := t.(type) {
-	case TStrBuf:
-		panic(strBufUnhandled("holdsUnion"))
+	case TStrBuf: // a leaf, as nil is (decision NNN, §10.6)
+		return false
 	case TUnion:
 		return true
 	case TOpt:

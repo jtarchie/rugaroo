@@ -190,8 +190,6 @@ func (f *fctx) bindRestParams(n parser.Node, names blockParams, yields []Type) (
 func (f *fctx) bindSplatParams(n parser.Node, y Type, lead blockParams, rest string) ([]string, func()) {
 	p := f.newTmp()
 	switch t := y.(type) {
-	case TStrBuf:
-		panic(strBufUnhandled("bindSplatParams"))
 	case TTuple:
 		if len(t.Elems) < len(lead) {
 			f.errorf(n, "block takes %d params but the tuple has %d elements", len(lead), len(t.Elems))
@@ -224,7 +222,7 @@ func (f *fctx) bindSplatParams(n parser.Node, y Type, lead blockParams, rest str
 			}
 			f.bindBlockParam(rest, expr{code: fmt.Sprintf("rbMidSplat(%s, %d, 0)", a, len(lead)), typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}})
 		}
-	case TFunc, TNil, TOpt, TUnion, TVar, TVoid: // a lone value: no splat
+	case TFunc, TNil, TOpt, TStrBuf, TUnion, TVar, TVoid: // a lone value: no splat
 	}
 	return nil, nil
 }

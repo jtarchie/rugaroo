@@ -115,8 +115,8 @@ func (f *fctx) isA(n parser.Node, recv expr, cls *Class) string {
 		t = TAny{}
 	}
 	switch t := t.(type) {
-	case TStrBuf:
-		panic(strBufUnhandled("isA"))
+	case TStrBuf: // a mutable String is a String (decision NNN)
+		return strconv.FormatBool(f.c.classes["String"].isSubclassOf(cls))
 	case TClass:
 		switch {
 		case t.C.isSubclassOf(cls):

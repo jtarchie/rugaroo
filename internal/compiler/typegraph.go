@@ -1781,7 +1781,7 @@ func (g *typeGraph) super(m *Method, n parser.Node, args []Type) (t Type) {
 	}
 	var e *entry
 	func() {
-		defer func() { _ = recover() }() // inheritedSig reports what it cannot resolve as a compile error
+		defer func() { _ = recoverGraph(recover()) }() // inheritedSig reports what it cannot resolve as a compile error
 		e = g.c.inheritedSig(m)
 	}()
 	if e == nil && m.Owner.Super != nil { // a definition a module of the superclass brings
@@ -2304,7 +2304,7 @@ func (g *typeGraph) flowKeywords(m, callee *Method, n *parser.CallNode) {
 // lookupClass resolves a constant by the method's lexical scope, as Ruby does; a non-class constant is nil here.
 func (g *typeGraph) lookupClass(m *Method, n parser.Node) (k *Class) {
 	defer func() {
-		if recover() != nil { // lookupConst reports an unknown name as a compile error: the graph only skips it
+		if recoverGraph(recover()) { // lookupConst reports an unknown name as a compile error: the graph only skips it
 			k = nil
 		}
 	}()
@@ -2329,7 +2329,7 @@ func elemOf(v Type) Type {
 // lookupConstVal is a value constant n names from m's scope, so a constant assigned in another file is one slot.
 func (g *typeGraph) lookupConstVal(m *Method, n parser.Node) (cls *Class, k *Const) {
 	defer func() {
-		if recover() != nil {
+		if recoverGraph(recover()) {
 			cls, k = nil, nil
 		}
 	}()
@@ -2612,7 +2612,7 @@ func (g *typeGraph) setInInit(cls *Class, name string) bool {
 func (g *typeGraph) armRet(m *Method, args []Type) (t Type) {
 	argc := len(args)
 	defer func() {
-		if recover() != nil { // resolveType reports an unknown name as a compile error
+		if recoverGraph(recover()) { // resolveType reports an unknown name as a compile error
 			t = nil
 		}
 	}()
@@ -3111,7 +3111,7 @@ func (g *typeGraph) annotated(m *Method, n parser.Node) (t Type) {
 		return nil
 	}
 	defer func() {
-		if recover() != nil {
+		if recoverGraph(recover()) {
 			t = nil
 		}
 	}()
@@ -3400,7 +3400,7 @@ func (g *typeGraph) inst(tmpl *Class, args []Type, m *Method) (ic *Class) {
 		return ic
 	}
 	defer func() {
-		if recover() != nil { // instOf reports polymorphic recursion as a compile error: the graph only skips it
+		if recoverGraph(recover()) { // instOf reports polymorphic recursion as a compile error: the graph only skips it
 			ic = nil
 		}
 	}()

@@ -86,8 +86,8 @@ func (c *Compiler) emitUnions(reached func(string) bool) {
 			}
 			exact = append(exact, g)
 			switch m := m.(type) {
-			case TStrBuf:
-				panic(strBufUnhandled("emitUnions"))
+			case TStrBuf: // code U: coerce refuses a union holding one, so this is a union no value reached
+				panic(compileError{proof: true, msg: fmt.Sprintf("a String appended to through an alias (decision NNN) is held in %s here, which mutable Strings do not support yet; keep the String in its own variable", u)})
 			case TTuple:
 				conv = append(conv, g)
 				tuples = append(tuples, g)

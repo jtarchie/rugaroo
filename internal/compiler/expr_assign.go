@@ -395,8 +395,9 @@ func (f *fctx) destructureInto(n parser.Node, v expr, lefts []parser.Node, rest 
 		f.errorf(rest, "unsupported rest target %s", nodeType(rest))
 	}
 	switch t := v.typ.(type) {
-	case TStrBuf:
-		panic(strBufUnhandled("destructureInto"))
+	case TStrBuf: // `a, b = buf`: a String has no to_ary, so it is the first target's (decision NNN)
+		one := TClass{C: f.c.classes["Array"], Args: []Type{t}}
+		f.destructureInto(n, expr{code: "(&Array[*StrBuf]{s: []*StrBuf{" + v.code + "}})", typ: one}, lefts, rest, rights)
 	case TTuple:
 		f.destructureTuple(n, v, t, lefts, rest, restT, rights)
 	case TOpt:

@@ -380,6 +380,47 @@ module StrbufTests
       assert_equal "h12", g
     end
 
+    def test_class_checks_and_patterns
+      buf = +"a"
+      t = buf
+      buf << "b"
+      assert buf.is_a?(String)
+      hit = case buf
+            when Integer then 1
+            when String, Symbol
+              buf << "c"
+              2
+            else 3
+            end
+      assert_equal 2, hit
+      assert_equal "abc", t
+      matched = case buf
+                in String => s then s
+                end
+      assert matched.equal?(t)
+      o = t.empty? ? nil : buf
+      seen = case o
+             when nil then "nil"
+             when String then o
+             end
+      assert_equal "abc", seen
+    end
+
+    def test_destructure_and_splat
+      buf = +"a"
+      t = buf
+      buf << "b"
+      a, b = buf
+      assert_equal "ab", a
+      assert_nil b
+      rows = [+"x", +"y"]
+      rows.each { |r| r << "!" }
+      firsts = []
+      rows.each { |f, *rest| firsts << f + rest.size.to_s }
+      assert_equal ["x!0", "y!0"], firsts
+      assert_equal "ab", t
+    end
+
     def test_later_argument_appends
       s = +"a"
       t = s

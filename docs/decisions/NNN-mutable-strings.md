@@ -136,7 +136,7 @@ Codegen then reads the fresh sites (built as `*StrBuf`, W1), the parameters to t
 
 At an S cut a `String!?` (a nil-able `*StrBuf`) is nil or its snapshot: `rbStrBufOpt` where the reader takes `String?`.
 
-`TStrBuf` is a sealed `Type` member (decision 119): Go type `*StrBuf`, Ruby class String. No `typeEq(x.typ, String)` path takes it by accident. A type switch arm it reaches but does not support yet is an internal error naming this decision: fail closed, but a bug (§10.6 lists them; phase C).
+`TStrBuf` is a sealed `Type` member (decision 119): Go type `*StrBuf`, Ruby class String. No `typeEq(x.typ, String)` path takes it by accident. Every type switch has an arm for it: a String for `is_a?`, `case/when` (compared by `isA`, not a Go type switch that would box it), `case/in` and its binding, `a, b = buf` (the first target) and `|a, *rest|` (no splat); a leaf in the predicates over a type tree; a member `unionOf` keeps, so that with nil it is `String!?` and with anything else a union that `coerce` refuses as code U; codes U, D and X in the conversions. 18 arms stay an internal error, a `strBufInternal` panic no recover swallows (the type graph's lookups rethrow it): the type graph's 7, `encodeType` and `resolveUnion` (the graph, the inference cache and RBS never see the flavor), `methodExprType`, `staticStruct`, `hasForwarder`, `boundInfo`, `genRespondTo`, `sendOnClasses`, `recvClasses`, `genClassOf`, `genDataWith` (`strBufCall` takes every call on a mutable receiver first, so a method lookup on one never runs) and `patDeconstruct` (`patShape` refuses first). None was reached by the probes, the suite or the stress lane (§14).
 
 ### 2.5 Allocation sites (W1)
 

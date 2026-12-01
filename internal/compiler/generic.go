@@ -137,8 +137,10 @@ func (c *Compiler) checkBounds(tmpl *Class, args []Type, at srcPos) {
 		var check func(Type)
 		check = func(t Type) {
 			switch t := t.(type) {
-			case TStrBuf:
-				panic(strBufUnhandled("checkBounds"))
+			case TStrBuf: // a String, for the bound (decision NNN, §10.6)
+				if !c.classes["String"].isSubclassOf(bound) {
+					bad = t
+				}
 			case TClass:
 				if !t.C.isSubclassOf(bound) {
 					bad = t

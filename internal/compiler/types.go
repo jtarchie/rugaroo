@@ -736,8 +736,6 @@ func unionOf(ts ...Type) Type {
 	var add func(t Type) bool
 	add = func(t Type) bool {
 		switch t := t.(type) {
-		case TStrBuf:
-			panic(strBufUnhandled("unionOf"))
 		case TAny:
 			return false
 		case TNil, TVoid:
@@ -756,7 +754,7 @@ func unionOf(ts ...Type) Type {
 				universal = t
 			}
 			ms = append(ms, t)
-		case TFunc, TTuple, TVar:
+		case TFunc, TStrBuf, TTuple, TVar: // a union holding String! is code U where coerce meets it; with nil alone it is String!?
 			ms = append(ms, t)
 		}
 		return true
@@ -852,8 +850,22 @@ func unionHas(u, t Type) bool {
 }
 
 // strBufUnhandled is the internal error of a type switch no mutable String may reach yet (decision NNN): fail closed.
-func strBufUnhandled(where string) string {
-	return "mutable String (*StrBuf) reached " + where + ", which does not support it yet (decision NNN)"
+func strBufUnhandled(where string) strBufInternal {
+	return strBufInternal("mutable String (*StrBuf) reached " + where + ", which does not support it yet (decision NNN)")
+}
+
+// strBufInternal is an arm the design says no mutable String reaches (§10.6): an internal error no recover may swallow.
+type strBufInternal string
+
+func (s strBufInternal) String() string { return string(s) }
+
+// recoverGraph is the type graph's recover for a lookup that reports what it cannot resolve as a compile error; a
+// strBufInternal still stops the compile.
+func recoverGraph(r any) bool {
+	if _, ok := r.(strBufInternal); ok {
+		panic(r)
+	}
+	return r != nil
 }
 
 func isStrBuf(t Type) bool { _, ok := t.(TStrBuf); return ok }

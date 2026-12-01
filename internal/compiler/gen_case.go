@@ -30,7 +30,7 @@ func (f *fctx) genCase(n *parser.CaseNode, t tail) {
 			}
 		}
 	}
-	if typeSwitch {
+	if typeSwitch && !isStrBuf(stripOpt(f.probeType(n.Predicate, nil))) { // a Go type switch boxes the subject: a mutable String compares by isA instead
 		f.genTypeCase(n, t)
 		return
 	}
@@ -285,6 +285,12 @@ func (f *fctx) caseEqq(cond parser.Node, subj expr) string {
 	if cls := f.classRef(cond); cls != nil {
 		// not isACheck: its discard of a folded subject would land in the previous arm's body
 		return f.isA(cond, subj, cls)
+	}
+	if _, isNilCond := cond.(*parser.NilNode); isNilCond && isStrBuf(stripOpt(subj.typ)) { // `when nil` on a String!?: its nil pointer
+		if isOpt(subj.typ) {
+			return subj.code + " == nil"
+		}
+		return "false"
 	}
 	condT := f.probeType(cond, subj.typ)
 	c := classOf(stripOpt(condT))

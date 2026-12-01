@@ -466,8 +466,8 @@ func (f *fctx) patNarrow(e expr, cls *Class) expr {
 		return expr{code: code, typ: base, view: e.view}
 	}
 	switch b := base.(type) {
-	case TStrBuf:
-		panic(strBufUnhandled("patNarrow"))
+	case TStrBuf: // String === held: it is itself (decision NNN)
+		return expr{code: code, typ: base}
 	case TVar:
 		if b.Name == "Self" && f.owner != nil && !f.owner.IsModule {
 			if f.owner.isSubclassOf(cls) {
@@ -695,7 +695,7 @@ func (f *fctx) patFind(pm *patMatch, p *parser.FindPatternNode, subj expr, then 
 func (f *fctx) patDeconstruct(pm *patMatch, p parser.Node, subj expr, needArray bool, then func(seq)) {
 	f.patShape(pm, p, subj, "deconstruct", func(s expr) {
 		switch t := s.typ.(type) {
-		case TStrBuf:
+		case TStrBuf: // unreachable: patShape refuses a mutable String before it calls then
 			panic(strBufUnhandled("patDeconstruct"))
 		case TTuple:
 			if !needArray {
@@ -751,8 +751,11 @@ func (f *fctx) patShape(pm *patMatch, p parser.Node, subj expr, method string, t
 		t = TClass{C: f.owner}
 	}
 	switch tt := t.(type) {
-	case TStrBuf:
-		panic(strBufUnhandled("patShape"))
+	case TStrBuf: // String answers neither but in a reopening, whose self would be a plain String (decision NNN)
+		if f.c.classes["String"].lookup(method) != nil {
+			f.strErrorf(p, "undefined method %s for String: the String is appended to through an alias (decision NNN), and a pattern takes it apart with %s, which mutable Strings do not support yet; match a copy (`.dup`)", method, method)
+		}
+		f.errorf(p, "%s pattern never matches String: String has no %s", map[string]string{"deconstruct": "an array", "deconstruct_keys": "a hash"}[method], method)
 	case TNil:
 		f.patIf(pm, "false", noResp, nil)
 		return
@@ -805,7 +808,7 @@ func (f *fctx) unionShapeMember(u TUnion, method string) (Type, bool) {
 		answers := false
 		switch mt := m.(type) {
 		case TStrBuf:
-			panic(strBufUnhandled("unionShapeMember"))
+			answers = f.c.classes["String"].lookup(method) != nil
 		case TTuple:
 			answers = method == "deconstruct"
 		case TClass:

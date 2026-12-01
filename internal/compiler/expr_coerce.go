@@ -47,8 +47,8 @@ func (f *fctx) goTypeGuard(n parser.Node, e expr, to Type) string {
 		return e.code
 	}
 	switch t := to.(type) {
-	case TStrBuf:
-		panic(strBufUnhandled("goTypeGuard"))
+	case TStrBuf: // code X: only strCoerce changes a flavor
+		f.strErrorf(n, "mutable String flow not followed: %s -> %s (decision NNN)", e.typ, to)
 	case TVar:
 		if st, ok := f.selfType.(TVar); t.Name == "Self" && ok && st.Name == "Self" { // only inside a generic method body
 			return "any(" + e.code + ").(Self)"
@@ -165,8 +165,8 @@ func (f *fctx) coerceToAny(e expr) string {
 		return "nil"
 	case isOpt(e.typ):
 		switch e.typ.(TOpt).Elem.(type) {
-		case TStrBuf:
-			panic(strBufUnhandled("coerceToAny"))
+		case TStrBuf: // code D; strCoerce refuses this first, and coerceToAny has no node to name
+			panic(compileError{proof: true, msg: "a mutable String (appended to through an alias, decision NNN) reaches an untyped value here, which rugaroo does not follow; pass a copy (`.dup`) or annotate the value `#: String`"})
 		case TVar, TOpt: // E? with E = T?: Opt leaves the inner box
 			return "rbUnbox(Opt(" + e.code + "))"
 		case TAny, TClass, TFunc, TNil, TTuple, TUnion, TVoid: // a plain T?: Opt boxes it below
@@ -201,8 +201,8 @@ func (f *fctx) coerceToVar(n parser.Node, e expr, to TVar) string {
 // and anything else is a compile error.
 func (f *fctx) coerceToUnion(n parser.Node, e expr, to TUnion) string {
 	switch t := e.typ.(type) {
-	case TStrBuf:
-		panic(strBufUnhandled("coerceToUnion"))
+	case TStrBuf: // code U
+		f.strErrorf(n, "a String appended to through an alias (decision NNN) is held in %s here, which mutable Strings do not support yet; keep the String in its own variable", to)
 	case TAny:
 		return f.noteConv(n, f.c.unionFn(to)+"("+e.code+")")
 	case TUnion:
@@ -297,8 +297,8 @@ func (f *fctx) instantiationMember(t Type, u TUnion) Type {
 // the target is a union, which coerceToUnion handles.
 func (f *fctx) coerceFromUnion(n parser.Node, e expr, u TUnion, to Type) (string, bool) {
 	switch to := to.(type) {
-	case TStrBuf:
-		panic(strBufUnhandled("coerceFromUnion"))
+	case TStrBuf: // code U: a union never holds a mutable String, so its String member is a plain one
+		f.strErrorf(n, "a String appended to through an alias (decision NNN) is held in %s here, which mutable Strings do not support yet; keep the String in its own variable", u)
 	case TUnion:
 		return "", false
 	case TAny, TVar, TNil: // nil is an any too: a local first typed nil takes the value as it is, as for T?
