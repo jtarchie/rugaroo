@@ -275,6 +275,9 @@ func (f *fctx) genIvarExpr(n parser.Node) expr {
 			cur = expr{code: v.goName, typ: v.typ}
 		}
 		val := f.genOp(n, cur, n.BinaryOperator, n.Value)
+		if n.BinaryOperator != "<<" {
+			val = f.strFreshWrap(n, val) // `@s += x` is a new String: the analysis's fresh site when @s is mutable
+		}
 		f.noteLoopWrite(ivarNarrowKey(n.Name), val.typ)
 		f.unnarrow(ivarNarrowKey(n.Name))
 		f.joinIvar(iv, val, nil) // the stored value is the operator's result, never a literal

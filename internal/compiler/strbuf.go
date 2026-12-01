@@ -30,7 +30,7 @@ var strSnapReads = setOf("==", "!=", "eql?", "===", "=~", "!~", "is_a?", "kind_o
 var strContainerTable = setOf("<<", "push", "unshift", "insert", "[]", "[]=", "first", "last", "fetch", "pop", "shift",
 	"each", "each_with_index", "size", "length", "empty?", "map", "select", "filter", "reject", "count", "sum", "dup",
 	"each_with_object", "any?", "all?", "none?", "store", "each_value", "values", "key?", "keys", "each_key", "each_pair", "concat", "+", "reverse_each",
-	"find", "detect", "clear", "join", "inspect", "to_s", "include?", "index", "==", "freeze", "frozen?", "equal?", "nil?", "at", "dig", "each_index", "delete_at", "delete", "slice", "take", "drop", "reverse")
+	"find", "detect", "clear", "join", "inspect", "to_s", "include?", "index", "==", "freeze", "frozen?", "equal?", "nil?", "at", "dig", "each_index", "delete_at", "delete", "slice", "take", "drop", "reverse", "compact")
 
 // strErrorf is errorf for a flow the mutable-String rules refuse: marked like a proof error, so no untyped retry hides it.
 func (f *fctx) strErrorf(n parser.Node, format string, args ...any) {
@@ -65,7 +65,7 @@ func (f *fctx) strFreshWrap(n parser.Node, e expr) expr {
 		return e
 	}
 	switch n.(type) {
-	case *parser.StringNode, *parser.InterpolatedStringNode, *parser.CallNode, *parser.CallOperatorWriteNode:
+	case *parser.StringNode, *parser.InterpolatedStringNode, *parser.CallNode, *parser.CallOperatorWriteNode, *parser.InstanceVariableOperatorWriteNode:
 	default:
 		return e
 	}
@@ -116,6 +116,12 @@ func (f *fctx) strCoerce(n parser.Node, e expr, to Type) (string, bool) {
 		return e.code, true
 	case isNil(e.typ):
 		f.strErrorf(n, "nil reaches a String appended to through an alias (decision NNN), which may not be nil here; start it fresh (`+\"\"`)")
+	}
+	if o, ok := e.typ.(TOpt); ok && isStrBuf(o.Elem) && isStrBuf(to) { // a String!? where a String! is taken: decision 20's error, or checked under --nil-check=runtime, as a plain String? is
+		if f.nilAt(n) {
+			return f.nilUnwrap(n, e, to).code, true
+		}
+		f.nilErrorf(n, "possibly-nil %s where %s is expected; check it first (`if x`, `x ||= ...`, `return unless x`)", e.typ, to)
 	}
 	if o, ok := to.(TOpt); ok && isStrBuf(o.Elem) && isStrBuf(e.typ) {
 		return e.code, true // a String!? is a *StrBuf, nil its nil (decision 360's leaf rule)
@@ -620,13 +626,13 @@ func (f *fctx) strGemPoison(err *compileError) {
 	}
 }
 
-// strIvarStore refuses a mutable String stored in an instance variable: ivar places are not followed yet, so the object would hold a pointer no analysis saw.
+// strIvarStore refuses a mutable String stored in an ivar the analysis did not put in the class: the object would hold a pointer no analysis saw.
 func (f *fctx) strIvarStore(n parser.Node, name string, t Type) {
 	if f.c.strMut == nil || !isStrBuf(stripOpt(t)) || f.strIvarIn(name) { // a container of them is typed forward and every store into it is coerced
 		return
 	}
 	ce := catchCompileError(func() {
-		f.strErrorf(n, "undefined method << for String: a String appended to through an alias (decision NNN) is stored in `%s` here, and mutable Strings in instance variables are not supported yet; store a copy (`.dup`)", name)
+		f.strErrorf(n, "undefined method << for String: a String appended to through an alias (decision NNN) is stored in `%s` here, an instance variable the analysis did not make mutable; store a copy (`.dup`)", name)
 	})
 	if f.c.strIvarErr == nil { // ivar discovery swallows its dry runs' errors: compileWith raises this one after it
 		f.c.strIvarErr = ce

@@ -964,6 +964,31 @@ var sfSelfBlocks = setOf("instance_eval", "instance_exec", "class_eval", "class_
 // sfIvarReflect read or write an ivar by name, which no place of the walk sees.
 var sfIvarReflect = setOf("instance_variable_get", "instance_variable_set", "remove_instance_variable")
 
+// noteReflect records a call that may read or write an ivar by name: instance_variable_get/set, `send` naming one or computed, Marshal's load.
+func (s *strFlow) noteReflect(n *parser.CallNode, raw []parser.Node) {
+	name, args := n.Name, raw
+	if sfDynNames[name] && name != "instance_method" {
+		sym, ok := firstArg(raw).(*parser.SymbolNode)
+		if !ok { // a computed name may be instance_variable_get
+			s.reflect = append(s.reflect, sfReflect{sfAt{s.file, n}, ""})
+			return
+		}
+		name, args = sym.Unescaped.Value, raw[1:]
+	}
+	if c, ok := n.Receiver.(*parser.ConstantReadNode); ok && c.Name == "Marshal" && (name == "load" || name == "restore") { // it sets every ivar of what it loads
+		s.reflect = append(s.reflect, sfReflect{sfAt{s.file, n}, ""})
+		return
+	}
+	if !sfIvarReflect[name] {
+		return
+	}
+	iv := ""
+	if sym, ok := firstArg(args).(*parser.SymbolNode); ok {
+		iv = sym.Unescaped.Value
+	}
+	s.reflect = append(s.reflect, sfReflect{sfAt{s.file, n}, iv})
+}
+
 // sfClassMaker: `Class.new do ... end` and its kin, whose block's defs and ivars belong to an anonymous class.
 func sfClassMaker(n parser.Node) bool {
 	c, ok := n.(*parser.ConstantReadNode)
@@ -1003,13 +1028,7 @@ func (s *strFlow) call(n *parser.CallNode) []int {
 		s.selfOff++
 		defer func() { s.selfOff-- }()
 	}
-	if sfIvarReflect[n.Name] {
-		name := ""
-		if sym, ok := firstArg(c.raw).(*parser.SymbolNode); ok {
-			name = sym.Unescaped.Value
-		}
-		s.reflect = append(s.reflect, sfReflect{sfAt{s.file, n}, name})
-	}
+	s.noteReflect(n, c.raw)
 	out := s.callValue(c)
 	if !deferred {
 		return out
@@ -1165,6 +1184,9 @@ func (s *strFlow) userOnly(c *sfCall) bool {
 
 // programClass: every class whose last name segment is k (the walk names classes so) is the program's own, and there is one.
 func (s *strFlow) programClass(k string) bool {
+	if cls := s.c.classes[k]; cls != nil && cls.File != nil && !cls.File.isPrelude() && !s.c.gemFile(cls.File) { // a top-level class of the program's, whatever a library nests under the same last name
+		return true
+	}
 	found := false
 	for _, cls := range s.c.classList {
 		if cls.metaOf != nil || sfLastSeg(cls.RubyName) != k {
@@ -1278,9 +1300,9 @@ func (s *strFlow) selfCallees(user []*sfDef) []*sfDef {
 	if def == nil || s.selfOff > 0 || def.owner == "" || strings.HasSuffix(def.owner, ".self") {
 		return user
 	}
-	k := def.owner
+	k, own := def.owner, s.owners(def.owner)
 	return slices.DeleteFunc(slices.Clone(user), func(d *sfDef) bool {
-		return d.owner != "" && !s.inAncestry(k, d.owner) && !s.inAncestry(d.owner, k) && !s.sharedIncluder(k, d.owner)
+		return d.owner != "" && !own[d.owner] && !s.inAncestry(d.owner, k) && !s.sharedIncluder(k, d.owner)
 	})
 }
 

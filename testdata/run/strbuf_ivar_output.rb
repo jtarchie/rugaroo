@@ -703,28 +703,93 @@ def iv45_run
   p o.out
 end
 
+# h01_ivplus
+class Pg46
+  def initialize = @out = +"a"
+  def add46(s) = @out << s
+  def go
+    t = @out
+    @out += "c"
+    @out << "d"
+    p t, @out
+  end
+  def andw
+    t = @out
+    @out &&= +"n"
+    @out << "e"
+    p t, @out
+  end
+end
+def iv46_run
+  o = Pg46.new
+  o.add46("b")
+  o.go
+  o.andw
+end
+
+# h05_status
+class Status47
+  attr_reader :out
+  def initialize = @out = +"a"
+  def add47(s) = @out << s
+end
+def iv47_run
+  s = Status47.new
+  k = s.out
+  s.add47("b")
+  p k
+end
+
+# h07_compact
+def iv48_run
+  a = +"a"
+  b = +"b"
+  rows = [a, nil, b]
+  c = rows.compact
+  c[0] << "1"
+  full = [a, b]
+  d = full.compact
+  d[1] << "2"
+  p a, b, c, d, rows, c[0].equal?(a)
+end
+
+# g01_nilelem
+def iv49_run
+  a = +"a"
+  rows = [a, nil]
+  rows[0] << "x" if rows[0]
+  t = a
+  puts rows.join(",")
+  p rows
+  p rows.include?(nil), rows.compact.size
+  h = { k: a, n: nil }
+  p h
+  puts "#{rows}"
+  p t
+end
+
 # strbuf_method_keep_ivar
-class Box46
+class Box50
   attr_reader :v
   def initialize(v)
     @v = v
   end
 end
-def iv46_run
+def iv50_run
   s = +"a"
   t = s
-  b = Box46.new(s)
+  b = Box50.new(s)
   s << "b"
   p b.v, t
 end
 
 # strbuf_attr_named_like_fresh
-class O47
+class O51
   def initialize = @b = +"b"
   attr_reader :b
 end
-def iv47_run
-  o = O47.new
+def iv51_run
+  o = O51.new
   x = o.b
   y = x
   x << "1"
@@ -732,25 +797,25 @@ def iv47_run
 end
 
 # strbuf_user_strip_keeps
-class Keep48
+class Keep52
   def initialize = @s = "a".dup
   def strip = @s
   def shown = @s
 end
-def iv48_run
-  k = Keep48.new
+def iv52_run
+  k = Keep52.new
   x = k.strip
   x << "b"
   p k.shown
 end
 
 # strbuf_attribute_receiver
-class O49
+class O53
   def initialize = @name = +"n"
   attr_reader :name
 end
-def iv49_run
-  o = O49.new
+def iv53_run
+  o = O53.new
   o.name << "x"
   p o.name
 end
@@ -804,3 +869,7 @@ iv46_run
 iv47_run
 iv48_run
 iv49_run
+iv50_run
+iv51_run
+iv52_run
+iv53_run

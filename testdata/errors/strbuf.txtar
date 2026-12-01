@@ -463,3 +463,36 @@ end
 Pg.log = +""
 Pg.log << "a"
 p Pg.log
+-- strbuf_send_ivar_get.rb --
+# error: main.rb:5: undefined method << for String: `@out` is appended to through an alias on line 4, so rugaroo shares it as a mutable String (decision NNN), and it is held in `@out`, which send reads or writes by name here
+class Pg
+  def initialize = @out = +"a"
+  def add(s) = @out << s
+  def snap = send(:instance_variable_get, :@out)
+end
+o = Pg.new
+x = o.snap
+o.add("b")
+p x
+-- strbuf_marshal_load.rb --
+# error: main.rb:8: undefined method << for String: `@out` is appended to through an alias on line 4, so rugaroo shares it as a mutable String (decision NNN), and it is held in `@out`, which load reads or writes by name here
+class Pg
+  def initialize = @out = +"a"
+  def add(s) = @out << s
+end
+o = Pg.new
+o.add("b")
+c = Marshal.load(Marshal.dump(o))
+p c.instance_variables
+-- strbuf_ivar_nil_into_writer.rb --
+# error: possibly-nil String? where String is expected
+class Pg
+  attr_accessor :out
+  def initialize = @out = nil
+end
+o = Pg.new
+o.out ||= +"a"
+k = o.out
+o.out << "b"
+o.out ||= +"z"
+p o.out, k
