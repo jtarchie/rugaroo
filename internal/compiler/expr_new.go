@@ -93,6 +93,9 @@ func (f *fctx) genNew(n parser.Node, cls *Class, args []parser.Node, exprs []exp
 		return f.genGoTypeNew(n, cls, args, exprs, expected, block)
 	}
 	if vr := cls.valueRoot(); vr != nil && exprs == nil && generatedInit(cls) {
+		if kwHasSplat(args) && !f.inValueGen() { // a ** splat is mapped at run time (decision NNN)
+			return f.genExpr(&parser.CallNode{Location: n.GetLocation(), Receiver: &parser.ConstantReadNode{Name: cls.RubyName, Location: n.GetLocation()}, Name: "__kw_new", Arguments: &parser.ArgumentsNode{Location: n.GetLocation(), Arguments: args}}, expected)
+		}
 		args = f.keywordMembers(n, vr, args)
 	}
 	init := cls.lookup("initialize")
@@ -167,11 +170,20 @@ func generatedInit(cls *Class) bool {
 	return init == nil || init.M.valueGen
 }
 
+// kwHasSplat is whether a call's only argument is a keyword list holding a `**splat` (decision NNN).
+func kwHasSplat(args []parser.Node) bool {
+	if len(args) != 1 {
+		return false
+	}
+	kw, ok := args[0].(*parser.KeywordHashNode)
+	return ok && slices.ContainsFunc(kw.Elements, func(el parser.Node) bool { _, s := el.(*parser.AssocSplatNode); return s })
+}
+
 // keywordMembers turns `Point.new(x: 1, y: 2)` into positional arguments
 // in member order. Missing members are an error for Data and nil for a
 // Struct.
 func (f *fctx) keywordMembers(n parser.Node, vr *Class, args []parser.Node) []parser.Node {
-	if vr.value.kwInit && len(args) > 0 {
+	if vr.value.kwInit && len(args) > 0 && !f.inValueGen() { // the generated twins build the positional call themselves
 		if _, kw := args[0].(*parser.KeywordHashNode); !kw || len(args) > 1 {
 			f.errorf(n, "wrong number of arguments (given %d, expected 0): %s takes keywords (keyword_init: true)", len(args), vr.RubyName)
 		}
@@ -582,4 +594,9 @@ func (f *fctx) sysErrorArgs(n parser.Node, cls *Class, args []parser.Node, exprs
 	}
 	code := fmt.Sprintf("rbSysMessage((*%s)(nil), %s)", cls.Name, msg)
 	return []parser.Node{&exprNode{Node: n, e: expr{code: code, typ: str}}}, true
+}
+
+// inValueGen is whether the function being compiled is one of a Struct/Data's generated methods (valueClassSource).
+func (f *fctx) inValueGen() bool {
+	return f.m != nil && f.m.File != nil && f.m.File.valueGen
 }

@@ -336,6 +336,7 @@ func valueClassSource(kind valueKind, full string, members []string, types []rbs
 		// `with(k: v)` compiles to this: a copy of the receiver's class
 		fmt.Fprintf(&b, "  #: (%s) -> ::%s\n  def __with(%s) = self.class.new(%s)\n", strings.Join(sigs, ", "), full, strings.Join(vars, ", "), strings.Join(vars, ", "))
 	}
+	b.WriteString(kwHelpersSource(kind, full, members, types, inferred)) // last, so the generated lines above keep their numbers
 	b.WriteString("end\n")
 	return b.String()
 }
@@ -422,4 +423,49 @@ func scalarMember(t rbs.Type) bool {
 		return true
 	}
 	return false
+}
+
+// kwHelpersSource is the keyword twins of the generated initialize (decision NNN): `super(**kw)` and `X.new(**h)`
+// reach them, since the positional initialize cannot take keywords. They check as MRI's initialize does: a Data
+// reports missing members before unknown keys, a Struct only unknown ones, with its own wording.
+func kwHelpersSource(kind valueKind, full string, members []string, types []rbs.Type, inferred bool) string {
+	var b strings.Builder
+	syms := make([]string, len(members))
+	reads := make([]string, len(members))
+	for i, m := range members {
+		syms[i] = ":" + m
+		reads[i] = "__kw[:" + m + "]"
+	}
+	list := "[" + strings.Join(syms, ", ") + "]"
+	b.WriteString("  #: (Hash[Symbol, untyped]) -> void\n  def self.__kw_check(__kw)\n")
+	if kind == valueData {
+		fmt.Fprintf(&b, "    __miss = %s.reject { |__m| __kw.key?(__m) }\n", list)
+		b.WriteString("    raise ArgumentError, \"missing keyword#{__miss.size > 1 ? 's' : ''}: #{__miss.map(&:inspect).join(', ')}\" unless __miss.empty?\n")
+		fmt.Fprintf(&b, "    __bad = __kw.keys.reject { |__k| %s.include?(__k) }\n", list)
+		b.WriteString("    raise ArgumentError, \"unknown keyword#{__bad.size > 1 ? 's' : ''}: #{__bad.map(&:inspect).join(', ')}\" unless __bad.empty?\n")
+	} else {
+		fmt.Fprintf(&b, "    __bad = __kw.keys.reject { |__k| %s.include?(__k) }\n", list)
+		b.WriteString("    raise ArgumentError, \"unknown keywords: #{__bad.map(&:to_s).join(', ')}\" unless __bad.empty?\n")
+	}
+	b.WriteString("  end\n  def __kw_initialize(**__kw)\n")
+	fmt.Fprintf(&b, "    ::%s.__kw_check(__kw)\n", full)
+	vars := make([]string, len(members))
+	for i, m := range members {
+		vars[i] = fmt.Sprintf("__v%d", i)
+		fmt.Fprintf(&b, "    @%s = %s%s\n", m, reads[i], kwCast(types[i], inferred))
+	}
+	b.WriteString("  end\n  def self.__kw_new(**__kw)\n    __kw_check(__kw)\n")
+	for i := range members {
+		fmt.Fprintf(&b, "    %s = %s%s\n", vars[i], reads[i], kwCast(types[i], inferred))
+	}
+	fmt.Fprintf(&b, "    new(%s)\n  end\n", strings.Join(vars, ", "))
+	return b.String()
+}
+
+// kwCast is the `#:` cast a keyword twin puts on a read of its untyped Hash: none when the members are inferred.
+func kwCast(t rbs.Type, inferred bool) string {
+	if inferred {
+		return ""
+	}
+	return " #: " + t.String()
 }
