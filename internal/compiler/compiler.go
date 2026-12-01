@@ -1008,9 +1008,6 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.nameGo()
 	c.strSeen, c.strCollecting = opts.strSeen, opts.strCollecting
 	c.strFlowRun(opts.strSeeds)
-	if c.env.StrbufCheck != "" && c.strMut != nil {
-		c.strCheck = &strCheckState{wrapped: map[strKey]bool{}, cuts: map[string]int{}}
-	}
 	c.link(ctx)
 	c.checkAbstractIncludes()
 	c.guardConsts() // before any body is typed: defined?(X) on a guarded constant is String?

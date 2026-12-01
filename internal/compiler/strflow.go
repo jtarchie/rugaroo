@@ -168,6 +168,9 @@ func (c *Compiler) strFlowRun(seeds []strKey) {
 	s.joinFamilies()
 	s.joinIvars()
 	c.strMut = s.solve(seeds)
+	if c.env.StrbufCheck != "" && c.strMut != nil {
+		c.strCheck = &strCheckState{wrapped: map[strKey]bool{}, cuts: map[string]int{}}
+	}
 }
 
 func (s *strFlow) place(p sfPlace) int {
