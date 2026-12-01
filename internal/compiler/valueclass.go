@@ -336,6 +336,8 @@ func valueClassSource(kind valueKind, full string, members []string, types []rbs
 		// `with(k: v)` compiles to this: a copy of the receiver's class
 		fmt.Fprintf(&b, "  #: (%s) -> ::%s\n  def __with(%s) = self.class.new(%s)\n", strings.Join(sigs, ", "), full, strings.Join(vars, ", "), strings.Join(vars, ", "))
 	}
+	// to_h { |name, value| } is the class's own twin, found before Enumerable's one-argument __to_h_block (decision 544); last, so the generated lines before it keep their numbers
+	b.WriteString("  # @dynamic\n  #: () { (Symbol, untyped) -> untyped } -> Hash[untyped, untyped]\n  def __to_h_block\n    out = {} #: Hash[untyped, untyped]\n    __to_h.each do |__k, __x|\n      __r = yield(__k, __x)\n      __pair = Array.try_convert(__r)\n      raise TypeError, \"wrong element type #{__r.nil? || __r == true || __r == false ? __r.inspect : __r.class} (expected array)\" if __pair.nil?\n      raise ArgumentError, \"element has wrong array length (expected 2, was #{__pair.size})\" unless __pair.size == 2\n\n      out[__pair[0]] = __pair[1]\n    end\n    out\n  end\n")
 	b.WriteString("end\n")
 	return b.String()
 }

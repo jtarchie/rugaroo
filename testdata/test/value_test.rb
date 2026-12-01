@@ -18,6 +18,9 @@ module ValueTests
 
   Named = Data.define(:name, :age) #: [String, Integer]
   Flag = Data.define(:on, :weight) #: [bool, Float]
+  ToHPoint = Struct.new(:x, :y)
+  ToHTyped = Struct.new(:a, :b) #: [Integer, Integer]
+  ToHData = Data.define(:x, :y)
 
   class Holder
     attr_reader :pt #: Point?
@@ -90,6 +93,23 @@ module ValueTests
       assert a.frozen?
       assert_equal({ x: 4, y: 6 }, a.to_h)
       assert_equal [:x, :y], Point.members
+    end
+
+    def test_struct_to_h_block
+      assert_equal({ x: 0, y: 2 }, ToHPoint.new(1, 2).to_h { |k, v| v > 1 ? [k, v] : [k, 0] })
+      assert_equal({ "x" => 10, "y" => 20 }, ToHPoint.new(1, 2).to_h { |k, v| [k.to_s, v * 10] })
+      assert_equal({ a: 2, b: 3 }, ToHTyped.new(1, 2).to_h { |k, v| [k, v + 1] })
+    end
+
+    def test_struct_to_h_block_not_a_pair
+      pt = ToHPoint.new(1, 2)
+      assert_raises(TypeError) { pt.to_h { |_k, v| v } }
+      assert_raises(TypeError) { pt.to_h { nil } }
+      assert_raises(ArgumentError) { pt.to_h { |k, _v| [k] } }
+    end
+
+    def test_data_to_h_block
+      assert_equal({ 1 => :x, 2 => :y }, ToHData.new(x: 1, y: 2).to_h { |k, v| [v, k] })
     end
 
     def test_with
