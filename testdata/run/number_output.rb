@@ -26,3 +26,8 @@ b = -7 #: Integer
 iz = 0 #: Integer
 puts a, b, iz
 print a, b, iz, "\n"
+class CoerceTenRun
+  def coerce(other) = [other, 10]
+end
+puts 3 & CoerceTenRun.new
+puts 3 | CoerceTenRun.new

@@ -26,6 +26,52 @@ var towerOps = map[string]bool{
 	"fdiv": true, "quo": true, "<=>": true, "<": true, "<=": true, ">": true, ">=": true, "step": true,
 }
 
+// coerceBitOps are the bit operators Integer sends through the argument's coerce in MRI (a Rational is refused, so they are not towerOps).
+var coerceBitOps = map[string]bool{"&": true, "|": true, "^": true}
+
+// userCoerce is MRI's coerce protocol for a number's operator given an object of a user class answering coerce
+// (decision 545): `coerce(self)` answers a pair, and the operator is sent to it. A 2-tuple result stays typed. An
+// untyped argument goes through the receiver's dynamic wrapper, whose run-time fallback (dynNumericTower) calls its
+// coerce. Only in a program where a user class defines coerce; the argument is generated once and handed back as an
+// exprNode when this declines, as numericTower does (probing it first made right-nested `a ^ (b ^ ...)` exponential).
+func (f *fctx) userCoerce(n parser.Node, recv expr, e *entry, args []parser.Node, block parser.Node) (expr, []parser.Node, bool) {
+	name := e.M.Name
+	if numLevel(classOf(recv.typ)) < 0 || block != nil || len(args) != 1 || !coerceOp(name, true) || !f.c.userDefinesCoerce() {
+		return expr{}, args, false
+	}
+	xs, nodes := f.genNumArgs(e.M, map[string]Type{"Self": recv.typ}, args)
+	if xs == nil {
+		return expr{}, args, false
+	}
+	x := xs[0]
+	if isAny(x.typ) {
+		if isUnknown(x.typ) || !coerceOp(name, false) {
+			return expr{}, nodes, false
+		}
+		return f.genDynCall(n, expr{code: f.coerce(n, recv, TAny{}), typ: TAny{}}, name, nodes), nil, true
+	}
+	ac := classOf(x.typ)
+	if _, ok := x.typ.(TClass); !ok || ac == nil || ac.IsModule || numLevel(ac) >= 0 {
+		return expr{}, nodes, false
+	}
+	ce := f.resolve(x.typ, "coerce")
+	if ce == nil || ce.M.File == nil || ce.M.File.isPrelude() {
+		return expr{}, nodes, false
+	}
+	pair := f.genMethodCall(n, x, "coerce", []parser.Node{&exprNode{Node: n, e: recv}}, nil)
+	if tt, ok := pair.typ.(TTuple); ok && len(tt.Elems) == 2 {
+		r := f.genMethodCall(n, expr{code: "p.F0", typ: tt.Elems[0]}, name, []parser.Node{&exprNode{Node: n, e: expr{code: "p.F1", typ: tt.Elems[1]}}}, nil)
+		return expr{code: fmt.Sprintf("func(p %s) %s { return %s }(%s)", f.c.goType(pair.typ), f.c.goType(r.typ), r.code, pair.code), typ: r.typ}, nil, true
+	}
+	if pc, ok := pair.typ.(TClass); ok && pc.C.RubyName == "Array" && len(pc.Args) == 1 && numLevel(classOf(pc.Args[0])) >= 0 {
+		r := f.genMethodCall(n, expr{code: "a[0]", typ: pc.Args[0]}, name, []parser.Node{&exprNode{Node: n, e: expr{code: "a[1]", typ: pc.Args[0]}}}, nil)
+		return expr{code: fmt.Sprintf("func(p %s) %s { a := p.s; if len(a) != 2 { panic(NewTypeError(Ref(String(\"coerce must return [x, y]\")))) }; return %s }(%s)", f.c.goType(pair.typ), f.c.goType(r.typ), r.code, pair.code), typ: r.typ}, nil, true
+	}
+	r := f.genDynCall(n, expr{code: "a[0]", typ: TAny{}}, name, []parser.Node{&exprNode{Node: n, e: expr{code: "a[1]", typ: TAny{}}}})
+	code := fmt.Sprintf("func(p any) any { a := rbToAry(p).s; if len(a) != 2 { panic(NewTypeError(Ref(String(\"coerce must return [x, y]\")))) }; return %s }(%s)", f.coerce(n, r, TAny{}), f.coerce(n, pair, TAny{}))
+	return expr{code: code, typ: TAny{}}, nil, true
+}
+
 // numericTower: a mix no twin takes converts its lower operand up numTower and runs typed, as MRI's coerce; Comparable's go through rbNum, as clamp answers the bound itself. Arguments are generated once and handed back as exprNodes, since probing them first made nested arithmetic exponential.
 func (f *fctx) numericTower(n parser.Node, recv expr, e *entry, args []parser.Node, block parser.Node) (expr, []parser.Node, bool) {
 	a := classOf(recv.typ)
@@ -207,6 +253,9 @@ func (f *fctx) numericMix(n parser.Node, recv expr, e *entry, args []parser.Node
 	if ok {
 		return x
 	}
+	if x, args, ok = f.userCoerce(n, recv, e, args, block); ok {
+		return x
+	}
 	m := e.M
 	if _, kw := lastArg(args).(*parser.KeywordHashNode); kw || !isNumeric(recv.typ) || block != nil || len(args) == 0 || len(args) != len(m.Params) { // `k: v` goes to the method's keyword twin
 		return f.callEntry(n, e, recv, args, block)
@@ -294,4 +343,20 @@ func lastArg(args []parser.Node) parser.Node {
 		return nil
 	}
 	return args[len(args)-1]
+}
+
+// userDefinesCoerce reports a non-prelude class defining coerce itself (memoized, as ownCoerce).
+func (c *Compiler) userDefinesCoerce() bool {
+	if c.coerceUser == nil {
+		v := slices.ContainsFunc(c.classList, func(k *Class) bool {
+			return k.File != nil && !k.File.isPrelude() && k.Methods["coerce"] != nil
+		})
+		c.coerceUser = &v
+	}
+	return *c.coerceUser
+}
+
+// coerceOp is an operator a number sends through its argument's coerce (decision 545); ceildiv only where withDiv.
+func coerceOp(name string, withDiv bool) bool {
+	return towerOps[name] && name != "step" || coerceBitOps[name] || withDiv && name == "ceildiv"
 }

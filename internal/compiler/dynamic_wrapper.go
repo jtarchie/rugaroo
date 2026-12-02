@@ -806,18 +806,20 @@ func (c *Compiler) dynNumericTwins(f *fctx, cls *Class, e *entry, recv expr) {
 // dynNumericTower is numericTower at run time: an argument of another number class the parameter does not take is coerced with self up the tower (rbNumCoerce), and the method sent again.
 func (c *Compiler) dynNumericTower(f *fctx, cls *Class, e *entry, env map[string]Type) {
 	m := e.M
-	if len(m.Params) != 1 || !towerOps[m.Name] || !typeEq(subst(m.Params[0].Type, env), TClass{C: cls}) {
+	if len(m.Params) != 1 || !towerOps[m.Name] && !coerceBitOps[m.Name] || !typeEq(subst(m.Params[0].Type, env), TClass{C: cls}) {
 		return
 	}
 	f.emit("if _, ok := rbConv[%s](args[0]); !ok {", c.goType(TClass{C: cls}))
 	gn := "Dyn" + c.dynGoName(m.Name)
-	f.emit("\tif x, y, ok := rbNumCoerce(self, args[0]); ok {")
-	// x's own wrapper, not the rbDyn dispatcher, which a pinned wrapper (DynOp_cmp) would keep in every program
-	f.emit("\t\tif r, ok := x.(interface{ %s(...any) any }); ok {", gn)
-	f.emit("\t\t\treturn r.%s(y)", gn)
-	f.emit("\t\t}")
-	f.emit("\t\tpanic(rbNoMethod(%q, x, false))", m.Name)
-	f.emit("\t}")
+	if towerOps[m.Name] {
+		f.emit("\tif x, y, ok := rbNumCoerce(self, args[0]); ok {")
+		// x's own wrapper, not the rbDyn dispatcher, which a pinned wrapper (DynOp_cmp) would keep in every program
+		f.emit("\t\tif r, ok := x.(interface{ %s(...any) any }); ok {", gn)
+		f.emit("\t\t\treturn r.%s(y)", gn)
+		f.emit("\t\t}")
+		f.emit("\t\tpanic(rbNoMethod(%q, x, false))", m.Name)
+		f.emit("\t}")
+	}
 	if c.ownCoerce() { // an object's coerce (bindata's primitives answer it through method_missing), as MRI's
 		c.noteDyn("coerce")
 		c.noteRespond("coerce") // method_missing asks respond_to?(:coerce) of what it delegates to

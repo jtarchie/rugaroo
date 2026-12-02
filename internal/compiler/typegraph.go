@@ -1418,6 +1418,9 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 	if t, ok := g.numericMix(rc, n.Name, args); ok {
 		return t
 	}
+	if t, ok := g.userCoerce(m, n, rc, args); ok {
+		return t
+	}
 	if slices.ContainsFunc(e.M.Params, func(p Param) bool { return p.Pending != "" }) { // a core method typed from use (Observable#add_observer)
 		g.preludePending[e.M] = true
 		g.flowArgs(e.M, positionalFor(e.M, n, args), false)
@@ -3340,6 +3343,36 @@ func (g *typeGraph) noteWhy(inf *inference, k pendingKey) {
 }
 
 var mixedArith = map[string]bool{"+": true, "-": true, "*": true, "/": true, "%": true, "**": true, "modulo": true, "fdiv": true, "div": true}
+
+// userCoerce is the compiler's userCoerce (decision 545): a number's operator given an object whose user class defines
+// coerce calls it with the number, so its parameter is typed from this call, and the operator runs on the pair.
+func (g *typeGraph) userCoerce(m *Method, n *parser.CallNode, rc TClass, args []Type) (Type, bool) {
+	if numLevel(rc.C) < 0 || len(args) != 1 || args[0] == nil || n.Block != nil || !coerceOp(n.Name, true) {
+		return nil, false
+	}
+	ac, ok := stripOpt(args[0]).(TClass)
+	if !ok || ac.C.IsModule || numLevel(ac.C) >= 0 {
+		return nil, false
+	}
+	ce := ac.C.lookup("coerce")
+	if ce == nil || ce.M.File == nil || ce.M.File.isPrelude() || ce.M.Kind != kindDef || ce.M.Node == nil {
+		return nil, false
+	}
+	g.flowArgs(ce.M, []Type{rc}, false)
+	var pt Type
+	if !ce.M.inferRet && ce.M.Ret != nil {
+		pt = ce.M.Ret
+	} else {
+		pt = g.read(retSlot(ce.M))
+	}
+	if tt, ok := pt.(TTuple); ok && len(tt.Elems) == 2 {
+		return g.callOn0(m, n, tt.Elems[0], []Type{tt.Elems[1]}), true
+	}
+	if at, ok := pt.(TClass); ok && at.C.RubyName == "Array" && len(at.Args) == 1 && numLevel(classOf(at.Args[0])) >= 0 {
+		return g.callOn0(m, n, at.Args[0], []Type{at.Args[0]}), true
+	}
+	return TAny{}, true
+}
 
 // numericMix is the compiler's numericMix: Integer and Float operands give a Float (div an Integer), an Integer or Float
 // with a union of them gives that union.

@@ -2754,4 +2754,49 @@ module NumberTests
       assert_raises(ZeroDivisionError) { Rational("1/0") }
     end
   end
+
+  # An object defining coerce takes part in a number's operators (decision 545).
+  class CoerceTen
+    def coerce(other) = [other, 10]
+  end
+
+  class CoerceNone; end
+
+  class NumberCoerceTest < Minitest::Test
+    def test_typed
+      assert_equal 2, 3 & CoerceTen.new
+      assert_equal 11, 3 | CoerceTen.new
+      assert_equal 9, 3 ^ CoerceTen.new
+      assert_equal 13, 3 + CoerceTen.new
+      assert_equal 30, 3 * CoerceTen.new
+      assert_equal true, 3 < CoerceTen.new
+      assert_equal 1, 3.ceildiv(CoerceTen.new)
+    end
+
+    def test_untyped_argument
+      x = CoerceTen.new #: untyped
+      assert_equal 2, 3 & x
+      assert_equal 13, 3 + x
+    end
+
+    def test_untyped_both
+      x = CoerceTen.new #: untyped
+      y = 3 #: untyped
+      assert_equal 2, y & x
+      assert_equal 11, y | x
+      assert_equal 13, y + x
+    end
+
+    def test_refused
+      x = CoerceNone.new #: untyped
+      y = Rational(1) #: untyped
+      r = []
+      [-> { 3 & x }, -> { 3 + x }, -> { 3 & y }].each do |l|
+        l.call
+      rescue TypeError
+        r << "TypeError"
+      end
+      assert_equal %w[TypeError TypeError TypeError], r
+    end
+  end
 end
