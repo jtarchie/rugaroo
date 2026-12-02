@@ -567,8 +567,8 @@ func rbSplatElem[E comparable](a *Array[E], i int) E {
 	return z
 }
 
-// rbSplatArity raises MRI's ArgumentError when a splat leaves n arguments outside min..max.
-func rbSplatArity(n, lo, hi int) {
+// rbSplatArity raises MRI's ArgumentError when a splat leaves n arguments outside min..max; kws is MRI's required-keyword suffix.
+func rbSplatArity(n, lo, hi int, kws string) {
 	if n >= lo && n <= hi {
 		return
 	}
@@ -576,7 +576,7 @@ func rbSplatArity(n, lo, hi int) {
 	if hi != lo {
 		want += ".." + strconv.Itoa(hi)
 	}
-	panic(NewArgumentError(Ref(String(fmt.Sprintf("wrong number of arguments (given %d, expected %s)", n, want)))))
+	panic(NewArgumentError(Ref(String(fmt.Sprintf("wrong number of arguments (given %d, expected %s%s)", n, want, kws)))))
 }
 
 // rbRubyPlatform is RUBY_PLATFORM: MRI's names for Go's GOARCH and GOOS, without the OS version MRI appends.

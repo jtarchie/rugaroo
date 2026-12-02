@@ -213,9 +213,9 @@ func (f *fctx) splatOverRest(m *Method, args []parser.Node) []parser.Node {
 }
 
 // splatArgs is `f(a, *xs)` into positional parameters (decision 184): xs's length is known only at run time, so the
-// arity is checked there (MRI's ArgumentError); it answers xs's temp, the splat's index and its element type, or "".
+// arity is checked there (MRI's ArgumentError); keyword arguments were split off and are passed separately; it answers xs's temp, the splat's index and its element type, or "".
 func (f *fctx) splatArgs(m *Method, args []parser.Node, skip bool, npos int) (string, int, Type) {
-	if skip || len(args) == 0 || m.postCount() != 0 || m.hasKeywords() && !f.lenient() { // gem code: keywords were split off already
+	if skip || len(args) == 0 || m.postCount() != 0 {
 		return "", -1, nil
 	}
 	sp, ok := args[len(args)-1].(*parser.SplatNode)
@@ -238,7 +238,19 @@ func (f *fctx) splatArgs(m *Method, args []parser.Node, skip bool, npos int) (st
 	}
 	at, tmp := len(args)-1, f.newTmp()
 	f.emit("%s := %s", tmp, code)
-	f.emit("rbSplatArity(%d+len(%s.s), %d, %d)", at, tmp, requiredArgs(m), npos)
+	var req []string
+	for _, p := range m.Params {
+		if p.Keyword && !p.KwRest && p.Default == nil {
+			req = append(req, p.Name)
+		}
+	}
+	kws := ""
+	if len(req) == 1 {
+		kws = "; required keyword: " + req[0]
+	} else if len(req) > 1 {
+		kws = "; required keywords: " + strings.Join(req, ", ")
+	}
+	f.emit("rbSplatArity(%d+len(%s.s), %d, %d, %s)", at, tmp, requiredArgs(m), npos, strconv.Quote(kws))
 	return tmp, at, elem
 }
 
@@ -1088,7 +1100,7 @@ func (f *fctx) emptySplat(args []parser.Node) bool {
 		return false
 	}
 	a := f.genExpr(sp.Expression, nil)
-	f.emit("rbSplatArity(len(rbAs[*Array[any]](%s, \"Array\").s), 0, 0)", f.coerce(sp, a, TAny{}))
+	f.emit("rbSplatArity(len(rbAs[*Array[any]](%s, \"Array\").s), 0, 0, \"\")", f.coerce(sp, a, TAny{}))
 	return true
 }
 
