@@ -473,6 +473,26 @@ module MethodTests
       assert_equal [[:opt, :a], [:rest, :b], [:opt, :c]], proc { |a, *b, c| }.parameters
     end
   end
+
+  # decision 546: a proc literal's call splats a lone Array across its parameters
+  class ProcCallSplatTest < Minitest::Test
+    def test_proc_call_splats_a_lone_array
+      pr = proc { |a, *d| [a, d] }
+      assert_equal [nil, []], pr.call([])
+      assert_equal [1, [2]], pr.call([1, 2])
+      maybe = proc { |a, *d| [a, d] }
+      maybe = nil if ARGV.size > 99
+      assert_equal [nil, []], maybe.call([])
+      assert_equal [1, 2], proc { |a, b| [a, b] }.call([1, 2])
+      assert_equal [[1, 2]], proc { |*r| r }.call([1, 2])
+      assert_equal [1, 2], proc { |a| a }.call([1, 2])
+      assert_equal [[1, 2], []], ->(a, *d) { [a, d] }.call([1, 2])
+      assert_equal [5, []], proc { |a, *d| [a, d] }.call(5)
+      h = {} #: Hash[Symbol, untyped]
+      h[:k] = [7, 8, 9]
+      assert_equal [7, [8, 9]], proc { |a, *d| [a, d] }.call(h[:k])
+    end
+  end
 end
 
 module MethodTests

@@ -28,6 +28,9 @@ func (f *fctx) genLambda(n, block, params parser.Node, expected Type) expr {
 		sig.Params, src = f.lambdaParams(n, names, block) // from its calls (decision 146)
 		sig.Rest = names.hasRest()
 	}
+	if src != "" && procSplats(n, f.paramsNode(params)) {
+		f.c.noteProcSplat(src)
+	}
 	env := map[string]Type{}
 	saved := f.lambdaClosure
 	f.lambdaClosure = f.closures + 1
@@ -47,6 +50,80 @@ func (f *fctx) genLambda(n, block, params parser.Node, expected Type) expr {
 	return expr{code: "Ref(" + code + ")", typ: ft}
 }
 
+// paramsNode is a literal's parameter list node, nil when it has none.
+func (f *fctx) paramsNode(params parser.Node) *parser.ParametersNode {
+	if bp, ok := params.(*parser.BlockParametersNode); ok {
+		return bp.Parameters
+	}
+	return nil
+}
+
+// procSplats reports a `proc { }` or `Proc.new { }` literal that takes a leading name and either a second name or a
+// `*rest`: called with one Array it binds the elements across its parameters, as MRI's proc does; a lambda, a lone
+// `|a|` and a lone `|*r|` do not (decision 546).
+func procSplats(n parser.Node, ps *parser.ParametersNode) bool {
+	if ps == nil || !isProcCall(n) {
+		return false
+	}
+	if len(ps.Optionals) > 0 || len(ps.Posts) > 0 || len(ps.Keywords) > 0 || ps.KeywordRest != nil || ps.Block != nil {
+		return false
+	}
+	for _, r := range ps.Requireds {
+		if _, ok := r.(*parser.RequiredParameterNode); !ok {
+			return false
+		}
+	}
+	return len(ps.Requireds) >= 2 || len(ps.Requireds) == 1 && ps.Rest != nil
+}
+
+// isProcCall is a `proc { }` or `Proc.new { }` call (not a lambda).
+func isProcCall(n parser.Node) bool {
+	c, ok := n.(*parser.CallNode)
+	if !ok {
+		return false
+	}
+	return c.Name == "proc" && c.Receiver == nil || c.Name == "new" && isTopConst(c.Receiver, "Proc")
+}
+
+// splatsLoneArg reports a one-argument call of a literal that splits a lone Array (procSplats).
+func (f *fctx) splatsLoneArg(t TFunc, args []parser.Node) bool {
+	if len(args) != 1 || t.Src == "" || t.Self != nil || isSplat(args[0]) {
+		return false
+	}
+	return f.c.procSplat[t.Src] || f.c.procSplat[f.c.procSrc(t.Src)]
+}
+
+// noteProcSplat records a literal that splats a lone Array argument (procSplats).
+func (c *Compiler) noteProcSplat(src lambdaSrc) {
+	if c.procSplat == nil {
+		c.procSplat = map[lambdaSrc]bool{}
+	}
+	c.procSplat[src] = true
+}
+
+// procSplatInvoke is `pr.call(x)` of a splatting literal: x's elements bind its parameters (an untyped value: the
+// graph typed every slot untyped), a non-Array x the first alone, the rest nil (decision 546).
+func (f *fctx) procSplatInvoke(recv expr, t TFunc, a parser.Node) expr {
+	lead := len(t.Params)
+	if t.Rest {
+		lead--
+	}
+	e := f.genExpr(a, nil)
+	ary := f.newTmp()
+	f.emit("%s := rbToAry(%s)", ary, f.coerce(a, e, TAny{}))
+	codes := make([]string, 0, len(t.Params))
+	for i := range lead {
+		f.noteUse(Param{Pending: t.Src.arg(i)}, a, TAny{})
+		el := flatOpt(expr{code: fmt.Sprintf("rbSplatAt(%s, %d)", ary, i), typ: TOpt{Elem: TAny{}}})
+		codes = append(codes, f.coerce(a, el, t.Params[i]))
+	}
+	if t.Rest {
+		f.noteUse(Param{Pending: t.Src.arg(lead)}, a, TAny{})
+		codes = append(codes, fmt.Sprintf("rbMidSplat(%s, %d, 0).s...", ary, lead))
+	}
+	return expr{code: derefCode(recv.code) + "(" + strings.Join(codes, ", ") + ")", typ: t.Ret}
+}
+
 // noteProcMinArity records that a Proc of ft's Go type may be called with as few as n arguments: a dynamic call checks the
 // fewest any such lambda takes.
 func (c *Compiler) noteProcMinArity(ft TFunc, n int) {
@@ -62,8 +139,7 @@ func (c *Compiler) noteProcMinArity(ft TFunc, n int) {
 // isProcLiteral is `proc { }` or `Proc.new { }` for an untyped `^(*untyped)` Proc: a proc, not a lambda, takes any count,
 // binding its names from the rest as a block's (decision 364).
 func isProcLiteral(n parser.Node, ft TFunc) bool {
-	c, ok := n.(*parser.CallNode)
-	return ok && untypedRest(ft.Params, ft.Rest) && (c.Name == "proc" && c.Receiver == nil || c.Name == "new" && isTopConst(c.Receiver, "Proc"))
+	return untypedRest(ft.Params, ft.Rest) && isProcCall(n)
 }
 
 // selfProcArg passes `&p` straight on when p is a Proc whose self is rebound and the block wanted rebinds the same
@@ -383,6 +459,9 @@ func (f *fctx) procParameters(recv expr, t TFunc) expr {
 func (f *fctx) procInvoke(n parser.Node, recv expr, t TFunc, args []parser.Node) expr {
 	if f.lenient() && !t.Rest && t.Self == nil && (len(args) != len(t.Params) || slices.ContainsFunc(args, isSplat)) {
 		return f.procInvokeLoose(recv, t, args)
+	}
+	if f.splatsLoneArg(t, args) {
+		return f.procSplatInvoke(recv, t, args[0])
 	}
 	last := len(t.Params) - 1
 	if t.Rest && isAny(t.Params[last]) && t.Self == nil && len(args) > last && slices.ContainsFunc(args[last:], isSplat) {

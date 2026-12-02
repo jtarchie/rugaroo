@@ -2999,6 +2999,9 @@ func (g *typeGraph) lambda(m *Method, n parser.Node, params *parser.ParametersNo
 			g.flow(localSlot(m, rp.Name), t)
 		}
 	}
+	if procSplats(n, params) {
+		g.c.noteProcSplat(src)
+	}
 	g.lambdas[src] = max(g.lambdas[src], np)
 	g.lamIn[src] = m
 	old, mark := g.nar, len(g.kills)
@@ -3010,6 +3013,25 @@ func (g *typeGraph) lambda(m *Method, n parser.Node, params *parser.ParametersNo
 	}
 	g.flow(g.lambdaRet(src), v)
 	return TFunc{Proc: true, Src: src, Ret: TAny{}} // Ret only so the type prints: the result is the slot's
+}
+
+// flowLambdaArgs flows a call's arguments into the literal's parameter slots; a splatting literal's lone argument is
+// split across its parameters, so every slot is untyped (decision 546).
+func (g *typeGraph) flowLambdaArgs(f TFunc, args []Type) {
+	if len(args) == 1 && (g.c.procSplat[f.Src] || g.c.procSplat[g.lamRoot(f.Src)]) {
+		for i := range g.lambdas[f.Src] {
+			g.flow(g.lambdaArg(f.Src, i), TAny{})
+		}
+		return
+	}
+	for i, a := range args {
+		if a == nil && g.resolved {
+			a = TAny{}
+		}
+		if a != nil && (g.resolved || !holdsUnknown(a)) {
+			g.flow(g.lambdaArg(f.Src, i), eraseUnknown(a))
+		}
+	}
 }
 
 // callLambda is `f.call(args)`, `f.(args)`, `f[args]` on a lambda the graph saw written.
@@ -3040,14 +3062,7 @@ func (g *typeGraph) callLambda(f TFunc, name string, args []Type, splat bool) (T
 		}
 		return t, true
 	}
-	for i, a := range args {
-		if a == nil && g.resolved {
-			a = TAny{}
-		}
-		if a != nil && (g.resolved || !holdsUnknown(a)) {
-			g.flow(g.lambdaArg(f.Src, i), eraseUnknown(a))
-		}
-	}
+	g.flowLambdaArgs(f, args)
 	if f.Src.storedBlock() { // a stored block: as many parameters as its calls pass
 		g.lambdas[f.Src] = max(g.lambdas[f.Src], len(args))
 	}
