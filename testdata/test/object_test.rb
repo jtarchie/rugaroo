@@ -7319,3 +7319,48 @@ module ObjectTests
     end
   end
 end
+
+# `**opts` into a method without keyword parameters: an empty Hash passes nothing, else one positional Hash (decision 548).
+module ObjectTests
+  class KwSplatIntoPositionalTest < Minitest::Test
+    class KwSplatError < StandardError
+      def initialize(**opts)
+        super(**opts)
+      end
+    end
+
+    class KwSplatMsgError < StandardError
+      def initialize(msg = "default", **opts)
+        super(msg, **opts)
+      end
+    end
+
+    class KwSplatZsuperError < StandardError
+      def initialize(**opts)
+        super
+      end
+    end
+
+    #: (?untyped) -> untyped
+    def opt_positional(msg = "d") = msg
+
+    #: (**untyped) -> untyped
+    def kw_into_opt(**o) = opt_positional(**o)
+
+    #: [K, V] (Hash[K, V]) -> Array[K]
+    def kw_generic_keys(h) = h.keys
+
+    #: (**Integer) -> Array[Symbol]
+    def kw_into_generic(**o) = kw_generic_keys(**o)
+
+    def test_kwsplat_into_positional_only
+      assert_equal "ObjectTests::KwSplatIntoPositionalTest::KwSplatError", KwSplatError.new.message
+      assert_equal "default", KwSplatMsgError.new.message
+      assert_equal "boom", KwSplatMsgError.new("boom").message
+      assert_equal "ObjectTests::KwSplatIntoPositionalTest::KwSplatZsuperError", KwSplatZsuperError.new.message
+      assert_equal "d", kw_into_opt
+      assert_equal({ a: 1 }, kw_into_opt(a: 1))
+      assert_equal [:a, :b], kw_into_generic(a: 1, b: 2)
+    end
+  end
+end
