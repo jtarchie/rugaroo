@@ -39,3 +39,8 @@ puts
 print "x", "y", "\n"
 print
 puts "end"
+@arr_cls = Array
+@arr_hcls = Hash
+p @arr_cls.new(2)
+p @arr_hcls[[[1, 2]]]
+p @arr_cls[1, 2]
