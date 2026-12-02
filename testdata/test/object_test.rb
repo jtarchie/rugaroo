@@ -6533,13 +6533,13 @@ module ObjectTests
     end
 
     def test_module_name_arguments
-      got = [-> { Object.method_defined?(1) }, -> { Object.public_method_defined?(nil) }, -> { Object.private_method_defined?(false) }].map do |l|
+      got = [-> { Object.method_defined?(1) }, -> { Object.public_method_defined?(nil) }, -> { Object.private_method_defined?(false) }, -> { Object.protected_method_defined?(1) }].map do |l|
         l.call
         "none"
       rescue TypeError => e
         e.message
       end
-      assert_equal ["1 is not a symbol nor a string", "nil is not a symbol nor a string", "false is not a symbol nor a string"], got
+      assert_equal ["1 is not a symbol nor a string", "nil is not a symbol nor a string", "false is not a symbol nor a string", "1 is not a symbol nor a string"], got
       msg = begin; Module.new.const_set("lower", 1); rescue NameError => e; e.message; end
       assert_equal ["wrong constant name lower", 2], [msg, Module.new.const_set(:Abc, 2)]
     end
@@ -6813,6 +6813,15 @@ module ObjectTests
     def prot = 2
   end
 
+  class ObjProtectedBase
+    def hid = 1
+    def kept = 2
+  end
+
+  class ObjProtectedSub < ObjProtectedBase
+    protected def hid = 3
+  end
+
   # `a_1` and `a1` camel-cased to one Go method name (#109); ı and ſ upper-cased onto i and s.
   class ObjDigitNames
     #: () -> Integer
@@ -6865,6 +6874,15 @@ module ObjectTests
     def test_protected_instance_methods
       assert_equal [:prot], ObjProtectedMod.protected_instance_methods
       assert_equal [:pub], ObjProtectedMod.public_instance_methods
+      assert_equal [true, false, true], [ObjProtectedMod.method_defined?(:prot),
+                                         ObjProtectedMod.public_method_defined?(:prot),
+                                         ObjProtectedMod.protected_method_defined?("prot")]
+      assert_equal false, ObjProtectedMod.protected_method_defined?(:pub)
+      assert_equal [:prot, :pub], ObjProtectedMod.instance_methods(false).sort
+      # a protected redefinition hides the superclass's public method
+      assert_equal [false, true, true], [ObjProtectedSub.public_method_defined?(:hid),
+                                         ObjProtectedSub.protected_method_defined?(:hid), ObjProtectedSub.method_defined?(:hid)]
+      assert_equal [:hid, :kept], (ObjProtectedSub.instance_methods - Object.instance_methods).sort
     end
   end
 end
