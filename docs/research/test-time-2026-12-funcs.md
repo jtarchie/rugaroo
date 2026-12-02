@@ -108,3 +108,16 @@ Compiled generic copies (a text symbol whose name holds type arguments) absent f
 | testdata/test/string_test.rb | 36% / 31% | 13% / 9% | 69, 1 | 25, 0 |
 
 So emitting the dynamic-call protocol only for element types that reach an untyped value could remove at most 3-12% of compiled code, and less in practice (the linker's test is finer than a rule the generator could apply). Where an element type is dead outright, the whole type is: 23 of cuba's 46 Array element types have no method in the binary.
+
+## The dead code is ours, and off-the-shelf analyses do not find it
+
+Compiled code the linker drops, by bytes: 116_cuba_web 30% (methods and free functions we write 6.8%, generic copies 11.3%, wrappers Go generates 11.1%), object_test 31% (13.7%, 9.5%, 7.6%), string_test 41% (26.4%, 9.0%, 4.8%). By origin (the `//line` before each declaration), string_test's dead written code is prelude Ruby methods and the tables built from them (25.1% of all compiled code: `rbMLoadObjGen`, `rbResponds_byName`, `Encoding::Converter`, `Etc::Passwd`), object_test's 6.2% prelude, 4.5% the test's own classes (`_Ivars`, `_IvarSet`, `Op_idxSet`), 2.4% Go helpers.
+
+Two existing analyses, on string_test's generated Go (2,326 written functions dead at link):
+
+- `unused` (honnef.co/go/tools, run alone through golangci-lint): 111 findings, nearly all struct fields; object_test 45. 19 s and 72 s. A method that satisfies any interface counts as used.
+- `deadcode` (golang.org/x/tools/cmd/deadcode, RTA over SSA): 359 functions, 263 of them among the linker's 2,326 (0.6% of compiled code against 26.4%). 3 s. RTA keeps every exported method of a type converted to an interface, for reflection; our methods are exported and the program has no reflection.
+
+So the rule that finds this code is the linker's own: a method is live when reachable code calls it directly, or calls an interface method of its name and signature while its type is converted to an interface; exported methods are not roots. The pruner (decision 49) matches names unscoped, which keeps a callee for every same-named method anywhere.
+
+Go 1.28 (golang/go#56718, CL 856943, "avoid compiling duplicate generic instantiations") stops a package recompiling instantiations its imports already hold: the cost that made a shared prelude package unprofitable in October. Every method of a generic type per type argument (golang/go#70511) is called a separate root cause there and is not scheduled. Redo the package-split prototype on 1.28.
