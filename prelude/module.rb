@@ -39,15 +39,14 @@ class Module < Object
   }
 
   # Public instance methods from a generated table, without Object's and
-  # Kernel's (decision 77). instance_methods is the same: there is no
-  # protected.
+  # Kernel's (decision 77). instance_methods adds the protected ones, as MRI.
   #: (?bool) -> Array[Symbol]
   def public_instance_methods(inherit = true) = %x{
     return rbMethodNames(rbDescOf(self).descMethods, bool(inherit))
   }
 
   #: (?bool) -> Array[Symbol]
-  def instance_methods(inherit = true) = public_instance_methods(inherit)
+  def instance_methods(inherit = true) = public_instance_methods(inherit) + protected_instance_methods(inherit)
 
   # Protected instance methods, from their own generated table (decision 331).
   #: (?bool) -> Array[Symbol]
@@ -71,6 +70,9 @@ class Module < Object
   # public_methods(false) is the singleton methods; with true MRI adds Module's and Object's, which this leaves out (ponytail).
   #: (?bool) -> Array[Symbol]
   def public_methods(all = true) = singleton_methods(all)
+
+  #: (untyped, ?bool) -> bool
+  def protected_method_defined?(name, inherit = true) = protected_instance_methods(inherit).include?(__method_sym(name))
 
   #: (untyped, ?bool) -> bool
   def private_method_defined?(name, inherit = true) = private_instance_methods(inherit).include?(__method_sym(name))
@@ -141,7 +143,7 @@ class Module < Object
   def public_method_defined?(name, inherit = true) = public_instance_methods(inherit).include?(__method_sym(name))
 
   #: (untyped, ?bool) -> bool
-  def method_defined?(name, inherit = true) = public_method_defined?(name, inherit)
+  def method_defined?(name, inherit = true) = public_method_defined?(name, inherit) || protected_method_defined?(name, inherit)
 
   # Every constant of the closed world is defined already: none waits on an autoload (decision 324).
   #: (untyped, ?bool) -> String?
