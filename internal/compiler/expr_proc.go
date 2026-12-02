@@ -557,3 +557,55 @@ func (f *fctx) isLocalRead(n parser.Node) bool {
 	_, ok := n.(*parser.LocalVariableReadNode)
 	return ok
 }
+
+// procFromBlockArg is `proc(&p)` and `Proc.new(&p)` (decision 47): a Proc is already a lambda-like *func, so the
+// result is p itself; of a Proc? it is `p || raise ArgumentError`, and of nil it raises, as MRI does.
+func (f *fctx) procFromBlockArg(n *parser.CallNode, ba *parser.BlockArgumentNode, expected Type) (expr, bool) {
+	if ba.Expression == nil {
+		return expr{}, false
+	}
+	pt := f.probeType(ba.Expression, nil)
+	if ft, ok := pt.(TFunc); ok && ft.Proc {
+		return f.genExpr(ba.Expression, expected), true
+	}
+	o, isOpt := pt.(TOpt)
+	if isOpt {
+		if ft, ok := o.Elem.(TFunc); !ok || !ft.Proc {
+			return expr{}, false
+		}
+	} else if !isNil(pt) {
+		return expr{}, false
+	}
+	loc := n.Location
+	raise := &parser.CallNode{Location: loc, Name: "raise", Arguments: &parser.ArgumentsNode{Location: loc, Arguments: []parser.Node{
+		&parser.ConstantReadNode{Location: loc, Name: "ArgumentError"},
+		&parser.StringNode{Location: loc, Unescaped: parser.RubyString{Value: "tried to create Proc object without a block"}},
+	}}}
+	if !isOpt {
+		return f.genExpr(raise, expected), true
+	}
+	src := ba.Expression
+	if !f.isLocalRead(src) { // read once, as MRI converts `&expr` once
+		tmp := f.newTmp()
+		e := f.genExpr(src, nil)
+		f.emit("%s := %s", tmp, e.code)
+		f.emit("_ = %s", tmp)
+		src = &exprNode{Node: src, e: expr{code: tmp, typ: e.typ}}
+	}
+	or := f.c.rewrite(n, func() parser.Node { return &parser.OrNode{Location: loc, Left: src, Right: raise} })
+	return f.genExpr(or, expected), true
+}
+
+// procBlockArgCall is `proc(&p)`; a refused one reports what proc takes.
+func (f *fctx) procBlockArgCall(n *parser.CallNode, expected Type) (expr, bool) {
+	if n.Name != "proc" {
+		return expr{}, false
+	}
+	if ba, ok := n.Block.(*parser.BlockArgumentNode); ok && n.Arguments == nil {
+		if e, ok := f.procFromBlockArg(n, ba, expected); ok {
+			return e, true
+		}
+	}
+	f.errorf(n, "proc needs a literal block or a Proc")
+	return expr{}, false
+}

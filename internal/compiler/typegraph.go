@@ -1224,6 +1224,9 @@ func (g *typeGraph) call0(m *Method, n *parser.CallNode) Type {
 		}
 		return g.lambda(m, n, params, b.Body)
 	}
+	if ft, ok := g.procOfBlockArg(m, n); ok {
+		return ft
+	}
 	if r, ok := n.Receiver.(*parser.LocalVariableReadNode); ok && r.Name == blockName(m) && (n.Name == "call" || n.Name == "()" || n.Name == "[]" || n.Name == "yield") {
 		g.callOwnBlock(m, callArgs(n))
 		g.last = "a block's value"
@@ -3894,4 +3897,22 @@ func narrowerThan(p, a Type) bool {
 		}
 	}
 	return false
+}
+
+// isProcMaker is a receiverless or `Kernel.` `proc`, or `Proc.new` (codegen's genKernelCall and genSpecialClassCall).
+func (g *typeGraph) isProcMaker(n *parser.CallNode) bool {
+	if n.Receiver == nil || isTopConst(n.Receiver, "Kernel") {
+		return n.Name == "proc"
+	}
+	return isTopConst(n.Receiver, "Proc") && n.Name == "new"
+}
+
+// procOfBlockArg is `proc(&p)` / `Proc.new(&p)` of a Proc: p's own type (decision 47).
+func (g *typeGraph) procOfBlockArg(m *Method, n *parser.CallNode) (Type, bool) {
+	ba, ok := n.Block.(*parser.BlockArgumentNode)
+	if !ok || ba.Expression == nil || len(callArgs(n)) != 0 || !g.isProcMaker(n) {
+		return nil, false
+	}
+	ft, ok := stripOpt(g.eval(m, ba.Expression)).(TFunc)
+	return ft, ok && ft.Proc
 }

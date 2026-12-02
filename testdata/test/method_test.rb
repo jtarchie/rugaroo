@@ -569,3 +569,48 @@ module MethodTests
     end
   end
 end
+
+module MethodTests
+  class ProcFromBlockArgTest < Minitest::Test
+    def test_proc_of_lambda_is_the_lambda
+      l = ->(x, y) { [x, y] }
+      pr = proc(&l)
+      assert pr.lambda?
+      assert pr.equal?(l)
+      assert_equal [1, 2], pr.call(1, 2)
+    end
+
+    def test_proc_of_optional_lambda
+      plus = ->(x, y) { x + y }
+      plus = nil if ARGV.size > 99
+      pr = proc(&plus)
+      assert pr.lambda?
+      assert_equal 3, pr.call(1, 2)
+    end
+
+    def test_proc_new_of_lambda
+      l = ->(x) { x * 2 }
+      pr = Proc.new(&l)
+      assert pr.lambda?
+      assert_equal 4, pr.call(2)
+    end
+
+    def test_kernel_proc_of_lambda
+      join = ->(a, b) { "#{a}#{b}" }
+      pr = Kernel.proc(&join)
+      assert_equal "xy", pr.call("x", "y")
+    end
+
+    def test_proc_of_nil_raises
+      none = ->(x) { x }
+      none = nil if ARGV.size < 99
+      raised = begin
+        proc(&none)
+        nil
+      rescue ArgumentError => e
+        e.class
+      end
+      assert_equal ArgumentError, raised
+    end
+  end
+end
