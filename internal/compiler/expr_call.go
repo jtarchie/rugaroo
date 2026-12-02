@@ -208,7 +208,7 @@ func (f *fctx) genCall0(n *parser.CallNode, expected Type) expr {
 	if cls := f.c.anonClasses[n]; cls != nil {
 		return f.genAnonClass(n, cls, expected)
 	}
-	if cls := f.classRef(n.Receiver); cls != nil {
+	if cls := f.classRef(classMakerRecv(n)); cls != nil {
 		if err, bad := f.c.badClasses[cls]; bad {
 			panic(err)
 		}
@@ -689,6 +689,7 @@ func (f *fctx) dispatch(n parser.Node, recv expr, name string, args []parser.Nod
 	case TVoid: // a void call's value is nil, as in Ruby: run it, then call on nil (`log(x).nil?`)
 		return f.universalCall(n, f.voidAsNil(recv), name, args, block)
 	}
+	f.classMakerHint(n, recv, name)
 	f.errorf(n, "undefined method %s for %s", name, recv.typ)
 	return expr{}
 }
@@ -774,6 +775,7 @@ func (f *fctx) undefinedCall(n parser.Node, t TClass, recv expr, name string, ar
 	if f.partlyLoaded(t.C, block) { // a gem class whose methods are not all in the closed world (Cask::Cask when the traced run never loaded cask/cask.rb): found, or not, at run time
 		return f.genDynCall(n, recv, name, args)
 	}
+	f.classMakerHint(n, recv, name)
 	f.errorf(n, "undefined method %s for %s", name, recv.typ)
 	return expr{}
 }
@@ -1201,4 +1203,27 @@ func atConstraint(code, fn, cons string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// classMakerRecv is the receiver genCall0 resolves as a class: for new/define,
+// the constant a literal receiver names (decision NNN), else the receiver itself.
+func classMakerRecv(n *parser.CallNode) parser.Node {
+	if n.Name == "new" || n.Name == "define" {
+		if r := classLiteralRecv(n.Receiver); r != nil {
+			return r
+		}
+	}
+	return n.Receiver
+}
+
+// classMakerHint explains Struct.new/Data.define/Class.new/Module.new on a receiver that is not the constant (decision NNN).
+func (f *fctx) classMakerHint(n parser.Node, recv expr, name string) {
+	t, ok := recv.typ.(TClass)
+	if !ok || t.C == nil || t.C.metaOf == nil || (name != "new" && name != "define") {
+		return
+	}
+	switch t.C.metaOf.RubyName {
+	case "Data", "Struct", "Class", "Module":
+		f.errorf(n, "%s.%s makes a class at compile time and needs the class constant (or a literal Array element) as its receiver (decision NNN)", t.C.metaOf.RubyName, name)
+	}
 }

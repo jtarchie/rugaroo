@@ -242,4 +242,13 @@ module ProcessTests
       end
     end
   end
+
+  # Process::WNOHANG/WUNTRACED exist with MRI's values; a class value read from an Array reaches the constant table (#211).
+  class WaitFlagsTest < Minitest::Test
+    def test_wait_flag_constants
+      assert_equal [1, 2], [Process::WNOHANG, Process::WUNTRACED]
+      assert Process.const_defined?(:WNOHANG)
+      assert [Process, 1][0].const_defined?(:WNOHANG)
+    end
+  end
 end

@@ -42,15 +42,56 @@ type valueSpec struct {
 	kwInit  bool // Struct.new(..., keyword_init: true): new takes keywords only
 }
 
+// classLiteralRecv is the class constant a receiver names without running
+// code: the constant, a parenthesised one, or a literal Array's element at a
+// literal index when every element is a constant or a literal (decision NNN).
+func classLiteralRecv(n parser.Node) *parser.ConstantReadNode {
+	switch x := n.(type) {
+	case *parser.ConstantReadNode:
+		return x
+	case *parser.ParenthesesNode:
+		if st, ok := x.Body.(*parser.StatementsNode); ok && len(st.Body) == 1 {
+			return classLiteralRecv(st.Body[0])
+		}
+	case *parser.CallNode:
+		arr, ok := x.Receiver.(*parser.ArrayNode)
+		args := callArgs(x)
+		if x.Name != "[]" || !ok || len(args) != 1 || x.Block != nil {
+			return nil
+		}
+		idx, ok := args[0].(*parser.IntegerNode)
+		if !ok {
+			return nil
+		}
+		for _, e := range arr.Elements {
+			switch e.(type) {
+			case *parser.ConstantReadNode, *parser.IntegerNode, *parser.FloatNode, *parser.StringNode,
+				*parser.SymbolNode, *parser.NilNode, *parser.TrueNode, *parser.FalseNode:
+			default:
+				return nil
+			}
+		}
+		i := int(idx.Value)
+		if i < 0 {
+			i += len(arr.Elements)
+		}
+		if i < 0 || i >= len(arr.Elements) {
+			return nil
+		}
+		return classLiteralRecv(arr.Elements[i])
+	}
+	return nil
+}
+
 // valueClass recognizes `Struct.new(...)` and `Data.define(...)`.
 func valueClass(n parser.Node) (*parser.CallNode, valueKind) {
 	call, ok := n.(*parser.CallNode)
 	if !ok {
 		return nil, valueStruct
 	}
-	r, ok := call.Receiver.(*parser.ConstantReadNode)
+	r := classLiteralRecv(call.Receiver)
 	switch {
-	case !ok:
+	case r == nil:
 	case r.Name == "Struct" && call.Name == "new":
 		return call, valueStruct
 	case r.Name == "Data" && call.Name == "define":

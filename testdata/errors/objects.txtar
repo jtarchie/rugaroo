@@ -1414,3 +1414,7 @@ class DataSuperChild < DataSuperPoint
 end
 
 p DataSuperChild.new(x: 1)
+-- class_maker_local.rb --
+# error: decision NNN
+y = Data
+y.define(:a)
