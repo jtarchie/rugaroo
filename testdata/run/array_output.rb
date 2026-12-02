@@ -44,3 +44,5 @@ puts "end"
 p @arr_cls.new(2)
 p @arr_hcls[[[1, 2]]]
 p @arr_cls[1, 2]
+rindex_a = [3, 1, 4]
+p (rindex_b = rindex_a; rindex_b = nil if ARGV.size > 99; rindex_b).rindex
