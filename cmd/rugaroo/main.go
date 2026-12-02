@@ -397,6 +397,9 @@ func buildModule(ctx context.Context, code []byte, warnings []string, err error,
 	cmd.WaitDelay = 10 * time.Second
 	// The user's go.work and GOFLAGS belong to their projects, not this module.
 	cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=")
+	if os.Getenv("GOGC") == "" { // half the Go compiler's CPU on a large generated program is its collector: at 400 a build takes 22-30% less CPU for about half again the memory (decision 240)
+		cmd.Env = append(cmd.Env, "GOGC=400")
+	}
 	cmd.Stdout, cmd.Stderr = diag, diag
 	if errors.Is(cmd.Err, exec.ErrNotFound) {
 		return dir, fmt.Errorf("rugaroo needs the %s command on PATH to build", tool)
