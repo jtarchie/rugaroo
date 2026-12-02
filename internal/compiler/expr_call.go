@@ -545,10 +545,7 @@ func (f *fctx) genSpecialClassCall(n *parser.CallNode, cls *Class, expected Type
 		f.errorf(n, "Proc.new needs a literal block or a Proc")
 	case n.Name == "new" && cls.universal && !cls.IsModule:
 		// a plain object, made to be unique: specs compare it by identity (#56)
-		if args := callArgs(n); len(args) > 0 {
-			f.errorf(n, "wrong number of arguments (given %d, expected 0)", len(args))
-		}
-		return expr{code: "&" + cls.Name + "{}", typ: TClass{C: cls}, ctor: true}, true
+		return f.plainObjectNew(n, cls, len(callArgs(n))), true
 	case n.Name == "new" && cls.isSubclassOf(f.c.classes["BasicSocket"]) && cls.lookup("initialize") == nil:
 		// a socket object is only made with its handle: BasicSocket/IPSocket/Socket.new would be a nil one (decision 135)
 		if cls.isSubclassOf(f.c.classes["Socket"]) {
@@ -1066,9 +1063,22 @@ func selfClassRecv(n parser.Node) bool {
 	return ok && r.Name == "class" && (r.Receiver == nil || isSelf(r.Receiver))
 }
 
+// plainObjectNew is Object.new / BasicObject.new: a unique plain object, an arity error for any argument (decision 144).
+func (f *fctx) plainObjectNew(n parser.Node, cls *Class, nargs int) expr {
+	if nargs > 0 {
+		f.errorf(n, "wrong number of arguments (given %d, expected 0)", nargs)
+	}
+	return expr{code: "&" + cls.Name + "{}", typ: TClass{C: cls}, ctor: true}
+}
+
 // classObjCall is a held class object's `new` of a Hash subclass (`klass.new` on a singleton(HashSubclass), as rack's
 // `@params_class.new`) or `allocate`.
 func (f *fctx) classObjCall(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) (expr, bool) {
+	if meta := f.metaOfType(recv.typ); name == "new" && meta != nil && meta.metaOf.universal && !meta.metaOf.IsModule && block == nil {
+		// singleton(Object|BasicObject) holds only that class (decision 144, #199)
+		f.emit("_ = %s", recv.code)
+		return f.plainObjectNew(n, meta.metaOf, len(args)), true
+	}
 	if meta := f.metaOfType(recv.typ); name == "new" && meta != nil && meta.metaOf.hashBase && len(meta.metaOf.Subclasses) == 0 && len(args) == 0 {
 		f.emit("_ = %s", recv.code)
 		return f.genNew(n, meta.metaOf, nil, nil, nil, block), true

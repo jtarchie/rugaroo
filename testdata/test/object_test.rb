@@ -4995,6 +4995,15 @@ module ObjectTests
       assert o.object_id != x.object_id
       assert BasicObject.new.equal?(BasicObject.new) == false
     end
+
+    def test_new_on_class_value
+      bo = [BasicObject, 1][0]
+      assert bo.new.__id__.is_a?(Integer)
+      assert bo.new.equal?(bo.new) == false
+      ob = [Object, 1][0]
+      assert_equal Object, ob.new.class
+      assert ob.new.equal?(ob.new) == false
+    end
   end
   # #56, decision 145: Class.new/Module.new literals are classes declared at compile time
   AnonBase = Class.new do

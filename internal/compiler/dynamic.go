@@ -461,6 +461,7 @@ func (c *Compiler) emitDynName(name string) {
 	if kernel != "" { // a bare Object (Object.new, main) has only Kernel's and Object's methods; so has a Proc, a Go func (decision 241)
 		c.w("\tif _, ok := recv.(*Object); ok || rbIsProc(recv) {\n\t\tself := recv\n%s\t}\n", kernel)
 	}
+	c.emitBasicObjectArm(name, kernel)
 	if hidden {
 		c.w("\tif r, ok := recv.(interface{ _Dyn%s(...any) any }); ok && how != rbCall {\n\t\treturn r._Dyn%s(args...)\n\t}\n", gn, gn)
 	}
@@ -506,4 +507,13 @@ func (c *Compiler) emitDynTail(name string) {
 	default:
 		c.w("\tpanic(rbNoMethod(%q, recv, how == rbVCall))\n}\n\n", name)
 	}
+}
+
+// emitBasicObjectArm is a dispatcher's arm for a bare BasicObject (BasicObject.new): it answers __id__, which the
+// dispatchers' class arms skip (#199).
+func (c *Compiler) emitBasicObjectArm(name, kernel string) {
+	if bo := c.classes["BasicObject"]; kernel == "" || name != "__id__" || bo.Methods[name] == nil {
+		return
+	}
+	c.w("\tif _, ok := recv.(*BasicObject); ok {\n\t\tself := recv\n%s\t}\n", kernel)
 }
