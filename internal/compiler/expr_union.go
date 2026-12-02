@@ -483,7 +483,7 @@ func (f *fctx) nilClassCall(n parser.Node, recv expr, name string, args []parser
 	// ponytail: =~'s argument is only evaluated when the receiver is non-nil; hoist it if a side-effecting pattern ever matters
 	tmp := f.newTmp()
 	f.emit("var %s %s", tmp, f.c.goType(t))
-	f.emit("if %s := %s; %s {", rt, recv.code, optNotNil(rt, recv.typ))
+	f.emit("if %s := %s; %s {", rt, headInit(recv.code), optNotNil(rt, recv.typ))
 	f.indent++
 	e := f.operandAgain(probe, once, call)
 	f.emit("%s = %s", tmp, f.coerce(n, e, t))

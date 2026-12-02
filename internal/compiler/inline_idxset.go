@@ -3,6 +3,7 @@ package compiler
 import (
 	"go/ast"
 	"go/token"
+	"strings"
 )
 
 // inlineIdxSet: Array#[]= costs Go's inliner over its budget (the slow path's generic call alone is ~70), so a statement `Array_Op_idxSet[T](a, i, v)` gets the in-bounds store at the site and calls it only otherwise (decision 387).
@@ -217,4 +218,12 @@ func doubled(lenS func() ast.Expr, s, t ast.Expr, pos token.Pos) ast.Expr {
 	mk := &ast.CallExpr{Fun: &ast.Ident{NamePos: pos, Name: "make"}, Lparen: pos, Args: []ast.Expr{&ast.ArrayType{Lbrack: pos, Elt: t}, lenS()}, Rparen: pos}
 	app := &ast.CallExpr{Fun: &ast.Ident{NamePos: pos, Name: "append"}, Lparen: pos, Args: []ast.Expr{s, mk}, Ellipsis: pos, Rparen: pos}
 	return &ast.SliceExpr{X: app, Lbrack: pos, High: lenS(), Rbrack: pos}
+}
+
+// headInit is headSafe for generated code text: an if header's init expression that holds a composite literal is parenthesized, or Go reads the literal's `{` as the body (`[x, 1][0]&.m`).
+func headInit(code string) string {
+	if strings.Contains(code, "{") {
+		return "(" + code + ")"
+	}
+	return code
 }
