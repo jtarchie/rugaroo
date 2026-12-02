@@ -437,6 +437,40 @@ func rbArithNum[E comparable](b, e, by E, shown bool) *Enumerator_ArithmeticSequ
 	return &Enumerator_ArithmeticSequence[E]{b: b, e: e, by: by, numeric: true, insp: "(" + string(rbInspect(b)) + ".step(" + args + "))"}
 }
 
+// rbArithNumKw is the keyword form `n.step(limit, by: x, to: y)` without a block: no bound makes it endless;
+// by shows in inspect when `shown`, and a `to:` bound as `to: y`.
+func rbArithNumKw[E comparable](b E, limit, to rbOpt[E], by E, shown bool) *Enumerator_ArithmeticSequence[E] {
+	if by == *new(E) {
+		panic(NewArgumentError(Ref(String("step can't be 0"))))
+	}
+	if limit.ok && to.ok {
+		panic(NewArgumentError(Ref(String("to is given twice"))))
+	}
+	args := ""
+	add := func(s string) {
+		if args != "" {
+			args += ", "
+		}
+		args += s
+	}
+	e := limit
+	if limit.ok {
+		add(string(rbInspect(limit.v)))
+	}
+	if shown {
+		add("by: " + string(rbInspect(by)))
+	}
+	if to.ok {
+		e = to
+		add("to: " + string(rbInspect(to.v)))
+	}
+	a := &Enumerator_ArithmeticSequence[E]{b: b, by: by, numeric: true, endless: !e.ok, insp: "(" + string(rbInspect(b)) + ".step(" + args + "))"}
+	if e.ok {
+		a.e = e.v
+	}
+	return a
+}
+
 // rbArithSeq is the sequence's elements: Integers by addition, Floats as MRI's counted ruby_float_step.
 func rbArithSeq[E comparable](a *Enumerator_ArithmeticSequence[E]) func(func(E) bool) {
 	return func(yield func(E) bool) {

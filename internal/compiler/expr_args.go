@@ -644,6 +644,9 @@ func (f *fctx) overload(e *entry, recvT Type, args []parser.Node) *entry {
 	if r := f.literalOverload(m, owner, args); r != nil {
 		return r
 	}
+	if r := f.keywordOverload(m, owner, name, args); r != nil {
+		return r
+	}
 	if r := f.selfOverload(m, owner, name, recvT, args); r != nil {
 		return r
 	}
@@ -672,6 +675,21 @@ func (f *fctx) overload(e *entry, recvT Type, args []parser.Node) *entry {
 		return nil
 	}
 	return owner.lookup(name + strconv.Itoa(len(args)))
+}
+
+// keywordOverload is `__<name>_kw` (`__<name>_enum_kw` without a block) for a call ending in bare
+// `k: v` arguments to a method with no keyword parameters (`1.step(by: 3)`); a braced hash stays positional.
+func (f *fctx) keywordOverload(m *Method, owner *Class, name string, args []parser.Node) *entry {
+	if m.hasKeywords() || len(args) == 0 {
+		return nil
+	}
+	if _, ok := args[len(args)-1].(*parser.KeywordHashNode); !ok {
+		return nil
+	}
+	if f.curBlock == nil && m.Block != nil {
+		return owner.lookup(name + "enum_kw")
+	}
+	return owner.lookup(name + "kw")
 }
 
 // classOverload is `__<name>_<class>` for the first argument's class (secondArgOverload adds the second's).

@@ -407,6 +407,38 @@ class Integer < Object
   #: (Integer, ?Integer) -> Enumerator::ArithmeticSequence[Integer]
   def __step_enum(limit, by = 1) = %x{ return rbArithNum(self, limit, by, by != 1) }
 
+  # `n.step(by: 3, to: 10)`: the keyword form; no bound loops until the block breaks.
+  #: (?Integer?, ?by: Integer, ?to: Integer?) { (Integer) -> void } -> void
+  def __step_kw(limit = nil, by: 1, to: nil) = %x{
+    if by == 0 {
+      panic(NewArgumentError(Ref(String("step can't be 0"))))
+    }
+    if limit.ok && to.ok {
+      panic(NewArgumentError(Ref(String("to is given twice"))))
+    }
+    bound := limit
+    if !bound.ok {
+      bound = to
+    }
+    return func(yield func(Integer) bool) {
+      for i := self; !bound.ok || by > 0 && i <= bound.v || by < 0 && i >= bound.v; i += by {
+        if !yield(i) || by > 0 && i > math.MaxInt-by || by < 0 && i < math.MinInt-by {
+          return
+        }
+      }
+    }
+  }
+
+  # A given `by:` shows in inspect even when it is 1, as MRI's `(1.step(by: 1))`.
+  #: (?Integer?, ?by: Integer?, ?to: Integer?) -> Enumerator::ArithmeticSequence[Integer]
+  def __step_enum_kw(limit = nil, by: nil, to: nil) = %x{
+    step := Integer(1)
+    if by.ok {
+      step = by.v
+    }
+    return rbArithNumKw(self, limit, to, step, by.ok)
+  }
+
   #: () -> Enumerator[Integer]
   def __times_enum = %x{ return rbEnumOf(self.Times(), any(self), "times", rbSizeOf(max(self, 0)), nil) }
 
