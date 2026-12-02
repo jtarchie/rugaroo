@@ -121,3 +121,21 @@ Two existing analyses, on string_test's generated Go (2,326 written functions de
 So the rule that finds this code is the linker's own: a method is live when reachable code calls it directly, or calls an interface method of its name and signature while its type is converted to an interface; exported methods are not roots. The pruner (decision 49) matches names unscoped, which keeps a callee for every same-named method anywhere.
 
 Go 1.28 (golang/go#56718, CL 856943, "avoid compiling duplicate generic instantiations") stops a package recompiling instantiations its imports already hold: the cost that made a shared prelude package unprofitable in October. Every method of a generic type per type argument (golang/go#70511) is called a separate root cause there and is not scheduled. Redo the package-split prototype on 1.28.
+
+## The linker's rule as a pass over the generated Go: works, does not pay in the suite (2026-12-02)
+
+Two prototypes, built and attacked by separate agents.
+
+- **Type-scoped reach on the Ruby side** (branch `worktree-agent-a25d1150502d920b2`). The type graph only types non-prelude methods, so prelude-to-prelude calls, where the dead code hangs, have no receiver types; reach had to be read from the rendered Go instead. It stubbed 19.2% of string_test's compiled code but 0.1-2.9% of the other large programs, needed 19 rules (five without a principled form), recompiled most programs 2-5 times, and a missed edge is a run-time `rugaroo: pruned`. Not kept.
+- **The linker's rule on the pruned Go** (`internal/compiler/linkdce.go`, local branch `dce/linker`: seven commits on main 770c632e, behind `RUGAROO_LINKER_DCE`). `go/types` over the final text; a method is live when reachable code calls it directly, or calls an interface method of its name and signature while its type is held; dead methods keep their declaration over `panic("rugaroo: pruned")` (a linker-dropped method still satisfies a run-time interface check, verified), dead free functions are deleted. After an adversarial review (no program differed from MRI: 55 minitest files, 11 examples, about 4,500 ruby/spec examples; but 10 of 71 programs had methods stubbed that the linker keeps, through generic dictionaries and the method types of asserted interfaces) and a second round, `scripts/linker-dead --check` is clean on all 71 programs over 1 MB, median 11.0% of compiled code removed or stubbed (56 at 5% or more, max 34.8%). Programs that hand values to go-yaml or wazero get nothing and return early at no cost. Per program, quiet machine: string_test 20.7% removed, gen +1.2 s CPU, `go build` 15.1 → 11.7 s; object_test 10.7%, +2.6 s, 32.6 → 29.2 s; 116_cuba_web 5.9%, +1.5 s, 14.6 → 12.3 s.
+
+On the whole `go test -short` suite (pass turned on in `TestMain`), two runs each way, load average 7-108 from another session:
+
+| | pass off | pass on |
+|---|---|---|
+| everything rebuilds: wall | 327.6, 303.2 s | 366.5, 330.4 s |
+| everything rebuilds: CPU | 2,027, 1,914 s | 2,108, 2,058 s |
+| nothing changed: wall | 131.0, 112.3 s | 183.6, 153.0 s |
+| nothing changed: CPU | 757, 724 s | 995, 857 s |
+
+The pass runs on every compile, and the compile runs even when the pass cache then skips the build; where builds do happen, `-short` already builds with `-l` and no `-race`, so most programs save less than the pass costs. Not enabled. Where it could still pay: the plain lane's and `rugaroo build`'s default (inlined) builds of large programs, unmeasured; and only once the pass's own cost is cached, since its input is the pruned Go.
