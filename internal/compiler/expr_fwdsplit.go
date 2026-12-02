@@ -1,0 +1,165 @@
+package compiler
+
+import (
+	"fmt"
+
+	"github.com/jtarchie/go-ruby-prism/parser"
+)
+
+// Decision NNN: a user method's optional or untyped `&block` forwarded to a core method with a `__name_block` twin
+// goes to the blockless form when it is absent, and a trailing `*xs` picks a numbered `__name_N` version by length.
+
+// genFwdSplit compiles `t.max(*a, &b)` in a def whose `&b` may be absent: a split on `b == nil`, each side the static
+// call, and a switch on len(a) over the argument counts the callee's versions take.
+func (f *fctx) genFwdSplit(n *parser.CallNode) (expr, bool) {
+	if n.Receiver == nil || f.lenient() || f.fwdSplit {
+		return expr{}, false
+	}
+	if e, ok := f.genSplatSwitch(n); ok {
+		return e, true
+	}
+	if f.m == nil || f.m.Block == nil || !f.m.Block.Optional && !f.m.Block.Untyped {
+		return expr{}, false
+	}
+	return f.genNilBlockSplit(n)
+}
+
+// ownBlockArg reports a call whose block is the method's own `&block`.
+func (f *fctx) ownBlockArg(n *parser.CallNode) bool {
+	ba, ok := n.Block.(*parser.BlockArgumentNode)
+	return ok && f.isBlockParam(ba.Expression)
+}
+
+// hasNumbered reports a receiver (or a union member) whose class has a `__name_N` version of the called method.
+func (f *fctx) hasNumbered(t Type, name string) bool {
+	if u, ok := t.(TUnion); ok {
+		for _, m := range u.Members {
+			if !isNil(m) && f.hasNumbered(m, name) {
+				return true
+			}
+		}
+		return false
+	}
+	e := f.resolve(t, name)
+	if e == nil {
+		return false
+	}
+	owner := f.overloadOwner(e.M, t)
+	if owner == nil {
+		return false
+	}
+	return owner.lookup("__"+overloadBase(e.M.Name)+"_1") != nil
+}
+
+func (f *fctx) genSplatSwitch(n *parser.CallNode) (expr, bool) {
+	args := callArgs(n)
+	if len(args) != 1 || !isSplat(args[0]) {
+		return expr{}, false
+	}
+	var rt Type
+	f.probe(func() { rt = f.genExpr(n.Receiver, nil).typ })
+	if !f.hasNumbered(rt, n.Name) {
+		return expr{}, false
+	}
+	inner := args[0].(*parser.SplatNode).Expression //nolint:forcetypeassert // isSplat
+	var st Type
+	f.probe(func() { st = f.genExpr(inner, nil).typ }) // decline before emitting anything for a non-Array splat
+	if at, ok := st.(TClass); !ok || at.C.RubyName != "Array" || len(at.Args) != 1 {
+		return expr{}, false
+	}
+	xs := f.genExpr(inner, nil)
+	at, ok := xs.typ.(TClass)
+	if !ok || at.C.RubyName != "Array" || len(at.Args) != 1 {
+		return expr{}, false
+	}
+	pin := func(e expr) *exprNode {
+		tmp := f.newTmp()
+		f.emit("%s := %s", tmp, e.code)
+		return &exprNode{Node: n, e: expr{code: tmp, typ: e.typ}}
+	}
+	xn, recv := pin(xs), pin(f.valueOf(f.genExpr(n.Receiver, nil)))
+	arm := func(k int) parser.Node {
+		c := &parser.CallNode{Location: n.Location, Receiver: recv, Name: n.Name, Block: n.Block}
+		if k > 0 {
+			idx := make([]parser.Node, k)
+			for i := range k {
+				idx[i] = &exprNode{Node: n, e: expr{code: fmt.Sprintf("rbSplatElem(%s, %d)", xn.e.code, i), typ: at.Args[0]}}
+			}
+			c.Arguments = &parser.ArgumentsNode{Location: n.Location, Arguments: idx}
+		}
+		return c
+	}
+	var types []Type
+	var arities []int
+	for k := range 3 {
+		var e expr
+		if f.attempt(func() { f.probe(func() { e = f.genExpr(arm(k), nil) }) }) == nil {
+			types, arities = append(types, e.typ), append(arities, k)
+		}
+	}
+	if len(arities) < 2 {
+		return expr{}, false
+	}
+	t := types[0]
+	for _, u := range types[1:] {
+		if j, ok := join(t, u); ok {
+			t = j
+		} else {
+			t = TAny{}
+		}
+	}
+	out := f.newTmp()
+	f.emit("var %s %s", out, f.c.goType(t))
+	f.emit("switch len(%s.s) {", xn.e.code)
+	for _, k := range arities {
+		f.emit("case %d:", k)
+		f.indent++
+		f.emit("%s = %s", out, f.coerce(n, f.genExpr(arm(k), nil), t))
+		f.indent--
+	}
+	f.emit("default:")
+	f.emit("\tpanic(NewArgumentError(Ref(String(fmt.Sprintf(\"wrong number of arguments (given %%d, expected %d..%d)\", len(%s.s))))))", arities[0], arities[len(arities)-1], xn.e.code)
+	f.emit("}")
+	return expr{code: out, typ: t}, true
+}
+
+func (f *fctx) genNilBlockSplit(n *parser.CallNode) (expr, bool) {
+	if !f.ownBlockArg(n) {
+		return expr{}, false
+	}
+	f.fwdOverload = false
+	var with expr
+	f.fwdSplit = true
+	err := f.attempt(func() { f.probe(func() { with = f.genExpr(n, nil) }) })
+	f.fwdSplit = false
+	if err != nil || !f.fwdOverload {
+		return expr{}, false
+	}
+	f.fwdOverload = false
+	without := *n
+	without.Block = nil
+	var wo expr
+	if f.attempt(func() { f.probe(func() { wo = f.genExpr(&without, nil) }) }) != nil {
+		return expr{}, false
+	}
+	var t Type
+	if j, ok := join(with.typ, wo.typ); ok {
+		t = j
+	} else {
+		t = TAny{}
+	}
+	out := f.newTmp()
+	f.emit("var %s %s", out, f.c.goType(t))
+	f.emit("if blk == nil {")
+	f.indent++
+	f.emit("%s = %s", out, f.coerce(n, f.genExpr(&without, nil), t))
+	f.indent--
+	f.emit("} else {")
+	f.indent++
+	f.fwdSplit = true
+	f.emit("%s = %s", out, f.coerce(n, f.genExpr(n, nil), t))
+	f.fwdSplit = false
+	f.indent--
+	f.emit("}")
+	return expr{code: out, typ: t}, true
+}
