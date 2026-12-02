@@ -28,6 +28,7 @@ func (f *fctx) genBody(body parser.Node, params []*local, t tail, prologue func(
 	fresh := func() {
 		f.locals = map[localKey]*localInfo{}
 		f.rebindAt = map[parser.Node]localKey{}
+		f.yielderElems = map[parser.Node]Type{}
 		for _, p := range params {
 			f.locals[localKey{methodScope, p.name}] = &localInfo{declBlock: "", typ: p.typ, annotated: true, reads: 1, noHoist: true, param: true}
 		}

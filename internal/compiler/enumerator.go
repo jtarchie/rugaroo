@@ -33,6 +33,12 @@ func (f *fctx) inferYielder(n parser.Node, m *Method, env map[string]Type, block
 			return
 		}
 	}
+	// pass 2's locals hold pass 1's bound Yielder[X] (`z = [y, 1][0]`, `(nil; y)`), which the probe no longer takes for
+	// its Yielder[untyped]: it would see only the feeds through y itself, so pass 1's join stands (#198)
+	if t, ok := f.yielderElems[n]; ok && f.pass == 2 {
+		env[v.Name] = t
+		return
+	}
 	var fed []Type
 	saved := f.yielderFed
 	f.yielderFed = &fed
@@ -43,6 +49,9 @@ func (f *fctx) inferYielder(n parser.Node, m *Method, env map[string]Type, block
 		f.errorf(n, "cannot infer the element type of %s: the block feeds its yielder nothing (`y << value`); annotate the result (`#: Enumerator[Integer]`)", m.Name)
 	}
 	env[v.Name] = f.joinAll(n, fed)
+	if f.pass < 2 && f.yielderElems != nil {
+		f.yielderElems[n] = env[v.Name]
+	}
 }
 
 // isProbedYielder is a receiver of the Yielder[untyped] inferYielder probes with.
