@@ -287,6 +287,39 @@ class Float
   #: (Float, ?Float) -> Enumerator::ArithmeticSequence[Float]
   def __step_enum(limit, by = 1.0) = %x{ return rbArithNum(self, limit, by, by != 1) }
 
+  # `n.step(by: 3, to: 10)`: the keyword form; no bound loops until the block breaks.
+  #: (?Float?, ?by: Float, ?to: Float?) { (Float) -> void } -> void
+  def __step_kw(limit = nil, by: 1.0, to: nil) = %x{
+    if by == 0 {
+      panic(NewArgumentError(Ref(String("step can't be 0"))))
+    }
+    if limit.ok && to.ok {
+      panic(NewArgumentError(Ref(String("to is given twice"))))
+    }
+    bound := limit
+    if !bound.ok {
+      bound = to
+    }
+    lim := math.Inf(1)
+    if by < 0 {
+      lim = math.Inf(-1)
+    }
+    if bound.ok {
+      lim = float64(bound.v)
+    }
+    return func(yield func(Float) bool) { rbFloatStep(float64(self), lim, float64(by), yield) }
+  }
+
+  # A given `by:` shows in inspect even when it is 1.0, as MRI's `(1.0.step(by: 1.0))`.
+  #: (?Float?, ?by: Float?, ?to: Float?) -> Enumerator::ArithmeticSequence[Float]
+  def __step_enum_kw(limit = nil, by: nil, to: nil) = %x{
+    step := Float(1)
+    if by.ok {
+      step = by.v
+    }
+    return rbArithNumKw(self, limit, to, step, by.ok)
+  }
+
   #: (Float) -> Integer
   def div(other)
     raise ZeroDivisionError, "divided by 0" if other == 0

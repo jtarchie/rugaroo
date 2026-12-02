@@ -208,7 +208,7 @@ func (f *fctx) numericMix(n parser.Node, recv expr, e *entry, args []parser.Node
 		return x
 	}
 	m := e.M
-	if !isNumeric(recv.typ) || block != nil || len(args) == 0 || len(args) != len(m.Params) {
+	if _, kw := lastArg(args).(*parser.KeywordHashNode); kw || !isNumeric(recv.typ) || block != nil || len(args) == 0 || len(args) != len(m.Params) { // `k: v` goes to the method's keyword twin
 		return f.callEntry(n, e, recv, args, block)
 	}
 	self := map[string]Type{"Self": recv.typ}
@@ -286,4 +286,12 @@ func isFloatInfinity(n parser.Node) bool {
 	}
 	p, ok := cp.Parent.(*parser.ConstantReadNode)
 	return ok && p.Name == "Float"
+}
+
+// lastArg is the call's last argument, nil for none.
+func lastArg(args []parser.Node) parser.Node {
+	if len(args) == 0 {
+		return nil
+	}
+	return args[len(args)-1]
 }

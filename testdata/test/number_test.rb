@@ -1778,6 +1778,42 @@ module NumberTests
       assert_equal 9223372036854775807, "9223372036854775807".to_i
     end
 
+    def test_step_keywords
+      assert_equal [1, 4, 7], 1.step(by: 3).first(3)
+      assert_equal [1, 4, 7, 10], 1.step(by: 3, to: 10).to_a
+      assert_equal [1, -1, -3, -5], 1.step(by: -2, to: -5).to_a
+      assert_equal [1, 4, 7, 10], 1.step(10, by: 3).to_a
+      assert_equal [1, 2, 3], 1.step(to: 3).to_a
+      assert_equal [1.0, 1.5, 2.0], 1.0.step(by: 0.5, to: 2.0).to_a
+      assert_equal "(1.step(by: 3))", 1.step(by: 3).inspect
+      assert_equal "(1.step(by: 3, to: 10))", 1.step(by: 3, to: 10).inspect
+      assert_equal "(1.step(10, by: 3))", 1.step(10, by: 3).inspect
+      assert_equal "(1.step(by: 1))", 1.step(by: 1).inspect
+      assert_equal "(1.step(to: 3))", 1.step(to: 3).inspect
+      assert_equal "(1.0.step(by: 1.0))", 1.0.step(by: 1.0).inspect
+      assert_equal [1, -1, -3], 1.step(by: -2).first(3)
+      assert_nil 1.step(by: 3).end
+      assert_equal 3, 1.step(by: 3).step
+      got = [] #: Array[Integer]
+      1.step(by: 4, to: 9) { |i| got << i }
+      assert_equal [1, 5, 9], got
+      open = [] #: Array[Integer]
+      1.step(by: 2) { |i| break if i > 5; open << i }
+      assert_equal [1, 3, 5], open
+      begin
+        1.step(10, to: 3).first(1)
+        flunk "no error"
+      rescue ArgumentError => e
+        assert_equal ArgumentError, e.class
+      end
+      begin
+        1.step(by: 0).first(1)
+        flunk "no error"
+      rescue ArgumentError => e
+        assert_equal ArgumentError, e.class
+      end
+    end
+
     # Integer and Float library methods
     def test_integer_and_float_methods
       assert_equal 2, 10.gcd(4)
