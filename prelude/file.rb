@@ -1207,21 +1207,28 @@ class Dir < Object
 
   # `*`, `?`, `[set]`, `**/`, `{a,b}` and a trailing `/`, in MRI's sorted order (rbGlob, decision 94); flags may be
   # File::FNM_DOTMATCH.
-  #: (String, ?Integer) -> Array[String]
-  def self.glob(pattern, flags = 0) = %x{ return rbStrs(rbGlob(string(pattern), int(flags))) }
+  # `base:` is the directory relative patterns match in; results carry no base prefix, an absolute pattern ignores it.
+  #: (String, ?Integer, ?base: String?) -> Array[String]
+  def self.glob(pattern, flags = 0, base: nil) = %x{
+    dir := ""
+    if base != nil {
+      dir = string(*base)
+    }
+    return rbStrs(rbGlob(string(pattern), dir, int(flags)))
+  }
 
   # Several patterns: each one's matches, in order (rubocop's TargetFinder#find_files; decision 444).
-  #: (Array[String], ?Integer) -> Array[String]
-  def self.__glob_array(patterns, flags = 0)
+  #: (Array[String], ?Integer, ?base: String?) -> Array[String]
+  def self.__glob_array(patterns, flags = 0, base: nil)
     out = [] #: Array[String]
-    patterns.each { |pattern| out.concat(glob(pattern, flags)) }
+    patterns.each { |pattern| out.concat(glob(pattern, flags, base: base)) }
     out
   end
 
-  #: (*String) -> Array[String]
-  def self.[](*patterns)
+  #: (*String, ?base: String?) -> Array[String]
+  def self.[](*patterns, base: nil)
     out = [] #: Array[String]
-    patterns.each { |pat| out.concat(glob(pat)) }
+    patterns.each { |pat| out.concat(glob(pat, base: base)) }
     out
   end
 

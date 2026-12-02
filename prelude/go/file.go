@@ -196,7 +196,10 @@ func rbExtname(path string) string {
 // directories only. Each directory's entries are visited in sorted order,
 // a match before its subtree, as MRI's sort: true default gives. flags may
 // hold File::FNM_DOTMATCH: wildcards and `**` take dot entries too.
-func rbGlob(pattern string, flags int) []string {
+//
+// base is where a relative pattern starts ("" is the working directory);
+// results carry no base prefix, and an absolute pattern ignores it (decision 94).
+func rbGlob(pattern, base string, flags int) []string {
 	if strings.IndexByte(pattern, 0) >= 0 {
 		panic(NewArgumentError(Ref(String("nul-separated glob pattern is deprecated"))))
 	}
@@ -206,6 +209,9 @@ func rbGlob(pattern string, flags int) []string {
 			continue
 		}
 		dir, prefix := ".", ""
+		if base != "" {
+			dir = base
+		}
 		if strings.HasPrefix(p, "/") {
 			dir, prefix, p = "/", "/", strings.TrimLeft(p, "/")
 		}

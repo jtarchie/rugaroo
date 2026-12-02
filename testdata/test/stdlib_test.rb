@@ -1295,6 +1295,21 @@ module StdlibTests
       end
     end
 
+    def test_glob_base
+      Dir.mktmpdir do |dir|
+        Dir.mkdir(File.join(dir, "sub"))
+        File.write(File.join(dir, ".hidden"), "h")
+        File.write(File.join(dir, "visible"), "v")
+        File.write(File.join(dir, "sub", "a"), "a")
+        assert_equal [".hidden", "sub", "visible"], Dir.glob(["*", ".h*"], base: dir).sort
+        assert_equal ["sub", "visible"], Dir.glob("*", base: dir)
+        assert_equal ["sub/"], Dir.glob("sub/", base: dir)
+        assert_equal ["sub", "visible"], Dir.glob("*", base: dir + "/")
+        assert_equal [], Dir.glob("*", base: File.join(dir, "nope"))
+        assert_equal [".hidden"], Dir[".h*", base: dir]
+      end
+    end
+
     def test_glob
       in_tree(lambda do
         assert_equal ["a/1.rb", "a/b/2.rb", "a/b/c/3.rb", "top.rb"], Dir.glob("**/*.rb")
