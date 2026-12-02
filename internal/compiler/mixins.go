@@ -161,9 +161,9 @@ func (c *Compiler) superclassOf(cls *Class) *Class {
 				c.errorAt(cls.srcPos, "subclassing Numeric is not supported in the prelude (decision 142)")
 			}
 			sup = c.classes["Object"]
-			if cmp := c.classes["Comparable"]; !slices.ContainsFunc(cls.Includes, func(i Include) bool { return i.Mod == cmp }) {
-				ref := constRef{file: cls.File, node: &parser.ConstantReadNode{Name: "Comparable"}}
-				cls.Includes = append(cls.Includes, Include{Mod: cmp, ref: ref, srcPos: cls.srcPos})
+			if nd := c.classes["NumericDefaults"]; nd != nil && !slices.ContainsFunc(cls.Includes, func(i Include) bool { return i.Mod == nd }) { // MRI's Numeric defaults, hidden (decision 550)
+				ref := constRef{file: cls.File, node: &parser.ConstantReadNode{Name: "NumericDefaults"}}
+				cls.Includes = append(cls.Includes, Include{Mod: nd, ref: ref, srcPos: cls.srcPos})
 			}
 		}
 		if sup.IsModule {

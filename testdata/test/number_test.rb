@@ -2666,7 +2666,7 @@ module NumberTests
 end
 
 module NumberTests
-  # decision 365: a user class may subclass Numeric; it is an Object with Comparable here
+  # decision 365: a user class may subclass Numeric; it is an Object with Numeric's defaults here (decision 550)
   class NumSub < Numeric
     def initialize(value = 1.0)
       @value = value #: Float
@@ -2675,7 +2675,33 @@ module NumberTests
     def to_f = @value
   end
 
+  # decision 550: Numeric's defaults, over the class's own operators
+  class NumMoney < Numeric
+    def initialize(cents)
+      @cents = cents #: Integer
+    end
+
+    def <=>(other) = @cents <=> other
+    def -@ = NumMoney.new(-@cents)
+    def <(other) = @cents < other
+    def >(other) = @cents > other
+    def to_i = @cents
+    def to_f = @cents.to_f
+    attr_reader :cents
+  end
+
   class NumericSubclassTest < Minitest::Test
+    def test_numeric_defaults
+      [-5, 0, 3].each do |n|
+        m = NumMoney.new(n)
+        assert_equal [n.abs, n.abs], [m.abs.cents, m.magnitude.cents]
+        assert_equal [n < 0, n > 0, n == 0], [m.negative?, m.positive?, m.zero?]
+        assert_equal [n == 0 ? nil : n], [m.nonzero?&.cents]
+        assert_equal [n, false, true], [m.to_int, m.integer?, m.real?]
+        assert_equal [n, n, n, n], [m.floor, m.ceil, m.round, m.truncate]
+      end
+    end
+
     def test_numeric_subclass
       assert_equal 2.0, NumSub.new(2.0).to_f
       assert_equal 1.0, NumSub.new.to_f
