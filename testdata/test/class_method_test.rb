@@ -102,6 +102,20 @@ module ClassMethodTests
   #: (Article) -> String
   def self.article_title(article) = article.title
 
+  class SingletonQProbe; end
+  module SingletonQMod; end
+
+  class SingletonQTest < Minitest::Test
+    def test_singleton_class_query_on_class_objects
+      assert_equal false, SingletonQProbe.singleton_class?
+      assert_equal false, SingletonQMod.singleton_class?
+      k = SingletonQProbe
+      k = nil if ARGV.size > 99 # a singleton(C)? local, as in #216
+      assert_equal false, k.singleton_class?
+      assert_equal 5, k.class_eval { 5 }
+    end
+  end
+
   class InstanceTest < Minitest::Test
     def test_instance_is_the_receivers_class
       assert_equal "hello", Post.find(1).title
