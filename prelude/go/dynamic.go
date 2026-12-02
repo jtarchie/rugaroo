@@ -183,6 +183,16 @@ func rbNoMethod(name string, recv any, vcall bool) any {
 	return e
 }
 
+// rbNoMethodArgs is rbNoMethod with the call's arguments, as NoMethodError#args:
+// super from a method_missing into Object's (decision 370).
+func rbNoMethodArgs(name string, recv any, args *Array[any]) any {
+	e := rbNoMethod(name, recv, false)
+	if ne, ok := e.(*NoMethodError); ok {
+		ne.__SetArgs(args)
+	}
+	return e
+}
+
 // rbPrivateMethod is MRI's error for a private method called with a receiver.
 func rbPrivateMethod(name string, recv any) any {
 	return NewNoMethodError(Ref(String("private method '" + name + "' called for " + rbDescribe(recv))))

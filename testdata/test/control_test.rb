@@ -6097,6 +6097,34 @@ module ControlTests
       assert_same o, FrozenError.new("msg", receiver: o).receiver
       assert_equal ["args"], NoMethodError.new("msg", "name", ["args"]).args
     end
+
+    class SuperMMLiteral
+      def method_missing(n, *a) = super([n, 1][0], 1)
+    end
+
+    class SuperMMZsuper
+      def method_missing(n, *a) = super
+    end
+
+    class SuperMMNameOnly
+      def method_missing(n, *a) = super(n)
+    end
+
+    class SuperMMKw
+      def method_missing(n, *a, **kw) = super
+    end
+
+    # decision 370: super from method_missing into Object's carries its arguments as NoMethodError#args
+    def test_super_method_missing_args
+      got = []
+      [-> { SuperMMLiteral.new.foo }, -> { SuperMMZsuper.new.foo(1, 2) }, -> { SuperMMZsuper.new.foo },
+       -> { SuperMMNameOnly.new.foo(3) }, -> { SuperMMKw.new.foo(1, k: 2) }, -> { SuperMMKw.new.foo(1) }].each do |l|
+        l.call
+      rescue NoMethodError => e
+        got << [e.name, e.args]
+      end
+      assert_equal [[:foo, [1]], [:foo, [1, 2]], [:foo, []], [:foo, []], [:foo, [1, { k: 2 }]], [:foo, [1]]], got
+    end
   end
 
   # decision 382: each thread appends to its own block-local buffer
