@@ -9,7 +9,7 @@ import (
 )
 
 // widenSeed is an unannotated `x = [1, 2]`'s element type, for later writes to widen (decision 193): in pass 1 the
-// local is Array[untyped] so any write is evidence; in pass 2 it is what the evidence joined to. nil otherwise.
+// local is Array[untyped] (Array[Array[untyped]] for a literal of Arrays whose rows are written, decision 551) so any write is evidence; in pass 2 it is what the evidence joined to. nil otherwise.
 func (f *fctx) widenSeed(n *parser.LocalVariableWriteNode, ann Type, exp *Type) Type {
 	if hn, ok := n.Value.(*parser.HashNode); ok && (f.lenient() || f.localCalled(n.Name, "[]=", "store")) { // user code too: a Hash literal its later writes widen (decision 366)
 		return f.widenHashSeed(n, hn, ann, exp)
@@ -23,6 +23,11 @@ func (f *fctx) widenSeed(n *parser.LocalVariableWriteNode, ann Type, exp *Type) 
 	}
 	if r := f.refined[f.localKey(n.Name)]; r != nil {
 		*exp = r
+		return nil
+	}
+	rows := f.rowWritten(n.Name)
+	if f.pass != 1 && rows && allArrayLits(an.Elements) { // typed widening dropped: rows built untyped (decision 551)
+		*exp = TClass{C: f.c.classes["Array"], Args: []Type{TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}}
 		return nil
 	}
 	if f.pass != 1 && !f.usedAsArray(n.Name) {
@@ -47,7 +52,45 @@ func (f *fctx) widenSeed(n *parser.LocalVariableWriteNode, ann Type, exp *Type) 
 		return nil
 	}
 	*exp = TClass{C: tc.C, Args: []Type{TAny{}}}
+	if rows && allArrayLits(an.Elements) { // a literal of Arrays whose rows are written opens Array[Array[untyped]] (decision 551)
+		*exp = TClass{C: tc.C, Args: []Type{TClass{C: tc.C, Args: []Type{TAny{}}}}}
+	}
 	return tc.Args[0]
+}
+
+func allArrayLits(els []parser.Node) bool {
+	return !slices.ContainsFunc(els, func(e parser.Node) bool { _, ok := e.(*parser.ArrayNode); return !ok })
+}
+
+func isIndexReadOf(n parser.Node, name string) bool {
+	c, ok := n.(*parser.CallNode)
+	if !ok || c.Name != "[]" {
+		return false
+	}
+	r, ok := c.Receiver.(*parser.LocalVariableReadNode)
+	return ok && r.Name == name
+}
+
+// rowWritten reports a write through a row of local name in the scope being compiled: `x[i][j] = v`, `x[i][j] op= v`,
+// `x[i] << v` (decision 551).
+func (f *fctx) rowWritten(name string) bool {
+	var body parser.Node = f.f.Root
+	if f.m != nil && f.m.Node != nil {
+		body = f.m.Node.Body
+	}
+	return walkNode(body, func(x parser.Node) (bool, bool) {
+		switch v := x.(type) {
+		case *parser.CallNode:
+			return tupleMutators[v.Name] && isIndexReadOf(v.Receiver, name), true
+		case *parser.IndexOperatorWriteNode:
+			return isIndexReadOf(v.Receiver, name), true
+		case *parser.IndexOrWriteNode:
+			return isIndexReadOf(v.Receiver, name), true
+		case *parser.IndexAndWriteNode:
+			return isIndexReadOf(v.Receiver, name), true
+		}
+		return false, !opensScope(x)
+	})
 }
 
 // filledArray is a gem's `Array.new(n, x)` with a non-nil x and no block, and x.
