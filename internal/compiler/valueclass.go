@@ -91,14 +91,14 @@ func (c *Compiler) collectValueClassAs(ctx context.Context, f *File, n *parser.C
 				}
 			}
 		}
-		sym, ok := a.(*parser.SymbolNode)
+		m, ok := c.memberSymbol(f, a, scope)
 		if !ok {
 			c.errorf(f, a, "%s members must be symbols", kind)
 		}
-		if m := sym.Unescaped.Value; !isIdentMethod(m) || strings.HasSuffix(m, "?") || strings.HasSuffix(m, "!") { // it is spliced into generated Ruby (`@m`, `self.m`)
+		if !isIdentMethod(m) || strings.HasSuffix(m, "?") || strings.HasSuffix(m, "!") { // it is spliced into generated Ruby (`@m`, `self.m`)
 			c.errorf(f, a, "%s member :%q is not a valid member name (letters, digits and _ only)", kind, m)
 		}
-		members = append(members, sym.Unescaped.Value)
+		members = append(members, m)
 		syms = append(syms, a)
 	}
 	if len(syms) != len(callArgs(call)) {
@@ -470,4 +470,54 @@ func kwCast(t rbs.Type, inferred bool) string {
 		return ""
 	}
 	return " #: " + t.String()
+}
+
+// memberSymbol is the Symbol a Struct/Data member argument folds to at compile time (decision NNN): a Symbol
+// literal, a constant holding one, or a literal Array of side-effect-free literals indexed by an Integer literal.
+func (c *Compiler) memberSymbol(f *File, n parser.Node, scope []*Class) (string, bool) {
+	switch n := n.(type) {
+	case *parser.SymbolNode:
+		return n.Unescaped.Value, true
+	case *parser.ConstantReadNode, *parser.ConstantPathNode:
+		var lit rbs.Literal
+		var ok bool
+		if catchCompileError(func() { lit, ok = c.literalOf(f, n, scope) }) != nil {
+			return "", false
+		}
+		return lit.Value, ok && lit.Kind == rbs.LitSymbol
+	case *parser.CallNode:
+		if n.Name != "[]" || n.Block != nil || n.Arguments == nil || len(n.Arguments.Arguments) != 1 {
+			return "", false
+		}
+		idx, ok := n.Arguments.Arguments[0].(*parser.IntegerNode)
+		if !ok {
+			return "", false
+		}
+		recv := n.Receiver
+		if fz, ok := recv.(*parser.CallNode); ok && fz.Name == "freeze" && fz.Arguments == nil && fz.Block == nil {
+			recv = fz.Receiver
+		}
+		arr, ok := recv.(*parser.ArrayNode)
+		if !ok {
+			return "", false
+		}
+		for _, e := range arr.Elements {
+			switch e.(type) {
+			case *parser.SymbolNode, *parser.StringNode, *parser.IntegerNode, *parser.FloatNode, *parser.NilNode, *parser.TrueNode, *parser.FalseNode:
+			default:
+				return "", false
+			}
+		}
+		i := idx.Value
+		if i < 0 {
+			i += int64(len(arr.Elements))
+		}
+		if i < 0 || i >= int64(len(arr.Elements)) {
+			return "", false
+		}
+		if sym, ok := arr.Elements[i].(*parser.SymbolNode); ok {
+			return sym.Unescaped.Value, true
+		}
+	}
+	return "", false
 }
