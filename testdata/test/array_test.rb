@@ -3578,4 +3578,45 @@ module ArrayTests
       assert_equal [[nil, nil], { 1 => 2 }, [1, 2]], ClassHolder.new.build
     end
   end
+
+  class ToAryObj
+    #: () -> Array[Integer]
+    def to_ary = [1, 2]
+  end
+
+  class NilToAry
+    #: () -> Array[Integer]?
+    def to_ary = nil
+  end
+
+  class BadToAry
+    #: () -> Integer
+    def to_ary = 1
+  end
+
+  # Array.try_convert calls a program class's to_ary (issue 180)
+  class ArrayTryConvertTest < Minitest::Test
+    def test_try_convert
+      assert_equal [1], Array.try_convert([1])
+      assert_equal [1, 2], Array.try_convert(ToAryObj.new)
+      assert_nil Array.try_convert(NilToAry.new)
+      assert_nil Array.try_convert("x")
+    end
+
+    def test_try_convert_singleton
+      o = Object.new
+      def o.to_ary = [3, 4]
+      assert_equal [3, 4], Array.try_convert(o)
+    end
+
+    def test_try_convert_bad_result
+      err = begin
+        Array.try_convert(BadToAry.new)
+        nil
+      rescue TypeError => e
+        e
+      end
+      assert_kind_of TypeError, err
+    end
+  end
 end

@@ -10,10 +10,27 @@
 class Array < Object
   include Enumerable #[E]
 
-  # An Array's elements as an untyped Array, else nil. Untyped, not Array[untyped]?: an optional Array type would add
-  # arms to every program's unbox switches.
+  # An Array's elements, or those of what the object's to_ary returns, as an untyped Array; else nil (decision 244).
+  # Untyped, not Array[untyped]?: an optional Array type would add arms to every program's unbox switches.
+  # @dynamic
   #: (untyped) -> untyped
-  def self.try_convert(obj) = %x{
+  def self.try_convert(obj)
+    a = __try_array(obj)
+    return a unless a.nil?
+    return nil unless obj.respond_to?(:to_ary)
+
+    r = obj.to_ary
+    return nil if r.nil?
+
+    a = __try_array(r)
+    raise TypeError, "can't convert #{obj.class} to Array (#{obj.class}#to_ary gives #{r.class})" if a.nil?
+
+    a
+  end
+
+  # An Array's elements as an untyped Array, else nil.
+  #: (untyped) -> untyped
+  def self.__try_array(obj) = %x{
     if a, ok := rbUnbox(obj).(Array_Any); ok {
       return a._ToAny()
     }

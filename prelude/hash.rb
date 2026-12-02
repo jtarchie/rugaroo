@@ -933,6 +933,31 @@ class Hash < Object
   #: () -> self
   def to_hash = self
 
+  # A Hash's entries as an untyped Hash, else nil; an object's to_hash is called (untyped return as Array.try_convert).
+  # @dynamic
+  #: (untyped) -> untyped
+  def self.try_convert(obj)
+    h = __try_hash(obj)
+    return h unless h.nil?
+    return nil unless obj.respond_to?(:to_hash)
+
+    r = obj.to_hash
+    return nil if r.nil?
+
+    h = __try_hash(r)
+    raise TypeError, "can't convert #{obj.class} to Hash (#{obj.class}#to_hash gives #{r.class})" if h.nil?
+
+    h
+  end
+
+  #: (untyped) -> untyped
+  def self.__try_hash(obj) = %x{
+    if h, ok := rbUnbox(obj).(Hash_Any); ok {
+      return h._ToAny()
+    }
+    return nil
+  }
+
   #: (K, *untyped) -> untyped
   def dig(k, *rest) = %x{ return rbDig(self, append([]any{k}, rest_...)) }
 
