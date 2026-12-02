@@ -1677,8 +1677,14 @@ module NumberTests
       # the failed comparison names (earlier, later) in a sort and (best so far, candidate) in min/max, as MRI's do
       e = assert_raises(ArgumentError) { [1.0, nan].sort }
       assert_equal "comparison of Float with NaN failed", e.message
-      e = assert_raises(ArgumentError) { [nan, 2.0, 1.0].sort }
-      assert_equal "comparison of Float with 2.0 failed", e.message
+      # which pair fails first is the sort's own order (MRI's glibc qsort_r on Linux names 1.0, its own sort 2.0), so the message is not traced
+      err = begin
+        [nan, 2.0, 1.0].sort
+        nil
+      rescue ArgumentError => e
+        e
+      end
+      assert_equal false, err.nil?
       # min/max name (best so far, candidate) as MRI's Float fast path does; with Float reopened (this file) MRI's
       # generic path names them the other way round, so the message is not compared here.
       err = begin
