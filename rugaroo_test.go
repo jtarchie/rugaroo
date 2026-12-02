@@ -1111,7 +1111,11 @@ func goBuild(t *testing.T, gen string, gcflags string) string {
 		args = slices.Insert(args, 1, "-x") // the compile step shows up in -x only on a build-cache miss
 	}
 	start := time.Now()
-	out, stderr, bcode, err := runIO(t, gen, progIO{}, "go", args...)
+	var bio progIO
+	if os.Getenv("GOGC") == "" { // half the Go compiler's CPU on a large generated program is its collector and returning memory: at 400 a cache-miss build of 116_cuba_web takes 15.6 s of CPU against 19.9 s, for 1.6 GB against 1.1 GB (decision 544)
+		bio.env = []string{"GOGC=400"}
+	}
+	out, stderr, bcode, err := runIO(t, gen, bio, "go", args...)
 	if err == nil && bcode != 0 {
 		err = errors.New(stderr)
 	}
