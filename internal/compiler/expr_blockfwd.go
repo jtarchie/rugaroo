@@ -364,3 +364,56 @@ func (f *fctx) noteForwardedBlock(n parser.Node, sig *BlockSig, env map[string]T
 	}
 	f.noteUse(Param{Pending: b.Src.argc(len(sig.Params))}, n, TNil{})
 }
+
+// evalsOwnBlock reports whether m's body passes its own named &block straight to instance_eval, class_eval or
+// another selfEvals call (decision 164): that block escapes, with the receiver as its self.
+func evalsOwnBlock(m *Method) bool {
+	name := blockName(m)
+	if name == "" || m.Node == nil || m.Node.Body == nil {
+		return false
+	}
+	found := false
+	var walk func(n parser.Node)
+	walk = func(n parser.Node) {
+		if n == nil || found {
+			return
+		}
+		if _, ok := n.(*parser.DefNode); ok {
+			return
+		}
+		if cn, ok := n.(*parser.CallNode); ok && selfEvals[cn.Name] {
+			if ba, ok := cn.Block.(*parser.BlockArgumentNode); ok {
+				if lr, ok := ba.Expression.(*parser.LocalVariableReadNode); ok && lr.Name == name {
+					found = true
+					return
+				}
+			}
+		}
+		for _, ch := range n.CompactChildNodes() {
+			walk(ch)
+		}
+	}
+	walk(m.Node.Body)
+	return found
+}
+
+// escapeEvaledBlock marks a user def's &block that it instance_evals as escaped, before the signature is emitted
+// (decision 164): the Go header, the body and the callers then agree on the leading self parameter.
+func (c *Compiler) escapeEvaledBlock(m *Method) {
+	b := m.Block
+	if b == nil || b.Self != nil || b.SelfPending != "" || m.Kind != kindDef || m.File == nil || m.File.isPrelude() || c.gemFile(m.File) || !evalsOwnBlock(m) {
+		return
+	}
+	key := selfKey(m)
+	t, how := c.pendingType(key, m.File)
+	switch how {
+	case pendTyped:
+		b.Self = t
+	case pendRound:
+		b.Self = TAny{}
+	case pendGem, pendNone:
+		return // no receiver type: blockSelf reports it
+	}
+	b.SelfPending = key
+	c.notePending(key)
+}

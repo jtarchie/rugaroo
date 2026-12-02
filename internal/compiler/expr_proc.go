@@ -250,27 +250,49 @@ func (f *fctx) evalProcArg(n *parser.CallNode, b *parser.BlockArgumentNode, recv
 	if pt.Self == nil {
 		f.errorf(b, "%s on a Proc that does not escape cannot rebind self (decision 164)", n.Name)
 	}
-	if len(args) != len(pt.Params) {
-		f.errorf(n, "%s passes %d values but the block takes %d", n.Name, len(args), len(pt.Params))
-	}
+	args, passRecv := f.evalProcArgs(n, pt, args, exec)
 	if pt.SelfPending != "" {
 		f.noteUse(Param{Pending: pt.SelfPending}, n, f.concreteSelf(recv.typ))
 	}
-	codes := make([]string, 0, len(args)+1)
-	self := recv.code
+	codes := make([]string, 0, len(args)+2)
+	self := recv
 	if o, ok := recv.typ.(TOpt); ok && !isOpt(pt.Self) { // `@livecheck.instance_eval(&block)` of a Livecheck?: the object itself
 		tmp := f.newTmp()
 		f.emit("%s := %s", tmp, recv.code)
 		// ponytail: MRI runs the block with self nil, failing at its first call; this raises before it runs
 		f.emit("if %s == nil {\n\tpanic(rbNoMethod(%q, nil, false))\n}", tmp, n.Name)
-		self = f.coerce(n, expr{code: derefOpt(tmp, o), typ: o.Elem}, pt.Self)
+		self = expr{code: f.coerce(n, expr{code: derefOpt(tmp, o), typ: o.Elem}, pt.Self), typ: pt.Self}
 	}
-	codes = append(codes, self)
+	if passRecv { // MRI's instance_eval yields the receiver too: `configure { |c| c.time_zone "UTC" }`
+		tmp := f.newTmp()
+		f.emit("%s := %s", tmp, self.code)
+		self.code = tmp
+		codes = append(codes, tmp, f.coerce(n, self, pt.Params[0]))
+	} else {
+		codes = append(codes, self.code)
+	}
 	for i, a := range args {
-		e := f.genExpr(a, pt.Params[i])
-		codes = append(codes, f.coerce(a, e, pt.Params[i]))
+		pt0 := pt.Params[min(i, len(pt.Params)-1)]
+		e := f.genExpr(a, pt0)
+		codes = append(codes, f.coerce(a, e, pt0))
 	}
 	return expr{code: derefCode(p.code) + "(" + strings.Join(codes, ", ") + ")", typ: pt.Ret}
+}
+
+// evalProcArgs is the values instance_eval/instance_exec passes the Proc pt: decision 183's unannotated &block takes any
+// count, the arguments of instance_exec, or for instance_eval the receiver (passRecv), as MRI yields it; a typed block
+// takes exactly its parameters.
+func (f *fctx) evalProcArgs(n *parser.CallNode, pt TFunc, args []parser.Node, exec bool) (vals []parser.Node, passRecv bool) {
+	if pt.Rest && len(pt.Params) == 1 {
+		if !exec {
+			return nil, true
+		}
+		return args, false
+	}
+	if len(args) != len(pt.Params) {
+		f.errorf(n, "%s passes %d values but the block takes %d", n.Name, len(args), len(pt.Params))
+	}
+	return args, false
 }
 
 // gemStringEval is a gem's run-time string eval: it fails only if it runs, as a ScriptError a loader can rescue

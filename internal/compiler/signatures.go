@@ -234,6 +234,7 @@ func (c *Compiler) resolveMethod(m *Method) {
 	}
 	c.typeStoredBlock(m.Block)
 	if m.Block != nil {
+		c.escapeEvaledBlock(m)
 		m.Iterator = c.isIterator(m, m.Block)
 	}
 	c.bindParamNames(m)
