@@ -142,6 +142,23 @@ class Float < Object
     return Float(rbFloatDigits(float64(self), int(digits), 1))
   }
 
+  # MRI's flo_truncate: the ceil path for a set sign bit (so -0.0), else floor.
+  #: (Integer) -> Float
+  def __truncate_1(digits) = %x{
+    rbIntDigitsArg(digits)
+    if digits <= 0 {
+      panic(NewArgumentError(Ref(String("rugaroo: Float#truncate(digits) needs digits > 0"))))
+    }
+    mode := 0
+    if math.Signbit(float64(self)) {
+      mode = 1
+    }
+    return Float(rbFloatDigits(float64(self), int(digits), mode))
+  }
+
+  #: (Integer) -> Integer
+  def __truncate_int(digits) = %x{ return rbIntRoundTo(rbFloatToI(float64(self)), digits, 2) }
+
   #: () -> Integer
   def truncate = to_i
 

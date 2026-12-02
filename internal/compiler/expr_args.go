@@ -844,8 +844,8 @@ func (f *fctx) literalOverload(m *Method, owner *Class, args []parser.Node) *ent
 		}
 	case owner.RubyName == "CSV" && owner.metaOf != nil:
 		return f.csvOverload(m, owner, args)
-	case owner.RubyName == "Float" && (m.Name == "round" || m.Name == "floor" || m.Name == "ceil") && len(args) == 1:
-		// x.round(n) is an Integer for n <= 0, as BigDecimal's: a literal n decides the type (decision 299)
+	case owner.RubyName == "Float" && (m.Name == "round" || m.Name == "floor" || m.Name == "ceil" || m.Name == "truncate") && len(args) == 1:
+		// x.round(n), floor, ceil and truncate are an Integer for n <= 0, as BigDecimal's: a literal n decides the type (decision 299)
 		if lit, ok := args[0].(*parser.IntegerNode); ok {
 			n, err := strconv.Atoi(f.f.text(lit.Location))
 			if err == nil && n <= 0 {

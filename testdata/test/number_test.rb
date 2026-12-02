@@ -47,6 +47,7 @@ end
 
 #: (untyped) -> untyped
 def number_ident(v) = v
+def number_trunc(x, n) = x.to_f.truncate(n)
 
 #: (untyped) -> String
 def kind_eqq(v)
@@ -1882,6 +1883,14 @@ module NumberTests
       assert_equal "0.1", (0.1.floor(1)).to_s
       assert_equal "1.1", (1.1.ceil(1)).to_s
       assert_equal "12.34", (12.34.floor(5)).to_s
+      assert_equal "3.14", 3.14159.truncate(2).to_s
+      assert_equal "-3.14", -3.14159.truncate(2).to_s
+      assert_equal "7.0", 7.to_f.truncate(1).to_s
+      assert_equal "-0.0", -0.0.truncate(1).to_s
+      assert_equal [1200, -1200, 3], [1234.56.truncate(-2), -1234.56.truncate(-2), 3.7.truncate(0)]
+      assert_equal Integer, 3.7.truncate(0).class
+      assert_equal "3.14", number_trunc(3.14159, 2).to_s
+      assert_equal "7.0", number_trunc(7, 1).to_s
     end
   end
 
