@@ -45,7 +45,8 @@ func (f *fctx) userCoerce(n parser.Node, recv expr, e *entry, args []parser.Node
 	}
 	x := xs[0]
 	if isAny(x.typ) {
-		if isUnknown(x.typ) || !coerceOp(name, false) {
+		// a method whose parameter is untyped (BigDecimal's operators) converts its argument itself, so it stays typed
+		if isUnknown(x.typ) || !coerceOp(name, false) || len(e.M.Params) > 0 && isAny(e.M.Params[0].Type) {
 			return expr{}, nodes, false
 		}
 		return f.genDynCall(n, expr{code: f.coerce(n, recv, TAny{}), typ: TAny{}}, name, nodes), nil, true
