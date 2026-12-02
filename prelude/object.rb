@@ -63,10 +63,14 @@ module Kernel
   #: () -> self
   def dup = %x{ return rbDup(self) }
 
+  # clone's copy: the class's initialize_clone (decision NNN).
+  #: (bool?) -> self
+  def __clone_copy(freeze) = %x{ return rbClone(self, freeze) }
+
   # dup keeping the frozen flag (freeze: false drops it). ponytail: no singleton methods to copy (none are made at run time).
   #: (?freeze: bool?) -> self
   def clone(freeze: nil)
-    c = dup
+    c = __clone_copy(freeze)
     c.freeze if freeze || (freeze.nil? && frozen?)
     c
   end

@@ -459,6 +459,7 @@ func (c *Compiler) emitStructClass(cls *Class) {
 	c.emitIvarList(cls)
 	c.emitCopy(cls)
 	c.emitDup(cls)
+	c.emitClone(cls)
 	c.emitCtor(cls)
 }
 

@@ -1988,6 +1988,14 @@ func rbDup[T any](x T) T {
 	return x
 }
 
+// rbClone is Object#clone's copy: a struct object's generated _Clone (its initialize_clone), else rbDup's.
+func rbClone[T any](x T, freeze *Boolean) T {
+	if d, ok := any(x).(interface{ _Clone(*Boolean) any }); ok {
+		return d._Clone(freeze).(T)
+	}
+	return rbDup(x)
+}
+
 // rbIntShlWrap is a gem's Integer#<<: mod 2**64 past 64 bits, as Go's shift, where MRI would make a Bignum (decision 324).
 func rbIntShlWrap(x, n Integer) Integer {
 	if n < 0 {
