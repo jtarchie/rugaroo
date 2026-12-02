@@ -3975,6 +3975,58 @@ module ObjectTests
     end
   end
 
+  # #***: a def that forwards its own &block straight to instance_eval (a settings DSL)
+  module EvalDslConfig
+    @values = {} #: Hash[Symbol, String]
+    def self.values = @values
+
+    def self.time_zone(name)
+      @values[:time_zone] = name
+    end
+
+    def self.configure(&block)
+      instance_eval(&block)
+    end
+  end
+
+  class EvalDslObj
+    def initialize
+      @v = [] #: Array[Integer]
+    end
+    attr_reader :v
+
+    def add(x) = @v << x
+
+    def configure(&block)
+      instance_eval(&block)
+    end
+
+    #: () { () -> String } -> String
+    def calc(&block) = instance_eval(&block)
+
+    #: () { () -> void } -> void
+    def run(&block)
+      instance_eval(&block)
+    end
+  end
+
+  class EvalDslTest < Minitest::Test
+    def test_forwarded_block_on_module
+      EvalDslConfig.configure { time_zone "Asia/Tokyo" }
+      assert_equal "Asia/Tokyo", EvalDslConfig.values[:time_zone]
+      EvalDslConfig.configure { |c| c.time_zone "UTC" } # instance_eval also yields the receiver
+      assert_equal "UTC", EvalDslConfig.values[:time_zone]
+    end
+
+    def test_forwarded_block_on_instance
+      o = EvalDslObj.new
+      o.configure { add 1 }
+      o.run { add 2 }
+      assert_equal "x2", o.calc { "x#{v.size}" }
+      assert_equal [1, 2], o.v
+    end
+  end
+
   class FwdApp
     extend Forwardable
 
