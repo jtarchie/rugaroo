@@ -95,3 +95,16 @@ A grid over the `go build` child's settings, two cache-miss builds each, load av
 400 is at the knee; off is 3-12% better for 4.5 GB a build, which ten parallel builds cannot have on 32 GB; a limit that binds is worse than no limit.
 
 The compiler's allocation profile on cuba (`-gcflags=-memprofile=f`; the file is the legacy text format with runtime addresses, so `go tool pprof` mis-symbolizes it on darwin: aggregate its own `#` frame lines instead). By the first compiler frame's phase: SSA passes 39%, writing unified IR 19%, generating machine code 18%, types2 10%, type descriptors and itabs 5.5%, reading IR 3.4%. Top allocators: `strings.Builder.WriteString` 10.6% (the unified IR export), `ssa.(*Cache).allocLimitSlice` 6.6%, `obj.(*Link).NumberSyms` 6.2%, `ssa.(*regAllocState).init` 5.7%, `types2.(*Checker).later` 5.1%, `ssa.(*Func).setHome` 4.9%, `ssa.(*stackAllocState).init` 4.4%. Nothing pathological: the ordinary pipeline, over 97k lines and 24k functions in one package, with the whole package's types and IR live while it runs.
+
+## Generic copies the binary does not hold: the bound on per-element-type dynamic support
+
+Compiled generic copies (a text symbol whose name holds type arguments) absent from the linked binary, as a share of all compiled code:
+
+| program | generic copies (functions / bytes) | not in the binary (functions / bytes) | Array element types, with no method linked | Hash |
+|---|---|---|---|---|
+| 116_cuba_web | 24% / 25% | 12% / 12% | 46, 23 | 28, 6 |
+| testdata/test/object_test.rb | 27% / 26% | 11% / 10% | 151, 23 | 35, 6 |
+| strbuf_gem_kramdown_output | 32% / 24% | 7% / 3% | 56, 1 | 25, 0 |
+| testdata/test/string_test.rb | 36% / 31% | 13% / 9% | 69, 1 | 25, 0 |
+
+So emitting the dynamic-call protocol only for element types that reach an untyped value could remove at most 3-12% of compiled code, and less in practice (the linker's test is finer than a rule the generator could apply). Where an element type is dead outright, the whole type is: 23 of cuba's 46 Array element types have no method in the binary.
