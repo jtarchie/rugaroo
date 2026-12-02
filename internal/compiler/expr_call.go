@@ -447,6 +447,9 @@ func (f *fctx) genMethodCall1(n parser.Node, recv expr, name string, args []pars
 	}
 	if meta := f.metaOfType(recv.typ); name == "new" && meta != nil && len(meta.metaOf.Subclasses) == 0 {
 		if vr := meta.metaOf.valueRoot(); vr != nil && generatedInit(meta.metaOf) { // `klass.new(a: 1)` on a held Struct/Data class: keywords by member, as genNew's
+			if kwHasSplat(args) && !f.inValueGen() { // mapped at run time (decision 549)
+				return f.genMethodCall(n, recv, "__kw_new", args, block)
+			}
 			args = f.keywordMembers(n, vr, args)
 		}
 	}

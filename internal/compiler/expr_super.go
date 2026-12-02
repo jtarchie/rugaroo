@@ -107,12 +107,25 @@ func (f *fctx) genSuper(n parser.Node, args *parser.ArgumentsNode, forwarding bo
 		}
 		return f.genContainerSuper(n, e, args, forwarding)
 	}
+	sargs := f.superArgs(n, args, forwarding)
+	if e.M.valueGen && (e.M.Name == "initialize" || e.M.Name == "__struct_initialize") && len(sargs) == 1 {
+		// keywords into the generated initialize (decision 549): a literal list maps to members now, a ** splat at run time
+		if _, isKw := sargs[0].(*parser.KeywordHashNode); isKw {
+			if kwHasSplat(sargs) {
+				if kwe := e.Owner.lookup("__kw_initialize"); kwe != nil {
+					e = kwe
+				}
+			} else if vr := e.Owner.valueRoot(); vr != nil {
+				sargs = f.keywordMembers(n, vr, sargs)
+			}
+		}
+	}
 	env := map[string]Type{}
 	for k, v := range e.Env {
 		env[k] = v
 	}
 	env["Self"] = f.selfType
-	codes, restIdx := f.genArgs(n, e.M, env, f.superArgs(n, args, forwarding), nil)
+	codes, restIdx := f.genArgs(n, e.M, env, sargs, nil)
 	if e.M.Block != nil {
 		blk := f.superBlock(n, e.M, env)
 		if restIdx >= 0 {

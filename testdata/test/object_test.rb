@@ -5596,6 +5596,25 @@ module ObjectTests
   end
   ObjectEmptyData = Data.define
   ObjectKwStruct = Struct.new(:a, :b, keyword_init: true)
+  ObjectKwPoint = Data.define(:x, :y) #: [Integer, Integer]
+
+  class ObjectKwChild < ObjectKwPoint
+    def initialize(x:, y: 1, **rest)
+      super(x:, y:, **rest)
+    end
+  end
+
+  class ObjectKwLiteralChild < ObjectKwPoint
+    def initialize(x:)
+      super(x: x, y: 7)
+    end
+  end
+
+  class ObjectKwPairChild < ObjectKwStruct
+    def initialize(**kw)
+      super(**kw)
+    end
+  end
 
   class ObjectImplicitConversionTest < Minitest::Test
     def test_to_str_and_to_int
@@ -5637,6 +5656,19 @@ module ObjectTests
     def test_struct_keyword_init
       assert_equal ["#<struct ObjectTests::ObjectKwStruct a=1, b=2>", true, nil, nil],
                    [ObjectKwStruct.new(a: 1, b: 2).inspect, ObjectKwStruct.keyword_init?, ObjectUntypedPoint.keyword_init?, ObjectKwStruct.new(a: 1).b]
+    end
+
+    def test_value_class_keyword_super
+      assert_equal({ x: 1, y: 1 }, ObjectKwChild.new(x: 1).to_h)
+      assert_equal({ x: 1, y: 7 }, ObjectKwLiteralChild.new(x: 1).to_h)
+      assert_equal "unknown keyword: :z", assert_raises(ArgumentError) { ObjectKwChild.new(x: 1, z: 3) }.message
+      assert_equal "unknown keywords: z", assert_raises(ArgumentError) { ObjectKwPairChild.new(a: 1, z: 3) }.message
+      assert_equal({ a: 1, b: nil }, ObjectKwPairChild.new(a: 1).to_h)
+      h = { x: 1, y: 2 }
+      assert_equal({ x: 1, y: 2 }, ObjectKwPoint.new(**h).to_h)
+      assert_equal "missing keyword: :y", assert_raises(ArgumentError) { ObjectKwPoint.new(**{ x: 1 }) }.message
+      assert_equal "unknown keywords: :z, :w", assert_raises(ArgumentError) { ObjectKwPoint.new(**{ x: 1, y: 2, z: 3, w: 4 }) }.message
+      assert_equal "unknown keywords: z", assert_raises(ArgumentError) { ObjectKwStruct.new(**{ a: 1, z: 2 }) }.message
     end
 
     def test_unannotated_attrs

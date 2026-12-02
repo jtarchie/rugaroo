@@ -1403,3 +1403,14 @@ class IncludeSelfFoo
 end
 
 p IncludeSelfFoo.include(IncludeSelfMod).new.v
+-- data_super_literal_unknown_keyword.rb --
+# error: unknown keyword: :z
+DataSuperPoint = Data.define(:x, :y) #: [Integer, Integer]
+
+class DataSuperChild < DataSuperPoint
+  def initialize(x:)
+    super(x: x, y: 2, z: 3)
+  end
+end
+
+p DataSuperChild.new(x: 1)
