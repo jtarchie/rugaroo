@@ -156,6 +156,35 @@ func (c *Compiler) requireHook(f *File, n *parser.CallNode) *parser.CallNode {
 	return &hook
 }
 
+// reopenTarget is the class a `class A`/`module A` statement reopens when A is a constant naming one (decision 552):
+// `A = Integer` redirects to Integer. A constant only inference types (`A = id(1).class`) accepts an empty body, which
+// is checked once the constant is typed; skip is true then and nothing is declared. A body or a superclass there is a
+// compile error: the class it would attach to (or check the superclass of) is not known yet.
+func (c *Compiler) reopenTarget(f *File, name string, line int, isModule bool, super, body parser.Node) (target string, skip bool) {
+	k := c.consts[name]
+	if c.classes[name] != nil || k == nil {
+		return name, false
+	}
+	if cls := c.constClass(k); cls != nil {
+		return cls.RubyName, false
+	}
+	switch k.Value.(type) {
+	case *parser.IntegerNode, *parser.FloatNode, *parser.StringNode, *parser.InterpolatedStringNode, *parser.SymbolNode,
+		*parser.ArrayNode, *parser.HashNode, *parser.NilNode, *parser.TrueNode, *parser.FalseNode,
+		*parser.RegularExpressionNode, *parser.RangeNode, *parser.RationalNode, *parser.ImaginaryNode:
+		return name, false // never a class: declare reports it
+	}
+	if st, ok := body.(*parser.StatementsNode); (ok && len(st.Body) > 0) || (body != nil && !ok) || super != nil {
+		kind := "class"
+		if isModule {
+			kind = "module"
+		}
+		c.errorAt(srcPos{f, line}, "%s %s reopens the %s %s's value names, which is known only after type inference; reopen it by name (class Integer) or assign a class constant (A = Integer)", kind, name, kind, name)
+	}
+	k.reopens = append(k.reopens, reopenStmt{srcPos{f, line}, isModule})
+	return name, true
+}
+
 func (c *Compiler) declareClass(f *File, name string, line int, isModule bool) *Class {
 	return c.declare(f, name, line, isModule, true)
 }
@@ -363,6 +392,10 @@ func (c *Compiler) declName(f *File, path parser.Node, scope []*Class) string {
 func (c *Compiler) collectClass(ctx context.Context, f *File, n *parser.ClassNode, scope []*Class) {
 	line := f.line(n.Location.StartOffset)
 	name := c.declName(f, n.ConstantPath, scope)
+	var skip bool
+	if name, skip = c.reopenTarget(f, name, line, false, n.Superclass, n.Body); skip {
+		return
+	}
 	reopen := c.classes[name] != nil
 	cls := c.declareClass(f, name, line, false)
 	if n.Superclass != nil {
@@ -612,7 +645,12 @@ func (c *Compiler) addStructInit(ctx context.Context, f *File, n *parser.ClassNo
 
 func (c *Compiler) collectModule(ctx context.Context, f *File, n *parser.ModuleNode, scope []*Class) {
 	name := c.declName(f, n.ConstantPath, scope)
-	cls := c.declareClass(f, name, f.line(n.Location.StartOffset), true)
+	line := f.line(n.Location.StartOffset)
+	var skip bool
+	if name, skip = c.reopenTarget(f, name, line, true, nil, n.Body); skip {
+		return
+	}
+	cls := c.declareClass(f, name, line, true)
 	inner := append(append([]*Class(nil), scope...), cls)
 	c.includedExtends(f, cls, n.Body, inner)
 	c.collectBody(ctx, f, cls, n.Body, inner, true)
@@ -725,7 +763,7 @@ func isClassEvalCall(n *parser.CallNode) bool {
 // (decision 161); block parameters belong to the *_exec forms, not supported.
 func (c *Compiler) collectClassEval(ctx context.Context, f *File, cls *Class, n *parser.CallNode, scope []*Class, loadTime bool) {
 	if len(callArgs(n)) > 0 && c.evalSites[f.bootLoc(n.Location.StartOffset)] {
-		return // boot ran it: its source is already this class's body (decision 204; racc's `class_eval <<~RUBY`)
+		return // boot ran it: its source is already this class's body (decision ***; racc's `class_eval <<~RUBY`)
 	}
 	if len(callArgs(n)) > 0 {
 		c.errorf(f, n, "%s with an argument is not supported (a String to eval is not)", n.Name)
