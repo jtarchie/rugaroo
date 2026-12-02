@@ -10,7 +10,7 @@ class Tempfile < DelegateClass(File)
   # tmpdir nil is Dir.tmpdir.
   #: (?(String | Array[String]), ?String?) -> void
   def initialize(basename = "", tmpdir = nil)
-    dir = tmpdir || ""
+    dir = tmpdir || Dir.tmpdir
     @file = basename.is_a?(String) ? Tempfile.__mktemp(basename, "", dir) : Tempfile.__mktemp(basename[0] || "", basename[1] || "", dir)
     super(@file)
     @unlinked = false
@@ -32,14 +32,14 @@ class Tempfile < DelegateClass(File)
   def self.__mktemp(basename, suffix = "", dir = "") = %x{
     f, err := os.CreateTemp(string(dir), string(basename)+"*"+string(suffix))
     if err != nil {
-      panic(rbSysErr(err, "rb_sysopen", os.TempDir()))
+      panic(rbSysErr(err, "rb_sysopen", string(dir)))
     }
     return &File{f: f, path: f.Name(), r: bufio.NewReader(f), w: bufio.NewWriter(f)}
   }
 
   #: [T] (?String) { (File) -> T } -> T
   def self.create(basename = "")
-    f = __mktemp(basename)
+    f = __mktemp(basename, "", Dir.tmpdir)
     path = f.path
     begin
       yield f
