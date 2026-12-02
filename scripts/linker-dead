@@ -1,0 +1,158 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# What a generated main.go costs the Go compiler and what the linker then drops (docs/research/test-time-2026-12-funcs.md).
+#
+#   scripts/linker-dead main.go             # a summary, by kind, of compiled bytes and the part absent from the binary
+#   scripts/linker-dead --tsv main.go       # one line per function the file declares: name, compiled bytes, alive|dead
+#   scripts/linker-dead --check base.go new.go
+#       every function base.go declares with a body that new.go lacks, or holds as a `rugaroo: pruned` stub,
+#       must be dead in base.go's build; the others are listed and the exit status is 1
+#
+# A function's bytes are its own symbol's plus its generic instantiations' and closures'; it is alive when any of them is
+# in the linked binary. Built with -l and no DWARF, as the test lanes build.
+
+require "fileutils"
+require "open3"
+require "tmpdir"
+
+ROOT = File.expand_path("..", __dir__)
+GCFLAGS = "-gcflags=-l -dwarf=false"
+STUB = 'panic("rugaroo: pruned")'
+
+def declared(src)
+  out = {}
+  lines = src.lines
+  lines.each_with_index do |line, i|
+    m = line.match(/^func (?:\((?:\w+ )?\*?(\w+)(?:\[[^\]]*\])?\) )?(\w+)/) or next
+    name = m[1] ? "#{m[1]}.#{m[2]}" : m[2]
+    stub = line.include?(STUB) || (lines[i + 1].to_s.strip == STUB && lines[i + 2].to_s.start_with?("}"))
+    out[name] = stub ? :stub : :body
+  end
+  out
+end
+
+def function_of(symbol)
+  s = symbol.delete_prefix("main.")
+  s = s.sub(/\.(func\d+|gowrap\d+|deferwrap\d+)(\.\d+)*.*\z/, "")
+  depth = 0
+  s = s.each_char.reject do |ch|
+    depth += 1 if ch == "["
+    drop = depth.positive?
+    depth -= 1 if ch == "]"
+    drop
+  end.join
+  if (m = s.match(/\A\(\*?(\w+)\)\.(\w+)\z/) || s.match(/\A(\w+)\.(\w+)\z/))
+    "#{m[1]}.#{m[2]}"
+  else
+    s
+  end
+end
+
+def text_symbols(path, sized:)
+  out, status = Open3.capture2("go", "tool", "nm", *(sized ? ["-size"] : []), path)
+  abort "go tool nm #{path} failed" unless status.success?
+  out.each_line.filter_map do |line|
+    parts = line.split
+    kind_at = sized ? 2 : 1
+    kind_at -= 1 unless parts[0].match?(/\A\h+\z/)
+    next unless %w[T t].include?(parts[kind_at])
+
+    name = parts[(kind_at + 1)..].join(" ")
+    next unless name.start_with?("main.")
+
+    [name, sized ? parts[kind_at - 1].to_i : 0]
+  end
+end
+
+def build(main_go)
+  dir = Dir.mktmpdir("linker-dead")
+  FileUtils.cp(main_go, File.join(dir, "main.go"))
+  File.write(File.join(dir, "go.mod"), File.read(File.join(ROOT, "go.mod")).sub(/\Amodule .*/, "module prog"))
+  FileUtils.cp(File.join(ROOT, "go.sum"), dir)
+  env = { "GOFLAGS" => "-trimpath", "GOWORK" => "off" }
+  out, status = Open3.capture2e(env, "go", "build", GCFLAGS, "-o", "prog", ".", chdir: dir)
+  abort "go build of #{main_go} failed:\n#{out}" unless status.success?
+  archive, status = Open3.capture2(env, "go", "list", "-export", "-f", "{{.Export}}", GCFLAGS, ".", chdir: dir)
+  abort "go list -export failed" unless status.success?
+  [archive.strip, File.join(dir, "prog"), dir]
+end
+
+def measure(main_go)
+  archive, binary, dir = build(main_go)
+  decls = declared(File.read(main_go))
+  linked = text_symbols(binary, sized: false).to_h { |name, _| [name, true] }
+  funcs = Hash.new { |h, k| h[k] = { bytes: 0, alive: false, kind: nil } }
+  total = 0
+  text_symbols(archive, sized: true).each do |name, size|
+    total += size
+    fn = function_of(name)
+    kind = if name.match?(/\.(func\d+|gowrap\d+|deferwrap\d+)/) then "closures"
+           elsif name.include?("[") then "generic copies"
+           elsif decls.key?(fn) then fn.include?(".") ? "methods we write" : "free functions we write"
+           else "wrappers Go generates"
+           end
+    f = funcs[fn]
+    f[:bytes] += size
+    f[:alive] ||= linked.key?(name)
+    f[:kind] ||= kind
+    f[:kinds] ||= Hash.new(0)
+    f[:kinds][[kind, linked.key?(name)]] += size
+  end
+  FileUtils.remove_entry(dir)
+  [decls, funcs, total]
+end
+
+def summary(main_go)
+  _, funcs, total = measure(main_go)
+  by = Hash.new { |h, k| h[k] = [0, 0] }
+  funcs.each_value do |f|
+    f[:kinds].each do |(kind, alive), size|
+      by[kind][0] += size
+      by[kind][1] += size unless alive
+    end
+  end
+  dead = by.values.sum { |_, d| d }
+  puts format("%s: %.2f MB compiled, %.1f%% of it absent from the binary", main_go, total / 1e6, 100.0 * dead / total)
+  by.sort_by { |_, (all, _)| -all }.each do |kind, (all, gone)|
+    puts format("  %-26s %5.1f%% of code, dead part %5.1f%%", kind, 100.0 * all / total, 100.0 * gone / total)
+  end
+end
+
+def tsv(main_go)
+  decls, funcs, = measure(main_go)
+  decls.each_key do |name|
+    f = funcs[name]
+    puts [name, f[:bytes], f[:alive] ? "alive" : "dead"].join("\t")
+  end
+end
+
+def check(base_go, new_go)
+  decls, funcs, total = measure(base_go)
+  now = declared(File.read(new_go))
+  bad = []
+  saved = 0
+  decls.each do |name, state|
+    next unless state == :body && now[name] != :body
+
+    f = funcs[name]
+    if f[:alive]
+      bad << "#{name} (#{now[name] == :stub ? "stubbed" : "removed"}, #{f[:bytes]} bytes, in the baseline binary)"
+    else
+      saved += f[:bytes]
+    end
+  end
+  puts format("%s -> %s: %.1f%% of the baseline's compiled code removed or stubbed", base_go, new_go, 100.0 * saved / total)
+  return if bad.empty?
+
+  puts "#{bad.size} functions removed or stubbed that the baseline's linker keeps:"
+  puts(bad.first(40).map { |b| "  #{b}" })
+  exit 1
+end
+
+case ARGV
+in ["--tsv", main_go] then tsv(main_go)
+in ["--check", base_go, new_go] then check(base_go, new_go)
+in [main_go] then summary(main_go)
+else abort "usage: scripts/linker-dead [--tsv] main.go | --check base.go new.go"
+end
