@@ -358,15 +358,27 @@ class MatchData < Object
     out
   end
 
-  #: (*(Integer | String | Symbol)) -> Array[String?]
+  #: (*(Integer | String | Symbol | Range[Integer])) -> Array[String?]
   def values_at(*idx)
-    idx.map do |i|
+    out = [] #: Array[String?]
+    idx.each do |i|
       case i
-      when Integer then self[i]
-      when Symbol then __idx_symbol(i)
-      else __idx_string(i)
+      when Integer then out << self[i]
+      when Symbol then out << __idx_symbol(i)
+      when Range
+        span = i.__span(size)
+        raise RangeError, "#{i.inspect} out of range" unless span
+
+        j = span[0]
+        last = span[0] + span[1]
+        while j < last
+          out << self[j]
+          j += 1
+        end
+      else out << __idx_string(i)
       end
     end
+    out
   end
 
   # @binary self

@@ -1277,6 +1277,26 @@ continued"
       assert_equal "\"a\\\"\\\\\\n\\e\\\#{x}\\u00E9\\u{1F600}\\x00\"", "a\"\\\n\e\#{x}é😀\x00".dump
     end
 
+    def test_match_values_at_range
+      m = /(...)(...)(...)/.match("foobarbaz") #: MatchData?
+      m = nil if ARGV.size > 99
+      assert_equal %w[foo bar], m&.values_at(1..2)
+      assert_equal %w[bar baz], m&.values_at(2..)
+      assert_equal %w[bar baz], m&.values_at(-2..)
+      assert_equal %w[foobarbaz foo], m&.values_at(..1)
+      assert_equal %w[foobarbaz foo bar], m&.values_at(0..-2)
+      assert_equal ["bar", "baz", nil, nil], m&.values_at(2..5)
+      assert_equal [], m&.values_at(1...1)
+      assert_equal %w[foobarbaz foo bar baz], m&.values_at(0, 1..2, -1)
+      err = begin
+        m&.values_at(-9..1)
+        nil
+      rescue RangeError => e
+        e
+      end
+      assert_kind_of RangeError, err
+    end
+
     def test_matchdata
       m = "héllo world".match(/(?<first>l+)(?<o>o)? (?<w>w)(?<x>x)?/)
       refute_nil m
