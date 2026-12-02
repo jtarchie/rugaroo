@@ -965,24 +965,26 @@ func stableLines(code []byte, pinned bool) []byte {
 	// Method keys spell a prelude def's byte offset (`"String#@prelude/string.rb:2874"`, decisions 414/418), which moves with
 	// any edit above the def: each prelude file's distinct offsets become 1..n in this program, which keeps them distinct.
 	offsets := map[string]map[string]int{}
-	for _, m := range preludeDefKey.FindAllSubmatch(code, -1) {
-		file, off := string(m[1]), string(m[2])
-		if offsets[file] == nil {
-			offsets[file] = map[string]int{}
+	if bytes.Contains(code, []byte("@prelude/")) { // few programs hold a method key, and the pattern has no literal prefix for regexp to skip by: unguarded, the two scans and the per-line match below were 3% of the suite's compile CPU
+		for _, m := range preludeDefKey.FindAllSubmatch(code, -1) {
+			file, off := string(m[1]), string(m[2])
+			if offsets[file] == nil {
+				offsets[file] = map[string]int{}
+			}
+			offsets[file][off] = 0
 		}
-		offsets[file][off] = 0
-	}
-	for _, offs := range offsets {
-		keys := slices.Sorted(maps.Keys(offs))
-		slices.SortFunc(keys, func(a, b string) int { return cmp.Or(cmp.Compare(len(a), len(b)), cmp.Compare(a, b)) }) // numeric order
-		for i, k := range keys {
-			offs[k] = i + 1
+		for _, offs := range offsets {
+			keys := slices.Sorted(maps.Keys(offs))
+			slices.SortFunc(keys, func(a, b string) int { return cmp.Or(cmp.Compare(len(a), len(b)), cmp.Compare(a, b)) }) // numeric order
+			for i, k := range keys {
+				offs[k] = i + 1
+			}
 		}
+		code = preludeDefKey.ReplaceAllFunc(code, func(m []byte) []byte {
+			sm := preludeDefKey.FindSubmatch(m)
+			return []byte(string(sm[1]) + ":" + strconv.Itoa(offsets[string(sm[1])][string(sm[2])]) + `"`)
+		})
 	}
-	code = preludeDefKey.ReplaceAllFunc(code, func(m []byte) []byte {
-		sm := preludeDefKey.FindSubmatch(m)
-		return []byte(string(sm[1]) + ":" + strconv.Itoa(offsets[string(sm[1])][string(sm[2])]) + `"`)
-	})
 	lines := bytes.Split(code, []byte("\n"))
 	next := map[string]int{} // prelude file -> the line its next block starts at
 	var openFile string
@@ -994,6 +996,9 @@ func stableLines(code []byte, pinned bool) []byte {
 		}
 	}
 	for i, l := range lines {
+		if !bytes.HasPrefix(l, []byte("//line prelude/")) {
+			continue
+		}
 		m := preludeLine.FindSubmatch(l)
 		if m == nil {
 			continue
