@@ -809,6 +809,10 @@ func (c *Compiler) dynNumericTower(f *fctx, cls *Class, e *entry, env map[string
 	if len(m.Params) != 1 || !towerOps[m.Name] && !coerceBitOps[m.Name] || !typeEq(subst(m.Params[0].Type, env), TClass{C: cls}) {
 		return
 	}
+	// a bit operator's only fallback is an object's coerce: with none in the program, the branch would be empty (staticcheck SA4006)
+	if !towerOps[m.Name] && !c.ownCoerce() {
+		return
+	}
 	f.emit("if _, ok := rbConv[%s](args[0]); !ok {", c.goType(TClass{C: cls}))
 	gn := "Dyn" + c.dynGoName(m.Name)
 	if towerOps[m.Name] {
