@@ -75,3 +75,23 @@ Three checks, each of which lowered an estimate made from counts:
 - **The compiler's own profile** (`go build -gcflags=-cpuprofile=f`, cuba, 14.9 s): `runtime.madvise` 30%, `gcBgMarkWorker` 19%, `mallocgc` 15% (overlapping), `ssagen.Compile` 33% (`ssa.Compile` 22%), noder and types2 under 10%, writing types and itabs 3%. `GOGC` for the build is in decision 544's amendment.
 
 What is left that is real code: generic copies (34% of cuba's code bytes) and written bodies. Of cuba's 2,991 linker-dead generic copies, 1,387 are methods a `_Any` interface declares (`Array`, `Hash`, tuples: the dynamic-call protocol every instantiation carries), 136 are methods no interface declares, 1,468 are free generic functions those dead methods instantiate. Emitting the protocol only for element types the type graph sees boxed, as type-switch arms (decision 214's form), is the open idea; in brew every Array shape could be held untyped (decision 235's analysis), so the gain depends on the program.
+
+## GC settings for the build, and what the compiler allocates
+
+A grid over the `go build` child's settings, two cache-miss builds each, load average 7-12 (differences under 10% are noise). CPU is user + sys:
+
+| setting | cuba CPU | cuba RSS | object_test CPU | object_test wall | object_test RSS |
+|---|---|---|---|---|---|
+| `GOGC=100` (default) | 19.5 s | 1.1 GB | 50.8 s | 25.2 s | 2.5 GB |
+| `GOGC=200` | 16.5 s | 1.4 GB | 39.5 s | 16.1 s | 3.0 GB |
+| `GOGC=400` | 15.8 s | 1.7 GB | 35.7 s | 16.4 s | 3.4 GB |
+| `GOGC=800` | 15.5 s | 2.0 GB | 38.5 s | 18.8 s | 3.7 GB |
+| `GOGC=1600` | 15.6 s | 2.1 GB | 35.9 s | 17.1 s | 4.0 GB |
+| `GOGC=off` | 15.3 s | 2.9 GB | 31.3 s | 14.7 s | 4.5 GB |
+| `GOGC=off GOMEMLIMIT=2GiB` | 16.8 s | 2.1 GB | 46.2 s | 18.9 s | 2.3 GB |
+| `GOGC=off GOMEMLIMIT=4GiB` | 15.6 s | 2.9 GB | 34.7 s | 16.8 s | 4.1 GB |
+| `GOGC=400 GOMEMLIMIT=2GiB` | 17.4 s | 1.7 GB | 40.0 s | 14.8 s | 2.3 GB |
+
+400 is at the knee; off is 3-12% better for 4.5 GB a build, which ten parallel builds cannot have on 32 GB; a limit that binds is worse than no limit.
+
+The compiler's allocation profile on cuba (`-gcflags=-memprofile=f`; the file is the legacy text format with runtime addresses, so `go tool pprof` mis-symbolizes it on darwin: aggregate its own `#` frame lines instead). By the first compiler frame's phase: SSA passes 39%, writing unified IR 19%, generating machine code 18%, types2 10%, type descriptors and itabs 5.5%, reading IR 3.4%. Top allocators: `strings.Builder.WriteString` 10.6% (the unified IR export), `ssa.(*Cache).allocLimitSlice` 6.6%, `obj.(*Link).NumberSyms` 6.2%, `ssa.(*regAllocState).init` 5.7%, `types2.(*Checker).later` 5.1%, `ssa.(*Func).setHome` 4.9%, `ssa.(*stackAllocState).init` 4.4%. Nothing pathological: the ordinary pipeline, over 97k lines and 24k functions in one package, with the whole package's types and IR live while it runs.
