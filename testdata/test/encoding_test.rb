@@ -246,9 +246,10 @@ module EncodingTests
       assert_equal [233], 233.chr(Encoding::ISO_8859_1).bytes
       assert_equal [233], 233.chr(Encoding::BINARY).bytes
       assert_equal "A", 65.chr(Encoding::US_ASCII)
-      assert_equal "300 out of char range", assert_raises(RangeError) { 300.chr(Encoding::ISO_8859_1) }.message
+      assert_equal "invalid codepoint 0x12C in ISO-8859-1", assert_raises(RangeError) { 300.chr(Encoding::ISO_8859_1) }.message
+      assert_equal "4294967296 out of char range", assert_raises(RangeError) { (2**32).chr(Encoding::ISO_8859_1) }.message
       assert_equal "invalid codepoint 0x80 in US-ASCII", assert_raises(RangeError) { 128.chr(Encoding::US_ASCII) }.message
-      assert_equal "300 out of char range", assert_raises(RangeError) { 300.chr(Encoding::US_ASCII) }.message
+      assert_equal "invalid codepoint 0x12C in US-ASCII", assert_raises(RangeError) { 300.chr(Encoding::US_ASCII) }.message
       assert_equal "-1 out of char range", assert_raises(RangeError) { -1.chr(Encoding::UTF_8) }.message
       assert_equal "invalid codepoint 0xD800 in UTF-16LE", assert_raises(RangeError) { 0xD800.chr("UTF-16LE") }.message
       assert_equal [65, 0], 0x41.chr("UTF-16LE").bytes

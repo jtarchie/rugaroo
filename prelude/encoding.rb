@@ -65,11 +65,11 @@ class Encoding < Object
   EucJP = EUC_JP #: Encoding
   EUCJP = EUC_JP #: Encoding
   WINDOWS_31J = __new("Windows-31J", "Windows-31J,CP932,csWindows31J,SJIS,PCK", true, false) #: Encoding
-  CP932 = WINDOWS_31J #: Encoding
-  SJIS = WINDOWS_31J #: Encoding
   CsWindows31J = WINDOWS_31J #: Encoding
-  CSWINDOWS31J = WINDOWS_31J #: Encoding
+  CP932 = WINDOWS_31J #: Encoding
   PCK = WINDOWS_31J #: Encoding
+  CSWINDOWS31J = WINDOWS_31J #: Encoding
+  SJIS = WINDOWS_31J #: Encoding
   Windows_31J = WINDOWS_31J #: Encoding
   BIG5 = __new("Big5", "Big5", true, false) #: Encoding
   Big5 = BIG5 #: Encoding

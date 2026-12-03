@@ -578,9 +578,10 @@ func rbIntChr(n int, enc any) String {
 	}
 	single := e == "ASCII-8BIT" || e == "ISO-8859-1" || e == "US-ASCII" || rbIsSingleByte[e]
 	switch {
-	case n < 0 || single && n > 0xFF || e == "UTF-8" && n > unicode.MaxRune:
+	case n < 0 || single && n > 0xFFFFFFFF || e == "UTF-8" && n > unicode.MaxRune:
 		panic(NewRangeError(Ref(String(strconv.Itoa(n) + " out of char range"))))
-	case e == "US-ASCII" && n > 0x7F, !single && (n > unicode.MaxRune || n >= 0xD800 && n < 0xE000):
+	case single && n > 0xFF, e == "US-ASCII" && n > 0x7F, !single && (n > unicode.MaxRune || n >= 0xD800 && n < 0xE000):
+		// a single-byte encoding names a code past 0xFF as an invalid codepoint since MRI 4.0.10
 		panic(NewRangeError(Ref(String(fmt.Sprintf("invalid codepoint 0x%X in %s", n, e)))))
 	case single:
 		return String([]byte{byte(n)})
