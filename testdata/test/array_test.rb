@@ -1695,6 +1695,15 @@ module ArrayTests
       assert_nil (idx_arr.find_index { |x| x == "q" })
       assert_equal 3, idx_arr.rindex("b")
       assert_nil idx_arr.rindex("q")
+      assert_equal 2, [3, 1, 4].rindex { |x| x > 2 }
+      assert_nil [3, 1, 4].rindex { |x| x > 9 }
+      assert_kind_of Enumerator, [3, 1, 4].rindex
+      assert_equal "#<Enumerator: [3, 1, 4]:rindex>", [3, 1, 4].rindex.inspect
+      assert_equal [4, 1, 3], [3, 1, 4].rindex.to_a
+      assert_nil [3, 1, 4].rindex.size
+      assert_equal "#<Enumerator: [3, 1, 4]:index>", [3, 1, 4].index.inspect
+      assert_equal [3, 1, 4], [3, 1, 4].index.to_a
+      assert_equal "#<Enumerator: [3, 1, 4]:find_index>", [3, 1, 4].find_index.inspect
       pairs = [["a", "1"], ["b"]] #: Array[Array[String]]
       got = [] #: Array[String]
       pairs.each { |k, v| got << [k, v].inspect }

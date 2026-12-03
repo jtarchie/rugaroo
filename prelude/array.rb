@@ -179,6 +179,28 @@ class Array < Object
     nil
   end
 
+  #: () { (E) -> bool } -> Integer?
+  def __rindex_block
+    i = size - 1
+    while i >= 0
+      i = size - 1 if i >= size # the block may have shrunk the array: MRI clamps
+      break if i < 0
+      return i if yield(fetch(i))
+
+      i -= 1
+    end
+    nil
+  end
+
+  #: () -> Enumerator[E]
+  def __rindex_0 = %x{ return rbEnumOf(Array_ReverseEach(self), any(self), "rindex", nil, nil) }
+
+  #: () -> Enumerator[E]
+  def __index_0 = %x{ return rbEnumOf(Array_Each(self), any(self), "index", nil, nil) }
+
+  #: () -> Enumerator[E]
+  def __find_index_0 = %x{ return rbEnumOf(Array_Each(self), any(self), "find_index", nil, nil) }
+
   #: () { (E, Integer) -> void } -> void
   def each_with_index = %x{
     return func(yield func(E, Integer) bool) {
