@@ -569,6 +569,8 @@ end
 #: (bool) -> (Array[Integer] | Integer)
 def union_arr_or_int(b) = b ? [3, 4, 5] : 7
 
+def union_fwd_max(t, *a, &b) = t.max(*a, &b)
+
 module UnionTests
   class UnionAnimal
     def initialize(n) = @n = n
@@ -625,6 +627,26 @@ module UnionTests
       assert_equal({ a: 1, b: "x", c: 1.5 }, h)
       t = [1, "a"]
       assert_equal [false, 2, false], [t.nil?, t.size, t.frozen?]
+    end
+
+    # Decision NNN: an unannotated `&b` and `*a` forwarded to max on an Array | Range.
+    def union_fwd_values(flip)
+      flip ? 1..4 : [3, 1, 2]
+    end
+
+    def test_forward_max_no_block
+      assert_equal 3, union_fwd_max(union_fwd_values(false))
+      assert_equal 4, union_fwd_max(union_fwd_values(true))
+    end
+
+    def test_forward_max_with_count
+      assert_equal [3, 2], union_fwd_max(union_fwd_values(false), 2)
+      assert_equal [4, 3], union_fwd_max(union_fwd_values(true), 2)
+    end
+
+    def test_forward_max_with_block
+      assert_equal 1, union_fwd_max(union_fwd_values(false)) { |p, q| q <=> p }
+      assert_equal 1, union_fwd_max(union_fwd_values(true)) { |p, q| q <=> p }
     end
   end
 end

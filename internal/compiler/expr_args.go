@@ -720,7 +720,11 @@ func (f *fctx) overload(e *entry, recvT Type, args []parser.Node) *entry {
 		if r := f.classBlockOverload(m, owner, name, args); r != nil {
 			return r // `xs.sum(0.0) { |x| x }`
 		}
-		return blockOverload(owner, name, len(args))
+		r := blockOverload(owner, name, len(args))
+		if ba, ok := f.curBlock.(*parser.BlockArgumentNode); ok && r != nil && f.isBlockParam(ba.Expression) && f.m != nil && f.m.Block != nil && (f.m.Block.Optional || f.m.Block.Untyped) {
+			f.fwdOverload = true // the method's own block may be absent: genFwdSplit takes the blockless form then (decision NNN)
+		}
+		return r
 	}
 	if f.curBlock == nil && m.Block != nil {
 		if r := f.enumClassOverload(owner, name, args); r != nil {

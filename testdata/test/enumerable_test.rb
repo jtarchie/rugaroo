@@ -185,5 +185,18 @@ module EnumerableTests
       assert_equal({ "a" => 1 }, h.select.with_index { |(_k, _v), i| i == 0 })
       assert_equal({ "b" => 2 }, h.reject.with_index { |(_k, _v), i| i == 0 })
     end
+
+    # Decision NNN: a def's unannotated `&b` / `*a` forwarded to a core method.
+    def enumerable_fwd_sort(t, &b) = t.sort(&b)
+    def enumerable_fwd_map(t, &b) = t.map(&b)
+    def enumerable_fwd_min(t, *a) = t.min(*a)
+
+    def test_forward_block_and_splat
+      assert_equal [1, 2, 3], enumerable_fwd_sort([3, 1, 2])
+      assert_equal [3, 2, 1], enumerable_fwd_sort([3, 1, 2]) { |a, b| b <=> a }
+      assert_equal [2, 4, 6], enumerable_fwd_map([1, 2, 3]) { _1 * 2 }
+      assert_equal 1, enumerable_fwd_min([3, 1, 2])
+      assert_equal [1, 2], enumerable_fwd_min([3, 1, 2], 2)
+    end
   end
 end

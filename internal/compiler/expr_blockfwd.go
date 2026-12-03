@@ -119,14 +119,9 @@ func (f *fctx) forwardClosureCode(n parser.Node, sig *BlockSig, env map[string]T
 	if f.iterator {
 		f.errorf(n, "this method's block is an iterator (it yields); it can only be passed on to another iterator")
 	}
-	if sig.Rest != f.blockSig.Rest && f.lenient() { // `&task` typed func(any) where the callee takes (*untyped) -> untyped, or back
-		return f.restBlockAdapter(n, sig, env)
-	}
-	if len(sig.Params) != len(f.blockSig.Params) {
-		if f.lenient() {
-			return f.procArityAdapter(sig, env)
-		}
-		f.errorf(n, "the forwarded block takes %d values but %d are passed", len(f.blockSig.Params), len(sig.Params))
+	untypedFwd := f.untypedForward()
+	if code, ok := f.arityAdapter(n, sig, env, untypedFwd); ok {
+		return code
 	}
 	for i, p := range sig.Params {
 		unify(p, f.blockSig.Params[i], env)
@@ -151,7 +146,7 @@ func (f *fctx) forwardClosureCode(n parser.Node, sig *BlockSig, env map[string]T
 	}
 	unify(sig.Ret, f.blockSig.Ret, env)
 	f.untypedRetVars(sig, env)
-	if f.lenient() && sig.Self == nil && f.blockSig.Self == nil && !sig.Rest && (f.paramTypesDiffer(sig, env) || f.retTypesDiffer(sig, env)) {
+	if (f.lenient() || untypedFwd) && sig.Self == nil && f.blockSig.Self == nil && !sig.Rest && (f.paramTypesDiffer(sig, env) || f.retTypesDiffer(sig, env)) {
 		// the callee yields another type than this block takes (rubocop's `each_ancestor(&block)` handing its block,
 		// typed by its callers, to `scan_ancestors`, which yields an untyped local): Go func types are invariant, so each
 		// value is converted as an argument is (decision 484)
@@ -416,4 +411,24 @@ func (c *Compiler) escapeEvaledBlock(m *Method) {
 	}
 	b.SelfPending = key
 	c.notePending(key)
+}
+
+// untypedForward: the method's own &block is decision 183's untyped one (decision NNN).
+func (f *fctx) untypedForward() bool {
+	return f.m != nil && f.m.Block != nil && f.m.Block.Untyped
+}
+
+// arityAdapter bridges a forwarded block whose count or rest differs from the callee's: in gem code, and for an
+// untyped block in user code (decision NNN); another count in user code is a compile error.
+func (f *fctx) arityAdapter(n parser.Node, sig *BlockSig, env map[string]Type, untypedFwd bool) (string, bool) {
+	if sig.Rest != f.blockSig.Rest && (f.lenient() || untypedFwd) { // `&task` typed func(any) where the callee takes (*untyped) -> untyped, or back
+		return f.restBlockAdapter(n, sig, env), true
+	}
+	if len(sig.Params) != len(f.blockSig.Params) {
+		if f.lenient() || untypedFwd {
+			return f.procArityAdapter(sig, env), true
+		}
+		f.errorf(n, "the forwarded block takes %d values but %d are passed", len(f.blockSig.Params), len(sig.Params))
+	}
+	return "", false
 }
