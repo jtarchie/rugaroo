@@ -5993,6 +5993,23 @@ module ObjectTests
       assert o.freeze.equal?(o)
       assert_equal [true, true, false], [o.frozen?, o.xs.frozen?, FreezeOpts.new.frozen?]
     end
+
+    def test_freeze_proc
+      pr = Proc.new { }
+      l = lambda { |x| x } #: ^(Integer) -> Integer
+      assert_equal [false, false], [pr.frozen?, l.frozen?]
+      assert pr.freeze.equal?(pr)
+      l.freeze
+      assert_equal [true, true], [pr.frozen?, l.frozen?]
+      assert_equal true, [pr, 1][0].frozen?
+      assert_equal true, [pr.clone, 1][0].frozen?
+      q = pr #: (^() -> untyped)?
+      q = nil if l.call(1) > 99
+      assert_equal true, q.frozen?
+      a = [pr, "x"] #: Array[untyped]
+      assert_equal true, a[0].frozen?
+      assert_equal false, Proc.new { }.frozen?
+    end
   end
 
   # super into a block-taking method: its literal, the method's own block (implicitly or as &block), or nil (decision 223).

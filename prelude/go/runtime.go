@@ -1843,9 +1843,18 @@ type rbFreezable interface {
 	rbSetFrozen()
 }
 
+// rbFrozenProcs holds the frozen Procs, keyed by their *func pointer (decision NNN).
+var rbFrozenProcs sync.Map
+
+func rbProcFreeze(p any) { rbFrozenProcs.Store(p, struct{}{}) }
+
 func rbIsFrozen(p any) bool {
 	if f, ok := p.(rbFreezable); ok {
 		return f.rbFrozen()
+	}
+	if rbIsProc(p) {
+		_, ok := rbFrozenProcs.Load(p)
+		return ok
 	}
 	fl := rbObjFrozenFlag(p) // a user object Kernel#freeze froze (decision 221)
 	return fl != nil && *fl
