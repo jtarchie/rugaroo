@@ -6874,6 +6874,14 @@ module ObjectTests
     def test_protected_instance_methods
       assert_equal [:prot], ObjProtectedMod.protected_instance_methods
       assert_equal [:pub], ObjProtectedMod.public_instance_methods
+      assert ObjProtectedMod.method_defined?(:prot)
+      assert ObjProtectedMod.protected_method_defined?(:prot)
+      refute ObjProtectedMod.public_method_defined?(:prot)
+      refute ObjProtectedMod.protected_method_defined?(:pub)
+      assert_equal %i[prot pub], ObjProtectedMod.instance_methods.sort
+      m = ObjProtectedMod
+      m = nil if ARGV.size > 99
+      assert m.method_defined?(:prot)
     end
   end
 end

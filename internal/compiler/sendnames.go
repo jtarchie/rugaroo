@@ -1485,7 +1485,7 @@ var (
 		"method": true, "public_method": true, "instance_method": true, "lambda": true, "proc": true, "to_proc": true, "class": true,
 		"is_?": true, "block_given?": true, "require": true, "require_relative": true, "loop": true, "times": true, "upto": true,
 		"to_i": true, "to_f": true, "abs": true, "zero?": true, "positive?": true, "negative?": true, "define_method": false,
-		"instance_variable_defined?": true, "const_defined?": true, "method_defined?": true, "private_method_defined?": true,
+		"instance_variable_defined?": true, "const_defined?": true, "method_defined?": true, "private_method_defined?": true, "protected_method_defined?": true,
 		"public_method_defined?": true, "attr_reader": true, "attr_accessor": true, "attr_writer": true, "private": false,
 		"index": true, "find_index": true, "sum": true, "join": true}
 	// a String argument these keep or edit in place (an outbuf), so its text may change behind the walk
