@@ -1180,6 +1180,13 @@ Array.instance_method(:size)
 # error: main.rb:3: only &:symbol, a Proc, a Method and a method's own &block are supported as block arguments
 n = 1
 puts [1].map(&n).inspect
+-- block_arg_to_proc_not_proc.rb --
+# error: main.rb:6: &t: T#to_proc must return a Proc
+class T
+  def to_proc = 1
+end
+t = T.new
+puts [1].map(&t).inspect
 -- module_ivar_untyped.rb --
 # error: main.rb:3: instance variable @n of module M needs a type: `# @rbs @n: T` in the module body (decision 147)
 module M

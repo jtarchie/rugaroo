@@ -654,7 +654,7 @@ func (f *fctx) genClosure(n parser.Node, block parser.Node, sig *BlockSig, env m
 		}
 		sym, ok := b.Expression.(*parser.SymbolNode)
 		if !ok {
-			if code, ok := f.selfProcArg(b, self); ok {
+			if code, ok := f.objectBlockArg(n, b, sig, env, self); ok {
 				return code
 			}
 			return f.genClosure(n, f.blockArgBlock(b, len(params)), sig, env)

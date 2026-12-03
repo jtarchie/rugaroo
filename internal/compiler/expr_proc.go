@@ -164,6 +164,52 @@ func (f *fctx) selfProcArg(b *parser.BlockArgumentNode, self Type) (string, bool
 	return derefCode(p.code), true
 }
 
+// objectBlockArg is the block `&obj` passes when obj converts through its own to_proc
+// (toProcClosure) or is a Proc whose self the block rebinds (selfProcArg).
+func (f *fctx) objectBlockArg(n parser.Node, b *parser.BlockArgumentNode, sig *BlockSig, env map[string]Type, self Type) (string, bool) {
+	if code, ok := f.toProcClosure(n, b, sig, env); ok {
+		return code, true
+	}
+	return f.selfProcArg(b, self)
+}
+
+// toProcClosure is the block `&obj` passes when obj's class defines to_proc (toProcBlockArg).
+// MRI converts after the receiver and arguments: wrapped in a func called in the block
+// argument's own place (a func literal's first line is its type), Go does too.
+func (f *fctx) toProcClosure(n parser.Node, b *parser.BlockArgumentNode, sig *BlockSig, env map[string]Type) (string, bool) {
+	nb, tmp, conv, ok := f.toProcBlockArg(b)
+	if !ok {
+		return "", false
+	}
+	code := f.genClosure(n, nb, sig, env)
+	if head, _, ok := strings.Cut(code, "\n"); ok && strings.HasPrefix(head, "func(") && strings.HasSuffix(head, " {") {
+		return "func() " + head + "\n" + tmp + " := " + conv + "\n_ = " + tmp + "\nreturn " + code + "\n}()", true
+	}
+	f.emit("%s := %s", tmp, conv)
+	f.emit("_ = %s", tmp)
+	return code, true
+}
+
+// toProcBlockArg is `&obj` of an object whose class defines to_proc: obj.to_proc is
+// converted once, and `&tmp` of that Proc stands for the block; conv is the Go that
+// sets tmp, left to the caller to place where the block argument is evaluated.
+func (f *fctx) toProcBlockArg(b *parser.BlockArgumentNode) (nb *parser.BlockArgumentNode, tmp, conv string, ok bool) {
+	tc, ok := f.probeType(b.Expression, nil).(TClass)
+	if !ok || tc.C.RubyName == yielderClass || tc.C.lookup("to_proc") == nil {
+		return nil, "", "", false
+	}
+	e := f.genExpr(&parser.CallNode{Location: b.Location, Receiver: b.Expression, Name: "to_proc"}, nil)
+	typ := e.typ
+	if o, isOpt := typ.(TOpt); isOpt {
+		typ = o.Elem
+	}
+	if ft, ok := typ.(TFunc); !ok || !ft.Proc {
+		f.errorf(b, "&%s: %s#to_proc must return a Proc", f.f.text(b.Expression.GetLocation()), tc)
+	}
+	tmp = f.newTmp()
+	return &parser.BlockArgumentNode{Location: b.Location, Expression: &exprNode{Node: b.Expression, e: expr{code: tmp, typ: e.typ}}}, tmp, e.code, true
+}
+
 // blockArgBlock is the block `&expr` stands for: a Method taken by name, a Method value or a Proc.
 func (f *fctx) blockArgBlock(b *parser.BlockArgumentNode, nparams int) *parser.BlockNode {
 	if mb := f.methodRefBlock(b, nparams); mb != nil {
