@@ -121,10 +121,10 @@ func (f *fctx) genFusedElem(n parser.Node, recv expr, elem Type, idx expr, op st
 	res, i := f.newTmp(), f.newTmp()
 	f.emit("var %s %s", res, f.c.goType(elem))
 	if isOpt(idx.typ) { // an Integer? index (`--nil-check=runtime`, a gem's): nil takes the miss path, which raises as before
-		f.emit("if %s := %s; %s.ok && uint64(%s.v) < uint64(len(%s.s)) {", i, idx.code, i, i, recv.code)
+		f.emit("if %s := %s; %s.ok && uint64(%s.v) < uint64(len(%s.s)) {", i, headInit(idx.code), i, i, recv.code)
 		i += ".v"
 	} else {
-		f.emit("if %s := %s; uint64(%s) < uint64(len(%s.s)) {", i, idx.code, i, recv.code)
+		f.emit("if %s := %s; uint64(%s) < uint64(len(%s.s)) {", i, headInit(idx.code), i, recv.code)
 	}
 	f.indent++
 	saved := f.enterBlock()

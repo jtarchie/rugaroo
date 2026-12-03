@@ -950,7 +950,7 @@ func (f *fctx) genIterCall(n *parser.CallNode, t tail) bool {
 	switch {
 	case safe:
 		rt := f.newTmp()
-		f.emit("if %s := %s; %s {", rt, recv.code, optNotNil(rt, opt))
+		f.emit("if %s := %s; %s {", rt, headInit(recv.code), optNotNil(rt, opt))
 		f.indent++
 		recv = expr{code: derefOpt(rt, opt), typ: opt.Elem}
 	case isOptRecv:

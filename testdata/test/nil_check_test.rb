@@ -269,4 +269,26 @@ module NilCheckTests
       assert ok
     end
   end
+
+  # An index into a tuple literal heads an `if` init in the generated Go: its composite literal needs parentheses.
+  #: (bool) -> String?
+  def self.nil_check_maybe(b) = b ? "s" : nil
+
+  class TupleHeadTest < Minitest::Test
+    def test_safe_nav_and_logic_on_tuple_index
+      assert_equal 1, [NilCheckTests.nil_check_maybe(true), 1][0]&.size
+      assert_equal "d", ([NilCheckTests.nil_check_maybe(false), 1][0] || "d")
+      assert_equal 3, ([NilCheckTests.nil_check_maybe(true), 1][0] && 3)
+    end
+
+    def test_safe_nav_on_tuple_index_in_rescue
+      got = nil #: Array[Integer | String | nil]?
+      begin
+        raise RuntimeError, "e"
+      rescue => c
+        got = [1, [c.cause, 1][0]&.message]
+      end
+      assert_equal [1, nil], got
+    end
+  end
 end

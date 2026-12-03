@@ -273,13 +273,13 @@ func (f *fctx) genOr(n *parser.OrNode) expr {
 	f.emit("var %s %s", tmp, f.c.goType(typ))
 	switch {
 	case untyped:
-		f.emit("if %s := %s; rbTruthy(%s) {", lt, f.coerce(n, l, TAny{}), lt)
+		f.emit("if %s := %s; rbTruthy(%s) {", lt, headInit(f.coerce(n, l, TAny{})), lt)
 		f.emit("\t%s = %s", tmp, lt)
 	case boolL:
-		f.emit("if %s := %s; %s {", lt, f.materialize(l), lt)
+		f.emit("if %s := %s; %s {", lt, headInit(f.materialize(l)), lt)
 		f.emit("\t%s = %s", tmp, f.coerce(n, expr{code: lt, typ: l.typ}, typ))
 	default:
-		f.emit("if %s := %s; %s {", lt, l.code, optTruthy(lt, l.typ))
+		f.emit("if %s := %s; %s {", lt, headInit(l.code), optTruthy(lt, l.typ))
 		f.emit("\t%s = %s", tmp, f.coerce(n, expr{code: derefOpt(lt, l.typ), typ: lElem}, typ))
 	}
 	f.emit("} else {")
@@ -316,7 +316,7 @@ func (f *fctx) genUnionOr(n *parser.OrNode, l expr, u TUnion) expr {
 	}
 	tmp, lt := f.newTmp(), f.newTmp()
 	f.emit("var %s %s", tmp, f.c.goType(typ))
-	f.emit("if %s := %s; rbTruthy(%s) {", lt, l.code, lt)
+	f.emit("if %s := %s; rbTruthy(%s) {", lt, headInit(l.code), lt)
 	f.emit("\t%s = %s", tmp, f.coerce(n, expr{code: lt, typ: TAny{}}, typ)) // a member, so the check passes
 	f.emit("} else {")
 	f.indent++
@@ -404,7 +404,7 @@ func (f *fctx) genAnd(n *parser.AndNode) expr {
 		lt = f.valueOf(l).code
 		f.emit("if false {")
 	} else {
-		f.emit("if %s := %s; %s {", lt, f.materialize(l), f.truthy(n.Left, expr{code: lt, typ: l.typ}))
+		f.emit("if %s := %s; %s {", lt, headInit(f.materialize(l)), f.truthy(n.Left, expr{code: lt, typ: l.typ}))
 	}
 	f.indent++
 	f.push()
