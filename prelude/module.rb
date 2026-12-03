@@ -13,6 +13,11 @@ class Module < Object
   #: () -> String
   def name = ""
 
+  # Whether this is a singleton class: rugaroo has no singleton class objects
+  # (`singleton_class` is not supported), so never. Revisit if it ever is.
+  #: () -> bool
+  def singleton_class? = false
+
   #: () -> String
   def to_s = name
 
