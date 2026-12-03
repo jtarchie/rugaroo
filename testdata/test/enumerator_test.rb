@@ -217,6 +217,20 @@ module EnumeratorTests
       assert_equal [7, 8], assert_raises(StopIteration) { w.next }.result
     end
 
+    def test_yielder_through_a_local
+      via_local = Enumerator.new do |y|
+        z = y
+        z << 1
+      end
+      assert_equal [1], via_local.to_a
+      via_tuple = Enumerator.new do |y|
+        z = [y, 1][0]
+        z.yield(2)
+      end
+      assert_equal [2], via_tuple.to_a
+      assert_equal [3], Enumerator.new { |y| (nil; y).yield(3) }.to_a
+    end
+
     def test_yielder_forms
       words = Enumerator.new { |y| %w[a b].each(&y) }
       assert_equal %w[a b], words.to_a

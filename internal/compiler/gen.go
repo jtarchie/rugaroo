@@ -118,6 +118,7 @@ type fctx struct {
 	blockCalls       []blockCall              // the calls whose literal blocks enclose the current position, innermost last (decision 541)
 	rescues          int                      // nesting depth of rescue clause bodies, where `raise` sets the new exception's cause (r_)
 	yielderFed       *[]Type                  // what a probed Enumerator.new block feeds its yielder (inferYielder)
+	yielderElems     map[parser.Node]Type     // inferYielder's answer from pass 1, reused in pass 2 (whose locals already hold the bound Yielder[X])
 	recLocals        map[string]recShape      // recOfLocal's answers, this def
 	mwProvisional    bool                     // destructuring a round's provisional value: its targets are as provisional (decision 466)
 	typedUse         map[pendingKey]bool      // from-use parameters this body passed a real type, this round (decision 466)
