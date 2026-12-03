@@ -6131,7 +6131,7 @@ module ObjectTests
     end
   end
 
-  # clone calls initialize_clone (else initialize_copy), never initialize_dup (#208, decision NNN).
+  # clone calls initialize_clone (else initialize_copy), never initialize_dup (#208, decision 554).
   class ObjectCloneHookTest < Minitest::Test
     def test_clone_hooks
       klass = [CloneHook, 1][0] #: untyped
@@ -7451,7 +7451,6 @@ module ObjectTests
     end
   end
 
-<<<<<<< HEAD
   # A `class` statement on a constant that names a class reopens that class (decision 552).
 
   InferredIntClass = object_ident(1).class
@@ -7467,13 +7466,15 @@ module ObjectTests
     def test_class_statement_on_a_class_constant
       assert_equal Integer, InferredIntClass
       assert_equal 6, 3.object_alias_twice
-=======
+    end
+  end
+
   class ClassValueSite
     #: () -> Integer
     def self.s = 1
   end
 
-  # Class-making calls and class methods on a class value read from a literal Array (#211, decision NNN)
+  # Class-making calls and class methods on a class value read from a literal Array (#211, decision 555)
   class ArrayElementClassTest < Minitest::Test
     def test_data_define_on_array_element
       assert_equal 1, [Data, 1][0].define(:a).new(a: 1).a
@@ -7494,7 +7495,6 @@ module ObjectTests
       assert_equal 0, [IO, 1][0].const_get(:SEEK_SET)
       assert_equal 42, [ClassValueSite, 1][0].class_eval { 42 }
       assert_equal [:s], [ClassValueSite, 1][0].singleton_methods
->>>>>>> origin/spinel-fix-211
     end
   end
 end

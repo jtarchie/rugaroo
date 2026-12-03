@@ -1414,7 +1414,6 @@ class DataSuperChild < DataSuperPoint
 end
 
 p DataSuperChild.new(x: 1)
-<<<<<<< HEAD
 -- struct_member_not_folded.rb --
 # error: main.rb:2: struct members must be symbols
 P = Struct.new([:x, 1][1])
@@ -1461,9 +1460,7 @@ class CloneFreezeDoc
 end
 
 p CloneFreezeDoc.new.clone(freeze: true).log
-=======
 -- class_maker_local.rb --
-# error: decision NNN
+# error: decision 555
 y = Data
 y.define(:a)
->>>>>>> origin/spinel-fix-211

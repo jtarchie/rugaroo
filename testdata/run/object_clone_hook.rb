@@ -1,4 +1,4 @@
-# clone on an instance from `new` on a Class value calls initialize_clone (#208, decision NNN)
+# clone on an instance from `new` on a Class value calls initialize_clone (#208, decision 554)
 class CloneDoc
   attr_reader :log
 

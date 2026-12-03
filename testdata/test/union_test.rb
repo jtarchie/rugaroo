@@ -629,7 +629,7 @@ module UnionTests
       assert_equal [false, 2, false], [t.nil?, t.size, t.frozen?]
     end
 
-    # Decision NNN: an unannotated `&b` and `*a` forwarded to max on an Array | Range.
+    # Decision 556: an unannotated `&b` and `*a` forwarded to max on an Array | Range.
     def union_fwd_values(flip)
       flip ? 1..4 : [3, 1, 2]
     end

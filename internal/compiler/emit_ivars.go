@@ -147,7 +147,7 @@ func (c *Compiler) emitHookCall(cls *Class, e *entry, withFreeze bool) {
 		switch d := p.Default.(type) {
 		case nil:
 			if !p.Keyword && !p.Rest && !p.KwRest {
-				c.errorf(e.M.File, e.M.Node, "method %s: a copy hook takes one positional parameter, so %s has no value (decision NNN)", e.M.Name, p.Name)
+				c.errorf(e.M.File, e.M.Node, "method %s: a copy hook takes one positional parameter, so %s has no value (decision 554)", e.M.Name, p.Name)
 			}
 			def = goZero(gt)
 		case *parser.NilNode:
@@ -155,7 +155,7 @@ func (c *Compiler) emitHookCall(cls *Class, e *entry, withFreeze bool) {
 		default:
 			lit, ok := goLiteralDefault(d)
 			if !ok {
-				c.errorf(e.M.File, e.M.Node, "method %s: the default of parameter %s is not a literal, so a copy hook's call cannot pass it (decision NNN)", e.M.Name, p.Name)
+				c.errorf(e.M.File, e.M.Node, "method %s: the default of parameter %s is not a literal, so a copy hook's call cannot pass it (decision 554)", e.M.Name, p.Name)
 			}
 			def = lit
 			if strings.HasPrefix(gt, "*") {
@@ -173,7 +173,7 @@ func (c *Compiler) emitHookCall(cls *Class, e *entry, withFreeze bool) {
 			case gt == "any":
 				c.w("\t\t%s = any(*freeze)\n", v)
 			default:
-				c.errorf(e.M.File, e.M.Node, "method %s: clone(freeze:) passes a Boolean, so the parameter freeze must be `bool?` or untyped, not %s (`#: (untyped, ?freeze: untyped) -> void`; decision NNN)", e.M.Name, gt)
+				c.errorf(e.M.File, e.M.Node, "method %s: clone(freeze:) passes a Boolean, so the parameter freeze must be `bool?` or untyped, not %s (`#: (untyped, ?freeze: untyped) -> void`; decision 554)", e.M.Name, gt)
 			}
 			c.w("\t}\n")
 			def = v
@@ -184,7 +184,7 @@ func (c *Compiler) emitHookCall(cls *Class, e *entry, withFreeze bool) {
 }
 
 // emitClone is Object#clone for a struct class whose own initialize_clone or initialize_dup makes _Dup the wrong copy:
-// a shallow copy, then initialize_clone (else initialize_copy), never initialize_dup (decision NNN).
+// a shallow copy, then initialize_clone (else initialize_copy), never initialize_dup (decision 554).
 func (c *Compiler) emitClone(cls *Class) {
 	user := func(n string) *entry {
 		if e := cls.lookup(n); e != nil && e.M.File != nil && !e.M.File.isPrelude() {

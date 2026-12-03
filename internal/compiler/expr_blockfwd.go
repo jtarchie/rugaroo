@@ -413,13 +413,13 @@ func (c *Compiler) escapeEvaledBlock(m *Method) {
 	c.notePending(key)
 }
 
-// untypedForward: the method's own &block is decision 183's untyped one (decision NNN).
+// untypedForward: the method's own &block is decision 183's untyped one (decision 556).
 func (f *fctx) untypedForward() bool {
 	return f.m != nil && f.m.Block != nil && f.m.Block.Untyped
 }
 
 // arityAdapter bridges a forwarded block whose count or rest differs from the callee's: in gem code, and for an
-// untyped block in user code (decision NNN); another count in user code is a compile error.
+// untyped block in user code (decision 556); another count in user code is a compile error.
 func (f *fctx) arityAdapter(n parser.Node, sig *BlockSig, env map[string]Type, untypedFwd bool) (string, bool) {
 	if sig.Rest != f.blockSig.Rest && (f.lenient() || untypedFwd) { // `&task` typed func(any) where the callee takes (*untyped) -> untyped, or back
 		return f.restBlockAdapter(n, sig, env), true

@@ -6,7 +6,7 @@ import (
 	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
-// Decision NNN: a user method's optional or untyped `&block` forwarded to a core method with a `__name_block` twin
+// Decision 556: a user method's optional or untyped `&block` forwarded to a core method with a `__name_block` twin
 // goes to the blockless form when it is absent, and a trailing `*xs` picks a numbered `__name_N` version by length.
 
 // genFwdSplit compiles `t.max(*a, &b)` in a def whose `&b` may be absent: a split on `b == nil`, each side the static

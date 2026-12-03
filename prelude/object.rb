@@ -67,7 +67,7 @@ module Kernel
   #: () -> self
   def dup = %x{ return rbDup(self) }
 
-  # clone's copy: the class's initialize_clone (decision NNN).
+  # clone's copy: the class's initialize_clone (decision 554).
   #: (bool?) -> self
   def __clone_copy(freeze) = %x{ return rbClone(self, freeze) }
 

@@ -44,7 +44,7 @@ type valueSpec struct {
 
 // classLiteralRecv is the class constant a receiver names without running
 // code: the constant, a parenthesised one, or a literal Array's element at a
-// literal index when every element is a constant or a literal (decision NNN).
+// literal index when every element is a constant or a literal (decision 555).
 func classLiteralRecv(n parser.Node) *parser.ConstantReadNode {
 	switch x := n.(type) {
 	case *parser.ConstantReadNode:
@@ -513,7 +513,7 @@ func kwCast(t rbs.Type, inferred bool) string {
 	return " #: " + t.String()
 }
 
-// memberSymbol is the Symbol a Struct/Data member argument folds to at compile time (decision NNN): a Symbol
+// memberSymbol is the Symbol a Struct/Data member argument folds to at compile time (decision 553): a Symbol
 // literal, a constant holding one, or a literal Array of side-effect-free literals indexed by an Integer literal.
 func (c *Compiler) memberSymbol(f *File, n parser.Node, scope []*Class) (string, bool) {
 	switch n := n.(type) {

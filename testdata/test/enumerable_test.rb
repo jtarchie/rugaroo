@@ -186,7 +186,7 @@ module EnumerableTests
       assert_equal({ "b" => 2 }, h.reject.with_index { |(_k, _v), i| i == 0 })
     end
 
-    # Decision NNN: a def's unannotated `&b` / `*a` forwarded to a core method.
+    # Decision 556: a def's unannotated `&b` / `*a` forwarded to a core method.
     def enumerable_fwd_sort(t, &b) = t.sort(&b)
     def enumerable_fwd_map(t, &b) = t.map(&b)
     def enumerable_fwd_min(t, *a) = t.min(*a)

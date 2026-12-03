@@ -1216,7 +1216,7 @@ func atConstraint(code, fn, cons string) (string, bool) {
 }
 
 // classMakerRecv is the receiver genCall0 resolves as a class: for new/define,
-// the constant a literal receiver names (decision NNN), else the receiver itself.
+// the constant a literal receiver names (decision 555), else the receiver itself.
 func classMakerRecv(n *parser.CallNode) parser.Node {
 	if n.Name == "new" || n.Name == "define" {
 		if r := classLiteralRecv(n.Receiver); r != nil {
@@ -1226,7 +1226,7 @@ func classMakerRecv(n *parser.CallNode) parser.Node {
 	return n.Receiver
 }
 
-// classMakerHint explains Struct.new/Data.define/Class.new/Module.new on a receiver that is not the constant (decision NNN).
+// classMakerHint explains Struct.new/Data.define/Class.new/Module.new on a receiver that is not the constant (decision 555).
 func (f *fctx) classMakerHint(n parser.Node, recv expr, name string) {
 	t, ok := recv.typ.(TClass)
 	if !ok || t.C == nil || t.C.metaOf == nil || (name != "new" && name != "define") {
@@ -1234,6 +1234,6 @@ func (f *fctx) classMakerHint(n parser.Node, recv expr, name string) {
 	}
 	switch t.C.metaOf.RubyName {
 	case "Data", "Struct", "Class", "Module":
-		f.errorf(n, "%s.%s makes a class at compile time and needs the class constant (or a literal Array element) as its receiver (decision NNN)", t.C.metaOf.RubyName, name)
+		f.errorf(n, "%s.%s makes a class at compile time and needs the class constant (or a literal Array element) as its receiver (decision 555)", t.C.metaOf.RubyName, name)
 	}
 }
