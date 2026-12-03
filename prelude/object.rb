@@ -16,6 +16,10 @@ class BasicObject
 
   #: () -> bool
   def ! = false
+
+  # BasicObject#__id__ is object_id (#199).
+  #: () -> Integer
+  def __id__ = %x{ return rbObjectID(self) }
 end
 
 module Kernel

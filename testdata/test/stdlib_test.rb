@@ -917,6 +917,11 @@ module StdlibTests
       assert_equal 0, sq.num_waiting
     end
 
+    def test_new_on_class_value
+      assert_equal Random, [Random, 1][0].new(1).class
+      assert_equal 1, [Thread::SizedQueue, 1][0].new(1).max
+    end
+
     # SizedQueue is a Go channel (decision 403): max= swaps it under blocked pushers, close wakes poppers, order holds.
     def test_sized_queue_channel
       sq = SizedQueue.new(2) #: SizedQueue[Integer]

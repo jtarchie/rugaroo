@@ -701,7 +701,7 @@ func (f *fctx) callCode(e *entry, recv expr, args []string, env map[string]Type)
 	if code, ok := f.containerCallCode(e, recv, args, env); ok {
 		return code
 	}
-	if m.Owner.metaOf != nil && m.Name == "new" && !recv.classObj {
+	if newByAssert(m, recv) {
 		// `new` on a class object of unknown exact class: assert for it.
 		ps, ret := f.c.sig(m, env)
 		if code, ok := f.newBySubclass(m, recv, args, env, ret); ok {
@@ -1423,4 +1423,13 @@ func firstStringArg(args []parser.Node) (string, bool) {
 		return "", false
 	}
 	return s.Unescaped.Value, true
+}
+
+// newByAssert is whether `new` on a class object of unknown exact class asserts for it: not a generic `new` (a free
+// func only, no Go method) on a class with no subclasses, which is that class's own (#199).
+func newByAssert(m *Method, recv expr) bool {
+	if m.Owner.metaOf == nil || m.Name != "new" || recv.classObj {
+		return false
+	}
+	return !m.generic() || len(m.Owner.metaOf.Subclasses) > 0
 }
