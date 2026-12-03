@@ -764,7 +764,7 @@ func (f *fctx) keywordOverload(m *Method, owner *Class, name string, args []pars
 
 // classOverload is `__<name>_<class>` for the first argument's class (secondArgOverload adds the second's).
 func (f *fctx) classOverload(m *Method, owner *Class, name string, args []parser.Node) *entry {
-	if !(len(args) >= 1 && !isSplat(args[0]) && classTwins(m.Name) && !optOn(owner, m) && slices.ContainsFunc(owner.methodSet(), func(x entry) bool { return strings.HasPrefix(x.M.Name, name) })) {
+	if !(len(args) >= 1 && !isSplat(args[0]) && classTwins(m.Name) && !optOn(owner, m) && slices.ContainsFunc(owner.methodSet(), func(x entry) bool { return isTwinName(x.M.Name, name) })) {
 		return nil
 	}
 	var a expr
@@ -996,7 +996,7 @@ func (f *fctx) selfOverload(m *Method, owner *Class, name string, recvT Type, ar
 		return nil
 	}
 	for _, x := range owner.methodSet() {
-		if strings.HasPrefix(x.M.Name, name) && fits(x.M) {
+		if isTwinName(x.M.Name, name) && fits(x.M) {
 			return owner.lookup(x.M.Name)
 		}
 	}
@@ -1222,4 +1222,10 @@ func (f *fctx) overloadOwner(m *Method, recvT Type) *Class {
 		return f.owner
 	}
 	return m.Owner
+}
+
+// isTwinName is whether a method is a twin `prefix` (`__<name>_`) names: something follows it, and not another `_`, which
+// would make `__id__` (BasicObject's) a twin of any `id`, and nested calls of a user's `id` regenerate per level.
+func isTwinName(method, prefix string) bool {
+	return len(method) > len(prefix) && strings.HasPrefix(method, prefix) && method[len(prefix)] != '_'
 }

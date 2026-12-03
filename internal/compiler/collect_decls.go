@@ -296,7 +296,7 @@ func programClassName(f *File, rubyName string) string {
 // helperMethodNames: generated `_X` helpers a program class's `_<Class>()` accessor (decision 89) must not equal; TestHelperMethodNames keeps it in step.
 var helperMethodNames = map[string]bool{
 	"Append": true, "At": true, "Call": true, "ClassID": true, "ClassObj": true, "ClassOf": true, "Consts": true, "Copy": true,
-	"DefAny": true, "DelegateObj": true, "Delete": true, "Desc": true, "Drop": true, "Dup": true, "EqAny": true, "FromAny": true,
+	"DefAny": true, "DelegateObj": true, "Delete": true, "Desc": true, "Drop": true, "Clone": true, "Dup": true, "EqAny": true, "FromAny": true,
 	"Get": true, "Has": true, "IvarDel": true, "Ivars": true, "IvarSet": true, "KeysAny": true, "Len": true, "Make": true,
 	"PairsAny": true, "Resize": true, "Set": true, "Store": true, "Sub": true, "ToAny": true, "Tuple": true,
 }
