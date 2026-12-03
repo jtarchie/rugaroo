@@ -159,17 +159,32 @@ func (f *fctx) superNoParent(n parser.Node, args *parser.ArgumentsNode, forwardi
 		// override's super reaches no method, so no slot
 		return expr{code: "", typ: TVoid{}, stmt: true}
 	case "method_missing": // Object's raises NoMethodError for the name
-		var name parser.Node
-		if forwarding && len(f.m.Params) > 0 {
-			name = &parser.LocalVariableReadNode{Name: f.m.Params[0].Name, Location: n.(*parser.ForwardingSuperNode).Location}
-		} else if args != nil && len(args.Arguments) > 0 {
-			name = args.Arguments[0]
-		}
-		if name == nil {
+		all := f.superArgs(n, args, forwarding)
+		if len(all) == 0 {
 			f.errorf(n, "super in method_missing needs the method name")
 		}
+		name := all[0]
 		sym := f.coerce(name, f.genExpr(name, f.cls("Symbol")), f.cls("Symbol"))
-		return expr{code: "panic(rbNoMethod(string(" + sym + "), " + f.selfCode + ", false))", typ: TVoid{}, stmt: true, noreturn: true}
+		// the rest are NoMethodError#args (decision 370)
+		at := TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}
+		var loc parser.Location
+		switch s := n.(type) {
+		case *parser.ForwardingSuperNode:
+			loc = s.Location
+		case *parser.SuperNode:
+			loc = s.Location
+		}
+		elems := all[1:]
+		kh, _ := lastNode(elems).(*parser.KeywordHashNode)
+		if kh != nil {
+			elems = elems[:len(elems)-1]
+		}
+		rest := &parser.ArrayNode{Location: loc, Elements: elems}
+		arr := f.coerce(rest, f.genExpr(rest, at), at)
+		if kh != nil { // keywords are one trailing Hash, none when `**kw` is empty, as MRI passes them
+			arr = "&Array[any]{s: append((" + arr + ").s, rbKwArgs(" + f.coerce(kh, f.genExpr(kh, nil), TAny{}) + ")...)}"
+		}
+		return expr{code: "panic(rbNoMethodArgs(string(" + sym + "), " + f.selfCode + ", " + arr + "))", typ: TVoid{}, stmt: true, noreturn: true}
 	}
 	if f.m.Name == "new" && f.owner != nil && f.owner.metaOf != nil && len(f.owner.metaOf.Subclasses) == 0 {
 		// a class's own `def self.new(...)` ending in super (rubocop's Team.new): Class#new, the object through
