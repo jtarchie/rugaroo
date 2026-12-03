@@ -107,7 +107,8 @@ func fullAncestors(k *Class) []*Class {
 
 // descMethodTables is the method-name fields of a class object's descriptor. descMethods is the names of its public
 // instance methods, its ancestors' included (decision 77): Object, Kernel and BasicObject are left out; MRI lists
-// theirs too. Only Module#public_instance_methods selects it, so the pruner drops the tables from programs that
+// theirs too. Module#public_instance_methods, instance_methods and method_defined? select it (the last two
+// also descProtectedMethods), so the pruner drops the tables from programs that
 // don't reflect. descPrivateMethods and descProtectedMethods are its private and protected halves (decisions 181,
 // 331: liquid's Strainer.add_filter asks both).
 func (c *Compiler) descMethodTables(cls, desc *Class) []string {
@@ -119,7 +120,11 @@ func (c *Compiler) descMethodTables(cls, desc *Class) []string {
 	seen := map[string]bool{}
 	for _, k := range desc.ancestors() {
 		for _, m := range k.reflected() {
-			if m.Private || m.Protected || m.Name == "initialize" || strings.HasPrefix(m.Name, "__") || seen[m.Name] {
+			if seen[m.Name] || m.Name == "initialize" || strings.HasPrefix(m.Name, "__") {
+				continue
+			}
+			if m.Private || m.Protected {
+				seen[m.Name] = true // a private or protected redefinition hides an ancestor's public one
 				continue
 			}
 			if desc.specChild && k != desc && strings.HasPrefix(m.Name, "test_") {

@@ -13,11 +13,6 @@ class Module < Object
   #: () -> String
   def name = ""
 
-  # Whether this is a singleton class: rugaroo has no singleton class objects
-  # (`singleton_class` is not supported), so never. Revisit if it ever is.
-  #: () -> bool
-  def singleton_class? = false
-
   #: () -> String
   def to_s = name
 
@@ -44,7 +39,8 @@ class Module < Object
   }
 
   # Public instance methods from a generated table, without Object's and
-  # Kernel's (decision 77). instance_methods adds the protected ones, as MRI.
+  # Kernel's (decision 77). instance_methods and method_defined? also read the
+  # protected table (decision 331).
   #: (?bool) -> Array[Symbol]
   def public_instance_methods(inherit = true) = %x{
     return rbMethodNames(rbDescOf(self).descMethods, bool(inherit))
@@ -75,9 +71,6 @@ class Module < Object
   # public_methods(false) is the singleton methods; with true MRI adds Module's and Object's, which this leaves out (ponytail).
   #: (?bool) -> Array[Symbol]
   def public_methods(all = true) = singleton_methods(all)
-
-  #: (untyped, ?bool) -> bool
-  def protected_method_defined?(name, inherit = true) = protected_instance_methods(inherit).include?(__method_sym(name))
 
   #: (untyped, ?bool) -> bool
   def private_method_defined?(name, inherit = true) = private_instance_methods(inherit).include?(__method_sym(name))
@@ -148,7 +141,13 @@ class Module < Object
   def public_method_defined?(name, inherit = true) = public_instance_methods(inherit).include?(__method_sym(name))
 
   #: (untyped, ?bool) -> bool
-  def method_defined?(name, inherit = true) = public_method_defined?(name, inherit) || protected_method_defined?(name, inherit)
+  def method_defined?(name, inherit = true)
+    sym = __method_sym(name)
+    public_instance_methods(inherit).include?(sym) || protected_instance_methods(inherit).include?(sym)
+  end
+
+  #: (untyped, ?bool) -> bool
+  def protected_method_defined?(name, inherit = true) = protected_instance_methods(inherit).include?(__method_sym(name))
 
   # Every constant of the closed world is defined already: none waits on an autoload (decision 324).
   #: (untyped, ?bool) -> String?
