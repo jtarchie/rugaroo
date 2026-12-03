@@ -191,6 +191,14 @@ p ctrl_c
 xs = [1] #: Array[Integer]
 return if xs.empty?
 
+def ctrl_def_id(*v, **k) = v
+@main_def_w = 1
+p [defined?(ctrl_def_id(1)), defined?(ctrl_def_id(@main_def_u)), defined?(puts(@main_def_u)),
+   defined?([@main_def_u]), defined?([[@main_def_u]]), defined?(@main_def_u.to_s)]
+p [defined?(ctrl_def_id(*[@main_def_u])), defined?(ctrl_def_id(k: @main_def_u)),
+   defined?({ a: @main_def_u }), defined?(ctrl_def_id(CtrlDefNope))]
+p [defined?([@main_def_w]), defined?(ctrl_def_id(@main_def_w)), defined?([nil]), defined?(ctrl_def_id(nil))]
+
 puts "not returned"
 return unless xs.empty?
 
