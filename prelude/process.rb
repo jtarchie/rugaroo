@@ -71,6 +71,10 @@ module Process
   CLOCK_MONOTONIC = 6 #: Integer
   CLOCK_PROCESS_CPUTIME_ID = 12 #: Integer
 
+  # wait's flag values; wait/waitpid take no flags argument (decision 107).
+  WNOHANG = 1 #: Integer
+  WUNTRACED = 2 #: Integer
+
   # Seconds as a Float. The monotonic clock counts from process start (MRI's
   # from boot), so only differences mean anything, as in MRI. No unit
   # argument: :float_second only.

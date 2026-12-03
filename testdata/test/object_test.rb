@@ -7451,6 +7451,7 @@ module ObjectTests
     end
   end
 
+<<<<<<< HEAD
   # A `class` statement on a constant that names a class reopens that class (decision 552).
 
   InferredIntClass = object_ident(1).class
@@ -7466,6 +7467,34 @@ module ObjectTests
     def test_class_statement_on_a_class_constant
       assert_equal Integer, InferredIntClass
       assert_equal 6, 3.object_alias_twice
+=======
+  class ClassValueSite
+    #: () -> Integer
+    def self.s = 1
+  end
+
+  # Class-making calls and class methods on a class value read from a literal Array (#211, decision NNN)
+  class ArrayElementClassTest < Minitest::Test
+    def test_data_define_on_array_element
+      assert_equal 1, [Data, 1][0].define(:a).new(a: 1).a
+      assert_equal 2, ([Data, 1][0]).define(:a).new(a: 2).a
+    end
+
+    def test_struct_new_on_array_element
+      assert_equal 3, [Struct, 1][0].new(:a).new(3).a
+    end
+
+    def test_class_new_on_array_element
+      k = [Class, 1][0].new { def hi = 3 }
+      assert_equal 3, k.new.hi
+    end
+
+    def test_builtin_class_methods_on_array_element
+      assert_equal 2.0, [Math, 1][0].sqrt(4.0)
+      assert_equal 0, [IO, 1][0].const_get(:SEEK_SET)
+      assert_equal 42, [ClassValueSite, 1][0].class_eval { 42 }
+      assert_equal [:s], [ClassValueSite, 1][0].singleton_methods
+>>>>>>> origin/spinel-fix-211
     end
   end
 end

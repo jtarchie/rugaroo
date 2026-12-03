@@ -20,8 +20,8 @@ func anonClassCall(n parser.Node) (*parser.CallNode, bool) {
 	if !ok || call.Name != "new" {
 		return nil, false
 	}
-	r, ok := call.Receiver.(*parser.ConstantReadNode)
-	if !ok || r.Name != "Class" && r.Name != "Module" {
+	r := classLiteralRecv(call.Receiver)
+	if r == nil || r.Name != "Class" && r.Name != "Module" {
 		return nil, false
 	}
 	return call, r.Name == "Module"
