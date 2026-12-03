@@ -20,12 +20,20 @@ import (
 	"time"
 )
 
+// rbSoReusePort stands in for syscall.SO_REUSEPORT, which linux/amd64's frozen syscall package never gained: Linux numbers it 15 on every architecture, macOS and the BSDs 0x200.
+var rbSoReusePort = func() int {
+	if runtime.GOOS == "linux" {
+		return 0xf
+	}
+	return 0x200
+}()
+
 // rbSockConsts are Socket's constants, from this platform's syscall package as MRI's come from its headers (decision 135).
 var rbSockConsts = map[string]int{
 	"AF_INET": syscall.AF_INET, "AF_INET6": syscall.AF_INET6, "AF_UNIX": syscall.AF_UNIX, "AF_UNSPEC": syscall.AF_UNSPEC,
 	"PF_INET": syscall.AF_INET, "PF_INET6": syscall.AF_INET6, "PF_UNIX": syscall.AF_UNIX, "PF_UNSPEC": syscall.AF_UNSPEC,
 	"SOCK_STREAM": syscall.SOCK_STREAM, "SOCK_DGRAM": syscall.SOCK_DGRAM, "SOCK_RAW": syscall.SOCK_RAW,
-	"SOL_SOCKET": syscall.SOL_SOCKET, "SO_REUSEADDR": syscall.SO_REUSEADDR, "SO_REUSEPORT": syscall.SO_REUSEPORT,
+	"SOL_SOCKET": syscall.SOL_SOCKET, "SO_REUSEADDR": syscall.SO_REUSEADDR, "SO_REUSEPORT": rbSoReusePort,
 	"SO_KEEPALIVE": syscall.SO_KEEPALIVE, "SO_LINGER": syscall.SO_LINGER, "SO_BROADCAST": syscall.SO_BROADCAST, "SO_OOBINLINE": syscall.SO_OOBINLINE,
 	"SO_RCVBUF": syscall.SO_RCVBUF, "SO_SNDBUF": syscall.SO_SNDBUF, "SO_TYPE": syscall.SO_TYPE, "SO_ERROR": syscall.SO_ERROR,
 	"IPPROTO_IP": syscall.IPPROTO_IP, "IPPROTO_IPV6": syscall.IPPROTO_IPV6, "IPPROTO_TCP": syscall.IPPROTO_TCP, "IPPROTO_UDP": syscall.IPPROTO_UDP,
