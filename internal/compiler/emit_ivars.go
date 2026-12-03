@@ -122,13 +122,7 @@ func (c *Compiler) emitDup(cls *Class) {
 		return
 	}
 	c.w("func (self *%s) _Dup() any {\n\tdup := *self\n", cls.Name)
-	call := func(e *entry) { // `def initialize_copy` without the source (ruby/spec's def_spec): MRI's ArgumentError, as dup passes it (decision 416)
-		if len(e.M.Params) == 0 {
-			c.w("\tpanic(NewArgumentError(Ref(String(\"wrong number of arguments (given 1, expected 0)\"))))\n")
-			return
-		}
-		c.w("\t%s%s(&dup, self)\n", freeFuncName(e.M), c.forwardTypeArgs(*e, cls))
-	}
+	call := func(e *entry) { c.emitHookCall(cls, e, false) }
 	if e := cls.lookup("initialize_dup"); e != nil && e.M.File != nil && !e.M.File.isPrelude() {
 		// ponytail: its super reaches Kernel's no-op, not the class's initialize_copy as MRI's Object#initialize_dup would
 		call(e)
@@ -136,6 +130,81 @@ func (c *Compiler) emitDup(cls *Class) {
 		call(e) // private: no forwarder
 	}
 	c.w("\treturn &dup\n}\n\n")
+}
+
+// emitHookCall writes the call of copy hook e on `dup`, from `self`. A `freeze:` keyword takes the clone's freeze
+// argument when withFreeze and it is non-nil, else its own default; any other optional parameter its literal default.
+// `def initialize_copy` without the source (ruby/spec's def_spec): MRI's ArgumentError, as dup passes it (decision 416).
+func (c *Compiler) emitHookCall(cls *Class, e *entry, withFreeze bool) {
+	if len(e.M.Params) == 0 {
+		c.w("\tpanic(NewArgumentError(Ref(String(\"wrong number of arguments (given 1, expected 0)\"))))\n")
+		return
+	}
+	args := []string{"&dup", "self"}
+	for i, p := range e.M.Params[1:] {
+		gt := c.goType(p.Type)
+		var def string
+		switch d := p.Default.(type) {
+		case nil:
+			if !p.Keyword && !p.Rest && !p.KwRest {
+				c.errorf(e.M.File, e.M.Node, "method %s: a copy hook takes one positional parameter, so %s has no value (decision NNN)", e.M.Name, p.Name)
+			}
+			def = goZero(gt)
+		case *parser.NilNode:
+			def = goZero(gt)
+		default:
+			lit, ok := goLiteralDefault(d)
+			if !ok {
+				c.errorf(e.M.File, e.M.Node, "method %s: the default of parameter %s is not a literal, so a copy hook's call cannot pass it (decision NNN)", e.M.Name, p.Name)
+			}
+			def = lit
+			if strings.HasPrefix(gt, "*") {
+				def = "Ref(" + lit + ")"
+			}
+		}
+		if p.Keyword && p.Name == "freeze" && withFreeze {
+			v := fmt.Sprintf("fz%d", i)
+			c.w("\tvar %s %s = %s\n\tif freeze != nil {\n", v, gt, def)
+			switch {
+			case strings.HasPrefix(gt, "*"):
+				c.w("\t\t%s = freeze\n", v)
+			case gt == "Boolean":
+				c.w("\t\t%s = *freeze\n", v)
+			case gt == "any":
+				c.w("\t\t%s = any(*freeze)\n", v)
+			default:
+				c.errorf(e.M.File, e.M.Node, "method %s: clone(freeze:) passes a Boolean, so the parameter freeze must be `bool?` or untyped, not %s (`#: (untyped, ?freeze: untyped) -> void`; decision NNN)", e.M.Name, gt)
+			}
+			c.w("\t}\n")
+			def = v
+		}
+		args = append(args, def)
+	}
+	c.w("\t%s%s(%s)\n", freeFuncName(e.M), c.forwardTypeArgs(*e, cls), strings.Join(args, ", "))
+}
+
+// emitClone is Object#clone for a struct class whose own initialize_clone or initialize_dup makes _Dup the wrong copy:
+// a shallow copy, then initialize_clone (else initialize_copy), never initialize_dup (decision NNN).
+func (c *Compiler) emitClone(cls *Class) {
+	user := func(n string) *entry {
+		if e := cls.lookup(n); e != nil && e.M.File != nil && !e.M.File.isPrelude() {
+			return e
+		}
+		return nil
+	}
+	if cls.byValue || (user("initialize_clone") == nil && user("initialize_dup") == nil) {
+		return
+	}
+	c.w("func (self *%s) _Clone(freeze *Boolean) any {\n\tdup := *self\n", cls.Name)
+	if c.objFreeze() {
+		c.w("\tdup.%s = false // the frozen state is applied after the hook\n", frozenField)
+	}
+	if e := user("initialize_clone"); e != nil {
+		c.emitHookCall(cls, e, true)
+	} else if e := user("initialize_copy"); e != nil {
+		c.emitHookCall(cls, e, false)
+	}
+	c.w("\t_ = freeze\n\treturn &dup\n}\n\n")
 }
 
 // ivarOrder approximates MRI's (first assignment) with initialize's write order, super splicing in the parent's.

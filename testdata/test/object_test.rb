@@ -6108,6 +6108,42 @@ module ObjectTests
 
   class HookKid < HookBase; end
 
+  class CloneHook
+    attr_reader :log
+
+    #: (untyped, ?freeze: untyped) -> void
+    def initialize_clone(other, freeze: :dflt)
+      @log = [frozen?, freeze]
+    end
+  end
+
+  class CloneHookKid < CloneHook; end
+
+  class CloneVsDup
+    attr_reader :log
+
+    def initialize_dup(other)
+      @log = ["dup"]
+    end
+
+    def initialize_copy(other)
+      @log = ["copy"]
+    end
+  end
+
+  # clone calls initialize_clone (else initialize_copy), never initialize_dup (#208, decision NNN).
+  class ObjectCloneHookTest < Minitest::Test
+    def test_clone_hooks
+      klass = [CloneHook, 1][0] #: untyped
+      assert_equal [[false, :dflt], [false, true], [false, false], [false, :dflt]],
+                   [CloneHook.new.clone.log, CloneHook.new.clone(freeze: true).log,
+                    CloneHook.new.clone(freeze: false).log, CloneHook.new.freeze.clone.log]
+      assert_equal [[false, :dflt], [false, :dflt]], [klass.new.clone.log, CloneHookKid.new.clone.log]
+      assert_equal [true, true], [CloneHook.new.freeze.clone.frozen?, CloneHook.new.clone(freeze: true).frozen?]
+      assert_equal [["copy"], ["dup"]], [CloneVsDup.new.clone.log, CloneVsDup.new.dup.log]
+    end
+  end
+
   # initialize_dup and inherited overrides calling super (decision 232).
   class ObjectHookSuperTest < Minitest::Test
     def test_hooks
