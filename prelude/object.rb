@@ -127,6 +127,8 @@ module Kernel
       *p = true
     } else if f, ok := any(self).(rbFreezable); ok {
       f.rbSetFrozen()
+    } else if rbIsProc(any(self)) {
+      rbProcFreeze(any(self))
     }
     return self
   }
