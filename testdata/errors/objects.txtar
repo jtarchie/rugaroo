@@ -1420,3 +1420,32 @@ P = Struct.new([:x, 1][1])
 -- struct_member_not_literal.rb --
 # error: main.rb:2: struct members must be symbols
 P = Struct.new([:x, rand][0])
+-- class_reopen_inferred_with_body.rb --
+# error: main.rb:4: class A reopens the class
+def id(v) = v
+A = id(1).class
+class A
+  def x = 1
+end
+-- class_reopen_inferred_not_class.rb --
+# error: main.rb:4: A is not a class
+def id(v) = v
+A = id(1)
+class A
+end
+-- module_reopen_alias_of_class.rb --
+# error: main.rb:3: Integer is already defined as a class
+A = Integer
+module A
+end
+-- class_reopen_inferred_with_superclass.rb --
+# error: main.rb:4: class A reopens the class
+def id(v) = v
+A = id(1).class
+class A < String
+end
+-- class_reopen_run_time_class.rb --
+# error: main.rb:3: class B reopens a class known only at run time
+B = [1, "a"].sample.class
+class B
+end

@@ -195,9 +195,36 @@ func (c *Compiler) emitConst(k *Const) {
 		return
 	}
 	c.lineDirective(k.File, k.Line)
+	c.checkReopens(k)
 	c.w("var %s %s\n\n", k.GoName, c.goType(c.constType(k)))
 	if k.guarded {
 		c.w("var %s bool\n\n", constSet(k))
+	}
+}
+
+// checkReopens requires the constant an empty `class K; end` named only by inference to be a class (a module, for
+// `module K`), as MRI raises TypeError otherwise (decision 552).
+func (c *Compiler) checkReopens(k *Const) {
+	if len(k.reopens) == 0 {
+		return
+	}
+	kt := c.constType(k)
+	t, _ := kt.(TClass)
+	// untyped, Class or Module: some class object, which one only the run knows
+	dynamic := isAny(kt) || t.C != nil && (t.C == c.classes["Class"] || t.C == c.classes["Module"])
+	for _, r := range k.reopens {
+		kind := "class"
+		if r.isModule {
+			kind = "module"
+		}
+		switch {
+		case dynamic:
+			c.errorAt(r.srcPos, "%s %s reopens a %s known only at run time; reopen it by name or assign a class constant", kind, k.RubyName, kind)
+		case t.C == nil || t.C.metaOf == nil:
+			c.errorAt(r.srcPos, "%s is not a %s", k.RubyName, kind)
+		case t.C.metaOf.IsModule != r.isModule:
+			c.errorAt(r.srcPos, "%s is already defined as a %s", k.RubyName, map[bool]string{true: "module", false: "class"}[t.C.metaOf.IsModule])
+		}
 	}
 }
 

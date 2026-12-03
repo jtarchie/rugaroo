@@ -7369,6 +7369,8 @@ module ObjectTests
   end
 end
 
+def object_ident(v) = v
+
 # `**opts` into a method without keyword parameters: an empty Hash passes nothing, else one positional Hash (decision 548).
 module ObjectTests
   class KwSplatIntoPositionalTest < Minitest::Test
@@ -7410,6 +7412,24 @@ module ObjectTests
       assert_equal "d", kw_into_opt
       assert_equal({ a: 1 }, kw_into_opt(a: 1))
       assert_equal [:a, :b], kw_into_generic(a: 1, b: 2)
+    end
+  end
+
+  # A `class` statement on a constant that names a class reopens that class (decision 552).
+
+  InferredIntClass = object_ident(1).class
+  class InferredIntClass
+  end
+
+  IntAlias = Integer
+  class IntAlias
+    def object_alias_twice = self * 2
+  end
+
+  class ReopenConstTest < Minitest::Test
+    def test_class_statement_on_a_class_constant
+      assert_equal Integer, InferredIntClass
+      assert_equal 6, 3.object_alias_twice
     end
   end
 end
