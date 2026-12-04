@@ -162,6 +162,20 @@ module Kernel
 
   private
 
+  # Kernel#raise as a method, for method(:raise) and send(:raise) (decision 141); a receiverless raise stays the
+  # compiler's intrinsic.
+  #: (?untyped, ?untyped) -> bot
+  def raise(exc = nil, msg = nil)
+    if exc.nil?
+      raise
+    elsif msg.nil?
+      raise exc
+    else
+      raise exc, msg
+    end
+  end
+  alias fail raise
+
   #: (?Integer) -> void
   def exit(status = 0) = raise(SystemExit.new(status))
 

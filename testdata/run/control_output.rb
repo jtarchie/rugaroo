@@ -188,6 +188,10 @@ ctrl_c = case nil
          end
 p ctrl_c
 
+# #245: method(:putc) picks its class twin from the argument at run time
+p method(:putc).call("x"), method(:putc).call(66)
+puts
+
 xs = [1] #: Array[Integer]
 return if xs.empty?
 
