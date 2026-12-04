@@ -449,6 +449,7 @@ type tail struct {
 	typ    Type    // nil: infer (probe)
 	types  *[]Type // collector while inferring
 	lits   *[]bool // with types: whether each value was an Array or Hash literal (untypedContainerJoin, decision 414)
+	optArm bool    // the non-nil side of an `if` without `else` in a predicate block: a `T?`'s truthiness (decision NNN)
 	hint   Type    // while inferring: what the value is expected to be, for literals (`T.let(if c then [[], x] ... end, [A, B])`)
 }
 
@@ -493,6 +494,9 @@ func (f *fctx) applyTail(n parser.Node, e expr, t tail) {
 			f.emit("_ = %s", e.code)
 			return
 		}
+		if f.predicateResult(n, e, t) {
+			return
+		}
 		e = f.untypedRow(n, e, t)
 		if isVoid(t.typ) {
 			f.emitExprStmt(n, e)
@@ -518,8 +522,58 @@ func (f *fctx) applyTail(n parser.Node, e expr, t tail) {
 			f.emit("_ = %s", e.code)
 			return
 		}
+		if f.predicateResult(n, e, t) {
+			return
+		}
 		f.emit("%s = %s", t.target, f.coerce(n, e, t.typ))
 	}
+}
+
+// predicateTail: t is a Ruby block's Boolean result, returned from its closure or stored in the closure's ret_ by a
+// begin around it (decision NNN). f.block names any Go block (an if branch too), so f.closures is what tells a block's
+// result from a method's.
+func (f *fctx) predicateTail(t tail) bool {
+	if f.closures == 0 || t.typ == nil || !isClass(t.typ, "Boolean") {
+		return false
+	}
+	return t.kind == tailReturn || t.kind == tailAssign && t.target != "" && t.target == f.retVar
+}
+
+// predicateResult finishes a predicate block's nil or void result (it runs, and is false) and an else-less if's arm
+// (its truthiness; decisions 334, NNN). It reports false when e is left to the usual coercion.
+func (f *fctx) predicateResult(n parser.Node, e expr, t tail) bool {
+	if !f.predicateTail(t) {
+		return false
+	}
+	var code string
+	switch {
+	case isVoid(e.typ):
+		f.emitExprStmt(n, e)
+		code = "Boolean(false)"
+	case t.optArm && !isClass(e.typ, "Boolean"):
+		var ok bool
+		if code, ok = f.truthiness(e); !ok {
+			f.emitExprStmt(n, e)
+			code = "Boolean(true)"
+		}
+	default:
+		return false
+	}
+	if t.kind == tailAssign {
+		f.emit("%s = %s", t.target, code)
+		return true
+	}
+	f.emitTailValue(code)
+	return true
+}
+
+// emitTailValue returns code as the value of the function, or stores it where a deferred return reads it.
+func (f *fctx) emitTailValue(code string) {
+	if f.begins > 0 {
+		f.emit("%s = %s", f.retVar, code)
+		return
+	}
+	f.emit("return %s", code)
 }
 
 func (f *fctx) emitExprStmt(n parser.Node, e expr) {
