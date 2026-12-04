@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
 )
@@ -224,8 +225,25 @@ func (f *fctx) optWhereClass(n parser.Node, e expr, to TClass) string {
 	if f.nilAt(n) {
 		return f.coerceClass(n, f.nilUnwrap(n, e, to), to)
 	}
-	f.nilErrorf(n, "possibly-nil %s where %s is expected; check it first (`if x`, `x ||= ...`, `return unless x`)", e.typ, to)
+	f.nilErrorf(n, "possibly-nil %s where %s is expected; check it first (`if x`, `x ||= ...`, `return unless x`)%s", e.typ, to, f.srcNote(n, " in "))
 	return ""
+}
+
+// srcNote is sep and the source n spans, quoted, when it is one short line of the file being compiled; "" otherwise
+// (a node the compiler made, or a long expression the line number already points at).
+func (f *fctx) srcNote(n parser.Node, sep string) string {
+	if n == nil || f.f == nil {
+		return ""
+	}
+	loc := n.GetLocation()
+	if loc.Length == 0 || loc.StartOffset < 0 || loc.StartOffset+loc.Length > len(f.f.Src) {
+		return ""
+	}
+	t := f.f.text(loc)
+	if len(t) > 60 || strings.Contains(t, "\n") {
+		return ""
+	}
+	return sep + "`" + t + "`"
 }
 
 // unionMismatch is a value no member of to takes; a T? whose T one does is checked under --nil-check=runtime.

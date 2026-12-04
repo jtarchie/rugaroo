@@ -147,12 +147,15 @@ puts fifteen.inspect
 # error: main.rb:2: cannot infer a type from nil; annotate the target first
 a, b = 1, nil
 puts a, b
+-- splat_possibly_short.rb --
+# error: main.rb:2: possibly-nil Integer? where Integer is expected; check it first (`if x`, `x ||= ...`, `return unless x`) in `b`
+[[1, 2], [3]].each { |a, b| p a + b }
 -- empty_literal_branch.rb --
 # error: main.rb:3: branches have incompatible types Array[Integer] and Array[untyped]
 nums = [1, -2] #: Array[Integer]
 puts nums.flat_map { |n| n > 0 ? [n] : [] }.inspect
 -- element_possibly_nil.rb --
-# error: main.rb:3: possibly-nil Integer? where Integer is expected; check it first
+# error: main.rb:3: possibly-nil Integer? where Integer is expected; check it first (`if x`, `x ||= ...`, `return unless x`) in `nums[0]`
 nums = [1, 2] #: Array[Integer]
 puts 1 + nums[0]
 -- element_method_warns.rb --

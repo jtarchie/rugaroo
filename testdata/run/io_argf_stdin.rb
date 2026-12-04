@@ -13,6 +13,10 @@ p ARGF.filename
 p ARGF.readlines
 p gets
 
+# ARGF is typed where the type graph reads it: a method given ARGF.read's lines takes Array[String] (decision 557)
+def argf_widths(grid) = grid.each_with_index.sum { |line, y| line.size + y }
+p argf_widths(ARGF.read.lines(chomp: true))
+
 # $. is the last read's line number (decision 425); English.rb names it $NR and $INPUT_LINE_NUMBER
 require "English"
 p $NR, $INPUT_LINE_NUMBER

@@ -196,8 +196,20 @@ func (f *fctx) universalBlockCall(n parser.Node, recv expr, name string, args []
 		}
 	}
 	f.untypedParamBlockError(n)
-	f.errorf(n, "blocks on untyped receivers are not supported")
+	f.errorf(n, "blocks on untyped receivers are not supported%s", f.untypedRecvNote(n))
 	return expr{}
+}
+
+// untypedRecvNote says which receiver is untyped: `grid.each_with_index` in `grid.each_with_index.sum do ...`.
+func (f *fctx) untypedRecvNote(n parser.Node) string {
+	c, ok := n.(*parser.CallNode)
+	if !ok || c.Receiver == nil {
+		return ""
+	}
+	if s := f.srcNote(c.Receiver, ": "); s != "" {
+		return s + " is untyped; annotate where it comes from (`#: T`)"
+	}
+	return ""
 }
 
 // untypedParamBlockError names the root when the untyped receiver is a parameter typed from use (decision 447).
@@ -206,7 +218,15 @@ func (f *fctx) untypedParamBlockError(n parser.Node) {
 	if !ok || f.m == nil {
 		return
 	}
-	lv, ok := c.Receiver.(*parser.LocalVariableReadNode)
+	r := c.Receiver
+	for { // `grid.each_with_index.sum do`: the chain's root is the parameter
+		rc, ok := r.(*parser.CallNode)
+		if !ok || rc.Receiver == nil {
+			break
+		}
+		r = rc.Receiver
+	}
+	lv, ok := r.(*parser.LocalVariableReadNode)
 	if !ok {
 		return
 	}

@@ -339,6 +339,13 @@ puts ident(B.new).fooBar
 # @dynamic
 #: (untyped) -> untyped
 def f(x) = x.foo
+-- block_on_untyped_param_chain.rb --
+# error: main.rb:3: blocks on untyped receivers are not supported: parameter x of f is untyped
+def f(x)
+  x.each_with_index.sum { |y, i| i }
+end
+v = [1] #: untyped
+f(v)
 -- eval_top_level.rb --
 # error: main.rb:2: undefined method eval for Object: rugaroo compiles the program ahead of time
 puts eval("1 + 2")

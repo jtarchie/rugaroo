@@ -560,6 +560,14 @@ continued"
       assert_equal 3, "x\n\ny".lines.size
     end
 
+    # lines(chomp: true) drops "\n" and "\r\n"; a last line without "\n" keeps a lone "\r".
+    def test_lines_chomp
+      assert_equal ["a", "b", "", "c\r"], "a\nb\r\n\nc\r".lines(chomp: true)
+      assert_equal ["a", "b"], "a\nb\n".lines(chomp: true)
+      assert_equal [], "".lines(chomp: true)
+      assert_equal ["a\n"], "a\n".lines(chomp: false)
+    end
+
     # split with no separator (or nil) splits on runs of ASCII whitespace.
     def test_split_with_no_separator_or
       assert_equal ["one", "two", "three"], "one two  three".split

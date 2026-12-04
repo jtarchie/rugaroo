@@ -1043,8 +1043,8 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 			return eraseUnknownIf(g.resolved, t)
 		}
 		if _, k := g.lookupConstVal(m, n); k != nil {
-			if k.Type != nil && k.File != nil && k.File.isPrelude() { // the core library's constants are declared
-				return k.Type
+			if k.File != nil && k.File.isPrelude() && (k.Type != nil || k.ann != "") { // the core library's constants are declared (ARGF's `#: ARGFClass`, read before codegen resolved it)
+				return g.c.constType(k)
 			}
 			t := g.read("k:" + k.RubyName)
 			if t == nil && g.resolved {

@@ -345,7 +345,7 @@ class String < Object
   end
 
   #: () -> Enumerator[String]
-  def __each_line_enum = %x{ return rbEnumOf(Array_Each(self.Lines()), any(self), "each_line", nil, nil) }
+  def __each_line_enum = %x{ return rbEnumOf(Array_Each(self.Lines(false)), any(self), "each_line", nil, nil) }
 
   #: () { (String) -> void } -> void
   def each_char = %x{
@@ -358,11 +358,17 @@ class String < Object
     }
   }
 
-  #: () -> Array[String]
-  def lines = %x{
+  # chomp: drops each line's "\n" (or "\r\n"); a last line with no "\n" keeps a lone "\r", as MRI.
+  #: (?chomp: bool) -> Array[String]
+  def lines(chomp: false) = %x{
     ls := strings.SplitAfter(string(self), "\\n")
     out := &Array[String]{s: make([]String, 0, len(ls))}
     for _, l := range ls {
+      if bool(chomp) && strings.HasSuffix(l, "\\n") {
+        l = strings.TrimSuffix(strings.TrimSuffix(l, "\\n"), "\\r")
+        out.s = append(out.s, rbNewStr(self, String(l)))
+        continue
+      }
       if l != "" {
         out.s = append(out.s, rbNewStr(self, String(l)))
       }

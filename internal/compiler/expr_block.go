@@ -324,9 +324,58 @@ func (f *fctx) bindLenientTuple(n parser.Node, names blockParams, tt TTuple) ([]
 	}
 }
 
+// fixedWidthNames yield Arrays of exactly their Integer argument's length: `xs.combination(2)` gives pairs, never a
+// short one (decision 557).
+var fixedWidthNames = map[string]bool{"combination": true, "permutation": true, "each_cons": true}
+
+// fixedPassNames hand their block the elements of the Enumerator they are called on, unchanged.
+var fixedPassNames = map[string]bool{
+	"each": true, "map": true, "collect": true, "flat_map": true, "filter_map": true, "count": true, "select": true,
+	"filter": true, "reject": true, "find": true, "detect": true, "find_all": true, "sum": true, "any?": true,
+	"all?": true, "none?": true, "one?": true, "min_by": true, "max_by": true, "sort_by": true, "group_by": true,
+	"partition": true, "to_h": true, "take_while": true, "drop_while": true, "find_index": true, "uniq": true,
+}
+
+// fixedWidth is the length of every Array n's block is handed, when the call proves one: `xs.combination(2) { }`,
+// `xs.each_cons(3).count { }`; 0 when it does not (decision 557).
+func fixedWidth(n parser.Node) int {
+	c, ok := n.(*parser.CallNode)
+	if !ok {
+		return 0
+	}
+	if fixedPassNames[c.Name] && len(callArgs(c)) == 0 {
+		if r, ok := c.Receiver.(*parser.CallNode); ok && r.Block == nil && fixedWidthNames[r.Name] {
+			c = r
+		}
+	}
+	if !fixedWidthNames[c.Name] {
+		return 0
+	}
+	if a := callArgs(c); len(a) == 1 {
+		if lit, ok := a[0].(*parser.IntegerNode); ok && lit.Value > 0 && lit.Value < 1<<16 {
+			return int(lit.Value)
+		}
+	}
+	return 0
+}
+
+// bindFixedSplat splats a yielded Array known to hold at least len(names) elements: each param is its element, not
+// nil past the end.
+func (f *fctx) bindFixedSplat(names blockParams, elem Type) ([]string, func()) {
+	p := f.newTmp()
+	return []string{p}, func() {
+		for i, nm := range names {
+			f.bindBlockParam(nm.Name, expr{code: fmt.Sprintf("%s.s[%d]", p, i), typ: elem})
+		}
+	}
+}
+
 // bindArraySplat splats a yielded Array[elem] across several block params;
 // an untyped one (elem TAny) goes through rbToAry first, as MRI's to_ary.
 func (f *fctx) bindArraySplat(n parser.Node, names blockParams, elem Type, untyped bool) ([]string, func()) {
+	if w := fixedWidth(n); !untyped && w >= len(names) && !names.hasTuple() && !isOpt(elem) {
+		return f.bindFixedSplat(names, elem) // decision 557
+	}
 	p := f.newTmp()
 	splat := "rbSplatAt"
 	if f.viewSplat && !untyped {

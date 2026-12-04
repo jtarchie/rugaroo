@@ -1775,6 +1775,11 @@ module ArrayTests
       assert_equal [[1, 3], [1, 4], [2, 3], [2, 4]], ([1, 2].product([3, 4]))
       assert_equal [[1, 2, 3], [1, 3, 2]], ([1, 2, 3].permutation.first(2))
       assert_equal [[]], ([1, 2].combination(0).to_a)
+      # |a, b| over combination(2), permutation(2) and each_cons(2) is never short: a and b are Integer, not Integer?
+      assert_equal 2, ([1, 2, 3].combination(2).count { |a, b| a + b > 3 })
+      assert_equal [12, 13, 21, 23, 31, 32], ([1, 2, 3].permutation(2).map { |a, b| (a * 10) + b })
+      assert_equal 1, ([1, 2, 3, 4].each_cons(3).sum { |a, b, c| (a * b) - c })
+      assert_equal [-1], ([1, 2, 3].combination(3).map { |a, b| a - b })
       assert_equal 5, ([1, 3, 5, 7, 9].bsearch { |x| x >= 4 })
       assert_nil ([1, 3].bsearch { |x| x > 9 })
       assert_equal 2, ar_a.count(2)
