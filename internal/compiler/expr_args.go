@@ -125,6 +125,7 @@ func (f *fctx) genArgs(n parser.Node, m *Method, env map[string]Type, args []par
 		}
 		if splatTmp != "" {
 			f.noteSplatUse(p, n, splatNode, ai-splatAt, splatElem)
+			f.unifySplat(m, p, env, splatElem)
 			codes = append(codes, f.splatParam(n, m, p, env, splatTmp, ai-splatAt, splatElem))
 			ai++
 			continue
@@ -153,6 +154,16 @@ func (f *fctx) genArgs(n parser.Node, m *Method, env map[string]Type, args []par
 		}
 	}
 	return codes, restIdx
+}
+
+// unifySplat binds p's type variables from a splat's element type, as a plain argument binds them (decision NNN);
+// an untyped element binds nothing.
+func (f *fctx) unifySplat(m *Method, p Param, env map[string]Type, elem Type) {
+	if _, isAny := elem.(TAny); elem == nil || isAny {
+		return
+	}
+	unify(p.Type, elem, env)
+	f.bindGemUnbound(m, env, p.Type)
 }
 
 // truncFloat is a Float argument where a core method takes an Integer: MRI's NUM2LONG truncates it (decision 181). A

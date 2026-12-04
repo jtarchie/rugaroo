@@ -1013,6 +1013,12 @@ func (f *fctx) iterCallValue(n *parser.CallNode, recv expr) (expr, bool) {
 		// a gem's own iterator: `@path = @config.traverse_directories_upwards(dir) do |d| ... break x if ... end`
 		// (rubocop's gemspec_filepath) is the break's value, nil when the method runs to its end (decision 475)
 		return f.brokenIterValue(n, recv), true
+	case n.Name == "cycle" && e.M.File != nil && e.M.File.isPrelude():
+		// a core `cycle` with a block runs, then is nil (decision NNN)
+		call := *n
+		call.Receiver = &exprNode{Node: n.Receiver, e: recv}
+		f.genStmt(&call, tail{})
+		return expr{code: "nil", typ: TNil{}, lit: true}, true
 	case !coreEach(e.M):
 		return f.iteratorValue(n), true
 	case f.lenient() && (blockBreaks(b.Body) || blockBreaksValue(b.Body)):
