@@ -2577,6 +2577,39 @@ module ArrayTests
       assert_equal [[[1, 2], [3, Rational(-2, 1)]], [[1, 0.5], [3, 4]], [[1, 2], [13, 4]]], [a, g, t]
     end
 
+    def test_rows_widened_when_not_literal
+      g = Array.new(2) { [0, 0] }
+      g[0][1] += 0.5
+      h = Array.new(2) { [0, 0] }
+      h[1][1] -= Rational(1, 2)
+      r = [3, 4]
+      a = [[1, 2], r]
+      a[1][1] += 1.5
+      t = Array.new(2) { [1, 2] }
+      t[1][0] += 10
+      assert_equal [[[0, 0.5], [0, 0]], [[0, 0], [0, Rational(-1, 2)]]], [g, h]
+      assert_equal [[1, 2], [3, 5.5]], a
+      assert_equal [3, 5.5], r
+      assert_same r, a[1]
+      assert_equal [[1, 2], [11, 2]], t
+    end
+
+    def test_rows_widened_from_fresh_block_rows
+      s = [1, 2]
+      g = Array.new(2) { s }
+      g[0][1] += 0.5
+      assert_equal [[1, 2.5], [1, 2.5]], g
+      assert_same s, g[1]
+      m = Array.new(3) { |i| [i] * 2 }
+      m[2][0] *= 1.5
+      m[1] << 2.5
+      assert_equal [[0, 0], [1, 1, 2.5], [3.0, 2]], m
+      n = 2
+      h = Array.new(n) { Array.new(n, 0) }
+      h[0][0] += 0.25
+      assert_equal [[0.25, 0], [0, 0]], h
+    end
+
     def test_index_assign_span
       a = [1, 2, 3, 4]
       a[1, 2] = [7, 8, 9]

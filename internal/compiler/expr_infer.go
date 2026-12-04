@@ -17,6 +17,9 @@ func (f *fctx) widenSeed(n *parser.LocalVariableWriteNode, ann Type, exp *Type) 
 	if fill, ok := f.filledArray(n.Value); ok && ann == nil && *exp == nil {
 		return f.widenFillSeed(n, fill, exp)
 	}
+	if f.blockNewTable(n, ann, *exp) {
+		return f.widenBlockNewSeed(n, exp) // `g = Array.new(n) { [0, 0] }` whose rows are written (decision 551)
+	}
 	an, ok := n.Value.(*parser.ArrayNode)
 	if !ok || ann != nil || *exp != nil || len(an.Elements) == 0 || slices.ContainsFunc(an.Elements, func(e parser.Node) bool { _, s := e.(*parser.SplatNode); return s }) {
 		return nil
@@ -26,7 +29,7 @@ func (f *fctx) widenSeed(n *parser.LocalVariableWriteNode, ann Type, exp *Type) 
 		return nil
 	}
 	rows := f.rowWritten(n.Name)
-	if f.pass != 1 && rows && allArrayLits(an.Elements) { // typed widening dropped: rows built untyped (decision 551)
+	if f.pass != 1 && rows && f.arrayRows(an.Elements) { // typed widening dropped: rows built untyped (decision 551)
 		*exp = TClass{C: f.c.classes["Array"], Args: []Type{TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}}
 		return nil
 	}
@@ -52,14 +55,156 @@ func (f *fctx) widenSeed(n *parser.LocalVariableWriteNode, ann Type, exp *Type) 
 		return nil
 	}
 	*exp = TClass{C: tc.C, Args: []Type{TAny{}}}
-	if rows && allArrayLits(an.Elements) { // a literal of Arrays whose rows are written opens Array[Array[untyped]] (decision 551)
+	if rows && f.literalRows(tc.Args[0], an.Elements) { // a literal of Arrays whose rows are written opens Array[Array[untyped]] (decision 551)
 		*exp = TClass{C: tc.C, Args: []Type{TClass{C: tc.C, Args: []Type{TAny{}}}}}
 	}
 	return tc.Args[0]
 }
 
-func allArrayLits(els []parser.Node) bool {
-	return !slices.ContainsFunc(els, func(e parser.Node) bool { _, ok := e.(*parser.ArrayNode); return !ok })
+// arrayRows reports elements that are all Array literals or locals already typed Array[untyped] (a row held in a
+// local the graph widened), so building the table as Array[Array[untyped]] copies no row: a row that would be
+// converted (a typed local, a call, an ivar) is left out, as a copy would detach it from its source (decision 551).
+func (f *fctx) arrayRows(els []parser.Node) bool {
+	return !slices.ContainsFunc(els, func(e parser.Node) bool {
+		if _, ok := e.(*parser.ArrayNode); ok {
+			return false
+		}
+		if _, ok := e.(*parser.LocalVariableReadNode); !ok {
+			return true
+		}
+		tc, ok := f.probeType(e, nil).(TClass)
+		return !ok || tc.C.RubyName != "Array" || len(tc.Args) != 1 || !isAny(tc.Args[0])
+	})
+}
+
+// literalRows reports elements that are all Array literals or locals of this scope assigned only Array literals:
+// rows the graph can build untyped in place. A row from a call, an ivar, a parameter or a typed local would be
+// copied into the untyped table, detaching it from its source, so such a table keeps Array[untyped] over typed rows
+// (decision 420's TypeError) instead (decision 551).
+func (f *fctx) literalRows(row Type, els []parser.Node) bool {
+	return isClass(row, "Array") && !slices.ContainsFunc(els, func(e parser.Node) bool {
+		if _, ok := e.(*parser.ArrayNode); ok {
+			return false
+		}
+		lv, ok := e.(*parser.LocalVariableReadNode)
+		return !ok || lv.Depth != 0 || !f.arrayLitLocal(lv.Name)
+	})
+}
+
+// arrayLitLocal reports a local of the scope being compiled with at least one write, every one an Array literal.
+func (f *fctx) arrayLitLocal(name string) bool {
+	var body parser.Node = f.f.Root
+	if f.m != nil && f.m.Node != nil {
+		body = f.m.Node.Body
+	}
+	writes, other := 0, f.isParam(name)
+	walkNode(body, func(x parser.Node) (bool, bool) {
+		if !assignsLocalHere(x, name) {
+			return false, !opensScope(x)
+		}
+		if w, ok := x.(*parser.LocalVariableWriteNode); ok && isArrayNode(w.Value) {
+			writes++
+		} else {
+			other = true
+		}
+		return other, true
+	})
+	return writes > 0 && !other
+}
+
+// blockArrayNew is v when it is `Array.new(n) { ... }` with a literal block, else nil.
+func blockArrayNew(v parser.Node) *parser.CallNode {
+	c, ok := v.(*parser.CallNode)
+	if !ok || c.Name != "new" || c.Block == nil {
+		return nil
+	}
+	if _, ok := c.Block.(*parser.BlockNode); !ok {
+		return nil
+	}
+	args := callArgs(c)
+	if !isArrayConst(c.Receiver) || len(args) != 1 {
+		return nil
+	}
+	if _, s := args[0].(*parser.SplatNode); s {
+		return nil
+	}
+	return c
+}
+
+// blockNewTable reports user code's `g = Array.new(n) { [0, 0] }` with fresh rows that are written (decision 551).
+func (f *fctx) blockNewTable(n *parser.LocalVariableWriteNode, ann, exp Type) bool {
+	bn := blockArrayNew(n.Value)
+	return ann == nil && exp == nil && bn != nil && !f.lenient() && f.rowWritten(n.Name) && f.freshRowsBlock(bn)
+}
+
+// isArrayConst reports `Array` or `::Array`.
+func isArrayConst(n parser.Node) bool {
+	switch r := n.(type) {
+	case *parser.ConstantReadNode:
+		return r.Name == "Array"
+	case *parser.ConstantPathNode:
+		return r.Parent == nil && r.Name != nil && *r.Name == "Array"
+	}
+	return false
+}
+
+// freshRowsBlock reports a block whose value is a new Array each time (a literal, `Array.new(...)`, `[...] * n`) or a
+// local assigned only Array literals, with no `next`/`break` value: rows the table can build untyped without copying
+// one that something else holds (decision 551).
+func (f *fctx) freshRowsBlock(c *parser.CallNode) bool {
+	b, _ := c.Block.(*parser.BlockNode)
+	st, ok := b.Body.(*parser.StatementsNode)
+	if !ok || len(st.Body) == 0 {
+		return false
+	}
+	if anyNode(st, func(x parser.Node) bool {
+		switch v := x.(type) {
+		case *parser.NextNode:
+			return v.Arguments != nil
+		case *parser.BreakNode:
+			return v.Arguments != nil
+		}
+		return false
+	}) {
+		return false
+	}
+	switch v := st.Body[len(st.Body)-1].(type) {
+	case *parser.ArrayNode:
+		return true
+	case *parser.LocalVariableReadNode:
+		return f.arrayLitLocal(v.Name)
+	case *parser.CallNode:
+		if v.Name == "new" {
+			return isArrayConst(v.Receiver)
+		}
+		_, lit := v.Receiver.(*parser.ArrayNode)
+		return v.Name == "*" && lit
+	}
+	return false
+}
+
+// widenBlockNewSeed opens `g = Array.new(n) { [0, 0] }` as a literal of rows is (decision 551).
+func (f *fctx) widenBlockNewSeed(n *parser.LocalVariableWriteNode, exp *Type) Type {
+	arr := f.c.classes["Array"]
+	rows := TClass{C: arr, Args: []Type{TClass{C: arr, Args: []Type{TAny{}}}}}
+	if r := f.refined[f.localKey(n.Name)]; r != nil {
+		*exp = r
+		return nil
+	}
+	if f.pass != 1 {
+		*exp = rows
+		return nil
+	}
+	tc, ok := f.probeType(n.Value, nil).(TClass)
+	if !ok || tc.C != arr || len(tc.Args) != 1 {
+		return nil
+	}
+	row, ok := tc.Args[0].(TClass)
+	if !ok || row.C != arr || len(row.Args) != 1 || holdsAny(row.Args[0]) {
+		return nil
+	}
+	*exp = rows
+	return tc.Args[0]
 }
 
 func isIndexReadOf(n parser.Node, name string) bool {
@@ -493,3 +638,5 @@ func (f *fctx) noteAliasSrc(n *parser.LocalVariableWriteNode) {
 	}
 	f.aliasSrc[f.localKey(n.Name)] = call
 }
+
+func isArrayNode(n parser.Node) bool { _, ok := n.(*parser.ArrayNode); return ok }
