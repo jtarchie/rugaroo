@@ -1,0 +1,11 @@
+# Decision NNN
+
+**Rule:** A user file's `Const.class_eval`/`module_eval` (or `*_exec` without arguments) with a literal, parameterless block that reads no outer local and whose constants resolve as in MRI is collected as that class's body where it stands; the call is nil.
+
+Ivar discovery only dry-runs method bodies, and decision 383's `classBodyLits` types a scalar-literal ivar only when it is written directly in a class body. So `A.class_eval { @z = 7 }` at the top level (or in another module's body) typed nothing, and `def self.z = @z` hit decision 422's "has no known type". A constant receiver also took `genCall0`'s class-reference branch, which never reached the eval code, so `A.class_eval { def x = 1 }` failed too.
+
+User code now gets what decision 204 gives gem code through boot: `collectConstClassEval` collects the block with `collectBody` as a body of the receiver class (its lexical scope, load time, in source order) and marks the call in `blockEvalSites`, so the call site compiles to nil. `@z = 7` is then decision 383's class-object ivar, and a `def` defines an instance method, as in MRI.
+
+Limits: the block must have no parameters and read or write no local from outside it (it would see main's locals in MRI; a class body cannot); the receiver must be a constant naming a class. Anything else keeps the earlier path: a `class_eval` on a local (`k = A; k.class_eval { ... }`), `instance_eval` on a class constant (a `def` there makes a singleton method), and a call whose value is used. A block keeps its caller's constant scope in MRI (its cref), while a class body uses the class's, so a block that defines a constant, class or module (MRI puts it in the caller's scope), or reads a name the class's lexical chain defines outside the caller's (MRI finds the caller's), also keeps the earlier path (`classEvalConstsAgree`; it sees the constants collected so far, so a name the class defines later in the file is not caught). So does every such call when a user file defines a method of that name a class could answer, a `def self.class_eval`, one in `class << self` or in a module (`userRedefines`); a class's plain instance `def class_eval` does not count.
+
+*See also decisions 164, 204, 383.*
