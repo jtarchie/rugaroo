@@ -4902,6 +4902,16 @@ module ControlTests
       assert_equal ["global-variable", "global-variable", "global-variable", "global-variable", nil], [defined?($stdout), defined?($0), defined?($;), defined?($VERBOSE), defined?($control_never_set)]
     end
 
+    # defined? of a call on a parenthesised group or an argument still uses the locals it names (#227)
+    def test_defined_receiver_locals
+      arr = [1]
+      str = "ab".dup
+      idx = 0
+      assert_equal ["method", "method", "method", "method"],
+                   [defined?((0; arr)[0] = 1), defined?((0; str)[0] = "x"), defined?(arr.fetch(idx).abs),
+                    defined?((fresh = [1]; fresh)[0] = 1)]
+    end
+
     # A guard on a constant no file defines always returns, so what follows (naming it) is never compiled
     #: () -> String?
     def control_absent_guard
