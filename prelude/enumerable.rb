@@ -450,6 +450,15 @@ module Enumerable
     each { |x| return x if yield(x) }
     ifnone.call
   end
+  alias __detect_1 __find_1
+
+  # find(*splat) whose elements are untyped: the lambda may answer any class, as MRI's (decision NNN).
+  # @dynamic
+  #: (untyped) { (E) -> boolish } -> untyped
+  def __find_dyn(ifnone)
+    each { |x| return x if yield(x) }
+    ifnone.call
+  end
 
   # Blockless: an Enumerator over the elements, as MRI's (#155); a chained `.with_index { }` is withIndexChain's.
   #: () -> Enumerator[E]

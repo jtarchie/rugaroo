@@ -130,7 +130,13 @@ func (f *fctx) coerce0(n parser.Node, e expr, to Type) string {
 		return f.coerceToVar(n, e, to)
 	case TTuple:
 		return f.coerceToTuple(n, e, to)
-	case TFunc, TNil, TVoid: // converted by the general rules below
+	case TFunc:
+		// an untyped value where a proc is wanted (a splatted `[lambda]` of untyped elements): checked at run time
+		// rather than left as an `any` Go will not take (decision NNN)
+		if isAny(e.typ) && e.code != "nil" && !e.lit {
+			return f.noteConv(n, fmt.Sprintf("rbAs[%s](%s, %q)", f.c.goType(to), e.code, to.String()))
+		}
+	case TNil, TVoid: // converted by the general rules below
 	case TStrBuf: // strCoerceIf decided it
 	}
 	return e.code
