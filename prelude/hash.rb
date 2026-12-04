@@ -431,6 +431,44 @@ class Hash < Object
     out
   end
 
+  #: (Hash[K, K]) -> Hash[K, V]
+  def __transform_keys_1(map)
+    out = {} #: Hash[K, V]
+    each { |k, v| out[map.key?(k) ? map.fetch(k) : k] = v }
+    out
+  end
+
+  # In place, as MRI's rb_hash_transform_keys_bang: new keys keep K (decision NNN).
+  #: () { (K) -> K } -> self
+  def transform_keys!
+    __check_frozen
+    pairs = to_a
+    seen = {} #: Hash[K, bool]
+    pairs.each do |pair|
+      k = pair[0]
+      nk = yield(k)
+      delete(k) unless seen.key?(k)
+      self[nk] = pair[1]
+      seen[nk] = true
+    end
+    self
+  end
+
+  #: (Hash[K, K]) -> self
+  def __transform_keys_bang_1(map)
+    __check_frozen
+    pairs = to_a
+    seen = {} #: Hash[K, bool]
+    pairs.each do |pair|
+      k = pair[0]
+      delete(k) unless seen.key?(k)
+      nk = map.key?(k) ? map.fetch(k) : k
+      self[nk] = pair[1]
+      seen[nk] = true
+    end
+    self
+  end
+
   #: [A, B] () { (K, V) -> [A, B] } -> Hash[A, B]
   def __to_h_block
     out = {} #: Hash[A, B]
