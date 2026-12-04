@@ -786,22 +786,22 @@ module Enumerable
   }
 
   #: (Integer) { (E, E) -> Integer } -> Array[E]
-  def __min_1_block(n) = sort { |a, b| yield a, b }.first(n)
+  def __min_1_block(n) = sort { |a, b| yield a, b }.take(n)
 
   #: (Integer) { (E, E) -> Integer } -> Array[E]
-  def __max_1_block(n) = sort { |a, b| yield b, a }.first(n)
+  def __max_1_block(n) = sort { |a, b| yield b, a }.take(n)
 
   #: (Integer) -> Array[E]
-  def __min_1(n) = sort.first(n)
+  def __min_1(n) = sort.take(n)
 
   #: (Integer) -> Array[E]
-  def __max_1(n) = sort.reverse.first(n)
+  def __max_1(n) = sort.reverse.take(n)
 
   #: [K] (Integer) { (E) -> K } -> Array[E]
-  def __min_by_1(n) = sort_by { |x| yield x }.first(n)
+  def __min_by_1(n) = sort_by { |x| yield x }.take(n)
 
   #: [K] (Integer) { (E) -> K } -> Array[E]
-  def __max_by_1(n) = sort_by { |x| yield x }.reverse.first(n)
+  def __max_by_1(n) = sort_by { |x| yield x }.reverse.take(n)
 
   #: () { (E, E) -> Integer } -> Array[E]
   def __sort_block = %x{
