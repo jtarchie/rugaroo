@@ -396,6 +396,25 @@ func (c *Compiler) emitDynFallback(name, gn string) {
 	c.w("\t\treturn r.DynMethodMissing(append([]any{Symbol(%q)}, args...)...)\n\t}\n", name)
 }
 
+// emitPrivateKernelArms emits the arms where nil, a bare Object (Object.new, main) or a Proc answers a private
+// Kernel/Object function (`format`, `Integer`) for a receiverless-style call (`method(:format)`, `send`), never for a
+// plain `recv.format` (how is rbCall; decision 141). kernel is the public body, whose arms already answer there.
+func (c *Compiler) emitPrivateKernelArms(name, kernel string) {
+	if kernel != "" {
+		return
+	}
+	priv := c.privateKernelBody(name)
+	if priv == "" {
+		return
+	}
+	_, conv := nilConversions[name]
+	_, op := nilOps[name]
+	if !conv && !op { // those already answered nil above
+		c.w("\tif recv == nil && how != rbCall {\n\t\tself := recv\n%s\t}\n", priv)
+	}
+	c.w("\tif _, ok := recv.(*Object); (ok || rbIsProc(recv)) && how != rbCall {\n\t\tself := recv\n%s\t}\n", priv)
+}
+
 // emitDynName emits rbDynName(how, recv, args...): the public wrapper, the
 // private one unless the call had a receiver (how is rbCall), then
 // method_missing, then NoMethodError. Wrappers whose bodies are the same
@@ -461,6 +480,7 @@ func (c *Compiler) emitDynName(name string) {
 	if kernel != "" { // a bare Object (Object.new, main) has only Kernel's and Object's methods; so has a Proc, a Go func (decision 241)
 		c.w("\tif _, ok := recv.(*Object); ok || rbIsProc(recv) {\n\t\tself := recv\n%s\t}\n", kernel)
 	}
+	c.emitPrivateKernelArms(name, kernel)
 	c.emitBasicObjectArm(name, kernel)
 	if hidden {
 		c.w("\tif r, ok := recv.(interface{ _Dyn%s(...any) any }); ok && how != rbCall {\n\t\treturn r._Dyn%s(args...)\n\t}\n", gn, gn)

@@ -244,6 +244,19 @@ func (f *fctx) genDynMethod(n parser.Node, recv expr, name string, public bool) 
 	r := f.methodRecv(recv)
 	dyn := fmt.Sprintf("func(o_ any, args ...any) any { return rbDyn%s(%s, o_, args...) }", goMethodName(name), how)
 	t := TClass{C: f.c.classes["Method"], Args: []Type{TAny{}}}
+	if public { // MRI's public_method raises at the call: a private Kernel function is not public on any receiver
+		if e := f.c.classes["Object"].lookup(name); e != nil && e.M.Private {
+			f.c.noteRespond(name)
+			key := strconv.Quote("?#" + name)
+			if fn := f.c.noteAliasKey(name); fn != "" {
+				key = fn + "(r_)"
+			}
+			// the receiver is bound once: it is both checked and kept
+			code := fmt.Sprintf("func(r_ any) *Method[any] { rbPublicMethodCheck(%q, r_, rbResponds%s(r_, false)); return &Method[any]{dyn: %s, recv: r_, info: &rbMethodInfo{name: %q, key: %s}} }(%s)",
+				name, goMethodName(name), dyn, name, key, f.coerce(n, r, TAny{}))
+			return expr{code: code, typ: t}
+		}
+	}
 	if fn := f.c.noteAliasKey(name); fn != "" { // `p.method(:succ) == p.method(:next)` on an untyped p (prime's alias, decision 418)
 		code := fmt.Sprintf("func(r_ any) *Method[any] { return &Method[any]{dyn: %s, recv: r_, info: &rbMethodInfo{name: %q, key: %s(r_)}} }(%s)", dyn, name, fn, f.coerce(n, r, TAny{}))
 		return expr{code: code, typ: t}
