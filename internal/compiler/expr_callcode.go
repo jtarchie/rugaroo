@@ -748,7 +748,7 @@ func (f *fctx) coreEachValue(n parser.Node, m *Method, recv expr, block parser.N
 	tmp := f.newTmp()
 	pinned := *c
 	pinned.Receiver = &exprNode{Node: c.Receiver, e: expr{code: tmp, typ: recv.typ}}
-	if a := callArgs(c); c.Name != m.Name && len(a) > 0 { // `xs.send(:each) { }`: the call it names
+	if a := callArgs(c); (c.Name == "send" || c.Name == "public_send" || c.Name == "__send__") && len(a) > 0 { // `xs.send(:each) { }`: the call it names
 		pinned.Name = m.Name
 		pinned.Arguments = &parser.ArgumentsNode{Location: c.Location, Arguments: a[1:]}
 	}
