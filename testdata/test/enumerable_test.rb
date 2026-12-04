@@ -199,4 +199,50 @@ module EnumerableTests
       assert_equal [1, 2], enumerable_fwd_min([3, 1, 2], 2)
     end
   end
+
+  class NilBlockPair
+    include Enumerable #[Integer]
+
+    #: () { (Integer) -> void } -> void
+    def each
+      yield 1
+      yield 2
+    end
+  end
+
+  class NilBlockTest < Minitest::Test
+    #: () -> void
+    def setup
+      @seen = 0
+    end
+
+    #: (Integer) -> void
+    def note(x)
+      @seen += x
+      nil
+    end
+
+    def test_nil_block_results
+      n = 0
+      assert_equal [1, 2], NilBlockPair.new.reject { |x| n += x; nil }
+      assert_equal 3, n
+      assert_equal [], NilBlockPair.new.select { |x| n += x; nil }
+      assert_equal false, NilBlockPair.new.any? { |_x| nil }
+      assert_equal [1, 2], NilBlockPair.new.reject { |_x| }
+      assert_equal [1, 2], NilBlockPair.new.reject { |x| note(x) }
+      assert_equal 3, @seen
+      assert_equal [1, 2], [1, 2].reject { |_x| nil }
+      assert_equal [1, 2], NilBlockPair.new.reject { |x| begin; note(x); rescue StandardError; nil; end }
+      assert_equal [1], NilBlockPair.new.reject { |x| begin; x.even?; rescue StandardError; nil; end }
+      assert_equal 6, @seen
+    end
+
+    def test_elseless_if_block_results
+      m = 0
+      assert_equal [1, 2], NilBlockPair.new.reject { |x| m += x if x > 5 }
+      assert_equal 0, m
+      assert_equal [2], NilBlockPair.new.select { |x| x if x > 1 }
+      assert_equal [2], NilBlockPair.new.reject { |x| x unless x > 1 }
+    end
+  end
 end

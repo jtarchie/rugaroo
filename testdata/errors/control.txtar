@@ -217,3 +217,19 @@ p a, pr.call(1)
 # error: main.rb:2: unsupported syntax: a `&nil` parameter (Ruby 4.1)
 def f(&nil) = 1
 p f
+-- bool_method_if_branch_nil.rb --
+# error: main.rb:5: nil where Boolean is expected
+# rbs_inline: enabled
+#: (Integer) -> bool
+def ctl_pos(x)
+  puts "pos" if x > 0
+end
+p ctl_pos(1)
+-- bool_method_if_branch_integer.rb --
+# error: main.rb:5: Integer where Boolean is expected
+# rbs_inline: enabled
+#: (Integer) -> bool
+def ctl_big(x)
+  x if x > 5
+end
+p ctl_big(7)
