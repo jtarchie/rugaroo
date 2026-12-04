@@ -116,5 +116,23 @@ module RangeTests
       assert_equal [1, Float::INFINITY], (1..Float::INFINITY).minmax
       assert_equal [nil, nil], (3..1).minmax
     end
+
+    def test_mod_with_block
+      a = []
+      r = (1..7)
+      v = r.%(3) { |i| a << i }
+      assert_equal [1, 4, 7], a
+      assert_equal (1..7), v
+      s = []
+      ("a".."e").%(2) { |c| s << c }
+      assert_equal %w[a c e], s
+    end
+
+    def test_step_block_value
+      a = []
+      assert_equal (1..7), (1..7).step(3) { |i| a << i }
+      assert_equal 1, 1.step(7, 3) { |i| a << i }
+      assert_equal [1, 4, 7, 1, 4, 7], a
+    end
   end
 end

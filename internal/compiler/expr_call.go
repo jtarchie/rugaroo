@@ -127,7 +127,7 @@ func (f *fctx) genKernelCall(n *parser.CallNode, expected Type) (expr, bool) {
 			return expr{code: arrayLit("Symbol", elems), typ: TClass{C: f.c.classes["Array"], Args: []Type{f.cls("Symbol")}}}, true
 		}
 	}
-	runtimeRequire := n.Name == "require" && f.c.methodRequiresRuntime && !f.f.isPrelude() // `Kernel.require path` (decision 246)
+	runtimeRequire := n.Name == "require" && f.c.methodRequiresRuntime && !f.f.isPrelude() // `Kernel.require path` (decision ***)
 	if !isTopConst(n.Receiver, "Kernel") || !kernelModuleNames[n.Name] && !runtimeRequire || n.Name == "require" && !runtimeRequire || n.Name == "require_relative" {
 		return expr{}, false
 	}
@@ -324,7 +324,14 @@ func raisesFirst(recv expr) bool {
 
 // coreEach is a core each-like iterator, whose value is its receiver (decision 365).
 func coreEach(m *Method) bool {
-	return eachReturnsSelf[m.Name] && m.File != nil && m.File.isPrelude() && isVoid(m.Ret)
+	name := m.Name
+	switch {
+	case name == "__mod_block":
+		name = "%"
+	case strings.HasPrefix(name, "__step_"):
+		name = "step"
+	}
+	return (eachReturnsSelf[name] || coreReturnsSelf[name]) && m.File != nil && m.File.isPrelude() && isVoid(m.Ret)
 }
 
 // topOverKernel reports a Kernel method a top-level def of the same name hides: the def is Object's, ahead of Kernel
@@ -1005,7 +1012,7 @@ func (f *fctx) iterCallValue(n *parser.CallNode, recv expr) (expr, bool) {
 	switch {
 	case e == nil || !e.M.Iterator:
 		return expr{}, false
-	case f.lenient() && eachReturnsSelf[n.Name] && e.M.File != nil && e.M.File.isPrelude() && n.Name != "loop":
+	case f.lenient() && (eachReturnsSelf[n.Name] || coreEach(e.M)) && e.M.File != nil && e.M.File.isPrelude() && n.Name != "loop":
 		// a gem's `n.times do ... break false unless ok ... end && rest` (rubocop-ast's generated matchers): the receiver
 		// when the loop ends, the break's value when one leaves it (decisions 417, 444)
 		return f.brokenIterValue(n, recv), true
