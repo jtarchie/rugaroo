@@ -69,6 +69,7 @@ func (c *Compiler) collectTopCall(ctx context.Context, f *File, n *parser.CallNo
 		scope := []*Class{c.lookupClassRef(f, n.Receiver)}
 		c.noteAutoloadCall(n, callArgs(n), scope)
 		c.loadAutoload(ctx, f, n, scope)
+	case c.collectConstClassEval(ctx, f, n, nil):
 	default:
 		c.scanAnon(ctx, f, n, nil)
 		c.addMainStmt(f, n)
@@ -776,6 +777,121 @@ func (c *Compiler) collectClassEval(ctx context.Context, f *File, cls *Class, n 
 		c.errorf(f, blk, "%s needs a block without parameters", n.Name)
 	}
 	c.collectBody(ctx, f, cls, blk.Body, scope, loadTime)
+}
+
+// collectConstClassEval is a user file's `Const.class_eval { ... }` (or module_eval, class_exec, module_exec) with a
+// literal parameterless block that reads no outer local: the block is collected as that class's body where it stands
+// and the call is nil (decision NNN). False leaves the call to the ordinary path.
+func (c *Compiler) collectConstClassEval(ctx context.Context, f *File, n *parser.CallNode, scope []*Class) bool {
+	if f.isPrelude() || c.gemFile(f) || n.Receiver == nil || n.Arguments != nil {
+		return false
+	}
+	switch n.Name {
+	case "class_eval", "module_eval", "class_exec", "module_exec":
+	default:
+		return false
+	}
+	blk, ok := n.Block.(*parser.BlockNode)
+	if !ok || blk.Parameters != nil {
+		return false
+	}
+	body, ok := blk.Body.(*parser.StatementsNode)
+	if !ok || outerLocal(body) != "" {
+		return false
+	}
+	var cls *Class
+	switch n.Receiver.(type) {
+	case *parser.ConstantReadNode, *parser.ConstantPathNode:
+		cls, _ = c.lookupConst(f, n.Receiver, scope)
+	}
+	if cls == nil || !c.classEvalConstsAgree(body, cls, scope) || c.userRedefines(f, n.Name) {
+		return false
+	}
+	if c.blockEvalSites == nil {
+		c.blockEvalSites = map[*parser.CallNode]bool{}
+	}
+	c.blockEvalSites[n] = true
+	c.collectBody(ctx, f, cls, body, c.lexicalOf(cls), true)
+	return true
+}
+
+// classEvalConstsAgree reports whether collecting a `Const.class_eval` block under cls's lexical scope leaves its
+// constants where MRI puts them: a block keeps its caller's cref, so it may not define a constant, class or module
+// (MRI defines them in the caller's scope), nor read a name that cls's lexical chain, outside the caller's, defines
+// (MRI would find the caller's; decision NNN).
+func (c *Compiler) classEvalConstsAgree(body parser.Node, cls *Class, scope []*Class) bool {
+	var inner []*Class
+	for _, k := range c.lexicalOf(cls) {
+		if !slices.Contains(scope, k) {
+			inner = append(inner, k)
+		}
+	}
+	ok := true
+	var walk func(n parser.Node)
+	walk = func(n parser.Node) {
+		if n == nil || !ok {
+			return
+		}
+		switch n := n.(type) {
+		case *parser.ConstantWriteNode, *parser.ConstantOrWriteNode, *parser.ConstantAndWriteNode,
+			*parser.ConstantOperatorWriteNode, *parser.ConstantPathWriteNode, *parser.ConstantPathOrWriteNode,
+			*parser.ConstantPathAndWriteNode, *parser.ConstantPathOperatorWriteNode, *parser.ConstantTargetNode,
+			*parser.ConstantPathTargetNode, *parser.ClassNode, *parser.ModuleNode:
+			ok = false
+			return
+		case *parser.ConstantReadNode:
+			for _, k := range inner {
+				if q := k.RubyName + "::" + n.Name; c.consts[q] != nil || c.classes[q] != nil {
+					ok = false
+					return
+				}
+			}
+		}
+		for _, ch := range n.CompactChildNodes() {
+			walk(ch)
+		}
+	}
+	walk(body)
+	return ok
+}
+
+// userRedefines reports whether a user file defines a method named name that a class constant could answer: a
+// `def self.name`, one in `class << self`, or one in a module (which `extend` could give a class). A class's plain
+// instance `def name` does not (the issue's `class Q; def class_eval`).
+func (c *Compiler) userRedefines(f *File, name string) bool {
+	files := []*File{f}
+	for _, uf := range c.parsed {
+		if uf != f {
+			files = append(files, uf)
+		}
+	}
+	found := false
+	var walk func(n parser.Node, inClass bool)
+	walk = func(n parser.Node, inClass bool) {
+		if n == nil || found {
+			return
+		}
+		switch n := n.(type) {
+		case *parser.DefNode:
+			if n.Name == name && (n.Receiver != nil || !inClass) {
+				found = true
+				return
+			}
+		case *parser.ClassNode:
+			inClass = true
+		case *parser.ModuleNode, *parser.SingletonClassNode:
+			inClass = false
+		}
+		for _, ch := range n.CompactChildNodes() {
+			walk(ch, inClass)
+		}
+	}
+	for _, uf := range files {
+		if uf != nil && uf.Root != nil {
+			walk(uf.Root, false)
+		}
+	}
+	return found
 }
 
 // addSingletonInstance gives a class that includes Singleton its
