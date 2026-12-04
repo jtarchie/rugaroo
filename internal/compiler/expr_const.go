@@ -112,6 +112,26 @@ func (f *fctx) definedOther(v parser.Node) string {
 var mriGlobals = strings.Fields(`$! $" $$ $* $, $-0 $-F $-I $-W $-a $-d $-i $-l $-p $-v $-w $. $/ $0 $: $; $< $= $> $? $@
 	$DEBUG $FILENAME $LOADED_FEATURES $LOAD_PATH $PROGRAM_NAME $VERBOSE $\ $_ $stderr $stdin $stdout $~`)
 
+// useDefinedLocals marks each local n reads as used in the Go (`_ = x`): defined? folds n away at compile time
+// (decision 120), but probing its type counts those reads, so noteUnused would not add the use itself.
+func (f *fctx) useDefinedLocals(n parser.Node) {
+	walkNode(n, func(c parser.Node) (bool, bool) {
+		switch r := c.(type) {
+		case *parser.LocalVariableReadNode:
+			if f.visibleLocal(r.Name) == nil && f.sameScopeLocal(r.Name) == nil {
+				return false, false // only assigned inside the operand, which never runs: no Go variable to use
+			}
+			if e := f.genExpr(r, nil); e.code != "" {
+				f.emit("_ = %s", e.code)
+			}
+			return false, false
+		case *parser.BlockNode, *parser.LambdaNode:
+			return false, false
+		}
+		return false, !opensScope(c)
+	})
+}
+
 // definedCall is `defined?(recv.name)`: "method" when the receiver's static type has a public name (any visibility without a receiver).
 func (f *fctx) definedCall(v *parser.CallNode) string {
 	if v.Receiver == nil {
@@ -126,6 +146,9 @@ func (f *fctx) definedCall(v *parser.CallNode) string {
 	if f.definedKind(v.Receiver) == "" {
 		return ""
 	}
+	if _, bare := v.Receiver.(*parser.LocalVariableReadNode); !bare {
+		f.useDefinedLocals(v.Receiver)
+	}
 	if cls := f.classRef(v.Receiver); cls != nil {
 		if v.Name == "new" && !cls.IsModule || cls.meta != nil && f.resolve(TClass{C: cls.meta}, v.Name) != nil {
 			return "method"
@@ -137,7 +160,14 @@ func (f *fctx) definedCall(v *parser.CallNode) string {
 		f.errorf(v, "defined?(...%s) on an untyped receiver is not supported; use respond_to?", v.Name)
 	}
 	e := f.resolve(stripOpt(rt), v.Name)
-	if e == nil || e.M.Private {
+	if e == nil {
+		// MRI's in-place String methods are left out on purpose (decision 58) but defined? never calls them
+		if t, ok := stripOpt(rt).(TClass); ok && t.C.RubyName == "String" && stringMutators[v.Name] {
+			return "method"
+		}
+		return ""
+	}
+	if e.M.Private {
 		return ""
 	}
 	return "method"
