@@ -412,7 +412,7 @@ func (c *Compiler) paramSig(m *Method) (string, bool) {
 // Node#receiver under MethodDispatchNode's): then it infers its own value, and typeAbstracts widens the parent to it.
 func (c *Compiler) inheritsRet(m *Method) bool {
 	abstract := m.inherited != nil && m.inherited.advisoryRet && m.inherited.Node != nil && onlyRaises(m.inherited.Node) // a sidecar's untyped hint on a stub that only raises types no override
-	return m.inherited != nil && !abstract && (!c.gemFile(m.File) || !onlyLiteral(m.inherited.Node))
+	return m.inherited != nil && !m.retTentative && !abstract && (!c.gemFile(m.File) || !onlyLiteral(m.inherited.Node))
 }
 
 // inferRet: a dry run joins the body's returns; provisional until ivar discovery finishes (discoverIvars clears it).
@@ -461,12 +461,8 @@ func (c *Compiler) inferRet(m *Method) {
 		err = catchCompileError(func() { c.inferRecursive(m, run, &ts) })
 	}
 	if err != nil {
-		if c.round { // a body its still-untyped parameters break returns untyped this round, so its callers still record what they pass
-			c.dropWarnings(nw)
-			m.Ret, m.retWhy, m.roundRet = c.awaited(pendRound), "body fails with its parameters untyped (inference round)", true
-			return
-		}
-		panic(*err)
+		c.retFailed(m, nw, err)
+		return
 	}
 	c.dropWarnings(nw) // emitMethod warns for real
 	var ret Type = TNil{}
@@ -507,10 +503,25 @@ func (c *Compiler) inferRet(m *Method) {
 		ret = TClass{C: m.Owner}
 	}
 	ret = hintOr(m, ret)
+	ret = c.tentativeRet(m, ret)
 	m.Ret = ret
 	m.roundRet = c.awaitsParams(m, ret)
 	c.noteHardAny(m, ret)
 	c.countRetWalk(m)
+}
+
+// retFailed answers inferRet for a body that did not compile, or re-panics its error.
+func (c *Compiler) retFailed(m *Method, nw int, err *compileError) {
+	switch {
+	case m.retTentative: // a body that does not infer alone (recursion through a helper): the inherited return, as before (decision NNN)
+		c.dropWarnings(nw)
+		m.Ret, m.ownRet = m.inheritedRet, false
+	case c.round: // a body its still-untyped parameters break returns untyped this round, so its callers still record what they pass
+		c.dropWarnings(nw)
+		m.Ret, m.retWhy, m.roundRet = c.awaited(pendRound), "body fails with its parameters untyped (inference round)", true
+	default:
+		panic(*err)
+	}
 }
 
 // countRetWalk: a walk that passed counts unless it recursed, was tainted, or its body is poisoned (whose emission is a stub that records nothing).
@@ -765,12 +776,47 @@ func (c *Compiler) inheritSignature(m *Method) bool {
 		}
 		m.Block = &b
 	}
-	m.Ret = subst(e.M.Ret, e.Env)
-	m.inferRet = e.M.inferRet // the parent's inferred type, once it has one (inferRet)
+	c.inheritRet(m, e)
 	// decision 4 holds for the override's own body: a rescue around yield makes it a closure
 	m.Iterator = e.M.Iterator && (m.Kind != kindDef || !containsRescueClause(m.Node.Body))
 	c.bindParamNames(m)
 	return true
+}
+
+// inheritRet gives m its parent's return, or leaves a def's to inferRet: the inherited return stands only if the
+// body's returns fit it (decision NNN).
+func (c *Compiler) inheritRet(m *Method, e *entry) {
+	r := subst(e.M.Ret, e.Env)
+	if r != nil && !isAny(r) && !isVoid(r) && m.Kind == kindDef && m.Node != nil && !e.M.inferRet && !c.gemFile(m.File) && c.inheritsRet(m) {
+		m.inheritedRet, m.retTentative, m.inferRet = r, true, true
+		return
+	}
+	m.Ret = r
+	m.inferRet = e.M.inferRet // the parent's inferred type, once it has one (inferRet)
+}
+
+// sigRet is m's return when a signature fixes it: its own, or an override's inherited one that its body has not
+// (yet) been found to leave (decision NNN), so the type graph reads it as it did when the return was inherited.
+func sigRet(m *Method) (Type, bool) {
+	if m.retTentative && !m.ownRet {
+		return m.inheritedRet, true
+	}
+	return m.Ret, !m.inferRet && m.Ret != nil
+}
+
+// tentativeRet is the return of a def whose inherited return is tentative: the inherited one when the body's join
+// fits it, else the join (relinkOverrides then gives it its own Go name).
+func (c *Compiler) tentativeRet(m *Method, ret Type) Type {
+	if !m.retTentative {
+		return ret
+	}
+	toFloat := isClass(ret, "Integer") && isClass(stripOpt(m.inheritedRet), "Float") // a literal converts, as it did when the return was inherited
+	m.ownRet = !toFloat && !fits(ret, m.inheritedRet)
+	if !m.ownRet {
+		return m.inheritedRet
+	}
+	m.retWhy = "own return: does not fit the inherited " + typeString(m.inheritedRet) + " (decision NNN)"
+	return ret
 }
 
 // yieldArity is how many values every yield in body passes (not counting a nested def's), false when there is none,

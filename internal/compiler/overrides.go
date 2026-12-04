@@ -61,6 +61,10 @@ func (c *Compiler) linkOverrides(cls *Class) {
 		if pe == nil || !inInterface(m) || !inInterface(pe.M) || m.seqAdapter != pe.M.seqAdapter {
 			continue
 		}
+		if m.retTentative && m.Ret == nil { // linked as the inherited return; relinkOverrides splits the slot if inference finds its own (decision NNN)
+			m.Ret = m.inheritedRet
+			defer func() { m.Ret = nil }()
+		}
 		own := entry{M: m, Owner: cls, Env: map[string]Type{}, Entry: cls}
 		if c.slotKey(slot{e: own, in: cls}) == c.slotKey(slot{e: *pe, in: sup}) {
 			m.GoName = pe.M.GoName
@@ -195,7 +199,8 @@ func (c *Compiler) restEachOfEnumerable(cls *Class, m *Method) bool {
 }
 
 // relinkOverrides links, in gem code, the overrides only return inference tells apart from their parent's slot
-// (linkOverrides runs before decision 36), and overrides of an included module's method, which the module's Self
+// (linkOverrides runs before decision 36), a program's unannotated override whose body left its inherited return
+// (decision NNN), and overrides of an included module's method, which the module's Self
 // constraint calls through its own signature: each gets an adapter for the slot it no longer answers.
 func (c *Compiler) relinkOverrides() {
 	c.typeAbstracts()
@@ -213,13 +218,16 @@ func (c *Compiler) relinkOverrides() {
 			return
 		}
 		for _, m := range cls.MethodList {
-			if m.Kind != kindDef || !inInterface(m) || m.seqAdapter || !c.gemFile(m.File) {
+			if m.Kind != kindDef || !inInterface(m) || m.seqAdapter || !c.gemFile(m.File) && !m.ownRet {
 				continue
 			}
 			own := slot{e: entry{M: m, Owner: cls, Env: map[string]Type{}, Entry: cls}, in: cls}
 			for _, s := range c.parentSlots(cls, m) {
 				if !inInterface(s.e.M) || s.e.M.seqAdapter || slices.ContainsFunc(m.shadowed, func(x slot) bool { return x.e.M == s.e.M }) {
 					continue
+				}
+				if !c.gemFile(m.File) {
+					c.checkAdaptable(own, s)
 				}
 				c.shadowSlot(m, own, s, cls.Name)
 			}
@@ -413,7 +421,7 @@ func (c *Compiler) shadowSlot(m *Method, own, s slot, of string) {
 
 // adoptSlotBlock: a gem override whose block its callers typed, where the slot's is the untyped (*untyped) -> untyped
 // (concurrent-ruby's IVar#add_observer over Observable's, TimerSet#post over RubyExecutorService's), takes the slot's,
-// which is wider, so it keeps or adapts the slot (decision 250).
+// which is wider, so it keeps or adapts the slot (decision ***).
 func (c *Compiler) adoptSlotBlock(m *Method, s slot) {
 	sb := s.e.M.Block
 	if sb == nil || m.Block == nil || !anyRestBlock(sb) || anyRestBlock(m.Block) || m.Iterator || s.e.M.Iterator || m.Block.Self != nil || !c.gemFile(m.File) {
