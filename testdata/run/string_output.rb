@@ -200,3 +200,6 @@ puts string_two_values.inspect
 string_bin = "é".b
 p string_bin
 p "é".b, "é"
+
+# grapheme clusters (decision NNN)
+p [1, "cd"][1].grapheme_clusters
