@@ -489,6 +489,9 @@ func (c *Compiler) inferRet(m *Method) {
 			j, ok = TAny{}, true
 			m.retWhy = "returns both " + typeString(ret) + " and " + typeString(t)
 		}
+		if !ok && m.Owner != nil && m.Owner.GoType != "" && (mentionsVar(ret) || mentionsVar(t)) { // a reopened core container's `r.nil? ? :none : r`: an element type variable has no union slot, so untyped (decision NNN); a user generic class keeps the annotate error
+			j, ok = TAny{}, true
+		}
 		if !ok {
 			c.errorf(m.File, m.Node, "method %s returns both %s and %s; annotate its return type (`# @rbs return: T`)", m.Name, ret, t)
 		}
