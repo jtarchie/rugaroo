@@ -73,7 +73,7 @@ func (c *Compiler) linkOverrides(cls *Class) {
 		kept := m.shadowed[:0]
 		for _, s := range m.shadowed {
 			c.adoptSlotBlock(m, s)
-			if c.gemFile(m.File) && catchCompileError(func() { c.checkAdaptable(slot{e: own, in: cls}, s) }) != nil {
+			if (c.gemFile(m.File) || s.e.Owner != nil && s.e.Owner.universal) && catchCompileError(func() { c.checkAdaptable(slot{e: own, in: cls}, s) }) != nil {
 				if c.dynAdaptable(m, s, cls) {
 					s.dyn = true
 					kept = append(kept, s)
@@ -224,10 +224,45 @@ func (c *Compiler) relinkOverrides() {
 				c.shadowSlot(m, own, s, cls.Name)
 			}
 		}
+		c.recheckSlots(cls)
 		c.relinkModuleOverrides(cls)
 	}
 	for _, cls := range c.classList {
 		link(cls)
+	}
+}
+
+// recheckSlots checks again, with return types inferred, the slots a program's struct class kept: an unannotated
+// parent's result was not known at link time. A slot of Object, Kernel or BasicObject no typed adapter fits goes
+// dynamic (decision 558); another is decision 8's compile error.
+func (c *Compiler) recheckSlots(cls *Class) {
+	if !cls.isStruct() || c.gemFile(cls.File) {
+		return
+	}
+	for _, m := range cls.MethodList {
+		if m.Kind != kindDef || !inInterface(m) || m.seqAdapter || len(m.shadowed) == 0 {
+			continue
+		}
+		own := slot{e: entry{M: m, Owner: cls, Env: map[string]Type{}, Entry: cls}, in: cls}
+		kept := m.shadowed[:0:0]
+		for _, s := range m.shadowed {
+			if s.dyn || s.raise {
+				kept = append(kept, s)
+				continue
+			}
+			if s.e.Owner != nil && s.e.Owner.universal {
+				if catchCompileError(func() { c.checkAdaptable(own, s) }) != nil {
+					if !c.dynAdaptable(m, s, cls) {
+						continue
+					}
+					s.dyn = true
+				}
+			} else {
+				c.checkAdaptable(own, s)
+			}
+			kept = append(kept, s)
+		}
+		m.shadowed = kept
 	}
 }
 
