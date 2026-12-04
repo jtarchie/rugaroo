@@ -189,8 +189,14 @@ func (f *fctx) coerceToVar(n parser.Node, e expr, to TVar) string {
 	if ec, ok := e.typ.(TClass); ok && to.Name == "Self" && f.lenient() && ec.C.isStruct() { // a gem's `self.class.new(...)` as self's type
 		return "any(" + e.code + ").(Self)"
 	}
-	if f.c.goType(e.typ) == "any" && to.Name != "Self" && f.lenient() && f.c.goType(to) == to.Name { // a gem's untyped (or Object) value for a type parameter (Hash's V)
-		return f.noteConv(n, fmt.Sprintf("rbAs[%s](%s, %q)", to.Name, e.code, to.Name))
+	if _, void := e.typ.(TVoid); !void && to.Name != "Self" && f.c.goType(to) == to.Name && e.code != "nil" { // a concrete value (a gem's untyped one too) for a type parameter in scope (Hash's V): checked at run time, decision 20
+		from := f.c.goType(e.typ)
+		if from == "any" && f.lenient() {
+			return f.noteConv(n, fmt.Sprintf("rbAs[%s](%s, %q)", to.Name, e.code, to.Name))
+		}
+		if from != "any" && from != to.Name && from != "" {
+			return f.noteConv(n, fmt.Sprintf("rbAs[%s](%s, %q)", to.Name, f.coerceToAny(e), to.Name))
+		}
 	}
 	return e.code
 }

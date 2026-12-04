@@ -254,14 +254,17 @@ class Hash < Object
   # Starts from dup so default/default_proc survive, as MRI's.
   #: (Hash[K, V]) -> Hash[K, V]
   def merge(other)
-    out = dup
+    out = __dup_copy
     other.each { |k, v| out[k] = v }
     out
   end
 
   # A new, unfrozen Hash with the same entries and default.
   #: () -> Hash[K, V]
-  def dup = %x{
+  def dup = __dup_copy
+
+  #: () -> Hash[K, V]
+  def __dup_copy = %x{
     out := NewHash[K, V]()
     out.defVal, out.hasDef, out.defProc = self.defVal, self.hasDef, self.defProc
     if int(self.live) == len(self.ents) && len(self.ents) > 0 { // a straight copy: no rehash
@@ -527,7 +530,7 @@ class Hash < Object
   # The block resolves a key both hashes hold: (key, old, new) -> value.
   #: (Hash[K, V]) { (K, V, V) -> V } -> Hash[K, V]
   def __merge_block(other) = %x{
-    out := Hash_Dup[K, V](self)
+    out := Hash___DupCopy[K, V](self)
     other.iter++
     defer func() { other.iter-- }()
     for i := int(other.head); i < len(other.ents); i++ {
@@ -869,7 +872,7 @@ class Hash < Object
 
   # dup with the default and default_proc, for a dynamic merge.
   #: () -> untyped
-  def _dup = dup
+  def _dup = __dup_copy
 
   #: () -> Hash[untyped, untyped]
   def _to_any = %x{
