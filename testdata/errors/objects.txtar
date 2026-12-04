@@ -1464,3 +1464,13 @@ p CloneFreezeDoc.new.clone(freeze: true).log
 # error: decision 555
 y = Data
 y.define(:a)
+-- override_unrelated_inferred_return.rb --
+# error: main.rb:7: Sub#members: () -> Array[Symbol] overrides Base#members: () -> Symbol, but its Array[Symbol] result cannot stand in for Symbol
+class Base
+  def members = :obj
+end
+class Sub < Base
+  #: () -> Array[Symbol]
+  def members = [:x]
+end
+p Sub.new.members
