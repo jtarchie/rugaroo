@@ -1628,6 +1628,21 @@ continued"
       assert_equal [0, 1, [0, 1], [0, 1], nil], [m&.begin(:a), m&.end("a"), m&.offset(:a), m&.byteoffset("a"), m&.begin(:b)]
     end
 
+    def test_matchdata_group_name_match
+      m = /(?<a>x)(?<b>y)?/.match("x")
+      assert_equal ["x", "x", 1, nil, nil], [m&.match(:a), m&.match("a"), m&.match_length(:a), m&.match(:b), m&.match_length("b")]
+    end
+
+    def test_matchdata_group_name_union
+      md = /(?<a>x)(?<b>y)/.match("xy")
+      s = [:b, 1][0]
+      assert_equal [1, 2, [1, 2], 1, "y", "y"],
+                   [md&.begin(s), md&.end(s), md&.offset(s), md&.match_length(s), md&.match(s), md&.[](s)]
+      md2 = /(?<a>.)(.)(?<a>\d+)(\d)/.match("THX1138.")
+      n = ["a", 1][0]
+      assert_equal [3, 3, 3, "113"], [md2&.begin(n), md2&.begin("a"), md2&.match_length(n), md2&.match(n)]
+    end
+
     def test_byteindex_offset_bytebegin_range_new
       m = /(l+)/.match("hello")
       assert_equal [3, 2, 2, 4, 1...3, [1, 2, 3]],
