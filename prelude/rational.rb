@@ -278,6 +278,31 @@ class Rational < Object
 end
 
 class Integer
+  #: (Rational) { (Integer) -> void } -> void
+  def __upto_rational(limit) = %x{
+    return func(yield func(Integer) bool) {
+      lim := rbRatFloor(&limit.v)
+      for i := self; i <= lim; i++ {
+        if !yield(i) || i == math.MaxInt {
+          return
+        }
+      }
+    }
+  }
+
+  #: (Rational) { (Integer) -> void } -> void
+  def __downto_rational(limit) = %x{
+    return func(yield func(Integer) bool) {
+      var neg big.Rat
+      lim := -rbRatFloor(neg.Neg(&limit.v))
+      for i := self; i >= lim; i-- {
+        if !yield(i) || i == math.MinInt {
+          return
+        }
+      }
+    }
+  }
+
   #: () -> Rational
   def to_r = %x{ rbRat(int64(self), 1) }
 

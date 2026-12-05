@@ -257,6 +257,30 @@ class Integer < Object
     }
   }
 
+  #: (Float) { (Integer) -> void } -> void
+  def __upto_float(limit) = %x{
+    return func(yield func(Integer) bool) {
+      lim, ok := rbFloatLimit(math.Floor(float64(limit)))
+      for i := self; ok && i <= lim; i++ {
+        if !yield(i) || i == math.MaxInt {
+          return
+        }
+      }
+    }
+  }
+
+  #: (Float) { (Integer) -> void } -> void
+  def __downto_float(limit) = %x{
+    return func(yield func(Integer) bool) {
+      lim, ok := rbFloatLimit(math.Ceil(float64(limit)))
+      for i := self; ok && i >= lim; i-- {
+        if !yield(i) || i == math.MinInt {
+          return
+        }
+      }
+    }
+  }
+
   #: (Integer) -> Integer
   def gcd(other) = %x{
     a, b := uint64(self), uint64(other)

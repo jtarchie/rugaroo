@@ -283,3 +283,17 @@ func rbFormatFast(spec string, verb byte, v any) (string, bool) {
 	}
 	return s, true
 }
+
+// rbFloatLimit is a whole-number Float limit (already floored or ceiled) as an Integer, clamped to the 64-bit range
+// (Go's conversion is undefined outside it); ok is false for NaN, which no Integer compares true against.
+func rbFloatLimit(f float64) (Integer, bool) {
+	switch {
+	case f != f:
+		return 0, false
+	case f >= 9223372036854775808.0:
+		return math.MaxInt, true
+	case f < -9223372036854775808.0:
+		return math.MinInt, true
+	}
+	return Integer(f), true
+}
