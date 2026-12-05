@@ -3766,6 +3766,92 @@ module DynamicTests
     end
   end
 
+  # decision 558: an alias's name, super's value, a core `/` and a signature's Integer return feed computed sends
+  class RuleWalker
+    def traverse(obj, m) = obj.send(m)
+    alias walk traverse
+    alias_method :visit, :traverse
+  end
+
+  class RulePickBase
+    def pick = :x
+  end
+
+  class RulePickKid < RulePickBase
+    def pick = super
+  end
+
+  class RuleHalver
+    #: (Integer) -> Integer
+    def half(n) = n / 2
+  end
+
+  # a computed name sent to a class object (method_missing forwarding to self.class)
+  class RuleShape
+    def self.area(w, h) = w * h
+
+    def initialize(n = 0)
+      @n = n
+    end
+
+    def n = @n
+
+    def method_missing(name, *args)
+      self.class.respond_to?(name) ? self.class.send(name, *args) : super
+    end
+
+    def respond_to_missing?(name, include_private = false) = self.class.respond_to?(name) || super
+  end
+
+  class RuleSquare < RuleShape
+    def self.side = 3
+  end
+
+  class SendNamesRulesTest < Minitest::Test
+    def call_it(o, m) = o.public_send(m)
+
+    def name_of(v) = v.is_a?(Symbol) ? v : :y
+
+    def test_rules_keep_the_names
+      probe = dynamic_ident(NameProbe.new)
+      assert_equal [1, 2, 1], [RuleWalker.new.walk(probe, :x), RuleWalker.new.visit(probe, :y), RuleWalker.new.traverse(probe, :x)]
+      assert_equal 1, call_it(probe, dynamic_ident(RulePickKid.new).pick)
+      assert_equal 2, call_it(probe, name_of(dynamic_ident(9) / 3))
+      assert_equal 2, call_it(probe, name_of(dynamic_ident(RuleHalver.new).half(8)))
+      assert_equal [10, 3, 7], [RuleSquare.new.area(2, 5), RuleSquare.new.side, RuleShape.new.new(7).n]
+    end
+
+    # a const_set whose name is a pattern writes only the constants it matches
+    module RuleSets
+      def self.register(tag, value)
+        const_set("SET_#{tag.upcase}", value)
+      end
+    end
+
+    def test_bounded_const_set
+      RuleSets.register("x", %i[y])
+      probe = dynamic_ident(NameProbe.new)
+      # ponytail: no read-back of SET_X; compiled code cannot read a constant a computed const_set made
+      assert_equal [1, 2], RULE_APIS.map { |m| probe.public_send(m) }
+    end
+
+    RULE_APIS = %i[x y].freeze
+    RULE_KEYS = { x: :y, y: :x }.freeze
+
+    # a one-parameter block gets an Array's element or a Hash's pair, but Hash#select's gets the key
+    def test_one_parameter_blocks
+      probe = dynamic_ident(NameProbe.new)
+      assert_equal [1, 2], RULE_APIS.map { |m| probe.public_send(m) }
+      keys = []
+      RULE_KEYS.select do |k|
+        keys << k
+        true
+      end
+      assert_equal [1, 2], keys.map { |k| probe.public_send(k) }
+      assert_equal [2, 1], RULE_KEYS.map { |pair| probe.public_send(pair.last) }
+    end
+  end
+
   # Methods whose dispatcher names once met runtime helpers (rbDynKw, rbDynProcCall, rbRespondsByName, rbDynKeep).
   class HelperNamed
     def kw(a:, b: 2) = a + b

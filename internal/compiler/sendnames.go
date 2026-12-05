@@ -121,6 +121,10 @@ type sendNames struct {
 	attrW       map[string]bool
 	opaque      map[string]bool // names a prelude class answers: what such a call returns is not followed
 	topNames    map[string]bool // defs of these names may be called with anything (by Ruby, the runtime, a Method object)
+	aliasNames  map[string]bool // names an `alias`/`alias_method` with literal names makes or copies
+	coreHas     map[string]bool // a core library method has this name
+	coreRet     map[string]bool // some core library method of this name may return a String or Symbol (its declared return)
+	nodeMethods map[*parser.DefNode][]*Method
 	written     map[string]bool // constants and globals some write fills
 	poison      map[string]bool // String texts edited in place through a receiver the walk cannot name
 	mutParam    map[string]bool // "name:i": that def edits its i-th parameter in place, which the caller sees (decision 405)
@@ -131,6 +135,7 @@ type sendNames struct {
 	printed     map[string]bool
 	allTop      string // why every parameter may hold anything: a computed reflective call nothing bounds
 	constTop    string
+	constPats   map[namePat]bool // the patterns of a computed const_set's bounded names: a constant read whose name matches may hold its value
 
 	file    *File
 	ctx     string
@@ -156,7 +161,7 @@ func (c *Compiler) sendNameSites() *sendNames {
 	}
 	s := &sendNames{c: c, cls: map[string]*ncls{snTopClass: {parent: snTopClass, n: snTop("an element the walk does not follow")}},
 		defs: map[string][]*snDef{}, byNode: map[*parser.DefNode]*snDef{}, live: map[*parser.DefNode]bool{}, nonName: map[string]bool{}, attrR: map[string]bool{}, attrW: map[string]bool{}, opaque: map[string]bool{},
-		topNames: map[string]bool{}, written: map[string]bool{}, poison: map[string]bool{}, mutParam: map[string]bool{}, from: map[string]string{}, respondLits: map[string]bool{}, printed: map[string]bool{}}
+		topNames: map[string]bool{}, constPats: map[namePat]bool{}, aliasNames: map[string]bool{}, coreHas: map[string]bool{}, coreRet: map[string]bool{}, nodeMethods: map[*parser.DefNode][]*Method{}, written: map[string]bool{}, poison: map[string]bool{}, mutParam: map[string]bool{}, from: map[string]string{}, respondLits: map[string]bool{}, printed: map[string]bool{}}
 	c.sendNames = s
 	s.index()
 	for pass := 0; ; pass++ {
@@ -231,6 +236,17 @@ func (s *sendNames) index() { //nolint:gocognit,cyclop // one pass per kind of n
 			}
 		}
 	}
+	for _, m := range s.c.allMethods() {
+		if m.Node != nil {
+			s.nodeMethods[m.Node] = append(s.nodeMethods[m.Node], m)
+		}
+		if m.File == nil || m.File.isPrelude() { // the core library's, or one the compiler synthesizes (a class object's name)
+			s.coreHas[m.Name] = true
+			if m.Ret == nil || s.coreMayName(m.Ret) {
+				s.coreRet[m.Name] = true
+			}
+		}
+	}
 	for _, n := range implicitNames {
 		s.topNames[n] = true
 	}
@@ -268,11 +284,12 @@ func (s *sendNames) index() { //nolint:gocognit,cyclop // one pass per kind of n
 			case *parser.CallNode:
 				s.indexCall(n)
 			case *parser.AliasMethodNode:
-				s.topNames[literalName(n.OldName)], s.topNames[literalName(n.NewName)] = true, true
+				s.aliasNames[literalName(n.OldName)], s.aliasNames[literalName(n.NewName)] = true, true
 			}
 			return false, true
 		})
 	}
+	s.aliasEdges()
 	mayName := map[string]bool{}
 	for _, m := range s.c.allMethods() {
 		d := s.byNode[m.Node]
@@ -293,6 +310,18 @@ func (s *sendNames) index() { //nolint:gocognit,cyclop // one pass per kind of n
 			} else if !mayName[k] {
 				s.nonName[k] = true
 			}
+		}
+	}
+	for _, m := range s.c.allMethods() { // a return a signature declares as no String or Symbol (prism's `-> Integer` count); an inferred one may still widen
+		d := s.byNode[m.Node]
+		if m.Node == nil || d == nil {
+			continue
+		}
+		k := "r:" + d.key
+		if m.sig == nil || m.Ret == nil || s.c.mayHoldName(m.Ret) {
+			mayName[k] = true
+		} else if !mayName[k] {
+			s.nonName[k] = true
 		}
 	}
 	for k := range mayName { // a def shared by several compiled methods (an includer's copy, an instance) is typed by all of them
@@ -321,7 +350,13 @@ func (s *sendNames) indexCall(n *parser.CallNode) {
 				}
 			}
 		}
-	case "method", "public_method", "instance_method", "public_instance_method", "singleton_method", "alias_method", "define_method", "to_proc":
+	case "alias_method": // the new name reaches the old def (index's alias edges)
+		for _, a := range args {
+			if lit := literalName(a); lit != "" {
+				s.aliasNames[lit] = true
+			}
+		}
+	case "method", "public_method", "instance_method", "public_instance_method", "singleton_method", "define_method", "to_proc":
 		for _, a := range args { // a Method object, an alias or a method from one: called with anything
 			if lit := literalName(a); lit != "" {
 				s.topNames[lit] = true
@@ -345,6 +380,33 @@ func (c *Compiler) isExceptionClass(cls *Class) bool {
 		}
 	}
 	return false
+}
+
+// aliasEdges: an alias is a copy of the old method under the new name (copyAlias), so a call by the new name runs the
+// old def: it joins that name's defs and its arguments bind the old def's parameters. A name whose copy the walk did not
+// index (an alias forwarder) stays Top: what a call by it passes is not followed.
+func (s *sendNames) aliasEdges() {
+	unresolved := map[string]bool{}
+	for _, m := range s.c.allMethods() {
+		if m.aliasOf == "" || m.File != nil && m.File.isPrelude() && !s.aliasNames[m.Name] {
+			continue
+		}
+		d := s.byNode[m.Node]
+		if m.Node == nil || d == nil {
+			if m.File == nil || !m.File.isPrelude() {
+				unresolved[m.Name], unresolved[m.aliasOf] = true, true
+			}
+			continue
+		}
+		if !slices.Contains(s.defs[m.Name], d) {
+			s.defs[m.Name] = append(s.defs[m.Name], d)
+		}
+	}
+	for name := range s.aliasNames {
+		if unresolved[name] {
+			s.topNames[name] = true
+		}
+	}
 }
 
 // find is the class k's representative.
@@ -924,11 +986,28 @@ func (s *sendNames) constant(name string) nval {
 	if s.constTop != "" {
 		return s.topVal(s.constTop)
 	}
+	var out nval
+	matched := false
+	for p := range s.constPats {
+		if p.match(name) {
+			pv := s.read(constPatKey(p))
+			if !matched {
+				out, matched = s.read("k:"+name), true
+			}
+			out.n = snJoin(out.n, pv.n)
+			s.unify(out.e, pv.e)
+		}
+	}
+	if matched {
+		return out
+	}
 	if !s.written["k:"+name] {
 		return s.topVal("constant " + name + ", which no Ruby assigns")
 	}
 	return s.read("k:" + name)
 }
+
+func constPatKey(p namePat) string { return "kp:" + p.pre + "*" + p.suf }
 
 // target writes v to an assignment's target.
 func (s *sendNames) target(t parser.Node, v nval) {
@@ -1108,6 +1187,9 @@ func (s *sendNames) superCall(an *parser.ArgumentsNode, block parser.Node, zsupe
 	defs := s.defs[s.cur.name]
 	s.flowArgs(defs, args, vals)
 	s.passBlock(block, s.cur.name)
+	if out, ok := s.superResult(s.cur); ok {
+		return nval{n: out, e: snTopClass}
+	}
 	return s.topVal("super")
 }
 
@@ -1477,6 +1559,9 @@ var (
 		"select!": true, "reject!": true, "map!": true, "collect!": true, "filter!": true, "take_while": true, "drop_while": true,
 		"uniq": true, "sort_by!": true, "each_slice": false, "chunk_while": false, "to_h": false, "tally_by": true, "sum_by": false,
 		"find_all": true, "then": true, "tap": true, "yield_self": true}
+	// snHashYields2: the Hash methods that yield key and value as two values, so a one-parameter block gets the key
+	snHashYields2 = map[string]bool{"select": true, "filter": true, "reject": true, "delete_if": true, "keep_if": true,
+		"select!": true, "reject!": true, "filter!": true}
 	snOtherResult = map[string]bool{"==": true, "!=": true, "<": true, ">": true, "<=": true, ">=": true, "<=>": true, "===": true,
 		"=~": true, "!": true, "size": true, "length": true, "count": true, "empty?": true, "nil?": true, "is_a?": true, "kind_of?": true,
 		"instance_of?": true, "respond_to?": true, "equal?": true, "eql?": true, "hash": true, "object_id": true, "frozen?": true,
@@ -1581,9 +1666,26 @@ func (s *sendNames) callNamed(n parser.Node, recv nval, recvN parser.Node, name 
 			if lit := literalName(args[0]); lit != "" {
 				s.written["k:"+lit] = true
 				s.flow("k:"+lit, v)
-			} else if s.constTop == "" {
-				s.ev(args[0])
-				s.constTop, s.changed = "const_set of a computed name", true
+			} else {
+				// a bounded name writes only the constants it names (decision 558)
+				nv := s.ev(args[0])
+				switch {
+				case nv.n.top:
+					if s.constTop == "" {
+						s.constTop, s.changed = "const_set of a computed name at "+s.pos(args[0])+" ("+nv.n.why+")", true
+					}
+				default:
+					for l := range nv.n.lits {
+						s.written["k:"+l] = true
+						s.flow("k:"+l, v)
+					}
+					for _, p := range nv.n.pats {
+						if !s.constPats[p] {
+							s.constPats[p], s.changed = true, true
+						}
+						s.flow(constPatKey(p), v)
+					}
+				}
 			}
 			return v
 		}
@@ -1693,7 +1795,7 @@ func (s *sendNames) callNamed(n parser.Node, recv nval, recvN parser.Node, name 
 		s.mutate(recvN, recv)
 	}
 	if !known && opaque {
-		out.add(snTop("what " + name + " returns"))
+		out.add(s.coreResult(name))
 		e = snTopClass
 		for _, v := range vals {
 			s.escape(v)
@@ -1724,6 +1826,94 @@ func (s *sendNames) callNamed(n parser.Node, recv nval, recvN parser.Node, name 
 	}
 	s.breaks = false
 	return nval{n: out, e: e}
+}
+
+// coreMayName is mayHoldName for a core method's declared return, where a module type (Numeric, which `/` returns)
+// holds a name only when a String or Symbol class includes it: a core library value is made by its class.
+func (s *sendNames) coreMayName(t Type) bool {
+	switch t := t.(type) {
+	case TOpt:
+		return s.coreMayName(t.Elem)
+	case TUnion:
+		return slices.ContainsFunc(t.Members, s.coreMayName)
+	case TClass:
+		if t.C != nil && t.C.IsModule && !t.C.universal {
+			str, sym := s.c.classes["String"], s.c.classes["Symbol"]
+			for _, k := range s.c.classList {
+				if k.metaOf == nil && (str != nil && k.isSubclassOf(str) || sym != nil && k.isSubclassOf(sym)) && k.isSubclassOf(t.C) {
+					return true
+				}
+			}
+			return false
+		}
+	default:
+	}
+	return s.c.mayHoldName(t)
+}
+
+// superResult is what `super` in d returns: the def each of its classes' ancestors reach next (decision 509's
+// amendment), a core method's by its declared return, else method_missing's. False when d is a module's (its super
+// depends on the includer) or the next method is not one the walk can read.
+func (s *sendNames) superResult(d *snDef) (nameSet, bool) {
+	ms := s.nodeMethods[d.node]
+	if len(ms) == 0 {
+		return nameSet{}, false
+	}
+	out := nameSet{}
+	for _, m := range ms {
+		k := m.Owner
+		if k == nil || k.IsModule || k.universal {
+			return nameSet{}, false
+		}
+		var next *Method
+		for _, a := range k.ancestors()[1:] {
+			if a.undefs[d.name] {
+				return nameSet{}, false
+			}
+			if next = a.Methods[d.name]; next != nil {
+				break
+			}
+		}
+		if next == nil {
+			if e := s.c.classes["Object"].lookup(d.name); e != nil {
+				next = e.M
+			}
+		}
+		switch {
+		case next == nil:
+			out.add(s.missingResult())
+		case next.Node != nil && s.byNode[next.Node] != nil:
+			out.add(s.read("r:" + s.byNode[next.Node].key).n)
+		case (next.File == nil || next.File.isPrelude()) && next.Ret != nil && !s.coreMayName(next.Ret):
+			out.add(snOther)
+		default:
+			return nameSet{}, false
+		}
+	}
+	return out, true
+}
+
+// missingResult is what method_missing returns: each program def of it, else BasicObject's raises; a core one
+// (OpenStruct's field values) returns anything.
+func (s *sendNames) missingResult() nameSet {
+	if s.coreHas["method_missing"] {
+		return snTop("what a core method_missing returns")
+	}
+	out := nameSet{other: true}
+	for _, d := range s.defs["method_missing"] {
+		out.add(s.read("r:" + d.key).n)
+	}
+	return out
+}
+
+// coreResult is what a call that a core method, or no method, may answer returns: by the declared returns of every core
+// method of the name, and what each program method_missing returns. A name no core method has (an intrinsic), or a core
+// method_missing (OpenStruct's field values), returns anything.
+func (s *sendNames) coreResult(name string) nameSet {
+	if !s.coreHas[name] || s.coreRet[name] {
+		return snTop("what " + name + " returns")
+	}
+	return s.missingResult()
 }
 
 // targets is the gem and user defs a call may run, and whether a core method, or no method, may answer it: by the
@@ -1821,28 +2011,63 @@ func (s *sendNames) reachOn(n parser.Node, v nameSet) []*snDef {
 	}
 	ks, ok := s.recvClasses(t, nil)
 	if !ok {
+		ks, ok = metaRecvClasses(t)
+	}
+	if !ok {
 		return s.reach(v)
+	}
+	names := func(name string) bool {
+		return v.top || v.lits[name] > 0 || slices.ContainsFunc(v.pats, func(p namePat) bool { return p.match(name) })
 	}
 	seen := map[*snDef]bool{}
 	var out []*snDef
-	for _, k := range ks {
-		for _, e := range k.methodSet() {
-			if e.M == nil || e.M.Node == nil || !v.top && v.lits[e.M.Name] == 0 && !slices.ContainsFunc(v.pats, func(p namePat) bool { return p.match(e.M.Name) }) {
-				continue
-			}
-			ds := []*snDef{s.byNode[e.M.Node]}
-			if ds[0] == nil {
-				ds = s.defs[e.M.Name]
-			}
-			for _, d := range ds {
-				if d != nil && !seen[d] {
-					seen[d] = true
-					out = append(out, d)
-				}
+	add := func(e *entry) {
+		if e == nil || e.M == nil || e.M.Node == nil {
+			return
+		}
+		ds := []*snDef{s.byNode[e.M.Node]}
+		if ds[0] == nil {
+			ds = s.defs[e.M.Name]
+		}
+		for _, d := range ds {
+			if d != nil && !seen[d] {
+				seen[d] = true
+				out = append(out, d)
 			}
 		}
 	}
+	for _, k := range ks {
+		for _, e := range k.methodSet() {
+			if e.M != nil && names(e.M.Name) {
+				add(&e)
+			}
+		}
+		if k.metaOf != nil && !k.metaOf.IsModule && names("new") { // Class#new passes its arguments to initialize
+			add(k.metaOf.lookup("initialize"))
+		}
+	}
 	return out
+}
+
+// metaRecvClasses is every class object a value of metaclass type t may be: the class's and each subclass's (every
+// class has a metaclass, and a subclass's is a subclass of its parent's). Their method sets run up through Class,
+// Module and Object, so a computed name sent to a class reaches its class methods, its extends, Object's and Kernel's
+// defs, and (through `new`) each class's initialize. False for any other type.
+func metaRecvClasses(t Type) ([]*Class, bool) {
+	tc, ok := t.(TClass)
+	if !ok || tc.C == nil || tc.C.metaOf == nil {
+		return nil, false
+	}
+	var out []*Class
+	var walk func(k *Class)
+	walk = func(k *Class) {
+		out = append(out, k)
+		for _, sub := range k.Subclasses {
+			walk(sub)
+		}
+	}
+	walk(tc.C)
+	return out, true
 }
 
 // reach is the defs a computed name may call: every def for Top.
@@ -2025,8 +2250,10 @@ func (s *sendNames) bindBlock(b *parser.BlockNode, recv nval, name string, defs 
 			} else {
 				v = snTop("a Hash key")
 			}
-		case len(ps) == 1 && !hash:
-			v = snJoin(v, el)
+		case len(ps) == 1 && (!hash || !snHashYields2[name]):
+			v = snJoin(v, el) // an element, or a Hash's [key, value] pair: an Array, never a name
+		case len(ps) == 1:
+			v = snTop("a Hash key")
 		default:
 			v = snTop("a destructured element")
 		}

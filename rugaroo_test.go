@@ -714,6 +714,115 @@ p each_name(Probe.new), pass(Probe.new, :z, 4), answers(Probe.new)
 	}
 }
 
+// TestSendNamesBoundedRules: decision 558's walk rules each keep a name operand bounded: a call by an alias's name
+// binds the old def's parameters, `super` returns what the next def returns, a call only core methods answer returns
+// what their signatures declare (`/` gives a Numeric), a def whose signature returns an Integer returns no name, and
+// a computed name sent to a class object reaches only that class's and its subclasses' class methods (and initialize).
+func TestSendNamesBoundedRules(t *testing.T) {
+	t.Parallel()
+	for _, src := range []string{`class Probe
+  def x = 1
+  def y = 2
+end
+
+class Walker
+  #: (untyped, Symbol) -> untyped
+  def traverse(obj, m) = obj.send(m)
+  alias walk traverse
+end
+
+class PickBase
+  def pick = :x
+end
+
+class PickKid < PickBase
+  def pick = super
+end
+
+class Halver
+  #: (Integer) -> Integer
+  def half(n) = n / 2
+end
+
+module R
+  #: (untyped) -> untyped
+  def self.rules_ident(o) = o
+
+  #: (untyped, untyped) -> untyped
+  def self.call_it(o, m) = o.public_send(m)
+
+  #: (untyped) -> untyped
+  def self.name_of(v) = v.is_a?(Symbol) ? v : :y
+end
+
+p Walker.new.walk(R.rules_ident(Probe.new), :x)
+p R.call_it(R.rules_ident(Probe.new), R.rules_ident(PickKid.new).pick)
+p R.call_it(R.rules_ident(Probe.new), R.name_of(R.rules_ident(9) / 3))
+p R.call_it(R.rules_ident(Probe.new), R.name_of(R.rules_ident(Halver.new).half(8)))
+`,
+		// method_missing forwarding to the class object: the name reaches Shape's and Square's class methods, Object's
+		// defs (call_it is one) and initialize, so call_it's own name stays bounded
+		`class Probe
+  def x = 1
+  def y = 2
+end
+
+class Shape
+  def self.area(w, h) = w * h
+
+  def initialize(n = 0)
+    @n = n
+  end
+
+  def n = @n
+
+  def method_missing(name, *args)
+    self.class.respond_to?(name) ? self.class.send(name, *args) : super
+  end
+
+  def respond_to_missing?(name, include_private = false) = self.class.respond_to?(name) || super
+end
+
+class Square < Shape
+  def self.side = 3
+end
+
+#: (untyped, untyped) -> untyped
+def call_it(o, m) = o.public_send(m)
+
+p [Square.new.area(2, 5), Square.new.side, Shape.new.new(7).n, call_it(Probe.new, :y)]
+`,
+		// a const_set of a "SET_..." name writes only SET_ constants; APIS's elements stay x and y
+		`class Probe
+  def x = 1
+  def y = 2
+end
+
+module Sets
+  def self.register(tag, value) = const_set("SET_#{tag.upcase}", value)
+end
+
+APIS = %i[x y].freeze
+
+#: (untyped) -> untyped
+def ident(o) = o
+
+Sets.register("a", 1)
+p APIS.map { |m| ident(Probe.new).public_send(m) }
+`} {
+		out, _, err := compileSafe([]byte(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(out, []byte("func rbSendByName")) {
+			t.Error("generated code has rbSendByName: a rule left a name operand Top")
+		}
+		if !bytes.Contains(out, []byte("func rbSendIn_")) {
+			t.Error("generated code has no rbSendIn_ switch")
+		}
+	}
+}
+
 // TestErrors compiles each file of testdata/errors/*.txtar as main.rb.
 // Every `# error: text` must appear in the compile error (so compilation
 // must fail), and every `# warning: text` in some warning; with no expected
