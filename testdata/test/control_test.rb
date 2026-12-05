@@ -6144,6 +6144,43 @@ module ControlTests
 
   # times, upto, downto and an Integer Range literal's each run as plain Go loops (decision 387).
   class ControlCountedLoopTest < Minitest::Test
+    def test_float_and_rational_limits
+      a = [] #: Array[Integer]
+      5.downto(2.5) { |i| a << i }
+      assert_equal [5, 4, 3], a
+      a = []
+      -5.upto(-1.3) { |i| a << i }
+      assert_equal [-5, -4, -3, -2], a
+      a = []
+      1.upto(3.0) { |i| a << i }
+      assert_equal [1, 2, 3], a
+      a = []
+      -1.downto(-2.5) { |i| a << i }
+      assert_equal [-1, -2], a
+      a = []
+      3.upto(2.5) { |i| a << i }
+      assert_equal [], a
+      a = []
+      1.upto(7r / 2) { |i| a << i }
+      assert_equal [1, 2, 3], a
+      a = []
+      -1.downto(-5r / 2) { |i| a << i }
+      assert_equal [-1, -2], a
+      a = []
+      -3.upto(-3r / 2) { |i| a << i }
+      assert_equal [-3, -2], a
+      a = []
+      5.downto([2.5, "x"][0]) { |i| a << i }
+      assert_equal [5, 4, 3], a
+      a = []
+      1.upto(10.5) do |i|
+        break if i > 2
+
+        a << i
+      end
+      assert_equal [1, 2], a
+    end
+
     def test_times_and_ranges
       seen = [] #: Array[Integer]
       3.times { |i| seen << i }
