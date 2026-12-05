@@ -710,7 +710,7 @@ func (c *Compiler) inheritSignature(m *Method) bool {
 	if m.Owner == nil {
 		return false
 	}
-	e := c.inheritedSig(m)
+	e := c.sigParent(m)
 	if e == nil {
 		return false
 	}
@@ -886,6 +886,16 @@ func (c *Compiler) forwardParent(m *Method) *entry {
 		return nil
 	}
 	return c.inheritedSig(m)
+}
+
+// sigParent is the method whose signature an unannotated m takes, if any: inheritedSig's, but a user def named like a
+// Kernel function (`def self.rand(n) = :sub`) keeps its own (decision NNN).
+func (c *Compiler) sigParent(m *Method) *entry {
+	e := c.inheritedSig(m)
+	if e != nil && c.kernelFnShadow(m, e.M) {
+		return nil
+	}
+	return e
 }
 
 // inheritedSig finds the method an unannotated def overrides: a superclass's own def before an included module's

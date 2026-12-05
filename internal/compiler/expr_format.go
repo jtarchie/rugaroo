@@ -130,6 +130,9 @@ func (f *fctx) literalFormatCall(n *parser.CallNode) (*parser.StringNode, []pars
 		if e == nil || e.M.Owner == nil || e.M.Owner.Name != "Kernel" || e.M.File == nil || !e.M.File.isPrelude() {
 			return nil, nil
 		}
+		if f.owner != nil && !f.owner.universal && !f.owner.IsModule && !f.lenient() && f.owner.descendantDefines(n.Name, true) {
+			return nil, nil // a subclass defines it: shadowedSelfCall picks per class (decision NNN)
+		}
 		lit, _ := callArgs(n)[0].(*parser.StringNode)
 		return lit, callArgs(n)[1:]
 	case n.Name == "%" && len(callArgs(n)) == 1:

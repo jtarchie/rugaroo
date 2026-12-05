@@ -950,10 +950,10 @@ func (f *fctx) selfCall(n parser.Node, recv expr, name string, args []parser.Nod
 		return f.universalCall(n, recv, name, args, block)
 	}
 	if e := f.owner.lookup(name); e != nil && !f.c.topOverKernel(e, name) {
-		return f.selfEntryCall(n, e, recv, args, block)
+		return f.selfDefCall(n, e, recv, name, args, block, false)
 	}
 	if td := f.c.topDefs[name]; td != nil {
-		return f.callEntry(n, &entry{M: td}, recv, args, block)
+		return f.selfDefCall(n, &entry{M: td}, recv, name, args, block, true)
 	}
 	if x, ok := f.includerRootCall(n, recv, name, args, block); ok {
 		return x
@@ -991,6 +991,18 @@ func (f *fctx) selfCall(n parser.Node, recv expr, name string, args []parser.Nod
 		f.errorf(n, "undefined method %s for %s", name, f.owner.displayName())
 	}
 	return f.universalCall(n, recv, name, args, block)
+}
+
+// selfDefCall is selfCall's call of the owner's method (or a top-level def, top): a Kernel function or top-level def a
+// subclass defines dispatches on self first (decision NNN).
+func (f *fctx) selfDefCall(n parser.Node, e *entry, recv expr, name string, args []parser.Node, block parser.Node, top bool) expr {
+	if x, ok := f.shadowedSelfCall(n, e, recv, name, args, block); ok {
+		return x
+	}
+	if top {
+		return f.callEntry(n, e, recv, args, block)
+	}
+	return f.selfEntryCall(n, e, recv, args, block)
 }
 
 // iteratorValue is an iterator call in value position: a gem's `loop do ... break ... end` as a block's last value

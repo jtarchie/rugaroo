@@ -286,6 +286,9 @@ func widerResult(from, to Type) bool {
 // ancestor's interface through an adapter.
 func (c *Compiler) checkAdaptable(own, s slot) {
 	m, sm := own.e.M, s.e.M
+	if c.kernelFnShadow(m, sm) {
+		return
+	}
 	fail := func(why string) {
 		c.errorAt(m.srcPos, "%s: %s overrides %s: %s, but %s; give it the parent's signature or another name",
 			m, c.sigText(own), sm, c.sigText(s), why)
@@ -301,6 +304,9 @@ func (c *Compiler) checkAdaptable(own, s slot) {
 			}
 		}
 		from, to := subst(m.Ret, c.slotEnv(own)), subst(sm.Ret, c.slotEnv(s))
+		if from == nil {
+			from = TAny{} // the override's return is not inferred yet
+		}
 		if !c.adapts(from, to, false) {
 			fail(fmt.Sprintf("its %s result cannot stand in for %s", from, to))
 		}
