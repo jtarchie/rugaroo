@@ -242,7 +242,7 @@ func (s *sendNames) index() { //nolint:gocognit,cyclop // one pass per kind of n
 		}
 		if m.File == nil || m.File.isPrelude() { // the core library's, or one the compiler synthesizes (a class object's name)
 			s.coreHas[m.Name] = true
-			if m.Ret == nil || s.coreMayName(m.Ret) {
+			if m.sig == nil || m.Ret == nil || s.coreMayName(m.Ret) { // only a signature's return is final while the walk runs
 				s.coreRet[m.Name] = true
 			}
 		}
@@ -1559,9 +1559,6 @@ var (
 		"select!": true, "reject!": true, "map!": true, "collect!": true, "filter!": true, "take_while": true, "drop_while": true,
 		"uniq": true, "sort_by!": true, "each_slice": false, "chunk_while": false, "to_h": false, "tally_by": true, "sum_by": false,
 		"find_all": true, "then": true, "tap": true, "yield_self": true}
-	// snHashYields2: the Hash methods that yield key and value as two values, so a one-parameter block gets the key
-	snHashYields2 = map[string]bool{"select": true, "filter": true, "reject": true, "delete_if": true, "keep_if": true,
-		"select!": true, "reject!": true, "filter!": true}
 	snOtherResult = map[string]bool{"==": true, "!=": true, "<": true, ">": true, "<=": true, ">=": true, "<=>": true, "===": true,
 		"=~": true, "!": true, "size": true, "length": true, "count": true, "empty?": true, "nil?": true, "is_a?": true, "kind_of?": true,
 		"instance_of?": true, "respond_to?": true, "equal?": true, "eql?": true, "hash": true, "object_id": true, "frozen?": true,
@@ -1884,7 +1881,7 @@ func (s *sendNames) superResult(d *snDef) (nameSet, bool) {
 			out.add(s.missingResult())
 		case next.Node != nil && s.byNode[next.Node] != nil:
 			out.add(s.read("r:" + s.byNode[next.Node].key).n)
-		case (next.File == nil || next.File.isPrelude()) && next.Ret != nil && !s.coreMayName(next.Ret):
+		case (next.File == nil || next.File.isPrelude()) && next.sig != nil && next.Ret != nil && !s.coreMayName(next.Ret):
 			out.add(snOther)
 		default:
 			return nameSet{}, false
@@ -2009,15 +2006,15 @@ func (s *sendNames) reachOn(n parser.Node, v nameSet) []*snDef {
 	if !ok {
 		return s.reach(v)
 	}
+	names := func(name string) bool {
+		return v.top || v.lits[name] > 0 || slices.ContainsFunc(v.pats, func(p namePat) bool { return p.match(name) })
+	}
 	ks, ok := s.recvClasses(t, nil)
-	if !ok {
+	if !ok && !v.top && !slices.ContainsFunc(snClassReflect, names) { // a class object's core methods that move arguments elsewhere are not modelled
 		ks, ok = metaRecvClasses(t)
 	}
 	if !ok {
 		return s.reach(v)
-	}
-	names := func(name string) bool {
-		return v.top || v.lits[name] > 0 || slices.ContainsFunc(v.pats, func(p namePat) bool { return p.match(name) })
 	}
 	seen := map[*snDef]bool{}
 	var out []*snDef
@@ -2048,6 +2045,14 @@ func (s *sendNames) reachOn(n parser.Node, v nameSet) []*snDef {
 	}
 	return out
 }
+
+// snClassReflect: core methods of a class object that send, define, alias, bind or store their arguments where a
+// computed send's argument flow does not follow; a name set that may hold one keeps reach's every-def flow.
+var snClassReflect = []string{"send", "__send__", "public_send", "method", "public_method", "instance_method",
+	"public_instance_method", "singleton_method", "define_method", "define_singleton_method", "alias_method",
+	"const_set", "const_get", "instance_variable_set", "class_variable_set", "instance_exec", "class_exec",
+	"module_exec", "instance_eval", "class_eval", "module_eval", "attr_accessor", "attr_reader", "attr_writer",
+	"attr", "remove_method", "undef_method", "extend", "include", "prepend", "tap", "then", "yield_self"}
 
 // metaRecvClasses is every class object a value of metaclass type t may be: the class's and each subclass's (every
 // class has a metaclass, and a subclass's is a subclass of its parent's). Their method sets run up through Class,
@@ -2250,10 +2255,8 @@ func (s *sendNames) bindBlock(b *parser.BlockNode, recv nval, name string, defs 
 			} else {
 				v = snTop("a Hash key")
 			}
-		case len(ps) == 1 && (!hash || !snHashYields2[name]):
-			v = snJoin(v, el) // an element, or a Hash's [key, value] pair: an Array, never a name
-		case len(ps) == 1:
-			v = snTop("a Hash key")
+		case len(ps) == 1 && !hash:
+			v = snJoin(v, el)
 		default:
 			v = snTop("a destructured element")
 		}

@@ -717,7 +717,7 @@ p each_name(Probe.new), pass(Probe.new, :z, 4), answers(Probe.new)
 // TestSendNamesBoundedRules: decision 558's walk rules each keep a name operand bounded: a call by an alias's name
 // binds the old def's parameters, `super` returns what the next def returns, a call only core methods answer returns
 // what their signatures declare (`/` gives a Numeric), a def whose signature returns an Integer returns no name, and
-// a computed name sent to a class object reaches only that class's and its subclasses' class methods (and initialize).
+// a const_set whose name is a pattern writes only the constants that match it.
 func TestSendNamesBoundedRules(t *testing.T) {
 	t.Parallel()
 	for _, src := range []string{`class Probe
@@ -759,38 +759,6 @@ p Walker.new.walk(R.rules_ident(Probe.new), :x)
 p R.call_it(R.rules_ident(Probe.new), R.rules_ident(PickKid.new).pick)
 p R.call_it(R.rules_ident(Probe.new), R.name_of(R.rules_ident(9) / 3))
 p R.call_it(R.rules_ident(Probe.new), R.name_of(R.rules_ident(Halver.new).half(8)))
-`,
-		// method_missing forwarding to the class object: the name reaches Shape's and Square's class methods, Object's
-		// defs (call_it is one) and initialize, so call_it's own name stays bounded
-		`class Probe
-  def x = 1
-  def y = 2
-end
-
-class Shape
-  def self.area(w, h) = w * h
-
-  def initialize(n = 0)
-    @n = n
-  end
-
-  def n = @n
-
-  def method_missing(name, *args)
-    self.class.respond_to?(name) ? self.class.send(name, *args) : super
-  end
-
-  def respond_to_missing?(name, include_private = false) = self.class.respond_to?(name) || super
-end
-
-class Square < Shape
-  def self.side = 3
-end
-
-#: (untyped, untyped) -> untyped
-def call_it(o, m) = o.public_send(m)
-
-p [Square.new.area(2, 5), Square.new.side, Shape.new.new(7).n, call_it(Probe.new, :y)]
 `,
 		// a const_set of a "SET_..." name writes only SET_ constants; APIS's elements stay x and y
 		`class Probe

@@ -201,11 +201,13 @@ The pass cut almost nothing because rubocop keeps decision 235's every-name tabl
 can reach, so Go-level reachability sees them as live. As an upper bound, with the tables cut by hand the pass takes
 main.go from 87.8 to 74.2 MB (-15.5%), functions to 106.6k and stubs to 16.1k (pass: 31 s, 4.3 GB).
 
-Bounding the sends that keep those tables is decision 509's name walk. Decision 558 (2026-12-05) bounds seven of
-its Top cases: aliases, `super`, core results, signature returns, class-object sends, Hash one-parameter blocks,
-and bounded `const_set`. rubocop is down to one root: regexp_parser's `const_missing` -> `const_set` of any name,
-which makes every constant read Top. Bounding that needs a gem patch or guard narrowing (a regexp `=~` test) in
-the walk. Until then the tables, and this 15%, stay.
+Bounding the sends that keep those tables is decision 509's name walk. Decision 558 (2026-12-05) bounds more of
+its Top cases: aliases, `super`, core results, signature returns, bounded names sent to a class object, and a
+`const_set` whose name the walk bounds. rubocop's generated Go is byte-identical before and after (127,595
+functions, both tables): every site still traces to regexp_parser's `Syntax.const_missing(const_name)`. Ruby calls
+it with any constant name (`implicitNames`), and it `const_set`s that name, so every constant read is Top. Bounding
+it needs a gem patch or guard narrowing (its `=~ VERSION_CONST_REGEXP` test) in the walk, and then the next root
+shows. Until then the tables, and this 15%, stay.
 
 ## Recommendation
 
