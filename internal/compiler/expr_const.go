@@ -127,8 +127,14 @@ func (f *fctx) definedCall(v *parser.CallNode) string {
 		return ""
 	}
 	if cls := f.classRef(v.Receiver); cls != nil {
-		if v.Name == "new" && !cls.IsModule || cls.meta != nil && f.resolve(TClass{C: cls.meta}, v.Name) != nil {
+		if v.Name == "new" && !cls.IsModule {
 			return "method"
+		}
+		if cls.meta != nil {
+			mt := TClass{C: cls.meta}
+			if e := f.resolve(mt, v.Name); e != nil && (!e.M.Private || kernelModuleFunction(e.M, mt)) {
+				return "method"
+			}
 		}
 		return ""
 	}
@@ -136,8 +142,12 @@ func (f *fctx) definedCall(v *parser.CallNode) string {
 	if isAny(rt) {
 		f.errorf(v, "defined?(...%s) on an untyped receiver is not supported; use respond_to?", v.Name)
 	}
-	e := f.resolve(stripOpt(rt), v.Name)
-	if e == nil || e.M.Private {
+	rt = stripOpt(rt)
+	if _, ok := rt.(TTuple); ok { // a fixed-width Array literal answers as an Array
+		rt = TClass{C: f.c.classes["Array"]}
+	}
+	e := f.resolve(rt, v.Name)
+	if e == nil || e.M.Private && !kernelModuleFunction(e.M, rt) {
 		return ""
 	}
 	return "method"
