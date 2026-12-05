@@ -12,7 +12,7 @@ class Complex < Object
   def self.rect(re, im = 0) = %x{ rbComplexRect(re, im) }
 
   #: (untyped, ?untyped) -> Complex
-  def self.polar(r, theta = 0) = %x{ rbComplexPolar(rbNumArg(r), rbNumArg(theta)) }
+  def self.polar(r, theta = 0) = %x{ rbComplexPolar(rbComplexRealArg(r), rbComplexRealArg(theta)) }
 
   #: () -> untyped
   def real = %x{ self.re }

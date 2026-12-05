@@ -2620,6 +2620,21 @@ module NumberTests
       assert_equal Complex(1.0, 2), Complex.rectangular(1.0 + 0i, 2 + 0.0i)
       assert_equal TypeError, (begin; Complex.rectangular(1.0 + 1i, 2); rescue TypeError => e; e.class; end)
     end
+
+    def test_complex_polar_real_complex
+      n = [1, "x"][0]
+      c = n + 0.0i
+      assert_equal Complex(1, 0.0), Complex.polar(c)
+      assert_equal Complex.polar(2, 1), Complex.polar(Complex(2, 0.0), 1)
+      assert_equal Complex(1, 0.0), Complex.polar(1, Complex(0, 0.0))
+      assert_equal Complex(-1, 0.0), Complex.polar(1, Complex(Math::PI, 0))
+      assert_equal Complex(Rational(1, 2), 0.0), Complex.polar(Complex(Rational(1, 2), 0))
+      assert_raises(TypeError) { Complex.polar(nil) }
+      assert_raises(TypeError) { Complex.polar("x") }
+      assert_raises(TypeError) { Complex.polar(Complex(1, 1)) }
+      assert_raises(TypeError) { Complex.polar(1, Complex(1, 1)) }
+      assert_raises(TypeError) { Complex.rect("x") }
+    end
   end
 
   # #102: Float rounding to digits <= 0, zero modulus, digits past a C int
