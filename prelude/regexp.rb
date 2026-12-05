@@ -453,6 +453,20 @@ class MatchData < Object
   #: (Symbol) -> [Integer?, Integer?]
   def __byteoffset_symbol(name) = byteoffset(__group(name))
 
+  # @binary self
+  #: (String) -> String?
+  def __match_string(name) = match(__group(name))
+
+  # @binary self
+  #: (Symbol) -> String?
+  def __match_symbol(name) = match(__group(name))
+
+  #: (String) -> Integer?
+  def __match_length_string(name) = match(__group(name))&.size
+
+  #: (Symbol) -> Integer?
+  def __match_length_symbol(name) = match(__group(name))&.size
+
   # Ruby 3.4's bytebegin/byteend: a group's byte offsets (byteoffset's halves).
   #: (Integer) -> Integer?
   def bytebegin(n) = byteoffset(n)[0]
