@@ -701,6 +701,14 @@ func (f *fctx) splatSlice(n parser.Node, code string, from, to Type) string {
 // `__idx_range`, `__minus_time`), if defined. Operators use their Go name
 // minus `Op_`.
 func (f *fctx) overload(e *entry, recvT Type, args []parser.Node) *entry {
+	r := f.overload0(e, recvT, args)
+	if r != nil && f.c.kernelFnShadow(e.M, r.M) {
+		return nil // `def self.Integer(*)`: no twin of Kernel's function answers it (decision NNN)
+	}
+	return r
+}
+
+func (f *fctx) overload0(e *entry, recvT Type, args []parser.Node) *entry {
 	m := e.M
 	owner := f.overloadOwner(m, recvT)
 	if owner == nil || strings.HasPrefix(m.Name, "__") {
