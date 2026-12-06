@@ -535,6 +535,28 @@ continued"
       assert_equal ["A", "Ñ", "B"], out
     end
 
+    # grapheme_clusters follows UAX #29 extended clusters (decision NNN).
+    def test_grapheme_clusters
+      assert_equal ["c", "d"], [1, "cd"][1].grapheme_clusters
+      assert_equal ["é", "x"], "éx".grapheme_clusters
+      assert_equal ["a", "\r\n", "b"], "a\r\nb".grapheme_clusters
+      assert_equal 1, "\u{1F468}‍\u{1F469}‍\u{1F467}".grapheme_clusters.size
+      assert_equal ["‼‍‍", "®"], "‼‍‍®".grapheme_clusters
+      assert_equal ["‼‍́‍", "®"], "‼‍́‍®".grapheme_clusters
+      assert_equal ["\u{1F1EF}\u{1F1F5}", "\u{1F1FA}"], "\u{1F1EF}\u{1F1F5}\u{1F1FA}".grapheme_clusters
+      assert_equal 1, "각".grapheme_clusters.size
+      assert_equal 1, "क्ष".grapheme_clusters.size
+      assert_equal ["a", "\xFF", "b"], "a\xffb".grapheme_clusters
+      assert_equal [], "".grapheme_clusters
+    end
+
+    def test_each_grapheme_cluster
+      out = [] #: Array[String]
+      "aéb".each_grapheme_cluster { |g| out << g }
+      assert_equal ["a", "é", "b"], out
+      assert_equal 2, "ab".each_grapheme_cluster.size
+    end
+
     # each_char is an iterator: break and next are plain loop control.
     def test_each_char_is_an_iterator
       n = 0

@@ -755,6 +755,94 @@ func rbEachChar(s string) iter.Seq[string] {
 	}
 }
 
+// rbEachGrapheme is s's extended grapheme clusters (UAX #29, decision NNN), or each byte of a String that is not valid UTF-8.
+func rbEachGrapheme(s string) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		if !utf8.ValidString(s) {
+			for i := range len(s) {
+				if !yield(s[i : i+1]) {
+					return
+				}
+			}
+			return
+		}
+		const (
+			gCR, gLF, gControl, gExtend, gZWJ, gRI, gPrepend, gSpacing = 1, 2, 3, 4, 5, 6, 7, 8
+			gL, gV, gT, gLV, gLVT                                      = 9, 10, 11, 12, 13
+			fPict, fLinker, fConsonant, fInCBExtend                    = 0x10, 0x20, 0x40, 0x80
+		)
+		start := 0
+		var prev uint8
+		riRun := 0          // regional indicators ending at prev
+		pictSeq := false    // inside ExtPict Extend*
+		pictZWJ := false    // GB11: ExtPict Extend* ZWJ so far
+		conjSeen := false   // GB9c: Consonant [Extend|Linker]* so far
+		conjLinker := false // ... with a Linker in it
+		for i, r := range s {
+			c := rbGraphemeClass(r)
+			if i > 0 {
+				g, pg := c&0xF, prev&0xF
+				brk := true
+				switch {
+				case pg == gCR && g == gLF:
+					brk = false
+				case pg == gControl || pg == gCR || pg == gLF || g == gControl || g == gCR || g == gLF:
+				case pg == gL && (g == gL || g == gV || g == gLV || g == gLVT):
+					brk = false
+				case (pg == gLV || pg == gV) && (g == gV || g == gT):
+					brk = false
+				case (pg == gLVT || pg == gT) && g == gT:
+					brk = false
+				case g == gExtend || g == gZWJ || g == gSpacing:
+					brk = false
+				case pg == gPrepend:
+					brk = false
+				case c&fConsonant != 0 && conjLinker:
+					brk = false
+				case pictZWJ && c&fPict != 0:
+					brk = false
+				case pg == gRI && g == gRI && riRun%2 == 1:
+					brk = false
+				}
+				if brk {
+					if !yield(s[start:i]) {
+						return
+					}
+					start = i
+				}
+			}
+			g := c & 0xF
+			if g == gRI {
+				riRun++
+			} else {
+				riRun = 0
+			}
+			switch {
+			case c&fPict != 0:
+				pictSeq, pictZWJ = true, false
+			case g == gExtend && pictSeq && !pictZWJ:
+			case g == gZWJ && pictSeq && !pictZWJ:
+				pictZWJ = true
+			default:
+				pictSeq, pictZWJ = false, false
+			}
+			switch {
+			case c&fConsonant != 0:
+				conjSeen, conjLinker = true, false
+			case conjSeen && c&fLinker != 0:
+				conjLinker = true
+			case conjSeen && c&fInCBExtend != 0:
+			default:
+				conjSeen, conjLinker = false, false
+			}
+			prev = c
+		}
+		if start < len(s) {
+			yield(s[start:])
+		}
+	}
+}
+
 func rbStrLen(s string) int {
 	if len(s) >= rbStrFactMin {
 		return rbStrFactOf(s, rbFactChars).chars

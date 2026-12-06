@@ -344,6 +344,35 @@ class String < Object
     lines.each { |l| yield l }
   end
 
+  #: () -> Array[String]
+  def grapheme_clusters = %x{
+    out := &Array[String]{}
+    for c := range rbEachGrapheme(string(self)) {
+      out.s = append(out.s, String(c))
+    }
+    return out
+  }
+
+  #: () { (String) -> void } -> void
+  def each_grapheme_cluster = %x{
+    return func(yield func(String) bool) {
+      for c := range rbEachGrapheme(string(self)) {
+        if !yield(String(c)) {
+          return
+        }
+      }
+    }
+  }
+
+  #: () -> Enumerator[String]
+  def __each_grapheme_cluster_enum = %x{
+    n := 0
+    for range rbEachGrapheme(string(self)) {
+      n++
+    }
+    return rbEnumOf(self.EachGraphemeCluster(), any(self), "each_grapheme_cluster", rbSizeOf(Integer(n)), nil)
+  }
+
   #: () -> Enumerator[String]
   def __each_line_enum = %x{ return rbEnumOf(Array_Each(self.Lines(false)), any(self), "each_line", nil, nil) }
 
