@@ -1407,10 +1407,12 @@ func rbStrLines(s, sep string, chomp bool) []string {
 			}
 			piece := s[:i+n]
 			if chomp {
-				piece = s[:i]
+				piece = strings.TrimSuffix(s[:i], "\r")
 			}
 			out = append(out, piece)
-			s = strings.TrimLeft(s[i+n:], "\n")
+			for s = s[i+n:]; strings.HasPrefix(s, "\n") || strings.HasPrefix(s, "\r\n"); { // the newlines after it, either kind
+				s = s[strings.IndexByte(s, '\n')+1:]
+			}
 		}
 		return out
 	}
@@ -1432,14 +1434,21 @@ func rbStrLines(s, sep string, chomp bool) []string {
 	return out
 }
 
-// rbParagraphEnd finds a paragraph's end: "\n\n" or "\r\n\r\n", its index and length.
+// rbParagraphEnd finds a paragraph's end, as MRI's: a "\n" followed by another, maybe after a "\r"; the first one's
+// index and the end's length from it.
 func rbParagraphEnd(s string) (int, int) {
-	i, j := strings.Index(s, "\n\n"), strings.Index(s, "\r\n\r\n")
-	if j >= 0 && (i < 0 || j < i) {
-		return j, 4
+	for i := strings.IndexByte(s, '\n'); i >= 0; {
+		switch rest := s[i+1:]; {
+		case strings.HasPrefix(rest, "\n"):
+			return i, 2
+		case strings.HasPrefix(rest, "\r\n"):
+			return i, 3
+		}
+		next := strings.IndexByte(s[i+1:], '\n')
+		if next < 0 {
+			break
+		}
+		i += 1 + next
 	}
-	if i < 0 {
-		return -1, 0
-	}
-	return i, 2
+	return -1, 0
 }

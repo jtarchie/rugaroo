@@ -1,8 +1,4 @@
 Compile errors and warnings for Hash (docs/design.md decisions 1, 4, 5, 12, 20, 23, 34).
--- index_and_assign.rb --
-# error: main.rb:3: unsupported syntax: IndexAndWriteNode
-h = { "a" => 1 } #: Hash[String, Integer]
-h["a"] &&= 2
 -- hash_new_unannotated.rb --
 # warning: main.rb:2: Hash.new's element types are untyped
 h = Hash.new

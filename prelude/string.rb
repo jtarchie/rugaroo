@@ -448,6 +448,13 @@ class String < Object
     return out
   }
 
+  # lines with a block: each line yielded, as each_line, and self answered (MRI still takes one).
+  #: (?String?, ?chomp: bool) { (String) -> void } -> String
+  def __lines_block(sep = $/, chomp: false)
+    lines(sep, chomp: chomp).each { |l| yield l }
+    self
+  end
+
   # Split after each sep, $/ by default (see __lines_sep for the others).
   #: (?String?, ?chomp: bool) -> Array[String]
   def lines(sep = $/, chomp: false) = sep == "\n" ? __lines_nl(chomp) : __lines_sep(sep, chomp)

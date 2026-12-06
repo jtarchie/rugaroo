@@ -599,6 +599,16 @@ continued"
       assert_equal ["a ", "b ", "c"], got
     end
 
+    def test_lines_block_and_crlf_paragraphs
+      got = [] #: Array[String]
+      s = "one\ntwo"
+      assert_same s, s.lines { |l| got << l }
+      assert_equal ["one\n", "two"], got
+      assert_equal ["hello\nworld\r\n\r\n", "and\nuniverse\n\r\n"], "hello\nworld\r\n\r\n\nand\nuniverse\n\r\n\n\n\n".lines("")
+      assert_equal ["a", "b"], "a\r\n\r\nb".lines("", chomp: true)
+      assert_equal ["a\r\r\n\n", "b"], "a\r\r\n\nb".lines("")
+    end
+
     # split with no separator (or nil) splits on runs of ASCII whitespace.
     def test_split_with_no_separator_or
       assert_equal ["one", "two", "three"], "one two  three".split
