@@ -55,41 +55,41 @@ ruby/spec numbers come from a dated `go run ./cmd/rubyspec` run (see
 
 ## Core classes — stable
 
-ruby/spec numbers: `go run ./cmd/rubyspec core` on 2026-11-27 (commit aff0308b, MRI 4.0.9). "Of those run" leaves out examples skipped because they use something rugaroo leaves out by design (Bignum by default, String mutation, `eval`, ...); the skipped column counts those.
+ruby/spec numbers: `go run ./cmd/rubyspec core` on 2026-12-05 (commit 6f5576b8, MRI 4.0.10). "Of those run" leaves out examples skipped because they use something rugaroo leaves out by design (Bignum by default, String mutation, `eval`, ...); the skipped column counts those.
 
 | Class | Tier | ruby/spec pass (of those run) | Skipped | Notes |
 |---|---|---:|---:|---|
-| `Array` | stable | 625 of 720 (87%) | 495 |  |
+| `Array` | stable | 714 of 814 (88%) | 401 |  |
 | `Array#pack`, `String#unpack` | stable | 2,738 of 3,004 (91%) | 173 | No C pointers (`P`, `p`); Bignum directives need `promote`. |
-| `Hash` | stable | 302 of 347 (87%) | 215 | Insertion-ordered; `Hash#[]` is typed `V?`. |
-| `String` | stable | 1,012 of 1,331 (76%) | 1,004 | Immutable ([decision 58](decisions/058.md)), except appending: `<<`/`concat` on an unaliased local ([decision 382](decisions/382.md)), and on a String something else holds as a shared mutable buffer ([decision 543](decisions/543.md)); and `setbyte` on an unaliased local, or on an ivar in `initialize` ([decision 395](decisions/395.md)). |
+| `Hash` | stable | 308 of 355 (87%) | 207 | Insertion-ordered; `Hash#[]` is typed `V?`. |
+| `String` | stable | 1,040 of 1,359 (77%) | 1,004 | Immutable ([decision 58](decisions/058.md)), except appending: `<<`/`concat` on an unaliased local ([decision 382](decisions/382.md)), and on a String something else holds as a shared mutable buffer ([decision 543](decisions/543.md)); and `setbyte` on an unaliased local, or on an ivar in `initialize` ([decision 395](decisions/395.md)). |
 | `Symbol` | stable | 90 of 111 (81%) | 67 |  |
-| `Integer` | stable | 185 of 265 (70%) | 333 | 64-bit; operators call an object's `coerce`; see below. |
-| `Float` | stable | 158 of 181 (87%) | 80 |  |
-| `Rational`, `Complex` | stable | 150 of 175 (86%) | 151 | Mixed arithmetic coerces as MRI. |
-| `Numeric` | stable | 27 of 58 (47%) | 257 |  |
-| `Range` | stable | 308 of 351 (88%) | 255 |  |
-| `Set` | stable | 83 of 101 (82%) | 73 | Core, as in MRI 4.0. |
-| `Struct`, `Data` | stable | 102 of 138 (74%) | 120 |  |
-| `Enumerable` | stable | 191 of 256 (75%) | 235 | Elements with equal keys can come out of `sort_by`, `max_by(n)` and `min_by(n)` in another order than MRI's, whose order depends on the platform's `qsort_r`. |
-| `Enumerator`, `Enumerator::Lazy`, arithmetic sequences | stable | 47 of 70 (67%) | 278 | `next`/`peek`, `Enumerator.new` generators. |
+| `Integer` | stable | 191 of 271 (70%) | 327 | 64-bit; operators call an object's `coerce`; see below. |
+| `Float` | stable | 163 of 186 (88%) | 75 |  |
+| `Rational`, `Complex` | stable | 159 of 184 (86%) | 142 | Mixed arithmetic coerces as MRI. |
+| `Numeric` | stable | 29 of 57 (51%) | 258 |  |
+| `Range` | stable | 318 of 350 (91%) | 256 |  |
+| `Set` | stable | 86 of 104 (83%) | 72 | Core, as in MRI 4.0. |
+| `Struct`, `Data` | stable | 119 of 147 (81%) | 111 |  |
+| `Enumerable` | stable | 229 of 299 (77%) | 192 | Elements with equal keys can come out of `sort_by`, `max_by(n)` and `min_by(n)` in another order than MRI's, whose order depends on the platform's `qsort_r`. |
+| `Enumerator`, `Enumerator::Lazy`, arithmetic sequences | stable | 46 of 70 (66%) | 278 | `next`/`peek`, `Enumerator.new` generators. |
 | `Comparable` | stable | 0 of 46 (0%) | 8 | ruby/spec's fixture class doesn't compile, so every example errors; covered by rugaroo's own tests. |
-| `Regexp`, `MatchData` | stable | 254 of 343 (74%) | 97 | Ruby syntax translated to Go's regexp engines. |
-| `Time` | stable | 332 of 413 (80%) | 239 |  |
+| `Regexp`, `MatchData` | stable | 263 of 352 (75%) | 88 | Ruby syntax translated to Go's regexp engines. |
+| `Time` | stable | 335 of 416 (81%) | 236 |  |
 | `Random` | stable | 53 of 54 (98%) | 33 | The same sequence as MRI for a given seed. |
 | `Math` | stable | 116 of 117 (99%) | 126 |  |
-| `File`, `Dir`, `FileTest` | stable | 686 of 806 (85%) | 424 |  |
-| `File::Stat` | stable | 8 of 108 (7%) | 27 | Partial. |
-| `IO`, `ARGF`, `$stdin` | stable | 380 of 598 (64%) | 861 | `IO.popen`, `system` and backticks run real processes. |
+| `File`, `Dir`, `FileTest` | stable | 713 of 834 (85%) | 396 |  |
+| `File::Stat` | stable | 32 of 104 (31%) | 31 | Partial. |
+| `IO`, `ARGF`, `$stdin` | stable | 382 of 600 (64%) | 859 | `IO.popen`, `system` and backticks run real processes. |
 | `ENV` | stable | 75 of 97 (77%) | 96 |  |
-| `Kernel` | stable | 704 of 1,169 (60%) | 727 | No `eval`, `binding` or `load`. |
-| `Exception` and its subclasses | stable | 93 of 159 (58%) | 97 |  |
-| `Proc`, `Method`, `UnboundMethod` | stable | 101 of 245 (41%) | 153 |  |
-| `Module`, `Class` | stable | 195 of 346 (56%) | 758 | No computed `define_method` or runtime reopening in user code. |
-| `BasicObject`, `Object`, `nil`, `true`, `false` | stable | 66 of 117 (56%) | 66 |  |
+| `Kernel` | stable | 769 of 1,153 (67%) | 743 | No `eval`, `binding` or `load`. |
+| `Exception` and its subclasses | stable | 91 of 156 (58%) | 94 |  |
+| `Proc`, `Method`, `UnboundMethod` | stable | 107 of 252 (42%) | 146 |  |
+| `Module`, `Class` | stable | 224 of 366 (61%) | 738 | No computed `define_method` or runtime reopening in user code. |
+| `BasicObject`, `Object`, `nil`, `true`, `false` | stable | 75 of 123 (61%) | 60 |  |
 | `Thread`, `Queue`, `SizedQueue`, `Mutex`, `ThreadGroup` | stable | 158 of 240 (66%) | 238 | Goroutines and channels; `SizedQueue` is a Go channel (decision 403). |
 | `Fiber` | stable | 25 of 68 (37%) | 121 |  |
-| `Signal`, `Process` | stable | 35 of 81 (43%) | 236 | `trap`, `Process.kill`, `spawn`, `wait`. |
+| `Signal`, `Process` | stable | 39 of 90 (43%) | 227 | `trap`, `Process.kill`, `spawn`, `wait`. |
 | `Marshal` | stable | 56 of 259 (22%) | 93 | Round-trips its own bytes, not MRI's, so specs that compare bytes fail; `load` also reads an MRI stream of core values (a gem's data file). |
 | `Encoding` | stable | 73 of 125 (58%) | 13 | 60 encodings ([list](#encodings)), no per-String tag ([decisions 136](decisions/136.md), [439](decisions/439.md)). |
 | `Warning`, `GC`, `ObjectSpace` | stable | 15 of 22 (68%) | 93 | The parts a program can observe; no heap walking. |
