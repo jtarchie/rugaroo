@@ -2682,6 +2682,29 @@ module ObjectTests
     end
   end
 
+  # A class that only reads an ivar its subclasses write (decision 574): nil in its own instances.
+  class IvOuter
+    #: () -> String
+    def report = @label ? "label #{@label.size}" : "none"
+  end
+
+  class IvInner < IvOuter
+    #: () -> void
+    def fill
+      @label = "abc"
+    end
+  end
+
+  class ObjectSubclassIvarTest < Minitest::Test
+    def test_superclass_reads_subclass_ivar
+      assert_equal "none", IvOuter.new.report
+      inner = IvInner.new
+      assert_equal "none", inner.report
+      inner.fill
+      assert_equal "label 3", inner.report
+    end
+  end
+
   class ObjectBugAttrOpAssignTest < Minitest::Test
     def test_section_0
       c = AoCounter.new

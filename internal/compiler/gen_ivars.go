@@ -258,6 +258,7 @@ func (c *Compiler) discoverIvars() {
 			c.declareIvar(g.cls, g.name, TAny{Unknown: c.unknownNow()}, g.File, g.Line)
 		}
 	}
+	c.hoistReadIvars()
 	c.ivarDeclWhy = "discovery saw no write that types it (the gem's methods only read it, or its writes did not compile; decision 220): "
 	c.declareGemClassIvars()
 	c.ivarDeclWhy = ""
@@ -632,4 +633,27 @@ func nonNilValue(n parser.Node) bool {
 func selfCall(n *parser.CallNode) bool {
 	_, self := n.Receiver.(*parser.SelfNode)
 	return n.Receiver == nil || self
+}
+
+// hoistReadIvars gives a class that reads an ivar only its subclasses write (minitest's outer describe's teardown,
+// `@io.close if @io`, over nested describes that open it) the subclass's field, nilable: in its own instances it is
+// nil, as in MRI (decision 574).
+func (c *Compiler) hoistReadIvars() {
+	for _, cls := range c.classList {
+		if !cls.isStruct() || len(cls.Subclasses) == 0 {
+			continue
+		}
+		for _, m := range cls.MethodList {
+			d := m.Node
+			if d == nil || m.Owner != cls || d.Body == nil {
+				continue
+			}
+			walkNode(d.Body, func(n parser.Node) (bool, bool) {
+				if r, ok := n.(*parser.InstanceVariableReadNode); ok && c.findIvar(cls, r.Name) == nil {
+					c.subclassIvar(cls, r.Name)
+				}
+				return false, !opensScope(n)
+			})
+		}
+	}
 }

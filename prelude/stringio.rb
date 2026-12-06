@@ -74,6 +74,12 @@ class StringIO < Object
     self
   end
 
+  #: (String, *untyped) -> nil
+  def printf(fmt, *args)
+    write(format(fmt, *args))
+    nil
+  end
+
   #: (*untyped) -> nil
   def print(*args)
     ofs = $, # joins the arguments, and $\ follows them, when the program set them (decision 414)
