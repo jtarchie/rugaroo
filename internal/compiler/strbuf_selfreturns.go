@@ -71,7 +71,7 @@ var strRecvKept = map[string]string{
 	"send":                    "by hand: runs code on the receiver or keeps it",
 	"singleton_class/0":       "\"m\".singleton_class() => Class",
 	"singleton_method":        "by hand: runs code on the receiver or keeps it",
-	"squeeze!/0":              "\"hélo wörld 12\".squeeze!()",
+	"squeeze!/0":              "\"h\\u00E9lo w\\u00F6rld 12\".squeeze!()",
 	"strip!/1":                "\"abc\".strip!(\"b\")",
 	"strip!/2":                "\"abc\".strip!(\"b\", \"b\")",
 	"strip!/3":                "\"abc\".strip!(\"b\", \"b\", \"b\")",
