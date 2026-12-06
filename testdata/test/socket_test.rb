@@ -71,6 +71,14 @@ module SocketTests
       [server, client, peer].each(&:close)
     end
 
+    def test_gets_separator
+      server, client, peer = tcp_trio
+      client.write("GET /\r\nA: b\r\n\r\nrest")
+      client.close_write
+      assert_equal ["GET /\r\nA: b\r\n\r\n", "rest", nil], [peer.gets("\r\n\r\n"), peer.gets("\r\n\r\n"), peer.gets("\r\n\r\n")]
+      [server, client, peer].each(&:close)
+    end
+
     def test_readlines_and_send
       server, client, peer = tcp_trio
       assert_equal 3, client.send("a\nb", 0)

@@ -80,6 +80,28 @@ class BasicSocket < Object
       return Ref(String(line))
     }
 
+    # gets(sep): up to and including sep, or the rest at end of file
+    #: (String) -> String?
+    def gets_sep(sep) = %x{
+      self.readable()
+      var b []byte
+      for {
+        c, err := self.r.ReadByte()
+        if err != nil {
+          if len(b) == 0 {
+            rbSockReadErr(err)
+            return nil
+          }
+          break
+        }
+        b = append(b, c)
+        if len(sep) > 0 && bytes.HasSuffix(b, []byte(sep)) {
+          break
+        }
+      }
+      return Ref(String(b))
+    }
+
     #: () -> String
     def read_all = %x{
       self.readable()
@@ -289,6 +311,9 @@ class BasicSocket < Object
 
   #: () -> String?
   def gets = @h.gets
+
+  #: (String?) -> String?
+  def __gets_1(sep) = sep.nil? ? @h.read_all : (sep == "\n" ? @h.gets : @h.gets_sep(sep))
 
   #: () -> String
   def read = @h.read_all
