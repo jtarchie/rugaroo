@@ -249,15 +249,26 @@ var strBangs = map[string]string{
 	"scrub!": "self", "encode!": "self", "unicode_normalize!": "self", "reverse!": "self", "succ!": "self", "next!": "self",
 }
 
+// strEditNames are the edits whose value is not the String: `s[i] = v` answers v, `s.slice!(i)` the removed part.
+var strEditNames = setOf("[]=", "slice!")
+
 // strBufBang is `buf.upcase!`: upcase of the snapshot, then the contents replaced (MRI's frozen check first).
 func (f *fctx) strBufBang(n *parser.CallNode, recv expr, args []parser.Node) (expr, bool) {
 	kind := strBangs[n.Name]
-	if kind == "" || n.Block != nil {
+	if kind == "" && !strEditNames[n.Name] || n.Block != nil {
 		return expr{}, false
 	}
 	recv = f.strBufRecvNN(n, recv)
 	r := f.newTmp()
 	f.emit("%s := %s", r, recv.code)
+	if strEditNames[n.Name] { // as a gem's rebinding edit (decision 172), written back into the shared contents
+		cur := func() string { return r + ".str()" }
+		write := func(e expr) { f.emit("%s.replace(%s)", r, e.code) }
+		if n.Name == "slice!" {
+			return f.stringSliceBang(n, args, cur, write)
+		}
+		return f.stringIndexSet(n, args, cur(), write)
+	}
 	plain := *n
 	plain.Name = strings.TrimSuffix(n.Name, "!")
 	nv := f.strLate(&plain, expr{code: r, typ: TStrBuf{}}, args)
@@ -761,7 +772,7 @@ func (c *Compiler) strAttrTypes(m *Method) {
 // strAppendRefused is the append error marked as a seed, so no untyped retry hides it as a run-time NoMethodError (§2.1); true: noted, go on.
 func (f *fctx) strAppendRefused(n parser.Node, t TClass, name string) bool {
 	c, ok := n.(*parser.CallNode)
-	if !ok || t.C.RubyName != "String" || !strAppendFamily[name] && (strBangs[name] == "" || c.Block != nil) || f.lenient() || c.Receiver == nil {
+	if !ok || t.C.RubyName != "String" || !strAppendFamily[name] && (strBangs[name] == "" && !strEditNames[name] || c.Block != nil) || f.lenient() || c.Receiver == nil {
 		return false
 	}
 	switch c.Receiver.(type) {

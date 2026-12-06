@@ -239,6 +239,16 @@ module StrbufTests
       assert_raises(FrozenError) { f.upcase! }
     end
 
+    def test_index_set_and_slice_bang_shared
+      s = +"hello world"
+      t = s
+      assert_equal "J", (s[0] = "J")
+      s[1, 4] = "ELLO"
+      assert_equal "JELLO world", t
+      assert_equal ["JELLO ", "world"], [s.slice!(0, 6), t.dup]
+      assert_equal ["or", "wld"], [s.slice!(1..2), t.dup]
+    end
+
     def test_lambda_capture
       s = +"a"
       add = -> { s << "b" }

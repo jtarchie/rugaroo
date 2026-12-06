@@ -519,15 +519,24 @@ type SkippedTest struct {
 }
 
 // compileFresh compiles once; on a refused append, again with the alias analysis seeded and every other refusal noted (decision 543, §2.1).
-func compileFresh(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
+func compileFresh(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) (out []byte, err error) {
 	var seen []strKey
 	opts.strSeen = &seen
 	defer func() { opts.strSeen, opts.strCollecting, opts.strDoomed = nil, false, false }()
-	out, err := compileFreshOnce(ctx, preludeFS, sources, opts)
+	out, err = compileFreshOnce(ctx, preludeFS, sources, opts)
+	if err == nil && opts.skipTests { // a suite that compiled with skips keeps that program when the seeded one fails
+		first, warnings, skipped, goFuncs := out, opts.warnings, opts.skipped, opts.goFuncs
+		defer func() {
+			if err != nil {
+				out, err, opts.warnings, opts.skipped, opts.goFuncs = first, nil, warnings, skipped, goFuncs
+			}
+		}()
+	}
 	for attempt := range 2 {
 		var ce compileError
 		refused := errors.As(err, &ce) && ce.proof && ce.seed.file != ""
-		all := err == nil && loadEnv().StrbufAll && slices.ContainsFunc(seen, func(k strKey) bool { return !slices.Contains(opts.strSeeds, k) })
+		// StrbufAll's stress lane, or a test suite whose refused appends became skips (cmd/rubyspec): seeded again too
+		all := err == nil && (loadEnv().StrbufAll || opts.skipTests) && slices.ContainsFunc(seen, func(k strKey) bool { return !slices.Contains(opts.strSeeds, k) })
 		if !refused && !opts.strDoomed && !all {
 			return out, err
 		}

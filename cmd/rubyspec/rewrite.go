@@ -181,6 +181,12 @@ func (rw *rewriter) visit(n parser.Node) {
 		}
 		return
 	}
+	if ok && rw.predicate(call) {
+		for _, ch := range n.CompactChildNodes() {
+			rw.visit(ch)
+		}
+		return
+	}
 	if ok && (call.Name == "should" || call.Name == "should_not") && call.Arguments == nil && isProc(call.Receiver) {
 		// a Proc is a Go func, with no methods for Kernel#should to add (decision 47)
 		ls, le := span(call.Receiver.GetLocation())
@@ -190,6 +196,29 @@ func (rw *rewriter) visit(n parser.Node) {
 	for _, ch := range n.CompactChildNodes() {
 		rw.visit(ch)
 	}
+}
+
+// expectationPredicates are the predicates SpecExpectation defines itself (`x.should.empty?`).
+var expectationPredicates = func() map[string]bool {
+	out := map[string]bool{}
+	for _, m := range regexp.MustCompile(`(?m)^  def ([a-z_]+\?)`).FindAllStringSubmatch(mspec, -1) {
+		out[m[1]] = true
+	}
+	return out
+}()
+
+// predicate rewrites `x.should.unitary?(args)`, a predicate SpecExpectation lacks, to
+// `x.should.__pred(:unitary?) { |a| a.unitary?(args) }` (mspec.rb's __pred).
+func (rw *rewriter) predicate(call *parser.CallNode) bool {
+	s, ok := call.Receiver.(*parser.CallNode)
+	if !ok || s.Name != "should" && s.Name != "should_not" || s.Arguments != nil || s.Block != nil || isProc(s.Receiver) ||
+		!strings.HasSuffix(call.Name, "?") || expectationPredicates[call.Name] || call.Block != nil || call.MessageLoc == nil {
+		return false
+	}
+	ms, _ := span(*call.MessageLoc)
+	_, ce := span(call.Location)
+	rw.edits = append(rw.edits, edit{ms, ms, "__pred(:" + call.Name + ") { |rbspec_a| rbspec_a."}, edit{ce, ce, " }"})
+	return true
 }
 
 // call answers true when it already walked (or blanked) the children, so visit must not.

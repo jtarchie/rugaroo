@@ -1556,10 +1556,12 @@ func (s *strFlow) kernelCall(c *sfCall) []int {
 // libraryCall is a call on a receiver no user method answers by name: a container's or a String's, by MRI's behaviour.
 func (s *strFlow) libraryCall(c *sfCall) []int {
 	n := c.n
-	if strAppendFamily[n.Name] || strBangs[n.Name] != "" && n.Block == nil {
+	if strAppendFamily[n.Name] || (strBangs[n.Name] != "" || strEditNames[n.Name]) && n.Block == nil {
 		s.noteAppend(c)
 	}
 	switch {
+	case n.Name == "slice!" && n.Block == nil: // a String's removed part is a new String (an Array's an element or a new Array)
+		return append(s.elems(c.recv), s.freshAt(n)...)
 	case strBangs[n.Name] != "" && n.Block == nil: // a String's in-place edit answers the String itself, or nil (decision 573)
 		return c.recv
 	case n.Name == "<<" || n.Name == "push" || n.Name == "append" || n.Name == "unshift" || n.Name == "prepend":
