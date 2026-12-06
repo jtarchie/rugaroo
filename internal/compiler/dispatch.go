@@ -7,6 +7,8 @@ import (
 	"os"
 	"slices"
 	"strings"
+
+	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
 // sendSpec is a type-switch dispatcher for a struct class's method that some subclass overrides (#96 phase 3b).
@@ -551,4 +553,63 @@ func (c *Compiler) goCalled() map[string]bool {
 		}
 	}
 	return c.goCalledNames
+}
+
+// shadowedSelfCall is a receiverless call of a Kernel function or a top-level def from a class (or its metaclass)
+// whose subclass defines the name: the subclass's method answers when self is one of its instances, else the
+// function is called as before (decision NNN). The arms are a type switch on self, the deepest class first.
+func (f *fctx) shadowedSelfCall(n parser.Node, e *entry, recv expr, name string, args []parser.Node, block parser.Node) (expr, bool) {
+	if block != nil || f.lenient() || f.owner == nil || f.owner.IsModule || f.owner.universal {
+		return expr{}, false
+	}
+	// only Kernel's functions and top-level defs: an Object method (to_s, inspect, ==) a subclass overrides already
+	// dispatches on self, with its static type
+	if shadowable := kernelFn(e.M) || e.M.Owner == nil && f.c.topDefs[name] == e.M; !shadowable {
+		return expr{}, false
+	}
+	if !f.owner.descendantDefines(name, true) {
+		return expr{}, false
+	}
+	var arms []*Class
+	for k := range f.c.classesBelow(f.owner) {
+		if k == f.owner {
+			continue
+		}
+		if impl := k.lookup(name); impl != nil && impl.M != e.M && !impl.Owner.universal {
+			arms = append(arms, k)
+		}
+	}
+	if len(arms) == 0 {
+		return expr{}, false
+	}
+	depth := func(k *Class) int {
+		d := 0
+		for ; k != nil; k = k.Super {
+			d++
+		}
+		return d
+	}
+	slices.SortFunc(arms, func(a, b *Class) int {
+		if da, db := depth(a), depth(b); da != db {
+			return db - da
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	self := f.pinSimple(f.coerceToAny(recv))
+	var b strings.Builder
+	b.WriteString("func() any { switch s := " + self + ".(type) {\n")
+	for _, k := range arms {
+		impl := k.lookup(name)
+		r := f.callEntry(n, impl, expr{code: "s", typ: TClass{C: k}}, args, nil)
+		if isVoid(r.typ) {
+			return expr{}, false
+		}
+		b.WriteString("case " + f.c.goType(TClass{C: k}) + ":\nreturn " + f.coerceToAny(r) + "\n")
+	}
+	d := f.callEntry(n, e, recv, args, nil)
+	if isVoid(d.typ) {
+		return expr{}, false
+	}
+	b.WriteString("}\nreturn " + f.coerceToAny(d) + " }()")
+	return expr{code: b.String(), typ: TAny{}}, true
 }

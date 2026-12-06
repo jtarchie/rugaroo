@@ -680,6 +680,37 @@ module MethodTests
       assert_equal ArgumentError, raised
     end
   end
+
+  # The instance-method version, and a top-level def a subclass redefines (decision NNN).
+  class MethodKernelBase
+    def go = rand(1)
+    def fmt = format("%d", 1)
+    def top = method_kernel_top
+  end
+
+  class MethodKernelSub < MethodKernelBase
+    def rand(_n) = :sub
+    def format(*) = :sub
+    def method_kernel_top = 2
+  end
+
+  class MethodKernelDeep < MethodKernelSub; end
+
+  class MethodKernelShadowTest < Minitest::Test
+    def test_a_bare_kernel_call_follows_the_object_class
+      assert_equal 0, MethodKernelBase.new.go
+      assert_equal "1", MethodKernelBase.new.fmt
+      assert_equal :sub, MethodKernelSub.new.go
+      assert_equal :sub, MethodKernelSub.new.fmt
+      assert_equal :sub, MethodKernelDeep.new.go
+    end
+
+    def test_a_top_level_def_a_subclass_redefines
+      assert_equal 1, MethodKernelBase.new.top
+      assert_equal 2, MethodKernelSub.new.top
+      assert_equal 2, MethodKernelDeep.new.top
+    end
+  end
 end
 
 #: (untyped) -> untyped
@@ -728,3 +759,6 @@ module MethodTests
     end
   end
 end
+
+#: () -> Integer
+def method_kernel_top = 1

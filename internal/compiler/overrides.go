@@ -112,6 +112,19 @@ func (c *Class) includerDefines(name string, seen map[*Class]bool) bool {
 	return false
 }
 
+// kernelFnShadow reports a user def named like one of the prelude's private Kernel functions (`def self.rand(n)`):
+// the def keeps its own signature and is no override of Kernel's slot (decision NNN).
+func (c *Compiler) kernelFnShadow(m, parent *Method) bool {
+	return kernelFn(parent) && m.File != nil && !m.File.isPrelude() && !c.gemFile(m.File)
+}
+
+// kernelFn reports one of the prelude's private Kernel functions (rand, format, Integer) or a module function
+// kernelModuleNames lists.
+func kernelFn(m *Method) bool {
+	return m != nil && (m.Private || kernelModuleNames[m.Name]) && m.Owner != nil && m.Owner.RubyName == "Kernel" &&
+		m.File != nil && m.File.isPrelude()
+}
+
 // staticPrivate: a private method no subclass overrides, called directly. One a subclass overrides still dispatches
 // on self, as MRI's (concurrent-ruby's private __initialize_atomic_fields__, which attr_atomic redefines per class;
 // decision 253).

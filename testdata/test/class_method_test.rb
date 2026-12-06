@@ -155,4 +155,49 @@ module ClassMethodTests
       assert_equal({ "a" => { "b" => 1 } }, ClassMethodTests.copy({ "a" => { "b" => 1 } }))
     end
   end
+
+  # A receiverless Kernel call in a class method is Kernel's unless the running class defines the name (decision NNN).
+  class KernelBase
+    def self.go = rand(1)
+    def self.fmt = format("%d", 1)
+    def self.int = Integer("3")
+    def self.arr = Array(nil)
+  end
+
+  class KernelSub < KernelBase
+    def self.rand(_n) = :sub
+    def self.format(*) = :sub
+    def self.Integer(*) = :sub
+    def self.Array(*) = :sub
+    def self.puts(*) = :sub
+  end
+
+  class KernelDeep < KernelSub; end
+
+  class KernelShadowTest < Minitest::Test
+    def test_the_base_class_runs_kernels_function
+      assert_equal 0, KernelBase.go
+      assert_equal "1", KernelBase.fmt
+      assert_equal 3, KernelBase.int
+      assert_equal [], KernelBase.arr
+    end
+
+    def test_the_subclass_runs_its_own
+      assert_equal :sub, KernelSub.go
+      assert_equal :sub, KernelSub.fmt
+      assert_equal :sub, KernelSub.int
+      assert_equal :sub, KernelSub.arr
+    end
+
+    def test_a_deeper_class_takes_the_nearest_override
+      assert_equal :sub, KernelDeep.go
+      assert_equal :sub, KernelDeep.fmt
+    end
+
+    def test_the_overrides_called_directly
+      assert_equal :sub, KernelSub.rand(1)
+      assert_equal :sub, KernelSub.Integer("3")
+      assert_equal :sub, KernelSub.puts(1)
+    end
+  end
 end
