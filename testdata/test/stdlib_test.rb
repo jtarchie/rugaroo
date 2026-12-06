@@ -1608,7 +1608,37 @@ module StdlibTests
     end
   end
 
+  # A namespace with its own Delegator: DelegateClass still subclasses ::Delegator (#279, ruby/spec's delegate fixture)
+  module DelegScope
+    class Delegator < ::Delegator
+      #: (Array[Integer]) -> void
+      def initialize(obj)
+        super
+        @obj = obj
+      end
+
+      #: () -> Array[Integer]
+      def __getobj__ = @obj
+
+      #: (Array[Integer]) -> Array[Integer]
+      def __setobj__(obj)
+        @obj = obj
+      end
+    end
+
+    class Wrapped < DelegateClass(DelegPt)
+    end
+  end
+
   class DelegationTest < Minitest::Test
+    def test_delegate_class_beside_own_delegator
+      assert_equal 2, DelegScope::Delegator.new([1, 2]).size
+      w = DelegScope::Wrapped.new(DelegPt.new(4))
+      assert_equal [4, 8], [w.x, w.dbl]
+      assert_equal true, DelegScope::Wrapped.ancestors.include?(::Delegator)
+      assert_equal false, DelegScope::Wrapped.ancestors.include?(DelegScope::Delegator)
+    end
+
     def test_untyped_simple_delegator
       by_spec = { stable: DelegSet.new("a", "b"), head: DelegSet.new("b", "c") } #: Hash[Symbol, untyped]
       assert_equal %w[a b c], [].union(*by_spec.values.map(&:to_a))

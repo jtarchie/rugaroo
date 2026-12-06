@@ -26,7 +26,7 @@ func (c *Compiler) delegateClassSuper(ctx context.Context, f *File, call *parser
 	name := "DelegateClass_" + strings.ReplaceAll(strings.TrimPrefix(target, "::"), "::", "_")
 	if c.classes[qualify(scope, name)] == nil {
 		line := f.line(call.Location.StartOffset)
-		src := fmt.Sprintf(`class %[1]s < Delegator
+		src := fmt.Sprintf(`class %[1]s < ::Delegator
   #: (%[2]s) -> void
   def initialize(obj)
     @delegate_dc_obj = obj
