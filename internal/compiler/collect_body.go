@@ -39,6 +39,9 @@ func (c *Compiler) collectBody(ctx context.Context, f *File, cls *Class, body pa
 					c.collectClassEval(ctx, f, cls, n, scope, loadTime)
 					return
 				}
+				if c.collectConstClassEval(ctx, f, n, scope) {
+					return
+				}
 				if !isDescribe(n) { // a describe's block is a class body, collected as one
 					c.scanAnon(ctx, f, n, scope)
 				}

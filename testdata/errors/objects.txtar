@@ -348,6 +348,19 @@ end
 class Foo
   class_eval { |n| n }
 end
+-- const_class_eval_const_write.rb --
+# error: main.rb:3: undefined method class_eval
+class Foo; end
+Foo.class_eval { Y = 3 }
+p Foo::Y
+-- const_class_eval_inner_const.rb --
+# error: main.rb:6: undefined method class_eval
+X = 1
+class Foo
+  X = 2
+end
+Foo.class_eval { def x = X }
+p Foo.new.x
 -- struct_string_member.rb --
 # error: main.rb:2: struct members must be symbols
 Point = Struct.new("x") #: [Integer]

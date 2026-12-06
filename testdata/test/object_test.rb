@@ -7532,4 +7532,36 @@ module ObjectTests
       assert_equal [:s], [ClassValueSite, 1][0].singleton_methods
     end
   end
+
+  class CevZ
+    def self.z = @z
+  end
+
+  class CevInBody
+    def self.w = @w
+  end
+
+  CevInBody.class_eval { @w = "seven" }
+
+  class CevDefs
+  end
+
+  class CevEvalTest < Minitest::Test
+    def test_top_level_class_eval_sets_class_ivar
+      assert_equal 7, CevZ.z
+    end
+
+    def test_module_body_class_eval_sets_class_ivar
+      assert_equal "seven", CevInBody.w
+    end
+
+    def test_top_level_class_eval_defines_method
+      assert_equal 1, CevDefs.new.cev_x
+    end
+  end
+end
+
+ObjectTests::CevZ.class_eval { @z = 7 }
+ObjectTests::CevDefs.class_eval do
+  def cev_x = 1
 end
