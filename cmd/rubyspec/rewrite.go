@@ -127,6 +127,7 @@ func (prog *program) rewrite(ctx context.Context, name, src string, depth int) (
 		return "", fmt.Errorf("%s: syntax error: %s", name, res.Errors[0].Message)
 	}
 	rw := &rewriter{prog: prog, ctx: ctx, name: name, src: src, depth: depth}
+	rw.constLocals(res.Value)
 	rw.visit(res.Value)
 	if rw.err != nil {
 		return "", rw.err
@@ -195,6 +196,53 @@ func (rw *rewriter) visit(n parser.Node) {
 	}
 	for _, ch := range n.CompactChildNodes() {
 		rw.visit(ch)
+	}
+}
+
+// constLocals reads a top-level `specs = LangSendSpecs` as the constant wherever the local is read: the runner makes
+// each example a method, which sees no local of the file.
+func (rw *rewriter) constLocals(root parser.Node) {
+	pn, ok := root.(*parser.ProgramNode)
+	if !ok || pn.Statements == nil {
+		return
+	}
+	consts := map[string]string{}
+	for _, st := range pn.Statements.Body {
+		w, ok := st.(*parser.LocalVariableWriteNode)
+		if !ok {
+			continue
+		}
+		switch w.Value.(type) {
+		case *parser.ConstantReadNode, *parser.ConstantPathNode:
+			consts[w.Name] = rw.text(w.Value)
+		}
+	}
+	if len(consts) == 0 {
+		return
+	}
+	writes := map[string]int{}
+	anyNodeRW(root, func(n parser.Node) {
+		if w, ok := n.(*parser.LocalVariableWriteNode); ok {
+			writes[w.Name]++
+		}
+	})
+	anyNodeRW(root, func(n parser.Node) {
+		r, ok := n.(*parser.LocalVariableReadNode)
+		if !ok {
+			return
+		}
+		if c := consts[r.Name]; c != "" && writes[r.Name] == 1 {
+			s, e := span(r.Location)
+			rw.edits = append(rw.edits, edit{s, e, c})
+		}
+	})
+}
+
+// anyNodeRW calls fn on n and every node under it.
+func anyNodeRW(n parser.Node, fn func(parser.Node)) {
+	fn(n)
+	for _, ch := range n.CompactChildNodes() {
+		anyNodeRW(ch, fn)
 	}
 }
 
