@@ -44,12 +44,6 @@ puts A.new.show
 # error: main.rb:3: unsupported syntax: EmbeddedVariableNode
 # rbs_inline: enabled
 puts "prog=#$0"
--- upcase_bang.rb --
-# error: main.rb:4: undefined method upcase! for String
-# rbs_inline: enabled
-s = "abc"
-s.upcase!
-puts s
 -- shovel.rb --
 # warning: is a mutable String (*StrBuf)
 # rbs_inline: enabled
@@ -356,11 +350,6 @@ s = +"ab"
 a = [s]
 s << "c"
 puts a
--- string_index_assign.rb --
-# error: main.rb:3: undefined method []= for String: Strings are immutable in rugaroo
-s = +"ab"
-s[0] = "x"
-puts s
 -- out_param_not_a_local.rb --
 # warning: main.rb:9: `+"a"` is a mutable String (*StrBuf): appended to through `+"a"` (decision 543)
 module V

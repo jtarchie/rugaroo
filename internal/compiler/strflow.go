@@ -1556,14 +1556,10 @@ func (s *strFlow) kernelCall(c *sfCall) []int {
 // libraryCall is a call on a receiver no user method answers by name: a container's or a String's, by MRI's behaviour.
 func (s *strFlow) libraryCall(c *sfCall) []int {
 	n := c.n
-	if strAppendFamily[n.Name] || (strBangs[n.Name] != "" || strEditNames[n.Name]) && n.Block == nil {
-		s.noteAppend(c)
+	if r, ok := s.editCall(c); ok {
+		return r
 	}
 	switch {
-	case n.Name == "slice!" && n.Block == nil: // a String's removed part is a new String (an Array's an element or a new Array)
-		return append(s.elems(c.recv), s.freshAt(n)...)
-	case strBangs[n.Name] != "" && n.Block == nil: // a String's in-place edit answers the String itself, or nil (decision 573)
-		return c.recv
 	case n.Name == "<<" || n.Name == "push" || n.Name == "append" || n.Name == "unshift" || n.Name == "prepend":
 		s.store(c, 0)
 		return c.recv
@@ -1595,6 +1591,22 @@ func (s *strFlow) libraryCall(c *sfCall) []int {
 		return f
 	}
 	return s.opaque(n)
+}
+
+// editCall notes an append-family call or a String's in-place edit (decision 573), answering the latter's value.
+func (s *strFlow) editCall(c *sfCall) ([]int, bool) {
+	n := c.n
+	edit := (strBangs[n.Name] != "" || strEditNames[n.Name]) && n.Block == nil
+	if strAppendFamily[n.Name] || edit {
+		s.noteAppend(c)
+	}
+	switch {
+	case n.Name == "slice!" && n.Block == nil: // a String's removed part is a new String (an Array's an element or a new Array)
+		return append(s.elems(c.recv), s.freshAt(n)...), true
+	case strBangs[n.Name] != "" && n.Block == nil: // a String's in-place edit answers the String itself, or nil
+		return c.recv, true
+	}
+	return nil, false
 }
 
 // noteAppend records an append on the receiver's places, which codegen may name as a seed.

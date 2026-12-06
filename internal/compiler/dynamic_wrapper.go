@@ -691,6 +691,10 @@ func (c *Compiler) dynClassOverloads(f *fctx, e *entry, recv expr, req, opt int)
 			continue
 		}
 		te := cls.lookup(tw.Name)
+		if req == 0 { // `s.lines` with no argument: args[0] would panic before any count guard
+			f.emit("if len(args) > 0 {")
+			f.indent++
+		}
 		f.emit("if x, ok := %s; ok {", c.dynClassTest(t))
 		f.indent++
 		nodes := []parser.Node{&exprNode{e: expr{code: "x", typ: t}}}
@@ -718,6 +722,10 @@ func (c *Compiler) dynClassOverloads(f *fctx, e *entry, recv expr, req, opt int)
 		}
 		f.indent--
 		f.emit("}")
+		if req == 0 {
+			f.indent--
+			f.emit("}")
+		}
 	}
 }
 

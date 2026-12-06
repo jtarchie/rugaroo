@@ -1810,7 +1810,13 @@ module StdlibTests
         File.open(path, "r+") do |f|
           assert_equal ["1234", "567", 0, ""], [f.pread(4, 0), f.pread(3, 4), f.pos, f.pread(0, 100)]
           assert_raises(EOFError) { f.pread(1, 10) }
-          assert_raises(Errno::EINVAL) { f.pread(1, -1) }
+          einval = begin # the message names a temp path and MRI's C function: check the class only
+            f.pread(1, -1)
+            nil
+          rescue SystemCallError => e
+            e.class
+          end
+          assert_equal Errno::EINVAL, einval
           assert_equal [2, 0], [f.pwrite("ab", 2), f.pos]
           assert_equal ["12a", 3], [f.sysread(3), f.pos]
           assert_equal [2, 5, 1], [f.syswrite("XY"), f.pos, f.write_nonblock("Z")]
