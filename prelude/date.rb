@@ -11,6 +11,11 @@ class Date < Object
 
   class Error < ArgumentError; end
 
+  # The calendar reform days a Date takes (MRI's; rugaroo's calendar is the proleptic Gregorian one past 1582).
+  ITALY = 2_299_161 #: Integer
+  ENGLAND = 2_361_222 #: Integer
+  JULIAN = Float::INFINITY #: Float
+  GREGORIAN = -Float::INFINITY #: Float
   DAYNAMES = %w[Sunday Monday Tuesday Wednesday Thursday Friday Saturday] #: Array[String]
   ABBR_DAYNAMES = %w[Sun Mon Tue Wed Thu Fri Sat] #: Array[String]
   MONTHNAMES = [nil, "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"] #: Array[String?]
@@ -297,8 +302,9 @@ end
 
 # A Date with a time of day and an offset (decision 133). Arithmetic is in days, as Date's.
 class DateTime < Date
-  #: (?Integer, ?Integer, ?Integer, ?Integer, ?Integer, ?untyped, ?untyped) -> DateTime
-  def self.new(y = -4712, m = 1, d = 1, h = 0, mi = 0, s = 0, of = 0) = %x{
+  # sg, the calendar reform's day, is taken and left: rugaroo's calendar is the proleptic Gregorian one past 1582
+  #: (?Integer, ?Integer, ?Integer, ?Integer, ?Integer, ?untyped, ?untyped, ?Numeric) -> DateTime
+  def self.new(y = -4712, m = 1, d = 1, h = 0, mi = 0, s = 0, of = 0, _sg = 2_299_161) = %x{
     sec, ns := rbDateSecArg(s)
     return rbNewDateTime(rbDateTimeOf(int(y), int(m), int(d), int(h), int(mi), sec, ns, rbDateOffsetArg(of)))
   }

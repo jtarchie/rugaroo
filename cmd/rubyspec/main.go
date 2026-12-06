@@ -601,6 +601,13 @@ func report(results []*result, reasons int) {
 	}
 }
 
+// mspecDatetime is mspec's new_datetime (helpers/datetime.rb) with keywords for its option Hash.
+const mspecDatetime = `#: (?year: Integer, ?month: Integer, ?day: Integer, ?hour: untyped, ?minute: untyped, ?second: untyped, ?offset: untyped, ?sg: Numeric) -> DateTime
+def new_datetime(year: -4712, month: 1, day: 1, hour: 0, minute: 0, second: 0, offset: 0, sg: Date::ITALY)
+  DateTime.new(year, month, day, hour, minute, second, offset, sg)
+end
+`
+
 // program is the files compiled together: mspec.rb, then each spec after the fixtures it requires.
 type program struct {
 	p          *parser.Parser
@@ -633,6 +640,9 @@ func load(ctx context.Context, p *parser.Parser, root string, specs []string, ge
 		if err != nil {
 			return nil, err
 		}
+	}
+	if slices.ContainsFunc(prog.files, func(s *source) bool { return s != nil && strings.Contains(s.text, "new_datetime") }) {
+		prog.add(&source{name: "mspec_datetime.rb", text: mspecDatetime}) // mspec's helper, which needs the date library the spec requires
 	}
 	if len(prog.mocks) > 0 || len(prog.hoisted) > 0 {
 		var b strings.Builder

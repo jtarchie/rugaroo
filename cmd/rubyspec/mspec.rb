@@ -262,6 +262,7 @@ end
 # No bignum_value here: the default lane has no Bignum (decision 35). The runner measures in the promote lane unless RUGAROO_INT_OVERFLOW says otherwise, and appends one there (decisions 372, 572).
 
 TOLERANCE = 0.00003 #: Float
+TIME_TOLERANCE = 20.0 #: Float
 
 #: () -> Integer
 def fixnum_max = 0x3fff_ffff_ffff_ffff
