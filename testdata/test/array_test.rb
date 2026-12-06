@@ -3677,4 +3677,41 @@ module ArrayTests
       assert_kind_of TypeError, err
     end
   end
+
+  class ArrayProductBlockTest < Minitest::Test
+    def test_yields_pairs_and_returns_self
+      arr = [1, 2]
+      seen = [] #: Array[[Integer, Integer]]
+      r = arr.product([3, 4]) { |pair| seen << pair }
+      assert_equal [[1, 3], [1, 4], [2, 3], [2, 4]], seen
+      assert_same arr, r
+    end
+
+    def test_mixed_receiver
+      arr = [1, 2]
+      assert_same arr, [arr, 1][0].product([3]) { }
+    end
+
+    def test_empty
+      arr = [1, 2]
+      n = 0
+      none = [] #: Array[Integer]
+      assert_same arr, arr.product(none) { n += 1 }
+      empty = [] #: Array[Integer]
+      assert_same empty, empty.product([3]) { n += 1 }
+      assert_equal 0, n
+    end
+
+    def test_copies_taken_first
+      arr = [1, 2]
+      other = [3, 4]
+      seen = [] #: Array[[Integer, Integer]]
+      arr.product(other) do |pair|
+        seen << pair
+        arr << 9
+        other[0] = 7
+      end
+      assert_equal [[1, 3], [1, 4], [2, 3], [2, 4]], seen
+    end
+  end
 end
