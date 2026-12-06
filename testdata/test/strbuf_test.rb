@@ -223,7 +223,11 @@ module StrbufTests
       a = +"yellow  moon"
       b = a
       b << "!"
-      assert_equal ["yelow mon!", "YELOW MON!", 10], [a.send(:squeeze!).to_s, a.public_send(:upcase!).to_s, a.send(:size)]
+      assert_nil a.send(:squeeze!, "z")
+      assert_equal 13, a.send(:size)
+      a.send(:squeeze!)
+      a.public_send(:upcase!)
+      assert_equal "YELOW MON!", a
     end
 
     def test_bang_methods_shared
