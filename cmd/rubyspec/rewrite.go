@@ -299,7 +299,7 @@ func (rw *rewriter) call(call *parser.CallNode) bool {
 		rw.prog.shared[literal(args[0])] = sharedSpec{body: rw.text(blk.Body), dir: filepath.Dir(rw.name)}
 		rw.edits = append(rw.edits, blankLoc(rw.src, call.Location))
 		return true
-	case (call.Name == "it_behaves_like" || call.Name == "it_should_behave_like") && len(args) >= 2: // mspec aliases the second
+	case (call.Name == "it_behaves_like" || call.Name == "it_should_behave_like") && len(args) >= 1: // mspec aliases the second, when given
 		rw.inline(call, args)
 		return true
 	case (call.Name == "before" || call.Name == "after") && blk != nil && call.Arguments != nil && !rw.hooks[call]:
@@ -423,7 +423,7 @@ func (rw *rewriter) inline(call *parser.CallNode, args []parser.Node) {
 		switch {
 		case sub[2] != "": // assigned: the spec's own
 			return m
-		case sub[1] == "method":
+		case sub[1] == "method" && len(args) > 1:
 			return rw.text(args[1])
 		case len(args) > 2:
 			return rw.text(args[2])
