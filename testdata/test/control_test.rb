@@ -4897,6 +4897,9 @@ module ControlTests
       assert_equal ["local-variable", nil, "constant", nil, "method", nil], [defined?(x), defined?(y), defined?(String), defined?(Nope), defined?(puts), defined?(nope_method)]
       assert_equal ["method", nil, "method", "method", "self", "nil", "true", "assignment", "expression"], [defined?(x.succ), defined?(x.nope), defined?("a".upcase), defined?(1 + 1), defined?(self), defined?(nil), defined?(true), defined?(z = 2), defined?(3)]
       assert_equal ["method", "method", nil, "method", nil, "method"], [defined?(control_helper), defined?(String.new), defined?(Nope.x), defined?(Integer.sqrt), defined?(Integer.nope), defined?(File.join)]
+      k = [Kernel, 1][0]
+      assert_equal ["method", "method", nil], [defined?([Kernel, 1][0].puts), defined?([Kernel, 1].size), defined?(Comparable.puts)]
+      assert_equal ["method", "method", "method", nil, nil], [defined?(Kernel.puts), defined?(k.puts), defined?(k.format), defined?(k.pp), defined?(Integer.puts)]
       r = defined?(x)
       assert_equal true, r.frozen?
       assert_equal ["global-variable", "global-variable", "global-variable", "global-variable", nil], [defined?($stdout), defined?($0), defined?($;), defined?($VERBOSE), defined?($control_never_set)]

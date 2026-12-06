@@ -199,8 +199,14 @@ func (f *fctx) definedCall(v *parser.CallNode) string {
 		f.useDefinedLocals(v.Receiver)
 	}
 	if cls := f.classRef(v.Receiver); cls != nil {
-		if v.Name == "new" && !cls.IsModule || cls.meta != nil && f.resolve(TClass{C: cls.meta}, v.Name) != nil {
+		if v.Name == "new" && !cls.IsModule {
 			return "method"
+		}
+		if cls.meta != nil {
+			mt := TClass{C: cls.meta}
+			if e := f.resolve(mt, v.Name); e != nil && (!e.M.Private || kernelModuleFunction(e.M, mt)) {
+				return "method"
+			}
 		}
 		return ""
 	}
@@ -208,15 +214,19 @@ func (f *fctx) definedCall(v *parser.CallNode) string {
 	if isAny(rt) {
 		f.errorf(v, "defined?(...%s) on an untyped receiver is not supported; use respond_to?", v.Name)
 	}
-	e := f.resolve(stripOpt(rt), v.Name)
+	rt = stripOpt(rt)
+	if _, ok := rt.(TTuple); ok { // a fixed-width Array literal answers as an Array
+		rt = TClass{C: f.c.classes["Array"]}
+	}
+	e := f.resolve(rt, v.Name)
 	if e == nil {
 		// MRI's in-place String methods are left out on purpose (decision 58) but defined? never calls them
-		if t, ok := stripOpt(rt).(TClass); ok && t.C.RubyName == "String" && stringMutators[v.Name] {
+		if t, ok := rt.(TClass); ok && t.C.RubyName == "String" && stringMutators[v.Name] {
 			return "method"
 		}
 		return ""
 	}
-	if e.M.Private {
+	if e.M.Private && !kernelModuleFunction(e.M, rt) {
 		return ""
 	}
 	return "method"
