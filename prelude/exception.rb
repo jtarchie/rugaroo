@@ -48,12 +48,16 @@ class Exception < Object
     message == other.message && backtrace == other.backtrace
   end
 
-  #: (?String?) -> self
+  #: (?untyped) -> self
   def exception(msg = nil)
-    return self if msg.nil?
+    return self if msg.nil? || equal?(msg)
 
     e = dup
-    e.__set_message(msg)
+    if msg.is_a?(String)
+      e.__set_message(msg)
+    else
+      e.__set_message(msg.to_s)
+    end
     e
   end
 

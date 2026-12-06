@@ -5431,6 +5431,14 @@ module ControlTests
       assert_equal [true, "r", "s"], [x.exception.equal?(x), x.message, x.exception("s").message]
     end
 
+    # Issue 230: Exception#exception(x) answers the receiver when x is the receiver, however x is typed (MRI's exc_exception).
+    def test_exception_self_argument
+      e = RuntimeError.new("x")
+      assert_equal [true, true], [e.exception(e).equal?(e), e.exception([e, 1][0]).equal?(e)]
+      y = e.exception(5)
+      assert_equal [false, "5", "x"], [y.equal?(e), y.message, e.message]
+    end
+
     def test_raise_constant_alias
       assert_raises(KeyError) { raise ControlRaiseAlias }
     end
