@@ -24,22 +24,27 @@ type ivarRead struct {
 	slot reflect.Value
 	name string
 	loc  parser.Location
+
+	inDefined bool // read inside a larger defined?: undefined, not nil, when nothing writes it
 }
 
 type mainIvars struct {
-	dry     bool            // the first pass: only note the writes
-	top     map[string]bool // written by a top-level statement (depth 0): only these become locals
-	any     map[string]bool // written anywhere main is self
-	written []string
-	reads   []ivarRead // each nil when nothing writes its ivar: main's unset ivar is nil
+	inDefined int
+	dry       bool            // the first pass: only note the writes
+	top       map[string]bool // written by a top-level statement (depth 0): only these become locals
+	any       map[string]bool // written anywhere main is self
+	written   []string
+	reads     []ivarRead // each nil when nothing writes its ivar: main's unset ivar is nil
 }
 
 // lowerMainIvars makes an `@x` whose self is main a program local named `@x`, typed by its writes as a local is (decision 362).
-func lowerMainIvars(root parser.Node) {
+// The nils it puts for a read inside a larger defined? are returned: that read is undefined (decision 362).
+func lowerMainIvars(root parser.Node) map[*parser.NilNode]bool {
 	prog, ok := root.(*parser.ProgramNode)
 	if !ok {
-		return
+		return nil
 	}
+	unset := map[*parser.NilNode]bool{}
 	// a write inside a block only would be a local of that block, unseen by a read elsewhere: those stay ivars
 	m := &mainIvars{dry: true, top: map[string]bool{}, any: map[string]bool{}}
 	m.walk(reflect.ValueOf(prog), 0)
@@ -47,7 +52,11 @@ func lowerMainIvars(root parser.Node) {
 	m.walk(reflect.ValueOf(prog), 0)
 	for _, r := range m.reads {
 		if !m.any[r.name] {
-			r.slot.Set(reflect.ValueOf(parser.Node(&parser.NilNode{Location: r.loc})))
+			nn := &parser.NilNode{Location: r.loc}
+			r.slot.Set(reflect.ValueOf(parser.Node(nn)))
+			if r.inDefined {
+				unset[nn] = true
+			}
 		}
 	}
 	for _, n := range m.written {
@@ -55,6 +64,7 @@ func lowerMainIvars(root parser.Node) {
 			prog.Locals = append(prog.Locals, n)
 		}
 	}
+	return unset
 }
 
 func (m *mainIvars) write(name string) string {
@@ -114,7 +124,7 @@ func (m *mainIvars) visit(slot reflect.Value, depth uint32) {
 	if l := m.lower(n, depth); l != nil {
 		slot.Set(reflect.ValueOf(l))
 		if r, ok := l.(*parser.LocalVariableReadNode); ok {
-			m.reads = append(m.reads, ivarRead{slot: slot, name: r.Name, loc: r.Location})
+			m.reads = append(m.reads, ivarRead{slot: slot, name: r.Name, loc: r.Location, inDefined: m.inDefined > 0})
 		}
 		n = l
 	}
@@ -129,6 +139,10 @@ func (m *mainIvars) visit(slot reflect.Value, depth uint32) {
 		}
 	case *parser.BlockNode, *parser.LambdaNode:
 		depth++
+	}
+	if _, ok := n.(*parser.DefinedNode); ok && !m.dry {
+		m.inDefined++
+		defer func() { m.inDefined-- }()
 	}
 	m.walk(reflect.ValueOf(n), depth)
 }

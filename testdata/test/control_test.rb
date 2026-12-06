@@ -6045,7 +6045,14 @@ module ControlTests
       assert_equal [1, nil, 3], [a, b, c]
       assert_equal "assignment", defined?(a += 1)
       assert_nil defined?([ControlNoSuchConst, Array])
+      assert_nil defined?(control_helper(ControlNoSuchConst))
+      assert_nil defined?([*ControlNoSuchConst])
+      assert_nil defined?({ k: ControlNoSuchConst })
       assert_equal "expression", defined?([1, Array])
+      # another object's @x as an argument is not known at compile time: it counts as defined, not a compile error
+      @ctrl_def_iv = 1
+      assert_equal "method", defined?(format("%d", @ctrl_def_iv))
+      assert_equal "expression", defined?({ k: @ctrl_def_iv })
     end
   end
 end

@@ -22,15 +22,16 @@ type File struct {
 	// lastLinePrints are the bare `print` calls of frames that keep $_ (decision 446): Kernel#print's prints $_, a
 	// program's own `print` is called as written (lastLinePrint)
 	lastLinePrints map[*parser.CallNode]bool
-	valueGen       bool    // a Struct/Data's generated members (valueClassSource), which may mark @dynamic
-	goBody         bool    // generated with a %x{} Go body, as a prelude method's (an extern's typed twin, decision 442)
-	pinLine        int     // every position reports this line: generated source, whose errors belong to its declaration
-	path           string  // a user file's real path on disk, which require_relative resolves against
-	data           *string // the text after `__END__`, which DATA reads
-	rxCompile      string  // its own `# regexp_compile: mode` line, which governs when the Regexp literals written in it compile (decision 471)
-	overflow       string  // its own `# int_overflow: mode` line, which governs the Integer arithmetic written in it (decision 381)
-	nilCheck       string  // its own `# nil_check: mode` line, else its require_relative-ing file's; governs the T? uses written in it (decisions 393, 404)
-	unionCheck     string  // its own `# union_check: mode` line, else its require_relative-ing file's; governs the union calls written in it (decision 542)
+	unsetMainIvars map[*parser.NilNode]bool // nils lowerMainIvars put for an unwritten main ivar inside defined? (decision 362)
+	valueGen       bool                     // a Struct/Data's generated members (valueClassSource), which may mark @dynamic
+	goBody         bool                     // generated with a %x{} Go body, as a prelude method's (an extern's typed twin, decision 442)
+	pinLine        int                      // every position reports this line: generated source, whose errors belong to its declaration
+	path           string                   // a user file's real path on disk, which require_relative resolves against
+	data           *string                  // the text after `__END__`, which DATA reads
+	rxCompile      string                   // its own `# regexp_compile: mode` line, which governs when the Regexp literals written in it compile (decision 471)
+	overflow       string                   // its own `# int_overflow: mode` line, which governs the Integer arithmetic written in it (decision 381)
+	nilCheck       string                   // its own `# nil_check: mode` line, else its require_relative-ing file's; governs the T? uses written in it (decisions 393, 404)
+	unionCheck     string                   // its own `# union_check: mode` line, else its require_relative-ing file's; governs the union calls written in it (decision 542)
 
 	// standalone annotation comments by the line they precede (first code line after)
 	leading map[int][]comment
@@ -118,7 +119,7 @@ func parseFile(ctx context.Context, p *parser.Parser, name string, src []byte, o
 	if origin != originPrelude {
 		lowerSingletonDefs(f.Root)
 		lowerBlockParamWrites(f.Root)
-		lowerMainIvars(f.Root)
+		f.unsetMainIvars = lowerMainIvars(f.Root)
 		f.lastLinePrints = lowerLastLine(f.Root)
 		lowerProcParams(f.Root)
 	}

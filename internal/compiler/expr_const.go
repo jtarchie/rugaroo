@@ -47,8 +47,6 @@ func (f *fctx) definedKind(v parser.Node) string {
 		return ""
 	case *parser.SelfNode:
 		return "self"
-	case *parser.NilNode:
-		return "nil"
 	case *parser.TrueNode:
 		return "true"
 	case *parser.FalseNode:
@@ -89,7 +87,7 @@ func (f *fctx) definedKind(v parser.Node) string {
 }
 
 // definedOther is defined? of the forms MRI answers without running them (decision 367): an assignment, and an Array
-// literal, nil when an element is not defined.
+// literal, nil when an element is not defined (a Hash literal's keys and values too), and a nil lowerMainIvars put for an unset main ivar.
 func (f *fctx) definedOther(v parser.Node) string {
 	switch v := v.(type) {
 	case *parser.GlobalVariableWriteNode, *parser.ClassVariableWriteNode, *parser.GlobalVariableOperatorWriteNode,
@@ -98,14 +96,55 @@ func (f *fctx) definedOther(v parser.Node) string {
 		*parser.ConstantOperatorWriteNode, *parser.ConstantOrWriteNode, *parser.IndexOperatorWriteNode,
 		*parser.CallOperatorWriteNode, *parser.CallOrWriteNode, *parser.IndexOrWriteNode:
 		return "assignment"
+	case *parser.NilNode:
+		if f.f.unsetMainIvars[v] { // an unwritten main ivar inside a larger defined? (decision 362)
+			return ""
+		}
+		return "nil"
 	case *parser.ArrayNode:
 		for _, e := range v.Elements {
 			if f.definedKind(e) == "" {
 				return ""
 			}
 		}
+	case *parser.SplatNode:
+		if v.Expression != nil && !f.definedPart(v.Expression) {
+			return ""
+		}
+	case *parser.HashNode:
+		return f.definedAssocs(v.Elements)
+	case *parser.KeywordHashNode:
+		return f.definedAssocs(v.Elements)
 	}
 	return "expression"
+}
+
+// definedAssocs is "expression", or "" when a key or value (or a ** operand) is not defined.
+func (f *fctx) definedAssocs(elems []parser.Node) string {
+	for _, e := range elems {
+		var parts []parser.Node
+		switch e := e.(type) {
+		case *parser.AssocNode:
+			parts = []parser.Node{e.Key, e.Value}
+		case *parser.AssocSplatNode:
+			parts = []parser.Node{e.Value}
+		}
+		for _, p := range parts {
+			if p != nil && !f.definedPart(p) {
+				return ""
+			}
+		}
+	}
+	return "expression"
+}
+
+// definedPart reports whether a call's argument, a splat's operand or a Hash literal's key or value is defined, for
+// the enclosing defined? to be nil when it is not. A part whose answer is not known at compile time (another object's
+// `@x`, a call on an untyped receiver) counts as defined, as before these were checked, rather than a compile error.
+func (f *fctx) definedPart(n parser.Node) bool {
+	var kind string
+	err := catchCompileError(func() { kind = f.definedKind(n) })
+	return err != nil || kind != ""
 }
 
 // mriGlobals is MRI 4.0's startup `global_variables` minus $& $` $' $+ (Prism's back references).
@@ -114,6 +153,16 @@ var mriGlobals = strings.Fields(`$! $" $$ $* $, $-0 $-F $-I $-W $-a $-d $-i $-l 
 
 // definedCall is `defined?(recv.name)`: "method" when the receiver's static type has a public name (any visibility without a receiver).
 func (f *fctx) definedCall(v *parser.CallNode) string {
+	if v.Arguments != nil {
+		for _, a := range v.Arguments.Arguments {
+			if !f.definedPart(a) {
+				return ""
+			}
+		}
+	}
+	if b, ok := v.Block.(*parser.BlockArgumentNode); ok && b.Expression != nil && !f.definedPart(b.Expression) {
+		return ""
+	}
 	if v.Receiver == nil {
 		switch {
 		case f.c.topDefs[v.Name] != nil, f.resolve(f.selfType, v.Name) != nil:
