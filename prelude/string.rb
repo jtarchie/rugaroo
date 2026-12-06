@@ -384,9 +384,9 @@ class String < Object
   #: () -> Enumerator[String]
   def __each_char_enum = %x{ return rbEnumOf(self.EachChar(), any(self), "each_char", rbSizeOf(Integer(rbStrLen(string(self)))), nil) }
 
-  #: () { (String) -> void } -> void
-  def each_line
-    lines.each { |l| yield l }
+  #: (?String?, ?chomp: bool) { (String) -> void } -> void
+  def each_line(sep = $/, chomp: false)
+    lines(sep, chomp: chomp).each { |l| yield l }
   end
 
   #: () -> Array[String]
@@ -419,7 +419,7 @@ class String < Object
   }
 
   #: () -> Enumerator[String]
-  def __each_line_enum = %x{ return rbEnumOf(Array_Each(self.Lines(false)), any(self), "each_line", nil, nil) }
+  def __each_line_enum = %x{ return rbEnumOf(Array_Each(self.__LinesNl(false)), any(self), "each_line", nil, nil) }
 
   #: () { (String) -> void } -> void
   def each_char = %x{
@@ -432,9 +432,29 @@ class String < Object
     }
   }
 
+  # lines(sep): pieces ending in sep ("" is paragraph mode, nil the whole String); chomp drops each one's sep.
+  #: (String?, bool) -> Array[String]
+  def __lines_sep(sep, chomp) = %x{
+    out := &Array[String]{}
+    if sep == nil {
+      if self != "" {
+        out.s = append(out.s, rbNewStr(self, self))
+      }
+      return out
+    }
+    for _, l := range rbStrLines(string(self), string(*sep), bool(chomp)) {
+      out.s = append(out.s, rbNewStr(self, String(l)))
+    }
+    return out
+  }
+
+  # Split after each sep, $/ by default (see __lines_sep for the others).
+  #: (?String?, ?chomp: bool) -> Array[String]
+  def lines(sep = $/, chomp: false) = sep == "\n" ? __lines_nl(chomp) : __lines_sep(sep, chomp)
+
   # chomp: drops each line's "\n" (or "\r\n"); a last line with no "\n" keeps a lone "\r", as MRI.
-  #: (?chomp: bool) -> Array[String]
-  def lines(chomp: false) = %x{
+  #: (bool) -> Array[String]
+  def __lines_nl(chomp) = %x{
     ls := strings.SplitAfter(string(self), "\\n")
     out := &Array[String]{s: make([]String, 0, len(ls))}
     for _, l := range ls {

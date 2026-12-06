@@ -1393,3 +1393,53 @@ func rbASCIICase(s string, mode int) string {
 		return r
 	}, s)
 }
+
+// rbStrLines is String#lines(sep, chomp:): pieces ending in sep (the last may not), sep dropped under chomp ("\n"'s
+// chomp also drops a "\r" before it); "" is paragraph mode, pieces ending in two or more newlines of which one pair is
+// kept, as MRI's.
+func rbStrLines(s, sep string, chomp bool) []string {
+	var out []string
+	if sep == "" { // paragraph mode
+		for len(s) > 0 {
+			i, n := rbParagraphEnd(s)
+			if i < 0 {
+				return append(out, s)
+			}
+			piece := s[:i+n]
+			if chomp {
+				piece = s[:i]
+			}
+			out = append(out, piece)
+			s = strings.TrimLeft(s[i+n:], "\n")
+		}
+		return out
+	}
+	for len(s) > 0 {
+		i := strings.Index(s, sep)
+		if i < 0 {
+			return append(out, s)
+		}
+		piece := s[:i+len(sep)]
+		if chomp {
+			piece = s[:i]
+			if sep == "\n" {
+				piece = strings.TrimSuffix(piece, "\r")
+			}
+		}
+		out = append(out, piece)
+		s = s[i+len(sep):]
+	}
+	return out
+}
+
+// rbParagraphEnd finds a paragraph's end: "\n\n" or "\r\n\r\n", its index and length.
+func rbParagraphEnd(s string) (int, int) {
+	i, j := strings.Index(s, "\n\n"), strings.Index(s, "\r\n\r\n")
+	if j >= 0 && (i < 0 || j < i) {
+		return j, 4
+	}
+	if i < 0 {
+		return -1, 0
+	}
+	return i, 2
+}

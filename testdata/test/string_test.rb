@@ -590,6 +590,15 @@ continued"
       assert_equal ["a\n"], "a\n".lines(chomp: false)
     end
 
+    def test_lines_separator
+      assert_equal [["ax", "bx", "x", "c"], ["a", "b", "", "c"]], ["axbxxc".lines("x"), "axbxxc".lines("x", chomp: true)]
+      assert_equal [["a\n\n", "b\nc\n\n"], ["a", "b\nc"]], ["a\n\n\nb\nc\n\n".lines(""), "a\n\n\nb\nc\n\n".lines("", chomp: true)]
+      assert_equal [["ab\n"], []], ["ab\n".lines(nil), "".lines("x")]
+      got = [] #: Array[String]
+      "a b c".each_line(" ") { |l| got << l }
+      assert_equal ["a ", "b ", "c"], got
+    end
+
     # split with no separator (or nil) splits on runs of ASCII whitespace.
     def test_split_with_no_separator_or
       assert_equal ["one", "two", "three"], "one two  three".split
