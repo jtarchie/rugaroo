@@ -55,19 +55,19 @@ ruby/spec numbers come from a dated `go run ./cmd/rubyspec` run (see
 
 ## Core classes — stable
 
-ruby/spec numbers: `go run ./cmd/rubyspec core` on 2026-12-06 (commit 87bf3f6b, MRI 4.0.10, `--int-overflow=promote`: [decision 572](decisions/572.md)). "Of those run" leaves out examples skipped because they use something rugaroo leaves out by design (Bignum by default, String mutation, `eval`, ...); the skipped column counts those.
+ruby/spec numbers: `go run ./cmd/rubyspec core` on 2026-12-06 (commit 6cb8216f, MRI 4.0.10, `--int-overflow=promote`: [decision 572](decisions/572.md)). "Of those run" leaves out examples skipped because they use something rugaroo leaves out by design (Bignum by default, String mutation, `eval`, ...); the skipped column counts those.
 
 | Class | Tier | ruby/spec pass (of those run) | Skipped | Notes |
 |---|---|---:|---:|---|
-| `Array` | stable | 726 of 826 (88%) | 389 |  |
-| `Array#pack`, `String#unpack` | stable | 2,742 of 3,011 (91%) | 166 | No C pointers (`P`, `p`); Bignum directives need `promote`. |
-| `Hash` | stable | 320 of 365 (88%) | 197 | Insertion-ordered; `Hash#[]` is typed `V?`. |
-| `String` | stable | 1,076 of 1,408 (76%) | 955 | Immutable ([decision 58](decisions/058.md)), except appending: `<<`/`concat` on an unaliased local ([decision 382](decisions/382.md)), and on a String something else holds as a shared mutable buffer ([decision 543](decisions/543.md)); and `setbyte` on an unaliased local, or on an ivar in `initialize` ([decision 395](decisions/395.md)). |
+| `Array` | stable | 727 of 828 (88%) | 387 |  |
+| `Array#pack`, `String#unpack` | stable | 2,966 of 3,011 (99%) | 166 | No C pointers (`P`, `p`); Bignum directives need `promote`. |
+| `Hash` | stable | 314 of 366 (86%) | 196 | Insertion-ordered; `Hash#[]` is typed `V?`. |
+| `String` | stable | 1,333 of 1,685 (79%) | 678 | Immutable ([decision 58](decisions/058.md)), except appending: `<<`/`concat` on an unaliased local ([decision 382](decisions/382.md)), and on a String something else holds as a shared mutable buffer ([decision 543](decisions/543.md)); and `setbyte` on an unaliased local, or on an ivar in `initialize` ([decision 395](decisions/395.md)). |
 | `Symbol` | stable | 90 of 111 (81%) | 67 |  |
-| `Integer` | stable | 283 of 423 (67%) | 175 | 64-bit; operators call an object's `coerce`; see below. |
-| `Float` | stable | 168 of 194 (87%) | 67 |  |
-| `Rational`, `Complex` | stable | 161 of 215 (75%) | 111 | Mixed arithmetic coerces as MRI. |
-| `Numeric` | stable | 34 of 68 (50%) | 247 |  |
+| `Integer` | stable | 342 of 425 (80%) | 173 | 64-bit; operators call an object's `coerce`; see below. |
+| `Float` | stable | 171 of 194 (88%) | 67 |  |
+| `Rational`, `Complex` | stable | 160 of 215 (74%) | 111 | Mixed arithmetic coerces as MRI. |
+| `Numeric` | stable | 35 of 68 (51%) | 247 |  |
 | `Range` | stable | 326 of 358 (91%) | 248 |  |
 | `Set` | stable | 87 of 105 (83%) | 71 | Core, as in MRI 4.0. |
 | `Struct`, `Data` | stable | 119 of 147 (81%) | 111 |  |
@@ -76,21 +76,21 @@ ruby/spec numbers: `go run ./cmd/rubyspec core` on 2026-12-06 (commit 87bf3f6b, 
 | `Comparable` | stable | 0 of 46 (0%) | 8 | ruby/spec's fixture class doesn't compile, so every example errors; covered by rugaroo's own tests. |
 | `Regexp`, `MatchData` | stable | 267 of 357 (75%) | 83 | Ruby syntax translated to Go's regexp engines. |
 | `Time` | stable | 403 of 496 (81%) | 156 |  |
-| `Random` | stable | 54 of 59 (92%) | 28 | The same sequence as MRI for a given seed. |
+| `Random` | stable | 53 of 59 (90%) | 28 | The same sequence as MRI for a given seed. |
 | `Math` | stable | 116 of 117 (99%) | 126 |  |
-| `File`, `Dir`, `FileTest` | stable | 723 of 829 (87%) | 401 |  |
+| `File`, `Dir`, `FileTest` | stable | 724 of 830 (87%) | 400 |  |
 | `File::Stat` | stable | 38 of 103 (37%) | 32 | Partial. |
-| `IO`, `ARGF`, `$stdin` | stable | 474 of 727 (65%) | 871 | `IO.popen`, `system` and backticks run real processes. |
+| `IO`, `ARGF`, `$stdin` | stable | 599 of 828 (72%) | 770 | `IO.popen`, `system` and backticks run real processes. |
 | `ENV` | stable | 75 of 87 (86%) | 106 |  |
-| `Kernel` | stable | 783 of 1,174 (67%) | 722 | No `eval`, `binding` or `load`. |
-| `Exception` and its subclasses | stable | 94 of 157 (60%) | 99 |  |
+| `Kernel` | stable | 836 of 1,174 (71%) | 722 | No `eval`, `binding` or `load`. |
+| `Exception` and its subclasses | stable | 93 of 157 (59%) | 99 |  |
 | `Proc`, `Method`, `UnboundMethod` | stable | 108 of 252 (43%) | 146 |  |
-| `Module`, `Class` | stable | 224 of 366 (61%) | 738 | No computed `define_method` or runtime reopening in user code. |
-| `BasicObject`, `Object`, `nil`, `true`, `false` | stable | 83 of 152 (55%) | 85 |  |
+| `Module`, `Class` | stable | 225 of 372 (60%) | 732 | No computed `define_method` or runtime reopening in user code. |
+| `BasicObject`, `Object`, `nil`, `true`, `false` | stable | 83 of 149 (56%) | 88 |  |
 | `Thread`, `Queue`, `SizedQueue`, `Mutex`, `ThreadGroup` | stable | 174 of 270 (64%) | 289 | Goroutines and channels; `SizedQueue` is a Go channel (decision 403). |
 | `Fiber` | stable | 25 of 68 (37%) | 121 |  |
 | `Signal`, `Process` | stable | 44 of 121 (36%) | 269 | `trap`, `Process.kill`, `spawn`, `wait`. |
-| `Marshal` | stable | 55 of 257 (21%) | 95 | Round-trips its own bytes, not MRI's, so specs that compare bytes fail; `load` also reads an MRI stream of core values (a gem's data file). |
+| `Marshal` | stable | 53 of 257 (21%) | 95 | Round-trips its own bytes, not MRI's, so specs that compare bytes fail; `load` also reads an MRI stream of core values (a gem's data file). |
 | `Encoding` | stable | 73 of 151 (48%) | 19 | 60 encodings ([list](#encodings)), no per-String tag ([decisions 136](decisions/136.md), [439](decisions/439.md)). |
 | `Warning`, `GC`, `ObjectSpace` | stable | 15 of 28 (54%) | 95 | The parts a program can observe; no heap walking. |
 | `Encoding::Converter` | stable | 63 of 80 (79%) | 63 | On `String#encode`'s tables: `convert`, `finish`, `primitive_convert` (its offset/size limits aside), `last_error`, `convpath`, ... ([decisions 452](decisions/452.md), [455](decisions/455.md)). |
