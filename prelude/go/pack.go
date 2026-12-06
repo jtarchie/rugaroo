@@ -581,9 +581,9 @@ func rbUnpackWrap(s, format string, wrap bool, offset Integer) *Array[any] {
 	}
 	out := &Array[any]{}
 	pos := int(offset)
-	big := func(u uint64) Integer {
+	big := func(u uint64) any {
 		if u > math.MaxInt64 && !wrap {
-			panic(NewRangeError(Ref(String(strconv.FormatUint(u, 10) + " overflows Integer (64-bit; no Bignum)"))))
+			return rbUnpackBigU(u)
 		}
 		return Integer(u) //nolint:gosec // wraps only when asked
 	}
@@ -950,4 +950,10 @@ func rbPackBER(b []byte, v *big.Int) []byte {
 		b = append(b, grp[k])
 	}
 	return b
+}
+
+// rbUnpackBigU is an unpacked unsigned value past 2**63: RangeError, or under --int-overflow=promote a Bignum (the
+// compiler rewrites this body, as it does rbIntWrap; decision 372).
+func rbUnpackBigU(u uint64) any {
+	panic(NewRangeError(Ref(String(strconv.FormatUint(u, 10) + " overflows Integer (64-bit; no Bignum)"))))
 }

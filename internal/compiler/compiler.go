@@ -1206,8 +1206,14 @@ func (c *Compiler) loadIntOverflow(ctx context.Context) {
 	c.promote = c.env.IntOverflow == "promote" || slices.ContainsFunc(slices.Collect(maps.Values(c.parsed)), func(uf *File) bool { return uf.overflow == "promote" })
 	if c.promote {
 		c.loadPrelude(ctx, preludeLibs["__bignum"])
+		for i := range c.verbatim { // unpack's unsigned 64-bit values past 2**63 are Bignums, as MRI's
+			c.verbatim[i].code = strings.Replace(c.verbatim[i].code, rbUnpackBigRaise, "return rbBigOf(new(big.Int).SetUint64(u))", 1)
+		}
 	}
 }
+
+// rbUnpackBigRaise is rbUnpackBigU's body outside promote (prelude/go/pack.go).
+const rbUnpackBigRaise = `panic(NewRangeError(Ref(String(strconv.FormatUint(u, 10) + " overflows Integer (64-bit; no Bignum)"))))`
 
 // checkOverflowMode rejects a mode other than raise, wrap or promote ("" is raise).
 func checkOverflowMode(where, mode string) string {
