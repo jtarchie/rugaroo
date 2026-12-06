@@ -209,6 +209,17 @@ it with any constant name (`implicitNames`), and it `const_set`s that name, so e
 it needs a gem patch or guard narrowing (its `=~ VERSION_CONST_REGEXP` test) in the walk, and then the next root
 shows. Until then the tables, and this 15%, stay.
 
+Probing past it (2026-12-05, a scratch copy of the gems, not committed) shows the roots are a cycle, not a chain.
+Removing the `const_set` moved the first reason to rubocop-ast's `instance_method(n).bind_call(self, *args)`
+(`node_pattern.rb:105`); replacing that with `send` moved it to `preceding_following_alignment.rb`'s `&predicate`;
+replacing that `method(:aligned_token?)` with a lambda changed nothing. Every probe stayed at 127,595 functions,
+both tables. The reason printed is only the first one found: about eight computed sends whose arguments reach
+every def (`method_definer.rb:46`'s `send method_name, *args`, `commissioner.rb` callbacks, `force.rb`,
+`variable_table.rb` hooks, `formatter_set.rb`, regexp_parser `Syntax::Base#method_missing`'s
+`self.class.send(name, *args)`) make every parameter Top, which makes each other's names Top. One of them,
+`method_missing` forwarding to a class object, is Top by decision 558's soundness rule. Breaking the cycle needs all
+of them bounded at once, for at most the 15% above. Not pursued.
+
 ## Recommendation
 
 **Keep elimination at the Go level, and do not move it into the type graph.**
