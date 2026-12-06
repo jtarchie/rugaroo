@@ -54,6 +54,24 @@ module OpensslTests
   end
 
   class DigestTest < Minitest::Test
+    def test_digest_objects
+      d = OpenSSL::Digest.new("sha1", "abc")
+      assert_equal ["a9993e364706816aba3e25717850c26c9cd0d89d", "SHA1", 20, 64], [d.hexdigest, d.name, d.digest_length, d.block_length]
+      assert_equal 128, OpenSSL::Digest::SHA512.new("x").block_length
+      assert_equal OpenSSL::Digest::SHA256.new.hexdigest, OpenSSL::Digest.new(OpenSSL::Digest::SHA256.new("q")).hexdigest
+      assert_equal OpenSSL::Digest.new("sha384", "z").base64digest, OpenSSL::Digest.base64digest("SHA384", "z")
+      d.reset
+      d << "a"
+      assert_equal OpenSSL::Digest.digest("sha1", "abc").unpack1("H*"), d.update("bc").digest.unpack1("H*")
+      err = begin
+        OpenSSL::Digest.new("wd40")
+        nil
+      rescue OpenSSL::Digest::DigestError => e
+        e.message.include?("wd40")
+      end
+      assert_equal true, err
+    end
+
     def test_hmac
       assert_equal "2d93cbc1be167bcb1637a4a23cbff01a7878f0c50ee833954ea5221bb1b8c628", OpenSSL::HMAC.hexdigest("SHA256", "key", "msg")
       assert_equal "102900b72b7bf1031eec76b4804b66052376896b", OpenSSL::HMAC.hexdigest("SHA1", "key", "msg")
