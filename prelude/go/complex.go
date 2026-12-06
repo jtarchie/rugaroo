@@ -294,15 +294,19 @@ func rbComplexMake(re, im any) *Complex {
 
 // rbComplexRect is Complex.rectangular: a Complex part is allowed only when its imaginary part is zero.
 func rbComplexRect(re, im any) *Complex {
-	part := func(a any) any {
-		a = rbUnbox(a)
-		if c, ok := a.(*Complex); ok {
-			if !rbNumZero(c.im) {
-				panic(NewTypeError(Ref(String("not a real"))))
-			}
-			return c.re
+	return &Complex{rbComplexRealArg(re), rbComplexRealArg(im)}
+}
+
+// rbComplexRealArg is MRI's nucomp_real_check: a real, or a Complex whose imaginary part is zero (as its real part).
+func rbComplexRealArg(a any) any {
+	a = rbUnbox(a)
+	switch v := a.(type) {
+	case Integer, Float, *Rational:
+		return a
+	case *Complex:
+		if rbNumZero(v.im) {
+			return v.re
 		}
-		return rbNumArg(a)
 	}
-	return &Complex{part(re), part(im)}
+	panic(NewTypeError(Ref(String("not a real"))))
 }
