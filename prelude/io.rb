@@ -287,9 +287,37 @@ class IO < Object
   #: (untyped, ?String, ?Hash[Symbol, untyped]) -> IO
   def self.__popen_enum(cmd, mode = "r", opts = {}) = %x{ return rbPopen(cmd, string(mode), opts) }
 
-  # Path to path, as MRI's with two filenames; the count of bytes copied.
-  #: (String, String) -> Integer
-  def self.copy_stream(src, dst) = File.write(dst, File.read(src))
+  # src and dst are each a path or an open File/IO; copy_length bytes at most (nil: to the end), from src_offset when
+  # given (an open src's position is then left alone, as MRI's pread); the count of bytes copied.
+  #: (String | File | IO, String | File | IO, ?Integer?, ?Integer?) -> Integer
+  def self.copy_stream(src, dst, copy_length = nil, src_offset = nil)
+    data = case src
+           when String
+             all = File.binread(src)
+             all.byteslice(src_offset || 0, copy_length || all.bytesize) || ""
+           when File
+             if src_offset
+               pos = src.pos
+               src.seek(src_offset)
+               got = src.read(copy_length) || ""
+               src.seek(pos)
+               got
+             else
+               src.read(copy_length) || ""
+             end
+           else
+             raise ArgumentError, "cannot specify src_offset for non-IO" if src_offset
+
+             src.read(copy_length) || ""
+           end
+    case dst
+    when String
+      File.binwrite(dst, data)
+    else
+      dst.write(data)
+    end
+    data.bytesize
+  end
 
   #: () -> Array[String]
   def self.__argv = %x{

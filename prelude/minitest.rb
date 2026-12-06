@@ -226,7 +226,14 @@ module Minitest
 
     attr_accessor :failures #: Array[Minitest::Assertion]
 
-    attr_accessor :time #: Float
+    # port: the elapsed time lives in @minitest_time, not minitest's @time: a test class's own @time (ruby/spec's Time#strftime sets one to a Time) would clash with this Float slot, where MRI just overwrites it.
+    #: () -> Float
+    def time = @minitest_time
+
+    #: (Float) -> Float
+    def time=(t)
+      @minitest_time = t
+    end
 
     #: () { () -> void } -> void
     def time_it
@@ -318,7 +325,7 @@ module Minitest
       @NAME = name
       @failures = [] #: Array[Minitest::Assertion]
       @assertions = 0
-      @time = 0.0
+      @minitest_time = 0.0
     end
 
     # port: Reportable's methods, here because a module can't see its includers' attribute types.

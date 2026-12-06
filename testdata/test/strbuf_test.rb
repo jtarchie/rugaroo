@@ -218,6 +218,27 @@ module StrbufTests
       assert_equal "new", t
     end
 
+    # decision 573: a bang edit replaces the contents every alias sees; nil when nothing changed
+    def test_bang_methods_shared
+      s = +"Hello"
+      t = s
+      assert_same s, s.upcase!
+      assert_nil s.upcase!
+      assert_equal "HELLO", t
+      assert_equal ["HEL", nil], [s.chomp!("LO"), s.chomp!]
+      assert_equal "HEL", t
+      assert_same s, s.reverse!
+      assert_equal "LEH", t
+      s.succ!
+      assert_equal "LEI", t
+      w = +"hello world"
+      v = w
+      assert_equal ["hell0 w0rld", nil], [w.gsub!("o", "0"), w.sub!("z", "y")]
+      assert_equal "hell0 w0rld", v
+      f = "ABC".freeze
+      assert_raises(FrozenError) { f.upcase! }
+    end
+
     def test_lambda_capture
       s = +"a"
       add = -> { s << "b" }

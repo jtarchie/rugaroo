@@ -55,6 +55,9 @@ func main() {
 	flag.StringVar(&opts.gems, "gems", ".", "directory whose Gemfile (else its installed gems) answers the specs' requires of gems (library/matrix needs matrix in it)")
 	printRoot := flag.Bool("print-root", false, "print the pinned checkout (fetching it if absent) and exit; scripts/rubyspec-coverage uses it")
 	flag.Parse()
+	if os.Getenv("RUGAROO_INT_OVERFLOW") == "" { // ruby/spec's bignum_value needs a Bignum: measure in the promote lane (decision 572)
+		_ = os.Setenv("RUGAROO_INT_OVERFLOW", "promote")
+	}
 	err := opts.validate()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -621,7 +624,7 @@ type source struct {
 func load(ctx context.Context, p *parser.Parser, root string, specs []string, gems string) (*program, error) {
 	prog := &program{p: p, root: root, gems: gems, byName: map[string]*source{}, shared: map[string]sharedSpec{}}
 	text := mspec
-	if os.Getenv("RUGAROO_INT_OVERFLOW") == "promote" { // a Bignum exists (decision 372), so mspec's helper does too
+	if os.Getenv("RUGAROO_INT_OVERFLOW") == "promote" { // a Bignum exists (decisions 372, 572), so mspec's helper does too
 		text += "\ndef bignum_value(plus = 0) = 0x8000_0000_0000_0000 + plus\n"
 	}
 	prog.add(&source{name: "mspec.rb", text: text})

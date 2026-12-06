@@ -635,10 +635,19 @@ func (f *fctx) assignTarget(target parser.Node, v expr) {
 	case *parser.CallTargetNode:
 		f.assignCall(t, t.Receiver, t.Name, nil, v)
 	case *parser.GlobalVariableTargetNode:
-		if t.Name != "$VERBOSE" {
-			f.errorf(target, "global variable %s cannot be assigned in a multiple assignment", t.Name)
+		name := t.Name
+		if short, ok := englishGlobals[name]; ok {
+			name = short
 		}
-		f.emit("rbVerbose = %s", f.coerce(t, v, TOpt{Elem: f.cls("Boolean")}))
+		if g, typ := map[string]string{"$VERBOSE": "rbVerbose", "$/": "rbRS", "$;": "rbFS", "$,": "rbOFS", "$\\": "rbORS"}[name], map[string]string{"$VERBOSE": "Boolean", "$/": "String", "$;": "String", "$,": "String", "$\\": "String"}[name]; g != "" { // `@sep, $/ = $/, " "`: as genGlobalWrite
+			f.emit("%s = %s", g, f.coerce(t, v, TOpt{Elem: f.cls(typ)}))
+			return
+		}
+		if k := f.c.globals[name]; k != nil {
+			f.emit("%s = %s", k.GoName, f.coerce(t, v, f.c.constType(k)))
+			return
+		}
+		f.errorf(target, "global variable %s cannot be assigned in a multiple assignment", t.Name)
 	default:
 		f.errorf(target, "unsupported assignment target %s", nodeType(target))
 	}

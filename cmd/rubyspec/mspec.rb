@@ -255,7 +255,7 @@ module Kernel
   def should_not = SpecExpectation.new(self, false)
 end
 
-# No bignum_value: there is no Bignum (decision 35), so a spec using it is a compile error, which the runner reports as unsupported; under RUGAROO_INT_OVERFLOW=promote the runner appends one (decision 372).
+# No bignum_value here: the default lane has no Bignum (decision 35). The runner measures in the promote lane unless RUGAROO_INT_OVERFLOW says otherwise, and appends one there (decisions 372, 572).
 
 TOLERANCE = 0.00003 #: Float
 

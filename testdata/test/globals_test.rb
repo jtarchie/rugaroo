@@ -85,6 +85,14 @@ module GlobalsTests
       $; = nil
     end
 
+    def test_separators_in_multiple_assignment
+      saved_rs, $/ = $/, "cd"
+      saved_fs, $; = $;, ","
+      assert_equal(["ab", ["x", "y z"]], ["abcd".chomp, "x,y z".split])
+    ensure
+      $/, $; = saved_rs, saved_fs
+    end
+
     def test_output_field_separator_joins
       $, = "-"
       assert_equal("1-2", [1, 2].join)

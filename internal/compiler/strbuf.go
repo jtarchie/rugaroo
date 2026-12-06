@@ -240,8 +240,41 @@ func strArgHand(m *Method) bool {
 	return strSnapOwners[owner.RubyName] && m.Name != "initialize" && m.Name != "new"
 }
 
+// strBangs are String's in-place edits a mutable String runs as its plain method's result replacing the contents
+// (decision 573): "nil" ones answer nil when nothing changed, as MRI's; "self" ones always answer the String.
+var strBangs = map[string]string{
+	"capitalize!": "nil", "chomp!": "nil", "chop!": "nil", "downcase!": "nil", "swapcase!": "nil", "upcase!": "nil",
+	"gsub!": "nil", "sub!": "nil", "lstrip!": "nil", "rstrip!": "nil", "strip!": "nil", "squeeze!": "nil", "delete!": "nil",
+	"tr!": "nil", "tr_s!": "nil", "delete_prefix!": "nil", "delete_suffix!": "nil",
+	"scrub!": "self", "encode!": "self", "unicode_normalize!": "self", "reverse!": "self", "succ!": "self", "next!": "self",
+}
+
+// strBufBang is `buf.upcase!`: upcase of the snapshot, then the contents replaced (MRI's frozen check first).
+func (f *fctx) strBufBang(n *parser.CallNode, recv expr, args []parser.Node) (expr, bool) {
+	kind := strBangs[n.Name]
+	if kind == "" || n.Block != nil {
+		return expr{}, false
+	}
+	recv = f.strBufRecvNN(n, recv)
+	r := f.newTmp()
+	f.emit("%s := %s", r, recv.code)
+	plain := *n
+	plain.Name = strings.TrimSuffix(n.Name, "!")
+	nv := f.strLate(&plain, expr{code: r, typ: TStrBuf{}}, args)
+	if !typeEq(nv.typ, f.cls("String")) {
+		f.strErrorf(n, "%s on a mutable String: %s answers %s, not a String (decision 573)", n.Name, plain.Name, nv.typ)
+	}
+	if kind == "self" {
+		return expr{code: r + ".replace(" + nv.code + ")", typ: TStrBuf{}}, true
+	}
+	return expr{code: r + ".bang(" + nv.code + ")", typ: TOpt{Elem: TStrBuf{}}}, true
+}
+
 // strBufCall compiles a call on a mutable String: an append or identity on the pointer, else a read of its snapshot.
 func (f *fctx) strBufCall(n *parser.CallNode, recv expr) expr {
+	if e, ok := f.strBufBang(n, recv, callArgs(n)); ok {
+		return e
+	}
 	recv = f.strBufRecv(n, recv)
 	args := callArgs(n)
 	if e, ok := f.strBufAppend(n, recv, args); ok {
@@ -262,6 +295,11 @@ func (f *fctx) strBufRecv(n *parser.CallNode, recv expr) expr {
 	if strBufDeny[n.Name] || strings.HasSuffix(n.Name, "!") && n.Name != "!" {
 		f.strErrorf(n, "undefined method %s for String: the String is appended to through an alias (decision 543), and %s keeps or changes the String itself, which mutable Strings do not support yet; call it on a copy (`.dup`)", n.Name, n.Name)
 	}
+	return f.strBufRecvNN(n, recv)
+}
+
+// strBufRecvNN opens a nil-able mutable receiver with MRI's NoMethodError for nil.
+func (f *fctx) strBufRecvNN(n *parser.CallNode, recv expr) expr {
 	if !isOpt(recv.typ) {
 		return recv
 	}
@@ -723,7 +761,7 @@ func (c *Compiler) strAttrTypes(m *Method) {
 // strAppendRefused is the append error marked as a seed, so no untyped retry hides it as a run-time NoMethodError (§2.1); true: noted, go on.
 func (f *fctx) strAppendRefused(n parser.Node, t TClass, name string) bool {
 	c, ok := n.(*parser.CallNode)
-	if !ok || t.C.RubyName != "String" || !strAppendFamily[name] || f.lenient() || c.Receiver == nil {
+	if !ok || t.C.RubyName != "String" || !strAppendFamily[name] && (strBangs[name] == "" || c.Block != nil) || f.lenient() || c.Receiver == nil {
 		return false
 	}
 	switch c.Receiver.(type) {

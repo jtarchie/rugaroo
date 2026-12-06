@@ -1809,6 +1809,15 @@ module StdlibTests
         b = File.join(d, "b")
         assert_equal [4, "x\ny\n", ["x\n", "y\n"]], [IO.write(a, "x\ny\n"), IO.read(a), IO.readlines(a)]
         assert_equal [1, "z", 4, "x\ny\n"], [IO.binwrite(b, "z"), IO.binread(b), IO.copy_stream(a, b), IO.read(b)]
+        assert_equal [2, "y\n"], [IO.copy_stream(a, b, 2, 2), IO.read(b)]
+        File.open(a) do |src|
+          src.read(1)
+          File.open(b, "w") do |dst|
+            dst.write("<")
+            assert_equal [2, 1, 3, 4], [IO.copy_stream(src, dst, 2), IO.copy_stream(src, dst, 1, 0), src.pos, dst.pos]
+          end
+        end
+        assert_equal "<\nyx", IO.read(b)
         lines = [] #: Array[String]
         IO.foreach(a) { |l| lines << l }
         assert_equal ["x\n", "y\n"], lines

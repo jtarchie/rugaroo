@@ -50,6 +50,17 @@ func (x *StrBuf) replace(t String) *StrBuf {
 	return x
 }
 
+// bang is a bang method that answers nil when nothing changed (`upcase!`): MRI's frozen check comes first either way.
+func (x *StrBuf) bang(t String) *StrBuf {
+	if x.frozen {
+		strBufFrozen(x)
+	}
+	if t == x.str() {
+		return nil
+	}
+	return x.replace(t)
+}
+
 // clear drops the buffer where truncating it would let an append write over a snapshot's bytes.
 func (x *StrBuf) clear() *StrBuf {
 	if x.frozen {

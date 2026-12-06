@@ -26,21 +26,6 @@ Encoding.default_external = "macGreek"
 -- constant.rb --
 # error: main.rb:2: uninitialized constant
 puts Encoding::EUC_TW
--- scrub_bang.rb --
-# error: main.rb:3: undefined method scrub! for String: Strings are immutable in rugaroo, so assign the result of scrub instead
-s = "a\xff"
-s.scrub!
-puts s
--- encode_bang.rb --
-# error: main.rb:3: undefined method encode! for String: Strings are immutable in rugaroo, so assign the result of encode instead
-s = "café"
-s.encode!("US-ASCII", undef: :replace)
-puts s
--- unicode_normalize_bang.rb --
-# error: main.rb:3: undefined method unicode_normalize! for String: Strings are immutable in rugaroo
-s = "é"
-s.unicode_normalize!
-puts s
 -- regexp_high_escape.rb --
 # error: main.rb:2: syntax error: invalid multibyte escape: /a\xff/
 p(/a\xff/ =~ "a")
