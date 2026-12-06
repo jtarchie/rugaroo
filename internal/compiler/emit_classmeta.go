@@ -127,6 +127,10 @@ func (c *Compiler) descMethodTables(cls, desc *Class) []string {
 				seen[m.Name] = true // a private or protected redefinition hides an ancestor's public one
 				continue
 			}
+			if desc.RubyName == "Kernel" && kernelModuleNames[m.Name] {
+				seen[m.Name] = true // a module function is private on Kernel, as MRI's
+				continue
+			}
 			if desc.specChild && k != desc && strings.HasPrefix(m.Name, "test_") {
 				continue // a nested describe runs only its own tests: MRI undefines the rest (nuke_test_methods!)
 			}
@@ -134,9 +138,25 @@ func (c *Compiler) descMethodTables(cls, desc *Class) []string {
 			pub = append(pub, fmt.Sprintf("{%q, nil, %t}", m.Name, k != desc))
 		}
 	}
+	var privExtra []string
+	if desc.RubyName == "Kernel" { // the module functions and hooks MRI defines on Kernel, compiled inline or not reached here
+		pub = kernelExtra(pub, seen, "eql? respond_to? frozen? then yield_self")
+		privExtra = append(slices.Sorted(maps.Keys(kernelModuleNames)), "initialize_clone", "initialize_dup", "respond_to_missing?")
+	}
 	return append(fields, descList("descMethods", "rbConst", pub),
-		descVisibility(desc, "descPrivateMethods", func(m *Method) bool { return m.Private }),
+		descVisibility(desc, "descPrivateMethods", func(m *Method) bool { return m.Private }, privExtra...),
 		descVisibility(desc, "descProtectedMethods", func(m *Method) bool { return m.Protected && !m.Private }))
+}
+
+// kernelExtra appends each of names not yet seen, as an own method of Kernel.
+func kernelExtra(out []string, seen map[string]bool, names string) []string {
+	for _, n := range strings.Fields(names) {
+		if !seen[n] {
+			seen[n] = true
+			out = append(out, fmt.Sprintf("{%q, nil, false}", n))
+		}
+	}
+	return out
 }
 
 // descSingletonTables lists a class object's own public methods (`def self.x`), and Kernel's module functions
@@ -156,6 +176,7 @@ func (c *Compiler) descSingletonTables(cls, desc *Class) []string {
 	add(cls.MethodList, false)
 	if desc != nil && desc.RubyName == "Kernel" {
 		add(desc.MethodList, true)
+		pub = kernelExtra(pub, seen, strings.Join(slices.Sorted(maps.Keys(kernelModuleNames)), " "))
 	}
 	// its private ones (`private_class_method :new`), for a class object's private_methods (matrix's specs, decision 416)
 	for _, m := range cls.MethodList {
@@ -166,7 +187,7 @@ func (c *Compiler) descSingletonTables(cls, desc *Class) []string {
 	return []string{descList("descSingletonMethods", "rbConst", pub), descList("descPrivateSingletonMethods", "rbConst", priv)}
 }
 
-func descVisibility(desc *Class, field string, has func(*Method) bool) string {
+func descVisibility(desc *Class, field string, has func(*Method) bool, extra ...string) string {
 	var out []string
 	seen := map[string]bool{}
 	for _, k := range desc.ancestors() {
@@ -178,6 +199,16 @@ func descVisibility(desc *Class, field string, has func(*Method) bool) string {
 			if has(m) && m.Name != "initialize" && !strings.HasPrefix(m.Name, "__") {
 				out = append(out, fmt.Sprintf("{%q, nil, %t}", m.Name, k != desc))
 			}
+		}
+	}
+	listed := map[string]bool{} // an extra name is listed even where a public prelude def of it was seen
+	for _, x := range out {
+		listed[x] = true
+	}
+	for _, n := range extra {
+		if e := fmt.Sprintf("{%q, nil, false}", n); !listed[e] {
+			listed[e] = true
+			out = append(out, e)
 		}
 	}
 	return descList(field, "rbConst", out)

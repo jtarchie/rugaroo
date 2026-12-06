@@ -5637,6 +5637,10 @@ module ObjectTests
       assert_equal [[:priv], true, [:made], true, true],
                    [k.private_instance_methods(false), k.private_method_defined?(:priv), k.singleton_methods - [:yaml_tag], # yaml_tag: Psych's, when yaml_test loads in the same process
                     Kernel.private_instance_methods(false).include?(:puts), Kernel.public_methods(false).include?(:sprintf)]
+      kp = Kernel.private_instance_methods(false)
+      assert_equal [true, true, true, false, true, true],
+                   [kp.include?(:loop), kp.include?(:initialize_dup), kp.include?(:__callee__), Kernel.public_instance_methods(false).include?(:loop),
+                    Kernel.public_methods(false).include?(:proc), Kernel.public_instance_methods(false).include?(:respond_to?)]
     end
 
     def test_superclass_nil_ivar_typed_by_subclass
