@@ -336,6 +336,10 @@ func enumsItself(m *Method) bool {
 var eachReturnsSelf = map[string]bool{"each": true, "each_with_index": true, "each_pair": true, "each_key": true, "each_value": true, "reverse_each": true,
 	"each_line": true, "each_char": true, "each_byte": true, "times": true}
 
+// coreReturnsSelf are iterators whose value is their receiver only as the prelude's: `step`, and Range#% with a block
+// (decision 559). A gem's own `step` keeps its value, so these stay out of the name-only eachReturnsSelf.
+var coreReturnsSelf = map[string]bool{"step": true, "%": true}
+
 // enumName is the method a to_enum names: a Symbol literal, or `__method__` for m itself (patchelf's
 // `to_enum(__method__, offset)`); "" otherwise.
 func enumName(arg parser.Node, m *Method) string {

@@ -143,6 +143,37 @@ class Range < Object
     }
   }
 
+  # `r % n { }` is `r.step(n) { }` (MRI's Range#% with a block, decision 559).
+  #: (Integer) { (E) -> void } -> void
+  def __mod_block(n) = %x{
+    return func(yield func(E) bool) {
+      _, num := any(self.e).(Integer)
+      switch any(self.b).(type) {
+      case Integer, Float:
+        num = true
+      }
+      if self.beginless && !num {
+        panic(NewArgumentError(Ref(String("#step iteration for beginless ranges is meaningless"))))
+      }
+      if n == 0 {
+        if !num {
+          return
+        }
+        panic(NewArgumentError(Ref(String("step can't be 0"))))
+      }
+      if a := rbArithRange(self, n, "%"); a.numeric {
+        rbArithSeq(a)(yield)
+        return
+      }
+      i := 0
+      rbRangeEach(self, func(x E) bool {
+        ok := i%int(n) != 0 || yield(x)
+        i++
+        return ok
+      })
+    }
+  }
+
   #: (Integer) -> Enumerator::ArithmeticSequence[E]
   def %(n) = %x{ return rbArithRange(self, n, "%") }
 

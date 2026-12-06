@@ -981,7 +981,7 @@ func (f *fctx) genIterCall(n *parser.CallNode, t tail) bool {
 	}
 	e = f.iterTwin(n, e, recvT, probed)
 	// a gem's `xs.each(&blk)` as a value is xs, as MRI's each returns its receiver (decision 172)
-	selfValue := t.kind != tailNone && eachReturnsSelf[n.Name] && !isOptRecv && (f.lenient() || f.coreEachWanted(e.M, t))
+	selfValue := t.kind != tailNone && (eachReturnsSelf[n.Name] || coreEach(e.M)) && !isOptRecv && (f.lenient() || f.coreEachWanted(e.M, t))
 	if !selfValue && t.kind != tailNone && t.typ != nil && !isVoid(t.typ) && (!isAny(t.typ) || n.Name != "loop" || !kernelRecv(n)) && !f.lenient() { // loopRescue's begin: a loop that ends without StopIteration was broken out of, nil
 		f.errorf(n, "the value of an iterator call (%s) cannot be used", n.Name) // gem code: nil, a broken-out loop's (decision 233)
 	}
