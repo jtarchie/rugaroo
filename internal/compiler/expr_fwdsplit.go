@@ -80,6 +80,9 @@ func (f *fctx) genSplatSwitch(n *parser.CallNode) (expr, bool) {
 	xn, recv := pin(xs), pin(f.valueOf(f.genExpr(n.Receiver, nil)))
 	arm := func(k int) parser.Node {
 		c := &parser.CallNode{Location: n.Location, Receiver: recv, Name: n.Name, Block: n.Block}
+		if _, untyped := at.Args[0].(TAny); k == 1 && untyped && (n.Name == "find" || n.Name == "detect") {
+			c.Name = "__find_dyn" // an untyped ifnone lambda may answer any class (decision NNN)
+		}
 		if k > 0 {
 			idx := make([]parser.Node, k)
 			for i := range k {

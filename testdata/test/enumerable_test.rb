@@ -198,5 +198,41 @@ module EnumerableTests
       assert_equal 1, enumerable_fwd_min([3, 1, 2])
       assert_equal [1, 2], enumerable_fwd_min([3, 1, 2], 2)
     end
+
+    def test_splat_each_with_object
+      b = [[]]
+      assert_equal [1, 2], [1, 2].each_with_object(*b) { |v, o| o << v }
+    end
+
+    def test_splat_find_detect
+      a = [-> { 9 }]
+      assert_equal 9, [1, 2].find(*a) { |v| v > 5 }
+      assert_equal 9, [1, 2].detect(*a) { |v| v > 5 }
+      e = []
+      assert_nil [1, 2].find(*e) { |v| v > 5 }
+      assert_equal 2, [1, 2].detect(*e) { |v| v > 1 }
+      u = [-> { :none }] #: Array[untyped]
+      assert_equal :none, [1, 2].find(*u) { |v| v > 5 }
+      l = -> { 7 } #: untyped
+      assert_equal 7, [1, 2].find(l) { |v| v > 5 }
+    end
+
+    def test_cycle_value
+      c = [2]
+      out = []
+      assert_nil([1, 2].cycle(*c) { |v| out << v })
+      assert_equal [1, 2, 1, 2], out
+    end
+
+    def test_splat_upto_downto_step
+      out = []
+      d = [3]
+      1.upto(*d) { |v| out << v }
+      f = [1]
+      3.downto(*f) { |v| out << v }
+      g = [5, 2]
+      1.step(*g) { |v| out << v }
+      assert_equal [1, 2, 3, 3, 2, 1, 1, 3, 5], out
+    end
   end
 end
