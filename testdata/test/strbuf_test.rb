@@ -219,6 +219,13 @@ module StrbufTests
     end
 
     # decision 573: a bang edit replaces the contents every alias sees; nil when nothing changed
+    def test_send_literal_on_shared
+      a = +"yellow  moon"
+      b = a
+      b << "!"
+      assert_equal ["yelow mon!", "YELOW MON!", 10], [a.send(:squeeze!).to_s, a.public_send(:upcase!).to_s, a.send(:size)]
+    end
+
     def test_bang_methods_shared
       s = +"Hello"
       t = s

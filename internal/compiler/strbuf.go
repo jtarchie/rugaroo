@@ -841,6 +841,10 @@ func (f *fctx) strCall(n **parser.CallNode) (expr, bool) {
 		rt = f.probeType(c.Receiver, nil)
 	}
 	if c.Receiver != nil && isStrBuf(stripOpt(rt)) {
+		if d, ok := strSendDirect(c); ok { // `buf.send(:squeeze!, x)` is `buf.squeeze!(x)`
+			c = d
+			*n = d
+		}
 		if isOpt(rt) && f.nilAnswers(c.Name) { // `buf_or_nil.should`: nil answers a Kernel method too, as a String? does
 			r := f.genExpr(c.Receiver, nil)
 			cc := *c
@@ -943,4 +947,25 @@ func (f *fctx) nilAnswers(name string) bool {
 		return true
 	}
 	return false
+}
+
+// strSendDirect is `x.send(:name, args)` (or public_send, __send__) as the direct call `x.name(args)`, for a mutable
+// receiver: send would hand the String to code the alias walk does not follow.
+func strSendDirect(c *parser.CallNode) (*parser.CallNode, bool) {
+	if c.Name != "send" && c.Name != "public_send" && c.Name != "__send__" || c.Arguments == nil || len(c.Arguments.Arguments) == 0 {
+		return nil, false
+	}
+	sym, ok := c.Arguments.Arguments[0].(*parser.SymbolNode)
+	if !ok || sym.Unescaped.Value == "" {
+		return nil, false
+	}
+	d := *c
+	d.Name = sym.Unescaped.Value
+	a := *c.Arguments
+	a.Arguments = c.Arguments.Arguments[1:]
+	d.Arguments = &a
+	if len(a.Arguments) == 0 {
+		d.Arguments = nil
+	}
+	return &d, true
 }
