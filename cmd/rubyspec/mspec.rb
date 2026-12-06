@@ -71,11 +71,13 @@ class SpecExpectation
     a.ancestors.include?(b)
   end
 
+  # `x.should.equal?(y)` and `.eql?(y)` (rewrite.go's identityMatchers): other names, so an untyped `a.equal?(b)`
+  # elsewhere never reaches these in the mutable-String analysis (decision 543)
   #: (untyped) -> bool
-  def equal?(other) = check(@actual.equal?(other), "to be equal? #{other.inspect}")
+  def __equal(other) = check(@actual.equal?(other), "to be equal? #{other.inspect}")
 
   #: (untyped) -> bool
-  def eql?(other) = check(@actual.eql?(other), "to be eql? #{other.inspect}")
+  def __eql(other) = check(@actual.eql?(other), "to be eql? #{other.inspect}")
 
   #: (untyped) -> bool
   def include?(other) = check(@actual.include?(other), "to include #{other.inspect}")

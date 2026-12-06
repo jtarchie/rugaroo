@@ -372,6 +372,7 @@ type compileError struct {
 	proof   bool   // an in-place String edit the alias proof refused (decisions 382, 395, 405): no untyped retry may hide it
 	nilVeto bool   // decision 20's T? where T is expected (decision 440)
 	seed    strKey // a proof error's receiver, which the mutable-String retry starts from (decision 543)
+	drop    []strKey // the seeds whose alias class the mutable-String analysis refused: a test suite retries without them
 }
 
 // Error is `file:line: msg`, or msg alone when there is no position.
@@ -528,6 +529,9 @@ func compileFresh(ctx context.Context, preludeFS fs.FS, sources []Source, opts *
 		first, warnings, skipped, goFuncs := out, opts.warnings, opts.skipped, opts.goFuncs
 		defer func() {
 			if err != nil {
+				if opts.env.Timing {
+					fmt.Fprintf(os.Stderr, "rugaroo: mutable Strings: the seeded compile failed, keeping the first: %v\n", err)
+				}
 				out, err, opts.warnings, opts.skipped, opts.goFuncs = first, nil, warnings, skipped, goFuncs
 			}
 		}()
@@ -538,7 +542,7 @@ func compileFresh(ctx context.Context, preludeFS fs.FS, sources []Source, opts *
 		// StrbufAll's stress lane, or a test suite whose refused appends became skips (cmd/rubyspec): seeded again too
 		all := err == nil && (loadEnv().StrbufAll || opts.skipTests) && slices.ContainsFunc(seen, func(k strKey) bool { return !slices.Contains(opts.strSeeds, k) })
 		if !refused && !opts.strDoomed && !all {
-			return out, err
+			break
 		}
 		added := false
 		for _, k := range append(seen, ce.seed) {
@@ -547,7 +551,7 @@ func compileFresh(ctx context.Context, preludeFS fs.FS, sources []Source, opts *
 			}
 		}
 		if !added && !opts.strDoomed { // a collecting compile's verdict comes from a plain compile, never its own
-			return out, err
+			break
 		}
 		if opts.env.Timing {
 			fmt.Fprintf(os.Stderr, "rugaroo: mutable Strings: compiling again from %d refused appends\n", len(opts.strSeeds))
@@ -556,6 +560,25 @@ func compileFresh(ctx context.Context, preludeFS fs.FS, sources []Source, opts *
 		opts.strCollecting, opts.strDoomed = attempt == 0, false
 		opts.strReset()
 		out, err = compileFreshOnce(ctx, preludeFS, sources, opts)
+	}
+	if opts.skipTests { // a suite: drop the seeds the analysis refused and try again, so one refusal skips only its tests
+		for range 30 {
+			var ce compileError
+			if err == nil || !errors.As(err, &ce) || len(ce.drop) == 0 {
+				break
+			}
+			opts.strSeeds = slices.DeleteFunc(opts.strSeeds, func(k strKey) bool { return slices.Contains(ce.drop, k) })
+			if len(opts.strSeeds) == 0 {
+				break
+			}
+			if opts.env.Timing {
+				fmt.Fprintf(os.Stderr, "rugaroo: mutable Strings: %d seeds refused (%v), compiling again from %d\n", len(ce.drop), err, len(opts.strSeeds))
+			}
+			seen = seen[:0]
+			opts.strCollecting, opts.strDoomed = false, false
+			opts.strReset()
+			out, err = compileFreshOnce(ctx, preludeFS, sources, opts)
+		}
 	}
 	return out, err
 }

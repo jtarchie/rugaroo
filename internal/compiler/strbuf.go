@@ -836,7 +836,18 @@ func (f *fctx) strCall(n **parser.CallNode) (expr, bool) {
 		return expr{}, false
 	}
 	c := *n
-	if c.Receiver != nil && isStrBuf(stripOpt(f.probeType(c.Receiver, nil))) {
+	var rt Type
+	if c.Receiver != nil {
+		rt = f.probeType(c.Receiver, nil)
+	}
+	if c.Receiver != nil && isStrBuf(stripOpt(rt)) {
+		if isOpt(rt) && f.nilAnswers(c.Name) { // `buf_or_nil.should`: nil answers a Kernel method too, as a String? does
+			r := f.genExpr(c.Receiver, nil)
+			cc := *c
+			cc.Receiver = &exprNode{Node: c.Receiver, e: expr{code: "rbStrBufOpt(" + r.code + ")", typ: TOpt{Elem: f.cls("String")}}}
+			*n = &cc
+			return expr{}, false
+		}
 		return f.strBufCall(c, f.genExpr(c.Receiver, nil)), true
 	}
 	if e, ok := f.strPrintValue(c); ok {
@@ -915,4 +926,21 @@ func (c *Compiler) strPlain(t Type) Type {
 	case TAny, TFunc, TNil, TUnion, TVar, TVoid:
 	}
 	return t
+}
+
+// nilAnswers is a method String takes from Kernel or Object that nil answers too: a nil-able mutable receiver's call
+// then takes nil as MRI does, through the String? path, instead of raising NoMethodError.
+func (f *fctx) nilAnswers(name string) bool {
+	if strings.HasSuffix(name, "!") || strBufDeny[name] {
+		return false
+	}
+	e, n := f.c.classes["String"].lookup(name), f.c.classes["NilClass"].lookup(name)
+	if e == nil || n == nil {
+		return false
+	}
+	switch e.Owner.RubyName {
+	case "Kernel", "Object", "BasicObject":
+		return true
+	}
+	return false
 }

@@ -255,12 +255,24 @@ var expectationPredicates = func() map[string]bool {
 	return out
 }()
 
+// identityMatchers are SpecExpectation's equal?/eql? under other names: the mutable-String analysis (decision 543)
+// matches an untyped receiver's `equal?` by name, so a matcher called equal? would join every String a spec compares.
+var identityMatchers = map[string]string{"equal?": "__equal", "eql?": "__eql"}
+
 // predicate rewrites `x.should.unitary?(args)`, a predicate SpecExpectation lacks, to
 // `x.should.__pred(:unitary?) { |a| a.unitary?(args) }` (mspec.rb's __pred).
 func (rw *rewriter) predicate(call *parser.CallNode) bool {
 	s, ok := call.Receiver.(*parser.CallNode)
 	if !ok || s.Name != "should" && s.Name != "should_not" || s.Arguments != nil || s.Block != nil || isProc(s.Receiver) ||
-		!strings.HasSuffix(call.Name, "?") || expectationPredicates[call.Name] || call.Block != nil || call.MessageLoc == nil {
+		!strings.HasSuffix(call.Name, "?") || call.Block != nil || call.MessageLoc == nil {
+		return false
+	}
+	if to, ok := identityMatchers[call.Name]; ok { // `x.should.equal?(y)`: mspec.rb's __equal (see there)
+		ms, me := span(*call.MessageLoc)
+		rw.edits = append(rw.edits, edit{ms, me, to})
+		return true
+	}
+	if expectationPredicates[call.Name] {
 		return false
 	}
 	ms, _ := span(*call.MessageLoc)

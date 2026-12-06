@@ -1673,6 +1673,36 @@ end
 	}
 }
 
+// TestCompileTestsSkippingStrSeeds: a test whose shared String the alias analysis refuses stays a skip, and the
+// other tests still get their mutable Strings (the suite drops the refused seeds and compiles again).
+func TestCompileTestsSkippingStrSeeds(t *testing.T) {
+	src := `require "minitest/autorun"
+
+describe "s" do
+  it "appends through an alias" do
+    a = "x"
+    b = a
+    b << "y"
+    assert_equal "xy", a
+  end
+
+  it "shares with a thread" do
+    s = "q"
+    u = s
+    u << "r"
+    Thread.new { s.size }.join
+  end
+end
+`
+	_, _, skipped, err := CompileTestsSkipping(context.Background(), []File{{Name: "s_test.rb", Src: []byte(src)}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(skipped) != 1 || !strings.Contains(skipped[0].Name, "shares with a thread") {
+		t.Fatalf("skipped %+v, want only the thread test", skipped)
+	}
+}
+
 func TestGoModMatchesRepo(t *testing.T) {
 	data, err := os.ReadFile("go.mod")
 	if err != nil {

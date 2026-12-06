@@ -113,6 +113,7 @@ type strFlow struct {
 	includes map[string][]string // the modules a class body includes
 	parent   map[int]int         // the closure's path back to a seed, which RUGAROO_STRBUF_WHY prints with an error
 	debugWhy bool
+	adj      map[int][]int // the closure's edges both ways, for the seeds a refused place reaches (refusedSeeds)
 	ivars    map[string]int // "Owner#@name" -> the ivar's place
 	early    []sfEarly      // calls bound before the walk reached their callee's body
 	writes   map[strKey]int // a local's `x = v`: its place, for an annotation on it
@@ -1666,8 +1667,22 @@ func (s *strFlow) solve(seeds []strKey) *strMutable {
 	res := &strMutable{fresh: map[strKey]bool{}, frozen: map[strKey]bool{}, params: map[strKey]map[int]bool{}, elems: map[strKey]map[int]bool{},
 		kw: map[strKey]map[string]bool{}, why: map[strKey]string{}, ivars: map[string]bool{}, ivElem: map[string]bool{}}
 	ids := slices.Sorted(maps.Keys(m))
+	var refused *compileError // the first refusal, carrying every refused place's seeds: a suite drops them all at once
 	for _, p := range ids {
-		s.check(res, p, why)
+		if ce := s.checkNoting(res, p, why, seeds); ce != nil {
+			if refused == nil {
+				refused = ce
+			} else {
+				for _, k := range ce.drop {
+					if !slices.Contains(refused.drop, k) {
+						refused.drop = append(refused.drop, k)
+					}
+				}
+			}
+		}
+	}
+	if refused != nil {
+		panic(*refused)
 	}
 	s.heldParams(res, m)
 	res.locals, res.locEl = map[strKey]bool{}, map[strKey]bool{}
@@ -1696,6 +1711,7 @@ func (s *strFlow) closure(seeds []strKey) (map[int]bool, map[int]int) {
 		from, to := s.find(e.from), s.find(e.to)
 		adj[from], adj[to] = append(adj[from], to), append(adj[to], from)
 	}
+	s.adj = adj
 	appended := map[int]bool{}
 	for p := range s.appends {
 		appended[s.find(p)] = true
@@ -1880,4 +1896,47 @@ func (s *strFlow) checkPlaces(res *strMutable, m map[int]bool, ids []int, why ma
 		}
 		res.places = append(res.places, cp)
 	}
+}
+
+// checkNoting is check, with a refusal naming the seeds whose Strings reach p: a test suite's compile drops them and
+// tries again, so the tests that append to them stay skips and the others get their mutable Strings (cmd/rubyspec).
+func (s *strFlow) checkNoting(res *strMutable, p int, why map[int]int, seeds []strKey) (refused *compileError) {
+	defer func() {
+		if r := recover(); r != nil {
+			ce, ok := r.(compileError)
+			if !ok {
+				panic(r)
+			}
+			ce.drop = s.refusedSeeds(p, seeds)
+			refused = &ce
+		}
+	}()
+	s.check(res, p, why)
+	return nil
+}
+
+// refusedSeeds is the seeds connected to place p.
+func (s *strFlow) refusedSeeds(p int, seeds []strKey) []strKey {
+	seen := map[int]bool{p: true}
+	todo := []int{p}
+	for len(todo) > 0 {
+		q := todo[len(todo)-1]
+		todo = todo[:len(todo)-1]
+		for _, r := range s.adj[q] {
+			if !seen[r] {
+				seen[r] = true
+				todo = append(todo, r)
+			}
+		}
+	}
+	var out []strKey
+	for _, k := range seeds {
+		for _, id := range s.seedAt[k] {
+			if seen[s.find(id)] {
+				out = append(out, k)
+				break
+			}
+		}
+	}
+	return out
 }
