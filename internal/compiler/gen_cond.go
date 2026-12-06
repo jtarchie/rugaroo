@@ -46,7 +46,11 @@ func (f *fctx) genIf(n parser.Node, pred parser.Node, then parser.Node, els pars
 	f.indent++
 	f.applyNarrow(narrow)
 	f.c.markSureTake(pred, !negate, then)
-	f.genBranch(then, t)
+	tThen := t
+	if els == nil && f.predicateTail(t) {
+		tThen.optArm = true // no else: the whole `if` is a `T?`, so this side is its truthiness (decision NNN)
+	}
+	f.genBranch(then, tThen)
 	f.indent--
 	f.leaveBranch(saved, then)
 	switch e := els.(type) {
