@@ -647,6 +647,10 @@ func (f *fctx) assignTarget(target parser.Node, v expr) {
 			f.emit("%s = %s", k.GoName, f.coerce(t, v, f.c.constType(k)))
 			return
 		}
+		if fn := map[string]string{"$stdout": "rbSetStdout", "$stderr": "rbSetStderr"}[name]; fn != "" { // `$stderr, old = out, $stderr`
+			f.emit("%s(%s)", fn, f.coerce(t, v, TAny{}))
+			return
+		}
 		f.errorf(target, "global variable %s cannot be assigned in a multiple assignment", t.Name)
 	default:
 		f.errorf(target, "unsupported assignment target %s", nodeType(target))

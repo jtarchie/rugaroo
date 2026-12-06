@@ -1803,6 +1803,22 @@ module StdlibTests
 
   # ruby/spec core/io gaps (#49): IO's class-level file helpers
   class RubySpecIOClassTest < Minitest::Test
+    def test_positional_and_system_io
+      Dir.mktmpdir do |d|
+        path = File.join(d, "p")
+        File.write(path, "1234567890")
+        File.open(path, "r+") do |f|
+          assert_equal ["1234", "567", 0, ""], [f.pread(4, 0), f.pread(3, 4), f.pos, f.pread(0, 100)]
+          assert_raises(EOFError) { f.pread(1, 10) }
+          assert_raises(Errno::EINVAL) { f.pread(1, -1) }
+          assert_equal [2, 0], [f.pwrite("ab", 2), f.pos]
+          assert_equal ["12a", 3], [f.sysread(3), f.pos]
+          assert_equal [2, 5, 1], [f.syswrite("XY"), f.pos, f.write_nonblock("Z")]
+        end
+        assert_equal "12aXYZ7890", File.read(path)
+      end
+    end
+
     def test_io_file_helpers
       Dir.mktmpdir do |d|
         a = File.join(d, "a")

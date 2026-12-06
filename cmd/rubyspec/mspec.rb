@@ -117,8 +117,8 @@ class SpecExpectation
   #: (untyped) -> bool
   def end_with?(x) = check(@actual.end_with?(x), "to end with #{x.inspect}")
 
-  #: (untyped) -> bool
-  def const_defined?(x) = check(@actual.const_defined?(x), "to define #{x.inspect}")
+  #: (untyped, ?bool) -> bool
+  def const_defined?(x, inherit = true) = check(@actual.const_defined?(x, inherit), "to define #{x.inspect}")
 
   #: (untyped) -> bool
   def directory?(x) = check(@actual.directory?(x), "directory? #{x.inspect}")
@@ -215,6 +215,15 @@ class ProcExpectation
     return true if ok == @positive
 
     mspec_fail "Expected output #{stdout.inspect}, #{stderr.inspect}, got #{out.string.inspect}, #{err.string.inspect}"
+  end
+end
+
+class ProcExpectation
+  # mspec's output_to_fd: what the block writes to $stdout, or to $stderr when `where` is it; mspec reopens the file
+  # descriptor, so a child process's output counts there, but here only what the program itself writes does.
+  #: (untyped, ?untyped) -> bool
+  def output_to_fd(expected, where = $stdout)
+    where.equal?($stderr) || where.equal?(STDERR) ? output(nil, expected) : output(expected, nil)
   end
 end
 

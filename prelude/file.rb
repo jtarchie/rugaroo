@@ -654,6 +654,99 @@ class File < Object
     return Integer(len(s))
   }
 
+  # pread(length, offset): length bytes at offset, the position left alone; EOFError at or past the end.
+  # @binary
+  #: (Integer, Integer) -> String
+  def pread(length, offset) = %x{
+    self.rbReadable()
+    if length < 0 {
+      panic(NewArgumentError(Ref[String]("negative string size (or size too big)")))
+    }
+    if length == 0 {
+      return ""
+    }
+    if offset < 0 {
+      panic(rbSysErr(syscall.EINVAL, "pread", self.path))
+    }
+    if self.w != nil {
+      _ = self.w.Flush()
+    }
+    buf := make([]byte, length)
+    n, err := self.f.ReadAt(buf, int64(offset))
+    if n == 0 {
+      if err != nil && !errors.Is(err, io.EOF) {
+        panic(rbSysErr(err, "pread", self.path))
+      }
+      panic(NewEOFError(Ref[String]("end of file reached")))
+    }
+    return String(buf[:n])
+  }
+
+  # pwrite(data, offset): data's bytes at offset, the position left alone; the count written.
+  #: (untyped, Integer) -> Integer
+  def pwrite(data, offset) = %x{
+    self.rbOpen()
+    if self.w == nil {
+      panic(NewIOError(Ref[String]("not opened for writing")))
+    }
+    _ = self.w.Flush()
+    s := string(rbToS(data))
+    n, err := self.f.WriteAt([]byte(s), int64(offset))
+    if err != nil {
+      panic(rbSysErr(err, "pwrite", self.path))
+    }
+    return Integer(n)
+  }
+
+  # sysread(length): at most length bytes straight from the file; EOFError at the end. MRI's IOError after a
+  # buffered read (readline) is not raised: rugaroo's reads buffer where MRI's read(n) does not.
+  # @binary
+  #: (Integer) -> String
+  def sysread(length) = %x{
+    self.rbReadable()
+    if length < 0 {
+      panic(NewArgumentError(Ref(String(fmt.Sprintf("negative length %d given", length)))))
+    }
+    if length == 0 {
+      return ""
+    }
+    if self.w != nil {
+      _ = self.w.Flush()
+    }
+    buf := make([]byte, length)
+    if k := self.r.Buffered(); k > 0 { // MRI's read(n) leaves nothing buffered, rugaroo's may: those bytes come first
+      n, _ := self.r.Read(buf[:min(int(length), k)])
+      return String(buf[:n])
+    }
+    n, err := self.f.Read(buf)
+    if n == 0 {
+      if err != nil && !errors.Is(err, io.EOF) {
+        panic(rbSysErr(err, "sysread", self.path))
+      }
+      panic(NewEOFError(Ref[String]("end of file reached")))
+    }
+    return String(buf[:n])
+  }
+
+  # syswrite(data): data's bytes straight to the file, after what write buffered; the count written.
+  #: (untyped) -> Integer
+  def syswrite(data) = %x{
+    self.rbOpen()
+    if self.w == nil {
+      panic(NewIOError(Ref[String]("not opened for writing")))
+    }
+    _ = self.w.Flush()
+    n, err := self.f.WriteString(string(rbToS(data)))
+    if err != nil {
+      panic(rbSysErr(err, "syswrite", self.path))
+    }
+    return Integer(n)
+  }
+
+  # write_nonblock(data): a regular file never blocks, so syswrite's write.
+  #: (untyped) -> Integer
+  def write_nonblock(data) = syswrite(data)
+
   #: () -> bool
   def sync = %x{
     self.rbOpen()
