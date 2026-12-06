@@ -632,7 +632,7 @@ func load(ctx context.Context, p *parser.Parser, root string, specs []string, ge
 	prog := &program{p: p, root: root, gems: gems, byName: map[string]*source{}, shared: map[string]sharedSpec{}}
 	text := mspec
 	if os.Getenv("RUGAROO_INT_OVERFLOW") == "promote" { // a Bignum exists (decisions 372, 572), so mspec's helper does too
-		text += "\ndef bignum_value(plus = 0) = 0x8000_0000_0000_0000 + plus\n"
+		text += "\ndef bignum_value(plus = 0) = 0x1_0000_0000_0000_0000 + plus\n" // mspec's 2**64 + plus
 	}
 	prog.add(&source{name: "mspec.rb", text: text})
 	for _, s := range specs {
