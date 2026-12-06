@@ -113,7 +113,7 @@ type strFlow struct {
 	includes map[string][]string // the modules a class body includes
 	parent   map[int]int         // the closure's path back to a seed, which RUGAROO_STRBUF_WHY prints with an error
 	debugWhy bool
-	adj      map[int][]int // the closure's edges both ways, for the seeds a refused place reaches (refusedSeeds)
+	adj      map[int][]int  // the closure's edges both ways, for the seeds a refused place reaches (refusedSeeds)
 	ivars    map[string]int // "Owner#@name" -> the ivar's place
 	early    []sfEarly      // calls bound before the walk reached their callee's body
 	writes   map[strKey]int // a local's `x = v`: its place, for an annotation on it

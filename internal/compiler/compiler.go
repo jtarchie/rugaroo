@@ -366,12 +366,12 @@ type verbatim struct {
 }
 
 type compileError struct {
-	pos     srcPos // where; zero for an error with no location, or one whose text names it
-	msg     string // without the location
-	untyped bool   // a parameter inference left untyped (decision 146): a failed round's own error explains it better
-	proof   bool   // an in-place String edit the alias proof refused (decisions 382, 395, 405): no untyped retry may hide it
-	nilVeto bool   // decision 20's T? where T is expected (decision 440)
-	seed    strKey // a proof error's receiver, which the mutable-String retry starts from (decision 543)
+	pos     srcPos   // where; zero for an error with no location, or one whose text names it
+	msg     string   // without the location
+	untyped bool     // a parameter inference left untyped (decision 146): a failed round's own error explains it better
+	proof   bool     // an in-place String edit the alias proof refused (decisions 382, 395, 405): no untyped retry may hide it
+	nilVeto bool     // decision 20's T? where T is expected (decision 440)
+	seed    strKey   // a proof error's receiver, which the mutable-String retry starts from (decision 543)
 	drop    []strKey // the seeds whose alias class the mutable-String analysis refused: a test suite retries without them
 }
 
