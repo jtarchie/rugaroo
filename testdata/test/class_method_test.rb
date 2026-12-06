@@ -156,7 +156,7 @@ module ClassMethodTests
     end
   end
 
-  # A receiverless Kernel call in a class method is Kernel's unless the running class defines the name (decision NNN).
+  # A receiverless Kernel call in a class method is Kernel's unless the running class defines the name (decision 571).
   class KernelBase
     def self.go = rand(1)
     def self.fmt = format("%d", 1)

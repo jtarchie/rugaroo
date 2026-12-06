@@ -755,7 +755,7 @@ func rbEachChar(s string) iter.Seq[string] {
 	}
 }
 
-// rbEachGrapheme is s's extended grapheme clusters (UAX #29, decision NNN), or each byte of a String that is not valid UTF-8.
+// rbEachGrapheme is s's extended grapheme clusters (UAX #29, decision 563), or each byte of a String that is not valid UTF-8.
 func rbEachGrapheme(s string) iter.Seq[string] {
 	return func(yield func(string) bool) {
 		if !utf8.ValidString(s) {

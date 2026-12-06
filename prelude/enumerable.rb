@@ -452,7 +452,7 @@ module Enumerable
   end
   alias __detect_1 __find_1
 
-  # find(*splat) whose elements are untyped: the lambda may answer any class, as MRI's (decision NNN).
+  # find(*splat) whose elements are untyped: the lambda may answer any class, as MRI's (decision 566).
   # @dynamic
   #: (untyped) { (E) -> boolish } -> untyped
   def __find_dyn(ifnone)

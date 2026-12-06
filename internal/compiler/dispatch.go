@@ -557,7 +557,7 @@ func (c *Compiler) goCalled() map[string]bool {
 
 // shadowedSelfCall is a receiverless call of a Kernel function or a top-level def from a class (or its metaclass)
 // whose subclass defines the name: the subclass's method answers when self is one of its instances, else the
-// function is called as before (decision NNN). The arms are a type switch on self, the deepest class first.
+// function is called as before (decision 571). The arms are a type switch on self, the deepest class first.
 func (f *fctx) shadowedSelfCall(n parser.Node, e *entry, recv expr, name string, args []parser.Node, block parser.Node) (expr, bool) {
 	if block != nil || f.lenient() || f.owner == nil || f.owner.IsModule || f.owner.universal {
 		return expr{}, false

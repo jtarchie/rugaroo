@@ -441,7 +441,7 @@ class Hash < Object
     out
   end
 
-  # In place, as MRI's rb_hash_transform_keys_bang: new keys keep K (decision NNN).
+  # In place, as MRI's rb_hash_transform_keys_bang: new keys keep K (decision 569).
   #: () { (K) -> K } -> self
   def transform_keys!
     __check_frozen

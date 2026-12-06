@@ -156,7 +156,7 @@ func (f *fctx) genArgs(n parser.Node, m *Method, env map[string]Type, args []par
 	return codes, restIdx
 }
 
-// unifySplat binds p's type variables from a splat's element type, as a plain argument binds them (decision NNN);
+// unifySplat binds p's type variables from a splat's element type, as a plain argument binds them (decision 566);
 // an untyped element binds nothing.
 func (f *fctx) unifySplat(m *Method, p Param, env map[string]Type, elem Type) {
 	if _, isAny := elem.(TAny); elem == nil || isAny {
@@ -714,7 +714,7 @@ func (f *fctx) splatSlice(n parser.Node, code string, from, to Type) string {
 func (f *fctx) overload(e *entry, recvT Type, args []parser.Node) *entry {
 	r := f.overload0(e, recvT, args)
 	if r != nil && f.c.kernelFnShadow(e.M, r.M) {
-		return nil // `def self.Integer(*)`: no twin of Kernel's function answers it (decision NNN)
+		return nil // `def self.Integer(*)`: no twin of Kernel's function answers it (decision 571)
 	}
 	return r
 }

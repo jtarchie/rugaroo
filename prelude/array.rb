@@ -481,7 +481,7 @@ class Array < Object
     out
   end
 
-  # product with a block: MRI copies self and other before the first yield, yields each pair, returns self (decision NNN).
+  # product with a block: MRI copies self and other before the first yield, yields each pair, returns self (decision 570).
   #: [U] (Array[U]) { ([E, U]) -> void } -> self
   def __product_block(other)
     xs = dup

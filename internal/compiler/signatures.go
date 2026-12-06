@@ -485,7 +485,7 @@ func (c *Compiler) inferRet(m *Method) {
 			j, ok = TAny{}, true
 			m.retWhy = "returns both " + typeString(ret) + " and " + typeString(t)
 		}
-		if !ok && m.Owner != nil && m.Owner.GoType != "" && (mentionsVar(ret) || mentionsVar(t)) { // a reopened core container's `r.nil? ? :none : r`: an element type variable has no union slot, so untyped (decision NNN); a user generic class keeps the annotate error
+		if !ok && m.Owner != nil && m.Owner.GoType != "" && (mentionsVar(ret) || mentionsVar(t)) { // a reopened core container's `r.nil? ? :none : r`: an element type variable has no union slot, so untyped (decision 568); a user generic class keeps the annotate error
 			j, ok = TAny{}, true
 		}
 		if !ok {
@@ -516,7 +516,7 @@ func (c *Compiler) inferRet(m *Method) {
 // retFailed answers inferRet for a body that did not compile, or re-panics its error.
 func (c *Compiler) retFailed(m *Method, nw int, err *compileError) {
 	switch {
-	case m.retTentative: // a body that does not infer alone (recursion through a helper): the inherited return, as before (decision NNN)
+	case m.retTentative: // a body that does not infer alone (recursion through a helper): the inherited return, as before (decision 564)
 		c.dropWarnings(nw)
 		m.Ret, m.ownRet = m.inheritedRet, false
 	case c.round: // a body its still-untyped parameters break returns untyped this round, so its callers still record what they pass
@@ -787,7 +787,7 @@ func (c *Compiler) inheritSignature(m *Method) bool {
 }
 
 // inheritRet gives m its parent's return, or leaves a def's to inferRet: the inherited return stands only if the
-// body's returns fit it (decision NNN).
+// body's returns fit it (decision 564).
 func (c *Compiler) inheritRet(m *Method, e *entry) {
 	r := subst(e.M.Ret, e.Env)
 	if r != nil && !isAny(r) && !isVoid(r) && m.Kind == kindDef && m.Node != nil && !e.M.inferRet && !c.gemFile(m.File) && c.inheritsRet(m) {
@@ -799,7 +799,7 @@ func (c *Compiler) inheritRet(m *Method, e *entry) {
 }
 
 // sigRet is m's return when a signature fixes it: its own, or an override's inherited one that its body has not
-// (yet) been found to leave (decision NNN), so the type graph reads it as it did when the return was inherited.
+// (yet) been found to leave (decision 564), so the type graph reads it as it did when the return was inherited.
 func sigRet(m *Method) (Type, bool) {
 	if m.retTentative && !m.ownRet {
 		return m.inheritedRet, true
@@ -818,7 +818,7 @@ func (c *Compiler) tentativeRet(m *Method, ret Type) Type {
 	if !m.ownRet {
 		return m.inheritedRet
 	}
-	m.retWhy = "own return: does not fit the inherited " + typeString(m.inheritedRet) + " (decision NNN)"
+	m.retWhy = "own return: does not fit the inherited " + typeString(m.inheritedRet) + " (decision 564)"
 	return ret
 }
 
@@ -938,7 +938,7 @@ func (c *Compiler) forwardParent(m *Method) *entry {
 }
 
 // sigParent is the method whose signature an unannotated m takes, if any: inheritedSig's, but a user def named like a
-// Kernel function (`def self.rand(n) = :sub`) keeps its own (decision NNN).
+// Kernel function (`def self.rand(n) = :sub`) keeps its own (decision 571).
 func (c *Compiler) sigParent(m *Method) *entry {
 	e := c.inheritedSig(m)
 	if e != nil && c.kernelFnShadow(m, e.M) {

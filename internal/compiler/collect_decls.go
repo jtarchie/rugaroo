@@ -781,7 +781,7 @@ func (c *Compiler) collectClassEval(ctx context.Context, f *File, cls *Class, n 
 
 // collectConstClassEval is a user file's `Const.class_eval { ... }` (or module_eval, class_exec, module_exec) with a
 // literal parameterless block that reads no outer local: the block is collected as that class's body where it stands
-// and the call is nil (decision NNN). False leaves the call to the ordinary path.
+// and the call is nil (decision 565). False leaves the call to the ordinary path.
 func (c *Compiler) collectConstClassEval(ctx context.Context, f *File, n *parser.CallNode, scope []*Class) bool {
 	if f.isPrelude() || c.gemFile(f) || n.Receiver == nil || n.Arguments != nil {
 		return false
@@ -818,7 +818,7 @@ func (c *Compiler) collectConstClassEval(ctx context.Context, f *File, n *parser
 // classEvalConstsAgree reports whether collecting a `Const.class_eval` block under cls's lexical scope leaves its
 // constants where MRI puts them: a block keeps its caller's cref, so it may not define a constant, class or module
 // (MRI defines them in the caller's scope), nor read a name that cls's lexical chain, outside the caller's, defines
-// (MRI would find the caller's; decision NNN).
+// (MRI would find the caller's; decision 565).
 func (c *Compiler) classEvalConstsAgree(body parser.Node, cls *Class, scope []*Class) bool {
 	var inner []*Class
 	for _, k := range c.lexicalOf(cls) {

@@ -201,5 +201,5 @@ string_bin = "é".b
 p string_bin
 p "é".b, "é"
 
-# grapheme clusters (decision NNN)
+# grapheme clusters (decision 563)
 p [1, "cd"][1].grapheme_clusters

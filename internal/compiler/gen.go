@@ -449,7 +449,7 @@ type tail struct {
 	typ    Type    // nil: infer (probe)
 	types  *[]Type // collector while inferring
 	lits   *[]bool // with types: whether each value was an Array or Hash literal (untypedContainerJoin, decision 414)
-	optArm bool    // the non-nil side of an `if` without `else` in a predicate block: a `T?`'s truthiness (decision NNN)
+	optArm bool    // the non-nil side of an `if` without `else` in a predicate block: a `T?`'s truthiness (decision 567)
 	hint   Type    // while inferring: what the value is expected to be, for literals (`T.let(if c then [[], x] ... end, [A, B])`)
 }
 
@@ -530,7 +530,7 @@ func (f *fctx) applyTail(n parser.Node, e expr, t tail) {
 }
 
 // predicateTail: t is a Ruby block's Boolean result, returned from its closure or stored in the closure's ret_ by a
-// begin around it (decision NNN). f.block names any Go block (an if branch too), so f.closures is what tells a block's
+// begin around it (decision 567). f.block names any Go block (an if branch too), so f.closures is what tells a block's
 // result from a method's.
 func (f *fctx) predicateTail(t tail) bool {
 	if f.closures == 0 || t.typ == nil || !isClass(t.typ, "Boolean") {
@@ -540,7 +540,7 @@ func (f *fctx) predicateTail(t tail) bool {
 }
 
 // predicateResult finishes a predicate block's nil or void result (it runs, and is false) and an else-less if's arm
-// (its truthiness; decisions 334, NNN). It reports false when e is left to the usual coercion.
+// (its truthiness; decisions 334, 567). It reports false when e is left to the usual coercion.
 func (f *fctx) predicateResult(n parser.Node, e expr, t tail) bool {
 	if !f.predicateTail(t) {
 		return false

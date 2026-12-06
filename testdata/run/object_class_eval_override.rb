@@ -1,4 +1,4 @@
-# A class's own `def self.class_eval` answers `Const.class_eval { ... }`: the block is not run as its body (decision NNN).
+# A class's own `def self.class_eval` answers `Const.class_eval { ... }`: the block is not run as its body (decision 565).
 class CevOverride
   def self.class_eval = 42
   def x = 1

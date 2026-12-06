@@ -1,5 +1,5 @@
 // gen-grapheme writes prelude/go/grapheme_tables.go: per-code-point Grapheme_Cluster_Break,
-// Extended_Pictographic and InCB classes read from MRI's Onigmo properties (decision NNN).
+// Extended_Pictographic and InCB classes read from MRI's Onigmo properties (decision 563).
 // Run from the repo root: go -C scripts/gen-grapheme run .
 package main
 

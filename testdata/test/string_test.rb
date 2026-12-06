@@ -535,7 +535,7 @@ continued"
       assert_equal ["A", "Ñ", "B"], out
     end
 
-    # grapheme_clusters follows UAX #29 extended clusters (decision NNN).
+    # grapheme_clusters follows UAX #29 extended clusters (decision 563).
     def test_grapheme_clusters
       assert_equal ["c", "d"], [1, "cd"][1].grapheme_clusters
       assert_equal ["é", "x"], "éx".grapheme_clusters

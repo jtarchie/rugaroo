@@ -1843,7 +1843,7 @@ type rbFreezable interface {
 	rbSetFrozen()
 }
 
-// rbFrozenProcs holds the frozen Procs, keyed by their *func pointer (decision NNN).
+// rbFrozenProcs holds the frozen Procs, keyed by their *func pointer (decision 562).
 var rbFrozenProcs sync.Map
 
 func rbProcFreeze(p any) { rbFrozenProcs.Store(p, struct{}{}) }

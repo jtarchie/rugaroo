@@ -384,7 +384,7 @@ func (f *fctx) superValueInit(n parser.Node, args *parser.ArgumentsNode, forward
 	return expr{code: f.selfCode + "." + superField(o.Super) + " = " + f.coerce(n, built, TClass{C: o.Super}), typ: TVoid{}, stmt: true}, true
 }
 
-// superCountOverload is decision NNN: a super whose argument count its target cannot take goes to the receiver
+// superCountOverload is decision 568: a super whose argument count its target cannot take goes to the receiver
 // class's `__<name>_<count>`, as a call does (decision 12): a reopened Array#first's bare super reaches
 // Enumerable's `__first_0`.
 func (f *fctx) superCountOverload(e *entry, sargs []parser.Node) *entry {

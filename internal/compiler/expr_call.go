@@ -1001,7 +1001,7 @@ func (f *fctx) selfCall(n parser.Node, recv expr, name string, args []parser.Nod
 }
 
 // selfDefCall is selfCall's call of the owner's method (or a top-level def, top): a Kernel function or top-level def a
-// subclass defines dispatches on self first (decision NNN).
+// subclass defines dispatches on self first (decision 571).
 func (f *fctx) selfDefCall(n parser.Node, e *entry, recv expr, name string, args []parser.Node, block parser.Node, top bool) expr {
 	if x, ok := f.shadowedSelfCall(n, e, recv, name, args, block); ok {
 		return x
@@ -1033,7 +1033,7 @@ func (f *fctx) iterCallValue(n *parser.CallNode, recv expr) (expr, bool) {
 		// (rubocop's gemspec_filepath) is the break's value, nil when the method runs to its end (decision 475)
 		return f.brokenIterValue(n, recv), true
 	case n.Name == "cycle" && e.M.File != nil && e.M.File.isPrelude():
-		// a core `cycle` with a block runs, then is nil (decision NNN)
+		// a core `cycle` with a block runs, then is nil (decision 566)
 		call := *n
 		call.Receiver = &exprNode{Node: n.Receiver, e: recv}
 		f.genStmt(&call, tail{})

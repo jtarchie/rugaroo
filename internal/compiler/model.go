@@ -217,7 +217,7 @@ type Method struct {
 	forwardAll   bool   // `def f(...)`: its signature is its forwarding target's (resolveForwarding)
 	resolved     bool
 	inherited    *Method // signature source for unannotated overrides
-	retTentative bool    // inheritSignature left Ret to inferRet: the inherited return stands only if the body's returns fit it (decision NNN)
+	retTentative bool    // inheritSignature left Ret to inferRet: the inherited return stands only if the body's returns fit it (decision 564)
 	ownRet       bool    // retTentative, and the body's returns did not fit: relinkOverrides gives it its own Go name
 	inheritedRet Type    // that inherited return
 	inferRet     bool    // no return annotation: Ret comes from the body (inferRet)

@@ -681,7 +681,7 @@ module MethodTests
     end
   end
 
-  # The instance-method version, and a top-level def a subclass redefines (decision NNN).
+  # The instance-method version, and a top-level def a subclass redefines (decision 571).
   class MethodKernelBase
     def go = rand(1)
     def fmt = format("%d", 1)

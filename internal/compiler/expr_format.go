@@ -131,7 +131,7 @@ func (f *fctx) literalFormatCall(n *parser.CallNode) (*parser.StringNode, []pars
 			return nil, nil
 		}
 		if f.owner != nil && !f.owner.universal && !f.owner.IsModule && !f.lenient() && f.owner.descendantDefines(n.Name, true) {
-			return nil, nil // a subclass defines it: shadowedSelfCall picks per class (decision NNN)
+			return nil, nil // a subclass defines it: shadowedSelfCall picks per class (decision 571)
 		}
 		lit, _ := callArgs(n)[0].(*parser.StringNode)
 		return lit, callArgs(n)[1:]

@@ -61,7 +61,7 @@ func (c *Compiler) linkOverrides(cls *Class) {
 		if pe == nil || !inInterface(m) || !inInterface(pe.M) || m.seqAdapter != pe.M.seqAdapter {
 			continue
 		}
-		if m.retTentative && m.Ret == nil { // linked as the inherited return; relinkOverrides splits the slot if inference finds its own (decision NNN)
+		if m.retTentative && m.Ret == nil { // linked as the inherited return; relinkOverrides splits the slot if inference finds its own (decision 564)
 			m.Ret = m.inheritedRet
 			defer func() { m.Ret = nil }()
 		}
@@ -113,7 +113,7 @@ func (c *Class) includerDefines(name string, seen map[*Class]bool) bool {
 }
 
 // kernelFnShadow reports a user def named like one of the prelude's private Kernel functions (`def self.rand(n)`):
-// the def keeps its own signature and is no override of Kernel's slot (decision NNN).
+// the def keeps its own signature and is no override of Kernel's slot (decision 571).
 func (c *Compiler) kernelFnShadow(m, parent *Method) bool {
 	return kernelFn(parent) && m.File != nil && !m.File.isPrelude() && !c.gemFile(m.File)
 }
@@ -213,7 +213,7 @@ func (c *Compiler) restEachOfEnumerable(cls *Class, m *Method) bool {
 
 // relinkOverrides links, in gem code, the overrides only return inference tells apart from their parent's slot
 // (linkOverrides runs before decision 36), a program's unannotated override whose body left its inherited return
-// (decision NNN), and overrides of an included module's method, which the module's Self
+// (decision 564), and overrides of an included module's method, which the module's Self
 // constraint calls through its own signature: each gets an adapter for the slot it no longer answers.
 func (c *Compiler) relinkOverrides() {
 	c.typeAbstracts()
