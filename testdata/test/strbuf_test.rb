@@ -247,6 +247,12 @@ module StrbufTests
       assert_equal "JELLO world", t
       assert_equal ["JELLO ", "world"], [s.slice!(0, 6), t.dup]
       assert_equal ["or", "wld"], [s.slice!(1..2), t.dup]
+      s[/l/] = "L"
+      s["w"] = "W"
+      assert_equal "WLd", t
+      assert_equal ["L", nil, "d", "W", nil], [s.slice!(/L/), s.slice!(/z/), s.slice!("d"), s.slice!(0), s.slice!(5)]
+      assert_equal "", t
+      assert_raises(IndexError) { s[/z/] = "x" }
     end
 
     def test_lambda_capture

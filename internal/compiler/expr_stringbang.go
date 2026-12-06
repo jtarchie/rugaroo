@@ -360,6 +360,10 @@ func (f *fctx) stringIndexSet(n *parser.CallNode, args []parser.Node, cur string
 	switch {
 	case isClass(at.typ, "Range") && len(args) == 2:
 		helper = "__with_range"
+	case isClass(at.typ, "Regexp") && len(args) == 2:
+		helper = "__with_regexp"
+	case isClass(at.typ, "String") && len(args) == 2:
+		helper = "__with_string"
 	case len(args) == 2:
 		idx = append(idx, &exprNode{e: expr{code: "Integer(1)", typ: f.cls("Integer"), lit: true}})
 	}
@@ -406,14 +410,16 @@ func (f *fctx) stringSliceBang(n *parser.CallNode, args []parser.Node, cur func(
 	if len(args) == 1 { // `buf.slice!(0..i)`: a Range's part, as String#[] takes it
 		var at expr
 		f.probe(func() { at = f.genExpr(args[0], nil) })
-		if !isClass(at.typ, "Range") {
+		helper := map[string]string{"Range": "__rest_of_slice", "Integer": "__rest_of_slice_at", "Regexp": "__rest_of_slice_re", "String": "__rest_of_slice_str"}
+		tc, ok := at.typ.(TClass)
+		if !ok || helper[tc.C.RubyName] == "" {
 			return expr{}, false
 		}
 		s0, got := f.newTmp(), f.newTmp()
 		f.emit("%s := %s", s0, cur())
 		g := f.genMethodCall(n, expr{code: s0, typ: str}, "[]", args, nil)
 		f.emit("%s := %s", got, g.code)
-		rest := f.genMethodCall(n, expr{code: s0, typ: str}, "__rest_of_slice", args, nil)
+		rest := f.genMethodCall(n, expr{code: s0, typ: str}, helper[tc.C.RubyName], args, nil)
 		write(rest)
 		return expr{code: got, typ: g.typ}, true
 	}

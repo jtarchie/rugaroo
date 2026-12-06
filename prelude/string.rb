@@ -26,6 +26,51 @@ class String < Object
     self[0, start].to_s + self[(start + got.size)..].to_s
   end
 
+  # What slice!(i) leaves: self without the character at i, or self when there is none.
+  #: (Integer) -> String
+  def __rest_of_slice_at(i)
+    return self if self[i].nil?
+
+    i += size if i < 0
+    self[0, i].to_s + self[(i + 1)..].to_s
+  end
+
+  # What slice!(re) leaves: self without its first match, or self when there is none.
+  #: (Regexp) -> String
+  def __rest_of_slice_re(re)
+    m = re.match(self)
+    return self unless m
+
+    m.pre_match + m.post_match
+  end
+
+  # What slice!(str) leaves: self without the first occurrence of str, or self when there is none.
+  #: (String) -> String
+  def __rest_of_slice_str(str)
+    i = index(str)
+    return self unless i
+
+    self[0, i].to_s + self[(i + str.size)..].to_s
+  end
+
+  # What `s[re] = v` leaves: v in place of the first match, MRI's IndexError when there is none.
+  #: (Regexp, String) -> String
+  def __with_regexp(re, v)
+    m = re.match(self)
+    raise IndexError, "regexp not matched" unless m
+
+    m.pre_match + v + m.post_match
+  end
+
+  # What `s[str] = v` leaves: v in place of the first occurrence of str, MRI's IndexError when there is none.
+  #: (String, String) -> String
+  def __with_string(str, v)
+    i = index(str)
+    raise IndexError, "string not matched" unless i
+
+    self[0, i].to_s + v + self[(i + str.size)..].to_s
+  end
+
   # What a gem's `s[range] = v` leaves (decision 324): self with the part self[range] is replaced by v.
   #: (Range[Integer], String) -> String
   def __with_range(r, v)
