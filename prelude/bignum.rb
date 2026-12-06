@@ -137,11 +137,75 @@ class Bignum < Object
   #: () -> String
   def inspect = to_s
 
-  #: () -> Integer
-  def to_i = %x{ rbBignumToInt(self) }
+  # MRI's Integer#to_i is the receiver: a Bignum stays one (rbBignumToInt converts where an Integer is wanted)
+  #: () -> Bignum
+  def to_i = self
+
+  #: () -> Bignum
+  def to_int = self
+
+  #: () -> Bignum
+  def ord = self
+
+  #: () -> Bignum
+  def numerator = self
 
   #: () -> Integer
-  def to_int = to_i
+  def denominator = 1
+
+  # rounding to a negative number of digits (`round(-2)`) rounds to that power of ten; else the receiver itself
+  #: (?Integer) -> Bignum
+  def floor(nd = 0)
+    return self if nd >= 0
+
+    self - self % (10**-nd)
+  end
+
+  #: (?Integer) -> Bignum
+  def ceil(nd = 0) = nd >= 0 ? self : -(-self).floor(nd)
+
+  #: (?Integer) -> Bignum
+  def truncate(nd = 0) = negative? ? ceil(nd) : floor(nd)
+
+  # half away from zero, as MRI's default
+  #: (?Integer) -> Bignum
+  def round(nd = 0)
+    return self if nd >= 0
+
+    m = 10**-nd
+    a = abs
+    r = a % m
+    v = r * 2 >= m ? a - r + m : a - r
+    negative? ? -v : v
+  end
+
+  #: (Bignum) -> bool
+  def allbits?(m) = (self & m) == m
+
+  #: (Bignum) -> bool
+  def anybits?(m) = !(self & m).zero?
+
+  #: (Bignum) -> bool
+  def nobits?(m) = (self & m).zero?
+
+  #: (Bignum) -> Bignum
+  def gcd(o) = %x{ rbBigOf(new(big.Int).GCD(nil, nil, new(big.Int).Abs(rbBigBig(self)), new(big.Int).Abs(rbBigBig(o)))) }
+
+  #: (Bignum) -> Bignum
+  def lcm(o)
+    return 0.__to_big if zero? || o.zero?
+
+    (self / gcd(o) * o).abs
+  end
+
+  # the bytes the value takes: a machine word up to 64 bits, then as many bytes as its magnitude needs
+  #: () -> Integer
+  def size = %x{
+    if self.b == nil {
+      return 8
+    }
+    return Integer((new(big.Int).Abs(self.b).BitLen() + 7) / 8)
+  }
 
   #: () -> Float
   def to_f = %x{ rbBigToF(self) }

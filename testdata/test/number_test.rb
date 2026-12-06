@@ -2776,6 +2776,16 @@ module NumberTests
       assert_equal Integer, f.class
     end
 
+    def test_promote_bignum_methods
+      b = 2**64 + 7
+      assert_equal [8, 9, 26], [(256**7).size, (256**8).size, (2**200).size]
+      assert_equal [1, 55_340_232_221_128_654_869], [b.gcd(2**70), b.lcm(3)]
+      assert_equal [18_446_744_073_709_552_000, -18_446_744_073_709_551_620, 18_446_744_073_709_551_600], [b.round(-3), (-b).round(-1), b.floor(-2)]
+      assert_equal [-18_446_744_073_709_551_600, -18_446_744_073_709_551_600], [(-b).ceil(-2), (-b).truncate(-2)]
+      assert_equal [true, true, false], [b.allbits?(7), b.nobits?(8), b.anybits?(8)]
+      assert_equal [b, b, 1, b + 1], [b.ord, b.numerator, b.denominator, b.to_i + 1]
+    end
+
     # pack's integer directives write a Bignum's low bits; 'w' writes all of it; float directives take it as a Float
     def test_promote_pack
       hex = [[2**64 + 1].pack("Q"), [2**70 - 1].pack("l"), [-(2**64) - 3].pack("q"), [2**70].pack("w"), [2**70].pack("e")].map { |s| s.unpack1("H*") }

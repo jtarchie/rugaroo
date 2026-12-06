@@ -118,6 +118,9 @@ func (f *fctx) analyze(fresh func(), run func(int)) {
 			break
 		}
 		p := maps.Clone(f.promoted)
+		if p == nil { // a method no loop-growth rule promoted (a prelude method's Bignum local)
+			p = map[string]bool{}
+		}
 		maps.Copy(p, add)
 		restore()
 		f.promoted, saved.promoted = p, p
