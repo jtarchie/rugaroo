@@ -264,6 +264,48 @@ module InferTests
     end
   end
 
+  class OwnRetNilQ
+    def nil? = :no
+  end
+
+  class OwnRetToS
+    def to_s = :sym
+  end
+
+  class OwnRetFits # body fits the inherited bool: keeps the inherited slot
+    def frozen? = true
+  end
+
+  class OwnRetTree # to_s recurses through a helper: keeps the inherited String
+    def initialize(v, kids) #: (Integer, Array[OwnRetTree]) -> void
+      @v = v
+      @kids = kids
+    end
+
+    def to_s = own_ret_render
+
+    def own_ret_render = "#{@v}[#{@kids.map { |k| k.to_s }.join(",")}]"
+  end
+
+  class OverrideOwnRetTest < Minitest::Test
+    def test_unrelated_override_does_not_break_nil_p
+      x = [1, nil][1]
+      assert_equal true, x.nil?
+      assert_equal [false, true], [1, nil].map(&:nil?)
+      assert_equal 1, [3, 1, 2].min_by { |v| v }
+    end
+
+    def test_override_returns_its_own_value
+      assert_equal :no, OwnRetNilQ.new.nil?
+      assert_equal :sym, OwnRetToS.new.to_s
+      assert_equal true, OwnRetFits.new.frozen?
+    end
+
+    def test_recursive_override_keeps_inherited_return
+      assert_equal "1[2[]]", OwnRetTree.new(1, [OwnRetTree.new(2, [])]).to_s
+    end
+  end
+
   class InitInheritTest < Minitest::Test
     def test_initialize_inherits_only_through_a_passing_super
       assert_equal ["ev x", "ev y"], [InitImm.new("x").label, InitPass.new(InitEv.new("y")).label]

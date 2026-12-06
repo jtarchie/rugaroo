@@ -1630,11 +1630,11 @@ func (g *typeGraph) invoke(m, callee *Method, args []Type, n *parser.CallNode) T
 			}
 		}
 	}
-	if !callee.inferRet && callee.Ret != nil {
-		if isAny(callee.Ret) {
+	if r, ok := sigRet(callee); ok {
+		if isAny(r) {
 			g.last = "declared untyped return"
 		}
-		return callee.Ret
+		return r
 	}
 	t := g.read(retSlot(callee))
 	if isAny(t) {
@@ -1801,8 +1801,8 @@ func (g *typeGraph) super(m *Method, n parser.Node, args []Type) (t Type) {
 	}
 	if e.M.File != nil && !e.M.File.isPrelude() && e.M.Kind == kindDef && e.M.Node != nil {
 		g.flowArgs(e.M, args, false)
-		if !e.M.inferRet && e.M.Ret != nil {
-			return e.M.Ret
+		if r, ok := sigRet(e.M); ok {
+			return r
 		}
 		return g.read(retSlot(e.M))
 	}
@@ -3375,8 +3375,8 @@ func (g *typeGraph) userCoerce(m *Method, n *parser.CallNode, rc TClass, args []
 	}
 	g.flowArgs(ce.M, []Type{rc}, false)
 	var pt Type
-	if !ce.M.inferRet && ce.M.Ret != nil {
-		pt = ce.M.Ret
+	if r, ok := sigRet(ce.M); ok {
+		pt = r
 	} else {
 		pt = g.read(retSlot(ce.M))
 	}

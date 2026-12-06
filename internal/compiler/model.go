@@ -194,41 +194,44 @@ type Method struct {
 	Protected       bool // callable with an explicit receiver only from inside the owner's family
 	Node            *parser.DefNode
 	srcPos
-	Scope       []*Class // lexical scope (Module.nesting), innermost last
-	sigText     string
-	declared    bool        // a `#:` or Sorbet sig typed it: its param types are the author's, not guessed (decision 241)
-	retWhy      string      // RUGAROO_UNTYPED_WHY: why inferRet left the return untyped
-	retRoot     untypedRoot // RUGAROO_UNTYPED_REPORT: the root of the untyped value the body returns, when it has one
-	roundRet    bool        // untyped only this inference round, its parameters typed from use not known yet: no local widens to it (decision 358)
-	retUnion    Type        // a gem sig's `U | String` return, untyped as declared (decision 172): a call that leaves U unbound gets String (decision 321)
-	sig         *rbs.MethodType
-	arms        []*rbs.MethodType // a `.rbs` sig's overloads; sig is their merge, the call site picks one (decision 12)
-	TypeParams  []string
-	Params      []Param
-	Block       *BlockSig
-	Ret         Type
-	Iterator    bool   // block returns void → iter.Seq
-	seqAdapter  bool   // a closure overriding an iterator: GoName gains _blk, an iter.Seq adapter keeps the name
-	staticPriv  int8   // staticPrivate's answer once class shapes are fixed (Class.shapeFixed): 0 unknown, 1 yes, 2 no
-	protoOpt    bool   // a to_s or inspect whose parameters are all optional (ast's `inspect(indent=0)`): GoName gains _opt, a no-argument adapter keeps the name the runtime asserts
-	seqRest     bool   // an iterator `each(*args)` under Enumerable: GoName gains _rest, a no-argument iter.Seq adapter keeps the name
-	shadowed    []slot // ancestors' interface slots this override's signature differs from, nearest first; adapters answer them
-	BlockParam  string // name of an explicit &block parameter
-	forwardAll  bool   // `def f(...)`: its signature is its forwarding target's (resolveForwarding)
-	resolved    bool
-	inherited   *Method // signature source for unannotated overrides
-	inferRet    bool    // no return annotation: Ret comes from the body (inferRet)
-	advisoryRet bool    // a sidecar's `untyped` return: a hint, so the body types it as an unannotated def's (decision 494)
-	hintRet     Type    // that hint, resolved: what an inference that ends untyped falls back to
-	newTail     bool    // its value is `new(...)` on self: an instance of the class it is called on, as `-> instance` says
-	inferring   bool
-	recursed    bool    // inferRet met a call to itself while inferring: its return is a fixpoint (decision 355)
-	structDef   *Method // the generated Struct/Data method a block def overrides; super reaches it
-	superTarget *Method // a prepended module's copy: the class's own method it wraps, which super calls (decision 199)
-	fwdTarget   *Class  // a delegation's `(...)` forwarder: the class it forwards to
-	poison      string  // a gem method whose body does not compile: why; its body raises NotImplementedError (decision 205)
-	freeName    string  // its free func's name when Owner_Name is taken by a class (separateFreeFuncs)
-	valueGen    bool    // generated for Struct/Data: a pattern reads the members directly (decision 143)
+	Scope        []*Class // lexical scope (Module.nesting), innermost last
+	sigText      string
+	declared     bool        // a `#:` or Sorbet sig typed it: its param types are the author's, not guessed (decision 241)
+	retWhy       string      // RUGAROO_UNTYPED_WHY: why inferRet left the return untyped
+	retRoot      untypedRoot // RUGAROO_UNTYPED_REPORT: the root of the untyped value the body returns, when it has one
+	roundRet     bool        // untyped only this inference round, its parameters typed from use not known yet: no local widens to it (decision 358)
+	retUnion     Type        // a gem sig's `U | String` return, untyped as declared (decision 172): a call that leaves U unbound gets String (decision 321)
+	sig          *rbs.MethodType
+	arms         []*rbs.MethodType // a `.rbs` sig's overloads; sig is their merge, the call site picks one (decision 12)
+	TypeParams   []string
+	Params       []Param
+	Block        *BlockSig
+	Ret          Type
+	Iterator     bool   // block returns void → iter.Seq
+	seqAdapter   bool   // a closure overriding an iterator: GoName gains _blk, an iter.Seq adapter keeps the name
+	staticPriv   int8   // staticPrivate's answer once class shapes are fixed (Class.shapeFixed): 0 unknown, 1 yes, 2 no
+	protoOpt     bool   // a to_s or inspect whose parameters are all optional (ast's `inspect(indent=0)`): GoName gains _opt, a no-argument adapter keeps the name the runtime asserts
+	seqRest      bool   // an iterator `each(*args)` under Enumerable: GoName gains _rest, a no-argument iter.Seq adapter keeps the name
+	shadowed     []slot // ancestors' interface slots this override's signature differs from, nearest first; adapters answer them
+	BlockParam   string // name of an explicit &block parameter
+	forwardAll   bool   // `def f(...)`: its signature is its forwarding target's (resolveForwarding)
+	resolved     bool
+	inherited    *Method // signature source for unannotated overrides
+	retTentative bool    // inheritSignature left Ret to inferRet: the inherited return stands only if the body's returns fit it (decision NNN)
+	ownRet       bool    // retTentative, and the body's returns did not fit: relinkOverrides gives it its own Go name
+	inheritedRet Type    // that inherited return
+	inferRet     bool    // no return annotation: Ret comes from the body (inferRet)
+	advisoryRet  bool    // a sidecar's `untyped` return: a hint, so the body types it as an unannotated def's (decision 494)
+	hintRet      Type    // that hint, resolved: what an inference that ends untyped falls back to
+	newTail      bool    // its value is `new(...)` on self: an instance of the class it is called on, as `-> instance` says
+	inferring    bool
+	recursed     bool    // inferRet met a call to itself while inferring: its return is a fixpoint (decision 355)
+	structDef    *Method // the generated Struct/Data method a block def overrides; super reaches it
+	superTarget  *Method // a prepended module's copy: the class's own method it wraps, which super calls (decision 199)
+	fwdTarget    *Class  // a delegation's `(...)` forwarder: the class it forwards to
+	poison       string  // a gem method whose body does not compile: why; its body raises NotImplementedError (decision 205)
+	freeName     string  // its free func's name when Owner_Name is taken by a class (separateFreeFuncs)
+	valueGen     bool    // generated for Struct/Data: a pattern reads the members directly (decision 143)
 
 	calleeDefaults bool // Ruby runs defaults in the callee: Go takes rbArgc first, callers pass zero values for the rest
 	superBridge    bool // a module method whose `super` target depends on the includer (superBridges)
