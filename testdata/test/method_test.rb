@@ -368,6 +368,37 @@ def method_dup_underscore(_a, _a) = _a
 def method_dup_underscore_rest(_a, *_a) = _a
 
 module MethodTests
+  class ToProcDoubler
+    attr_reader :conversions
+
+    def initialize = @conversions = 0
+
+    def to_proc
+      @conversions += 1
+      proc { |x| x * 2 }
+    end
+  end
+
+  class ToProcBlockArgTest < Minitest::Test
+    def test_block_arg_user_to_proc
+      d = ToProcDoubler.new
+      assert_equal [2, 4, 6], [1, 2, 3].map(&d)
+      assert_equal 1, d.conversions
+      o = [ToProcDoubler.new, 1][0]
+      assert_equal [2], [1].map(&o)
+    end
+
+    # MRI evaluates the receiver and arguments, then calls to_proc
+    def test_block_arg_user_to_proc_order
+      log = []
+      d = ToProcDoubler.new
+      xs = [(log << :arg; 1)].map(&(log << :obj; d))
+      assert_equal [2], xs
+      assert_equal %i[arg obj], log
+      assert_equal 1, d.conversions
+    end
+  end
+
   # `yield(*xs)`: the block takes the elements, `{ (*T) -> R }`, and a tail yield is the method's value (decision 363)
   class SplatYielder
     def m(*a)
