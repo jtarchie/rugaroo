@@ -1,3 +1,4 @@
 # Left out of the `RUGAROO_INT_OVERFLOW=wrap go test ./...` lane (decision 372); same format as raise-skip.txt.
 TestMinitest/number test_promote_growth                  # Bignums; wrap answers wrapped values
 TestMinitest/number test_gcd_lcm_at_min                  # MRI exact or RangeError; wrap answers a wrapped value
+TestMinitest/number test_promote_pack                   # Bignums in pack; wrap answers RangeError or other bits

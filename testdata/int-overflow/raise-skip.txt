@@ -3,3 +3,4 @@
 TestMinitest/number test_wrap_low_bits                   # wrap's low bits; raise answers RangeError
 TestMinitest/number test_promote_growth                  # Bignums; raise answers RangeError
 TestMinitest/number test_wrap_sum_low_bits               # sum past 64 bits; raise answers RangeError
+TestMinitest/number test_promote_pack                   # Bignums in pack; raise answers RangeError or other bits

@@ -2775,6 +2775,13 @@ module NumberTests
       assert_equal true, a > 2**63
       assert_equal Integer, f.class
     end
+
+    # pack's integer directives write a Bignum's low bits; 'w' writes all of it; float directives take it as a Float
+    def test_promote_pack
+      hex = [[2**64 + 1].pack("Q"), [2**70 - 1].pack("l"), [-(2**64) - 3].pack("q"), [2**70].pack("w"), [2**70].pack("e")].map { |s| s.unpack1("H*") }
+      assert_equal ["0100000000000000", "ffffffff", "fdffffffffffffff", "8180808080808080808000", "00008062"], hex
+      assert_equal "000000000000e03f", [Rational(1, 2)].pack("d").unpack1("H*")
+    end
   end
 end
 

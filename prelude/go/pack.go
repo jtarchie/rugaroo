@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"math/big"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -287,8 +288,15 @@ func rbPack(items []any, format string) string {
 		}
 		panic(rbConvError(v, "String"))
 	}
-	integer := func() int {
-		switch x := next().(type) {
+	// intOf: trunc packs a Bignum's low 64 bits, two's complement, as MRI's integer directives (decision 372)
+	intOf := func(v any, trunc bool) int {
+		switch x := v.(type) {
+		case Bignum:
+			if trunc {
+				return int(rbBigLow64(x)) //nolint:gosec // the bits, as MRI
+			}
+		}
+		switch x := v.(type) {
 		case Integer:
 			return int(x)
 		case Float:
@@ -302,6 +310,7 @@ func rbPack(items []any, format string) string {
 			panic(rbConvError(x, "Integer"))
 		}
 	}
+	integer := func() int { return intOf(next(), false) }
 	for _, d := range rbPackParse(format, "pack") {
 		if d.fail != nil {
 			d.fail()
@@ -312,7 +321,7 @@ func rbPack(items []any, format string) string {
 				n = len(items)
 			}
 			for range n {
-				b = rbPackPut(b, uint64(integer()), size, big)
+				b = rbPackPut(b, uint64(intOf(next(), true)), size, big)
 			}
 			continue
 		}
@@ -328,6 +337,10 @@ func rbPack(items []any, format string) string {
 					f = float64(x)
 				case Integer:
 					f = float64(x)
+				case Bignum:
+					f = float64(rbBigToF(x))
+				case *Rational:
+					f, _ = x.v.Float64()
 				default:
 					panic(NewTypeError(Ref(String("can't convert " + rbPackName(x) + " into Float"))))
 				}
@@ -434,7 +447,15 @@ func rbPack(items []any, format string) string {
 				n = len(items)
 			}
 			for range n {
-				c := integer()
+				v := next()
+				switch x := v.(type) {
+				case Bignum:
+					if x.b != nil {
+						b = rbPackBER(b, x.b)
+						continue
+					}
+				}
+				c := intOf(v, false)
 				if c < 0 {
 					panic(NewArgumentError(Ref(String("can't compress negative numbers"))))
 				}
@@ -905,4 +926,28 @@ func rbPackEscape(s string) string {
 		}
 	}
 	return b.String()
+}
+
+// rbPackBER is pack's 'w' for an Integer past 64 bits: base-128 digits, high first, each but the last with bit 7 set.
+func rbPackBER(b []byte, v *big.Int) []byte {
+	if v.Sign() < 0 {
+		panic(NewArgumentError(Ref(String("can't compress negative numbers"))))
+	}
+	var grp []byte
+	x, d := new(big.Int).Set(v), new(big.Int)
+	seven := big.NewInt(128)
+	for {
+		x.DivMod(x, seven, d)
+		grp = append(grp, byte(d.Uint64()))
+		if x.Sign() == 0 {
+			break
+		}
+	}
+	for k := len(grp) - 1; k >= 0; k-- {
+		if k > 0 {
+			grp[k] |= 0x80
+		}
+		b = append(b, grp[k])
+	}
+	return b
 }

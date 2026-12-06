@@ -69,6 +69,14 @@ func rbBignumToInt(x Bignum) Integer {
 	return x.i
 }
 
+// rbBigLow64 is x's low 64 bits in two's complement, what pack writes for an integer directive.
+func rbBigLow64(x Bignum) uint64 {
+	if x.b == nil {
+		return uint64(x.i)
+	}
+	return new(big.Int).And(x.b, new(big.Int).SetUint64(math.MaxUint64)).Uint64()
+}
+
 func rbBigAdd(x, y Bignum) Bignum {
 	if x.b == nil && y.b == nil {
 		if r := x.i + y.i; (r > x.i) == (y.i > 0) {
