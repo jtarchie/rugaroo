@@ -488,6 +488,10 @@ func (c *Compiler) inferRet(m *Method) {
 		if !ok && m.Owner != nil && m.Owner.GoType != "" && (mentionsVar(ret) || mentionsVar(t)) { // a reopened core container's `r.nil? ? :none : r`: an element type variable has no union slot, so untyped (decision 568); a user generic class keeps the annotate error
 			j, ok = TAny{}, true
 		}
+		if !ok && m.retTentative { // returns the join cannot unite (`{}` and a Hash[String, String]): the inherited return, as before decision 564
+			ret = m.inheritedRet
+			break
+		}
 		if !ok {
 			c.errorf(m.File, m.Node, "method %s returns both %s and %s; annotate its return type (`# @rbs return: T`)", m.Name, ret, t)
 		}
