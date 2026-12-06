@@ -302,6 +302,22 @@ module MethodTests
       assert_equal 2, [1, 2].public_method(:size).call
     end
 
+    def test_untyped_kernel_function
+      o = Object.new
+      assert_equal "1", o.method(:format).call("%d", 1)
+      assert_equal 12, o.method(:Integer).call("12")
+      assert_equal "3", 5.method(:format).call("%d", 3)
+      assert_equal "2", ImA.new.method(:format).call("%d", 2)
+      assert_equal "ff", method(:sprintf).call("%x", 255)
+      raised = begin
+        o.public_method(:format)
+        nil
+      rescue NameError => e
+        e
+      end
+      assert_kind_of NameError, raised
+    end
+
     def test_untyped_receiver
       x = 5 #: untyped
       m = x.method(:+)

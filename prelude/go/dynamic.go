@@ -241,3 +241,10 @@ func rbAt(xs []any, i int) any {
 	}
 	return nil
 }
+
+// rbPublicMethodCheck raises public_method's NameError for a name the receiver answers only privately (or not at all).
+func rbPublicMethodCheck(name string, recv any, public Boolean) {
+	if !public {
+		panic(NewNameError(Ref(String("method '" + name + "' for class '" + rbClassName(recv) + "' is private"))))
+	}
+}

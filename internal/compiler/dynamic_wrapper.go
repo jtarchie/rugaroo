@@ -21,6 +21,17 @@ func (c *Compiler) nilKernelBody(name string) string {
 	return c.dynWrapperBodyOrWarn(obj, e, name)
 }
 
+// privateKernelBody is nilKernelBody for a private Kernel function (`format`, `Integer`): the body a receiverless-style call
+// (`method(:format)`, `send`) on nil, a bare Object or a Proc runs (decision 141).
+func (c *Compiler) privateKernelBody(name string) string {
+	obj := c.classes["Object"]
+	e := obj.lookup(name)
+	if e == nil || !e.M.Private || e.M.generic() || e.M.Block != nil || name == "initialize" || rubyPrivate[name] {
+		return ""
+	}
+	return c.dynWrapperBodyOrWarn(obj, e, name)
+}
+
 // dynWrapper is one class's wrapper for a name, before emission.
 type dynWrapper struct {
 	cls     *Class
