@@ -681,3 +681,50 @@ module MethodTests
     end
   end
 end
+
+#: (untyped) -> untyped
+def method_call2(m) = m.call(ArgumentError, "bad")
+
+module MethodTests
+  # #245: Kernel functions (raise, fail, exit, abort) as Method targets on main (decision 141)
+  class KernelFunctionMethodTest < Minitest::Test
+    def test_raise_and_fail
+      msg = nil
+      begin
+        method_call2(method(:raise))
+      rescue ArgumentError => e
+        msg = e.message
+      end
+      assert_equal "bad", msg
+      begin
+        method(:fail).call(IndexError.new("idx"))
+      rescue IndexError => e
+        msg = e.message
+      end
+      assert_equal "idx", msg
+      begin
+        send(:raise, ArgumentError, "s")
+      rescue ArgumentError => e
+        msg = e.message
+      end
+      assert_equal "s", msg
+      assert_equal(-1, method(:raise).arity)
+    end
+
+    def test_exit_and_abort
+      st = nil
+      begin
+        method(:exit).call(3)
+      rescue SystemExit => e
+        st = e.status
+      end
+      assert_equal 3, st
+      begin
+        method(:abort).call
+      rescue SystemExit => e
+        st = e.status
+      end
+      assert_equal 1, st
+    end
+  end
+end

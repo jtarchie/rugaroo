@@ -185,6 +185,27 @@ func (f *fctx) dynClosure(e *entry, recvT Type, env map[string]Type, private, st
 	return "func(o_ any, args ...any) any {\n" + body + "}"
 }
 
+// hasClassTwins is whether e is a Kernel function with decision 12 class twins (`putc`, `__putc_string`): its F would
+// name only the base def's parameter classes. Other owners keep their typed F (`"s".method(:index).to_proc`).
+func hasClassTwins(e *entry) bool {
+	if e.M.Owner == nil || e.M.Owner.RubyName != "Kernel" {
+		return false
+	}
+	if _, op := opNames[e.M.Name]; op || !classTwins(e.M.Name) { // an operator keeps its typed F: `2.method(:==)` in a `when`
+		return false
+	}
+	prefix := "__" + overloadBase(e.M.Name) + "_"
+	for _, x := range e.M.Owner.methodSet() {
+		if isTwinName(x.M.Name, prefix) {
+			_, err := strconv.Atoi(x.M.Name[len(prefix):])
+			if err != nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // genBoundMethod is recv.method(:name): a Method[F] holding a closure over recv.
 func (f *fctx) genBoundMethod(n parser.Node, recv expr, name string, public bool) expr {
 	mc := f.c.classes["Method"]
@@ -209,6 +230,13 @@ func (f *fctx) genBoundMethod(n parser.Node, recv expr, name string, public bool
 		fe = o
 	}
 	f.methodTarget(n, fe, name, public)
+	if hasClassTwins(fe) { // `method(:putc).call("x")`: the twin is picked from the argument's class at run time
+		r := f.methodRecv(recv)
+		t := TClass{C: mc, Args: []Type{TAny{}}}
+		code := fmt.Sprintf("&Method[any]{dyn: %s, recv: %s, info: %s}",
+			f.dynClosure(e, recv.typ, env, !public, false), f.coerce(n, r, TAny{}), f.boundInfo(n, e, r, name))
+		return expr{code: code, typ: t}
+	}
 	ft := f.methodFnType(n, fe, f.callEnv(n, fe, recv), nil)
 	r := f.methodRecv(recv)
 	fn := f.funcClosure(n, ft.Params, ft.Ret, func(args []parser.Node) expr {
