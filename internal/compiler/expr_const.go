@@ -94,7 +94,7 @@ func (f *fctx) definedOther(v parser.Node) string {
 		*parser.GlobalVariableOrWriteNode, *parser.GlobalVariableAndWriteNode, *parser.ClassVariableOperatorWriteNode,
 		*parser.ClassVariableOrWriteNode, *parser.ClassVariableAndWriteNode, *parser.InstanceVariableAndWriteNode,
 		*parser.ConstantOperatorWriteNode, *parser.ConstantOrWriteNode, *parser.IndexOperatorWriteNode,
-		*parser.CallOperatorWriteNode, *parser.CallOrWriteNode, *parser.IndexOrWriteNode:
+		*parser.CallOperatorWriteNode, *parser.CallOrWriteNode, *parser.IndexOrWriteNode, *parser.CallAndWriteNode, *parser.IndexAndWriteNode:
 		return "assignment"
 	case *parser.NilNode:
 		if f.f.unsetMainIvars[v] { // an unwritten main ivar inside a larger defined? (decision 362)

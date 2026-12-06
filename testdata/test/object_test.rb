@@ -2692,6 +2692,18 @@ module ObjectTests
       c.label ||= "first"
       c.label ||= "second"
       assert_equal "first", c.label
+      assert_equal "third", (c.label &&= "third")
+      d = AoCounter.new
+      assert_nil(d.label &&= "x")
+      assert_nil d.label
+      row = [1, nil] #: Array[Integer?]
+      assert_equal 5, (row[0] &&= 5)
+      assert_nil(row[1] &&= 6)
+      assert_equal [5, nil], row
+      tags = {a: "x"} #: Hash[Symbol, String]
+      tags[:a] &&= "y"
+      tags[:b] &&= "z"
+      assert_equal({a: "y"}, tags)
       pt = AoPoint.new(1, 2)
       pt.x += 10
       pt.y -= 1

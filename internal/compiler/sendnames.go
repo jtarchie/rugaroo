@@ -835,6 +835,12 @@ func (s *sendNames) ev(n parser.Node) nval { //nolint:cyclop,gocyclo,funlen,goco
 		cur := s.callNamed(n, r, n.Receiver, n.ReadName, nil, nil)
 		s.callWrite(r, n.Receiver, n.WriteName, v)
 		return nval{n: snJoin(cur.n, v.n), e: snTopClass}
+	case *parser.CallAndWriteNode:
+		r := s.ev(n.Receiver)
+		v := s.ev(n.Value)
+		cur := s.callNamed(n, r, n.Receiver, n.ReadName, nil, nil)
+		s.callWrite(r, n.Receiver, n.WriteName, v)
+		return nval{n: snJoin(cur.n, v.n), e: snTopClass}
 	case *parser.IndexOperatorWriteNode:
 		r := s.ev(n.Receiver)
 		s.argList(argList(n.Arguments))

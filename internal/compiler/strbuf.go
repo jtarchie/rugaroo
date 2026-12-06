@@ -247,6 +247,15 @@ var strBangs = map[string]string{
 	"gsub!": "nil", "sub!": "nil", "lstrip!": "nil", "rstrip!": "nil", "strip!": "nil", "squeeze!": "nil", "delete!": "nil",
 	"tr!": "nil", "tr_s!": "nil", "delete_prefix!": "nil", "delete_suffix!": "nil",
 	"scrub!": "self", "encode!": "self", "unicode_normalize!": "self", "reverse!": "self", "succ!": "self", "next!": "self",
+	"bytesplice": "self",
+}
+
+// strBangPlain is the method whose result an in-place edit's contents become: upcase! is upcase.
+func strBangPlain(name string) string {
+	if name == "bytesplice" {
+		return "__bytespliced"
+	}
+	return strings.TrimSuffix(name, "!")
 }
 
 // strEditNames are the edits whose value is not the String: `s[i] = v` answers v, `s.slice!(i)` the removed part.
@@ -270,7 +279,7 @@ func (f *fctx) strBufBang(n *parser.CallNode, recv expr, args []parser.Node) (ex
 		return f.stringIndexSet(n, args, cur(), write)
 	}
 	plain := *n
-	plain.Name = strings.TrimSuffix(n.Name, "!")
+	plain.Name = strBangPlain(n.Name)
 	nv := f.strLate(&plain, expr{code: r, typ: TStrBuf{}}, args)
 	if !typeEq(nv.typ, f.cls("String")) {
 		f.strErrorf(n, "%s on a mutable String: %s answers %s, not a String (decision 573)", n.Name, plain.Name, nv.typ)

@@ -946,6 +946,79 @@ class String < Object
     span ? byteslice(span[0], span[1]) : nil
   end
 
+  # What bytesplice leaves (a mutable String's edit replaces its contents with it, decision 573), with MRI's checks:
+  # (index, length, str[, str_index, str_length]) or (range, str[, str_range]).
+  #: (*untyped) -> String
+  def __bytespliced(*args) = %x{
+    n := len(rest_)
+    if n < 2 || n > 5 {
+      panic(NewArgumentError(Ref(String(fmt.Sprintf("wrong number of arguments (given %d, expected 2..5)", n)))))
+    }
+    if n == 4 {
+      panic(NewArgumentError(Ref(String("wrong number of arguments (given 4, expected 2, 3, or 5)"))))
+    }
+    span := func(r any, size Integer) (Integer, Integer) {
+      sp, ok := rbRangeSlice(rbUnbox(r), size)
+      if !ok {
+        panic(NewTypeError(Ref(String("wrong argument type " + rbClassName(r) + " (expected Range)"))))
+      }
+      if sp == nil {
+        panic(NewRangeError(Ref(String(rbInspect(r) + " out of range"))))
+      }
+      return sp.F0, sp.F1
+    }
+    str := func(v any) String {
+      if s, ok := rbUnbox(v).(String); ok {
+        return s
+      }
+      panic(NewTypeError(Ref(String("no implicit conversion of " + rbClassName(v) + " into String"))))
+    }
+    num := func(v any) Integer {
+      if i, ok := rbUnbox(v).(Integer); ok {
+        return i
+      }
+      panic(NewTypeError(Ref(String("no implicit conversion of " + rbClassName(v) + " into Integer"))))
+    }
+    check := func(s String, beg, ln Integer) (Integer, Integer) {
+      slen := Integer(len(s))
+      if ln < 0 {
+        panic(NewIndexError(Ref(String(fmt.Sprintf("negative length %d", ln)))))
+      }
+      if beg > slen || beg < 0 && beg+slen < 0 {
+        panic(NewIndexError(Ref(String(fmt.Sprintf("index %d out of string", beg)))))
+      }
+      if beg < 0 {
+        beg += slen
+      }
+      ln = min(ln, slen-beg)
+      for _, at := range []Integer{beg, beg + ln} {
+        if at < slen && !utf8.RuneStart(s[at]) {
+          panic(NewIndexError(Ref(String(fmt.Sprintf("offset %d does not land on character boundary", at)))))
+        }
+      }
+      return beg, ln
+    }
+    var beg, ln, vbeg, vln Integer
+    var val String
+    if _, idx := rbUnbox(rest_[0]).(Integer); n == 2 || n == 3 && !idx {
+      beg, ln = span(rest_[0], Integer(len(self)))
+      val = str(rest_[1])
+      vln = Integer(len(val))
+      if n == 3 {
+        vbeg, vln = span(rest_[2], Integer(len(val)))
+      }
+    } else {
+      beg, ln, val = num(rest_[0]), num(rest_[1]), str(rest_[2])
+      vln = Integer(len(val))
+      if n == 5 {
+        vbeg, vln = num(rest_[3]), num(rest_[4])
+      }
+    }
+    beg, ln = check(self, beg, ln)
+    vbeg, vln = check(val, vbeg, vln)
+    return self[:beg] + val[vbeg:vbeg+vln] + self[beg+ln:]
+  }
+
   # One byte without a length, as MRI (byteslice(3) of "abc" is nil, byteslice(3, 1) is "").
   # @binary self
   #: (Integer, ?Integer?) -> String?

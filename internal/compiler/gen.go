@@ -595,7 +595,8 @@ func (f *fctx) emitExprStmt(n parser.Node, e expr) {
 	case *parser.CallNode, *parser.YieldNode, *parser.SuperNode, *parser.ForwardingSuperNode,
 		*parser.LocalVariableWriteNode, *parser.InstanceVariableWriteNode,
 		*parser.LocalVariableOperatorWriteNode, *parser.InstanceVariableOperatorWriteNode,
-		*parser.CallOperatorWriteNode, *parser.CallOrWriteNode, *parser.IndexOrWriteNode, *parser.IndexOperatorWriteNode:
+		*parser.CallOperatorWriteNode, *parser.CallOrWriteNode, *parser.IndexOrWriteNode, *parser.IndexOperatorWriteNode,
+		*parser.CallAndWriteNode, *parser.IndexAndWriteNode:
 		if e.stmt || strings.HasSuffix(e.code, ")") && !e.assert && (e.typ == nil || !strings.HasPrefix(e.code, f.c.goType(e.typ)+"(")) { // a conversion is no statement
 			f.emit("%s", e.code)
 			return

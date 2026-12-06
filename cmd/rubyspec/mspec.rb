@@ -155,7 +155,7 @@ end
 
 # `-> { ... }.should.raise(E)`, which the runner rewrites to ProcExpectation.new(-> { ... }, true).raise(E): a Proc has no methods to add.
 class ProcExpectation
-  #: (^() -> untyped, bool) -> void
+  #: (^() -> void, bool) -> void
   def initialize(actual, positive)
     @actual = actual
     @positive = positive

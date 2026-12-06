@@ -155,6 +155,10 @@ func (f *fctx) genOrWrite(n parser.Node) expr {
 		return f.genOrAssignIvar(n)
 	case *parser.IndexOrWriteNode:
 		return f.genIndexOrWrite(n)
+	case *parser.CallAndWriteNode:
+		return f.genAndAssignAttr(n)
+	case *parser.IndexAndWriteNode:
+		return f.genIndexAndWrite(n)
 	case *parser.InstanceVariableAndWriteNode: // `@x &&= v` is `@x && (@x = v)`
 		w := &parser.InstanceVariableWriteNode{Name: n.Name, NameLoc: n.NameLoc, Value: n.Value, Location: n.Location}
 		return f.genExpr(&parser.AndNode{Left: &parser.InstanceVariableReadNode{Name: n.Name, Location: n.NameLoc}, Right: w, Location: n.Location}, nil)
@@ -197,6 +201,71 @@ func (f *fctx) genOrAssignAttr(n *parser.CallOrWriteNode) expr {
 	tmp := f.newTmp()
 	f.emit("%s := %s", tmp, cur.code)
 	return f.genOrAssign(n, expr{code: tmp, typ: cur.typ}, n.Value, func(v expr) { f.callWriter(n, recv, n.WriteName, v) })
+}
+
+// genAndAssign is `t &&= v` on the reader's value cur, held in a temporary: the writer runs with v only when cur is
+// truthy, and the value is cur's temporary after.
+func (f *fctx) genAndAssign(n parser.Node, cur expr, value parser.Node, write func(expr)) expr {
+	elem := stripOpt(cur.typ)
+	cond := ""
+	switch {
+	case isAny(elem):
+		cond = f.truthy(n, cur)
+	case isOpt(cur.typ) && isClass(elem, "Boolean"):
+		cond = optTruthy(cur.code, cur.typ)
+	case isOpt(cur.typ):
+		cond = "!(" + optIsNil(cur.code, cur.typ) + ")"
+	case isClass(cur.typ, "Boolean"):
+		cond = cur.code
+	case unionFalsy(cur.typ):
+		cond = "rbTruthy(" + cur.code + ")"
+	}
+	if cond != "" {
+		f.emit("if %s {", cond)
+		f.indent++
+	}
+	saved := f.enterBlock()
+	v := f.genExpr(value, elem)
+	if v.noreturn {
+		f.emit("%s", v.code)
+	} else {
+		f.emit("%s = %s", cur.code, f.coerce(value, v, cur.typ))
+		if isOpt(cur.typ) && !isAny(elem) && !isOpt(v.typ) && !isNil(v.typ) {
+			write(expr{code: derefOpt(cur.code, cur.typ), typ: elem}) // just assigned: not nil
+		} else {
+			write(cur)
+		}
+	}
+	f.leaveBlock(saved)
+	if cond != "" {
+		f.indent--
+		f.emit("}")
+	}
+	return expr{code: cur.code, typ: cur.typ, done: true}
+}
+
+// genAndAssignAttr: Ruby's `recv.x && recv.x = v`, with recv evaluated once.
+func (f *fctx) genAndAssignAttr(n *parser.CallAndWriteNode) expr {
+	recv := f.attrRecv(n, n.Receiver, n.IsSAFE_NAVIGATION(), n.ReadName)
+	cur := f.genMethodCall(n, recv, n.ReadName, nil, nil)
+	if f.nilGuarded[n] && isOpt(recv.typ) { // as in genOpAssignAttr
+		recv = expr{code: derefOpt(recv.code, recv.typ), typ: stripOpt(recv.typ)}
+	}
+	tmp := f.newTmp()
+	f.emit("%s := %s", tmp, cur.code)
+	return f.genAndAssign(n, expr{code: tmp, typ: cur.typ}, n.Value, func(v expr) { f.callWriter(n, recv, n.WriteName, v) })
+}
+
+// genIndexAndWrite: `h[k] &&= v` is `h[k] && h[k] = v`, with h and k evaluated once.
+func (f *fctx) genIndexAndWrite(n *parser.IndexAndWriteNode) expr {
+	f.noteIndexWrite(n.Receiver, n.Arguments, n.Value)
+	recv, as := f.indexOperands(n, n.Receiver, n.Arguments, n.Block, n.IsSAFE_NAVIGATION())
+	cur := f.genMethodCall(n, recv, "[]", as, nil)
+	tmp := f.newTmp()
+	f.emit("%s := %s", tmp, cur.code)
+	return f.genAndAssign(n, expr{code: tmp, typ: cur.typ}, n.Value, func(v expr) {
+		f.emitExprStmt(n, f.genMethodCall(n, recv, "[]=", append(slices.Clone(as), &exprNode{Node: n.Value, e: v}), nil))
+	})
 }
 
 // indexOperands evaluates an index assignment's receiver and arguments

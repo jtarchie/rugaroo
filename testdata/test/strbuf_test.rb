@@ -496,6 +496,25 @@ module StrbufTests
       assert_equal "r0,0r1,1r2,2", rows.join
     end
 
+    def test_bytesplice
+      s = +"hello"
+      s.bytesplice(0, 1, "xxx")
+      assert_equal "xxxello", s
+      t = +"hello"
+      t.bytesplice(1..2, "HELLO", 0..1)
+      assert_equal "hHElo", t
+      u = +"こんにちは"
+      u.bytesplice(3, 3, "はは")
+      assert_equal "こははにちは", u
+      begin
+        u.bytesplice(1, 0, "x")
+        flunk
+      rescue IndexError => e
+        assert_equal "offset 1 does not land on character boundary", e.message
+      end
+      assert_raises(TypeError) { (+"abc").bytesplice(0, "x") }
+    end
+
     def test_later_argument_appends
       s = +"a"
       t = s
