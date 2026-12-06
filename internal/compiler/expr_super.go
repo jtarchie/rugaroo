@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
@@ -81,6 +82,7 @@ func (f *fctx) genSuper(n parser.Node, args *parser.ArgumentsNode, forwarding bo
 	}
 	e := f.superEntry()
 	if e != nil {
+		e = f.superCountOverload(e, f.superArgs(n, args, forwarding))
 		f.c.inferRet(e.M)
 		if f.lenient() { // an override's super is no evidence of what the method's other (dynamic) callers pass (bindata's String#assign)
 			saved := f.superTarget
@@ -380,4 +382,29 @@ func (f *fctx) superValueInit(n parser.Node, args *parser.ArgumentsNode, forward
 	base := expr{code: classVar(o.Super), typ: TClass{C: o.Super.meta}, classObj: true}
 	built := f.genMethodCall(n, base, "new", f.superArgs(n, args, forwarding), nil)
 	return expr{code: f.selfCode + "." + superField(o.Super) + " = " + f.coerce(n, built, TClass{C: o.Super}), typ: TVoid{}, stmt: true}, true
+}
+
+// superCountOverload is decision NNN: a super whose argument count its target cannot take goes to the receiver
+// class's `__<name>_<count>`, as a call does (decision 12): a reopened Array#first's bare super reaches
+// Enumerable's `__first_0`.
+func (f *fctx) superCountOverload(e *entry, sargs []parser.Node) *entry {
+	m := e.M
+	if e.Owner.GoType != "" || f.m.superTarget != nil || f.m.structDef != nil || strings.HasPrefix(m.Name, "__") {
+		return e
+	}
+	if slices.ContainsFunc(sargs, isSplat) || slices.ContainsFunc(m.Params, func(p Param) bool { return p.Rest }) {
+		return e
+	}
+	if len(sargs) >= requiredArgs(m) && len(sargs) <= len(m.Params) {
+		return e
+	}
+	owner := f.overloadOwner(m, f.selfType)
+	if owner == nil {
+		return e
+	}
+	// the twin must sit beside the target: a receiver class's own twin (Range's `__first_0`) is the method the reopening replaced
+	if o := owner.lookup("__" + overloadBase(m.Name) + "_" + strconv.Itoa(len(sargs))); o != nil && o.M.Owner == m.Owner {
+		return o
+	}
+	return e
 }
