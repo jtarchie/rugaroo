@@ -912,6 +912,43 @@ class Hash < Object
   #: () -> untyped
   def _dup = __dup_copy
 
+  # Blockless forms (decision 12's `__<name>_enum`): an Enumerator that answers size, to_a and inspect (Enumerator::Pending).
+  #: () -> Enumerator::Pending[[K, V]]
+  def __select_enum = Enumerator::Pending.new(self, "select", to_a, true)
+
+  #: () -> Enumerator::Pending[[K, V]]
+  def __filter_enum = Enumerator::Pending.new(self, "filter", to_a, true)
+
+  #: () -> Enumerator::Pending[[K, V]]
+  def __reject_enum = Enumerator::Pending.new(self, "reject", to_a, true)
+
+  #: () -> Enumerator::Pending[[K, V]]
+  def __select_bang_enum = Enumerator::Pending.new(self, "select!", to_a, true)
+
+  #: () -> Enumerator::Pending[[K, V]]
+  def __filter_bang_enum = Enumerator::Pending.new(self, "filter!", to_a, true)
+
+  #: () -> Enumerator::Pending[[K, V]]
+  def __reject_bang_enum = Enumerator::Pending.new(self, "reject!", to_a, true)
+
+  #: () -> Enumerator::Pending[[K, V]]
+  def __keep_if_enum = Enumerator::Pending.new(self, "keep_if", to_a, true)
+
+  #: () -> Enumerator::Pending[[K, V]]
+  def __delete_if_enum = Enumerator::Pending.new(self, "delete_if", to_a, true)
+
+  #: () -> Enumerator::Pending[V]
+  def __transform_values_enum = Enumerator::Pending.new(self, "transform_values", values, true)
+
+  #: () -> Enumerator::Pending[V]
+  def __transform_values_bang_enum = Enumerator::Pending.new(self, "transform_values!", values, true)
+
+  #: () -> Enumerator::Pending[K]
+  def __transform_keys_enum = Enumerator::Pending.new(self, "transform_keys", keys, true)
+
+  #: () -> Enumerator::Pending[K]
+  def __transform_keys_bang_enum = Enumerator::Pending.new(self, "transform_keys!", keys, true)
+
   #: () -> Hash[untyped, untyped]
   def _to_any = %x{
     if same, ok := any(self).(*Hash[any, any]); ok {

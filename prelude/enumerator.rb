@@ -233,6 +233,36 @@ class Enumerator < Object
     def to_s = inspect
   end
 
+  # A blockless call whose block would change the receiver or shape the result (Array#keep_if, Hash#select, find):
+  # MRI's Enumerator replays the call with a block given later; this one answers size, to_a and inspect only, so such a
+  # block fails to compile instead of running without the call's effect.
+  # @rbs generic E
+  # @go_type struct { recv any; name string; items func() *Array[E]; sized bool }
+  class Pending < Object
+    #: [X] (untyped, String, Array[X], bool) -> Pending[X]
+    def self.new(recv, name, items, sized) = %x{ return &Enumerator_Pending[X]{recv: recv, name: string(name), items: func() *Array[X] { return items }, sized: bool(sized)} }
+
+    #: () -> Integer?
+    def size = %x{
+      if !self.sized {
+        return rbOpt[Integer]{}
+      }
+      return rbSome(Integer(len(self.items().s)))
+    }
+
+    #: () -> Array[E]
+    def to_a = %x{ self.items() }
+
+    #: () -> Pending[untyped]
+    def _to_any = %x{ return &Enumerator_Pending[any]{recv: self.recv, name: self.name, items: func() *Array[any] { return self.items()._ToAny() }, sized: self.sized} }
+
+    #: () -> String
+    def inspect = %x{ return "#<Enumerator: " + rbInspect(self.recv) + ":" + String(self.name) + ">" }
+
+    #: () -> String
+    def to_s = inspect
+  end
+
   # @rbs generic E
   # @go_type struct { items *Array[E]; negate bool; name string; ext rbExt[E]; shown string }
   class Select < Object

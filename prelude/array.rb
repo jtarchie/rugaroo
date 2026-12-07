@@ -767,6 +767,57 @@ class Array < Object
   #: () -> Enumerator::Select[E]
   def __reject_enum = Enumerator::Select.new(self, true, "reject")
 
+  # Blockless forms whose block changes self or shapes the result (decision 12's `__<name>_enum`): an Enumerator that
+  # answers size, to_a and inspect (Enumerator::Pending).
+
+  #: () -> Enumerator::Pending[E]
+  def __keep_if_enum = Enumerator::Pending.new(self, "keep_if", self, true)
+
+  #: () -> Enumerator::Pending[E]
+  def __delete_if_enum = Enumerator::Pending.new(self, "delete_if", self, true)
+
+  #: () -> Enumerator::Pending[E]
+  def __select_bang_enum = Enumerator::Pending.new(self, "select!", self, true)
+
+  #: () -> Enumerator::Pending[E]
+  def __filter_bang_enum = Enumerator::Pending.new(self, "filter!", self, true)
+
+  #: () -> Enumerator::Pending[E]
+  def __reject_bang_enum = Enumerator::Pending.new(self, "reject!", self, true)
+
+  #: () -> Enumerator::Pending[E]
+  def __map_bang_enum = Enumerator::Pending.new(self, "map!", self, true)
+
+  #: () -> Enumerator::Pending[E]
+  def __collect_bang_enum = Enumerator::Pending.new(self, "collect!", self, true)
+
+  #: () -> Enumerator::Pending[E]
+  def __sort_by_bang_enum = Enumerator::Pending.new(self, "sort_by!", self, true)
+
+  #: () -> Enumerator::Pending[E]
+  def __flat_map_enum = Enumerator::Pending.new(self, "flat_map", self, true)
+
+  #: () -> Enumerator::Pending[E]
+  def __collect_concat_enum = Enumerator::Pending.new(self, "collect_concat", self, true)
+
+  #: () -> Enumerator::Pending[E]
+  def __minmax_by_enum = Enumerator::Pending.new(self, "minmax_by", self, true)
+
+  #: () -> Enumerator::Pending[E]
+  def __find_enum = Enumerator::Pending.new(self, "find", self, false)
+
+  #: () -> Enumerator::Pending[E]
+  def __detect_enum = Enumerator::Pending.new(self, "detect", self, false)
+
+  #: () -> Enumerator::Pending[E]
+  def __bsearch_enum = Enumerator::Pending.new(self, "bsearch", self, false)
+
+  #: () -> Enumerator::Pending[E]
+  def __take_while_enum = Enumerator::Pending.new(self, "take_while", self, false)
+
+  #: () -> Enumerator::Pending[E]
+  def __drop_while_enum = Enumerator::Pending.new(self, "drop_while", self, false)
+
   # MRI's Array#first(-1) message; Enumerable#first raises it.
   #: () -> String
   def __negative_first = "negative array size"

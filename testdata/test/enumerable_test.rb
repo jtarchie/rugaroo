@@ -117,6 +117,18 @@ module EnumerableTests
   end
 
   # The forms decision 450 adds (#145)
+  # blockless keep_if, select!, map!, find, Hash#select ...: an Enumerator whose size, to_a and inspect match MRI's
+  class PendingEnumTest < Minitest::Test
+    def test_blockless_sizes_and_inspect
+      a = [3, 1, 2]
+      h = {a: 1, b: 2}
+      assert_equal [3, 3, nil, nil, 3], [a.keep_if.size, a.select!.size, a.find.size, a.bsearch.size, a.flat_map.size]
+      assert_equal ["#<Enumerator: [3, 1, 2]:map!>", [3, 1, 2]], [a.map!.inspect, a.sort_by!.to_a]
+      assert_equal [2, "#<Enumerator: {a: 1, b: 2}:reject!>", [1, 2], 2], [h.select.size, h.reject!.inspect, h.transform_values.to_a, h.transform_keys!.size]
+      assert_equal [[3, 1, 2], {a: 1, b: 2}], [a, h]
+    end
+  end
+
   class MoreFormsTest < Minitest::Test
     def test_to_h_and_uniq_blocks
       assert_equal({ 3 => 6, 1 => 2, 2 => 4 }, Bag.new(3, 1, 2).to_h { |x| [x, x * 2] })
