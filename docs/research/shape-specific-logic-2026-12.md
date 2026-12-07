@@ -186,3 +186,69 @@ What this changes:
   families that matter are overload selection, type-parameter binding and nil handling. Those are the core of
   how code generation types a call, not side tables.
 - The list is now reproducible, so each family can be sized before anyone commits to sharing its rule.
+
+## Option 3, first pass (2026-12-07, decision 579)
+
+Goal set for the pass: halve the `own` sites by sharing one rule between the graph and code generation, or by fixing
+the graph's representation, never by copying a code generation rule into `typegraph.go`.
+
+The counts above came from an ad-hoc loop that passed no per-input flags, so the gem programs failed and were left
+out. `scripts/agree-check` passes them (`# load_path:`, `# gem:`, `# trace:`): 284 inputs, 66 solve a graph, and the
+baseline is **4,193** `own` sites, not 2,704. Every count below is the script's, with 0 inputs failing, except the
+four marked rows, where `infer_test.rb` failed to compile during the measurement (PR 280's test was applied before
+its fix), so those read slightly low.
+
+| Step | Kind | Own sites |
+|---|---|---|
+| Baseline | | 4,193 |
+| `flatOptType` | shared | 3,449 |
+| `raisesType` | shared | 3,091 |
+| `selfTwin` | shared | 2,759 |
+| `universalType` | shared | 2,560 (low) |
+| `selfEnumType` | shared | 2,241 (low) |
+| `&:name` as a block | graph representation | 2,122 (low) |
+| `=~`, `__dir__` | graph correction | 2,028 (low) |
+| `tupleField` (PR 280's case) | shared | 1,911 |
+| `blockOverload`/`blocklessOverload` in `twinFor` | shared | 1,903 |
+| `__name_0` rule dropped | graph correction | 1,877 |
+| `===` without a definition is `==`; `class` on untyped; lambda compared by published parameter types | code generation fix; shared; check fix | 1,633 |
+| `matchSetType`; `unless (x = e).nil?` narrows; `tupleTypes`; `_1`/`it` parameters | shared; code generation fix; shared; graph representation | 1,513 |
+
+So 4,193 to 1,513 (64% fewer). The goal's literal number was "under 1,350", written against the ad-hoc 2,704; half
+of the real baseline is 2,096, which the pass passed at `tupleField`.
+
+One of the steps is a change to the check, not to either evaluator: 98 sites compared the graph's lambda handle,
+printed `^() -> untyped`, with code generation's full type. With the old comparison the end count would be about
+1,600.
+
+Guards: method names compared or listed in `internal/compiler` 3,060 to 3,053 (three greps); rubocop's
+`RUGAROO_TYPEGRAPH_CHECK` 0 before and after; lint clean.
+
+What the pass found beyond the count:
+
+- **Sharing is cheap where the type is separable.** Each shared function is 10 to 40 lines lifted out of the code
+  that emits Go. None changed generated Go by design.
+- **The check finds real bugs on both sides.** The graph ignored `_1`/`it` blocks and `&:name`. Code generation
+  compiled `:a === x` as a dynamic call in a gem (a compile error in user code) and did not narrow
+  `unless (x = e).nil?`.
+- **A shared rule can expose a mirrored one.** `tupleField` made the graph read a field of `[Sub.new, Base.new]`,
+  which the graph's copy of the literal rule called a tuple and code generation calls an `Array[Base]`. That was a
+  compile error in `TestBootAutoload` for one commit (83c08499, fixed in 607e1528 by `tupleTypes`). The short test
+  lane caught it; `./internal/...` alone did not.
+- **Tests used the mixed-literal read as "an untyped value".** Typing it changed what two graph tests exercised;
+  they now pass a value through an `(untyped) -> untyped` def.
+
+What is left (1,513), by cause. Each needs a decision, not a lift:
+
+| Family | Sites | What blocks sharing |
+|---|---|---|
+| `method(:x)`, `instance_method` | about 83 | The graph has no `Method[F]` value. Typing it means the graph also flows `.call` arguments through method objects (`methodValueCall`). |
+| Type arguments of `.new` (`Hash.new`, `Queue.new`, `Enumerator.new`, a user generic) | about 90 | Code generation binds them from the type expected where the value lands. The graph only joins forward from writes. |
+| `p` of a mutable String | 44 | Decision 543 makes `p(buf)`'s value the String. The graph has no mutable-String type. |
+| `zip` views (decision 389), lenient `Hash#[]` (decision 444) in gem code | about 85 | Code generation rewrites the call and answers untyped; the graph follows the signature and is more typed. Agreeing means either typing the rewrite or telling the graph about it. |
+| A constant assigned in a class body | about 50 | The graph evaluates its value in main's scope. Giving it the class's scope (tried) moved sites from `recv` to `own` and raised the count on three gems, 160 to 174, so what it uncovers has to be worked first. |
+| Calls the graph has no value for | 78 | Not diagnosed. |
+| The rest | about 1,080 in about 500 shapes | One to eight sites each. |
+
+The last row is the answer to the original question in numbers: after the rules that generalise are shared, two
+thirds of what remains is single shapes.
