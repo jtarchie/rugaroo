@@ -427,11 +427,11 @@ class Pg
   def initialize = @out = +"a"
   def add(s) = @out << s
 end
+#: (untyped) -> untyped
 def show(x) = x.out
 o = Pg.new
 o.add("b")
-xs = [o, 1]
-v = show(xs[0])
+v = show(o)
 o.add("c")
 p v
 -- strbuf_ivar_method_object.rb --
