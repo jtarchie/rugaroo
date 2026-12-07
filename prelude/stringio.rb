@@ -1,34 +1,33 @@
 # rbs_inline: enabled
 
-# @go_type struct { mu sync.Mutex; buf []byte; pos int; lineno int; readOpen bool; writeOpen bool; canWrite bool; appendMode bool; oum *rbOpenURIMeta }
+# @go_type struct { mu sync.Mutex; buf []byte; pos int; lineno int; readOpen bool; writeOpen bool; canRead bool; canWrite bool; appendMode bool; oum *rbOpenURIMeta }
 class StringIO < Object
   #: (?String, ?String) -> StringIO
   def self.new(s = "", mode = "r+") = %x{
-    canRead, canWrite, appendMode, truncate := true, true, false, false
-    switch string(mode) {
-    case "r":
-      canWrite = false
-    case "r+":
-    case "w":
-      canRead, truncate = false, true
-    case "w+":
-      truncate = true
-    case "a":
-      canRead, appendMode = false, true
-    case "a+":
-      appendMode = true
-    default:
-      panic(NewArgumentError(Ref(String("invalid access mode " + string(mode)))))
-    }
+    canRead, canWrite, appendMode, truncate := rbSioMode(mode)
     buf := []byte(string(s))
     if truncate {
       buf = []byte{}
     }
     return &StringIO{
       buf: buf, readOpen: canRead, writeOpen: canWrite,
-      canWrite: canWrite, appendMode: appendMode,
+      canRead: canRead, canWrite: canWrite, appendMode: appendMode,
     }
   }
+
+  # open: new, and with a block, yields it, closes it after and answers the block's value
+  #: [T] (?String, ?String) { (StringIO) -> T } -> T
+  def self.open(s = "", mode = "r+")
+    io = new(s, mode)
+    begin
+      yield io
+    ensure
+      io.close
+    end
+  end
+
+  #: (?String, ?String) -> StringIO
+  def self.__open_enum(s = "", mode = "r+") = new(s, mode)
 
   #: () -> String
   def string = %x{
@@ -164,6 +163,48 @@ class StringIO < Object
 
   #: (?untyped) -> String
   def readpartial(n = nil) = sysread(n)
+
+  # read_nonblock: as readpartial; at the end, nil when exception: is false
+  #: (Integer, ?exception: bool) -> String?
+  def read_nonblock(n, exception: true)
+    return nil if !exception && n.positive? && eof?
+
+    sysread(n)
+  end
+
+  # reopen(): read-write again; reopen(string, mode) reads string (to_str) in mode (a String or File:: flags);
+  # reopen(strio) takes another StringIO's content and modes. Position and line number go back to 0.
+  #: (?untyped, ?untyped) -> StringIO
+  def reopen(obj = nil, mode = nil) = %x{
+    self.mu.Lock(); defer self.mu.Unlock()
+    if other, ok := rbUnbox(obj).(*StringIO); ok {
+      self.buf = slices.Clone(other.buf)
+      self.readOpen, self.writeOpen, self.canRead, self.canWrite, self.appendMode = other.readOpen, other.writeOpen, other.canRead, other.canWrite, other.appendMode
+      self.pos, self.lineno = 0, 0
+      return self
+    }
+    canRead, canWrite, appendMode, truncate := true, true, false, false
+    if mode != nil {
+      canRead, canWrite, appendMode, truncate = rbSioMode(mode)
+    }
+    switch o := rbUnbox(obj).(type) {
+    case nil:
+    case String:
+      self.buf = []byte(string(o))
+    default:
+      s, ok := rbImplicitConv[String](o)
+      if !ok {
+        panic(rbConvError(o, "String"))
+      }
+      self.buf = []byte(string(s))
+    }
+    if truncate {
+      self.buf = self.buf[:0]
+    }
+    self.readOpen, self.writeOpen, self.canRead, self.canWrite, self.appendMode = canRead, canWrite, canRead, canWrite, appendMode
+    self.pos, self.lineno = 0, 0
+    return self
+  }
 
   # gets(sep = $/, limit = nil, chomp: false): a nil sep reads the rest, "" is paragraph mode, an Integer alone is the
   # limit (in bytes, rounded up to a whole character); sep and limit take a String/nil and an Integer, not to_str/to_int
@@ -307,6 +348,19 @@ class StringIO < Object
       yield c
     end
   end
+
+  #: () { (Integer) -> void } -> void
+  def each_codepoint
+    while (c = getc)
+      yield c.ord
+    end
+  end
+
+  #: (untyped) -> Integer
+  def syswrite(x) = write(x)
+
+  #: (untyped, ?exception: bool) -> Integer
+  def write_nonblock(x, exception: true) = write(x)
 
   #: (untyped) -> nil
   def ungetc(c) = %x{ // replaces the last-read char's bytes at pos with c, or prepends c at pos 0
@@ -467,6 +521,27 @@ class StringIO < Object
   def closed? = %x{
     self.mu.Lock(); defer self.mu.Unlock()
     return Boolean(!self.readOpen && !self.writeOpen)
+  }
+
+  #: () -> nil
+  def close_read = %x{
+    self.mu.Lock(); defer self.mu.Unlock()
+    if !self.canRead {
+      panic(NewIOError(Ref[String]("closing non-duplex IO for reading")))
+    }
+    self.readOpen = false
+  }
+
+  #: () -> bool
+  def closed_read? = %x{
+    self.mu.Lock(); defer self.mu.Unlock()
+    return Boolean(!self.readOpen)
+  }
+
+  #: () -> bool
+  def closed_write? = %x{
+    self.mu.Lock(); defer self.mu.Unlock()
+    return Boolean(!self.writeOpen)
   }
 
   #: () -> nil

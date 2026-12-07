@@ -177,6 +177,45 @@ func (self *StringIO) rbReadable() {
 	}
 }
 
+// rbSioMode is a StringIO mode: "r", "r+", "w", "w+", "a", "a+" (an encoding after ":" ignored, "b"/"t" too), or
+// File::RDONLY-style Integer flags, as MRI's StringIO.new and reopen take.
+func rbSioMode(mode any) (canRead, canWrite, appendMode, truncate bool) {
+	switch m := rbUnbox(mode).(type) {
+	case Integer:
+		switch int(m) & (os.O_RDONLY | os.O_WRONLY | os.O_RDWR) {
+		case os.O_RDONLY:
+			canRead = true
+		case os.O_WRONLY:
+			canWrite = true
+		default:
+			canRead, canWrite = true, true
+		}
+		return canRead, canWrite, int(m)&os.O_APPEND != 0, int(m)&os.O_TRUNC != 0
+	case String:
+		access, _, _ := strings.Cut(string(m), ":")
+		access = strings.NewReplacer("b", "", "t", "").Replace(access)
+		switch access {
+		case "r":
+			return true, false, false, false
+		case "r+":
+			return true, true, false, false
+		case "w":
+			return false, true, false, true
+		case "w+":
+			return true, true, false, true
+		case "a":
+			return false, true, true, false
+		case "a+":
+			return true, true, true, false
+		}
+		panic(NewArgumentError(Ref(String("invalid access mode " + string(m)))))
+	}
+	if c, ok := rbImplicitConv[String](mode); ok {
+		return rbSioMode(c)
+	}
+	panic(rbConvError(mode, "String"))
+}
+
 func (self *StringIO) rbWritable() {
 	if !self.writeOpen {
 		panic(NewIOError(Ref[String]("not opened for writing")))

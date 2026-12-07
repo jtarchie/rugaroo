@@ -619,6 +619,26 @@ module StdlibTests
       assert_equal "ab", StringIO.new("abc").readpartial(2)
     end
 
+    def test_reopen_close_read_nonblock
+      io = StringIO.new("abc")
+      io.read(2)
+      io.reopen("xyz", "r")
+      assert_equal [0, "xyz"], [io.pos, io.read]
+      other = StringIO.new("copied")
+      io.reopen(other)
+      assert_equal "copied", io.read
+      assert_nil StringIO.new("").read_nonblock(3, exception: false)
+      assert_equal "ab", StringIO.new("abc").read_nonblock(2)
+      w = StringIO.new("", "w")
+      assert_raises(IOError) { w.close_read }
+      rw = StringIO.new("q")
+      rw.close_read
+      assert_equal [true, false], [rw.closed_read?, rw.closed_write?]
+      assert_equal [97, 98], StringIO.new("ab").each_codepoint.to_a
+      assert_equal "got:hi", StringIO.open("hi") { |s| "got:#{s.read}" }
+      assert_equal 2, StringIO.new.syswrite("ok")
+    end
+
     # writes from several threads all land: each StringIO call holds the object's lock, as MRI's GVL makes it atomic (decision 461)
     def test_concurrent_writes
       20.times do
