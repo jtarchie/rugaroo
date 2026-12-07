@@ -41,7 +41,8 @@ type typeGraph struct {
 	whyAny         map[string]string  // each untyped slot's
 	bodies         map[string]*Method // a class body inside a top-level body, as a method of the class's metaclass
 	callWhy        map[*parser.CallNode]string
-	inInit         map[string]bool // class+ivar: initialize assigns it
+	symBlocks      map[*parser.BlockArgumentNode]*parser.BlockNode // blockOf's block for each `&:name`
+	inInit         map[string]bool                                 // class+ivar: initialize assigns it
 	resolved       bool
 	writers        map[string][]*Method
 	blockSeen      map[*parser.BlockNode]bool // blocks a call rule walked, in the call being evaluated
@@ -1260,23 +1261,12 @@ func (g *typeGraph) call0(m *Method, n *parser.CallNode) Type {
 	return g.send(m, n, recv, args)
 }
 
-// universalRet is the type code generation's universalCall (and its is_a? narrowing) gives a call on an untyped value
-// whatever the value holds: rbToS, rbInspect, rbEq, rbIdentical, rbIsA, rbHash (decision 516).
+// universalRet is universalType for a call without a block: what code generation answers whatever the value holds.
 func (g *typeGraph) universalRet(n *parser.CallNode) Type {
 	if n.Block != nil {
 		return nil
 	}
-	switch argc := len(callArgs(n)); {
-	case argc == 0 && (n.Name == "to_s" || n.Name == "inspect"):
-		return g.cls("String")
-	case argc == 0 && (n.Name == "nil?" || n.Name == "!"):
-		return g.cls("Boolean")
-	case argc == 1 && (n.Name == "==" || n.Name == "!=" || n.Name == "equal?" || n.Name == "is_a?" || n.Name == "kind_of?"):
-		return g.cls("Boolean")
-	case argc == 0 && n.Name == "hash":
-		return g.cls("Integer")
-	}
-	return nil
+	return g.c.universalType(n.Name, len(callArgs(n)))
 }
 
 // send is a call of n's name on a value of type recv, whatever syntax made it.
@@ -1319,10 +1309,13 @@ func (g *typeGraph) send(m *Method, n *parser.CallNode, recv Type, args []Type) 
 			return tgUnknown
 		}
 	case TTuple: // a pair answers Array's methods on the Array of its fields
+		if i, ok := tupleField(r, n.Name, callArgs(n), n.Block != nil); ok { // but a field read is that field
+			return r.Elems[i]
+		}
 		return g.callOn(m, n, TClass{C: g.c.classes["Array"], Args: []Type{tgKnown(g.partJoinAll(r.Elems))}}, args)
 	case TOpt, TVar, TVoid:
 	}
-	if t, ok := intrinsic(g, n.Name, recv); ok {
+	if t, ok := intrinsic(g, n, recv); ok {
 		return t
 	}
 	return g.gapOf("call on " + strings.TrimPrefix(fmt.Sprintf("%T", recv), "compiler."))
@@ -1343,12 +1336,17 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 }
 
 func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Type) Type { //nolint:gocognit,cyclop // the receiver kinds in the order the compiler tries them
-	if t, ok := intrinsic(g, n.Name, recv); ok {
+	if t, ok := intrinsic(g, n, recv); ok {
 		return t
 	}
 	rc, ok := recv.(TClass)
 	if !ok {
 		return TAny{}
+	}
+	if m.Owner != nil {
+		if t, ok := g.c.selfEnumType(m, m.Owner, m.File, n); ok { // the method's own `to_enum`: an Enumerator of what it yields
+			return t
+		}
 	}
 	if ca := callArgs(n); (n.Name == "send" || n.Name == "public_send" || n.Name == "__send__") && len(ca) > 0 && len(args) == len(ca) {
 		return g.sendByName(m, n, rc, ca, args)
@@ -1429,7 +1427,7 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 			return TClass{C: g.c.classes["Array"], Args: []Type{g.cls("Integer")}}
 		}
 	}
-	e = twinFor(rc.C, e, n, positional(n, args))
+	e = g.twin(rc, e, n, positional(n, args))
 	env := map[string]Type{"Self": recv}
 	open := false
 	for i, tp := range rc.C.TypeParams {
@@ -1488,7 +1486,7 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 			}
 		}
 	}
-	if b, ok := n.Block.(*parser.BlockNode); ok && e.M.Block != nil {
+	if b := g.blockOf(n, e.M.Block); b != nil {
 		benv := env
 		if open && !g.resolved { // `{}.each { |k, v| }` before anything is stored: what it yields is not known yet either
 			benv = openEnv(rc.C, e, maps.Clone(env))
@@ -1522,6 +1520,12 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 	}
 	if mentionsVar(out) {
 		return g.gapOf("unbound type variable in " + rc.C.RubyName + "#" + n.Name)
+	}
+	if o, ok := out.(TOpt); !ok || !isUnknown(o.Elem) { // an `E?` of a value not known yet stays optional until it is
+		out = flatOptType(out)
+	}
+	if t, ok := g.c.raisesType(n.Name, callArgs(n), out, func(a parser.Node) *Class { return g.classRef(m, a) }); ok {
+		out = t
 	}
 	if isAny(out) {
 		g.last = "untyped signature of " + e.Owner.RubyName + "#" + n.Name
@@ -1586,6 +1590,48 @@ func (g *typeGraph) block(m *Method, b *parser.BlockNode, sig *BlockSig, env map
 		}
 	}
 	return g.loopBody(m, b.Body, true)
+}
+
+// blockOf is the block a core method's call gives it: the literal one, or for `&:name` the block Ruby makes of the
+// Symbol, `{ |x, *args| x.name(*args) }` with the signature's parameter count (decision 241), so the same rules type it.
+func (g *typeGraph) blockOf(n *parser.CallNode, sig *BlockSig) *parser.BlockNode {
+	if sig == nil {
+		return nil
+	}
+	if b, ok := n.Block.(*parser.BlockNode); ok {
+		return b
+	}
+	ba, ok := n.Block.(*parser.BlockArgumentNode)
+	if !ok {
+		return nil
+	}
+	sym, ok := ba.Expression.(*parser.SymbolNode)
+	if !ok || len(sig.Params) == 0 {
+		return nil
+	}
+	if b := g.symBlocks[ba]; b != nil {
+		return b
+	}
+	loc := ba.Location
+	name := func(i int) string { return fmt.Sprintf("sym%d_%d_", loc.StartOffset, i) }
+	ps := &parser.ParametersNode{Location: loc}
+	call := &parser.CallNode{Location: loc, Name: sym.Unescaped.Value, Receiver: &parser.LocalVariableReadNode{Location: loc, Name: name(0)}}
+	var args []parser.Node
+	for i := range sig.Params {
+		ps.Requireds = append(ps.Requireds, &parser.RequiredParameterNode{Location: loc, Name: name(i)})
+		if i > 0 {
+			args = append(args, &parser.LocalVariableReadNode{Location: loc, Name: name(i)})
+		}
+	}
+	if len(args) > 0 {
+		call.Arguments = &parser.ArgumentsNode{Location: loc, Arguments: args}
+	}
+	b := &parser.BlockNode{Location: loc, Parameters: &parser.BlockParametersNode{Location: loc, Parameters: ps}, Body: &parser.StatementsNode{Location: loc, Body: []parser.Node{call}}}
+	if g.symBlocks == nil {
+		g.symBlocks = map[*parser.BlockArgumentNode]*parser.BlockNode{}
+	}
+	g.symBlocks[ba] = b
+	return b
 }
 
 // invoke is a call of a program method: each argument flows into its parameter, the result is its return slot.
@@ -2317,6 +2363,16 @@ func (g *typeGraph) lookupClass(m *Method, n parser.Node) (k *Class) {
 	return k
 }
 
+// classRef is the class a constant argument names, as code generation resolves it; nil for a name it cannot.
+func (g *typeGraph) classRef(m *Method, n parser.Node) (k *Class) {
+	defer func() {
+		if recoverGraph(recover()) {
+			k = nil
+		}
+	}()
+	return g.c.classRefIn(m.File, m.Scope, n)
+}
+
 // elemOf is what one target of a multiple assignment from v holds.
 func elemOf(v Type) Type {
 	if tc, ok := v.(TClass); ok && tc.C.RubyName == "Array" && len(tc.Args) == 1 {
@@ -2358,23 +2414,22 @@ func positional(n *parser.CallNode, args []Type) []Type {
 }
 
 // intrinsic is what the codegen answers for a name with no method entry (raise, is_a?, class, ...); false for any other name.
-func intrinsic(g *typeGraph, name string, recv Type) (Type, bool) {
-	switch name {
+func intrinsic(g *typeGraph, n *parser.CallNode, recv Type) (Type, bool) {
+	if t := g.universalRet(n); t != nil { // the same whatever the receiver is
+		return t, true
+	}
+	switch name := n.Name; name {
 	case "raise", "fail", "exit", "abort", "throw":
 		return nil, true
 	case "__dir__":
-		return TOpt{Elem: g.cls("String")}, true
+		return g.cls("String"), true
 	case "__method__", "__callee__":
 		return TOpt{Elem: g.cls("Symbol")}, true
-	case "is_a?", "kind_of?", "instance_of?", "respond_to?", "nil?", "==", "!=", "!", "equal?", "eql?", "frozen?", "block_given?", "===", "=~":
+	case "instance_of?", "eql?", "frozen?", "block_given?", "===": // not `=~`: a class's own answers by its signature (String's is Integer?)
 		return g.cls("Boolean"), true
 	case "class":
 		if tc, ok := recv.(TClass); ok && tc.C.meta != nil {
 			return TClass{C: tc.C.meta}, true
-		}
-	case "to_s", "inspect":
-		if _, ok := recv.(TClass); ok {
-			return g.cls("String"), true
 		}
 	case "freeze", "dup", "clone", "itself", "tap":
 		return recv, true
@@ -2649,6 +2704,17 @@ func (g *typeGraph) armRet(m *Method, args []Type) (t Type) {
 		return g.c.resolveType(arm.Return, sc)
 	}
 	return nil
+}
+
+// twin is twinFor after the `@self` form the receiver's type picks (`compact` on an Array[T?] is `__compact_opt`), by
+// code generation's own rule (selfTwin).
+func (g *typeGraph) twin(rc TClass, e *entry, n *parser.CallNode, args []Type) *entry {
+	if !strings.HasPrefix(e.M.Name, "__") && complete(rc) && !holdsUnknown(rc) {
+		if r := g.c.selfTwin(e.M, rc.C, "__"+overloadBase(e.M.Name)+"_", rc, len(args), n.Block != nil); r != nil {
+			return r
+		}
+	}
+	return twinFor(rc.C, e, n, args)
 }
 
 // twinFor is the prelude definition a call's shape picks: `first` with no argument is `__first_0`, `each` with no

@@ -626,13 +626,27 @@ func flatOpt(e expr) expr {
 	switch {
 	case !ok:
 	case isAny(o.Elem):
-		return expr{code: "Opt(" + e.code + ")", typ: o.Elem, nilable: true}
+		return expr{code: "Opt(" + e.code + ")", typ: flatOptType(e.typ), nilable: true}
 	case isUnion(o.Elem): // E? with E = A | B: the box opens into the union, nil a member (decision 150)
-		return expr{code: "Opt(" + e.code + ")", typ: optOf(o.Elem)}
+		return expr{code: "Opt(" + e.code + ")", typ: flatOptType(e.typ)}
 	case isOpt(o.Elem): // E? with E = T?: Go's *(T?), opened to T? whatever T? is (a box, a leaf's *C, an interface)
-		return expr{code: "rbFlatNil(" + e.code + ")", typ: o.Elem}
+		return expr{code: "rbFlatNil(" + e.code + ")", typ: flatOptType(e.typ)}
 	}
 	return e
+}
+
+// flatOptType is the type a call's result has once flatOpt opened it: `E?` with E untyped is untyped, with E = A | B
+// that union with nil a member, with E = T? it is T?. The type graph gives a call the same (decision 579).
+func flatOptType(t Type) Type {
+	o, ok := t.(TOpt)
+	switch {
+	case !ok:
+	case isAny(o.Elem), isOpt(o.Elem):
+		return o.Elem
+	case isUnion(o.Elem):
+		return optOf(o.Elem)
+	}
+	return t
 }
 
 // newBySubclass is `klass.new(v)` where klass is a class or one of its subclasses and some subclass's new takes other Go

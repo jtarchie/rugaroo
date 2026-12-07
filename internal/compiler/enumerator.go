@@ -130,27 +130,20 @@ func enumerable(m *Method) bool {
 // Enumerator that calls the method again with a block feeding it (rbSeq stops it early).
 func (f *fctx) genToEnum(n *parser.CallNode) (expr, bool) {
 	m := f.m
-	if n.Name != "to_enum" && n.Name != "enum_for" || n.Receiver != nil && !isSelf(n.Receiver) || n.Block != nil ||
-		!enumerable(m) || !inInterface(m) && !f.lenient() {
+	typ, ok := f.c.selfEnumType(m, f.owner, f.f, n)
+	if !ok {
 		return expr{}, false
 	}
 	args := callArgs(n)
 	name := m.Name
 	if len(args) > 0 {
-		name = enumName(args[0], m)
-		if !f.namesMethod(name, m) || len(args)-1 > len(m.Params) && !slices.ContainsFunc(m.Params, func(p Param) bool { return p.Rest }) {
-			return expr{}, false
-		}
-		args = args[1:]
+		name, args = enumName(args[0], m), args[1:]
 	}
 	as, rest, ok := f.enumArgs(n, m, args)
 	if !ok {
 		return expr{}, false
 	}
-	et := m.Block.Params[0]
-	if len(m.Block.Params) > 1 { // `yield e, row, col` (matrix's each_with_index): each value is one Array, as MRI's Enumerator packs them (decision 414)
-		et = TTuple{Elems: m.Block.Params}
-	}
+	et := typ.Args[0]
 	elem := f.c.goType(et)
 	as = append(as, f.enumBlock(m, elem))
 	if rest != "" {
@@ -165,19 +158,39 @@ func (f *fctx) genToEnum(n *parser.CallNode) (expr, bool) {
 		call = freeFuncName(m) + targs + "(" + f.selfCode + comma(strings.Join(as, ", ")) + ")"
 	}
 	code := fmt.Sprintf("rbEnumOf(rbSeq(func(y func(%s)) { %s }), any(%s), %q, nil, nil)", elem, call, f.selfCode, name)
-	return expr{code: code, typ: TClass{C: f.c.classes["Enumerator"], Args: []Type{et}}}, true
+	return expr{code: code, typ: typ}, true
 }
 
-// namesMethod reports name being m or another name for it (matrix's `alias_method :map, :collect`, `index`'s
+// selfEnumType is the Enumerator a method's own `to_enum`/`enum_for` (bare, or naming the method) answers, by its
+// block's values: the test and the type of genToEnum, which the type graph asks too (decision 579). m is the
+// enclosing method, of owner, written in file.
+func (c *Compiler) selfEnumType(m *Method, owner *Class, file *File, n *parser.CallNode) (TClass, bool) {
+	if n.Name != "to_enum" && n.Name != "enum_for" || n.Receiver != nil && !isSelf(n.Receiver) || n.Block != nil ||
+		!enumerable(m) || !inInterface(m) && (!c.pruneGems || !c.gemFile(file)) {
+		return TClass{}, false
+	}
+	if args := callArgs(n); len(args) > 0 {
+		if !namesMethod(owner, enumName(args[0], m), m) || len(args)-1 > len(m.Params) && !slices.ContainsFunc(m.Params, func(p Param) bool { return p.Rest }) {
+			return TClass{}, false
+		}
+	}
+	et := m.Block.Params[0]
+	if len(m.Block.Params) > 1 { // `yield e, row, col` (matrix's each_with_index): each value is one Array, as MRI's Enumerator packs them (decision 414)
+		et = TTuple{Elems: m.Block.Params}
+	}
+	return TClass{C: c.classes["Enumerator"], Args: []Type{et}}, true
+}
+
+// namesMethod reports name being m or another name for it on owner (matrix's `alias_method :map, :collect`, `index`'s
 // `to_enum :find_index`, decision 414).
-func (f *fctx) namesMethod(name string, m *Method) bool {
+func namesMethod(owner *Class, name string, m *Method) bool {
 	if name == m.Name {
 		return true
 	}
-	if name == "" || f.owner == nil || m.Node == nil {
+	if name == "" || owner == nil || m.Node == nil {
 		return false
 	}
-	e := f.owner.lookup(name)
+	e := owner.lookup(name)
 	return e != nil && e.M.Node == m.Node
 }
 

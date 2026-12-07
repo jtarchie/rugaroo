@@ -1086,13 +1086,19 @@ func binaryEncodingArg(f *File, n parser.Node) bool {
 // the call's arguments and block (`[[1], [2]].flatten` is
 // `__flatten_nested`, decision 92).
 func (f *fctx) selfOverload(m *Method, owner *Class, name string, recvT Type, args []parser.Node) *entry {
+	return f.c.selfTwin(m, owner, name, recvT, len(args), f.curBlock != nil)
+}
+
+// selfTwin is selfOverload by the call's argument count and whether it has a block: the type graph picks the same
+// definition from them (decision 579).
+func (c *Compiler) selfTwin(m *Method, owner *Class, name string, recvT Type, argc int, block bool) *entry {
 	if !owner.selfDefs {
 		return nil
 	}
 	fits := func(x *Method) bool {
-		f.c.resolveMethod(x)
-		return x.SelfType != nil && (x.Block != nil) == (f.curBlock != nil) &&
-			len(args) >= requiredArgs(x) && len(args) <= len(x.Params) &&
+		c.resolveMethod(x)
+		return x.SelfType != nil && (x.Block != nil) == block &&
+			argc >= requiredArgs(x) && argc <= len(x.Params) &&
 			unify(x.SelfType, recvT, map[string]Type{}) && optShape(x.SelfType, recvT) &&
 			(!strings.HasSuffix(x.Name, "_untyped") || holdsAny(recvT)) // a `__name_untyped` twin is for an untyped receiver only: a typed one keeps its compile error (decision 444)
 	}

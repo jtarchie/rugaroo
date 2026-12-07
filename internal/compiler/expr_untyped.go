@@ -484,6 +484,36 @@ var viewEnumNames = map[string]bool{
 	"each_with_object": true,
 }
 
+// universalType is the type of a call of name with argc arguments and no block that code generation answers itself
+// whatever the receiver holds (universalCall, genDynRespondTo, isACheck): nil for any other call. The type graph asks
+// it too, so a call on an untyped value has one type (decisions 516, 579).
+func (c *Compiler) universalType(name string, argc int) Type {
+	cls := func(n string) Type { return TClass{C: c.classes[n]} }
+	switch name {
+	case "to_s", "inspect":
+		if argc == 0 {
+			return cls("String")
+		}
+	case "nil?", "!":
+		if argc == 0 {
+			return cls("Boolean")
+		}
+	case "==", "!=", "equal?", "is_a?", "kind_of?":
+		if argc == 1 {
+			return cls("Boolean")
+		}
+	case "respond_to?":
+		if argc == 1 || argc == 2 {
+			return cls("Boolean")
+		}
+	case "hash":
+		if argc == 0 {
+			return cls("Integer")
+		}
+	}
+	return nil
+}
+
 // universalCall handles Kernel-level methods on values of unknown type.
 func (f *fctx) universalCall(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
 	if block != nil {
@@ -497,25 +527,25 @@ func (f *fctx) universalCall(n parser.Node, recv expr, name string, args []parse
 	}
 	switch name {
 	case "to_s":
-		return expr{code: "rbToS(" + recv.code + ")", typ: f.cls("String")}
+		return expr{code: "rbToS(" + recv.code + ")", typ: f.c.universalType(name, 0)}
 	case "inspect":
-		return expr{code: "rbInspect(" + recv.code + ")", typ: f.cls("String")}
+		return expr{code: "rbInspect(" + recv.code + ")", typ: f.c.universalType(name, 0)}
 	case "to_json":
 		return expr{code: "rbToJson(" + strings.Join(append([]string{recv.code}, f.jsonArgs(args)...), ", ") + ")", typ: f.cls("String")}
 	case "nil?":
-		return expr{code: "Boolean(rbUnbox(any(" + recv.code + ")) == nil)", typ: f.cls("Boolean")} // T may be X?, a *X box
+		return expr{code: "Boolean(rbUnbox(any(" + recv.code + ")) == nil)", typ: f.c.universalType(name, 0)} // T may be X?, a *X box
 	case "!":
-		return expr{code: "Boolean(!rbTruthy(" + recv.code + "))", typ: f.cls("Boolean")}
+		return expr{code: "Boolean(!rbTruthy(" + recv.code + "))", typ: f.c.universalType(name, 0)}
 	case "==":
 		a := one(recv.typ)
 		code := "rbEq(" + recv.code + ", " + f.coerce(args[0], a, recv.typ) + ")"
 		if isAny(recv.typ) || isNil(recv.typ) || isAbstract(recv.typ) || isAny(a.typ) { // `x == v` with v untyped: Enumerable#include?
 			code = f.c.eqUntyped(recv.typ) + "(" + recv.code + ", " + f.coerce(args[0], a, TAny{}) + ")"
 		}
-		return expr{code: code, typ: f.cls("Boolean")}
+		return expr{code: code, typ: f.c.universalType(name, 1)}
 	case "equal?":
 		a := one(nil)
-		return expr{code: "Boolean(rbIdentical(" + recv.code + ", " + f.coerce(args[0], a, TAny{}) + "))", typ: f.cls("Boolean")}
+		return expr{code: "Boolean(rbIdentical(" + recv.code + ", " + f.coerce(args[0], a, TAny{}) + "))", typ: f.c.universalType(name, 1)}
 	case "<=>":
 		if isAny(recv.typ) || isNil(recv.typ) || f.c.isNumericMod(classOf(recv.typ)) { // a Numeric's <=> is nil for an incomparable argument too
 			break // DynOp_cmp: untyped, since MRI answers nil for incomparable values
@@ -523,7 +553,7 @@ func (f *fctx) universalCall(n parser.Node, recv expr, name string, args []parse
 		a := one(recv.typ)
 		return expr{code: "rbCmp(" + recv.code + ", " + f.coerce(args[0], a, recv.typ) + ")", typ: f.cls("Integer")}
 	case "hash":
-		return expr{code: "rbHash(" + recv.code + ")", typ: f.cls("Integer")}
+		return expr{code: "rbHash(" + recv.code + ")", typ: f.c.universalType(name, 0)}
 	case "eql?":
 		if c := classOf(recv.typ); c != nil && c.universal && !c.IsModule { // Object has no eql? to dispatch to: the value's own, else identity
 			a := one(nil)

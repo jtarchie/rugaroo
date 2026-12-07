@@ -233,14 +233,18 @@ func (f *fctx) definedCall(v *parser.CallNode) string {
 }
 
 // classRef resolves n to a class or module when it is a constant naming one.
-func (f *fctx) classRef(n parser.Node) *Class {
+func (f *fctx) classRef(n parser.Node) *Class { return f.c.classRefIn(f.f, f.lex, n) }
+
+// classRefIn is classRef for a constant written in file under the lexical scope lex: code generation and the type
+// graph name a class the same way.
+func (c *Compiler) classRefIn(file *File, lex []*Class, n parser.Node) *Class {
 	switch n.(type) {
 	case *parser.ConstantReadNode, *parser.ConstantPathNode:
-		cls, k := f.c.lookupConst(f.f, n, f.lex)
+		cls, k := c.lookupConst(file, n, lex)
 		for i := 0; cls == nil && k != nil && i < 8; i++ { // `Alias = SomeClass` (rack's ParamsTooDeepError) names the class too
 			switch k.Value.(type) {
 			case *parser.ConstantReadNode, *parser.ConstantPathNode:
-				cls, k = f.c.lookupConst(k.File, k.Value, k.Scope)
+				cls, k = c.lookupConst(k.File, k.Value, k.Scope)
 			default:
 				return nil
 			}

@@ -74,25 +74,37 @@ var tupleMutators = map[string]bool{"<<": true, "[]=": true, "push": true, "appe
 	"unshift": true, "prepend": true, "insert": true, "delete": true, "delete_at": true, "delete_if": true, "keep_if": true,
 	"clear": true, "concat": true, "replace": true, "fill": true}
 
-func (f *fctx) tupleCall(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
-	tt := recv.typ.(TTuple)
-	noArgs, oneArg := len(args) == 0 && block == nil, len(args) == 1 && block == nil
+// tupleField is the field a call on a tuple reads as itself: `t[i]` with a literal index in range, and `first` and
+// `last` without arguments (first(n) answers an Array of the fields). Code generation reads the field and the type
+// graph takes its type (decisions 22, 579).
+func tupleField(tt TTuple, name string, args []parser.Node, block bool) (int, bool) {
+	if block || len(tt.Elems) == 0 {
+		return 0, false
+	}
 	switch name {
 	case "[]":
 		if len(args) == 1 {
 			if in, ok := args[0].(*parser.IntegerNode); ok && in.Value >= 0 && int(in.Value) < len(tt.Elems) {
-				return expr{code: fmt.Sprintf("%s.F%d", recv.code, in.Value), typ: tt.Elems[in.Value]}
+				return int(in.Value), true
 			}
 		}
-		f.errorf(n, "tuple index must be a literal in range")
-	case "first": // first(n) answers an Array: it falls to the Array of the fields below
-		if noArgs {
-			return expr{code: recv.code + ".F0", typ: tt.Elems[0]}
-		}
+	case "first":
+		return 0, len(args) == 0
 	case "last":
-		if noArgs {
-			return expr{code: fmt.Sprintf("%s.F%d", recv.code, len(tt.Elems)-1), typ: tt.Elems[len(tt.Elems)-1]}
-		}
+		return len(tt.Elems) - 1, len(args) == 0
+	}
+	return 0, false
+}
+
+func (f *fctx) tupleCall(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
+	tt := recv.typ.(TTuple)
+	noArgs, oneArg := len(args) == 0 && block == nil, len(args) == 1 && block == nil
+	if i, ok := tupleField(tt, name, args, block != nil); ok {
+		return expr{code: fmt.Sprintf("%s.F%d", recv.code, i), typ: tt.Elems[i]}
+	}
+	switch name {
+	case "[]":
+		f.errorf(n, "tuple index must be a literal in range")
 	case "to_s", "inspect":
 		return expr{code: recv.code + "." + goMethodName(name) + "()", typ: f.cls("String")}
 	case "to_a": // the fields as an Array, joined (decision 241)

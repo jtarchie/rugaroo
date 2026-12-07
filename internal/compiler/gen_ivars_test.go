@@ -313,7 +313,7 @@ func TestTypeGraphUniversalRet(t *testing.T) {
   def num(h) = h.class
 end
 `
-	out, err := compileGemApp(t, map[string]string{"univ.rb": gem}, "require \"univ\"\np Univ.new([1, \"a\"].first).run\n")
+	out, err := compileGemApp(t, map[string]string{"univ.rb": gem}, "require \"univ\"\n#: (untyped) -> untyped\ndef idu(v) = v\np Univ.new(idu(1)).run\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +330,7 @@ func TestTypeGraphTransientPair(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := compileGemApp(t, map[string]string{"yieldvalish.rb": string(src)}, "require \"yieldvalish\"\np Yieldvalish.demo([\"a\", 1].first)\n")
+	out, err := compileGemApp(t, map[string]string{"yieldvalish.rb": string(src)}, "require \"yieldvalish\"\n#: (untyped) -> untyped\ndef idu(v) = v\np Yieldvalish.demo(idu(\"a\"))\n")
 	if err != nil {
 		t.Fatal(err)
 	}

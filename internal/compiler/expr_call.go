@@ -495,20 +495,28 @@ func (f *fctx) genMethodCall1(n parser.Node, recv expr, name string, args []pars
 // an exception the assertion checked is a K, so the Go type assertion
 // cannot fail.
 func (f *fctx) narrowRaises(name string, args []parser.Node, e expr) expr {
-	if name != "assert_raises" && name != "must_raise" || len(args) != 1 {
+	want, ok := f.c.raisesType(name, args, e.typ, f.classRef)
+	if !ok {
 		return e
 	}
-	exc := f.c.classes["Exception"]
-	got, ok := e.typ.(TClass)
-	if !ok || got.C != exc {
-		return e
-	}
-	cls := f.classRef(args[0])
-	if cls == nil || cls == exc || !cls.isSubclassOf(exc) {
-		return e
-	}
-	want := TClass{C: cls}
 	return expr{code: "(" + e.code + ").(" + f.c.goType(want) + ")", typ: want, assert: true}
+}
+
+// raisesType is narrowRaises' type: K for a call of name with the one argument K, a class below Exception that
+// classRef names, whose result got is an Exception. The type graph gives the call the same type (decision 579).
+func (c *Compiler) raisesType(name string, args []parser.Node, got Type, classRef func(parser.Node) *Class) (Type, bool) {
+	if name != "assert_raises" && name != "must_raise" || len(args) != 1 {
+		return nil, false
+	}
+	exc := c.classes["Exception"]
+	if g, ok := got.(TClass); !ok || g.C != exc {
+		return nil, false
+	}
+	cls := classRef(args[0])
+	if cls == nil || cls == exc || !cls.isSubclassOf(exc) {
+		return nil, false
+	}
+	return TClass{C: cls}, true
 }
 
 // genBareName is a receiverless, argumentless call that names a narrowed
@@ -613,10 +621,12 @@ func (f *fctx) genIntrinsic(n parser.Node, recv expr, name string, args []parser
 		}
 	}
 	if name == "respond_to?" && block == nil && len(args) >= 1 {
-		if e, ok := f.genRespondTo(n, recv, args); ok {
-			return e, true
+		e, ok := f.genRespondTo(n, recv, args)
+		if !ok {
+			e = f.genDynRespondTo(n, recv, args)
 		}
-		return f.genDynRespondTo(n, recv, args), true
+		e.typ = f.c.universalType(name, min(len(args), 2)) // one type for the answer, the type graph's too
+		return e, true
 	}
 	if (name == "send" || name == "__send__" || name == "public_send") && len(args) >= 1 && !f.ownSend(recv.typ, name) {
 		return f.genSend(n, recv, name, args, block), true
@@ -629,7 +639,7 @@ func (f *fctx) genIntrinsic(n parser.Node, recv expr, name string, args []parser
 			f.errorf(n, "%s takes one class", name)
 		}
 		check := f.isACheck(n, recv, args[0])
-		return expr{code: "Boolean(" + check + ")", typ: f.cls("Boolean"), lit: check == "true" || check == "false"}, true
+		return expr{code: "Boolean(" + check + ")", typ: f.c.universalType(name, 1), lit: check == "true" || check == "false"}, true
 	}
 	// `!=` is `!(==)` unless overridden: BasicObject#!= as a free func over any would bind == to identity.
 	if name == "!=" {
