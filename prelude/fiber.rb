@@ -9,7 +9,10 @@ class Fiber < Object
   # storage: true (the default) copies the current fiber's storage, nil starts empty, a Hash is copied (Symbol keys)
   #: (?blocking: bool, ?storage: untyped) { (untyped) -> untyped } -> Fiber
   def self.new(blocking: false, storage: true) = %x{
-    f := &Fiber{blk: blk, blocking: bool(blocking)}
+    f := &Fiber{blk: blk}
+    if blocking {
+      f.blocking = true
+    }
     if b, ok := storage.(Boolean); ok && bool(b) {
       if cur := rbCurrentFiber().storage; cur != nil {
         f.storage, _ = (*Hash[Symbol, any])(nil).rbFrom(cur)

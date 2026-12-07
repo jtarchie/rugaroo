@@ -153,5 +153,5 @@ func rbFiberKey(k any) Symbol {
 	case String:
 		return Symbol(x)
 	}
-	panic(NewTypeError(Ref(String(rbInspect(k) + " is not a symbol nor a string"))))
+	panic(NewTypeError(Ref(rbInspect(k) + " is not a symbol nor a string")))
 }
