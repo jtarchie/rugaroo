@@ -609,7 +609,7 @@ class String < Object
   def swapcase = %x{ rbNewStr(self, String(rbSwapcase(string(self), false))) }
 
   # One option Symbol (decision 12's arity overloads): :ascii maps ASCII letters only, :turkic adds the dotted/dotless
-  # i pairs, :lithuanian is the plain mapping; :fold is downcase's alone. ponytail: two options are not taken.
+  # i pairs, :lithuanian is the plain mapping; :fold is downcase's alone.
   #: (Symbol) -> String
   def __upcase_1(opt)
     case __case_opt(opt, false)
@@ -646,6 +646,22 @@ class String < Object
     else swapcase
     end
   end
+
+  # Two options: only :turkic with :lithuanian, either order, which maps as :turkic.
+  #: (Symbol, Symbol) -> String
+  def __upcase_2(a, b) = __upcase_1(__case_opt2(a, b))
+
+  #: (Symbol, Symbol) -> String
+  def __downcase_2(a, b) = __downcase_1(__case_opt2(a, b))
+
+  #: (Symbol, Symbol) -> String
+  def __capitalize_2(a, b) = __capitalize_1(__case_opt2(a, b))
+
+  #: (Symbol, Symbol) -> String
+  def __swapcase_2(a, b) = __swapcase_1(__case_opt2(a, b))
+
+  #: (Symbol, Symbol) -> Symbol
+  def __case_opt2(a, b) = %x{ rbCaseOpt2(a, b) }
 
   #: (Symbol, bool) -> Integer
   def __case_opt(opt, down) = %x{ Integer(rbCaseOpt(opt, bool(down))) }

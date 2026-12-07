@@ -834,6 +834,19 @@ continued"
       assert_raises(ArgumentError) { "hello".strip("h-e") }
     end
 
+    # Two case options: only :turkic with :lithuanian; a splat picks the arity at run time.
+    def test_case_two_options
+      assert_equal "İ", "i".upcase(:turkic, :lithuanian)
+      assert_equal "ı", "I".downcase(:lithuanian, :turkic)
+      assert_equal "İı", "iI".swapcase(:turkic, :lithuanian)
+      opts = %i[turkic lithuanian]
+      assert_equal "ı", "I".downcase(*opts)
+      e = assert_raises(ArgumentError) { "i".upcase(:turkic, :ascii) }
+      assert_equal "invalid second option", e.message
+      e = assert_raises(ArgumentError) { "i".upcase(:ascii, :turkic) }
+      assert_equal "too many options", e.message
+    end
+
     # chomp removes exactly one trailing \n, \r\n or \r.
     def test_chomp_removes_exactly_one_trailing
       assert_equal "a", "a\n".chomp

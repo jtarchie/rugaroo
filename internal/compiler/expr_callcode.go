@@ -1315,6 +1315,13 @@ func goConstExpr(code string) bool {
 	}
 }
 
+// goBareLit reports Go code that is one literal (`"I"`, `3`), an untyped constant until something types it.
+func goBareLit(code string) bool {
+	x, err := goparser.ParseExpr(code)
+	_, ok := x.(*ast.BasicLit)
+	return err == nil && ok
+}
+
 // goOperand parenthesizes code that is an operator expression.
 func goOperand(code string) string {
 	switch x, err := goparser.ParseExpr(code); x.(type) {

@@ -1404,6 +1404,17 @@ func rbCaseOpt(opt Symbol, down bool) int {
 	panic(NewArgumentError(Ref(String("invalid option"))))
 }
 
+// rbCaseOpt2 checks two case-mapping options as MRI's check_case_options does: only :turkic with :lithuanian.
+func rbCaseOpt2(a, b Symbol) Symbol {
+	if a != "turkic" && a != "lithuanian" {
+		panic(NewArgumentError(Ref(String("too many options"))))
+	}
+	if a == b || b != "turkic" && b != "lithuanian" {
+		panic(NewArgumentError(Ref(String("invalid second option"))))
+	}
+	return "turkic"
+}
+
 // rbASCIICase maps s's ASCII letters only: mode 0 down, 2 up, 3 swap.
 func rbASCIICase(s string, mode int) string {
 	return strings.Map(func(r rune) rune {
