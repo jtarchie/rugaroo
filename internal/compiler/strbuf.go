@@ -529,6 +529,9 @@ func (f *fctx) strPrintValue(n *parser.CallNode) (expr, bool) {
 	if n.Receiver != nil || n.Name != "p" && n.Name != "pp" || len(args) != 1 || n.Block != nil || !isStrBuf(f.probeType(args[0], nil)) {
 		return expr{}, false
 	}
+	if f.stmtCall == parser.Node(n) { // a statement: nothing reads the value, so it is p's own nil, as the type graph has it
+		return expr{}, false
+	}
 	x := f.genExpr(args[0], nil)
 	t := f.newTmp()
 	f.emit("%s := %s", t, x.code)

@@ -510,10 +510,6 @@ func (c *Compiler) universalType(name string, argc int) Type {
 		if argc == 0 {
 			return cls("Integer")
 		}
-	case "class": // of a value whose class is known only when it runs (dynClassOf); a class with a metaclass answers that
-		if argc == 0 {
-			return cls("Class")
-		}
 	}
 	return nil
 }
@@ -606,7 +602,7 @@ var nilOps = map[string]struct {
 
 func (f *fctx) dynClassOf(n parser.Node, recv expr) expr {
 	f.c.classOf = true
-	return expr{code: "rbClassOf(" + f.coerce(n, recv, TAny{}) + ")", typ: f.c.universalType("class", 0)}
+	return expr{code: "rbClassOf(" + f.coerce(n, recv, TAny{}) + ")", typ: f.cls("Class")}
 }
 
 // callMissing sends an unknown method to the receiver's method_missing,

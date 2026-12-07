@@ -9,18 +9,26 @@ import (
 	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
+// lastMatchRewrite is what `Regexp.last_match` and `Regexp.last_match(i)` are compiled as: the caller's $~ (decision
+// 171: it is the frame's), handed for an index to the helper that indexes it. nil for any other call. The type graph
+// types the call through it too.
+func lastMatchRewrite(n *parser.CallNode) parser.Node {
+	if !isRegexpConst(n.Receiver) || n.Name != "last_match" || n.Block != nil || len(callArgs(n)) > 1 {
+		return nil
+	}
+	gv := &parser.GlobalVariableReadNode{Location: n.Location, Name: "$~"}
+	if len(callArgs(n)) == 0 {
+		return gv
+	}
+	return &parser.CallNode{Location: n.Location, Receiver: n.Receiver, Name: "__last_match_at",
+		Arguments: &parser.ArgumentsNode{Location: n.Location, Arguments: []parser.Node{gv, callArgs(n)[0]}}}
+}
+
 // genCallRewrite is a call compiled as another expression: Regexp.last_match on the caller's $~ (decision 232), a
 // frozen proc literal at its expected type (decision 226).
 func (f *fctx) genCallRewrite(n *parser.CallNode, expected Type) (expr, bool) {
-	if isRegexpConst(n.Receiver) && n.Name == "last_match" && n.Block == nil && len(callArgs(n)) <= 1 {
-		// the caller's $~ (decision 171: it is the frame's), handed to the helper that indexes it
-		gv := &parser.GlobalVariableReadNode{Location: n.Location, Name: "$~"}
-		if len(callArgs(n)) == 0 {
-			return f.genExpr(gv, expected), true
-		}
-		at := &parser.CallNode{Location: n.Location, Receiver: n.Receiver, Name: "__last_match_at",
-			Arguments: &parser.ArgumentsNode{Location: n.Location, Arguments: []parser.Node{gv, callArgs(n)[0]}}}
-		return f.genCall(at, expected), true
+	if rw := lastMatchRewrite(n); rw != nil {
+		return f.genExpr(rw, expected), true
 	}
 	if r, ok := n.Receiver.(*parser.CallNode); ok && r.Name == "singleton_class" && r.Arguments == nil && n.Block == nil &&
 		(n.Name == "<" || n.Name == "<=" || n.Name == "include?") && len(callArgs(n)) == 1 {

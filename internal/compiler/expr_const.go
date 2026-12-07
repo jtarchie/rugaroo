@@ -345,10 +345,58 @@ func (f *fctx) metaOfType(t Type) *Class {
 	return nil
 }
 
+// classOfType is the type of `x.class` for an x of type t in a method of owner, nil when code generation has no answer
+// of its own: a class with a metaclass answers it, a value whose class is known only when it runs (untyped, T?, a
+// union, a module, Object) a plain Class.
+func (c *Compiler) classOfType(t Type, owner *Class) Type {
+	plain := TClass{C: c.classes["Class"]}
+	var cls *Class
+	switch t := t.(type) {
+	case TClass:
+		cls = c.shownClass(t.C)
+		if cls.Name == "Bignum" {
+			cls = c.classes["Integer"]
+		}
+	case TVar:
+		if t.Name == "Self" {
+			cls = owner
+		}
+	case TNil:
+		if k := c.classes["NilClass"]; k != nil && k.meta != nil {
+			return TClass{C: k.meta}
+		}
+		return plain
+	case TAny, TOpt, TUnion, TVoid:
+		return plain
+	case TFunc:
+		return TClass{C: c.classes["Proc"].meta}
+	case TTuple:
+		return TClass{C: c.classes["Array"].meta}
+	case TStrBuf: // read through its snapshot before any call
+		return nil
+	}
+	switch {
+	case cls == nil:
+		return nil
+	case cls.universal || cls.IsModule:
+		return plain
+	case cls.metaOf != nil && cls.metaOf.IsModule:
+		return TClass{C: c.classes["Module"].meta}
+	case cls.metaOf != nil:
+		return TClass{C: plain.C.meta}
+	case cls.meta == nil:
+		return nil
+	case cls.RubyName == "Boolean":
+		return plain
+	}
+	return TClass{C: cls.meta}
+}
+
 // genClassOf renders `x.class` for an instance of a class with a metaclass.
 // A receiver whose class is known only at run time (untyped, Object, a
 // module, nil, T?) asks rbClassOf, typed as a plain Class.
 func (f *fctx) genClassOf(n parser.Node, recv expr) (expr, bool) {
+	ct := f.c.classOfType(recv.typ, f.owner) // the type, which the type graph asks too
 	var cls *Class
 	switch t := recv.typ.(type) {
 	case TStrBuf:
@@ -363,12 +411,12 @@ func (f *fctx) genClassOf(n parser.Node, recv expr) (expr, bool) {
 			cls = f.owner
 		}
 		if cls != nil && cls.IsModule && !cls.universal { // self is some includer
-			return expr{code: recv.code + "._ClassObj()", typ: TClass{C: f.c.classes["Class"]}}, true
+			return expr{code: recv.code + "._ClassObj()", typ: ct}, true
 		}
 	case TNil:
 		if k := f.c.classes["NilClass"]; k != nil && k.meta != nil {
 			f.discard(recv)
-			return expr{code: classVar(k), typ: TClass{C: k.meta}}, true
+			return expr{code: classVar(k), typ: ct}, true
 		}
 		return f.dynClassOf(n, recv), true
 	case TAny, TOpt, TUnion:
@@ -376,11 +424,11 @@ func (f *fctx) genClassOf(n parser.Node, recv expr) (expr, bool) {
 	case TFunc:
 		p := f.c.classes["Proc"]
 		f.discard(recv)
-		return expr{code: classVar(p), typ: TClass{C: p.meta}}, true
+		return expr{code: classVar(p), typ: ct}, true
 	case TTuple: // a tuple is an Array at run time (decision 22)
 		a := f.c.classes["Array"]
 		f.discard(recv)
-		return expr{code: classVar(a), typ: TClass{C: a.meta}}, true
+		return expr{code: classVar(a), typ: ct}, true
 	case TVoid: // a void call's value is nil
 		return f.dynClassOf(n, f.voidAsNil(recv)), true
 	}
@@ -394,19 +442,19 @@ func (f *fctx) genClassOf(n parser.Node, recv expr) (expr, bool) {
 			k = f.c.classes["Module"]
 		}
 		f.discard(recv)
-		return expr{code: classVar(k), typ: TClass{C: k.meta}, classObj: true}, true
+		return expr{code: classVar(k), typ: ct, classObj: true}, true
 	}
 	if cls == nil || cls.meta == nil {
 		return expr{}, false
 	}
 	if cls.RubyName == "Boolean" {
-		return expr{code: "rbBoolClass(" + recv.code + ")", typ: f.cls("Class")}, true
+		return expr{code: "rbBoolClass(" + recv.code + ")", typ: ct}, true
 	}
 	if !cls.isStruct() {
 		f.discard(recv) // `d.pkg.class` still calls pkg
-		return expr{code: classVar(cls), typ: TClass{C: cls.meta}}, true
+		return expr{code: classVar(cls), typ: ct}, true
 	}
-	out := expr{code: recv.code + "._ClassOf()", typ: TClass{C: cls.meta}}
+	out := expr{code: recv.code + "._ClassOf()", typ: ct}
 	if cls != cls.root() {
 		out.code, out.assert = out.code+".("+f.c.goType(out.typ)+")", true
 	}

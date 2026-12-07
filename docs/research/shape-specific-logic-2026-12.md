@@ -213,8 +213,15 @@ its fix), so those read slightly low.
 | `__name_0` rule dropped | graph correction | 1,877 |
 | `===` without a definition is `==`; `class` on untyped; lambda compared by published parameter types | code generation fix; shared; check fix | 1,633 |
 | `matchSetType`; `unless (x = e).nil?` narrows; `tupleTypes`; `_1`/`it` parameters | shared; code generation fix; shared; graph representation | 1,513 |
+| statement `p` of a mutable String; `untyped?` flattened once solved; `classOfType` | code generation fix; graph correction; shared | 1,432 |
+| a class-body constant evaluated in its class | graph correction | 1,408 |
+| Range literal endpoints; an annotated local's constructor | graph corrections | 1,351 |
+| `next v`; `lastMatchRewrite` | graph correction; shared | 1,349 |
 
-So 4,193 to 1,513 (64% fewer). The goal's literal number was "under 1,350", written against the ad-hoc 2,704; half
+So 4,193 to 1,349 (68% fewer). The table's first count of 1,513 was the first pass's end; the rows after it are a
+second pass over what that pass listed as left.
+
+At 1,513 (64% fewer). The goal's literal number was "under 1,350", written against the ad-hoc 2,704; half
 of the real baseline is 2,096, which the pass passed at `tupleField`.
 
 One of the steps is a change to the check, not to either evaluator: 98 sites compared the graph's lambda handle,
@@ -238,7 +245,8 @@ What the pass found beyond the count:
 - **Tests used the mixed-literal read as "an untyped value".** Typing it changed what two graph tests exercised;
   they now pass a value through an `(untyped) -> untyped` def.
 
-What is left (1,513), by cause. Each needs a decision, not a lift:
+What was left at 1,513, by cause (the second pass took the `p` and class-body constant rows, and the annotated-local
+part of the `.new` row; 1,349 remain). Each of the others needs a decision, not a lift:
 
 | Family | Sites | What blocks sharing |
 |---|---|---|

@@ -42,6 +42,7 @@ type typeGraph struct {
 	bodies         map[string]*Method // a class body inside a top-level body, as a method of the class's metaclass
 	callWhy        map[*parser.CallNode]string
 	symBlocks      map[*parser.BlockArgumentNode]*parser.BlockNode // blockOf's block for each `&:name`
+	rewrites       map[*parser.CallNode]parser.Node                // call0: lastMatchRewrite's node for a call
 	implicitParams map[parser.Node]*parser.ParametersNode          // blockParams' list for each `_1` or `it` block
 	lastMatchIn    map[*Method]bool                                // matchSet: whether a method's frame reads $~
 	inInit         map[string]bool                                 // class+ivar: initialize assigns it
@@ -795,6 +796,9 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 	case *parser.LocalVariableWriteNode:
 		v := g.eval(m, n.Value)
 		if at := g.annotated(m, n); at != nil { // `x = [...] #: Array[untyped]`: the annotation is the local's type
+			if vc, ok := v.(TClass); ok && g.seen != nil && classOf(at) == vc.C { // and the value's: `Queue.new #: Queue[T]` is built as a Queue[T]
+				g.seen.vals[n.Value] = at
+			}
 			v = at
 		}
 		g.flow(g.localSlot(m, n.Name), v)
@@ -1061,7 +1065,10 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 		}
 		defer g.flowScope()()
 		return g.eval(g.bodyOf(m, n.scope, n.file), n.Node)
-	case *constInit: // a constant's value, read back by name
+	case *constInit: // a constant's value, read back by name; one assigned in a class body resolves names from there
+		if len(n.k.Scope) > 0 && n.k.File != nil {
+			m = g.bodyOf(m, n.k.Scope, n.k.File)
+		}
 		v := g.eval(m, n.k.Value)
 		g.flow("k:"+n.k.RubyName, v)
 		return v
@@ -1100,7 +1107,16 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 		}
 		return v
 	case *parser.RangeNode:
-		return TClass{C: g.c.classes["Range"], Args: []Type{tgKnown(g.joinAll([]Type{g.eval(m, n.Left), g.eval(m, n.Right)}))}}
+		var ends []Type // the endpoints that are written: `(1..)` and `(1..nil)` are a Range[Integer], as genRange has them
+		for _, p := range []parser.Node{nilEndsOff(n).Left, nilEndsOff(n).Right} {
+			if p != nil {
+				ends = append(ends, g.eval(m, p))
+			}
+		}
+		if len(ends) == 0 {
+			ends = []Type{TAny{}} // `nil..nil`
+		}
+		return TClass{C: g.c.classes["Range"], Args: []Type{tgKnown(g.joinAll(ends))}}
 	case *parser.KeywordHashNode: // `f(a: 1)` or `["a" => 10]`: a Hash like a literal's, keys typed as they are written
 		var ks, vs []Type
 		for _, e := range n.Elements {
@@ -1112,7 +1128,12 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 			ks, vs = append(ks, g.eval(m, a.Key)), append(vs, g.eval(m, a.Value))
 		}
 		return TClass{C: g.c.classes["Hash"], Args: []Type{tgKnown(g.joinAll(ks)), tgKnown(g.partJoinAll(vs))}}
-	case *parser.BreakNode, *parser.NextNode:
+	case *parser.NextNode: // `next v` as a block's last statement is its value
+		if n.Arguments != nil && len(n.Arguments.Arguments) == 1 {
+			return g.eval(m, n.Arguments.Arguments[0])
+		}
+		return nil
+	case *parser.BreakNode:
 		return nil
 	case *parser.GlobalVariableWriteNode: // `$kept = grow(s)`: a slot of its own, as an ivar's
 		v := g.eval(m, n.Value)
@@ -1199,6 +1220,9 @@ func blockName(m *Method) string {
 }
 
 func (g *typeGraph) call0(m *Method, n *parser.CallNode) Type {
+	if rw := g.rewriteOf(n); rw != nil { // typed as what it is compiled as
+		return g.eval(m, rw)
+	}
 	if ba, ok := n.Block.(*parser.BlockArgumentNode); ok && selfEvals[n.Name] && ba.Expression != nil { // `x.instance_eval(&blk)`: blk's self is x
 		if f, ok := stripOpt(g.eval(m, ba.Expression)).(TFunc); ok && f.SelfPending != "" {
 			self := g.self(m)
@@ -1281,6 +1305,11 @@ func (g *typeGraph) universalRet(n *parser.CallNode) Type {
 func (g *typeGraph) send(m *Method, n *parser.CallNode, recv Type, args []Type) Type {
 	if recv == nil {
 		return nil
+	}
+	if n.Name == "class" && n.Block == nil && len(args) == 0 && !isUnknown(recv) { // answered from the type alone, as genClassOf does
+		if t := g.c.classOfType(recv, m.Owner); t != nil {
+			return t
+		}
 	}
 	if o, ok := recv.(TOpt); ok {
 		recv = o.Elem
@@ -1529,7 +1558,7 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 	if mentionsVar(out) {
 		return g.gapOf("unbound type variable in " + rc.C.RubyName + "#" + n.Name)
 	}
-	if o, ok := out.(TOpt); !ok || !isUnknown(o.Elem) { // an `E?` of a value not known yet stays optional until it is
+	if o, ok := out.(TOpt); !ok || !isUnknown(o.Elem) || g.resolved { // an `E?` of a value not known yet stays optional until the solve is over
 		out = flatOptType(out)
 	}
 	if t, ok := g.c.raisesType(n.Name, callArgs(n), out, func(a parser.Node) *Class { return g.classRef(m, a) }); ok {
@@ -1655,7 +1684,7 @@ func (g *typeGraph) invoke(m, callee *Method, args []Type, n *parser.CallNode) T
 		g.lits = nil
 		g.noteShapes(m, callee, n)
 	}
-	g.flowKeywords(m, callee, n)
+	g.flowKeywords(m, callee, n, false)
 	if b, ok := n.Block.(*parser.BlockNode); ok {
 		g.blockSeen[b] = true
 		unshadow := func() {}
@@ -1797,6 +1826,7 @@ func (g *typeGraph) dynCall(m *Method, n *parser.CallNode, args []Type) {
 		if len(pos) <= np || rest {
 			g.flowArgs(cm, pos, true)
 		}
+		g.flowKeywords(m, cm, n, true) // `x.captures(n, named: true)` is a use of every captures' `named:`
 	}
 }
 
@@ -2335,8 +2365,9 @@ func diverges(st *parser.StatementsNode) bool {
 	return false
 }
 
-// flowKeywords passes a call's `name: value` arguments to the keyword parameters of the same name.
-func (g *typeGraph) flowKeywords(m, callee *Method, n *parser.CallNode) {
+// flowKeywords passes a call's `name: value` arguments to the keyword parameters of the same name; dyn is a call on
+// an untyped receiver, which may reach callee (dynCall).
+func (g *typeGraph) flowKeywords(m, callee *Method, n *parser.CallNode, dyn bool) {
 	for _, a := range callArgs(n) {
 		kh, ok := a.(*parser.KeywordHashNode)
 		if !ok {
@@ -2353,7 +2384,7 @@ func (g *typeGraph) flowKeywords(m, callee *Method, n *parser.CallNode) {
 			}
 			for _, p := range callee.Params {
 				if p.Keyword && p.Pending != "" && p.Name == sym.Unescaped.Value {
-					g.flowParam(callee, p, g.eval(m, as.Value), false)
+					g.flowParam(callee, p, g.eval(m, as.Value), dyn)
 				}
 			}
 		}
@@ -2402,6 +2433,19 @@ func (g *typeGraph) blockParams(p parser.Node) *parser.ParametersNode {
 	}
 	g.implicitParams[p] = ps
 	return ps
+}
+
+// rewriteOf is the expression code generation compiles call n as (lastMatchRewrite), the same node each time; nil for none.
+func (g *typeGraph) rewriteOf(n *parser.CallNode) parser.Node {
+	rw, ok := g.rewrites[n]
+	if !ok {
+		if g.rewrites == nil {
+			g.rewrites = map[*parser.CallNode]parser.Node{}
+		}
+		rw = lastMatchRewrite(n)
+		g.rewrites[n] = rw
+	}
+	return rw
 }
 
 // lookupClass resolves a constant by the method's lexical scope, as Ruby does; a non-class constant is nil here.
@@ -2467,9 +2511,6 @@ func positional(n *parser.CallNode, args []Type) []Type {
 
 // intrinsic is what the codegen answers for a name with no method entry (raise, is_a?, class, ...); false for any other name.
 func intrinsic(g *typeGraph, n *parser.CallNode, recv Type) (Type, bool) {
-	if tc, ok := recv.(TClass); ok && tc.C.meta != nil && n.Name == "class" {
-		return TClass{C: tc.C.meta}, true
-	}
 	if t := g.universalRet(n); t != nil { // the same whatever the receiver is
 		return t, true
 	}
@@ -3606,7 +3647,7 @@ func (g *typeGraph) construct(m *Method, inst *Class, n *parser.CallNode, args [
 		g.lits = nil
 		g.noteShapes(m, e.M, n)
 	}
-	g.flowKeywords(m, e.M, n)
+	g.flowKeywords(m, e.M, n, false)
 }
 
 // recAcc is what the calls of one parameter pass as an options Hash (infer_record.go's record shapes): how many
