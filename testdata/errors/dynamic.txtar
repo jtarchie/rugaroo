@@ -231,7 +231,7 @@ puts f(Car.new), f(Vehicle.new)
 def ident(v) = v
 ident([1]).each { |x| puts x }
 -- block_with_computed_send.rb --
-# error: main.rb:4: a block with a computed send is not supported
+# error: main.rb:4: a block with a computed send reaches Array#all?
 # rbs_inline: enabled
 name = ["map"].first(1)[0] || "map"
 puts [1].send(name) { |x| x + 1 }

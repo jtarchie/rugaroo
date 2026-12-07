@@ -919,6 +919,26 @@ func (f *fctx) unsplatName(args []parser.Node) []parser.Node {
 	return args
 }
 
+// checkSendBlock refuses, in user code, a block on a computed send whose receiver's classes reach a block method that
+// no dynamic call can pass the block to: it would raise NoMethodError at run time (decision NNN).
+func (f *fctx) checkSendBlock(n parser.Node, recv expr) {
+	on := f.sendOnClasses(recv.typ)
+	if on == nil || f.lenient() {
+		return // gem code keeps decision 243's leniency; an untyped receiver raises NoMethodError as without a block
+	}
+	for _, cls := range on {
+		for _, name := range f.c.sendOnNames([]*Class{cls}) {
+			e := cls.lookup(name)
+			if e == nil || e.M.Block == nil || e.M.Owner != nil && e.M.Owner.universal {
+				continue // Kernel's block methods (at_exit, loop, ...) are open on every class
+			}
+			if _, ok := f.c.dynEntry(cls, name); !ok {
+				f.errorf(n, "a block with a computed send reaches %s#%s, which a dynamic call cannot pass a block to (decision NNN)", cls.RubyName, name)
+			}
+		}
+	}
+}
+
 // genSend compiles send/public_send/__send__. A literal name is an
 // ordinary call (send may reach private methods); a computed one switches
 // over every method name at run time.
@@ -938,11 +958,12 @@ func (f *fctx) genSend(n parser.Node, recv expr, name string, args []parser.Node
 	var blockArg string
 	if block != nil {
 		code, ok := f.dynBlockValue(n, block)
-		if !ok || !f.lenient() {
+		if !ok {
 			f.errorf(n, "a block with a computed send is not supported")
 		}
 		blockArg = code
 		f.c.dynBlockAll = true // any block-taking method a computed name reaches (decision 243)
+		f.checkSendBlock(n, recv)
 	}
 	if blockArg == "" && name != "public_send" {
 		if on := f.sendOnClasses(recv.typ); on != nil {
