@@ -116,9 +116,9 @@ h.each_value { |v, extra| puts v, extra.inspect }
 h = { "a" => 1 } #: Hash[String, Integer]
 puts h.delete("z") { |k| k.size }.inspect
 -- select_without_block.rb --
-# error: main.rb:3: select requires a block
+# error: main.rb:3: undefined method each for Enumerator::Pending
 h = { "a" => 1 } #: Hash[String, Integer]
-puts h.select.inspect
+h.select.each { |k, _v| p k }
 -- literal_symbol_keys_for_string_hash.rb --
 # error: main.rb:2:
 h = { a: 1 } #: Hash[String, Integer]
