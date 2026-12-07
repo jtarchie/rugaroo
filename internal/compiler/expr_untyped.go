@@ -922,7 +922,7 @@ func (f *fctx) unsplatName(args []parser.Node) []parser.Node {
 // genSend compiles send/public_send/__send__. A literal name is an
 // ordinary call (send may reach private methods); a computed one switches
 // over every method name at run time.
-func (f *fctx) genSend(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr { //nolint:gocognit // one branch per receiver kind and name shape
+func (f *fctx) genSend(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
 	args = f.unsplatName(args)
 	if lit := literalName(args[0]); lit != "" {
 		if name != "public_send" {
@@ -937,12 +937,7 @@ func (f *fctx) genSend(n parser.Node, recv expr, name string, args []parser.Node
 	}
 	var blockArg string
 	if block != nil {
-		code, ok := f.dynBlockValue(n, block)
-		if !ok || !f.lenient() {
-			f.errorf(n, "a block with a computed send is not supported")
-		}
-		blockArg = code
-		f.c.dynBlockAll = true // any block-taking method a computed name reaches (decision 243)
+		blockArg = f.sendBlockArg(n, recv, args, block)
 	}
 	if blockArg == "" && name != "public_send" {
 		if on := f.sendOnClasses(recv.typ); on != nil {
@@ -1008,6 +1003,28 @@ func (f *fctx) genSend(n parser.Node, recv expr, name string, args []parser.Node
 		codes = append(codes, blockArg)
 	}
 	return expr{code: fn + "(" + strings.Join(codes, ", ") + ")", typ: TAny{}}
+}
+
+// sendBlockArg is the Go block value a computed send passes on. Gem code may send it to any block-taking method
+// (decision 243); user code only to the names decision 509's walk bounds, each of which takes the block or takes none
+// (decision NNN).
+func (f *fctx) sendBlockArg(n parser.Node, recv expr, args []parser.Node, block parser.Node) string {
+	code, ok := f.dynBlockValue(n, block)
+	if !ok {
+		f.errorf(n, "a block with a computed send is not supported")
+	}
+	if f.lenient() {
+		f.c.dynBlockAll = true // any block-taking method a computed name reaches (decision 243)
+		return code
+	}
+	names, bounded := f.c.boundedSendNames(f.f, args[0])
+	if !bounded || isSplat(args[0]) {
+		f.errorf(n, "a block with a computed send is not supported: the name is not known at compile time")
+	}
+	if bad, ok := f.c.sendBlockOK(names, f.sendOnClasses(recv.typ)); !ok {
+		f.errorf(n, "a block with a computed send is not supported: the name may be %s, whose block cannot be passed dynamically", bad)
+	}
+	return code
 }
 
 // dynBlockValue is a dynamic call's block as an rbBlockArg (decision 243): a literal block's closure over untyped

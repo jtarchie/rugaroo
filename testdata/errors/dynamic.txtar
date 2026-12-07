@@ -235,6 +235,10 @@ ident([1]).each { |x| puts x }
 # rbs_inline: enabled
 name = ["map"].first(1)[0] || "map"
 puts [1].send(name) { |x| x + 1 }
+-- block_with_unbounded_send.rb --
+# error: a block with a computed send is not supported: the name is not known at compile time
+# rbs_inline: enabled
+puts [1].send(ARGV[0].to_s) { |x| x + 1 }
 -- block_to_method_missing.rb --
 # error: main.rb:7: a block passed to haunt (handled by method_missing) is not supported
 # rbs_inline: enabled
