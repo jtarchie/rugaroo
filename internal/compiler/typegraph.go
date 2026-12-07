@@ -2722,6 +2722,17 @@ func (g *typeGraph) twin(rc TClass, e *entry, n *parser.CallNode, args []Type) *
 func twinFor(cls *Class, e *entry, n *parser.CallNode, args []Type) *entry {
 	argc := len(args)
 	base := "__" + overloadBase(e.M.Name) + "_"
+	switch { // a block the method does not take, or none where it takes one: code generation's own choice, made first
+	case n.Block != nil && e.M.Block == nil:
+		if r := blockOverload(cls, base, argc); r != nil {
+			return r
+		}
+		return e
+	case n.Block == nil && e.M.Block != nil:
+		if r := blocklessOverload(e.M, cls, base, argc); r != nil {
+			return r
+		}
+	}
 	if argc >= 1 && classTwins(e.M.Name) && !slices.ContainsFunc(callArgs(n), isSplat) { // `xs[1..2]` is `__idx_range` (decision 12)
 		if c, ok := stripOpt(args[0]).(TClass); ok {
 			if r := cls.lookup(base + snake(c.C.RubyName)); r != nil && argc >= requiredArgs(r.M) && argc <= len(r.M.Params) {
@@ -2732,21 +2743,6 @@ func twinFor(cls *Class, e *entry, n *parser.CallNode, args []Type) *entry {
 	if argc < requiredArgs(e.M) || argc > len(e.M.Params) && !slices.ContainsFunc(e.M.Params, func(p Param) bool { return p.Rest }) {
 		if r := cls.lookup(base + strconv.Itoa(argc)); r != nil { // a count the method cannot take: `__<name>_<count>`
 			return r
-		}
-	}
-	if argc == 0 && len(e.M.Params) > 0 {
-		if z := cls.lookup(base + "0"); z != nil {
-			return z
-		}
-	}
-	if n.Block == nil && e.M.Block != nil {
-		if en := cls.lookup(base + "enum"); en != nil {
-			return en
-		}
-	}
-	if n.Block != nil && e.M.Block == nil {
-		if bl := cls.lookup(base + "block"); bl != nil {
-			return bl
 		}
 	}
 	return e
