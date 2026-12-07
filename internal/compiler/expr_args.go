@@ -225,10 +225,53 @@ func (f *fctx) splatOverRest(m *Method, args []parser.Node) []parser.Node {
 
 // rewriteSplats is splatOverRest into a *rest, else kwSplatAsPositional.
 func (f *fctx) rewriteSplats(m *Method, args []parser.Node, hasRest bool) []parser.Node {
+	args = f.tupleSplats(args)
 	if hasRest {
 		return f.splatOverRest(m, args)
 	}
 	return f.kwSplatAsPositional(m, args)
+}
+
+// tupleSplats is `f(a, *t)` for a tuple t (`Process.setrlimit(:CORE, *Process.getrlimit(r))`): its length is known, so
+// the splat becomes t's elements, read from one temp. The temp is evaluated before the arguments left of it, so only
+// when those are literals, constants or locals, which evaluating t cannot change.
+func (f *fctx) tupleSplats(args []parser.Node) []parser.Node {
+	var out []parser.Node
+	for i, a := range args {
+		sp, ok := a.(*parser.SplatNode)
+		var tt TTuple
+		if ok && sp.Expression != nil {
+			tt, ok = f.probeType(sp.Expression, nil).(TTuple)
+		}
+		ok = ok && !slices.ContainsFunc(args[:i], func(b parser.Node) bool {
+			switch b := b.(type) {
+			case *parser.ConstantReadNode:
+				return false
+			case *parser.LocalVariableReadNode:
+				return b.Depth > 0
+			}
+			return !sideEffectFree(b)
+		})
+		if !ok {
+			if out != nil {
+				out = append(out, a)
+			}
+			continue
+		}
+		if out == nil {
+			out = slices.Clone(args[:i])
+		}
+		e := f.genExpr(sp.Expression, nil)
+		tmp := f.newTmp()
+		f.emit("%s := %s", tmp, e.code)
+		for j, et := range tt.Elems {
+			out = append(out, &exprNode{Node: sp, e: expr{code: fmt.Sprintf("%s.F%d", tmp, j), typ: et}})
+		}
+	}
+	if out == nil {
+		return args
+	}
+	return out
 }
 
 // kwSplatAsPositional is a trailing `**h` (only splats) into a method without keyword parameters (decision 548): MRI

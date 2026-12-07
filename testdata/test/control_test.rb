@@ -6283,6 +6283,17 @@ module ControlTests
   end
 
   # Proc literals with keyword or &block parameters, held in a local that is only called (decision 456)
+  class TupleSplatTest < Minitest::Test
+    def control_three(a, b, c) = [a, b, c]
+
+    def test_tuple_splat_into_positional_parameters
+      t = [1, "x"] #: [Integer, String]
+      x = 5
+      assert_equal [[0, 1, "x"], [5, 1, "x"], [1, "x", 9]], [control_three(0, *t), control_three(x, *t), control_three(*t, 9)]
+      assert_nil Process.setrlimit(:CORE, *Process.getrlimit(Process::RLIMIT_CORE))
+    end
+  end
+
   class ProcParamsTest < Minitest::Test
     #: (^(Integer) -> void) -> Integer
     def run_times(pr) = 3.times(&pr)

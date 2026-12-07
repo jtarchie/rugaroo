@@ -71,6 +71,16 @@ module Process
   CLOCK_MONOTONIC = 6 #: Integer
   CLOCK_PROCESS_CPUTIME_ID = 12 #: Integer
 
+  # getrlimit/setrlimit's resources, this platform's values (Go's syscall names these seven)
+  RLIMIT_AS = __rlimit("AS") #: Integer
+  RLIMIT_CORE = __rlimit("CORE") #: Integer
+  RLIMIT_CPU = __rlimit("CPU") #: Integer
+  RLIMIT_DATA = __rlimit("DATA") #: Integer
+  RLIMIT_FSIZE = __rlimit("FSIZE") #: Integer
+  RLIMIT_NOFILE = __rlimit("NOFILE") #: Integer
+  RLIMIT_STACK = __rlimit("STACK") #: Integer
+  RLIM_INFINITY = 9_223_372_036_854_775_807 #: Integer
+
   # wait's flag values; wait/waitpid take no flags argument (decision 107).
   WNOHANG = 1 #: Integer
   WUNTRACED = 2 #: Integer
@@ -125,6 +135,9 @@ module Process
   #: () -> Integer
   def self.getpgrp = %x{ Integer(syscall.Getpgrp()) }
 
+  #: (String) -> Integer
+  def self.__rlimit(name) = %x{ Integer(rbRlimit(name)) }
+
   # resource: an Integer or a name (:NOFILE, "CORE").
   #: (untyped) -> [Integer, Integer]
   def self.getrlimit(resource) = %x{
@@ -133,6 +146,25 @@ module Process
       panic(NewErrno_EINVAL(Ref(String("Invalid argument - getrlimit"))))
     }
     return Tuple2[Integer, Integer]{Integer(min(lim.Cur, math.MaxInt64)), Integer(min(lim.Max, math.MaxInt64))}
+  }
+
+  # setrlimit(resource, cur, max = cur): resource as getrlimit takes it, the limits Integers
+  #: (untyped, untyped, ?untyped) -> nil
+  def self.setrlimit(resource, cur, max = nil) = %x{
+    lim := func(v any) uint64 {
+      if n, ok := rbUnbox(v).(Integer); ok {
+        return uint64(n)
+      }
+      panic(NewTypeError(Ref(String("no implicit conversion of " + rbClassName(v) + " into Integer"))))
+    }
+    l := syscall.Rlimit{Cur: lim(cur)}
+    l.Max = l.Cur
+    if max != nil {
+      l.Max = lim(max)
+    }
+    if err := syscall.Setrlimit(rbRlimit(resource), &l); err != nil {
+      panic(rbSysErr(err, "setrlimit", ""))
+    }
   }
 
   # Process.spawn / wait / wait2 / waitpid (decision 107): a child started like
