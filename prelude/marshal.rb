@@ -41,6 +41,17 @@ module Marshal
     __load(source.read, nil)
   end
 
+  # load(source, freeze: true): the loaded graph frozen deep
+  #: (untyped, ?freeze: bool) -> untyped
+  def self.__load_kw(source, freeze: false)
+    obj = load(source)
+    __freeze(obj) if freeze
+    obj
+  end
+
+  #: (untyped) -> void
+  def self.__freeze(obj) = %x{ rbMarshalFreeze(obj, map[any]struct{}{}) }
+
   #: (untyped) -> untyped
   def self.restore(source) = load(source)
 

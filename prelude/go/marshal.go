@@ -645,3 +645,43 @@ func rbMTupleItems(r *rbMR, n int) []any {
 	}
 	return xs
 }
+
+// rbMarshalFreeze is Marshal.load's freeze: true: the loaded Arrays, Hashes and objects (with their ivars) are frozen,
+// children first; a Class or Module stays as it is. ponytail: a String is a Go value, so a loaded one does not answer
+// frozen? true; freezing it needs a frozen flag on String values.
+func rbMarshalFreeze(v any, seen map[any]struct{}) {
+	v = rbUnbox(v)
+	fz, ok := v.(interface{ rbSetFrozen() })
+	fl := rbObjFrozenFlag(v)
+	if !ok && fl == nil {
+		return
+	}
+	if _, isMod := v.(interface{ _Desc() *rbClassDesc }); isMod { // a Class or Module
+		return
+	}
+	if _, done := seen[v]; done { // a pointer: Arrays, Hashes and struct objects are
+		return
+	}
+	seen[v] = struct{}{}
+	switch x := v.(type) {
+	case interface{ rbEachAny(func(k, v any) bool) }:
+		x.rbEachAny(func(k, e any) bool {
+			rbMarshalFreeze(k, seen)
+			rbMarshalFreeze(e, seen)
+			return true
+		})
+	case Array_Any:
+		for _, e := range x._ToAny().s {
+			rbMarshalFreeze(e, seen)
+		}
+	case interface{ _Ivars(name string) []rbIvar }:
+		for _, iv := range x._Ivars("") {
+			rbMarshalFreeze(iv.val, seen)
+		}
+	}
+	if ok {
+		fz.rbSetFrozen()
+	} else {
+		*fl = true
+	}
+}

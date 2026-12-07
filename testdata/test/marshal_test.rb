@@ -88,6 +88,13 @@ module MarshalTests
   end
 
   class MarshalTest < Minitest::Test
+    def test_load_freeze
+      x = Marshal.load(Marshal.dump([1, { k: [2] }, [3]]), freeze: true)
+      assert_equal [true, true, true, true], [x.frozen?, x[1].frozen?, x[1][:k].frozen?, x[2].frozen?]
+      assert_equal false, Marshal.load(Marshal.dump([1])).frozen?
+      assert_equal false, Marshal.load(Marshal.dump(Object), freeze: true).frozen?
+    end
+
     #: (untyped) -> untyped
     def round(x) = Marshal.load(Marshal.dump(x))
 
