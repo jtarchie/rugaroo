@@ -51,8 +51,13 @@ func (f *fctx) genIf(n parser.Node, pred parser.Node, then parser.Node, els pars
 		tThen.optArm = true // no else: the whole `if` is a `T?`, so this side is its truthiness (decision 567)
 	}
 	f.genBranch(then, tThen)
+	var join []narrowInfo
+	if els == nil {
+		join = f.joinNarrowing(elseNarrow)
+	}
 	f.indent--
 	f.leaveBranch(saved, then)
+	defer f.applyNarrow(join)
 	switch e := els.(type) {
 	case nil:
 		if t.kind != tailNone {
@@ -91,6 +96,20 @@ func (f *fctx) genIf(n parser.Node, pred parser.Node, then parser.Node, els pars
 	default:
 		f.c.unsupported(f.f, els)
 	}
+}
+
+// joinNarrowing keeps what skipping a body proves about an ivar when the body ends with the same view (`unless @x; @x = v; end`): @x is non-nil on both paths (decision 148).
+func (f *fctx) joinNarrowing(skipped []narrowInfo) []narrowInfo {
+	var out []narrowInfo
+	for _, nw := range skipped {
+		if !isIvarNarrowKey(nw.local.name) {
+			continue
+		}
+		if v := f.scope.lookup(nw.local.name); v != nil && v.base != nil && typeEq(v.typ, nw.typ) {
+			out = append(out, nw)
+		}
+	}
+	return out
 }
 
 // leaveBranch: a branch that re-narrows a local it reassigned (`t = y; break if t.nil?`) leaves it non-nil on every path past it (decision 357).

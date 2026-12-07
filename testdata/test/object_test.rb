@@ -7665,3 +7665,31 @@ module ObjectTests
     end
   end
 end
+
+module ObjectTests
+  class IvarJoinNarrow
+    def initialize
+      @name = nil
+      @seen = []
+    end
+
+    def object_ivar_suffix(n) = "#{n}!"
+
+    # `unless @name` skips only when @name is set, and the body sets it: a String after the `unless`
+    def name
+      unless @name
+        @name = object_ivar_suffix("x")
+        @seen << @name
+      end
+      @name.size
+    end
+  end
+
+  class IvarJoinNarrowTest < Minitest::Test
+    def test_join_after_unless
+      o = IvarJoinNarrow.new
+      assert_equal 2, o.name
+      assert_equal 2, o.name
+    end
+  end
+end

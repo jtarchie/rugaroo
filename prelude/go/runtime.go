@@ -879,6 +879,9 @@ func rbImplicitConv[T any](a any) (T, bool) {
 		if r, ok := a.(interface{ DynToStr(...any) any }); ok {
 			return rbConv[T](r.DynToStr())
 		}
+		if r, ok := a.(interface{ DynToPath(...any) any }); ok { // MRI's path parameters call to_path; rugaroo types paths as String
+			return rbConv[T](r.DynToPath())
+		}
 	}
 	if r, ok := a.(interface{ DynMethodMissing(...any) any }); ok && name != "" {
 		return rbConv[T](r.DynMethodMissing(Symbol(name)))

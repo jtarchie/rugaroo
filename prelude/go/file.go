@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -574,3 +575,19 @@ func rbInGroups(gid int) bool {
 
 // rbArgfClosed is ARGF closing the file its ARGF.file File reads: that File is closed too.
 func (self *File) rbArgfClosed() { self.f, self.r = nil, nil }
+
+// rbDevMajor is major(3) of a device number: the Linux glibc layout, else BSD/Darwin's 8-bit major.
+func rbDevMajor(dev uint64) Integer {
+	if runtime.GOOS == "linux" {
+		return Integer((dev>>8)&0xfff | (dev>>32)&^0xfff)
+	}
+	return Integer((dev >> 24) & 0xff)
+}
+
+// rbDevMinor is minor(3) of a device number, in the same layouts as rbDevMajor.
+func rbDevMinor(dev uint64) Integer {
+	if runtime.GOOS == "linux" {
+		return Integer(dev&0xff | (dev>>12)&^0xff)
+	}
+	return Integer(dev & 0xffffff)
+}

@@ -95,7 +95,8 @@ ruby/spec numbers: `go run ./cmd/rubyspec core` on 2026-12-06 (commit 6cb8216f, 
 | `Warning`, `GC`, `ObjectSpace` | stable | 15 of 28 (54%) | 95 | The parts a program can observe; no heap walking. |
 | `Encoding::Converter` | stable | 63 of 80 (79%) | 63 | On `String#encode`'s tables: `convert`, `finish`, `primitive_convert` (its offset/size limits aside), `last_error`, `convpath`, ... ([decisions 452](decisions/452.md), [455](decisions/455.md)). |
 | `Binding`, `TracePoint`, refinements | not supported | 0 of 56 (0%) | 106 | Need an interpreter at run time. |
-| `IO::Buffer`, `ObjectSpace::WeakMap`/`WeakKeyMap`, `Enumerator::Chain`/`Product` | not supported | 9 of 237 (4%) | 60 | Not written yet, except an `ObjectSpace::WeakMap` that holds its values strongly; `WeakRef` (`require "weakref"`) covers weak references. |
+| `IO::Buffer` | experimental | 160 of 165 (97%) | 19 | Bytes in memory shared by a buffer and its slices ([142](../examples/142_io_buffer/main.rb), [decision 577](decisions/577.md)): `map` reads the file once, so writes to a SHARED mapping do not reach the file, and a String given to `for` with a block is not changed by the buffer's writes. |
+| `ObjectSpace::WeakMap`/`WeakKeyMap`, `Enumerator::Chain`/`Product` | not supported | 9 of 94 (10%) | 19 | Not written yet, except an `ObjectSpace::WeakMap` that holds its values strongly; `WeakRef` (`require "weakref"`) covers weak references. |
 
 `Integer` is 64-bit: overflow raises `RangeError` unless the program opts into
 `--int-overflow=wrap` (stable) or `promote` (Bignum, experimental;

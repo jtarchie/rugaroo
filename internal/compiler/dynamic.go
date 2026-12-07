@@ -19,15 +19,23 @@ import (
 // receiver-less calls reach it). Wrappers check arity, convert arguments to
 // the declared types and box the result, reusing the typed call path.
 
+// noteRuntimeFallbacks notes the names prelude helpers call on untyped values whatever the program does.
+func (c *Compiler) noteRuntimeFallbacks() {
+	c.noteDyn("<=>") // rbCmp falls back to DynOp_cmp, and which instantiations see untyped values is unknown here
+	c.noteDyn("+")   // rbViewSum's fallback for elements that are not numbers
+	c.noteDyn("===") // the views' grep/count/include-pattern fallbacks
+	if c.programDefines("to_path") {
+		c.noteDyn("to_path") // rbImplicitConv's path object where a String is wanted, as expr_coerce's static rule
+	}
+}
+
 // emitDynamic emits the dispatchers that became needed (dynNeeded) and reports whether there were any: with the
 // computed-send switches in play (dynAll) nearly every method is noted, and a program reaches few of them. A wrapper
 // body notes what it calls (a default argument calling something dynamically), and a name noted that late is needed
 // by what noted it, so this runs to a fixed point.
 func (c *Compiler) emitDynamic(reached, selected func(string) bool) bool {
 	if c.dynLazy == nil {
-		c.noteDyn("<=>") // rbCmp falls back to DynOp_cmp, and which instantiations see untyped values is unknown here
-		c.noteDyn("+")   // rbViewSum's fallback for elements that are not numbers
-		c.noteDyn("===") // the views' grep/count/include-pattern fallbacks
+		c.noteRuntimeFallbacks()
 		c.noteForwardNames()
 		if c.dynAll {
 			for _, name := range c.allMethodNames(!c.dynAllStrict) {

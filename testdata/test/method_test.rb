@@ -762,3 +762,18 @@ end
 
 #: () -> Integer
 def method_kernel_top = 1
+
+module MethodTests
+  class PostParams
+    def splat_then_req(*a, b) = [a, b]
+  end
+
+  # an UnboundMethod over a method with post parameters converts its receiver before the call
+  class UnboundPostParamsTest < Minitest::Test
+    def test_parameters_and_bind_call
+      um = PostParams.instance_method(:splat_then_req)
+      assert_equal [[:rest, :a], [:req, :b]], um.parameters
+      assert_equal [[1, 2], 3], um.bind_call(PostParams.new, 1, 2, 3)
+    end
+  end
+end

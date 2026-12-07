@@ -269,6 +269,9 @@ class File < Object
   #: (String) -> String
   def self.binread(path) = read(path)
 
+  #: (String | File | IO, String | File | IO, ?Integer?, ?Integer?) -> Integer
+  def self.copy_stream(src, dst, copy_length = nil, src_offset = nil) = IO.copy_stream(src, dst, copy_length, src_offset)
+
   #: (String, untyped) -> Integer
   def self.binwrite(path, data) = write(path, data)
 
@@ -1278,6 +1281,106 @@ class File::Stat < Object
     }
     return Integer(self.fi.Mode().Perm())
   }
+
+  #: (String) -> File::Stat
+  def self.new(path) = File.stat(path)
+
+  # MRI's Comparable on mtime; only <=> and == are written out, so the struct keeps no Comparable dispatch
+  #: (File::Stat) -> Integer
+  def <=>(other) = mtime <=> other.mtime
+
+  #: () -> Integer
+  def nlink = %x{
+    if st, ok := self.fi.Sys().(*syscall.Stat_t); ok {
+      return Integer(st.Nlink)
+    }
+    return 1
+  }
+
+  #: () -> Integer
+  def blocks = %x{
+    if st, ok := self.fi.Sys().(*syscall.Stat_t); ok {
+      return Integer(st.Blocks)
+    }
+    return 0
+  }
+
+  #: () -> Integer
+  def blksize = %x{
+    if st, ok := self.fi.Sys().(*syscall.Stat_t); ok {
+      return Integer(st.Blksize)
+    }
+    return 0
+  }
+
+  #: () -> Integer
+  def rdev = %x{
+    if st, ok := self.fi.Sys().(*syscall.Stat_t); ok {
+      return Integer(uint64(st.Rdev))
+    }
+    return 0
+  }
+
+  #: () -> Integer
+  def dev_major = File::Stat.__major(dev)
+
+  #: () -> Integer
+  def dev_minor = File::Stat.__minor(dev)
+
+  #: () -> Integer
+  def rdev_major = File::Stat.__major(rdev)
+
+  #: () -> Integer
+  def rdev_minor = File::Stat.__minor(rdev)
+
+  #: (Integer) -> Integer
+  def self.__major(d) = %x{ rbDevMajor(uint64(d)) }
+
+  #: (Integer) -> Integer
+  def self.__minor(d) = %x{ rbDevMinor(uint64(d)) }
+
+  #: () -> Integer?
+  def size? = size.zero? ? nil : size
+
+  #: () -> Integer?
+  def world_readable? = mode & 0o004 == 0 ? nil : mode & 0o777
+
+  #: () -> Integer?
+  def world_writable? = mode & 0o002 == 0 ? nil : mode & 0o777
+
+  #: () -> bool
+  def setuid? = mode & 0o4000 != 0
+
+  #: () -> bool
+  def setgid? = mode & 0o2000 != 0
+
+  #: () -> bool
+  def sticky? = mode & 0o1000 != 0
+
+  #: () -> bool
+  def pipe? = ftype == "fifo"
+
+  #: () -> bool
+  def socket? = ftype == "socket"
+
+  #: () -> bool
+  def blockdev? = ftype == "blockSpecial"
+
+  #: () -> bool
+  def chardev? = ftype == "characterSpecial"
+
+  #: () -> bool
+  def owned? = uid == Process.euid
+
+  # ponytail: the real-uid checks use the effective ids, which differ only under setuid; check real ids if a setuid program needs them
+  #: () -> bool
+  def readable_real? = readable?
+
+  #: () -> bool
+  def writable_real? = writable?
+
+  #: () -> bool
+  def executable_real? = executable?
 end
 
 # FileTest: File's predicates as module functions.

@@ -25,9 +25,12 @@ class Delegator < Object
   #: (untyped) -> bool
   def !=(other) = !(self == other)
 
-  # @dynamic
+  # rbEql, not a dynamic eql? call: every program that loads Tempfile keeps Delegator, and a dispatcher with it
   #: (untyped) -> bool
-  def eql?(other) = other.equal?(self) || other.eql?(__getobj__)
+  def eql?(other) = other.equal?(self) || __eql(other, __getobj__)
+
+  #: (untyped, untyped) -> bool
+  def __eql(a, b) = %x{ rbEql(a, b) }
 end
 
 class SimpleDelegator < Delegator
@@ -51,6 +54,7 @@ class SimpleDelegator < Delegator
   # @dynamic
   #: () -> String
   def inspect = __getobj__.inspect
+
 
   # @dynamic
   #: () -> Integer

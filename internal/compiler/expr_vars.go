@@ -591,7 +591,25 @@ func (f *fctx) callDropsIvars(n *parser.CallNode) bool {
 	if m == nil {
 		return f.c.programDefines(n.Name) // a module's call to its includer's method; `class`, `raise` are no one's
 	}
-	return (m.File == nil || !m.File.isPrelude()) && m.Kind != kindAttrReader
+	return (m.File == nil || !m.File.isPrelude()) && m.Kind != kindAttrReader && !ivarLeaf(m)
+}
+
+// ivarLeaf: a def whose body writes no ivar and runs nothing that could (no self call, yield, super, send or Proc call) leaves self's ivars as they were.
+func ivarLeaf(m *Method) bool {
+	if m.Node == nil || m.Node.Body == nil || m.Node.Parameters != nil && m.Node.Parameters.Block != nil {
+		return false
+	}
+	return !anyNode(m.Node.Body, func(x parser.Node) bool {
+		switch x := x.(type) {
+		case *parser.InstanceVariableWriteNode, *parser.InstanceVariableOperatorWriteNode, *parser.InstanceVariableOrWriteNode,
+			*parser.InstanceVariableAndWriteNode, *parser.InstanceVariableTargetNode, *parser.YieldNode, *parser.SuperNode,
+			*parser.ForwardingSuperNode, *parser.BlockArgumentNode, *parser.XStringNode:
+			return true
+		case *parser.CallNode:
+			return x.Receiver == nil || isSelf(x.Receiver) || strings.Contains(x.Name, "instance_variable") || x.Name == "send" || x.Name == "__send__" || x.Name == "call" || x.Name == "public_send" || strings.HasSuffix(x.Name, "eval")
+		}
+		return false
+	})
 }
 
 // programDefines reports whether a class or module of the program (not the prelude) defines name.
