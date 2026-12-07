@@ -3398,4 +3398,18 @@ module StringTests
       refute "a.c".end_with?(".py", ".js", ".go", ".rb")
     end
   end
+
+  # index/rindex/byteindex/byterindex with a Regexp and a start; Symbol#[] with a Regexp or String
+  class StringRegexpIndexTest < Minitest::Test
+    def test_regexp_index_from
+      assert_equal [3, 5, nil, 2, nil, 2, nil], ["blablabla".index(/.l./, 1), "helloYOU.".index(/\GYOU/, 5), "helloYOU.".index(/\GYOU/), "われわれ".index(/わ/, 1), "ruby".index(//, 12), "abc".index(/c/, -1), "abc".index(/a/, -4)]
+      assert_equal [5, 2, 1, 2, nil, 3], ["blablabla".rindex(/.{1}/, 5), "ありがりがとう".rindex(/が/, 3), "abcabc".rindex(/(?<=a)b/, 3), "abc".rindex(/c/, -1), "abc".rindex(/x/, 10), "hello".rindex(/l+/, 9)]
+      assert_equal [3, 3, 3, 3, 3], ["blablabla".byteindex(/.l./, 1), "わab".byteindex(/a/, 3), "blablabla".byterindex(/.{5}/, 3), "わab".byterindex(/a/, 4), "わab".byterindex(/a/, -1)]
+      assert_raises(IndexError) { "わab".byteindex(/a/, 1) }
+    end
+
+    def test_symbol_index_regexp_and_string
+      assert_equal ["ll", "e", "ell", nil, nil], [:hello[/l+/], :hello[/(h)(e)/, 2], :hello["ell"], :hello["z"], :hello[/z/]]
+    end
+  end
 end

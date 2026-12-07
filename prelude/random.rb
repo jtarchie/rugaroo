@@ -97,6 +97,13 @@ module Kernel
   #: () -> Float
   def __rand_0 = %x{ Float(rbRandFloat()) }
 
+  # MRI's rb_f_rand: a Float bound is truncated to an Integer one, and 0 asks for a Float.
+  #: (Float) -> (Integer | Float)
+  def __rand_float(f)
+    n = f.to_i
+    n == 0 ? __rand_0 : rand(n)
+  end
+
   #: (Range[Integer]) -> Integer
   def __rand_range(r) = %x{
     b, e := r.b, r.e

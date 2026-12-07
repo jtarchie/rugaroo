@@ -181,6 +181,45 @@ func rbRangeCover[E comparable](r *Range[E], v E) bool {
 	return c < 0 || (c == 0 && !r.excl)
 }
 
+// rbRangeCoverRange is Range#cover?(range), MRI's r_cover_range_p: o is empty-free, starts inside r and ends no later,
+// an exclusive o's last Integer counting as its end when r is inclusive.
+func rbRangeCoverRange[E comparable](r, o *Range[E]) bool {
+	if !r.endless && o.endless || !r.beginless && o.beginless {
+		return false
+	}
+	if !o.beginless && !o.endless {
+		if c := rbCmp(o.b, o.e); c > 0 || c == 0 && o.excl {
+			return false
+		}
+	}
+	if !o.beginless && !rbRangeCover(r, o.b) {
+		return false
+	}
+	cmpEnd := 0
+	switch {
+	case r.endless && o.endless:
+	case r.endless:
+		return true // nil <=> x is nil, which r_less counts as greater
+	default:
+		cmpEnd = int(rbCmp(r.e, o.e))
+	}
+	switch {
+	case r.excl == o.excl:
+		return cmpEnd >= 0
+	case r.excl:
+		return cmpEnd > 0
+	case cmpEnd >= 0:
+		return true
+	}
+	_, bok := any(o.b).(Integer)
+	oe, eok := any(o.e).(Integer)
+	re, rok := any(r.e).(Integer)
+	if !eok || !bok || o.beginless || !rok { // o.max raises TypeError, which MRI rescues to false
+		return false
+	}
+	return re >= oe-1
+}
+
 // rbRangeIntSum is the sum of b..e (b <= e), a RangeError where MRI's is a Bignum (decision 35).
 func rbRangeIntSum(b, e Integer) Integer {
 	if b > -1<<30 && b < 1<<30 && e > -1<<30 && e < 1<<30 { // (e-b+1)*(b+e) fits

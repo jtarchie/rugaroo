@@ -8,6 +8,12 @@ module RegexpTests
   PAIR_PATTERN = /(\w)=(\w)/.freeze
 
   class RegexpFindAllTest < Minitest::Test
+    # bytebegin/byteend take a group's name, as begin/end do
+    def test_bytebegin_by_name
+      m = /(?<a>.)(.)(?<b>\d+)(\d)/.match("TñX1138.")
+      assert_equal [1, 7, 4], [m.bytebegin("a"), m.byteend(:b), m.bytebegin(:b)]
+    end
+
     # scan through a constant holding a literal with groups yields the groups, as the literal would (Homebrew's
     # Patch.extract_cves)
     def test_scan_groups_through_constant

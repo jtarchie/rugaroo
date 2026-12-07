@@ -906,10 +906,24 @@ func (f *fctx) ownSendOrName(n parser.Node, recv expr, name string, args []parse
 	return expr{code: res, typ: TAny{}}, true
 }
 
+// unsplatName is `send(*name)` with a Symbol or String name (mspec's `@object.send(*@method)`): neither has to_a, so
+// MRI's splat is [name].
+func (f *fctx) unsplatName(args []parser.Node) []parser.Node {
+	sp, ok := args[0].(*parser.SplatNode)
+	if !ok || sp.Expression == nil {
+		return args
+	}
+	if c := classOf(f.probeType(sp.Expression, nil)); c != nil && (c.RubyName == "Symbol" || c.RubyName == "String") {
+		return append([]parser.Node{sp.Expression}, args[1:]...)
+	}
+	return args
+}
+
 // genSend compiles send/public_send/__send__. A literal name is an
 // ordinary call (send may reach private methods); a computed one switches
 // over every method name at run time.
 func (f *fctx) genSend(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr { //nolint:gocognit // one branch per receiver kind and name shape
+	args = f.unsplatName(args)
 	if lit := literalName(args[0]); lit != "" {
 		if name != "public_send" {
 			f.implicitCall = true

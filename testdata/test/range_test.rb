@@ -17,6 +17,13 @@ module RangeTests
       assert_equal [true, false], [("a".."e").include?("d"), ("a".."e").include?("ab")]
     end
 
+    # cover?(range): all of it inside; an exclusive argument's last Integer stands for its end
+    def test_cover_range
+      assert_equal [true, false, true, false, true], [(1..10).cover?(2..5), (1..10).cover?(0..5), (1..10).cover?(2...11), (1...10).cover?(2..10), (1..9).cover?(1...10)]
+      assert_equal [true, false, true, false, false], [(1..).cover?(3..), (1..10).cover?(3..), (..10).cover?(..3), (1..10).cover?(..3), (1..10).cover?(5..3)]
+      assert_equal [false, true, false], [(1.0..2.0).cover?(1.0...2.5), ("a".."z").cover?("b".."d"), (1..5).cover?(3...3)]
+    end
+
     def test_string_include_endless_raises
       r = ("a"..) #: Range[String]
       cls = begin

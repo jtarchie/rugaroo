@@ -2381,6 +2381,20 @@ module DynamicTests
       assert_equal [true, false], ["glow", "fly"].map { |m| ghost.respond_to?(m) }
     end
 
+    # a Symbol or String has no to_a, so `*name` is [name] (mspec's `@object.send(*@method)`)
+    class SplatSendName
+      def initialize
+        @m = :size
+      end
+
+      def go = [1, 2, 3].send(*@m)
+    end
+
+    def test_send_with_a_splatted_symbol_or_string_name
+      m = "upcase"
+      assert_equal [3, "AB", 1], [SplatSendName.new.go, "ab".send(*m), [1, 2].public_send(*:first)]
+    end
+
     def test_method_missing_receives_unknown_names_and_their_arguments
       ghost = dynamic_ident(Ghost.new) #: untyped
       assert_equal "ghost walk()", ghost.walk

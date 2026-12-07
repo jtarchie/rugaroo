@@ -227,6 +227,10 @@ class Range < Object
   #: (E) -> bool
   def cover?(v) = %x{ Boolean(rbRangeCover(self, v)) }
 
+  # cover? with a Range: all of it lies inside (MRI's r_cover_range_p; decision 12's by-class twin).
+  #: (Range[E]) -> bool
+  def __cover_q_range(o) = %x{ Boolean(rbRangeCoverRange(self, o)) }
+
   #: (E) -> bool
   def include?(v) = %x{ Boolean(rbRangeInclude(self, v)) }
 

@@ -539,6 +539,10 @@ class IO < Object
   #: (String) -> nil
   def ungetc(s) = %x{ rbUngetc(self.rbReader(), string(s)) }
 
+  # An Integer is a codepoint of the read encoding (UTF-8), as MRI's rb_enc_uint_chr.
+  #: (Integer) -> nil
+  def __ungetc_integer(c) = ungetc(c.chr(Encoding::UTF_8))
+
   #: () { (String) -> void } -> void
   def each_char
     while (c = getc)

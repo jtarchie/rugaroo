@@ -81,6 +81,12 @@ func rbTimeZoneArg(zone any, def *time.Location) (*time.Location, bool) {
 }
 
 // rbTimeSubsec is Time.at's subsec argument in unit, as a Duration (Go keeps nanoseconds; finer fractions truncate).
+// rbRatDur is r seconds as a Duration, floored to the nanosecond as MRI's Time keeps them.
+func rbRatDur(r *big.Rat) time.Duration {
+	n := new(big.Rat).Mul(r, new(big.Rat).SetInt64(1e9))
+	return time.Duration(new(big.Int).Div(n.Num(), n.Denom()).Int64())
+}
+
 func rbTimeSubsec(sub any, unit Symbol) time.Duration {
 	var scale int64
 	switch unit {

@@ -24,6 +24,22 @@ class Time < Object
     return &Time{t: rbTimeFromFloat(float64(sec)).Add(rbTimeSubsec(sub, unit)).In(loc), utc: utc}
   }
 
+  #: (Rational, ?untyped, ?Symbol, ?in: untyped) -> Time
+  def self.__at_rational(sec, sub = 0, unit = :microsecond, in: nil) = %x{
+    loc, utc := rbTimeZoneArg(in, time.Local)
+    return &Time{t: time.Unix(0, 0).Add(rbRatDur(&sec.v)).Add(rbTimeSubsec(sub, unit)).In(loc), utc: utc}
+  }
+
+  # Time.at(time): the same instant, in the in: zone or the argument's own.
+  #: (Time, ?in: untyped) -> Time
+  def self.__at_time(t, in: nil) = %x{
+    if in == nil {
+      return &Time{t: t.t, utc: t.utc}
+    }
+    loc, utc := rbTimeZoneArg(in, time.Local)
+    return &Time{t: t.t.In(loc), utc: utc}
+  }
+
   # usec: microseconds, an Integer, Float or Rational.
   #: (Integer, ?Integer, ?Integer, ?Integer, ?Integer, ?Integer, ?untyped) -> Time
   def self.utc(y, mo = 1, d = 1, h = 0, mi = 0, s = 0, usec = 0) = %x{
@@ -269,6 +285,12 @@ class Time < Object
 
   #: (Float) -> Time
   def __minus_float(secs) = %x{ return &Time{t: self.t.Add(rbTimeFloatDur(-float64(secs))), utc: self.utc} }
+
+  #: (Rational) -> Time
+  def __plus_rational(secs) = %x{ return &Time{t: self.t.Add(rbRatDur(&secs.v)), utc: self.utc} }
+
+  #: (Rational) -> Time
+  def __minus_rational(secs) = %x{ return &Time{t: self.t.Add(-rbRatDur(&secs.v)), utc: self.utc} }
 
   #: (Time) -> Float
   def __minus_time(other) = %x{ Float(self.t.Sub(other.t).Seconds()) }

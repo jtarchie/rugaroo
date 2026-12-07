@@ -474,6 +474,18 @@ class MatchData < Object
   #: (Integer) -> Integer?
   def byteend(n) = byteoffset(n)[1]
 
+  #: (String) -> Integer?
+  def __bytebegin_string(name) = bytebegin(__group(name))
+
+  #: (Symbol) -> Integer?
+  def __bytebegin_symbol(name) = bytebegin(__group(name))
+
+  #: (String) -> Integer?
+  def __byteend_string(name) = byteend(__group(name))
+
+  #: (Symbol) -> Integer?
+  def __byteend_symbol(name) = byteend(__group(name))
+
   # @binary self
   #: () -> String
   def pre_match = %x{ String(self.pre) }
@@ -512,9 +524,6 @@ end
 class String
   #: (Regexp) -> Integer?
   def =~(re) = re =~ self
-
-  #: (Regexp) -> Integer?
-  def __index_regexp(re) = re =~ self
 
   # The match or a group of it, by index or by name (Homebrew's `ref[REGEX, :name]`, decision 255).
   #: (Regexp, ?untyped) -> String?
@@ -730,6 +739,12 @@ class Symbol
 
   #: (Regexp) -> bool
   def match?(re) = re.match?(name)
+
+  #: (Regexp, ?untyped) -> String?
+  def __idx_regexp(re, n = 0) = name.__idx_regexp(re, n)
+
+  #: (String) -> String?
+  def __idx_string(str) = name.__idx_string(str)
 end
 
 class RegexpError < StandardError; end

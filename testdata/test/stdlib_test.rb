@@ -1022,6 +1022,16 @@ module StdlibTests
 
   # Was testdata/run/time_mid.rb.
   class TimeTest < Minitest::Test
+    # Time.at and Time +/- take a Rational (floored to the nanosecond) and Time.at a Time; rand(Float) truncates the bound
+    def test_rational_and_time_args
+      assert_equal Time.at(2), Time.at(Rational(11, 10)) + Rational(9, 10)
+      t = Time.at(Rational(1_486_570_508_539_759, 1_000_000))
+      assert_equal [539_759, 539_759_000, 500_000_000], [t.usec, t.nsec, (Time.at(2) - Rational(1, 2)).nsec]
+      now = Time.now
+      assert_equal [true, false, true, true], [Time.at(now) == now, Time.at(now).equal?(now), Time.at(Time.at(0).utc).utc?, Time.at(now, in: "UTC").utc?]
+      assert_equal [0, true], [rand(1.3), rand(-0.999).is_a?(Float)]
+    end
+
     # Time.new's 7th arg is a zone: a "+HH:MM"/"UTC"/"Z"/military-letter String, or `in:` as a trailing Hash (decision 23/39).
     def test_zone_arg
       t = Time.new(2024, 3, 10, 1, 30, 0, "+09:00")

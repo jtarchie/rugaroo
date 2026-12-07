@@ -860,11 +860,14 @@ class String < Object
 
   # The Regexp twins of index, rindex, partition and rpartition (decision 12's `__<name>_regexp`).
   # rindex and rpartition match with the whole String as context (rbRindexLoc), so \A, ^, \b and lookbehind see their neighbours.
-  #: (Regexp) -> Integer?
-  def __index_regexp(re) = re =~ self
+  #: (Regexp, ?Integer?) -> Integer?
+  def __index_regexp(re, start = nil) = start ? __re_index_from(re, start) : re =~ self
+
+  #: (Regexp, ?Integer?) -> Integer?
+  def __rindex_regexp(re, pos = nil) = pos ? __re_rindex_from(re, pos) : __rindex_regexp_all(re)
 
   #: (Regexp) -> Integer?
-  def __rindex_regexp(re) = %x{
+  def __rindex_regexp_all(re) = %x{
     loc := rbRindexLoc(re, string(self))
     if loc == nil {
       return rbOpt[Integer]{}
@@ -872,15 +875,69 @@ class String < Object
     return rbSome(Integer(rbPrefixChars(string(self), loc[0])))
   }
 
-  #: (Regexp) -> Integer?
-  def __byteindex_regexp(re)
+  #: (Regexp, ?Integer?) -> Integer?
+  def __byteindex_regexp(re, off = nil)
+    return __re_byteindex_from(re, off) if off
+
     m = re.match(self)
     m ? m.pre_match.bytesize : nil
   end
 
-  #: (Regexp) -> Integer?
-  def __byterindex_regexp(re)
-    i = __rindex_regexp(re)
+  #: (Regexp, ?Integer?) -> Integer?
+  def __byterindex_regexp(re, off = nil)
+    return __re_byterindex_from(re, off) if off
+
+    i = __rindex_regexp_all(re)
+    i ? (self[0, i] || "").bytesize : nil
+  end
+
+  # index(re, start): the first match at or after character start (negative counts from the end).
+  #: (Regexp, Integer) -> Integer?
+  def __re_index_from(re, start)
+    start += size if start < 0
+    return nil if start < 0 || start > size
+
+    m = re.match(self, start)
+    m ? m.begin(0) : nil
+  end
+
+  # rindex(re, pos): the last match that starts at or before character pos, tried at each start from pos down.
+  #: (Regexp, Integer) -> Integer?
+  def __re_rindex_from(re, pos)
+    pos += size if pos < 0
+    return nil if pos < 0
+
+    pos = size if pos > size
+    pos.downto(0) do |i|
+      m = re.match(self, i)
+      return i if m && m.begin(0) == i
+    end
+    nil
+  end
+
+  # The character index of byte offset off (negative from the end), nil past either end; MRI's IndexError off a character boundary.
+  #: (Integer, bool) -> Integer?
+  def __byte_char_at(off, clamp)
+    n = bytesize
+    off += n if off < 0
+    return nil if off < 0
+    return (clamp ? size : nil) if off > n
+    raise IndexError, "offset #{off} does not land on character boundary" if !clamp && !(byteslice(0, off) || "").valid_encoding?
+
+    (byteslice(0, off) || "").size
+  end
+
+  #: (Regexp, Integer) -> Integer?
+  def __re_byteindex_from(re, off)
+    c = __byte_char_at(off, false)
+    i = c ? __re_index_from(re, c) : nil
+    i ? (self[0, i] || "").bytesize : nil
+  end
+
+  #: (Regexp, Integer) -> Integer?
+  def __re_byterindex_from(re, off)
+    c = __byte_char_at(off, true)
+    i = c ? __re_rindex_from(re, c) : nil
     i ? (self[0, i] || "").bytesize : nil
   end
 
