@@ -212,6 +212,9 @@ func (f *fctx) coerceToVar(n parser.Node, e expr, to TVar) string {
 // so a member switch finds it), an untyped value is checked at run time,
 // and anything else is a compile error.
 func (f *fctx) coerceToUnion(n parser.Node, e expr, to TUnion) string {
+	if m := bignumMember(e, to); m != nil { // a Bignum member holds the union's Integers (decision 372)
+		return f.coerce(n, e, m)
+	}
 	switch t := e.typ.(type) {
 	case TStrBuf: // code U
 		f.strErrorf(n, "a String appended to through an alias (decision 543) is held in %s here, which mutable Strings do not support yet; keep the String in its own variable", to)

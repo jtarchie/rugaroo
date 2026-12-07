@@ -3,3 +3,4 @@ TestMinitest/number test_promote_growth                  # Bignums; wrap answers
 TestMinitest/number test_gcd_lcm_at_min                  # MRI exact or RangeError; wrap answers a wrapped value
 TestMinitest/number test_promote_pack                   # Bignums in pack; wrap answers RangeError or other bits
 TestMinitest/number test_promote_bignum_methods        # Bignum methods; wrap answers RangeError
+TestMinitest/number test_promote_mixed_array            # a Bignum in a mixed array; wrap answers wrapped values

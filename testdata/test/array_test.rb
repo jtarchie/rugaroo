@@ -3715,3 +3715,18 @@ module ArrayTests
     end
   end
 end
+
+module ArrayTests
+  # an iterator on a mixed literal (a tuple) answers on the Array of its fields, also where its value is used
+  class ArrayMixedLiteralIterTest < Minitest::Test
+    def array_mixed_each(seen)
+      [1.0, 42, "x"].each { |v| seen << v.to_s }
+    end
+
+    def test_each_value
+      seen = [] #: Array[String]
+      assert_equal [[1.0, 42, "x"], %w[1.0 42 x]], [array_mixed_each(seen), seen]
+      assert_equal [[1.5, 0], [:a, 1]], [1.5, :a].each_with_index.to_a
+    end
+  end
+end

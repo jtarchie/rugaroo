@@ -5,3 +5,4 @@ TestMinitest/number test_promote_growth                  # Bignums; raise answer
 TestMinitest/number test_wrap_sum_low_bits               # sum past 64 bits; raise answers RangeError
 TestMinitest/number test_promote_pack                   # Bignums in pack; raise answers RangeError or other bits
 TestMinitest/number test_promote_bignum_methods        # Bignum methods; raise answers RangeError
+TestMinitest/number test_promote_mixed_array            # a Bignum in a mixed array; raise answers RangeError

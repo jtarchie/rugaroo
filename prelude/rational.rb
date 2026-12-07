@@ -306,6 +306,10 @@ class Integer
   #: () -> Rational
   def to_r = %x{ rbRat(int64(self), 1) }
 
+  # An Integer is exact: the tolerance is ignored.
+  #: (?untyped) -> Rational
+  def rationalize(_eps = nil) = to_r
+
   #: (Integer) -> Rational
   def quo(o) = to_r / o.to_r
 

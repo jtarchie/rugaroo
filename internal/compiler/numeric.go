@@ -286,6 +286,9 @@ func (f *fctx) numericMix(n parser.Node, recv expr, e *entry, args []parser.Node
 		}
 		return f.rbNumCall(n, m, f.coerce(n, recv, TAny{}), codes)
 	}
+	if tw := f.overload(e, recv.typ, nodes); tw != nil && len(args) == 1 && classTwins(m.Name) {
+		return f.callEntry(n, e, recv, nodes, nil) // `13[2.1]` is Integer's __idx_float: the twin for the argument's class (decision 12)
+	}
 	fe := f.c.classes["Float"].lookup(m.Name)
 	if fe == nil || len(fe.M.Params) != len(args) {
 		f.errorf(n, "%s#%s with an Integer and a Float is not supported", classOf(recv.typ).RubyName, m.Name)

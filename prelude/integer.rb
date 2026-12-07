@@ -396,6 +396,32 @@ class Integer < Object
   #: () -> Integer
   def ord = self
 
+  # Integer.try_convert: an Integer as it is, else to_int's Integer, nil when obj has no to_int (MRI's rb_check_to_int).
+  # @dynamic
+  #: (untyped) -> Integer?
+  def self.try_convert(obj)
+    i = __try_int(obj)
+    return i unless i.nil?
+    return nil unless obj.respond_to?(:to_int)
+
+    r = obj.to_int
+    return nil if r.nil?
+
+    i = __try_int(r)
+    raise TypeError, "can't convert #{obj.class} to Integer (#{obj.class}#to_int gives #{r.class})" if i.nil?
+
+    i
+  end
+
+  # ponytail: a Bignum (promote lane) answers nil here; widen the return to Integer | Bignum when a spec needs it
+  #: (untyped) -> Integer?
+  def self.__try_int(v) = %x{
+    if i, ok := rbUnbox(v).(Integer); ok {
+      return rbSome(i)
+    }
+    return rbOpt[Integer]{}
+  }
+
   # Integer.sqrt: the floor of the square root, exact for any size.
   #: (Integer) -> Integer
   def self.sqrt(n) = %x{
@@ -498,6 +524,40 @@ class Integer < Object
     }
     return (self >> min(i, 63)) & 1
   }
+
+  # n[f]: the bit at f truncated; past 64 bits only the sign is left.
+  #: (Float) -> Integer
+  def __idx_float(f)
+    return negative? ? 1 : 0 if f >= 64.0
+
+    self[f.to_i]
+  end
+
+  # n[i, len] is (n >> i) & ((1 << len) - 1) with Ruby's shifts, so a negative len masks nothing (MRI's int_aref2).
+  #: (Integer, Integer) -> Integer
+  def __idx_2(i, len) = (self >> i) & ((1 << len) - 1)
+
+  # n[range], MRI's int_aref1: the bits from begin, as many as the range spans when it ends past begin.
+  #: (Range[Integer]) -> Integer
+  def __idx_range(r)
+    b = r.begin
+    e = r.end
+    if r.__beginless?
+      return 0 if r.__endless? || e.negative?
+
+      e += 1 unless r.exclude_end?
+      return 0 if (self & ((1 << e) - 1)).zero?
+
+      raise ArgumentError, "The beginless range for Integer#[] results in infinity"
+    end
+    return self >> b if r.__endless? || e < b
+
+    return (r.exclude_end? ? 0 : self[b]) if e == b
+
+    len = e - b
+    len += 1 unless r.exclude_end?
+    __idx_2(b, len)
+  end
 
   #: (Integer) -> bool
   def allbits?(mask) = %x{ self&mask == mask }

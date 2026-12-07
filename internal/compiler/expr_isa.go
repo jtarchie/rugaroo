@@ -46,6 +46,9 @@ func (f *fctx) unionIsA(n parser.Node, recv expr, u TUnion, cls *Class) string {
 	all := true
 	for _, m := range u.Members {
 		mc := classOf(m)
+		if mc != nil {
+			mc = f.c.shownClass(mc) // a stand-in, or a Bignum, answers as its shown class (decisions 372, 576)
+		}
 		if _, ok := m.(TTuple); ok {
 			mc = f.c.classes["Array"]
 		}
@@ -134,7 +137,7 @@ func (f *fctx) isA(n parser.Node, recv expr, cls *Class) string {
 	case TTuple:
 		return strconv.FormatBool(cls.RubyName == "Array")
 	case TAny, TVar: // a generic T is some value known at run time, as untyped is (Self was resolved above)
-		return "rbIsA[" + f.c.isAGoType(cls) + "](" + recv.code + ")"
+		return f.anyIsA(recv, cls)
 	case TVoid: // a void call's value is nil
 		f.voidAsNil(recv)
 		return "false"
@@ -142,6 +145,15 @@ func (f *fctx) isA(n parser.Node, recv expr, cls *Class) string {
 	}
 	f.errorf(n, "is_a? on %s is not supported", t)
 	return ""
+}
+
+// anyIsA is is_a?(cls) on a value only the run time knows; a Bignum is an Integer to Ruby (decision 372).
+func (f *fctx) anyIsA(recv expr, cls *Class) string {
+	if cls.Name == "Integer" && f.c.classes["Bignum"] != nil {
+		code := f.pinSimple(recv.code)
+		return "(rbIsA[Integer](" + code + ") || rbIsA[Bignum](" + code + "))"
+	}
+	return "rbIsA[" + f.c.isAGoType(cls) + "](" + recv.code + ")"
 }
 
 // markerIsA is is_a? for TrueClass, FalseClass and NilClass, which have no

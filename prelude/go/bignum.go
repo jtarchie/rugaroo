@@ -239,3 +239,11 @@ func rbBigAny(v any) (Bignum, bool) {
 	}
 	return Bignum{}, false
 }
+
+// rbFrom lets an untyped call's Integer argument reach a Bignum parameter, as join widens an Integer slot to Bignum.
+func (Bignum) rbFrom(v any) (Bignum, bool) {
+	if i, ok := v.(Integer); ok {
+		return Bignum{i: i}, true
+	}
+	return Bignum{}, false
+}

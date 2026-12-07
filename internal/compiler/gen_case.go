@@ -453,7 +453,7 @@ func (f *fctx) typeCaseArm(wn *parser.WhenNode, subjT Type, isUnion bool, remain
 		case *parser.ConstantReadNode, *parser.ConstantPathNode:
 			cls := f.classRef(c)
 			if isUnion {
-				if ms := takeMembers(remaining, func(m Type) bool { mc := classOf(m); return mc != nil && mc.isSubclassOf(cls) }); len(ms) > 0 {
+				if ms := takeMembers(remaining, func(m Type) bool { mc := classOf(m); return mc != nil && f.c.shownClass(mc).isSubclassOf(cls) }); len(ms) > 0 {
 					for _, m := range ms {
 						arm.cases = append(arm.cases, f.c.goType(m))
 					}
@@ -561,6 +561,8 @@ func (f *fctx) whenClass(cls *Class) ([]string, Type, string) {
 		return []string{cls.anyName()}, TClass{C: cls, Args: args}, "._ToAny()"
 	case cls.universal: // nil is an Object too, but a nil interface misses `case any:`
 		return []string{f.c.goType(TClass{C: cls}), "nil"}, TClass{C: cls}, ""
+	case cls.Name == "Integer" && f.c.classes["Bignum"] != nil: // a Bignum is an Integer to Ruby (decision 372); the arm keeps the value untyped
+		return []string{"Integer", "Bignum"}, TAny{}, ""
 	case f.c.isNumericMod(cls): // its includers are the prelude's number classes, each a Go type of its own
 		var goTypes []string
 		for _, k := range f.c.classList {

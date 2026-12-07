@@ -232,3 +232,14 @@ func takesInteger(t Type) bool {
 	}
 	return isOpt(t) && isClass(stripOpt(t), "Integer")
 }
+
+// bignumMember is the Bignum member that holds an Integer coerced into a union without an Integer member.
+func bignumMember(e expr, to TUnion) Type {
+	if !isClass(e.typ, "Integer") || slices.ContainsFunc(to.Members, func(m Type) bool { return isClass(m, "Integer") }) {
+		return nil
+	}
+	if i := slices.IndexFunc(to.Members, func(m Type) bool { return isClass(m, "Bignum") }); i >= 0 {
+		return to.Members[i]
+	}
+	return nil
+}

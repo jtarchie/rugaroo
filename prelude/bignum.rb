@@ -3,6 +3,7 @@
 # Loaded only under --int-overflow=promote (decision 372); MRI calls the value Integer.
 
 # @go_type rbBigV
+# @shown_as Integer
 class Bignum < Object
   include Comparable
 
@@ -216,6 +217,9 @@ class Bignum < Object
     out.v.SetInt(rbBigBig(self))
     return out
   }
+
+  #: (?untyped) -> Rational
+  def rationalize(_eps = nil) = to_r
 
   #: () -> Bignum
   def succ = self + 1

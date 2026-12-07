@@ -10,6 +10,8 @@ func rbNumTowerLevel(v any) int {
 	switch v.(type) { // one type per case, so a class the program never makes costs nothing (the pruner drops its case)
 	case Integer:
 		return 0
+	case Bignum: // an Integer to Ruby (decision 372)
+		return 0
 	case *Rational:
 		return 1
 	case Float:
@@ -72,8 +74,11 @@ func rbNumComplex(v any) any {
 func rbNumTo(a any, level int) any {
 	switch level {
 	case 1:
-		if i, ok := a.(Integer); ok {
-			return rbRat(int64(i), 1)
+		switch v := a.(type) { // one type per case: the pruner drops Bignum's outside the promote lane
+		case Integer:
+			return rbRat(int64(v), 1)
+		case Bignum:
+			return v.ToR()
 		}
 	case 2:
 		return Float(rbNumFloat(a))
@@ -88,6 +93,8 @@ func rbNumFloat(a any) float64 {
 	case Float:
 		return float64(v)
 	case *Rational:
+		return float64(v.ToF())
+	case Bignum:
 		return float64(v.ToF())
 	}
 	panic(rbConvError(a, "Float"))

@@ -777,7 +777,7 @@ func unionOf(ts ...Type) Type {
 			if typeEq(m, o) {
 				drop = j < i // keep the first of equal members
 			} else {
-				drop = absorbs(o, m)
+				drop = absorbs(o, m) || isClass(m, "Integer") && isClass(o, "Bignum") // as join: a Bignum slot holds the Integers too (decision 372)
 			}
 			if drop {
 				break

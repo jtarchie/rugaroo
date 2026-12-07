@@ -2796,6 +2796,13 @@ module NumberTests
       assert_equal [b, b, 1, b + 1], [b.ord, b.numerator, b.denominator, b.to_i + 1]
     end
 
+    # a Bignum beside Integers and Floats in one array keeps its value and answers as an Integer
+    def test_promote_mixed_array
+      big = 2**64
+      seen = [1.0, 42, big].map { |n| [n.class, n.is_a?(Integer), (n < Float::INFINITY), n + 1, (case n when Integer then :int else :other end)] }
+      assert_equal [[Float, false, true, 2.0, :other], [Integer, true, true, 43, :int], [Integer, true, true, big + 1, :int]], seen
+    end
+
     # pack's integer directives write a Bignum's low bits; 'w' writes all of it; float directives take it as a Float
     def test_promote_pack
       hex = [[2**64 + 1].pack("Q"), [2**70 - 1].pack("l"), [-(2**64) - 3].pack("q"), [2**70].pack("w"), [2**70].pack("e")].map { |s| s.unpack1("H*") }
@@ -2873,6 +2880,39 @@ module NumberTests
         r << "TypeError"
       end
       assert_equal %w[TypeError TypeError TypeError], r
+    end
+  end
+end
+
+module NumberTests
+  class NumberToIntSeven
+    def to_int = 7
+  end
+
+  class NumberToIntString
+    def to_int = "x"
+  end
+
+  # Integer.try_convert, Integer#[] with a length, a range or a Float, and rationalize
+  class IntegerBitsConvertTest < Minitest::Test
+    def test_try_convert
+      assert_equal [42, nil, 7, nil], [Integer.try_convert(42), Integer.try_convert(Object.new), Integer.try_convert(NumberToIntSeven.new), Integer.try_convert("1")]
+      e = assert_raises(TypeError) { Integer.try_convert(NumberToIntString.new) }
+      assert_equal "can't convert NumberTests::NumberToIntString to Integer (NumberTests::NumberToIntString#to_int gives String)", e.message
+    end
+
+    def test_aref_forms
+      n = 0b101001101
+      assert_equal [3, 83, 2, 8, 166, 41], [n[2, 4], n[2, 7], 1[-1, 4], 1[-3, 4], n[1, -1], n[3, -125]]
+      assert_equal [3, 83, 20, 5328, 41, 0, 1, 3], [n[2..5], n[2..8], n[4..1], n[-4..-5], n[3..], n[3...3], n[3..3], n[2...5]]
+      assert_equal [0, 0, 0], [0b10000[..3], 0b10000[...4], 0b10000[..-2]]
+      e = assert_raises(ArgumentError) { 0b10000[..4] }
+      assert_equal "The beginless range for Integer#[] results in infinity", e.message
+      assert_equal [0, 1, 0, 1, 0], [13[1.3], 13[2.1], 3[2.0**64], -3[1.0e30], 5[-1.5]]
+    end
+
+    def test_rationalize
+      assert_equal [Rational(5, 1), Rational(1, 1), 1], [5.rationalize, 1.rationalize(0.1), -3.rationalize.denominator]
     end
   end
 end

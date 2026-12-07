@@ -43,6 +43,20 @@ func (f *fctx) tupleAsArray(name string) bool {
 	return e != nil && (f.lenient() || !tupleMutators[name] && !strings.HasSuffix(name, "!") && !e.M.Iterator)
 }
 
+// literalTupleIter: an iterator (`[1.0, 42].each { ... }` as a value) on a literal tuple runs on the Array of its
+// fields, which nothing else holds, so no copy can be told apart from the receiver (decision 241).
+func (f *fctx) literalTupleIter(n parser.Node, name string) bool {
+	call, ok := n.(*parser.CallNode)
+	if !ok {
+		return false
+	}
+	if _, lit := call.Receiver.(*parser.ArrayNode); !lit {
+		return false
+	}
+	e := f.c.classes["Array"].lookup(name)
+	return e != nil && e.M.Iterator && !tupleMutators[name] && !strings.HasSuffix(name, "!")
+}
+
 // tupleArray is a tuple's fields as an Array of their join (untyped when mixed).
 func (f *fctx) tupleArray(n parser.Node, recv expr, tt TTuple) expr {
 	code := f.pinSimple(recv.code)
@@ -116,7 +130,7 @@ func (f *fctx) tupleCall(n parser.Node, recv expr, name string, args []parser.No
 	if e := f.c.classes["Object"].lookup(name); e != nil && !untypedIntrinsics[name] {
 		return f.callEntry(n, e, recv, args, block) // Kernel's, with the tuple as Self
 	}
-	if f.tupleAsArray(name) {
+	if f.tupleAsArray(name) || f.literalTupleIter(n, name) {
 		// a gem's `[timeout, 0.0].max`, `pair.second`: the Array of the tuple's fields, joined (untyped when mixed), whose
 		// method answers as MRI's Array does (decision 227)
 		return f.genMethodCall(n, f.tupleArray(n, recv, tt), name, args, block)
