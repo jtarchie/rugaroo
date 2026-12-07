@@ -944,7 +944,7 @@ func (c *Compiler) strPlain(t Type) Type {
 // nilAnswers is a method String takes from Kernel or Object that nil answers too: a nil-able mutable receiver's call
 // then takes nil as MRI does, through the String? path, instead of raising NoMethodError.
 func (f *fctx) nilAnswers(name string) bool {
-	if strings.HasSuffix(name, "!") || strBufDeny[name] {
+	if strings.HasSuffix(name, "!") || strBufDeny[name] || slices.Contains(identityNames, name) { // a snapshot has no identity
 		return false
 	}
 	e, n := f.c.classes["String"].lookup(name), f.c.classes["NilClass"].lookup(name)

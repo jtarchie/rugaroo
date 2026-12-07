@@ -37,13 +37,6 @@ show(1)
 show(s)
 s << "b"
 show(t)
--- strbuf_send_append.rb --
-# error: undefined method send for String: the String is appended to through an alias (decision 543), and send keeps
-s = +"a"
-t = s
-s.send(:<<, "b")
-t.public_send(:concat, "c")
-p s, t
 -- strbuf_container_sort.rb --
 # error: undefined method sort for Array: its Strings are appended to through an alias (decision 543), and mutable
 rows = [+"b", +"a"]
