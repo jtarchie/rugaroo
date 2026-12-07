@@ -1669,7 +1669,8 @@ func (s *strFlow) solve(seeds []strKey) *strMutable {
 	ids := slices.Sorted(maps.Keys(m))
 	var refused *compileError // the first refusal, carrying every refused place's seeds: a suite drops them all at once
 	for _, p := range ids {
-		if ce := s.checkNoting(res, p, why, seeds); ce != nil {
+		ce := s.checkNoting(res, p, why, seeds)
+		if ce != nil {
 			if refused == nil {
 				refused = ce
 			} else {

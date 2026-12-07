@@ -138,7 +138,7 @@ func (f *fctx) graphSide(tgSeen *tgRecord, n parser.Node, site string) string {
 	case *parser.LocalVariableReadNode:
 		origin = "local " + v.Name
 		if f.m != nil {
-			ov = slot(localSlot(f.m, v.Name))
+			ov = slot("l:" + walkKey(f.m) + ":" + v.Name)
 		}
 	}
 	gv := "-"

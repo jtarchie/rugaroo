@@ -27,6 +27,9 @@ type tgNode struct {
 
 type typeGraph struct {
 	c              *Compiler
+	solving        bool              // lambdas joined in one slot alias each other only while the graph solves
+	shadowed       map[string]string // a block parameter's name to its own slot's while the block's body is walked: `|x|` is the block's x, not the method's local
+	joinWhy        string            // the report's: why the last join gave untyped
 	nodes          map[string]*tgNode
 	queue          []*Method
 	queued         map[*Method]bool
@@ -197,8 +200,8 @@ func (c *Compiler) solveTypeGraph() (*typeGraph, time.Duration, int) {
 			g.whyAny[paramSlot(k)] = "its method did not compile with it typed"
 		}
 	}
-	tgAlias = g.alias
-	defer func() { tgAlias, tgShadow = nil, nil }()
+	g.solving = true
+	defer func() { g.solving, g.shadowed = false, nil }()
 	run := func() {
 		for len(g.queue) > 0 {
 			m := g.queue[0]
@@ -286,7 +289,7 @@ func (g *typeGraph) flow(k string, t Type) {
 	}
 	g.show(k, t)
 	if n.t != nil && g.noUnion(k) {
-		if j := tgJoin(n.t, t); holdsUnion(j) && !holdsUnion(n.t) && !holdsUnion(t) {
+		if j := g.join(n.t, t); holdsUnion(j) && !holdsUnion(n.t) && !holdsUnion(t) {
 			return // demoted (decision 150): a use with no common class is left out, its call reports the mismatch
 		}
 	}
@@ -297,13 +300,13 @@ func (g *typeGraph) flow(k string, t Type) {
 	case n.evals > tgMaxEvals:
 		nt = TAny{}
 	default:
-		nt = slotJoin(k, n.t, t)
+		nt = g.slotJoin(k, n.t, t)
 	}
 	if n.t != nil && typeEq(nt, n.t) && holdsUnknown(nt) == holdsUnknown(n.t) {
 		return
 	}
-	if isAny(nt) && !isAny(t) && tgJoinWhy != "" {
-		g.last, tgJoinWhy = tgJoinWhy, ""
+	if isAny(nt) && !isAny(t) && g.joinWhy != "" {
+		g.last, g.joinWhy = g.joinWhy, ""
 	}
 	if isAny(nt) && !isUnknown(nt) && g.whyAny[k] == "" {
 		if g.last == "" {
@@ -356,23 +359,23 @@ func (g *typeGraph) markNonLit(k string) {
 }
 
 // slotJoin is the join for slot k: an f: slot keeps literals' element unions.
-func slotJoin(k string, a, b Type) Type {
+func (g *typeGraph) slotJoin(k string, a, b Type) Type {
 	if strings.HasPrefix(k, "f:") {
-		return litJoin(a, b)
+		return g.litJoin(a, b)
 	}
-	return tgJoin(a, b)
+	return g.join(a, b)
 }
 
 // litJoin keeps plain-class element unions that tgJoin would make untyped, since a fresh literal is never a copy (decision 538).
-func litJoin(a, b Type) Type {
+func (g *typeGraph) litJoin(a, b Type) Type {
 	ca, ok1 := a.(TClass)
 	cb, ok2 := b.(TClass)
 	if ok1 && ok2 && ca.C == cb.C && ca.C.RubyName == "Array" && len(ca.Args) == 1 && len(cb.Args) == 1 {
-		if j := tgJoin(ca.Args[0], cb.Args[0]); plainMembers(j) {
+		if j := g.join(ca.Args[0], cb.Args[0]); plainMembers(j) {
 			return TClass{C: ca.C, Args: []Type{j}}
 		}
 	}
-	return tgJoin(a, b)
+	return g.join(a, b)
 }
 
 // plainMembers: t is a plain class, nil, or a union (or optional) of them.
@@ -458,16 +461,12 @@ func (g *typeGraph) param(k pendingKey, read bool) Type {
 	case s == nil || d == nil:
 		return s
 	}
-	return tgJoin(s, d)
+	return g.join(s, d)
 }
 func retSlot(m *Method) string { return "r:" + walkKey(m) }
 
-// tgShadow maps a block parameter's name to its own slot's while the block's body is walked (the solving graph's):
-// `|x|` is the block's x, not the method's local of that name.
-var tgShadow map[string]string
-
-func localSlot(m *Method, name string) string {
-	if a, ok := tgShadow[name]; ok {
+func (g *typeGraph) localSlot(m *Method, name string) string {
+	if a, ok := g.shadowed[name]; ok {
 		name = a
 	}
 	return "l:" + walkKey(m) + ":" + name
@@ -475,8 +474,8 @@ func localSlot(m *Method, name string) string {
 
 // shadow gives the block parameters among ps slots of their own until the returned func runs.
 func (g *typeGraph) shadow(ps []parser.Node) func() {
-	oldS, oldN := tgShadow, g.nar
-	sh, nar := maps.Clone(tgShadow), maps.Clone(g.nar)
+	oldS, oldN := g.shadowed, g.nar
+	sh, nar := maps.Clone(g.shadowed), maps.Clone(g.nar)
 	if sh == nil {
 		sh = map[string]string{}
 	}
@@ -486,10 +485,10 @@ func (g *typeGraph) shadow(ps []parser.Node) func() {
 			delete(nar, rp.Name)
 		}
 	}
-	tgShadow, g.nar = sh, nar
+	g.shadowed, g.nar = sh, nar
 	mark := len(g.kills)
 	return func() {
-		tgShadow = oldS
+		g.shadowed = oldS
 		kept := g.kills[:mark]
 		for _, k := range g.kills[mark:] { // a write to the block's own parameter is not one to the method's local of that name
 			if sh[k.name] == oldS[k.name] {
@@ -541,7 +540,7 @@ func (g *typeGraph) evalMethod(m *Method) {
 	defer func() { g.cur = nil }()
 	for _, p := range m.Params {
 		if p.Pending == "" && p.Type != nil {
-			g.flow(localSlot(m, p.Name), p.Type)
+			g.flow(g.localSlot(m, p.Name), p.Type)
 		}
 		if p.Pending != "" && p.Default != nil { // a default types its parameter when no call passes it
 			if dt := g.eval(m, p.Default); dt != nil && holdsAny(dt) && !isAny(dt) {
@@ -618,7 +617,7 @@ func (g *typeGraph) joinAll(ts []Type) Type {
 			out = t
 			continue
 		}
-		out = tgJoin(out, t)
+		out = g.join(out, t)
 	}
 	return out
 }
@@ -626,7 +625,7 @@ func (g *typeGraph) joinAll(ts []Type) Type {
 var tgUnknown = TAny{Unknown: true} // an empty literal's element: whatever is stored in it later
 
 // tgJoin is join with containers joined part by part, so `[]` and an Array of Foo are an Array of Foo.
-func tgJoin(a, b Type) Type {
+func (g *typeGraph) join(a, b Type) Type {
 	if fa, ok := a.(TFunc); ok { // `block || :<=.to_proc`: the block a call site gave keeps its identity
 		if fb, ok := b.(TFunc); ok && (fa.Src == "") != (fb.Src == "") {
 			if fa.Src == "" {
@@ -635,12 +634,12 @@ func tgJoin(a, b Type) Type {
 			return fa
 		}
 	}
-	if j, ok := tupleJoin(a, b); ok {
+	if j, ok := g.tupleJoin(a, b); ok {
 		return j
 	}
-	if fa, ok := a.(TFunc); ok && fa.Src != "" && tgAlias != nil {
+	if fa, ok := a.(TFunc); ok && fa.Src != "" && g.solving {
 		if fb, ok := b.(TFunc); ok && fb.Src != "" { // two lambdas one slot holds are one function type (the compiler's procAlias)
-			return TFunc{Proc: true, Src: tgAlias(fa.Src, fb.Src), Ret: TAny{}}
+			return TFunc{Proc: true, Src: g.alias(fa.Src, fb.Src), Ret: TAny{}}
 		}
 	}
 	ca, ok1 := a.(TClass)
@@ -648,7 +647,7 @@ func tgJoin(a, b Type) Type {
 	if ok1 && ok2 && ca.C == cb.C && len(ca.Args) == len(cb.Args) && len(ca.Args) > 0 {
 		args := make([]Type, len(ca.Args))
 		for i := range args {
-			args[i] = partJoin(ca.Args[i], cb.Args[i])
+			args[i] = g.partJoin(ca.Args[i], cb.Args[i])
 		}
 		return TClass{C: ca.C, Args: args}
 	}
@@ -662,12 +661,12 @@ func tgJoin(a, b Type) Type {
 			ob.Elem = b
 		}
 		if !isNil(oa.Elem) && !isNil(ob.Elem) {
-			return optOf(tgJoin(oa.Elem, ob.Elem))
+			return optOf(g.join(oa.Elem, ob.Elem))
 		}
 	}
 	if j, ok := join(a, b); ok {
 		if u, isU := stripOpt(j).(TUnion); isU && slices.ContainsFunc(u.Members, holdsAny) {
-			tgJoinWhy = "a union with a member holding untyped: " + tgString(a) + " and " + tgString(b)
+			g.joinWhy = "a union with a member holding untyped: " + tgString(a) + " and " + tgString(b)
 			return TAny{} // a union member holding untyped is a Go type no value of another instantiation matches
 		}
 		return j
@@ -707,7 +706,7 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 						et = TClass{C: t.C.metaOf}
 					}
 				}
-				g.flow(localSlot(m, lv.Name), et)
+				g.flow(g.localSlot(m, lv.Name), et)
 				g.flowWrite(m, lv.Name, et, lv.Location.StartOffset)
 			}
 			v = g.joinAll([]Type{v, g.eval(m, r.Statements)})
@@ -785,7 +784,7 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 		if len(n.Elements) == 0 {
 			return TClass{C: g.c.classes["Hash"], Args: []Type{tgUnknown, tgUnknown}}
 		}
-		vt := tgKnown(partJoinAll(vs))
+		vt := tgKnown(g.partJoinAll(vs))
 		if slices.ContainsFunc(vs, func(t Type) bool { return t == nil || isUnknown(t) }) {
 			vt = tgUnknown // as an Array literal's: a value not known yet is not left out
 		}
@@ -795,12 +794,12 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 		if at := g.annotated(m, n); at != nil { // `x = [...] #: Array[untyped]`: the annotation is the local's type
 			v = at
 		}
-		g.flow(localSlot(m, n.Name), v)
-		g.assigned(n.Name, v, g.read(localSlot(m, n.Name)))
+		g.flow(g.localSlot(m, n.Name), v)
+		g.assigned(n.Name, v, g.read(g.localSlot(m, n.Name)))
 		g.reassigned(m, n.Name, v)
 		g.flowWrite(m, n.Name, v, n.Location.StartOffset)
 		if isNil(v) { // `foo(obj = nil)`: the value is the local's, a nil of its type (as code generation types it)
-			if t := g.read(localSlot(m, n.Name)); t != nil {
+			if t := g.read(g.localSlot(m, n.Name)); t != nil {
 				return t
 			}
 		}
@@ -821,13 +820,13 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 			g.flowRecv(m, &parser.LocalVariableReadNode{Location: op.Location, Name: name})
 			v = g.send(m, &parser.CallNode{Location: op.Location, Name: op.BinaryOperator}, g.eval(m, &parser.LocalVariableReadNode{Location: op.Location, Name: name}), []Type{v})
 		}
-		g.flow(localSlot(m, name), v)
+		g.flow(g.localSlot(m, name), v)
 		if _, or := n.(*parser.LocalVariableOrWriteNode); !or { // `x ||= v` leaves a narrowed x as it is: afterStmt has its rule
-			g.assigned(name, v, g.read(localSlot(m, name)))
+			g.assigned(name, v, g.read(g.localSlot(m, name)))
 		}
 		g.reassigned(m, name, v)
 		g.flowOpWrite(m, n, name, val, v)
-		return g.read(localSlot(m, name))
+		return g.read(g.localSlot(m, name))
 	case *parser.LocalVariableReadNode:
 		if g.fl != nil {
 			return g.flowRead(m, n)
@@ -1119,7 +1118,7 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 			}
 			ks, vs = append(ks, g.eval(m, a.Key)), append(vs, g.eval(m, a.Value))
 		}
-		return TClass{C: g.c.classes["Hash"], Args: []Type{tgKnown(g.joinAll(ks)), tgKnown(partJoinAll(vs))}}
+		return TClass{C: g.c.classes["Hash"], Args: []Type{tgKnown(g.joinAll(ks)), tgKnown(g.partJoinAll(vs))}}
 	case *parser.BreakNode, *parser.NextNode:
 		return nil
 	case *parser.GlobalVariableWriteNode: // `$kept = grow(s)`: a slot of its own, as an ivar's
@@ -1165,12 +1164,12 @@ func (g *typeGraph) localRead(m *Method, n *parser.LocalVariableReadNode) Type {
 		}
 		return TFunc{Proc: true, Ret: TAny{}, SelfPending: selfKey(m), Src: src}
 	}
-	if _, shadowed := tgShadow[n.Name]; !shadowed {
+	if _, shadowed := g.shadowed[n.Name]; !shadowed {
 		if t := g.paramType(m, n.Name); t != nil {
 			return t
 		}
 	}
-	if t := g.read(localSlot(m, n.Name)); t != nil {
+	if t := g.read(g.localSlot(m, n.Name)); t != nil {
 		return t
 	}
 	if g.resolved { // nothing typed it (a block parameter the graph does not follow): untyped, not absent
@@ -1254,7 +1253,7 @@ func (g *typeGraph) call0(m *Method, n *parser.CallNode) Type {
 	if g.resolved && recv != nil { // the receiver classes decision 509's name walk resolves this call to
 		seen := recv
 		if old, ok := g.c.callRecv[n]; ok {
-			seen = tgJoin(old, recv)
+			seen = g.join(old, recv)
 		}
 		g.c.callRecv[n] = seen
 	}
@@ -1320,7 +1319,7 @@ func (g *typeGraph) send(m *Method, n *parser.CallNode, recv Type, args []Type) 
 			return tgUnknown
 		}
 	case TTuple: // a pair answers Array's methods on the Array of its fields
-		return g.callOn(m, n, TClass{C: g.c.classes["Array"], Args: []Type{tgKnown(partJoinAll(r.Elems))}}, args)
+		return g.callOn(m, n, TClass{C: g.c.classes["Array"], Args: []Type{tgKnown(g.partJoinAll(r.Elems))}}, args)
 	case TOpt, TVar, TVoid:
 	}
 	if t, ok := intrinsic(g, n.Name, recv); ok {
@@ -1582,7 +1581,7 @@ func (g *typeGraph) block(m *Method, b *parser.BlockNode, sig *BlockSig, env map
 				if !g.resolved && holdsUnknown(t) { // a pair of parts not known yet is not known yet as a whole (decision 523)
 					t = tgUnknown
 				}
-				g.flow(localSlot(m, rp.Name), t)
+				g.flow(g.localSlot(m, rp.Name), t)
 			}
 		}
 	}
@@ -1611,7 +1610,7 @@ func (g *typeGraph) invoke(m, callee *Method, args []Type, n *parser.CallNode) T
 			for i, r := range bp.Parameters.Requireds {
 				if rp, ok := r.(*parser.RequiredParameterNode); ok {
 					if t := g.read(yieldSlot(callee, i)); t != nil {
-						g.flow(localSlot(m, rp.Name), t)
+						g.flow(g.localSlot(m, rp.Name), t)
 					}
 				}
 			}
@@ -1916,7 +1915,7 @@ func (g *typeGraph) destructure(m *Method, v Type, each []Type, lefts []parser.N
 func (g *typeGraph) target(m *Method, t parser.Node, et Type) {
 	switch lw := t.(type) {
 	case *parser.LocalVariableTargetNode:
-		g.flow(localSlot(m, lw.Name), et)
+		g.flow(g.localSlot(m, lw.Name), et)
 		g.assigned(lw.Name, nil, nil)
 		g.reassigned(m, lw.Name, et)
 		g.flowWrite(m, lw.Name, et, lw.Location.StartOffset)
@@ -2092,7 +2091,7 @@ func (g *typeGraph) facts(m *Method, pred parser.Node) (pos, neg map[string]Type
 			return map[string]Type{varKey(p): o.Elem}, nil
 		}
 	case *parser.LocalVariableWriteNode:
-		if t := g.read(localSlot(m, p.Name)); t != nil && !isAny(t) && !isNil(t) {
+		if t := g.read(g.localSlot(m, p.Name)); t != nil && !isAny(t) && !isNil(t) {
 			return map[string]Type{p.Name: stripOpt(t)}, nil
 		}
 	case *parser.AndNode:
@@ -2250,7 +2249,7 @@ func (g *typeGraph) afterStmt(m *Method, s parser.Node) {
 			g.narrow(pos)
 		}
 	case *parser.LocalVariableOrWriteNode:
-		if o, ok := g.read(localSlot(m, s.Name)).(TOpt); ok && g.neverNil(m, s.Value) {
+		if o, ok := g.read(g.localSlot(m, s.Name)).(TOpt); ok && g.neverNil(m, s.Value) {
 			g.narrow(map[string]Type{s.Name: o.Elem})
 		}
 	case *parser.InstanceVariableOrWriteNode:
@@ -2480,7 +2479,7 @@ func (g *typeGraph) rootOf(m *Method, n parser.Node) string {
 				return "parameter typed from use: " + g.whyAny[paramSlot(p.Pending)]
 			}
 		}
-		return "local: " + g.whyAny[localSlot(m, n.Name)]
+		return "local: " + g.whyAny[g.localSlot(m, n.Name)]
 	case *parser.InstanceVariableReadNode:
 		if m.Owner == nil {
 			return "ivar at the top level"
@@ -2525,7 +2524,7 @@ func (g *typeGraph) fill(m *Method, n *parser.CallNode, rc TClass, env map[strin
 				return
 			}
 		}
-		g.flow(localSlot(m, r.Name), t)
+		g.flow(g.localSlot(m, r.Name), t)
 	case *parser.InstanceVariableReadNode:
 		if m.Owner != nil {
 			g.flow(ivarSlot(m.Owner, r.Name), t)
@@ -2568,7 +2567,7 @@ func (g *typeGraph) declaredIvar(cls *Class, name string) Type {
 	if s == nil || holdsAny(s) || holdsUnknown(s) {
 		return ivt
 	}
-	return tgJoin(ivt, s)
+	return g.join(ivt, s)
 }
 
 // ivarWritten: codegen converts the stored value to a declared ivar's type and the expression is the ivar, so callers see that type, non-nil when what was stored is (expr_vars.go's ivarWritten; decision 512).
@@ -2687,15 +2686,15 @@ func twinFor(cls *Class, e *entry, n *parser.CallNode, args []Type) *entry {
 
 // partJoin joins what a container holds: values of unrelated classes make it untyped, where a variable would hold
 // their union.
-func partJoin(a, b Type) Type {
-	j := tgJoin(a, b)
+func (g *typeGraph) partJoin(a, b Type) Type {
+	j := g.join(a, b)
 	if isUnion(stripOpt(j)) && !isUnion(stripOpt(a)) && !isUnion(stripOpt(b)) && (!isNumeric(stripOpt(a)) || !isNumeric(stripOpt(b))) {
 		return TAny{}
 	}
 	return j
 }
 
-func partJoinAll(ts []Type) Type {
+func (g *typeGraph) partJoinAll(ts []Type) Type {
 	var out Type
 	for _, t := range ts {
 		switch {
@@ -2703,7 +2702,7 @@ func partJoinAll(ts []Type) Type {
 		case out == nil:
 			out = t
 		default:
-			out = partJoin(out, t)
+			out = g.partJoin(out, t)
 		}
 	}
 	return out
@@ -2847,7 +2846,7 @@ func (g *typeGraph) newBlock(m *Method, b *parser.BlockNode, inst *Class, self T
 			for i, r := range bp.Parameters.Requireds {
 				if rp, ok := r.(*parser.RequiredParameterNode); ok {
 					if t := g.read(yieldSlot(e.M, i)); t != nil {
-						g.flow(localSlot(m, rp.Name), t)
+						g.flow(g.localSlot(m, rp.Name), t)
 					}
 				}
 			}
@@ -2866,14 +2865,12 @@ func (g *typeGraph) blockUntyped(m *Method, b *parser.BlockNode) {
 	if bp, ok := b.Parameters.(*parser.BlockParametersNode); ok && bp.Parameters != nil && g.resolved {
 		for _, r := range bp.Parameters.Requireds {
 			if rp, ok := r.(*parser.RequiredParameterNode); ok {
-				g.flow(localSlot(m, rp.Name), TAny{})
+				g.flow(g.localSlot(m, rp.Name), TAny{})
 			}
 		}
 	}
 	g.loopBody(m, b.Body, true)
 }
-
-var tgJoinWhy string // the report's: why the last join gave untyped
 
 // untypeVars replaces each type variable left in t by untyped.
 func untypeVars(t Type) Type { return untypeVarsTo(t, TAny{}) }
@@ -2927,8 +2924,6 @@ func (g *typeGraph) pendingMethods() []*Method {
 	}
 	return out
 }
-
-var tgAlias func(a, b lambdaSrc) lambdaSrc // the solving graph's alias: set while it runs
 
 // lamRoot is the lambda whose slots src shares.
 func (g *typeGraph) lamRoot(src lambdaSrc) lambdaSrc {
@@ -2996,7 +2991,7 @@ func (g *typeGraph) lambda(m *Method, n parser.Node, params *parser.ParametersNo
 			if t == nil && g.resolved {
 				t = TAny{}
 			}
-			g.flow(localSlot(m, rp.Name), t)
+			g.flow(g.localSlot(m, rp.Name), t)
 		}
 	}
 	if procSplats(n, params) {
@@ -3145,24 +3140,24 @@ func (g *typeGraph) annotated(m *Method, n parser.Node) (t Type) {
 
 // tupleJoin joins two values when either is a pair: pairs of one shape element by element, a pair with anything else
 // untyped, since a pair is a Go struct no other type's value fits.
-func tupleJoin(a, b Type) (Type, bool) {
+func (g *typeGraph) tupleJoin(a, b Type) (Type, bool) {
 	_, ta := stripOpt(a).(TTuple)
 	_, tb := stripOpt(b).(TTuple)
 	if !ta && !tb || typeEq(stripOpt(a), stripOpt(b)) || isNil(a) || isNil(b) || isUnknown(a) || isUnknown(b) {
 		return nil, false
 	}
-	if j, ok := tgJoinTuples(stripOpt(a), stripOpt(b)); ok {
+	if j, ok := g.joinTuples(stripOpt(a), stripOpt(b)); ok {
 		if isOpt(a) || isOpt(b) {
 			return optOf(j), true
 		}
 		return j, true
 	}
-	tgJoinWhy = "a pair joined with another type: " + tgString(a) + " and " + tgString(b)
+	g.joinWhy = "a pair joined with another type: " + tgString(a) + " and " + tgString(b)
 	return TAny{}, true
 }
 
 // tgJoinTuples joins pairs element by element as tgJoin joins containers: [S, Array[String]] and [S, Array[untyped]] are one pair (decision 523).
-func tgJoinTuples(a, b Type) (Type, bool) {
+func (g *typeGraph) joinTuples(a, b Type) (Type, bool) {
 	ta, ok1 := a.(TTuple)
 	tb, ok2 := b.(TTuple)
 	if !ok1 || !ok2 || len(ta.Elems) != len(tb.Elems) {
@@ -3171,7 +3166,7 @@ func tgJoinTuples(a, b Type) (Type, bool) {
 	out := make([]Type, len(ta.Elems))
 	for i, x := range ta.Elems {
 		y := tb.Elems[i]
-		j := tgJoin(x, y)
+		j := g.join(x, y)
 		if isAny(j) || isUnion(stripOpt(j)) && !isUnion(stripOpt(x)) && !isUnion(stripOpt(y)) {
 			return nil, false
 		}
@@ -3225,7 +3220,7 @@ func (g *typeGraph) fillBlocks(inf *inference) int {
 				t = TAny{}
 			}
 			if prev, ok := seen[k]; ok { // overrides share their base's block key: their yields join
-				t = tgJoin(prev, t)
+				t = g.join(prev, t)
 				if !complete(t) || holdsVoid(t) || holdsFunc(t) {
 					t = TAny{}
 				}
@@ -3589,7 +3584,7 @@ func (g *typeGraph) addShape(m *Method, a *recAcc, an parser.Node) {
 		name := sym.Unescaped.Value
 		t := g.eval(m, as.Value)
 		if prev, ok := a.fields[name]; ok {
-			t = tgJoin(prev, t)
+			t = g.join(prev, t)
 		}
 		a.fields[name] = t
 		a.seen[name]++

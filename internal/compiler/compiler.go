@@ -561,24 +561,30 @@ func compileFresh(ctx context.Context, preludeFS fs.FS, sources []Source, opts *
 		opts.strReset()
 		out, err = compileFreshOnce(ctx, preludeFS, sources, opts)
 	}
-	if opts.skipTests { // a suite: drop the seeds the analysis refused and try again, so one refusal skips only its tests
-		for range 30 {
-			var ce compileError
-			if err == nil || !errors.As(err, &ce) || len(ce.drop) == 0 {
-				break
-			}
-			opts.strSeeds = slices.DeleteFunc(opts.strSeeds, func(k strKey) bool { return slices.Contains(ce.drop, k) })
-			if len(opts.strSeeds) == 0 {
-				break
-			}
-			if opts.env.Timing {
-				fmt.Fprintf(os.Stderr, "rugaroo: mutable Strings: %d seeds refused (%v), compiling again from %d\n", len(ce.drop), err, len(opts.strSeeds))
-			}
-			seen = seen[:0]
-			opts.strCollecting, opts.strDoomed = false, false
-			opts.strReset()
-			out, err = compileFreshOnce(ctx, preludeFS, sources, opts)
+	if opts.skipTests {
+		out, err = dropRefusedSeeds(ctx, preludeFS, sources, opts, &seen, out, err)
+	}
+	return out, err
+}
+
+// dropRefusedSeeds is a suite's retry: drop the seeds the analysis refused and compile again, so one refusal skips only its tests.
+func dropRefusedSeeds(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options, seen *[]strKey, out []byte, err error) ([]byte, error) {
+	for range 30 {
+		var ce compileError
+		if err == nil || !errors.As(err, &ce) || len(ce.drop) == 0 {
+			break
 		}
+		opts.strSeeds = slices.DeleteFunc(opts.strSeeds, func(k strKey) bool { return slices.Contains(ce.drop, k) })
+		if len(opts.strSeeds) == 0 {
+			break
+		}
+		if opts.env.Timing {
+			fmt.Fprintf(os.Stderr, "rugaroo: mutable Strings: %d seeds refused (%v), compiling again from %d\n", len(ce.drop), err, len(opts.strSeeds))
+		}
+		*seen = (*seen)[:0]
+		opts.strCollecting, opts.strDoomed = false, false
+		opts.strReset()
+		out, err = compileFreshOnce(ctx, preludeFS, sources, opts)
 	}
 	return out, err
 }

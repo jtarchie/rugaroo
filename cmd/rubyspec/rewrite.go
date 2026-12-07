@@ -163,20 +163,7 @@ func (rw *rewriter) visit(n parser.Node) {
 		return
 	}
 	if m := matcherArg(call); ok && m != nil && call.MessageLoc != nil {
-		// `x.should matcher(args)`: the matcher is a method of the expectation (`x.should.be_close(...)`)
-		_, me := span(*call.MessageLoc)
-		ms, _ := span(m.Location)
-		if rw.helperMatcher(call, m, me, ms) {
-			for _, ch := range n.CompactChildNodes() {
-				rw.visit(ch)
-			}
-			return
-		}
-		rw.edits = append(rw.edits, edit{me, ms, "."})
-		if isProc(call.Receiver) {
-			ls, le := span(call.Receiver.GetLocation())
-			rw.edits = append(rw.edits, edit{ls, ls, "ProcExpectation.new("}, edit{le, me, ", " + strconv.FormatBool(call.Name == "should") + ")"})
-		}
+		rw.matcherCall(call, m)
 		for _, ch := range n.CompactChildNodes() {
 			rw.visit(ch)
 		}
@@ -196,6 +183,20 @@ func (rw *rewriter) visit(n parser.Node) {
 	}
 	for _, ch := range n.CompactChildNodes() {
 		rw.visit(ch)
+	}
+}
+
+// matcherCall rewrites `x.should matcher(args)`: the matcher is a method of the expectation (`x.should.be_close(...)`).
+func (rw *rewriter) matcherCall(call, m *parser.CallNode) {
+	_, me := span(*call.MessageLoc)
+	ms, _ := span(m.Location)
+	if rw.helperMatcher(call, m, me, ms) {
+		return
+	}
+	rw.edits = append(rw.edits, edit{me, ms, "."})
+	if isProc(call.Receiver) {
+		ls, le := span(call.Receiver.GetLocation())
+		rw.edits = append(rw.edits, edit{ls, ls, "ProcExpectation.new("}, edit{le, me, ", " + strconv.FormatBool(call.Name == "should") + ")"})
 	}
 }
 

@@ -369,7 +369,7 @@ func (f *fctx) genUserToEnum(n *parser.CallNode, expected Type) (expr, bool) {
 		reqs = append(reqs, &parser.RequiredParameterNode{Location: innerLoc, Name: nm})
 		vals = append(vals, &parser.LocalVariableReadNode{Location: innerLoc, Name: nm})
 	}
-	var fed parser.Node = vals[0]
+	fed := vals[0]
 	var params *parser.ParametersNode
 	switch {
 	case e.M.Block.Rest: // yields of any arity (`|*v|`): nil, the one value, or an Array of several (Kernel#__pack_yield)

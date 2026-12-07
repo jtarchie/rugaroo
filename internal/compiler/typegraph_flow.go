@@ -59,8 +59,8 @@ func newFlowLocals() *flowLocals {
 	return &flowLocals{use: mode != "count", ver: map[string]Type{}, why: map[string]string{}, noVer: map[string]int{}, infos: map[*Method]*flowInfo{}, written: map[parser.Node][]string{}, sites: map[flowPos]*flowSite{}, recvAt: map[flowPos]bool{}, writes: map[string]map[int]flowWriteRec{}}
 }
 
-func flowKey(name string) string {
-	if a, ok := tgShadow[name]; ok {
+func (g *typeGraph) flowKey(name string) string {
+	if a, ok := g.shadowed[name]; ok {
 		return a
 	}
 	return name
@@ -213,7 +213,7 @@ func (g *typeGraph) flowKill(n parser.Node, why string) {
 		return
 	}
 	for _, name := range g.fl.writtenIn(n) {
-		g.fl.kill(flowKey(name), why)
+		g.fl.kill(g.flowKey(name), why)
 	}
 }
 
@@ -225,7 +225,7 @@ func (g *typeGraph) flowLoop(n parser.Node) func() {
 	fl := g.fl
 	keys := make([]string, 0, 4)
 	for _, name := range fl.writtenIn(n) {
-		k := flowKey(name)
+		k := g.flowKey(name)
 		keys = append(keys, k)
 		fl.kill(k, "written in a loop")
 		fl.noVer[k]++
@@ -296,7 +296,7 @@ func (g *typeGraph) flowBranch(arms ...parser.Node) *flowBranch {
 	b := &flowBranch{g: g, pre: maps.Clone(g.fl.ver), nar: g.nar, name: map[string]string{}}
 	for _, a := range arms {
 		for _, name := range g.fl.writtenIn(a) {
-			if k := flowKey(name); !slices.Contains(b.keys, k) {
+			if k := g.flowKey(name); !slices.Contains(b.keys, k) {
 				b.keys = append(b.keys, k)
 				b.name[k] = name
 			}
@@ -333,7 +333,7 @@ func (b *flowBranch) done() {
 	if len(b.ends) == 0 || len(b.keys) == 0 {
 		return
 	}
-	why := tgJoinWhy
+	why := g.joinWhy
 	for _, k := range b.keys {
 		var j Type
 		missing, typedSide := false, false
@@ -350,7 +350,7 @@ func (b *flowBranch) done() {
 			if j == nil {
 				j = t
 			} else {
-				j = tgJoin(j, t)
+				j = g.join(j, t)
 			}
 		}
 		switch {
@@ -369,7 +369,7 @@ func (b *flowBranch) done() {
 			}
 		}
 	}
-	tgJoinWhy = why
+	g.joinWhy = why
 	if fl.use && len(g.nar) > 0 { // a narrowing ended by a write in an arm does not come back after the branch
 		var nar map[string]Type
 		for _, k := range b.keys {
@@ -401,9 +401,9 @@ func (g *typeGraph) flowWrite(m *Method, name string, v Type, off int) {
 		return
 	}
 	fl := g.fl
-	key := flowKey(name)
+	key := g.flowKey(name)
 	if g.resolved {
-		slot := localSlot(m, name)
+		slot := g.localSlot(m, name)
 		if fl.writes[slot] == nil {
 			fl.writes[slot] = map[int]flowWriteRec{}
 		}
@@ -439,15 +439,15 @@ func (g *typeGraph) flowOpWrite(m *Method, n parser.Node, name string, val parse
 		g.flowWrite(m, name, v, off)
 		return
 	}
-	cur, has := g.fl.ver[flowKey(name)]
+	cur, has := g.fl.ver[g.flowKey(name)]
 	if _, isF := cur.(TFunc); !has || cur == nil || v == nil || isF {
-		why := g.fl.why[flowKey(name)]
+		why := g.fl.why[g.flowKey(name)]
 		g.flowWrite(m, name, nil, off)
 		if why != "" {
-			g.fl.why[flowKey(name)] = why
+			g.fl.why[g.flowKey(name)] = why
 		}
 		if g.resolved && v != nil {
-			g.fl.writes[localSlot(m, name)][off] = flowWriteRec{s: tgString(v), any: flowAny(v)}
+			g.fl.writes[g.localSlot(m, name)][off] = flowWriteRec{s: tgString(v), any: flowAny(v)}
 		}
 		return
 	}
@@ -460,9 +460,9 @@ func (g *typeGraph) flowOpWrite(m *Method, n parser.Node, name string, val parse
 			return
 		}
 	}
-	why := tgJoinWhy
-	j := tgJoin(cur, v)
-	tgJoinWhy = why
+	why := g.joinWhy
+	j := g.join(cur, v)
+	g.joinWhy = why
 	g.flowWrite(m, name, j, off)
 }
 
@@ -492,7 +492,7 @@ func (g *typeGraph) flowRead(m *Method, n *parser.LocalVariableReadNode) Type {
 	if n.Name == blockName(m) && m.Owner != nil {
 		return base
 	}
-	key := flowKey(n.Name)
+	key := g.flowKey(n.Name)
 	v := fl.ver[key]
 	why := fl.why[key]
 	if flowTyped(v) && base != nil && holdsUnion(v) && !holdsUnion(base) { // the slot left a use out (decision 150)
@@ -502,7 +502,7 @@ func (g *typeGraph) flowRead(m *Method, n *parser.LocalVariableReadNode) Type {
 		v, why = nil, "an empty literal filled later"
 	}
 	if g.resolved && m.File != nil {
-		fl.sites[flowPos{m.File, n.Location.StartOffset}] = &flowSite{m: m, slot: localSlot(m, n.Name), base: base, ver: v, why: why}
+		fl.sites[flowPos{m.File, n.Location.StartOffset}] = &flowSite{m: m, slot: g.localSlot(m, n.Name), base: base, ver: v, why: why}
 	}
 	if fl.use && flowTyped(v) {
 		g.last = last

@@ -471,7 +471,29 @@ func (c *Compiler) inferRet(m *Method) {
 		// inherited signature this is (decision 233)
 		ret, m.retWhy = TAny{}, "abstract (raises)"
 	}
-	ts = c.roundBottomReturns(m, ts)
+	ret = c.joinReturns(m, c.roundBottomReturns(m, ts), ret)
+	if isAny(ret) && m.retWhy == "" {
+		m.retWhy = "body's value is untyped"
+		if b, ok := m.Node.Body.(*parser.StatementsNode); ok && c.env.why() && len(b.Body) > 0 {
+			last := why{text: "?"}
+			_ = catchCompileError(func() { last = f.untypedWhy(b.Body[len(b.Body)-1], 1) })
+			m.retWhy += ": " + last.text
+			m.retRoot = last.root
+		}
+	}
+	if c.overriddenSelfRet(m, ret) {
+		ret = TClass{C: m.Owner}
+	}
+	ret = hintOr(m, ret)
+	ret = c.tentativeRet(m, ret)
+	m.Ret = ret
+	m.roundRet = c.awaitsParams(m, ret)
+	c.noteHardAny(m, ret)
+	c.countRetWalk(m)
+}
+
+// joinReturns joins a method's return types, starting from ret when there are none.
+func (c *Compiler) joinReturns(m *Method, ts []Type, ret Type) Type {
 	for i, t := range ts {
 		if isVoid(t) {
 			t = TNil{}
@@ -497,24 +519,7 @@ func (c *Compiler) inferRet(m *Method) {
 		}
 		ret = j
 	}
-	if isAny(ret) && m.retWhy == "" {
-		m.retWhy = "body's value is untyped"
-		if b, ok := m.Node.Body.(*parser.StatementsNode); ok && c.env.why() && len(b.Body) > 0 {
-			last := why{text: "?"}
-			_ = catchCompileError(func() { last = f.untypedWhy(b.Body[len(b.Body)-1], 1) })
-			m.retWhy += ": " + last.text
-			m.retRoot = last.root
-		}
-	}
-	if c.overriddenSelfRet(m, ret) {
-		ret = TClass{C: m.Owner}
-	}
-	ret = hintOr(m, ret)
-	ret = c.tentativeRet(m, ret)
-	m.Ret = ret
-	m.roundRet = c.awaitsParams(m, ret)
-	c.noteHardAny(m, ret)
-	c.countRetWalk(m)
+	return ret
 }
 
 // retFailed answers inferRet for a body that did not compile, or re-panics its error.

@@ -823,26 +823,35 @@ func (f *fctx) keywordOverload(m *Method, owner *Class, name string, args []pars
 		if slices.ContainsFunc(m.Params, func(p Param) bool { return p.KwRest }) {
 			return nil // `**opts` takes every other keyword
 		}
-		// a keyword the method does not declare picks `__<name>_<key>` when the prelude has one (`encode(fallback:)`),
-		// so the rare option's code is compiled only into programs that pass it
-		for _, el := range kh.Elements {
-			if a, ok := el.(*parser.AssocNode); ok {
-				if _, sym := a.Key.(*parser.SymbolNode); !sym {
-					continue
-				}
-				if k, _ := symbolName(a.Key); !slices.ContainsFunc(m.Params, func(p Param) bool { return p.Keyword && p.Name == k }) {
-					if r := owner.lookup(name + k); r != nil && r.M.File.isPrelude() && slices.ContainsFunc(r.M.Params, func(p Param) bool { return p.Keyword && p.Name == k }) {
-						return r
-					}
-				}
-			}
-		}
-		return nil
+		return undeclaredKeywordTwin(m, owner, name, kh)
 	}
 	if f.curBlock == nil && m.Block != nil {
 		return owner.lookup(name + "enum_kw")
 	}
 	return owner.lookup(name + "kw")
+}
+
+// undeclaredKeywordTwin: a keyword the method does not declare picks `__<name>_<key>` when the prelude has one
+// (`encode(fallback:)`), so the rare option's code is compiled only into programs that pass it.
+func undeclaredKeywordTwin(m *Method, owner *Class, name string, kh *parser.KeywordHashNode) *entry {
+	declares := func(ps []Param, k string) bool {
+		return slices.ContainsFunc(ps, func(p Param) bool { return p.Keyword && p.Name == k })
+	}
+	for _, el := range kh.Elements {
+		a, ok := el.(*parser.AssocNode)
+		if !ok {
+			continue
+		}
+		if _, sym := a.Key.(*parser.SymbolNode); !sym {
+			continue
+		}
+		if k, _ := symbolName(a.Key); !declares(m.Params, k) {
+			if r := owner.lookup(name + k); r != nil && r.M.File.isPrelude() && declares(r.M.Params, k) {
+				return r
+			}
+		}
+	}
+	return nil
 }
 
 // classOverload is `__<name>_<class>` for the first argument's class (secondArgOverload adds the second's).
