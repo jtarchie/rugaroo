@@ -1,0 +1,114 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Where code generation and the type graph type a call differently: `RUGAROO_CODEGEN_CHECK=1 rugaroo gen` of every
+# examples/*/main.rb, testdata/run/*.rb and testdata/test/*_test.rb, and its `agree call` lines added up
+# (internal/compiler/codegencheck.go; docs/research/shape-specific-logic-2026-12.md). It builds the CLI from this
+# checkout unless --bin names one.
+#
+#   scripts/agree-check                          # the totals and the 30 largest "own" shapes
+#   scripts/agree-check --only 'testdata/test/array*' --lines /tmp/lines.txt --top 60
+#
+# "own" sites are the number to drive down: both sides typed the receiver the same, so the call's rule is on one
+# side only. "recv" sites inherit a receiver that already differed. A shape is (kind, method, the graph's receiver
+# class). A program with no parameter typed from use solves no graph and prints nothing: it is counted as "no graph".
+# Flags per input are gen-compare's (`# load_path:`, `# gem:`, `# trace:`).
+
+require "open3"
+require "optparse"
+require "tmpdir"
+
+ROOT = File.expand_path("..", __dir__)
+
+opts = { only: [], jobs: 3, top: 30 }
+OptionParser.new do |o|
+  o.banner = "usage: scripts/agree-check [--bin RUGAROO] [--only GLOB]... [--lines FILE] [--top N] [-j N]"
+  o.on("--bin PATH", "a built rugaroo CLI (default: go build ./cmd/rugaroo)") { |b| opts[:bin] = File.expand_path(b) }
+  o.on("--only GLOB", "only inputs whose path matches (repeatable; * crosses /)") { |g| opts[:only] << g }
+  o.on("--lines FILE", "write every agree call line, prefixed with its input") { |f| opts[:lines] = f }
+  o.on("--top N", Integer, "how many own shapes to list (default 30)") { |n| opts[:top] = n }
+  o.on("-j N", Integer, "inputs at a time (default 3)") { |n| opts[:jobs] = n }
+end.parse!
+
+def flags_for(path)
+  src = File.binread(path) # the flag lines are ASCII; a fixture may hold bytes that are not valid in the locale
+  dir = File.dirname(path)
+  flags = src.scan(/^# load_path: (.*)$/).flat_map { |(d)| ["-I", File.join(dir, d.strip)] }
+  flags += src.scan(/^# gem: (.*)$/).flat_map { |(d)| ["-gem", File.join(dir, d.strip)] }
+  flags << "-trace" if src.match?(/^# trace: /)
+  flags
+end
+
+# the graph's receiver, without its type arguments, a test's own class names or codegen's side
+def receiver_class(recv)
+  r = recv.delete_prefix("graph-recv ").split(" (codegen").first.to_s
+  return "tuple" if r.start_with?("[")
+
+  r.sub(/\[.*/, "[..]").gsub(/[A-Z][A-Za-z:]*Tests::[A-Za-z:]+/, "UserClass")
+end
+
+tmp = Dir.mktmpdir("agree-check")
+bin = opts[:bin]
+unless bin
+  bin = File.join(tmp, "rugaroo")
+  system("go", "build", "-o", bin, "./cmd/rugaroo", chdir: ROOT) || abort("go build failed")
+end
+
+inputs = Dir.chdir(ROOT) { %w[examples/*/main.rb testdata/run/*.rb testdata/test/*_test.rb].flat_map { |g| Dir[g] } }.sort
+inputs.select! { |p| opts[:only].any? { |g| File.fnmatch(g, p) } } unless opts[:only].empty?
+abort "no inputs match" if inputs.empty?
+
+results = {}
+lock = Mutex.new
+queue = Queue.new
+inputs.each { |p| queue << p }
+Array.new(opts[:jobs]) do
+  Thread.new do
+    loop do
+      path = begin
+        queue.pop(true)
+      rescue ThreadError
+        break
+      end
+      env = { "RUGAROO_CODEGEN_CHECK" => "1", "RUGAROO_NO_INFER_CACHE" => "1" }
+      _, err, status = Open3.capture3(env, bin, "gen", *flags_for(File.join(ROOT, path)), path, chdir: ROOT)
+      lock.synchronize { results[path] = [status.success?, err.b.lines.grep(/^rugaroo: agree (call|summary calls) /)] }
+    end
+  end
+end.each(&:join)
+
+totals = Hash.new(0)
+kinds = Hash.new(0)
+shapes = Hash.new(0)
+example = {}
+failed = []
+no_graph = 0
+all_lines = []
+inputs.each do |path|
+  ok, lines = results[path]
+  failed << path unless ok
+  no_graph += 1 if ok && lines.empty?
+  lines.each do |l|
+    if (m = l.match(/agree summary calls map\[(.*)\]/))
+      m[1].scan(/(same|graph-unwalked):(\d+)/) { |k, v| totals[k] += v.to_i }
+      next
+    end
+    kind, loc, name, codegen, graph, recv = l.delete_prefix("rugaroo: agree call ").chomp.split("\t")
+    all_lines << "#{path}\t#{l.delete_prefix("rugaroo: agree call ")}"
+    kinds[kind] += 1
+    totals[kind.end_with?(" own") ? "own" : "recv"] += 1
+    key = [kind, name, receiver_class(recv)]
+    shapes[key] += 1
+    example[key] ||= "#{File.basename(loc)}  #{codegen} / #{graph}"
+  end
+end
+File.write(opts[:lines], all_lines.join) if opts[:lines]
+
+own_shapes = shapes.select { |k, _| k[0].end_with?(" own") }.sort_by { |k, n| [-n, k] }
+puts "inputs #{inputs.size}, no graph #{no_graph}, failed #{failed.size}"
+failed.each { |p| puts "  failed: #{p}" }
+puts "calls typed the same #{totals["same"]} (per visit), no graph value #{totals["graph-unwalked"]} (per visit)"
+puts "own sites #{totals["own"]} in #{own_shapes.size} shapes, recv sites #{totals["recv"]}"
+kinds.sort.each { |k, n| puts format("  %-28<kind>s %<n>d", kind: k, n: n) }
+puts "largest own shapes:"
+own_shapes.first(opts[:top]).each { |(kind, name, recv), n| puts format("%5<n>d  %-22<kind>s %-16<name>s %-28<recv>s %<ex>s", n: n, kind: kind.delete_suffix(" own"), name: name, recv: recv, ex: example[[kind, name, recv]][0, 110]) }

@@ -51,6 +51,7 @@ RUGAROO_COST=1 go test -run TestCompileCost -v .    # compiled functions + compi
 RUGAROO_CPUPROFILE=gen.prof go run ./cmd/rugaroo gen x.rb > /dev/null  # CPU profile of the compile itself (go tool pprof -top gen.prof)
 go -C scripts/census run . /path/main.go           # what a generated main.go spends its functions on (forwarders, Dyn wrappers, stubs); ./inst walks generic instantiations
 scripts/gen-compare OLD NEW [--spinel DIR] [--only GLOB] [--keep DIR] [-j N] [-v]   # which examples/testdata/benchmarks generate different Go under two CLI binaries (`go build -o OLD ./cmd/rugaroo` at two commits), newly compile or newly fail; ~20 min for everything at 4 jobs, --only narrows
+scripts/agree-check [--only GLOB] [--lines FILE] [--top N] [-j N]   # where code generation and the type graph type a call differently, over examples, testdata/run and testdata/test: "own" sites (the receiver agreed, the call's rule is on one side only), by shape; ~10 min (docs/research/shape-specific-logic-2026-12.md)
 scripts/linker-dead main.go                          # what a generated main.go costs the Go compiler by kind, and the part the linker then drops; --tsv lists every function with its bytes and alive|dead; --check base.go new.go fails when new.go removed or stubbed a function base.go's linker keeps (docs/research/test-time-2026-12-funcs.md)
 go test -run '^$' -fuzz FuzzCompile -fuzztime 60s .              # fuzz targets: FuzzCompile (.),
 go test -run '^$' -fuzz FuzzParseType -fuzztime 30s ./internal/rbs # FuzzParseType/FuzzParseMethodType (rbs),
