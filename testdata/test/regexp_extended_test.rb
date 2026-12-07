@@ -380,3 +380,33 @@ module RegexpExtendedTests
     end
   end
 end
+
+module RegexpExtendedTests
+  class RegexpOnigmoWordsTest < Minitest::Test
+    def test_bad_escape_messages
+      {
+        '\xn' => 'invalid hex escape: /\xn/',
+        '\u{0ffffff}' => 'invalid Unicode range: /\u{0ffffff}/',
+        '\u{abcX}' => 'invalid Unicode list: /\u{abcX}/',
+        '\u{}' => 'invalid Unicode list: /\u{}/',
+        '\u304' => 'invalid Unicode escape: /\u304/'
+      }.each do |src, msg|
+        e = assert_raises(RegexpError) { Regexp.new(src) }
+        assert_equal msg, e.message
+      end
+    end
+
+    def test_empty_union
+      assert_equal "(?!)", Regexp.union.source
+      assert_nil Regexp.union =~ "x"
+    end
+
+    def test_last_match_by_name
+      /(?<test>[A-Z]+.*)/ =~ "TEST123"
+      assert_equal "TEST123", Regexp.last_match(:test)
+      assert_equal "TEST123", Regexp.last_match("test")
+      assert_raises(IndexError) { Regexp.last_match(:missing) }
+      assert_raises(TypeError) { Regexp.last_match(Object.new) }
+    end
+  end
+end

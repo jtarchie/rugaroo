@@ -11,7 +11,16 @@
 class Regexp < Object
   # Regexp.last_match(n): the compiler passes the caller's $~ (decision 232).
   #: (MatchData?, untyped) -> String?
-  def self.__last_match_at(m, n) = m ? m[n] : nil
+  def self.__last_match_at(m, n)
+    return nil unless m
+
+    case n
+    when Integer then m[n]
+    when String then m[n]
+    when Symbol then m[n]
+    else raise TypeError, "no implicit conversion of #{n.class} into Integer"
+    end
+  end
 
   IGNORECASE = 1 #: Integer
   EXTENDED = 2 #: Integer
@@ -207,13 +216,16 @@ class Regexp < Object
   #: (*untyped) -> Regexp
   def self.union(*pats)
     pats = pats[0] if pats.size == 1 && pats[0].is_a?(Array)
-    # ponytail: MRI's empty union is /(?!)/, which RE2 cannot compile; this never-matching class inspects differently
-    return Regexp.new("[^\\s\\S]") if pats.empty?
+    return __never if pats.empty?
     return pats[0] if pats.size == 1 && pats[0].is_a?(Regexp)
 
     parts = pats.map { |x| x.is_a?(Regexp) ? x.to_s : Regexp.escape(x.to_s) }
     Regexp.new(parts.join("|"))
   end
+
+  # MRI's empty union, /(?!)/: its source, over a never-matching RE2 class (RE2 has no lookahead).
+  #: () -> Regexp
+  def self.__never = %x{ return rbRegexpNew(`[^\\s\\S]`, "(?!)", "") }
 
   #: () -> Array[String]
   def names = %x{ return rbUniqNames(self.rx().SubexpNames()) }

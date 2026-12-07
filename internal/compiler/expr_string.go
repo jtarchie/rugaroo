@@ -13,7 +13,11 @@ func (f *fctx) genMatchWrite(n *parser.MatchWriteNode) expr {
 	re := f.genExpr(call.Receiver, nil)
 	m := f.genMethodCall(call, re, "match", callArgs(call), nil)
 	tmp := f.newTmp()
-	f.emit("%s := %s", tmp, f.materialize(m))
+	if f.lastMatch != "" { // a frame that reads $~ (Regexp.last_match(:name)) sees this match too (decision 171)
+		f.emit("%s := rbMatchKeep(&%s, %s)", tmp, f.lastMatch, f.materialize(m))
+	} else {
+		f.emit("%s := %s", tmp, f.materialize(m))
+	}
 	for _, t := range n.Targets {
 		lt, ok := t.(*parser.LocalVariableTargetNode)
 		if !ok {

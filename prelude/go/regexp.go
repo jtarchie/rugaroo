@@ -209,11 +209,56 @@ func rbRegexpErr(err error, src string) string {
 		if lo, hi, ok := strings.Cut(strings.Trim(se.Expr, "{}"), ","); ok && hi != "" && len(hi) <= len(lo) && hi < lo {
 			msg = "upper is smaller than lower in repeat range"
 		}
+	case syntax.ErrInvalidEscape:
+		msg = rbRegexpEscapeErr(se.Expr, src)
 	}
 	if msg == "" {
 		return err.Error()
 	}
 	return msg + ": /" + rbRegexpDesc(src) + "/"
+}
+
+// rbRegexpEscapeErr is Onigmo's word for a bad \x or \u escape (expr is Go's offending escape), "" for another.
+func rbRegexpEscapeErr(expr, src string) string {
+	if strings.HasPrefix(expr, `\x`) {
+		return "invalid hex escape"
+	}
+	if !strings.HasPrefix(expr, `\u`) {
+		return ""
+	}
+	isHex := func(r rune) bool { return strings.ContainsRune("0123456789abcdefABCDEF", r) }
+	for i := strings.Index(src, `\u`); i >= 0; i = rbNextIndex(src, `\u`, i) {
+		rest := src[i+2:]
+		if list, ok := strings.CutPrefix(rest, "{"); ok {
+			body, _, closed := strings.Cut(list, "}")
+			words := strings.Fields(body)
+			if !closed || len(words) == 0 {
+				return "invalid Unicode list"
+			}
+			for _, w := range words {
+				if strings.IndexFunc(w, func(r rune) bool { return !isHex(r) }) >= 0 {
+					return "invalid Unicode list"
+				}
+				if len(w) > 6 {
+					return "invalid Unicode range"
+				}
+			}
+			continue
+		}
+		if len(rest) < 4 || strings.IndexFunc(rest[:4], func(r rune) bool { return !isHex(r) }) >= 0 {
+			return "invalid Unicode escape"
+		}
+	}
+	return ""
+}
+
+// rbNextIndex is the index of sub in s after the one at i, or -1.
+func rbNextIndex(s, sub string, i int) int {
+	j := strings.Index(s[i+len(sub):], sub)
+	if j < 0 {
+		return -1
+	}
+	return i + len(sub) + j
 }
 
 // rbRegexpDyn compiles an interpolated regexp from its Ruby source, which
