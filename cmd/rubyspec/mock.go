@@ -18,6 +18,7 @@ type mockClass struct {
 	args    map[string]bool   // methods given `.with(...)`: they take arguments
 	order   []string
 	defs    []string // `def x.m ... end` moved in as `def m ... end`: a def captures no locals, so its body reads the same
+	super   string   // mock_numeric's Numeric, else none
 }
 
 func (m *mockClass) add(name, body string, args bool) {
@@ -30,7 +31,11 @@ func (m *mockClass) add(name, body string, args bool) {
 
 func (m *mockClass) source() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "class %s\n", m.name)
+	if m.super != "" {
+		fmt.Fprintf(&b, "class %s < %s\n", m.name, m.super)
+	} else {
+		fmt.Fprintf(&b, "class %s\n", m.name)
+	}
 	for _, name := range m.order {
 		params, sig := "", "()"
 		if m.args[name] {
@@ -129,10 +134,13 @@ func (rw *rewriter) mocks(stmts []parser.Node) {
 			continue
 		}
 		c, ok := val.(*parser.CallNode)
-		if !ok || c.Block != nil || (c.Receiver != nil || c.Name != "mock") && !isObjectNew(c) {
+		if !ok || c.Block != nil || (c.Receiver != nil || c.Name != "mock" && c.Name != "mock_numeric") && !isObjectNew(c) {
 			continue
 		}
 		m := rw.prog.newMock()
+		if c.Name == "mock_numeric" { // mspec's NumericMockObject: a Numeric
+			m.super = "Numeric"
+		}
 		var drop []parser.Node
 		ok = true
 		for _, later := range stmts[i+1:] {

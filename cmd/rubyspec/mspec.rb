@@ -177,6 +177,10 @@ class ProcExpectation
     mspec_fail "Expected #{@positive ? "" : "no "}#{klass.inspect}#{message.nil? ? "" : " #{message.inspect}"}, got #{got.inspect}"
   end
 
+  # mspec's raise_consistent_error: raise, whose message MRI 4.0 words the same (the other engines' variants aside)
+  #: (?untyped, ?untyped) ?{ (Exception) -> void } -> bool
+  def raise_consistent_error(klass = StandardError, message = nil, &blk) = self.raise(klass, message, &blk)
+
   # mspec's complain: the block's warnings ($stderr) match a String exactly, a Regexp, or for nil are any at all
   #: (?untyped, ?verbose: bool) -> bool
   def complain(expected = nil, verbose: false)
