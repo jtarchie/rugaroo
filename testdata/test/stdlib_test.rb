@@ -1502,6 +1502,37 @@ module StdlibTests
     def to_int = 3
   end
 
+  # File#reopen: a path keeps the original flags unless a mode is given; a File lends a dup of its descriptor at its position
+  class FileReopenTest < Minitest::Test
+    def test_reopen_path_and_file
+      Dir.mktmpdir do |dir|
+        a = File.join(dir, "a.txt")
+        b = File.join(dir, "b.txt")
+        File.write(a, "aaa\nbbb\n")
+        File.write(b, "ccc\n")
+        f = File.open(a)
+        f.gets
+        assert_equal [true, "ccc\n"], [f.reopen(b).equal?(f), f.gets]
+        g = File.open(a)
+        g.gets
+        f.reopen(g)
+        assert_equal ["bbb\n", nil], [f.gets, g.gets]
+        w = File.join(dir, "w.txt")
+        out = File.open(File.join(dir, "first.txt"), "w")
+        out.reopen(w)
+        out.write("y")
+        out.reopen(w, "ab")
+        out.write("z")
+        out.close
+        assert_equal "yz", File.read(w)
+        g.close
+        e = assert_raises(IOError) { f.reopen(g) }
+        assert_equal "closed stream", e.message
+        f.close
+      end
+    end
+  end
+
   # ARGF.class.new(*files): its own argv, read across files as MRI's argf.c does
   class ArgfInstanceTest < Minitest::Test
     def test_reads_across_files

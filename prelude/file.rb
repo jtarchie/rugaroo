@@ -1,6 +1,6 @@
 # rbs_inline: enabled
 
-# @go_type struct { f *os.File; r *bufio.Reader; w *bufio.Writer; path string; sync bool; lineno int; enc rbIOEnc; conv func(string) string }
+# @go_type struct { f *os.File; r *bufio.Reader; w *bufio.Writer; path string; sync bool; lineno int; enc rbIOEnc; conv func(string) string; oflag int }
 class File < Object
   include IOWritable
   include IOReadable
@@ -49,7 +49,7 @@ class File < Object
     if err != nil {
       panic(rbSysErr(err, "rb_sysopen", string(path)))
     }
-    out := &File{f: f, path: string(path)}
+    out := &File{f: f, path: string(path), oflag: int(flag)}
     acc := int(flag) & (syscall.O_RDONLY | syscall.O_WRONLY | syscall.O_RDWR)
     if acc != syscall.O_WRONLY {
       out.r = bufio.NewReader(f)
@@ -93,7 +93,7 @@ class File < Object
     if err != nil {
       panic(rbSysErr(err, "rb_sysopen", string(path)))
     }
-    out := &File{f: f, path: string(path)}
+    out := &File{f: f, path: string(path), oflag: flag | int(extra)}
     if bin {
       out.enc = rbIOEnc{ext: "ASCII-8BIT", bin: true}
     }
@@ -1107,6 +1107,63 @@ class File < Object
 
   #: () -> bool
   def closed? = %x{ Boolean(self.f == nil) }
+
+  #: (String | File, ?String?) -> self
+  def reopen(other, mode = nil) # MRI's rb_io_reopen: a path keeps the original flags unless given a mode; a File lends a dup of its descriptor
+    return __reopen_file(other) if other.is_a?(File)
+
+    __take(mode ? File.new(other, mode) : File.__new_flags(other, __reopen_flags, 0o666))
+  end
+
+  #: () -> Integer
+  def __reopen_flags = %x{ return Integer(self.oflag &^ syscall.O_EXCL) }
+
+  #: (File) -> self
+  def __take(nf) = %x{
+    if self.f != nil {
+      if self.w != nil {
+        _ = self.w.Flush()
+      }
+      _ = self.f.Close()
+    }
+    lineno := self.lineno
+    *self = *nf
+    self.lineno = lineno
+    return self
+  }
+
+  #: (File) -> self
+  def __reopen_file(o) = %x{
+    if self.f == nil || o.f == nil {
+      panic(NewIOError(Ref[String]("closed stream")))
+    }
+    if self.w != nil {
+      _ = self.w.Flush()
+    }
+    if o.w != nil {
+      _ = o.w.Flush()
+    }
+    pos := int64(o.Pos())
+    fd, err := syscall.Dup(int(o.f.Fd()))
+    if err != nil {
+      panic(rbSysErr(err, "dup", o.path))
+    }
+    _ = self.f.Close()
+    nf := os.NewFile(uintptr(fd), o.path)
+    self.f, self.path, self.oflag, self.enc, self.conv, self.lineno = nf, o.path, o.oflag, o.enc, o.conv, o.lineno
+    self.r, self.w = nil, nil
+    if o.r != nil {
+      self.r = bufio.NewReader(nf)
+      o.r.Reset(o.f) // the shared offset moves to pos below, so o's read-ahead is stale
+    }
+    if o.w != nil {
+      self.w = bufio.NewWriter(nf)
+    }
+    if _, err := nf.Seek(pos, io.SeekStart); err != nil {
+      panic(rbSysErr(err, "lseek", o.path))
+    }
+    return self
+  }
 
   #: () -> String
   def inspect = %x{
