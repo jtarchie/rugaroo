@@ -35,7 +35,7 @@ func rbCurrentFiber() *Fiber {
 	if f, ok := rbRootFibers.Load(t); ok { // LoadOrStore's argument would be a new Fiber on every call (decision 488)
 		return f.(*Fiber)
 	}
-	f, _ := rbRootFibers.LoadOrStore(t, &Fiber{state: rbFiberResumed})
+	f, _ := rbRootFibers.LoadOrStore(t, &Fiber{state: rbFiberResumed, blocking: true}) // a thread's root fiber is blocking, as MRI's
 	return f.(*Fiber)
 }
 
@@ -117,4 +117,41 @@ func rbFiberYield(vals []any) any {
 	f := t.fiber
 	f.yield(rbFiberPack(vals))
 	return f.arg
+}
+
+// rbFiberStorageArg is a storage Hash for Fiber.new(storage:) or Fiber#storage=: nil, or a copy of an unfrozen Hash
+// with Symbol keys (MRI's TypeError and FrozenError otherwise).
+func rbFiberStorageArg(v any) *Hash[Symbol, any] {
+	if v == nil {
+		return nil
+	}
+	if _, ok := v.(Hash_Any); !ok {
+		panic(NewTypeError(Ref(String("storage must be a hash"))))
+	}
+	if rbIsFrozen(v) {
+		panic(NewFrozenError(Ref(String("storage must not be frozen"))))
+	}
+	h, ok := (*Hash[Symbol, any])(nil).rbFrom(v)
+	if !ok { // ponytail: MRI names the first non-Symbol key's class; the pairs are not walked again for it
+		panic(NewTypeError(Ref(String("wrong argument type Object (expected Symbol)"))))
+	}
+	return h
+}
+
+// rbFiberOwnStorage raises MRI's ArgumentError when f is not the running fiber.
+func rbFiberOwnStorage(f *Fiber) {
+	if f != rbCurrentFiber() {
+		panic(NewArgumentError(Ref(String("Fiber storage can only be accessed from the Fiber it belongs to"))))
+	}
+}
+
+// rbFiberKey is a Fiber[] key: a Symbol, or a String as its Symbol.
+func rbFiberKey(k any) Symbol {
+	switch x := rbUnbox(k).(type) {
+	case Symbol:
+		return x
+	case String:
+		return Symbol(x)
+	}
+	panic(NewTypeError(Ref(String(rbInspect(k) + " is not a symbol nor a string"))))
 }

@@ -5,6 +5,21 @@ require "minitest/autorun"
 # Fiber (decisions 140, 403): a coroutine per fiber (iter.Pull), against MRI.
 module FiberTests
   class FiberTest < Minitest::Test
+    def test_storage_and_blocking
+      assert_equal 42, Fiber.new(storage: { life: 42 }) { Fiber[:life] }.resume
+      assert_equal({ x: 10 }, Fiber.new(storage: nil) { Fiber[:x] = 10; Fiber.current.storage }.resume)
+      got = Fiber.new(storage: { life: 1 }) do
+        inner = Fiber.new { Fiber[:life] = 2; Fiber[:life] }.resume
+        [inner, Fiber[:life], Fiber.new { Fiber["life"] }.resume]
+      end.resume
+      assert_equal [2, 1, 1], got
+      assert_equal [1, false, true], [Fiber.new(blocking: true) { Fiber.blocking? }.resume,
+                                      Fiber.new { Fiber.blocking? }.resume, Fiber.new(blocking: true) { Fiber.current.blocking? }.resume]
+      assert_raises(TypeError) { Fiber.new(storage: 42) { nil } }
+      assert_raises(FrozenError) { Fiber.new(storage: { a: 1 }.freeze) { nil } }
+      assert_raises(TypeError) { Fiber[1] }
+    end
+
     def test_resume_and_yield
       f = Fiber.new do |x|
         y = Fiber.yield x * 2

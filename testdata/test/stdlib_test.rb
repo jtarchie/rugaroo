@@ -596,6 +596,29 @@ module StdlibTests
 
   # Was testdata/run/stringio_mid.rb.
   class StringIOTest < Minitest::Test
+    def test_gets_separator_limit_chomp
+      io = StringIO.new("this>is>an>example")
+      assert_equal ["this>", "is>", "an>", "example", nil], Array.new(5) { io.gets(">") }
+      io = StringIO.new("this>is>an>example")
+      assert_equal ["this", ">is", "", "rest"], [io.gets(4), io.gets(3), io.gets(0), "rest"]
+      io = StringIO.new("this>is>an>example")
+      assert_equal ["this>", "is", ">an>e", "xample"], [io.gets(">", 8), io.gets(">", 2), io.gets(nil, 5), io.gets(nil)]
+      io = StringIO.new("this is\n\n\nan example")
+      assert_equal ["this is\n\n\n", "an example"], [io.gets(""), io.gets("")]
+      io = StringIO.new("a\nb\r\nc\r")
+      assert_equal ["a", "b", "c\r", 3], [io.gets(chomp: true), io.gets(chomp: true), io.gets(chomp: true), io.lineno]
+      assert_equal ["a", "b", "c"], StringIO.new("a>b>c").readlines(">", chomp: true)
+      assert_raises(ArgumentError) { StringIO.new("x").readlines(0) }
+    end
+
+    def test_sysread
+      io = StringIO.new("example")
+      assert_equal ["exa", "", "mple", ""], [io.sysread(3), io.sysread(0), io.sysread(nil), io.sysread]
+      assert_raises(EOFError) { io.sysread(1) }
+      assert_raises(ArgumentError) { io.sysread(-2) }
+      assert_equal "ab", StringIO.new("abc").readpartial(2)
+    end
+
     # writes from several threads all land: each StringIO call holds the object's lock, as MRI's GVL makes it atomic (decision 461)
     def test_concurrent_writes
       20.times do

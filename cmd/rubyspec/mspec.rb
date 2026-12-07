@@ -162,8 +162,8 @@ class ProcExpectation
   end
 
   # A block sees the exception raised, as mspec's raise_error { |e| ... }.
-  #: (?untyped, ?untyped) ?{ (Exception) -> void } -> bool
-  def raise(klass = StandardError, message = nil, &blk)
+  #: (?untyped, ?untyped, ?cause: untyped) ?{ (Exception) -> void } -> bool
+  def raise(klass = StandardError, message = nil, cause: :__mspec_any, &blk)
     got = nil #: Exception?
     begin
       @actual.call
@@ -171,6 +171,7 @@ class ProcExpectation
       got = e
     end
     ok = !got.nil? && got.is_a?(klass) && (message.nil? || mspec_match(got.message, message)) # a String equals, a Regexp matches
+    ok &&= cause == :__mspec_any || got.cause.equal?(cause) # `cause:` given: the exception's cause is that object (or nil)
     blk.call(got) if ok && @positive && blk && got
     return true if ok == @positive
 

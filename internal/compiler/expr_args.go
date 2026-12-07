@@ -777,6 +777,9 @@ func (f *fctx) keywordOverload(m *Method, owner *Class, name string, args []pars
 		return nil
 	}
 	if m.hasKeywords() {
+		if slices.ContainsFunc(m.Params, func(p Param) bool { return p.KwRest }) {
+			return nil // `**opts` takes every other keyword
+		}
 		// a keyword the method does not declare picks `__<name>_<key>` when the prelude has one (`encode(fallback:)`),
 		// so the rare option's code is compiled only into programs that pass it
 		for _, el := range kh.Elements {
@@ -785,7 +788,7 @@ func (f *fctx) keywordOverload(m *Method, owner *Class, name string, args []pars
 					continue
 				}
 				if k, _ := symbolName(a.Key); !slices.ContainsFunc(m.Params, func(p Param) bool { return p.Keyword && p.Name == k }) {
-					if r := owner.lookup(name + k); r != nil && r.M.File.isPrelude() {
+					if r := owner.lookup(name + k); r != nil && r.M.File.isPrelude() && slices.ContainsFunc(r.M.Params, func(p Param) bool { return p.Keyword && p.Name == k }) {
 						return r
 					}
 				}

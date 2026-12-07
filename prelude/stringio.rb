@@ -135,22 +135,114 @@ class StringIO < Object
     return &s
   }
 
-  #: () -> String?
-  def gets = %x{
+  # sysread/readpartial(n = nil): the rest for nil (an empty String at EOF), n bytes, or EOFError at EOF for n > 0
+  #: (?untyped) -> String
+  def sysread(n = nil) = %x{
     self.mu.Lock(); defer self.mu.Unlock()
     self.rbReadable()
+    rest := self.buf[min(self.pos, len(self.buf)):]
+    k := len(rest)
+    switch x := rbUnbox(n).(type) {
+    case nil:
+    case Integer:
+      if x < 0 {
+        panic(NewArgumentError(Ref(String(fmt.Sprintf("negative length %d given", int(x))))))
+      }
+      if x == 0 {
+        return String("")
+      }
+      if k == 0 {
+        panic(NewEOFError(Ref(String("end of file reached"))))
+      }
+      k = min(k, int(x))
+    default:
+      panic(NewTypeError(Ref(String("no implicit conversion of " + rbClassName(n) + " into Integer"))))
+    }
+    self.pos = max(self.pos, len(self.buf)-len(rest)) + k
+    return String(rest[:k])
+  }
+
+  #: (?untyped) -> String
+  def readpartial(n = nil) = sysread(n)
+
+  # gets(sep = $/, limit = nil, chomp: false): a nil sep reads the rest, "" is paragraph mode, an Integer alone is the
+  # limit (in bytes, rounded up to a whole character); sep and limit take a String/nil and an Integer, not to_str/to_int
+  #: (?untyped, ?untyped, ?chomp: bool) -> String?
+  def gets(a = $/, b = nil, chomp: false) = %x{
+    self.mu.Lock(); defer self.mu.Unlock()
+    self.rbReadable()
+    sep, all, limit := "\\n", false, -1
+    sepArg := func(v any) {
+      switch x := rbUnbox(v).(type) {
+      case nil:
+        all = true
+      case String:
+        sep = string(x)
+      default:
+        panic(NewTypeError(Ref(String("no implicit conversion of " + rbClassName(v) + " into String"))))
+      }
+    }
+    limArg := func(v any) {
+      switch x := rbUnbox(v).(type) {
+      case nil:
+      case Integer:
+        limit = int(x)
+      default:
+        panic(NewTypeError(Ref(String("no implicit conversion of " + rbClassName(v) + " into Integer"))))
+      }
+    }
+    if n, ok := rbUnbox(a).(Integer); ok && b == nil {
+      limit = int(n)
+    } else {
+      sepArg(a)
+      limArg(b)
+    }
+    if limit == 0 {
+      return Ref(String(""))
+    }
     if self.pos >= len(self.buf) {
       return nil
     }
+    para := !all && sep == ""
+    if para {
+      for self.pos < len(self.buf) && self.buf[self.pos] == '\\n' {
+        self.pos++
+      }
+      if self.pos >= len(self.buf) {
+        return nil
+      }
+      sep = "\\n\\n"
+    }
     rest := self.buf[self.pos:]
     n := len(rest)
-    if i := bytes.IndexByte(rest, '\\n'); i >= 0 {
-      n = i + 1
+    if !all {
+      if i := bytes.Index(rest, []byte(sep)); i >= 0 {
+        n = i + len(sep)
+        for para && n < len(rest) && rest[n] == '\\n' { // the paragraph keeps the whole run of newlines
+          n++
+        }
+      }
     }
-    s := String(rest[:n])
+    if limit > 0 && n > limit {
+      n = limit
+      for n < len(rest) && !utf8.RuneStart(rest[n]) {
+        n++
+      }
+    }
+    line := string(rest[:n])
     self.pos += n
     self.lineno++
-    return &s
+    if bool(chomp) && !all {
+      switch {
+      case para:
+        line = strings.TrimRight(line, "\\n")
+      case sep == "\\n" && strings.HasSuffix(line, "\\n"): // a final "x\\r" keeps its \\r, as MRI
+        line = strings.TrimSuffix(strings.TrimSuffix(line, "\\n"), "\\r")
+      default:
+        line = strings.TrimSuffix(line, sep)
+      }
+    }
+    return Ref(String(line))
   }
 
   #: () -> String?
@@ -178,12 +270,12 @@ class StringIO < Object
     return rbSome(b)
   }
 
-  #: (?chomp: bool) -> String
-  def readline(chomp: false)
-    line = gets
+  #: (?untyped, ?untyped, ?chomp: bool) -> String
+  def readline(a = $/, b = nil, chomp: false)
+    line = gets(a, b, chomp: chomp)
     raise EOFError, "end of file reached" unless line
 
-    chomp && line.end_with?("\n") ? line.chomp : line # a final "x\r" keeps its \r, as MRI
+    line
   end
 
   #: () -> String
@@ -242,17 +334,28 @@ class StringIO < Object
     self.pos = start
   }
 
-  #: () { (String) -> void } -> void
-  def each_line
-    while (line = gets)
+  #: (untyped, untyped, String) -> void
+  def __check_limit(a, b, name) = %x{
+    if rbUnbox(a) == any(Integer(0)) || rbUnbox(b) == any(Integer(0)) {
+      panic(NewArgumentError(Ref(String("invalid limit: 0 for " + string(name)))))
+    }
+  }
+
+  #: (?untyped, ?untyped, ?chomp: bool) { (String) -> void } -> void
+  def each_line(a = $/, b = nil, chomp: false)
+    __check_limit(a, b, "each_line")
+
+    while (line = gets(a, b, chomp: chomp))
       yield line
     end
   end
 
-  #: () -> Array[String]
-  def readlines
+  #: (?untyped, ?untyped, ?chomp: bool) -> Array[String]
+  def readlines(a = $/, b = nil, chomp: false)
+    __check_limit(a, b, "readlines")
+
     out = [] #: Array[String]
-    while (line = gets)
+    while (line = gets(a, b, chomp: chomp))
       out << line
     end
     out
