@@ -27,7 +27,7 @@ puts ident(1)
 def total(*ns) = ns.size
 puts total(*5)
 -- splat_of_tuple.rb --
-# error: main.rb:5: splat of non-array [Integer, String]
+# error: main.rb:5: String where Integer is expected
 #: (*Integer) -> Integer
 def total(*ns) = ns.size
 pair = [1, "a"]

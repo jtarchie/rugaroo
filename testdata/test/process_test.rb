@@ -14,6 +14,14 @@ module ProcessTests
   end
 
   class SpawnTest < Minitest::Test
+    def test_waitall
+      a = Process.spawn("true")
+      b = Process.spawn("exit 3")
+      got = Process.waitall
+      assert_equal [[true, 0], [true, 3]], got.map { |pid, st| [[a, b].include?(pid), st.exitstatus] }.sort_by(&:last)
+      assert_equal [], Process.waitall
+    end
+
     def test_popen_empty_command_array
       msgs = [] #: Array[String]
       cmds = [Array.new, [{ "A" => "b" }]] #: Array[Array[untyped]]

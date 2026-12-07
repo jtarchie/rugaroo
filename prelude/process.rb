@@ -217,6 +217,21 @@ module Process
     [reaped, __status]
   end
 
+  # waitall: wait2 for each child still unreaped, in the order they end
+  #: () -> Array[[Integer, Process::Status]]
+  def self.waitall
+    out = [] #: Array[[Integer, Process::Status]]
+    out << wait2 while __children?
+    out
+  end
+
+  #: () -> bool
+  def self.__children? = %x{
+    rbChildrenMu.Lock()
+    defer rbChildrenMu.Unlock()
+    return Boolean(len(rbChildren) > 0)
+  }
+
   #: () -> Process::Status
   def self.__status = %x{ return rbLastStatus.Load() }
 
