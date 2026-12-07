@@ -5,6 +5,29 @@
 # whose object is untyped, typed for DelegateClass(Foo), a class the
 # compiler generates per Foo.
 class Delegator < Object
+  # MRI's: a subclass keeps the object through its own __setobj__.
+  #: (untyped) -> void
+  def initialize(obj)
+    __setobj__(obj)
+  end
+
+  #: () -> untyped
+  def __getobj__ = raise(NotImplementedError, "need to define `__getobj__'")
+
+  #: (untyped) -> untyped
+  def __setobj__(_obj) = raise(NotImplementedError, "need to define `__setobj__'")
+
+  # @dynamic
+  #: (untyped) -> bool
+  def ==(other) = other.equal?(self) || __getobj__ == other
+
+  # @dynamic
+  #: (untyped) -> bool
+  def !=(other) = !(self == other)
+
+  # @dynamic
+  #: (untyped) -> bool
+  def eql?(other) = other.equal?(self) || other.eql?(__getobj__)
 end
 
 class SimpleDelegator < Delegator
@@ -28,14 +51,6 @@ class SimpleDelegator < Delegator
   # @dynamic
   #: () -> String
   def inspect = __getobj__.inspect
-
-  # @dynamic
-  #: (untyped) -> bool
-  def ==(other) = other.equal?(self) || __getobj__ == other
-
-  # @dynamic
-  #: (untyped) -> bool
-  def !=(other) = !(self == other)
 
   # @dynamic
   #: () -> Integer

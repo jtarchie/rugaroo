@@ -13,8 +13,8 @@ class IPAddr < Object
   class InvalidAddressError < Error; end
   class InvalidPrefixError < InvalidAddressError; end
 
-  #: (String) -> IPAddr
-  def self.new(addr) = %x{
+  #: (?String) -> IPAddr
+  def self.new(addr = "::") = %x{
     a, bits, exc := rbIPAddrParse(string(addr))
     if exc != nil {
       panic(exc)
@@ -86,6 +86,15 @@ class IPAddr < Object
 
   #: () -> String
   def to_s = %x{ String(self.addr.String()) }
+
+  # to_s with every IPv6 group written out, four hex digits each.
+  #: () -> String
+  def to_string = %x{
+    if self.addr.Is6() {
+      return String(self.addr.StringExpanded())
+    }
+    return String(self.addr.String())
+  }
 
   #: () -> String
   def inspect = %x{

@@ -6,6 +6,7 @@ require "pathname"
 require "etc"
 require "ostruct"
 require "delegate"
+require "logger"
 require "benchmark"
 require "base64"
 require "csv"
@@ -2866,6 +2867,36 @@ module StdlibTests
       Thread.new { got.push(rand(1000), rand(1..6), Random.rand(50)) }.join
       srand(42)
       assert_equal got, [rand(1000), rand(1000), rand(1..6), Random.rand(50)]
+    end
+  end
+end
+
+module StdlibTests
+  class StdlibDelegatorSubclass < ::Delegator
+    attr_reader :__getobj__
+
+    def __setobj__(obj)
+      @__getobj__ = obj
+    end
+  end
+
+  # a Delegator subclass keeps its object through its own __setobj__; IPAddr#to_string writes every group out
+  class DelegatorIPAddrLoggerTest < Minitest::Test
+    def test_delegator_subclass
+      base = "abc"
+      d = StdlibDelegatorSubclass.new(base)
+      assert_equal [3, true, true, true], [d.size, d.eql?(d), d.eql?(base), d.__getobj__.equal?(base)]
+    end
+
+    def test_ipaddr_to_string
+      assert_equal ["0000:0000:0000:0000:0000:0000:0000:0000", "3ffe:0505:0002:0000:0000:0000:0000:0000", "192.168.1.0", "::"], [IPAddr.new.to_string, IPAddr.new("3ffe:505:2::/48").to_string, IPAddr.new("192.168.1.2/24").to_string, IPAddr.new.to_s]
+    end
+
+    def test_logger_close
+      io = StringIO.new
+      l = Logger.new(io)
+      l.warn("hi")
+      assert_equal [nil, true], [l.close, io.closed?]
     end
   end
 end

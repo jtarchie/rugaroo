@@ -108,6 +108,21 @@ class Logger < Object
     true
   end
 
+  # LogDevice#close: the device closed, its errors ignored.
+  # @dynamic
+  #: () -> nil
+  def close
+    io = @io
+    return nil unless io
+
+    begin
+      io.close
+    rescue StandardError
+      nil
+    end
+    nil
+  end
+
   #: (Integer, ?untyped) -> bool
   def add(severity, msg = nil)
     return true if @io.nil? || severity < @level
