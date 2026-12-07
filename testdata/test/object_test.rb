@@ -7625,3 +7625,43 @@ module ObjectTests
     end
   end
 end
+
+module ObjectTests
+  class CmpNilBase
+    def initialize(v) = @v = v
+    def v = @v
+    def <=>(other) = other.is_a?(CmpNilBase) ? v <=> other.v : nil
+  end
+
+  class CmpNilSub < CmpNilBase
+    include Comparable
+  end
+
+  class CmpNilOwn
+    include Comparable
+
+    attr_reader :v
+
+    def initialize(v) = @v = v
+    def <=>(other) = v.zero? || other.v.zero? ? nil : v <=> other.v
+  end
+
+  # a nil-returning <=> (MRI's "incomparable") under Comparable, own or inherited (decision 206)
+  class ComparableNilCmpTest < Minitest::Test
+    def test_inherited_cmp
+      assert CmpNilSub.new(1) < CmpNilSub.new(2)
+      assert_equal 2, CmpNilSub.new(3).clamp(CmpNilSub.new(1), CmpNilSub.new(2)).v
+    end
+
+    def test_own_nil_cmp_raises
+      assert CmpNilOwn.new(1) < CmpNilOwn.new(2)
+      refute CmpNilOwn.new(1) == CmpNilOwn.new(0)
+      begin
+        CmpNilOwn.new(1) < CmpNilOwn.new(0)
+        flunk "no raise"
+      rescue ArgumentError => e
+        assert_equal "comparison of ObjectTests::CmpNilOwn with ObjectTests::CmpNilOwn failed", e.message
+      end
+    end
+  end
+end

@@ -293,6 +293,9 @@ func receiverEnv(e *entry, recv expr) map[string]Type {
 		}
 	}
 	env["Self"] = recv.typ
+	if e.Owner != nil && e.Owner.IsModule && e.Entry != nil && !e.Entry.IsModule && !slices.Contains(e.Entry.ancestors(), e.Owner) {
+		env["Self"] = TClass{C: e.Entry} // a subclass's include bound at the superclass whose <=> answers it (stubImplementer)
+	}
 	if t := exactInstance(e, recv); t != nil {
 		env[instanceTP] = t
 	}
@@ -869,6 +872,9 @@ func (f *fctx) methodExprType(m *Method, recv expr) string {
 func (f *fctx) typeArgs(m *Method, recvT Type, env map[string]Type) string {
 	ts := []Type{}
 	if m.Owner.GoType == "" && !f.c.plainSelf(m) {
+		if s, ok := env["Self"].(TClass); ok && m.Owner.IsModule && classOf(recvT) != nil && classOf(recvT) != s.C && classOf(recvT).isSubclassOf(s.C) {
+			recvT = s // bound at the superclass whose <=> answers the module (stubImplementer)
+		}
 		ts = append(ts, recvT)
 	}
 	for _, p := range m.Owner.TypeParams {

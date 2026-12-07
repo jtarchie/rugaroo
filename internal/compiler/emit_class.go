@@ -559,7 +559,7 @@ func (c *Compiler) emitEntrySigs(cls *Class) {
 			ps, ret := c.sig(s.e.M, c.slotEnv(s))
 			c.w("\t%s(%s) %s\n", s.e.M.GoName, ps, ret)
 		}
-		if e.M.GoName == "cmpNil" && len(e.M.Params) == 1 { // emitCmpAdapter's Comparable slot
+		if e.M.GoName == "cmpNil" && len(e.M.Params) == 1 && (c.gemFile(e.M.File) || c.comparableBelow(cls)) { // emitCmpAdapter's Comparable slot; a user class only where it or a subclass has Comparable
 			c.w("\tOp_cmp(%s) Integer\n", c.goType(c.cmpIncluder(cls)))
 		}
 	}

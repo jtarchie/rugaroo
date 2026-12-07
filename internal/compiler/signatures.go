@@ -145,6 +145,33 @@ func literalDefault(n parser.Node) bool {
 	return false
 }
 
+// nilCmpSig types a nilCmp `<=>` as (Owner) -> Integer?: MRI's nil for incomparable, which Comparable raises through emitCmpAdapter (decision 206).
+func (c *Compiler) nilCmpSig(m *Method) {
+	if m.sig == nil && m.sigText == "" && c.nilCmp(m) {
+		m.sigText = "(" + m.Owner.RubyName + ") -> Integer?"
+	}
+}
+
+// nilCmp: an unannotated user `<=>` that may answer nil, on a class that has Comparable or a subclass including it.
+func (c *Compiler) nilCmp(m *Method) bool {
+	if m.Name != "<=>" || m.Owner == nil || m.Owner.IsModule || m.File == nil || m.File.isPrelude() || c.gemFile(m.File) {
+		return false
+	}
+	def := m.Node
+	if def == nil || def.Body == nil || def.Parameters == nil || len(def.Parameters.Requireds) != 1 || len(def.Parameters.Optionals) > 0 || !anyNode(def.Body, func(n parser.Node) bool { _, isNil := n.(*parser.NilNode); return isNil }) {
+		return false
+	}
+	return c.comparableBelow(m.Owner)
+}
+
+// comparableBelow: cls or a subclass includes Comparable.
+func (c *Compiler) comparableBelow(cls *Class) bool {
+	if slices.Contains(cls.ancestors(), c.classes["Comparable"]) {
+		return true
+	}
+	return slices.ContainsFunc(cls.Subclasses, c.comparableBelow)
+}
+
 // nameCmpNil gives a `<=>` returning Integer? the Go name cmpNil: Op_cmp is
 // the Integer one Comparable and rbCmp call (emitCmpAdapter).
 func nameCmpNil(m *Method) {
@@ -172,6 +199,7 @@ func (c *Compiler) resolveMethod(m *Method) {
 			m.sig, m.declared = sig, true
 		}
 	}
+	c.nilCmpSig(m)
 	if m.sig == nil && m.sigText == "" {
 		// unannotated override inherits the parent's signature
 		if !typesInclude(m) && c.inheritSignature(m) {

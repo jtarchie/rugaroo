@@ -356,6 +356,28 @@ func (c *Class) instance() TClass { return TClass{C: c, Args: c.paramTypes()} }
 
 // methodSet returns the full method set in lookup order: own methods,
 // included modules (last include first), then the superclass chain.
+// stubImplementer is the superclass that defines what mod's abstract stubs stand for (Comparable's `<=>`), else c.
+func (c *Class) stubImplementer(mod *Class) *Class {
+	if mod == nil || c.IsModule || c.Super == nil {
+		return c
+	}
+	for _, m := range mod.MethodList {
+		if c.superDefines(m) {
+			return c.Super.lookup(m.Name).Owner
+		}
+	}
+	return c
+}
+
+// superDefines: m is a module's abstract stub a superclass of c defines for real.
+func (c *Class) superDefines(m *Method) bool {
+	if c.Super == nil || c.IsModule || !abstractStub(m) {
+		return false
+	}
+	e := c.Super.lookup(m.Name)
+	return e != nil && !e.Owner.universal && !e.Owner.IsModule && !abstractStub(e.M)
+}
+
 func (c *Class) methodSet() []entry {
 	if c.msetCache != nil {
 		return c.msetCache
@@ -395,7 +417,10 @@ func (c *Class) methodSet() []entry {
 			if inSuper[e.Owner] {
 				continue // AbstractDownloadStrategy's own ohai, not Utils::Output::Mixin's again through Utils::Curl
 			}
-			e2 := entry{M: e.M, Owner: e.Owner, Env: composeEnv(e.Env, env), Entry: c}
+			if c.superDefines(e.M) {
+				continue // Comparable's `<=>` stub stands for a method MRI's Comparable lacks: a superclass's own answers
+			}
+			e2 := entry{M: e.M, Owner: e.Owner, Env: composeEnv(e.Env, env), Entry: c.stubImplementer(inc.Mod)} // Go has one Op_cmp per type: the module's Self is the class whose <=> answers it
 			if c.IsModule {
 				e2.Entry = e.Entry
 			}

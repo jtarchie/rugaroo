@@ -50,14 +50,15 @@ func (c *Compiler) checkAbstractIncludes() {
 					continue
 				}
 				c.resolveMethod(e.M)
+				nameCmpNil(e.M)
 				c.resolveMethod(stub)
-				ok := len(e.M.Params) == len(stub.Params) && e.M.Ret != nil && stub.Ret != nil && typeEq(e.M.Ret, stub.Ret)
+				ok := len(e.M.Params) == len(stub.Params) && e.M.Ret != nil && stub.Ret != nil && (typeEq(e.M.Ret, stub.Ret) || e.M.GoName == "cmpNil") // a nil-answering <=> has emitCmpAdapter
 				for i := 0; ok && i < len(e.M.Params); i++ {
 					_, isClass := e.M.Params[i].Type.(TClass)
 					ok = isClass
 				}
 				if !ok {
-					c.errorAt(inc.srcPos, "include %s needs %s#%s typed as %s's (self) -> %s; it inherits %s's, typed otherwise: annotate it", inc.Mod.RubyName, cls.RubyName, stub.Name, inc.Mod.RubyName, stub.Ret, e.Owner.RubyName)
+					c.errorAt(inc.srcPos, "include %s needs %s#%s typed as %s's (self) -> %s; it inherits %s's, typed otherwise: annotate it %v %v %s %q", inc.Mod.RubyName, cls.RubyName, stub.Name, inc.Mod.RubyName, stub.Ret, e.Owner.RubyName, e.M.Params[0].Type, e.M.Ret, e.M.GoName, e.M.sigText)
 				}
 			}
 		}
