@@ -1,5 +1,7 @@
 # rbs_inline: enabled
 
+require_relative "stringio"
+
 # Zlib: checksums, Deflate/Inflate, gzip, and GzipWriter/GzipReader. Loads only on a literal `require "zlib"` (decision 155).
 module Zlib
   DEFAULT_COMPRESSION = -1 #: Integer
@@ -49,7 +51,46 @@ module Zlib
     }
   end
 
+  # A streaming inflater: the input so far is decoded again on each call and what is new returned. After the
+  # stream's end (or a nil chunk) further input passes through as it is, as MRI's.
+  # @go_type struct { in []byte; given int; done bool; pending []byte; closed bool }
   class Inflate < Object
+    #: (?Integer) -> Zlib::Inflate
+    def self.new(_window_bits = 15) = %x{ return &Zlib_Inflate{} }
+
+    # @binary
+    #: (String?) -> String
+    def inflate(str) = %x{
+      self.rbFeed(str)
+      out := self.pending
+      self.pending = nil
+      return String(out)
+    }
+
+    #: (String?) -> Zlib::Inflate
+    def <<(str) = %x{
+      self.rbFeed(str)
+      return self
+    }
+
+    # @binary
+    #: () -> String
+    def finish = %x{
+      self.rbFeed(nil)
+      out := self.pending
+      self.pending = nil
+      return String(out)
+    }
+
+    #: () -> nil
+    def close = %x{ self.closed = true }
+
+    #: () -> bool
+    def closed? = %x{ Boolean(self.closed) }
+
+    #: () -> bool
+    def finished? = %x{ Boolean(self.done) }
+
     #: (String) -> String
     def self.inflate(str) = %x{
       zr, err := zlib.NewReader(bytes.NewReader([]byte(str)))
@@ -99,9 +140,20 @@ module Zlib
     return String(b)
   }
 
-  # @go_type struct { io any; gzw *gzip.Writer; buf *bytes.Buffer }
+  # @go_type struct { io any; gzw *gzip.Writer; buf *bytes.Buffer; closed bool }
   class GzipWriter < Object
     include IOWritable
+
+    # wrap(io) { |gz| }: the block's value; the writer (and io) closed after it unless the block closed it
+    #: (untyped, ?Integer) { (Zlib::GzipWriter) -> untyped } -> untyped
+    def self.wrap(io, level = Zlib::DEFAULT_COMPRESSION)
+      gz = new(io, level)
+      begin
+        yield gz
+      ensure
+        gz.close unless gz.closed?
+      end
+    end
 
     #: (untyped, ?Integer) -> GzipWriter
     def self.new(io, level = Zlib::DEFAULT_COMPRESSION) = %x{
@@ -160,18 +212,27 @@ module Zlib
     # @dynamic
     def close
       io = finish
+      __mark_closed
       io.close
       io
     end
+
+    #: () -> void
+    def __mark_closed = %x{ self.closed = true }
+
+    #: () -> bool
+    def closed? = %x{ Boolean(self.closed) }
   end
 
-  # @go_type struct { io any; buf []byte; pos int }
+  # The decompressed bytes are read through a StringIO, whose readers GzipReader's are.
+  # @go_type struct { io any; sio *StringIO; orig []byte }
   class GzipReader < Object
     include IOReadable
 
-    #: (untyped) -> GzipReader
+    # the encoding options are taken and ignored: a String holds bytes (decision 136)
+    #: (untyped, ?external_encoding: untyped, ?internal_encoding: untyped, ?encoding: untyped) -> GzipReader
     # @dynamic
-    def self.new(io)
+    def self.new(io, external_encoding: nil, internal_encoding: nil, encoding: nil)
       __from_raw(io, io.read)
     end
 
@@ -185,40 +246,125 @@ module Zlib
       if err != nil {
         panic(rbGzipErr(err))
       }
-      return &Zlib_GzipReader{io: src, buf: b}
+      return &Zlib_GzipReader{io: src, sio: &StringIO{buf: slices.Clone(b), readOpen: true}, orig: b}
     }
 
     #: () -> untyped
     def __io = %x{ return self.io }
 
-    #: () -> String
-    def read = %x{
-      s := String(self.buf[min(self.pos, len(self.buf)):])
-      self.pos = max(self.pos, len(self.buf))
-      return s
-    }
+    #: () -> StringIO
+    def __sio = %x{ return self.sio }
+
+    # read, read(nil): the rest; read(n): n bytes, nil at the end (but "" for 0)
+    #: (?Integer?) -> String?
+    def read(n = nil)
+      return __sio.read if n.nil?
+      raise ArgumentError, "negative length #{n} given" if n.negative?
+
+      __sio.read(n)
+    end
+
+    #: (Integer) -> String
+    def readpartial(n) = __sio.readpartial(n)
+
+    #: (?untyped, ?untyped, ?chomp: bool) -> String?
+    def gets(a = $/, b = nil, chomp: false) = __sio.gets(a, b, chomp: chomp)
+
+    #: (?untyped, ?untyped, ?chomp: bool) -> String
+    def readline(a = $/, b = nil, chomp: false) = __sio.readline(a, b, chomp: chomp)
+
+    #: (?untyped, ?untyped, ?chomp: bool) -> Array[String]
+    def readlines(a = $/, b = nil, chomp: false) = __sio.readlines(a, b, chomp: chomp)
+
+    #: (?untyped, ?untyped, ?chomp: bool) { (String) -> void } -> void
+    def each_line(a = $/, b = nil, chomp: false)
+      while (line = __sio.gets(a, b, chomp: chomp))
+        yield line
+      end
+    end
+
+    #: (?untyped, ?untyped, ?chomp: bool) { (String) -> void } -> void
+    def each(a = $/, b = nil, chomp: false)
+      while (line = __sio.gets(a, b, chomp: chomp))
+        yield line
+      end
+    end
+
+    #: (?untyped, ?untyped, ?chomp: bool) -> Enumerator[String]
+    def __each_line_enum(a = $/, b = nil, chomp: false) = Enumerator.new { |y| each_line(a, b, chomp: chomp) { |line| y << line } }
+
+    #: (?untyped, ?untyped, ?chomp: bool) -> Enumerator[String]
+    def __each_enum(a = $/, b = nil, chomp: false) = Enumerator.new { |y| each_line(a, b, chomp: chomp) { |line| y << line } }
 
     #: () -> String?
-    def gets = %x{
-      if self.pos >= len(self.buf) {
-        return nil
+    def getc = __sio.getc
+
+    #: () -> Integer?
+    def getbyte = __sio.getbyte
+
+    #: () -> String
+    def readchar = __sio.readchar
+
+    #: () -> Integer
+    def readbyte = __sio.readbyte
+
+    #: () { (Integer) -> void } -> void
+    def each_byte
+      while (b = __sio.getbyte)
+        yield b
+      end
+    end
+
+    #: () { (String) -> void } -> void
+    def each_char
+      while (c = __sio.getc)
+        yield c
+      end
+    end
+
+    # ungetc/ungetbyte push back in front of pos; the decompressed bytes read before stay as they were
+    #: (untyped) -> nil
+    def ungetc(c) = %x{
+      var s string
+      switch v := rbUnbox(c).(type) {
+      case nil:
+        return
+      case Integer:
+        s = string(rune(v))
+      default:
+        s = string(rbToS(c))
       }
-      rest := self.buf[self.pos:]
-      n := len(rest)
-      if i := bytes.IndexByte(rest, '\\n'); i >= 0 {
-        n = i + 1
+      self.rbUnread([]byte(s))
+    }
+
+    #: (Integer?) -> nil
+    def ungetbyte(b) = %x{
+      if b.ok {
+        self.rbUnread([]byte{byte(b.v)})
       }
-      s := String(rest[:n])
-      self.pos += n
-      return &s
     }
 
     #: () -> bool
-    def eof? = %x{ Boolean(self.pos >= len(self.buf)) }
+    def eof? = __sio.eof?
+
+    #: () -> bool
+    def eof = __sio.eof?
 
     #: () -> Integer
+    def pos = __sio.pos
+
+    #: () -> Integer
+    def tell = __sio.pos
+
+    #: () -> Integer
+    def lineno = __sio.lineno
+
+    # rewind: back to the first byte, dropping what ungetc/ungetbyte pushed back
+    #: () -> Integer
     def rewind = %x{
-      self.pos = 0
+      s := self.sio
+      s.mu.Lock(); defer s.mu.Unlock()
+      s.buf, s.pos, s.lineno = slices.Clone(self.orig), 0, 0
       return 0
     }
 

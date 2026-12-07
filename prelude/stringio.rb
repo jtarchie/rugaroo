@@ -341,6 +341,23 @@ class StringIO < Object
     }
   }
 
+  # ungetbyte(b): the byte (an Integer's low 8 bits) put back before pos; nil puts back nothing
+  #: (Integer?) -> nil
+  def ungetbyte(b) = %x{
+    self.mu.Lock(); defer self.mu.Unlock()
+    self.rbReadable()
+    if !b.ok {
+      return
+    }
+    by := byte(b.v)
+    if self.pos > 0 {
+      self.pos--
+      self.buf[self.pos] = by
+      return
+    }
+    self.buf = append([]byte{by}, self.buf...)
+  }
+
   #: (?untyped, ?untyped, ?chomp: bool) { (String) -> void } -> void
   def each_line(a = $/, b = nil, chomp: false)
     __check_limit(a, b, "each_line")
@@ -349,6 +366,9 @@ class StringIO < Object
       yield line
     end
   end
+
+  #: (?untyped, ?untyped, ?chomp: bool) -> Enumerator[String]
+  def __each_line_enum(a = $/, b = nil, chomp: false) = Enumerator.new { |y| each_line(a, b, chomp: chomp) { |line| y << line } }
 
   #: (?untyped, ?untyped, ?chomp: bool) -> Array[String]
   def readlines(a = $/, b = nil, chomp: false)

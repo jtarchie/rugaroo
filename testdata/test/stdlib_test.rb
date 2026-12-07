@@ -1252,6 +1252,27 @@ module StdlibTests
 
   # Was testdata/run/zlib_mid.rb.
   class ZlibTest < Minitest::Test
+    def test_gzip_reader_readers
+      gz = Zlib::GzipReader.new(StringIO.new(Zlib.gzip("12345abcde\nline two\n")), external_encoding: Encoding::UTF_8)
+      assert_equal ["12345", 5, "a", 98, "cde\n"], [gz.read(5), gz.pos, gz.getc, gz.getbyte, gz.gets]
+      gz.ungetbyte(0x21)
+      assert_equal "!line two\n", gz.read
+      gz.rewind
+      assert_equal ["12345abcde\n", "line two\n"], gz.each_line.to_a
+      assert_equal 42, Zlib::GzipWriter.wrap(StringIO.new) { |w| w.write("x"); 42 }
+    end
+
+    def test_streaming_inflate
+      data = Zlib::Deflate.deflate("foo")
+      z = Zlib::Inflate.new
+      got = data.each_byte.map { |b| z.inflate(b.chr) }.join + z.finish
+      assert_equal "foo", got
+      z = Zlib::Inflate.new
+      z << data << nil
+      z << "-after"
+      assert_equal "foo-after", z.finish
+    end
+
     DATA_TEXT = "the quick brown fox jumps over the lazy dog\n" * 20
     KNOWN = "the quick brown fox jumps over the lazy dog\n"
 
