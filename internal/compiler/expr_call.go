@@ -37,14 +37,11 @@ func (f *fctx) genKernelIntrinsic(n *parser.CallNode, expected Type) (expr, bool
 		return f.genRaise(n), true
 	case "require_relative", "require":
 		return f.genInMethodRequire(n), true
-	case "__method__":
+	case "__method__", "__callee__":
 		if n.Arguments != nil || n.Block != nil {
 			return expr{}, false
 		}
-		if f.m == nil {
-			return expr{code: "nil", typ: TNil{}}, true
-		}
-		return expr{code: "Symbol(" + strconv.Quote(f.m.Name) + ")", typ: f.cls("Symbol")}, true
+		return f.genMethodName(n), true
 	case "__dir__":
 		if n.Arguments != nil || n.Block != nil {
 			return expr{}, false
@@ -1261,4 +1258,18 @@ func (f *fctx) classMakerHint(n parser.Node, recv expr, name string) {
 	case "Data", "Struct", "Class", "Module":
 		f.errorf(n, "%s.%s makes a class at compile time and needs the class constant (or a literal Array element) as its receiver (decision 555)", t.C.metaOf.RubyName, name)
 	}
+}
+
+// genMethodName is `__method__`/`__callee__`: an alias's copy answers the alias for __callee__ and the name its body
+// was defined under for __method__; a class body's is nil, typed as the Symbol? a def's is, so `@@m = __method__` has a type.
+func (f *fctx) genMethodName(n *parser.CallNode) expr {
+	sym := f.cls("Symbol")
+	if f.m == nil {
+		return expr{code: f.coerce(n, expr{code: "nil", typ: TNil{}}, TOpt{Elem: sym}), typ: TOpt{Elem: sym}}
+	}
+	name := f.m.Name
+	if n.Name == "__method__" && f.m.aliasOf != "" {
+		name = f.m.aliasOf
+	}
+	return expr{code: "Symbol(" + strconv.Quote(name) + ")", typ: sym}
 }

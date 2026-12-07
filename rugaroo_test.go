@@ -1542,7 +1542,7 @@ func mriRun(t *testing.T, dir string, src []byte, pio progIO, rubyArgs []string)
 	wd, _ := os.Getwd() // the checkout: output holding __dir__ or a testdata path differs per worktree
 	_, gemsSrc := mriGemsPreload()
 	key := "v7\x00" + // v7: MRI runs on the Gemfile's bundle (decision 481)
-		rubyDescription() + "\x00" + os.Getenv("TZ") + "\x00" + wd + "\x00" + gemfileLock() + "\x00" + string(gemsSrc) + "\x00"
+		rubyDescription() + "\x00" + os.Getenv("TZ") + "\x00" + os.Getenv("LANG") + os.Getenv("LC_ALL") + "\x00" + wd + "\x00" + gemfileLock() + "\x00" + string(gemsSrc) + "\x00"
 	if args := rubyArgs[1:]; len(args) > 0 { // `# args:` are in src; TestMinitest adds more
 		key += strings.Join(args, "\x00") + "\x00args\x00"
 	}

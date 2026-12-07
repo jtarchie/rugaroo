@@ -749,9 +749,9 @@ func (c *Compiler) collectSingletonCall(f *File, cls *Class, s *parser.CallNode,
 	switch {
 	case s.Name == "private" && s.Receiver == nil && s.Arguments == nil:
 		private = true
-	case s.Name == "public" && s.Receiver == nil && s.Arguments == nil:
+	case slices.Contains([]string{"public", "protected"}, s.Name) && s.Receiver == nil && s.Arguments == nil: // ponytail: a protected class method is public; add a protected flag if a caller outside the class must raise
 		private = false
-	case (s.Name == "public" || s.Name == "private") && s.Receiver == nil: // `public :a, :b`: of an extended module's method, ignored as collectVisibilityCall does
+	case slices.Contains([]string{"public", "private", "protected"}, s.Name) && s.Receiver == nil: // `public :a, :b`: of an extended module's method, ignored as collectVisibilityCall does
 		c.singletonVisibility(f, cls, s)
 	case s.Receiver == nil && slices.Contains([]string{"attr", "attr_reader", "attr_writer", "attr_accessor", "alias_method"}, s.Name):
 		cls.singletonMisc = append(cls.singletonMisc, singletonMisc{node: s, private: private, scope: scope, file: f})

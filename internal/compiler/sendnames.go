@@ -1692,7 +1692,7 @@ func (s *sendNames) callNamed(n parser.Node, recv nval, recvN parser.Node, name 
 			}
 			return v
 		}
-	case "__method__":
+	case "__method__", "__callee__":
 		if s.cur != nil && len(args) == 0 && recvN == nil {
 			return nval{n: snLit(s.cur.name, 1)}
 		}

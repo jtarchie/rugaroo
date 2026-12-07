@@ -7692,4 +7692,40 @@ module ObjectTests
       assert_equal 2, o.name
     end
   end
+
+  class SingletonProtected
+    class << self
+      def sp_pub = 1
+      protected
+      def sp_pro = 2
+      public
+      def sp_sum = sp_pro + sp_pub
+    end
+  end
+
+  class CalleeNames
+    @@body = __method__
+    def self.body = @@body
+    def orig = __method__
+    alias aka orig
+    def callee = __callee__
+    alias callee2 callee
+    def in_block = [1].map { __method__ }
+  end
+
+  class SingletonProtectedTest < Minitest::Test
+    def test_protected_in_class_self
+      assert_equal 3, SingletonProtected.sp_sum
+      assert_equal %i[sp_pro sp_pub sp_sum], SingletonProtected.singleton_methods.sort
+    end
+
+    def test_method_and_callee
+      o = CalleeNames.new
+      assert_nil CalleeNames.body
+      assert_equal :orig, o.aka
+      assert_equal :callee2, o.callee2
+      assert_equal :callee, o.callee
+      assert_equal [:in_block], o.in_block
+    end
+  end
 end

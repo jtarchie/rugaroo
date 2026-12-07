@@ -2362,8 +2362,10 @@ func intrinsic(g *typeGraph, name string, recv Type) (Type, bool) {
 	switch name {
 	case "raise", "fail", "exit", "abort", "throw":
 		return nil, true
-	case "__dir__", "__method__":
+	case "__dir__":
 		return TOpt{Elem: g.cls("String")}, true
+	case "__method__", "__callee__":
+		return TOpt{Elem: g.cls("Symbol")}, true
 	case "is_a?", "kind_of?", "instance_of?", "respond_to?", "nil?", "==", "!=", "!", "equal?", "eql?", "frozen?", "block_given?", "===", "=~":
 		return g.cls("Boolean"), true
 	case "class":
