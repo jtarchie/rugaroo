@@ -462,6 +462,9 @@ module Enumerable
 
   # Blockless: an Enumerator over the elements, as MRI's (#155); a chained `.with_index { }` is withIndexChain's.
   #: () -> Enumerator[E]
+  def __each_entry_enum = %x{ return rbEnumOf(self.Each(), any(self), "each_entry", nil, nil) }
+
+  #: () -> Enumerator[E]
   def __sort_by_enum = %x{ return rbEnumOf(self.Each(), any(self), "sort_by", rbCountSize(any(self)), nil) }
 
   #: () -> Enumerator[E]

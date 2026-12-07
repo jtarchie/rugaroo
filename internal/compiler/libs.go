@@ -19,8 +19,9 @@ import (
 var preludeLibs = map[string]string{
 	"json":                     "prelude/json.rb",
 	"__errno_process":          "prelude/errno_process.rb",
-	"__reflection":             "prelude/reflection.rb", // no require: a private_methods/protected_methods call (requireScan.visit, decision 416)
-	"__bignum":                 "prelude/bignum.rb",     // no require: --int-overflow=promote (decision 372) // no require of its own: named by Errno::ESRCH/EPERM (requireScan.visit)
+	"__enumerator_product":     "prelude/enumerator_product.rb", // no require: the program names Enumerator::Product or calls Enumerator.product (decision 578)
+	"__reflection":             "prelude/reflection.rb",         // no require: a private_methods/protected_methods call (requireScan.visit, decision 416)
+	"__bignum":                 "prelude/bignum.rb",             // no require: --int-overflow=promote (decision 372) // no require of its own: named by Errno::ESRCH/EPERM (requireScan.visit)
 	"stringio":                 "prelude/stringio.rb",
 	"fileutils":                "prelude/fileutils.rb",
 	"tempfile":                 "prelude/tempfile.rb",
@@ -312,6 +313,9 @@ func (sc *requireScan) visit(f *File, n parser.Node) {
 	if call, ok := n.(*parser.CallNode); ok && unlinksPath(call) {
 		sc.lib("__errno_process") // unlink(2) of a directory is EPERM on macOS (decision 339)
 	}
+	if mentionsEnumProduct(n) {
+		sc.lib("__enumerator_product") // decision 578
+	}
 	if call, ok := n.(*parser.CallNode); ok && (call.Name == "private_methods" || call.Name == "protected_methods") {
 		sc.lib("__reflection") // decision 416
 	}
@@ -327,6 +331,17 @@ func (sc *requireScan) visit(f *File, n parser.Node) {
 	for _, ch := range n.CompactChildNodes() {
 		sc.visit(f, ch)
 	}
+}
+
+// mentionsEnumProduct is `Enumerator::Product` or `Enumerator.product`, which load Enumerator::Product.
+func mentionsEnumProduct(n parser.Node) bool {
+	switch n := n.(type) {
+	case *parser.ConstantPathNode:
+		return n.Name != nil && *n.Name == "Product" && constName(n.Parent) == "Enumerator"
+	case *parser.CallNode:
+		return n.Name == "product" && constName(n.Receiver) == "Enumerator"
+	}
+	return false
 }
 
 // require handles one require/require_relative call: a lib name is recorded; a file is read, parsed and walked.

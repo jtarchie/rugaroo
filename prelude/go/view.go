@@ -770,9 +770,12 @@ func rbViewBlockCall(name string, s rbView, args []any) (any, bool) { //nolint:c
 	b, args := rbPopBlock(args)
 	if b == nil { // without a block: an Array standing in for the Enumerator, as the prelude's __each_enum twins (regexp_parser's `expressions.reverse_each.find { }`)
 		switch name {
-		case "each", "each_entry":
+		case "each":
 			rbArity(len(args), 0, 0)
 			return &Array[any]{s: slices.Clone(rbViewElems(s))}, true
+		case "each_entry": // a real Enumerator: Enumerator::Product pulls it with next
+			rbArity(len(args), 0, 0)
+			return rbEnumOf(slices.Values(slices.Clone(rbViewElems(s))), any(s), "each_entry", nil, nil), true
 		case "reverse_each":
 			rbArity(len(args), 0, 0)
 			xs := slices.Clone(rbViewElems(s))

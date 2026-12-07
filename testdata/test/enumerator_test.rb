@@ -1175,4 +1175,34 @@ module EnumeratorTests
       assert_equal([3, 1], s.select(&:odd?))
     end
   end
+
+  class EnumProductTest < Minitest::Test
+    def test_product
+      enum = Enumerator::Product.new([1, 2], [:a, :b])
+      assert_equal [[1, :a], [1, :b], [2, :a], [2, :b]], enum.to_a
+      seconds = []
+      enum.each { |_x, y| seconds << y }
+      assert_equal %i[a b a b], seconds
+      assert_equal "#<Enumerator::Product: [[1, 2], [:a, :b]]>", enum.inspect
+      assert_equal 4, enum.size
+      assert_equal 24, Enumerator::Product.new(1..2, 1..3, 1..4).size
+      assert_equal [[]], Enumerator.product.to_a
+      assert_equal [], Enumerator::Product.new([1], []).to_a
+    end
+
+    def test_product_endless_and_consuming
+      e = Enumerator.product(1.., %w[A B])
+      assert_equal [[1, "A"], [1, "B"], [2, "A"]], e.first(3)
+      assert_equal Float::INFINITY, e.size
+      a = [1, 2, 3]
+      i = 0
+      once = Enumerator.new do |y|
+        while i < a.size
+          y << a[i]
+          i += 1
+        end
+      end
+      assert_equal [["a", 1], ["a", 2], ["a", 3]], Enumerator.product(%w[a b], once).to_a
+    end
+  end
 end

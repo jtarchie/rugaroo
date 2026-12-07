@@ -318,10 +318,11 @@ func growsTypeParams(cls *Class, e *entry) bool {
 		}
 		return true
 	}
-	// Set#to_a's Array[E]: an Array of a bare parameter, whose own wrappers already leave out what grows (another
-	// class there, Hash[K, V]'s, closes a Go instantiation cycle through its pairs)
+	// Set#to_a's Array[E] (or Range#each_entry's blockless Enumerator[E]): an Array or Enumerator of a bare parameter,
+	// whose own wrappers already leave out what grows (another class there, Hash[K, V]'s, closes a Go instantiation
+	// cycle through its pairs)
 	bareArgs := func(t TClass) bool {
-		if t.C.Name != "Array" || len(t.Args) != 1 {
+		if t.C.Name != "Array" && t.C.Name != "Enumerator" || len(t.Args) != 1 {
 			return false
 		}
 		v, ok := t.Args[0].(TVar)
