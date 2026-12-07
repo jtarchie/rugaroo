@@ -693,7 +693,7 @@ module Fiddle
     raise unless RUBY_PLATFORM.include?("linux") && (m = e.message.match(%r{\A(/.+?): (?:invalid ELF header|file too short)}))
 
     # A Linux libfoo.so can be a linker script naming the real library.
-    File.foreach(m[1].to_s) do |line|
+    File.readlines(m[1].to_s).each do |line|
       if (g = line.match(/\A\s*(?:INPUT|GROUP)\s*\(\s*([^\s,)]+)/))
         first = g[1].to_s
         first = "lib#{first[2..]}.so" if first.start_with?("-l")

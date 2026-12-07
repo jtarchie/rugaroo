@@ -1424,6 +1424,23 @@ module StdlibTests
   end
 
   # FileTest forwards to File's predicates (#44).
+  class FileForeachTest < Minitest::Test
+    def test_foreach_and_readlines_arguments
+      Dir.mktmpdir do |dir|
+        path = File.join(dir, "l.txt")
+        File.write(path, "one two\nthree\n\n\nfour\n")
+        got = [] #: Array[String]
+        assert_nil IO.foreach(path, " ") { |l| got << l }
+        assert_equal ["one ", "two\nthree\n\n\nfour\n"], got
+        assert_equal ["one t", "wo\n"], IO.foreach(path, 5).first(2)
+        assert_equal ["one two\nthree\n\n", "four\n"], IO.readlines(path, "")
+        assert_equal ["one two", "three", "", "", "four"], File.readlines(path, chomp: true)
+        assert_equal ["one", " "], File.open(path) { |f| f.readlines(" ", 3) }.first(2)
+        assert_raises(ArgumentError) { IO.foreach(path, 0) { |_l| nil } }
+      end
+    end
+  end
+
   class FileTestTest < Minitest::Test
     def test_predicates
       Dir.mktmpdir do |dir|

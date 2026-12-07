@@ -272,22 +272,44 @@ class File < Object
   #: (String, untyped) -> Integer
   def self.binwrite(path, data) = write(path, data)
 
-  #: (String, ?chomp: bool) -> Array[String]
-  def self.readlines(path, chomp: false)
-    lines = File.open(path) { |f| f.readlines }
-    chomp ? lines.map(&:chomp) : lines
+  # a block is taken and ignored, as MRI's
+  #: (String, ?untyped, ?untyped, ?chomp: bool, ?mode: String) ?{ (String) -> untyped } -> Array[String]
+  def self.readlines(path, a = $/, b = nil, chomp: false, mode: "r")
+    f = File.new(path, mode)
+    begin
+      f.readlines(a, b, chomp: chomp)
+    ensure
+      f.close
+    end
   end
 
-  #: (String) { (String) -> void } -> void
-  def self.foreach(path)
-    f = File.new(path)
+  #: (?untyped, ?untyped, ?chomp: bool) -> Array[String]
+  def readlines(a = $/, b = nil, chomp: false)
+    out = [] #: Array[String]
+    while (line = __gets_any(a, b, chomp, "readlines"))
+      out << line
+    end
+    out
+  end
+
+  # foreach(path, sep = $/, limit = nil, chomp: false, mode: "r"), as File#gets reads (sep a String or nil, limit an
+  # Integer; a lone Integer is the limit); a limit of 0 is MRI's ArgumentError
+  #: (String, ?untyped, ?untyped, ?chomp: bool, ?mode: String) { (String) -> untyped } -> nil
+  def self.foreach(path, a = $/, b = nil, chomp: false, mode: "r")
+    f = File.new(path, mode)
     begin
-      while (line = f.gets)
+      while (line = f.__gets_any(a, b, chomp))
         yield line
       end
     ensure
       f.close
     end
+    nil
+  end
+
+  #: (String, ?untyped, ?untyped, ?chomp: bool, ?mode: String) -> Enumerator[String]
+  def self.__foreach_enum(path, a = $/, b = nil, chomp: false, mode: "r")
+    Enumerator.new { |y| foreach(path, a, b, chomp: chomp, mode: mode) { |line| y << line } }
   end
 
   #: (String) -> bool
@@ -841,6 +863,50 @@ class File < Object
       return rbGetsFrom(self.r, &v, -1, &self.lineno)
     }
     return rbGetsFrom(self.r, nil, -1, &self.lineno)
+  }
+
+  # foreach's line: sep/limit as gets takes them, given untyped; chomp drops the separator
+  #: (untyped, untyped, bool, ?String) -> String?
+  def __gets_any(a, b, chomp, name = "foreach") = %x{
+    sep, limit := Ref(String("\\n")), -1
+    if n, ok := rbUnbox(a).(Integer); ok && b == nil {
+      limit = int(n)
+    } else {
+      switch x := rbUnbox(a).(type) {
+      case nil:
+        sep = nil
+      case String:
+        sep = &x
+      default:
+        panic(NewTypeError(Ref(String("no implicit conversion of " + rbClassName(a) + " into String"))))
+      }
+      switch x := rbUnbox(b).(type) {
+      case nil:
+      case Integer:
+        limit = int(x)
+      default:
+        panic(NewTypeError(Ref(String("no implicit conversion of " + rbClassName(b) + " into Integer"))))
+      }
+    }
+    if limit == 0 {
+      panic(NewArgumentError(Ref(String("invalid limit: 0 for " + string(name)))))
+    }
+    line := rbGetsFrom(self.r, sep, limit, &self.lineno)
+    if line == nil || !bool(chomp) || sep == nil {
+      return line
+    }
+    t := string(*line)
+    switch {
+    case *sep == "\\n":
+      if strings.HasSuffix(t, "\\n") {
+        t = strings.TrimSuffix(strings.TrimSuffix(t, "\\n"), "\\r")
+      }
+    case *sep == "":
+      t = strings.TrimRight(t, "\\n")
+    default:
+      t = strings.TrimSuffix(t, string(*sep))
+    }
+    return Ref(String(t))
   }
 
   #: (String?, Integer) -> String?

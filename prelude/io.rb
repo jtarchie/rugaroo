@@ -214,13 +214,16 @@ class IO < Object
   #: (String, untyped) -> Integer
   def self.binwrite(path, data) = File.write(path, data)
 
-  #: (String, ?chomp: bool) -> Array[String]
-  def self.readlines(path, chomp: false) = File.readlines(path, chomp: chomp)
+  #: (String, ?untyped, ?untyped, ?chomp: bool, ?mode: String) ?{ (String) -> untyped } -> Array[String]
+  def self.readlines(path, a = $/, b = nil, chomp: false, mode: "r") = File.readlines(path, a, b, chomp: chomp, mode: mode)
 
-  #: (String) { (String) -> void } -> void
-  def self.foreach(path)
-    File.foreach(path) { |line| yield line }
+  #: (String, ?untyped, ?untyped, ?chomp: bool, ?mode: String) { (String) -> untyped } -> nil
+  def self.foreach(path, a = $/, b = nil, chomp: false, mode: "r")
+    File.foreach(path, a, b, chomp: chomp, mode: mode) { |line| yield line }
   end
+
+  #: (String, ?untyped, ?untyped, ?chomp: bool, ?mode: String) -> Enumerator[String]
+  def self.__foreach_enum(path, a = $/, b = nil, chomp: false, mode: "r") = File.__foreach_enum(path, a, b, chomp: chomp, mode: mode)
 
   # [rows, columns] of the terminal self is (TIOCGWINSZ); Errno::ENOTTY when it is none.
   #: () -> [Integer, Integer]
