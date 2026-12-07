@@ -1331,6 +1331,10 @@ func (f *fctx) genIterLoop(n *parser.CallNode, e *entry, recv expr) {
 		}
 	}
 	blk, ok := n.Block.(*parser.BlockNode)
+	if ba, isArg := n.Block.(*parser.BlockArgumentNode); isArg && !f.isBlockParam(ba.Expression) {
+		// `2.times(&pr)` for a Proc value that is not the method's own &block: `{ |x| pr.call(x) }`, as genClosure does
+		blk, ok = f.blockArgBlock(ba, len(yields)), true
+	}
 	if !ok {
 		f.forwardIter(n, call, yields)
 		return

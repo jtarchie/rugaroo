@@ -6284,6 +6284,17 @@ module ControlTests
 
   # Proc literals with keyword or &block parameters, held in a local that is only called (decision 456)
   class ProcParamsTest < Minitest::Test
+    #: (^(Integer) -> void) -> Integer
+    def run_times(pr) = 3.times(&pr)
+
+    def test_proc_value_into_iterator
+      seen = []
+      assert_equal 3, run_times(proc { |i| seen << i })
+      add = proc { |i| seen << (i * 10) }
+      2.times(&add)
+      assert_equal [0, 1, 2, 0, 10], seen
+    end
+
     def test_keywords
       scale = ->(x, by: 2) { x * by }
       assert_equal [2, 15], [scale.call(1), scale.(3, by: 5)]
