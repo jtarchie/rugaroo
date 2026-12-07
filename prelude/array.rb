@@ -490,11 +490,11 @@ class Array < Object
     self
   end
 
-  # Find-minimum mode: the first element for which the block is true.
-  #: () { (E) -> bool } -> E?
+  # Find-minimum (the first element the block is true for) or find-any (one it answers 0 for), as MRI's ary_bsearch.
+  #: () { (E) -> untyped } -> E?
   def bsearch = %x{
-    i := sort.Search(len(self.s), func(i int) bool { return bool(blk(self.s[i])) })
-    if i == len(self.s) {
+    i := rbArrayBsearch(len(self.s), func(i int) any { return blk(self.s[i]) })
+    if i < 0 {
       return nil
     }
     x := self.s[i] // a copy: the slot's later writes must not show through (decision 397)
@@ -1434,10 +1434,10 @@ class Array < Object
   #: (*Integer) -> Array[E]
   def fetch_values(*idx) = idx.map { |i| fetch(i) }
 
-  #: () { (E) -> bool } -> Integer?
+  #: () { (E) -> untyped } -> Integer?
   def bsearch_index = %x{
-    i := sort.Search(len(self.s), func(i int) bool { return bool(blk(self.s[i])) })
-    if i == len(self.s) {
+    i := rbArrayBsearch(len(self.s), func(i int) any { return blk(self.s[i]) })
+    if i < 0 {
       return rbOpt[Integer]{}
     }
     return rbSome(Integer(i))

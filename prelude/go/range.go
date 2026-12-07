@@ -335,8 +335,9 @@ func rbRangeOverlap[E comparable](a, b *Range[E]) bool {
 	return before(a, b) && before(b, a)
 }
 
-// rbRangeBsearch is MRI's range_bsearch in find-minimum mode: Integers directly (probing outward from an open end), Floats over their bits as ordered int64s.
-func rbRangeBsearch[E comparable](r *Range[E], ok func(E) bool) *E {
+// rbRangeBsearch is MRI's range_bsearch, find-minimum (true/false block values) or find-any (numbers): Integers
+// directly (probing outward from an open end), Floats over their bits as ordered int64s.
+func rbRangeBsearch[E comparable](r *Range[E], judge func(E) (smaller, hit, sat bool)) *E {
 	_, bf := any(r.b).(Float)
 	_, ef := any(r.e).(Float)
 	if bf && !r.beginless || ef && !r.endless {
@@ -347,7 +348,7 @@ func rbRangeBsearch[E comparable](r *Range[E], ok func(E) bool) *E {
 		if !r.endless {
 			hi = rbNumFloat(any(r.e))
 		}
-		return rbBsearchBits(rbFloatBits(lo), rbFloatBits(hi), r.excl, func(i int64) E { return any(Float(rbBitsFloat(i))).(E) }, ok)
+		return rbBsearchBits(rbFloatBits(lo), rbFloatBits(hi), r.excl, func(i int64) E { return any(Float(rbBitsFloat(i))).(E) }, judge)
 	}
 	lo, isInt := any(r.b).(Integer)
 	if !isInt {
@@ -365,11 +366,17 @@ func rbRangeBsearch[E comparable](r *Range[E], ok func(E) bool) *E {
 			if hi < math.MinInt+step || step > math.MaxInt/2 {
 				rbIntOverflow(hi, "-", step)
 			}
-			if lo = hi - step; !ok(any(lo).(E)) {
+			lo = hi - step
+			v := any(lo).(E)
+			smaller, hit, _ := judge(v)
+			if hit {
+				return &v
+			}
+			if !smaller {
 				break
 			}
 		}
-		return rbBsearchInt(lo, hi, ok)
+		return rbBsearchInt(lo, hi, judge)
 	}
 	if r.endless {
 		var hi Integer
@@ -377,8 +384,14 @@ func rbRangeBsearch[E comparable](r *Range[E], ok func(E) bool) *E {
 			if lo > math.MaxInt-step {
 				rbIntOverflow(lo, "+", step)
 			}
-			if hi = lo + step; ok(any(hi).(E)) {
-				return rbBsearchInt(lo, hi, ok)
+			hi = lo + step
+			v := any(hi).(E)
+			smaller, hit, _ := judge(v)
+			if hit {
+				return &v
+			}
+			if smaller {
+				return rbBsearchInt(lo, hi, judge)
 			}
 			if step > math.MaxInt/2 {
 				rbIntOverflow(lo, "+", step)
@@ -392,15 +405,22 @@ func rbRangeBsearch[E comparable](r *Range[E], ok func(E) bool) *E {
 		}
 		hi--
 	}
-	return rbBsearchInt(lo, hi, ok)
+	return rbBsearchInt(lo, hi, judge)
 }
 
-func rbBsearchInt[E comparable](lo, hi Integer, ok func(E) bool) *E {
+func rbBsearchInt[E comparable](lo, hi Integer, judge func(E) (smaller, hit, sat bool)) *E {
 	var found *E
 	for lo <= hi {
 		mid := lo + Integer(uint64(hi-lo)/2) // hi-lo wraps past MaxInt; as unsigned it is exact
-		if v := any(mid).(E); ok(v) {
+		v := any(mid).(E)
+		smaller, hit, sat := judge(v)
+		if hit {
+			return &v
+		}
+		if sat {
 			found = &v
+		}
+		if smaller {
 			if mid == lo { // mid-1 would wrap
 				break
 			}
@@ -431,8 +451,50 @@ func rbBitsFloat(i int64) float64 {
 	return math.Float64frombits(uint64(i))
 }
 
+// rbBsearchJudge is MRI's BSEARCH_CHECK on a block's value: true marks a candidate and searches lower (find-minimum),
+// false or nil searches higher, a number is find-any: 0 is the answer, negative searches lower, positive higher.
+func rbBsearchJudge(v any) (smaller, hit, sat bool) {
+	switch x := rbUnbox(v).(type) {
+	case nil:
+		return false, false, false
+	case Boolean:
+		return bool(x), false, bool(x)
+	case bool:
+		return x, false, x
+	case Integer:
+		return x < 0, x == 0, false
+	case Float:
+		return x < 0, x == 0, false
+	case *Rational:
+		return x.v.Sign() < 0, x.v.Sign() == 0, false
+	}
+	// ponytail: a Bignum block value raises here; give it a sign test when the promote lane needs it
+	panic(NewTypeError(Ref(String("wrong argument type " + rbClassName(v) + " (must be numeric, true, false or nil)"))))
+}
+
+// rbArrayBsearch is MRI's ary_bsearch_index over n slots: the index found, or -1.
+func rbArrayBsearch(n int, at func(int) any) int {
+	low, high, found := 0, n, -1
+	for low < high {
+		mid := low + (high-low)/2
+		smaller, hit, sat := rbBsearchJudge(at(mid))
+		if hit {
+			return mid
+		}
+		if sat {
+			found = mid
+		}
+		if smaller {
+			high = mid
+		} else {
+			low = mid + 1
+		}
+	}
+	return found
+}
+
 // rbBsearchBits is MRI's BSEARCH macro over int64 keys.
-func rbBsearchBits[E comparable](low, high int64, excl bool, conv func(int64) E, ok func(E) bool) *E {
+func rbBsearchBits[E comparable](low, high int64, excl bool, conv func(int64) E, judge func(E) (smaller, hit, sat bool)) *E {
 	if excl {
 		high--
 	}
@@ -448,18 +510,28 @@ func rbBsearchBits[E comparable](low, high int64, excl bool, conv func(int64) E,
 		default:
 			mid = (low + high) / 2
 		}
-		if v := conv(mid); ok(v) {
+		v := conv(mid)
+		smaller, hit, sat := judge(v)
+		switch {
+		case hit:
+			return &v
+		case sat:
 			found, high = &v, mid
-		} else {
+		case smaller:
+			high = mid
+		default:
 			low = mid + 1
 		}
 	}
 	if low == orgHigh {
 		v := conv(low)
-		if !ok(v) {
+		smaller, hit, sat := judge(v)
+		if hit || sat {
+			return &v
+		}
+		if !smaller {
 			return nil
 		}
-		found = &v
 	}
 	return found
 }

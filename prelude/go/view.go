@@ -727,31 +727,9 @@ func rbViewSortBy(s rbView, b *rbBlockArg) []any {
 	return out
 }
 
-// rbViewBsearch is the index bsearch finds: find-minimum for a true/false/nil block, find-any for a numeric one; -1 when none.
+// rbViewBsearch is the index bsearch finds (rbArrayBsearch over the view); -1 when none.
 func rbViewBsearch(s rbView, b *rbBlockArg) int {
-	lo, hi, found := 0, int(s._Len()), -1
-	for lo < hi {
-		mid := lo + (hi-lo)/2
-		switch r := rbUnbox(rbViewYield(b, s._At(Integer(mid)))).(type) {
-		case Integer, Float:
-			c := rbCmp[any](r, Integer(0))
-			if c == 0 {
-				return mid
-			}
-			if c < 0 {
-				hi = mid
-			} else {
-				lo = mid + 1
-			}
-		default:
-			if rbTruthy(r) {
-				found, hi = mid, mid
-			} else {
-				lo = mid + 1
-			}
-		}
-	}
-	return found
+	return rbArrayBsearch(int(s._Len()), func(i int) any { return rbViewYield(b, s._At(Integer(i))) })
 }
 
 // rbViewIndexWhere is the first (or, fromEnd, last) index whose block result is truthy, or -1.

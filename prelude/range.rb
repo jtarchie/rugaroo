@@ -498,7 +498,8 @@ class Range < Object
   #: (Range[E]) -> bool
   def overlap?(other) = %x{ Boolean(rbRangeOverlap(self, other)) }
 
-  # Integer ranges only: the smallest value the block is true for (find-minimum mode).
-  #: () { (E) -> bool } -> E?
-  def bsearch = %x{ return rbRangeBsearch(self, func(x E) bool { return bool(blk(x)) }) }
+  # The smallest value the block is true for (find-minimum), or one it answers 0 for (find-any: a number whose sign
+  # says which way to look).
+  #: () { (E) -> untyped } -> E?
+  def bsearch = %x{ return rbRangeBsearch(self, func(x E) (bool, bool, bool) { return rbBsearchJudge(blk(x)) }) }
 end

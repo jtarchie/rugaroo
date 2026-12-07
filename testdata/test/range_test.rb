@@ -24,6 +24,15 @@ module RangeTests
       assert_equal [false, true, false], [(1.0..2.0).cover?(1.0...2.5), ("a".."z").cover?("b".."d"), (1..5).cover?(3...3)]
     end
 
+    # bsearch's find-any mode: a number from the block says which way to look, 0 is the answer
+    def test_bsearch_find_any
+      a = [0, 4, 7, 10, 12]
+      assert_equal [4, 7, 4, 2, nil], [a.bsearch { |x| x >= 4 }, a.bsearch { |x| 1 - x / 4 }, a.bsearch { |x| 4 <=> x }, a.bsearch_index { |x| 7 <=> x }, a.bsearch { |x| x > 100 }]
+      assert_equal [4, 3.5, 1000, -3, nil, 2.5], [(0..4).bsearch { |x| 1 - x / 4 }, (0.0..10.0).bsearch { |x| 3.5 <=> x }, (0..).bsearch { |x| 1000 <=> x }, (-10..10).bsearch { |x| -3 <=> x }, (0..4).bsearch { |x| 2.5 <=> x }, (0.0..4.0).bsearch { |x| Rational(5, 2) <=> x }]
+      e = assert_raises(TypeError) { [1, 2].bsearch { |_x| "x" } }
+      assert_equal "wrong argument type String (must be numeric, true, false or nil)", e.message
+    end
+
     def test_string_include_endless_raises
       r = ("a"..) #: Range[String]
       cls = begin
