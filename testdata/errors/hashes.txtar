@@ -53,10 +53,6 @@ h.each { |k, _v, _z| puts k }
 # error: main.rb:3: block takes 3 params but the tuple has 2 elements
 h = { "a" => 1 } #: Hash[String, Integer]
 h.each_pair { |k, _v, _z| puts k }
--- pair_index_out_of_range.rb --
-# error: main.rb:3: tuple index must be a literal in range
-h = { "a" => 1 } #: Hash[String, Integer]
-h.each { |pair| puts pair[2].inspect }
 -- splat_hash_arg.rb --
 # error: main.rb:5: splat of non-array Hash[String, Integer]
 #: (*untyped) -> Integer

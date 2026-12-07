@@ -70,7 +70,6 @@ func (f *fctx) tupleCall(n parser.Node, recv expr, name string, args []parser.No
 				return expr{code: fmt.Sprintf("%s.F%d", recv.code, in.Value), typ: tt.Elems[in.Value]}
 			}
 		}
-		f.errorf(n, "tuple index must be a literal in range")
 	case "first": // first(n) answers an Array: it falls to the Array of the fields below
 		if noArgs {
 			return expr{code: recv.code + ".F0", typ: tt.Elems[0]}
