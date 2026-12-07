@@ -111,6 +111,7 @@ type rewriter struct {
 	edits []edit
 	err   error
 	hooks map[*parser.CallNode]bool // before/after calls hooks already rewrote
+	flat  map[*parser.CallNode]bool // it_behaves_like calls inlined into their describe, not a nested one (flatShared)
 	hookN int
 }
 
@@ -144,6 +145,7 @@ func (rw *rewriter) visit(n parser.Node) {
 		rw.chainHooks(st.Body, "before", "all")
 		rw.chainHooks(st.Body, "after", "each")
 		rw.mocks(st.Body)
+		rw.flatShared(st.Body)
 	}
 	call, ok := n.(*parser.CallNode)
 	if ok && rw.inlineMock(call) {
@@ -421,12 +423,19 @@ var dirRef = regexp.MustCompile(`\b__dir__\b`)
 // methodRef is a read of mspec's @method/@object in a shared spec (it_behaves_like's second and third arguments); group 2 is what follows, so an assignment is left alone.
 var methodRef = regexp.MustCompile(`@(method|object)\b(\s*=[^=~>]|)`)
 
+// blockObjectRef is a shared spec's `, &@object` argument (IO.readlines' specs pass foreach's block that way).
+var blockObjectRef = regexp.MustCompile(`,\s*&@object\b`)
+
 func (rw *rewriter) inline(call *parser.CallNode, args []parser.Node) {
 	spec, ok := rw.prog.shared[literal(args[0])]
 	if !ok {
 		return // left for rugaroo to reject, which drops the statement
 	}
-	body := methodRef.ReplaceAllStringFunc(spec.body, func(m string) string {
+	body := spec.body
+	if len(args) <= 2 { // no object given: mspec's @object is nil, and `&nil` passes no block
+		body = blockObjectRef.ReplaceAllString(body, "")
+	}
+	body = methodRef.ReplaceAllStringFunc(body, func(m string) string {
 		sub := methodRef.FindStringSubmatch(m)
 		switch {
 		case sub[2] != "": // assigned: the spec's own
@@ -461,7 +470,39 @@ func (rw *rewriter) inline(call *parser.CallNode, args []parser.Node) {
 		return
 	}
 	s, e := span(call.Location)
+	if rw.flat[call] {
+		rw.edits = append(rw.edits, edit{s, e, "\n" + body + "\n"})
+		return
+	}
 	rw.edits = append(rw.edits, edit{s, e, "describe " + strconv.Quote(literal(args[0])) + " do\n" + body + "\nend"})
+}
+
+// flatShared marks a describe's one it_behaves_like for inlining in place when the describe has examples of its own
+// and no hooks: mspec copies the shared group's hooks into the describe, so its before sets up those examples too
+// (core/io/new_spec's `IO.send(@method, @fd)` after `it_behaves_like :io_new`). A describe with hooks of its own, or
+// several shared groups, keeps each in a nested describe, whose hooks cannot clash with another's.
+func (rw *rewriter) flatShared(stmts []parser.Node) {
+	var shared *parser.CallNode
+	n, its := 0, 0
+	for _, st := range stmts {
+		c, ok := st.(*parser.CallNode)
+		if !ok || c.Receiver != nil {
+			continue
+		}
+		switch c.Name {
+		case "it_behaves_like", "it_should_behave_like":
+			shared, n = c, n+1
+		case "it", "specify":
+			its++
+		}
+	}
+	if n != 1 || its == 0 || len(rw.hookCalls(stmts, "before"))+len(rw.hookCalls(stmts, "after")) > 0 {
+		return
+	}
+	if rw.flat == nil {
+		rw.flat = map[*parser.CallNode]bool{}
+	}
+	rw.flat[shared] = true
 }
 
 func cmpErr(old, err error) error {

@@ -1458,8 +1458,18 @@ module StdlibTests
         assert_equal ["one two", "three", "", "", "four"], File.readlines(path, chomp: true)
         assert_equal ["one", " "], File.open(path) { |f| f.readlines(" ", 3) }.first(2)
         assert_raises(ArgumentError) { IO.foreach(path, 0) { |_l| nil } }
+        assert_equal ["one ", "two\nthree\n\n\nfour\n"], IO.readlines(path, ForeachSep.new)
+        assert_equal ["one", " "], IO.readlines(path, " ", ForeachLimit.new).first(2)
       end
     end
+  end
+
+  class ForeachSep
+    def to_str = " "
+  end
+
+  class ForeachLimit
+    def to_int = 3
   end
 
   # ARGF.class.new(*files): its own argv, read across files as MRI's argf.c does

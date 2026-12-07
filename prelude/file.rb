@@ -878,14 +878,22 @@ class File < Object
       case String:
         sep = &x
       default:
-        panic(NewTypeError(Ref(String("no implicit conversion of " + rbClassName(a) + " into String"))))
+        c, ok := rbImplicitConv[String](x)
+        if !ok {
+          panic(rbConvError(x, "String"))
+        }
+        sep = &c
       }
       switch x := rbUnbox(b).(type) {
       case nil:
       case Integer:
         limit = int(x)
       default:
-        panic(NewTypeError(Ref(String("no implicit conversion of " + rbClassName(b) + " into Integer"))))
+        c, ok := rbImplicitConv[Integer](x)
+        if !ok {
+          panic(rbConvError(x, "Integer"))
+        }
+        limit = int(c)
       }
     }
     if limit == 0 {
