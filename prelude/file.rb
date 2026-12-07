@@ -896,12 +896,12 @@ class File < Object
       return line
     }
     t := string(*line)
-    switch {
-    case *sep == "\\n":
+    switch *sep {
+    case "\\n":
       if strings.HasSuffix(t, "\\n") {
         t = strings.TrimSuffix(strings.TrimSuffix(t, "\\n"), "\\r")
       }
-    case *sep == "":
+    case "":
       t = strings.TrimRight(t, "\\n")
     default:
       t = strings.TrimSuffix(t, string(*sep))
