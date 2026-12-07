@@ -184,3 +184,35 @@ func (c *Compiler) dynIterCall(f *fctx, e *entry, recv expr, env map[string]Type
 	}
 	f.emit("return last_")
 }
+
+// sendBlockOK reports whether a user program's computed send of one of names with a block can run (decision NNN):
+// on each class the receiver may be, a name's method takes no block (MRI ignores it) or gets a Dyn wrapper that
+// takes it. It marks the names as block-sent, so the wrappers exist; a name it refuses is the answer's second value.
+func (c *Compiler) sendBlockOK(names []string, on []*Class) (bad string, ok bool) {
+	if c.dynBlockNames == nil {
+		c.dynBlockNames = map[string]bool{}
+	}
+	for _, name := range names {
+		classes := on
+		if classes == nil {
+			classes = c.classList
+		}
+		for _, cls := range classes {
+			if cls.IsModule && on == nil || cls.universal {
+				continue
+			}
+			e := cls.lookup(name)
+			if e == nil || e.M.Block == nil {
+				continue
+			}
+			was := c.dynBlockNames[name]
+			c.dynBlockNames[name] = true
+			if e.M.generic() || !c.dynBlockable(name, e.M) {
+				c.dynBlockNames[name] = was
+				return name, false
+			}
+		}
+		c.dynBlockNames[name] = true
+	}
+	return "", true
+}

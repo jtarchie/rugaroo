@@ -193,6 +193,7 @@ type dynState struct {
 	dynGo         map[string]string       // Go name → the Ruby name its dispatchers serve
 	dynWrapped    map[*Class][]dynWrapped // wrappers emitted, per class, for _Call
 	sendOn        map[string][]*Class     // per Go suffix, the struct classes a computed send/respond_to? on a receiver of known class may hold (decision 316)
+	ampDefs       map[string]bool         // user defs that forward a named &block to a callee using its value (decision NNN)
 	dynBlockNames map[string]bool         // names a gem calls with a block on an untyped receiver: their block-taking methods get Dyn wrappers (decision 243)
 	dynBlockAll   bool                    // a gem sends a block to a computed name: every block-taking method gets a block wrapper (decision 243)
 	dynEvery      bool                    // emit every noted dispatcher and forwarder up front: computed send is reachable, or a lazy pass came up short

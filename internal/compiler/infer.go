@@ -301,11 +301,11 @@ func (c *Compiler) resolvePending(m *Method, prm *Param, pp pendingParam) {
 // yieldValueUsed reports whether a yield in m's body is not a statement of its own (`out << yield`): the block's value
 // is then used, so it returns untyped rather than void (decision 183). With tailUsed (gem code), so is a yield whose
 // value the method returns (`@lock.synchronize { yield }` last, decision 226).
-func yieldValueUsed(body parser.Node, tailUsed bool) bool {
+func yieldValueUsed(body parser.Node, tailUsed bool, ampDefs map[string]bool) bool {
 	used := false
 	valueBlocks := map[parser.Node]bool{} // blocks whose callee takes their value: `Array.new(n) { |i| yield i }` (matrix's build, decision 414)
 	anyNode(body, func(x parser.Node) bool {
-		if c, ok := x.(*parser.CallNode); ok && c.Block != nil && blockValueTaken[c.Name] {
+		if c, ok := x.(*parser.CallNode); ok && c.Block != nil && (blockValueTaken[c.Name] || ampDefs[c.Name]) {
 			valueBlocks[c.Block] = true
 		}
 		return false
@@ -370,6 +370,52 @@ var blockValueTaken = map[string]bool{"map": true, "collect": true, "flat_map": 
 	"fill": true, "sub": true, "gsub": true, "bsearch": true, "bsearch_index": true, "index": true, "rindex": true, "find_all": true,
 	"each_with_object": false, "minmax_by": true, "chunk_while": true, "slice_when": true, "sort!": true, "sort_by!": true, "uniq!": true, "tally_by": true,
 	"filter!": true, "transform_values": true, "transform_keys": true, "merge": true, "merge!": true, "update": true, "match": true}
+
+// ampBlockDefs is the names of the user program's defs that keep their block as a named `&param` and hand it
+// to a callee that uses its value (forwardsBlockToValue), so a yield in a block passed to one is a used value (decision NNN).
+func (c *Compiler) ampBlockDefs() map[string]bool {
+	if c.ampDefs == nil {
+		c.ampDefs = map[string]bool{}
+		for _, f := range c.userFiles {
+			if c.gemFile(f) {
+				continue
+			}
+			anyNode(f.Root, func(x parser.Node) bool {
+				if d, ok := x.(*parser.DefNode); ok && d.Parameters != nil && d.Body != nil {
+					if b := amperParam(d.Parameters); b != nil && b.Name != nil && forwardsBlockToValue(d.Body, *b.Name) {
+						c.ampDefs[d.Name] = true
+					}
+				}
+				return false
+			})
+		}
+	}
+	return c.ampDefs
+}
+
+// forwardsBlockToValue reports whether body passes its block parameter blk (`&blk`) to a call that uses the block's
+// value: a core method of blockValueTaken, or a send/__send__/public_send, whose callee may be one (decision NNN). A def
+// that only hands its block to `each` keeps a caller's `{ yield }` block a statement, so that caller stays a Go iterator.
+func forwardsBlockToValue(body parser.Node, blk string) bool {
+	return anyNode(body, func(x parser.Node) bool {
+		cn, ok := x.(*parser.CallNode)
+		if !ok {
+			return false
+		}
+		ba, ok := cn.Block.(*parser.BlockArgumentNode)
+		if !ok {
+			return false
+		}
+		if r, ok := ba.Expression.(*parser.LocalVariableReadNode); !ok || r.Name != blk {
+			return false
+		}
+		switch cn.Name {
+		case "send", "__send__", "public_send":
+			return true
+		}
+		return blockValueTaken[cn.Name]
+	})
+}
 
 // callValueUsed reports a call named name (with a block, if withBlock) somewhere in the program's own files whose value is used
 // (not a statement of its own; a def's or block's last statement counts as used): only then is a def's tail yield or
