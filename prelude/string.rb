@@ -196,6 +196,25 @@ class String < Object
   #: () -> String
   def rstrip = %x{ rbNewStr(self, String(strings.TrimRight(string(self), " \\t\\n\\v\\f\\r\\x00"))) }
 
+  # Ruby 4.0's character selectors: a char is stripped when every selector (tr-style sets) holds it.
+  #: (String) -> String
+  def __strip_1(a) = %x{ rbNewStr(self, String(rbStripSel(string(self), true, true, string(a)))) }
+
+  #: (String, String) -> String
+  def __strip_2(a, b) = %x{ rbNewStr(self, String(rbStripSel(string(self), true, true, string(a), string(b)))) }
+
+  #: (String) -> String
+  def __lstrip_1(a) = %x{ rbNewStr(self, String(rbStripSel(string(self), true, false, string(a)))) }
+
+  #: (String, String) -> String
+  def __lstrip_2(a, b) = %x{ rbNewStr(self, String(rbStripSel(string(self), true, false, string(a), string(b)))) }
+
+  #: (String) -> String
+  def __rstrip_1(a) = %x{ rbNewStr(self, String(rbStripSel(string(self), false, true, string(a)))) }
+
+  #: (String, String) -> String
+  def __rstrip_2(a, b) = %x{ rbNewStr(self, String(rbStripSel(string(self), false, true, string(a), string(b)))) }
+
   # chomp's default is $/: "\n" also takes "\r\n" and "\r", nil leaves the String as it is
   #: () -> String
   def chomp

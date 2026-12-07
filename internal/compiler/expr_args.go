@@ -337,12 +337,24 @@ func (f *fctx) splatArgs(m *Method, args []parser.Node, skip bool, npos int) (st
 	case TAny: // MRI's splat: an Array spreads, nil is nothing, anything else is one argument (bindata's `*args` of a Symbol)
 		code, elem = "&Array[any]{s: rbSplatObj("+a.code+")}", TAny{}
 	case TClass:
-		if t.C.RubyName != "Array" || len(t.Args) != 1 {
+		if t.C.RubyName == "Array" && len(t.Args) == 1 {
+			elem = t.Args[0]
+			break
+		}
+		if t.C.RubyName == "Hash" { // its pairs are tuples, which no positional parameter's conversion takes
 			f.errorf(sp, "splat of %s into a non-rest parameter: only an Array is supported", a.typ)
 		}
-		elem = t.Args[0]
+		if f.resolve(t, "to_a") != nil { // `f(*range)`: what its to_a answers
+			if v := f.genMethodCall(sp, a, "to_a", nil, nil); isArrayOf(v.typ) {
+				if _, tup := v.typ.(TClass).Args[0].(TTuple); !tup {
+					code, elem = v.code, v.typ.(TClass).Args[0]
+					break
+				}
+			}
+		}
+		code, elem = "&Array[any]{s: rbSplatObj("+f.coerce(sp, a, TAny{})+")}", TAny{} // `f(*true)`: one argument
 	default:
-		f.errorf(sp, "splat of %s into a non-rest parameter: only an Array is supported", a.typ)
+		code, elem = "&Array[any]{s: rbSplatObj("+f.coerce(sp, a, TAny{})+")}", TAny{}
 	}
 	at, tmp := len(args)-1, f.newTmp()
 	f.emit("%s := %s", tmp, code)
@@ -1320,4 +1332,10 @@ func (f *fctx) overloadOwner(m *Method, recvT Type) *Class {
 // would make `__id__` (BasicObject's) a twin of any `id`, and nested calls of a user's `id` regenerate per level.
 func isTwinName(method, prefix string) bool {
 	return len(method) > len(prefix) && strings.HasPrefix(method, prefix) && method[len(prefix)] != '_'
+}
+
+// isArrayOf is a one-argument Array type.
+func isArrayOf(t Type) bool {
+	c, ok := t.(TClass)
+	return ok && c.C != nil && c.C.RubyName == "Array" && len(c.Args) == 1
 }

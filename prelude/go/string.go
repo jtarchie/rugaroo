@@ -448,6 +448,29 @@ func rbCharSet(spec string) func(rune) bool {
 	return func(r rune) bool { return set[r] != negate }
 }
 
+// rbStripSel trims from the left and/or right the characters every selector set holds (String#strip("a-c", "^b")).
+func rbStripSel(s string, left, right bool, sels ...string) string {
+	sets := make([]func(rune) bool, len(sels))
+	for i, sel := range sels {
+		sets[i] = rbCharSet(sel)
+	}
+	in := func(r rune) bool {
+		for _, set := range sets {
+			if !set(r) {
+				return false
+			}
+		}
+		return true
+	}
+	if left {
+		s = strings.TrimLeftFunc(s, in)
+	}
+	if right {
+		s = strings.TrimRightFunc(s, in)
+	}
+	return s
+}
+
 // rbSqueeze collapses runs of one repeated character that in accepts.
 func rbSqueeze(s string, in func(rune) bool) string {
 	var b strings.Builder

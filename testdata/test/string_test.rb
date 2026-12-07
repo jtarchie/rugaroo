@@ -823,6 +823,17 @@ continued"
       assert_equal "x", "x".lstrip
     end
 
+    # Ruby 4.0's strip selectors: tr-style sets, a char goes when every set holds it.
+    def test_strip_selectors
+      assert_equal "o", "llo".strip("lo", "l")
+      assert_equal "ell", "ello".strip("aeiou", "^e")
+      assert_equal "he", "hello".strip("l-o")
+      assert_equal "hixx", "xxhixx".lstrip("x")
+      assert_equal "xxhi", "xxhixx".rstrip("x")
+      assert_equal "hell yeah", "hell yeah".strip("")
+      assert_raises(ArgumentError) { "hello".strip("h-e") }
+    end
+
     # chomp removes exactly one trailing \n, \r\n or \r.
     def test_chomp_removes_exactly_one_trailing
       assert_equal "a", "a\n".chomp

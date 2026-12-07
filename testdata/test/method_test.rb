@@ -776,4 +776,17 @@ module MethodTests
       assert_equal [[1, 2], 3], um.bind_call(PostParams.new, 1, 2, 3)
     end
   end
+
+  class SplatScalarTest < Minitest::Test
+    def method_splat_two(a, b = 5) = [a, b]
+
+    def test_splat_of_a_non_array
+      flag = true
+      assert_equal [1, true], method_splat_two(1, *flag)
+      r = 1..2
+      assert_equal [1, 2], method_splat_two(*r)
+      sym = :s
+      assert_equal [:s, 5], method_splat_two(*sym)
+    end
+  end
 end
