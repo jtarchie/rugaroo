@@ -7728,4 +7728,24 @@ module ObjectTests
       assert_equal [:in_block], o.in_block
     end
   end
+
+  class WeakKeyMapTest < Minitest::Test
+    def test_weak_key_map
+      m = ObjectSpace::WeakKeyMap.new
+      key1, key2 = %w[a a].map(&:upcase)
+      m[key1] = true
+      assert m.getkey(key2).equal?(key1)
+      assert_nil m[1]
+      refute m.key?(:a)
+      e = assert_raises(ArgumentError) { m[1] = 2 }
+      assert_equal "WeakKeyMap keys must be garbage collectable", e.message
+      k = [1.0]
+      m[k] = "x"
+      assert_nil m[[1]]
+      assert_equal "x", m.delete(k)
+      assert_equal 5, m.delete(Object.new) { 5 }
+      assert_match(/\A#<ObjectSpace::WeakKeyMap:0x\h+ size=1>\z/, m.inspect)
+      assert m.clear.equal?(m)
+    end
+  end
 end

@@ -20,6 +20,7 @@ var preludeLibs = map[string]string{
 	"json":                     "prelude/json.rb",
 	"__errno_process":          "prelude/errno_process.rb",
 	"__enumerator_product":     "prelude/enumerator_product.rb", // no require: the program names Enumerator::Product or calls Enumerator.product (decision 578)
+	"__weakkeymap":             "prelude/weakkeymap.rb",         // no require: the program names ObjectSpace::WeakKeyMap (decision 578)
 	"__reflection":             "prelude/reflection.rb",         // no require: a private_methods/protected_methods call (requireScan.visit, decision 416)
 	"__bignum":                 "prelude/bignum.rb",             // no require: --int-overflow=promote (decision 372) // no require of its own: named by Errno::ESRCH/EPERM (requireScan.visit)
 	"stringio":                 "prelude/stringio.rb",
@@ -313,8 +314,8 @@ func (sc *requireScan) visit(f *File, n parser.Node) {
 	if call, ok := n.(*parser.CallNode); ok && unlinksPath(call) {
 		sc.lib("__errno_process") // unlink(2) of a directory is EPERM on macOS (decision 339)
 	}
-	if mentionsEnumProduct(n) {
-		sc.lib("__enumerator_product") // decision 578
+	if lib := mentionedCoreLib(n); lib != "" {
+		sc.lib(lib) // decision 578
 	}
 	if call, ok := n.(*parser.CallNode); ok && (call.Name == "private_methods" || call.Name == "protected_methods") {
 		sc.lib("__reflection") // decision 416
@@ -333,16 +334,23 @@ func (sc *requireScan) visit(f *File, n parser.Node) {
 	}
 }
 
-// mentionsEnumProduct is `Enumerator::Product` or `Enumerator.product`, which load Enumerator::Product.
-func mentionsEnumProduct(n parser.Node) bool {
+// mentionedCoreLib is the on-mention core library n names (decision 578): `Enumerator::Product`, `Enumerator.product`,
+// `ObjectSpace::WeakKeyMap`; "" for anything else.
+func mentionedCoreLib(n parser.Node) string {
 	switch n := n.(type) {
 	case *parser.ConstantPathNode:
-		return n.Name != nil && *n.Name == "Product" && constName(n.Parent) == "Enumerator"
+		if n.Name != nil {
+			return onMentionLibs[constName(n.Parent)+"::"+*n.Name]
+		}
 	case *parser.CallNode:
-		return n.Name == "product" && constName(n.Receiver) == "Enumerator"
+		if n.Name == "product" && constName(n.Receiver) == "Enumerator" {
+			return "__enumerator_product"
+		}
 	}
-	return false
+	return ""
 }
+
+var onMentionLibs = map[string]string{"Enumerator::Product": "__enumerator_product", "ObjectSpace::WeakKeyMap": "__weakkeymap"}
 
 // require handles one require/require_relative call: a lib name is recorded; a file is read, parsed and walked.
 func (sc *requireScan) require(f *File, call *parser.CallNode, top bool) {
