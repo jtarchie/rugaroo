@@ -1265,7 +1265,8 @@ func (f *fctx) classMakerHint(n parser.Node, recv expr, name string) {
 func (f *fctx) genMethodName(n *parser.CallNode) expr {
 	sym := f.cls("Symbol")
 	if f.m == nil {
-		return expr{code: f.coerce(n, expr{code: "nil", typ: TNil{}}, TOpt{Elem: sym}), typ: TOpt{Elem: sym}}
+		t := TOpt{Elem: sym}
+		return expr{code: "(" + f.c.goType(t) + ")(nil)", typ: t} // typed: `Opt(nil)` could not infer its parameter
 	}
 	name := f.m.Name
 	if n.Name == "__method__" && f.m.aliasOf != "" {
