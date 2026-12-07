@@ -1319,6 +1319,19 @@ func (g *typeGraph) send(m *Method, n *parser.CallNode, recv Type, args []Type) 
 			return tgUnknown
 		}
 	case TTuple: // a pair answers Array's methods on the Array of its fields
+		// the element-returning forms answer the element itself, as tupleCall does (decision 22)
+		if ca := callArgs(n); n.Block == nil && len(r.Elems) > 0 {
+			switch {
+			case n.Name == "[]" && len(ca) == 1:
+				if in, ok := ca[0].(*parser.IntegerNode); ok && in.Value >= 0 && int(in.Value) < len(r.Elems) {
+					return r.Elems[in.Value]
+				}
+			case n.Name == "first" && len(ca) == 0:
+				return r.Elems[0]
+			case n.Name == "last" && len(ca) == 0:
+				return r.Elems[len(r.Elems)-1]
+			}
+		}
 		return g.callOn(m, n, TClass{C: g.c.classes["Array"], Args: []Type{tgKnown(g.partJoinAll(r.Elems))}}, args)
 	case TOpt, TVar, TVoid:
 	}

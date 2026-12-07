@@ -1284,3 +1284,18 @@ module InferTests
     end
   end
 end
+
+module InferTests
+  class TuplePut
+    def put(v) = (a = [1.0]; a[0] = v; a)
+  end
+
+  class TupleElemArgTest < Minitest::Test
+    def test_tuple_element_receiver_types_the_parameter
+      assert_equal [3.0], TuplePut.new.put(3.0)
+      assert_equal ["s"], [TuplePut.new, 1][0].put("s")
+      assert_equal ["f"], [TuplePut.new, 1].first.put("f")
+      assert_equal ["l"], [1, TuplePut.new].last.put("l")
+    end
+  end
+end
