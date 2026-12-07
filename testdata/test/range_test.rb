@@ -152,3 +152,20 @@ module RangeTests
     end
   end
 end
+
+module RangeTests
+  # a literal nil end is no end (`1..nil` is `1..`); Comparable#clamp takes a Range, either end open
+  class RangeNilEndClampTest < Minitest::Test
+    def test_nil_ends
+      assert_equal [[2, 3], "hel", "ello"], [[1, 2, 3][1..nil], "hello"[nil..2], "hello".byteslice(1..nil)]
+    end
+
+    def test_clamp_range
+      assert_equal [5, 5, 5, 3, 1, 1, "c", 2.0], [5.clamp(nil..nil), 5.clamp(1..nil), 5.clamp(nil...nil), 5.clamp(1..3), 0.clamp(1..3), 2.clamp(..1), "b".clamp("c".."d"), 1.5.clamp(2.0..)]
+      e = assert_raises(ArgumentError) { 5.clamp(1...3) }
+      assert_equal "cannot clamp with an exclusive range", e.message
+      e = assert_raises(ArgumentError) { 5.clamp(3..1) }
+      assert_equal "min argument must be less than or equal to max argument", e.message
+    end
+  end
+end

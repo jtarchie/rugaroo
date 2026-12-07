@@ -110,6 +110,13 @@ func (c *Compiler) collectValueClass(ctx context.Context, f *File, n *parser.Con
 	c.collectValueClassAs(ctx, f, n, call, kind, scope, false)
 }
 
+// structNameArg refuses Struct.new's leading String, MRI's class name under Struct, where Data takes a String member.
+func (c *Compiler) structNameArg(f *File, a parser.Node, kind valueKind, first bool) {
+	if s, str := a.(*parser.StringNode); str && kind == valueStruct && first {
+		c.errorf(f, a, "Struct.new with a class name (Struct::%s) is not supported; assign the class to a constant", s.Unescaped.Value)
+	}
+}
+
 // collectValueClassAs is collectValueClass; hidden: no constant names the class (a bare `Struct.new(:a)`, a `< Struct.new(:a)` super).
 func (c *Compiler) collectValueClassAs(ctx context.Context, f *File, n *parser.ConstantWriteNode, call *parser.CallNode, kind valueKind, scope []*Class, hidden bool) {
 	members := make([]string, 0, len(callArgs(call)))
@@ -132,6 +139,7 @@ func (c *Compiler) collectValueClassAs(ctx context.Context, f *File, n *parser.C
 				}
 			}
 		}
+		c.structNameArg(f, a, kind, len(syms) == 0)
 		m, ok := c.memberSymbol(f, a, scope)
 		if !ok {
 			c.errorf(f, a, "%s members must be symbols", kind)
@@ -353,8 +361,11 @@ func valueClassSource(kind valueKind, full string, members []string, types []rbs
 		pub("deconstruct", "  #: () -> Array[untyped]\n  def deconstruct = __to_a\n")
 		pub("size", fmt.Sprintf("  #: () -> Integer\n  def size = %d\n", len(members)))
 		pub("length", fmt.Sprintf("  #: () -> Integer\n  def length = %d\n", len(members)))
-		pub("each", "  #: () { (untyped) -> void } -> void\n  def each\n    __to_a.each { |__x| yield __x }\n  end\n")
-		pub("each_pair", "  #: () { (Symbol, untyped) -> void } -> void\n  def each_pair\n    __to_h.each { |__k, __x| yield __k, __x }\n  end\n")
+		// each and each_pair answer self, and blockless an Enumerator (decision 12's __name_enum)
+		pub("each", "  #: () { (untyped) -> void } -> self\n  def each\n    __to_a.each { |__x| yield __x }\n    self\n  end\n")
+		fmt.Fprintf(&b, "  #: () -> Enumerator[untyped]\n  def __each_enum = __to_a.each\n")
+		pub("each_pair", "  #: () { (Symbol, untyped) -> void } -> self\n  def each_pair\n    __to_h.each { |__k, __x| yield __k, __x }\n    self\n  end\n")
+		fmt.Fprintf(&b, "  #: () -> Enumerator[[Symbol, untyped]]\n  def __each_pair_enum = __to_h.each\n")
 		// [] and []= take a member's index, Symbol or String, with MRI's errors
 		gets, sets := make([]string, 0, len(members)+1), make([]string, 0, len(members)+1)
 		for _, m := range members {
@@ -519,6 +530,8 @@ func (c *Compiler) memberSymbol(f *File, n parser.Node, scope []*Class) (string,
 	switch n := n.(type) {
 	case *parser.SymbolNode:
 		return n.Unescaped.Value, true
+	case *parser.StringNode: // MRI takes a String member as its Symbol (Data.define("title"))
+		return n.Unescaped.Value, true
 	case *parser.ConstantReadNode, *parser.ConstantPathNode:
 		var lit rbs.Literal
 		var ok bool
@@ -527,6 +540,13 @@ func (c *Compiler) memberSymbol(f *File, n parser.Node, scope []*Class) (string,
 		}
 		return lit.Value, ok && lit.Kind == rbs.LitSymbol
 	case *parser.CallNode:
+		if (n.Name == "to_sym" || n.Name == "to_s") && n.Arguments == nil && n.Block == nil && n.Receiver != nil { // `:each.to_sym`, `"a".to_sym`
+			switch n.Receiver.(type) {
+			case *parser.SymbolNode, *parser.StringNode:
+				return c.memberSymbol(f, n.Receiver, scope)
+			}
+			return "", false
+		}
 		if n.Name != "[]" || n.Block != nil || n.Arguments == nil || len(n.Arguments.Arguments) != 1 {
 			return "", false
 		}

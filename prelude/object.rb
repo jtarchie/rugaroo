@@ -326,4 +326,25 @@ module Comparable
 
     self
   end
+
+  # clamp(range), MRI's cmp_clamp: a beginless or endless range bounds one side; an exclusive end cannot clamp.
+  #: (Range[self]) -> self
+  def __clamp_1(r)
+    lo_less = r.__beginless?
+    hi_less = r.__endless?
+    raise ArgumentError, "cannot clamp with an exclusive range" if r.exclude_end? && !hi_less
+
+    lo = r.begin
+    hi = r.end
+    raise ArgumentError, "min argument must be less than or equal to max argument" if !lo_less && !hi_less && (lo <=> hi) > 0
+
+    unless lo_less
+      c = self <=> lo
+      return self if c.zero?
+      return lo if c.negative?
+    end
+    return hi if !hi_less && (self <=> hi) > 0
+
+    self
+  end
 end

@@ -1010,6 +1010,9 @@ func (c *Compiler) dynWideClassOverloads(f *fctx, e *entry, recv expr, req, maxA
 		}
 		env := composeEnv(x.Env, nil)
 		cls.containerEnv(env)
+		if !cls.IsModule {
+			env["Self"] = TClass{C: cls} // a module twin's Range[self] (Comparable's __clamp_1)
+		}
 		t, ok := subst(tw.Params[0].Type, env).(TClass)
 		if !ok || typeEq(t, subst(m.Params[0].Type, env)) {
 			continue

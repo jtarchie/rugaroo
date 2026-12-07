@@ -181,6 +181,20 @@ class BigDecimal < Object
     self
   end
 
+  # clamp(range), over any number as clamp(lo, hi): an open end bounds nothing.
+  # @dynamic
+  #: (Range[untyped]) -> untyped
+  def __clamp_1(r)
+    lo_less = r.__beginless?
+    hi_less = r.__endless?
+    raise ArgumentError, "cannot clamp with an exclusive range" if r.exclude_end? && !hi_less
+    return clamp(r.begin, r.end) unless lo_less || hi_less
+    return r.begin if !lo_less && __order(r.begin) < 0
+    return r.end if !hi_less && __order(r.end) > 0
+
+    self
+  end
+
   #: (untyped) -> Integer
   def __order(other) = %x{ return rbBDOrder(self, other) }
 

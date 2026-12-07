@@ -7604,3 +7604,24 @@ ObjectTests::CevZ.class_eval { @z = 7 }
 ObjectTests::CevDefs.class_eval do
   def cev_x = 1
 end
+
+module ObjectTests
+  ObjMovie = Data.define("title", :year)
+  ObjEachMember = Struct.new(:each.to_sym, "b")
+
+  # String members (and `:x.to_sym`) name members as Symbols do; Struct#each/each_pair answer self, or an Enumerator blockless
+  class ValueMembersEachTest < Minitest::Test
+    def test_string_members
+      assert_equal [[:title, :year], [:each, :b]], [ObjMovie.members, ObjEachMember.members]
+      s = ObjEachMember.new(42, 1)
+      assert_equal [42, 42, 1], [s.each, s.send(:each), s.b]
+    end
+
+    def test_each_value_and_enum
+      c = AoPoint.new(1, 2)
+      seen = [] #: Array[untyped]
+      r = c.each { |v| seen << v }
+      assert_equal [true, [1, 2], 2, [[:x, 1], [:y, 2]], true], [r.equal?(c), seen, c.each.size, c.each_pair.to_a, c.each_pair { |_k, _v| nil }.equal?(c)]
+    end
+  end
+end

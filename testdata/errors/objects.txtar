@@ -362,7 +362,7 @@ end
 Foo.class_eval { def x = X }
 p Foo.new.x
 -- struct_string_member.rb --
-# error: main.rb:2: struct members must be symbols
+# error: main.rb:2: Struct.new with a class name (Struct::x) is not supported
 Point = Struct.new("x") #: [Integer]
 -- struct_member_bad_type.rb --
 # error: main.rb:3: rbs: unexpected end of type

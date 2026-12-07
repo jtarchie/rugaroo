@@ -359,12 +359,12 @@ func (f *fctx) genRescueModifier(n *parser.RescueModifierNode, expected Type) ex
 
 // genRange builds a Range literal directly: generic classes have no class methods.
 func (f *fctx) genRange(n *parser.RangeNode, expected Type) expr {
-	if n.Left == nil && n.Right == nil {
-		f.errorf(n, "a range needs a begin or an end")
-	}
 	var want Type
 	if et, ok := expected.(TClass); ok && et.C.RubyName == "Range" && len(et.Args) == 1 {
 		want = et.Args[0]
+	}
+	if n = nilEndsOff(n); n.Left == nil && n.Right == nil && want == nil {
+		want = TAny{} // `nil..nil` holds no value: a Range of anything where nothing asks for a Range[T]
 	}
 	var parts []parser.Node
 	for _, p := range []parser.Node{n.Left, n.Right} {
@@ -411,6 +411,23 @@ func (f *fctx) genRange(n *parser.RangeNode, expected Type) expr {
 		code += ", excl: true"
 	}
 	return expr{code: code + "})", typ: t}
+}
+
+// nilEndsOff: a literal nil end is no end, as MRI's `1..nil` is `1..` and `nil..nil` beginless and endless.
+func nilEndsOff(n *parser.RangeNode) *parser.RangeNode {
+	_, l := n.Left.(*parser.NilNode)
+	_, r := n.Right.(*parser.NilNode)
+	if !l && !r {
+		return n
+	}
+	c := *n
+	if l {
+		c.Left = nil
+	}
+	if r {
+		c.Right = nil
+	}
+	return &c
 }
 
 // nilableRangeEnd: in gem code, `a...b` whose b may be nil is endless when it is, as MRI's Range.new(a, nil) (prism's

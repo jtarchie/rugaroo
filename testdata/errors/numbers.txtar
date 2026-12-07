@@ -23,7 +23,7 @@ puts 1.abs(2)
 # rbs_inline: enabled
 puts 1.+(1, 2)
 -- clamp_arity.rb --
-# error: main.rb:3: Comparable#clamp: wrong number of arguments (given 1, expected 2)
+# error: main.rb:3: Integer where Range[Integer] is expected
 # rbs_inline: enabled
 puts 1.clamp(2)
 -- between_arity.rb --
