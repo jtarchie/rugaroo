@@ -127,6 +127,13 @@ module EnumerableTests
       assert_equal [2, "#<Enumerator: {a: 1, b: 2}:reject!>", [1, 2], 2], [h.select.size, h.reject!.inspect, h.transform_values.to_a, h.transform_keys!.size]
       assert_equal [[3, 1, 2], {a: 1, b: 2}], [a, h]
     end
+
+    # the stand-ins answer as Enumerator (decision 576)
+    def test_blockless_forms_are_enumerators
+      x = [1].keep_if #: untyped
+      assert_equal [true, true, true, true], [[1].select.is_a?(Enumerator), [1].map.instance_of?(Enumerator), [1].keep_if.is_a?(Enumerable), x.instance_of?(Enumerator)]
+      assert_equal ["Enumerator", "Enumerator", "Enumerator"], [[1].select.class.to_s, {a: 1}.select.class.to_s, x.class.to_s]
+    end
   end
 
   class MoreFormsTest < Minitest::Test

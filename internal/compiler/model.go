@@ -68,6 +68,7 @@ type Class struct {
 	describe          bool              // a describe block's class: in MRI a block, so a class statement in it is not nested in it
 	specTests         int               // its it/specify count, for MRI's test_0001_ names
 	hidden            bool              // `# @hidden` on a prelude module MRI lacks: left out of ancestors (decision 139)
+	shownAs           string            // `# @shown_as Enumerator` on a prelude stand-in class: its values answer class, is_a? and instance_of? as that class (decision 576)
 	ivarBits          bool              // its objects record which ivars were assigned (decision 153)
 	template          *Class            // an instance's generic class (decision 308)
 	instArgs          []Type            // an instance's type arguments

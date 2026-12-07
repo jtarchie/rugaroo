@@ -366,8 +366,20 @@ func (c *Compiler) emitClassID(cls *Class) bool {
 			c.classID(c.classes["TrueClass"]), c.classID(c.classes["FalseClass"]))
 		return false
 	}
-	c.w("func (self %s) _ClassID() int { return %d }\n\n", recv, c.classID(cls))
+	c.w("func (self %s) _ClassID() int { return %d }\n\n", recv, c.classID(c.shownClass(cls)))
 	return strings.HasPrefix(recv, "*")
+}
+
+// shownClass is the class cls's values answer as (`# @shown_as`, decision 576): Enumerator::Pending's values are
+// Enumerators to class, is_a? and instance_of?, while calls still resolve on cls, which defines only what it can do.
+func (c *Compiler) shownClass(cls *Class) *Class {
+	if cls.shownAs == "" {
+		return cls
+	}
+	if k := c.classes[cls.shownAs]; k != nil {
+		return k
+	}
+	return cls
 }
 
 // classID is cls's index in the class list: its ID in the generated tables.

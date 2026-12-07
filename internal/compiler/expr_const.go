@@ -350,7 +350,7 @@ func (f *fctx) genClassOf(n parser.Node, recv expr) (expr, bool) {
 	case TStrBuf:
 		panic(strBufUnhandled("genClassOf"))
 	case TClass:
-		cls = t.C
+		cls = f.c.shownClass(t.C) // a stand-in's shown class (decision 576)
 		if cls.Name == "Bignum" { // MRI's class of every integer (decision 372)
 			cls = f.c.classes["Integer"]
 		}

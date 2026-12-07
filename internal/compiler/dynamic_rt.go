@@ -25,10 +25,11 @@ func (c *Compiler) emitClassOf() {
 	}
 	c.w("func rbClassOf(a any) ClassI {\n")
 	c.emitClassOfByID()
+	c.emitShownClassOf()
 	c.w("\tswitch v := a.(type) {\n\tcase nil:\n\t\treturn %s\n", nilClass)
 	for _, cls := range c.classList {
 		switch {
-		case cls.universal || cls.IsModule || cls.meta == nil:
+		case cls.universal || cls.IsModule || cls.meta == nil || cls.shownAs != "":
 		case cls.RubyName == "Boolean":
 			c.w("\tcase Boolean:\n\t\treturn rbBoolClass(v)\n")
 		case cls.GoType != "" && len(cls.TypeParams) > 0:
@@ -49,6 +50,21 @@ func (c *Compiler) emitClassOf() {
 	}
 	// ponytail: generic struct classes fall to NoMethodError; give them an _Any interface to switch on
 	c.w("\tpanic(rbNoMethod(\"class\", a, false))\n}\n\n")
+}
+
+// emitShownClassOf answers the class a `# @shown_as` stand-in's values show (decision 576) by their _ClassID, which is
+// that class's: every instantiation of a generic stand-in (Enumerator::Pending[Integer]) has it, where a type switch
+// would name only one.
+func (c *Compiler) emitShownClassOf() {
+	seen := map[*Class]bool{}
+	for _, cls := range c.classList {
+		k := c.shownClass(cls)
+		if k == cls || k.meta == nil || seen[k] {
+			continue
+		}
+		seen[k] = true
+		c.w("\tif v, ok := a.(interface{ _ClassID() int }); ok && v._ClassID() == %d {\n\t\treturn %s\n\t}\n", c.classID(k), classVar(k))
+	}
 }
 
 // emitClassOfByID sends an object of a struct class straight to its root's case by class ID, as the dispatchers'

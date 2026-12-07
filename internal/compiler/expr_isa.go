@@ -102,6 +102,9 @@ func (f *fctx) isA(n parser.Node, recv expr, cls *Class) string {
 	if c, ok := f.numericIsA(recv, cls); ok {
 		return c
 	}
+	if tc, ok := t.(TClass); ok && tc.C.shownAs != "" { // a stand-in answers as its shown class (decision 576)
+		t = TClass{C: f.c.shownClass(tc.C)}
+	}
 	if cls.IsModule {
 		if c, ok := f.runtimeModuleIsA(recv, cls); ok {
 			return c

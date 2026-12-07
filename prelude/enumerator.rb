@@ -122,6 +122,7 @@ class Enumerator < Object
 
   # Blockless map/select/reject: their with_index maps or filters, as MRI's does.
   # @rbs generic E
+  # @shown_as Enumerator
   # @go_type struct { items *Array[E]; ext rbExt[E]; shown string }
   class Map < Object
     #: [X] (Array[X]) -> Map[X]
@@ -192,6 +193,7 @@ class Enumerator < Object
 
   # Blockless filter_map: its with_index keeps the block's truthy results, as MRI's does (decision 496).
   # @rbs generic E
+  # @shown_as Enumerator
   # @go_type struct { items *Array[E] }
   class FilterMap < Object
     #: [X] (Array[X]) -> FilterMap[X]
@@ -237,6 +239,7 @@ class Enumerator < Object
   # MRI's Enumerator replays the call with a block given later; this one answers size, to_a and inspect only, so such a
   # block fails to compile instead of running without the call's effect.
   # @rbs generic E
+  # @shown_as Enumerator
   # @go_type struct { recv any; name string; items func() *Array[E]; sized bool }
   class Pending < Object
     #: [X] (untyped, String, Array[X], bool) -> Pending[X]
@@ -264,6 +267,7 @@ class Enumerator < Object
   end
 
   # @rbs generic E
+  # @shown_as Enumerator
   # @go_type struct { items *Array[E]; negate bool; name string; ext rbExt[E]; shown string }
   class Select < Object
     #: [X] (Array[X], bool, String) -> Select[X]

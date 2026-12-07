@@ -195,6 +195,20 @@ func (c *Compiler) declareHidden(f *File, name string, line int, isModule bool) 
 	return c.declare(f, name, line, isModule, false)
 }
 
+// preludeClassAnns are the annotations only the prelude may give a class: `# @hidden` (decision 139) and
+// `# @shown_as K` (decision 576).
+func preludeClassAnns(f *File, cls *Class, ann map[string][]string) {
+	if !f.isPrelude() {
+		return
+	}
+	if _, ok := ann["hidden"]; ok {
+		cls.hidden = true
+	}
+	if v := ann["shown_as"]; len(v) > 0 {
+		cls.shownAs = v[0]
+	}
+}
+
 func (c *Compiler) declare(f *File, name string, line int, isModule, named bool) *Class {
 	cls := c.classes[name]
 	if cls == nil {
@@ -249,9 +263,7 @@ func (c *Compiler) declare(f *File, name string, line int, isModule, named bool)
 		}
 		cls.valueAnn = true
 	}
-	if _, ok := ann["hidden"]; ok && f.isPrelude() {
-		cls.hidden = true
-	}
+	preludeClassAnns(f, cls, ann)
 	if g := ann["go_type"]; len(g) > 0 {
 		if isModule {
 			c.errorAt(srcPos{f, line}, "@go_type on a module")

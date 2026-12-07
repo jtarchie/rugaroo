@@ -278,6 +278,8 @@ func (f *File) annotations(ln int) map[string][]string {
 			out["dynamic"] = nil
 		case t == "@hidden":
 			out["hidden"] = nil
+		case strings.HasPrefix(t, "@shown_as "):
+			out["shown_as"] = []string{strings.TrimSpace(t[len("@shown_as "):])}
 		case t == "@value", strings.HasPrefix(t, "@value "), strings.HasPrefix(t, "@value:"):
 			out["value"] = []string{strings.TrimSpace(t[len("@value"):])}
 		case t == "@binary", t == "@binary self", t == "@binary block":
