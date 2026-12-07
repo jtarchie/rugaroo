@@ -42,6 +42,8 @@ type typeGraph struct {
 	bodies         map[string]*Method // a class body inside a top-level body, as a method of the class's metaclass
 	callWhy        map[*parser.CallNode]string
 	symBlocks      map[*parser.BlockArgumentNode]*parser.BlockNode // blockOf's block for each `&:name`
+	implicitParams map[parser.Node]*parser.ParametersNode          // blockParams' list for each `_1` or `it` block
+	lastMatchIn    map[*Method]bool                                // matchSet: whether a method's frame reads $~
 	inInit         map[string]bool                                 // class+ivar: initialize assigns it
 	resolved       bool
 	writers        map[string][]*Method
@@ -833,6 +835,8 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 			return g.flowRead(m, n)
 		}
 		return g.localRead(m, n)
+	case *parser.ItLocalVariableReadNode: // the block's `it` parameter (blockParams)
+		return g.read(g.localSlot(m, "it"))
 	case *parser.InstanceVariableWriteNode:
 		v := g.eval(m, n.Value)
 		if m.Owner != nil {
@@ -916,11 +920,7 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 		br.done()
 		return g.joinAll([]Type{l, r})
 	case *parser.LambdaNode:
-		var params *parser.ParametersNode
-		if bp, ok := n.Parameters.(*parser.BlockParametersNode); ok {
-			params = bp.Parameters
-		}
-		return g.lambda(m, n, params, n.Body)
+		return g.lambda(m, n, g.blockParams(n.Parameters), n.Body)
 	case *exprNode: // a node the compiler already typed in a rewrite
 		if n.e.typ != nil {
 			return n.e.typ
@@ -1060,15 +1060,7 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 			return g.eval(m, n.Node)
 		}
 		defer g.flowScope()()
-		cls := n.scope[len(n.scope)-1]
-		key := m.Name + " in " + cls.Name
-		bm := g.bodies[key]
-		if bm == nil {
-			bm = &Method{Name: key, Kind: kindDef, Node: m.Node, Scope: n.scope, Owner: cls.meta}
-			bm.File = n.file
-			g.bodies[key] = bm
-		}
-		return g.eval(bm, n.Node)
+		return g.eval(g.bodyOf(m, n.scope, n.file), n.Node)
 	case *constInit: // a constant's value, read back by name
 		v := g.eval(m, n.k.Value)
 		g.flow("k:"+n.k.RubyName, v)
@@ -1218,11 +1210,7 @@ func (g *typeGraph) call0(m *Method, n *parser.CallNode) Type {
 	}
 	if b, ok := n.Block.(*parser.BlockNode); ok && n.Receiver == nil && (n.Name == "lambda" || n.Name == "proc") && len(callArgs(n)) == 0 {
 		g.blockSeen[b] = true
-		var params *parser.ParametersNode
-		if bp, ok := b.Parameters.(*parser.BlockParametersNode); ok {
-			params = bp.Parameters
-		}
-		return g.lambda(m, n, params, b.Body)
+		return g.lambda(m, n, g.blockParams(b.Parameters), b.Body)
 	}
 	if ft, ok := g.procOfBlockArg(m, n); ok {
 		return ft
@@ -1258,7 +1246,27 @@ func (g *typeGraph) call0(m *Method, n *parser.CallNode) Type {
 		}
 		g.c.callRecv[n] = seen
 	}
-	return g.send(m, n, recv, args)
+	return g.matchSet(m, n, g.send(m, n, recv, args))
+}
+
+// matchSet is t, or matchSetType's answer when m's frame reads $~: code generation compiles its `=~` as a match that sets it.
+func (g *typeGraph) matchSet(m *Method, n *parser.CallNode, t Type) Type {
+	mt := g.c.matchSetType(n)
+	if mt == nil || m.Node == nil || m.Node.Body == nil {
+		return t
+	}
+	keeps, ok := g.lastMatchIn[m]
+	if !ok {
+		if g.lastMatchIn == nil {
+			g.lastMatchIn = map[*Method]bool{}
+		}
+		keeps = readsLastMatch(m.Node.Body)
+		g.lastMatchIn[m] = keeps
+	}
+	if keeps {
+		return mt
+	}
+	return t
 }
 
 // universalRet is universalType for a call without a block: what code generation answers whatever the value holds.
@@ -1573,10 +1581,10 @@ func splitYield(ps []Type, n int, env map[string]Type) []Type {
 func (g *typeGraph) block(m *Method, b *parser.BlockNode, sig *BlockSig, env map[string]Type) Type {
 	g.blockSeen[b] = true
 	defer g.flowBlock(m, b.Location.StartOffset)()
-	if bp, ok := b.Parameters.(*parser.BlockParametersNode); ok && bp.Parameters != nil {
-		defer g.shadow(bp.Parameters.Requireds)()
-		ps := splitYield(sig.Params, len(bp.Parameters.Requireds), env)
-		for i, r := range bp.Parameters.Requireds {
+	if bp := g.blockParams(b.Parameters); bp != nil {
+		defer g.shadow(bp.Requireds)()
+		ps := splitYield(sig.Params, len(bp.Requireds), env)
+		for i, r := range bp.Requireds {
 			if rp, ok := r.(*parser.RequiredParameterNode); ok && i < len(ps) {
 				t := subst(ps[i], env)
 				if mentionsVar(t) {
@@ -1651,9 +1659,9 @@ func (g *typeGraph) invoke(m, callee *Method, args []Type, n *parser.CallNode) T
 	if b, ok := n.Block.(*parser.BlockNode); ok {
 		g.blockSeen[b] = true
 		unshadow := func() {}
-		if bp, ok := b.Parameters.(*parser.BlockParametersNode); ok && bp.Parameters != nil {
-			unshadow = g.shadow(bp.Parameters.Requireds)
-			for i, r := range bp.Parameters.Requireds {
+		if bp := g.blockParams(b.Parameters); bp != nil {
+			unshadow = g.shadow(bp.Requireds)
+			for i, r := range bp.Requireds {
 				if rp, ok := r.(*parser.RequiredParameterNode); ok {
 					if t := g.read(yieldSlot(callee, i)); t != nil {
 						g.flow(g.localSlot(m, rp.Name), t)
@@ -2352,6 +2360,50 @@ func (g *typeGraph) flowKeywords(m, callee *Method, n *parser.CallNode) {
 	}
 }
 
+// bodyOf is the method standing for a class body's statements run from m: self is the class, names resolve from scope.
+func (g *typeGraph) bodyOf(m *Method, scope []*Class, file *File) *Method {
+	cls := scope[len(scope)-1]
+	key := m.Name + " in " + cls.Name
+	bm := g.bodies[key]
+	if bm == nil {
+		bm = &Method{Name: key, Kind: kindDef, Node: m.Node, Scope: scope, Owner: cls.meta}
+		bm.File = file
+		g.bodies[key] = bm
+	}
+	return bm
+}
+
+// blockParams is a block's or lambda's parameter list, nil for none. A block of `_1`, `_2` or `it` has the list it
+// stands for (`|_1, _2|`, `|it|`), as code generation binds it (blockParamNames).
+func (g *typeGraph) blockParams(p parser.Node) *parser.ParametersNode {
+	var names []string
+	switch p := p.(type) {
+	case *parser.BlockParametersNode:
+		return p.Parameters
+	case *parser.NumberedParametersNode:
+		for i := 1; i <= int(p.Maximum); i++ {
+			names = append(names, "_"+strconv.Itoa(i))
+		}
+	case *parser.ItParametersNode:
+		names = []string{"it"}
+	default:
+		return nil
+	}
+	if ps := g.implicitParams[p]; ps != nil {
+		return ps
+	}
+	loc := p.GetLocation()
+	ps := &parser.ParametersNode{Location: loc}
+	for _, name := range names {
+		ps.Requireds = append(ps.Requireds, &parser.RequiredParameterNode{Location: loc, Name: name})
+	}
+	if g.implicitParams == nil {
+		g.implicitParams = map[parser.Node]*parser.ParametersNode{}
+	}
+	g.implicitParams[p] = ps
+	return ps
+}
+
 // lookupClass resolves a constant by the method's lexical scope, as Ruby does; a non-class constant is nil here.
 func (g *typeGraph) lookupClass(m *Method, n parser.Node) (k *Class) {
 	defer func() {
@@ -2415,6 +2467,9 @@ func positional(n *parser.CallNode, args []Type) []Type {
 
 // intrinsic is what the codegen answers for a name with no method entry (raise, is_a?, class, ...); false for any other name.
 func intrinsic(g *typeGraph, n *parser.CallNode, recv Type) (Type, bool) {
+	if tc, ok := recv.(TClass); ok && tc.C.meta != nil && n.Name == "class" {
+		return TClass{C: tc.C.meta}, true
+	}
 	if t := g.universalRet(n); t != nil { // the same whatever the receiver is
 		return t, true
 	}
@@ -2427,10 +2482,6 @@ func intrinsic(g *typeGraph, n *parser.CallNode, recv Type) (Type, bool) {
 		return TOpt{Elem: g.cls("Symbol")}, true
 	case "instance_of?", "eql?", "frozen?", "block_given?", "===": // not `=~`: a class's own answers by its signature (String's is Integer?)
 		return g.cls("Boolean"), true
-	case "class":
-		if tc, ok := recv.(TClass); ok && tc.C.meta != nil {
-			return TClass{C: tc.C.meta}, true
-		}
 	case "freeze", "dup", "clone", "itself", "tap":
 		return recv, true
 	case "to_proc":
@@ -2905,9 +2956,9 @@ func (g *typeGraph) newBlock(m *Method, b *parser.BlockNode, inst *Class, self T
 		g.block(m, b, e.M.Block, map[string]Type{"Self": self})
 		return
 	case e != nil && e.M.Node != nil:
-		if bp, ok := b.Parameters.(*parser.BlockParametersNode); ok && bp.Parameters != nil {
-			defer g.shadow(bp.Parameters.Requireds)()
-			for i, r := range bp.Parameters.Requireds {
+		if bp := g.blockParams(b.Parameters); bp != nil {
+			defer g.shadow(bp.Requireds)()
+			for i, r := range bp.Requireds {
 				if rp, ok := r.(*parser.RequiredParameterNode); ok {
 					if t := g.read(yieldSlot(e.M, i)); t != nil {
 						g.flow(g.localSlot(m, rp.Name), t)
@@ -2923,11 +2974,11 @@ func (g *typeGraph) newBlock(m *Method, b *parser.BlockNode, inst *Class, self T
 func (g *typeGraph) blockUntyped(m *Method, b *parser.BlockNode) {
 	g.blockSeen[b] = true
 	defer g.flowBlock(m, b.Location.StartOffset)()
-	if bp, ok := b.Parameters.(*parser.BlockParametersNode); ok && bp.Parameters != nil {
-		defer g.shadow(bp.Parameters.Requireds)()
+	if bp := g.blockParams(b.Parameters); bp != nil {
+		defer g.shadow(bp.Requireds)()
 	}
-	if bp, ok := b.Parameters.(*parser.BlockParametersNode); ok && bp.Parameters != nil && g.resolved {
-		for _, r := range bp.Parameters.Requireds {
+	if bp := g.blockParams(b.Parameters); bp != nil && g.resolved {
+		for _, r := range bp.Requireds {
 			if rp, ok := r.(*parser.RequiredParameterNode); ok {
 				g.flow(g.localSlot(m, rp.Name), TAny{})
 			}
@@ -3165,17 +3216,7 @@ func holdsFunc(t Type) bool {
 // tupleOf is the compiler's rule for a mixed literal (decision 22): two or three elements, not all of one type, none
 // nil or untyped, are a tuple.
 func tupleOf(n *parser.ArrayNode, ts []Type) (Type, bool) {
-	if len(ts) < 2 || len(ts) > 3 || slices.ContainsFunc(n.Elements, isSplat) {
-		return nil, false
-	}
-	same := true
-	for _, t := range ts {
-		if t == nil || isNil(t) || isAny(t) {
-			return nil, false
-		}
-		same = same && typeEq(t, ts[0])
-	}
-	if same {
+	if slices.ContainsFunc(n.Elements, isSplat) || !tupleTypes(ts) {
 		return nil, false
 	}
 	return TTuple{Elems: slices.Clone(ts)}, true

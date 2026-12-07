@@ -32,6 +32,9 @@ func (f *fctx) genIf(n parser.Node, pred parser.Node, then parser.Node, els pars
 	}
 	elseNarrow := f.elseNarrowing(pred)
 	cond, narrow := f.genCond(pred)
+	if elseNarrow == nil { // `unless (x = e).nil?`: x exists only now that the condition is compiled
+		elseNarrow = f.elseNarrowing(pred)
+	}
 	f.applyNarrow(f.callNarrowing(pred)) // the condition ran before either branch: a local it called a method on is not nil (decision 357)
 	if negate {
 		if inner, ok := strings.CutPrefix(cond, "!"); ok && strings.HasSuffix(inner, ".ok") && !strings.ContainsAny(inner, " &|!") {
@@ -376,6 +379,9 @@ func (f *fctx) elseNarrowing(n parser.Node) []narrowInfo {
 		if lv, ok := r.(*parser.LocalVariableReadNode); ok {
 			return f.narrowLocal(lv.Name) // also one assigned in an earlier branch or loop body, as readLocal finds it
 		}
+		if w := parenWrite(r); w != nil { // `unless (x = e).nil?`: the local the test just wrote (decision 249's, in an else)
+			return f.narrowLocal(w.Name)
+		}
 		if r == nil {
 			return nil
 		}
@@ -608,6 +614,9 @@ func (f *fctx) genCondCall(n *parser.CallNode) (string, []narrowInfo, bool) {
 	if n.Name == "!" && n.Arguments == nil && n.Receiver != nil {
 		nw := f.elseNarrowing(n.Receiver)
 		c, _ := f.genCond(n.Receiver)
+		if nw == nil { // `if !(x = e).nil?`: x exists only now
+			nw = f.elseNarrowing(n.Receiver)
+		}
 		if inner, ok := strings.CutPrefix(c, "!"); ok && strings.HasSuffix(inner, ".ok") && !strings.ContainsAny(inner, " &|!") {
 			return inner, nw, true // `!x.nil?` of an rbOpt: staticcheck's SA4013 rejects `!(!x.ok)` (decision 396)
 		}

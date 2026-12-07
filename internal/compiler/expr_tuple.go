@@ -7,29 +7,34 @@ import (
 	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
+// tupleTypes is decision 22's rule for a literal of these element types with nothing expected: two or three, not all
+// of one type, none nil or untyped, and no class they all are (`[Sub.new, Base.new]` is an Array[Base]). Code
+// generation and the type graph both ask it.
+func tupleTypes(ts []Type) bool {
+	if len(ts) < 2 || len(ts) > 3 {
+		return false
+	}
+	same := true
+	for _, t := range ts {
+		if t == nil || isNil(t) || isAny(t) {
+			return false
+		}
+		same = same && typeEq(t, ts[0])
+	}
+	return !same && isAny(joinOrAny(ts))
+}
+
 // tupleLiteral turns a literal with mixed element types into a tuple.
 func (f *fctx) tupleLiteral(n parser.Node, elems []expr) (expr, bool) {
-	same := true
-	for _, e := range elems {
-		if !typeEq(e.typ, elems[0].typ) {
-			same = false
-		}
-	}
-	if same {
-		return expr{}, false
-	}
-	if len(elems) < 2 || len(elems) > 3 {
-		return expr{}, false
-	}
-	for _, e := range elems {
-		if isNil(e.typ) || isAny(e.typ) {
-			return expr{}, false
-		}
-	}
 	ts := make([]Type, len(elems))
-	codes := make([]string, len(elems))
 	for i, e := range elems {
 		ts[i] = e.typ
+	}
+	if !tupleTypes(ts) {
+		return expr{}, false
+	}
+	codes := make([]string, len(elems))
+	for i, e := range elems {
 		codes[i] = f.coerce(n, e, e.typ)
 	}
 	tt := TTuple{Elems: ts}

@@ -154,7 +154,7 @@ func (f *fctx) genMatchSet(n *parser.CallNode) (expr, bool) {
 		re, subj, bin = n.Receiver, args[0], argE.bin
 	}
 	switch {
-	case n.Name == "=~":
+	case f.c.matchSetType(n) != nil:
 	case n.Name == "index" && isClass(recvT, "String") && isClass(argT, "Regexp"): // String#index(re) sets $~ too
 	case n.Name == "match" && (isClass(recvT, "Regexp") || isClass(argT, "Regexp")):
 	default:
@@ -172,6 +172,15 @@ func (f *fctx) genMatchSet(n *parser.CallNode) (expr, bool) {
 		set = "rbMatchSetBin"
 	}
 	return expr{code: fmt.Sprintf("rbOptFromPtr(%s(&%s, %s))", set, f.lastMatch, m.code), typ: TOpt{Elem: f.cls("Integer")}}, true
+}
+
+// matchSetType is what `a =~ b` answers in a frame that reads $~ (readsLastMatch): the match's index whatever a and b
+// are, since genMatchSet compiles it as a Regexp match. nil for any other call. The type graph asks it too.
+func (c *Compiler) matchSetType(n *parser.CallNode) Type {
+	if n.Name != "=~" || n.Receiver == nil || n.Block != nil || len(callArgs(n)) != 1 {
+		return nil
+	}
+	return TOpt{Elem: TClass{C: c.classes["Integer"]}}
 }
 
 // readsLastMatch reports whether body reads $~, $& or $1..$9, so its frame keeps the last match (decision 171).

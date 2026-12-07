@@ -354,6 +354,9 @@ func (f *fctx) genMethodCall(n parser.Node, recv expr, name string, args []parse
 }
 
 func (f *fctx) genMethodCall0(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
+	if tc, ok := recv.typ.(TClass); ok && name == "===" && len(args) == 1 && block == nil && tc.C.lookup("===") == nil && tc.C.lookup("==") != nil {
+		name = "==" // Object#===: a class without its own case equality compares with == (as `when` does, genWhenTest)
+	}
 	f.strContainerCall(n, recv, name)
 	if isStrBuf(recv.typ) && f.strOn() { // a call that is not written as one (`s += x`, a `when`): a read of the snapshot
 		if strBufDeny[name] || strAppendFamily[name] || strSelfReturns[name] || block != nil || strRecvKept[fmt.Sprintf("%s/%d", name, len(args))] != "" || strRecvKept[name] != "" {

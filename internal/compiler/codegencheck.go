@@ -103,6 +103,25 @@ func (c *Compiler) graphSeen() *tgRecord {
 	return c.infer.seen
 }
 
+// graphFunc spells out the graph's type of a lambda literal for the comparison. The graph's is a handle (where it was
+// written; typegraph.go's lambda): its claim is the parameter types it published under the literal's keys, and it has
+// none on the result, so those are compared and the rest is code generation's.
+func (c *Compiler) graphFunc(gr, cg Type) Type {
+	gf, ok := gr.(TFunc)
+	cf, ok2 := cg.(TFunc)
+	if !ok || !ok2 || gf.Src == "" || len(gf.Params) > 0 {
+		return gr
+	}
+	out := cf
+	out.Params = slices.Clone(cf.Params)
+	for i := range out.Params {
+		if t, ok := c.infer.types[gf.Src.arg(i)]; ok {
+			out.Params[i] = t
+		}
+	}
+	return out
+}
+
 // graphSide: the value's origin, the graph's type for it, and the graph's type for the target (a return, an ivar).
 func (f *fctx) graphSide(tgSeen *tgRecord, n parser.Node, site string) string {
 	ts := func(t Type) string {
@@ -265,6 +284,7 @@ func (f *fctx) noteCallAgree(n *parser.CallNode, e expr) {
 		}
 		return strings.ReplaceAll(strings.ReplaceAll(typeString(t), "??", "?"), "String!", "String")
 	}
+	gr = c.graphFunc(gr, e.typ)
 	kind := agreeKind(e.typ, gr)
 	if kind == "same" || norm(e.typ) == norm(gr) {
 		c.codegen.same++

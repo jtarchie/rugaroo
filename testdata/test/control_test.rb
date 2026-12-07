@@ -6859,3 +6859,45 @@ module ControlTests
     end
   end
 end
+
+module ControlTests
+  class EqqPt
+    attr_reader :x #: Integer
+
+    #: (Integer) -> void
+    def initialize(x) = @x = x
+
+    #: (untyped) -> bool
+    def ==(other) = other.is_a?(EqqPt) && other.x == x
+  end
+
+  class NarrowWriteTest < Minitest::Test
+    #: (Integer) -> Integer?
+    def half(n) = n.even? ? n / 2 : nil
+
+    #: (Integer) -> Integer
+    def bump(n) = n + 1
+
+    # a local written inside a nil test is not nil where the test says so (decisions 249, 579)
+    def test_unless_nil_of_a_write_narrows_the_local
+      got = []
+      [4, 5].each do |n|
+        unless (h = half(n)).nil?
+          got << bump(h)
+        end
+        if !(j = half(n)).nil?
+          got << bump(j)
+        else
+          got << j
+        end
+      end
+      assert_equal [3, 3, nil], got
+    end
+
+    # Object#===: a class without its own case equality compares with == (decision 579)
+    def test_case_equality_without_a_definition_is_equality
+      assert_equal [true, false, true, true, false], [:a === :a, :a === "a", 1 === 1, 1 === 1.0, 1 === "x"]
+      assert_equal [true, true, false], ["s" === "s", EqqPt.new(1) === EqqPt.new(1), EqqPt.new(1) === 3]
+    end
+  end
+end
