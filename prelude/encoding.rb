@@ -758,6 +758,39 @@ class String
   #: () -> Array[String]
   def __scrub_parts = %x{ return rbStrs(rbScrubParts(string(self))) }
 
+  #: (?untyped, ?untyped, ?invalid: Symbol?, ?undef: Symbol?, ?replace: String?, ?xml: Symbol?, ?universal_newline: bool?, ?crlf_newline: bool?, ?cr_newline: bool?, ?fallback: untyped) -> String
+
+  # encode(fallback:): each character the target cannot hold is replaced by `fallback[c]` (a Hash, Proc, Method or any
+  # object with #[]), which must be a String the target can hold, as MRI's transcoder does
+  # `encode(to, fallback: f)`: chosen by keywordOverload, so only programs that pass fallback: compile it
+  #: (?untyped, ?untyped, fallback: untyped, ?invalid: Symbol?, ?undef: Symbol?, ?replace: String?) -> String
+  def __encode_fallback(to = nil, from = nil, fallback:, invalid: nil, undef: nil, replace: nil) = %x{
+    return self.__EncodeFb(to, from, fallback, invalid, undef, replace)
+  }
+
+  # @dynamic
+  #: (untyped, untyped, untyped, Symbol?, Symbol?, String?) -> String
+  def __encode_fb(to, from, fallback, inv, und, rep)
+    src = from.nil? ? self : dup.force_encoding(from)
+    parts = [] #: Array[String]
+    src.each_char do |c|
+      parts << c.encode(to, invalid: inv, undef: und, replace: rep)
+    rescue Encoding::UndefinedConversionError => e
+      raise e unless fallback.respond_to?(:[])
+
+      r = fallback[c]
+      raise e if r.nil?
+      raise TypeError, "no implicit conversion of #{r.class} into String" unless r.respond_to?(:to_str)
+
+      begin
+        parts << r.to_str.encode(to)
+      rescue Encoding::UndefinedConversionError
+        raise ArgumentError, "too big fallback string"
+      end
+    end
+    parts.join.force_encoding(to)
+  end
+
   #: (?untyped, ?untyped, ?invalid: Symbol?, ?undef: Symbol?, ?replace: String?, ?xml: Symbol?, ?universal_newline: bool?, ?crlf_newline: bool?, ?cr_newline: bool?) -> String
   def encode(to = nil, from = nil, invalid: nil, undef: nil, replace: nil, xml: nil, universal_newline: nil, crlf_newline: nil, cr_newline: nil) = %x{
     flag := func(b *Boolean) bool { return b != nil && bool(*b) }

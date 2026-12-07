@@ -100,6 +100,17 @@ module EncodingTests
   end
 
   class StringEncodingTest < Minitest::Test
+    def test_encode_fallback
+      assert_equal "Bbar", "B\ufffd".encode(Encoding::US_ASCII, fallback: { "\ufffd" => "bar" })
+      h = {}
+      h.default = "x"
+      assert_equal "Bx", "B\ufffd".encode(Encoding::US_ASCII, fallback: h)
+      assert_equal "B?C", "B\ufffdC".encode("US-ASCII", fallback: proc { |_c| "?" })
+      assert_raises(Encoding::UndefinedConversionError) { "B\ufffd".encode(Encoding::US_ASCII, fallback: { "f" => "b" }) }
+      err = assert_raises(ArgumentError) { "B\ufffd".encode(Encoding::US_ASCII, fallback: { "\ufffd" => "\uffee" }) }
+      assert_equal "too big fallback string", err.message
+    end
+
     def test_encoding
       assert_same Encoding::UTF_8, "abc".encoding
       assert_same Encoding::UTF_8, "héllo".encoding

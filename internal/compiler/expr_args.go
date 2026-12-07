@@ -769,10 +769,28 @@ func (f *fctx) overload0(e *entry, recvT Type, args []parser.Node) *entry {
 // keywordOverload is `__<name>_kw` (`__<name>_enum_kw` without a block) for a call ending in bare
 // `k: v` arguments to a method with no keyword parameters (`1.step(by: 3)`); a braced hash stays positional.
 func (f *fctx) keywordOverload(m *Method, owner *Class, name string, args []parser.Node) *entry {
-	if m.hasKeywords() || len(args) == 0 {
+	if len(args) == 0 {
 		return nil
 	}
-	if _, ok := args[len(args)-1].(*parser.KeywordHashNode); !ok {
+	kh, ok := args[len(args)-1].(*parser.KeywordHashNode)
+	if !ok {
+		return nil
+	}
+	if m.hasKeywords() {
+		// a keyword the method does not declare picks `__<name>_<key>` when the prelude has one (`encode(fallback:)`),
+		// so the rare option's code is compiled only into programs that pass it
+		for _, el := range kh.Elements {
+			if a, ok := el.(*parser.AssocNode); ok {
+				if _, sym := a.Key.(*parser.SymbolNode); !sym {
+					continue
+				}
+				if k, _ := symbolName(a.Key); !slices.ContainsFunc(m.Params, func(p Param) bool { return p.Keyword && p.Name == k }) {
+					if r := owner.lookup(name + k); r != nil && r.M.File.isPrelude() {
+						return r
+					}
+				}
+			}
+		}
 		return nil
 	}
 	if f.curBlock == nil && m.Block != nil {
