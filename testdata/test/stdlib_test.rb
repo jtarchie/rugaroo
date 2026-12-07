@@ -2897,6 +2897,8 @@ module StdlibTests
       l = Logger.new(io)
       l.warn("hi")
       assert_equal [nil, true], [l.close, io.closed?]
+      l.level = Logger::WARN
+      assert_equal [false, false, true, true, true], [l.debug?, l.info?, l.warn?, l.error?, l.fatal?]
     end
   end
 end

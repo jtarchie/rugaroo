@@ -49,7 +49,7 @@ class Logger < Object
   def __debug_block
     return true if @io.nil? || DEBUG < @level
 
-    __write_entry(DEBUG, yield)
+    __write_entry(DEBUG, yield, @progname)
     true
   end
 
@@ -60,7 +60,7 @@ class Logger < Object
   def __info_block
     return true if @io.nil? || INFO < @level
 
-    __write_entry(INFO, yield)
+    __write_entry(INFO, yield, @progname)
     true
   end
 
@@ -71,7 +71,7 @@ class Logger < Object
   def __warn_block
     return true if @io.nil? || WARN < @level
 
-    __write_entry(WARN, yield)
+    __write_entry(WARN, yield, @progname)
     true
   end
 
@@ -82,7 +82,7 @@ class Logger < Object
   def __error_block
     return true if @io.nil? || ERROR < @level
 
-    __write_entry(ERROR, yield)
+    __write_entry(ERROR, yield, @progname)
     true
   end
 
@@ -93,7 +93,7 @@ class Logger < Object
   def __fatal_block
     return true if @io.nil? || FATAL < @level
 
-    __write_entry(FATAL, yield)
+    __write_entry(FATAL, yield, @progname)
     true
   end
 
@@ -104,9 +104,24 @@ class Logger < Object
   def __unknown_block
     return true if @io.nil? || UNKNOWN < @level
 
-    __write_entry(UNKNOWN, yield)
+    __write_entry(UNKNOWN, yield, @progname)
     true
   end
+
+  #: () -> bool
+  def debug? = @level <= DEBUG
+
+  #: () -> bool
+  def info? = @level <= INFO
+
+  #: () -> bool
+  def warn? = @level <= WARN
+
+  #: () -> bool
+  def error? = @level <= ERROR
+
+  #: () -> bool
+  def fatal? = @level <= FATAL
 
   # LogDevice#close: the device closed, its errors ignored.
   # @dynamic
@@ -123,23 +138,32 @@ class Logger < Object
     nil
   end
 
-  #: (Integer, ?untyped) -> bool
-  def add(severity, msg = nil)
-    return true if @io.nil? || severity < @level
+  # MRI's: a nil severity is UNKNOWN; with no message the progname argument is the message.
+  #: (Integer?, ?untyped, ?String?) -> bool
+  def add(severity, msg = nil, progname = nil)
+    sev = severity || UNKNOWN
+    return true if @io.nil? || sev < @level
 
-    __write_entry(severity, msg)
+    if msg.nil?
+      __write_entry(sev, progname, @progname)
+    else
+      __write_entry(sev, msg, progname || @progname)
+    end
     true
   end
 
+  #: (Integer?, ?untyped, ?String?) -> bool
+  def log(severity, msg = nil, progname = nil) = add(severity, msg, progname)
+
   private
 
-  #: (Integer, untyped) -> void
+  #: (Integer, untyped, String?) -> void
   # @dynamic
-  def __write_entry(severity, msg)
+  def __write_entry(severity, msg, progname)
     label = SEV_LABEL[severity] || "ANY"
     now = Time.now
     fmtr = @formatter
-    line = fmtr ? fmtr.call(label, now, @progname, msg) : __default_format(label, now, msg)
+    line = fmtr ? fmtr.call(label, now, progname, msg) : __default_format(label, now, msg, progname)
     io = @io
     return unless io
 
@@ -147,10 +171,10 @@ class Logger < Object
     io.flush if io.respond_to?(:flush)
   end
 
-  #: (String, Time, untyped) -> String
-  def __default_format(label, now, msg)
+  #: (String, Time, untyped, String?) -> String
+  def __default_format(label, now, msg, progname)
     ts = now.strftime(@datetime_format || DEFAULT_DATETIME_FORMAT)
-    format("%.1s, [%s #%d] %5s -- %s: %s\n", label, ts, __pid, label, @progname || "", __msg2str(msg))
+    format("%.1s, [%s #%d] %5s -- %s: %s\n", label, ts, __pid, label, progname || "", __msg2str(msg))
   end
 
   #: (untyped) -> String

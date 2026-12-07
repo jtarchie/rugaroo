@@ -361,10 +361,10 @@ func valueClassSource(kind valueKind, full string, members []string, types []rbs
 		pub("deconstruct", "  #: () -> Array[untyped]\n  def deconstruct = __to_a\n")
 		pub("size", fmt.Sprintf("  #: () -> Integer\n  def size = %d\n", len(members)))
 		pub("length", fmt.Sprintf("  #: () -> Integer\n  def length = %d\n", len(members)))
-		// each and each_pair answer self, and blockless an Enumerator (decision 12's __name_enum)
-		pub("each", "  #: () { (untyped) -> void } -> self\n  def each\n    __to_a.each { |__x| yield __x }\n    self\n  end\n")
+		// each and each_pair answer self (untyped, so an override may answer anything), and blockless an Enumerator (decision 12's __name_enum)
+		pub("each", "  #: () { (untyped) -> void } -> untyped\n  def each\n    __to_a.each { |__x| yield __x }\n    self\n  end\n")
 		fmt.Fprintf(&b, "  #: () -> Enumerator[untyped]\n  def __each_enum = __to_a.each\n")
-		pub("each_pair", "  #: () { (Symbol, untyped) -> void } -> self\n  def each_pair\n    __to_h.each { |__k, __x| yield __k, __x }\n    self\n  end\n")
+		pub("each_pair", "  #: () { (Symbol, untyped) -> void } -> untyped\n  def each_pair\n    __to_h.each { |__k, __x| yield __k, __x }\n    self\n  end\n")
 		fmt.Fprintf(&b, "  #: () -> Enumerator[[Symbol, untyped]]\n  def __each_pair_enum = __to_h.each\n")
 		// [] and []= take a member's index, Symbol or String, with MRI's errors
 		gets, sets := make([]string, 0, len(members)+1), make([]string, 0, len(members)+1)
