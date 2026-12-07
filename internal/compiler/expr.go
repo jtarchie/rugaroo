@@ -66,8 +66,6 @@ func (f *fctx) genExpr0(n parser.Node, expected Type) expr {
 		return e
 	}
 	switch n := n.(type) {
-	case *parser.LocalVariableReadNode:
-		return f.genLocalRead(n)
 	case *parser.ItLocalVariableReadNode:
 		v := f.readLocal(&parser.LocalVariableReadNode{Name: "it", Location: n.Location})
 		return expr{code: v.goName, typ: v.typ, view: v.view}
@@ -79,7 +77,13 @@ func (f *fctx) genExpr0(n parser.Node, expected Type) expr {
 		*parser.ClassVariableReadNode, *parser.ClassVariableWriteNode, *parser.ClassVariableOperatorWriteNode, *parser.ClassVariableOrWriteNode:
 		return f.genIvarExpr(n)
 	case *parser.CallNode:
-		return f.genCallValue(n, expected)
+		e := f.genCallValue(n, expected)
+		f.noteCallAgree(n, e)
+		return e
+	case *parser.LocalVariableReadNode:
+		e := f.genLocalRead(n)
+		f.noteExprType(n, e)
+		return e
 	case *assignedArg:
 		return f.genAssignedArg(n, expected)
 	case *parser.ArrayNode:

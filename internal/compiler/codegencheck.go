@@ -12,7 +12,11 @@ import (
 
 // codegenCheck is RUGAROO_CODEGEN_CHECK=1: where codegen's types and the graph's disagree at a run-time cost.
 type codegenCheck struct {
-	sites map[string]codegenSite
+	sites    map[string]codegenSite
+	calls    map[string]codegenSite // "agree call" lines: a call whose type codegen and the graph give differently
+	vals     map[parser.Node]Type   // the final pass's type of each expression, to tell a call's own rule from a receiver that already differed
+	same     int                    // calls both type the same
+	unwalked int                    // calls the graph has no value for: a synthesized node, or a flow it did not follow
 }
 
 type codegenSite struct {
@@ -175,21 +179,7 @@ func (c *Compiler) typeAgree(formatted []byte) {
 		return
 	}
 	funcs := goFuncNames(formatted)
-	cmpT := func(cg, gr Type) string {
-		switch {
-		case gr == nil:
-			return "graph-none"
-		case typeString(cg) == typeString(gr):
-			return "same"
-		case typeString(stripOpt(cg)) == typeString(stripOpt(gr)):
-			return "nil-only"
-		case holdsAny(gr) && !holdsAny(cg):
-			return "codegen-more-typed"
-		case holdsAny(cg) && !holdsAny(gr):
-			return "graph-more-typed"
-		}
-		return "both-typed-differ"
-	}
+	cmpT := agreeKind
 	iv, rt := map[string]int{}, map[string]int{}
 	for _, cls := range c.classList {
 		for _, name := range slices.Sorted(maps.Keys(cls.Ivars)) {
@@ -218,6 +208,92 @@ func (c *Compiler) typeAgree(formatted []byte) {
 		}
 	}
 	fmt.Fprintf(os.Stderr, "rugaroo: agree summary ivars %v\nrugaroo: agree summary rets %v\n", iv, rt)
+	calls := map[string]int{"same": c.codegen.same, "graph-unwalked": c.codegen.unwalked}
+	var lines []string
+	for _, s := range c.codegen.calls {
+		if s.m != nil && s.m.poison != "" || s.fn != "" && !funcs[s.fn] {
+			continue
+		}
+		calls[s.kind]++
+		lines = append(lines, s.line)
+	}
+	slices.Sort(lines)
+	for _, l := range lines {
+		fmt.Fprintln(os.Stderr, "rugaroo: agree call "+l)
+	}
+	fmt.Fprintf(os.Stderr, "rugaroo: agree summary calls %v\n", calls)
+}
+
+// agreeKind is how codegen's type cg and the graph's type gr for one thing compare.
+func agreeKind(cg, gr Type) string {
+	switch {
+	case gr == nil:
+		return "graph-none"
+	case typeString(cg) == typeString(gr):
+		return "same"
+	case typeString(stripOpt(cg)) == typeString(stripOpt(gr)):
+		return "nil-only"
+	case holdsAny(gr) && !holdsAny(cg):
+		return "codegen-more-typed"
+	case holdsAny(cg) && !holdsAny(gr):
+		return "graph-more-typed"
+	}
+	return "both-typed-differ"
+}
+
+// noteCallAgree records a call of the final pass whose value codegen types differently from the settled graph. With
+// the receiver typed the same on both sides ("own"), the call's rule is on one side only; with it typed differently
+// ("recv") the call inherits a difference from upstream. The graph walks no prelude body, so only user and gem calls count.
+func (f *fctx) noteCallAgree(n *parser.CallNode, e expr) {
+	c := f.c
+	if c.codegen == nil || f.pass != 2 || f.probeDepth > 0 || f.discover || c.round || c.inDryRun || f.f == nil || f.f.isPrelude() || e.typ == nil || isVoid(e.typ) {
+		return
+	}
+	seen := c.graphSeen()
+	if seen == nil {
+		return
+	}
+	c.codegen.vals[n] = e.typ
+	gr, walked := seen.vals[n]
+	if !walked {
+		c.codegen.unwalked++
+		return
+	}
+	norm := func(t Type) string { // the graph's `T??` and codegen's mutable `String!` are the same value
+		if t == nil {
+			return "-"
+		}
+		return strings.ReplaceAll(strings.ReplaceAll(typeString(t), "??", "?"), "String!", "String")
+	}
+	kind := agreeKind(e.typ, gr)
+	if kind == "same" || norm(e.typ) == norm(gr) {
+		c.codegen.same++
+		return
+	}
+	ts := func(t Type) string {
+		if t == nil {
+			return "-"
+		}
+		return typeString(t)
+	}
+	recv, cause := "-", "own"
+	if n.Receiver != nil {
+		recv = ts(seen.vals[n.Receiver])
+		if cr, ok := c.codegen.vals[n.Receiver]; ok && norm(cr) != norm(seen.vals[n.Receiver]) {
+			recv += " (codegen " + ts(cr) + ")"
+			cause = "recv"
+		}
+	}
+	kind += " " + cause
+	in, fn := "main", ""
+	if f.m != nil {
+		in = methodLabel(f.m)
+		if f.m.Owner != nil {
+			fn = f.m.Owner.Name + "_" + f.m.GoName
+		}
+	}
+	l := fmt.Sprintf("%s\t%s:%d\t%s\tcodegen %s\tgraph %s\tgraph-recv %s\tin %s", kind, f.f.Name, f.f.shownLine(n.GetLocation().StartOffset), n.Name, ts(e.typ), ts(gr), recv, in)
+	c.codegen.calls[l] = codegenSite{kind: kind, line: l, m: f.m, fn: fn}
 }
 
 // convKind is the cost class: "" free, "copy" a container rebuilt as another instantiation, "box", "assert", "opt" (into T?), "union", "other".
@@ -263,7 +339,7 @@ func newCodegenCheck(env envConfig) *codegenCheck {
 	if !env.CodegenCheck {
 		return nil
 	}
-	return &codegenCheck{sites: map[string]codegenSite{}}
+	return &codegenCheck{sites: map[string]codegenSite{}, calls: map[string]codegenSite{}, vals: map[parser.Node]Type{}}
 }
 
 // report skips sites in functions the pruner dropped or stubbed: they never run.
@@ -300,5 +376,12 @@ func (k *codegenCheck) report(formatted []byte, err error) {
 			total += kept[kind][site]
 		}
 		fmt.Fprintf(os.Stderr, "rugaroo: codegen check: %s %d (%s)\n", kind, total, strings.Join(parts, ", "))
+	}
+}
+
+// noteExprType keeps the final pass's type of a receiver that is not itself a call, for noteCallAgree.
+func (f *fctx) noteExprType(n parser.Node, e expr) {
+	if c := f.c; c.codegen != nil && f.pass == 2 && f.probeDepth == 0 && !f.discover && !c.round && !c.inDryRun {
+		c.codegen.vals[n] = e.typ
 	}
 }
