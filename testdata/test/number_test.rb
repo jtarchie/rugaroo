@@ -481,6 +481,16 @@ module NumberTests
     end
   end
 
+  # Integer()/Float() with exception: false answer nil where they would raise
+  class NumberConvertNoExceptionTest < Minitest::Test
+    def test_exception_false
+      assert_equal [nil, 255, nil, nil, nil, 42, nil], [Integer(nil, exception: false), Integer("ff", 16, exception: false), Integer("zz", 16, exception: false), Integer(Float::NAN, exception: false), Integer(Object.new, exception: false), Integer("42", exception: false), Integer(1, 16, exception: false)]
+      assert_equal [nil, nil, 1.5], [Float("x", exception: false), Float(nil, exception: false), Float("1.5", exception: false)]
+      e = assert_raises(ArgumentError) { Integer(1, exception: 0) }
+      assert_equal "expected true or false as exception: 0", e.message
+    end
+  end
+
   class NumberBooleanTest < Minitest::Test
     # This file never seeds, so these draw from math/rand/v2 when it runs alone (decision 403).
     def test_unseeded_rand_ranges

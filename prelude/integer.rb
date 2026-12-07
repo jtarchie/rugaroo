@@ -650,6 +650,19 @@ module Kernel
     panic(NewArgumentError(Ref(String("base specified for non string value"))))
   }
 
+  # exception: false answers nil where Integer would raise, as MRI's rb_convert_to_integer
+  #: (untyped, ?Integer?, ?exception: untyped) -> Integer?
+  def __Integer_kw(x, base = nil, exception: true)
+    raise ArgumentError, "expected true or false as exception: #{exception.inspect}" unless exception == true || exception == false
+    return base ? __Integer_2(x, base) : Integer(x) if exception
+
+    begin
+      base ? __Integer_2(x, base) : Integer(x)
+    rescue ArgumentError, TypeError, FloatDomainError
+      nil
+    end
+  end
+
   #: (Integer) -> Integer
   def __Integer_integer(x) = x
 

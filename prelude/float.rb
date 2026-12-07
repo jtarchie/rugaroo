@@ -382,6 +382,19 @@ module Kernel
     panic(NewTypeError(Ref(String("can't convert " + rbClassName(x) + " into Float"))))
   }
 
+  # exception: false answers nil where Float would raise
+  #: (untyped, ?exception: untyped) -> Float?
+  def __Float_kw(x, exception: true)
+    raise ArgumentError, "expected true or false as exception: #{exception.inspect}" unless exception == true || exception == false
+    return Float(x) if exception
+
+    begin
+      Float(x)
+    rescue ArgumentError, TypeError
+      nil
+    end
+  end
+
   #: (Integer) -> Float
   def __Float_integer(x) = x.to_f
 
