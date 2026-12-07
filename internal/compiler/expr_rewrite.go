@@ -240,6 +240,7 @@ func (f *fctx) genCallForm(n *parser.CallNode, expected Type) (expr, bool) {
 		func() (expr, bool) { return f.genEachEdit(n, expected) },
 		func() (expr, bool) { return f.genScanMatches(n, expected) },
 		func() (expr, bool) { return f.genRecvToEnum(n, expected) },
+		func() (expr, bool) { return f.genUserToEnum(n, expected) },
 		func() (expr, bool) { return f.genKernelCall(n, expected) },
 		func() (expr, bool) { return f.genMatchSet(n) },
 		func() (expr, bool) { return f.genStringBang(n) },

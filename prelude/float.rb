@@ -362,6 +362,11 @@ end
 module Kernel
   private
 
+  # One yield's values as an Enumerator over a block of any arity feeds them (`x.to_enum`, decision 575): nil for
+  # none, the value for one, an Array for several.
+  #: (Array[untyped]) -> untyped
+  def __pack_yield(v) = v.size > 1 ? v : v[0]
+
   #: (untyped) -> Float
   def Float(x) = %x{
     switch v := rbUnbox(x).(type) {

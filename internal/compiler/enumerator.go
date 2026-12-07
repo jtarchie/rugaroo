@@ -324,6 +324,86 @@ func (f *fctx) genRecvToEnum(n *parser.CallNode, expected Type) (expr, bool) {
 	return f.genExpr(call, expected), true
 }
 
+// genUserToEnum is `x.to_enum(:m, args)` (bare: :each) on a user class whose m takes a block: the receiver and
+// arguments run now, as MRI's to_enum evaluates them, and the Enumerator is `Enumerator.new { |y| x.m(args) { |e| y << e } }`
+// (several values: `y << [a, b]`, as MRI's Enumerator packs them). Each run calls m again.
+func (f *fctx) genUserToEnum(n *parser.CallNode, expected Type) (expr, bool) {
+	if n.Name != "to_enum" && n.Name != "enum_for" || n.Receiver == nil || isSelf(n.Receiver) || n.Block != nil || n.MessageLoc == nil {
+		return expr{}, false
+	}
+	args := callArgs(n)
+	name := "each"
+	if len(args) > 0 {
+		sym, ok := args[0].(*parser.SymbolNode)
+		if !ok {
+			return expr{}, false
+		}
+		name, args = sym.Unescaped.Value, args[1:]
+	}
+	var recv Type
+	if catchCompileError(func() { f.probe(func() { recv = f.genExpr(n.Receiver, nil).typ }) }) != nil {
+		return expr{}, false
+	}
+	rc, ok := recv.(TClass)
+	if !ok || rc.C.File == nil || rc.C.File.isPrelude() || slices.ContainsFunc(args, isSplat) {
+		return expr{}, false
+	}
+	e := rc.C.lookup(name)
+	if e == nil || e.M.Block == nil || e.M.Node == nil || len(e.M.Block.Params) == 0 || len(e.M.Block.Params) > 4 || e.M.Block.Rest && len(e.M.Block.Params) != 1 {
+		return expr{}, false
+	}
+	r := f.valueOf(f.genExpr(n.Receiver, nil))
+	r.code = f.pinSimple(r.code)
+	var as []parser.Node
+	for _, a := range args {
+		v := f.valueOf(f.genExpr(a, nil))
+		v.code = f.pinSimple(v.code)
+		as = append(as, &exprNode{Node: a, e: v})
+	}
+	outerLoc, innerLoc := n.Location, *n.MessageLoc
+	yv, ev := "__to_enum_y", "__to_enum_e"
+	reqs := []parser.Node{}
+	var vals []parser.Node
+	for i := range e.M.Block.Params {
+		nm := fmt.Sprintf("%s%d", ev, i)
+		reqs = append(reqs, &parser.RequiredParameterNode{Location: innerLoc, Name: nm})
+		vals = append(vals, &parser.LocalVariableReadNode{Location: innerLoc, Name: nm})
+	}
+	var fed parser.Node = vals[0]
+	var params *parser.ParametersNode
+	switch {
+	case e.M.Block.Rest: // yields of any arity (`|*v|`): nil, the one value, or an Array of several (Kernel#__pack_yield)
+		rest := reqs[0].(*parser.RequiredParameterNode).Name
+		params = &parser.ParametersNode{Location: innerLoc, Rest: &parser.RestParameterNode{Location: innerLoc, Name: &rest, NameLoc: &innerLoc}}
+		fed = &parser.CallNode{Location: innerLoc, Name: "__pack_yield", MessageLoc: &innerLoc,
+			Arguments: &parser.ArgumentsNode{Location: innerLoc, Arguments: []parser.Node{vals[0]}}}
+	case len(vals) > 1:
+		fed = &parser.ArrayNode{Location: innerLoc, Elements: vals}
+	}
+	if params == nil {
+		params = &parser.ParametersNode{Location: innerLoc, Requireds: reqs}
+	}
+	locals := make([]string, len(reqs))
+	for i, q := range reqs {
+		locals[i] = q.(*parser.RequiredParameterNode).Name
+	}
+	push := &parser.CallNode{Location: innerLoc, Receiver: &parser.LocalVariableReadNode{Location: innerLoc, Name: yv, Depth: 1}, Name: "<<",
+		MessageLoc: &innerLoc, Arguments: &parser.ArgumentsNode{Location: innerLoc, Arguments: []parser.Node{fed}}}
+	inner := &parser.CallNode{Location: innerLoc, Receiver: &exprNode{Node: n.Receiver, e: r}, Name: name, MessageLoc: &innerLoc,
+		Block: &parser.BlockNode{Location: innerLoc, Locals: locals,
+			Parameters: &parser.BlockParametersNode{Location: innerLoc, Parameters: params},
+			Body:       &parser.StatementsNode{Location: innerLoc, Body: []parser.Node{push}}}}
+	if len(as) > 0 {
+		inner.Arguments = &parser.ArgumentsNode{Location: innerLoc, Arguments: as}
+	}
+	outer := &parser.CallNode{Location: outerLoc, Receiver: &parser.ConstantReadNode{Location: outerLoc, Name: "Enumerator"}, Name: "new", MessageLoc: &innerLoc,
+		Block: &parser.BlockNode{Location: outerLoc, Locals: []string{yv},
+			Parameters: &parser.BlockParametersNode{Location: outerLoc, Parameters: &parser.ParametersNode{Location: outerLoc,
+				Requireds: []parser.Node{&parser.RequiredParameterNode{Location: outerLoc, Name: yv}}}},
+			Body: &parser.StatementsNode{Location: outerLoc, Body: []parser.Node{inner}}}}
+	return f.genExpr(outer, expected), true
+}
+
 // enumsItself reports m's body answering an Enumerator of m itself without a block (`return to_enum(:each) unless block_given?`).
 func enumsItself(m *Method) bool {
 	return anyNode(m.Node.Body, func(x parser.Node) bool {

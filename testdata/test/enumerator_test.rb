@@ -55,6 +55,42 @@ module EnumeratorTests
   class MoreFlags < Flags
   end
 
+  # x.to_enum / x.enum_for(:m, args) on a user class (decision 575)
+  class ToEnumHost
+    #: () { (Integer) -> void } -> void
+    def each
+      yield 1
+      yield 2
+    end
+
+    #: (String) { (String, Integer) -> void } -> void
+    def pairs(k)
+      yield k, 1
+      yield k, 2
+    end
+  end
+
+  class MixedYields
+    #: () { (*untyped) -> void } -> void
+    def each
+      yield
+      yield 0
+      yield 0, 1
+    end
+  end
+
+  class UserToEnumTest < Minitest::Test
+    def test_user_to_enum
+      h = ToEnumHost.new
+      e = h.to_enum
+      assert_equal [1, 2], e.to_a
+      assert_equal 1, e.next
+      assert_equal [2, 4], e.lazy.map { |x| x * 2 }.to_a
+      assert_equal [["a", 1], ["a", 2]], h.enum_for(:pairs, "a").to_a
+      assert_equal [nil, 0, [0, 1]], MixedYields.new.to_enum.to_a
+    end
+  end
+
   class LeafIncluderTest < Minitest::Test
     #: (Flags) -> String?
     def first_name(fs) = fs.first&.name
