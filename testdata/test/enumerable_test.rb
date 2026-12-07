@@ -300,4 +300,16 @@ module EnumerableTests
       assert_equal [2], NilBlockPair.new.reject { |x| x unless x > 1 }
     end
   end
+
+  class CycleEnumSizeTest < Minitest::Test
+    def test_blockless_cycle_size
+      a = [1, 2, 3, 4]
+      assert_equal 8, a.cycle(2).size
+      assert_equal 0, a.cycle(-1).size
+      assert_equal 0, [].cycle.size
+      assert_equal [1, 2, 3, 4, 1, 2, 3, 4], a.cycle(2).to_a
+      assert_equal [1, 2, 3, 4, 1, 2], a.cycle.first(6)
+      assert_equal 6, (1..3).cycle(2).size
+    end
+  end
 end

@@ -1106,6 +1106,20 @@ module Enumerable
     all.each { |x| yield x } while true
   end
 
+  # Blockless: its size is MRI's (the count times n, 0 when empty or n <= 0). ponytail: endless (n nil) is nil, where
+  # MRI's is Float::INFINITY, which Enumerator#size's Integer? cannot hold.
+  #: (?Integer?) -> Enumerator[E]
+  def __cycle_enum(n = nil)
+    count = to_a.size
+    size = nil #: Integer?
+    if count.zero?
+      size = 0
+    elsif n
+      size = n.positive? ? count * n : 0
+    end
+    Enumerator.new(size) { |y| cycle(n) { |x| y << x } } #: Enumerator[E]
+  end
+
   #: () { (E) -> bool } -> Array[Array[E]]
   def slice_before = %x{
     out := &Array[*Array[E]]{}
