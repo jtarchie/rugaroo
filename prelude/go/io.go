@@ -17,44 +17,165 @@ import (
 	"unsafe"
 )
 
-// next is ARGF's current reader: stdin when ARGV is empty at the first
-// read, else the next ARGV file, shifted out of argv as MRI does. nil once
-// everything is read.
-func (self *ARGFClass) next(argv *Array[String]) *bufio.Reader {
-	if self.r != nil || self.done {
-		return self.r
-	}
-	if !self.started {
-		self.started = true
-		if len(argv.s) == 0 {
-			self.r, self.stdin, self.name = rbStdin, true, "-"
-			return self.r
+// argfNext is MRI's next_argv: true when a stream is current, opening argv's next file (shifted out of it) when the
+// last one ran out. nextP is 1 (open the next), 0 (one is open) or -1 (stdin, from an argv empty at the first read).
+func (self *ARGFClass) argfNext() bool {
+	if !self.init {
+		self.init = true
+		if len(self.argv.s) == 0 {
+			self.nextP = -1
 		}
 	}
-	if self.stdin || len(argv.s) == 0 {
-		self.done = true
-		return nil
+	switch self.nextP {
+	case 1:
+		if len(self.argv.s) == 0 {
+			return false
+		}
+		name := string(self.argv.s[0])
+		self.argv.s = self.argv.s[1:]
+		self.name, self.flineno, self.fobj, self.closed = name, 0, nil, false
+		if name == "-" {
+			self.f, self.r, self.stdin = nil, rbStdin, true
+		} else {
+			f, err := os.Open(name) //nolint:gosec // argv names the files to read, as in MRI
+			if err != nil {
+				panic(rbSysErr(err, "rb_sysopen", name))
+			}
+			self.f, self.r, self.stdin = f, bufio.NewReader(f), false
+		}
+		self.nextP = 0
+	case -1:
+		self.f, self.r, self.stdin, self.name = nil, rbStdin, true, "-"
 	}
-	path := string(argv.s[0])
-	argv.s = argv.s[1:]
-	f, err := os.Open(path) //nolint:gosec // ARGV names the files to read, as in MRI
-	if err != nil {
-		panic(rbSysErr(err, "rb_sysopen", path))
-	}
-	self.f, self.r, self.name = f, bufio.NewReader(f), path
-	return self.r
+	return true
 }
 
-// spent closes the current source after it hit EOF.
-func (self *ARGFClass) spent() {
+// argfSpent moves past a stream that ran out: its file closes and the next read opens argv's next; false for stdin
+// from an empty argv, which is the only stream.
+func (self *ARGFClass) argfSpent() bool {
+	if self.nextP == -1 {
+		return false
+	}
+	self.argfCloseFile()
+	self.nextP = 1
+	return true
+}
+
+// argfCloseFile closes the current file (never stdin), and the File ARGF.file gave for it.
+func (self *ARGFClass) argfCloseFile() {
+	if self.stdin {
+		return
+	}
 	if self.f != nil {
 		_ = self.f.Close()
 		self.f = nil
 	}
-	self.r = nil
-	if self.stdin {
-		self.done = true
+	self.closed = true
+	if fo, ok := self.fobj.(interface{ rbArgfClosed() }); ok {
+		fo.rbArgfClosed()
 	}
+}
+
+// argfGets is ARGF.gets: the next line across argv's files, counted in ARGF.lineno and $.
+func (self *ARGFClass) argfGets(sep *String, limit int) *String {
+	if limit == 0 {
+		panic(NewArgumentError(Ref(String("invalid limit: 0 for gets"))))
+	}
+	for self.argfNext() {
+		if self.closed {
+			panic(NewIOError(Ref(String("closed stream"))))
+		}
+		if line := rbGetsFrom(self.r, sep, limit, &self.flineno); line != nil {
+			self.lineno++ // counted across argv's files, as MRI's ARGF.lineno and $. (decision 425)
+			rbNoteLineNo(self.lineno)
+			return line
+		}
+		if !self.argfSpent() {
+			break
+		}
+	}
+	return nil
+}
+
+// argfRead is ARGF.read: n bytes across files (nil at the end), or every file's rest when all.
+func (self *ARGFClass) argfRead(n int, all bool) *String {
+	if !all && n == 0 {
+		return Ref(String(""))
+	}
+	var out []byte
+	got := all
+	for self.argfNext() {
+		if all {
+			b, _ := io.ReadAll(self.r)
+			out = append(out, b...)
+			if !self.argfSpent() {
+				break
+			}
+			continue
+		}
+		buf := make([]byte, n-len(out))
+		k, _ := io.ReadFull(self.r, buf)
+		if k > 0 {
+			out, got = append(out, buf[:k]...), true
+		}
+		if len(out) == n || !self.argfSpent() {
+			break
+		}
+	}
+	if !got {
+		return nil
+	}
+	return Ref(String(out))
+}
+
+// argfPartial is ARGF.readpartial: what the current file has, "" where one file ends and another follows, EOFError
+// after the last.
+func (self *ARGFClass) argfPartial(n int) String {
+	eof := func() { panic(NewEOFError(Ref(String("end of file reached")))) }
+	if !self.argfNext() {
+		eof()
+	}
+	if n == 0 {
+		return ""
+	}
+	buf := make([]byte, n)
+	if k, _ := self.r.Read(buf); k > 0 {
+		return String(buf[:k])
+	}
+	if !self.argfSpent() || len(self.argv.s) == 0 {
+		eof()
+	}
+	return ""
+}
+
+// argfTell is the current file's offset, less what the reader holds ahead; stdin is a stream.
+func (self *ARGFClass) argfTell(none string) int64 {
+	if !self.argfNext() {
+		panic(NewArgumentError(Ref(String(none))))
+	}
+	if self.f == nil {
+		panic(NewErrno_ESPIPE(Ref(String("Illegal seek"))))
+	}
+	if self.closed {
+		panic(NewIOError(Ref(String("closed stream"))))
+	}
+	off, err := self.f.Seek(0, io.SeekCurrent)
+	if err != nil {
+		panic(rbSysErr(err, "rb_io_tell", self.name))
+	}
+	return off - int64(self.r.Buffered())
+}
+
+// argfSeek moves the current file and drops what its reader held.
+func (self *ARGFClass) argfSeek(none string, off int64, whence int) {
+	if whence == io.SeekCurrent {
+		off -= int64(self.r.Buffered())
+	}
+	self.argfTell(none)
+	if _, err := self.f.Seek(off, whence); err != nil {
+		panic(rbSysErr(err, "rb_io_seek", self.name))
+	}
+	self.r.Reset(self.f)
 }
 
 // rbGetc is IO#getc: one UTF-8 character, or nil at end of file.

@@ -684,7 +684,11 @@ func (c *Compiler) collectIvarDecls(f *File, cls *Class, body parser.Node, scope
 			}
 		}
 	}
-	for ln := cls.Line; ln <= end+1; ln++ {
+	start := cls.Line
+	if cls.File != f { // a reopening in another file (Kernel's in io.rb): its own lines, not from the first declaration's line number on
+		start = f.line(body.GetLocation().StartOffset) // ponytail: a same-file reopening still scans from the first declaration
+	}
+	for ln := start; ln <= end+1; ln++ {
 		if nested[ln] {
 			continue
 		}

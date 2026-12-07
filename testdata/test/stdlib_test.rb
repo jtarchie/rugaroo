@@ -1462,6 +1462,51 @@ module StdlibTests
     end
   end
 
+  # ARGF.class.new(*files): its own argv, read across files as MRI's argf.c does
+  class ArgfInstanceTest < Minitest::Test
+    def test_reads_across_files
+      Dir.mktmpdir do |dir|
+        a = File.join(dir, "a.txt")
+        b = File.join(dir, "b.txt")
+        File.write(a, "a1\na2\n")
+        File.write(b, "b1\nb2")
+        argf = ARGF.class.new(a, b)
+        assert_equal "a1\n", argf.gets
+        assert_equal ["b.txt"], argf.argv.map { |f| File.basename(f) }
+        assert_equal 1, argf.lineno
+        assert_equal 3, argf.pos
+        argf.skip
+        assert_equal "b1\n", argf.gets
+        assert_equal File.basename(b), File.basename(argf.filename)
+        argf.rewind
+        assert_equal 1, argf.lineno
+        assert_equal "b1".bytes, argf.read(2)&.bytes
+        assert_equal "\nb".bytes, argf.readpartial(2).bytes
+        assert_equal "2", argf.getc
+        assert_nil argf.gets
+        argf.close
+        assert argf.closed?
+
+        argf = ARGF.class.new(a, b)
+        assert_equal "a1\na2\nb1\n".bytes, argf.read(9)&.bytes
+        assert_equal "b2", argf.read
+        assert argf.method(:eof?) == argf.method(:eof) # aliases, as MRI's
+        argf = ARGF.class.new(a, b)
+        argf.read(6)
+        assert_equal "", argf.readpartial(10)
+        assert_equal "b1\nb2".bytes, argf.readpartial(10).bytes
+        assert_raises(EOFError) { argf.readpartial(10) }
+        gone = begin
+          ARGF.class.new(File.join(dir, "gone")).gets
+          nil
+        rescue SystemCallError => e
+          e.class
+        end
+        assert_equal Errno::ENOENT, gone
+      end
+    end
+  end
+
   class FileTestTest < Minitest::Test
     def test_predicates
       Dir.mktmpdir do |dir|

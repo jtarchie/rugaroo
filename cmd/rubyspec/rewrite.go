@@ -309,6 +309,13 @@ func (rw *rewriter) call(call *parser.CallNode) bool {
 	case guards[call.Name] && blk != nil:
 		rw.guard(call, blk, args)
 		return true
+	case call.Name == "argf" && blk != nil && len(args) == 1 && call.Arguments != nil:
+		// mspec's argf helper: @argf is an ARGF over argv for the block, its open file closed after
+		cs, _ := span(call.Location)
+		as, ae := span(call.Arguments.Location)
+		_, oe := span(blk.OpeningLoc)
+		bs, be := span(blk.ClosingLoc)
+		rw.edits = append(rw.edits, edit{cs, as, "@argf = ARGF.class.new(*"}, edit{ae, oe, "); @argf.filename; begin"}, edit{bs, be, "ensure; @argf.close; end"})
 	}
 	return false
 }

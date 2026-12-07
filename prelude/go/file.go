@@ -571,3 +571,6 @@ func rbInGroups(gid int) bool {
 	gs, err := os.Getgroups()
 	return err == nil && slices.Contains(gs, gid)
 }
+
+// rbArgfClosed is ARGF closing the file its ARGF.file File reads: that File is closed too.
+func (self *File) rbArgfClosed() { self.f, self.r = nil, nil }

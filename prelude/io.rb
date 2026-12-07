@@ -894,18 +894,47 @@ RUBY_PLATFORM = ENVClass.__platform #: String
 RUBY_ENGINE = "ruby" #: String
 RUBY_ENGINE_VERSION = RUBY_VERSION #: String
 
-# ARGF (decision 95): the files named in ARGV, read in turn and shifted out
-# of it as each opens, or stdin when ARGV is empty at the first read.
-# @go_type struct { r *bufio.Reader; f *os.File; name string; started, stdin, done bool; lineno int }
+# ARGF (decision 95): the files named in its argv (ARGV for ARGF itself) read in turn, each shifted out of
+# argv as it opens, or stdin when argv is empty at the first read. MRI's argf.c next_argv states live in
+# prelude/go/io.go (argfNext); the open file is Go's, so a gets program keeps no File or IO machinery, and
+# ARGF.file makes its File only when asked.
+# @go_type struct { argv *Array[String]; f *os.File; r *bufio.Reader; fobj any; name string; init, stdin, closed, bin bool; nextP, lineno, flineno int }
 class ARGFClass < Object
-  #: () -> ARGFClass
-  def self.new = %x{ return &ARGFClass{} }
+  #: (*String) -> ARGFClass
+  def self.new(*argv) = %x{ return &ARGFClass{argv: &Array[String]{s: slices.Clone(rest_)}, nextP: 1, name: "-"} }
+
+  # ARGF itself reads ARGV, the same Array, shifted as files open
+  #: (Array[String]) -> ARGFClass
+  def self.__over(argv) = %x{ return &ARGFClass{argv: argv, nextP: 1, name: "-"} }
+
+  #: () -> Array[String]
+  def argv = %x{ return self.argv }
 
   #: () -> String?
-  def gets = __gets(ARGV)
+  def gets = %x{ return self.argfGets(Ref(String("\\n")), -1) }
+
+  # gets(sep) or gets(limit)
+  #: (String | Integer | nil) -> String?
+  def __gets_1(arg) = %x{
+    switch v := arg.(type) {
+    case Integer:
+      return self.argfGets(Ref(String("\\n")), int(v))
+    case String:
+      return self.argfGets(&v, -1)
+    }
+    return self.argfGets(nil, -1)
+  }
+
+  #: (String?, Integer) -> String?
+  def __gets_2(sep, limit) = %x{ return self.argfGets(sep, int(limit)) }
 
   #: () -> String
-  def read = __read(ARGV)
+  def readline
+    line = gets
+    raise EOFError, "end of file reached" unless line
+
+    line
+  end
 
   #: () -> Array[String]
   def readlines
@@ -916,6 +945,8 @@ class ARGFClass < Object
     out
   end
 
+  alias to_a readlines
+
   #: () { (String) -> void } -> void
   def each_line
     while (line = gets)
@@ -923,66 +954,242 @@ class ARGFClass < Object
     end
   end
 
+  alias each each_line
+
+  # read: every file's rest
   #: () -> String
-  def filename = __filename(ARGV)
+  def read = %x{ return *self.argfRead(0, true) }
 
-  #: () -> bool
-  def eof? = __eof(ARGV)
+  # read(length): length bytes across files, nil at the end ("" for 0); a nil length reads every file's rest
+  #: (Integer?) -> String?
+  def __read_1(length) = %x{
+    if !length.ok {
+      return self.argfRead(0, true)
+    }
+    if length.v < 0 {
+      panic(NewArgumentError(Ref(String(fmt.Sprintf("negative length %d given", length.v)))))
+    }
+    return self.argfRead(int(length.v), false)
+  }
 
-  #: () -> String
-  def inspect = "ARGF"
-
-  #: () -> String
-  def to_s = "ARGF"
-
-  #: (Array[String]) -> String?
-  def __gets(argv) = %x{
-    for r := self.next(argv); r != nil; r = self.next(argv) {
-      line, err := r.ReadString('\\n')
-      if err != nil {
-        self.spent()
+  #: () -> String?
+  def getc = %x{
+    for self.argfNext() {
+      if c := rbGetc(self.r); c != nil {
+        return c
       }
-      if line != "" {
-        self.lineno++ // counted across ARGV's files, as MRI's ARGF.lineno and $. (decision 425)
-        rbNoteLineNo(self.lineno)
-        s := String(line)
-        return &s
+      if !self.argfSpent() {
+        break
       }
     }
     return nil
   }
 
-  #: (Array[String]) -> String
-  def __read(argv) = %x{
-    var b strings.Builder
-    for r := self.next(argv); r != nil; r = self.next(argv) {
-      _, _ = io.Copy(&b, r)
-      self.spent()
+  #: () -> Integer?
+  def getbyte = %x{
+    for self.argfNext() {
+      if b := rbGetbyte(self.r); b != nil {
+        return rbOptFromPtr(b)
+      }
+      if !self.argfSpent() {
+        break
+      }
     }
-    return String(b.String())
+    return rbOpt[Integer]{}
   }
 
-  #: (Array[String]) -> String
-  def __filename(argv) = %x{
-    self.next(argv)
+  #: () -> String
+  def readchar
+    c = getc
+    raise EOFError, "end of file reached" unless c
+
+    c
+  end
+
+  #: () -> Integer
+  def readbyte
+    b = getbyte
+    raise EOFError, "end of file reached" unless b
+
+    b
+  end
+
+  #: () { (String) -> void } -> void
+  def each_char
+    while (c = getc)
+      yield c
+    end
+  end
+
+  #: () { (Integer) -> void } -> void
+  def each_byte
+    while (b = getbyte)
+      yield b
+    end
+  end
+
+  #: () { (Integer) -> void } -> void
+  def each_codepoint
+    while (c = getc)
+      yield c.ord
+    end
+  end
+
+  # readpartial: what the current file has, "" where one file ends and another follows, EOFError after the last
+  #: (Integer) -> String
+  def readpartial(maxlen) = %x{ return self.argfPartial(int(maxlen)) }
+
+  #: (Integer, ?exception: bool) -> String?
+  def read_nonblock(maxlen, exception: true)
+    readpartial(maxlen)
+  rescue EOFError
+    raise if exception
+
+    nil
+  end
+
+  #: () -> Integer
+  def pos = %x{ return Integer(self.argfTell("no stream to tell")) }
+
+  alias tell pos
+
+  #: (Integer, ?Integer) -> Integer
+  def seek(offset, whence = 0) = %x{
+    self.argfSeek("no stream to seek", int64(offset), int(whence))
+    return 0
+  }
+
+  #: (Integer) -> Integer
+  def pos=(offset)
+    %x{
+    self.argfSeek("no stream to set position", int64(offset), 0)
+    return offset
+    }
+  end
+
+  # rewind: the current file's start; its lines leave ARGF's line count
+  #: () -> Integer
+  def rewind = %x{
+    self.argfSeek("no stream to rewind", 0, 0)
+    self.lineno -= self.flineno
+    self.flineno = 0
+    return 0
+  }
+
+  #: () -> Integer
+  def lineno = %x{ return Integer(self.lineno) }
+
+  #: (Integer) -> Integer
+  def lineno=(n)
+    %x{
+    self.lineno = int(n)
+    rbNoteLineNo(self.lineno)
+    return n
+    }
+  end
+
+  #: () -> String
+  def filename = %x{
+    self.argfNext()
     return String(self.name)
   }
 
-  #: (Array[String]) -> bool
-  def __eof(argv) = %x{
-    r := self.next(argv)
-    if r == nil && !self.stdin {
-      panic(NewIOError(Ref[String]("closed stream"))) // the last file is closed, as in MRI
+  alias path filename
+
+  # file: the current file as a File (made once per file; stdin's reads ARGF's reader)
+  #: () -> File
+  def file = %x{
+    self.argfNext()
+    if fo, ok := self.fobj.(*File); ok {
+      return fo
     }
-    if r == nil {
-      return true
+    fo := &File{f: self.f, r: self.r, path: self.name}
+    if self.stdin {
+      fo.f, fo.path = os.Stdin, "<STDIN>"
     }
-    _, err := r.Peek(1)
+    self.fobj = fo
+    return fo
+  }
+
+  alias to_io file
+
+  #: () -> Integer
+  def fileno = %x{
+    if !self.argfNext() {
+      panic(NewArgumentError(Ref(String("no stream"))))
+    }
+    if self.stdin {
+      return 0
+    }
+    if self.f == nil {
+      panic(NewIOError(Ref(String("closed stream"))))
+    }
+    return Integer(self.f.Fd())
+  }
+
+  alias to_i fileno
+
+  # eof?: the current file is at its end (an IOError once the last file is closed)
+  #: () -> bool
+  def eof? = %x{
+    self.argfNext()
+    if self.closed {
+      panic(NewIOError(Ref(String("closed stream"))))
+    }
+    _, err := self.r.Peek(1)
     return Boolean(err != nil)
   }
+
+  alias eof eof?
+
+  #: () -> ARGFClass
+  def skip = %x{
+    if self.init && self.nextP == 0 {
+      self.argfCloseFile()
+      self.nextP = 1
+    }
+    return self
+  }
+
+  #: () -> ARGFClass
+  def close = %x{
+    self.argfNext()
+    self.argfCloseFile()
+    if self.nextP != -1 {
+      self.nextP = 1
+    }
+    self.lineno = 0
+    return self
+  }
+
+  #: () -> bool
+  def closed? = %x{
+    self.argfNext()
+    return Boolean(self.closed)
+  }
+
+  #: () -> ARGFClass
+  def binmode = %x{
+    self.bin = true
+    return self
+  }
+
+  #: () -> bool
+  def binmode? = %x{ Boolean(self.bin) }
+
+  #: () -> Encoding?
+  def external_encoding = Encoding.default_external
+
+  #: () -> Encoding?
+  def internal_encoding = Encoding.default_internal
+
+  #: () -> String
+  def inspect = "ARGF"
+
+  alias to_s inspect
 end
 
-ARGF = ARGFClass.new #: ARGFClass
+ARGF = ARGFClass.__over(ARGV) #: ARGFClass
 
 # Kernel#warn writes through Warning.warn; the category switches are MRI 4.0's defaults (decision 129).
 module Warning
