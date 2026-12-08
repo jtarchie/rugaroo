@@ -1381,7 +1381,7 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 		return TAny{}
 	}
 	if kind, ft, typed := methodFn(rc); typed && n.Block == nil { // a Method's call answers F's result
-		if t := g.c.methodValueType(kind, ft, n.Name); t != nil {
+		if t := g.c.methodValue(kind, ft, n.Name); t != nil {
 			return t
 		}
 	}
@@ -1463,11 +1463,6 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 	if slices.ContainsFunc(e.M.Params, func(p Param) bool { return p.Pending != "" }) { // a core method typed from use (Observable#add_observer)
 		g.preludePending[e.M] = true
 		g.flowArgs(e.M, positionalFor(e.M, n, args), false)
-	}
-	if n.Name == "unpack" && rc.C.RubyName == "String" && n.Block == nil { // starred integer directives (decision 465)
-		if lit, ok := firstStringArg(callArgs(n)); ok && unpackIntsRe.MatchString(lit) {
-			return TClass{C: g.c.classes["Array"], Args: []Type{g.cls("Integer")}}
-		}
 	}
 	if lt := literalTwin(e.M, rc.C, callArgs(n), m.File); lt != nil && !strings.HasPrefix(e.M.Name, "__") { // a literal argument's own overload, as code generation picks it first
 		e = lt
@@ -2407,9 +2402,9 @@ func (g *typeGraph) flowKeywords(m, callee *Method, n *parser.CallNode, dyn bool
 // UnboundMethod[F], F built by code generation's methodSig from the parameters as the graph types them. nil when it
 // is not one (the receiver's own `method`, a name not found): the call is typed like any other.
 func (g *typeGraph) methodObj(m *Method, n *parser.CallNode) Type {
-	unbound := n.Name == "instance_method" || n.Name == "public_instance_method"
+	unbound, ok := methodObjName(n.Name)
 	ca := callArgs(n)
-	if !unbound && n.Name != "method" && n.Name != "public_method" || n.Block != nil || len(ca) != 1 || literalName(ca[0]) == "" {
+	if !ok || n.Block != nil || len(ca) != 1 || literalName(ca[0]) == "" {
 		return nil
 	}
 	lit := literalName(ca[0])

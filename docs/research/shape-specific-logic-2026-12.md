@@ -221,7 +221,7 @@ its fix), so those read slightly low.
 | `iterEnumType`: a blockless iterator call is an Enumerator | shared | 1,220 |
 | `literalTwin`: the overload a literal argument picks | shared | 1,208 |
 
-So 4,193 to 1,349 (68% fewer). The table's first count of 1,513 was the first pass's end; the rows after it are a
+So 4,193 to 1,208 (71% fewer). The table's first count of 1,513 was the first pass's end; the rows after it are a
 second pass over what that pass listed as left.
 
 At 1,513 (64% fewer). The goal's literal number was "under 1,350", written against the ad-hoc 2,704; half
@@ -233,8 +233,8 @@ printed `^() -> untyped`, with code generation's full type. With the old compari
 
 Guards: method names compared or listed in `internal/compiler` 3,064 to 3,059 (three greps); rubocop's
 `RUGAROO_TYPEGRAPH_CHECK` 0 before and after; lint clean. Two steps are changes to the comparison, not to an
-evaluator: the lambda one (98 sites) and the annotated local's constructor (39). Without them the end count is about
-1,490.
+evaluator: the lambda one (98 sites) and the annotated local's constructor (39). Without them the count was about
+1,490 at 1,349, and is 1,343 at the end (1,208 with them), measured with both switched off.
 
 What the pass found beyond the count:
 

@@ -22,8 +22,8 @@ func methodFn(t Type) (kind string, fn TFunc, typed bool) {
 
 // genMethodObject is Kernel#method/public_method and Module#instance_method/public_instance_method with a literal name.
 func (f *fctx) genMethodObject(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) (expr, bool) {
-	unbound := name == "instance_method" || name == "public_instance_method"
-	if !unbound && name != "method" && name != "public_method" || len(args) != 1 || block != nil {
+	unbound, ok := methodObjName(name)
+	if !ok || len(args) != 1 || block != nil {
 		return expr{}, false
 	}
 	if f.resolve(recv.typ, name) != nil {
@@ -38,6 +38,12 @@ func (f *fctx) genMethodObject(n parser.Node, recv expr, name string, args []par
 		return f.genUnboundMethod(n, recv, lit, public), true
 	}
 	return f.genBoundMethod(n, recv, lit, public), true
+}
+
+// methodObjName is a name that makes a method object, and whether it is an unbound one.
+func methodObjName(name string) (unbound, ok bool) {
+	unbound = name == "instance_method" || name == "public_instance_method"
+	return unbound, unbound || name == "method" || name == "public_method"
 }
 
 // methodTarget checks that e can stand behind a Method value.
@@ -105,20 +111,28 @@ func methodFnOf(e *entry) (fe *entry, twins bool) {
 }
 
 // methodValueType is what a typed Method or UnboundMethod answers from F alone: its result for a call, F as a Proc,
-// a Method of F without its receiver for a bind.
-func (c *Compiler) methodValueType(kind string, ft TFunc, name string) Type {
+// a Method of F without its receiver for a bind. known is a name F answers at all; curry's type needs its argument.
+func (c *Compiler) methodValueType(kind string, ft TFunc, name string) (t Type, known bool) {
 	switch kind + "#" + name {
 	case "UnboundMethod#bind":
 		if len(ft.Params) == 0 {
-			return nil
+			return nil, true
 		}
-		return TClass{C: c.classes["Method"], Args: []Type{TFunc{Params: ft.Params[1:], Ret: ft.Ret, Proc: true}}}
+		return TClass{C: c.classes["Method"], Args: []Type{TFunc{Params: ft.Params[1:], Ret: ft.Ret, Proc: true}}}, true
 	case "Method#call", "Method#[]", "Method#===", "UnboundMethod#bind_call":
-		return ft.Ret
+		return ft.Ret, true
 	case "Method#to_proc":
-		return ft
+		return ft, true
+	case "Method#curry":
+		return nil, true
 	}
-	return nil
+	return nil, false
+}
+
+// methodValue is methodValueType's type for a name it answers.
+func (c *Compiler) methodValue(kind string, ft TFunc, name string) Type {
+	t, _ := c.methodValueType(kind, ft, name)
+	return t
 }
 
 // methodFnType is F: the target's required positional parameters and its result, bound by env.
@@ -657,9 +671,7 @@ func (f *fctx) methodValueCall(n parser.Node, recv expr, t TClass, name string, 
 		return expr{}, false
 	}
 	op := kind + "#" + name
-	switch op {
-	case "Method#call", "Method#[]", "Method#===", "Method#to_proc", "Method#curry", "UnboundMethod#bind", "UnboundMethod#bind_call":
-	default:
+	if _, known := f.c.methodValueType(kind, ft, name); !known {
 		return expr{}, false
 	}
 	if block != nil {
@@ -687,7 +699,7 @@ func (f *fctx) methodValueCall(n parser.Node, recv expr, t TClass, name string, 
 	}
 	switch op {
 	case "Method#to_proc":
-		return expr{code: fieldOf(recv.code, "fn"), typ: f.c.methodValueType(kind, ft, name)}, true
+		return expr{code: fieldOf(recv.code, "fn"), typ: f.c.methodValue(kind, ft, name)}, true
 	case "Method#curry":
 		return f.methodCurry(n, recv, ft, args), true
 	case "UnboundMethod#bind":
@@ -710,7 +722,7 @@ func (f *fctx) methodCallTyped(n parser.Node, recv expr, kind string, ft TFunc, 
 		for i, a := range args {
 			codes[i] = f.coerce(a, f.genExpr(a, ft.Params[i]), ft.Params[i])
 		}
-		return expr{code: "(*" + fieldOf(recv.code, "fn") + ")(" + strings.Join(codes, ", ") + ")", typ: f.c.methodValueType(kind, ft, map[string]string{"Method": "call", "UnboundMethod": "bind_call"}[kind])}
+		return expr{code: "(*" + fieldOf(recv.code, "fn") + ")(" + strings.Join(codes, ", ") + ")", typ: f.c.methodValue(kind, ft, map[string]string{"Method": "call", "UnboundMethod": "bind_call"}[kind])}
 	}
 	if f.m == nil || !f.m.quietDynamic {
 		op := kind + "#call"
@@ -756,7 +768,7 @@ func (f *fctx) unboundBind(n parser.Node, recv expr, ft TFunc, args []parser.Nod
 	if !isVoid(ft.Ret) {
 		body, retS = "return "+body, " "+f.c.goType(ft.Ret)
 	}
-	mt := f.c.methodValueType("UnboundMethod", ft, "bind")
+	mt := f.c.methodValue("UnboundMethod", ft, "bind")
 	code := fmt.Sprintf("&%s{fn: Ref(func(%s)%s { %s }), dyn: %s.dyn, recv: %s, info: %s.info}",
 		strings.TrimPrefix(f.c.goType(mt), "*"), strings.Join(ps, ", "), retS, body, u.code, f.coerce(n, obj, TAny{}), u.code)
 	return expr{code: code, typ: mt}
