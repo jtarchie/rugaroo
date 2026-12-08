@@ -73,6 +73,7 @@ require "viewish"
 require "lookish"
 require "eachlineish"
 require "hashslotish"
+require "branchlocal"
 p Foo::ORDERINGS
 p Foo::FLAGS
 p Foo::RETURN_IN_ORDER
@@ -318,3 +319,5 @@ p Eachlineish.new({ s: "a\nb\nc\n", n: 1 }).run
 # a fused `h[k] += 1` on a Hash of untyped keys with a String key (CommentConfig#handle_switch)
 p Hashslotish.new({ up: true, k: :z }).run
 p Hashslotish.new({ up: false, k: "a" }).run
+# a local assigned in one branch only, passed on from a block (Style/GuardClause#register_offense)
+p Branchlocal.new({ long: false }).reg(1), Branchlocal.new({ long: true }).reg(1)

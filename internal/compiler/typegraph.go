@@ -54,19 +54,20 @@ type typeGraph struct {
 	lambdas        map[lambdaSrc]int          // lambda literals seen: how many parameters each takes
 	lambdaArgc     map[lambdaSrc]map[int]bool
 	lamAlias       map[lambdaSrc]lambdaSrc
-	lamIn          map[lambdaSrc]*Method  // the method each lambda literal is written in
-	preludePending map[*Method]bool       // core methods with parameters typed from use that a call reached
-	recs           map[pendingKey]*recAcc // options-Hash shapes the calls of each parameter pass
-	gemKey         map[pendingKey]bool    // parameters of gem methods
-	nar            map[string]Type        // what a nil check or an is_a? holds for a local or ivar at this point of the walk
-	fl             *flowLocals            // RUGAROO_FLOW_LOCALS_MEASURE (typegraph_flow.go); nil when unset
-	main           []*Method              // the top-level bodies, evaluated as methods with no owner
-	kills          []tgKill               // narrowings a write ended since the method's walk began, innermost construct last
-	loops          []map[string]Type      // what was known at each enclosing loop or block body's start
-	seen           *tgRecord              // RUGAROO_CODEGEN_CHECK only
-	lits           []bool                 // the call flowArgs binds: which positional arguments are Array literals (decision 538)
-	litArg, lit    bool                   // flowParam's argument is one; the flow into its p: slot is
-	fresh          map[pendingKey]bool    // parameters litParam typed
+	lamIn          map[lambdaSrc]*Method                              // the method each lambda literal is written in
+	preludePending map[*Method]bool                                   // core methods with parameters typed from use that a call reached
+	recs           map[pendingKey]*recAcc                             // options-Hash shapes the calls of each parameter pass
+	gemKey         map[pendingKey]bool                                // parameters of gem methods
+	nar            map[string]Type                                    // what a nil check or an is_a? holds for a local or ivar at this point of the walk
+	unset          map[*Method]map[*parser.LocalVariableReadNode]bool // unsetReads, per method
+	fl             *flowLocals                                        // RUGAROO_FLOW_LOCALS_MEASURE (typegraph_flow.go); nil when unset
+	main           []*Method                                          // the top-level bodies, evaluated as methods with no owner
+	kills          []tgKill                                           // narrowings a write ended since the method's walk began, innermost construct last
+	loops          []map[string]Type                                  // what was known at each enclosing loop or block body's start
+	seen           *tgRecord                                          // RUGAROO_CODEGEN_CHECK only
+	lits           []bool                                             // the call flowArgs binds: which positional arguments are Array literals (decision 538)
+	litArg, lit    bool                                               // flowParam's argument is one; the flow into its p: slot is
+	fresh          map[pendingKey]bool                                // parameters litParam typed
 }
 
 // tgKill is a local or ivar whose narrowing a write ended; fixed when a block wrote it, which may run any time later.
@@ -838,7 +839,11 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 		if g.fl != nil {
 			return g.flowRead(m, n)
 		}
-		return g.localRead(m, n)
+		t := g.localRead(m, n)
+		if _, narrowed := g.nar[n.Name]; !narrowed && t != nil && !isUnknown(t) && !isAny(t) && !isVoid(t) && g.unsetRead(m, n) {
+			return optOf(t) // a path reaches this read before any assignment: Ruby reads nil (decision 14)
+		}
+		return t
 	case *parser.ItLocalVariableReadNode: // the block's `it` parameter (blockParams)
 		return g.read(g.localSlot(m, "it"))
 	case *parser.InstanceVariableWriteNode:
@@ -1164,6 +1169,21 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 	}
 	g.flowKill(n, "written in a construct the graph has no rule for")
 	return g.gap(n)
+}
+
+func (g *typeGraph) unsetRead(m *Method, n *parser.LocalVariableReadNode) bool {
+	if m.Node == nil {
+		return false
+	}
+	u, ok := g.unset[m]
+	if !ok {
+		if g.unset == nil {
+			g.unset = map[*Method]map[*parser.LocalVariableReadNode]bool{}
+		}
+		u = unsetReads(m)
+		g.unset[m] = u
+	}
+	return u[n]
 }
 
 // localRead is a local's type where it is read: a narrowing, a parameter's type, else its slot.

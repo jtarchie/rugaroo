@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"maps"
+	"strings"
 
 	parser "github.com/jtarchie/go-ruby-prism/parser"
 )
@@ -42,6 +43,7 @@ type unsetWalk struct {
 	raises []*[]assigned // per enclosing begin body, the states its explicit raises leave with
 	reads  map[localKey]bool
 	writes map[localKey]bool
+	at     map[*parser.LocalVariableReadNode]localKey // unsetReads: each read that may come before any assignment
 }
 
 // maybeUnset: locals some read may reach before any assignment ran; Ruby reads nil there, so they are T? (decision 14).
@@ -53,6 +55,23 @@ func maybeUnset(body parser.Node, params []*local) map[localKey]bool {
 	w.walk(body)
 	maps.DeleteFunc(w.reads, func(k localKey, _ bool) bool { return !w.writes[k] }) // params and block params
 	return w.reads
+}
+
+// unsetReads is maybeUnset by read: the reads of a method's locals that some path reaches before any assignment, where
+// Ruby reads nil. The type graph's view of decision 14 (code generation types the local T? and narrows after a write).
+func unsetReads(m *Method) map[*parser.LocalVariableReadNode]bool {
+	w := &unsetWalk{st: assigned{set: map[localKey]bool{}}, scopes: []int{methodScope}, reads: map[localKey]bool{}, writes: map[localKey]bool{}, at: map[*parser.LocalVariableReadNode]localKey{}}
+	for _, p := range m.Params {
+		w.st.set[localKey{methodScope, strings.TrimLeft(p.Name, "*&")}] = true
+	}
+	w.walk(m.Node.Body)
+	out := map[*parser.LocalVariableReadNode]bool{}
+	for n, k := range w.at {
+		if w.writes[k] { // not a block's own parameter
+			out[n] = true
+		}
+	}
+	return out
 }
 
 func (w *unsetWalk) key(name string, depth uint32) localKey {
@@ -205,7 +224,11 @@ func (w *unsetWalk) walk(n parser.Node) {
 func (w *unsetWalk) local(n parser.Node) bool {
 	switch n := n.(type) {
 	case *parser.LocalVariableReadNode:
-		w.read(w.key(n.Name, n.Depth))
+		k := w.key(n.Name, n.Depth)
+		if w.at != nil && !w.st.dead && !w.st.set[k] {
+			w.at[n] = k
+		}
+		w.read(k)
 	case *parser.LocalVariableWriteNode:
 		w.walk(n.Value)
 		w.write(w.key(n.Name, n.Depth))
