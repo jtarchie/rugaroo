@@ -72,6 +72,7 @@ require "badgeish"
 require "viewish"
 require "lookish"
 require "eachlineish"
+require "hashslotish"
 p Foo::ORDERINGS
 p Foo::FLAGS
 p Foo::RETURN_IN_ORDER
@@ -314,3 +315,6 @@ p Yieldvalish.demo(["a", 1].first)
 p Badgeish.demo(["a", 1].first)
 # an iterator with keywords on an untyped value, with and without a block (Layout/EndOfLine)
 p Eachlineish.new({ s: "a\nb\nc\n", n: 1 }).run
+# a fused `h[k] += 1` on a Hash of untyped keys with a String key (CommentConfig#handle_switch)
+p Hashslotish.new({ up: true, k: :z }).run
+p Hashslotish.new({ up: false, k: "a" }).run

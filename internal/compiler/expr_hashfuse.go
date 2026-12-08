@@ -92,7 +92,8 @@ func (f *fctx) genFusedSlot(n parser.Node, recv expr, ht TClass, key expr, op st
 	v := ht.Args[1]
 	res, slot := f.newTmp(), f.newTmp()
 	f.emit("var %s %s", res, f.c.goType(v))
-	f.emit("if %s := rbHashSlot(%s, %s); %s != nil {", slot, recv.code, f.coerce(n, key, ht.Args[0]), slot)
+	// K and V spelled out: Go cannot infer K from a String key and a Hash[untyped, V] (rubocop's `names[name] += 1`)
+	f.emit("if %s := rbHashSlot[%s, %s](%s, %s); %s != nil {", slot, f.c.goType(ht.Args[0]), f.c.goType(v), recv.code, f.coerce(n, key, ht.Args[0]), slot)
 	f.indent++
 	saved := f.enterBlock()
 	val := f.genOp(n, expr{code: "(*" + slot + ")", typ: v}, op, value)
