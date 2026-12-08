@@ -1469,7 +1469,11 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 			return TClass{C: g.c.classes["Array"], Args: []Type{g.cls("Integer")}}
 		}
 	}
-	e = g.twin(rc, e, n, positional(n, args))
+	if lt := literalTwin(e.M, rc.C, callArgs(n), m.File); lt != nil && !strings.HasPrefix(e.M.Name, "__") { // a literal argument's own overload, as code generation picks it first
+		e = lt
+	} else {
+		e = g.twin(rc, e, n, positional(n, args))
+	}
 	env := map[string]Type{"Self": recv}
 	open := false
 	for i, tp := range rc.C.TypeParams {

@@ -219,6 +219,7 @@ its fix), so those read slightly low.
 | `next v`; `lastMatchRewrite` | graph correction; shared | 1,349 |
 | `Method[F]` values: `methodSig`, `methodDyn`, `methodFnOf`, `methodValueType` | shared | 1,241 |
 | `iterEnumType`: a blockless iterator call is an Enumerator | shared | 1,220 |
+| `literalTwin`: the overload a literal argument picks | shared | 1,208 |
 
 So 4,193 to 1,349 (68% fewer). The table's first count of 1,513 was the first pass's end; the rows after it are a
 second pass over what that pass listed as left.

@@ -993,12 +993,18 @@ func overloadBase(name string) string {
 // with a pattern that has groups yields each match's groups; OptionParser#on
 // is typed by its switch strings (decision 101).
 func (f *fctx) literalOverload(m *Method, owner *Class, args []parser.Node) *entry {
+	if r := literalTwin(m, owner, args, f.f); r != nil {
+		return r
+	}
 	switch {
-	case owner.RubyName == "String" && len(args) >= 1:
-		return f.stringLiteralOverload(m, owner, args)
-	case owner.RubyName == "Array" && m.Name == "pack" && len(args) == 1: // a literal format without U packs bytes (decision 365)
-		if s, ok := args[0].(*parser.StringNode); ok && !strings.ContainsAny(s.Unescaped.Value, "UmMu") {
-			return owner.lookup("__pack_binary")
+	case owner.RubyName == "String" && len(args) == 1 && m.Name == "scan":
+		g, ok := f.literalGroups(args[0])
+		switch {
+		case f.curBlock != nil: // the block form yields groups or matches itself (__scan_block)
+		case ok && g > 0:
+			return owner.lookup("__scan_groups")
+		case !ok && f.lenient(): // a gem's pattern known only at run time: rows or strings, as MRI decides (decision 334)
+			return owner.lookup("__scan_any")
 		}
 	case owner.RubyName == "OptionParser" && (m.Name == "on" || m.Name == "on_tail" || m.Name == "on_head"):
 		if k := f.optKind(args); k != "" {
@@ -1006,18 +1012,32 @@ func (f *fctx) literalOverload(m *Method, owner *Class, args []parser.Node) *ent
 		}
 	case owner.RubyName == "CSV" && owner.metaOf != nil:
 		return f.csvOverload(m, owner, args)
+	}
+	return nil
+}
+
+// literalTwin is the overload a literal argument alone picks, whatever else is known: code generation and the type
+// graph both ask it (decision 579). file is the call's, for a literal's text.
+func literalTwin(m *Method, owner *Class, args []parser.Node, file *File) *entry {
+	switch {
+	case owner.RubyName == "String" && len(args) >= 1:
+		return stringLiteralTwin(m, owner, args, file)
+	case owner.RubyName == "Array" && m.Name == "pack" && len(args) == 1: // a literal format without U packs bytes (decision 365)
+		if s, ok := args[0].(*parser.StringNode); ok && !strings.ContainsAny(s.Unescaped.Value, "UmMu") {
+			return owner.lookup("__pack_binary")
+		}
 	case owner.RubyName == "Float" && (m.Name == "round" || m.Name == "floor" || m.Name == "ceil" || m.Name == "truncate") && len(args) == 1:
 		// x.round(n), floor, ceil and truncate are an Integer for n <= 0, as BigDecimal's: a literal n decides the type (decision 299)
-		if lit, ok := args[0].(*parser.IntegerNode); ok {
-			n, err := strconv.Atoi(f.f.text(lit.Location))
+		if lit, ok := args[0].(*parser.IntegerNode); ok && file != nil {
+			n, err := strconv.Atoi(file.text(lit.Location))
 			if err == nil && n <= 0 {
 				return owner.lookup("__" + m.Name + "_int")
 			}
 		}
 	case owner.RubyName == "BigDecimal" && m.Name == "round" && len(args) == 1:
 		// round(n) is a BigDecimal for n >= 1 and an Integer otherwise (decision 112): a literal n decides the type
-		if lit, ok := args[0].(*parser.IntegerNode); ok {
-			n, err := strconv.Atoi(f.f.text(lit.Location))
+		if lit, ok := args[0].(*parser.IntegerNode); ok && file != nil {
+			n, err := strconv.Atoi(file.text(lit.Location))
 			if err == nil && n >= 1 {
 				return owner.lookup("__round_digits")
 			}
@@ -1031,9 +1051,9 @@ func (f *fctx) literalOverload(m *Method, owner *Class, args []parser.Node) *ent
 // Q, J and w, which can pass 2**63 (decision 465).
 var unpackIntsRe = regexp.MustCompile(`^(\s*[CcSsLlNnVvU][<>]?\*)+\s*$`)
 
-// stringLiteralOverload: String#scan with a pattern that has groups yields each match's groups, and force_encoding of a
-// literal BINARY and unpack1 of a literal a/A/Z/m/u/M first directive make a binary String (decisions 352, 439).
-func (f *fctx) stringLiteralOverload(m *Method, owner *Class, args []parser.Node) *entry {
+// stringLiteralTwin: force_encoding of a literal BINARY and unpack1 of a literal a/A/Z/m/u/M first directive make a
+// binary String, and unpack of starred integer directives an Array of Integers (decisions 352, 439, 465).
+func stringLiteralTwin(m *Method, owner *Class, args []parser.Node, file *File) *entry {
 	arg := args[0]
 	if m.Name == "unpack" {
 		if s, ok := arg.(*parser.StringNode); ok && unpackIntsRe.MatchString(s.Unescaped.Value) {
@@ -1047,23 +1067,8 @@ func (f *fctx) stringLiteralOverload(m *Method, owner *Class, args []parser.Node
 		}
 		return nil
 	}
-	if len(args) != 1 {
-		return nil
-	}
-	switch m.Name {
-	case "scan":
-		g, ok := f.literalGroups(arg)
-		switch {
-		case f.curBlock != nil: // the block form yields groups or matches itself (__scan_block)
-		case ok && g > 0:
-			return owner.lookup("__scan_groups")
-		case !ok && f.lenient(): // a gem's pattern known only at run time: rows or strings, as MRI decides (decision 334)
-			return owner.lookup("__scan_any")
-		}
-	case "force_encoding":
-		if binaryEncodingArg(f.f, arg) {
-			return owner.lookup("__force_encoding_binary")
-		}
+	if len(args) == 1 && m.Name == "force_encoding" && file != nil && binaryEncodingArg(file, arg) {
+		return owner.lookup("__force_encoding_binary")
 	}
 	return nil
 }
