@@ -228,8 +228,10 @@ One of the steps is a change to the check, not to either evaluator: 98 sites com
 printed `^() -> untyped`, with code generation's full type. With the old comparison the end count would be about
 1,600.
 
-Guards: method names compared or listed in `internal/compiler` 3,060 to 3,053 (three greps); rubocop's
-`RUGAROO_TYPEGRAPH_CHECK` 0 before and after; lint clean.
+Guards: method names compared or listed in `internal/compiler` 3,064 to 3,059 (three greps); rubocop's
+`RUGAROO_TYPEGRAPH_CHECK` 0 before and after; lint clean. Two steps are changes to the comparison, not to an
+evaluator: the lambda one (98 sites) and the annotated local's constructor (39). Without them the end count is about
+1,490.
 
 What the pass found beyond the count:
 
