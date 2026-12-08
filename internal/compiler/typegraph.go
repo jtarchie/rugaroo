@@ -1538,6 +1538,9 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 			unify(e.M.Block.Ret, bt, env)
 		}
 	}
+	if t, ok := g.c.iterEnumType(e.M, recv, len(positional(n, args)), n.Block != nil, env); ok && !mentionsVar(t) && !holdsUnknown(t) {
+		return t // `xs.each_with_index` without a block: an Enumerator of what the block would take
+	}
 	ret := e.M.Ret
 	if at := g.armRet(e.M, positional(n, args)); at != nil {
 		ret = at

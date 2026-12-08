@@ -86,18 +86,12 @@ func yielderBlock(ba *parser.BlockArgumentNode) *parser.BlockNode {
 // iterEnum is a blockless call of a prelude iterator with no `__<name>_enum` (`(1..3).each`): an Enumerator over its sequence (a user's each without a block is MRI's LocalJumpError).
 func (f *fctx) iterEnum(n parser.Node, e *entry, recv expr, codes []string, env map[string]Type) (expr, bool) {
 	m := e.M
-	rt, ok := recv.typ.(TClass)
-	if !ok || rt.C.IsModule || !m.File.isPrelude() || len(m.Block.Params) == 0 || len(codes) != len(m.Params) || slices.ContainsFunc(m.Params, func(p Param) bool { return p.Rest || p.Keyword }) {
+	if _, ok := f.c.iterEnumType(m, recv.typ, len(codes), false, env); !ok {
 		return expr{}, false
 	}
-	enum := f.c.classes["Enumerator"]
 	f.bindTypeParams(n, m, env)
+	et, _ := f.c.iterEnumType(m, recv.typ, len(codes), false, env)
 	params := substAll(m.Block.Params, env)
-	elem := params[0]
-	if len(params) == 2 {
-		elem = TTuple{Elems: params}
-	}
-	et := TClass{C: enum, Args: []Type{elem}}
 	ps := []string{"r_ " + f.c.goType(recv.typ)}
 	names := make([]string, len(codes))
 	inspected := []string{}
@@ -117,6 +111,22 @@ func (f *fctx) iterEnum(n parser.Node, e *entry, recv expr, codes []string, env 
 	code := fmt.Sprintf("func(%s) %s { return rbEnumOf(%s, any(r_), %s, nil, nil) }(%s)",
 		strings.Join(ps, ", "), f.c.goType(et), seq, meth, strings.Join(append([]string{f.materialize(recv)}, codes...), ", "))
 	return expr{code: code, typ: et}, true
+}
+
+// iterEnumType is the Enumerator a blockless call of the prelude iterator m answers (iterEnum): of what its block
+// takes, a pair for two. Code generation and the type graph both ask it (decision 579).
+func (c *Compiler) iterEnumType(m *Method, recv Type, nargs int, block bool, env map[string]Type) (Type, bool) {
+	rt, ok := recv.(TClass)
+	if m.Block == nil || !m.Iterator || block || m.Block.Optional || !ok || rt.C.IsModule || m.File == nil || !m.File.isPrelude() ||
+		len(m.Block.Params) == 0 || nargs != len(m.Params) || slices.ContainsFunc(m.Params, func(p Param) bool { return p.Rest || p.Keyword }) {
+		return nil, false
+	}
+	params := substAll(m.Block.Params, env)
+	elem := params[0]
+	if len(params) == 2 {
+		elem = TTuple{Elems: params}
+	}
+	return TClass{C: c.classes["Enumerator"], Args: []Type{elem}}, true
 }
 
 // enumerable is m's block an Enumerator can feed: one closure block of 1-4 values (a Tuple for several).
