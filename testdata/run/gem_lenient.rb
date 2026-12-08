@@ -71,6 +71,7 @@ require "yieldvalish"
 require "badgeish"
 require "viewish"
 require "lookish"
+require "eachlineish"
 p Foo::ORDERINGS
 p Foo::FLAGS
 p Foo::RETURN_IN_ORDER
@@ -311,3 +312,5 @@ p Lookish.run(Lookish::Cfg.new([{ "a" => ["x"], "b" => nil }, 1].first), [[4, 5]
 p Yieldvalish.demo(["a", 1].first)
 # a registry: a Hash iterated before it is filled, sorted by its pairs, and an is_a? splitting its values (Cop::Registry)
 p Badgeish.demo(["a", 1].first)
+# an iterator with keywords on an untyped value, with and without a block (Layout/EndOfLine)
+p Eachlineish.new({ s: "a\nb\nc\n", n: 1 }).run

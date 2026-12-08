@@ -10,7 +10,7 @@ import (
 )
 
 // dynBlockable reports a block-taking method a dynamic call with a block reaches (decision 243): only names some gem
-// call site sends with a block get such wrappers, and not iterators (a range loop) or blocks bound to another self.
+// call site sends with a block get such wrappers, and not blocks bound to another self.
 func (c *Compiler) dynBlockable(name string, m *Method) bool {
 	// ponytail: Kernel's (`tap`, `then`, `open`) would get a wrapper on every class (+5,000 functions in brew); a class's
 	// own override still gets one
@@ -18,7 +18,7 @@ func (c *Compiler) dynBlockable(name string, m *Method) bool {
 		return false
 	}
 	// an optional block's method called dynamically without one (matrix's `r.column(0)`) takes nil for it (decision 414)
-	return (c.dynBlockNames[name] || c.dynBlockAll || m.Block.Optional && !m.Iterator) && (!m.Iterator || !m.hasKeywords()) && (!m.Block.Rest || anyRestBlock(m.Block))
+	return (c.dynBlockNames[name] || c.dynBlockAll || m.Block.Optional && !m.Iterator) && (!m.Block.Rest || anyRestBlock(m.Block))
 }
 
 // anyRestBlock is a gem's unannotated `&block`, `(*untyped) -> untyped`: the dynamic call's rbBlockArg as it is.
