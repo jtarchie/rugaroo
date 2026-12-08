@@ -1220,8 +1220,8 @@ func blockName(m *Method) string {
 }
 
 func (g *typeGraph) call0(m *Method, n *parser.CallNode) Type {
-	if rw := g.rewriteOf(n); rw != nil { // typed as what it is compiled as
-		return g.eval(m, rw)
+	if t, ok := g.byShape(m, n); ok {
+		return t
 	}
 	if ba, ok := n.Block.(*parser.BlockArgumentNode); ok && selfEvals[n.Name] && ba.Expression != nil { // `x.instance_eval(&blk)`: blk's self is x
 		if f, ok := stripOpt(g.eval(m, ba.Expression)).(TFunc); ok && f.SelfPending != "" {
@@ -1379,6 +1379,11 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 	rc, ok := recv.(TClass)
 	if !ok {
 		return TAny{}
+	}
+	if kind, ft, typed := methodFn(rc); typed && n.Block == nil { // a Method's call answers F's result
+		if t := g.c.methodValueType(kind, ft, n.Name); t != nil {
+			return t
+		}
 	}
 	if m.Owner != nil {
 		if t, ok := g.c.selfEnumType(m, m.Owner, m.File, n); ok { // the method's own `to_enum`: an Enumerator of what it yields
@@ -2389,6 +2394,92 @@ func (g *typeGraph) flowKeywords(m, callee *Method, n *parser.CallNode, dyn bool
 			}
 		}
 	}
+}
+
+// methodObj is `recv.method(:name)` or `cls.instance_method(:name)` with a literal name: a Method[F] or
+// UnboundMethod[F], F built by code generation's methodSig from the parameters as the graph types them. nil when it
+// is not one (the receiver's own `method`, a name not found): the call is typed like any other.
+func (g *typeGraph) methodObj(m *Method, n *parser.CallNode) Type {
+	unbound := n.Name == "instance_method" || n.Name == "public_instance_method"
+	ca := callArgs(n)
+	if !unbound && n.Name != "method" && n.Name != "public_method" || n.Block != nil || len(ca) != 1 || literalName(ca[0]) == "" {
+		return nil
+	}
+	lit := literalName(ca[0])
+	recv, self := g.self(m), true
+	if n.Receiver != nil {
+		_, self = n.Receiver.(*parser.SelfNode)
+		recv = g.eval(m, n.Receiver)
+	}
+	if recv == nil || isUnknown(recv) {
+		return nil
+	}
+	anyMethod := func(c string) Type { return TClass{C: g.c.classes[c], Args: []Type{TAny{}}} }
+	if !unbound && !self && methodDyn(recv, g.c.pruneGems && m.File != nil && g.c.gemFile(m.File)) {
+		return anyMethod("Method")
+	}
+	rc, ok := recv.(TClass)
+	if !ok || rc.C.lookup(n.Name) != nil || g.c.topDefs[n.Name] != nil { // the receiver's own `method`
+		return nil
+	}
+	var selfT Type
+	if unbound {
+		if rc.C.metaOf == nil || len(rc.C.metaOf.TypeParams) > 0 {
+			return nil
+		}
+		rc = rc.C.metaOf.instance()
+		selfT = rc
+	}
+	e := rc.C.lookup(lit)
+	if e == nil || g.c.topOverKernel(e, lit) {
+		if td := g.c.topDefs[lit]; td != nil {
+			e = &entry{M: td}
+		}
+	}
+	if e == nil {
+		return nil
+	}
+	if unbound {
+		return g.methodOf("UnboundMethod", e, rc, selfT)
+	}
+	fe, twins := methodFnOf(e)
+	if twins {
+		return anyMethod("Method")
+	}
+	return g.methodOf("Method", fe, rc, nil)
+}
+
+// byShape is a call typed from how it is written, before its receiver is looked at: a Method value, and what code
+// generation rewrites (rewriteOf), typed as what it is compiled as.
+func (g *typeGraph) byShape(m *Method, n *parser.CallNode) (Type, bool) {
+	if t := g.methodObj(m, n); t != nil {
+		return t, true
+	}
+	if rw := g.rewriteOf(n); rw != nil {
+		return g.eval(m, rw), true
+	}
+	return nil, false
+}
+
+// methodOf is a Method or UnboundMethod of e taken from a recv: F from the parameters as the graph types them.
+func (g *typeGraph) methodOf(kind string, e *entry, rc TClass, selfT Type) Type {
+	env := receiverEnv(e, expr{typ: rc})
+	ret, declared := sigRet(e.M)
+	if !declared {
+		if ret = g.read(retSlot(e.M)); ret == nil && !g.resolved {
+			return tgUnknown
+		}
+	}
+	ft := methodSig(e.M, selfT, func(p Param) Type {
+		if p.Pending != "" {
+			return g.paramValue(p)
+		}
+		return subst(p.Type, env)
+	}, subst(ret, env))
+	if slices.ContainsFunc(ft.Params, func(t Type) bool { return t == nil }) {
+		return tgUnknown
+	}
+	return TClass{C: g.c.classes[kind], Args: []Type{ft}}
 }
 
 // bodyOf is the method standing for a class body's statements run from m: self is the class, names resolve from scope.

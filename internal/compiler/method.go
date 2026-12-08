@@ -70,22 +70,60 @@ func (f *fctx) noBlockCall(args []parser.Node) expr {
 	return expr{code: `panic(NewLocalJumpError(Ref(String("no block given (yield)"))))`, noreturn: true}
 }
 
-// methodFnType is F: the target's required positional parameters and its result, bound by env.
-func (f *fctx) methodFnType(n parser.Node, e *entry, env map[string]Type, self Type) TFunc {
+// methodSig is a Method's F: self when unbound, m's required positional parameters as pt types them, and ret. Code
+// generation and the type graph both build F here (decision 579).
+func methodSig(m *Method, self Type, pt func(Param) Type, ret Type) TFunc {
 	var ps []Type
 	if self != nil {
 		ps = append(ps, self)
 	}
-	for _, p := range e.M.Params {
+	for _, p := range m.Params {
 		if !p.Rest && !p.Keyword && p.Default == nil {
-			ps = append(ps, subst(p.Type, env))
+			ps = append(ps, pt(p))
 		}
 	}
-	ret := subst(e.M.Ret, env)
 	if ret == nil {
 		ret = TVoid{}
 	}
-	ft := TFunc{Params: ps, Ret: ret, Proc: true}
+	return TFunc{Params: ps, Ret: ret, Proc: true}
+}
+
+// methodDyn is a receiver whose `method(:name)` is found when it runs, a Method[untyped]: an untyped, nil or abstract
+// value, and a gem's union or nilable one (decision 244).
+func methodDyn(recv Type, lenient bool) bool {
+	return isAny(recv) || isNil(recv) || isAbstract(recv) || (isUnion(recv) || isOpt(recv)) && lenient
+}
+
+// methodFnOf is the definition a bound Method of e takes F from, the overload of fewest arguments (`first`,
+// `__first_0`), and whether its twin is picked from the argument's class at run time, a Method[untyped].
+func methodFnOf(e *entry) (fe *entry, twins bool) {
+	fe = e
+	if o := minOverload(e); o != nil {
+		fe = o
+	}
+	return fe, hasClassTwins(fe)
+}
+
+// methodValueType is what a typed Method or UnboundMethod answers from F alone: its result for a call, F as a Proc,
+// a Method of F without its receiver for a bind.
+func (c *Compiler) methodValueType(kind string, ft TFunc, name string) Type {
+	switch kind + "#" + name {
+	case "UnboundMethod#bind":
+		if len(ft.Params) == 0 {
+			return nil
+		}
+		return TClass{C: c.classes["Method"], Args: []Type{TFunc{Params: ft.Params[1:], Ret: ft.Ret, Proc: true}}}
+	case "Method#call", "Method#[]", "Method#===", "UnboundMethod#bind_call":
+		return ft.Ret
+	case "Method#to_proc":
+		return ft
+	}
+	return nil
+}
+
+// methodFnType is F: the target's required positional parameters and its result, bound by env.
+func (f *fctx) methodFnType(n parser.Node, e *entry, env map[string]Type, self Type) TFunc {
+	ft := methodSig(e.M, self, func(p Param) Type { return subst(p.Type, env) }, subst(e.M.Ret, env))
 	var vars []string
 	freeVars(ft, &vars)
 	if slices.ContainsFunc(vars, func(v string) bool { return v != "Self" }) {
@@ -215,7 +253,7 @@ func (f *fctx) genBoundMethod(n parser.Node, recv expr, name string, public bool
 		f.errorf(n, "possibly-nil %s has no method %s; check it first", recv.typ, name)
 	}
 	self := recv.code == f.selfCode
-	if !self && (isAny(recv.typ) || isNil(recv.typ) || isAbstract(recv.typ) || (isUnion(recv.typ) || isOpt(recv.typ)) && f.lenient()) {
+	if !self && methodDyn(recv.typ, f.lenient()) {
 		// a gem's union (`pattern.method(:convert)` after `respond_to?(:convert)`) is untyped here too (decision 244)
 		return f.genDynMethod(n, expr{code: f.coerce(n, recv, TAny{}), typ: TAny{}}, name, public)
 	}
@@ -227,12 +265,9 @@ func (f *fctx) genBoundMethod(n parser.Node, recv expr, name string, public bool
 		public = false
 	}
 	env := f.callEnv(n, e, recv)
-	fe := e // F's source: an overload by count (`first`, `__first_0`) answers the fewest arguments
-	if o := minOverload(e); o != nil {
-		fe = o
-	}
+	fe, twins := methodFnOf(e) // F's source
 	f.methodTarget(n, fe, name, public)
-	if hasClassTwins(fe) { // `method(:putc).call("x")`: the twin is picked from the argument's class at run time
+	if twins { // `method(:putc).call("x")`: the twin is picked from the argument's class at run time
 		r := f.methodRecv(recv)
 		t := TClass{C: mc, Args: []Type{TAny{}}}
 		code := fmt.Sprintf("&Method[any]{dyn: %s, recv: %s, info: %s}",
@@ -652,7 +687,7 @@ func (f *fctx) methodValueCall(n parser.Node, recv expr, t TClass, name string, 
 	}
 	switch op {
 	case "Method#to_proc":
-		return expr{code: fieldOf(recv.code, "fn"), typ: ft}, true
+		return expr{code: fieldOf(recv.code, "fn"), typ: f.c.methodValueType(kind, ft, name)}, true
 	case "Method#curry":
 		return f.methodCurry(n, recv, ft, args), true
 	case "UnboundMethod#bind":
@@ -675,7 +710,7 @@ func (f *fctx) methodCallTyped(n parser.Node, recv expr, kind string, ft TFunc, 
 		for i, a := range args {
 			codes[i] = f.coerce(a, f.genExpr(a, ft.Params[i]), ft.Params[i])
 		}
-		return expr{code: "(*" + fieldOf(recv.code, "fn") + ")(" + strings.Join(codes, ", ") + ")", typ: ft.Ret}
+		return expr{code: "(*" + fieldOf(recv.code, "fn") + ")(" + strings.Join(codes, ", ") + ")", typ: f.c.methodValueType(kind, ft, map[string]string{"Method": "call", "UnboundMethod": "bind_call"}[kind])}
 	}
 	if f.m == nil || !f.m.quietDynamic {
 		op := kind + "#call"
@@ -721,7 +756,7 @@ func (f *fctx) unboundBind(n parser.Node, recv expr, ft TFunc, args []parser.Nod
 	if !isVoid(ft.Ret) {
 		body, retS = "return "+body, " "+f.c.goType(ft.Ret)
 	}
-	mt := TClass{C: f.c.classes["Method"], Args: []Type{TFunc{Params: rest, Ret: ft.Ret, Proc: true}}}
+	mt := f.c.methodValueType("UnboundMethod", ft, "bind")
 	code := fmt.Sprintf("&%s{fn: Ref(func(%s)%s { %s }), dyn: %s.dyn, recv: %s, info: %s.info}",
 		strings.TrimPrefix(f.c.goType(mt), "*"), strings.Join(ps, ", "), retS, body, u.code, f.coerce(n, obj, TAny{}), u.code)
 	return expr{code: code, typ: mt}
