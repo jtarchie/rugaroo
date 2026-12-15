@@ -230,14 +230,17 @@ func rbFloDivmod(x, y float64, both bool) (float64, float64) {
 	if x != 0 && (!math.IsInf(y, 0) || math.IsInf(x, 0)) {
 		mod = math.Mod(x, y)
 	}
+	if !both { // % alone: no quotient to compute
+		if y*mod < 0 {
+			mod += y
+		}
+		return 0, mod
+	}
 	div := x
 	if !math.IsInf(x, 0) || math.IsInf(y, 0) {
-		div = (x - mod) / y
-		if both {
-			div = math.Round(div)
-		}
+		div = math.Round((x - mod) / y)
 	}
-	if float64(y*mod) < 0 {
+	if y*mod < 0 {
 		mod += y
 		div--
 	}
@@ -288,8 +291,11 @@ func rbDoubleDiv(x, y float64) float64 {
 // which of the two are fixnums (below 2**62), with big_fdiv_int's truncated quotient of a 128-bit-or-wider dividend
 // by a 64-bit divisor where MRI takes it. ponytail: big2dbl's rounding is taken as Go's nearest-even.
 func rbBigFdiv(x, y *big.Int) float64 {
-	if y.Sign() == 0 {
+	if y.Sign() == 0 { // a Bignum past Float's range goes to big_fdiv_int and divides by 0
 		f, _ := new(big.Float).SetInt(x).Float64()
+		if math.IsInf(f, 0) {
+			panic(NewZeroDivisionError(Ref(String("divided by 0"))))
+		}
 		return rbDoubleDiv(f, 0)
 	}
 	if g := new(big.Int).GCD(nil, nil, new(big.Int).Abs(x), new(big.Int).Abs(y)); g.Cmp(big.NewInt(1)) > 0 {
@@ -306,9 +312,26 @@ func rbBigFdiv(x, y *big.Int) float64 {
 			return rbDoubleDiv(dx, float64(y.Int64()))
 		}
 	}
-	// big_fdiv_int: y to 64 bits, x to 128..160 bits, the truncated quotient scaled back
+	// big_fdiv_int: y to 64 bits
 	ey := y.BitLen() - 64
-	ys := rbBigShift(y, ey)
+	return rbBigFdivBy(x, rbBigShift(y, ey), ey)
+}
+
+// rbBigFdivFloat is rb_big_fdiv_double for an Integer over a Float: a double division, unless x is past Float's
+// range, where big_fdiv_float divides by y's 53-bit mantissa ((10**400).fdiv(1e300) is 1e100).
+func rbBigFdivFloat(x *big.Int, y float64) float64 {
+	dx, _ := new(big.Float).SetInt(x).Float64()
+	if math.IsNaN(y) || !math.IsInf(dx, 0) {
+		return rbDoubleDiv(dx, y)
+	}
+	frac, e := math.Frexp(y)
+	m, _ := big.NewFloat(math.Ldexp(frac, 53)).Int(nil)
+	return rbBigFdivBy(x, m, e-53)
+}
+
+// rbBigFdivBy is MRI's big_fdiv: x shifted to 128..160 bits, divided (truncating) by ys, a divisor already shifted
+// right by ey bits, and the quotient scaled back.
+func rbBigFdivBy(x, ys *big.Int, ey int) float64 {
 	ex := x.BitLen() - 128
 	if ex > 32 {
 		ex -= 32

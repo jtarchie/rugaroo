@@ -7,3 +7,11 @@ p (2**70).fdiv(3**50)
 p (10**400).fdiv(3)
 p (3**200).fdiv(7**90)
 p 3575536790282775320.fdiv(1035697519660)
+p (10**400).fdiv(1e300)
+p (2**70).fdiv(3.0)
+p (2**70).fdiv(0)
+begin
+  (10**400).fdiv(0)
+rescue ZeroDivisionError => e
+  puts e.message
+end

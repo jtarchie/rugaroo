@@ -44,6 +44,9 @@ class Bignum < Object
   #: (Bignum) -> Float
   def fdiv(o) = %x{ Float(rbBigFdiv(rbBigBig(self), rbBigBig(o))) }
 
+  #: (Float) -> Float
+  def __fdiv_float(o) = %x{ Float(rbBigFdivFloat(rbBigBig(self), float64(o))) }
+
   #: (Bignum) -> Bignum
   def remainder(o) = %x{
     if o.b == nil && o.i == 0 {

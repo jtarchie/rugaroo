@@ -22,7 +22,7 @@ end
 
 #: (Float) -> bool
 def number_divmod_nan(x)
-  d = 1.0.divmod(x)
+  1.0.divmod(x)
   false
 rescue FloatDomainError
   (1.0 % x).nan?
@@ -2952,8 +2952,8 @@ module NumberTests
     end
 
     def test_round_half_modes
-      assert_equal [2, 3, 2, 3, -3, -2, -2], [2.5.round(half: :even), 2.5.round(half: :up), 2.5.round(half: :down), 2.5.round(half: nil),
-                                             (-2.5).round(half: :up), (-2.5).round(half: :down), (-2.5).round(half: :even)]
+      assert_equal [2, 3, 2, 3], [2.5.round(half: :even), 2.5.round(half: :up), 2.5.round(half: :down), 2.5.round(half: nil)]
+      assert_equal [-3, -2, -2], [(-2.5).round(half: :up), (-2.5).round(half: :down), (-2.5).round(half: :even)]
       assert_equal [4, 4, 3], [3.5.round(half: :even), 3.5.round(half: :up), 3.5.round(half: :down)]
       assert_equal [1.2, 1.3, 1.2, 2.68], [1.25.round(1, half: :even), 1.25.round(1, half: :up), 1.25.round(1, half: :down), 2.675.round(2, half: :even)]
       assert_equal [20, 30, 20, 20], [25.round(-1, half: :even), 25.round(-1, half: :up), 25.round(-1, half: :down), 25.0.round(-1, half: :even)]
