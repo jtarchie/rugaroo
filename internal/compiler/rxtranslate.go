@@ -393,9 +393,12 @@ func rxNot(body string) (string, error) {
 		return "", fmt.Errorf("character class: %w", err)
 	}
 	var rs []rune
-	// a parsed class is one of these, or OpNoMatch (empty)
-	//exhaustive:ignore
+	// a parsed class is one of these, or OpNoMatch (empty); every case is listed, no //exhaustive:ignore: exhaustive
+	// v0.18 finds the directive by `//line`-adjusted line, which the generated Go's directives reorder
 	switch re.Op {
+	case syntax.OpNoMatch, syntax.OpEmptyMatch, syntax.OpAnyCharNotNL, syntax.OpBeginLine, syntax.OpEndLine,
+		syntax.OpBeginText, syntax.OpEndText, syntax.OpWordBoundary, syntax.OpNoWordBoundary, syntax.OpCapture,
+		syntax.OpStar, syntax.OpPlus, syntax.OpQuest, syntax.OpRepeat, syntax.OpConcat, syntax.OpAlternate:
 	case syntax.OpCharClass:
 		rs = re.Rune
 	case syntax.OpAnyChar:
@@ -934,9 +937,7 @@ func rxNew(re *regexp.Regexp) *rxRegexp {
 
 // rxCanEmpty reports whether t can match the empty string; an assertion counts, since it matches nothing but can still match somewhere.
 func rxCanEmpty(t *syntax.Regexp) bool {
-	// an empty match, a star or quest, and the assertions fall through to true
-	//exhaustive:ignore
-	switch t.Op {
+	switch t.Op { // every case listed: see the class switch above on //exhaustive:ignore
 	case syntax.OpNoMatch, syntax.OpLiteral, syntax.OpCharClass, syntax.OpAnyCharNotNL, syntax.OpAnyChar:
 		return t.Op == syntax.OpLiteral && len(t.Rune) == 0
 	case syntax.OpConcat:
@@ -947,8 +948,11 @@ func rxCanEmpty(t *syntax.Regexp) bool {
 		return rxCanEmpty(t.Sub[0])
 	case syntax.OpRepeat:
 		return t.Min == 0 || rxCanEmpty(t.Sub[0])
+	case syntax.OpEmptyMatch, syntax.OpStar, syntax.OpQuest, syntax.OpBeginLine, syntax.OpEndLine,
+		syntax.OpBeginText, syntax.OpEndText, syntax.OpWordBoundary, syntax.OpNoWordBoundary:
+		return true // an assertion matches nothing but can still match somewhere
 	}
-	return true // an empty match, a star or quest, or an assertion
+	return true
 }
 
 func (r *rxRegexp) MatchString(s string) bool {

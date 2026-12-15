@@ -190,9 +190,10 @@ func rbRegexpErr(err error, src string) string {
 		return err.Error()
 	}
 	msg := ""
-	// the codes with an Onigmo twin; the rest keep Go's wording
-	//exhaustive:ignore
+	// the codes with an Onigmo twin; the rest keep Go's wording (every case listed: see rxtranslate.go on //exhaustive:ignore)
 	switch se.Code {
+	case syntax.ErrInternalError, syntax.ErrInvalidCharClass, syntax.ErrInvalidNamedCapture, syntax.ErrInvalidPerlOp,
+		syntax.ErrInvalidRepeatOp, syntax.ErrInvalidUTF8, syntax.ErrNestingDepth, syntax.ErrLarge:
 	case syntax.ErrMissingParen:
 		msg = "end pattern with unmatched parenthesis"
 	case syntax.ErrUnexpectedParen:
