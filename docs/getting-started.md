@@ -125,6 +125,11 @@ def split_words(text, limit = 10) = text.split.first(limit)
 # @rbs name: String                        # one parameter, when the rest infer
 @cache = {} #: Hash[String, Integer]       # an assignment's type
 attr_reader :name #: String                # an attribute's type
+#: String                                  # ... or on the line above (Sorbet's form)
+attr_reader :name
+#: (Integer) -> Integer                    # overloads: one #: line per arm
+#: (String) -> String
+def dbl(x) = x * 2
 nums = data["a"] #: Array[Integer]         # what an untyped value holds
 ```
 
@@ -212,7 +217,8 @@ Every message below is what rugaroo prints today, prefixed by `file:line`.
 | `non-local return from a block Thread.new runs on another goroutine is not supported` | A `return` inside a block another goroutine runs can't reach the method's call (in MRI it raises LocalJumpError in the thread). | Return a value from the block and `return t.value` in the method. |
 | `break with a value is not supported` / `next with a value is not supported` | `break v`, and `next v` where the value is thrown away. | Compute the value first (`find`, `index`), then plain `break`/`next`. |
 | `blocks on untyped receivers are not supported` | A block passed to a method called on an `untyped` value. | Give the receiver a type: a signature on the method it came in through, or `list = value #: Array[Integer]`.  When the receiver is a parameter, the message names it: `parameter x of f is untyped, ...`. |
-| `overloaded signatures (#\|) are not supported` | Inline overloads. | Put them in a `.rbs` file under `sig/`. |
+| `overloaded signatures (#\|) are not supported` | `#\|` is not an overload in rbs-inline. | Write each overload on its own `#:` line. |
+| `` overloaded `#:` signatures of f cannot share one Go signature `` | Stacked `#:` arms with keyword or rest parameters, or different blocks. | Put them in a `.rbs` file under `sig/`, or split the method. |
 | `require_relative must be a top-level statement: rugaroo loads files at compile time` | A `require_relative` inside a method or condition. | Move it to the top of the file. |
 | `encoding ISO-2022-JP is not supported` | 60 encodings are known; the others are listed in [support](support.md#encodings) with why. | Convert at the program's edges. |
 

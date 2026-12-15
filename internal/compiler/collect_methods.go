@@ -206,21 +206,53 @@ func (c *Compiler) inlineSig(f *File, line int) (string, bool) {
 	return f.sigComment(line)
 }
 
+// defInlineSig gives m its `#:` signature; stacked lines on a user def are overloads (decision 580).
+func (c *Compiler) defInlineSig(f *File, n *parser.DefNode, m *Method, line int) {
+	sig, found := c.inlineSig(f, line)
+	if !found {
+		return
+	}
+	if sig == "" {
+		c.errorf(f, n, "overloaded signatures (#|) are not supported: write each overload on its own `#:` line")
+	}
+	m.sigText, m.declared = sig, true
+	if !c.gemFile(f) && f.sigLines(line) > 1 {
+		m.sigText = ""
+		m.sig, m.arms = c.inlineOverloads(f, n, line)
+	}
+}
+
+// inlineOverloads is a def's stacked `#:` lines (rbs-inline's overloads) as decision 12's `.rbs` overloads: the
+// body compiles once under the merged arms, and each call's result narrows to its arm (decision 580).
+func (c *Compiler) inlineOverloads(f *File, n *parser.DefNode, line int) (*rbs.MethodType, []*rbs.MethodType) {
+	sd := &rbs.MethodDecl{Name: n.Name}
+	for _, text := range f.sigArms(line) {
+		mt, err := rbs.ParseMethodType(text)
+		if err != nil {
+			c.errorf(f, n, "%v", err)
+		}
+		sd.Overloads = append(sd.Overloads, mt)
+	}
+	merged := mergeArms(sd)
+	if merged == nil {
+		c.errorf(f, n, "overloaded `#:` signatures of %s cannot share one Go signature: only positional parameters and the same block in every arm are supported (decision 580)", n.Name)
+	}
+	if !sigFitsDef(merged, n.Parameters) {
+		c.errorf(f, n, "overloaded `#:` signatures of %s, merged as `%s`, do not fit its parameters", n.Name, merged)
+	}
+	return merged, sd.Overloads
+}
+
 func (c *Compiler) addDef(f *File, cls *Class, n *parser.DefNode, private bool, scope []*Class) {
 	line := f.line(n.Location.StartOffset)
 	m := &Method{Name: n.Name, GoName: goMethodName(n.Name), Owner: cls, Node: n, srcPos: srcPos{f, line}, Private: private || cls != nil && cls.metaOf == nil && rubyPrivate[n.Name], Scope: scope}
-	if sig, found := c.inlineSig(f, line); found {
-		if sig == "" {
-			c.errorf(f, n, "overloaded signatures (#|) are not supported")
-		}
-		m.sigText, m.declared = sig, true
-	}
-	if m.sigText == "" && cls != nil {
+	c.defInlineSig(f, n, m, line)
+	if m.sig == nil && m.sigText == "" && cls != nil {
 		m.sigText = protocolSig(n) // `def respond_to_missing?(name, priv)`: Ruby's protocol fixes its types (decision 182)
 	}
 	c.defAnnotations(f, cls, n, m, line)
 	m.newTail = newTailDef(n)
-	if m.sigText == "" && !f.isPrelude() {
+	if m.sig == nil && m.sigText == "" && !f.isPrelude() {
 		// A `.rbs` signature fills a method with no inline `#:` (decision 160);
 		// overloads compile once, merged, and each call picks its arm (decision 12).
 		sd := c.sigMethod(cls, n.Name)
@@ -352,11 +384,17 @@ func (c *Compiler) addAttrs(f *File, cls *Class, n *parser.CallNode, args []pars
 	}
 	kind := attrKindOf(n.Name)
 	ty, hasTy := f.trailing[line]
+	if lead := f.sigArms(line); len(lead) > 0 && !c.gemFile(f) { // Sorbet's and zruby's `#: T` on the line above, in user code (decision 580)
+		if hasTy || len(lead) > 1 {
+			c.errorf(f, n, "%s takes one `#:` type, on the line above or trailing it", n.Name)
+		}
+		ty, hasTy = lead[0], true
+	}
 	var rt rbs.Type
 	if hasTy {
 		parsed, err := rbs.ParseType(ty)
 		if err != nil {
-			c.errorf(f, n, "%v", err)
+			c.errorf(f, n, "%s's `#: %s` is not a type: %v", n.Name, ty, err)
 		}
 		rt = parsed
 	}

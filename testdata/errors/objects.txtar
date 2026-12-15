@@ -277,7 +277,7 @@ class Person
   attr_reader :name
 end
 -- attr_bad_type.rb --
-# error: main.rb:3: rbs: unexpected end of type
+# error: main.rb:3: attr_reader's `#: Array[` is not a type: rbs: unexpected end of type
 class Person
   attr_reader :name #: Array[
 end
@@ -1482,3 +1482,19 @@ class Sub < Base
   def members = [:x]
 end
 p Sub.new.members
+-- leading_attr_method_type.rb --
+# error: main.rb:4: attr_reader's `#: () -> String` is not a type
+class P
+  #: () -> String
+  attr_reader :name
+  def initialize = @name = "x"
+end
+puts P.new.name
+-- leading_and_trailing_attr.rb --
+# error: main.rb:4: attr_reader takes one `#:` type, on the line above or trailing it
+class P
+  #: String
+  attr_reader :name #: String
+  def initialize = @name = "x"
+end
+puts P.new.name

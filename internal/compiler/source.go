@@ -223,7 +223,7 @@ func (f *File) indexComments(cs []parser.Comment) {
 // the code line ln, or "".
 func (f *File) sigComment(ln int) (string, bool) {
 	var sig string
-	found := false
+	found, bar := false, false
 	for _, c := range f.leading[ln] {
 		t := c.text
 		switch {
@@ -238,22 +238,29 @@ func (f *File) sigComment(ln int) (string, bool) {
 				found = true
 			}
 		case strings.HasPrefix(t, "|"):
-			found = true
-			sig = "" // overload: unsupported; caller errors
+			bar = true
 		}
+	}
+	if bar {
+		return "", true // `#|` anywhere: unsupported; caller errors (decision 580)
 	}
 	return sig, found
 }
 
 // sigLines counts the `#:` lines before code line ln: rbs-inline reads two or more as overloads.
 func (f *File) sigLines(ln int) int {
-	n := 0
+	return len(f.sigArms(ln))
+}
+
+// sigArms is the text of each `#:` line before code line ln, in order: one arm of an overload each (decision 580).
+func (f *File) sigArms(ln int) []string {
+	var out []string
 	for _, c := range f.leading[ln] {
 		if strings.HasPrefix(c.text, ":") {
-			n++
+			out = append(out, strings.TrimSpace(c.text[1:]))
 		}
 	}
-	return n
+	return out
 }
 
 // annotations returns the `@rbs ...`, `@go_type ...`, `@self ...` and `@dynamic` directives attached

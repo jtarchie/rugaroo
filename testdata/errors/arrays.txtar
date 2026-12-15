@@ -16,7 +16,7 @@ nums.each { |n| next n }
 nums = [1, 2] #: Array[Integer]
 puts nums.size { |n| n }
 -- overload_signature.rb --
-# error: main.rb:4: overloaded signatures (#|) are not supported
+# error: main.rb:4: overloaded signatures (#|) are not supported: write each overload on its own `#:` line
 #: (Integer) -> Integer
 #| (String) -> String
 def ident(x) = x
@@ -241,3 +241,34 @@ p t.==()
 # error: main.rb:3: inject(sym) needs a literal Symbol (`inject(:+)`) or a block
 op = :+
 p [1, 2, 3].inject(op)
+-- overload_bar_between.rb --
+# error: main.rb:5: overloaded signatures (#|) are not supported
+#: (Integer) -> Integer
+#| (Float) -> Float
+#: (String) -> String
+def dbl(x) = x * 2
+p dbl(2)
+-- overload_keyword_arm.rb --
+# error: main.rb:4: overloaded `#:` signatures of kw cannot share one Go signature
+#: (Integer) -> Integer
+#: (k: Integer) -> Integer
+def kw(x = 0, k: 0) = x + k
+p kw(1)
+-- overload_block_arms.rb --
+# error: main.rb:4: overloaded `#:` signatures of blk cannot share one Go signature
+#: () { (Integer) -> void } -> void
+#: () -> Integer
+def blk = 1
+p blk
+-- overload_arity.rb --
+# error: main.rb:4: overloaded `#:` signatures of two, merged as `(Integer | String, ?Integer) -> Integer | String`, do not fit its parameters
+#: (Integer, Integer) -> Integer
+#: (String) -> String
+def two(x) = x
+p two(1)
+-- overload_no_arm_matches.rb --
+# error: main.rb:5: no signature of dbl matches this call
+#: (Integer) -> Integer
+#: (String) -> String
+def dbl(x) = x * 2
+p dbl(1.5)

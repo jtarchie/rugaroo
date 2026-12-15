@@ -790,3 +790,87 @@ module MethodTests
     end
   end
 end
+
+# stacked `#:` lines are rbs-inline overloads: one body under the merged arms, each call's result its arm's (decision 580)
+#: (Integer) -> Integer
+#: (String) -> String
+def method_dbl(x) = x * 2
+
+module MethodTests
+  class OverloadBox
+    #: () -> Integer
+    #: (Integer) -> Integer
+    def inc(n = 0) = n + 1
+
+    #: (Integer) -> Integer
+    #: (Float) -> Float
+    def half(x) = x / 2
+
+    #: (Integer) -> Integer
+    #: (String) -> String
+    def self.thrice(x) = x * 3
+
+    class << self
+      #: String?
+      attr_accessor :mode
+    end
+  end
+
+  # a `#: T` on the line above attr_* types its attributes as the trailing form does (decision 580)
+  module LeadLabel
+    #: String
+    attr_accessor :label
+  end
+
+  class LeadPerson
+    include LeadLabel
+
+    #: String
+    attr_reader :first, :last
+    #: Integer
+    attr_writer :age
+    #: Integer?
+    attr_accessor :height
+
+    def initialize(first, last)
+      @first = first
+      @last = last
+      @age = 0
+      @height = nil
+      @label = ""
+    end
+
+    def age_next = @age + 1
+  end
+
+  class InlineOverloadTest < Minitest::Test
+    def test_top_level_overload
+      assert_equal 7, method_dbl(3) + 1
+      assert_equal "AA", method_dbl("a").upcase
+    end
+
+    def test_method_overload
+      b = OverloadBox.new
+      assert_equal 1, b.inc
+      assert_equal 5, b.inc(4)
+      assert_equal 3, b.half(7)
+      assert_in_delta 3.5, b.half(7.0)
+      assert_equal 10, OverloadBox.thrice(3) + 1
+      assert_equal "XXX", OverloadBox.thrice("x").upcase
+      OverloadBox.mode = "fast"
+      assert_equal 4, OverloadBox.mode.to_s.size
+    end
+
+    def test_leading_attr_type
+      pr = LeadPerson.new("a", "b")
+      assert_equal "AB", (pr.first + pr.last).upcase
+      pr.age = 4
+      assert_equal 5, pr.age_next
+      assert_nil pr.height
+      pr.height = 180
+      assert_equal 181, (pr.height || 0) + 1
+      pr.label = "lbl"
+      assert_equal 3, pr.label.size
+    end
+  end
+end
