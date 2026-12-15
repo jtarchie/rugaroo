@@ -381,8 +381,6 @@ def with_timezone(name, offset = nil, daylight_saving_zone = "")
   end
 end
 
-# ruby_exe and ruby_cmd hand Ruby source to a fresh MRI process; a compiled program has no Ruby to run it (no eval), so each such example skips for good.
-#: (*untyped, **untyped) -> bot
 # mspec's skip outside an example (library/socket's fixture skips a too-long socket path): the example is skipped.
 #: (?String?) -> bot
 def skip(reason = nil) = raise(Minitest::Skip, reason || "Skipped, no message given")
@@ -393,6 +391,8 @@ class MSpec
   def self.enable_feature(_feature) = nil
 end
 
+# ruby_exe and ruby_cmd hand Ruby source to a fresh MRI process; a compiled program has no Ruby to run it (no eval), so each such example skips for good.
+#: (*untyped, **untyped) -> bot
 def ruby_exe(*, **) = raise(Minitest::Skip, "rugaroo: ruby_exe runs Ruby source in a subprocess (no eval)")
 
 #: (*untyped, **untyped) -> bot
