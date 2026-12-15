@@ -99,6 +99,7 @@ type Compiler struct {
 	strSeen               *[]strKey                         // options.strSeen
 	strCollecting         bool                              // options.strCollecting
 	strDoomed             *compileError                     // the first refused append a collecting compile noted: what it reports, whatever follows
+	strDynLate            []compileError                    // code D refusals an eager pass deferred to its pruned output (strDynLateBody)
 	loadCode              map[*File]string                  // a required file's top level, generated, for the loadFile that splices it
 	required              map[*File]bool                    // user files require_relative loaded: they run where required, not as a top level of their own
 	stmtFile              map[parser.Node]*File
@@ -471,6 +472,7 @@ type options struct {
 	noPrune       bool                     // keep every declaration (RUGAROO_NO_PRUNE=1 also sets it): the whole-prelude program (decision 207)
 	env           envConfig                // the RUGAROO_* environment, read once by compile
 	testHook      func()                   // tests only: runs at the start of compileWith, to inject a panic
+	testEager     bool                     // tests only: every compile emits every dispatcher, as errPruneIncomplete's fallback does
 	genCount      *int                     // test hook: genExpr calls, summed over every pass
 	genLimit      *int                     // test hook: the count after which genExpr fails the compile
 	instances     []string                 // generic instances to create before link, by instKey (decision 308)
@@ -810,6 +812,7 @@ func compileOnce(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	}
 	final := compileWith
 	compileWith := func(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options, dynEvery bool) ([]byte, error) {
+		dynEvery = dynEvery || opts.testEager
 		out, err := final(ctx, preludeFS, sources, opts, dynEvery)
 		for {
 			for errors.Is(err, errWidenRedo) || errors.Is(err, errGraphRepair) {
@@ -1101,6 +1104,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	}
 	c.codegen.report(formatted, ferr)
 	c.typeAgree(formatted)
+	c.strDynLateCheck(formatted) // nil when formatGo failed: nothing kept
 	if errors.Is(ferr, errPruneIncomplete) {
 		return nil, ferr
 	}

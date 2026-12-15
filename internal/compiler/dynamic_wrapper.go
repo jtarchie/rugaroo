@@ -427,6 +427,10 @@ func (c *Compiler) dynWrapperBodyOrWarn(cls *Class, e *entry, name string) (body
 				panic(r)
 			}
 			if ce.proof && c.strMut != nil { // a mutable String parameter a dynamic call would bind a plain String to: code D, never a wrapper that raises
+				if c.dynEvery { // eager: refused only if pruning keeps the wrapper
+					body = c.strDynLateBody(c.strDynErr(e.M, "it is called on an untyped receiver"))
+					return
+				}
 				c.strDynRefuse(e.M, "it is called on an untyped receiver")
 			}
 			c.warn(nil, nil, "%s#%s cannot be called dynamically: %s", cls.RubyName, name, ce.Error())

@@ -275,6 +275,42 @@ func TestMinitest(t *testing.T) {
 	}
 }
 
+// TestMinitestSuite compiles testdata/test as one program, as `rugaroo test testdata/test` does (decision 84): a file
+// TestMinitest compiles alone can still fail beside the others. It only compiles (the build and run are decision 81's
+// slow path), and a refusal the design states program-wide is a skip naming it (decision 582); any other error fails.
+func TestMinitestSuite(t *testing.T) {
+	if testing.Short() {
+		t.Skip("compiles the whole suite as one program (~70 s)")
+	}
+	t.Parallel()
+	paths := mustGlob(t, "testdata/test/*_test.rb")
+	files := make([]File, 0, len(paths))
+	for _, p := range paths {
+		src, err := os.ReadFile(p) //nolint:gosec // testdata path
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, File{Name: p, Src: src})
+	}
+	_, _, err := CompileFiles(t.Context(), files)
+	if err == nil {
+		return
+	}
+	for _, limit := range suiteLimits {
+		if strings.Contains(err.Error(), limit) {
+			t.Skipf("a program-wide limit (decision 582): %v", err)
+		}
+	}
+	t.Fatalf("the suite as one program: %v", err)
+}
+
+// suiteLimits are the refusals decision 582 lists for the suite as one program, each a whole-program rule.
+var suiteLimits = []string{
+	"is marked # @value but the program asks which of its instance variables are set (decision 441)", // decision 153: any instance_variables call marks every class
+	"which a block that may run on another thread (line",                                             // decision 543 code T (ivar): any thread block refuses every mutable ivar
+	"reads or writes by name here, where rugaroo does not follow it",                                 // decision 543 code D (ivar): any computed send refuses every mutable ivar
+}
+
 // TestMulti compiles each testdata/multi/<case>/*.rb, sorted, as one program
 // (decision 84) and compares it with MRI loading the same files in one
 // process, as rake's test loader does.

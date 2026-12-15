@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"bytes"
 	"fmt"
 	"slices"
 	"strings"
@@ -656,13 +657,18 @@ func strDynMsg(m, how string) string {
 
 // strDynRefuse is code D at m's definition: a dispatcher or class object would call it with a plain String.
 func (c *Compiler) strDynRefuse(m *Method, how string) {
+	panic(c.strDynErr(m, how))
+}
+
+// strDynErr is strDynRefuse's error.
+func (c *Compiler) strDynErr(m *Method, how string) compileError {
 	if m != nil && m.Kind == kindSynth && m.Name == "new" && m.Owner != nil && m.Owner.metaOf != nil { // a class object's new: its initialize
 		if init := m.Owner.metaOf.lookup("initialize"); init != nil {
 			m, how = init.M, "its class object's `new` is called on an untyped value"
 		}
 	}
 	if m == nil || m.File == nil || m.Node == nil {
-		panic(compileError{proof: true, msg: strDynMsg("", how)})
+		return compileError{proof: true, msg: strDynMsg("", how)}
 	}
 	msg := strDynMsg("`"+m.String()+"`", how)
 	if !slices.ContainsFunc(m.Params, func(p Param) bool { return holdsStrBuf(p.Type) }) && m.Ret != nil && holdsStrBuf(m.Ret) { // a reader of a mutable ivar: its value would be boxed into any
@@ -670,7 +676,24 @@ func (c *Compiler) strDynRefuse(m *Method, how string) {
 	}
 	ce := catchCompileError(func() { c.errorf(m.File, m.Node, "%s", msg) })
 	ce.proof = true
-	panic(*ce)
+	return *ce
+}
+
+// strDynLateBody is the wrapper body for a code D refusal in an eager pass (dynEvery: every dispatcher emitted before
+// pruning, decision 543 §4): a marker the pruner keeps only if kept code reaches the dispatcher, which
+// strDynLateCheck then refuses as the lazy pass would have at emission.
+func (c *Compiler) strDynLateBody(ce compileError) string {
+	c.strDynLate = append(c.strDynLate, ce)
+	return fmt.Sprintf("\tpanic(%q)\n", fmt.Sprintf("rugaroo: strdyn %d", len(c.strDynLate)-1))
+}
+
+// strDynLateCheck raises the first deferred code D refusal whose wrapper survived pruning.
+func (c *Compiler) strDynLateCheck(formatted []byte) {
+	for i, ce := range c.strDynLate {
+		if bytes.Contains(formatted, fmt.Appendf(nil, "%q", fmt.Sprintf("rugaroo: strdyn %d", i))) {
+			panic(ce)
+		}
+	}
 }
 
 // strSynthNews gives a class object's `new` its initialize's mutable parameters, so a dispatcher that reaches it refuses by code D.
