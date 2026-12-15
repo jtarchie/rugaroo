@@ -55,48 +55,49 @@ ruby/spec numbers come from a dated `go run ./cmd/rubyspec` run (see
 
 ## Core classes — stable
 
-ruby/spec numbers: `go run ./cmd/rubyspec core` on 2026-12-06 (commit 6cb8216f, MRI 4.0.10, `--int-overflow=promote`: [decision 572](decisions/572.md)). "Of those run" leaves out examples skipped because they use something rugaroo leaves out by design (Bignum by default, String mutation, `eval`, ...); the skipped column counts those.
+ruby/spec numbers: `go run ./cmd/rubyspec core` on 2026-12-15 (commit 8f3bdda4, MRI 4.0.10, `--int-overflow=promote`: [decision 572](decisions/572.md)). "Of those run" leaves out examples skipped because they use something rugaroo leaves out by design (Bignum by default, String mutation, `eval`, ...); the skipped column counts those.
 
 | Class | Tier | ruby/spec pass (of those run) | Skipped | Notes |
 |---|---|---:|---:|---|
-| `Array` | stable | 727 of 828 (88%) | 387 |  |
+| `Array` | stable | 782 of 888 (88%) | 335 |  |
 | `Array#pack`, `String#unpack` | stable | 2,966 of 3,011 (99%) | 166 | No C pointers (`P`, `p`); Bignum directives need `promote`. |
-| `Hash` | stable | 314 of 366 (86%) | 196 | Insertion-ordered; `Hash#[]` is typed `V?`. |
-| `String` | stable | 1,333 of 1,685 (79%) | 678 | Immutable ([decision 58](decisions/058.md)), except appending: `<<`/`concat` on an unaliased local ([decision 382](decisions/382.md)), and on a String something else holds as a shared mutable buffer ([decision 543](decisions/543.md)); and `setbyte` on an unaliased local, or on an ivar in `initialize` ([decision 395](decisions/395.md)). |
-| `Symbol` | stable | 90 of 111 (81%) | 67 |  |
-| `Integer` | stable | 342 of 425 (80%) | 173 | 64-bit; operators call an object's `coerce`; see below. |
-| `Float` | stable | 171 of 194 (88%) | 67 |  |
-| `Rational`, `Complex` | stable | 160 of 215 (74%) | 111 | Mixed arithmetic coerces as MRI. |
-| `Numeric` | stable | 35 of 68 (51%) | 247 |  |
-| `Range` | stable | 326 of 358 (91%) | 248 |  |
+| `Hash` | stable | 342 of 398 (86%) | 164 | Insertion-ordered; `Hash#[]` is typed `V?`. |
+| `String` | stable | 1,468 of 1,843 (80%) | 520 | Immutable ([decision 58](decisions/058.md)), except appending: `<<`/`concat` on an unaliased local ([decision 382](decisions/382.md)), and on a String something else holds as a shared mutable buffer ([decision 543](decisions/543.md)); and `setbyte` on an unaliased local, or on an ivar in `initialize` ([decision 395](decisions/395.md)). |
+| `Symbol` | stable | 105 of 128 (82%) | 50 |  |
+| `Integer` | stable | 372 of 455 (82%) | 143 | 64-bit; operators call an object's `coerce`; see below. |
+| `Float` | stable | 197 of 220 (90%) | 41 |  |
+| `Rational`, `Complex` | stable | 164 of 238 (69%) | 88 | Mixed arithmetic coerces as MRI. |
+| `Numeric` | stable | 35 of 67 (52%) | 244 |  |
+| `Range` | stable | 430 of 464 (93%) | 142 |  |
 | `Set` | stable | 87 of 105 (83%) | 71 | Core, as in MRI 4.0. |
-| `Struct`, `Data` | stable | 119 of 147 (81%) | 111 |  |
-| `Enumerable` | stable | 236 of 307 (77%) | 184 | Elements with equal keys can come out of `sort_by`, `max_by(n)` and `min_by(n)` in another order than MRI's, whose order depends on the platform's `qsort_r`. |
-| `Enumerator`, `Enumerator::Lazy`, arithmetic sequences | stable | 46 of 70 (66%) | 278 | `next`/`peek`, `Enumerator.new` generators. |
-| `Comparable` | stable | 0 of 46 (0%) | 8 | ruby/spec's fixture class doesn't compile, so every example errors; covered by rugaroo's own tests. |
-| `Regexp`, `MatchData` | stable | 267 of 357 (75%) | 83 | Ruby syntax translated to Go's regexp engines. |
-| `Time` | stable | 403 of 496 (81%) | 156 |  |
-| `Random` | stable | 53 of 59 (90%) | 28 | The same sequence as MRI for a given seed. |
+| `Struct`, `Data` | stable | 134 of 163 (82%) | 95 |  |
+| `Enumerable` | stable | 251 of 347 (72%) | 189 | Elements with equal keys can come out of `sort_by`, `max_by(n)` and `min_by(n)` in another order than MRI's, whose order depends on the platform's `qsort_r`. |
+| `Enumerator`, `Enumerator::Lazy`, arithmetic sequences | stable | 110 of 154 (71%) | 192 | `next`/`peek`, `Enumerator.new` generators. |
+| `Comparable` | stable | 17 of 20 (85%) | 34 | |
+| `Regexp`, `MatchData` | stable | 304 of 381 (80%) | 59 | Ruby syntax translated to Go's regexp engines. |
+| `Time` | stable | 430 of 527 (82%) | 125 |  |
+| `Random` | stable | 55 of 61 (90%) | 26 | The same sequence as MRI for a given seed. |
 | `Math` | stable | 116 of 117 (99%) | 126 |  |
-| `File`, `Dir`, `FileTest` | stable | 724 of 830 (87%) | 400 |  |
-| `File::Stat` | stable | 38 of 103 (37%) | 32 | Partial. |
-| `IO`, `ARGF`, `$stdin` | stable | 599 of 828 (72%) | 770 | `IO.popen`, `system` and backticks run real processes. |
-| `ENV` | stable | 75 of 87 (86%) | 106 |  |
-| `Kernel` | stable | 836 of 1,174 (71%) | 722 | No `eval`, `binding` or `load`. |
-| `Exception` and its subclasses | stable | 93 of 157 (59%) | 99 |  |
-| `Proc`, `Method`, `UnboundMethod` | stable | 108 of 252 (43%) | 146 |  |
-| `Module`, `Class` | stable | 225 of 372 (60%) | 732 | No computed `define_method` or runtime reopening in user code. |
-| `BasicObject`, `Object`, `nil`, `true`, `false` | stable | 83 of 149 (56%) | 88 |  |
-| `Thread`, `Queue`, `SizedQueue`, `Mutex`, `ThreadGroup` | stable | 174 of 270 (64%) | 289 | Goroutines and channels; `SizedQueue` is a Go channel (decision 403). |
-| `Fiber` | stable | 25 of 68 (37%) | 121 |  |
-| `Signal`, `Process` | stable | 44 of 121 (36%) | 269 | `trap`, `Process.kill`, `spawn`, `wait`. |
-| `Marshal` | stable | 53 of 257 (21%) | 95 | Round-trips its own bytes, not MRI's, so specs that compare bytes fail; `load` also reads an MRI stream of core values (a gem's data file). |
+| `File`, `Dir`, `FileTest` | stable | 728 of 837 (87%) | 393 |  |
+| `File::Stat` | stable | 91 of 117 (78%) | 18 | Partial. |
+| `IO`, `ARGF`, `$stdin` | stable | 703 of 973 (72%) | 486 | `IO.popen`, `system` and backticks run real processes. |
+| `ENV` | stable | 75 of 90 (83%) | 103 |  |
+| `Kernel` | stable | 913 of 1,224 (75%) | 672 | No `eval`, `binding` or `load`. |
+| `Exception` and its subclasses | stable | 94 of 156 (60%) | 94 |  |
+| `Proc`, `Method`, `UnboundMethod` | stable | 119 of 212 (56%) | 238 |  |
+| `Module`, `Class` | stable | 237 of 384 (62%) | 720 | No computed `define_method` or runtime reopening in user code. |
+| `BasicObject`, `Object`, `nil`, `true`, `false` | stable | 84 of 116 (72%) | 67 |  |
+| `Thread`, `Queue`, `SizedQueue`, `Mutex`, `ThreadGroup` | stable | 174 of 280 (62%) | 268 | Goroutines and channels; `SizedQueue` is a Go channel (decision 403). |
+| `Fiber` | stable | 63 of 118 (53%) | 71 |  |
+| `Signal`, `Process` | stable | 67 of 145 (46%) | 251 | `trap`, `Process.kill`, `spawn`, `wait`. |
+| `Marshal` | stable | 61 of 278 (22%) | 74 | Round-trips its own bytes, not MRI's, so specs that compare bytes fail; `load` also reads an MRI stream of core values (a gem's data file). |
 | `Encoding` | stable | 73 of 151 (48%) | 19 | 60 encodings ([list](#encodings)), no per-String tag ([decisions 136](decisions/136.md), [439](decisions/439.md)). |
 | `Warning`, `GC`, `ObjectSpace` | stable | 15 of 28 (54%) | 95 | The parts a program can observe; no heap walking. |
 | `Encoding::Converter` | stable | 63 of 80 (79%) | 63 | On `String#encode`'s tables: `convert`, `finish`, `primitive_convert` (its offset/size limits aside), `last_error`, `convpath`, ... ([decisions 452](decisions/452.md), [455](decisions/455.md)). |
-| `Binding`, `TracePoint`, refinements | not supported | 0 of 56 (0%) | 106 | Need an interpreter at run time. |
-| `IO::Buffer` | experimental | 160 of 165 (97%) | 19 | Bytes in memory shared by a buffer and its slices ([142](../examples/142_io_buffer/main.rb), [decision 577](decisions/577.md)): `map` reads the file once, so writes to a SHARED mapping do not reach the file, and a String given to `for` with a block is not changed by the buffer's writes. |
-| `ObjectSpace::WeakMap`/`WeakKeyMap`, `Enumerator::Chain`/`Product` | not supported | 9 of 94 (10%) | 19 | Not written yet, except an `ObjectSpace::WeakMap` that holds its values strongly; `WeakRef` (`require "weakref"`) covers weak references. |
+| `Binding`, `TracePoint`, refinements | not supported | 0 of 59 (0%) | 103 | Need an interpreter at run time. |
+| `IO::Buffer` | experimental | 160 of 165 (97%) | 20 | Bytes in memory shared by a buffer and its slices ([142](../examples/142_io_buffer/main.rb), [decision 577](decisions/577.md)): `map` reads the file once, so writes to a SHARED mapping do not reach the file, and a String given to `for` with a block is not changed by the buffer's writes. |
+| `ObjectSpace::WeakKeyMap`, `Enumerator::Product` | stable | 54 of 60 (90%) | 11 | Loaded when a file names them ([decision 578](decisions/578.md)). |
+| `ObjectSpace::WeakMap`, `Enumerator::Chain` | not supported | 9 of 32 (28%) | 9 | Not written yet, except an `ObjectSpace::WeakMap` that holds its values strongly; `WeakRef` (`require "weakref"`) covers weak references. |
 
 `Integer` is 64-bit: overflow raises `RangeError` unless the program opts into
 `--int-overflow=wrap` (stable) or `promote` (Bignum, experimental;
