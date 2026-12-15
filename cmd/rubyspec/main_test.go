@@ -10,6 +10,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/jtarchie/rugaroo"
 )
 
 // TestMain lets a test run main() as a child process (RUBYSPEC_TEST_MAIN=1), for flags and exit statuses.
@@ -292,5 +295,42 @@ func TestTestLineInterleaved(t *testing.T) {
 	}
 	if !slices.Equal(got, []string{".", "E"}) {
 		t.Fatalf("results %q, want [. E]", got)
+	}
+}
+
+// TestMspecCompiles compiles mspec.rb with one trivial spec: go test compiles no other program that loads the
+// harness, so a harness that no longer compiles (stacked `#:` lines on one def, decision 580) showed up only as a
+// ruby/spec run in which every program failed.
+func TestMspecCompiles(t *testing.T) {
+	root := t.TempDir()
+	for name, src := range map[string]string{
+		"spec_helper.rb":     "",
+		"core/x/one_spec.rb": "require_relative '../../spec_helper'\n\ndescribe \"X\" do\n  it \"adds\" do\n    (1 + 1).should == 2\n  end\nend\n",
+	} {
+		p := filepath.Join(root, name)
+		err := os.MkdirAll(filepath.Dir(p), 0o750)
+		if err == nil {
+			err = os.WriteFile(p, []byte(src), 0o600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := t.Context()
+	p, err := parser.NewParser(ctx, parser.WithVersion(parser.SyntaxVersionLatest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prog, err := load(ctx, p, root, []string{"core/x/one_spec.rb"}, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := make([]rugaroo.File, len(prog.files))
+	for i, f := range prog.files {
+		files[i] = rugaroo.File{Name: f.name, Src: []byte(f.text)}
+	}
+	_, _, skips, err := rugaroo.CompileTestsSkipping(ctx, files, rugaroo.NewInference())
+	if err != nil || len(skips) > 0 {
+		t.Fatalf("mspec.rb with a trivial spec: err %v, skipped %v", err, skips)
 	}
 }
