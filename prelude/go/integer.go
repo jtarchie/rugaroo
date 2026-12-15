@@ -138,14 +138,16 @@ func rbIntShr(x, n Integer) Integer {
 	return rbIntShl(x, -n)
 }
 
-// rbIntRoundTo is Integer#floor/ceil/truncate/round(digits) (mode 0..3); digits >= 0 leave x as is.
+// rbIntRoundTo is Integer#floor/ceil/truncate/round(digits) (mode 0..2, then round's half up 3, half even 4, half down
+// 5); digits >= 0 leave x as is.
 func rbIntRoundTo(x, digits Integer, mode int) Integer {
 	rbIntDigitsArg(digits)
 	if digits >= 0 {
 		return x
 	}
-	if digits < -18 { // 10**19 is past int64: only 0 or an overflow is left
-		over := mode == 0 && x < 0 || mode == 1 && x > 0 || mode == 3 && (x >= 5e18 || x <= -5e18)
+	if digits < -18 { // 10**19 is past int64: only 0 or an overflow is left; round is 0 past 19 digits (int_round_zero_p)
+		half := digits == -19 && (mode == 3 && (x >= 5e18 || x <= -5e18) || mode > 3 && (x > 5e18 || x < -5e18))
+		over := mode == 0 && x < 0 || mode == 1 && x > 0 || half
 		if over {
 			rbIntOverflow(x, "round to", digits)
 		}
@@ -161,9 +163,9 @@ func rbIntRoundTo(x, digits Integer, mode int) Integer {
 		q--
 	case mode == 1 && r > 0:
 		q++
-	case mode == 3 && 2*r >= p:
+	case mode == 3 && 2*r >= p, mode > 3 && (2*r > p || 2*r == p && mode == 4 && q%2 != 0):
 		q++
-	case mode == 3 && 2*r <= -p:
+	case mode == 3 && 2*r <= -p, mode > 3 && (2*r < -p || 2*r == -p && mode == 4 && q%2 != 0):
 		q--
 	}
 	v, ok := rbIntMulOk(q, p)

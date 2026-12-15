@@ -586,7 +586,6 @@ class String < Object
   #: () -> String
   def next = succ
 
-  # One character set only (no intersection of several, as MRI's).
   #: (String) -> Integer
   def count(chars) = %x{
     in := rbCharSet(string(chars))
@@ -599,11 +598,25 @@ class String < Object
     return Integer(n)
   }
 
+  # Several sets (two or three; ponytail: four or more is a compile error, add a `__count_4` or a rest twin the
+  # dynamic dispatchers take) count what all of them hold, their intersection, as MRI's; so do delete's and squeeze's.
+  #: (String, String) -> Integer
+  def __count_2(a, b) = %x{ Integer(rbCountIn(string(self), rbCharSets(string(a), string(b)))) }
+
+  #: (String, String, String) -> Integer
+  def __count_3(a, b, c) = %x{ Integer(rbCountIn(string(self), rbCharSets(string(a), string(b), string(c)))) }
+
   #: () -> String
   def squeeze = %x{ String(rbSqueeze(string(self), func(rune) bool { return true })) }
 
   #: (String) -> String
   def __squeeze_1(chars) = %x{ String(rbSqueeze(string(self), rbCharSet(string(chars)))) }
+
+  #: (String, String) -> String
+  def __squeeze_2(a, b) = %x{ String(rbSqueeze(string(self), rbCharSets(string(a), string(b)))) }
+
+  #: (String, String, String) -> String
+  def __squeeze_3(a, b, c) = %x{ String(rbSqueeze(string(self), rbCharSets(string(a), string(b), string(c)))) }
 
   #: () -> String
   def swapcase = %x{ rbNewStr(self, String(rbSwapcase(string(self), false))) }
@@ -757,9 +770,14 @@ class String < Object
   #: (Regexp, ?untyped) -> String?
   def __slice_regexp(re, n = 0) = __idx_regexp(re, n)
 
-  # One character set only (no intersection of several, as MRI's).
   #: (String) -> String
   def delete(chars) = tr(chars, "")
+
+  #: (String, String) -> String
+  def __delete_2(a, b) = %x{ rbNewStr(self, String(rbDeleteIn(string(self), rbCharSets(string(a), string(b))))) }
+
+  #: (String, String, String) -> String
+  def __delete_3(a, b, c) = %x{ rbNewStr(self, String(rbDeleteIn(string(self), rbCharSets(string(a), string(b), string(c))))) }
 
   #: () -> Integer
   def to_i = %x{

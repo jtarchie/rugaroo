@@ -1026,6 +1026,8 @@ func literalTwin(m *Method, owner *Class, args []parser.Node, file *File) *entry
 		if s, ok := args[0].(*parser.StringNode); ok && !strings.ContainsAny(s.Unescaped.Value, "UmMu") {
 			return owner.lookup("__pack_binary")
 		}
+	case owner.RubyName == "Float" && m.Name == "round" && len(args) >= 1 && isKwHash(args[len(args)-1]):
+		return floatRoundKwTwin(owner, args[:len(args)-1], file)
 	case owner.RubyName == "Float" && (m.Name == "round" || m.Name == "floor" || m.Name == "ceil" || m.Name == "truncate") && len(args) == 1:
 		// x.round(n), floor, ceil and truncate are an Integer for n <= 0, as BigDecimal's: a literal n decides the type (decision 299)
 		if lit, ok := args[0].(*parser.IntegerNode); ok && file != nil {
@@ -1042,6 +1044,29 @@ func literalTwin(m *Method, owner *Class, args []parser.Node, file *File) *entry
 				return owner.lookup("__round_digits")
 			}
 		}
+	}
+	return nil
+}
+
+func isKwHash(n parser.Node) bool {
+	_, ok := n.(*parser.KeywordHashNode)
+	return ok
+}
+
+// floatRoundKwTwin is Float#round(half:)'s overload by its positional digits (decision 581): none or a literal <= 0 an
+// Integer (__round_kw, __round_int_kw), any other a Float (__round_1_kw).
+func floatRoundKwTwin(owner *Class, pos []parser.Node, file *File) *entry {
+	switch len(pos) {
+	case 0:
+		return owner.lookup("__round_kw")
+	case 1:
+		if lit, ok := pos[0].(*parser.IntegerNode); ok && file != nil {
+			n, err := strconv.Atoi(file.text(lit.Location))
+			if err == nil && n <= 0 {
+				return owner.lookup("__round_int_kw")
+			}
+		}
+		return owner.lookup("__round_1_kw")
 	}
 	return nil
 }

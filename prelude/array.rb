@@ -481,6 +481,38 @@ class Array < Object
     out
   end
 
+  # combination, permutation, repeated_combination and repeated_permutation with a block (decision 581): each one a
+  # fresh Array, streamed from a copy of self as MRI's (so a break stops it and memory is the one being built); self.
+  #: (Integer) { (Array[E]) -> void } -> self
+  def __combination_block(k) = %x{
+    rbEachCombination(slices.Clone(self.s), int(k), func(c *Array[E]) bool { blk(c); return true })
+    return self
+  }
+
+  #: () { (Array[E]) -> void } -> self
+  def __permutation_block = %x{
+    rbEachPermutation(slices.Clone(self.s), len(self.s), func(c *Array[E]) bool { blk(c); return true })
+    return self
+  }
+
+  #: (Integer) { (Array[E]) -> void } -> self
+  def __permutation_1_block(k) = %x{
+    rbEachPermutation(slices.Clone(self.s), int(k), func(c *Array[E]) bool { blk(c); return true })
+    return self
+  }
+
+  #: (Integer) { (Array[E]) -> void } -> self
+  def __repeated_combination_block(k) = %x{
+    rbEachRepeated(slices.Clone(self.s), int(k), true, func(c *Array[E]) bool { blk(c); return true })
+    return self
+  }
+
+  #: (Integer) { (Array[E]) -> void } -> self
+  def __repeated_permutation_block(k) = %x{
+    rbEachRepeated(slices.Clone(self.s), int(k), false, func(c *Array[E]) bool { blk(c); return true })
+    return self
+  }
+
   # product with a block: MRI copies self and other before the first yield, yields each pair, returns self (decision 570).
   #: [U] (Array[U]) { ([E, U]) -> void } -> self
   def __product_block(other)

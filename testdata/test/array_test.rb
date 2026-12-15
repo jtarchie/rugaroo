@@ -24,6 +24,13 @@ end
 #: (bool) -> Array[String]
 def array_pick(b) = b ? ["x"] : []
 
+#: (Array[Integer], Integer) -> Array[Array[Integer]]
+def array_combos(xs, k)
+  out = [] #: Array[Array[Integer]]
+  xs.combination(k) { |c| out << c }
+  out
+end
+
 # Helpers for the checks that were testdata/run/array_blocks.rb.
 #: (Array[Integer], Integer) -> Integer?
 def index_of(arr, target)
@@ -3727,6 +3734,44 @@ module ArrayTests
       seen = [] #: Array[String]
       assert_equal [[1.0, 42, "x"], %w[1.0 42 x]], [array_mixed_each(seen), seen]
       assert_equal [[1.5, 0], [:a, 1]], [1.5, :a].each_with_index.to_a
+    end
+  end
+
+  # decision 581: the block forms stream fresh Arrays and return self
+  class ArrayCombinatoricsBlockTest < Minitest::Test
+    def test_combination_family_with_a_block
+      xs = [1, 2, 3]
+      got = []
+      assert_same xs, xs.combination(2) { |c| got << c }
+      assert_equal [[1, 2], [1, 3], [2, 3]], got
+      got = []
+      assert_same xs, xs.permutation { |c| got << c }
+      assert_equal xs.permutation.to_a, got
+      pairs = []
+      xs.permutation(2) { |a, b| pairs << (a * 10) + b }
+      assert_equal [12, 13, 21, 23, 31, 32], pairs
+      sums = []
+      xs.repeated_combination(2) { |a, b| sums << a + b }
+      assert_equal [2, 3, 4, 4, 5, 6], sums
+      got = []
+      xs.repeated_permutation(2) { |c| got << c }
+      assert_equal xs.repeated_permutation(2).to_a, got
+      assert_equal [[]], array_combos([1, 2], 0)
+      assert_equal [], array_combos([1, 2], 3)
+    end
+
+    def test_combination_block_breaks_and_yields_fresh_arrays
+      n = 0
+      (1..30).to_a.combination(10) { |_c| n += 1; break if n == 4 }
+      (1..14).to_a.permutation { |_c| n += 1; break if n == 8 }
+      (1..14).to_a.repeated_permutation(14) { |_c| n += 1; break if n == 12 }
+      assert_equal 12, n
+      seen = []
+      [1, 2, 3].combination(2) { |c| c << 0; seen << c }
+      assert_equal [[1, 2, 0], [1, 3, 0], [2, 3, 0]], seen
+      ys = [1, 2, 3]
+      ys.combination(2) { |_c| ys << 4 if ys.size < 4 }
+      assert_equal [1, 2, 3, 4], ys
     end
   end
 end

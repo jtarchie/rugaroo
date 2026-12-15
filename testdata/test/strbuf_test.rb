@@ -523,4 +523,19 @@ module StrbufTests
       assert_equal "axby-axby", "#{t}-#{s << "y"}"
     end
   end
+
+  # decision 581: delete! and squeeze! with several sets, their intersection
+  class StrbufCharSetsTest < Minitest::Test
+    def test_delete_and_squeeze_bang_with_several_sets
+      s = +"hello"
+      assert_equal ["heo", "heo"], [s.delete!("l", "lo"), s]
+      t = +"abc"
+      assert_nil t.delete!("x", "a-z")
+      u = +"aaabbb"
+      assert_equal ["aaab", "aaab"], [u.squeeze!("a-z", "b"), u]
+      assert_nil u.squeeze!("a-z", "b")
+      v = +"aabbcc"
+      assert_equal "abbc", v.squeeze!("a-z", "^b", "^d")
+    end
+  end
 end

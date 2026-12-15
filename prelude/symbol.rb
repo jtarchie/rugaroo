@@ -39,6 +39,20 @@ class Symbol < Object
   #: () -> String
   def inspect = %x{ rbSymbolInspect(string(self)) }
 
+  # round's `half:` as MRI's rb_num_get_rounding_option: :up is 3 (rbIntRoundTo's half up), :even 4, :down 5, in any case.
+  #: () -> Integer
+  def __round_mode = %x{
+    switch s := string(self); {
+    case strings.EqualFold(s, "up"):
+      return 3
+    case strings.EqualFold(s, "even"):
+      return 4
+    case strings.EqualFold(s, "down"):
+      return 5
+    }
+    panic(NewArgumentError(Ref(String("invalid rounding mode: " + string(self)))))
+  }
+
   #: () -> Integer
   def size = name.size
 

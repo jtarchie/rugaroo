@@ -106,6 +106,35 @@ class Float < Object
     return rbIntRoundTo(rbFloatToI(x), digits, 3)
   }
 
+  # round(half:) (decision 581): literalTwin picks __round_kw without digits, __round_int_kw for a literal digits <= 0
+  # (an Integer, as __round_int) and __round_1_kw otherwise (a Float). The mode is read first, as MRI's flo_round.
+  #: (?half: Symbol?) -> Integer
+  def __round_kw(half: nil) = __round_int_by(0, half ? half.__round_mode : 3)
+
+  #: (Integer, ?half: Symbol?) -> Integer
+  def __round_int_kw(digits, half: nil) = __round_int_by(digits, half ? half.__round_mode : 3)
+
+  #: (Integer, ?half: Symbol?) -> Float
+  def __round_1_kw(digits, half: nil) = __round_1_by(digits, half ? half.__round_mode : 3)
+
+  #: (Integer, Integer) -> Integer
+  def __round_int_by(digits, mode) = %x{
+    x := float64(self)
+    if digits == 0 {
+      return rbFloatToI(rbRoundHalf(x, 1, int(mode)))
+    }
+    return rbIntRoundTo(rbFloatToI(x), digits, int(mode))
+  }
+
+  #: (Integer, Integer) -> Float
+  def __round_1_by(digits, mode) = %x{
+    rbIntDigitsArg(digits)
+    if digits <= 0 {
+      panic(NewArgumentError(Ref(String("rugaroo: Float#round(digits) needs digits > 0"))))
+    }
+    return Float(rbFloatDigits(float64(self), int(digits), int(mode)))
+  }
+
   #: (Integer) -> Integer
   def __floor_int(digits) = %x{ return rbIntRoundTo(rbFloatToI(math.Floor(float64(self))), digits, 0) }
 
@@ -165,24 +194,19 @@ class Float < Object
   # The result takes the divisor's sign, as MRI's flo_mod.
   #: (Float) -> Float
   def %(other) = %x{
-    if other == 0 {
-      panic(NewZeroDivisionError(Ref(String("divided by 0"))))
-    }
-    m := math.Mod(float64(self), float64(other))
-    if m != 0 && (m < 0) != (other < 0) {
-      m += float64(other)
-    }
+    _, m := rbFloDivmod(float64(self), float64(other), false)
     return Float(m)
   }
 
   #: (Float) -> Float
   def modulo(other) = self % other
 
+  # MRI's flodivmod: the quotient is (x - x%y)/y rounded, not floor(x/y) (1.0.divmod(0.1) is [9, ...]; div stays 10).
   #: (Float) -> [Integer, Float]
-  def divmod(other)
-    m = self % other
-    [(self / other).floor, m]
-  end
+  def divmod(other) = %x{
+    d, m := rbFloDivmod(float64(self), float64(other), true)
+    return Tuple2[Integer, Float]{rbFloatToI(d), Float(m)}
+  }
 
   #: (Float) -> Float
   def fdiv(other) = self / other

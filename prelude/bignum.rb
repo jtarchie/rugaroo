@@ -40,8 +40,9 @@ class Bignum < Object
     return Tuple2[Bignum, Bignum]{q, m}
   }
 
+  # MRI's rb_int_fdiv_double: (10**400).fdiv(10**399) is 10.0, where both to_f are Infinity.
   #: (Bignum) -> Float
-  def fdiv(o) = to_f / o.to_f
+  def fdiv(o) = %x{ Float(rbBigFdiv(rbBigBig(self), rbBigBig(o))) }
 
   #: (Bignum) -> Bignum
   def remainder(o) = %x{

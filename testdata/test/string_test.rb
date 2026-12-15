@@ -3436,4 +3436,14 @@ module StringTests
       assert_equal ["ll", "e", "ell", nil, nil], [:hello[/l+/], :hello[/(h)(e)/, 2], :hello["ell"], :hello["z"], :hello[/z/]]
     end
   end
+
+  # decision 581: several sets are their intersection (the bang forms are in strbuf_test.rb)
+  class StringCharSetsTest < Minitest::Test
+    def test_count_delete_squeeze_with_several_sets
+      assert_equal [2, 1, 7, 6], ["hello world".count("lo", "o"), "hello".count("lo", "o"), "hello world".count("a-z", "^l"), "hello world".count("a-z", "^l", "^h")]
+      assert_equal ["heo", "ab", "he "], ["hello".delete("l", "lo"), "a-b".delete("a-", "-"), "hello world".delete("a-z", "^h", "^e")]
+      assert_equal ["aaabccc", "aaabbbccc", "abbbc"], ["aaabbbccc".squeeze("a-z", "b"), "aaabbbccc".squeeze("x", "a-z"), "aaabbbccc".squeeze("a-z", "^b", "^d")]
+      assert_equal 1, "a^b".count("^", "^")
+    end
+  end
 end

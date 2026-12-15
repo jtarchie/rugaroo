@@ -448,13 +448,13 @@ func rbCharSet(spec string) func(rune) bool {
 	return func(r rune) bool { return set[r] != negate }
 }
 
-// rbStripSel trims from the left and/or right the characters every selector set holds (String#strip("a-c", "^b")).
-func rbStripSel(s string, left, right bool, sels ...string) string {
-	sets := make([]func(rune) bool, len(sels))
-	for i, sel := range sels {
-		sets[i] = rbCharSet(sel)
+// rbCharSets is the intersection of several tr-style sets: count, delete, squeeze and strip with more than one.
+func rbCharSets(specs ...string) func(rune) bool {
+	sets := make([]func(rune) bool, len(specs))
+	for i, spec := range specs {
+		sets[i] = rbCharSet(spec)
 	}
-	in := func(r rune) bool {
+	return func(r rune) bool {
 		for _, set := range sets {
 			if !set(r) {
 				return false
@@ -462,6 +462,11 @@ func rbStripSel(s string, left, right bool, sels ...string) string {
 		}
 		return true
 	}
+}
+
+// rbStripSel trims from the left and/or right the characters every selector set holds (String#strip("a-c", "^b")).
+func rbStripSel(s string, left, right bool, sels ...string) string {
+	in := rbCharSets(sels...)
 	if left {
 		s = strings.TrimLeftFunc(s, in)
 	}
@@ -469,6 +474,30 @@ func rbStripSel(s string, left, right bool, sels ...string) string {
 		s = strings.TrimRightFunc(s, in)
 	}
 	return s
+}
+
+// rbCountIn is how many characters of s in accepts.
+func rbCountIn(s string, in func(rune) bool) int {
+	n := 0
+	for _, r := range s {
+		if in(r) {
+			n++
+		}
+	}
+	return n
+}
+
+// rbDeleteIn is s without the characters in accepts; an invalid byte stays, as it is no character of any set.
+func rbDeleteIn(s string, in func(rune) bool) string {
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		r, n := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && n == 1 || !in(r) {
+			b.WriteString(s[i : i+n])
+		}
+		i += n
+	}
+	return b.String()
 }
 
 // rbSqueeze collapses runs of one repeated character that in accepts.

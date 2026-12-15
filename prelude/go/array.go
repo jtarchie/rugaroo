@@ -79,9 +79,16 @@ func rbSplatVal[E comparable](a *Array[E], i int) *E {
 // rbCombinations is every k-combination of all, in MRI's order.
 func rbCombinations[E comparable](all []E, k int) *Array[*Array[E]] {
 	out := &Array[*Array[E]]{}
+	rbEachCombination(all, k, func(c *Array[E]) bool { out.s = append(out.s, c); return true })
+	return out
+}
+
+// rbEachCombination yields each k-combination of all as a fresh Array, in MRI's order, until yield is false: the
+// block form streams, so memory is O(k) and a break stops it (decision 581).
+func rbEachCombination[E comparable](all []E, k int, yield func(*Array[E]) bool) {
 	n := len(all)
 	if k < 0 || k > n {
-		return out
+		return
 	}
 	idx := make([]int, k)
 	for i := range idx {
@@ -92,13 +99,15 @@ func rbCombinations[E comparable](all []E, k int) *Array[*Array[E]] {
 		for i, j := range idx {
 			c[i] = all[j]
 		}
-		out.s = append(out.s, &Array[E]{s: c})
+		if !yield(&Array[E]{s: c}) {
+			return
+		}
 		i := k - 1
 		for i >= 0 && idx[i] == n-k+i {
 			i--
 		}
 		if i < 0 {
-			return out
+			return
 		}
 		idx[i]++
 		for j := i + 1; j < k; j++ {
@@ -110,17 +119,22 @@ func rbCombinations[E comparable](all []E, k int) *Array[*Array[E]] {
 // rbPermutations is every k-permutation of all, in MRI's order.
 func rbPermutations[E comparable](all []E, k int) *Array[*Array[E]] {
 	out := &Array[*Array[E]]{}
+	rbEachPermutation(all, k, func(c *Array[E]) bool { out.s = append(out.s, c); return true })
+	return out
+}
+
+// rbEachPermutation yields each k-permutation of all as a fresh Array, in MRI's order, until yield is false.
+func rbEachPermutation[E comparable](all []E, k int, yield func(*Array[E]) bool) {
 	n := len(all)
 	if k < 0 || k > n {
-		return out
+		return
 	}
 	used := make([]bool, n)
 	cur := make([]E, 0, k)
-	var rec func()
-	rec = func() {
+	var rec func() bool
+	rec = func() bool {
 		if len(cur) == k {
-			out.s = append(out.s, &Array[E]{s: slices.Clone(cur)})
-			return
+			return yield(&Array[E]{s: slices.Clone(cur)})
 		}
 		for i := range n {
 			if used[i] {
@@ -128,13 +142,16 @@ func rbPermutations[E comparable](all []E, k int) *Array[*Array[E]] {
 			}
 			used[i] = true
 			cur = append(cur, all[i])
-			rec()
+			ok := rec()
 			cur = cur[:len(cur)-1]
 			used[i] = false
+			if !ok {
+				return false
+			}
 		}
+		return true
 	}
 	rec()
-	return out
 }
 
 // rbToAry is destructuring's implicit to_ary on an untyped value: an
@@ -234,29 +251,41 @@ func rbFlattenRows[U comparable](rows []*Array[U], depth int) *Array[U] {
 // rbRepeated is Array#repeated_combination (combo) or #repeated_permutation, eagerly in MRI's order.
 func rbRepeated[E comparable](all []E, k int, combo bool) *Array[*Array[E]] {
 	out := &Array[*Array[E]]{}
-	n := len(all)
-	if k < 0 || n == 0 && k > 0 {
-		return out
-	}
-	if rbAllocTooBig(k, 8) { // MRI: ArgumentError from rb_ary_new's size check
+	if k >= 0 && (len(all) > 0 || k == 0) && rbAllocTooBig(k, 8) { // MRI: ArgumentError from rb_ary_new's size check
 		panic(NewArgumentError(Ref(String("array size too big"))))
 	}
-	idx := make([]int, k)
-	for {
+	rbEachRepeated(all, k, combo, func(c *Array[E]) bool {
 		if rbAllocTooBig(len(out.s)+1, 24+k*8) { // eager, so the combinations built so far count
 			panic(NewNoMemoryError(Ref(String("failed to allocate memory"))))
 		}
+		out.s = append(out.s, c)
+		return true
+	})
+	return out
+}
+
+// rbEachRepeated yields each repeated k-combination (combo) or k-permutation of all as a fresh Array, in MRI's order,
+// until yield is false.
+func rbEachRepeated[E comparable](all []E, k int, combo bool, yield func(*Array[E]) bool) {
+	n := len(all)
+	if k < 0 || n == 0 && k > 0 {
+		return
+	}
+	idx := make([]int, k)
+	for {
 		c := make([]E, k)
 		for i, j := range idx {
 			c[i] = all[j]
 		}
-		out.s = append(out.s, &Array[E]{s: c})
+		if !yield(&Array[E]{s: c}) {
+			return
+		}
 		i := k - 1
 		for i >= 0 && idx[i] == n-1 {
 			i--
 		}
 		if i < 0 {
-			return out
+			return
 		}
 		idx[i]++
 		for j := i + 1; j < k; j++ {

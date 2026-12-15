@@ -20,6 +20,14 @@ rescue RangeError
   "RangeError"
 end
 
+#: (Float) -> bool
+def number_divmod_nan(x)
+  d = 1.0.divmod(x)
+  false
+rescue FloatDomainError
+  (1.0 % x).nan?
+end
+
 #: (Integer, ?Integer, ?Integer) -> Integer
 def number_chain(a, b = a + 1, c = b + 1) = a + b + c
 
@@ -2913,6 +2921,59 @@ module NumberTests
 
     def test_rationalize
       assert_equal [Rational(5, 1), Rational(1, 1), 1], [5.rationalize, 1.rationalize(0.1), -3.rationalize.denominator]
+    end
+  end
+
+  # decision 581: flodivmod, rb_int_fdiv_double and round(half:), as MRI's
+  class NumberMriArithTest < Minitest::Test
+    def test_float_divmod_rounds_the_quotient
+      assert_equal [9, 0.09999999999999995], 1.0.divmod(0.1)
+      assert_equal 10, 1.0.div(0.1)
+      assert_equal [23, 0.10000000000000026], 7.divmod(0.3)
+      assert_equal [0.09999999999999995, 0.10000000000000026], [1.0 % 0.1, 7.modulo(0.3)]
+      assert_equal [[-9, 2.7755575615628914e-17], [-1, -Float::INFINITY]], [-0.9.divmod(0.1), 1.0.divmod(-Float::INFINITY)]
+      assert_equal [[0, -0.0], [3, -0.0]], [-0.0.divmod(2.0), -12.0.divmod(-4)]
+      assert number_divmod_nan(Float::NAN)
+      assert_equal "FloatDomainError", number_class_of { Float::INFINITY.divmod(2.0) }
+      begin
+        1.0.divmod(0.0)
+        flunk "no ZeroDivisionError"
+      rescue ZeroDivisionError => e
+        assert_equal "divided by 0", e.message
+      end
+    end
+
+    def test_integer_fdiv_is_mris
+      assert_equal 3452298.3037137683, 3575536790282775320.fdiv(1035697519660)
+      assert_equal [3.5, -0.0, 1.0 / 3], [7.fdiv(2), 0.fdiv(-5), 1.fdiv(3)]
+      assert_equal [Float::INFINITY, -Float::INFINITY], [1.fdiv(0), -1.fdiv(0)]
+      assert 0.fdiv(0).nan?
+      assert_equal [1024819115206086.2, 1.0, 0.4], [9223372036854775807.fdiv(9000), 9223372036854775807.fdiv(9223372036854775807), 2.fdiv(5)]
+    end
+
+    def test_round_half_modes
+      assert_equal [2, 3, 2, 3, -3, -2, -2], [2.5.round(half: :even), 2.5.round(half: :up), 2.5.round(half: :down), 2.5.round(half: nil),
+                                             (-2.5).round(half: :up), (-2.5).round(half: :down), (-2.5).round(half: :even)]
+      assert_equal [4, 4, 3], [3.5.round(half: :even), 3.5.round(half: :up), 3.5.round(half: :down)]
+      assert_equal [1.2, 1.3, 1.2, 2.68], [1.25.round(1, half: :even), 1.25.round(1, half: :up), 1.25.round(1, half: :down), 2.675.round(2, half: :even)]
+      assert_equal [20, 30, 20, 20], [25.round(-1, half: :even), 25.round(-1, half: :up), 25.round(-1, half: :down), 25.0.round(-1, half: :even)]
+      assert_equal [40, -40, 0, 2], [35.round(-1, half: :even), -35.round(-1, half: :even), 0.5.round(0, half: :even), 2.5.round(0, half: :EVEN)]
+      assert_equal [1.5258789062e-05, 1.5258789062e-05, 1.5258789063e-05],
+                   [(2.0**-16).round(15, half: :even), (2.0**-16).round(15, half: :down), (2.0**-16).round(15, half: :up)]
+      assert_equal 25, 25.round(half: :bogus)
+      assert_equal 0, 6000000000000000000.round(-20)
+      digits = 1
+      assert_equal 1.2, 1.25.round(digits, half: :even)
+      assert_equal "FloatDomainError", number_class_of { Float::INFINITY.round(half: :even) }
+      assert Float::NAN.round(2, half: :down).nan?
+      %w[2.5 25].each do |s|
+        begin
+          s == "25" ? 25.round(1, half: :bogus) : 2.5.round(half: :bogus)
+          flunk "no ArgumentError"
+        rescue ArgumentError => e
+          assert_equal "invalid rounding mode: bogus", e.message
+        end
+      end
     end
   end
 end

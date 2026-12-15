@@ -348,8 +348,9 @@ class Integer < Object
     return out
   }
 
+  # MRI's rb_int_fdiv_double: gcd-reduced first, so 3575536790282775320.fdiv(1035697519660) is MRI's, not to_f / other.
   #: (Integer) -> Float
-  def fdiv(other) = to_f / other
+  def fdiv(other) = %x{ Float(rbIntFdiv(self, other)) }
 
   #: (Float) -> Float
   def __fdiv_float(other) = to_f / other
@@ -606,6 +607,17 @@ class Integer < Object
 
   #: (Integer) -> Integer
   def __round_1(digits) = %x{ rbIntRoundTo(self, digits, 3) }
+
+  # round(half:) (decision 581): without digits self, the mode unread, as MRI's int_round.
+  #: (?Integer?, ?half: Symbol?) -> Integer
+  def __round_kw(digits = nil, half: nil)
+    return self unless digits
+
+    __round_by(digits, half ? half.__round_mode : 3)
+  end
+
+  #: (Integer, Integer) -> Integer
+  def __round_by(digits, mode) = %x{ rbIntRoundTo(self, digits, int(mode)) }
 
   #: (Integer) -> Integer
   def __floor_1(digits) = %x{ rbIntRoundTo(self, digits, 0) }

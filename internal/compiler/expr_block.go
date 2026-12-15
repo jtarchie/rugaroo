@@ -326,7 +326,7 @@ func (f *fctx) bindLenientTuple(n parser.Node, names blockParams, tt TTuple) ([]
 
 // fixedWidthNames yield Arrays of exactly their Integer argument's length: `xs.combination(2)` gives pairs, never a
 // short one (decision 557).
-var fixedWidthNames = map[string]bool{"combination": true, "permutation": true, "each_cons": true}
+var fixedWidthNames = map[string]bool{"combination": true, "permutation": true, "each_cons": true, "repeated_combination": true, "repeated_permutation": true}
 
 // fixedPassNames hand their block the elements of the Enumerator they are called on, unchanged.
 var fixedPassNames = map[string]bool{
