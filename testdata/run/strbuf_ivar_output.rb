@@ -848,6 +848,45 @@ def iv54_run
   p q.show
 end
 
+# a55_same_name: two classes of one last name in different modules are two classes
+module Iv55A
+  class Page
+    def initialize = @out = +"x"
+    def add55(s) = @out << s
+    def out = @out
+  end
+end
+module Iv55B
+  TITLE = "fixed"
+  class Page
+    def initialize = @out = TITLE
+    def out = @out
+  end
+end
+def iv55_run
+  a = Iv55A::Page.new
+  t = a.out
+  a.add55("1")
+  b = Iv55B::Page.new
+  p t, a.out, b.out, t.equal?(a.out)
+end
+
+# a56_prelude_last_name: a program class named like a library one (Enumerator::Lazy) is the program's
+module Iv56
+  class Lazy
+    def initialize = @buf = +""
+    def add56(s) = @buf << s
+    def buf = @buf
+  end
+end
+def iv56_run
+  l = Iv56::Lazy.new
+  b = l.buf
+  l.add56("z")
+  p b, l.buf
+end
+
+
 iv01_run
 iv02_run
 iv03_run
@@ -902,3 +941,5 @@ iv51_run
 iv52_run
 iv53_run
 iv54_run
+iv55_run
+iv56_run

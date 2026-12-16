@@ -750,7 +750,7 @@ func (c *Compiler) strIvarOf(k *Class, name string, elems bool) bool {
 		set = c.strMut.ivElem
 	}
 	for _, a := range k.ancestors() {
-		if set[sfLastSeg(a.RubyName)+"#"+name] {
+		if set[sfIvarKey(a.RubyName, name)] {
 			return true
 		}
 	}

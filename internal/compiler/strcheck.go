@@ -221,12 +221,11 @@ func (c *Compiler) strCheckIvar(owner, name string) string {
 	if owner == "" {
 		return "-"
 	}
-	for _, k := range c.classList {
-		if sfLastSeg(k.RubyName) != owner {
-			continue
-		}
-		if iv := k.Ivars[name]; iv != nil && iv.Type != nil {
-			return agreeWord(holdsStrBuf(iv.Type))
+	if k := c.classes[owner]; k != nil {
+		for _, a := range k.ancestors() { // an ivar's field is on the topmost class of the chain that mentions it (declareIvar)
+			if iv := a.Ivars[name]; iv != nil && iv.Type != nil {
+				return agreeWord(holdsStrBuf(iv.Type))
+			}
 		}
 	}
 	return "-"

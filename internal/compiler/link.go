@@ -2,7 +2,9 @@ package compiler
 
 import "context"
 
-func (c *Compiler) link(ctx context.Context) {
+// linkSupers resolves every superclass and include, and refuses a cycle: what constant lookup and ancestors() need,
+// so the mutable-String walk (strFlowRun) runs after it and names classes as Ruby resolves them (decision 584).
+func (c *Compiler) linkSupers() {
 	for _, cls := range c.classList {
 		if sup := c.superclassOf(cls); sup != nil {
 			cls.Super = sup
@@ -13,6 +15,9 @@ func (c *Compiler) link(ctx context.Context) {
 		}
 	}
 	c.checkCycles()
+}
+
+func (c *Compiler) link(ctx context.Context) {
 	c.checkInstanceBounds()
 	c.checkNumeric()
 	c.buildMetas()

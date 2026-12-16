@@ -34,7 +34,7 @@ type strMutable struct {
 	elems  map[strKey]map[int]bool // def node -> positional parameters that hold a container of them
 	kw     map[strKey]map[string]bool
 	why    map[strKey]string // per fresh site: the appending place, for the warning
-	ivars  map[string]bool   // "Owner#@name" of each instance variable that holds one, Owner its last name segment
+	ivars  map[string]bool   // "Owner#@name" of each instance variable that holds one, Owner the class's full name (sfIvarKey)
 	ivElem map[string]bool   // "Owner#@name" of each instance variable whose container's elements are mutable Strings
 	nodes  map[strKey]bool   // every node the walk keyed whose place is in the class (the check mode's)
 	locals map[strKey]bool   // a local's write whose local is in the class, for its `#:` annotation
@@ -66,8 +66,8 @@ type sfPlace struct {
 	param  int    // positional index in def, or -1
 	kwName string // keyword parameter name in def
 	frozen bool
-	class  string // the class of an object made here (a fresh String, `C.new`), "" when not known
-	owner  string // an ivar's class or module; "" for one the walk cannot tie to an instance (a class body, `def self.x`, an instance_eval block)
+	class  string // the class of an object made here (a fresh String, `C.new`), by full name; "" when not known
+	owner  string // an ivar's class or module, by full name; "" for one the walk cannot tie to an instance (a class body, `def self.x`, an instance_eval block)
 }
 
 type sfEdge struct {
@@ -84,7 +84,7 @@ type sfDef struct {
 	rest   bool
 	ret    int
 	yields []int
-	owner  string // the class or module whose body holds the def, "" at the top level
+	owner  string // the class or module whose body holds the def, by full name (`A::B`, `A::B.self` for its class object); "" at the top level
 	done   bool   // its body was walked: params and yields hold every place
 }
 
@@ -108,12 +108,13 @@ type strFlow struct {
 	frozen   bool
 	in       map[int][]int       // place -> the origins of its edges so far, for a receiver's kind
 	pending  []*sfCall           // calls on a receiver a user method may answer, bound after the walk
-	supers   map[string]string   // a class's superclass, by last name segment, for the initialize a new runs
-	includes map[string][]string // the modules a class body includes
+	supers   map[string]string   // a class's superclass, by full name, for the initialize a new runs
+	includes map[string][]string // the modules a class body includes, by full name
+	lex      []*Class            // the class and module bodies the walk is in, for resolving a constant as Ruby does
 	parent   map[int]int         // the closure's path back to a seed, which RUGAROO_STRBUF_WHY prints with an error
 	debugWhy bool
 	adj      map[int][]int  // the closure's edges both ways, for the seeds a refused place reaches (refusedSeeds)
-	ivars    map[string]int // "Owner#@name" -> the ivar's place
+	ivars    map[string]int // sfIvarKey -> the ivar's place
 	early    []sfEarly      // calls bound before the walk reached their callee's body
 	writes   map[strKey]int // a local's `x = v`: its place, for an annotation on it
 	selfOff  int            // > 0 inside a block whose self the walk does not know (instance_eval, define_method, Class.new)
@@ -248,16 +249,61 @@ func (s *strFlow) freshStr(n parser.Node, frozen bool) []int {
 	return []int{s.place(sfPlace{kind: sfFresh, name: s.text(n), node: n, frozen: frozen, class: "String"})}
 }
 
-// sfConstName is a constant's last name segment, "" for any other node.
-func sfConstName(f *File, n parser.Node) string {
-	switch r := n.(type) {
-	case *parser.ConstantReadNode:
-		return r.Name
-	case *parser.ConstantPathNode:
-		return sfLastSeg(f.text(r.GetLocation()))
+// constClass is the full name of the class or module constant n names where the walk is, as Ruby resolves it
+// (lexically, then by ancestry); "" for any other node, a constant holding a value, or one that does not resolve.
+func (s *strFlow) constClass(n parser.Node) string {
+	switch n.(type) {
+	case *parser.ConstantReadNode, *parser.ConstantPathNode:
+	default:
+		return ""
+	}
+	var cls *Class
+	if catchCompileError(func() { cls, _ = s.c.lookupConst(s.file, n, s.lex) }) != nil || cls == nil {
+		return ""
+	}
+	return cls.RubyName
+}
+
+// recvConst names a constant receiver: the class it resolves to, or else its own text, a name no user method is
+// defined under, so a call on a constant holding a value binds none (coerce refuses a flavor change there, §2.3).
+func (s *strFlow) recvConst(n parser.Node) string {
+	switch n.(type) {
+	case *parser.ConstantReadNode, *parser.ConstantPathNode:
+		if k := s.constClass(n); k != "" {
+			return k
+		}
+		return strings.TrimPrefix(s.file.text(n.GetLocation()), "::")
 	}
 	return ""
 }
+
+// bodyClass is the class or module a `class`/`module` keyword opens, and its full name: lexically under the
+// enclosing body when it does not resolve (never "", the top level's owner).
+func (s *strFlow) bodyClass(path parser.Node) (*Class, string) {
+	var cls *Class
+	if catchCompileError(func() { cls, _ = s.c.lookupConst(s.file, path, s.lex) }) == nil && cls != nil {
+		return cls, cls.RubyName
+	}
+	name := strings.TrimPrefix(s.file.text(path.GetLocation()), "::")
+	if len(s.lex) > 0 {
+		name = s.lex[len(s.lex)-1].RubyName + "::" + name
+	}
+	return nil, name
+}
+
+// inBody walks fn inside a class or module body: constants there resolve under it.
+func (s *strFlow) inBody(cls *Class, fn func()) {
+	if cls == nil {
+		fn()
+		return
+	}
+	s.lex = append(s.lex, cls)
+	defer func() { s.lex = s.lex[:len(s.lex)-1] }()
+	fn()
+}
+
+// sfIvarKey is how both the walk and codegen name an instance variable of a class or module: `A::B#@x`.
+func sfIvarKey(owner, name string) string { return owner + "#" + name }
 
 func (s *strFlow) text(n parser.Node) string {
 	t := s.file.text(n.GetLocation())
@@ -296,14 +342,19 @@ func (s *strFlow) declareIn(n parser.Node, owner string) {
 	walkNode(n, func(x parser.Node) (bool, bool) {
 		switch x := x.(type) {
 		case *parser.ClassNode:
-			name := sfLastSeg(s.file.text(x.ConstantPath.GetLocation()))
-			if x.Superclass != nil {
-				s.supers[name] = sfLastSeg(s.file.text(x.Superclass.GetLocation()))
+			cls, name := s.bodyClass(x.ConstantPath)
+			if x.Superclass != nil { // resolved outside the body, as Ruby does
+				if sup := s.constClass(x.Superclass); sup != "" {
+					s.supers[name] = sup
+				} else {
+					s.supers[name] = strings.TrimPrefix(s.file.text(x.Superclass.GetLocation()), "::")
+				}
 			}
-			s.declareIn(x.Body, name)
+			s.inBody(cls, func() { s.declareIn(x.Body, name) })
 			return false, false
 		case *parser.ModuleNode:
-			s.declareIn(x.Body, sfLastSeg(s.file.text(x.ConstantPath.GetLocation())))
+			cls, name := s.bodyClass(x.ConstantPath)
+			s.inBody(cls, func() { s.declareIn(x.Body, name) })
 			return false, false
 		case *parser.SingletonClassNode:
 			s.declareIn(x.Body, owner+".self")
@@ -318,7 +369,7 @@ func (s *strFlow) declareIn(n parser.Node, owner string) {
 					into += ".self"
 				}
 				for _, a := range callArgs(x) {
-					if m := sfConstName(s.file, a); m != "" {
+					if m := s.constClass(a); m != "" {
 						s.includes[into] = append(s.includes[into], m)
 					}
 				}
@@ -525,10 +576,19 @@ func (s *strFlow) eval(n parser.Node) []int {
 		s.evalDef(n)
 		return nil
 	case *parser.ClassNode, *parser.ModuleNode, *parser.SingletonClassNode:
-		s.push(nil)
-		for _, ch := range n.CompactChildNodes() {
-			s.eval(ch)
+		var cls *Class
+		switch n := n.(type) {
+		case *parser.ClassNode:
+			cls, _ = s.bodyClass(n.ConstantPath)
+		case *parser.ModuleNode:
+			cls, _ = s.bodyClass(n.ConstantPath)
 		}
+		s.push(nil)
+		s.inBody(cls, func() {
+			for _, ch := range n.CompactChildNodes() {
+				s.eval(ch)
+			}
+		})
 		s.pop()
 		return nil
 	case *parser.LocalVariableReadNode, *parser.LocalVariableWriteNode, *parser.LocalVariableOrWriteNode, *parser.LocalVariableAndWriteNode,
@@ -630,7 +690,7 @@ func (s *strFlow) ivarPlace(name string, n parser.Node) int {
 	if owner == "" { // self is a class object, main, or an object an instance_eval block runs on: not followed
 		return s.place(sfPlace{kind: sfIvar, name: name, node: n})
 	}
-	k := owner + "#" + name
+	k := sfIvarKey(owner, name)
 	if s.ivars[k] == 0 {
 		s.ivars[k] = s.place(sfPlace{kind: sfIvar, name: name, node: n, owner: owner})
 	}
@@ -918,6 +978,7 @@ type sfAt struct {
 // sfCall is one call the analysis walks: its receiver's and arguments' places, and the user methods it may run.
 type sfCall struct {
 	n      *parser.CallNode
+	rcls   string // a constant receiver's class by full name, resolved at walk time (recvConst); "" for any other receiver
 	recv   []int
 	raw    []parser.Node
 	args   [][]int
@@ -1064,7 +1125,7 @@ func (s *strFlow) callValue(c *sfCall) []int {
 	_, self := n.Receiver.(*parser.SelfNode)
 	switch {
 	case c.ctor:
-		return []int{s.place(sfPlace{kind: sfAnon, name: "a new " + s.text(n.Receiver), node: n, class: sfConstName(s.file, n.Receiver)})}
+		return []int{s.place(sfPlace{kind: sfAnon, name: "a new " + s.text(n.Receiver), node: n, class: c.rcls})}
 	case sfAttrAssign(n.Name) && len(c.args) > 0: // `o.x = v` is v, whatever the writer returns
 		return c.args[len(c.args)-1]
 	case c.known && n.Receiver != nil && !self: // maybe a library method of the same name: that value is not followed
@@ -1080,6 +1141,7 @@ func (s *strFlow) callValue(c *sfCall) []int {
 func (s *strFlow) callArgs(n *parser.CallNode) *sfCall {
 	c := &sfCall{n: n, raw: callArgs(n), file: s.file}
 	if n.Receiver != nil {
+		c.rcls = s.recvConst(n.Receiver)
 		c.recv = s.eval(n.Receiver)
 	}
 	c.args = make([][]int, len(c.raw))
@@ -1185,7 +1247,7 @@ func (s *strFlow) joinFamilies() {
 
 // userOnly: every class the receiver may be is a program class whose own ancestry defines the method, so no library method answers.
 func (s *strFlow) userOnly(c *sfCall) bool {
-	classes, known := s.recvClasses(c.n.Receiver, c.recv)
+	classes, known := s.recvClasses(c)
 	if !known {
 		return false
 	}
@@ -1200,22 +1262,10 @@ func (s *strFlow) userOnly(c *sfCall) bool {
 	return true
 }
 
-// programClass: every class whose last name segment is k (the walk names classes so) is the program's own, and there is one.
+// programClass: the class of full name k is the program's own.
 func (s *strFlow) programClass(k string) bool {
-	if cls := s.c.classes[k]; cls != nil && cls.File != nil && !cls.File.isPrelude() && !s.c.gemFile(cls.File) { // a top-level class of the program's, whatever a library nests under the same last name
-		return true
-	}
-	found := false
-	for _, cls := range s.c.classList {
-		if cls.metaOf != nil || sfLastSeg(cls.RubyName) != k {
-			continue
-		}
-		if cls.File == nil || cls.File.isPrelude() || s.c.gemFile(cls.File) {
-			return false
-		}
-		found = true
-	}
-	return found
+	cls := s.c.classes[k]
+	return cls != nil && cls.File != nil && !cls.File.isPrelude() && !s.c.gemFile(cls.File)
 }
 
 // inAncestry: owner is k, a superclass of k, or a module one of them includes.
@@ -1301,17 +1351,10 @@ func (s *strFlow) bindEarly() {
 	}
 }
 
-func sfLastSeg(name string) string { return name[strings.LastIndex(name, ":")+1:] }
-
 // ctorCallees are the initialize methods `C.new` may run: C's own or an ancestor's, when C is a constant the walk saw declared.
 func (s *strFlow) ctorCallees(c *sfCall) []*sfDef {
-	var name string
-	switch r := c.n.Receiver.(type) {
-	case *parser.ConstantReadNode:
-		name = r.Name
-	case *parser.ConstantPathNode:
-		name = sfLastSeg(s.file.text(r.GetLocation()))
-	default:
+	name := c.rcls
+	if name == "" {
 		return c.user
 	}
 	var out []*sfDef
@@ -1338,7 +1381,7 @@ func (s *strFlow) callees(c *sfCall) []*sfDef {
 	if _, self := r.(*parser.SelfNode); self || r == nil {
 		return s.selfCallees(c.user)
 	}
-	classes, known := s.recvClasses(r, c.recv)
+	classes, known := s.recvClasses(c)
 	allowed := map[string]bool{}
 	for k := range classes {
 		maps.Copy(allowed, s.owners(k))
@@ -1359,15 +1402,15 @@ func (s *strFlow) selfCallees(user []*sfDef) []*sfDef {
 }
 
 // recvClasses are the classes the receiver's origins (literals, `C.new`, class objects, through locals) say it may be; false if any is unknown.
-func (s *strFlow) recvClasses(r parser.Node, recv []int) (map[string]bool, bool) {
-	if k := sfLiteralClass(r); k != "" {
+func (s *strFlow) recvClasses(c *sfCall) (map[string]bool, bool) {
+	if k := sfLiteralClass(c.n.Receiver); k != "" {
 		return map[string]bool{k: true}, true
 	}
-	if k := sfConstName(s.file, r); k != "" { // a class object: its own methods, `def self.x` and `class << self`
-		return map[string]bool{k + ".self": true}, true
+	if c.rcls != "" { // a class object: its own methods, `def self.x` and `class << self`
+		return map[string]bool{c.rcls + ".self": true}, true
 	}
 	out, seen := map[string]bool{}, map[int]bool{}
-	todo := slices.Clone(recv)
+	todo := slices.Clone(c.recv)
 	for len(todo) > 0 && len(seen) < 64 {
 		p := todo[len(todo)-1]
 		todo = todo[:len(todo)-1]
@@ -1703,8 +1746,7 @@ func (s *strFlow) solve(seeds []strKey) *strMutable {
 	}
 	for k, id := range s.ivars {
 		if e := s.places[s.find(id)].elem; e != 0 && m[s.find(e)] {
-			o, name, _ := strings.Cut(k, "#")
-			res.ivElem[sfLastSeg(o)+"#"+name] = true
+			res.ivElem[k] = true
 		}
 	}
 	return res
@@ -1816,7 +1858,7 @@ func (s *strFlow) checkIvar(res *strMutable, p int, why map[int]int) {
 				s.seedName(p, why), pl.name, r.at.node.(*parser.CallNode).Name)
 		}
 	}
-	res.ivars[sfLastSeg(pl.owner)+"#"+pl.name] = true
+	res.ivars[sfIvarKey(pl.owner, pl.name)] = true
 }
 
 func (s *strFlow) checkLocal(res *strMutable, p int, why map[int]int) {

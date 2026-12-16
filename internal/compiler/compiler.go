@@ -1051,6 +1051,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.makeInstances(&opts.instances, opts.instAt)
 	c.nameGo()
 	c.strSeen, c.strCollecting = opts.strSeen, opts.strCollecting
+	c.linkSupers()
 	c.strFlowRun(opts.strSeeds)
 	c.link(ctx)
 	c.checkAbstractIncludes()
