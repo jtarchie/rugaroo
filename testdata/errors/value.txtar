@@ -232,3 +232,43 @@ end
 def ivar_names = instance_variables
 p ivar_names
 p P.new(1)
+-- ivar_question_instance_eval.rb --
+# error: main.rb:3: P is marked # @value but the program asks which of its instance variables are set
+# @value
+class P
+  #: (Integer x) -> void
+  def initialize(x)
+    @x = x
+  end
+end
+
+class Q
+  #: () -> void
+  def initialize
+    @y = 1
+  end
+
+  #: () -> untyped
+  def peek = P.new(1).instance_eval { instance_variables }
+end
+p Q.new.peek
+-- ivar_question_comparable.rb --
+# error: main.rb:3: P is marked # @value but the program asks which of its instance variables are set
+# @value
+class P
+  include Comparable
+
+  attr_reader :x #: Integer
+
+  #: (Integer x) -> void
+  def initialize(x)
+    @x = x
+  end
+
+  #: (P o) -> Integer
+  def <=>(o) = x <=> o.x
+end
+
+#: (Comparable c) -> Array[Symbol]
+def ivar_names(c) = c.instance_variables
+p ivar_names(P.new(1))

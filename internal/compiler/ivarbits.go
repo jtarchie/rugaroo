@@ -46,20 +46,36 @@ func (c *Compiler) markIvarBits() {
 
 // markIvarAskers marks what each asker call's receiver may be an instance of, with the classes and modules whose
 // ivars it lists; true when one receiver's type does not say (untyped, Object, a class object, a call the settled
-// type graph did not walk), which tracks every user class as before decision 583.
+// type graph did not walk, self inside a block), which tracks every user class as before decision 583.
 func (c *Compiler) markIvarAskers() bool {
 	var calls []*parser.CallNode
 	var files []*File
+	inBlock := false // a block's self may be another object (instance_eval, instance_exec, a DSL): its graph self is the method's
 	for _, uf := range c.userFiles {
 		anyNode(uf.Root, func(n parser.Node) bool {
-			if call, ok := n.(*parser.CallNode); ok && slices.Contains(ivarAskers, call.Name) {
-				calls, files = append(calls, call), append(files, uf)
+			switch n := n.(type) {
+			case *parser.CallNode:
+				if slices.Contains(ivarAskers, n.Name) {
+					calls, files = append(calls, n), append(files, uf)
+				}
+			case *parser.BlockNode, *parser.LambdaNode:
+				inBlock = inBlock || anyNode(n, func(x parser.Node) bool {
+					call, ok := x.(*parser.CallNode)
+					if !ok || !slices.Contains(ivarAskers, call.Name) {
+						return false
+					}
+					_, self := call.Receiver.(*parser.SelfNode)
+					return call.Receiver == nil || self
+				})
 			}
 			return false
 		})
 	}
 	if len(calls) == 0 {
 		return false
+	}
+	if inBlock {
+		return true
 	}
 	if !c.inferDone && c.infer == nil { // the receivers' types come from the type graph: solve it, as a parameter typed from use does
 		panic(needInfer{})
