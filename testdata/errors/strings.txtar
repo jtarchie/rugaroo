@@ -138,7 +138,8 @@ x = k.strip #: String
 x << "b"
 p k.shown
 -- shovel_fresh_name_union_receiver.rb --
-# error: which something else may still hold
+# error: << on String | String!: a String appended to through an alias (decision 543) is held in it
+# The union's String#strip and Keep#strip meet at codegen (code U); `k.shown` under `is_a?(Keep)` is Keep's alone (decision 586).
 # rbs_inline: enabled
 class Keep
   def initialize = @s = "a".dup

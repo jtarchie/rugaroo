@@ -47,6 +47,11 @@ def strbuf_render_list(buf, items)
   buf
 end
 
+#: (StrbufTests::StrbufSink, String) -> void
+def strbuf_sink_put(sink, s)
+  sink.put(s)
+end
+
 module StrbufTests
   # an object holding its page buffer in an ivar
   class Page
@@ -78,6 +83,48 @@ module StrbufTests
     def initialize = @s = +"h"
     def get = @s
     def shown = @s
+  end
+
+  # decision 586, typed callees: StrbufOther's methods share their names with the classes below and keep a constant
+  # String; a join by name would reach it (error O), the type graph's receiver type binds only what the receiver runs.
+  class StrbufOther
+    KEPT = "kept"
+
+    attr_reader :out
+
+    def initialize = @out = KEPT
+
+    def mark(s)
+      @out = s
+      self
+    end
+
+    def put(s) = @out = s
+  end
+
+  # mark returns self: `m.mark(buf).mark(buf)`'s second receiver is a call's value
+  class StrbufMarker
+    def mark(s)
+      s << "*"
+      self
+    end
+  end
+
+  # `out <=> other.out` on a parameter, beside StrbufOther's unrelated out
+  class StrbufDoc
+    attr_reader :out
+
+    def initialize(s) = @out = s
+    def <=>(other) = out <=> other.out
+  end
+
+  # a subclass's override, reached through a receiver typed as its superclass
+  class StrbufSink
+    def put(s) = s << "b"
+  end
+
+  class StrbufLoudSink < StrbufSink
+    def put(s) = s << "!"
   end
 
   class StrbufTest < Minitest::Test
@@ -513,6 +560,33 @@ module StrbufTests
         assert_equal "offset 1 does not land on character boundary", e.message
       end
       assert_raises(TypeError) { (+"abc").bytesplice(0, "x") }
+    end
+
+    def test_typed_callee_call_value
+      buf = +"a"
+      t = buf
+      StrbufMarker.new.mark(buf).mark(buf)
+      assert_equal "a**", t
+      assert_equal "x", StrbufOther.new.mark("x").out
+    end
+
+    def test_typed_callee_parameter
+      a = StrbufDoc.new(+"a")
+      b = StrbufDoc.new(+"az")
+      kept = a.out
+      a.out << "z"
+      assert_equal 0, a <=> b
+      assert_equal "az", kept
+      assert_equal "kept", StrbufOther.new.out
+    end
+
+    def test_typed_callee_subclass_override
+      buf = +"a"
+      t = buf
+      strbuf_sink_put(StrbufLoudSink.new, buf)
+      strbuf_sink_put(StrbufSink.new, buf)
+      assert_equal "a!b", t
+      StrbufOther.new.put("y")
     end
 
     def test_later_argument_appends

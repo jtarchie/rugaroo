@@ -608,3 +608,83 @@ w = +"w"
 u.add(w)
 Sbg.feed(u)
 p u.n
+-- strbuf_typed_callee_untyped_receiver.rb --
+# error: main.rb:5: undefined method << for String: `s` is appended to through an alias on line 13, so rugaroo shares it as a mutable String (decision 543), but it may hold the String from `KEPT` on line 5
+# An untyped receiver keeps the join by name (decision 586): `m.mark(s)` binds Other#mark too, whose ivar holds a constant.
+class Other
+  KEPT = "kept"
+  def initialize = @out = KEPT
+  def mark(s)
+    @out = s
+    self
+  end
+end
+class Marker
+  def mark(s)
+    s << "*"
+    self
+  end
+end
+#: (untyped, String) -> void
+def strbuf_go(m, s)
+  m.mark(s)
+end
+def strbuf_pick = Marker.new
+buf = +"a"
+t = buf
+Marker.new.mark(buf)
+strbuf_go(strbuf_pick, buf)
+Other.new.mark("x")
+p t
+-- strbuf_typed_callee_union_receiver.rb --
+# error: main.rb:5: undefined method << for String: `s` is appended to through an alias on line 13, so rugaroo shares it as a mutable String (decision 543), but it may hold the String from `KEPT` on line 5
+# A receiver the type graph types as a union holding the conflicting class binds that class's method (decision 586).
+class Other
+  KEPT = "kept"
+  def initialize = @out = KEPT
+  def mark(s)
+    @out = s
+    self
+  end
+end
+class Marker
+  def mark(s)
+    s << "*"
+    self
+  end
+end
+#: (Marker | Other, String) -> void
+def strbuf_go(m, s)
+  m.mark(s)
+end
+def strbuf_pick = Marker.new
+buf = +"a"
+t = buf
+Marker.new.mark(buf)
+strbuf_go(strbuf_pick, buf)
+Other.new.mark("x")
+p t
+-- strbuf_typed_callee_module_receiver.rb --
+# error: main.rb:17: a mutable String (appended to through an alias, decision 543) reaches an untyped value here
+# A module-typed receiver binds only its includers' methods in the walk (decision 586), but code generation calls it
+# through a dispatcher, which a mutable String never crosses (code D).
+module Target
+  def put(s) = s << "m"
+end
+class FileTarget
+  include Target
+end
+class Other
+  KEPT = "kept"
+  def initialize = @out = KEPT
+  def put(s) = @out = s
+end
+#: (Target, String) -> void
+def strbuf_target_put(target, s)
+  target.put(s)
+end
+buf = +"a"
+t = buf
+strbuf_target_put(FileTarget.new, buf)
+Other.new.put("x")
+p t

@@ -123,6 +123,14 @@ type strFlow struct {
 	attrs    []*sfDef       // attr_reader/attr_writer/attr_accessor's defs, walked before the program
 	seedOf   map[int]strKey // a seed's place -> the first seed keyed to it, which seedName names
 	code     string         // the fail-closed code of the refusal check is about to raise, for the check mode's report
+
+	// typed callees (decision 586)
+	typed     bool                       // the compile has a settled type-graph solve: a receiver the syntax leaves unknown binds what its graph type reaches (decision 586)
+	retry     bool                       // a compile before inference: a refusal a join by name reached asks for the solve instead (needInfer)
+	joins     int                        // calls on a receiver whose classes neither the syntax nor the graph gave: bound to every user method of the name
+	synth     map[*parser.CallNode]bool  // calls the walk built itself (`o.x += v`'s reader and writer), which the graph never saw
+	defOwner  map[*parser.DefNode]string // each def the compiler collected, by its owner's full name (placed)
+	prepended map[string]bool            // the last name segment of every prepended module (placed)
 }
 
 // sfReflect is an instance_variable_get/set call and the ivar it names ("" when the name is not a literal).
@@ -146,9 +154,14 @@ func (c *Compiler) strFlowRun(seeds []strKey) {
 	if len(seeds) == 0 {
 		return
 	}
+	if c.round { // a round only solves the type graph, which never holds the flavor (§2.3); the final pass's walk reads its receiver types (decision 586)
+		c.strSeen, c.strCollecting = nil, false // its seeded appends are refused again, in dry runs: nothing to note
+		return
+	}
 	s := &strFlow{c: c, defs: map[string][]*sfDef{}, byNode: map[*parser.DefNode]*sfDef{}, seedAt: map[strKey][]int{},
 		dyn: map[string]sfAt{}, threads: map[int]parser.Node{}, in: map[int][]int{}, parent: map[int]int{}, supers: map[string]string{}, includes: map[string][]string{},
-		ivars: map[string]int{}, writes: map[strKey]int{}}
+		ivars: map[string]int{}, writes: map[strKey]int{}, synth: map[*parser.CallNode]bool{},
+		typed: c.inferDone && c.infer != nil, retry: !c.inferDone || c.infer == nil}
 	s.places = append(s.places, sfPlace{}) // id 0 is no place
 	var files []*File
 	for _, uf := range c.userFiles {
@@ -744,7 +757,9 @@ func (s *strFlow) attrWrite(n parser.Node) []int {
 		recv, value, rname, wname = n.Receiver, n.Value, n.ReadName, n.WriteName
 	}
 	loc := n.GetLocation()
-	cur := s.call(&parser.CallNode{Location: loc, Receiver: recv, Name: rname})
+	reader := &parser.CallNode{Location: loc, Receiver: recv, Name: rname}
+	s.synth[reader] = true
+	cur := s.call(reader)
 	val := s.eval(value)
 	switch op {
 	case "":
@@ -753,7 +768,9 @@ func (s *strFlow) attrWrite(n parser.Node) []int {
 	default:
 		val = s.freshStr(n, false)
 	}
-	s.call(&parser.CallNode{Location: loc, Receiver: recv, Name: wname, Arguments: &parser.ArgumentsNode{Location: loc, Arguments: []parser.Node{&sfNode{Node: n, ids: val}}}})
+	writer := &parser.CallNode{Location: loc, Receiver: recv, Name: wname, Arguments: &parser.ArgumentsNode{Location: loc, Arguments: []parser.Node{&sfNode{Node: n, ids: val}}}}
+	s.synth[writer] = true
+	s.call(writer)
 	if op != "" {
 		return val
 	}
@@ -978,7 +995,8 @@ type sfAt struct {
 // sfCall is one call the analysis walks: its receiver's and arguments' places, and the user methods it may run.
 type sfCall struct {
 	n      *parser.CallNode
-	rcls   string // a constant receiver's class by full name, resolved at walk time (recvConst); "" for any other receiver
+	at     *parser.CallNode // the parsed call the graph recorded a receiver type for (`o.send(:x)` for `o.x`); nil for one the walk built
+	rcls   string           // a constant receiver's class by full name, resolved at walk time (recvConst); "" for any other receiver
 	recv   []int
 	raw    []parser.Node
 	args   [][]int
@@ -1083,10 +1101,15 @@ func (s *strFlow) call(n *parser.CallNode) []int {
 		}
 		return s.freshStr(n, false)
 	}
+	at := n
+	if s.synth[n] || s.selfOff > 0 { // a call the walk built, or one in a block whose self instance_eval may rebind where the graph keeps the method's
+		at = nil
+	}
 	if t := sfSendAsCall(n); t != nil { // `o.send(:out)` compiles as the typed call `o.out` (§2.3)
 		n = t
 	}
 	c := s.callArgs(n)
+	c.at = at
 	deferred := s.deferUser(c)
 	if !deferred {
 		s.bindUser(c)
@@ -1249,7 +1272,17 @@ func (s *strFlow) joinFamilies() {
 func (s *strFlow) userOnly(c *sfCall) bool {
 	classes, known := s.recvClasses(c)
 	if !known {
-		return false
+		ks, typed := s.typedRecv(c)
+		if !typed {
+			return false
+		}
+		for _, k := range ks { // the graph's classes: each with its own ancestry
+			own := s.classOwners(k)
+			if !s.programClass(k.RubyName) || !slices.ContainsFunc(c.user, func(d *sfDef) bool { return own[d.owner] && s.placed(d) }) {
+				return false
+			}
+		}
+		return true
 	}
 	for k := range classes {
 		if !s.programClass(k) {
@@ -1260,6 +1293,89 @@ func (s *strFlow) userOnly(c *sfCall) bool {
 		}
 	}
 	return true
+}
+
+// typedRecv are the classes of this compile the call's receiver may be an instance of, by the settled type graph's
+// receiver type (decision 586): a class and its subclasses, each member of a union, a module's includers, NilClass
+// when it may be nil; false when the compile has no solve, the graph has no entry for the call, or its type does not
+// name classes (untyped, a universal class, a class object, a type variable, a proc, a tuple). The one accessor
+// decision 509's name walk and decision 583's ivar marks ask (decision 579).
+func (s *strFlow) typedRecv(c *sfCall) ([]*Class, bool) {
+	if !s.typed || c.at == nil {
+		return nil, false
+	}
+	t, ok := s.c.settledRecv(c.file, c.at)
+	if !ok || t == nil {
+		return nil, false
+	}
+	t = s.c.rehome(t)
+	ks, ok := s.c.ivarAskClasses(t, nil)
+	if !ok || len(ks) == 0 {
+		return nil, false
+	}
+	if sfNilable(t) { // ivarAskClasses leaves nil out: no ivars, but its methods answer the call
+		ks = append(ks, s.c.classes["NilClass"])
+	}
+	return ks, true
+}
+
+// placed: the compiler collected def as a method of the class or module the walk names its owner, so a typed receiver
+// whose ancestry lacks that owner cannot run it. A def the walk names wrongly (in a `Class.new` or `Struct.new` block,
+// a body whose path did not resolve) or a prepended module's (copied into its class later, in link) is never dropped
+// by a graph type: it keeps the join by name.
+func (s *strFlow) placed(d *sfDef) bool {
+	if s.defOwner == nil {
+		s.defOwner, s.prepended = map[*parser.DefNode]string{}, map[string]bool{}
+		for _, k := range s.c.classList {
+			for _, m := range k.MethodList {
+				if m.Node != nil {
+					s.defOwner[m.Node] = k.RubyName
+				}
+			}
+			for _, sd := range k.singletonDefs {
+				s.defOwner[sd.node] = k.RubyName + ".self"
+			}
+		}
+		for _, p := range s.c.prepends {
+			if t := p.mod.file.text(p.mod.node.GetLocation()); t != "" {
+				s.prepended[t[strings.LastIndex(t, ":")+1:]] = true
+			}
+		}
+	}
+	if s.prepended[d.owner[strings.LastIndex(d.owner, ":")+1:]] {
+		return false
+	}
+	if o, ok := s.defOwner[d.node]; ok {
+		return o == d.owner
+	}
+	k := s.c.classes[d.owner] // an attribute's def, which the walk built as the compiler did: the class must hold the compiler's, from the same macro
+	if k == nil || !slices.Contains(s.attrs, d) || k.Methods[d.node.Name] == nil || k.Methods[d.node.Name].Node == nil {
+		return false
+	}
+	m := k.Methods[d.node.Name]
+	return m.File == d.file && m.Node.Location == d.node.Location
+}
+
+// sfNilable: a value of type t may be nil.
+func sfNilable(t Type) bool {
+	switch t := t.(type) {
+	case TOpt, TNil:
+		return true
+	case TUnion:
+		return slices.ContainsFunc(t.Members, sfNilable)
+	case TAny, TClass, TFunc, TStrBuf, TTuple, TVar, TVoid:
+	}
+	return false
+}
+
+// classOwners are the classes and modules whose methods an object of class k answers: what the class bodies name
+// (owners) and the linked ancestry, which also holds a module's own includes.
+func (s *strFlow) classOwners(k *Class) map[string]bool {
+	out := s.owners(k.RubyName)
+	for _, a := range k.ancestors() {
+		out[a.RubyName] = true
+	}
+	return out
 }
 
 // programClass: the class of full name k is the program's own.
@@ -1386,7 +1502,18 @@ func (s *strFlow) callees(c *sfCall) []*sfDef {
 	for k := range classes {
 		maps.Copy(allowed, s.owners(k))
 	}
-	return slices.DeleteFunc(slices.Clone(c.user), func(d *sfDef) bool { return d.owner == "" || known && !allowed[d.owner] })
+	if known {
+		return slices.DeleteFunc(slices.Clone(c.user), func(d *sfDef) bool { return d.owner == "" || !allowed[d.owner] })
+	}
+	ks, typed := s.typedRecv(c) // the syntax does not say: the graph's receiver type (decision 586), else every user method of the name
+	if !typed {
+		s.joins++
+		return slices.DeleteFunc(slices.Clone(c.user), func(d *sfDef) bool { return d.owner == "" })
+	}
+	for _, k := range ks {
+		maps.Copy(allowed, s.classOwners(k))
+	}
+	return slices.DeleteFunc(slices.Clone(c.user), func(d *sfDef) bool { return d.owner == "" || !allowed[d.owner] && s.placed(d) })
 }
 
 // selfCallees narrows a call on self inside an instance method of K to what an object of K or a subclass answers: K's ancestry, a subclass's override, a module a subclass includes, a top-level def.
@@ -1723,6 +1850,9 @@ func (s *strFlow) solve(seeds []strKey) *strMutable {
 				}
 			}
 		}
+	}
+	if refused != nil && s.retry && s.joins > 0 { // the graph's receiver types may narrow those joins: solve it first (decision 586)
+		panic(needInfer{})
 	}
 	if s.c.env.StrbufCheck != "" {
 		res.report = s.strRefusalReport(m, refusals, seeds)
