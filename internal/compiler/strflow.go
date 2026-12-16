@@ -102,8 +102,6 @@ type strFlow struct {
 	byNode   map[*parser.DefNode]*sfDef
 	scopes   []*sfScope
 	seedAt   map[strKey][]int
-	appends  map[int]parser.Node // place -> its first append site
-	appFile  map[int]*File
 	dyn      map[string]sfAt // method names self's send/method(:x) calls; any other dynamic call reaches a mutable parameter through a dispatcher or coerce, which refuse it
 	thread   int             // > 0 inside a block that may run on another thread
 	threads  map[int]parser.Node
@@ -122,6 +120,7 @@ type strFlow struct {
 	threadAt []sfAt         // every block that may run on another thread: a mutable ivar is reachable from any of them
 	reflect  []sfReflect    // instance_variable_get/set calls, which read or write an ivar by name
 	attrs    []*sfDef       // attr_reader/attr_writer/attr_accessor's defs, walked before the program
+	seedOf   map[int]strKey // a seed's place -> the first seed keyed to it, which seedName names
 	code     string         // the fail-closed code of the refusal check is about to raise, for the check mode's report
 }
 
@@ -147,7 +146,7 @@ func (c *Compiler) strFlowRun(seeds []strKey) {
 		return
 	}
 	s := &strFlow{c: c, defs: map[string][]*sfDef{}, byNode: map[*parser.DefNode]*sfDef{}, seedAt: map[strKey][]int{},
-		appends: map[int]parser.Node{}, appFile: map[int]*File{}, dyn: map[string]sfAt{}, threads: map[int]parser.Node{}, in: map[int][]int{}, parent: map[int]int{}, supers: map[string]string{}, includes: map[string][]string{},
+		dyn: map[string]sfAt{}, threads: map[int]parser.Node{}, in: map[int][]int{}, parent: map[int]int{}, supers: map[string]string{}, includes: map[string][]string{},
 		ivars: map[string]int{}, writes: map[strKey]int{}}
 	s.places = append(s.places, sfPlace{}) // id 0 is no place
 	var files []*File
@@ -1612,15 +1611,10 @@ func (s *strFlow) editCall(c *sfCall) ([]int, bool) {
 	return nil, false
 }
 
-// noteAppend records an append on the receiver's places, which codegen may name as a seed.
+// noteAppend keys an append's receiver to its places, which codegen may name as a seed.
 func (s *strFlow) noteAppend(c *sfCall) {
 	if k := strKeyOf(s.file, c.n.Receiver); s.seedAt[k] == nil {
 		s.seedAt[k] = c.recv
-	}
-	for _, r := range c.recv {
-		if s.appends[r] == nil {
-			s.appends[r], s.appFile[r] = c.n, s.file
-		}
 	}
 }
 
@@ -1724,17 +1718,19 @@ func (s *strFlow) closure(seeds []strKey) (map[int]bool, map[int]int) {
 		adj[from], adj[to] = append(adj[from], to), append(adj[to], from)
 	}
 	s.adj = adj
-	appended := map[int]bool{}
-	for p := range s.appends {
-		appended[s.find(p)] = true
-	}
+	// why roots only at a seed's place, an append codegen refused (so a String's), never at another `<<` the walk
+	// noted, which may be an Array's push (`@log << "b"`): naming only, membership is the same.
 	m, why := map[int]bool{}, map[int]int{}
+	s.seedOf = map[int]strKey{}
 	var todo []int
 	for _, k := range seeds {
 		for _, id := range s.seedAt[k] {
 			id = s.find(id)
 			todo = append(todo, id)
 			why[id] = id
+			if _, ok := s.seedOf[id]; !ok {
+				s.seedOf[id] = k
+			}
 		}
 	}
 	for len(todo) > 0 {
@@ -1748,9 +1744,6 @@ func (s *strFlow) closure(seeds []strKey) (map[int]bool, map[int]int) {
 			if _, ok := why[q]; !ok {
 				s.parent[q] = p
 				why[q] = why[p]
-				if appended[q] {
-					why[q] = q
-				}
 			}
 			todo = append(todo, q)
 		}
@@ -1761,9 +1754,9 @@ func (s *strFlow) closure(seeds []strKey) (map[int]bool, map[int]int) {
 // seedName says why the place p reached is mutable: the append that brought it in.
 func (s *strFlow) seedName(p int, why map[int]int) string {
 	w := why[p]
-	for q, a := range s.appends {
-		if s.find(q) == w && a != nil {
-			return fmt.Sprintf("`%s` is appended to through an alias on line %d, so rugaroo shares it as a mutable String (decision 543)", s.places[w].name, s.appFile[q].line(a.GetLocation().StartOffset))
+	if k, ok := s.seedOf[w]; ok {
+		if f := s.fileNamed(k.file); f != nil {
+			return fmt.Sprintf("`%s` is appended to through an alias on line %d, so rugaroo shares it as a mutable String (decision 543)", s.places[w].name, f.line(k.off))
 		}
 	}
 	return fmt.Sprintf("`%s` is appended to through an alias, so rugaroo shares it as a mutable String (decision 543)", s.places[w].name)

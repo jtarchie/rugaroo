@@ -262,7 +262,7 @@ end
 puts Pg.new.to_s
 puts "#{Pg.new}"
 -- strbuf_dyn_reached_param.rb --
-# error: main.rb:6: undefined method << for String: `b` is appended to through an alias on line 2, so rugaroo shares it as a mutable String (decision 543), but `add` has a mutable String parameter and is called dynamically on line 6
+# error: main.rb:6: undefined method << for String: `s` is appended to through an alias on line 5, so rugaroo shares it as a mutable String (decision 543), but `add` has a mutable String parameter and is called dynamically on line 6
 def add(b) = b << "!"
 s = +"a"
 t = s
@@ -402,6 +402,27 @@ class Pg
 end
 Pg.new.add("a")
 p Pg::LOG
+-- strbuf_seed_named_not_array_push.rb --
+# error: main.rb:6: undefined method << for String: `@out` is appended to through an alias on line 11, so rugaroo shares it as a mutable String (decision 543), but it may hold the String from `LOGS` on line 6
+LOGS = [] #: Array[String]
+def strbuf_keep(v) = v
+class Sink
+  def initialize(log) = @log = strbuf_keep(log)
+  def reset = @log = LOGS
+  def close = @log << "b"
+end
+class Pg
+  def initialize = @out = strbuf_keep(+"a")
+  def add(s) = @out << s
+  def out = @out
+end
+k = Sink.new([])
+k.close
+k.reset
+o = Pg.new
+t = o.out
+o.add("b")
+p t
 -- strbuf_cvar_append.rb --
 # error: main.rb:4: undefined method << for String: Strings are immutable in rugaroo
 class Pg

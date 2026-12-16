@@ -196,16 +196,25 @@ func (s *strFlow) strRefusalReport(m map[int]bool, refusals []sfRefusal, seeds [
 
 // seedLabel is a seed's file:line and source text.
 func (s *strFlow) seedLabel(k strKey) string {
+	f := s.fileNamed(k.file)
+	if f == nil {
+		return fmt.Sprintf("%s@%d", k.file, k.off)
+	}
+	t := f.text(parser.Location{StartOffset: k.off, Length: k.len})
+	if i := strings.IndexByte(t, '\n'); i >= 0 {
+		t = t[:i] + "..."
+	}
+	return fmt.Sprintf("%s:%d `%s`", k.file, f.line(k.off), t)
+}
+
+// fileNamed is the program file a strKey names.
+func (s *strFlow) fileNamed(name string) *File {
 	for _, f := range s.c.userFiles {
-		if f.Name == k.file {
-			t := f.text(parser.Location{StartOffset: k.off, Length: k.len})
-			if i := strings.IndexByte(t, '\n'); i >= 0 {
-				t = t[:i] + "..."
-			}
-			return fmt.Sprintf("%s:%d `%s`", k.file, f.line(k.off), t)
+		if f.Name == name {
+			return f
 		}
 	}
-	return fmt.Sprintf("%s@%d", k.file, k.off)
+	return nil
 }
 
 func (c *Compiler) strCheckIvar(owner, name string) string {
