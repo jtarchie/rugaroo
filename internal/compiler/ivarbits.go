@@ -10,11 +10,10 @@ import (
 // ivarSetField: bit k records IvarList[k] was assigned (decision 153); the trailing `_` keeps it off every ivar's name.
 const ivarSetField = "ivset_"
 
-// ivarAskers answer differently for an ivar never assigned; a call on any receiver tracks every user class.
+// ivarAskers answer differently for an ivar never assigned; a call tracks the classes its receiver may be (decision 583).
 var ivarAskers = []string{"instance_variables", "instance_variable_defined?", "remove_instance_variable"}
 
 // markIvarBits tracks only classes whose program asks, so the rest pay no field and no write.
-// ponytail: an asker call tracks every user class; its receiver's static type would narrow it to one hierarchy.
 func (c *Compiler) markIvarBits() {
 	c.ivarBitsMarked = true
 	for _, cls := range c.classList {
@@ -34,21 +33,86 @@ func (c *Compiler) markIvarBits() {
 			})
 		}
 	}
-	asks := false
-	for _, uf := range c.userFiles {
-		asks = asks || anyNode(uf.Root, func(n parser.Node) bool {
-			call, ok := n.(*parser.CallNode)
-			return ok && slices.Contains(ivarAskers, call.Name)
-		})
-	}
+	all := c.markIvarAskers()
 	for _, cls := range c.classList {
-		if asks && cls.File != nil && !cls.File.isPrelude() && len(cls.IvarList) > 0 {
+		if all && cls.File != nil && !cls.File.isPrelude() && len(cls.IvarList) > 0 {
 			cls.ivarBits = true
 		}
 		if cls.ivarBits && len(cls.IvarList) > 64 {
 			c.errorAt(cls.srcPos, "%s has %d instance variables; rugaroo records which were assigned in 64 bits (decision 153)", cls.RubyName, len(cls.IvarList))
 		}
 	}
+}
+
+// markIvarAskers marks what each asker call's receiver may be an instance of, with the classes and modules whose
+// ivars it lists; true when one receiver's type does not say (untyped, Object, a class object, a call the settled
+// type graph did not walk), which tracks every user class as before decision 583.
+func (c *Compiler) markIvarAskers() bool {
+	var calls []*parser.CallNode
+	var files []*File
+	for _, uf := range c.userFiles {
+		anyNode(uf.Root, func(n parser.Node) bool {
+			if call, ok := n.(*parser.CallNode); ok && slices.Contains(ivarAskers, call.Name) {
+				calls, files = append(calls, call), append(files, uf)
+			}
+			return false
+		})
+	}
+	if len(calls) == 0 {
+		return false
+	}
+	if !c.inferDone && c.infer == nil { // the receivers' types come from the type graph: solve it, as a parameter typed from use does
+		panic(needInfer{})
+	}
+	var ks []*Class
+	for i, call := range calls {
+		t, ok := c.settledRecv(files[i], call)
+		if !ok || t == nil {
+			return true
+		}
+		if ks, ok = c.ivarAskClasses(c.rehome(t), ks); !ok {
+			return true
+		}
+	}
+	for _, k := range ks {
+		for _, a := range k.ancestors() { // a superclass's or module's ivar keeps its bit in its owner's struct
+			if a.File != nil && !a.File.isPrelude() && len(a.IvarList) > 0 {
+				a.ivarBits = true
+			}
+		}
+	}
+	return false
+}
+
+// ivarAskClasses is recvClasses, with a module standing for its includers (the closed world's extend is an include,
+// decision 229): every class whose instances a receiver of type t may be.
+func (c *Compiler) ivarAskClasses(t Type, out []*Class) ([]*Class, bool) {
+	switch t := t.(type) {
+	case TStrBuf: // a String: no user ivars
+		return out, true
+	case TOpt:
+		return c.ivarAskClasses(t.Elem, out)
+	case TUnion:
+		for _, m := range t.Members {
+			var ok bool
+			if out, ok = c.ivarAskClasses(m, out); !ok {
+				return nil, false
+			}
+		}
+		return out, true
+	case TClass:
+		if t.C != nil && t.C.IsModule && !t.C.universal && t.C.metaOf == nil {
+			for _, k := range t.C.includers {
+				var ok bool
+				if out, ok = c.ivarAskClasses(TClass{C: k}, out); !ok {
+					return nil, false
+				}
+			}
+			return out, true
+		}
+	case TAny, TFunc, TNil, TTuple, TVar, TVoid: // recvClasses' answer
+	}
+	return c.recvClasses(t, out)
 }
 
 // ivarPath reaches iv's field through its owner's accessor: a parent's embedded struct or a module's ivar struct alike.

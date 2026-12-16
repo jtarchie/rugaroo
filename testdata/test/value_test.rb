@@ -246,4 +246,74 @@ module ValueTests
       assert_equal 2.0, u.x
     end
   end
+
+  # Ivar questions on receivers that cannot be Vec leave it a value (decision 583): each marks only its receiver's classes.
+  module Tagged
+    #: () -> void
+    def tag!
+      @tag = "t"
+    end
+  end
+
+  class Probe
+    include Tagged
+
+    #: (Integer n) -> void
+    def initialize(n)
+      @n = n
+    end
+
+    #: () -> void
+    def note!
+      @note = "seen"
+    end
+
+    #: () -> bool
+    def noted? = instance_variable_defined?(:@note)
+  end
+
+  class SubProbe < Probe
+    #: () -> void
+    def extra!
+      @extra = 1
+    end
+  end
+
+  class OtherProbe
+    #: () -> void
+    def initialize
+      @z = 0.5
+    end
+  end
+
+  #: (Tagged t) -> Array[Symbol]
+  def self.value_tagged_ivars(t) = t.instance_variables
+
+  class IvarQuestionTest < Minitest::Test
+    def test_typed_receivers
+      pr = Probe.new(1)
+      assert_equal [:@n], pr.instance_variables
+      refute pr.noted?
+      pr.note!
+      assert pr.noted?
+      assert_equal %i[@n @note], pr.instance_variables
+      sub = SubProbe.new(2)
+      sub.extra!
+      assert_equal %i[@n @extra], sub.instance_variables
+      assert_equal "seen", pr.remove_instance_variable(:@note)
+      refute pr.noted?
+      v = Vec.new(1.0, 2.0)
+      assert_equal 4.0, (v + v).y
+    end
+
+    def test_union_and_module_receivers
+      pick = [Probe.new(3), OtherProbe.new] #: Array[Probe | OtherProbe]
+      assert_equal [[:@n], [:@z]], pick.map { |o| o.instance_variables }
+      assert_equal [true, false], pick.map { |o| o.instance_variable_defined?(:@n) }
+      pr = Probe.new(4)
+      assert_equal [:@n], ValueTests.value_tagged_ivars(pr)
+      pr.tag!
+      assert_equal %i[@n @tag], ValueTests.value_tagged_ivars(pr)
+    end
+  end
 end

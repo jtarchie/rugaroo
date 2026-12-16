@@ -163,7 +163,7 @@ module MarshalTests
       assert_equal Point.new(5, 6), p2
       assert_equal Pair.new(left: 1, right: "r"), round(Pair.new(left: 1, right: "r"))
       acct = Account.new("ann", 10.5, Set[:a, :b], nil)
-      copy = round(acct)
+      copy = round(acct) #: Account
       assert_equal "ann", copy.owner
       assert_equal 10.5, copy.balance
       assert_equal Set[:a, :b], copy.tags

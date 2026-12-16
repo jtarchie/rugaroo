@@ -93,7 +93,7 @@ const tgMaxEvals = 40 // a method re-evaluated this often widens its slots to un
 // where no call reached it (the final compile then treats it as the rounds' uncalled parameter).
 func (c *Compiler) fillFromGraph(inf *inference) {
 	g, took, steps := c.solveTypeGraph()
-	inf.callRecv, inf.recvAt, inf.recvUsed, inf.recvMiss, inf.recvBad = c.callRecv, nil, nil, nil, false // the final pass looks these up afresh
+	inf.callRecv, inf.recvKey, inf.recvAt, inf.recvUsed, inf.recvMiss, inf.recvBad = c.callRecv, c.recvKey, nil, nil, nil, false // the final pass looks these up afresh
 	if inf.types == nil {
 		inf.types = map[pendingKey]Type{}
 	}
@@ -157,7 +157,7 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 }
 
 func (c *Compiler) solveTypeGraph() (*typeGraph, time.Duration, int) {
-	c.callRecv, c.sendNames = map[*parser.CallNode]Type{}, nil // a solve after a repair retypes receivers: the name sets follow it
+	c.callRecv, c.recvKey, c.sendNames = map[*parser.CallNode]Type{}, map[string]Type{}, nil // a solve after a repair retypes receivers: the name sets follow it
 	g := &typeGraph{c: c, nodes: map[string]*tgNode{}, queued: map[*Method]bool{}, evals: map[*Method]int{}, gaps: map[string]int{}, whyAny: map[string]string{}, bodies: map[string]*Method{}, callWhy: map[*parser.CallNode]string{}, inInit: map[string]bool{}, blockSeen: map[*parser.BlockNode]bool{}, lambdas: map[lambdaSrc]int{}, lambdaArgc: map[lambdaSrc]map[int]bool{}, lamAlias: map[lambdaSrc]lambdaSrc{}, lamIn: map[lambdaSrc]*Method{}, preludePending: map[*Method]bool{}, recs: map[pendingKey]*recAcc{}, gemKey: map[pendingKey]bool{}, fresh: map[pendingKey]bool{}}
 	g.fl = newFlowLocals()
 	if c.env.CodegenCheck {
@@ -1283,14 +1283,28 @@ func (g *typeGraph) call0(m *Method, n *parser.CallNode) Type {
 		}
 		recv = g.self(m)
 	}
-	if g.resolved && recv != nil { // the receiver classes decision 509's name walk resolves this call to
-		seen := recv
-		if old, ok := g.c.callRecv[n]; ok {
-			seen = g.join(old, recv)
-		}
-		g.c.callRecv[n] = seen
-	}
+	g.noteRecv(m, n, recv)
 	return g.matchSet(m, n, g.send(m, n, recv, args))
+}
+
+// noteRecv records the receiver classes decision 509's name walk and decision 583's ivar marks resolve n to, by node
+// and by callKey (a file parsed again in the next pass has new nodes at the same places).
+func (g *typeGraph) noteRecv(m *Method, n *parser.CallNode, recv Type) {
+	if !g.resolved || recv == nil {
+		return
+	}
+	seen := recv
+	if old, ok := g.c.callRecv[n]; ok {
+		seen = g.join(old, recv)
+	}
+	g.c.callRecv[n] = seen
+	if m.File != nil {
+		k := callKey(m.File, n)
+		if old, ok := g.c.recvKey[k]; ok {
+			seen = g.join(old, seen)
+		}
+		g.c.recvKey[k] = seen
+	}
 }
 
 // matchSet is t, or matchSetType's answer when m's frame reads $~: code generation compiles its `=~` as a match that sets it.

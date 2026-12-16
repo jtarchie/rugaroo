@@ -1928,7 +1928,7 @@ func (s *sendNames) targets(n parser.Node, name string) ([]*snDef, bool) {
 			fmt.Fprintf(os.Stderr, "sntrace %s:%d %v %v\n", s.file.Name, s.file.line(call.Location.StartOffset), t, ok)
 		}
 		if t, ok := s.recv(call); ok {
-			if ks, ok := s.recvClasses(t, nil); ok {
+			if ks, ok := s.c.recvClasses(t, nil); ok {
 				return s.lookupIn(ks, name)
 			}
 		}
@@ -1967,17 +1967,17 @@ func (s *sendNames) lookupIn(ks []*Class, name string) ([]*snDef, bool) {
 }
 
 // recvClasses is every class a value of type t may be an instance of; false when the graph's type does not say.
-func (s *sendNames) recvClasses(t Type, out []*Class) ([]*Class, bool) {
+func (c *Compiler) recvClasses(t Type, out []*Class) ([]*Class, bool) {
 	switch t := t.(type) {
 	case TStrBuf:
 		panic(strBufUnhandled("recvClasses"))
 	case TOpt:
-		out = append(out, s.c.classes["NilClass"])
-		return s.recvClasses(t.Elem, out)
+		out = append(out, c.classes["NilClass"])
+		return c.recvClasses(t.Elem, out)
 	case TUnion:
 		for _, m := range t.Members {
 			var ok bool
-			if out, ok = s.recvClasses(m, out); !ok {
+			if out, ok = c.recvClasses(m, out); !ok {
 				return nil, false
 			}
 		}
@@ -1996,7 +1996,7 @@ func (s *sendNames) recvClasses(t Type, out []*Class) ([]*Class, bool) {
 		walk(t.C)
 		return out, true
 	case TNil:
-		return append(out, s.c.classes["NilClass"]), true
+		return append(out, c.classes["NilClass"]), true
 	case TAny, TFunc, TTuple, TVar, TVoid:
 	}
 	return nil, false
@@ -2015,7 +2015,7 @@ func (s *sendNames) reachOn(n parser.Node, v nameSet) []*snDef {
 	names := func(name string) bool {
 		return v.top || v.lits[name] > 0 || slices.ContainsFunc(v.pats, func(p namePat) bool { return p.match(name) })
 	}
-	ks, ok := s.recvClasses(t, nil)
+	ks, ok := s.c.recvClasses(t, nil)
 	if !ok && !v.top && !slices.ContainsFunc(snClassReflect, names) { // a class object's core methods that move arguments elsewhere are not modelled
 		ks, ok = metaRecvClasses(t)
 	}
@@ -2391,22 +2391,30 @@ func (s *sendNames) pos(n parser.Node) string {
 	return fmt.Sprintf("%s:%d", s.file.Name, s.file.line(n.GetLocation().StartOffset))
 }
 
-// recv is the receiver type this compile's solve gave call, else the solve's that typed this compile (a cache hit's by callKey).
-func (s *sendNames) recv(call *parser.CallNode) (Type, bool) {
-	inf := s.c.infer
-	if len(s.c.callRecv) > 0 || inf == nil {
-		t, ok := s.c.callRecv[call]
+func (s *sendNames) recv(call *parser.CallNode) (Type, bool) { return s.c.settledRecv(s.file, call) }
+
+// settledRecv is the receiver type this compile's solve gave call (in f), else the solve's that typed this compile (a
+// cache hit's by callKey); the name walk and the ivar-question marks (decision 583) both ask it.
+func (c *Compiler) settledRecv(f *File, call *parser.CallNode) (Type, bool) {
+	inf := c.infer
+	if len(c.callRecv) > 0 || inf == nil {
+		t, ok := c.callRecv[call]
 		return t, ok
 	}
-	k := callKey(s.file, call)
+	k := callKey(f, call)
 	if inf.recvAt != nil {
 		t, ok := inf.recvAt[k]
 		if ok {
-			t = s.c.rehome(t)
+			t = c.rehome(t)
 		}
 		return t, ok
 	}
 	t, ok := inf.callRecv[call]
+	if !ok { // a file this pass parsed again: its calls are new nodes at the same places
+		if t, ok = inf.recvKey[k]; ok {
+			t = c.rehome(t)
+		}
+	}
 	inf.noteRecv(k, t, ok)
 	return t, ok
 }

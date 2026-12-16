@@ -212,6 +212,7 @@ type dynState struct {
 	sendNames      *sendNames                // the name sets, solved once per type-graph solve (sendNameSites)
 	methodNameSet  map[string]bool           // allMethodNames(false), for definesMethod
 	callRecv       map[*parser.CallNode]Type // the settled graph's receiver type at each call it walked
+	recvKey        map[string]Type           // callRecv by callKey (decision 583)
 	respondFwd     bool                      // a respond_to_missing? passes its name on: rbResponds_byName over the names forwardNames lists
 	respondFwdOpen bool                      // a typed respond_to? with an unbounded name reaches a respond_to_missing?: the forwarder needs every name
 }

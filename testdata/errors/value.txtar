@@ -175,3 +175,60 @@ class P
   end
 end
 p P.new(1).dup
+-- ivar_question.rb --
+# error: main.rb:3: P is marked # @value but the program asks which of its instance variables are set
+# @value
+class P
+  #: (Integer x) -> void
+  def initialize(x)
+    @x = x
+  end
+end
+p P.new(1).instance_variables
+-- ivar_question_union.rb --
+# error: main.rb:3: P is marked # @value but the program asks which of its instance variables are set
+# @value
+class P
+  #: (Integer x) -> void
+  def initialize(x)
+    @x = x
+  end
+end
+
+class Q
+  #: () -> void
+  def initialize
+    @y = 1
+  end
+end
+
+o = ARGV.empty? ? P.new(1) : Q.new #: P | Q
+p o.instance_variable_defined?(:@x)
+-- ivar_question_untyped.rb --
+# error: main.rb:3: P is marked # @value but the program asks which of its instance variables are set
+# @value
+class P
+  #: (Integer x) -> void
+  def initialize(x)
+    @x = x
+  end
+end
+
+#: (untyped o) -> Array[Symbol]
+def ivar_names(o) = o.instance_variables
+p ivar_names(5)
+p P.new(1)
+-- ivar_question_self.rb --
+# error: main.rb:3: P is marked # @value but the program asks which of its instance variables are set
+# @value
+class P
+  #: (Integer x) -> void
+  def initialize(x)
+    @x = x
+  end
+end
+
+#: () -> Array[Symbol]
+def ivar_names = instance_variables
+p ivar_names
+p P.new(1)
