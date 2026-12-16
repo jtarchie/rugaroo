@@ -44,7 +44,17 @@ type unsetWalk struct {
 	reads  map[localKey]bool
 	writes map[localKey]bool
 	at     map[*parser.LocalVariableReadNode]localKey // unsetReads: each read that may come before any assignment
+	// ivars (ivarsAssigned, decision 585): instance variables are tracked too, under ivarScope. A rescue starts from
+	// the begin's start (a callee may raise before any write), each return's state joins the exit, and call names the
+	// ivars a call or super definitely assigns.
+	ivars   bool
+	rets    []assigned
+	lambdas int
+	call    func(parser.Node) []string
 }
+
+// ivarScope keys an instance variable in unsetWalk's state; no block offset is negative.
+const ivarScope = -2
 
 // maybeUnset: locals some read may reach before any assignment ran; Ruby reads nil there, so they are T? (decision 14).
 func maybeUnset(body parser.Node, params []*local) map[localKey]bool {
@@ -135,7 +145,7 @@ func (w *unsetWalk) stmts(s *parser.StatementsNode) {
 }
 
 func (w *unsetWalk) walk(n parser.Node) {
-	if w.local(n) {
+	if w.local(n) || w.exits(n) {
 		return
 	}
 	switch n := n.(type) {
@@ -143,6 +153,8 @@ func (w *unsetWalk) walk(n parser.Node) {
 		// no locals of this scope inside
 	case *parser.LambdaNode: // its own scope, as a block's (`usec = ... if fractions` in net-ftp's TIME_PARSER, decision 416)
 		saved := w.st.clone()
+		w.lambdas++
+		defer func() { w.lambdas-- }()
 		w.scopes = append(w.scopes, n.Location.StartOffset)
 		w.breaks = append(w.breaks, nil)
 		w.walk(n.Parameters)
@@ -205,6 +217,7 @@ func (w *unsetWalk) walk(n parser.Node) {
 		if kernelRecv(n) && (n.Name == "raise" || n.Name == "fail" || n.Name == "throw") {
 			w.raise()
 		}
+		w.called(n)
 	case *parser.BlockNode:
 		// it may run any number of times: what it assigns outside stays unknown
 		saved := w.st.clone()
@@ -257,6 +270,19 @@ func (w *unsetWalk) local(n parser.Node) bool {
 		}
 	case *parser.ItParametersNode:
 		w.st.set[w.key("it", 0)] = true
+	case *parser.InstanceVariableWriteNode:
+		w.walk(n.Value)
+		w.ivar(n.Name)
+	case *parser.InstanceVariableTargetNode:
+		w.ivar(n.Name)
+	case *parser.InstanceVariableOperatorWriteNode:
+		w.walk(n.Value)
+		w.ivar(n.Name)
+	case *parser.InstanceVariableOrWriteNode: // set or already truthy, so assigned either way (markIvar's reading)
+		w.fork(func() { w.walk(n.Value) }, func() {})
+		w.ivar(n.Name)
+	case *parser.InstanceVariableAndWriteNode: // writes only what was already assigned
+		w.fork(func() { w.walk(n.Value) }, func() {})
 	case *parser.MultiWriteNode:
 		w.walk(n.Value)
 		for _, t := range n.Lefts {
@@ -270,6 +296,44 @@ func (w *unsetWalk) local(n parser.Node) bool {
 		return false
 	}
 	return true
+}
+
+// exits handles what ivars mode reads apart: a return's state joins the method's exit, and super assigns what the
+// inherited method does.
+func (w *unsetWalk) exits(n parser.Node) bool {
+	if !w.ivars {
+		return false
+	}
+	switch n := n.(type) {
+	case *parser.ReturnNode:
+		w.children(n)
+		if w.lambdas == 0 && !w.st.dead { // a block's return leaves the method too, with what ran so far
+			w.rets = append(w.rets, w.st.clone())
+		}
+		w.st.dead = true
+	case *parser.SuperNode, *parser.ForwardingSuperNode:
+		w.children(n)
+		w.called(n)
+	default:
+		return false
+	}
+	return true
+}
+
+func (w *unsetWalk) ivar(name string) {
+	if w.ivars && !w.st.dead {
+		w.st.set[localKey{ivarScope, name}] = true
+	}
+}
+
+// called adds what a call or super definitely assigns (ivars mode).
+func (w *unsetWalk) called(n parser.Node) {
+	if w.call == nil || w.st.dead {
+		return
+	}
+	for _, name := range w.call(n) {
+		w.ivar(name)
+	}
 }
 
 func (w *unsetWalk) children(n parser.Node) {
@@ -304,7 +368,7 @@ func (w *unsetWalk) begin(n *parser.BeginNode) {
 	for _, r := range raised {
 		from = meet(from, r)
 	}
-	if from.dead {
+	if from.dead || w.ivars { // for an ivar, any callee may raise before the body's writes (decision 585)
 		from = start
 	}
 	if n.ElseClause != nil {

@@ -70,6 +70,8 @@ type Class struct {
 	hidden            bool              // `# @hidden` on a prelude module MRI lacks: left out of ancestors (decision 139)
 	shownAs           string            // `# @shown_as Enumerator` on a prelude stand-in class: its values answer class, is_a? and instance_of? as that class (decision 576)
 	ivarBits          bool              // its objects record which ivars were assigned (decision 153)
+	ivarAsked         bool              // a defined?(@x) or an ivar question reaches it (decisions 153, 583): it gets _IvarDel
+	unsetIvar         string            // its first ivar some path through initialize leaves unassigned (decision 585)
 	template          *Class            // an instance's generic class (decision 308)
 	instArgs          []Type            // an instance's type arguments
 	instances         []*Class          // a template's instances
@@ -161,6 +163,7 @@ type Ivar struct {
 	elems   [2][]Type // what the class's methods put in it
 	scratch bool      // a value-included gem module's: a local of each method (declareGemModuleIvars)
 	joins   bool      // a user ivar declared by its first write, unannotated: later writes join in (joinIvar)
+	unset   bool      // some path through an initialize that runs for its owner leaves it unassigned (decision 585)
 }
 
 type methodKind int

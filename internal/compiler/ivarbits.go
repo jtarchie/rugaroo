@@ -25,7 +25,7 @@ func (c *Compiler) markIvarBits() {
 				if d, ok := n.(*parser.DefinedNode); ok {
 					if r, ok := d.Value.(*parser.InstanceVariableReadNode); ok {
 						if iv := c.findIvar(cls, r.Name); iv != nil {
-							iv.Owner.ivarBits = true
+							iv.Owner.ivarBits, iv.Owner.ivarAsked = true, true
 						}
 					}
 				}
@@ -33,15 +33,109 @@ func (c *Compiler) markIvarBits() {
 			})
 		}
 	}
+	c.markUnsetIvars()
 	all := c.markIvarAskers()
 	for _, cls := range c.classList {
 		if all && cls.File != nil && !cls.File.isPrelude() && len(cls.IvarList) > 0 {
-			cls.ivarBits = true
+			cls.ivarBits, cls.ivarAsked = true, true
 		}
 		if cls.ivarBits && len(cls.IvarList) > 64 {
 			c.errorAt(cls.srcPos, "%s has %d instance variables; rugaroo records which were assigned in 64 bits (decision 153)", cls.RubyName, len(cls.IvarList))
 		}
 	}
+}
+
+// markUnsetIvars marks the owner of each ivar that some path through its class's initialize leaves unassigned: MRI
+// leaves such an ivar out of inspect, pp, instance_variables and Marshal until it is written, and only the bit can tell
+// a never-written field from a zero one (decision 585). An owner past 64 ivars stays unmarked (ponytail: decision 123's
+// reading there), so this reason never turns a compiling program into decision 153's error.
+func (c *Compiler) markUnsetIvars() {
+	memo := map[ivarInitKey][]string{}
+	for _, k := range c.classList {
+		if k.IsModule || k.metaOf != nil || k.File == nil || k.File.isPrelude() {
+			continue // a class's own @x (its metaclass's) never goes through initialize
+		}
+		var set []string
+		walked := false
+		for _, a := range k.ancestors() {
+			if a.File == nil || a.File.isPrelude() || len(a.IvarList) > 64 {
+				continue
+			}
+			for _, iv := range a.IvarList {
+				if iv.scratch || iv.Owner != a {
+					continue
+				}
+				if !walked {
+					walked = true
+					if e := k.lookup("initialize"); e != nil {
+						set = c.ivarsAssigned(k, e.M, memo, map[*Method]bool{})
+					}
+				}
+				if !slices.Contains(set, iv.Name) {
+					a.ivarBits, iv.unset = true, true
+					if a.unsetIvar == "" {
+						a.unsetIvar = iv.Name
+					}
+				}
+			}
+		}
+	}
+}
+
+type ivarInitKey struct {
+	k *Class
+	m *Method
+}
+
+// ivarsAssigned: the ivars every normal return from m, run on a k, has assigned. A receiverless or self call to a
+// method k answers, and super, add what that method assigns; anything else (a block, a loop, one branch, a rescue)
+// adds nothing.
+func (c *Compiler) ivarsAssigned(k *Class, m *Method, memo map[ivarInitKey][]string, active map[*Method]bool) []string {
+	if m == nil || m.File == nil || m.File.isPrelude() || active[m] {
+		return nil
+	}
+	if m.Kind == kindAttrWriter {
+		return []string{m.Attr}
+	}
+	if m.Node == nil {
+		return nil
+	}
+	key := ivarInitKey{k, m}
+	if out, ok := memo[key]; ok {
+		return out
+	}
+	active[m] = true
+	defer delete(active, m)
+	w := &unsetWalk{st: assigned{set: map[localKey]bool{}}, scopes: []int{methodScope}, reads: map[localKey]bool{}, writes: map[localKey]bool{}, ivars: true}
+	w.call = func(n parser.Node) []string {
+		switch n := n.(type) {
+		case *parser.CallNode:
+			if _, self := n.Receiver.(*parser.SelfNode); n.Receiver != nil && !self {
+				return nil
+			}
+			if e := k.lookup(n.Name); e != nil {
+				return c.ivarsAssigned(k, e.M, memo, active)
+			}
+		case *parser.SuperNode, *parser.ForwardingSuperNode:
+			if e := c.inheritedSig(m); e != nil {
+				return c.ivarsAssigned(k, e.M, memo, active)
+			}
+		}
+		return nil
+	}
+	w.walk(m.Node.Body)
+	end := w.st
+	for _, r := range w.rets {
+		end = meet(end, r)
+	}
+	var out []string
+	for key := range end.set {
+		if key.scope == ivarScope {
+			out = append(out, key.name)
+		}
+	}
+	memo[key] = out
+	return out
 }
 
 // markIvarAskers marks what each asker call's receiver may be an instance of, with the classes and modules whose
@@ -93,7 +187,7 @@ func (c *Compiler) markIvarAskers() bool {
 	for _, k := range ks {
 		for _, a := range k.ancestors() { // a superclass's or module's ivar keeps its bit in its owner's struct
 			if a.File != nil && !a.File.isPrelude() && len(a.IvarList) > 0 {
-				a.ivarBits = true
+				a.ivarBits, a.ivarAsked = true, true
 			}
 		}
 	}
@@ -142,9 +236,10 @@ func ivarPath(recv string, iv *Ivar) string {
 	return fmt.Sprintf("%s._%s().%s", recv, iv.Owner.Name, goFieldName(iv.Name))
 }
 
-// ivarBit is "" when iv's owner keeps no bits.
+// ivarBit is "" when iv's owner keeps no bits, or keeps them for decision 585 alone and every initialize assigns iv:
+// its field is then always assigned, the old reading is right, and its writes pay no OR.
 func ivarBit(recv string, iv *Ivar) (field, mask string) {
-	if iv.scratch || !iv.Owner.ivarBits {
+	if iv.scratch || !iv.Owner.ivarBits || !iv.Owner.ivarAsked && !iv.unset {
 		return "", ""
 	}
 	return fmt.Sprintf("%s._%s().%s", recv, iv.Owner.Name, ivarSetField), fmt.Sprintf("1<<%d", slices.Index(iv.Owner.IvarList, iv))

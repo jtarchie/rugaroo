@@ -272,3 +272,17 @@ end
 #: (Comparable c) -> Array[Symbol]
 def ivar_names(c) = c.instance_variables
 p ivar_names(P.new(1))
+-- unset_ivar.rb --
+# error: main.rb:3: P is marked # @value but @y is not assigned on every path through initialize (assign it in initialize, nil if need be)
+# @value
+class P
+  attr_reader :x #: Integer
+  attr_reader :y #: Integer
+
+  #: (Integer x) -> void
+  def initialize(x)
+    @x = x
+    @y = x * 2 if x > 0
+  end
+end
+p P.new(1).x

@@ -82,12 +82,33 @@ module MarshalTests
     end
   end
 
+  # decision 585: an ivar initialize may leave unassigned is dumped only once written, as MRI does
+  class Partial
+    attr_reader :n #: Integer
+    attr_reader :label #: String
+
+    #: (Integer) -> void
+    def initialize(n) = @n = n
+    def label! = @label = "x"
+  end
+
   class DumpOnly
     #: () -> Integer
     def marshal_dump = 1
   end
 
   class MarshalTest < Minitest::Test
+    def test_unset_ivar
+      p1 = Partial.new(1)
+      assert_equal [true, false], [Marshal.dump(p1).include?("@n"), Marshal.dump(p1).include?("@label")]
+      fresh = Marshal.load(Marshal.dump(p1)) #: Partial
+      assert_equal "#<MarshalTests::Partial:X @n=1>", fresh.inspect.sub(/0x\h+/, "X")
+      p1.label!
+      copy = Marshal.load(Marshal.dump(p1)) #: Partial
+      assert_equal [1, "x", true], [copy.n, copy.label, Marshal.dump(copy).include?("@label")]
+      assert_equal "#<MarshalTests::Partial:X @n=1, @label=\"x\">", copy.inspect.sub(/0x\h+/, "X")
+    end
+
     def test_load_freeze
       x = Marshal.load(Marshal.dump([1, { k: [2] }, [3]]), freeze: true)
       assert_equal [true, true, true, true], [x.frozen?, x[1].frozen?, x[1][:k].frozen?, x[2].frozen?]

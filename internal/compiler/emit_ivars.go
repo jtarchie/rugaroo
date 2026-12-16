@@ -86,7 +86,7 @@ func (c *Compiler) emitIvarList(cls *Class) {
 func (c *Compiler) emitIvarDel(cls *Class) {
 	var cases []string
 	for _, iv := range c.ivarOrder(cls) {
-		if field, mask := ivarBit("self", iv); field != "" {
+		if field, mask := ivarBit("self", iv); field != "" && iv.Owner.ivarAsked { // a bit kept for decision 585 alone: no remove_instance_variable reaches it
 			cases = append(cases, fmt.Sprintf("\tcase %q:\n\t\trbIvarClear(&%s)\n\t\t%s &^= %s\n", iv.Name, ivarPath("self", iv), field, mask))
 		}
 	}

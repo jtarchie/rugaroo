@@ -100,6 +100,8 @@ func (c *Compiler) valueBlocker(cls *Class) string {
 		return "it is not a leaf class (a subclass, a type parameter or a user module)"
 	case cls.isPerRun:
 		return "it is a per-run Class.new class"
+	case cls.unsetIvar != "" && !cls.ivarAsked:
+		return cls.unsetIvar + " is not assigned on every path through initialize (assign it in initialize, nil if need be)"
 	case cls.ivarBits:
 		return "the program asks which of its instance variables are set"
 	case cls.Super != nil && !cls.Super.universal && cls.Super.RubyName != "Data":

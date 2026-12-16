@@ -7748,4 +7748,135 @@ module ObjectTests
       assert m.clear.equal?(m)
     end
   end
+
+  # decision 585: an ivar some path through initialize leaves unassigned is left out until written, as MRI does
+  class IuLate
+    #: (Integer n) -> void
+    def initialize(n) = @n = n
+    def name! = @name = "x"
+  end
+
+  class IuBare
+    #: () -> Integer
+    def set = @g = 1
+  end
+
+  class IuBranch
+    #: (Integer n) -> void
+    def initialize(n)
+      return if n > 5
+
+      @a = n
+      @b = nil #: String?
+      @c ||= n
+    end
+  end
+
+  class IuBranchKid < IuBranch
+    #: (Integer n) -> void
+    def initialize(n)
+      super
+      @d = 1
+    end
+  end
+
+  class IuTagged < IuLate
+    def tag! = @tag = "t"
+  end
+
+  module IuMark
+    def mark! = @mark = 1
+  end
+
+  class IuMarked
+    include IuMark
+
+    #: () -> void
+    def initialize
+      @own = 2
+    end
+  end
+
+  class IuBlock
+    attr_writer :w #: Integer
+
+    #: () -> void
+    def initialize
+      [1].each { @blk = 1 }
+      begin
+        @r = Integer("z")
+      rescue ArgumentError
+        @r2 = 2
+      end
+      if @r2 == 2
+        @half = 1
+      end
+      self.w = 4
+      reset
+    end
+
+    def reset = @h = 3
+  end
+
+  class IuRefl
+    attr_reader :late #: Integer?
+
+    #: () -> void
+    def initialize
+      @a = 1
+    end
+  end
+
+  class IuPlain
+    #: (Integer n) -> void
+    def initialize(n)
+      @x = n
+      @y = nil #: Integer?
+    end
+  end
+
+  class ObjectIvarUnsetTest < Minitest::Test
+    def iu(o) = o.inspect.sub(/0x\h+/, "X")
+
+    def test_assigned_elsewhere
+      b = IuLate.new(1)
+      assert_equal "#<ObjectTests::IuLate:X @n=1>", iu(b)
+      b.name!
+      assert_equal "#<ObjectTests::IuLate:X @n=1, @name=\"x\">", iu(b)
+      g = IuBare.new
+      assert_equal "#<ObjectTests::IuBare:X>", iu(g)
+      g.set
+      assert_equal "#<ObjectTests::IuBare:X @g=1>", iu(g)
+    end
+
+    def test_some_paths
+      assert_equal "#<ObjectTests::IuBranch:X>", iu(IuBranch.new(9))
+      assert_equal "#<ObjectTests::IuBranch:X @a=1, @b=nil, @c=1>", iu(IuBranch.new(1))
+      assert_equal "#<ObjectTests::IuBranchKid:X @a=1, @b=nil, @c=1, @d=1>", iu(IuBranchKid.new(1))
+      assert_equal "#<ObjectTests::IuBranchKid:X @d=1>", iu(IuBranchKid.new(7))
+      assert_equal "#<ObjectTests::IuBlock:X @blk=1, @r2=2, @half=1, @w=4, @h=3>", iu(IuBlock.new)
+    end
+
+    def test_subclass_and_module
+      t = IuTagged.new(3)
+      assert_equal "#<ObjectTests::IuTagged:X @n=3>", iu(t)
+      t.tag!
+      assert_equal "#<ObjectTests::IuTagged:X @n=3, @tag=\"t\">", iu(t)
+      m = IuMarked.new
+      assert_equal "#<ObjectTests::IuMarked:X @own=2>", iu(m)
+      m.mark!
+      assert_equal "#<ObjectTests::IuMarked:X @own=2, @mark=1>", iu(m)
+    end
+
+    def test_set_by_reflection
+      o = IuRefl.new
+      assert_equal [nil, "#<ObjectTests::IuRefl:X @a=1>"], [o.late, iu(o)]
+      o.instance_variable_set(:@late, 5)
+      assert_equal [5, "#<ObjectTests::IuRefl:X @a=1, @late=5>"], [o.late, iu(o)]
+    end
+
+    def test_all_assigned
+      assert_equal "#<ObjectTests::IuPlain:X @x=1, @y=nil>", iu(IuPlain.new(1))
+    end
+  end
 end
