@@ -40,6 +40,7 @@ type strMutable struct {
 	locals map[strKey]bool   // a local's write whose local is in the class, for its `#:` annotation
 	locEl  map[strKey]bool   // one whose container's elements are
 	places []strCheckPlace   // the class, for the check mode's report
+	report string            // the check mode's class summary (strRefusalReport)
 }
 
 type sfKind uint8
@@ -121,6 +122,7 @@ type strFlow struct {
 	threadAt []sfAt         // every block that may run on another thread: a mutable ivar is reachable from any of them
 	reflect  []sfReflect    // instance_variable_get/set calls, which read or write an ivar by name
 	attrs    []*sfDef       // attr_reader/attr_writer/attr_accessor's defs, walked before the program
+	code     string         // the fail-closed code of the refusal check is about to raise, for the check mode's report
 }
 
 // sfReflect is an instance_variable_get/set call and the ivar it names ("" when the name is not a literal).
@@ -1668,9 +1670,12 @@ func (s *strFlow) solve(seeds []strKey) *strMutable {
 		kw: map[strKey]map[string]bool{}, why: map[strKey]string{}, ivars: map[string]bool{}, ivElem: map[string]bool{}}
 	ids := slices.Sorted(maps.Keys(m))
 	var refused *compileError // the first refusal, carrying every refused place's seeds: a suite drops them all at once
+	var refusals []sfRefusal
 	for _, p := range ids {
+		s.code = "?"
 		ce := s.checkNoting(res, p, why, seeds)
 		if ce != nil {
+			refusals = append(refusals, sfRefusal{p: p, code: s.code, seeds: ce.drop})
 			if refused == nil {
 				refused = ce
 			} else {
@@ -1680,6 +1685,12 @@ func (s *strFlow) solve(seeds []strKey) *strMutable {
 					}
 				}
 			}
+		}
+	}
+	if s.c.env.StrbufCheck != "" {
+		res.report = s.strRefusalReport(m, refusals, seeds)
+		if refused != nil {
+			s.c.strCheckWrite(res.report)
 		}
 	}
 	if refused != nil {
@@ -1766,6 +1777,7 @@ func (s *strFlow) check(res *strMutable, p int, why map[int]int) {
 	}
 	switch pl.kind {
 	case sfOpaque:
+		s.code = "O"
 		line := pl.file.line(pl.node.GetLocation().StartOffset)
 		if why[p] == p { // the receiver itself: an attribute, a call or a constant the analysis does not follow
 			s.c.errorf(pl.file, pl.node, "undefined method << for String: Strings are immutable in rugaroo, and rugaroo does not follow where the String `%s` comes from, so it cannot share it as a mutable String (decision 543); append to a local String started fresh (`+\"\"`, `String.new`, or `%s.dup`), and store that", pl.name, pl.name)
@@ -1791,6 +1803,7 @@ func (s *strFlow) checkIvar(res *strMutable, p int, why map[int]int) {
 		s.printPath(p)
 	}
 	if pl.owner == "" {
+		s.code = "O-ivar"
 		held := s.seedName(p, why) + ", but it may be held in `" + pl.name + "` here"
 		if why[p] == p {
 			held = "`" + pl.name + "` is appended to here, and rugaroo shares such a String as a mutable String (decision 543) only in an object's instance variable"
@@ -1798,12 +1811,14 @@ func (s *strFlow) checkIvar(res *strMutable, p int, why map[int]int) {
 		s.c.errorf(pl.file, pl.node, "undefined method << for String: %s; `%s` is an instance variable of a class object, of main or of a block's self (instance_eval, define_method, Class.new), which rugaroo does not follow; keep the String in an instance variable of an object, or in a local", held, pl.name)
 	}
 	if len(s.threadAt) > 0 {
+		s.code = "T-ivar"
 		at := s.threadAt[0]
 		s.c.errorf(pl.file, pl.node, "undefined method << for String: %s, and it is held in `%s`, which a block that may run on another thread (line %d) can reach; build a String per thread and join them",
 			s.seedName(p, why), pl.name, line(at))
 	}
 	for _, r := range s.reflect {
 		if r.name == "" || r.name == pl.name {
+			s.code = "D-ivar"
 			s.c.errorf(r.at.file, r.at.node, "undefined method << for String: %s, and it is held in `%s`, which %s reads or writes by name here, where rugaroo does not follow it; call the attribute instead",
 				s.seedName(p, why), pl.name, r.at.node.(*parser.CallNode).Name)
 		}
@@ -1814,6 +1829,7 @@ func (s *strFlow) checkIvar(res *strMutable, p int, why map[int]int) {
 func (s *strFlow) checkLocal(res *strMutable, p int, why map[int]int) {
 	pl := s.places[p]
 	if n, ok := s.threads[p]; ok {
+		s.code = "T"
 		s.c.errorf(pl.file, n, "undefined method << for String: %s, but it is shared with a block that may run on another thread (line %d); build a String per thread and join them",
 			s.seedName(p, why), pl.file.line(n.GetLocation().StartOffset))
 	}
@@ -1821,6 +1837,7 @@ func (s *strFlow) checkLocal(res *strMutable, p int, why map[int]int) {
 		return
 	}
 	if at, ok := s.dyn[pl.def.node.Name]; ok {
+		s.code = "D"
 		if s.debugWhy {
 			s.printPath(p)
 		}

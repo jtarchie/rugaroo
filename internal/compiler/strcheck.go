@@ -113,11 +113,99 @@ func (c *Compiler) strCheckReport() {
 		b.WriteString(d + "\n")
 	}
 	fmt.Fprintf(&b, "strbuf check: %d places, %d DISAGREE\n", len(c.strMut.places), bad+len(c.strCheck.disagree))
+	c.strCheckWrite(c.strMut.report + b.String())
+}
+
+// strCheckWrite writes a check-mode report to stderr (1) or to the file named.
+func (c *Compiler) strCheckWrite(text string) {
 	if c.env.StrbufCheck == "1" {
-		fmt.Fprint(os.Stderr, b.String())
+		fmt.Fprint(os.Stderr, text)
 		return
 	}
-	_ = os.WriteFile(c.env.StrbufCheck, []byte(b.String()), 0o600)
+	_ = os.WriteFile(c.env.StrbufCheck, []byte(text), 0o600)
+}
+
+// sfRefusal is a place of the class the check refused, its fail-closed code and the seeds whose Strings reach it.
+type sfRefusal struct {
+	p     int
+	code  string
+	seeds []strKey
+}
+
+// strRefusalReport is the check mode's summary of the solve, written even when it refuses: the refused places by code
+// and by seed, and each alias class (a connected part of the closure) with its size, seeds and refusals.
+func (s *strFlow) strRefusalReport(m map[int]bool, refusals []sfRefusal, seeds []strKey) string {
+	var b strings.Builder
+	class := map[int]int{} // place -> its class, the lowest place id in it
+	for _, p := range slices.Sorted(maps.Keys(m)) {
+		if _, ok := class[p]; ok {
+			continue
+		}
+		class[p] = p
+		for todo := []int{p}; len(todo) > 0; {
+			q := todo[len(todo)-1]
+			todo = todo[:len(todo)-1]
+			for _, r := range s.adj[q] {
+				if _, ok := class[r]; !ok && m[r] {
+					class[r] = p
+					todo = append(todo, r)
+				}
+			}
+		}
+	}
+	size, nseeds, nref := map[int]int{}, map[int]int{}, map[int]int{}
+	for _, c := range class {
+		size[c]++
+	}
+	seedClass := map[strKey]int{}
+	for _, k := range seeds {
+		for _, id := range s.seedAt[k] {
+			if c, ok := class[s.find(id)]; ok {
+				seedClass[k] = c
+				nseeds[c]++
+				break
+			}
+		}
+	}
+	byCode, bySeed := map[string]int{}, map[strKey]int{}
+	for _, r := range refusals {
+		byCode[r.code]++
+		nref[class[r.p]]++
+		for _, k := range r.seeds {
+			bySeed[k]++
+		}
+	}
+	fmt.Fprintf(&b, "strbuf solve: %d places in %d classes from %d seeds, %d refused\n", len(m), len(size), len(seeds), len(refusals))
+	for _, code := range slices.Sorted(maps.Keys(byCode)) {
+		fmt.Fprintf(&b, "refused %s %d\n", code, byCode[code])
+	}
+	for _, k := range seeds {
+		fmt.Fprintf(&b, "seed %s refused=%d class=%d\n", s.seedLabel(k), bySeed[k], seedClass[k])
+	}
+	cs := slices.SortedFunc(maps.Keys(size), func(a, b int) int {
+		if size[a] != size[b] {
+			return size[b] - size[a]
+		}
+		return a - b
+	})
+	for _, c := range cs {
+		fmt.Fprintf(&b, "class %d: %d places, %d seeds, %d refused\n", c, size[c], nseeds[c], nref[c])
+	}
+	return b.String()
+}
+
+// seedLabel is a seed's file:line and source text.
+func (s *strFlow) seedLabel(k strKey) string {
+	for _, f := range s.c.userFiles {
+		if f.Name == k.file {
+			t := f.text(parser.Location{StartOffset: k.off, Length: k.len})
+			if i := strings.IndexByte(t, '\n'); i >= 0 {
+				t = t[:i] + "..."
+			}
+			return fmt.Sprintf("%s:%d `%s`", k.file, f.line(k.off), t)
+		}
+	}
+	return fmt.Sprintf("%s@%d", k.file, k.off)
 }
 
 func (c *Compiler) strCheckIvar(owner, name string) string {
