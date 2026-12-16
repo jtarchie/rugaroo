@@ -47,9 +47,9 @@ def strbuf_render_list(buf, items)
   buf
 end
 
-#: (StrbufTests::StrbufSink, String) -> void
-def strbuf_sink_put(sink, s)
-  sink.put(s)
+#: (bool) -> StrbufTests::StrbufSink
+def strbuf_pick_sink(loud)
+  loud ? StrbufTests::StrbufLoudSink.new : StrbufTests::StrbufSink.new
 end
 
 module StrbufTests
@@ -583,8 +583,8 @@ module StrbufTests
     def test_typed_callee_subclass_override
       buf = +"a"
       t = buf
-      strbuf_sink_put(StrbufLoudSink.new, buf)
-      strbuf_sink_put(StrbufSink.new, buf)
+      strbuf_pick_sink(true).put(buf)
+      strbuf_pick_sink(false).put(buf)
       assert_equal "a!b", t
       StrbufOther.new.put("y")
     end
