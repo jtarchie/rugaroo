@@ -28,12 +28,12 @@ type wrapFrame struct {
 // leaveWrapper jumps out of the innermost begin wrapper.
 func (f *fctx) leaveWrapper(k jumpKind) {
 	if k == jumpReturn && f.wrap.endsRet {
-		f.emit("return")
+		f.bareReturn()
 		return
 	}
 	f.wrap.used[k] = true
 	f.emit("%s = %d", f.wrap.flag, k)
-	f.emit("return")
+	f.bareReturn()
 }
 
 // emitReturn leaves the method once its value (if any) is in place.
@@ -42,7 +42,7 @@ func (f *fctx) emitReturn() {
 		f.leaveWrapper(jumpReturn)
 		return
 	}
-	f.emit("return")
+	f.bareReturn()
 }
 
 // containsJump reports a return, break or next anywhere under n.
@@ -164,7 +164,7 @@ func (f *fctx) genBegin(n *parser.BeginNode, t tail) {
 		}
 	}
 	if w.endsRet {
-		f.emit("return") // the value is already in the named result
+		f.bareReturn() // the value is already in the named result
 	}
 }
 
@@ -203,7 +203,7 @@ func (f *fctx) genWrapper(n *parser.BeginNode, inner tail, w *wrapFrame) {
 		saved := f.enterBlock()
 		f.genStmts(n.Statements, bodyTail)
 		if ran != "" && !terminates(n.Statements) {
-			f.emit("%s = true", ran)
+			f.assignTo(ran, leaf("true"))
 		}
 		f.leaveBlock(saved)
 	})
@@ -358,7 +358,7 @@ func (f *fctx) genRescueClause(rc *parser.RescueNode, t tail) {
 	f.genStmts(rc.Statements, t)
 	f.rescues--
 	if !terminates(rc.Statements) {
-		f.emit("return")
+		f.bareReturn()
 	}
 	f.indent--
 	f.leaveBlock(saved)
@@ -375,8 +375,8 @@ func (f *fctx) bindRescue(n parser.Node, name string, bind Type) {
 	if outer := f.visibleLocal(name); outer != nil {
 		v := &local{name: name, goName: goLocalName(name), typ: bind, declared: true, info: outer.owner()}
 		f.scope.vars[name] = v
-		f.emit("%s := %s", v.goName, val.code)
-		f.emit("_ = %s", v.goName) // the reads counted are the outer local's too
+		f.define(v.goName, nodeOf(val))
+		f.discardStmt(goIdentOr(v.goName)) // the reads counted are the outer local's too
 		return
 	}
 	key := f.localKey(name)
@@ -396,12 +396,12 @@ func (f *fctx) bindRescue(n parser.Node, name string, bind Type) {
 	if f.pass < 2 || !info.hoist {
 		v := &local{name: name, goName: goLocalName(name), typ: bind, declared: true, info: info}
 		f.scope.vars[name] = v
-		f.emit("%s := %s", v.goName, val.code)
+		f.define(v.goName, nodeOf(val))
 		f.noteUnused(v)
 		return
 	}
 	outer := &local{name: name, goName: goLocalName(name), typ: info.typ, declared: true, info: info}
-	f.emit("%s = %s", outer.goName, f.coerce(n, val, outer.typ))
+	f.assignTo(outer.goName, f.coerceX(n, val, outer.typ))
 	if isOpt(outer.typ) {
 		f.applyNarrow([]narrowInfo{{local: outer, typ: stripOpt(outer.typ)}})
 	}

@@ -13,7 +13,7 @@ func (f *fctx) genIf(n parser.Node, pred parser.Node, then parser.Node, els pars
 	if f.c.absentGuard(f.f, pred, f.lex) || f.cannotRespond(pred) || folded { // the guarded branch names what no file defines: it cannot run (decision 167)
 		if lv, ok := pred.(*parser.CallNode); ok && folded {
 			if r, local := lv.Receiver.(*parser.LocalVariableReadNode); local {
-				f.emit("_ = %s", f.readLocal(r).goName) // a local only the dropped test read: Go still wants it used
+				f.discardStmt(goIdentOr(f.readLocal(r).goName)) // a local only the dropped test read: Go still wants it used
 			}
 		}
 		taken := els
@@ -673,7 +673,7 @@ func (f *fctx) truthy(n parser.Node, e expr) string {
 	}
 	f.warn(n, "condition of type %s is always true", e.typ)
 	// value types (Integer, String) can't be compared to nil; keep the evaluation and the local's use
-	f.emit("_ = %s", e.code)
+	f.discardStmt(nodeOf(e))
 	return "true"
 }
 

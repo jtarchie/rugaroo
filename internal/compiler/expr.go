@@ -376,7 +376,7 @@ func (f *fctx) genRescueModifier(n *parser.RescueModifierNode, expected Type) ex
 		typ = TAny{}
 	}
 	tmp := f.newTmp()
-	f.emit("var %s %s", tmp, f.c.goType(typ))
+	f.varDecl(tmp, f.c.goType(typ), nil)
 	f.emit("rbBegin(func() {")
 	f.indent++
 	saved := f.enterBlock()
@@ -394,9 +394,9 @@ func (f *fctx) genRescueModifier(n *parser.RescueModifierNode, expected Type) ex
 	r = f.genExpr(n.RescueExpression, typ)
 	f.rescues--
 	if r.noreturn {
-		f.emit("%s", r.code)
+		f.exprStmt(nodeOf(r))
 	} else {
-		f.emit("%s = %s", tmp, f.coerce(n, r, typ))
+		f.assignTo(tmp, f.coerceX(n, r, typ))
 	}
 	f.indent -= 2
 	f.emit("\t}")
@@ -406,7 +406,7 @@ func (f *fctx) genRescueModifier(n *parser.RescueModifierNode, expected Type) ex
 		f.emitExprStmt(n, e)
 		f.emit("%s = nil", tmp)
 	} else {
-		f.emit("%s = %s", tmp, f.coerce(n, e, typ))
+		f.assignTo(tmp, f.coerceX(n, e, typ))
 	}
 	f.leaveBlock(saved)
 	f.indent--
@@ -508,7 +508,7 @@ func (f *fctx) nilableRangeEnd(n *parser.RangeNode, want Type, types []Type) boo
 func (f *fctx) endlessWhenNil(n *parser.RangeNode, code string, elem Type, t TClass) expr {
 	e := f.genExpr(n.Right, nil)
 	tmp, r := f.newTmp(), f.newTmp()
-	f.emit("%s := %s", tmp, f.materialize(e))
+	f.define(tmp, goIdentOr(f.materialize(e)))
 	if n.IsEXCLUDE_END() {
 		code += ", excl: true"
 	}

@@ -22,7 +22,7 @@ func (f *fctx) subBlockLastMatch(n parser.Node, recv expr, name string, args []p
 		return expr{}, false
 	}
 	r := f.newTmp()
-	f.emit("%s := %s", r, recv.code)
+	f.define(r, nodeOf(recv))
 	pat := f.newTmp()
 	f.emit("%s := rbPattern(%s)", pat, f.coerce(args[0], f.genExpr(args[0], nil), TAny{}))
 	sig, suffix := e.M.Block, ""
@@ -78,14 +78,14 @@ func (f *fctx) scanBlockLastMatch(n parser.Node, recv expr, name string, args []
 	}
 	loc, m := b.Location, "rb_m_"
 	r := f.newTmp()
-	f.emit("%s := %s", r, recv.code)
+	f.define(r, nodeOf(recv))
 	set := &exprNode{Node: &parser.NilNode{Location: loc}, e: expr{code: fmt.Sprintf("func() { m_ := rbAs[*MatchData](any(%s), \"MatchData\"); %s = &m_ }()", goLocalName(m), f.lastMatch), typ: TVoid{}, stmt: true}}
 	blk := &parser.BlockNode{Location: loc, Locals: append([]string{m}, b.Locals...),
 		Parameters: &parser.BlockParametersNode{Location: loc, Parameters: &parser.ParametersNode{Location: loc, Requireds: []parser.Node{&parser.RequiredParameterNode{Location: loc, Name: m}}}},
 		Body:       &parser.StatementsNode{Location: st.Location, Body: append([]parser.Node{set}, st.Body...)}}
 	matches := f.genMethodCall(n, expr{code: r, typ: recv.typ}, "__scan_matches", args, nil)
 	ms := f.newTmp()
-	f.emit("%s := %s", ms, matches.code)
+	f.define(ms, nodeOf(matches))
 	f.genStmt(&parser.CallNode{Location: loc, Receiver: &exprNode{Node: &parser.NilNode{Location: loc}, e: expr{code: ms, typ: matches.typ}}, Name: "each", Block: blk}, tail{})
 	return expr{code: r, typ: recv.typ}, true
 }
@@ -109,9 +109,9 @@ func (f *fctx) grepBlockLastMatch(n parser.Node, recv expr, name string, args []
 		return expr{}, false
 	}
 	r := f.newTmp()
-	f.emit("%s := %s", r, recv.code)
+	f.define(r, nodeOf(recv))
 	pat := f.newTmp()
-	f.emit("%s := %s", pat, f.genExpr(args[0], nil).code)
+	f.define(pat, goIdentOr(f.genExpr(args[0], nil).code))
 	env := map[string]Type{"E": at.Args[0]}
 	blk := f.genClosure(n, b, e.M.Block, env)
 	code := fmt.Sprintf("rbGrepLM(&%s, %s, %s.s, %v, %s)", f.lastMatch, pat, r, name == "grep_v", blk)

@@ -25,7 +25,7 @@ func (f *fctx) hoistLocals(scope int) {
 		if li.scope == scope && li.appended && !strings.HasSuffix(f.appendBufRef(li.name), ".b") { // an out parameter appends through its caller's buffer
 			f.emit("var %s []byte", appendBuf(li.name))
 			if li.plusBuf {
-				f.emit("_ = %s", appendBuf(li.name))
+				f.discardStmt(goIdentOr(appendBuf(li.name)))
 			}
 		}
 		if li.scope != scope || !li.hoist || li.noHoist || li.typ == nil {
@@ -33,14 +33,14 @@ func (f *fctx) hoistLocals(scope int) {
 		}
 		switch {
 		case !isNil(li.typ):
-			f.emit("var %s %s", goLocalName(li.name), f.c.goType(li.typ))
+			f.varDecl(goLocalName(li.name), f.c.goType(li.typ), nil)
 		case f.lenient(): // a gem's local only ever nil is untyped (decision 183), and its assignments expect a declaration (decision 244)
-			f.emit("var %s any", goLocalName(li.name))
+			f.varDecl(goLocalName(li.name), "any", nil)
 		default:
 			continue
 		}
 		if f.lenient() && goLocalName(li.name) != "_" { // a gem arm that does not compile (decision 244) may have been its only reader
-			f.emit("_ = %s", goLocalName(li.name))
+			f.discardStmt(goIdentOr(goLocalName(li.name)))
 		}
 	}
 }
@@ -88,7 +88,7 @@ func (f *fctx) noteUnused(v *local) {
 	info := v.owner()
 	// `|_, v|`: Go's blank needs no use. A gem's read may sit in a branch that raises instead (decision 252): used too.
 	if f.pass == 2 && info != nil && (info.reads == 0 || f.lenient()) && v.goName != "_" {
-		f.emit("_ = %s", v.goName)
+		f.discardStmt(goIdentOr(v.goName))
 	}
 }
 
@@ -181,7 +181,7 @@ func (f *fctx) assignLocal(n parser.Node, name string, val expr, annotated Type)
 	if f.pass < 2 && info != nil && !info.annotated && !isOpt(val.typ) && !isOpt(info.typ) {
 		target = info.typ // the join so far: `x = B.new; x = C.new` makes x their common superclass, decided by pass 2; a T? into a T local stays an error (decision 20)
 	}
-	f.emit("%s = %s", existing.goName, f.coerce(n, val, target))
+	f.assignTo(existing.goName, f.coerceX(n, val, target))
 	if narrowed {
 		f.unnarrow(name)
 		if isOpt(existing.typ) && typeEq(stripOpt(existing.typ), val.typ) { // a T? local given a T stays narrowed
@@ -206,8 +206,8 @@ func (f *fctx) rebindFuncLocal(name string, existing *local, val expr, annotated
 	}
 	v := &local{name: name, goName: f.newTmp(), typ: val.typ, declared: true, info: existing.info}
 	f.scope.vars[name] = v
-	f.emit("%s := %s", v.goName, val.code)
-	f.emit("_ = %s", v.goName)
+	f.define(v.goName, nodeOf(val))
+	f.discardStmt(goIdentOr(v.goName))
 	return expr{code: v.goName, typ: v.typ, stmt: true, done: true}, true
 }
 
@@ -227,9 +227,9 @@ func (f *fctx) reassignView(n parser.Node, name string, info *localInfo, view *l
 	if info != nil {
 		f.noteReassign(n, name, info, view.base, val)
 	}
-	f.emit("%s = %s", view.goName, f.coerce(n, val, view.typ))
-	f.emit("%s = %s", view.base.goName, f.coerce(n, expr{code: view.goName, typ: view.typ}, view.base.typ))
-	f.emit("_ = %s", view.base.goName) // later reads may all go through the view
+	f.assignTo(view.goName, f.coerceX(n, val, view.typ))
+	f.assignTo(view.base.goName, f.coerceX(n, expr{code: view.goName, typ: view.typ}, view.base.typ))
+	f.discardStmt(goIdentOr(view.base.goName)) // later reads may all go through the view
 	return expr{code: view.goName, typ: view.typ, stmt: true, done: true}, true
 }
 
@@ -257,7 +257,7 @@ func (f *fctx) narrowAssign(v *local, val expr) (expr, bool) {
 	}
 	tmp := f.newTmp()
 	f.emit("%s := %s.(%s)", tmp, v.goName, f.c.goType(val.typ))
-	f.emit("_ = %s", tmp)
+	f.discardStmt(goIdentOr(tmp))
 	f.applyNarrow([]narrowInfo{{local: v, typ: val.typ, code: tmp, assigned: true}})
 	return expr{code: tmp, typ: val.typ, stmt: true, done: true}, true
 }
@@ -495,17 +495,17 @@ func (f *fctx) declareAssign(n parser.Node, name string, typ Type, val expr, ann
 	}
 	switch {
 	case hoisted:
-		f.emit("%s = %s", v.goName, code)
+		f.assignTo(v.goName, goIdentOr(code))
 	case code == "nil":
-		f.emit("var %s %s", v.goName, f.c.goType(v.typ))
+		f.varDecl(v.goName, f.c.goType(v.typ), nil)
 	case f.concreteInit(val, code, v.typ), isAny(v.typ) && !isAny(val.typ):
 		// concreteInit, or an untyped local seeded with a typed value: `:=`
 		// would give the local the value's Go type; later writes need goType
-		f.emit("var %s %s = %s", v.goName, f.c.goType(v.typ), code)
+		f.varDecl(v.goName, f.c.goType(v.typ), goIdentOr(code))
 	case v.goName == "_": // `_, err = capture_io { }`: Go's blank declares nothing
-		f.emit("_ = %s", code)
+		f.discardStmt(goIdentOr(code))
 	default:
-		f.emit("%s := %s", v.goName, code)
+		f.define(v.goName, goIdentOr(code))
 	}
 	if f.pass < 2 {
 		info.writes++

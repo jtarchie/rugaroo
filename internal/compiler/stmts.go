@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"go/ast"
 	"slices"
 	"strings"
 )
@@ -15,6 +16,7 @@ type stmtList struct {
 type stmtItem struct {
 	text string
 	body *stmtList
+	node ast.Stmt // the line as a statement, when it was built as one
 }
 
 // push returns the list the next line goes to, so the brace structure codegen writes as text becomes the tree.

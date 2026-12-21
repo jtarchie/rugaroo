@@ -656,11 +656,11 @@ func (c *Compiler) dynArityOverloads(f *fctx, e *entry, recv expr, env map[strin
 // emitDynReturn ends a Dyn wrapper arm with res boxed as untyped; a void call runs, then returns nil unless it never returns.
 func (f *fctx) emitDynReturn(res expr) {
 	if !isVoid(res.typ) {
-		f.emit("return %s", f.coerce(&parser.NilNode{}, res, TAny{}))
+		f.returnStmt(f.coerceX(&parser.NilNode{}, res, TAny{}))
 		return
 	}
 	if res.code != "" {
-		f.emit("%s", res.code)
+		f.exprStmt(nodeOf(res))
 	}
 	if !res.noreturn {
 		f.emit("return nil")

@@ -75,9 +75,9 @@ func (f *fctx) genSplatSwitch(n *parser.CallNode) (expr, bool) {
 	pin := func(e expr) *exprNode {
 		tmp := f.newTmp()
 		if goBareLit(e.code) { // `"I".downcase(*o)`: an untyped Go constant would stay a Go string
-			f.emit("var %s %s = %s", tmp, f.c.goType(e.typ), e.code)
+			f.varDecl(tmp, f.c.goType(e.typ), nodeOf(e))
 		} else {
-			f.emit("%s := %s", tmp, e.code)
+			f.define(tmp, nodeOf(e))
 		}
 		return &exprNode{Node: n, e: expr{code: tmp, typ: e.typ}}
 	}
@@ -116,12 +116,12 @@ func (f *fctx) genSplatSwitch(n *parser.CallNode) (expr, bool) {
 		}
 	}
 	out := f.newTmp()
-	f.emit("var %s %s", out, f.c.goType(t))
+	f.varDecl(out, f.c.goType(t), nil)
 	f.emit("switch len(%s.s) {", xn.e.code)
 	for _, k := range arities {
 		f.emit("case %d:", k)
 		f.indent++
-		f.emit("%s = %s", out, f.coerce(n, f.genExpr(arm(k), nil), t))
+		f.assignTo(out, f.coerceX(n, f.genExpr(arm(k), nil), t))
 		f.indent--
 	}
 	f.emit("default:")
@@ -156,15 +156,15 @@ func (f *fctx) genNilBlockSplit(n *parser.CallNode) (expr, bool) {
 		t = TAny{}
 	}
 	out := f.newTmp()
-	f.emit("var %s %s", out, f.c.goType(t))
+	f.varDecl(out, f.c.goType(t), nil)
 	f.emit("if blk == nil {")
 	f.indent++
-	f.emit("%s = %s", out, f.coerce(n, f.genExpr(&without, nil), t))
+	f.assignTo(out, f.coerceX(n, f.genExpr(&without, nil), t))
 	f.indent--
 	f.emit("} else {")
 	f.indent++
 	f.fwdSplit = true
-	f.emit("%s = %s", out, f.coerce(n, f.genExpr(n, nil), t))
+	f.assignTo(out, f.coerceX(n, f.genExpr(n, nil), t))
 	f.fwdSplit = false
 	f.indent--
 	f.emit("}")

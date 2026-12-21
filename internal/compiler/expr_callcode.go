@@ -507,7 +507,7 @@ func (f *fctx) gemIterValue(n parser.Node, m *Method, recv expr, block parser.No
 		return expr{}, false
 	}
 	tmp := f.newTmp()
-	f.emit("var %s any", tmp)
+	f.varDecl(tmp, "any", nil)
 	call := *cn
 	call.Receiver = &exprNode{Node: cn.Receiver, e: recv}
 	if ba, ok := call.Block.(*parser.BlockArgumentNode); ok && !f.isBlockParam(ba.Expression) { // `&:freeze`, as genCallStmt lowers it
@@ -779,7 +779,7 @@ func (f *fctx) coreEachValue(n parser.Node, m *Method, recv expr, block parser.N
 	if !iter {
 		return expr{}, false
 	}
-	f.emit("%s := %s", tmp, f.materialize(recv))
+	f.define(tmp, goIdentOr(f.materialize(recv)))
 	f.genIterCall(&pinned, tail{})
 	return expr{code: tmp, typ: recv.typ}, true
 }
@@ -1204,7 +1204,7 @@ func (f *fctx) nilKeyLookup(n parser.Node, e *entry, recv expr, args []parser.No
 		return expr{}, false
 	}
 	k := f.newTmp()
-	f.emit("%s := %s", k, f.genExpr(args[0], nil).code)
+	f.define(k, goIdentOr(f.genExpr(args[0], nil).code))
 	hit := f.callEntry(n, e, recv, []parser.Node{&exprNode{Node: args[0], e: expr{code: derefOpt(k, a.typ), typ: kt}}}, nil)
 	res := f.newTmp()
 	if miss == "false" {
@@ -1213,7 +1213,7 @@ func (f *fctx) nilKeyLookup(n parser.Node, e *entry, recv expr, args []parser.No
 		return expr{code: res, typ: f.cls("Boolean")}, true
 	}
 	t := optOf(hit.typ)
-	f.emit("var %s %s", res, f.c.goType(t))
+	f.varDecl(res, f.c.goType(t), nil)
 	f.emit("if %s {\n\t%s = %s\n}", optNotNil(k, a.typ), res, f.coerce(n, hit, t))
 	return expr{code: res, typ: t}, true
 }

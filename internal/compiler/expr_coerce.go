@@ -154,7 +154,7 @@ func (f *fctx) coerceToTupleX(n parser.Node, e expr, to TTuple) ast.Expr {
 	if from, ok := e.typ.(TTuple); ok && len(from.Elems) == len(to.Elems) && f.c.goType(from) != f.c.goType(to) {
 		// `T.cast(pair, [T::Array[Formula], ...])` of a `[Array[Formula | Keg], ...]`: each element converts
 		t := f.newTmp()
-		f.emit("%s := %s", t, e.code)
+		f.define(t, nodeOf(e))
 		codes := make([]string, len(to.Elems))
 		for i := range to.Elems {
 			el := expr{code: fmt.Sprintf("%s.F%d", t, i), typ: from.Elems[i]}
@@ -461,7 +461,7 @@ func (f *fctx) checkProcShape(n parser.Node, e expr, to Type) {
 func (f *fctx) tupleIntoArrayX(n parser.Node, e expr, tt TTuple, to TClass) ast.Expr {
 	et := to.Args[0]
 	tmp := f.newTmp()
-	f.emit("%s := %s", tmp, e.code)
+	f.define(tmp, nodeOf(e))
 	parts := make([]string, len(tt.Elems))
 	for i, el := range tt.Elems {
 		if !isAny(et) && !fitsValue(expr{typ: el}, et) {

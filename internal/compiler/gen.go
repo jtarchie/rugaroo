@@ -2,6 +2,8 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
+	"go/token"
 	"slices"
 	"strings"
 
@@ -149,7 +151,7 @@ func (f *fctx) genEnd(n *parser.PostExecutionNode) {
 	})
 	f.emit("if !%s {", guard)
 	f.indent++
-	f.emit("%s = true", guard)
+	f.assignTo(guard, leaf("true"))
 	f.genStmt(call, tail{})
 	f.indent--
 	f.emit("}")
@@ -320,6 +322,39 @@ func (f *fctx) warn(n parser.Node, format string, args ...any) {
 	}
 }
 
+// emitStmt writes s as its text, the item keeping s: a line that opens or closes a block is text only.
+func (f *fctx) emitStmt(s ast.Stmt) {
+	text := goRenderStmt(s)
+	f.emit("%s", text)
+	if low, net := braceDepth(text); low == 0 && net == 0 {
+		f.buf.items[len(f.buf.items)-1].node = s
+	}
+}
+
+func (f *fctx) define(lhs string, rhs ast.Expr) {
+	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(lhs)}, Tok: token.DEFINE, Rhs: []ast.Expr{rhs}})
+}
+
+func (f *fctx) assignTo(lhs string, rhs ast.Expr) {
+	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(lhs)}, Tok: token.ASSIGN, Rhs: []ast.Expr{rhs}})
+}
+
+func (f *fctx) discardStmt(x ast.Expr) { f.assignTo("_", x) }
+
+func (f *fctx) exprStmt(x ast.Expr) { f.emitStmt(&ast.ExprStmt{X: x}) }
+
+func (f *fctx) returnStmt(x ast.Expr) { f.emitStmt(&ast.ReturnStmt{Results: []ast.Expr{x}}) }
+
+func (f *fctx) bareReturn() { f.emitStmt(&ast.ReturnStmt{}) }
+
+func (f *fctx) varDecl(name, typ string, val ast.Expr) {
+	spec := &ast.ValueSpec{Names: []*ast.Ident{{Name: name}}, Type: leaf(typ)}
+	if val != nil {
+		spec.Values = []ast.Expr{val}
+	}
+	f.emitStmt(&ast.DeclStmt{Decl: &ast.GenDecl{Tok: token.VAR, Specs: []ast.Spec{spec}}})
+}
+
 func (f *fctx) emit(format string, args ...any) {
 	b := f.lineBuf[:0]
 	for range f.indent {
@@ -485,7 +520,7 @@ func (t tail) recordFrom(n parser.Node, ty Type) {
 // applyTail finishes a value-producing statement in tail position.
 func (f *fctx) applyTail(n parser.Node, e expr, t tail) {
 	if e.noreturn {
-		f.emit("%s", e.code)
+		f.exprStmt(nodeOf(e))
 		return
 	}
 	if _, void := e.typ.(TVoid); void && t.kind != tailNone && t.typ != nil && (isAny(t.typ) || isOpt(t.typ)) {
@@ -500,7 +535,7 @@ func (f *fctx) applyTail(n parser.Node, e expr, t tail) {
 	case tailReturn:
 		if t.typ == nil {
 			t.recordFrom(n, e.typ)
-			f.emit("_ = %s", e.code)
+			f.discardStmt(nodeOf(e))
 			return
 		}
 		if f.predicateResult(n, e, t) {
@@ -521,20 +556,20 @@ func (f *fctx) applyTail(n parser.Node, e expr, t tail) {
 			code = f.coerceSite("ret", n, e, t.typ)
 		}
 		if f.begins > 0 {
-			f.emit("%s = %s", f.retVar, code)
+			f.assignTo(f.retVar, goIdentOr(code))
 			return
 		}
-		f.emit("return %s", code)
+		f.returnStmt(goIdentOr(code))
 	case tailAssign:
 		if t.typ == nil {
 			t.recordFrom(n, e.typ)
-			f.emit("_ = %s", e.code)
+			f.discardStmt(nodeOf(e))
 			return
 		}
 		if f.predicateResult(n, e, t) {
 			return
 		}
-		f.emit("%s = %s", t.target, f.coerce(n, e, t.typ))
+		f.assignTo(t.target, f.coerceX(n, e, t.typ))
 	}
 }
 
@@ -569,7 +604,7 @@ func (f *fctx) predicateResult(n parser.Node, e expr, t tail) bool {
 		return false
 	}
 	if t.kind == tailAssign {
-		f.emit("%s = %s", t.target, code)
+		f.assignTo(t.target, goIdentOr(code))
 		return true
 	}
 	f.emitTailValue(code)
@@ -579,10 +614,10 @@ func (f *fctx) predicateResult(n parser.Node, e expr, t tail) bool {
 // emitTailValue returns code as the value of the function, or stores it where a deferred return reads it.
 func (f *fctx) emitTailValue(code string) {
 	if f.begins > 0 {
-		f.emit("%s = %s", f.retVar, code)
+		f.assignTo(f.retVar, goIdentOr(code))
 		return
 	}
-	f.emit("return %s", code)
+	f.returnStmt(goIdentOr(code))
 }
 
 func (f *fctx) emitExprStmt(n parser.Node, e expr) {
@@ -594,7 +629,7 @@ func (f *fctx) emitExprStmt(n parser.Node, e expr) {
 	case *parser.NilNode, *parser.SelfNode, *parser.InstanceVariableReadNode:
 		return
 	case *parser.LocalVariableReadNode: // a read alone (`{ |x| x }`) still counts as a use, or Go rejects the variable
-		f.emit("_ = %s", e.code)
+		f.discardStmt(nodeOf(e))
 		return
 	}
 	if e.view != "" {
@@ -607,15 +642,15 @@ func (f *fctx) emitExprStmt(n parser.Node, e expr) {
 		*parser.CallOperatorWriteNode, *parser.CallOrWriteNode, *parser.IndexOrWriteNode, *parser.IndexOperatorWriteNode,
 		*parser.CallAndWriteNode, *parser.IndexAndWriteNode:
 		if e.stmt || endsCall(e) && !e.assert && (e.typ == nil || !strings.HasPrefix(e.code, f.c.goType(e.typ)+"(")) { // a conversion is no statement
-			f.emit("%s", e.code)
+			f.exprStmt(nodeOf(e))
 			return
 		}
 	}
 	if e.stmt || isVoid(e.typ) && endsCall(e) { // a void call has no value to drop
-		f.emit("%s", e.code)
+		f.exprStmt(nodeOf(e))
 		return
 	}
-	f.emit("_ = %s", e.code)
+	f.discardStmt(nodeOf(e))
 }
 
 // ---- statements
@@ -852,8 +887,8 @@ func (f *fctx) genStmt(n parser.Node, t tail) {
 		if f.retryFlag == "" || f.closures != f.retryDepth {
 			f.errorf(n, "retry is only supported directly in a rescue clause")
 		}
-		f.emit("%s = true", f.retryFlag)
-		f.emit("return")
+		f.assignTo(f.retryFlag, leaf("true"))
+		f.bareReturn()
 	case *parser.ParenthesesNode:
 		f.genStmts(n.Body, t)
 	case *parser.CallNode:
@@ -891,7 +926,7 @@ func (f *fctx) genSelfBind(n *parser.CallNode) {
 		return
 	}
 	tmp := f.newTmp()
-	f.emit("%s := %s", tmp, f.coerce(n, expr{code: "any(" + f.selfCode + ")", typ: TAny{}}, t))
+	f.define(tmp, f.coerceX(n, expr{code: "any(" + f.selfCode + ")", typ: TAny{}}, t))
 	f.selfType, f.selfCode, f.owner = t, tmp, to.C // its ivars are self's (ArchRequirement's `@arch`)
 }
 
@@ -950,7 +985,7 @@ func (f *fctx) genReturn(n *parser.ReturnNode) {
 		switch {
 		case f.ret != nil && !isVoid(f.ret):
 			v = f.newTmp() // typed, so an untyped constant (`return false`) is boxed as the method's Boolean, not Go's bool
-			f.emit("var %s %s = %s", v, f.c.goType(f.ret), f.coerceSite("ret", n, e, f.ret))
+			f.varDecl(v, f.c.goType(f.ret), goIdentOr(f.coerceSite("ret", n, e, f.ret)))
 		case n.Arguments != nil:
 			f.emitExprStmt(n, e)
 		}
@@ -988,11 +1023,11 @@ func (f *fctx) genReturn(n *parser.ReturnNode) {
 		e = expr{code: "nil", typ: TNil{}}
 	}
 	if f.begins > 0 {
-		f.emit("%s = %s", f.retVar, f.coerceSite("ret", n, e, f.ret))
+		f.assignTo(f.retVar, goIdentOr(f.coerceSite("ret", n, e, f.ret)))
 		f.leaveWrapper(jumpReturn)
 		return
 	}
-	f.emit("return %s", f.coerceSite("ret", n, e, f.ret))
+	f.returnStmt(goIdentOr(f.coerceSite("ret", n, e, f.ret)))
 }
 
 // rewrite returns n's desugared form, building it once so every pass (probe and emit) sees the same nodes.

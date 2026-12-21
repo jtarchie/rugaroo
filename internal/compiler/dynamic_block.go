@@ -129,7 +129,7 @@ func (c *Compiler) dynBlockTwin(f *fctx, e *entry, recv expr, env map[string]Typ
 		nodes[i] = &exprNode{e: expr{code: c.dynArg(pt, i), typ: pt}}
 	}
 	res := f.callEntry(&parser.NilNode{}, tw, recv, nodes, blk)
-	f.emit("return %s", f.coerce(&parser.NilNode{}, res, TAny{}))
+	f.returnStmt(f.coerceX(&parser.NilNode{}, res, TAny{}))
 	f.indent--
 	f.emit("}")
 }

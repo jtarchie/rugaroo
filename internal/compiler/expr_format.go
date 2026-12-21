@@ -94,7 +94,7 @@ func (f *fctx) genLiteralFormat(n *parser.CallNode) (expr, bool) {
 		v := f.genExpr(a, nil)
 		tmp := f.newTmp()
 		if f.fmtScalar(t) { // typed: an untyped Go constant would default to string or int
-			f.emit("var %s %s = %s", tmp, f.c.goType(t), f.coerce(a, v, t))
+			f.varDecl(tmp, f.c.goType(t), f.coerceX(a, v, t))
 		} else {
 			f.emit("var %s any = %s", tmp, f.coerce(a, v, TAny{}))
 		}
@@ -110,7 +110,7 @@ func (f *fctx) genLiteralFormat(n *parser.CallNode) (expr, bool) {
 		if d.text != "" {
 			f.emit("%s = append(%s, %s...)", buf, buf, strconv.Quote(d.text))
 		}
-		f.emit("%s = %s", buf, f.fmtCall(buf, d, vals[i], types[i]))
+		f.assignTo(buf, goIdentOr(f.fmtCall(buf, d, vals[i], types[i])))
 	}
 	if tail != "" {
 		f.emit("%s = append(%s, %s...)", buf, buf, strconv.Quote(tail))

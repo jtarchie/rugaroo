@@ -208,14 +208,14 @@ func (f *fctx) nilSpaceship(n parser.Node, recv expr, name string, args []parser
 		return expr{}, false
 	}
 	rt, at, res := f.newTmp(), f.newTmp(), f.newTmp()
-	f.emit("%s := %s", rt, f.materialize(recv))
+	f.define(rt, goIdentOr(f.materialize(recv)))
 	a = f.genExpr(args[0], nil)
-	f.emit("%s := %s", at, a.code)
+	f.define(at, nodeOf(a))
 	ret := TOpt{Elem: f.cls("Integer")}
-	f.emit("var %s %s", res, f.c.goType(ret))
+	f.varDecl(res, f.c.goType(ret), nil)
 	f.emit("if %s {", optNotNil(at, a.typ))
 	x := f.genMethodCall(n, expr{code: rt, typ: recv.typ}, name, []parser.Node{&exprNode{Node: args[0], e: expr{code: derefOpt(at, a.typ), typ: o.Elem}}}, nil)
-	f.emit("%s = %s", res, f.coerce(n, x, ret))
+	f.assignTo(res, f.coerceX(n, x, ret))
 	f.emit("}")
 	return expr{code: res, typ: ret}, true
 }

@@ -221,7 +221,7 @@ func (f *fctx) splatOverRest(m *Method, args []parser.Node) []parser.Node {
 		tc = a.typ.(TClass) //nolint:forcetypeassert // built just above
 	}
 	tmp := f.newTmp()
-	f.emit("%s := %s", tmp, a.code)
+	f.define(tmp, nodeOf(a))
 	out := slices.Clone(args[:before])
 	for i := range pre - before {
 		out = append(out, &exprNode{Node: sp, e: expr{code: fmt.Sprintf("rbSplatElem(%s, %d)", tmp, i), typ: tc.Args[0]}})
@@ -270,7 +270,7 @@ func (f *fctx) tupleSplats(args []parser.Node) []parser.Node {
 		}
 		e := f.genExpr(sp.Expression, nil)
 		tmp := f.newTmp()
-		f.emit("%s := %s", tmp, e.code)
+		f.define(tmp, nodeOf(e))
 		for j, et := range tt.Elems {
 			out = append(out, &exprNode{Node: sp, e: expr{code: fmt.Sprintf("%s.F%d", tmp, j), typ: et}})
 		}
@@ -364,7 +364,7 @@ func (f *fctx) splatArgs(m *Method, args []parser.Node, skip bool, npos int) (st
 		code, elem = "&Array[any]{s: rbSplatObj("+f.coerce(sp, a, TAny{})+")}", TAny{}
 	}
 	at, tmp := len(args)-1, f.newTmp()
-	f.emit("%s := %s", tmp, code)
+	f.define(tmp, goIdentOr(code))
 	var req []string
 	for _, p := range m.Params {
 		if p.Keyword && !p.KwRest && p.Default == nil {
@@ -569,7 +569,7 @@ func (f *fctx) keywordFromSplat(n parser.Node, m *Method, p Param, env map[strin
 		}
 		kw.splatTmp = f.newTmp()
 		if hasRest { // the other keys are **rest's (keywordArg)
-			f.emit("%s := %s", kw.splatTmp, h.code)
+			f.define(kw.splatTmp, nodeOf(h))
 		} else {
 			f.emit("%s := rbKwSplat(%s, %s)", kw.splatTmp, h.code, strings.Join(names, ", "))
 		}
@@ -578,7 +578,7 @@ func (f *fctx) keywordFromSplat(n parser.Node, m *Method, p Param, env map[strin
 	ht := f.splatType(kw)
 	want := subst(p.Type, env)
 	out, got, v := f.newTmp(), f.newTmp(), f.newTmp()
-	f.emit("var %s %s", out, f.c.goType(want))
+	f.varDecl(out, f.c.goType(want), nil)
 	f.emit("%s, %s := %s.rbGet(Symbol(%q))", v, got, kw.splatTmp, p.Name)
 	f.emit("if %s {", got)
 	val := expr{code: v, typ: ht}
@@ -599,7 +599,7 @@ func (f *fctx) keywordFromSplat(n parser.Node, m *Method, p Param, env map[strin
 		kw.given = got // the callee runs it when the bit is clear
 	case p.Default != nil:
 		f.indent++
-		f.emit("%s = %s", out, f.coerceArg(n, f.defaultExpr(m, p, env), p, env))
+		f.assignTo(out, goIdentOr(f.coerceArg(n, f.defaultExpr(m, p, env), p, env)))
 		f.indent--
 	default:
 		f.emit("\trbKwMissing(%q)", p.Name)

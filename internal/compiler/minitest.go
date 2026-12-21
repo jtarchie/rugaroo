@@ -53,7 +53,7 @@ func (f *fctx) mtLiteral(n parser.Node, e *entry, recv expr, args []parser.Node)
 	hold := func(x parser.Node) expr {
 		v := f.genExpr(x, nil)
 		t := f.newTmp()
-		f.emit("%s := %s", t, f.materialize(v))
+		f.define(t, goIdentOr(f.materialize(v)))
 		return expr{code: t, typ: v.typ}
 	}
 	a := hold(args[0])

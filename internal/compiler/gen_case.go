@@ -37,10 +37,10 @@ func (f *fctx) genCase(n *parser.CaseNode, t tail) {
 	subj := f.genExpr(n.Predicate, nil)
 	tmp := f.newTmp()
 	if isNil(subj.typ) { // `case nil`: Go has no `x := nil`
-		f.emit("var %s any", tmp)
+		f.varDecl(tmp, "any", nil)
 		f.emitExprStmt(n.Predicate, subj)
 	} else {
-		f.emit("%s := %s", tmp, f.materialize(subj))
+		f.define(tmp, goIdentOr(f.materialize(subj)))
 	}
 	held := expr{code: tmp, typ: subj.typ, bin: subj.bin, binDeps: subj.binDeps} // a binary String stays binary (decision 352)
 	st := stripOpt(subj.typ)
@@ -51,7 +51,7 @@ func (f *fctx) genCase(n *parser.CaseNode, t tail) {
 		var subjNode parser.Node = &exprNode{Node: n.Predicate, e: held}
 		if lv, ok := n.Predicate.(*parser.LocalVariableReadNode); ok {
 			subjNode = lv // a local's own reads: each test narrows it for its arm (`when Array` then o.partition)
-			f.emit("_ = %s", tmp)
+			f.discardStmt(goIdentOr(tmp))
 		}
 		isCls := func(c parser.Node) bool { return f.classRef(c) != nil }
 		f.genStmt(caseAsMatchIf(n, subjNode, !isClass(st, "String"), isCls, f.whenRegexp), t)
@@ -81,7 +81,7 @@ func (f *fctx) genCase(n *parser.CaseNode, t tail) {
 		f.leaveBlock(saved)
 	}
 	if !strings.Contains(strings.Join(arms, "\n"), tmp) && !slices.ContainsFunc(pre, func(p *stmtList) bool { return strings.Contains(p.String(), tmp) }) { // every test folded (`case nil.class when NilClass`)
-		f.emit("_ = %s", tmp)
+		f.discardStmt(goIdentOr(tmp))
 	}
 	f.genCaseSwitch(n, t, 0, arms, pre)
 }
@@ -324,7 +324,7 @@ func (f *fctx) genTypeCase(n *parser.CaseNode, t tail) {
 	numSubj := name // what the `when Numeric` arm reads: a switch with no other case may lose its variable
 	if slices.ContainsFunc(n.Conditions, func(w parser.Node) bool { return f.numericWhen(w.(*parser.WhenNode), subj.typ) != nil }) {
 		numSubj = f.newTmp()
-		f.emit("%s := %s", numSubj, code)
+		f.define(numSubj, goIdentOr(code))
 		code = numSubj
 	}
 	f.emit("switch %s := %s.(type) {", name, code)
@@ -380,7 +380,7 @@ func (f *fctx) genTypeCase(n *parser.CaseNode, t tail) {
 	f.emit("default:")
 	saved := f.enterBlock()
 	f.indent++
-	f.emit("_ = %s", name)
+	f.discardStmt(goIdentOr(name))
 	if isUnion && len(remaining) == 0 && n.ElseClause == nil {
 		// exhaustive: every member has its arm, so the case never falls through to nil (decision 150)
 		f.emit("panic(\"rugaroo: no union member matched\")")

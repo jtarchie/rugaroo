@@ -91,13 +91,13 @@ func (f *fctx) fuseResult(n parser.Node, v Type, op string, value parser.Node) b
 func (f *fctx) genFusedSlot(n parser.Node, recv expr, ht TClass, key expr, op string, value parser.Node, miss func() expr) expr {
 	v := ht.Args[1]
 	res, slot := f.newTmp(), f.newTmp()
-	f.emit("var %s %s", res, f.c.goType(v))
+	f.varDecl(res, f.c.goType(v), nil)
 	// K and V spelled out: Go cannot infer K from a String key and a Hash[untyped, V] (rubocop's `names[name] += 1`)
 	f.emit("if %s := rbHashSlot[%s, %s](%s, %s); %s != nil {", slot, f.c.goType(ht.Args[0]), f.c.goType(v), recv.code, f.coerce(n, key, ht.Args[0]), slot)
 	f.indent++
 	saved := f.enterBlock()
 	val := f.genOp(n, expr{code: "(*" + slot + ")", typ: v}, op, value)
-	f.emit("%s = %s", res, f.coerce(n, val, v))
+	f.assignTo(res, f.coerceX(n, val, v))
 	f.emit("%s.rbCheckFrozen()", recv.code)
 	f.emit("*%s = %s", slot, res)
 	f.leaveBlock(saved)
@@ -106,11 +106,11 @@ func (f *fctx) genFusedSlot(n parser.Node, recv expr, ht TClass, key expr, op st
 	f.indent++
 	saved = f.enterBlock()
 	m := miss()
-	f.emit("%s = %s", res, f.coerce(n, m, v))
+	f.assignTo(res, f.coerceX(n, m, v))
 	f.leaveBlock(saved)
 	f.indent--
 	f.emit("}")
-	f.emit("_ = %s", res) // a statement's value is unused: wastedassign would flag the miss arm's store
+	f.discardStmt(goIdentOr(res)) // a statement's value is unused: wastedassign would flag the miss arm's store
 	return expr{code: res, typ: v, done: true}
 }
 
@@ -120,7 +120,7 @@ func (f *fctx) genFusedSlot(n parser.Node, recv expr, ht TClass, key expr, op st
 // the Array (negative, or past the end: nil, or growth) takes that path, miss.
 func (f *fctx) genFusedElem(n parser.Node, recv expr, elem Type, idx expr, op string, value parser.Node, miss func() expr) expr {
 	res, i := f.newTmp(), f.newTmp()
-	f.emit("var %s %s", res, f.c.goType(elem))
+	f.varDecl(res, f.c.goType(elem), nil)
 	if isOpt(idx.typ) { // an Integer? index (`--nil-check=runtime`, a gem's): nil takes the miss path, which raises as before
 		f.emit("if %s := %s; %s.ok && uint64(%s.v) < uint64(len(%s.s)) {", i, headInit(idx.code), i, i, recv.code)
 		i += ".v"
@@ -130,7 +130,7 @@ func (f *fctx) genFusedElem(n parser.Node, recv expr, elem Type, idx expr, op st
 	f.indent++
 	saved := f.enterBlock()
 	val := f.genOp(n, expr{code: recv.code + ".s[" + i + "]", typ: elem}, op, value)
-	f.emit("%s = %s", res, f.coerce(n, val, elem))
+	f.assignTo(res, f.coerceX(n, val, elem))
 	f.emit("%s.rbCheckFrozen()", recv.code)
 	f.emit("%s.s[%s] = %s", recv.code, i, res)
 	f.leaveBlock(saved)
@@ -139,11 +139,11 @@ func (f *fctx) genFusedElem(n parser.Node, recv expr, elem Type, idx expr, op st
 	f.indent++
 	saved = f.enterBlock()
 	m := miss()
-	f.emit("%s = %s", res, f.coerce(n, m, elem))
+	f.assignTo(res, f.coerceX(n, m, elem))
 	f.leaveBlock(saved)
 	f.indent--
 	f.emit("}")
-	f.emit("_ = %s", res) // a statement's value is unused: wastedassign would flag the miss arm's store
+	f.discardStmt(goIdentOr(res)) // a statement's value is unused: wastedassign would flag the miss arm's store
 	return expr{code: res, typ: elem, done: true}
 }
 

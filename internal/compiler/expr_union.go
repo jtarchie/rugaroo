@@ -72,7 +72,7 @@ func (f *fctx) nilClassArm(n parser.Node, recv expr, name string, args []parser.
 	}
 	elem := recv.typ.(TOpt).Elem
 	rt := f.newTmp()
-	f.emit("var %s %s = %s", rt, f.c.goType(recv.typ), recv.code) // typed: `$!` outside a rescue is the literal nil
+	f.varDecl(rt, f.c.goType(recv.typ), nodeOf(recv)) // typed: `$!` outside a rescue is the literal nil
 	nt := f.cls("NilClass")
 	nilRecv, valRecv := expr{code: "(*" + nc.Name + ")(nil)", typ: nt}, expr{code: derefOpt(rt, recv.typ), typ: elem} // a typed nil: its methods still run
 	var nilE, valE expr
@@ -91,7 +91,7 @@ func (f *fctx) nilClassArm(n parser.Node, recv expr, name string, args []parser.
 	out := ""
 	if !void {
 		out = f.newTmp()
-		f.emit("var %s %s", out, f.c.goType(t))
+		f.varDecl(out, f.c.goType(t), nil)
 	}
 	arm := func(r expr) {
 		f.indent++
@@ -101,9 +101,9 @@ func (f *fctx) nilClassArm(n parser.Node, recv expr, name string, args []parser.
 			f.emitExprStmt(n, e)
 		case isClass(stripOpt(e.typ), "NilClass"):
 			f.emitExprStmt(n, e)
-			f.emit("%s = %s", out, f.coerce(n, expr{code: "nil", typ: TNil{}}, t))
+			f.assignTo(out, f.coerceX(n, expr{code: "nil", typ: TNil{}}, t))
 		default:
-			f.emit("%s = %s", out, f.coerce(n, e, t))
+			f.assignTo(out, f.coerceX(n, e, t))
 		}
 		f.indent--
 	}
@@ -182,7 +182,7 @@ func (f *fctx) pinArgs(args []parser.Node, upto int) []parser.Node {
 			continue // a void call has no value to pin; dispatch reports it
 		}
 		tmp := f.newTmp()
-		f.emit("%s := %s", tmp, f.materialize(e))
+		f.define(tmp, goIdentOr(f.materialize(e)))
 		out[j] = &exprNode{Node: args[j], e: expr{code: tmp, typ: e.typ}}
 	}
 	return out
@@ -243,7 +243,7 @@ func (f *fctx) unionSwitch(n parser.Node, subj string, u TUnion, arm func(m Type
 		if strings.TrimLeft(goT, "*") == "" { // arms answering nil or void (`pipe&.puts` on an IO or a channel): no Go type of their own
 			goT = "any"
 		}
-		f.emit("var %s %s", tmp, goT)
+		f.varDecl(tmp, goT, nil)
 	}
 	f.emit("switch %s := %s.(type) {", sw, subj)
 	f.switches++
@@ -266,7 +266,7 @@ func (f *fctx) unionSwitch(n parser.Node, subj string, u TUnion, arm func(m Type
 		case tmp != "" && !e.noreturn && (e.code == "" || isVoid(e.typ) && !isNil(e.typ)): // a void arm where another is untyped: run, and nil
 			f.emitExprStmt(n, e)
 		case tmp != "" && !e.noreturn:
-			f.emit("%s = %s", tmp, f.coerce(n, e, res))
+			f.assignTo(tmp, f.coerceX(n, e, res))
 		default:
 			f.emitExprStmt(n, e)
 		}
@@ -341,7 +341,7 @@ func (f *fctx) unionArgCall(n parser.Node, recv expr, name string, args []parser
 	}
 	if !isSimpleGo(recv.code) {
 		tmp := f.newTmp()
-		f.emit("%s := %s", tmp, f.materialize(recv))
+		f.define(tmp, goIdentOr(f.materialize(recv)))
 		recv.code = tmp
 	}
 	nargs := f.pinArgs(args, at)
@@ -439,11 +439,11 @@ func (f *fctx) nilFreeze(n parser.Node, recv expr, name string) expr {
 	}
 	if name == "dup" || name == "clone" { // a copy of T, or nil
 		out := f.newTmp()
-		f.emit("var %s %s", out, f.c.goType(recv.typ))
+		f.varDecl(out, f.c.goType(recv.typ), nil)
 		f.emit("if %s {", optNotNil(rt, recv.typ))
 		f.indent++
 		e := f.genMethodCall(n, inner, name, nil, nil)
-		f.emit("%s = %s", out, f.coerce(n, e, recv.typ))
+		f.assignTo(out, f.coerceX(n, e, recv.typ))
 		f.indent--
 		f.emit("}")
 		return expr{code: out, typ: recv.typ}
@@ -480,11 +480,11 @@ func (f *fctx) nilClassCall(n parser.Node, recv expr, name string, args []parser
 	}
 	// ponytail: =~'s argument is only evaluated when the receiver is non-nil; hoist it if a side-effecting pattern ever matters
 	tmp := f.newTmp()
-	f.emit("var %s %s", tmp, f.c.goType(t))
+	f.varDecl(tmp, f.c.goType(t), nil)
 	f.emit("if %s := %s; %s {", rt, headInit(recv.code), optNotNil(rt, recv.typ))
 	f.indent++
 	e := f.operandAgain(probe, once, call)
-	f.emit("%s = %s", tmp, f.coerce(n, e, t))
+	f.assignTo(tmp, f.coerceX(n, e, t))
 	f.indent--
 	if zero != "" {
 		f.emit("} else {")

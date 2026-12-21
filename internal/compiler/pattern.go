@@ -50,14 +50,14 @@ func (f *fctx) patSubject(n parser.Node) expr {
 		return expr{code: "nil", typ: TNil{}}
 	}
 	tmp := f.newTmp()
-	f.emit("%s := %s", tmp, f.materialize(e))
+	f.define(tmp, goIdentOr(f.materialize(e)))
 	return expr{code: tmp, typ: e.typ}
 }
 
 // patWrap emits the match's declarations before its code: the subject temp's use (a pattern like `in Object` reads nothing) and the failure message vars.
 func (f *fctx) patWrap(pm *patMatch, subj expr, code *stmtList) {
 	if subj.code != "nil" && !usesGoName(code.String(), subj.code) {
-		f.emit("_ = %s", subj.code)
+		f.discardStmt(nodeOf(subj))
 	}
 	if pm.single {
 		f.emit("var %s string", pm.err)
@@ -191,7 +191,7 @@ func topClass(p parser.Node) parser.Node {
 
 func (f *fctx) patGuard(pm *patMatch, guard parser.Node, negate bool, okVar string) {
 	if guard == nil {
-		f.emit("%s = true", okVar)
+		f.assignTo(okVar, leaf("true"))
 		return
 	}
 	quiet := f.patQuiet
@@ -203,7 +203,7 @@ func (f *fctx) patGuard(pm *patMatch, guard parser.Node, negate bool, okVar stri
 	}
 	f.patIf(pm, cond, func() string { return `"guard clause does not return true"` }, func() {
 		f.applyNarrow(nw)
-		f.emit("%s = true", okVar)
+		f.assignTo(okVar, leaf("true"))
 	})
 }
 
@@ -215,7 +215,7 @@ func (f *fctx) genMatchRequired(n *parser.MatchRequiredNode) expr {
 	code := f.capture(func() {
 		f.emit("var %s bool", okVar)
 		saved := f.enterBlock()
-		f.genPat(pm, n.Pattern, subj, func(expr) { f.emit("%s = true", okVar) })
+		f.genPat(pm, n.Pattern, subj, func(expr) { f.assignTo(okVar, leaf("true")) })
 		f.leaveBlock(saved)
 		f.emit("if !%s {", okVar)
 		f.indent++
@@ -262,7 +262,7 @@ func (f *fctx) matchPredicate(n *parser.MatchPredicateNode) (expr, *patMatch) {
 	code := f.capture(func() {
 		f.emit("var %s bool", okVar)
 		saved := f.enterBlock()
-		f.genPat(pm, n.Pattern, subj, func(expr) { f.emit("%s = true", okVar) })
+		f.genPat(pm, n.Pattern, subj, func(expr) { f.assignTo(okVar, leaf("true")) })
 		f.leaveBlock(saved)
 	})
 	f.patWrap(pm, subj, code)
@@ -349,7 +349,7 @@ func (f *fctx) patFail(pm *patMatch, fail func() string) {
 	if pm.usesKey && !pm.keyFail {
 		f.emit("%s = false", pm.keyHit)
 	}
-	f.emit("%s = %s", pm.err, msg)
+	f.assignTo(pm.err, goIdentOr(msg))
 }
 
 // genPat emits the checks for pattern p against subj; then runs (once, in the success branch) with subj as the pattern narrowed it.
@@ -366,7 +366,7 @@ func (f *fctx) genPat(pm *patMatch, p parser.Node, subj expr, then func(expr)) {
 			s := expr{code: tmp, typ: subj.typ, view: subj.view}
 			code := f.capture(func() { f.genPat(pm, p, s, then) })
 			if usesGoName(code.String(), tmp) {
-				f.emit("%s := %s", tmp, subj.code)
+				f.define(tmp, nodeOf(subj))
 			}
 			f.buf.add(code)
 			return
@@ -438,7 +438,7 @@ func (f *fctx) patValue(pm *patMatch, v parser.Node, subj expr, then func(expr))
 	f.patQuiet = quiet
 	if !e.lit && !isSimpleGo(e.code) && !isNil(e.typ) {
 		tmp := f.newTmp()
-		f.emit("%s := %s", tmp, e.code)
+		f.define(tmp, nodeOf(e))
 		e.code = tmp
 	}
 	pv := &exprNode{Node: v, e: e}
@@ -519,7 +519,7 @@ func (f *fctx) patAlt(pm *patMatch, p *parser.AlternationPatternNode, subj expr,
 	for _, a := range alts {
 		saved := f.enterBlock()
 		pm.dead = false
-		codes = append(codes, f.capture(func() { f.genPat(pm, a, subj, func(expr) { f.emit("%s = true", hit) }) }))
+		codes = append(codes, f.capture(func() { f.genPat(pm, a, subj, func(expr) { f.assignTo(hit, leaf("true")) }) }))
 		allDead = allDead && pm.dead
 		f.leaveBlock(saved)
 	}
@@ -666,7 +666,7 @@ func (f *fctx) patFind(pm *patMatch, p *parser.FindPatternNode, subj expr, then 
 					if sp := p.Right; sp != nil && sp.Expression != nil {
 						f.genPat(pm, sp.Expression, expr{code: "rbMidSplat(" + d + ", " + i + "+" + strconv.Itoa(n) + ", 0)", typ: s.arr.typ}, func(expr) {})
 					}
-					f.emit("%s = true", found)
+					f.assignTo(found, leaf("true"))
 					f.emit("break")
 					return
 				}
@@ -786,7 +786,7 @@ func (f *fctx) patShape(pm *patMatch, p parser.Node, subj expr, method string, t
 		if m, ok := f.unionShapeMember(tt, method); ok && m != nil { // none answering: the untyped path still declares the pattern's locals
 			v := f.newTmp()
 			f.patIf(pm, v+", ok := "+subj.code+".("+f.c.goType(m)+"); ok", noResp, func() {
-				f.emit("_ = %s", v)
+				f.discardStmt(goIdentOr(v))
 				f.patShape(pm, p, expr{code: v, typ: m}, method, then)
 			})
 			return
@@ -930,9 +930,9 @@ func (f *fctx) patHash(pm *patMatch, p *parser.HashPatternNode, subj expr, then 
 			f.patIf(pm, cond, func() string {
 				if pm.single {
 					pm.usesKey, pm.keyFail = true, true
-					f.emit("%s = true", pm.keyHit)
-					f.emit("%s = %s", pm.key, f.coerce(k.node, symExpr(k.name), TAny{}))
-					f.emit("%s = %s", pm.matchee, h.matchee())
+					f.assignTo(pm.keyHit, leaf("true"))
+					f.assignTo(pm.key, f.coerceX(k.node, symExpr(k.name), TAny{}))
+					f.assignTo(pm.matchee, goIdentOr(h.matchee()))
 				}
 				return `"key not found: " + ` + f.patInspect(k.node, symExpr(k.name))
 			}, func() { present(i + 1) })

@@ -388,7 +388,7 @@ func (f *fctx) genGoTypeNew(n parser.Node, cls *Class, args []parser.Node, exprs
 		init := f.callEntry(n, init, obj, args, block)
 		f.implicitCall = prev
 		if init.code != "" {
-			f.emit("%s", init.code)
+			f.exprStmt(nodeOf(init))
 		}
 		return obj
 	}

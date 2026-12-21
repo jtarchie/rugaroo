@@ -136,7 +136,7 @@ func (f *fctx) bindLoneSub(sub []blockParam, t Type, src string) bool {
 	}
 	v := f.blockParam(sub[0].Name, first.typ)
 	if v.goName != "_" {
-		f.emit("%s := %s", v.goName, first.code)
+		f.define(v.goName, nodeOf(first))
 		f.noteUnused(v)
 	}
 	return true
@@ -179,7 +179,7 @@ func (f *fctx) bindRestParams(n parser.Node, names blockParams, yields []Type) (
 		}
 		f.bindBlockParam(rest, f.blockArrayOf(n, parts[len(lead):]))
 		for i := len(lead); i < len(tmps) && rest == ""; i++ {
-			f.emit("_ = %s", tmps[i])
+			f.discardStmt(goIdentOr(tmps[i]))
 		}
 	}
 }
@@ -237,9 +237,9 @@ func (f *fctx) bindBlockParam(name string, e expr) {
 	switch {
 	case v.goName == "_": // `_ := x` declares nothing: Go rejects it
 	case e.code == "nil": // a slot past a pair's end (liquid's `|output, (name, args, kwargs)|` over a Hash's pairs, decision 331)
-		f.emit("var %s %s", v.goName, f.c.goType(v.typ))
+		f.varDecl(v.goName, f.c.goType(v.typ), nil)
 	default:
-		f.emit("%s := %s", v.goName, e.code)
+		f.define(v.goName, nodeOf(e))
 	}
 	f.noteUnused(v)
 }
@@ -280,7 +280,7 @@ func (f *fctx) bindTupleParams(n parser.Node, names blockParams, tt TTuple) ([]s
 						return
 					}
 					gp, pro := f.bindBlockParams(n, sub, []Type{t})
-					f.emit("%s := %s", gp[0], src)
+					f.define(gp[0], goIdentOr(src))
 					pro()
 				})
 				continue
@@ -294,7 +294,7 @@ func (f *fctx) bindTupleParams(n parser.Node, names blockParams, tt TTuple) ([]s
 			rhs = append(rhs, fmt.Sprintf("%s.F%d", p, i))
 		}
 		if len(lhs) > 0 {
-			f.emit("%s := %s", strings.Join(lhs, ", "), strings.Join(rhs, ", "))
+			f.define(strings.Join(lhs, ", "), goIdentOr(strings.Join(rhs, ", ")))
 		}
 		for _, d := range nested {
 			d()
@@ -320,7 +320,7 @@ func (f *fctx) bindLenientTuple(n parser.Node, names blockParams, tt TTuple) ([]
 			}
 			f.bindBlockParam(nm.Name, e)
 		}
-		f.emit("_ = %s", p)
+		f.discardStmt(goIdentOr(p))
 	}
 }
 
@@ -396,7 +396,7 @@ func (f *fctx) bindArraySplat(n parser.Node, names blockParams, elem Type, untyp
 					st, code = o.Elem, fmt.Sprintf("rbDerefOrNil(%s)", code)
 				}
 				gp, pro := f.bindBlockParams(n, nm.Sub, []Type{st})
-				f.emit("%s := %s", gp[0], code)
+				f.define(gp[0], goIdentOr(code))
 				pro()
 				continue
 			}
@@ -440,7 +440,7 @@ func (f *fctx) bindBlockParams(n parser.Node, names blockParams, yields []Type) 
 	for _, nm := range extra {
 		destructure = append(destructure, func() {
 			v := f.blockParam(nm.Name, TAny{})
-			f.emit("var %s any", v.goName)
+			f.varDecl(v.goName, "any", nil)
 			f.noteUnused(v)
 		})
 	}
@@ -455,7 +455,7 @@ func (f *fctx) bindBlockParams(n parser.Node, names blockParams, yields []Type) 
 					return
 				}
 				gp, pro := f.bindBlockParams(n, sub, []Type{t})
-				f.emit("%s := %s", gp[0], p)
+				f.define(gp[0], goIdentOr(p))
 				pro()
 			})
 		case i < len(names):
@@ -561,7 +561,7 @@ func (f *fctx) bindTupleUnionParams(n parser.Node, names blockParams, tts []TTup
 			types[i] = joinAllUnion(ts)
 			vars[i] = f.blockParam(nm.Name, types[i])
 			if vars[i].goName != "_" {
-				f.emit("var %s %s", vars[i].goName, f.c.goType(types[i]))
+				f.varDecl(vars[i].goName, f.c.goType(types[i]), nil)
 			}
 		}
 		t := f.newTmp()
@@ -569,10 +569,10 @@ func (f *fctx) bindTupleUnionParams(n parser.Node, names blockParams, tts []TTup
 		for _, tt := range tts {
 			f.emit("case %s:", f.c.goType(tt))
 			f.indent++
-			f.emit("_ = %s", t)
+			f.discardStmt(goIdentOr(t))
 			for i, v := range vars {
 				if v.goName != "_" && i < len(tt.Elems) {
-					f.emit("%s = %s", v.goName, f.coerce(n, expr{code: fmt.Sprintf("%s.F%d", t, i), typ: tt.Elems[i]}, types[i]))
+					f.assignTo(v.goName, f.coerceX(n, expr{code: fmt.Sprintf("%s.F%d", t, i), typ: tt.Elems[i]}, types[i]))
 				}
 			}
 			f.indent--
@@ -867,14 +867,14 @@ func (f *fctx) bindClosureParams(n parser.Node, names blockParams, params []Type
 			f.bindBlockParam(nm.Name, expr{code: fmt.Sprintf("rbArgAt(%s, %d)", rp, i), typ: params[k]})
 		}
 		if restName == "" {
-			f.emit("_ = %s", rp)
+			f.discardStmt(goIdentOr(rp))
 			return
 		}
 		v := f.blockParam(restName, TClass{C: f.c.classes["Array"], Args: []Type{params[k]}})
 		if v.goName != "_" {
 			f.emit("%s := &Array[%s]{s: %s[min(%d, len(%s)):]}", v.goName, et, rp, len(extra), rp)
 		} else {
-			f.emit("_ = %s", rp)
+			f.discardStmt(goIdentOr(rp))
 		}
 		f.noteUnused(v)
 	}
@@ -892,7 +892,7 @@ func (f *fctx) bindFromRest(names blockParams, et Type) ([]string, func()) {
 			f.bindBlockParam(nm.Name, expr{code: fmt.Sprintf("rbArgAt(%s, %d)", rp, i), typ: et})
 		}
 		if len(names) == 0 {
-			f.emit("_ = %s", rp)
+			f.discardStmt(goIdentOr(rp))
 		}
 	}
 }
@@ -925,7 +925,7 @@ func (f *fctx) genTupleIterCall(n *parser.CallNode, tt TTuple, t tail) bool {
 	et := joinAllUnion(tt.Elems)
 	tmp := f.newTmp()
 	recv := f.genExpr(n.Receiver, nil)
-	f.emit("%s := %s", tmp, f.materialize(recv))
+	f.define(tmp, goIdentOr(f.materialize(recv)))
 	parts := make([]string, len(tt.Elems))
 	for i, ft := range tt.Elems {
 		parts[i] = f.coerce(n, expr{code: fmt.Sprintf("%s.F%d", tmp, i), typ: ft}, et)
@@ -1034,7 +1034,7 @@ func (f *fctx) genIterCallLoop(n *parser.CallNode, e *entry, recv expr, t tail, 
 // genSelfValueIter is an iterator call whose value is its receiver, as MRI's each returns it (decision 172).
 func (f *fctx) genSelfValueIter(n *parser.CallNode, e *entry, recv expr, t tail) {
 	tmp := f.newTmp()
-	f.emit("var %s %s = %s", tmp, f.c.goType(recv.typ), recv.code) // typed: a literal receiver (`4.times`) is an Integer, not Go's int
+	f.varDecl(tmp, f.c.goType(recv.typ), nodeOf(recv)) // typed: a literal receiver (`4.times`) is an Integer, not Go's int
 	recv.code = tmp
 	if b, ok := n.Block.(*parser.BlockNode); f.lenient() && (f.iterBreakValue || ok && b.Body != nil && t.kind != tailNone && blockBreaksValue(b.Body)) {
 		f.iterBreakValue = false
@@ -1050,13 +1050,13 @@ func (f *fctx) genSelfValueIter(n *parser.CallNode, e *entry, recv expr, t tail)
 // A gem's own iterator (ended false) has no receiver value: it is nil at its end (decision 475).
 func (f *fctx) genBrokenIterLoop(n *parser.CallNode, e *entry, recv expr, t tail, ended bool) {
 	res := f.newTmp()
-	f.emit("var %s any", res) // above the loop: the goto may not jump over a declaration
+	f.varDecl(res, "any", nil) // above the loop: the goto may not jump over a declaration
 	bt := &brokeTarget{label: "broke" + res, res: res}
 	f.iterBroke = bt
 	f.genIterLoop(n, e, recv)
 	f.iterBroke = nil
 	if ended {
-		f.emit("%s = %s", res, f.coerce(n, recv, TAny{}))
+		f.assignTo(res, f.coerceX(n, recv, TAny{}))
 	}
 	if bt.used {
 		f.emit("%s:", bt.label)
@@ -1448,7 +1448,7 @@ func (f *fctx) yieldMaybeMissing(n *parser.YieldNode, v *local, args []parser.No
 		e := f.genExpr(a, params[i])
 		if !e.lit && !isSimpleGo(e.code) {
 			tmp := f.newTmp()
-			f.emit("%s := %s", tmp, e.code)
+			f.define(tmp, nodeOf(e))
 			e.code = tmp
 		}
 		nodes[i] = &exprNode{Node: a, e: e}
@@ -1491,7 +1491,7 @@ func (f *fctx) yieldValues(n parser.Node, args []parser.Node) expr {
 	codes := make([]string, 0, len(args))
 	if spread, ok := f.anySpread(args); ok && f.lenient() { // a gem's `yield(*args)`: each block parameter its position, nil past the end
 		tmp := f.newTmp()
-		f.emit("%s := %s", tmp, spread)
+		f.define(tmp, goIdentOr(spread))
 		for i, want := range f.blockSig.Params {
 			codes = append(codes, f.coerce(n, expr{code: fmt.Sprintf("rbArgAt(%s, %d)", tmp, i), typ: TAny{}}, want))
 		}

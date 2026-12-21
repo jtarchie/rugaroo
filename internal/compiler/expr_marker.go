@@ -42,7 +42,7 @@ func (f *fctx) markerCall(n parser.Node, recv expr, name string, args []parser.N
 		return f.genMethodCall(n, expr{code: "(*" + cls + ")(nil)", typ: f.cls(cls)}, name, args, block)
 	}
 	rv := f.newTmp()
-	f.emit("%s := %s", rv, recv.code)
+	f.define(rv, nodeOf(recv))
 	recv = expr{code: rv, typ: recv.typ}
 	var te, fe expr
 	f.probe(func() { te, fe = arm("TrueClass"), arm("FalseClass") })
@@ -51,14 +51,14 @@ func (f *fctx) markerCall(n parser.Node, recv expr, name string, args []parser.N
 		t = TAny{}
 	}
 	out := f.newTmp()
-	f.emit("var %s %s", out, f.c.goType(t))
+	f.varDecl(out, f.c.goType(t), nil)
 	f.emit("if bool(%s) {", rv)
 	f.indent++
-	f.emit("%s = %s", out, f.coerce(n, arm("TrueClass"), t))
+	f.assignTo(out, f.coerceX(n, arm("TrueClass"), t))
 	f.indent--
 	f.emit("} else {")
 	f.indent++
-	f.emit("%s = %s", out, f.coerce(n, arm("FalseClass"), t))
+	f.assignTo(out, f.coerceX(n, arm("FalseClass"), t))
 	f.indent--
 	f.emit("}")
 	return expr{code: out, typ: t}, true

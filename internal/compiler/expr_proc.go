@@ -185,8 +185,8 @@ func (f *fctx) toProcClosure(n parser.Node, b *parser.BlockArgumentNode, sig *Bl
 	if head, _, ok := strings.Cut(code, "\n"); ok && strings.HasPrefix(head, "func(") && strings.HasSuffix(head, " {") {
 		return "func() " + head + "\n" + tmp + " := " + conv + "\n_ = " + tmp + "\nreturn " + code + "\n}()", true
 	}
-	f.emit("%s := %s", tmp, conv)
-	f.emit("_ = %s", tmp)
+	f.define(tmp, goIdentOr(conv))
+	f.discardStmt(goIdentOr(tmp))
 	return code, true
 }
 
@@ -239,8 +239,8 @@ func (f *fctx) procBlock(ba *parser.BlockArgumentNode) *parser.BlockNode {
 		if kind != "Method" && !f.isLocalRead(ba.Expression) {
 			// read once, before the call, as MRI converts `&expr` once
 			tmp := f.newTmp()
-			f.emit("%s := %s", tmp, f.coerce(ba, f.genExpr(ba.Expression, nil), TAny{}))
-			f.emit("_ = %s", tmp)
+			f.define(tmp, f.coerceX(ba, f.genExpr(ba.Expression, nil), TAny{}))
+			f.discardStmt(goIdentOr(tmp))
 			held := &exprNode{Node: ba.Expression, e: expr{code: tmp, typ: TAny{}}}
 			call.Receiver = held
 			ba = &parser.BlockArgumentNode{Location: ba.Location, Expression: held}
@@ -357,7 +357,7 @@ func (f *fctx) evalProcArg(n *parser.CallNode, b *parser.BlockArgumentNode, recv
 	if o, isOpt := p.typ.(TOpt); isOpt { // instance_eval(&nil) raises, as MRI does
 		if ft, ok := o.Elem.(TFunc); ok && ft.Proc {
 			tmp := f.newTmp()
-			f.emit("%s := %s", tmp, p.code)
+			f.define(tmp, nodeOf(p))
 			f.emit("if %s == nil {\n\tpanic(NewArgumentError(Ref(String(%q))))\n}", tmp, "wrong number of arguments (given 0, expected 1..3)")
 			p = expr{code: "(*" + tmp + ")", typ: ft}
 		}
@@ -380,14 +380,14 @@ func (f *fctx) evalProcArg(n *parser.CallNode, b *parser.BlockArgumentNode, recv
 	self := recv
 	if o, ok := recv.typ.(TOpt); ok && !isOpt(pt.Self) { // `@livecheck.instance_eval(&block)` of a Livecheck?: the object itself
 		tmp := f.newTmp()
-		f.emit("%s := %s", tmp, recv.code)
+		f.define(tmp, nodeOf(recv))
 		// ponytail: MRI runs the block with self nil, failing at its first call; this raises before it runs
 		f.emit("if %s == nil {\n\tpanic(rbNoMethod(%q, nil, false))\n}", tmp, n.Name)
 		self = withNode(f.coerceX(n, expr{code: derefOpt(tmp, o), typ: o.Elem}, pt.Self), pt.Self)
 	}
 	if passRecv { // MRI's instance_eval yields the receiver too: `configure { |c| c.time_zone "UTC" }`
 		tmp := f.newTmp()
-		f.emit("%s := %s", tmp, self.code)
+		f.define(tmp, nodeOf(self))
 		self.code = tmp
 		codes = append(codes, tmp, f.coerce(n, self, pt.Params[0]))
 	} else {
@@ -735,8 +735,8 @@ func (f *fctx) procFromBlockArg(n *parser.CallNode, ba *parser.BlockArgumentNode
 	if !f.isLocalRead(src) { // read once, as MRI converts `&expr` once
 		tmp := f.newTmp()
 		e := f.genExpr(src, nil)
-		f.emit("%s := %s", tmp, e.code)
-		f.emit("_ = %s", tmp)
+		f.define(tmp, nodeOf(e))
+		f.discardStmt(goIdentOr(tmp))
 		src = &exprNode{Node: src, e: expr{code: tmp, typ: e.typ}}
 	}
 	or := f.c.rewrite(n, func() parser.Node { return &parser.OrNode{Location: loc, Left: src, Right: raise} })

@@ -71,7 +71,7 @@ const noBlockDyn = `func(any, ...any) any { panic(NewLocalJumpError(Ref(String("
 // noBlockCall is a needsBlock Method's call: its arguments unused.
 func (f *fctx) noBlockCall(args []parser.Node) expr {
 	for _, a := range args {
-		f.emit("_ = %s", a.(*exprNode).e.code)
+		f.discardStmt(goIdentOr(a.(*exprNode).e.code))
 	}
 	return expr{code: `panic(NewLocalJumpError(Ref(String("no block given (yield)"))))`, noreturn: true}
 }
@@ -152,7 +152,7 @@ func (f *fctx) methodRecv(recv expr) expr {
 		return recv
 	}
 	tmp := f.newTmp()
-	f.emit("%s := %s", tmp, recv.code)
+	f.define(tmp, nodeOf(recv))
 	recv.code, recv.view = tmp, ""
 	return recv
 }
@@ -184,12 +184,12 @@ func (f *fctx) funcClosure(n parser.Node, params []Type, ret Type, call func(arg
 	switch {
 	case isVoid(ret):
 		if res.code != "" && res.code != "nil" {
-			f.emit("%s", res.code)
+			f.exprStmt(nodeOf(res))
 		}
 	case res.noreturn:
-		f.emit("%s", res.code)
+		f.exprStmt(nodeOf(res))
 	default:
-		f.emit("return %s", f.coerce(n, res, ret))
+		f.returnStmt(f.coerceX(n, res, ret))
 	}
 	body := b.String()
 	f.closures--
@@ -413,8 +413,8 @@ func (f *fctx) genUnboundMethod(n parser.Node, recv expr, name string, public bo
 	var recvTmp string
 	if runTime {
 		recvTmp = f.newTmp()
-		f.emit("%s := %s", recvTmp, recv.code)
-		f.emit("_ = %s", recvTmp) // no subclass may override name
+		f.define(recvTmp, nodeOf(recv))
+		f.discardStmt(goIdentOr(recvTmp)) // no subclass may override name
 	} else if !recv.classObj {
 		f.discard(recv)
 	}
@@ -837,7 +837,7 @@ func (f *fctx) methodRefBlock(ba *parser.BlockArgumentNode, nparams int) *parser
 		default: // evaluated once, as MRI takes the Method before the call
 			e := f.genExpr(call.Receiver, nil)
 			tmp := f.newTmp()
-			f.emit("%s := %s", tmp, e.code)
+			f.define(tmp, nodeOf(e))
 			recv = &exprNode{Node: call.Receiver, e: expr{code: tmp, typ: e.typ, classObj: e.classObj}}
 		}
 	}

@@ -158,16 +158,16 @@ func (f *fctx) genFlagReturn(n *parser.ReturnNode) bool {
 	switch {
 	case f.ret != nil && !isVoid(f.ret):
 		fl.hasVal = true
-		f.emit("%s = %s", fl.val, f.coerceSite("ret", n, e, f.ret))
+		f.assignTo(fl.val, goIdentOr(f.coerceSite("ret", n, e, f.ret)))
 	case n.Arguments != nil:
 		f.emitExprStmt(n, e)
 	}
-	f.emit("%s = true", fl.stop)
+	f.assignTo(fl.stop, leaf("true"))
 	switch t := f.nextTail; {
 	case t.kind == tailNone || t.typ == nil:
-		f.emit("return")
+		f.bareReturn()
 	default:
-		f.emit("return %s", zeroCode(f.c.goType(t.typ)))
+		f.returnStmt(goIdentOr(zeroCode(f.c.goType(t.typ))))
 	}
 	return true
 }
@@ -196,7 +196,7 @@ func zeroCode(g string) string {
 // flagCheck runs the twin's call now and returns from the method when the block returned.
 func (f *fctx) flagCheck(fl *flagRet, out expr) expr {
 	tmp := f.newTmp()
-	f.emit("%s := %s", tmp, out.code)
+	f.define(tmp, nodeOf(out))
 	f.emit("if %s {", fl.stop)
 	f.indent++
 	val := ""
@@ -218,10 +218,10 @@ func (f *fctx) methodExit(val string) {
 	case val == "" || f.iterator || f.ret == nil || isVoid(f.ret):
 		f.emitReturn()
 	case f.begins > 0:
-		f.emit("%s = %s", f.retVar, val)
+		f.assignTo(f.retVar, goIdentOr(val))
 		f.leaveWrapper(jumpReturn)
 	default:
-		f.emit("return %s", val)
+		f.returnStmt(goIdentOr(val))
 	}
 }
 
@@ -231,11 +231,11 @@ func (f *fctx) stopAfterYield(n parser.Node, e expr) expr {
 		f.errorf(n, "rugaroo bug: a yield inside a block in %s's returned-flag twin (decision 541)", f.m.Name)
 	}
 	if isVoid(e.typ) {
-		f.emit("%s", e.code)
+		f.exprStmt(nodeOf(e))
 		e = expr{code: "nil", typ: TNil{}}
 	} else {
 		tmp := f.newTmp()
-		f.emit("%s := %s", tmp, e.code)
+		f.define(tmp, nodeOf(e))
 		e = expr{code: tmp, typ: e.typ}
 	}
 	f.emit("if *%s {", f.stopParam)
@@ -272,7 +272,7 @@ func (f *fctx) blockArgFlag(n parser.Node, m *Method, env map[string]Type, block
 	}
 	f.emit("var %s bool", fl.stop)
 	if fl.hasVal {
-		f.emit("var %s %s", fl.val, f.c.goType(f.ret))
+		f.varDecl(fl.val, f.c.goType(f.ret), nil)
 	}
 	f.c.noteFlagTwin(m)
 	return code, fl

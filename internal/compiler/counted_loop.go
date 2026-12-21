@@ -46,7 +46,7 @@ func (f *fctx) countedLoopHead(n *parser.CallNode, e *entry, recv expr, codes []
 			return ""
 		}
 		r, from, to := f.newTmp(), f.newTmp(), f.newTmp()
-		f.emit("%s := %s", r, recv.code)
+		f.define(r, nodeOf(recv))
 		f.emit("%s, %s := %s.b, %s.e", from, to, r, r) // locals, not the struct's fields: Go reloaded them every iteration
 		if rn.IsEXCLUDE_END() {
 			return fmt.Sprintf("for %s := %s; %s < %s; %s++ {", gp, from, gp, to, gp)

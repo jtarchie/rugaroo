@@ -170,7 +170,7 @@ func (f *fctx) genRunEval(n *parser.CallNode, units []evalUnit) expr {
 	}
 	res, tmp := f.newTmp(), f.newTmp()
 	if !isVoid(t) {
-		f.emit("var %s %s", res, f.c.goType(t))
+		f.varDecl(res, f.c.goType(t), nil)
 	}
 	f.emit("switch %s := string(%s); %s {", tmp, src, tmp)
 	for i, u := range units {
@@ -393,7 +393,7 @@ func (f *fctx) genEvalSwitch(n *parser.CallNode, units []evalUnit) expr {
 		f.indent++
 		for _, k := range f.c.unitClasses(u.file) { // defined from here: const_get finds it (decision 324)
 			if flag := f.c.evalDefFlag(k); flag != "" {
-				f.emit("%s = true", flag)
+				f.assignTo(flag, leaf("true"))
 			}
 		}
 		for _, st := range f.c.unitNodes(u.file) {

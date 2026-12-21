@@ -136,7 +136,7 @@ func (f *fctx) splatToArray(el parser.Node, sp *parser.SplatNode, e expr) expr {
 	f.emit("%s := &Array[%s]{}", out, f.c.goType(probe.typ.(TClass).Args[0]))
 	f.emit("if %s := %s; %s {", rt, headInit(e.code), optNotNil(rt, o))
 	f.indent++
-	f.emit("%s = %s", out, spread(inner).code)
+	f.assignTo(out, goIdentOr(spread(inner).code))
 	f.indent--
 	f.emit("}")
 	return expr{code: out, typ: probe.typ}
@@ -225,7 +225,7 @@ func (f *fctx) pinBeforeX(mark int, xs []ast.Expr) {
 		for i, x := range xs {
 			if c := goRender(x); pinnable(c) {
 				t := f.newTmp()
-				f.emit("%s := %s", t, c)
+				f.define(t, goIdentOr(c))
 				xs[i] = &ast.Ident{Name: t}
 			}
 		}
@@ -240,7 +240,7 @@ func (f *fctx) pinBefore(mark int, codes []string) {
 		for i, c := range codes {
 			if pinnable(c) {
 				t := f.newTmp()
-				f.emit("%s := %s", t, c)
+				f.define(t, goIdentOr(c))
 				codes[i] = t
 			}
 		}
@@ -256,7 +256,7 @@ func (f *fctx) pinExprs(mark int, es []expr) {
 		for i, e := range es {
 			if !e.lit && !isVoid(e.typ) && pinnable(e.code) {
 				t := f.newTmp()
-				f.emit("%s := %s", t, e.code)
+				f.define(t, nodeOf(e))
 				es[i].code, es[i].view = t, ""
 			}
 		}

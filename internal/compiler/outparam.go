@@ -231,7 +231,7 @@ func (f *fctx) dropHoisted(code string) {
 	var n int
 	_, err := fmt.Sscanf(code, "t%d_", &n)
 	if err == nil && code == fmt.Sprintf("t%d_", n) {
-		f.emit("_ = %s", code)
+		f.discardStmt(goIdentOr(code))
 	}
 }
 

@@ -89,7 +89,7 @@ func (f *fctx) lift(n parser.Node, expected Type, gen func(t tail)) expr {
 		return expr{code: "", typ: TVoid{}, stmt: true}
 	}
 	tmp := f.newTmp()
-	f.emit("var %s %s", tmp, f.c.goType(typ))
+	f.varDecl(tmp, f.c.goType(typ), nil)
 	if !once {
 		gen(tail{kind: tailAssign, target: tmp, typ: typ})
 	}
@@ -233,7 +233,7 @@ func (f *fctx) genOr(n *parser.OrNode) expr {
 			return expr{code: "(" + l.code + " || " + rc.code + ")", typ: l.typ}
 		}
 		tmp := f.newTmp()
-		f.emit("%s := %s", tmp, f.materialize(l))
+		f.define(tmp, goIdentOr(f.materialize(l)))
 		f.emit("if !%s {", tmp)
 		f.buf.add(stmts)
 		f.emit("\t%s = %s", tmp, rc.code)
@@ -270,7 +270,7 @@ func (f *fctx) genOr(n *parser.OrNode) expr {
 		typ = j
 	}
 	tmp, lt := f.newTmp(), f.newTmp()
-	f.emit("var %s %s", tmp, f.c.goType(typ))
+	f.varDecl(tmp, f.c.goType(typ), nil)
 	switch {
 	case untyped:
 		f.emit("if %s := %s; rbTruthy(%s) {", lt, headInit(f.coerce(n, l, TAny{})), lt)
@@ -286,9 +286,9 @@ func (f *fctx) genOr(n *parser.OrNode) expr {
 	f.indent++
 	re := f.operandAgain(r, once, func() expr { return f.genRight(n.Left, n.Right, lElem) })
 	if re.noreturn {
-		f.emit("%s", re.code)
+		f.exprStmt(nodeOf(re))
 	} else {
-		f.emit("%s = %s", tmp, f.coerce(n, re, typ))
+		f.assignTo(tmp, f.coerceX(n, re, typ))
 	}
 	f.indent--
 	f.emit("}")
@@ -315,16 +315,16 @@ func (f *fctx) genUnionOr(n *parser.OrNode, l expr, u TUnion) expr {
 		typ = joinUnion(lElem, r.e.typ)
 	}
 	tmp, lt := f.newTmp(), f.newTmp()
-	f.emit("var %s %s", tmp, f.c.goType(typ))
+	f.varDecl(tmp, f.c.goType(typ), nil)
 	f.emit("if %s := %s; rbTruthy(%s) {", lt, headInit(l.code), lt)
 	f.emit("\t%s = %s", tmp, f.coerce(n, expr{code: lt, typ: TAny{}}, typ)) // a member, so the check passes
 	f.emit("} else {")
 	f.indent++
 	re := f.operandAgain(r, once, func() expr { return f.genRight(n.Left, n.Right, lElem) })
 	if re.noreturn {
-		f.emit("%s", re.code)
+		f.exprStmt(nodeOf(re))
 	} else {
-		f.emit("%s = %s", tmp, f.coerce(n, re, typ))
+		f.assignTo(tmp, f.coerceX(n, re, typ))
 	}
 	f.indent--
 	f.emit("}")
@@ -368,7 +368,7 @@ func (f *fctx) genAnd(n *parser.AndNode) expr {
 			return expr{code: "(" + l.code + " && " + rc.code + ")", typ: l.typ}
 		}
 		tmp := f.newTmp()
-		f.emit("%s := %s", tmp, f.materialize(l))
+		f.define(tmp, goIdentOr(f.materialize(l)))
 		f.emit("if %s {", tmp)
 		f.buf.add(stmts)
 		f.emit("\t%s = %s", tmp, rc.code)
@@ -399,7 +399,7 @@ func (f *fctx) genAnd(n *parser.AndNode) expr {
 		typ = joinUnion(lf, r.e.typ)
 	}
 	tmp, lt := f.newTmp(), f.newTmp()
-	f.emit("var %s %s", tmp, f.c.goType(typ))
+	f.varDecl(tmp, f.c.goType(typ), nil)
 	if isNil(l.typ) { // `nil && x`: x is dead, but still compiled (like `if nil`)
 		lt = f.valueOf(l).code
 		f.emit("if false {")
@@ -416,7 +416,7 @@ func (f *fctx) genAnd(n *parser.AndNode) expr {
 	}
 	re := f.operandAgain(r, once, func() expr { return f.genRight(n.Left, n.Right, nil) })
 	f.pop()
-	f.emit("%s = %s", tmp, f.coerce(n, re, typ))
+	f.assignTo(tmp, f.coerceX(n, re, typ))
 	f.indent--
 	switch {
 	case unionL: // nil or false: checked into the result type, which holds both

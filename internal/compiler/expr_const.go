@@ -28,7 +28,7 @@ func (f *fctx) definedKind(v parser.Node) string {
 		return "expression"
 	case *parser.LocalVariableReadNode:
 		if e := f.genExpr(v, nil); e.code != "" {
-			f.emit("_ = %s", e.code) // read only by defined?: Go still wants it used
+			f.discardStmt(nodeOf(e)) // read only by defined?: Go still wants it used
 		}
 		if strings.HasPrefix(v.Name, "@") { // main's ivar, a local (decision 362)
 			return "instance-variable"
@@ -161,7 +161,7 @@ func (f *fctx) useDefinedLocals(n parser.Node) {
 				return false, false // only assigned inside the operand, which never runs: no Go variable to use
 			}
 			if e := f.genExpr(r, nil); e.code != "" {
-				f.emit("_ = %s", e.code)
+				f.discardStmt(nodeOf(e))
 			}
 			return false, false
 		case *parser.BlockNode, *parser.LambdaNode:
@@ -629,7 +629,7 @@ func (f *fctx) genGlobalWrite(n *parser.GlobalVariableWriteNode) expr {
 		// a statement, then the global's value: the assignment may be a block's or method's value
 		want := TOpt{Elem: f.cls(t)}
 		e := f.genExpr(n.Value, want)
-		f.emit("%s = %s", v, f.coerce(n.Value, e, want))
+		f.assignTo(v, f.coerceX(n.Value, e, want))
 		return expr{code: v, typ: want}
 	}
 	if n.Name == "$." { // MRI's lineno setter: an Integer, a Float truncated, else to_int (decision 425)
@@ -652,13 +652,13 @@ func (f *fctx) genGlobalWrite(n *parser.GlobalVariableWriteNode) expr {
 	if n.Name == "$~" || n.Name == "$LAST_MATCH_INFO" { // the frame's last match, set as a MatchData or nil (decision 364)
 		want := TOpt{Elem: f.cls("MatchData")}
 		v := f.lastMatchVar(n)
-		f.emit("%s = %s", v, f.coerce(n.Value, f.genExpr(n.Value, want), want))
+		f.assignTo(v, f.coerceX(n.Value, f.genExpr(n.Value, want), want))
 		return expr{code: v, typ: want, done: true}
 	}
 	if k := f.c.globals[n.Name]; k != nil {
 		t := f.c.constType(k)
 		val := f.genExpr(n.Value, t)
-		f.emit("%s = %s", k.GoName, f.coerce(n, val, t))
+		f.assignTo(k.GoName, f.coerceX(n, val, t))
 		return expr{code: k.GoName, typ: t, done: true}
 	}
 	fn := map[string]string{"$stdout": "rbSetStdout", "$stderr": "rbSetStderr"}[n.Name]
@@ -689,7 +689,7 @@ func (f *fctx) genGlobalUpdate(n parser.Node) expr {
 	switch n := n.(type) {
 	case *parser.GlobalVariableOperatorWriteNode:
 		val := f.genOp(n, cur, n.BinaryOperator, n.Value)
-		f.emit("%s = %s", k.GoName, f.coerce(n, val, t))
+		f.assignTo(k.GoName, f.coerceX(n, val, t))
 		return expr{code: k.GoName, typ: t, done: true}
 	case *parser.GlobalVariableOrWriteNode:
 		return f.genOrAssign(n, cur, n.Value)

@@ -425,8 +425,8 @@ func (f *fctx) breakCatchAssign(n parser.Node, t tail) bool {
 		return false
 	}
 	res := f.newTmp()
-	f.emit("var %s any", res)
-	f.emit("_ = %s", res)
+	f.varDecl(res, "any", nil)
+	f.discardStmt(goIdentOr(res))
 	if catchCompileError(func() { f.genBreakCatchValue(c, b, tail{kind: tailAssign, target: res, typ: TAny{}}) }) != nil {
 		return false
 	}
@@ -444,19 +444,19 @@ func (f *fctx) gemBreakValue(n *parser.BreakNode) bool {
 		// runs for its effects, and the call's value is nil, as a broken-out gem loop's is (decisions 233, 410)
 		l := f.loops[len(f.loops)-1]
 		if args := n.Arguments.Arguments; l.broke != nil && l.broke.res != "" && len(args) == 1 && f.begins <= l.begins {
-			f.emit("%s = %s", l.broke.res, f.coerce(n, f.genExpr(args[0], nil), TAny{})) // the loop is a value: the break's
+			f.assignTo(l.broke.res, f.coerceX(n, f.genExpr(args[0], nil), TAny{})) // the loop is a value: the break's
 			f.emitBreak(l)
 			return true
 		}
 		if bc := f.breakCatch; bc != nil && bc.res != "" && len(f.loops) == bc.depth+1 && len(n.Arguments.Arguments) == 1 && f.begins <= l.begins {
 			// the caught call compiled to this loop (`loop do ... break last ... end` as a method's value)
-			f.emit("%s = %s", bc.res, f.coerce(n, f.genExpr(n.Arguments.Arguments[0], nil), TAny{}))
+			f.assignTo(bc.res, f.coerceX(n, f.genExpr(n.Arguments.Arguments[0], nil), TAny{}))
 			f.emitBreak(l)
 			return true
 		}
 		for _, a := range n.Arguments.Arguments {
 			if v := f.genExpr(a, nil); v.code != "" && !v.done && !pureNode(a) {
-				f.emit("_ = %s", v.code)
+				f.discardStmt(nodeOf(v))
 			}
 		}
 		f.emitBreak(l)
@@ -499,12 +499,12 @@ func (f *fctx) genBreakCatchValue(c *parser.CallNode, b *parser.BlockNode, t tai
 	if isVoid(e.typ) || e.stmt {
 		f.emitExprStmt(c, e)
 	} else {
-		f.emit("%s = %s", tmp, f.coerce(c, e, TAny{}))
+		f.assignTo(tmp, f.coerceX(c, e, TAny{}))
 	}
 	f.indent--
 	body := f.buf.String()
 	f.breakCatch, f.buf, restored = saved, out, true
-	f.emit("var %s any", tmp)
+	f.varDecl(tmp, "any", nil)
 	f.emit("func() {")
 	f.emit("\tdefer rbBreakRecoverTo(%q, &%s)", bc.id, tmp)
 	out.WriteString(body)
@@ -633,14 +633,14 @@ func (f *fctx) emitNext(n parser.Node, l *loopFrame) {
 		// the block's value is nil
 		switch t := f.nextTail; {
 		case t.kind == tailNone:
-			f.emit("return")
+			f.bareReturn()
 		case t.typ == nil:
 			t.record(TNil{})
-			f.emit("return")
+			f.bareReturn()
 		case isClass(t.typ, "Boolean"): // nil is falsy
 			f.emit("return false")
 		default:
-			f.emit("return %s", f.coerce(n, expr{code: "nil", typ: TNil{}}, t.typ))
+			f.returnStmt(f.coerceX(n, expr{code: "nil", typ: TNil{}}, t.typ))
 		}
 	case l.next != "":
 		f.emit("goto %s", l.next)

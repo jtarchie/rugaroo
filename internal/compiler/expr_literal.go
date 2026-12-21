@@ -209,7 +209,7 @@ func (f *fctx) interpParts(ps []parser.Node, parts []interpPart) []interpPart {
 			late := isStrBuf(e.typ)
 			if late { // MRI reads a part's bytes when it joins them: a later part's append shows in this one (decision 543, S3)
 				t := f.newTmp()
-				f.emit("%s := %s", t, e.code)
+				f.define(t, nodeOf(e))
 				e = expr{code: t + ".str()", typ: f.cls("String")}
 			} else {
 				e = f.strSnap(e)
@@ -217,7 +217,7 @@ func (f *fctx) interpParts(ps []parser.Node, parts []interpPart) []interpPart {
 			ip := interpPart{code: f.toS(st.Body[0], e), kind: 'o', node: st.Body[0], held: late, late: late}
 			if !late && !pureRead(st.Body[0]) && slices.ContainsFunc(parts, func(p interpPart) bool { return p.late }) {
 				t := f.newTmp()
-				f.emit("%s := %s", t, ip.code)
+				f.define(t, goIdentOr(ip.code))
 				ip.code, ip.held = t, true
 			}
 			switch {
@@ -249,14 +249,14 @@ func (f *fctx) pinInterp(mark int, parts []interpPart, later interpPart) {
 			if p.kind == 'i' {
 				if pinnable(p.int) {
 					t := f.newTmp()
-					f.emit("%s := %s", t, p.int)
+					f.define(t, goIdentOr(p.int))
 					parts[i].int, parts[i].code, parts[i].held = t, "Integer.ToS("+t+")", true // plainIntToS's spelling
 				}
 				continue
 			}
 			if pinnable(p.code) {
 				t := f.newTmp()
-				f.emit("%s := %s", t, p.code)
+				f.define(t, goIdentOr(p.code))
 				parts[i].code, parts[i].held = t, true
 			}
 		}

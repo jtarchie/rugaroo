@@ -270,7 +270,7 @@ func (f *fctx) strBufBang(n *parser.CallNode, recv expr, args []parser.Node) (ex
 	}
 	recv = f.strBufRecvNN(n, recv)
 	r := f.newTmp()
-	f.emit("%s := %s", r, recv.code)
+	f.define(r, nodeOf(recv))
 	if strEditNames[n.Name] { // as a gem's rebinding edit (decision 172), written back into the shared contents
 		cur := func() string { return r + ".str()" }
 		write := func(e expr) { f.emit("%s.replace(%s)", r, e.code) }
@@ -367,7 +367,7 @@ func (f *fctx) strBufAppend(n *parser.CallNode, recv expr, args []parser.Node) (
 		return expr{code: recv.code + "." + method + "(" + f.strAppArg(n, args[0]) + ")", typ: TStrBuf{}}, true
 	case "concat", "append_as_bytes":
 		r := f.newTmp()
-		f.emit("%s := %s", r, recv.code)
+		f.define(r, nodeOf(recv))
 		tmps := make([]string, len(args))
 		for i, a := range args { // MRI's concat reads every argument before it appends
 			tmps[i] = f.newTmp()
@@ -434,7 +434,7 @@ func (f *fctx) strLate(n *parser.CallNode, recv expr, args []parser.Node) expr {
 		return f.genMethodCall(n, snap, n.Name, args, nil)
 	}
 	r := f.newTmp()
-	f.emit("%s := %s", r, recv.code)
+	f.define(r, nodeOf(recv))
 	pinned := make([]parser.Node, len(args))
 	for i, a := range args {
 		if isSplat(a) {
@@ -446,7 +446,7 @@ func (f *fctx) strLate(n *parser.CallNode, recv expr, args []parser.Node) expr {
 			continue
 		}
 		t := f.newTmp()
-		f.emit("%s := %s", t, x.code)
+		f.define(t, nodeOf(x))
 		pinned[i] = &exprNode{Node: a, e: expr{code: t, typ: x.typ}}
 	}
 	return f.genMethodCall(n, expr{code: r + ".str()", typ: f.cls("String")}, n.Name, pinned, nil)
@@ -535,7 +535,7 @@ func (f *fctx) strPrintValue(n *parser.CallNode) (expr, bool) {
 	}
 	x := f.genExpr(args[0], nil)
 	t := f.newTmp()
-	f.emit("%s := %s", t, x.code)
+	f.define(t, nodeOf(x))
 	c, a := *n, *n.Arguments
 	a.Arguments = []parser.Node{&exprNode{Node: args[0], e: expr{code: t + ".str()", typ: f.cls("String")}}}
 	c.Arguments = &a
@@ -574,7 +574,7 @@ func (f *fctx) strLateArgs(n *parser.CallNode) *parser.CallNode {
 			continue
 		}
 		t := f.newTmp()
-		f.emit("%s := %s", t, x.code)
+		f.define(t, nodeOf(x))
 		x = expr{code: t, typ: x.typ}
 		if reader {
 			x = f.strSnap(x)
@@ -825,7 +825,7 @@ func (f *fctx) strLateKey(k expr, n parser.Node, late *bool) expr {
 	}
 	*late = true
 	t := f.newTmp()
-	f.emit("%s := %s", t, k.code)
+	f.define(t, nodeOf(k))
 	return expr{code: t, typ: k.typ} // genHash snapshots it in the call that stores it
 }
 
@@ -835,7 +835,7 @@ func (f *fctx) strLatePin(e expr, n parser.Node, late bool) expr {
 		return e
 	}
 	t := f.newTmp()
-	f.emit("%s := %s", t, e.code)
+	f.define(t, nodeOf(e))
 	return expr{code: t, typ: e.typ}
 }
 

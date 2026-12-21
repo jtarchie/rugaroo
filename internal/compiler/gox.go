@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"fmt"
 	"go/ast"
 	"go/printer"
 	"go/token"
@@ -86,6 +87,33 @@ func renamed(x ast.Expr, from, to string) (ast.Expr, bool) {
 		return x, false
 	}
 	return &ast.CallExpr{Fun: &ast.IndexExpr{X: leaf(to), Index: ix.Index}, Args: c.Args}, true
+}
+
+// goRenderStmt is a statement built by emitStmt's helpers as Go text.
+func goRenderStmt(s ast.Stmt) string {
+	var b strings.Builder
+	switch s := s.(type) {
+	case *ast.AssignStmt:
+		b.WriteString(strings.Join(renderAll(s.Lhs), ", "))
+		b.WriteString(" " + s.Tok.String() + " ")
+		b.WriteString(strings.Join(renderAll(s.Rhs), ", "))
+	case *ast.ReturnStmt:
+		b.WriteString("return")
+		if len(s.Results) > 0 {
+			b.WriteString(" " + strings.Join(renderAll(s.Results), ", "))
+		}
+	case *ast.ExprStmt:
+		render(&b, s.X)
+	case *ast.DeclStmt:
+		spec := s.Decl.(*ast.GenDecl).Specs[0].(*ast.ValueSpec)
+		b.WriteString("var " + spec.Names[0].Name + " " + goRender(spec.Type))
+		if len(spec.Values) > 0 {
+			b.WriteString(" = " + goRender(spec.Values[0]))
+		}
+	default:
+		panic("rugaroo: goRenderStmt: no text for " + fmt.Sprintf("%T", s))
+	}
+	return b.String()
 }
 
 // goRender is x as Go text: text leaves as they are, so a tree of goCall and leaves renders as the concatenation it replaced.

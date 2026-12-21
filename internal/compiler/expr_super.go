@@ -207,7 +207,7 @@ func (f *fctx) superSynthNew(e *entry, codes []string, ret Type) expr {
 	for i, c := range codes {
 		tmps[i] = f.newTmp()
 		spread := strings.HasSuffix(c, "...") // a splat's slice, spread at the call
-		f.emit("%s := %s", tmps[i], strings.TrimSuffix(c, "..."))
+		f.define(tmps[i], goIdentOr(strings.TrimSuffix(c, "...")))
 		if spread {
 			tmps[i] += "..."
 		}
@@ -215,7 +215,7 @@ func (f *fctx) superSynthNew(e *entry, codes []string, ret Type) expr {
 	args := strings.Join(tmps, ", ")
 	rt := f.c.goType(ret)
 	sw := f.newTmp()
-	f.emit("var %s %s", sw, rt)
+	f.varDecl(sw, rt, nil)
 	f.emit("switch any(%s).(type) {", f.selfCode)
 	family := []*Class{base}
 	for i := 0; i < len(family); i++ {

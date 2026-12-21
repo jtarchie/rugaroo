@@ -87,7 +87,7 @@ func (f *fctx) genIvarWrite1(n *parser.InstanceVariableWriteNode) expr {
 	}
 	code := f.ivarCode(iv)
 	f.storing++
-	f.emit("%s = %s", code, f.coerceSite("ivar "+iv.Name, n, val, iv.Type))
+	f.assignTo(code, goIdentOr(f.coerceSite("ivar "+iv.Name, n, val, iv.Type)))
 	f.storing--
 	f.markIvar(iv)
 	return f.ivarWritten(n, iv, val, code)
@@ -281,7 +281,7 @@ func (f *fctx) genIvarExpr(n parser.Node) expr {
 		f.noteLoopWrite(ivarNarrowKey(n.Name), val.typ)
 		f.unnarrow(ivarNarrowKey(n.Name))
 		f.joinIvar(iv, val, nil) // the stored value is the operator's result, never a literal
-		f.emit("%s = %s", code, f.coerceSite("ivar "+iv.Name, n, val, iv.Type))
+		f.assignTo(code, goIdentOr(f.coerceSite("ivar "+iv.Name, n, val, iv.Type)))
 		f.markIvar(iv)
 		if isOpt(iv.Type) && !isAny(stripOpt(iv.Type)) && !isOpt(val.typ) && !isNil(val.typ) && !isAny(val.typ) {
 			f.narrowIvar(iv)
@@ -315,14 +315,14 @@ func (f *fctx) genClassVarExpr(n parser.Node) expr {
 		k := f.classVar(n, n.Name)
 		t := f.c.constType(k)
 		val := f.genExpr(n.Value, t)
-		f.emit("%s = %s", k.GoName, f.coerce(n, val, t))
+		f.assignTo(k.GoName, f.coerceX(n, val, t))
 		f.classVarSet(k)
 		return expr{code: k.GoName, typ: t, done: true}
 	case *parser.ClassVariableOperatorWriteNode:
 		k := f.classVar(n, n.Name)
 		t := f.c.constType(k)
 		val := f.genOp(n, f.classVarRead(k, n.Name), n.BinaryOperator, n.Value)
-		f.emit("%s = %s", k.GoName, f.coerce(n, val, t))
+		f.assignTo(k.GoName, f.coerceX(n, val, t))
 		return expr{code: k.GoName, typ: t, done: true}
 	case *parser.ClassVariableOrWriteNode:
 		k := f.classVar(n, n.Name)
@@ -338,7 +338,7 @@ func (f *fctx) genClassVarExpr(n parser.Node) expr {
 		f.emit("if %s {", cond)
 		f.indent++
 		val := f.genExpr(n.Value, t)
-		f.emit("%s = %s", k.GoName, f.coerce(n, val, t))
+		f.assignTo(k.GoName, f.coerceX(n, val, t))
 		f.classVarSet(k)
 		f.indent--
 		f.emit("}")
@@ -360,7 +360,7 @@ func (f *fctx) classVarRead(k *Const, name string) expr {
 
 func (f *fctx) classVarSet(k *Const) {
 	if k.inMethod {
-		f.emit("%s = true", constSet(k))
+		f.assignTo(constSet(k), leaf("true"))
 	}
 }
 
@@ -744,7 +744,7 @@ func (f *fctx) genIvarsEval(b *parser.BlockNode, recv expr) (expr, bool) {
 		}
 	}
 	tmp := f.newTmp()
-	f.emit("%s := %s", tmp, recv.code)
+	f.define(tmp, nodeOf(recv))
 	last := expr{code: "nil", typ: TNil{}, lit: true}
 	for _, x := range st.Body {
 		w := x.(*parser.InstanceVariableWriteNode) //nolint:forcetypeassert // checked above

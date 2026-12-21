@@ -316,9 +316,9 @@ func (f *fctx) genBodyConst(n *parser.ConstantWriteNode, t tail) {
 	k := f.c.consts[qualify(f.lex, n.Name)]
 	typ := f.c.constType(k)
 	f.lineOf(n)
-	f.emit("%s = %s", k.GoName, f.coerce(n.Value, f.genExpr(n.Value, typ), typ))
+	f.assignTo(k.GoName, f.coerceX(n.Value, f.genExpr(n.Value, typ), typ))
 	if g := cmp.Or(k.first, k); g.guarded {
-		f.emit("%s = true", constSet(g))
+		f.assignTo(constSet(g), leaf("true"))
 	}
 	if t.kind != tailNone { // last in a block: the assignment's value is the block's
 		f.applyTail(n, expr{code: k.GoName, typ: typ}, t)
@@ -373,7 +373,7 @@ func (f *fctx) genConstInit1(k *Const) {
 		f.emit("rbStderrIO().Write(String(%q))", msg)
 	}
 	if sub.buf.Len() == 0 {
-		f.emit("%s = %s", name, code)
+		f.assignTo(name, goIdentOr(code))
 	} else {
 		f.emit("%s = rbBeginV(func() %s {", name, f.c.goType(typ))
 		f.buf.add(sub.buf)
@@ -381,7 +381,7 @@ func (f *fctx) genConstInit1(k *Const) {
 		f.emit("})")
 	}
 	if t := cmp.Or(k.first, k); t.guarded {
-		f.emit("%s = true", constSet(t))
+		f.assignTo(constSet(t), leaf("true"))
 	}
 }
 

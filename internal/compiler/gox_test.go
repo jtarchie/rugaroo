@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"go/ast"
+	"go/token"
 	"testing"
 )
 
@@ -36,5 +37,22 @@ func TestGox(t *testing.T) {
 	}
 	if withNode(leaf("a.b(c)"), nil).node() != nil || !endsCall(withNode(leaf("a.b(c)"), nil)) {
 		t.Fatal("a leaf root answers from its text")
+	}
+}
+
+func TestGoRenderStmt(t *testing.T) {
+	x := goCall("f", "", leaf("a"))
+	for want, s := range map[string]ast.Stmt{
+		"v := f(a)":        &ast.AssignStmt{Lhs: []ast.Expr{goIdentOr("v")}, Tok: token.DEFINE, Rhs: []ast.Expr{x}},
+		"_ = f(a)":         &ast.AssignStmt{Lhs: []ast.Expr{goIdentOr("_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{x}},
+		"return f(a)":      &ast.ReturnStmt{Results: []ast.Expr{x}},
+		"return":           &ast.ReturnStmt{},
+		"f(a)":             &ast.ExprStmt{X: x},
+		"var v Int":        &ast.DeclStmt{Decl: &ast.GenDecl{Tok: token.VAR, Specs: []ast.Spec{&ast.ValueSpec{Names: []*ast.Ident{{Name: "v"}}, Type: leaf("Int")}}}},
+		"var v Int = f(a)": &ast.DeclStmt{Decl: &ast.GenDecl{Tok: token.VAR, Specs: []ast.Spec{&ast.ValueSpec{Names: []*ast.Ident{{Name: "v"}}, Type: leaf("Int"), Values: []ast.Expr{x}}}}},
+	} {
+		if got := goRenderStmt(s); got != want {
+			t.Errorf("goRenderStmt = %q, want %q", got, want)
+		}
 	}
 }

@@ -125,13 +125,13 @@ func (f *fctx) callSugar(n *parser.CallNode, expected Type) (expr, bool) {
 			ke := f.genExpr(key, nil)
 			if pinnable(ke.code) && !ke.lit && !isVoid(ke.typ) {
 				t := f.newTmp()
-				f.emit("%s := %s", t, ke.code)
+				f.define(t, nodeOf(ke))
 				ke.code, ke.view = t, ""
 			}
 			de := f.genExpr(def, expected)
 			if !de.lit && !isVoid(de.typ) && de.code != "" && de.code != "nil" {
 				t := f.newTmp()
-				f.emit("%s := %s", t, de.code)
+				f.define(t, nodeOf(de))
 				de.code, de.view = t, ""
 			}
 			key, def = &exprNode{Node: key, e: ke}, &exprNode{Node: def, e: de}
@@ -281,9 +281,9 @@ func (f *fctx) genIndexSplat(n *parser.CallNode) (expr, bool) {
 	pin := func(e expr) *exprNode {
 		tmp := f.newTmp()
 		if goBareLit(e.code) { // `"I".downcase(*o)`: an untyped Go constant would stay a Go string
-			f.emit("var %s %s = %s", tmp, f.c.goType(e.typ), e.code)
+			f.varDecl(tmp, f.c.goType(e.typ), nodeOf(e))
 		} else {
-			f.emit("%s := %s", tmp, e.code)
+			f.define(tmp, nodeOf(e))
 		}
 		return &exprNode{Node: n, e: expr{code: tmp, typ: e.typ}}
 	}
@@ -319,12 +319,12 @@ func (f *fctx) genIndexSplat(n *parser.CallNode) (expr, bool) {
 		}
 	}
 	out := f.newTmp()
-	f.emit("var %s %s", out, f.c.goType(t))
+	f.varDecl(out, f.c.goType(t), nil)
 	f.emit("switch len(%s.s) {", xn.e.code)
 	for _, k := range arities {
 		f.emit("case %d:", k)
 		f.indent++
-		f.emit("%s = %s", out, f.coerce(n, f.genExpr(arm(k), nil), t))
+		f.assignTo(out, f.coerceX(n, f.genExpr(arm(k), nil), t))
 		f.indent--
 	}
 	f.emit("default:")
@@ -651,7 +651,7 @@ func (f *fctx) fetchOtherDefault(n *parser.CallNode, expected Type) (expr, bool)
 		e := f.genExpr(node, nil)
 		if pinnable(e.code) && !e.lit && !isVoid(e.typ) {
 			t := f.newTmp()
-			f.emit("%s := %s", t, e.code)
+			f.define(t, nodeOf(e))
 			e.code, e.view = t, ""
 		}
 		return &exprNode{Node: node, e: e}

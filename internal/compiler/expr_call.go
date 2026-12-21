@@ -278,11 +278,11 @@ func (f *fctx) genSafeNav(n *parser.CallNode) expr {
 	}
 	resT := optOf(probe.e.typ)
 	tmp := f.newTmp()
-	f.emit("var %s %s", tmp, f.c.goType(resT))
+	f.varDecl(tmp, f.c.goType(resT), nil)
 	f.emit("if %s := %s; %s {", rt, headInit(recv.code), optNotNil(rt, recv.typ))
 	f.indent++
 	e := f.operandAgain(probe, once, call)
-	f.emit("%s = %s", tmp, f.coerce(n, e, resT))
+	f.assignTo(tmp, f.coerceX(n, e, resT))
 	f.indent--
 	f.emit("}")
 	return expr{code: tmp, typ: resT}
@@ -410,8 +410,8 @@ func (f *fctx) gemCallValue(n parser.Node, recv expr, name string, args []parser
 	if name == "<=>" && len(args) == 1 && block == nil && f.lenient() && isAny(recv.typ) {
 		// an untyped receiver that is an Array when it runs: the same nil (decision 444)
 		r, a := f.newTmp(), f.newTmp()
-		f.emit("%s := %s", r, recv.code)
-		f.emit("%s := %s", a, f.coerce(args[0], f.genExpr(args[0], nil), TAny{}))
+		f.define(r, nodeOf(recv))
+		f.define(a, f.coerceX(args[0], f.genExpr(args[0], nil), TAny{}))
 		rest := f.genMethodCall1(n, expr{code: r, typ: TAny{}}, name, []parser.Node{&exprNode{Node: args[0], e: expr{code: a, typ: TAny{}}}}, nil)
 		code := fmt.Sprintf("func() any { if x, ok := rbUnbox(%s).(Array_Any); ok { return rbArrayCmpTryAny(x._ToAny(), %s) }; return %s }()", r, a, f.coerce(n, rest, TAny{}))
 		return expr{code: code, typ: TAny{}}, true
@@ -719,7 +719,7 @@ func (f *fctx) dispatch(n parser.Node, recv expr, name string, args []parser.Nod
 // voidAsNil runs a void call as a statement and stands nil in for its value (decision 119).
 func (f *fctx) voidAsNil(recv expr) expr {
 	if recv.code != "" && !recv.done {
-		f.emit("%s", recv.code)
+		f.exprStmt(nodeOf(recv))
 	}
 	return expr{code: "nil", typ: TNil{}}
 }
@@ -947,7 +947,7 @@ func (f *fctx) genAssignedArg(n *assignedArg, expected Type) expr {
 	e := f.genExpr(n.Node, expected)
 	if !e.lit && !isVoid(e.typ) && !isSimpleGo(e.code) {
 		tmp := f.newTmp()
-		f.emit("%s := %s", tmp, e.code)
+		f.define(tmp, nodeOf(e))
 		e.code = tmp
 	}
 	*n.out = e
@@ -1078,7 +1078,7 @@ func endsInEach(m *Method) bool {
 // nil when the block broke out, through genBrokenIterLoop; recv is already evaluated, so the loop reuses it.
 func (f *fctx) brokenIterValue(n *parser.CallNode, recv expr) expr {
 	tmp := f.newTmp()
-	f.emit("var %s any", tmp)
+	f.varDecl(tmp, "any", nil)
 	call := *n
 	call.Receiver = &exprNode{Node: n.Receiver, e: recv}
 	f.iterBreakValue = true
@@ -1121,16 +1121,16 @@ func (f *fctx) plainObjectNew(n parser.Node, cls *Class, nargs int) expr {
 func (f *fctx) classObjCall(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) (expr, bool) {
 	if meta := f.metaOfType(recv.typ); name == "new" && meta != nil && meta.metaOf.universal && !meta.metaOf.IsModule && block == nil {
 		// singleton(Object|BasicObject) holds only that class (decision 144, #199)
-		f.emit("_ = %s", recv.code)
+		f.discardStmt(nodeOf(recv))
 		return f.plainObjectNew(n, meta.metaOf, len(args)), true
 	}
 	if meta := f.metaOfType(recv.typ); name == "new" && meta != nil && meta.metaOf.hashBase && len(meta.metaOf.Subclasses) == 0 && len(args) == 0 {
-		f.emit("_ = %s", recv.code)
+		f.discardStmt(nodeOf(recv))
 		return f.genNew(n, meta.metaOf, nil, nil, nil, block), true
 	}
 	if meta := f.metaOfType(recv.typ); name == "new" && meta != nil && !recv.classObj && selfClassRecv(n) && len(meta.metaOf.Subclasses) == 0 && meta.metaOf.Super == f.c.classes["String"] {
 		// `self.class.new(text)` in a leaf String subclass (rainbow's Presenter#wrap_with_sgr) is its own constructor, not String's (decision 444)
-		f.emit("_ = %s", recv.code)
+		f.discardStmt(nodeOf(recv))
 		return f.genNew(n, meta.metaOf, args, nil, nil, block), true
 	}
 	return f.genAllocate(n, recv, name, args, block)
@@ -1149,7 +1149,7 @@ func (f *fctx) genAllocate(n parser.Node, recv expr, name string, args []parser.
 			f.errorf(n, "%s.allocate: %s is %s, which would read as its zero value, not nil, before initialize", meta.metaOf.RubyName, iv.Name, iv.Type)
 		}
 	}
-	f.emit("_ = %s", recv.code)
+	f.discardStmt(nodeOf(recv))
 	return expr{code: "(&" + meta.metaOf.Name + "{})", typ: TClass{C: meta.metaOf}}, true
 }
 

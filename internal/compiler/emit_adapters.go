@@ -592,9 +592,9 @@ func (c *Compiler) adapterBody(cls *Class, e entry, s slot) string {
 		ret := subst(s.e.M.Ret, env)
 		switch {
 		case !isVoid(ret):
-			f.emit("return %s", f.coerce(&parser.NilNode{}, res, ret))
+			f.returnStmt(f.coerceX(&parser.NilNode{}, res, ret))
 		case res.code != "":
-			f.emit("%s", res.code)
+			f.exprStmt(nodeOf(res))
 		}
 		return f.buf.String()
 	}
@@ -631,9 +631,9 @@ func (c *Compiler) adapterBody(cls *Class, e entry, s slot) string {
 		// where Parser's answers the location); a typed mismatch is checkAdaptable's error instead
 		f.emit("return rbAsOrZero[%s](%s)", c.goType(ret), res.code)
 	case !isVoid(ret):
-		f.emit("return %s", f.coerce(&parser.NilNode{}, res, ret))
+		f.returnStmt(f.coerceX(&parser.NilNode{}, res, ret))
 	case res.code != "":
-		f.emit("%s", res.code)
+		f.exprStmt(nodeOf(res))
 	}
 	return f.buf.String()
 }
@@ -663,12 +663,12 @@ func (c *Compiler) restAdapterBody(f *fctx, cls *Class, e entry, s slot) string 
 		res := f.callEntry(&parser.NilNode{}, &e, recv, args, nil)
 		switch {
 		case !isVoid(ret):
-			f.emit("return %s", f.coerce(&parser.NilNode{}, res, ret))
+			f.returnStmt(f.coerceX(&parser.NilNode{}, res, ret))
 		case res.code != "":
-			f.emit("%s", res.code)
-			f.emit("return")
+			f.exprStmt(nodeOf(res))
+			f.bareReturn()
 		default:
-			f.emit("return")
+			f.bareReturn()
 		}
 		f.indent--
 		f.emit("}")
@@ -876,7 +876,7 @@ func (c *Compiler) dynAdapterBody(cls *Class, e entry, s slot) string {
 	if isVoid(ret) {
 		f.emit("%s", call)
 	} else {
-		f.emit("return %s", f.coerce(nil, expr{code: call, typ: TAny{}}, ret))
+		f.returnStmt(f.coerceX(nil, expr{code: call, typ: TAny{}}, ret))
 	}
 	return f.buf.String()
 }

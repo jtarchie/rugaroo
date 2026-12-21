@@ -61,7 +61,7 @@ func isSimpleGo(code string) bool { return simpleGo.MatchString(code) }
 func (f *fctx) pinSimple(code string) string {
 	if !isSimpleGo(code) {
 		tmp := f.newTmp()
-		f.emit("%s := %s", tmp, code)
+		f.define(tmp, goIdentOr(code))
 		code = tmp
 	}
 	return code
@@ -72,6 +72,6 @@ func (f *fctx) pinSimple(code string) string {
 // noteUnused will not, and Go rejects the unused variable.
 func (f *fctx) discard(e expr) {
 	if e.code != "" && e.code != "nil" && !e.lit {
-		f.emit("_ = %s", e.code)
+		f.discardStmt(nodeOf(e))
 	}
 }

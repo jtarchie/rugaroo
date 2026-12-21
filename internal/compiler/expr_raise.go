@@ -60,7 +60,7 @@ func (f *fctx) genRaise(n *parser.CallNode) expr {
 		}
 		if len(args) == 3 { // `raise C, msg, backtrace`
 			tmp := f.newTmp()
-			f.emit("%s := %s", tmp, val.code)
+			f.define(tmp, nodeOf(val))
 			val.code = tmp
 			f.emitExprStmt(n, f.genMethodCall(n, val, "set_backtrace", args[2:], nil))
 		}

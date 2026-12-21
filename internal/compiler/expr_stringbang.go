@@ -178,7 +178,7 @@ func (f *fctx) safeStringBang(n *parser.CallNode, lv parser.Node, write func(exp
 	plain := &parser.CallNode{Location: n.Location, Receiver: n.Receiver, Name: n.Name, MessageLoc: n.MessageLoc, Arguments: n.Arguments, Block: n.Block}
 	x := f.genExpr(lv, nil)
 	res := f.newTmp()
-	f.emit("var %s any", res)
+	f.varDecl(res, "any", nil)
 	f.emit("if rbUnbox(any(%s)) != nil {", x.code)
 	f.indent++
 	saved := f.enterBlock()
@@ -192,14 +192,14 @@ func (f *fctx) safeStringBang(n *parser.CallNode, lv parser.Node, write func(exp
 		e = f.genExpr(plain, nil)
 	}
 	if e.stmt && !e.done || isVoid(e.typ) {
-		f.emit("%s", e.code)
+		f.exprStmt(nodeOf(e))
 	} else { // a done edit's code is the String it left (net-ftp's `result&.concat(data)`, decision 416)
-		f.emit("%s = %s", res, f.coerce(n, e, TAny{}))
+		f.assignTo(res, f.coerceX(n, e, TAny{}))
 	}
 	f.leaveBlock(saved)
 	f.indent--
 	f.emit("}")
-	f.emit("_ = %s", res)
+	f.discardStmt(goIdentOr(res))
 	return expr{code: res, typ: TAny{}}, true
 }
 
@@ -255,10 +255,10 @@ func (f *fctx) stringBangOn(n *parser.CallNode, lv parser.Node, write func(expr)
 		return expr{}, false
 	}
 	before, after := f.newTmp(), f.newTmp()
-	f.emit("%s := %s", before, cur())
+	f.define(before, goIdentOr(cur()))
 	next := f.genExpr(&parser.CallNode{Location: n.Location, Receiver: &exprNode{Node: lv, e: expr{code: before, typ: str}},
 		Name: plain, MessageLoc: n.MessageLoc, Arguments: n.Arguments, Block: n.Block}, str) // `gsub!(re) { }` keeps its block
-	f.emit("%s := %s", after, f.coerce(n, next, str))
+	f.define(after, f.coerceX(n, next, str))
 	write(expr{code: after, typ: str})
 	return expr{code: fmt.Sprintf("rbStrChanged(%s, %s)", before, after), typ: TOpt{Elem: str}}, true
 }
@@ -290,7 +290,7 @@ func (f *fctx) untypedIndexSet(n *parser.CallNode, lv parser.Node, write func(ex
 func (f *fctx) untypedStringEdit(n *parser.CallNode, lv parser.Node, onString func(sv string) (expr, bool)) expr {
 	x := f.genExpr(lv, nil)
 	res, sv := f.newTmp(), f.newTmp()
-	f.emit("var %s any", res)
+	f.varDecl(res, "any", nil)
 	f.emit("if %s, ok := %s.(String); ok {", sv, x.code)
 	f.indent++
 	f.emit("_ = %s // an append chain's edit may read the local again instead", sv)
@@ -303,9 +303,9 @@ func (f *fctx) untypedStringEdit(n *parser.CallNode, lv parser.Node, onString fu
 	}
 	switch {
 	case ok && r.noreturn:
-		f.emit("%s", r.code)
+		f.exprStmt(nodeOf(r))
 	case ok:
-		f.emit("%s = %s", res, f.coerce(n, r, TAny{}))
+		f.assignTo(res, f.coerceX(n, r, TAny{}))
 	default:
 		f.emit("panic(rbNoMethod(%q, %s, false))", n.Name, sv)
 	}
@@ -318,9 +318,9 @@ func (f *fctx) untypedStringEdit(n *parser.CallNode, lv parser.Node, onString fu
 	e := f.genExpr(n, nil)
 	f.noStrIndexSet = false
 	if e.stmt || isVoid(e.typ) {
-		f.emit("%s", e.code)
+		f.exprStmt(nodeOf(e))
 	} else {
-		f.emit("%s = %s", res, f.coerce(n, e, TAny{}))
+		f.assignTo(res, f.coerceX(n, e, TAny{}))
 	}
 	f.leaveBlock(saved)
 	f.indent--
@@ -416,9 +416,9 @@ func (f *fctx) stringSliceBang(n *parser.CallNode, args []parser.Node, cur func(
 			return expr{}, false
 		}
 		s0, got := f.newTmp(), f.newTmp()
-		f.emit("%s := %s", s0, cur())
+		f.define(s0, goIdentOr(cur()))
 		g := f.genMethodCall(n, expr{code: s0, typ: str}, "[]", args, nil)
-		f.emit("%s := %s", got, g.code)
+		f.define(got, nodeOf(g))
 		rest := f.genMethodCall(n, expr{code: s0, typ: str}, helper[tc.C.RubyName], args, nil)
 		write(rest)
 		return expr{code: got, typ: g.typ}, true
@@ -451,16 +451,16 @@ func (f *fctx) genOutBuffer(n *parser.CallNode) (expr, bool) {
 		return expr{}, false
 	}
 	if _, local := buf.(*parser.LocalVariableReadNode); local { // a parameter rebound before any read (staticcheck SA4009)
-		f.emit("_ = %s", f.genExpr(buf, nil).code)
+		f.discardStmt(goIdentOr(f.genExpr(buf, nil).code))
 	}
 	call := *n
 	call.Arguments = &parser.ArgumentsNode{Location: n.Arguments.Location, Arguments: args[:1]}
 	got := f.genExpr(&call, nil)
 	tmp := f.newTmp()
-	f.emit("%s := %s", tmp, got.code)
+	f.define(tmp, nodeOf(got))
 	write(expr{code: tmp, typ: got.typ})
 	if _, local := buf.(*parser.LocalVariableReadNode); local { // read after, so the rebinding counts as used (SA4006)
-		f.emit("_ = %s", f.genExpr(buf, nil).code)
+		f.discardStmt(goIdentOr(f.genExpr(buf, nil).code))
 	}
 	return expr{code: tmp, typ: got.typ}, true
 }
@@ -474,7 +474,7 @@ func (f *fctx) stringBangTarget(n parser.Node, recv parser.Node) (parser.Node, f
 			f.assignLocal(n, t.Name, e, nil)
 			f.narrowString(t.Name)
 			if v := f.visibleLocal(t.Name); v != nil && f.lenient() { // `value.gsub!(re, ' ')` as a block's last use: MRI's edit is in place, ours a dead store
-				f.emit("_ = %s", v.goName)
+				f.discardStmt(goIdentOr(v.goName))
 				if src := f.aliasSrc[f.localKey(t.Name)]; src != nil { // liquid's `previous_token = @nodelist.last; previous_token.rstrip!`
 					if at, ok := f.elementTarget(src); ok {
 						set := &parser.CallNode{Location: src.Location, Receiver: src.Receiver, Name: "[]=", Arguments: &parser.ArgumentsNode{
@@ -491,7 +491,7 @@ func (f *fctx) stringBangTarget(n parser.Node, recv parser.Node) (parser.Node, f
 				typ = TAny{}
 			}
 			iv := f.ivar(t, t.Name, typ)
-			f.emit("%s = %s", f.ivarCode(iv), f.coerceSite("ivar "+iv.Name, n, e, iv.Type))
+			f.assignTo(f.ivarCode(iv), goIdentOr(f.coerceSite("ivar "+iv.Name, n, e, iv.Type)))
 			f.markIvar(iv)
 		}, true
 	case *parser.CallNode:

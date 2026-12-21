@@ -54,8 +54,8 @@ func (f *fctx) genBody(body parser.Node, params []*local, t tail, prologue func(
 			if w := f.paramWiden[p.name]; w != nil { // its widened copy, which the body reads and writes (decision 241)
 				v := f.scope.vars[p.name]
 				goName := p.goName + "W_"
-				f.emit("var %s %s = %s", goName, f.c.goType(w), f.coerce(body, expr{code: p.goName, typ: p.typ}, w))
-				f.emit("_ = %s", goName)
+				f.varDecl(goName, f.c.goType(w), f.coerceX(body, expr{code: p.goName, typ: p.typ}, w))
+				f.discardStmt(goIdentOr(goName))
 				v.goName, v.typ = goName, w
 				if v.info != nil {
 					v.info.typ = w
@@ -71,8 +71,8 @@ func (f *fctx) genBody(body parser.Node, params []*local, t tail, prologue func(
 		f.hoistLocals(methodScope)
 		if f.owner != nil && f.m != nil && f.m.Node != nil && body == f.m.Node.Body {
 			for _, name := range slices.Sorted(maps.Keys(f.owner.scratchIvars)) {
-				f.emit("var %s any", scratchIvar(name))
-				f.emit("_ = %s", scratchIvar(name))
+				f.varDecl(scratchIvar(name), "any", nil)
+				f.discardStmt(goIdentOr(scratchIvar(name)))
 			}
 		}
 		f.bodyStmts = body
@@ -414,7 +414,7 @@ func (c *Compiler) emitBody(m *Method, namedRet bool) {
 		for i, p := range m.Params {
 			if p.Rest && p.Name != "_" && !repeatedParam(m.Params, i) { // `*_` binds nothing
 				f.emit("%s := &Array[%s]{s: rest_}", goLocalName(p.Name), c.goType(p.Type))
-				f.emit("_ = %s", goLocalName(p.Name)) // `*_args` may go unused
+				f.discardStmt(goIdentOr(goLocalName(p.Name))) // `*_args` may go unused
 			}
 		}
 		kwBit := 0
@@ -430,12 +430,12 @@ func (c *Compiler) emitBody(m *Method, namedRet bool) {
 			}
 		}
 		if m.optionalBlockLocal() != "" {
-			f.emit("var %s %s", optBlockGo, c.goType(optBlockType(m)))
+			f.varDecl(optBlockGo, c.goType(optBlockType(m)), nil)
 			f.emit("if blk != nil {")
 			f.emit("\tp := &blk")
 			f.emit("\t%s = &p", optBlockGo)
 			f.emit("}")
-			f.emit("_ = %s", optBlockGo)
+			f.discardStmt(goIdentOr(optBlockGo))
 		}
 		if m.Iterator {
 			ps := make([]string, len(m.Block.Params))
@@ -486,7 +486,7 @@ func (f *fctx) fillDefault(missing string, p Param) {
 	} else if err != nil {
 		panic(*err)
 	}
-	f.emit("%s = %s", name, code)
+	f.assignTo(name, goIdentOr(code))
 	f.indent--
 	f.emit("}")
 }
