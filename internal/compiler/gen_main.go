@@ -3,6 +3,7 @@ package compiler
 import (
 	"cmp"
 	"fmt"
+	"go/ast"
 	"slices"
 	"strings"
 
@@ -377,7 +378,7 @@ func (f *fctx) genConstInit1(k *Const) {
 	} else {
 		f.emit("%s = rbBeginV(func() %s {", name, f.c.goType(typ))
 		f.buf.add(sub.buf)
-		f.emit("\treturn %s", code)
+		f.emitStmtIn("\t", &ast.ReturnStmt{Results: []ast.Expr{goExpr(code)}})
 		f.emit("})")
 	}
 	if t := cmp.Or(k.first, k); t.guarded {

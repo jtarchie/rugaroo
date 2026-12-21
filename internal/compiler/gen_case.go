@@ -2,6 +2,8 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
+	"go/token"
 	"math"
 	"slices"
 	"strconv"
@@ -122,7 +124,7 @@ func (f *fctx) genIntCase(n *parser.CaseNode, t tail, subj expr) bool {
 		key = f.newTmp()
 		f.define(key, leaf(fmt.Sprintf("Integer(%d)", spare)))
 		f.openIf(nil, leaf(subj.src()+".ok"))
-		f.emit("\t%s = %s.v", key, subj.src())
+		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(key)}, Tok: token.ASSIGN, Rhs: []ast.Expr{selX(xOf(subj), "v")}})
 		f.emit("}")
 	}
 	f.openSwitch(nil, goIdentOr(key))

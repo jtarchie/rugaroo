@@ -2,6 +2,8 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
+	"go/token"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
 )
@@ -32,7 +34,7 @@ func (f *fctx) countedLoopHead(n *parser.CallNode, e *entry, recv expr, codes []
 			return ""
 		}
 		from, to := f.newTmp(), f.newTmp()
-		f.emit("var %s, %s Integer = %s, %s", from, to, recv.src(), codes[0])
+		f.emitStmt(&ast.DeclStmt{Decl: &ast.GenDecl{Tok: token.VAR, Specs: []ast.Spec{&ast.ValueSpec{Names: []*ast.Ident{ast.NewIdent(from), ast.NewIdent(to)}, Type: ast.NewIdent("Integer"), Values: []ast.Expr{xOf(recv), goExpr(codes[0])}}}}})
 		if m.Name == "upto" { // gp >= from: past MaxInt gp++ wraps below it
 			return fmt.Sprintf("for %s := %s; %s <= %s && %s >= %s; %s++ {", gp, from, gp, to, gp, from, gp)
 		}
@@ -47,7 +49,7 @@ func (f *fctx) countedLoopHead(n *parser.CallNode, e *entry, recv expr, codes []
 		}
 		r, from, to := f.newTmp(), f.newTmp(), f.newTmp()
 		f.define(r, nodeOf(recv))
-		f.emit("%s, %s := %s.b, %s.e", from, to, r, r) // locals, not the struct's fields: Go reloaded them every iteration
+		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(from), goExpr(to)}, Tok: token.DEFINE, Rhs: []ast.Expr{selX(goExpr(r), "b"), selX(goExpr(r), "e")}}) // locals, not the struct's fields: Go reloaded them every iteration
 		if rn.IsEXCLUDE_END() {
 			return fmt.Sprintf("for %s := %s; %s < %s; %s++ {", gp, from, gp, to, gp)
 		}

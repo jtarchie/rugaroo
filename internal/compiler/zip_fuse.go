@@ -2,6 +2,8 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
+	"go/token"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
 )
@@ -111,8 +113,8 @@ func (f *fctx) zipLoopHead(m *Method, recv expr, codes []string, gp string) stri
 	}
 	each := m.Name == "__zip_each"
 	xa, ya, ys, i := f.newTmp(), f.newTmp(), f.newTmp(), f.newTmp()
-	f.emit("%s, %s := %s, %s", xa, ya, recv.src(), codes[0]) // both evaluated before zip reads either, as in MRI
-	cur := xa + ".s"                                         // the Array's own: MRI reads self at each step
+	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(xa), goExpr(ya)}, Tok: token.DEFINE, Rhs: []ast.Expr{xOf(recv), goExpr(codes[0])}}) // both evaluated before zip reads either, as in MRI
+	cur := xa + ".s"                                                                                                                      // the Array's own: MRI reads self at each step
 	if each {
 		cur = f.newTmp()
 		f.define(cur, leaf("slices.Clone("+xa+".s)"))

@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
 	"regexp"
 	"slices"
 	"strconv"
@@ -848,8 +849,8 @@ func (c *Compiler) dynAdapterBody(cls *Class, e entry, s slot) string {
 	}
 	for _, p := range sm.Params {
 		if p.Rest {
-			f.emit("for _, x := range rest_ {")
-			f.emit("\targs_ = append(args_, %s)", f.coerce(nil, expr{x: ast.NewIdent("x"), typ: subst(p.Type, env)}, TAny{}))
+			f.emitStmt(&ast.RangeStmt{Key: ast.NewIdent("_"), Value: ast.NewIdent("x"), Tok: token.DEFINE, X: ast.NewIdent("rest_"), Body: &ast.BlockStmt{}})
+			f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("args_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("append", "", ast.NewIdent("args_"), f.coerceX(nil, expr{x: ast.NewIdent("x"), typ: subst(p.Type, env)}, TAny{}))}})
 			f.emit("}")
 		}
 	}
@@ -868,7 +869,7 @@ func (c *Compiler) dynAdapterBody(cls *Class, e entry, s slot) string {
 			}
 		}
 		f.openIf(nil, leaf("blk != nil"))
-		f.emit("\targs_ = append(args_, rbBlockArg{fn: %s})", fn)
+		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("args_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("append", "", ast.NewIdent("args_"), &ast.CompositeLit{Type: ast.NewIdent("rbBlockArg"), Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("fn"), Value: goExpr(fn)}}})}})
 		f.emit("}")
 	}
 	c.noteDyn(e.M.Name)

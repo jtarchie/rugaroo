@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"go/ast"
+	"strconv"
 	"strings"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
@@ -69,7 +70,7 @@ func (f *fctx) tupleArray(n parser.Node, recv expr, tt TTuple) expr {
 	et := joinOrAny(tt.Elems)
 	parts := make([]string, len(tt.Elems))
 	for i, t := range tt.Elems {
-		parts[i] = f.coerce(n, expr{x: goExpr(fmt.Sprintf("%s.F%d", code, i)), typ: t}, et)
+		parts[i] = f.coerce(n, expr{x: selX(goExpr(code), "F"+strconv.Itoa(i)), typ: t}, et)
 	}
 	return expr{x: goExpr(arrayLit(f.c.goType(et), parts)), typ: TClass{C: f.c.classes["Array"], Args: []Type{et}}}
 }
@@ -106,13 +107,13 @@ func (f *fctx) tupleCall(n parser.Node, recv expr, name string, args []parser.No
 	tt := recv.typ.(TTuple)
 	noArgs, oneArg := len(args) == 0 && block == nil, len(args) == 1 && block == nil
 	if i, ok := tupleField(tt, name, args, block != nil); ok {
-		return expr{x: goExpr(fmt.Sprintf("%s.F%d", recv.src(), i)), typ: tt.Elems[i]}
+		return expr{x: selX(xOf(recv), "F"+strconv.Itoa(i)), typ: tt.Elems[i]}
 	}
 	switch name {
 	case "[]":
 		f.errorf(n, "tuple index must be a literal in range")
 	case "to_s", "inspect":
-		return expr{x: goExpr(recv.src() + "." + goMethodName(name) + "()"), typ: f.cls("String")}
+		return expr{x: methodCall(xOf(recv), goMethodName(name)), typ: f.cls("String")}
 	case "to_a": // the fields as an Array, joined (decision 241)
 		if noArgs {
 			return f.tupleArray(n, recv, tt)

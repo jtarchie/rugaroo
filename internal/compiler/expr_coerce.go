@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/ast"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
@@ -157,7 +158,7 @@ func (f *fctx) coerceToTupleX(n parser.Node, e expr, to TTuple) ast.Expr {
 		f.define(t, nodeOf(e))
 		codes := make([]string, len(to.Elems))
 		for i := range to.Elems {
-			el := expr{x: goExpr(fmt.Sprintf("%s.F%d", t, i)), typ: from.Elems[i]}
+			el := expr{x: selX(goExpr(t), "F"+strconv.Itoa(i)), typ: from.Elems[i]}
 			if f.c.goType(from.Elems[i]) != f.c.goType(to.Elems[i]) { // a cast may narrow: checked at run time, as from untyped
 				el = expr{x: f.coerceToAnyX(el), typ: TAny{}}
 			}
@@ -467,7 +468,7 @@ func (f *fctx) tupleIntoArrayX(n parser.Node, e expr, tt TTuple, to TClass) ast.
 		if !isAny(et) && !fitsValue(expr{typ: el}, et) {
 			f.errorf(n, "%s where %s is expected", e.typ, to)
 		}
-		parts[i] = f.coerce(n, expr{x: goExpr(fmt.Sprintf("%s.F%d", tmp, i)), typ: el}, et)
+		parts[i] = f.coerce(n, expr{x: selX(goExpr(tmp), "F"+strconv.Itoa(i)), typ: el}, et)
 	}
 	return leaf(arrayLit(f.c.goType(et), parts))
 }

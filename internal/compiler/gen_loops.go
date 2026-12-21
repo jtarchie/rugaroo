@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
 	"maps"
 	"slices"
 	"strings"
@@ -125,8 +126,8 @@ func (f *fctx) genWhileLoop(pred parser.Node, body *parser.StatementsNode, negat
 	} else {
 		f.openFor(nil)
 		f.buf.add(stmts)
-		f.emit("\tif %s {", brk)
-		f.emit("\t\tbreak")
+		f.emitStmtIn("\t", &ast.IfStmt{Init: nil, Cond: goExpr(brk), Body: &ast.BlockStmt{}})
+		f.emitStmtIn("\t\t", &ast.BranchStmt{Tok: token.BREAK})
 		f.emit("\t}")
 	}
 	f.indent++
@@ -321,7 +322,7 @@ func (f *fctx) genDoWhile(pred parser.Node, body *parser.StatementsNode, negate 
 	} else {
 		f.openIf(nil, goIdentOr(notCode(cond)))
 	}
-	f.emit("\tbreak")
+	f.emitStmtIn("\t", &ast.BranchStmt{Tok: token.BREAK})
 	f.emit("}")
 	f.indent--
 	f.leaveBlock(saved)
@@ -378,7 +379,7 @@ func (f *fctx) genBreak(n *parser.BreakNode) {
 	if l.kind == loopClosure {
 		if bc := f.breakCatch; bc != nil && len(f.rbFrames) > 0 && f.rbFrames[len(f.rbFrames)-1].key == bc.block.Location.StartOffset {
 			bc.used = true
-			f.emit("panic(rbBreak{id: %q})", bc.id)
+			f.emitStmt(&ast.ExprStmt{X: goCall("panic", "", &ast.CompositeLit{Type: ast.NewIdent("rbBreak"), Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("id"), Value: strLit(bc.id)}}})})
 			return
 		}
 		f.errorf(n, "break inside a non-iterator block is not supported (only one whose call is a statement, decision 241)")
@@ -474,7 +475,7 @@ func (f *fctx) gemBreakValue(n *parser.BreakNode) bool {
 				v = f.genExpr(&parser.ArrayNode{Location: n.Location, Elements: args}, nil)
 			}
 			bc.used = true
-			f.emit("panic(rbBreak{id: %q, val: %s})", bc.id, f.coerce(n, v, TAny{}))
+			f.emitStmt(&ast.ExprStmt{X: goCall("panic", "", &ast.CompositeLit{Type: ast.NewIdent("rbBreak"), Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("id"), Value: strLit(bc.id)}, &ast.KeyValueExpr{Key: ast.NewIdent("val"), Value: f.coerceX(n, v, TAny{})}}})})
 			return true
 		}
 	}
@@ -507,7 +508,7 @@ func (f *fctx) genBreakCatchValue(c *parser.CallNode, b *parser.BlockNode, t tai
 	f.breakCatch, f.buf, restored = saved, out, true
 	f.varDecl(tmp, "any", nil)
 	f.emit("func() {")
-	f.emit("\tdefer rbBreakRecoverTo(%q, &%s)", bc.id, tmp)
+	f.emitStmtIn("\t", &ast.DeferStmt{Call: goCall("rbBreakRecoverTo", "", strLit(bc.id), &ast.UnaryExpr{Op: token.AND, X: goExpr(tmp)})})
 	out.WriteString(body)
 	f.emit("}()")
 	f.applyTail(c, expr{x: goExpr(tmp), typ: TAny{}}, t)
@@ -533,7 +534,7 @@ func (f *fctx) genBreakCatch(c *parser.CallNode, b *parser.BlockNode, t tail) {
 		return
 	}
 	f.emit("func() {")
-	f.emit("\tdefer rbBreakRecover(%q)", bc.id)
+	f.emitStmtIn("\t", &ast.DeferStmt{Call: goCall("rbBreakRecover", "", strLit(bc.id))})
 	out.WriteString(body)
 	f.emit("}()")
 }
@@ -580,7 +581,7 @@ func (f *fctx) emitBreak(l *loopFrame) {
 	}
 	if l.broke != nil { // Go has no for-else: the jump skips the value a loop that ran to its end has
 		l.broke.used = true
-		f.emit("goto %s", l.broke.label)
+		f.emitStmt(&ast.BranchStmt{Tok: token.GOTO, Label: ast.NewIdent(l.broke.label)})
 		return
 	}
 	if f.switches > l.switches {
@@ -588,10 +589,10 @@ func (f *fctx) emitBreak(l *loopFrame) {
 			f.labels++
 			l.label = fmt.Sprintf("loop%d", f.labels)
 		}
-		f.emit("break %s", l.label)
+		f.emitStmt(&ast.BranchStmt{Tok: token.BREAK, Label: ast.NewIdent(l.label)})
 		return
 	}
-	f.emit("break")
+	f.emitStmt(&ast.BranchStmt{Tok: token.BREAK})
 }
 
 func (f *fctx) genNext(n *parser.NextNode) {
@@ -644,8 +645,8 @@ func (f *fctx) emitNext(n parser.Node, l *loopFrame) {
 			f.returnStmt(f.coerceX(n, expr{x: ast.NewIdent("nil"), typ: TNil{}}, t.typ))
 		}
 	case l.next != "":
-		f.emit("goto %s", l.next)
+		f.emitStmt(&ast.BranchStmt{Tok: token.GOTO, Label: ast.NewIdent(l.next)})
 	default:
-		f.emit("continue")
+		f.emitStmt(&ast.BranchStmt{Tok: token.CONTINUE})
 	}
 }

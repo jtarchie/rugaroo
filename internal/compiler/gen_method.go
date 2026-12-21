@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
 	"maps"
 	"slices"
 	"strings"
@@ -414,7 +415,7 @@ func (c *Compiler) emitBody(m *Method, namedRet bool) {
 		}
 		for i, p := range m.Params {
 			if p.Rest && p.Name != "_" && !repeatedParam(m.Params, i) { // `*_` binds nothing
-				f.emit("%s := &Array[%s]{s: rest_}", goLocalName(p.Name), c.goType(p.Type))
+				f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(goLocalName(p.Name))}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: goExpr(c.goType(p.Type))}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: ast.NewIdent("rest_")}}}}}})
 				f.discardStmt(goIdentOr(goLocalName(p.Name))) // `*_args` may go unused
 			}
 		}
@@ -433,8 +434,8 @@ func (c *Compiler) emitBody(m *Method, namedRet bool) {
 		if m.optionalBlockLocal() != "" {
 			f.varDecl(optBlockGo, c.goType(optBlockType(m)), nil)
 			f.openIf(nil, leaf("blk != nil"))
-			f.emit("\tp := &blk")
-			f.emit("\t%s = &p", optBlockGo)
+			f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("p")}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.UnaryExpr{Op: token.AND, X: ast.NewIdent("blk")}}})
+			f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(optBlockGo)}, Tok: token.ASSIGN, Rhs: []ast.Expr{&ast.UnaryExpr{Op: token.AND, X: ast.NewIdent("p")}}})
 			f.emit("}")
 			f.discardStmt(goIdentOr(optBlockGo))
 		}

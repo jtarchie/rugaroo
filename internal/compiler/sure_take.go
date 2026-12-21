@@ -2,6 +2,8 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
+	"go/token"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
 )
@@ -109,7 +111,7 @@ func (f *fctx) sureTakeCall(n parser.Node, recv expr, name string, args []parser
 	f.exprStmt(leaf(a + ".rbCheckFrozen()"))
 	if name == "shift" {
 		f.define(tmp, leaf(a+".s[0]"))
-		f.emit("%s.s = %s.s[1:]", a, a)
+		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(a), "s")}, Tok: token.ASSIGN, Rhs: []ast.Expr{&ast.SliceExpr{X: selX(goExpr(a), "s"), Low: intLit("1")}}})
 	} else {
 		f.define(tmp, leaf(fmt.Sprintf("%s.s[len(%s.s)-1]", a, a)))
 		f.emit("%s.s = %s.s[:len(%s.s)-1]", a, a, a)

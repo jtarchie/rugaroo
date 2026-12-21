@@ -179,16 +179,16 @@ func (f *fctx) genRunEval(n *parser.CallNode, units []evalUnit) expr {
 	for i, u := range units {
 		f.caseClause(goIdentOr(strconv.Quote(u.src)))
 		if isVoid(types[i]) {
-			f.emit("	(%s)()", codes[i])
+			f.emitStmtIn("\t", &ast.ExprStmt{X: callOf(&ast.ParenExpr{X: goExpr(codes[i])})})
 			if !isVoid(t) {
-				f.emit("	%s = nil", res)
+				f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(res)}, Tok: token.ASSIGN, Rhs: []ast.Expr{ast.NewIdent("nil")}})
 			}
 		} else {
-			f.emit("	%s = %s", res, f.coerce(n, expr{x: callOf(&ast.ParenExpr{X: goExpr(codes[i])}), typ: types[i]}, t))
+			f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(res)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, expr{x: callOf(&ast.ParenExpr{X: goExpr(codes[i])}), typ: types[i]}, t)}})
 		}
 	}
 	f.caseClause(nil)
-	f.emit("	panic(NewNotImplementedError(Ref(String(%q + %s))))", "rugaroo: a string eval the trace did not run: ", tmp)
+	f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("NewNotImplementedError", "", goCall("Ref", "", goCall("String", "", &ast.BinaryExpr{X: strLit("rugaroo: a string eval the trace did not run: "), Op: token.ADD, Y: goExpr(tmp)}))))})
 	f.emit("}")
 	if isVoid(t) {
 		return expr{x: ast.NewIdent("nil"), typ: TNil{}, lit: true}
@@ -405,7 +405,7 @@ func (f *fctx) genEvalSwitch(n *parser.CallNode, units []evalUnit) expr {
 		f.indent--
 	}
 	f.caseClause(nil)
-	f.emit("\tpanic(NewNotImplementedError(Ref(String(%q + %s))))", "rugaroo: a string eval boot did not run: ", tmp)
+	f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("NewNotImplementedError", "", goCall("Ref", "", goCall("String", "", &ast.BinaryExpr{X: strLit("rugaroo: a string eval boot did not run: "), Op: token.ADD, Y: goExpr(tmp)}))))})
 	f.emit("}")
 	return expr{x: ast.NewIdent("nil"), typ: TNil{}, lit: true}
 }

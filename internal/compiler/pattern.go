@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"go/ast"
+	"go/token"
 	"slices"
 	"strconv"
 	"strings"
@@ -64,7 +65,7 @@ func (f *fctx) patWrap(pm *patMatch, subj expr, code *stmtList) {
 		f.varDecl(pm.err, "string", nil)
 		if pm.usesKey {
 			f.varDecl(pm.keyHit, "bool", nil)
-			f.emit("var %s, %s any", pm.key, pm.matchee)
+			f.emitStmt(&ast.DeclStmt{Decl: &ast.GenDecl{Tok: token.VAR, Specs: []ast.Spec{&ast.ValueSpec{Names: []*ast.Ident{ast.NewIdent(pm.key), ast.NewIdent(pm.matchee)}, Type: ast.NewIdent("any")}}}})
 		}
 	}
 	f.buf.add(code)
@@ -493,7 +494,7 @@ func (f *fctx) patNarrow(e expr, cls *Class) expr {
 		for range cls.TypeParams {
 			typ.Args = append(typ.Args, TAny{})
 		}
-		return expr{x: goExpr(code + ".(" + cls.Name + "_Any)._ToAny()"), typ: typ, view: code}
+		return expr{x: methodCall(&ast.TypeAssertExpr{X: goExpr(code), Type: ast.NewIdent(cls.Name + "_Any")}, "_ToAny"), typ: typ, view: code}
 	}
 	return expr{x: &ast.TypeAssertExpr{X: goExpr(code), Type: goExpr(f.c.goType(typ))}, typ: typ}
 }
@@ -609,10 +610,10 @@ func (f *fctx) patArray(pm *patMatch, p *parser.ArrayPatternNode, subj expr, the
 				cond = "len(" + d + ".s) >= " + strconv.Itoa(nreq+npost)
 			}
 			for i, r := range p.Requireds {
-				items = append(items, item{r, expr{x: &ast.IndexExpr{X: selX(goExpr(d), "s"), Index: goExpr(strconv.Itoa(i))}, typ: et}})
+				items = append(items, item{r, expr{x: &ast.IndexExpr{X: selX(goExpr(d), "s"), Index: intLit(strconv.Itoa(i))}, typ: et}})
 			}
 			if sp, ok := p.Rest.(*parser.SplatNode); ok && sp.Expression != nil {
-				items = append(items, item{sp.Expression, expr{x: goCall("rbMidSplat", "", goExpr(d), goExpr(strconv.Itoa(nreq)), goExpr(strconv.Itoa(npost))), typ: s.arr.typ}})
+				items = append(items, item{sp.Expression, expr{x: goCall("rbMidSplat", "", goExpr(d), intLit(strconv.Itoa(nreq)), intLit(strconv.Itoa(npost))), typ: s.arr.typ}})
 			}
 			for j, r := range p.Posts {
 				items = append(items, item{r, expr{x: goExpr(d + ".s[len(" + d + ".s)-" + strconv.Itoa(npost-j) + "]"), typ: et}})
@@ -668,7 +669,7 @@ func (f *fctx) patFind(pm *patMatch, p *parser.FindPatternNode, subj expr, then 
 						f.genPat(pm, sp.Expression, expr{x: goExpr("rbMidSplat(" + d + ", " + i + "+" + strconv.Itoa(n) + ", 0)"), typ: s.arr.typ}, func(expr) {})
 					}
 					f.assignTo(found, leaf("true"))
-					f.emit("break")
+					f.emitStmt(&ast.BranchStmt{Tok: token.BREAK})
 					return
 				}
 				f.genPat(pm, p.Requireds[k], expr{x: goExpr(d + ".s[" + i + "+" + strconv.Itoa(k) + "]"), typ: et}, func(expr) { steps(k + 1) })
@@ -702,7 +703,7 @@ func (f *fctx) patDeconstruct(pm *patMatch, p parser.Node, subj expr, needArray 
 			if !needArray {
 				elems := make([]expr, len(t.Elems))
 				for i, et := range t.Elems {
-					elems[i] = expr{x: goExpr(s.src() + ".F" + strconv.Itoa(i)), typ: et}
+					elems[i] = expr{x: selX(xOf(s), "F"+strconv.Itoa(i)), typ: et}
 				}
 				then(seq{elems: elems, insp: func() string { return f.patInspect(p, s) }})
 				return

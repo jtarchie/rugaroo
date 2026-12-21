@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
 	"slices"
 	"strconv"
 	"strings"
@@ -460,7 +461,7 @@ func (f *fctx) procCall(n parser.Node, recv expr, t TFunc, name string, args []p
 		if t.Rest {
 			arity = -arity // MRI: ->(a, *b) is -2
 		}
-		return expr{x: goExpr(strconv.Itoa(arity)), typ: f.cls("Integer"), lit: true}
+		return expr{x: intLit(strconv.Itoa(arity)), typ: f.cls("Integer"), lit: true}
 	case "lambda?":
 		f.discard(recv)
 		return expr{x: ast.NewIdent("true"), typ: f.cls("Boolean"), lit: true}
@@ -642,7 +643,7 @@ func (f *fctx) procInvokeLoose(recv expr, t TFunc, args []parser.Node) expr {
 		vals = append(vals, f.coerce(a, f.genExpr(a, nil), TAny{}))
 	}
 	all := f.newTmp()
-	f.emit("%s := []any{%s}", all, strings.Join(vals, ", "))
+	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(all)}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.CompositeLit{Type: &ast.ArrayType{Elt: ast.NewIdent("any")}, Elts: goExprs(vals)}}})
 	if spread != "" {
 		f.assignTo(all, leaf(fmt.Sprintf("append(%s, %s...)", all, spread)))
 	}

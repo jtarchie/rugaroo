@@ -1,6 +1,8 @@
 package compiler
 
 import (
+	"go/ast"
+	"go/token"
 	"strconv"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
@@ -125,7 +127,7 @@ func (f *fctx) genSplatSwitch(n *parser.CallNode) (expr, bool) {
 		f.indent--
 	}
 	f.caseClause(nil)
-	f.emit("\tpanic(NewArgumentError(Ref(String(fmt.Sprintf(\"wrong number of arguments (given %%d, expected %d..%d)\", len(%s.s))))))", arities[0], arities[len(arities)-1], xn.e.src())
+	f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("NewArgumentError", "", goCall("Ref", "", goCall("String", "", methodCall(ast.NewIdent("fmt"), "Sprintf", &ast.BasicLit{Kind: token.STRING, Value: "\"wrong number of arguments (given %d, expected " + strconv.Itoa(arities[0]) + ".." + strconv.Itoa(arities[len(arities)-1]) + ")\""}, goCall("len", "", selX(xOf(xn.e), "s")))))))})
 	f.emit("}")
 	return expr{x: goExpr(out), typ: t}, true
 }

@@ -324,8 +324,11 @@ func (f *fctx) warn(n parser.Node, format string, args ...any) {
 }
 
 // emitStmt writes s as its text, the item keeping s: a line that opens or closes a block is text only.
-func (f *fctx) emitStmt(s ast.Stmt) {
-	text := goRenderStmt(s)
+func (f *fctx) emitStmt(s ast.Stmt) { f.emitStmtIn("", s) }
+
+// emitStmtIn is emitStmt with the line led by tabs beyond the current indent.
+func (f *fctx) emitStmtIn(tabs string, s ast.Stmt) {
+	text := tabs + goRenderStmt(s)
 	f.emit("%s", text)
 	switch low, net := braceDepth(text); {
 	case low == 0 && net == 0:
@@ -918,7 +921,7 @@ func (f *fctx) genStmt(n parser.Node, t tail) {
 		if l == nil || l.redo == "" || l.closures != f.closures || l.begins != f.begins {
 			f.errorf(n, "redo is only supported directly in a loop or block body (not inside a begin/rescue)")
 		}
-		f.emit("goto %s", l.redo)
+		f.emitStmt(&ast.BranchStmt{Tok: token.GOTO, Label: ast.NewIdent(l.redo)})
 	case *parser.RetryNode:
 		if f.retryFlag == "" || f.closures != f.retryDepth {
 			f.errorf(n, "retry is only supported directly in a rescue clause")
@@ -1241,13 +1244,13 @@ func (f *fctx) returnUnwind(m *Method, namedRet bool) {
 	f.define("rbRetTok_", leaf("new(byte)"))
 	switch gt := f.c.goType(m.Ret); {
 	case !namedRet:
-		f.emit("defer rbReturnRecover(rbRetTok_, nil)")
+		f.emitStmt(&ast.DeferStmt{Call: goCall("rbReturnRecover", "", ast.NewIdent("rbRetTok_"), ast.NewIdent("nil"))})
 	case gt == "any":
 		f.emit("defer rbReturnRecover(rbRetTok_, func(v any) { ret_ = v })")
 	default:
 		f.emit("defer rbReturnRecover(rbRetTok_, func(v any) {")
-		f.emit("\tif v != nil {") // a nil-valued result stays ret_'s zero value
-		f.emit("\t\tret_ = v.(%s)", gt)
+		f.emitStmtIn("\t", &ast.IfStmt{Init: nil, Cond: &ast.BinaryExpr{X: ast.NewIdent("v"), Op: token.NEQ, Y: ast.NewIdent("nil")}, Body: &ast.BlockStmt{}}) // a nil-valued result stays ret_'s zero value
+		f.emitStmtIn("\t\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("ret_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{&ast.TypeAssertExpr{X: ast.NewIdent("v"), Type: goExpr(gt)}}})
 		f.emit("\t}")
 		f.emit("})")
 	}

@@ -90,7 +90,7 @@ func (f *fctx) runtimeExtend(n *parser.CallNode) (expr, bool) {
 	}
 	msg := fmt.Sprintf("rugaroo: extend at run time is not supported (%s:%d)", f.f.Name, f.f.line(n.Location.StartOffset))
 	f.openIf(nil, leaf("!("+strings.Join(checks, " && ")+")"))
-	f.emit("\tpanic(NewNotImplementedError(Ref(String(%q))))", msg)
+	f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("NewNotImplementedError", "", goCall("Ref", "", goCall("String", "", strLit(msg)))))})
 	f.emit("}")
 	return expr{x: goExpr(f.selfCode), typ: f.selfType}, true
 }

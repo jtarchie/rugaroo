@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
 	"strconv"
 	"strings"
 
@@ -94,11 +95,11 @@ func (f *fctx) forwardIter(n parser.Node, call string, yields []Type) {
 	}
 	f.emit("%s", rangeHead(list, call))
 	if f.iterator {
-		f.emit("\tif !yield(%s) {", args)
-		f.emit("\t\treturn")
+		f.emitStmtIn("\t", &ast.IfStmt{Init: nil, Cond: &ast.UnaryExpr{Op: token.NOT, X: goCall("yield", "", goExpr(args))}, Body: &ast.BlockStmt{}})
+		f.emitStmtIn("\t\t", &ast.ReturnStmt{})
 		f.emit("\t}")
 	} else {
-		f.emit("\tblk(%s)", args)
+		f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("blk", "", goExpr(args))})
 	}
 	f.emit("}")
 	if guard {
@@ -156,7 +157,7 @@ func (f *fctx) forwardClosureCode(n parser.Node, sig *BlockSig, env map[string]T
 		args := make([]string, len(sig.Params))
 		for i, p := range sig.Params {
 			params[i] = fmt.Sprintf("p%d %s", i, f.c.goType(subst(p, env)))
-			args[i] = f.coerce(n, expr{x: goExpr(fmt.Sprintf("p%d", i)), typ: subst(p, env)}, f.blockSig.Params[i])
+			args[i] = f.coerce(n, expr{x: ast.NewIdent("p" + strconv.Itoa(i)), typ: subst(p, env)}, f.blockSig.Params[i])
 		}
 		return f.adapterFunc(params, "blk("+strings.Join(args, ", ")+")", subst(sig.Ret, env), f.blockSig.Ret)
 	}
@@ -211,7 +212,7 @@ func (f *fctx) selfBlockAdapter(sig *BlockSig, env map[string]Type) string {
 	for i, p := range sig.Params {
 		pt := subst(p, env)
 		params = append(params, fmt.Sprintf("p%d %s", i, f.c.goType(pt)))
-		args = append(args, f.coerce(nil, expr{x: goExpr(fmt.Sprintf("p%d", i)), typ: pt}, f.blockSig.Params[i]))
+		args = append(args, f.coerce(nil, expr{x: ast.NewIdent("p" + strconv.Itoa(i)), typ: pt}, f.blockSig.Params[i]))
 	}
 	call := "blk(" + strings.Join(args, ", ") + ")"
 	return f.adapterFunc(params, call, f.adapterRet(sig, env, f.lenient()), f.blockSig.Ret)
@@ -278,7 +279,7 @@ func (f *fctx) restBlockAdapter(n parser.Node, sig *BlockSig, env map[string]Typ
 		elem := f.blockSig.Params[len(f.blockSig.Params)-1]
 		for i, p := range sig.Params {
 			params = append(params, fmt.Sprintf("p%d %s", i, f.c.goType(subst(p, env))))
-			args = append(args, f.coerce(nil, expr{x: goExpr(fmt.Sprintf("p%d", i)), typ: subst(p, env)}, elem))
+			args = append(args, f.coerce(nil, expr{x: ast.NewIdent("p" + strconv.Itoa(i)), typ: subst(p, env)}, elem))
 		}
 	}
 	call := "blk(" + strings.Join(args, ", ") + ")"
@@ -303,7 +304,7 @@ func (f *fctx) procArityAdapter(sig *BlockSig, env map[string]Type) string {
 	}
 	for i, want := range f.blockSig.Params {
 		if i < len(sig.Params) {
-			args = append(args, f.coerce(nil, expr{x: goExpr(fmt.Sprintf("p%d", i)), typ: subst(sig.Params[i], env)}, want))
+			args = append(args, f.coerce(nil, expr{x: ast.NewIdent("p" + strconv.Itoa(i)), typ: subst(sig.Params[i], env)}, want))
 		} else {
 			args = append(args, "*new("+f.c.goType(want)+")")
 		}
@@ -331,7 +332,7 @@ func (f *fctx) valueToVoidAdapter(n parser.Node, sig *BlockSig, env map[string]T
 	args := make([]string, len(sig.Params))
 	for i, p := range sig.Params {
 		params[i] = fmt.Sprintf("p%d %s", i, f.c.goType(subst(p, env)))
-		args[i] = f.coerce(nil, expr{x: goExpr(fmt.Sprintf("p%d", i)), typ: subst(p, env)}, f.blockSig.Params[i])
+		args[i] = f.coerce(nil, expr{x: ast.NewIdent("p" + strconv.Itoa(i)), typ: subst(p, env)}, f.blockSig.Params[i])
 	}
 	if sig.Rest && f.blockSig.Rest && len(sig.Params) == 1 { // both `(*T)`: the values passed on as they came (decision 497)
 		return f.restVoidAdapter(n, sig, env)

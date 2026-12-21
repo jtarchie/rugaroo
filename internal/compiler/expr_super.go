@@ -99,7 +99,7 @@ func (f *fctx) genSuper(n parser.Node, args *parser.ArgumentsNode, forwarding bo
 		if f.m.Ret == nil && f.m.inferring { // while the method's own return is still being inferred, the super value is untyped (bindata's `v, p, q = super(...)`)
 			ret = TAny{}
 		}
-		return expr{x: goExpr(f.selfCode + "." + bridgeName(f.m) + "(" + strings.Join(codes, ", ") + ")"), typ: ret}
+		return expr{x: methodCall(goExpr(f.selfCode), bridgeName(f.m), goExprs(codes)...), typ: ret}
 	}
 	if e == nil {
 		return f.superNoParent(n, args, forwarding)

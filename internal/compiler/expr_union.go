@@ -256,8 +256,8 @@ func (f *fctx) unionSwitch(n parser.Node, subj string, u TUnion, arm func(m Type
 		}
 		f.caseClause(goIdentOr(goT))
 		if stmt, ok := bad[i]; ok {
-			f.emit("\t_ = %s", sw)
-			f.emit("\t%s", stmt)
+			f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(sw)}})
+			f.emitStmtIn("\t", &ast.ExprStmt{X: goExpr(stmt)})
 			continue
 		}
 		saved := f.enterBlock()
@@ -287,7 +287,7 @@ func (f *fctx) unionSwitch(n parser.Node, subj string, u TUnion, arm func(m Type
 // unionMiss: an untyped container's element under a signature's union can be of no member; it raises as rbAs does, never the zero value (decision 526).
 func (f *fctx) unionMiss(sw string, u Type) {
 	f.caseClause(nil)
-	f.emit("\tpanic(rbConvError(%s, %q))", sw, u.String())
+	f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("rbConvError", "", goExpr(sw), strLit(u.String())))})
 }
 
 // attempt runs gen as it is emitted, unless it fails to compile: then what
@@ -422,7 +422,7 @@ func (f *fctx) nilGuard(n parser.Node, recv expr, name string) expr {
 	f.nilGuarded[n] = true
 	code := f.pinSimple(recv.src())
 	f.openIf(nil, goIdentOr(optIsNil(code, recv.typ)))
-	f.emit("\tpanic(rbNoMethod(%q, nil, false))", name)
+	f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("rbNoMethod", "", strLit(name), ast.NewIdent("nil"), ast.NewIdent("false")))})
 	f.emit("}")
 	return withDeref(code, recv.typ, expr{typ: elem, bin: recv.bin, binDeps: recv.binDeps})
 }
@@ -490,7 +490,7 @@ func (f *fctx) nilClassCall(n parser.Node, recv expr, name string, args []parser
 	f.indent--
 	if zero != "" {
 		f.emit("} else {")
-		f.emit("\t%s = %s", tmp, zero)
+		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(zero)}})
 	}
 	f.emit("}")
 	return expr{x: goExpr(tmp), typ: t}, true

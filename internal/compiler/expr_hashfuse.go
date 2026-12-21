@@ -103,7 +103,7 @@ func (f *fctx) genFusedSlot(n parser.Node, recv expr, ht TClass, key expr, op st
 	val := f.genOp(n, expr{x: &ast.ParenExpr{X: &ast.StarExpr{X: goExpr(slot)}}, typ: v}, op, value)
 	f.assignTo(res, f.coerceX(n, val, v))
 	f.exprStmt(leaf(recv.src() + ".rbCheckFrozen()"))
-	f.emit("*%s = %s", slot, res)
+	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{&ast.StarExpr{X: goExpr(slot)}}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(res)}})
 	f.leaveBlock(saved)
 	f.indent--
 	f.emit("} else {")
@@ -136,7 +136,7 @@ func (f *fctx) genFusedElem(n parser.Node, recv expr, elem Type, idx expr, op st
 	val := f.genOp(n, expr{x: &ast.IndexExpr{X: selX(xOf(recv), "s"), Index: goExpr(i)}, typ: elem}, op, value)
 	f.assignTo(res, f.coerceX(n, val, elem))
 	f.exprStmt(leaf(recv.src() + ".rbCheckFrozen()"))
-	f.emit("%s.s[%s] = %s", recv.src(), i, res)
+	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{&ast.IndexExpr{X: selX(xOf(recv), "s"), Index: goExpr(i)}}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(res)}})
 	f.leaveBlock(saved)
 	f.indent--
 	f.emit("} else {")

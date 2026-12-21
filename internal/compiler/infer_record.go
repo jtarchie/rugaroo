@@ -143,7 +143,7 @@ func (f *fctx) recEmptyIvarWrite(n *parser.InstanceVariableWriteNode) (expr, boo
 	}
 	v := f.genExpr(n.Value, nil)
 	f.openIf(&ast.ExprStmt{X: leaf("a, ok := any(" + v.src() + ").(*Array[any])")}, leaf("!ok || len(a.s) != 0"))
-	f.emit("\tpanic(NewTypeError(Ref(String(%q))))", "rugaroo: key :"+key+" is not the empty Array every call was seen to give it")
+	f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("NewTypeError", "", goCall("Ref", "", goCall("String", "", strLit("rugaroo: key :"+key+" is not the empty Array every call was seen to give it")))))})
 	f.emit("}")
 	w := *n
 	w.Value = lit
@@ -352,7 +352,7 @@ func (f *fctx) recAbsent(n *parser.CallNode) (expr, bool) {
 	}
 	key := k.Unescaped.Value
 	f.openIf(&ast.ExprStmt{X: leaf(fmt.Sprintf("_, has := %s.rbGet(Symbol(%q))", recv.src(), key))}, leaf("has"))
-	f.emit("\tpanic(NewTypeError(Ref(String(%q))))", "rugaroo: key :"+key+" in a Hash no call was seen to give it")
+	f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("NewTypeError", "", goCall("Ref", "", goCall("String", "", strLit("rugaroo: key :"+key+" in a Hash no call was seen to give it")))))})
 	f.emit("}")
 	return expr{x: ast.NewIdent("nil"), typ: TNil{}}, true
 }

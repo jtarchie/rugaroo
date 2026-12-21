@@ -61,7 +61,7 @@ func (f *fctx) genSugar(n parser.Node) expr {
 		f.c.strLits[kind] = true // MRI's answers are frozen literals
 		return expr{x: strLit(kind), typ: f.cls("String"), lit: true}
 	case *parser.SourceLineNode:
-		return expr{x: goExpr(strconv.Itoa(f.f.line(n.Location.StartOffset))), typ: f.cls("Integer"), lit: true}
+		return expr{x: intLit(strconv.Itoa(f.f.line(n.Location.StartOffset))), typ: f.cls("Integer"), lit: true}
 	case *parser.ImplicitNode: // `{ a: }` reads the local or method a
 		return f.genExpr(n.Value, nil)
 	case *parser.InterpolatedSymbolNode:
@@ -158,7 +158,7 @@ func (f *fctx) genInterp(n *parser.InterpolatedStringNode) expr {
 		}
 	}
 	if allLit {
-		return expr{x: goCall("String", "", goExpr(strings.Join(parts, " + "))), typ: f.cls("String")}
+		return expr{x: goCall("String", "", opChain(goExprs(parts), token.ADD)), typ: f.cls("String")}
 	}
 	if len(parts) == 1 { // "#{x}" is a new String, never x or x.to_s itself
 		return expr{x: goCall("rbStrClone", "", goExpr(parts[0])), typ: f.cls("String")}
@@ -175,9 +175,9 @@ func (f *fctx) genInterp(n *parser.InterpolatedStringNode) expr {
 	case 0:
 		return expr{x: goCall("rbConcat", "", goExpr(strings.Join(parts, ", "))), typ: f.cls("String")}
 	case 1:
-		return expr{x: goCall("rbNewStr", "", goExpr(lits[0]), goExpr(strings.Join(parts, " + "))), typ: f.cls("String")}
+		return expr{x: goCall("rbNewStr", "", goExpr(lits[0]), opChain(goExprs(parts), token.ADD)), typ: f.cls("String")}
 	}
-	return expr{x: &ast.ParenExpr{X: goExpr(strings.Join(parts, " + "))}, typ: f.cls("String")}
+	return expr{x: &ast.ParenExpr{X: opChain(goExprs(parts), token.ADD)}, typ: f.cls("String")}
 }
 
 // interpPart is one piece of an interpolation: its Go String expression, and what interpAppend needs to build it in place.

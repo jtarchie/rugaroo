@@ -104,11 +104,34 @@ func goRenderStmt(s ast.Stmt) string {
 		}
 	case *ast.ExprStmt:
 		render(&b, s.X)
+	case *ast.IncDecStmt:
+		render(&b, s.X)
+		b.WriteString(s.Tok.String())
+	case *ast.BranchStmt:
+		b.WriteString(s.Tok.String())
+		if s.Label != nil {
+			b.WriteString(" " + s.Label.Name)
+		}
+	case *ast.DeferStmt:
+		b.WriteString("defer ")
+		render(&b, s.Call)
+	case *ast.GoStmt:
+		b.WriteString("go ")
+		render(&b, s.Call)
 	case *ast.DeclStmt:
 		spec := s.Decl.(*ast.GenDecl).Specs[0].(*ast.ValueSpec)
-		b.WriteString("var " + spec.Names[0].Name + " " + goRender(spec.Type))
+		b.WriteString("var ")
+		for i, n := range spec.Names {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			b.WriteString(n.Name)
+		}
+		if spec.Type != nil {
+			b.WriteString(" " + goRender(spec.Type))
+		}
 		if len(spec.Values) > 0 {
-			b.WriteString(" = " + goRender(spec.Values[0]))
+			b.WriteString(" = " + strings.Join(renderAll(spec.Values), ", "))
 		}
 	case *ast.IfStmt:
 		b.WriteString("if " + goRenderInit(s.Init) + goRender(s.Cond) + " {")
@@ -120,14 +143,8 @@ func goRenderStmt(s ast.Stmt) string {
 		b.WriteString("{")
 	case *ast.TypeSwitchStmt:
 		b.WriteString("switch " + goRenderStmt(s.Assign) + " {")
-	case *ast.ForStmt:
-		b.WriteString("for ")
-		if s.Cond != nil {
-			b.WriteString(goRender(s.Cond) + " ")
-		}
-		b.WriteString("{")
-	case *ast.RangeStmt:
-		b.WriteString("for range " + goRender(s.X) + " {")
+	case *ast.ForStmt, *ast.RangeStmt:
+		b.WriteString(goRenderLoop(s))
 	case *ast.CaseClause:
 		if s.List == nil {
 			b.WriteString("default:")
@@ -136,6 +153,44 @@ func goRenderStmt(s ast.Stmt) string {
 		}
 	default:
 		panic("rugaroo: goRenderStmt: no text for " + fmt.Sprintf("%T", s))
+	}
+	return b.String()
+}
+
+// goRenderLoop is a for or range header through its opening brace.
+func goRenderLoop(s ast.Stmt) string {
+	var b strings.Builder
+	switch s := s.(type) {
+	case *ast.ForStmt:
+		b.WriteString("for ")
+		switch {
+		case s.Init != nil || s.Post != nil:
+			if s.Init != nil {
+				b.WriteString(goRenderStmt(s.Init))
+			}
+			b.WriteString("; ")
+			if s.Cond != nil {
+				b.WriteString(goRender(s.Cond))
+			}
+			b.WriteString("; ")
+			if s.Post != nil {
+				b.WriteString(goRenderStmt(s.Post))
+			}
+			b.WriteString(" ")
+		case s.Cond != nil:
+			b.WriteString(goRender(s.Cond) + " ")
+		}
+		b.WriteString("{")
+	case *ast.RangeStmt:
+		b.WriteString("for ")
+		if s.Key != nil {
+			b.WriteString(goRender(s.Key))
+			if s.Value != nil {
+				b.WriteString(", " + goRender(s.Value))
+			}
+			b.WriteString(" " + s.Tok.String() + " ")
+		}
+		b.WriteString("range " + goRender(s.X) + " {")
 	}
 	return b.String()
 }
@@ -317,4 +372,25 @@ func spreadCall(fun ast.Expr, args ...ast.Expr) *ast.CallExpr {
 // selX is x.name.
 func selX(x ast.Expr, name string) *ast.SelectorExpr {
 	return &ast.SelectorExpr{X: x, Sel: ast.NewIdent(name)}
+}
+
+// goExprs is each Go text as a node.
+func goExprs(codes []string) []ast.Expr {
+	xs := make([]ast.Expr, len(codes))
+	for i, c := range codes {
+		xs[i] = goExpr(c)
+	}
+	return xs
+}
+
+// opChain is xs joined by op, left to right; nil for none.
+func opChain(xs []ast.Expr, op token.Token) ast.Expr {
+	if len(xs) == 0 {
+		return nil
+	}
+	x := xs[0]
+	for _, y := range xs[1:] {
+		x = &ast.BinaryExpr{X: x, Op: op, Y: y}
+	}
+	return x
 }

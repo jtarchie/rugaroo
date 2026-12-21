@@ -148,10 +148,10 @@ func (f *fctx) genBegin(n *parser.BeginNode, t tail) {
 		// `retry` leaves the rescue with the flag set; the begin runs again
 		f.indent--
 		f.openFor(nil)
-		f.emit("\t%s := false", retryFlag)
+		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(retryFlag)}, Tok: token.DEFINE, Rhs: []ast.Expr{ast.NewIdent("false")}})
 		f.buf.add(call)
-		f.emit("\tif !%s {", retryFlag)
-		f.emit("\t\tbreak")
+		f.emitStmtIn("\t", &ast.IfStmt{Init: nil, Cond: &ast.UnaryExpr{Op: token.NOT, X: goExpr(retryFlag)}, Body: &ast.BlockStmt{}})
+		f.emitStmtIn("\t\t", &ast.BranchStmt{Tok: token.BREAK})
 		f.emit("\t}")
 		f.emit("}")
 	} else {
@@ -256,7 +256,7 @@ func (f *fctx) genWrapper(n *parser.BeginNode, inner tail, w *wrapFrame) {
 			f.genStmts(n.EnsureClause.Statements, tail{})
 			if pending != "" {
 				f.openIf(nil, leaf(pending+" != nil"))
-				f.emit("\tpanic(%s)", pending)
+				f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goExpr(pending))})
 				f.emit("}")
 			}
 			f.indent--
@@ -355,7 +355,7 @@ func (f *fctx) genRescueClause(rc *parser.RescueNode, t tail) {
 		f.bindRescue(rc.Reference, lt.Name, TClass{C: bind})
 	}
 	if f.c.gemBareRaise() {
-		f.emit("defer rbErrinfoSet(r_)()") // $! for a bare raise this clause reaches through a call (decision 331)
+		f.emitStmt(&ast.DeferStmt{Call: callOf(goCall("rbErrinfoSet", "", ast.NewIdent("r_")))}) // $! for a bare raise this clause reaches through a call (decision 331)
 	}
 	f.rescues++
 	f.genStmts(rc.Statements, t)

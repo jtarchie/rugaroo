@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
 	"maps"
 	"regexp"
 	"slices"
@@ -538,7 +539,7 @@ func (c *Compiler) emitDynCall(f *fctx, e *entry, recv expr, env map[string]Type
 	c.dynBlocklessEnum(f, e, recv)
 	var kwh *exprNode // the call's keywords, passed on as **kwh (#51)
 	if m.hasKeywords() {
-		f.emit("kwh, args := rbDyn_kw(args, %d)", req)
+		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("kwh"), ast.NewIdent("args")}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("rbDyn_kw", "", ast.NewIdent("args"), intLit(strconv.Itoa(req)))}})
 		kwh = &exprNode{e: expr{x: ast.NewIdent("kwh"), typ: TClass{C: c.classes["Hash"], Args: []Type{TClass{C: c.classes["Symbol"]}, TAny{}}}}}
 	}
 	maxArgs := req + opt
@@ -557,7 +558,7 @@ func (c *Compiler) emitDynCall(f *fctx, e *entry, recv expr, env map[string]Type
 	if m.Name == "<=>" && len(m.Params) == 1 && req == 1 {
 		if t, ok := subst(m.Params[0].Type, env).(TClass); ok { // MRI's <=> answers nil for an incomparable argument
 			f.openIf(&ast.ExprStmt{X: leaf("_, ok := rbConv[" + c.goType(t) + "](args[0])")}, leaf("!ok"))
-			f.emit("\treturn nil")
+			f.emitStmtIn("\t", &ast.ReturnStmt{Results: []ast.Expr{ast.NewIdent("nil")}})
 			f.emit("}")
 		}
 	}
@@ -791,7 +792,7 @@ func (c *Compiler) dynNumericMix(f *fctx, e *entry, env map[string]Type) {
 		return
 	}
 	f.openIf(nil, goIdentOr(cond))
-	f.emit("\treturn %s", ret)
+	f.emitStmtIn("\t", &ast.ReturnStmt{Results: []ast.Expr{goExpr(ret)}})
 	f.emit("}")
 }
 
@@ -840,21 +841,21 @@ func (c *Compiler) dynNumericTower(f *fctx, cls *Class, e *entry, env map[string
 	f.openIf(&ast.ExprStmt{X: leaf("_, ok := rbConv[" + c.goType(TClass{C: cls}) + "](args[0])")}, leaf("!ok"))
 	gn := "Dyn" + c.dynGoName(m.Name)
 	if towerOps[m.Name] {
-		f.emit("\tif x, y, ok := rbNumCoerce(self, args[0]); ok {")
+		f.emitStmtIn("\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("x"), ast.NewIdent("y"), ast.NewIdent("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("rbNumCoerce", "", ast.NewIdent("self"), &ast.IndexExpr{X: ast.NewIdent("args"), Index: intLit("0")})}}, Cond: ast.NewIdent("ok"), Body: &ast.BlockStmt{}})
 		// x's own wrapper, not the rbDyn dispatcher, which a pinned wrapper (DynOp_cmp) would keep in every program
 		f.emit("\t\tif r, ok := x.(interface{ %s(...any) any }); ok {", gn)
-		f.emit("\t\t\treturn r.%s(y)", gn)
+		f.emitStmtIn("\t\t\t", &ast.ReturnStmt{Results: []ast.Expr{methodCall(ast.NewIdent("r"), gn, ast.NewIdent("y"))}})
 		f.emit("\t\t}")
-		f.emit("\t\tpanic(rbNoMethod(%q, x, false))", m.Name)
+		f.emitStmtIn("\t\t", &ast.ExprStmt{X: goCall("panic", "", goCall("rbNoMethod", "", strLit(m.Name), ast.NewIdent("x"), ast.NewIdent("false")))})
 		f.emit("\t}")
 	}
 	if c.ownCoerce() { // an object's coerce (bindata's primitives answer it through method_missing), as MRI's
 		c.noteDyn("coerce")
 		c.noteRespond("coerce") // method_missing asks respond_to?(:coerce) of what it delegates to
 		f.emit("\tif _, ok := args[0].(interface{ DynCoerce(...any) any }); ok || rbHasMissing(args[0]) {")
-		f.emit("\t\tif p := rbToAry(rbDynCoerce(rbCall, args[0], self)).s; len(p) == 2 {")
+		f.emitStmtIn("\t\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("p")}, Tok: token.DEFINE, Rhs: []ast.Expr{selX(goCall("rbToAry", "", goCall("rbDynCoerce", "", ast.NewIdent("rbCall"), &ast.IndexExpr{X: ast.NewIdent("args"), Index: intLit("0")}, ast.NewIdent("self"))), "s")}}, Cond: &ast.BinaryExpr{X: goCall("len", "", ast.NewIdent("p")), Op: token.EQL, Y: intLit("2")}, Body: &ast.BlockStmt{}})
 		f.emit("\t\t\tif r, ok := p[0].(interface{ %s(...any) any }); ok {", gn)
-		f.emit("\t\t\t\treturn r.%s(p[1])", gn)
+		f.emitStmtIn("\t\t\t\t", &ast.ReturnStmt{Results: []ast.Expr{methodCall(ast.NewIdent("r"), gn, &ast.IndexExpr{X: ast.NewIdent("p"), Index: intLit("1")})}})
 		f.emit("\t\t\t}")
 		f.emit("\t\t}")
 		f.emit("\t}")
@@ -876,7 +877,7 @@ func (c *Compiler) emitHashKeyMiss(f *fctx, m *Method, env map[string]Type, req 
 		miss = "rbUnbox(Opt(Hash_Default[" + c.goType(env["K"]) + ", " + c.goType(env["V"]) + "](self)))"
 	}
 	f.openIf(&ast.ExprStmt{X: leaf("_, ok := rbConv[" + c.goType(t) + "](args[0])")}, leaf("!ok"))
-	f.emit("\treturn %s", miss)
+	f.emitStmtIn("\t", &ast.ReturnStmt{Results: []ast.Expr{goExpr(miss)}})
 	f.emit("}")
 }
 
@@ -888,10 +889,10 @@ func (c *Compiler) emitFetchDefault(f *fctx, m *Method, env map[string]Type) {
 		return
 	}
 	f.openIf(nil, leaf("len(args) == 2"))
-	f.emit("\tif _, ok := rbConv[%s](rbArg(args, 1)); !ok && rbArg(args, 1) != nil {", c.goType(env["V"]))
-	f.emit("\t\tif k, ok := rbConv[%s](args[0]); ok {", c.goType(env["K"])) // a key of another type misses: the default, as MRI's
+	f.emitStmtIn("\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("_"), ast.NewIdent("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{callOf(&ast.IndexExpr{X: ast.NewIdent("rbConv"), Index: goExpr(c.goType(env["V"]))}, goCall("rbArg", "", ast.NewIdent("args"), intLit("1")))}}, Cond: &ast.BinaryExpr{X: &ast.UnaryExpr{Op: token.NOT, X: ast.NewIdent("ok")}, Op: token.LAND, Y: &ast.BinaryExpr{X: goCall("rbArg", "", ast.NewIdent("args"), intLit("1")), Op: token.NEQ, Y: ast.NewIdent("nil")}}, Body: &ast.BlockStmt{}})
+	f.emitStmtIn("\t\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("k"), ast.NewIdent("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{callOf(&ast.IndexExpr{X: ast.NewIdent("rbConv"), Index: goExpr(c.goType(env["K"]))}, &ast.IndexExpr{X: ast.NewIdent("args"), Index: intLit("0")})}}, Cond: ast.NewIdent("ok"), Body: &ast.BlockStmt{}}) // a key of another type misses: the default, as MRI's
 	f.emit("\t\t\tif v, ok := self.rbGet(k); ok {\n\t\t\t\treturn v\n\t\t\t}\n\t\t}")
-	f.emit("\t\treturn rbArg(args, 1)")
+	f.emitStmtIn("\t\t", &ast.ReturnStmt{Results: []ast.Expr{goCall("rbArg", "", ast.NewIdent("args"), intLit("1"))}})
 	f.emit("\t}")
 	f.emit("}")
 }
@@ -1024,7 +1025,7 @@ func (c *Compiler) dynWideClassOverloads(f *fctx, e *entry, recv expr, req, maxA
 		}
 		te := cls.lookup(tw.Name)
 		f.openIf(nil, leaf(fmt.Sprintf("len(args) >= %d && len(args) <= %d", treq, tmax)))
-		f.emit("\tif x, ok := %s; ok {", c.dynClassTest(t))
+		f.emitStmtIn("\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("x"), ast.NewIdent("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{goExpr(c.dynClassTest(t))}}, Cond: ast.NewIdent("ok"), Body: &ast.BlockStmt{}})
 		f.indent += 2
 		for k := treq; k <= tmax; k++ { // one `if` per count: gocritic rejects a one-case switch
 			nodes := []parser.Node{&exprNode{e: expr{x: ast.NewIdent("x"), typ: t}}}

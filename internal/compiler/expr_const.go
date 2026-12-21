@@ -578,7 +578,7 @@ func (f *fctx) genGlobalRead(n *parser.GlobalVariableReadNode) expr {
 	case "$stdin":
 		return f.genConstRead(&parser.ConstantReadNode{Name: "STDIN", Location: n.Location})
 	case "$stdout", "$stderr": // the IO bound to the assigned object, if any (decision 109)
-		return expr{x: goExpr("rb" + strings.ToUpper(n.Name[1:2]) + n.Name[2:] + "IO()"), typ: f.cls("IO")}
+		return expr{x: goCall("rb"+strings.ToUpper(n.Name[1:2])+n.Name[2:]+"IO", ""), typ: f.cls("IO")}
 	case "$?": // read directly: a Kernel call on main would go dynamic inside another class's method
 		return expr{x: goCall("rbLastStatusOpt", ""), typ: TOpt{Elem: TClass{C: f.c.classes["Process::Status"]}}}
 	case "$$": // Process.pid

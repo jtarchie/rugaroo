@@ -140,7 +140,7 @@ func (f *fctx) genProcInfo(n *parser.CallNode) (expr, bool) {
 	case "lambda?":
 		return expr{x: goExpr(strconv.FormatBool(lambda)), typ: f.cls("Boolean"), lit: true}, true
 	case "arity":
-		return expr{x: goExpr(strconv.Itoa(procArity(lambda, ps))), typ: f.cls("Integer"), lit: true}, true
+		return expr{x: intLit(strconv.Itoa(procArity(lambda, ps))), typ: f.cls("Integer"), lit: true}, true
 	}
 	loc := n.Location
 	sym := func(s string) parser.Node {

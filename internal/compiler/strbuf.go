@@ -366,7 +366,7 @@ func (f *fctx) strBufAppend(n *parser.CallNode, recv expr, args []parser.Node) (
 			return expr{x: methodCall(xOf(recv), "appInt", xOf(f.genExpr(args[0], nil))), typ: TStrBuf{}}, true
 		}
 		method := map[string]string{"<<": "app", "replace": "replace"}[n.Name]
-		return expr{x: goExpr(recv.src() + "." + method + "(" + f.strAppArg(n, args[0]) + ")"), typ: TStrBuf{}}, true
+		return expr{x: methodCall(xOf(recv), method, goExpr(f.strAppArg(n, args[0]))), typ: TStrBuf{}}, true
 	case "concat", "append_as_bytes":
 		r := f.newTmp()
 		f.define(r, nodeOf(recv))

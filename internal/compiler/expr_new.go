@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
 	"maps"
 	"slices"
 	"strconv"
@@ -397,7 +398,7 @@ func (f *fctx) genGoTypeNew(n parser.Node, cls *Class, args []parser.Node, exprs
 		tmp := f.newTmp()
 		f.define(tmp, leaf(cls.ctorName()+"()"))
 		built := f.genMethodCall(n, expr{x: goExpr(classVar(sup)), typ: TClass{C: sup.meta}, classObj: true}, "new", args, block)
-		f.emit("%s.%s = %s", tmp, superField(sup), f.coerce(n, built, TClass{C: sup}))
+		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(tmp), superField(sup))}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, built, TClass{C: sup})}})
 		return expr{x: goExpr(tmp), typ: TClass{C: cls}}
 	}
 	if len(args) > 0 || len(exprs) > 0 {
@@ -408,7 +409,7 @@ func (f *fctx) genGoTypeNew(n parser.Node, cls *Class, args []parser.Node, exprs
 	if len(t.Args) > 0 {
 		targs = "[" + f.c.goTypes(t.Args) + "]"
 	}
-	return expr{x: goExpr(cls.ctorName() + targs + "()"), typ: t}
+	return expr{x: goCall(cls.ctorName()+targs, ""), typ: t}
 }
 
 // inheritedSelfNew is a gem class method's `new(...)` on self where a subclass defines its own initialize
@@ -431,7 +432,7 @@ func (f *fctx) inheritedSelfNew(n *parser.CallNode) (expr, bool) {
 // (decision 259).
 func (f *fctx) genPerRunClass(n *parser.CallNode, cls *Class) expr {
 	k := f.newTmp()
-	f.emit("%s := &%s{}", k, cls.meta.Name)
+	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(k)}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: goExpr(cls.meta.Name), Elts: []ast.Expr{}}}}})
 	obj := &exprNode{Node: n, e: expr{x: goExpr(k), typ: TClass{C: cls.meta}}}
 	if h, ok := f.c.hookCall(classHook{name: "inherited", cls: cls, node: n}).(*parser.CallNode); ok {
 		h.Arguments = &parser.ArgumentsNode{Arguments: []parser.Node{obj}}

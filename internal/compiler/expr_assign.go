@@ -403,7 +403,7 @@ func (f *fctx) destructureOpt(n parser.Node, v expr, t TOpt, lefts []parser.Node
 	f.openIf(nil, leaf(v.src()+" != nil"))
 	for i := range min(lead, len(tt.Elems)) {
 		et := tt.Elems[i]
-		f.emit("\t%s = %s", vars[i], f.coerce(n, expr{x: goExpr(fmt.Sprintf("%s.F%d", v.src(), i)), typ: et}, optOf(et)))
+		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(vars[i])}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, expr{x: selX(xOf(v), "F"+strconv.Itoa(i)), typ: et}, optOf(et))}})
 	}
 	f.emit("}")
 	for i, l := range lefts {
@@ -419,7 +419,7 @@ func (f *fctx) destructureOpt(n parser.Node, v expr, t TOpt, lefts []parser.Node
 func (f *fctx) destructureLenient(v expr, t TTuple, lefts []parser.Node) {
 	for i, l := range lefts {
 		if i < len(t.Elems) {
-			f.assignTarget(l, expr{x: goExpr(fmt.Sprintf("%s.F%d", v.src(), i)), typ: t.Elems[i]})
+			f.assignTarget(l, expr{x: selX(xOf(v), "F"+strconv.Itoa(i)), typ: t.Elems[i]})
 		} else {
 			f.assignTarget(l, expr{x: ast.NewIdent("nil"), typ: TNil{}})
 		}
@@ -440,19 +440,19 @@ func (f *fctx) destructureTuple(n parser.Node, v expr, t TTuple, lefts []parser.
 		f.errorf(n, "%d targets for a %d-tuple", lead+trail, m)
 	}
 	for i, l := range lefts {
-		f.assignTarget(l, expr{x: goExpr(fmt.Sprintf("%s.F%d", v.src(), i)), typ: t.Elems[i]})
+		f.assignTarget(l, expr{x: selX(xOf(v), "F"+strconv.Itoa(i)), typ: t.Elems[i]})
 	}
 	if restT != nil {
 		midTs := t.Elems[lead : m-trail]
 		et := joinOrAny(midTs)
 		parts := make([]string, len(midTs))
 		for i, mt := range midTs {
-			parts[i] = f.coerce(n, expr{x: goExpr(fmt.Sprintf("%s.F%d", v.src(), lead+i)), typ: mt}, et)
+			parts[i] = f.coerce(n, expr{x: selX(xOf(v), "F"+strconv.Itoa(lead+i)), typ: mt}, et)
 		}
 		f.assignTarget(restT, expr{x: goExpr(arrayLit(f.c.goType(et), parts)), typ: TClass{C: f.c.classes["Array"], Args: []Type{et}}})
 	}
 	for j, r := range rights {
-		f.assignTarget(r, expr{x: goExpr(fmt.Sprintf("%s.F%d", v.src(), m-trail+j)), typ: t.Elems[m-trail+j]})
+		f.assignTarget(r, expr{x: selX(xOf(v), "F"+strconv.Itoa(m-trail+j)), typ: t.Elems[m-trail+j]})
 	}
 }
 
@@ -516,9 +516,9 @@ func (f *fctx) optArrayOrEmpty(v expr) (expr, bool) {
 		return expr{}, false
 	}
 	tmp := f.newTmp()
-	f.emit("%s := %s{}", tmp, strings.Replace(f.c.goType(c), "*", "&", 1))
+	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.CompositeLit{Type: goExpr(strings.Replace(f.c.goType(c), "*", "&", 1)), Elts: []ast.Expr{}}}})
 	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr("p")}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(f.materialize(v))}}, leaf("p != nil"))
-	f.emit("\t%s = %s", tmp, derefOpt("p", v.typ))
+	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(derefOpt("p", v.typ))}})
 	f.emit("}")
 	return expr{x: goExpr(tmp), typ: c}, true
 }
@@ -577,7 +577,7 @@ func (f *fctx) destructureUnion(n parser.Node, v expr, u TUnion, lefts []parser.
 		case TNil:
 		case TTuple:
 			if i < len(mt.Elems) {
-				return expr{x: goExpr(fmt.Sprintf("%s.F%d", code, i)), typ: mt.Elems[i]}
+				return expr{x: selX(goExpr(code), "F"+strconv.Itoa(i)), typ: mt.Elems[i]}
 			}
 		case TClass:
 			if mt.C.RubyName == "Array" {
@@ -623,10 +623,10 @@ func (f *fctx) destructureUnion(n parser.Node, v expr, u TUnion, lefts []parser.
 		}
 		seen[goT] = true
 		f.caseClause(goIdentOr(goT))
-		f.emit("	_ = %s", sw)
+		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(sw)}})
 		for i := range lefts {
 			if e := field(m, i, sw); !isNil(e.typ) {
-				f.emit("	%s = %s", vars[i], f.coerce(n, e, ts[i]))
+				f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(vars[i])}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, e, ts[i])}})
 			}
 		}
 	}

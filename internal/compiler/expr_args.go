@@ -273,7 +273,7 @@ func (f *fctx) tupleSplats(args []parser.Node) []parser.Node {
 		tmp := f.newTmp()
 		f.define(tmp, nodeOf(e))
 		for j, et := range tt.Elems {
-			out = append(out, &exprNode{Node: sp, e: expr{x: goExpr(fmt.Sprintf("%s.F%d", tmp, j)), typ: et}})
+			out = append(out, &exprNode{Node: sp, e: expr{x: selX(goExpr(tmp), "F"+strconv.Itoa(j)), typ: et}})
 		}
 	}
 	if out == nil {
@@ -580,19 +580,19 @@ func (f *fctx) keywordFromSplat(n parser.Node, m *Method, p Param, env map[strin
 	want := subst(p.Type, env)
 	out, got, v := f.newTmp(), f.newTmp(), f.newTmp()
 	f.varDecl(out, f.c.goType(want), nil)
-	f.emit("%s, %s := %s.rbGet(Symbol(%q))", v, got, kw.splatTmp, p.Name)
+	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(v), goExpr(got)}, Tok: token.DEFINE, Rhs: []ast.Expr{methodCall(goExpr(kw.splatTmp), "rbGet", goCall("Symbol", "", strLit(p.Name)))}})
 	f.openIf(nil, goIdentOr(got))
 	val := expr{x: goExpr(v), typ: ht}
 	switch {
 	case fitsValue(val, closed(p.Type, env)) || isAny(ht):
 		unify(p.Type, val.typ, env)
 		f.noteUse(p, sp.Value, val.typ)
-		f.emit("\t%s = %s", out, f.coerceArg(sp, val, p, env))
+		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(out)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceArgX(sp, val, p, env)}})
 	case f.lenient(): // a gem's `**command_options` of mixed values: each converted where it lands (decision 255)
-		f.emit("\t%s = %s", out, f.coerce(sp, expr{x: goCall("any", "", goExpr(v)), typ: TAny{}}, want))
+		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(out)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(sp, expr{x: goCall("any", "", goExpr(v)), typ: TAny{}}, want)}})
 	default: // `{ name: "a" }` holds Strings: an :age in it is a typed boundary's TypeError (decision 20)
-		f.emit("\t_ = %s", v)
-		f.emit("\tpanic(NewTypeError(Ref(String(%q))))", fmt.Sprintf("rugaroo: **%s holds %s values; keyword %s takes %s", f.f.text(sp.Value.GetLocation()), ht, p.Name, want))
+		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(v)}})
+		f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("NewTypeError", "", goCall("Ref", "", goCall("String", "", strLit(fmt.Sprintf("rugaroo: **%s holds %s values; keyword %s takes %s", f.f.text(sp.Value.GetLocation()), ht, p.Name, want))))))})
 	}
 	f.emit("} else {")
 	switch {
@@ -603,7 +603,7 @@ func (f *fctx) keywordFromSplat(n parser.Node, m *Method, p Param, env map[strin
 		f.assignTo(out, goIdentOr(f.coerceArg(n, f.defaultExpr(m, p, env), p, env)))
 		f.indent--
 	default:
-		f.emit("\trbKwMissing(%q)", p.Name)
+		f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("rbKwMissing", "", strLit(p.Name))})
 	}
 	f.emit("}")
 	kw.used[p.Name] = true

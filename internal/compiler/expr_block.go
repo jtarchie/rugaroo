@@ -199,7 +199,7 @@ func (f *fctx) bindSplatParams(n parser.Node, y Type, lead blockParams, rest str
 		return []string{p}, func() {
 			parts := make([]expr, len(t.Elems))
 			for i, et := range t.Elems {
-				parts[i] = expr{x: goExpr(fmt.Sprintf("%s.F%d", p, i)), typ: et}
+				parts[i] = expr{x: selX(goExpr(p), "F"+strconv.Itoa(i)), typ: et}
 			}
 			for i, nm := range lead {
 				f.bindBlockParam(nm.Name, parts[i])
@@ -318,7 +318,7 @@ func (f *fctx) bindLenientTuple(n parser.Node, names blockParams, tt TTuple) ([]
 		for i, nm := range names {
 			e := expr{x: ast.NewIdent("nil"), typ: TNil{}}
 			if i < len(tt.Elems) {
-				e = expr{x: goExpr(fmt.Sprintf("%s.F%d", p, i)), typ: tt.Elems[i]}
+				e = expr{x: selX(goExpr(p), "F"+strconv.Itoa(i)), typ: tt.Elems[i]}
 			}
 			f.bindBlockParam(nm.Name, e)
 		}
@@ -574,7 +574,7 @@ func (f *fctx) bindTupleUnionParams(n parser.Node, names blockParams, tts []TTup
 			f.discardStmt(goIdentOr(t))
 			for i, v := range vars {
 				if v.goName != "_" && i < len(tt.Elems) {
-					f.assignTo(v.goName, f.coerceX(n, expr{x: goExpr(fmt.Sprintf("%s.F%d", t, i)), typ: tt.Elems[i]}, types[i]))
+					f.assignTo(v.goName, f.coerceX(n, expr{x: selX(goExpr(t), "F"+strconv.Itoa(i)), typ: tt.Elems[i]}, types[i]))
 				}
 			}
 			f.indent--
@@ -874,7 +874,7 @@ func (f *fctx) bindClosureParams(n parser.Node, names blockParams, params []Type
 		}
 		v := f.blockParam(restName, TClass{C: f.c.classes["Array"], Args: []Type{params[k]}})
 		if v.goName != "_" {
-			f.emit("%s := &Array[%s]{s: %s[min(%d, len(%s)):]}", v.goName, et, rp, len(extra), rp)
+			f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(v.goName)}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: goExpr(et)}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: &ast.SliceExpr{X: goExpr(rp), Low: goCall("min", "", intLit(strconv.Itoa(len(extra))), goCall("len", "", goExpr(rp)))}}}}}}})
 		} else {
 			f.discardStmt(goIdentOr(rp))
 		}
@@ -930,7 +930,7 @@ func (f *fctx) genTupleIterCall(n *parser.CallNode, tt TTuple, t tail) bool {
 	f.define(tmp, goIdentOr(f.materialize(recv)))
 	parts := make([]string, len(tt.Elems))
 	for i, ft := range tt.Elems {
-		parts[i] = f.coerce(n, expr{x: goExpr(fmt.Sprintf("%s.F%d", tmp, i)), typ: ft}, et)
+		parts[i] = f.coerce(n, expr{x: selX(goExpr(tmp), "F"+strconv.Itoa(i)), typ: ft}, et)
 	}
 	at := TClass{C: f.c.classes["Array"], Args: []Type{et}}
 	pinned := *n
@@ -1419,7 +1419,7 @@ func (f *fctx) genBlockCall(n *parser.CallNode) (expr, bool) {
 			if v := f.visibleLocal(name); v != nil && isOpt(v.typ) && f.m.Block != nil && f.m.Block.Untyped {
 				// an unannotated def's block: missing, `blk.call` is MRI's NoMethodError on nil; past the check it is present
 				f.openIf(nil, leaf(v.goName+" == nil"))
-				f.emit("	panic(rbNoMethod(\"call\", nil, false))")
+				f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("rbNoMethod", "", strLit("call"), ast.NewIdent("nil"), ast.NewIdent("false")))})
 				f.emit("}")
 				f.push()
 				defer f.pop()
@@ -1459,7 +1459,7 @@ func (f *fctx) yieldMaybeMissing(n *parser.YieldNode, v *local, args []parser.No
 	f.c.strLits[msg] = true
 	exc := f.withCause(f.genNew(n, f.c.classes["LocalJumpError"], nil, []expr{{x: strLit(msg), typ: f.cls("String"), lit: true}}, nil, nil).src())
 	f.openIf(nil, leaf(v.goName+" == nil"))
-	f.emit("\tpanic(%s)", exc)
+	f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goExpr(exc))})
 	f.emit("}")
 	f.push()
 	defer f.pop()
@@ -1513,7 +1513,7 @@ func (f *fctx) yieldValues(n parser.Node, args []parser.Node) expr {
 	if f.iterator && f.closures > 0 { // inside a block the method passes on (`@lock.synchronize { yield x }`): it runs during the
 		// iteration, so Go's yield may be called, but a consumer's break cannot return through it (decision 226)
 		f.openIf(nil, leaf("!yield("+strings.Join(codes, ", ")+")"))
-		f.emit("\tpanic(rbIterBreak{})")
+		f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", &ast.CompositeLit{Type: ast.NewIdent("rbIterBreak"), Elts: []ast.Expr{}})})
 		f.emit("}")
 		return expr{x: goExpr(""), typ: TVoid{}, stmt: true}
 	}

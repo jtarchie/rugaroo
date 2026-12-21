@@ -399,13 +399,13 @@ func (f *fctx) genRescueModifier(n *parser.RescueModifierNode, expected Type) ex
 	f.indent++
 	saved := f.enterBlock()
 	f.emit("defer func() {")
-	f.emit("\tif r_ := recover(); r_ != nil {")
+	f.emitStmtIn("\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("r_")}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("recover", "")}}, Cond: &ast.BinaryExpr{X: ast.NewIdent("r_"), Op: token.NEQ, Y: ast.NewIdent("nil")}, Body: &ast.BlockStmt{}})
 	if readsErrorInfo(&parser.StatementsNode{Body: []parser.Node{n.RescueExpression}}) {
-		f.emit("\t\tr_ = rbCaptureBacktrace(r_)")
+		f.emitStmtIn("\t\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("r_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("rbCaptureBacktrace", "", ast.NewIdent("r_"))}})
 	}
-	f.emit("\t\tr_ = rbWrapPanic(r_)")
-	f.emit("\t\tif !rbIsA[StandardErrorI](r_) {")
-	f.emit("\t\t\tpanic(r_)")
+	f.emitStmtIn("\t\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("r_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("rbWrapPanic", "", ast.NewIdent("r_"))}})
+	f.emitStmtIn("\t\t", &ast.IfStmt{Init: nil, Cond: &ast.UnaryExpr{Op: token.NOT, X: callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: ast.NewIdent("StandardErrorI")}, ast.NewIdent("r_"))}, Body: &ast.BlockStmt{}})
+	f.emitStmtIn("\t\t\t", &ast.ExprStmt{X: goCall("panic", "", ast.NewIdent("r_"))})
 	f.emit("\t\t}")
 	f.indent += 2
 	f.rescues++
@@ -536,9 +536,9 @@ func (f *fctx) endlessWhenNil(n *parser.RangeNode, code string, elem Type, t TCl
 	if isOpt(e.typ) {
 		val = withDeref(tmp, e.typ, expr{typ: stripOpt(e.typ)})
 	}
-	f.emit("\t%s.e = %s", r, f.coerce(n.Right, val, elem))
+	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(r), "e")}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n.Right, val, elem)}})
 	f.emit("} else {")
-	f.emit("\t%s.endless = true", r)
+	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(r), "endless")}, Tok: token.ASSIGN, Rhs: []ast.Expr{ast.NewIdent("true")}})
 	f.emit("}")
 	return expr{x: goExpr(r), typ: t}
 }

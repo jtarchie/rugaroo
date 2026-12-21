@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"go/ast"
+	"go/token"
 	"slices"
 	"strings"
 
@@ -526,7 +527,7 @@ func (f *fctx) genCond(n parser.Node) (string, []narrowInfo) {
 		f.define(tmp, leaf("false"))
 		f.openIf(nil, goIdentOr(l))
 		f.buf.add(stmts)
-		f.emit("\t%s = %s", tmp, r)
+		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(r)}})
 		f.emit("}")
 		return tmp, append(nl, nr...) // tmp holds only when both sides did
 	case *parser.OrNode:
@@ -550,7 +551,7 @@ func (f *fctx) genCond(n parser.Node) (string, []narrowInfo) {
 		f.define(tmp, leaf("true"))
 		f.openIf(nil, goIdentOr(notCond(l)))
 		f.buf.add(stmts)
-		f.emit("\t%s = %s", tmp, r)
+		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(r)}})
 		f.emit("}")
 		return tmp, nil
 	case *parser.CallNode:

@@ -431,7 +431,7 @@ func (f *fctx) stringSliceBang(n *parser.CallNode, args []parser.Node, cur func(
 	i := f.coerce(args[0], f.genExpr(args[0], f.cls("Integer")), f.cls("Integer"))
 	k := f.coerce(args[1], f.genExpr(args[1], f.cls("Integer")), f.cls("Integer"))
 	got, rest := f.newTmp(), f.newTmp()
-	f.emit("%s, %s := rbStrSliceBang(%s, %s, %s)", got, rest, cur(), i, k)
+	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(got), goExpr(rest)}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("rbStrSliceBang", "", goExpr(cur()), goExpr(i), goExpr(k))}})
 	write(expr{x: goExpr(rest), typ: str})
 	return expr{x: goExpr(got), typ: TOpt{Elem: str}}, true
 }

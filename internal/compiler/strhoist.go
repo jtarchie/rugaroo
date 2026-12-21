@@ -35,8 +35,8 @@ func (f *fctx) hoistStrLoop(pred parser.Node, body *parser.StatementsNode) func(
 			return false, true
 		}
 		h := &strHoist{length: f.newTmp(), lim: f.newTmp(), frames: len(f.rbFrames)}
-		f.emit("%s, %s := rbStrLenA(%s)", h.length, h.lim, f.genExpr(r, nil).src())
-		f.emit("_, _ = %s, %s", h.length, h.lim) // a use the loop's own code may not make, as when `s[x]` takes a Range
+		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(h.length), goExpr(h.lim)}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("rbStrLenA", "", xOf(f.genExpr(r, nil)))}})
+		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("_"), ast.NewIdent("_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(h.length), goExpr(h.lim)}}) // a use the loop's own code may not make, as when `s[x]` takes a Range
 		if f.strHoists == nil {
 			f.strHoists = map[*localInfo]*strHoist{}
 		}
@@ -228,11 +228,11 @@ func (f *fctx) cachedIvarStrCall(n *parser.CallNode) (expr, bool) {
 	cache := "&" + ivarPath(f.selfCode, iv)[:len(ivarPath(f.selfCode, iv))-len(goFieldName(iv.Name))] + strCacheField(iv)
 	if n.Name != "[]" {
 		ln := f.newTmp()
-		f.emit("%s, _ := rbStrCacheLenA(%s, %s)", ln, cache, s)
+		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(ln), ast.NewIdent("_")}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("rbStrCacheLenA", "", goExpr(cache), goExpr(s))}})
 		return expr{x: goExpr(ln), typ: intT}, true
 	}
 	lim, dst := f.newTmp(), f.newTmp()
-	f.emit("_, %s := rbStrCacheLenA(%s, %s)", lim, cache, s)
+	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("_"), goExpr(lim)}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("rbStrCacheLenA", "", goExpr(cache), goExpr(s))}})
 	f.varDecl(dst, "String", nil)
 	codes := []string{s}
 	for _, a := range args {

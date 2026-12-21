@@ -238,7 +238,7 @@ func (f *fctx) genOr(n *parser.OrNode) expr {
 		f.define(tmp, goIdentOr(f.materialize(l)))
 		f.openIf(nil, leaf("!"+tmp))
 		f.buf.add(stmts)
-		f.emit("\t%s = %s", tmp, rc.src())
+		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{xOf(rc)}})
 		f.emit("}")
 		return expr{x: goExpr(tmp), typ: l.typ}
 	}
@@ -276,13 +276,13 @@ func (f *fctx) genOr(n *parser.OrNode) expr {
 	switch {
 	case untyped:
 		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(lt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(f.coerce(n, l, TAny{})))}}, leaf("rbTruthy("+lt+")"))
-		f.emit("\t%s = %s", tmp, lt)
+		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(lt)}})
 	case boolL:
 		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(lt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(f.materialize(l)))}}, goIdentOr(lt))
-		f.emit("\t%s = %s", tmp, f.coerce(n, expr{x: goExpr(lt), typ: l.typ}, typ))
+		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, expr{x: goExpr(lt), typ: l.typ}, typ)}})
 	default:
 		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(lt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(l.src()))}}, goIdentOr(optTruthy(lt, l.typ)))
-		f.emit("\t%s = %s", tmp, f.coerce(n, withDeref(lt, l.typ, expr{typ: lElem}), typ))
+		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, withDeref(lt, l.typ, expr{typ: lElem}), typ)}})
 	}
 	f.emit("} else {")
 	f.indent++
@@ -319,7 +319,7 @@ func (f *fctx) genUnionOr(n *parser.OrNode, l expr, u TUnion) expr {
 	tmp, lt := f.newTmp(), f.newTmp()
 	f.varDecl(tmp, f.c.goType(typ), nil)
 	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(lt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(l.src()))}}, leaf("rbTruthy("+lt+")"))
-	f.emit("\t%s = %s", tmp, f.coerce(n, expr{x: goExpr(lt), typ: TAny{}}, typ)) // a member, so the check passes
+	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, expr{x: goExpr(lt), typ: TAny{}}, typ)}}) // a member, so the check passes
 	f.emit("} else {")
 	f.indent++
 	re := f.operandAgain(r, once, func() expr { return f.genRight(n.Left, n.Right, lElem) })
@@ -373,7 +373,7 @@ func (f *fctx) genAnd(n *parser.AndNode) expr {
 		f.define(tmp, goIdentOr(f.materialize(l)))
 		f.openIf(nil, goIdentOr(tmp))
 		f.buf.add(stmts)
-		f.emit("\t%s = %s", tmp, rc.src())
+		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{xOf(rc)}})
 		f.emit("}")
 		return expr{x: goExpr(tmp), typ: l.typ}
 	}
@@ -423,10 +423,10 @@ func (f *fctx) genAnd(n *parser.AndNode) expr {
 	switch {
 	case unionL: // nil or false: checked into the result type, which holds both
 		f.emit("} else {")
-		f.emit("\t%s = %s", tmp, f.coerce(n, expr{x: goExpr(lt), typ: TAny{}}, typ))
+		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, expr{x: goExpr(lt), typ: TAny{}}, typ)}})
 	case isAny(typ) || optBool:
 		f.emit("} else {")
-		f.emit("\t%s = %s", tmp, f.coerce(n, expr{x: goExpr(lt), typ: l.typ}, typ))
+		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, expr{x: goExpr(lt), typ: l.typ}, typ)}})
 	}
 	f.emit("}")
 	return expr{x: goExpr(tmp), typ: typ}

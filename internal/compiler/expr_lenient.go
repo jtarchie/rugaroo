@@ -150,7 +150,7 @@ func (f *fctx) lenientLookup(n parser.Node, recv expr, name string, args []parse
 	f.varDecl(res, f.c.goType(call.typ), nil)
 	f.openIf(&ast.ExprStmt{X: leaf(fmt.Sprintf("%s, ok := rbConv[%s](%s)", k, f.c.goType(kt), key))}, leaf("ok"))
 	f.buf.add(stmts)
-	f.emit("\t%s = %s", res, call.src())
+	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(res)}, Tok: token.ASSIGN, Rhs: []ast.Expr{xOf(call)}})
 	f.emit("} else {")
 	f.indent++
 	f.lookupMissed(n, miss, recv, kt, key, args, block, expr{x: goExpr(res), typ: call.typ})
@@ -181,8 +181,8 @@ func (f *fctx) lookupMissed(n parser.Node, miss missMode, recv expr, kt Type, ke
 	case missDefault:
 		// a default proc takes (Hash[K, V], K): it cannot be handed this key, so the miss is loud rather than the static default
 		f.openIf(nil, leaf(f.genMethodCall(n, recv, "default_proc", nil, nil).src()+" != nil"))
-		f.emit("\tpanic(NewTypeError(Ref(String(%q))))", fmt.Sprintf("rugaroo: a non-%s key reached a default proc taking %s (%s:%d, decision 314)",
-			kt, kt, f.f.Name, f.f.line(n.GetLocation().StartOffset)))
+		f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("NewTypeError", "", goCall("Ref", "", goCall("String", "", strLit(fmt.Sprintf("rugaroo: a non-%s key reached a default proc taking %s (%s:%d, decision 314)",
+			kt, kt, f.f.Name, f.f.line(n.GetLocation().StartOffset)))))))})
 		f.emit("}")
 		f.assignTo(res.src(), f.coerceX(n, f.genMethodCall(n, recv, "default", nil, nil), res.typ))
 	case missBlock: // the block again, its param untyped: MRI yields the key

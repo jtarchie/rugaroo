@@ -371,7 +371,7 @@ func (f *fctx) dynBlockBreakCatch(n parser.Node, recv expr, name string, args []
 	f.breakCatch, f.buf, restored = saved, out, true
 	f.varDecl(tmp, "any", nil)
 	f.emit("func() {")
-	f.emit("\tdefer rbBreakRecoverTo(%q, &%s)", bc.id, tmp)
+	f.emitStmtIn("\t", &ast.DeferStmt{Call: goCall("rbBreakRecoverTo", "", strLit(bc.id), &ast.UnaryExpr{Op: token.AND, X: goExpr(tmp)})})
 	out.WriteString(body)
 	f.emit("}()")
 	return expr{x: goExpr(tmp), typ: TAny{}}
@@ -1173,7 +1173,7 @@ func (f *fctx) genDynRespondTo(n parser.Node, recv expr, args []parser.Node) exp
 			return expr{x: goCall("Boolean", "", ast.NewIdent("true")), typ: f.cls("Boolean")}
 		}
 		f.c.noteRespond(lit)
-		return expr{x: goExpr("rbResponds" + goMethodName(lit) + "(" + r + ", " + includeAll() + ")"), typ: f.cls("Boolean")}
+		return expr{x: goCall("rbResponds"+goMethodName(lit), "", goExpr(r), goExpr(includeAll())), typ: f.cls("Boolean")}
 	}
 	fn := "rbResponds_byName"
 	if on := f.sendOnClasses(recv.typ); on != nil {
@@ -1304,7 +1304,7 @@ func (f *fctx) dynEachForward(n parser.Node, recv expr) expr {
 	}
 	f.varDecl(out, "any", nil)
 	f.openIf(nil, leaf("blk == nil"))
-	f.emit("\t%s = %s", out, without)
+	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(out)}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(without)}})
 	f.emit("} else {")
 	f.emit("\t%s = %s(%s, %d, func(xs_ ...any)%s { %s })", out, each, rt, k, blkT, call)
 	f.emit("}")
@@ -1482,7 +1482,7 @@ func (f *fctx) sendSwitch(n parser.Node, recv expr, on []*Class, args []parser.N
 		for i, a := range rest {
 			codes = append(codes, f.coerce(a, f.genExpr(pinned[i+1], nil), TAny{}))
 		}
-		dyn := expr{x: goExpr("rbSendOn_" + f.c.noteSendOn(on) + "(" + strings.Join(codes, ", ") + ")"), typ: TAny{}}
+		dyn := expr{x: goCall("rbSendOn_"+f.c.noteSendOn(on), "", goExprs(codes)...), typ: TAny{}}
 		f.assignTo(tmp, f.coerceX(n, dyn, res))
 	}
 	f.indent--
