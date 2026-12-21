@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"go/ast"
+	goparser "go/parser"
 	"go/token"
 	"slices"
 	"strings"
@@ -55,13 +56,26 @@ func withNode(x ast.Expr, typ Type) expr {
 	return expr{code: code, typ: typ, x: x, xcode: code}
 }
 
-// endsCall reports e's Go is a call: from its node when it has one, else from text ending in ")".
-func endsCall(e expr) bool {
+// goX is e's Go as a node: its own, else its text parsed, the bridge while producers still build text (stage 3 of decision 587); a leaf when the text is no expression.
+func goX(e expr) ast.Expr {
 	if x := e.node(); x != nil {
-		_, ok := x.(*ast.CallExpr)
-		return ok
+		return x
 	}
-	return strings.HasSuffix(e.code, ")")
+	x, err := goparser.ParseExpr(e.code)
+	if err != nil {
+		return leaf(e.code)
+	}
+	return x
+}
+
+// endsCall reports e's Go is a call, so it can stand as a statement.
+func endsCall(e expr) bool {
+	var ok bool
+	switch goX(e).(type) {
+	case *ast.CallExpr, *ast.TypeAssertExpr, *ast.ParenExpr: // an assertion stands alone only where e.assert does not say so
+		ok = true
+	}
+	return ok
 }
 
 // genExpr notes each value's type for Marshal: an inferred local's container type is never rendered (decision 137).

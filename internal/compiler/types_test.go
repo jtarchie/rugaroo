@@ -512,18 +512,18 @@ func TestTypePredicates(t *testing.T) {
 	}
 }
 
-func TestWrapped(t *testing.T) {
+func TestEndsCall(t *testing.T) {
 	for c, want := range map[string]bool{
 		"(f(x))":           true,
-		"(*File).Close(f)": false,
-		`(String(")"))`:    true,
-		`(a)(")")`:         false,
+		"(*File).Close(f)": true,
+		`f(")")`:           true,
+		"x.(T)":            true,
 		"x":                false,
-		"((x))":            true,
-		`(f('('))`:         true,
+		"a + f(x)":         false,
+		"[]any{f()}":       false,
 	} {
-		if got := wrapped(c); got != want {
-			t.Errorf("wrapped(%q) = %t, want %t", c, got, want)
+		if got := endsCall(expr{code: c}); got != want {
+			t.Errorf("endsCall(%q) = %t, want %t", c, got, want)
 		}
 	}
 }

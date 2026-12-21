@@ -580,7 +580,7 @@ func (f *fctx) callMethod0(n parser.Node, e *entry, recv expr, args []parser.Nod
 	ret := subst(m.Ret, env)
 	out := withNode(flatCall(f.callX(e, recv, codes, env), m, env), ret)
 	if fl != nil {
-		out = f.flagTwinCall(fl, m, out)
+		out = f.flagTwinCall(fl, out)
 	}
 	out = f.blocklessReturn(n, m, block, env, out)
 	if m.Name == "const_get" && m.Owner.RubyName == "Module" {

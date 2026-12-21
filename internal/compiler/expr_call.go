@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
 	"slices"
 	"strconv"
 	"strings"
@@ -316,7 +317,12 @@ func (f *fctx) resolve(recvT Type, name string) *entry {
 
 // raisesFirst is a receiver whose evaluation raises (a constant nothing defines, decision 363): the call is never made.
 func raisesFirst(recv expr) bool {
-	return recv.noreturn && recv.stmt || strings.HasPrefix(recv.code, "rbConstRead[any](false, nil, ")
+	if recv.noreturn && recv.stmt {
+		return true
+	}
+	c, ok := goX(recv).(*ast.CallExpr)
+	r := ok && len(c.Args) > 2 && goRender(c.Fun) == "rbConstRead[any]" && goRender(c.Args[0]) == "false" && goRender(c.Args[1]) == "nil"
+	return r
 }
 
 // coreEach is a core each-like iterator, whose value is its receiver (decision 365).

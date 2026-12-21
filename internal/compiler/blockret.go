@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"go/ast"
 	"strings"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
@@ -278,12 +279,19 @@ func (f *fctx) blockArgFlag(n parser.Node, m *Method, env map[string]Type, block
 }
 
 // flagTwinCall calls m's twin with the flag, and returns from the method when the block returned.
-func (f *fctx) flagTwinCall(fl *flagRet, m *Method, out expr) expr {
-	arg := "&" + fl.stop
-	if !strings.Contains(out.code, m.GoName+"()") {
-		arg += ", "
+func (f *fctx) flagTwinCall(fl *flagRet, out expr) expr {
+	c := out.node().(*ast.CallExpr) // a call just built by callEntry
+	fun := c.Fun
+	twin := func(id *ast.Ident) *ast.Ident { return leaf(id.Name + blockRetSuffix) }
+	switch fn := fun.(type) {
+	case *ast.Ident:
+		fun = twin(fn)
+	case *ast.SelectorExpr:
+		fun = &ast.SelectorExpr{X: fn.X, Sel: twin(fn.Sel)}
+	case *ast.IndexExpr:
+		fun = &ast.IndexExpr{X: twin(fn.X.(*ast.Ident)), Index: fn.Index}
 	}
-	out.code = strings.Replace(out.code, m.GoName+"(", m.GoName+blockRetSuffix+"("+arg, 1)
+	out = withNode(&ast.CallExpr{Fun: fun, Args: append([]ast.Expr{leaf("&" + fl.stop)}, c.Args...)}, out.typ)
 	return f.flagCheck(fl, out)
 }
 
