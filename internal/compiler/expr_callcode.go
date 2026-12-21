@@ -578,7 +578,7 @@ func (f *fctx) callMethod0(n parser.Node, e *entry, recv expr, args []parser.Nod
 	f.bindTypeParams(n, m, env)
 	f.valOptNils(m, codes, restIdx, env)
 	ret := subst(m.Ret, env)
-	out := expr{code: goRender(flatCall(f.callX(e, recv, codes, env), m, env)), typ: ret}
+	out := withNode(flatCall(f.callX(e, recv, codes, env), m, env), ret)
 	if fl != nil {
 		out = f.flagTwinCall(fl, m, out)
 	}

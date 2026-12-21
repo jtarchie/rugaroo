@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"go/ast"
 	"regexp"
 	"strings"
 )
@@ -22,6 +23,13 @@ func pinnable(code string) bool {
 func (f *fctx) valueOf(e expr) expr {
 	if !isNil(e.typ) || e.done {
 		return e
+	}
+	if x := e.node(); x != nil {
+		if _, ok := x.(*ast.CallExpr); !ok { // nil itself, or a temp holding it
+			return e
+		}
+		f.emit("%s", e.code)
+		return expr{code: "nil", typ: TNil{}}
 	}
 	c := e.code
 	for wrapped(c) {

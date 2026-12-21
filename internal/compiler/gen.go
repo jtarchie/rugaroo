@@ -606,12 +606,12 @@ func (f *fctx) emitExprStmt(n parser.Node, e expr) {
 		*parser.LocalVariableOperatorWriteNode, *parser.InstanceVariableOperatorWriteNode,
 		*parser.CallOperatorWriteNode, *parser.CallOrWriteNode, *parser.IndexOrWriteNode, *parser.IndexOperatorWriteNode,
 		*parser.CallAndWriteNode, *parser.IndexAndWriteNode:
-		if e.stmt || strings.HasSuffix(e.code, ")") && !e.assert && (e.typ == nil || !strings.HasPrefix(e.code, f.c.goType(e.typ)+"(")) { // a conversion is no statement
+		if e.stmt || endsCall(e) && !e.assert && (e.typ == nil || !strings.HasPrefix(e.code, f.c.goType(e.typ)+"(")) { // a conversion is no statement
 			f.emit("%s", e.code)
 			return
 		}
 	}
-	if e.stmt || isVoid(e.typ) && strings.HasSuffix(e.code, ")") { // a void call has no value to drop
+	if e.stmt || isVoid(e.typ) && endsCall(e) { // a void call has no value to drop
 		f.emit("%s", e.code)
 		return
 	}

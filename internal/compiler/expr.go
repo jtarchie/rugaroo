@@ -1,6 +1,8 @@
 package compiler
 
 import (
+	"go/ast"
+	"go/token"
 	"slices"
 	"strings"
 
@@ -31,6 +33,35 @@ type expr struct {
 	// `__bin_*` twins; binDeps are the locals it was read from, binary only while each of them is (decision 352).
 	bin     bool
 	binDeps []*localInfo
+	// x is code as a node, valid only while code is still the text it rendered (xcode): a site that rewrites code drops it (stage 3 of decision 587)
+	x     ast.Expr
+	xcode string
+}
+
+// node is e's Go as a node, or nil when e has none, code changed since, or its root is still a text leaf.
+func (e expr) node() ast.Expr {
+	if e.x == nil || e.code != e.xcode {
+		return nil
+	}
+	if id, ok := e.x.(*ast.Ident); ok && !token.IsIdentifier(id.Name) {
+		return nil
+	}
+	return e.x
+}
+
+// withNode is an expr whose code is x rendered.
+func withNode(x ast.Expr, typ Type) expr {
+	code := goRender(x)
+	return expr{code: code, typ: typ, x: x, xcode: code}
+}
+
+// endsCall reports e's Go is a call: from its node when it has one, else from text ending in ")".
+func endsCall(e expr) bool {
+	if x := e.node(); x != nil {
+		_, ok := x.(*ast.CallExpr)
+		return ok
+	}
+	return strings.HasSuffix(e.code, ")")
 }
 
 // genExpr notes each value's type for Marshal: an inferred local's container type is never rendered (decision 137).

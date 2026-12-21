@@ -20,4 +20,14 @@ func TestGox(t *testing.T) {
 	if _, ok := callee(leaf("a.b(c)")); ok {
 		t.Fatal("a leaf is no call")
 	}
+	e := withNode(x, nil)
+	if !endsCall(e) || e.node() == nil {
+		t.Fatal("a call node")
+	}
+	if e.code = "(" + e.code + ")"; e.node() != nil {
+		t.Fatal("a node outlived its rewritten code")
+	}
+	if withNode(leaf("a.b(c)"), nil).node() != nil || !endsCall(withNode(leaf("a.b(c)"), nil)) {
+		t.Fatal("a leaf root answers from its text")
+	}
 }
