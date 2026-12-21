@@ -185,7 +185,7 @@ func (f *fctx) lookupMissed(n parser.Node, miss missMode, recv expr, kt Type, ke
 		f.emit("}")
 		f.assignTo(res.code, f.coerceX(n, f.genMethodCall(n, recv, "default", nil, nil), res.typ))
 	case missBlock: // the block again, its param untyped: MRI yields the key
-		f.emit("%s = (%s)(%s)", res.code, f.genClosure(n, block, &BlockSig{Params: []Type{TAny{}}, Ret: res.typ}, nil), key)
+		f.assignTo(res.code, leaf(fmt.Sprintf("(%s)(%s)", f.genClosure(n, block, &BlockSig{Params: []Type{TAny{}}, Ret: res.typ}, nil), key)))
 	case missKeyError:
 		loc := n.GetLocation()
 		ke := &parser.CallNode{Location: loc, Receiver: &parser.ConstantReadNode{Location: loc, Name: "KeyError"}, Name: "__for",
@@ -193,15 +193,15 @@ func (f *fctx) lookupMissed(n parser.Node, miss missMode, recv expr, kt Type, ke
 				&exprNode{Node: n, e: expr{code: fmt.Sprintf("String(\"key not found: \") + rbInspect(%s)", key), typ: f.cls("String")}},
 				&exprNode{Node: n, e: expr{code: "any(" + recv.code + ")", typ: TAny{}}},
 				&exprNode{Node: n, e: expr{code: key, typ: TAny{}}}}}}
-		f.emit("panic(%s)", f.genExpr(ke, nil).code)
+		f.exprStmt(leaf(fmt.Sprintf("panic(%s)", f.genExpr(ke, nil).code)))
 	case missArg:
 		f.assignTo(res.code, f.coerceX(args[1], f.genExpr(args[1], res.typ), res.typ))
 	case missFalse:
 		if rc, ok := recv.typ.(TClass); ok && rc.C.RubyName == "Array" { // `elem == obj` each: an object with its own == may equal an element (patchelf's `[SHT_SYMTAB, SHT_DYNSYM].include?(shdr.sh_type)` of a bindata Uint32)
-			f.emit("%s = rbScanEq(%s, %s)", res.code, f.materialize(recv), key)
+			f.assignTo(res.code, leaf(fmt.Sprintf("rbScanEq(%s, %s)", f.materialize(recv), key)))
 			break
 		}
-		f.emit("%s = Boolean(false)", res.code)
+		f.assignTo(res.code, leaf("Boolean(false)"))
 	case missNone, missNil, missFetch:
 		f.assignTo(res.code, goIdentOr(nilCode(f.c.goType(res.typ))))
 	}

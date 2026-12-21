@@ -22,7 +22,7 @@ func (f *fctx) countedLoopHead(n *parser.CallNode, e *entry, recv expr, codes []
 	switch {
 	case m.Owner == f.c.classes["Integer"] && m.Name == "times" && len(codes) == 0:
 		n := f.newTmp()
-		f.emit("var %s Integer = %s", n, recv.code) // typed: a literal receiver is Go's int, and Integer(x) of an Integer fails unconvert
+		f.varDecl(n, "Integer", nodeOf(recv)) // typed: a literal receiver is Go's int, and Integer(x) of an Integer fails unconvert
 		if gp == "_" {
 			return fmt.Sprintf("for range %s {", n)
 		}

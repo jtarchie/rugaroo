@@ -601,7 +601,7 @@ func (c *Compiler) adapterBody(cls *Class, e entry, s slot) string {
 	n := len(s.e.M.Params)
 	if req, maxArgs := arity(e.M); n < req || maxArgs >= 0 && n > maxArgs {
 		if fewerParams(e.M, s.e.M) { // `def lambda?` over a matcher's `lambda?(node = self, **defaults, &block)`: what the call passed decides (rubocop-ast)
-			f.emit("rbArity(rbArgc, %d, %d)", req, maxArgs)
+			f.exprStmt(leaf(fmt.Sprintf("rbArity(rbArgc, %d, %d)", req, maxArgs)))
 			n = maxArgs
 		} else {
 			f.emit("rbArity(%d, %d, %d)\n\tpanic(\"unreachable\")", n, req, maxArgs)
@@ -629,7 +629,7 @@ func (c *Compiler) adapterBody(cls *Class, e entry, s slot) string {
 		// a gem override's untyped value under a typed slot: what fits, else the slot's zero (its last statement is
 		// often an ivar assignment the caller ignores: rubocop's Ext::RegexpNode#assign_properties(*) sets @parsed_tree
 		// where Parser's answers the location); a typed mismatch is checkAdaptable's error instead
-		f.emit("return rbAsOrZero[%s](%s)", c.goType(ret), res.code)
+		f.returnStmt(leaf(fmt.Sprintf("rbAsOrZero[%s](%s)", c.goType(ret), res.code)))
 	case !isVoid(ret):
 		f.returnStmt(f.coerceX(&parser.NilNode{}, res, ret))
 	case res.code != "":
@@ -834,16 +834,16 @@ func (c *Compiler) dynAdapterBody(cls *Class, e entry, s slot) string {
 		t := subst(p.Type, env)
 		if p.Rest {
 			rest = t.String()
-			f.emit("args_ := make([]any, 0, %d+len(rest_))", len(sm.Params))
+			f.define("args_", leaf(fmt.Sprintf("make([]any, 0, %d+len(rest_))", len(sm.Params))))
 			continue
 		}
 		vals = append(vals, f.coerce(nil, expr{code: goParamName(sm.Params, i), typ: t}, TAny{}))
 	}
 	if rest == "" {
-		f.emit("args_ := make([]any, 0, %d)", len(sm.Params)+1)
+		f.define("args_", leaf(fmt.Sprintf("make([]any, 0, %d)", len(sm.Params)+1)))
 	}
 	if len(vals) > 0 {
-		f.emit("args_ = append(args_, %s)", strings.Join(vals, ", "))
+		f.assignTo("args_", leaf("append(args_, "+strings.Join(vals, ", ")+")"))
 	}
 	for _, p := range sm.Params {
 		if p.Rest {

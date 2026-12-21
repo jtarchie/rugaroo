@@ -253,8 +253,8 @@ func (f *fctx) genIvarRead(n *parser.InstanceVariableReadNode) expr {
 func (f *fctx) genIncluderIvarWrite(n *parser.InstanceVariableWriteNode) expr {
 	v := f.genExpr(n.Value, nil)
 	tmp := f.newTmp()
-	f.emit("var %s any = %s", tmp, f.coerce(n.Value, v, TAny{}))
-	f.emit("rbIvarSet(%s, Symbol(%q), %s)", f.selfCode, n.Name, tmp)
+	f.varDecl(tmp, "any", f.coerceX(n.Value, v, TAny{}))
+	f.exprStmt(leaf(fmt.Sprintf("rbIvarSet(%s, Symbol(%q), %s)", f.selfCode, n.Name, tmp)))
 	return expr{code: tmp, typ: TAny{}, done: true}
 }
 
@@ -750,8 +750,8 @@ func (f *fctx) genIvarsEval(b *parser.BlockNode, recv expr) (expr, bool) {
 		w := x.(*parser.InstanceVariableWriteNode) //nolint:forcetypeassert // checked above
 		v := f.genExpr(w.Value, nil)
 		val := f.newTmp()
-		f.emit("var %s any = %s", val, f.coerce(w.Value, v, TAny{}))
-		f.emit("rbIvarSet(%s, Symbol(%q), %s)", tmp, w.Name, val)
+		f.varDecl(val, "any", f.coerceX(w.Value, v, TAny{}))
+		f.exprStmt(leaf(fmt.Sprintf("rbIvarSet(%s, Symbol(%q), %s)", tmp, w.Name, val)))
 		last = expr{code: val, typ: TAny{}}
 	}
 	return last, true

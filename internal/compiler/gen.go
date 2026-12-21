@@ -1024,11 +1024,11 @@ func (f *fctx) genReturn(n *parser.ReturnNode) {
 		case n.Arguments != nil:
 			f.emitExprStmt(n, e)
 		}
-		f.emit("panic(rbReturnOf(%s, %s))", f.retTok, v)
+		f.exprStmt(leaf(fmt.Sprintf("panic(rbReturnOf(%s, %s))", f.retTok, v)))
 		return
 	}
 	if f.closures > 0 && f.lenient() { // gem code (decision 172): fails only if it runs
-		f.emit("panic(NewNotImplementedError(Ref(String(%q))))", fmt.Sprintf("rugaroo: non-local return from a block at %s:%d (decision 4)", f.f.Name, f.f.line(n.Location.StartOffset)))
+		f.exprStmt(leaf(fmt.Sprintf("panic(NewNotImplementedError(Ref(String(%q))))", fmt.Sprintf("rugaroo: non-local return from a block at %s:%d (decision 4)", f.f.Name, f.f.line(n.Location.StartOffset)))))
 		return
 	}
 	if f.closures > 0 {
@@ -1237,7 +1237,7 @@ func blockReturns(n parser.Node, inBlock bool) bool {
 func (f *fctx) returnUnwind(m *Method, namedRet bool) {
 	f.retTok = "rbRetTok_"
 	f.indent = 1
-	f.emit("rbRetTok_ := new(byte)")
+	f.define("rbRetTok_", leaf("new(byte)"))
 	switch gt := f.c.goType(m.Ret); {
 	case !namedRet:
 		f.emit("defer rbReturnRecover(rbRetTok_, nil)")

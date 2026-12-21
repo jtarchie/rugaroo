@@ -639,14 +639,14 @@ func (f *fctx) genGlobalWrite(n *parser.GlobalVariableWriteNode) expr {
 		var code string
 		if typeEq(e.typ, f.cls("Float")) { // through a variable: a literal is a Go constant, which Integer(123.5) rejects
 			fl := f.newTmp()
-			f.emit("var %s Float = %s", fl, e.code)
+			f.varDecl(fl, "Float", nodeOf(e))
 			code = "Integer(" + fl + ")"
 		} else {
 			code = f.coerce(n.Value, e, it)
 		}
 		tmp := f.newTmp()
-		f.emit("var %s Integer = %s", tmp, code) // typed: a literal alone would be Go's int
-		f.emit("rbLineNo.Store(int64(%s))", tmp)
+		f.varDecl(tmp, "Integer", goIdentOr(code)) // typed: a literal alone would be Go's int
+		f.exprStmt(leaf("rbLineNo.Store(int64(" + tmp + "))"))
 		return expr{code: tmp, typ: it}
 	}
 	if n.Name == "$~" || n.Name == "$LAST_MATCH_INFO" { // the frame's last match, set as a MatchData or nil (decision 364)

@@ -719,7 +719,7 @@ func (f *fctx) assignTarget(target parser.Node, v expr) {
 			return
 		}
 		if fn := map[string]string{"$stdout": "rbSetStdout", "$stderr": "rbSetStderr"}[name]; fn != "" { // `$stderr, old = out, $stderr`
-			f.emit("%s(%s)", fn, f.coerce(t, v, TAny{}))
+			f.exprStmt(leaf(fmt.Sprintf("%s(%s)", fn, f.coerce(t, v, TAny{}))))
 			return
 		}
 		f.errorf(target, "global variable %s cannot be assigned in a multiple assignment", t.Name)

@@ -218,7 +218,7 @@ func (f *fctx) bindSplatParams(n parser.Node, y Type, lead blockParams, rest str
 	case TAny: // MRI's to_ary: an Array splits, anything else is the first param
 		return []string{p}, func() {
 			a := f.newTmp()
-			f.emit("%s := rbToAry(%s)", a, p)
+			f.define(a, leaf("rbToAry("+p+")"))
 			for i, nm := range lead {
 				f.bindBlockParam(nm.Name, flatOpt(expr{code: fmt.Sprintf("rbSplatAt(%s, %d)", a, i), typ: TOpt{Elem: TAny{}}}))
 			}
@@ -387,7 +387,7 @@ func (f *fctx) bindArraySplat(n parser.Node, names blockParams, elem Type, untyp
 		a := p
 		if untyped {
 			a = f.newTmp()
-			f.emit("%s := rbToAry(%s)", a, p)
+			f.define(a, leaf("rbToAry("+p+")"))
 		}
 		for i, nm := range names {
 			e := genericOpt(expr{code: fmt.Sprintf("%s(%s, %d)", splat, a, i), typ: TOpt{Elem: elem}})
@@ -488,7 +488,7 @@ func (f *fctx) plainBlockParam(n parser.Node, name string, t Type, destructure *
 	p := f.newTmp()
 	*destructure = append(*destructure, func() {
 		v := f.blockParam(name, TAny{})
-		f.emit("var %s any = %s", v.goName, f.coerce(n, expr{code: p, typ: t}, TAny{}))
+		f.varDecl(v.goName, "any", f.coerceX(n, expr{code: p, typ: t}, TAny{}))
 	})
 	return p
 }
@@ -888,7 +888,7 @@ func (f *fctx) bindFromRest(names blockParams, et Type) ([]string, func()) {
 	rp := f.newTmp()
 	return []string{rp + " ..." + f.c.goType(et)}, func() {
 		if _, untyped := et.(TAny); untyped && len(names) > 1 {
-			f.emit("%s = rbAutoSplat(%s)", rp, rp) // a proc of two or more params splats a lone Array, as MRI's (decision 302)
+			f.assignTo(rp, leaf("rbAutoSplat("+rp+")")) // a proc of two or more params splats a lone Array, as MRI's (decision 302)
 		}
 		for i, nm := range names {
 			f.bindBlockParam(nm.Name, expr{code: fmt.Sprintf("rbArgAt(%s, %d)", rp, i), typ: et})
@@ -1203,7 +1203,7 @@ func (f *fctx) genUnionIterCall(n *parser.CallNode, u TUnion, t tail) bool {
 		switch {
 		case isNil(m):
 			f.warn(n, "%s called on %s, which may be nil (raises NoMethodError on nil)", n.Name, u)
-			f.emit("panic(rbNoMethod(%q, nil, false))", n.Name)
+			f.exprStmt(leaf(fmt.Sprintf("panic(rbNoMethod(%q, nil, false))", n.Name)))
 		case entries[i] != nil:
 			f.genIterLoop(n, entries[i], expr{code: sw, typ: m})
 		case f.lenient() && isTuple(m) && f.resolve(arrayOfAny(f.c), n.Name) != nil && f.resolve(arrayOfAny(f.c), n.Name).M.Iterator:
@@ -1213,7 +1213,7 @@ func (f *fctx) genUnionIterCall(n *parser.CallNode, u TUnion, t tail) bool {
 			obj := f.genMethodCall(n, expr{code: sw, typ: m}, "__getobj__", nil, nil)
 			f.genStmt(&parser.CallNode{Location: n.Location, Receiver: &exprNode{Node: n, e: obj}, Name: n.Name, Arguments: n.Arguments, Block: n.Block}, tail{})
 		case f.lenient() && f.resolve(m, n.Name) == nil: // a gem's member without the method: NoMethodError if taken, as MRI's
-			f.emit("panic(rbNoMethod(%q, %s, false))", n.Name, sw)
+			f.exprStmt(leaf(fmt.Sprintf("panic(rbNoMethod(%q, %s, false))", n.Name, sw)))
 		default:
 			f.emitExprStmt(n, f.genMethodCall(n, expr{code: sw, typ: m}, n.Name, callArgs(n), n.Block))
 		}

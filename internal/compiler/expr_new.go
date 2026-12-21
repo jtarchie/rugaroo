@@ -381,7 +381,7 @@ func (f *fctx) genGoTypeNew(n parser.Node, cls *Class, args []parser.Node, exprs
 		if len(t.Args) > 0 {
 			targs = "[" + f.c.goTypes(t.Args) + "]"
 		}
-		f.emit("%s := %s%s()", tmp, cls.ctorName(), targs)
+		f.define(tmp, leaf(fmt.Sprintf("%s%s()", cls.ctorName(), targs)))
 		obj := expr{code: tmp, typ: t}
 		prev := f.implicitCall
 		f.implicitCall = true // new calls the private initialize
@@ -395,7 +395,7 @@ func (f *fctx) genGoTypeNew(n parser.Node, cls *Class, args []parser.Node, exprs
 	if sup := cls.Super; cls.hashBase && len(exprs) == 0 && len(args) > 0 && !sup.mutable() && sup.meta != nil && (init == nil || init.Owner == sup) {
 		// `Name.new("bob")` on a String (Pathname) subclass: the base's own new builds the embedded value
 		tmp := f.newTmp()
-		f.emit("%s := %s()", tmp, cls.ctorName())
+		f.define(tmp, leaf(cls.ctorName()+"()"))
 		built := f.genMethodCall(n, expr{code: classVar(sup), typ: TClass{C: sup.meta}, classObj: true}, "new", args, block)
 		f.emit("%s.%s = %s", tmp, superField(sup), f.coerce(n, built, TClass{C: sup}))
 		return expr{code: tmp, typ: TClass{C: cls}}

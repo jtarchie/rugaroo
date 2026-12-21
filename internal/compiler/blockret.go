@@ -270,7 +270,7 @@ func (f *fctx) blockArgFlag(n parser.Node, m *Method, env map[string]Type, block
 	if fl == nil || !fl.used {
 		return code, nil
 	}
-	f.emit("var %s bool", fl.stop)
+	f.varDecl(fl.stop, "bool", nil)
 	if fl.hasVal {
 		f.varDecl(fl.val, f.c.goType(f.ret), nil)
 	}

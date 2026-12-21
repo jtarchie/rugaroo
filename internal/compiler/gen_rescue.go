@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/token"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
@@ -34,7 +35,7 @@ func (f *fctx) leaveWrapper(k jumpKind) {
 		return
 	}
 	f.wrap.used[k] = true
-	f.emit("%s = %d", f.wrap.flag, k)
+	f.assignTo(f.wrap.flag, leaf(strconv.Itoa(int(k))))
 	f.bareReturn()
 }
 
@@ -141,7 +142,7 @@ func (f *fctx) genBegin(n *parser.BeginNode, t tail) {
 		f.retryFlag, f.retryDepth = saved, savedDepth
 	})
 	if slices.Contains(w.used[:], true) {
-		f.emit("%s := 0", w.flag)
+		f.define(w.flag, leaf("0"))
 	}
 	if retry {
 		// `retry` leaves the rescue with the flag set; the begin runs again
@@ -218,15 +219,15 @@ func (f *fctx) genWrapper(n *parser.BeginNode, inner tail, w *wrapFrame) {
 			f.indent++
 			for rc := n.RescueClause; rc != nil; rc = rc.Subsequent {
 				if rc.Reference != nil || readsErrorInfo(rc.Statements) { // `=> e` or $! may ask for its backtrace: record the frames now (decisions 106, 414)
-					f.emit("r_ = rbCaptureBacktrace(r_)")
+					f.assignTo("r_", leaf("rbCaptureBacktrace(r_)"))
 					break
 				}
 			}
-			f.emit("r_ = rbWrapPanic(r_)")
+			f.assignTo("r_", leaf("rbWrapPanic(r_)"))
 			for rc := n.RescueClause; rc != nil; rc = rc.Subsequent {
 				f.genRescueClause(rc, inner)
 			}
-			f.emit("panic(r_)")
+			f.exprStmt(leaf("panic(r_)"))
 			f.indent--
 			f.emit("}")
 			f.indent--
@@ -247,10 +248,10 @@ func (f *fctx) genWrapper(n *parser.BeginNode, inner tail, w *wrapFrame) {
 			pending := ""
 			switch {
 			case terminates(n.EnsureClause.Statements):
-				f.emit("_ = recover()") // it always jumps: the exception is dropped
+				f.assignTo("_", leaf("recover()")) // it always jumps: the exception is dropped
 			case containsJump(n.EnsureClause):
 				pending = f.newTmp()
-				f.emit("%s := recover()", pending)
+				f.define(pending, leaf("recover()"))
 			}
 			f.genStmts(n.EnsureClause.Statements, tail{})
 			if pending != "" {
@@ -270,7 +271,7 @@ func (f *fctx) genWrapper(n *parser.BeginNode, inner tail, w *wrapFrame) {
 	} else {
 		// begin/else: the rescues guard the body only, so they live in an inner
 		// literal; else runs after it when the body finished, under ensure
-		f.emit("%s := false", ran)
+		f.define(ran, leaf("false"))
 		f.emit("rbBegin(func() {")
 		f.buf.add(rescue)
 		f.buf.add(body)

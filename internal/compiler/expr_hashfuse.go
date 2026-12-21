@@ -102,7 +102,7 @@ func (f *fctx) genFusedSlot(n parser.Node, recv expr, ht TClass, key expr, op st
 	saved := f.enterBlock()
 	val := f.genOp(n, expr{code: "(*" + slot + ")", typ: v}, op, value)
 	f.assignTo(res, f.coerceX(n, val, v))
-	f.emit("%s.rbCheckFrozen()", recv.code)
+	f.exprStmt(leaf(recv.code + ".rbCheckFrozen()"))
 	f.emit("*%s = %s", slot, res)
 	f.leaveBlock(saved)
 	f.indent--
@@ -135,7 +135,7 @@ func (f *fctx) genFusedElem(n parser.Node, recv expr, elem Type, idx expr, op st
 	saved := f.enterBlock()
 	val := f.genOp(n, expr{code: recv.code + ".s[" + i + "]", typ: elem}, op, value)
 	f.assignTo(res, f.coerceX(n, val, elem))
-	f.emit("%s.rbCheckFrozen()", recv.code)
+	f.exprStmt(leaf(recv.code + ".rbCheckFrozen()"))
 	f.emit("%s.s[%s] = %s", recv.code, i, res)
 	f.leaveBlock(saved)
 	f.indent--

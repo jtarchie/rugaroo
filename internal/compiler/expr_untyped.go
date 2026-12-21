@@ -86,7 +86,7 @@ func (f *fctx) dynStringScan(n parser.Node, recv expr, args []parser.Node) expr 
 	for _, a := range args {
 		codes = append(codes, f.coerce(a, f.genExpr(a, nil), TAny{}))
 	}
-	f.emit("%s = rbDyn%s(%s)", res, f.c.dynGoName("scan"), strings.Join(codes, ", "))
+	f.assignTo(res, leaf(fmt.Sprintf("rbDyn%s(%s)", f.c.dynGoName("scan"), strings.Join(codes, ", "))))
 	f.leaveBlock(saved)
 	f.indent--
 	f.emit("}")
@@ -404,7 +404,7 @@ func (f *fctx) dynEnumBlock(n parser.Node, recv expr, name string, args []parser
 		f.define(rv, nodeOf(recv))
 		f.define(kt, f.coerceX(args[0], f.genExpr(args[0], nil), TAny{}))
 		args = []parser.Node{&exprNode{e: expr{code: kt, typ: TAny{}}}}
-		f.emit("%s = rbFetchMiss", tmp)
+		f.assignTo(tmp, leaf("rbFetchMiss"))
 		f.openIf(&ast.ExprStmt{X: leaf(fmt.Sprintf("%s, ok := rbUnbox(%s).(interface{ _Lookup(k any) any })", lk, rv))}, leaf("ok"))
 		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(v)}, Tok: token.DEFINE, Rhs: []ast.Expr{leaf(fmt.Sprintf("%s._Lookup(%s)", lk, kt))}}, leaf(v+" != rbNoKey"))
 		f.assignTo(tmp, goIdentOr(v))
@@ -425,7 +425,7 @@ func (f *fctx) dynEnumBlock(n parser.Node, recv expr, name string, args []parser
 					f.probe(func() { err = catchCompileError(func() { f.genIterLoop(call, e, on) }) })
 					f.indent++
 					if err != nil {
-						f.emit("panic(rbNoMethod(%q, %s, false))", name, r)
+						f.exprStmt(leaf(fmt.Sprintf("panic(rbNoMethod(%q, %s, false))", name, r)))
 					} else {
 						f.genIterLoop(call, e, on)
 						f.assignTo(tmp, goIdentOr(r))
@@ -442,7 +442,7 @@ func (f *fctx) dynEnumBlock(n parser.Node, recv expr, name string, args []parser
 			fmt.Fprintf(os.Stderr, "rugaroo: arm %s of %s does not compile: %s\n", strings.TrimSuffix(strings.TrimPrefix(head, "case "), ":"), name, err.Error())
 		}
 		if err != nil {
-			f.emit("panic(rbNoMethod(%q, %s, false))", name, r)
+			f.exprStmt(leaf(fmt.Sprintf("panic(rbNoMethod(%q, %s, false))", name, r)))
 		} else if e := f.genMethodCall(n, on, name, args, block); isVoid(e.typ) || e.stmt {
 			f.emitExprStmt(n, e)
 		} else {
@@ -812,7 +812,7 @@ func (f *fctx) dynContainerCall(n parser.Node, recv expr, name string, args []pa
 		f.probe(func() { err = catchCompileError(func() { f.genMethodCall(n, on, name, args, nil) }) })
 		f.indent++
 		if err != nil {
-			f.emit("panic(rbNoMethod(%q, %s, false))", name, r)
+			f.exprStmt(leaf(fmt.Sprintf("panic(rbNoMethod(%q, %s, false))", name, r)))
 		} else {
 			f.assignTo(tmp, f.coerceX(n, f.genMethodCall(n, on, name, args, nil), TAny{}))
 		}
@@ -1290,7 +1290,7 @@ func (f *fctx) dynEachForward(n parser.Node, recv expr) expr {
 	// called without a block (prime's `Prime.instance.each` over a generator a mock made untyped): x.each with none,
 	// as MRI's `x.each(&nil)` is (decision 410)
 	rt, out := f.newTmp(), f.newTmp()
-	f.emit("var %s any = %s", rt, f.coerce(n, recv, TAny{}))
+	f.varDecl(rt, "any", f.coerceX(n, recv, TAny{}))
 	// a lazy Enumerator over x's each, pulled one value at a time as MRI's is: an eager one collects every value first,
 	// which never ends for prime's infinite generator
 	without := fmt.Sprintf("rbEnumOf(rbSeq(func(y func(any)) { rbEachAny(%s, 1, func(xs_ ...any) { y(xs_[0]) }) }), %s, \"each\", nil, nil)", rt, rt)
@@ -1471,7 +1471,7 @@ func (f *fctx) sendSwitch(n parser.Node, recv expr, on []*Class, args []parser.N
 	f.caseClause(nil)
 	f.indent++
 	if complete {
-		f.emit("panic(rbNoMethod(%s, %s, false))", key, f.coerce(n, recv, TAny{}))
+		f.exprStmt(leaf(fmt.Sprintf("panic(rbNoMethod(%s, %s, false))", key, f.coerce(n, recv, TAny{}))))
 	} else {
 		if f.m == nil || !f.m.quietDynamic {
 			f.noteDynSite(n, n, recv.typ, fmt.Sprintf("dynamic call: send with a computed name (the %s*%s names that are not direct calls)", pre, suf))

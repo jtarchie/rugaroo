@@ -18,12 +18,12 @@ func (f *fctx) hoistLocals(scope int) {
 	}
 	if scope == methodScope {
 		for _, name := range slices.Sorted(maps.Keys(f.ivarBufs)) {
-			f.emit("var %s []byte", ivarBuf(name))
+			f.varDecl(ivarBuf(name), "[]byte", nil)
 		}
 	}
 	for _, li := range sortedLocals(f.locals) {
 		if li.scope == scope && li.appended && !strings.HasSuffix(f.appendBufRef(li.name), ".b") { // an out parameter appends through its caller's buffer
-			f.emit("var %s []byte", appendBuf(li.name))
+			f.varDecl(appendBuf(li.name), "[]byte", nil)
 			if li.plusBuf {
 				f.discardStmt(goIdentOr(appendBuf(li.name)))
 			}
@@ -256,7 +256,7 @@ func (f *fctx) narrowAssign(v *local, val expr) (expr, bool) {
 		return expr{}, false
 	}
 	tmp := f.newTmp()
-	f.emit("%s := %s.(%s)", tmp, v.goName, f.c.goType(val.typ))
+	f.define(tmp, leaf(fmt.Sprintf("%s.(%s)", v.goName, f.c.goType(val.typ))))
 	f.discardStmt(goIdentOr(tmp))
 	f.applyNarrow([]narrowInfo{{local: v, typ: val.typ, code: tmp, assigned: true}})
 	return expr{code: tmp, typ: val.typ, stmt: true, done: true}, true

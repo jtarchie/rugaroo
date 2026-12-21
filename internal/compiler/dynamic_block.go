@@ -75,7 +75,7 @@ func (c *Compiler) dynBlockArg(f *fctx, m *Method, env map[string]Type) parser.N
 	if m.Block.Optional { // the method sees no block, as `block_given?` does
 		f.emit("if blk_ == nil {\n\tblkFn_ = nil\n}")
 	}
-	f.emit("_ = blkFn_")
+	f.assignTo("_", leaf("blkFn_"))
 	if m.Block.Optional && !m.Iterator && self == nil { // as it is: a Proc wrapped around it would never be nil (decision 307)
 		return &parser.BlockArgumentNode{Expression: &exprNode{e: expr{code: "blkFn_", typ: TFunc{Params: ps, Ret: ret}}}}
 	}
@@ -122,7 +122,7 @@ func (c *Compiler) dynBlockTwin(f *fctx, e *entry, recv expr, env map[string]Typ
 	env = twinEnv(tw.M, env)
 	f.openIf(&ast.ExprStmt{X: leaf("blk_, args := rbPopBlock(args)")}, leaf("blk_ != nil"))
 	f.indent++
-	f.emit("rbArity(len(args), %d, %d)", len(tw.M.Params), len(tw.M.Params))
+	f.exprStmt(leaf(fmt.Sprintf("rbArity(len(args), %d, %d)", len(tw.M.Params), len(tw.M.Params))))
 	blk := c.dynBlockArg(f, tw.M, env)
 	nodes := make([]parser.Node, len(tw.M.Params))
 	for i, p := range tw.M.Params {
@@ -167,7 +167,7 @@ func (c *Compiler) dynIterCall(f *fctx, e *entry, recv expr, env map[string]Type
 		vars[i] = fmt.Sprintf("y%d_", i)
 	}
 	call := f.callCode(e, recv, codes, env)
-	f.emit("var last_ any")
+	f.varDecl("last_", "any", nil)
 	f.openIf(nil, leaf("blk_ == nil"))
 	if len(vars) == 1 && e.M.File.isPrelude() && !mentionsVar(subst(e.M.Block.Params[0], env)) { // a prelude iterator without a block answers an Enumerator, as iterEnum's typed call does; not over a type variable, whose Enumerator would instantiate itself (Homebrew's `each_strongly_connected_component.to_a` on a TSort includer held untyped)
 		f.emit("\treturn rbEnumOf(%s, any(self), %q, nil, nil)", call, e.M.Name)
@@ -179,9 +179,9 @@ func (c *Compiler) dynIterCall(f *fctx, e *entry, recv expr, env map[string]Type
 	f.emit("\tlast_ = blk_.fn(%s)", strings.Join(vars, ", "))
 	f.emit("}")
 	if (eachReturnsSelf[e.M.Name] || coreEach(e.M)) && e.M.File.isPrelude() { // a core each-like iterator answers its receiver (`n.times do ... end && rest`, rubocop-ast's generated matchers; decision 444)
-		f.emit("_ = last_")
-		f.emit("return any(self)")
+		f.assignTo("_", leaf("last_"))
+		f.returnStmt(leaf("any(self)"))
 		return
 	}
-	f.emit("return last_")
+	f.returnStmt(leaf("last_"))
 }

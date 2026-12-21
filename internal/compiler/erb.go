@@ -310,10 +310,10 @@ func (f *fctx) genERBCall(n *parser.CallNode) (expr, bool) {
 		return expr{}, false
 	}
 	if r, ok := n.Receiver.(*parser.LocalVariableReadNode); ok {
-		f.emit("_ = %s // the template object: its result is spliced here", f.readLocal(r).goName)
+		f.assignTo("_", leaf(f.readLocal(r).goName+" // the template object: its result is spliced here"))
 	}
 	tmp := f.newTmp()
-	f.emit("var %s String", tmp)
+	f.varDecl(tmp, "String", nil)
 	f.emit("{")
 	savedFile, savedBlock := f.f, f.enterBlock()
 	f.f = snippet
@@ -326,7 +326,7 @@ func (f *fctx) genERBCall(n *parser.CallNode) (expr, bool) {
 	f.leaveBlock(savedBlock)
 	f.emit("}")
 	if n.Name == "run" {
-		f.emit("rbWriteOut(string(%s))", tmp)
+		f.exprStmt(leaf("rbWriteOut(string(" + tmp + "))"))
 		return expr{code: "", typ: TNil{}, stmt: true, done: true}, true
 	}
 	return expr{code: tmp, typ: f.cls("String")}, true

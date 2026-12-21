@@ -1208,7 +1208,7 @@ func (f *fctx) nilKeyLookup(n parser.Node, e *entry, recv expr, args []parser.No
 	hit := f.callEntry(n, e, recv, []parser.Node{&exprNode{Node: args[0], e: expr{code: derefOpt(k, a.typ), typ: kt}}}, nil)
 	res := f.newTmp()
 	if miss == "false" {
-		f.emit("%s := Boolean(false)", res)
+		f.define(res, leaf("Boolean(false)"))
 		f.emit("if %s {\n\t%s = %s\n}", optNotNil(k, a.typ), res, f.coerce(n, hit, f.cls("Boolean")))
 		return expr{code: res, typ: f.cls("Boolean")}, true
 	}

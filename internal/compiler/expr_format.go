@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -96,7 +97,7 @@ func (f *fctx) genLiteralFormat(n *parser.CallNode) (expr, bool) {
 		if f.fmtScalar(t) { // typed: an untyped Go constant would default to string or int
 			f.varDecl(tmp, f.c.goType(t), f.coerceX(a, v, t))
 		} else {
-			f.emit("var %s any = %s", tmp, f.coerce(a, v, TAny{}))
+			f.varDecl(tmp, "any", f.coerceX(a, v, TAny{}))
 		}
 		vals[i] = tmp
 	}
@@ -105,15 +106,15 @@ func (f *fctx) genLiteralFormat(n *parser.CallNode) (expr, bool) {
 		size += len(d.text) + max(d.width, 8)
 	}
 	buf := f.newTmp()
-	f.emit("%s := make([]byte, 0, %d)", buf, size)
+	f.define(buf, leaf(fmt.Sprintf("make([]byte, 0, %d)", size)))
 	for i, d := range dirs {
 		if d.text != "" {
-			f.emit("%s = append(%s, %s...)", buf, buf, strconv.Quote(d.text))
+			f.assignTo(buf, leaf(fmt.Sprintf("append(%s, %s...)", buf, strconv.Quote(d.text))))
 		}
 		f.assignTo(buf, goIdentOr(f.fmtCall(buf, d, vals[i], types[i])))
 	}
 	if tail != "" {
-		f.emit("%s = append(%s, %s...)", buf, buf, strconv.Quote(tail))
+		f.assignTo(buf, leaf(fmt.Sprintf("append(%s, %s...)", buf, strconv.Quote(tail))))
 	}
 	return expr{code: "String(" + buf + ")", typ: f.cls("String")}, true
 }

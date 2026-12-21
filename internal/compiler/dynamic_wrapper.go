@@ -516,7 +516,7 @@ func (c *Compiler) emitDynCall(f *fctx, e *entry, recv expr, env map[string]Type
 		if c.emitDynPostCall(f, e, recv, env) {
 			return
 		}
-		f.emit("panic(NewArgumentError(Ref(String(%q))))", "rugaroo: "+m.String()+" takes post parameters, which a call on an untyped value cannot pass (decision 23)")
+		f.exprStmt(leaf(fmt.Sprintf("panic(NewArgumentError(Ref(String(%q))))", "rugaroo: "+m.String()+" takes post parameters, which a call on an untyped value cannot pass (decision 23)")))
 		return
 	}
 	var req, opt int
@@ -547,7 +547,7 @@ func (c *Compiler) emitDynCall(f *fctx, e *entry, recv expr, env map[string]Type
 	}
 	c.dynWideClassOverloads(f, e, recv, req, maxArgs)
 	c.dynArityOverloads(f, e, recv, env, req, maxArgs)
-	f.emit("rbArity(len(args), %d, %d)", req, maxArgs)
+	f.exprStmt(leaf(fmt.Sprintf("rbArity(len(args), %d, %d)", req, maxArgs)))
 	if mix && rest == nil && opt == 0 {
 		c.dynTwinsAndNumbers(f, e, recv, env)
 	}
@@ -664,7 +664,7 @@ func (f *fctx) emitDynReturn(res expr) {
 		f.exprStmt(nodeOf(res))
 	}
 	if !res.noreturn {
-		f.emit("return nil")
+		f.returnStmt(leaf("nil"))
 	}
 }
 
@@ -963,7 +963,7 @@ func (c *Compiler) emitDynPostCall(f *fctx, e *entry, recv expr, env map[string]
 	if rest != nil {
 		maxArgs = -1
 	}
-	f.emit("rbArity(len(args), %d, %d)", len(lead)+len(post), maxArgs)
+	f.exprStmt(leaf(fmt.Sprintf("rbArity(len(args), %d, %d)", len(lead)+len(post), maxArgs)))
 	arg := func(t Type, idx string) parser.Node {
 		code := "args[" + idx + "]"
 		if !isAny(t) {

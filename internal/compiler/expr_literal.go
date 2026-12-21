@@ -351,14 +351,14 @@ func (f *fctx) interpAppend(parts []interpPart) bool {
 		return false
 	}
 	arr, buf := f.newTmp(), f.newTmp()
-	f.emit("var %s [64]byte", arr)
-	f.emit("%s := %s[:0]", buf, arr)
+	f.varDecl(arr, "[64]byte", nil)
+	f.define(buf, leaf(arr+"[:0]"))
 	for _, p := range parts {
 		switch {
 		case p.kind == 'i':
-			f.emit("%s = strconv.AppendInt(%s, int64(%s), 10)", buf, buf, p.int)
+			f.assignTo(buf, leaf(fmt.Sprintf("strconv.AppendInt(%s, int64(%s), 10)", buf, p.int)))
 		case p.code != `""`:
-			f.emit("%s = append(%s, %s...)", buf, buf, p.code)
+			f.assignTo(buf, leaf(fmt.Sprintf("append(%s, %s...)", buf, p.code)))
 		}
 	}
 	parts[0].code = buf

@@ -157,7 +157,7 @@ func (f *fctx) hoistedStrCall(n *parser.CallNode) (expr, bool) {
 		return expr{code: h.length, typ: intT}, true
 	case n.Name == "[]" && (len(args) == 1 || len(args) == 2):
 		dst := f.newTmp() // this call's own String: declared here, so a loop's next pass, or a kept String?, never shares it
-		f.emit("var %s String", dst)
+		f.varDecl(dst, "String", nil)
 		codes := []string{f.genExpr(r, nil).code}
 		for _, a := range args {
 			codes = append(codes, f.genExpr(a, intT).code)
@@ -232,7 +232,7 @@ func (f *fctx) cachedIvarStrCall(n *parser.CallNode) (expr, bool) {
 	}
 	lim, dst := f.newTmp(), f.newTmp()
 	f.emit("_, %s := rbStrCacheLenA(%s, %s)", lim, cache, s)
-	f.emit("var %s String", dst)
+	f.varDecl(dst, "String", nil)
 	codes := []string{s}
 	for _, a := range args {
 		codes = append(codes, f.genExpr(a, intT).code)

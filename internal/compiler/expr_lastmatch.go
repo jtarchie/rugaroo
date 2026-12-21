@@ -24,7 +24,7 @@ func (f *fctx) subBlockLastMatch(n parser.Node, recv expr, name string, args []p
 	r := f.newTmp()
 	f.define(r, nodeOf(recv))
 	pat := f.newTmp()
-	f.emit("%s := rbPattern(%s)", pat, f.coerce(args[0], f.genExpr(args[0], nil), TAny{}))
+	f.define(pat, leaf(fmt.Sprintf("rbPattern(%s)", f.coerce(args[0], f.genExpr(args[0], nil), TAny{}))))
 	sig, suffix := e.M.Block, ""
 	if str { // a String replacement needs no to_s through an untyped value (decision 489)
 		s := *sig

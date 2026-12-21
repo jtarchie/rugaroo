@@ -404,7 +404,7 @@ func (f *fctx) genRescueModifier(n *parser.RescueModifierNode, expected Type) ex
 	e = f.genExpr(n.Expression, typ)
 	if isVoid(e.typ) && !isNil(e.typ) { // `require(x) rescue nil`: the call runs, its value is nil
 		f.emitExprStmt(n, e)
-		f.emit("%s = nil", tmp)
+		f.assignTo(tmp, leaf("nil"))
 	} else {
 		f.assignTo(tmp, f.coerceX(n, e, typ))
 	}

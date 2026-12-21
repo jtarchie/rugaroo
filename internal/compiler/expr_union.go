@@ -150,7 +150,7 @@ func (f *fctx) unionCall(n parser.Node, recv expr, u TUnion, name string, args [
 	args = f.pinArgs(args, len(args))
 	return f.unionSwitch(n, recv.code, u, func(m Type, code string) (expr, bool) {
 		if raises(m) {
-			f.emit("panic(rbNoMethod(%q, nil, false))", name)
+			f.exprStmt(leaf(fmt.Sprintf("panic(rbNoMethod(%q, nil, false))", name)))
 			return expr{}, false
 		}
 		if isNil(m) && nilOwn { // the program's own NilClass method (decision 186)

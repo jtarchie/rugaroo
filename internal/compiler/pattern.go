@@ -60,9 +60,9 @@ func (f *fctx) patWrap(pm *patMatch, subj expr, code *stmtList) {
 		f.discardStmt(nodeOf(subj))
 	}
 	if pm.single {
-		f.emit("var %s string", pm.err)
+		f.varDecl(pm.err, "string", nil)
 		if pm.usesKey {
-			f.emit("var %s bool", pm.keyHit)
+			f.varDecl(pm.keyHit, "bool", nil)
 			f.emit("var %s, %s any", pm.key, pm.matchee)
 		}
 	}
@@ -132,7 +132,7 @@ func (f *fctx) genInArms(n parser.Node, subj expr, subjLocal *local, arms []pars
 		f.patRaise(n, pm, subj)
 		return
 	}
-	f.emit("var %s bool", okVar)
+	f.varDecl(okVar, "bool", nil)
 	f.buf.add(code)
 	f.openIf(nil, goIdentOr(okVar))
 	saved := f.enterBlock()
@@ -213,7 +213,7 @@ func (f *fctx) genMatchRequired(n *parser.MatchRequiredNode) expr {
 	pm := f.newPatMatch(true)
 	okVar := f.newTmp()
 	code := f.capture(func() {
-		f.emit("var %s bool", okVar)
+		f.varDecl(okVar, "bool", nil)
 		saved := f.enterBlock()
 		f.genPat(pm, n.Pattern, subj, func(expr) { f.assignTo(okVar, leaf("true")) })
 		f.leaveBlock(saved)
@@ -260,7 +260,7 @@ func (f *fctx) matchPredicate(n *parser.MatchPredicateNode) (expr, *patMatch) {
 	pm := f.newPatMatch(false)
 	okVar := f.newTmp()
 	code := f.capture(func() {
-		f.emit("var %s bool", okVar)
+		f.varDecl(okVar, "bool", nil)
 		saved := f.enterBlock()
 		f.genPat(pm, n.Pattern, subj, func(expr) { f.assignTo(okVar, leaf("true")) })
 		f.leaveBlock(saved)
@@ -286,12 +286,12 @@ func (f *fctx) patRaise(n parser.Node, pm *patMatch, subj expr) {
 		}
 		recv := &parser.ConstantReadNode{Location: n.GetLocation(), Name: "NoMatchingPatternKeyError"}
 		e := f.genExpr(&parser.CallNode{Location: n.GetLocation(), Receiver: recv, Name: "__for", Arguments: &parser.ArgumentsNode{Location: n.GetLocation(), Arguments: args}}, nil)
-		f.emit("panic(%s)", f.withCause(e.code))
+		f.exprStmt(leaf("panic(" + f.withCause(e.code) + ")"))
 		f.indent--
 		f.emit("}")
 	}
 	e := f.genNew(n, f.c.classes["NoMatchingPatternError"], nil, []expr{{code: "String(" + msg + ")", typ: strT}}, nil, nil)
-	f.emit("panic(%s)", f.withCause(e.code))
+	f.exprStmt(leaf("panic(" + f.withCause(e.code) + ")"))
 }
 
 func (f *fctx) withCause(code string) string {
@@ -347,7 +347,7 @@ func (f *fctx) patFail(pm *patMatch, fail func() string) {
 	pm.keyFail = false
 	msg := fail()
 	if pm.usesKey && !pm.keyFail {
-		f.emit("%s = false", pm.keyHit)
+		f.assignTo(pm.keyHit, leaf("false"))
 	}
 	f.assignTo(pm.err, goIdentOr(msg))
 }
@@ -528,7 +528,7 @@ func (f *fctx) patAlt(pm *patMatch, p *parser.AlternationPatternNode, subj expr,
 		f.buf.add(codes[len(codes)-1])
 		return
 	}
-	f.emit("var %s bool", hit)
+	f.varDecl(hit, "bool", nil)
 	first := true
 	for _, c := range codes {
 		switch {
@@ -651,7 +651,7 @@ func (f *fctx) patFind(pm *patMatch, p *parser.FindPatternNode, subj expr, then 
 		}
 		f.patIf(pm, cond, lenMsg, func() {
 			found, i := f.newTmp(), f.newTmp()
-			f.emit("var %s bool", found)
+			f.varDecl(found, "bool", nil)
 			f.emit("for %s := 0; %s+%d <= len(%s.s); %s++ {", i, i, n, d, i)
 			saved := f.enterBlock()
 			f.indent++

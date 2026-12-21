@@ -275,7 +275,7 @@ func (f *fctx) stringReplaceBang(n *parser.CallNode, args []parser.Node, cur fun
 		with = f.coerce(args[0], f.genExpr(args[0], str), str)
 	}
 	tmp := f.newTmp()
-	f.emit("%s := rbStrReplace(%s, %s)", tmp, cur(), with) // cur: a non-String receiver raises as MRI's would
+	f.define(tmp, leaf(fmt.Sprintf("rbStrReplace(%s, %s)", cur(), with))) // cur: a non-String receiver raises as MRI's would
 	write(expr{code: tmp, typ: str})
 	return expr{code: tmp, typ: str}, true
 }
@@ -294,7 +294,7 @@ func (f *fctx) untypedStringEdit(n *parser.CallNode, lv parser.Node, onString fu
 	f.varDecl(res, "any", nil)
 	f.openIf(&ast.ExprStmt{X: leaf(fmt.Sprintf("%s, ok := %s.(String)", sv, x.code))}, leaf("ok"))
 	f.indent++
-	f.emit("_ = %s // an append chain's edit may read the local again instead", sv)
+	f.assignTo("_", leaf(sv+" // an append chain's edit may read the local again instead"))
 	saved := f.enterBlock()
 	var r expr
 	ok := false
@@ -308,7 +308,7 @@ func (f *fctx) untypedStringEdit(n *parser.CallNode, lv parser.Node, onString fu
 	case ok:
 		f.assignTo(res, f.coerceX(n, r, TAny{}))
 	default:
-		f.emit("panic(rbNoMethod(%q, %s, false))", n.Name, sv)
+		f.exprStmt(leaf(fmt.Sprintf("panic(rbNoMethod(%q, %s, false))", n.Name, sv)))
 	}
 	f.leaveBlock(saved)
 	f.indent--
@@ -326,7 +326,7 @@ func (f *fctx) untypedStringEdit(n *parser.CallNode, lv parser.Node, onString fu
 	f.leaveBlock(saved)
 	f.indent--
 	f.emit("}")
-	f.emit("_ = %s // `x << a << b`: the chain reads x again, not this", res)
+	f.assignTo("_", leaf(res+" // `x << a << b`: the chain reads x again, not this"))
 	return expr{code: res, typ: TAny{}}
 }
 
@@ -373,8 +373,8 @@ func (f *fctx) stringIndexSet(n *parser.CallNode, args []parser.Node, cur string
 		val = withNode(f.coerceX(args[len(args)-1], val, TAny{}), TAny{})
 	}
 	vt, s0 := f.newTmp(), f.newTmp()
-	f.emit("%s := String(%s)", vt, f.coerce(args[len(args)-1], val, str))
-	f.emit("%s := String(%s)", s0, cur)
+	f.define(vt, leaf(fmt.Sprintf("String(%s)", f.coerce(args[len(args)-1], val, str))))
+	f.define(s0, leaf("String("+cur+")"))
 	write(f.genMethodCall(n, expr{code: s0, typ: str}, helper, append(idx, &exprNode{e: expr{code: vt, typ: str}}), nil))
 	return expr{code: vt, typ: str}, true
 }

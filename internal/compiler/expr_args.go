@@ -377,7 +377,7 @@ func (f *fctx) splatArgs(m *Method, args []parser.Node, skip bool, npos int) (st
 	} else if len(req) > 1 {
 		kws = "; required keywords: " + strings.Join(req, ", ")
 	}
-	f.emit("rbSplatArity(%d+len(%s.s), %d, %d, %s)", at, tmp, requiredArgs(m), npos, strconv.Quote(kws))
+	f.exprStmt(leaf(fmt.Sprintf("rbSplatArity(%d+len(%s.s), %d, %d, %s)", at, tmp, requiredArgs(m), npos, strconv.Quote(kws))))
 	return tmp, at, elem
 }
 
@@ -571,7 +571,7 @@ func (f *fctx) keywordFromSplat(n parser.Node, m *Method, p Param, env map[strin
 		if hasRest { // the other keys are **rest's (keywordArg)
 			f.define(kw.splatTmp, nodeOf(h))
 		} else {
-			f.emit("%s := rbKwSplat(%s, %s)", kw.splatTmp, h.code, strings.Join(names, ", "))
+			f.define(kw.splatTmp, leaf(fmt.Sprintf("rbKwSplat(%s, %s)", h.code, strings.Join(names, ", "))))
 		}
 		f.c.noteMarshal(h.typ)
 	}
@@ -1323,7 +1323,7 @@ func (f *fctx) emptySplat(args []parser.Node) bool {
 		return false
 	}
 	a := f.genExpr(sp.Expression, nil)
-	f.emit("rbSplatArity(len(rbAs[*Array[any]](%s, \"Array\").s), 0, 0, \"\")", f.coerce(sp, a, TAny{}))
+	f.exprStmt(leaf(fmt.Sprintf("rbSplatArity(len(rbAs[*Array[any]](%s, \"Array\").s), 0, 0, \"\")", f.coerce(sp, a, TAny{}))))
 	return true
 }
 

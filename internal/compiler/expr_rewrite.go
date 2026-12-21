@@ -103,7 +103,7 @@ func (f *fctx) noteRuntimeRegexp(n *parser.CallNode) {
 	for _, a := range callArgs(n) {
 		s, ok := a.(*parser.StringNode)
 		if !ok {
-			f.emit("_ = rxAltReady") // this body may build what RE2 rejects: naming the engine keeps it
+			f.assignTo("_", leaf("rxAltReady")) // this body may build what RE2 rejects: naming the engine keeps it
 			return
 		}
 		p, err := rxPrepare(s.Unescaped.Value, false) // only decides whether the alternate engine is needed
@@ -111,7 +111,7 @@ func (f *fctx) noteRuntimeRegexp(n *parser.CallNode) {
 			_, err = regexp.Compile(p)
 		}
 		if err != nil {
-			f.emit("_ = rxAltReady")
+			f.assignTo("_", leaf("rxAltReady"))
 			return
 		}
 	}

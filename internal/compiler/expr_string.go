@@ -14,7 +14,7 @@ func (f *fctx) genMatchWrite(n *parser.MatchWriteNode) expr {
 	m := f.genMethodCall(call, re, "match", callArgs(call), nil)
 	tmp := f.newTmp()
 	if f.lastMatch != "" { // a frame that reads $~ (Regexp.last_match(:name)) sees this match too (decision 171)
-		f.emit("%s := rbMatchKeep(&%s, %s)", tmp, f.lastMatch, f.materialize(m))
+		f.define(tmp, leaf(fmt.Sprintf("rbMatchKeep(&%s, %s)", f.lastMatch, f.materialize(m))))
 	} else {
 		f.define(tmp, goIdentOr(f.materialize(m)))
 	}

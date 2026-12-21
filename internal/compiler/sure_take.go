@@ -1,6 +1,10 @@
 package compiler
 
-import "github.com/jtarchie/go-ruby-prism/parser"
+import (
+	"fmt"
+
+	"github.com/jtarchie/go-ruby-prism/parser"
+)
 
 // ---- a shift/pop an emptiness guard proves non-nil (decision 391)
 
@@ -102,12 +106,12 @@ func (f *fctx) sureTakeCall(n parser.Node, recv expr, name string, args []parser
 	}
 	// at the site, not a helper: the frozen check's call puts a helper over Go's inline budget; firstCall proved nothing runs before it
 	tmp, a := f.newTmp(), recv.code
-	f.emit("%s.rbCheckFrozen()", a)
+	f.exprStmt(leaf(a + ".rbCheckFrozen()"))
 	if name == "shift" {
-		f.emit("%s := %s.s[0]", tmp, a)
+		f.define(tmp, leaf(a+".s[0]"))
 		f.emit("%s.s = %s.s[1:]", a, a)
 	} else {
-		f.emit("%s := %s.s[len(%s.s)-1]", tmp, a, a)
+		f.define(tmp, leaf(fmt.Sprintf("%s.s[len(%s.s)-1]", a, a)))
 		f.emit("%s.s = %s.s[:len(%s.s)-1]", a, a, a)
 	}
 	return expr{code: tmp, typ: t.Args[0]}, true

@@ -370,7 +370,7 @@ func (f *fctx) genConstInit1(k *Const) {
 		name = p.GoName
 		short := k.RubyName[strings.LastIndex(k.RubyName, ":")+1:]
 		msg := fmt.Sprintf("%s:%d: warning: already initialized constant %s\n%s:%d: warning: previous definition of %s was here\n", k.File.Name, k.Line, k.RubyName, p.File.Name, p.Line, short)
-		f.emit("rbStderrIO().Write(String(%q))", msg)
+		f.exprStmt(leaf(fmt.Sprintf("rbStderrIO().Write(String(%q))", msg)))
 	}
 	if sub.buf.Len() == 0 {
 		f.assignTo(name, goIdentOr(code))
