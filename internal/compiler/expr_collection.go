@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"go/ast"
 	"slices"
 	"strings"
 
@@ -215,6 +216,22 @@ func (f *fctx) genArray(n *parser.ArrayNode, expected Type) expr {
 // operands were generated as plain Go expressions: those earlier codes
 // are evaluated into temporaries placed before the new statements.
 // Constants need no pinning.
+// pinBeforeX is pinBefore over nodes.
+func (f *fctx) pinBeforeX(mark int, xs []ast.Expr) {
+	if !f.emittedSince(mark) {
+		return
+	}
+	f.insertAt(mark, func() {
+		for i, x := range xs {
+			if c := goRender(x); pinnable(c) {
+				t := f.newTmp()
+				f.emit("%s := %s", t, c)
+				xs[i] = &ast.Ident{Name: t}
+			}
+		}
+	})
+}
+
 func (f *fctx) pinBefore(mark int, codes []string) {
 	if !f.emittedSince(mark) {
 		return

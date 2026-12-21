@@ -541,10 +541,10 @@ func (f *fctx) callMethod0(n parser.Node, e *entry, recv expr, args []parser.Nod
 		armT = f.armRet(n, m, args)
 	}
 	f.nilRecv = recv.typ
-	codes, restIdx := f.genArgs(n, m, env, args, nil)
-	f.outArgs(n, m, args, codes)
+	codes, restIdx := f.genArgsX(n, m, env, args, nil)
+	f.outArgsX(n, m, args, codes)
 	if m.Block != nil && m.Iterator && block == nil && !m.Block.Optional {
-		if r, ok := f.iterEnum(n, e, recv, codes, env); ok {
+		if r, ok := f.iterEnum(n, e, recv, renderAll(codes), env); ok {
 			return r
 		}
 	}
@@ -568,9 +568,9 @@ func (f *fctx) callMethod0(n parser.Node, e *entry, recv expr, args []parser.Nod
 		var blkCode string
 		blkCode, fl = f.blockArgFlag(n, m, env, block)
 		if restIdx >= 0 {
-			codes = slices.Insert(codes, restIdx, blkCode)
+			codes = slices.Insert(codes, restIdx, ast.Expr(leaf(blkCode)))
 		} else {
-			codes = append(codes, blkCode)
+			codes = append(codes, leaf(blkCode))
 		}
 	} else if block != nil {
 		f.unusedBlock(n, m)
@@ -709,16 +709,16 @@ func (f *fctx) newBySubclass(m *Method, recv expr, args []string, env map[string
 
 // callCode renders the call for entry e.
 func (f *fctx) callCode(e *entry, recv expr, args []string, env map[string]Type) string {
-	return goRender(f.callX(e, recv, args, env))
+	return goRender(f.callX(e, recv, leaves(args...), env))
 }
 
 // callX is callCode as a node: a free func's call is a call node, other forms are leaves for now.
-func (f *fctx) callX(e *entry, recv expr, args []string, env map[string]Type) ast.Expr {
+func (f *fctx) callX(e *entry, recv expr, args []ast.Expr, env map[string]Type) ast.Expr {
 	m := e.M
-	argList := strings.Join(args, ", ")
+	argStrs := renderAll(args)
 	recv.code = f.materialize(recv)
 	if m.Owner == nil {
-		return &ast.CallExpr{Fun: leaf(m.GoName), Args: leaves(args...)}
+		return &ast.CallExpr{Fun: leaf(m.GoName), Args: args}
 	}
 	if x, ok := f.containerCallX(e, recv, args, env); ok {
 		return x
@@ -726,10 +726,10 @@ func (f *fctx) callX(e *entry, recv expr, args []string, env map[string]Type) as
 	if newByAssert(m, recv) {
 		// `new` on a class object of unknown exact class: assert for it.
 		ps, ret := f.c.sig(m, env)
-		if code, ok := f.newBySubclass(m, recv, args, env, ret); ok {
+		if code, ok := f.newBySubclass(m, recv, argStrs, env, ret); ok {
 			return leaf(code)
 		}
-		return methodCall(&ast.TypeAssertExpr{X: goCall("any", "", leaf(recv.code)), Type: leaf("interface{ New(" + ps + ") " + ret + " }")}, "New", args...)
+		return methodCall(&ast.TypeAssertExpr{X: goCall("any", "", nodeOf(recv)), Type: leaf("interface{ New(" + ps + ") " + ret + " }")}, "New", args...)
 	}
 	selfRecv := f.nilSelf(recv, m)
 	if x, ok := f.directCall(e, selfRecv, recv, args, env); ok {
@@ -741,7 +741,7 @@ func (f *fctx) callX(e *entry, recv expr, args []string, env map[string]Type) as
 		m.Owner.universal && mentionsSelf(m.Ret) || // an interface declares `-> self` as `any`; the free func returns Self
 		f.leafCall(recv)
 	if !free && f.plainCalls && recv.code == "self" && f.owner != nil && !direct {
-		if x, ok := f.wrapperSelfCall(e, argList); ok {
+		if x, ok := f.wrapperSelfCall(e, args); ok {
 			return x
 		}
 	}
@@ -753,11 +753,11 @@ func (f *fctx) callX(e *entry, recv expr, args []string, env map[string]Type) as
 	}
 	if !free {
 		if t := f.methodExprType(m, recv); t != "" {
-			return methodCall(leaf(t), m.GoName, append([]string{recv.code}, args...)...)
+			return methodCall(leaf(t), m.GoName, append([]ast.Expr{nodeOf(recv)}, args...)...)
 		}
-		return methodCall(leaf(recv.code), m.GoName, args...)
+		return methodCall(nodeOf(recv), m.GoName, args...)
 	}
-	return staticCallX(m, f.typeArgs(m, recv.typ, env), selfRecv.code, argList)
+	return staticCallX(m, f.typeArgs(m, recv.typ, env), nodeOf(selfRecv), args)
 }
 
 // coreEachValue is a core each-like iterator's value in value position (`f(xs.each { })`, `xs.send(:each) { }`): its
@@ -794,7 +794,7 @@ func (f *fctx) nilSelf(recv expr, m *Method) expr {
 
 // wrapperSelfCall is a wrapper body's self call: the owner's free func over its interface (any for Kernel), so no
 // forwarder is selected (decision 209).
-func (f *fctx) wrapperSelfCall(e *entry, argList string) (ast.Expr, bool) {
+func (f *fctx) wrapperSelfCall(e *entry, args []ast.Expr) (ast.Expr, bool) {
 	m := e.M
 	targ := "any"
 	if !m.Owner.universal {
@@ -802,9 +802,9 @@ func (f *fctx) wrapperSelfCall(e *entry, argList string) (ast.Expr, bool) {
 	}
 	switch {
 	case targ != "" && f.c.plainSelf(m):
-		return freeCall(freeFuncName(m), "", "self", argList), true
+		return freeCallN(freeFuncName(m), "", leaf("self"), args), true
 	case targ != "":
-		return freeCall(freeFuncName(m), "["+targ+"]", "self", argList), true
+		return freeCallN(freeFuncName(m), "["+targ+"]", leaf("self"), args), true
 	}
 	return nil, false
 }
@@ -1260,8 +1260,9 @@ func (f *fctx) leafCall(recv expr) bool {
 }
 
 // directCall is a call settled before the Go method or free func choice: a dispatcher, an operator body, a class constant's own method.
-func (f *fctx) directCall(e *entry, selfRecv, recv expr, args []string, env map[string]Type) (ast.Expr, bool) {
-	argList := strings.Join(args, ", ")
+func (f *fctx) directCall(e *entry, selfRecv, recv expr, args []ast.Expr, env map[string]Type) (ast.Expr, bool) {
+	argStrs := renderAll(args)
+	argList := strings.Join(argStrs, ", ")
 	if t := exactInstance(e, recv); t != nil {
 		bound := &entry{M: e.M, Owner: e.Owner, Env: maps.Clone(e.Env), Entry: e.Entry}
 		bound.Env[instanceTP] = t
@@ -1269,16 +1270,16 @@ func (f *fctx) directCall(e *entry, selfRecv, recv expr, args []string, env map[
 		if !recv.classObj { // a class object behind its interface: the constraint is asserted, as decision 234 does
 			self = "any(" + self + ").(" + e.Owner.selfName() + "[any" + comma(strings.Join(f.c.moduleCallArgs(bound), ", ")) + "])"
 		}
-		return freeCall(freeFuncName(e.M), moduleSelfArgs(e.Owner, f.c.moduleCallArgs(bound)), self, argList), true
+		return freeCallN(freeFuncName(e.M), moduleSelfArgs(e.Owner, f.c.moduleCallArgs(bound)), leaf(self), args), true
 	}
 	if code, ok := f.dispatchCall(e, selfRecv, argList); ok {
 		return code, true
 	}
-	if code, ok := inlineOperator(e.M, recv, args); ok {
+	if code, ok := inlineOperator(e.M, recv, argStrs); ok {
 		return leaf(code), true
 	}
 	if exactMetaCall(recv, e.M) {
-		return staticCallX(e.M, f.typeArgs(e.M, recv.typ, env), selfRecv.code, argList), true
+		return staticCallX(e.M, f.typeArgs(e.M, recv.typ, env), nodeOf(selfRecv), args), true
 	}
 	return nil, false
 }
@@ -1341,10 +1342,10 @@ func (f *fctx) leafRecvSelf(recv expr, m *Method) expr {
 // flatCall is flatLeafOpt for a call of m: only when the code calls the generic func itself, since a forwarder method
 // has opened its box already.
 // valOptNils: `reduce(nil) { }` binds A to Integer? by the block, after its nil argument was coerced (decision 396).
-func (f *fctx) valOptNils(m *Method, codes []string, restIdx int, env map[string]Type) {
+func (f *fctx) valOptNils(m *Method, codes []ast.Expr, restIdx int, env map[string]Type) {
 	for i, p := range m.Params {
-		if i < len(codes) && (restIdx < 0 || i < restIdx) && codes[i] == "nil" && valOpt(subst(p.Type, env)) && !boxedValOpt(p.Type, env) {
-			codes[i] = f.c.goType(subst(p.Type, env)) + "{}"
+		if i < len(codes) && (restIdx < 0 || i < restIdx) && goRender(codes[i]) == "nil" && valOpt(subst(p.Type, env)) && !boxedValOpt(p.Type, env) {
+			codes[i] = leaf(f.c.goType(subst(p.Type, env)) + "{}")
 		}
 	}
 }

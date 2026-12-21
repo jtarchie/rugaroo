@@ -316,9 +316,8 @@ func (w *withMember) GetLocation() parser.Location { return parser.Location{} }
 
 // containerCallCode is callCode on a subclass of a core class (decision 202): an inherited method runs on the
 // embedded base, a middle subclass's own method on its embedded struct.
-func (f *fctx) containerCallX(e *entry, recv expr, args []string, env map[string]Type) (ast.Expr, bool) {
+func (f *fctx) containerCallX(e *entry, recv expr, args []ast.Expr, env map[string]Type) (ast.Expr, bool) {
 	m := e.M
-	argList := strings.Join(args, ", ")
 	if rc, ok := recv.typ.(TClass); ok && rc.C.hashBase && m.Owner == rc.C.Super && !rc.C.Super.mutable() {
 		// a value base's method (Pathname's) on the embedded value, called as the base calls it
 		innerEnv := composeEnv(env, nil)
@@ -332,7 +331,7 @@ func (f *fctx) containerCallX(e *entry, recv expr, args []string, env map[string
 	if rc, ok := recv.typ.(TClass); ok && rc.C.hashBase && m.Owner == rc.C.Super {
 		// an inherited Hash (or Array) method runs on the embedded Hash[any, V] (Array[E])
 		targs := f.c.containerTargs(rc.C, rc.Args)
-		call := func(base string) ast.Expr { return freeCall(freeFuncName(m), targs, base, argList) }
+		call := func(base string) ast.Expr { return freeCallN(freeFuncName(m), targs, leaf(base), args) }
 		if f.c.isDirectMethod(m) { // a non-generic base's own Go method (Thread#name, Time#-): no free func exists
 			call = func(base string) ast.Expr { return methodCall(leaf(base), m.GoName, args...) }
 		}

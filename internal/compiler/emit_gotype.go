@@ -254,18 +254,19 @@ func (c *Compiler) separateFreeFuncs() {
 // super). Attr accessors have no free func: they are plain methods on the
 // owner's struct, reached through the `_Owner()` every struct constraint has.
 func staticCallCode(m *Method, targs, recv, args string) string {
-	return goRender(staticCallX(m, targs, recv, args))
+	return goRender(staticCallX(m, targs, leaf(recv), argLeaves(args)))
 }
 
 // staticCallX is staticCallCode as a node: the free func's call, else a leaf.
-func staticCallX(m *Method, targs, recv, args string) ast.Expr {
+func staticCallX(m *Method, targs string, recvX ast.Expr, argXs []ast.Expr) ast.Expr {
+	recv, args := goRender(recvX), strings.Join(renderAll(argXs), ", ")
 	if m.Kind == kindAttrReader || m.Kind == kindAttrWriter {
 		return leaf(recv + "._" + m.Owner.Name + "()." + m.GoName + "(" + args + ")")
 	}
 	if m.Kind == kindSynth { // a metaclass's name/to_s/inspect: Go methods on *M_Meta, no free func (decision 398)
 		return leaf(recv + "." + m.GoName + "(" + args + ")")
 	}
-	return freeCall(freeFuncName(m), targs, recv, args)
+	return freeCallN(freeFuncName(m), targs, recvX, argXs)
 }
 
 // isDirectMethod reports whether m is emitted as a plain Go method on its

@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
 	"slices"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
@@ -158,6 +159,17 @@ func appendsTo(body parser.Node, name string, passes func(*parser.CallNode, int)
 }
 
 // outArgs passes a local's address for each out parameter: the callee appends to the caller's String, as in MRI.
+// outArgsX is outArgs over nodes: an argument it rewrote becomes that text.
+func (f *fctx) outArgsX(n parser.Node, m *Method, args []parser.Node, xs []ast.Expr) {
+	strs := renderAll(xs)
+	f.outArgs(n, m, args, strs)
+	for i, s := range strs {
+		if s != goRender(xs[i]) {
+			xs[i] = leaf(s)
+		}
+	}
+}
+
 func (f *fctx) outArgs(n parser.Node, m *Method, args []parser.Node, codes []string) {
 	off := 0
 	if m.calleeDefaults {

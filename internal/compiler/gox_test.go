@@ -23,7 +23,7 @@ func TestGox(t *testing.T) {
 	if _, ok := callee(leaf("a.b(c)")); ok {
 		t.Fatal("a leaf is no call")
 	}
-	m := methodCall(&ast.TypeAssertExpr{X: goCall("any", "", leaf("r")), Type: leaf("interface{ New() T }")}, "New", "a", "b")
+	m := methodCall(&ast.TypeAssertExpr{X: goCall("any", "", leaf("r")), Type: leaf("interface{ New() T }")}, "New", leaf("a"), leaf("b"))
 	if got := goRender(m); got != "any(r).(interface{ New() T }).New(a, b)" {
 		t.Fatalf("methodCall: %s", got)
 	}

@@ -550,6 +550,11 @@ func (f *fctx) coerceClassX(n parser.Node, e expr, to TClass) ast.Expr {
 // coerceArg coerces a call argument to its parameter. A `T | untyped`
 // parameter holds typed arguments to T and passes untyped ones as they are.
 func (f *fctx) coerceArg(n parser.Node, a expr, p Param, env map[string]Type) string {
+	return goRender(f.coerceArgX(n, a, p, env))
+}
+
+// coerceArgX is coerceArg as a node.
+func (f *fctx) coerceArgX(n parser.Node, a expr, p Param, env map[string]Type) ast.Expr {
 	if p.Pending != "" {
 		if f.c.codegen != nil {
 			saved := f.convSite
@@ -559,33 +564,34 @@ func (f *fctx) coerceArg(n parser.Node, a expr, p Param, env map[string]Type) st
 		f.noteWidenPending(n, a, p)
 		code := f.coercePending(p, func() string { q := p; q.Pending = ""; return f.coerceArg(n, a, q, env) })
 		f.noteArgCopy(n, a, p, code)
-		return code
+		return leaf(code)
 	}
 	if p.Want != nil && !isAny(a.typ) {
 		f.probe(func() { f.coerce(n, a, subst(p.Want, env)) }) // for its compile errors only: its statements (a tuple's temporary) would run the argument twice
 	}
 	t := subst(p.Type, env)
-	code := f.coerceSite(f.argLabel(p), n, a, t)
+	x := f.coerceSiteX(f.argLabel(p), n, a, t)
+	code := goRender(x)
 	if c := boxedLeafOpt(p.Type, env); c != "" && code != "nil" {
-		return "rbBoxNil[" + c + "](" + code + ")" // a generic V? with V = *C (or CI) is Go **C (or *CI) (decisions 360, 378)
+		return goCall("rbBoxNil", "["+c+"]", x) // a generic V? with V = *C (or CI) is Go **C (or *CI) (decisions 360, 378)
 	}
 	if boxedValOpt(p.Type, env) {
 		if strings.HasSuffix(code, "]{}") {
-			return "nil"
+			return &ast.Ident{Name: "nil"}
 		}
-		return "rbOptToPtr(" + code + ")" // a generic V? with V = Integer is Go *Integer (decision 396)
+		return goCall("rbOptToPtr", "", x) // a generic V? with V = Integer is Go *Integer (decision 396)
 	}
 	// A type variable bound to untyped gets an explicit any(...), or Go infers
 	// it from the argument's own type (E = String for Array[untyped]#include?("a")).
 	if _, ok := p.Type.(TVar); ok && isAny(t) && !isOpt(a.typ) && !isVoid(a.typ) && f.c.goType(a.typ) != "any" {
-		return "any(" + code + ")"
+		return goCall("any", "", x)
 	}
 	// A literal for a type variable is an untyped Go constant, from which Go
 	// would infer string or int, not String or Integer: name its type.
 	if _, ok := p.Type.(TVar); ok && a.lit && typeEq(a.typ, t) && code == a.code {
-		return f.c.goType(t) + "(" + code + ")"
+		return goCall(f.c.goType(t), "", x)
 	}
-	return code
+	return x
 }
 
 func widerInstance(t Type, to TClass) bool {

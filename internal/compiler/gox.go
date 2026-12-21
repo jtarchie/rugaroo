@@ -31,15 +31,34 @@ func goCall(name, targs string, args ...ast.Expr) *ast.CallExpr {
 
 // freeCall is name[targs](recv, args), args the rendered argument list.
 func freeCall(name, targs, recv, args string) *ast.CallExpr {
-	if args == "" {
-		return goCall(name, targs, leaf(recv))
-	}
-	return goCall(name, targs, leaf(recv), leaf(args))
+	return freeCallN(name, targs, leaf(recv), argLeaves(args))
 }
 
-// methodCall is recv.name(args...), each argument rendered text.
-func methodCall(recv ast.Expr, name string, args ...string) *ast.CallExpr {
-	return &ast.CallExpr{Fun: &ast.SelectorExpr{X: recv, Sel: leaf(name)}, Args: leaves(args...)}
+// freeCallN is freeCall with the receiver and each argument a node.
+func freeCallN(name, targs string, recv ast.Expr, args []ast.Expr) *ast.CallExpr {
+	return goCall(name, targs, append([]ast.Expr{recv}, args...)...)
+}
+
+// argLeaves is a rendered argument list as one leaf, none when empty.
+func argLeaves(args string) []ast.Expr {
+	if args == "" {
+		return nil
+	}
+	return []ast.Expr{leaf(args)}
+}
+
+// renderAll is each node's text.
+func renderAll(xs []ast.Expr) []string {
+	out := make([]string, len(xs))
+	for i, x := range xs {
+		out[i] = goRender(x)
+	}
+	return out
+}
+
+// methodCall is recv.name(args...).
+func methodCall(recv ast.Expr, name string, args ...ast.Expr) *ast.CallExpr {
+	return &ast.CallExpr{Fun: &ast.SelectorExpr{X: recv, Sel: leaf(name)}, Args: args}
 }
 
 // callee is the function a call names, the generic one without its type arguments.

@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
 	"maps"
 	"regexp"
 	"slices"
@@ -32,7 +33,13 @@ func (f *fctx) argcOr(argc string) string {
 // binding type variables in env. exprs, if non-nil, are pre-generated.
 // genArgs also returns where *rest's codes start (-1 if none), so a block arg can splice in before them, not after.
 func (f *fctx) genArgs(n parser.Node, m *Method, env map[string]Type, args []parser.Node, exprs []expr) ([]string, int) {
-	var codes []string
+	xs, restIdx := f.genArgsX(n, m, env, args, exprs)
+	return renderAll(xs), restIdx
+}
+
+// genArgsX is genArgs with each argument a node.
+func (f *fctx) genArgsX(n parser.Node, m *Method, env map[string]Type, args []parser.Node, exprs []expr) ([]ast.Expr, int) {
+	var codes []ast.Expr
 	restIdx := -1
 	savedM, savedShape := f.strArgM, f.strArgShape
 	f.strArgM, f.strArgShape = m, strShape(n)
@@ -90,7 +97,7 @@ func (f *fctx) genArgs(n parser.Node, m *Method, env map[string]Type, args []par
 		f.nilArg = nilCall{m: call.m, recv: call.recv, param: p.Type}
 		defer func() { f.nilArg = prev }()
 		defer f.strArgHeld(m, p, a)()
-		codes = append(codes, f.coerceArg(an, a, p, env))
+		codes = append(codes, f.coerceArgX(an, a, p, env))
 	}
 	for _, p := range m.Params {
 		if p.Post {
@@ -105,16 +112,16 @@ func (f *fctx) genArgs(n parser.Node, m *Method, env map[string]Type, args []par
 		if p.Keyword {
 			mark := f.buf.Len()
 			code := f.keywordArgBit(n, m, p, env, kw)
-			f.pinBefore(mark, codes)
-			codes = append(codes, code)
+			f.pinBeforeX(mark, codes)
+			codes = append(codes, leaf(code))
 			continue
 		}
 		if p.Rest {
 			restIdx = len(codes)
 			mark := f.buf.Len()
 			rest := f.genRestArgs(n, p, env, args, exprs, ai, max(nargs-npost, ai))
-			f.pinBefore(mark, codes)
-			codes = append(codes, rest...)
+			f.pinBeforeX(mark, codes)
+			codes = append(codes, leaves(rest...)...)
 			ai = nargs
 			continue
 		}
@@ -126,29 +133,29 @@ func (f *fctx) genArgs(n parser.Node, m *Method, env map[string]Type, args []par
 		if splatTmp != "" {
 			f.noteSplatUse(p, n, splatNode, ai-splatAt, splatElem)
 			f.unifySplat(m, p, env, splatElem)
-			codes = append(codes, f.splatParam(n, m, p, env, splatTmp, ai-splatAt, splatElem))
+			codes = append(codes, leaf(f.splatParam(n, m, p, env, splatTmp, ai-splatAt, splatElem)))
 			ai++
 			continue
 		}
 		if p.Default != nil && m.calleeDefaults {
-			codes = append(codes, "rbZero["+f.c.goType(subst(p.Type, env))+"]()")
+			codes = append(codes, goCall("rbZero", "["+f.c.goType(subst(p.Type, env))+"]"))
 			continue
 		}
 		if p.Default != nil {
-			codes = append(codes, f.defaultArg(n, m, p, env))
+			codes = append(codes, leaf(f.defaultArg(n, m, p, env)))
 			continue
 		}
 		f.errorf(n, "%s: wrong number of arguments (given %d, expected %d)", m, nargs, expected)
 	}
 	kw.checkUnknown(f, m)
 	if m.kwMask() {
-		codes = append([]string{strings.Join(append([]string{strconv.Itoa(kw.mask)}, kw.runtime...), " | ")}, codes...)
+		codes = append([]ast.Expr{leaf(strings.Join(append([]string{strconv.Itoa(kw.mask)}, kw.runtime...), " | "))}, codes...)
 		if restIdx >= 0 {
 			restIdx++
 		}
 	}
 	if m.calleeDefaults { // optional params at Go index i ran their default when rbArgc <= i
-		codes = append([]string{f.argcOr(argcCode(nargs, npos, npost, splatTmp, splatAt))}, codes...)
+		codes = append([]ast.Expr{leaf(f.argcOr(argcCode(nargs, npos, npost, splatTmp, splatAt)))}, codes...)
 		if restIdx >= 0 {
 			restIdx++
 		}
@@ -1338,7 +1345,7 @@ func (f *fctx) defaultExpr(m *Method, p Param, env map[string]Type) expr {
 }
 
 // argAt is positional argument i for parameter p, generated (or given in exprs) with its node.
-func (f *fctx) argAt(n parser.Node, p Param, env map[string]Type, args []parser.Node, exprs []expr, i int, codes []string) (parser.Node, expr) {
+func (f *fctx) argAt(n parser.Node, p Param, env map[string]Type, args []parser.Node, exprs []expr, i int, codes []ast.Expr) (parser.Node, expr) {
 	if exprs != nil {
 		return n, exprs[i]
 	}
@@ -1348,7 +1355,7 @@ func (f *fctx) argAt(n parser.Node, p Param, env map[string]Type, args []parser.
 	}
 	mark := f.buf.Len()
 	a := f.genExpr(an, f.pendingWant(p, closed(p.Type, env)))
-	f.pinBefore(mark, codes)
+	f.pinBeforeX(mark, codes)
 	return an, a
 }
 
