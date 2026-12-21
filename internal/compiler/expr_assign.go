@@ -1,7 +1,6 @@
 package compiler
 
 import (
-	"fmt"
 	"go/ast"
 	"go/token"
 	"slices"
@@ -131,11 +130,11 @@ func (f *fctx) genOrAssignIvar(n *parser.InstanceVariableOrWriteNode) expr {
 	if k, g := classOf(iv.Type), f.c.goType(iv.Type); k != nil && f.lenient() && !f.discover && !isOpt(iv.Type) && (g == k.ifaceName() || strings.HasPrefix(g, "*")) {
 		// a gem's ivar typed by its only assignment is still nil until then (bindata's `@factory ||= @obj_class.new`)
 		code := goRender(f.ivarCode(iv))
-		f.openIf(nil, leaf(code+" == nil"))
+		f.openIf(nil, &ast.BinaryExpr{X: goExpr(code), Op: token.EQL, Y: ast.NewIdent("nil")})
 		f.indent++
 		saved := f.enterBlock()
 		v := f.genExpr(n.Value, iv.Type)
-		f.assignTo(code, goIdentOr(f.coerceSite("ivar "+iv.Name, n.Value, v, iv.Type)))
+		f.assignTo(code, f.coerceSiteX("ivar "+iv.Name, n.Value, v, iv.Type))
 		f.leaveBlock(saved)
 		f.indent--
 		f.emit("}")
@@ -284,7 +283,7 @@ func (f *fctx) indexOperands(n, rn parser.Node, args *parser.ArgumentsNode, bloc
 			e := f.valueOf(f.genExpr(a, nil))
 			if !isSimpleGo(e.src()) {
 				tmp := f.newTmp()
-				f.define(tmp, goIdentOr(goRender(f.materialize(e))))
+				f.define(tmp, f.materialize(e))
 				e.x = goExpr(tmp)
 			}
 			as = append(as, &exprNode{Node: a, e: e})
@@ -400,7 +399,7 @@ func (f *fctx) destructureOpt(n parser.Node, v expr, t TOpt, lefts []parser.Node
 			f.varDecl(vars[i], f.c.goType(optOf(tt.Elems[i])), nil)
 		}
 	}
-	f.openIf(nil, leaf(v.src()+" != nil"))
+	f.openIf(nil, &ast.BinaryExpr{X: xOf(v), Op: token.NEQ, Y: ast.NewIdent("nil")})
 	for i := range min(lead, len(tt.Elems)) {
 		et := tt.Elems[i]
 		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(vars[i])}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, expr{x: selX(xOf(v), "F"+strconv.Itoa(i)), typ: et}, optOf(et))}})
@@ -517,7 +516,7 @@ func (f *fctx) optArrayOrEmpty(v expr) (expr, bool) {
 	}
 	tmp := f.newTmp()
 	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.CompositeLit{Type: goExpr(strings.Replace(f.c.goType(c), "*", "&", 1)), Elts: []ast.Expr{}}}})
-	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr("p")}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(goRender(f.materialize(v)))}}, leaf("p != nil"))
+	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("p")}, Tok: token.DEFINE, Rhs: []ast.Expr{f.materialize(v)}}, &ast.BinaryExpr{X: ast.NewIdent("p"), Op: token.NEQ, Y: ast.NewIdent("nil")})
 	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(derefOpt("p", v.typ))}})
 	f.emit("}")
 	return expr{x: goExpr(tmp), typ: c}, true
@@ -661,7 +660,7 @@ func (f *fctx) assignTarget(target parser.Node, v expr) {
 			if info := f.localInfo(t.Name); info != nil && info.reads == 0 && !info.param {
 				// a `_` slot of `a, _, _, b = tuple` nothing reads: Go's blank, so its fields' types never join into one local
 				if !isNil(v.typ) {
-					f.discardStmt(goIdentOr(goRender(f.materialize(v))))
+					f.discardStmt(f.materialize(v))
 				}
 				return
 			}
@@ -696,7 +695,7 @@ func (f *fctx) assignTarget(target parser.Node, v expr) {
 			f.nilErrorf(t, "nested destructuring of a possibly-nil %s is not supported", v.typ)
 		}
 		tmp := f.newTmp()
-		f.define(tmp, goIdentOr(goRender(f.materialize(v))))
+		f.define(tmp, f.materialize(v))
 		f.destructureInto(t, expr{x: goExpr(tmp), typ: v.typ}, t.Lefts, t.Rest, t.Rights)
 	case *parser.IndexTargetNode: // `h[k], o.x = ...` write through []= and x=
 		var args []parser.Node
@@ -720,7 +719,7 @@ func (f *fctx) assignTarget(target parser.Node, v expr) {
 			return
 		}
 		if fn := map[string]string{"$stdout": "rbSetStdout", "$stderr": "rbSetStderr"}[name]; fn != "" { // `$stderr, old = out, $stderr`
-			f.exprStmt(leaf(fmt.Sprintf("%s(%s)", fn, f.coerce(t, v, TAny{}))))
+			f.exprStmt(callOf(goExpr(fn), f.coerceX(t, v, TAny{})))
 			return
 		}
 		f.errorf(target, "global variable %s cannot be assigned in a multiple assignment", t.Name)

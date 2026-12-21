@@ -53,7 +53,7 @@ func (f *fctx) markerCall(n parser.Node, recv expr, name string, args []parser.N
 	}
 	out := f.newTmp()
 	f.varDecl(out, f.c.goType(t), nil)
-	f.openIf(nil, leaf("bool("+rv+")"))
+	f.openIf(nil, goCall("bool", "", goExpr(rv)))
 	f.indent++
 	f.assignTo(out, f.coerceX(n, arm("TrueClass"), t))
 	f.indent--

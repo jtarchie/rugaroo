@@ -218,7 +218,7 @@ func (f *fctx) bindSplatParams(n parser.Node, y Type, lead blockParams, rest str
 	case TAny: // MRI's to_ary: an Array splits, anything else is the first param
 		return []string{p}, func() {
 			a := f.newTmp()
-			f.define(a, leaf("rbToAry("+p+")"))
+			f.define(a, goCall("rbToAry", "", goExpr(p)))
 			for i, nm := range lead {
 				f.bindBlockParam(nm.Name, flatOpt(expr{x: goCall("rbSplatAt", "", goExpr(a), intLit(strconv.Itoa(i))), typ: TOpt{Elem: TAny{}}}))
 			}
@@ -387,7 +387,7 @@ func (f *fctx) bindArraySplat(n parser.Node, names blockParams, elem Type, untyp
 		a := p
 		if untyped {
 			a = f.newTmp()
-			f.define(a, leaf("rbToAry("+p+")"))
+			f.define(a, goCall("rbToAry", "", goExpr(p)))
 		}
 		for i, nm := range names {
 			e := genericOpt(expr{x: callOf(goExpr(splat), goExpr(a), intLit(strconv.Itoa(i))), typ: TOpt{Elem: elem}})
@@ -888,7 +888,7 @@ func (f *fctx) bindFromRest(names blockParams, et Type) ([]string, func()) {
 	rp := f.newTmp()
 	return []string{rp + " ..." + f.c.goType(et)}, func() {
 		if _, untyped := et.(TAny); untyped && len(names) > 1 {
-			f.assignTo(rp, leaf("rbAutoSplat("+rp+")")) // a proc of two or more params splats a lone Array, as MRI's (decision 302)
+			f.assignTo(rp, goCall("rbAutoSplat", "", goExpr(rp))) // a proc of two or more params splats a lone Array, as MRI's (decision 302)
 		}
 		for i, nm := range names {
 			f.bindBlockParam(nm.Name, expr{x: goCall("rbArgAt", "", goExpr(rp), intLit(strconv.Itoa(i))), typ: et})
@@ -927,7 +927,7 @@ func (f *fctx) genTupleIterCall(n *parser.CallNode, tt TTuple, t tail) bool {
 	et := joinAllUnion(tt.Elems)
 	tmp := f.newTmp()
 	recv := f.genExpr(n.Receiver, nil)
-	f.define(tmp, goIdentOr(goRender(f.materialize(recv))))
+	f.define(tmp, f.materialize(recv))
 	parts := make([]string, len(tt.Elems))
 	for i, ft := range tt.Elems {
 		parts[i] = f.coerce(n, expr{x: selX(goExpr(tmp), "F"+strconv.Itoa(i)), typ: ft}, et)
@@ -1154,7 +1154,7 @@ func (f *fctx) splitBlockForward(n *parser.CallNode, t tail) bool {
 		return false
 	}
 	blk := f.genExpr(lv, nil)
-	f.openIf(nil, leaf(blk.src()+" == nil"))
+	f.openIf(nil, &ast.BinaryExpr{X: xOf(blk), Op: token.EQL, Y: ast.NewIdent("nil")})
 	f.indent++
 	without := *n
 	without.Block = nil
@@ -1203,7 +1203,7 @@ func (f *fctx) genUnionIterCall(n *parser.CallNode, u TUnion, t tail) bool {
 		switch {
 		case isNil(m):
 			f.warn(n, "%s called on %s, which may be nil (raises NoMethodError on nil)", n.Name, u)
-			f.exprStmt(leaf(fmt.Sprintf("panic(rbNoMethod(%q, nil, false))", n.Name)))
+			f.exprStmt(goCall("panic", "", goCall("rbNoMethod", "", strLit(n.Name), ast.NewIdent("nil"), ast.NewIdent("false"))))
 		case entries[i] != nil:
 			f.genIterLoop(n, entries[i], expr{x: goExpr(sw), typ: m})
 		case f.lenient() && isTuple(m) && f.resolve(arrayOfAny(f.c), n.Name) != nil && f.resolve(arrayOfAny(f.c), n.Name).M.Iterator:
@@ -1213,7 +1213,7 @@ func (f *fctx) genUnionIterCall(n *parser.CallNode, u TUnion, t tail) bool {
 			obj := f.genMethodCall(n, expr{x: goExpr(sw), typ: m}, "__getobj__", nil, nil)
 			f.genStmt(&parser.CallNode{Location: n.Location, Receiver: &exprNode{Node: n, e: obj}, Name: n.Name, Arguments: n.Arguments, Block: n.Block}, tail{})
 		case f.lenient() && f.resolve(m, n.Name) == nil: // a gem's member without the method: NoMethodError if taken, as MRI's
-			f.exprStmt(leaf(fmt.Sprintf("panic(rbNoMethod(%q, %s, false))", n.Name, sw)))
+			f.exprStmt(goCall("panic", "", goCall("rbNoMethod", "", strLit(n.Name), goExpr(sw), ast.NewIdent("false"))))
 		default:
 			f.emitExprStmt(n, f.genMethodCall(n, expr{x: goExpr(sw), typ: m}, n.Name, callArgs(n), n.Block))
 		}
@@ -1418,7 +1418,7 @@ func (f *fctx) genBlockCall(n *parser.CallNode) (expr, bool) {
 		if lv, ok := n.Receiver.(*parser.LocalVariableReadNode); ok && lv.Name == name && !n.IsSAFE_NAVIGATION() {
 			if v := f.visibleLocal(name); v != nil && isOpt(v.typ) && f.m.Block != nil && f.m.Block.Untyped {
 				// an unannotated def's block: missing, `blk.call` is MRI's NoMethodError on nil; past the check it is present
-				f.openIf(nil, leaf(v.goName+" == nil"))
+				f.openIf(nil, &ast.BinaryExpr{X: goExpr(v.goName), Op: token.EQL, Y: ast.NewIdent("nil")})
 				f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("rbNoMethod", "", strLit("call"), ast.NewIdent("nil"), ast.NewIdent("false")))})
 				f.emit("}")
 				f.push()
@@ -1458,7 +1458,7 @@ func (f *fctx) yieldMaybeMissing(n *parser.YieldNode, v *local, args []parser.No
 	const msg = "no block given (yield)"
 	f.c.strLits[msg] = true
 	exc := goRender(f.withCause(f.genNew(n, f.c.classes["LocalJumpError"], nil, []expr{{x: strLit(msg), typ: f.cls("String"), lit: true}}, nil, nil).src()))
-	f.openIf(nil, leaf(v.goName+" == nil"))
+	f.openIf(nil, &ast.BinaryExpr{X: goExpr(v.goName), Op: token.EQL, Y: ast.NewIdent("nil")})
 	f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goExpr(exc))})
 	f.emit("}")
 	f.push()
@@ -1512,13 +1512,13 @@ func (f *fctx) yieldValues(n parser.Node, args []parser.Node) expr {
 	}
 	if f.iterator && f.closures > 0 { // inside a block the method passes on (`@lock.synchronize { yield x }`): it runs during the
 		// iteration, so Go's yield may be called, but a consumer's break cannot return through it (decision 226)
-		f.openIf(nil, leaf("!yield("+strings.Join(codes, ", ")+")"))
+		f.openIf(nil, &ast.UnaryExpr{Op: token.NOT, X: goCall("yield", "", goExprs(codes)...)})
 		f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", &ast.CompositeLit{Type: ast.NewIdent("rbIterBreak"), Elts: []ast.Expr{}})})
 		f.emit("}")
 		return expr{x: goExpr(""), typ: TVoid{}, stmt: true}
 	}
 	if f.iterator {
-		f.openIf(nil, leaf("!yield("+strings.Join(codes, ", ")+")"))
+		f.openIf(nil, &ast.UnaryExpr{Op: token.NOT, X: goCall("yield", "", goExprs(codes)...)})
 		f.indent++
 		f.emitReturn()
 		f.indent--

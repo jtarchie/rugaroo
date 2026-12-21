@@ -6,7 +6,6 @@ import (
 	"go/token"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
 )
@@ -35,7 +34,7 @@ func (f *fctx) leaveWrapper(k jumpKind) {
 		return
 	}
 	f.wrap.used[k] = true
-	f.assignTo(f.wrap.flag, leaf(strconv.Itoa(int(k))))
+	f.assignTo(f.wrap.flag, intLit(strconv.Itoa(int(k))))
 	f.bareReturn()
 }
 
@@ -142,7 +141,7 @@ func (f *fctx) genBegin(n *parser.BeginNode, t tail) {
 		f.retryFlag, f.retryDepth = saved, savedDepth
 	})
 	if slices.Contains(w.used[:], true) {
-		f.define(w.flag, leaf("0"))
+		f.define(w.flag, intLit("0"))
 	}
 	if retry {
 		// `retry` leaves the rescue with the flag set; the begin runs again
@@ -159,7 +158,7 @@ func (f *fctx) genBegin(n *parser.BeginNode, t tail) {
 	}
 	for k, used := range w.used {
 		if used {
-			f.openIf(nil, leaf(fmt.Sprintf("%s == %d", w.flag, k)))
+			f.openIf(nil, &ast.BinaryExpr{X: goExpr(w.flag), Op: token.EQL, Y: intLit(strconv.Itoa(k))})
 			f.indent++
 			f.reissue(n, jumpKind(k))
 			f.indent--
@@ -206,7 +205,7 @@ func (f *fctx) genWrapper(n *parser.BeginNode, inner tail, w *wrapFrame) {
 		saved := f.enterBlock()
 		f.genStmts(n.Statements, bodyTail)
 		if ran != "" && !terminates(n.Statements) {
-			f.assignTo(ran, leaf("true"))
+			f.assignTo(ran, ast.NewIdent("true"))
 		}
 		f.leaveBlock(saved)
 	})
@@ -215,19 +214,19 @@ func (f *fctx) genWrapper(n *parser.BeginNode, inner tail, w *wrapFrame) {
 			f.emit("defer func() {")
 			saved := f.enterBlock()
 			f.indent++
-			f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr("r_")}, Tok: token.DEFINE, Rhs: []ast.Expr{leaf("recover()")}}, leaf("r_ != nil"))
+			f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("r_")}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("recover", "")}}, &ast.BinaryExpr{X: ast.NewIdent("r_"), Op: token.NEQ, Y: ast.NewIdent("nil")})
 			f.indent++
 			for rc := n.RescueClause; rc != nil; rc = rc.Subsequent {
 				if rc.Reference != nil || readsErrorInfo(rc.Statements) { // `=> e` or $! may ask for its backtrace: record the frames now (decisions 106, 414)
-					f.assignTo("r_", leaf("rbCaptureBacktrace(r_)"))
+					f.assignTo("r_", goCall("rbCaptureBacktrace", "", ast.NewIdent("r_")))
 					break
 				}
 			}
-			f.assignTo("r_", leaf("rbWrapPanic(r_)"))
+			f.assignTo("r_", goCall("rbWrapPanic", "", ast.NewIdent("r_")))
 			for rc := n.RescueClause; rc != nil; rc = rc.Subsequent {
 				f.genRescueClause(rc, inner)
 			}
-			f.exprStmt(leaf("panic(r_)"))
+			f.exprStmt(goCall("panic", "", ast.NewIdent("r_")))
 			f.indent--
 			f.emit("}")
 			f.indent--
@@ -248,14 +247,14 @@ func (f *fctx) genWrapper(n *parser.BeginNode, inner tail, w *wrapFrame) {
 			pending := ""
 			switch {
 			case terminates(n.EnsureClause.Statements):
-				f.assignTo("_", leaf("recover()")) // it always jumps: the exception is dropped
+				f.assignTo("_", goCall("recover", "")) // it always jumps: the exception is dropped
 			case containsJump(n.EnsureClause):
 				pending = f.newTmp()
-				f.define(pending, leaf("recover()"))
+				f.define(pending, goCall("recover", ""))
 			}
 			f.genStmts(n.EnsureClause.Statements, tail{})
 			if pending != "" {
-				f.openIf(nil, leaf(pending+" != nil"))
+				f.openIf(nil, &ast.BinaryExpr{X: goExpr(pending), Op: token.NEQ, Y: ast.NewIdent("nil")})
 				f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goExpr(pending))})
 				f.emit("}")
 			}
@@ -271,7 +270,7 @@ func (f *fctx) genWrapper(n *parser.BeginNode, inner tail, w *wrapFrame) {
 	} else {
 		// begin/else: the rescues guard the body only, so they live in an inner
 		// literal; else runs after it when the body finished, under ensure
-		f.define(ran, leaf("false"))
+		f.define(ran, ast.NewIdent("false"))
 		f.emit("rbBegin(func() {")
 		f.buf.add(rescue)
 		f.buf.add(body)
@@ -340,7 +339,7 @@ func (f *fctx) genRescueClause(rc *parser.RescueNode, t tail) {
 		classes = append(classes, cls)
 		conds = append(conds, fmt.Sprintf("rbIsA[%s](r_)", f.c.goType(TClass{C: cls})))
 	}
-	f.openIf(nil, goIdentOr(strings.Join(conds, " || ")))
+	f.openIf(nil, opChain(goExprs(conds), token.LOR))
 	saved := f.enterBlock()
 	f.indent++
 	if rc.Reference != nil {

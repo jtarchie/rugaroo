@@ -68,7 +68,7 @@ func (f *fctx) genBody(body parser.Node, params []*local, t tail, prologue func(
 		if readsLastMatch(body) {
 			f.lastMatch = "rbLM_"
 			f.varDecl("rbLM_", f.c.goType(TOpt{Elem: f.cls("MatchData")}), nil)
-			f.assignTo("_", leaf("rbLM_")) // the read may sit in a gem statement that was skipped (decision 205)
+			f.assignTo("_", ast.NewIdent("rbLM_")) // the read may sit in a gem statement that was skipped (decision 205)
 		}
 		f.hoistLocals(methodScope)
 		if f.owner != nil && f.m != nil && f.m.Node != nil && body == f.m.Node.Body {
@@ -162,7 +162,7 @@ func (f *fctx) poisonedBody(t tail, prologue func()) {
 			f.emit("return func(yield func(%s) bool) {", strings.Join(ps, ", "))
 		}
 	}
-	f.exprStmt(leaf(fmt.Sprintf("panic(NewNotImplementedError(Ref(String(%q))))", "rugaroo: "+f.m.String()+" does not compile: "+f.m.poison)))
+	f.exprStmt(goCall("panic", "", goCall("NewNotImplementedError", "", goCall("Ref", "", goCall("String", "", strLit("rugaroo: "+f.m.String()+" does not compile: "+f.m.poison))))))
 	if t.kind != tailNone && t.typ == nil && t.types != nil {
 		t.record(TAny{})
 	}
@@ -409,7 +409,7 @@ func (c *Compiler) emitBody(m *Method, namedRet bool) {
 	prologue := func() {
 		for i, p := range m.Params {
 			if p.Out { // copied in, and back out however the method returns, so a raise keeps the appends as in MRI
-				f.define(goLocalName(p.Name), leaf("*"+outParamName(m.Params, i)+".s"))
+				f.define(goLocalName(p.Name), &ast.StarExpr{X: selX(goExpr(outParamName(m.Params, i)), "s")})
 				f.emit("defer func() { *%s.s = %s }()", outParamName(m.Params, i), goLocalName(p.Name))
 			}
 		}
@@ -433,7 +433,7 @@ func (c *Compiler) emitBody(m *Method, namedRet bool) {
 		}
 		if m.optionalBlockLocal() != "" {
 			f.varDecl(optBlockGo, c.goType(optBlockType(m)), nil)
-			f.openIf(nil, leaf("blk != nil"))
+			f.openIf(nil, &ast.BinaryExpr{X: ast.NewIdent("blk"), Op: token.NEQ, Y: ast.NewIdent("nil")})
 			f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("p")}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.UnaryExpr{Op: token.AND, X: ast.NewIdent("blk")}}})
 			f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(optBlockGo)}, Tok: token.ASSIGN, Rhs: []ast.Expr{&ast.UnaryExpr{Op: token.AND, X: ast.NewIdent("p")}}})
 			f.emit("}")

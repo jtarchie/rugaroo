@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"go/ast"
+	"go/token"
 	"strings"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
@@ -158,11 +159,11 @@ func (f *fctx) genFlagReturn(n *parser.ReturnNode) bool {
 	switch {
 	case f.ret != nil && !isVoid(f.ret):
 		fl.hasVal = true
-		f.assignTo(fl.val, goIdentOr(f.coerceSite("ret", n, e, f.ret)))
+		f.assignTo(fl.val, f.coerceSiteX("ret", n, e, f.ret))
 	case n.Arguments != nil:
 		f.emitExprStmt(n, e)
 	}
-	f.assignTo(fl.stop, leaf("true"))
+	f.assignTo(fl.stop, ast.NewIdent("true"))
 	switch t := f.nextTail; {
 	case t.kind == tailNone || t.typ == nil:
 		f.bareReturn()
@@ -238,7 +239,7 @@ func (f *fctx) stopAfterYield(n parser.Node, e expr) expr {
 		f.define(tmp, nodeOf(e))
 		e = expr{x: goExpr(tmp), typ: e.typ}
 	}
-	f.openIf(nil, leaf("*"+f.stopParam))
+	f.openIf(nil, &ast.StarExpr{X: goExpr(f.stopParam)})
 	f.indent++
 	f.methodExit("")
 	f.indent--
@@ -282,7 +283,7 @@ func (f *fctx) blockArgFlag(n parser.Node, m *Method, env map[string]Type, block
 func (f *fctx) flagTwinCall(fl *flagRet, out expr) expr {
 	c := out.node().(*ast.CallExpr) // a call just built by callEntry
 	fun := c.Fun
-	twin := func(id *ast.Ident) *ast.Ident { return leaf(id.Name + blockRetSuffix) }
+	twin := func(id *ast.Ident) *ast.Ident { return ast.NewIdent(id.Name + blockRetSuffix) }
 	switch fn := fun.(type) {
 	case *ast.Ident:
 		fun = twin(fn)
@@ -291,7 +292,7 @@ func (f *fctx) flagTwinCall(fl *flagRet, out expr) expr {
 	case *ast.IndexExpr:
 		fun = &ast.IndexExpr{X: twin(fn.X.(*ast.Ident)), Index: fn.Index}
 	}
-	out = withNode(&ast.CallExpr{Fun: fun, Args: append([]ast.Expr{leaf("&" + fl.stop)}, c.Args...)}, out.typ)
+	out = withNode(&ast.CallExpr{Fun: fun, Args: append([]ast.Expr{&ast.UnaryExpr{Op: token.AND, X: goExpr(fl.stop)}}, c.Args...)}, out.typ)
 	return f.flagCheck(fl, out)
 }
 

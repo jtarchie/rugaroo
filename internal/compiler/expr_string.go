@@ -1,7 +1,8 @@
 package compiler
 
 import (
-	"fmt"
+	"go/ast"
+	"go/token"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
 )
@@ -14,9 +15,9 @@ func (f *fctx) genMatchWrite(n *parser.MatchWriteNode) expr {
 	m := f.genMethodCall(call, re, "match", callArgs(call), nil)
 	tmp := f.newTmp()
 	if f.lastMatch != "" { // a frame that reads $~ (Regexp.last_match(:name)) sees this match too (decision 171)
-		f.define(tmp, leaf(fmt.Sprintf("rbMatchKeep(&%s, %s)", f.lastMatch, goRender(f.materialize(m)))))
+		f.define(tmp, goCall("rbMatchKeep", "", &ast.UnaryExpr{Op: token.AND, X: goExpr(f.lastMatch)}, f.materialize(m)))
 	} else {
-		f.define(tmp, goIdentOr(goRender(f.materialize(m))))
+		f.define(tmp, f.materialize(m))
 	}
 	for _, t := range n.Targets {
 		lt, ok := t.(*parser.LocalVariableTargetNode)

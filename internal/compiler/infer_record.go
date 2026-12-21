@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
 	"maps"
 	"slices"
 	"strings"
@@ -142,7 +143,7 @@ func (f *fctx) recEmptyIvarWrite(n *parser.InstanceVariableWriteNode) (expr, boo
 		return expr{}, false
 	}
 	v := f.genExpr(n.Value, nil)
-	f.openIf(&ast.ExprStmt{X: leaf("a, ok := any(" + v.src() + ").(*Array[any])")}, leaf("!ok || len(a.s) != 0"))
+	f.openIf(&ast.ExprStmt{X: leaf("a, ok := any(" + v.src() + ").(*Array[any])")}, &ast.BinaryExpr{X: &ast.UnaryExpr{Op: token.NOT, X: ast.NewIdent("ok")}, Op: token.LOR, Y: &ast.BinaryExpr{X: goCall("len", "", selX(ast.NewIdent("a"), "s")), Op: token.NEQ, Y: intLit("0")}})
 	f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("NewTypeError", "", goCall("Ref", "", goCall("String", "", strLit("rugaroo: key :"+key+" is not the empty Array every call was seen to give it")))))})
 	f.emit("}")
 	w := *n
@@ -351,7 +352,7 @@ func (f *fctx) recAbsent(n *parser.CallNode) (expr, bool) {
 		return expr{}, false // not typed as the record's Hash (yet): the ordinary read
 	}
 	key := k.Unescaped.Value
-	f.openIf(&ast.ExprStmt{X: leaf(fmt.Sprintf("_, has := %s.rbGet(Symbol(%q))", recv.src(), key))}, leaf("has"))
+	f.openIf(&ast.ExprStmt{X: leaf(fmt.Sprintf("_, has := %s.rbGet(Symbol(%q))", recv.src(), key))}, ast.NewIdent("has"))
 	f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("NewTypeError", "", goCall("Ref", "", goCall("String", "", strLit("rugaroo: key :"+key+" in a Hash no call was seen to give it")))))})
 	f.emit("}")
 	return expr{x: ast.NewIdent("nil"), typ: TNil{}}, true

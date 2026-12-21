@@ -72,7 +72,7 @@ const noBlockDyn = `func(any, ...any) any { panic(NewLocalJumpError(Ref(String("
 // noBlockCall is a needsBlock Method's call: its arguments unused.
 func (f *fctx) noBlockCall(args []parser.Node) expr {
 	for _, a := range args {
-		f.discardStmt(goIdentOr(a.(*exprNode).e.src()))
+		f.discardStmt(xOf(a.(*exprNode).e))
 	}
 	return expr{x: goCall("panic", "", goCall("NewLocalJumpError", "", goCall("Ref", "", goCall("String", "", strLit("no block given (yield)"))))), noreturn: true}
 }
@@ -225,12 +225,12 @@ func (f *fctx) dynClosure(e *entry, recvT Type, env map[string]Type, private, st
 	switch {
 	case e.M.Owner == nil: // a top-level def ignores its receiver
 		r = expr{x: goExpr(f.selfCode), typ: f.selfType}
-		f.assignTo("_", leaf("o_"))
+		f.assignTo("_", ast.NewIdent("o_"))
 	case f.c.goType(recvT) != "any":
 		r.x = ast.NewIdent("r_")
-		f.define("r_", leaf(fmt.Sprintf("rbAs[%s](o_, %q)", f.c.goType(recvT), recvT.String())))
+		f.define("r_", callOf(&ast.IndexExpr{X: ast.NewIdent("rbAs"), Index: goExpr(f.c.goType(recvT))}, ast.NewIdent("o_"), strLit(recvT.String())))
 		if e.M.postCount() > 0 {
-			f.assignTo("_", leaf("r_")) // emitDynCall's post-parameter call may only panic (decision 23)
+			f.assignTo("_", ast.NewIdent("r_")) // emitDynCall's post-parameter call may only panic (decision 23)
 		}
 	}
 	f.c.emitDynCall(f, e, r, env, false)

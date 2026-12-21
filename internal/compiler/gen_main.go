@@ -319,7 +319,7 @@ func (f *fctx) genBodyConst(n *parser.ConstantWriteNode, t tail) {
 	f.lineOf(n)
 	f.assignTo(k.GoName, f.coerceX(n.Value, f.genExpr(n.Value, typ), typ))
 	if g := cmp.Or(k.first, k); g.guarded {
-		f.assignTo(goRender(constSet(g)), leaf("true"))
+		f.assignTo(goRender(constSet(g)), ast.NewIdent("true"))
 	}
 	if t.kind != tailNone { // last in a block: the assignment's value is the block's
 		f.applyTail(n, expr{x: goExpr(k.GoName), typ: typ}, t)
@@ -371,7 +371,7 @@ func (f *fctx) genConstInit1(k *Const) {
 		name = p.GoName
 		short := k.RubyName[strings.LastIndex(k.RubyName, ":")+1:]
 		msg := fmt.Sprintf("%s:%d: warning: already initialized constant %s\n%s:%d: warning: previous definition of %s was here\n", k.File.Name, k.Line, k.RubyName, p.File.Name, p.Line, short)
-		f.exprStmt(leaf(fmt.Sprintf("rbStderrIO().Write(String(%q))", msg)))
+		f.exprStmt(methodCall(goCall("rbStderrIO", ""), "Write", goCall("String", "", strLit(msg))))
 	}
 	if sub.buf.Len() == 0 {
 		f.assignTo(name, goIdentOr(code))
@@ -382,7 +382,7 @@ func (f *fctx) genConstInit1(k *Const) {
 		f.emit("})")
 	}
 	if t := cmp.Or(k.first, k); t.guarded {
-		f.assignTo(goRender(constSet(t)), leaf("true"))
+		f.assignTo(goRender(constSet(t)), ast.NewIdent("true"))
 	}
 }
 

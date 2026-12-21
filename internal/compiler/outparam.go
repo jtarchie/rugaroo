@@ -196,7 +196,7 @@ func (f *fctx) outArgs(n parser.Node, m *Method, args []parser.Node, codes []str
 			}
 			// ponytail: a gem's other argument (an ivar, `el.options[:raw_text] = +''`, a dynamic call's) gets the appends on a copy, as before decision 405; writing back to the expression's target is the upgrade
 			tmp := f.newTmp()
-			f.define(tmp, leaf(fmt.Sprintf("String(%s)", codes[off+i])))
+			f.define(tmp, goCall("String", "", goExpr(codes[off+i])))
 			codes[off+i] = "rbStrOut{&" + tmp + ", nil}"
 			continue
 		}

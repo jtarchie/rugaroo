@@ -422,7 +422,7 @@ func (f *fctx) genRescueModifier(n *parser.RescueModifierNode, expected Type) ex
 	e = f.genExpr(n.Expression, typ)
 	if isVoid(e.typ) && !isNil(e.typ) { // `require(x) rescue nil`: the call runs, its value is nil
 		f.emitExprStmt(n, e)
-		f.assignTo(tmp, leaf("nil"))
+		f.assignTo(tmp, ast.NewIdent("nil"))
 	} else {
 		f.assignTo(tmp, f.coerceX(n, e, typ))
 	}
@@ -526,7 +526,7 @@ func (f *fctx) nilableRangeEnd(n *parser.RangeNode, want Type, types []Type) boo
 func (f *fctx) endlessWhenNil(n *parser.RangeNode, code string, elem Type, t TClass) expr {
 	e := f.genExpr(n.Right, nil)
 	tmp, r := f.newTmp(), f.newTmp()
-	f.define(tmp, goIdentOr(goRender(f.materialize(e))))
+	f.define(tmp, f.materialize(e))
 	if n.IsEXCLUDE_END() {
 		code += ", excl: true"
 	}

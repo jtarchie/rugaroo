@@ -572,7 +572,7 @@ func (f *fctx) keywordFromSplat(n parser.Node, m *Method, p Param, env map[strin
 		if hasRest { // the other keys are **rest's (keywordArg)
 			f.define(kw.splatTmp, nodeOf(h))
 		} else {
-			f.define(kw.splatTmp, leaf(fmt.Sprintf("rbKwSplat(%s, %s)", h.src(), strings.Join(names, ", "))))
+			f.define(kw.splatTmp, goCall("rbKwSplat", "", slices.Concat([]ast.Expr{xOf(h)}, goExprs(names))...))
 		}
 		f.c.noteMarshal(h.typ)
 	}
@@ -600,7 +600,7 @@ func (f *fctx) keywordFromSplat(n parser.Node, m *Method, p Param, env map[strin
 		kw.given = got // the callee runs it when the bit is clear
 	case p.Default != nil:
 		f.indent++
-		f.assignTo(out, goIdentOr(f.coerceArg(n, f.defaultExpr(m, p, env), p, env)))
+		f.assignTo(out, f.coerceArgX(n, f.defaultExpr(m, p, env), p, env))
 		f.indent--
 	default:
 		f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("rbKwMissing", "", strLit(p.Name))})
@@ -1324,7 +1324,7 @@ func (f *fctx) emptySplat(args []parser.Node) bool {
 		return false
 	}
 	a := f.genExpr(sp.Expression, nil)
-	f.exprStmt(leaf(fmt.Sprintf("rbSplatArity(len(rbAs[*Array[any]](%s, \"Array\").s), 0, 0, \"\")", f.coerce(sp, a, TAny{}))))
+	f.exprStmt(goCall("rbSplatArity", "", goCall("len", "", selX(callOf(&ast.IndexExpr{X: ast.NewIdent("rbAs"), Index: &ast.StarExpr{X: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: ast.NewIdent("any")}}}, f.coerceX(sp, a, TAny{}), strLit("Array")), "s")), intLit("0"), intLit("0"), strLit("")))
 	return true
 }
 

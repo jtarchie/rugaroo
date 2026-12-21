@@ -119,7 +119,7 @@ func (f *fctx) splatToArray(el parser.Node, sp *parser.SplatNode, e expr) expr {
 			f.indent--
 		}
 		if slices.ContainsFunc(u.Members, isNil) {
-			f.caseClause(leaf("nil")) // nil spreads as nothing
+			f.caseClause(ast.NewIdent("nil")) // nil spreads as nothing
 		}
 		f.unionMiss(sw, u)
 		f.emit("}")
@@ -137,7 +137,7 @@ func (f *fctx) splatToArray(el parser.Node, sp *parser.SplatNode, e expr) expr {
 	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(out)}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: goExpr(f.c.goType(probe.typ.(TClass).Args[0]))}, Elts: []ast.Expr{}}}}})
 	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(rt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(e.src()))}}, goIdentOr(optNotNil(rt, o)))
 	f.indent++
-	f.assignTo(out, goIdentOr(spread(inner).src()))
+	f.assignTo(out, xOf(spread(inner)))
 	f.indent--
 	f.emit("}")
 	return expr{x: goExpr(out), typ: probe.typ}

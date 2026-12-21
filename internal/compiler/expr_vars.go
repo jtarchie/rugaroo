@@ -87,7 +87,7 @@ func (f *fctx) genIvarWrite1(n *parser.InstanceVariableWriteNode) expr {
 	}
 	code := goRender(f.ivarCode(iv))
 	f.storing++
-	f.assignTo(code, goIdentOr(f.coerceSite("ivar "+iv.Name, n, val, iv.Type)))
+	f.assignTo(code, f.coerceSiteX("ivar "+iv.Name, n, val, iv.Type))
 	f.storing--
 	f.markIvar(iv)
 	return f.ivarWritten(n, iv, val, code)
@@ -254,7 +254,7 @@ func (f *fctx) genIncluderIvarWrite(n *parser.InstanceVariableWriteNode) expr {
 	v := f.genExpr(n.Value, nil)
 	tmp := f.newTmp()
 	f.varDecl(tmp, "any", f.coerceX(n.Value, v, TAny{}))
-	f.exprStmt(leaf(fmt.Sprintf("rbIvarSet(%s, Symbol(%q), %s)", f.selfCode, n.Name, tmp)))
+	f.exprStmt(goCall("rbIvarSet", "", goExpr(f.selfCode), goCall("Symbol", "", strLit(n.Name)), goExpr(tmp)))
 	return expr{x: goExpr(tmp), typ: TAny{}, done: true}
 }
 
@@ -281,7 +281,7 @@ func (f *fctx) genIvarExpr(n parser.Node) expr {
 		f.noteLoopWrite(ivarNarrowKey(n.Name), val.typ)
 		f.unnarrow(ivarNarrowKey(n.Name))
 		f.joinIvar(iv, val, nil) // the stored value is the operator's result, never a literal
-		f.assignTo(code, goIdentOr(f.coerceSite("ivar "+iv.Name, n, val, iv.Type)))
+		f.assignTo(code, f.coerceSiteX("ivar "+iv.Name, n, val, iv.Type))
 		f.markIvar(iv)
 		if isOpt(iv.Type) && !isAny(stripOpt(iv.Type)) && !isOpt(val.typ) && !isNil(val.typ) && !isAny(val.typ) {
 			f.narrowIvar(iv)
@@ -360,7 +360,7 @@ func (f *fctx) classVarRead(k *Const, name string) expr {
 
 func (f *fctx) classVarSet(k *Const) {
 	if k.inMethod {
-		f.assignTo(goRender(constSet(k)), leaf("true"))
+		f.assignTo(goRender(constSet(k)), ast.NewIdent("true"))
 	}
 }
 
@@ -754,7 +754,7 @@ func (f *fctx) genIvarsEval(b *parser.BlockNode, recv expr) (expr, bool) {
 		v := f.genExpr(w.Value, nil)
 		val := f.newTmp()
 		f.varDecl(val, "any", f.coerceX(w.Value, v, TAny{}))
-		f.exprStmt(leaf(fmt.Sprintf("rbIvarSet(%s, Symbol(%q), %s)", tmp, w.Name, val)))
+		f.exprStmt(goCall("rbIvarSet", "", goExpr(tmp), goCall("Symbol", "", strLit(w.Name)), goExpr(val)))
 		last = expr{x: goExpr(val), typ: TAny{}}
 	}
 	return last, true

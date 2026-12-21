@@ -615,7 +615,7 @@ func (f *fctx) plusAppend(name string, depth uint32, loc parser.Location, args [
 		codes[i] = x.src()
 		if len(args) > 1 {
 			codes[i] = f.newTmp()
-			f.define(codes[i], leaf("String("+x.src()+")"))
+			f.define(codes[i], goCall("String", "", xOf(x)))
 		}
 	}
 	li.appended, li.plusBuf = true, true
@@ -805,7 +805,7 @@ func (f *fctx) userAppend(n *parser.CallNode) (expr, bool) {
 			codes[j] = f.appendArgCode(n.Name, a, f.genExpr(a, nil))
 			if len(args) > 1 {
 				tmp := f.newTmp()
-				f.define(tmp, leaf(fmt.Sprintf("String(%s)", codes[j])))
+				f.define(tmp, goCall("String", "", goExpr(codes[j])))
 				codes[j] = tmp
 			}
 		}
@@ -858,7 +858,7 @@ func (f *fctx) userSetbyte(n *parser.CallNode) (expr, bool) {
 	codes := [2]string{}
 	for j, a := range args { // MRI evaluates both before it checks the index
 		codes[j] = f.newTmp()
-		f.define(codes[j], leaf(fmt.Sprintf("Integer(%s)", f.coerce(a, f.genExpr(a, intT), intT))))
+		f.define(codes[j], goCall("Integer", "", f.coerceX(a, f.genExpr(a, intT), intT)))
 	}
 	_, write, _ := f.stringBangTarget(n, n.Receiver)
 	write(expr{x: goCall("rbStrSetbyte", "", goExpr(buf), xOf(f.genExpr(n.Receiver, nil)), goExpr(codes[0]), goExpr(codes[1])), typ: str})

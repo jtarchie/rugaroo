@@ -345,7 +345,7 @@ func nodeOf(e expr) ast.Expr {
 	if x := e.node(); x != nil {
 		return x
 	}
-	return leaf(e.src())
+	return xOf(e)
 }
 
 // assertX is x.(typ), typ given as Go type text.

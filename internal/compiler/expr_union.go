@@ -109,7 +109,7 @@ func (f *fctx) nilClassArm(n parser.Node, recv expr, name string, args []parser.
 		}
 		f.indent--
 	}
-	f.openIf(nil, goIdentOr(goRender(optIsNil(rt, recv.typ))))
+	f.openIf(nil, optIsNil(rt, recv.typ))
 	arm(nilRecv)
 	f.emit("} else {")
 	arm(valRecv)
@@ -150,7 +150,7 @@ func (f *fctx) unionCall(n parser.Node, recv expr, u TUnion, name string, args [
 	args = f.pinArgs(args, len(args))
 	return f.unionSwitch(n, recv.src(), u, func(m Type, code string) (expr, bool) {
 		if raises(m) {
-			f.exprStmt(leaf(fmt.Sprintf("panic(rbNoMethod(%q, nil, false))", name)))
+			f.exprStmt(goCall("panic", "", goCall("rbNoMethod", "", strLit(name), ast.NewIdent("nil"), ast.NewIdent("false"))))
 			return expr{}, false
 		}
 		if isNil(m) && nilOwn { // the program's own NilClass method (decision 186)
@@ -184,7 +184,7 @@ func (f *fctx) pinArgs(args []parser.Node, upto int) []parser.Node {
 			continue // a void call has no value to pin; dispatch reports it
 		}
 		tmp := f.newTmp()
-		f.define(tmp, goIdentOr(goRender(f.materialize(e))))
+		f.define(tmp, f.materialize(e))
 		out[j] = &exprNode{Node: args[j], e: expr{x: goExpr(tmp), typ: e.typ}}
 	}
 	return out
@@ -343,7 +343,7 @@ func (f *fctx) unionArgCall(n parser.Node, recv expr, name string, args []parser
 	}
 	if !isSimpleGo(recv.src()) {
 		tmp := f.newTmp()
-		f.define(tmp, goIdentOr(goRender(f.materialize(recv))))
+		f.define(tmp, f.materialize(recv))
 		recv.x = goExpr(tmp)
 	}
 	nargs := f.pinArgs(args, at)
@@ -421,7 +421,7 @@ func (f *fctx) nilGuard(n parser.Node, recv expr, name string) expr {
 	f.warn(n, "%s called on possibly-nil %s (raises NoMethodError on nil)", name, elem)
 	f.nilGuarded[n] = true
 	code := goRender(f.pinSimple(recv.src()))
-	f.openIf(nil, goIdentOr(goRender(optIsNil(code, recv.typ))))
+	f.openIf(nil, optIsNil(code, recv.typ))
 	f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("rbNoMethod", "", strLit(name), ast.NewIdent("nil"), ast.NewIdent("false")))})
 	f.emit("}")
 	return withDeref(code, recv.typ, expr{typ: elem, bin: recv.bin, binDeps: recv.binDeps})

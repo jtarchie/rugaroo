@@ -52,7 +52,7 @@ func (f *fctx) patSubject(n parser.Node) expr {
 		return expr{x: ast.NewIdent("nil"), typ: TNil{}}
 	}
 	tmp := f.newTmp()
-	f.define(tmp, goIdentOr(goRender(f.materialize(e))))
+	f.define(tmp, f.materialize(e))
 	return expr{x: goExpr(tmp), typ: e.typ}
 }
 
@@ -193,7 +193,7 @@ func topClass(p parser.Node) parser.Node {
 
 func (f *fctx) patGuard(pm *patMatch, guard parser.Node, negate bool, okVar string) {
 	if guard == nil {
-		f.assignTo(okVar, leaf("true"))
+		f.assignTo(okVar, ast.NewIdent("true"))
 		return
 	}
 	quiet := f.patQuiet
@@ -205,7 +205,7 @@ func (f *fctx) patGuard(pm *patMatch, guard parser.Node, negate bool, okVar stri
 	}
 	f.patIf(pm, cond, func() string { return `"guard clause does not return true"` }, func() {
 		f.applyNarrow(nw)
-		f.assignTo(okVar, leaf("true"))
+		f.assignTo(okVar, ast.NewIdent("true"))
 	})
 }
 
@@ -217,9 +217,9 @@ func (f *fctx) genMatchRequired(n *parser.MatchRequiredNode) expr {
 	code := f.capture(func() {
 		f.varDecl(okVar, "bool", nil)
 		saved := f.enterBlock()
-		f.genPat(pm, n.Pattern, subj, func(expr) { f.assignTo(okVar, leaf("true")) })
+		f.genPat(pm, n.Pattern, subj, func(expr) { f.assignTo(okVar, ast.NewIdent("true")) })
 		f.leaveBlock(saved)
-		f.openIf(nil, leaf("!"+okVar))
+		f.openIf(nil, &ast.UnaryExpr{Op: token.NOT, X: goExpr(okVar)})
 		f.indent++
 		f.patRaise(n, pm, subj)
 		f.indent--
@@ -264,7 +264,7 @@ func (f *fctx) matchPredicate(n *parser.MatchPredicateNode) (expr, *patMatch) {
 	code := f.capture(func() {
 		f.varDecl(okVar, "bool", nil)
 		saved := f.enterBlock()
-		f.genPat(pm, n.Pattern, subj, func(expr) { f.assignTo(okVar, leaf("true")) })
+		f.genPat(pm, n.Pattern, subj, func(expr) { f.assignTo(okVar, ast.NewIdent("true")) })
 		f.leaveBlock(saved)
 	})
 	f.patWrap(pm, subj, code)
@@ -288,12 +288,12 @@ func (f *fctx) patRaise(n parser.Node, pm *patMatch, subj expr) {
 		}
 		recv := &parser.ConstantReadNode{Location: n.GetLocation(), Name: "NoMatchingPatternKeyError"}
 		e := f.genExpr(&parser.CallNode{Location: n.GetLocation(), Receiver: recv, Name: "__for", Arguments: &parser.ArgumentsNode{Location: n.GetLocation(), Arguments: args}}, nil)
-		f.exprStmt(leaf("panic(" + goRender(f.withCause(e.src())) + ")"))
+		f.exprStmt(goCall("panic", "", f.withCause(e.src())))
 		f.indent--
 		f.emit("}")
 	}
 	e := f.genNew(n, f.c.classes["NoMatchingPatternError"], nil, []expr{{x: goCall("String", "", goExpr(msg)), typ: strT}}, nil, nil)
-	f.exprStmt(leaf("panic(" + goRender(f.withCause(e.src())) + ")"))
+	f.exprStmt(goCall("panic", "", f.withCause(e.src())))
 }
 
 func (f *fctx) withCause(code string) ast.Expr {
@@ -349,7 +349,7 @@ func (f *fctx) patFail(pm *patMatch, fail func() string) {
 	pm.keyFail = false
 	msg := fail()
 	if pm.usesKey && !pm.keyFail {
-		f.assignTo(pm.keyHit, leaf("false"))
+		f.assignTo(pm.keyHit, ast.NewIdent("false"))
 	}
 	f.assignTo(pm.err, goIdentOr(msg))
 }
@@ -521,7 +521,7 @@ func (f *fctx) patAlt(pm *patMatch, p *parser.AlternationPatternNode, subj expr,
 	for _, a := range alts {
 		saved := f.enterBlock()
 		pm.dead = false
-		codes = append(codes, f.capture(func() { f.genPat(pm, a, subj, func(expr) { f.assignTo(hit, leaf("true")) }) }))
+		codes = append(codes, f.capture(func() { f.genPat(pm, a, subj, func(expr) { f.assignTo(hit, ast.NewIdent("true")) }) }))
 		allDead = allDead && pm.dead
 		f.leaveBlock(saved)
 	}
@@ -539,7 +539,7 @@ func (f *fctx) patAlt(pm *patMatch, p *parser.AlternationPatternNode, subj expr,
 			f.buf.add(c)
 			first = false
 		default:
-			f.openIf(nil, leaf("!"+hit))
+			f.openIf(nil, &ast.UnaryExpr{Op: token.NOT, X: goExpr(hit)})
 			f.buf.add(c)
 			f.emit("}")
 		}
@@ -668,7 +668,7 @@ func (f *fctx) patFind(pm *patMatch, p *parser.FindPatternNode, subj expr, then 
 					if sp := p.Right; sp != nil && sp.Expression != nil {
 						f.genPat(pm, sp.Expression, expr{x: goExpr("rbMidSplat(" + d + ", " + i + "+" + strconv.Itoa(n) + ", 0)"), typ: s.arr.typ}, func(expr) {})
 					}
-					f.assignTo(found, leaf("true"))
+					f.assignTo(found, ast.NewIdent("true"))
 					f.emitStmt(&ast.BranchStmt{Tok: token.BREAK})
 					return
 				}
@@ -932,7 +932,7 @@ func (f *fctx) patHash(pm *patMatch, p *parser.HashPatternNode, subj expr, then 
 			f.patIf(pm, cond, func() string {
 				if pm.single {
 					pm.usesKey, pm.keyFail = true, true
-					f.assignTo(pm.keyHit, leaf("true"))
+					f.assignTo(pm.keyHit, ast.NewIdent("true"))
 					f.assignTo(pm.key, f.coerceX(k.node, symExpr(k.name), TAny{}))
 					f.assignTo(pm.matchee, goIdentOr(h.matchee()))
 				}

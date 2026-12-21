@@ -327,7 +327,7 @@ func (f *fctx) containerCallX(e *entry, recv expr, args []ast.Expr, env map[stri
 	}
 	if rc, ok := recv.typ.(TClass); ok && rc.C.hashBase && m.Owner == rc.C.Super && rc.C.Super.hashBase {
 		// Concurrent::Set < CRubySet < ::Set: the middle class's own method is a Go method on the embedded struct
-		return methodCall(leaf(goRender(embeddedSuper(rc.C, recv.src()))), m.GoName, args...), true
+		return methodCall(embeddedSuper(rc.C, recv.src()), m.GoName, args...), true
 	}
 	if rc, ok := recv.typ.(TClass); ok && rc.C.hashBase && m.Owner == rc.C.Super {
 		// an inherited Hash (or Array) method runs on the embedded Hash[any, V] (Array[E])
@@ -382,7 +382,7 @@ func (f *fctx) genGoTypeNew(n parser.Node, cls *Class, args []parser.Node, exprs
 		if len(t.Args) > 0 {
 			targs = "[" + f.c.goTypes(t.Args) + "]"
 		}
-		f.define(tmp, leaf(fmt.Sprintf("%s%s()", cls.ctorName(), targs)))
+		f.define(tmp, goCall(cls.ctorName()+targs, ""))
 		obj := expr{x: goExpr(tmp), typ: t}
 		prev := f.implicitCall
 		f.implicitCall = true // new calls the private initialize
@@ -396,7 +396,7 @@ func (f *fctx) genGoTypeNew(n parser.Node, cls *Class, args []parser.Node, exprs
 	if sup := cls.Super; cls.hashBase && len(exprs) == 0 && len(args) > 0 && !sup.mutable() && sup.meta != nil && (init == nil || init.Owner == sup) {
 		// `Name.new("bob")` on a String (Pathname) subclass: the base's own new builds the embedded value
 		tmp := f.newTmp()
-		f.define(tmp, leaf(cls.ctorName()+"()"))
+		f.define(tmp, callOf(goExpr(cls.ctorName())))
 		built := f.genMethodCall(n, expr{x: goExpr(classVar(sup)), typ: TClass{C: sup.meta}, classObj: true}, "new", args, block)
 		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(tmp), superField(sup))}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, built, TClass{C: sup})}})
 		return expr{x: goExpr(tmp), typ: TClass{C: cls}}

@@ -68,9 +68,9 @@ func (f *fctx) checkEncodingNames(n parser.Node, recv expr, name string, args []
 	}
 	if strings.HasSuffix(key, ".class") && idx == 1 && len(args) > 1 {
 		if s, lit := args[1].(*parser.StringNode); !lit || strings.Contains(s.Unescaped.Value, ":") {
-			f.exprStmt(leaf("rbFileEncModes()")) // the mode may name encodings: link the transcoder in (rbFileEncHook)
+			f.exprStmt(goCall("rbFileEncModes", "")) // the mode may name encodings: link the transcoder in (rbFileEncHook)
 			if !lit {
-				f.exprStmt(leaf("rbUseEncAll()"))
+				f.exprStmt(goCall("rbUseEncAll", ""))
 			}
 		}
 	}
@@ -98,7 +98,7 @@ func (f *fctx) checkEncodingNames(n parser.Node, recv expr, name string, args []
 			u := strings.ToUpper(strings.TrimPrefix(strings.TrimPrefix(e, "BOM|"), "bom|"))
 			fam, xtext := xtextEncodings[u]
 			if fam != "" {
-				f.exprStmt(leaf("rbUseEnc" + fam + "()")) // link that family's x/text tables (decision 380)
+				f.exprStmt(goCall("rbUseEnc"+fam, "")) // link that family's x/text tables (decision 380)
 			}
 			if mriEncodings[u] && !rugarooEncodings[u] && !xtext {
 				f.errorf(n, "encoding %s is not supported: rugaroo transcodes UTF-8, ASCII-8BIT, US-ASCII, UTF-16LE/BE, UTF-32LE/BE, UTF-16, UTF-32 and x/text's tables (ISO-8859-*, Windows-125*, KOI8-*, IBM/CP 437-866, macRoman, macCyrillic, Shift_JIS, Windows-31J, EUC-JP, CP51932, EUC-KR, CP949, GBK, GB2312, GB18030, Big5, CP950; decisions 136, 380)", e)
@@ -161,12 +161,12 @@ func (f *fctx) linkEncodingValue(a parser.Node) {
 	case *parser.ConstantPathNode:
 		if p, ok := a.Parent.(*parser.ConstantReadNode); ok && p.Name == "Encoding" && a.Name != nil {
 			if fam := xtextEncodingConsts[*a.Name]; fam != "" {
-				f.exprStmt(leaf("rbUseEnc" + fam + "()"))
+				f.exprStmt(goCall("rbUseEnc"+fam, ""))
 			}
 			return
 		}
 	}
-	f.exprStmt(leaf("rbUseEncAll()"))
+	f.exprStmt(goCall("rbUseEncAll", ""))
 }
 
 // linkEncodingKeywords links the tables an encoding:, external_encoding: or internal_encoding: keyword names
@@ -193,7 +193,7 @@ func (f *fctx) linkEncodingKeywords(args []parser.Node) {
 			}
 			for _, e := range strings.Split(s.Unescaped.Value, ":") {
 				if fam := xtextEncodings[strings.ToUpper(strings.TrimPrefix(strings.TrimPrefix(e, "BOM|"), "bom|"))]; fam != "" {
-					f.exprStmt(leaf("rbUseEnc" + fam + "()"))
+					f.exprStmt(goCall("rbUseEnc"+fam, ""))
 				}
 			}
 		}

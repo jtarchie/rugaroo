@@ -275,7 +275,7 @@ func (f *fctx) strBufBang(n *parser.CallNode, recv expr, args []parser.Node) (ex
 	f.define(r, nodeOf(recv))
 	if strEditNames[n.Name] { // as a gem's rebinding edit (decision 172), written back into the shared contents
 		cur := func() string { return r + ".str()" }
-		write := func(e expr) { f.exprStmt(leaf(fmt.Sprintf("%s.replace(%s)", r, e.src()))) }
+		write := func(e expr) { f.exprStmt(methodCall(goExpr(r), "replace", xOf(e))) }
 		if n.Name == "slice!" {
 			return f.stringSliceBang(n, args, cur, write)
 		}
@@ -377,10 +377,10 @@ func (f *fctx) strBufAppend(n *parser.CallNode, recv expr, args []parser.Node) (
 			if n.Name == "concat" {
 				code = f.strAppArg(n, a)
 			}
-			f.define(tmps[i], leaf("String("+code+")"))
+			f.define(tmps[i], goCall("String", "", goExpr(code)))
 		}
 		for _, t := range tmps {
-			f.exprStmt(leaf(fmt.Sprintf("%s.app(%s)", r, t)))
+			f.exprStmt(methodCall(goExpr(r), "app", goExpr(t)))
 		}
 		return expr{x: goExpr(r), typ: TStrBuf{}, done: true}, true
 	case "clear":

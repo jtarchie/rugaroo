@@ -181,7 +181,7 @@ func (f *fctx) safeStringBang(n *parser.CallNode, lv parser.Node, write func(exp
 	x := f.genExpr(lv, nil)
 	res := f.newTmp()
 	f.varDecl(res, "any", nil)
-	f.openIf(nil, leaf("rbUnbox(any("+x.src()+")) != nil"))
+	f.openIf(nil, &ast.BinaryExpr{X: goCall("rbUnbox", "", goCall("any", "", xOf(x))), Op: token.NEQ, Y: ast.NewIdent("nil")})
 	f.indent++
 	saved := f.enterBlock()
 	if lr, ok := lv.(*parser.LocalVariableReadNode); ok && isOpt(x.typ) {
@@ -276,7 +276,7 @@ func (f *fctx) stringReplaceBang(n *parser.CallNode, args []parser.Node, cur fun
 		with = f.coerce(args[0], f.genExpr(args[0], str), str)
 	}
 	tmp := f.newTmp()
-	f.define(tmp, leaf(fmt.Sprintf("rbStrReplace(%s, %s)", cur(), with))) // cur: a non-String receiver raises as MRI's would
+	f.define(tmp, goCall("rbStrReplace", "", goExpr(cur()), goExpr(with))) // cur: a non-String receiver raises as MRI's would
 	write(expr{x: goExpr(tmp), typ: str})
 	return expr{x: goExpr(tmp), typ: str}, true
 }
@@ -293,7 +293,7 @@ func (f *fctx) untypedStringEdit(n *parser.CallNode, lv parser.Node, onString fu
 	x := f.genExpr(lv, nil)
 	res, sv := f.newTmp(), f.newTmp()
 	f.varDecl(res, "any", nil)
-	f.openIf(&ast.ExprStmt{X: leaf(fmt.Sprintf("%s, ok := %s.(String)", sv, x.src()))}, leaf("ok"))
+	f.openIf(&ast.ExprStmt{X: leaf(fmt.Sprintf("%s, ok := %s.(String)", sv, x.src()))}, ast.NewIdent("ok"))
 	f.indent++
 	f.assignTo("_", leaf(sv+" // an append chain's edit may read the local again instead"))
 	saved := f.enterBlock()
@@ -309,7 +309,7 @@ func (f *fctx) untypedStringEdit(n *parser.CallNode, lv parser.Node, onString fu
 	case ok:
 		f.assignTo(res, f.coerceX(n, r, TAny{}))
 	default:
-		f.exprStmt(leaf(fmt.Sprintf("panic(rbNoMethod(%q, %s, false))", n.Name, sv)))
+		f.exprStmt(goCall("panic", "", goCall("rbNoMethod", "", strLit(n.Name), goExpr(sv), ast.NewIdent("false"))))
 	}
 	f.leaveBlock(saved)
 	f.indent--
@@ -374,8 +374,8 @@ func (f *fctx) stringIndexSet(n *parser.CallNode, args []parser.Node, cur string
 		val = withNode(f.coerceX(args[len(args)-1], val, TAny{}), TAny{})
 	}
 	vt, s0 := f.newTmp(), f.newTmp()
-	f.define(vt, leaf(fmt.Sprintf("String(%s)", f.coerce(args[len(args)-1], val, str))))
-	f.define(s0, leaf("String("+cur+")"))
+	f.define(vt, goCall("String", "", f.coerceX(args[len(args)-1], val, str)))
+	f.define(s0, goCall("String", "", goExpr(cur)))
 	write(f.genMethodCall(n, expr{x: goExpr(s0), typ: str}, helper, append(idx, &exprNode{e: expr{x: goExpr(vt), typ: str}}), nil))
 	return expr{x: goExpr(vt), typ: str}, true
 }
@@ -453,7 +453,7 @@ func (f *fctx) genOutBuffer(n *parser.CallNode) (expr, bool) {
 		return expr{}, false
 	}
 	if _, local := buf.(*parser.LocalVariableReadNode); local { // a parameter rebound before any read (staticcheck SA4009)
-		f.discardStmt(goIdentOr(f.genExpr(buf, nil).src()))
+		f.discardStmt(xOf(f.genExpr(buf, nil)))
 	}
 	call := *n
 	call.Arguments = &parser.ArgumentsNode{Location: n.Arguments.Location, Arguments: args[:1]}
@@ -462,7 +462,7 @@ func (f *fctx) genOutBuffer(n *parser.CallNode) (expr, bool) {
 	f.define(tmp, nodeOf(got))
 	write(expr{x: goExpr(tmp), typ: got.typ})
 	if _, local := buf.(*parser.LocalVariableReadNode); local { // read after, so the rebinding counts as used (SA4006)
-		f.discardStmt(goIdentOr(f.genExpr(buf, nil).src()))
+		f.discardStmt(xOf(f.genExpr(buf, nil)))
 	}
 	return expr{x: goExpr(tmp), typ: got.typ}, true
 }
@@ -493,7 +493,7 @@ func (f *fctx) stringBangTarget(n parser.Node, recv parser.Node) (parser.Node, f
 				typ = TAny{}
 			}
 			iv := f.ivar(t, t.Name, typ)
-			f.assignTo(goRender(f.ivarCode(iv)), goIdentOr(f.coerceSite("ivar "+iv.Name, n, e, iv.Type)))
+			f.assignTo(goRender(f.ivarCode(iv)), f.coerceSiteX("ivar "+iv.Name, n, e, iv.Type))
 			f.markIvar(iv)
 		}, true
 	case *parser.CallNode:
@@ -527,7 +527,7 @@ func (f *fctx) emitSlotWrite(src *parser.CallNode, set *parser.CallNode) {
 		return
 	}
 	r := f.genExpr(src.Receiver, nil)
-	f.openIf(nil, leaf("rbSlotShared("+r.src()+")"))
+	f.openIf(nil, goCall("rbSlotShared", "", xOf(r)))
 	f.emitExprStmt(src, f.genExpr(set, nil))
 	f.emit("}")
 }

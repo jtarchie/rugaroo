@@ -3,7 +3,6 @@ package compiler
 import (
 	"cmp"
 	"context"
-	"fmt"
 	"go/ast"
 	"go/token"
 	"math"
@@ -175,9 +174,9 @@ func (f *fctx) genRunEval(n *parser.CallNode, units []evalUnit) expr {
 	if !isVoid(t) {
 		f.varDecl(res, f.c.goType(t), nil)
 	}
-	f.openSwitch(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(tmp)}, Tok: token.DEFINE, Rhs: []ast.Expr{leaf("string(" + src + ")")}}, goIdentOr(tmp))
+	f.openSwitch(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(tmp)}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("string", "", goExpr(src))}}, goIdentOr(tmp))
 	for i, u := range units {
-		f.caseClause(goIdentOr(strconv.Quote(u.src)))
+		f.caseClause(strLit(u.src))
 		if isVoid(types[i]) {
 			f.emitStmtIn("\t", &ast.ExprStmt{X: callOf(&ast.ParenExpr{X: goExpr(codes[i])})})
 			if !isVoid(t) {
@@ -390,13 +389,13 @@ func (c *Compiler) unitNodes(sf *File) []parser.Node {
 func (f *fctx) genEvalSwitch(n *parser.CallNode, units []evalUnit) expr {
 	src := f.genExpr(firstArg(callArgs(n)), f.cls("String"))
 	tmp := f.newTmp()
-	f.openSwitch(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(tmp)}, Tok: token.DEFINE, Rhs: []ast.Expr{leaf(fmt.Sprintf("string(%s)", f.coerce(n, src, f.cls("String"))))}}, goIdentOr(tmp))
+	f.openSwitch(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(tmp)}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("string", "", f.coerceX(n, src, f.cls("String")))}}, goIdentOr(tmp))
 	for _, u := range units {
-		f.caseClause(goIdentOr(strconv.Quote(u.src)))
+		f.caseClause(strLit(u.src))
 		f.indent++
 		for _, k := range f.c.unitClasses(u.file) { // defined from here: const_get finds it (decision 324)
 			if flag := f.c.evalDefFlag(k); flag != "" {
-				f.assignTo(flag, leaf("true"))
+				f.assignTo(flag, ast.NewIdent("true"))
 			}
 		}
 		for _, st := range f.c.unitNodes(u.file) {

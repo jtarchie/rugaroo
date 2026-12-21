@@ -779,7 +779,7 @@ func (f *fctx) coreEachValue(n parser.Node, m *Method, recv expr, block parser.N
 	if !iter {
 		return expr{}, false
 	}
-	f.define(tmp, goIdentOr(goRender(f.materialize(recv))))
+	f.define(tmp, f.materialize(recv))
 	f.genIterCall(&pinned, tail{})
 	return expr{x: goExpr(tmp), typ: recv.typ}, true
 }
@@ -802,9 +802,9 @@ func (f *fctx) wrapperSelfCall(e *entry, args []ast.Expr) (ast.Expr, bool) {
 	}
 	switch {
 	case targ != "" && f.c.plainSelf(m):
-		return freeCallN(freeFuncName(m), "", leaf("self"), args), true
+		return freeCallN(freeFuncName(m), "", ast.NewIdent("self"), args), true
 	case targ != "":
-		return freeCallN(freeFuncName(m), "["+targ+"]", leaf("self"), args), true
+		return freeCallN(freeFuncName(m), "["+targ+"]", ast.NewIdent("self"), args), true
 	}
 	return nil, false
 }
@@ -1204,11 +1204,11 @@ func (f *fctx) nilKeyLookup(n parser.Node, e *entry, recv expr, args []parser.No
 		return expr{}, false
 	}
 	k := f.newTmp()
-	f.define(k, goIdentOr(f.genExpr(args[0], nil).src()))
+	f.define(k, xOf(f.genExpr(args[0], nil)))
 	hit := f.callEntry(n, e, recv, []parser.Node{&exprNode{Node: args[0], e: withDeref(k, a.typ, expr{typ: kt})}}, nil)
 	res := f.newTmp()
 	if miss == "false" {
-		f.define(res, leaf("Boolean(false)"))
+		f.define(res, goCall("Boolean", "", ast.NewIdent("false")))
 		f.emit("if %s {\n\t%s = %s\n}", optNotNil(k, a.typ), res, f.coerce(n, hit, f.cls("Boolean")))
 		return expr{x: goExpr(res), typ: f.cls("Boolean")}, true
 	}
@@ -1345,7 +1345,7 @@ func (f *fctx) leafRecvSelf(recv expr, m *Method) expr {
 func (f *fctx) valOptNils(m *Method, codes []ast.Expr, restIdx int, env map[string]Type) {
 	for i, p := range m.Params {
 		if i < len(codes) && (restIdx < 0 || i < restIdx) && goRender(codes[i]) == "nil" && valOpt(subst(p.Type, env)) && !boxedValOpt(p.Type, env) {
-			codes[i] = leaf(f.c.goType(subst(p.Type, env)) + "{}")
+			codes[i] = &ast.CompositeLit{Type: goExpr(f.c.goType(subst(p.Type, env))), Elts: []ast.Expr{}}
 		}
 	}
 }

@@ -112,7 +112,7 @@ func (f *fctx) procSplatInvoke(recv expr, t TFunc, a parser.Node) expr {
 	}
 	e := f.genExpr(a, nil)
 	ary := f.newTmp()
-	f.define(ary, leaf("rbToAry("+f.coerce(a, e, TAny{})+")"))
+	f.define(ary, goCall("rbToAry", "", f.coerceX(a, e, TAny{})))
 	codes := make([]string, 0, len(t.Params))
 	for i := range lead {
 		f.noteUse(Param{Pending: t.Src.arg(i)}, a, TAny{})
@@ -636,7 +636,7 @@ func (f *fctx) procInvokeLoose(recv expr, t TFunc, args []parser.Node) expr {
 		if sp, ok := a.(*parser.SplatNode); ok {
 			e := f.genExpr(sp.Expression, nil)
 			tmp := f.newTmp()
-			f.define(tmp, leaf("rbSplatObj("+f.coerce(sp, e, TAny{})+")")) // an object's own to_a spreads (`yield(*pair)`, a Node; decision 444)
+			f.define(tmp, goCall("rbSplatObj", "", f.coerceX(sp, e, TAny{}))) // an object's own to_a spreads (`yield(*pair)`, a Node; decision 444)
 			spread = tmp
 			continue
 		}
@@ -645,7 +645,7 @@ func (f *fctx) procInvokeLoose(recv expr, t TFunc, args []parser.Node) expr {
 	all := f.newTmp()
 	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(all)}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.CompositeLit{Type: &ast.ArrayType{Elt: ast.NewIdent("any")}, Elts: goExprs(vals)}}})
 	if spread != "" {
-		f.assignTo(all, leaf(fmt.Sprintf("append(%s, %s...)", all, spread)))
+		f.assignTo(all, spreadCall(ast.NewIdent("append"), goExpr(all), goExpr(spread)))
 	}
 	codes := make([]string, len(t.Params))
 	for i, p := range t.Params {

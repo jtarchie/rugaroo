@@ -42,7 +42,7 @@ func (f *fctx) genCase(n *parser.CaseNode, t tail) {
 		f.varDecl(tmp, "any", nil)
 		f.emitExprStmt(n.Predicate, subj)
 	} else {
-		f.define(tmp, goIdentOr(goRender(f.materialize(subj))))
+		f.define(tmp, f.materialize(subj))
 	}
 	held := expr{x: goExpr(tmp), typ: subj.typ, bin: subj.bin, binDeps: subj.binDeps} // a binary String stays binary (decision 352)
 	st := stripOpt(subj.typ)
@@ -122,8 +122,8 @@ func (f *fctx) genIntCase(n *parser.CaseNode, t tail, subj expr) bool {
 	key := subj.src()
 	if isOpt(subj.typ) {
 		key = f.newTmp()
-		f.define(key, leaf(fmt.Sprintf("Integer(%d)", spare)))
-		f.openIf(nil, leaf(subj.src()+".ok"))
+		f.define(key, goCall("Integer", "", intLit(strconv.FormatInt(spare, 10))))
+		f.openIf(nil, selX(xOf(subj), "ok"))
 		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(key)}, Tok: token.ASSIGN, Rhs: []ast.Expr{selX(xOf(subj), "v")}})
 		f.emit("}")
 	}
@@ -385,7 +385,7 @@ func (f *fctx) genTypeCase(n *parser.CaseNode, t tail) {
 	f.discardStmt(goIdentOr(name))
 	if isUnion && len(remaining) == 0 && n.ElseClause == nil {
 		// exhaustive: every member has its arm, so the case never falls through to nil (decision 150)
-		f.exprStmt(leaf("panic(\"rugaroo: no union member matched\")"))
+		f.exprStmt(goCall("panic", "", strLit("rugaroo: no union member matched")))
 	} else {
 		if isUnion && subjLocal != nil {
 			f.applyNarrow(f.remainingNarrow(subjLocal, remaining)) // else holds the members no arm took
@@ -408,7 +408,7 @@ func (f *fctx) genBranch(n parser.Node, t tail) {
 	}
 	err := f.tryClean(func() { f.genStmts(n, t) })
 	if err != nil {
-		f.exprStmt(leaf(fmt.Sprintf("panic(NewNotImplementedError(Ref(String(%q))))", "rugaroo: a branch does not compile: "+err.Error())))
+		f.exprStmt(goCall("panic", "", goCall("NewNotImplementedError", "", goCall("Ref", "", goCall("String", "", strLit("rugaroo: a branch does not compile: "+err.Error()))))))
 	}
 }
 
@@ -423,7 +423,7 @@ func (f *fctx) genWhenArm(wn *parser.WhenNode, t tail) {
 	err := f.tryClean(func() { f.genStmts(wn.Statements, t) })
 	if err != nil {
 		f.c.taintRetWalk(f.m)
-		f.exprStmt(leaf(fmt.Sprintf("panic(NewNotImplementedError(Ref(String(%q))))", "rugaroo: a when arm does not compile: "+err.Error())))
+		f.exprStmt(goCall("panic", "", goCall("NewNotImplementedError", "", goCall("Ref", "", goCall("String", "", strLit("rugaroo: a when arm does not compile: "+err.Error()))))))
 	}
 }
 
@@ -507,7 +507,7 @@ func (f *fctx) remainingNarrow(v *local, remaining []Type) []narrowInfo {
 func (f *fctx) genCaseDefault(n *parser.CaseNode, t tail, subjT Type, subjLocal *local, hasNil bool, numArm *parser.WhenNode, numSubj string) {
 	var elseSaved string
 	if numArm != nil {
-		f.openIf(nil, leaf(fmt.Sprintf("rbKindOf(%s, %d)", numSubj, f.c.classID(f.c.classes["Numeric"]))))
+		f.openIf(nil, goCall("rbKindOf", "", goExpr(numSubj), intLit(strconv.Itoa(f.c.classID(f.c.classes["Numeric"])))))
 		inner := f.enterBlock()
 		f.indent++
 		if subjLocal != nil {

@@ -1,7 +1,6 @@
 package compiler
 
 import (
-	"fmt"
 	"go/ast"
 	"go/token"
 
@@ -97,12 +96,12 @@ func (f *fctx) genFusedSlot(n parser.Node, recv expr, ht TClass, key expr, op st
 	res, slot := f.newTmp(), f.newTmp()
 	f.varDecl(res, f.c.goType(v), nil)
 	// K and V spelled out: Go cannot infer K from a String key and a Hash[untyped, V] (rubocop's `names[name] += 1`)
-	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(slot)}, Tok: token.DEFINE, Rhs: []ast.Expr{leaf(fmt.Sprintf("rbHashSlot[%s, %s](%s, %s)", f.c.goType(ht.Args[0]), f.c.goType(v), recv.src(), f.coerce(n, key, ht.Args[0])))}}, leaf(slot+" != nil"))
+	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(slot)}, Tok: token.DEFINE, Rhs: []ast.Expr{callOf(&ast.IndexListExpr{X: ast.NewIdent("rbHashSlot"), Indices: []ast.Expr{goExpr(f.c.goType(ht.Args[0])), goExpr(f.c.goType(v))}}, xOf(recv), f.coerceX(n, key, ht.Args[0]))}}, &ast.BinaryExpr{X: goExpr(slot), Op: token.NEQ, Y: ast.NewIdent("nil")})
 	f.indent++
 	saved := f.enterBlock()
 	val := f.genOp(n, expr{x: &ast.ParenExpr{X: &ast.StarExpr{X: goExpr(slot)}}, typ: v}, op, value)
 	f.assignTo(res, f.coerceX(n, val, v))
-	f.exprStmt(leaf(recv.src() + ".rbCheckFrozen()"))
+	f.exprStmt(methodCall(xOf(recv), "rbCheckFrozen"))
 	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{&ast.StarExpr{X: goExpr(slot)}}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(res)}})
 	f.leaveBlock(saved)
 	f.indent--
@@ -126,16 +125,16 @@ func (f *fctx) genFusedElem(n parser.Node, recv expr, elem Type, idx expr, op st
 	res, i := f.newTmp(), f.newTmp()
 	f.varDecl(res, f.c.goType(elem), nil)
 	if isOpt(idx.typ) { // an Integer? index (`--nil-check=runtime`, a gem's): nil takes the miss path, which raises as before
-		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(i)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(idx.src()))}}, leaf(fmt.Sprintf("%s.ok && uint64(%s.v) < uint64(len(%s.s))", i, i, recv.src())))
+		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(i)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(idx.src()))}}, &ast.BinaryExpr{X: selX(goExpr(i), "ok"), Op: token.LAND, Y: &ast.BinaryExpr{X: goCall("uint64", "", selX(goExpr(i), "v")), Op: token.LSS, Y: goCall("uint64", "", goCall("len", "", selX(xOf(recv), "s")))}})
 		i += ".v"
 	} else {
-		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(i)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(idx.src()))}}, leaf(fmt.Sprintf("uint64(%s) < uint64(len(%s.s))", i, recv.src())))
+		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(i)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(idx.src()))}}, &ast.BinaryExpr{X: goCall("uint64", "", goExpr(i)), Op: token.LSS, Y: goCall("uint64", "", goCall("len", "", selX(xOf(recv), "s")))})
 	}
 	f.indent++
 	saved := f.enterBlock()
 	val := f.genOp(n, expr{x: &ast.IndexExpr{X: selX(xOf(recv), "s"), Index: goExpr(i)}, typ: elem}, op, value)
 	f.assignTo(res, f.coerceX(n, val, elem))
-	f.exprStmt(leaf(recv.src() + ".rbCheckFrozen()"))
+	f.exprStmt(methodCall(xOf(recv), "rbCheckFrozen"))
 	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{&ast.IndexExpr{X: selX(xOf(recv), "s"), Index: goExpr(i)}}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(res)}})
 	f.leaveBlock(saved)
 	f.indent--

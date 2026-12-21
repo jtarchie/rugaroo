@@ -149,9 +149,9 @@ func (f *fctx) genEnd(n *parser.PostExecutionNode) {
 		blk := &parser.BlockNode{Location: n.Location, Body: n.Statements}
 		return &parser.CallNode{Location: n.Location, Name: "at_exit", Block: blk}
 	})
-	f.openIf(nil, leaf("!"+guard))
+	f.openIf(nil, &ast.UnaryExpr{Op: token.NOT, X: goExpr(guard)})
 	f.indent++
-	f.assignTo(guard, leaf("true"))
+	f.assignTo(guard, ast.NewIdent("true"))
 	f.genStmt(call, tail{})
 	f.indent--
 	f.emit("}")
@@ -926,7 +926,7 @@ func (f *fctx) genStmt(n parser.Node, t tail) {
 		if f.retryFlag == "" || f.closures != f.retryDepth {
 			f.errorf(n, "retry is only supported directly in a rescue clause")
 		}
-		f.assignTo(f.retryFlag, leaf("true"))
+		f.assignTo(f.retryFlag, ast.NewIdent("true"))
 		f.bareReturn()
 	case *parser.ParenthesesNode:
 		f.genStmts(n.Body, t)
@@ -1024,15 +1024,15 @@ func (f *fctx) genReturn(n *parser.ReturnNode) {
 		switch {
 		case f.ret != nil && !isVoid(f.ret):
 			v = f.newTmp() // typed, so an untyped constant (`return false`) is boxed as the method's Boolean, not Go's bool
-			f.varDecl(v, f.c.goType(f.ret), goIdentOr(f.coerceSite("ret", n, e, f.ret)))
+			f.varDecl(v, f.c.goType(f.ret), f.coerceSiteX("ret", n, e, f.ret))
 		case n.Arguments != nil:
 			f.emitExprStmt(n, e)
 		}
-		f.exprStmt(leaf(fmt.Sprintf("panic(rbReturnOf(%s, %s))", f.retTok, v)))
+		f.exprStmt(goCall("panic", "", goCall("rbReturnOf", "", goExpr(f.retTok), goExpr(v))))
 		return
 	}
 	if f.closures > 0 && f.lenient() { // gem code (decision 172): fails only if it runs
-		f.exprStmt(leaf(fmt.Sprintf("panic(NewNotImplementedError(Ref(String(%q))))", fmt.Sprintf("rugaroo: non-local return from a block at %s:%d (decision 4)", f.f.Name, f.f.line(n.Location.StartOffset)))))
+		f.exprStmt(goCall("panic", "", goCall("NewNotImplementedError", "", goCall("Ref", "", goCall("String", "", strLit(fmt.Sprintf("rugaroo: non-local return from a block at %s:%d (decision 4)", f.f.Name, f.f.line(n.Location.StartOffset))))))))
 		return
 	}
 	if f.closures > 0 {
@@ -1062,11 +1062,11 @@ func (f *fctx) genReturn(n *parser.ReturnNode) {
 		e = expr{x: ast.NewIdent("nil"), typ: TNil{}}
 	}
 	if f.begins > 0 {
-		f.assignTo(f.retVar, goIdentOr(f.coerceSite("ret", n, e, f.ret)))
+		f.assignTo(f.retVar, f.coerceSiteX("ret", n, e, f.ret))
 		f.leaveWrapper(jumpReturn)
 		return
 	}
-	f.returnStmt(goIdentOr(f.coerceSite("ret", n, e, f.ret)))
+	f.returnStmt(f.coerceSiteX("ret", n, e, f.ret))
 }
 
 // rewrite returns n's desugared form, building it once so every pass (probe and emit) sees the same nodes.
@@ -1241,7 +1241,7 @@ func blockReturns(n parser.Node, inBlock bool) bool {
 func (f *fctx) returnUnwind(m *Method, namedRet bool) {
 	f.retTok = "rbRetTok_"
 	f.indent = 1
-	f.define("rbRetTok_", leaf("new(byte)"))
+	f.define("rbRetTok_", goCall("new", "", ast.NewIdent("byte")))
 	switch gt := f.c.goType(m.Ret); {
 	case !namedRet:
 		f.emitStmt(&ast.DeferStmt{Call: goCall("rbReturnRecover", "", ast.NewIdent("rbRetTok_"), ast.NewIdent("nil"))})

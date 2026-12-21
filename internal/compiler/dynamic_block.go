@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
@@ -33,7 +34,7 @@ func anyRestBlock(b *BlockSig) bool {
 func (c *Compiler) dynBlockArg(f *fctx, m *Method, env map[string]Type) parser.Node {
 	if anyRestBlock(m.Block) { // the call's block as it is, a nil Proc when it gave none
 		f.emit("var blkFn_ func(...any) any")
-		f.openIf(nil, leaf("blk_ != nil"))
+		f.openIf(nil, &ast.BinaryExpr{X: ast.NewIdent("blk_"), Op: token.NEQ, Y: ast.NewIdent("nil")})
 		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("blkFn_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{selX(ast.NewIdent("blk_"), "fn")}})
 		f.emit("}")
 		ft := TFunc{Params: []Type{TAny{}}, Rest: true, Ret: TAny{}}
@@ -76,7 +77,7 @@ func (c *Compiler) dynBlockArg(f *fctx, m *Method, env map[string]Type) parser.N
 	if m.Block.Optional { // the method sees no block, as `block_given?` does
 		f.emit("if blk_ == nil {\n\tblkFn_ = nil\n}")
 	}
-	f.assignTo("_", leaf("blkFn_"))
+	f.assignTo("_", ast.NewIdent("blkFn_"))
 	if m.Block.Optional && !m.Iterator && self == nil { // as it is: a Proc wrapped around it would never be nil (decision 307)
 		return &parser.BlockArgumentNode{Expression: &exprNode{e: expr{x: ast.NewIdent("blkFn_"), typ: TFunc{Params: ps, Ret: ret}}}}
 	}
@@ -121,9 +122,9 @@ func (c *Compiler) dynBlockTwin(f *fctx, e *entry, recv expr, env map[string]Typ
 	}
 	c.resolveMethod(tw.M)
 	env = twinEnv(tw.M, env)
-	f.openIf(&ast.ExprStmt{X: leaf("blk_, args := rbPopBlock(args)")}, leaf("blk_ != nil"))
+	f.openIf(&ast.ExprStmt{X: leaf("blk_, args := rbPopBlock(args)")}, &ast.BinaryExpr{X: ast.NewIdent("blk_"), Op: token.NEQ, Y: ast.NewIdent("nil")})
 	f.indent++
-	f.exprStmt(leaf(fmt.Sprintf("rbArity(len(args), %d, %d)", len(tw.M.Params), len(tw.M.Params))))
+	f.exprStmt(goCall("rbArity", "", goCall("len", "", ast.NewIdent("args")), intLit(strconv.Itoa(len(tw.M.Params))), intLit(strconv.Itoa(len(tw.M.Params)))))
 	blk := c.dynBlockArg(f, tw.M, env)
 	nodes := make([]parser.Node, len(tw.M.Params))
 	for i, p := range tw.M.Params {
@@ -169,7 +170,7 @@ func (c *Compiler) dynIterCall(f *fctx, e *entry, recv expr, env map[string]Type
 	}
 	call := f.callCode(e, recv, codes, env)
 	f.varDecl("last_", "any", nil)
-	f.openIf(nil, leaf("blk_ == nil"))
+	f.openIf(nil, &ast.BinaryExpr{X: ast.NewIdent("blk_"), Op: token.EQL, Y: ast.NewIdent("nil")})
 	if len(vars) == 1 && e.M.File.isPrelude() && !mentionsVar(subst(e.M.Block.Params[0], env)) { // a prelude iterator without a block answers an Enumerator, as iterEnum's typed call does; not over a type variable, whose Enumerator would instantiate itself (Homebrew's `each_strongly_connected_component.to_a` on a TSort includer held untyped)
 		f.emitStmtIn("\t", &ast.ReturnStmt{Results: []ast.Expr{goCall("rbEnumOf", "", goExpr(call), goCall("any", "", ast.NewIdent("self")), strLit(e.M.Name), ast.NewIdent("nil"), ast.NewIdent("nil"))}})
 	} else {
@@ -180,9 +181,9 @@ func (c *Compiler) dynIterCall(f *fctx, e *entry, recv expr, env map[string]Type
 	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("last_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{methodCall(ast.NewIdent("blk_"), "fn", goExprs(vars)...)}})
 	f.emit("}")
 	if (eachReturnsSelf[e.M.Name] || coreEach(e.M)) && e.M.File.isPrelude() { // a core each-like iterator answers its receiver (`n.times do ... end && rest`, rubocop-ast's generated matchers; decision 444)
-		f.assignTo("_", leaf("last_"))
-		f.returnStmt(leaf("any(self)"))
+		f.assignTo("_", ast.NewIdent("last_"))
+		f.returnStmt(goCall("any", "", ast.NewIdent("self")))
 		return
 	}
-	f.returnStmt(leaf("last_"))
+	f.returnStmt(ast.NewIdent("last_"))
 }

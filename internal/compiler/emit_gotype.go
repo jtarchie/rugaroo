@@ -5,7 +5,6 @@ import (
 	"go/ast"
 	"go/token"
 	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -395,7 +394,7 @@ func derefOptX(x ast.Expr, t Type) ast.Expr {
 		return x
 	}
 	if valOpt(t) {
-		return &ast.SelectorExpr{X: x, Sel: leaf("v")}
+		return &ast.SelectorExpr{X: x, Sel: ast.NewIdent("v")}
 	}
 	return &ast.ParenExpr{X: &ast.StarExpr{X: x}}
 }
@@ -454,7 +453,7 @@ func (c *Compiler) optOf(elem Type, code string) string { return goRender(c.optO
 
 // optOfX is optOf around x.
 func (c *Compiler) optOfX(elem Type, x ast.Expr) ast.Expr {
-	name := leaf(strconv.Quote(elem.String()))
+	name := strLit(elem.String())
 	if nilObj(elem) {
 		return goCall("rbOptNil", "["+c.goType(elem)+"]", x, name)
 	}

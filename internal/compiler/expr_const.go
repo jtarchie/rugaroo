@@ -647,7 +647,7 @@ func (f *fctx) genGlobalWrite(n *parser.GlobalVariableWriteNode) expr {
 		}
 		tmp := f.newTmp()
 		f.varDecl(tmp, "Integer", goIdentOr(code)) // typed: a literal alone would be Go's int
-		f.exprStmt(leaf("rbLineNo.Store(int64(" + tmp + "))"))
+		f.exprStmt(methodCall(ast.NewIdent("rbLineNo"), "Store", goCall("int64", "", goExpr(tmp))))
 		return expr{x: goExpr(tmp), typ: it}
 	}
 	if n.Name == "$~" || n.Name == "$LAST_MATCH_INFO" { // the frame's last match, set as a MatchData or nil (decision 364)

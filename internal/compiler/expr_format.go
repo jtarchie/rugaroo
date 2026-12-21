@@ -1,7 +1,7 @@
 package compiler
 
 import (
-	"fmt"
+	"go/ast"
 	"strconv"
 	"strings"
 
@@ -106,15 +106,15 @@ func (f *fctx) genLiteralFormat(n *parser.CallNode) (expr, bool) {
 		size += len(d.text) + max(d.width, 8)
 	}
 	buf := f.newTmp()
-	f.define(buf, leaf(fmt.Sprintf("make([]byte, 0, %d)", size)))
+	f.define(buf, goCall("make", "", &ast.ArrayType{Elt: ast.NewIdent("byte")}, intLit("0"), intLit(strconv.Itoa(size))))
 	for i, d := range dirs {
 		if d.text != "" {
-			f.assignTo(buf, leaf(fmt.Sprintf("append(%s, %s...)", buf, strconv.Quote(d.text))))
+			f.assignTo(buf, spreadCall(ast.NewIdent("append"), goExpr(buf), strLit(d.text)))
 		}
 		f.assignTo(buf, goIdentOr(f.fmtCall(buf, d, vals[i], types[i])))
 	}
 	if tail != "" {
-		f.assignTo(buf, leaf(fmt.Sprintf("append(%s, %s...)", buf, strconv.Quote(tail))))
+		f.assignTo(buf, spreadCall(ast.NewIdent("append"), goExpr(buf), strLit(tail)))
 	}
 	return expr{x: goCall("String", "", goExpr(buf)), typ: f.cls("String")}, true
 }

@@ -524,7 +524,7 @@ func (f *fctx) genCond(n parser.Node) (string, []narrowInfo) {
 			}
 		}
 		tmp := f.newTmp()
-		f.define(tmp, leaf("false"))
+		f.define(tmp, ast.NewIdent("false"))
 		f.openIf(nil, goIdentOr(l))
 		f.buf.add(stmts)
 		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(r)}})
@@ -548,7 +548,7 @@ func (f *fctx) genCond(n parser.Node) (string, []narrowInfo) {
 			}
 		}
 		tmp := f.newTmp()
-		f.define(tmp, leaf("true"))
+		f.define(tmp, ast.NewIdent("true"))
 		f.openIf(nil, goIdentOr(notCond(l)))
 		f.buf.add(stmts)
 		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(r)}})

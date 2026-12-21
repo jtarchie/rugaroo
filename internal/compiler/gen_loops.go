@@ -640,7 +640,7 @@ func (f *fctx) emitNext(n parser.Node, l *loopFrame) {
 			t.record(TNil{})
 			f.bareReturn()
 		case isClass(t.typ, "Boolean"): // nil is falsy
-			f.returnStmt(leaf("false"))
+			f.returnStmt(ast.NewIdent("false"))
 		default:
 			f.returnStmt(f.coerceX(n, expr{x: ast.NewIdent("nil"), typ: TNil{}}, t.typ))
 		}

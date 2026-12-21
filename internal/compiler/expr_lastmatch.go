@@ -27,7 +27,7 @@ func (f *fctx) subBlockLastMatch(n parser.Node, recv expr, name string, args []p
 	r := f.newTmp()
 	f.define(r, nodeOf(recv))
 	pat := f.newTmp()
-	f.define(pat, leaf(fmt.Sprintf("rbPattern(%s)", f.coerce(args[0], f.genExpr(args[0], nil), TAny{}))))
+	f.define(pat, goCall("rbPattern", "", f.coerceX(args[0], f.genExpr(args[0], nil), TAny{})))
 	sig, suffix := e.M.Block, ""
 	if str { // a String replacement needs no to_s through an untyped value (decision 489)
 		s := *sig
@@ -114,7 +114,7 @@ func (f *fctx) grepBlockLastMatch(n parser.Node, recv expr, name string, args []
 	r := f.newTmp()
 	f.define(r, nodeOf(recv))
 	pat := f.newTmp()
-	f.define(pat, goIdentOr(f.genExpr(args[0], nil).src()))
+	f.define(pat, xOf(f.genExpr(args[0], nil)))
 	env := map[string]Type{"E": at.Args[0]}
 	blk := f.genClosure(n, b, e.M.Block, env)
 	code := fmt.Sprintf("rbGrepLM(&%s, %s, %s.s, %v, %s)", f.lastMatch, pat, r, name == "grep_v", blk)

@@ -352,13 +352,13 @@ func (f *fctx) interpAppend(parts []interpPart) bool {
 	}
 	arr, buf := f.newTmp(), f.newTmp()
 	f.varDecl(arr, "[64]byte", nil)
-	f.define(buf, leaf(arr+"[:0]"))
+	f.define(buf, &ast.SliceExpr{X: goExpr(arr), High: intLit("0")})
 	for _, p := range parts {
 		switch {
 		case p.kind == 'i':
-			f.assignTo(buf, leaf(fmt.Sprintf("strconv.AppendInt(%s, int64(%s), 10)", buf, p.int)))
+			f.assignTo(buf, methodCall(ast.NewIdent("strconv"), "AppendInt", goExpr(buf), goCall("int64", "", goExpr(p.int)), intLit("10")))
 		case p.code != `""`:
-			f.assignTo(buf, leaf(fmt.Sprintf("append(%s, %s...)", buf, p.code)))
+			f.assignTo(buf, spreadCall(ast.NewIdent("append"), goExpr(buf), goExpr(p.code)))
 		}
 	}
 	parts[0].code = buf

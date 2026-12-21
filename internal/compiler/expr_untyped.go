@@ -71,7 +71,7 @@ func (f *fctx) dynStringScan(n parser.Node, recv expr, args []parser.Node) expr 
 	r, res, sv := f.newTmp(), f.newTmp(), f.newTmp()
 	f.define(r, f.coerceX(n, recv, TAny{}))
 	f.varDecl(res, "any", nil)
-	f.openIf(&ast.ExprStmt{X: leaf(fmt.Sprintf("%s, ok := %s.(String)", sv, r))}, leaf("ok"))
+	f.openIf(&ast.ExprStmt{X: leaf(fmt.Sprintf("%s, ok := %s.(String)", sv, r))}, ast.NewIdent("ok"))
 	f.indent++
 	saved := f.enterBlock()
 	e := f.genMethodCall(n, expr{x: goExpr(sv), typ: f.cls("String")}, "__scan_any", args, nil)
@@ -87,7 +87,7 @@ func (f *fctx) dynStringScan(n parser.Node, recv expr, args []parser.Node) expr 
 	for _, a := range args {
 		codes = append(codes, f.coerce(a, f.genExpr(a, nil), TAny{}))
 	}
-	f.assignTo(res, leaf(fmt.Sprintf("rbDyn%s(%s)", f.c.dynGoName("scan"), strings.Join(codes, ", "))))
+	f.assignTo(res, goCall("rbDyn"+f.c.dynGoName("scan"), "", goExprs(codes)...))
 	f.leaveBlock(saved)
 	f.indent--
 	f.emit("}")
@@ -112,10 +112,10 @@ func (f *fctx) dynStringBlock(n parser.Node, recv expr, name string, b *parser.B
 	f.probe(func() { err = catchCompileError(func() { f.genMethodCall(n, str, name, nil, b) }) })
 	if err != nil {
 		f.discardStmt(goIdentOr(res))
-		f.assignTo(res, goIdentOr(f.genDynBlockCall(n, expr{x: goExpr(r), typ: TAny{}}, name, nil, b).src()))
+		f.assignTo(res, xOf(f.genDynBlockCall(n, expr{x: goExpr(r), typ: TAny{}}, name, nil, b)))
 		return expr{x: goExpr(res), typ: TAny{}}
 	}
-	f.openIf(&ast.ExprStmt{X: leaf(fmt.Sprintf("%s, ok := %s.(String)", sv, r))}, leaf("ok"))
+	f.openIf(&ast.ExprStmt{X: leaf(fmt.Sprintf("%s, ok := %s.(String)", sv, r))}, ast.NewIdent("ok"))
 	f.indent++
 	saved := f.enterBlock()
 	f.redeclareBlockLocals(b)
@@ -131,7 +131,7 @@ func (f *fctx) dynStringBlock(n parser.Node, recv expr, name string, b *parser.B
 	f.indent++
 	saved = f.enterBlock()
 	f.redeclareBlockLocals(b)
-	f.assignTo(res, goIdentOr(f.genDynBlockCall(n, expr{x: goExpr(r), typ: TAny{}}, name, nil, b).src()))
+	f.assignTo(res, xOf(f.genDynBlockCall(n, expr{x: goExpr(r), typ: TAny{}}, name, nil, b)))
 	f.leaveBlock(saved)
 	f.indent--
 	f.emit("}")
@@ -273,16 +273,16 @@ func (f *fctx) forwardedEnum(n parser.Node, recv expr, name string, args []parse
 		// def_delegators), not a nil block the iterator would yield to
 		res := f.newTmp()
 		f.varDecl(res, "any", nil)
-		f.openIf(nil, leaf("blk == nil"))
+		f.openIf(nil, &ast.BinaryExpr{X: ast.NewIdent("blk"), Op: token.EQL, Y: ast.NewIdent("nil")})
 		f.indent++
 		saved := f.enterBlock()
-		f.assignTo(res, goIdentOr(f.genDynCall(n, recv, name, args).src()))
+		f.assignTo(res, xOf(f.genDynCall(n, recv, name, args)))
 		f.leaveBlock(saved)
 		f.indent--
 		f.emit("} else {")
 		f.indent++
 		saved = f.enterBlock()
-		f.assignTo(res, goIdentOr(dispatch().src()))
+		f.assignTo(res, xOf(dispatch()))
 		f.leaveBlock(saved)
 		f.indent--
 		f.emit("}")
@@ -294,7 +294,7 @@ func (f *fctx) forwardedEnum(n parser.Node, recv expr, name string, args []parse
 	}
 	res := f.newTmp()
 	f.varDecl(res, "any", nil)
-	f.openIf(nil, leaf("len("+goRender(f.materialize(rest))+".s) == 0 && blk != nil")) // no block: the plain call, through the dispatcher
+	f.openIf(nil, &ast.BinaryExpr{X: &ast.BinaryExpr{X: goCall("len", "", selX(f.materialize(rest), "s")), Op: token.EQL, Y: intLit("0")}, Op: token.LAND, Y: &ast.BinaryExpr{X: ast.NewIdent("blk"), Op: token.NEQ, Y: ast.NewIdent("nil")}}) // no block: the plain call, through the dispatcher
 	f.indent++
 	saved := f.enterBlock()
 	f.assignTo(res, f.coerceX(n, f.dynEnumBlock(n, withNode(f.coerceX(n, recv, TAny{}), TAny{}), name, nil, block), TAny{}))
@@ -303,7 +303,7 @@ func (f *fctx) forwardedEnum(n parser.Node, recv expr, name string, args []parse
 	f.emit("} else {")
 	f.indent++
 	saved = f.enterBlock()
-	f.assignTo(res, goIdentOr(f.genDynCall(n, recv, name, args).src())) // ponytail: a block with arguments is dropped here, as before this rule
+	f.assignTo(res, xOf(f.genDynCall(n, recv, name, args))) // ponytail: a block with arguments is dropped here, as before this rule
 	f.leaveBlock(saved)
 	f.indent--
 	f.emit("}")
@@ -405,17 +405,17 @@ func (f *fctx) dynEnumBlock(n parser.Node, recv expr, name string, args []parser
 		f.define(rv, nodeOf(recv))
 		f.define(kt, f.coerceX(args[0], f.genExpr(args[0], nil), TAny{}))
 		args = []parser.Node{&exprNode{e: expr{x: goExpr(kt), typ: TAny{}}}}
-		f.assignTo(tmp, leaf("rbFetchMiss"))
-		f.openIf(&ast.ExprStmt{X: leaf(fmt.Sprintf("%s, ok := rbUnbox(%s).(interface{ _Lookup(k any) any })", lk, rv))}, leaf("ok"))
-		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(v)}, Tok: token.DEFINE, Rhs: []ast.Expr{leaf(fmt.Sprintf("%s._Lookup(%s)", lk, kt))}}, leaf(v+" != rbNoKey"))
+		f.assignTo(tmp, ast.NewIdent("rbFetchMiss"))
+		f.openIf(&ast.ExprStmt{X: leaf(fmt.Sprintf("%s, ok := rbUnbox(%s).(interface{ _Lookup(k any) any })", lk, rv))}, ast.NewIdent("ok"))
+		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(v)}, Tok: token.DEFINE, Rhs: []ast.Expr{methodCall(goExpr(lk), "_Lookup", goExpr(kt))}}, &ast.BinaryExpr{X: goExpr(v), Op: token.NEQ, Y: ast.NewIdent("rbNoKey")})
 		f.assignTo(tmp, goIdentOr(v))
 		f.emit("}")
 		f.emit("}")
-		f.openIf(nil, leaf(tmp+" == rbFetchMiss"))
+		f.openIf(nil, &ast.BinaryExpr{X: goExpr(tmp), Op: token.EQL, Y: ast.NewIdent("rbFetchMiss")})
 		recv = expr{x: goExpr(rv), typ: TAny{}}
 		hashOn = "rbFetchMissView(" + r + ")"
 	}
-	f.openTypeSwitch(r, leaf("rbUnbox("+recv.src()+")"))
+	f.openTypeSwitch(r, goCall("rbUnbox", "", xOf(recv)))
 	branch := func(head string, on expr) {
 		f.emit("%s", head)
 		f.redeclareBlockLocals(block) // each arm is the block's body again, in another Go scope
@@ -426,7 +426,7 @@ func (f *fctx) dynEnumBlock(n parser.Node, recv expr, name string, args []parser
 					f.probe(func() { err = catchCompileError(func() { f.genIterLoop(call, e, on) }) })
 					f.indent++
 					if err != nil {
-						f.exprStmt(leaf(fmt.Sprintf("panic(rbNoMethod(%q, %s, false))", name, r)))
+						f.exprStmt(goCall("panic", "", goCall("rbNoMethod", "", strLit(name), goExpr(r), ast.NewIdent("false"))))
 					} else {
 						f.genIterLoop(call, e, on)
 						f.assignTo(tmp, goIdentOr(r))
@@ -443,7 +443,7 @@ func (f *fctx) dynEnumBlock(n parser.Node, recv expr, name string, args []parser
 			fmt.Fprintf(os.Stderr, "rugaroo: arm %s of %s does not compile: %s\n", strings.TrimSuffix(strings.TrimPrefix(head, "case "), ":"), name, err.Error())
 		}
 		if err != nil {
-			f.exprStmt(leaf(fmt.Sprintf("panic(rbNoMethod(%q, %s, false))", name, r)))
+			f.exprStmt(goCall("panic", "", goCall("rbNoMethod", "", strLit(name), goExpr(r), ast.NewIdent("false"))))
 		} else if e := f.genMethodCall(n, on, name, args, block); isVoid(e.typ) || e.stmt {
 			f.emitExprStmt(n, e)
 		} else {
@@ -806,14 +806,14 @@ func (f *fctx) dynContainerCall(n parser.Node, recv expr, name string, args []pa
 	defer func() { f.inDynContainer = false }()
 	tmp, r := f.newTmp(), f.newTmp()
 	f.varDecl(tmp, "any", nil)
-	f.openTypeSwitch(r, leaf("rbUnbox("+f.coerce(n, recv, TAny{})+")"))
+	f.openTypeSwitch(r, goCall("rbUnbox", "", f.coerceX(n, recv, TAny{})))
 	branch := func(head string, on expr) {
 		f.emit("%s", head)
 		var err *compileError
 		f.probe(func() { err = catchCompileError(func() { f.genMethodCall(n, on, name, args, nil) }) })
 		f.indent++
 		if err != nil {
-			f.exprStmt(leaf(fmt.Sprintf("panic(rbNoMethod(%q, %s, false))", name, r)))
+			f.exprStmt(goCall("panic", "", goCall("rbNoMethod", "", strLit(name), goExpr(r), ast.NewIdent("false"))))
 		} else {
 			f.assignTo(tmp, f.coerceX(n, f.genMethodCall(n, on, name, args, nil), TAny{}))
 		}
@@ -1303,7 +1303,7 @@ func (f *fctx) dynEachForward(n parser.Node, recv expr) expr {
 		without = fmt.Sprintf("func() any { if t_, ok := %s.(interface{ %s(...any) any }); ok { return t_.%s() }; return %s }()", rt, w, w, without)
 	}
 	f.varDecl(out, "any", nil)
-	f.openIf(nil, leaf("blk == nil"))
+	f.openIf(nil, &ast.BinaryExpr{X: ast.NewIdent("blk"), Op: token.EQL, Y: ast.NewIdent("nil")})
 	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(out)}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(without)}})
 	f.emit("} else {")
 	f.emit("\t%s = %s(%s, %d, func(xs_ ...any)%s { %s })", out, each, rt, k, blkT, call)
@@ -1437,7 +1437,7 @@ func (f *fctx) sendSwitch(n parser.Node, recv expr, on []*Class, args []parser.N
 	}
 	if !isSimpleGo(recv.src()) {
 		tmp := f.newTmp()
-		f.define(tmp, goIdentOr(goRender(f.materialize(recv))))
+		f.define(tmp, f.materialize(recv))
 		recv.x = goExpr(tmp)
 	}
 	pinned := f.pinArgs(args, len(args))
@@ -1453,7 +1453,7 @@ func (f *fctx) sendSwitch(n parser.Node, recv expr, on []*Class, args []parser.N
 	f.openSwitch(nil, goIdentOr(key))
 	f.switches++
 	for _, name := range names {
-		f.caseClause(leaf(fmt.Sprintf("%q", name)))
+		f.caseClause(strLit(name))
 		saved := f.enterBlock()
 		f.indent++
 		e := call(name, pinned[1:])
@@ -1472,7 +1472,7 @@ func (f *fctx) sendSwitch(n parser.Node, recv expr, on []*Class, args []parser.N
 	f.caseClause(nil)
 	f.indent++
 	if complete {
-		f.exprStmt(leaf(fmt.Sprintf("panic(rbNoMethod(%s, %s, false))", key, f.coerce(n, recv, TAny{}))))
+		f.exprStmt(goCall("panic", "", goCall("rbNoMethod", "", goExpr(key), f.coerceX(n, recv, TAny{}), ast.NewIdent("false"))))
 	} else {
 		if f.m == nil || !f.m.quietDynamic {
 			f.noteDynSite(n, n, recv.typ, fmt.Sprintf("dynamic call: send with a computed name (the %s*%s names that are not direct calls)", pre, suf))

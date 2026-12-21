@@ -603,7 +603,7 @@ func (c *Compiler) adapterBody(cls *Class, e entry, s slot) string {
 	n := len(s.e.M.Params)
 	if req, maxArgs := arity(e.M); n < req || maxArgs >= 0 && n > maxArgs {
 		if fewerParams(e.M, s.e.M) { // `def lambda?` over a matcher's `lambda?(node = self, **defaults, &block)`: what the call passed decides (rubocop-ast)
-			f.exprStmt(leaf(fmt.Sprintf("rbArity(rbArgc, %d, %d)", req, maxArgs)))
+			f.exprStmt(goCall("rbArity", "", ast.NewIdent("rbArgc"), intLit(strconv.Itoa(req)), intLit(strconv.Itoa(maxArgs))))
 			n = maxArgs
 		} else {
 			f.emit("rbArity(%d, %d, %d)\n\tpanic(\"unreachable\")", n, req, maxArgs)
@@ -631,7 +631,7 @@ func (c *Compiler) adapterBody(cls *Class, e entry, s slot) string {
 		// a gem override's untyped value under a typed slot: what fits, else the slot's zero (its last statement is
 		// often an ivar assignment the caller ignores: rubocop's Ext::RegexpNode#assign_properties(*) sets @parsed_tree
 		// where Parser's answers the location); a typed mismatch is checkAdaptable's error instead
-		f.returnStmt(leaf(fmt.Sprintf("rbAsOrZero[%s](%s)", c.goType(ret), res.src())))
+		f.returnStmt(callOf(&ast.IndexExpr{X: ast.NewIdent("rbAsOrZero"), Index: goExpr(c.goType(ret))}, xOf(res)))
 	case !isVoid(ret):
 		f.returnStmt(f.coerceX(&parser.NilNode{}, res, ret))
 	case res.src() != "":
@@ -660,7 +660,7 @@ func (c *Compiler) restAdapterBody(f *fctx, cls *Class, e entry, s slot) string 
 		for i := range k {
 			args[i] = &exprNode{e: expr{x: &ast.IndexExpr{X: ast.NewIdent("rest_"), Index: intLit(strconv.Itoa(i))}, typ: elem}}
 		}
-		f.openIf(nil, leaf(fmt.Sprintf("len(rest_) == %d", k)))
+		f.openIf(nil, &ast.BinaryExpr{X: goCall("len", "", ast.NewIdent("rest_")), Op: token.EQL, Y: intLit(strconv.Itoa(k))})
 		f.indent++
 		res := f.callEntry(&parser.NilNode{}, &e, recv, args, nil)
 		switch {
@@ -842,10 +842,10 @@ func (c *Compiler) dynAdapterBody(cls *Class, e entry, s slot) string {
 		vals = append(vals, f.coerce(nil, expr{x: goExpr(goParamName(sm.Params, i)), typ: t}, TAny{}))
 	}
 	if rest == "" {
-		f.define("args_", leaf(fmt.Sprintf("make([]any, 0, %d)", len(sm.Params)+1)))
+		f.define("args_", goCall("make", "", &ast.ArrayType{Elt: ast.NewIdent("any")}, intLit("0"), intLit(strconv.Itoa(len(sm.Params)+1))))
 	}
 	if len(vals) > 0 {
-		f.assignTo("args_", leaf("append(args_, "+strings.Join(vals, ", ")+")"))
+		f.assignTo("args_", goCall("append", "", slices.Concat([]ast.Expr{ast.NewIdent("args_")}, goExprs(vals))...))
 	}
 	for _, p := range sm.Params {
 		if p.Rest {
@@ -868,7 +868,7 @@ func (c *Compiler) dynAdapterBody(cls *Class, e entry, s slot) string {
 				fn = "func(xs ...any) any { return " + f.coerce(nil, expr{x: goExpr(call), typ: bret}, TAny{}) + " }"
 			}
 		}
-		f.openIf(nil, leaf("blk != nil"))
+		f.openIf(nil, &ast.BinaryExpr{X: ast.NewIdent("blk"), Op: token.NEQ, Y: ast.NewIdent("nil")})
 		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("args_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("append", "", ast.NewIdent("args_"), &ast.CompositeLit{Type: ast.NewIdent("rbBlockArg"), Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("fn"), Value: goExpr(fn)}}})}})
 		f.emit("}")
 	}

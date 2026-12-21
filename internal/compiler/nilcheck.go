@@ -208,7 +208,7 @@ func (f *fctx) nilSpaceship(n parser.Node, recv expr, name string, args []parser
 		return expr{}, false
 	}
 	rt, at, res := f.newTmp(), f.newTmp(), f.newTmp()
-	f.define(rt, goIdentOr(goRender(f.materialize(recv))))
+	f.define(rt, f.materialize(recv))
 	a = f.genExpr(args[0], nil)
 	f.define(at, nodeOf(a))
 	ret := TOpt{Elem: f.cls("Integer")}
