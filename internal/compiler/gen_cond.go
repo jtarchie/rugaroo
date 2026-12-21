@@ -91,8 +91,8 @@ func (f *fctx) genIf(n parser.Node, pred parser.Node, then parser.Node, els pars
 		body := f.capture(func() { f.genIf(e, e.Predicate, e.Statements, e.Subsequent, false, t) })
 		f.indent--
 		f.leaveBlock(saved)
-		if chain, ok := elseIfChain(body.String(), f.indent+1); ok && e.Subsequent == nil { // gocritic's elseif; a longer chain would be its ifElseChain
-			f.emit("} else %s", chain)
+		if _, ok := elseIfChain(body.String(), f.indent+1); ok && e.Subsequent == nil { // gocritic's elseif; a longer chain would be its ifElseChain
+			f.elseIf(body)
 			return
 		}
 		f.emit("} else {")
@@ -760,4 +760,21 @@ func (f *fctx) narrowLocal(name string) *local {
 		return v
 	}
 	return f.sameScopeLocal(name)
+}
+
+// elseIf hangs body's leading if on the open if as } else if, its blocks and segments moved over whole.
+func (f *fctx) elseIf(body *stmtList) {
+	it := body.items[0]
+	f.emit("} else %s", strings.TrimSpace(it.text))
+	f.buf.add(it.body)
+	f.buf.parent.items[len(f.buf.parent.items)-1].segs[len(f.buf.parent.items[len(f.buf.parent.items)-1].segs)-1].node = it.node
+	for _, sg := range it.segs {
+		f.emit("%s", strings.TrimSpace(sg.text))
+		if sg.body != nil {
+			f.buf.add(sg.body)
+			op := &f.buf.parent.items[len(f.buf.parent.items)-1]
+			op.segs[len(op.segs)-1].node = sg.node
+		}
+	}
+	f.buf.add(&stmtList{items: body.items[1:]})
 }

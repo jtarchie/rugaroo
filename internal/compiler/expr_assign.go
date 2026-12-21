@@ -515,7 +515,7 @@ func (f *fctx) optArrayOrEmpty(v expr) (expr, bool) {
 		return expr{}, false
 	}
 	tmp := f.newTmp()
-	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.CompositeLit{Type: goExpr(strings.Replace(f.c.goType(c), "*", "&", 1)), Elts: []ast.Expr{}}}})
+	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.DEFINE, Rhs: []ast.Expr{emptyLit(f.c.goType(c))}})
 	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("p")}, Tok: token.DEFINE, Rhs: []ast.Expr{f.materialize(v)}}, &ast.BinaryExpr{X: ast.NewIdent("p"), Op: token.NEQ, Y: ast.NewIdent("nil")})
 	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(derefOpt("p", v.typ))}})
 	f.emit("}")

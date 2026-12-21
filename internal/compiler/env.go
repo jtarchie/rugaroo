@@ -22,6 +22,7 @@ type envConfig struct {
 	InferGeneric  bool   // RUGAROO_INFER_GENERIC: a user parameter whose calls disagree takes a type parameter (decision 503)
 	GraphOnly     bool   // the type graph types every parameter typed from use; always on (decision 504)
 	ArmDebug      bool   // RUGAROO_ARM_DEBUG: print why an arm of an untyped receiver's block call does not compile
+	ASTCheck      bool   // RUGAROO_AST_CHECK: compare each method body built as a Go syntax tree with the text written
 	GopoisonDump  string // RUGAROO_GOPOISON_DUMP: path prefix for the Go before rejected gem methods become stubs
 	DynCount      bool   // RUGAROO_DYN_COUNT: each dynamic call site counts its executions; the binary writes them to $RUGAROO_DYN_HITS at exit (dynhits.go)
 	UntypedWhy    bool   // RUGAROO_UNTYPED_WHY: each dynamic-call warning names where its untyped receiver came from
@@ -64,6 +65,7 @@ func loadEnv() envConfig {
 		GraphOnly:     true, // the type graph is the inference engine (decision 504)
 		TreeCheck:     os.Getenv("RUGAROO_TREE_CHECK") != "",
 		ArmDebug:      os.Getenv("RUGAROO_ARM_DEBUG") != "",
+		ASTCheck:      os.Getenv("RUGAROO_AST_CHECK") != "",
 		GopoisonDump:  os.Getenv("RUGAROO_GOPOISON_DUMP"),
 		DynCount:      set("RUGAROO_DYN_COUNT"),
 		UntypedWhy:    set("RUGAROO_UNTYPED_WHY"),
@@ -85,5 +87,5 @@ func loadEnv() envConfig {
 
 // diagnostic: a debugging setting that prints from inside the compile, which an output cache hit would not run.
 func (e envConfig) diagnostic() bool {
-	return e.InferDebug || e.ConstDebug || e.ErrStack || e.PruneDebug || e.PruneWhy || e.DispatchDebug != "" || e.TreeCheck || e.ArmDebug || e.GopoisonDump != "" || e.StrbufCheck != "" || os.Getenv("RUGAROO_UNSUPPORTED_STACK") != ""
+	return e.InferDebug || e.ConstDebug || e.ErrStack || e.PruneDebug || e.PruneWhy || e.DispatchDebug != "" || e.TreeCheck || e.ArmDebug || e.ASTCheck || e.GopoisonDump != "" || e.StrbufCheck != "" || os.Getenv("RUGAROO_UNSUPPORTED_STACK") != ""
 }

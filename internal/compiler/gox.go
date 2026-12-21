@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/printer"
 	"go/token"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -27,7 +28,7 @@ func goCall(name, targs string, args ...ast.Expr) *ast.CallExpr {
 	if t, ok := strings.CutPrefix(targs, "["); ok {
 		fun = &ast.IndexExpr{X: fun, Index: leaf(strings.TrimSuffix(t, "]"))}
 	}
-	return &ast.CallExpr{Fun: fun, Args: args}
+	return &ast.CallExpr{Fun: fun, Args: nonNil(args)}
 }
 
 // freeCall is name[targs](recv, args), args the rendered argument list.
@@ -59,7 +60,7 @@ func renderAll(xs []ast.Expr) []string {
 
 // methodCall is recv.name(args...).
 func methodCall(recv ast.Expr, name string, args ...ast.Expr) *ast.CallExpr {
-	return &ast.CallExpr{Fun: &ast.SelectorExpr{X: recv, Sel: leaf(name)}, Args: args}
+	return &ast.CallExpr{Fun: &ast.SelectorExpr{X: recv, Sel: leaf(name)}, Args: nonNil(args)}
 }
 
 // callee is the function a call names, the generic one without its type arguments.
@@ -356,7 +357,17 @@ func xOf(e expr) ast.Expr {
 }
 
 // callOf is fun(args...).
-func callOf(fun ast.Expr, args ...ast.Expr) *ast.CallExpr { return &ast.CallExpr{Fun: fun, Args: args} }
+func callOf(fun ast.Expr, args ...ast.Expr) *ast.CallExpr {
+	return &ast.CallExpr{Fun: fun, Args: nonNil(args)}
+}
+
+// nonNil drops the nil an empty rendered argument (goExpr("")) left in a list; go/printer cannot print one.
+func nonNil(xs []ast.Expr) []ast.Expr {
+	if !slices.Contains(xs, nil) {
+		return xs
+	}
+	return slices.DeleteFunc(slices.Clone(xs), func(x ast.Expr) bool { return x == nil })
+}
 
 // spreadCall is fun(args...) with its last argument spread (`xs...`).
 func spreadCall(fun ast.Expr, args ...ast.Expr) *ast.CallExpr {
@@ -505,4 +516,12 @@ func panicX(x ast.Expr) ast.Stmt { return &ast.ExprStmt{X: goCall("panic", "", x
 // argErrorX is NewArgumentError(Ref(String(msg))).
 func argErrorX(msg ast.Expr) ast.Expr {
 	return goCall("NewArgumentError", "", goCall("Ref", "", goCall("String", "", msg)))
+}
+
+// emptyLit is T{} for a Go type T, &T{} for *T.
+func emptyLit(goType string) ast.Expr {
+	if t, ok := strings.CutPrefix(goType, "*"); ok {
+		return &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: goExpr(t), Elts: []ast.Expr{}}}
+	}
+	return &ast.CompositeLit{Type: goExpr(goType), Elts: []ast.Expr{}}
 }

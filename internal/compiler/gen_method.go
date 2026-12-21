@@ -462,6 +462,7 @@ func (c *Compiler) emitBody(m *Method, namedRet bool) {
 		f.emit("}")
 	}
 	body := f.buf.String()
+	c.astCheck(f, m, body)
 	if i := strings.LastIndexByte(strings.TrimSuffix(body, "\n"), '\n') + 1; strings.HasPrefix(body[i:], "//line ") {
 		body = body[:i] // a last statement that emitted no Go (a trailing nil): its directive alone reads as a blank line to the whitespace linter
 	}

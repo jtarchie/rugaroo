@@ -3,7 +3,6 @@ package compiler
 import (
 	"go/ast"
 	"regexp"
-	"strings"
 )
 
 // pinnable is false for Go code whose value can't change: literals and nil.
@@ -24,14 +23,14 @@ func (f *fctx) valueOf(e expr) expr {
 	if !isNil(e.typ) || e.done {
 		return e
 	}
-	x, c := goX(e), e.src()
-	for p, ok := x.(*ast.ParenExpr); ok && strings.HasPrefix(c, "(") && strings.HasSuffix(c, ")"); p, ok = x.(*ast.ParenExpr) {
-		x, c = p.X, c[1:len(c)-1]
+	x := goX(e)
+	for p, ok := x.(*ast.ParenExpr); ok; p, ok = x.(*ast.ParenExpr) {
+		x = p.X
 	}
 	if _, ok := x.(*ast.CallExpr); !ok { // nil itself, or a temp holding it
 		return e
 	}
-	f.emit("%s", c)
+	f.exprStmt(x)
 	return expr{x: ast.NewIdent("nil"), typ: TNil{}}
 }
 

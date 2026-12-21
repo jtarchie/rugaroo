@@ -26,6 +26,7 @@ type stmtItem struct {
 type stmtSeg struct {
 	text string
 	body *stmtList
+	node ast.Stmt // an } else if's if
 }
 
 // push returns the list the next line goes to, so the brace structure codegen writes as text becomes the tree.
