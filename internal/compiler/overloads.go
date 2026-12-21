@@ -91,5 +91,5 @@ func (f *fctx) narrowToArm(n parser.Node, out expr, ret Type) expr {
 			return expr{code: out.code + ".(" + f.c.goType(ret) + ")", typ: ret, assert: true}
 		}
 	}
-	return expr{code: f.coerce(n, out, ret), typ: ret}
+	return withNode(f.coerceX(n, out, ret), ret)
 }

@@ -166,7 +166,7 @@ func (c *Class) descendantDefines(name string, private bool) bool {
 func (f *fctx) descendantCall(n parser.Node, cls *Class, recv expr, name string, args []parser.Node) expr {
 	e := f.genDynCall(n, recv, name, args)
 	if rt := f.descendantRet(cls, name); rt != nil && isAny(e.typ) {
-		return expr{code: f.coerce(n, e, rt), typ: rt}
+		return withNode(f.coerceX(n, e, rt), rt)
 	}
 	return e
 }

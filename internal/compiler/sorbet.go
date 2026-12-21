@@ -602,7 +602,7 @@ func sorbetProc(n *parser.CallNode) (string, bool) {
 func (f *fctx) genSorbetCast(n *parser.CallNode, ann string) expr {
 	t := f.parseTypeAnn(n, ann)
 	v := f.genExpr(callArgs(n)[0], t)
-	return expr{code: f.coerce(n, v, t), typ: t}
+	return withNode(f.coerceX(n, v, t), t)
 }
 
 // blockExpr is the one expression a `T.type_alias { ... }` block holds.

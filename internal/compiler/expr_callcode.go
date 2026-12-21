@@ -1016,7 +1016,7 @@ func (f *fctx) blocklessReturn(n parser.Node, m *Method, block parser.Node, env 
 	if isAny(t) || mentionsVar(t) {
 		return out
 	}
-	return expr{code: f.coerce(n, out, t), typ: t}
+	return withNode(f.coerceX(n, out, t), t)
 }
 
 // dropVars removes from a union return type (retUnion) the method type variables in vars, those only a block the
@@ -1229,7 +1229,7 @@ func (f *fctx) gemCallForm(n parser.Node, e *entry, recv expr, args []parser.Nod
 		return r, true
 	}
 	if f.untypedTwinArg(e, recv.typ, args, block) {
-		return f.genDynCall(n, expr{code: f.coerce(n, recv, TAny{}), typ: TAny{}}, e.M.Name, args), true
+		return f.genDynCall(n, withNode(f.coerceX(n, recv, TAny{}), TAny{}), e.M.Name, args), true
 	}
 	return expr{}, false
 }

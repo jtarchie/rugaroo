@@ -234,7 +234,7 @@ func (f *fctx) genLocalWrite(n *parser.LocalVariableWriteNode) expr {
 		if t == nil {
 			t = TAny{}
 		}
-		val = expr{code: f.coerce(n, val, t), typ: t}
+		val = withNode(f.coerceX(n, val, t), t)
 	}
 	e := f.assignLocal(n, n.Name, val, ann)
 	if info := f.localInfo(n.Name); seed != nil && info != nil { // what later writes put in it may widen it (decision 193)
@@ -271,7 +271,7 @@ func (f *fctx) localWriteValue(n *parser.LocalVariableWriteNode, ann, exp Type) 
 		val = f.genExpr(n.Value, exp)
 	}
 	if _, fill := f.filledArray(n.Value); fill && exp != nil && !typeEq(val.typ, exp) && !isAny(exp) { // a fresh Array.new(n, 0) as the Array[untyped] its writes need (decision 414)
-		val = expr{code: f.coerce(n, val, exp), typ: exp}
+		val = withNode(f.coerceX(n, val, exp), exp)
 	}
 	return val
 }

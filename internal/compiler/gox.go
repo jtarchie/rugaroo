@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/printer"
 	"go/token"
+	"strconv"
 	"strings"
 )
 
@@ -106,4 +107,17 @@ func render(b *strings.Builder, x ast.Expr) {
 	default:
 		_ = printer.Fprint(b, token.NewFileSet(), x) // a node built as Go syntax, not by goCall
 	}
+}
+
+// rbAsCall is rbAs[want](x, "name"), the checked conversion of an untyped value.
+func rbAsCall(want string, x ast.Expr, name string) *ast.CallExpr {
+	return goCall("rbAs", "["+want+"]", x, leaf(strconv.Quote(name)))
+}
+
+// nodeOf is e's Go as a node to nest: its own, else its text as a leaf.
+func nodeOf(e expr) ast.Expr {
+	if x := e.node(); x != nil {
+		return x
+	}
+	return leaf(e.code)
 }

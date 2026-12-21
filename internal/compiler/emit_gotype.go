@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/ast"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -439,28 +440,35 @@ func boxedValOpt(decl Type, env map[string]Type) bool {
 }
 
 // optOf converts untyped code to elem? (OptOf), a leaf's straight to its *C (decision 360).
-func (c *Compiler) optOf(elem Type, code string) string {
+func (c *Compiler) optOf(elem Type, code string) string { return goRender(c.optOfX(elem, leaf(code))) }
+
+// optOfX is optOf around x.
+func (c *Compiler) optOfX(elem Type, x ast.Expr) ast.Expr {
+	name := leaf(strconv.Quote(elem.String()))
 	if nilObj(elem) {
-		return fmt.Sprintf("rbOptNil[%s](%s, %q)", c.goType(elem), code, elem.String())
+		return goCall("rbOptNil", "["+c.goType(elem)+"]", x, name)
 	}
 	if valScalar(elem) {
-		return fmt.Sprintf("rbOptOf[%s](%s, %q)", c.goType(elem), code, elem.String())
+		return goCall("rbOptOf", "["+c.goType(elem)+"]", x, name)
 	}
-	return fmt.Sprintf("OptOf[%s](%s, %q)", c.goType(elem), code, elem.String())
+	return goCall("OptOf", "["+c.goType(elem)+"]", x, name)
 }
 
 // optAny boxes a T? value as untyped (Opt), a leaf's *C as rbPtrAny does (decision 360).
-func (c *Compiler) optAny(code string, t Type) string {
+func (c *Compiler) optAny(code string, t Type) string { return goRender(c.optAnyX(leaf(code), t)) }
+
+// optAnyX is optAny around x.
+func (c *Compiler) optAnyX(x ast.Expr, t Type) ast.Expr {
 	if leafOpt(t) && leafRecv(t.(TOpt).Elem) {
-		return "rbPtrAny[" + t.(TOpt).Elem.(TClass).C.Name + "](" + code + ")"
+		return goCall("rbPtrAny", "["+t.(TOpt).Elem.(TClass).C.Name+"]", x)
 	}
 	if leafOpt(t) { // a nil interface is a nil any
-		return "any(" + code + ")"
+		return goCall("any", "", x)
 	}
 	if valOpt(t) {
-		return code + ".rbAny()"
+		return methodCall(x, "rbAny")
 	}
-	return "Opt(" + code + ")"
+	return goCall("Opt", "", x)
 }
 
 // boxedLeafOpt is the leaf class C where a signature's X? has a type variable in X bound to C: the generic Go code

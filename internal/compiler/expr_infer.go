@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
 	"slices"
 	"strings"
 
@@ -562,6 +563,13 @@ func (f *fctx) noteElem(open *bool, elems *[]Type, args ...parser.Node) {
 }
 
 // noteConv records a conversion site for analyze.
+func (f *fctx) noteConvX(n parser.Node, x ast.Expr) ast.Expr {
+	if n != nil {
+		f.noteConv(n, goRender(x))
+	}
+	return x
+}
+
 func (f *fctx) noteConv(n parser.Node, code string) string {
 	if n == nil { // an adapter's own conversion (procArityAdapter): no source site to record
 		return code

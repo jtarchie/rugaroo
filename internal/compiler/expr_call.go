@@ -163,7 +163,7 @@ func (f *fctx) genCall(n *parser.CallNode, expected Type) expr {
 	e := f.genCall0(n, expected)
 	if t := f.recRead(n); t != nil && !typeEq(e.typ, t) && (isAny(stripOpt(e.typ)) || e.nilable) {
 		// a record's field (infer_record.go): the untyped value read, converted to what every source put there
-		return expr{code: f.coerce(n, e, t), typ: t}
+		return withNode(f.coerceX(n, e, t), t)
 	}
 	return e
 }
@@ -439,7 +439,7 @@ func (f *fctx) getobjCall(n parser.Node, recv expr) expr {
 		cls = f.owner
 	}
 	if dt := f.c.delegateType(cls); dt != nil && isAny(x.typ) {
-		return expr{code: f.coerce(n, x, dt), typ: dt}
+		return withNode(f.coerceX(n, x, dt), dt)
 	}
 	return x
 }
@@ -755,7 +755,7 @@ func (f *fctx) classCall(n parser.Node, t TClass, recv expr, name string, args [
 	if f.lenient() && e.Owner != nil && e.Owner.universal && e.M.File != nil && e.M.File.isPrelude() && t.C.isStruct() && !t.C.universal && t.C.descendantDefines(name, false) {
 		// Kernel's `then` on an AbstractEventFuture whose Event and Future define their own (concurrent-ruby's
 		// `.future.then(*args, &task)`): the object's method, found at run time as MRI does (decision 253)
-		anyRecv := expr{code: f.coerce(n, recv, TAny{}), typ: TAny{}}
+		anyRecv := withNode(f.coerceX(n, recv, TAny{}), TAny{})
 		if block != nil {
 			return f.universalBlockCall(n, anyRecv, name, args, block)
 		}
@@ -788,7 +788,7 @@ func (f *fctx) undefinedCall(n parser.Node, t TClass, recv expr, name string, ar
 	if f.lenient() && block != nil && t.C.isStruct() && t.C.descendantDefines(name, false) {
 		// with a block too (rubocop-ast's `child.visit_all_descendants(&block)` on a child narrowed to ::AST::Node,
 		// whose RuboCop subclass includes the method's module; decision 444)
-		return f.universalBlockCall(n, expr{code: f.coerce(n, recv, TAny{}), typ: TAny{}}, name, args, block)
+		return f.universalBlockCall(n, withNode(f.coerceX(n, recv, TAny{}), TAny{}), name, args, block)
 	}
 	if f.strAppendRefused(n, t, name) {
 		return recv
@@ -852,7 +852,7 @@ func (f *fctx) abstractCall(n parser.Node, t TClass, recv expr, name string, arg
 			ret = optOf(f.cls("Integer")) // nil for an incomparable number (a Complex), unlike Comparable's own
 		}
 		if !isVoid(ret) && !mentionsVar(ret) {
-			d = expr{code: f.coerce(n, d, ret), typ: ret}
+			d = withNode(f.coerceX(n, d, ret), ret)
 		}
 	}
 	return d
@@ -1229,7 +1229,7 @@ func (f *fctx) includerRootCall(n parser.Node, recv expr, name string, args []pa
 	if r, ok := f.selfInstance(e, x); ok {
 		return r, true
 	}
-	return expr{code: f.coerce(n, x, TAny{}), typ: TAny{}}, true
+	return withNode(f.coerceX(n, x, TAny{}), TAny{}), true
 }
 
 // atConstraint rewrites the one call of the generic free func fn in code to instantiate it at cons: `fn[...](` becomes

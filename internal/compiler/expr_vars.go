@@ -77,7 +77,7 @@ func (f *fctx) genIvarWrite1(n *parser.InstanceVariableWriteNode) expr {
 		iv.Type = TAny{}
 	}
 	if !fitsValue(val, iv.Type) && f.lenient() && sameButUntyped(val.typ, stripOpt(iv.Type)) { // so does a gem's Array[untyped] (Homebrew's `@deps = graph.tsort_with_cycles { ... } - [@cask]`, decision 374)
-		val = expr{code: f.coerce(n, val, stripOpt(iv.Type)), typ: stripOpt(iv.Type)}
+		val = withNode(f.coerceX(n, val, stripOpt(iv.Type)), stripOpt(iv.Type))
 	}
 	if ann == nil {
 		f.joinIvar(iv, val, n.Value)
@@ -762,7 +762,7 @@ func (f *fctx) annotatedIvarValue(n parser.Node, val expr, ann Type) (expr, Type
 	ann = adoptBind(ann, val.typ)
 	val = f.unionToAnn(n, val, ann)
 	if isAny(val.typ) && !isAny(ann) { // `@args = T.let(untyped, Args)`: converted, not just relabeled
-		val = expr{code: f.coerce(n, val, ann), typ: ann}
+		val = withNode(f.coerceX(n, val, ann), ann)
 	}
 	if tc, ok := ann.(TClass); ok && !typeEq(val.typ, ann) { // `@input = T.let(Array(input), T::Array[String])`: a converted copy
 		if code, ok := f.lenientClass(n, val, tc); ok {
@@ -789,7 +789,7 @@ func (f *fctx) annotatedIvarValue(n parser.Node, val expr, ann Type) (expr, Type
 // unionToAnn converts, rather than relabels, a union value written to an annotated ivar: a union is Go any.
 func (f *fctx) unionToAnn(n parser.Node, val expr, ann Type) expr {
 	if isUnion(val.typ) && !isUnion(ann) {
-		return expr{code: f.coerce(n, val, ann), typ: ann}
+		return withNode(f.coerceX(n, val, ann), ann)
 	}
 	return val
 }

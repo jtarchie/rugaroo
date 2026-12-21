@@ -369,7 +369,7 @@ func (f *fctx) stringIndexSet(n *parser.CallNode, args []parser.Node, cur string
 	}
 	val := f.genExpr(args[len(args)-1], str)
 	if !typeEq(val.typ, str) { // `h[k] = obj` of an untyped h that is a Hash at run time: a String only if it is one
-		val = expr{code: f.coerce(args[len(args)-1], val, TAny{}), typ: TAny{}}
+		val = withNode(f.coerceX(args[len(args)-1], val, TAny{}), TAny{})
 	}
 	vt, s0 := f.newTmp(), f.newTmp()
 	f.emit("%s := String(%s)", vt, f.coerce(args[len(args)-1], val, str))
@@ -635,7 +635,7 @@ func (f *fctx) freshAppend(n *parser.CallNode) (expr, bool) {
 		if !isClass(stripOpt(f.probeType(r, nil)), "String") {
 			return expr{}, false
 		}
-		acc = expr{code: f.coerce(r, f.genExpr(r, nil), str), typ: str}
+		acc = withNode(f.coerceX(r, f.genExpr(r, nil), str), str)
 	default:
 		return expr{}, false
 	}

@@ -420,7 +420,7 @@ func (f *fctx) inheritedSelfNew(n *parser.CallNode) (expr, bool) {
 		!f.owner.metaOf.isStruct() || !f.owner.metaOf.descendantDefines("initialize", true) {
 		return expr{}, false
 	}
-	self := expr{code: f.coerce(n, expr{code: f.selfCode, typ: f.selfType}, TAny{}), typ: TAny{}}
+	self := withNode(f.coerceX(n, expr{code: f.selfCode, typ: f.selfType}, TAny{}), TAny{})
 	if n.Block != nil {
 		return f.universalBlockCall(n, self, "new", callArgs(n), n.Block), true
 	}

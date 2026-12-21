@@ -269,7 +269,7 @@ func (f *fctx) genBoundMethod(n parser.Node, recv expr, name string, public bool
 	self := recv.code == f.selfCode
 	if !self && methodDyn(recv.typ, f.lenient()) {
 		// a gem's union (`pattern.method(:convert)` after `respond_to?(:convert)`) is untyped here too (decision 244)
-		return f.genDynMethod(n, expr{code: f.coerce(n, recv, TAny{}), typ: TAny{}}, name, public)
+		return f.genDynMethod(n, withNode(f.coerceX(n, recv, TAny{}), TAny{}), name, public)
 	}
 	e := f.resolve(recv.typ, name)
 	if e == nil {
@@ -743,7 +743,7 @@ func (f *fctx) methodCallTyped(n parser.Node, recv expr, kind string, ft TFunc, 
 	if isVoid(ft.Ret) {
 		return expr{code: "_ = " + call.code, typ: TVoid{}, stmt: true}
 	}
-	return expr{code: f.coerce(n, call, ft.Ret), typ: ft.Ret}
+	return withNode(f.coerceX(n, call, ft.Ret), ft.Ret)
 }
 
 // unboundBind is UnboundMethod#bind on a typed one: a Method over F's other parameters, the receiver checked at compile time.
@@ -753,7 +753,7 @@ func (f *fctx) unboundBind(n parser.Node, recv expr, ft TFunc, args []parser.Nod
 	}
 	u := f.methodRecv(recv)
 	a := f.genExpr(args[0], ft.Params[0])
-	obj := expr{code: f.coerce(args[0], a, ft.Params[0]), typ: ft.Params[0]}
+	obj := withNode(f.coerceX(args[0], a, ft.Params[0]), ft.Params[0])
 	obj.lit = a.lit && obj.code == a.code
 	obj = f.methodRecv(obj)
 	rest := ft.Params[1:]

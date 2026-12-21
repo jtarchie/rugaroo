@@ -182,7 +182,7 @@ func (f *fctx) universalBlockCall(n parser.Node, recv expr, name string, args []
 	}
 	name = f.untypedEnumName(recv, name, args)
 	if f.lenient() && f.heldAsAny(recv.typ) && dynEnumNames[name] {
-		return f.dynEnumBlock(n, expr{code: f.coerce(n, recv, TAny{}), typ: TAny{}}, name, args, block)
+		return f.dynEnumBlock(n, withNode(f.coerceX(n, recv, TAny{}), TAny{}), name, args, block)
 	}
 	if b, ok := block.(*parser.BlockNode); ok && f.lenient() {
 		if stringArm(recv, name, args, b) {
@@ -294,7 +294,7 @@ func (f *fctx) forwardedEnum(n parser.Node, recv expr, name string, args []parse
 	f.emit("if len(%s.s) == 0 && blk != nil {", f.materialize(rest)) // no block: the plain call, through the dispatcher
 	f.indent++
 	saved := f.enterBlock()
-	f.emit("%s = %s", res, f.coerce(n, f.dynEnumBlock(n, expr{code: f.coerce(n, recv, TAny{}), typ: TAny{}}, name, nil, block), TAny{}))
+	f.emit("%s = %s", res, f.coerce(n, f.dynEnumBlock(n, withNode(f.coerceX(n, recv, TAny{}), TAny{}), name, nil, block), TAny{}))
 	f.leaveBlock(saved)
 	f.indent--
 	f.emit("} else {")

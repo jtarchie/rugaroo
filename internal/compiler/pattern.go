@@ -734,7 +734,7 @@ func (f *fctx) patDeconstruct(pm *patMatch, p parser.Node, subj expr, needArray 
 		case TTuple:
 			s = expr{code: s.code + "._ToAny()", typ: arrT}
 		case TAny:
-			s = expr{code: f.coerce(p, s, arrT), typ: arrT}
+			s = withNode(f.coerceX(p, s, arrT), arrT)
 		default:
 			f.errorf(p, "deconstruct must return an Array, not %s", s.typ)
 		}
@@ -794,7 +794,7 @@ func (f *fctx) patShape(pm *patMatch, p parser.Node, subj expr, method string, t
 	case TAny, TFunc, TVar, TVoid:
 	}
 	// at run time: whatever the value's class answers
-	anyS := expr{code: f.coerce(p, subj, TAny{}), typ: TAny{}}
+	anyS := withNode(f.coerceX(p, subj, TAny{}), TAny{})
 	anyS.code = f.pinSimple(anyS.code)
 	sym := &parser.SymbolNode{Location: p.GetLocation(), Unescaped: parser.RubyString{Value: method}}
 	resp := f.genDynRespondTo(p, anyS, []parser.Node{sym})
@@ -991,7 +991,7 @@ func (f *fctx) patDeconstructKeys(pm *patMatch, p parser.Node, subj expr, names 
 				f.errorf(p, "a hash pattern's keys are Symbols, so it never matches %s", s.typ)
 			}
 		case TAny:
-			s = expr{code: f.coerce(p, s, hashAny), typ: hashAny}
+			s = withNode(f.coerceX(p, s, hashAny), hashAny)
 		default:
 			f.errorf(p, "deconstruct_keys must return a Hash, not %s", s.typ)
 		}

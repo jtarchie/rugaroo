@@ -49,7 +49,7 @@ func (f *fctx) userCoerce(n parser.Node, recv expr, e *entry, args []parser.Node
 		if isUnknown(x.typ) || !coerceOp(name, false) || len(e.M.Params) > 0 && isAny(e.M.Params[0].Type) {
 			return expr{}, nodes, false
 		}
-		return f.genDynCall(n, expr{code: f.coerce(n, recv, TAny{}), typ: TAny{}}, name, nodes), nil, true
+		return f.genDynCall(n, withNode(f.coerceX(n, recv, TAny{}), TAny{}), name, nodes), nil, true
 	}
 	ac := classOf(x.typ)
 	if _, ok := x.typ.(TClass); !ok || ac == nil || ac.IsModule || numLevel(ac) >= 0 {

@@ -370,7 +370,7 @@ func (f *fctx) superValueInit(n parser.Node, args *parser.ArgumentsNode, forward
 		sa := f.superArgs(n, args, forwarding)
 		for i, a := range sa {
 			if i < 2 {
-				sa[i] = &exprNode{Node: a, e: expr{code: f.coerce(a, f.genExpr(a, nil), TAny{}), typ: TAny{}}}
+				sa[i] = &exprNode{Node: a, e: withNode(f.coerceX(a, f.genExpr(a, nil), TAny{}), TAny{})}
 			}
 		}
 		built := f.genMethodCall(n, base, "new", sa, nil)

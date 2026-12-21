@@ -307,7 +307,7 @@ func (f *fctx) genHash(n parser.Node, elements []parser.Node, expected Type) exp
 			f.pinExprs(mark, done)
 			if f.lenient() && isAny(h.typ) { // a gem's `new(**formula_hash)` of an untyped Hash: converted where it lands (decision 249)
 				anyHash := TClass{C: f.c.classes["Hash"], Args: []Type{TAny{}, TAny{}}}
-				h = expr{code: f.coerce(sp, h, anyHash), typ: anyHash}
+				h = withNode(f.coerceX(sp, h, anyHash), anyHash)
 			}
 			ht, ok := h.typ.(TClass)
 			if !ok || ht.C.RubyName != "Hash" {

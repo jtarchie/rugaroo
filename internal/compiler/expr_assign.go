@@ -557,7 +557,7 @@ func isInterfaceObj(t Type) bool {
 // untyped (decision 444).
 func (f *fctx) destructureUnionOrSplit(n parser.Node, v expr, u TUnion, lefts []parser.Node, rest parser.Node, rights []parser.Node, trail int) {
 	if (trail > 0 || rest != nil && !isBareRest(rest)) && f.lenient() {
-		f.destructureInto(n, f.toAry(expr{code: f.coerce(n, v, TAny{}), typ: TAny{}}), lefts, rest, rights)
+		f.destructureInto(n, f.toAry(withNode(f.coerceX(n, v, TAny{}), TAny{})), lefts, rest, rights)
 		return
 	}
 	f.destructureUnion(n, v, u, lefts, rest, trail)

@@ -300,7 +300,7 @@ func (f *fctx) caseEqq(cond parser.Node, subj expr) string {
 	e := f.genExpr(cond, nil)
 	arg := []parser.Node{&exprNode{e: subj}}
 	if isAny(condT) || isOpt(condT) {
-		e = expr{code: f.coerce(cond, e, TAny{}), typ: TAny{}}
+		e = withNode(f.coerceX(cond, e, TAny{}), TAny{})
 		return "rbTruthy(" + f.genDynCall(cond, e, "===", arg).code + ")"
 	}
 	return "bool(" + f.genMethodCall(cond, e, "===", arg, nil).code + ")"

@@ -352,7 +352,7 @@ func (f *fctx) evalProcArg(n *parser.CallNode, b *parser.BlockArgumentNode, recv
 	p := f.genExpr(target, nil)
 	if isAny(p.typ) && target != b.Expression {
 		ft := TFunc{Params: []Type{TAny{}}, Rest: true, Ret: TAny{}, Proc: true}
-		p = expr{code: f.coerce(b, p, ft), typ: ft}
+		p = withNode(f.coerceX(b, p, ft), ft)
 	}
 	if o, isOpt := p.typ.(TOpt); isOpt { // instance_eval(&nil) raises, as MRI does
 		if ft, ok := o.Elem.(TFunc); ok && ft.Proc {
@@ -383,7 +383,7 @@ func (f *fctx) evalProcArg(n *parser.CallNode, b *parser.BlockArgumentNode, recv
 		f.emit("%s := %s", tmp, recv.code)
 		// ponytail: MRI runs the block with self nil, failing at its first call; this raises before it runs
 		f.emit("if %s == nil {\n\tpanic(rbNoMethod(%q, nil, false))\n}", tmp, n.Name)
-		self = expr{code: f.coerce(n, expr{code: derefOpt(tmp, o), typ: o.Elem}, pt.Self), typ: pt.Self}
+		self = withNode(f.coerceX(n, expr{code: derefOpt(tmp, o), typ: o.Elem}, pt.Self), pt.Self)
 	}
 	if passRecv { // MRI's instance_eval yields the receiver too: `configure { |c| c.time_zone "UTC" }`
 		tmp := f.newTmp()
