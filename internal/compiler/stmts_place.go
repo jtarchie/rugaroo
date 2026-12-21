@@ -117,8 +117,16 @@ func (p *placer) stmt(s ast.Stmt) ast.Stmt {
 		l := *s.Label
 		l.NamePos = at
 		c.Label, c.Colon = &l, at
-		if _, empty := s.Stmt.(*ast.EmptyStmt); !empty {
-			c.Stmt = p.stmt(s.Stmt)
+		st := s.Stmt
+		if ls, ok := st.(*leadStmt); ok {
+			for _, t := range ls.lead {
+				p.comments = append(p.comments, &ast.CommentGroup{List: []*ast.Comment{{Slash: p.next(), Text: t}}})
+			}
+			st = ls.Stmt
+			c.Stmt = st
+		}
+		if _, empty := st.(*ast.EmptyStmt); !empty {
+			c.Stmt = p.stmt(st)
 		}
 		return &c
 	}

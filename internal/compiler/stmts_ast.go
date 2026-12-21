@@ -17,9 +17,17 @@ func (s *stmtList) toAST() ([]ast.Stmt, error) {
 	var out []ast.Stmt
 	var cc *ast.CaseClause
 	var lbl *ast.LabeledStmt
+	var lead []string
 	put := func(st ast.Stmt) {
-		if lbl != nil { // the label, already placed, takes the statement after it
-			lbl.Stmt, lbl = st, nil
+		if lbl != nil { // the label, already placed, takes the statement after it; comments between ride before it
+			if cm, ok := st.(*commentStmt); ok {
+				lead = append(lead, cm.text)
+				return
+			}
+			if len(lead) > 0 {
+				st = &leadStmt{Stmt: st, lead: lead}
+			}
+			lbl.Stmt, lbl, lead = st, nil, nil
 			return
 		}
 		if cc != nil {
@@ -59,6 +67,9 @@ func (s *stmtList) toAST() ([]ast.Stmt, error) {
 		default:
 			put(st)
 		}
+	}
+	for _, l := range lead { // a label last in its list keeps its empty statement
+		out = append(out, &commentStmt{text: l})
 	}
 	return out, nil
 }
@@ -125,6 +136,12 @@ const builtBlock = token.Pos(-1)
 type commentStmt struct {
 	ast.EmptyStmt
 	text string
+}
+
+// leadStmt is a label's statement with the comment lines between the label and it.
+type leadStmt struct {
+	ast.Stmt
+	lead []string
 }
 
 // notedStmt is a statement with a comment after it on its line.
@@ -249,6 +266,10 @@ func (c *Compiler) astCheck(f *fctx, m *Method, text string) {
 		fmt.Fprintf(os.Stderr, "astcheck %s: the text does not parse: %v\n", name, err)
 		return
 	}
+	g, ferr := format.Source([]byte(got))
+	if ferr == nil { // text leaves (`a + b` held whole) only normalize on a parse, as the file's gofmt does
+		got = string(g)
+	}
 	if got == want {
 		fmt.Fprintf(os.Stderr, "astcheck %s: ok\n", name)
 		return
@@ -290,21 +311,28 @@ func printBody(list []ast.Stmt, lines int) (string, error) {
 	fn := &ast.FuncDecl{Name: &ast.Ident{Name: "_", NamePos: fpos}, Type: &ast.FuncType{Func: fpos, Params: &ast.FieldList{}}, Body: body}
 	file := &ast.File{Package: pkg, Name: &ast.Ident{Name: "p", NamePos: pkg}, Decls: []ast.Decl{fn}, Comments: p.comments}
 	var b bytes.Buffer
-	err := printer.Fprint(&b, fset, file)
+	err := gofmtConfig.Fprint(&b, fset, file)
 	if err != nil {
 		return "", fmt.Errorf("printing the body: %w", err)
 	}
-	if os.Getenv("RUGAROO_AST_CHECK") == "all" {
-		fmt.Fprintf(os.Stderr, "--- raw\n%q\n", b.String())
-		if strings.Contains(b.String(), "fork() function") {
-			_ = ast.Fprint(os.Stderr, fset, body, ast.NotNilFilter)
-		}
+	return b.String(), nil
+}
+
+// gofmtConfig is the printer configuration gofmt uses.
+var gofmtConfig = printer.Config{Mode: printer.UseSpaces | printer.TabIndent, Tabwidth: 8}
+
+// bodyText is a method body's statements as gofmt prints them inside the function, without the wrapper printBody adds.
+func bodyText(f *fctx, text string) string {
+	list, err := f.buf.root().toAST()
+	if err != nil { // a statement still written as text: the body keeps its text (RUGAROO_AST_CHECK names it)
+		return text
 	}
-	out, err := format.Source(b.Bytes())
+	out, err := printBody(list, 2*strings.Count(text, "\n")+8)
 	if err != nil {
-		return "", fmt.Errorf("printed body does not parse: %w\n%s", err, b.String())
+		panic(fmt.Sprintf("rugaroo: body print: %v", err))
 	}
-	return string(out), nil
+	out = strings.TrimPrefix(out, "package p\n\nfunc _() {\n")
+	return strings.TrimSuffix(out, "}\n")
 }
 
 // gofmtBody is the text codegen wrote, as gofmt formats a function holding it.
