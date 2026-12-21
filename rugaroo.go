@@ -44,11 +44,11 @@ const GoMod = "module gen\n\ngo " + GoVersion + "\n\nrequire (\n\tgithub.com/dlc
 // pins GoMod and GoSum derive from; TestGoModMatchesRepo holds them to go.mod. x/text and x/sys need go 1.26 (GoVersion).
 const (
 	regexp2Version = "v1.12.0"
-	puregoVersion  = "v0.11.2"
+	puregoVersion  = "v0.11.3"
 	goYAMLVersion  = "v1.19.2"
-	xTextVersion   = "v0.43.0"
+	xTextVersion   = "v0.45.0"
 	wazeroVersion  = "v1.12.0"
-	xSysVersion    = "v0.49.0"
+	xSysVersion    = "v0.51.0"
 )
 
 // GoSum is go.sum for GoMod: its modules' lines from rugaroo's own.
