@@ -257,7 +257,7 @@ func (c *Compiler) mainBody() []parser.Node {
 // does not define the hook (Ruby's own are no-ops).
 func (c *Compiler) hookCall(h classHook) parser.Node {
 	obj := func(k *Class) parser.Node {
-		return &exprNode{e: expr{code: classVar(k), typ: TClass{C: k.meta}, classObj: true}}
+		return &exprNode{e: expr{x: goExpr(classVar(k)), typ: TClass{C: k.meta}, classObj: true}}
 	}
 	if h.name == "method_added" {
 		return c.methodAddedCall(h, obj)
@@ -321,7 +321,7 @@ func (f *fctx) genBodyConst(n *parser.ConstantWriteNode, t tail) {
 		f.assignTo(constSet(g), leaf("true"))
 	}
 	if t.kind != tailNone { // last in a block: the assignment's value is the block's
-		f.applyTail(n, expr{code: k.GoName, typ: typ}, t)
+		f.applyTail(n, expr{x: goExpr(k.GoName), typ: typ}, t)
 	}
 }
 

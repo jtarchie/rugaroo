@@ -75,12 +75,12 @@ func (f *fctx) genSplatSwitch(n *parser.CallNode) (expr, bool) {
 	}
 	pin := func(e expr) *exprNode {
 		tmp := f.newTmp()
-		if goBareLit(e.code) { // `"I".downcase(*o)`: an untyped Go constant would stay a Go string
+		if goBareLit(e.src()) { // `"I".downcase(*o)`: an untyped Go constant would stay a Go string
 			f.varDecl(tmp, f.c.goType(e.typ), nodeOf(e))
 		} else {
 			f.define(tmp, nodeOf(e))
 		}
-		return &exprNode{Node: n, e: expr{code: tmp, typ: e.typ}}
+		return &exprNode{Node: n, e: expr{x: goExpr(tmp), typ: e.typ}}
 	}
 	xn, recv := pin(xs), pin(f.valueOf(f.genExpr(n.Receiver, nil)))
 	arm := func(k int) parser.Node {
@@ -91,7 +91,7 @@ func (f *fctx) genSplatSwitch(n *parser.CallNode) (expr, bool) {
 		if k > 0 {
 			idx := make([]parser.Node, k)
 			for i := range k {
-				idx[i] = &exprNode{Node: n, e: expr{code: fmt.Sprintf("rbSplatElem(%s, %d)", xn.e.code, i), typ: at.Args[0]}}
+				idx[i] = &exprNode{Node: n, e: expr{x: goExpr(fmt.Sprintf("rbSplatElem(%s, %d)", xn.e.src(), i)), typ: at.Args[0]}}
 			}
 			c.Arguments = &parser.ArgumentsNode{Location: n.Location, Arguments: idx}
 		}
@@ -118,7 +118,7 @@ func (f *fctx) genSplatSwitch(n *parser.CallNode) (expr, bool) {
 	}
 	out := f.newTmp()
 	f.varDecl(out, f.c.goType(t), nil)
-	f.openSwitch(nil, leaf("len("+xn.e.code+".s)"))
+	f.openSwitch(nil, leaf("len("+xn.e.src()+".s)"))
 	for _, k := range arities {
 		f.caseClause(leaf(strconv.Itoa(k)))
 		f.indent++
@@ -126,9 +126,9 @@ func (f *fctx) genSplatSwitch(n *parser.CallNode) (expr, bool) {
 		f.indent--
 	}
 	f.caseClause(nil)
-	f.emit("\tpanic(NewArgumentError(Ref(String(fmt.Sprintf(\"wrong number of arguments (given %%d, expected %d..%d)\", len(%s.s))))))", arities[0], arities[len(arities)-1], xn.e.code)
+	f.emit("\tpanic(NewArgumentError(Ref(String(fmt.Sprintf(\"wrong number of arguments (given %%d, expected %d..%d)\", len(%s.s))))))", arities[0], arities[len(arities)-1], xn.e.src())
 	f.emit("}")
-	return expr{code: out, typ: t}, true
+	return expr{x: goExpr(out), typ: t}, true
 }
 
 func (f *fctx) genNilBlockSplit(n *parser.CallNode) (expr, bool) {
@@ -169,5 +169,5 @@ func (f *fctx) genNilBlockSplit(n *parser.CallNode) (expr, bool) {
 	f.fwdSplit = false
 	f.indent--
 	f.emit("}")
-	return expr{code: out, typ: t}, true
+	return expr{x: goExpr(out), typ: t}, true
 }

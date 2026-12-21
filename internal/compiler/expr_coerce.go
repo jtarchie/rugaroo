@@ -14,16 +14,16 @@ func (f *fctx) coerce(n parser.Node, e expr, to Type) string { return goRender(f
 
 // coerceX is coerce as a node, e's own node nested inside the conversion.
 func (f *fctx) coerceX(n parser.Node, e expr, to Type) ast.Expr {
-	if f.lenient() && isVoid(e.typ) && !isNil(e.typ) && to != nil && !isVoid(to) && e.code != "" && !e.noreturn && !e.stmt {
+	if f.lenient() && isVoid(e.typ) && !isNil(e.typ) && to != nil && !isVoid(to) && e.src() != "" && !e.noreturn && !e.stmt {
 		// a gem's value of a void call (`yield self` where the block was typed void): the call runs, its value is nil (decision 244)
 		f.emitExprStmt(n, e)
-		e = expr{code: "nil", typ: TNil{}}
+		e = expr{x: goExpr("nil"), typ: TNil{}}
 	}
-	if isClass(e.typ, "NilClass") && isAny(to) && !e.lit && e.code != "nil" {
+	if isClass(e.typ, "NilClass") && isAny(to) && !e.lit && e.src() != "nil" {
 		// a reopened NilClass's `self` (liquid's `def to_liquid = self`) is a typed nil pointer: boxed, it would not be nil
 		return goCall("rbNilAny", "", nodeOf(e))
 	}
-	if e.code == "nil" && valOpt(to) { // a nil relabeled as Integer? (`@x = nil #: Integer?`): rbOpt's zero (decision 396)
+	if e.src() == "nil" && valOpt(to) { // a nil relabeled as Integer? (`@x = nil #: Integer?`): rbOpt's zero (decision 396)
 		return leaf(f.c.goType(to) + "{}")
 	}
 	if f.c.codegen != nil {
@@ -31,7 +31,7 @@ func (f *fctx) coerceX(n parser.Node, e expr, to Type) ast.Expr {
 		defer func() { f.convDepth-- }() // a compile error unwinds through here
 	}
 	x := f.coerce0X(n, e, to)
-	if f.lenient() && f.pass == 2 && goRender(x) == e.code {
+	if f.lenient() && f.pass == 2 && goRender(x) == e.src() {
 		x = f.goTypeGuardX(n, e, to)
 	}
 	if f.convDepth == 1 {
@@ -43,7 +43,7 @@ func (f *fctx) coerceX(n parser.Node, e expr, to Type) ast.Expr {
 // goTypeGuard converts what gem code passes unconverted although its Go type is not the wanted one, where rugaroo's
 // lenient typing let it through (decision 172): checked at run time, as MRI would fail there.
 func (f *fctx) goTypeGuardX(n parser.Node, e expr, to Type) ast.Expr {
-	if to == nil || isVoid(to) || isVoid(e.typ) || e.noreturn || e.code == "nil" || e.lit {
+	if to == nil || isVoid(to) || isVoid(e.typ) || e.noreturn || e.src() == "nil" || e.lit {
 		return nodeOf(e)
 	}
 	from, want := f.c.goType(e.typ), f.c.goType(to)
@@ -64,9 +64,9 @@ func (f *fctx) goTypeGuardX(n parser.Node, e expr, to Type) ast.Expr {
 			return f.noteConvX(n, rbAsCall(want, goCall("any", "", nodeOf(e)), t.Name))
 		}
 	case TOpt:
-		src := e.code
+		src := e.src()
 		if isOpt(e.typ) {
-			src = f.c.optAny(e.code, e.typ)
+			src = f.c.optAny(e.src(), e.typ)
 		} else if from != "any" {
 			return nodeOf(e)
 		}
@@ -93,7 +93,7 @@ func (f *fctx) coerce0X(n parser.Node, e expr, to Type) ast.Expr {
 		return nodeOf(e)
 	}
 	if e.noreturn { // `f(raise "x")`: a func literal ending in panic is a value of any type to Go
-		return leaf("func() " + f.c.goType(to) + " {\n" + e.code + "\n}()")
+		return leaf("func() " + f.c.goType(to) + " {\n" + e.src() + "\n}()")
 	}
 	e = f.valueOf(e)
 	if typeEq(e.typ, to) {
@@ -114,7 +114,7 @@ func (f *fctx) coerce0X(n parser.Node, e expr, to Type) ast.Expr {
 		}
 	}
 	if isClass(e.typ, "Bignum") && takesInteger(to) { // `io.gets(2**128)`: MRI's RangeError, raised where it converts (decision 372)
-		e = expr{code: "rbBignumToInt(" + e.code + ")", typ: f.cls("Integer")}
+		e = expr{x: goExpr("rbBignumToInt(" + e.src() + ")"), typ: f.cls("Integer")}
 	}
 	if u, ok := e.typ.(TUnion); ok {
 		if code, done := f.coerceFromUnion(n, e, u, to); done {
@@ -137,7 +137,7 @@ func (f *fctx) coerce0X(n parser.Node, e expr, to Type) ast.Expr {
 	case TFunc:
 		// an untyped value where a proc is wanted (a splatted `[lambda]` of untyped elements): checked at run time
 		// rather than left as an `any` Go will not take (decision 566)
-		if isAny(e.typ) && e.code != "nil" && !e.lit {
+		if isAny(e.typ) && e.src() != "nil" && !e.lit {
 			return f.noteConvX(n, rbAsCall(f.c.goType(to), nodeOf(e), to.String()))
 		}
 	case TNil, TVoid: // converted by the general rules below
@@ -157,9 +157,9 @@ func (f *fctx) coerceToTupleX(n parser.Node, e expr, to TTuple) ast.Expr {
 		f.define(t, nodeOf(e))
 		codes := make([]string, len(to.Elems))
 		for i := range to.Elems {
-			el := expr{code: fmt.Sprintf("%s.F%d", t, i), typ: from.Elems[i]}
+			el := expr{x: goExpr(fmt.Sprintf("%s.F%d", t, i)), typ: from.Elems[i]}
 			if f.c.goType(from.Elems[i]) != f.c.goType(to.Elems[i]) { // a cast may narrow: checked at run time, as from untyped
-				el = expr{code: f.coerceToAny(el), typ: TAny{}}
+				el = expr{x: goExpr(f.coerceToAny(el)), typ: TAny{}}
 			}
 			codes[i] = f.coerce(n, el, to.Elems[i])
 		}
@@ -173,14 +173,14 @@ func (f *fctx) coerceToAny(e expr) string { return goRender(f.coerceToAnyX(e)) }
 
 func (f *fctx) coerceToAnyX(e expr) ast.Expr {
 	switch {
-	case isOpt(e.typ) && e.code == "nil": // `T.let(nil, T.nilable(X))`: Opt(nil) could not infer its T
+	case isOpt(e.typ) && e.src() == "nil": // `T.let(nil, T.nilable(X))`: Opt(nil) could not infer its T
 		return leaf("nil")
 	case isOpt(e.typ):
 		switch e.typ.(TOpt).Elem.(type) {
 		case TStrBuf: // code D; strCoerce refuses this first, and coerceToAny has no node to name
 			panic(compileError{proof: true, msg: "a mutable String (appended to through an alias, decision 543) reaches an untyped value here, which rugaroo does not follow; pass a copy (`.dup`) or annotate the value `#: String`"})
 		case TVar, TOpt: // E? with E = T?: Opt leaves the inner box
-			return leaf("rbUnbox(Opt(" + e.code + "))")
+			return leaf("rbUnbox(Opt(" + e.src() + "))")
 		case TAny, TClass, TFunc, TNil, TTuple, TUnion, TVoid: // a plain T?: Opt boxes it below
 		}
 		return f.c.optAnyX(nodeOf(e), e.typ)
@@ -190,7 +190,7 @@ func (f *fctx) coerceToAnyX(e expr) ast.Expr {
 	if _, ok := e.typ.(TTuple); ok {
 		return methodCall(nodeOf(e), "_ToAny") // untyped code sees an Array (decision 22)
 	}
-	if leafRecv(e.typ) && e.code != "self" && !e.typ.(TClass).C.byValue { // self is never nil; a value is never nil (decision 441)
+	if leafRecv(e.typ) && e.src() != "self" && !e.typ.(TClass).C.byValue { // self is never nil; a value is never nil (decision 441)
 		return goCall("rbPtrAny", "["+e.typ.(TClass).C.Name+"]", nodeOf(e))
 	}
 	return nodeOf(e)
@@ -201,7 +201,7 @@ func (f *fctx) coerceToVarX(n parser.Node, e expr, to TVar) ast.Expr {
 	if ec, ok := e.typ.(TClass); ok && to.Name == "Self" && f.lenient() && ec.C.isStruct() { // a gem's `self.class.new(...)` as self's type
 		return &ast.TypeAssertExpr{X: goCall("any", "", nodeOf(e)), Type: leaf("Self")}
 	}
-	if _, void := e.typ.(TVoid); !void && to.Name != "Self" && f.c.goType(to) == to.Name && e.code != "nil" { // a concrete value (a gem's untyped one too) for a type parameter in scope (Hash's V): checked at run time, decision 20
+	if _, void := e.typ.(TVoid); !void && to.Name != "Self" && f.c.goType(to) == to.Name && e.src() != "nil" { // a concrete value (a gem's untyped one too) for a type parameter in scope (Hash's V): checked at run time, decision 20
 		from := f.c.goType(e.typ)
 		if from == "any" && f.lenient() {
 			return f.noteConvX(n, rbAsCall(to.Name, nodeOf(e), to.Name))
@@ -268,7 +268,7 @@ func (f *fctx) coerceToUnionX(n parser.Node, e expr, to TUnion) ast.Expr {
 		for _, m := range to.Members { // through the first member e converts to (decision 179)
 			if mc, ok := m.(TClass); ok {
 				if code, ok := f.implicitConv(n, e, mc); ok {
-					return f.coerceX(n, expr{code: code, typ: mc}, to)
+					return f.coerceX(n, expr{x: goExpr(code), typ: mc}, to)
 				}
 			}
 		}
@@ -336,7 +336,7 @@ func (f *fctx) coerceFromUnionX(n parser.Node, e expr, u TUnion, to Type) (ast.E
 		return nil, false
 	case TAny, TVar, TNil: // nil is an any too: a local first typed nil takes the value as it is, as for T?
 		if slices.ContainsFunc(u.Members, func(m Type) bool { _, ok := m.(TTuple); return ok }) {
-			return leaf(f.c.unionFn(u) + "Out(" + e.code + ")"), true
+			return leaf(f.c.unionFn(u) + "Out(" + e.src() + ")"), true
 		}
 		return nodeOf(e), true
 	case TClass:
@@ -387,7 +387,7 @@ func (f *fctx) unionToValueBaseX(e expr, u TUnion, to TClass) (ast.Expr, bool) {
 	}
 	gt := f.c.goType(to)
 	var b strings.Builder
-	fmt.Fprintf(&b, "func() %s {\n\tswitch v_ := %s.(type) {\n", gt, e.code)
+	fmt.Fprintf(&b, "func() %s {\n\tswitch v_ := %s.(type) {\n", gt, e.src())
 	for _, m := range u.Members {
 		mc, ok := m.(TClass)
 		if !ok || mc.C == to.C {
@@ -416,7 +416,7 @@ func (f *fctx) truthinessX(e expr) (ast.Expr, bool) {
 	case isAny(e.typ):
 		return goCall("Boolean", "", goCall("rbTruthy", "", nodeOf(e))), true // Ruby conditions test truthiness
 	case isOpt(e.typ):
-		return leaf("Boolean(" + optTruthy(e.code, e.typ) + ")"), true // a predicate block's `seen.add?(x)`
+		return leaf("Boolean(" + optTruthy(e.src(), e.typ) + ")"), true // a predicate block's `seen.add?(x)`
 	case f.lenient() && !isClass(e.typ, "Boolean") && !isVoid(e.typ):
 		// gem code: a predicate block's value is its truthiness (Homebrew's `select { |var| ENV.fetch(var) }`)
 		return goCall("Boolean", "", goCall("rbTruthy", "", f.coerceToAnyX(e))), true
@@ -467,7 +467,7 @@ func (f *fctx) tupleIntoArrayX(n parser.Node, e expr, tt TTuple, to TClass) ast.
 		if !isAny(et) && !fitsValue(expr{typ: el}, et) {
 			f.errorf(n, "%s where %s is expected", e.typ, to)
 		}
-		parts[i] = f.coerce(n, expr{code: fmt.Sprintf("%s.F%d", tmp, i), typ: el}, et)
+		parts[i] = f.coerce(n, expr{x: goExpr(fmt.Sprintf("%s.F%d", tmp, i)), typ: el}, et)
 	}
 	return leaf(arrayLit(f.c.goType(et), parts))
 }
@@ -521,8 +521,8 @@ func (f *fctx) coerceClassX(n parser.Node, e expr, to TClass) ast.Expr {
 	if code, ok := f.selfConv(n, e, to); ok {
 		return leaf(code)
 	}
-	if l := f.leafSelf(e, to.C); l.code != e.code {
-		return leaf(l.code)
+	if l := f.leafSelf(e, to.C); l.src() != e.src() {
+		return leaf(l.src())
 	}
 	f.checkTypeParamWhereClass(n, e, to)
 	if isClass(to, "Integer") && isClass(e.typ, "Float") {
@@ -540,9 +540,9 @@ func (f *fctx) coerceClassX(n parser.Node, e expr, to TClass) ast.Expr {
 	}
 	if ec, ok := e.typ.(TClass); ok && ec.C.hashBase && ec.C.Super == to.C { // a @go_type subclass where its base is wanted: the embedded base
 		if f.lenient() && slices.ContainsFunc(to.Args, func(a Type) bool { return !isAny(a) }) { // Array[any] inside, Array[String] wanted (Homebrew's NamedArgs < Array with a fixed Elem): converted at run time
-			return leaf(fmt.Sprintf("rbAs[%s](any(%s), %q)", f.c.goType(to), embeddedSuper(ec.C, e.code), to.String()))
+			return leaf(fmt.Sprintf("rbAs[%s](any(%s), %q)", f.c.goType(to), embeddedSuper(ec.C, e.src()), to.String()))
 		}
-		return leaf(embeddedSuper(ec.C, e.code))
+		return leaf(embeddedSuper(ec.C, e.src()))
 	}
 	return nodeOf(e)
 }
@@ -588,7 +588,7 @@ func (f *fctx) coerceArgX(n parser.Node, a expr, p Param, env map[string]Type) a
 	}
 	// A literal for a type variable is an untyped Go constant, from which Go
 	// would infer string or int, not String or Integer: name its type.
-	if _, ok := p.Type.(TVar); ok && a.lit && typeEq(a.typ, t) && code == a.code {
+	if _, ok := p.Type.(TVar); ok && a.lit && typeEq(a.typ, t) && code == a.src() {
 		return goCall(f.c.goType(t), "", x)
 	}
 	return x

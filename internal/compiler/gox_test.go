@@ -32,8 +32,8 @@ func TestGox(t *testing.T) {
 	if !endsCall(e) || e.node() == nil {
 		t.Fatal("a call node")
 	}
-	if e.code = "(" + e.code + ")"; e.node() != nil {
-		t.Fatal("a node outlived its rewritten code")
+	if p := goExpr("(" + e.src() + ")"); goRender(p) != "("+e.src()+")" {
+		t.Fatal("goExpr does not round-trip")
 	}
 	if withNode(leaf("a.b(c)"), nil).node() != nil || !endsCall(withNode(leaf("a.b(c)"), nil)) {
 		t.Fatal("a leaf root answers from its text")

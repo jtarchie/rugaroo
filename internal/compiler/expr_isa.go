@@ -69,7 +69,7 @@ func (f *fctx) unionIsA(n parser.Node, recv expr, u TUnion, cls *Class) string {
 	case len(tests) == 0:
 		return "false"
 	}
-	code := f.pinSimple(recv.code)
+	code := f.pinSimple(recv.src())
 	parts := make([]string, 0, len(tests))
 	for _, g := range slices.Compact(tests) {
 		parts = append(parts, "rbIsA["+g+"]("+code+")")
@@ -92,9 +92,9 @@ func (f *fctx) isA(n parser.Node, recv expr, cls *Class) string {
 	}
 	t := recv.typ
 	if o, ok := t.(TOpt); ok {
-		recv.code = f.pinSimple(recv.code)
-		inner := f.isA(n, withDeref(recv.code, o, expr{typ: o.Elem}), cls)
-		return "(" + optNotNil(recv.code, o) + " && " + inner + ")"
+		recv.x = goExpr(f.pinSimple(recv.src()))
+		inner := f.isA(n, withDeref(recv.src(), o, expr{typ: o.Elem}), cls)
+		return "(" + optNotNil(recv.src(), o) + " && " + inner + ")"
 	}
 	if isNil(t) {
 		return "false"
@@ -120,7 +120,7 @@ func (f *fctx) isA(n parser.Node, recv expr, cls *Class) string {
 			t = TAny{}
 		}
 	}
-	if isAbstract(t) && recv.code != f.selfCode {
+	if isAbstract(t) && recv.src() != f.selfCode {
 		t = TAny{}
 	}
 	switch t := t.(type) {
@@ -131,7 +131,7 @@ func (f *fctx) isA(n parser.Node, recv expr, cls *Class) string {
 		case t.C.isSubclassOf(cls):
 			return "true"
 		case cls.isStruct() && t.C.isStruct() && cls.isSubclassOf(t.C):
-			return "rbIsA[" + f.c.goType(TClass{C: cls}) + "](" + recv.code + ")"
+			return "rbIsA[" + f.c.goType(TClass{C: cls}) + "](" + recv.src() + ")"
 		}
 		return "false"
 	case TTuple:
@@ -150,10 +150,10 @@ func (f *fctx) isA(n parser.Node, recv expr, cls *Class) string {
 // anyIsA is is_a?(cls) on a value only the run time knows; a Bignum is an Integer to Ruby (decision 372).
 func (f *fctx) anyIsA(recv expr, cls *Class) string {
 	if cls.Name == "Integer" && f.c.classes["Bignum"] != nil {
-		code := f.pinSimple(recv.code)
+		code := f.pinSimple(recv.src())
 		return "(rbIsA[Integer](" + code + ") || rbIsA[Bignum](" + code + "))"
 	}
-	return "rbIsA[" + f.c.isAGoType(cls) + "](" + recv.code + ")"
+	return "rbIsA[" + f.c.isAGoType(cls) + "](" + recv.src() + ")"
 }
 
 // markerIsA is is_a? for TrueClass, FalseClass and NilClass, which have no
@@ -162,7 +162,7 @@ func (f *fctx) markerIsA(recv expr, cls *Class) (string, bool) {
 	name := cls.RubyName
 	t := recv.typ
 	if u, ok := t.(TUnion); ok {
-		return unionMarkerIsA(recv.code, u, name)
+		return unionMarkerIsA(recv.src(), u, name)
 	}
 	if name == "Proc" {
 		if ft, ok := t.(TFunc); ok && ft.Proc {
@@ -181,7 +181,7 @@ func (f *fctx) markerIsA(recv expr, cls *Class) (string, bool) {
 		case isNil(t):
 			return "true", true
 		case isOpt(t):
-			return "(" + optIsNil(recv.code, t) + ")", true
+			return "(" + optIsNil(recv.src(), t) + ")", true
 		case isAny(t) || isAbstract(t):
 			return "(rbUnbox(" + f.coerce(nil, recv, TAny{}) + ") == nil)", true
 		}
@@ -190,9 +190,9 @@ func (f *fctx) markerIsA(recv expr, cls *Class) (string, bool) {
 	not := map[bool]string{true: "", false: "!"}[name == "TrueClass"]
 	switch {
 	case isClass(t, "Boolean"):
-		return not + "bool(" + recv.code + ")", true
+		return not + "bool(" + recv.src() + ")", true
 	case isClass(stripOpt(t), "Boolean"):
-		return "(" + recv.code + " != nil && " + not + "bool(*" + recv.code + "))", true
+		return "(" + recv.src() + " != nil && " + not + "bool(*" + recv.src() + "))", true
 	case isAny(t) || isAbstract(t):
 		return "rbIsBool(" + f.coerce(nil, recv, TAny{}) + ", " + strconv.FormatBool(name == "TrueClass") + ")", true
 	}
@@ -247,7 +247,7 @@ func (f *fctx) numericIsA(recv expr, cls *Class) (string, bool) {
 	if !f.c.isNumericMod(cls) || !f.numericAtRunTime(recv.typ) {
 		return "", false
 	}
-	return fmt.Sprintf("rbKindOf(%s, %d)", recv.code, f.c.classID(cls)), true
+	return fmt.Sprintf("rbKindOf(%s, %d)", recv.src(), f.c.classID(cls)), true
 }
 
 // numericAtRunTime: whether a value of static type t is a Numeric is decided at run time.
@@ -315,7 +315,7 @@ func (f *fctx) moduleIsA(n parser.Node, t Type, mod *Class) string {
 
 // narrowIsA renders `x.is_a?(C)` in a condition and narrows x to C inside.
 func (f *fctx) narrowIsA(call *parser.CallNode, v *local) (string, []narrowInfo) {
-	recv := expr{code: v.goName, typ: v.typ}
+	recv := expr{x: goExpr(v.goName), typ: v.typ}
 	cond := f.isACheck(call, recv, call.Arguments.Arguments[0])
 	cls := f.classRef(call.Arguments.Arguments[0])
 	if cls == nil { // a class value: nothing static to narrow to
@@ -381,5 +381,5 @@ func (f *fctx) moduleCmp(t TClass, recv expr, name string, args []parser.Node, b
 	}
 	a := f.genExpr(args[0], nil)
 	code := fmt.Sprintf("rbModuleCmp(%s, %s, %t, %t)", f.coerce(nil, recv, TAny{}), f.coerce(args[0], a, TAny{}), name[0] == '>', len(name) == 2)
-	return expr{code: code, typ: TOpt{Elem: f.cls("Boolean")}}, true
+	return expr{x: goExpr(code), typ: TOpt{Elem: f.cls("Boolean")}}, true
 }

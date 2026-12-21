@@ -37,7 +37,7 @@ func (f *fctx) genRactorCall(n *parser.CallNode, cls *Class) (expr, bool) {
 	}
 	switch {
 	case kw != nil && len(args) == 1:
-		recv := expr{code: classVar(cls), typ: TClass{C: cls.meta}, classObj: true}
+		recv := expr{x: goExpr(classVar(cls)), typ: TClass{C: cls.meta}, classObj: true}
 		return f.genMethodCall(n, recv, "__new_named", args, n.Block), true
 	case kw != nil:
 		f.errorf(kw, "Ractor.new: name: together with positional arguments is not supported")

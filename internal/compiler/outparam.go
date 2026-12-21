@@ -202,7 +202,7 @@ func (f *fctx) outArgs(n parser.Node, m *Method, args []parser.Node, codes []str
 		}
 		f.dropHoisted(codes[off+i])
 		if f.lenient() { // a gem caller: no alias proof and no shared buffer; the callee rebinds its copy and writes it back on return
-			codes[off+i] = "rbStrOut{&" + f.genExpr(lv, nil).code + ", nil}"
+			codes[off+i] = "rbStrOut{&" + f.genExpr(lv, nil).src() + ", nil}"
 			continue
 		}
 		if why := f.appendWhy(lv.Name); why != "" {
@@ -213,7 +213,7 @@ func (f *fctx) outArgs(n parser.Node, m *Method, args []parser.Node, codes []str
 		}
 		f.strNoteAll(lv)
 		f.strCheckAppend(lv, "an out parameter (rbStrOut)")
-		codes[off+i] = "rbStrOut{&" + f.genExpr(lv, nil).code + ", " + f.appendBufRef(lv.Name) + "}"
+		codes[off+i] = "rbStrOut{&" + f.genExpr(lv, nil).src() + ", " + f.appendBufRef(lv.Name) + "}"
 	}
 }
 

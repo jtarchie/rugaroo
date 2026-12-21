@@ -203,7 +203,7 @@ func (f *fctx) genStaticRegexp(n *parser.RegularExpressionNode) expr {
 		alt = rx != nil && rx.alt != nil
 	}
 	if err != nil && f.lenient() {
-		return expr{code: fmt.Sprintf("%s(%s, %s, %q)", f.lenientRegexpCtor(), strconv.Quote(flags.goPrefix()), strconv.Quote(src), flags.opts()), typ: f.cls("Regexp")}
+		return expr{x: goExpr(fmt.Sprintf("%s(%s, %s, %q)", f.lenientRegexpCtor(), strconv.Quote(flags.goPrefix()), strconv.Quote(src), flags.opts())), typ: f.cls("Regexp")}
 	}
 	if err != nil {
 		f.errorf(n, "regexp /%s/ is not supported: %v", src, err)
@@ -231,7 +231,7 @@ func (f *fctx) genStaticRegexp(n *parser.RegularExpressionNode) expr {
 		}
 		f.c.addPkgVar("var " + name + " = " + init)
 	}
-	return expr{code: name, typ: f.cls("Regexp")}
+	return expr{x: goExpr(name), typ: f.cls("Regexp")}
 }
 
 // multibyteEscapes is src with each run of \xHH escapes past 0x7F that is valid UTF-8 written as its characters, as
@@ -349,7 +349,7 @@ func (f *fctx) genRegexp(n parser.Node) expr {
 		f.c.addPkgVar("var " + name + " struct {\n\tsync.Mutex\n\tre *Regexp\n}")
 		code = fmt.Sprintf("func() *Regexp {\n%[1]s.Lock()\ndefer %[1]s.Unlock()\nif %[1]s.re == nil {\n%[1]s.re = %[2]s\n}\nreturn %[1]s.re\n}()", name, code)
 	}
-	return expr{code: code, typ: f.cls("Regexp")}
+	return expr{x: goExpr(code), typ: f.cls("Regexp")}
 }
 
 func isConstPath(n parser.Node) bool { _, ok := n.(*parser.ConstantPathNode); return ok }

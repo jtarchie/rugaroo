@@ -12,9 +12,9 @@ import (
 func bignumConv(e expr, to TClass) (string, bool) {
 	switch {
 	case to.C.Name == "Bignum" && isClass(e.typ, "Integer"):
-		return "Bignum{i: " + e.code + "}", true
+		return "Bignum{i: " + e.src() + "}", true
 	case to.C.Name == "Integer" && isClass(e.typ, "Bignum"):
-		return "rbBignumToInt(" + e.code + ")", true
+		return "rbBignumToInt(" + e.src() + ")", true
 	}
 	return "", false
 }
@@ -27,7 +27,7 @@ func (f *fctx) bignumFallback(recv expr, name string) (expr, bool) {
 	if ie := f.c.classes["Integer"].lookup(name); ie == nil || ie.Owner.universal {
 		return expr{}, false
 	}
-	return expr{code: "rbBignumToInt(" + recv.code + ")", typ: f.cls("Integer")}, true
+	return expr{x: goExpr("rbBignumToInt(" + recv.src() + ")"), typ: f.cls("Integer")}, true
 }
 
 // bignumLacks reports a method Bignum does not define itself (Object's does not count).

@@ -32,7 +32,7 @@ func (f *fctx) countedLoopHead(n *parser.CallNode, e *entry, recv expr, codes []
 			return ""
 		}
 		from, to := f.newTmp(), f.newTmp()
-		f.emit("var %s, %s Integer = %s, %s", from, to, recv.code, codes[0])
+		f.emit("var %s, %s Integer = %s, %s", from, to, recv.src(), codes[0])
 		if m.Name == "upto" { // gp >= from: past MaxInt gp++ wraps below it
 			return fmt.Sprintf("for %s := %s; %s <= %s && %s >= %s; %s++ {", gp, from, gp, to, gp, from, gp)
 		}

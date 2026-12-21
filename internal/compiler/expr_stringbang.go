@@ -128,7 +128,7 @@ func (f *fctx) heldParamAppend(n *parser.CallNode, lv parser.Node, it string, wr
 		f.errorf(n, "undefined method %s for String: `%s` is a block parameter of %s, whose String the receiver still holds, and Strings are values in rugaroo (decision 405)", n.Name, lv.(*parser.LocalVariableReadNode).Name, it)
 	}
 	return f.untypedStringEdit(n, lv, func(string) (expr, bool) {
-		return expr{code: fmt.Sprintf("panic(NewNotImplementedError(Ref(String(%q))))", msg), typ: TVoid{}, stmt: true, noreturn: true}, true
+		return expr{x: goExpr(fmt.Sprintf("panic(NewNotImplementedError(Ref(String(%q))))", msg)), typ: TVoid{}, stmt: true, noreturn: true}, true
 	}), true
 }
 
@@ -180,7 +180,7 @@ func (f *fctx) safeStringBang(n *parser.CallNode, lv parser.Node, write func(exp
 	x := f.genExpr(lv, nil)
 	res := f.newTmp()
 	f.varDecl(res, "any", nil)
-	f.openIf(nil, leaf("rbUnbox(any("+x.code+")) != nil"))
+	f.openIf(nil, leaf("rbUnbox(any("+x.src()+")) != nil"))
 	f.indent++
 	saved := f.enterBlock()
 	if lr, ok := lv.(*parser.LocalVariableReadNode); ok && isOpt(x.typ) {
@@ -201,7 +201,7 @@ func (f *fctx) safeStringBang(n *parser.CallNode, lv parser.Node, write func(exp
 	f.indent--
 	f.emit("}")
 	f.discardStmt(goIdentOr(res))
-	return expr{code: res, typ: TAny{}}, true
+	return expr{x: goExpr(res), typ: TAny{}}, true
 }
 
 // stringBangOn is genStringBang on the local lv, whose String write rebinds.
@@ -222,7 +222,7 @@ func (f *fctx) stringBangOn(n *parser.CallNode, lv parser.Node, write func(expr)
 				if strAppendNames[n.Name] { // its value is the local re-read after the write: lv itself
 					return f.stringAppendBang(n, lv, callArgs(n), func() string { return sv }, write)
 				}
-				return f.stringBangOn(n, &exprNode{Node: lv, e: expr{code: sv, typ: str}}, write)
+				return f.stringBangOn(n, &exprNode{Node: lv, e: expr{x: goExpr(sv), typ: str}}, write)
 			}), true
 		}
 	}
@@ -234,11 +234,11 @@ func (f *fctx) stringBangOn(n *parser.CallNode, lv parser.Node, write func(expr)
 		x := f.genExpr(lv, nil)
 		switch {
 		case typeEq(x.typ, str):
-			return x.code
+			return x.src()
 		case typeEq(x.typ, TOpt{Elem: str}):
-			return fmt.Sprintf("rbStrRecv(%s, %q)", x.code, n.Name)
+			return fmt.Sprintf("rbStrRecv(%s, %q)", x.src(), n.Name)
 		}
-		return fmt.Sprintf("rbStrRecvAny(%s, %q)", x.code, n.Name)
+		return fmt.Sprintf("rbStrRecvAny(%s, %q)", x.src(), n.Name)
 	}
 	args := callArgs(n)
 	switch n.Name {
@@ -257,10 +257,10 @@ func (f *fctx) stringBangOn(n *parser.CallNode, lv parser.Node, write func(expr)
 	}
 	before, after := f.newTmp(), f.newTmp()
 	f.define(before, goIdentOr(cur()))
-	next := f.genExpr(&parser.CallNode{Location: n.Location, Receiver: &exprNode{Node: lv, e: expr{code: before, typ: str}},
+	next := f.genExpr(&parser.CallNode{Location: n.Location, Receiver: &exprNode{Node: lv, e: expr{x: goExpr(before), typ: str}},
 		Name: plain, MessageLoc: n.MessageLoc, Arguments: n.Arguments, Block: n.Block}, str) // `gsub!(re) { }` keeps its block
 	f.define(after, f.coerceX(n, next, str))
-	write(expr{code: after, typ: str})
+	write(expr{x: goExpr(after), typ: str})
 	return withNode(goCall("rbStrChanged", "", goIdentOr(before), goIdentOr(after)), TOpt{Elem: str}), true
 }
 
@@ -276,8 +276,8 @@ func (f *fctx) stringReplaceBang(n *parser.CallNode, args []parser.Node, cur fun
 	}
 	tmp := f.newTmp()
 	f.define(tmp, leaf(fmt.Sprintf("rbStrReplace(%s, %s)", cur(), with))) // cur: a non-String receiver raises as MRI's would
-	write(expr{code: tmp, typ: str})
-	return expr{code: tmp, typ: str}, true
+	write(expr{x: goExpr(tmp), typ: str})
+	return expr{x: goExpr(tmp), typ: str}, true
 }
 
 // untypedIndexSet is a gem's `s[i] = v` on an untyped local: a String is rebound, anything else (a parsed JSON Hash)
@@ -292,7 +292,7 @@ func (f *fctx) untypedStringEdit(n *parser.CallNode, lv parser.Node, onString fu
 	x := f.genExpr(lv, nil)
 	res, sv := f.newTmp(), f.newTmp()
 	f.varDecl(res, "any", nil)
-	f.openIf(&ast.ExprStmt{X: leaf(fmt.Sprintf("%s, ok := %s.(String)", sv, x.code))}, leaf("ok"))
+	f.openIf(&ast.ExprStmt{X: leaf(fmt.Sprintf("%s, ok := %s.(String)", sv, x.src()))}, leaf("ok"))
 	f.indent++
 	f.assignTo("_", leaf(sv+" // an append chain's edit may read the local again instead"))
 	saved := f.enterBlock()
@@ -327,7 +327,7 @@ func (f *fctx) untypedStringEdit(n *parser.CallNode, lv parser.Node, onString fu
 	f.indent--
 	f.emit("}")
 	f.assignTo("_", leaf(res+" // `x << a << b`: the chain reads x again, not this"))
-	return expr{code: res, typ: TAny{}}
+	return expr{x: goExpr(res), typ: TAny{}}
 }
 
 // stringEditArgs reports `[]=` arguments only a String edit takes: Integer or Range indexes and a String value (a
@@ -366,7 +366,7 @@ func (f *fctx) stringIndexSet(n *parser.CallNode, args []parser.Node, cur string
 	case isClass(at.typ, "String") && len(args) == 2:
 		helper = "__with_string"
 	case len(args) == 2:
-		idx = append(idx, &exprNode{e: expr{code: "Integer(1)", typ: f.cls("Integer"), lit: true}})
+		idx = append(idx, &exprNode{e: expr{x: goExpr("Integer(1)"), typ: f.cls("Integer"), lit: true}})
 	}
 	val := f.genExpr(args[len(args)-1], str)
 	if !typeEq(val.typ, str) { // `h[k] = obj` of an untyped h that is a Hash at run time: a String only if it is one
@@ -375,8 +375,8 @@ func (f *fctx) stringIndexSet(n *parser.CallNode, args []parser.Node, cur string
 	vt, s0 := f.newTmp(), f.newTmp()
 	f.define(vt, leaf(fmt.Sprintf("String(%s)", f.coerce(args[len(args)-1], val, str))))
 	f.define(s0, leaf("String("+cur+")"))
-	write(f.genMethodCall(n, expr{code: s0, typ: str}, helper, append(idx, &exprNode{e: expr{code: vt, typ: str}}), nil))
-	return expr{code: vt, typ: str}, true
+	write(f.genMethodCall(n, expr{x: goExpr(s0), typ: str}, helper, append(idx, &exprNode{e: expr{x: goExpr(vt), typ: str}}), nil))
+	return expr{x: goExpr(vt), typ: str}, true
 }
 
 // stringAppendBang is a gem's `s << x` or `s.concat(a, b)` (decision 172, 233): s rebound to the joined String.
@@ -393,15 +393,15 @@ func (f *fctx) stringAppendBang(n *parser.CallNode, lv parser.Node, args []parse
 		case n.Name == "append_as_bytes": // a String's bytes or an Integer's low byte
 			code = "rbBytesArg(" + f.coerce(arg, a, TAny{}) + ")"
 		case typeEq(a.typ, TOpt{Elem: str}): // `s << nil` raises in MRI too
-			code = "rbMustStr(" + a.code + ")"
+			code = "rbMustStr(" + a.src() + ")"
 		default:
 			code = f.coerce(arg, a, str)
 		}
 		acc = "String.Op_plus(" + acc + ", " + code + ")"
 	}
-	write(expr{code: acc, typ: str})
+	write(expr{x: goExpr(acc), typ: str})
 	v := f.genExpr(lv, nil)
-	return expr{code: v.code, typ: v.typ, stmt: true, done: true}, true
+	return expr{x: v.x, typ: v.typ, stmt: true, done: true}, true
 }
 
 // stringSliceBang is a gem's `s.slice!(i, n)` or `s.slice!(range)` (decision 172, 233): the part taken, s rebound
@@ -418,11 +418,11 @@ func (f *fctx) stringSliceBang(n *parser.CallNode, args []parser.Node, cur func(
 		}
 		s0, got := f.newTmp(), f.newTmp()
 		f.define(s0, goIdentOr(cur()))
-		g := f.genMethodCall(n, expr{code: s0, typ: str}, "[]", args, nil)
+		g := f.genMethodCall(n, expr{x: goExpr(s0), typ: str}, "[]", args, nil)
 		f.define(got, nodeOf(g))
-		rest := f.genMethodCall(n, expr{code: s0, typ: str}, helper[tc.C.RubyName], args, nil)
+		rest := f.genMethodCall(n, expr{x: goExpr(s0), typ: str}, helper[tc.C.RubyName], args, nil)
 		write(rest)
-		return expr{code: got, typ: g.typ}, true
+		return expr{x: goExpr(got), typ: g.typ}, true
 	}
 	if len(args) != 2 {
 		return expr{}, false
@@ -431,8 +431,8 @@ func (f *fctx) stringSliceBang(n *parser.CallNode, args []parser.Node, cur func(
 	k := f.coerce(args[1], f.genExpr(args[1], f.cls("Integer")), f.cls("Integer"))
 	got, rest := f.newTmp(), f.newTmp()
 	f.emit("%s, %s := rbStrSliceBang(%s, %s, %s)", got, rest, cur(), i, k)
-	write(expr{code: rest, typ: str})
-	return expr{code: got, typ: TOpt{Elem: str}}, true
+	write(expr{x: goExpr(rest), typ: str})
+	return expr{x: goExpr(got), typ: TOpt{Elem: str}}, true
 }
 
 // genOutBuffer is a gem's `io.read_nonblock(n, buf)` (readpartial, read, sysread): MRI fills buf in place; rugaroo's
@@ -452,18 +452,18 @@ func (f *fctx) genOutBuffer(n *parser.CallNode) (expr, bool) {
 		return expr{}, false
 	}
 	if _, local := buf.(*parser.LocalVariableReadNode); local { // a parameter rebound before any read (staticcheck SA4009)
-		f.discardStmt(goIdentOr(f.genExpr(buf, nil).code))
+		f.discardStmt(goIdentOr(f.genExpr(buf, nil).src()))
 	}
 	call := *n
 	call.Arguments = &parser.ArgumentsNode{Location: n.Arguments.Location, Arguments: args[:1]}
 	got := f.genExpr(&call, nil)
 	tmp := f.newTmp()
 	f.define(tmp, nodeOf(got))
-	write(expr{code: tmp, typ: got.typ})
+	write(expr{x: goExpr(tmp), typ: got.typ})
 	if _, local := buf.(*parser.LocalVariableReadNode); local { // read after, so the rebinding counts as used (SA4006)
-		f.discardStmt(goIdentOr(f.genExpr(buf, nil).code))
+		f.discardStmt(goIdentOr(f.genExpr(buf, nil).src()))
 	}
-	return expr{code: tmp, typ: got.typ}, true
+	return expr{x: goExpr(tmp), typ: got.typ}, true
 }
 
 // stringBangTarget is what a gem's String mutation rebinds (decision 172): a local, or (decision 233) an ivar
@@ -479,7 +479,7 @@ func (f *fctx) stringBangTarget(n parser.Node, recv parser.Node) (parser.Node, f
 				if src := f.aliasSrc[f.localKey(t.Name)]; src != nil { // liquid's `previous_token = @nodelist.last; previous_token.rstrip!`
 					if at, ok := f.elementTarget(src); ok {
 						set := &parser.CallNode{Location: src.Location, Receiver: src.Receiver, Name: "[]=", Arguments: &parser.ArgumentsNode{
-							Location: src.Location, Arguments: []parser.Node{at, &exprNode{Node: t, e: expr{code: v.goName, typ: v.typ}}}}}
+							Location: src.Location, Arguments: []parser.Node{at, &exprNode{Node: t, e: expr{x: goExpr(v.goName), typ: v.typ}}}}}
 						f.emitSlotWrite(src, set)
 					}
 				}
@@ -526,7 +526,7 @@ func (f *fctx) emitSlotWrite(src *parser.CallNode, set *parser.CallNode) {
 		return
 	}
 	r := f.genExpr(src.Receiver, nil)
-	f.openIf(nil, leaf("rbSlotShared("+r.code+")"))
+	f.openIf(nil, leaf("rbSlotShared("+r.src()+")"))
 	f.emitExprStmt(src, f.genExpr(set, nil))
 	f.emit("}")
 }
@@ -541,9 +541,9 @@ func (f *fctx) elementTarget(t *parser.CallNode) (at parser.Node, ok bool) {
 	args := callArgs(t)
 	switch {
 	case t.Name == "last" && len(args) == 0:
-		at = &exprNode{Node: t, e: expr{code: "Integer(-1)", typ: f.cls("Integer"), lit: true}}
+		at = &exprNode{Node: t, e: expr{x: goExpr("Integer(-1)"), typ: f.cls("Integer"), lit: true}}
 	case t.Name == "first" && len(args) == 0:
-		at = &exprNode{Node: t, e: expr{code: "Integer(0)", typ: f.cls("Integer"), lit: true}}
+		at = &exprNode{Node: t, e: expr{x: goExpr("Integer(0)"), typ: f.cls("Integer"), lit: true}}
 	case t.Name == "[]" && len(args) == 1:
 		switch args[0].(type) {
 		case *parser.IntegerNode, *parser.LocalVariableReadNode:
@@ -646,7 +646,7 @@ func (f *fctx) freshAppend(n *parser.CallNode) (expr, bool) {
 		return expr{}, false
 	}
 	a := f.genExpr(arg, str)
-	return expr{code: "String.Op_plus(" + acc.code + ", " + f.coerce(arg, a, str) + ")", typ: str}, true
+	return expr{x: goExpr("String.Op_plus(" + acc.src() + ", " + f.coerce(arg, a, str) + ")"), typ: str}, true
 }
 
 // freshString: call returns a String no other reference holds, as MRI's do: `x.to_s` on a non-String, `s.dup`, `+s`.

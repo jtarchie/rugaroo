@@ -74,7 +74,7 @@ func (f *fctx) forwardIter(n parser.Node, call string, yields []Type) {
 		// two; decision 444)
 		conv := make([]string, len(vars))
 		for i, v := range vars {
-			conv[i] = f.coerce(n, expr{code: v, typ: yields[i]}, f.blockSig.Params[0])
+			conv[i] = f.coerce(n, expr{x: goExpr(v), typ: yields[i]}, f.blockSig.Params[0])
 		}
 		args = strings.Join(conv, ", ")
 	case len(yields) != len(f.blockSig.Params):
@@ -82,7 +82,7 @@ func (f *fctx) forwardIter(n parser.Node, call string, yields []Type) {
 	default:
 		conv := make([]string, len(vars)) // a Hash subclass's untyped keys into a block typed String
 		for i, v := range vars {
-			conv[i] = f.coerce(n, expr{code: v, typ: yields[i]}, f.blockSig.Params[i])
+			conv[i] = f.coerce(n, expr{x: goExpr(v), typ: yields[i]}, f.blockSig.Params[i])
 		}
 		args = strings.Join(conv, ", ")
 	}
@@ -154,7 +154,7 @@ func (f *fctx) forwardClosureCode(n parser.Node, sig *BlockSig, env map[string]T
 		args := make([]string, len(sig.Params))
 		for i, p := range sig.Params {
 			params[i] = fmt.Sprintf("p%d %s", i, f.c.goType(subst(p, env)))
-			args[i] = f.coerce(n, expr{code: fmt.Sprintf("p%d", i), typ: subst(p, env)}, f.blockSig.Params[i])
+			args[i] = f.coerce(n, expr{x: goExpr(fmt.Sprintf("p%d", i)), typ: subst(p, env)}, f.blockSig.Params[i])
 		}
 		return f.adapterFunc(params, "blk("+strings.Join(args, ", ")+")", subst(sig.Ret, env), f.blockSig.Ret)
 	}
@@ -209,7 +209,7 @@ func (f *fctx) selfBlockAdapter(sig *BlockSig, env map[string]Type) string {
 	for i, p := range sig.Params {
 		pt := subst(p, env)
 		params = append(params, fmt.Sprintf("p%d %s", i, f.c.goType(pt)))
-		args = append(args, f.coerce(nil, expr{code: fmt.Sprintf("p%d", i), typ: pt}, f.blockSig.Params[i]))
+		args = append(args, f.coerce(nil, expr{x: goExpr(fmt.Sprintf("p%d", i)), typ: pt}, f.blockSig.Params[i]))
 	}
 	call := "blk(" + strings.Join(args, ", ") + ")"
 	return f.adapterFunc(params, call, f.adapterRet(sig, env, f.lenient()), f.blockSig.Ret)
@@ -233,7 +233,7 @@ func (f *fctx) adapterFunc(params []string, call string, ret, blkRet Type) strin
 	case isVoid(blkRet):
 		return head + " " + f.c.goType(ret) + " { " + call + "; return " + goZero(f.c.goType(ret)) + " }"
 	}
-	return head + " " + f.c.goType(ret) + " { return " + f.coerce(nil, expr{code: call, typ: blkRet}, ret) + " }"
+	return head + " " + f.c.goType(ret) + " { return " + f.coerce(nil, expr{x: goExpr(call), typ: blkRet}, ret) + " }"
 }
 
 // restBlockFunc is a Dyn wrapper's block (dynBlockArg) for a `(*untyped) -> untyped` block: already that func, nil
@@ -244,7 +244,7 @@ func restBlockFunc(b *parser.BlockArgumentNode, sig *BlockSig) (string, bool) {
 		return "", false
 	}
 	ft, ok := en.e.typ.(TFunc)
-	return en.e.code, ok && !ft.Proc && ft.Rest
+	return en.e.src(), ok && !ft.Proc && ft.Rest
 }
 
 // restBlockAdapter passes the method's block where the callee's block differs in being variadic (gem code, decision
@@ -270,13 +270,13 @@ func (f *fctx) restBlockAdapter(n parser.Node, sig *BlockSig, env map[string]Typ
 		elem := subst(sig.Params[len(sig.Params)-1], env)
 		params = append(params, "xs ..."+f.c.goType(elem))
 		for i, want := range f.blockSig.Params {
-			args = append(args, f.coerce(nil, expr{code: fmt.Sprintf("rbArgAt(xs, %d)", i), typ: elem}, want))
+			args = append(args, f.coerce(nil, expr{x: goExpr(fmt.Sprintf("rbArgAt(xs, %d)", i)), typ: elem}, want))
 		}
 	} else { // func(p0, p1) R calling blk(p0, p1) with blk variadic
 		elem := f.blockSig.Params[len(f.blockSig.Params)-1]
 		for i, p := range sig.Params {
 			params = append(params, fmt.Sprintf("p%d %s", i, f.c.goType(subst(p, env))))
-			args = append(args, f.coerce(nil, expr{code: fmt.Sprintf("p%d", i), typ: subst(p, env)}, elem))
+			args = append(args, f.coerce(nil, expr{x: goExpr(fmt.Sprintf("p%d", i)), typ: subst(p, env)}, elem))
 		}
 	}
 	call := "blk(" + strings.Join(args, ", ") + ")"
@@ -290,7 +290,7 @@ func (f *fctx) procArityAdapter(sig *BlockSig, env map[string]Type) string {
 	switch { // `T.proc.bind(DSL)`: the self it is called with leads
 	case sig.Self != nil && f.blockSig.Self != nil:
 		params = append(params, "s_ "+f.c.goType(subst(sig.Self, env)))
-		args = append(args, f.coerce(nil, expr{code: "s_", typ: subst(sig.Self, env)}, f.blockSig.Self))
+		args = append(args, f.coerce(nil, expr{x: goExpr("s_"), typ: subst(sig.Self, env)}, f.blockSig.Self))
 	case sig.Self != nil: // a closure keeps its own self
 		params = append(params, "_ "+f.c.goType(subst(sig.Self, env)))
 	case f.blockSig.Self != nil:
@@ -301,7 +301,7 @@ func (f *fctx) procArityAdapter(sig *BlockSig, env map[string]Type) string {
 	}
 	for i, want := range f.blockSig.Params {
 		if i < len(sig.Params) {
-			args = append(args, f.coerce(nil, expr{code: fmt.Sprintf("p%d", i), typ: subst(sig.Params[i], env)}, want))
+			args = append(args, f.coerce(nil, expr{x: goExpr(fmt.Sprintf("p%d", i)), typ: subst(sig.Params[i], env)}, want))
 		} else {
 			args = append(args, "*new("+f.c.goType(want)+")")
 		}
@@ -329,7 +329,7 @@ func (f *fctx) valueToVoidAdapter(n parser.Node, sig *BlockSig, env map[string]T
 	args := make([]string, len(sig.Params))
 	for i, p := range sig.Params {
 		params[i] = fmt.Sprintf("p%d %s", i, f.c.goType(subst(p, env)))
-		args[i] = f.coerce(nil, expr{code: fmt.Sprintf("p%d", i), typ: subst(p, env)}, f.blockSig.Params[i])
+		args[i] = f.coerce(nil, expr{x: goExpr(fmt.Sprintf("p%d", i)), typ: subst(p, env)}, f.blockSig.Params[i])
 	}
 	if sig.Rest && f.blockSig.Rest && len(sig.Params) == 1 { // both `(*T)`: the values passed on as they came (decision 497)
 		return f.restVoidAdapter(n, sig, env)

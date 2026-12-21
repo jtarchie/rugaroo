@@ -201,14 +201,14 @@ func (f *fctx) assignLocal(n parser.Node, name string, val expr, annotated Type)
 // rebindFuncLocal: a gem rebinds its block parameter to what the block's call returned (`task = ScheduledTask.execute(&task)`):
 // a new Go variable of the value's type takes the name from here on.
 func (f *fctx) rebindFuncLocal(name string, existing *local, val expr, annotated Type) (expr, bool) {
-	if !f.lenient() || f.pass != 2 || annotated != nil || existing.base != nil || isNil(val.typ) || isAny(val.typ) || val.code == "nil" || isFuncOrOptFunc(val.typ) || !isFuncOrOptFunc(existing.typ) {
+	if !f.lenient() || f.pass != 2 || annotated != nil || existing.base != nil || isNil(val.typ) || isAny(val.typ) || val.src() == "nil" || isFuncOrOptFunc(val.typ) || !isFuncOrOptFunc(existing.typ) {
 		return expr{}, false
 	}
 	v := &local{name: name, goName: f.newTmp(), typ: val.typ, declared: true, info: existing.info}
 	f.scope.vars[name] = v
 	f.define(v.goName, nodeOf(val))
 	f.discardStmt(goIdentOr(v.goName))
-	return expr{code: v.goName, typ: v.typ, stmt: true, done: true}, true
+	return expr{x: goExpr(v.goName), typ: v.typ, stmt: true, done: true}, true
 }
 
 // rebindOrView: a write that starts a new version of the local (decision 507), else one into a narrowAssign view.
@@ -228,9 +228,9 @@ func (f *fctx) reassignView(n parser.Node, name string, info *localInfo, view *l
 		f.noteReassign(n, name, info, view.base, val)
 	}
 	f.assignTo(view.goName, f.coerceX(n, val, view.typ))
-	f.assignTo(view.base.goName, f.coerceX(n, expr{code: view.goName, typ: view.typ}, view.base.typ))
+	f.assignTo(view.base.goName, f.coerceX(n, expr{x: goExpr(view.goName), typ: view.typ}, view.base.typ))
 	f.discardStmt(goIdentOr(view.base.goName)) // later reads may all go through the view
-	return expr{code: view.goName, typ: view.typ, stmt: true, done: true}, true
+	return expr{x: goExpr(view.goName), typ: view.typ, stmt: true, done: true}, true
 }
 
 // narrowLeafAssign: a leaf class's C? local (a nil-able *C, decision 360) given a C is not nil until its next write, so
@@ -240,7 +240,7 @@ func (f *fctx) narrowLeafAssign(v *local, val expr, narrowed bool) (expr, bool) 
 		return expr{}, false
 	}
 	f.applyNarrow([]narrowInfo{{local: v, typ: val.typ}})
-	return expr{code: v.goName, typ: val.typ, stmt: true, done: true}, true
+	return expr{x: goExpr(v.goName), typ: val.typ, stmt: true, done: true}, true
 }
 
 // narrowAssign: `x = v` into a union local, v of one class that fits it, leaves x that class until its next write
@@ -259,7 +259,7 @@ func (f *fctx) narrowAssign(v *local, val expr) (expr, bool) {
 	f.define(tmp, leaf(fmt.Sprintf("%s.(%s)", v.goName, f.c.goType(val.typ))))
 	f.discardStmt(goIdentOr(tmp))
 	f.applyNarrow([]narrowInfo{{local: v, typ: val.typ, code: tmp, assigned: true}})
-	return expr{code: tmp, typ: val.typ, stmt: true, done: true}, true
+	return expr{x: goExpr(tmp), typ: val.typ, stmt: true, done: true}, true
 }
 
 // blockWritesLocal is writtenInBlock for the scope's own local name: a block before name's first assignment outside
@@ -448,7 +448,7 @@ func writesContainerLit(n parser.Node) bool {
 // narrowSet: a maybe-unset local is T? only for the paths that skip its assignments, so after one it is non-nil.
 func (f *fctx) narrowSet(v *local, val expr) expr {
 	if !f.unset[f.localKey(v.name)] || !isOpt(v.typ) || isOpt(val.typ) || isVoid(val.typ) || isAny(val.typ) {
-		return expr{code: v.goName, typ: v.typ, stmt: true, done: true}
+		return expr{x: goExpr(v.goName), typ: v.typ, stmt: true, done: true}
 	}
 	nw := narrowInfo{local: v, typ: stripOpt(v.typ)}
 	f.applyNarrow([]narrowInfo{nw})
@@ -480,9 +480,9 @@ func (f *fctx) declareAssign(n parser.Node, name string, typ Type, val expr, ann
 	if f.pass == 2 {
 		v.typ = info.typ
 	}
-	if v.typ == nil && f.pass == 2 && f.lenient() && isVoid(val.typ) && !isNil(val.typ) && !val.stmt && val.code != "" { // a gem's `result = super(*mods)` of a void method (Module#include): the call runs, the local is nil
+	if v.typ == nil && f.pass == 2 && f.lenient() && isVoid(val.typ) && !isNil(val.typ) && !val.stmt && val.src() != "" { // a gem's `result = super(*mods)` of a void method (Module#include): the call runs, the local is nil
 		f.emitExprStmt(n, val)
-		val = expr{code: "nil", typ: TNil{}}
+		val = expr{x: goExpr("nil"), typ: TNil{}}
 		v.typ, info.typ = TAny{}, TAny{}
 	}
 	code := f.coerce(n, val, v.typ)
@@ -523,7 +523,7 @@ func (f *fctx) concreteInit(val expr, code string, t Type) bool {
 	if cls, ok := t.(TClass); gt != "any" && (!ok || !cls.C.isStruct()) {
 		return false
 	}
-	if code != val.code && !val.lit { // coerce converted it to gt
+	if code != val.src() && !val.lit { // coerce converted it to gt
 		return false
 	}
 	return val.classObj || val.ctor || f.c.goType(val.typ) != gt

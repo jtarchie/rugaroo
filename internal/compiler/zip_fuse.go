@@ -111,8 +111,8 @@ func (f *fctx) zipLoopHead(m *Method, recv expr, codes []string, gp string) stri
 	}
 	each := m.Name == "__zip_each"
 	xa, ya, ys, i := f.newTmp(), f.newTmp(), f.newTmp(), f.newTmp()
-	f.emit("%s, %s := %s, %s", xa, ya, recv.code, codes[0]) // both evaluated before zip reads either, as in MRI
-	cur := xa + ".s"                                        // the Array's own: MRI reads self at each step
+	f.emit("%s, %s := %s, %s", xa, ya, recv.src(), codes[0]) // both evaluated before zip reads either, as in MRI
+	cur := xa + ".s"                                         // the Array's own: MRI reads self at each step
 	if each {
 		cur = f.newTmp()
 		f.define(cur, leaf("slices.Clone("+xa+".s)"))

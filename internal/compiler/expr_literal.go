@@ -17,7 +17,7 @@ import (
 func (f *fctx) definedIf(kind, cond string) expr {
 	f.c.strLits[kind] = true
 	t := TOpt{Elem: f.cls("String")}
-	return expr{code: fmt.Sprintf("func() %s { if %s { return Ref[String](%q) }; return nil }()", f.c.goType(t), cond, kind), typ: t}
+	return expr{x: goExpr(fmt.Sprintf("func() %s { if %s { return Ref[String](%q) }; return nil }()", f.c.goType(t), cond, kind)), typ: t}
 }
 
 // genSugar renders syntax that reduces to a literal or a plain read:
@@ -36,7 +36,7 @@ func (f *fctx) genSugar(n parser.Node) expr {
 				iv = f.c.findIvar(f.owner, v.Name)
 			}
 			if iv == nil {
-				return expr{code: "nil", typ: TNil{}}
+				return expr{x: goExpr("nil"), typ: TNil{}}
 			}
 			set := ivarIsSet(f.selfCode, iv)
 			switch {
@@ -56,17 +56,17 @@ func (f *fctx) genSugar(n parser.Node) expr {
 		}
 		kind := f.definedKind(n.Value)
 		if kind == "" {
-			return expr{code: "nil", typ: TNil{}}
+			return expr{x: goExpr("nil"), typ: TNil{}}
 		}
 		f.c.strLits[kind] = true // MRI's answers are frozen literals
-		return expr{code: strconv.Quote(kind), typ: f.cls("String"), lit: true}
+		return expr{x: goExpr(strconv.Quote(kind)), typ: f.cls("String"), lit: true}
 	case *parser.SourceLineNode:
-		return expr{code: strconv.Itoa(f.f.line(n.Location.StartOffset)), typ: f.cls("Integer"), lit: true}
+		return expr{x: goExpr(strconv.Itoa(f.f.line(n.Location.StartOffset))), typ: f.cls("Integer"), lit: true}
 	case *parser.ImplicitNode: // `{ a: }` reads the local or method a
 		return f.genExpr(n.Value, nil)
 	case *parser.InterpolatedSymbolNode:
 		s := f.genInterp(&parser.InterpolatedStringNode{Location: n.Location, Parts: n.Parts})
-		return expr{code: "Symbol(" + s.code + ")", typ: f.cls("Symbol")}
+		return expr{x: goExpr("Symbol(" + s.src() + ")"), typ: f.cls("Symbol")}
 	}
 	f.c.unsupported(f.f, n)
 	return expr{}
@@ -85,7 +85,7 @@ func (f *fctx) genLiteral(n parser.Node) (expr, bool) {
 			f.errorf(n, "%%x{} is only allowed as the whole body of a prelude method")
 		}
 		f.c.strLits[n.Unescaped.Value] = true
-		cmd := expr{code: strconv.Quote(n.Unescaped.Value), typ: f.cls("String"), lit: true}
+		cmd := expr{x: goExpr(strconv.Quote(n.Unescaped.Value)), typ: f.cls("String"), lit: true}
 		return f.kernelCall(n, "__backtick", []parser.Node{&exprNode{Node: n, e: cmd}}), true
 	case *parser.InterpolatedXStringNode:
 		cmd := f.genInterp(&parser.InterpolatedStringNode{Location: n.Location, Parts: n.Parts})
@@ -112,18 +112,18 @@ func (f *fctx) genLiteral(n parser.Node) (expr, bool) {
 		}
 		return lit(&ast.BasicLit{Kind: token.FLOAT, Value: f.f.text(n.Location)}, f.cls("Float")), true
 	case *parser.RationalNode:
-		return expr{code: fmt.Sprintf("rbRat(%d, %d)", n.Numerator, n.Denominator), typ: f.cls("Rational")}, true
+		return expr{x: goExpr(fmt.Sprintf("rbRat(%d, %d)", n.Numerator, n.Denominator)), typ: f.cls("Rational")}, true
 	case *parser.ImaginaryNode:
 		im := f.genExpr(n.Numeric, nil)
-		return expr{code: "(&Complex{Integer(0), " + f.coerce(n, im, TAny{}) + "})", typ: f.cls("Complex")}, true
+		return expr{x: goExpr("(&Complex{Integer(0), " + f.coerce(n, im, TAny{}) + "})"), typ: f.cls("Complex")}, true
 	case *parser.TrueNode:
-		return expr{code: "true", typ: f.cls("Boolean"), lit: true}, true
+		return expr{x: goExpr("true"), typ: f.cls("Boolean"), lit: true}, true
 	case *parser.FalseNode:
-		return expr{code: "false", typ: f.cls("Boolean"), lit: true}, true
+		return expr{x: goExpr("false"), typ: f.cls("Boolean"), lit: true}, true
 	case *parser.NilNode:
-		return expr{code: "nil", typ: TNil{}}, true
+		return expr{x: goExpr("nil"), typ: TNil{}}, true
 	case *parser.SelfNode:
-		return expr{code: f.selfCode, typ: f.selfType, classObj: f.selfClassObj}, true
+		return expr{x: goExpr(f.selfCode), typ: f.selfType, classObj: f.selfClassObj}, true
 	case *parser.SymbolNode:
 		return withNode(goCall("Symbol", "", strLit(n.Unescaped.Value)), f.cls("Symbol")), true
 	case *withMember:
@@ -142,14 +142,14 @@ func (f *fctx) genLiteral(n parser.Node) (expr, bool) {
 func (f *fctx) genInterp(n *parser.InterpolatedStringNode) expr {
 	ips := f.interpParts(n.Parts, nil)
 	if f.interpAppend(ips) {
-		return expr{code: "String(" + ips[0].code + ")", typ: f.cls("String")}
+		return expr{x: goExpr("String(" + ips[0].code + ")"), typ: f.cls("String")}
 	}
 	parts := make([]string, len(ips))
 	for i, p := range ips {
 		parts[i] = p.code
 	}
 	if len(parts) == 0 {
-		return expr{code: `""`, typ: f.cls("String"), lit: true}
+		return expr{x: goExpr(`""`), typ: f.cls("String"), lit: true}
 	}
 	allLit := true
 	for _, p := range parts {
@@ -158,10 +158,10 @@ func (f *fctx) genInterp(n *parser.InterpolatedStringNode) expr {
 		}
 	}
 	if allLit {
-		return expr{code: "String(" + strings.Join(parts, " + ") + ")", typ: f.cls("String")}
+		return expr{x: goExpr("String(" + strings.Join(parts, " + ") + ")"), typ: f.cls("String")}
 	}
 	if len(parts) == 1 { // "#{x}" is a new String, never x or x.to_s itself
-		return expr{code: "rbStrClone(" + parts[0] + ")", typ: f.cls("String")}
+		return expr{x: goExpr("rbStrClone(" + parts[0] + ")"), typ: f.cls("String")}
 	}
 	// Go's + hands back its lone non-empty operand itself, so `"#{a}#{""}"` would be a (and frozen with it): two
 	// non-empty literal parts can never be alone, one is checked for by identity, and none goes through rbConcat
@@ -173,11 +173,11 @@ func (f *fctx) genInterp(n *parser.InterpolatedStringNode) expr {
 	}
 	switch len(lits) {
 	case 0:
-		return expr{code: "rbConcat(" + strings.Join(parts, ", ") + ")", typ: f.cls("String")}
+		return expr{x: goExpr("rbConcat(" + strings.Join(parts, ", ") + ")"), typ: f.cls("String")}
 	case 1:
-		return expr{code: "rbNewStr(" + lits[0] + ", " + strings.Join(parts, " + ") + ")", typ: f.cls("String")}
+		return expr{x: goExpr("rbNewStr(" + lits[0] + ", " + strings.Join(parts, " + ") + ")"), typ: f.cls("String")}
 	}
-	return expr{code: "(" + strings.Join(parts, " + ") + ")", typ: f.cls("String")}
+	return expr{x: goExpr("(" + strings.Join(parts, " + ") + ")"), typ: f.cls("String")}
 }
 
 // interpPart is one piece of an interpolation: its Go String expression, and what interpAppend needs to build it in place.
@@ -210,7 +210,7 @@ func (f *fctx) interpParts(ps []parser.Node, parts []interpPart) []interpPart {
 			if late { // MRI reads a part's bytes when it joins them: a later part's append shows in this one (decision 543, S3)
 				t := f.newTmp()
 				f.define(t, nodeOf(e))
-				e = expr{code: t + ".str()", typ: f.cls("String")}
+				e = expr{x: goExpr(t + ".str()"), typ: f.cls("String")}
 			} else {
 				e = f.strSnap(e)
 			}
@@ -224,7 +224,7 @@ func (f *fctx) interpParts(ps []parser.Node, parts []interpPart) []interpPart {
 			case isClass(e.typ, "String"):
 				ip.kind = 's'
 			case f.plainIntToS(e, ip.code):
-				ip.kind, ip.int = 'i', e.code
+				ip.kind, ip.int = 'i', e.src()
 			}
 			f.pinInterp(mark, parts, ip)
 			parts = append(parts, ip)
@@ -319,7 +319,7 @@ func appendsInPlace(later, earlier parser.Node) bool {
 // plainIntToS: e is a 64-bit Integer whose to_s compiled to the prelude's own (no program or gem redefines Integer#to_s),
 // so its digits can be written straight into the interpolation's buffer.
 func (f *fctx) plainIntToS(e expr, code string) bool {
-	if !isClass(e.typ, "Integer") || f.intMode() == "promote" || code != "Integer.ToS("+e.code+")" {
+	if !isClass(e.typ, "Integer") || f.intMode() == "promote" || code != "Integer.ToS("+e.src()+")" {
 		return false
 	}
 	cls := f.c.classes["Integer"]
@@ -367,13 +367,13 @@ func (f *fctx) interpAppend(parts []interpPart) bool {
 
 func (f *fctx) toS(n parser.Node, e expr) string {
 	if isClass(e.typ, "String") {
-		return e.code
+		return e.src()
 	}
 	r := f.genMethodCall(n, e, "to_s", nil, nil)
 	if !isClass(r.typ, "String") { // a dynamic to_s (a module's `"mkdir -p #{self}"`, brew's ObserverPathnameExtension)
 		return "rbToS(" + f.coerce(n, r, TAny{}) + ")"
 	}
-	return r.code
+	return r.src()
 }
 
 // genInteger is an Integer literal: Go's spelling, a lenient gem's out-of-range one clamped (decision 35).

@@ -121,13 +121,13 @@ func inlineOperator(m *Method, recv expr, args []string) (ast.Expr, bool) {
 	}
 	body := strings.TrimSpace(m.Node.Body.(*parser.StatementsNode).Body[0].(*parser.XStringNode).Unescaped.Value)
 	t := opTemplateOf(body)
-	if t == nil || t.bool && !isClass(m.Ret, "Boolean") || t.arith && goConstExpr(recv.code) && goConstExpr(args[0]) { // `0.1 + 0.2` would fold exactly to 0.3
+	if t == nil || t.bool && !isClass(m.Ret, "Boolean") || t.arith && goConstExpr(recv.src()) && goConstExpr(args[0]) { // `0.1 + 0.2` would fold exactly to 0.3
 		return nil, false
 	}
-	if recv.code == args[0] && !strings.Contains(body, "*") && !strings.Contains(body, "+") { // gocritic's dupSubExpr rejects `x == x` (NaN's test) and `x - x`
+	if recv.src() == args[0] && !strings.Contains(body, "*") && !strings.Contains(body, "+") { // gocritic's dupSubExpr rejects `x == x` (NaN's test) and `x - x`
 		return nil, false
 	}
-	x := t.with(&ast.Ident{Name: goOperand(recv.code)}, &ast.Ident{Name: goOperand(args[0])}) // operands stay text until expressions are AST
+	x := t.with(&ast.Ident{Name: goOperand(recv.src())}, &ast.Ident{Name: goOperand(args[0])}) // operands stay text until expressions are AST
 	if t.bool {
 		x = &ast.CallExpr{Fun: &ast.Ident{Name: "Boolean"}, Args: []ast.Expr{x}}
 	} else if _, bare := x.(*ast.BinaryExpr); bare { // callers may append `.M()` to it

@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
 	"maps"
 	"slices"
 	"strconv"
@@ -71,9 +72,9 @@ const noBlockDyn = `func(any, ...any) any { panic(NewLocalJumpError(Ref(String("
 // noBlockCall is a needsBlock Method's call: its arguments unused.
 func (f *fctx) noBlockCall(args []parser.Node) expr {
 	for _, a := range args {
-		f.discardStmt(goIdentOr(a.(*exprNode).e.code))
+		f.discardStmt(goIdentOr(a.(*exprNode).e.src()))
 	}
-	return expr{code: `panic(NewLocalJumpError(Ref(String("no block given (yield)"))))`, noreturn: true}
+	return expr{x: goExpr(`panic(NewLocalJumpError(Ref(String("no block given (yield)"))))`), noreturn: true}
 }
 
 // methodSig is a Method's F: self when unbound, m's required positional parameters as pt types them, and ret. Code
@@ -148,12 +149,12 @@ func (f *fctx) methodFnType(n parser.Node, e *entry, env map[string]Type, self T
 
 // methodRecv holds a receiver in a temp: Go closures capture variables, and Ruby's Method keeps the object it was taken from.
 func (f *fctx) methodRecv(recv expr) expr {
-	if recv.code == f.selfCode || recv.lit || recv.classObj {
+	if recv.src() == f.selfCode || recv.lit || recv.classObj {
 		return recv
 	}
 	tmp := f.newTmp()
 	f.define(tmp, nodeOf(recv))
-	recv.code, recv.view = tmp, ""
+	recv.x, recv.view = ast.NewIdent(tmp), ""
 	return recv
 }
 
@@ -178,12 +179,12 @@ func (f *fctx) funcClosure(n parser.Node, params []Type, ret Type, call func(arg
 	for i, t := range params {
 		v := f.newTmp()
 		ps[i] = v + " " + f.c.goType(t)
-		nodes[i] = &exprNode{Node: n, e: expr{code: v, typ: t}}
+		nodes[i] = &exprNode{Node: n, e: expr{x: goExpr(v), typ: t}}
 	}
 	res := call(nodes)
 	switch {
 	case isVoid(ret):
-		if res.code != "" && res.code != "nil" {
+		if res.src() != "" && res.src() != "nil" {
 			f.exprStmt(nodeOf(res))
 		}
 	case res.noreturn:
@@ -220,13 +221,13 @@ func (f *fctx) dynClosure(e *entry, recvT Type, env map[string]Type, private, st
 		f.staticDef = e.M
 	}
 	f.closures++
-	r := expr{code: "o_", typ: recvT}
+	r := expr{x: goExpr("o_"), typ: recvT}
 	switch {
 	case e.M.Owner == nil: // a top-level def ignores its receiver
-		r = expr{code: f.selfCode, typ: f.selfType}
+		r = expr{x: goExpr(f.selfCode), typ: f.selfType}
 		f.assignTo("_", leaf("o_"))
 	case f.c.goType(recvT) != "any":
-		r.code = "r_"
+		r.x = goExpr("r_")
 		f.define("r_", leaf(fmt.Sprintf("rbAs[%s](o_, %q)", f.c.goType(recvT), recvT.String())))
 		if e.M.postCount() > 0 {
 			f.assignTo("_", leaf("r_")) // emitDynCall's post-parameter call may only panic (decision 23)
@@ -266,7 +267,7 @@ func (f *fctx) genBoundMethod(n parser.Node, recv expr, name string, public bool
 	if isOpt(recv.typ) && !f.lenient() {
 		f.errorf(n, "possibly-nil %s has no method %s; check it first", recv.typ, name)
 	}
-	self := recv.code == f.selfCode
+	self := recv.src() == f.selfCode
 	if !self && methodDyn(recv.typ, f.lenient()) {
 		// a gem's union (`pattern.method(:convert)` after `respond_to?(:convert)`) is untyped here too (decision 244)
 		return f.genDynMethod(n, withNode(f.coerceX(n, recv, TAny{}), TAny{}), name, public)
@@ -286,7 +287,7 @@ func (f *fctx) genBoundMethod(n parser.Node, recv expr, name string, public bool
 		t := TClass{C: mc, Args: []Type{TAny{}}}
 		code := fmt.Sprintf("&Method[any]{dyn: %s, recv: %s, info: %s}",
 			f.dynClosure(e, recv.typ, env, !public, false), f.coerce(n, r, TAny{}), f.boundInfo(n, e, r, name))
-		return expr{code: code, typ: t}
+		return expr{x: goExpr(code), typ: t}
 	}
 	ft := f.methodFnType(n, fe, f.callEnv(n, fe, recv), nil)
 	r := f.methodRecv(recv)
@@ -306,7 +307,7 @@ func (f *fctx) genBoundMethod(n parser.Node, recv expr, name string, public bool
 	t := TClass{C: mc, Args: []Type{ft}}
 	code := fmt.Sprintf("&%s{fn: Ref(%s), dyn: %s, recv: %s, info: %s}",
 		strings.TrimPrefix(f.c.goType(t), "*"), fn, dyn, f.coerce(n, r, TAny{}), f.boundInfo(n, e, r, name))
-	return expr{code: code, typ: t}
+	return expr{x: goExpr(code), typ: t}
 }
 
 // genDynMethod is method(:name) on an untyped receiver: called through the dispatcher, its signature unknown.
@@ -333,15 +334,15 @@ func (f *fctx) genDynMethod(n parser.Node, recv expr, name string, public bool) 
 			// the receiver is bound once: it is both checked and kept
 			code := fmt.Sprintf("func(r_ any) *Method[any] { rbPublicMethodCheck(%q, r_, rbResponds%s(r_, false)); return &Method[any]{dyn: %s, recv: r_, info: &rbMethodInfo{name: %q, key: %s}} }(%s)",
 				name, goMethodName(name), dyn, name, key, f.coerce(n, r, TAny{}))
-			return expr{code: code, typ: t}
+			return expr{x: goExpr(code), typ: t}
 		}
 	}
 	if fn := f.c.noteAliasKey(name); fn != "" { // `p.method(:succ) == p.method(:next)` on an untyped p (prime's alias, decision 418)
 		code := fmt.Sprintf("func(r_ any) *Method[any] { return &Method[any]{dyn: %s, recv: r_, info: &rbMethodInfo{name: %q, key: %s(r_)}} }(%s)", dyn, name, fn, f.coerce(n, r, TAny{}))
-		return expr{code: code, typ: t}
+		return expr{x: goExpr(code), typ: t}
 	}
 	code := fmt.Sprintf("&Method[any]{dyn: %s, recv: %s, info: &rbMethodInfo{name: %q, key: %q}}", dyn, f.coerce(n, r, TAny{}), name, "?#"+name)
-	return expr{code: code, typ: t}
+	return expr{x: goExpr(code), typ: t}
 }
 
 // aliasKeyClasses are the struct classes where name shares its def with another name (`alias next succ`): there a
@@ -399,7 +400,7 @@ func (f *fctx) genUnboundMethod(n parser.Node, recv expr, name string, public bo
 	}
 	// `self.class.instance_method(:m)` (Homebrew's Formula#initialize): the class is known only at run time, so the
 	// method dispatches through the receiver it is bound to and owner comes from the class object (decision 281)
-	runTime := !recv.classObj && recv.code != f.selfCode
+	runTime := !recv.classObj && recv.src() != f.selfCode
 	cls := meta.metaOf
 	if len(cls.TypeParams) > 0 {
 		f.errorf(n, "%s.instance_method: %s is generic, and an UnboundMethod cannot carry its type arguments; use obj.method(:%s) (decision 141)", cls.RubyName, cls.RubyName, name)
@@ -458,7 +459,7 @@ func (f *fctx) genUnboundMethod(n parser.Node, recv expr, name string, public bo
 		})
 	}
 	code := fmt.Sprintf("&%s{fn: Ref(%s), dyn: %s, info: %s}", strings.TrimPrefix(f.c.goType(t), "*"), fn, dyn, info)
-	return expr{code: code, typ: t}
+	return expr{x: goExpr(code), typ: t}
 }
 
 // boundInfo is methodInfo for the definition r's class answers: a subclass overriding name is found by a type switch over the closed world's subclasses.
@@ -475,7 +476,7 @@ func (f *fctx) boundInfo(n parser.Node, e *entry, r expr, name string) string {
 		}
 	case TAny, TFunc, TNil, TOpt, TTuple, TUnion, TVoid: // no subclasses to switch over
 	}
-	return f.switchInfo(n, e, r.code, cls, name, func(sub *Class) string { return sub.concreteType() })
+	return f.switchInfo(n, e, r.src(), cls, name, func(sub *Class) string { return sub.concreteType() })
 }
 
 // switchInfo is methodInfo for the definition the run-time class answers: a type switch on code over cls's
@@ -681,7 +682,7 @@ func (f *fctx) methodValueCall(n parser.Node, recv expr, t TClass, name string, 
 		if name == "to_proc" && f.lenient() && len(args) == 0 { // a gem's untyped Method as a Proc taking anything, called dynamically (decision 244)
 			f.c.noteDyn("call")
 			code := "func(xs_ ...any) any { return rbDynCall(rbCall, " + f.coerce(n, recv, TAny{}) + ", xs_...) }"
-			return expr{code: code, typ: TFunc{Params: []Type{TAny{}}, Rest: true, Ret: TAny{}, Proc: true}}, true
+			return expr{x: goExpr(code), typ: TFunc{Params: []Type{TAny{}}, Rest: true, Ret: TAny{}, Proc: true}}, true
 		}
 		if name == "to_proc" || name == "curry" {
 			f.errorf(n, "%s needs the method's signature, which a %s lost (decision 141)", op, t)
@@ -699,7 +700,7 @@ func (f *fctx) methodValueCall(n parser.Node, recv expr, t TClass, name string, 
 	}
 	switch op {
 	case "Method#to_proc":
-		return expr{code: fieldOf(recv.code, "fn"), typ: f.c.methodValue(kind, ft, name)}, true
+		return expr{x: goExpr(fieldOf(recv.src(), "fn")), typ: f.c.methodValue(kind, ft, name)}, true
 	case "Method#curry":
 		return f.methodCurry(n, recv, ft, args), true
 	case "UnboundMethod#bind":
@@ -722,7 +723,7 @@ func (f *fctx) methodCallTyped(n parser.Node, recv expr, kind string, ft TFunc, 
 		for i, a := range args {
 			codes[i] = f.coerce(a, f.genExpr(a, ft.Params[i]), ft.Params[i])
 		}
-		return expr{code: "(*" + fieldOf(recv.code, "fn") + ")(" + strings.Join(codes, ", ") + ")", typ: f.c.methodValue(kind, ft, map[string]string{"Method": "call", "UnboundMethod": "bind_call"}[kind])}
+		return expr{x: goExpr("(*" + fieldOf(recv.src(), "fn") + ")(" + strings.Join(codes, ", ") + ")"), typ: f.c.methodValue(kind, ft, map[string]string{"Method": "call", "UnboundMethod": "bind_call"}[kind])}
 	}
 	if f.m == nil || !f.m.quietDynamic {
 		op := kind + "#call"
@@ -733,15 +734,15 @@ func (f *fctx) methodCallTyped(n parser.Node, recv expr, kind string, ft TFunc, 
 		f.warn(n, "dynamic call: %s with more than its %d required arguments", op, len(ft.Params))
 	}
 	m := f.methodRecv(recv)
-	o := m.code + ".recv"
+	o := m.src() + ".recv"
 	if kind == "UnboundMethod" {
 		o = f.coerce(args[0], f.genExpr(args[0], ft.Params[0]), ft.Params[0])
-		o = f.coerce(n, expr{code: o, typ: ft.Params[0]}, TAny{})
+		o = f.coerce(n, expr{x: goExpr(o), typ: ft.Params[0]}, TAny{})
 		args = args[1:]
 	}
-	call := expr{code: fmt.Sprintf("rbMethodCallDyn(%s.dyn, %s, %s.info, []any{%s})", m.code, o, m.code, strings.Join(f.anyArgs(args), ", ")), typ: TAny{}}
+	call := expr{x: goExpr(fmt.Sprintf("rbMethodCallDyn(%s.dyn, %s, %s.info, []any{%s})", m.src(), o, m.src(), strings.Join(f.anyArgs(args), ", "))), typ: TAny{}}
 	if isVoid(ft.Ret) {
-		return expr{code: "_ = " + call.code, typ: TVoid{}, stmt: true}
+		return expr{x: goExpr("_ = " + call.src()), typ: TVoid{}, stmt: true}
 	}
 	return withNode(f.coerceX(n, call, ft.Ret), ft.Ret)
 }
@@ -754,24 +755,24 @@ func (f *fctx) unboundBind(n parser.Node, recv expr, ft TFunc, args []parser.Nod
 	u := f.methodRecv(recv)
 	a := f.genExpr(args[0], ft.Params[0])
 	obj := withNode(f.coerceX(args[0], a, ft.Params[0]), ft.Params[0])
-	obj.lit = a.lit && obj.code == a.code
+	obj.lit = a.lit && obj.src() == a.src()
 	obj = f.methodRecv(obj)
 	rest := ft.Params[1:]
 	ps, as := make([]string, len(rest)), make([]string, 0, 1+len(rest))
-	as = append(as, obj.code)
+	as = append(as, obj.src())
 	for i, p := range rest {
 		v := fmt.Sprintf("a%d", i)
 		ps[i], as = v+" "+f.c.goType(p), append(as, v)
 	}
-	body := "(*" + u.code + ".fn)(" + strings.Join(as, ", ") + ")"
+	body := "(*" + u.src() + ".fn)(" + strings.Join(as, ", ") + ")"
 	retS := ""
 	if !isVoid(ft.Ret) {
 		body, retS = "return "+body, " "+f.c.goType(ft.Ret)
 	}
 	mt := f.c.methodValue("UnboundMethod", ft, "bind")
 	code := fmt.Sprintf("&%s{fn: Ref(func(%s)%s { %s }), dyn: %s.dyn, recv: %s, info: %s.info}",
-		strings.TrimPrefix(f.c.goType(mt), "*"), strings.Join(ps, ", "), retS, body, u.code, f.coerce(n, obj, TAny{}), u.code)
-	return expr{code: code, typ: mt}
+		strings.TrimPrefix(f.c.goType(mt), "*"), strings.Join(ps, ", "), retS, body, u.src(), f.coerce(n, obj, TAny{}), u.src())
+	return expr{x: goExpr(code), typ: mt}
 }
 
 // methodCurry is Method#curry: a Proc per parameter, the last calling F.
@@ -785,7 +786,7 @@ func (f *fctx) methodCurry(n parser.Node, recv expr, ft TFunc, args []parser.Nod
 		}
 	}
 	if len(ft.Params) <= 1 {
-		return expr{code: fieldOf(recv.code, "fn"), typ: ft}
+		return expr{x: goExpr(fieldOf(recv.src(), "fn")), typ: ft}
 	}
 	m := f.methodRecv(recv)
 	names := make([]string, len(ft.Params))
@@ -798,7 +799,7 @@ func (f *fctx) methodCurry(n parser.Node, recv expr, ft TFunc, args []parser.Nod
 		types[i] = TFunc{Params: []Type{ft.Params[i]}, Ret: ret, Proc: true}
 		ret = types[i]
 	}
-	code := "(*" + m.code + ".fn)(" + strings.Join(names, ", ") + ")"
+	code := "(*" + m.src() + ".fn)(" + strings.Join(names, ", ") + ")"
 	if !isVoid(ft.Ret) {
 		code = "return " + code
 	}
@@ -812,7 +813,7 @@ func (f *fctx) methodCurry(n parser.Node, recv expr, ft TFunc, args []parser.Nod
 			code = "return " + code
 		}
 	}
-	return expr{code: code, typ: types[0]}
+	return expr{x: goExpr(code), typ: types[0]}
 }
 
 // methodRefBlock desugars `&method(:name)` to a block of the yielded arity, so the target's optional parameters take what is yielded.
@@ -838,7 +839,7 @@ func (f *fctx) methodRefBlock(ba *parser.BlockArgumentNode, nparams int) *parser
 			e := f.genExpr(call.Receiver, nil)
 			tmp := f.newTmp()
 			f.define(tmp, nodeOf(e))
-			recv = &exprNode{Node: call.Receiver, e: expr{code: tmp, typ: e.typ, classObj: e.classObj}}
+			recv = &exprNode{Node: call.Receiver, e: expr{x: goExpr(tmp), typ: e.typ, classObj: e.classObj}}
 		}
 	}
 	loc := ba.Location

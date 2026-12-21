@@ -54,7 +54,7 @@ func (f *fctx) genBody(body parser.Node, params []*local, t tail, prologue func(
 			if w := f.paramWiden[p.name]; w != nil { // its widened copy, which the body reads and writes (decision 241)
 				v := f.scope.vars[p.name]
 				goName := p.goName + "W_"
-				f.varDecl(goName, f.c.goType(w), f.coerceX(body, expr{code: p.goName, typ: p.typ}, w))
+				f.varDecl(goName, f.c.goType(w), f.coerceX(body, expr{x: goExpr(p.goName), typ: p.typ}, w))
 				f.discardStmt(goIdentOr(goName))
 				v.goName, v.typ = goName, w
 				if v.info != nil {
@@ -245,7 +245,7 @@ func (c *Compiler) emitMethod1(m *Method) {
 		iv := c.findIvar(cls, m.Attr)
 		if m.Ret != nil && c.goType(m.Ret) != c.goType(iv.Type) { // a gem reader typed apart from its inherited ivar (`Exception` over @cause's `Exception?`)
 			f := c.newFctx(m.File, cls, m)
-			code := f.coerce(nil, expr{code: ivarPath("self", iv), typ: iv.Type}, m.Ret)
+			code := f.coerce(nil, expr{x: goExpr(ivarPath("self", iv)), typ: iv.Type}, m.Ret)
 			c.w("func (self %s) %s() %s { return %s }\n\n", c.recvType(cls), m.GoName, c.goType(m.Ret), code)
 			return
 		}
@@ -482,7 +482,7 @@ func (f *fctx) fillDefault(missing string, p Param) {
 	var code string
 	err := f.try(func() { code = f.coerce(p.Default, d, p.Type) })
 	if err != nil && f.lenient() { // a gem instance's `priority = elem` where Elem is not Priority (decision 312): checked when the default runs, as MRI's value would be wherever used
-		code = f.noteConv(p.Default, fmt.Sprintf("rbAs[%s](any(%s), %q)", f.c.goType(p.Type), d.code, p.Type.String()))
+		code = f.noteConv(p.Default, fmt.Sprintf("rbAs[%s](any(%s), %q)", f.c.goType(p.Type), d.src(), p.Type.String()))
 	} else if err != nil {
 		panic(*err)
 	}

@@ -374,7 +374,7 @@ func (f *fctx) genRescueClause(rc *parser.RescueNode, t tail) {
 // clause gets a fresh Go binding of its own class. A local of that name
 // assigned before keeps its one type, so the clause shadows it.
 func (f *fctx) bindRescue(n parser.Node, name string, bind Type) {
-	val := expr{code: "r_.(" + f.c.goType(bind) + ")", typ: bind}
+	val := expr{x: goExpr("r_.(" + f.c.goType(bind) + ")"), typ: bind}
 	if outer := f.visibleLocal(name); outer != nil {
 		v := &local{name: name, goName: goLocalName(name), typ: bind, declared: true, info: outer.owner()}
 		f.scope.vars[name] = v

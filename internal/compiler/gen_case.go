@@ -42,7 +42,7 @@ func (f *fctx) genCase(n *parser.CaseNode, t tail) {
 	} else {
 		f.define(tmp, goIdentOr(f.materialize(subj)))
 	}
-	held := expr{code: tmp, typ: subj.typ, bin: subj.bin, binDeps: subj.binDeps} // a binary String stays binary (decision 352)
+	held := expr{x: goExpr(tmp), typ: subj.typ, bin: subj.bin, binDeps: subj.binDeps} // a binary String stays binary (decision 352)
 	st := stripOpt(subj.typ)
 	u, isUnion := st.(TUnion)
 	_, localSubj := n.Predicate.(*parser.LocalVariableReadNode)
@@ -117,12 +117,12 @@ func (f *fctx) genIntCase(n *parser.CaseNode, t tail, subj expr) bool {
 		}
 		labels[i] = strings.Join(vals, ", ")
 	}
-	key := subj.code
+	key := subj.src()
 	if isOpt(subj.typ) {
 		key = f.newTmp()
 		f.define(key, leaf(fmt.Sprintf("Integer(%d)", spare)))
-		f.openIf(nil, leaf(subj.code+".ok"))
-		f.emit("\t%s = %s.v", key, subj.code)
+		f.openIf(nil, leaf(subj.src()+".ok"))
+		f.emit("\t%s = %s.v", key, subj.src())
 		f.emit("}")
 	}
 	f.openSwitch(nil, goIdentOr(key))
@@ -279,7 +279,7 @@ func (f *fctx) caseEqq(cond parser.Node, subj expr) string {
 		}
 		list := f.materialize(e)
 		x := f.newTmp()
-		eqq := f.caseEqq(&exprNode{Node: sp, e: expr{code: x, typ: at.Args[0]}}, subj)
+		eqq := f.caseEqq(&exprNode{Node: sp, e: expr{x: goExpr(x), typ: at.Args[0]}}, subj)
 		return fmt.Sprintf("slices.ContainsFunc(%s.s, func(%s %s) bool { return %s })", list, x, f.c.goType(at.Args[0]), eqq)
 	}
 	if cls := f.classRef(cond); cls != nil {
@@ -288,22 +288,22 @@ func (f *fctx) caseEqq(cond parser.Node, subj expr) string {
 	}
 	if _, isNilCond := cond.(*parser.NilNode); isNilCond && isStrBuf(stripOpt(subj.typ)) { // `when nil` on a String!?: its nil pointer
 		if isOpt(subj.typ) {
-			return subj.code + " == nil"
+			return subj.src() + " == nil"
 		}
 		return "false"
 	}
 	condT := f.probeType(cond, subj.typ)
 	c := classOf(stripOpt(condT))
 	if !isAny(condT) && (c == nil || c.lookup("===") == nil) {
-		return "bool(" + f.genMethodCall(cond, subj, "==", []parser.Node{cond}, nil).code + ")"
+		return "bool(" + f.genMethodCall(cond, subj, "==", []parser.Node{cond}, nil).src() + ")"
 	}
 	e := f.genExpr(cond, nil)
 	arg := []parser.Node{&exprNode{e: subj}}
 	if isAny(condT) || isOpt(condT) {
 		e = withNode(f.coerceX(cond, e, TAny{}), TAny{})
-		return "rbTruthy(" + f.genDynCall(cond, e, "===", arg).code + ")"
+		return "rbTruthy(" + f.genDynCall(cond, e, "===", arg).src() + ")"
 	}
-	return "bool(" + f.genMethodCall(cond, e, "===", arg, nil).code + ")"
+	return "bool(" + f.genMethodCall(cond, e, "===", arg, nil).src() + ")"
 }
 
 func (f *fctx) genTypeCase(n *parser.CaseNode, t tail) {

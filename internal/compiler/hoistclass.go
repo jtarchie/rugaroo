@@ -120,5 +120,5 @@ func (f *fctx) genHoisted(n parser.Node, expected Type) expr {
 	if d, ok := lastStmt(hoistedBody(n)).(*parser.DefNode); ok {
 		return f.genExpr(&parser.SymbolNode{Location: parser.Location{StartOffset: d.Location.StartOffset}, Unescaped: parser.RubyString{Value: d.Name}}, expected)
 	}
-	return expr{code: "nil", typ: TNil{}}
+	return expr{x: goExpr("nil"), typ: TNil{}}
 }

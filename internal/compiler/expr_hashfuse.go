@@ -87,7 +87,7 @@ func (f *fctx) fuseResult(n parser.Node, v Type, op string, value parser.Node) b
 		return false
 	}
 	var rt Type
-	f.probe(func() { rt = f.genOp(n, expr{code: "x", typ: v}, op, value).typ })
+	f.probe(func() { rt = f.genOp(n, expr{x: goExpr("x"), typ: v}, op, value).typ })
 	return rt != nil && typeEq(rt, v)
 }
 
@@ -97,12 +97,12 @@ func (f *fctx) genFusedSlot(n parser.Node, recv expr, ht TClass, key expr, op st
 	res, slot := f.newTmp(), f.newTmp()
 	f.varDecl(res, f.c.goType(v), nil)
 	// K and V spelled out: Go cannot infer K from a String key and a Hash[untyped, V] (rubocop's `names[name] += 1`)
-	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(slot)}, Tok: token.DEFINE, Rhs: []ast.Expr{leaf(fmt.Sprintf("rbHashSlot[%s, %s](%s, %s)", f.c.goType(ht.Args[0]), f.c.goType(v), recv.code, f.coerce(n, key, ht.Args[0])))}}, leaf(slot+" != nil"))
+	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(slot)}, Tok: token.DEFINE, Rhs: []ast.Expr{leaf(fmt.Sprintf("rbHashSlot[%s, %s](%s, %s)", f.c.goType(ht.Args[0]), f.c.goType(v), recv.src(), f.coerce(n, key, ht.Args[0])))}}, leaf(slot+" != nil"))
 	f.indent++
 	saved := f.enterBlock()
-	val := f.genOp(n, expr{code: "(*" + slot + ")", typ: v}, op, value)
+	val := f.genOp(n, expr{x: goExpr("(*" + slot + ")"), typ: v}, op, value)
 	f.assignTo(res, f.coerceX(n, val, v))
-	f.exprStmt(leaf(recv.code + ".rbCheckFrozen()"))
+	f.exprStmt(leaf(recv.src() + ".rbCheckFrozen()"))
 	f.emit("*%s = %s", slot, res)
 	f.leaveBlock(saved)
 	f.indent--
@@ -115,7 +115,7 @@ func (f *fctx) genFusedSlot(n parser.Node, recv expr, ht TClass, key expr, op st
 	f.indent--
 	f.emit("}")
 	f.discardStmt(goIdentOr(res)) // a statement's value is unused: wastedassign would flag the miss arm's store
-	return expr{code: res, typ: v, done: true}
+	return expr{x: goExpr(res), typ: v, done: true}
 }
 
 // genFusedElem is `a[i] op= v` of an Array of Integers or Floats at an Integer index within it: one bounds test, then
@@ -126,17 +126,17 @@ func (f *fctx) genFusedElem(n parser.Node, recv expr, elem Type, idx expr, op st
 	res, i := f.newTmp(), f.newTmp()
 	f.varDecl(res, f.c.goType(elem), nil)
 	if isOpt(idx.typ) { // an Integer? index (`--nil-check=runtime`, a gem's): nil takes the miss path, which raises as before
-		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(i)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(idx.code))}}, leaf(fmt.Sprintf("%s.ok && uint64(%s.v) < uint64(len(%s.s))", i, i, recv.code)))
+		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(i)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(idx.src()))}}, leaf(fmt.Sprintf("%s.ok && uint64(%s.v) < uint64(len(%s.s))", i, i, recv.src())))
 		i += ".v"
 	} else {
-		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(i)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(idx.code))}}, leaf(fmt.Sprintf("uint64(%s) < uint64(len(%s.s))", i, recv.code)))
+		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(i)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(idx.src()))}}, leaf(fmt.Sprintf("uint64(%s) < uint64(len(%s.s))", i, recv.src())))
 	}
 	f.indent++
 	saved := f.enterBlock()
-	val := f.genOp(n, expr{code: recv.code + ".s[" + i + "]", typ: elem}, op, value)
+	val := f.genOp(n, expr{x: goExpr(recv.src() + ".s[" + i + "]"), typ: elem}, op, value)
 	f.assignTo(res, f.coerceX(n, val, elem))
-	f.exprStmt(leaf(recv.code + ".rbCheckFrozen()"))
-	f.emit("%s.s[%s] = %s", recv.code, i, res)
+	f.exprStmt(leaf(recv.src() + ".rbCheckFrozen()"))
+	f.emit("%s.s[%s] = %s", recv.src(), i, res)
 	f.leaveBlock(saved)
 	f.indent--
 	f.emit("} else {")
@@ -148,7 +148,7 @@ func (f *fctx) genFusedElem(n parser.Node, recv expr, elem Type, idx expr, op st
 	f.indent--
 	f.emit("}")
 	f.discardStmt(goIdentOr(res)) // a statement's value is unused: wastedassign would flag the miss arm's store
-	return expr{code: res, typ: elem, done: true}
+	return expr{x: goExpr(res), typ: elem, done: true}
 }
 
 // genFusedIndexAssign: k must be pure because Ruby evaluates it twice, here once.
@@ -189,9 +189,9 @@ func (f *fctx) genFusedIndexAssign(n *parser.CallNode) (expr, bool) {
 		return expr{}, false
 	}
 	recv := f.valueOf(f.genExpr(n.Receiver, nil))
-	recv.code = f.pinSimple(recv.code)
+	recv.x = goExpr(f.pinSimple(recv.src()))
 	key := f.valueOf(f.genExpr(args[0], nil))
-	key.code = f.pinSimple(key.code)
+	key.x = goExpr(f.pinSimple(key.src()))
 	return f.genFusedSlot(val, recv, ht, key, val.Name, callArgs(val)[0], func() expr {
 		f.noFuse = n
 		defer func() { f.noFuse = nil }()

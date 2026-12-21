@@ -327,7 +327,7 @@ func (c *Compiler) convKind(e expr, to Type, code string) string {
 	c.quietTypes = true
 	from, want := c.goType(e.typ), c.goType(to)
 	c.quietTypes = false
-	if code == e.code || from == want || isVoid(e.typ) {
+	if code == e.src() || from == want || isVoid(e.typ) {
 		return ""
 	}
 	fc, ok1 := stripOpt(e.typ).(TClass)

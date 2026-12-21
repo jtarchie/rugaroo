@@ -74,7 +74,7 @@ func (f *fctx) superRespondTo(n parser.Node, args *parser.ArgumentsNode, forward
 	if len(sargs) == 0 || len(sargs) > 2 {
 		f.errorf(n, "super in respond_to? needs the method name")
 	}
-	return f.genDynRespondTo(n, expr{code: f.selfCode, typ: f.selfType}, sargs)
+	return f.genDynRespondTo(n, expr{x: goExpr(f.selfCode), typ: f.selfType}, sargs)
 }
 
 func (f *fctx) genSuper(n parser.Node, args *parser.ArgumentsNode, forwarding bool) expr {
@@ -99,7 +99,7 @@ func (f *fctx) genSuper(n parser.Node, args *parser.ArgumentsNode, forwarding bo
 		if f.m.Ret == nil && f.m.inferring { // while the method's own return is still being inferred, the super value is untyped (bindata's `v, p, q = super(...)`)
 			ret = TAny{}
 		}
-		return expr{code: f.selfCode + "." + bridgeName(f.m) + "(" + strings.Join(codes, ", ") + ")", typ: ret}
+		return expr{x: goExpr(f.selfCode + "." + bridgeName(f.m) + "(" + strings.Join(codes, ", ") + ")"), typ: ret}
 	}
 	if e == nil {
 		return f.superNoParent(n, args, forwarding)
@@ -151,15 +151,15 @@ func (f *fctx) superNoParent(n parser.Node, args *parser.ArgumentsNode, forwardi
 		if e, ok := f.superValueInit(n, args, forwarding); ok {
 			return e
 		}
-		return expr{code: "", typ: TVoid{}, stmt: true}
+		return expr{x: goExpr(""), typ: TVoid{}, stmt: true}
 	case "respond_to_missing?": // Object's answers false
-		return expr{code: "Boolean(false)", typ: f.cls("Boolean")}
+		return expr{x: goExpr("Boolean(false)"), typ: f.cls("Boolean")}
 	case "respond_to?":
 		return f.superRespondTo(n, args, forwarding)
 	case "inherited", "initialize_dup", "initialize_clone", "initialize_copy", "included", "extended", "prepended", "method_added":
 		// Class's and Object's hooks do nothing (decision 232; initialize_copy's copy is done by then, decision 414): an
 		// override's super reaches no method, so no slot
-		return expr{code: "", typ: TVoid{}, stmt: true}
+		return expr{x: goExpr(""), typ: TVoid{}, stmt: true}
 	case "method_missing": // Object's raises NoMethodError for the name
 		all := f.superArgs(n, args, forwarding)
 		if len(all) == 0 {
@@ -186,7 +186,7 @@ func (f *fctx) superNoParent(n parser.Node, args *parser.ArgumentsNode, forwardi
 		if kh != nil { // keywords are one trailing Hash, none when `**kw` is empty, as MRI passes them
 			arr = "&Array[any]{s: append((" + arr + ").s, rbKwArgs(" + f.coerce(kh, f.genExpr(kh, nil), TAny{}) + ")...)}"
 		}
-		return expr{code: "panic(rbNoMethodArgs(string(" + sym + "), " + f.selfCode + ", " + arr + "))", typ: TVoid{}, stmt: true, noreturn: true}
+		return expr{x: goExpr("panic(rbNoMethodArgs(string(" + sym + "), " + f.selfCode + ", " + arr + "))"), typ: TVoid{}, stmt: true, noreturn: true}
 	}
 	if f.m.Name == "new" && f.owner != nil && f.owner.metaOf != nil && len(f.owner.metaOf.Subclasses) == 0 {
 		// a class's own `def self.new(...)` ending in super (rubocop's Team.new): Class#new, the object through
@@ -230,7 +230,7 @@ func (f *fctx) superSynthNew(e *entry, codes []string, ret Type) expr {
 	}
 	f.emit("default:\n\t%s = %s(%s)", sw, base.ctorName(), args)
 	f.emit("}")
-	return expr{code: sw, typ: ret}
+	return expr{x: goExpr(sw), typ: ret}
 }
 
 // superBlock is the block `super` passes to m (decision 223): its own literal, else the current method's block, which
@@ -354,9 +354,9 @@ func (f *fctx) genContainerSuper(n parser.Node, e *entry, args *parser.Arguments
 	}
 	if tv, ok := e.M.Ret.(TVar); ok && tv.Name == "Self" { // `super` into Set#<<: the subclass object, not its embedded base
 		t := f.c.goType(f.selfType)
-		return expr{code: fmt.Sprintf("func() %s { %s; return %s }()", t, call, f.selfCode), typ: f.selfType}
+		return expr{x: goExpr(fmt.Sprintf("func() %s { %s; return %s }()", t, call, f.selfCode)), typ: f.selfType}
 	}
-	return expr{code: call, typ: subst(e.M.Ret, env)}
+	return expr{x: goExpr(call), typ: subst(e.M.Ret, env)}
 }
 
 // superValueInit is `super(path)` in initialize of a Pathname (String) subclass: the embedded base is Base.new(path).
@@ -366,7 +366,7 @@ func (f *fctx) superValueInit(n parser.Node, args *parser.ArgumentsNode, forward
 		// `super(first, last)` in a Range subclass (rubocop's DirectiveRange): the embedded Range is Range.new's, its
 		// bounds untyped as the subclass holds them (decision 444)
 		rt := TClass{C: o.Super, Args: []Type{TAny{}}}
-		base := expr{code: classVar(o.Super), typ: TClass{C: o.Super.meta}, classObj: true}
+		base := expr{x: goExpr(classVar(o.Super)), typ: TClass{C: o.Super.meta}, classObj: true}
 		sa := f.superArgs(n, args, forwarding)
 		for i, a := range sa {
 			if i < 2 {
@@ -374,14 +374,14 @@ func (f *fctx) superValueInit(n parser.Node, args *parser.ArgumentsNode, forward
 			}
 		}
 		built := f.genMethodCall(n, base, "new", sa, nil)
-		return expr{code: f.selfCode + "." + superField(o.Super) + " = *" + f.coerce(n, built, rt), typ: TVoid{}, stmt: true}, true
+		return expr{x: goExpr(f.selfCode + "." + superField(o.Super) + " = *" + f.coerce(n, built, rt)), typ: TVoid{}, stmt: true}, true
 	}
 	if f.m.Name != "initialize" || o == nil || !o.hashBase || o.Super.mutable() || o.Super.meta == nil {
 		return expr{}, false
 	}
-	base := expr{code: classVar(o.Super), typ: TClass{C: o.Super.meta}, classObj: true}
+	base := expr{x: goExpr(classVar(o.Super)), typ: TClass{C: o.Super.meta}, classObj: true}
 	built := f.genMethodCall(n, base, "new", f.superArgs(n, args, forwarding), nil)
-	return expr{code: f.selfCode + "." + superField(o.Super) + " = " + f.coerce(n, built, TClass{C: o.Super}), typ: TVoid{}, stmt: true}, true
+	return expr{x: goExpr(f.selfCode + "." + superField(o.Super) + " = " + f.coerce(n, built, TClass{C: o.Super})), typ: TVoid{}, stmt: true}, true
 }
 
 // superCountOverload is decision 568: a super whose argument count its target cannot take goes to the receiver

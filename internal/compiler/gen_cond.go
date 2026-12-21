@@ -563,7 +563,7 @@ func (f *fctx) genCond(n parser.Node) (string, []narrowInfo) {
 			return optTruthy(v.goName, v.typ), []narrowInfo{{local: v, typ: v.typ.(TOpt).Elem}}
 		}
 		if nw, ok := f.narrowUnion(v, func(m Type) bool { return !isNil(m) }); ok {
-			return f.truthy(n, expr{code: v.goName, typ: v.typ}), []narrowInfo{nw}
+			return f.truthy(n, expr{x: goExpr(v.goName), typ: v.typ}), []narrowInfo{nw}
 		}
 	case *parser.MatchPredicateNode:
 		return f.condMatchPredicate(n)
@@ -585,7 +585,7 @@ func (f *fctx) genCond(n parser.Node) (string, []narrowInfo) {
 	}
 	if v := f.attrLocal(n); v != nil {
 		if nw, ok := f.narrowUnion(v, func(m Type) bool { return !isNil(m) }); ok {
-			return f.truthy(n, expr{code: v.goName, typ: v.typ}), []narrowInfo{nw}
+			return f.truthy(n, expr{x: goExpr(v.goName), typ: v.typ}), []narrowInfo{nw}
 		}
 	}
 	e := f.genExpr(n, nil)
@@ -630,9 +630,9 @@ func (f *fctx) genCondCall(n *parser.CallNode) (string, []narrowInfo, bool) {
 		switch t := f.probeType(n.Receiver, nil); {
 		case isOpt(t) || isAny(t):
 			e := f.genExpr(n.Receiver, nil)
-			return optIsNil(e.code, e.typ), nil, true
+			return optIsNil(e.src(), e.typ), nil, true
 		case f.lenientObject(t):
-			return "any(" + f.genExpr(n.Receiver, nil).code + ") == nil", nil, true
+			return "any(" + f.genExpr(n.Receiver, nil).src() + ") == nil", nil, true
 		}
 	}
 	return "", nil, false
@@ -650,16 +650,16 @@ func (f *fctx) truthy(n parser.Node, e expr) string {
 	switch {
 	case isClass(e.typ, "Boolean"):
 		// genCond's other results (rbIsA, `!= nil`, temps) are Go bool; mixing in Boolean fails go build
-		return "bool(" + e.code + ")"
+		return "bool(" + e.src() + ")"
 	case isOpt(e.typ):
-		return optTruthy(e.code, e.typ)
+		return optTruthy(e.src(), e.typ)
 	case isNil(e.typ) || isVoid(e.typ):
-		if !e.lit && e.code != "" && e.code != "nil" { // `puts "x" if log_it` with log_it typed nil: the call still runs (decision 334)
+		if !e.lit && e.src() != "" && e.src() != "nil" { // `puts "x" if log_it` with log_it typed nil: the call still runs (decision 334)
 			f.emitExprStmt(n, e)
 		}
 		return "false"
 	case isAny(e.typ), unionFalsy(e.typ):
-		return "rbTruthy(" + e.code + ")"
+		return "rbTruthy(" + e.src() + ")"
 	}
 	if iv, ok := n.(*parser.InstanceVariableReadNode); ok && f.scope.lookup(ivarNarrowKey(iv.Name)) != nil {
 		return "true" // narrowed (decision 148): the check is the program's, not a mistake
@@ -671,7 +671,7 @@ func (f *fctx) truthy(n parser.Node, e expr) string {
 		// a gem's object may hold nil its type does not say (Homebrew's `if (inheritance = @sandbox_inheritance)`, an IO
 		// attr_writer's ivar never set): tested at run time, where Go can compare it to nil (decision 257)
 		if c, ok := e.typ.(TClass); ok && (c.C.isStruct() && c.C.metaOf == nil && !c.C.universal && !c.C.byValue || strings.HasPrefix(f.c.goType(e.typ), "*")) {
-			return "(" + e.code + ") != nil"
+			return "(" + e.src() + ") != nil"
 		}
 	}
 	f.warn(n, "condition of type %s is always true", e.typ)

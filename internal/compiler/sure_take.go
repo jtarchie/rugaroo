@@ -105,7 +105,7 @@ func (f *fctx) sureTakeCall(n parser.Node, recv expr, name string, args []parser
 		}
 	}
 	// at the site, not a helper: the frozen check's call puts a helper over Go's inline budget; firstCall proved nothing runs before it
-	tmp, a := f.newTmp(), recv.code
+	tmp, a := f.newTmp(), recv.src()
 	f.exprStmt(leaf(a + ".rbCheckFrozen()"))
 	if name == "shift" {
 		f.define(tmp, leaf(a+".s[0]"))
@@ -114,5 +114,5 @@ func (f *fctx) sureTakeCall(n parser.Node, recv expr, name string, args []parser
 		f.define(tmp, leaf(fmt.Sprintf("%s.s[len(%s.s)-1]", a, a)))
 		f.emit("%s.s = %s.s[:len(%s.s)-1]", a, a, a)
 	}
-	return expr{code: tmp, typ: t.Args[0]}, true
+	return expr{x: goExpr(tmp), typ: t.Args[0]}, true
 }

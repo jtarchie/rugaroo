@@ -612,10 +612,10 @@ func (f *fctx) plusAppend(name string, depth uint32, loc parser.Location, args [
 			x = f.nilUnwrap(a, x, str)
 			f.nilArg = prev
 		}
-		codes[i] = x.code
+		codes[i] = x.src()
 		if len(args) > 1 {
 			codes[i] = f.newTmp()
-			f.define(codes[i], leaf("String("+x.code+")"))
+			f.define(codes[i], leaf("String("+x.src()+")"))
 		}
 	}
 	li.appended, li.plusBuf = true, true
@@ -623,11 +623,11 @@ func (f *fctx) plusAppend(name string, depth uint32, loc parser.Location, args [
 	f.strNoteAll(at)
 	f.strCheckAppend(at, "rbStrAppend (+=)")
 	buf := f.appendBufRef(name)
-	code := f.genExpr(&parser.LocalVariableReadNode{Name: name, Depth: depth, Location: loc}, nil).code
+	code := f.genExpr(&parser.LocalVariableReadNode{Name: name, Depth: depth, Location: loc}, nil).src()
 	for _, c := range codes {
 		code = fmt.Sprintf("rbStrAppend(%s, %s, %s)", buf, code, c)
 	}
-	return expr{code: code, typ: str}, true
+	return expr{x: goExpr(code), typ: str}, true
 }
 
 // changeAt records a setbyte c on the target; its value is the byte argument, not the String.
@@ -777,7 +777,7 @@ func (f *fctx) userAppend(n *parser.CallNode) (expr, bool) {
 	}
 	if n.Name == "concat" && len(callArgs(n)) == 0 { // appends nothing and returns self: the local, no proof needed
 		v := f.genExpr(lv, nil)
-		return expr{code: v.code, typ: v.typ}, true
+		return expr{x: v.x, typ: v.typ}, true
 	}
 	if why := f.appendWhy(lv.Name); why != "" {
 		if f.proofErrorf(lv, n, "undefined method %s for String: Strings are immutable in rugaroo, and %s (decision 382)", n.Name, why) {
@@ -810,11 +810,11 @@ func (f *fctx) userAppend(n *parser.CallNode) (expr, bool) {
 			}
 		}
 		for _, c := range codes {
-			write(expr{code: fmt.Sprintf("rbStrAppend(%s, %s, %s)", buf, f.genExpr(lv, nil).code, c), typ: str})
+			write(expr{x: goExpr(fmt.Sprintf("rbStrAppend(%s, %s, %s)", buf, f.genExpr(lv, nil).src(), c)), typ: str})
 		}
 	}
 	v := f.genExpr(lv, nil)
-	return expr{code: v.code, typ: v.typ, stmt: true, done: true}, true
+	return expr{x: v.x, typ: v.typ, stmt: true, done: true}, true
 }
 
 // userSetbyte compiles user code's `s.setbyte(i, b)` on a String local, or an ivar in initialize, that the proof clears (decision 395).
@@ -861,8 +861,8 @@ func (f *fctx) userSetbyte(n *parser.CallNode) (expr, bool) {
 		f.define(codes[j], leaf(fmt.Sprintf("Integer(%s)", f.coerce(a, f.genExpr(a, intT), intT))))
 	}
 	_, write, _ := f.stringBangTarget(n, n.Receiver)
-	write(expr{code: fmt.Sprintf("rbStrSetbyte(%s, %s, %s, %s)", buf, f.genExpr(n.Receiver, nil).code, codes[0], codes[1]), typ: str})
-	return expr{code: codes[1], typ: intT, stmt: true, done: true}, true
+	write(expr{x: goExpr(fmt.Sprintf("rbStrSetbyte(%s, %s, %s, %s)", buf, f.genExpr(n.Receiver, nil).src(), codes[0], codes[1])), typ: str})
+	return expr{x: goExpr(codes[1]), typ: intT, stmt: true, done: true}, true
 }
 
 // ivarBuf is the Go name of initialize's buffer for a setbyte'd ivar, declared by hoistLocals.
@@ -924,7 +924,7 @@ func (f *fctx) userRebind(n *parser.CallNode) (expr, bool) {
 	}
 	f.strNoteAll(lv)
 	f.strCheckAppend(lv, "decision 455's rebind")
-	e, ok := f.stringReplaceBang(n, callArgs(n), func() string { return f.genExpr(lv, nil).code }, write)
+	e, ok := f.stringReplaceBang(n, callArgs(n), func() string { return f.genExpr(lv, nil).src() }, write)
 	if !ok {
 		f.errorf(n, "wrong number of arguments for String#%s", n.Name)
 	}
@@ -938,9 +938,9 @@ func (f *fctx) appendArgCode(name string, a parser.Node, x expr) string {
 	case name == "append_as_bytes": // a String's bytes or an Integer's low byte, checked at run time as MRI does
 		return "rbBytesArg(" + f.coerce(a, x, TAny{}) + ")"
 	case typeEq(x.typ, TOpt{Elem: str}): // `s << nil` raises TypeError in MRI too
-		return "rbMustStr(" + x.code + ")"
+		return "rbMustStr(" + x.src() + ")"
 	case typeEq(x.typ, str):
-		return x.code
+		return x.src()
 	case appendArgAtRunTime(x.typ): // converted when it runs, as String#+ takes an untyped argument (decision 543, §8 Q1)
 		return "rbAppendArg(" + f.coerce(a, x, TAny{}) + ")"
 	}

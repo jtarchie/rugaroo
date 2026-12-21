@@ -214,10 +214,10 @@ func (f *fctx) nilSpaceship(n parser.Node, recv expr, name string, args []parser
 	ret := TOpt{Elem: f.cls("Integer")}
 	f.varDecl(res, f.c.goType(ret), nil)
 	f.openIf(nil, goIdentOr(optNotNil(at, a.typ)))
-	x := f.genMethodCall(n, expr{code: rt, typ: recv.typ}, name, []parser.Node{&exprNode{Node: args[0], e: withDeref(at, a.typ, expr{typ: o.Elem})}}, nil)
+	x := f.genMethodCall(n, expr{x: goExpr(rt), typ: recv.typ}, name, []parser.Node{&exprNode{Node: args[0], e: withDeref(at, a.typ, expr{typ: o.Elem})}}, nil)
 	f.assignTo(res, f.coerceX(n, x, ret))
 	f.emit("}")
-	return expr{code: res, typ: ret}, true
+	return expr{x: goExpr(res), typ: ret}, true
 }
 
 // optWhereClass is a T? where class T is expected: decision 20's error, or under --nil-check=runtime its T, checked.
@@ -266,10 +266,10 @@ func (f *fctx) nilUnwrap(n parser.Node, e expr, to Type) expr {
 		f.warn(n, "possibly-nil %s where %s is expected is checked at run time: an inferred `[]`/`{}` keeps its element type (decision 440)", e.typ, to)
 	}
 	if leafOpt(o) { // a leaf's *C or an interface: nil is the value's own zero (decisions 360, 378)
-		return expr{code: fmt.Sprintf("rbNilArgV(%s, %q, %t)", e.code, msg, arg), typ: o.Elem}
+		return expr{x: goExpr(fmt.Sprintf("rbNilArgV(%s, %q, %t)", e.src(), msg, arg)), typ: o.Elem}
 	}
 	if valOpt(o) {
-		return expr{code: fmt.Sprintf("rbNilArgO(%s, %q, %t)", e.code, msg, arg), typ: o.Elem}
+		return expr{x: goExpr(fmt.Sprintf("rbNilArgO(%s, %q, %t)", e.src(), msg, arg)), typ: o.Elem}
 	}
-	return expr{code: fmt.Sprintf("rbNilArg(%s, %q, %t)", e.code, msg, arg), typ: o.Elem}
+	return expr{x: goExpr(fmt.Sprintf("rbNilArg(%s, %q, %t)", e.src(), msg, arg)), typ: o.Elem}
 }

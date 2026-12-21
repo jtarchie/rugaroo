@@ -563,7 +563,7 @@ func (f *fctx) applyTail(n parser.Node, e expr, t tail) {
 		// a void call where an untyped or optional value is wanted (`tap { work }`, `yield if c` last in a method answering
 		// bool?) runs as a statement and yields nil (decision 364)
 		f.emitExprStmt(n, e)
-		e = expr{code: "nil", typ: TNil{}}
+		e = expr{x: goExpr("nil"), typ: TNil{}}
 	}
 	switch t.kind {
 	case tailNone:
@@ -587,7 +587,7 @@ func (f *fctx) applyTail(n parser.Node, e expr, t tail) {
 			// a gem override's untyped value under the return type it inherits: what fits, else its zero, as an adapter's
 			// (rubocop's ProgressFormatter#started ends in `output.puts` under SimpleTextFormatter#started's `@count = 0`;
 			// decisions 428, 444)
-			code = fmt.Sprintf("rbAsOrZero[%s](%s)", f.c.goType(t.typ), e.code)
+			code = fmt.Sprintf("rbAsOrZero[%s](%s)", f.c.goType(t.typ), e.src())
 		} else {
 			code = f.coerceSite("ret", n, e, t.typ)
 		}
@@ -658,7 +658,7 @@ func (f *fctx) emitTailValue(code string) {
 
 func (f *fctx) emitExprStmt(n parser.Node, e expr) {
 	f.noteBinStmt(n)
-	if e.code == "" || e.code == "nil" || e.done || e.lit {
+	if e.src() == "" || e.src() == "nil" || e.done || e.lit {
 		return
 	}
 	switch n.(type) {
@@ -669,7 +669,7 @@ func (f *fctx) emitExprStmt(n parser.Node, e expr) {
 		return
 	}
 	if e.view != "" {
-		e.code = e.view // the same call, without converting its result
+		e.x = goExpr(e.view) // the same call, without converting its result
 	}
 	switch n.(type) {
 	case *parser.CallNode, *parser.YieldNode, *parser.SuperNode, *parser.ForwardingSuperNode,
@@ -677,7 +677,7 @@ func (f *fctx) emitExprStmt(n parser.Node, e expr) {
 		*parser.LocalVariableOperatorWriteNode, *parser.InstanceVariableOperatorWriteNode,
 		*parser.CallOperatorWriteNode, *parser.CallOrWriteNode, *parser.IndexOrWriteNode, *parser.IndexOperatorWriteNode,
 		*parser.CallAndWriteNode, *parser.IndexAndWriteNode:
-		if e.stmt || endsCall(e) && !e.assert && (e.typ == nil || !strings.HasPrefix(e.code, f.c.goType(e.typ)+"(")) { // a conversion is no statement
+		if e.stmt || endsCall(e) && !e.assert && (e.typ == nil || !strings.HasPrefix(e.src(), f.c.goType(e.typ)+"(")) { // a conversion is no statement
 			f.exprStmt(nodeOf(e))
 			return
 		}
@@ -855,7 +855,7 @@ func (f *fctx) emptyTail(n parser.Node, t tail) {
 	if isVoid(t.typ) {
 		return
 	}
-	f.applyTail(n, expr{code: "nil", typ: TNil{}}, t)
+	f.applyTail(n, expr{x: goExpr("nil"), typ: TNil{}}, t)
 }
 
 // eachEditStmt is n, or the index loop an each whose block edits its String elements in place runs as (decision 444).
@@ -962,7 +962,7 @@ func (f *fctx) genSelfBind(n *parser.CallNode) {
 		return
 	}
 	tmp := f.newTmp()
-	f.define(tmp, f.coerceX(n, expr{code: "any(" + f.selfCode + ")", typ: TAny{}}, t))
+	f.define(tmp, f.coerceX(n, expr{x: goExpr("any(" + f.selfCode + ")"), typ: TAny{}}, t))
 	f.selfType, f.selfCode, f.owner = t, tmp, to.C // its ivars are self's (ArchRequirement's `@arch`)
 }
 
@@ -1007,7 +1007,7 @@ func (f *fctx) genReturn(n *parser.ReturnNode) {
 		f.userClosureReturn(n)
 	}
 	if f.closures > 0 && f.retTok != "" { // unwinds to the method (decision 247)
-		e := expr{code: "nil", typ: TNil{}}
+		e := expr{x: goExpr("nil"), typ: TNil{}}
 		switch {
 		case n.Arguments != nil && len(n.Arguments.Arguments) > 1: // `return row, col` (matrix's index) is [row, col] (decision 414)
 			e = f.genExpr(&parser.ArrayNode{Location: n.Arguments.Location, Elements: n.Arguments.Arguments}, f.ret)
@@ -1056,7 +1056,7 @@ func (f *fctx) genReturn(n *parser.ReturnNode) {
 		return
 	}
 	if !hasVal {
-		e = expr{code: "nil", typ: TNil{}}
+		e = expr{x: goExpr("nil"), typ: TNil{}}
 	}
 	if f.begins > 0 {
 		f.assignTo(f.retVar, goIdentOr(f.coerceSite("ret", n, e, f.ret)))

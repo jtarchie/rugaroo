@@ -24,7 +24,7 @@ func (f *fctx) valueOf(e expr) expr {
 	if !isNil(e.typ) || e.done {
 		return e
 	}
-	x, c := goX(e), e.code
+	x, c := goX(e), e.src()
 	for p, ok := x.(*ast.ParenExpr); ok && strings.HasPrefix(c, "(") && strings.HasSuffix(c, ")"); p, ok = x.(*ast.ParenExpr) {
 		x, c = p.X, c[1:len(c)-1]
 	}
@@ -32,7 +32,7 @@ func (f *fctx) valueOf(e expr) expr {
 		return e
 	}
 	f.emit("%s", c)
-	return expr{code: "nil", typ: TNil{}}
+	return expr{x: goExpr("nil"), typ: TNil{}}
 }
 
 // fitsValue is fits plus the one literal conversion Go makes exactly: an
@@ -47,9 +47,9 @@ func fitsValue(e expr, to Type) bool {
 // with := or used as a receiver would otherwise become int/string/bool.
 func (f *fctx) materialize(e expr) string {
 	if e.lit {
-		return f.c.goType(e.typ) + "(" + e.code + ")"
+		return f.c.goType(e.typ) + "(" + e.src() + ")"
 	}
-	return e.code
+	return e.src()
 }
 
 var simpleGo = regexp.MustCompile(`^(?:[A-Za-z_][A-Za-z0-9_]*|\(\*[A-Za-z_][A-Za-z0-9_]*\)|[0-9.]+|"(?:[^"\\]|\\.)*")$`)
@@ -71,7 +71,7 @@ func (f *fctx) pinSimple(code string) string {
 // discards simple code too: readLocal already counted a local's read, so
 // noteUnused will not, and Go rejects the unused variable.
 func (f *fctx) discard(e expr) {
-	if e.code != "" && e.code != "nil" && !e.lit {
+	if e.src() != "" && e.src() != "nil" && !e.lit {
 		f.discardStmt(nodeOf(e))
 	}
 }

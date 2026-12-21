@@ -435,13 +435,13 @@ func (f *fctx) genRuntimeRequire(n *parser.CallNode) expr {
 	if !ok && len(args) == 1 && n.Name == "require" { // a computed name: checked against the compiled files at run time
 		a := f.genExpr(args[0], f.cls("String"))
 		if !typeEq(a.typ, f.cls("String")) {
-			a.code = "rbMust(" + a.code + ", \"String\").(String)"
+			a.x = goExpr("rbMust(" + a.src() + ", \"String\").(String)")
 		}
 		f.c.needRequireTable = true
-		return expr{code: "rbRequireComputed(" + a.code + ")", typ: f.cls("Boolean")}
+		return expr{x: goExpr("rbRequireComputed(" + a.src() + ")"), typ: f.cls("Boolean")}
 	}
 	if !ok || len(args) != 1 {
-		return expr{code: "false", typ: f.cls("Boolean"), lit: true} // ponytail: a computed require_relative is assumed compiled in
+		return expr{x: goExpr("false"), typ: f.cls("Boolean"), lit: true} // ponytail: a computed require_relative is assumed compiled in
 	}
 	name := str.Unescaped.Value
 	var target string
@@ -457,7 +457,7 @@ func (f *fctx) genRuntimeRequire(n *parser.CallNode) expr {
 		call := &parser.CallNode{Location: n.Location, Name: "__rugaroo_load_error", Arguments: &parser.ArgumentsNode{Location: n.Location, Arguments: []parser.Node{str}}}
 		return f.genExpr(call, nil)
 	}
-	return expr{code: "false", typ: f.cls("Boolean"), lit: true}
+	return expr{x: goExpr("false"), typ: f.cls("Boolean"), lit: true}
 }
 
 // emitRequireTable is rbRequireComputed: `require name` for a name built at run time is false (loaded at start) when

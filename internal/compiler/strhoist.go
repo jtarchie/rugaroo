@@ -34,7 +34,7 @@ func (f *fctx) hoistStrLoop(pred parser.Node, body *parser.StatementsNode) func(
 			return false, true
 		}
 		h := &strHoist{length: f.newTmp(), lim: f.newTmp(), frames: len(f.rbFrames)}
-		f.emit("%s, %s := rbStrLenA(%s)", h.length, h.lim, f.genExpr(r, nil).code)
+		f.emit("%s, %s := rbStrLenA(%s)", h.length, h.lim, f.genExpr(r, nil).src())
 		f.emit("_, _ = %s, %s", h.length, h.lim) // a use the loop's own code may not make, as when `s[x]` takes a Range
 		if f.strHoists == nil {
 			f.strHoists = map[*localInfo]*strHoist{}
@@ -154,16 +154,16 @@ func (f *fctx) hoistedStrCall(n *parser.CallNode) (expr, bool) {
 	}
 	switch {
 	case (n.Name == "length" || n.Name == "size") && len(args) == 0:
-		return expr{code: h.length, typ: intT}, true
+		return expr{x: goExpr(h.length), typ: intT}, true
 	case n.Name == "[]" && (len(args) == 1 || len(args) == 2):
 		dst := f.newTmp() // this call's own String: declared here, so a loop's next pass, or a kept String?, never shares it
 		f.varDecl(dst, "String", nil)
-		codes := []string{f.genExpr(r, nil).code}
+		codes := []string{f.genExpr(r, nil).src()}
 		for _, a := range args {
-			codes = append(codes, f.genExpr(a, intT).code)
+			codes = append(codes, f.genExpr(a, intT).src())
 		}
 		fn := map[int]string{1: "rbStrIdxA", 2: "rbStrSubA"}[len(args)]
-		return expr{code: fmt.Sprintf("%s(%s, %s, &%s)", fn, strings.Join(codes, ", "), h.lim, dst), typ: TOpt{Elem: f.cls("String")}}, true
+		return expr{x: goExpr(fmt.Sprintf("%s(%s, %s, &%s)", fn, strings.Join(codes, ", "), h.lim, dst)), typ: TOpt{Elem: f.cls("String")}}, true
 	}
 	return expr{}, false
 }
@@ -228,15 +228,15 @@ func (f *fctx) cachedIvarStrCall(n *parser.CallNode) (expr, bool) {
 	if n.Name != "[]" {
 		ln := f.newTmp()
 		f.emit("%s, _ := rbStrCacheLenA(%s, %s)", ln, cache, s)
-		return expr{code: ln, typ: intT}, true
+		return expr{x: goExpr(ln), typ: intT}, true
 	}
 	lim, dst := f.newTmp(), f.newTmp()
 	f.emit("_, %s := rbStrCacheLenA(%s, %s)", lim, cache, s)
 	f.varDecl(dst, "String", nil)
 	codes := []string{s}
 	for _, a := range args {
-		codes = append(codes, f.genExpr(a, intT).code)
+		codes = append(codes, f.genExpr(a, intT).src())
 	}
 	fn := map[int]string{1: "rbStrIdxA", 2: "rbStrSubA"}[len(args)]
-	return expr{code: fmt.Sprintf("%s(%s, %s, &%s)", fn, strings.Join(codes, ", "), lim, dst), typ: TOpt{Elem: f.cls("String")}}, true
+	return expr{x: goExpr(fmt.Sprintf("%s(%s, %s, &%s)", fn, strings.Join(codes, ", "), lim, dst)), typ: TOpt{Elem: f.cls("String")}}, true
 }

@@ -45,7 +45,7 @@ func (f *fctx) subBlockLastMatch(n parser.Node, recv expr, name string, args []p
 		repl = fmt.Sprintf("rbReBlockLM%s(&%s, %s, %s)", suffix, f.lastMatch, pat, blk)
 	}
 	code := fmt.Sprintf("String(%s(%s, string(%s), %s, %s))", sub, pat, r, count, repl)
-	return expr{code: code, typ: f.cls("String"), bin: recv.bin, binDeps: recv.binDeps}, true
+	return expr{x: goExpr(code), typ: f.cls("String"), bin: recv.bin, binDeps: recv.binDeps}, true
 }
 
 // blockGivesString: the block's value is always a String, so MRI's to_s of it is the String itself.
@@ -79,15 +79,15 @@ func (f *fctx) scanBlockLastMatch(n parser.Node, recv expr, name string, args []
 	loc, m := b.Location, "rb_m_"
 	r := f.newTmp()
 	f.define(r, nodeOf(recv))
-	set := &exprNode{Node: &parser.NilNode{Location: loc}, e: expr{code: fmt.Sprintf("func() { m_ := rbAs[*MatchData](any(%s), \"MatchData\"); %s = &m_ }()", goLocalName(m), f.lastMatch), typ: TVoid{}, stmt: true}}
+	set := &exprNode{Node: &parser.NilNode{Location: loc}, e: expr{x: goExpr(fmt.Sprintf("func() { m_ := rbAs[*MatchData](any(%s), \"MatchData\"); %s = &m_ }()", goLocalName(m), f.lastMatch)), typ: TVoid{}, stmt: true}}
 	blk := &parser.BlockNode{Location: loc, Locals: append([]string{m}, b.Locals...),
 		Parameters: &parser.BlockParametersNode{Location: loc, Parameters: &parser.ParametersNode{Location: loc, Requireds: []parser.Node{&parser.RequiredParameterNode{Location: loc, Name: m}}}},
 		Body:       &parser.StatementsNode{Location: st.Location, Body: append([]parser.Node{set}, st.Body...)}}
-	matches := f.genMethodCall(n, expr{code: r, typ: recv.typ}, "__scan_matches", args, nil)
+	matches := f.genMethodCall(n, expr{x: goExpr(r), typ: recv.typ}, "__scan_matches", args, nil)
 	ms := f.newTmp()
 	f.define(ms, nodeOf(matches))
-	f.genStmt(&parser.CallNode{Location: loc, Receiver: &exprNode{Node: &parser.NilNode{Location: loc}, e: expr{code: ms, typ: matches.typ}}, Name: "each", Block: blk}, tail{})
-	return expr{code: r, typ: recv.typ}, true
+	f.genStmt(&parser.CallNode{Location: loc, Receiver: &exprNode{Node: &parser.NilNode{Location: loc}, e: expr{x: goExpr(ms), typ: matches.typ}}, Name: "each", Block: blk}, tail{})
+	return expr{x: goExpr(r), typ: recv.typ}, true
 }
 
 // grepBlockLastMatch is `xs.grep(re) { $1 }` / grep_v on an Array in a frame that reads $~: each test sets the
@@ -111,11 +111,11 @@ func (f *fctx) grepBlockLastMatch(n parser.Node, recv expr, name string, args []
 	r := f.newTmp()
 	f.define(r, nodeOf(recv))
 	pat := f.newTmp()
-	f.define(pat, goIdentOr(f.genExpr(args[0], nil).code))
+	f.define(pat, goIdentOr(f.genExpr(args[0], nil).src()))
 	env := map[string]Type{"E": at.Args[0]}
 	blk := f.genClosure(n, b, e.M.Block, env)
 	code := fmt.Sprintf("rbGrepLM(&%s, %s, %s.s, %v, %s)", f.lastMatch, pat, r, name == "grep_v", blk)
-	return expr{code: code, typ: TClass{C: f.c.classes["Array"], Args: []Type{subst(e.M.Block.Ret, env)}}}, true
+	return expr{x: goExpr(code), typ: TClass{C: f.c.classes["Array"], Args: []Type{subst(e.M.Block.Ret, env)}}}, true
 }
 
 // lastMatchVar is the Go variable holding the frame's last match ($~, decision 171).
@@ -141,7 +141,7 @@ func (f *fctx) genMatchSet(n *parser.CallNode) (expr, bool) {
 		f.inMatchSet = true
 		m := f.genExpr(n, nil)
 		f.inMatchSet = false
-		return expr{code: fmt.Sprintf("rbMatchKeep(&%s, %s)", f.lastMatch, m.code), typ: m.typ}, true
+		return expr{x: goExpr(fmt.Sprintf("rbMatchKeep(&%s, %s)", f.lastMatch, m.src())), typ: m.typ}, true
 	}
 	if len(args) != 1 {
 		return expr{}, false
@@ -165,13 +165,13 @@ func (f *fctx) genMatchSet(n *parser.CallNode) (expr, bool) {
 		Arguments: &parser.ArgumentsNode{Location: n.Location, Arguments: []parser.Node{subj}}}, nil)
 	f.inMatchSet = false
 	if n.Name == "match" {
-		return expr{code: fmt.Sprintf("rbMatchKeep(&%s, %s)", f.lastMatch, m.code), typ: m.typ}, true
+		return expr{x: goExpr(fmt.Sprintf("rbMatchKeep(&%s, %s)", f.lastMatch, m.src())), typ: m.typ}, true
 	}
 	set := "rbMatchSet"
 	if bin { // a binary subject's =~ is a byte index (decision 352)
 		set = "rbMatchSetBin"
 	}
-	return expr{code: fmt.Sprintf("rbOptFromPtr(%s(&%s, %s))", set, f.lastMatch, m.code), typ: TOpt{Elem: f.cls("Integer")}}, true
+	return expr{x: goExpr(fmt.Sprintf("rbOptFromPtr(%s(&%s, %s))", set, f.lastMatch, m.src())), typ: TOpt{Elem: f.cls("Integer")}}, true
 }
 
 // matchSetType is what `a =~ b` answers in a frame that reads $~ (readsLastMatch): the match's index whatever a and b
@@ -206,8 +206,8 @@ func (f *fctx) genMatchRef(n parser.Node) expr {
 		group = int(n.Number)
 	case *parser.BackReferenceReadNode:
 		if fn := map[string]string{"$`": "rbLMPre", "$'": "rbLMPost", "$+": "rbLMLast"}[n.Name]; fn != "" { // decision 414
-			return expr{code: fn + "(" + f.lastMatchVar(n) + ")", typ: TOpt{Elem: f.cls("String")}}
+			return expr{x: goExpr(fn + "(" + f.lastMatchVar(n) + ")"), typ: TOpt{Elem: f.cls("String")}}
 		}
 	}
-	return expr{code: fmt.Sprintf("rbLMGroup(%s, %d)", f.lastMatchVar(n), group), typ: TOpt{Elem: f.cls("String")}}
+	return expr{x: goExpr(fmt.Sprintf("rbLMGroup(%s, %d)", f.lastMatchVar(n), group)), typ: TOpt{Elem: f.cls("String")}}
 }

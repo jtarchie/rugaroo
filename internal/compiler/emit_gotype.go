@@ -402,8 +402,7 @@ func derefOptX(x ast.Expr, t Type) ast.Expr {
 // withDeref is e holding code's optional value dereferenced, as its node.
 func withDeref(code string, t Type, e expr) expr {
 	x := derefOptX(goIdentOr(code), t)
-	e.code = goRender(x)
-	e.x, e.xcode = x, e.code
+	e.x = x
 	return e
 }
 

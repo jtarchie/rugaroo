@@ -81,14 +81,14 @@ func (f *fctx) narrowToArm(n parser.Node, out expr, ret Type) expr {
 	case typeEq(out.typ, ret) || isAny(ret):
 		return out
 	case isOpt(out.typ) && !isOpt(ret) && !isUnion(out.typ.(TOpt).Elem):
-		out = expr{code: fmt.Sprintf("rbMust(%s, %q)", out.code, ret.String()), typ: out.typ.(TOpt).Elem}
+		out = expr{x: goExpr(fmt.Sprintf("rbMust(%s, %q)", out.src(), ret.String())), typ: out.typ.(TOpt).Elem}
 		return f.narrowToArm(n, out, ret)
 	case isUnion(out.typ) || isAny(out.typ):
 		switch r := ret.(type) {
 		case TOpt:
-			return expr{code: f.c.optOf(r.Elem, out.code), typ: ret}
+			return expr{x: goExpr(f.c.optOf(r.Elem, out.src())), typ: ret}
 		default:
-			return expr{code: out.code + ".(" + f.c.goType(ret) + ")", typ: ret, assert: true}
+			return expr{x: goExpr(out.src() + ".(" + f.c.goType(ret) + ")"), typ: ret, assert: true}
 		}
 	}
 	return withNode(f.coerceX(n, out, ret), ret)

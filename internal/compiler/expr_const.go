@@ -27,7 +27,7 @@ func (f *fctx) definedKind(v parser.Node) string {
 		}
 		return "expression"
 	case *parser.LocalVariableReadNode:
-		if e := f.genExpr(v, nil); e.code != "" {
+		if e := f.genExpr(v, nil); e.src() != "" {
 			f.discardStmt(nodeOf(e)) // read only by defined?: Go still wants it used
 		}
 		if strings.HasPrefix(v.Name, "@") { // main's ivar, a local (decision 362)
@@ -160,7 +160,7 @@ func (f *fctx) useDefinedLocals(n parser.Node) {
 			if f.visibleLocal(r.Name) == nil && f.sameScopeLocal(r.Name) == nil {
 				return false, false // only assigned inside the operand, which never runs: no Go variable to use
 			}
-			if e := f.genExpr(r, nil); e.code != "" {
+			if e := f.genExpr(r, nil); e.src() != "" {
 				f.discardStmt(nodeOf(e))
 			}
 			return false, false
@@ -270,11 +270,11 @@ func (f *fctx) genConstRead(n parser.Node) expr {
 	switch {
 	case k != nil && k.guarded:
 		code := fmt.Sprintf("rbConstRead(%s, %s, %q)", constSet(k), k.GoName, f.constMissing(n))
-		return expr{code: code, typ: f.c.constType(k)}
+		return expr{x: goExpr(code), typ: f.c.constType(k)}
 	case k != nil:
-		return expr{code: k.GoName, typ: f.c.constType(k)}
+		return expr{x: goExpr(k.GoName), typ: f.c.constType(k)}
 	case cls != nil && cls.meta != nil:
-		return expr{code: classVar(cls), typ: TClass{C: cls.meta}, classObj: true}
+		return expr{x: goExpr(classVar(cls)), typ: TClass{C: cls.meta}, classObj: true}
 	case cls != nil:
 		f.errorf(n, "class %s used as a value is not supported", cls.RubyName)
 	}
@@ -291,7 +291,7 @@ func (f *fctx) genConstRead(n parser.Node) expr {
 		}
 	}
 	if f.lenient() { // gem code: MRI raises NameError where the read runs, not when the method loads (decision 218)
-		return expr{code: fmt.Sprintf("rbConstRead[any](false, nil, %q)", f.constMissing(n)), typ: TAny{}}
+		return expr{x: goExpr(fmt.Sprintf("rbConstRead[any](false, nil, %q)", f.constMissing(n))), typ: TAny{}}
 	}
 	if f.m == nil && f.closures == 0 { // load-time code always runs: MRI's NameError at load, reported now (decision 363)
 		f.errorf(n, "uninitialized constant %s", f.f.text(n.GetLocation()))
@@ -299,7 +299,7 @@ func (f *fctx) genConstRead(n parser.Node) expr {
 	if f.pass == 2 { // MRI raises NameError where the read runs: code that never runs it still compiles (decision 363)
 		f.c.warn(f.f, n, "uninitialized constant %s: raises NameError if this line runs", f.f.text(n.GetLocation()))
 	}
-	return expr{code: fmt.Sprintf("rbConstRead[any](false, nil, %q)", f.constMissing(n)), typ: TAny{}} // a value anywhere: inside a literal too
+	return expr{x: goExpr(fmt.Sprintf("rbConstRead[any](false, nil, %q)", f.constMissing(n))), typ: TAny{}} // a value anywhere: inside a literal too
 }
 
 // genData is the main file's DATA: one StringIO over the text after `__END__` (MRI's is a File at that offset; reading it reads the same).
@@ -307,11 +307,11 @@ func (f *fctx) genData() expr {
 	t := f.cls("StringIO")
 	if !f.c.dataVar {
 		f.c.dataVar = true
-		text := &exprNode{e: expr{code: strconv.Quote(*f.f.data), typ: f.cls("String"), lit: true}}
+		text := &exprNode{e: expr{x: goExpr(strconv.Quote(*f.f.data)), typ: f.cls("String"), lit: true}}
 		io := f.genMethodCall(&parser.NilNode{}, f.genConstRead(&parser.ConstantReadNode{Name: "StringIO"}), "new", []parser.Node{text}, nil)
-		f.c.addPkgVar("var rbDATA = " + io.code)
+		f.c.addPkgVar("var rbDATA = " + io.src())
 	}
-	return expr{code: "rbDATA", typ: t}
+	return expr{x: goExpr("rbDATA"), typ: t}
 }
 
 // constMissing is MRI's name for constant read n in a NameError: a bare
@@ -411,12 +411,12 @@ func (f *fctx) genClassOf(n parser.Node, recv expr) (expr, bool) {
 			cls = f.owner
 		}
 		if cls != nil && cls.IsModule && !cls.universal { // self is some includer
-			return expr{code: recv.code + "._ClassObj()", typ: ct}, true
+			return expr{x: goExpr(recv.src() + "._ClassObj()"), typ: ct}, true
 		}
 	case TNil:
 		if k := f.c.classes["NilClass"]; k != nil && k.meta != nil {
 			f.discard(recv)
-			return expr{code: classVar(k), typ: ct}, true
+			return expr{x: goExpr(classVar(k)), typ: ct}, true
 		}
 		return f.dynClassOf(n, recv), true
 	case TAny, TOpt, TUnion:
@@ -424,11 +424,11 @@ func (f *fctx) genClassOf(n parser.Node, recv expr) (expr, bool) {
 	case TFunc:
 		p := f.c.classes["Proc"]
 		f.discard(recv)
-		return expr{code: classVar(p), typ: ct}, true
+		return expr{x: goExpr(classVar(p)), typ: ct}, true
 	case TTuple: // a tuple is an Array at run time (decision 22)
 		a := f.c.classes["Array"]
 		f.discard(recv)
-		return expr{code: classVar(a), typ: ct}, true
+		return expr{x: goExpr(classVar(a)), typ: ct}, true
 	case TVoid: // a void call's value is nil
 		return f.dynClassOf(n, f.voidAsNil(recv)), true
 	}
@@ -442,21 +442,21 @@ func (f *fctx) genClassOf(n parser.Node, recv expr) (expr, bool) {
 			k = f.c.classes["Module"]
 		}
 		f.discard(recv)
-		return expr{code: classVar(k), typ: ct, classObj: true}, true
+		return expr{x: goExpr(classVar(k)), typ: ct, classObj: true}, true
 	}
 	if cls == nil || cls.meta == nil {
 		return expr{}, false
 	}
 	if cls.RubyName == "Boolean" {
-		return expr{code: "rbBoolClass(" + recv.code + ")", typ: ct}, true
+		return expr{x: goExpr("rbBoolClass(" + recv.src() + ")"), typ: ct}, true
 	}
 	if !cls.isStruct() {
 		f.discard(recv) // `d.pkg.class` still calls pkg
-		return expr{code: classVar(cls), typ: ct}, true
+		return expr{x: goExpr(classVar(cls)), typ: ct}, true
 	}
-	out := expr{code: recv.code + "._ClassOf()", typ: ct}
+	out := expr{x: goExpr(recv.src() + "._ClassOf()"), typ: ct}
 	if cls != cls.root() {
-		out.code, out.assert = out.code+".("+f.c.goType(out.typ)+")", true
+		out.x, out.assert = assertX(out.x, f.c.goType(out.typ)), true
 	}
 	return out, true
 }
@@ -554,7 +554,7 @@ func (f *fctx) genGlobalRead(n *parser.GlobalVariableReadNode) expr {
 		if f.rescues > 0 {
 			return f.genExpr(&parser.CallNode{Receiver: &parser.GlobalVariableReadNode{Name: "$!", Location: n.Location}, Name: "backtrace", Location: n.Location}, nil)
 		}
-		return expr{code: "nil", typ: TOpt{Elem: TClass{C: f.c.classes["Array"], Args: []Type{f.cls("String")}}}}
+		return expr{x: goExpr("nil"), typ: TOpt{Elem: TClass{C: f.c.classes["Array"], Args: []Type{f.cls("String")}}}}
 	case "$>":
 		return f.genGlobalRead(&parser.GlobalVariableReadNode{Name: "$stdout", Location: n.Location})
 	case "$<":
@@ -562,28 +562,28 @@ func (f *fctx) genGlobalRead(n *parser.GlobalVariableReadNode) expr {
 	case "$*":
 		return f.genConstRead(&parser.ConstantReadNode{Name: "ARGV", Location: n.Location})
 	case "$;", "$,", "$\\": // the separators split, join and print default to (decision 414)
-		return expr{code: separatorVars[n.Name], typ: TOpt{Elem: f.cls("String")}}
+		return expr{x: goExpr(separatorVars[n.Name]), typ: TOpt{Elem: f.cls("String")}}
 	}
 	switch n.Name {
 	case "$!": // the exception every rescue form handles, never nil there (decision 244); ponytail: elsewhere nil, where MRI's is the frame's last
 		if f.rescues > 0 {
-			return expr{code: "rbAs[ExceptionI](r_, \"Exception\")", typ: f.cls("Exception")}
+			return expr{x: goExpr("rbAs[ExceptionI](r_, \"Exception\")"), typ: f.cls("Exception")}
 		}
-		return expr{code: "nil", typ: TOpt{Elem: f.cls("Exception")}}
+		return expr{x: goExpr("nil"), typ: TOpt{Elem: f.cls("Exception")}}
 	case "$0", "$PROGRAM_NAME":
 		name := f.c.programFile.Name
 		f.c.strLits[name] = true
-		return expr{code: strconv.Quote(name), typ: f.cls("String"), lit: true}
+		return expr{x: goExpr(strconv.Quote(name)), typ: f.cls("String"), lit: true}
 	case "$stdin":
 		return f.genConstRead(&parser.ConstantReadNode{Name: "STDIN", Location: n.Location})
 	case "$stdout", "$stderr": // the IO bound to the assigned object, if any (decision 109)
-		return expr{code: "rb" + strings.ToUpper(n.Name[1:2]) + n.Name[2:] + "IO()", typ: f.cls("IO")}
+		return expr{x: goExpr("rb" + strings.ToUpper(n.Name[1:2]) + n.Name[2:] + "IO()"), typ: f.cls("IO")}
 	case "$?": // read directly: a Kernel call on main would go dynamic inside another class's method
-		return expr{code: "rbLastStatusOpt()", typ: TOpt{Elem: TClass{C: f.c.classes["Process::Status"]}}}
+		return expr{x: goExpr("rbLastStatusOpt()"), typ: TOpt{Elem: TClass{C: f.c.classes["Process::Status"]}}}
 	case "$$": // Process.pid
-		return expr{code: "rbPid()", typ: f.cls("Integer")}
+		return expr{x: goExpr("rbPid()"), typ: f.cls("Integer")}
 	case "$~": // the frame's last match (decision 171)
-		return expr{code: f.lastMatchVar(n), typ: TOpt{Elem: f.cls("MatchData")}}
+		return expr{x: goExpr(f.lastMatchVar(n)), typ: TOpt{Elem: f.cls("MatchData")}}
 	case "$LOAD_PATH", "$:", "$-I": // fixed when boot ran (decision 301): the compiled program has no load path of its own
 		if f.c.bootLoadPath != nil {
 			elems := make([]string, len(f.c.bootLoadPath))
@@ -591,7 +591,7 @@ func (f *fctx) genGlobalRead(n *parser.GlobalVariableReadNode) expr {
 				f.c.strLits[d] = true
 				elems[i] = strconv.Quote(d)
 			}
-			return expr{code: arrayLit("String", elems), typ: TClass{C: f.c.classes["Array"], Args: []Type{f.cls("String")}}}
+			return expr{x: goExpr(arrayLit("String", elems)), typ: TClass{C: f.c.classes["Array"], Args: []Type{f.cls("String")}}}
 		}
 	case "$LOADED_FEATURES", `$"`:
 		// the files compiled into the program, the same list wherever it is read: every require ran at compile time, so
@@ -599,18 +599,18 @@ func (f *fctx) genGlobalRead(n *parser.GlobalVariableReadNode) expr {
 		// decision 444). Gem code only: user code still gets the error that names what rugaroo knows.
 		if f.lenient() {
 			f.c.loadedFeatures = true
-			return expr{code: "rbLoadedFeatures()", typ: TClass{C: f.c.classes["Array"], Args: []Type{f.cls("String")}}}
+			return expr{x: goExpr("rbLoadedFeatures()"), typ: TClass{C: f.c.classes["Array"], Args: []Type{f.cls("String")}}}
 		}
 	case "$VERBOSE":
-		return expr{code: "rbVerbose", typ: TOpt{Elem: f.cls("Boolean")}}
+		return expr{x: goExpr("rbVerbose"), typ: TOpt{Elem: f.cls("Boolean")}}
 	case "$/": // the input record separator: chomp's default (decision 180)
-		return expr{code: "rbRS", typ: TOpt{Elem: f.cls("String")}}
+		return expr{x: goExpr("rbRS"), typ: TOpt{Elem: f.cls("String")}}
 	case "$.": // the last line number an IO's gets read, 0 before any (decision 425)
 		f.c.usesLineNo = true
-		return expr{code: "Integer(rbLineNo.Load())", typ: f.cls("Integer")}
+		return expr{x: goExpr("Integer(rbLineNo.Load())"), typ: f.cls("Integer")}
 	}
 	if k := f.c.globals[n.Name]; k != nil { // the program's own (decision 361)
-		return expr{code: k.GoName, typ: f.c.constType(k)}
+		return expr{x: goExpr(k.GoName), typ: f.c.constType(k)}
 	}
 	f.errorf(n, "global variable %s is never assigned; rugaroo knows $0, $PROGRAM_NAME, $$, $!, $stdin, $stdout, $stderr, $VERBOSE, $/, $? and the program's own assigned globals (decisions 61, 361)", n.Name)
 	return expr{}
@@ -630,7 +630,7 @@ func (f *fctx) genGlobalWrite(n *parser.GlobalVariableWriteNode) expr {
 		want := TOpt{Elem: f.cls(t)}
 		e := f.genExpr(n.Value, want)
 		f.assignTo(v, f.coerceX(n.Value, e, want))
-		return expr{code: v, typ: want}
+		return expr{x: goExpr(v), typ: want}
 	}
 	if n.Name == "$." { // MRI's lineno setter: an Integer, a Float truncated, else to_int (decision 425)
 		f.c.usesLineNo = true
@@ -647,26 +647,26 @@ func (f *fctx) genGlobalWrite(n *parser.GlobalVariableWriteNode) expr {
 		tmp := f.newTmp()
 		f.varDecl(tmp, "Integer", goIdentOr(code)) // typed: a literal alone would be Go's int
 		f.exprStmt(leaf("rbLineNo.Store(int64(" + tmp + "))"))
-		return expr{code: tmp, typ: it}
+		return expr{x: goExpr(tmp), typ: it}
 	}
 	if n.Name == "$~" || n.Name == "$LAST_MATCH_INFO" { // the frame's last match, set as a MatchData or nil (decision 364)
 		want := TOpt{Elem: f.cls("MatchData")}
 		v := f.lastMatchVar(n)
 		f.assignTo(v, f.coerceX(n.Value, f.genExpr(n.Value, want), want))
-		return expr{code: v, typ: want, done: true}
+		return expr{x: goExpr(v), typ: want, done: true}
 	}
 	if k := f.c.globals[n.Name]; k != nil {
 		t := f.c.constType(k)
 		val := f.genExpr(n.Value, t)
 		f.assignTo(k.GoName, f.coerceX(n, val, t))
-		return expr{code: k.GoName, typ: t, done: true}
+		return expr{x: goExpr(k.GoName), typ: t, done: true}
 	}
 	fn := map[string]string{"$stdout": "rbSetStdout", "$stderr": "rbSetStderr"}[n.Name]
 	if fn == "" {
 		f.errorf(n, "global variable %s cannot be assigned; only $stdout and $stderr can (docs/design.md decision 109)", n.Name)
 	}
 	v := f.genExpr(n.Value, nil)
-	return expr{code: fn + "(" + f.coerce(n.Value, v, TAny{}) + ")", typ: TAny{}, stmt: true}
+	return expr{x: goExpr(fn + "(" + f.coerce(n.Value, v, TAny{}) + ")"), typ: TAny{}, stmt: true}
 }
 
 // genGlobalUpdate is `$x op= v`, `$x ||= v` and `$x &&= v` on the program's own global (decision 361).
@@ -685,12 +685,12 @@ func (f *fctx) genGlobalUpdate(n parser.Node) expr {
 		f.errorf(n, "global variable %s cannot be updated; only the program's own assigned globals can (decision 361)", name)
 	}
 	t := f.c.constType(k)
-	cur := expr{code: k.GoName, typ: t}
+	cur := expr{x: goExpr(k.GoName), typ: t}
 	switch n := n.(type) {
 	case *parser.GlobalVariableOperatorWriteNode:
 		val := f.genOp(n, cur, n.BinaryOperator, n.Value)
 		f.assignTo(k.GoName, f.coerceX(n, val, t))
-		return expr{code: k.GoName, typ: t, done: true}
+		return expr{x: goExpr(k.GoName), typ: t, done: true}
 	case *parser.GlobalVariableOrWriteNode:
 		return f.genOrAssign(n, cur, n.Value)
 	case *parser.GlobalVariableAndWriteNode: // `$x &&= v` is `$x && ($x = v)`

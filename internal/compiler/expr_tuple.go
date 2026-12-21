@@ -38,7 +38,7 @@ func (f *fctx) tupleLiteral(n parser.Node, elems []expr) (expr, bool) {
 		codes[i] = f.coerce(n, e, e.typ)
 	}
 	tt := TTuple{Elems: ts}
-	return expr{code: f.c.goType(tt) + "{" + strings.Join(codes, ", ") + "}", typ: tt}, true
+	return expr{x: goExpr(f.c.goType(tt) + "{" + strings.Join(codes, ", ") + "}"), typ: tt}, true
 }
 
 // tupleAsArray reports an Array method a tuple answers on the Array of its fields: any in gem code, else one that
@@ -64,13 +64,13 @@ func (f *fctx) literalTupleIter(n parser.Node, name string) bool {
 
 // tupleArray is a tuple's fields as an Array of their join (untyped when mixed).
 func (f *fctx) tupleArray(n parser.Node, recv expr, tt TTuple) expr {
-	code := f.pinSimple(recv.code)
+	code := f.pinSimple(recv.src())
 	et := joinOrAny(tt.Elems)
 	parts := make([]string, len(tt.Elems))
 	for i, t := range tt.Elems {
-		parts[i] = f.coerce(n, expr{code: fmt.Sprintf("%s.F%d", code, i), typ: t}, et)
+		parts[i] = f.coerce(n, expr{x: goExpr(fmt.Sprintf("%s.F%d", code, i)), typ: t}, et)
 	}
-	return expr{code: arrayLit(f.c.goType(et), parts), typ: TClass{C: f.c.classes["Array"], Args: []Type{et}}}
+	return expr{x: goExpr(arrayLit(f.c.goType(et), parts)), typ: TClass{C: f.c.classes["Array"], Args: []Type{et}}}
 }
 
 // tupleMutators are Array methods that change the receiver: on a tuple they would change a copy of its fields, so only
@@ -105,43 +105,43 @@ func (f *fctx) tupleCall(n parser.Node, recv expr, name string, args []parser.No
 	tt := recv.typ.(TTuple)
 	noArgs, oneArg := len(args) == 0 && block == nil, len(args) == 1 && block == nil
 	if i, ok := tupleField(tt, name, args, block != nil); ok {
-		return expr{code: fmt.Sprintf("%s.F%d", recv.code, i), typ: tt.Elems[i]}
+		return expr{x: goExpr(fmt.Sprintf("%s.F%d", recv.src(), i)), typ: tt.Elems[i]}
 	}
 	switch name {
 	case "[]":
 		f.errorf(n, "tuple index must be a literal in range")
 	case "to_s", "inspect":
-		return expr{code: recv.code + "." + goMethodName(name) + "()", typ: f.cls("String")}
+		return expr{x: goExpr(recv.src() + "." + goMethodName(name) + "()"), typ: f.cls("String")}
 	case "to_a": // the fields as an Array, joined (decision 241)
 		if noArgs {
 			return f.tupleArray(n, recv, tt)
 		}
 	case "to_json":
-		return expr{code: recv.code + ".ToJson(" + strings.Join(f.jsonArgs(args), ", ") + ")", typ: f.cls("String")}
+		return expr{x: goExpr(recv.src() + ".ToJson(" + strings.Join(f.jsonArgs(args), ", ") + ")"), typ: f.cls("String")}
 	case "<=>":
 		if oneArg {
 			a := f.genExpr(args[0], recv.typ)
-			return expr{code: recv.code + ".Op_cmp(" + f.coerce(args[0], a, recv.typ) + ")", typ: f.cls("Integer")}
+			return expr{x: goExpr(recv.src() + ".Op_cmp(" + f.coerce(args[0], a, recv.typ) + ")"), typ: f.cls("Integer")}
 		}
 	case "==":
 		if oneArg {
 			a := f.genExpr(args[0], nil)
-			code := a.code // the same tuple type compares field-wise, without converting
+			code := a.src() // the same tuple type compares field-wise, without converting
 			if !typeEq(a.typ, recv.typ) {
 				code = f.coerce(args[0], a, TAny{})
 			}
-			return expr{code: recv.code + ".Op_eq(" + code + ")", typ: f.cls("Boolean")}
+			return expr{x: goExpr(recv.src() + ".Op_eq(" + code + ")"), typ: f.cls("Boolean")}
 		}
 	case "pack": // a mixed literal like [str, n].pack("a4N") is a tuple; rbPack takes its fields as one []any (decision 138)
 		if oneArg {
-			code := f.pinSimple(recv.code) // the receiver first, as Ruby evaluates it, then the format
+			code := f.pinSimple(recv.src()) // the receiver first, as Ruby evaluates it, then the format
 			str := f.cls("String")
 			format := f.coerce(args[0], f.genExpr(args[0], str), str)
 			fields := make([]string, len(tt.Elems))
 			for i := range tt.Elems {
 				fields[i] = fmt.Sprintf("%s.F%d", code, i)
 			}
-			return expr{code: "String(rbPack([]any{" + strings.Join(fields, ", ") + "}, string(" + format + ")))", typ: str}
+			return expr{x: goExpr("String(rbPack([]any{" + strings.Join(fields, ", ") + "}, string(" + format + ")))"), typ: str}
 		}
 	}
 	if e := f.c.classes["Object"].lookup(name); e != nil && !untypedIntrinsics[name] {

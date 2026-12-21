@@ -105,7 +105,7 @@ func (f *fctx) genNew(n parser.Node, cls *Class, args []parser.Node, exprs []exp
 			return f.genNew(n, inst, args, exprs, expected, block)
 		}
 		if et, ok := expected.(TClass); ok && et.C == cls { // an open X.new in pass 1, or an instance the restart will have
-			return expr{code: "nil", typ: et}
+			return expr{x: goExpr("nil"), typ: et}
 		}
 	}
 	var codes []string
@@ -135,7 +135,7 @@ func (f *fctx) genNew(n parser.Node, cls *Class, args []parser.Node, exprs []exp
 	} else if len(args) > 0 || len(exprs) > 0 {
 		f.errorf(n, "%s.new takes no arguments", cls.Name)
 	}
-	return expr{code: cls.ctorName() + "(" + strings.Join(codes, ", ") + ")", typ: TClass{C: cls}, ctor: true}
+	return expr{x: goExpr(cls.ctorName() + "(" + strings.Join(codes, ", ") + ")"), typ: TClass{C: cls}, ctor: true}
 }
 
 // goTypeNewType is the type a blockless `X.new` of a @go_type class builds: the expected one, X itself, an untyped
@@ -277,7 +277,7 @@ func (f *fctx) genDataWith(n parser.Node, recv expr, args []parser.Node) (expr, 
 	} else if len(args) > 1 {
 		f.errorf(n, "with takes keyword arguments")
 	}
-	recv.code = f.pinSimple(recv.code)
+	recv.x = goExpr(f.pinSimple(recv.src()))
 	nodes := make([]parser.Node, len(vr.value.members))
 	for i, m := range vr.value.members {
 		v, ok := byName[m]
@@ -322,11 +322,11 @@ func (f *fctx) containerCallX(e *entry, recv expr, args []ast.Expr, env map[stri
 		// a value base's method (Pathname's) on the embedded value, called as the base calls it
 		innerEnv := composeEnv(env, nil)
 		innerEnv["Self"] = TClass{C: rc.C.Super}
-		return f.callX(e, expr{code: embeddedSuper(rc.C, recv.code), typ: TClass{C: rc.C.Super}}, args, innerEnv), true
+		return f.callX(e, expr{x: goExpr(embeddedSuper(rc.C, recv.src())), typ: TClass{C: rc.C.Super}}, args, innerEnv), true
 	}
 	if rc, ok := recv.typ.(TClass); ok && rc.C.hashBase && m.Owner == rc.C.Super && rc.C.Super.hashBase {
 		// Concurrent::Set < CRubySet < ::Set: the middle class's own method is a Go method on the embedded struct
-		return methodCall(leaf(embeddedSuper(rc.C, recv.code)), m.GoName, args...), true
+		return methodCall(leaf(embeddedSuper(rc.C, recv.src())), m.GoName, args...), true
 	}
 	if rc, ok := recv.typ.(TClass); ok && rc.C.hashBase && m.Owner == rc.C.Super {
 		// an inherited Hash (or Array) method runs on the embedded Hash[any, V] (Array[E])
@@ -337,9 +337,9 @@ func (f *fctx) containerCallX(e *entry, recv expr, args []ast.Expr, env map[stri
 		}
 		if tv, ok := m.Ret.(TVar); ok && tv.Name == "Self" { // `-> self` (Set#add): the subclass object, not its embedded base
 			t := f.c.goType(recv.typ)
-			return leaf(fmt.Sprintf("func(r %s) %s { %s; return r }(%s)", t, t, goRender(call(embeddedSuper(rc.C, "r"))), recv.code)), true
+			return leaf(fmt.Sprintf("func(r %s) %s { %s; return r }(%s)", t, t, goRender(call(embeddedSuper(rc.C, "r"))), recv.src())), true
 		}
-		return call(embeddedSuper(rc.C, recv.code)), true
+		return call(embeddedSuper(rc.C, recv.src())), true
 	}
 	if rc, ok := recv.typ.(TClass); ok && rc.C.hashBase && m.Owner != rc.C && !m.Owner.universal && slices.Contains(rc.C.Super.ancestors(), m.Owner) {
 		// one the container has from a module (Array's Enumerable): called on the embedded container too
@@ -362,7 +362,7 @@ func (f *fctx) containerCallX(e *entry, recv expr, args []ast.Expr, env map[stri
 			innerEnv[k] = subst(v, binds)
 		}
 		maps.Copy(innerEnv, binds)
-		return f.callX(e, expr{code: embeddedSuper(rc.C, recv.code), typ: inner}, args, innerEnv), true
+		return f.callX(e, expr{x: goExpr(embeddedSuper(rc.C, recv.src())), typ: inner}, args, innerEnv), true
 	}
 	return nil, false
 }
@@ -382,12 +382,12 @@ func (f *fctx) genGoTypeNew(n parser.Node, cls *Class, args []parser.Node, exprs
 			targs = "[" + f.c.goTypes(t.Args) + "]"
 		}
 		f.define(tmp, leaf(fmt.Sprintf("%s%s()", cls.ctorName(), targs)))
-		obj := expr{code: tmp, typ: t}
+		obj := expr{x: goExpr(tmp), typ: t}
 		prev := f.implicitCall
 		f.implicitCall = true // new calls the private initialize
 		init := f.callEntry(n, init, obj, args, block)
 		f.implicitCall = prev
-		if init.code != "" {
+		if init.src() != "" {
 			f.exprStmt(nodeOf(init))
 		}
 		return obj
@@ -396,9 +396,9 @@ func (f *fctx) genGoTypeNew(n parser.Node, cls *Class, args []parser.Node, exprs
 		// `Name.new("bob")` on a String (Pathname) subclass: the base's own new builds the embedded value
 		tmp := f.newTmp()
 		f.define(tmp, leaf(cls.ctorName()+"()"))
-		built := f.genMethodCall(n, expr{code: classVar(sup), typ: TClass{C: sup.meta}, classObj: true}, "new", args, block)
+		built := f.genMethodCall(n, expr{x: goExpr(classVar(sup)), typ: TClass{C: sup.meta}, classObj: true}, "new", args, block)
 		f.emit("%s.%s = %s", tmp, superField(sup), f.coerce(n, built, TClass{C: sup}))
-		return expr{code: tmp, typ: TClass{C: cls}}
+		return expr{x: goExpr(tmp), typ: TClass{C: cls}}
 	}
 	if len(args) > 0 || len(exprs) > 0 {
 		f.errorf(n, "%s.new with arguments is not supported", cls.Name)
@@ -408,7 +408,7 @@ func (f *fctx) genGoTypeNew(n parser.Node, cls *Class, args []parser.Node, exprs
 	if len(t.Args) > 0 {
 		targs = "[" + f.c.goTypes(t.Args) + "]"
 	}
-	return expr{code: cls.ctorName() + targs + "()", typ: t}
+	return expr{x: goExpr(cls.ctorName() + targs + "()"), typ: t}
 }
 
 // inheritedSelfNew is a gem class method's `new(...)` on self where a subclass defines its own initialize
@@ -419,7 +419,7 @@ func (f *fctx) inheritedSelfNew(n *parser.CallNode) (expr, bool) {
 		!f.owner.metaOf.isStruct() || !f.owner.metaOf.descendantDefines("initialize", true) {
 		return expr{}, false
 	}
-	self := withNode(f.coerceX(n, expr{code: f.selfCode, typ: f.selfType}, TAny{}), TAny{})
+	self := withNode(f.coerceX(n, expr{x: goExpr(f.selfCode), typ: f.selfType}, TAny{}), TAny{})
 	if n.Block != nil {
 		return f.universalBlockCall(n, self, "new", callArgs(n), n.Block), true
 	}
@@ -432,7 +432,7 @@ func (f *fctx) inheritedSelfNew(n *parser.CallNode) (expr, bool) {
 func (f *fctx) genPerRunClass(n *parser.CallNode, cls *Class) expr {
 	k := f.newTmp()
 	f.emit("%s := &%s{}", k, cls.meta.Name)
-	obj := &exprNode{Node: n, e: expr{code: k, typ: TClass{C: cls.meta}}}
+	obj := &exprNode{Node: n, e: expr{x: goExpr(k), typ: TClass{C: cls.meta}}}
 	if h, ok := f.c.hookCall(classHook{name: "inherited", cls: cls, node: n}).(*parser.CallNode); ok {
 		h.Arguments = &parser.ArgumentsNode{Arguments: []parser.Node{obj}}
 		f.genStmt(h, tail{})
@@ -442,7 +442,7 @@ func (f *fctx) genPerRunClass(n *parser.CallNode, cls *Class) expr {
 		args = append(args, &parser.LocalVariableReadNode{Name: name, Location: n.Location})
 	}
 	f.genStmt(&parser.CallNode{Location: n.Location, Receiver: obj, Name: anonBodyName, Arguments: &parser.ArgumentsNode{Arguments: args}}, tail{})
-	return expr{code: k, typ: TClass{C: cls.meta}}
+	return expr{x: goExpr(k), typ: TClass{C: cls.meta}}
 }
 
 // newInstance is the instance a template's `X.new` builds (decision 308): the expected one, else the type arguments
@@ -593,7 +593,7 @@ func (f *fctx) sysErrorArgs(n parser.Node, cls *Class, args []parser.Node, exprs
 		msg = fmt.Sprintf("rbSysLocMessage(%s, %s)", f.coerce(args[1], loc, f.cls("String")), msg)
 	}
 	code := fmt.Sprintf("rbSysMessage((*%s)(nil), %s)", cls.Name, msg)
-	return []parser.Node{&exprNode{Node: n, e: expr{code: code, typ: str}}}, true
+	return []parser.Node{&exprNode{Node: n, e: expr{x: goExpr(code), typ: str}}}, true
 }
 
 // inValueGen is whether the function being compiled is one of a Struct/Data's generated methods (valueClassSource).

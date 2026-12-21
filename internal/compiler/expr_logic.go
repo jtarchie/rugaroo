@@ -12,11 +12,11 @@ import (
 func (f *fctx) truthyQuiet(e expr) string {
 	switch {
 	case isClass(e.typ, "Boolean"):
-		return "bool(" + e.code + ")"
+		return "bool(" + e.src() + ")"
 	case isOpt(e.typ):
-		return optTruthy(e.code, e.typ)
+		return optTruthy(e.src(), e.typ)
 	case isAny(e.typ), unionFalsy(e.typ):
-		return "rbTruthy(" + e.code + ")"
+		return "rbTruthy(" + e.src() + ")"
 	}
 	return ""
 }
@@ -86,16 +86,16 @@ func (f *fctx) lift(n parser.Node, expected Type, gen func(t tail)) expr {
 			gen(tail{})
 		}
 		if isNil(typ) { // every branch is nil (`if c then end`): the value is nil, not void
-			return expr{code: "nil", typ: TNil{}, lit: true}
+			return expr{x: goExpr("nil"), typ: TNil{}, lit: true}
 		}
-		return expr{code: "", typ: TVoid{}, stmt: true}
+		return expr{x: goExpr(""), typ: TVoid{}, stmt: true}
 	}
 	tmp := f.newTmp()
 	f.varDecl(tmp, f.c.goType(typ), nil)
 	if !once {
 		gen(tail{kind: tailAssign, target: tmp, typ: typ})
 	}
-	return expr{code: tmp, typ: typ}
+	return expr{x: goExpr(tmp), typ: typ}
 }
 
 func (f *fctx) joinAll(n parser.Node, types []Type) Type { return f.joinAllFrom(n, types, nil) }
@@ -232,15 +232,15 @@ func (f *fctx) genOr(n *parser.OrNode) expr {
 			stmts = f.capture(func() { rc = f.genRight(n.Left, n.Right, l.typ) })
 		}
 		if stmts.Len() == 0 {
-			return expr{code: "(" + l.code + " || " + rc.code + ")", typ: l.typ}
+			return expr{x: goExpr("(" + l.src() + " || " + rc.src() + ")"), typ: l.typ}
 		}
 		tmp := f.newTmp()
 		f.define(tmp, goIdentOr(f.materialize(l)))
 		f.openIf(nil, leaf("!"+tmp))
 		f.buf.add(stmts)
-		f.emit("\t%s = %s", tmp, rc.code)
+		f.emit("\t%s = %s", tmp, rc.src())
 		f.emit("}")
-		return expr{code: tmp, typ: l.typ}
+		return expr{x: goExpr(tmp), typ: l.typ}
 	}
 	untyped := isAny(lElem)
 	if iv, ok := n.Left.(*parser.InstanceVariableReadNode); ok && !isOpt(l.typ) && f.scope.lookup(ivarNarrowKey(iv.Name)) != nil {
@@ -279,9 +279,9 @@ func (f *fctx) genOr(n *parser.OrNode) expr {
 		f.emit("\t%s = %s", tmp, lt)
 	case boolL:
 		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(lt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(f.materialize(l)))}}, goIdentOr(lt))
-		f.emit("\t%s = %s", tmp, f.coerce(n, expr{code: lt, typ: l.typ}, typ))
+		f.emit("\t%s = %s", tmp, f.coerce(n, expr{x: goExpr(lt), typ: l.typ}, typ))
 	default:
-		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(lt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(l.code))}}, goIdentOr(optTruthy(lt, l.typ)))
+		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(lt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(l.src()))}}, goIdentOr(optTruthy(lt, l.typ)))
 		f.emit("\t%s = %s", tmp, f.coerce(n, withDeref(lt, l.typ, expr{typ: lElem}), typ))
 	}
 	f.emit("} else {")
@@ -294,7 +294,7 @@ func (f *fctx) genOr(n *parser.OrNode) expr {
 	}
 	f.indent--
 	f.emit("}")
-	return expr{code: tmp, typ: typ}
+	return expr{x: goExpr(tmp), typ: typ}
 }
 
 // genUnionOr is `l || r` on a union l (decision 150): l when truthy (its
@@ -318,8 +318,8 @@ func (f *fctx) genUnionOr(n *parser.OrNode, l expr, u TUnion) expr {
 	}
 	tmp, lt := f.newTmp(), f.newTmp()
 	f.varDecl(tmp, f.c.goType(typ), nil)
-	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(lt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(l.code))}}, leaf("rbTruthy("+lt+")"))
-	f.emit("\t%s = %s", tmp, f.coerce(n, expr{code: lt, typ: TAny{}}, typ)) // a member, so the check passes
+	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(lt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(l.src()))}}, leaf("rbTruthy("+lt+")"))
+	f.emit("\t%s = %s", tmp, f.coerce(n, expr{x: goExpr(lt), typ: TAny{}}, typ)) // a member, so the check passes
 	f.emit("} else {")
 	f.indent++
 	re := f.operandAgain(r, once, func() expr { return f.genRight(n.Left, n.Right, lElem) })
@@ -330,7 +330,7 @@ func (f *fctx) genUnionOr(n *parser.OrNode, l expr, u TUnion) expr {
 	}
 	f.indent--
 	f.emit("}")
-	return expr{code: tmp, typ: typ}
+	return expr{x: goExpr(tmp), typ: typ}
 }
 
 // genRight: the left of `l && r` / `l || r` always ran first, so a local it nil-guarded a call on is not nil here (decision 357).
@@ -367,15 +367,15 @@ func (f *fctx) genAnd(n *parser.AndNode) expr {
 			stmts = f.capture(func() { rc = f.genRight(n.Left, n.Right, nil) })
 		}
 		if stmts.Len() == 0 {
-			return expr{code: "(" + l.code + " && " + rc.code + ")", typ: l.typ}
+			return expr{x: goExpr("(" + l.src() + " && " + rc.src() + ")"), typ: l.typ}
 		}
 		tmp := f.newTmp()
 		f.define(tmp, goIdentOr(f.materialize(l)))
 		f.openIf(nil, goIdentOr(tmp))
 		f.buf.add(stmts)
-		f.emit("\t%s = %s", tmp, rc.code)
+		f.emit("\t%s = %s", tmp, rc.src())
 		f.emit("}")
-		return expr{code: tmp, typ: l.typ}
+		return expr{x: goExpr(tmp), typ: l.typ}
 	}
 	if !boolL && !isOpt(l.typ) && !isAny(l.typ) && !isNil(l.typ) && !unionFalsy(l.typ) {
 		// the left is never nil or false: the value is the right
@@ -403,10 +403,10 @@ func (f *fctx) genAnd(n *parser.AndNode) expr {
 	tmp, lt := f.newTmp(), f.newTmp()
 	f.varDecl(tmp, f.c.goType(typ), nil)
 	if isNil(l.typ) { // `nil && x`: x is dead, but still compiled (like `if nil`)
-		lt = f.valueOf(l).code
+		lt = f.valueOf(l).src()
 		f.openIf(nil, leaf("false"))
 	} else {
-		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(lt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(f.materialize(l)))}}, goIdentOr(f.truthy(n.Left, expr{code: lt, typ: l.typ})))
+		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(lt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(f.materialize(l)))}}, goIdentOr(f.truthy(n.Left, expr{x: goExpr(lt), typ: l.typ})))
 	}
 	f.indent++
 	f.push()
@@ -423,13 +423,13 @@ func (f *fctx) genAnd(n *parser.AndNode) expr {
 	switch {
 	case unionL: // nil or false: checked into the result type, which holds both
 		f.emit("} else {")
-		f.emit("\t%s = %s", tmp, f.coerce(n, expr{code: lt, typ: TAny{}}, typ))
+		f.emit("\t%s = %s", tmp, f.coerce(n, expr{x: goExpr(lt), typ: TAny{}}, typ))
 	case isAny(typ) || optBool:
 		f.emit("} else {")
-		f.emit("\t%s = %s", tmp, f.coerce(n, expr{code: lt, typ: l.typ}, typ))
+		f.emit("\t%s = %s", tmp, f.coerce(n, expr{x: goExpr(lt), typ: l.typ}, typ))
 	}
 	f.emit("}")
-	return expr{code: tmp, typ: typ}
+	return expr{x: goExpr(tmp), typ: typ}
 }
 
 // operand is an expression generated ahead of its emission: its value and the statements it emitted.

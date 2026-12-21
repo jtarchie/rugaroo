@@ -327,9 +327,9 @@ func (f *fctx) genERBCall(n *parser.CallNode) (expr, bool) {
 	f.emit("}")
 	if n.Name == "run" {
 		f.exprStmt(leaf("rbWriteOut(string(" + tmp + "))"))
-		return expr{code: "", typ: TNil{}, stmt: true, done: true}, true
+		return expr{x: goExpr(""), typ: TNil{}, stmt: true, done: true}, true
 	}
-	return expr{code: tmp, typ: f.cls("String")}, true
+	return expr{x: goExpr(tmp), typ: f.cls("String")}, true
 }
 
 // erbCompile is ERB::Compiler#compile: the template as Ruby statements,

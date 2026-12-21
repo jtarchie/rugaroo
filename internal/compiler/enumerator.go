@@ -100,7 +100,7 @@ func (f *fctx) iterEnum(n parser.Node, e *entry, recv expr, codes []string, env 
 		ps = append(ps, names[i]+" "+f.c.goType(subst(m.Params[i].Type, env)))
 		inspected = append(inspected, "string(rbInspect("+names[i]+"))")
 	}
-	seq := f.callCode(e, expr{code: "r_", typ: recv.typ}, names, env)
+	seq := f.callCode(e, expr{x: goExpr("r_"), typ: recv.typ}, names, env)
 	if len(params) == 2 {
 		seq = "rbPairSeq(" + seq + ")"
 	}
@@ -110,7 +110,7 @@ func (f *fctx) iterEnum(n parser.Node, e *entry, recv expr, codes []string, env 
 	}
 	code := fmt.Sprintf("func(%s) %s { return rbEnumOf(%s, any(r_), %s, nil, nil) }(%s)",
 		strings.Join(ps, ", "), f.c.goType(et), seq, meth, strings.Join(append([]string{f.materialize(recv)}, codes...), ", "))
-	return expr{code: code, typ: et}, true
+	return expr{x: goExpr(code), typ: et}, true
 }
 
 // iterEnumType is the Enumerator a blockless call of the prelude iterator m answers (iterEnum): of what its block
@@ -168,7 +168,7 @@ func (f *fctx) genToEnum(n *parser.CallNode) (expr, bool) {
 		call = freeFuncName(m) + targs + "(" + f.selfCode + comma(strings.Join(as, ", ")) + ")"
 	}
 	code := fmt.Sprintf("rbEnumOf(rbSeq(func(y func(%s)) { %s }), any(%s), %q, nil, nil)", elem, call, f.selfCode, name)
-	return expr{code: code, typ: typ}, true
+	return expr{x: goExpr(code), typ: typ}, true
 }
 
 // selfEnumType is the Enumerator a method's own `to_enum`/`enum_for` (bare, or naming the method) answers, by its
@@ -376,11 +376,11 @@ func (f *fctx) genUserToEnum(n *parser.CallNode, expected Type) (expr, bool) {
 		return expr{}, false
 	}
 	r := f.valueOf(f.genExpr(n.Receiver, nil))
-	r.code = f.pinSimple(r.code)
+	r.x = goExpr(f.pinSimple(r.src()))
 	var as []parser.Node
 	for _, a := range args {
 		v := f.valueOf(f.genExpr(a, nil))
-		v.code = f.pinSimple(v.code)
+		v.x = goExpr(f.pinSimple(v.src()))
 		as = append(as, &exprNode{Node: a, e: v})
 	}
 	outerLoc, innerLoc := n.Location, *n.MessageLoc

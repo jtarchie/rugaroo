@@ -126,7 +126,7 @@ func (f *fctx) genOpenURI(n parser.Node, recv *expr, name string, args []parser.
 		return f.genMethodCall(n, *recv, "__open"+suffix, call, block)
 	}
 	cls := f.c.classes["OpenURI"]
-	r := expr{code: classVar(cls), typ: TClass{C: cls.meta}, classObj: true}
+	r := expr{x: goExpr(classVar(cls)), typ: TClass{C: cls.meta}, classObj: true}
 	return f.genMethodCall(n, r, "__open_name"+suffix, append([]parser.Node{args[0]}, call...), block)
 }
 

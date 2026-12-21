@@ -28,7 +28,7 @@ func (f *fctx) markerCall(n parser.Node, recv expr, name string, args []parser.N
 		if f.reopenedMarker("NilClass", name) == nil {
 			return expr{}, false
 		}
-		return f.genMethodCall(n, expr{code: "(*NilClass)(nil)", typ: f.cls("NilClass")}, name, args, block), true
+		return f.genMethodCall(n, expr{x: goExpr("(*NilClass)(nil)"), typ: f.cls("NilClass")}, name, args, block), true
 	}
 	if f.inMarker || !isClass(recv.typ, "Boolean") || f.reopenedMarker("TrueClass", name) == nil && f.reopenedMarker("FalseClass", name) == nil {
 		return expr{}, false
@@ -37,13 +37,13 @@ func (f *fctx) markerCall(n parser.Node, recv expr, name string, args []parser.N
 		if f.reopenedMarker(cls, name) == nil { // Boolean's own answer, past this check
 			f.inMarker = true
 			defer func() { f.inMarker = false }()
-			return f.genMethodCall(n, expr{code: recv.code, typ: recv.typ}, name, args, block)
+			return f.genMethodCall(n, expr{x: recv.x, typ: recv.typ}, name, args, block)
 		}
-		return f.genMethodCall(n, expr{code: "(*" + cls + ")(nil)", typ: f.cls(cls)}, name, args, block)
+		return f.genMethodCall(n, expr{x: goExpr("(*" + cls + ")(nil)"), typ: f.cls(cls)}, name, args, block)
 	}
 	rv := f.newTmp()
 	f.define(rv, nodeOf(recv))
-	recv = expr{code: rv, typ: recv.typ}
+	recv = expr{x: goExpr(rv), typ: recv.typ}
 	var te, fe expr
 	f.probe(func() { te, fe = arm("TrueClass"), arm("FalseClass") })
 	t, ok := join(te.typ, fe.typ)
@@ -61,7 +61,7 @@ func (f *fctx) markerCall(n parser.Node, recv expr, name string, args []parser.N
 	f.assignTo(out, f.coerceX(n, arm("FalseClass"), t))
 	f.indent--
 	f.emit("}")
-	return expr{code: out, typ: t}, true
+	return expr{x: goExpr(out), typ: t}, true
 }
 
 // rubyShapedCall: calls whose MRI result needs another shape than the prelude method's typing gives (decision 241).
@@ -129,5 +129,5 @@ func (f *fctx) mixedArrayOp(n parser.Node, recv expr, name string, args []parser
 	r = f.noteConv(n, fmt.Sprintf("rbAs[%s](%s, %q)", f.c.goType(j), r, j.String()))
 	arg := f.genExpr(args[0], nil)
 	ac := f.noteConv(n, fmt.Sprintf("rbAs[%s](%s, %q)", f.c.goType(j), f.coerce(args[0], arg, TAny{}), j.String()))
-	return f.genMethodCall(n, expr{code: r, typ: j}, name, []parser.Node{&exprNode{e: expr{code: ac, typ: j}}}, nil), true
+	return f.genMethodCall(n, expr{x: goExpr(r), typ: j}, name, []parser.Node{&exprNode{e: expr{x: goExpr(ac), typ: j}}}, nil), true
 }

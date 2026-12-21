@@ -1280,11 +1280,11 @@ func (f *fctx) intOpCode(m *Method, recv expr, argList string) (string, bool) {
 	case !ok:
 		return "", false
 	case wrapFile && m.GoName == "Op_neg":
-		return "(-" + recv.code + ")", true
+		return "(-" + recv.src() + ")", true
 	case wrapFile:
-		return "(" + recv.code + " " + op + " " + argList + ")", true
+		return "(" + recv.src() + " " + op + " " + argList + ")", true
 	}
-	return "rbIntChecked" + strings.TrimPrefix(m.GoName, "Op_") + "(" + recv.code + comma(argList) + ")", true
+	return "rbIntChecked" + strings.TrimPrefix(m.GoName, "Op_") + "(" + recv.src() + comma(argList) + ")", true
 }
 
 // classEvalSites are boot's class_eval call sites, known before any file is collected: a gem file the traced entry loads

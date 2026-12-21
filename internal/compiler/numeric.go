@@ -61,16 +61,16 @@ func (f *fctx) userCoerce(n parser.Node, recv expr, e *entry, args []parser.Node
 	}
 	pair := f.genMethodCall(n, x, "coerce", []parser.Node{&exprNode{Node: n, e: recv}}, nil)
 	if tt, ok := pair.typ.(TTuple); ok && len(tt.Elems) == 2 {
-		r := f.genMethodCall(n, expr{code: "p.F0", typ: tt.Elems[0]}, name, []parser.Node{&exprNode{Node: n, e: expr{code: "p.F1", typ: tt.Elems[1]}}}, nil)
-		return expr{code: fmt.Sprintf("func(p %s) %s { return %s }(%s)", f.c.goType(pair.typ), f.c.goType(r.typ), r.code, pair.code), typ: r.typ}, nil, true
+		r := f.genMethodCall(n, expr{x: goExpr("p.F0"), typ: tt.Elems[0]}, name, []parser.Node{&exprNode{Node: n, e: expr{x: goExpr("p.F1"), typ: tt.Elems[1]}}}, nil)
+		return expr{x: goExpr(fmt.Sprintf("func(p %s) %s { return %s }(%s)", f.c.goType(pair.typ), f.c.goType(r.typ), r.src(), pair.src())), typ: r.typ}, nil, true
 	}
 	if pc, ok := pair.typ.(TClass); ok && pc.C.RubyName == "Array" && len(pc.Args) == 1 && numLevel(classOf(pc.Args[0])) >= 0 {
-		r := f.genMethodCall(n, expr{code: "a[0]", typ: pc.Args[0]}, name, []parser.Node{&exprNode{Node: n, e: expr{code: "a[1]", typ: pc.Args[0]}}}, nil)
-		return expr{code: fmt.Sprintf("func(p %s) %s { a := p.s; if len(a) != 2 { panic(NewTypeError(Ref(String(\"coerce must return [x, y]\")))) }; return %s }(%s)", f.c.goType(pair.typ), f.c.goType(r.typ), r.code, pair.code), typ: r.typ}, nil, true
+		r := f.genMethodCall(n, expr{x: goExpr("a[0]"), typ: pc.Args[0]}, name, []parser.Node{&exprNode{Node: n, e: expr{x: goExpr("a[1]"), typ: pc.Args[0]}}}, nil)
+		return expr{x: goExpr(fmt.Sprintf("func(p %s) %s { a := p.s; if len(a) != 2 { panic(NewTypeError(Ref(String(\"coerce must return [x, y]\")))) }; return %s }(%s)", f.c.goType(pair.typ), f.c.goType(r.typ), r.src(), pair.src())), typ: r.typ}, nil, true
 	}
-	r := f.genDynCall(n, expr{code: "a[0]", typ: TAny{}}, name, []parser.Node{&exprNode{Node: n, e: expr{code: "a[1]", typ: TAny{}}}})
+	r := f.genDynCall(n, expr{x: goExpr("a[0]"), typ: TAny{}}, name, []parser.Node{&exprNode{Node: n, e: expr{x: goExpr("a[1]"), typ: TAny{}}}})
 	code := fmt.Sprintf("func(p any) any { a := rbToAry(p).s; if len(a) != 2 { panic(NewTypeError(Ref(String(\"coerce must return [x, y]\")))) }; return %s }(%s)", f.coerce(n, r, TAny{}), f.coerce(n, pair, TAny{}))
-	return expr{code: code, typ: TAny{}}, nil, true
+	return expr{x: goExpr(code), typ: TAny{}}, nil, true
 }
 
 // numericTower: a mix no twin takes converts its lower operand up numTower and runs typed, as MRI's coerce; Comparable's go through rbNum, as clamp answers the bound itself. Arguments are generated once and handed back as exprNodes, since probing them first made nested arithmetic exponential.
@@ -248,7 +248,7 @@ func (f *fctx) numericMix(n parser.Node, recv expr, e *entry, args []parser.Node
 		// gem code: an Integer against an untyped value that is a Float when it runs compares as numbers, where the
 		// implicit conversion truncated it or raised (prism's `common_whitespace < result`, Float::MAX; decision 496)
 		x := f.genExpr(args[0], nil)
-		return expr{code: fmt.Sprintf("rbIntCmpAny('%c', %s, %s)", op, recv.code, f.coerce(args[0], x, TAny{})), typ: f.cls("Boolean")}
+		return expr{x: goExpr(fmt.Sprintf("rbIntCmpAny('%c', %s, %s)", op, recv.src(), f.coerce(args[0], x, TAny{}))), typ: f.cls("Boolean")}
 	}
 	x, args, ok := f.numericTower(n, recv, e, args, block)
 	if ok {
@@ -295,7 +295,7 @@ func (f *fctx) numericMix(n parser.Node, recv expr, e *entry, args []parser.Node
 	}
 	widen := func(x expr) expr {
 		if isClass(x.typ, "Integer") {
-			return expr{code: "Float(" + x.code + ")", typ: f.cls("Float")}
+			return expr{x: goExpr("Float(" + x.src() + ")"), typ: f.cls("Float")}
 		}
 		return x
 	}
@@ -323,12 +323,12 @@ func (f *fctx) rbNumCall(n parser.Node, m *Method, recv string, args []string) e
 	}
 	code := freeFuncName(m) + "[rbNum](" + strings.Join(boxed, ", ") + ")"
 	if v, ok := m.Ret.(TVar); ok && v.Name == "Self" {
-		return expr{code: code + ".v", typ: TAny{}}
+		return expr{x: goExpr(code + ".v"), typ: TAny{}}
 	}
 	if m.generic() || mentionsVar(m.Ret) {
 		f.errorf(n, "%s with an Integer and a Float is not supported", m.Name)
 	}
-	return expr{code: code, typ: m.Ret}
+	return expr{x: goExpr(code), typ: m.Ret}
 }
 
 // isFloatInfinity is the constant Float::INFINITY.

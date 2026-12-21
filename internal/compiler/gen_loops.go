@@ -431,7 +431,7 @@ func (f *fctx) breakCatchAssign(n parser.Node, t tail) bool {
 		return false
 	}
 	held := *w
-	held.Value = &exprNode{Node: c, e: expr{code: res, typ: TAny{}}}
+	held.Value = &exprNode{Node: c, e: expr{x: goExpr(res), typ: TAny{}}}
 	f.genStmt(&held, t)
 	return true
 }
@@ -455,7 +455,7 @@ func (f *fctx) gemBreakValue(n *parser.BreakNode) bool {
 			return true
 		}
 		for _, a := range n.Arguments.Arguments {
-			if v := f.genExpr(a, nil); v.code != "" && !v.done && !pureNode(a) {
+			if v := f.genExpr(a, nil); v.src() != "" && !v.done && !pureNode(a) {
 				f.discardStmt(nodeOf(v))
 			}
 		}
@@ -509,7 +509,7 @@ func (f *fctx) genBreakCatchValue(c *parser.CallNode, b *parser.BlockNode, t tai
 	f.emit("\tdefer rbBreakRecoverTo(%q, &%s)", bc.id, tmp)
 	out.WriteString(body)
 	f.emit("}()")
-	f.applyTail(c, expr{code: tmp, typ: TAny{}}, t)
+	f.applyTail(c, expr{x: goExpr(tmp), typ: TAny{}}, t)
 }
 
 // genBreakCatch is a call statement whose block has a `break`: when the block is a closure (decision 4), the
@@ -640,7 +640,7 @@ func (f *fctx) emitNext(n parser.Node, l *loopFrame) {
 		case isClass(t.typ, "Boolean"): // nil is falsy
 			f.returnStmt(leaf("false"))
 		default:
-			f.returnStmt(f.coerceX(n, expr{code: "nil", typ: TNil{}}, t.typ))
+			f.returnStmt(f.coerceX(n, expr{x: goExpr("nil"), typ: TNil{}}, t.typ))
 		}
 	case l.next != "":
 		f.emit("goto %s", l.next)

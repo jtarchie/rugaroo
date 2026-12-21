@@ -522,7 +522,7 @@ func TestEndsCall(t *testing.T) {
 		"a + f(x)":         false,
 		"[]any{f()}":       false,
 	} {
-		if got := endsCall(expr{code: c}); got != want {
+		if got := endsCall(expr{x: goExpr(c)}); got != want {
 			t.Errorf("endsCall(%q) = %t, want %t", c, got, want)
 		}
 	}

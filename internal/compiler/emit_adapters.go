@@ -425,7 +425,7 @@ func kwAdapterArgs(sm *Method, env map[string]Type) []parser.Node {
 	var args []parser.Node
 	kh := &parser.KeywordHashNode{}
 	for i, p := range sm.Params {
-		a := &exprNode{e: expr{code: goParamName(sm.Params, i), typ: subst(p.Type, env)}}
+		a := &exprNode{e: expr{x: goExpr(goParamName(sm.Params, i)), typ: subst(p.Type, env)}}
 		switch {
 		case p.KwRest:
 			kh.Elements = append(kh.Elements, &parser.AssocSplatNode{Value: a})
@@ -587,13 +587,13 @@ func (c *Compiler) adapterBody(cls *Class, e entry, s slot) string {
 	}
 	if kwSlot(e.M, s.e.M) {
 		env := c.slotEnv(s)
-		recv := expr{code: "self", typ: TClass{C: cls}}
+		recv := expr{x: goExpr("self"), typ: TClass{C: cls}}
 		res := f.callEntry(&parser.NilNode{}, &e, recv, kwAdapterArgs(s.e.M, env), nil)
 		ret := subst(s.e.M.Ret, env)
 		switch {
 		case !isVoid(ret):
 			f.returnStmt(f.coerceX(&parser.NilNode{}, res, ret))
-		case res.code != "":
+		case res.src() != "":
 			f.exprStmt(nodeOf(res))
 		}
 		return f.buf.String()
@@ -608,15 +608,15 @@ func (c *Compiler) adapterBody(cls *Class, e entry, s slot) string {
 			return f.buf.String()
 		}
 	}
-	recv := expr{code: "self", typ: TClass{C: cls}}
+	recv := expr{x: goExpr("self"), typ: TClass{C: cls}}
 	env, oenv := c.slotEnv(s), composeEnv(e.Env, nil)
 	oenv["Self"] = recv.typ
 	args := make([]parser.Node, n)
 	for i, p := range s.e.M.Params[:n] {
-		a := expr{code: goParamName(s.e.M.Params, i), typ: subst(p.Type, env)}
+		a := expr{x: goExpr(goParamName(s.e.M.Params, i)), typ: subst(p.Type, env)}
 		to := subst(paramAt(e.M, i).Type, oenv)
 		if tc, ok := to.(TClass); ok && tc.C.isStruct() && !c.adapts(a.typ, to, false) {
-			a = expr{code: a.code + ".(" + c.goType(to) + ")", typ: to} // narrower: assert
+			a = expr{x: goExpr(a.src() + ".(" + c.goType(to) + ")"), typ: to} // narrower: assert
 		}
 		args[i] = &exprNode{e: a}
 	}
@@ -629,10 +629,10 @@ func (c *Compiler) adapterBody(cls *Class, e entry, s slot) string {
 		// a gem override's untyped value under a typed slot: what fits, else the slot's zero (its last statement is
 		// often an ivar assignment the caller ignores: rubocop's Ext::RegexpNode#assign_properties(*) sets @parsed_tree
 		// where Parser's answers the location); a typed mismatch is checkAdaptable's error instead
-		f.returnStmt(leaf(fmt.Sprintf("rbAsOrZero[%s](%s)", c.goType(ret), res.code)))
+		f.returnStmt(leaf(fmt.Sprintf("rbAsOrZero[%s](%s)", c.goType(ret), res.src())))
 	case !isVoid(ret):
 		f.returnStmt(f.coerceX(&parser.NilNode{}, res, ret))
-	case res.code != "":
+	case res.src() != "":
 		f.exprStmt(nodeOf(res))
 	}
 	return f.buf.String()
@@ -648,7 +648,7 @@ func restSlot(m, sm *Method) bool {
 
 // restAdapterBody calls m with as many of rest_'s elements as were passed, or raises MRI's ArgumentError.
 func (c *Compiler) restAdapterBody(f *fctx, cls *Class, e entry, s slot) string {
-	recv := expr{code: "self", typ: TClass{C: cls}}
+	recv := expr{x: goExpr("self"), typ: TClass{C: cls}}
 	env := c.slotEnv(s)
 	elem := subst(s.e.M.Params[0].Type, env)
 	ret := subst(s.e.M.Ret, env)
@@ -656,7 +656,7 @@ func (c *Compiler) restAdapterBody(f *fctx, cls *Class, e entry, s slot) string 
 	for k := req; k <= maxArgs; k++ {
 		args := make([]parser.Node, k)
 		for i := range k {
-			args[i] = &exprNode{e: expr{code: fmt.Sprintf("rest_[%d]", i), typ: elem}}
+			args[i] = &exprNode{e: expr{x: goExpr(fmt.Sprintf("rest_[%d]", i)), typ: elem}}
 		}
 		f.openIf(nil, leaf(fmt.Sprintf("len(rest_) == %d", k)))
 		f.indent++
@@ -664,7 +664,7 @@ func (c *Compiler) restAdapterBody(f *fctx, cls *Class, e entry, s slot) string 
 		switch {
 		case !isVoid(ret):
 			f.returnStmt(f.coerceX(&parser.NilNode{}, res, ret))
-		case res.code != "":
+		case res.src() != "":
 			f.exprStmt(nodeOf(res))
 			f.bareReturn()
 		default:
@@ -837,7 +837,7 @@ func (c *Compiler) dynAdapterBody(cls *Class, e entry, s slot) string {
 			f.define("args_", leaf(fmt.Sprintf("make([]any, 0, %d+len(rest_))", len(sm.Params))))
 			continue
 		}
-		vals = append(vals, f.coerce(nil, expr{code: goParamName(sm.Params, i), typ: t}, TAny{}))
+		vals = append(vals, f.coerce(nil, expr{x: goExpr(goParamName(sm.Params, i)), typ: t}, TAny{}))
 	}
 	if rest == "" {
 		f.define("args_", leaf(fmt.Sprintf("make([]any, 0, %d)", len(sm.Params)+1)))
@@ -848,7 +848,7 @@ func (c *Compiler) dynAdapterBody(cls *Class, e entry, s slot) string {
 	for _, p := range sm.Params {
 		if p.Rest {
 			f.emit("for _, x := range rest_ {")
-			f.emit("\targs_ = append(args_, %s)", f.coerce(nil, expr{code: "x", typ: subst(p.Type, env)}, TAny{}))
+			f.emit("\targs_ = append(args_, %s)", f.coerce(nil, expr{x: goExpr("x"), typ: subst(p.Type, env)}, TAny{}))
 			f.emit("}")
 		}
 	}
@@ -857,13 +857,13 @@ func (c *Compiler) dynAdapterBody(cls *Class, e entry, s slot) string {
 		if !anyRestBlock(sm.Block) { // the slot's typed block as an untyped one: each value asserted in, its result boxed out
 			bargs := make([]string, len(sm.Block.Params))
 			for i, p := range sm.Block.Params {
-				bargs[i] = f.coerce(nil, expr{code: fmt.Sprintf("rbArgAt(xs, %d)", i), typ: TAny{}}, subst(p, env))
+				bargs[i] = f.coerce(nil, expr{x: goExpr(fmt.Sprintf("rbArgAt(xs, %d)", i)), typ: TAny{}}, subst(p, env))
 			}
 			call := "blk(" + strings.Join(bargs, ", ") + ")"
 			if bret := subst(sm.Block.Ret, env); isVoid(bret) {
 				fn = "func(xs ...any) any { " + call + "; return nil }"
 			} else {
-				fn = "func(xs ...any) any { return " + f.coerce(nil, expr{code: call, typ: bret}, TAny{}) + " }"
+				fn = "func(xs ...any) any { return " + f.coerce(nil, expr{x: goExpr(call), typ: bret}, TAny{}) + " }"
 			}
 		}
 		f.openIf(nil, leaf("blk != nil"))
@@ -876,7 +876,7 @@ func (c *Compiler) dynAdapterBody(cls *Class, e entry, s slot) string {
 	if isVoid(ret) {
 		f.emit("%s", call)
 	} else {
-		f.returnStmt(f.coerceX(nil, expr{code: call, typ: TAny{}}, ret))
+		f.returnStmt(f.coerceX(nil, expr{x: goExpr(call), typ: TAny{}}, ret))
 	}
 	return f.buf.String()
 }

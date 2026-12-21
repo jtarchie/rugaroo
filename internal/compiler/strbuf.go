@@ -50,11 +50,11 @@ func (f *fctx) strSnap(e expr) expr {
 	switch t := e.typ.(type) {
 	case TStrBuf:
 		f.strCheckCut()
-		return expr{code: e.code + ".str()", typ: f.cls("String")}
+		return expr{x: goExpr(e.src() + ".str()"), typ: f.cls("String")}
 	case TOpt:
 		if isStrBuf(t.Elem) {
 			f.strCheckCut()
-			return expr{code: "rbStrBufOpt(" + e.code + ")", typ: TOpt{Elem: f.cls("String")}}
+			return expr{x: goExpr("rbStrBufOpt(" + e.src() + ")"), typ: TOpt{Elem: f.cls("String")}}
 		}
 	case TAny, TClass, TFunc, TNil, TTuple, TUnion, TVar, TVoid:
 	}
@@ -98,13 +98,13 @@ func (f *fctx) strFreshWrap(n parser.Node, e expr) expr {
 			}
 			f.c.strLitBufs[k] = name
 		}
-		f.c.addPkgVar(fmt.Sprintf("var %s = &StrBuf{b: []byte(%s), frozen: true}", name, e.code))
-		return expr{code: name, typ: TStrBuf{}}
+		f.c.addPkgVar(fmt.Sprintf("var %s = &StrBuf{b: []byte(%s), frozen: true}", name, e.src()))
+		return expr{x: goExpr(name), typ: TStrBuf{}}
 	}
-	if e.code == `""` || e.code == `String.Op_pos(String(""))` {
-		return expr{code: "(&StrBuf{})", typ: TStrBuf{}}
+	if e.src() == `""` || e.src() == `String.Op_pos(String(""))` {
+		return expr{x: goExpr("(&StrBuf{})"), typ: TStrBuf{}}
 	}
-	return expr{code: "rbStrBuf(" + e.code + ")", typ: TStrBuf{}}
+	return expr{x: goExpr("rbStrBuf(" + e.src() + ")"), typ: TStrBuf{}}
 }
 
 func firstLine(s string) string {
@@ -118,26 +118,26 @@ func firstLine(s string) string {
 func (f *fctx) strCoerce(n parser.Node, e expr, to Type) (string, bool) {
 	switch {
 	case typeEq(e.typ, to):
-		return e.code, true
+		return e.src(), true
 	case isNil(e.typ) && !isStrBuf(to):
 		return "", false
 	case f.pass != 2: // the analysis pass joins what a local is assigned; the emitting pass checks every flavor change
-		return e.code, true
+		return e.src(), true
 	case isNil(e.typ):
 		f.strErrorf(n, "nil reaches a String appended to through an alias (decision 543), which may not be nil here; start it fresh (`+\"\"`)")
 	}
 	if o, ok := e.typ.(TOpt); ok && isStrBuf(o.Elem) && isStrBuf(to) { // a String!? where a String! is taken: decision 20's error, or checked under --nil-check=runtime, as a plain String? is
 		if f.nilAt(n) {
-			return f.nilUnwrap(n, e, to).code, true
+			return f.nilUnwrap(n, e, to).src(), true
 		}
 		f.nilErrorf(n, "possibly-nil %s where %s is expected; check it first (`if x`, `x ||= ...`, `return unless x`)", e.typ, to)
 	}
 	if o, ok := to.(TOpt); ok && isStrBuf(o.Elem) && isStrBuf(e.typ) {
-		return e.code, true // a String!? is a *StrBuf, nil its nil (decision 360's leaf rule)
+		return e.src(), true // a String!? is a *StrBuf, nil its nil (decision 360's leaf rule)
 	}
 	if isStrBuf(to) && isClass(e.typ, "String") {
 		if f.strViewOK > 0 { // a container's compare operand, read and dropped: no place holds the wrapper
-			return "rbStrBufView(" + e.code + ")", true
+			return "rbStrBufView(" + e.src() + ")", true
 		}
 		f.strErrorf(n, "undefined method << for String: a String that something else may hold reaches a String appended to through an alias (decision 543), which rugaroo shares as a mutable String; start it fresh (`+\"\"`, `String.new` or `.dup`)")
 	}
@@ -273,7 +273,7 @@ func (f *fctx) strBufBang(n *parser.CallNode, recv expr, args []parser.Node) (ex
 	f.define(r, nodeOf(recv))
 	if strEditNames[n.Name] { // as a gem's rebinding edit (decision 172), written back into the shared contents
 		cur := func() string { return r + ".str()" }
-		write := func(e expr) { f.exprStmt(leaf(fmt.Sprintf("%s.replace(%s)", r, e.code))) }
+		write := func(e expr) { f.exprStmt(leaf(fmt.Sprintf("%s.replace(%s)", r, e.src()))) }
 		if n.Name == "slice!" {
 			return f.stringSliceBang(n, args, cur, write)
 		}
@@ -281,14 +281,14 @@ func (f *fctx) strBufBang(n *parser.CallNode, recv expr, args []parser.Node) (ex
 	}
 	plain := *n
 	plain.Name = strBangPlain(n.Name)
-	nv := f.strLate(&plain, expr{code: r, typ: TStrBuf{}}, args)
+	nv := f.strLate(&plain, expr{x: goExpr(r), typ: TStrBuf{}}, args)
 	if !typeEq(nv.typ, f.cls("String")) {
 		f.strErrorf(n, "%s on a mutable String: %s answers %s, not a String (decision 573)", n.Name, plain.Name, nv.typ)
 	}
 	if kind == "self" {
-		return expr{code: r + ".replace(" + nv.code + ")", typ: TStrBuf{}}, true
+		return expr{x: goExpr(r + ".replace(" + nv.src() + ")"), typ: TStrBuf{}}, true
 	}
-	return expr{code: r + ".bang(" + nv.code + ")", typ: TOpt{Elem: TStrBuf{}}}, true
+	return expr{x: goExpr(r + ".bang(" + nv.src() + ")"), typ: TOpt{Elem: TStrBuf{}}}, true
 }
 
 // strBufCall compiles a call on a mutable String: an append or identity on the pointer, else a read of its snapshot.
@@ -327,7 +327,7 @@ func (f *fctx) strBufRecvNN(n *parser.CallNode, recv expr) expr {
 	if n.IsSAFE_NAVIGATION() {
 		f.strErrorf(n, "&.%s on a mutable String that may be nil is not supported yet (decision 543)", n.Name)
 	}
-	return expr{code: fmt.Sprintf("rbStrBufNN(%s, %q)", recv.code, n.Name), typ: TStrBuf{}}
+	return expr{x: goExpr(fmt.Sprintf("rbStrBufNN(%s, %q)", recv.src(), n.Name)), typ: TStrBuf{}}
 }
 
 // strAppArg is the String an argument of an append on a mutable String adds.
@@ -339,11 +339,11 @@ func (f *fctx) strAppArg(n *parser.CallNode, a parser.Node) string {
 	str := f.cls("String")
 	switch {
 	case isStrBuf(x.typ):
-		return x.code + ".str()"
+		return x.src() + ".str()"
 	case typeEq(x.typ, str):
-		return x.code
+		return x.src()
 	case typeEq(x.typ, TOpt{Elem: str}):
-		return "rbMustStr(" + x.code + ")"
+		return "rbMustStr(" + x.src() + ")"
 	case isUnknown(x.typ) && f.c.unknownNow(): // an inference round: the argument's type is not settled yet
 		return "String(\"\")"
 	case appendArgAtRunTime(x.typ):
@@ -361,10 +361,10 @@ func (f *fctx) strBufAppend(n *parser.CallNode, recv expr, args []parser.Node) (
 			f.strErrorf(n, "wrong number of arguments for String#%s", n.Name)
 		}
 		if n.Name == "<<" && isClass(f.probeType(args[0], nil), "Integer") {
-			return expr{code: recv.code + ".appInt(" + f.genExpr(args[0], nil).code + ")", typ: TStrBuf{}}, true
+			return expr{x: goExpr(recv.src() + ".appInt(" + f.genExpr(args[0], nil).src() + ")"), typ: TStrBuf{}}, true
 		}
 		method := map[string]string{"<<": "app", "replace": "replace"}[n.Name]
-		return expr{code: recv.code + "." + method + "(" + f.strAppArg(n, args[0]) + ")", typ: TStrBuf{}}, true
+		return expr{x: goExpr(recv.src() + "." + method + "(" + f.strAppArg(n, args[0]) + ")"), typ: TStrBuf{}}, true
 	case "concat", "append_as_bytes":
 		r := f.newTmp()
 		f.define(r, nodeOf(recv))
@@ -380,9 +380,9 @@ func (f *fctx) strBufAppend(n *parser.CallNode, recv expr, args []parser.Node) (
 		for _, t := range tmps {
 			f.exprStmt(leaf(fmt.Sprintf("%s.app(%s)", r, t)))
 		}
-		return expr{code: r, typ: TStrBuf{}, done: true}, true
+		return expr{x: goExpr(r), typ: TStrBuf{}, done: true}, true
 	case "clear":
-		return expr{code: recv.code + ".clear()", typ: TStrBuf{}}, true
+		return expr{x: goExpr(recv.src() + ".clear()"), typ: TStrBuf{}}, true
 	}
 	return expr{}, false
 }
@@ -398,19 +398,19 @@ func (f *fctx) strBufSelf(n *parser.CallNode, recv expr, args []parser.Node) (ex
 	}
 	switch n.Name {
 	case "freeze":
-		return expr{code: recv.code + ".freeze()", typ: TStrBuf{}}, true
+		return expr{x: goExpr(recv.src() + ".freeze()"), typ: TStrBuf{}}, true
 	case "frozen?":
-		return expr{code: "Boolean(" + recv.code + ".frozen)", typ: boolean}, true
+		return expr{x: goExpr("Boolean(" + recv.src() + ".frozen)"), typ: boolean}, true
 	case "to_s", "to_str", "itself":
-		return expr{code: recv.code, typ: TStrBuf{}}, true
+		return expr{x: recv.x, typ: TStrBuf{}}, true
 	case "+@":
-		return expr{code: recv.code + ".uplus()", typ: TStrBuf{}}, true
+		return expr{x: goExpr(recv.src() + ".uplus()"), typ: TStrBuf{}}, true
 	case "object_id", "__id__":
-		return expr{code: "rbStrBufID(" + recv.code + ")", typ: f.cls("Integer")}, true
+		return expr{x: goExpr("rbStrBufID(" + recv.src() + ")"), typ: f.cls("Integer")}, true
 	case "dup":
-		return expr{code: "rbStrClone(" + recv.code + ".str())", typ: str}, true
+		return expr{x: goExpr("rbStrClone(" + recv.src() + ".str())"), typ: str}, true
 	case "clone":
-		return expr{code: recv.code + ".cloneStr()", typ: str}, true
+		return expr{x: goExpr(recv.src() + ".cloneStr()"), typ: str}, true
 	}
 	return expr{}, false
 }
@@ -419,17 +419,17 @@ func (f *fctx) strBufSelf(n *parser.CallNode, recv expr, args []parser.Node) (ex
 func (f *fctx) strBufEqual(n *parser.CallNode, recv expr, a parser.Node) expr {
 	x := f.genExpr(a, nil)
 	if isStrBuf(x.typ) {
-		return expr{code: "Boolean(" + recv.code + " == " + x.code + ")", typ: f.cls("Boolean")}
+		return expr{x: goExpr("Boolean(" + recv.src() + " == " + x.src() + ")"), typ: f.cls("Boolean")}
 	}
 	if holdsStrBuf(x.typ) {
 		f.strErrorf(n, "equal? of a mutable String and %s is not supported yet (decision 543)", x.typ)
 	}
-	return expr{code: "rbNever(" + recv.code + ", " + f.coerce(a, x, TAny{}) + ")", typ: f.cls("Boolean")}
+	return expr{x: goExpr("rbNever(" + recv.src() + ", " + f.coerce(a, x, TAny{}) + ")"), typ: f.cls("Boolean")}
 }
 
 // strLate snapshots the receiver after the arguments ran: an argument may append to it, and MRI's method sees that.
 func (f *fctx) strLate(n *parser.CallNode, recv expr, args []parser.Node) expr {
-	snap := expr{code: recv.code + ".str()", typ: f.cls("String")}
+	snap := expr{x: goExpr(recv.src() + ".str()"), typ: f.cls("String")}
 	if len(args) == 0 || allPure(args) {
 		return f.genMethodCall(n, snap, n.Name, args, nil)
 	}
@@ -447,9 +447,9 @@ func (f *fctx) strLate(n *parser.CallNode, recv expr, args []parser.Node) expr {
 		}
 		t := f.newTmp()
 		f.define(t, nodeOf(x))
-		pinned[i] = &exprNode{Node: a, e: expr{code: t, typ: x.typ}}
+		pinned[i] = &exprNode{Node: a, e: expr{x: goExpr(t), typ: x.typ}}
 	}
-	return f.genMethodCall(n, expr{code: r + ".str()", typ: f.cls("String")}, n.Name, pinned, nil)
+	return f.genMethodCall(n, expr{x: goExpr(r + ".str()"), typ: f.cls("String")}, n.Name, pinned, nil)
 }
 
 // allPure: evaluating the arguments runs no call, so none can append to a String read before them.
@@ -537,10 +537,10 @@ func (f *fctx) strPrintValue(n *parser.CallNode) (expr, bool) {
 	t := f.newTmp()
 	f.define(t, nodeOf(x))
 	c, a := *n, *n.Arguments
-	a.Arguments = []parser.Node{&exprNode{Node: args[0], e: expr{code: t + ".str()", typ: f.cls("String")}}}
+	a.Arguments = []parser.Node{&exprNode{Node: args[0], e: expr{x: goExpr(t + ".str()"), typ: f.cls("String")}}}
 	c.Arguments = &a
 	f.emitExprStmt(n, f.genCall0(&c, nil))
-	return expr{code: t, typ: TStrBuf{}, done: true}, true
+	return expr{x: goExpr(t), typ: TStrBuf{}, done: true}, true
 }
 
 // strLateArgs: a later argument may append to a mutable String an earlier one passes, and MRI's method reads it after, so the pointer waits in a temporary and its snapshot is taken at the call.
@@ -575,7 +575,7 @@ func (f *fctx) strLateArgs(n *parser.CallNode) *parser.CallNode {
 		}
 		t := f.newTmp()
 		f.define(t, nodeOf(x))
-		x = expr{code: t, typ: x.typ}
+		x = expr{x: goExpr(t), typ: x.typ}
 		if reader {
 			x = f.strSnap(x)
 		}
@@ -598,7 +598,7 @@ func (f *fctx) strIdentity(n *parser.CallNode) (expr, bool) {
 		f.strErrorf(n, "equal? of %s and a mutable String is not supported yet (decision 543)", r.typ)
 	}
 	x := f.genExpr(args[0], nil)
-	return expr{code: "rbNever(" + x.code + ", " + f.coerce(n.Receiver, r, TAny{}) + ")", typ: f.cls("Boolean")}, true
+	return expr{x: goExpr("rbNever(" + x.src() + ", " + f.coerce(n.Receiver, r, TAny{}) + ")"), typ: f.cls("Boolean")}, true
 }
 
 // strTypeArgs refuses a mutable String where generic code would hash or keep it: only an Array's element or a Hash's value is followed (decision 543, §2.6).
@@ -826,7 +826,7 @@ func (f *fctx) strLateKey(k expr, n parser.Node, late *bool) expr {
 	*late = true
 	t := f.newTmp()
 	f.define(t, nodeOf(k))
-	return expr{code: t, typ: k.typ} // genHash snapshots it in the call that stores it
+	return expr{x: goExpr(t), typ: k.typ} // genHash snapshots it in the call that stores it
 }
 
 // strLatePin runs an operand after a late snapshot into a temporary, so it runs before the snapshot is taken.
@@ -836,7 +836,7 @@ func (f *fctx) strLatePin(e expr, n parser.Node, late bool) expr {
 	}
 	t := f.newTmp()
 	f.define(t, nodeOf(e))
-	return expr{code: t, typ: e.typ}
+	return expr{x: goExpr(t), typ: e.typ}
 }
 
 // strForeignCall refuses a call on a mutable String where strBufCall does not run: gem code (§3.2), or a path that built the call itself.
@@ -883,7 +883,7 @@ func (f *fctx) strCall(n **parser.CallNode) (expr, bool) {
 		if isOpt(rt) && f.nilAnswers(c.Name) { // `buf_or_nil.should`: nil answers a Kernel method too, as a String? does
 			r := f.genExpr(c.Receiver, nil)
 			cc := *c
-			cc.Receiver = &exprNode{Node: c.Receiver, e: expr{code: "rbStrBufOpt(" + r.code + ")", typ: TOpt{Elem: f.cls("String")}}}
+			cc.Receiver = &exprNode{Node: c.Receiver, e: expr{x: goExpr("rbStrBufOpt(" + r.src() + ")"), typ: TOpt{Elem: f.cls("String")}}}
 			*n = &cc
 			return expr{}, false
 		}

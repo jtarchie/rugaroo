@@ -18,10 +18,10 @@ func (f *fctx) genRaise(n *parser.CallNode) expr {
 	switch len(args) {
 	case 0:
 		if f.rescues > 0 { // re-raises the exception being handled
-			return expr{code: "panic(r_)", typ: TVoid{}, stmt: true, noreturn: true}
+			return expr{x: goExpr("panic(r_)"), typ: TVoid{}, stmt: true, noreturn: true}
 		}
 		{ // MRI re-raises $!, the exception a calling rescue clause handles (decision 331), else an empty RuntimeError (233; user code: 364)
-			val = f.genNew(n, f.c.classes["RuntimeError"], nil, []expr{{code: `""`, typ: f.cls("String"), lit: true}}, nil, nil)
+			val = f.genNew(n, f.c.classes["RuntimeError"], nil, []expr{{x: goExpr(`""`), typ: f.cls("String"), lit: true}}, nil, nil)
 			tmp := f.newTmp()
 			f.emit("if %s := rbErrinfo(); %s != nil {\n\tpanic(%s)\n}", tmp, tmp, tmp)
 			break
@@ -43,7 +43,7 @@ func (f *fctx) genRaise(n *parser.CallNode) expr {
 			f.c.noteDyn("new")
 			k := f.genExpr(args[0], nil)
 			msg := f.genExpr(args[1], f.cls("String"))
-			val = expr{code: "rbRaiseValue(" + f.coerce(args[0], k, TAny{}) + ", " + f.coerce(args[1], msg, TAny{}) + ")", typ: TClass{C: exc}}
+			val = expr{x: goExpr("rbRaiseValue(" + f.coerce(args[0], k, TAny{}) + ", " + f.coerce(args[1], msg, TAny{}) + ")"), typ: TClass{C: exc}}
 		case cls == nil:
 			// `raise err, msg[, backtrace]`: Exception#exception(msg), a copy of err with msg (decision 241)
 			e := f.raiseObject(args[0])
@@ -61,13 +61,13 @@ func (f *fctx) genRaise(n *parser.CallNode) expr {
 		if len(args) == 3 { // `raise C, msg, backtrace`
 			tmp := f.newTmp()
 			f.define(tmp, nodeOf(val))
-			val.code = tmp
+			val.x = goExpr(tmp)
 			f.emitExprStmt(n, f.genMethodCall(n, val, "set_backtrace", args[2:], nil))
 		}
 	default:
 		f.errorf(n, "raise with %d arguments is not supported", len(args))
 	}
-	return expr{code: "panic(" + f.withCause(val.code) + ")", typ: TVoid{}, stmt: true, noreturn: true}
+	return expr{x: goExpr("panic(" + f.withCause(val.src()) + ")"), typ: TVoid{}, stmt: true, noreturn: true}
 }
 
 // raiseObject is `raise x, msg`'s x when it is an exception object, else nil; it generates x only when it is one.
@@ -96,11 +96,11 @@ func (f *fctx) raiseOne(n, arg parser.Node, exc *Class) expr {
 		return a
 	}
 	if isNil(a.typ) && f.pass < 2 { // `e = nil; ...; e = err`: pass 1 reads the local before its later writes widen it (decision 241)
-		return expr{code: "nil", typ: TClass{C: exc}}
+		return expr{x: goExpr("nil"), typ: TClass{C: exc}}
 	}
 	if (isAny(a.typ) || isUnion(a.typ)) && f.dynRaise() { // an untyped (or mixed) class, message or exception, decided at run time (decision 233)
 		f.c.noteDyn("new")
-		return expr{code: "rbRaiseValue(" + f.coerce(arg, a, TAny{}) + ", nil)", typ: TClass{C: exc}}
+		return expr{x: goExpr("rbRaiseValue(" + f.coerce(arg, a, TAny{}) + ", nil)"), typ: TClass{C: exc}}
 	}
 	f.errorf(arg, "raise needs an exception class, a String, or an exception object (got %s)", a.typ)
 	return expr{}

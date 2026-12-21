@@ -14,7 +14,7 @@ import (
 
 // expr is a generated Go expression with its Ruby type.
 type expr struct {
-	code     string
+	x        ast.Expr // the Go, as a tree; text exists only as its rendering (decision 587)
 	typ      Type
 	classObj bool // exactly a class constant: its Go type is the concrete metaclass
 	ctor     bool // a struct class's NewX(...): its Go type is *X, not XI
@@ -34,51 +34,62 @@ type expr struct {
 	// `__bin_*` twins; binDeps are the locals it was read from, binary only while each of them is (decision 352).
 	bin     bool
 	binDeps []*localInfo
-	// x is code as a node, valid only while code is still the text it rendered (xcode): a site that rewrites code drops it (stage 3 of decision 587)
-	x     ast.Expr
-	xcode string
 }
 
-// node is e's Go as a node, or nil when e has none, code changed since, or its root is still a text leaf.
-func (e expr) node() ast.Expr {
-	if e.x == nil || e.code != e.xcode {
-		if token.IsIdentifier(e.code) { // a local, a temp, self, nil, a constant, whoever built it
-			return &ast.Ident{Name: e.code}
-		}
-		return nil
+// src is e's Go as text, for the places that still read it.
+func (e expr) src() string {
+	if e.x == nil {
+		return ""
 	}
+	return goRender(e.x)
+}
+
+// node is e's tree, or nil when e has none or its root is a text leaf.
+func (e expr) node() ast.Expr {
 	if id, ok := e.x.(*ast.Ident); ok && !token.IsIdentifier(id.Name) {
 		return nil
 	}
 	return e.x
 }
 
-// lit is an expr whose code is the literal x.
-func lit(x *ast.BasicLit, typ Type) expr {
-	return expr{code: x.Value, typ: typ, lit: true, x: x, xcode: x.Value}
+// goExpr is s as a tree: parsed when it reprints as s exactly, else a leaf holding s (the leaves left to convert).
+func goExpr(s string) ast.Expr {
+	if s == "" {
+		return nil
+	}
+	if token.IsIdentifier(s) {
+		return &ast.Ident{Name: s}
+	}
+	x, err := goparser.ParseExpr(s)
+	if err == nil && goRender(x) == s {
+		return x
+	}
+	return leaf(s)
 }
 
-// withNode is an expr whose code is x rendered.
-func withNode(x ast.Expr, typ Type) expr {
-	code := goRender(x)
-	return expr{code: code, typ: typ, x: x, xcode: code}
-}
+// lit is an expr holding the literal x.
+func lit(x *ast.BasicLit, typ Type) expr { return expr{x: x, typ: typ, lit: true} }
 
-// withX is e with x as its code and node, keeping e's other fields.
+// withNode is an expr holding x.
+func withNode(x ast.Expr, typ Type) expr { return expr{x: x, typ: typ} }
+
+// withX is e holding x, keeping e's other fields.
 func withX(x ast.Expr, e expr) expr {
-	e.code = goRender(x)
-	e.x, e.xcode = x, e.code
+	e.x = x
 	return e
 }
 
-// goX is e's Go as a node: its own, else its text parsed, the bridge while producers still build text (stage 3 of decision 587); a leaf when the text is no expression.
+// goX is e's tree, its leaf's text parsed when its root is a leaf; a leaf when the text is no expression.
 func goX(e expr) ast.Expr {
 	if x := e.node(); x != nil {
 		return x
 	}
-	x, err := goparser.ParseExpr(e.code)
+	if e.x == nil {
+		return leaf("")
+	}
+	x, err := goparser.ParseExpr(e.src())
 	if err != nil {
-		return leaf(e.code)
+		return e.x
 	}
 	return x
 }
@@ -128,7 +139,7 @@ func (f *fctx) genExpr0(n parser.Node, expected Type) expr {
 	switch n := n.(type) {
 	case *parser.ItLocalVariableReadNode:
 		v := f.readLocal(&parser.LocalVariableReadNode{Name: "it", Location: n.Location})
-		return expr{code: v.goName, typ: v.typ, view: v.view}
+		return expr{x: goExpr(v.goName), typ: v.typ, view: v.view}
 	case *parser.LocalVariableWriteNode:
 		return f.genLocalWrite(n)
 	case *parser.LocalVariableOperatorWriteNode:
@@ -239,9 +250,9 @@ func (f *fctx) genLocalWrite(n *parser.LocalVariableWriteNode) expr {
 	seed := f.widenSeed(n, ann, &exp)
 	if r, ok := n.Value.(*parser.LocalVariableReadNode); ok && r.Name == n.Name && f.erbDepth > 0 { // `x = x` declares x for the template's parse: a no-op
 		if v := f.visibleLocal(n.Name); v != nil {
-			return expr{code: v.goName, typ: v.typ, view: v.view, done: true}
+			return expr{x: goExpr(v.goName), typ: v.typ, view: v.view, done: true}
 		}
-		return expr{code: "", typ: TNil{}, done: true} // declared later in the def: not in scope here
+		return expr{x: goExpr(""), typ: TNil{}, done: true} // declared later in the def: not in scope here
 	}
 	val := f.localWriteValue(n, ann, exp)
 	if val.noreturn { // `x = raise "e"`: x still needs a Go type for the (unreachable) code after
@@ -418,7 +429,7 @@ func (f *fctx) genRescueModifier(n *parser.RescueModifierNode, expected Type) ex
 	f.leaveBlock(saved)
 	f.indent--
 	f.emit("})")
-	return expr{code: tmp, typ: typ}
+	return expr{x: goExpr(tmp), typ: typ}
 }
 
 // genRange builds a Range literal directly: generic classes have no class methods.
@@ -474,7 +485,7 @@ func (f *fctx) genRange(n *parser.RangeNode, expected Type) expr {
 	if n.IsEXCLUDE_END() {
 		code += ", excl: true"
 	}
-	return expr{code: code + "})", typ: t}
+	return expr{x: goExpr(code + "})"), typ: t}
 }
 
 // nilEndsOff: a literal nil end is no end, as MRI's `1..nil` is `1..` and `nil..nil` beginless and endless.
@@ -521,7 +532,7 @@ func (f *fctx) endlessWhenNil(n *parser.RangeNode, code string, elem Type, t TCl
 	}
 	f.emit("%s := %s})", r, code)
 	f.openIf(nil, goIdentOr(optNotNil(tmp, e.typ)))
-	val := expr{code: tmp, typ: e.typ}
+	val := expr{x: goExpr(tmp), typ: e.typ}
 	if isOpt(e.typ) {
 		val = withDeref(tmp, e.typ, expr{typ: stripOpt(e.typ)})
 	}
@@ -529,7 +540,7 @@ func (f *fctx) endlessWhenNil(n *parser.RangeNode, code string, elem Type, t TCl
 	f.emit("} else {")
 	f.emit("\t%s.endless = true", r)
 	f.emit("}")
-	return expr{code: r, typ: t}
+	return expr{x: goExpr(r), typ: t}
 }
 
 // mentionsSelf reports whether t holds the Self type variable.
@@ -600,7 +611,7 @@ func localVarRef(n parser.Node) (name string, depth uint32, ok bool) {
 func (f *fctx) genParens(n *parser.ParenthesesNode, expected Type) expr {
 	st, ok := n.Body.(*parser.StatementsNode)
 	if n.Body == nil || ok && st == nil { // `()` is nil (decision 364)
-		return expr{code: "nil", typ: TNil{}, lit: true}
+		return expr{x: goExpr("nil"), typ: TNil{}, lit: true}
 	}
 	if ok && len(st.Body) > 1 { // `(a; b)`: a begin's statements, its value the last
 		return f.genExpr(f.c.rewrite(n, func() parser.Node { return &parser.BeginNode{Location: n.Location, Statements: st} }), expected)
@@ -609,6 +620,6 @@ func (f *fctx) genParens(n *parser.ParenthesesNode, expected Type) expr {
 		f.errorf(n, "parenthesised statement lists are not supported")
 	}
 	e := f.genExpr(st.Body[0], expected)
-	e.code = "(" + e.code + ")"
+	e.x = goExpr("(" + e.src() + ")")
 	return e
 }

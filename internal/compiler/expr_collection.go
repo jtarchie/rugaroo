@@ -47,8 +47,8 @@ func (f *fctx) genSplatArray(n *parser.ArrayNode, elemT, hint Type) expr {
 			if pt := parts[i].typ.(TClass).Args[0]; f.c.goType(pt) != f.c.goType(elemT) && !isAny(pt) {
 				// `[f, parent, *siblings]`: Formula elements into an Array[Formula?] convert one by one, as a lone element would
 				x := f.newTmp()
-				f.emit("for _, %s := range (%s).s {", x, parts[i].code)
-				f.emit("\t%s.s = append(%s.s, %s)", out, out, f.coerce(el, expr{code: x, typ: pt}, elemT))
+				f.emit("for _, %s := range (%s).s {", x, parts[i].src())
+				f.emit("\t%s.s = append(%s.s, %s)", out, out, f.coerce(el, expr{x: goExpr(x), typ: pt}, elemT))
 				f.emit("}")
 				continue
 			}
@@ -57,25 +57,25 @@ func (f *fctx) genSplatArray(n *parser.ArrayNode, elemT, hint Type) expr {
 		}
 		f.emit("%s.s = append(%s.s, %s)", out, out, f.coerce(el, parts[i], elemT))
 	}
-	return expr{code: out, typ: at}
+	return expr{x: goExpr(out), typ: at}
 }
 
 // splatToArray is `*x` of a non-Array inside an Array literal (decision 241): Ruby spreads x.to_a when x answers
 // to_a (a tuple, MatchData, Hash, Range), nothing for nil, and x itself otherwise (`[*"a"]` is `["a"]`).
 func (f *fctx) splatToArray(el parser.Node, sp *parser.SplatNode, e expr) expr {
 	if isAny(e.typ) && f.lenient() { // `tags = [*tags]` of an untyped tags: spread as MRI would at run time
-		return expr{code: "(&Array[any]{s: rbSplatObj(" + e.code + ")})", typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
+		return expr{x: goExpr("(&Array[any]{s: rbSplatObj(" + e.src() + ")})"), typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
 	}
 	spread := func(v expr) expr {
 		if c, ok := v.typ.(TClass); ok && f.c.isDelegator(c.C) { // its object's to_a, at run time (Homebrew's LazyObject)
-			return expr{code: "(&Array[any]{s: rbSplatObj(" + f.coerce(sp, v, TAny{}) + ")})", typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
+			return expr{x: goExpr("(&Array[any]{s: rbSplatObj(" + f.coerce(sp, v, TAny{}) + ")})"), typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
 		}
 		if c, ok := v.typ.(TClass); ok && c.C.lookup("to_a") == nil {
-			return expr{code: "(&Array[" + f.c.goType(v.typ) + "]{s: []" + f.c.goType(v.typ) + "{" + v.code + "}})", typ: TClass{C: f.c.classes["Array"], Args: []Type{v.typ}}}
+			return expr{x: goExpr("(&Array[" + f.c.goType(v.typ) + "]{s: []" + f.c.goType(v.typ) + "{" + v.src() + "}})"), typ: TClass{C: f.c.classes["Array"], Args: []Type{v.typ}}}
 		}
 		a := f.genMethodCall(el, v, "to_a", nil, nil)
 		if !isClass(a.typ, "Array") && f.lenient() && !isVoid(a.typ) { // a gem to_a that answers an Array or a tuple (a union): spread at run time
-			return expr{code: "(&Array[any]{s: rbSplatAny(" + f.coerce(sp, a, TAny{}) + ")})", typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
+			return expr{x: goExpr("(&Array[any]{s: rbSplatAny(" + f.coerce(sp, a, TAny{}) + ")})"), typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
 		}
 		if !isClass(a.typ, "Array") {
 			f.errorf(el, "*%s inside an array literal: %s#to_a is %s, not an Array", f.f.text(sp.Expression.GetLocation()), v.typ, a.typ)
@@ -85,9 +85,9 @@ func (f *fctx) splatToArray(el parser.Node, sp *parser.SplatNode, e expr) expr {
 	if u, ok := e.typ.(TUnion); ok { // a type switch: each member spreads as itself would, nil as nothing
 		member := func(m Type, code string) expr {
 			if isClass(m, "Array") {
-				return expr{code: code, typ: m}
+				return expr{x: goExpr(code), typ: m}
 			}
-			return spread(expr{code: code, typ: m})
+			return spread(expr{x: goExpr(code), typ: m})
 		}
 		var et Type
 		for _, m := range u.Members {
@@ -123,7 +123,7 @@ func (f *fctx) splatToArray(el parser.Node, sp *parser.SplatNode, e expr) expr {
 		}
 		f.unionMiss(sw, u)
 		f.emit("}")
-		return expr{code: out, typ: at}
+		return expr{x: goExpr(out), typ: at}
 	}
 	o, ok := e.typ.(TOpt)
 	if !ok {
@@ -135,12 +135,12 @@ func (f *fctx) splatToArray(el parser.Node, sp *parser.SplatNode, e expr) expr {
 	f.probe(func() { probe = spread(inner) })
 	out := f.newTmp()
 	f.emit("%s := &Array[%s]{}", out, f.c.goType(probe.typ.(TClass).Args[0]))
-	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(rt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(e.code))}}, goIdentOr(optNotNil(rt, o)))
+	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(rt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(e.src()))}}, goIdentOr(optNotNil(rt, o)))
 	f.indent++
-	f.assignTo(out, goIdentOr(spread(inner).code))
+	f.assignTo(out, goIdentOr(spread(inner).src()))
 	f.indent--
 	f.emit("}")
-	return expr{code: out, typ: probe.typ}
+	return expr{x: goExpr(out), typ: probe.typ}
 }
 
 func (f *fctx) genArray(n *parser.ArrayNode, expected Type) expr {
@@ -157,7 +157,7 @@ func (f *fctx) genArray(n *parser.ArrayNode, expected Type) expr {
 			f.pinBefore(mark, codes[:i])
 			codes[i] = f.coerce(el, e, tt.Elems[i])
 		}
-		return expr{code: f.c.goType(tt) + "{" + strings.Join(codes, ", ") + "}", typ: tt}
+		return expr{x: goExpr(f.c.goType(tt) + "{" + strings.Join(codes, ", ") + "}"), typ: tt}
 	}
 	var elemT Type
 	if ec, ok := expected.(TClass); ok && ec.C.Name == "Array" {
@@ -209,7 +209,7 @@ func (f *fctx) genArray(n *parser.ArrayNode, expected Type) expr {
 		codes[i] = f.coerce(n.Elements[i], e, elemT)
 	}
 	t := TClass{C: f.c.classes["Array"], Args: []Type{elemT}}
-	return expr{code: "(" + arrayLit(f.c.goType(elemT), codes) + ")", typ: t}
+	return expr{x: goExpr("(" + arrayLit(f.c.goType(elemT), codes) + ")"), typ: t}
 }
 
 // pinBefore keeps Ruby's left-to-right evaluation when generating an
@@ -255,10 +255,10 @@ func (f *fctx) pinExprs(mark int, es []expr) {
 	}
 	f.insertAt(mark, func() {
 		for i, e := range es {
-			if !e.lit && !isVoid(e.typ) && pinnable(e.code) {
+			if !e.lit && !isVoid(e.typ) && pinnable(e.src()) {
 				t := f.newTmp()
 				f.define(t, nodeOf(e))
-				es[i].code, es[i].view = t, ""
+				es[i].x, es[i].view = ast.NewIdent(t), ""
 			}
 		}
 	})
@@ -383,7 +383,7 @@ func (f *fctx) genHash(n parser.Node, elements []parser.Node, expected Type) exp
 		tail.WriteString(", " + f.coerce(n, f.strSnap(p.k), kT) + ", " + f.coerce(n, p.v, vT) + ")")
 	}
 	code := open.String() + "NewHash" + targs + "()" + tail.String()
-	return expr{code: code, typ: TClass{C: f.c.classes["Hash"], Args: []Type{kT, vT}}}
+	return expr{x: goExpr(code), typ: TClass{C: f.c.classes["Hash"], Args: []Type{kT, vT}}}
 }
 
 // joinOrAny is the element type of an unannotated literal: the join of its

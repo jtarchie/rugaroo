@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
 	"regexp"
 	"slices"
 	"strconv"
@@ -55,7 +56,7 @@ func (f *fctx) genCallRewrite(n *parser.CallNode, expected Type) (expr, bool) {
 	if f.lenient() && f.undefsSingleton(n) {
 		// `singleton_class.send(:undef_method, :inherited)` ahead of a define_singleton_method (bindata's register_subclasses):
 		// the closed world has the one definition boot recorded, so removing the earlier one is a no-op (decision 301)
-		return expr{code: "", typ: TVoid{}, stmt: true, done: true}, true
+		return expr{x: goExpr(""), typ: TVoid{}, stmt: true, done: true}, true
 	}
 	if e, ok := f.runtimeExtend(n); ok {
 		return e, true
@@ -79,7 +80,7 @@ func (f *fctx) runtimeExtend(n *parser.CallNode) (expr, bool) {
 	if n.Name != "extend" || n.Receiver != nil || n.Block != nil || f.m == nil || f.owner == nil || f.owner.metaOf == nil || len(callArgs(n)) == 0 {
 		return expr{}, false
 	}
-	self := expr{code: f.selfCode, typ: f.selfType}
+	self := expr{x: goExpr(f.selfCode), typ: f.selfType}
 	var checks []string
 	for _, a := range callArgs(n) {
 		if f.classRef(a) == nil {
@@ -91,7 +92,7 @@ func (f *fctx) runtimeExtend(n *parser.CallNode) (expr, bool) {
 	f.openIf(nil, leaf("!("+strings.Join(checks, " && ")+")"))
 	f.emit("\tpanic(NewNotImplementedError(Ref(String(%q))))", msg)
 	f.emit("}")
-	return expr{code: f.selfCode, typ: f.selfType}, true
+	return expr{x: goExpr(f.selfCode), typ: f.selfType}, true
 }
 
 // noteRuntimeRegexp: Regexp.new/compile/union of anything but string literals RE2 compiles builds a pattern only run
@@ -124,16 +125,16 @@ func (f *fctx) callSugar(n *parser.CallNode, expected Type) (expr, bool) {
 		key, def := callArgs(n)[0], callArgs(n)[1]
 		if !sideEffectFree(def) { // MRI evaluates the default (after the key) even when the key exists
 			ke := f.genExpr(key, nil)
-			if pinnable(ke.code) && !ke.lit && !isVoid(ke.typ) {
+			if pinnable(ke.src()) && !ke.lit && !isVoid(ke.typ) {
 				t := f.newTmp()
 				f.define(t, nodeOf(ke))
-				ke.code, ke.view = t, ""
+				ke.x, ke.view = ast.NewIdent(t), ""
 			}
 			de := f.genExpr(def, expected)
-			if !de.lit && !isVoid(de.typ) && de.code != "" && de.code != "nil" {
+			if !de.lit && !isVoid(de.typ) && de.src() != "" && de.src() != "nil" {
 				t := f.newTmp()
 				f.define(t, nodeOf(de))
-				de.code, de.view = t, ""
+				de.x, de.view = ast.NewIdent(t), ""
 			}
 			key, def = &exprNode{Node: key, e: ke}, &exprNode{Node: def, e: de}
 		}
@@ -242,7 +243,7 @@ func (f *fctx) genCallForm(n *parser.CallNode, expected Type) (expr, bool) {
 		return f.genExpr(rec, expected), true
 	}
 	if n.Receiver != nil && f.c.dmSites[n] || f.isEvalSite(n) || f.c.blockEvalSites[n] { // boot made their methods defs (decisions 198, 204)
-		return expr{code: "nil", typ: TNil{}, lit: true}, true
+		return expr{x: goExpr("nil"), typ: TNil{}, lit: true}, true
 	}
 	for _, form := range []func() (expr, bool){
 		func() (expr, bool) { return f.genToEnum(n) },
@@ -281,12 +282,12 @@ func (f *fctx) genIndexSplat(n *parser.CallNode) (expr, bool) {
 	}
 	pin := func(e expr) *exprNode {
 		tmp := f.newTmp()
-		if goBareLit(e.code) { // `"I".downcase(*o)`: an untyped Go constant would stay a Go string
+		if goBareLit(e.src()) { // `"I".downcase(*o)`: an untyped Go constant would stay a Go string
 			f.varDecl(tmp, f.c.goType(e.typ), nodeOf(e))
 		} else {
 			f.define(tmp, nodeOf(e))
 		}
-		return &exprNode{Node: n, e: expr{code: tmp, typ: e.typ}}
+		return &exprNode{Node: n, e: expr{x: goExpr(tmp), typ: e.typ}}
 	}
 	xn, recv := pin(xs), pin(f.valueOf(f.genExpr(n.Receiver, nil)))
 	tail := args[1:]
@@ -296,7 +297,7 @@ func (f *fctx) genIndexSplat(n *parser.CallNode) (expr, bool) {
 	arm := func(k int) parser.Node {
 		idx := make([]parser.Node, 0, k+len(tail))
 		for i := range k {
-			idx = append(idx, &exprNode{Node: n, e: expr{code: fmt.Sprintf("rbSplatElem(%s, %d)", xn.e.code, i), typ: at.Args[0]}})
+			idx = append(idx, &exprNode{Node: n, e: expr{x: goExpr(fmt.Sprintf("rbSplatElem(%s, %d)", xn.e.src(), i)), typ: at.Args[0]}})
 		}
 		return &parser.CallNode{Location: n.Location, Receiver: recv, Name: n.Name, Arguments: &parser.ArgumentsNode{Location: n.Location, Arguments: append(idx, tail...)}}
 	}
@@ -321,7 +322,7 @@ func (f *fctx) genIndexSplat(n *parser.CallNode) (expr, bool) {
 	}
 	out := f.newTmp()
 	f.varDecl(out, f.c.goType(t), nil)
-	f.openSwitch(nil, leaf("len("+xn.e.code+".s)"))
+	f.openSwitch(nil, leaf("len("+xn.e.src()+".s)"))
 	for _, k := range arities {
 		f.caseClause(leaf(strconv.Itoa(k)))
 		f.indent++
@@ -329,9 +330,9 @@ func (f *fctx) genIndexSplat(n *parser.CallNode) (expr, bool) {
 		f.indent--
 	}
 	f.caseClause(nil)
-	f.emit("\tpanic(NewArgumentError(Ref(String(fmt.Sprintf(\"wrong number of arguments (given %%d, expected %d..%d)\", len(%s.s)%s)))))", arities[0]+len(tail), arities[len(arities)-1]+len(tail), xn.e.code, map[bool]string{true: "+1", false: ""}[len(tail) == 1])
+	f.emit("\tpanic(NewArgumentError(Ref(String(fmt.Sprintf(\"wrong number of arguments (given %%d, expected %d..%d)\", len(%s.s)%s)))))", arities[0]+len(tail), arities[len(arities)-1]+len(tail), xn.e.src(), map[bool]string{true: "+1", false: ""}[len(tail) == 1])
 	f.emit("}")
-	return expr{code: out, typ: t}, true
+	return expr{x: goExpr(out), typ: t}, true
 }
 
 // undefsSingleton is `singleton_class.undef_method(:x)`, `.remove_method(:x)` or `.send(:undef_method, :x)` on the current class's singleton.
@@ -375,7 +376,7 @@ func (f *fctx) symbolToProc(n *parser.CallNode, expected Type) (expr, bool) {
 	switch {
 	case ok && ft.Proc && untypedRest(ft.Params, ft.Rest):
 		// a gem's untyped Proc (decision 244): the first argument receives the name, dispatched at run time
-		return expr{code: "Ref(" + f.symbolProcAny(sym.Unescaped.Value) + ")", typ: ft}, true
+		return expr{x: goExpr("Ref(" + f.symbolProcAny(sym.Unescaped.Value) + ")"), typ: ft}, true
 	case ok && ft.Proc:
 		return f.genLambda(n, &parser.BlockArgumentNode{Location: n.Location, Expression: sym}, nil, ft), true
 	}
@@ -407,7 +408,7 @@ func (f *fctx) compactNil(n *parser.CallNode) (expr, bool) {
 		if valOpt(t.Args[0]) {
 			fn = "rbLazyCompactVal("
 		}
-		return expr{code: fn + recv.code + ")", typ: TClass{C: t.C, Args: []Type{stripOpt(t.Args[0])}}}, true
+		return expr{x: goExpr(fn + recv.src() + ")"), typ: TClass{C: t.C, Args: []Type{stripOpt(t.Args[0])}}}, true
 	}
 	if !ok || t.C.RubyName != "Array" || len(t.Args) != 1 || !leafOpt(t.Args[0]) && !valOpt(t.Args[0]) {
 		return expr{}, false
@@ -415,9 +416,9 @@ func (f *fctx) compactNil(n *parser.CallNode) (expr, bool) {
 	recv := f.genExpr(n.Receiver, nil)
 	elem := t.Args[0].(TOpt).Elem //nolint:forcetypeassert // leafOpt and valOpt hold only for a TOpt
 	if valOpt(t.Args[0]) {
-		return expr{code: "rbCompactVal(" + recv.code + ")", typ: TClass{C: t.C, Args: []Type{elem}}}, true
+		return expr{x: goExpr("rbCompactVal(" + recv.src() + ")"), typ: TClass{C: t.C, Args: []Type{elem}}}, true
 	}
-	return expr{code: "rbCompactNil(" + recv.code + ")", typ: TClass{C: t.C, Args: []Type{elem}}}, true
+	return expr{x: goExpr("rbCompactNil(" + recv.src() + ")"), typ: TClass{C: t.C, Args: []Type{elem}}}, true
 }
 
 // genStringLowering is decisions 377-378's compile-time forms: a literal format string, a String + chain, and compact on
@@ -444,7 +445,7 @@ func (f *fctx) genFoldOrLower(n *parser.CallNode, expected Type) (expr, bool) {
 		return f.genCall(c, expected), true
 	}
 	if f.frozenFlagConst(n) {
-		return expr{code: "Boolean(false)", typ: f.cls("Boolean")}, true
+		return expr{x: goExpr("Boolean(false)"), typ: f.cls("Boolean")}, true
 	}
 	return f.genStringLowering(n)
 }
@@ -650,10 +651,10 @@ func (f *fctx) fetchOtherDefault(n *parser.CallNode, expected Type) (expr, bool)
 	}
 	pin := func(node parser.Node) parser.Node {
 		e := f.genExpr(node, nil)
-		if pinnable(e.code) && !e.lit && !isVoid(e.typ) {
+		if pinnable(e.src()) && !e.lit && !isVoid(e.typ) {
 			t := f.newTmp()
 			f.define(t, nodeOf(e))
-			e.code, e.view = t, ""
+			e.x, e.view = ast.NewIdent(t), ""
 		}
 		return &exprNode{Node: node, e: e}
 	}
