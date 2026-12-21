@@ -47,7 +47,7 @@ func (c *Compiler) emitForwarders(cls *Class) {
 		env := c.forwarderEnv(cls, e)
 		ps, ret := c.sig(m, env)
 		targs := c.forwardTypeArgs(e, cls)
-		body := flatLeafOpt(fmt.Sprintf("%s%s(self%s)", freeFuncName(m), targs, comma(c.argNames(m))), m.Ret, env)
+		body := goRender(flatLeafOpt(goCall(freeFuncName(m), targs, leaves(slices.DeleteFunc([]string{"self", c.argNames(m)}, func(s string) bool { return s == "" })...)...), m.Ret, env))
 		if ret == "" {
 			c.w("func (self %s) %s(%s) { %s }\n", recv, m.GoName, ps, body)
 		} else {

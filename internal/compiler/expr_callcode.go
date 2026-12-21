@@ -578,7 +578,7 @@ func (f *fctx) callMethod0(n parser.Node, e *entry, recv expr, args []parser.Nod
 	f.bindTypeParams(n, m, env)
 	f.valOptNils(m, codes, restIdx, env)
 	ret := subst(m.Ret, env)
-	out := expr{code: flatCall(f.callCode(e, recv, codes, env), m, env), typ: ret}
+	out := expr{code: goRender(flatCall(f.callX(e, recv, codes, env), m, env)), typ: ret}
 	if fl != nil {
 		out = f.flagTwinCall(fl, m, out)
 	}
@@ -709,26 +709,31 @@ func (f *fctx) newBySubclass(m *Method, recv expr, args []string, env map[string
 
 // callCode renders the call for entry e.
 func (f *fctx) callCode(e *entry, recv expr, args []string, env map[string]Type) string {
+	return goRender(f.callX(e, recv, args, env))
+}
+
+// callX is callCode as a node: a free func's call is a call node, other forms are leaves for now.
+func (f *fctx) callX(e *entry, recv expr, args []string, env map[string]Type) ast.Expr {
 	m := e.M
 	argList := strings.Join(args, ", ")
 	recv.code = f.materialize(recv)
 	if m.Owner == nil {
-		return m.GoName + "(" + argList + ")"
+		return leaf(m.GoName + "(" + argList + ")")
 	}
-	if code, ok := f.containerCallCode(e, recv, args, env); ok {
-		return code
+	if x, ok := f.containerCallX(e, recv, args, env); ok {
+		return x
 	}
 	if newByAssert(m, recv) {
 		// `new` on a class object of unknown exact class: assert for it.
 		ps, ret := f.c.sig(m, env)
 		if code, ok := f.newBySubclass(m, recv, args, env, ret); ok {
-			return code
+			return leaf(code)
 		}
-		return "any(" + recv.code + ").(interface{ New(" + ps + ") " + ret + " }).New(" + argList + ")"
+		return leaf("any(" + recv.code + ").(interface{ New(" + ps + ") " + ret + " }).New(" + argList + ")")
 	}
 	selfRecv := f.nilSelf(recv, m)
-	if code, ok := f.directCall(e, selfRecv, recv, args, env); ok {
-		return code
+	if x, ok := f.directCall(e, selfRecv, recv, args, env); ok {
+		return x
 	}
 	// A primitive's non-direct method is called by its free func, never its forwarder, so the pruner drops unused forwarders (decision 86).
 	direct := f.c.isDirectMethod(m)
@@ -737,7 +742,7 @@ func (f *fctx) callCode(e *entry, recv expr, args []string, env map[string]Type)
 		f.leafCall(recv)
 	if !free && f.plainCalls && recv.code == "self" && f.owner != nil && !direct {
 		if code, ok := f.wrapperSelfCall(e, argList); ok {
-			return code
+			return leaf(code)
 		}
 	}
 	if !free && m.Name == "initialize" && !inInterface(m) {
@@ -748,11 +753,11 @@ func (f *fctx) callCode(e *entry, recv expr, args []string, env map[string]Type)
 	}
 	if !free {
 		if t := f.methodExprType(m, recv); t != "" {
-			return t + "." + m.GoName + "(" + recv.code + comma(argList) + ")"
+			return leaf(t + "." + m.GoName + "(" + recv.code + comma(argList) + ")")
 		}
-		return recv.code + "." + m.GoName + "(" + argList + ")"
+		return leaf(recv.code + "." + m.GoName + "(" + argList + ")")
 	}
-	return staticCallCode(m, f.typeArgs(m, recv.typ, env), selfRecv.code, argList)
+	return staticCallX(m, f.typeArgs(m, recv.typ, env), selfRecv.code, argList)
 }
 
 // coreEachValue is a core each-like iterator's value in value position (`f(xs.each { })`, `xs.send(:each) { }`): its
@@ -807,16 +812,16 @@ func (f *fctx) wrapperSelfCall(e *entry, argList string) (string, bool) {
 // dispatchCall renders a call that bypasses Go method dispatch (dispatch.go): a direct call or an rbSend_ type switch,
 // for a dispatchable method on a struct-typed receiver. Not for the method a Method object binds (staticDef: MRI runs
 // that definition, not an override) nor for a Dyn wrapper body's self call (its owner's free func, decision 209).
-func (f *fctx) dispatchCall(e *entry, recv expr, argList string) (string, bool) {
+func (f *fctx) dispatchCall(e *entry, recv expr, argList string) (ast.Expr, bool) {
 	if code, ok := f.intOpCode(e.M, recv, argList); ok { // not a dispatch, but the same early exit (decision 381)
-		return code, true
+		return leaf(code), true
 	}
 	if f.staticDef == e.M || f.plainCalls && recv.code == "self" || staticPrivate(e.M) {
-		return "", false // a private method nothing overrides is its free func already, a module's over the caller's Self
+		return nil, false // a private method nothing overrides is its free func already, a module's over the caller's Self
 	}
 	owner := f.staticStruct(recv)
 	if owner == nil || !f.c.dispatchable(e.Owner, e.M) {
-		return "", false
+		return nil, false
 	}
 	if owner.IsModule && !owner.universal && !e.Owner.universal && e.Owner != owner && e.Owner.IsModule {
 		// self in a module body reaching a module it includes: everything that includes this module includes that
@@ -825,7 +830,7 @@ func (f *fctx) dispatchCall(e *entry, recv expr, argList string) (string, bool) 
 		return f.c.sendCall(e, "any("+recv.code+").("+mod+")", argList), true
 	}
 	if owner.IsModule && !owner.universal && !e.Owner.universal && e.Owner != owner {
-		return "", false // self in a module body reaching another class's method: that is the constraint's
+		return nil, false // self in a module body reaching another class's method: that is the constraint's
 	}
 	return f.c.sendCall(e, recv.code, argList), true
 }
@@ -1255,7 +1260,7 @@ func (f *fctx) leafCall(recv expr) bool {
 }
 
 // directCall is a call settled before the Go method or free func choice: a dispatcher, an operator body, a class constant's own method.
-func (f *fctx) directCall(e *entry, selfRecv, recv expr, args []string, env map[string]Type) (string, bool) {
+func (f *fctx) directCall(e *entry, selfRecv, recv expr, args []string, env map[string]Type) (ast.Expr, bool) {
 	argList := strings.Join(args, ", ")
 	if t := exactInstance(e, recv); t != nil {
 		bound := &entry{M: e.M, Owner: e.Owner, Env: maps.Clone(e.Env), Entry: e.Entry}
@@ -1264,18 +1269,18 @@ func (f *fctx) directCall(e *entry, selfRecv, recv expr, args []string, env map[
 		if !recv.classObj { // a class object behind its interface: the constraint is asserted, as decision 234 does
 			self = "any(" + self + ").(" + e.Owner.selfName() + "[any" + comma(strings.Join(f.c.moduleCallArgs(bound), ", ")) + "])"
 		}
-		return freeFuncName(e.M) + moduleSelfArgs(e.Owner, f.c.moduleCallArgs(bound)) + "(" + self + comma(argList) + ")", true
+		return freeCall(freeFuncName(e.M), moduleSelfArgs(e.Owner, f.c.moduleCallArgs(bound)), self, argList), true
 	}
 	if code, ok := f.dispatchCall(e, selfRecv, argList); ok {
 		return code, true
 	}
 	if code, ok := inlineOperator(e.M, recv, args); ok {
-		return code, true
+		return leaf(code), true
 	}
 	if exactMetaCall(recv, e.M) {
-		return staticCallCode(e.M, f.typeArgs(e.M, recv.typ, env), selfRecv.code, argList), true
+		return staticCallX(e.M, f.typeArgs(e.M, recv.typ, env), selfRecv.code, argList), true
 	}
-	return "", false
+	return nil, false
 }
 
 // exactMetaCall: `Math.sqrt(x)` on the constant itself can only be Math's own singleton method, so its free func, which Go inlines, not a Math_MetaI call (decision 401).
@@ -1359,57 +1364,59 @@ func genericOpt(e expr) expr {
 	return flatOpt(e)
 }
 
-func flatCall(code string, m *Method, env map[string]Type) string {
-	if flat := flatLeafOpt(code, m.Ret, env); flat != code && (m.Owner == nil || strings.HasPrefix(code, freeFuncName(m)) || strings.HasPrefix(code, "rbSend_")) {
-		return flat
+func flatCall(x ast.Expr, m *Method, env map[string]Type) ast.Expr {
+	if m.Owner != nil {
+		if id, ok := callee(x); !ok || id.Name != freeFuncName(m) && !strings.HasPrefix(id.Name, "rbSend_") {
+			return x
+		}
 	}
-	return code
+	return flatLeafOpt(x, m.Ret, env)
 }
 
 // flatLeafOpt is a call's code with a generic V? result, V = *C a leaf's, opened from Go's **C to the *C its C? is
 // (decision 360).
-func flatLeafOpt(code string, decl Type, env map[string]Type) string {
+func flatLeafOpt(x ast.Expr, decl Type, env map[string]Type) ast.Expr {
 	if boxedLeafOpt(decl, env) != "" {
-		return "rbFlatNil(" + code + ")"
+		return goCall("rbFlatNil", "", x)
 	}
 	if boxedValOpt(decl, env) {
-		if rest, ok := strings.CutPrefix(code, "Array_Op_idx["); ok { // the hot read: built as an rbOpt, not a *E opened again
-			return "rbArrAt[" + rest
+		if y, ok := renamed(x, "Array_Op_idx", "rbArrAt"); ok { // the hot read: built as an rbOpt, not a *E opened again
+			return y
 		}
-		if rest, ok := strings.CutPrefix(code, "Hash_Op_idx["); ok {
-			return "rbHashAt[" + rest
+		if y, ok := renamed(x, "Hash_Op_idx", "rbHashAt"); ok {
+			return y
 		}
-		return "rbOptFromPtr(" + code + ")" // the copy: Array#[]'s pointer into its storage must not outlive a write (decision 396)
+		return goCall("rbOptFromPtr", "", x) // the copy: Array#[]'s pointer into its storage must not outlive a write (decision 396)
 	}
 	if t, ok := decl.(TClass); ok && t.C.RubyName == "Array" && len(t.Args) == 1 { // values_at's Array[E?]
 		if c := boxedLeafOpt(t.Args[0], env); c != "" {
-			return "rbFlatArray(" + code + ")"
+			return goCall("rbFlatArray", "", x)
 		}
 		if boxedValOpt(t.Args[0], env) {
-			return "rbOptArrayFrom(" + code + ")"
+			return goCall("rbOptArrayFrom", "", x)
 		}
 	}
 	if t, ok := decl.(TClass); ok && len(t.Args) == 1 && (t.C.RubyName == "Array" || t.C.RubyName == "Enumerator") { // zip's [E, U?] pairs
 		if p, ok := t.Args[0].(TTuple); ok && len(p.Elems) == 2 && !isOpt(p.Elems[0]) && boxedValOpt(p.Elems[1], env) {
-			if rest, ok := strings.CutPrefix(code, "Array___ZipViewEnum["); ok { // its pairs built as rbOpt, no per-pair adapter
-				return "rbZipViewEnumVal[" + rest
+			if y, ok := renamed(x, "Array___ZipViewEnum", "rbZipViewEnumVal"); ok { // its pairs built as rbOpt, no per-pair adapter
+				return y
 			}
-			return "rbZipVal" + t.C.RubyName + "(" + code + ")" // ponytail: Lazy[[E, U?]] keeps the *U box
+			return goCall("rbZipVal"+t.C.RubyName, "", x) // ponytail: Lazy[[E, U?]] keeps the *U box
 		}
 		if p, ok := t.Args[0].(TTuple); ok && len(p.Elems) == 3 && t.C.RubyName == "Array" && boxedValOpt(p.Elems[1], env) && boxedValOpt(p.Elems[2], env) {
-			return "rbZip2ValArray(" + code + ")" // ponytail: one of U, V an Integer/Float and the other not keeps the boxes
+			return goCall("rbZip2ValArray", "", x) // ponytail: one of U, V an Integer/Float and the other not keeps the boxes
 		}
 	}
 	if t, ok := decl.(TTuple); ok && len(t.Elems) == 2 { // minmax's [E?, E?] ponytail: other tuple and container shapes keep the boxes
 		a, b := boxedLeafOpt(t.Elems[0], env), boxedLeafOpt(t.Elems[1], env)
 		if a != "" && b != "" {
-			return "rbFlatPair[" + a + ", " + b + "](" + code + ")"
+			return goCall("rbFlatPair", "["+a+", "+b+"]", x)
 		}
 		if boxedValOpt(t.Elems[0], env) && boxedValOpt(t.Elems[1], env) {
-			return "rbOptPairFrom(" + code + ")"
+			return goCall("rbOptPairFrom", "", x)
 		}
 	}
-	return code
+	return x
 }
 
 // firstStringArg is the value of a call's first argument when it is a String literal.

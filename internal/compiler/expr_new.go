@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
 	"maps"
 	"slices"
 	"strconv"
@@ -315,29 +316,29 @@ func (w *withMember) GetLocation() parser.Location { return parser.Location{} }
 
 // containerCallCode is callCode on a subclass of a core class (decision 202): an inherited method runs on the
 // embedded base, a middle subclass's own method on its embedded struct.
-func (f *fctx) containerCallCode(e *entry, recv expr, args []string, env map[string]Type) (string, bool) {
+func (f *fctx) containerCallX(e *entry, recv expr, args []string, env map[string]Type) (ast.Expr, bool) {
 	m := e.M
 	argList := strings.Join(args, ", ")
 	if rc, ok := recv.typ.(TClass); ok && rc.C.hashBase && m.Owner == rc.C.Super && !rc.C.Super.mutable() {
 		// a value base's method (Pathname's) on the embedded value, called as the base calls it
 		innerEnv := composeEnv(env, nil)
 		innerEnv["Self"] = TClass{C: rc.C.Super}
-		return f.callCode(e, expr{code: embeddedSuper(rc.C, recv.code), typ: TClass{C: rc.C.Super}}, args, innerEnv), true
+		return f.callX(e, expr{code: embeddedSuper(rc.C, recv.code), typ: TClass{C: rc.C.Super}}, args, innerEnv), true
 	}
 	if rc, ok := recv.typ.(TClass); ok && rc.C.hashBase && m.Owner == rc.C.Super && rc.C.Super.hashBase {
 		// Concurrent::Set < CRubySet < ::Set: the middle class's own method is a Go method on the embedded struct
-		return embeddedSuper(rc.C, recv.code) + "." + m.GoName + "(" + argList + ")", true
+		return leaf(embeddedSuper(rc.C, recv.code) + "." + m.GoName + "(" + argList + ")"), true
 	}
 	if rc, ok := recv.typ.(TClass); ok && rc.C.hashBase && m.Owner == rc.C.Super {
 		// an inherited Hash (or Array) method runs on the embedded Hash[any, V] (Array[E])
 		targs := f.c.containerTargs(rc.C, rc.Args)
-		call := func(base string) string { return freeFuncName(m) + targs + "(" + base + comma(argList) + ")" }
+		call := func(base string) ast.Expr { return freeCall(freeFuncName(m), targs, base, argList) }
 		if f.c.isDirectMethod(m) { // a non-generic base's own Go method (Thread#name, Time#-): no free func exists
-			call = func(base string) string { return base + "." + m.GoName + "(" + argList + ")" }
+			call = func(base string) ast.Expr { return leaf(base + "." + m.GoName + "(" + argList + ")") }
 		}
 		if tv, ok := m.Ret.(TVar); ok && tv.Name == "Self" { // `-> self` (Set#add): the subclass object, not its embedded base
 			t := f.c.goType(recv.typ)
-			return fmt.Sprintf("func(r %s) %s { %s; return r }(%s)", t, t, call(embeddedSuper(rc.C, "r")), recv.code), true
+			return leaf(fmt.Sprintf("func(r %s) %s { %s; return r }(%s)", t, t, goRender(call(embeddedSuper(rc.C, "r"))), recv.code)), true
 		}
 		return call(embeddedSuper(rc.C, recv.code)), true
 	}
@@ -362,9 +363,9 @@ func (f *fctx) containerCallCode(e *entry, recv expr, args []string, env map[str
 			innerEnv[k] = subst(v, binds)
 		}
 		maps.Copy(innerEnv, binds)
-		return f.callCode(e, expr{code: embeddedSuper(rc.C, recv.code), typ: inner}, args, innerEnv), true
+		return f.callX(e, expr{code: embeddedSuper(rc.C, recv.code), typ: inner}, args, innerEnv), true
 	}
-	return "", false
+	return nil, false
 }
 
 // genGoTypeNew is `new` on a @go_type class: its Go constructor, or for a subclass of one (decision 202) the embedded

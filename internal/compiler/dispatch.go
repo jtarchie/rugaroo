@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
 	"io/fs"
 	"maps"
 	"os"
@@ -393,19 +394,19 @@ func (c *Compiler) sendArms(owner *Class, m *Method) []*Class {
 
 // sendCall renders a dispatchable call: the free func when nothing overrides m below the receiver's static class,
 // else its rbSend_ dispatcher, registered for emitSends.
-func (c *Compiler) sendCall(e *entry, recv, args string) string {
+func (c *Compiler) sendCall(e *entry, recv, args string) ast.Expr {
 	owner := e.Owner
 	if !owner.IsModule || owner.universal {
 		if len(c.sendArms(owner, e.M)) == 0 {
-			return freeFuncName(e.M) + "(" + recv + comma(args) + ")"
+			return freeCall(freeFuncName(e.M), "", recv, args)
 		}
-		return c.registerSend(e) + "(" + recv + comma(args) + ")"
+		return freeCall(c.registerSend(e), "", recv, args)
 	}
 	targs := c.moduleCallArgs(e)
 	if len(c.sendArms(owner, e.M)) == 0 {
-		return freeFuncName(e.M) + moduleSelfArgs(owner, targs) + "(" + recv + comma(args) + ")" // the module body with the constraint as Self (decision 208)
+		return freeCall(freeFuncName(e.M), moduleSelfArgs(owner, targs), recv, args) // the module body with the constraint as Self (decision 208)
 	}
-	return c.registerSend(e) + bracket(targs) + "(" + recv + comma(args) + ")"
+	return freeCall(c.registerSend(e), bracket(targs), recv, args)
 }
 
 // registerSend notes a dispatcher for emitSends and names it.

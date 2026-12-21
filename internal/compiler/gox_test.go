@@ -1,0 +1,23 @@
+package compiler
+
+import "testing"
+
+func TestGox(t *testing.T) {
+	x := freeCall("Array_Op_idx", "[Integer]", "xs", "i")
+	if got := goRender(x); got != "Array_Op_idx[Integer](xs, i)" {
+		t.Fatalf("render: %s", got)
+	}
+	y, ok := renamed(x, "Array_Op_idx", "rbArrAt")
+	if got := goRender(y); !ok || got != "rbArrAt[Integer](xs, i)" {
+		t.Fatalf("renamed: %v %s", ok, got)
+	}
+	if _, ok := renamed(freeCall("Array_Op_idx", "", "xs", ""), "Array_Op_idx", "rbArrAt"); ok {
+		t.Fatal("renamed a call without type arguments")
+	}
+	if id, ok := callee(goCall("rbFlatNil", "", x)); !ok || id.Name != "rbFlatNil" {
+		t.Fatal("callee")
+	}
+	if _, ok := callee(leaf("a.b(c)")); ok {
+		t.Fatal("a leaf is no call")
+	}
+}

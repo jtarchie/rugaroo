@@ -1,0 +1,95 @@
+package compiler
+
+import (
+	"go/ast"
+	"go/printer"
+	"go/token"
+	"strings"
+)
+
+// leaf is Go text held as a node until its expression is built natively (stage 3 of decision 587).
+func leaf(code string) *ast.Ident { return &ast.Ident{Name: code} }
+
+// leaves is each text as a leaf.
+func leaves(codes ...string) []ast.Expr {
+	xs := make([]ast.Expr, len(codes))
+	for i, c := range codes {
+		xs[i] = leaf(c)
+	}
+	return xs
+}
+
+// goCall is name[targs](args...), targs "" or the rendered "[A, B]" typeArgs gives.
+func goCall(name, targs string, args ...ast.Expr) *ast.CallExpr {
+	var fun ast.Expr = leaf(name)
+	if t, ok := strings.CutPrefix(targs, "["); ok {
+		fun = &ast.IndexExpr{X: fun, Index: leaf(strings.TrimSuffix(t, "]"))}
+	}
+	return &ast.CallExpr{Fun: fun, Args: args}
+}
+
+// freeCall is name[targs](recv, args), args the rendered argument list.
+func freeCall(name, targs, recv, args string) *ast.CallExpr {
+	if args == "" {
+		return goCall(name, targs, leaf(recv))
+	}
+	return goCall(name, targs, leaf(recv), leaf(args))
+}
+
+// callee is the function a call names, the generic one without its type arguments.
+func callee(x ast.Expr) (*ast.Ident, bool) {
+	c, ok := x.(*ast.CallExpr)
+	if !ok {
+		return nil, false
+	}
+	fun := c.Fun
+	if ix, ok := fun.(*ast.IndexExpr); ok {
+		fun = ix.X
+	}
+	id, ok := fun.(*ast.Ident)
+	return id, ok
+}
+
+// renamed is the generic call x (name[T](args)) calling to instead; false when x calls no generic func named from.
+func renamed(x ast.Expr, from, to string) (ast.Expr, bool) {
+	c, ok := x.(*ast.CallExpr)
+	if !ok {
+		return x, false
+	}
+	ix, ok := c.Fun.(*ast.IndexExpr)
+	if id, isID := callee(x); !ok || !isID || id.Name != from {
+		return x, false
+	}
+	return &ast.CallExpr{Fun: &ast.IndexExpr{X: leaf(to), Index: ix.Index}, Args: c.Args}, true
+}
+
+// goRender is x as Go text: text leaves as they are, so a tree of goCall and leaves renders as the concatenation it replaced.
+func goRender(x ast.Expr) string {
+	var b strings.Builder
+	render(&b, x)
+	return b.String()
+}
+
+func render(b *strings.Builder, x ast.Expr) {
+	switch x := x.(type) {
+	case *ast.Ident:
+		b.WriteString(x.Name)
+	case *ast.CallExpr:
+		render(b, x.Fun)
+		b.WriteByte('(')
+		for i, a := range x.Args {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			render(b, a)
+		}
+		b.WriteByte(')')
+	case *ast.IndexExpr:
+		render(b, x.X)
+		b.WriteByte('[')
+		render(b, x.Index)
+		b.WriteByte(']')
+	default:
+		_ = printer.Fprint(b, token.NewFileSet(), x) // a node built as Go syntax, not by goCall
+	}
+}
