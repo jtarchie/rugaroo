@@ -6,7 +6,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/printer"
-	"go/scanner"
 	"go/token"
 	"go/types"
 )
@@ -149,15 +148,70 @@ func specCopy(fset *token.FileSet, f *ast.File, gen *ast.FuncDecl, name, contain
 	elem := selfElem(d)
 	d.Name.Name = name
 	d.Type.TypeParams.List = d.Type.TypeParams.List[1:]
-	src, err = printDecl(fset, d, t.Comments)
-	if err != nil {
-		return nil, fmt.Errorf("specialize %s: %w", name, err)
-	}
-	t, err = parser.ParseFile(fset, fmt.Sprintf("spec%d.go", i), replaceIdent(src, "Self", "*"+container+"["+elem+"]"), parser.ParseComments)
-	if err != nil {
-		return nil, fmt.Errorf("specialize %s: %w", name, err)
+	substSelf(d, container, elem)
+	left := false
+	ast.Inspect(d, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok && id.Name == "Self" {
+			left = true
+		}
+		return !left
+	})
+	if left {
+		return nil, fmt.Errorf("specialize %s: Self in a place substSelf does not rewrite", name)
 	}
 	return t, nil
+}
+
+// substSelf writes *container[elem] for each Self in the type slots under root.
+func substSelf(root ast.Node, container, elem string) {
+	sub := func(x *ast.Expr) {
+		if id, ok := (*x).(*ast.Ident); ok && id.Name == "Self" {
+			p := id.NamePos
+			*x = &ast.StarExpr{Star: p, X: &ast.IndexExpr{X: &ast.Ident{NamePos: p, Name: container}, Lbrack: p, Index: &ast.Ident{NamePos: p, Name: elem}, Rbrack: p}}
+		}
+	}
+	ast.Inspect(root, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.Field:
+			sub(&n.Type)
+		case *ast.StarExpr:
+			sub(&n.X)
+		case *ast.ParenExpr:
+			sub(&n.X)
+		case *ast.IndexExpr:
+			sub(&n.X)
+			sub(&n.Index)
+		case *ast.IndexListExpr:
+			for i := range n.Indices {
+				sub(&n.Indices[i])
+			}
+		case *ast.ArrayType:
+			sub(&n.Elt)
+		case *ast.MapType:
+			sub(&n.Key)
+			sub(&n.Value)
+		case *ast.ChanType:
+			sub(&n.Value)
+		case *ast.Ellipsis:
+			sub(&n.Elt)
+		case *ast.CompositeLit:
+			sub(&n.Type)
+		case *ast.TypeAssertExpr:
+			sub(&n.Type)
+		case *ast.ValueSpec:
+			sub(&n.Type)
+		case *ast.CallExpr:
+			sub(&n.Fun)
+			for i := range n.Args {
+				sub(&n.Args[i])
+			}
+		case *ast.CaseClause:
+			for i := range n.List {
+				sub(&n.List[i])
+			}
+		}
+		return true
+	})
 }
 
 func printDecl(fset *token.FileSet, d ast.Node, comments []*ast.CommentGroup) ([]byte, error) {
@@ -165,27 +219,4 @@ func printDecl(fset *token.FileSet, d ast.Node, comments []*ast.CommentGroup) ([
 	buf.WriteString("package main\n")
 	err := printer.Fprint(&buf, fset, &printer.CommentedNode{Node: d, Comments: comments})
 	return buf.Bytes(), err
-}
-
-// replaceIdent writes repl for every identifier token old in src; strings and comments are left alone.
-func replaceIdent(src []byte, old, repl string) []byte {
-	var sc scanner.Scanner
-	fs := token.NewFileSet()
-	sc.Init(fs.AddFile("", -1, len(src)), src, nil, 0)
-	var out bytes.Buffer
-	last := 0
-	for {
-		pos, tok, lit := sc.Scan()
-		if tok == token.EOF {
-			break
-		}
-		if tok == token.IDENT && lit == old {
-			off := fs.Position(pos).Offset
-			out.Write(src[last:off])
-			out.WriteString(repl)
-			last = off + len(old)
-		}
-	}
-	out.Write(src[last:])
-	return out.Bytes()
 }
