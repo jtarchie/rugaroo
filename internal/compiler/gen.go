@@ -60,7 +60,7 @@ type fctx struct {
 	lastMatch        string // the Go variable of the frame's last match, when the body reads $~ or $1..$9 (decision 171)
 	inMatchSet       bool   // generating genMatchSet's own match call
 	blockSig         *BlockSig
-	buf              *strings.Builder
+	buf              *stmtList
 	indent           int
 	tmp              int
 	pass             int  // 0 = ivar discovery, 1 = local analysis, 2 = emit
@@ -320,14 +320,12 @@ func (f *fctx) warn(n parser.Node, format string, args ...any) {
 }
 
 func (f *fctx) emit(format string, args ...any) {
-	f.buf.WriteString(strings.Repeat("\t", f.indent))
-	fmt.Fprintf(f.buf, format, args...)
-	f.buf.WriteByte('\n')
+	f.buf.line(f.indent, format, args...)
 }
 
 // lineOf emits a //line directive (column 1) for node n.
 func (f *fctx) lineOf(n parser.Node) {
-	fmt.Fprintf(f.buf, "//line %s:%d\n", f.f.Name, f.f.shownLine(n.GetLocation().StartOffset))
+	f.buf.WriteString(fmt.Sprintf("//line %s:%d\n", f.f.Name, f.f.shownLine(n.GetLocation().StartOffset)))
 }
 
 func (f *fctx) newTmp() string {
@@ -760,7 +758,7 @@ func (f *fctx) discoverNested(s parser.Node) {
 // endsUnreachable reports whether the code just emitted ends in a call that never returns (expr.noreturn's marker), at
 // this level: a statement after it is dead, and go vet rejects it.
 func (f *fctx) endsUnreachable() bool {
-	return strings.HasSuffix(f.buf.String(), "\npanic(\"rugaroo: unreachable\")\n")
+	return f.buf.hasSuffix("\npanic(\"rugaroo: unreachable\")\n")
 }
 
 // emptyTail handles an empty body in value position: its value is nil.
@@ -1000,12 +998,12 @@ func (c *Compiler) rewrite(n parser.Node, build func() parser.Node) parser.Node 
 
 // capture runs gen and returns the statements it emitted instead of
 // emitting them, for code that must run conditionally.
-func (f *fctx) capture(gen func()) string {
+func (f *fctx) capture(gen func()) *stmtList {
 	saved := f.buf
-	f.buf = &strings.Builder{}
+	f.buf = &stmtList{}
 	defer func() { f.buf = saved }()
 	gen()
-	return f.buf.String()
+	return f.buf
 }
 
 // symbolBlock desugars `&:name` to `{ |x_| x_.name }`.

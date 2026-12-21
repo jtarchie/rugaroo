@@ -229,13 +229,13 @@ func (f *fctx) genOr(n *parser.OrNode) expr {
 		if !once {
 			stmts = f.capture(func() { rc = f.genRight(n.Left, n.Right, l.typ) })
 		}
-		if stmts == "" {
+		if stmts.Len() == 0 {
 			return expr{code: "(" + l.code + " || " + rc.code + ")", typ: l.typ}
 		}
 		tmp := f.newTmp()
 		f.emit("%s := %s", tmp, f.materialize(l))
 		f.emit("if !%s {", tmp)
-		f.buf.WriteString(stmts)
+		f.buf.add(stmts)
 		f.emit("\t%s = %s", tmp, rc.code)
 		f.emit("}")
 		return expr{code: tmp, typ: l.typ}
@@ -364,13 +364,13 @@ func (f *fctx) genAnd(n *parser.AndNode) expr {
 		if !once || len(narrow) > 0 { // the unnarrowed generation is the one emitted
 			stmts = f.capture(func() { rc = f.genRight(n.Left, n.Right, nil) })
 		}
-		if stmts == "" {
+		if stmts.Len() == 0 {
 			return expr{code: "(" + l.code + " && " + rc.code + ")", typ: l.typ}
 		}
 		tmp := f.newTmp()
 		f.emit("%s := %s", tmp, f.materialize(l))
 		f.emit("if %s {", tmp)
-		f.buf.WriteString(stmts)
+		f.buf.add(stmts)
 		f.emit("\t%s = %s", tmp, rc.code)
 		f.emit("}")
 		return expr{code: tmp, typ: l.typ}
@@ -433,7 +433,7 @@ func (f *fctx) genAnd(n *parser.AndNode) expr {
 // operand is an expression generated ahead of its emission: its value and the statements it emitted.
 type operand struct {
 	e     expr
-	stmts string
+	stmts *stmtList
 }
 
 // genOperandOnce generates an operand of `||`, `&&`, `&.` or a nil receiver's call to learn its type. Outside a probe that is a dry run, and
@@ -454,7 +454,7 @@ func (f *fctx) operandAgain(o operand, once bool, gen func() expr) expr {
 	if !once {
 		return gen()
 	}
-	f.buf.WriteString(o.stmts)
+	f.buf.add(o.stmts)
 	return o.e
 }
 

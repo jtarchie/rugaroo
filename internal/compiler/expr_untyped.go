@@ -353,7 +353,7 @@ func (f *fctx) dynBlockBreakCatch(n parser.Node, recv expr, name string, args []
 	saved, out := f.breakCatch, f.buf
 	bc := &breakCatch{block: b, id: fmt.Sprintf("%s:%d", f.f.Name, b.Location.StartOffset)}
 	tmp := f.newTmp()
-	f.breakCatch, f.buf = bc, &strings.Builder{}
+	f.breakCatch, f.buf = bc, &stmtList{}
 	restored := false
 	defer func() {
 		if !restored {

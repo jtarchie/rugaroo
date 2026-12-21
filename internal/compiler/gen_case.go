@@ -61,7 +61,7 @@ func (f *fctx) genCase(n *parser.CaseNode, t tail) {
 		return
 	}
 	// each arm's test is built before the switch: one may need statements (a union subject's type switch, a ternary), which cannot sit between cases
-	arms, pre := make([]string, len(n.Conditions)), make([]string, len(n.Conditions))
+	arms, pre := make([]string, len(n.Conditions)), make([]*stmtList, len(n.Conditions))
 	for i, w := range n.Conditions {
 		build := func() {
 			pre[i] = f.capture(func() {
@@ -80,7 +80,7 @@ func (f *fctx) genCase(n *parser.CaseNode, t tail) {
 		build()
 		f.leaveBlock(saved)
 	}
-	if !strings.Contains(strings.Join(arms, "\n")+strings.Join(pre, "\n"), tmp) { // every test folded (`case nil.class when NilClass`)
+	if !strings.Contains(strings.Join(arms, "\n"), tmp) && !slices.ContainsFunc(pre, func(p *stmtList) bool { return strings.Contains(p.String(), tmp) }) { // every test folded (`case nil.class when NilClass`)
 		f.emit("_ = %s", tmp)
 	}
 	f.genCaseSwitch(n, t, 0, arms, pre)
@@ -151,10 +151,10 @@ func (f *fctx) genIntCase(n *parser.CaseNode, t tail, subj expr) bool {
 }
 
 // genCaseSwitch nests an arm whose test needed statements (pre) in the previous switch's default, so a later `when` runs only if no earlier one matched, as MRI's.
-func (f *fctx) genCaseSwitch(n *parser.CaseNode, t tail, from int, arms, pre []string) {
-	f.buf.WriteString(pre[from])
+func (f *fctx) genCaseSwitch(n *parser.CaseNode, t tail, from int, arms []string, pre []*stmtList) {
+	f.buf.add(pre[from])
 	to := from + 1
-	for to < len(arms) && pre[to] == "" {
+	for to < len(arms) && pre[to].Len() == 0 {
 		to++
 	}
 	f.emit("switch {")

@@ -295,9 +295,7 @@ func (f *fctx) attempt(gen func()) *compileError {
 	buf, mark, warned := f.buf, f.buf.Len(), len(f.c.Warnings)
 	err := f.try(gen)
 	if err != nil {
-		kept := buf.String()[:mark]
-		buf.Reset()
-		buf.WriteString(kept)
+		buf.truncate(mark)
 		f.buf = buf
 		f.c.dropWarnings(warned) // and forget them, so the retry may warn again
 	}
@@ -434,7 +432,7 @@ func (f *fctx) nilFreeze(n parser.Node, recv expr, name string) expr {
 	if name == "frozen?" {
 		var e expr
 		body := f.capture(func() { e = f.genMethodCall(n, inner, name, nil, nil) })
-		if body != "" { // the call needs statements: it cannot sit in one expression
+		if body.Len() != 0 { // the call needs statements: it cannot sit in one expression
 			return f.nilGuard(n, recv, name)
 		}
 		return expr{code: "Boolean(" + optIsNil(rt, recv.typ) + " || bool(" + e.code + "))", typ: f.cls("Boolean")}

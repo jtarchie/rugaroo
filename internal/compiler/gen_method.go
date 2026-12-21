@@ -41,7 +41,7 @@ func (f *fctx) genBody(body parser.Node, params []*local, t tail, prologue func(
 		// block's read of one found no such local (rubocop-ast's generated matchers; decision 444)
 		f.rbScope, f.rbFrames, f.breakCatch = rbScope, slices.Clone(rbFrames), breakCatch
 		f.iterBreakValue, f.iterAsValue, f.argcPass, f.storing = false, false, "", 0
-		f.buf = &strings.Builder{}
+		f.buf = &stmtList{}
 		f.tmp, f.blockCtr, f.block = 0, 0, ""
 		f.scope = &scope{vars: map[string]*local{}}
 		for _, p := range params {
@@ -112,7 +112,7 @@ func (f *fctx) genBody(body parser.Node, params []*local, t tail, prologue func(
 	default:
 		f.analyze(fresh, run)
 	}
-	final.WriteString(f.buf.String())
+	final.add(f.buf)
 	f.buf = final
 }
 
@@ -149,10 +149,10 @@ func (f *fctx) lenientNilElems(body parser.Node) map[string]bool {
 // poisonedBody is a gem method body rugaroo cannot compile: it raises NotImplementedError naming why, where MRI would
 // have run it, and the rest of the program still builds (decision 205).
 func (f *fctx) poisonedBody(t tail, prologue func()) {
-	f.buf = &strings.Builder{}
+	f.buf = &stmtList{}
 	f.scope = &scope{vars: map[string]*local{}}
 	if prologue != nil && catchCompileError(prologue) != nil { // an iterator's wrapper opens here; a default that fails is skipped too
-		f.buf = &strings.Builder{}
+		f.buf = &stmtList{}
 		if f.m.Iterator { // the wrapper's close still follows (genFunc): open it again
 			ps := make([]string, len(f.m.Block.Params))
 			for i, p := range f.m.Block.Params {
@@ -168,7 +168,7 @@ func (f *fctx) poisonedBody(t tail, prologue func()) {
 }
 
 func (c *Compiler) newFctx(f *File, owner *Class, m *Method) *fctx {
-	fc := &fctx{c: c, f: f, owner: owner, m: m, buf: &strings.Builder{}, nilGuarded: map[parser.Node]bool{}}
+	fc := &fctx{c: c, f: f, owner: owner, m: m, buf: &stmtList{}, nilGuarded: map[parser.Node]bool{}}
 	switch {
 	case owner == nil:
 		fc.selfType = TClass{C: c.classes["Object"]}

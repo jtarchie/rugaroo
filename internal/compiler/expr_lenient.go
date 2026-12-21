@@ -147,7 +147,7 @@ func (f *fctx) lenientLookup(n parser.Node, recv expr, name string, args []parse
 	res := f.newTmp()
 	f.emit("var %s %s", res, f.c.goType(call.typ))
 	f.emit("if %s, ok := rbConv[%s](%s); ok {", k, f.c.goType(kt), key)
-	f.buf.WriteString(stmts)
+	f.buf.add(stmts)
 	f.emit("\t%s = %s", res, call.code)
 	f.emit("} else {")
 	f.indent++

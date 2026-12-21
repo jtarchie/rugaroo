@@ -89,12 +89,12 @@ func (f *fctx) genIf(n parser.Node, pred parser.Node, then parser.Node, els pars
 		body := f.capture(func() { f.genIf(e, e.Predicate, e.Statements, e.Subsequent, false, t) })
 		f.indent--
 		f.leaveBlock(saved)
-		if chain, ok := elseIfChain(body, f.indent+1); ok && e.Subsequent == nil { // gocritic's elseif; a longer chain would be its ifElseChain
+		if chain, ok := elseIfChain(body.String(), f.indent+1); ok && e.Subsequent == nil { // gocritic's elseif; a longer chain would be its ifElseChain
 			f.emit("} else %s", chain)
 			return
 		}
 		f.emit("} else {")
-		f.buf.WriteString(body)
+		f.buf.add(body)
 		f.emit("}")
 	default:
 		f.c.unsupported(f.f, els)
@@ -509,7 +509,7 @@ func (f *fctx) genCond(n parser.Node) (string, []narrowInfo) {
 		f.applyNarrow(f.callNarrowing(n.Left)) // the left ran first: a local it called a guarded method on is not nil
 		stmts := f.capture(func() { r, nr = f.genCond(n.Right) })
 		f.pop()
-		if stmts == "" {
+		if stmts.Len() == 0 {
 			return l + " && " + r, append(nl, nr...)
 		}
 		// the right side needs statements: run them only if the left holds. A local it assigns
@@ -522,7 +522,7 @@ func (f *fctx) genCond(n parser.Node) (string, []narrowInfo) {
 		tmp := f.newTmp()
 		f.emit("%s := false", tmp)
 		f.emit("if %s {", l)
-		f.buf.WriteString(stmts)
+		f.buf.add(stmts)
 		f.emit("\t%s = %s", tmp, r)
 		f.emit("}")
 		return tmp, append(nl, nr...) // tmp holds only when both sides did
@@ -535,7 +535,7 @@ func (f *fctx) genCond(n parser.Node) (string, []narrowInfo) {
 		f.applyNarrow(f.callNarrowing(n.Left))
 		stmts := f.capture(func() { r, _ = f.genCond(n.Right) })
 		f.pop()
-		if stmts == "" {
+		if stmts.Len() == 0 {
 			return l + " || " + r, nil
 		}
 		for _, w := range condWrites(n) { // as for &&: `next if k.nil? || (blk = h[k]).nil?` then reads blk
@@ -546,7 +546,7 @@ func (f *fctx) genCond(n parser.Node) (string, []narrowInfo) {
 		tmp := f.newTmp()
 		f.emit("%s := true", tmp)
 		f.emit("if %s {", notCond(l))
-		f.buf.WriteString(stmts)
+		f.buf.add(stmts)
 		f.emit("\t%s = %s", tmp, r)
 		f.emit("}")
 		return tmp, nil

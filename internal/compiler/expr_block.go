@@ -770,9 +770,9 @@ func (f *fctx) genClosure(n parser.Node, block parser.Node, sig *BlockSig, env m
 		}
 		ret = subst(sig.Ret, env)
 	}
-	var b strings.Builder
+	b := &stmtList{}
 	savedBuf := f.buf
-	f.buf = &b
+	f.buf = b
 	saved, savedRuby := f.enterRubyBlock(block, names.locals())
 	f.closures++
 	f.pushLoop(loopClosure)

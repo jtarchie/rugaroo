@@ -167,10 +167,10 @@ func fieldOf(code, field string) string {
 
 // funcClosure is a Go func literal over params whose body is call's result.
 func (f *fctx) funcClosure(n parser.Node, params []Type, ret Type, call func(args []parser.Node) expr) string {
-	var b strings.Builder
+	b := &stmtList{}
 	savedBuf, savedIndent := f.buf, f.indent
 	savedBegins, savedRetVar, savedWrap := f.begins, f.retVar, f.wrap
-	f.buf, f.indent = &b, 1
+	f.buf, f.indent = b, 1
 	f.begins, f.retVar, f.wrap = 0, "ret_", nil
 	f.closures++
 	ps := make([]string, len(params))
@@ -213,9 +213,9 @@ func (f *fctx) dynClosure(e *entry, recvT Type, env map[string]Type, private, st
 		}
 		return fmt.Sprintf("func(o_ any, args ...any) any { return rbDyn%s(%s, o_, args...) }", goMethodName(e.M.Name), how)
 	}
-	var b strings.Builder
+	b := &stmtList{}
 	savedBuf, savedIndent, savedImplicit, savedStatic := f.buf, f.indent, f.implicitCall, f.staticDef
-	f.buf, f.indent, f.implicitCall = &b, 1, private
+	f.buf, f.indent, f.implicitCall = b, 1, private
 	if static {
 		f.staticDef = e.M
 	}

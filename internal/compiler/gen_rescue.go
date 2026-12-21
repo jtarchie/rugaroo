@@ -146,13 +146,13 @@ func (f *fctx) genBegin(n *parser.BeginNode, t tail) {
 		f.indent--
 		f.emit("for {")
 		f.emit("\t%s := false", retryFlag)
-		f.buf.WriteString(call)
+		f.buf.add(call)
 		f.emit("\tif !%s {", retryFlag)
 		f.emit("\t\tbreak")
 		f.emit("\t}")
 		f.emit("}")
 	} else {
-		f.buf.WriteString(call)
+		f.buf.add(call)
 	}
 	for k, used := range w.used {
 		if used {
@@ -261,17 +261,17 @@ func (f *fctx) genWrapper(n *parser.BeginNode, inner tail, w *wrapFrame) {
 			f.emit("}()")
 		}
 	})
-	f.buf.WriteString(ensure)
+	f.buf.add(ensure)
 	if ran == "" {
-		f.buf.WriteString(rescue)
-		f.buf.WriteString(body)
+		f.buf.add(rescue)
+		f.buf.add(body)
 	} else {
 		// begin/else: the rescues guard the body only, so they live in an inner
 		// literal; else runs after it when the body finished, under ensure
 		f.emit("%s := false", ran)
 		f.emit("rbBegin(func() {")
-		f.buf.WriteString(rescue)
-		f.buf.WriteString(body)
+		f.buf.add(rescue)
+		f.buf.add(body)
 		f.emit("})")
 		f.emit("if %s {", ran)
 		saved := f.enterBlock()

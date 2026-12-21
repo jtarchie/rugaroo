@@ -55,8 +55,8 @@ func (f *fctx) patSubject(n parser.Node) expr {
 }
 
 // patWrap emits the match's declarations before its code: the subject temp's use (a pattern like `in Object` reads nothing) and the failure message vars.
-func (f *fctx) patWrap(pm *patMatch, subj expr, code string) {
-	if subj.code != "nil" && !usesGoName(code, subj.code) {
+func (f *fctx) patWrap(pm *patMatch, subj expr, code *stmtList) {
+	if subj.code != "nil" && !usesGoName(code.String(), subj.code) {
 		f.emit("_ = %s", subj.code)
 	}
 	if pm.single {
@@ -66,7 +66,7 @@ func (f *fctx) patWrap(pm *patMatch, subj expr, code string) {
 			f.emit("var %s, %s any", pm.key, pm.matchee)
 		}
 	}
-	f.buf.WriteString(code)
+	f.buf.add(code)
 }
 
 // usesGoName reports whether code mentions the Go identifier name as a whole word.
@@ -128,12 +128,12 @@ func (f *fctx) genInArms(n parser.Node, subj expr, subjLocal *local, arms []pars
 		return
 	}
 	if pm.dead {
-		f.buf.WriteString(code)
+		f.buf.add(code)
 		f.patRaise(n, pm, subj)
 		return
 	}
 	f.emit("var %s bool", okVar)
-	f.buf.WriteString(code)
+	f.buf.add(code)
 	f.emit("if %s {", okVar)
 	saved := f.enterBlock()
 	f.indent++
@@ -365,10 +365,10 @@ func (f *fctx) genPat(pm *patMatch, p parser.Node, subj expr, then func(expr)) {
 			tmp := f.newTmp()
 			s := expr{code: tmp, typ: subj.typ, view: subj.view}
 			code := f.capture(func() { f.genPat(pm, p, s, then) })
-			if usesGoName(code, tmp) {
+			if usesGoName(code.String(), tmp) {
 				f.emit("%s := %s", tmp, subj.code)
 			}
-			f.buf.WriteString(code)
+			f.buf.add(code)
 			return
 		}
 	}
@@ -515,7 +515,7 @@ func (f *fctx) patAlt(pm *patMatch, p *parser.AlternationPatternNode, subj expr,
 	bound := len(pm.bound)
 	defer func() { pm.bound = pm.bound[:bound] }() // a `_x` one alternative binds is unset when another matched: `if v in` must not narrow it
 	allDead := true
-	codes := make([]string, 0, len(alts))
+	codes := make([]*stmtList, 0, len(alts))
 	for _, a := range alts {
 		saved := f.enterBlock()
 		pm.dead = false
@@ -525,20 +525,20 @@ func (f *fctx) patAlt(pm *patMatch, p *parser.AlternationPatternNode, subj expr,
 	}
 	pm.dead = dead || allDead
 	if allDead { // only failure messages, if any: MRI reports the last
-		f.buf.WriteString(codes[len(codes)-1])
+		f.buf.add(codes[len(codes)-1])
 		return
 	}
 	f.emit("var %s bool", hit)
 	first := true
 	for _, c := range codes {
 		switch {
-		case c == "": // statically no match, and nothing to report
+		case c.Len() == 0: // statically no match, and nothing to report
 		case first:
-			f.buf.WriteString(c)
+			f.buf.add(c)
 			first = false
 		default:
 			f.emit("if !%s {", hit)
-			f.buf.WriteString(c)
+			f.buf.add(c)
 			f.emit("}")
 		}
 	}

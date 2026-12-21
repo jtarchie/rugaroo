@@ -248,27 +248,15 @@ func (f *fctx) pinExprs(mark int, es []expr) {
 
 // emittedSince reports whether statements (not just //line directives)
 // were written to the buffer after mark.
-func (f *fctx) emittedSince(mark int) bool {
-	for l := range strings.SplitSeq(f.buf.String()[mark:], "\n") {
-		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "//line ") {
-			return true
-		}
-	}
-	return false
-}
+func (f *fctx) emittedSince(mark int) bool { return f.buf.emittedSince(mark) }
 
 // insertAt runs gen with its output placed at mark instead of the end.
 func (f *fctx) insertAt(mark int, gen func()) {
-	all := f.buf.String()
-	var ins strings.Builder
 	saved := f.buf
-	f.buf = &ins
+	f.buf = &stmtList{}
 	gen()
+	saved.insert(mark, f.buf)
 	f.buf = saved
-	f.buf.Reset()
-	f.buf.WriteString(all[:mark])
-	f.buf.WriteString(ins.String())
-	f.buf.WriteString(all[mark:])
 }
 
 // inferElemType picks the element type of an unannotated array literal.

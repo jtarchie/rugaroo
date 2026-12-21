@@ -107,7 +107,7 @@ func (f *fctx) genClassStmt0(cs *classStmt) {
 	f.emit("{")
 	defer f.emit("}")
 	sub.genBody(cs.Node, nil, tail{}, nil)
-	f.buf.WriteString(sub.buf.String())
+	f.buf.add(sub.buf)
 }
 
 // constInit stands in main's statement list for a constant assignment, so
@@ -361,10 +361,10 @@ func (f *fctx) genConstInit1(k *Const) {
 		code = f.c.goType(typ) + "(" + code + ")"
 	}
 	body := sub.buf
-	sub.buf = &strings.Builder{}
+	sub.buf = &stmtList{}
 	sub.hoistLocals(methodScope) // `X = if (path = a).exist? || (path = b).exist?`: assigned inside conditions
-	sub.buf.WriteString(body.String())
-	fmt.Fprintf(f.buf, "//line %s:%d\n", k.File.Name, k.Line)
+	sub.buf.add(body)
+	f.buf.WriteString(fmt.Sprintf("//line %s:%d\n", k.File.Name, k.Line))
 	name := k.GoName
 	if p := k.first; p != nil { // MRI's warning, then the new value (decision 363)
 		name = p.GoName
@@ -376,7 +376,7 @@ func (f *fctx) genConstInit1(k *Const) {
 		f.emit("%s = %s", name, code)
 	} else {
 		f.emit("%s = rbBeginV(func() %s {", name, f.c.goType(typ))
-		f.buf.WriteString(sub.buf.String())
+		f.buf.add(sub.buf)
 		f.emit("\treturn %s", code)
 		f.emit("})")
 	}

@@ -51,10 +51,9 @@ type brokeTarget struct {
 
 // pushLoop goes just before the `for`; a label sits above its //line directive so the `for` keeps its Ruby line.
 func (f *fctx) pushLoop(kind loopKind) {
-	s := f.buf.String()
-	start := len(s)
-	if i := strings.LastIndexByte(strings.TrimSuffix(s, "\n"), '\n') + 1; strings.HasPrefix(s[i:], "//line ") {
-		start = i
+	start := f.buf.Len()
+	if f.buf.splitDirective() {
+		start = f.buf.Len() - 1
 	}
 	f.loops = append(f.loops, &loopFrame{kind: kind, switches: f.switches, begins: f.begins, closures: f.closures, start: start, scope: f.scope})
 }
@@ -91,9 +90,7 @@ func (f *fctx) popLoop() {
 	if l.label == "" {
 		return
 	}
-	s := f.buf.String()
-	f.buf.Reset()
-	f.buf.WriteString(s[:l.start] + l.label + ":\n" + s[l.start:])
+	f.buf.insert(l.start, &stmtList{items: []string{l.label + ":\n"}})
 }
 
 func (f *fctx) genWhile(pred parser.Node, body *parser.StatementsNode, negate bool, doWhile bool, t tail) {
@@ -122,11 +119,11 @@ func (f *fctx) genWhileLoop(pred parser.Node, body *parser.StatementsNode, negat
 	}
 	brk := notCode(cond) // the break test
 	f.indent--
-	if stmts == "" {
+	if stmts.Len() == 0 {
 		f.emit("for %s {", cond)
 	} else {
 		f.emit("for {")
-		f.buf.WriteString(stmts)
+		f.buf.add(stmts)
 		f.emit("\tif %s {", brk)
 		f.emit("\t\tbreak")
 		f.emit("\t}")
@@ -490,7 +487,7 @@ func (f *fctx) genBreakCatchValue(c *parser.CallNode, b *parser.BlockNode, t tai
 	bc := &breakCatch{block: b, id: fmt.Sprintf("%s:%d", f.f.Name, b.Location.StartOffset)}
 	tmp := f.newTmp()
 	bc.res, bc.depth = tmp, len(f.loops)
-	f.breakCatch, f.buf = bc, &strings.Builder{}
+	f.breakCatch, f.buf = bc, &stmtList{}
 	restored := false
 	defer func() { // a compile error inside (a typing an analysis pass is trying) must not leave the catch set: the next pass would skip the wrapper
 		if !restored {
@@ -521,7 +518,7 @@ func (f *fctx) genBreakCatchValue(c *parser.CallNode, b *parser.BlockNode, t tai
 func (f *fctx) genBreakCatch(c *parser.CallNode, b *parser.BlockNode, t tail) {
 	saved, out := f.breakCatch, f.buf
 	bc := &breakCatch{block: b, id: fmt.Sprintf("%s:%d", f.f.Name, b.Location.StartOffset)}
-	f.breakCatch, f.buf = bc, &strings.Builder{}
+	f.breakCatch, f.buf = bc, &stmtList{}
 	defer func() { f.breakCatch, f.buf = saved, out }()
 	f.indent++
 	f.genStmt(c, t)

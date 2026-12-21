@@ -12,7 +12,7 @@ import (
 // probe runs gen without emitting, restoring the output/temp state after, even when gen panics with a compile error.
 func (f *fctx) probe(fn func()) {
 	savedBuf, savedTmp, savedCtr, savedIndent := f.buf, f.tmp, f.blockCtr, f.indent
-	f.buf = &strings.Builder{}
+	f.buf = &stmtList{}
 	f.probeDepth++
 	sc := f.scope
 	var had map[string]*local
@@ -207,10 +207,10 @@ func (f *fctx) newConv(before map[int]bool) bool {
 // tryClean is try that also drops what fn emitted when it fails: a skipped statement leaves no half-open block.
 func (f *fctx) tryClean(fn func()) *compileError {
 	out := f.buf
-	f.buf = &strings.Builder{}
+	f.buf = &stmtList{}
 	err := f.try(fn)
 	if err == nil {
-		out.WriteString(f.buf.String())
+		out.add(f.buf)
 	}
 	f.buf = out
 	return err
