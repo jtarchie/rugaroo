@@ -3,6 +3,7 @@ package compiler
 import (
 	"context"
 	"fmt"
+	"go/ast"
 	"maps"
 	"regexp"
 	"slices"
@@ -314,7 +315,7 @@ func (f *fctx) genERBCall(n *parser.CallNode) (expr, bool) {
 	}
 	tmp := f.newTmp()
 	f.varDecl(tmp, "String", nil)
-	f.emit("{")
+	f.emitStmt(&ast.BlockStmt{})
 	savedFile, savedBlock := f.f, f.enterBlock()
 	f.f = snippet
 	f.erbDepth++

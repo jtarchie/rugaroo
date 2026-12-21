@@ -145,6 +145,8 @@ func goRenderStmt(s ast.Stmt) string {
 		b.WriteString("switch " + goRenderStmt(s.Assign) + " {")
 	case *ast.ForStmt, *ast.RangeStmt:
 		b.WriteString(goRenderLoop(s))
+	case *ast.BlockStmt:
+		b.WriteString("{")
 	case *ast.CaseClause:
 		if s.List == nil {
 			b.WriteString("default:")
@@ -275,18 +277,6 @@ func render(b *strings.Builder, x ast.Expr) {
 			render(b, e)
 		}
 		b.WriteByte('}')
-	case *ast.ArrayType:
-		b.WriteByte('[')
-		if x.Len != nil {
-			render(b, x.Len)
-		}
-		b.WriteByte(']')
-		render(b, x.Elt)
-	case *ast.MapType:
-		b.WriteString("map[")
-		render(b, x.Key)
-		b.WriteByte(']')
-		render(b, x.Value)
 	case *ast.IndexListExpr:
 		render(b, x.X)
 		b.WriteByte('[')
@@ -308,6 +298,8 @@ func render(b *strings.Builder, x ast.Expr) {
 			render(b, x.High)
 		}
 		b.WriteByte(']')
+	case *ast.Ellipsis, *ast.FuncType, *ast.FuncLit, *ast.ArrayType, *ast.MapType:
+		renderType(b, x)
 	case nil:
 	default:
 		_ = printer.Fprint(b, token.NewFileSet(), x) // a node built as Go syntax, not by goCall
@@ -393,4 +385,87 @@ func opChain(xs []ast.Expr, op token.Token) ast.Expr {
 		x = &ast.BinaryExpr{X: x, Op: op, Y: y}
 	}
 	return x
+}
+
+// openBody is the body of a func literal an opener line starts: the statements written after it fill it.
+var openBody = &ast.BlockStmt{}
+
+// funcLit is a func literal with signature sig ("(a A) R") whose body the following statements write.
+func funcLit(sig string) *ast.FuncLit {
+	ft, ok := goExpr("func" + sig).(*ast.FuncType)
+	if !ok {
+		panic("rugaroo: funcLit: not a signature: " + sig)
+	}
+	return &ast.FuncLit{Type: ft, Body: openBody}
+}
+
+// renderSig writes a signature's parameters and results as codegen spells them.
+func renderSig(b *strings.Builder, ft *ast.FuncType) {
+	b.WriteByte('(')
+	renderFields(b, ft.Params)
+	b.WriteByte(')')
+	if ft.Results == nil || len(ft.Results.List) == 0 {
+		return
+	}
+	if r := ft.Results.List; len(r) == 1 && len(r[0].Names) == 0 {
+		b.WriteByte(' ')
+		render(b, r[0].Type)
+		return
+	}
+	b.WriteString(" (")
+	renderFields(b, ft.Results)
+	b.WriteByte(')')
+}
+
+func renderFields(b *strings.Builder, fl *ast.FieldList) {
+	if fl == nil {
+		return
+	}
+	for i, fd := range fl.List {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		for j, n := range fd.Names {
+			if j > 0 {
+				b.WriteString(", ")
+			}
+			b.WriteString(n.Name)
+		}
+		if len(fd.Names) > 0 {
+			b.WriteByte(' ')
+		}
+		render(b, fd.Type)
+	}
+}
+
+// renderType writes a type, or a func literal; an opener's literal leaves a NUL where its body goes.
+func renderType(b *strings.Builder, x ast.Expr) {
+	switch x := x.(type) {
+	case *ast.ArrayType:
+		b.WriteByte('[')
+		if x.Len != nil {
+			render(b, x.Len)
+		}
+		b.WriteByte(']')
+		render(b, x.Elt)
+	case *ast.MapType:
+		b.WriteString("map[")
+		render(b, x.Key)
+		b.WriteByte(']')
+		render(b, x.Value)
+	case *ast.Ellipsis:
+		b.WriteString("...")
+		render(b, x.Elt)
+	case *ast.FuncType:
+		b.WriteString("func")
+		renderSig(b, x)
+	case *ast.FuncLit:
+		b.WriteString("func")
+		renderSig(b, x.Type)
+		b.WriteString(" {")
+		if x.Body == openBody {
+			b.WriteByte(0)
+		}
+		b.WriteByte('}')
+	}
 }

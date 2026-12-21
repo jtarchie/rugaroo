@@ -24,7 +24,7 @@ func TestStmtListTree(t *testing.T) {
 	if got := root.String(); got != want {
 		t.Fatalf("render:\n%s\nwant:\n%s", got, want)
 	}
-	if len(root.items) != 4 || root.items[0].body.Len() != 1 || root.items[1].body.Len() != 2 || root.items[1].body.items[0].body.Len() != 1 {
+	if it := root.items[0]; len(root.items) != 2 || it.body.Len() != 1 || len(it.segs) != 2 || it.segs[0].body.Len() != 1 || it.segs[0].body.items[0].body.Len() != 1 || it.segs[1].body != nil {
 		t.Fatalf("shape: %+v", root.items)
 	}
 }

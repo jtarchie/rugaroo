@@ -105,7 +105,7 @@ func (f *fctx) genClassStmt0(cs *classStmt) {
 	sub.bodyUnit = cs.unit
 	// its own Go block: each statement's temporaries (and a unit's locals) restart in a fresh fctx
 	sub.indent++
-	f.emit("{")
+	f.emitStmt(&ast.BlockStmt{})
 	defer f.emit("}")
 	sub.genBody(cs.Node, nil, tail{}, nil)
 	f.buf.add(sub.buf)
@@ -376,7 +376,7 @@ func (f *fctx) genConstInit1(k *Const) {
 	if sub.buf.Len() == 0 {
 		f.assignTo(name, goIdentOr(code))
 	} else {
-		f.emit("%s = rbBeginV(func() %s {", name, f.c.goType(typ))
+		f.assignTo(name, goCall("rbBeginV", "", funcLit("() "+f.c.goType(typ))))
 		f.buf.add(sub.buf)
 		f.emitStmtIn("\t", &ast.ReturnStmt{Results: []ast.Expr{goExpr(code)}})
 		f.emit("})")

@@ -159,7 +159,7 @@ func (f *fctx) poisonedBody(t tail, prologue func()) {
 			for i, p := range f.m.Block.Params {
 				ps[i] = f.c.goType(p)
 			}
-			f.emit("return func(yield func(%s) bool) {", strings.Join(ps, ", "))
+			f.returnStmt(funcLit("(yield func(" + strings.Join(ps, ", ") + ") bool)"))
 		}
 	}
 	f.exprStmt(goCall("panic", "", goCall("NewNotImplementedError", "", goCall("Ref", "", goCall("String", "", strLit("rugaroo: "+f.m.String()+" does not compile: "+f.m.poison))))))
@@ -444,7 +444,7 @@ func (c *Compiler) emitBody(m *Method, namedRet bool) {
 			for i, p := range m.Block.Params {
 				ps[i] = c.goType(p)
 			}
-			f.emit("return func(yield func(%s) bool) {", strings.Join(ps, ", "))
+			f.returnStmt(funcLit("(yield func(" + strings.Join(ps, ", ") + ") bool)"))
 			f.indent++
 			if m.Node != nil && containsNestedYield(m.Node.Body, false) {
 				f.emit("defer rbIterBreakRecover() // a yield inside a block stops the iteration by panicking (decision 226)")

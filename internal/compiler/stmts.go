@@ -14,14 +14,37 @@ type stmtList struct {
 
 // stmtItem is a line of Go text, and for an opener the statements up to its closer, which the parent holds next.
 type stmtItem struct {
+	text   string
+	body   *stmtList
+	node   ast.Stmt // the line as a statement, when it was built as one
+	segs   []stmtSeg
+	closer string // the text a func-literal opener's node says closes it
+}
+
+// stmtSeg is a closer of an item's block: its text (`}`, `} else {`, `}()`), and the body it opens next, if any.
+type stmtSeg struct {
 	text string
 	body *stmtList
-	node ast.Stmt // the line as a statement, when it was built as one
 }
 
 // push returns the list the next line goes to, so the brace structure codegen writes as text becomes the tree.
 func (s *stmtList) push(text string) *stmtList {
 	low, net := braceDepth(text)
+	if p := s.parent; low == -1 && p != nil {
+		seg := stmtSeg{text: text}
+		if net > low {
+			seg.body = &stmtList{parent: p}
+		}
+		op := &p.items[len(p.items)-1]
+		if op.closer != "" && len(op.segs) == 0 && strings.TrimSpace(text) != op.closer {
+			panic("rugaroo: " + strings.TrimSpace(text) + " closes " + strings.TrimSpace(op.text) + ", whose node closes with " + op.closer)
+		}
+		op.segs = append(op.segs, seg)
+		if seg.body != nil {
+			return seg.body
+		}
+		return p
+	}
 	for i := low; i < 0 && s.parent != nil; i++ {
 		s = s.parent
 	}
@@ -109,6 +132,12 @@ func (s *stmtList) render(b *strings.Builder) {
 		if it.body != nil {
 			it.body.render(b)
 		}
+		for _, sg := range it.segs {
+			b.WriteString(sg.text)
+			if sg.body != nil {
+				sg.body.render(b)
+			}
+		}
 	}
 }
 
@@ -136,13 +165,32 @@ func (s *stmtList) hasSuffix(suffix string) bool {
 	tail, from := "", s
 	for l := s; l != nil && len(tail) < len(suffix); from, l = l, l.parent {
 		for i := len(l.items) - 1; i >= 0 && len(tail) < len(suffix); i-- {
-			if it := l.items[i]; it.body != nil && it.body != from { // the opener of from is read without from again
-				tail = it.body.String() + tail
-			}
-			tail = l.items[i].text + tail
+			tail = l.items[i].textUpTo(from) + tail
 		}
 	}
 	return strings.HasSuffix(tail, suffix)
+}
+
+// textUpTo is the item's text through its bodies, stopping before open, the body writing is still in.
+func (it stmtItem) textUpTo(open *stmtList) string {
+	var b strings.Builder
+	b.WriteString(it.text)
+	if it.body == open {
+		return b.String()
+	}
+	if it.body != nil {
+		it.body.render(&b)
+	}
+	for _, sg := range it.segs {
+		b.WriteString(sg.text)
+		if sg.body == open {
+			return b.String()
+		}
+		if sg.body != nil {
+			sg.body.render(&b)
+		}
+	}
+	return b.String()
 }
 
 // splitDirective leaves a trailing //line directive as its own item so a label can go above it.

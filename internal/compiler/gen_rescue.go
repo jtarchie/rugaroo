@@ -184,7 +184,7 @@ func (f *fctx) reissue(n parser.Node, k jumpKind) {
 
 // genWrapper emits a begin/rescue/ensure as a called func literal.
 func (f *fctx) genWrapper(n *parser.BeginNode, inner tail, w *wrapFrame) {
-	f.emit("rbBegin(func() {") // through rbBegin, so a backtrace knows this literal is no block (decision 106)
+	f.exprStmt(goCall("rbBegin", "", funcLit("()"))) // through rbBegin, so a backtrace knows this literal is no block (decision 106)
 	saved := f.enterBlock()
 	f.indent++
 	f.begins++
@@ -211,7 +211,7 @@ func (f *fctx) genWrapper(n *parser.BeginNode, inner tail, w *wrapFrame) {
 	})
 	rescue := f.capture(func() {
 		if n.RescueClause != nil {
-			f.emit("defer func() {")
+			f.emitStmt(&ast.DeferStmt{Call: callOf(funcLit("()"))})
 			saved := f.enterBlock()
 			f.indent++
 			f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("r_")}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("recover", "")}}, &ast.BinaryExpr{X: ast.NewIdent("r_"), Op: token.NEQ, Y: ast.NewIdent("nil")})
@@ -239,7 +239,7 @@ func (f *fctx) genWrapper(n *parser.BeginNode, inner tail, w *wrapFrame) {
 	}
 	ensure := f.capture(func() {
 		if n.EnsureClause != nil {
-			f.emit("defer func() {")
+			f.emitStmt(&ast.DeferStmt{Call: callOf(funcLit("()"))})
 			saved := f.enterBlock()
 			f.indent++
 			// A jump in ensure discards a pending exception, as in Ruby:
@@ -271,7 +271,7 @@ func (f *fctx) genWrapper(n *parser.BeginNode, inner tail, w *wrapFrame) {
 		// begin/else: the rescues guard the body only, so they live in an inner
 		// literal; else runs after it when the body finished, under ensure
 		f.define(ran, ast.NewIdent("false"))
-		f.emit("rbBegin(func() {")
+		f.exprStmt(goCall("rbBegin", "", funcLit("()")))
 		f.buf.add(rescue)
 		f.buf.add(body)
 		f.emit("})")

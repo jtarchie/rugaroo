@@ -328,13 +328,14 @@ func (f *fctx) emitStmt(s ast.Stmt) { f.emitStmtIn("", s) }
 
 // emitStmtIn is emitStmt with the line led by tabs beyond the current indent.
 func (f *fctx) emitStmtIn(tabs string, s ast.Stmt) {
-	text := tabs + goRenderStmt(s)
+	text, closer, _ := strings.Cut(tabs+goRenderStmt(s), "\x00")
 	f.emit("%s", text)
 	switch low, net := braceDepth(text); {
 	case low == 0 && net == 0:
 		f.buf.items[len(f.buf.items)-1].node = s
 	case low == 0 && net == 1: // an opener: its item, holding the body, is the parent's last
-		f.buf.parent.items[len(f.buf.parent.items)-1].node = s
+		op := &f.buf.parent.items[len(f.buf.parent.items)-1]
+		op.node, op.closer = s, closer
 	}
 }
 
@@ -1248,7 +1249,7 @@ func (f *fctx) returnUnwind(m *Method, namedRet bool) {
 	case gt == "any":
 		f.emit("defer rbReturnRecover(rbRetTok_, func(v any) { ret_ = v })")
 	default:
-		f.emit("defer rbReturnRecover(rbRetTok_, func(v any) {")
+		f.emitStmt(&ast.DeferStmt{Call: goCall("rbReturnRecover", "", ast.NewIdent("rbRetTok_"), funcLit("(v any)"))})
 		f.emitStmtIn("\t", &ast.IfStmt{Init: nil, Cond: &ast.BinaryExpr{X: ast.NewIdent("v"), Op: token.NEQ, Y: ast.NewIdent("nil")}, Body: &ast.BlockStmt{}}) // a nil-valued result stays ret_'s zero value
 		f.emitStmtIn("\t\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("ret_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{&ast.TypeAssertExpr{X: ast.NewIdent("v"), Type: goExpr(gt)}}})
 		f.emit("\t}")

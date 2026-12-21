@@ -305,7 +305,7 @@ func (f *fctx) genDoWhile(pred parser.Node, body *parser.StatementsNode, negate 
 		// continue would skip the condition, so next is a goto; the inner block keeps it from jumping over declarations
 		l := f.loops[len(f.loops)-1]
 		l.next = "next" + f.newTmp()
-		f.emit("{")
+		f.emitStmt(&ast.BlockStmt{})
 		inner := f.enterBlock()
 		f.indent++
 		f.genStmts(body, tail{})
@@ -504,12 +504,12 @@ func (f *fctx) genBreakCatchValue(c *parser.CallNode, b *parser.BlockNode, t tai
 		f.assignTo(tmp, f.coerceX(c, e, TAny{}))
 	}
 	f.indent--
-	body := f.buf.String()
+	body := f.buf.root()
 	f.breakCatch, f.buf, restored = saved, out, true
 	f.varDecl(tmp, "any", nil)
-	f.emit("func() {")
+	f.exprStmt(callOf(funcLit("()")))
 	f.emitStmtIn("\t", &ast.DeferStmt{Call: goCall("rbBreakRecoverTo", "", strLit(bc.id), &ast.UnaryExpr{Op: token.AND, X: goExpr(tmp)})})
-	out.WriteString(body)
+	f.buf.add(body)
 	f.emit("}()")
 	f.applyTail(c, expr{x: goExpr(tmp), typ: TAny{}}, t)
 }
@@ -525,17 +525,17 @@ func (f *fctx) genBreakCatch(c *parser.CallNode, b *parser.BlockNode, t tail) {
 	f.indent++
 	f.genStmt(c, t)
 	f.indent--
-	body := f.buf.String()
+	body := f.buf.root()
 	f.buf = out
 	if !bc.used {
 		f.indent++ // the body was generated one level in
-		out.WriteString(dedent(body))
+		out.WriteString(dedent(body.String()))
 		f.indent--
 		return
 	}
-	f.emit("func() {")
+	f.exprStmt(callOf(funcLit("()")))
 	f.emitStmtIn("\t", &ast.DeferStmt{Call: goCall("rbBreakRecover", "", strLit(bc.id))})
-	out.WriteString(body)
+	f.buf.add(body)
 	f.emit("}()")
 }
 

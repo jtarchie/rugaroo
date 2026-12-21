@@ -395,10 +395,10 @@ func (f *fctx) genRescueModifier(n *parser.RescueModifierNode, expected Type) ex
 	}
 	tmp := f.newTmp()
 	f.varDecl(tmp, f.c.goType(typ), nil)
-	f.emit("rbBegin(func() {")
+	f.exprStmt(goCall("rbBegin", "", funcLit("()")))
 	f.indent++
 	saved := f.enterBlock()
-	f.emit("defer func() {")
+	f.emitStmt(&ast.DeferStmt{Call: callOf(funcLit("()"))})
 	f.emitStmtIn("\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("r_")}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("recover", "")}}, Cond: &ast.BinaryExpr{X: ast.NewIdent("r_"), Op: token.NEQ, Y: ast.NewIdent("nil")}, Body: &ast.BlockStmt{}})
 	if readsErrorInfo(&parser.StatementsNode{Body: []parser.Node{n.RescueExpression}}) {
 		f.emitStmtIn("\t\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("r_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("rbCaptureBacktrace", "", ast.NewIdent("r_"))}})

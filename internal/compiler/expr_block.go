@@ -661,18 +661,18 @@ func funcBlockArg(b *parser.BlockArgumentNode, want TFunc, self Type) (string, *
 // own U?: a leaf C's **C (decision 360), an Integer/Float rbOpt's *T (decision 396).
 func (f *fctx) closureHead(sig *BlockSig, env map[string]Type, ps []string, ret Type, retS string) bool {
 	if boxed := boxedLeafOpt(sig.Ret, env); boxed != "" {
-		f.emit("func(%s) *%s {", strings.Join(ps, ", "), f.c.goType(ret))
+		f.exprStmt(funcLit("(" + strings.Join(ps, ", ") + ") *" + f.c.goType(ret)))
 		f.indent++
-		f.emit("return rbBoxNil[%s](func()%s {", boxed, retS)
+		f.returnStmt(callOf(&ast.IndexExpr{X: ast.NewIdent("rbBoxNil"), Index: goExpr(boxed)}, callOf(funcLit("()"+retS))))
 		return true
 	}
 	if boxedValOpt(sig.Ret, env) {
-		f.emit("func(%s) *%s {", strings.Join(ps, ", "), f.c.goType(stripOpt(ret)))
+		f.exprStmt(funcLit("(" + strings.Join(ps, ", ") + ") *" + f.c.goType(stripOpt(ret))))
 		f.indent++
-		f.emit("return rbOptToPtr(func()%s {", retS)
+		f.returnStmt(goCall("rbOptToPtr", "", callOf(funcLit("()"+retS))))
 		return true
 	}
-	f.emit("func(%s)%s {", strings.Join(ps, ", "), retS)
+	f.exprStmt(funcLit("(" + strings.Join(ps, ", ") + ")" + retS))
 	return false
 }
 

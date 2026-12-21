@@ -367,12 +367,12 @@ func (f *fctx) dynBlockBreakCatch(n parser.Node, recv expr, name string, args []
 	e := f.genDynBlockCall(n, recv, name, args, b)
 	f.assignTo(tmp, nodeOf(e))
 	f.indent--
-	body := f.buf.String()
+	body := f.buf.root()
 	f.breakCatch, f.buf, restored = saved, out, true
 	f.varDecl(tmp, "any", nil)
-	f.emit("func() {")
+	f.exprStmt(callOf(funcLit("()")))
 	f.emitStmtIn("\t", &ast.DeferStmt{Call: goCall("rbBreakRecoverTo", "", strLit(bc.id), &ast.UnaryExpr{Op: token.AND, X: goExpr(tmp)})})
-	out.WriteString(body)
+	f.buf.add(body)
 	f.emit("}()")
 	return expr{x: goExpr(tmp), typ: TAny{}}
 }
