@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"go/ast"
+	"go/token"
 	"slices"
 	"strings"
 
@@ -104,21 +105,21 @@ func (f *fctx) splatToArray(el parser.Node, sp *parser.SplatNode, e expr) expr {
 		at := TClass{C: f.c.classes["Array"], Args: []Type{et}}
 		out, sw := f.newTmp(), f.newTmp()
 		f.emit("%s := &Array[%s]{}", out, f.c.goType(et))
-		f.emit("switch %s := %s.(type) {", sw, e.code)
+		f.openTypeSwitch(sw, nodeOf(e))
 		seen := map[string]bool{}
 		for _, m := range u.Members {
 			if isNil(m) || seen[f.c.goType(m)] {
 				continue
 			}
 			seen[f.c.goType(m)] = true
-			f.emit("case %s:", f.c.goType(m))
+			f.caseClause(goIdentOr(f.c.goType(m)))
 			f.indent++
 			a := member(m, sw)
 			f.emit("%s.s = append(%s.s, (%s).s...)", out, out, f.coerce(el, a, at))
 			f.indent--
 		}
 		if slices.ContainsFunc(u.Members, isNil) {
-			f.emit("case nil:") // nil spreads as nothing
+			f.caseClause(leaf("nil")) // nil spreads as nothing
 		}
 		f.unionMiss(sw, u)
 		f.emit("}")
@@ -134,7 +135,7 @@ func (f *fctx) splatToArray(el parser.Node, sp *parser.SplatNode, e expr) expr {
 	f.probe(func() { probe = spread(inner) })
 	out := f.newTmp()
 	f.emit("%s := &Array[%s]{}", out, f.c.goType(probe.typ.(TClass).Args[0]))
-	f.emit("if %s := %s; %s {", rt, headInit(e.code), optNotNil(rt, o))
+	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(rt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(e.code))}}, goIdentOr(optNotNil(rt, o)))
 	f.indent++
 	f.assignTo(out, goIdentOr(spread(inner).code))
 	f.indent--

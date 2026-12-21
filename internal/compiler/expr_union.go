@@ -2,6 +2,8 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
+	"go/token"
 	"slices"
 	"strings"
 
@@ -107,7 +109,7 @@ func (f *fctx) nilClassArm(n parser.Node, recv expr, name string, args []parser.
 		}
 		f.indent--
 	}
-	f.emit("if %s {", optIsNil(rt, recv.typ))
+	f.openIf(nil, goIdentOr(optIsNil(rt, recv.typ)))
 	arm(nilRecv)
 	f.emit("} else {")
 	arm(valRecv)
@@ -245,14 +247,14 @@ func (f *fctx) unionSwitch(n parser.Node, subj string, u TUnion, arm func(m Type
 		}
 		f.varDecl(tmp, goT, nil)
 	}
-	f.emit("switch %s := %s.(type) {", sw, subj)
+	f.openTypeSwitch(sw, goIdentOr(subj))
 	f.switches++
 	for i, m := range u.Members {
 		goT := "nil"
 		if !isNil(m) {
 			goT = f.c.goType(m)
 		}
-		f.emit("case %s:", goT)
+		f.caseClause(goIdentOr(goT))
 		if stmt, ok := bad[i]; ok {
 			f.emit("\t_ = %s", sw)
 			f.emit("\t%s", stmt)
@@ -284,7 +286,7 @@ func (f *fctx) unionSwitch(n parser.Node, subj string, u TUnion, arm func(m Type
 
 // unionMiss: an untyped container's element under a signature's union can be of no member; it raises as rbAs does, never the zero value (decision 526).
 func (f *fctx) unionMiss(sw string, u Type) {
-	f.emit("default:")
+	f.caseClause(nil)
 	f.emit("\tpanic(rbConvError(%s, %q))", sw, u.String())
 }
 
@@ -419,7 +421,7 @@ func (f *fctx) nilGuard(n parser.Node, recv expr, name string) expr {
 	f.warn(n, "%s called on possibly-nil %s (raises NoMethodError on nil)", name, elem)
 	f.nilGuarded[n] = true
 	code := f.pinSimple(recv.code)
-	f.emit("if %s {", optIsNil(code, recv.typ))
+	f.openIf(nil, goIdentOr(optIsNil(code, recv.typ)))
 	f.emit("\tpanic(rbNoMethod(%q, nil, false))", name)
 	f.emit("}")
 	return expr{code: derefOpt(code, recv.typ), typ: elem, bin: recv.bin, binDeps: recv.binDeps}
@@ -440,7 +442,7 @@ func (f *fctx) nilFreeze(n parser.Node, recv expr, name string) expr {
 	if name == "dup" || name == "clone" { // a copy of T, or nil
 		out := f.newTmp()
 		f.varDecl(out, f.c.goType(recv.typ), nil)
-		f.emit("if %s {", optNotNil(rt, recv.typ))
+		f.openIf(nil, goIdentOr(optNotNil(rt, recv.typ)))
 		f.indent++
 		e := f.genMethodCall(n, inner, name, nil, nil)
 		f.assignTo(out, f.coerceX(n, e, recv.typ))
@@ -448,7 +450,7 @@ func (f *fctx) nilFreeze(n parser.Node, recv expr, name string) expr {
 		f.emit("}")
 		return expr{code: out, typ: recv.typ}
 	}
-	f.emit("if %s {", optNotNil(rt, recv.typ))
+	f.openIf(nil, goIdentOr(optNotNil(rt, recv.typ)))
 	f.indent++
 	f.discard(f.genMethodCall(n, inner, name, nil, nil))
 	f.indent--
@@ -481,7 +483,7 @@ func (f *fctx) nilClassCall(n parser.Node, recv expr, name string, args []parser
 	// ponytail: =~'s argument is only evaluated when the receiver is non-nil; hoist it if a side-effecting pattern ever matters
 	tmp := f.newTmp()
 	f.varDecl(tmp, f.c.goType(t), nil)
-	f.emit("if %s := %s; %s {", rt, headInit(recv.code), optNotNil(rt, recv.typ))
+	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(rt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(recv.code))}}, goIdentOr(optNotNil(rt, recv.typ)))
 	f.indent++
 	e := f.operandAgain(probe, once, call)
 	f.assignTo(tmp, f.coerceX(n, e, t))

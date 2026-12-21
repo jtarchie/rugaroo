@@ -1,6 +1,8 @@
 package compiler
 
 import (
+	"go/ast"
+	"go/token"
 	"slices"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
@@ -234,7 +236,7 @@ func (f *fctx) genOr(n *parser.OrNode) expr {
 		}
 		tmp := f.newTmp()
 		f.define(tmp, goIdentOr(f.materialize(l)))
-		f.emit("if !%s {", tmp)
+		f.openIf(nil, leaf("!"+tmp))
 		f.buf.add(stmts)
 		f.emit("\t%s = %s", tmp, rc.code)
 		f.emit("}")
@@ -273,13 +275,13 @@ func (f *fctx) genOr(n *parser.OrNode) expr {
 	f.varDecl(tmp, f.c.goType(typ), nil)
 	switch {
 	case untyped:
-		f.emit("if %s := %s; rbTruthy(%s) {", lt, headInit(f.coerce(n, l, TAny{})), lt)
+		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(lt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(f.coerce(n, l, TAny{})))}}, leaf("rbTruthy("+lt+")"))
 		f.emit("\t%s = %s", tmp, lt)
 	case boolL:
-		f.emit("if %s := %s; %s {", lt, headInit(f.materialize(l)), lt)
+		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(lt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(f.materialize(l)))}}, goIdentOr(lt))
 		f.emit("\t%s = %s", tmp, f.coerce(n, expr{code: lt, typ: l.typ}, typ))
 	default:
-		f.emit("if %s := %s; %s {", lt, headInit(l.code), optTruthy(lt, l.typ))
+		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(lt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(l.code))}}, goIdentOr(optTruthy(lt, l.typ)))
 		f.emit("\t%s = %s", tmp, f.coerce(n, expr{code: derefOpt(lt, l.typ), typ: lElem}, typ))
 	}
 	f.emit("} else {")
@@ -316,7 +318,7 @@ func (f *fctx) genUnionOr(n *parser.OrNode, l expr, u TUnion) expr {
 	}
 	tmp, lt := f.newTmp(), f.newTmp()
 	f.varDecl(tmp, f.c.goType(typ), nil)
-	f.emit("if %s := %s; rbTruthy(%s) {", lt, headInit(l.code), lt)
+	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(lt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(l.code))}}, leaf("rbTruthy("+lt+")"))
 	f.emit("\t%s = %s", tmp, f.coerce(n, expr{code: lt, typ: TAny{}}, typ)) // a member, so the check passes
 	f.emit("} else {")
 	f.indent++
@@ -369,7 +371,7 @@ func (f *fctx) genAnd(n *parser.AndNode) expr {
 		}
 		tmp := f.newTmp()
 		f.define(tmp, goIdentOr(f.materialize(l)))
-		f.emit("if %s {", tmp)
+		f.openIf(nil, goIdentOr(tmp))
 		f.buf.add(stmts)
 		f.emit("\t%s = %s", tmp, rc.code)
 		f.emit("}")
@@ -402,9 +404,9 @@ func (f *fctx) genAnd(n *parser.AndNode) expr {
 	f.varDecl(tmp, f.c.goType(typ), nil)
 	if isNil(l.typ) { // `nil && x`: x is dead, but still compiled (like `if nil`)
 		lt = f.valueOf(l).code
-		f.emit("if false {")
+		f.openIf(nil, leaf("false"))
 	} else {
-		f.emit("if %s := %s; %s {", lt, headInit(f.materialize(l)), f.truthy(n.Left, expr{code: lt, typ: l.typ}))
+		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(lt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(f.materialize(l)))}}, goIdentOr(f.truthy(n.Left, expr{code: lt, typ: l.typ})))
 	}
 	f.indent++
 	f.push()

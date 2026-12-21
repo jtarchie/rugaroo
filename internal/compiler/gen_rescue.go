@@ -2,6 +2,8 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
+	"go/token"
 	"slices"
 	"strings"
 
@@ -144,7 +146,7 @@ func (f *fctx) genBegin(n *parser.BeginNode, t tail) {
 	if retry {
 		// `retry` leaves the rescue with the flag set; the begin runs again
 		f.indent--
-		f.emit("for {")
+		f.openFor(nil)
 		f.emit("\t%s := false", retryFlag)
 		f.buf.add(call)
 		f.emit("\tif !%s {", retryFlag)
@@ -156,7 +158,7 @@ func (f *fctx) genBegin(n *parser.BeginNode, t tail) {
 	}
 	for k, used := range w.used {
 		if used {
-			f.emit("if %s == %d {", w.flag, k)
+			f.openIf(nil, leaf(fmt.Sprintf("%s == %d", w.flag, k)))
 			f.indent++
 			f.reissue(n, jumpKind(k))
 			f.indent--
@@ -212,7 +214,7 @@ func (f *fctx) genWrapper(n *parser.BeginNode, inner tail, w *wrapFrame) {
 			f.emit("defer func() {")
 			saved := f.enterBlock()
 			f.indent++
-			f.emit("if r_ := recover(); r_ != nil {")
+			f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr("r_")}, Tok: token.DEFINE, Rhs: []ast.Expr{leaf("recover()")}}, leaf("r_ != nil"))
 			f.indent++
 			for rc := n.RescueClause; rc != nil; rc = rc.Subsequent {
 				if rc.Reference != nil || readsErrorInfo(rc.Statements) { // `=> e` or $! may ask for its backtrace: record the frames now (decisions 106, 414)
@@ -252,7 +254,7 @@ func (f *fctx) genWrapper(n *parser.BeginNode, inner tail, w *wrapFrame) {
 			}
 			f.genStmts(n.EnsureClause.Statements, tail{})
 			if pending != "" {
-				f.emit("if %s != nil {", pending)
+				f.openIf(nil, leaf(pending+" != nil"))
 				f.emit("\tpanic(%s)", pending)
 				f.emit("}")
 			}
@@ -273,7 +275,7 @@ func (f *fctx) genWrapper(n *parser.BeginNode, inner tail, w *wrapFrame) {
 		f.buf.add(rescue)
 		f.buf.add(body)
 		f.emit("})")
-		f.emit("if %s {", ran)
+		f.openIf(nil, goIdentOr(ran))
 		saved := f.enterBlock()
 		f.indent++
 		f.genStmts(n.ElseClause.Statements, inner)
@@ -337,7 +339,7 @@ func (f *fctx) genRescueClause(rc *parser.RescueNode, t tail) {
 		classes = append(classes, cls)
 		conds = append(conds, fmt.Sprintf("rbIsA[%s](r_)", f.c.goType(TClass{C: cls})))
 	}
-	f.emit("if %s {", strings.Join(conds, " || "))
+	f.openIf(nil, goIdentOr(strings.Join(conds, " || ")))
 	saved := f.enterBlock()
 	f.indent++
 	if rc.Reference != nil {

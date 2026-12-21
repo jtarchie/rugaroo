@@ -3,6 +3,9 @@ package compiler
 import (
 	"cmp"
 	"context"
+	"fmt"
+	"go/ast"
+	"go/token"
 	"math"
 	"math/big"
 	"slices"
@@ -172,9 +175,9 @@ func (f *fctx) genRunEval(n *parser.CallNode, units []evalUnit) expr {
 	if !isVoid(t) {
 		f.varDecl(res, f.c.goType(t), nil)
 	}
-	f.emit("switch %s := string(%s); %s {", tmp, src, tmp)
+	f.openSwitch(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(tmp)}, Tok: token.DEFINE, Rhs: []ast.Expr{leaf("string(" + src + ")")}}, goIdentOr(tmp))
 	for i, u := range units {
-		f.emit("case %s:", strconv.Quote(u.src))
+		f.caseClause(goIdentOr(strconv.Quote(u.src)))
 		if isVoid(types[i]) {
 			f.emit("	(%s)()", codes[i])
 			if !isVoid(t) {
@@ -184,7 +187,7 @@ func (f *fctx) genRunEval(n *parser.CallNode, units []evalUnit) expr {
 			f.emit("	%s = %s", res, f.coerce(n, expr{code: "(" + codes[i] + ")()", typ: types[i]}, t))
 		}
 	}
-	f.emit("default:")
+	f.caseClause(nil)
 	f.emit("	panic(NewNotImplementedError(Ref(String(%q + %s))))", "rugaroo: a string eval the trace did not run: ", tmp)
 	f.emit("}")
 	if isVoid(t) {
@@ -387,9 +390,9 @@ func (c *Compiler) unitNodes(sf *File) []parser.Node {
 func (f *fctx) genEvalSwitch(n *parser.CallNode, units []evalUnit) expr {
 	src := f.genExpr(firstArg(callArgs(n)), f.cls("String"))
 	tmp := f.newTmp()
-	f.emit("switch %s := string(%s); %s {", tmp, f.coerce(n, src, f.cls("String")), tmp)
+	f.openSwitch(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(tmp)}, Tok: token.DEFINE, Rhs: []ast.Expr{leaf(fmt.Sprintf("string(%s)", f.coerce(n, src, f.cls("String"))))}}, goIdentOr(tmp))
 	for _, u := range units {
-		f.emit("case %s:", strconv.Quote(u.src))
+		f.caseClause(goIdentOr(strconv.Quote(u.src)))
 		f.indent++
 		for _, k := range f.c.unitClasses(u.file) { // defined from here: const_get finds it (decision 324)
 			if flag := f.c.evalDefFlag(k); flag != "" {
@@ -401,7 +404,7 @@ func (f *fctx) genEvalSwitch(n *parser.CallNode, units []evalUnit) expr {
 		}
 		f.indent--
 	}
-	f.emit("default:")
+	f.caseClause(nil)
 	f.emit("\tpanic(NewNotImplementedError(Ref(String(%q + %s))))", "rugaroo: a string eval boot did not run: ", tmp)
 	f.emit("}")
 	return expr{code: "nil", typ: TNil{}, lit: true}

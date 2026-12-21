@@ -216,7 +216,7 @@ func (f *fctx) superSynthNew(e *entry, codes []string, ret Type) expr {
 	rt := f.c.goType(ret)
 	sw := f.newTmp()
 	f.varDecl(sw, rt, nil)
-	f.emit("switch any(%s).(type) {", f.selfCode)
+	f.openTypeSwitch("", leaf("any("+f.selfCode+")"))
 	family := []*Class{base}
 	for i := 0; i < len(family); i++ {
 		family = append(family, family[i].Subclasses...)

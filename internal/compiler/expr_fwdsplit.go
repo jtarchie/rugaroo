@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"strconv"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
 )
@@ -117,14 +118,14 @@ func (f *fctx) genSplatSwitch(n *parser.CallNode) (expr, bool) {
 	}
 	out := f.newTmp()
 	f.varDecl(out, f.c.goType(t), nil)
-	f.emit("switch len(%s.s) {", xn.e.code)
+	f.openSwitch(nil, leaf("len("+xn.e.code+".s)"))
 	for _, k := range arities {
-		f.emit("case %d:", k)
+		f.caseClause(leaf(strconv.Itoa(k)))
 		f.indent++
 		f.assignTo(out, f.coerceX(n, f.genExpr(arm(k), nil), t))
 		f.indent--
 	}
-	f.emit("default:")
+	f.caseClause(nil)
 	f.emit("\tpanic(NewArgumentError(Ref(String(fmt.Sprintf(\"wrong number of arguments (given %%d, expected %d..%d)\", len(%s.s))))))", arities[0], arities[len(arities)-1], xn.e.code)
 	f.emit("}")
 	return expr{code: out, typ: t}, true
@@ -157,7 +158,7 @@ func (f *fctx) genNilBlockSplit(n *parser.CallNode) (expr, bool) {
 	}
 	out := f.newTmp()
 	f.varDecl(out, f.c.goType(t), nil)
-	f.emit("if blk == nil {")
+	f.openIf(nil, leaf("blk == nil"))
 	f.indent++
 	f.assignTo(out, f.coerceX(n, f.genExpr(&without, nil), t))
 	f.indent--

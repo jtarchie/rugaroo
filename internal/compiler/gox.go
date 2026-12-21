@@ -110,10 +110,42 @@ func goRenderStmt(s ast.Stmt) string {
 		if len(spec.Values) > 0 {
 			b.WriteString(" = " + goRender(spec.Values[0]))
 		}
+	case *ast.IfStmt:
+		b.WriteString("if " + goRenderInit(s.Init) + goRender(s.Cond) + " {")
+	case *ast.SwitchStmt:
+		b.WriteString("switch " + goRenderInit(s.Init))
+		if s.Tag != nil {
+			b.WriteString(goRender(s.Tag) + " ")
+		}
+		b.WriteString("{")
+	case *ast.TypeSwitchStmt:
+		b.WriteString("switch " + goRenderStmt(s.Assign) + " {")
+	case *ast.ForStmt:
+		b.WriteString("for ")
+		if s.Cond != nil {
+			b.WriteString(goRender(s.Cond) + " ")
+		}
+		b.WriteString("{")
+	case *ast.RangeStmt:
+		b.WriteString("for range " + goRender(s.X) + " {")
+	case *ast.CaseClause:
+		if s.List == nil {
+			b.WriteString("default:")
+		} else {
+			b.WriteString("case " + strings.Join(renderAll(s.List), ", ") + ":")
+		}
 	default:
 		panic("rugaroo: goRenderStmt: no text for " + fmt.Sprintf("%T", s))
 	}
 	return b.String()
+}
+
+// goRenderInit is an if or switch header's init statement and its "; ", or "" without one.
+func goRenderInit(s ast.Stmt) string {
+	if s == nil {
+		return ""
+	}
+	return goRenderStmt(s) + "; "
 }
 
 // goRender is x as Go text: text leaves as they are, so a tree of goCall and leaves renders as the concatenation it replaced.
@@ -149,7 +181,11 @@ func render(b *strings.Builder, x ast.Expr) {
 	case *ast.TypeAssertExpr:
 		render(b, x.X)
 		b.WriteString(".(")
-		render(b, x.Type)
+		if x.Type == nil {
+			b.WriteString("type")
+		} else {
+			render(b, x.Type)
+		}
 		b.WriteByte(')')
 	case *ast.IndexExpr:
 		render(b, x.X)

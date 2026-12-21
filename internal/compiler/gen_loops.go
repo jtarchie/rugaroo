@@ -120,9 +120,9 @@ func (f *fctx) genWhileLoop(pred parser.Node, body *parser.StatementsNode, negat
 	brk := notCode(cond) // the break test
 	f.indent--
 	if stmts.Len() == 0 {
-		f.emit("for %s {", cond)
+		f.openFor(goIdentOr(cond))
 	} else {
-		f.emit("for {")
+		f.openFor(nil)
 		f.buf.add(stmts)
 		f.emit("\tif %s {", brk)
 		f.emit("\t\tbreak")
@@ -296,7 +296,7 @@ func (f *fctx) genDoWhile(pred parser.Node, body *parser.StatementsNode, negate 
 	f.pushLoop(loopFor)
 	f.loops[len(f.loops)-1].value = valued
 	saved := f.enterBlock()
-	f.emit("for {")
+	f.openFor(nil)
 	f.indent++
 	f.redoLabel(body)
 	if body != nil && loopNext(body) != nil {
@@ -316,9 +316,9 @@ func (f *fctx) genDoWhile(pred parser.Node, body *parser.StatementsNode, negate 
 	}
 	cond, _ := f.genCond(pred)
 	if negate {
-		f.emit("if %s {", cond)
+		f.openIf(nil, goIdentOr(cond))
 	} else {
-		f.emit("if %s {", notCode(cond))
+		f.openIf(nil, goIdentOr(notCode(cond)))
 	}
 	f.emit("\tbreak")
 	f.emit("}")

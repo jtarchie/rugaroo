@@ -197,7 +197,7 @@ func zeroCode(g string) string {
 func (f *fctx) flagCheck(fl *flagRet, out expr) expr {
 	tmp := f.newTmp()
 	f.define(tmp, nodeOf(out))
-	f.emit("if %s {", fl.stop)
+	f.openIf(nil, goIdentOr(fl.stop))
 	f.indent++
 	val := ""
 	if fl.hasVal {
@@ -238,7 +238,7 @@ func (f *fctx) stopAfterYield(n parser.Node, e expr) expr {
 		f.define(tmp, nodeOf(e))
 		e = expr{code: tmp, typ: e.typ}
 	}
-	f.emit("if *%s {", f.stopParam)
+	f.openIf(nil, leaf("*"+f.stopParam))
 	f.indent++
 	f.methodExit("")
 	f.indent--

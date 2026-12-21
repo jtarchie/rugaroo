@@ -1,6 +1,8 @@
 package compiler
 
 import (
+	"fmt"
+	"go/ast"
 	"maps"
 	"slices"
 	"strings"
@@ -140,7 +142,7 @@ func (f *fctx) recEmptyIvarWrite(n *parser.InstanceVariableWriteNode) (expr, boo
 		return expr{}, false
 	}
 	v := f.genExpr(n.Value, nil)
-	f.emit("if a, ok := any(%s).(*Array[any]); !ok || len(a.s) != 0 {", v.code)
+	f.openIf(&ast.ExprStmt{X: leaf("a, ok := any(" + v.code + ").(*Array[any])")}, leaf("!ok || len(a.s) != 0"))
 	f.emit("\tpanic(NewTypeError(Ref(String(%q))))", "rugaroo: key :"+key+" is not the empty Array every call was seen to give it")
 	f.emit("}")
 	w := *n
@@ -349,7 +351,7 @@ func (f *fctx) recAbsent(n *parser.CallNode) (expr, bool) {
 		return expr{}, false // not typed as the record's Hash (yet): the ordinary read
 	}
 	key := k.Unescaped.Value
-	f.emit("if _, has := %s.rbGet(Symbol(%q)); has {", recv.code, key)
+	f.openIf(&ast.ExprStmt{X: leaf(fmt.Sprintf("_, has := %s.rbGet(Symbol(%q))", recv.code, key))}, leaf("has"))
 	f.emit("\tpanic(NewTypeError(Ref(String(%q))))", "rugaroo: key :"+key+" in a Hash no call was seen to give it")
 	f.emit("}")
 	return expr{code: "nil", typ: TNil{}}, true

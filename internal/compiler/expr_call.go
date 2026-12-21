@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
 	"slices"
 	"strconv"
 	"strings"
@@ -268,7 +269,7 @@ func (f *fctx) genSafeNav(n *parser.CallNode) expr {
 	call := func() expr { return f.genMethodCall(n, inner, n.Name, callArgs(n), n.Block) }
 	probe, once := f.genOperandOnce(call)
 	if vt := stripOpt(probe.e.typ); isVoid(vt) || isNil(vt) { // also a union whose members' calls are void or nil (`error_pipe&.close`)
-		f.emit("if %s := %s; %s {", rt, headInit(recv.code), optNotNil(rt, recv.typ))
+		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(rt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(recv.code))}}, goIdentOr(optNotNil(rt, recv.typ)))
 		f.indent++
 		e := f.operandAgain(probe, once, call)
 		f.emitExprStmt(n, e)
@@ -279,7 +280,7 @@ func (f *fctx) genSafeNav(n *parser.CallNode) expr {
 	resT := optOf(probe.e.typ)
 	tmp := f.newTmp()
 	f.varDecl(tmp, f.c.goType(resT), nil)
-	f.emit("if %s := %s; %s {", rt, headInit(recv.code), optNotNil(rt, recv.typ))
+	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(rt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(recv.code))}}, goIdentOr(optNotNil(rt, recv.typ)))
 	f.indent++
 	e := f.operandAgain(probe, once, call)
 	f.assignTo(tmp, f.coerceX(n, e, resT))

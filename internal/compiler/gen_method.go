@@ -431,7 +431,7 @@ func (c *Compiler) emitBody(m *Method, namedRet bool) {
 		}
 		if m.optionalBlockLocal() != "" {
 			f.varDecl(optBlockGo, c.goType(optBlockType(m)), nil)
-			f.emit("if blk != nil {")
+			f.openIf(nil, leaf("blk != nil"))
 			f.emit("\tp := &blk")
 			f.emit("\t%s = &p", optBlockGo)
 			f.emit("}")
@@ -476,7 +476,7 @@ func (f *fctx) fillDefault(missing string, p Param) {
 			return // a literal has none, and Go rejects `_ = nil`
 		}
 	}
-	f.emit("if %s {", missing)
+	f.openIf(nil, goIdentOr(missing))
 	f.indent++
 	d := f.genExpr(p.Default, p.Type)
 	var code string

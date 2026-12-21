@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
@@ -87,7 +88,7 @@ func (f *fctx) runtimeExtend(n *parser.CallNode) (expr, bool) {
 		checks = append(checks, f.isACheck(n, self, a))
 	}
 	msg := fmt.Sprintf("rugaroo: extend at run time is not supported (%s:%d)", f.f.Name, f.f.line(n.Location.StartOffset))
-	f.emit("if !(%s) {", strings.Join(checks, " && "))
+	f.openIf(nil, leaf("!("+strings.Join(checks, " && ")+")"))
 	f.emit("\tpanic(NewNotImplementedError(Ref(String(%q))))", msg)
 	f.emit("}")
 	return expr{code: f.selfCode, typ: f.selfType}, true
@@ -320,14 +321,14 @@ func (f *fctx) genIndexSplat(n *parser.CallNode) (expr, bool) {
 	}
 	out := f.newTmp()
 	f.varDecl(out, f.c.goType(t), nil)
-	f.emit("switch len(%s.s) {", xn.e.code)
+	f.openSwitch(nil, leaf("len("+xn.e.code+".s)"))
 	for _, k := range arities {
-		f.emit("case %d:", k)
+		f.caseClause(leaf(strconv.Itoa(k)))
 		f.indent++
 		f.assignTo(out, f.coerceX(n, f.genExpr(arm(k), nil), t))
 		f.indent--
 	}
-	f.emit("default:")
+	f.caseClause(nil)
 	f.emit("\tpanic(NewArgumentError(Ref(String(fmt.Sprintf(\"wrong number of arguments (given %%d, expected %d..%d)\", len(%s.s)%s)))))", arities[0]+len(tail), arities[len(arities)-1]+len(tail), xn.e.code, map[bool]string{true: "+1", false: ""}[len(tail) == 1])
 	f.emit("}")
 	return expr{code: out, typ: t}, true

@@ -1,6 +1,10 @@
 package compiler
 
 import (
+	"fmt"
+	"go/ast"
+	"go/token"
+
 	"github.com/jtarchie/go-ruby-prism/parser"
 )
 
@@ -93,7 +97,7 @@ func (f *fctx) genFusedSlot(n parser.Node, recv expr, ht TClass, key expr, op st
 	res, slot := f.newTmp(), f.newTmp()
 	f.varDecl(res, f.c.goType(v), nil)
 	// K and V spelled out: Go cannot infer K from a String key and a Hash[untyped, V] (rubocop's `names[name] += 1`)
-	f.emit("if %s := rbHashSlot[%s, %s](%s, %s); %s != nil {", slot, f.c.goType(ht.Args[0]), f.c.goType(v), recv.code, f.coerce(n, key, ht.Args[0]), slot)
+	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(slot)}, Tok: token.DEFINE, Rhs: []ast.Expr{leaf(fmt.Sprintf("rbHashSlot[%s, %s](%s, %s)", f.c.goType(ht.Args[0]), f.c.goType(v), recv.code, f.coerce(n, key, ht.Args[0])))}}, leaf(slot+" != nil"))
 	f.indent++
 	saved := f.enterBlock()
 	val := f.genOp(n, expr{code: "(*" + slot + ")", typ: v}, op, value)
@@ -122,10 +126,10 @@ func (f *fctx) genFusedElem(n parser.Node, recv expr, elem Type, idx expr, op st
 	res, i := f.newTmp(), f.newTmp()
 	f.varDecl(res, f.c.goType(elem), nil)
 	if isOpt(idx.typ) { // an Integer? index (`--nil-check=runtime`, a gem's): nil takes the miss path, which raises as before
-		f.emit("if %s := %s; %s.ok && uint64(%s.v) < uint64(len(%s.s)) {", i, headInit(idx.code), i, i, recv.code)
+		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(i)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(idx.code))}}, leaf(fmt.Sprintf("%s.ok && uint64(%s.v) < uint64(len(%s.s))", i, i, recv.code)))
 		i += ".v"
 	} else {
-		f.emit("if %s := %s; uint64(%s) < uint64(len(%s.s)) {", i, headInit(idx.code), i, recv.code)
+		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(i)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(idx.code))}}, leaf(fmt.Sprintf("uint64(%s) < uint64(len(%s.s))", i, recv.code)))
 	}
 	f.indent++
 	saved := f.enterBlock()

@@ -513,7 +513,7 @@ func (f *fctx) endlessWhenNil(n *parser.RangeNode, code string, elem Type, t TCl
 		code += ", excl: true"
 	}
 	f.emit("%s := %s})", r, code)
-	f.emit("if %s {", optNotNil(tmp, e.typ))
+	f.openIf(nil, goIdentOr(optNotNil(tmp, e.typ)))
 	val := expr{code: tmp, typ: e.typ}
 	if isOpt(e.typ) {
 		val = expr{code: derefOpt(tmp, e.typ), typ: stripOpt(e.typ)}

@@ -335,7 +335,7 @@ func (f *fctx) genClassVarExpr(n parser.Node) expr {
 		if c := f.truthyQuiet(expr{code: k.GoName, typ: t}); c != "" {
 			cond += " || !(" + c + ")"
 		}
-		f.emit("if %s {", cond)
+		f.openIf(nil, goIdentOr(cond))
 		f.indent++
 		val := f.genExpr(n.Value, t)
 		f.assignTo(k.GoName, f.coerceX(n, val, t))

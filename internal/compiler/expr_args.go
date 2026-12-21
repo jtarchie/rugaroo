@@ -580,7 +580,7 @@ func (f *fctx) keywordFromSplat(n parser.Node, m *Method, p Param, env map[strin
 	out, got, v := f.newTmp(), f.newTmp(), f.newTmp()
 	f.varDecl(out, f.c.goType(want), nil)
 	f.emit("%s, %s := %s.rbGet(Symbol(%q))", v, got, kw.splatTmp, p.Name)
-	f.emit("if %s {", got)
+	f.openIf(nil, goIdentOr(got))
 	val := expr{code: v, typ: ht}
 	switch {
 	case fitsValue(val, closed(p.Type, env)) || isAny(ht):

@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
 	"maps"
 	"regexp"
 	"slices"
@@ -555,7 +556,7 @@ func (c *Compiler) emitDynCall(f *fctx, e *entry, recv expr, env map[string]Type
 	}
 	if m.Name == "<=>" && len(m.Params) == 1 && req == 1 {
 		if t, ok := subst(m.Params[0].Type, env).(TClass); ok { // MRI's <=> answers nil for an incomparable argument
-			f.emit("if _, ok := rbConv[%s](args[0]); !ok {", c.goType(t))
+			f.openIf(&ast.ExprStmt{X: leaf("_, ok := rbConv[" + c.goType(t) + "](args[0])")}, leaf("!ok"))
 			f.emit("\treturn nil")
 			f.emit("}")
 		}
@@ -589,14 +590,14 @@ func (c *Compiler) emitDynCall(f *fctx, e *entry, recv expr, env map[string]Type
 		call(req, rest != nil)
 		return
 	}
-	f.emit("switch len(args) {")
+	f.openSwitch(nil, leaf("len(args)"))
 	for k := req; k < req+opt; k++ {
-		f.emit("case %d:", k)
+		f.caseClause(leaf(strconv.Itoa(k)))
 		f.indent++
 		call(k, false)
 		f.indent--
 	}
-	f.emit("default:")
+	f.caseClause(nil)
 	f.indent++
 	call(req+opt, rest != nil)
 	f.indent--
@@ -642,9 +643,9 @@ func (c *Compiler) dynArityOverloads(f *fctx, e *entry, recv expr, env map[strin
 			nodes[i] = &exprNode{e: expr{code: c.dynArg(t, i), typ: t}}
 		}
 		if blockless {
-			f.emit("if len(args) == %d && blk_ == nil {", n)
+			f.openIf(nil, leaf(fmt.Sprintf("len(args) == %d && blk_ == nil", n)))
 		} else {
-			f.emit("if len(args) == %d {", n)
+			f.openIf(nil, leaf(fmt.Sprintf("len(args) == %d", n)))
 		}
 		f.indent++
 		f.emitDynReturn(f.callEntry(&parser.NilNode{}, cls.lookup(tw.Name), recv, nodes, nil))
@@ -696,10 +697,10 @@ func (c *Compiler) dynClassOverloads(f *fctx, e *entry, recv expr, req, opt int)
 		}
 		te := cls.lookup(tw.Name)
 		if req == 0 { // `s.lines` with no argument: args[0] would panic before any count guard
-			f.emit("if len(args) > 0 {")
+			f.openIf(nil, leaf("len(args) > 0"))
 			f.indent++
 		}
-		f.emit("if x, ok := %s; ok {", c.dynClassTest(t))
+		f.openIf(&ast.ExprStmt{X: leaf("x, ok := " + c.dynClassTest(t))}, leaf("ok"))
 		f.indent++
 		nodes := []parser.Node{&exprNode{e: expr{code: "x", typ: t}}}
 		for i := 1; i < len(tw.Params); i++ {
@@ -708,7 +709,7 @@ func (c *Compiler) dynClassOverloads(f *fctx, e *entry, recv expr, req, opt int)
 		}
 		switch {
 		case short:
-			f.emit("if len(args) == %d {", len(tw.Params))
+			f.openIf(nil, leaf(fmt.Sprintf("len(args) == %d", len(tw.Params))))
 			f.indent++
 			f.emitDynReturn(f.callEntry(&parser.NilNode{}, te, recv, nodes, nil))
 			f.indent--
@@ -717,7 +718,7 @@ func (c *Compiler) dynClassOverloads(f *fctx, e *entry, recv expr, req, opt int)
 			f.emitDynReturn(f.callEntry(&parser.NilNode{}, te, recv, nodes, nil))
 		default:
 			for k := max(req, 1); k <= req+opt; k++ {
-				f.emit("if len(args) == %d {", k)
+				f.openIf(nil, leaf(fmt.Sprintf("len(args) == %d", k)))
 				f.indent++
 				f.emitDynReturn(f.callEntry(&parser.NilNode{}, te, recv, nodes[:k], nil))
 				f.indent--
@@ -789,7 +790,7 @@ func (c *Compiler) dynNumericMix(f *fctx, e *entry, env map[string]Type) {
 	default:
 		return
 	}
-	f.emit("if %s {", cond)
+	f.openIf(nil, goIdentOr(cond))
 	f.emit("\treturn %s", ret)
 	f.emit("}")
 }
@@ -811,17 +812,17 @@ func (c *Compiler) dynNumericTwins(f *fctx, cls *Class, e *entry, recv expr) {
 			continue
 		}
 		if !open {
-			f.emit("switch x := args[0].(type) {") // one type per case: the pruner keeps a case only when its class is kept (no Rational code without a Rational)
+			f.openTypeSwitch("x", leaf("args[0]")) // one type per case: the pruner keeps a case only when its class is kept (no Rational code without a Rational)
 			open = true
 		}
 		t := TClass{C: k}
-		f.emit("case %s:", c.goType(t))
+		f.caseClause(goIdentOr(c.goType(t)))
 		f.indent++
 		f.emitDynReturn(f.callEntry(&parser.NilNode{}, tw, recv, []parser.Node{&exprNode{e: expr{code: "x", typ: t}}}, nil))
 		f.indent--
 	}
 	if open {
-		f.emit("default:") // gocritic rejects a one-case switch
+		f.caseClause(nil) // gocritic rejects a one-case switch
 		f.emit("}")
 	}
 }
@@ -836,7 +837,7 @@ func (c *Compiler) dynNumericTower(f *fctx, cls *Class, e *entry, env map[string
 	if !towerOps[m.Name] && !c.ownCoerce() {
 		return
 	}
-	f.emit("if _, ok := rbConv[%s](args[0]); !ok {", c.goType(TClass{C: cls}))
+	f.openIf(&ast.ExprStmt{X: leaf("_, ok := rbConv[" + c.goType(TClass{C: cls}) + "](args[0])")}, leaf("!ok"))
 	gn := "Dyn" + c.dynGoName(m.Name)
 	if towerOps[m.Name] {
 		f.emit("\tif x, y, ok := rbNumCoerce(self, args[0]); ok {")
@@ -874,7 +875,7 @@ func (c *Compiler) emitHashKeyMiss(f *fctx, m *Method, env map[string]Type, req 
 	if m.Name == "[]" {
 		miss = "rbUnbox(Opt(Hash_Default[" + c.goType(env["K"]) + ", " + c.goType(env["V"]) + "](self)))"
 	}
-	f.emit("if _, ok := rbConv[%s](args[0]); !ok {", c.goType(t))
+	f.openIf(&ast.ExprStmt{X: leaf("_, ok := rbConv[" + c.goType(t) + "](args[0])")}, leaf("!ok"))
 	f.emit("\treturn %s", miss)
 	f.emit("}")
 }
@@ -886,7 +887,7 @@ func (c *Compiler) emitFetchDefault(f *fctx, m *Method, env map[string]Type) {
 	if m.Name != "fetch" || m.Owner != c.classes["Hash"] || len(m.Params) != 2 || isAny(env["V"]) || isAny(env["K"]) {
 		return
 	}
-	f.emit("if len(args) == 2 {")
+	f.openIf(nil, leaf("len(args) == 2"))
 	f.emit("\tif _, ok := rbConv[%s](rbArg(args, 1)); !ok && rbArg(args, 1) != nil {", c.goType(env["V"]))
 	f.emit("\t\tif k, ok := rbConv[%s](args[0]); ok {", c.goType(env["K"])) // a key of another type misses: the default, as MRI's
 	f.emit("\t\t\tif v, ok := self.rbGet(k); ok {\n\t\t\t\treturn v\n\t\t\t}\n\t\t}")
@@ -1022,7 +1023,7 @@ func (c *Compiler) dynWideClassOverloads(f *fctx, e *entry, recv expr, req, maxA
 			continue
 		}
 		te := cls.lookup(tw.Name)
-		f.emit("if len(args) >= %d && len(args) <= %d {", treq, tmax)
+		f.openIf(nil, leaf(fmt.Sprintf("len(args) >= %d && len(args) <= %d", treq, tmax)))
 		f.emit("\tif x, ok := %s; ok {", c.dynClassTest(t))
 		f.indent += 2
 		for k := treq; k <= tmax; k++ { // one `if` per count: gocritic rejects a one-case switch
@@ -1031,7 +1032,7 @@ func (c *Compiler) dynWideClassOverloads(f *fctx, e *entry, recv expr, req, maxA
 				pt := subst(tw.Params[i].Type, env)
 				nodes = append(nodes, &exprNode{e: expr{code: c.dynArg(pt, i), typ: pt}})
 			}
-			f.emit("if len(args) == %d {", k)
+			f.openIf(nil, leaf(fmt.Sprintf("len(args) == %d", k)))
 			f.indent++
 			f.emitDynReturn(f.callEntry(&parser.NilNode{}, te, recv, nodes, nil))
 			f.indent--
@@ -1055,7 +1056,7 @@ func (c *Compiler) dynBlocklessEnum(f *fctx, e *entry, recv expr) {
 	if tw == nil || tw.M.Block != nil || tw.M.generic() || len(tw.M.Params) != 0 || len(cls.TypeParams) > 0 && growsTypeParams(cls, tw) {
 		return // a twin answering a bigger generic (each_with_index's Enumerator[[E, Integer]]) is a Go instantiation cycle
 	}
-	f.emit("if blk_ == nil && len(args) == 0 {")
+	f.openIf(nil, leaf("blk_ == nil && len(args) == 0"))
 	f.indent++
 	f.emitDynReturn(f.callEntry(&parser.NilNode{}, tw, recv, nil, nil))
 	f.indent--

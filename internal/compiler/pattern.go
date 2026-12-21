@@ -134,7 +134,7 @@ func (f *fctx) genInArms(n parser.Node, subj expr, subjLocal *local, arms []pars
 	}
 	f.emit("var %s bool", okVar)
 	f.buf.add(code)
-	f.emit("if %s {", okVar)
+	f.openIf(nil, goIdentOr(okVar))
 	saved := f.enterBlock()
 	f.indent++
 	if subjLocal != nil {
@@ -217,7 +217,7 @@ func (f *fctx) genMatchRequired(n *parser.MatchRequiredNode) expr {
 		saved := f.enterBlock()
 		f.genPat(pm, n.Pattern, subj, func(expr) { f.assignTo(okVar, leaf("true")) })
 		f.leaveBlock(saved)
-		f.emit("if !%s {", okVar)
+		f.openIf(nil, leaf("!"+okVar))
 		f.indent++
 		f.patRaise(n, pm, subj)
 		f.indent--
@@ -277,7 +277,7 @@ func (f *fctx) patRaise(n parser.Node, pm *patMatch, subj expr) {
 	}
 	strT := f.cls("String")
 	if pm.single && pm.usesKey {
-		f.emit("if %s {", pm.keyHit)
+		f.openIf(nil, goIdentOr(pm.keyHit))
 		f.indent++
 		args := []parser.Node{
 			&exprNode{Node: n, e: expr{code: "String(" + msg + ")", typ: strT}},
@@ -325,7 +325,7 @@ func (f *fctx) patIf(pm *patMatch, cond string, fail func() string, then func())
 		}
 		return
 	}
-	f.emit("if %s {", cond)
+	f.openIf(nil, goIdentOr(cond))
 	saved := f.enterBlock()
 	f.indent++
 	then()
@@ -537,12 +537,12 @@ func (f *fctx) patAlt(pm *patMatch, p *parser.AlternationPatternNode, subj expr,
 			f.buf.add(c)
 			first = false
 		default:
-			f.emit("if !%s {", hit)
+			f.openIf(nil, leaf("!"+hit))
 			f.buf.add(c)
 			f.emit("}")
 		}
 	}
-	f.emit("if %s {", hit)
+	f.openIf(nil, goIdentOr(hit))
 	saved := f.enterBlock()
 	f.indent++
 	then(subj)

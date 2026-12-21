@@ -2,6 +2,8 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
+	"go/token"
 	"slices"
 	"strconv"
 	"strings"
@@ -565,9 +567,9 @@ func (f *fctx) bindTupleUnionParams(n parser.Node, names blockParams, tts []TTup
 			}
 		}
 		t := f.newTmp()
-		f.emit("switch %s := %s.(type) {", t, p)
+		f.openTypeSwitch(t, goIdentOr(p))
 		for _, tt := range tts {
-			f.emit("case %s:", f.c.goType(tt))
+			f.caseClause(goIdentOr(f.c.goType(tt)))
 			f.indent++
 			f.discardStmt(goIdentOr(t))
 			for i, v := range vars {
@@ -1000,7 +1002,7 @@ func (f *fctx) genIterCall(n *parser.CallNode, t tail) bool {
 	switch {
 	case safe:
 		rt := f.newTmp()
-		f.emit("if %s := %s; %s {", rt, headInit(recv.code), optNotNil(rt, opt))
+		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(rt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(recv.code))}}, goIdentOr(optNotNil(rt, opt)))
 		f.indent++
 		recv = expr{code: derefOpt(rt, opt), typ: opt.Elem}
 	case isOptRecv:
@@ -1152,7 +1154,7 @@ func (f *fctx) splitBlockForward(n *parser.CallNode, t tail) bool {
 		return false
 	}
 	blk := f.genExpr(lv, nil)
-	f.emit("if %s == nil {", blk.code)
+	f.openIf(nil, leaf(blk.code+" == nil"))
 	f.indent++
 	without := *n
 	without.Block = nil
@@ -1188,14 +1190,14 @@ func (f *fctx) genUnionIterCall(n *parser.CallNode, u TUnion, t tail) bool {
 	}
 	recv := f.genExpr(n.Receiver, nil)
 	sw := f.newTmp()
-	f.emit("switch %s := %s.(type) {", sw, recv.code)
+	f.openTypeSwitch(sw, nodeOf(recv))
 	f.switches++
 	for i, m := range u.Members {
 		goT := "nil"
 		if !isNil(m) {
 			goT = f.c.goType(m)
 		}
-		f.emit("case %s:", goT)
+		f.caseClause(goIdentOr(goT))
 		saved := f.enterBlock()
 		f.indent++
 		switch {
@@ -1253,7 +1255,7 @@ func (f *fctx) genForLoop(n *parser.ForNode, t tail) {
 	f.pushLoop(loopIter)
 	saved := f.enterBlock()
 	if len(tmps) == 0 {
-		f.emit("for range %s {", call)
+		f.openRange(goIdentOr(call))
 	} else {
 		f.emit("%s", rangeHead(strings.Join(tmps, ", "), call))
 	}
@@ -1361,7 +1363,7 @@ func (f *fctx) genIterLoop(n *parser.CallNode, e *entry, recv expr) {
 	case head != "":
 		f.emit("%s", head)
 	case allBlank:
-		f.emit("for range %s {", call)
+		f.openRange(goIdentOr(call))
 	default:
 		f.emit("%s", rangeHead(strings.Join(goParams, ", "), call))
 	}
@@ -1416,7 +1418,7 @@ func (f *fctx) genBlockCall(n *parser.CallNode) (expr, bool) {
 		if lv, ok := n.Receiver.(*parser.LocalVariableReadNode); ok && lv.Name == name && !n.IsSAFE_NAVIGATION() {
 			if v := f.visibleLocal(name); v != nil && isOpt(v.typ) && f.m.Block != nil && f.m.Block.Untyped {
 				// an unannotated def's block: missing, `blk.call` is MRI's NoMethodError on nil; past the check it is present
-				f.emit("if %s == nil {", v.goName)
+				f.openIf(nil, leaf(v.goName+" == nil"))
 				f.emit("	panic(rbNoMethod(\"call\", nil, false))")
 				f.emit("}")
 				f.push()
@@ -1456,7 +1458,7 @@ func (f *fctx) yieldMaybeMissing(n *parser.YieldNode, v *local, args []parser.No
 	const msg = "no block given (yield)"
 	f.c.strLits[msg] = true
 	exc := f.withCause(f.genNew(n, f.c.classes["LocalJumpError"], nil, []expr{{code: strconv.Quote(msg), typ: f.cls("String"), lit: true}}, nil, nil).code)
-	f.emit("if %s == nil {", v.goName)
+	f.openIf(nil, leaf(v.goName+" == nil"))
 	f.emit("\tpanic(%s)", exc)
 	f.emit("}")
 	f.push()
@@ -1510,13 +1512,13 @@ func (f *fctx) yieldValues(n parser.Node, args []parser.Node) expr {
 	}
 	if f.iterator && f.closures > 0 { // inside a block the method passes on (`@lock.synchronize { yield x }`): it runs during the
 		// iteration, so Go's yield may be called, but a consumer's break cannot return through it (decision 226)
-		f.emit("if !yield(%s) {", strings.Join(codes, ", "))
+		f.openIf(nil, leaf("!yield("+strings.Join(codes, ", ")+")"))
 		f.emit("\tpanic(rbIterBreak{})")
 		f.emit("}")
 		return expr{code: "", typ: TVoid{}, stmt: true}
 	}
 	if f.iterator {
-		f.emit("if !yield(%s) {", strings.Join(codes, ", "))
+		f.openIf(nil, leaf("!yield("+strings.Join(codes, ", ")+")"))
 		f.indent++
 		f.emitReturn()
 		f.indent--

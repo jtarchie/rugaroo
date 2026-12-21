@@ -658,7 +658,7 @@ func (c *Compiler) restAdapterBody(f *fctx, cls *Class, e entry, s slot) string 
 		for i := range k {
 			args[i] = &exprNode{e: expr{code: fmt.Sprintf("rest_[%d]", i), typ: elem}}
 		}
-		f.emit("if len(rest_) == %d {", k)
+		f.openIf(nil, leaf(fmt.Sprintf("len(rest_) == %d", k)))
 		f.indent++
 		res := f.callEntry(&parser.NilNode{}, &e, recv, args, nil)
 		switch {
@@ -866,7 +866,7 @@ func (c *Compiler) dynAdapterBody(cls *Class, e entry, s slot) string {
 				fn = "func(xs ...any) any { return " + f.coerce(nil, expr{code: call, typ: bret}, TAny{}) + " }"
 			}
 		}
-		f.emit("if blk != nil {")
+		f.openIf(nil, leaf("blk != nil"))
 		f.emit("\targs_ = append(args_, rbBlockArg{fn: %s})", fn)
 		f.emit("}")
 	}

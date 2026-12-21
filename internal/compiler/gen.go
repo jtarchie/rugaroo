@@ -149,7 +149,7 @@ func (f *fctx) genEnd(n *parser.PostExecutionNode) {
 		blk := &parser.BlockNode{Location: n.Location, Body: n.Statements}
 		return &parser.CallNode{Location: n.Location, Name: "at_exit", Block: blk}
 	})
-	f.emit("if !%s {", guard)
+	f.openIf(nil, leaf("!"+guard))
 	f.indent++
 	f.assignTo(guard, leaf("true"))
 	f.genStmt(call, tail{})
@@ -326,9 +326,44 @@ func (f *fctx) warn(n parser.Node, format string, args ...any) {
 func (f *fctx) emitStmt(s ast.Stmt) {
 	text := goRenderStmt(s)
 	f.emit("%s", text)
-	if low, net := braceDepth(text); low == 0 && net == 0 {
+	switch low, net := braceDepth(text); {
+	case low == 0 && net == 0:
 		f.buf.items[len(f.buf.items)-1].node = s
+	case low == 0 && net == 1: // an opener: its item, holding the body, is the parent's last
+		f.buf.parent.items[len(f.buf.parent.items)-1].node = s
 	}
+}
+
+func (f *fctx) openIf(init ast.Stmt, cond ast.Expr) {
+	f.emitStmt(&ast.IfStmt{Init: init, Cond: cond, Body: &ast.BlockStmt{}})
+}
+
+// openSwitch with a nil tag is a tagless switch.
+func (f *fctx) openSwitch(init ast.Stmt, tag ast.Expr) {
+	f.emitStmt(&ast.SwitchStmt{Init: init, Tag: tag, Body: &ast.BlockStmt{}})
+}
+
+// openTypeSwitch binds bind to x's dynamic value; an empty bind binds nothing.
+func (f *fctx) openTypeSwitch(bind string, x ast.Expr) {
+	var assign ast.Stmt = &ast.ExprStmt{X: &ast.TypeAssertExpr{X: x}}
+	if bind != "" {
+		assign = &ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(bind)}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.TypeAssertExpr{X: x}}}
+	}
+	f.emitStmt(&ast.TypeSwitchStmt{Assign: assign, Body: &ast.BlockStmt{}})
+}
+
+// openFor with a nil cond loops forever.
+func (f *fctx) openFor(cond ast.Expr) { f.emitStmt(&ast.ForStmt{Cond: cond, Body: &ast.BlockStmt{}}) }
+
+func (f *fctx) openRange(x ast.Expr) { f.emitStmt(&ast.RangeStmt{X: x, Body: &ast.BlockStmt{}}) }
+
+// caseClause with a nil list is default.
+func (f *fctx) caseClause(list ast.Expr) {
+	c := &ast.CaseClause{}
+	if list != nil {
+		c.List = []ast.Expr{list}
+	}
+	f.emitStmt(c)
 }
 
 func (f *fctx) define(lhs string, rhs ast.Expr) {

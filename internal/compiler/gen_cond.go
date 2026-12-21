@@ -44,7 +44,7 @@ func (f *fctx) genIf(n parser.Node, pred parser.Node, then parser.Node, els pars
 		}
 		narrow, elseNarrow = elseNarrow, narrow
 	}
-	f.emit("if %s {", cond)
+	f.openIf(nil, goIdentOr(cond))
 	saved := f.enterBlock()
 	f.indent++
 	f.applyNarrow(narrow)
@@ -521,7 +521,7 @@ func (f *fctx) genCond(n parser.Node) (string, []narrowInfo) {
 		}
 		tmp := f.newTmp()
 		f.emit("%s := false", tmp)
-		f.emit("if %s {", l)
+		f.openIf(nil, goIdentOr(l))
 		f.buf.add(stmts)
 		f.emit("\t%s = %s", tmp, r)
 		f.emit("}")
@@ -545,7 +545,7 @@ func (f *fctx) genCond(n parser.Node) (string, []narrowInfo) {
 		}
 		tmp := f.newTmp()
 		f.emit("%s := true", tmp)
-		f.emit("if %s {", notCond(l))
+		f.openIf(nil, goIdentOr(notCond(l)))
 		f.buf.add(stmts)
 		f.emit("\t%s = %s", tmp, r)
 		f.emit("}")

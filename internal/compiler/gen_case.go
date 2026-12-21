@@ -121,21 +121,21 @@ func (f *fctx) genIntCase(n *parser.CaseNode, t tail, subj expr) bool {
 	if isOpt(subj.typ) {
 		key = f.newTmp()
 		f.emit("%s := Integer(%d)", key, spare)
-		f.emit("if %s.ok {", subj.code)
+		f.openIf(nil, leaf(subj.code+".ok"))
 		f.emit("\t%s = %s.v", key, subj.code)
 		f.emit("}")
 	}
-	f.emit("switch %s {", key)
+	f.openSwitch(nil, goIdentOr(key))
 	f.switches++
 	for i, w := range n.Conditions {
-		f.emit("case %s:", labels[i])
+		f.caseClause(goIdentOr(labels[i]))
 		saved := f.enterBlock()
 		f.indent++
 		f.genWhenArm(w.(*parser.WhenNode), t)
 		f.indent--
 		f.leaveBlock(saved)
 	}
-	f.emit("default:")
+	f.caseClause(nil)
 	saved := f.enterBlock()
 	f.indent++
 	if n.ElseClause != nil {
@@ -157,17 +157,17 @@ func (f *fctx) genCaseSwitch(n *parser.CaseNode, t tail, from int, arms []string
 	for to < len(arms) && pre[to].Len() == 0 {
 		to++
 	}
-	f.emit("switch {")
+	f.openSwitch(nil, nil)
 	f.switches++
 	for i := from; i < to; i++ {
-		f.emit("case %s:", arms[i])
+		f.caseClause(goIdentOr(arms[i]))
 		saved := f.enterBlock()
 		f.indent++
 		f.genWhenArm(n.Conditions[i].(*parser.WhenNode), t)
 		f.indent--
 		f.leaveBlock(saved)
 	}
-	f.emit("default:")
+	f.caseClause(nil)
 	saved := f.enterBlock()
 	f.indent++
 	switch {
@@ -327,7 +327,7 @@ func (f *fctx) genTypeCase(n *parser.CaseNode, t tail) {
 		f.define(numSubj, goIdentOr(code))
 		code = numSubj
 	}
-	f.emit("switch %s := %s.(type) {", name, code)
+	f.openTypeSwitch(name, goIdentOr(code))
 	f.switches++
 	hasNil := false
 	u, isUnion := subj.typ.(TUnion)
@@ -363,7 +363,7 @@ func (f *fctx) genTypeCase(n *parser.CaseNode, t tail) {
 			convert = ""
 		}
 		slices.Sort(cases) // Go rejects a type listed twice, e.g. `when nil, Object`
-		f.emit("case %s:", strings.Join(slices.Compact(cases), ", "))
+		f.caseClause(goIdentOr(strings.Join(slices.Compact(cases), ", ")))
 		saved := f.enterBlock()
 		f.indent++
 		armName, view := name, ""
@@ -377,7 +377,7 @@ func (f *fctx) genTypeCase(n *parser.CaseNode, t tail) {
 		f.indent--
 		f.leaveBlock(saved)
 	}
-	f.emit("default:")
+	f.caseClause(nil)
 	saved := f.enterBlock()
 	f.indent++
 	f.discardStmt(goIdentOr(name))
@@ -505,7 +505,7 @@ func (f *fctx) remainingNarrow(v *local, remaining []Type) []narrowInfo {
 func (f *fctx) genCaseDefault(n *parser.CaseNode, t tail, subjT Type, subjLocal *local, hasNil bool, numArm *parser.WhenNode, numSubj string) {
 	var elseSaved string
 	if numArm != nil {
-		f.emit("if rbKindOf(%s, %d) {", numSubj, f.c.classID(f.c.classes["Numeric"]))
+		f.openIf(nil, leaf(fmt.Sprintf("rbKindOf(%s, %d)", numSubj, f.c.classID(f.c.classes["Numeric"]))))
 		inner := f.enterBlock()
 		f.indent++
 		if subjLocal != nil {

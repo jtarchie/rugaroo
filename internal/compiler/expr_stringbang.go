@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
 	"slices"
 	"strings"
 
@@ -179,7 +180,7 @@ func (f *fctx) safeStringBang(n *parser.CallNode, lv parser.Node, write func(exp
 	x := f.genExpr(lv, nil)
 	res := f.newTmp()
 	f.varDecl(res, "any", nil)
-	f.emit("if rbUnbox(any(%s)) != nil {", x.code)
+	f.openIf(nil, leaf("rbUnbox(any("+x.code+")) != nil"))
 	f.indent++
 	saved := f.enterBlock()
 	if lr, ok := lv.(*parser.LocalVariableReadNode); ok && isOpt(x.typ) {
@@ -291,7 +292,7 @@ func (f *fctx) untypedStringEdit(n *parser.CallNode, lv parser.Node, onString fu
 	x := f.genExpr(lv, nil)
 	res, sv := f.newTmp(), f.newTmp()
 	f.varDecl(res, "any", nil)
-	f.emit("if %s, ok := %s.(String); ok {", sv, x.code)
+	f.openIf(&ast.ExprStmt{X: leaf(fmt.Sprintf("%s, ok := %s.(String)", sv, x.code))}, leaf("ok"))
 	f.indent++
 	f.emit("_ = %s // an append chain's edit may read the local again instead", sv)
 	saved := f.enterBlock()
@@ -525,7 +526,7 @@ func (f *fctx) emitSlotWrite(src *parser.CallNode, set *parser.CallNode) {
 		return
 	}
 	r := f.genExpr(src.Receiver, nil)
-	f.emit("if rbSlotShared(%s) {", r.code)
+	f.openIf(nil, leaf("rbSlotShared("+r.code+")"))
 	f.emitExprStmt(src, f.genExpr(set, nil))
 	f.emit("}")
 }

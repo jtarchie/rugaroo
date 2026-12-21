@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
 	"maps"
 	"slices"
 	"strings"
@@ -31,7 +32,7 @@ func anyRestBlock(b *BlockSig) bool {
 func (c *Compiler) dynBlockArg(f *fctx, m *Method, env map[string]Type) parser.Node {
 	if anyRestBlock(m.Block) { // the call's block as it is, a nil Proc when it gave none
 		f.emit("var blkFn_ func(...any) any")
-		f.emit("if blk_ != nil {")
+		f.openIf(nil, leaf("blk_ != nil"))
 		f.emit("\tblkFn_ = blk_.fn")
 		f.emit("}")
 		ft := TFunc{Params: []Type{TAny{}}, Rest: true, Ret: TAny{}}
@@ -119,7 +120,7 @@ func (c *Compiler) dynBlockTwin(f *fctx, e *entry, recv expr, env map[string]Typ
 	}
 	c.resolveMethod(tw.M)
 	env = twinEnv(tw.M, env)
-	f.emit("if blk_, args := rbPopBlock(args); blk_ != nil {")
+	f.openIf(&ast.ExprStmt{X: leaf("blk_, args := rbPopBlock(args)")}, leaf("blk_ != nil"))
 	f.indent++
 	f.emit("rbArity(len(args), %d, %d)", len(tw.M.Params), len(tw.M.Params))
 	blk := c.dynBlockArg(f, tw.M, env)
@@ -167,7 +168,7 @@ func (c *Compiler) dynIterCall(f *fctx, e *entry, recv expr, env map[string]Type
 	}
 	call := f.callCode(e, recv, codes, env)
 	f.emit("var last_ any")
-	f.emit("if blk_ == nil {")
+	f.openIf(nil, leaf("blk_ == nil"))
 	if len(vars) == 1 && e.M.File.isPrelude() && !mentionsVar(subst(e.M.Block.Params[0], env)) { // a prelude iterator without a block answers an Enumerator, as iterEnum's typed call does; not over a type variable, whose Enumerator would instantiate itself (Homebrew's `each_strongly_connected_component.to_a` on a TSort includer held untyped)
 		f.emit("\treturn rbEnumOf(%s, any(self), %q, nil, nil)", call, e.M.Name)
 	} else {

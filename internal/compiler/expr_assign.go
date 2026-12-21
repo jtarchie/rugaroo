@@ -2,6 +2,8 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
+	"go/token"
 	"slices"
 	"strings"
 
@@ -29,7 +31,7 @@ func (f *fctx) genOrAssign(n parser.Node, cur expr, value parser.Node, written .
 		// never nil or false: Ruby leaves it alone and skips the value
 		return expr{code: cur.code, typ: cur.typ, done: true}
 	}
-	f.emit("if %s {", cond)
+	f.openIf(nil, goIdentOr(cond))
 	f.indent++
 	saved := f.enterBlock()
 	v := f.genExpr(value, elem)
@@ -128,7 +130,7 @@ func (f *fctx) genOrAssignIvar(n *parser.InstanceVariableOrWriteNode) expr {
 	if k, g := classOf(iv.Type), f.c.goType(iv.Type); k != nil && f.lenient() && !f.discover && !isOpt(iv.Type) && (g == k.ifaceName() || strings.HasPrefix(g, "*")) {
 		// a gem's ivar typed by its only assignment is still nil until then (bindata's `@factory ||= @obj_class.new`)
 		code := f.ivarCode(iv)
-		f.emit("if %s == nil {", code)
+		f.openIf(nil, leaf(code+" == nil"))
 		f.indent++
 		saved := f.enterBlock()
 		v := f.genExpr(n.Value, iv.Type)
@@ -221,7 +223,7 @@ func (f *fctx) genAndAssign(n parser.Node, cur expr, value parser.Node, write fu
 		cond = "rbTruthy(" + cur.code + ")"
 	}
 	if cond != "" {
-		f.emit("if %s {", cond)
+		f.openIf(nil, goIdentOr(cond))
 		f.indent++
 	}
 	saved := f.enterBlock()
@@ -397,7 +399,7 @@ func (f *fctx) destructureOpt(n parser.Node, v expr, t TOpt, lefts []parser.Node
 			f.varDecl(vars[i], f.c.goType(optOf(tt.Elems[i])), nil)
 		}
 	}
-	f.emit("if %s != nil {", v.code)
+	f.openIf(nil, leaf(v.code+" != nil"))
 	for i := range min(lead, len(tt.Elems)) {
 		et := tt.Elems[i]
 		f.emit("\t%s = %s", vars[i], f.coerce(n, expr{code: fmt.Sprintf("%s.F%d", v.code, i), typ: et}, optOf(et)))
@@ -514,7 +516,7 @@ func (f *fctx) optArrayOrEmpty(v expr) (expr, bool) {
 	}
 	tmp := f.newTmp()
 	f.emit("%s := %s{}", tmp, strings.Replace(f.c.goType(c), "*", "&", 1))
-	f.emit("if p := %s; p != nil {", f.materialize(v))
+	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr("p")}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(f.materialize(v))}}, leaf("p != nil"))
 	f.emit("\t%s = %s", tmp, derefOpt("p", v.typ))
 	f.emit("}")
 	return expr{code: tmp, typ: c}, true
@@ -608,7 +610,7 @@ func (f *fctx) destructureUnion(n parser.Node, v expr, u TUnion, lefts []parser.
 		f.varDecl(vars[i], f.c.goType(ts[i]), nil)
 	}
 	sw := f.newTmp()
-	f.emit("switch %s := %s.(type) {", sw, v.code)
+	f.openTypeSwitch(sw, nodeOf(v))
 	seen := map[string]bool{} // members of one Go type (two tuples of untyped fields) are one case
 	for _, m := range u.Members {
 		goT := "nil"
@@ -619,7 +621,7 @@ func (f *fctx) destructureUnion(n parser.Node, v expr, u TUnion, lefts []parser.
 			continue
 		}
 		seen[goT] = true
-		f.emit("case %s:", goT)
+		f.caseClause(goIdentOr(goT))
 		f.emit("	_ = %s", sw)
 		for i := range lefts {
 			if e := field(m, i, sw); !isNil(e.typ) {
