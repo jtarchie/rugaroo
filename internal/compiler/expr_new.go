@@ -327,14 +327,14 @@ func (f *fctx) containerCallX(e *entry, recv expr, args []string, env map[string
 	}
 	if rc, ok := recv.typ.(TClass); ok && rc.C.hashBase && m.Owner == rc.C.Super && rc.C.Super.hashBase {
 		// Concurrent::Set < CRubySet < ::Set: the middle class's own method is a Go method on the embedded struct
-		return leaf(embeddedSuper(rc.C, recv.code) + "." + m.GoName + "(" + argList + ")"), true
+		return methodCall(leaf(embeddedSuper(rc.C, recv.code)), m.GoName, args...), true
 	}
 	if rc, ok := recv.typ.(TClass); ok && rc.C.hashBase && m.Owner == rc.C.Super {
 		// an inherited Hash (or Array) method runs on the embedded Hash[any, V] (Array[E])
 		targs := f.c.containerTargs(rc.C, rc.Args)
 		call := func(base string) ast.Expr { return freeCall(freeFuncName(m), targs, base, argList) }
 		if f.c.isDirectMethod(m) { // a non-generic base's own Go method (Thread#name, Time#-): no free func exists
-			call = func(base string) ast.Expr { return leaf(base + "." + m.GoName + "(" + argList + ")") }
+			call = func(base string) ast.Expr { return methodCall(leaf(base), m.GoName, args...) }
 		}
 		if tv, ok := m.Ret.(TVar); ok && tv.Name == "Self" { // `-> self` (Set#add): the subclass object, not its embedded base
 			t := f.c.goType(recv.typ)

@@ -36,6 +36,11 @@ func freeCall(name, targs, recv, args string) *ast.CallExpr {
 	return goCall(name, targs, leaf(recv), leaf(args))
 }
 
+// methodCall is recv.name(args...), each argument rendered text.
+func methodCall(recv ast.Expr, name string, args ...string) *ast.CallExpr {
+	return &ast.CallExpr{Fun: &ast.SelectorExpr{X: recv, Sel: leaf(name)}, Args: leaves(args...)}
+}
+
 // callee is the function a call names, the generic one without its type arguments.
 func callee(x ast.Expr) (*ast.Ident, bool) {
 	c, ok := x.(*ast.CallExpr)
@@ -83,6 +88,15 @@ func render(b *strings.Builder, x ast.Expr) {
 			}
 			render(b, a)
 		}
+		b.WriteByte(')')
+	case *ast.SelectorExpr:
+		render(b, x.X)
+		b.WriteByte('.')
+		b.WriteString(x.Sel.Name)
+	case *ast.TypeAssertExpr:
+		render(b, x.X)
+		b.WriteString(".(")
+		render(b, x.Type)
 		b.WriteByte(')')
 	case *ast.IndexExpr:
 		render(b, x.X)

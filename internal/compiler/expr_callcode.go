@@ -718,7 +718,7 @@ func (f *fctx) callX(e *entry, recv expr, args []string, env map[string]Type) as
 	argList := strings.Join(args, ", ")
 	recv.code = f.materialize(recv)
 	if m.Owner == nil {
-		return leaf(m.GoName + "(" + argList + ")")
+		return &ast.CallExpr{Fun: leaf(m.GoName), Args: leaves(args...)}
 	}
 	if x, ok := f.containerCallX(e, recv, args, env); ok {
 		return x
@@ -729,7 +729,7 @@ func (f *fctx) callX(e *entry, recv expr, args []string, env map[string]Type) as
 		if code, ok := f.newBySubclass(m, recv, args, env, ret); ok {
 			return leaf(code)
 		}
-		return leaf("any(" + recv.code + ").(interface{ New(" + ps + ") " + ret + " }).New(" + argList + ")")
+		return methodCall(&ast.TypeAssertExpr{X: goCall("any", "", leaf(recv.code)), Type: leaf("interface{ New(" + ps + ") " + ret + " }")}, "New", args...)
 	}
 	selfRecv := f.nilSelf(recv, m)
 	if x, ok := f.directCall(e, selfRecv, recv, args, env); ok {
@@ -741,8 +741,8 @@ func (f *fctx) callX(e *entry, recv expr, args []string, env map[string]Type) as
 		m.Owner.universal && mentionsSelf(m.Ret) || // an interface declares `-> self` as `any`; the free func returns Self
 		f.leafCall(recv)
 	if !free && f.plainCalls && recv.code == "self" && f.owner != nil && !direct {
-		if code, ok := f.wrapperSelfCall(e, argList); ok {
-			return leaf(code)
+		if x, ok := f.wrapperSelfCall(e, argList); ok {
+			return x
 		}
 	}
 	if !free && m.Name == "initialize" && !inInterface(m) {
@@ -753,9 +753,9 @@ func (f *fctx) callX(e *entry, recv expr, args []string, env map[string]Type) as
 	}
 	if !free {
 		if t := f.methodExprType(m, recv); t != "" {
-			return leaf(t + "." + m.GoName + "(" + recv.code + comma(argList) + ")")
+			return methodCall(leaf(t), m.GoName, append([]string{recv.code}, args...)...)
 		}
-		return leaf(recv.code + "." + m.GoName + "(" + argList + ")")
+		return methodCall(leaf(recv.code), m.GoName, args...)
 	}
 	return staticCallX(m, f.typeArgs(m, recv.typ, env), selfRecv.code, argList)
 }
@@ -794,7 +794,7 @@ func (f *fctx) nilSelf(recv expr, m *Method) expr {
 
 // wrapperSelfCall is a wrapper body's self call: the owner's free func over its interface (any for Kernel), so no
 // forwarder is selected (decision 209).
-func (f *fctx) wrapperSelfCall(e *entry, argList string) (string, bool) {
+func (f *fctx) wrapperSelfCall(e *entry, argList string) (ast.Expr, bool) {
 	m := e.M
 	targ := "any"
 	if !m.Owner.universal {
@@ -802,11 +802,11 @@ func (f *fctx) wrapperSelfCall(e *entry, argList string) (string, bool) {
 	}
 	switch {
 	case targ != "" && f.c.plainSelf(m):
-		return freeFuncName(m) + "(self" + comma(argList) + ")", true
+		return freeCall(freeFuncName(m), "", "self", argList), true
 	case targ != "":
-		return freeFuncName(m) + "[" + targ + "](self" + comma(argList) + ")", true
+		return freeCall(freeFuncName(m), "["+targ+"]", "self", argList), true
 	}
-	return "", false
+	return nil, false
 }
 
 // dispatchCall renders a call that bypasses Go method dispatch (dispatch.go): a direct call or an rbSend_ type switch,

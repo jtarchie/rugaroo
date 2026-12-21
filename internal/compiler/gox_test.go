@@ -1,6 +1,9 @@
 package compiler
 
-import "testing"
+import (
+	"go/ast"
+	"testing"
+)
 
 func TestGox(t *testing.T) {
 	x := freeCall("Array_Op_idx", "[Integer]", "xs", "i")
@@ -19,6 +22,10 @@ func TestGox(t *testing.T) {
 	}
 	if _, ok := callee(leaf("a.b(c)")); ok {
 		t.Fatal("a leaf is no call")
+	}
+	m := methodCall(&ast.TypeAssertExpr{X: goCall("any", "", leaf("r")), Type: leaf("interface{ New() T }")}, "New", "a", "b")
+	if got := goRender(m); got != "any(r).(interface{ New() T }).New(a, b)" {
+		t.Fatalf("methodCall: %s", got)
 	}
 	e := withNode(x, nil)
 	if !endsCall(e) || e.node() == nil {
