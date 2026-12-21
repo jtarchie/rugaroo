@@ -294,7 +294,7 @@ func (f *fctx) forwardedEnum(n parser.Node, recv expr, name string, args []parse
 	}
 	res := f.newTmp()
 	f.varDecl(res, "any", nil)
-	f.openIf(nil, leaf("len("+f.materialize(rest)+".s) == 0 && blk != nil")) // no block: the plain call, through the dispatcher
+	f.openIf(nil, leaf("len("+goRender(f.materialize(rest))+".s) == 0 && blk != nil")) // no block: the plain call, through the dispatcher
 	f.indent++
 	saved := f.enterBlock()
 	f.assignTo(res, f.coerceX(n, f.dynEnumBlock(n, withNode(f.coerceX(n, recv, TAny{}), TAny{}), name, nil, block), TAny{}))
@@ -1437,7 +1437,7 @@ func (f *fctx) sendSwitch(n parser.Node, recv expr, on []*Class, args []parser.N
 	}
 	if !isSimpleGo(recv.src()) {
 		tmp := f.newTmp()
-		f.define(tmp, goIdentOr(f.materialize(recv)))
+		f.define(tmp, goIdentOr(goRender(f.materialize(recv))))
 		recv.x = goExpr(tmp)
 	}
 	pinned := f.pinArgs(args, len(args))

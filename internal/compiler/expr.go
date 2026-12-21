@@ -526,7 +526,7 @@ func (f *fctx) nilableRangeEnd(n *parser.RangeNode, want Type, types []Type) boo
 func (f *fctx) endlessWhenNil(n *parser.RangeNode, code string, elem Type, t TClass) expr {
 	e := f.genExpr(n.Right, nil)
 	tmp, r := f.newTmp(), f.newTmp()
-	f.define(tmp, goIdentOr(f.materialize(e)))
+	f.define(tmp, goIdentOr(goRender(f.materialize(e))))
 	if n.IsEXCLUDE_END() {
 		code += ", excl: true"
 	}

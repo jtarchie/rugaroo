@@ -123,7 +123,7 @@ func (f *fctx) procSplatInvoke(recv expr, t TFunc, a parser.Node) expr {
 		f.noteUse(Param{Pending: t.Src.arg(lead)}, a, TAny{})
 		codes = append(codes, fmt.Sprintf("rbMidSplat(%s, %d, 0).s...", ary, lead))
 	}
-	return expr{x: callOf(goExpr(derefCode(recv.src())), goExpr(strings.Join(codes, ", "))), typ: t.Ret}
+	return expr{x: callOf(derefCode(recv.src()), goExpr(strings.Join(codes, ", "))), typ: t.Ret}
 }
 
 // noteProcMinArity records that a Proc of ft's Go type may be called with as few as n arguments: a dynamic call checks the
@@ -163,7 +163,7 @@ func (f *fctx) selfProcArg(b *parser.BlockArgumentNode, self Type) (string, bool
 	if isOpt {
 		return "rbBlockOf(" + p.src() + ")", true // `&nil` passes no block, as MRI's (Formula#service's `&self.class.service`)
 	}
-	return derefCode(p.src()), true
+	return goRender(derefCode(p.src())), true
 }
 
 // objectBlockArg is the block `&obj` passes when obj converts through its own to_proc
@@ -400,7 +400,7 @@ func (f *fctx) evalProcArg(n *parser.CallNode, b *parser.BlockArgumentNode, recv
 		e := f.genExpr(a, pt0)
 		codes = append(codes, f.coerce(a, e, pt0))
 	}
-	return expr{x: callOf(goExpr(derefCode(p.src())), goExpr(strings.Join(codes, ", "))), typ: pt.Ret}
+	return expr{x: callOf(derefCode(p.src()), goExpr(strings.Join(codes, ", "))), typ: pt.Ret}
 }
 
 // evalProcArgs is the values instance_eval/instance_exec passes the Proc pt: decision 183's unannotated &block takes any
@@ -525,7 +525,7 @@ func (f *fctx) procInvoke(n parser.Node, recv expr, t TFunc, args []parser.Node)
 		if !ok {
 			spread = "[]any{" + strings.Join(f.anyArgs(args[last:]), ", ") + "}"
 		}
-		return expr{x: callOf(goExpr(derefCode(recv.src())), goExpr(strings.Join(append(codes, spread+"..."), ", "))), typ: t.Ret}
+		return expr{x: callOf(derefCode(recv.src()), goExpr(strings.Join(append(codes, spread+"..."), ", "))), typ: t.Ret}
 	}
 	switch {
 	case t.Rest && len(args) < last:
@@ -561,7 +561,7 @@ func (f *fctx) procInvoke(n parser.Node, recv expr, t TFunc, args []parser.Node)
 		}
 		f.errorf(n, "a Proc whose self is rebound by instance_eval cannot be called with call/./[]: it takes no lexical self (decision 164)")
 	}
-	return expr{x: callOf(goExpr(derefCode(recv.src())), goExpr(strings.Join(codes, ", "))), typ: t.Ret}
+	return expr{x: callOf(derefCode(recv.src()), goExpr(strings.Join(codes, ", "))), typ: t.Ret}
 }
 
 // procCompose is a Proc's >> or <<: a ref'd closure calling one Proc then the
@@ -656,7 +656,7 @@ func (f *fctx) procInvokeLoose(recv expr, t TFunc, args []parser.Node) expr {
 		// block of several parameters spreads (`yield(*pair)` into `|key, value|`; decision 444)
 		codes[0] = "rbYieldOne(" + all + ")"
 	}
-	return expr{x: callOf(goExpr(derefCode(recv.src())), goExpr(strings.Join(codes, ", "))), typ: t.Ret}
+	return expr{x: callOf(derefCode(recv.src()), goExpr(strings.Join(codes, ", "))), typ: t.Ret}
 }
 
 // procLiteral: `-> { }`, `proc { }`, `lambda { }`.
@@ -694,11 +694,11 @@ func adoptBind(ann, val Type) Type {
 
 // derefCode is `(*p)` for a Proc pointer p, and x itself for `(&x)`: a func just boxed as a Proc, whose `(*(&x))`
 // staticcheck's SA4001 rejects.
-func derefCode(p string) string {
+func derefCode(p string) ast.Expr {
 	if inner, ok := strings.CutPrefix(p, "(&"); ok && strings.HasSuffix(inner, ")") && balancedParens(inner[:len(inner)-1]) {
-		return inner[:len(inner)-1]
+		return goExpr(inner[:len(inner)-1])
 	}
-	return "(*" + p + ")"
+	return &ast.ParenExpr{X: &ast.StarExpr{X: goExpr(p)}}
 }
 
 // isLocalRead reports whether n reads a local variable.

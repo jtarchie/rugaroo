@@ -123,7 +123,7 @@ func (f *fctx) genKernelCall(n *parser.CallNode, expected Type) (expr, bool) {
 			for i, name := range kernelMethodsMRI {
 				elems[i] = "Symbol(" + strconv.Quote(name) + ")"
 			}
-			return expr{x: goExpr(arrayLit("Symbol", elems)), typ: TClass{C: f.c.classes["Array"], Args: []Type{f.cls("Symbol")}}}, true
+			return expr{x: arrayLit("Symbol", elems), typ: TClass{C: f.c.classes["Array"], Args: []Type{f.cls("Symbol")}}}, true
 		}
 	}
 	runtimeRequire := n.Name == "require" && f.c.methodRequiresRuntime && !f.f.isPrelude() // `Kernel.require path` (decision ***)
@@ -657,7 +657,7 @@ func (f *fctx) genIntrinsic(n parser.Node, recv expr, name string, args []parser
 	if name == "!=" {
 		if e := f.resolve(recv.typ, name); e == nil || e.Owner == f.c.classes["BasicObject"] {
 			eq := f.genMethodCall(n, recv, "==", args, block)
-			return expr{x: goCall("Boolean", "", &ast.UnaryExpr{Op: token.NOT, X: &ast.ParenExpr{X: goExpr(f.truthy(n, eq))}}), typ: f.cls("Boolean")}, true
+			return expr{x: goCall("Boolean", "", &ast.UnaryExpr{Op: token.NOT, X: &ast.ParenExpr{X: f.truthy(n, eq)}}), typ: f.cls("Boolean")}, true
 		}
 	}
 	return expr{}, false
@@ -706,7 +706,7 @@ func (f *fctx) dispatch(n parser.Node, recv expr, name string, args []parser.Nod
 				elems[i] = "Symbol(" + strconv.Quote(m) + ")"
 			}
 			f.discard(recv)
-			return expr{x: goExpr(arrayLit("Symbol", elems)), typ: TClass{C: f.c.classes["Array"], Args: []Type{f.cls("Symbol")}}}
+			return expr{x: arrayLit("Symbol", elems), typ: TClass{C: f.c.classes["Array"], Args: []Type{f.cls("Symbol")}}}
 		}
 		return f.universalCall(n, recv, name, args, block)
 	case TVoid: // a void call's value is nil, as in Ruby: run it, then call on nil (`log(x).nil?`)
@@ -831,9 +831,9 @@ func (f *fctx) untypedCmpOp(n parser.Node, t TClass, recv expr, e *entry, args [
 	if ce == nil || ce.M.Owner == e.M.Owner || len(ce.M.Params) != 1 || !isAny(ce.M.Params[0].Type) {
 		return expr{}, false
 	}
-	r := expr{x: goExpr(f.pinSimple(recv.src())), typ: recv.typ}
+	r := expr{x: f.pinSimple(recv.src()), typ: recv.typ}
 	a := f.genExpr(args[0], nil)
-	a.x = goExpr(f.pinSimple(f.coerce(args[0], a, TAny{})))
+	a.x = f.pinSimple(f.coerce(args[0], a, TAny{}))
 	a.typ = TAny{}
 	c := f.genMethodCall(n, r, "<=>", []parser.Node{&exprNode{Node: args[0], e: a}}, nil)
 	code := fmt.Sprintf("rbCmpOp(%s, %q, %s, %s)", f.coerce(n, c, TAny{}), e.M.Name, f.coerce(n, r, TAny{}), a.src())

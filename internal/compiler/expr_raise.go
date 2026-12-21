@@ -69,7 +69,7 @@ func (f *fctx) genRaise(n *parser.CallNode) expr {
 	default:
 		f.errorf(n, "raise with %d arguments is not supported", len(args))
 	}
-	return expr{x: goCall("panic", "", goExpr(f.withCause(val.src()))), typ: TVoid{}, stmt: true, noreturn: true}
+	return expr{x: goCall("panic", "", f.withCause(val.src())), typ: TVoid{}, stmt: true, noreturn: true}
 }
 
 // raiseObject is `raise x, msg`'s x when it is an exception object, else nil; it generates x only when it is one.

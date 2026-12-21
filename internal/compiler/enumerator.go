@@ -110,7 +110,7 @@ func (f *fctx) iterEnum(n parser.Node, e *entry, recv expr, codes []string, env 
 		meth += ` + "(" + ` + strings.Join(inspected, ` + ", " + `) + ` + ")"`
 	}
 	code := fmt.Sprintf("func(%s) %s { return rbEnumOf(%s, any(r_), %s, nil, nil) }(%s)",
-		strings.Join(ps, ", "), f.c.goType(et), seq, meth, strings.Join(append([]string{f.materialize(recv)}, codes...), ", "))
+		strings.Join(ps, ", "), f.c.goType(et), seq, meth, strings.Join(append([]string{goRender(f.materialize(recv))}, codes...), ", "))
 	return expr{x: goExpr(code), typ: et}, true
 }
 
@@ -289,7 +289,7 @@ func (f *fctx) enumRest(n parser.Node, p Param, args []parser.Node, own bool) (s
 		// `to_enum(__method__, *types)` passing a typed rest on (rubocop-ast's each_ancestor): the Array's own elements
 		// (decision 444)
 		if e := f.genExpr(sp.Expression, nil); isClass(e.typ, "Array") && typeEq(e.typ.(TClass).Args[0], p.Type) {
-			return "(" + f.materialize(e) + ").s...", true
+			return "(" + goRender(f.materialize(e)) + ").s...", true
 		}
 		return "", false
 	}
@@ -377,11 +377,11 @@ func (f *fctx) genUserToEnum(n *parser.CallNode, expected Type) (expr, bool) {
 		return expr{}, false
 	}
 	r := f.valueOf(f.genExpr(n.Receiver, nil))
-	r.x = goExpr(f.pinSimple(r.src()))
+	r.x = f.pinSimple(r.src())
 	var as []parser.Node
 	for _, a := range args {
 		v := f.valueOf(f.genExpr(a, nil))
-		v.x = goExpr(f.pinSimple(v.src()))
+		v.x = f.pinSimple(v.src())
 		as = append(as, &exprNode{Node: a, e: v})
 	}
 	outerLoc, innerLoc := n.Location, *n.MessageLoc

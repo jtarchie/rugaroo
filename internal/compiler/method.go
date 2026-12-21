@@ -159,11 +159,11 @@ func (f *fctx) methodRecv(recv expr) expr {
 }
 
 // fieldOf selects a field of the struct code points to; a composite literal `&T{}` needs parentheses first.
-func fieldOf(code, field string) string {
+func fieldOf(code, field string) ast.Expr {
 	if strings.HasPrefix(code, "&") || strings.HasPrefix(code, "*") {
-		return "(" + code + ")." + field
+		return selX(&ast.ParenExpr{X: goExpr(code)}, field)
 	}
-	return code + "." + field
+	return selX(goExpr(code), field)
 }
 
 // funcClosure is a Go func literal over params whose body is call's result.
@@ -700,7 +700,7 @@ func (f *fctx) methodValueCall(n parser.Node, recv expr, t TClass, name string, 
 	}
 	switch op {
 	case "Method#to_proc":
-		return expr{x: goExpr(fieldOf(recv.src(), "fn")), typ: f.c.methodValue(kind, ft, name)}, true
+		return expr{x: fieldOf(recv.src(), "fn"), typ: f.c.methodValue(kind, ft, name)}, true
 	case "Method#curry":
 		return f.methodCurry(n, recv, ft, args), true
 	case "UnboundMethod#bind":
@@ -723,7 +723,7 @@ func (f *fctx) methodCallTyped(n parser.Node, recv expr, kind string, ft TFunc, 
 		for i, a := range args {
 			codes[i] = f.coerce(a, f.genExpr(a, ft.Params[i]), ft.Params[i])
 		}
-		return expr{x: callOf(&ast.ParenExpr{X: &ast.StarExpr{X: goExpr(fieldOf(recv.src(), "fn"))}}, goExpr(strings.Join(codes, ", "))), typ: f.c.methodValue(kind, ft, map[string]string{"Method": "call", "UnboundMethod": "bind_call"}[kind])}
+		return expr{x: callOf(&ast.ParenExpr{X: &ast.StarExpr{X: fieldOf(recv.src(), "fn")}}, goExpr(strings.Join(codes, ", "))), typ: f.c.methodValue(kind, ft, map[string]string{"Method": "call", "UnboundMethod": "bind_call"}[kind])}
 	}
 	if f.m == nil || !f.m.quietDynamic {
 		op := kind + "#call"
@@ -786,7 +786,7 @@ func (f *fctx) methodCurry(n parser.Node, recv expr, ft TFunc, args []parser.Nod
 		}
 	}
 	if len(ft.Params) <= 1 {
-		return expr{x: goExpr(fieldOf(recv.src(), "fn")), typ: ft}
+		return expr{x: fieldOf(recv.src(), "fn"), typ: ft}
 	}
 	m := f.methodRecv(recv)
 	names := make([]string, len(ft.Params))

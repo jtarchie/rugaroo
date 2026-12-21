@@ -15,7 +15,7 @@ import (
 func (f *fctx) optCall(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
 	switch name {
 	case "nil?":
-		return expr{x: goCall("Boolean", "", goExpr(optIsNil(recv.src(), recv.typ))), typ: f.cls("Boolean")}
+		return expr{x: goCall("Boolean", "", optIsNil(recv.src(), recv.typ)), typ: f.cls("Boolean")}
 	case "to_s":
 		return expr{x: goCall("rbToS", "", f.c.optAnyX(xOf(recv), recv.typ)), typ: f.cls("String")}
 	case "inspect":
@@ -27,7 +27,7 @@ func (f *fctx) optCall(n parser.Node, recv expr, name string, args []parser.Node
 			f.errorf(n, "%s takes one argument", name)
 		}
 		if _, isNil := args[0].(*parser.NilNode); isNil && name == "==" && f.c.identityEqBelow(recv.typ.(TOpt).Elem) {
-			return expr{x: goCall("Boolean", "", goExpr(optIsNil(recv.src(), recv.typ))), typ: f.cls("Boolean")} // decision 488
+			return expr{x: goCall("Boolean", "", optIsNil(recv.src(), recv.typ)), typ: f.cls("Boolean")} // decision 488
 		}
 		a := f.genExpr(args[0], nil)
 		if name == "==" && f.plainOptEq(recv.typ, a.typ) { // `flags[i] == 1`: no boxing into rbEq (decision 387)
@@ -43,16 +43,16 @@ func (f *fctx) optCall(n parser.Node, recv expr, name string, args []parser.Node
 		return expr{x: callOf(&ast.IndexExpr{X: ast.NewIdent("rbEq"), Index: ast.NewIdent("any")}, f.c.optAnyX(xOf(recv), recv.typ), goExpr(arg)), typ: f.cls("Boolean")}
 	case "!":
 		if isClass(recv.typ.(TOpt).Elem, "Boolean") {
-			return expr{x: goCall("Boolean", "", &ast.UnaryExpr{Op: token.NOT, X: goExpr(optTruthy(recv.src(), recv.typ))}), typ: f.cls("Boolean")}
+			return expr{x: goCall("Boolean", "", &ast.UnaryExpr{Op: token.NOT, X: optTruthy(recv.src(), recv.typ)}), typ: f.cls("Boolean")}
 		}
-		return expr{x: goCall("Boolean", "", goExpr(optIsNil(recv.src(), recv.typ))), typ: f.cls("Boolean")}
+		return expr{x: goCall("Boolean", "", optIsNil(recv.src(), recv.typ)), typ: f.cls("Boolean")}
 	case "to_i", "to_f", "to_a", "to_h", "=~":
 		if e, ok := f.nilClassCall(n, recv, name, args); ok {
 			return e
 		}
 	case "!~": // Kernel#!~ is !(x =~ y), so nil !~ y is true (kramdown's `@src.pre_match[-1, 1] !~ /\s/` at the start)
 		if e, ok := f.nilClassCall(n, recv, "=~", args); ok {
-			return expr{x: goCall("Boolean", "", &ast.UnaryExpr{Op: token.NOT, X: &ast.ParenExpr{X: goExpr(optTruthy(e.src(), e.typ))}}), typ: f.cls("Boolean")}
+			return expr{x: goCall("Boolean", "", &ast.UnaryExpr{Op: token.NOT, X: &ast.ParenExpr{X: optTruthy(e.src(), e.typ)}}), typ: f.cls("Boolean")}
 		}
 	case "freeze", "frozen?", "dup", "clone": // nil's own: frozen already, its dup/clone itself (Homebrew's Resource#freeze, Downloadable#initialize_dup)
 		if len(args) == 0 && block == nil {
@@ -109,7 +109,7 @@ func (f *fctx) nilClassArm(n parser.Node, recv expr, name string, args []parser.
 		}
 		f.indent--
 	}
-	f.openIf(nil, goIdentOr(optIsNil(rt, recv.typ)))
+	f.openIf(nil, goIdentOr(goRender(optIsNil(rt, recv.typ))))
 	arm(nilRecv)
 	f.emit("} else {")
 	arm(valRecv)
@@ -184,7 +184,7 @@ func (f *fctx) pinArgs(args []parser.Node, upto int) []parser.Node {
 			continue // a void call has no value to pin; dispatch reports it
 		}
 		tmp := f.newTmp()
-		f.define(tmp, goIdentOr(f.materialize(e)))
+		f.define(tmp, goIdentOr(goRender(f.materialize(e))))
 		out[j] = &exprNode{Node: args[j], e: expr{x: goExpr(tmp), typ: e.typ}}
 	}
 	return out
@@ -343,7 +343,7 @@ func (f *fctx) unionArgCall(n parser.Node, recv expr, name string, args []parser
 	}
 	if !isSimpleGo(recv.src()) {
 		tmp := f.newTmp()
-		f.define(tmp, goIdentOr(f.materialize(recv)))
+		f.define(tmp, goIdentOr(goRender(f.materialize(recv))))
 		recv.x = goExpr(tmp)
 	}
 	nargs := f.pinArgs(args, at)
@@ -420,8 +420,8 @@ func (f *fctx) nilGuard(n parser.Node, recv expr, name string) expr {
 	elem := recv.typ.(TOpt).Elem
 	f.warn(n, "%s called on possibly-nil %s (raises NoMethodError on nil)", name, elem)
 	f.nilGuarded[n] = true
-	code := f.pinSimple(recv.src())
-	f.openIf(nil, goIdentOr(optIsNil(code, recv.typ)))
+	code := goRender(f.pinSimple(recv.src()))
+	f.openIf(nil, goIdentOr(goRender(optIsNil(code, recv.typ))))
 	f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("rbNoMethod", "", strLit(name), ast.NewIdent("nil"), ast.NewIdent("false")))})
 	f.emit("}")
 	return withDeref(code, recv.typ, expr{typ: elem, bin: recv.bin, binDeps: recv.binDeps})
@@ -429,7 +429,7 @@ func (f *fctx) nilGuard(n parser.Node, recv expr, name string) expr {
 
 // nilFreeze is freeze/frozen?/dup/clone on a T?: nil's own answers (itself, true, itself), T's otherwise.
 func (f *fctx) nilFreeze(n parser.Node, recv expr, name string) expr {
-	rt := f.pinSimple(recv.src())
+	rt := goRender(f.pinSimple(recv.src()))
 	inner := withDeref(rt, recv.typ, expr{typ: recv.typ.(TOpt).Elem})
 	if name == "frozen?" {
 		var e expr
@@ -437,7 +437,7 @@ func (f *fctx) nilFreeze(n parser.Node, recv expr, name string) expr {
 		if body.Len() != 0 { // the call needs statements: it cannot sit in one expression
 			return f.nilGuard(n, recv, name)
 		}
-		return expr{x: goCall("Boolean", "", &ast.BinaryExpr{X: goExpr(optIsNil(rt, recv.typ)), Op: token.LOR, Y: goCall("bool", "", xOf(e))}), typ: f.cls("Boolean")}
+		return expr{x: goCall("Boolean", "", &ast.BinaryExpr{X: optIsNil(rt, recv.typ), Op: token.LOR, Y: goCall("bool", "", xOf(e))}), typ: f.cls("Boolean")}
 	}
 	if name == "dup" || name == "clone" { // a copy of T, or nil
 		out := f.newTmp()

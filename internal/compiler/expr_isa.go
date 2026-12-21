@@ -69,7 +69,7 @@ func (f *fctx) unionIsA(n parser.Node, recv expr, u TUnion, cls *Class) string {
 	case len(tests) == 0:
 		return "false"
 	}
-	code := f.pinSimple(recv.src())
+	code := goRender(f.pinSimple(recv.src()))
 	parts := make([]string, 0, len(tests))
 	for _, g := range slices.Compact(tests) {
 		parts = append(parts, "rbIsA["+g+"]("+code+")")
@@ -92,7 +92,7 @@ func (f *fctx) isA(n parser.Node, recv expr, cls *Class) string {
 	}
 	t := recv.typ
 	if o, ok := t.(TOpt); ok {
-		recv.x = goExpr(f.pinSimple(recv.src()))
+		recv.x = f.pinSimple(recv.src())
 		inner := f.isA(n, withDeref(recv.src(), o, expr{typ: o.Elem}), cls)
 		return "(" + optNotNil(recv.src(), o) + " && " + inner + ")"
 	}
@@ -150,7 +150,7 @@ func (f *fctx) isA(n parser.Node, recv expr, cls *Class) string {
 // anyIsA is is_a?(cls) on a value only the run time knows; a Bignum is an Integer to Ruby (decision 372).
 func (f *fctx) anyIsA(recv expr, cls *Class) string {
 	if cls.Name == "Integer" && f.c.classes["Bignum"] != nil {
-		code := f.pinSimple(recv.src())
+		code := goRender(f.pinSimple(recv.src()))
 		return "(rbIsA[Integer](" + code + ") || rbIsA[Bignum](" + code + "))"
 	}
 	return "rbIsA[" + f.c.isAGoType(cls) + "](" + recv.src() + ")"
@@ -181,7 +181,7 @@ func (f *fctx) markerIsA(recv expr, cls *Class) (string, bool) {
 		case isNil(t):
 			return "true", true
 		case isOpt(t):
-			return "(" + optIsNil(recv.src(), t) + ")", true
+			return "(" + goRender(optIsNil(recv.src(), t)) + ")", true
 		case isAny(t) || isAbstract(t):
 			return "(rbUnbox(" + f.coerce(nil, recv, TAny{}) + ") == nil)", true
 		}

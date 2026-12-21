@@ -716,7 +716,7 @@ func (f *fctx) callCode(e *entry, recv expr, args []string, env map[string]Type)
 func (f *fctx) callX(e *entry, recv expr, args []ast.Expr, env map[string]Type) ast.Expr {
 	m := e.M
 	argStrs := renderAll(args)
-	recv.x = goExpr(f.materialize(recv))
+	recv.x = f.materialize(recv)
 	if m.Owner == nil {
 		return &ast.CallExpr{Fun: leaf(m.GoName), Args: args}
 	}
@@ -779,7 +779,7 @@ func (f *fctx) coreEachValue(n parser.Node, m *Method, recv expr, block parser.N
 	if !iter {
 		return expr{}, false
 	}
-	f.define(tmp, goIdentOr(f.materialize(recv)))
+	f.define(tmp, goIdentOr(goRender(f.materialize(recv))))
 	f.genIterCall(&pinned, tail{})
 	return expr{x: goExpr(tmp), typ: recv.typ}, true
 }

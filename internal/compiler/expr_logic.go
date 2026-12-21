@@ -9,16 +9,16 @@ import (
 )
 
 // truthyQuiet is a value's Ruby truthiness as Go, or "" when it is always true.
-func (f *fctx) truthyQuiet(e expr) string {
+func (f *fctx) truthyQuiet(e expr) ast.Expr {
 	switch {
 	case isClass(e.typ, "Boolean"):
-		return "bool(" + e.src() + ")"
+		return goCall("bool", "", xOf(e))
 	case isOpt(e.typ):
 		return optTruthy(e.src(), e.typ)
 	case isAny(e.typ), unionFalsy(e.typ):
-		return "rbTruthy(" + e.src() + ")"
+		return goCall("rbTruthy", "", xOf(e))
 	}
-	return ""
+	return nil
 }
 
 // unionFalsy reports a union that may hold nil or false, so that only the
@@ -235,7 +235,7 @@ func (f *fctx) genOr(n *parser.OrNode) expr {
 			return expr{x: &ast.ParenExpr{X: &ast.BinaryExpr{X: xOf(l), Op: token.LOR, Y: xOf(rc)}}, typ: l.typ}
 		}
 		tmp := f.newTmp()
-		f.define(tmp, goIdentOr(f.materialize(l)))
+		f.define(tmp, goIdentOr(goRender(f.materialize(l))))
 		f.openIf(nil, leaf("!"+tmp))
 		f.buf.add(stmts)
 		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{xOf(rc)}})
@@ -278,10 +278,10 @@ func (f *fctx) genOr(n *parser.OrNode) expr {
 		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(lt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(f.coerce(n, l, TAny{})))}}, leaf("rbTruthy("+lt+")"))
 		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(lt)}})
 	case boolL:
-		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(lt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(f.materialize(l)))}}, goIdentOr(lt))
+		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(lt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(goRender(f.materialize(l))))}}, goIdentOr(lt))
 		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, expr{x: goExpr(lt), typ: l.typ}, typ)}})
 	default:
-		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(lt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(l.src()))}}, goIdentOr(optTruthy(lt, l.typ)))
+		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(lt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(l.src()))}}, goIdentOr(goRender(optTruthy(lt, l.typ))))
 		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, withDeref(lt, l.typ, expr{typ: lElem}), typ)}})
 	}
 	f.emit("} else {")
@@ -370,7 +370,7 @@ func (f *fctx) genAnd(n *parser.AndNode) expr {
 			return expr{x: &ast.ParenExpr{X: &ast.BinaryExpr{X: xOf(l), Op: token.LAND, Y: xOf(rc)}}, typ: l.typ}
 		}
 		tmp := f.newTmp()
-		f.define(tmp, goIdentOr(f.materialize(l)))
+		f.define(tmp, goIdentOr(goRender(f.materialize(l))))
 		f.openIf(nil, goIdentOr(tmp))
 		f.buf.add(stmts)
 		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{xOf(rc)}})
@@ -406,7 +406,7 @@ func (f *fctx) genAnd(n *parser.AndNode) expr {
 		lt = f.valueOf(l).src()
 		f.openIf(nil, leaf("false"))
 	} else {
-		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(lt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(f.materialize(l)))}}, goIdentOr(f.truthy(n.Left, expr{x: goExpr(lt), typ: l.typ})))
+		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(lt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(goRender(f.materialize(l))))}}, goIdentOr(goRender(f.truthy(n.Left, expr{x: goExpr(lt), typ: l.typ}))))
 	}
 	f.indent++
 	f.push()

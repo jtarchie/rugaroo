@@ -224,7 +224,7 @@ func (f *fctx) cachedIvarStrCall(n *parser.CallNode) (expr, bool) {
 			return expr{}, false
 		}
 	}
-	s := f.ivarCode(iv)
+	s := goRender(f.ivarCode(iv))
 	cache := "&" + ivarPath(f.selfCode, iv)[:len(ivarPath(f.selfCode, iv))-len(goFieldName(iv.Name))] + strCacheField(iv)
 	if n.Name != "[]" {
 		ln := f.newTmp()

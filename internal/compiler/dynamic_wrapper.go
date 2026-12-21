@@ -568,7 +568,7 @@ func (c *Compiler) emitDynCall(f *fctx, e *entry, recv expr, env map[string]Type
 		nodes := make([]parser.Node, 0, k+1)
 		for i := range k {
 			t := subst(m.Params[i].Type, env)
-			nodes = append(nodes, &exprNode{e: expr{x: goExpr(c.dynArg(t, i)), typ: t}})
+			nodes = append(nodes, &exprNode{e: expr{x: c.dynArg(t, i), typ: t}})
 		}
 		if withRest {
 			t := subst(rest.Type, env)
@@ -641,7 +641,7 @@ func (c *Compiler) dynArityOverloads(f *fctx, e *entry, recv expr, env map[strin
 		nodes := make([]parser.Node, n)
 		for i := range n {
 			t := subst(tw.Params[i].Type, envT)
-			nodes[i] = &exprNode{e: expr{x: goExpr(c.dynArg(t, i)), typ: t}}
+			nodes[i] = &exprNode{e: expr{x: c.dynArg(t, i), typ: t}}
 		}
 		if blockless {
 			f.openIf(nil, leaf(fmt.Sprintf("len(args) == %d && blk_ == nil", n)))
@@ -706,7 +706,7 @@ func (c *Compiler) dynClassOverloads(f *fctx, e *entry, recv expr, req, opt int)
 		nodes := []parser.Node{&exprNode{e: expr{x: ast.NewIdent("x"), typ: t}}}
 		for i := 1; i < len(tw.Params); i++ {
 			pt := tw.Params[i].Type
-			nodes = append(nodes, &exprNode{e: expr{x: goExpr(c.dynArg(pt, i)), typ: pt}})
+			nodes = append(nodes, &exprNode{e: expr{x: c.dynArg(pt, i), typ: pt}})
 		}
 		switch {
 		case short:
@@ -780,7 +780,7 @@ func (c *Compiler) dynNumericMix(f *fctx, e *entry, env map[string]Type) {
 	case m.Owner == c.classes["Comparable"]:
 		args := make([]string, len(m.Params))
 		for i := range args {
-			args[i] = c.dynArg(TAny{}, i)
+			args[i] = goRender(c.dynArg(TAny{}, i))
 		}
 		cond, ret = "rbNumOther(self, args)", f.rbNumCall(nil, m, "self", args).src()
 	case isClass(env["Self"], "Integer") && !slices.ContainsFunc(m.Params, func(p Param) bool { return !isNumeric(subst(p.Type, env)) }):
@@ -918,7 +918,7 @@ var hashKeyMiss = map[string]string{"[]": "nil", "key?": "Boolean(false)", "incl
 // dispatcher branch for more arguments than one site passes (Logger's
 // one-argument `write` against REXML's two) reads past it, though rbArity
 // has already ruled that branch out.
-func (c *Compiler) dynArg(t Type, i int) string {
+func (c *Compiler) dynArg(t Type, i int) ast.Expr {
 	arg := fmt.Sprintf("args[%d]", i)
 	if i > 0 {
 		arg = fmt.Sprintf("rbArg(args, %d)", i)
@@ -927,14 +927,14 @@ func (c *Compiler) dynArg(t Type, i int) string {
 	case TStrBuf:
 		panic(compileError{proof: true, msg: strDynMsg("", "it is called on an untyped receiver")})
 	case TAny:
-		return arg
+		return goExpr(arg)
 	case TOpt:
-		return c.optOf(t.Elem, arg)
+		return goExpr(c.optOf(t.Elem, arg))
 	case TUnion:
-		return c.unionFn(t) + "(" + arg + ")"
+		return callOf(goExpr(c.unionFn(t)), goExpr(arg))
 	case TClass, TFunc, TNil, TTuple, TVar, TVoid: // converted and checked by rbAs below
 	}
-	return fmt.Sprintf("rbAs[%s](%s, %q)", c.goType(t), arg, t.String())
+	return callOf(&ast.IndexExpr{X: ast.NewIdent("rbAs"), Index: goExpr(c.goType(t))}, goExpr(arg), strLit(t.String()))
 }
 
 // emitDynPostCall is a Dyn wrapper's call of a method with post parameters (concurrent-ruby's `evaluate_to(*args,
@@ -1031,7 +1031,7 @@ func (c *Compiler) dynWideClassOverloads(f *fctx, e *entry, recv expr, req, maxA
 			nodes := []parser.Node{&exprNode{e: expr{x: ast.NewIdent("x"), typ: t}}}
 			for i := 1; i < k; i++ {
 				pt := subst(tw.Params[i].Type, env)
-				nodes = append(nodes, &exprNode{e: expr{x: goExpr(c.dynArg(pt, i)), typ: pt}})
+				nodes = append(nodes, &exprNode{e: expr{x: c.dynArg(pt, i), typ: pt}})
 			}
 			f.openIf(nil, leaf(fmt.Sprintf("len(args) == %d", k)))
 			f.indent++

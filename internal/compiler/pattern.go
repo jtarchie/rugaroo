@@ -52,7 +52,7 @@ func (f *fctx) patSubject(n parser.Node) expr {
 		return expr{x: ast.NewIdent("nil"), typ: TNil{}}
 	}
 	tmp := f.newTmp()
-	f.define(tmp, goIdentOr(f.materialize(e)))
+	f.define(tmp, goIdentOr(goRender(f.materialize(e))))
 	return expr{x: goExpr(tmp), typ: e.typ}
 }
 
@@ -288,19 +288,19 @@ func (f *fctx) patRaise(n parser.Node, pm *patMatch, subj expr) {
 		}
 		recv := &parser.ConstantReadNode{Location: n.GetLocation(), Name: "NoMatchingPatternKeyError"}
 		e := f.genExpr(&parser.CallNode{Location: n.GetLocation(), Receiver: recv, Name: "__for", Arguments: &parser.ArgumentsNode{Location: n.GetLocation(), Arguments: args}}, nil)
-		f.exprStmt(leaf("panic(" + f.withCause(e.src()) + ")"))
+		f.exprStmt(leaf("panic(" + goRender(f.withCause(e.src())) + ")"))
 		f.indent--
 		f.emit("}")
 	}
 	e := f.genNew(n, f.c.classes["NoMatchingPatternError"], nil, []expr{{x: goCall("String", "", goExpr(msg)), typ: strT}}, nil, nil)
-	f.exprStmt(leaf("panic(" + f.withCause(e.src()) + ")"))
+	f.exprStmt(leaf("panic(" + goRender(f.withCause(e.src())) + ")"))
 }
 
-func (f *fctx) withCause(code string) string {
+func (f *fctx) withCause(code string) ast.Expr {
 	if f.rescues > 0 {
-		return "rbWithCause(" + code + ", r_)" // raised while handling r_: MRI's cause
+		return goCall("rbWithCause", "", goExpr(code), ast.NewIdent("r_")) // raised while handling r_: MRI's cause
 	}
-	return code
+	return goExpr(code)
 }
 
 // patInspect is e.inspect as a Go string.
@@ -740,7 +740,7 @@ func (f *fctx) patDeconstruct(pm *patMatch, p parser.Node, subj expr, needArray 
 		default:
 			f.errorf(p, "deconstruct must return an Array, not %s", s.typ)
 		}
-		s.x = goExpr(f.pinSimple(s.src()))
+		s.x = f.pinSimple(s.src())
 		then(seq{arr: s, insp: func() string { return f.patInspect(p, s) }})
 	})
 }
@@ -797,7 +797,7 @@ func (f *fctx) patShape(pm *patMatch, p parser.Node, subj expr, method string, t
 	}
 	// at run time: whatever the value's class answers
 	anyS := withNode(f.coerceX(p, subj, TAny{}), TAny{})
-	anyS.x = goExpr(f.pinSimple(anyS.src()))
+	anyS.x = f.pinSimple(anyS.src())
 	sym := &parser.SymbolNode{Location: p.GetLocation(), Unescaped: parser.RubyString{Value: method}}
 	resp := f.genDynRespondTo(p, anyS, []parser.Node{sym})
 	f.patIf(pm, "bool("+resp.src()+")", noResp, func() { then(anyS) })
@@ -964,7 +964,7 @@ func (f *fctx) patDeconstructKeys(pm *patMatch, p parser.Node, subj expr, names 
 			elems[i] = "Symbol(" + strconv.Quote(n) + ")"
 		}
 		at := TClass{C: f.c.classes["Array"], Args: []Type{symT}}
-		return expr{x: goExpr(arrayLit(f.c.goType(symT), elems)), typ: at}
+		return expr{x: arrayLit(f.c.goType(symT), elems), typ: at}
 	}
 	hashAny := TClass{C: f.c.classes["Hash"], Args: []Type{TAny{}, TAny{}}}
 	f.patShape(pm, p, subj, "deconstruct_keys", func(s expr) {
@@ -997,7 +997,7 @@ func (f *fctx) patDeconstructKeys(pm *patMatch, p parser.Node, subj expr, names 
 		default:
 			f.errorf(p, "deconstruct_keys must return a Hash, not %s", s.typ)
 		}
-		s.x = goExpr(f.pinSimple(s.src()))
+		s.x = f.pinSimple(s.src())
 		then(kv{hash: s, matchee: func() string { return f.coerce(p, s, TAny{}) }})
 	})
 }

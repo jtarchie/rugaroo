@@ -493,7 +493,7 @@ func (f *fctx) stringBangTarget(n parser.Node, recv parser.Node) (parser.Node, f
 				typ = TAny{}
 			}
 			iv := f.ivar(t, t.Name, typ)
-			f.assignTo(f.ivarCode(iv), goIdentOr(f.coerceSite("ivar "+iv.Name, n, e, iv.Type)))
+			f.assignTo(goRender(f.ivarCode(iv)), goIdentOr(f.coerceSite("ivar "+iv.Name, n, e, iv.Type)))
 			f.markIvar(iv)
 		}, true
 	case *parser.CallNode:

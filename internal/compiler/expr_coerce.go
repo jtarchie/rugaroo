@@ -397,7 +397,7 @@ func (f *fctx) unionToValueBaseX(e expr, u TUnion, to TClass) (ast.Expr, bool) {
 		if mc.C.Super != to.C {
 			return nil, false
 		}
-		fmt.Fprintf(&b, "\tcase %s:\n\t\treturn %s\n", f.c.goType(m), embeddedSuper(mc.C, "v_"))
+		fmt.Fprintf(&b, "\tcase %s:\n\t\treturn %s\n", f.c.goType(m), goRender(embeddedSuper(mc.C, "v_")))
 	}
 	fmt.Fprintf(&b, "\tdefault:\n\t\treturn v_.(%s)\n\t}\n}()", gt)
 	return leaf(b.String()), true
@@ -417,7 +417,7 @@ func (f *fctx) truthinessX(e expr) (ast.Expr, bool) {
 	case isAny(e.typ):
 		return goCall("Boolean", "", goCall("rbTruthy", "", nodeOf(e))), true // Ruby conditions test truthiness
 	case isOpt(e.typ):
-		return leaf("Boolean(" + optTruthy(e.src(), e.typ) + ")"), true // a predicate block's `seen.add?(x)`
+		return leaf("Boolean(" + goRender(optTruthy(e.src(), e.typ)) + ")"), true // a predicate block's `seen.add?(x)`
 	case f.lenient() && !isClass(e.typ, "Boolean") && !isVoid(e.typ):
 		// gem code: a predicate block's value is its truthiness (Homebrew's `select { |var| ENV.fetch(var) }`)
 		return goCall("Boolean", "", goCall("rbTruthy", "", f.coerceToAnyX(e))), true
@@ -470,7 +470,7 @@ func (f *fctx) tupleIntoArrayX(n parser.Node, e expr, tt TTuple, to TClass) ast.
 		}
 		parts[i] = f.coerce(n, expr{x: selX(goExpr(tmp), "F"+strconv.Itoa(i)), typ: el}, et)
 	}
-	return leaf(arrayLit(f.c.goType(et), parts))
+	return leaf(goRender(arrayLit(f.c.goType(et), parts)))
 }
 
 // checkTypeParamWhereClass: a Go type parameter is no concrete type, so go build would reject the pass; in user code it is the compile error, and decision 503's retry then keeps the first one.
@@ -541,9 +541,9 @@ func (f *fctx) coerceClassX(n parser.Node, e expr, to TClass) ast.Expr {
 	}
 	if ec, ok := e.typ.(TClass); ok && ec.C.hashBase && ec.C.Super == to.C { // a @go_type subclass where its base is wanted: the embedded base
 		if f.lenient() && slices.ContainsFunc(to.Args, func(a Type) bool { return !isAny(a) }) { // Array[any] inside, Array[String] wanted (Homebrew's NamedArgs < Array with a fixed Elem): converted at run time
-			return leaf(fmt.Sprintf("rbAs[%s](any(%s), %q)", f.c.goType(to), embeddedSuper(ec.C, e.src()), to.String()))
+			return leaf(fmt.Sprintf("rbAs[%s](any(%s), %q)", f.c.goType(to), goRender(embeddedSuper(ec.C, e.src())), to.String()))
 		}
-		return leaf(embeddedSuper(ec.C, e.src()))
+		return leaf(goRender(embeddedSuper(ec.C, e.src())))
 	}
 	return nodeOf(e)
 }

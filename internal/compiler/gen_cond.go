@@ -561,10 +561,10 @@ func (f *fctx) genCond(n parser.Node) (string, []narrowInfo) {
 	case *parser.LocalVariableReadNode:
 		v := f.readLocal(n)
 		if isOpt(v.typ) && !isAny(v.typ.(TOpt).Elem) {
-			return optTruthy(v.goName, v.typ), []narrowInfo{{local: v, typ: v.typ.(TOpt).Elem}}
+			return goRender(optTruthy(v.goName, v.typ)), []narrowInfo{{local: v, typ: v.typ.(TOpt).Elem}}
 		}
 		if nw, ok := f.narrowUnion(v, func(m Type) bool { return !isNil(m) }); ok {
-			return f.truthy(n, expr{x: goExpr(v.goName), typ: v.typ}), []narrowInfo{nw}
+			return goRender(f.truthy(n, expr{x: goExpr(v.goName), typ: v.typ})), []narrowInfo{nw}
 		}
 	case *parser.MatchPredicateNode:
 		return f.condMatchPredicate(n)
@@ -582,15 +582,15 @@ func (f *fctx) genCond(n parser.Node) (string, []narrowInfo) {
 		}
 	}
 	if v := f.attrLocal(n); v != nil && v.base == nil && isOpt(v.typ) && !isAny(v.typ.(TOpt).Elem) {
-		return optTruthy(v.goName, v.typ), []narrowInfo{{local: v, typ: v.typ.(TOpt).Elem}}
+		return goRender(optTruthy(v.goName, v.typ)), []narrowInfo{{local: v, typ: v.typ.(TOpt).Elem}}
 	}
 	if v := f.attrLocal(n); v != nil {
 		if nw, ok := f.narrowUnion(v, func(m Type) bool { return !isNil(m) }); ok {
-			return f.truthy(n, expr{x: goExpr(v.goName), typ: v.typ}), []narrowInfo{nw}
+			return goRender(f.truthy(n, expr{x: goExpr(v.goName), typ: v.typ})), []narrowInfo{nw}
 		}
 	}
 	e := f.genExpr(n, nil)
-	return f.truthy(n, e), nil
+	return goRender(f.truthy(n, e)), nil
 }
 
 // condWrites names the locals a condition assigns at its own level (`(w = x) && ...`), not in a block.
@@ -631,7 +631,7 @@ func (f *fctx) genCondCall(n *parser.CallNode) (string, []narrowInfo, bool) {
 		switch t := f.probeType(n.Receiver, nil); {
 		case isOpt(t) || isAny(t):
 			e := f.genExpr(n.Receiver, nil)
-			return optIsNil(e.src(), e.typ), nil, true
+			return goRender(optIsNil(e.src(), e.typ)), nil, true
 		case f.lenientObject(t):
 			return "any(" + f.genExpr(n.Receiver, nil).src() + ") == nil", nil, true
 		}
@@ -640,45 +640,45 @@ func (f *fctx) genCondCall(n *parser.CallNode) (string, []narrowInfo, bool) {
 }
 
 // optTruthy tests a T? value: non-nil, and not false for a Boolean?.
-func optTruthy(code string, t Type) string {
+func optTruthy(code string, t Type) ast.Expr {
 	if isClass(stripOpt(t), "Boolean") {
-		return "rbTruthyOpt(" + code + ")"
+		return goCall("rbTruthyOpt", "", goExpr(code))
 	}
-	return optNotNil(code, t)
+	return goExpr(optNotNil(code, t))
 }
 
-func (f *fctx) truthy(n parser.Node, e expr) string {
+func (f *fctx) truthy(n parser.Node, e expr) ast.Expr {
 	switch {
 	case isClass(e.typ, "Boolean"):
 		// genCond's other results (rbIsA, `!= nil`, temps) are Go bool; mixing in Boolean fails go build
-		return "bool(" + e.src() + ")"
+		return goCall("bool", "", xOf(e))
 	case isOpt(e.typ):
 		return optTruthy(e.src(), e.typ)
 	case isNil(e.typ) || isVoid(e.typ):
 		if !e.lit && e.src() != "" && e.src() != "nil" { // `puts "x" if log_it` with log_it typed nil: the call still runs (decision 334)
 			f.emitExprStmt(n, e)
 		}
-		return "false"
+		return ast.NewIdent("false")
 	case isAny(e.typ), unionFalsy(e.typ):
-		return "rbTruthy(" + e.src() + ")"
+		return goCall("rbTruthy", "", xOf(e))
 	}
 	if iv, ok := n.(*parser.InstanceVariableReadNode); ok && f.scope.lookup(ivarNarrowKey(iv.Name)) != nil {
-		return "true" // narrowed (decision 148): the check is the program's, not a mistake
+		return ast.NewIdent("true") // narrowed (decision 148): the check is the program's, not a mistake
 	}
 	if lv, ok := n.(*parser.LocalVariableReadNode); ok && lv.Name == lastLineLocal {
-		return "true" // `~ /re/`'s own check of $_ (decision 446), not the program's
+		return ast.NewIdent("true") // `~ /re/`'s own check of $_ (decision 446), not the program's
 	}
 	if f.lenient() {
 		// a gem's object may hold nil its type does not say (Homebrew's `if (inheritance = @sandbox_inheritance)`, an IO
 		// attr_writer's ivar never set): tested at run time, where Go can compare it to nil (decision 257)
 		if c, ok := e.typ.(TClass); ok && (c.C.isStruct() && c.C.metaOf == nil && !c.C.universal && !c.C.byValue || strings.HasPrefix(f.c.goType(e.typ), "*")) {
-			return "(" + e.src() + ") != nil"
+			return &ast.BinaryExpr{X: &ast.ParenExpr{X: xOf(e)}, Op: token.NEQ, Y: ast.NewIdent("nil")}
 		}
 	}
 	f.warn(n, "condition of type %s is always true", e.typ)
 	// value types (Integer, String) can't be compared to nil; keep the evaluation and the local's use
 	f.discardStmt(nodeOf(e))
-	return "true"
+	return ast.NewIdent("true")
 }
 
 // notCode is Go's negation of the bool expression c: `!(x)` for x, and x for `!(x)`, since staticcheck's SA4013 rejects

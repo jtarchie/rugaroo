@@ -199,7 +199,7 @@ func (f *fctx) lookupMissed(n parser.Node, miss missMode, recv expr, kt Type, ke
 		f.assignTo(res.src(), f.coerceX(args[1], f.genExpr(args[1], res.typ), res.typ))
 	case missFalse:
 		if rc, ok := recv.typ.(TClass); ok && rc.C.RubyName == "Array" { // `elem == obj` each: an object with its own == may equal an element (patchelf's `[SHT_SYMTAB, SHT_DYNSYM].include?(shdr.sh_type)` of a bindata Uint32)
-			f.assignTo(res.src(), leaf(fmt.Sprintf("rbScanEq(%s, %s)", f.materialize(recv), key)))
+			f.assignTo(res.src(), leaf(fmt.Sprintf("rbScanEq(%s, %s)", goRender(f.materialize(recv)), key)))
 			break
 		}
 		f.assignTo(res.src(), leaf("Boolean(false)"))

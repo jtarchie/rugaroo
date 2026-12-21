@@ -51,7 +51,7 @@ func (f *fctx) genSugar(n parser.Node) expr {
 			var k *Const
 			_ = catchCompileError(func() { _, k = f.c.lookupConst(f.f, v, f.lex) }) // a private path: definedKind's nil
 			if k != nil && k.guarded {
-				return f.definedIf("constant", constSet(k))
+				return f.definedIf("constant", goRender(constSet(k)))
 			}
 		}
 		kind := f.definedKind(n.Value)

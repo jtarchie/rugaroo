@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
 	"slices"
 	"strconv"
 	"strings"
@@ -426,11 +427,11 @@ func valScalar(t Type) bool {
 }
 
 // optIsNil is the Go test that T? code is nil.
-func optIsNil(code string, t Type) string {
+func optIsNil(code string, t Type) ast.Expr {
 	if valOpt(t) {
-		return "!" + code + ".ok"
+		return &ast.UnaryExpr{Op: token.NOT, X: selX(goExpr(code), "ok")}
 	}
-	return code + " == nil"
+	return &ast.BinaryExpr{X: goExpr(code), Op: token.EQL, Y: ast.NewIdent("nil")}
 }
 
 // optNotNil is the Go test that T? code holds a value.

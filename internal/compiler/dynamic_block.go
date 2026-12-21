@@ -128,7 +128,7 @@ func (c *Compiler) dynBlockTwin(f *fctx, e *entry, recv expr, env map[string]Typ
 	nodes := make([]parser.Node, len(tw.M.Params))
 	for i, p := range tw.M.Params {
 		pt := subst(p.Type, env)
-		nodes[i] = &exprNode{e: expr{x: goExpr(c.dynArg(pt, i)), typ: pt}}
+		nodes[i] = &exprNode{e: expr{x: c.dynArg(pt, i), typ: pt}}
 	}
 	res := f.callEntry(&parser.NilNode{}, tw, recv, nodes, blk)
 	f.returnStmt(f.coerceX(&parser.NilNode{}, res, TAny{}))

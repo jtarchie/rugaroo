@@ -278,7 +278,7 @@ func (f *fctx) genDataWith(n parser.Node, recv expr, args []parser.Node) (expr, 
 	} else if len(args) > 1 {
 		f.errorf(n, "with takes keyword arguments")
 	}
-	recv.x = goExpr(f.pinSimple(recv.src()))
+	recv.x = f.pinSimple(recv.src())
 	nodes := make([]parser.Node, len(vr.value.members))
 	for i, m := range vr.value.members {
 		v, ok := byName[m]
@@ -323,11 +323,11 @@ func (f *fctx) containerCallX(e *entry, recv expr, args []ast.Expr, env map[stri
 		// a value base's method (Pathname's) on the embedded value, called as the base calls it
 		innerEnv := composeEnv(env, nil)
 		innerEnv["Self"] = TClass{C: rc.C.Super}
-		return f.callX(e, expr{x: goExpr(embeddedSuper(rc.C, recv.src())), typ: TClass{C: rc.C.Super}}, args, innerEnv), true
+		return f.callX(e, expr{x: embeddedSuper(rc.C, recv.src()), typ: TClass{C: rc.C.Super}}, args, innerEnv), true
 	}
 	if rc, ok := recv.typ.(TClass); ok && rc.C.hashBase && m.Owner == rc.C.Super && rc.C.Super.hashBase {
 		// Concurrent::Set < CRubySet < ::Set: the middle class's own method is a Go method on the embedded struct
-		return methodCall(leaf(embeddedSuper(rc.C, recv.src())), m.GoName, args...), true
+		return methodCall(leaf(goRender(embeddedSuper(rc.C, recv.src()))), m.GoName, args...), true
 	}
 	if rc, ok := recv.typ.(TClass); ok && rc.C.hashBase && m.Owner == rc.C.Super {
 		// an inherited Hash (or Array) method runs on the embedded Hash[any, V] (Array[E])
@@ -338,9 +338,9 @@ func (f *fctx) containerCallX(e *entry, recv expr, args []ast.Expr, env map[stri
 		}
 		if tv, ok := m.Ret.(TVar); ok && tv.Name == "Self" { // `-> self` (Set#add): the subclass object, not its embedded base
 			t := f.c.goType(recv.typ)
-			return leaf(fmt.Sprintf("func(r %s) %s { %s; return r }(%s)", t, t, goRender(call(embeddedSuper(rc.C, "r"))), recv.src())), true
+			return leaf(fmt.Sprintf("func(r %s) %s { %s; return r }(%s)", t, t, goRender(call(goRender(embeddedSuper(rc.C, "r")))), recv.src())), true
 		}
-		return call(embeddedSuper(rc.C, recv.src())), true
+		return call(goRender(embeddedSuper(rc.C, recv.src()))), true
 	}
 	if rc, ok := recv.typ.(TClass); ok && rc.C.hashBase && m.Owner != rc.C && !m.Owner.universal && slices.Contains(rc.C.Super.ancestors(), m.Owner) {
 		// one the container has from a module (Array's Enumerable): called on the embedded container too
@@ -363,7 +363,7 @@ func (f *fctx) containerCallX(e *entry, recv expr, args []ast.Expr, env map[stri
 			innerEnv[k] = subst(v, binds)
 		}
 		maps.Copy(innerEnv, binds)
-		return f.callX(e, expr{x: goExpr(embeddedSuper(rc.C, recv.src())), typ: inner}, args, innerEnv), true
+		return f.callX(e, expr{x: embeddedSuper(rc.C, recv.src()), typ: inner}, args, innerEnv), true
 	}
 	return nil, false
 }

@@ -85,7 +85,7 @@ func (f *fctx) genIvarWrite1(n *parser.InstanceVariableWriteNode) expr {
 	if !fitsValue(val, iv.Type) && (!f.lenient() || !isAny(val.typ)) { // a gem's `@v = T.let(v, T.untyped)` converts where it lands (decision 225)
 		f.errorf(n, "cannot assign %s to %s, which is %s%s", val.typ, n.Name, iv.Type, noJoinReason(iv, val.typ))
 	}
-	code := f.ivarCode(iv)
+	code := goRender(f.ivarCode(iv))
 	f.storing++
 	f.assignTo(code, goIdentOr(f.coerceSite("ivar "+iv.Name, n, val, iv.Type)))
 	f.storing--
@@ -269,7 +269,7 @@ func (f *fctx) genIvarExpr(n parser.Node) expr {
 		return f.genIvarWrite(n)
 	case *parser.InstanceVariableOperatorWriteNode:
 		iv := f.ivar(n, n.Name, nil)
-		code := f.ivarCode(iv)
+		code := goRender(f.ivarCode(iv))
 		cur := expr{x: goExpr(code), typ: iv.Type}
 		if v := f.scope.lookup(ivarNarrowKey(n.Name)); v != nil { // narrowed: @x is non-nil here (decision 148)
 			cur = expr{x: goExpr(v.goName), typ: v.typ}
@@ -331,8 +331,8 @@ func (f *fctx) genClassVarExpr(n parser.Node) expr {
 			return f.genOrAssign(n, expr{x: goExpr(k.GoName), typ: t}, n.Value)
 		}
 		// unset reads as nil: assign it then, as MRI's ||= does (or when it holds nil or false)
-		cond := "!" + constSet(k)
-		if c := f.truthyQuiet(expr{x: goExpr(k.GoName), typ: t}); c != "" {
+		cond := "!" + goRender(constSet(k))
+		if c := goRender(f.truthyQuiet(expr{x: goExpr(k.GoName), typ: t})); c != "" {
 			cond += " || !(" + c + ")"
 		}
 		f.openIf(nil, goIdentOr(cond))
@@ -355,12 +355,12 @@ func (f *fctx) classVarRead(k *Const, name string) expr {
 		return expr{x: goExpr(k.GoName), typ: t}
 	}
 	owner := strings.TrimSuffix(k.RubyName, "::"+name)
-	return expr{x: goCall("rbClassVarRead", "", goExpr(constSet(k)), goExpr(k.GoName), strLit(name), strLit(owner)), typ: t}
+	return expr{x: goCall("rbClassVarRead", "", constSet(k), goExpr(k.GoName), strLit(name), strLit(owner)), typ: t}
 }
 
 func (f *fctx) classVarSet(k *Const) {
 	if k.inMethod {
-		f.assignTo(constSet(k), leaf("true"))
+		f.assignTo(goRender(constSet(k)), leaf("true"))
 	}
 }
 
@@ -528,7 +528,7 @@ func (f *fctx) nilIvar(name string, assigned Type) *Ivar {
 	return f.c.subclassIvar(f.owner, name)
 }
 
-func (f *fctx) ivarCode(iv *Ivar) string { return ivarPath(f.selfCode, iv) }
+func (f *fctx) ivarCode(iv *Ivar) ast.Expr { return goExpr(ivarPath(f.selfCode, iv)) }
 
 // readsUnassigned is a discovery read of an ivar no assignment has typed
 // yet (`unless @x; @x = ...`): it reads nil, and the ivar is declared T? by
@@ -549,7 +549,7 @@ func (f *fctx) readsUnassigned(name string) bool {
 
 // narrowIvar reads iv as non-nil from here on in this scope (decision 148).
 func (f *fctx) narrowIvar(iv *Ivar) {
-	v := &local{name: ivarNarrowKey(iv.Name), goName: f.ivarCode(iv), typ: iv.Type, declared: true}
+	v := &local{name: ivarNarrowKey(iv.Name), goName: goRender(f.ivarCode(iv)), typ: iv.Type, declared: true}
 	f.applyNarrow([]narrowInfo{{local: v, typ: stripOpt(iv.Type)}})
 }
 
@@ -562,7 +562,7 @@ func (f *fctx) ivarLocal(n *parser.InstanceVariableReadNode) *local {
 		return nil // genIvarExpr's nil
 	}
 	iv := f.ivar(n, n.Name, nil)
-	return &local{name: ivarNarrowKey(n.Name), goName: f.ivarCode(iv), typ: iv.Type, declared: true}
+	return &local{name: ivarNarrowKey(n.Name), goName: goRender(f.ivarCode(iv)), typ: iv.Type, declared: true}
 }
 
 // afterCall forgets narrowed ivars once a call through self ran a method

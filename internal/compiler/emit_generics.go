@@ -43,7 +43,7 @@ func (c *Compiler) emitTuples() {
 		c.w("func (t %s) ToS() String { return t.Inspect() }\n\n", full)
 		c.w("func (t %s) ToJson(state ...any) String { return rbJSONArray([]any{%s}, state) }\n\n", full, strings.Join(vals, ", "))
 		// a tuple that reaches untyped answers as an Array (decision 22)
-		c.w("func (t %s) _ToAny() *Array[any] { return %s }\n\n", full, arrayLit("any", anys))
+		c.w("func (t %s) _ToAny() *Array[any] { return %s }\n\n", full, goRender(arrayLit("any", anys)))
 		c.w("func (t %s) _Tuple() *Array[any] { return t._ToAny() }\n\n", full) // what a dynamic call on it answers through (rbDelegateObj)
 		// and converts back where a dynamic call's parameter is a tuple (rbAs)
 		c.w("func (%s) _FromAny(a any) (t %s, ok bool) {\n\tarr, ok := a.(Array_Any)\n\tif !ok {\n\t\treturn t, false\n\t}\n\ts := arr._ToAny().s\n\tif len(s) != %d {\n\t\treturn t, false\n\t}\n%s\n\treturn t, true\n}\n\n", full, full, n, strings.Join(from, "\n"))

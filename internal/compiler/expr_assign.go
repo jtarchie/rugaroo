@@ -19,11 +19,11 @@ func (f *fctx) genOrAssign(n parser.Node, cur expr, value parser.Node, written .
 	var want Type
 	switch {
 	case isAny(elem):
-		cond, want = "!"+f.truthy(n, cur), TAny{}
+		cond, want = "!"+goRender(f.truthy(n, cur)), TAny{}
 	case isOpt(cur.typ) && isClass(elem, "Boolean"):
-		cond, want = "!"+optTruthy(cur.src(), cur.typ), cur.typ
+		cond, want = "!"+goRender(optTruthy(cur.src(), cur.typ)), cur.typ
 	case isOpt(cur.typ):
-		cond, want = optIsNil(cur.src(), cur.typ), cur.typ
+		cond, want = goRender(optIsNil(cur.src(), cur.typ)), cur.typ
 	case isClass(cur.typ, "Boolean"):
 		cond, want = "!"+cur.src(), cur.typ
 	case unionFalsy(cur.typ): // a union holding nil or false (decision 150)
@@ -130,7 +130,7 @@ func (f *fctx) genOrAssignIvar(n *parser.InstanceVariableOrWriteNode) expr {
 	f.unnarrow(ivarNarrowKey(n.Name))
 	if k, g := classOf(iv.Type), f.c.goType(iv.Type); k != nil && f.lenient() && !f.discover && !isOpt(iv.Type) && (g == k.ifaceName() || strings.HasPrefix(g, "*")) {
 		// a gem's ivar typed by its only assignment is still nil until then (bindata's `@factory ||= @obj_class.new`)
-		code := f.ivarCode(iv)
+		code := goRender(f.ivarCode(iv))
 		f.openIf(nil, leaf(code+" == nil"))
 		f.indent++
 		saved := f.enterBlock()
@@ -142,7 +142,7 @@ func (f *fctx) genOrAssignIvar(n *parser.InstanceVariableOrWriteNode) expr {
 		f.markIvar(iv)
 		return expr{x: goExpr(code), typ: iv.Type, done: true}
 	}
-	e := f.genOrAssign(n, expr{x: goExpr(f.ivarCode(iv)), typ: iv.Type}, n.Value)
+	e := f.genOrAssign(n, expr{x: f.ivarCode(iv), typ: iv.Type}, n.Value)
 	f.markIvar(iv) // set or already truthy, so assigned either way
 	if isOpt(iv.Type) && !isAny(stripOpt(iv.Type)) && !isOpt(e.typ) {
 		f.narrowIvar(iv) // non-nil from here on (decision 148)
@@ -183,7 +183,7 @@ func (f *fctx) genOpWrite(n parser.Node) expr {
 func (f *fctx) genOpAssignAttr(n *parser.CallOperatorWriteNode) expr {
 	recv := f.attrRecv(n, n.Receiver, n.IsSAFE_NAVIGATION(), n.ReadName)
 	val := f.strFreshWrap(n, f.genOp(n, f.genMethodCall(n, recv, n.ReadName, nil, nil), n.BinaryOperator, n.Value))
-	val.x = goExpr(f.pinSimple(val.src()))
+	val.x = f.pinSimple(val.src())
 	if f.nilGuarded[n] && isOpt(recv.typ) { // the reader's guard already raised on nil: the writer's receiver is not nil
 		recv = withDeref(recv.src(), recv.typ, expr{typ: stripOpt(recv.typ)})
 	}
@@ -213,11 +213,11 @@ func (f *fctx) genAndAssign(n parser.Node, cur expr, value parser.Node, write fu
 	cond := ""
 	switch {
 	case isAny(elem):
-		cond = f.truthy(n, cur)
+		cond = goRender(f.truthy(n, cur))
 	case isOpt(cur.typ) && isClass(elem, "Boolean"):
-		cond = optTruthy(cur.src(), cur.typ)
+		cond = goRender(optTruthy(cur.src(), cur.typ))
 	case isOpt(cur.typ):
-		cond = "!(" + optIsNil(cur.src(), cur.typ) + ")"
+		cond = "!(" + goRender(optIsNil(cur.src(), cur.typ)) + ")"
 	case isClass(cur.typ, "Boolean"):
 		cond = cur.src()
 	case unionFalsy(cur.typ):
@@ -284,7 +284,7 @@ func (f *fctx) indexOperands(n, rn parser.Node, args *parser.ArgumentsNode, bloc
 			e := f.valueOf(f.genExpr(a, nil))
 			if !isSimpleGo(e.src()) {
 				tmp := f.newTmp()
-				f.define(tmp, goIdentOr(f.materialize(e)))
+				f.define(tmp, goIdentOr(goRender(f.materialize(e))))
 				e.x = goExpr(tmp)
 			}
 			as = append(as, &exprNode{Node: a, e: e})
@@ -317,7 +317,7 @@ func (f *fctx) genIndexOpWrite(n *parser.IndexOperatorWriteNode) expr {
 	recv, as := f.indexOperands(n, n.Receiver, n.Arguments, n.Block, n.IsSAFE_NAVIGATION())
 	unfused := func() expr {
 		val := f.genOp(n, f.genMethodCall(n, recv, "[]", as, nil), n.BinaryOperator, n.Value)
-		val.x = goExpr(f.pinSimple(val.src()))
+		val.x = f.pinSimple(val.src())
 		f.emitExprStmt(n, f.genMethodCall(n, recv, "[]=", append(slices.Clone(as), &exprNode{Node: n.Value, e: val}), nil))
 		return expr{x: val.x, typ: val.typ, lit: val.lit, done: true}
 	}
@@ -340,7 +340,7 @@ func (f *fctx) attrRecv(n, rn parser.Node, safe bool, name string) expr {
 		f.unnarrow(attrNarrowKey(name))
 	}
 	recv := f.valueOf(f.genExpr(rn, nil))
-	recv.x = goExpr(f.pinSimple(recv.src()))
+	recv.x = f.pinSimple(recv.src())
 	return recv
 }
 
@@ -449,7 +449,7 @@ func (f *fctx) destructureTuple(n parser.Node, v expr, t TTuple, lefts []parser.
 		for i, mt := range midTs {
 			parts[i] = f.coerce(n, expr{x: selX(xOf(v), "F"+strconv.Itoa(lead+i)), typ: mt}, et)
 		}
-		f.assignTarget(restT, expr{x: goExpr(arrayLit(f.c.goType(et), parts)), typ: TClass{C: f.c.classes["Array"], Args: []Type{et}}})
+		f.assignTarget(restT, expr{x: arrayLit(f.c.goType(et), parts), typ: TClass{C: f.c.classes["Array"], Args: []Type{et}}})
 	}
 	for j, r := range rights {
 		f.assignTarget(r, expr{x: selX(xOf(v), "F"+strconv.Itoa(m-trail+j)), typ: t.Elems[m-trail+j]})
@@ -517,7 +517,7 @@ func (f *fctx) optArrayOrEmpty(v expr) (expr, bool) {
 	}
 	tmp := f.newTmp()
 	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.CompositeLit{Type: goExpr(strings.Replace(f.c.goType(c), "*", "&", 1)), Elts: []ast.Expr{}}}})
-	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr("p")}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(f.materialize(v))}}, leaf("p != nil"))
+	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr("p")}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(goRender(f.materialize(v)))}}, leaf("p != nil"))
 	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(derefOpt("p", v.typ))}})
 	f.emit("}")
 	return expr{x: goExpr(tmp), typ: c}, true
@@ -661,7 +661,7 @@ func (f *fctx) assignTarget(target parser.Node, v expr) {
 			if info := f.localInfo(t.Name); info != nil && info.reads == 0 && !info.param {
 				// a `_` slot of `a, _, _, b = tuple` nothing reads: Go's blank, so its fields' types never join into one local
 				if !isNil(v.typ) {
-					f.discardStmt(goIdentOr(f.materialize(v)))
+					f.discardStmt(goIdentOr(goRender(f.materialize(v))))
 				}
 				return
 			}
@@ -675,13 +675,13 @@ func (f *fctx) assignTarget(target parser.Node, v expr) {
 		f.storing++ // a destructured store's conversion vetoes the ivar's typing as a plain one does (rubocop's `@options, paths = Options.new.parse(args)`; decision 444)
 		code := f.coerceSite("ivar "+iv.Name, t, v, iv.Type)
 		f.storing--
-		f.assignTo(f.ivarCode(iv), goIdentOr(code))
+		f.assignTo(goRender(f.ivarCode(iv)), goIdentOr(code))
 		f.markIvar(iv)
 	case *parser.MultiTargetNode:
 		if c, ok := stripOpt(v.typ).(TClass); ok && isOpt(v.typ) && c.C.RubyName != "Array" && c.C.lookup("to_ary") == nil {
 			// `(a, b) = x` of an Integer?: x (nil or not) is the first target alone, as a one-element Array (decision 364)
 			gt := f.c.goType(v.typ)
-			one := expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: goExpr(gt)}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: &ast.CompositeLit{Type: &ast.ArrayType{Elt: goExpr(gt)}, Elts: []ast.Expr{goExpr(f.materialize(v))}}}}}}}, typ: TClass{C: f.c.classes["Array"], Args: []Type{v.typ}}}
+			one := expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: goExpr(gt)}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: &ast.CompositeLit{Type: &ast.ArrayType{Elt: goExpr(gt)}, Elts: []ast.Expr{f.materialize(v)}}}}}}}, typ: TClass{C: f.c.classes["Array"], Args: []Type{v.typ}}}
 			f.destructureInto(t, one, t.Lefts, t.Rest, t.Rights)
 			return
 		}
@@ -696,7 +696,7 @@ func (f *fctx) assignTarget(target parser.Node, v expr) {
 			f.nilErrorf(t, "nested destructuring of a possibly-nil %s is not supported", v.typ)
 		}
 		tmp := f.newTmp()
-		f.define(tmp, goIdentOr(f.materialize(v)))
+		f.define(tmp, goIdentOr(goRender(f.materialize(v))))
 		f.destructureInto(t, expr{x: goExpr(tmp), typ: v.typ}, t.Lefts, t.Rest, t.Rights)
 	case *parser.IndexTargetNode: // `h[k], o.x = ...` write through []= and x=
 		var args []parser.Node
@@ -733,7 +733,7 @@ func (f *fctx) assignTarget(target parser.Node, v expr) {
 // ponytail: MRI evaluates the receiver and index before the right-hand sides; here they run after them.
 func (f *fctx) assignCall(t parser.Node, recv parser.Node, name string, args []parser.Node, v expr) {
 	loc := t.GetLocation()
-	val := &exprNode{Node: t, e: expr{x: goExpr(f.materialize(v)), typ: v.typ}}
+	val := &exprNode{Node: t, e: expr{x: f.materialize(v), typ: v.typ}}
 	f.genStmt(&parser.CallNode{Location: loc, Receiver: recv, Name: name, MessageLoc: &loc,
 		Arguments: &parser.ArgumentsNode{Location: loc, Arguments: append(args, val)}}, tail{})
 }
@@ -756,7 +756,7 @@ func (f *fctx) multiLiteral(arr *parser.ArrayNode, lefts []parser.Node) []expr {
 			e.typ = t
 		}
 		tmp := f.newTmp()
-		code := f.materialize(e)
+		code := goRender(f.materialize(e))
 		if isNil(e.typ) || code == "nil" {
 			f.varDecl(tmp, f.c.goType(e.typ), nil)
 		} else {

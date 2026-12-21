@@ -42,7 +42,7 @@ func (f *fctx) genCase(n *parser.CaseNode, t tail) {
 		f.varDecl(tmp, "any", nil)
 		f.emitExprStmt(n.Predicate, subj)
 	} else {
-		f.define(tmp, goIdentOr(f.materialize(subj)))
+		f.define(tmp, goIdentOr(goRender(f.materialize(subj))))
 	}
 	held := expr{x: goExpr(tmp), typ: subj.typ, bin: subj.bin, binDeps: subj.binDeps} // a binary String stays binary (decision 352)
 	st := stripOpt(subj.typ)
@@ -279,7 +279,7 @@ func (f *fctx) caseEqq(cond parser.Node, subj expr) string {
 		if !ok || at.C.RubyName != "Array" {
 			f.errorf(cond, "when *%s needs an Array", f.f.text(sp.Expression.GetLocation()))
 		}
-		list := f.materialize(e)
+		list := goRender(f.materialize(e))
 		x := f.newTmp()
 		eqq := f.caseEqq(&exprNode{Node: sp, e: expr{x: goExpr(x), typ: at.Args[0]}}, subj)
 		return fmt.Sprintf("slices.ContainsFunc(%s.s, func(%s %s) bool { return %s })", list, x, f.c.goType(at.Args[0]), eqq)

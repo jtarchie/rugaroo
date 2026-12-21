@@ -45,11 +45,11 @@ func fitsValue(e expr, to Type) bool {
 
 // materialize is e's code as a typed Go value: an untyped constant bound
 // with := or used as a receiver would otherwise become int/string/bool.
-func (f *fctx) materialize(e expr) string {
+func (f *fctx) materialize(e expr) ast.Expr {
 	if e.lit {
-		return f.c.goType(e.typ) + "(" + e.src() + ")"
+		return callOf(goExpr(f.c.goType(e.typ)), xOf(e))
 	}
-	return e.src()
+	return xOf(e)
 }
 
 var simpleGo = regexp.MustCompile(`^(?:[A-Za-z_][A-Za-z0-9_]*|\(\*[A-Za-z_][A-Za-z0-9_]*\)|[0-9.]+|"(?:[^"\\]|\\.)*")$`)
@@ -58,13 +58,13 @@ var simpleGo = regexp.MustCompile(`^(?:[A-Za-z_][A-Za-z0-9_]*|\(\*[A-Za-z_][A-Za
 func isSimpleGo(code string) bool { return simpleGo.MatchString(code) }
 
 // pinSimple returns code itself when it can be evaluated twice, else the temp it was just stored in.
-func (f *fctx) pinSimple(code string) string {
+func (f *fctx) pinSimple(code string) ast.Expr {
 	if !isSimpleGo(code) {
 		tmp := f.newTmp()
 		f.define(tmp, goIdentOr(code))
 		code = tmp
 	}
-	return code
+	return goExpr(code)
 }
 
 // discard evaluates e for its effects where a fold drops its value. It

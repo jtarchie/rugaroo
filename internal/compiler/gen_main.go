@@ -319,7 +319,7 @@ func (f *fctx) genBodyConst(n *parser.ConstantWriteNode, t tail) {
 	f.lineOf(n)
 	f.assignTo(k.GoName, f.coerceX(n.Value, f.genExpr(n.Value, typ), typ))
 	if g := cmp.Or(k.first, k); g.guarded {
-		f.assignTo(constSet(g), leaf("true"))
+		f.assignTo(goRender(constSet(g)), leaf("true"))
 	}
 	if t.kind != tailNone { // last in a block: the assignment's value is the block's
 		f.applyTail(n, expr{x: goExpr(k.GoName), typ: typ}, t)
@@ -382,7 +382,7 @@ func (f *fctx) genConstInit1(k *Const) {
 		f.emit("})")
 	}
 	if t := cmp.Or(k.first, k); t.guarded {
-		f.assignTo(constSet(t), leaf("true"))
+		f.assignTo(goRender(constSet(t)), leaf("true"))
 	}
 }
 

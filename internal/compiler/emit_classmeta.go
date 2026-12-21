@@ -325,7 +325,7 @@ func (c *Compiler) emitDynProcCall(procs []string) {
 		}
 		args := make([]string, fixed)
 		for i, pt := range t.Params[:fixed] {
-			args[i] = c.dynArg(pt, i)
+			args[i] = goRender(c.dynArg(pt, i))
 		}
 		least, most := fixed, fixed
 		if n, ok := c.procMinArity[p]; ok { // a gem lambda's optional params, nil when not given (decision 416)

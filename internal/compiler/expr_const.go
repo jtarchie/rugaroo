@@ -270,7 +270,7 @@ func (f *fctx) genConstRead(n parser.Node) expr {
 	}
 	switch {
 	case k != nil && k.guarded:
-		code := fmt.Sprintf("rbConstRead(%s, %s, %q)", constSet(k), k.GoName, f.constMissing(n))
+		code := fmt.Sprintf("rbConstRead(%s, %s, %q)", goRender(constSet(k)), k.GoName, f.constMissing(n))
 		return expr{x: goExpr(code), typ: f.c.constType(k)}
 	case k != nil:
 		return expr{x: goExpr(k.GoName), typ: f.c.constType(k)}
@@ -584,7 +584,7 @@ func (f *fctx) genGlobalRead(n *parser.GlobalVariableReadNode) expr {
 	case "$$": // Process.pid
 		return expr{x: goCall("rbPid", ""), typ: f.cls("Integer")}
 	case "$~": // the frame's last match (decision 171)
-		return expr{x: goExpr(f.lastMatchVar(n)), typ: TOpt{Elem: f.cls("MatchData")}}
+		return expr{x: f.lastMatchVar(n), typ: TOpt{Elem: f.cls("MatchData")}}
 	case "$LOAD_PATH", "$:", "$-I": // fixed when boot ran (decision 301): the compiled program has no load path of its own
 		if f.c.bootLoadPath != nil {
 			elems := make([]string, len(f.c.bootLoadPath))
@@ -592,7 +592,7 @@ func (f *fctx) genGlobalRead(n *parser.GlobalVariableReadNode) expr {
 				f.c.strLits[d] = true
 				elems[i] = strconv.Quote(d)
 			}
-			return expr{x: goExpr(arrayLit("String", elems)), typ: TClass{C: f.c.classes["Array"], Args: []Type{f.cls("String")}}}
+			return expr{x: arrayLit("String", elems), typ: TClass{C: f.c.classes["Array"], Args: []Type{f.cls("String")}}}
 		}
 	case "$LOADED_FEATURES", `$"`:
 		// the files compiled into the program, the same list wherever it is read: every require ran at compile time, so
@@ -652,7 +652,7 @@ func (f *fctx) genGlobalWrite(n *parser.GlobalVariableWriteNode) expr {
 	}
 	if n.Name == "$~" || n.Name == "$LAST_MATCH_INFO" { // the frame's last match, set as a MatchData or nil (decision 364)
 		want := TOpt{Elem: f.cls("MatchData")}
-		v := f.lastMatchVar(n)
+		v := goRender(f.lastMatchVar(n))
 		f.assignTo(v, f.coerceX(n.Value, f.genExpr(n.Value, want), want))
 		return expr{x: goExpr(v), typ: want, done: true}
 	}

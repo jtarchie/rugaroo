@@ -321,7 +321,7 @@ func (f *fctx) genRescueClause(rc *parser.RescueNode, t tail) {
 			if !isClass(e.typ, "Array") {
 				f.errorf(ex, "rescue *%s needs an Array of exception classes", f.f.text(sp.Expression.GetLocation()))
 			}
-			conds = append(conds, fmt.Sprintf("slices.ContainsFunc(%s.s, func(k %s) bool { return rbIsInstanceOf(k, r_) })", f.materialize(e), f.c.goType(e.typ.(TClass).Args[0])))
+			conds = append(conds, fmt.Sprintf("slices.ContainsFunc(%s.s, func(k %s) bool { return rbIsInstanceOf(k, r_) })", goRender(f.materialize(e)), f.c.goType(e.typ.(TClass).Args[0])))
 			classes = append(classes, f.c.classes["Exception"])
 			continue
 		}

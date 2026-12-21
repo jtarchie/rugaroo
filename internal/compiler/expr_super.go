@@ -348,9 +348,9 @@ func (f *fctx) genContainerSuper(n parser.Node, e *entry, args *parser.Arguments
 			codes = append(codes, blk)
 		}
 	}
-	call := freeFuncName(e.M) + targs + "(" + embeddedSuper(f.owner, f.selfCode) + comma(strings.Join(codes, ", ")) + ")"
+	call := freeFuncName(e.M) + targs + "(" + goRender(embeddedSuper(f.owner, f.selfCode)) + comma(strings.Join(codes, ", ")) + ")"
 	if f.c.isDirectMethod(e.M) { // a non-generic base's own Go method: no free func exists
-		call = embeddedSuper(f.owner, f.selfCode) + "." + e.M.GoName + "(" + strings.Join(codes, ", ") + ")"
+		call = goRender(embeddedSuper(f.owner, f.selfCode)) + "." + e.M.GoName + "(" + strings.Join(codes, ", ") + ")"
 	}
 	if tv, ok := e.M.Ret.(TVar); ok && tv.Name == "Self" { // `super` into Set#<<: the subclass object, not its embedded base
 		t := f.c.goType(f.selfType)

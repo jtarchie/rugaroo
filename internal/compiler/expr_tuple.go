@@ -66,13 +66,13 @@ func (f *fctx) literalTupleIter(n parser.Node, name string) bool {
 
 // tupleArray is a tuple's fields as an Array of their join (untyped when mixed).
 func (f *fctx) tupleArray(n parser.Node, recv expr, tt TTuple) expr {
-	code := f.pinSimple(recv.src())
+	code := goRender(f.pinSimple(recv.src()))
 	et := joinOrAny(tt.Elems)
 	parts := make([]string, len(tt.Elems))
 	for i, t := range tt.Elems {
 		parts[i] = f.coerce(n, expr{x: selX(goExpr(code), "F"+strconv.Itoa(i)), typ: t}, et)
 	}
-	return expr{x: goExpr(arrayLit(f.c.goType(et), parts)), typ: TClass{C: f.c.classes["Array"], Args: []Type{et}}}
+	return expr{x: arrayLit(f.c.goType(et), parts), typ: TClass{C: f.c.classes["Array"], Args: []Type{et}}}
 }
 
 // tupleMutators are Array methods that change the receiver: on a tuple they would change a copy of its fields, so only
@@ -136,7 +136,7 @@ func (f *fctx) tupleCall(n parser.Node, recv expr, name string, args []parser.No
 		}
 	case "pack": // a mixed literal like [str, n].pack("a4N") is a tuple; rbPack takes its fields as one []any (decision 138)
 		if oneArg {
-			code := f.pinSimple(recv.src()) // the receiver first, as Ruby evaluates it, then the format
+			code := goRender(f.pinSimple(recv.src())) // the receiver first, as Ruby evaluates it, then the format
 			str := f.cls("String")
 			format := f.coerce(args[0], f.genExpr(args[0], str), str)
 			fields := make([]string, len(tt.Elems))

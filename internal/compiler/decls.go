@@ -274,7 +274,7 @@ func (c *Compiler) emitLoadedFeatures() {
 			elems = append(elems, strconv.Quote(f.path))
 		}
 	}
-	c.w("func rbLoadedFeatures() *Array[String] {\n\treturn %s\n}\n\n", arrayLit("String", elems))
+	c.w("func rbLoadedFeatures() *Array[String] {\n\treturn %s\n}\n\n", goRender(arrayLit("String", elems)))
 }
 
 // emitSplatObj emits rbSplatObj, `*x` of an untyped x (decision 444): a gem or user object with its own to_a spreads

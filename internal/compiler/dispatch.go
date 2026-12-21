@@ -596,7 +596,7 @@ func (f *fctx) shadowedSelfCall(n parser.Node, e *entry, recv expr, name string,
 		}
 		return strings.Compare(a.Name, b.Name)
 	})
-	self := f.pinSimple(f.coerceToAny(recv))
+	self := goRender(f.pinSimple(f.coerceToAny(recv)))
 	var b strings.Builder
 	b.WriteString("func() any { switch s := " + self + ".(type) {\n")
 	for _, k := range arms {

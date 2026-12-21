@@ -122,11 +122,11 @@ func (f *fctx) grepBlockLastMatch(n parser.Node, recv expr, name string, args []
 }
 
 // lastMatchVar is the Go variable holding the frame's last match ($~, decision 171).
-func (f *fctx) lastMatchVar(n parser.Node) string {
+func (f *fctx) lastMatchVar(n parser.Node) ast.Expr {
 	if f.lastMatch == "" {
 		f.errorf(n, "$~ and $1..$9 are read only in the method whose =~ sets them (decision 171)")
 	}
-	return f.lastMatch
+	return goExpr(f.lastMatch)
 }
 
 // genMatchSet is `str =~ re` / `re =~ str` in a frame that reads $~ or $1..$9: it records the match (decision 171).
@@ -209,8 +209,8 @@ func (f *fctx) genMatchRef(n parser.Node) expr {
 		group = int(n.Number)
 	case *parser.BackReferenceReadNode:
 		if fn := map[string]string{"$`": "rbLMPre", "$'": "rbLMPost", "$+": "rbLMLast"}[n.Name]; fn != "" { // decision 414
-			return expr{x: callOf(goExpr(fn), goExpr(f.lastMatchVar(n))), typ: TOpt{Elem: f.cls("String")}}
+			return expr{x: callOf(goExpr(fn), f.lastMatchVar(n)), typ: TOpt{Elem: f.cls("String")}}
 		}
 	}
-	return expr{x: goCall("rbLMGroup", "", goExpr(f.lastMatchVar(n)), intLit(strconv.Itoa(group))), typ: TOpt{Elem: f.cls("String")}}
+	return expr{x: goCall("rbLMGroup", "", f.lastMatchVar(n), intLit(strconv.Itoa(group))), typ: TOpt{Elem: f.cls("String")}}
 }

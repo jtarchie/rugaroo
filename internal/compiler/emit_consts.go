@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
 	"os"
 	"slices"
 	"strings"
@@ -198,7 +199,7 @@ func (c *Compiler) emitConst(k *Const) {
 	c.checkReopens(k)
 	c.w("var %s %s\n\n", k.GoName, c.goType(c.constType(k)))
 	if k.guarded {
-		c.w("var %s bool\n\n", constSet(k))
+		c.w("var %s bool\n\n", goRender(constSet(k)))
 	}
 }
 
@@ -229,7 +230,7 @@ func (c *Compiler) checkReopens(k *Const) {
 }
 
 // constSet names the flag main sets once a guarded constant is assigned.
-func constSet(k *Const) string { return "rbSet_" + k.GoName }
+func constSet(k *Const) ast.Expr { return ast.NewIdent("rbSet_" + k.GoName) }
 
 // constEntries lists the constants a class object answers to: its own in
 // definition order, then those of its ancestors (Object's are the top-level
@@ -312,7 +313,7 @@ func (c *Compiler) emitConstTable(cls *Class) {
 			if k := c.classes[full]; k != nil && c.evalDefFlag(k) != "" { // defined when its eval runs (decision 324)
 				v = "rbEvalConst{&" + c.evalDefFlag(k) + ", " + v + "}"
 			} else if k := c.consts[full]; k != nil && k.guarded { // listed once main assigns it: `V2 = all(:V2)` must not find V2 itself (regexp_parser's UnicodeProperty)
-				v = "rbEvalConst{&" + constSet(k) + ", " + v + "}"
+				v = "rbEvalConst{&" + goRender(constSet(k)) + ", " + v + "}"
 			}
 			entry := fmt.Sprintf("{%q, %s, %t}", short, v, inherited)
 			all = append(all, entry)

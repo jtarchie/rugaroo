@@ -209,7 +209,7 @@ func (f *fctx) genArray(n *parser.ArrayNode, expected Type) expr {
 		codes[i] = f.coerce(n.Elements[i], e, elemT)
 	}
 	t := TClass{C: f.c.classes["Array"], Args: []Type{elemT}}
-	return expr{x: &ast.ParenExpr{X: goExpr(arrayLit(f.c.goType(elemT), codes))}, typ: t}
+	return expr{x: &ast.ParenExpr{X: arrayLit(f.c.goType(elemT), codes)}, typ: t}
 }
 
 // pinBefore keeps Ruby's left-to-right evaluation when generating an
@@ -409,11 +409,11 @@ func joinOrAny(ts []Type) Type {
 }
 
 // arrayLit is a Go *Array literal of elems; Array is a struct holding its slice (decision 96).
-func arrayLit(elemGo string, elems []string) string {
+func arrayLit(elemGo string, elems []string) ast.Expr {
 	if len(elems) == 0 {
-		return "&Array[" + elemGo + "]{}"
+		return &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: goExpr(elemGo)}, Elts: []ast.Expr{}}}
 	}
-	return "&Array[" + elemGo + "]{s: []" + elemGo + "{" + strings.Join(elems, ", ") + "}}"
+	return &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: goExpr(elemGo)}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: &ast.CompositeLit{Type: &ast.ArrayType{Elt: goExpr(elemGo)}, Elts: goExprs(elems)}}}}}
 }
 
 // nilSlotLiteral is an Array literal of two or more elements, at least one a literal nil and every other one an

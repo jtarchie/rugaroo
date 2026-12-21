@@ -257,7 +257,7 @@ func (f *fctx) blockArrayOf(n parser.Node, parts []expr) expr {
 	for i, p := range parts {
 		codes[i] = f.coerce(n, p, et)
 	}
-	return expr{x: goExpr(arrayLit(f.c.goType(et), codes)), typ: TClass{C: f.c.classes["Array"], Args: []Type{et}}}
+	return expr{x: arrayLit(f.c.goType(et), codes), typ: TClass{C: f.c.classes["Array"], Args: []Type{et}}}
 }
 
 // bindTupleParams destructures one yielded tuple across several block params.
@@ -927,14 +927,14 @@ func (f *fctx) genTupleIterCall(n *parser.CallNode, tt TTuple, t tail) bool {
 	et := joinAllUnion(tt.Elems)
 	tmp := f.newTmp()
 	recv := f.genExpr(n.Receiver, nil)
-	f.define(tmp, goIdentOr(f.materialize(recv)))
+	f.define(tmp, goIdentOr(goRender(f.materialize(recv))))
 	parts := make([]string, len(tt.Elems))
 	for i, ft := range tt.Elems {
 		parts[i] = f.coerce(n, expr{x: selX(goExpr(tmp), "F"+strconv.Itoa(i)), typ: ft}, et)
 	}
 	at := TClass{C: f.c.classes["Array"], Args: []Type{et}}
 	pinned := *n
-	pinned.Receiver = &exprNode{Node: n.Receiver, e: expr{x: goExpr(arrayLit(f.c.goType(et), parts)), typ: at}}
+	pinned.Receiver = &exprNode{Node: n.Receiver, e: expr{x: arrayLit(f.c.goType(et), parts), typ: at}}
 	return f.genIterCall(&pinned, t)
 }
 
@@ -1457,7 +1457,7 @@ func (f *fctx) yieldMaybeMissing(n *parser.YieldNode, v *local, args []parser.No
 	}
 	const msg = "no block given (yield)"
 	f.c.strLits[msg] = true
-	exc := f.withCause(f.genNew(n, f.c.classes["LocalJumpError"], nil, []expr{{x: strLit(msg), typ: f.cls("String"), lit: true}}, nil, nil).src())
+	exc := goRender(f.withCause(f.genNew(n, f.c.classes["LocalJumpError"], nil, []expr{{x: strLit(msg), typ: f.cls("String"), lit: true}}, nil, nil).src()))
 	f.openIf(nil, leaf(v.goName+" == nil"))
 	f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goExpr(exc))})
 	f.emit("}")
