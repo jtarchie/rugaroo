@@ -61,6 +61,7 @@ type fctx struct {
 	inMatchSet       bool   // generating genMatchSet's own match call
 	blockSig         *BlockSig
 	buf              *stmtList
+	lineBuf          []byte // emit's scratch
 	indent           int
 	tmp              int
 	pass             int  // 0 = ivar discovery, 1 = local analysis, 2 = emit
@@ -320,7 +321,17 @@ func (f *fctx) warn(n parser.Node, format string, args ...any) {
 }
 
 func (f *fctx) emit(format string, args ...any) {
-	f.buf.line(f.indent, format, args...)
+	b := f.lineBuf[:0]
+	for range f.indent {
+		b = append(b, '\t')
+	}
+	b = fmt.Appendf(b, format, args...)
+	b = append(b, '\n')
+	f.lineBuf = b
+	if f.buf.parent == nil && f.probeDepth == 0 && strings.HasPrefix(strings.TrimLeft(string(f.lineBuf), " \t"), "}") {
+		panic("rugaroo: codegen closed a block it did not open: " + string(f.lineBuf))
+	}
+	f.buf = f.buf.push(string(f.lineBuf))
 }
 
 // lineOf emits a //line directive (column 1) for node n.
@@ -999,11 +1010,12 @@ func (c *Compiler) rewrite(n parser.Node, build func() parser.Node) parser.Node 
 // capture runs gen and returns the statements it emitted instead of
 // emitting them, for code that must run conditionally.
 func (f *fctx) capture(gen func()) *stmtList {
-	saved := f.buf
-	f.buf = &stmtList{}
+	saved, l := f.buf, &stmtList{}
+	f.buf = l
 	defer func() { f.buf = saved }()
 	gen()
-	return f.buf
+	f.balanced()
+	return l
 }
 
 // symbolBlock desugars `&:name` to `{ |x_| x_.name }`.

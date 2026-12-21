@@ -112,8 +112,7 @@ func (f *fctx) genBody(body parser.Node, params []*local, t tail, prologue func(
 	default:
 		f.analyze(fresh, run)
 	}
-	final.add(f.buf)
-	f.buf = final
+	f.buf = final.adopt(f.buf) // an iterator's prologue opens its `return func(yield ...) {`, which the caller closes
 }
 
 // vetoDryTry: while refineIvars tries an ivar typing, a gem method it stops compiling vetoes the typing, as a user

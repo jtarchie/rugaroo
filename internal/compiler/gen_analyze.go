@@ -210,7 +210,7 @@ func (f *fctx) tryClean(fn func()) *compileError {
 	f.buf = &stmtList{}
 	err := f.try(fn)
 	if err == nil {
-		out.add(f.buf)
+		out.add(f.buf.root())
 	}
 	f.buf = out
 	return err

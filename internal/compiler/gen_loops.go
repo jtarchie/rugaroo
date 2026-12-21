@@ -90,7 +90,7 @@ func (f *fctx) popLoop() {
 	if l.label == "" {
 		return
 	}
-	f.buf.insert(l.start, &stmtList{items: []string{l.label + ":\n"}})
+	f.buf.insert(l.start, &stmtList{items: []stmtItem{{text: l.label + ":\n"}}})
 }
 
 func (f *fctx) genWhile(pred parser.Node, body *parser.StatementsNode, negate bool, doWhile bool, t tail) {

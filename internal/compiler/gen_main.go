@@ -363,7 +363,7 @@ func (f *fctx) genConstInit1(k *Const) {
 	body := sub.buf
 	sub.buf = &stmtList{}
 	sub.hoistLocals(methodScope) // `X = if (path = a).exist? || (path = b).exist?`: assigned inside conditions
-	sub.buf.add(body)
+	sub.buf.add(body.root())
 	f.buf.WriteString(fmt.Sprintf("//line %s:%d\n", k.File.Name, k.Line))
 	name := k.GoName
 	if p := k.first; p != nil { // MRI's warning, then the new value (decision 363)

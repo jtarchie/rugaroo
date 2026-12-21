@@ -823,6 +823,7 @@ func (f *fctx) genClosure(n parser.Node, block parser.Node, sig *BlockSig, env m
 	f.popLoop()
 	f.closures--
 	f.leaveRubyBlock(saved, savedRuby)
+	f.balanced()
 	f.buf = savedBuf
 	code := strings.TrimSpace(b.String())
 	return code
