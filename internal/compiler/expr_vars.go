@@ -684,6 +684,9 @@ func (f *fctx) genLocalRead(n *parser.LocalVariableReadNode) expr {
 	}
 	v := f.readLocal(n)
 	out := expr{code: v.goName, typ: v.typ, view: v.view}
+	if v.node != nil {
+		out.x, out.xcode = v.node, v.goName
+	}
 	if info := v.owner(); binCarrier(v.typ) && info.isBin(nil) {
 		out.bin, out.binDeps = true, []*localInfo{info}
 	}

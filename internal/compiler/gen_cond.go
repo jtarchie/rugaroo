@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"go/ast"
 	"slices"
 	"strings"
 
@@ -267,10 +268,12 @@ func (f *fctx) applyNarrow(ns []narrowInfo) {
 			base = base.base
 		}
 		code := nw.code
+		var node ast.Expr
 		if code == "" {
-			code = derefOpt(nw.local.goName, nw.local.typ)
+			node = derefOptX(goIdentOr(nw.local.goName), nw.local.typ)
+			code = goRender(node)
 		}
-		f.scope.vars[nw.local.name] = &local{name: nw.local.name, goName: code, typ: nw.typ, base: base, view: nw.view, declared: true, assigned: nw.assigned}
+		f.scope.vars[nw.local.name] = &local{name: nw.local.name, goName: code, node: node, typ: nw.typ, base: base, view: nw.view, declared: true, assigned: nw.assigned}
 	}
 }
 

@@ -274,6 +274,7 @@ type killedView struct {
 }
 
 type local struct {
+	node     ast.Expr // goName as a node, when a narrowed view built one
 	name     string
 	goName   string
 	typ      Type
