@@ -39,11 +39,11 @@ func (f *fctx) genLambda(n, block, params parser.Node, expected Type) expr {
 	defer func() { f.lambdaClosure = saved }()
 	var code string
 	if src != "" && f.c.round { // its still-untyped parameters may break the body this round: its calls must still record what they pass
-		if f.attempt(func() { code = f.genClosure(n, block, sig, env) }) != nil {
+		if f.attempt(func() { code = goRender(f.genClosure(n, block, sig, env)) }) != nil {
 			return expr{x: ast.NewIdent("nil"), typ: TFunc{Params: sig.Params, Ret: TAny{}, Proc: true, Src: src, Rest: sig.Rest}}
 		}
 	} else {
-		code = f.genClosure(n, block, sig, env)
+		code = goRender(f.genClosure(n, block, sig, env))
 	}
 	ft := TFunc{Params: sig.Params, Ret: subst(sig.Ret, env), Proc: true, Src: src, Rest: sig.Rest}
 	if l, ok := n.(*parser.LambdaNode); ok && f.f.lambdaOpt[l] > 0 { // `->(value, local = false)` takes 1 or 2 (net-ftp's TIME_PARSER, decision 416)
@@ -183,7 +183,7 @@ func (f *fctx) toProcClosure(n parser.Node, b *parser.BlockArgumentNode, sig *Bl
 	if !ok {
 		return "", false
 	}
-	code := f.genClosure(n, nb, sig, env)
+	code := goRender(f.genClosure(n, nb, sig, env))
 	if head, _, ok := strings.Cut(code, "\n"); ok && strings.HasPrefix(head, "func(") && strings.HasSuffix(head, " {") {
 		return "func() " + head + "\n" + tmp + " := " + conv + "\n_ = " + tmp + "\nreturn " + code + "\n}()", true
 	}
@@ -331,7 +331,7 @@ func (f *fctx) genInstanceEval(n *parser.CallNode, recv expr) (expr, bool) {
 		}
 		env := map[string]Type{}
 		sig := &BlockSig{Ret: TVar{Name: "Ret_"}, Self: recv.typ}
-		code := f.genClosure(n, b, sig, env)
+		code := goRender(f.genClosure(n, b, sig, env))
 		return expr{x: callOf(goExpr(code), xOf(recv)), typ: subst(sig.Ret, env)}, true
 	case *parser.BlockArgumentNode:
 		return f.evalProcArg(n, b, recv, args, exec), true

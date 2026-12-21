@@ -235,10 +235,6 @@ func (c *Compiler) astCheck(f *fctx, m *Method, text string) {
 		fmt.Fprintf(os.Stderr, "astcheck %s: %v\n", name, err)
 		return
 	}
-	if n := strings.Count(text, "\n"); n > 3000 && os.Getenv("RUGAROO_AST_CHECK_BIG") == "" {
-		fmt.Fprintf(os.Stderr, "astcheck %s: skipped, %d lines\n", name, n)
-		return
-	}
 	start := time.Now()
 	got, err := printBody(list, 2*strings.Count(text, "\n")+8)
 	if d := time.Since(start); d > 200*time.Millisecond {

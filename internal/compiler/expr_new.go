@@ -123,7 +123,7 @@ func (f *fctx) genNew(n parser.Node, cls *Class, args []parser.Node, exprs []exp
 			switch {
 			case block != nil:
 				f.inferYielder(n, init.M, env, block)
-				blkCode = f.genClosure(n, block, init.M.Block, env)
+				blkCode = goRender(f.genClosure(n, block, init.M.Block, env))
 			case !init.M.Block.Optional:
 				f.errorf(n, "%s.new requires a block", cls.RubyName)
 			}

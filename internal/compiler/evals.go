@@ -163,7 +163,7 @@ func (f *fctx) genRunEval(n *parser.CallNode, units []evalUnit) expr {
 			body = u.file.Root.Statements
 		}
 		blk := &parser.BlockNode{Location: n.Location, Body: body}
-		codes[i] = f.inFile(u.file, func() string { return f.genClosure(blk, blk, sig, env) })
+		codes[i] = f.inFile(u.file, func() string { return goRender(f.genClosure(blk, blk, sig, env)) })
 		types[i] = subst(sig.Ret, env)
 	}
 	t := types[0]

@@ -18,14 +18,14 @@ func (f *fctx) dynEach(n parser.Node, recv expr, b *parser.BlockNode) expr {
 	k := len(f.blockParamList(b.Parameters))
 	f.c.dynEach = true
 	if k == 0 { // liquid's `@input.each { return false }`: each element runs the block, which takes none (decision 331)
-		clo := f.genClosure(n, b, &BlockSig{Ret: TVoid{}}, nil)
+		clo := goRender(f.genClosure(n, b, &BlockSig{Ret: TVoid{}}, nil))
 		return expr{x: goExpr(fmt.Sprintf("rbEachAny1(%s, func(any) { (%s)() })", recv.src(), clo)), typ: TAny{}}
 	}
 	params, xs := make([]Type, k), make([]string, k) // 3+ parameters splat each element across them, as MRI's
 	for i := range k {
 		params[i], xs[i] = TAny{}, fmt.Sprintf("xs_[%d]", i)
 	}
-	clo := f.genClosure(n, b, &BlockSig{Params: params, Ret: TVoid{}}, nil)
+	clo := goRender(f.genClosure(n, b, &BlockSig{Params: params, Ret: TVoid{}}, nil))
 	if k == 1 { // the closure is a func(any) already: no []any per element (decision 529)
 		return expr{x: goCall("rbEachAny1", "", xOf(recv), goExpr(clo)), typ: TAny{}}
 	}
@@ -346,7 +346,7 @@ func (f *fctx) genDynBlockCall(n parser.Node, recv expr, name string, args []par
 		ps[i] = TAny{}
 		vals[i] = fmt.Sprintf("rbArgAt(xs_, %d)", i)
 	}
-	clo := f.genClosure(n, b, &BlockSig{Params: ps, Ret: TAny{}}, map[string]Type{})
+	clo := goRender(f.genClosure(n, b, &BlockSig{Params: ps, Ret: TAny{}}, map[string]Type{}))
 	arg := fmt.Sprintf("rbBlockArg{fn: func(xs_ ...any) any { %sreturn (%s)(%s) }}", autoSplat(len(names), "xs_"), clo, strings.Join(vals, ", "))
 	return f.genDynCall(n, recv, name, append(slices.Clone(args), &exprNode{e: expr{x: goExpr(arg), typ: TAny{}}}))
 }
@@ -1062,7 +1062,7 @@ func (f *fctx) dynBlockValue(n parser.Node, block parser.Node) (string, bool) {
 		if fn, ok := f.rebindableBlock(n, b, false); ok {
 			return "rbBlockArg{fn: " + fn + "}", true
 		}
-		clo := f.genClosure(n, b, &BlockSig{Params: ps, Ret: TAny{}}, map[string]Type{})
+		clo := goRender(f.genClosure(n, b, &BlockSig{Params: ps, Ret: TAny{}}, map[string]Type{}))
 		return fmt.Sprintf("rbBlockArg{fn: func(xs_ ...any) any { _, xs_ = rbSelfOr(nil, xs_); %sreturn (%s)(%s) }}", autoSplat(len(names), "xs_"), clo, strings.Join(vals, ", ")), true
 	case *parser.BlockArgumentNode:
 		if b.Expression == nil {
@@ -1122,7 +1122,7 @@ func (f *fctx) rebindableBlock(n parser.Node, b *parser.BlockNode, typedSelf boo
 		ps[i] = TAny{}
 		vals = append(vals, fmt.Sprintf("rbArgAt(xs_, %d)", i))
 	}
-	clo := f.genClosure(n, b, &BlockSig{Params: ps, Ret: TAny{}, Self: TAny{}}, map[string]Type{})
+	clo := goRender(f.genClosure(n, b, &BlockSig{Params: ps, Ret: TAny{}, Self: TAny{}}, map[string]Type{}))
 	return fmt.Sprintf("func(xs_ ...any) any { s_, xs_ := rbSelfOr(%s, xs_); %sreturn (%s)(%s) }",
 		f.coerce(n, expr{x: goExpr(f.selfCode), typ: f.selfType, classObj: f.selfClassObj}, TAny{}), autoSplat(len(names), "xs_"), clo, strings.Join(vals, ", ")), true
 }

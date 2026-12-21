@@ -11,19 +11,21 @@ type placer struct {
 	file     *token.File
 	line     int
 	comments []*ast.CommentGroup
+	width    int
 }
 
-// lineWidth: the printer advances its offset per character printed, so a line must outlast any statement's text.
+// lineWidth outlasts a line's printed text; long bodies narrow it to stay under go/printer's 1<<30 comment sentinel.
 const lineWidth = 1 << 20
 
 func newPlacer(fset *token.FileSet, lines int) *placer {
-	f := fset.AddFile("", -1, lines*lineWidth)
+	width := min(lineWidth, (1<<30-1)/(lines+1))
+	f := fset.AddFile("", -1, lines*width)
 	offs := make([]int, lines)
 	for i := range offs {
-		offs[i] = i * lineWidth
+		offs[i] = i * width
 	}
 	f.SetLines(offs)
-	return &placer{file: f}
+	return &placer{file: f, width: width}
 }
 
 // here is the start of the current line: a header's { after what its expressions printed.
@@ -58,7 +60,7 @@ func (p *placer) list(list []ast.Stmt) []ast.Stmt {
 func (p *placer) stmt(s ast.Stmt) ast.Stmt {
 	if n, ok := s.(*notedStmt); ok {
 		st := p.stmt(n.Stmt)
-		p.comments = append(p.comments, &ast.CommentGroup{List: []*ast.Comment{{Slash: p.file.LineStart(p.lineOf(st)) + lineWidth - 1, Text: n.note}}})
+		p.comments = append(p.comments, &ast.CommentGroup{List: []*ast.Comment{{Slash: p.file.LineStart(p.lineOf(st)) + token.Pos(p.width) - 1, Text: n.note}}})
 		return st
 	}
 	at := p.next()
@@ -233,6 +235,8 @@ func (p *placer) expr(x ast.Expr) ast.Expr {
 			c.Ellipsis = p.here()
 		}
 		return &c
+	case *closureExpr:
+		return p.expr(x.FuncLit)
 	case *ast.Ident:
 		p.line += strings.Count(x.Name, "\n") // a closure still written as text: the printer counts its lines
 		return x

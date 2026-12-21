@@ -301,7 +301,7 @@ func render(b *strings.Builder, x ast.Expr) {
 			render(b, x.High)
 		}
 		b.WriteByte(']')
-	case *ast.Ellipsis, *ast.FuncType, *ast.FuncLit, *ast.ArrayType, *ast.MapType, *ast.InterfaceType:
+	case *ast.Ellipsis, *ast.FuncType, *ast.FuncLit, *ast.ArrayType, *ast.MapType, *ast.InterfaceType, *closureExpr:
 		renderType(b, x)
 	case nil:
 	default:
@@ -454,6 +454,8 @@ func renderFields(b *strings.Builder, fl *ast.FieldList) {
 // renderType writes a type, or a func literal; an opener's literal leaves a NUL where its body goes.
 func renderType(b *strings.Builder, x ast.Expr) {
 	switch x := x.(type) {
+	case *closureExpr:
+		b.WriteString(x.text)
 	case *ast.ArrayType:
 		b.WriteByte('[')
 		if x.Len != nil {
@@ -524,4 +526,25 @@ func emptyLit(goType string) ast.Expr {
 		return &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: goExpr(t), Elts: []ast.Expr{}}}
 	}
 	return &ast.CompositeLit{Type: goExpr(goType), Elts: []ast.Expr{}}
+}
+
+// closureExpr is a block's func literal: the tree, whose body came from the statement tree, for the printer, and the
+// text codegen wrote for the hand renderer until the printer writes all output.
+type closureExpr struct {
+	*ast.FuncLit
+	text string
+}
+
+// closureLit is the func literal a closure's statement list holds as its one statement, or nil.
+func closureLit(b *stmtList) *ast.FuncLit {
+	list, err := b.toAST()
+	if err != nil || len(list) != 1 {
+		return nil
+	}
+	if s, ok := list[0].(*ast.ExprStmt); ok {
+		if fl, ok := s.X.(*ast.FuncLit); ok {
+			return fl
+		}
+	}
+	return nil
 }

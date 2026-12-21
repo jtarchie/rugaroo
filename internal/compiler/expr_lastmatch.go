@@ -34,7 +34,7 @@ func (f *fctx) subBlockLastMatch(n parser.Node, recv expr, name string, args []p
 		s.Ret, sig, suffix = f.cls("String"), &s, "S"
 	}
 	f.binNext = recv.bin // a binary String's matches and block param are bytes (decision 352)
-	blk := f.genClosure(n, b, sig, map[string]Type{})
+	blk := goRender(f.genClosure(n, b, sig, map[string]Type{}))
 	count := "-1"
 	if name == "sub" {
 		count = "1"
@@ -60,7 +60,7 @@ func (f *fctx) blockGivesString(n parser.Node, b *parser.BlockNode, sig *BlockSi
 			s.Ret = TVar{Name: "U"}
 			env := map[string]Type{}
 			f.binNext = bin
-			f.genClosure(n, b, &s, env)
+			goRender(f.genClosure(n, b, &s, env))
 			got = env["U"]
 		})
 	})
@@ -116,7 +116,7 @@ func (f *fctx) grepBlockLastMatch(n parser.Node, recv expr, name string, args []
 	pat := f.newTmp()
 	f.define(pat, xOf(f.genExpr(args[0], nil)))
 	env := map[string]Type{"E": at.Args[0]}
-	blk := f.genClosure(n, b, e.M.Block, env)
+	blk := goRender(f.genClosure(n, b, e.M.Block, env))
 	code := fmt.Sprintf("rbGrepLM(&%s, %s, %s.s, %v, %s)", f.lastMatch, pat, r, name == "grep_v", blk)
 	return expr{x: goExpr(code), typ: TClass{C: f.c.classes["Array"], Args: []Type{subst(e.M.Block.Ret, env)}}}, true
 }

@@ -186,7 +186,7 @@ func (f *fctx) lookupMissed(n parser.Node, miss missMode, recv expr, kt Type, ke
 		f.emit("}")
 		f.assignTo(res.src(), f.coerceX(n, f.genMethodCall(n, recv, "default", nil, nil), res.typ))
 	case missBlock: // the block again, its param untyped: MRI yields the key
-		f.assignTo(res.src(), callOf(&ast.ParenExpr{X: goExpr(f.genClosure(n, block, &BlockSig{Params: []Type{TAny{}}, Ret: res.typ}, nil))}, goExpr(key)))
+		f.assignTo(res.src(), callOf(&ast.ParenExpr{X: f.genClosure(n, block, &BlockSig{Params: []Type{TAny{}}, Ret: res.typ}, nil)}, goExpr(key)))
 	case missKeyError:
 		loc := n.GetLocation()
 		ke := &parser.CallNode{Location: loc, Receiver: &parser.ConstantReadNode{Location: loc, Name: "KeyError"}, Name: "__for",

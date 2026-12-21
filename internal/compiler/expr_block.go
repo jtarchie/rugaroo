@@ -677,7 +677,7 @@ func (f *fctx) closureHead(sig *BlockSig, env map[string]Type, ps []string, ret 
 }
 
 // genClosure renders a block as a Go func literal.
-func (f *fctx) genClosure(n parser.Node, block parser.Node, sig *BlockSig, env map[string]Type) string {
+func (f *fctx) genClosure(n parser.Node, block parser.Node, sig *BlockSig, env map[string]Type) ast.Expr {
 	bin := f.binNext
 	f.binNext = false
 	params := substAll(sig.Params, env)
@@ -694,24 +694,24 @@ func (f *fctx) genClosure(n parser.Node, block parser.Node, sig *BlockSig, env m
 		body = b.Body
 	case *parser.BlockArgumentNode:
 		if f.isBlockParam(b.Expression) {
-			return f.forwardClosure(b, sig, env)
+			return goExpr(f.forwardClosure(b, sig, env))
 		}
 		if code, ok := restBlockFunc(b, sig); ok {
-			return code
+			return goExpr(code)
 		}
 		var code string
 		if code, b = funcBlockArg(b, TFunc{Params: params, Ret: subst(sig.Ret, env), Rest: sig.Rest}, self); code != "" {
-			return code
+			return goExpr(code)
 		}
 		sym, ok := b.Expression.(*parser.SymbolNode)
 		if !ok {
 			if code, ok := f.objectBlockArg(n, b, sig, env, self); ok {
-				return code
+				return goExpr(code)
 			}
 			return f.genClosure(n, f.blockArgBlock(b, len(params)), sig, env)
 		}
 		if untypedRest(params, sig.Rest) && self == nil { // `super(&:<=)` into a gem's untyped &block
-			return f.symbolProcAny(sym.Unescaped.Value)
+			return goExpr(f.symbolProcAny(sym.Unescaped.Value))
 		}
 		symbolCall = sym.Unescaped.Value
 		names = f.symbolBlockNames(b, symbolCall, len(params))
@@ -828,7 +828,10 @@ func (f *fctx) genClosure(n parser.Node, block parser.Node, sig *BlockSig, env m
 	f.balanced()
 	f.buf = savedBuf
 	code := strings.TrimSpace(b.String())
-	return code
+	if lit := closureLit(b); lit != nil {
+		return &closureExpr{FuncLit: lit, text: code}
+	}
+	return goExpr(code)
 }
 
 // bindClosureParams binds a closure's params as bindBlockParams does,

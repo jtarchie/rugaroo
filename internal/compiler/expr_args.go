@@ -1268,7 +1268,7 @@ func (f *fctx) blockArg(n parser.Node, m *Method, env map[string]Type, block par
 		if b, ok := block.(*parser.BlockNode); ok && f.lenient() && anyRestBlock(m.Block) && (f.selfClassObj || isAny(f.selfType)) {
 			// a class-body DSL block that does not compile on its lexical self (`section(:a) { item 1 }`, the
 			// gem instance_eval-ing it on another object): its self is the one it is called with (decision 324)
-			err := f.try(func() { f.probe(func() { f.genClosure(n, block, m.Block, maps.Clone(env)) }) })
+			err := f.try(func() { f.probe(func() { goRender(f.genClosure(n, block, m.Block, maps.Clone(env))) }) })
 			if fn, ok := f.rebindableBlock(n, b, false); ok && err != nil {
 				return fn
 			}
@@ -1278,7 +1278,7 @@ func (f *fctx) blockArg(n parser.Node, m *Method, env map[string]Type, block par
 			// system_command ... end`, instance_eval'd on a DSL::Postflight later): its self is the one it is called with
 			// (decision 374)
 			before := f.missingCalls
-			err := f.try(func() { f.probe(func() { f.genClosure(n, block, m.Block, maps.Clone(env)) }) })
+			err := f.try(func() { f.probe(func() { goRender(f.genClosure(n, block, m.Block, maps.Clone(env))) }) })
 			if err == nil && f.missingCalls > before {
 				if fn, ok := f.rebindableBlock(n, b, true); ok {
 					return fn
@@ -1286,7 +1286,7 @@ func (f *fctx) blockArg(n parser.Node, m *Method, env map[string]Type, block par
 			}
 		}
 		f.binNext = m.binBlock // its String params are binary (decision 352)
-		return f.genClosure(n, block, m.Block, env)
+		return goRender(f.genClosure(n, block, m.Block, env))
 	case !m.Block.Optional:
 		f.errorf(n, "%s requires a block", m.Name)
 	}
