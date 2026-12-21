@@ -358,6 +358,17 @@ func (f *fctx) openTypeSwitch(bind string, x ast.Expr) {
 }
 
 // openFor with a nil cond loops forever.
+// emitTree writes s and, for an if built with its body, that body and the closer.
+func (f *fctx) emitTree(s ast.Stmt) {
+	f.emitStmt(s)
+	if is, ok := s.(*ast.IfStmt); ok && is.Body != nil && len(is.Body.List) > 0 {
+		for _, b := range is.Body.List {
+			f.emitStmtIn("\t", b)
+		}
+		f.emit("}")
+	}
+}
+
 func (f *fctx) openFor(cond ast.Expr) { f.emitStmt(&ast.ForStmt{Cond: cond, Body: &ast.BlockStmt{}}) }
 
 func (f *fctx) openRange(x ast.Expr) { f.emitStmt(&ast.RangeStmt{X: x, Body: &ast.BlockStmt{}}) }

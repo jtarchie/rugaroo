@@ -177,7 +177,7 @@ func (c *Compiler) dynIterCall(f *fctx, e *entry, recv expr, env map[string]Type
 		f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("NewLocalJumpError", "", goCall("Ref", "", goCall("String", "", strLit("no block given (yield)")))))})
 	}
 	f.emit("}")
-	f.emit("%s", rangeHead(strings.Join(vars, ", "), call))
+	f.emitStmt(rangeOver(rangeVars(strings.Join(vars, ", ")), goExpr(call)))
 	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("last_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{methodCall(ast.NewIdent("blk_"), "fn", goExprs(vars)...)}})
 	f.emit("}")
 	if (eachReturnsSelf[e.M.Name] || coreEach(e.M)) && e.M.File.isPrelude() { // a core each-like iterator answers its receiver (`n.times do ... end && rest`, rubocop-ast's generated matchers; decision 444)

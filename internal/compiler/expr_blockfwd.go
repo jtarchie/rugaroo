@@ -93,7 +93,7 @@ func (f *fctx) forwardIter(n parser.Node, call string, yields []Type) {
 	if guard { // `generator.each(&block)` called without one (prime's Prime.each(20)): no block, so nothing is yielded (decision 410)
 		f.openIf(nil, &ast.BinaryExpr{X: ast.NewIdent("blk"), Op: token.NEQ, Y: ast.NewIdent("nil")})
 	}
-	f.emit("%s", rangeHead(list, call))
+	f.emitStmt(rangeOver(rangeVars(list), goExpr(call)))
 	if f.iterator {
 		f.emitStmtIn("\t", &ast.IfStmt{Init: nil, Cond: &ast.UnaryExpr{Op: token.NOT, X: goCall("yield", "", goExpr(args))}, Body: &ast.BlockStmt{}})
 		f.emitStmtIn("\t\t", &ast.ReturnStmt{})

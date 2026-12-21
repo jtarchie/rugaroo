@@ -1257,7 +1257,7 @@ func (f *fctx) genForLoop(n *parser.ForNode, t tail) {
 	if len(tmps) == 0 {
 		f.openRange(goIdentOr(call))
 	} else {
-		f.emit("%s", rangeHead(strings.Join(tmps, ", "), call))
+		f.emitStmt(rangeOver(rangeVars(strings.Join(tmps, ", ")), goExpr(call)))
 	}
 	f.indent++
 	vals := make([]expr, len(yields))
@@ -1354,20 +1354,23 @@ func (f *fctx) genIterLoop(n *parser.CallNode, e *entry, recv expr) {
 		}
 	}
 	f.zipVal = zipVal
-	head := f.countedLoopHead(n, e, recv, codes, names, goParams) // its temps go above the label pushLoop places
+	head, pre := f.countedLoopHead(n, e, recv, codes, names, goParams) // its temps go above the label pushLoop places
 	f.zipVal = false
 	f.pushLoop(loopIter)
 	f.loops[len(f.loops)-1].value, f.iterValue = f.iterValue, nil
 	f.loops[len(f.loops)-1].broke, f.iterBroke = f.iterBroke, nil
 	switch {
-	case head != "":
-		f.emit("%s", head)
+	case head != nil:
+		f.emitStmt(head)
 	case allBlank:
 		f.openRange(goIdentOr(call))
 	default:
-		f.emit("%s", rangeHead(strings.Join(goParams, ", "), call))
+		f.emitStmt(rangeOver(slices.DeleteFunc(slices.Clone(goParams), func(s string) bool { return strings.TrimSpace(s) == "" }), goExpr(call)))
 	}
 	f.indent++
+	for _, s := range pre {
+		f.emitTree(s)
+	}
 	pro()
 	f.hoistLocals(f.rbFrames[len(f.rbFrames)-1].key)
 	f.redoLabel(blk.Body)

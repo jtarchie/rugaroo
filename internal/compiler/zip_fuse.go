@@ -1,7 +1,6 @@
 package compiler
 
 import (
-	"fmt"
 	"go/ast"
 	"go/token"
 
@@ -107,9 +106,9 @@ func (f *fctx) zipEachBlock(n *parser.CallNode, t tail) *parser.CallNode {
 }
 
 // zipLoopHead is `__zip_block`/`__zip_each` as an index loop, with the copies their prelude bodies take.
-func (f *fctx) zipLoopHead(m *Method, recv expr, codes []string, gp string) string {
+func (f *fctx) zipLoopHead(m *Method, recv expr, codes []string, gp string) (ast.Stmt, []ast.Stmt) {
 	if m.Owner != f.c.classes["Array"] || m.Name != "__zip_block" && m.Name != "__zip_each" || len(codes) != 1 {
-		return ""
+		return nil, nil
 	}
 	each := m.Name == "__zip_each"
 	xa, ya, ys, i := f.newTmp(), f.newTmp(), f.newTmp(), f.newTmp()
@@ -120,16 +119,18 @@ func (f *fctx) zipLoopHead(m *Method, recv expr, codes []string, gp string) stri
 		f.define(cur, methodCall(ast.NewIdent("slices"), "Clone", selX(goExpr(xa), "s")))
 	}
 	f.define(ys, goCall("rbZipTake", "", goExpr(cur), selX(goExpr(ya), "s")))
-	head := fmt.Sprintf("for %s := range %s {", i, cur)
+	var head ast.Stmt = rangeOver([]string{i}, goExpr(cur))
+	pre := make([]ast.Stmt, 0, 2)
 	if !each { // the length re-read each step: the block may grow or shrink self
-		head = fmt.Sprintf("for %s := 0; ; %s++ {\nif %s >= len(%s) {\nbreak\n}", i, i, i, cur)
+		head = &ast.ForStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent(i)}, Tok: token.DEFINE, Rhs: []ast.Expr{intLit("0")}}, Post: &ast.IncDecStmt{X: ast.NewIdent(i), Tok: token.INC}, Body: &ast.BlockStmt{}}
+		pre = []ast.Stmt{&ast.IfStmt{Cond: binX(ast.NewIdent(i), token.GEQ, goCall("len", "", goExpr(cur))), Body: &ast.BlockStmt{List: []ast.Stmt{&ast.BranchStmt{Tok: token.BREAK}}}}}
 	}
 	if gp == "_" {
-		return head
+		return head, pre
 	}
 	pair := "rbZipPair"
 	if f.zipVal {
 		pair = "rbZipPairVal"
 	}
-	return fmt.Sprintf("%s\n%s := %s(%s, %s, %s)", head, gp, pair, cur, ys, i)
+	return head, append(pre, &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent(gp)}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall(pair, "", goExpr(cur), goExpr(ys), ast.NewIdent(i))}})
 }
