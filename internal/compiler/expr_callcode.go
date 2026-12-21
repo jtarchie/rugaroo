@@ -626,9 +626,9 @@ func flatOpt(e expr) expr {
 	switch {
 	case !ok:
 	case isAny(o.Elem):
-		return expr{code: "Opt(" + e.code + ")", typ: flatOptType(e.typ), nilable: true}
+		return withX(goCall("Opt", "", nodeOf(e)), expr{typ: flatOptType(e.typ), nilable: true})
 	case isUnion(o.Elem): // E? with E = A | B: the box opens into the union, nil a member (decision 150)
-		return expr{code: "Opt(" + e.code + ")", typ: flatOptType(e.typ)}
+		return withNode(goCall("Opt", "", nodeOf(e)), flatOptType(e.typ))
 	case isOpt(o.Elem): // E? with E = T?: Go's *(T?), opened to T? whatever T? is (a box, a leaf's *C, an interface)
 		return expr{code: "rbFlatNil(" + e.code + ")", typ: flatOptType(e.typ)}
 	}

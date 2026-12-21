@@ -259,12 +259,11 @@ func staticCallCode(m *Method, targs, recv, args string) string {
 
 // staticCallX is staticCallCode as a node: the free func's call, else a leaf.
 func staticCallX(m *Method, targs string, recvX ast.Expr, argXs []ast.Expr) ast.Expr {
-	recv, args := goRender(recvX), strings.Join(renderAll(argXs), ", ")
 	if m.Kind == kindAttrReader || m.Kind == kindAttrWriter {
-		return leaf(recv + "._" + m.Owner.Name + "()." + m.GoName + "(" + args + ")")
+		return methodCall(methodCall(recvX, "_"+m.Owner.Name), m.GoName, argXs...)
 	}
 	if m.Kind == kindSynth { // a metaclass's name/to_s/inspect: Go methods on *M_Meta, no free func (decision 398)
-		return leaf(recv + "." + m.GoName + "(" + args + ")")
+		return methodCall(recvX, m.GoName, argXs...)
 	}
 	return freeCallN(freeFuncName(m), targs, recvX, argXs)
 }

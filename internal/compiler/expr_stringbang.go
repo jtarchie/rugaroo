@@ -261,7 +261,7 @@ func (f *fctx) stringBangOn(n *parser.CallNode, lv parser.Node, write func(expr)
 		Name: plain, MessageLoc: n.MessageLoc, Arguments: n.Arguments, Block: n.Block}, str) // `gsub!(re) { }` keeps its block
 	f.define(after, f.coerceX(n, next, str))
 	write(expr{code: after, typ: str})
-	return expr{code: fmt.Sprintf("rbStrChanged(%s, %s)", before, after), typ: TOpt{Elem: str}}, true
+	return withNode(goCall("rbStrChanged", "", goIdentOr(before), goIdentOr(after)), TOpt{Elem: str}), true
 }
 
 // stringReplaceBang is a gem's `s.replace(t)` / `s.clear`: s rebound to t, or to "".

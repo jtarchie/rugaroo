@@ -108,7 +108,7 @@ func (f *fctx) coerce0X(n parser.Node, e expr, to Type) ast.Expr {
 	}
 	// `untyped?` is just untyped: its nil is Ruby's nil.
 	if o, ok := e.typ.(TOpt); ok && isAny(o.Elem) {
-		e = expr{code: "Opt(" + e.code + ")", typ: TAny{}}
+		e = withNode(goCall("Opt", "", nodeOf(e)), TAny{})
 		if isAny(to) {
 			return nodeOf(e)
 		}

@@ -1488,7 +1488,7 @@ func (f *fctx) yieldValues(n parser.Node, args []parser.Node) expr {
 		f.errorf(n, "yield in a method whose signature has no block")
 	}
 	if f.blockSig.Rest && !f.iterator {
-		return expr{code: "blk(" + f.restArgs(n, args, f.blockSig.Params) + ")", typ: f.blockSig.Ret}
+		return withNode(goCall("blk", "", argLeaves(f.restArgs(n, args, f.blockSig.Params))...), f.blockSig.Ret)
 	}
 	codes := make([]string, 0, len(args))
 	if spread, ok := f.anySpread(args); ok && f.lenient() { // a gem's `yield(*args)`: each block parameter its position, nil past the end
@@ -1531,7 +1531,7 @@ func (f *fctx) yieldValues(n parser.Node, args []parser.Node) expr {
 		}
 		f.errorf(n, "a block stored from &%s cannot also be called here (yield/blk.call): its self is rebound by instance_eval", f.m.BlockParam)
 	}
-	return expr{code: "blk(" + strings.Join(codes, ", ") + ")", typ: f.blockSig.Ret}
+	return withNode(goCall("blk", "", leaves(codes...)...), f.blockSig.Ret)
 }
 
 // blockParam declares a block parameter: a fresh local that Go syntax

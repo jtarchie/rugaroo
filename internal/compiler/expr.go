@@ -64,6 +64,13 @@ func withNode(x ast.Expr, typ Type) expr {
 	return expr{code: code, typ: typ, x: x, xcode: code}
 }
 
+// withX is e with x as its code and node, keeping e's other fields.
+func withX(x ast.Expr, e expr) expr {
+	e.code = goRender(x)
+	e.x, e.xcode = x, e.code
+	return e
+}
+
 // goX is e's Go as a node: its own, else its text parsed, the bridge while producers still build text (stage 3 of decision 587); a leaf when the text is no expression.
 func goX(e expr) ast.Expr {
 	if x := e.node(); x != nil {

@@ -436,7 +436,7 @@ func (f *fctx) genUnboundMethod(n parser.Node, recv expr, name string, public bo
 				}
 				codes = slices.Insert(codes, restIdx, "nil")
 			}
-			return expr{code: staticCallCode(m, "", r.code, strings.Join(codes, ", ")), typ: ft.Ret}
+			return withNode(staticCallX(m, "", nodeOf(r), leaves(codes...)), ft.Ret)
 		}
 		saved := f.implicitCall
 		f.implicitCall = !public

@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
 	"slices"
 	"strconv"
 	"strings"
@@ -139,8 +140,7 @@ func (f *fctx) genSuper(n parser.Node, args *parser.ArgumentsNode, forwarding bo
 	if isSynthNew(e) && f.owner.metaOf != nil {
 		return f.superSynthNew(e, codes, subst(e.M.Ret, env))
 	}
-	code, ret := f.superModuleCall(e, codes), subst(e.M.Ret, env)
-	return expr{code: code, typ: ret}
+	return withNode(f.superModuleCall(e, codes), subst(e.M.Ret, env))
 }
 
 // superNoParent is super where no parent method is in the closed world: Object's and Class's own (initialize, the
@@ -266,17 +266,17 @@ func (f *fctx) superBlock(n parser.Node, m *Method, env map[string]Type) string 
 // superModuleCall is the static call `super` makes to e. When e is a module body whose constraint names Self (`def
 // wait = self`), this class's own override returns its interface, so a generic Self param cannot satisfy it (have
 // Wait() DelayI, want Wait() Self): the call names the class interface, and a Self result converts back (decision 217).
-func (f *fctx) superModuleCall(e *entry, codes []string) string {
+func (f *fctx) superModuleCall(e *entry, codes []string) ast.Expr {
 	o := f.owner
 	if !e.Owner.IsModule || e.Owner.universal || len(e.Owner.TypeParams) > 0 || o.IsModule || !o.isStruct() || len(o.TypeParams) > 0 ||
 		mentionsVar(e.M.Ret) && !isSelfVar(e.M.Ret) || !f.c.constraintNamesSelf(e.Owner) {
-		return staticCallCode(e.M, "", f.selfCode, strings.Join(codes, ", "))
+		return staticCallX(e.M, "", goIdentOr(f.selfCode), leaves(codes...))
 	}
-	code := staticCallCode(e.M, "["+o.ifaceName()+"]", f.selfCode, strings.Join(codes, ", "))
+	x := staticCallX(e.M, "["+o.ifaceName()+"]", goIdentOr(f.selfCode), leaves(codes...))
 	if isSelfVar(e.M.Ret) {
-		code = "rbAs[Self](" + code + ", \"self\")" // a call, so it stands as a statement too
+		x = goCall("rbAs", "[Self]", x, strLit("self")) // a call, so it stands as a statement too
 	}
-	return code
+	return x
 }
 
 // superArgs is what `super` passes: its arguments, or for a zsuper the
