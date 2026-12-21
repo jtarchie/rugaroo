@@ -606,7 +606,8 @@ func (c *Compiler) adapterBody(cls *Class, e entry, s slot) string {
 			f.exprStmt(goCall("rbArity", "", ast.NewIdent("rbArgc"), intLit(strconv.Itoa(req)), intLit(strconv.Itoa(maxArgs))))
 			n = maxArgs
 		} else {
-			f.emit("rbArity(%d, %d, %d)\n\tpanic(\"unreachable\")", n, req, maxArgs)
+			f.exprStmt(goCall("rbArity", "", intLit(strconv.Itoa(n)), intLit(strconv.Itoa(req)), intLit(strconv.Itoa(maxArgs))))
+			f.emitStmtIn("\t", panicX(strLit("unreachable")))
 			return f.buf.String()
 		}
 	}
@@ -675,7 +676,8 @@ func (c *Compiler) restAdapterBody(f *fctx, cls *Class, e entry, s slot) string 
 		f.indent--
 		f.emit("}")
 	}
-	f.emit("rbArity(len(rest_), %d, %d)\n\tpanic(\"unreachable\")", req, maxArgs)
+	f.exprStmt(goCall("rbArity", "", goCall("len", "", ast.NewIdent("rest_")), intLit(strconv.Itoa(req)), intLit(strconv.Itoa(maxArgs))))
+	f.emitStmtIn("\t", panicX(strLit("unreachable")))
 	return f.buf.String()
 }
 
@@ -876,7 +878,7 @@ func (c *Compiler) dynAdapterBody(cls *Class, e entry, s slot) string {
 	call := "rbDyn" + goMethodName(e.M.Name) + "(rbFCall, self, args_...)" // a slot is self's own call: private methods answer
 	ret := subst(sm.Ret, env)
 	if isVoid(ret) {
-		f.emit("%s", call)
+		f.exprStmt(goExpr(call))
 	} else {
 		f.returnStmt(f.coerceX(nil, expr{x: goExpr(call), typ: TAny{}}, ret))
 	}

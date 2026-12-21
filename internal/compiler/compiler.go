@@ -100,7 +100,7 @@ type Compiler struct {
 	strCollecting         bool                              // options.strCollecting
 	strDoomed             *compileError                     // the first refused append a collecting compile noted: what it reports, whatever follows
 	strDynLate            []compileError                    // code D refusals an eager pass deferred to its pruned output (strDynLateBody)
-	loadCode              map[*File]string                  // a required file's top level, generated, for the loadFile that splices it
+	loadCode              map[*File]*stmtList               // a required file's top level, generated, for the loadFile that splices it
 	required              map[*File]bool                    // user files require_relative loaded: they run where required, not as a top level of their own
 	stmtFile              map[parser.Node]*File
 	selfTyped             map[*Class]bool // a module whose constraint names Self (decision 208)

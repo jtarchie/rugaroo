@@ -3,7 +3,9 @@ package compiler
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
 	"slices"
+	"strconv"
 
 	parser "github.com/jtarchie/go-ruby-prism/parser"
 )
@@ -264,8 +266,8 @@ func ivarIsSet(recv string, iv *Ivar) string {
 }
 
 func (f *fctx) markIvar(iv *Ivar) {
-	if s := ivarAssigned(f.selfCode, iv); s != "" {
-		f.emit("%s", s)
+	if field, _ := ivarBit(f.selfCode, iv); field != "" {
+		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(field)}, Tok: token.OR_ASSIGN, Rhs: []ast.Expr{binX(intLit("1"), token.SHL, intLit(strconv.Itoa(slices.Index(iv.Owner.IvarList, iv))))}})
 	}
 }
 

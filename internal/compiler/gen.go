@@ -1272,7 +1272,7 @@ func (f *fctx) returnUnwind(m *Method, namedRet bool) {
 	case !namedRet:
 		f.emitStmt(&ast.DeferStmt{Call: goCall("rbReturnRecover", "", ast.NewIdent("rbRetTok_"), ast.NewIdent("nil"))})
 	case gt == "any":
-		f.emit("defer rbReturnRecover(rbRetTok_, func(v any) { ret_ = v })")
+		f.emitStmt(&ast.DeferStmt{Call: goCall("rbReturnRecover", "", ast.NewIdent("rbRetTok_"), &ast.FuncLit{Type: funcLit("(v any)").Type, Body: &ast.BlockStmt{List: []ast.Stmt{&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("ret_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{ast.NewIdent("v")}}}}})})
 	default:
 		f.emitStmt(&ast.DeferStmt{Call: goCall("rbReturnRecover", "", ast.NewIdent("rbRetTok_"), funcLit("(v any)"))})
 		f.emitStmtIn("\t", &ast.IfStmt{Init: nil, Cond: &ast.BinaryExpr{X: ast.NewIdent("v"), Op: token.NEQ, Y: ast.NewIdent("nil")}, Body: &ast.BlockStmt{}}) // a nil-valued result stays ret_'s zero value

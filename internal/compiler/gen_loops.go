@@ -92,7 +92,7 @@ func (f *fctx) popLoop() {
 	if l.label == "" {
 		return
 	}
-	f.buf.insert(l.start, &stmtList{items: []stmtItem{{text: l.label + ":\n"}}})
+	f.buf.insert(l.start, &stmtList{items: []stmtItem{{text: l.label + ":\n", node: &ast.LabeledStmt{Label: ast.NewIdent(l.label), Stmt: &ast.EmptyStmt{Implicit: true}}}}})
 }
 
 func (f *fctx) genWhile(pred parser.Node, body *parser.StatementsNode, negate bool, doWhile bool, t tail) {
@@ -528,24 +528,13 @@ func (f *fctx) genBreakCatch(c *parser.CallNode, b *parser.BlockNode, t tail) {
 	body := f.buf.root()
 	f.buf = out
 	if !bc.used {
-		f.indent++ // the body was generated one level in
-		out.WriteString(dedent(body.String()))
-		f.indent--
+		out.add(body)
 		return
 	}
 	f.exprStmt(callOf(funcLit("()")))
 	f.emitStmtIn("\t", &ast.DeferStmt{Call: goCall("rbBreakRecover", "", strLit(bc.id))})
 	f.buf.add(body)
 	f.emit("}()")
-}
-
-// dedent drops one leading tab from each line.
-func dedent(s string) string {
-	lines := strings.SplitAfter(s, "\n")
-	for i, l := range lines {
-		lines[i] = strings.TrimPrefix(l, "\t")
-	}
-	return strings.Join(lines, "")
 }
 
 // blockBreaks reports a valueless `break` that leaves this block: not one inside a nested loop, block or definition.

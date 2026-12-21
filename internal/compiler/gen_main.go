@@ -15,18 +15,18 @@ func (c *Compiler) emitMain() {
 	c.labels["main"] = "<main>"
 	c.w("func main() {\n\trbTrapSignals()\n\tdefer rbFlush()\n\tdefer rbTopRecover()\n")
 	prelude, all := c.mainBodies()
-	gen := func(file *File, stmts []parser.Node, indent int) string {
+	gen := func(file *File, stmts []parser.Node, indent int) *stmtList {
 		f := c.newFctx(file, nil, nil)
 		f.indent = indent
 		f.retVar = ""
 		f.mainBody = true
 		f.genBody(&parser.StatementsNode{Body: stmts}, nil, tail{}, nil)
-		return f.buf.String()
+		return f.buf.root()
 	}
 	// a required file runs where its require_relative is, as a nested block
 	// (decision 130); it comes later in load order than its requirer, so
 	// generating backwards has its code ready for the loadFile that splices it
-	c.loadCode = map[*File]string{}
+	c.loadCode = map[*File]*stmtList{}
 	var bodies []fileBody
 	for i := len(all) - 1; i >= 0; i-- {
 		if c.required[all[i].f] {
@@ -36,11 +36,11 @@ func (c *Compiler) emitMain() {
 		}
 	}
 	if len(bodies) == 1 { // one file: its top level is main's
-		c.w("%s", gen(bodies[0].f, append(prelude, bodies[0].stmts...), 1))
+		c.w("%s", gen(bodies[0].f, append(prelude, bodies[0].stmts...), 1).String())
 	} else {
-		c.w("%s", gen(c.mainFile, prelude, 1))
+		c.w("%s", gen(c.mainFile, prelude, 1).String())
 		for _, b := range bodies { // top-level locals are file-scoped in Ruby: a Go block each
-			c.w("\t{\n%s\t}\n", gen(b.f, b.stmts, 2))
+			c.w("\t{\n%s\t}\n", gen(b.f, b.stmts, 2).String())
 		}
 	}
 	c.w("}\n\n")
@@ -298,7 +298,9 @@ func (f *fctx) genStandIn(n parser.Node, t tail) bool {
 	case *constInit:
 		f.genConstInit(n.k)
 	case *loadFile:
-		f.buf.WriteString("{\n" + f.c.loadCode[n.file] + "}\n")
+		f.emitStmt(&ast.BlockStmt{})
+		f.buf.add(f.c.loadCode[n.file])
+		f.emit("}")
 	case *classStmt:
 		f.genClassStmt(n)
 	case *parser.ConstantWriteNode:

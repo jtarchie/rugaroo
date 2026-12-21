@@ -887,7 +887,8 @@ func (c *Compiler) emitFetchDefault(f *fctx, m *Method, env map[string]Type) {
 	f.openIf(nil, &ast.BinaryExpr{X: goCall("len", "", ast.NewIdent("args")), Op: token.EQL, Y: intLit("2")})
 	f.emitStmtIn("\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("_"), ast.NewIdent("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{callOf(&ast.IndexExpr{X: ast.NewIdent("rbConv"), Index: goExpr(c.goType(env["V"]))}, goCall("rbArg", "", ast.NewIdent("args"), intLit("1")))}}, Cond: &ast.BinaryExpr{X: &ast.UnaryExpr{Op: token.NOT, X: ast.NewIdent("ok")}, Op: token.LAND, Y: &ast.BinaryExpr{X: goCall("rbArg", "", ast.NewIdent("args"), intLit("1")), Op: token.NEQ, Y: ast.NewIdent("nil")}}, Body: &ast.BlockStmt{}})
 	f.emitStmtIn("\t\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("k"), ast.NewIdent("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{callOf(&ast.IndexExpr{X: ast.NewIdent("rbConv"), Index: goExpr(c.goType(env["K"]))}, &ast.IndexExpr{X: ast.NewIdent("args"), Index: intLit("0")})}}, Cond: ast.NewIdent("ok"), Body: &ast.BlockStmt{}}) // a key of another type misses: the default, as MRI's
-	f.emit("\t\t\tif v, ok := self.rbGet(k); ok {\n\t\t\t\treturn v\n\t\t\t}\n\t\t}")
+	f.emitTreeIn("\t\t\t", ifThen(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("v"), ast.NewIdent("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{methodCall(ast.NewIdent("self"), "rbGet", ast.NewIdent("k"))}}, ast.NewIdent("ok"), &ast.ReturnStmt{Results: []ast.Expr{ast.NewIdent("v")}}))
+	f.emit("\t\t}")
 	f.emitStmtIn("\t\t", &ast.ReturnStmt{Results: []ast.Expr{goCall("rbArg", "", ast.NewIdent("args"), intLit("1"))}})
 	f.emit("\t}")
 	f.emit("}")

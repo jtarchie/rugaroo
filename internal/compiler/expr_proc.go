@@ -384,7 +384,7 @@ func (f *fctx) evalProcArg(n *parser.CallNode, b *parser.BlockArgumentNode, recv
 		tmp := f.newTmp()
 		f.define(tmp, nodeOf(recv))
 		// ponytail: MRI runs the block with self nil, failing at its first call; this raises before it runs
-		f.emit("if %s == nil {\n\tpanic(rbNoMethod(%q, nil, false))\n}", tmp, n.Name)
+		f.emitTree(ifThen(nil, binX(goExpr(tmp), token.EQL, ast.NewIdent("nil")), panicX(goCall("rbNoMethod", "", strLit(n.Name), ast.NewIdent("nil"), ast.NewIdent("false")))))
 		self = withNode(f.coerceX(n, withDeref(tmp, o, expr{typ: o.Elem}), pt.Self), pt.Self)
 	}
 	if passRecv { // MRI's instance_eval yields the receiver too: `configure { |c| c.time_zone "UTC" }`

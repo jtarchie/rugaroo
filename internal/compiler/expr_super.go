@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
 	"slices"
 	"strconv"
 	"strings"
@@ -226,9 +227,11 @@ func (f *fctx) superSynthNew(e *entry, codes []string, ret Type) expr {
 		if k.meta == nil || !k.isStruct() || k.isTemplate() || k.isPerRun || (ki == nil) != (init == nil) || ki != nil && ki.M != init.M {
 			continue
 		}
-		f.emit("case *%s:\n\t%s = %s(%s)", k.meta.Name, sw, k.ctorName(), args)
+		f.caseClause(&ast.StarExpr{X: ast.NewIdent(k.meta.Name)})
+		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(sw)}, Tok: token.ASSIGN, Rhs: []ast.Expr{ctorCall(k.ctorName(), args)}})
 	}
-	f.emit("default:\n\t%s = %s(%s)", sw, base.ctorName(), args)
+	f.caseClause(nil)
+	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(sw)}, Tok: token.ASSIGN, Rhs: []ast.Expr{ctorCall(base.ctorName(), args)}})
 	f.emit("}")
 	return expr{x: goExpr(sw), typ: ret}
 }
@@ -407,4 +410,13 @@ func (f *fctx) superCountOverload(e *entry, sargs []parser.Node) *entry {
 		return o
 	}
 	return e
+}
+
+// ctorCall is name(args), args a written argument list.
+func ctorCall(name, args string) *ast.CallExpr {
+	c := &ast.CallExpr{Fun: ast.NewIdent(name)}
+	if args != "" {
+		c.Args = []ast.Expr{goExpr(args)}
+	}
+	return c
 }

@@ -1307,7 +1307,7 @@ func (f *fctx) dynEachForward(n parser.Node, recv expr) expr {
 	f.openIf(nil, &ast.BinaryExpr{X: ast.NewIdent("blk"), Op: token.EQL, Y: ast.NewIdent("nil")})
 	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(out)}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(without)}})
 	f.emit("} else {")
-	f.emit("\t%s = %s(%s, %d, func(xs_ ...any)%s { %s })", out, each, rt, k, blkT, call)
+	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(out)}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall(each, "", goExpr(rt), intLit(strconv.Itoa(k)), &ast.FuncLit{Type: funcLit("(xs_ ...any)" + blkT).Type, Body: &ast.BlockStmt{List: []ast.Stmt{&ast.ExprStmt{X: goExpr(call)}}}})}})
 	f.emit("}")
 	return expr{x: goExpr(out), typ: TAny{}}
 }

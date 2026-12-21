@@ -1209,12 +1209,12 @@ func (f *fctx) nilKeyLookup(n parser.Node, e *entry, recv expr, args []parser.No
 	res := f.newTmp()
 	if miss == "false" {
 		f.define(res, goCall("Boolean", "", ast.NewIdent("false")))
-		f.emit("if %s {\n\t%s = %s\n}", optNotNil(k, a.typ), res, f.coerce(n, hit, f.cls("Boolean")))
+		f.emitTree(ifThen(nil, goIdentOr(optNotNil(k, a.typ)), &ast.AssignStmt{Lhs: []ast.Expr{goExpr(res)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, hit, f.cls("Boolean"))}}))
 		return expr{x: goExpr(res), typ: f.cls("Boolean")}, true
 	}
 	t := optOf(hit.typ)
 	f.varDecl(res, f.c.goType(t), nil)
-	f.emit("if %s {\n\t%s = %s\n}", optNotNil(k, a.typ), res, f.coerce(n, hit, t))
+	f.emitTree(ifThen(nil, goIdentOr(optNotNil(k, a.typ)), &ast.AssignStmt{Lhs: []ast.Expr{goExpr(res)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, hit, t)}}))
 	return expr{x: goExpr(res), typ: t}, true
 }
 

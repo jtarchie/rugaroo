@@ -654,7 +654,7 @@ func (f *fctx) patFind(pm *patMatch, p *parser.FindPatternNode, subj expr, then 
 		f.patIf(pm, cond, lenMsg, func() {
 			found, i := f.newTmp(), f.newTmp()
 			f.varDecl(found, "bool", nil)
-			f.emit("for %s := 0; %s+%d <= len(%s.s); %s++ {", i, i, n, d, i)
+			f.emitStmt(&ast.ForStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent(i)}, Tok: token.DEFINE, Rhs: []ast.Expr{intLit("0")}}, Cond: binX(binX(ast.NewIdent(i), token.ADD, intLit(strconv.Itoa(n))), token.LEQ, goCall("len", "", selX(goExpr(d), "s"))), Post: &ast.IncDecStmt{X: ast.NewIdent(i), Tok: token.INC}, Body: &ast.BlockStmt{}})
 			saved := f.enterBlock()
 			f.indent++
 			single, dead := pm.single, pm.dead
