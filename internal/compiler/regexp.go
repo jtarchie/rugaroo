@@ -203,7 +203,7 @@ func (f *fctx) genStaticRegexp(n *parser.RegularExpressionNode) expr {
 		alt = rx != nil && rx.alt != nil
 	}
 	if err != nil && f.lenient() {
-		return expr{x: goExpr(fmt.Sprintf("%s(%s, %s, %q)", f.lenientRegexpCtor(), strconv.Quote(flags.goPrefix()), strconv.Quote(src), flags.opts())), typ: f.cls("Regexp")}
+		return expr{x: callOf(goExpr(f.lenientRegexpCtor()), strLit(flags.goPrefix()), strLit(src), strLit(flags.opts())), typ: f.cls("Regexp")}
 	}
 	if err != nil {
 		f.errorf(n, "regexp /%s/ is not supported: %v", src, err)

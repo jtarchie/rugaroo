@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"context"
+	"go/ast"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
 )
@@ -120,5 +121,5 @@ func (f *fctx) genHoisted(n parser.Node, expected Type) expr {
 	if d, ok := lastStmt(hoistedBody(n)).(*parser.DefNode); ok {
 		return f.genExpr(&parser.SymbolNode{Location: parser.Location{StartOffset: d.Location.StartOffset}, Unescaped: parser.RubyString{Value: d.Name}}, expected)
 	}
-	return expr{x: goExpr("nil"), typ: TNil{}}
+	return expr{x: ast.NewIdent("nil"), typ: TNil{}}
 }

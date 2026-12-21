@@ -86,7 +86,7 @@ func (f *fctx) lift(n parser.Node, expected Type, gen func(t tail)) expr {
 			gen(tail{})
 		}
 		if isNil(typ) { // every branch is nil (`if c then end`): the value is nil, not void
-			return expr{x: goExpr("nil"), typ: TNil{}, lit: true}
+			return expr{x: ast.NewIdent("nil"), typ: TNil{}, lit: true}
 		}
 		return expr{x: goExpr(""), typ: TVoid{}, stmt: true}
 	}
@@ -232,7 +232,7 @@ func (f *fctx) genOr(n *parser.OrNode) expr {
 			stmts = f.capture(func() { rc = f.genRight(n.Left, n.Right, l.typ) })
 		}
 		if stmts.Len() == 0 {
-			return expr{x: goExpr("(" + l.src() + " || " + rc.src() + ")"), typ: l.typ}
+			return expr{x: &ast.ParenExpr{X: &ast.BinaryExpr{X: xOf(l), Op: token.LOR, Y: xOf(rc)}}, typ: l.typ}
 		}
 		tmp := f.newTmp()
 		f.define(tmp, goIdentOr(f.materialize(l)))
@@ -367,7 +367,7 @@ func (f *fctx) genAnd(n *parser.AndNode) expr {
 			stmts = f.capture(func() { rc = f.genRight(n.Left, n.Right, nil) })
 		}
 		if stmts.Len() == 0 {
-			return expr{x: goExpr("(" + l.src() + " && " + rc.src() + ")"), typ: l.typ}
+			return expr{x: &ast.ParenExpr{X: &ast.BinaryExpr{X: xOf(l), Op: token.LAND, Y: xOf(rc)}}, typ: l.typ}
 		}
 		tmp := f.newTmp()
 		f.define(tmp, goIdentOr(f.materialize(l)))

@@ -116,7 +116,7 @@ func (f *fctx) genLiteralFormat(n *parser.CallNode) (expr, bool) {
 	if tail != "" {
 		f.assignTo(buf, leaf(fmt.Sprintf("append(%s, %s...)", buf, strconv.Quote(tail))))
 	}
-	return expr{x: goExpr("String(" + buf + ")"), typ: f.cls("String")}, true
+	return expr{x: goCall("String", "", goExpr(buf)), typ: f.cls("String")}, true
 }
 
 // literalFormatCall is the format string and arguments of `format("lit", ...)`, `sprintf` or `"lit" % x`, when they
@@ -213,5 +213,5 @@ func (f *fctx) genStrChain(n *parser.CallNode) (expr, bool) {
 		o := ops[len(ops)-1-i]
 		codes[i] = f.coerce(o, f.genExpr(o, str), str)
 	}
-	return expr{x: goExpr("rbConcat(" + strings.Join(codes, ", ") + ")"), typ: str}, true
+	return expr{x: goCall("rbConcat", "", goExpr(strings.Join(codes, ", "))), typ: str}, true
 }

@@ -23,7 +23,7 @@ func (f *fctx) genMatchWrite(n *parser.MatchWriteNode) expr {
 		if !ok {
 			f.errorf(t, "unsupported named capture target %s", nodeType(t))
 		}
-		f.assignLocal(lt, lt.Name, expr{x: goExpr(fmt.Sprintf("rbMatchCapture(%s, %q)", tmp, lt.Name)), typ: TOpt{Elem: f.cls("String")}}, nil)
+		f.assignLocal(lt, lt.Name, expr{x: goCall("rbMatchCapture", "", goExpr(tmp), strLit(lt.Name)), typ: TOpt{Elem: f.cls("String")}}, nil)
 	}
-	return expr{x: goExpr("rbOptFromPtr(rbMatchPos(" + tmp + "))"), typ: TOpt{Elem: f.cls("Integer")}}
+	return expr{x: goCall("rbOptFromPtr", "", goCall("rbMatchPos", "", goExpr(tmp))), typ: TOpt{Elem: f.cls("Integer")}}
 }

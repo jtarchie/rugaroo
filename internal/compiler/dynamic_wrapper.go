@@ -487,7 +487,7 @@ func (c *Compiler) dynWrapperBody(cls *Class, e *entry) string {
 	f.indent = 1
 	f.implicitCall = true // the method may be private: method_missing, or one send reaches
 	f.plainCalls = cls.isStruct()
-	recv := expr{x: goExpr("self"), typ: cls.instance()}
+	recv := expr{x: ast.NewIdent("self"), typ: cls.instance()}
 	if cls.metaOf != nil || cls.isStruct() {
 		recv.typ = TClass{C: cls}
 		if e.Owner.IsModule && !e.Owner.universal && e.Entry != nil && e.Entry != cls && e.Entry.isStruct() && c.constraintNamesSelf(e.Owner) {
@@ -539,7 +539,7 @@ func (c *Compiler) emitDynCall(f *fctx, e *entry, recv expr, env map[string]Type
 	var kwh *exprNode // the call's keywords, passed on as **kwh (#51)
 	if m.hasKeywords() {
 		f.emit("kwh, args := rbDyn_kw(args, %d)", req)
-		kwh = &exprNode{e: expr{x: goExpr("kwh"), typ: TClass{C: c.classes["Hash"], Args: []Type{TClass{C: c.classes["Symbol"]}, TAny{}}}}}
+		kwh = &exprNode{e: expr{x: ast.NewIdent("kwh"), typ: TClass{C: c.classes["Hash"], Args: []Type{TClass{C: c.classes["Symbol"]}, TAny{}}}}}
 	}
 	maxArgs := req + opt
 	if rest != nil {
@@ -702,7 +702,7 @@ func (c *Compiler) dynClassOverloads(f *fctx, e *entry, recv expr, req, opt int)
 		}
 		f.openIf(&ast.ExprStmt{X: leaf("x, ok := " + c.dynClassTest(t))}, leaf("ok"))
 		f.indent++
-		nodes := []parser.Node{&exprNode{e: expr{x: goExpr("x"), typ: t}}}
+		nodes := []parser.Node{&exprNode{e: expr{x: ast.NewIdent("x"), typ: t}}}
 		for i := 1; i < len(tw.Params); i++ {
 			pt := tw.Params[i].Type
 			nodes = append(nodes, &exprNode{e: expr{x: goExpr(c.dynArg(pt, i)), typ: pt}})
@@ -754,7 +754,7 @@ func (c *Compiler) dynTwinsAndNumbers(f *fctx, e *entry, recv expr, env map[stri
 		c.dynNumericTwins(f, cls, e, recv)
 		return
 	}
-	c.dynNumericTwins(f, cls, e, expr{x: goExpr("self"), typ: TClass{C: cls}})
+	c.dynNumericTwins(f, cls, e, expr{x: ast.NewIdent("self"), typ: TClass{C: cls}})
 	c.dynNumericMix(f, e, env)
 	c.dynNumericTower(f, cls, e, env)
 }
@@ -818,7 +818,7 @@ func (c *Compiler) dynNumericTwins(f *fctx, cls *Class, e *entry, recv expr) {
 		t := TClass{C: k}
 		f.caseClause(goIdentOr(c.goType(t)))
 		f.indent++
-		f.emitDynReturn(f.callEntry(&parser.NilNode{}, tw, recv, []parser.Node{&exprNode{e: expr{x: goExpr("x"), typ: t}}}, nil))
+		f.emitDynReturn(f.callEntry(&parser.NilNode{}, tw, recv, []parser.Node{&exprNode{e: expr{x: ast.NewIdent("x"), typ: t}}}, nil))
 		f.indent--
 	}
 	if open {
@@ -1027,7 +1027,7 @@ func (c *Compiler) dynWideClassOverloads(f *fctx, e *entry, recv expr, req, maxA
 		f.emit("\tif x, ok := %s; ok {", c.dynClassTest(t))
 		f.indent += 2
 		for k := treq; k <= tmax; k++ { // one `if` per count: gocritic rejects a one-case switch
-			nodes := []parser.Node{&exprNode{e: expr{x: goExpr("x"), typ: t}}}
+			nodes := []parser.Node{&exprNode{e: expr{x: ast.NewIdent("x"), typ: t}}}
 			for i := 1; i < k; i++ {
 				pt := subst(tw.Params[i].Type, env)
 				nodes = append(nodes, &exprNode{e: expr{x: goExpr(c.dynArg(pt, i)), typ: pt}})

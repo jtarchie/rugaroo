@@ -2,6 +2,8 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
+	"strconv"
 	"strings"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
@@ -270,7 +272,7 @@ func (f *fctx) restBlockAdapter(n parser.Node, sig *BlockSig, env map[string]Typ
 		elem := subst(sig.Params[len(sig.Params)-1], env)
 		params = append(params, "xs ..."+f.c.goType(elem))
 		for i, want := range f.blockSig.Params {
-			args = append(args, f.coerce(nil, expr{x: goExpr(fmt.Sprintf("rbArgAt(xs, %d)", i)), typ: elem}, want))
+			args = append(args, f.coerce(nil, expr{x: goCall("rbArgAt", "", ast.NewIdent("xs"), intLit(strconv.Itoa(i))), typ: elem}, want))
 		}
 	} else { // func(p0, p1) R calling blk(p0, p1) with blk variadic
 		elem := f.blockSig.Params[len(f.blockSig.Params)-1]
@@ -290,7 +292,7 @@ func (f *fctx) procArityAdapter(sig *BlockSig, env map[string]Type) string {
 	switch { // `T.proc.bind(DSL)`: the self it is called with leads
 	case sig.Self != nil && f.blockSig.Self != nil:
 		params = append(params, "s_ "+f.c.goType(subst(sig.Self, env)))
-		args = append(args, f.coerce(nil, expr{x: goExpr("s_"), typ: subst(sig.Self, env)}, f.blockSig.Self))
+		args = append(args, f.coerce(nil, expr{x: ast.NewIdent("s_"), typ: subst(sig.Self, env)}, f.blockSig.Self))
 	case sig.Self != nil: // a closure keeps its own self
 		params = append(params, "_ "+f.c.goType(subst(sig.Self, env)))
 	case f.blockSig.Self != nil:

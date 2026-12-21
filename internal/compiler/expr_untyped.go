@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
@@ -25,7 +26,7 @@ func (f *fctx) dynEach(n parser.Node, recv expr, b *parser.BlockNode) expr {
 	}
 	clo := f.genClosure(n, b, &BlockSig{Params: params, Ret: TVoid{}}, nil)
 	if k == 1 { // the closure is a func(any) already: no []any per element (decision 529)
-		return expr{x: goExpr(fmt.Sprintf("rbEachAny1(%s, %s)", recv.src(), clo)), typ: TAny{}}
+		return expr{x: goCall("rbEachAny1", "", xOf(recv), goExpr(clo)), typ: TAny{}}
 	}
 	return expr{x: goExpr(fmt.Sprintf("rbEachAny(%s, %d, func(xs_ ...any) { (%s)(%s) })", recv.src(), k, clo, strings.Join(xs, ", "))), typ: TAny{}}
 }
@@ -42,23 +43,23 @@ func (f *fctx) gemDynShortcut(n parser.Node, recv expr, name string, args []pars
 		for _, a := range args {
 			codes = append(codes, f.coerce(a, f.genExpr(a, nil), TAny{}))
 		}
-		return expr{x: goExpr("rbZipAny(" + strings.Join(codes, ", ") + ")"), typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}, true
+		return expr{x: goCall("rbZipAny", "", goExpr(strings.Join(codes, ", "))), typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}, true
 	case name == "each" && len(args) == 0:
 		f.c.dynEach = true
-		return expr{x: goExpr("rbEachEnumAny(" + f.coerce(n, recv, TAny{}) + ")"), typ: TAny{}}, true
+		return expr{x: goCall("rbEachEnumAny", "", f.coerceX(n, recv, TAny{})), typ: TAny{}}, true
 	case name == "scan" && len(args) == 1 && f.c.classes["String"].lookup("__scan_any") != nil:
 		return f.dynStringScan(n, recv, args), true
 	case (name == "each_cons" || name == "each_slice") && len(args) == 1 && !isSplat(args[0]):
 		// `tokens.each_cons(2).all? { |a, b| ... }` with no block on an untyped list (rubocop-ast's tokens_sorted?): the
 		// Array's own blockless form over its elements (decision 444)
 		f.c.dynEach = true
-		elems := expr{x: goExpr("rbElemsAny(" + f.coerce(n, recv, TAny{}) + ")"), typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
+		elems := expr{x: goCall("rbElemsAny", "", f.coerceX(n, recv, TAny{})), typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
 		return f.genMethodCall(n, elems, name, args, nil), true
 	case (name == "with_index" || name == "each_with_index") && len(args) == 0:
 		// `x.each.with_index` with no block on an untyped Enumerator (or anything with an each): the pairs, as an
 		// Array's each_with_index enumerator gives them (decision 444)
 		f.c.dynEach = true
-		elems := expr{x: goExpr("rbElemsAny(" + f.coerce(n, recv, TAny{}) + ")"), typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
+		elems := expr{x: goCall("rbElemsAny", "", f.coerceX(n, recv, TAny{})), typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
 		return f.genMethodCall(n, f.genMethodCall(n, elems, "each", nil, nil), "__with_index_enum", nil, nil), true
 	}
 	return expr{}, false
@@ -452,7 +453,7 @@ func (f *fctx) dynEnumBlock(n parser.Node, recv expr, name string, args []parser
 	}
 	branch("case Hash_Any:", expr{x: goExpr(hashOn), typ: hashT})
 	if env := f.c.classes["ENVClass"]; env != nil && env.lookup("to_h") != nil { // ENV is Hash-like: its pairs, as a Hash (decision 229)
-		branch("case *ENVClass:", expr{x: goExpr(r + ".ToH()._ToAny()"), typ: hashT})
+		branch("case *ENVClass:", expr{x: methodCall(methodCall(goExpr(r), "ToH"), "_ToAny"), typ: hashT})
 	}
 	seenOwner := map[*Class]bool{}
 	for _, m := range f.c.gemMethodsNamed(name) {
@@ -467,9 +468,9 @@ func (f *fctx) dynEnumBlock(n parser.Node, recv expr, name string, args []parser
 		branch("case "+f.c.goType(t)+":", expr{x: goExpr(r), typ: t})
 	}
 	if viewEnumNames[name] {
-		branch("default:", expr{x: goExpr("rbViewEnum(" + r + ", rbElemsAny)"), typ: TClass{C: f.c.classes["Enumerator"], Args: []Type{TAny{}}}})
+		branch("default:", expr{x: goCall("rbViewEnum", "", goExpr(r), ast.NewIdent("rbElemsAny")), typ: TClass{C: f.c.classes["Enumerator"], Args: []Type{TAny{}}}})
 	} else {
-		branch("default:", expr{x: goExpr("rbElemsAny(" + r + ")"), typ: arrT})
+		branch("default:", expr{x: goCall("rbElemsAny", "", goExpr(r)), typ: arrT})
 	}
 	f.emit("}")
 	if fetched {
@@ -529,15 +530,15 @@ func (f *fctx) universalCall(n parser.Node, recv expr, name string, args []parse
 	}
 	switch name {
 	case "to_s":
-		return expr{x: goExpr("rbToS(" + recv.src() + ")"), typ: f.c.universalType(name, 0)}
+		return expr{x: goCall("rbToS", "", xOf(recv)), typ: f.c.universalType(name, 0)}
 	case "inspect":
-		return expr{x: goExpr("rbInspect(" + recv.src() + ")"), typ: f.c.universalType(name, 0)}
+		return expr{x: goCall("rbInspect", "", xOf(recv)), typ: f.c.universalType(name, 0)}
 	case "to_json":
-		return expr{x: goExpr("rbToJson(" + strings.Join(append([]string{recv.src()}, f.jsonArgs(args)...), ", ") + ")"), typ: f.cls("String")}
+		return expr{x: goCall("rbToJson", "", goExpr(strings.Join(append([]string{recv.src()}, f.jsonArgs(args)...), ", "))), typ: f.cls("String")}
 	case "nil?":
-		return expr{x: goExpr("Boolean(rbUnbox(any(" + recv.src() + ")) == nil)"), typ: f.c.universalType(name, 0)} // T may be X?, a *X box
+		return expr{x: goCall("Boolean", "", &ast.BinaryExpr{X: goCall("rbUnbox", "", goCall("any", "", xOf(recv))), Op: token.EQL, Y: ast.NewIdent("nil")}), typ: f.c.universalType(name, 0)} // T may be X?, a *X box
 	case "!":
-		return expr{x: goExpr("Boolean(!rbTruthy(" + recv.src() + "))"), typ: f.c.universalType(name, 0)}
+		return expr{x: goCall("Boolean", "", &ast.UnaryExpr{Op: token.NOT, X: goCall("rbTruthy", "", xOf(recv))}), typ: f.c.universalType(name, 0)}
 	case "==":
 		a := one(recv.typ)
 		code := "rbEq(" + recv.src() + ", " + f.coerce(args[0], a, recv.typ) + ")"
@@ -547,19 +548,19 @@ func (f *fctx) universalCall(n parser.Node, recv expr, name string, args []parse
 		return expr{x: goExpr(code), typ: f.c.universalType(name, 1)}
 	case "equal?":
 		a := one(nil)
-		return expr{x: goExpr("Boolean(rbIdentical(" + recv.src() + ", " + f.coerce(args[0], a, TAny{}) + "))"), typ: f.c.universalType(name, 1)}
+		return expr{x: goCall("Boolean", "", goCall("rbIdentical", "", xOf(recv), f.coerceX(args[0], a, TAny{}))), typ: f.c.universalType(name, 1)}
 	case "<=>":
 		if isAny(recv.typ) || isNil(recv.typ) || f.c.isNumericMod(classOf(recv.typ)) { // a Numeric's <=> is nil for an incomparable argument too
 			break // DynOp_cmp: untyped, since MRI answers nil for incomparable values
 		}
 		a := one(recv.typ)
-		return expr{x: goExpr("rbCmp(" + recv.src() + ", " + f.coerce(args[0], a, recv.typ) + ")"), typ: f.cls("Integer")}
+		return expr{x: goCall("rbCmp", "", xOf(recv), f.coerceX(args[0], a, recv.typ)), typ: f.cls("Integer")}
 	case "hash":
-		return expr{x: goExpr("rbHash(" + recv.src() + ")"), typ: f.c.universalType(name, 0)}
+		return expr{x: goCall("rbHash", "", xOf(recv)), typ: f.c.universalType(name, 0)}
 	case "eql?":
 		if c := classOf(recv.typ); c != nil && c.universal && !c.IsModule { // Object has no eql? to dispatch to: the value's own, else identity
 			a := one(nil)
-			return expr{x: goExpr("rbEql(" + recv.src() + ", " + f.coerce(args[0], a, TAny{}) + ")"), typ: f.cls("Boolean")}
+			return expr{x: goCall("rbEql", "", xOf(recv), f.coerceX(args[0], a, TAny{})), typ: f.cls("Boolean")}
 		}
 	}
 	if isNil(recv.typ) && len(args) == 0 {
@@ -604,7 +605,7 @@ var nilOps = map[string]struct {
 
 func (f *fctx) dynClassOf(n parser.Node, recv expr) expr {
 	f.c.classOf = true
-	return expr{x: goExpr("rbClassOf(" + f.coerce(n, recv, TAny{}) + ")"), typ: f.cls("Class")}
+	return expr{x: goCall("rbClassOf", "", f.coerceX(n, recv, TAny{})), typ: f.cls("Class")}
 }
 
 // callMissing sends an unknown method to the receiver's method_missing,
@@ -664,15 +665,15 @@ func (f *fctx) genRespondTo(n parser.Node, recv expr, args []parser.Node) (expr,
 	}
 	if cls.RubyName == "String" && stringMutators[name] { // MRI's in-place methods, which rugaroo compiles as rebinding (decisions 172, 382): answered, so prism's polyfill (`String.include(Module.new { def append_as_bytes ... })` unless `"".respond_to?(:append_as_bytes)`) stays out
 		f.discard(recv)
-		return expr{x: goExpr("Boolean(true)"), typ: f.cls("Boolean")}, true
+		return expr{x: goCall("Boolean", "", ast.NewIdent("true")), typ: f.cls("Boolean")}, true
 	}
 	if e := cls.lookup(name); e != nil && e.M.File != nil && e.M.File.isPrelude() && notImplemented[name] {
 		f.discard(recv) // MRI's rb_f_notimplement: defined, raises NotImplementedError, and respond_to? is false
-		return expr{x: goExpr("Boolean(false)"), typ: f.cls("Boolean")}, true
+		return expr{x: goCall("Boolean", "", ast.NewIdent("false")), typ: f.cls("Boolean")}, true
 	}
 	if e := cls.lookup(name); e != nil && (priv || !e.M.Private && !rubyPrivate[name] || kernelModuleFunction(e.M, recv.typ)) {
 		f.discard(recv)
-		return expr{x: goExpr("Boolean(true)"), typ: f.cls("Boolean")}, true
+		return expr{x: goCall("Boolean", "", ast.NewIdent("true")), typ: f.cls("Boolean")}, true
 	}
 	if cls.IsModule || cls.descendantDefines(name, priv) { // a module's value is some includer
 		return expr{}, false
@@ -685,7 +686,7 @@ func (f *fctx) genRespondTo(n parser.Node, recv expr, args []parser.Node) (expr,
 		return f.callEntry(n, rm, recv, []parser.Node{sym, includeAll}, nil), true
 	}
 	f.discard(recv)
-	return expr{x: goExpr("Boolean(false)"), typ: f.cls("Boolean")}, true
+	return expr{x: goCall("Boolean", "", ast.NewIdent("false")), typ: f.cls("Boolean")}, true
 }
 
 // dynTwin is the prelude method a dynamic call's shape names instead of name.
@@ -779,7 +780,7 @@ func (f *fctx) jsonArgs(args []parser.Node) []string {
 		f.errorf(sp, "splat of non-array %s", a.typ)
 	}
 	if !isAny(ac.Args[0]) {
-		a.x = goExpr(a.src() + "._ToAny()")
+		a.x = methodCall(xOf(a), "_ToAny")
 	}
 	return []string{"(" + a.src() + ").s..."}
 }
@@ -819,10 +820,10 @@ func (f *fctx) dynContainerCall(n parser.Node, recv expr, name string, args []pa
 		f.indent--
 	}
 	if onHash {
-		branch("case Hash_Any:", expr{x: goExpr(r + "._ToAny()"), typ: TClass{C: hash, Args: []Type{TAny{}, TAny{}}}})
+		branch("case Hash_Any:", expr{x: methodCall(goExpr(r), "_ToAny"), typ: TClass{C: hash, Args: []Type{TAny{}, TAny{}}}})
 	}
 	if onArr {
-		branch("case Array_Any:", expr{x: goExpr(r + "._ToAny()"), typ: TClass{C: arr, Args: []Type{TAny{}}}})
+		branch("case Array_Any:", expr{x: methodCall(goExpr(r), "_ToAny"), typ: TClass{C: arr, Args: []Type{TAny{}}}})
 	}
 	f.caseClause(nil)
 	f.indent++
@@ -1030,7 +1031,7 @@ func (f *fctx) genSend(n parser.Node, recv expr, name string, args []parser.Node
 		if blockArg != "" {
 			spread = "append(" + spread + ", " + blockArg + ")"
 		}
-		return expr{x: goExpr(fn + "(" + strings.Join(codes, ", ") + ", " + spread + "...)"), typ: TAny{}}
+		return expr{x: spreadCall(goExpr(fn), goExpr(strings.Join(codes, ", ")), goExpr(spread)), typ: TAny{}}
 	}
 	for _, a := range args[1:] {
 		e := f.genExpr(a, nil)
@@ -1039,7 +1040,7 @@ func (f *fctx) genSend(n parser.Node, recv expr, name string, args []parser.Node
 	if blockArg != "" {
 		codes = append(codes, blockArg)
 	}
-	return expr{x: goExpr(fn + "(" + strings.Join(codes, ", ") + ")"), typ: TAny{}}
+	return expr{x: callOf(goExpr(fn), goExpr(strings.Join(codes, ", "))), typ: TAny{}}
 }
 
 // dynBlockValue is a dynamic call's block as an rbBlockArg (decision 243): a literal block's closure over untyped
@@ -1134,7 +1135,7 @@ func (f *fctx) typedBlockArg(n parser.Node, fnCode string, fn TFunc) string {
 	}
 	vals := make([]string, len(ps))
 	for i, p := range ps {
-		vals[i] = f.coerce(n, expr{x: goExpr(fmt.Sprintf("rbArgAt(xs_, %d)", i)), typ: TAny{}}, p)
+		vals[i] = f.coerce(n, expr{x: goCall("rbArgAt", "", ast.NewIdent("xs_"), intLit(strconv.Itoa(i))), typ: TAny{}}, p)
 	}
 	call := fmt.Sprintf("(%s)(%s)", fnCode, strings.Join(vals, ", "))
 	body := call + "; return nil"
@@ -1169,7 +1170,7 @@ func (f *fctx) genDynRespondTo(n parser.Node, recv expr, args []parser.Node) exp
 	}
 	if lit := literalName(args[0]); lit != "" {
 		if universalNames[lit] {
-			return expr{x: goExpr("Boolean(true)"), typ: f.cls("Boolean")}
+			return expr{x: goCall("Boolean", "", ast.NewIdent("true")), typ: f.cls("Boolean")}
 		}
 		f.c.noteRespond(lit)
 		return expr{x: goExpr("rbResponds" + goMethodName(lit) + "(" + r + ", " + includeAll() + ")"), typ: f.cls("Boolean")}
@@ -1190,7 +1191,7 @@ func (f *fctx) genDynRespondTo(n parser.Node, recv expr, args []parser.Node) exp
 		f.noteDynAll()
 	}
 	nameExpr := f.genExpr(args[0], nil)
-	return expr{x: goExpr(fn + "(" + r + ", " + f.constName(args[0], nameExpr) + ", " + includeAll() + ")"), typ: f.cls("Boolean")}
+	return expr{x: callOf(goExpr(fn), goExpr(r), goExpr(f.constName(args[0], nameExpr)), goExpr(includeAll())), typ: f.cls("Boolean")}
 }
 
 // sendOnClasses are the classes a computed send or respond_to? on a receiver of type t can be scoped to (decision
@@ -1274,7 +1275,7 @@ func (f *fctx) dynEachForward(n parser.Node, recv expr) expr {
 	f.c.dynEach = true
 	xs := make([]string, k)
 	for i := range k {
-		xs[i] = f.coerce(n, expr{x: goExpr(fmt.Sprintf("xs_[%d]", i)), typ: TAny{}}, f.blockSig.Params[i])
+		xs[i] = f.coerce(n, expr{x: &ast.IndexExpr{X: ast.NewIdent("xs_"), Index: intLit(strconv.Itoa(i))}, typ: TAny{}}, f.blockSig.Params[i])
 	}
 	call := "blk(" + strings.Join(xs, ", ") + ")"
 	each, blkT := "rbEachAny", ""

@@ -145,7 +145,7 @@ func (f *fctx) genFlagReturn(n *parser.ReturnNode) bool {
 		return false
 	}
 	fl.used = true
-	e := expr{x: goExpr("nil"), typ: TNil{}}
+	e := expr{x: ast.NewIdent("nil"), typ: TNil{}}
 	switch {
 	case n.Arguments != nil && len(n.Arguments.Arguments) > 1:
 		e = f.genExpr(&parser.ArrayNode{Location: n.Arguments.Location, Elements: n.Arguments.Arguments}, f.ret)
@@ -232,7 +232,7 @@ func (f *fctx) stopAfterYield(n parser.Node, e expr) expr {
 	}
 	if isVoid(e.typ) {
 		f.exprStmt(nodeOf(e))
-		e = expr{x: goExpr("nil"), typ: TNil{}}
+		e = expr{x: ast.NewIdent("nil"), typ: TNil{}}
 	} else {
 		tmp := f.newTmp()
 		f.define(tmp, nodeOf(e))

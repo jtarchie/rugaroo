@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
 	"slices"
 	"strings"
 
@@ -100,12 +101,12 @@ func (f *fctx) lenientMember(n parser.Node, recv expr, name string, args []parse
 	}
 	tmp := f.newTmp()
 	f.define(tmp, goIdentOr(f.genExpr(args[0], nil).src()))
-	call := f.genMethodCall(n, recv, name, []parser.Node{&exprNode{Node: args[0], e: expr{x: goExpr("*" + tmp), typ: o.Elem}}}, nil)
+	call := f.genMethodCall(n, recv, name, []parser.Node{&exprNode{Node: args[0], e: expr{x: &ast.StarExpr{X: goExpr(tmp)}, typ: o.Elem}}}, nil)
 	test := "bool(" + call.src() + ")"
 	if !isClass(call.typ, "Boolean") { // an untyped receiver's include? answers untyped (rubocop's Badge#match_name?)
 		test = "rbTruthy(" + f.coerce(n, call, TAny{}) + ")"
 	}
-	return expr{x: goExpr(fmt.Sprintf("Boolean(%s != nil && %s)", tmp, test)), typ: f.cls("Boolean")}, true
+	return expr{x: goCall("Boolean", "", &ast.BinaryExpr{X: &ast.BinaryExpr{X: goExpr(tmp), Op: token.NEQ, Y: ast.NewIdent("nil")}, Op: token.LAND, Y: goExpr(test)}), typ: f.cls("Boolean")}, true
 }
 
 // missMode is what a lookup answers on a miss (lookupMiss); missNone is "leave the call alone", missFetch is fetch before its shape picks block, arg or keyerror.
@@ -190,8 +191,8 @@ func (f *fctx) lookupMissed(n parser.Node, miss missMode, recv expr, kt Type, ke
 		loc := n.GetLocation()
 		ke := &parser.CallNode{Location: loc, Receiver: &parser.ConstantReadNode{Location: loc, Name: "KeyError"}, Name: "__for",
 			Arguments: &parser.ArgumentsNode{Location: loc, Arguments: []parser.Node{
-				&exprNode{Node: n, e: expr{x: goExpr(fmt.Sprintf("String(\"key not found: \") + rbInspect(%s)", key)), typ: f.cls("String")}},
-				&exprNode{Node: n, e: expr{x: goExpr("any(" + recv.src() + ")"), typ: TAny{}}},
+				&exprNode{Node: n, e: expr{x: &ast.BinaryExpr{X: goCall("String", "", strLit("key not found: ")), Op: token.ADD, Y: goCall("rbInspect", "", goExpr(key))}, typ: f.cls("String")}},
+				&exprNode{Node: n, e: expr{x: goCall("any", "", xOf(recv)), typ: TAny{}}},
 				&exprNode{Node: n, e: expr{x: goExpr(key), typ: TAny{}}}}}}
 		f.exprStmt(leaf(fmt.Sprintf("panic(%s)", f.genExpr(ke, nil).src())))
 	case missArg:
@@ -277,7 +278,7 @@ func (f *fctx) lenientOpt(n parser.Node, e expr, o TOpt, to TClass) (string, boo
 		// `reduce(nil) { |d, f| add_delayed d, ... }` passes its nil accumulator on
 		return "rbDerefOrNil(" + e.src() + ")", true
 	}
-	return f.coerce(n, expr{x: goExpr(fmt.Sprintf("rbMust(%s, %q)", e.src(), o.Elem.String())), typ: o.Elem}, to), true
+	return f.coerce(n, expr{x: goCall("rbMust", "", xOf(e), strLit(o.Elem.String())), typ: o.Elem}, to), true
 }
 
 // bindGemUnbound: what a gem's argument left unbound (untyped, or T? for T[E]) is untyped, as for
@@ -305,11 +306,11 @@ func (f *fctx) lenientCall(n *parser.CallNode) (expr, bool) {
 		t := f.probeType(n.Receiver, nil)
 		if _, cls := t.(TClass); cls && strings.HasPrefix(f.c.goType(t), "*") { // a pointer (a leaf's *C, a Hash) is nil itself: in an any it would not be
 			r := f.genExpr(n.Receiver, nil)
-			return expr{x: goExpr("Boolean((" + r.src() + ") == nil)"), typ: f.cls("Boolean")}, true
+			return expr{x: goCall("Boolean", "", &ast.BinaryExpr{X: &ast.ParenExpr{X: xOf(r)}, Op: token.EQL, Y: ast.NewIdent("nil")}), typ: f.cls("Boolean")}, true
 		}
 		if f.lenientObject(t) {
 			r := f.genExpr(n.Receiver, nil)
-			return expr{x: goExpr("Boolean(any(" + r.src() + ") == nil)"), typ: f.cls("Boolean")}, true
+			return expr{x: goCall("Boolean", "", &ast.BinaryExpr{X: goCall("any", "", xOf(r)), Op: token.EQL, Y: ast.NewIdent("nil")}), typ: f.cls("Boolean")}, true
 		}
 	}
 	return expr{}, false
@@ -320,7 +321,7 @@ func (f *fctx) lenientSplat(a expr) expr {
 	if !isAny(a.typ) || !f.lenient() {
 		return a
 	}
-	return expr{x: goExpr("(&Array[any]{s: rbSplatObj(" + a.src() + ")})"), typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
+	return expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: ast.NewIdent("any")}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: goCall("rbSplatObj", "", xOf(a))}}}}}, typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
 }
 
 // mapFlatten is a gem's `xs.map! do |x| ... end.flatten!` (kramdown's update_tree and

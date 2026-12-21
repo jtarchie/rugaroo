@@ -105,7 +105,7 @@ func (f *fctx) genNew(n parser.Node, cls *Class, args []parser.Node, exprs []exp
 			return f.genNew(n, inst, args, exprs, expected, block)
 		}
 		if et, ok := expected.(TClass); ok && et.C == cls { // an open X.new in pass 1, or an instance the restart will have
-			return expr{x: goExpr("nil"), typ: et}
+			return expr{x: ast.NewIdent("nil"), typ: et}
 		}
 	}
 	var codes []string
@@ -135,7 +135,7 @@ func (f *fctx) genNew(n parser.Node, cls *Class, args []parser.Node, exprs []exp
 	} else if len(args) > 0 || len(exprs) > 0 {
 		f.errorf(n, "%s.new takes no arguments", cls.Name)
 	}
-	return expr{x: goExpr(cls.ctorName() + "(" + strings.Join(codes, ", ") + ")"), typ: TClass{C: cls}, ctor: true}
+	return expr{x: callOf(goExpr(cls.ctorName()), goExpr(strings.Join(codes, ", "))), typ: TClass{C: cls}, ctor: true}
 }
 
 // goTypeNewType is the type a blockless `X.new` of a @go_type class builds: the expected one, X itself, an untyped

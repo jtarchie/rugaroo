@@ -2,6 +2,9 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
+	"go/token"
+	"strconv"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
 )
@@ -141,7 +144,7 @@ func (f *fctx) genMatchSet(n *parser.CallNode) (expr, bool) {
 		f.inMatchSet = true
 		m := f.genExpr(n, nil)
 		f.inMatchSet = false
-		return expr{x: goExpr(fmt.Sprintf("rbMatchKeep(&%s, %s)", f.lastMatch, m.src())), typ: m.typ}, true
+		return expr{x: goCall("rbMatchKeep", "", &ast.UnaryExpr{Op: token.AND, X: goExpr(f.lastMatch)}, xOf(m)), typ: m.typ}, true
 	}
 	if len(args) != 1 {
 		return expr{}, false
@@ -165,13 +168,13 @@ func (f *fctx) genMatchSet(n *parser.CallNode) (expr, bool) {
 		Arguments: &parser.ArgumentsNode{Location: n.Location, Arguments: []parser.Node{subj}}}, nil)
 	f.inMatchSet = false
 	if n.Name == "match" {
-		return expr{x: goExpr(fmt.Sprintf("rbMatchKeep(&%s, %s)", f.lastMatch, m.src())), typ: m.typ}, true
+		return expr{x: goCall("rbMatchKeep", "", &ast.UnaryExpr{Op: token.AND, X: goExpr(f.lastMatch)}, xOf(m)), typ: m.typ}, true
 	}
 	set := "rbMatchSet"
 	if bin { // a binary subject's =~ is a byte index (decision 352)
 		set = "rbMatchSetBin"
 	}
-	return expr{x: goExpr(fmt.Sprintf("rbOptFromPtr(%s(&%s, %s))", set, f.lastMatch, m.src())), typ: TOpt{Elem: f.cls("Integer")}}, true
+	return expr{x: goCall("rbOptFromPtr", "", callOf(goExpr(set), &ast.UnaryExpr{Op: token.AND, X: goExpr(f.lastMatch)}, xOf(m))), typ: TOpt{Elem: f.cls("Integer")}}, true
 }
 
 // matchSetType is what `a =~ b` answers in a frame that reads $~ (readsLastMatch): the match's index whatever a and b
@@ -206,8 +209,8 @@ func (f *fctx) genMatchRef(n parser.Node) expr {
 		group = int(n.Number)
 	case *parser.BackReferenceReadNode:
 		if fn := map[string]string{"$`": "rbLMPre", "$'": "rbLMPost", "$+": "rbLMLast"}[n.Name]; fn != "" { // decision 414
-			return expr{x: goExpr(fn + "(" + f.lastMatchVar(n) + ")"), typ: TOpt{Elem: f.cls("String")}}
+			return expr{x: callOf(goExpr(fn), goExpr(f.lastMatchVar(n))), typ: TOpt{Elem: f.cls("String")}}
 		}
 	}
-	return expr{x: goExpr(fmt.Sprintf("rbLMGroup(%s, %d)", f.lastMatchVar(n), group)), typ: TOpt{Elem: f.cls("String")}}
+	return expr{x: goCall("rbLMGroup", "", goExpr(f.lastMatchVar(n)), intLit(strconv.Itoa(group))), typ: TOpt{Elem: f.cls("String")}}
 }

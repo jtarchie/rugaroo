@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
 	"slices"
 	"strconv"
 	"strings"
@@ -100,7 +101,7 @@ func (f *fctx) iterEnum(n parser.Node, e *entry, recv expr, codes []string, env 
 		ps = append(ps, names[i]+" "+f.c.goType(subst(m.Params[i].Type, env)))
 		inspected = append(inspected, "string(rbInspect("+names[i]+"))")
 	}
-	seq := f.callCode(e, expr{x: goExpr("r_"), typ: recv.typ}, names, env)
+	seq := f.callCode(e, expr{x: ast.NewIdent("r_"), typ: recv.typ}, names, env)
 	if len(params) == 2 {
 		seq = "rbPairSeq(" + seq + ")"
 	}

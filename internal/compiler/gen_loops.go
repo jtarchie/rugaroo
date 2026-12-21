@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
 	"maps"
 	"slices"
 	"strings"
@@ -640,7 +641,7 @@ func (f *fctx) emitNext(n parser.Node, l *loopFrame) {
 		case isClass(t.typ, "Boolean"): // nil is falsy
 			f.returnStmt(leaf("false"))
 		default:
-			f.returnStmt(f.coerceX(n, expr{x: goExpr("nil"), typ: TNil{}}, t.typ))
+			f.returnStmt(f.coerceX(n, expr{x: ast.NewIdent("nil"), typ: TNil{}}, t.typ))
 		}
 	case l.next != "":
 		f.emit("goto %s", l.next)

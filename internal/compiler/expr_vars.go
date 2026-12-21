@@ -2,9 +2,9 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
@@ -227,7 +227,7 @@ func (f *fctx) provisionalIvarValue(n *parser.InstanceVariableWriteNode, val exp
 	iv := f.c.findIvar(f.owner, n.Name)
 	switch {
 	case iv != nil:
-		return expr{x: goExpr(f.coerceSite("ivar "+iv.Name, n, val, iv.Type)), typ: iv.Type}, iv.Type
+		return expr{x: f.coerceSiteX("ivar "+iv.Name, n, val, iv.Type), typ: iv.Type}, iv.Type
 	case f.discover:
 		return val, nil
 	}
@@ -240,10 +240,10 @@ func (f *fctx) genIvarRead(n *parser.InstanceVariableReadNode) expr {
 		return expr{x: goExpr(v.goName), typ: v.typ}
 	}
 	if f.includerIvar(n.Name) || !f.discover && f.descendantIvar(n.Name) {
-		return expr{x: goExpr("rbIvarGet(" + f.selfCode + ", Symbol(" + strconv.Quote(n.Name) + "))"), typ: TAny{}}
+		return expr{x: goCall("rbIvarGet", "", goExpr(f.selfCode), goCall("Symbol", "", strLit(n.Name))), typ: TAny{}}
 	}
 	if f.readsUnassigned(n.Name) {
-		return expr{x: goExpr("nil"), typ: TNil{}}
+		return expr{x: ast.NewIdent("nil"), typ: TNil{}}
 	}
 	iv := f.ivar(n, n.Name, nil)
 	return withNode(ivarPathX(goIdentOr(f.selfCode), iv), iv.Type)
@@ -307,7 +307,7 @@ func (f *fctx) genClassVarExpr(n parser.Node) expr {
 				owner = f.lex[len(f.lex)-1].RubyName
 			}
 			msg := fmt.Sprintf("uninitialized class variable %s in %s", n.Name, owner)
-			return expr{x: goExpr(fmt.Sprintf("panic(NewNameError(Ref(String(%q))))", msg)), typ: TVoid{}, stmt: true, noreturn: true}
+			return expr{x: goCall("panic", "", goCall("NewNameError", "", goCall("Ref", "", goCall("String", "", strLit(msg))))), typ: TVoid{}, stmt: true, noreturn: true}
 		}
 		k := f.classVar(n, n.Name)
 		return f.classVarRead(k, n.Name)
@@ -355,7 +355,7 @@ func (f *fctx) classVarRead(k *Const, name string) expr {
 		return expr{x: goExpr(k.GoName), typ: t}
 	}
 	owner := strings.TrimSuffix(k.RubyName, "::"+name)
-	return expr{x: goExpr(fmt.Sprintf("rbClassVarRead(%s, %s, %q, %q)", constSet(k), k.GoName, name, owner)), typ: t}
+	return expr{x: goCall("rbClassVarRead", "", goExpr(constSet(k)), goExpr(k.GoName), strLit(name), strLit(owner)), typ: t}
 }
 
 func (f *fctx) classVarSet(k *Const) {
@@ -670,7 +670,7 @@ func (f *fctx) blockParamValue(n parser.Node) expr {
 	if b == nil {
 		f.errorf(n, "the block parameter &%s has no block signature", f.m.BlockParam)
 	}
-	return expr{x: goExpr("Ref(blk)"), typ: TFunc{Params: b.Params, Ret: b.Ret, Proc: true, Rest: b.Rest, Self: f.blockSelf(n), SelfPending: b.SelfPending, Src: b.Src}}
+	return expr{x: goCall("Ref", "", ast.NewIdent("blk")), typ: TFunc{Params: b.Params, Ret: b.Ret, Proc: true, Rest: b.Rest, Self: f.blockSelf(n), SelfPending: b.SelfPending, Src: b.Src}}
 }
 
 // genLocalRead reads a local, or the method's own &block as a Proc value when
@@ -680,7 +680,7 @@ func (f *fctx) genLocalRead(n *parser.LocalVariableReadNode) expr {
 		return f.blockParamValue(n)
 	}
 	if slices.Contains(f.selfInit, n.Name) && f.visibleLocal(n.Name) == nil && f.sameScopeLocal(n.Name) == nil {
-		return expr{x: goExpr("nil"), typ: TNil{}, lit: true}
+		return expr{x: ast.NewIdent("nil"), typ: TNil{}, lit: true}
 	}
 	v := f.readLocal(n)
 	out := expr{x: goExpr(v.goName), typ: v.typ, view: v.view}
@@ -748,7 +748,7 @@ func (f *fctx) genIvarsEval(b *parser.BlockNode, recv expr) (expr, bool) {
 	}
 	tmp := f.newTmp()
 	f.define(tmp, nodeOf(recv))
-	last := expr{x: goExpr("nil"), typ: TNil{}, lit: true}
+	last := expr{x: ast.NewIdent("nil"), typ: TNil{}, lit: true}
 	for _, x := range st.Body {
 		w := x.(*parser.InstanceVariableWriteNode) //nolint:forcetypeassert // checked above
 		v := f.genExpr(w.Value, nil)
@@ -774,12 +774,12 @@ func (f *fctx) annotatedIvarValue(n parser.Node, val expr, ann Type) (expr, Type
 	}
 	if o, ok := val.typ.(TOpt); ok && !isOpt(ann) && typeEq(o.Elem, ann) { // `@name = T.let(name, String)` of a String?
 		if !f.lenient() && f.nilAt(n) {
-			return expr{x: goExpr(f.nilUnwrap(n, val, ann).src()), typ: ann}, ann
+			return expr{x: xOf(f.nilUnwrap(n, val, ann)), typ: ann}, ann
 		}
 		if !f.lenient() {
 			f.nilErrorf(n, "possibly-nil %s where %s is expected; check it first (`if x`, `x ||= ...`, `return unless x`)", val.typ, ann)
 		}
-		val = expr{x: goExpr(fmt.Sprintf("rbMust(%s, %q)", val.src(), ann.String())), typ: ann} // nil raises, as sorbet-runtime's T.let does (decision 172)
+		val = expr{x: goCall("rbMust", "", xOf(val), strLit(ann.String())), typ: ann} // nil raises, as sorbet-runtime's T.let does (decision 172)
 	}
 	if o, ok := ann.(TOpt); ok && !isOpt(val.typ) && !isNil(val.typ) && !isAny(val.typ) {
 		val.typ = o.Elem // a T into a T? ivar: coerce wraps it

@@ -3,6 +3,8 @@ package compiler
 import (
 	"bytes"
 	"fmt"
+	"go/ast"
+	"go/token"
 	"slices"
 	"strings"
 
@@ -50,11 +52,11 @@ func (f *fctx) strSnap(e expr) expr {
 	switch t := e.typ.(type) {
 	case TStrBuf:
 		f.strCheckCut()
-		return expr{x: goExpr(e.src() + ".str()"), typ: f.cls("String")}
+		return expr{x: methodCall(xOf(e), "str"), typ: f.cls("String")}
 	case TOpt:
 		if isStrBuf(t.Elem) {
 			f.strCheckCut()
-			return expr{x: goExpr("rbStrBufOpt(" + e.src() + ")"), typ: TOpt{Elem: f.cls("String")}}
+			return expr{x: goCall("rbStrBufOpt", "", xOf(e)), typ: TOpt{Elem: f.cls("String")}}
 		}
 	case TAny, TClass, TFunc, TNil, TTuple, TUnion, TVar, TVoid:
 	}
@@ -102,9 +104,9 @@ func (f *fctx) strFreshWrap(n parser.Node, e expr) expr {
 		return expr{x: goExpr(name), typ: TStrBuf{}}
 	}
 	if e.src() == `""` || e.src() == `String.Op_pos(String(""))` {
-		return expr{x: goExpr("(&StrBuf{})"), typ: TStrBuf{}}
+		return expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: ast.NewIdent("StrBuf"), Elts: []ast.Expr{}}}}, typ: TStrBuf{}}
 	}
-	return expr{x: goExpr("rbStrBuf(" + e.src() + ")"), typ: TStrBuf{}}
+	return expr{x: goCall("rbStrBuf", "", xOf(e)), typ: TStrBuf{}}
 }
 
 func firstLine(s string) string {
@@ -286,9 +288,9 @@ func (f *fctx) strBufBang(n *parser.CallNode, recv expr, args []parser.Node) (ex
 		f.strErrorf(n, "%s on a mutable String: %s answers %s, not a String (decision 573)", n.Name, plain.Name, nv.typ)
 	}
 	if kind == "self" {
-		return expr{x: goExpr(r + ".replace(" + nv.src() + ")"), typ: TStrBuf{}}, true
+		return expr{x: methodCall(goExpr(r), "replace", xOf(nv)), typ: TStrBuf{}}, true
 	}
-	return expr{x: goExpr(r + ".bang(" + nv.src() + ")"), typ: TOpt{Elem: TStrBuf{}}}, true
+	return expr{x: methodCall(goExpr(r), "bang", xOf(nv)), typ: TOpt{Elem: TStrBuf{}}}, true
 }
 
 // strBufCall compiles a call on a mutable String: an append or identity on the pointer, else a read of its snapshot.
@@ -327,7 +329,7 @@ func (f *fctx) strBufRecvNN(n *parser.CallNode, recv expr) expr {
 	if n.IsSAFE_NAVIGATION() {
 		f.strErrorf(n, "&.%s on a mutable String that may be nil is not supported yet (decision 543)", n.Name)
 	}
-	return expr{x: goExpr(fmt.Sprintf("rbStrBufNN(%s, %q)", recv.src(), n.Name)), typ: TStrBuf{}}
+	return expr{x: goCall("rbStrBufNN", "", xOf(recv), strLit(n.Name)), typ: TStrBuf{}}
 }
 
 // strAppArg is the String an argument of an append on a mutable String adds.
@@ -361,7 +363,7 @@ func (f *fctx) strBufAppend(n *parser.CallNode, recv expr, args []parser.Node) (
 			f.strErrorf(n, "wrong number of arguments for String#%s", n.Name)
 		}
 		if n.Name == "<<" && isClass(f.probeType(args[0], nil), "Integer") {
-			return expr{x: goExpr(recv.src() + ".appInt(" + f.genExpr(args[0], nil).src() + ")"), typ: TStrBuf{}}, true
+			return expr{x: methodCall(xOf(recv), "appInt", xOf(f.genExpr(args[0], nil))), typ: TStrBuf{}}, true
 		}
 		method := map[string]string{"<<": "app", "replace": "replace"}[n.Name]
 		return expr{x: goExpr(recv.src() + "." + method + "(" + f.strAppArg(n, args[0]) + ")"), typ: TStrBuf{}}, true
@@ -382,7 +384,7 @@ func (f *fctx) strBufAppend(n *parser.CallNode, recv expr, args []parser.Node) (
 		}
 		return expr{x: goExpr(r), typ: TStrBuf{}, done: true}, true
 	case "clear":
-		return expr{x: goExpr(recv.src() + ".clear()"), typ: TStrBuf{}}, true
+		return expr{x: methodCall(xOf(recv), "clear"), typ: TStrBuf{}}, true
 	}
 	return expr{}, false
 }
@@ -398,19 +400,19 @@ func (f *fctx) strBufSelf(n *parser.CallNode, recv expr, args []parser.Node) (ex
 	}
 	switch n.Name {
 	case "freeze":
-		return expr{x: goExpr(recv.src() + ".freeze()"), typ: TStrBuf{}}, true
+		return expr{x: methodCall(xOf(recv), "freeze"), typ: TStrBuf{}}, true
 	case "frozen?":
-		return expr{x: goExpr("Boolean(" + recv.src() + ".frozen)"), typ: boolean}, true
+		return expr{x: goCall("Boolean", "", selX(xOf(recv), "frozen")), typ: boolean}, true
 	case "to_s", "to_str", "itself":
 		return expr{x: recv.x, typ: TStrBuf{}}, true
 	case "+@":
-		return expr{x: goExpr(recv.src() + ".uplus()"), typ: TStrBuf{}}, true
+		return expr{x: methodCall(xOf(recv), "uplus"), typ: TStrBuf{}}, true
 	case "object_id", "__id__":
-		return expr{x: goExpr("rbStrBufID(" + recv.src() + ")"), typ: f.cls("Integer")}, true
+		return expr{x: goCall("rbStrBufID", "", xOf(recv)), typ: f.cls("Integer")}, true
 	case "dup":
-		return expr{x: goExpr("rbStrClone(" + recv.src() + ".str())"), typ: str}, true
+		return expr{x: goCall("rbStrClone", "", methodCall(xOf(recv), "str")), typ: str}, true
 	case "clone":
-		return expr{x: goExpr(recv.src() + ".cloneStr()"), typ: str}, true
+		return expr{x: methodCall(xOf(recv), "cloneStr"), typ: str}, true
 	}
 	return expr{}, false
 }
@@ -419,17 +421,17 @@ func (f *fctx) strBufSelf(n *parser.CallNode, recv expr, args []parser.Node) (ex
 func (f *fctx) strBufEqual(n *parser.CallNode, recv expr, a parser.Node) expr {
 	x := f.genExpr(a, nil)
 	if isStrBuf(x.typ) {
-		return expr{x: goExpr("Boolean(" + recv.src() + " == " + x.src() + ")"), typ: f.cls("Boolean")}
+		return expr{x: goCall("Boolean", "", &ast.BinaryExpr{X: xOf(recv), Op: token.EQL, Y: xOf(x)}), typ: f.cls("Boolean")}
 	}
 	if holdsStrBuf(x.typ) {
 		f.strErrorf(n, "equal? of a mutable String and %s is not supported yet (decision 543)", x.typ)
 	}
-	return expr{x: goExpr("rbNever(" + recv.src() + ", " + f.coerce(a, x, TAny{}) + ")"), typ: f.cls("Boolean")}
+	return expr{x: goCall("rbNever", "", xOf(recv), f.coerceX(a, x, TAny{})), typ: f.cls("Boolean")}
 }
 
 // strLate snapshots the receiver after the arguments ran: an argument may append to it, and MRI's method sees that.
 func (f *fctx) strLate(n *parser.CallNode, recv expr, args []parser.Node) expr {
-	snap := expr{x: goExpr(recv.src() + ".str()"), typ: f.cls("String")}
+	snap := expr{x: methodCall(xOf(recv), "str"), typ: f.cls("String")}
 	if len(args) == 0 || allPure(args) {
 		return f.genMethodCall(n, snap, n.Name, args, nil)
 	}
@@ -449,7 +451,7 @@ func (f *fctx) strLate(n *parser.CallNode, recv expr, args []parser.Node) expr {
 		f.define(t, nodeOf(x))
 		pinned[i] = &exprNode{Node: a, e: expr{x: goExpr(t), typ: x.typ}}
 	}
-	return f.genMethodCall(n, expr{x: goExpr(r + ".str()"), typ: f.cls("String")}, n.Name, pinned, nil)
+	return f.genMethodCall(n, expr{x: methodCall(goExpr(r), "str"), typ: f.cls("String")}, n.Name, pinned, nil)
 }
 
 // allPure: evaluating the arguments runs no call, so none can append to a String read before them.
@@ -537,7 +539,7 @@ func (f *fctx) strPrintValue(n *parser.CallNode) (expr, bool) {
 	t := f.newTmp()
 	f.define(t, nodeOf(x))
 	c, a := *n, *n.Arguments
-	a.Arguments = []parser.Node{&exprNode{Node: args[0], e: expr{x: goExpr(t + ".str()"), typ: f.cls("String")}}}
+	a.Arguments = []parser.Node{&exprNode{Node: args[0], e: expr{x: methodCall(goExpr(t), "str"), typ: f.cls("String")}}}
 	c.Arguments = &a
 	f.emitExprStmt(n, f.genCall0(&c, nil))
 	return expr{x: goExpr(t), typ: TStrBuf{}, done: true}, true
@@ -598,7 +600,7 @@ func (f *fctx) strIdentity(n *parser.CallNode) (expr, bool) {
 		f.strErrorf(n, "equal? of %s and a mutable String is not supported yet (decision 543)", r.typ)
 	}
 	x := f.genExpr(args[0], nil)
-	return expr{x: goExpr("rbNever(" + x.src() + ", " + f.coerce(n.Receiver, r, TAny{}) + ")"), typ: f.cls("Boolean")}, true
+	return expr{x: goCall("rbNever", "", xOf(x), f.coerceX(n.Receiver, r, TAny{})), typ: f.cls("Boolean")}, true
 }
 
 // strTypeArgs refuses a mutable String where generic code would hash or keep it: only an Array's element or a Hash's value is followed (decision 543, §2.6).
@@ -883,7 +885,7 @@ func (f *fctx) strCall(n **parser.CallNode) (expr, bool) {
 		if isOpt(rt) && f.nilAnswers(c.Name) { // `buf_or_nil.should`: nil answers a Kernel method too, as a String? does
 			r := f.genExpr(c.Receiver, nil)
 			cc := *c
-			cc.Receiver = &exprNode{Node: c.Receiver, e: expr{x: goExpr("rbStrBufOpt(" + r.src() + ")"), typ: TOpt{Elem: f.cls("String")}}}
+			cc.Receiver = &exprNode{Node: c.Receiver, e: expr{x: goCall("rbStrBufOpt", "", xOf(r)), typ: TOpt{Elem: f.cls("String")}}}
 			*n = &cc
 			return expr{}, false
 		}

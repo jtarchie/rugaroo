@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"go/ast"
 	"slices"
 	"strconv"
 	"strings"
@@ -47,7 +48,7 @@ func (f *fctx) patSubject(n parser.Node) expr {
 		if strings.Trim(e.src(), "()") != "nil" {
 			f.voidAsNil(e) // `case log_nil`: the call still runs
 		}
-		return expr{x: goExpr("nil"), typ: TNil{}}
+		return expr{x: ast.NewIdent("nil"), typ: TNil{}}
 	}
 	tmp := f.newTmp()
 	f.define(tmp, goIdentOr(f.materialize(e)))
@@ -224,7 +225,7 @@ func (f *fctx) genMatchRequired(n *parser.MatchRequiredNode) expr {
 		f.emit("}")
 	})
 	f.patWrap(pm, subj, code)
-	return expr{x: goExpr("nil"), typ: TNil{}, done: true}
+	return expr{x: ast.NewIdent("nil"), typ: TNil{}, done: true}
 }
 
 // genMatch is `v => pat` (bind or raise) or `v in pat` (true when it matches, binding as it goes).
@@ -266,7 +267,7 @@ func (f *fctx) matchPredicate(n *parser.MatchPredicateNode) (expr, *patMatch) {
 		f.leaveBlock(saved)
 	})
 	f.patWrap(pm, subj, code)
-	return expr{x: goExpr("Boolean(" + okVar + ")"), typ: f.cls("Boolean")}, pm
+	return expr{x: goCall("Boolean", "", goExpr(okVar)), typ: f.cls("Boolean")}, pm
 }
 
 // patRaise raises NoMatchingPatternError: the subject's inspect, and in a single pattern why it failed; a missing key raises NoMatchingPatternKeyError.
@@ -280,7 +281,7 @@ func (f *fctx) patRaise(n parser.Node, pm *patMatch, subj expr) {
 		f.openIf(nil, goIdentOr(pm.keyHit))
 		f.indent++
 		args := []parser.Node{
-			&exprNode{Node: n, e: expr{x: goExpr("String(" + msg + ")"), typ: strT}},
+			&exprNode{Node: n, e: expr{x: goCall("String", "", goExpr(msg)), typ: strT}},
 			&exprNode{Node: n, e: expr{x: goExpr(pm.matchee), typ: TAny{}}},
 			&exprNode{Node: n, e: expr{x: goExpr(pm.key), typ: TAny{}}},
 		}
@@ -290,7 +291,7 @@ func (f *fctx) patRaise(n parser.Node, pm *patMatch, subj expr) {
 		f.indent--
 		f.emit("}")
 	}
-	e := f.genNew(n, f.c.classes["NoMatchingPatternError"], nil, []expr{{x: goExpr("String(" + msg + ")"), typ: strT}}, nil, nil)
+	e := f.genNew(n, f.c.classes["NoMatchingPatternError"], nil, []expr{{x: goCall("String", "", goExpr(msg)), typ: strT}}, nil, nil)
 	f.exprStmt(leaf("panic(" + f.withCause(e.src()) + ")"))
 }
 
@@ -494,7 +495,7 @@ func (f *fctx) patNarrow(e expr, cls *Class) expr {
 		}
 		return expr{x: goExpr(code + ".(" + cls.Name + "_Any)._ToAny()"), typ: typ, view: code}
 	}
-	return expr{x: goExpr(code + ".(" + f.c.goType(typ) + ")"), typ: typ}
+	return expr{x: &ast.TypeAssertExpr{X: goExpr(code), Type: goExpr(f.c.goType(typ))}, typ: typ}
 }
 
 // patAlt is `a | b | c`: the first that matches (alternatives cannot bind).
@@ -608,10 +609,10 @@ func (f *fctx) patArray(pm *patMatch, p *parser.ArrayPatternNode, subj expr, the
 				cond = "len(" + d + ".s) >= " + strconv.Itoa(nreq+npost)
 			}
 			for i, r := range p.Requireds {
-				items = append(items, item{r, expr{x: goExpr(d + ".s[" + strconv.Itoa(i) + "]"), typ: et}})
+				items = append(items, item{r, expr{x: &ast.IndexExpr{X: selX(goExpr(d), "s"), Index: goExpr(strconv.Itoa(i))}, typ: et}})
 			}
 			if sp, ok := p.Rest.(*parser.SplatNode); ok && sp.Expression != nil {
-				items = append(items, item{sp.Expression, expr{x: goExpr("rbMidSplat(" + d + ", " + strconv.Itoa(nreq) + ", " + strconv.Itoa(npost) + ")"), typ: s.arr.typ}})
+				items = append(items, item{sp.Expression, expr{x: goCall("rbMidSplat", "", goExpr(d), goExpr(strconv.Itoa(nreq)), goExpr(strconv.Itoa(npost))), typ: s.arr.typ}})
 			}
 			for j, r := range p.Posts {
 				items = append(items, item{r, expr{x: goExpr(d + ".s[len(" + d + ".s)-" + strconv.Itoa(npost-j) + "]"), typ: et}})
@@ -706,7 +707,7 @@ func (f *fctx) patDeconstruct(pm *patMatch, p parser.Node, subj expr, needArray 
 				then(seq{elems: elems, insp: func() string { return f.patInspect(p, s) }})
 				return
 			}
-			s = expr{x: goExpr(s.src() + "._ToAny()"), typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
+			s = expr{x: methodCall(xOf(s), "_ToAny"), typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
 		case TClass:
 			if t.C.RubyName == "Array" {
 				break
@@ -732,7 +733,7 @@ func (f *fctx) patDeconstruct(pm *patMatch, p parser.Node, subj expr, needArray 
 				f.errorf(p, "deconstruct must return an Array, not %s", s.typ)
 			}
 		case TTuple:
-			s = expr{x: goExpr(s.src() + "._ToAny()"), typ: arrT}
+			s = expr{x: methodCall(xOf(s), "_ToAny"), typ: arrT}
 		case TAny:
 			s = withNode(f.coerceX(p, s, arrT), arrT)
 		default:
@@ -873,7 +874,7 @@ func (f *fctx) patHash(pm *patMatch, p *parser.HashPatternNode, subj expr, then 
 	allKeys := restBind != nil || noRest || len(keys) == 0 // MRI passes nil for `{}` too
 	symT := f.cls("Symbol")
 	symExpr := func(name string) expr {
-		return expr{x: goExpr("Symbol(" + strconv.Quote(name) + ")"), typ: symT}
+		return expr{x: goCall("Symbol", "", strLit(name)), typ: symT}
 	}
 	f.patDeconstructKeys(pm, p, subj, names, allKeys, func(h kv) {
 		var values func(i int)
@@ -955,7 +956,7 @@ func (f *fctx) patDeconstructKeys(pm *patMatch, p parser.Node, subj expr, names 
 	symT := f.cls("Symbol")
 	keysArg := func() expr {
 		if allKeys {
-			return expr{x: goExpr("nil"), typ: TNil{}}
+			return expr{x: ast.NewIdent("nil"), typ: TNil{}}
 		}
 		elems := make([]string, len(names))
 		for i, n := range names {

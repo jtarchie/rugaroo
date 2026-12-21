@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
 	"slices"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
@@ -28,7 +29,7 @@ func (f *fctx) markerCall(n parser.Node, recv expr, name string, args []parser.N
 		if f.reopenedMarker("NilClass", name) == nil {
 			return expr{}, false
 		}
-		return f.genMethodCall(n, expr{x: goExpr("(*NilClass)(nil)"), typ: f.cls("NilClass")}, name, args, block), true
+		return f.genMethodCall(n, expr{x: callOf(&ast.ParenExpr{X: &ast.StarExpr{X: ast.NewIdent("NilClass")}}, ast.NewIdent("nil")), typ: f.cls("NilClass")}, name, args, block), true
 	}
 	if f.inMarker || !isClass(recv.typ, "Boolean") || f.reopenedMarker("TrueClass", name) == nil && f.reopenedMarker("FalseClass", name) == nil {
 		return expr{}, false
@@ -39,7 +40,7 @@ func (f *fctx) markerCall(n parser.Node, recv expr, name string, args []parser.N
 			defer func() { f.inMarker = false }()
 			return f.genMethodCall(n, expr{x: recv.x, typ: recv.typ}, name, args, block)
 		}
-		return f.genMethodCall(n, expr{x: goExpr("(*" + cls + ")(nil)"), typ: f.cls(cls)}, name, args, block)
+		return f.genMethodCall(n, expr{x: callOf(&ast.ParenExpr{X: &ast.StarExpr{X: goExpr(cls)}}, ast.NewIdent("nil")), typ: f.cls(cls)}, name, args, block)
 	}
 	rv := f.newTmp()
 	f.define(rv, nodeOf(recv))

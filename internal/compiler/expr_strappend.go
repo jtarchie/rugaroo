@@ -810,7 +810,7 @@ func (f *fctx) userAppend(n *parser.CallNode) (expr, bool) {
 			}
 		}
 		for _, c := range codes {
-			write(expr{x: goExpr(fmt.Sprintf("rbStrAppend(%s, %s, %s)", buf, f.genExpr(lv, nil).src(), c)), typ: str})
+			write(expr{x: goCall("rbStrAppend", "", goExpr(buf), xOf(f.genExpr(lv, nil)), goExpr(c)), typ: str})
 		}
 	}
 	v := f.genExpr(lv, nil)
@@ -861,7 +861,7 @@ func (f *fctx) userSetbyte(n *parser.CallNode) (expr, bool) {
 		f.define(codes[j], leaf(fmt.Sprintf("Integer(%s)", f.coerce(a, f.genExpr(a, intT), intT))))
 	}
 	_, write, _ := f.stringBangTarget(n, n.Receiver)
-	write(expr{x: goExpr(fmt.Sprintf("rbStrSetbyte(%s, %s, %s, %s)", buf, f.genExpr(n.Receiver, nil).src(), codes[0], codes[1])), typ: str})
+	write(expr{x: goCall("rbStrSetbyte", "", goExpr(buf), xOf(f.genExpr(n.Receiver, nil)), goExpr(codes[0]), goExpr(codes[1])), typ: str})
 	return expr{x: goExpr(codes[1]), typ: intT, stmt: true, done: true}, true
 }
 

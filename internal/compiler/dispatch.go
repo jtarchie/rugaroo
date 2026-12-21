@@ -601,7 +601,7 @@ func (f *fctx) shadowedSelfCall(n parser.Node, e *entry, recv expr, name string,
 	b.WriteString("func() any { switch s := " + self + ".(type) {\n")
 	for _, k := range arms {
 		impl := k.lookup(name)
-		r := f.callEntry(n, impl, expr{x: goExpr("s"), typ: TClass{C: k}}, args, nil)
+		r := f.callEntry(n, impl, expr{x: ast.NewIdent("s"), typ: TClass{C: k}}, args, nil)
 		if isVoid(r.typ) {
 			return expr{}, false
 		}

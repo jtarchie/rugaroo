@@ -32,7 +32,7 @@ func (f *fctx) valueOf(e expr) expr {
 		return e
 	}
 	f.emit("%s", c)
-	return expr{x: goExpr("nil"), typ: TNil{}}
+	return expr{x: ast.NewIdent("nil"), typ: TNil{}}
 }
 
 // fitsValue is fits plus the one literal conversion Go makes exactly: an

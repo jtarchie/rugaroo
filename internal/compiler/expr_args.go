@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
 	"maps"
 	"regexp"
 	"slices"
@@ -177,7 +178,7 @@ func (f *fctx) unifySplat(m *Method, p Param, env map[string]Type, elem Type) {
 // param typed by the receiver's element (`[]=`'s E of an Array[Integer]) stores the Float, as MRI does (decision 414).
 func (f *fctx) truncFloat(m *Method, p Param, _ map[string]Type, a expr) expr {
 	if truncatesFloats(m) && isClass(a.typ, "Float") && isClass(p.Type, "Integer") {
-		return expr{x: goExpr("rbNum2Long(" + a.src() + ")"), typ: f.cls("Integer")}
+		return expr{x: goCall("rbNum2Long", "", xOf(a)), typ: f.cls("Integer")}
 	}
 	return a
 }
@@ -217,16 +218,16 @@ func (f *fctx) splatOverRest(m *Method, args []parser.Node) []parser.Node {
 	a := f.genExpr(sp.Expression, nil)
 	tc, ok := a.typ.(TClass)
 	if !ok || tc.C.RubyName != "Array" || len(tc.Args) != 1 {
-		a = expr{x: goExpr("&Array[any]{s: rbSplatObj(" + f.coerce(sp, a, TAny{}) + ")}"), typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
+		a = expr{x: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: ast.NewIdent("any")}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: goCall("rbSplatObj", "", f.coerceX(sp, a, TAny{}))}}}}, typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
 		tc = a.typ.(TClass) //nolint:forcetypeassert // built just above
 	}
 	tmp := f.newTmp()
 	f.define(tmp, nodeOf(a))
 	out := slices.Clone(args[:before])
 	for i := range pre - before {
-		out = append(out, &exprNode{Node: sp, e: expr{x: goExpr(fmt.Sprintf("rbSplatElem(%s, %d)", tmp, i)), typ: tc.Args[0]}})
+		out = append(out, &exprNode{Node: sp, e: expr{x: goCall("rbSplatElem", "", goExpr(tmp), intLit(strconv.Itoa(i))), typ: tc.Args[0]}})
 	}
-	rest := expr{x: goExpr(fmt.Sprintf("rbMidSplat(%s, %d, 0)", tmp, pre-before)), typ: tc}
+	rest := expr{x: goCall("rbMidSplat", "", goExpr(tmp), intLit(strconv.Itoa(pre-before)), intLit("0")), typ: tc}
 	return append(out, &parser.SplatNode{Location: sp.Location, Expression: &exprNode{Node: sp.Expression, e: rest}})
 }
 
@@ -384,7 +385,7 @@ func (f *fctx) splatArgs(m *Method, args []parser.Node, skip bool, npos int) (st
 // splatParam is parameter p's argument from element j of a splat's temp: the element when the array has one, else
 // (for an optional parameter whose default the caller evaluates) the default; a callee-side default sees the argc.
 func (f *fctx) splatParam(n parser.Node, m *Method, p Param, env map[string]Type, tmp string, j int, elem Type) string {
-	got := f.coerceArg(n, expr{x: goExpr(fmt.Sprintf("rbSplatElem(%s, %d)", tmp, j)), typ: elem}, p, env)
+	got := f.coerceArg(n, expr{x: goCall("rbSplatElem", "", goExpr(tmp), intLit(strconv.Itoa(j))), typ: elem}, p, env)
 	if p.Default == nil || m.calleeDefaults {
 		return got
 	}
@@ -555,7 +556,7 @@ func (f *fctx) keywordFromSplat(n parser.Node, m *Method, p Param, env map[strin
 			// a gem's `Action.new(range, enforcer, **attributes)` of an untyped Hash (parser's TreeRewriter#combine): its
 			// keys are checked to be Symbols when it runs, as MRI checks them (decision 444)
 			want := TClass{C: f.c.classes["Hash"], Args: []Type{f.cls("Symbol"), TAny{}}}
-			h = expr{x: goExpr(fmt.Sprintf("rbAs[%s](%s, %q)", f.c.goType(want), f.coerce(sp, h, TAny{}), want.String())), typ: want}
+			h = expr{x: callOf(&ast.IndexExpr{X: ast.NewIdent("rbAs"), Index: goExpr(f.c.goType(want))}, f.coerceX(sp, h, TAny{}), strLit(want.String())), typ: want}
 			ht, ok = want, true
 		}
 		if !ok || ht.C.RubyName != "Hash" || isOpt(h.typ) || !isClass(ht.Args[0], "Symbol") {
@@ -588,7 +589,7 @@ func (f *fctx) keywordFromSplat(n parser.Node, m *Method, p Param, env map[strin
 		f.noteUse(p, sp.Value, val.typ)
 		f.emit("\t%s = %s", out, f.coerceArg(sp, val, p, env))
 	case f.lenient(): // a gem's `**command_options` of mixed values: each converted where it lands (decision 255)
-		f.emit("\t%s = %s", out, f.coerce(sp, expr{x: goExpr("any(" + v + ")"), typ: TAny{}}, want))
+		f.emit("\t%s = %s", out, f.coerce(sp, expr{x: goCall("any", "", goExpr(v)), typ: TAny{}}, want))
 	default: // `{ name: "a" }` holds Strings: an :age in it is a typed boundary's TypeError (decision 20)
 		f.emit("\t_ = %s", v)
 		f.emit("\tpanic(NewTypeError(Ref(String(%q))))", fmt.Sprintf("rugaroo: **%s holds %s values; keyword %s takes %s", f.f.text(sp.Value.GetLocation()), ht, p.Name, want))
@@ -763,7 +764,7 @@ func (f *fctx) splatSlice(n parser.Node, code string, from, to Type) string {
 	if ft == tt {
 		return "(" + code + ").s"
 	}
-	conv := f.coerce(n, expr{x: goExpr("x"), typ: from}, to)
+	conv := f.coerce(n, expr{x: ast.NewIdent("x"), typ: from}, to)
 	return "rbSplat((" + code + ").s, func(x " + ft + ") " + tt + " { return " + conv + " })"
 }
 

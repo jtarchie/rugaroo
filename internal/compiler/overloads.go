@@ -1,7 +1,7 @@
 package compiler
 
 import (
-	"fmt"
+	"go/ast"
 	"slices"
 	"strings"
 
@@ -81,14 +81,14 @@ func (f *fctx) narrowToArm(n parser.Node, out expr, ret Type) expr {
 	case typeEq(out.typ, ret) || isAny(ret):
 		return out
 	case isOpt(out.typ) && !isOpt(ret) && !isUnion(out.typ.(TOpt).Elem):
-		out = expr{x: goExpr(fmt.Sprintf("rbMust(%s, %q)", out.src(), ret.String())), typ: out.typ.(TOpt).Elem}
+		out = expr{x: goCall("rbMust", "", xOf(out), strLit(ret.String())), typ: out.typ.(TOpt).Elem}
 		return f.narrowToArm(n, out, ret)
 	case isUnion(out.typ) || isAny(out.typ):
 		switch r := ret.(type) {
 		case TOpt:
-			return expr{x: goExpr(f.c.optOf(r.Elem, out.src())), typ: ret}
+			return expr{x: f.c.optOfX(r.Elem, xOf(out)), typ: ret}
 		default:
-			return expr{x: goExpr(out.src() + ".(" + f.c.goType(ret) + ")"), typ: ret, assert: true}
+			return expr{x: &ast.TypeAssertExpr{X: xOf(out), Type: goExpr(f.c.goType(ret))}, typ: ret, assert: true}
 		}
 	}
 	return withNode(f.coerceX(n, out, ret), ret)

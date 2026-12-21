@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
 	"regexp"
 	"slices"
 	"strconv"
@@ -587,7 +588,7 @@ func (c *Compiler) adapterBody(cls *Class, e entry, s slot) string {
 	}
 	if kwSlot(e.M, s.e.M) {
 		env := c.slotEnv(s)
-		recv := expr{x: goExpr("self"), typ: TClass{C: cls}}
+		recv := expr{x: ast.NewIdent("self"), typ: TClass{C: cls}}
 		res := f.callEntry(&parser.NilNode{}, &e, recv, kwAdapterArgs(s.e.M, env), nil)
 		ret := subst(s.e.M.Ret, env)
 		switch {
@@ -608,7 +609,7 @@ func (c *Compiler) adapterBody(cls *Class, e entry, s slot) string {
 			return f.buf.String()
 		}
 	}
-	recv := expr{x: goExpr("self"), typ: TClass{C: cls}}
+	recv := expr{x: ast.NewIdent("self"), typ: TClass{C: cls}}
 	env, oenv := c.slotEnv(s), composeEnv(e.Env, nil)
 	oenv["Self"] = recv.typ
 	args := make([]parser.Node, n)
@@ -616,7 +617,7 @@ func (c *Compiler) adapterBody(cls *Class, e entry, s slot) string {
 		a := expr{x: goExpr(goParamName(s.e.M.Params, i)), typ: subst(p.Type, env)}
 		to := subst(paramAt(e.M, i).Type, oenv)
 		if tc, ok := to.(TClass); ok && tc.C.isStruct() && !c.adapts(a.typ, to, false) {
-			a = expr{x: goExpr(a.src() + ".(" + c.goType(to) + ")"), typ: to} // narrower: assert
+			a = expr{x: &ast.TypeAssertExpr{X: xOf(a), Type: goExpr(c.goType(to))}, typ: to} // narrower: assert
 		}
 		args[i] = &exprNode{e: a}
 	}
@@ -648,7 +649,7 @@ func restSlot(m, sm *Method) bool {
 
 // restAdapterBody calls m with as many of rest_'s elements as were passed, or raises MRI's ArgumentError.
 func (c *Compiler) restAdapterBody(f *fctx, cls *Class, e entry, s slot) string {
-	recv := expr{x: goExpr("self"), typ: TClass{C: cls}}
+	recv := expr{x: ast.NewIdent("self"), typ: TClass{C: cls}}
 	env := c.slotEnv(s)
 	elem := subst(s.e.M.Params[0].Type, env)
 	ret := subst(s.e.M.Ret, env)
@@ -656,7 +657,7 @@ func (c *Compiler) restAdapterBody(f *fctx, cls *Class, e entry, s slot) string 
 	for k := req; k <= maxArgs; k++ {
 		args := make([]parser.Node, k)
 		for i := range k {
-			args[i] = &exprNode{e: expr{x: goExpr(fmt.Sprintf("rest_[%d]", i)), typ: elem}}
+			args[i] = &exprNode{e: expr{x: &ast.IndexExpr{X: ast.NewIdent("rest_"), Index: intLit(strconv.Itoa(i))}, typ: elem}}
 		}
 		f.openIf(nil, leaf(fmt.Sprintf("len(rest_) == %d", k)))
 		f.indent++
@@ -848,7 +849,7 @@ func (c *Compiler) dynAdapterBody(cls *Class, e entry, s slot) string {
 	for _, p := range sm.Params {
 		if p.Rest {
 			f.emit("for _, x := range rest_ {")
-			f.emit("\targs_ = append(args_, %s)", f.coerce(nil, expr{x: goExpr("x"), typ: subst(p.Type, env)}, TAny{}))
+			f.emit("\targs_ = append(args_, %s)", f.coerce(nil, expr{x: ast.NewIdent("x"), typ: subst(p.Type, env)}, TAny{}))
 			f.emit("}")
 		}
 	}
@@ -857,7 +858,7 @@ func (c *Compiler) dynAdapterBody(cls *Class, e entry, s slot) string {
 		if !anyRestBlock(sm.Block) { // the slot's typed block as an untyped one: each value asserted in, its result boxed out
 			bargs := make([]string, len(sm.Block.Params))
 			for i, p := range sm.Block.Params {
-				bargs[i] = f.coerce(nil, expr{x: goExpr(fmt.Sprintf("rbArgAt(xs, %d)", i)), typ: TAny{}}, subst(p, env))
+				bargs[i] = f.coerce(nil, expr{x: goCall("rbArgAt", "", ast.NewIdent("xs"), intLit(strconv.Itoa(i))), typ: TAny{}}, subst(p, env))
 			}
 			call := "blk(" + strings.Join(bargs, ", ") + ")"
 			if bret := subst(sm.Block.Ret, env); isVoid(bret) {

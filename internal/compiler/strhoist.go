@@ -1,7 +1,8 @@
 package compiler
 
 import (
-	"fmt"
+	"go/ast"
+	"go/token"
 	"slices"
 	"strings"
 
@@ -163,7 +164,7 @@ func (f *fctx) hoistedStrCall(n *parser.CallNode) (expr, bool) {
 			codes = append(codes, f.genExpr(a, intT).src())
 		}
 		fn := map[int]string{1: "rbStrIdxA", 2: "rbStrSubA"}[len(args)]
-		return expr{x: goExpr(fmt.Sprintf("%s(%s, %s, &%s)", fn, strings.Join(codes, ", "), h.lim, dst)), typ: TOpt{Elem: f.cls("String")}}, true
+		return expr{x: callOf(goExpr(fn), goExpr(strings.Join(codes, ", ")), goExpr(h.lim), &ast.UnaryExpr{Op: token.AND, X: goExpr(dst)}), typ: TOpt{Elem: f.cls("String")}}, true
 	}
 	return expr{}, false
 }
@@ -238,5 +239,5 @@ func (f *fctx) cachedIvarStrCall(n *parser.CallNode) (expr, bool) {
 		codes = append(codes, f.genExpr(a, intT).src())
 	}
 	fn := map[int]string{1: "rbStrIdxA", 2: "rbStrSubA"}[len(args)]
-	return expr{x: goExpr(fmt.Sprintf("%s(%s, %s, &%s)", fn, strings.Join(codes, ", "), lim, dst)), typ: TOpt{Elem: f.cls("String")}}, true
+	return expr{x: callOf(goExpr(fn), goExpr(strings.Join(codes, ", ")), goExpr(lim), &ast.UnaryExpr{Op: token.AND, X: goExpr(dst)}), typ: TOpt{Elem: f.cls("String")}}, true
 }

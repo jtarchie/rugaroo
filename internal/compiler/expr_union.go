@@ -15,44 +15,44 @@ import (
 func (f *fctx) optCall(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
 	switch name {
 	case "nil?":
-		return expr{x: goExpr("Boolean(" + optIsNil(recv.src(), recv.typ) + ")"), typ: f.cls("Boolean")}
+		return expr{x: goCall("Boolean", "", goExpr(optIsNil(recv.src(), recv.typ))), typ: f.cls("Boolean")}
 	case "to_s":
-		return expr{x: goExpr("rbToS(" + f.c.optAny(recv.src(), recv.typ) + ")"), typ: f.cls("String")}
+		return expr{x: goCall("rbToS", "", f.c.optAnyX(xOf(recv), recv.typ)), typ: f.cls("String")}
 	case "inspect":
-		return expr{x: goExpr("rbInspect(" + f.c.optAny(recv.src(), recv.typ) + ")"), typ: f.cls("String")}
+		return expr{x: goCall("rbInspect", "", f.c.optAnyX(xOf(recv), recv.typ)), typ: f.cls("String")}
 	case "to_json":
-		return expr{x: goExpr("rbToJson(" + strings.Join(append([]string{f.c.optAny(recv.src(), recv.typ)}, f.jsonArgs(args)...), ", ") + ")"), typ: f.cls("String")}
+		return expr{x: goCall("rbToJson", "", goExpr(strings.Join(append([]string{f.c.optAny(recv.src(), recv.typ)}, f.jsonArgs(args)...), ", "))), typ: f.cls("String")}
 	case "==", "equal?":
 		if len(args) != 1 {
 			f.errorf(n, "%s takes one argument", name)
 		}
 		if _, isNil := args[0].(*parser.NilNode); isNil && name == "==" && f.c.identityEqBelow(recv.typ.(TOpt).Elem) {
-			return expr{x: goExpr("Boolean(" + optIsNil(recv.src(), recv.typ) + ")"), typ: f.cls("Boolean")} // decision 488
+			return expr{x: goCall("Boolean", "", goExpr(optIsNil(recv.src(), recv.typ))), typ: f.cls("Boolean")} // decision 488
 		}
 		a := f.genExpr(args[0], nil)
 		if name == "==" && f.plainOptEq(recv.typ, a.typ) { // `flags[i] == 1`: no boxing into rbEq (decision 387)
 			if valOpt(recv.typ) {
-				return expr{x: goExpr("Boolean(rbOptEqV(" + recv.src() + ", " + a.src() + "))"), typ: f.cls("Boolean")}
+				return expr{x: goCall("Boolean", "", goCall("rbOptEqV", "", xOf(recv), xOf(a))), typ: f.cls("Boolean")}
 			}
-			return expr{x: goExpr("Boolean(rbOptEq(" + recv.src() + ", " + a.src() + "))"), typ: f.cls("Boolean")}
+			return expr{x: goCall("Boolean", "", goCall("rbOptEq", "", xOf(recv), xOf(a))), typ: f.cls("Boolean")}
 		}
 		arg := f.coerce(args[0], a, TAny{})
 		if name == "equal?" {
-			return expr{x: goExpr("Boolean(rbIdentical(" + f.c.optAny(recv.src(), recv.typ) + ", " + arg + "))"), typ: f.cls("Boolean")}
+			return expr{x: goCall("Boolean", "", goCall("rbIdentical", "", f.c.optAnyX(xOf(recv), recv.typ), goExpr(arg))), typ: f.cls("Boolean")}
 		}
-		return expr{x: goExpr("rbEq[any](" + f.c.optAny(recv.src(), recv.typ) + ", " + arg + ")"), typ: f.cls("Boolean")}
+		return expr{x: callOf(&ast.IndexExpr{X: ast.NewIdent("rbEq"), Index: ast.NewIdent("any")}, f.c.optAnyX(xOf(recv), recv.typ), goExpr(arg)), typ: f.cls("Boolean")}
 	case "!":
 		if isClass(recv.typ.(TOpt).Elem, "Boolean") {
-			return expr{x: goExpr("Boolean(!" + optTruthy(recv.src(), recv.typ) + ")"), typ: f.cls("Boolean")}
+			return expr{x: goCall("Boolean", "", &ast.UnaryExpr{Op: token.NOT, X: goExpr(optTruthy(recv.src(), recv.typ))}), typ: f.cls("Boolean")}
 		}
-		return expr{x: goExpr("Boolean(" + optIsNil(recv.src(), recv.typ) + ")"), typ: f.cls("Boolean")}
+		return expr{x: goCall("Boolean", "", goExpr(optIsNil(recv.src(), recv.typ))), typ: f.cls("Boolean")}
 	case "to_i", "to_f", "to_a", "to_h", "=~":
 		if e, ok := f.nilClassCall(n, recv, name, args); ok {
 			return e
 		}
 	case "!~": // Kernel#!~ is !(x =~ y), so nil !~ y is true (kramdown's `@src.pre_match[-1, 1] !~ /\s/` at the start)
 		if e, ok := f.nilClassCall(n, recv, "=~", args); ok {
-			return expr{x: goExpr("Boolean(!(" + optTruthy(e.src(), e.typ) + "))"), typ: f.cls("Boolean")}
+			return expr{x: goCall("Boolean", "", &ast.UnaryExpr{Op: token.NOT, X: &ast.ParenExpr{X: goExpr(optTruthy(e.src(), e.typ))}}), typ: f.cls("Boolean")}
 		}
 	case "freeze", "frozen?", "dup", "clone": // nil's own: frozen already, its dup/clone itself (Homebrew's Resource#freeze, Downloadable#initialize_dup)
 		if len(args) == 0 && block == nil {
@@ -76,7 +76,7 @@ func (f *fctx) nilClassArm(n parser.Node, recv expr, name string, args []parser.
 	rt := f.newTmp()
 	f.varDecl(rt, f.c.goType(recv.typ), nodeOf(recv)) // typed: `$!` outside a rescue is the literal nil
 	nt := f.cls("NilClass")
-	nilRecv, valRecv := expr{x: goExpr("(*" + nc.Name + ")(nil)"), typ: nt}, withDeref(rt, recv.typ, expr{typ: elem}) // a typed nil: its methods still run
+	nilRecv, valRecv := expr{x: callOf(&ast.ParenExpr{X: &ast.StarExpr{X: goExpr(nc.Name)}}, ast.NewIdent("nil")), typ: nt}, withDeref(rt, recv.typ, expr{typ: elem}) // a typed nil: its methods still run
 	var nilE, valE expr
 	f.probe(func() {
 		nilE = f.genMethodCall(n, nilRecv, name, args, block)
@@ -103,7 +103,7 @@ func (f *fctx) nilClassArm(n parser.Node, recv expr, name string, args []parser.
 			f.emitExprStmt(n, e)
 		case isClass(stripOpt(e.typ), "NilClass"):
 			f.emitExprStmt(n, e)
-			f.assignTo(out, f.coerceX(n, expr{x: goExpr("nil"), typ: TNil{}}, t))
+			f.assignTo(out, f.coerceX(n, expr{x: ast.NewIdent("nil"), typ: TNil{}}, t))
 		default:
 			f.assignTo(out, f.coerceX(n, e, t))
 		}
@@ -154,12 +154,12 @@ func (f *fctx) unionCall(n parser.Node, recv expr, u TUnion, name string, args [
 			return expr{}, false
 		}
 		if isNil(m) && nilOwn { // the program's own NilClass method (decision 186)
-			return f.genMethodCall(n, expr{x: goExpr("(*NilClass)(nil)"), typ: f.cls("NilClass")}, name, args, block), true
+			return f.genMethodCall(n, expr{x: callOf(&ast.ParenExpr{X: &ast.StarExpr{X: ast.NewIdent("NilClass")}}, ast.NewIdent("nil")), typ: f.cls("NilClass")}, name, args, block), true
 		}
 		if _, tuple := m.(TTuple); tuple && f.lenient() {
 			// a gem's mixed literal held in a union (`Node.new(:send, [left, right, :name])` beside `[1]`): the Array
 			// it is in Ruby, so `children.each { }` runs on it as on the other member (decision 444)
-			return f.genMethodCall(n, expr{x: goExpr(code + "._ToAny()"), typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}, name, args, block), true
+			return f.genMethodCall(n, expr{x: methodCall(goExpr(code), "_ToAny"), typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}, name, args, block), true
 		}
 		return f.genMethodCall(n, expr{x: goExpr(code), typ: m}, name, args, block), true
 	}, func(m Type, msg string) string { return fmt.Sprintf("%s (a member of %s)", msg, u) }, f.unionRecvRaise(name))
@@ -331,7 +331,7 @@ func (f *fctx) unionArgCall(n parser.Node, recv expr, name string, args []parser
 		f.probe(func() {
 			err = f.try(func() {
 				margs := slices.Clone(args)
-				margs[at] = &exprNode{Node: args[at], e: expr{x: goExpr("x"), typ: m}, use: u}
+				margs[at] = &exprNode{Node: args[at], e: expr{x: ast.NewIdent("x"), typ: m}, use: u}
 				f.unionArm++
 				defer func() { f.unionArm-- }()
 				f.genMethodCall(n, recv, name, margs, block)
@@ -437,7 +437,7 @@ func (f *fctx) nilFreeze(n parser.Node, recv expr, name string) expr {
 		if body.Len() != 0 { // the call needs statements: it cannot sit in one expression
 			return f.nilGuard(n, recv, name)
 		}
-		return expr{x: goExpr("Boolean(" + optIsNil(rt, recv.typ) + " || bool(" + e.src() + "))"), typ: f.cls("Boolean")}
+		return expr{x: goCall("Boolean", "", &ast.BinaryExpr{X: goExpr(optIsNil(rt, recv.typ)), Op: token.LOR, Y: goCall("bool", "", xOf(e))}), typ: f.cls("Boolean")}
 	}
 	if name == "dup" || name == "clone" { // a copy of T, or nil
 		out := f.newTmp()

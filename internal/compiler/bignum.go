@@ -27,7 +27,7 @@ func (f *fctx) bignumFallback(recv expr, name string) (expr, bool) {
 	if ie := f.c.classes["Integer"].lookup(name); ie == nil || ie.Owner.universal {
 		return expr{}, false
 	}
-	return expr{x: goExpr("rbBignumToInt(" + recv.src() + ")"), typ: f.cls("Integer")}, true
+	return expr{x: goCall("rbBignumToInt", "", xOf(recv)), typ: f.cls("Integer")}, true
 }
 
 // bignumLacks reports a method Bignum does not define itself (Object's does not count).

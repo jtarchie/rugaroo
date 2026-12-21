@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
 	"slices"
 	"strings"
 
@@ -128,7 +129,7 @@ func (f *fctx) heldParamAppend(n *parser.CallNode, lv parser.Node, it string, wr
 		f.errorf(n, "undefined method %s for String: `%s` is a block parameter of %s, whose String the receiver still holds, and Strings are values in rugaroo (decision 405)", n.Name, lv.(*parser.LocalVariableReadNode).Name, it)
 	}
 	return f.untypedStringEdit(n, lv, func(string) (expr, bool) {
-		return expr{x: goExpr(fmt.Sprintf("panic(NewNotImplementedError(Ref(String(%q))))", msg)), typ: TVoid{}, stmt: true, noreturn: true}, true
+		return expr{x: goCall("panic", "", goCall("NewNotImplementedError", "", goCall("Ref", "", goCall("String", "", strLit(msg))))), typ: TVoid{}, stmt: true, noreturn: true}, true
 	}), true
 }
 
@@ -366,7 +367,7 @@ func (f *fctx) stringIndexSet(n *parser.CallNode, args []parser.Node, cur string
 	case isClass(at.typ, "String") && len(args) == 2:
 		helper = "__with_string"
 	case len(args) == 2:
-		idx = append(idx, &exprNode{e: expr{x: goExpr("Integer(1)"), typ: f.cls("Integer"), lit: true}})
+		idx = append(idx, &exprNode{e: expr{x: goCall("Integer", "", intLit("1")), typ: f.cls("Integer"), lit: true}})
 	}
 	val := f.genExpr(args[len(args)-1], str)
 	if !typeEq(val.typ, str) { // `h[k] = obj` of an untyped h that is a Hash at run time: a String only if it is one
@@ -541,9 +542,9 @@ func (f *fctx) elementTarget(t *parser.CallNode) (at parser.Node, ok bool) {
 	args := callArgs(t)
 	switch {
 	case t.Name == "last" && len(args) == 0:
-		at = &exprNode{Node: t, e: expr{x: goExpr("Integer(-1)"), typ: f.cls("Integer"), lit: true}}
+		at = &exprNode{Node: t, e: expr{x: goCall("Integer", "", &ast.UnaryExpr{Op: token.SUB, X: intLit("1")}), typ: f.cls("Integer"), lit: true}}
 	case t.Name == "first" && len(args) == 0:
-		at = &exprNode{Node: t, e: expr{x: goExpr("Integer(0)"), typ: f.cls("Integer"), lit: true}}
+		at = &exprNode{Node: t, e: expr{x: goCall("Integer", "", intLit("0")), typ: f.cls("Integer"), lit: true}}
 	case t.Name == "[]" && len(args) == 1:
 		switch args[0].(type) {
 		case *parser.IntegerNode, *parser.LocalVariableReadNode:
@@ -646,7 +647,7 @@ func (f *fctx) freshAppend(n *parser.CallNode) (expr, bool) {
 		return expr{}, false
 	}
 	a := f.genExpr(arg, str)
-	return expr{x: goExpr("String.Op_plus(" + acc.src() + ", " + f.coerce(arg, a, str) + ")"), typ: str}, true
+	return expr{x: methodCall(ast.NewIdent("String"), "Op_plus", xOf(acc), f.coerceX(arg, a, str)), typ: str}, true
 }
 
 // freshString: call returns a String no other reference holds, as MRI's do: `x.to_s` on a non-String, `s.dup`, `+s`.

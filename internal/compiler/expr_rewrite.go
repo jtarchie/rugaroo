@@ -243,7 +243,7 @@ func (f *fctx) genCallForm(n *parser.CallNode, expected Type) (expr, bool) {
 		return f.genExpr(rec, expected), true
 	}
 	if n.Receiver != nil && f.c.dmSites[n] || f.isEvalSite(n) || f.c.blockEvalSites[n] { // boot made their methods defs (decisions 198, 204)
-		return expr{x: goExpr("nil"), typ: TNil{}, lit: true}, true
+		return expr{x: ast.NewIdent("nil"), typ: TNil{}, lit: true}, true
 	}
 	for _, form := range []func() (expr, bool){
 		func() (expr, bool) { return f.genToEnum(n) },
@@ -297,7 +297,7 @@ func (f *fctx) genIndexSplat(n *parser.CallNode) (expr, bool) {
 	arm := func(k int) parser.Node {
 		idx := make([]parser.Node, 0, k+len(tail))
 		for i := range k {
-			idx = append(idx, &exprNode{Node: n, e: expr{x: goExpr(fmt.Sprintf("rbSplatElem(%s, %d)", xn.e.src(), i)), typ: at.Args[0]}})
+			idx = append(idx, &exprNode{Node: n, e: expr{x: goCall("rbSplatElem", "", xOf(xn.e), intLit(strconv.Itoa(i))), typ: at.Args[0]}})
 		}
 		return &parser.CallNode{Location: n.Location, Receiver: recv, Name: n.Name, Arguments: &parser.ArgumentsNode{Location: n.Location, Arguments: append(idx, tail...)}}
 	}
@@ -376,7 +376,7 @@ func (f *fctx) symbolToProc(n *parser.CallNode, expected Type) (expr, bool) {
 	switch {
 	case ok && ft.Proc && untypedRest(ft.Params, ft.Rest):
 		// a gem's untyped Proc (decision 244): the first argument receives the name, dispatched at run time
-		return expr{x: goExpr("Ref(" + f.symbolProcAny(sym.Unescaped.Value) + ")"), typ: ft}, true
+		return expr{x: goCall("Ref", "", goExpr(f.symbolProcAny(sym.Unescaped.Value))), typ: ft}, true
 	case ok && ft.Proc:
 		return f.genLambda(n, &parser.BlockArgumentNode{Location: n.Location, Expression: sym}, nil, ft), true
 	}
@@ -416,9 +416,9 @@ func (f *fctx) compactNil(n *parser.CallNode) (expr, bool) {
 	recv := f.genExpr(n.Receiver, nil)
 	elem := t.Args[0].(TOpt).Elem //nolint:forcetypeassert // leafOpt and valOpt hold only for a TOpt
 	if valOpt(t.Args[0]) {
-		return expr{x: goExpr("rbCompactVal(" + recv.src() + ")"), typ: TClass{C: t.C, Args: []Type{elem}}}, true
+		return expr{x: goCall("rbCompactVal", "", xOf(recv)), typ: TClass{C: t.C, Args: []Type{elem}}}, true
 	}
-	return expr{x: goExpr("rbCompactNil(" + recv.src() + ")"), typ: TClass{C: t.C, Args: []Type{elem}}}, true
+	return expr{x: goCall("rbCompactNil", "", xOf(recv)), typ: TClass{C: t.C, Args: []Type{elem}}}, true
 }
 
 // genStringLowering is decisions 377-378's compile-time forms: a literal format string, a String + chain, and compact on
@@ -445,7 +445,7 @@ func (f *fctx) genFoldOrLower(n *parser.CallNode, expected Type) (expr, bool) {
 		return f.genCall(c, expected), true
 	}
 	if f.frozenFlagConst(n) {
-		return expr{x: goExpr("Boolean(false)"), typ: f.cls("Boolean")}, true
+		return expr{x: goCall("Boolean", "", ast.NewIdent("false")), typ: f.cls("Boolean")}, true
 	}
 	return f.genStringLowering(n)
 }

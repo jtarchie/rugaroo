@@ -48,7 +48,7 @@ func (f *fctx) genKernelIntrinsic(n *parser.CallNode, expected Type) (expr, bool
 		if n.Arguments != nil || n.Block != nil {
 			return expr{}, false
 		}
-		return expr{x: goExpr(f.c.sourceDirVar(f.f.Name) + "()"), typ: f.cls("String")}, true
+		return expr{x: callOf(goExpr(f.c.sourceDirVar(f.f.Name))), typ: f.cls("String")}, true
 	case "lambda", "proc":
 		if bn, ok := n.Block.(*parser.BlockNode); ok && n.Arguments == nil {
 			return f.genLambda(n, bn, bn.Parameters, expected), true
@@ -64,19 +64,19 @@ func (f *fctx) genKernelIntrinsic(n *parser.CallNode, expected Type) (expr, bool
 		switch {
 		case f.m.optionalBlockLocal() != "":
 			c, _ := f.genCond(n)
-			return expr{x: goExpr("Boolean(" + c + ")"), typ: f.cls("Boolean")}, true
+			return expr{x: goCall("Boolean", "", goExpr(c)), typ: f.cls("Boolean")}, true
 		case f.m != nil && f.m.Block != nil: // a required block (or an iterator's loop body) is always there
-			return expr{x: goExpr("Boolean(true)"), typ: f.cls("Boolean")}, true
+			return expr{x: goCall("Boolean", "", ast.NewIdent("true")), typ: f.cls("Boolean")}, true
 		}
-		return expr{x: goExpr("Boolean(false)"), typ: f.cls("Boolean")}, true
+		return expr{x: goCall("Boolean", "", ast.NewIdent("false")), typ: f.cls("Boolean")}, true
 	case "alias_method":
 		if f.c.dmSites[n] {
-			return expr{x: goExpr("nil"), typ: TNil{}, lit: true}, true // boot made its alias (decision 330)
+			return expr{x: ast.NewIdent("nil"), typ: TNil{}, lit: true}, true // boot made its alias (decision 330)
 		}
 		return expr{}, false
 	case "define_method", "define_singleton_method":
 		if f.c.dmSites[n] {
-			return expr{x: goExpr("nil"), typ: TNil{}, lit: true}, true // boot made its methods defs (decision 198)
+			return expr{x: ast.NewIdent("nil"), typ: TNil{}, lit: true}, true // boot made its methods defs (decision 198)
 		}
 		if rec := f.c.smSites[n]; rec != nil {
 			return f.genExpr(rec, expected), true
@@ -112,7 +112,7 @@ func (f *fctx) genKernelCall(n *parser.CallNode, expected Type) (expr, bool) {
 		!slices.ContainsFunc(callArgs(n), func(a parser.Node) bool { _, sym := a.(*parser.SymbolNode); return !sym }) {
 		// main's `public`/`private`: top-level defs are private methods of Object already, and rugaroo calls them only
 		// receiverless, so a visibility switch there changes nothing it compiles (decision 364)
-		return expr{x: goExpr("nil"), typ: TNil{}, lit: true}, true
+		return expr{x: ast.NewIdent("nil"), typ: TNil{}, lit: true}, true
 	}
 	if n.Receiver == nil {
 		return f.genKernelIntrinsic(n, expected)
@@ -231,7 +231,7 @@ func (f *fctx) genCall0(n *parser.CallNode, expected Type) expr {
 	var recv expr
 	switch {
 	case (n.Receiver == nil || isSelf(n.Receiver)) && f.dynSelfCall(n.Name):
-		recv = expr{x: goExpr("any(" + f.selfCode + ")"), typ: TAny{}}
+		recv = expr{x: goCall("any", "", goExpr(f.selfCode)), typ: TAny{}}
 	case n.Receiver == nil:
 		recv = expr{x: goExpr(f.selfCode), typ: f.selfType, classObj: f.selfClassObj}
 	default:
@@ -511,7 +511,7 @@ func (f *fctx) narrowRaises(name string, args []parser.Node, e expr) expr {
 	if !ok {
 		return e
 	}
-	return expr{x: goExpr("(" + e.src() + ").(" + f.c.goType(want) + ")"), typ: want, assert: true}
+	return expr{x: &ast.TypeAssertExpr{X: &ast.ParenExpr{X: xOf(e)}, Type: goExpr(f.c.goType(want))}, typ: want, assert: true}
 }
 
 // raisesType is narrowRaises' type: K for a call of name with the one argument K, a class below Exception that
@@ -556,7 +556,7 @@ func (f *fctx) genSpecialClassCall(n *parser.CallNode, cls *Class, expected Type
 		return f.genOpenURI(n, nil, "open", callArgs(n), n.Block), true
 	case cls.RubyName == "ERB" && n.Name == "new":
 		f.c.erbNewTemplate(f.f, n) // checked here; the object only marks the template
-		return expr{x: goExpr("NewERB()"), typ: TClass{C: cls}, ctor: true}, true
+		return expr{x: goCall("NewERB", ""), typ: TClass{C: cls}, ctor: true}, true
 	case n.Name == "new" && cls.RubyName == "Proc" && n.Block != nil:
 		if bn, ok := n.Block.(*parser.BlockNode); ok && n.Arguments == nil { // Proc.new { } is proc { }
 			return f.genLambda(n, bn, bn.Parameters, expected), true
@@ -605,9 +605,9 @@ func (f *fctx) viewCall(n parser.Node, recv expr, name string, args []parser.Nod
 	for _, a := range args {
 		codes = append(codes, f.coerce(a, f.genExpr(a, nil), TAny{}))
 	}
-	raw := expr{x: goExpr(rbDynFn(name) + "(" + strings.Join(codes, ", ") + ")"), typ: TAny{}}
+	raw := expr{x: callOf(goExpr(rbDynFn(name)), goExpr(strings.Join(codes, ", "))), typ: TAny{}}
 	// The raw result stays the view: `x << 1 << 2` sends both to the value.
-	return expr{x: goExpr(f.coerce(n, raw, typed.typ)), typ: typed.typ, view: raw.src()}, true
+	return expr{x: f.coerceX(n, raw, typed.typ), typ: typed.typ, view: raw.src()}, true
 }
 
 // genIntrinsic compiles the methods the transpiler answers itself:
@@ -651,13 +651,13 @@ func (f *fctx) genIntrinsic(n parser.Node, recv expr, name string, args []parser
 			f.errorf(n, "%s takes one class", name)
 		}
 		check := f.isACheck(n, recv, args[0])
-		return expr{x: goExpr("Boolean(" + check + ")"), typ: f.c.universalType(name, 1), lit: check == "true" || check == "false"}, true
+		return expr{x: goCall("Boolean", "", goExpr(check)), typ: f.c.universalType(name, 1), lit: check == "true" || check == "false"}, true
 	}
 	// `!=` is `!(==)` unless overridden: BasicObject#!= as a free func over any would bind == to identity.
 	if name == "!=" {
 		if e := f.resolve(recv.typ, name); e == nil || e.Owner == f.c.classes["BasicObject"] {
 			eq := f.genMethodCall(n, recv, "==", args, block)
-			return expr{x: goExpr("Boolean(!(" + f.truthy(n, eq) + "))"), typ: f.cls("Boolean")}, true
+			return expr{x: goCall("Boolean", "", &ast.UnaryExpr{Op: token.NOT, X: &ast.ParenExpr{X: goExpr(f.truthy(n, eq))}}), typ: f.cls("Boolean")}, true
 		}
 	}
 	return expr{}, false
@@ -722,7 +722,7 @@ func (f *fctx) voidAsNil(recv expr) expr {
 	if recv.src() != "" && !recv.done {
 		f.exprStmt(nodeOf(recv))
 	}
-	return expr{x: goExpr("nil"), typ: TNil{}}
+	return expr{x: ast.NewIdent("nil"), typ: TNil{}}
 }
 
 // partlyLoaded is a block-less call, in a gem method, on a gem class that may define the method in a file the
@@ -932,7 +932,7 @@ func (f *fctx) genCallValue(n *parser.CallNode, expected Type) expr {
 	}
 	f.emitExprStmt(n, e)
 	if val.lit {
-		val.x = goExpr(f.c.goType(val.typ) + "(" + val.src() + ")")
+		val.x = callOf(goExpr(f.c.goType(val.typ)), xOf(val))
 	}
 	return expr{x: val.x, typ: val.typ, classObj: val.classObj, done: true}
 }
@@ -960,7 +960,7 @@ func (f *fctx) genAssignedArg(n *assignedArg, expected Type) expr {
 func (f *fctx) kernelCall(n parser.Node, name string, args []parser.Node) expr {
 	f.implicitCall = true
 	defer func() { f.implicitCall = false }()
-	return f.genMethodCall(n, expr{x: goExpr("rb_main"), typ: f.cls("Object")}, name, args, nil)
+	return f.genMethodCall(n, expr{x: ast.NewIdent("rb_main"), typ: f.cls("Object")}, name, args, nil)
 }
 
 // selfCall is a call on self typed Self: the owner's method, a top-level def, a Class method answered by the class
@@ -1056,7 +1056,7 @@ func (f *fctx) iterCallValue(n *parser.CallNode, recv expr) (expr, bool) {
 		call := *n
 		call.Receiver = &exprNode{Node: n.Receiver, e: recv}
 		f.genStmt(&call, tail{})
-		return expr{x: goExpr("nil"), typ: TNil{}, lit: true}, true
+		return expr{x: ast.NewIdent("nil"), typ: TNil{}, lit: true}, true
 	case !coreEach(e.M):
 		return f.iteratorValue(n), true
 	case f.lenient() && (blockBreaks(b.Body) || blockBreaksValue(b.Body)):
@@ -1093,7 +1093,7 @@ func (f *fctx) brokenIterValue(n *parser.CallNode, recv expr) expr {
 func (f *fctx) iteratorValue(n *parser.CallNode) expr {
 	if f.lenient() && n.Name == "loop" && kernelRecv(n) {
 		f.genStmt(n, tail{})
-		return expr{x: goExpr("nil"), typ: TNil{}, lit: true}
+		return expr{x: ast.NewIdent("nil"), typ: TNil{}, lit: true}
 	}
 	f.errorf(n, "%s with a block is an iterator and can only be used as a statement", n.Name)
 	return expr{}
@@ -1114,7 +1114,7 @@ func (f *fctx) plainObjectNew(n parser.Node, cls *Class, nargs int) expr {
 	if nargs > 0 {
 		f.errorf(n, "wrong number of arguments (given %d, expected 0)", nargs)
 	}
-	return expr{x: goExpr("&" + cls.Name + "{}"), typ: TClass{C: cls}, ctor: true}
+	return expr{x: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: goExpr(cls.Name), Elts: []ast.Expr{}}}, typ: TClass{C: cls}, ctor: true}
 }
 
 // classObjCall is a held class object's `new` of a Hash subclass (`klass.new` on a singleton(HashSubclass), as rack's
@@ -1151,7 +1151,7 @@ func (f *fctx) genAllocate(n parser.Node, recv expr, name string, args []parser.
 		}
 	}
 	f.discardStmt(nodeOf(recv))
-	return expr{x: goExpr("(&" + meta.metaOf.Name + "{})"), typ: TClass{C: meta.metaOf}}, true
+	return expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: goExpr(meta.metaOf.Name), Elts: []ast.Expr{}}}}, typ: TClass{C: meta.metaOf}}, true
 }
 
 // kernelMethodsMRI is `Kernel.methods(false)` on the MRI release .mri-version names; regenerate with
@@ -1172,7 +1172,7 @@ func (f *fctx) includerRootCall(n parser.Node, recv expr, name string, args []pa
 	if f.owner.instanceParam && name == "new" {
 		// ponytail: the constructor is found by name at run time (each extender's takes its own arguments); a static call needs `New` in the constraint
 		x := f.universalCall(n, recv, name, args, block)
-		return expr{x: goExpr("any(" + f.coerce(n, x, TAny{}) + ").(" + instanceTP + ")"), typ: TVar{Name: instanceTP}}, true
+		return expr{x: &ast.TypeAssertExpr{X: goCall("any", "", f.coerceX(n, x, TAny{})), Type: goExpr(instanceTP)}, typ: TVar{Name: instanceTP}}, true
 	}
 	if !f.owner.IsModule || block != nil {
 		return expr{}, false
@@ -1185,7 +1185,7 @@ func (f *fctx) includerRootCall(n parser.Node, recv expr, name string, args []pa
 	if _, ret := f.c.sig(e.M, map[string]Type{}); ret == "" && !f.lenient() {
 		return expr{}, false
 	}
-	self := expr{x: goExpr("any(" + recv.src() + ").(" + e.Owner.objType() + ")"), typ: TClass{C: e.Owner}}
+	self := expr{x: &ast.TypeAssertExpr{X: goCall("any", "", xOf(recv)), Type: goExpr(e.Owner.objType())}, typ: TClass{C: e.Owner}}
 	if e.Owner.IsModule {
 		// a sibling module every includer has (siblingModuleRoot): its body over its own constraint, which each of them
 		// satisfies; typed as one includer, whose resolution of the name it is
@@ -1194,7 +1194,7 @@ func (f *fctx) includerRootCall(n parser.Node, recv expr, name string, args []pa
 			return expr{}, false
 		}
 		e = k.lookup(name)
-		self = expr{x: goExpr("any(" + recv.src() + ").(" + e.Owner.selfName() + "[any])"), typ: TClass{C: k}}
+		self = expr{x: &ast.TypeAssertExpr{X: goCall("any", "", xOf(recv)), Type: &ast.IndexExpr{X: goExpr(e.Owner.selfName()), Index: ast.NewIdent("any")}}, typ: TClass{C: k}}
 	}
 	call := func() expr {
 		saved := f.implicitCall
@@ -1288,11 +1288,11 @@ func (f *fctx) genMethodName(n *parser.CallNode) expr {
 	sym := f.cls("Symbol")
 	if f.m == nil {
 		t := TOpt{Elem: sym}
-		return expr{x: goExpr("(" + f.c.goType(t) + ")(nil)"), typ: t} // typed: `Opt(nil)` could not infer its parameter
+		return expr{x: callOf(&ast.ParenExpr{X: goExpr(f.c.goType(t))}, ast.NewIdent("nil")), typ: t} // typed: `Opt(nil)` could not infer its parameter
 	}
 	name := f.m.Name
 	if n.Name == "__method__" && f.m.aliasOf != "" {
 		name = f.m.aliasOf
 	}
-	return expr{x: goExpr("Symbol(" + strconv.Quote(name) + ")"), typ: sym}
+	return expr{x: goCall("Symbol", "", strLit(name)), typ: sym}
 }

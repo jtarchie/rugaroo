@@ -611,7 +611,7 @@ func localVarRef(n parser.Node) (name string, depth uint32, ok bool) {
 func (f *fctx) genParens(n *parser.ParenthesesNode, expected Type) expr {
 	st, ok := n.Body.(*parser.StatementsNode)
 	if n.Body == nil || ok && st == nil { // `()` is nil (decision 364)
-		return expr{x: goExpr("nil"), typ: TNil{}, lit: true}
+		return expr{x: ast.NewIdent("nil"), typ: TNil{}, lit: true}
 	}
 	if ok && len(st.Body) > 1 { // `(a; b)`: a begin's statements, its value the last
 		return f.genExpr(f.c.rewrite(n, func() parser.Node { return &parser.BeginNode{Location: n.Location, Statements: st} }), expected)
@@ -620,6 +620,6 @@ func (f *fctx) genParens(n *parser.ParenthesesNode, expected Type) expr {
 		f.errorf(n, "parenthesised statement lists are not supported")
 	}
 	e := f.genExpr(st.Body[0], expected)
-	e.x = goExpr("(" + e.src() + ")")
+	e.x = &ast.ParenExpr{X: xOf(e)}
 	return e
 }

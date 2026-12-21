@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
 	"maps"
 	"slices"
 	"strings"
@@ -245,7 +246,7 @@ func (c *Compiler) emitMethod1(m *Method) {
 		iv := c.findIvar(cls, m.Attr)
 		if m.Ret != nil && c.goType(m.Ret) != c.goType(iv.Type) { // a gem reader typed apart from its inherited ivar (`Exception` over @cause's `Exception?`)
 			f := c.newFctx(m.File, cls, m)
-			code := f.coerce(nil, expr{x: goExpr(ivarPath("self", iv)), typ: iv.Type}, m.Ret)
+			code := f.coerce(nil, expr{x: ivarPathX(ast.NewIdent("self"), iv), typ: iv.Type}, m.Ret)
 			c.w("func (self %s) %s() %s { return %s }\n\n", c.recvType(cls), m.GoName, c.goType(m.Ret), code)
 			return
 		}

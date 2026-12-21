@@ -168,6 +168,9 @@ func render(b *strings.Builder, x ast.Expr) {
 			}
 			render(b, a)
 		}
+		if x.Ellipsis.IsValid() {
+			b.WriteString("...")
+		}
 		b.WriteByte(')')
 	case *ast.BasicLit:
 		b.WriteString(x.Value)
@@ -199,6 +202,58 @@ func render(b *strings.Builder, x ast.Expr) {
 		b.WriteByte('[')
 		render(b, x.Index)
 		b.WriteByte(']')
+	case *ast.BinaryExpr:
+		render(b, x.X)
+		b.WriteString(" " + x.Op.String() + " ")
+		render(b, x.Y)
+	case *ast.KeyValueExpr:
+		render(b, x.Key)
+		b.WriteString(": ")
+		render(b, x.Value)
+	case *ast.CompositeLit:
+		render(b, x.Type)
+		b.WriteByte('{')
+		for i, e := range x.Elts {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			render(b, e)
+		}
+		b.WriteByte('}')
+	case *ast.ArrayType:
+		b.WriteByte('[')
+		if x.Len != nil {
+			render(b, x.Len)
+		}
+		b.WriteByte(']')
+		render(b, x.Elt)
+	case *ast.MapType:
+		b.WriteString("map[")
+		render(b, x.Key)
+		b.WriteByte(']')
+		render(b, x.Value)
+	case *ast.IndexListExpr:
+		render(b, x.X)
+		b.WriteByte('[')
+		for i, e := range x.Indices {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			render(b, e)
+		}
+		b.WriteByte(']')
+	case *ast.SliceExpr:
+		render(b, x.X)
+		b.WriteByte('[')
+		if x.Low != nil {
+			render(b, x.Low)
+		}
+		b.WriteByte(':')
+		if x.High != nil {
+			render(b, x.High)
+		}
+		b.WriteByte(']')
+	case nil:
 	default:
 		_ = printer.Fprint(b, token.NewFileSet(), x) // a node built as Go syntax, not by goCall
 	}
@@ -241,4 +296,25 @@ func nodeOf(e expr) ast.Expr {
 // assertX is x.(typ), typ given as Go type text.
 func assertX(x ast.Expr, typ string) ast.Expr {
 	return &ast.TypeAssertExpr{X: x, Type: goExpr(typ)}
+}
+
+// xOf is e's node, an empty leaf for no Go.
+func xOf(e expr) ast.Expr {
+	if e.x == nil {
+		return leaf("")
+	}
+	return e.x
+}
+
+// callOf is fun(args...).
+func callOf(fun ast.Expr, args ...ast.Expr) *ast.CallExpr { return &ast.CallExpr{Fun: fun, Args: args} }
+
+// spreadCall is fun(args...) with its last argument spread (`xs...`).
+func spreadCall(fun ast.Expr, args ...ast.Expr) *ast.CallExpr {
+	return &ast.CallExpr{Fun: fun, Args: args, Ellipsis: 1}
+}
+
+// selX is x.name.
+func selX(x ast.Expr, name string) *ast.SelectorExpr {
+	return &ast.SelectorExpr{X: x, Sel: ast.NewIdent(name)}
 }

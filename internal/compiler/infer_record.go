@@ -354,7 +354,7 @@ func (f *fctx) recAbsent(n *parser.CallNode) (expr, bool) {
 	f.openIf(&ast.ExprStmt{X: leaf(fmt.Sprintf("_, has := %s.rbGet(Symbol(%q))", recv.src(), key))}, leaf("has"))
 	f.emit("\tpanic(NewTypeError(Ref(String(%q))))", "rugaroo: key :"+key+" in a Hash no call was seen to give it")
 	f.emit("}")
-	return expr{x: goExpr("nil"), typ: TNil{}}, true
+	return expr{x: ast.NewIdent("nil"), typ: TNil{}}, true
 }
 
 // noteRecUse records what argument an gives parameter p's shape: its fields when it is a record, a mark that the

@@ -36,7 +36,7 @@ func (f *fctx) genSugar(n parser.Node) expr {
 				iv = f.c.findIvar(f.owner, v.Name)
 			}
 			if iv == nil {
-				return expr{x: goExpr("nil"), typ: TNil{}}
+				return expr{x: ast.NewIdent("nil"), typ: TNil{}}
 			}
 			set := ivarIsSet(f.selfCode, iv)
 			switch {
@@ -56,17 +56,17 @@ func (f *fctx) genSugar(n parser.Node) expr {
 		}
 		kind := f.definedKind(n.Value)
 		if kind == "" {
-			return expr{x: goExpr("nil"), typ: TNil{}}
+			return expr{x: ast.NewIdent("nil"), typ: TNil{}}
 		}
 		f.c.strLits[kind] = true // MRI's answers are frozen literals
-		return expr{x: goExpr(strconv.Quote(kind)), typ: f.cls("String"), lit: true}
+		return expr{x: strLit(kind), typ: f.cls("String"), lit: true}
 	case *parser.SourceLineNode:
 		return expr{x: goExpr(strconv.Itoa(f.f.line(n.Location.StartOffset))), typ: f.cls("Integer"), lit: true}
 	case *parser.ImplicitNode: // `{ a: }` reads the local or method a
 		return f.genExpr(n.Value, nil)
 	case *parser.InterpolatedSymbolNode:
 		s := f.genInterp(&parser.InterpolatedStringNode{Location: n.Location, Parts: n.Parts})
-		return expr{x: goExpr("Symbol(" + s.src() + ")"), typ: f.cls("Symbol")}
+		return expr{x: goCall("Symbol", "", xOf(s)), typ: f.cls("Symbol")}
 	}
 	f.c.unsupported(f.f, n)
 	return expr{}
@@ -85,7 +85,7 @@ func (f *fctx) genLiteral(n parser.Node) (expr, bool) {
 			f.errorf(n, "%%x{} is only allowed as the whole body of a prelude method")
 		}
 		f.c.strLits[n.Unescaped.Value] = true
-		cmd := expr{x: goExpr(strconv.Quote(n.Unescaped.Value)), typ: f.cls("String"), lit: true}
+		cmd := expr{x: strLit(n.Unescaped.Value), typ: f.cls("String"), lit: true}
 		return f.kernelCall(n, "__backtick", []parser.Node{&exprNode{Node: n, e: cmd}}), true
 	case *parser.InterpolatedXStringNode:
 		cmd := f.genInterp(&parser.InterpolatedStringNode{Location: n.Location, Parts: n.Parts})
@@ -112,16 +112,16 @@ func (f *fctx) genLiteral(n parser.Node) (expr, bool) {
 		}
 		return lit(&ast.BasicLit{Kind: token.FLOAT, Value: f.f.text(n.Location)}, f.cls("Float")), true
 	case *parser.RationalNode:
-		return expr{x: goExpr(fmt.Sprintf("rbRat(%d, %d)", n.Numerator, n.Denominator)), typ: f.cls("Rational")}, true
+		return expr{x: goCall("rbRat", "", intLit(strconv.FormatInt(n.Numerator, 10)), intLit(strconv.FormatInt(n.Denominator, 10))), typ: f.cls("Rational")}, true
 	case *parser.ImaginaryNode:
 		im := f.genExpr(n.Numeric, nil)
-		return expr{x: goExpr("(&Complex{Integer(0), " + f.coerce(n, im, TAny{}) + "})"), typ: f.cls("Complex")}, true
+		return expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: ast.NewIdent("Complex"), Elts: []ast.Expr{goCall("Integer", "", intLit("0")), f.coerceX(n, im, TAny{})}}}}, typ: f.cls("Complex")}, true
 	case *parser.TrueNode:
-		return expr{x: goExpr("true"), typ: f.cls("Boolean"), lit: true}, true
+		return expr{x: ast.NewIdent("true"), typ: f.cls("Boolean"), lit: true}, true
 	case *parser.FalseNode:
-		return expr{x: goExpr("false"), typ: f.cls("Boolean"), lit: true}, true
+		return expr{x: ast.NewIdent("false"), typ: f.cls("Boolean"), lit: true}, true
 	case *parser.NilNode:
-		return expr{x: goExpr("nil"), typ: TNil{}}, true
+		return expr{x: ast.NewIdent("nil"), typ: TNil{}}, true
 	case *parser.SelfNode:
 		return expr{x: goExpr(f.selfCode), typ: f.selfType, classObj: f.selfClassObj}, true
 	case *parser.SymbolNode:
@@ -142,14 +142,14 @@ func (f *fctx) genLiteral(n parser.Node) (expr, bool) {
 func (f *fctx) genInterp(n *parser.InterpolatedStringNode) expr {
 	ips := f.interpParts(n.Parts, nil)
 	if f.interpAppend(ips) {
-		return expr{x: goExpr("String(" + ips[0].code + ")"), typ: f.cls("String")}
+		return expr{x: goCall("String", "", goExpr(ips[0].code)), typ: f.cls("String")}
 	}
 	parts := make([]string, len(ips))
 	for i, p := range ips {
 		parts[i] = p.code
 	}
 	if len(parts) == 0 {
-		return expr{x: goExpr(`""`), typ: f.cls("String"), lit: true}
+		return expr{x: strLit(""), typ: f.cls("String"), lit: true}
 	}
 	allLit := true
 	for _, p := range parts {
@@ -158,10 +158,10 @@ func (f *fctx) genInterp(n *parser.InterpolatedStringNode) expr {
 		}
 	}
 	if allLit {
-		return expr{x: goExpr("String(" + strings.Join(parts, " + ") + ")"), typ: f.cls("String")}
+		return expr{x: goCall("String", "", goExpr(strings.Join(parts, " + "))), typ: f.cls("String")}
 	}
 	if len(parts) == 1 { // "#{x}" is a new String, never x or x.to_s itself
-		return expr{x: goExpr("rbStrClone(" + parts[0] + ")"), typ: f.cls("String")}
+		return expr{x: goCall("rbStrClone", "", goExpr(parts[0])), typ: f.cls("String")}
 	}
 	// Go's + hands back its lone non-empty operand itself, so `"#{a}#{""}"` would be a (and frozen with it): two
 	// non-empty literal parts can never be alone, one is checked for by identity, and none goes through rbConcat
@@ -173,11 +173,11 @@ func (f *fctx) genInterp(n *parser.InterpolatedStringNode) expr {
 	}
 	switch len(lits) {
 	case 0:
-		return expr{x: goExpr("rbConcat(" + strings.Join(parts, ", ") + ")"), typ: f.cls("String")}
+		return expr{x: goCall("rbConcat", "", goExpr(strings.Join(parts, ", "))), typ: f.cls("String")}
 	case 1:
-		return expr{x: goExpr("rbNewStr(" + lits[0] + ", " + strings.Join(parts, " + ") + ")"), typ: f.cls("String")}
+		return expr{x: goCall("rbNewStr", "", goExpr(lits[0]), goExpr(strings.Join(parts, " + "))), typ: f.cls("String")}
 	}
-	return expr{x: goExpr("(" + strings.Join(parts, " + ") + ")"), typ: f.cls("String")}
+	return expr{x: &ast.ParenExpr{X: goExpr(strings.Join(parts, " + "))}, typ: f.cls("String")}
 }
 
 // interpPart is one piece of an interpolation: its Go String expression, and what interpAppend needs to build it in place.
@@ -210,7 +210,7 @@ func (f *fctx) interpParts(ps []parser.Node, parts []interpPart) []interpPart {
 			if late { // MRI reads a part's bytes when it joins them: a later part's append shows in this one (decision 543, S3)
 				t := f.newTmp()
 				f.define(t, nodeOf(e))
-				e = expr{x: goExpr(t + ".str()"), typ: f.cls("String")}
+				e = expr{x: methodCall(goExpr(t), "str"), typ: f.cls("String")}
 			} else {
 				e = f.strSnap(e)
 			}

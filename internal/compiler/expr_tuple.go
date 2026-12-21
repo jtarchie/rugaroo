@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
 	"strings"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
@@ -38,7 +39,7 @@ func (f *fctx) tupleLiteral(n parser.Node, elems []expr) (expr, bool) {
 		codes[i] = f.coerce(n, e, e.typ)
 	}
 	tt := TTuple{Elems: ts}
-	return expr{x: goExpr(f.c.goType(tt) + "{" + strings.Join(codes, ", ") + "}"), typ: tt}, true
+	return expr{x: &ast.CompositeLit{Type: goExpr(f.c.goType(tt)), Elts: []ast.Expr{goExpr(strings.Join(codes, ", "))}}, typ: tt}, true
 }
 
 // tupleAsArray reports an Array method a tuple answers on the Array of its fields: any in gem code, else one that
@@ -117,11 +118,11 @@ func (f *fctx) tupleCall(n parser.Node, recv expr, name string, args []parser.No
 			return f.tupleArray(n, recv, tt)
 		}
 	case "to_json":
-		return expr{x: goExpr(recv.src() + ".ToJson(" + strings.Join(f.jsonArgs(args), ", ") + ")"), typ: f.cls("String")}
+		return expr{x: methodCall(xOf(recv), "ToJson", goExpr(strings.Join(f.jsonArgs(args), ", "))), typ: f.cls("String")}
 	case "<=>":
 		if oneArg {
 			a := f.genExpr(args[0], recv.typ)
-			return expr{x: goExpr(recv.src() + ".Op_cmp(" + f.coerce(args[0], a, recv.typ) + ")"), typ: f.cls("Integer")}
+			return expr{x: methodCall(xOf(recv), "Op_cmp", f.coerceX(args[0], a, recv.typ)), typ: f.cls("Integer")}
 		}
 	case "==":
 		if oneArg {
@@ -130,7 +131,7 @@ func (f *fctx) tupleCall(n parser.Node, recv expr, name string, args []parser.No
 			if !typeEq(a.typ, recv.typ) {
 				code = f.coerce(args[0], a, TAny{})
 			}
-			return expr{x: goExpr(recv.src() + ".Op_eq(" + code + ")"), typ: f.cls("Boolean")}
+			return expr{x: methodCall(xOf(recv), "Op_eq", goExpr(code)), typ: f.cls("Boolean")}
 		}
 	case "pack": // a mixed literal like [str, n].pack("a4N") is a tuple; rbPack takes its fields as one []any (decision 138)
 		if oneArg {
@@ -141,7 +142,7 @@ func (f *fctx) tupleCall(n parser.Node, recv expr, name string, args []parser.No
 			for i := range tt.Elems {
 				fields[i] = fmt.Sprintf("%s.F%d", code, i)
 			}
-			return expr{x: goExpr("String(rbPack([]any{" + strings.Join(fields, ", ") + "}, string(" + format + ")))"), typ: str}
+			return expr{x: goCall("String", "", goCall("rbPack", "", &ast.CompositeLit{Type: &ast.ArrayType{Elt: ast.NewIdent("any")}, Elts: []ast.Expr{goExpr(strings.Join(fields, ", "))}}, goCall("string", "", goExpr(format)))), typ: str}
 		}
 	}
 	if e := f.c.classes["Object"].lookup(name); e != nil && !untypedIntrinsics[name] {

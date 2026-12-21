@@ -184,14 +184,14 @@ func (f *fctx) genRunEval(n *parser.CallNode, units []evalUnit) expr {
 				f.emit("	%s = nil", res)
 			}
 		} else {
-			f.emit("	%s = %s", res, f.coerce(n, expr{x: goExpr("(" + codes[i] + ")()"), typ: types[i]}, t))
+			f.emit("	%s = %s", res, f.coerce(n, expr{x: callOf(&ast.ParenExpr{X: goExpr(codes[i])}), typ: types[i]}, t))
 		}
 	}
 	f.caseClause(nil)
 	f.emit("	panic(NewNotImplementedError(Ref(String(%q + %s))))", "rugaroo: a string eval the trace did not run: ", tmp)
 	f.emit("}")
 	if isVoid(t) {
-		return expr{x: goExpr("nil"), typ: TNil{}, lit: true}
+		return expr{x: ast.NewIdent("nil"), typ: TNil{}, lit: true}
 	}
 	return expr{x: goExpr(res), typ: t}
 }
@@ -407,7 +407,7 @@ func (f *fctx) genEvalSwitch(n *parser.CallNode, units []evalUnit) expr {
 	f.caseClause(nil)
 	f.emit("\tpanic(NewNotImplementedError(Ref(String(%q + %s))))", "rugaroo: a string eval boot did not run: ", tmp)
 	f.emit("}")
-	return expr{x: goExpr("nil"), typ: TNil{}, lit: true}
+	return expr{x: ast.NewIdent("nil"), typ: TNil{}, lit: true}
 }
 
 // wrapBigLiterals rewrites each decimal Integer literal past int64 in an eval's source as its value mod 2**64, as a

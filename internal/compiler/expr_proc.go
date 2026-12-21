@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
 	"slices"
 	"strconv"
 	"strings"
@@ -38,7 +39,7 @@ func (f *fctx) genLambda(n, block, params parser.Node, expected Type) expr {
 	var code string
 	if src != "" && f.c.round { // its still-untyped parameters may break the body this round: its calls must still record what they pass
 		if f.attempt(func() { code = f.genClosure(n, block, sig, env) }) != nil {
-			return expr{x: goExpr("nil"), typ: TFunc{Params: sig.Params, Ret: TAny{}, Proc: true, Src: src, Rest: sig.Rest}}
+			return expr{x: ast.NewIdent("nil"), typ: TFunc{Params: sig.Params, Ret: TAny{}, Proc: true, Src: src, Rest: sig.Rest}}
 		}
 	} else {
 		code = f.genClosure(n, block, sig, env)
@@ -47,7 +48,7 @@ func (f *fctx) genLambda(n, block, params parser.Node, expected Type) expr {
 	if l, ok := n.(*parser.LambdaNode); ok && f.f.lambdaOpt[l] > 0 { // `->(value, local = false)` takes 1 or 2 (net-ftp's TIME_PARSER, decision 416)
 		f.c.noteProcMinArity(ft, len(sig.Params)-f.f.lambdaOpt[l])
 	}
-	return expr{x: goExpr("Ref(" + code + ")"), typ: ft}
+	return expr{x: goCall("Ref", "", goExpr(code)), typ: ft}
 }
 
 // paramsNode is a literal's parameter list node, nil when it has none.
@@ -114,14 +115,14 @@ func (f *fctx) procSplatInvoke(recv expr, t TFunc, a parser.Node) expr {
 	codes := make([]string, 0, len(t.Params))
 	for i := range lead {
 		f.noteUse(Param{Pending: t.Src.arg(i)}, a, TAny{})
-		el := flatOpt(expr{x: goExpr(fmt.Sprintf("rbSplatAt(%s, %d)", ary, i)), typ: TOpt{Elem: TAny{}}})
+		el := flatOpt(expr{x: goCall("rbSplatAt", "", goExpr(ary), intLit(strconv.Itoa(i))), typ: TOpt{Elem: TAny{}}})
 		codes = append(codes, f.coerce(a, el, t.Params[i]))
 	}
 	if t.Rest {
 		f.noteUse(Param{Pending: t.Src.arg(lead)}, a, TAny{})
 		codes = append(codes, fmt.Sprintf("rbMidSplat(%s, %d, 0).s...", ary, lead))
 	}
-	return expr{x: goExpr(derefCode(recv.src()) + "(" + strings.Join(codes, ", ") + ")"), typ: t.Ret}
+	return expr{x: callOf(goExpr(derefCode(recv.src())), goExpr(strings.Join(codes, ", "))), typ: t.Ret}
 }
 
 // noteProcMinArity records that a Proc of ft's Go type may be called with as few as n arguments: a dynamic call checks the
@@ -330,7 +331,7 @@ func (f *fctx) genInstanceEval(n *parser.CallNode, recv expr) (expr, bool) {
 		env := map[string]Type{}
 		sig := &BlockSig{Ret: TVar{Name: "Ret_"}, Self: recv.typ}
 		code := f.genClosure(n, b, sig, env)
-		return expr{x: goExpr(code + "(" + recv.src() + ")"), typ: subst(sig.Ret, env)}, true
+		return expr{x: callOf(goExpr(code), xOf(recv)), typ: subst(sig.Ret, env)}, true
 	case *parser.BlockArgumentNode:
 		return f.evalProcArg(n, b, recv, args, exec), true
 	}
@@ -359,7 +360,7 @@ func (f *fctx) evalProcArg(n *parser.CallNode, b *parser.BlockArgumentNode, recv
 			tmp := f.newTmp()
 			f.define(tmp, nodeOf(p))
 			f.emit("if %s == nil {\n\tpanic(NewArgumentError(Ref(String(%q))))\n}", tmp, "wrong number of arguments (given 0, expected 1..3)")
-			p = expr{x: goExpr("(*" + tmp + ")"), typ: ft}
+			p = expr{x: &ast.ParenExpr{X: &ast.StarExpr{X: goExpr(tmp)}}, typ: ft}
 		}
 	}
 	pt, ok := p.typ.(TFunc)
@@ -398,7 +399,7 @@ func (f *fctx) evalProcArg(n *parser.CallNode, b *parser.BlockArgumentNode, recv
 		e := f.genExpr(a, pt0)
 		codes = append(codes, f.coerce(a, e, pt0))
 	}
-	return expr{x: goExpr(derefCode(p.src()) + "(" + strings.Join(codes, ", ") + ")"), typ: pt.Ret}
+	return expr{x: callOf(goExpr(derefCode(p.src())), goExpr(strings.Join(codes, ", "))), typ: pt.Ret}
 }
 
 // evalProcArgs is the values instance_eval/instance_exec passes the Proc pt: decision 183's unannotated &block takes any
@@ -423,10 +424,10 @@ func (f *fctx) gemStringEval(n *parser.CallNode) expr {
 	if f.m != nil && f.m.Name == "method_missing" && n.Name != "instance_eval" {
 		// a method_missing memoizing the name it answers as a def (bindata's BasePrimitive): without it, the next
 		// call reaches method_missing again and gets the same answer (decision 324)
-		return expr{x: goExpr("nil"), typ: TNil{}, lit: true}
+		return expr{x: ast.NewIdent("nil"), typ: TNil{}, lit: true}
 	}
 	msg := fmt.Sprintf("rugaroo: %s of a String at run time is not supported (%s:%d)", n.Name, f.f.Name, f.f.line(n.Location.StartOffset))
-	return expr{x: goExpr(fmt.Sprintf("panic(NewNotImplementedError(Ref(String(%q))))", msg)), typ: TVoid{}, stmt: true, noreturn: true}
+	return expr{x: goCall("panic", "", goCall("NewNotImplementedError", "", goCall("Ref", "", goCall("String", "", strLit(msg))))), typ: TVoid{}, stmt: true, noreturn: true}
 }
 
 // evalUntypedBlock is a gem's instance_eval/instance_exec of an untyped &block (bindata's `parser.instance_eval(&block)`):
@@ -442,7 +443,7 @@ func (f *fctx) evalUntypedBlock(n parser.Node, p, recv expr, args []parser.Node,
 			codes = append(codes, f.coerce(a, f.genExpr(a, nil), TAny{}))
 		}
 	}
-	return expr{x: goExpr("rbEvalBlock(" + strings.Join(codes, ", ") + ")"), typ: TAny{}}
+	return expr{x: goCall("rbEvalBlock", "", goExpr(strings.Join(codes, ", "))), typ: TAny{}}
 }
 
 // procCall is a method on a Proc value.
@@ -462,7 +463,7 @@ func (f *fctx) procCall(n parser.Node, recv expr, t TFunc, name string, args []p
 		return expr{x: goExpr(strconv.Itoa(arity)), typ: f.cls("Integer"), lit: true}
 	case "lambda?":
 		f.discard(recv)
-		return expr{x: goExpr("true"), typ: f.cls("Boolean"), lit: true}
+		return expr{x: ast.NewIdent("true"), typ: f.cls("Boolean"), lit: true}
 	case "parameters":
 		return f.procParameters(recv, t)
 	case "to_proc":
@@ -523,7 +524,7 @@ func (f *fctx) procInvoke(n parser.Node, recv expr, t TFunc, args []parser.Node)
 		if !ok {
 			spread = "[]any{" + strings.Join(f.anyArgs(args[last:]), ", ") + "}"
 		}
-		return expr{x: goExpr(derefCode(recv.src()) + "(" + strings.Join(append(codes, spread+"..."), ", ") + ")"), typ: t.Ret}
+		return expr{x: callOf(goExpr(derefCode(recv.src())), goExpr(strings.Join(append(codes, spread+"..."), ", "))), typ: t.Ret}
 	}
 	switch {
 	case t.Rest && len(args) < last:
@@ -559,7 +560,7 @@ func (f *fctx) procInvoke(n parser.Node, recv expr, t TFunc, args []parser.Node)
 		}
 		f.errorf(n, "a Proc whose self is rebound by instance_eval cannot be called with call/./[]: it takes no lexical self (decision 164)")
 	}
-	return expr{x: goExpr(derefCode(recv.src()) + "(" + strings.Join(codes, ", ") + ")"), typ: t.Ret}
+	return expr{x: callOf(goExpr(derefCode(recv.src())), goExpr(strings.Join(codes, ", "))), typ: t.Ret}
 }
 
 // procCompose is a Proc's >> or <<: a ref'd closure calling one Proc then the
@@ -654,7 +655,7 @@ func (f *fctx) procInvokeLoose(recv expr, t TFunc, args []parser.Node) expr {
 		// block of several parameters spreads (`yield(*pair)` into `|key, value|`; decision 444)
 		codes[0] = "rbYieldOne(" + all + ")"
 	}
-	return expr{x: goExpr(derefCode(recv.src()) + "(" + strings.Join(codes, ", ") + ")"), typ: t.Ret}
+	return expr{x: callOf(goExpr(derefCode(recv.src())), goExpr(strings.Join(codes, ", "))), typ: t.Ret}
 }
 
 // procLiteral: `-> { }`, `proc { }`, `lambda { }`.

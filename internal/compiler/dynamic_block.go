@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
 	"maps"
 	"slices"
 	"strings"
@@ -36,7 +37,7 @@ func (c *Compiler) dynBlockArg(f *fctx, m *Method, env map[string]Type) parser.N
 		f.emit("\tblkFn_ = blk_.fn")
 		f.emit("}")
 		ft := TFunc{Params: []Type{TAny{}}, Rest: true, Ret: TAny{}}
-		return &parser.BlockArgumentNode{Expression: &exprNode{e: expr{x: goExpr("blkFn_"), typ: ft}}}
+		return &parser.BlockArgumentNode{Expression: &exprNode{e: expr{x: ast.NewIdent("blkFn_"), typ: ft}}}
 	}
 	params := make([]string, len(m.Block.Params))
 	vals := make([]string, len(m.Block.Params))
@@ -77,9 +78,9 @@ func (c *Compiler) dynBlockArg(f *fctx, m *Method, env map[string]Type) parser.N
 	}
 	f.assignTo("_", leaf("blkFn_"))
 	if m.Block.Optional && !m.Iterator && self == nil { // as it is: a Proc wrapped around it would never be nil (decision 307)
-		return &parser.BlockArgumentNode{Expression: &exprNode{e: expr{x: goExpr("blkFn_"), typ: TFunc{Params: ps, Ret: ret}}}}
+		return &parser.BlockArgumentNode{Expression: &exprNode{e: expr{x: ast.NewIdent("blkFn_"), typ: TFunc{Params: ps, Ret: ret}}}}
 	}
-	return &parser.BlockArgumentNode{Expression: &exprNode{e: expr{x: goExpr("(&blkFn_)"), typ: ft}}} // a Proc value is boxed: .call derefs it
+	return &parser.BlockArgumentNode{Expression: &exprNode{e: expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: ast.NewIdent("blkFn_")}}, typ: ft}}} // a Proc value is boxed: .call derefs it
 }
 
 // dynCallBlock takes a dynamic call's block off its arguments (decision 243): the method's block, or dropped when it

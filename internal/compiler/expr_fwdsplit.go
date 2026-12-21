@@ -1,7 +1,6 @@
 package compiler
 
 import (
-	"fmt"
 	"strconv"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
@@ -91,7 +90,7 @@ func (f *fctx) genSplatSwitch(n *parser.CallNode) (expr, bool) {
 		if k > 0 {
 			idx := make([]parser.Node, k)
 			for i := range k {
-				idx[i] = &exprNode{Node: n, e: expr{x: goExpr(fmt.Sprintf("rbSplatElem(%s, %d)", xn.e.src(), i)), typ: at.Args[0]}}
+				idx[i] = &exprNode{Node: n, e: expr{x: goCall("rbSplatElem", "", xOf(xn.e), intLit(strconv.Itoa(i))), typ: at.Args[0]}}
 			}
 			c.Arguments = &parser.ArgumentsNode{Location: n.Location, Arguments: idx}
 		}

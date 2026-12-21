@@ -143,7 +143,7 @@ func (f *fctx) instanceResult(e *entry, recv expr, r expr) expr {
 	if opt {
 		return expr{x: goExpr("func() " + g + " { v, _ := any(" + boxed + ").(" + g + "); return v }()"), typ: TOpt{Elem: want}}
 	}
-	return expr{x: goExpr("any(" + boxed + ").(" + g + ")"), typ: want}
+	return expr{x: &ast.TypeAssertExpr{X: goCall("any", "", goExpr(boxed)), Type: goExpr(g)}, typ: want}
 }
 
 // selfInstance: in a module only classes extend, a class method's `-> instance` called on self is the extender's instance, the body's Instance.
@@ -157,7 +157,7 @@ func (f *fctx) selfInstance(e *entry, x expr) (expr, bool) {
 		t := TOpt{Elem: TVar{Name: instanceTP}}
 		return expr{x: goExpr("func() " + f.c.goType(t) + " { v, ok := any(" + boxed + ").(" + instanceTP + "); if !ok { return nil }; return &v }()"), typ: t}, true
 	}
-	return expr{x: goExpr("any(" + boxed + ").(" + instanceTP + ")"), typ: TVar{Name: instanceTP}}, true
+	return expr{x: &ast.TypeAssertExpr{X: goCall("any", "", goExpr(boxed)), Type: goExpr(instanceTP)}, typ: TVar{Name: instanceTP}}, true
 }
 
 func (f *fctx) callEntryAny(n parser.Node, e *entry, recv expr, args []parser.Node, block parser.Node) expr {
@@ -587,7 +587,7 @@ func (f *fctx) callMethod0(n parser.Node, e *entry, recv expr, args []parser.Nod
 		if t := f.constGetType(recv, args); t != nil {
 			if isOpt(t) {
 				// the constant table holds T? as T or nil (see Opt)
-				out.x = goExpr(f.coerce(n, expr{x: out.x, typ: TAny{}}, t))
+				out.x = f.coerceX(n, expr{x: out.x, typ: TAny{}}, t)
 			} else {
 				out.x, out.assert = assertX(out.x, f.c.goType(t)), true
 			}
@@ -630,7 +630,7 @@ func flatOpt(e expr) expr {
 	case isUnion(o.Elem): // E? with E = A | B: the box opens into the union, nil a member (decision 150)
 		return withNode(goCall("Opt", "", nodeOf(e)), flatOptType(e.typ))
 	case isOpt(o.Elem): // E? with E = T?: Go's *(T?), opened to T? whatever T? is (a box, a leaf's *C, an interface)
-		return expr{x: goExpr("rbFlatNil(" + e.src() + ")"), typ: flatOptType(e.typ)}
+		return expr{x: goCall("rbFlatNil", "", xOf(e)), typ: flatOptType(e.typ)}
 	}
 	return e
 }
@@ -787,7 +787,7 @@ func (f *fctx) coreEachValue(n parser.Node, m *Method, recv expr, block parser.N
 // nilSelf is recv as an Object free func's `self any`: nil itself, not a typed nil pointer (decision 362).
 func (f *fctx) nilSelf(recv expr, m *Method) expr {
 	if m.Owner.universal && isClass(recv.typ, "NilClass") && f.c.plainSelf(m) {
-		recv.x = goExpr("rbNilAny(" + recv.src() + ")")
+		recv.x = goCall("rbNilAny", "", xOf(recv))
 	}
 	return recv
 }
@@ -1133,7 +1133,7 @@ func (f *fctx) gemCallShortcut(n parser.Node, e *entry, recv expr, args []parser
 	}
 	if call, ok := n.(*parser.CallNode); ok && call.Name == "**" && e.M.Name == "**" && f.intMode() == "promote" && e.M.Owner == f.c.classes["Integer"] {
 		if v, ok := f.foldInt(n); ok && v.IsInt64() { // `10 ** 12` under promote: a constant that fits stays an Integer (decision 372)
-			return expr{x: goExpr("Integer(" + v.String() + ")"), typ: f.cls("Integer"), lit: true}, true
+			return expr{x: goCall("Integer", "", goExpr(v.String())), typ: f.cls("Integer"), lit: true}, true
 		}
 	}
 	return expr{}, false
@@ -1146,7 +1146,7 @@ func (f *fctx) gemIntegerCall(n parser.Node, e *entry, recv expr, args []parser.
 	if isCall && call.Name == e.M.Name { // not case's `when 0`, which hands its === the literal
 		if v, ok := f.foldInt(n); ok {
 			if v.IsInt64() {
-				return expr{x: goExpr("Integer(" + v.String() + ")"), typ: f.cls("Integer"), lit: true}, true
+				return expr{x: goCall("Integer", "", goExpr(v.String())), typ: f.cls("Integer"), lit: true}, true
 			}
 			f.warn(n, "Integer %s does not fit in 64 bits (no Bignum); using the nearest", v)
 			bound := "Integer(9223372036854775807)" // math.MaxInt64 spelled out: a gem local named math would shadow the package
@@ -1158,7 +1158,7 @@ func (f *fctx) gemIntegerCall(n parser.Node, e *entry, recv expr, args []parser.
 	}
 	if e.M.Name == "<<" && len(args) == 1 && !isSplat(args[0]) {
 		a := f.genExpr(args[0], f.cls("Integer"))
-		return expr{x: goExpr("rbIntShlWrap(" + f.coerce(n, recv, f.cls("Integer")) + ", " + f.coerce(args[0], a, f.cls("Integer")) + ")"), typ: f.cls("Integer")}, true
+		return expr{x: goCall("rbIntShlWrap", "", f.coerceX(n, recv, f.cls("Integer")), f.coerceX(args[0], a, f.cls("Integer"))), typ: f.cls("Integer")}, true
 	}
 	return expr{}, false
 }
@@ -1249,7 +1249,7 @@ func (f *fctx) leafSelf(e expr, cls *Class) expr {
 	if !isSelfVar(e.typ) || cls == nil || !cls.leaf() || f.m == nil || f.c.plainSelf(f.m) {
 		return e
 	}
-	e.x = goExpr("any(" + e.src() + ").(*" + cls.Name + ")")
+	e.x = &ast.TypeAssertExpr{X: goCall("any", "", xOf(e)), Type: &ast.StarExpr{X: goExpr(cls.Name)}}
 	return e
 }
 
@@ -1353,12 +1353,12 @@ func (f *fctx) valOptNils(m *Method, codes []ast.Expr, restIdx int, env map[stri
 // genericOpt is flatOpt for code generic Go produced as *E: an Integer?/Float? is copied out to its rbOpt (decision 396).
 func genericOpt(e expr) expr {
 	if valOpt(e.typ) {
-		e.x = goExpr("rbOptFromPtr(" + e.src() + ")")
+		e.x = goCall("rbOptFromPtr", "", xOf(e))
 		return e
 	}
 	if o, ok := e.typ.(TOpt); ok {
 		if nilObj(o.Elem) { // a leaf's C? is *C: Go's generic **C opened (decision 360; `a, b = tokens` of a Struct class, regexp_parser's Lexer)
-			e.x = goExpr("rbFlatNil(" + e.src() + ")")
+			e.x = goCall("rbFlatNil", "", xOf(e))
 			return e
 		}
 	}

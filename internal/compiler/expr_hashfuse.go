@@ -87,7 +87,7 @@ func (f *fctx) fuseResult(n parser.Node, v Type, op string, value parser.Node) b
 		return false
 	}
 	var rt Type
-	f.probe(func() { rt = f.genOp(n, expr{x: goExpr("x"), typ: v}, op, value).typ })
+	f.probe(func() { rt = f.genOp(n, expr{x: ast.NewIdent("x"), typ: v}, op, value).typ })
 	return rt != nil && typeEq(rt, v)
 }
 
@@ -100,7 +100,7 @@ func (f *fctx) genFusedSlot(n parser.Node, recv expr, ht TClass, key expr, op st
 	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(slot)}, Tok: token.DEFINE, Rhs: []ast.Expr{leaf(fmt.Sprintf("rbHashSlot[%s, %s](%s, %s)", f.c.goType(ht.Args[0]), f.c.goType(v), recv.src(), f.coerce(n, key, ht.Args[0])))}}, leaf(slot+" != nil"))
 	f.indent++
 	saved := f.enterBlock()
-	val := f.genOp(n, expr{x: goExpr("(*" + slot + ")"), typ: v}, op, value)
+	val := f.genOp(n, expr{x: &ast.ParenExpr{X: &ast.StarExpr{X: goExpr(slot)}}, typ: v}, op, value)
 	f.assignTo(res, f.coerceX(n, val, v))
 	f.exprStmt(leaf(recv.src() + ".rbCheckFrozen()"))
 	f.emit("*%s = %s", slot, res)
@@ -133,7 +133,7 @@ func (f *fctx) genFusedElem(n parser.Node, recv expr, elem Type, idx expr, op st
 	}
 	f.indent++
 	saved := f.enterBlock()
-	val := f.genOp(n, expr{x: goExpr(recv.src() + ".s[" + i + "]"), typ: elem}, op, value)
+	val := f.genOp(n, expr{x: &ast.IndexExpr{X: selX(xOf(recv), "s"), Index: goExpr(i)}, typ: elem}, op, value)
 	f.assignTo(res, f.coerceX(n, val, elem))
 	f.exprStmt(leaf(recv.src() + ".rbCheckFrozen()"))
 	f.emit("%s.s[%s] = %s", recv.src(), i, res)

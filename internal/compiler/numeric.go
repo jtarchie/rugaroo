@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
 	"slices"
 	"strconv"
 	"strings"
@@ -61,14 +62,14 @@ func (f *fctx) userCoerce(n parser.Node, recv expr, e *entry, args []parser.Node
 	}
 	pair := f.genMethodCall(n, x, "coerce", []parser.Node{&exprNode{Node: n, e: recv}}, nil)
 	if tt, ok := pair.typ.(TTuple); ok && len(tt.Elems) == 2 {
-		r := f.genMethodCall(n, expr{x: goExpr("p.F0"), typ: tt.Elems[0]}, name, []parser.Node{&exprNode{Node: n, e: expr{x: goExpr("p.F1"), typ: tt.Elems[1]}}}, nil)
+		r := f.genMethodCall(n, expr{x: selX(ast.NewIdent("p"), "F0"), typ: tt.Elems[0]}, name, []parser.Node{&exprNode{Node: n, e: expr{x: selX(ast.NewIdent("p"), "F1"), typ: tt.Elems[1]}}}, nil)
 		return expr{x: goExpr(fmt.Sprintf("func(p %s) %s { return %s }(%s)", f.c.goType(pair.typ), f.c.goType(r.typ), r.src(), pair.src())), typ: r.typ}, nil, true
 	}
 	if pc, ok := pair.typ.(TClass); ok && pc.C.RubyName == "Array" && len(pc.Args) == 1 && numLevel(classOf(pc.Args[0])) >= 0 {
-		r := f.genMethodCall(n, expr{x: goExpr("a[0]"), typ: pc.Args[0]}, name, []parser.Node{&exprNode{Node: n, e: expr{x: goExpr("a[1]"), typ: pc.Args[0]}}}, nil)
+		r := f.genMethodCall(n, expr{x: &ast.IndexExpr{X: ast.NewIdent("a"), Index: intLit("0")}, typ: pc.Args[0]}, name, []parser.Node{&exprNode{Node: n, e: expr{x: &ast.IndexExpr{X: ast.NewIdent("a"), Index: intLit("1")}, typ: pc.Args[0]}}}, nil)
 		return expr{x: goExpr(fmt.Sprintf("func(p %s) %s { a := p.s; if len(a) != 2 { panic(NewTypeError(Ref(String(\"coerce must return [x, y]\")))) }; return %s }(%s)", f.c.goType(pair.typ), f.c.goType(r.typ), r.src(), pair.src())), typ: r.typ}, nil, true
 	}
-	r := f.genDynCall(n, expr{x: goExpr("a[0]"), typ: TAny{}}, name, []parser.Node{&exprNode{Node: n, e: expr{x: goExpr("a[1]"), typ: TAny{}}}})
+	r := f.genDynCall(n, expr{x: &ast.IndexExpr{X: ast.NewIdent("a"), Index: intLit("0")}, typ: TAny{}}, name, []parser.Node{&exprNode{Node: n, e: expr{x: &ast.IndexExpr{X: ast.NewIdent("a"), Index: intLit("1")}, typ: TAny{}}}})
 	code := fmt.Sprintf("func(p any) any { a := rbToAry(p).s; if len(a) != 2 { panic(NewTypeError(Ref(String(\"coerce must return [x, y]\")))) }; return %s }(%s)", f.coerce(n, r, TAny{}), f.coerce(n, pair, TAny{}))
 	return expr{x: goExpr(code), typ: TAny{}}, nil, true
 }
@@ -295,7 +296,7 @@ func (f *fctx) numericMix(n parser.Node, recv expr, e *entry, args []parser.Node
 	}
 	widen := func(x expr) expr {
 		if isClass(x.typ, "Integer") {
-			return expr{x: goExpr("Float(" + x.src() + ")"), typ: f.cls("Float")}
+			return expr{x: goCall("Float", "", xOf(x)), typ: f.cls("Float")}
 		}
 		return x
 	}
@@ -323,7 +324,7 @@ func (f *fctx) rbNumCall(n parser.Node, m *Method, recv string, args []string) e
 	}
 	code := freeFuncName(m) + "[rbNum](" + strings.Join(boxed, ", ") + ")"
 	if v, ok := m.Ret.(TVar); ok && v.Name == "Self" {
-		return expr{x: goExpr(code + ".v"), typ: TAny{}}
+		return expr{x: selX(goExpr(code), "v"), typ: TAny{}}
 	}
 	if m.generic() || mentionsVar(m.Ret) {
 		f.errorf(n, "%s with an Integer and a Float is not supported", m.Name)

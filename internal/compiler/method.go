@@ -74,7 +74,7 @@ func (f *fctx) noBlockCall(args []parser.Node) expr {
 	for _, a := range args {
 		f.discardStmt(goIdentOr(a.(*exprNode).e.src()))
 	}
-	return expr{x: goExpr(`panic(NewLocalJumpError(Ref(String("no block given (yield)"))))`), noreturn: true}
+	return expr{x: goCall("panic", "", goCall("NewLocalJumpError", "", goCall("Ref", "", goCall("String", "", strLit("no block given (yield)"))))), noreturn: true}
 }
 
 // methodSig is a Method's F: self when unbound, m's required positional parameters as pt types them, and ret. Code
@@ -221,13 +221,13 @@ func (f *fctx) dynClosure(e *entry, recvT Type, env map[string]Type, private, st
 		f.staticDef = e.M
 	}
 	f.closures++
-	r := expr{x: goExpr("o_"), typ: recvT}
+	r := expr{x: ast.NewIdent("o_"), typ: recvT}
 	switch {
 	case e.M.Owner == nil: // a top-level def ignores its receiver
 		r = expr{x: goExpr(f.selfCode), typ: f.selfType}
 		f.assignTo("_", leaf("o_"))
 	case f.c.goType(recvT) != "any":
-		r.x = goExpr("r_")
+		r.x = ast.NewIdent("r_")
 		f.define("r_", leaf(fmt.Sprintf("rbAs[%s](o_, %q)", f.c.goType(recvT), recvT.String())))
 		if e.M.postCount() > 0 {
 			f.assignTo("_", leaf("r_")) // emitDynCall's post-parameter call may only panic (decision 23)
@@ -723,7 +723,7 @@ func (f *fctx) methodCallTyped(n parser.Node, recv expr, kind string, ft TFunc, 
 		for i, a := range args {
 			codes[i] = f.coerce(a, f.genExpr(a, ft.Params[i]), ft.Params[i])
 		}
-		return expr{x: goExpr("(*" + fieldOf(recv.src(), "fn") + ")(" + strings.Join(codes, ", ") + ")"), typ: f.c.methodValue(kind, ft, map[string]string{"Method": "call", "UnboundMethod": "bind_call"}[kind])}
+		return expr{x: callOf(&ast.ParenExpr{X: &ast.StarExpr{X: goExpr(fieldOf(recv.src(), "fn"))}}, goExpr(strings.Join(codes, ", "))), typ: f.c.methodValue(kind, ft, map[string]string{"Method": "call", "UnboundMethod": "bind_call"}[kind])}
 	}
 	if f.m == nil || !f.m.quietDynamic {
 		op := kind + "#call"
@@ -740,7 +740,7 @@ func (f *fctx) methodCallTyped(n parser.Node, recv expr, kind string, ft TFunc, 
 		o = f.coerce(n, expr{x: goExpr(o), typ: ft.Params[0]}, TAny{})
 		args = args[1:]
 	}
-	call := expr{x: goExpr(fmt.Sprintf("rbMethodCallDyn(%s.dyn, %s, %s.info, []any{%s})", m.src(), o, m.src(), strings.Join(f.anyArgs(args), ", "))), typ: TAny{}}
+	call := expr{x: goCall("rbMethodCallDyn", "", selX(xOf(m), "dyn"), goExpr(o), selX(xOf(m), "info"), &ast.CompositeLit{Type: &ast.ArrayType{Elt: ast.NewIdent("any")}, Elts: []ast.Expr{goExpr(strings.Join(f.anyArgs(args), ", "))}}), typ: TAny{}}
 	if isVoid(ft.Ret) {
 		return expr{x: goExpr("_ = " + call.src()), typ: TVoid{}, stmt: true}
 	}

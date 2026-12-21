@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"go/ast"
 	"strconv"
 	"strings"
 
@@ -57,7 +58,7 @@ func (f *fctx) mtLiteral(n parser.Node, e *entry, recv expr, args []parser.Node)
 		return expr{x: goExpr(t), typ: v.typ}
 	}
 	a := hold(args[0])
-	opStr := expr{x: goExpr("String(" + strconv.Quote(op) + ")"), typ: f.cls("String")}
+	opStr := expr{x: goCall("String", "", strLit(op)), typ: f.cls("String")}
 	litArgs := make([]parser.Node, 0, 6)
 	switch lit {
 	case "__assert_operator_lit":
@@ -71,10 +72,10 @@ func (f *fctx) mtLiteral(n parser.Node, e *entry, recv expr, args []parser.Node)
 		test := f.genMethodCall(n, a, "respond_to?", []parser.Node{sym}, nil)
 		litArgs = append(litArgs, &exprNode{Node: args[0], e: a}, &exprNode{Node: args[1], e: opStr}, &exprNode{Node: n, e: test})
 	}
-	msg := parser.Node(&exprNode{Node: n, e: expr{x: goExpr("nil"), typ: TNil{}}})
+	msg := parser.Node(&exprNode{Node: n, e: expr{x: ast.NewIdent("nil"), typ: TNil{}}})
 	if len(args) > msgAt {
 		msg = args[msgAt]
 	}
-	litArgs = append(litArgs, msg, &exprNode{Node: n, e: expr{x: goExpr("Boolean(" + strconv.FormatBool(refute) + ")"), typ: f.cls("Boolean")}})
+	litArgs = append(litArgs, msg, &exprNode{Node: n, e: expr{x: goCall("Boolean", "", goExpr(strconv.FormatBool(refute))), typ: f.cls("Boolean")}})
 	return f.callMethod(n, target, recv, litArgs, nil), true
 }

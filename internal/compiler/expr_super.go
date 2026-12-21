@@ -153,7 +153,7 @@ func (f *fctx) superNoParent(n parser.Node, args *parser.ArgumentsNode, forwardi
 		}
 		return expr{x: goExpr(""), typ: TVoid{}, stmt: true}
 	case "respond_to_missing?": // Object's answers false
-		return expr{x: goExpr("Boolean(false)"), typ: f.cls("Boolean")}
+		return expr{x: goCall("Boolean", "", ast.NewIdent("false")), typ: f.cls("Boolean")}
 	case "respond_to?":
 		return f.superRespondTo(n, args, forwarding)
 	case "inherited", "initialize_dup", "initialize_clone", "initialize_copy", "included", "extended", "prepended", "method_added":
@@ -186,7 +186,7 @@ func (f *fctx) superNoParent(n parser.Node, args *parser.ArgumentsNode, forwardi
 		if kh != nil { // keywords are one trailing Hash, none when `**kw` is empty, as MRI passes them
 			arr = "&Array[any]{s: append((" + arr + ").s, rbKwArgs(" + f.coerce(kh, f.genExpr(kh, nil), TAny{}) + ")...)}"
 		}
-		return expr{x: goExpr("panic(rbNoMethodArgs(string(" + sym + "), " + f.selfCode + ", " + arr + "))"), typ: TVoid{}, stmt: true, noreturn: true}
+		return expr{x: goCall("panic", "", goCall("rbNoMethodArgs", "", goCall("string", "", goExpr(sym)), goExpr(f.selfCode), goExpr(arr))), typ: TVoid{}, stmt: true, noreturn: true}
 	}
 	if f.m.Name == "new" && f.owner != nil && f.owner.metaOf != nil && len(f.owner.metaOf.Subclasses) == 0 {
 		// a class's own `def self.new(...)` ending in super (rubocop's Team.new): Class#new, the object through

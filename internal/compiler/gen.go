@@ -563,7 +563,7 @@ func (f *fctx) applyTail(n parser.Node, e expr, t tail) {
 		// a void call where an untyped or optional value is wanted (`tap { work }`, `yield if c` last in a method answering
 		// bool?) runs as a statement and yields nil (decision 364)
 		f.emitExprStmt(n, e)
-		e = expr{x: goExpr("nil"), typ: TNil{}}
+		e = expr{x: ast.NewIdent("nil"), typ: TNil{}}
 	}
 	switch t.kind {
 	case tailNone:
@@ -855,7 +855,7 @@ func (f *fctx) emptyTail(n parser.Node, t tail) {
 	if isVoid(t.typ) {
 		return
 	}
-	f.applyTail(n, expr{x: goExpr("nil"), typ: TNil{}}, t)
+	f.applyTail(n, expr{x: ast.NewIdent("nil"), typ: TNil{}}, t)
 }
 
 // eachEditStmt is n, or the index loop an each whose block edits its String elements in place runs as (decision 444).
@@ -962,7 +962,7 @@ func (f *fctx) genSelfBind(n *parser.CallNode) {
 		return
 	}
 	tmp := f.newTmp()
-	f.define(tmp, f.coerceX(n, expr{x: goExpr("any(" + f.selfCode + ")"), typ: TAny{}}, t))
+	f.define(tmp, f.coerceX(n, expr{x: goCall("any", "", goExpr(f.selfCode)), typ: TAny{}}, t))
 	f.selfType, f.selfCode, f.owner = t, tmp, to.C // its ivars are self's (ArchRequirement's `@arch`)
 }
 
@@ -1007,7 +1007,7 @@ func (f *fctx) genReturn(n *parser.ReturnNode) {
 		f.userClosureReturn(n)
 	}
 	if f.closures > 0 && f.retTok != "" { // unwinds to the method (decision 247)
-		e := expr{x: goExpr("nil"), typ: TNil{}}
+		e := expr{x: ast.NewIdent("nil"), typ: TNil{}}
 		switch {
 		case n.Arguments != nil && len(n.Arguments.Arguments) > 1: // `return row, col` (matrix's index) is [row, col] (decision 414)
 			e = f.genExpr(&parser.ArrayNode{Location: n.Arguments.Location, Elements: n.Arguments.Arguments}, f.ret)
@@ -1056,7 +1056,7 @@ func (f *fctx) genReturn(n *parser.ReturnNode) {
 		return
 	}
 	if !hasVal {
-		e = expr{x: goExpr("nil"), typ: TNil{}}
+		e = expr{x: ast.NewIdent("nil"), typ: TNil{}}
 	}
 	if f.begins > 0 {
 		f.assignTo(f.retVar, goIdentOr(f.coerceSite("ret", n, e, f.ret)))

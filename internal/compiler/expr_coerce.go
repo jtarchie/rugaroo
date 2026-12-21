@@ -17,7 +17,7 @@ func (f *fctx) coerceX(n parser.Node, e expr, to Type) ast.Expr {
 	if f.lenient() && isVoid(e.typ) && !isNil(e.typ) && to != nil && !isVoid(to) && e.src() != "" && !e.noreturn && !e.stmt {
 		// a gem's value of a void call (`yield self` where the block was typed void): the call runs, its value is nil (decision 244)
 		f.emitExprStmt(n, e)
-		e = expr{x: goExpr("nil"), typ: TNil{}}
+		e = expr{x: ast.NewIdent("nil"), typ: TNil{}}
 	}
 	if isClass(e.typ, "NilClass") && isAny(to) && !e.lit && e.src() != "nil" {
 		// a reopened NilClass's `self` (liquid's `def to_liquid = self`) is a typed nil pointer: boxed, it would not be nil
@@ -114,7 +114,7 @@ func (f *fctx) coerce0X(n parser.Node, e expr, to Type) ast.Expr {
 		}
 	}
 	if isClass(e.typ, "Bignum") && takesInteger(to) { // `io.gets(2**128)`: MRI's RangeError, raised where it converts (decision 372)
-		e = expr{x: goExpr("rbBignumToInt(" + e.src() + ")"), typ: f.cls("Integer")}
+		e = expr{x: goCall("rbBignumToInt", "", xOf(e)), typ: f.cls("Integer")}
 	}
 	if u, ok := e.typ.(TUnion); ok {
 		if code, done := f.coerceFromUnion(n, e, u, to); done {
@@ -159,7 +159,7 @@ func (f *fctx) coerceToTupleX(n parser.Node, e expr, to TTuple) ast.Expr {
 		for i := range to.Elems {
 			el := expr{x: goExpr(fmt.Sprintf("%s.F%d", t, i)), typ: from.Elems[i]}
 			if f.c.goType(from.Elems[i]) != f.c.goType(to.Elems[i]) { // a cast may narrow: checked at run time, as from untyped
-				el = expr{x: goExpr(f.coerceToAny(el)), typ: TAny{}}
+				el = expr{x: f.coerceToAnyX(el), typ: TAny{}}
 			}
 			codes[i] = f.coerce(n, el, to.Elems[i])
 		}
