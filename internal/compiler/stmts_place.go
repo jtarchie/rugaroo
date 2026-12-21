@@ -1,0 +1,372 @@
+package compiler
+
+import (
+	"go/ast"
+	"go/token"
+	"strings"
+)
+
+// placer: synthetic lines make go/printer keep each //line at column 1, before the statement it maps.
+type placer struct {
+	file     *token.File
+	line     int
+	comments []*ast.CommentGroup
+}
+
+// lineWidth: the printer advances its offset per character printed, so a line must outlast any statement's text.
+const lineWidth = 1 << 20
+
+func newPlacer(fset *token.FileSet, lines int) *placer {
+	f := fset.AddFile("", -1, lines*lineWidth)
+	offs := make([]int, lines)
+	for i := range offs {
+		offs[i] = i * lineWidth
+	}
+	f.SetLines(offs)
+	return &placer{file: f}
+}
+
+// here is the start of the current line: a header's { after what its expressions printed.
+func (p *placer) here() token.Pos { return p.file.LineStart(p.line) }
+
+func (p *placer) next() token.Pos {
+	p.line++
+	return p.file.LineStart(p.line)
+}
+
+// block places b's statements on their lines and its closing brace on the line after them.
+func (p *placer) block(b *ast.BlockStmt, open token.Pos) *ast.BlockStmt {
+	c := *b
+	c.Lbrace = open
+	c.List = p.list(b.List)
+	c.Rbrace = p.next()
+	return &c
+}
+
+func (p *placer) list(list []ast.Stmt) []ast.Stmt {
+	out := make([]ast.Stmt, 0, len(list))
+	for _, s := range list {
+		if cm, ok := s.(*commentStmt); ok {
+			p.comments = append(p.comments, &ast.CommentGroup{List: []*ast.Comment{{Slash: p.next(), Text: cm.text}}})
+			continue
+		}
+		out = append(out, p.stmt(s))
+	}
+	return out
+}
+
+func (p *placer) stmt(s ast.Stmt) ast.Stmt {
+	if n, ok := s.(*notedStmt); ok {
+		st := p.stmt(n.Stmt)
+		p.comments = append(p.comments, &ast.CommentGroup{List: []*ast.Comment{{Slash: p.file.LineStart(p.lineOf(st)) + lineWidth - 1, Text: n.note}}})
+		return st
+	}
+	at := p.next()
+	switch s := s.(type) {
+	case *ast.IfStmt:
+		c := *s
+		c.If = at
+		c.Init, c.Cond = p.inner(s.Init), p.expr(s.Cond)
+		c.Body = p.block(s.Body, p.here())
+		switch e := s.Else.(type) {
+		case *ast.BlockStmt:
+			c.Else = p.block(e, c.Body.Rbrace)
+		case *ast.IfStmt:
+			p.line-- // } else if: the else's if starts on the then block's closing line
+			c.Else = p.stmt(e)
+		}
+		return &c
+	case *ast.ForStmt:
+		c := *s
+		c.For, c.Init, c.Post = at, p.inner(s.Init), p.inner(s.Post)
+		if s.Cond != nil {
+			c.Cond = p.expr(s.Cond)
+		}
+		c.Body = p.block(s.Body, p.here())
+		return &c
+	case *ast.RangeStmt:
+		c := *s
+		c.For = at
+		c.X = p.expr(s.X)
+		c.Body = p.block(s.Body, p.here())
+		return &c
+	case *ast.SwitchStmt:
+		c := *s
+		c.Switch, c.Init = at, p.inner(s.Init)
+		if s.Tag != nil {
+			c.Tag = p.expr(s.Tag)
+		}
+		c.Body = p.block(s.Body, p.here())
+		return &c
+	case *ast.TypeSwitchStmt:
+		c := *s
+		c.Switch, c.Init, c.Assign = at, p.inner(s.Init), p.inner(s.Assign)
+		c.Body = p.block(s.Body, p.here())
+		return &c
+	case *ast.CaseClause:
+		c := *s
+		c.Case, c.Colon = at, at
+		c.Body = p.list(s.Body)
+		return &c
+	case *ast.BlockStmt:
+		return p.block(s, at)
+	case *ast.LabeledStmt:
+		c := *s
+		l := *s.Label
+		l.NamePos = at
+		c.Label, c.Colon = &l, at
+		if _, empty := s.Stmt.(*ast.EmptyStmt); !empty {
+			c.Stmt = p.stmt(s.Stmt)
+		}
+		return &c
+	}
+	return p.simple(s, at)
+}
+
+// lineOf is the synthetic line a placed statement starts on.
+func (p *placer) lineOf(s ast.Stmt) int { return p.file.Line(s.Pos()) }
+
+// inner is an if, for or switch header's own statement: on the header's line, with func literal bodies placed.
+func (p *placer) inner(s ast.Stmt) ast.Stmt {
+	if s == nil {
+		return nil
+	}
+	return p.simpleAt(s, token.NoPos)
+}
+
+func (p *placer) simple(s ast.Stmt, at token.Pos) ast.Stmt { return p.simpleAt(s, at) }
+
+// simpleAt copies s with its first token at at (NoPos: left as it is) and its expressions' built func bodies placed.
+func (p *placer) simpleAt(s ast.Stmt, at token.Pos) ast.Stmt {
+	switch s := s.(type) {
+	case *ast.AssignStmt:
+		c := *s
+		c.Lhs = p.exprs(s.Lhs)
+		c.Rhs = p.exprs(s.Rhs)
+		if at.IsValid() {
+			c.Lhs[0] = leftAt(c.Lhs[0], at)
+		}
+		return &c
+	case *ast.ExprStmt:
+		x := p.expr(s.X)
+		if at.IsValid() {
+			x = leftAt(x, at)
+		}
+		return &ast.ExprStmt{X: x}
+	case *ast.ReturnStmt:
+		c := *s
+		c.Return = at
+		c.Results = p.exprs(s.Results)
+		return &c
+	case *ast.DeferStmt:
+		return &ast.DeferStmt{Defer: at, Call: p.expr(s.Call).(*ast.CallExpr)}
+	case *ast.GoStmt:
+		return &ast.GoStmt{Go: at, Call: p.expr(s.Call).(*ast.CallExpr)}
+	case *ast.IncDecStmt:
+		c := *s
+		if at.IsValid() {
+			c.X = leftAt(s.X, at)
+		}
+		return &c
+	case *ast.BranchStmt:
+		c := *s
+		c.TokPos = at
+		return &c
+	case *ast.DeclStmt:
+		g := *s.Decl.(*ast.GenDecl)
+		g.TokPos = at
+		specs := make([]ast.Spec, len(g.Specs))
+		for i, sp := range g.Specs {
+			if v, ok := sp.(*ast.ValueSpec); ok {
+				vc := *v
+				vc.Values = p.exprs(v.Values)
+				sp = &vc
+			}
+			specs[i] = sp
+		}
+		g.Specs = specs
+		return &ast.DeclStmt{Decl: &g}
+	case *ast.EmptyStmt:
+		c := *s
+		c.Semicolon = at
+		return &c
+	}
+	return s
+}
+
+func (p *placer) exprs(xs []ast.Expr) []ast.Expr {
+	if xs == nil { // the printer writes = for a non-nil empty Values
+		return nil
+	}
+	out := make([]ast.Expr, len(xs))
+	for i, x := range xs {
+		out[i] = p.expr(x)
+	}
+	return out
+}
+
+// expr copies x along the paths to func literals whose bodies toAST built, placing those bodies.
+func (p *placer) expr(x ast.Expr) ast.Expr {
+	switch x := x.(type) {
+	case *ast.FuncLit:
+		c := *x
+		if x.Body == nil || x.Body.Lbrace != builtBlock { // built whole, one line: header and braces on the current line
+			at := p.file.LineStart(p.line)
+			t := *x.Type
+			t.Func = at
+			b := *x.Body
+			b.Lbrace, b.Rbrace = at, at
+			b.List = make([]ast.Stmt, len(x.Body.List))
+			for i, s := range x.Body.List { // a nested literal needs its header on this line too, or it breaks and so does this one
+				b.List[i] = p.simpleAt(s, token.NoPos)
+			}
+			c.Type, c.Body = &t, &b
+			return &c
+		}
+		c.Body = p.block(x.Body, p.file.LineStart(p.line))
+		return &c
+	case *ast.CallExpr:
+		c := *x
+		c.Fun = p.expr(x.Fun)
+		c.Args = p.exprs(x.Args)
+		if x.Ellipsis.IsValid() { // spreadCall's marker position 1 would read as the file's first line; after the arguments' lines
+			c.Ellipsis = p.here()
+		}
+		return &c
+	case *ast.Ident:
+		p.line += strings.Count(x.Name, "\n") // a closure still written as text: the printer counts its lines
+		return x
+	case *ast.IndexExpr:
+		c := *x
+		c.X = p.expr(x.X)
+		return &c
+	case *ast.ParenExpr:
+		c := *x
+		c.X = p.expr(x.X)
+		return &c
+	case *ast.UnaryExpr:
+		c := *x
+		c.X = p.expr(x.X)
+		return &c
+	}
+	return p.exprMore(x)
+}
+
+func (p *placer) exprMore(x ast.Expr) ast.Expr {
+	switch x := x.(type) {
+	case *ast.TypeAssertExpr:
+		c := *x
+		c.X = p.expr(x.X)
+		return &c
+	case *ast.SelectorExpr:
+		c := *x
+		c.X = p.expr(x.X)
+		return &c
+	case *ast.BinaryExpr:
+		c := *x
+		c.X, c.Y = p.expr(x.X), p.expr(x.Y)
+		return &c
+	case *ast.KeyValueExpr:
+		c := *x
+		c.Value = p.expr(x.Value)
+		return &c
+	case *ast.CompositeLit:
+		c := *x
+		c.Elts = p.exprs(x.Elts)
+		return &c
+	case *ast.StarExpr:
+		c := *x
+		c.X = p.expr(x.X)
+		return &c
+	case *ast.SliceExpr:
+		c := *x
+		c.X = p.expr(x.X)
+		return &c
+	case *ast.IndexListExpr:
+		c := *x
+		c.X = p.expr(x.X)
+		return &c
+	}
+	return x
+}
+
+// leftAt copies x along its leftmost path, giving the first token position at.
+func leftAt(x ast.Expr, at token.Pos) ast.Expr {
+	switch x := x.(type) {
+	case *ast.Ident:
+		c := *x
+		c.NamePos = at
+		return &c
+	case *ast.BasicLit:
+		c := *x
+		c.ValuePos = at
+		return &c
+	case *ast.CallExpr:
+		c := *x
+		c.Fun = leftAt(x.Fun, at)
+		return &c
+	case *ast.SelectorExpr:
+		c := *x
+		c.X = leftAt(x.X, at)
+		return &c
+	case *ast.IndexExpr:
+		c := *x
+		c.X = leftAt(x.X, at)
+		return &c
+	case *ast.IndexListExpr:
+		c := *x
+		c.X = leftAt(x.X, at)
+		return &c
+	case *ast.SliceExpr:
+		c := *x
+		c.X = leftAt(x.X, at)
+		return &c
+	case *ast.TypeAssertExpr:
+		c := *x
+		c.X = leftAt(x.X, at)
+		return &c
+	case *ast.BinaryExpr:
+		c := *x
+		c.X = leftAt(x.X, at)
+		return &c
+	case *ast.KeyValueExpr:
+		c := *x
+		c.Key = leftAt(x.Key, at)
+		return &c
+	case *ast.ParenExpr:
+		c := *x
+		c.Lparen = at
+		return &c
+	case *ast.StarExpr:
+		c := *x
+		c.Star = at
+		return &c
+	case *ast.UnaryExpr:
+		c := *x
+		c.OpPos = at
+		return &c
+	case *ast.CompositeLit:
+		c := *x
+		if x.Type != nil {
+			c.Type = leftAt(x.Type, at)
+		} else {
+			c.Lbrace = at
+		}
+		return &c
+	case *ast.FuncLit:
+		c := *x
+		t := *x.Type
+		t.Func = at
+		c.Type = &t
+		return &c
+	case *ast.ArrayType:
+		c := *x
+		c.Lbrack = at
+		return &c
+	case *ast.MapType:
+		c := *x
+		c.Map = at
+		return &c
+	}
+	return x
+}

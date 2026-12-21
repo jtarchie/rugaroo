@@ -4,11 +4,12 @@ import (
 	"bytes"
 	"fmt"
 	"go/ast"
-	goparser "go/parser"
+	"go/format"
 	"go/printer"
 	"go/token"
 	"os"
 	"strings"
+	"time"
 )
 
 // toAST leaves comment-only items (//line) out: the printer switch places them by position.
@@ -30,6 +31,11 @@ func (s *stmtList) toAST() ([]ast.Stmt, error) {
 	for _, it := range s.items {
 		if it.node == nil {
 			if commentOnly(it.text) {
+				for l := range strings.SplitSeq(strings.TrimSpace(it.text), "\n") {
+					if l = strings.TrimSpace(l); l != "" {
+						put(&commentStmt{text: l})
+					}
+				}
 				continue
 			}
 			return nil, fmt.Errorf("text item %q", strings.TrimSpace(it.text))
@@ -37,6 +43,9 @@ func (s *stmtList) toAST() ([]ast.Stmt, error) {
 		st, err := it.filled()
 		if err != nil {
 			return nil, err
+		}
+		if it.note != "" {
+			st = &notedStmt{Stmt: st, note: "// " + it.note}
 		}
 		switch st := st.(type) {
 		case *ast.CaseClause:
@@ -106,7 +115,22 @@ func (it stmtItem) filled() (ast.Stmt, error) {
 
 func blockOf(l *stmtList) (*ast.BlockStmt, error) {
 	list, err := l.toAST()
-	return &ast.BlockStmt{List: list}, err
+	return &ast.BlockStmt{List: list, Lbrace: builtBlock}, err
+}
+
+// builtBlock marks a block toAST filled from the tree (Lbrace is set again when it is placed): its statements go on lines of their own.
+const builtBlock = token.Pos(-1)
+
+// commentStmt stands in a statement list for a comment line until placement turns it into a comment.
+type commentStmt struct {
+	ast.EmptyStmt
+	text string
+}
+
+// notedStmt is a statement with a comment after it on its line.
+type notedStmt struct {
+	ast.Stmt
+	note string
 }
 
 // plainClose: the block ends at its first segment, a bare closer.
@@ -211,57 +235,84 @@ func (c *Compiler) astCheck(f *fctx, m *Method, text string) {
 		fmt.Fprintf(os.Stderr, "astcheck %s: %v\n", name, err)
 		return
 	}
-	if bad := unprintable(list); bad != "" {
-		fmt.Fprintf(os.Stderr, "astcheck %s: unprintable %s\n", name, bad)
+	if n := strings.Count(text, "\n"); n > 3000 && os.Getenv("RUGAROO_AST_CHECK_BIG") == "" {
+		fmt.Fprintf(os.Stderr, "astcheck %s: skipped, %d lines\n", name, n)
 		return
 	}
-	var b bytes.Buffer
-	_ = printer.Fprint(&b, token.NewFileSet(), &ast.BlockStmt{List: list})
-	got, want := canonBody(b.String()), canonBody("{\n"+text+"\n}")
-	if strings.HasPrefix(got, "PARSE ERROR") {
-		fmt.Fprintf(os.Stderr, "astcheck %s: printed body does not parse: %s\n%s\n", name, got, b.String())
+	start := time.Now()
+	got, err := printBody(list, 2*strings.Count(text, "\n")+8)
+	if d := time.Since(start); d > 200*time.Millisecond {
+		fmt.Fprintf(os.Stderr, "astcheck %s: slow %v for %d lines\n", name, d, strings.Count(text, "\n"))
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "astcheck %s: %v\n", name, err)
+		return
+	}
+	want, err := gofmtBody(text)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "astcheck %s: the text does not parse: %v\n", name, err)
 		return
 	}
 	if got == want {
 		fmt.Fprintf(os.Stderr, "astcheck %s: ok\n", name)
 		return
 	}
+	if os.Getenv("RUGAROO_AST_CHECK") == "all" {
+		for _, s := range list {
+			ast.Inspect(s, func(n ast.Node) bool {
+				if e, ok := n.(*ast.EmptyStmt); ok {
+					fmt.Fprintf(os.Stderr, "EMPTY %+v\n", *e)
+				}
+				if b, ok := n.(*ast.BlockStmt); ok {
+					for _, x := range b.List {
+						fmt.Fprintf(os.Stderr, "  %T", x)
+					}
+					fmt.Fprintln(os.Stderr)
+				}
+				_, cm := n.(*commentStmt)
+				return !cm
+			})
+		}
+		fmt.Fprintf(os.Stderr, "astcheck %s:\n--- got\n%s--- want\n%s", name, got, want)
+	}
 	gl, wl := strings.Split(got, "\n"), strings.Split(want, "\n")
 	for i := range min(len(gl), len(wl)) {
 		if gl[i] != wl[i] {
-			fmt.Fprintf(os.Stderr, "astcheck %s: differs\n  got:  %s\n  want: %s\n", name, strings.TrimSpace(gl[i]), strings.TrimSpace(wl[i]))
+			fmt.Fprintf(os.Stderr, "astcheck %s: differs at line %d\n  got:  %q\n  want: %q\n", name, i+1, gl[i], wl[i])
 			return
 		}
 	}
 	fmt.Fprintf(os.Stderr, "astcheck %s: differs in length %d vs %d\n", name, len(gl), len(wl))
 }
 
-// canonBody reparses a block without comments and prints it, so spacing and comments do not count.
-func canonBody(block string) string {
-	f, err := goparser.ParseFile(token.NewFileSet(), "", "package p\nfunc _() "+block, goparser.SkipObjectResolution)
-	if err != nil {
-		return "PARSE ERROR: " + err.Error()
-	}
+// printBody prints a body's statements, placed, as gofmt formats a function holding them.
+func printBody(list []ast.Stmt, lines int) (string, error) {
+	fset := token.NewFileSet()
+	p := newPlacer(fset, lines)
+	pkg, fpos := p.next(), p.next()
+	body := p.block(&ast.BlockStmt{List: list}, fpos)
+	fn := &ast.FuncDecl{Name: &ast.Ident{Name: "_", NamePos: fpos}, Type: &ast.FuncType{Func: fpos, Params: &ast.FieldList{}}, Body: body}
+	file := &ast.File{Package: pkg, Name: &ast.Ident{Name: "p", NamePos: pkg}, Decls: []ast.Decl{fn}, Comments: p.comments}
 	var b bytes.Buffer
-	_ = printer.Fprint(&b, token.NewFileSet(), f.Decls[0].(*ast.FuncDecl).Body)
-	return b.String()
-}
-
-// unprintable names the first statement go/printer panics on: a nil in an expression list.
-func unprintable(list []ast.Stmt) (bad string) {
-	for _, s := range list {
-		func() {
-			defer func() {
-				if recover() != nil {
-					bad = fmt.Sprintf("%T %s", s, goRenderStmt(s))
-				}
-			}()
-			var b bytes.Buffer
-			_ = printer.Fprint(&b, token.NewFileSet(), s)
-		}()
-		if bad != "" {
-			return bad
+	err := printer.Fprint(&b, fset, file)
+	if err != nil {
+		return "", fmt.Errorf("printing the body: %w", err)
+	}
+	if os.Getenv("RUGAROO_AST_CHECK") == "all" {
+		fmt.Fprintf(os.Stderr, "--- raw\n%q\n", b.String())
+		if strings.Contains(b.String(), "fork() function") {
+			_ = ast.Fprint(os.Stderr, fset, body, ast.NotNilFilter)
 		}
 	}
-	return ""
+	out, err := format.Source(b.Bytes())
+	if err != nil {
+		return "", fmt.Errorf("printed body does not parse: %w\n%s", err, b.String())
+	}
+	return string(out), nil
+}
+
+// gofmtBody is the text codegen wrote, as gofmt formats a function holding it.
+func gofmtBody(text string) (string, error) {
+	out, err := format.Source([]byte("package p\n\nfunc _() {\n" + text + "}\n"))
+	return string(out), err
 }

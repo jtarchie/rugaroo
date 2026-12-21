@@ -62,6 +62,7 @@ func goExpr(s string) ast.Expr {
 	}
 	x, err := goparser.ParseExpr(s)
 	if err == nil && goRender(x) == s {
+		noPos(x)
 		return x
 	}
 	return leaf(s)
