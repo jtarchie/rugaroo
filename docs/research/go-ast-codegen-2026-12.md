@@ -1,0 +1,96 @@
+# Go AST codegen: research and plan (2026-12-20)
+
+Goal: codegen builds `go/ast` nodes instead of Go text, so later work (rewrites, inlining, peepholes, structural checks)
+operates on structure, not on strings.
+
+## Where we are
+
+Three text layers feed one parse:
+
+| Layer | What | Sites (non-test) |
+|---|---|---|
+| Decls | `c.w(format, ...)` into `c.out` (classes, adapters, dispatchers, tables, method headers) | 392 |
+| Statements | `f.emit(format, ...)` into `f.buf`, one line each; blocks opened/closed by text (`"if %s {"` ... `"}"`) and `f.indent++/--` | 1,018 emits; 186 openers, 165 closers, 230 indent moves |
+| Expressions | `expr.code string`, composed with `+` and `Sprintf` | 868 `code:` literals, 570 `Sprintf` |
+
+Then `formatGo` (format.go) parses the whole file and every lazy `emitNext` batch, and the existing AST passes run:
+prune (1,848 lines), `specializeSelf`, `inlineBlockLoops`, `inlineIdxSet`, `inlinePush`, `keepPCs`, `addFrameLabels`,
+std imports, `format.Node`, `tidyBraces`. So an AST stage already exists; it starts late, after all decisions are made.
+
+Text-only machinery that the AST would replace:
+- Buffer surgery: `f.buf.Len()` marks, `insertAt`, `emittedSince`, `Reset`/re-slice in expr_union, probe's buffer swap (~20 sites).
+- Code-string inspection: ~80 sites (`CutPrefix(code, "Array_Op_idx[")`, `wrapped`, `pinnable`, `isSimpleGo` regex,
+  `goOperand`/`goBareLit` which already call `goparser.ParseExpr`, `goConstExpr` scanner, `inlineOperator`'s
+  `strings.Index(body, "self")` splice, `replaceIdent`, `gen.go:600`'s "is this a statement" suffix test).
+- Hand Go that stays hand Go: 1,915 `%x{}` bodies in the prelude, 91 `prelude/go` files (64k lines), `rxTranslateGo`, verbatim blocks.
+
+Cost today (example 116, `RUGAROO_CPUPROFILE`, 3.4 s total): `formatGo` 0.73 s cum, of which `go/parser` 0.11 s and
+`go/printer` 0.21 s; `emitProgram` 0.37 s. **Speed is not the payoff**: dropping the parse saves ~3%. The payoff is structure.
+
+Spike (scratchpad, stdlib only): an AST built with synthetic positions (one `token.File`, one fresh line per statement,
+`NoPos` inside expressions) prints through `format.Node` with `//line` comments at column 1, in place. That was the
+riskiest assumption; it holds.
+
+## Design
+
+1. **Positions.** One `posAlloc` per output file: a synthetic `token.File` with a line table; every statement, block
+   brace and decl takes `next()` (a new line). Expressions stay `NoPos` (printed on their statement's line, as today).
+   `//line` directives and `//nolint` are `ast.CommentGroup`s at allocated positions: a directive takes the line
+   before its statement; a trailing `//nolint:gosec` takes the same line as its statement, after it, so gosec's
+   adjusted-line match (decision 434, memory note on nolint coincidence) is unchanged. Blank lines are skipped lines.
+2. **Statement builder** replaces `f.buf`: `type stmts struct{ list []ast.Stmt }` with a stack. Openers become
+   structured calls (`f.ifStmt(cond, then, els func())`, `f.forRange(...)`, `f.switchStmt(...)`, `f.funcLit(...)`).
+   Marks become list indices; `insertAt` a slice insert; `emittedSince` a length check (directives are no longer
+   statements); probe swaps the builder as it swaps the buffer now.
+3. **Expressions** gain `x ast.Expr` beside `code`. Constructors in one file (`gox.go`): `call`, `sel`, `idx`
+   (generic instantiation via `IndexListExpr`), `lit`, `conv`, `assert`, `unary`, `binary`. `binary`/`unary`
+   insert `ParenExpr` by precedence: **go/printer never adds parentheses**; today `goOperand` does it by reparsing.
+4. **Bridge.** While both exist, `f.x(e)` returns `e.x`, or parses `e.code` with `goparser.ParseExpr` (counted;
+   `RUGAROO_AST_FALLBACK=1` lists the sites). Skipped inside probes (`probeDepth > 0`): probe output is discarded.
+   When the count reaches 0, `code` goes, except as a lazily printed string for warnings and debug reports.
+5. **Hand Go as templates.** Each `%x{}` body and `prelude/go` file is parsed once per process (`sync.OnceValue` keyed
+   by method), deep-copied per use (`astutil` is x/tools: write a ~60-line copier), and `self`/`other`/`Self`/`X`
+   substituted by ident rewrite. Replaces `replaceIdent`, `selfWord`, `inlineOperator`'s splice.
+6. **Imports.** `usedStdImports` relies on the parser's `Ident.Obj == nil` to tell `strings.Join` from a local
+   named `strings`. Constructed idents never resolve. Rule instead: a selector on an ident that is a std package
+   name and not a declared Go local (naming.go already keeps Ruby locals off Go keywords; extend it to the
+   `stdImports` names, check with a test).
+
+No new dependency (stdlib-only rule): `dave/dst` would solve comments but is rejected; synthetic positions suffice.
+`printer.SourcePos` (auto `//line`) rejected: it writes `/*line*/` inside expressions and breaks decision 88/434 pinning.
+
+## Stages (each lands on main green, small, one at a time)
+
+Gate for every stage: `scripts/gen-compare OLD NEW` reports no difference (it already drops `//line` lines and
+prelude offsets), `go test -short ./...` while iterating, `go test ./...` before commit, `TestCompileCost` and
+rubocop `gen` time/memory no worse (no-cheap-build-regression). Byte-identical output is the contract until stage 5;
+a stage that needs a diff is wrong.
+
+| # | Stage | Scope | Exit |
+|---|---|---|---|
+| 0 | Harness (folded, 2026-12-20) | `gen-compare` as is is the gate through stage 4 (it already drops `//line`; stage 1 was also checked raw); `posAlloc` grows out of `goOut`'s line table (decision 587); `gox.go`, the precedence fuzz and `RUGAROO_AST_FALLBACK` land in stage 2 with their first caller, not before; `--ast` lands in stage 5. Originally: | `gen-compare --ast` (compare after parse + reprint, for stage 5); `RUGAROO_AST_FALLBACK` counter; `posAlloc` + `gox.go` with unit tests (precedence table vs `go/parser` round-trip, fuzz `binary`) | tests only |
+| 1 | Units placed (done: decision 587) | emitProgram hands units to `goOut`; `formatGo` parses them in batches at their offsets with merged scope. Parsing during emit was tried and measured: +20-30% RSS, +5% wall (redo passes parsed too) | gen-compare 309/309; AST during emit moves to stage 2 |
+| 2 | Statements are AST | `f.buf` → builder; 186 openers → structured calls; leaf `f.emit` lines → `ast.Stmt` via constructors, expressions through the bridge; buffer surgery → index ops; `//line`/`nolint` → comments | `f.buf` gone; stage 1's per-decl text parse gone for method bodies |
+| 3 | Expressions are AST | by area, inspecting sites first: `expr_callcode` (CutPrefix family, `inlineOperator`, `flatLeafOpt`), `expr_gocode` (`pinnable`, `isSimpleGo`, `wrapped`, `valueOf`), literals/vars, coerce, args, untyped/dynamic, strbuf, pattern | fallback counter 0 over the suite; `code` field removed |
+| 4 | Templates | `%x{}`/`prelude/go` parsed once, substituted on the AST | `replaceIdent`/regex substitution gone |
+| 5 | Decl builders + cleanup | `c.w` sites that passes need (forwarders, dispatchers, tables) built natively; `tidyBraces` and text normalizers dropped | output may change layout only: gen-compare `--ast` clean, lint clean |
+
+Stage 3 is most of the work (~1,500 sites); stages 0-2 are the risk. Stage 3 can stop part way: the bridge keeps the
+compiler working with any mix, so areas convert when a feature needs them.
+
+## Risks
+
+- **Churn vs a fast-moving main** (~5 decisions/day). A long branch will not merge. Hence the bridge and byte-identical
+  stages: each area is one short PR-sized commit.
+- **Compile time/memory at scale.** rubocop's main.go is 113.7 MB / 217k funcs. Today the whole file is parsed into an
+  AST anyway, so the peak is similar; probes must stay node-free (bridge skips them). Measure stage 1 and 2 on rubocop.
+- **Layout drift** (blank lines, multi-line literals) shows up in `whitespace` lint on generated code; positions decide it.
+- **Obj resolution**: `Ident.Obj` is read by format.go (imports), prune.go and inline_blockloop.go. Constructed
+  idents have none; those passes need a resolver of their own (scope walk per FuncDecl) before stage 2.
+- **Parens**: one missing `ParenExpr` is a silent semantic change; `gox` round-trip fuzz is the check.
+
+## Decision
+
+Stage 1 adds a decision (next free number): "Codegen output is `go/ast`; text is parsed at the decl boundary until
+built natively; output stays byte-identical per stage." Amend decision 49 (pruning) and 88/434 (positions) with see-also
+pointers when stage 2 moves `//line` to comments.

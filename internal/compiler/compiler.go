@@ -136,6 +136,7 @@ type Compiler struct {
 	autoloads             map[string]bool            // `autoload :X` constants by qualified name: defined? answers for them (decision 167)
 	pendingAutoloads      []pendingAutoload          // gem autoloads whose path is computed: placed by the constant's file once every file is collected (decision 175)
 	out                   strings.Builder
+	gout                  *goOut          // emitProgram's units, parsed (decision 587)
 	codegen               *codegenCheck   // RUGAROO_CODEGEN_CHECK, nil without it
 	quietTypes            bool            // goType without noting what the program needs: the check must not change the output
 	convs                 map[string]bool // conversion sites emitted during a refineIvars dry run
@@ -1091,14 +1092,13 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	if err != nil {
 		return nil, err
 	}
-	src := []byte(c.out.String())
 	lazy := map[string]bool{}
 	for _, k := range c.constList {
 		if k.File.isPrelude() {
 			lazy[k.GoName] = true
 		}
 	}
-	formatted, ferr := formatGo(src, lazy, c.emitNext, c.labels, c.noPrune, c.env, c.ffiStubPreamble()+c.cPreamble)
+	formatted, ferr := formatGo(c.gout, lazy, c.emitNext, c.labels, c.noPrune, c.env, c.ffiStubPreamble()+c.cPreamble)
 	tick("format")
 	opts.warnings = c.shownWarnings() // the tail's bodies warn too
 	if c.env.UntypedReport != "" {
@@ -1112,7 +1112,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	}
 	if ferr != nil {
 		// Keep the raw output around for debugging.
-		return nil, fmt.Errorf("internal error: generated Go does not parse (%w); %s", ferr, dumpBadOutput(slices.Concat(src, []byte("\n// ---- tail ----\n"), []byte(c.out.String()))))
+		return nil, fmt.Errorf("internal error: generated Go does not parse (%w); %s", ferr, dumpBadOutput([]byte(c.gout.bad+"\n// ---- tail ----\n"+c.out.String())))
 	}
 	opts.inputs = c.cacheInputs()
 	return formatted, nil
