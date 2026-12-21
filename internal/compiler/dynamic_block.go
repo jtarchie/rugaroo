@@ -33,7 +33,7 @@ func anyRestBlock(b *BlockSig) bool {
 // value boxed in, its result asserted out; nil when the call passed none and the block is optional (decision 243).
 func (c *Compiler) dynBlockArg(f *fctx, m *Method, env map[string]Type) parser.Node {
 	if anyRestBlock(m.Block) { // the call's block as it is, a nil Proc when it gave none
-		f.emit("var blkFn_ func(...any) any")
+		f.varDecl("blkFn_", "func(...any) any", nil)
 		f.openIf(nil, &ast.BinaryExpr{X: ast.NewIdent("blk_"), Op: token.NEQ, Y: ast.NewIdent("nil")})
 		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("blkFn_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{selX(ast.NewIdent("blk_"), "fn")}})
 		f.emit("}")
@@ -75,7 +75,7 @@ func (c *Compiler) dynBlockArg(f *fctx, m *Method, env map[string]Type) parser.N
 	f.emitStmtIn("\t", &ast.ExprStmt{X: goExpr(body)})
 	f.emit("}")
 	if m.Block.Optional { // the method sees no block, as `block_given?` does
-		f.emit("if blk_ == nil {\n\tblkFn_ = nil\n}")
+		f.emitTree(ifThen(nil, binX(ast.NewIdent("blk_"), token.EQL, ast.NewIdent("nil")), &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("blkFn_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{ast.NewIdent("nil")}}))
 	}
 	f.assignTo("_", ast.NewIdent("blkFn_"))
 	if m.Block.Optional && !m.Iterator && self == nil { // as it is: a Proc wrapped around it would never be nil (decision 307)

@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"go/ast"
+	"go/token"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
 )
@@ -25,7 +26,7 @@ func (f *fctx) genRaise(n *parser.CallNode) expr {
 		{ // MRI re-raises $!, the exception a calling rescue clause handles (decision 331), else an empty RuntimeError (233; user code: 364)
 			val = f.genNew(n, f.c.classes["RuntimeError"], nil, []expr{{x: strLit(""), typ: f.cls("String"), lit: true}}, nil, nil)
 			tmp := f.newTmp()
-			f.emit("if %s := rbErrinfo(); %s != nil {\n\tpanic(%s)\n}", tmp, tmp, tmp)
+			f.emitTree(ifThen(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("rbErrinfo", "")}}, binX(goExpr(tmp), token.NEQ, ast.NewIdent("nil")), panicX(goExpr(tmp))))
 			break
 		}
 	case 1:

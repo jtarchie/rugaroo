@@ -67,7 +67,7 @@ func (f *fctx) redoLabel(body parser.Node) {
 	}
 	l := f.loops[len(f.loops)-1]
 	l.redo = "redo" + f.newTmp()
-	f.emit("%s:", l.redo)
+	f.label(l.redo)
 }
 
 // hasRedo finds a `redo` for the enclosing loop (not one in a nested loop, block or def).
@@ -312,7 +312,7 @@ func (f *fctx) genDoWhile(pred parser.Node, body *parser.StatementsNode, negate 
 		f.indent--
 		f.leaveBlock(inner)
 		f.emit("}")
-		f.emit("%s:", l.next)
+		f.label(l.next)
 	} else {
 		f.genStmts(body, tail{})
 	}

@@ -359,14 +359,28 @@ func (f *fctx) openTypeSwitch(bind string, x ast.Expr) {
 
 // openFor with a nil cond loops forever.
 // emitTree writes s and, for an if built with its body, that body and the closer.
-func (f *fctx) emitTree(s ast.Stmt) {
-	f.emitStmt(s)
+func (f *fctx) emitTree(s ast.Stmt) { f.emitTreeIn("", s) }
+
+func (f *fctx) emitTreeIn(tabs string, s ast.Stmt) {
+	f.emitStmtIn(tabs, s)
 	if is, ok := s.(*ast.IfStmt); ok && is.Body != nil && len(is.Body.List) > 0 {
 		for _, b := range is.Body.List {
-			f.emitStmtIn("\t", b)
+			f.emitTreeIn(tabs+"\t", b)
 		}
-		f.emit("}")
+		f.emit("%s}", tabs)
 	}
+}
+
+// emitStmtNote writes s with a trailing comment, kept apart from the node for the printer.
+func (f *fctx) emitStmtNote(s ast.Stmt, note string) {
+	f.emit("%s // %s", goRenderStmt(s), note)
+	it := &f.buf.items[len(f.buf.items)-1]
+	it.node, it.note = s, note
+}
+
+// label writes name: before the statement it labels.
+func (f *fctx) label(name string) {
+	f.emitStmt(&ast.LabeledStmt{Label: ast.NewIdent(name), Stmt: &ast.EmptyStmt{Implicit: true}})
 }
 
 func (f *fctx) openFor(cond ast.Expr) { f.emitStmt(&ast.ForStmt{Cond: cond, Body: &ast.BlockStmt{}}) }
@@ -399,7 +413,7 @@ func (f *fctx) returnStmt(x ast.Expr) { f.emitStmt(&ast.ReturnStmt{Results: []as
 func (f *fctx) bareReturn() { f.emitStmt(&ast.ReturnStmt{}) }
 
 func (f *fctx) varDecl(name, typ string, val ast.Expr) {
-	spec := &ast.ValueSpec{Names: []*ast.Ident{{Name: name}}, Type: leaf(typ)}
+	spec := &ast.ValueSpec{Names: []*ast.Ident{{Name: name}}, Type: goExpr(typ)}
 	if val != nil {
 		spec.Values = []ast.Expr{val}
 	}

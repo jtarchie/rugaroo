@@ -843,20 +843,16 @@ func (c *Compiler) dynNumericTower(f *fctx, cls *Class, e *entry, env map[string
 	if towerOps[m.Name] {
 		f.emitStmtIn("\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("x"), ast.NewIdent("y"), ast.NewIdent("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("rbNumCoerce", "", ast.NewIdent("self"), &ast.IndexExpr{X: ast.NewIdent("args"), Index: intLit("0")})}}, Cond: ast.NewIdent("ok"), Body: &ast.BlockStmt{}})
 		// x's own wrapper, not the rbDyn dispatcher, which a pinned wrapper (DynOp_cmp) would keep in every program
-		f.emit("\t\tif r, ok := x.(interface{ %s(...any) any }); ok {", gn)
-		f.emitStmtIn("\t\t\t", &ast.ReturnStmt{Results: []ast.Expr{methodCall(ast.NewIdent("r"), gn, ast.NewIdent("y"))}})
-		f.emit("\t\t}")
+		f.emitTreeIn("\t\t", ifThen(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("r"), ast.NewIdent("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.TypeAssertExpr{X: ast.NewIdent("x"), Type: dynIface(gn)}}}, ast.NewIdent("ok"), &ast.ReturnStmt{Results: []ast.Expr{methodCall(ast.NewIdent("r"), gn, ast.NewIdent("y"))}}))
 		f.emitStmtIn("\t\t", &ast.ExprStmt{X: goCall("panic", "", goCall("rbNoMethod", "", strLit(m.Name), ast.NewIdent("x"), ast.NewIdent("false")))})
 		f.emit("\t}")
 	}
 	if c.ownCoerce() { // an object's coerce (bindata's primitives answer it through method_missing), as MRI's
 		c.noteDyn("coerce")
 		c.noteRespond("coerce") // method_missing asks respond_to?(:coerce) of what it delegates to
-		f.emit("\tif _, ok := args[0].(interface{ DynCoerce(...any) any }); ok || rbHasMissing(args[0]) {")
+		f.emitStmtIn("\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("_"), ast.NewIdent("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.TypeAssertExpr{X: &ast.IndexExpr{X: ast.NewIdent("args"), Index: intLit("0")}, Type: dynIface("DynCoerce")}}}, Cond: binX(ast.NewIdent("ok"), token.LOR, goCall("rbHasMissing", "", &ast.IndexExpr{X: ast.NewIdent("args"), Index: intLit("0")})), Body: &ast.BlockStmt{}})
 		f.emitStmtIn("\t\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("p")}, Tok: token.DEFINE, Rhs: []ast.Expr{selX(goCall("rbToAry", "", goCall("rbDynCoerce", "", ast.NewIdent("rbCall"), &ast.IndexExpr{X: ast.NewIdent("args"), Index: intLit("0")}, ast.NewIdent("self"))), "s")}}, Cond: &ast.BinaryExpr{X: goCall("len", "", ast.NewIdent("p")), Op: token.EQL, Y: intLit("2")}, Body: &ast.BlockStmt{}})
-		f.emit("\t\t\tif r, ok := p[0].(interface{ %s(...any) any }); ok {", gn)
-		f.emitStmtIn("\t\t\t\t", &ast.ReturnStmt{Results: []ast.Expr{methodCall(ast.NewIdent("r"), gn, &ast.IndexExpr{X: ast.NewIdent("p"), Index: intLit("1")})}})
-		f.emit("\t\t\t}")
+		f.emitTreeIn("\t\t\t", ifThen(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("r"), ast.NewIdent("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.TypeAssertExpr{X: &ast.IndexExpr{X: ast.NewIdent("p"), Index: intLit("0")}, Type: dynIface(gn)}}}, ast.NewIdent("ok"), &ast.ReturnStmt{Results: []ast.Expr{methodCall(ast.NewIdent("r"), gn, &ast.IndexExpr{X: ast.NewIdent("p"), Index: intLit("1")})}}))
 		f.emit("\t\t}")
 		f.emit("\t}")
 	}

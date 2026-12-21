@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"cmp"
 	"fmt"
 	"go/ast"
 	"go/token"
@@ -416,8 +417,8 @@ func (f *fctx) dynEnumBlock(n parser.Node, recv expr, name string, args []parser
 		hashOn = "rbFetchMissView(" + r + ")"
 	}
 	f.openTypeSwitch(r, goCall("rbUnbox", "", xOf(recv)))
-	branch := func(head string, on expr) {
-		f.emit("%s", head)
+	branch := func(head ast.Expr, on expr) {
+		f.caseClause(head)
 		f.redeclareBlockLocals(block) // each arm is the block's body again, in another Go scope
 		if call, ok := n.(*parser.CallNode); ok {
 			if e := classOf(on.typ).lookup(name); e != nil && e.M.Iterator && e.M.Block != nil {
@@ -440,7 +441,7 @@ func (f *fctx) dynEnumBlock(n parser.Node, recv expr, name string, args []parser
 		f.probe(func() { err = catchCompileError(func() { f.genMethodCall(n, on, name, args, block) }) })
 		f.indent++
 		if err != nil && f.c.env.ArmDebug && !f.probing() { // RUGAROO_ARM_DEBUG: why a receiver class of an untyped call raises NoMethodError
-			fmt.Fprintf(os.Stderr, "rugaroo: arm %s of %s does not compile: %s\n", strings.TrimSuffix(strings.TrimPrefix(head, "case "), ":"), name, err.Error())
+			fmt.Fprintf(os.Stderr, "rugaroo: arm %s of %s does not compile: %s\n", cmp.Or(goRender(head), "default"), name, err.Error())
 		}
 		if err != nil {
 			f.exprStmt(goCall("panic", "", goCall("rbNoMethod", "", strLit(name), goExpr(r), ast.NewIdent("false"))))
@@ -451,9 +452,9 @@ func (f *fctx) dynEnumBlock(n parser.Node, recv expr, name string, args []parser
 		}
 		f.indent--
 	}
-	branch("case Hash_Any:", expr{x: goExpr(hashOn), typ: hashT})
+	branch(ast.NewIdent("Hash_Any"), expr{x: goExpr(hashOn), typ: hashT})
 	if env := f.c.classes["ENVClass"]; env != nil && env.lookup("to_h") != nil { // ENV is Hash-like: its pairs, as a Hash (decision 229)
-		branch("case *ENVClass:", expr{x: methodCall(methodCall(goExpr(r), "ToH"), "_ToAny"), typ: hashT})
+		branch(&ast.StarExpr{X: ast.NewIdent("ENVClass")}, expr{x: methodCall(methodCall(goExpr(r), "ToH"), "_ToAny"), typ: hashT})
 	}
 	seenOwner := map[*Class]bool{}
 	for _, m := range f.c.gemMethodsNamed(name) {
@@ -465,12 +466,12 @@ func (f *fctx) dynEnumBlock(n parser.Node, recv expr, name string, args []parser
 		}
 		seenOwner[o] = true
 		t := TClass{C: o}
-		branch("case "+f.c.goType(t)+":", expr{x: goExpr(r), typ: t})
+		branch(goExpr(f.c.goType(t)), expr{x: goExpr(r), typ: t})
 	}
 	if viewEnumNames[name] {
-		branch("default:", expr{x: goCall("rbViewEnum", "", goExpr(r), ast.NewIdent("rbElemsAny")), typ: TClass{C: f.c.classes["Enumerator"], Args: []Type{TAny{}}}})
+		branch(nil, expr{x: goCall("rbViewEnum", "", goExpr(r), ast.NewIdent("rbElemsAny")), typ: TClass{C: f.c.classes["Enumerator"], Args: []Type{TAny{}}}})
 	} else {
-		branch("default:", expr{x: goCall("rbElemsAny", "", goExpr(r)), typ: arrT})
+		branch(nil, expr{x: goCall("rbElemsAny", "", goExpr(r)), typ: arrT})
 	}
 	f.emit("}")
 	if fetched {
@@ -807,8 +808,8 @@ func (f *fctx) dynContainerCall(n parser.Node, recv expr, name string, args []pa
 	tmp, r := f.newTmp(), f.newTmp()
 	f.varDecl(tmp, "any", nil)
 	f.openTypeSwitch(r, goCall("rbUnbox", "", f.coerceX(n, recv, TAny{})))
-	branch := func(head string, on expr) {
-		f.emit("%s", head)
+	branch := func(head ast.Expr, on expr) {
+		f.caseClause(head)
 		var err *compileError
 		f.probe(func() { err = catchCompileError(func() { f.genMethodCall(n, on, name, args, nil) }) })
 		f.indent++
@@ -820,10 +821,10 @@ func (f *fctx) dynContainerCall(n parser.Node, recv expr, name string, args []pa
 		f.indent--
 	}
 	if onHash {
-		branch("case Hash_Any:", expr{x: methodCall(goExpr(r), "_ToAny"), typ: TClass{C: hash, Args: []Type{TAny{}, TAny{}}}})
+		branch(ast.NewIdent("Hash_Any"), expr{x: methodCall(goExpr(r), "_ToAny"), typ: TClass{C: hash, Args: []Type{TAny{}, TAny{}}}})
 	}
 	if onArr {
-		branch("case Array_Any:", expr{x: methodCall(goExpr(r), "_ToAny"), typ: TClass{C: arr, Args: []Type{TAny{}}}})
+		branch(ast.NewIdent("Array_Any"), expr{x: methodCall(goExpr(r), "_ToAny"), typ: TClass{C: arr, Args: []Type{TAny{}}}})
 	}
 	f.caseClause(nil)
 	f.indent++

@@ -360,7 +360,7 @@ func (f *fctx) evalProcArg(n *parser.CallNode, b *parser.BlockArgumentNode, recv
 		if ft, ok := o.Elem.(TFunc); ok && ft.Proc {
 			tmp := f.newTmp()
 			f.define(tmp, nodeOf(p))
-			f.emit("if %s == nil {\n\tpanic(NewArgumentError(Ref(String(%q))))\n}", tmp, "wrong number of arguments (given 0, expected 1..3)")
+			f.emitTree(ifThen(nil, binX(goExpr(tmp), token.EQL, ast.NewIdent("nil")), panicX(argErrorX(strLit("wrong number of arguments (given 0, expected 1..3)")))))
 			p = expr{x: &ast.ParenExpr{X: &ast.StarExpr{X: goExpr(tmp)}}, typ: ft}
 		}
 	}

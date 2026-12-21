@@ -331,7 +331,11 @@ func (f *fctx) genIndexSplat(n *parser.CallNode) (expr, bool) {
 		f.indent--
 	}
 	f.caseClause(nil)
-	f.emit("\tpanic(NewArgumentError(Ref(String(fmt.Sprintf(\"wrong number of arguments (given %%d, expected %d..%d)\", len(%s.s)%s)))))", arities[0]+len(tail), arities[len(arities)-1]+len(tail), xn.e.src(), map[bool]string{true: "+1", false: ""}[len(tail) == 1])
+	given := ast.Expr(goCall("len", "", selX(xOf(xn.e), "s")))
+	if len(tail) == 1 {
+		given = binX(given, token.ADD, intLit("1"))
+	}
+	f.emitStmtIn("\t", panicX(argErrorX(methodCall(ast.NewIdent("fmt"), "Sprintf", strLit(fmt.Sprintf("wrong number of arguments (given %%d, expected %d..%d)", arities[0]+len(tail), arities[len(arities)-1]+len(tail))), given))))
 	f.emit("}")
 	return expr{x: goExpr(out), typ: t}, true
 }

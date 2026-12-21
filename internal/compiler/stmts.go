@@ -19,6 +19,7 @@ type stmtItem struct {
 	node   ast.Stmt // the line as a statement, when it was built as one
 	segs   []stmtSeg
 	closer string // the text a func-literal opener's node says closes it
+	note   string // a trailing // comment on the line
 }
 
 // stmtSeg is a closer of an item's block: its text (`}`, `} else {`, `}()`), and the body it opens next, if any.

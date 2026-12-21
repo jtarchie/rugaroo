@@ -1061,7 +1061,7 @@ func (f *fctx) genBrokenIterLoop(n *parser.CallNode, e *entry, recv expr, t tail
 		f.assignTo(res, f.coerceX(n, recv, TAny{}))
 	}
 	if bt.used {
-		f.emit("%s:", bt.label)
+		f.label(bt.label)
 	}
 	f.applyTail(n, expr{x: goExpr(res), typ: TAny{}}, t)
 }

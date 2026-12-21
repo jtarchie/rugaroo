@@ -410,7 +410,7 @@ func (c *Compiler) emitBody(m *Method, namedRet bool) {
 		for i, p := range m.Params {
 			if p.Out { // copied in, and back out however the method returns, so a raise keeps the appends as in MRI
 				f.define(goLocalName(p.Name), &ast.StarExpr{X: selX(goExpr(outParamName(m.Params, i)), "s")})
-				f.emit("defer func() { *%s.s = %s }()", outParamName(m.Params, i), goLocalName(p.Name))
+				f.emitStmt(&ast.DeferStmt{Call: callOf(&ast.FuncLit{Type: &ast.FuncType{Params: &ast.FieldList{}}, Body: &ast.BlockStmt{List: []ast.Stmt{&ast.AssignStmt{Lhs: []ast.Expr{&ast.StarExpr{X: selX(goExpr(outParamName(m.Params, i)), "s")}}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(goLocalName(p.Name))}}}}})})
 			}
 		}
 		for i, p := range m.Params {
@@ -447,7 +447,7 @@ func (c *Compiler) emitBody(m *Method, namedRet bool) {
 			f.returnStmt(funcLit("(yield func(" + strings.Join(ps, ", ") + ") bool)"))
 			f.indent++
 			if m.Node != nil && containsNestedYield(m.Node.Body, false) {
-				f.emit("defer rbIterBreakRecover() // a yield inside a block stops the iteration by panicking (decision 226)")
+				f.emitStmtNote(&ast.DeferStmt{Call: goCall("rbIterBreakRecover", "")}, "a yield inside a block stops the iteration by panicking (decision 226)")
 			}
 		}
 	}

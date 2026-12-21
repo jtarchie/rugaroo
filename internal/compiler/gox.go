@@ -147,6 +147,8 @@ func goRenderStmt(s ast.Stmt) string {
 		b.WriteString(goRenderLoop(s))
 	case *ast.BlockStmt:
 		b.WriteString("{")
+	case *ast.LabeledStmt:
+		b.WriteString(s.Label.Name + ":")
 	case *ast.CaseClause:
 		if s.List == nil {
 			b.WriteString("default:")
@@ -298,7 +300,7 @@ func render(b *strings.Builder, x ast.Expr) {
 			render(b, x.High)
 		}
 		b.WriteByte(']')
-	case *ast.Ellipsis, *ast.FuncType, *ast.FuncLit, *ast.ArrayType, *ast.MapType:
+	case *ast.Ellipsis, *ast.FuncType, *ast.FuncLit, *ast.ArrayType, *ast.MapType, *ast.InterfaceType:
 		renderType(b, x)
 	case nil:
 	default:
@@ -466,6 +468,41 @@ func renderType(b *strings.Builder, x ast.Expr) {
 		if x.Body == openBody {
 			b.WriteByte(0)
 		}
+		if x.Body != nil && len(x.Body.List) > 0 { // a one-line literal: defer func() { *p.s = v }()
+			for i, s := range x.Body.List {
+				b.WriteString(map[bool]string{true: " ", false: "; "}[i == 0] + goRenderStmt(s))
+			}
+			b.WriteByte(' ')
+		}
+		b.WriteByte('}')
+	case *ast.InterfaceType:
+		b.WriteString("interface{")
+		for _, m := range x.Methods.List {
+			b.WriteString(" " + m.Names[0].Name)
+			renderSig(b, m.Type.(*ast.FuncType))
+		}
+		if len(x.Methods.List) > 0 {
+			b.WriteByte(' ')
+		}
 		b.WriteByte('}')
 	}
+}
+
+// dynIface is interface{ name(...any) any }, the shape every Dyn wrapper has.
+func dynIface(name string) *ast.InterfaceType {
+	ft := &ast.FuncType{Params: &ast.FieldList{List: []*ast.Field{{Type: &ast.Ellipsis{Elt: ast.NewIdent("any")}}}}, Results: &ast.FieldList{List: []*ast.Field{{Type: ast.NewIdent("any")}}}}
+	return &ast.InterfaceType{Methods: &ast.FieldList{List: []*ast.Field{{Names: []*ast.Ident{ast.NewIdent(name)}, Type: ft}}}}
+}
+
+// ifThen is if init; cond { body... } built whole.
+func ifThen(init ast.Stmt, cond ast.Expr, body ...ast.Stmt) *ast.IfStmt {
+	return &ast.IfStmt{Init: init, Cond: cond, Body: &ast.BlockStmt{List: body}}
+}
+
+// panicX is panic(x) as a statement.
+func panicX(x ast.Expr) ast.Stmt { return &ast.ExprStmt{X: goCall("panic", "", x)} }
+
+// argErrorX is NewArgumentError(Ref(String(msg))).
+func argErrorX(msg ast.Expr) ast.Expr {
+	return goCall("NewArgumentError", "", goCall("Ref", "", goCall("String", "", msg)))
 }
