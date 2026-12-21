@@ -388,14 +388,24 @@ func ifaceObj(k *Class) bool {
 }
 
 // derefOpt is a T? value's T: the box opened, or a leaf's *C as it is (decision 360).
-func derefOpt(code string, t Type) string {
+func derefOpt(code string, t Type) string { return goRender(derefOptX(goIdentOr(code), t)) }
+
+func derefOptX(x ast.Expr, t Type) ast.Expr {
 	if leafOpt(t) {
-		return code
+		return x
 	}
 	if valOpt(t) {
-		return code + ".v"
+		return &ast.SelectorExpr{X: x, Sel: leaf("v")}
 	}
-	return "(*" + code + ")"
+	return &ast.ParenExpr{X: &ast.StarExpr{X: x}}
+}
+
+// withDeref is e holding code's optional value dereferenced, as its node.
+func withDeref(code string, t Type, e expr) expr {
+	x := derefOptX(goIdentOr(code), t)
+	e.code = goRender(x)
+	e.x, e.xcode = x, e.code
+	return e
 }
 
 // nilCode is Ruby's nil as a value of Go type goT: an rbOpt's zero for Integer?/Float? (decision 396), else Go's nil.

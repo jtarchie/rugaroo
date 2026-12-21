@@ -762,7 +762,7 @@ func (f *fctx) patShape(pm *patMatch, p parser.Node, subj expr, method string, t
 	case TOpt:
 		if !isAny(tt.Elem) {
 			f.patIf(pm, optNotNil(subj.code, tt), noResp, func() {
-				f.patShape(pm, p, expr{code: derefOpt(subj.code, tt), typ: tt.Elem}, method, then)
+				f.patShape(pm, p, withDeref(subj.code, tt, expr{typ: tt.Elem}), method, then)
 			})
 			return
 		}

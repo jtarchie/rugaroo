@@ -282,7 +282,7 @@ func (f *fctx) genOr(n *parser.OrNode) expr {
 		f.emit("\t%s = %s", tmp, f.coerce(n, expr{code: lt, typ: l.typ}, typ))
 	default:
 		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(lt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(l.code))}}, goIdentOr(optTruthy(lt, l.typ)))
-		f.emit("\t%s = %s", tmp, f.coerce(n, expr{code: derefOpt(lt, l.typ), typ: lElem}, typ))
+		f.emit("\t%s = %s", tmp, f.coerce(n, withDeref(lt, l.typ, expr{typ: lElem}), typ))
 	}
 	f.emit("} else {")
 	f.indent++

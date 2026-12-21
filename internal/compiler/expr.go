@@ -516,7 +516,7 @@ func (f *fctx) endlessWhenNil(n *parser.RangeNode, code string, elem Type, t TCl
 	f.openIf(nil, goIdentOr(optNotNil(tmp, e.typ)))
 	val := expr{code: tmp, typ: e.typ}
 	if isOpt(e.typ) {
-		val = expr{code: derefOpt(tmp, e.typ), typ: stripOpt(e.typ)}
+		val = withDeref(tmp, e.typ, expr{typ: stripOpt(e.typ)})
 	}
 	f.emit("\t%s.e = %s", r, f.coerce(n.Right, val, elem))
 	f.emit("} else {")

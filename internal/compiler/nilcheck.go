@@ -214,7 +214,7 @@ func (f *fctx) nilSpaceship(n parser.Node, recv expr, name string, args []parser
 	ret := TOpt{Elem: f.cls("Integer")}
 	f.varDecl(res, f.c.goType(ret), nil)
 	f.openIf(nil, goIdentOr(optNotNil(at, a.typ)))
-	x := f.genMethodCall(n, expr{code: rt, typ: recv.typ}, name, []parser.Node{&exprNode{Node: args[0], e: expr{code: derefOpt(at, a.typ), typ: o.Elem}}}, nil)
+	x := f.genMethodCall(n, expr{code: rt, typ: recv.typ}, name, []parser.Node{&exprNode{Node: args[0], e: withDeref(at, a.typ, expr{typ: o.Elem})}}, nil)
 	f.assignTo(res, f.coerceX(n, x, ret))
 	f.emit("}")
 	return expr{code: res, typ: ret}, true

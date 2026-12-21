@@ -156,7 +156,7 @@ func (f *fctx) ivarWritten(n *parser.InstanceVariableWriteNode, iv *Ivar, val ex
 	// the value is what was assigned: `@x = 1` is an Integer even when @x is Integer?
 	if isOpt(iv.Type) && !isAny(stripOpt(iv.Type)) && !isOpt(val.typ) && !isNil(val.typ) && !isAny(val.typ) {
 		f.narrowIvar(iv) // and reads after it, until a call through self (decision 148)
-		return expr{code: derefOpt(code, iv.Type), typ: stripOpt(iv.Type), done: true}
+		return withDeref(code, iv.Type, expr{typ: stripOpt(iv.Type), done: true})
 	}
 	if isAny(iv.Type) && immediateLit(n.Value) { // `@a = @b = 0` with @b untyped: @a takes 0's Integer, not @b's untyped (decision 394)
 		return expr{code: val.code, typ: val.typ, lit: val.lit, done: true} // still a literal: the next untyped store boxes it (liquid's `@a = @b = @c = 0`)
@@ -285,7 +285,7 @@ func (f *fctx) genIvarExpr(n parser.Node) expr {
 		f.markIvar(iv)
 		if isOpt(iv.Type) && !isAny(stripOpt(iv.Type)) && !isOpt(val.typ) && !isNil(val.typ) && !isAny(val.typ) {
 			f.narrowIvar(iv)
-			return expr{code: derefOpt(code, iv.Type), typ: stripOpt(iv.Type), done: true}
+			return withDeref(code, iv.Type, expr{typ: stripOpt(iv.Type), done: true})
 		}
 		return expr{code: code, typ: iv.Type, done: true}
 	}

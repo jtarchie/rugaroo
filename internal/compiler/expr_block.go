@@ -1004,7 +1004,7 @@ func (f *fctx) genIterCall(n *parser.CallNode, t tail) bool {
 		rt := f.newTmp()
 		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(rt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(recv.code))}}, goIdentOr(optNotNil(rt, opt)))
 		f.indent++
-		recv = expr{code: derefOpt(rt, opt), typ: opt.Elem}
+		recv = withDeref(rt, opt, expr{typ: opt.Elem})
 	case isOptRecv:
 		recv = f.nilGuard(n, recv, n.Name)
 	}

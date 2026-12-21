@@ -130,7 +130,7 @@ func (f *fctx) splatToArray(el parser.Node, sp *parser.SplatNode, e expr) expr {
 		return spread(e)
 	}
 	rt := f.newTmp()
-	inner := expr{code: derefOpt(rt, o), typ: o.Elem}
+	inner := withDeref(rt, o, expr{typ: o.Elem})
 	var probe expr
 	f.probe(func() { probe = spread(inner) })
 	out := f.newTmp()

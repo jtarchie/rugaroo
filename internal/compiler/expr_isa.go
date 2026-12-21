@@ -93,7 +93,7 @@ func (f *fctx) isA(n parser.Node, recv expr, cls *Class) string {
 	t := recv.typ
 	if o, ok := t.(TOpt); ok {
 		recv.code = f.pinSimple(recv.code)
-		inner := f.isA(n, expr{code: derefOpt(recv.code, o), typ: o.Elem}, cls)
+		inner := f.isA(n, withDeref(recv.code, o, expr{typ: o.Elem}), cls)
 		return "(" + optNotNil(recv.code, o) + " && " + inner + ")"
 	}
 	if isNil(t) {

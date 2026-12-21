@@ -178,6 +178,13 @@ func render(b *strings.Builder, x ast.Expr) {
 		render(b, x.X)
 		b.WriteByte('.')
 		b.WriteString(x.Sel.Name)
+	case *ast.ParenExpr:
+		b.WriteByte('(')
+		render(b, x.X)
+		b.WriteByte(')')
+	case *ast.StarExpr:
+		b.WriteByte('*')
+		render(b, x.X)
 	case *ast.TypeAssertExpr:
 		render(b, x.X)
 		b.WriteString(".(")

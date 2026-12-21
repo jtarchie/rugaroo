@@ -186,7 +186,7 @@ func (f *fctx) assignLocal(n parser.Node, name string, val expr, annotated Type)
 		f.unnarrow(name)
 		if isOpt(existing.typ) && typeEq(stripOpt(existing.typ), val.typ) { // a T? local given a T stays narrowed
 			f.applyNarrow([]narrowInfo{{local: existing, typ: stripOpt(existing.typ)}})
-			return expr{code: derefOpt(existing.goName, existing.typ), typ: stripOpt(existing.typ), stmt: true, done: true}
+			return withDeref(existing.goName, existing.typ, expr{typ: stripOpt(existing.typ), stmt: true, done: true})
 		}
 	}
 	if e, ok := f.narrowLeafAssign(existing, val, narrowed); ok {
@@ -452,7 +452,7 @@ func (f *fctx) narrowSet(v *local, val expr) expr {
 	}
 	nw := narrowInfo{local: v, typ: stripOpt(v.typ)}
 	f.applyNarrow([]narrowInfo{nw})
-	return expr{code: derefOpt(v.goName, v.typ), typ: nw.typ, stmt: true, done: true}
+	return withDeref(v.goName, v.typ, expr{typ: nw.typ, stmt: true, done: true})
 }
 
 // declareAssign emits the first assignment of a local.

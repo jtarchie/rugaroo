@@ -76,7 +76,7 @@ func (f *fctx) nilClassArm(n parser.Node, recv expr, name string, args []parser.
 	rt := f.newTmp()
 	f.varDecl(rt, f.c.goType(recv.typ), nodeOf(recv)) // typed: `$!` outside a rescue is the literal nil
 	nt := f.cls("NilClass")
-	nilRecv, valRecv := expr{code: "(*" + nc.Name + ")(nil)", typ: nt}, expr{code: derefOpt(rt, recv.typ), typ: elem} // a typed nil: its methods still run
+	nilRecv, valRecv := expr{code: "(*" + nc.Name + ")(nil)", typ: nt}, withDeref(rt, recv.typ, expr{typ: elem}) // a typed nil: its methods still run
 	var nilE, valE expr
 	f.probe(func() {
 		nilE = f.genMethodCall(n, nilRecv, name, args, block)
@@ -424,13 +424,13 @@ func (f *fctx) nilGuard(n parser.Node, recv expr, name string) expr {
 	f.openIf(nil, goIdentOr(optIsNil(code, recv.typ)))
 	f.emit("\tpanic(rbNoMethod(%q, nil, false))", name)
 	f.emit("}")
-	return expr{code: derefOpt(code, recv.typ), typ: elem, bin: recv.bin, binDeps: recv.binDeps}
+	return withDeref(code, recv.typ, expr{typ: elem, bin: recv.bin, binDeps: recv.binDeps})
 }
 
 // nilFreeze is freeze/frozen?/dup/clone on a T?: nil's own answers (itself, true, itself), T's otherwise.
 func (f *fctx) nilFreeze(n parser.Node, recv expr, name string) expr {
 	rt := f.pinSimple(recv.code)
-	inner := expr{code: derefOpt(rt, recv.typ), typ: recv.typ.(TOpt).Elem}
+	inner := withDeref(rt, recv.typ, expr{typ: recv.typ.(TOpt).Elem})
 	if name == "frozen?" {
 		var e expr
 		body := f.capture(func() { e = f.genMethodCall(n, inner, name, nil, nil) })
@@ -464,7 +464,7 @@ func (f *fctx) nilClassCall(n parser.Node, recv expr, name string, args []parser
 		return expr{}, false
 	}
 	rt := f.newTmp()
-	inner := expr{code: derefOpt(rt, recv.typ), typ: recv.typ.(TOpt).Elem}
+	inner := withDeref(rt, recv.typ, expr{typ: recv.typ.(TOpt).Elem})
 	call := func() expr { return f.genMethodCall(n, inner, name, args, nil) }
 	probe, once := f.genOperandOnce(call)
 	t := probe.e.typ

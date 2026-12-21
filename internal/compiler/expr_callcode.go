@@ -1205,7 +1205,7 @@ func (f *fctx) nilKeyLookup(n parser.Node, e *entry, recv expr, args []parser.No
 	}
 	k := f.newTmp()
 	f.define(k, goIdentOr(f.genExpr(args[0], nil).code))
-	hit := f.callEntry(n, e, recv, []parser.Node{&exprNode{Node: args[0], e: expr{code: derefOpt(k, a.typ), typ: kt}}}, nil)
+	hit := f.callEntry(n, e, recv, []parser.Node{&exprNode{Node: args[0], e: withDeref(k, a.typ, expr{typ: kt})}}, nil)
 	res := f.newTmp()
 	if miss == "false" {
 		f.define(res, leaf("Boolean(false)"))

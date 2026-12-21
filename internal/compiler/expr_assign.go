@@ -47,7 +47,7 @@ func (f *fctx) genOrAssign(n parser.Node, cur expr, value parser.Node, written .
 	f.indent--
 	f.emit("}")
 	if isOpt(cur.typ) && !isAny(elem) && !isOpt(v.typ) && !isNil(v.typ) {
-		return expr{code: derefOpt(cur.code, cur.typ), typ: elem, done: true}
+		return withDeref(cur.code, cur.typ, expr{typ: elem, done: true})
 	}
 	if u, ok := cur.typ.(TUnion); ok && !v.noreturn && !isOpt(v.typ) && !isNil(v.typ) && !unionFalsy(v.typ) && slices.ContainsFunc(u.Members, isNil) {
 		// set or already truthy: its nil member is gone (decision 241)
@@ -184,7 +184,7 @@ func (f *fctx) genOpAssignAttr(n *parser.CallOperatorWriteNode) expr {
 	val := f.strFreshWrap(n, f.genOp(n, f.genMethodCall(n, recv, n.ReadName, nil, nil), n.BinaryOperator, n.Value))
 	val.code = f.pinSimple(val.code)
 	if f.nilGuarded[n] && isOpt(recv.typ) { // the reader's guard already raised on nil: the writer's receiver is not nil
-		recv = expr{code: derefOpt(recv.code, recv.typ), typ: stripOpt(recv.typ)}
+		recv = withDeref(recv.code, recv.typ, expr{typ: stripOpt(recv.typ)})
 	}
 	f.callWriter(n, recv, n.WriteName, val)
 	return expr{code: val.code, typ: val.typ, lit: val.lit, done: true}
@@ -198,7 +198,7 @@ func (f *fctx) genOrAssignAttr(n *parser.CallOrWriteNode) expr {
 		return cur // never nil or false: the writer never runs
 	}
 	if f.nilGuarded[n] && isOpt(recv.typ) { // as in genOpAssignAttr
-		recv = expr{code: derefOpt(recv.code, recv.typ), typ: stripOpt(recv.typ)}
+		recv = withDeref(recv.code, recv.typ, expr{typ: stripOpt(recv.typ)})
 	}
 	tmp := f.newTmp()
 	f.define(tmp, nodeOf(cur))
@@ -233,7 +233,7 @@ func (f *fctx) genAndAssign(n parser.Node, cur expr, value parser.Node, write fu
 	} else {
 		f.assignTo(cur.code, f.coerceX(value, v, cur.typ))
 		if isOpt(cur.typ) && !isAny(elem) && !isOpt(v.typ) && !isNil(v.typ) {
-			write(expr{code: derefOpt(cur.code, cur.typ), typ: elem}) // just assigned: not nil
+			write(withDeref(cur.code, cur.typ, expr{typ: elem})) // just assigned: not nil
 		} else {
 			write(cur)
 		}
@@ -251,7 +251,7 @@ func (f *fctx) genAndAssignAttr(n *parser.CallAndWriteNode) expr {
 	recv := f.attrRecv(n, n.Receiver, n.IsSAFE_NAVIGATION(), n.ReadName)
 	cur := f.genMethodCall(n, recv, n.ReadName, nil, nil)
 	if f.nilGuarded[n] && isOpt(recv.typ) { // as in genOpAssignAttr
-		recv = expr{code: derefOpt(recv.code, recv.typ), typ: stripOpt(recv.typ)}
+		recv = withDeref(recv.code, recv.typ, expr{typ: stripOpt(recv.typ)})
 	}
 	tmp := f.newTmp()
 	f.define(tmp, nodeOf(cur))
@@ -304,7 +304,7 @@ func (f *fctx) genIndexOrWrite(n *parser.IndexOrWriteNode) expr {
 	f.define(tmp, nodeOf(cur))
 	return f.genOrAssign(n, expr{code: tmp, typ: cur.typ}, n.Value, func(v expr) {
 		if isOpt(v.typ) && !isAny(stripOpt(v.typ)) {
-			v = expr{code: derefOpt(v.code, v.typ), typ: stripOpt(v.typ)} // just assigned: not nil
+			v = withDeref(v.code, v.typ, expr{typ: stripOpt(v.typ)}) // just assigned: not nil
 		}
 		f.emitExprStmt(n, f.genMethodCall(n, recv, "[]=", append(slices.Clone(as), &exprNode{Node: n.Value, e: v}), nil))
 	})
