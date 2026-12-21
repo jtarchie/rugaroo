@@ -50,6 +50,19 @@ func (e expr) node() ast.Expr {
 	return e.x
 }
 
+// named is e with its node when its Go is one identifier (a local, a temp, self, nil, a constant), whoever built it.
+func named(e expr) expr {
+	if e.x == nil && token.IsIdentifier(e.code) {
+		e.x, e.xcode = &ast.Ident{Name: e.code}, e.code
+	}
+	return e
+}
+
+// lit is an expr whose code is the literal x.
+func lit(x *ast.BasicLit, typ Type) expr {
+	return expr{code: x.Value, typ: typ, lit: true, x: x, xcode: x.Value}
+}
+
 // withNode is an expr whose code is x rendered.
 func withNode(x ast.Expr, typ Type) expr {
 	code := goRender(x)
@@ -91,7 +104,7 @@ func (f *fctx) genExpr(n parser.Node, expected Type) expr {
 			expected = t
 		}
 	}
-	e := f.genExpr0(n, expected)
+	e := named(f.genExpr0(n, expected))
 	if f.c.strMut != nil {
 		e = f.strFreshWrap(n, e)
 	}

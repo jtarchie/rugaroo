@@ -90,6 +90,11 @@ func render(b *strings.Builder, x ast.Expr) {
 			render(b, a)
 		}
 		b.WriteByte(')')
+	case *ast.BasicLit:
+		b.WriteString(x.Value)
+	case *ast.UnaryExpr:
+		b.WriteString(x.Op.String())
+		render(b, x.X)
 	case *ast.SelectorExpr:
 		render(b, x.X)
 		b.WriteByte('.')
@@ -111,7 +116,20 @@ func render(b *strings.Builder, x ast.Expr) {
 
 // rbAsCall is rbAs[want](x, "name"), the checked conversion of an untyped value.
 func rbAsCall(want string, x ast.Expr, name string) *ast.CallExpr {
-	return goCall("rbAs", "["+want+"]", x, leaf(strconv.Quote(name)))
+	return goCall("rbAs", "["+want+"]", x, strLit(name))
+}
+
+// strLit is s as a Go string literal.
+func strLit(s string) *ast.BasicLit {
+	return &ast.BasicLit{Kind: token.STRING, Value: strconv.Quote(s)}
+}
+
+// intLit is a Go integer literal's text as a node, a leading minus as Go's unary minus.
+func intLit(code string) ast.Expr {
+	if digits, ok := strings.CutPrefix(code, "-"); ok {
+		return &ast.UnaryExpr{Op: token.SUB, X: &ast.BasicLit{Kind: token.INT, Value: digits}}
+	}
+	return &ast.BasicLit{Kind: token.INT, Value: code}
 }
 
 // nodeOf is e's Go as a node to nest: its own, else its text as a leaf.

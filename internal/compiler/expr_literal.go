@@ -3,6 +3,8 @@ package compiler
 import (
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/token"
 	"math"
 	"slices"
 	"strconv"
@@ -75,7 +77,7 @@ func (f *fctx) genLiteral(n parser.Node) (expr, bool) {
 	switch n := n.(type) {
 	case *parser.StringNode:
 		f.c.strLits[n.Unescaped.Value] = true
-		return expr{code: strconv.Quote(n.Unescaped.Value), typ: f.cls("String"), lit: true}, true
+		return lit(strLit(n.Unescaped.Value), f.cls("String")), true
 	case *parser.InterpolatedStringNode:
 		return f.genInterp(n), true
 	case *parser.XStringNode:
@@ -90,7 +92,7 @@ func (f *fctx) genLiteral(n parser.Node) (expr, bool) {
 		return f.kernelCall(n, "__backtick", []parser.Node{&exprNode{Node: n, e: cmd}}), true
 	case *parser.SourceFileNode:
 		f.c.strLits[f.f.Name] = true
-		return expr{code: strconv.Quote(f.f.Name), typ: f.cls("String"), lit: true}, true
+		return lit(strLit(f.f.Name), f.cls("String")), true
 	case *parser.DefinedNode, *parser.SourceLineNode, *parser.ImplicitNode, *parser.InterpolatedSymbolNode:
 		return f.genSugar(n), true
 	case *parser.GlobalVariableReadNode:
@@ -106,9 +108,9 @@ func (f *fctx) genLiteral(n parser.Node) (expr, bool) {
 	case *parser.FloatNode:
 		if n.Value == 0 && math.Signbit(n.Value) {
 			// Go's constant -0.0 is +0; Ruby's is negative zero.
-			return expr{code: "rbNegZero()", typ: f.cls("Float")}, true
+			return withNode(goCall("rbNegZero", ""), f.cls("Float")), true
 		}
-		return expr{code: f.f.text(n.Location), typ: f.cls("Float"), lit: true}, true
+		return lit(&ast.BasicLit{Kind: token.FLOAT, Value: f.f.text(n.Location)}, f.cls("Float")), true
 	case *parser.RationalNode:
 		return expr{code: fmt.Sprintf("rbRat(%d, %d)", n.Numerator, n.Denominator), typ: f.cls("Rational")}, true
 	case *parser.ImaginaryNode:
@@ -123,7 +125,7 @@ func (f *fctx) genLiteral(n parser.Node) (expr, bool) {
 	case *parser.SelfNode:
 		return expr{code: f.selfCode, typ: f.selfType, classObj: f.selfClassObj}, true
 	case *parser.SymbolNode:
-		return expr{code: "Symbol(" + strconv.Quote(n.Unescaped.Value) + ")", typ: f.cls("Symbol")}, true
+		return withNode(goCall("Symbol", "", strLit(n.Unescaped.Value)), f.cls("Symbol")), true
 	case *withMember:
 		return f.genMethodCall(n, n.recv, n.name, nil, nil), true
 	case *exprNode:
@@ -389,7 +391,7 @@ func (f *fctx) genInteger(n *parser.IntegerNode) expr {
 	}
 	_, err := strconv.ParseInt(code, 0, 64)
 	if errors.Is(err, strconv.ErrRange) && f.intMode() == "promote" { // --int-overflow=promote (decisions 372, 381)
-		return expr{code: "rbBigLit(" + strconv.Quote(code) + ")", typ: f.cls("Bignum")}
+		return withNode(goCall("rbBigLit", "", strLit(code)), f.cls("Bignum"))
 	}
 	if errors.Is(err, strconv.ErrRange) && f.lenient() { // a gem's unsigned 64-bit bound (bindata's Uint64 clamp): the nearest Integer, as no Integer exceeds it
 		f.warn(n, "Integer literal %s does not fit in 64 bits; it is clamped to the Integer range (decision 35)", code)
@@ -397,11 +399,13 @@ func (f *fctx) genInteger(n *parser.IntegerNode) expr {
 		if strings.HasPrefix(code, "-") {
 			bound = "-9223372036854775808"
 		}
-		return expr{code: "Integer(" + bound + ")", typ: f.cls("Integer")}
+		return withNode(goCall("Integer", "", intLit(bound)), f.cls("Integer"))
 	}
 	if errors.Is(err, strconv.ErrRange) { // raised where it runs, as an overflowing operation is: mspec's bignum_value helper is never called (decision 361)
 		f.warn(n, "Integer literal %s does not fit in 64 bits: there is no Bignum, so evaluating it raises RangeError (decision 361)", code)
-		return expr{code: "rbBigLiteral(" + strconv.Quote(code) + ")", typ: f.cls("Integer")}
+		return withNode(goCall("rbBigLiteral", "", strLit(code)), f.cls("Integer"))
 	}
-	return expr{code: code, typ: f.cls("Integer"), lit: true}
+	e := withNode(intLit(code), f.cls("Integer"))
+	e.lit = true
+	return e
 }
