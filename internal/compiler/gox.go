@@ -151,6 +151,14 @@ func intLit(code string) ast.Expr {
 	return &ast.BasicLit{Kind: token.INT, Value: code}
 }
 
+// goIdentOr is code as an identifier node when it is one, else a leaf.
+func goIdentOr(code string) ast.Expr {
+	if token.IsIdentifier(code) {
+		return &ast.Ident{Name: code}
+	}
+	return leaf(code)
+}
+
 // nodeOf is e's Go as a node to nest: its own, else its text as a leaf.
 func nodeOf(e expr) ast.Expr {
 	if x := e.node(); x != nil {

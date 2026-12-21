@@ -1275,8 +1275,8 @@ func (f *fctx) directCall(e *entry, selfRecv, recv expr, args []ast.Expr, env ma
 	if code, ok := f.dispatchCall(e, selfRecv, argList); ok {
 		return code, true
 	}
-	if code, ok := inlineOperator(e.M, recv, argStrs); ok {
-		return leaf(code), true
+	if x, ok := inlineOperator(e.M, recv, argStrs); ok {
+		return x, true
 	}
 	if exactMetaCall(recv, e.M) {
 		return staticCallX(e.M, f.typeArgs(e.M, recv.typ, env), nodeOf(selfRecv), args), true

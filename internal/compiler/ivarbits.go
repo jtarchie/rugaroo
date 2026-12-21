@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
 	"slices"
 
 	parser "github.com/jtarchie/go-ruby-prism/parser"
@@ -226,14 +227,17 @@ func (c *Compiler) ivarAskClasses(t Type, out []*Class) ([]*Class, bool) {
 }
 
 // ivarPath reaches iv's field through its owner's accessor: a parent's embedded struct or a module's ivar struct alike.
-func ivarPath(recv string, iv *Ivar) string {
+func ivarPath(recv string, iv *Ivar) string { return goRender(ivarPathX(goIdentOr(recv), iv)) }
+
+// ivarPathX is ivarPath on the receiver's node.
+func ivarPathX(recv ast.Expr, iv *Ivar) ast.Expr {
 	if iv.scratch {
-		return scratchIvar(iv.Name)
+		return leaf(scratchIvar(iv.Name))
 	}
 	if iv.Owner.byValue { // the field itself: a value's _C() is a copy, so initialize's writes go through its *C (decision 441)
-		return recv + "." + goFieldName(iv.Name)
+		return &ast.SelectorExpr{X: recv, Sel: leaf(goFieldName(iv.Name))}
 	}
-	return fmt.Sprintf("%s._%s().%s", recv, iv.Owner.Name, goFieldName(iv.Name))
+	return &ast.SelectorExpr{X: methodCall(recv, "_"+iv.Owner.Name), Sel: leaf(goFieldName(iv.Name))}
 }
 
 // ivarBit is "" when iv's owner keeps no bits, or keeps them for decision 585 alone and every initialize assigns iv:

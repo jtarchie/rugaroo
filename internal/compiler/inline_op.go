@@ -3,7 +3,6 @@ package compiler
 import (
 	"go/ast"
 	goparser "go/parser"
-	"go/printer"
 	"go/token"
 	"strings"
 	"sync"
@@ -116,17 +115,17 @@ func (t *opTemplate) with(self, other ast.Expr) ast.Expr {
 }
 
 // inlineOperator: Go inlines `Float.Op_mul(a, b)` too, but leaves a NOP inline mark per call, a third of mandelbrot's inner loop (decision 401).
-func inlineOperator(m *Method, recv expr, args []string) (string, bool) {
+func inlineOperator(m *Method, recv expr, args []string) (ast.Expr, bool) {
 	if m.Kind != kindPrimitive || len(args) != 1 || len(m.Params) != 1 || m.Params[0].Name != "other" || classOf(recv.typ) != m.Owner || classOf(m.Params[0].Type) != m.Owner {
-		return "", false
+		return nil, false
 	}
 	body := strings.TrimSpace(m.Node.Body.(*parser.StatementsNode).Body[0].(*parser.XStringNode).Unescaped.Value)
 	t := opTemplateOf(body)
 	if t == nil || t.bool && !isClass(m.Ret, "Boolean") || t.arith && goConstExpr(recv.code) && goConstExpr(args[0]) { // `0.1 + 0.2` would fold exactly to 0.3
-		return "", false
+		return nil, false
 	}
 	if recv.code == args[0] && !strings.Contains(body, "*") && !strings.Contains(body, "+") { // gocritic's dupSubExpr rejects `x == x` (NaN's test) and `x - x`
-		return "", false
+		return nil, false
 	}
 	x := t.with(&ast.Ident{Name: goOperand(recv.code)}, &ast.Ident{Name: goOperand(args[0])}) // operands stay text until expressions are AST
 	if t.bool {
@@ -134,7 +133,5 @@ func inlineOperator(m *Method, recv expr, args []string) (string, bool) {
 	} else if _, bare := x.(*ast.BinaryExpr); bare { // callers may append `.M()` to it
 		x = &ast.ParenExpr{X: x}
 	}
-	var b strings.Builder
-	_ = printer.Fprint(&b, token.NewFileSet(), x) // a strings.Builder does not fail
-	return b.String(), true
+	return x, true
 }

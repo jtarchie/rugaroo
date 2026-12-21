@@ -246,7 +246,7 @@ func (f *fctx) genIvarRead(n *parser.InstanceVariableReadNode) expr {
 		return expr{code: "nil", typ: TNil{}}
 	}
 	iv := f.ivar(n, n.Name, nil)
-	return expr{code: f.ivarCode(iv), typ: iv.Type}
+	return withNode(ivarPathX(goIdentOr(f.selfCode), iv), iv.Type)
 }
 
 // genIncluderIvarWrite is a module's write of an ivar its includer's class keeps: set by name.

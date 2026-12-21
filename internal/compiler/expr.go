@@ -42,20 +42,15 @@ type expr struct {
 // node is e's Go as a node, or nil when e has none, code changed since, or its root is still a text leaf.
 func (e expr) node() ast.Expr {
 	if e.x == nil || e.code != e.xcode {
+		if token.IsIdentifier(e.code) { // a local, a temp, self, nil, a constant, whoever built it
+			return &ast.Ident{Name: e.code}
+		}
 		return nil
 	}
 	if id, ok := e.x.(*ast.Ident); ok && !token.IsIdentifier(id.Name) {
 		return nil
 	}
 	return e.x
-}
-
-// named is e with its node when its Go is one identifier (a local, a temp, self, nil, a constant), whoever built it.
-func named(e expr) expr {
-	if e.x == nil && token.IsIdentifier(e.code) {
-		e.x, e.xcode = &ast.Ident{Name: e.code}, e.code
-	}
-	return e
 }
 
 // lit is an expr whose code is the literal x.
@@ -104,7 +99,7 @@ func (f *fctx) genExpr(n parser.Node, expected Type) expr {
 			expected = t
 		}
 	}
-	e := named(f.genExpr0(n, expected))
+	e := f.genExpr0(n, expected)
 	if f.c.strMut != nil {
 		e = f.strFreshWrap(n, e)
 	}
