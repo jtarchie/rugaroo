@@ -22,7 +22,7 @@ func (c *Compiler) emitMarkers(marker string, classes []*Class) {
 	}
 	c.markers[marker] = true
 	checks := c.markerChecks(marker, classes)
-	c.decl(funcOf("", "rbHas"+marker, "", "recv any", "bool", append(checks, retX(id("false")))...), false, "")
+	c.decl(c.funcOf("", "rbHas"+marker, "", "recv any", "bool", append(checks, retX(id("false")))...), false, "")
 }
 
 // markerChecks is the statements that return true when recv is one of classes: a switch on its class ID, and
@@ -33,7 +33,7 @@ func (c *Compiler) markerChecks(marker string, classes []*Class) []ast.Stmt {
 	recv, ok, tru := id("recv"), id("ok"), retX(id("true"))
 	for _, cls := range classes {
 		if cls == c.classes["Boolean"] { // true and false answer TrueClass's and FalseClass's IDs, never Boolean's
-			c.decl(funcOf("(self "+c.recvType(cls)+")", marker, "", "", ""), true, "")
+			c.decl(c.funcOf("(self "+c.recvType(cls)+")", marker, "", "", ""), true, "")
 			out = append(out, ifThen(define(xs(id("_"), ok), &ast.TypeAssertExpr{X: recv, Type: typeX("interface{ " + marker + "() }")}), ok, tru))
 		} else {
 			ids = append(ids, intLit(strconv.Itoa(c.classID(cls))))
@@ -91,7 +91,7 @@ func (c *Compiler) emitRespond(name string) {
 	}
 	delete(c.dynLazy, "respond_to_missing?") // the fallback below needs its wrappers
 	body = append(body, respondMissing(strLit(name))...)
-	c.decl(funcOf("", "rbResponds"+gn, "", "recv any, priv bool", "Boolean", body...), false, "")
+	c.decl(c.funcOf("", "rbResponds"+gn, "", "recv any, priv bool", "Boolean", body...), false, "")
 }
 
 // allMethodNames lists every method name a computed send may name.
@@ -148,13 +148,13 @@ func (c *Compiler) emitNameSwitches() {
 		for _, name := range slices.Sorted(slices.Values(c.dynNames)) { // name order: noting order follows what discarded emissions noted (decision 432)
 			arms = append(arms, caseOf(xs(strLit(name)), retX(spreadCall(id("rbDyn"+goMethodName(name)), id("how"), id("recv"), id("args")))))
 		}
-		c.decl(funcOf("", "rbSendByName", "", "recv any, name string, how int, args ...any", "any", append([]ast.Stmt{&ast.SwitchStmt{Tag: id("name"), Body: &ast.BlockStmt{List: arms}}}, sendMissing()...)...), false, "")
+		c.decl(c.funcOf("", "rbSendByName", "", "recv any, name string, how int, args ...any", "any", append([]ast.Stmt{&ast.SwitchStmt{Tag: id("name"), Body: &ast.BlockStmt{List: arms}}}, sendMissing()...)...), false, "")
 	}
 	arms := make([]ast.Stmt, 0, len(c.respondNames))
 	for _, name := range slices.Sorted(slices.Values(c.respondNames)) {
 		arms = append(arms, caseOf(xs(strLit(name)), retX(goCall("rbResponds"+goMethodName(name), "", id("recv"), id("priv")))))
 	}
-	c.decl(funcOf("", "rbResponds_byName", "", "recv any, name string, priv bool", "Boolean", append([]ast.Stmt{&ast.SwitchStmt{Tag: id("name"), Body: &ast.BlockStmt{List: arms}}}, respondMissing(id("name"))...)...), false, "")
+	c.decl(c.funcOf("", "rbResponds_byName", "", "recv any, name string, priv bool", "Boolean", append([]ast.Stmt{&ast.SwitchStmt{Tag: id("name"), Body: &ast.BlockStmt{List: arms}}}, respondMissing(id("name"))...)...), false, "")
 }
 
 // noteSendOn asks for rbSendOn_K and rbResponds_on_K, K the Go names of the struct classes a computed send or
@@ -233,8 +233,8 @@ func (c *Compiler) emitSendPair(kind, key string, sends, responds []string) {
 	body := nameCases(sends, func(n string) ast.Expr {
 		return spreadCall(id("rbDyn"+goMethodName(n)), id("how"), recv, id("args"))
 	})
-	c.decl(funcOf("", "rbSend"+kind+"_"+key, "", "recv any, name string, how int, args ...any", "any", append(body, sendMissing()...)...), false, "")
+	c.decl(c.funcOf("", "rbSend"+kind+"_"+key, "", "recv any, name string, how int, args ...any", "any", append(body, sendMissing()...)...), false, "")
 	body = nameCases(responds, func(n string) ast.Expr { return goCall("rbResponds"+goMethodName(n), "", recv, id("priv")) })
 	body = append(body, respondMissing(id("name"))...)
-	c.decl(funcOf("", "rbResponds_"+strings.ToLower(kind)+"_"+key, "", "recv any, name string, priv bool", "Boolean", body...), false, "")
+	c.decl(c.funcOf("", "rbResponds_"+strings.ToLower(kind)+"_"+key, "", "recv any, name string, priv bool", "Boolean", body...), false, "")
 }

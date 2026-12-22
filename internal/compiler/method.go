@@ -443,7 +443,7 @@ func (c *Compiler) emitAliasKeys() {
 		}
 		arms = append(arms, &notedStmt{Stmt: &ast.CaseClause{}, note: "// gocritic rejects the one-case switch pruning can leave"})
 		sw := &ast.TypeSwitchStmt{Assign: &ast.ExprStmt{X: &ast.TypeAssertExpr{X: ast.NewIdent("o")}}, Body: &ast.BlockStmt{List: arms}}
-		c.decl(funcOf("", "rbMethodKey_"+goMethodName(name), "", "o any", "string", sw, retX(strLit("?#"+name))), false, "")
+		c.decl(c.funcOf("", "rbMethodKey_"+goMethodName(name), "", "o any", "string", sw, retX(strLit("?#"+name))), false, "")
 	}
 }
 

@@ -54,7 +54,7 @@ func (c *Compiler) emitIvarList(cls *Class) {
 	}
 	// One name's entry comes from a switch, so instance_variable_get does not build the whole list (decision 332).
 	if len(ivs) == 0 {
-		c.decl(funcOf("(self "+c.recvType(cls)+")", "_Ivars", "", "string", "[]rbIvar", retX(ast.NewIdent("nil"))), true, "")
+		c.decl(c.funcOf("(self "+c.recvType(cls)+")", "_Ivars", "", "string", "[]rbIvar", retX(ast.NewIdent("nil"))), true, "")
 	} else {
 		arms := []ast.Stmt{&ast.CaseClause{List: []ast.Expr{strLit("")}, Body: []ast.Stmt{retX(list(ivs...))}}}
 		seen := map[string]bool{}
@@ -65,7 +65,7 @@ func (c *Compiler) emitIvarList(cls *Class) {
 			}
 		}
 		sw := &ast.SwitchStmt{Tag: ast.NewIdent("name"), Body: &ast.BlockStmt{List: arms}}
-		c.decl(funcOf("(self "+c.recvType(cls)+")", "_Ivars", "", "name string", "[]rbIvar", sw, retX(ast.NewIdent("nil"))), false, "")
+		c.decl(c.funcOf("(self "+c.recvType(cls)+")", "_Ivars", "", "name string", "[]rbIvar", sw, retX(ast.NewIdent("nil"))), false, "")
 	}
 	if cls.byValue { // frozen: instance_variable_set has nothing to write (rbIvarSet raises)
 		return
@@ -95,7 +95,7 @@ func (c *Compiler) emitIvarList(cls *Class) {
 	}
 	arms = append(arms, &ast.CaseClause{Body: []ast.Stmt{retX(ast.NewIdent("false"))}})
 	sw := &ast.SwitchStmt{Tag: ast.NewIdent("name"), Body: &ast.BlockStmt{List: arms}}
-	c.decl(funcOf("(self *"+cls.Name+")", "_IvarSet", "", "name string, v any", "bool", sw, retX(ast.NewIdent("true"))), false, "")
+	c.decl(c.funcOf("(self *"+cls.Name+")", "_IvarSet", "", "name string, v any", "bool", sw, retX(ast.NewIdent("true"))), false, "")
 	c.emitIvarDel(cls)
 }
 
@@ -114,7 +114,7 @@ func (c *Compiler) emitIvarDel(cls *Class) {
 		return
 	}
 	arms = append(arms, &notedStmt{Stmt: &ast.CaseClause{}, note: "// an ivar the class lacks: nothing to clear (and gocritic rejects a one-case switch)"})
-	c.decl(funcOf("(self *"+cls.Name+")", "_IvarDel", "", "name string", "", &ast.SwitchStmt{Tag: ast.NewIdent("name"), Body: &ast.BlockStmt{List: arms}}), false, "")
+	c.decl(c.funcOf("(self *"+cls.Name+")", "_IvarDel", "", "name string", "", &ast.SwitchStmt{Tag: ast.NewIdent("name"), Body: &ast.BlockStmt{List: arms}}), false, "")
 }
 
 // emitCopy feeds Ractor's deep copy (decision 103): a fresh struct with every ivar copied through rbCopyAs, identity kept through seen; pruned with rbCopyDeep when no Ractor is used.
@@ -129,7 +129,7 @@ func (c *Compiler) emitCopy(cls *Class) {
 		for _, iv := range ivs {
 			body = append(body, copyIvar(self, iv))
 		}
-		c.decl(funcOf("(self "+cls.Name+")", "_Copy", "", "seen map[any]any", "any", append(body, retX(self))...), false, "")
+		c.decl(c.funcOf("(self "+cls.Name+")", "_Copy", "", "seen map[any]any", "any", append(body, retX(self))...), false, "")
 		return
 	}
 	body := []ast.Stmt{
@@ -140,13 +140,13 @@ func (c *Compiler) emitCopy(cls *Class) {
 	for _, iv := range c.ivarOrder(cls) {
 		body = append(body, copyIvar(dup, iv))
 	}
-	c.decl(funcOf("(self *"+cls.Name+")", "_Copy", "", "seen map[any]any", "any", append(body, retX(&ast.UnaryExpr{Op: token.AND, X: dup}))...), false, "")
+	c.decl(c.funcOf("(self *"+cls.Name+")", "_Copy", "", "seen map[any]any", "any", append(body, retX(&ast.UnaryExpr{Op: token.AND, X: dup}))...), false, "")
 }
 
 // emitDup is Object#dup for a struct class: a shallow copy, then the class's own initialize_copy (rbDup).
 func (c *Compiler) emitDup(cls *Class) {
 	if cls.byValue { // no initialize_copy: markValueClasses refused one
-		c.decl(funcOf("(self "+cls.Name+")", "_Dup", "", "", "any", retX(ast.NewIdent("self"))), true, "")
+		c.decl(c.funcOf("(self "+cls.Name+")", "_Dup", "", "", "any", retX(ast.NewIdent("self"))), true, "")
 		return
 	}
 	dup := ast.NewIdent("dup")
@@ -157,7 +157,7 @@ func (c *Compiler) emitDup(cls *Class) {
 	} else if e := cls.lookup("initialize_copy"); e != nil && e.M.File != nil && !e.M.File.isPrelude() {
 		body = append(body, c.copyHookCall(cls, e, false)...) // private: no forwarder
 	}
-	c.decl(funcOf("(self *"+cls.Name+")", "_Dup", "", "", "any", append(body, retX(&ast.UnaryExpr{Op: token.AND, X: dup}))...), false, "")
+	c.decl(c.funcOf("(self *"+cls.Name+")", "_Dup", "", "", "any", append(body, retX(&ast.UnaryExpr{Op: token.AND, X: dup}))...), false, "")
 }
 
 // copyHookCall is the call of copy hook e on dup, from self. A freeze: keyword takes the clone's freeze argument when withFreeze and it is non-nil, else its own default; any other optional parameter its literal default. def initialize_copy without the source (ruby/spec's def_spec): MRI's ArgumentError, as dup passes it (decision 416).
@@ -234,7 +234,7 @@ func (c *Compiler) emitClone(cls *Class) {
 		body = append(body, c.copyHookCall(cls, e, false)...)
 	}
 	body = append(body, &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{ast.NewIdent("freeze")}}, retX(&ast.UnaryExpr{Op: token.AND, X: dup}))
-	c.decl(funcOf("(self *"+cls.Name+")", "_Clone", "", "freeze *Boolean", "any", body...), false, "")
+	c.decl(c.funcOf("(self *"+cls.Name+")", "_Clone", "", "freeze *Boolean", "any", body...), false, "")
 }
 
 // ivarOrder approximates MRI's (first assignment) with initialize's write order, super splicing in the parent's.

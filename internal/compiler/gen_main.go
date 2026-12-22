@@ -69,7 +69,7 @@ func (c *Compiler) emitMain() {
 	if !failed {
 		mb.list = list
 	}
-	c.funcDecl(funcHead("", "main", "", "", ""), mb)
+	c.funcDecl(c.funcHead("", "main", "", "", ""), mb)
 }
 
 // emitSynth emits a metaclass's generated method as a Go method.
@@ -93,7 +93,7 @@ func (c *Compiler) emitSynth(m *Method) {
 	if m.Name == "new" {
 		c.labels[meta.Name+"."+m.GoName] = "Class#new"
 	}
-	c.decl(funcOf("(self *"+meta.Name+")", m.GoName, "", params, ret, retX(body)), true, "")
+	c.decl(c.funcOf("(self *"+meta.Name+")", m.GoName, "", params, ret, retX(body)), true, "")
 }
 
 // classStmt stands in main's statement list for a class/module body's

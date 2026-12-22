@@ -262,14 +262,14 @@ func (c *Compiler) emitClassMeta() {
 		}
 	}
 	arms = append(arms, &notedStmt{Stmt: caseOf(nil, retX(id("id"))), note: "// gocritic rejects the one-case switch"})
-	c.decl(funcOf("", "rbRubyClassID", "", "id int", "int", &ast.SwitchStmt{Tag: id("id"), Body: &ast.BlockStmt{List: arms}}), false, "")
+	c.decl(c.funcOf("", "rbRubyClassID", "", "id int", "int", &ast.SwitchStmt{Tag: id("id"), Body: &ast.BlockStmt{List: arms}}), false, "")
 	array := c.classID(c.classes["Array"])
 	for n := 2; n <= maxTuple; n++ { // every arity, as emitTuples
 		tps := make([]string, n)
 		for i := range n {
 			tps[i] = fmt.Sprintf("T%d", i)
 		}
-		c.decl(funcOf(fmt.Sprintf("(Tuple%d[%s])", n, strings.Join(tps, ", ")), "_ClassID", "", "", "int", retX(itoa(array))), true, "")
+		c.decl(c.funcOf(fmt.Sprintf("(Tuple%d[%s])", n, strings.Join(tps, ", ")), "_ClassID", "", "", "int", retX(itoa(array))), true, "")
 	}
 }
 
@@ -281,11 +281,11 @@ func (c *Compiler) emitProcTables() {
 			arms = append(arms, caseOf(typesX(p), retX(id("true"))))
 		}
 		arms = append(arms, &notedStmt{Stmt: caseOf(nil, retX(id("false"))), note: "// gocritic rejects the one-case switch pruning can leave"})
-		c.decl(funcOf("", "rbIsProc", "", "a any", "bool", typeSwitch("", id("a"), arms...)), false, "")
+		c.decl(c.funcOf("", "rbIsProc", "", "a any", "bool", typeSwitch("", id("a"), arms...)), false, "")
 		c.emitDynProcCall(procs)
 		return
 	}
-	c.decl(funcOf("", "rbIsProc", "", "a any", "bool", retX(id("false"))), false, "")
+	c.decl(c.funcOf("", "rbIsProc", "", "a any", "bool", retX(id("false"))), false, "")
 	c.emitDynProcCall(nil)
 }
 
@@ -357,16 +357,16 @@ func (c *Compiler) emitDynProcCall(procs []string) {
 		arms = append(arms, caseOf(typesX(ps), body...))
 	}
 	arms = append(arms, &notedStmt{Stmt: caseOf(nil, retX(id("nil"), id("false"))), note: "// gocritic rejects the one-case switch pruning can leave"})
-	c.decl(funcOf("", "rbDyn_procCall", "", "recv any, args []any", "(any, bool)", typeSwitch("p", id("recv"), arms...)), false, "")
+	c.decl(c.funcOf("", "rbDyn_procCall", "", "recv any, args []any", "(any, bool)", typeSwitch("p", id("recv"), arms...)), false, "")
 }
 
 // emitClassID emits cls's _ClassID and reports whether its values are pointers, whose address is their identity (rbClassRefs: #inspect, object_id).
 func (c *Compiler) emitClassID(cls *Class) bool {
 	itoa := func(n int) ast.Expr { return intLit(strconv.Itoa(n)) }
 	if cls.universal && !cls.IsModule { // Object.new, BasicObject.new and main: heap objects of their own (#56)
-		c.decl(funcOf("(*"+cls.Name+")", "_ClassID", "", "", "int", retX(itoa(c.classID(cls)))), true, "")
+		c.decl(c.funcOf("(*"+cls.Name+")", "_ClassID", "", "", "int", retX(itoa(c.classID(cls)))), true, "")
 		dup := id("dup")
-		c.decl(funcOf("(self *"+cls.Name+")", "_Dup", "", "", "any", define(xs(dup), &ast.StarExpr{X: id("self")}), retX(addr(dup))), true, "")
+		c.decl(c.funcOf("(self *"+cls.Name+")", "_Dup", "", "", "any", define(xs(dup), &ast.StarExpr{X: id("self")}), retX(addr(dup))), true, "")
 		return true
 	}
 	if cls.IsModule || cls.universal || cls.GoType == "" && !cls.isStruct() {
@@ -374,10 +374,10 @@ func (c *Compiler) emitClassID(cls *Class) bool {
 	}
 	recv := c.recvType(cls)
 	if cls == c.classes["Boolean"] { // a metaclass shares its class's RubyName, so compare the class itself
-		c.decl(funcOf("(self Boolean)", "_ClassID", "", "", "int", ifThen(nil, id("self"), retX(itoa(c.classID(c.classes["TrueClass"])))), retX(itoa(c.classID(c.classes["FalseClass"])))), false, "")
+		c.decl(c.funcOf("(self Boolean)", "_ClassID", "", "", "int", ifThen(nil, id("self"), retX(itoa(c.classID(c.classes["TrueClass"])))), retX(itoa(c.classID(c.classes["FalseClass"])))), false, "")
 		return false
 	}
-	c.decl(funcOf("(self "+recv+")", "_ClassID", "", "", "int", retX(itoa(c.classID(c.shownClass(cls))))), true, "")
+	c.decl(c.funcOf("(self "+recv+")", "_ClassID", "", "", "int", retX(itoa(c.classID(c.shownClass(cls))))), true, "")
 	return strings.HasPrefix(recv, "*")
 }
 
@@ -464,7 +464,7 @@ func (c *Compiler) emitFrozenFlag() {
 	if len(arms) > 0 {
 		body = append(body, typeSwitch("v", id("a"), arms...))
 	}
-	c.decl(funcOf("", "rbObjFrozenFlag", "", "a any", "*bool", append(body, retX(id("nil")))...), false, "")
+	c.decl(c.funcOf("", "rbObjFrozenFlag", "", "a any", "*bool", append(body, retX(id("nil")))...), false, "")
 }
 
 // emitModIsA emits rbHasIsA_Mod for each module runtimeModuleIsA tested an untyped value against: a class-ID switch

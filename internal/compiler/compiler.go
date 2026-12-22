@@ -136,12 +136,13 @@ type Compiler struct {
 	autoloads             map[string]bool            // `autoload :X` constants by qualified name: defined? answers for them (decision 167)
 	pendingAutoloads      []pendingAutoload          // gem autoloads whose path is computed: placed by the constant's file once every file is collected (decision 175)
 	out                   strings.Builder
-	gout                  *goOut          // emitProgram's units, parsed (decision 587)
-	nodes                 []*nodeUnit     // declarations c.out holds as markers until flushGo
-	nodeOut               bool            // emitProgram: decl and funcDecl hand goOut nodes, not text
-	codegen               *codegenCheck   // RUGAROO_CODEGEN_CHECK, nil without it
-	quietTypes            bool            // goType without noting what the program needs: the check must not change the output
-	convs                 map[string]bool // conversion sites emitted during a refineIvars dry run
+	gout                  *goOut              // emitProgram's units, parsed (decision 587)
+	nodes                 []*nodeUnit         // declarations c.out holds as markers until flushGo
+	types                 map[string]ast.Expr // typeNode's parse per type text, nil where it does not parse as one
+	nodeOut               bool                // emitProgram: decl and funcDecl hand goOut nodes, not text
+	codegen               *codegenCheck       // RUGAROO_CODEGEN_CHECK, nil without it
+	quietTypes            bool                // goType without noting what the program needs: the check must not change the output
+	convs                 map[string]bool     // conversion sites emitted during a refineIvars dry run
 	Warnings              []string
 	methodRequiresRuntime bool                              // traced mode (-main): a require in a method resolves at run time, not at compile time (decisions 197, 288)
 	prepends              []pendingPrepend                  // prepends in load order, applied at link (decision 199)

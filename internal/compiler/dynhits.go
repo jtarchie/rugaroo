@@ -34,7 +34,7 @@ func (f *fctx) dynHit(n parser.Node, what string, recv ast.Expr) ast.Expr {
 func (c *Compiler) emitDynHits() {
 	hits, idv, v, b, n, site := id("rbDyn_hits"), id("id"), id("v"), id("b"), id("n"), id("site")
 	c.decl(varDeclOf("rbDyn_hits", &ast.ArrayType{Len: intLit(strconv.Itoa(max(len(c.dynHitKeys), 1))), Elt: id("uint64")}, nil), true, "")
-	c.decl(funcOf("", "rbDyn_hit", "", "id int, v any", "any", &ast.IncDecStmt{X: &ast.IndexExpr{X: hits, Index: idv}, Tok: token.INC}, retX(v)), false, "")
+	c.decl(c.funcOf("", "rbDyn_hit", "", "id int, v any", "any", &ast.IncDecStmt{X: &ast.IndexExpr{X: hits, Index: idv}, Tok: token.INC}, retX(v)), false, "")
 	keys := make([]ast.Expr, len(c.dynHitKeys))
 	for i, k := range c.dynHitKeys {
 		keys[i] = strLit(k)

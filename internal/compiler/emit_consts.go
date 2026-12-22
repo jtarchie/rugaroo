@@ -289,8 +289,8 @@ func (c *Compiler) emitConstTable(cls *Class) {
 	fields = append(fields, c.descMethodTables(cls, desc)...)
 	c.decl(varDeclOf(cls.Name+"_desc", nil, linesLit(id("rbClassDesc"), nonNil(fields))), false, "")
 	recv := "(self *" + cls.Name + ")"
-	c.decl(funcOf(recv, "_Desc", "", "", "*rbClassDesc", retX(addr(id(cls.Name+"_desc")))), true, "")
-	noConsts := funcOf(recv, "_Consts", "", "string", "[]rbConst", retX(id("nil")))
+	c.decl(c.funcOf(recv, "_Desc", "", "", "*rbClassDesc", retX(addr(id(cls.Name+"_desc")))), true, "")
+	noConsts := c.funcOf(recv, "_Consts", "", "string", "[]rbConst", retX(id("nil")))
 	if desc == nil {
 		c.decl(noConsts, true, "")
 		return
@@ -335,5 +335,5 @@ func (c *Compiler) emitConstTable(cls *Class) {
 	for _, n := range names {
 		arms = append(arms, caseOf(xs(strLit(n)), retX(&ast.CompositeLit{Type: typeX("[]rbConst"), Elts: byName[n]})))
 	}
-	c.decl(funcOf(recv, "_Consts", "", "name string", "[]rbConst", &ast.SwitchStmt{Tag: id("name"), Body: &ast.BlockStmt{List: arms}}, retX(id("nil"))), false, "")
+	c.decl(c.funcOf(recv, "_Consts", "", "name string", "[]rbConst", &ast.SwitchStmt{Tag: id("name"), Body: &ast.BlockStmt{List: arms}}, retX(id("nil"))), false, "")
 }

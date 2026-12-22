@@ -234,13 +234,13 @@ func (c *Compiler) emitOptClassFrom() {
 			ifThen(define(xs(x, ok), &ast.TypeAssertExpr{X: v, Type: typeX(g)}), ok, retX(got, tru))))
 	}
 	arms = append(arms, &notedStmt{Stmt: caseOf(nil), note: "// gocritic rejects the one-case switch pruning can leave"})
-	c.decl(funcOf("", "rbOptClassFrom", "", "zero any, v any", "(any, bool)", typeSwitch("", id("zero"), arms...), retX(id("nil"), id("false"))), false, "")
+	c.decl(c.funcOf("", "rbOptClassFrom", "", "zero any, v any", "(any, bool)", typeSwitch("", id("zero"), arms...), retX(id("nil"), id("false"))), false, "")
 }
 
 // emitTables: what every emitted body has contributed to.
 func (c *Compiler) emitTables() {
 	if c.usesLineNo { // $. is read: gets stores the line number for it (decision 425)
-		c.decl(funcOf("", "init", "", "", "", assign(xs(id("rbTrackLineNo")), id("true"))), true, "")
+		c.decl(c.funcOf("", "init", "", "", "", assign(xs(id("rbTrackLineNo")), id("true"))), true, "")
 	}
 	if c.dynEvery || c.respondEvery {
 		c.emitNameSwitches()
@@ -318,7 +318,7 @@ func (c *Compiler) emitLoadedFeatures() {
 			elems = append(elems, strconv.Quote(f.path))
 		}
 	}
-	c.decl(funcOf("", "rbLoadedFeatures", "", "", "*Array[String]", retX(arrayLit("String", elems))), false, "")
+	c.decl(c.funcOf("", "rbLoadedFeatures", "", "", "*Array[String]", retX(arrayLit("String", elems))), false, "")
 }
 
 // emitSplatObj emits rbSplatObj, `*x` of an untyped x (decision 444): a gem or user object with its own to_a spreads
@@ -342,8 +342,8 @@ func (c *Compiler) emitSplatObj() {
 	}
 	splat := retX(goCall("rbSplatAny", "", id("x")))
 	if len(arms) == 0 { // no class has its own to_a: a switch would bind r for nothing
-		c.decl(funcOf("", "rbSplatObj", "", "x any", "[]any", splat), true, "")
+		c.decl(c.funcOf("", "rbSplatObj", "", "x any", "[]any", splat), true, "")
 		return
 	}
-	c.decl(funcOf("", "rbSplatObj", "", "x any", "[]any", typeSwitch("r", id("x"), arms...), splat), false, "")
+	c.decl(c.funcOf("", "rbSplatObj", "", "x any", "[]any", typeSwitch("r", id("x"), arms...), splat), false, "")
 }

@@ -498,7 +498,7 @@ func (c *Compiler) emitRequireTable() {
 		return out
 	}
 	first := id("first")
-	c.decl(funcOf("", "rbRequireComputed", "", "name String", "Boolean",
+	c.decl(c.funcOf("", "rbRequireComputed", "", "name String", "Boolean",
 		ifThen(nil, goCall("strings.HasPrefix", "", name, &ast.BinaryExpr{X: id("rbLibDir"), Op: token.ADD, Y: strLit("/")}), retX(id("false"))),
 		&ast.SwitchStmt{Tag: trimmed, Body: &ast.BlockStmt{List: []ast.Stmt{&ast.CaseClause{List: quoted(slices.Sorted(maps.Keys(names))), Colon: multiLine, Body: []ast.Stmt{retX(id("false"))}}}}},
 		&ast.SwitchStmt{Init: define(xs(first, id("_"), id("_")), goCall("strings.Cut", "", trimmed, strLit("/"))), Tag: first, Body: &ast.BlockStmt{List: []ast.Stmt{caseOf(quoted(slices.Sorted(maps.Keys(mriLibs))), retX(id("false")))}}},

@@ -69,9 +69,9 @@ func (c *Compiler) emitFastOps() {
 		fn, meth := rbDynFn(name), goMethodName(name)
 		x, y, a, b, ok := id("x"), id("y"), id("a"), id("b"), id("ok")
 		if kind == "I" {
-			c.decl(funcOf("", fn+"_I", "", "x any, y Integer", "any", ifThen(define(xs(a, ok), &ast.TypeAssertExpr{X: x, Type: id("Integer")}), ok, retX(methodCall(a, meth, y))), retX(goCall(fn, "", id("rbCall"), x, y))), false, "")
+			c.decl(c.funcOf("", fn+"_I", "", "x any, y Integer", "any", ifThen(define(xs(a, ok), &ast.TypeAssertExpr{X: x, Type: id("Integer")}), ok, retX(methodCall(a, meth, y))), retX(goCall(fn, "", id("rbCall"), x, y))), false, "")
 			continue
 		}
-		c.decl(funcOf("", fn+"_A", "", "x, y any", "any", ifThen(define(xs(a, ok), &ast.TypeAssertExpr{X: x, Type: id("Integer")}), ok, ifThen(define(xs(b, ok), &ast.TypeAssertExpr{X: y, Type: id("Integer")}), ok, retX(methodCall(a, meth, b)))), retX(goCall(fn, "", id("rbCall"), x, y))), false, "")
+		c.decl(c.funcOf("", fn+"_A", "", "x, y any", "any", ifThen(define(xs(a, ok), &ast.TypeAssertExpr{X: x, Type: id("Integer")}), ok, ifThen(define(xs(b, ok), &ast.TypeAssertExpr{X: y, Type: id("Integer")}), ok, retX(methodCall(a, meth, b)))), retX(goCall(fn, "", id("rbCall"), x, y))), false, "")
 	}
 }

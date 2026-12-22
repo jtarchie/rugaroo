@@ -54,7 +54,7 @@ func (c *Compiler) emitForwarders(cls *Class) {
 		if ret == "" {
 			st = exprS(body)
 		}
-		c.declTight(funcOf("(self "+recv+")", m.GoName, "", ps, ret, st), true)
+		c.declTight(c.funcOf("(self "+recv+")", m.GoName, "", ps, ret, st), true)
 	}
 	c.emitBridges(cls, recv)
 	for _, e := range c.publicEntries(cls) {
@@ -65,7 +65,7 @@ func (c *Compiler) emitForwarders(cls *Class) {
 			env := c.forwarderEnv(cls, e)
 			name, ps, ret := c.seqAdapterSig(e.M, env)
 			args, spread := c.seqArgs(e.M)
-			c.declTight(funcOf("(self "+recv+")", name, "", ps, ret, retX(callSpread(selX(id("self"), e.M.GoName), args, spread))), true)
+			c.declTight(c.funcOf("(self "+recv+")", name, "", ps, ret, retX(callSpread(selX(id("self"), e.M.GoName), args, spread))), true)
 			continue
 		}
 		if !e.M.seqAdapter {
@@ -89,11 +89,11 @@ func (c *Compiler) emitForwarders(cls *Class) {
 			} else if !strings.Contains(c.argNames(e.M), "blk") {
 				args = append(nonNil(args), wrapped)
 			}
-			c.declTight(funcOf("(self "+recv+")", name, "", ps, ret, retX(goCall(seq, "", seqLit("(blk func("+elem+"))", c.blkCall(cls, e, args, spread))))), false)
+			c.declTight(c.funcOf("(self "+recv+")", name, "", ps, ret, retX(goCall(seq, "", seqLit("(blk func("+elem+"))", c.blkCall(cls, e, args, spread))))), false)
 			continue
 		}
 		args, spread := c.seqArgs(e.M)
-		c.declTight(funcOf("(self "+recv+")", name, "", ps, ret, retX(goCall(seq, "", seqLit("(blk "+c.blockGoType(e.M.Block, env)+")", c.blkCall(cls, e, args, spread))))), false)
+		c.declTight(c.funcOf("(self "+recv+")", name, "", ps, ret, retX(goCall(seq, "", seqLit("(blk "+c.blockGoType(e.M.Block, env)+")", c.blkCall(cls, e, args, spread))))), false)
 	}
 	for _, e := range c.publicEntries(cls) {
 		for _, s := range e.M.shadowed {
@@ -110,7 +110,7 @@ func (c *Compiler) emitForwarders(cls *Class) {
 		case cls.metaOf != nil:
 			k = c.classes["Class"]
 		}
-		c.declTight(funcOf("(self "+recv+")", "_ClassObj", "", "", c.goType(TClass{C: c.classes["Class"]}), retX(goExpr(classVar(k)))), true)
+		c.declTight(c.funcOf("(self "+recv+")", "_ClassObj", "", "", c.goType(TClass{C: c.classes["Class"]}), retX(goExpr(classVar(k)))), true)
 	}
 	c.out.WriteString("\n")
 	c.emitEqAdapter(cls, recv)
@@ -130,7 +130,7 @@ func (c *Compiler) emitProtoOpt(cls *Class, e entry, recv string) bool {
 		args = append(args, goZero(c.goType(subst(p.Type, env))))
 	}
 	call := ast.Expr(callOf(ast.NewIdent(freeFuncName(e.M)+c.forwardTypeArgs(e, cls)), args...))
-	c.declTight(funcOf("(self "+recv+")", strings.TrimSuffix(e.M.GoName, "_opt"), "", "", "String", retX(goCall("rbAs", "[String]", goCall("any", "", call), strLit("String")))), true)
+	c.declTight(c.funcOf("(self "+recv+")", strings.TrimSuffix(e.M.GoName, "_opt"), "", "", "String", retX(goCall("rbAs", "[String]", goCall("any", "", call), strLit("String")))), true)
 	return true
 }
 
@@ -148,7 +148,7 @@ func (c *Compiler) emitCmpAdapter(cls *Class, recv string) {
 		call = callOf(ast.NewIdent(freeFuncName(e.M)+c.forwardTypeArgs(*e, cls)), ast.NewIdent("self"), goExpr(arg))
 	}
 	r := id("r")
-	c.decl(funcOf("(self "+recv+")", "Op_cmp", "", arg+" "+c.goType(c.cmpIncluder(cls)), "Integer",
+	c.decl(c.funcOf("(self "+recv+")", "Op_cmp", "", arg+" "+c.goType(c.cmpIncluder(cls)), "Integer",
 		ifThen(define(xs(r), call), selX(r, "ok"), retX(selX(r, "v"))),
 		panicX(goCall("rbCmpErr", "", id("self"), id(arg)))), false, "")
 }
@@ -186,7 +186,7 @@ func (c *Compiler) emitEqAdapter(cls *Class, recv string) {
 		return // ponytail: T? or union params keep identity; assert via rbOptArg to widen
 	}
 	o, okv := id("o"), id("ok")
-	c.decl(funcOf("(self "+recv+")", "_EqAny", "", "o any", "Boolean",
+	c.decl(c.funcOf("(self "+recv+")", "_EqAny", "", "o any", "Boolean",
 		ifThen(define(xs(o, okv), &ast.TypeAssertExpr{X: o, Type: typeX(c.goType(t))}), okv, retX(methodCall(id("self"), e.M.GoName, o))),
 		retX(id("false"))), false, "")
 }
@@ -837,7 +837,7 @@ func (c *Compiler) slotSeqAdapter(cls *Class, e entry, env map[string]Type, recv
 			blk = lineLit("(x "+own+") "+c.goType(r), yield, retX(&ast.StarExpr{X: callOf(id("new"), typeX(c.goType(r)))}))
 		}
 		args = append(args, blk)
-		c.declTight(funcOf("(self "+recv+")", sm.GoName, "", sps, sret, retX(goCall("rbSeq", "", seqLit("(y func("+slotElem+"))", c.blkCall(cls, e, args, false))))), false)
+		c.declTight(c.funcOf("(self "+recv+")", sm.GoName, "", sps, sret, retX(goCall("rbSeq", "", seqLit("(y func("+slotElem+"))", c.blkCall(cls, e, args, false))))), false)
 		return true
 	}
 	return false

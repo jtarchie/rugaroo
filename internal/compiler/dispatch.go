@@ -494,7 +494,7 @@ func (c *Compiler) emitSends(reached func(string) bool) {
 		if ret == "" {
 			last = exprS(dflt)
 		}
-		c.decl(funcOf("", name, tpDecl, "self "+selfType+comma(ps), ret, sendArms(arms, s.m.Name, armType, call), last), false, "")
+		c.decl(c.funcOf("", name, tpDecl, "self "+selfType+comma(ps), ret, sendArms(arms, s.m.Name, armType, call), last), false, "")
 	}
 }
 

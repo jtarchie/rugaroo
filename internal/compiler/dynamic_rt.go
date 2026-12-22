@@ -21,7 +21,7 @@ func (c *Compiler) emitClassOf() {
 	} else {
 		c.decl(typeDecl("rbNilClass", "", structOf(field("", id("Class")))), true, "")
 		for _, m := range []string{"Name", "ToS", "Inspect"} {
-			c.decl(funcOf("(*rbNilClass)", m, "", "", "String", retX(strLit("NilClass"))), true, "")
+			c.decl(c.funcOf("(*rbNilClass)", m, "", "", "String", retX(strLit("NilClass"))), true, "")
 		}
 		c.decl(varDeclOf("rbNilClassObj", nil, addr(&ast.CompositeLit{Type: id("rbNilClass")})), true, "")
 	}
@@ -52,7 +52,7 @@ func (c *Compiler) emitClassOf() {
 	}
 	// ponytail: generic struct classes fall to NoMethodError; give them an _Any interface to switch on
 	body = append(body, panicX(goCall("rbNoMethod", "", strLit("class"), a, id("false"))))
-	c.decl(funcOf("", "rbClassOf", "", "a any", "ClassI", body...), false, "")
+	c.decl(c.funcOf("", "rbClassOf", "", "a any", "ClassI", body...), false, "")
 }
 
 // emitShownClassOf answers the class a `# @shown_as` stand-in's values show (decision 576) by their _ClassID, which is
@@ -123,11 +123,11 @@ func (c *Compiler) emitDelegateObj() {
 		if body == "" {
 			continue
 		}
-		c.funcDecl(funcHead("(self "+c.recvType(cls)+")", "_DelegateObj", "", "", "any"), textBody("\tvar args []any\n"+body))
+		c.funcDecl(c.funcHead("(self "+c.recvType(cls)+")", "_DelegateObj", "", "", "any"), textBody("\tvar args []any\n"+body))
 	}
 	// a tuple in untyped code is an Array there (decision 22): `.map(&:last)` over Homebrew's [type, line] output pairs
 	d := id("d")
-	c.decl(funcOf("", "rbDelegateObj", "", "x any", "(any, bool)", typeSwitch("d", id("x"),
+	c.decl(c.funcOf("", "rbDelegateObj", "", "x any", "(any, bool)", typeSwitch("d", id("x"),
 		caseOf(typesX("interface{ _DelegateObj() any }"), retX(methodCall(d, "_DelegateObj"), id("true"))),
 		caseOf(typesX("interface{ _Tuple() *Array[any] }"), retX(methodCall(d, "_Tuple"), id("true")))),
 		retX(id("nil"), id("false"))), false, "")
@@ -158,7 +158,7 @@ func (c *Compiler) emitDynEachV() {
 	}
 	arms = append(arms, caseOf(nil))
 	blk := lineLit("(xs ...any)", exprS(spreadCall(id("blk"), id("xs"))))
-	c.decl(funcOf("", "rbEachAnyV", "", "recv any, arity int, blk func(...any) any", "any", typeSwitch("r", id("recv"), arms...),
+	c.decl(c.funcOf("", "rbEachAnyV", "", "recv any, arity int, blk func(...any) any", "any", typeSwitch("r", id("recv"), arms...),
 		retX(goCall("rbEachAny", "", id("recv"), id("arity"), blk))), false, "")
 }
 
@@ -225,10 +225,10 @@ func (c *Compiler) emitDynEach() {
 	} else {
 		sw.Body.List = append(sw.Body.List, caseOf(nil, panicX(goCall("rbNoMethod", "", strLit("each"), id("recv"), id("false")))))
 	}
-	c.decl(funcOf("", "rbEachAny", "", "recv any, arity int, blk func(...any)", "any", append(body, retX(id("recv")))...), false, "")
+	c.decl(c.funcOf("", "rbEachAny", "", "recv any, arity int, blk func(...any)", "any", append(body, retX(id("recv")))...), false, "")
 	c.emitDynEachV()
 	for _, fn := range dynEachFuncs {
-		c.funcDecl(funcHead("", fn.name, "", fn.params, fn.ret), textBody(fn.body))
+		c.funcDecl(c.funcHead("", fn.name, "", fn.params, fn.ret), textBody(fn.body))
 	}
 }
 

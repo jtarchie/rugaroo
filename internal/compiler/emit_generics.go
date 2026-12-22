@@ -46,15 +46,15 @@ func (c *Compiler) emitTuples() {
 		c.decl(typeDecl(name, "["+strings.Join(tps, ", ")+" comparable]", structOf(fields...)), false, "")
 		full := name + "[" + strings.Join(tps, ", ") + "]"
 		recv := "(t " + full + ")"
-		c.decl(funcOf(recv, "Op_cmp", "", "o "+full, "Integer", append(cmp, retX(intLit("0")))...), false, "")
-		c.decl(funcOf("("+full+")", "rbCmpPair", "", "t, o "+full, "Integer", retX(methodCall(t, "Op_cmp", o))), true, "") // rbCmpFunc: no boxing per comparison
+		c.decl(c.funcOf(recv, "Op_cmp", "", "o "+full, "Integer", append(cmp, retX(intLit("0")))...), false, "")
+		c.decl(c.funcOf("("+full+")", "rbCmpPair", "", "t, o "+full, "Integer", retX(methodCall(t, "Op_cmp", o))), true, "") // rbCmpFunc: no boxing per comparison
 		insp = append(append([]ast.Expr{strLit("[")}, insp...), strLit("]"))
-		c.decl(funcOf(recv, "Inspect", "", "", "String", retX(opChain(insp, token.ADD))), true, "")
-		c.decl(funcOf(recv, "ToS", "", "", "String", retX(methodCall(t, "Inspect"))), true, "")
-		c.decl(funcOf(recv, "ToJson", "", "state ...any", "String", retX(goCall("rbJSONArray", "", &ast.CompositeLit{Type: &ast.ArrayType{Elt: id("any")}, Elts: vals}, id("state")))), true, "")
+		c.decl(c.funcOf(recv, "Inspect", "", "", "String", retX(opChain(insp, token.ADD))), true, "")
+		c.decl(c.funcOf(recv, "ToS", "", "", "String", retX(methodCall(t, "Inspect"))), true, "")
+		c.decl(c.funcOf(recv, "ToJson", "", "state ...any", "String", retX(goCall("rbJSONArray", "", &ast.CompositeLit{Type: &ast.ArrayType{Elt: id("any")}, Elts: vals}, id("state")))), true, "")
 		// a tuple that reaches untyped answers as an Array (decision 22)
-		c.decl(funcOf(recv, "_ToAny", "", "", "*Array[any]", retX(&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: typeX("Array[any]"), Elts: xs(&ast.KeyValueExpr{Key: id("s"), Value: &ast.CompositeLit{Type: &ast.ArrayType{Elt: id("any")}, Elts: anys}})}})), true, "")
-		c.decl(funcOf(recv, "_Tuple", "", "", "*Array[any]", retX(methodCall(t, "_ToAny"))), true, "") // what a dynamic call on it answers through (rbDelegateObj)
+		c.decl(c.funcOf(recv, "_ToAny", "", "", "*Array[any]", retX(&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: typeX("Array[any]"), Elts: xs(&ast.KeyValueExpr{Key: id("s"), Value: &ast.CompositeLit{Type: &ast.ArrayType{Elt: id("any")}, Elts: anys}})}})), true, "")
+		c.decl(c.funcOf(recv, "_Tuple", "", "", "*Array[any]", retX(methodCall(t, "_ToAny"))), true, "") // what a dynamic call on it answers through (rbDelegateObj)
 		// and converts back where a dynamic call's parameter is a tuple (rbAs)
 		arr := id("arr")
 		fail := retX(t, id("false"))
@@ -65,15 +65,15 @@ func (c *Compiler) emitTuples() {
 			ifThen(nil, &ast.BinaryExpr{X: goCall("len", "", s), Op: token.NEQ, Y: intLit(strconv.Itoa(n))}, fail),
 		}
 		body = append(append(body, from...), retX(t, id("true")))
-		c.decl(funcOf("("+full+")", "_FromAny", "", "a any", "(t "+full+", ok bool)", body...), false, "")
+		c.decl(c.funcOf("("+full+")", "_FromAny", "", "a any", "(t "+full+", ok bool)", body...), false, "")
 		isArr := id("isArr")
-		c.decl(funcOf(recv, "Op_eq", "", "o any", "Boolean",
+		c.decl(c.funcOf(recv, "Op_eq", "", "o any", "Boolean",
 			define(xs(o2, ok), &ast.TypeAssertExpr{X: o, Type: typeX(full)}),
 			ifThen(nil, notX(ok),
 				ifThen(define(xs(a, isArr), &ast.TypeAssertExpr{X: o, Type: id("Array_Any")}), isArr, retX(methodCall(methodCall(t, "_ToAny"), "Op_eq", methodCall(a, "_ToAny")))),
 				retX(id("false"))),
 			retX(opChain(eq, token.LAND))), false, "")
-		c.decl(funcOf(recv, "rbPlain", "", "", "bool", retX(opChain(plain, token.LAND))), true, "")
+		c.decl(c.funcOf(recv, "rbPlain", "", "", "bool", retX(opChain(plain, token.LAND))), true, "")
 	}
 }
 
@@ -135,13 +135,13 @@ func (c *Compiler) emitUnions(reached func(string) bool) {
 			body = append(body, ifThen(define(xs(v, ok), goCall("rbConv", "["+g+"]", a)), ok, retX(v)))
 		}
 		body = append(body, panicX(goCall("rbConvError", "", a, strLit(u.String()))))
-		c.decl(funcOf("", name, "", "a any", "any", body...), false, "")
+		c.decl(c.funcOf("", name, "", "a any", "any", body...), false, "")
 		if len(tuples) > 0 {
 			outs := make([]ast.Stmt, 0, len(tuples))
 			for _, g := range tuples {
 				outs = append(outs, caseOf(typesX(g), retX(methodCall(v, "_ToAny"))))
 			}
-			c.decl(funcOf("", name+"Out", "", "a any", "any", typeSwitch("v", a, outs...), retX(a)), false, "")
+			c.decl(c.funcOf("", name+"Out", "", "a any", "any", typeSwitch("v", a, outs...), retX(a)), false, "")
 		}
 	}
 }
@@ -198,7 +198,7 @@ func (c *Compiler) emitBoxes() {
 	for _, vc := range vals {
 		arms = append(arms, caseOf(typesX("rbOpt["+vc+"]"), retX(methodCall(v, "rbAny"))))
 	}
-	c.decl(funcOf("", "rbUnbox", "", "a any", "any", typeSwitch("v", a, arms...), retX(a)), false, "")
+	c.decl(c.funcOf("", "rbUnbox", "", "a any", "any", typeSwitch("v", a, arms...), retX(a)), false, "")
 	// rbKeyUnbox opens one level of a box used as a Hash key or in uniq/tally, which match by what it holds
 	arms = make([]ast.Stmt, 0, len(leaves)+len(unbox)+len(vals))
 	for _, bx := range leaves {
@@ -210,13 +210,13 @@ func (c *Compiler) emitBoxes() {
 	for _, vc := range vals {
 		arms = append(arms, caseOf(typesX("rbOpt["+vc+"]"), retX(methodCall(v, "rbAny"), id("true"))))
 	}
-	c.decl(funcOf("", "rbKeyUnbox", "", "k any", "(any, bool)", typeSwitch("v", k, arms...), retX(id("nil"), id("false"))), false, "")
+	c.decl(c.funcOf("", "rbKeyUnbox", "", "k any", "(any, bool)", typeSwitch("v", k, arms...), retX(id("nil"), id("false"))), false, "")
 	arms = make([]ast.Stmt, 0, len(boxes)+1)
 	for _, bx := range boxes {
 		arms = append(arms, caseOf(typesX(bx), retX(goCall("rbCmpOpt", "", v, &ast.TypeAssertExpr{X: b, Type: typeX(bx)}))))
 	}
 	arms = append(arms, caseOf(typesX("rbOptCmp"), retX(methodCall(v, "rbCmpWith", b))))
-	c.decl(funcOf("", "rbCmpBox", "", "a, b any", "Integer", typeSwitch("v", a, arms...), retX(goCall("rbCmpFailed", "", a, b))), false, "")
+	c.decl(c.funcOf("", "rbCmpBox", "", "a, b any", "Integer", typeSwitch("v", a, arms...), retX(goCall("rbCmpFailed", "", a, b))), false, "")
 	// Marshal.load fills a T? slot of generic code (rbMAs): a box of what it holds
 	arms = make([]ast.Stmt, 0, len(unbox)+3)
 	arms = append(arms, caseOf(typesX("nil"), retX(id("false"))))
@@ -225,5 +225,5 @@ func (c *Compiler) emitBoxes() {
 		arms = append(arms, caseOf(typesX("*"+bx), define(xs(x), goCall("rbMAs", "["+bx[1:]+"]", v)), assign(xs(&ast.StarExpr{X: d}), addr(x))))
 	}
 	arms = append(arms, caseOf(typesX("rbOptMSet"), exprS(methodCall(d, "rbMSet", v))), caseOf(nil, retX(id("false"))))
-	c.decl(funcOf("", "rbMBox", "", "dst, v any", "bool", typeSwitch("d", id("dst"), arms...), retX(id("true"))), false, "")
+	c.decl(c.funcOf("", "rbMBox", "", "dst, v any", "bool", typeSwitch("d", id("dst"), arms...), retX(id("true"))), false, "")
 }

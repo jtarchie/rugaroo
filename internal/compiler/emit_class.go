@@ -45,7 +45,7 @@ func (c *Compiler) emitClassType(cls *Class) {
 			inst, instText, decl = &ast.IndexExpr{X: goExpr(cls.Name), Index: goExpr(tps)}, cls.Name+"["+tps+"]", "["+tps+" comparable]"
 		}
 		if cls.hashBase && len(cls.IvarList) > 0 {
-			c.decl(funcOf("(self *"+instText+")", "_"+cls.Name, "", "", "*"+instText, retX(ast.NewIdent("self"))), true, "")
+			c.decl(c.funcOf("(self *"+instText+")", "_"+cls.Name, "", "", "*"+instText, retX(ast.NewIdent("self"))), true, "")
 		}
 		if cls.hashBase {
 			switch cls.Super.RubyName {
@@ -63,7 +63,7 @@ func (c *Compiler) emitClassType(cls *Class) {
 			}
 		}
 	case cls.isTemplate(): // only its instances are Go structs (decision 308)
-		c.decl(typeDecl(cls.anyName(), "", ifaceOf(ifaceMethod("_"+cls.anyName(), "", ""))), true, "")
+		c.decl(typeDecl(cls.anyName(), "", ifaceOf(c.ifaceMethod("_"+cls.anyName(), "", ""))), true, "")
 	default:
 		c.emitStructClass(cls)
 	}
@@ -107,16 +107,16 @@ func (c *Compiler) emitModuleInterface(mod *Class) {
 	}
 	var ms []*ast.Field
 	if len(mod.IvarList) > 0 {
-		ms = append(ms, ifaceMethod("_"+mod.Name, "", "*"+ivarsType(mod)))
+		ms = append(ms, c.ifaceMethod("_"+mod.Name, "", "*"+ivarsType(mod)))
 	}
 	for _, im := range ivarModules(mod) { // its included modules' state too (Obligation writes Dereferenceable's @value)
 		if im != mod {
-			ms = append(ms, ifaceMethod("_"+im.Name, "", "*"+ivarsType(im)))
+			ms = append(ms, c.ifaceMethod("_"+im.Name, "", "*"+ivarsType(im)))
 		}
 	}
 	for _, p := range c.coIncluded(mod) { // a sibling module that holds an ivar this one uses (decision 497)
 		if len(p.IvarList) > 0 && !slices.Contains(ivarModules(mod), p) && c.usesIvarOf(mod, p) {
-			ms = append(ms, ifaceMethod("_"+p.Name, "", "*"+ivarsType(p)))
+			ms = append(ms, c.ifaceMethod("_"+p.Name, "", "*"+ivarsType(p)))
 		}
 	}
 	// Constraint = what the module's bodies call on self (docs/design.md).
@@ -128,7 +128,7 @@ func (c *Compiler) emitModuleInterface(mod *Class) {
 		env := composeEnv(e.Env, nil)
 		env["Self"] = TVar{Name: "Self"}
 		ps, ret := c.sig(e.M, env)
-		ms = append(ms, ifaceMethod(e.M.GoName, ps, ret))
+		ms = append(ms, c.ifaceMethod(e.M.GoName, ps, ret))
 	}
 	ms = append(ms, c.bridgeSigs(mod, TVar{Name: "Self"})...)
 	// self is some includer, whose to_s/inspect/... may override Object's
@@ -136,12 +136,12 @@ func (c *Compiler) emitModuleInterface(mod *Class) {
 		for _, e := range c.publicEntries(c.classes["Object"]) {
 			if called[e.M.Name] && mod.lookup(e.M.Name) == nil && c.topDefs[e.M.Name] == nil && !c.dispatchable(e.Owner, e.M) {
 				ps, ret := c.sig(e.M, map[string]Type{"Self": TVar{Name: "Self"}})
-				ms = append(ms, ifaceMethod(e.M.GoName, ps, ret))
+				ms = append(ms, c.ifaceMethod(e.M.GoName, ps, ret))
 			}
 		}
 	}
 	if called["class"] {
-		ms = append(ms, ifaceMethod("_ClassObj", "", c.goType(TClass{C: c.classes["Class"]})))
+		ms = append(ms, c.ifaceMethod("_ClassObj", "", c.goType(TClass{C: c.classes["Class"]})))
 	}
 	c.decl(typeDecl(mod.selfName(), "[Self any"+tps+"]", ifaceOf(ms...)), false, "")
 }
@@ -188,7 +188,7 @@ func (c *Compiler) bridgeSigs(cls *Class, self Type) []*ast.Field {
 			env["Self"] = c.selfTypeFor(e, cls)
 		}
 		ps, ret := c.sig(e.M, env)
-		out = append(out, ifaceMethod(bridgeName(e.M), ps, ret))
+		out = append(out, c.ifaceMethod(bridgeName(e.M), ps, ret))
 	}
 	return out
 }
@@ -239,7 +239,7 @@ func (c *Compiler) emitBridges(cls *Class, recv string) {
 			msg := &ast.BinaryExpr{X: strLit("super: no superclass method '" + m.Name + "' for "), Op: token.ADD, Y: goCall("rbDescribe", "", ast.NewIdent("self"))}
 			body = []ast.Stmt{panicX(goCall("NewNoMethodError", "", goCall("Ref", "", goCall("String", "", msg))))}
 		}
-		c.out.WriteString(printDeclNode(funcOf("(self "+recv+")", bridgeName(m), "", ps, ret, body...), true, ""))
+		c.out.WriteString(printDeclNode(c.funcOf("(self "+recv+")", bridgeName(m), "", ps, ret, body...), true, ""))
 	}
 }
 
@@ -414,39 +414,39 @@ func (c *Compiler) emitStructClass(cls *Class) {
 	c.decl(typeDecl(cls.Name, "", structOf(fields...)), false, note)
 	var ms []*ast.Field
 	for _, k := range cls.structChain() {
-		ms = append(ms, ifaceMethod("_"+k.Name, "", "*"+k.Name))
+		ms = append(ms, c.ifaceMethod("_"+k.Name, "", "*"+k.Name))
 	}
 	for _, mod := range ivarModules(cls) {
-		ms = append(ms, ifaceMethod("_"+mod.Name, "", "*"+ivarsType(mod)))
+		ms = append(ms, c.ifaceMethod("_"+mod.Name, "", "*"+ivarsType(mod)))
 	}
 	ms = append(ms, c.entrySigs(cls)...)
 	ms = append(ms, c.bridgeSigs(cls, nil)...)
 	if c.includerCalls(cls, "class") { // forwardTypeArgs binds Self to this interface, so it needs the module's self.class hook
-		ms = append(ms, ifaceMethod("_ClassObj", "", c.goType(TClass{C: c.classes["Class"]})))
+		ms = append(ms, c.ifaceMethod("_ClassObj", "", c.goType(TClass{C: c.classes["Class"]})))
 	}
 	if cls.meta != nil || cls.metaOf != nil { // a metaclass inherits _ClassOf from Class/Module; listing it lets a singleton(C) value pass where Class or Module is expected
-		ms = append(ms, ifaceMethod("_ClassOf", "", c.goType(TClass{C: cls.root().meta})))
+		ms = append(ms, c.ifaceMethod("_ClassOf", "", c.goType(TClass{C: cls.root().meta})))
 	}
 	isModule := cls.isSubclassOf(c.classes["Module"])
 	if isModule {
-		ms = append(ms, ifaceMethod("_Desc", "", "*rbClassDesc"))
+		ms = append(ms, c.ifaceMethod("_Desc", "", "*rbClassDesc"))
 	}
 	c.decl(typeDecl(cls.ifaceName(), "", ifaceOf(ms...)), false, "")
 	c.emitSelfAccessor(cls)
 	if t := cls.template; t != nil { // the family marker an untyped is_a?/case/rescue asserts (decision 308)
-		c.decl(funcOf("(*"+cls.Name+")", "_"+t.anyName(), "", "", ""), true, "")
+		c.decl(c.funcOf("(*"+cls.Name+")", "_"+t.anyName(), "", "", ""), true, "")
 	}
 	self := ast.NewIdent("self")
 	for _, mod := range ownIvarModules(cls) {
-		c.decl(funcOf("(self *"+cls.Name+")", "_"+mod.Name, "", "", "*"+ivarsType(mod), retX(&ast.UnaryExpr{Op: token.AND, X: selX(self, ivarsField(mod))})), true, "")
+		c.decl(c.funcOf("(self *"+cls.Name+")", "_"+mod.Name, "", "", "*"+ivarsType(mod), retX(&ast.UnaryExpr{Op: token.AND, X: selX(self, ivarsField(mod))})), true, "")
 	}
 	switch {
 	case cls.isPerRun:
 		k := selX(self, "rbCls_")
-		c.decl(funcOf("(self *"+cls.Name+")", "_ClassOf", "", "", c.goType(TClass{C: cls.root().meta}),
+		c.decl(c.funcOf("(self *"+cls.Name+")", "_ClassOf", "", "", c.goType(TClass{C: cls.root().meta}),
 			ifThen(nil, &ast.BinaryExpr{X: k, Op: token.NEQ, Y: ast.NewIdent("nil")}, retX(k)), retX(ast.NewIdent(classVar(cls)))), false, "")
 	case cls.meta != nil:
-		c.decl(funcOf("(self "+c.recvType(cls)+")", "_ClassOf", "", "", c.goType(TClass{C: cls.root().meta}), retX(ast.NewIdent(classVar(cls)))), true, "")
+		c.decl(c.funcOf("(self "+c.recvType(cls)+")", "_ClassOf", "", "", c.goType(TClass{C: cls.root().meta}), retX(ast.NewIdent(classVar(cls)))), true, "")
 	}
 	if isModule {
 		c.emitConstTable(cls)
@@ -502,12 +502,12 @@ func (c *Compiler) ivarFields(cls *Class) []*ast.Field {
 func (c *Compiler) emitSelfAccessor(cls *Class) {
 	self := ast.NewIdent("self")
 	if !cls.byValue {
-		c.decl(funcOf("(self *"+cls.Name+")", "_"+cls.Name, "", "", "*"+cls.Name, retX(self)), true, "")
+		c.decl(c.funcOf("(self *"+cls.Name+")", "_"+cls.Name, "", "", "*"+cls.Name, retX(self)), true, "")
 		return
 	}
-	c.decl(funcOf("(self "+cls.Name+")", "_"+cls.Name, "", "", "*"+cls.Name, retX(&ast.UnaryExpr{Op: token.AND, X: self})), true, "") // a copy's address: reads only, initialize writes the fields themselves (ivarPath)
-	for _, k := range cls.structChain()[1:] {                                                                                         // Data's marker, which the dropped embed carried
-		c.decl(funcOf("("+cls.Name+")", "_"+k.Name, "", "", "*"+k.Name, retX(goCall("new", "", ast.NewIdent(k.Name)))), true, "")
+	c.decl(c.funcOf("(self "+cls.Name+")", "_"+cls.Name, "", "", "*"+cls.Name, retX(&ast.UnaryExpr{Op: token.AND, X: self})), true, "") // a copy's address: reads only, initialize writes the fields themselves (ivarPath)
+	for _, k := range cls.structChain()[1:] {                                                                                           // Data's marker, which the dropped embed carried
+		c.decl(c.funcOf("("+cls.Name+")", "_"+k.Name, "", "", "*"+k.Name, retX(goCall("new", "", ast.NewIdent(k.Name)))), true, "")
 	}
 }
 
@@ -527,24 +527,24 @@ func (c *Compiler) emitCtor(cls *Class) {
 			return &ast.ExprStmt{X: freeCallN(freeFuncName(init.M), "", recv, argLeaves(c.argNames(init.M)))}
 		}
 		if cls.byValue {
-			c.decl(funcOf("", cls.ctorName(), "", ps, cls.Name, &ast.DeclStmt{Decl: varDeclOf("self", ast.NewIdent(cls.Name), nil)}, initCall(&ast.UnaryExpr{Op: token.AND, X: self}), retX(self)), false, "")
+			c.decl(c.funcOf("", cls.ctorName(), "", ps, cls.Name, &ast.DeclStmt{Decl: varDeclOf("self", ast.NewIdent(cls.Name), nil)}, initCall(&ast.UnaryExpr{Op: token.AND, X: self}), retX(self)), false, "")
 			return
 		}
 		newSelf := func(elts ...ast.Expr) ast.Stmt {
 			return &ast.AssignStmt{Lhs: []ast.Expr{self}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: ast.NewIdent(cls.Name), Elts: elts}}}}
 		}
-		c.decl(funcOf("", cls.ctorName(), "", ps, "*"+cls.Name, newSelf(), initCall(self), retX(self)), false, "")
+		c.decl(c.funcOf("", cls.ctorName(), "", ps, "*"+cls.Name, newSelf(), initCall(self), retX(self)), false, "")
 		if cls.isPerRun { // its class object's new: initialize already sees self.class (decision 259)
-			c.decl(funcOf("", "New"+cls.Name+"In", "", "k *"+cls.meta.Name+", "+ps, "*"+cls.Name, newSelf(&ast.KeyValueExpr{Key: ast.NewIdent("rbCls_"), Value: ast.NewIdent("k")}), initCall(self), retX(self)), false, "")
+			c.decl(c.funcOf("", "New"+cls.Name+"In", "", "k *"+cls.meta.Name+", "+ps, "*"+cls.Name, newSelf(&ast.KeyValueExpr{Key: ast.NewIdent("rbCls_"), Value: ast.NewIdent("k")}), initCall(self), retX(self)), false, "")
 		}
 	} else {
 		if cls.byValue {
-			c.decl(funcOf("", cls.ctorName(), "", "", cls.Name, retX(&ast.CompositeLit{Type: ast.NewIdent(cls.Name)})), true, "")
+			c.decl(c.funcOf("", cls.ctorName(), "", "", cls.Name, retX(&ast.CompositeLit{Type: ast.NewIdent(cls.Name)})), true, "")
 			return
 		}
 		c.decl(ctorOf(cls.ctorName(), "", goExpr(cls.Name), "", nil), true, "")
 		if cls.isPerRun {
-			c.decl(funcOf("", "New"+cls.Name+"In", "", "k *"+cls.meta.Name, "*"+cls.Name, retX(&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: ast.NewIdent(cls.Name), Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("rbCls_"), Value: ast.NewIdent("k")}}}})), true, "")
+			c.decl(c.funcOf("", "New"+cls.Name+"In", "", "k *"+cls.meta.Name, "*"+cls.Name, retX(&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: ast.NewIdent(cls.Name), Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("rbCls_"), Value: ast.NewIdent("k")}}}})), true, "")
 		}
 	}
 }
@@ -565,17 +565,17 @@ func (c *Compiler) entrySigs(cls *Class) []*ast.Field {
 		env := composeEnv(e.Env, nil)
 		env["Self"] = c.selfTypeFor(e, cls)
 		ps, ret := c.sig(e.M, env)
-		out = append(out, ifaceMethod(e.M.GoName, ps, ret))
+		out = append(out, c.ifaceMethod(e.M.GoName, ps, ret))
 		if e.M.seqAdapter || e.M.seqRest {
 			name, ps, ret := c.seqAdapterSig(e.M, env)
-			out = append(out, ifaceMethod(name, ps, ret))
+			out = append(out, c.ifaceMethod(name, ps, ret))
 		}
 		for _, s := range e.M.shadowed {
 			ps, ret := c.sig(s.e.M, c.slotEnv(s))
-			out = append(out, ifaceMethod(s.e.M.GoName, ps, ret))
+			out = append(out, c.ifaceMethod(s.e.M.GoName, ps, ret))
 		}
 		if e.M.GoName == "cmpNil" && len(e.M.Params) == 1 && (c.gemFile(e.M.File) || c.comparableBelow(cls)) { // emitCmpAdapter's Comparable slot; a user class only where it or a subclass has Comparable
-			out = append(out, ifaceMethod("Op_cmp", c.goType(c.cmpIncluder(cls)), "Integer"))
+			out = append(out, c.ifaceMethod("Op_cmp", c.goType(c.cmpIncluder(cls)), "Integer"))
 		}
 	}
 	return out
