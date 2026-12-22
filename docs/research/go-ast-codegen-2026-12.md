@@ -78,18 +78,38 @@ a stage that needs a diff is wrong.
 Stage 3 is most of the work (~1,500 sites); stages 0-2 are the risk. Stage 3 can stop part way: the bridge keeps the
 compiler working with any mix, so areas convert when a feature needs them.
 
-## Status (2026-12-21)
+## Status (2026-12-22)
 
 Stages 0-5 are on main, each byte-identical under `scripts/gen-compare` (309 inputs) with the full suite green.
 Every declaration emitter builds nodes (`decl_ast.go`); method bodies and declarations are printed by go/printer.
 
-Still text, for the cleanup stage:
+Cleanup stage so far (6a-6c, same gate):
 
-- Dynamic wrapper bodies: analysed by regex and deduplicated by their text, so they stay text until emission, where `textStmts` (`stmts_text.go`) parses them into nodes. Making them trees means tree twins of freeCall, unboxLeafSelf, okReturns and dynShareable's scans.
-- `marshal.go`'s dump and load cases, and the fixed Go in `dynamic_rt.go` (`dynEachHead`, `dynEachFuncs`), which could move to `prelude/go` (reorders the output, so that step is gated by the suite, not gen-compare).
-- Eight pass-through writes: prelude Go files, `//line`, the header, package vars, the regexp helpers, the Marshal code.
-- `goOut` still parses the printed units: holding nodes needs positions for `//line` and a pruner that does not read `Ident.Obj`.
-- The text path beside the tree (render, renderType, goRenderStmt, stmtList text, closureExpr.text) is still there as fallback and as the wrapper-body source.
+- 6a: Marshal's tables are nodes. The placer parses every expression a generator still wrote as text (`leafX`,
+  `stmts_text.go`), so the tree go/printer gets holds 2-40 text leaves per program, down from about 12,000.
+- 6b, 6c: 203 variables, 46 function results and 47 parameters that held a Go expression as a `string` hold an
+  `ast.Expr`. A rewriter did it (a throwaway test in the compiler package, since it needs `goRender`): it turns a
+  `Sprintf` or concatenation into builder calls only when the template's tree renders to the same text, wraps the uses
+  that still read text in `goRender`, parses text where it enters (`goExpr`), and cancels the pairs that meet.
+  It has no way to tell Go from other text that parses as Go (a path, Ruby source, a key): 13 files are on its skip list.
+
+Still text, measured after 6c:
+
+- About 330 `goRender` uses: string checks on a node (`== "true"`), nodes spliced into statement templates.
+- About 240 statement templates and 180 `f.emit` lines; the block tree is still read from the brace depth of each
+  statement's text (`stmtList.push`), so `emitStmtIn` renders every statement it is given.
+- Argument lists joined as strings, and Go type names (`goType` returns text).
+- Dynamic wrapper bodies: analysed by regex and deduplicated by their text, so they stay text until emission, where
+  `textStmts` parses them into nodes. Making them trees means tree twins of freeCall, unboxLeafSelf, okReturns and
+  dynShareable's scans.
+- The fixed Go in `dynamic_rt.go` (`dynEachHead`, `dynEachFuncs`), which could move to `prelude/go` (reorders the
+  output, so that step is gated by the suite, not gen-compare).
+- Seven pass-through writes: prelude Go files, `//line`, the header, package vars, the regexp helpers, the Marshal code.
+- `goOut` still parses the printed units: holding nodes needs positions for `//line` and a pruner that does not read
+  `Ident.Obj`.
+
+Cost: text round-trips are about 10-13% of code generation on 116_cuba_web (profile: go/parser 4.8%, printFunc 3.7%,
+goRender 2.7%, goExpr 1.6%, emitStmtIn 1.4%); 6a's leaf parse added 3-12% of that. It falls as the text goes.
 
 ## Risks
 
