@@ -83,7 +83,7 @@ compiler working with any mix, so areas convert when a feature needs them.
 Stages 0-5 are on main, each byte-identical under `scripts/gen-compare` (309 inputs) with the full suite green.
 Every declaration emitter builds nodes (`decl_ast.go`); method bodies and declarations are printed by go/printer.
 
-Cleanup stage so far (6a-6c, same gate):
+Cleanup stage so far (6a-6h, same gate):
 
 - 6a: Marshal's tables are nodes. The placer parses every expression a generator still wrote as text (`leafX`,
   `stmts_text.go`), so the tree go/printer gets holds 2-40 text leaves per program, down from about 12,000.
@@ -91,14 +91,25 @@ Cleanup stage so far (6a-6c, same gate):
   `ast.Expr`. A rewriter did it (a throwaway test in the compiler package, since it needs `goRender`): it turns a
   `Sprintf` or concatenation into builder calls only when the template's tree renders to the same text, wraps the uses
   that still read text in `goRender`, parses text where it enters (`goExpr`), and cancels the pairs that meet.
-  It has no way to tell Go from other text that parses as Go (a path, Ruby source, a key): 13 files are on its skip list.
+  It has no way to tell Go from other text that parses as Go (a path, Ruby source, a key): 13 files are on its skip
+  list. A later run found only format verbs and signature text, so the rest was done by hand.
+- 6d-6g: by file group, in parallel worktrees (two agents at a time, each gated by gen-compare, merged one at a time
+  and gated again together): conditions, pattern matching, rescue tests and Method values; the expression generators'
+  argument lists (`[]ast.Expr`) and one-line func literals (`lineLit`, `blockLit`); adapters, enumerators and class
+  descriptors; in-place String edits and out-parameters.
+- 6f, 6h: the text wrappers the file split had left (`genCond`, `narrowIsA`, `markerIsA`, `truthiness`, `anyArgs`,
+  `pinSimple`, `eltsOf`) are gone; "can this be evaluated twice" is asked of the node (`isSimpleX`). The hand renderer
+  writes a func literal's nested statements whole and a block literal one statement per line: a method body's line
+  budget counts its text's newlines, so a literal built as a block has to render as one.
 
-Still text, measured after 6c:
+Still text, measured after 6h (non-test files): `goRender` 94 (from about 330), `.src()` 100, `strings.Join` 173,
+`fmt.Sprintf` 341 (most of these two are type and signature text, names and messages, not expressions).
 
-- About 330 `goRender` uses: string checks on a node (`== "true"`), nodes spliced into statement templates.
-- About 240 statement templates and 180 `f.emit` lines; the block tree is still read from the brace depth of each
-  statement's text (`stmtList.push`), so `emitStmtIn` renders every statement it is given.
-- Argument lists joined as strings, and Go type names (`goType` returns text).
+- The block tree is still read from the brace depth of each statement's text (`stmtList.push`), so `emitStmtIn`
+  renders every statement it is given. All 183 `f.emit` calls left are structure (`}`, `} else {`, `}()`), none a
+  statement: the next step is an explicit open/close API, then text rendered only when something reads it.
+- `narrowInfo.code`/`view` and `expr.view` hold expressions as text.
+- Go type names (`goType` returns text) and func signature text.
 - Dynamic wrapper bodies: analysed by regex and deduplicated by their text, so they stay text until emission, where
   `textStmts` parses them into nodes. Making them trees means tree twins of freeCall, unboxLeafSelf, okReturns and
   dynShareable's scans.
@@ -108,8 +119,9 @@ Still text, measured after 6c:
 - `goOut` still parses the printed units: holding nodes needs positions for `//line` and a pruner that does not read
   `Ident.Obj`.
 
-Cost: text round-trips are about 10-13% of code generation on 116_cuba_web (profile: go/parser 4.8%, printFunc 3.7%,
-goRender 2.7%, goExpr 1.6%, emitStmtIn 1.4%); 6a's leaf parse added 3-12% of that. It falls as the text goes.
+Cost: text round-trips were about 10-13% of code generation on 116_cuba_web after 6c (profile: go/parser 4.8%,
+printFunc 3.7%, goRender 2.7%, goExpr 1.6%, emitStmtIn 1.4%). Medians of 5 after 6e against 6c: 116_cuba_web 4.67 s
+to 4.55 s, stdlib_test 7.43 s to 6.83 s.
 
 ## Risks
 
