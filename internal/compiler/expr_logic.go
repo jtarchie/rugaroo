@@ -413,7 +413,7 @@ func (f *fctx) genAnd(n *parser.AndNode) expr {
 	f.push()
 	for _, nw := range narrow {
 		if isOpt(l.typ) {
-			nw.code = goRender(derefOpt(ltX, l.typ))
+			nw.code = derefOpt(ltX, l.typ)
 		}
 		f.applyNarrow([]narrowInfo{nw})
 	}

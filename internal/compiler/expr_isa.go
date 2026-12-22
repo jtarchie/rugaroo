@@ -345,7 +345,7 @@ func (f *fctx) narrowIsA(call *parser.CallNode, v *local) (ast.Expr, []narrowInf
 		if _, tv := base.(TVar); tv {
 			code = callOf(ast.NewIdent("any"), code) // a Go type parameter is not an interface: a later type assertion on it would not compile
 		}
-		return cond, []narrowInfo{{local: v, typ: TClass{C: cls}, code: goRender(code)}}
+		return cond, []narrowInfo{{local: v, typ: TClass{C: cls}, code: code}}
 	}
 	if bt, ok := base.(TClass); cls.IsModule || ok && bt.C.isSubclassOf(cls) {
 		// the class part is static: all the check can rule out is nil
@@ -360,15 +360,15 @@ func (f *fctx) narrowIsA(call *parser.CallNode, v *local) (ast.Expr, []narrowInf
 	}
 	if bt, ok := base.(TClass); ok && !isAbstract(bt) && !cls.isSubclassOf(bt.C) {
 		// a String? tested for Regexp: never one, so the branch never runs; its x is cls's zero value, which compiles
-		return cond, []narrowInfo{{local: v, typ: typ, code: "*new(" + f.c.goType(typ) + ")"}}
+		return cond, []narrowInfo{{local: v, typ: typ, code: &ast.StarExpr{X: callOf(id("new"), goExpr(f.c.goType(typ)))}}}
 	}
 	if len(cls.TypeParams) > 0 {
 		if cls.hashBase {
-			return cond, []narrowInfo{{local: v, typ: typ, code: goRender(code) + ".(" + f.c.goType(typ) + ")"}}
+			return cond, []narrowInfo{{local: v, typ: typ, code: assertX(code, f.c.goType(typ))}}
 		}
-		return cond, []narrowInfo{{local: v, typ: typ, code: goRender(code) + ".(" + cls.anyName() + ")._ToAny()", view: goRender(code)}}
+		return cond, []narrowInfo{{local: v, typ: typ, code: callOf(selX(assertX(code, cls.anyName()), "_ToAny")), view: code}}
 	}
-	return cond, []narrowInfo{{local: v, typ: typ, code: goRender(code) + ".(" + f.c.goType(typ) + ")"}}
+	return cond, []narrowInfo{{local: v, typ: typ, code: assertX(code, f.c.goType(typ))}}
 }
 
 // moduleCmp is `C < D` (<=, >, >=) on a class or module object: an ancestry test (rbModuleCmp), compiled where the

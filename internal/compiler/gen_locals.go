@@ -264,7 +264,7 @@ func (f *fctx) narrowAssign(v *local, val expr) (expr, bool) {
 	tmp := f.newTmp()
 	f.define(goExpr(tmp), &ast.TypeAssertExpr{X: goExpr(v.goName), Type: goExpr(f.c.goType(val.typ))})
 	f.discardStmt(goIdentOr(tmp))
-	f.applyNarrow([]narrowInfo{{local: v, typ: val.typ, code: tmp, assigned: true}})
+	f.applyNarrow([]narrowInfo{{local: v, typ: val.typ, code: goExpr(tmp), assigned: true}})
 	return expr{x: goExpr(tmp), typ: val.typ, stmt: true, done: true}, true
 }
 

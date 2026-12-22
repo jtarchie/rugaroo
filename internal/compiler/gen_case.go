@@ -353,7 +353,7 @@ func (f *fctx) genTypeCase(n *parser.CaseNode, t tail) {
 		}
 		arm := f.typeCaseArm(wn, subj.typ, isUnion, &remaining)
 		hasNil = hasNil || arm.hasNil
-		cases, armType, convert := arm.cases, arm.typ, arm.convert
+		cases, armType, toAny := arm.cases, arm.typ, arm.toAny
 		cases = slices.DeleteFunc(cases, func(c string) bool { return listed[c] })
 		if len(cases) == 0 {
 			continue // only modules the subject statically lacks, or classes an earlier arm takes: never matches
@@ -362,15 +362,15 @@ func (f *fctx) genTypeCase(n *parser.CaseNode, t tail) {
 			listed[c] = true
 		}
 		if len(wn.Conditions) != 1 {
-			convert = ""
+			toAny = false
 		}
 		slices.Sort(cases) // Go rejects a type listed twice, e.g. `when nil, Object`
 		f.emitStmt(&ast.CaseClause{List: goExprs(slices.Compact(cases))})
 		saved := f.enterBlock()
 		f.indent++
-		armName, view := name, ""
-		if convert != "" {
-			armName, view = name+convert, name // converted where read, like is_a? narrowing
+		armName, view := ast.Expr(id(name)), ast.Expr(nil)
+		if toAny {
+			armName, view = callOf(selX(id(name), "_ToAny")), id(name) // converted where read, like is_a? narrowing
 		}
 		if subjLocal != nil && (len(wn.Conditions) == 1 || arm.exact) {
 			f.applyNarrow([]narrowInfo{{local: subjLocal, typ: armType, code: armName, view: view}})
@@ -430,11 +430,11 @@ func (f *fctx) genWhenArm(wn *parser.WhenNode, t tail) {
 // whenArm is one `when` of a type switch: its Go cases, the subject's type
 // there and how it reads as that type.
 type whenArm struct {
-	cases   []string
-	typ     Type
-	convert string
-	exact   bool // a union subject's arm, holding exactly the members it took (decision 150)
-	hasNil  bool
+	cases  []string
+	typ    Type
+	toAny  bool // the arm reads the value as _ToAny()
+	exact  bool // a union subject's arm, holding exactly the members it took (decision 150)
+	hasNil bool
 }
 
 // typeCaseArm builds a `when` arm. On a union subject a class takes the
@@ -471,13 +471,13 @@ func (f *fctx) typeCaseArm(wn *parser.WhenNode, subjT Type, isUnion bool, remain
 				cls = classOf(subjT)
 			}
 			var goTypes []string
-			goTypes, arm.typ, arm.convert = f.whenClass(cls)
+			goTypes, arm.typ, arm.toAny = f.whenClass(cls)
 			arm.cases = append(arm.cases, goTypes...)
 		}
 	}
 	arm.exact = arm.exact && len(took) > 0
 	if arm.exact {
-		arm.typ, arm.convert = unionOf(took...), ""
+		arm.typ, arm.toAny = unionOf(took...), false
 	}
 	return arm
 }
@@ -511,7 +511,7 @@ func (f *fctx) genCaseDefault(n *parser.CaseNode, t tail, subjT Type, subjLocal 
 		inner := f.enterBlock()
 		f.indent++
 		if subjLocal != nil {
-			f.applyNarrow([]narrowInfo{{local: subjLocal, typ: f.cls("Numeric"), code: goRender(numSubj)}})
+			f.applyNarrow([]narrowInfo{{local: subjLocal, typ: f.cls("Numeric"), code: numSubj}})
 		}
 		f.genStmts(numArm.Statements, t)
 		f.indent--
@@ -550,21 +550,21 @@ func (f *fctx) numericWhen(wn *parser.WhenNode, subj Type) *Class {
 }
 
 // whenClass is the type-switch case for `when cls`: the Go types it lists,
-// the arm's type, and the conversion that gives the arm that type.
-func (f *fctx) whenClass(cls *Class) ([]string, Type, string) {
+// the arm's type, and whether _ToAny() gives the arm that type.
+func (f *fctx) whenClass(cls *Class) ([]string, Type, bool) {
 	switch {
 	case cls.isTemplate(): // any instance: the arm keeps the value untyped (decision 308)
-		return []string{cls.anyName()}, TAny{}, ""
+		return []string{cls.anyName()}, TAny{}, false
 	case len(cls.TypeParams) > 0:
 		args := make([]Type, len(cls.TypeParams))
 		for i := range args {
 			args[i] = TAny{}
 		}
-		return []string{cls.anyName()}, TClass{C: cls, Args: args}, "._ToAny()"
+		return []string{cls.anyName()}, TClass{C: cls, Args: args}, true
 	case cls.universal: // nil is an Object too, but a nil interface misses `case any:`
-		return []string{f.c.goType(TClass{C: cls}), "nil"}, TClass{C: cls}, ""
+		return []string{f.c.goType(TClass{C: cls}), "nil"}, TClass{C: cls}, false
 	case cls.Name == "Integer" && f.c.classes["Bignum"] != nil: // a Bignum is an Integer to Ruby (decision 372); the arm keeps the value untyped
-		return []string{"Integer", "Bignum"}, TAny{}, ""
+		return []string{"Integer", "Bignum"}, TAny{}, false
 	case f.c.isNumericMod(cls): // its includers are the prelude's number classes, each a Go type of its own
 		var goTypes []string
 		for _, k := range f.c.classList {
@@ -572,7 +572,7 @@ func (f *fctx) whenClass(cls *Class) ([]string, Type, string) {
 				goTypes = append(goTypes, f.c.goType(TClass{C: k}))
 			}
 		}
-		return goTypes, TClass{C: cls}, ""
+		return goTypes, TClass{C: cls}, false
 	}
-	return []string{f.c.goType(TClass{C: cls})}, TClass{C: cls}, ""
+	return []string{f.c.goType(TClass{C: cls})}, TClass{C: cls}, false
 }

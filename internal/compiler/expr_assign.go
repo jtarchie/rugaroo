@@ -90,7 +90,7 @@ func (f *fctx) genOrAssignLocal(n *parser.LocalVariableOrWriteNode) expr {
 	}
 	if nw, ok := f.narrowUnion(v, func(m Type) bool { return !isNil(m) }); ok && !isNil(e.typ) {
 		f.applyNarrow([]narrowInfo{nw}) // a union's nil is gone from here on (decision 150)
-		return expr{x: goExpr(nw.code), typ: nw.typ, done: true}
+		return expr{x: nw.code, typ: nw.typ, done: true}
 	}
 	return e
 }

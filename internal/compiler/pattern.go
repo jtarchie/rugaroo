@@ -143,7 +143,7 @@ func (f *fctx) genInArms(n parser.Node, subj expr, subjLocal *local, arms []pars
 		if cls := f.classRef(topClass(pat)); cls != nil {
 			v := subjLocal
 			if ne := f.patNarrow(expr{x: goExpr(v.goName), typ: v.typ, view: v.view}, cls); !isIdent(ne.x, v.goName) {
-				f.applyNarrow([]narrowInfo{{local: v, typ: ne.typ, code: ne.src(), view: ne.view}})
+				f.applyNarrow([]narrowInfo{{local: v, typ: ne.typ, code: ne.x, view: goExpr(ne.view)}})
 			}
 		}
 	}

@@ -256,9 +256,9 @@ func isSelfViewKey(key string) bool { return isIvarNarrowKey(key) || strings.Has
 type narrowInfo struct {
 	local    *local
 	typ      Type
-	code     string // Go expression for the narrowed view; "" means deref
-	view     string // see expr.view
-	assigned bool   // see local.assigned
+	code     ast.Expr // Go expression for the narrowed view; nil means deref
+	view     ast.Expr // see expr.view
+	assigned bool     // see local.assigned
 }
 
 // applyNarrow shadows narrowed locals in the current scope.
@@ -268,12 +268,15 @@ func (f *fctx) applyNarrow(ns []narrowInfo) {
 		if base.base != nil {
 			base = base.base
 		}
-		goName, node := nw.code, ast.Expr(nil)
-		if goName == "" {
+		node := nw.code
+		if node == nil {
 			node = derefOptX(goIdentOr(nw.local.goName), nw.local.typ)
-			goName = goRender(node)
 		}
-		f.scope.vars[nw.local.name] = &local{name: nw.local.name, goName: goName, node: node, typ: nw.typ, base: base, view: nw.view, declared: true, assigned: nw.assigned}
+		view := ""
+		if nw.view != nil {
+			view = goRender(nw.view) // local.view is still text
+		}
+		f.scope.vars[nw.local.name] = &local{name: nw.local.name, goName: goRender(node), node: node, typ: nw.typ, base: base, view: view, declared: true, assigned: nw.assigned}
 	}
 }
 
@@ -362,14 +365,14 @@ func (f *fctx) narrowUnion(v *local, keep func(Type) bool) (narrowInfo, bool) {
 	case TStrBuf: // a union never holds a mutable String (code U): left unnarrowed, coerce refuses it
 		return narrowInfo{}, false
 	case TUnion:
-		return narrowInfo{local: v, typ: to, code: v.goName}, true
+		return narrowInfo{local: v, typ: to, code: goExpr(v.goName)}, true
 	case TNil:
 		return narrowInfo{}, false
 	case TOpt:
-		return narrowInfo{local: v, typ: to, code: goRender(f.c.optOf(to.Elem, goExpr(v.goName)))}, true
+		return narrowInfo{local: v, typ: to, code: f.c.optOf(to.Elem, goExpr(v.goName))}, true
 	case TAny, TClass, TFunc, TTuple, TVar, TVoid:
 	}
-	return narrowInfo{local: v, typ: to, code: v.goName + ".(" + f.c.goType(to) + ")"}, true
+	return narrowInfo{local: v, typ: to, code: assertX(goExpr(v.goName), f.c.goType(to))}, true
 }
 
 // elseNarrowing is what a condition's being false proves about union-typed

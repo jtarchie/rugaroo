@@ -729,7 +729,7 @@ func (f *fctx) narrowString(name string) {
 	str := f.cls("String")
 	switch {
 	case f.c.goType(t) == "any":
-		f.applyNarrow([]narrowInfo{{local: v, typ: str, code: v.goName + ".(" + f.c.goType(str) + ")"}})
+		f.applyNarrow([]narrowInfo{{local: v, typ: str, code: assertX(goExpr(v.goName), f.c.goType(str))}})
 	case isOpt(t) && isClass(t.(TOpt).Elem, "String"):
 		f.applyNarrow([]narrowInfo{{local: v, typ: str}})
 	}
