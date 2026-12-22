@@ -654,25 +654,26 @@ func (f *fctx) predicateResult(n parser.Node, e expr, t tail) bool {
 	if !f.predicateTail(t) {
 		return false
 	}
-	var code string
+	var code ast.Expr
 	switch {
 	case isVoid(e.typ):
 		f.emitExprStmt(n, e)
-		code = "Boolean(false)"
+		code = goCall("Boolean", "", ast.NewIdent("false"))
 	case t.optArm && !isClass(e.typ, "Boolean"):
-		var ok bool
-		if code, ok = f.truthiness(e); !ok {
+		c, ok := f.truthiness(e)
+		code = goExpr(c)
+		if !ok {
 			f.emitExprStmt(n, e)
-			code = "Boolean(true)"
+			code = goCall("Boolean", "", ast.NewIdent("true"))
 		}
 	default:
 		return false
 	}
 	if t.kind == tailAssign {
-		f.assignTo(goExpr(t.target), goIdentOr(code))
+		f.assignTo(goExpr(t.target), code)
 		return true
 	}
-	f.emitTailValue(goExpr(code))
+	f.emitTailValue(code)
 	return true
 }
 
@@ -687,7 +688,7 @@ func (f *fctx) emitTailValue(code ast.Expr) {
 
 func (f *fctx) emitExprStmt(n parser.Node, e expr) {
 	f.noteBinStmt(n)
-	if e.src() == "" || e.src() == "nil" || e.done || e.lit {
+	if e.x == nil || isIdent(e.x, "") || isIdent(e.x, "nil") || e.done || e.lit {
 		return
 	}
 	switch n.(type) {

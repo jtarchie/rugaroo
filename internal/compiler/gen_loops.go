@@ -111,18 +111,18 @@ func (f *fctx) genWhileLoop(pred parser.Node, body *parser.StatementsNode, negat
 	f.loops[len(f.loops)-1].value = valued
 	saved := f.enterBlock()
 	f.indent++
-	var cond string
+	var cond ast.Expr
 	var narrow []narrowInfo
 	// the condition reruns each iteration, so its statements (`while (x = q.shift)`) go inside the loop
-	stmts := f.capture(func() { cond, narrow = f.genCond(pred) })
+	stmts := f.capture(func() { cond, narrow = f.condX(pred) })
 	if negate {
-		cond = "!(" + cond + ")"
+		cond = &ast.UnaryExpr{Op: token.NOT, X: &ast.ParenExpr{X: cond}}
 		narrow = nil
 	}
-	brk := notCode(goExpr(cond)) // the break test
+	brk := notCode(cond) // the break test
 	f.indent--
 	if stmts.Len() == 0 {
-		f.openFor(goIdentOr(cond))
+		f.openFor(cond)
 	} else {
 		f.openFor(nil)
 		f.buf.add(stmts)
@@ -316,11 +316,11 @@ func (f *fctx) genDoWhile(pred parser.Node, body *parser.StatementsNode, negate 
 	} else {
 		f.genStmts(body, tail{})
 	}
-	cond, _ := f.genCond(pred)
+	cond, _ := f.condX(pred)
 	if negate {
-		f.openIf(nil, goIdentOr(cond))
+		f.openIf(nil, cond)
 	} else {
-		f.openIf(nil, notCode(goExpr(cond)))
+		f.openIf(nil, notCode(cond))
 	}
 	f.emitStmtIn("\t", &ast.BranchStmt{Tok: token.BREAK})
 	f.emit("}")

@@ -100,10 +100,10 @@ func (f *fctx) genIntCase(n *parser.CaseNode, t tail, subj expr) bool {
 		return false
 	}
 	seen := map[int64]bool{}
-	labels := make([]string, len(n.Conditions))
+	labels := make([][]ast.Expr, len(n.Conditions))
 	spare := int64(math.MinInt64)
 	for i, w := range n.Conditions {
-		var vals []string
+		var vals []ast.Expr
 		for _, cond := range w.(*parser.WhenNode).Conditions {
 			lit, ok := cond.(*parser.IntegerNode)
 			if !ok || lit.Location.Length == 0 {
@@ -115,22 +115,22 @@ func (f *fctx) genIntCase(n *parser.CaseNode, t tail, subj expr) bool {
 			}
 			seen[v] = true
 			spare = max(spare, v+1)
-			vals = append(vals, strconv.FormatInt(v, 10))
+			vals = append(vals, intLit(strconv.FormatInt(v, 10)))
 		}
-		labels[i] = strings.Join(vals, ", ")
+		labels[i] = vals
 	}
-	key := subj.src()
+	key := nodeOf(subj)
 	if isOpt(subj.typ) {
-		key = f.newTmp()
-		f.define(goExpr(key), goCall("Integer", "", intLit(strconv.FormatInt(spare, 10))))
+		key = ast.NewIdent(f.newTmp())
+		f.define(key, goCall("Integer", "", intLit(strconv.FormatInt(spare, 10))))
 		f.openIf(nil, selX(xOf(subj), "ok"))
-		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(key)}, Tok: token.ASSIGN, Rhs: []ast.Expr{selX(xOf(subj), "v")}})
+		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{key}, Tok: token.ASSIGN, Rhs: []ast.Expr{selX(xOf(subj), "v")}})
 		f.emit("}")
 	}
-	f.openSwitch(nil, goIdentOr(key))
+	f.openSwitch(nil, key)
 	f.switches++
 	for i, w := range n.Conditions {
-		f.caseClause(goIdentOr(labels[i]))
+		f.emitStmt(&ast.CaseClause{List: labels[i]})
 		saved := f.enterBlock()
 		f.indent++
 		f.genWhenArm(w.(*parser.WhenNode), t)
@@ -365,7 +365,7 @@ func (f *fctx) genTypeCase(n *parser.CaseNode, t tail) {
 			convert = ""
 		}
 		slices.Sort(cases) // Go rejects a type listed twice, e.g. `when nil, Object`
-		f.caseClause(goIdentOr(strings.Join(slices.Compact(cases), ", ")))
+		f.emitStmt(&ast.CaseClause{List: goExprs(slices.Compact(cases))})
 		saved := f.enterBlock()
 		f.indent++
 		armName, view := name, ""

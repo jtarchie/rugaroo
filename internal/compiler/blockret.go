@@ -200,23 +200,23 @@ func (f *fctx) flagCheck(fl *flagRet, out expr) expr {
 	f.define(goExpr(tmp), nodeOf(out))
 	f.openIf(nil, goIdentOr(fl.stop))
 	f.indent++
-	val := ""
+	var val ast.Expr
 	if fl.hasVal {
-		val = fl.val
+		val = goExpr(fl.val)
 	}
-	f.methodExit(goExpr(val))
+	f.methodExit(val)
 	f.indent--
 	f.emit("}")
 	out.x = goExpr(tmp)
 	return out
 }
 
-// methodExit leaves the method with the value code val ("": none), through any begin wrapper as a return does.
+// methodExit leaves the method with the value code val (nil: none), through any begin wrapper as a return does.
 func (f *fctx) methodExit(val ast.Expr) {
 	switch {
-	case goRender(val) == "" && f.ret != nil && !isVoid(f.ret) && !f.iterator:
+	case val == nil && f.ret != nil && !isVoid(f.ret) && !f.iterator:
 		f.methodExit(zeroCode(f.c.goType(f.ret)))
-	case goRender(val) == "" || f.iterator || f.ret == nil || isVoid(f.ret):
+	case val == nil || f.iterator || f.ret == nil || isVoid(f.ret):
 		f.emitReturn()
 	case f.begins > 0:
 		f.assignTo(goExpr(f.retVar), val)

@@ -5,7 +5,6 @@ import (
 	"go/ast"
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
 )
@@ -23,7 +22,7 @@ func (f *fctx) hoistLocals(scope int) {
 		}
 	}
 	for _, li := range sortedLocals(f.locals) {
-		if li.scope == scope && li.appended && !strings.HasSuffix(goRender(f.appendBufRef(li.name)), ".b") { // an out parameter appends through its caller's buffer
+		if li.scope == scope && li.appended && !isOutBuf(f.appendBufRef(li.name)) { // an out parameter appends through its caller's buffer
 			f.varDecl(appendBuf(li.name), "[]byte", nil)
 			if li.plusBuf {
 				f.discardStmt(goIdentOr(appendBuf(li.name)))
@@ -44,6 +43,12 @@ func (f *fctx) hoistLocals(scope int) {
 			f.discardStmt(goIdentOr(goLocalName(li.name)))
 		}
 	}
+}
+
+// isOutBuf reports whether ref, an appendBufRef, is an out parameter's buffer (p.b).
+func isOutBuf(ref ast.Expr) bool {
+	s, ok := ref.(*ast.SelectorExpr)
+	return ok && s.Sel.Name == "b"
 }
 
 func (f *fctx) declareLocal(name string, typ Type) *local {
@@ -497,7 +502,7 @@ func (f *fctx) declareAssign(n parser.Node, name string, typ Type, val expr, ann
 	switch {
 	case hoisted:
 		f.assignTo(goExpr(v.goName), code)
-	case goRender(code) == "nil":
+	case isIdent(code, "nil"):
 		f.varDecl(v.goName, f.c.goType(v.typ), nil)
 	case f.concreteInit(val, code, v.typ), isAny(v.typ) && !isAny(val.typ):
 		// concreteInit, or an untyped local seeded with a typed value: `:=`

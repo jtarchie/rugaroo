@@ -33,20 +33,20 @@ func (f *fctx) genIf(n parser.Node, pred parser.Node, then parser.Node, els pars
 		return
 	}
 	elseNarrow := f.elseNarrowing(pred)
-	cond, narrow := f.genCond(pred)
+	cond, narrow := f.condX(pred)
 	if elseNarrow == nil { // `unless (x = e).nil?`: x exists only now that the condition is compiled
 		elseNarrow = f.elseNarrowing(pred)
 	}
 	f.applyNarrow(f.callNarrowing(pred)) // the condition ran before either branch: a local it called a method on is not nil (decision 357)
 	if negate {
-		if inner, ok := strings.CutPrefix(cond, "!"); ok && strings.HasSuffix(inner, ".ok") && !strings.ContainsAny(inner, " &|!") {
+		if inner, ok := notOk(cond); ok {
 			cond = inner // `unless x.nil?` of an rbOpt: staticcheck's SA4013 rejects `!(!x.ok)` (decision 396)
 		} else {
-			cond = "!(" + cond + ")"
+			cond = &ast.UnaryExpr{Op: token.NOT, X: &ast.ParenExpr{X: cond}}
 		}
 		narrow, elseNarrow = elseNarrow, narrow
 	}
-	f.openIf(nil, goIdentOr(cond))
+	f.openIf(nil, cond)
 	saved := f.enterBlock()
 	f.indent++
 	f.applyNarrow(narrow)
@@ -268,13 +268,12 @@ func (f *fctx) applyNarrow(ns []narrowInfo) {
 		if base.base != nil {
 			base = base.base
 		}
-		code := goExpr(nw.code)
-		var node ast.Expr
-		if goRender(code) == "" {
+		goName, node := nw.code, ast.Expr(nil)
+		if goName == "" {
 			node = derefOptX(goIdentOr(nw.local.goName), nw.local.typ)
-			code = node
+			goName = goRender(node)
 		}
-		f.scope.vars[nw.local.name] = &local{name: nw.local.name, goName: goRender(code), node: node, typ: nw.typ, base: base, view: nw.view, declared: true, assigned: nw.assigned}
+		f.scope.vars[nw.local.name] = &local{name: nw.local.name, goName: goName, node: node, typ: nw.typ, base: base, view: nw.view, declared: true, assigned: nw.assigned}
 	}
 }
 
@@ -497,24 +496,30 @@ func cannotBeA(t Type, cls *Class) bool {
 }
 
 func (f *fctx) genCond(n parser.Node) (string, []narrowInfo) {
+	c, nw := f.condX(n)
+	return goRender(c), nw
+}
+
+// condX is genCond's condition as a node.
+func (f *fctx) condX(n parser.Node) (ast.Expr, []narrowInfo) {
 	n = f.classEqqAsIsA(n)
 	switch n := n.(type) {
 	case *parser.ParenthesesNode:
 		if st, ok := n.Body.(*parser.StatementsNode); ok && len(st.Body) == 1 {
-			c, nw := f.genCond(st.Body[0])
-			return "(" + c + ")", nw
+			c, nw := f.condX(st.Body[0])
+			return &ast.ParenExpr{X: c}, nw
 		}
 	case *parser.AndNode:
-		l, nl := f.genCond(n.Left)
-		var r string
+		l, nl := f.condX(n.Left)
+		var r ast.Expr
 		var nr []narrowInfo
 		f.push()
 		f.applyNarrow(nl)
 		f.applyNarrow(f.callNarrowing(n.Left)) // the left ran first: a local it called a guarded method on is not nil
-		stmts := f.capture(func() { r, nr = f.genCond(n.Right) })
+		stmts := f.capture(func() { r, nr = f.condX(n.Right) })
 		f.pop()
 		if stmts.Len() == 0 {
-			return l + " && " + r, append(nl, nr...)
+			return binX(l, token.LAND, r), append(nl, nr...)
 		}
 		// the right side needs statements: run them only if the left holds. A local it assigns
 		// lives past the Go if (the branch reads it), so it is declared at the function's top
@@ -525,22 +530,22 @@ func (f *fctx) genCond(n parser.Node) (string, []narrowInfo) {
 		}
 		tmp := f.newTmp()
 		f.define(goExpr(tmp), ast.NewIdent("false"))
-		f.openIf(nil, goIdentOr(l))
+		f.openIf(nil, l)
 		f.buf.add(stmts)
-		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(r)}})
+		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{r}})
 		f.emit("}")
-		return tmp, append(nl, nr...) // tmp holds only when both sides did
+		return ast.NewIdent(tmp), append(nl, nr...) // tmp holds only when both sides did
 	case *parser.OrNode:
 		lFalse := f.elseNarrowing(n.Left)
-		l, _ := f.genCond(n.Left)
-		var r string
+		l, _ := f.condX(n.Left)
+		var r ast.Expr
 		f.push()
 		f.applyNarrow(lFalse) // `h.nil? || h.zero?`: the right runs only when the left was false
 		f.applyNarrow(f.callNarrowing(n.Left))
-		stmts := f.capture(func() { r, _ = f.genCond(n.Right) })
+		stmts := f.capture(func() { r, _ = f.condX(n.Right) })
 		f.pop()
 		if stmts.Len() == 0 {
-			return l + " || " + r, nil
+			return binX(l, token.LOR, r), nil
 		}
 		for _, w := range condWrites(n) { // as for &&: `next if k.nil? || (blk = h[k]).nil?` then reads blk
 			if info := f.localInfo(w); info != nil {
@@ -549,11 +554,11 @@ func (f *fctx) genCond(n parser.Node) (string, []narrowInfo) {
 		}
 		tmp := f.newTmp()
 		f.define(goExpr(tmp), ast.NewIdent("true"))
-		f.openIf(nil, notCond(goExpr(l)))
+		f.openIf(nil, notCond(l))
 		f.buf.add(stmts)
-		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(r)}})
+		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{r}})
 		f.emit("}")
-		return tmp, nil
+		return ast.NewIdent(tmp), nil
 	case *parser.CallNode:
 		if c, nw, ok := f.genCondCall(n); ok {
 			return c, nw
@@ -561,36 +566,38 @@ func (f *fctx) genCond(n parser.Node) (string, []narrowInfo) {
 	case *parser.LocalVariableReadNode:
 		v := f.readLocal(n)
 		if isOpt(v.typ) && !isAny(v.typ.(TOpt).Elem) {
-			return goRender(optTruthy(goExpr(v.goName), v.typ)), []narrowInfo{{local: v, typ: v.typ.(TOpt).Elem}}
+			return optTruthy(goExpr(v.goName), v.typ), []narrowInfo{{local: v, typ: v.typ.(TOpt).Elem}}
 		}
 		if nw, ok := f.narrowUnion(v, func(m Type) bool { return !isNil(m) }); ok {
-			return goRender(f.truthy(n, expr{x: goExpr(v.goName), typ: v.typ})), []narrowInfo{nw}
+			return f.truthy(n, expr{x: goExpr(v.goName), typ: v.typ}), []narrowInfo{nw}
 		}
 	case *parser.MatchPredicateNode:
 		return f.condMatchPredicate(n)
 	case *parser.LocalVariableWriteNode:
 		// `if (x = h[k])` / `while (job = q.pop)`: assign, then test and narrow x like a read
 		f.genStmt(n, tail{})
-		return f.genCond(&parser.LocalVariableReadNode{Name: n.Name, Depth: n.Depth, Location: n.Location})
+		return f.condX(&parser.LocalVariableReadNode{Name: n.Name, Depth: n.Depth, Location: n.Location})
 	}
 	if call, ok := n.(*parser.CallNode); ok && isIsA(call) {
 		if lv, ok := call.Receiver.(*parser.LocalVariableReadNode); ok {
-			return f.narrowIsA(call, f.readLocal(lv))
+			c, nw := f.narrowIsA(call, f.readLocal(lv))
+			return goExpr(c), nw
 		}
 		if v := f.attrLocal(call.Receiver); v != nil {
-			return f.narrowIsA(call, v)
+			c, nw := f.narrowIsA(call, v)
+			return goExpr(c), nw
 		}
 	}
 	if v := f.attrLocal(n); v != nil && v.base == nil && isOpt(v.typ) && !isAny(v.typ.(TOpt).Elem) {
-		return goRender(optTruthy(goExpr(v.goName), v.typ)), []narrowInfo{{local: v, typ: v.typ.(TOpt).Elem}}
+		return optTruthy(goExpr(v.goName), v.typ), []narrowInfo{{local: v, typ: v.typ.(TOpt).Elem}}
 	}
 	if v := f.attrLocal(n); v != nil {
 		if nw, ok := f.narrowUnion(v, func(m Type) bool { return !isNil(m) }); ok {
-			return goRender(f.truthy(n, expr{x: goExpr(v.goName), typ: v.typ})), []narrowInfo{nw}
+			return f.truthy(n, expr{x: goExpr(v.goName), typ: v.typ}), []narrowInfo{nw}
 		}
 	}
 	e := f.genExpr(n, nil)
-	return goRender(f.truthy(n, e)), nil
+	return f.truthy(n, e), nil
 }
 
 // condWrites names the locals a condition assigns at its own level (`(w = x) && ...`), not in a block.
@@ -610,33 +617,33 @@ func condWrites(n parser.Node) []string {
 
 // genCondCall is genCond for the calls it reads directly: block_given?
 // (narrowing an optional block), !x and x.nil?.
-func (f *fctx) genCondCall(n *parser.CallNode) (string, []narrowInfo, bool) {
+func (f *fctx) genCondCall(n *parser.CallNode) (ast.Expr, []narrowInfo, bool) {
 	if name := f.m.optionalBlockLocal(); name != "" && n.Name == "block_given?" && kernelRecv(n) && n.Arguments == nil {
-		c, nw := f.genCond(&parser.LocalVariableReadNode{Name: name, Location: n.Location}) // narrows the block to present
+		c, nw := f.condX(&parser.LocalVariableReadNode{Name: name, Location: n.Location}) // narrows the block to present
 		return c, nw, true
 	}
 	if n.Name == "!" && n.Arguments == nil && n.Receiver != nil {
 		nw := f.elseNarrowing(n.Receiver)
-		c, _ := f.genCond(n.Receiver)
+		c, _ := f.condX(n.Receiver)
 		if nw == nil { // `if !(x = e).nil?`: x exists only now
 			nw = f.elseNarrowing(n.Receiver)
 		}
-		if inner, ok := strings.CutPrefix(c, "!"); ok && strings.HasSuffix(inner, ".ok") && !strings.ContainsAny(inner, " &|!") {
+		if inner, ok := notOk(c); ok {
 			return inner, nw, true // `!x.nil?` of an rbOpt: staticcheck's SA4013 rejects `!(!x.ok)` (decision 396)
 		}
-		return "!(" + c + ")", nw, true
+		return &ast.UnaryExpr{Op: token.NOT, X: &ast.ParenExpr{X: c}}, nw, true
 	}
 	if n.Name == "nil?" && n.Arguments == nil && n.Receiver != nil {
 		// typed first: a receiver this does not read is generated again by the call, so emitting it here would run it twice
 		switch t := f.probeType(n.Receiver, nil); {
 		case isOpt(t) || isAny(t):
 			e := f.genExpr(n.Receiver, nil)
-			return goRender(optIsNil(e.x, e.typ)), nil, true
+			return optIsNil(e.x, e.typ), nil, true
 		case f.lenientObject(t):
-			return "any(" + f.genExpr(n.Receiver, nil).src() + ") == nil", nil, true
+			return isNilX(goCall("any", "", f.genExpr(n.Receiver, nil).x)), nil, true
 		}
 	}
-	return "", nil, false
+	return nil, nil, false
 }
 
 // optTruthy tests a T? value: non-nil, and not false for a Boolean?.
@@ -684,10 +691,86 @@ func (f *fctx) truthy(n parser.Node, e expr) ast.Expr {
 // notCode is Go's negation of the bool expression c: `!(x)` for x, and x for `!(x)`, since staticcheck's SA4013 rejects
 // `!(!(x))` (an until's, or `while !done`'s, break test).
 func notCode(c ast.Expr) ast.Expr {
-	if inner, ok := strings.CutPrefix(goRender(c), "!("); ok && strings.HasSuffix(inner, ")") && balancedParens(inner[:len(inner)-1]) {
-		return goExpr(inner[:len(inner)-1])
+	if inner, ok := notParen(c); ok {
+		return inner
 	}
 	return &ast.UnaryExpr{Op: token.NOT, X: &ast.ParenExpr{X: c}}
+}
+
+// notParen is x for c of the form !(x).
+func notParen(c ast.Expr) (ast.Expr, bool) {
+	if u, ok := c.(*ast.UnaryExpr); ok && u.Op == token.NOT {
+		if p, ok := u.X.(*ast.ParenExpr); ok {
+			return p.X, true
+		}
+	}
+	return nil, false
+}
+
+// notOk is x.ok for c of the form !x.ok, x printed without a space or a logical operator, so dropping the ! needs no parentheses.
+func notOk(c ast.Expr) (ast.Expr, bool) {
+	if u, ok := c.(*ast.UnaryExpr); ok && u.Op == token.NOT {
+		if s, ok := u.X.(*ast.SelectorExpr); ok && s.Sel.Name == "ok" && plainOperand(s.X) {
+			return s, true
+		}
+	}
+	return nil, false
+}
+
+// plainOperand reports whether x prints with no space, &, | or !.
+func plainOperand(x ast.Expr) bool {
+	switch x := x.(type) {
+	case *ast.Ident:
+		return !strings.ContainsAny(x.Name, " &|!")
+	case *ast.BasicLit:
+		return !strings.ContainsAny(x.Value, " &|!")
+	case *ast.SelectorExpr:
+		return plainOperand(x.X)
+	case *ast.StarExpr:
+		return plainOperand(x.X)
+	case *ast.ParenExpr:
+		return plainOperand(x.X)
+	case *ast.UnaryExpr:
+		return x.Op != token.NOT && x.Op != token.AND && plainOperand(x.X)
+	case *ast.IndexExpr:
+		return plainOperand(x.X) && plainOperand(x.Index)
+	case *ast.TypeAssertExpr:
+		return x.Type != nil && plainOperand(x.X) && plainOperand(x.Type)
+	case *ast.ArrayType:
+		return (x.Len == nil || plainOperand(x.Len)) && plainOperand(x.Elt)
+	case *ast.CallExpr:
+		return len(x.Args) <= 1 && plainOperand(x.Fun) && (len(x.Args) == 0 || plainOperand(x.Args[0]))
+	}
+	return false
+}
+
+// quoted reports whether x holds a string or rune literal.
+func quoted(x ast.Expr) bool {
+	switch x := x.(type) {
+	case nil:
+		return false
+	case *ast.BasicLit:
+		return x.Kind == token.STRING || x.Kind == token.CHAR
+	case *ast.Ident:
+		return strings.ContainsAny(x.Name, "\"`'")
+	case *ast.SelectorExpr:
+		return quoted(x.X)
+	case *ast.StarExpr:
+		return quoted(x.X)
+	case *ast.ParenExpr:
+		return quoted(x.X)
+	case *ast.UnaryExpr:
+		return quoted(x.X)
+	case *ast.BinaryExpr:
+		return quoted(x.X) || quoted(x.Y)
+	case *ast.IndexExpr:
+		return quoted(x.X) || quoted(x.Index)
+	case *ast.TypeAssertExpr:
+		return quoted(x.X) || quoted(x.Type)
+	case *ast.CallExpr:
+		return quoted(x.Fun) || slices.ContainsFunc(x.Args, quoted)
+	}
+	return strings.ContainsAny(goRender(x), "\"`'") // func literals and types: no tree walk here, as a closure's node is no go/ast type
 }
 
 // balancedParens reports whether s never closes more parentheses than it opened, and closes them all (string
@@ -734,22 +817,8 @@ func elseIfChain(body string, indent int) (string, bool) {
 
 // notCond negates a Go condition, unwrapping one that is already `!(...)` (staticcheck SA4013).
 func notCond(c ast.Expr) ast.Expr {
-	if strings.HasPrefix(goRender(c), "!(") && strings.HasSuffix(goRender(c), ")") && !strings.ContainsAny(goRender(c), "\"`'") { // a literal could hold a paren
-		depth := 0
-		for i, r := range goRender(c)[1:] {
-			switch r {
-			case '(':
-				depth++
-			case ')':
-				depth--
-			}
-			if depth == 0 {
-				if i == len(goRender(c))-2 {
-					return goExpr(goRender(c)[2 : len(goRender(c))-1])
-				}
-				break
-			}
-		}
+	if inner, ok := notParen(c); ok && !quoted(inner) { // a literal could hold a paren
+		return inner
 	}
 	return &ast.UnaryExpr{Op: token.NOT, X: &ast.ParenExpr{X: c}}
 }

@@ -1,7 +1,6 @@
 package compiler
 
 import (
-	"fmt"
 	"go/ast"
 	"go/token"
 	"slices"
@@ -310,9 +309,12 @@ func (f *fctx) genRescueClause(rc *parser.RescueNode, t tail) {
 	if len(rc.Exceptions) == 0 {
 		classes = append(classes, f.c.classes["StandardError"])
 	}
-	var conds []string
+	isA := func(cls *Class) ast.Expr {
+		return callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: goExpr(f.c.goType(TClass{C: cls}))}, ast.NewIdent("r_"))
+	}
+	var conds []ast.Expr
 	for _, cls := range classes { // the bare rescue's StandardError
-		conds = append(conds, fmt.Sprintf("rbIsA[%s](r_)", f.c.goType(TClass{C: cls})))
+		conds = append(conds, isA(cls))
 	}
 	for _, ex := range rc.Exceptions {
 		if sp, ok := ex.(*parser.SplatNode); ok { // `rescue *ERRORS`: class objects checked at run time
@@ -320,7 +322,9 @@ func (f *fctx) genRescueClause(rc *parser.RescueNode, t tail) {
 			if !isClass(e.typ, "Array") {
 				f.errorf(ex, "rescue *%s needs an Array of exception classes", f.f.text(sp.Expression.GetLocation()))
 			}
-			conds = append(conds, fmt.Sprintf("slices.ContainsFunc(%s.s, func(k %s) bool { return rbIsInstanceOf(k, r_) })", goRender(f.materialize(e)), f.c.goType(e.typ.(TClass).Args[0])))
+			k := &ast.FieldList{List: []*ast.Field{{Names: []*ast.Ident{ast.NewIdent("k")}, Type: goExpr(f.c.goType(e.typ.(TClass).Args[0]))}}}
+			test := &ast.FuncLit{Type: &ast.FuncType{Params: k, Results: &ast.FieldList{List: []*ast.Field{{Type: ast.NewIdent("bool")}}}}, Body: &ast.BlockStmt{List: []ast.Stmt{retX(goCall("rbIsInstanceOf", "", ast.NewIdent("k"), ast.NewIdent("r_")))}}}
+			conds = append(conds, callOf(selX(ast.NewIdent("slices"), "ContainsFunc"), selX(f.materialize(e), "s"), test))
 			classes = append(classes, f.c.classes["Exception"])
 			continue
 		}
@@ -329,7 +333,7 @@ func (f *fctx) genRescueClause(rc *parser.RescueNode, t tail) {
 			// a gem's `rescue ::Bundler::GemfileNotFound` of a library the program never loads (rubocop's Lockfile): MRI
 			// reads the constant only when an exception reaches the clause, and raises NameError there (decision 444)
 			f.c.warn(f.f, ex, "uninitialized constant %s: raises NameError if an exception reaches this rescue", f.f.text(ex.GetLocation()))
-			conds = append(conds, fmt.Sprintf("rbRescueMissing(%q)", f.f.text(ex.GetLocation())))
+			conds = append(conds, goCall("rbRescueMissing", "", strLit(f.f.text(ex.GetLocation()))))
 			classes = append(classes, f.c.classes["Exception"])
 			continue
 		}
@@ -337,9 +341,9 @@ func (f *fctx) genRescueClause(rc *parser.RescueNode, t tail) {
 			f.errorf(ex, "rescue needs exception class names")
 		}
 		classes = append(classes, cls)
-		conds = append(conds, fmt.Sprintf("rbIsA[%s](r_)", f.c.goType(TClass{C: cls})))
+		conds = append(conds, isA(cls))
 	}
-	f.openIf(nil, opChain(goExprs(conds), token.LOR))
+	f.openIf(nil, opChain(conds, token.LOR))
 	saved := f.enterBlock()
 	f.indent++
 	if rc.Reference != nil {
