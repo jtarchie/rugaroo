@@ -83,7 +83,7 @@ compiler working with any mix, so areas convert when a feature needs them.
 Stages 0-5 are on main, each byte-identical under `scripts/gen-compare` (309 inputs) with the full suite green.
 Every declaration emitter builds nodes (`decl_ast.go`); method bodies and declarations are printed by go/printer.
 
-Cleanup stage so far (6a-6m, 7b, 7c):
+Cleanup stage so far (6a-6m, 7b, 7c, 8, 9):
 
 - 6a: Marshal's tables are nodes. The placer parses every expression a generator still wrote as text (`leafX`,
   `stmts_text.go`), so the tree go/printer gets holds 2-40 text leaves per program, down from about 12,000.
@@ -151,6 +151,32 @@ copying and resolving cost 4.1%.
 | 005_word_count | 511 ms | 432 ms | -15% |
 
 Peak RSS: object_test +4%, stdlib_test +3%, 116_cuba_web -3%.
+
+Stages 8 and 9, done: the statement buffer's blocks come from the emit calls (`pushNode`, typed segments for
+closers and else), and a statement's text is rendered only when something reads it; `fctx.emit`, `braceDepth` and
+the line buffer are gone. Signatures are built from parts, each type's text parsed once per compile
+(`Compiler.typeNode`, copies handed out); forwarders pass one identifier per argument, so no declaration is
+written to the output as text and the text fallback fell from 1,620 declarations to 0 on stdlib_test.
+
+Against the text compiler (the commit before stage 0), code generation, median of 5:
+
+| | text | now | |
+|---|---|---|---|
+| object_test | 10.0 s | 11.1 s | +11% |
+| stdlib_test | 4.82 s | 5.17 s | +7% |
+| 116_cuba_web | 3.43 s | 3.46 s | +1% |
+| 005_word_count | 380 ms | 426 ms | +12% |
+
+The gap is allocation, not work: on 005_word_count the compile's own CPU is lower than the text compiler's (1.90 s
+against 2.33 s over 12 runs) and the difference is the runtime mapping fresh heap (`madvise` under `allocSpan`,
+83 ms more per run). Bytes allocated are up 12-26% and allocations 27-43% (object_test 4.3 GB to 5.4 GB, 66 M to
+94 M); peak RSS on object_test 1190 MB to 1420 MB. Where it goes on object_test: dynamic wrapper bodies are
+generated as nodes and then rendered to text (659 MB to 920 MB), the statement buffer's items (130 MB; `stmtItem`
+is 104 bytes, and `closer`, `note` and `segs` are rarely set), probes building nodes that are thrown away
+(160 MB to 190 MB), and the output stage's deep copy. Those are the levers left, in that order.
+
+Text by design, not to be converted: Go type names (`goType`), wrapper bodies until emission, messages, map keys,
+package var text, the prelude's Go files.
 
 Timing gate: a merge is checked for code-generation time too (medians of 5 on object_test and stdlib_test against
 the commit before), since gen-compare cannot see a slowdown; 6j would have been caught before it reached main.
