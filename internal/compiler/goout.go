@@ -25,6 +25,7 @@ type goOut struct {
 	bad      string // the unit that did not parse, as parsed
 	parsed   map[string]ast.Expr
 	name     string // an emitNext tail's file name; chunkBlank tells files apart by it
+	offs     []int  // the placer's line table scratch
 }
 
 // goUnit is text or a declaration built as nodes, which file() places instead of printing and parsing it again.
@@ -211,7 +212,7 @@ func (o *goOut) run(fset *token.FileSet, i int, lead string) (int, string) {
 	if o.parsed == nil {
 		o.parsed = map[string]ast.Expr{}
 	}
-	p := newPlacerIn(fset, o.fileName(), lines)
+	p := placeIn(fset, o.fileName(), lines, o.offs)
 	p.next() // the package clause printChunks writes and drops
 	delta := o.line + 1 - (p.line + 1)
 	var decls []ast.Decl
@@ -261,6 +262,8 @@ func (o *goOut) run(fset *token.FileSet, i int, lead string) (int, string) {
 	o.comments = append(o.comments, p.comments...)
 	o.delta[p.file] = delta
 	o.line = p.line + delta
+	p.trimLines()
+	o.offs = p.offs
 	return k, pending
 }
 

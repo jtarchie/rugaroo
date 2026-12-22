@@ -3,6 +3,7 @@ package compiler
 import (
 	"go/ast"
 	"go/token"
+	"slices"
 	"strings"
 )
 
@@ -12,6 +13,7 @@ type placer struct {
 	line     int
 	comments []*ast.CommentGroup
 	width    int
+	offs     []int
 }
 
 // lineWidth outlasts a line's printed text; long bodies narrow it to stay under go/printer's 1<<30 comment sentinel.
@@ -20,14 +22,24 @@ const lineWidth = 1 << 20
 func newPlacer(fset *token.FileSet, lines int) *placer { return newPlacerIn(fset, "", lines) }
 
 func newPlacerIn(fset *token.FileSet, name string, lines int) *placer {
+	return placeIn(fset, name, lines, nil)
+}
+
+// placeIn reuses offs for the line table, which the caller must replace (trimLines) before reusing offs again.
+func placeIn(fset *token.FileSet, name string, lines int, offs []int) *placer {
 	width := min(lineWidth, (1<<30-1)/(lines+1))
 	f := fset.AddFile(name, -1, lines*width)
-	offs := make([]int, lines)
+	offs = slices.Grow(offs[:0], lines)[:lines]
 	for i := range offs {
 		offs[i] = i * width
 	}
 	f.SetLines(offs)
-	return &placer{file: f, width: width}
+	return &placer{file: f, width: width, offs: offs}
+}
+
+// trimLines gives the file a table of the lines placed: a run's budget overestimates them, and the FileSet keeps every table to the end.
+func (p *placer) trimLines() {
+	p.file.SetLines(slices.Clone(p.offs[:p.line+1]))
 }
 
 // here is the start of the current line: a header's { after what its expressions printed.

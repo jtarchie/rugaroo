@@ -154,7 +154,7 @@ func formatGo(units *goOut, lazy map[string]bool, next func(reached, selected fu
 		if more == nil {
 			break
 		}
-		tail := &goOut{units: more, name: fmt.Sprintf("tail%d.go", i), delta: units.delta, parsed: units.parsed}
+		tail := &goOut{units: more, name: fmt.Sprintf("tail%d.go", i), delta: units.delta, parsed: units.parsed, offs: units.offs}
 		t, err := tail.file(fset)
 		if err != nil {
 			return nil, fmt.Errorf("gofmt: %w", err)
