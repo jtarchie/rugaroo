@@ -152,6 +152,16 @@ So the fixed cost is generating the whole core library and then pruning most of 
 
 The output differed in 22 and 130 lines (a few helpers and one class that only a skipped method had kept alive), so the figure is a ceiling, not a result. In absolute terms it is about 120 ms per compile whatever the program's size: a third of a small compile, about 1% of object_test's.
 
+**By kind** (same oracle, restricted): skipping only the unkept `%x` primitives gives 317 to 308 ms on `puts "hi"` and 329 to 326 ms on 005_word_count; only the unkept Ruby-bodied defs, 230 and 250 ms; both, 202 and 222 ms. The gain is in the Ruby bodies, which are the ones whose generation has side effects.
+
+**Design read (not built).** A read-only pass over the emitter and pruner found a workable shape: emit each prelude method's head eagerly with a sentinel body, have the pruner ask for the body where it enters a function (`prune.go` `keep` and the stub upgrade), fill it from `emitNext`, and graft it over the head so declaration order holds. What stands against it:
+
+- Generating a body records state later emitters read once. Most is guarded by `tableInputs` (a late change is `errPruneIncomplete` and an eager recompile), but `dynAll`/`dynAllStrict`, `usesLineNo` and several maps are not, and `widenPending`, `aliasErrs`, `optStorePending` and the mutable-String refusals are read before `formatGo` runs. A miss there is silent at run time (`send` losing names), so every one needs a guard first.
+- How often a late body would force the eager recompile is unknown; each one costs a wasted compile. More `emitNext` rounds also add `_DynGenN` methods (decision 431 measured +135 functions in cuba), and a slower `go build` outweighs the saving.
+- The saving is about 100 ms of a `rugaroo run` that then spends a second or more in `go build` and link, and nothing when the output cache hits (80 ms).
+
+Verdict: not worth building for the CLI. It would be worth revisiting only if in-process compile time of many small programs became the bottleneck somewhere.
+
 Emitting a prelude method only when the pruner reaches its name is the lever. The pieces exist: `formatGo` already asks `next(reached, selected, kept)` for forwarders, dispatchers and tables in batches until nothing new is reached (decisions 49, 431, 432). What it would have to settle: everything generating a body records for later emitters (instances asked for, dispatchers used, constant tables), the order of declarations in the output, and `errPruneIncomplete`'s rule that tables go out after the last dispatcher. Not designed here.
 
 ## Recommendation
@@ -160,7 +170,7 @@ Emitting a prelude method only when the pruner reaches its name is the lever. Th
 
 1. **Index loop in the Array copies.** In `specializeSelf`, when the copy is for `Array` and the program has not defined its own `Array#each`, emit `for i := 0; i < len(self.s); i++` for a range over `self.Each()`. The guard matters: MRI's `Enumerable#inject` on an Array does call a redefined `each` (unlike `count` and `sum`, which are C on Array; decision 402). It re-reads the length each step, as `Array_Each` does, so a block that changes the receiver sees what it sees today. It needs a new decision and a test with an overridden `Array#each`. Expected: 0 to −7% on the benchmarks, up to −43% on an `inject`-heavy loop.
 2. ~~Lazy prelude Go parse.~~ Measured after this list was written: 25 ms per compile at most (section above). Dropped.
-3. **Emit a prelude method only when it is reached**, for compile time: up to a third of a small compile (section above). It needs its own design first.
+3. ~~Emit a prelude method only when it is reached.~~ Up to a third of a small compile, but designed and judged not worth its risk (section above).
 4. **Nothing else from this list.** Dedupe, peephole, in-process type-check and a general block inliner each measured at or near zero.
 
 What trees do buy, and what this pass did not measure, is cheaper *new* lowerings: each further case of decisions 387/389/402 is a rewrite of nodes that are already there, with no parse in front of it. Whether a given one is worth adding is still decided by a hand experiment like the one above.
