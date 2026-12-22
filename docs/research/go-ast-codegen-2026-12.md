@@ -83,7 +83,7 @@ compiler working with any mix, so areas convert when a feature needs them.
 Stages 0-5 are on main, each byte-identical under `scripts/gen-compare` (309 inputs) with the full suite green.
 Every declaration emitter builds nodes (`decl_ast.go`); method bodies and declarations are printed by go/printer.
 
-Cleanup stage so far (6a-6m and 7b):
+Cleanup stage so far (6a-6m, 7b, 7c):
 
 - 6a: Marshal's tables are nodes. The placer parses every expression a generator still wrote as text (`leafX`,
   `stmts_text.go`), so the tree go/printer gets holds 2-40 text leaves per program, down from about 12,000.
@@ -131,13 +131,26 @@ convertible (two spread leaves, `atConstraint`, two in `expr_proc.go`); `f.emit`
 - Dynamic wrapper bodies (above), and the fixed Go in `dynamic_rt.go` (`dynEachHead`, `dynEachFuncs`), which could
   move to `prelude/go`.
 - Seven pass-through writes: prelude Go files, `//line`, the header, package vars, the regexp helpers, the Marshal code.
-- The output stage: each function is printed, the text parsed again in batches (`goOut`), pruned, and printed a
-  second time: 10-12% of code generation (`printDeclNode` 6.5%, `printFunc` 3.7%, `goOut.parse` 2.5% on stdlib_test).
+- Units that reach the output as text and are parsed there: the prelude's Go files and the pass-throughs above, a
+  declaration holding a text leaf that does not parse as a type list, two direct writes (`emit_class.go` bridges,
+  `emit_adapters.go`) and the Marshal code. `funcHead` parses each signature's text (1.7% of code generation).
 
-Next (stage 7c): node units reach `goOut` as placed declarations, resolved by `resolve.go` (which agrees with
-go/parser on every identifier of every prelude Go file, `TestResolve`), and are printed once. 7b's per-chunk print
-is what allows it: a node unit is its own chunk between runs of parsed text. A unit with an unparsed text leaf stays
-on the text path.
+7c, done: declarations built as nodes reach `goOut` as nodes (decision 587, "Node units") and are printed once, in
+the final per-chunk print; `emitNext`'s tails the same. A marker in `c.out` stands for each node, so code that
+saves, restores or discards `c.out` (probes, the redo pass) is unchanged and nothing is placed for output that is
+thrown away. Each run of node units is placed in one `token.File`, deep-copied (built trees share nodes, and an
+unplaced token needs a valid position for `End()`), and resolved by `resolve.go`. Share of code generation on
+stdlib_test: `printDeclNode` 8.1% to 0.4%, `printFunc` 3.7% to nothing, `goOut.parse` 3.2% to 0.6%; placing,
+copying and resolving cost 4.1%.
+
+| code generation, median of 5 | before 7c | after | |
+|---|---|---|---|
+| object_test | 13.3 s | 11.5 s | -13% |
+| stdlib_test | 6.45 s | 5.49 s | -15% |
+| 116_cuba_web | 4.39 s | 3.63 s | -17% |
+| 005_word_count | 511 ms | 432 ms | -15% |
+
+Peak RSS: object_test +4%, stdlib_test +3%, 116_cuba_web -3%.
 
 Timing gate: a merge is checked for code-generation time too (medians of 5 on object_test and stdlib_test against
 the commit before), since gen-compare cannot see a slowdown; 6j would have been caught before it reached main.
