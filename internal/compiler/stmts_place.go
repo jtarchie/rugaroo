@@ -17,9 +17,11 @@ type placer struct {
 // lineWidth outlasts a line's printed text; long bodies narrow it to stay under go/printer's 1<<30 comment sentinel.
 const lineWidth = 1 << 20
 
-func newPlacer(fset *token.FileSet, lines int) *placer {
+func newPlacer(fset *token.FileSet, lines int) *placer { return newPlacerIn(fset, "", lines) }
+
+func newPlacerIn(fset *token.FileSet, name string, lines int) *placer {
 	width := min(lineWidth, (1<<30-1)/(lines+1))
-	f := fset.AddFile("", -1, lines*width)
+	f := fset.AddFile(name, -1, lines*width)
 	offs := make([]int, lines)
 	for i := range offs {
 		offs[i] = i * width

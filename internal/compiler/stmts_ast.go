@@ -311,18 +311,24 @@ func printBody(list []ast.Stmt, lines int) (string, error) {
 func printFunc(head *ast.FuncDecl, list []ast.Stmt, lines int) (string, error) {
 	fset := token.NewFileSet()
 	p := newPlacer(fset, lines)
-	pkg, fpos := p.next(), p.next()
-	body := p.block(&ast.BlockStmt{List: list}, fpos)
-	fn, ft, name := *head, *head.Type, *head.Name
-	name.NamePos, ft.Func = fpos, fpos
-	fn.Name, fn.Type, fn.Body = &name, &ft, body
-	file := &ast.File{Package: pkg, Name: &ast.Ident{Name: "p", NamePos: pkg}, Decls: []ast.Decl{&fn}, Comments: p.comments}
+	pkg := p.next()
+	file := &ast.File{Package: pkg, Name: &ast.Ident{Name: "p", NamePos: pkg}, Decls: []ast.Decl{p.funcDecl(head, list)}, Comments: p.comments}
 	var b bytes.Buffer
 	err := gofmtConfig.Fprint(&b, fset, file)
 	if err != nil {
 		return "", fmt.Errorf("printing the body: %w", err)
 	}
 	return b.String(), nil
+}
+
+// funcDecl places head on the next line and its body list after it.
+func (p *placer) funcDecl(head *ast.FuncDecl, list []ast.Stmt) *ast.FuncDecl {
+	fpos := p.next()
+	body := p.block(&ast.BlockStmt{List: list}, fpos)
+	fn, ft, name := *head, *head.Type, *head.Name
+	name.NamePos, ft.Func = fpos, fpos
+	fn.Name, fn.Type, fn.Body = &name, &ft, body
+	return &fn
 }
 
 // gofmtConfig is the printer configuration gofmt uses.

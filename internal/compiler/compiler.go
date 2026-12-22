@@ -137,6 +137,8 @@ type Compiler struct {
 	pendingAutoloads      []pendingAutoload          // gem autoloads whose path is computed: placed by the constant's file once every file is collected (decision 175)
 	out                   strings.Builder
 	gout                  *goOut          // emitProgram's units, parsed (decision 587)
+	nodes                 []*nodeUnit     // declarations c.out holds as markers until flushGo
+	nodeOut               bool            // emitProgram: decl and funcDecl hand goOut nodes, not text
 	codegen               *codegenCheck   // RUGAROO_CODEGEN_CHECK, nil without it
 	quietTypes            bool            // goType without noting what the program needs: the check must not change the output
 	convs                 map[string]bool // conversion sites emitted during a refineIvars dry run

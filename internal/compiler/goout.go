@@ -7,11 +7,12 @@ import (
 	goparser "go/parser"
 	"go/token"
 	"slices"
+	"strings"
 )
 
 // goOut places parsed units in one position space so that text and, later, built nodes print and prune as one file (decision 587).
 type goOut struct {
-	units    []string // emitted, parsed by file(): an emitProgram that redo discards costs no parse
+	units    []goUnit // emitted, parsed or placed by file(): an emitProgram that redo discards costs neither
 	line     int      // lines of the whole text so far
 	delta    map[*token.File]int
 	head     *ast.File
@@ -22,6 +23,41 @@ type goOut struct {
 	pending  string // comments after a unit's last decl: one parse groups them with the next unit's doc comment
 	err      error
 	bad      string // the unit that did not parse, as parsed
+	parsed   map[string]ast.Expr
+}
+
+// goUnit is text or a declaration built as nodes, which file() places instead of printing and parsing it again.
+type goUnit struct {
+	text string
+	node *nodeUnit
+}
+
+// nodeUnit is what decl, declTight or funcDecl were given: a declaration, or a function head with its body.
+type nodeUnit struct {
+	decl           ast.Decl
+	oneLine, tight bool
+	note           string
+	head           *ast.FuncDecl
+	list           []ast.Stmt
+	lines          int
+}
+
+// text is the unit as the text path writes it, ending in a newline.
+func (n *nodeUnit) text() string {
+	switch {
+	case n.head != nil:
+		return funcText(n.head, methodBody{list: n.list, lines: n.lines})
+	case n.tight:
+		return tightText(n.decl, n.oneLine)
+	}
+	return printDeclNode(n.decl, n.oneLine, n.note)
+}
+
+func (n *nodeUnit) budget() int {
+	if n.head != nil {
+		return n.lines
+	}
+	return 16 + 4*declSize(n.decl)
 }
 
 // unitPrefix gives a unit after the first its package clause; it is parsed over the end of the text before it.
@@ -32,7 +68,7 @@ var goOutBatch = 256 << 10 // a var so the test can parse each unit alone
 // Units must start at a line boundary because their line tables are joined end to end.
 func (o *goOut) add(src string) {
 	if src != "" {
-		o.units = append(o.units, src)
+		o.units = append(o.units, goUnit{text: src})
 	}
 }
 
@@ -93,12 +129,31 @@ func (o *goOut) file(fset *token.FileSet) (*ast.File, error) {
 		return pre
 	}
 	pre := start()
-	for _, u := range o.units {
-		buf = append(buf, u...)
-		if len(buf)-pre >= goOutBatch {
-			o.parse(fset, buf, pre, true)
-			pre = start()
+	for i := 0; i < len(o.units); {
+		u := o.units[i]
+		if u.node == nil {
+			buf = append(buf, u.text...)
+			if len(buf)-pre >= goOutBatch {
+				o.parse(fset, buf, pre, true)
+				pre = start()
+			}
+			i++
+			continue
 		}
+		lead := ""
+		if len(buf) > pre {
+			if trivia(buf[pre:]) {
+				lead = string(buf[pre:])
+			} else {
+				o.parse(fset, buf, pre, true)
+				lead = o.pending
+			}
+		}
+		o.pending = ""
+		next, text := o.run(fset, i, lead)
+		pre = start()
+		buf = append(buf, text...)
+		i = next
 	}
 	o.parse(fset, buf, pre, false)
 	o.units, o.pending = nil, ""
@@ -119,6 +174,121 @@ func (o *goOut) file(fset *token.FileSet) (*ast.File, error) {
 	h := o.head
 	return &ast.File{Doc: h.Doc, Package: h.Package, Name: h.Name, Decls: o.decls, FileStart: h.FileStart, FileEnd: token.Pos(fset.Base() - 1),
 		Scope: o.scope, Unresolved: unres, Comments: o.comments}, nil
+}
+
+// runLines caps a run's synthetic lines so each stays wider than any printed line.
+const runLines = 4096
+
+// run places units from i in one token.File; a unit with a text leaf goes back to the parser, which the resolver would see as one name.
+func (o *goOut) run(fset *token.FileSet, i int, lead string) (int, string) {
+	if !trivia([]byte(lead)) {
+		return i + 1, lead + o.units[i].node.text()
+	}
+	end, lines := i, 2+strings.Count(lead, "\n")
+	for k := i; k < len(o.units); k++ {
+		u := o.units[k]
+		if u.node == nil {
+			if !trivia([]byte(u.text)) {
+				break
+			}
+			lines += strings.Count(u.text, "\n")
+			continue
+		}
+		if lines+u.node.budget() > runLines && end > i {
+			break
+		}
+		lines += u.node.budget()
+		end = k + 1
+	}
+	if o.parsed == nil {
+		o.parsed = map[string]ast.Expr{}
+	}
+	p := newPlacerIn(fset, "main.go", lines)
+	p.next() // the package clause printChunks writes and drops
+	delta := o.line + 1 - (p.line + 1)
+	var decls []ast.Decl
+	pending := lead
+	k := i
+	for ; k < end; k++ {
+		u := o.units[k]
+		o.units[k] = goUnit{}
+		if u.node == nil {
+			pending += u.text
+			continue
+		}
+		line, nc := p.line, len(p.comments)
+		doc := p.trivia(pending)
+		var placed ast.Decl
+		if n := u.node; n.head != nil {
+			placed = p.funcDecl(n.head, n.list)
+		} else {
+			placed = p.decl(n.decl, n.oneLine, n.note)
+		}
+		cl := &cloner{parsed: o.parsed}
+		d := cl.decl(placed)
+		if cl.leaf {
+			p.line, p.comments = line, p.comments[:nc]
+			pending += u.node.text()
+			k++
+			break
+		}
+		switch d := d.(type) {
+		case *ast.FuncDecl:
+			d.Doc = doc
+		case *ast.GenDecl:
+			d.Doc = doc
+		}
+		decls = append(decls, d)
+		pending = ""
+	}
+	sub := &ast.File{Decls: decls}
+	resolveFile(sub)
+	for name, obj := range sub.Scope.Objects {
+		if o.scope.Objects[name] == nil {
+			o.scope.Objects[name] = obj
+		}
+	}
+	o.unres = append(o.unres, sub.Unresolved...)
+	o.decls = append(o.decls, decls...)
+	o.comments = append(o.comments, p.comments...)
+	o.delta[p.file] = delta
+	o.line = p.line + delta
+	return k, pending
+}
+
+// trivia reports text that is only blank lines and // comments starting their line.
+func trivia(text []byte) bool {
+	for len(text) > 0 {
+		line := text
+		if i := bytes.IndexByte(text, '\n'); i >= 0 {
+			line, text = text[:i], text[i+1:]
+		} else {
+			text = nil
+		}
+		if len(bytes.TrimSpace(line)) > 0 && !bytes.HasPrefix(line, []byte("//")) {
+			return false
+		}
+	}
+	return true
+}
+
+// trivia returns the last comment group when it ends on the line before the next: the parser's doc comment, which pruning drops with its declaration.
+func (p *placer) trivia(text string) *ast.CommentGroup {
+	var g *ast.CommentGroup
+	for line := range strings.Lines(text) {
+		t := strings.TrimRight(line, "\r\n")
+		if strings.TrimSpace(t) == "" {
+			p.line++
+			g = nil
+			continue
+		}
+		if g == nil {
+			g = &ast.CommentGroup{}
+			p.comments = append(p.comments, g)
+		}
+		g.List = append(g.List, &ast.Comment{Slash: p.next(), Text: t})
+	}
+	return g
 }
 
 // vline is pos's line in the text one parse of every batch would read: the line go/printer's layout of the whole file saw.

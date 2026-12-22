@@ -48,6 +48,11 @@ func funcHead(recv, name, tparams, params, results string) *ast.FuncDecl {
 
 // funcDecl writes fd with body b: printed from the tree, or its header printed before the body's text.
 func (c *Compiler) funcDecl(fd *ast.FuncDecl, b methodBody) {
+	if c.nodeOut && b.list != nil {
+		c.nodeUnit(&nodeUnit{head: fd, list: b.list, lines: b.lines})
+		c.out.WriteString("\n")
+		return
+	}
 	c.out.WriteString(funcText(fd, b) + "\n")
 }
 
@@ -70,11 +75,19 @@ func funcText(fd *ast.FuncDecl, b methodBody) string {
 
 // declTight writes d with no blank line after it: a run of forwarders stays one block, as gofmt keeps it.
 func (c *Compiler) declTight(d ast.Decl, oneLine bool) {
+	if c.nodeOut {
+		c.nodeUnit(&nodeUnit{decl: d, oneLine: oneLine, tight: true})
+		return
+	}
+	c.out.WriteString(tightText(d, oneLine))
+}
+
+func tightText(d ast.Decl, oneLine bool) string {
 	text := printDeclNode(d, oneLine, "")
 	if fd, ok := d.(*ast.FuncDecl); ok && oneLine && fd.Body != nil && len(fd.Body.List) == 1 && strings.Count(text, "\n") > 1 {
 		text = longOneLine(fd)
 	}
-	c.out.WriteString(text)
+	return text
 }
 
 // nodesBody is a body built whole as nodes.
@@ -138,13 +151,31 @@ func retX(xs ...ast.Expr) *ast.ReturnStmt { return &ast.ReturnStmt{Results: xs} 
 
 // decl writes d laid out as gofmt keeps the text it stands for (one line or one item per line); note ends its first line.
 func (c *Compiler) decl(d ast.Decl, oneLine bool, note string) {
+	if c.nodeOut {
+		c.nodeUnit(&nodeUnit{decl: d, oneLine: oneLine, note: note})
+		c.out.WriteString("\n")
+		return
+	}
 	c.out.WriteString(printDeclNode(d, oneLine, note) + "\n")
 }
 
 func printDeclNode(d ast.Decl, oneLine bool, note string) string {
 	fset := token.NewFileSet()
 	p := newPlacer(fset, 16+4*declSize(d))
-	pkg, at := p.next(), p.next()
+	pkg := p.next()
+	out := p.decl(d, oneLine, note)
+	file := &ast.File{Package: pkg, Name: &ast.Ident{Name: "p", NamePos: pkg}, Decls: []ast.Decl{out}, Comments: p.comments}
+	var b bytes.Buffer
+	err := gofmtConfig.Fprint(&b, fset, file)
+	if err != nil {
+		panic(fmt.Sprintf("rugaroo: printing a declaration: %v", err))
+	}
+	return strings.TrimPrefix(b.String(), "package p\n\n")
+}
+
+// decl places d on the next line, laid out as decl's text has it.
+func (p *placer) decl(d ast.Decl, oneLine bool, note string) ast.Decl {
+	at := p.next()
 	if note != "" {
 		p.comments = append(p.comments, &ast.CommentGroup{List: []*ast.Comment{{Slash: p.file.LineStart(p.line) + token.Pos(p.width) - 1, Text: note}}})
 	}
@@ -194,14 +225,7 @@ func printDeclNode(d ast.Decl, oneLine bool, note string) string {
 		}
 		out = &g
 	}
-	file := &ast.File{Package: pkg, Name: &ast.Ident{Name: "p", NamePos: pkg}, Decls: []ast.Decl{out}, Comments: p.comments}
-	var b bytes.Buffer
-	err := gofmtConfig.Fprint(&b, fset, file)
-	if err != nil {
-		panic(fmt.Sprintf("rugaroo: printing a declaration: %v", err))
-	}
-	text := strings.TrimPrefix(b.String(), "package p\n\n")
-	return text
+	return out
 }
 
 // longOneLine keeps a one-line func past go/printer's 100 columns on one line, as the text had it: the pruner's blank lines follow its line counts.

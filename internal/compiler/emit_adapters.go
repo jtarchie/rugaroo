@@ -774,7 +774,10 @@ func (c *Compiler) constraintNamesSelf(owner *Class) bool {
 	saved := c.out
 	c.out = strings.Builder{}    // ponytail: renders the constraint to read it; saved restores into the same address, so Builder's copy check holds
 	c.renderingConstraint = true // every self-called name, dispatched or not: dispatchable asks this, so it must not ask back
+	nodeOut := c.nodeOut
+	c.nodeOut = false // read as text below
 	c.emitModuleInterface(owner)
+	c.nodeOut = nodeOut
 	c.renderingConstraint = false
 	decl := c.out.String()
 	c.out = saved
