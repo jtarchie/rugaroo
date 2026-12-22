@@ -24,6 +24,7 @@ type goOut struct {
 	err      error
 	bad      string // the unit that did not parse, as parsed
 	parsed   map[string]ast.Expr
+	name     string // an emitNext tail's file name; chunkBlank tells files apart by it
 }
 
 // goUnit is text or a declaration built as nodes, which file() places instead of printing and parsing it again.
@@ -60,6 +61,13 @@ func (n *nodeUnit) budget() int {
 	return 16 + 4*declSize(n.decl)
 }
 
+func (o *goOut) fileName() string {
+	if o.name == "" {
+		return "main.go"
+	}
+	return o.name
+}
+
 // unitPrefix gives a unit after the first its package clause; it is parsed over the end of the text before it.
 const unitPrefix = "package main\n"
 
@@ -77,7 +85,7 @@ func (o *goOut) parse(fset *token.FileSet, text []byte, pre int, holdTail bool) 
 	if len(text) == pre || o.err != nil {
 		return
 	}
-	f, err := goparser.ParseFile(fset, "main.go", text, goparser.ParseComments)
+	f, err := goparser.ParseFile(fset, o.fileName(), text, goparser.ParseComments)
 	if err != nil {
 		o.err, o.bad = err, string(text)
 		return
@@ -203,7 +211,7 @@ func (o *goOut) run(fset *token.FileSet, i int, lead string) (int, string) {
 	if o.parsed == nil {
 		o.parsed = map[string]ast.Expr{}
 	}
-	p := newPlacerIn(fset, "main.go", lines)
+	p := newPlacerIn(fset, o.fileName(), lines)
 	p.next() // the package clause printChunks writes and drops
 	delta := o.line + 1 - (p.line + 1)
 	var decls []ast.Decl

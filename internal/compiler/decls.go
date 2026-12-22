@@ -17,6 +17,11 @@ func (c *Compiler) w(format string, args ...any) {
 
 // flushGo ends a unit at a declaration boundary: goOut's line tables join only there.
 func (c *Compiler) flushGo() {
+	c.takeUnits(c.gout)
+}
+
+// takeUnits moves c.out into o, a node for each marker.
+func (c *Compiler) takeUnits(o *goOut) {
 	s := c.out.String()
 	for len(c.nodes) > 0 {
 		i := strings.IndexByte(s, 0)
@@ -28,11 +33,11 @@ func (c *Compiler) flushGo() {
 		if err != nil || k >= len(c.nodes) {
 			panic("rugaroo: a node marker without its node")
 		}
-		c.gout.add(s[:i])
-		c.gout.units = append(c.gout.units, goUnit{node: c.nodes[k]})
+		o.add(s[:i])
+		o.units = append(o.units, goUnit{node: c.nodes[k]})
 		s = s[j+1:]
 	}
-	c.gout.add(s)
+	o.add(s)
 	c.out.Reset()
 	clear(c.nodes)
 	c.nodes = c.nodes[:0]
@@ -139,8 +144,10 @@ func (c *Compiler) noteUserDig() {
 }
 
 // emitNext is one batch of the rest of the program, given what the pruned program so far reaches: forwarders of reached classes and dispatchers of reached names, until a round adds nothing; then the tables every body has contributed to by now, once; then nil. The tables open paths to more code, so rounds go on after them; a late body that adds to a table's inputs (a tuple type, a literal) is errPruneIncomplete, and the caller recompiles with everything eager.
-func (c *Compiler) emitNext(reached, selected func(string) bool, kept keptCode) ([]byte, error) {
+func (c *Compiler) emitNext(reached, selected func(string) bool, kept keptCode) ([]goUnit, error) {
 	c.out.Reset()
+	c.nodeOut, c.nodes = true, nil
+	defer func() { c.nodeOut, c.nodes = false, nil }()
 	c.keptView = kept
 	for _, cls := range c.sortedClasses() {
 		if !c.fwdOut[cls] && (c.dynEvery || reached(cls.Name)) {
@@ -189,7 +196,10 @@ func (c *Compiler) emitNext(reached, selected func(string) bool, kept keptCode) 
 			return nil, nil
 		}
 	}
-	return []byte(c.out.String()), nil
+	tail := &goOut{}
+	tail.add(unitPrefix)
+	c.takeUnits(tail)
+	return tail.units, nil
 }
 
 // tableInputs is what emitTables reads, as sizes and flags: the maps only grow, so equal sizes mean equal contents.

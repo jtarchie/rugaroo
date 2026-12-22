@@ -130,7 +130,7 @@ func merge(f, t *ast.File) {
 }
 
 // formatGo prunes src to what main reaches (noPrune or RUGAROO_NO_PRUNE=1 keeps everything), adds the std imports it refers to, and gofmts it. src is the program without its forwarders, dispatchers and tables: next emits those in batches for what the pruned program so far reaches (most are never reached), until it returns nil.
-func formatGo(units *goOut, lazy map[string]bool, next func(reached, selected func(string) bool, kept keptCode) ([]byte, error), labels map[string]string, noPrune bool, env envConfig, preamble string) ([]byte, error) {
+func formatGo(units *goOut, lazy map[string]bool, next func(reached, selected func(string) bool, kept keptCode) ([]goUnit, error), labels map[string]string, noPrune bool, env envConfig, preamble string) ([]byte, error) {
 	fset := token.NewFileSet()
 	f, err := units.file(fset)
 	if err != nil {
@@ -154,7 +154,8 @@ func formatGo(units *goOut, lazy map[string]bool, next func(reached, selected fu
 		if more == nil {
 			break
 		}
-		t, err := parser.ParseFile(fset, fmt.Sprintf("tail%d.go", i), append([]byte("package main\n"), more...), parser.ParseComments)
+		tail := &goOut{units: more, name: fmt.Sprintf("tail%d.go", i), delta: units.delta, parsed: units.parsed}
+		t, err := tail.file(fset)
 		if err != nil {
 			return nil, fmt.Errorf("gofmt: %w", err)
 		}
