@@ -156,17 +156,7 @@ func (f *fctx) anyIsA(recv expr, cls *Class) ast.Expr {
 	return callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: goExpr(f.c.isAGoType(cls))}, recv.x)
 }
 
-// markerIsA is is_a? for TrueClass, FalseClass and NilClass, which have no
-// instances of their own: the Boolean or nil value decides.
-func (f *fctx) markerIsA(recv expr, cls *Class) (string, bool) {
-	x, ok := f.markerIsAX(recv, cls)
-	if !ok {
-		return "", false
-	}
-	return goRender(x), true
-}
-
-// markerIsAX is markerIsA as a node.
+// markerIsAX is is_a? for TrueClass, FalseClass and NilClass, which have no instances of their own: the Boolean or nil value decides.
 func (f *fctx) markerIsAX(recv expr, cls *Class) (ast.Expr, bool) {
 	name := cls.RubyName
 	t := recv.typ
@@ -328,10 +318,9 @@ func (f *fctx) moduleIsA(n parser.Node, t Type, mod *Class) string {
 }
 
 // narrowIsA renders `x.is_a?(C)` in a condition and narrows x to C inside.
-func (f *fctx) narrowIsA(call *parser.CallNode, v *local) (string, []narrowInfo) {
+func (f *fctx) narrowIsA(call *parser.CallNode, v *local) (ast.Expr, []narrowInfo) {
 	recv := expr{x: goExpr(v.goName), typ: v.typ}
-	x := f.isACheck(call, recv, call.Arguments.Arguments[0])
-	cond := goRender(x)
+	cond := f.isACheck(call, recv, call.Arguments.Arguments[0])
 	cls := f.classRef(call.Arguments.Arguments[0])
 	if cls == nil { // a class value: nothing static to narrow to
 		return cond, nil
@@ -341,7 +330,7 @@ func (f *fctx) narrowIsA(call *parser.CallNode, v *local) (string, []narrowInfo)
 	if isOpt(v.typ) {
 		code = derefOpt(goExpr(v.goName), v.typ)
 	}
-	if isIdent(x, "true") || isIdent(x, "false") || cls.universal {
+	if isIdent(cond, "true") || isIdent(cond, "false") || cls.universal {
 		return cond, nil
 	}
 	if cls == f.c.classes["Proc"] && isAny(base) {

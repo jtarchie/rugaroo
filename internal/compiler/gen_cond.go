@@ -303,7 +303,7 @@ func (f *fctx) guardNarrowing(s parser.Node) []narrowInfo {
 	switch s := s.(type) {
 	case *parser.UnlessNode:
 		if s.ElseClause == nil && terminates(s.Statements) {
-			f.probe(func() { _, ns = f.genCond(s.Predicate) })
+			f.probe(func() { _, ns = f.condX(s.Predicate) })
 		}
 	case *parser.IfNode:
 		if s.Subsequent != nil || !terminates(s.Statements) {
@@ -417,7 +417,7 @@ func (f *fctx) elseNarrowing(n parser.Node) []narrowInfo {
 		switch {
 		case n.Name == "!" && n.Arguments == nil && n.Receiver != nil:
 			var nw []narrowInfo
-			f.probe(func() { _, nw = f.genCond(n.Receiver) })
+			f.probe(func() { _, nw = f.condX(n.Receiver) })
 			return nw
 		case n.Name == "nil?" && n.Arguments == nil:
 			if v := localOf(n.Receiver); v != nil && isOpt(v.typ) && v.base == nil && !isAny(stripOpt(v.typ)) { // `return c unless c.nil?`
@@ -495,12 +495,6 @@ func cannotBeA(t Type, cls *Class) bool {
 	return classes > 0 // a bare nil may be a provisional type, an ivar's initial write before its others are seen
 }
 
-func (f *fctx) genCond(n parser.Node) (string, []narrowInfo) {
-	c, nw := f.condX(n)
-	return goRender(c), nw
-}
-
-// condX is genCond's condition as a node.
 func (f *fctx) condX(n parser.Node) (ast.Expr, []narrowInfo) {
 	n = f.classEqqAsIsA(n)
 	switch n := n.(type) {
@@ -580,12 +574,10 @@ func (f *fctx) condX(n parser.Node) (ast.Expr, []narrowInfo) {
 	}
 	if call, ok := n.(*parser.CallNode); ok && isIsA(call) {
 		if lv, ok := call.Receiver.(*parser.LocalVariableReadNode); ok {
-			c, nw := f.narrowIsA(call, f.readLocal(lv))
-			return goExpr(c), nw
+			return f.narrowIsA(call, f.readLocal(lv))
 		}
 		if v := f.attrLocal(call.Receiver); v != nil {
-			c, nw := f.narrowIsA(call, v)
-			return goExpr(c), nw
+			return f.narrowIsA(call, v)
 		}
 	}
 	if v := f.attrLocal(n); v != nil && v.base == nil && isOpt(v.typ) && !isAny(v.typ.(TOpt).Elem) {

@@ -747,17 +747,16 @@ func (f *fctx) genDynCall(n parser.Node, recv expr, name string, args []parser.N
 	if spread, ok := f.anySpread(args); ok { // `x.m(a, *rest, *more, **kw)` untyped: one slice into the wrapper's ...any (decision 227)
 		return withNode(spreadCall(leaf(rbDynFn(name)), leaf(how), leaf(recvAny()), spread), TAny{Unknown: unk})
 	}
-	argCodes := f.anyArgs(args)
-	if i := slices.IndexFunc(argCodes, func(c string) bool { return strings.HasSuffix(c, "...") }); i >= 0 {
+	argCodes := f.anyArgsX(args)
+	if i := slices.IndexFunc(argCodes, spreadLeaf); i >= 0 {
 		// an argument already spread (a forwarded *rest) with more after it: one slice, spread once at the end
-		spread := ast.Expr(callOf(ast.NewIdent("append"), &ast.CompositeLit{Type: &ast.ArrayType{Elt: ast.NewIdent("any")}, Elts: goExprs(argCodes[:i])}, goExpr(argCodes[i])))
+		spread := ast.Expr(callOf(ast.NewIdent("append"), &ast.CompositeLit{Type: &ast.ArrayType{Elt: ast.NewIdent("any")}, Elts: argCodes[:i]}, argCodes[i]))
 		if len(argCodes) > i+1 {
-			spread = callOf(ast.NewIdent("append"), append([]ast.Expr{spread}, goExprs(argCodes[i+1:])...)...)
+			spread = callOf(ast.NewIdent("append"), append([]ast.Expr{spread}, argCodes[i+1:]...)...)
 		}
 		return withNode(spreadCall(leaf(rbDynFn(name)), leaf(how), leaf(recvAny()), spread), TAny{Unknown: unk})
 	}
-	codes := append([]string{how, recvAny()}, argCodes...)
-	return withNode(goCall(rbDynFn(name), "", leaves(codes...)...), TAny{Unknown: unk})
+	return withNode(goCall(rbDynFn(name), "", append(leaves(how, recvAny()), argCodes...)...), TAny{Unknown: unk})
 }
 
 // jsonArgs is anyArgs for to_json, plus its `to_json(*a)` idiom: a lone
@@ -873,12 +872,13 @@ func (f *fctx) anySpread(args []parser.Node) (ast.Expr, bool) {
 	return callOf(id("rbArgsCat"), parts...), true
 }
 
-// anyArgs generates call arguments for an `...any` parameter.
-func (f *fctx) anyArgs(args []parser.Node) []string {
-	return renderAll(f.anyArgsX(args))
+// spreadLeaf: Go has no node for a bare `xs...`, so a spread argument is always a text leaf.
+func spreadLeaf(x ast.Expr) bool {
+	l, ok := x.(*ast.Ident)
+	return ok && strings.HasSuffix(l.Name, "...")
 }
 
-// anyArgsX is anyArgs as nodes.
+// anyArgsX generates call arguments for an `...any` parameter.
 func (f *fctx) anyArgsX(args []parser.Node) []ast.Expr {
 	codes := make([]ast.Expr, 0, len(args))
 	for _, a := range args {

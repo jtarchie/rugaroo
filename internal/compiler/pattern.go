@@ -429,8 +429,8 @@ func (f *fctx) patConst(pm *patMatch, c parser.Node, subj expr, then func(expr))
 // patValue is a value pattern: `pat === subj`. A class narrows subj.
 func (f *fctx) patValue(pm *patMatch, v parser.Node, subj expr, then func(expr)) {
 	if _, ok := v.(*parser.NilNode); ok {
-		cond, _ := f.markerIsA(subj, f.c.classes["NilClass"])
-		f.patIf(pm, goExpr(cond), func() ast.Expr {
+		cond, _ := f.markerIsAX(subj, f.c.classes["NilClass"])
+		f.patIf(pm, cond, func() ast.Expr {
 			return opChain(xs(strLit("nil === "), f.patInspect(v, subj), strLit(" does not return true")), token.ADD)
 		}, func() { then(subj) })
 		return

@@ -660,8 +660,8 @@ func (f *fctx) predicateResult(n parser.Node, e expr, t tail) bool {
 		f.emitExprStmt(n, e)
 		code = goCall("Boolean", "", ast.NewIdent("false"))
 	case t.optArm && !isClass(e.typ, "Boolean"):
-		c, ok := f.truthiness(e)
-		code = goExpr(c)
+		var ok bool
+		code, ok = f.truthinessX(e)
 		if !ok {
 			f.emitExprStmt(n, e)
 			code = goCall("Boolean", "", ast.NewIdent("true"))

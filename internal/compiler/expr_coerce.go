@@ -387,15 +387,7 @@ func (f *fctx) unionToValueBaseX(e expr, u TUnion, to TClass) (ast.Expr, bool) {
 	return leaf(b.String()), true
 }
 
-// truthiness is a value where a Boolean is expected that is not one: Ruby tests truthiness.
-func (f *fctx) truthiness(e expr) (string, bool) {
-	x, ok := f.truthinessX(e)
-	if x == nil {
-		return "", ok
-	}
-	return goRender(x), ok
-}
-
+// truthinessX is a value where a Boolean is expected that is not one: Ruby tests truthiness.
 func (f *fctx) truthinessX(e expr) (ast.Expr, bool) {
 	switch {
 	case isAny(e.typ):

@@ -26,8 +26,8 @@ func (f *fctx) genSugar(n parser.Node) expr {
 	switch n := n.(type) {
 	case *parser.DefinedNode:
 		if _, ok := n.Value.(*parser.YieldNode); ok && f.m.optionalBlockLocal() != "" { // the block may be missing: answered at run time
-			c, _ := f.genCond(&parser.LocalVariableReadNode{Name: f.m.optionalBlockLocal(), Location: n.Location})
-			return f.definedIf("yield", goExpr(c))
+			c, _ := f.condX(&parser.LocalVariableReadNode{Name: f.m.optionalBlockLocal(), Location: n.Location})
+			return f.definedIf("yield", c)
 		}
 		switch v := n.Value.(type) {
 		case *parser.InstanceVariableReadNode: // decision 153: the object's assigned bit, or nil for an ivar self's class never has

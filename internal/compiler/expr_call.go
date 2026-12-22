@@ -63,8 +63,8 @@ func (f *fctx) genKernelIntrinsic(n *parser.CallNode, expected Type) (expr, bool
 		}
 		switch {
 		case f.m.optionalBlockLocal() != "":
-			c, _ := f.genCond(n)
-			return expr{x: goCall("Boolean", "", goExpr(c)), typ: f.cls("Boolean")}, true
+			c, _ := f.condX(n)
+			return expr{x: goCall("Boolean", "", c), typ: f.cls("Boolean")}, true
 		case f.m != nil && f.m.Block != nil: // a required block (or an iterator's loop body) is always there
 			return expr{x: goCall("Boolean", "", ast.NewIdent("true")), typ: f.cls("Boolean")}, true
 		}
