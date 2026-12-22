@@ -137,7 +137,7 @@ func goExpr(s string) ast.Expr {
 		return nil
 	}
 	if token.IsIdentifier(s) {
-		return &ast.Ident{Name: s}
+		return leaf(s)
 	}
 	x, err := goparser.ParseExpr(s)
 	if err == nil && goRender(x) == s {

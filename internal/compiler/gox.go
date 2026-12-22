@@ -52,7 +52,7 @@ func freeCall(name, targs, recv, args string) *ast.CallExpr {
 
 // freeCallN is freeCall with the receiver and each argument a node.
 func freeCallN(name, targs string, recv ast.Expr, args []ast.Expr) *ast.CallExpr {
-	return goCall(name, targs, append([]ast.Expr{recv}, args...)...)
+	return goCall(name, targs, append(append(make([]ast.Expr, 0, 1+len(args)), recv), args...)...)
 }
 
 // argsCall appends argNames' list to call, a name each, spreading a trailing "x...": one leaf for the list would send the declaration back to the parser.
@@ -504,6 +504,9 @@ func intLit(code string) ast.Expr {
 
 // argsLen is len(args), which every dynamic wrapper body tests, shared as sharedIdents are.
 var argsLen = goCall("len", "", leaf("args"))
+
+// argsAt0 is args[0], a wrapper's first argument, shared likewise.
+var argsAt0 = &ast.IndexExpr{X: leaf("args"), Index: intLit("0")}
 
 // digitLits are the integer literals 0-9, shared as sharedIdents are.
 var digitLits = func() (ls [10]*ast.BasicLit) {

@@ -272,7 +272,7 @@ func (f *fctx) callEntry0(n parser.Node, e *entry, recv expr, args []parser.Node
 	}
 	r := f.callMethod(n, e, recv, args, block)
 	if e.M.noReturn && !r.noreturn {
-		r = expr{x: goExpr(r.src() + "\npanic(\"rugaroo: unreachable\")"), typ: TVoid{}, stmt: true, noreturn: true}
+		r = expr{x: leaf(r.src() + "\npanic(\"rugaroo: unreachable\")"), typ: TVoid{}, stmt: true, noreturn: true} // two statements: goExpr's parse would fail
 	}
 	return r
 }

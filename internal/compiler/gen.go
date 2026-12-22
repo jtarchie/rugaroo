@@ -397,7 +397,16 @@ func (f *fctx) discardStmt(x ast.Expr) { f.assignTo(leaf("_"), x) }
 
 func (f *fctx) exprStmt(x ast.Expr) { f.emitStmt(&ast.ExprStmt{X: x}) }
 
-func (f *fctx) returnStmt(x ast.Expr) { f.emitStmt(&ast.ReturnStmt{Results: []ast.Expr{x}}) }
+func (f *fctx) returnStmt(x ast.Expr) {
+	r := &ret1{x: [1]ast.Expr{x}} // one allocation for the statement and its list
+	r.s.Results = r.x[:]
+	f.emitStmt(&r.s)
+}
+
+type ret1 struct {
+	s ast.ReturnStmt
+	x [1]ast.Expr
+}
 
 func (f *fctx) bareReturn() { f.emitStmt(&ast.ReturnStmt{}) }
 

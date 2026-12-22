@@ -47,9 +47,13 @@ func (f *fctx) genArgsX(n parser.Node, m *Method, env map[string]Type, args []pa
 	defer func() { f.strArgM, f.strArgShape = savedM, savedShape }()
 	call := nilCall{m: m, recv: f.nilRecv}
 	f.nilRecv = nil
-	kw := &kwArgs{named: map[string]*parser.AssocNode{}, used: map[string]bool{}}
-	if exprs == nil && m.hasKeywords() {
-		args, kw = f.splitKeywordArgs(m, args)
+	kw := &kwArgs{} // a method without keywords never writes its maps
+	if m.hasKeywords() {
+		if exprs == nil {
+			args, kw = f.splitKeywordArgs(m, args)
+		} else {
+			kw.named, kw.used = map[string]*parser.AssocNode{}, map[string]bool{}
+		}
 	}
 	nargs := len(args)
 	if exprs != nil {

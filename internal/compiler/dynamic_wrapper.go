@@ -592,11 +592,11 @@ func (c *Compiler) emitDynCall(f *fctx, e *entry, recv expr, env map[string]Type
 		}
 		if withRest {
 			t := subst(rest.Type, env)
-			code := fmt.Sprintf("rbRest[%s](args, %d, %q)...", c.goType(t), k, t.String())
-			if isAny(t) {
-				code = fmt.Sprintf("args[%d:]...", k) // untyped takes anything, nil included
+			code := fmt.Sprintf("args[%d:]...", k) // untyped takes anything, nil included
+			if !isAny(t) {
+				code = fmt.Sprintf("rbRest[%s](args, %d, %q)...", c.goType(t), k, t.String())
 			}
-			nodes = append(nodes, &exprNode{e: expr{x: goExpr(code), typ: t}})
+			nodes = append(nodes, &exprNode{e: expr{x: leaf(code), typ: t}}) // a spread is no expression goExpr could parse
 		}
 		if kwh != nil {
 			nodes = append(nodes, &parser.KeywordHashNode{Elements: []parser.Node{&parser.AssocSplatNode{Value: kwh}}})
@@ -940,7 +940,7 @@ func (c *Compiler) dynArg(t Type, i int) ast.Expr {
 	if i > 0 {
 		arg = callOf(leaf("rbArg"), leaf("args"), intLit(strconv.Itoa(i)))
 	} else {
-		arg = &ast.IndexExpr{X: leaf("args"), Index: intLit("0")}
+		arg = argsAt0
 	}
 	switch t := t.(type) {
 	case TStrBuf:
