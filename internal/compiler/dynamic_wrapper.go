@@ -483,10 +483,25 @@ func (c *Compiler) dynWrapperBody(cls *Class, e *entry) string {
 	if m.File != nil {
 		file = m.File // default arguments are read from the method's source
 	}
-	f := c.newFctx(file, cls, nil)
+	// one fctx serves every body, since nothing keeps it once the text is taken; a body generated meanwhile, or after a panic, gets its own
+	f := c.wrapFctx
+	c.wrapFctx = nil
+	if f == nil {
+		f = c.newFctx(file, cls, nil)
+		f.locals = map[localKey]*localInfo{}
+		f.scope = &scope{vars: map[string]*local{}}
+	} else {
+		root, locals, sc := f.buf.root(), f.locals, f.scope
+		clear(root.items)
+		*root = stmtList{items: root.items[:0]}
+		clear(f.nilGuarded)
+		clear(locals)
+		clear(sc.vars)
+		*sc = scope{vars: sc.vars}
+		c.initFctx(f, file, cls, nil, root, f.nilGuarded)
+		f.locals, f.scope = locals, sc
+	}
 	f.lex = m.Scope
-	f.locals = map[localKey]*localInfo{}
-	f.scope = &scope{vars: map[string]*local{}}
 	f.pass = 2
 	f.indent = 1
 	f.implicitCall = true // the method may be private: method_missing, or one send reaches
@@ -510,7 +525,9 @@ func (c *Compiler) dynWrapperBody(cls *Class, e *entry) string {
 	env["Self"] = recv.typ
 	cls.containerEnv(env)
 	c.emitDynCall(f, e, recv, env, true)
-	return f.buf.textIn(&c.bodyScratch)
+	text := f.buf.textIn(&c.bodyScratch)
+	c.wrapFctx = f
+	return text
 }
 
 // emitDynCall emits a call to e from an `args ...any` list: MRI's arity check, each argument converted (TypeError), then the typed call, one arm per count of optional arguments; mix adds the numeric coercion arms, which name the receiver `self`.

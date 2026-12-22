@@ -169,7 +169,14 @@ func (f *fctx) poisonedBody(t tail, prologue func()) {
 }
 
 func (c *Compiler) newFctx(f *File, owner *Class, m *Method) *fctx {
-	fc := &fctx{c: c, f: f, owner: owner, m: m, buf: &stmtList{}, nilGuarded: map[parser.Node]bool{}}
+	fc := &fctx{}
+	c.initFctx(fc, f, owner, m, &stmtList{}, map[parser.Node]bool{})
+	return fc
+}
+
+// initFctx sets fc up as a new fctx with an empty buf and nilGuarded.
+func (c *Compiler) initFctx(fc *fctx, f *File, owner *Class, m *Method, buf *stmtList, nilGuarded map[parser.Node]bool) {
+	*fc = fctx{c: c, f: f, owner: owner, m: m, buf: buf, nilGuarded: nilGuarded}
 	switch {
 	case owner == nil:
 		fc.selfType = TClass{C: c.classes["Object"]}
@@ -193,7 +200,6 @@ func (c *Compiler) newFctx(f *File, owner *Class, m *Method) *fctx {
 		fc.blockSig = m.Block
 		fc.lex = m.Scope
 	}
-	return fc
 }
 
 func (c *Compiler) paramLocals(m *Method) []*local {

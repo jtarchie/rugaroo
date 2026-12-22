@@ -303,6 +303,7 @@ type pathCache struct {
 	requireTargets map[string]string         // findRequire per required name, for this compile
 	reCache        map[string]*regexp.Regexp // c.re's compiled patterns
 	bodyScratch    []byte                    // dynWrapperBody renders each body here before copying it out
+	wrapFctx       *fctx                     // dynWrapperBody's fctx, between bodies
 }
 
 // tableState: what emitTables reads (see tableInputs) and the tables' bookkeeping.
