@@ -3,6 +3,8 @@ package compiler
 import (
 	"fmt"
 	"go/ast"
+	goparser "go/parser"
+	"go/printer"
 	"go/token"
 	"regexp"
 	"slices"
@@ -96,10 +98,7 @@ func (c *Compiler) emitDynamic(reached, selected func(string) bool) bool {
 const dynPrivKey = "\x00"
 
 // dynGenCase is one wrapper body of a generic class, keyed by its Ruby name (dynPrivKey + name when private).
-type dynGenCase struct {
-	key  string
-	body []ast.Stmt
-}
+type dynGenCase struct{ key, body string }
 
 // emitDynGen emits this batch's wrappers of each generic class as one method switching on the name. Go compiles
 // every method of a generic type for each instantiation, so 120 DynX methods on Array[E] were 120 bodies per
@@ -119,7 +118,7 @@ func (c *Compiler) emitDynGen() {
 		}
 		arms := make([]ast.Stmt, 0, len(cases)+1)
 		for _, k := range cases {
-			arms = append(arms, caseOf(xs(strLit(k.key)), okReturns(k.body)...))
+			arms = append(arms, caseOf(xs(strLit(k.key)), textStmts(okReturns(k.body))...))
 		}
 		arms = append(arms, caseOf(nil)) // default: gocritic rejects a one-case switch
 		c.decl(funcOf("(self "+c.recvType(cls)+")", gen, "", "rbDynName string, args []any", "(any, bool)",
@@ -128,53 +127,30 @@ func (c *Compiler) emitDynGen() {
 	c.dynGen = nil
 }
 
-// okReturns rewrites a wrapper body's `return v` (outside closures) to `return v, true`, in place; the comments go, as printing it did.
-func okReturns(body []ast.Stmt) []ast.Stmt {
-	body = uncommented(body)
-	walkStmts(body, false, func(n ast.Node) {
+// okReturns rewrites a wrapper body's `return v` (outside closures) to `return v, true`.
+func okReturns(body string) string {
+	fset := token.NewFileSet()
+	f, err := goparser.ParseFile(fset, "", "package p\nfunc _() any {\n"+body+"}\n", 0)
+	if err != nil {
+		panic(fmt.Sprintf("rugaroo: wrapper body does not parse: %v\n%s", err, body))
+	}
+	fd, _ := f.Decls[0].(*ast.FuncDecl)
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
 		switch n := n.(type) {
-		case *ast.BlockStmt:
-			n.List = uncommented(n.List)
-		case *ast.CaseClause:
-			n.Body = uncommented(n.Body)
-		case *ast.IfStmt:
-			if n.Else != nil {
-				n.Else = bareStmt(n.Else)
-			}
-		case *ast.LabeledStmt:
-			n.Stmt = bareStmt(n.Stmt)
+		case *ast.FuncLit:
+			return false
+		case *ast.ReturnStmt:
+			n.Results = append(n.Results, ast.NewIdent("true"))
 		}
+		return true
 	})
-	walkStmts(body, true, func(n ast.Node) {
-		if r, ok := n.(*ast.ReturnStmt); ok {
-			r.Results = append(r.Results, id("true"))
-		}
-	})
-	return body
-}
-
-// uncommented is list without its comment lines, each statement without its comments.
-func uncommented(list []ast.Stmt) []ast.Stmt {
-	out := make([]ast.Stmt, 0, len(list))
-	for _, s := range list {
-		if _, ok := s.(*commentStmt); !ok {
-			out = append(out, bareStmt(s))
-		}
+	var b strings.Builder
+	for _, st := range fd.Body.List {
+		b.WriteString("\t\t")
+		_ = printer.Fprint(&b, fset, st)
+		b.WriteString("\n")
 	}
-	return out
-}
-
-func bareStmt(s ast.Stmt) ast.Stmt {
-	for {
-		switch n := s.(type) {
-		case *notedStmt:
-			s = n.Stmt
-		case *leadStmt:
-			s = n.Stmt
-		default:
-			return s
-		}
-	}
+	return b.String()
 }
 
 // dynNeeded: name was noted by an emitted body, or kept code calls its dispatcher, asks respond_to? of it, or asserts its wrapper (rbCmp's DynOp_cmp, the json generator's DynToJson).
@@ -241,10 +217,10 @@ func (c *Compiler) emitCallTables() {
 				if w.arm.iface != "" {
 					typ = w.arm.iface
 				}
-				if anyText(w.arm.body, selfIdent.MatchString) {
+				if selfIdent.MatchString(w.arm.body) {
 					param = "self"
 				}
-				return callOf(blockLit("("+param+" "+typ+") any", w.arm.body...), id("self"))
+				return callOf(blockLit("("+param+" "+typ+") any", textStmts(w.arm.body)...), id("self"))
 			}
 			if w.goName == "" {
 				return spreadCall(id("rbDyn"+goMethodName(w.name)), id("rbFCall"), id("self"), id("args"))
@@ -388,9 +364,9 @@ func growsTypeParams(cls *Class, e *entry) bool {
 }
 
 // mentionsIdent reports whether Go code names any of idents as a whole word.
-func mentionsIdent(list []ast.Stmt, idents []string) bool {
+func mentionsIdent(code string, idents []string) bool {
 	return slices.ContainsFunc(idents, func(id string) bool {
-		return anyText(list, regexp.MustCompile(`\b`+regexp.QuoteMeta(id)+`\b`).MatchString)
+		return regexp.MustCompile(`\b` + regexp.QuoteMeta(id) + `\b`).MatchString(code)
 	})
 }
 
@@ -448,19 +424,19 @@ func (c *Compiler) dynFallback(name, gn string) []ast.Stmt {
 func notNil(x ast.Expr) ast.Expr { return &ast.BinaryExpr{X: x, Op: token.NEQ, Y: id("nil")} }
 
 // selfIs is self := recv and then body, the statements of an arm whose receiver answers as it is.
-func selfIs(body []ast.Stmt) []ast.Stmt {
-	return append([]ast.Stmt{define(xs(id("self")), id("recv"))}, body...)
+func selfIs(body string) []ast.Stmt {
+	return append([]ast.Stmt{define(xs(id("self")), id("recv"))}, textStmts(body)...)
 }
 
 // privateKernelArms are the arms where nil, a bare Object (Object.new, main) or a Proc answers a private
 // Kernel/Object function (`format`, `Integer`) for a receiverless-style call (`method(:format)`, `send`), never for a
 // plain `recv.format` (how is rbCall; decision 141). kernel is the public body, whose arms already answer there.
-func (c *Compiler) privateKernelArms(name string, kernel []ast.Stmt) []ast.Stmt {
-	if len(kernel) > 0 {
+func (c *Compiler) privateKernelArms(name, kernel string) []ast.Stmt {
+	if kernel != "" {
 		return nil
 	}
 	priv := c.privateKernelBody(name)
-	if len(priv) == 0 {
+	if priv == "" {
 		return nil
 	}
 	recv, ok := id("recv"), id("ok")
@@ -489,7 +465,7 @@ func (c *Compiler) emitDynName(name string) {
 		if seqNames[name] != "" && w.cls.Name == "Array" || hashViewNames[name] != "" && w.cls.Name == "Hash" {
 			return true // the view answers it (rbViewCall / rbHashViewCall), once for every element type
 		}
-		if len(w.cls.TypeParams) == 0 || dynPinned[name] || name == "to_json" || anyText(w.body, func(s string) bool { return strings.Contains(s, "//line") }) {
+		if len(w.cls.TypeParams) == 0 || dynPinned[name] || name == "to_json" || strings.Contains(w.body, "//line") {
 			return false
 		}
 		if c.dynGen == nil {
@@ -543,10 +519,10 @@ func (c *Compiler) emitDynName(name string) {
 		body = append(body, ifThen(nil, isNilX(recv), arity(0, 0), retX(goExpr(v))))
 	} else if op, ok := nilOps[name]; ok {
 		body = append(body, ifThen(nil, isNilX(recv), arity(op.min, op.max), retX(goExpr(op.code))))
-	} else if len(kernel) > 0 {
+	} else if kernel != "" {
 		body = append(body, ifThen(nil, isNilX(recv), selfIs(kernel)...))
 	}
-	if len(kernel) > 0 { // a bare Object (Object.new, main) has only Kernel's and Object's methods; so has a Proc, a Go func (decision 241)
+	if kernel != "" { // a bare Object (Object.new, main) has only Kernel's and Object's methods; so has a Proc, a Go func (decision 241)
 		body = append(body, ifThen(define(xs(id("_"), ok), &ast.TypeAssertExpr{X: recv, Type: typeX("*Object")}), &ast.BinaryExpr{X: ok, Op: token.LOR, Y: goCall("rbIsProc", "", recv)}, selfIs(kernel)...))
 	}
 	body = append(body, c.privateKernelArms(name, kernel)...)
@@ -601,8 +577,8 @@ func dynTail(name string) []ast.Stmt {
 
 // basicObjectArm is a dispatcher's arm for a bare BasicObject (BasicObject.new): it answers __id__, which the
 // dispatchers' class arms skip (#199).
-func (c *Compiler) basicObjectArm(name string, kernel []ast.Stmt) []ast.Stmt {
-	if bo := c.classes["BasicObject"]; len(kernel) == 0 || name != "__id__" || bo.Methods[name] == nil {
+func (c *Compiler) basicObjectArm(name, kernel string) []ast.Stmt {
+	if bo := c.classes["BasicObject"]; kernel == "" || name != "__id__" || bo.Methods[name] == nil {
 		return nil
 	}
 	return []ast.Stmt{ifThen(define(xs(id("_"), id("ok")), &ast.TypeAssertExpr{X: id("recv"), Type: typeX("*BasicObject")}), id("ok"), selfIs(kernel)...)}

@@ -156,6 +156,12 @@ func goRenderStmt(s ast.Stmt) string {
 		} else {
 			b.WriteString("case " + strings.Join(renderAll(s.List), ", ") + ":")
 		}
+	case *commentStmt:
+		b.WriteString(s.text)
+	case *notedStmt:
+		b.WriteString(goRenderStmt(s.Stmt) + " // " + s.note)
+	case *leadStmt:
+		b.WriteString(strings.Join(s.lead, "\n") + "\n" + goRenderStmt(s.Stmt))
 	default:
 		panic("rugaroo: goRenderStmt: no text for " + fmt.Sprintf("%T", s))
 	}

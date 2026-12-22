@@ -122,7 +122,7 @@ func (c *Compiler) dynBlockTwin(f *fctx, e *entry, recv expr, env map[string]Typ
 	}
 	c.resolveMethod(tw.M)
 	env = twinEnv(tw.M, env)
-	f.openIf(define(xs(id("blk_"), id("args")), goCall("rbPopBlock", "", id("args"))), &ast.BinaryExpr{X: ast.NewIdent("blk_"), Op: token.NEQ, Y: ast.NewIdent("nil")})
+	f.openIf(&ast.ExprStmt{X: leaf("blk_, args := rbPopBlock(args)")}, &ast.BinaryExpr{X: ast.NewIdent("blk_"), Op: token.NEQ, Y: ast.NewIdent("nil")})
 	f.indent++
 	f.exprStmt(goCall("rbArity", "", goCall("len", "", ast.NewIdent("args")), intLit(strconv.Itoa(len(tw.M.Params))), intLit(strconv.Itoa(len(tw.M.Params)))))
 	blk := c.dynBlockArg(f, tw.M, env)
