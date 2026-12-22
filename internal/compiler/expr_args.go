@@ -594,7 +594,7 @@ func (f *fctx) keywordFromSplat(n parser.Node, m *Method, p Param, env map[strin
 		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(v)}})
 		f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("NewTypeError", "", goCall("Ref", "", goCall("String", "", strLit(fmt.Sprintf("rugaroo: **%s holds %s values; keyword %s takes %s", f.f.text(sp.Value.GetLocation()), ht, p.Name, want))))))})
 	}
-	f.emit("} else {")
+	f.elseBlock()
 	switch {
 	case p.Default != nil && m.calleeDefaults:
 		kw.given = got // the callee runs it when the bit is clear
@@ -605,7 +605,7 @@ func (f *fctx) keywordFromSplat(n parser.Node, m *Method, p Param, env map[strin
 	default:
 		f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("rbKwMissing", "", strLit(p.Name))})
 	}
-	f.emit("}")
+	f.closeBlock()
 	kw.used[p.Name] = true
 	return out
 }

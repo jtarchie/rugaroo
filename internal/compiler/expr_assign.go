@@ -45,7 +45,7 @@ func (f *fctx) genOrAssign(n parser.Node, cur expr, value parser.Node, written .
 	}
 	f.leaveBlock(saved)
 	f.indent--
-	f.emit("}")
+	f.closeBlock()
 	if isOpt(cur.typ) && !isAny(elem) && !isOpt(v.typ) && !isNil(v.typ) {
 		return withDeref(cur.x, cur.typ, expr{typ: elem, done: true})
 	}
@@ -137,7 +137,7 @@ func (f *fctx) genOrAssignIvar(n *parser.InstanceVariableOrWriteNode) expr {
 		f.assignTo(code, f.coerceSiteX("ivar "+iv.Name, n.Value, v, iv.Type))
 		f.leaveBlock(saved)
 		f.indent--
-		f.emit("}")
+		f.closeBlock()
 		f.markIvar(iv)
 		return expr{x: code, typ: iv.Type, done: true}
 	}
@@ -253,7 +253,7 @@ func (f *fctx) genAndAssign(n parser.Node, cur expr, value parser.Node, write fu
 	f.leaveBlock(saved)
 	if !noGo(cond) {
 		f.indent--
-		f.emit("}")
+		f.closeBlock()
 	}
 	return expr{x: cur.x, typ: cur.typ, done: true}
 }
@@ -416,7 +416,7 @@ func (f *fctx) destructureOpt(n parser.Node, v expr, t TOpt, lefts []parser.Node
 		et := tt.Elems[i]
 		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(vars[i])}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, expr{x: selX(xOf(v), "F"+strconv.Itoa(i)), typ: et}, optOf(et))}})
 	}
-	f.emit("}")
+	f.closeBlock()
 	for i, l := range lefts {
 		if i >= len(tt.Elems) {
 			f.assignTarget(l, expr{x: ast.NewIdent("nil"), typ: TNil{}})
@@ -530,7 +530,7 @@ func (f *fctx) optArrayOrEmpty(v expr) (expr, bool) {
 	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.DEFINE, Rhs: []ast.Expr{emptyLit(f.c.goType(c))}})
 	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("p")}, Tok: token.DEFINE, Rhs: []ast.Expr{f.materialize(v)}}, &ast.BinaryExpr{X: ast.NewIdent("p"), Op: token.NEQ, Y: ast.NewIdent("nil")})
 	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{derefOpt(ast.NewIdent("p"), v.typ)}})
-	f.emit("}")
+	f.closeBlock()
 	return expr{x: goExpr(tmp), typ: c}, true
 }
 
@@ -642,7 +642,7 @@ func (f *fctx) destructureUnion(n parser.Node, v expr, u TUnion, lefts []parser.
 		}
 	}
 	f.unionMiss(sw, u)
-	f.emit("}")
+	f.closeBlock()
 	for i, l := range lefts {
 		f.assignTarget(l, flatOpt(expr{x: goExpr(vars[i]), typ: ts[i]}))
 	}

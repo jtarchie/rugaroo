@@ -151,11 +151,11 @@ func (f *fctx) lenientLookup(n parser.Node, recv expr, name string, args []parse
 	f.openIf(define([]ast.Expr{id(k), id("ok")}, goCall("rbConv", "["+f.c.goType(kt)+"]", id(key))), ast.NewIdent("ok"))
 	f.buf.add(stmts)
 	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(res)}, Tok: token.ASSIGN, Rhs: []ast.Expr{xOf(call)}})
-	f.emit("} else {")
+	f.elseBlock()
 	f.indent++
 	f.lookupMissed(n, miss, recv, kt, key, args, block, expr{x: goExpr(res), typ: call.typ})
 	f.indent--
-	f.emit("}")
+	f.closeBlock()
 	return expr{x: goExpr(res), typ: call.typ}, true
 }
 
@@ -183,7 +183,7 @@ func (f *fctx) lookupMissed(n parser.Node, miss missMode, recv expr, kt Type, ke
 		f.openIf(nil, &ast.BinaryExpr{X: xOf(f.genMethodCall(n, recv, "default_proc", nil, nil)), Op: token.NEQ, Y: ast.NewIdent("nil")})
 		f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("NewTypeError", "", goCall("Ref", "", goCall("String", "", strLit(fmt.Sprintf("rugaroo: a non-%s key reached a default proc taking %s (%s:%d, decision 314)",
 			kt, kt, f.f.Name, f.f.line(n.GetLocation().StartOffset)))))))})
-		f.emit("}")
+		f.closeBlock()
 		f.assignTo(res.x, f.coerceX(n, f.genMethodCall(n, recv, "default", nil, nil), res.typ))
 	case missBlock: // the block again, its param untyped: MRI yields the key
 		f.assignTo(res.x, callOf(&ast.ParenExpr{X: f.genClosure(n, block, &BlockSig{Params: []Type{TAny{}}, Ret: res.typ}, nil)}, goExpr(key)))

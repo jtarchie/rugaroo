@@ -188,7 +188,7 @@ func (f *fctx) genRunEval(n *parser.CallNode, units []evalUnit) expr {
 	}
 	f.caseClause(nil)
 	f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("NewNotImplementedError", "", goCall("Ref", "", goCall("String", "", &ast.BinaryExpr{X: strLit("rugaroo: a string eval the trace did not run: "), Op: token.ADD, Y: goExpr(tmp)}))))})
-	f.emit("}")
+	f.closeBlock()
 	if isVoid(t) {
 		return expr{x: ast.NewIdent("nil"), typ: TNil{}, lit: true}
 	}
@@ -405,7 +405,7 @@ func (f *fctx) genEvalSwitch(n *parser.CallNode, units []evalUnit) expr {
 	}
 	f.caseClause(nil)
 	f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("NewNotImplementedError", "", goCall("Ref", "", goCall("String", "", &ast.BinaryExpr{X: strLit("rugaroo: a string eval boot did not run: "), Op: token.ADD, Y: goExpr(tmp)}))))})
-	f.emit("}")
+	f.closeBlock()
 	return expr{x: ast.NewIdent("nil"), typ: TNil{}, lit: true}
 }
 

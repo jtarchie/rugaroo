@@ -79,7 +79,7 @@ func (f *fctx) dynStringScan(n parser.Node, recv expr, args []parser.Node) expr 
 	f.assignTo(goExpr(res), f.coerceX(n, e, TAny{}))
 	f.leaveBlock(saved)
 	f.indent--
-	f.emit("} else {")
+	f.elseBlock()
 	f.indent++
 	saved = f.enterBlock()
 	f.c.noteDyn("scan")
@@ -91,7 +91,7 @@ func (f *fctx) dynStringScan(n parser.Node, recv expr, args []parser.Node) expr 
 	f.assignTo(goExpr(res), goCall("rbDyn"+f.c.dynGoName("scan"), "", codes...))
 	f.leaveBlock(saved)
 	f.indent--
-	f.emit("}")
+	f.closeBlock()
 	return expr{x: goExpr(res), typ: TAny{}}
 }
 
@@ -128,14 +128,14 @@ func (f *fctx) dynStringBlock(n parser.Node, recv expr, name string, b *parser.B
 	}
 	f.leaveBlock(saved)
 	f.indent--
-	f.emit("} else {")
+	f.elseBlock()
 	f.indent++
 	saved = f.enterBlock()
 	f.redeclareBlockLocals(b)
 	f.assignTo(goExpr(res), xOf(f.genDynBlockCall(n, expr{x: goExpr(r), typ: TAny{}}, name, nil, b)))
 	f.leaveBlock(saved)
 	f.indent--
-	f.emit("}")
+	f.closeBlock()
 	return expr{x: goExpr(res), typ: TAny{}}
 }
 
@@ -280,13 +280,13 @@ func (f *fctx) forwardedEnum(n parser.Node, recv expr, name string, args []parse
 		f.assignTo(goExpr(res), xOf(f.genDynCall(n, recv, name, args)))
 		f.leaveBlock(saved)
 		f.indent--
-		f.emit("} else {")
+		f.elseBlock()
 		f.indent++
 		saved = f.enterBlock()
 		f.assignTo(goExpr(res), xOf(dispatch()))
 		f.leaveBlock(saved)
 		f.indent--
-		f.emit("}")
+		f.closeBlock()
 		return expr{x: goExpr(res), typ: TAny{}}, true
 	}
 	rest := f.genExpr(args[0].(*parser.SplatNode).Expression, nil)
@@ -301,13 +301,13 @@ func (f *fctx) forwardedEnum(n parser.Node, recv expr, name string, args []parse
 	f.assignTo(goExpr(res), f.coerceX(n, f.dynEnumBlock(n, withNode(f.coerceX(n, recv, TAny{}), TAny{}), name, nil, block), TAny{}))
 	f.leaveBlock(saved)
 	f.indent--
-	f.emit("} else {")
+	f.elseBlock()
 	f.indent++
 	saved = f.enterBlock()
 	f.assignTo(goExpr(res), xOf(f.genDynCall(n, recv, name, args))) // ponytail: a block with arguments is dropped here, as before this rule
 	f.leaveBlock(saved)
 	f.indent--
-	f.emit("}")
+	f.closeBlock()
 	return expr{x: goExpr(res), typ: TAny{}}, true
 }
 
@@ -369,7 +369,7 @@ func (f *fctx) dynBlockBreakCatch(n parser.Node, recv expr, name string, args []
 	f.exprStmt(callOf(funcLit("()")))
 	f.emitStmtIn("\t", &ast.DeferStmt{Call: goCall("rbBreakRecoverTo", "", strLit(bc.id), &ast.UnaryExpr{Op: token.AND, X: goExpr(tmp)})})
 	f.buf.add(body)
-	f.emit("}()")
+	f.closeBlock()
 	return expr{x: goExpr(tmp), typ: TAny{}}
 }
 
@@ -405,8 +405,8 @@ func (f *fctx) dynEnumBlock(n parser.Node, recv expr, name string, args []parser
 		f.openIf(define(xs(id(lk), id("ok")), &ast.TypeAssertExpr{X: callOf(id("rbUnbox"), id(rv)), Type: goExpr("interface{ _Lookup(k any) any }")}), ast.NewIdent("ok"))
 		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(v)}, Tok: token.DEFINE, Rhs: []ast.Expr{methodCall(goExpr(lk), "_Lookup", goExpr(kt))}}, &ast.BinaryExpr{X: goExpr(v), Op: token.NEQ, Y: ast.NewIdent("rbNoKey")})
 		f.assignTo(goExpr(tmp), goIdentOr(v))
-		f.emit("}")
-		f.emit("}")
+		f.closeBlock()
+		f.closeBlock()
 		f.openIf(nil, &ast.BinaryExpr{X: goExpr(tmp), Op: token.EQL, Y: ast.NewIdent("rbFetchMiss")})
 		recv = expr{x: goExpr(rv), typ: TAny{}}
 		hashOn = callOf(ast.NewIdent("rbFetchMissView"), goExpr(r))
@@ -468,9 +468,9 @@ func (f *fctx) dynEnumBlock(n parser.Node, recv expr, name string, args []parser
 	} else {
 		branch(nil, expr{x: goCall("rbElemsAny", "", goExpr(r)), typ: arrT})
 	}
-	f.emit("}")
+	f.closeBlock()
 	if fetched {
-		f.emit("}")
+		f.closeBlock()
 	}
 	return expr{x: goExpr(tmp), typ: TAny{}}
 }
@@ -825,7 +825,7 @@ func (f *fctx) dynContainerCall(n parser.Node, recv expr, name string, args []pa
 	other := f.genDynCall(n, expr{x: goExpr(r), typ: TAny{}}, name, args)
 	f.assignTo(goExpr(tmp), nodeOf(other))
 	f.indent--
-	f.emit("}")
+	f.closeBlock()
 	return expr{x: goExpr(tmp), typ: TAny{}}, true
 }
 
@@ -936,7 +936,7 @@ func (f *fctx) ownSendOrName(n parser.Node, recv expr, name string, args []parse
 	f.noOwnSend = false
 	f.assignTo(goExpr(res), f.coerceX(n, byName, TAny{}))
 	f.indent--
-	f.emit("}")
+	f.closeBlock()
 	return expr{x: goExpr(res), typ: TAny{}}, true
 }
 
@@ -1318,9 +1318,9 @@ func (f *fctx) dynEachForward(n parser.Node, recv expr) expr {
 	f.varDecl(out, "any", nil)
 	f.openIf(nil, &ast.BinaryExpr{X: ast.NewIdent("blk"), Op: token.EQL, Y: ast.NewIdent("nil")})
 	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(out)}, Tok: token.ASSIGN, Rhs: []ast.Expr{without}})
-	f.emit("} else {")
+	f.elseBlock()
 	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(out)}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall(each, "", goExpr(rt), intLit(strconv.Itoa(k)), &ast.FuncLit{Type: funcLit("(xs_ ...any)" + blkT).Type, Body: &ast.BlockStmt{List: []ast.Stmt{stmt}}})}})
-	f.emit("}")
+	f.closeBlock()
 	return expr{x: goExpr(out), typ: TAny{}}
 }
 
@@ -1500,7 +1500,7 @@ func (f *fctx) sendSwitch(n parser.Node, recv expr, on []*Class, args []parser.N
 	}
 	f.indent--
 	f.switches--
-	f.emit("}")
+	f.closeBlock()
 	return expr{x: goExpr(tmp), typ: res}, true
 }
 

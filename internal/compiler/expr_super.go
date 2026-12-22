@@ -232,7 +232,7 @@ func (f *fctx) superSynthNew(e *entry, codes []ast.Expr, ret Type) expr {
 	}
 	f.caseClause(nil)
 	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(sw)}, Tok: token.ASSIGN, Rhs: []ast.Expr{ctorCall(base.ctorName(), args, spread)}})
-	f.emit("}")
+	f.closeBlock()
 	return expr{x: goExpr(sw), typ: ret}
 }
 

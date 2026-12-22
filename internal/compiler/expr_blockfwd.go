@@ -95,13 +95,13 @@ func (f *fctx) forwardIter(n parser.Node, call ast.Expr, yields []Type) {
 	if f.iterator {
 		f.emitStmtIn("\t", &ast.IfStmt{Init: nil, Cond: &ast.UnaryExpr{Op: token.NOT, X: goCall("yield", "", args...)}, Body: &ast.BlockStmt{}})
 		f.emitStmtIn("\t\t", &ast.ReturnStmt{})
-		f.emit("\t}")
+		f.closeBlock()
 	} else {
 		f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("blk", "", args...)})
 	}
-	f.emit("}")
+	f.closeBlock()
 	if guard {
-		f.emit("}")
+		f.closeBlock()
 	}
 }
 

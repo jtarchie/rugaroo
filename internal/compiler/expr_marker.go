@@ -56,11 +56,11 @@ func (f *fctx) markerCall(n parser.Node, recv expr, name string, args []parser.N
 	f.indent++
 	f.assignTo(goExpr(out), f.coerceX(n, arm("TrueClass"), t))
 	f.indent--
-	f.emit("} else {")
+	f.elseBlock()
 	f.indent++
 	f.assignTo(goExpr(out), f.coerceX(n, arm("FalseClass"), t))
 	f.indent--
-	f.emit("}")
+	f.closeBlock()
 	return expr{x: goExpr(out), typ: t}, true
 }
 

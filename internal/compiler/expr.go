@@ -407,7 +407,7 @@ func (f *fctx) genRescueModifier(n *parser.RescueModifierNode, expected Type) ex
 	f.emitStmtIn("\t\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("r_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("rbWrapPanic", "", ast.NewIdent("r_"))}})
 	f.emitStmtIn("\t\t", &ast.IfStmt{Init: nil, Cond: &ast.UnaryExpr{Op: token.NOT, X: callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: ast.NewIdent("StandardErrorI")}, ast.NewIdent("r_"))}, Body: &ast.BlockStmt{}})
 	f.emitStmtIn("\t\t\t", &ast.ExprStmt{X: goCall("panic", "", ast.NewIdent("r_"))})
-	f.emit("\t\t}")
+	f.closeBlock()
 	f.indent += 2
 	f.rescues++
 	r = f.genExpr(n.RescueExpression, typ)
@@ -418,8 +418,8 @@ func (f *fctx) genRescueModifier(n *parser.RescueModifierNode, expected Type) ex
 		f.assignTo(goExpr(tmp), f.coerceX(n, r, typ))
 	}
 	f.indent -= 2
-	f.emit("\t}")
-	f.emit("}()")
+	f.closeBlock()
+	f.closeBlock()
 	e = f.genExpr(n.Expression, typ)
 	if isVoid(e.typ) && !isNil(e.typ) { // `require(x) rescue nil`: the call runs, its value is nil
 		f.emitExprStmt(n, e)
@@ -429,7 +429,7 @@ func (f *fctx) genRescueModifier(n *parser.RescueModifierNode, expected Type) ex
 	}
 	f.leaveBlock(saved)
 	f.indent--
-	f.emit("})")
+	f.closeBlock()
 	return expr{x: goExpr(tmp), typ: typ}
 }
 
@@ -538,9 +538,9 @@ func (f *fctx) endlessWhenNil(n *parser.RangeNode, code string, elem Type, t TCl
 		val = withDeref(goExpr(tmp), e.typ, expr{typ: stripOpt(e.typ)})
 	}
 	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(r), "e")}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n.Right, val, elem)}})
-	f.emit("} else {")
+	f.elseBlock()
 	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(r), "endless")}, Tok: token.ASSIGN, Rhs: []ast.Expr{ast.NewIdent("true")}})
-	f.emit("}")
+	f.closeBlock()
 	return expr{x: goExpr(r), typ: t}
 }
 

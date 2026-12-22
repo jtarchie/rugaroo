@@ -584,7 +584,7 @@ func (f *fctx) bindTupleUnionParams(n parser.Node, names blockParams, tts []TTup
 			ms[i] = tt
 		}
 		f.unionMiss(t, TUnion{Members: ms})
-		f.emit("}")
+		f.closeBlock()
 		for _, v := range vars {
 			f.noteUnused(v)
 		}
@@ -817,10 +817,10 @@ func (f *fctx) genClosure(n parser.Node, block parser.Node, sig *BlockSig, env m
 		f.lineOf(n)
 	}
 	if wrapped {
-		f.emit("}())")
+		f.closeBlock()
 		f.indent--
 	}
-	f.emit("}")
+	f.closeBlock()
 	f.selfType, f.selfCode = savedSelfType, savedSelfCode
 	f.popLoop()
 	f.closures--
@@ -1020,7 +1020,7 @@ func (f *fctx) genIterCallLoop(n *parser.CallNode, e *entry, recv expr, t tail, 
 	closeSafe := func() {
 		if safe {
 			f.indent--
-			f.emit("}")
+			f.closeBlock()
 		}
 	}
 	if f.iterBreakValue { // a gem's own iterator as a value: the break's value, nil when it runs to its end (decision 475)
@@ -1163,14 +1163,14 @@ func (f *fctx) splitBlockForward(n *parser.CallNode, t tail) bool {
 	without.Block = nil
 	f.genStmt(&without, t)
 	f.indent--
-	f.emit("} else {")
+	f.elseBlock()
 	f.indent++
 	f.splittingForward = true
 	f.genStmt(n, tail{})
 	f.splittingForward = false
 	f.emptyTail(n, t) // a gem iterator call's value: nil (decision 233)
 	f.indent--
-	f.emit("}")
+	f.closeBlock()
 	return true
 }
 
@@ -1225,7 +1225,7 @@ func (f *fctx) genUnionIterCall(n *parser.CallNode, u TUnion, t tail) bool {
 	}
 	f.unionMiss(sw, u)
 	f.switches--
-	f.emit("}")
+	f.closeBlock()
 	if t.kind != tailNone {
 		f.emptyTail(n, t)
 	}
@@ -1295,7 +1295,7 @@ func (f *fctx) genForLoop(n *parser.ForNode, t tail) {
 	f.genStmts(n.Statements, tail{})
 	f.indent--
 	f.leaveBlock(saved)
-	f.emit("}")
+	f.closeBlock()
 	f.popLoop()
 	f.emptyTail(n, t)
 }
@@ -1380,7 +1380,7 @@ func (f *fctx) genIterLoop(n *parser.CallNode, e *entry, recv expr) {
 	f.genStmts(blk.Body, tail{})
 	f.indent--
 	f.leaveRubyBlock(saved, savedRuby)
-	f.emit("}")
+	f.closeBlock()
 	f.popLoop()
 }
 
@@ -1426,7 +1426,7 @@ func (f *fctx) genBlockCall(n *parser.CallNode) (expr, bool) {
 				// an unannotated def's block: missing, `blk.call` is MRI's NoMethodError on nil; past the check it is present
 				f.openIf(nil, &ast.BinaryExpr{X: goExpr(v.goName), Op: token.EQL, Y: ast.NewIdent("nil")})
 				f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("rbNoMethod", "", strLit("call"), ast.NewIdent("nil"), ast.NewIdent("false")))})
-				f.emit("}")
+				f.closeBlock()
 				f.push()
 				defer f.pop()
 				f.applyNarrow([]narrowInfo{{local: v, typ: v.typ.(TOpt).Elem}})
@@ -1466,7 +1466,7 @@ func (f *fctx) yieldMaybeMissing(n *parser.YieldNode, v *local, args []parser.No
 	exc := f.withCause(f.genNew(n, f.c.classes["LocalJumpError"], nil, []expr{{x: strLit(msg), typ: f.cls("String"), lit: true}}, nil, nil).x)
 	f.openIf(nil, &ast.BinaryExpr{X: goExpr(v.goName), Op: token.EQL, Y: ast.NewIdent("nil")})
 	f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", exc)})
-	f.emit("}")
+	f.closeBlock()
 	f.push()
 	defer f.pop()
 	f.applyNarrow([]narrowInfo{{local: v, typ: v.typ.(TOpt).Elem}})
@@ -1520,7 +1520,7 @@ func (f *fctx) yieldValues(n parser.Node, args []parser.Node) expr {
 		// iteration, so Go's yield may be called, but a consumer's break cannot return through it (decision 226)
 		f.openIf(nil, &ast.UnaryExpr{Op: token.NOT, X: goCall("yield", "", codes...)})
 		f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", &ast.CompositeLit{Type: ast.NewIdent("rbIterBreak"), Elts: []ast.Expr{}})})
-		f.emit("}")
+		f.closeBlock()
 		return expr{x: nil, typ: TVoid{}, stmt: true}
 	}
 	if f.iterator {
@@ -1528,7 +1528,7 @@ func (f *fctx) yieldValues(n parser.Node, args []parser.Node) expr {
 		f.indent++
 		f.emitReturn()
 		f.indent--
-		f.emit("}")
+		f.closeBlock()
 		return expr{x: nil, typ: TVoid{}, stmt: true}
 	}
 	if f.blockSig.Self != nil { // an escaped block: its self is rebound by instance_eval, so a lexical call is a compile error (decision 164)

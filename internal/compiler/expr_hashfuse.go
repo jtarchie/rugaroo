@@ -105,14 +105,14 @@ func (f *fctx) genFusedSlot(n parser.Node, recv expr, ht TClass, key expr, op st
 	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{&ast.StarExpr{X: goExpr(slot)}}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(res)}})
 	f.leaveBlock(saved)
 	f.indent--
-	f.emit("} else {")
+	f.elseBlock()
 	f.indent++
 	saved = f.enterBlock()
 	m := miss()
 	f.assignTo(goExpr(res), f.coerceX(n, m, v))
 	f.leaveBlock(saved)
 	f.indent--
-	f.emit("}")
+	f.closeBlock()
 	f.discardStmt(goIdentOr(res)) // a statement's value is unused: wastedassign would flag the miss arm's store
 	return expr{x: goExpr(res), typ: v, done: true}
 }
@@ -138,14 +138,14 @@ func (f *fctx) genFusedElem(n parser.Node, recv expr, elem Type, idx expr, op st
 	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{&ast.IndexExpr{X: selX(xOf(recv), "s"), Index: i}}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(res)}})
 	f.leaveBlock(saved)
 	f.indent--
-	f.emit("} else {")
+	f.elseBlock()
 	f.indent++
 	saved = f.enterBlock()
 	m := miss()
 	f.assignTo(goExpr(res), f.coerceX(n, m, elem))
 	f.leaveBlock(saved)
 	f.indent--
-	f.emit("}")
+	f.closeBlock()
 	f.discardStmt(goIdentOr(res)) // a statement's value is unused: wastedassign would flag the miss arm's store
 	return expr{x: goExpr(res), typ: elem, done: true}
 }

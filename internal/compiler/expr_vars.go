@@ -342,7 +342,7 @@ func (f *fctx) genClassVarExpr(n parser.Node) expr {
 		f.assignTo(goExpr(k.GoName), f.coerceX(n, val, t))
 		f.classVarSet(k)
 		f.indent--
-		f.emit("}")
+		f.closeBlock()
 		return expr{x: goExpr(k.GoName), typ: t, done: true}
 	}
 	f.c.unsupported(f.f, n)

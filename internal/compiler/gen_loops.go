@@ -128,7 +128,7 @@ func (f *fctx) genWhileLoop(pred parser.Node, body *parser.StatementsNode, negat
 		f.buf.add(stmts)
 		f.emitStmtIn("\t", &ast.IfStmt{Init: nil, Cond: brk, Body: &ast.BlockStmt{}})
 		f.emitStmtIn("\t\t", &ast.BranchStmt{Tok: token.BREAK})
-		f.emit("\t}")
+		f.closeBlock()
 	}
 	f.indent++
 	f.applyNarrow(narrow)
@@ -138,7 +138,7 @@ func (f *fctx) genWhileLoop(pred parser.Node, body *parser.StatementsNode, negat
 	f.genStmts(body, tail{})
 	f.indent--
 	f.leaveBlock(saved)
-	f.emit("}")
+	f.closeBlock()
 	f.popLoop()
 	if body == nil || !blockBreaks(body) && !blockBreaksValue(body) {
 		f.applyNarrow(f.callNarrowing(pred)) // and it ran last before the loop ended, when no break leaves it
@@ -311,7 +311,7 @@ func (f *fctx) genDoWhile(pred parser.Node, body *parser.StatementsNode, negate 
 		f.genStmts(body, tail{})
 		f.indent--
 		f.leaveBlock(inner)
-		f.emit("}")
+		f.closeBlock()
 		f.label(l.next)
 	} else {
 		f.genStmts(body, tail{})
@@ -323,10 +323,10 @@ func (f *fctx) genDoWhile(pred parser.Node, body *parser.StatementsNode, negate 
 		f.openIf(nil, notCode(cond))
 	}
 	f.emitStmtIn("\t", &ast.BranchStmt{Tok: token.BREAK})
-	f.emit("}")
+	f.closeBlock()
 	f.indent--
 	f.leaveBlock(saved)
-	f.emit("}")
+	f.closeBlock()
 	f.popLoop()
 	if valued == nil || t.kind != tailAssign {
 		f.emptyTail(pred, t)
@@ -510,7 +510,7 @@ func (f *fctx) genBreakCatchValue(c *parser.CallNode, b *parser.BlockNode, t tai
 	f.exprStmt(callOf(funcLit("()")))
 	f.emitStmtIn("\t", &ast.DeferStmt{Call: goCall("rbBreakRecoverTo", "", strLit(bc.id), &ast.UnaryExpr{Op: token.AND, X: goExpr(tmp)})})
 	f.buf.add(body)
-	f.emit("}()")
+	f.closeBlock()
 	f.applyTail(c, expr{x: goExpr(tmp), typ: TAny{}}, t)
 }
 
@@ -534,7 +534,7 @@ func (f *fctx) genBreakCatch(c *parser.CallNode, b *parser.BlockNode, t tail) {
 	f.exprStmt(callOf(funcLit("()")))
 	f.emitStmtIn("\t", &ast.DeferStmt{Call: goCall("rbBreakRecover", "", strLit(bc.id))})
 	f.buf.add(body)
-	f.emit("}()")
+	f.closeBlock()
 }
 
 // blockBreaks reports a valueless `break` that leaves this block: not one inside a nested loop, block or definition.

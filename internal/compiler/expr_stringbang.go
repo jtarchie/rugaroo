@@ -200,7 +200,7 @@ func (f *fctx) safeStringBang(n *parser.CallNode, lv parser.Node, write func(exp
 	}
 	f.leaveBlock(saved)
 	f.indent--
-	f.emit("}")
+	f.closeBlock()
 	f.discardStmt(goIdentOr(res))
 	return expr{x: goExpr(res), typ: TAny{}}, true
 }
@@ -313,7 +313,7 @@ func (f *fctx) untypedStringEdit(n *parser.CallNode, lv parser.Node, onString fu
 	}
 	f.leaveBlock(saved)
 	f.indent--
-	f.emit("} else {")
+	f.elseBlock()
 	f.indent++
 	saved = f.enterBlock()
 	f.noStrIndexSet = true
@@ -326,7 +326,7 @@ func (f *fctx) untypedStringEdit(n *parser.CallNode, lv parser.Node, onString fu
 	}
 	f.leaveBlock(saved)
 	f.indent--
-	f.emit("}")
+	f.closeBlock()
 	f.emitStmtNote(assign([]ast.Expr{id("_")}, id(res)), "`x << a << b`: the chain reads x again, not this")
 	return expr{x: goExpr(res), typ: TAny{}}
 }
@@ -529,7 +529,7 @@ func (f *fctx) emitSlotWrite(src *parser.CallNode, set *parser.CallNode) {
 	r := f.genExpr(src.Receiver, nil)
 	f.openIf(nil, goCall("rbSlotShared", "", xOf(r)))
 	f.emitExprStmt(src, f.genExpr(set, nil))
-	f.emit("}")
+	f.closeBlock()
 }
 
 // elementTarget is a gem's `r.last`, `r.first` or `r[i]` (i a literal or a local) on a re-readable r: an Array slot a

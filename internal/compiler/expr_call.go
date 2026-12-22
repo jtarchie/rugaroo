@@ -274,7 +274,7 @@ func (f *fctx) genSafeNav(n *parser.CallNode) expr {
 		e := f.operandAgain(probe, once, call)
 		f.emitExprStmt(n, e)
 		f.indent--
-		f.emit("}")
+		f.closeBlock()
 		return expr{x: nil, typ: TVoid{}, stmt: true}
 	}
 	resT := optOf(probe.e.typ)
@@ -285,7 +285,7 @@ func (f *fctx) genSafeNav(n *parser.CallNode) expr {
 	e := f.operandAgain(probe, once, call)
 	f.assignTo(goExpr(tmp), f.coerceX(n, e, resT))
 	f.indent--
-	f.emit("}")
+	f.closeBlock()
 	return expr{x: goExpr(tmp), typ: resT}
 }
 

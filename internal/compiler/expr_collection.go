@@ -48,7 +48,7 @@ func (f *fctx) genSplatArray(n *parser.ArrayNode, elemT, hint Type) expr {
 				x := f.newTmp()
 				f.emitStmt(&ast.RangeStmt{Key: ast.NewIdent("_"), Value: goExpr(x), Tok: token.DEFINE, X: selX(&ast.ParenExpr{X: xOf(parts[i])}, "s"), Body: &ast.BlockStmt{}})
 				f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(out), "s")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("append", "", selX(goExpr(out), "s"), f.coerceX(el, expr{x: goExpr(x), typ: pt}, elemT))}})
-				f.emit("}")
+				f.closeBlock()
 				continue
 			}
 			f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(out), "s")}, Tok: token.ASSIGN, Rhs: []ast.Expr{spreadCall(ast.NewIdent("append"), selX(goExpr(out), "s"), selX(&ast.ParenExpr{X: f.coerceX(el, parts[i], at)}, "s"))}})
@@ -121,7 +121,7 @@ func (f *fctx) splatToArray(el parser.Node, sp *parser.SplatNode, e expr) expr {
 			f.caseClause(ast.NewIdent("nil")) // nil spreads as nothing
 		}
 		f.unionMiss(sw, u)
-		f.emit("}")
+		f.closeBlock()
 		return expr{x: goExpr(out), typ: at}
 	}
 	o, ok := e.typ.(TOpt)
@@ -138,7 +138,7 @@ func (f *fctx) splatToArray(el parser.Node, sp *parser.SplatNode, e expr) expr {
 	f.indent++
 	f.assignTo(goExpr(out), xOf(spread(inner)))
 	f.indent--
-	f.emit("}")
+	f.closeBlock()
 	return expr{x: goExpr(out), typ: probe.typ}
 }
 

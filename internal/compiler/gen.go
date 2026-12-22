@@ -154,7 +154,7 @@ func (f *fctx) genEnd(n *parser.PostExecutionNode) {
 	f.assignTo(goExpr(guard), ast.NewIdent("true"))
 	f.genStmt(call, tail{})
 	f.indent--
-	f.emit("}")
+	f.closeBlock()
 }
 
 // localKey names one Ruby local: Ruby scopes are the method and each
@@ -433,6 +433,20 @@ func (f *fctx) emit(format string, args ...any) {
 	}
 	f.buf = f.buf.push(string(f.lineBuf))
 }
+
+// closeBlock closes the block the last opener left open, with the closer that opener's node names (}, or }() and }) after a func literal).
+func (f *fctx) closeBlock() {
+	closer := "}"
+	if p := f.buf.parent; p != nil && len(p.items) > 0 {
+		if op := p.items[len(p.items)-1]; op.closer != "" && len(op.segs) == 0 {
+			closer = op.closer
+		}
+	}
+	f.emit("%s", closer)
+}
+
+// elseBlock ends an if's body and opens its else.
+func (f *fctx) elseBlock() { f.emit("} else {") }
 
 // lineOf emits a //line directive (column 1) for node n.
 func (f *fctx) lineOf(n parser.Node) {
@@ -1278,8 +1292,8 @@ func (f *fctx) returnUnwind(m *Method, namedRet bool) {
 		f.emitStmt(&ast.DeferStmt{Call: goCall("rbReturnRecover", "", ast.NewIdent("rbRetTok_"), funcLit("(v any)"))})
 		f.emitStmtIn("\t", &ast.IfStmt{Init: nil, Cond: &ast.BinaryExpr{X: ast.NewIdent("v"), Op: token.NEQ, Y: ast.NewIdent("nil")}, Body: &ast.BlockStmt{}}) // a nil-valued result stays ret_'s zero value
 		f.emitStmtIn("\t\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("ret_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{&ast.TypeAssertExpr{X: ast.NewIdent("v"), Type: goExpr(gt)}}})
-		f.emit("\t}")
-		f.emit("})")
+		f.closeBlock()
+		f.closeBlock()
 	}
 }
 

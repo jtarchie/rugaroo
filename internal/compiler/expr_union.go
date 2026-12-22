@@ -111,9 +111,9 @@ func (f *fctx) nilClassArm(n parser.Node, recv expr, name string, args []parser.
 	}
 	f.openIf(nil, optIsNil(goExpr(rt), recv.typ))
 	arm(nilRecv)
-	f.emit("} else {")
+	f.elseBlock()
 	arm(valRecv)
-	f.emit("}")
+	f.closeBlock()
 	if void {
 		return expr{x: nil, typ: TVoid{}, stmt: true}, true
 	}
@@ -277,7 +277,7 @@ func (f *fctx) unionSwitch(n parser.Node, subj ast.Expr, u TUnion, arm func(m Ty
 	}
 	f.unionMiss(sw, u)
 	f.switches--
-	f.emit("}")
+	f.closeBlock()
 	if tmp == "" {
 		return expr{typ: TVoid{}, done: true}
 	}
@@ -423,7 +423,7 @@ func (f *fctx) nilGuard(n parser.Node, recv expr, name string) expr {
 	code := f.pinX(recv.x)
 	f.openIf(nil, optIsNil(code, recv.typ))
 	f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("rbNoMethod", "", strLit(name), ast.NewIdent("nil"), ast.NewIdent("false")))})
-	f.emit("}")
+	f.closeBlock()
 	return withDeref(code, recv.typ, expr{typ: elem, bin: recv.bin, binDeps: recv.binDeps})
 }
 
@@ -447,14 +447,14 @@ func (f *fctx) nilFreeze(n parser.Node, recv expr, name string) expr {
 		e := f.genMethodCall(n, inner, name, nil, nil)
 		f.assignTo(goExpr(out), f.coerceX(n, e, recv.typ))
 		f.indent--
-		f.emit("}")
+		f.closeBlock()
 		return expr{x: goExpr(out), typ: recv.typ}
 	}
 	f.openIf(nil, optNotNil(rt, recv.typ))
 	f.indent++
 	f.discard(f.genMethodCall(n, inner, name, nil, nil))
 	f.indent--
-	f.emit("}")
+	f.closeBlock()
 	return expr{x: rt, typ: recv.typ}
 }
 
@@ -489,10 +489,10 @@ func (f *fctx) nilClassCall(n parser.Node, recv expr, name string, args []parser
 	f.assignTo(goExpr(tmp), f.coerceX(n, e, t))
 	f.indent--
 	if zero != nil {
-		f.emit("} else {")
+		f.elseBlock()
 		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{zero}})
 	}
-	f.emit("}")
+	f.closeBlock()
 	return expr{x: goExpr(tmp), typ: t}, true
 }
 

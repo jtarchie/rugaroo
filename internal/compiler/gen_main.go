@@ -130,7 +130,7 @@ func (f *fctx) genClassStmt0(cs *classStmt) {
 	// its own Go block: each statement's temporaries (and a unit's locals) restart in a fresh fctx
 	sub.indent++
 	f.emitStmt(&ast.BlockStmt{})
-	defer f.emit("}")
+	defer f.closeBlock()
 	sub.genBody(cs.Node, nil, tail{}, nil)
 	f.buf.add(sub.buf)
 }
@@ -324,7 +324,7 @@ func (f *fctx) genStandIn(n parser.Node, t tail) bool {
 	case *loadFile:
 		f.emitStmt(&ast.BlockStmt{})
 		f.buf.add(f.c.loadCode[n.file])
-		f.emit("}")
+		f.closeBlock()
 	case *classStmt:
 		f.genClassStmt(n)
 	case *parser.ConstantWriteNode:
@@ -405,7 +405,7 @@ func (f *fctx) genConstInit1(k *Const) {
 		f.assignTo(goExpr(name), goCall("rbBeginV", "", funcLit("() "+f.c.goType(typ))))
 		f.buf.add(sub.buf)
 		f.emitStmtIn("\t", &ast.ReturnStmt{Results: []ast.Expr{code}})
-		f.emit("})")
+		f.closeBlock()
 	}
 	if t := cmp.Or(k.first, k); t.guarded {
 		f.assignTo(constSet(t), ast.NewIdent("true"))

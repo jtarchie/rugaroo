@@ -92,7 +92,7 @@ func (f *fctx) runtimeExtend(n *parser.CallNode) (expr, bool) {
 	msg := fmt.Sprintf("rugaroo: extend at run time is not supported (%s:%d)", f.f.Name, f.f.line(n.Location.StartOffset))
 	f.openIf(nil, &ast.UnaryExpr{Op: token.NOT, X: &ast.ParenExpr{X: opChain(checks, token.LAND)}})
 	f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("NewNotImplementedError", "", goCall("Ref", "", goCall("String", "", strLit(msg)))))})
-	f.emit("}")
+	f.closeBlock()
 	return expr{x: goExpr(f.selfCode), typ: f.selfType}, true
 }
 
@@ -336,7 +336,7 @@ func (f *fctx) genIndexSplat(n *parser.CallNode) (expr, bool) {
 		given = binX(given, token.ADD, intLit("1"))
 	}
 	f.emitStmtIn("\t", panicX(argErrorX(methodCall(ast.NewIdent("fmt"), "Sprintf", strLit(fmt.Sprintf("wrong number of arguments (given %%d, expected %d..%d)", arities[0]+len(tail), arities[len(arities)-1]+len(tail))), given))))
-	f.emit("}")
+	f.closeBlock()
 	return expr{x: goExpr(out), typ: t}, true
 }
 

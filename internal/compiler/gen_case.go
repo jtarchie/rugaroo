@@ -125,7 +125,7 @@ func (f *fctx) genIntCase(n *parser.CaseNode, t tail, subj expr) bool {
 		f.define(key, goCall("Integer", "", intLit(strconv.FormatInt(spare, 10))))
 		f.openIf(nil, selX(xOf(subj), "ok"))
 		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{key}, Tok: token.ASSIGN, Rhs: []ast.Expr{selX(xOf(subj), "v")}})
-		f.emit("}")
+		f.closeBlock()
 	}
 	f.openSwitch(nil, key)
 	f.switches++
@@ -148,7 +148,7 @@ func (f *fctx) genIntCase(n *parser.CaseNode, t tail, subj expr) bool {
 	f.indent--
 	f.leaveBlock(saved)
 	f.switches--
-	f.emit("}")
+	f.closeBlock()
 	return true
 }
 
@@ -183,7 +183,7 @@ func (f *fctx) genCaseSwitch(n *parser.CaseNode, t tail, from int, arms []string
 	f.indent--
 	f.leaveBlock(saved)
 	f.switches--
-	f.emit("}")
+	f.closeBlock()
 }
 
 // caseAsIf is `case; when a, b then x; else y; end` as `if a || b then x else y end`.
@@ -395,7 +395,7 @@ func (f *fctx) genTypeCase(n *parser.CaseNode, t tail) {
 	f.indent--
 	f.leaveBlock(saved)
 	f.switches--
-	f.emit("}")
+	f.closeBlock()
 }
 
 // genBranch is an if/else branch's statements. In gem code a branch that does not compile (concurrent-ruby's
@@ -516,7 +516,7 @@ func (f *fctx) genCaseDefault(n *parser.CaseNode, t tail, subjT Type, subjLocal 
 		f.genStmts(numArm.Statements, t)
 		f.indent--
 		f.leaveBlock(inner)
-		f.emit("} else {")
+		f.elseBlock()
 		elseSaved = f.enterBlock()
 		f.indent++
 	}
@@ -531,7 +531,7 @@ func (f *fctx) genCaseDefault(n *parser.CaseNode, t tail, subjT Type, subjLocal 
 	if numArm != nil {
 		f.indent--
 		f.leaveBlock(elseSaved)
-		f.emit("}")
+		f.closeBlock()
 	}
 }
 

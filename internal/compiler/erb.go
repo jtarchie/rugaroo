@@ -325,7 +325,7 @@ func (f *fctx) genERBCall(n *parser.CallNode) (expr, bool) {
 	f.erbDepth--
 	f.f = savedFile
 	f.leaveBlock(savedBlock)
-	f.emit("}")
+	f.closeBlock()
 	if n.Name == "run" {
 		f.exprStmt(goCall("rbWriteOut", "", goCall("string", "", goExpr(tmp))))
 		return expr{x: nil, typ: TNil{}, stmt: true, done: true}, true

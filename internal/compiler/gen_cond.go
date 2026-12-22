@@ -66,16 +66,16 @@ func (f *fctx) genIf(n parser.Node, pred parser.Node, then parser.Node, els pars
 	switch e := els.(type) {
 	case nil:
 		if t.kind != tailNone {
-			f.emit("} else {")
+			f.elseBlock()
 			saved := f.enterBlock()
 			f.indent++
 			f.emptyTail(n, t)
 			f.indent--
 			f.leaveBlock(saved)
 		}
-		f.emit("}")
+		f.closeBlock()
 	case *parser.ElseNode:
-		f.emit("} else {")
+		f.elseBlock()
 		saved := f.enterBlock()
 		f.indent++
 		f.applyNarrow(elseNarrow)
@@ -83,7 +83,7 @@ func (f *fctx) genIf(n parser.Node, pred parser.Node, then parser.Node, els pars
 		f.genBranch(e.Statements, t)
 		f.indent--
 		f.leaveBranch(saved, e.Statements)
-		f.emit("}")
+		f.closeBlock()
 	case *parser.IfNode:
 		saved := f.enterBlock()
 		f.indent++
@@ -95,9 +95,9 @@ func (f *fctx) genIf(n parser.Node, pred parser.Node, then parser.Node, els pars
 			f.elseIf(body)
 			return
 		}
-		f.emit("} else {")
+		f.elseBlock()
 		f.buf.add(body)
-		f.emit("}")
+		f.closeBlock()
 	default:
 		f.c.unsupported(f.f, els)
 	}
@@ -526,7 +526,7 @@ func (f *fctx) condX(n parser.Node) (ast.Expr, []narrowInfo) {
 		f.openIf(nil, l)
 		f.buf.add(stmts)
 		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{r}})
-		f.emit("}")
+		f.closeBlock()
 		return ast.NewIdent(tmp), append(nl, nr...) // tmp holds only when both sides did
 	case *parser.OrNode:
 		lFalse := f.elseNarrowing(n.Left)
@@ -550,7 +550,7 @@ func (f *fctx) condX(n parser.Node) (ast.Expr, []narrowInfo) {
 		f.openIf(nil, notCond(l))
 		f.buf.add(stmts)
 		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{r}})
-		f.emit("}")
+		f.closeBlock()
 		return ast.NewIdent(tmp), nil
 	case *parser.CallNode:
 		if c, nw, ok := f.genCondCall(n); ok {

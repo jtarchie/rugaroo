@@ -206,7 +206,7 @@ func (f *fctx) flagCheck(fl *flagRet, out expr) expr {
 	}
 	f.methodExit(val)
 	f.indent--
-	f.emit("}")
+	f.closeBlock()
 	out.x = goExpr(tmp)
 	return out
 }
@@ -243,7 +243,7 @@ func (f *fctx) stopAfterYield(n parser.Node, e expr) expr {
 	f.indent++
 	f.methodExit(nil)
 	f.indent--
-	f.emit("}")
+	f.closeBlock()
 	return e
 }
 

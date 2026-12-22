@@ -431,7 +431,7 @@ func (c *Compiler) emitBody(m *Method, namedRet bool) methodBody {
 			f.openIf(nil, &ast.BinaryExpr{X: ast.NewIdent("blk"), Op: token.NEQ, Y: ast.NewIdent("nil")})
 			f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("p")}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.UnaryExpr{Op: token.AND, X: ast.NewIdent("blk")}}})
 			f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(optBlockGo)}, Tok: token.ASSIGN, Rhs: []ast.Expr{&ast.UnaryExpr{Op: token.AND, X: ast.NewIdent("p")}}})
-			f.emit("}")
+			f.closeBlock()
 			f.discardStmt(goIdentOr(optBlockGo))
 		}
 		if m.Iterator {
@@ -454,7 +454,7 @@ func (c *Compiler) emitBody(m *Method, namedRet bool) methodBody {
 	f.genBody(m.Node.Body, params, t, prologue)
 	if m.Iterator {
 		f.indent--
-		f.emit("}")
+		f.closeBlock()
 	}
 	body := f.buf.String()
 	c.astCheck(f, m, body)
@@ -506,5 +506,5 @@ func (f *fctx) fillDefault(missing ast.Expr, p Param) {
 	}
 	f.assignTo(goExpr(name), code)
 	f.indent--
-	f.emit("}")
+	f.closeBlock()
 }

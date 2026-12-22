@@ -150,13 +150,13 @@ func (f *fctx) genInArms(n parser.Node, subj expr, subjLocal *local, arms []pars
 	f.genStmts(in.Statements, t)
 	f.indent--
 	f.leaveBlock(saved)
-	f.emit("} else {")
+	f.elseBlock()
 	saved = f.enterBlock()
 	f.indent++
 	f.genInArms(n, subj, subjLocal, arms[1:], els, pm, t)
 	f.indent--
 	f.leaveBlock(saved)
-	f.emit("}")
+	f.closeBlock()
 }
 
 // splitGuard takes `pat if g` / `pat unless g` apart.
@@ -223,7 +223,7 @@ func (f *fctx) genMatchRequired(n *parser.MatchRequiredNode) expr {
 		f.indent++
 		f.patRaise(n, pm, subj)
 		f.indent--
-		f.emit("}")
+		f.closeBlock()
 	})
 	f.patWrap(pm, subj, code)
 	return expr{x: ast.NewIdent("nil"), typ: TNil{}, done: true}
@@ -290,7 +290,7 @@ func (f *fctx) patRaise(n parser.Node, pm *patMatch, subj expr) {
 		e := f.genExpr(&parser.CallNode{Location: n.GetLocation(), Receiver: recv, Name: "__for", Arguments: &parser.ArgumentsNode{Location: n.GetLocation(), Arguments: args}}, nil)
 		f.exprStmt(goCall("panic", "", f.withCause(e.x)))
 		f.indent--
-		f.emit("}")
+		f.closeBlock()
 	}
 	e := f.genNew(n, f.c.classes["NoMatchingPatternError"], nil, []expr{{x: goCall("String", "", msg), typ: strT}}, nil, nil)
 	f.exprStmt(goCall("panic", "", f.withCause(e.x)))
@@ -341,14 +341,14 @@ func (f *fctx) patIfInit(pm *patMatch, init ast.Stmt, cond ast.Expr, fail func()
 	f.indent--
 	f.leaveBlock(saved)
 	if pm.single && fail != nil {
-		f.emit("} else {")
+		f.elseBlock()
 		saved := f.enterBlock()
 		f.indent++
 		f.patFail(pm, fail)
 		f.indent--
 		f.leaveBlock(saved)
 	}
-	f.emit("}")
+	f.closeBlock()
 }
 
 // patFail records why a single pattern failed. Only the last failure counts, as MRI, so one that is not a missing key clears an earlier key failure (an alternative's).
@@ -550,7 +550,7 @@ func (f *fctx) patAlt(pm *patMatch, p *parser.AlternationPatternNode, subj expr,
 		default:
 			f.openIf(nil, &ast.UnaryExpr{Op: token.NOT, X: goExpr(hit)})
 			f.buf.add(c)
-			f.emit("}")
+			f.closeBlock()
 		}
 	}
 	f.openIf(nil, goIdentOr(hit))
@@ -559,7 +559,7 @@ func (f *fctx) patAlt(pm *patMatch, p *parser.AlternationPatternNode, subj expr,
 	then(subj)
 	f.indent--
 	f.leaveBlock(saved)
-	f.emit("}")
+	f.closeBlock()
 }
 
 // ---- array and find patterns
@@ -689,7 +689,7 @@ func (f *fctx) patFind(pm *patMatch, p *parser.FindPatternNode, subj expr, then 
 			pm.dead = dead
 			f.indent--
 			f.leaveBlock(saved)
-			f.emit("}")
+			f.closeBlock()
 			if deadInside {
 				pm.dead = true
 				if pm.single {

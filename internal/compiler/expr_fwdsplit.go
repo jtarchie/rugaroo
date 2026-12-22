@@ -128,7 +128,7 @@ func (f *fctx) genSplatSwitch(n *parser.CallNode) (expr, bool) {
 	}
 	f.caseClause(nil)
 	f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("NewArgumentError", "", goCall("Ref", "", goCall("String", "", methodCall(ast.NewIdent("fmt"), "Sprintf", &ast.BasicLit{Kind: token.STRING, Value: "\"wrong number of arguments (given %d, expected " + strconv.Itoa(arities[0]) + ".." + strconv.Itoa(arities[len(arities)-1]) + ")\""}, goCall("len", "", selX(xOf(xn.e), "s")))))))})
-	f.emit("}")
+	f.closeBlock()
 	return expr{x: goExpr(out), typ: t}, true
 }
 
@@ -163,12 +163,12 @@ func (f *fctx) genNilBlockSplit(n *parser.CallNode) (expr, bool) {
 	f.indent++
 	f.assignTo(goExpr(out), f.coerceX(n, f.genExpr(&without, nil), t))
 	f.indent--
-	f.emit("} else {")
+	f.elseBlock()
 	f.indent++
 	f.fwdSplit = true
 	f.assignTo(goExpr(out), f.coerceX(n, f.genExpr(n, nil), t))
 	f.fwdSplit = false
 	f.indent--
-	f.emit("}")
+	f.closeBlock()
 	return expr{x: goExpr(out), typ: t}, true
 }

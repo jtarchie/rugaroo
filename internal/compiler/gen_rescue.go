@@ -150,8 +150,8 @@ func (f *fctx) genBegin(n *parser.BeginNode, t tail) {
 		f.buf.add(call)
 		f.emitStmtIn("\t", &ast.IfStmt{Init: nil, Cond: &ast.UnaryExpr{Op: token.NOT, X: goExpr(retryFlag)}, Body: &ast.BlockStmt{}})
 		f.emitStmtIn("\t\t", &ast.BranchStmt{Tok: token.BREAK})
-		f.emit("\t}")
-		f.emit("}")
+		f.closeBlock()
+		f.closeBlock()
 	} else {
 		f.buf.add(call)
 	}
@@ -161,7 +161,7 @@ func (f *fctx) genBegin(n *parser.BeginNode, t tail) {
 			f.indent++
 			f.reissue(n, jumpKind(k))
 			f.indent--
-			f.emit("}")
+			f.closeBlock()
 		}
 	}
 	if w.endsRet {
@@ -227,10 +227,10 @@ func (f *fctx) genWrapper(n *parser.BeginNode, inner tail, w *wrapFrame) {
 			}
 			f.exprStmt(goCall("panic", "", ast.NewIdent("r_")))
 			f.indent--
-			f.emit("}")
+			f.closeBlock()
 			f.indent--
 			f.leaveBlock(saved)
-			f.emit("}()")
+			f.closeBlock()
 		}
 	})
 	if ran != "" {
@@ -255,11 +255,11 @@ func (f *fctx) genWrapper(n *parser.BeginNode, inner tail, w *wrapFrame) {
 			if pending != "" {
 				f.openIf(nil, &ast.BinaryExpr{X: goExpr(pending), Op: token.NEQ, Y: ast.NewIdent("nil")})
 				f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goExpr(pending))})
-				f.emit("}")
+				f.closeBlock()
 			}
 			f.indent--
 			f.leaveBlock(saved)
-			f.emit("}()")
+			f.closeBlock()
 		}
 	})
 	f.buf.add(ensure)
@@ -273,20 +273,20 @@ func (f *fctx) genWrapper(n *parser.BeginNode, inner tail, w *wrapFrame) {
 		f.exprStmt(goCall("rbBegin", "", funcLit("()")))
 		f.buf.add(rescue)
 		f.buf.add(body)
-		f.emit("})")
+		f.closeBlock()
 		f.openIf(nil, goIdentOr(ran))
 		saved := f.enterBlock()
 		f.indent++
 		f.genStmts(n.ElseClause.Statements, inner)
 		f.indent--
 		f.leaveBlock(saved)
-		f.emit("}")
+		f.closeBlock()
 	}
 	f.begins--
 	f.wrap = savedWrap
 	f.indent--
 	f.leaveBlock(saved)
-	f.emit("})")
+	f.closeBlock()
 }
 
 // hasRetry reports a `retry` in rescue clauses rc (not in a nested begin's own rescues, a block or a def).
@@ -368,7 +368,7 @@ func (f *fctx) genRescueClause(rc *parser.RescueNode, t tail) {
 	}
 	f.indent--
 	f.leaveBlock(saved)
-	f.emit("}")
+	f.closeBlock()
 }
 
 // bindRescue binds `rescue => name`. The name is a local of the enclosing
