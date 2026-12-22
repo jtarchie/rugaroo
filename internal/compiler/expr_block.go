@@ -812,7 +812,7 @@ func (f *fctx) genClosure(n parser.Node, block parser.Node, sig *BlockSig, env m
 	}
 	f.untypedRows = savedRows
 	f.indent--
-	if strings.Contains(b.String(), "\n//line ") {
+	if b.hasDirective(true) {
 		// the block's statements moved the line mapping; what follows it on the Go side is the call's line again. Only then: a block without its own directives (&:sym) would look to linters like it ends in blank lines.
 		f.lineOf(n)
 	}
@@ -827,11 +827,10 @@ func (f *fctx) genClosure(n parser.Node, block parser.Node, sig *BlockSig, env m
 	f.leaveRubyBlock(saved, savedRuby)
 	f.balanced()
 	f.buf = savedBuf
-	code := strings.TrimSpace(b.String())
 	if lit := closureLit(b); lit != nil {
-		return &closureExpr{FuncLit: lit, text: code}
+		return &closureExpr{FuncLit: lit, body: b}
 	}
-	return goExpr(code)
+	return goExpr(strings.TrimSpace(b.String()))
 }
 
 // bindClosureParams binds a closure's params as bindBlockParams does,

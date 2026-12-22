@@ -533,7 +533,7 @@ func renderFields(b *strings.Builder, fl *ast.FieldList) {
 func renderType(b *strings.Builder, x ast.Expr) {
 	switch x := x.(type) {
 	case *closureExpr:
-		b.WriteString(x.text)
+		b.WriteString(x.source())
 	case *ast.ArrayType:
 		b.WriteByte('[')
 		if x.Len != nil {
@@ -615,6 +615,7 @@ func emptyLit(goType string) ast.Expr {
 type closureExpr struct {
 	*ast.FuncLit
 	text string
+	body *stmtList // the statements text is rendered from, when it is first read
 }
 
 // closureLit is the func literal a closure's statement list holds as its one statement, or nil.

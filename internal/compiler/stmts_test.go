@@ -1,26 +1,26 @@
 package compiler
 
-import "testing"
+import (
+	"go/ast"
+	"testing"
+)
 
 func TestStmtListTree(t *testing.T) {
-	lines := []string{
-		"if x {\n",
-		"\ta(\"}\", '{') // }\n",
-		"} else {\n",
-		"\tfor i := 0; ; i++ {\n\t\tv := i\n",
-		"\t\tb(func() {\n\t\t\tc()\n\t\t})\n",
-		"\t}\n",
-		"}\n",
-		"d()\n",
-	}
 	root := &stmtList{}
-	cur, want := root, ""
-	for _, l := range lines {
-		cur, want = cur.push(l), want+l
-	}
+	cur := root.pushNode(&ast.IfStmt{Cond: ast.NewIdent("x"), Body: &ast.BlockStmt{}}, 0, "")
+	cur = cur.pushNode(&ast.ExprStmt{X: goCall("a", "", strLit("}"))}, 1, "}")
+	cur = cur.pushSeg(segElse, nil, 0)
+	cur = cur.pushNode(&ast.ForStmt{Body: &ast.BlockStmt{}}, 1, "")
+	cur = cur.pushNode(&ast.ExprStmt{X: goCall("b", "", funcLit("()"))}, 2, "")
+	cur = cur.pushNode(&ast.ExprStmt{X: goCall("c", "")}, 3, "")
+	cur = cur.pushSeg(segClose, nil, 2)
+	cur = cur.pushSeg(segClose, nil, 1)
+	cur = cur.pushSeg(segClose, nil, 0)
+	cur = cur.pushNode(&ast.ExprStmt{X: goCall("d", "")}, 0, "")
 	if cur != root {
 		t.Fatal("blocks left open")
 	}
+	want := "if x {\n\ta(\"}\") // }\n} else {\n\tfor {\n\t\tb(func() {\n\t\t\tc()\n\t\t})\n\t}\n}\nd()\n"
 	if got := root.String(); got != want {
 		t.Fatalf("render:\n%s\nwant:\n%s", got, want)
 	}

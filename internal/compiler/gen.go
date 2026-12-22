@@ -63,7 +63,6 @@ type fctx struct {
 	inMatchSet       bool   // generating genMatchSet's own match call
 	blockSig         *BlockSig
 	buf              *stmtList
-	lineBuf          []byte // emit's scratch
 	indent           int
 	tmp              int
 	pass             int  // 0 = ivar discovery, 1 = local analysis, 2 = emit
@@ -323,20 +322,12 @@ func (f *fctx) warn(n parser.Node, format string, args ...any) {
 	}
 }
 
-// emitStmt writes s as its text, the item keeping s: a line that opens or closes a block is text only.
+// emitStmt writes s; a statement that opens a block leaves the following statements in it until closeBlock.
 func (f *fctx) emitStmt(s ast.Stmt) { f.emitStmtIn("", s) }
 
 // emitStmtIn is emitStmt with the line led by tabs beyond the current indent.
 func (f *fctx) emitStmtIn(tabs string, s ast.Stmt) {
-	text, closer, _ := strings.Cut(tabs+goRenderStmt(s), "\x00")
-	f.emit("%s", text)
-	switch low, net := braceDepth(text); {
-	case low == 0 && net == 0:
-		f.buf.items[len(f.buf.items)-1].node = s
-	case low == 0 && net == 1: // an opener: its item, holding the body, is the parent's last
-		op := &f.buf.parent.items[len(f.buf.parent.items)-1]
-		op.node, op.closer = s, closer
-	}
+	f.buf = f.buf.pushNode(s, f.indent+len(tabs), "")
 }
 
 func (f *fctx) openIf(init ast.Stmt, cond ast.Expr) {
@@ -367,15 +358,13 @@ func (f *fctx) emitTreeIn(tabs string, s ast.Stmt) {
 		for _, b := range is.Body.List {
 			f.emitTreeIn(tabs+"\t", b)
 		}
-		f.emit("%s}", tabs)
+		f.closeIn(len(tabs))
 	}
 }
 
 // emitStmtNote writes s with a trailing comment, kept apart from the node for the printer.
 func (f *fctx) emitStmtNote(s ast.Stmt, note string) {
-	f.emit("%s // %s", goRenderStmt(s), note)
-	it := &f.buf.items[len(f.buf.items)-1]
-	it.node, it.note = s, note
+	f.buf = f.buf.pushNode(s, f.indent, note)
 }
 
 // label writes name: before the statement it labels.
@@ -420,33 +409,38 @@ func (f *fctx) varDecl(name, typ string, val ast.Expr) {
 	f.emitStmt(&ast.DeclStmt{Decl: &ast.GenDecl{Tok: token.VAR, Specs: []ast.Spec{spec}}})
 }
 
-func (f *fctx) emit(format string, args ...any) {
-	b := f.lineBuf[:0]
-	for range f.indent {
-		b = append(b, '\t')
-	}
-	b = fmt.Appendf(b, format, args...)
-	b = append(b, '\n')
-	f.lineBuf = b
-	if f.buf.parent == nil && f.probeDepth == 0 && strings.HasPrefix(strings.TrimLeft(string(f.lineBuf), " \t"), "}") {
-		panic("rugaroo: codegen closed a block it did not open: " + string(f.lineBuf))
-	}
-	f.buf = f.buf.push(string(f.lineBuf))
-}
-
 // closeBlock closes the block the last opener left open, with the closer that opener's node names (}, or }() and }) after a func literal).
-func (f *fctx) closeBlock() {
-	closer := "}"
-	if p := f.buf.parent; p != nil && len(p.items) > 0 {
-		if op := p.items[len(p.items)-1]; op.closer != "" && len(op.segs) == 0 {
-			closer = op.closer
-		}
+func (f *fctx) closeBlock() { f.closeIn(0) }
+
+func (f *fctx) closeIn(extra int) {
+	if f.buf.parent == nil {
+		f.unopened("}", extra)
+		return
 	}
-	f.emit("%s", closer)
+	f.buf = f.buf.pushSeg(segClose, nil, f.indent+extra)
 }
 
 // elseBlock ends an if's body and opens its else.
-func (f *fctx) elseBlock() { f.emit("} else {") }
+func (f *fctx) elseBlock() {
+	if f.buf.parent == nil {
+		f.unopened("} else {", 0)
+		return
+	}
+	f.buf = f.buf.pushSeg(segElse, nil, f.indent)
+}
+
+// unopened writes a closer with no open block as text, as a probe may; outside one it is a codegen bug.
+func (f *fctx) unopened(closer string, extra int) {
+	if f.probeDepth == 0 {
+		panic("rugaroo: codegen closed a block it did not open: " + closer)
+	}
+	f.buf.items = append(f.buf.items, stmtItem{text: tabs(f.indent+extra) + closer + "\n"})
+	if closer != "}" {
+		body := &stmtList{parent: f.buf}
+		f.buf.items[len(f.buf.items)-1].body = body
+		f.buf = body
+	}
+}
 
 // lineOf emits a //line directive (column 1) for node n.
 func (f *fctx) lineOf(n parser.Node) {

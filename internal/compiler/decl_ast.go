@@ -14,6 +14,8 @@ type methodBody struct {
 	list  []ast.Stmt
 	text  string
 	lines int
+	src   *stmtList // the rest of the text, rendered when read (source)
+	trim  bool      // src's last line, a //line directive, is left out
 }
 
 // prepend puts a statement first in the body, as text and as a node.
@@ -64,7 +66,7 @@ func funcText(fd *ast.FuncDecl, b methodBody) string {
 		if err != nil {
 			panic(fmt.Sprintf("rugaroo: printing a function header: %v", err))
 		}
-		return buf.String() + " {\n" + b.text + "}\n"
+		return buf.String() + " {\n" + b.source() + "}\n"
 	}
 	out, err := printFunc(fd, b.list, b.lines)
 	if err != nil {

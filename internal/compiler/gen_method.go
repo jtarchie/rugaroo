@@ -323,7 +323,7 @@ func (c *Compiler) emitMethod1(m *Method) {
 		fd = funcHead("", freeFuncName(m), c.typeParamDecl(m), self+comma(params), retDecl)
 	}
 	body := c.emitBody(m, namedRet)
-	if !c.isDirectMethod(m) && c.plainSelf(m) && selfWord.MatchString(body.text) { // the body is generated with self typed Self: name it the interface (decision 210)
+	if !c.isDirectMethod(m) && c.plainSelf(m) && body.namesSelf() { // the body is generated with self typed Self: name it the interface (decision 210)
 		body = body.prepend("type Self = "+c.plainSelfType(cls), typeAlias("Self", goExpr(c.plainSelfType(cls))))
 	}
 	c.funcDecl(fd, body)
@@ -456,17 +456,22 @@ func (c *Compiler) emitBody(m *Method, namedRet bool) methodBody {
 		f.indent--
 		f.closeBlock()
 	}
-	body := f.buf.String()
-	c.astCheck(f, m, body)
-	if i := strings.LastIndexByte(strings.TrimSuffix(body, "\n"), '\n') + 1; strings.HasPrefix(body[i:], "//line ") {
-		body = body[:i] // a last statement that emitted no Go (a trailing nil): its directive alone reads as a blank line to the whitespace linter
+	if c.env.ASTCheck {
+		c.astCheck(f, m, f.buf.String())
 	}
-	return bodyOf(f, body)
+	return bodyOf(f)
 }
 
-// bodyOf is f's statements as a tree, with body (its text) for a probe and for a statement still written as text.
-func bodyOf(f *fctx, body string) methodBody {
-	mb := methodBody{text: body, lines: 2*strings.Count(body, "\n") + 8}
+// bodyOf is f's statements as a tree, and as text, rendered only for a probe or a statement still written as text.
+func bodyOf(f *fctx) methodBody {
+	root := f.buf.root()
+	// a last statement that emitted no Go (a trailing nil): its directive alone reads as a blank line to the whitespace linter
+	mb := methodBody{src: root, trim: root.endsDirective()}
+	n := root.newlines()
+	if mb.trim {
+		n--
+	}
+	mb.lines = 2*n + 8
 	if f.probing() {
 		return mb
 	}
@@ -482,6 +487,23 @@ func bodyOf(f *fctx, body string) methodBody {
 	}
 	mb.list = list
 	return mb
+}
+
+// namesSelf: the body names Self, which a free func's body only may when it declares it.
+func (b methodBody) namesSelf() bool {
+	return selfWord.MatchString(b.text) || b.src != nil && b.src.mentions("Self")
+}
+
+// source is the body's text: text, then src rendered.
+func (b methodBody) source() string {
+	if b.src == nil {
+		return b.text
+	}
+	s := b.src.String()
+	if b.trim {
+		s = s[:strings.LastIndexByte(strings.TrimSuffix(s, "\n"), '\n')+1]
+	}
+	return b.text + s
 }
 
 // fillDefault runs a left-out param's default where Ruby does: in the callee, after the params before it.

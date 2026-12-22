@@ -36,17 +36,19 @@ func (c *Compiler) emitMain() {
 	}
 	list := []ast.Stmt{exprS(goCall("rbTrapSignals", "")), &ast.DeferStmt{Call: goCall("rbFlush", "")}, &ast.DeferStmt{Call: goCall("rbTopRecover", "")}}
 	text := "\trbTrapSignals()\n\tdefer rbFlush()\n\tdefer rbTopRecover()\n"
+	src := &stmtList{}
 	failed := false
 	add := func(b *stmtList, block bool) {
-		t := b.String()
 		nodes, err := b.toAST()
 		failed = failed || err != nil
 		if block { // top-level locals are file-scoped in Ruby: a Go block each
-			text += "\t{\n" + t + "\t}\n"
+			src.WriteString("\t{\n")
+			src.add(b)
+			src.WriteString("\t}\n")
 			list = append(list, &ast.BlockStmt{Lbrace: builtBlock, List: nodes})
 			return
 		}
-		text += t
+		src.add(b)
 		list = append(list, nodes...)
 	}
 	if len(bodies) == 1 { // one file: its top level is main's
@@ -63,7 +65,7 @@ func (c *Compiler) emitMain() {
 		}
 		list = list[:len(list)-1]
 	}
-	mb := methodBody{text: text, lines: 2*strings.Count(text, "\n") + 8}
+	mb := methodBody{text: text, src: src, lines: 2*(strings.Count(text, "\n")+src.newlines()) + 8}
 	if !failed {
 		mb.list = list
 	}

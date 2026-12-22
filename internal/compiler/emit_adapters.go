@@ -628,7 +628,7 @@ func (c *Compiler) adapterBody(cls *Class, e entry, s slot) methodBody {
 		case !noGo(res.x):
 			f.exprStmt(nodeOf(res))
 		}
-		return bodyOf(f, f.buf.String())
+		return bodyOf(f)
 	}
 	n := len(s.e.M.Params)
 	if req, maxArgs := arity(e.M); n < req || maxArgs >= 0 && n > maxArgs {
@@ -638,7 +638,7 @@ func (c *Compiler) adapterBody(cls *Class, e entry, s slot) methodBody {
 		} else {
 			f.exprStmt(goCall("rbArity", "", intLit(strconv.Itoa(n)), intLit(strconv.Itoa(req)), intLit(strconv.Itoa(maxArgs))))
 			f.emitStmtIn("\t", panicX(strLit("unreachable")))
-			return bodyOf(f, f.buf.String())
+			return bodyOf(f)
 		}
 	}
 	recv := expr{x: ast.NewIdent("self"), typ: TClass{C: cls}}
@@ -668,7 +668,7 @@ func (c *Compiler) adapterBody(cls *Class, e entry, s slot) methodBody {
 	case !noGo(res.x):
 		f.exprStmt(nodeOf(res))
 	}
-	return bodyOf(f, f.buf.String())
+	return bodyOf(f)
 }
 
 // restSlot reports a slot of only `*args` that m, with positional parameters alone, answers by argument count.
@@ -708,7 +708,7 @@ func (c *Compiler) restAdapterBody(f *fctx, cls *Class, e entry, s slot) methodB
 	}
 	f.exprStmt(goCall("rbArity", "", goCall("len", "", ast.NewIdent("rest_")), intLit(strconv.Itoa(req)), intLit(strconv.Itoa(maxArgs))))
 	f.emitStmtIn("\t", panicX(strLit("unreachable")))
-	return bodyOf(f, f.buf.String())
+	return bodyOf(f)
 }
 
 // seqAdapterSig renders the iter.Seq adapter a closure override of an
@@ -915,7 +915,7 @@ func (c *Compiler) dynAdapterBody(cls *Class, e entry, s slot) methodBody {
 	} else {
 		f.returnStmt(f.coerceX(nil, expr{x: call, typ: TAny{}}, ret))
 	}
-	return bodyOf(f, f.buf.String())
+	return bodyOf(f)
 }
 
 // goLiteralDefault is a parameter default an adapter can pass as Go: a Symbol, Integer, String or boolean literal (matrix's

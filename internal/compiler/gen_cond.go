@@ -825,15 +825,12 @@ func (f *fctx) narrowLocal(name string) *local {
 // elseIf hangs body's leading if on the open if as } else if, its blocks and segments moved over whole.
 func (f *fctx) elseIf(body *stmtList) {
 	it := body.items[0]
-	f.emit("} else %s", strings.TrimSpace(it.text))
+	f.buf = f.buf.pushSeg(segElseIf, it.node, f.indent)
 	f.buf.add(it.body)
-	f.buf.parent.items[len(f.buf.parent.items)-1].segs[len(f.buf.parent.items[len(f.buf.parent.items)-1].segs)-1].node = it.node
 	for _, sg := range it.segs {
-		f.emit("%s", strings.TrimSpace(sg.text))
+		f.buf = f.buf.pushSeg(sg.kind, sg.node, f.indent)
 		if sg.body != nil {
 			f.buf.add(sg.body)
-			op := &f.buf.parent.items[len(f.buf.parent.items)-1]
-			op.segs[len(op.segs)-1].node = sg.node
 		}
 	}
 	f.buf.add(&stmtList{items: body.items[1:]})

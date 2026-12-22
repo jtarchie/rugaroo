@@ -39,14 +39,14 @@ func (s *stmtList) toAST() ([]ast.Stmt, error) {
 	for _, it := range s.items {
 		if it.node == nil {
 			if commentOnly(it.text) {
-				for l := range strings.SplitSeq(strings.TrimSpace(it.text), "\n") {
+				for l := range strings.SplitSeq(strings.TrimSpace(it.textOf()), "\n") {
 					if l = strings.TrimSpace(l); l != "" {
 						put(&commentStmt{text: l})
 					}
 				}
 				continue
 			}
-			return nil, fmt.Errorf("text item %q", strings.TrimSpace(it.text))
+			return nil, fmt.Errorf("text item %q", strings.TrimSpace(it.textOf()))
 		}
 		st, err := it.filled()
 		if err != nil {
@@ -85,7 +85,7 @@ func commentOnly(text string) bool {
 }
 
 // filled is the item's node with its block and segments' blocks put in place; the node itself is not changed.
-func (it stmtItem) filled() (ast.Stmt, error) {
+func (it *stmtItem) filled() (ast.Stmt, error) {
 	if it.body == nil {
 		return it.node, nil
 	}
@@ -119,7 +119,7 @@ func (it stmtItem) filled() (ast.Stmt, error) {
 	}
 	st, ok := fillOpen(it.node, body).(ast.Stmt)
 	if !ok || st == it.node {
-		return nil, fmt.Errorf("opener %q holds no open func literal", strings.TrimSpace(it.text))
+		return nil, fmt.Errorf("opener %q holds no open func literal", strings.TrimSpace(it.textOf()))
 	}
 	return st, nil
 }
@@ -151,22 +151,21 @@ type notedStmt struct {
 }
 
 // plainClose: the block ends at its first segment, a bare closer.
-func (it stmtItem) plainClose() error {
+func (it *stmtItem) plainClose() error {
 	if len(it.segs) != 1 || it.segs[0].body != nil {
-		return fmt.Errorf("block %q closes with %d segments", strings.TrimSpace(it.text), len(it.segs))
+		return fmt.Errorf("block %q closes with %d segments", strings.TrimSpace(it.textOf()), len(it.segs))
 	}
 	return nil
 }
 
 // elseOf hangs the item's } else { segments on c.
-func (it stmtItem) elseOf(c *ast.IfStmt) error {
+func (it *stmtItem) elseOf(c *ast.IfStmt) error {
 	cur := c
 	for _, sg := range it.segs {
-		t := strings.TrimSpace(sg.text)
 		switch {
 		case sg.body == nil:
 			return nil
-		case t == "} else {":
+		case sg.kind == segElse:
 			b, err := blockOf(sg.body)
 			if err != nil {
 				return err
@@ -176,14 +175,14 @@ func (it stmtItem) elseOf(c *ast.IfStmt) error {
 			in, ok := sg.node.(*ast.IfStmt)
 			b, err := blockOf(sg.body)
 			if !ok || err != nil {
-				return fmt.Errorf("segment %q: %w", t, err)
+				return fmt.Errorf("an else if segment: %w", err)
 			}
 			c := *in
 			c.Body = b
 			cur.Else = &c
 			cur = &c
 		default:
-			return fmt.Errorf("segment %q", t)
+			return fmt.Errorf("segment kind %d", sg.kind)
 		}
 	}
 	return nil
