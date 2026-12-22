@@ -120,3 +120,66 @@ func firstDiff(a, b string) string {
 	}
 	return "lengths differ"
 }
+
+// Node units must print and resolve as their text would: the pruner reads Doc, Pos, End and Ident.Obj (stage 7c, decision 587).
+func TestGoOutNodeUnits(t *testing.T) {
+	build := func(asText bool) (*token.FileSet, *ast.File, *goOut) {
+		var o goOut
+		nodes := []*nodeUnit{
+			{decl: funcOf("", "b", "", "x T", "", exprS(goCall("c", "[T, int]", id("x"))))},
+			{decl: varDeclOf("v", leaf("Tuple2[T, int]"), nil), oneLine: true},
+			{decl: funcOf("(self T)", "M", "", "", "int", retX(id("v"))), oneLine: true, tight: true},
+		}
+		o.add("// header\n\npackage main\n\ntype T int\n\n//line x.rb:1\n")
+		for i, n := range nodes {
+			o.add("//line y.rb:" + strconv.Itoa(i+1) + "\n")
+			if asText {
+				o.add(n.text())
+			} else {
+				o.units = append(o.units, goUnit{node: n})
+			}
+			if !n.tight {
+				o.add("\n")
+			}
+		}
+		o.add("func c[A, B any](A) {}\n")
+		fset := token.NewFileSet()
+		f, err := o.file(fset)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fset, f, &o
+	}
+	show := func(fset *token.FileSet, f *ast.File, o *goOut) string {
+		out, err := printChunks(fset, f, func(p token.Pos) int { return o.vline(fset, p) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		var b strings.Builder
+		b.Write(out)
+		for _, d := range f.Decls {
+			if d.End() <= declStart(d) {
+				b.WriteString("bad span\n")
+			}
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			if x, ok := n.(*ast.Ident); ok {
+				at := "-"
+				if x.Obj != nil {
+					at = strconv.Itoa(o.vline(fset, x.Obj.Pos()))
+				}
+				b.WriteString(x.Name + "->" + at + "\n")
+			}
+			return true
+		})
+		return b.String()
+	}
+	want, got := show(build(true)), show(build(false))
+	if got != want {
+		t.Fatalf("nodes differ from their text:\n%s", firstDiff(want, got))
+	}
+	_, f, _ := build(false)
+	if b := f.Decls[1].(*ast.FuncDecl); b.Doc == nil || len(b.Doc.List) != 2 {
+		t.Fatalf("b's doc %v, want both directives", b.Doc)
+	}
+}
