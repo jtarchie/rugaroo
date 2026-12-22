@@ -188,7 +188,8 @@ What is left of the gap is the node count itself (14% more allocations than text
 dropped for showing nothing in time: a non-allocating ancestor check (`Class.allAncestors` is 14% of allocation
 counts in both compilers), stack buffers for the renderers (worse), sharing more names. Not attempted: parsing the
 prelude's Go lazily (005_word_count parses 3,242 declarations to keep 521, about 12% of its allocation, in both
-compilers), which needs the pruner's index to work without parsed declarations.
+compilers), which needs the pruner's index to work without parsed declarations. Measured later and dropped: at most
+25 ms per compile (`codegen-on-trees-2026-12.md`).
 
 Text by design, not to be converted: Go type names (`goType`), wrapper bodies until emission, messages, map keys,
 package var text, the prelude's Go files.

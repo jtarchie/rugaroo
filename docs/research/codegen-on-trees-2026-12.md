@@ -16,7 +16,8 @@ One correction to the premise first. Passes over the generated Go's tree are not
 | peephole cleanup | ~1,500 sites per 100k lines, all of them shapes Go's compiler already erases | no runtime value |
 | `go/types` over the output in-process | +10-15% compile time, plus 0.5-1.8 s to load std from source | debug lane at most |
 | drop linker-dead functions after generation | not re-measured | already answered in `dce-earlier-2026-12.md` |
-| reuse the inference probe's tree | infer + emit is ~2.1 s of object_test's compile; format is 5.7 s | wrong phase; see below |
+| reuse the inference probe's tree | infer + emit is ~2.1 s of object_test's compile | small; see below |
+| lazy parse of prelude Go | at most 25 ms per compile (−6.5% on a small program, −0.2% on a large one) | not worth its machinery |
 
 ## Programs
 
@@ -112,14 +113,26 @@ A real but small gain, for a small change.
 
 ## Where compile time is
 
-`RUGAROO_TIMING=1` on object_test prints its phases twice (two passes): emit 0.83 + 0.75 s, infer 0.30 + 0.22 s, ivars 0.29 + 0.23 s, format 2.0 + 3.7 s. Reusing a probe's tree for the final emit can save part of the infer and emit rows. The format phase (place, resolve, prune, print) is the large one, and the untried lever there is the one already in `go-ast-codegen-2026-12.md`: parse a prelude Go declaration only when the pruner keeps it (005_word_count parses 3,242 to keep 521).
+`RUGAROO_TIMING=1` on object_test prints its phases twice (two passes): emit 0.83 + 0.75 s, infer 0.30 + 0.22 s, ivars 0.29 + 0.23 s, format 2.0 + 3.7 s. Reusing a probe's tree for the final emit can save part of the infer and emit rows.
+
+The format row is not printing or parsing. A CPU profile of the same compile (`RUGAROO_CPUPROFILE`, 10.4 s): `formatGo` 4.68 s, of which `emitNext` 3.04 s (the dispatchers and Dyn wrappers written as the pruner reaches them: `dynWrappers` 2.0 s), `goOut.file` 0.48 s and `printChunks` 0.46 s. `Class.lookup` is 0.73 s across phases.
+
+### Lazy parse of prelude Go: measured, not built
+
+The lever `go-ast-codegen-2026-12.md` left open was to parse a `prelude/go` declaration only when the pruner keeps it. Measured before building:
+
+- All 89 files (1.15 MB, 1,852 declarations) parse in 23 ms: 343k allocations, 11 MB. Tokenizing them alone, which any splitter needs some of, is 11 ms.
+- Kept by bytes: 005_word_count 7%, 116_cuba_web 39%, object_test 30%.
+- **The real ceiling.** A throwaway switch that left out every file the finished program kept nothing from (a list made from the output, so a perfect oracle at file granularity; it over-skipped one file, so the true figure is a little lower): 005_word_count 410 to 383 ms (−6.5%), hello world 392 to 367 ms, object_test 10.20 to 10.17 s (−0.2%). Medians of 15 (3 for object_test).
+
+So at most 25 ms per compile, whatever the program's size. Building it means an index of each file's names made without parsing, the pruner asking for a file when it reaches one of them (methods, receiver types, `var _` initialisers and `init` included), and either a changed declaration order in the output or new placement code to keep it. That is not worth 25 ms. Not built.
 
 ## Recommendation
 
 *Item 1 is built: decision 588.*
 
 1. **Index loop in the Array copies.** In `specializeSelf`, when the copy is for `Array` and the program has not defined its own `Array#each`, emit `for i := 0; i < len(self.s); i++` for a range over `self.Each()`. The guard matters: MRI's `Enumerable#inject` on an Array does call a redefined `each` (unlike `count` and `sum`, which are C on Array; decision 402). It re-reads the length each step, as `Array_Each` does, so a block that changes the receiver sees what it sees today. It needs a new decision and a test with an overridden `Array#each`. Expected: 0 to −7% on the benchmarks, up to −43% on an `inject`-heavy loop.
-2. **Lazy prelude Go parse**, for compile time. Separate change; it would have helped the text compiler equally.
+2. ~~Lazy prelude Go parse.~~ Measured after this list was written: 25 ms per compile at most (section above). Dropped.
 3. **Nothing else from this list.** Dedupe, peephole, in-process type-check and a general block inliner each measured at or near zero.
 
 What trees do buy, and what this pass did not measure, is cheaper *new* lowerings: each further case of decisions 387/389/402 is a rewrite of nodes that are already there, with no parse in front of it. Whether a given one is worth adding is still decided by a hand experiment like the one above.
