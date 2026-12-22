@@ -127,12 +127,40 @@ The lever `go-ast-codegen-2026-12.md` left open was to parse a `prelude/go` decl
 
 So at most 25 ms per compile, whatever the program's size. Building it means an index of each file's names made without parsing, the pruner asking for a file when it reaches one of them (methods, receiver types, `var _` initialisers and `init` included), and either a changed declaration order in the output or new placement code to keep it. That is not worth 25 ms. Not built.
 
+### The fixed cost of a small program
+
+`puts "hi"` takes 388 ms through the CLI with the caches off (80 ms when the output cache hits, 45 ms for the process to start and print usage), against 405 ms for 005_word_count: a small compile is almost all fixed cost.
+
+**Profiling on macOS misleads here.** A Go CPU profile put 33-50% of the samples in `runtime.madvise`, while `/usr/bin/time` gave 0.5 s of system time for a run whose profile showed 3.8 s there. The numbers below are from Linux (`GOOS=linux`, an `alpine` container): one process compiling the program 35 times, the last 30 profiled, 348 ms each.
+
+| share of the compile | what |
+|---:|---|
+| 43% | `emitProgram`: 35% is `emitMethod`, every prelude method's body, each generated twice (decision 13's analysis run, then the emitting run: 13% and 11%) |
+| 42% | `formatGo`: parsing the text units 15% (the prelude's Go is 23 ms of it), placing node units 12%, the pruner's sweep 6%, resolving names 6%, printing 3%, `emitNext` 2% |
+| 7% | `link` |
+| 6% | `discoverIvars` |
+| 2% | `loadPrelude` (the parsed prelude is cached in the process) |
+
+So the fixed cost is generating the whole core library and then pruning most of it: 005_word_count's output keeps 521 functions.
+
+**The ceiling of not generating what is pruned.** A throwaway switch made `emitMethod` skip each prelude method whose Go name the finished program does not declare (the list read from a first compile's output, so an oracle; a name matching as a suffix was kept too). In-process medians of 30:
+
+| program | all prelude methods | only the kept ones |
+|---|---:|---:|
+| `puts "hi"` | 325 ms | 203 ms (−38%) |
+| 005_word_count | 335 ms | 224 ms (−33%) |
+
+The output differed in 22 and 130 lines (a few helpers and one class that only a skipped method had kept alive), so the figure is a ceiling, not a result. In absolute terms it is about 120 ms per compile whatever the program's size: a third of a small compile, about 1% of object_test's.
+
+Emitting a prelude method only when the pruner reaches its name is the lever. The pieces exist: `formatGo` already asks `next(reached, selected, kept)` for forwarders, dispatchers and tables in batches until nothing new is reached (decisions 49, 431, 432). What it would have to settle: everything generating a body records for later emitters (instances asked for, dispatchers used, constant tables), the order of declarations in the output, and `errPruneIncomplete`'s rule that tables go out after the last dispatcher. Not designed here.
+
 ## Recommendation
 
 *Item 1 is built: decision 588.*
 
 1. **Index loop in the Array copies.** In `specializeSelf`, when the copy is for `Array` and the program has not defined its own `Array#each`, emit `for i := 0; i < len(self.s); i++` for a range over `self.Each()`. The guard matters: MRI's `Enumerable#inject` on an Array does call a redefined `each` (unlike `count` and `sum`, which are C on Array; decision 402). It re-reads the length each step, as `Array_Each` does, so a block that changes the receiver sees what it sees today. It needs a new decision and a test with an overridden `Array#each`. Expected: 0 to −7% on the benchmarks, up to −43% on an `inject`-heavy loop.
 2. ~~Lazy prelude Go parse.~~ Measured after this list was written: 25 ms per compile at most (section above). Dropped.
-3. **Nothing else from this list.** Dedupe, peephole, in-process type-check and a general block inliner each measured at or near zero.
+3. **Emit a prelude method only when it is reached**, for compile time: up to a third of a small compile (section above). It needs its own design first.
+4. **Nothing else from this list.** Dedupe, peephole, in-process type-check and a general block inliner each measured at or near zero.
 
 What trees do buy, and what this pass did not measure, is cheaper *new* lowerings: each further case of decisions 387/389/402 is a rewrite of nodes that are already there, with no parse in front of it. Whether a given one is worth adding is still decided by a hand experiment like the one above.
