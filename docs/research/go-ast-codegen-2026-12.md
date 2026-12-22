@@ -111,7 +111,7 @@ Cleanup stage so far (6a-6l, same gate):
   hand-rendered key). They stay text until emission; the tree version is in history for a design that does not pay per
   wrapper (a key that does not need the rewritten body, or bodies built once per owner).
 
-Still text, measured after 6l (non-test files): `goRender` 78, `.src()` 98, `f.emit` 7, `strings.Join` 173,
+Still text, measured after 6l (non-test files): `goRender` 72, `.src()` 98, `f.emit` 7, `strings.Join` 173,
 `fmt.Sprintf` 341 (most of the last two are type and signature text, names and messages, not expressions).
 
 - The block tree is still read from the brace depth of each statement's text (`stmtList.push`), so `emitStmtIn`
