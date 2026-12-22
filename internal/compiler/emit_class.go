@@ -3,6 +3,7 @@ package compiler
 import (
 	"go/ast"
 	"go/token"
+	"iter"
 	"regexp"
 	"slices"
 	"strconv"
@@ -71,15 +72,19 @@ func (c *Compiler) emitClassType(cls *Class) {
 
 // publicEntries lists the entries that make up a class's Go interface:
 // public, non-generic methods.
-func (c *Compiler) publicEntries(cls *Class) []entry {
-	var out []entry
-	for _, e := range cls.methodSet() {
-		if staticPrivate(e.M) || e.M.generic() || e.M.Name == "initialize" {
-			continue
+func (c *Compiler) publicEntries(cls *Class) iter.Seq2[int, entry] { // a sequence, not a slice: forwarders ask for every class's in each round
+	return func(yield func(int, entry) bool) {
+		i := 0
+		for _, e := range cls.methodSet() {
+			if staticPrivate(e.M) || e.M.generic() || e.M.Name == "initialize" {
+				continue
+			}
+			if !yield(i, e) {
+				return
+			}
+			i++
 		}
-		out = append(out, e)
 	}
-	return out
 }
 
 // userTypeLine maps a user class's struct or module's constraint to its `class`/`module` line, so a Go error in it points at Ruby and `rugaroo web` can tell the type, and what it names, from the prelude's.
