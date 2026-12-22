@@ -644,6 +644,9 @@ func (p *pruner) settleMade() {
 	for changed := true; changed; {
 		changed = false
 		for _, g := range p.genCalls {
+			if len(p.addrOf[g.fd]) == 0 { // most callees point at none: skip listing their parameters each round
+				continue
+			}
 			for i, pt := range fieldTypes(g.fd.Type.Params) {
 				t, ok := pt.(*ast.Ident)
 				if !ok || i >= len(g.call.Args) || !p.addrOf[g.fd][t.Name] {
