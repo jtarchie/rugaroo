@@ -107,299 +107,364 @@ func renamed(x ast.Expr, from, to string) (ast.Expr, bool) {
 
 // goRenderStmt is a statement built by emitStmt's helpers as Go text.
 func goRenderStmt(s ast.Stmt) string {
-	var b strings.Builder
+	return string(renderStmt(make([]byte, 0, 64), s))
+}
+
+// renderList writes xs joined by ", ".
+func renderList(b []byte, xs []ast.Expr) []byte {
+	for i, x := range xs {
+		if i > 0 {
+			b = append(b, ", "...)
+		}
+		b = render(b, x)
+	}
+	return b
+}
+
+func renderStmt(b []byte, s ast.Stmt) []byte {
 	switch s := s.(type) {
 	case *ast.AssignStmt:
-		b.WriteString(strings.Join(renderAll(s.Lhs), ", "))
-		b.WriteString(" " + s.Tok.String() + " ")
-		b.WriteString(strings.Join(renderAll(s.Rhs), ", "))
+		b = renderList(b, s.Lhs)
+		b = append(b, ' ')
+		b = append(b, s.Tok.String()...)
+		b = append(b, ' ')
+		b = renderList(b, s.Rhs)
 	case *ast.ReturnStmt:
-		b.WriteString("return")
+		b = append(b, "return"...)
 		if len(s.Results) > 0 {
-			b.WriteString(" " + strings.Join(renderAll(s.Results), ", "))
+			b = append(b, ' ')
+			b = renderList(b, s.Results)
 		}
 	case *ast.ExprStmt:
-		render(&b, s.X)
+		b = render(b, s.X)
 	case *ast.IncDecStmt:
-		render(&b, s.X)
-		b.WriteString(s.Tok.String())
+		b = render(b, s.X)
+		b = append(b, s.Tok.String()...)
 	case *ast.BranchStmt:
-		b.WriteString(s.Tok.String())
+		b = append(b, s.Tok.String()...)
 		if s.Label != nil {
-			b.WriteString(" " + s.Label.Name)
+			b = append(b, ' ')
+			b = append(b, s.Label.Name...)
 		}
 	case *ast.DeferStmt:
-		b.WriteString("defer ")
-		render(&b, s.Call)
+		b = append(b, "defer "...)
+		b = render(b, s.Call)
 	case *ast.GoStmt:
-		b.WriteString("go ")
-		render(&b, s.Call)
+		b = append(b, "go "...)
+		b = render(b, s.Call)
 	case *ast.DeclStmt:
 		spec := s.Decl.(*ast.GenDecl).Specs[0].(*ast.ValueSpec)
-		b.WriteString("var ")
+		b = append(b, "var "...)
 		for i, n := range spec.Names {
 			if i > 0 {
-				b.WriteString(", ")
+				b = append(b, ", "...)
 			}
-			b.WriteString(n.Name)
+			b = append(b, n.Name...)
 		}
 		if spec.Type != nil {
-			b.WriteString(" " + goRender(spec.Type))
+			b = append(b, ' ')
+			b = render(b, spec.Type)
 		}
 		if len(spec.Values) > 0 {
-			b.WriteString(" = " + strings.Join(renderAll(spec.Values), ", "))
+			b = append(b, " = "...)
+			b = renderList(b, spec.Values)
 		}
 	case *ast.IfStmt:
-		b.WriteString("if " + goRenderInit(s.Init) + goRender(s.Cond) + " {")
+		b = append(b, "if "...)
+		b = renderInit(b, s.Init)
+		b = render(b, s.Cond)
+		b = append(b, " {"...)
 	case *ast.SwitchStmt:
-		b.WriteString("switch " + goRenderInit(s.Init))
+		b = append(b, "switch "...)
+		b = renderInit(b, s.Init)
 		if s.Tag != nil {
-			b.WriteString(goRender(s.Tag) + " ")
+			b = render(b, s.Tag)
+			b = append(b, ' ')
 		}
-		b.WriteString("{")
+		b = append(b, '{')
 	case *ast.TypeSwitchStmt:
-		b.WriteString("switch " + goRenderStmt(s.Assign) + " {")
+		b = append(b, "switch "...)
+		b = renderStmt(b, s.Assign)
+		b = append(b, " {"...)
 	case *ast.ForStmt, *ast.RangeStmt:
-		b.WriteString(goRenderLoop(s))
+		b = renderLoop(b, s)
 	case *ast.BlockStmt:
-		b.WriteString("{")
+		b = append(b, '{')
 	case *ast.LabeledStmt:
-		b.WriteString(s.Label.Name + ":")
+		b = append(b, s.Label.Name...)
+		b = append(b, ':')
 	case *ast.CaseClause:
 		if s.List == nil {
-			b.WriteString("default:")
+			b = append(b, "default:"...)
 		} else {
-			b.WriteString("case " + strings.Join(renderAll(s.List), ", ") + ":")
+			b = append(b, "case "...)
+			b = renderList(b, s.List)
+			b = append(b, ':')
 		}
 	case *commentStmt:
-		b.WriteString(s.text)
+		b = append(b, s.text...)
 	case *notedStmt:
-		b.WriteString(goRenderStmt(s.Stmt) + " // " + s.note)
+		b = renderStmt(b, s.Stmt)
+		b = append(b, " // "...)
+		b = append(b, s.note...)
 	case *leadStmt:
-		b.WriteString(strings.Join(s.lead, "\n") + "\n" + goRenderStmt(s.Stmt))
+		for _, l := range s.lead {
+			b = append(b, l...)
+			b = append(b, '\n')
+		}
+		b = renderStmt(b, s.Stmt)
 	default:
 		panic("rugaroo: goRenderStmt: no text for " + fmt.Sprintf("%T", s))
 	}
-	return b.String()
+	return b
 }
 
-// goRenderNested is a statement inside a one-line func literal: goRenderStmt stops at a block's opening brace, and this goes on through its body.
-func goRenderNested(s ast.Stmt) string {
-	body := func(list []ast.Stmt) string {
-		parts := make([]string, len(list))
-		for i, st := range list {
-			parts[i] = goRenderNested(st)
-		}
-		if len(parts) == 0 {
-			return "}"
-		}
-		return " " + strings.Join(parts, "; ") + " }"
-	}
+// renderNested writes a statement inside a one-line func literal: renderStmt stops at a block's opening brace, and this goes on through its body.
+func renderNested(b []byte, s ast.Stmt) []byte {
+	b = renderStmt(b, s)
 	switch s := s.(type) {
 	case *ast.IfStmt:
-		out := goRenderStmt(s) + body(s.Body.List)
+		b = renderNestedBody(b, s.Body.List, true)
 		if s.Else != nil {
-			out += " else " + goRenderNested(s.Else)
+			b = append(b, " else "...)
+			b = renderNested(b, s.Else)
 		}
-		return out
 	case *ast.BlockStmt:
-		return goRenderStmt(s) + body(s.List)
+		b = renderNestedBody(b, s.List, true)
 	case *ast.SwitchStmt:
-		return goRenderStmt(s) + body(s.Body.List)
+		b = renderNestedBody(b, s.Body.List, true)
 	case *ast.TypeSwitchStmt:
-		return goRenderStmt(s) + body(s.Body.List)
+		b = renderNestedBody(b, s.Body.List, true)
 	case *ast.ForStmt:
-		return goRenderStmt(s) + body(s.Body.List)
+		b = renderNestedBody(b, s.Body.List, true)
 	case *ast.RangeStmt:
-		return goRenderStmt(s) + body(s.Body.List)
+		b = renderNestedBody(b, s.Body.List, true)
 	case *ast.CaseClause:
-		return strings.TrimSuffix(goRenderStmt(s)+body(s.Body), " }")
+		b = renderNestedBody(b, s.Body, false)
 	case *ast.LabeledStmt:
-		return goRenderStmt(s) + " " + goRenderNested(s.Stmt)
+		b = append(b, ' ')
+		b = renderNested(b, s.Stmt)
 	}
-	return goRenderStmt(s)
+	return b
 }
 
-// goRenderLines is a block literal's statements, one per line, nested blocks opened out.
-func goRenderLines(list []ast.Stmt) string {
-	var b strings.Builder
+// renderNestedBody writes a block's statements after its header on the same line; closed: and its " }".
+func renderNestedBody(b []byte, list []ast.Stmt, closed bool) []byte {
+	if len(list) == 0 {
+		return append(b, '}')
+	}
+	for i, st := range list {
+		if i == 0 {
+			b = append(b, ' ')
+		} else {
+			b = append(b, "; "...)
+		}
+		b = renderNested(b, st)
+	}
+	if closed {
+		b = append(b, " }"...)
+	}
+	return b
+}
+
+// renderLines writes a block literal's statements, one per line, nested blocks opened out.
+func renderLines(b []byte, list []ast.Stmt) []byte {
 	for _, s := range list {
-		b.WriteString(goRenderMulti(s) + "\n")
+		b = renderMulti(b, s)
+		b = append(b, '\n')
 	}
-	return b.String()
+	return b
 }
 
-func goRenderMulti(s ast.Stmt) string {
+func renderMulti(b []byte, s ast.Stmt) []byte {
+	b = renderStmt(b, s)
 	switch s := s.(type) {
 	case *ast.IfStmt:
-		out := goRenderStmt(s) + "\n" + goRenderLines(s.Body.List) + "}"
+		b = renderBlock(b, s.Body.List)
 		if s.Else != nil {
-			out += " else " + goRenderMulti(s.Else)
+			b = append(b, " else "...)
+			b = renderMulti(b, s.Else)
 		}
-		return out
 	case *ast.BlockStmt:
-		return goRenderStmt(s) + "\n" + goRenderLines(s.List) + "}"
+		b = renderBlock(b, s.List)
 	case *ast.SwitchStmt:
-		return goRenderStmt(s) + "\n" + goRenderLines(s.Body.List) + "}"
+		b = renderBlock(b, s.Body.List)
 	case *ast.TypeSwitchStmt:
-		return goRenderStmt(s) + "\n" + goRenderLines(s.Body.List) + "}"
+		b = renderBlock(b, s.Body.List)
 	case *ast.ForStmt:
-		return goRenderStmt(s) + "\n" + goRenderLines(s.Body.List) + "}"
+		b = renderBlock(b, s.Body.List)
 	case *ast.RangeStmt:
-		return goRenderStmt(s) + "\n" + goRenderLines(s.Body.List) + "}"
+		b = renderBlock(b, s.Body.List)
 	case *ast.CaseClause:
-		return strings.TrimSuffix(goRenderStmt(s)+"\n"+goRenderLines(s.Body), "\n")
+		for _, st := range s.Body {
+			b = append(b, '\n')
+			b = renderMulti(b, st)
+		}
 	case *ast.LabeledStmt:
-		return goRenderStmt(s) + "\n" + goRenderMulti(s.Stmt)
+		b = append(b, '\n')
+		b = renderMulti(b, s.Stmt)
 	}
-	return goRenderStmt(s)
+	return b
 }
 
-// goRenderLoop is a for or range header through its opening brace.
-func goRenderLoop(s ast.Stmt) string {
-	var b strings.Builder
+func renderBlock(b []byte, list []ast.Stmt) []byte {
+	return append(renderLines(append(b, '\n'), list), '}')
+}
+
+// renderLoop writes a for or range header through its opening brace.
+func renderLoop(b []byte, s ast.Stmt) []byte {
 	switch s := s.(type) {
 	case *ast.ForStmt:
-		b.WriteString("for ")
+		b = append(b, "for "...)
 		switch {
 		case s.Init != nil || s.Post != nil:
 			if s.Init != nil {
-				b.WriteString(goRenderStmt(s.Init))
+				b = renderStmt(b, s.Init)
 			}
-			b.WriteString("; ")
+			b = append(b, "; "...)
 			if s.Cond != nil {
-				b.WriteString(goRender(s.Cond))
+				b = render(b, s.Cond)
 			}
-			b.WriteString("; ")
+			b = append(b, "; "...)
 			if s.Post != nil {
-				b.WriteString(goRenderStmt(s.Post))
+				b = renderStmt(b, s.Post)
 			}
-			b.WriteString(" ")
+			b = append(b, ' ')
 		case s.Cond != nil:
-			b.WriteString(goRender(s.Cond) + " ")
+			b = render(b, s.Cond)
+			b = append(b, ' ')
 		}
-		b.WriteString("{")
+		b = append(b, '{')
 	case *ast.RangeStmt:
-		b.WriteString("for ")
+		b = append(b, "for "...)
 		if s.Key != nil {
-			b.WriteString(goRender(s.Key))
+			b = render(b, s.Key)
 			if s.Value != nil {
-				b.WriteString(", " + goRender(s.Value))
+				b = append(b, ", "...)
+				b = render(b, s.Value)
 			}
-			b.WriteString(" " + s.Tok.String() + " ")
+			b = append(b, ' ')
+			b = append(b, s.Tok.String()...)
+			b = append(b, ' ')
 		}
-		b.WriteString("range " + goRender(s.X) + " {")
+		b = append(b, "range "...)
+		b = render(b, s.X)
+		b = append(b, " {"...)
 	}
-	return b.String()
+	return b
 }
 
-// goRenderInit is an if or switch header's init statement and its "; ", or "" without one.
-func goRenderInit(s ast.Stmt) string {
-	if s == nil {
-		return ""
+// renderInit writes an if or switch header's init statement and its "; ", nothing without one.
+func renderInit(b []byte, s ast.Stmt) []byte {
+	if s != nil {
+		b = renderStmt(b, s)
+		b = append(b, "; "...)
 	}
-	return goRenderStmt(s) + "; "
+	return b
 }
 
 // goRender is x as Go text: text leaves as they are, so a tree of goCall and leaves renders as the concatenation it replaced.
 func goRender(x ast.Expr) string {
-	var b strings.Builder
-	render(&b, x)
-	return b.String()
+	return string(render(make([]byte, 0, 64), x))
 }
 
-func render(b *strings.Builder, x ast.Expr) {
+func render(b []byte, x ast.Expr) []byte {
 	switch x := x.(type) {
 	case *ast.Ident:
-		b.WriteString(x.Name)
+		b = append(b, x.Name...)
 	case *ast.CallExpr:
-		render(b, x.Fun)
-		b.WriteByte('(')
+		b = render(b, x.Fun)
+		b = append(b, '(')
 		for i, a := range x.Args {
 			if i > 0 {
-				b.WriteString(", ")
+				b = append(b, ", "...)
 			}
-			render(b, a)
+			b = render(b, a)
 		}
 		if x.Ellipsis.IsValid() {
-			b.WriteString("...")
+			b = append(b, "..."...)
 		}
-		b.WriteByte(')')
+		b = append(b, ')')
 	case *ast.BasicLit:
-		b.WriteString(x.Value)
+		b = append(b, x.Value...)
 	case *ast.UnaryExpr:
-		b.WriteString(x.Op.String())
-		render(b, x.X)
+		b = append(b, x.Op.String()...)
+		b = render(b, x.X)
 	case *ast.SelectorExpr:
-		render(b, x.X)
-		b.WriteByte('.')
-		b.WriteString(x.Sel.Name)
+		b = render(b, x.X)
+		b = append(b, '.')
+		b = append(b, x.Sel.Name...)
 	case *ast.ParenExpr:
-		b.WriteByte('(')
-		render(b, x.X)
-		b.WriteByte(')')
+		b = append(b, '(')
+		b = render(b, x.X)
+		b = append(b, ')')
 	case *ast.StarExpr:
-		b.WriteByte('*')
-		render(b, x.X)
+		b = append(b, '*')
+		b = render(b, x.X)
 	case *ast.TypeAssertExpr:
-		render(b, x.X)
-		b.WriteString(".(")
+		b = render(b, x.X)
+		b = append(b, ".("...)
 		if x.Type == nil {
-			b.WriteString("type")
+			b = append(b, "type"...)
 		} else {
-			render(b, x.Type)
+			b = render(b, x.Type)
 		}
-		b.WriteByte(')')
+		b = append(b, ')')
 	case *ast.IndexExpr:
-		render(b, x.X)
-		b.WriteByte('[')
-		render(b, x.Index)
-		b.WriteByte(']')
+		b = render(b, x.X)
+		b = append(b, '[')
+		b = render(b, x.Index)
+		b = append(b, ']')
 	case *ast.BinaryExpr:
-		render(b, x.X)
-		b.WriteString(" " + x.Op.String() + " ")
-		render(b, x.Y)
+		b = render(b, x.X)
+		b = append(b, ' ')
+		b = append(b, x.Op.String()...)
+		b = append(b, ' ')
+		b = render(b, x.Y)
 	case *ast.KeyValueExpr:
-		render(b, x.Key)
-		b.WriteString(": ")
-		render(b, x.Value)
+		b = render(b, x.Key)
+		b = append(b, ": "...)
+		b = render(b, x.Value)
 	case *ast.CompositeLit:
-		render(b, x.Type)
-		b.WriteByte('{')
+		b = render(b, x.Type)
+		b = append(b, '{')
 		for i, e := range x.Elts {
 			if i > 0 {
-				b.WriteString(", ")
+				b = append(b, ", "...)
 			}
-			render(b, e)
+			b = render(b, e)
 		}
-		b.WriteByte('}')
+		b = append(b, '}')
 	case *ast.IndexListExpr:
-		render(b, x.X)
-		b.WriteByte('[')
+		b = render(b, x.X)
+		b = append(b, '[')
 		for i, e := range x.Indices {
 			if i > 0 {
-				b.WriteString(", ")
+				b = append(b, ", "...)
 			}
-			render(b, e)
+			b = render(b, e)
 		}
-		b.WriteByte(']')
+		b = append(b, ']')
 	case *ast.SliceExpr:
-		render(b, x.X)
-		b.WriteByte('[')
+		b = render(b, x.X)
+		b = append(b, '[')
 		if x.Low != nil {
-			render(b, x.Low)
+			b = render(b, x.Low)
 		}
-		b.WriteByte(':')
+		b = append(b, ':')
 		if x.High != nil {
-			render(b, x.High)
+			b = render(b, x.High)
 		}
-		b.WriteByte(']')
+		b = append(b, ']')
 	case *ast.Ellipsis, *ast.FuncType, *ast.FuncLit, *ast.ArrayType, *ast.MapType, *ast.InterfaceType, *closureExpr:
-		renderType(b, x)
+		b = renderType(b, x)
 	case nil:
 	default:
-		_ = printer.Fprint(b, token.NewFileSet(), x) // a node built as Go syntax, not by goCall
+		var sb strings.Builder
+		_ = printer.Fprint(&sb, token.NewFileSet(), x) // a node built as Go syntax, not by goCall
+		b = append(b, sb.String()...)
 	}
+	return b
 }
 
 // rbAsCall is rbAs[want](x, "name"), the checked conversion of an untyped value.
@@ -506,96 +571,107 @@ func funcLit(sig string) *ast.FuncLit {
 }
 
 // renderSig writes a signature's parameters and results as codegen spells them.
-func renderSig(b *strings.Builder, ft *ast.FuncType) {
-	b.WriteByte('(')
-	renderFields(b, ft.Params)
-	b.WriteByte(')')
+func renderSig(b []byte, ft *ast.FuncType) []byte {
+	b = append(b, '(')
+	b = renderFields(b, ft.Params)
+	b = append(b, ')')
 	if ft.Results == nil || len(ft.Results.List) == 0 {
-		return
+		return b
 	}
 	if r := ft.Results.List; len(r) == 1 && len(r[0].Names) == 0 {
-		b.WriteByte(' ')
-		render(b, r[0].Type)
-		return
+		b = append(b, ' ')
+		b = render(b, r[0].Type)
+		return b
 	}
-	b.WriteString(" (")
-	renderFields(b, ft.Results)
-	b.WriteByte(')')
+	b = append(b, " ("...)
+	b = renderFields(b, ft.Results)
+	b = append(b, ')')
+	return b
 }
 
-func renderFields(b *strings.Builder, fl *ast.FieldList) {
+func renderFields(b []byte, fl *ast.FieldList) []byte {
 	if fl == nil {
-		return
+		return b
 	}
 	for i, fd := range fl.List {
 		if i > 0 {
-			b.WriteString(", ")
+			b = append(b, ", "...)
 		}
 		for j, n := range fd.Names {
 			if j > 0 {
-				b.WriteString(", ")
+				b = append(b, ", "...)
 			}
-			b.WriteString(n.Name)
+			b = append(b, n.Name...)
 		}
 		if len(fd.Names) > 0 {
-			b.WriteByte(' ')
+			b = append(b, ' ')
 		}
-		render(b, fd.Type)
+		b = render(b, fd.Type)
 	}
+	return b
 }
 
 // renderType writes a type, or a func literal; an opener's literal leaves a NUL where its body goes.
-func renderType(b *strings.Builder, x ast.Expr) {
+func renderType(b []byte, x ast.Expr) []byte {
 	switch x := x.(type) {
 	case *closureExpr:
-		b.WriteString(x.source())
+		b = append(b, x.source()...)
 	case *ast.ArrayType:
-		b.WriteByte('[')
+		b = append(b, '[')
 		if x.Len != nil {
-			render(b, x.Len)
+			b = render(b, x.Len)
 		}
-		b.WriteByte(']')
-		render(b, x.Elt)
+		b = append(b, ']')
+		b = render(b, x.Elt)
 	case *ast.MapType:
-		b.WriteString("map[")
-		render(b, x.Key)
-		b.WriteByte(']')
-		render(b, x.Value)
+		b = append(b, "map["...)
+		b = render(b, x.Key)
+		b = append(b, ']')
+		b = render(b, x.Value)
 	case *ast.Ellipsis:
-		b.WriteString("...")
-		render(b, x.Elt)
+		b = append(b, "..."...)
+		b = render(b, x.Elt)
 	case *ast.FuncType:
-		b.WriteString("func")
-		renderSig(b, x)
+		b = append(b, "func"...)
+		b = renderSig(b, x)
 	case *ast.FuncLit:
-		b.WriteString("func")
-		renderSig(b, x.Type)
-		b.WriteString(" {")
+		b = append(b, "func"...)
+		b = renderSig(b, x.Type)
+		b = append(b, " {"...)
 		if x.Body == openBody {
-			b.WriteByte(0)
+			b = append(b, 0)
 		}
 		if x.Body != nil && x.Body.Lbrace == builtBlock && len(x.Body.List) > 0 { // a statement per line, as the placer prints it: line budgets count this text's newlines
-			b.WriteString("\n" + goRenderLines(x.Body.List) + "}")
-			return
+			b = append(b, '\n')
+			b = renderLines(b, x.Body.List)
+			b = append(b, '}')
+			return b
 		}
 		if x.Body != nil && len(x.Body.List) > 0 { // a one-line literal: defer func() { *p.s = v }()
 			for i, s := range x.Body.List {
-				b.WriteString(map[bool]string{true: " ", false: "; "}[i == 0] + goRenderNested(s))
+				if i == 0 {
+					b = append(b, ' ')
+				} else {
+					b = append(b, "; "...)
+				}
+				b = renderNested(b, s)
 			}
-			b.WriteByte(' ')
+			b = append(b, ' ')
 		}
-		b.WriteByte('}')
+		b = append(b, '}')
 	case *ast.InterfaceType:
-		b.WriteString("interface{")
+		b = append(b, "interface{"...)
 		for _, m := range x.Methods.List {
-			b.WriteString(" " + m.Names[0].Name)
-			renderSig(b, m.Type.(*ast.FuncType))
+			b = append(b, ' ')
+			b = append(b, m.Names[0].Name...)
+			b = renderSig(b, m.Type.(*ast.FuncType))
 		}
 		if len(x.Methods.List) > 0 {
-			b.WriteByte(' ')
+			b = append(b, ' ')
 		}
-		b.WriteByte('}')
+		b = append(b, '}')
 	}
+	return b
 }
 
 // dynIface is interface{ name(...any) any }, the shape every Dyn wrapper has.

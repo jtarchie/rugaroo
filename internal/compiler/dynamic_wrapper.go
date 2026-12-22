@@ -510,7 +510,7 @@ func (c *Compiler) dynWrapperBody(cls *Class, e *entry) string {
 	env["Self"] = recv.typ
 	cls.containerEnv(env)
 	c.emitDynCall(f, e, recv, env, true)
-	return f.buf.String()
+	return f.buf.textIn(&c.bodyScratch)
 }
 
 // emitDynCall emits a call to e from an `args ...any` list: MRI's arity check, each argument converted (TypeError), then the typed call, one arm per count of optional arguments; mix adds the numeric coercion arms, which name the receiver `self`.

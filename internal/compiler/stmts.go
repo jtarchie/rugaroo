@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"bytes"
 	"go/ast"
 	"slices"
 	"strings"
@@ -121,13 +122,38 @@ func holdsOpen(x ast.Expr) bool {
 // textOf is the item's line as codegen writes it, rendered from its node the first time it is read.
 func (it *stmtItem) textOf() string {
 	if it.text == "" && it.node != nil {
-		line, closer, _ := strings.Cut(goRenderStmt(it.node), "\x00")
-		if it.note != "" {
-			line += " // " + it.note
+		b := renderStmt(append(make([]byte, 0, 64), tabs(it.indent)...), it.node)
+		if line, closer, ok := strings.Cut(string(b), "\x00"); ok {
+			if it.note != "" {
+				line += " // " + it.note
+			}
+			it.text, it.closer = line+"\n", closer
+			return it.text
 		}
-		it.text, it.closer = tabs(it.indent)+line+"\n", closer
+		it.text = string(it.writeNote(b))
 	}
 	return it.text
+}
+
+func (it *stmtItem) writeNote(b []byte) []byte {
+	if it.note != "" {
+		b = append(b, " // "...)
+		b = append(b, it.note...)
+	}
+	return append(b, '\n')
+}
+
+// writeTo writes the item's line to b; a line no later read needs is not kept on the item.
+func (it *stmtItem) writeTo(b []byte) []byte {
+	if it.text != "" || it.node == nil || it.body != nil { // an opener's closer comes from its cached rendering
+		return append(b, it.textOf()...)
+	}
+	at := len(b)
+	b = renderStmt(append(b, tabs(it.indent)...), it.node)
+	if bytes.IndexByte(b[at:], 0) >= 0 {
+		panic("rugaroo: a statement holding an open func literal opened no block: " + string(b[at:]))
+	}
+	return it.writeNote(b)
 }
 
 // textOf is the segment's line; op is the item it closes, first whether it is op's first segment.
@@ -189,9 +215,14 @@ func (s *stmtList) Len() int { return len(s.items) }
 
 // String is the whole body from its root: a probe may leave a block open, and what it emitted still counts.
 func (s *stmtList) String() string {
-	var b strings.Builder
-	s.root().render(&b)
-	return b.String()
+	return string(s.root().render(nil))
+}
+
+// textIn is String rendered in scratch, which the caller reuses for the next body: one allocation, the string's.
+func (s *stmtList) textIn(scratch *[]byte) string {
+	b := s.root().render((*scratch)[:0])
+	*scratch = b
+	return string(b)
 }
 
 func (s *stmtList) root() *stmtList {
@@ -201,21 +232,22 @@ func (s *stmtList) root() *stmtList {
 	return s
 }
 
-func (s *stmtList) render(b *strings.Builder) {
+func (s *stmtList) render(b []byte) []byte {
 	for i := range s.items {
 		it := &s.items[i]
-		b.WriteString(it.textOf())
+		b = it.writeTo(b)
 		if it.body != nil {
-			it.body.render(b)
+			b = it.body.render(b)
 		}
 		for j := range it.segs {
 			sg := &it.segs[j]
-			b.WriteString(sg.textOf(it, j == 0))
+			b = append(b, sg.textOf(it, j == 0)...)
 			if sg.body != nil {
-				sg.body.render(b)
+				b = sg.body.render(b)
 			}
 		}
 	}
+	return b
 }
 
 // newlines is how many lines String writes, counted from the nodes without rendering them.
@@ -683,25 +715,24 @@ func (s *stmtList) hasSuffix(suffix string) bool {
 
 // textUpTo is the item's text through its bodies, stopping before open, the body writing is still in.
 func (it *stmtItem) textUpTo(open *stmtList) string {
-	var b strings.Builder
-	b.WriteString(it.textOf())
+	b := []byte(it.textOf())
 	if it.body == open {
-		return b.String()
+		return it.text
 	}
 	if it.body != nil {
-		it.body.render(&b)
+		b = it.body.render(b)
 	}
 	for j := range it.segs {
 		sg := &it.segs[j]
-		b.WriteString(sg.textOf(it, j == 0))
+		b = append(b, sg.textOf(it, j == 0)...)
 		if sg.body == open {
-			return b.String()
+			return string(b)
 		}
 		if sg.body != nil {
-			sg.body.render(&b)
+			b = sg.body.render(b)
 		}
 	}
-	return b.String()
+	return string(b)
 }
 
 // bareExpr: s renders as a leaf's text alone, which may be blank or a //line directive.

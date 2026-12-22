@@ -302,6 +302,7 @@ type pathCache struct {
 	realPaths      map[string]string         // realPath per path, for this compile (c.real)
 	requireTargets map[string]string         // findRequire per required name, for this compile
 	reCache        map[string]*regexp.Regexp // c.re's compiled patterns
+	bodyScratch    []byte                    // dynWrapperBody renders each body here before copying it out
 }
 
 // tableState: what emitTables reads (see tableInputs) and the tables' bookkeeping.
