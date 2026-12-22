@@ -333,7 +333,7 @@ func (f *fctx) genClassVarExpr(n parser.Node) expr {
 		}
 		// unset reads as nil: assign it then, as MRI's ||= does (or when it holds nil or false)
 		cond := ast.Expr(&ast.UnaryExpr{Op: token.NOT, X: constSet(k)})
-		if c := f.truthyQuiet(expr{x: goExpr(k.GoName), typ: t}); goRender(c) != "" {
+		if c := f.truthyQuiet(expr{x: goExpr(k.GoName), typ: t}); !noGo(c) {
 			cond = &ast.BinaryExpr{X: cond, Op: token.LOR, Y: &ast.UnaryExpr{Op: token.NOT, X: &ast.ParenExpr{X: c}}}
 		}
 		f.openIf(nil, cond)

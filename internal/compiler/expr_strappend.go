@@ -605,7 +605,7 @@ func (f *fctx) plusAppend(name string, depth uint32, loc parser.Location, args [
 	if li == nil || f.plusAppendWhy(name) != "" || f.pass == 2 && !li.appended { // pass 2's buffer was declared from pass 1's verdict
 		return expr{}, false
 	}
-	codes := make([]string, len(args))
+	codes := make([]ast.Expr, len(args))
 	for i, a := range args {
 		x := f.genExpr(a, str)
 		if typeEq(x.typ, opt) { // MRI's TypeError for `s + nil` (decision 393)
@@ -614,10 +614,11 @@ func (f *fctx) plusAppend(name string, depth uint32, loc parser.Location, args [
 			x = f.nilUnwrap(a, x, str)
 			f.nilArg = prev
 		}
-		codes[i] = x.src()
+		codes[i] = x.x
 		if len(args) > 1 {
-			codes[i] = f.newTmp()
-			f.define(goExpr(codes[i]), goCall("String", "", xOf(x)))
+			tmp := f.newTmp()
+			f.define(id(tmp), goCall("String", "", xOf(x)))
+			codes[i] = id(tmp)
 		}
 	}
 	li.appended, li.plusBuf = true, true
@@ -625,9 +626,9 @@ func (f *fctx) plusAppend(name string, depth uint32, loc parser.Location, args [
 	f.strNoteAll(at)
 	f.strCheckAppend(at, "rbStrAppend (+=)")
 	buf := f.appendBufRef(name)
-	code := goExpr(f.genExpr(&parser.LocalVariableReadNode{Name: name, Depth: depth, Location: loc}, nil).src())
+	code := f.genExpr(&parser.LocalVariableReadNode{Name: name, Depth: depth, Location: loc}, nil).x
 	for _, c := range codes {
-		code = callOf(ast.NewIdent("rbStrAppend"), buf, code, goExpr(c))
+		code = callOf(ast.NewIdent("rbStrAppend"), buf, code, c)
 	}
 	return expr{x: code, typ: str}, true
 }
@@ -799,20 +800,20 @@ func (f *fctx) userAppend(n *parser.CallNode) (expr, bool) {
 		if len(args) == 0 || links[i].Name == "<<" && len(args) != 1 {
 			f.errorf(links[i], "wrong number of arguments for String#%s", links[i].Name)
 		}
-		codes := make([]string, len(args))
+		codes := make([]ast.Expr, len(args))
 		for j, a := range args { // MRI's concat evaluates every argument before it appends
 			if isSplat(a) {
 				f.errorf(a, "a splat argument to String#%s is not supported", n.Name)
 			}
-			codes[j] = goRender(f.appendArgCode(n.Name, a, f.genExpr(a, nil)))
+			codes[j] = f.appendArgCode(n.Name, a, f.genExpr(a, nil))
 			if len(args) > 1 {
 				tmp := f.newTmp()
-				f.define(goExpr(tmp), goCall("String", "", goExpr(codes[j])))
-				codes[j] = tmp
+				f.define(goExpr(tmp), goCall("String", "", codes[j]))
+				codes[j] = id(tmp)
 			}
 		}
 		for _, c := range codes {
-			write(expr{x: goCall("rbStrAppend", "", buf, xOf(f.genExpr(lv, nil)), goExpr(c)), typ: str})
+			write(expr{x: goCall("rbStrAppend", "", buf, xOf(f.genExpr(lv, nil)), c), typ: str})
 		}
 	}
 	v := f.genExpr(lv, nil)
@@ -824,14 +825,15 @@ func (f *fctx) userSetbyte(n *parser.CallNode) (expr, bool) {
 	if f.lenient() || n.Name != "setbyte" || n.Block != nil || n.IsSAFE_NAVIGATION() || f.c.classes["String"].lookup(n.Name) != nil {
 		return expr{}, false
 	}
-	var why, buf string
+	var why string
+	var buf ast.Expr
 	str := f.cls("String")
 	switch r := n.Receiver.(type) {
 	case *parser.LocalVariableReadNode:
 		if !typeEq(f.probeType(r, nil), str) {
 			return expr{}, false
 		}
-		why, buf = f.appendWhy(r.Name), goRender(f.appendBufRef(r.Name))
+		why, buf = f.appendWhy(r.Name), f.appendBufRef(r.Name)
 		if li := f.localInfo(r.Name); li != nil && why == "" {
 			li.appended = true
 		}
@@ -839,7 +841,7 @@ func (f *fctx) userSetbyte(n *parser.CallNode) (expr, bool) {
 		if !typeEq(f.probeType(r, nil), str) {
 			return expr{}, false
 		}
-		why, buf = f.ivarSetbyteWhy(r.Name), "&"+ivarBuf(r.Name)
+		why, buf = f.ivarSetbyteWhy(r.Name), addr(id(ivarBuf(r.Name)))
 		if why == "" {
 			if f.ivarBufs == nil {
 				f.ivarBufs = map[string]bool{}
@@ -863,7 +865,7 @@ func (f *fctx) userSetbyte(n *parser.CallNode) (expr, bool) {
 		f.define(goExpr(codes[j]), goCall("Integer", "", f.coerceX(a, f.genExpr(a, intT), intT)))
 	}
 	_, write, _ := f.stringBangTarget(n, n.Receiver)
-	write(expr{x: goCall("rbStrSetbyte", "", goExpr(buf), xOf(f.genExpr(n.Receiver, nil)), goExpr(codes[0]), goExpr(codes[1])), typ: str})
+	write(expr{x: goCall("rbStrSetbyte", "", buf, xOf(f.genExpr(n.Receiver, nil)), goExpr(codes[0]), goExpr(codes[1])), typ: str})
 	return expr{x: goExpr(codes[1]), typ: intT, stmt: true, done: true}, true
 }
 
@@ -926,7 +928,7 @@ func (f *fctx) userRebind(n *parser.CallNode) (expr, bool) {
 	}
 	f.strNoteAll(lv)
 	f.strCheckAppend(lv, "decision 455's rebind")
-	e, ok := f.stringReplaceBang(n, callArgs(n), func() string { return f.genExpr(lv, nil).src() }, write)
+	e, ok := f.stringReplaceBang(n, callArgs(n), func() ast.Expr { return f.genExpr(lv, nil).x }, write)
 	if !ok {
 		f.errorf(n, "wrong number of arguments for String#%s", n.Name)
 	}

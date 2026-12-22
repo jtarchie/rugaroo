@@ -148,7 +148,7 @@ func (f *fctx) lenientLookup(n parser.Node, recv expr, name string, args []parse
 	stmts := f.capture(func() { call = f.genMethodCall(n, recv, name, rest, block) })
 	res := f.newTmp()
 	f.varDecl(res, f.c.goType(call.typ), nil)
-	f.openIf(&ast.ExprStmt{X: leaf(fmt.Sprintf("%s, ok := rbConv[%s](%s)", k, f.c.goType(kt), key))}, ast.NewIdent("ok"))
+	f.openIf(define([]ast.Expr{id(k), id("ok")}, goCall("rbConv", "["+f.c.goType(kt)+"]", id(key))), ast.NewIdent("ok"))
 	f.buf.add(stmts)
 	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(res)}, Tok: token.ASSIGN, Rhs: []ast.Expr{xOf(call)}})
 	f.emit("} else {")
@@ -238,7 +238,7 @@ func (f *fctx) lenientClass(n parser.Node, e expr, to TClass) (string, bool) {
 	}
 	if o, ok := e.typ.(TOpt); ok {
 		if code, ok := f.lenientOpt(n, e, o, to); ok {
-			return code, true
+			return goRender(code), true
 		}
 	}
 	if isNil(e.typ) && to.C.RubyName == "Boolean" { // a gem's predicate falling off with nil: false where a bool is kept (decision 233)
@@ -256,29 +256,29 @@ func (f *fctx) lenientClass(n parser.Node, e expr, to TClass) (string, bool) {
 }
 
 // lenientOpt is a gem's T? where T is wanted (decision 172).
-func (f *fctx) lenientOpt(n parser.Node, e expr, o TOpt, to TClass) (string, bool) {
+func (f *fctx) lenientOpt(n parser.Node, e expr, o TOpt, to TClass) (ast.Expr, bool) {
 	if oc, ok := o.Elem.(TClass); ok && leafOpt(o) && oc.C == to.C {
-		return e.src(), true // a leaf's C? is its *C (decision 360): nil passes on as MRI's nil does (decision 257), Homebrew's `ChecksumMismatchError.new(f, checksum, actual)` after `checksum.blank?`
+		return e.x, true // a leaf's C? is its *C (decision 360): nil passes on as MRI's nil does (decision 257), Homebrew's `ChecksumMismatchError.new(f, checksum, actual)` after `checksum.blank?`
 	}
 	if valOpt(o) && typeEq(o.Elem, to) {
-		return fmt.Sprintf("rbMustO(%s, %q)", e.src(), o.Elem.String()), true
+		return goCall("rbMustO", "", e.x, strLit(o.Elem.String())), true
 	}
 	if oc, ok := o.Elem.(TClass); ok && leafOpt(o) && oc.C != to.C && to.C.isStruct() && to.C.isSubclassOf(oc.C) && len(to.C.TypeParams) == 0 {
 		// a superclass's nil-able interface narrowed to a subclass (prism 2's `x = stack.pop #: StatementsNode` of a Node?, decision 513): asserted where it lands
-		return f.noteConv(n, fmt.Sprintf("rbAs[%s](any(%s), %q)", f.c.goType(to), e.src(), to.String())), true
+		return f.noteConvX(n, rbAsCall(f.c.goType(to), goCall("any", "", e.x), to.String())), true
 	}
 	if f.c.goType(e.typ) != "*"+f.c.goType(o.Elem) {
-		return "", false
+		return nil, false
 	}
-	if e.src() == "nil" { // `@x = T.let(nil, T.nilable(X))` into a non-nil slot: its zero value, read before set
-		return "rbZero[" + f.c.goType(to) + "]()", true
+	if isNilIdent(e.x) { // `@x = T.let(nil, T.nilable(X))` into a non-nil slot: its zero value, read before set
+		return goCall("rbZero", "["+f.c.goType(to)+"]"), true
 	}
 	if oc, ok := o.Elem.(TClass); ok && oc.C == to.C && oc.C.isStruct() {
 		// an object's interface holds nil as MRI's variable does, and gem truthiness tests it (decision 257): concurrent-ruby's
 		// `reduce(nil) { |d, f| add_delayed d, ... }` passes its nil accumulator on
-		return "rbDerefOrNil(" + e.src() + ")", true
+		return goCall("rbDerefOrNil", "", e.x), true
 	}
-	return goRender(f.coerce(n, expr{x: goCall("rbMust", "", xOf(e), strLit(o.Elem.String())), typ: o.Elem}, to)), true
+	return f.coerce(n, expr{x: goCall("rbMust", "", xOf(e), strLit(o.Elem.String())), typ: o.Elem}, to), true
 }
 
 // bindGemUnbound: what a gem's argument left unbound (untyped, or T? for T[E]) is untyped, as for

@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
@@ -267,10 +268,10 @@ func (f *fctx) nilUnwrap(n parser.Node, e expr, to Type) expr {
 		f.warn(n, "possibly-nil %s where %s is expected is checked at run time: an inferred `[]`/`{}` keeps its element type (decision 440)", e.typ, to)
 	}
 	if leafOpt(o) { // a leaf's *C or an interface: nil is the value's own zero (decisions 360, 378)
-		return expr{x: goExpr(fmt.Sprintf("rbNilArgV(%s, %q, %t)", e.src(), msg, arg)), typ: o.Elem}
+		return expr{x: goCall("rbNilArgV", "", e.x, strLit(msg), id(strconv.FormatBool(arg))), typ: o.Elem}
 	}
 	if valOpt(o) {
-		return expr{x: goExpr(fmt.Sprintf("rbNilArgO(%s, %q, %t)", e.src(), msg, arg)), typ: o.Elem}
+		return expr{x: goCall("rbNilArgO", "", e.x, strLit(msg), id(strconv.FormatBool(arg))), typ: o.Elem}
 	}
-	return expr{x: goExpr(fmt.Sprintf("rbNilArg(%s, %q, %t)", e.src(), msg, arg)), typ: o.Elem}
+	return expr{x: goCall("rbNilArg", "", e.x, strLit(msg), id(strconv.FormatBool(arg))), typ: o.Elem}
 }

@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
 	"slices"
 	"strconv"
 	"strings"
@@ -63,7 +64,7 @@ func (f *fctx) userCoerce(n parser.Node, recv expr, e *entry, args []parser.Node
 	pair := f.genMethodCall(n, x, "coerce", []parser.Node{&exprNode{Node: n, e: recv}}, nil)
 	if tt, ok := pair.typ.(TTuple); ok && len(tt.Elems) == 2 {
 		r := f.genMethodCall(n, expr{x: selX(ast.NewIdent("p"), "F0"), typ: tt.Elems[0]}, name, []parser.Node{&exprNode{Node: n, e: expr{x: selX(ast.NewIdent("p"), "F1"), typ: tt.Elems[1]}}}, nil)
-		return expr{x: goExpr(fmt.Sprintf("func(p %s) %s { return %s }(%s)", f.c.goType(pair.typ), f.c.goType(r.typ), r.src(), pair.src())), typ: r.typ}, nil, true
+		return expr{x: callOf(lineLit("(p "+f.c.goType(pair.typ)+") "+f.c.goType(r.typ), retX(r.x)), pair.x), typ: r.typ}, nil, true
 	}
 	if pc, ok := pair.typ.(TClass); ok && pc.C.RubyName == "Array" && len(pc.Args) == 1 && numLevel(classOf(pc.Args[0])) >= 0 {
 		r := f.genMethodCall(n, expr{x: &ast.IndexExpr{X: ast.NewIdent("a"), Index: intLit("0")}, typ: pc.Args[0]}, name, []parser.Node{&exprNode{Node: n, e: expr{x: &ast.IndexExpr{X: ast.NewIdent("a"), Index: intLit("1")}, typ: pc.Args[0]}}}, nil)
@@ -249,7 +250,7 @@ func (f *fctx) numericMix(n parser.Node, recv expr, e *entry, args []parser.Node
 		// gem code: an Integer against an untyped value that is a Float when it runs compares as numbers, where the
 		// implicit conversion truncated it or raised (prism's `common_whitespace < result`, Float::MAX; decision 496)
 		x := f.genExpr(args[0], nil)
-		return expr{x: goExpr(fmt.Sprintf("rbIntCmpAny('%c', %s, %s)", op, recv.src(), goRender(f.coerce(args[0], x, TAny{})))), typ: f.cls("Boolean")}
+		return expr{x: goCall("rbIntCmpAny", "", &ast.BasicLit{Kind: token.CHAR, Value: "'" + string(op) + "'"}, recv.x, f.coerce(args[0], x, TAny{})), typ: f.cls("Boolean")}
 	}
 	x, args, ok := f.numericTower(n, recv, e, args, block)
 	if ok {
@@ -318,11 +319,11 @@ var intCmpOps = map[string]byte{"<": '<', "<=": 'l', ">": '>', ">=": 'g'}
 // rbNumCall calls Comparable method m with Self = rbNum, one Go type for
 // Integer and Float values (recv and args are untyped Go code).
 func (f *fctx) rbNumCall(n parser.Node, m *Method, recv ast.Expr, args []string) expr {
-	boxed := make([]string, 0, 1+len(args))
-	for _, a := range append([]string{goRender(recv)}, args...) {
-		boxed = append(boxed, "rbNum{"+a+"}")
+	boxed := make([]ast.Expr, 0, 1+len(args))
+	for _, a := range append([]ast.Expr{recv}, goExprs(args)...) {
+		boxed = append(boxed, &ast.CompositeLit{Type: id("rbNum"), Elts: []ast.Expr{a}})
 	}
-	code := ast.Expr(callOf(&ast.IndexExpr{X: goExpr(freeFuncName(m)), Index: ast.NewIdent("rbNum")}, goExpr(strings.Join(boxed, ", "))))
+	code := ast.Expr(callOf(&ast.IndexExpr{X: goExpr(freeFuncName(m)), Index: ast.NewIdent("rbNum")}, boxed...))
 	if v, ok := m.Ret.(TVar); ok && v.Name == "Self" {
 		return expr{x: selX(code, "v"), typ: TAny{}}
 	}

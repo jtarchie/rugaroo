@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
+	"go/token"
 	"hash/fnv"
 	"regexp"
 	"regexp/syntax"
@@ -295,7 +296,7 @@ func (f *fctx) genRegexp(n parser.Node) expr {
 	// evaluated once. The static parts are checked now, with a letter
 	// standing in for each value: valid wherever one plausibly sits (an
 	// atom, a flag, a group name).
-	var srcParts []string
+	var srcParts []ast.Expr
 	var probe strings.Builder
 	alt := false
 	for _, p := range parts {
@@ -303,7 +304,7 @@ func (f *fctx) genRegexp(n parser.Node) expr {
 		case *parser.StringNode:
 			raw := regexpSource(f.f.text(p.Location), term)
 			probe.WriteString(raw)
-			srcParts = append(srcParts, strconv.Quote(raw))
+			srcParts = append(srcParts, strLit(raw))
 		case *parser.EmbeddedStatementsNode:
 			if p.Statements == nil || len(p.Statements.Body) != 1 {
 				f.errorf(p, "interpolation must contain a single expression")
@@ -313,7 +314,7 @@ func (f *fctx) genRegexp(n parser.Node) expr {
 				alt = true // another pattern's text may hold what RE2 rejects (decision 242)
 			}
 			probe.WriteString("i") // under /x too: stripping a letter leaves it
-			srcParts = append(srcParts, "string("+f.toS(p.Statements.Body[0], e)+")")
+			srcParts = append(srcParts, goCall("string", "", goExpr(f.toS(p.Statements.Body[0], e))))
 		default:
 			f.c.unsupported(f.f, p)
 		}
@@ -332,13 +333,13 @@ func (f *fctx) genRegexp(n parser.Node) expr {
 		f.errorf(n, "regexp is not supported: %v", err)
 	}
 	if len(srcParts) == 0 {
-		srcParts = []string{`""`}
+		srcParts = []ast.Expr{strLit("")}
 	}
 	ctor := "rbRegexpDyn"
 	if f.lenient() {
 		ctor = f.lenientRegexpCtor()
 	}
-	code := ast.Expr(callOf(goExpr(ctor), goExpr(strconv.Quote(flags.goPrefix())), goExpr(strings.Join(srcParts, " + ")), strLit(flags.opts())))
+	code := ast.Expr(callOf(goExpr(ctor), goExpr(strconv.Quote(flags.goPrefix())), opChain(srcParts, token.ADD), strLit(flags.opts())))
 	if alt { // names the regexp2 engine, so the pruner keeps it (decision 242)
 		code = callOf(ast.NewIdent("rbRxAlt"), ast.NewIdent("rxAltReady"), code)
 	}

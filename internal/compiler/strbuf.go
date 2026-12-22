@@ -117,46 +117,46 @@ func firstLine(s string) string {
 }
 
 // strCoerce is the one place a mutable String changes flavor (decision 543, §2.4): anything untagged is a compile error.
-func (f *fctx) strCoerce(n parser.Node, e expr, to Type) (string, bool) {
+func (f *fctx) strCoerce(n parser.Node, e expr, to Type) (ast.Expr, bool) {
 	switch {
 	case typeEq(e.typ, to):
-		return e.src(), true
+		return e.x, true
 	case isNil(e.typ) && !isStrBuf(to):
-		return "", false
+		return nil, false
 	case f.pass != 2: // the analysis pass joins what a local is assigned; the emitting pass checks every flavor change
-		return e.src(), true
+		return e.x, true
 	case isNil(e.typ):
 		f.strErrorf(n, "nil reaches a String appended to through an alias (decision 543), which may not be nil here; start it fresh (`+\"\"`)")
 	}
 	if o, ok := e.typ.(TOpt); ok && isStrBuf(o.Elem) && isStrBuf(to) { // a String!? where a String! is taken: decision 20's error, or checked under --nil-check=runtime, as a plain String? is
 		if f.nilAt(n) {
-			return f.nilUnwrap(n, e, to).src(), true
+			return f.nilUnwrap(n, e, to).x, true
 		}
 		f.nilErrorf(n, "possibly-nil %s where %s is expected; check it first (`if x`, `x ||= ...`, `return unless x`)", e.typ, to)
 	}
 	if o, ok := to.(TOpt); ok && isStrBuf(o.Elem) && isStrBuf(e.typ) {
-		return e.src(), true // a String!? is a *StrBuf, nil its nil (decision 360's leaf rule)
+		return e.x, true // a String!? is a *StrBuf, nil its nil (decision 360's leaf rule)
 	}
 	if isStrBuf(to) && isClass(e.typ, "String") {
 		if f.strViewOK > 0 { // a container's compare operand, read and dropped: no place holds the wrapper
-			return "rbStrBufView(" + e.src() + ")", true
+			return goCall("rbStrBufView", "", e.x), true
 		}
 		f.strErrorf(n, "undefined method << for String: a String that something else may hold reaches a String appended to through an alias (decision 543), which rugaroo shares as a mutable String; start it fresh (`+\"\"`, `String.new` or `.dup`)")
 	}
 	if isStrBuf(stripOpt(e.typ)) {
 		if f.strSnapOK > 0 && !holdsStrBuf(to) {
-			return goRender(f.coerce(n, f.strSnap(e), to)), true
+			return f.coerce(n, f.strSnap(e), to), true
 		}
 		f.strRefuseSink(n, to)
 	}
 	if f.strSnapOK > 0 && isAny(to) && (isClass(e.typ, "Array") || isClass(e.typ, "Hash")) {
-		return "", false // printed or inspected: the container is read through rbUnbox, which opens each String to its snapshot
+		return nil, false // printed or inspected: the container is read through rbUnbox, which opens each String to its snapshot
 	}
 	if _, tuple := e.typ.(TTuple); tuple || isUnion(e.typ) || isUnion(to) { // code U
 		f.strErrorf(n, "a String appended to through an alias (decision 543) is held in %s here, which mutable Strings do not support yet; keep the String in its own variable", e.typ)
 	}
 	f.strErrorf(n, "mutable String flow not followed: %s -> %s (decision 543)", e.typ, to)
-	return "", false
+	return nil, false
 }
 
 // strRuntimeSigs are the methods the runtime calls through a Go interface with a plain String in its signature (code P).
@@ -274,12 +274,12 @@ func (f *fctx) strBufBang(n *parser.CallNode, recv expr, args []parser.Node) (ex
 	r := f.newTmp()
 	f.define(goExpr(r), nodeOf(recv))
 	if strEditNames[n.Name] { // as a gem's rebinding edit (decision 172), written back into the shared contents
-		cur := func() string { return r + ".str()" }
+		cur := func() ast.Expr { return methodCall(id(r), "str") }
 		write := func(e expr) { f.exprStmt(methodCall(goExpr(r), "replace", xOf(e))) }
 		if n.Name == "slice!" {
 			return f.stringSliceBang(n, args, cur, write)
 		}
-		return f.stringIndexSet(n, args, goExpr(cur()), write)
+		return f.stringIndexSet(n, args, cur(), write)
 	}
 	plain := *n
 	plain.Name = strBangPlain(n.Name)
@@ -906,7 +906,8 @@ func (f *fctx) strCoerceIf(n parser.Node, e expr, to Type) (string, bool) {
 	if f.c.strMut == nil || !holdsStrBuf(e.typ) && !holdsStrBuf(to) {
 		return "", false
 	}
-	return f.strCoerce(n, e, to)
+	x, ok := f.strCoerce(n, e, to)
+	return goRender(x), ok
 }
 
 // strArgValue is a mutable String argument to a reader that keeps nothing (S1) or to a Hash key (S4): its snapshot.

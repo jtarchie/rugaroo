@@ -4,7 +4,6 @@ import (
 	"go/ast"
 	"go/token"
 	"slices"
-	"strings"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
 )
@@ -159,12 +158,12 @@ func (f *fctx) hoistedStrCall(n *parser.CallNode) (expr, bool) {
 	case n.Name == "[]" && (len(args) == 1 || len(args) == 2):
 		dst := f.newTmp() // this call's own String: declared here, so a loop's next pass, or a kept String?, never shares it
 		f.varDecl(dst, "String", nil)
-		codes := []string{f.genExpr(r, nil).src()}
+		codes := []ast.Expr{f.genExpr(r, nil).x}
 		for _, a := range args {
-			codes = append(codes, f.genExpr(a, intT).src())
+			codes = append(codes, f.genExpr(a, intT).x)
 		}
 		fn := map[int]string{1: "rbStrIdxA", 2: "rbStrSubA"}[len(args)]
-		return expr{x: callOf(goExpr(fn), goExpr(strings.Join(codes, ", ")), goExpr(h.lim), &ast.UnaryExpr{Op: token.AND, X: goExpr(dst)}), typ: TOpt{Elem: f.cls("String")}}, true
+		return expr{x: callOf(goExpr(fn), append(codes, goExpr(h.lim), &ast.UnaryExpr{Op: token.AND, X: goExpr(dst)})...), typ: TOpt{Elem: f.cls("String")}}, true
 	}
 	return expr{}, false
 }
@@ -225,7 +224,7 @@ func (f *fctx) cachedIvarStrCall(n *parser.CallNode) (expr, bool) {
 		}
 	}
 	s := f.ivarCode(iv)
-	cache := ast.Expr(&ast.UnaryExpr{Op: token.AND, X: ast.NewIdent(goRender(ivarPath(goExpr(f.selfCode), iv))[:len(goRender(ivarPath(goExpr(f.selfCode), iv)))-len(goFieldName(iv.Name))] + strCacheField(iv))})
+	cache := ast.Expr(&ast.UnaryExpr{Op: token.AND, X: selX(ivarPath(goExpr(f.selfCode), iv).(*ast.SelectorExpr).X, strCacheField(iv))}) //nolint:forcetypeassert // strCached ivars are never scratch
 	if n.Name != "[]" {
 		ln := f.newTmp()
 		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(ln), ast.NewIdent("_")}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("rbStrCacheLenA", "", cache, s)}})
@@ -234,10 +233,10 @@ func (f *fctx) cachedIvarStrCall(n *parser.CallNode) (expr, bool) {
 	lim, dst := f.newTmp(), f.newTmp()
 	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("_"), goExpr(lim)}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("rbStrCacheLenA", "", cache, s)}})
 	f.varDecl(dst, "String", nil)
-	codes := []string{goRender(s)}
+	codes := []ast.Expr{s}
 	for _, a := range args {
-		codes = append(codes, f.genExpr(a, intT).src())
+		codes = append(codes, f.genExpr(a, intT).x)
 	}
 	fn := map[int]string{1: "rbStrIdxA", 2: "rbStrSubA"}[len(args)]
-	return expr{x: callOf(goExpr(fn), goExpr(strings.Join(codes, ", ")), goExpr(lim), &ast.UnaryExpr{Op: token.AND, X: goExpr(dst)}), typ: TOpt{Elem: f.cls("String")}}, true
+	return expr{x: callOf(goExpr(fn), append(codes, goExpr(lim), &ast.UnaryExpr{Op: token.AND, X: goExpr(dst)})...), typ: TOpt{Elem: f.cls("String")}}, true
 }

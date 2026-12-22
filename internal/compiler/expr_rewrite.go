@@ -82,15 +82,15 @@ func (f *fctx) runtimeExtend(n *parser.CallNode) (expr, bool) {
 		return expr{}, false
 	}
 	self := expr{x: goExpr(f.selfCode), typ: f.selfType}
-	var checks []string
+	var checks []ast.Expr
 	for _, a := range callArgs(n) {
 		if f.classRef(a) == nil {
 			return expr{}, false
 		}
-		checks = append(checks, goRender(f.isACheck(n, self, a)))
+		checks = append(checks, f.isACheck(n, self, a))
 	}
 	msg := fmt.Sprintf("rugaroo: extend at run time is not supported (%s:%d)", f.f.Name, f.f.line(n.Location.StartOffset))
-	f.openIf(nil, &ast.UnaryExpr{Op: token.NOT, X: &ast.ParenExpr{X: opChain(goExprs(checks), token.LAND)}})
+	f.openIf(nil, &ast.UnaryExpr{Op: token.NOT, X: &ast.ParenExpr{X: opChain(checks, token.LAND)}})
 	f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("NewNotImplementedError", "", goCall("Ref", "", goCall("String", "", strLit(msg)))))})
 	f.emit("}")
 	return expr{x: goExpr(f.selfCode), typ: f.selfType}, true
@@ -132,7 +132,7 @@ func (f *fctx) callSugar(n *parser.CallNode, expected Type) (expr, bool) {
 				ke.x, ke.view = ast.NewIdent(t), ""
 			}
 			de := f.genExpr(def, expected)
-			if !de.lit && !isVoid(de.typ) && de.src() != "" && de.src() != "nil" {
+			if !de.lit && !isVoid(de.typ) && !noGo(de.x) && !isNilIdent(de.x) {
 				t := f.newTmp()
 				f.define(goExpr(t), nodeOf(de))
 				de.x, de.view = ast.NewIdent(t), ""
@@ -409,11 +409,11 @@ func (f *fctx) compactNil(n *parser.CallNode) (expr, bool) {
 	t, ok := f.probeType(n.Receiver, nil).(TClass) // not an Array? receiver: that call is genSafeNav's or an error
 	if ok && t.C.RubyName == "Enumerator::Lazy" && len(t.Args) == 1 && (valOpt(t.Args[0]) || leafOpt(t.Args[0])) {
 		recv := f.genExpr(n.Receiver, nil)
-		fn := "rbLazyCompactNil("
+		fn := "rbLazyCompactNil"
 		if valOpt(t.Args[0]) {
-			fn = "rbLazyCompactVal("
+			fn = "rbLazyCompactVal"
 		}
-		return expr{x: goExpr(fn + recv.src() + ")"), typ: TClass{C: t.C, Args: []Type{stripOpt(t.Args[0])}}}, true
+		return expr{x: goCall(fn, "", recv.x), typ: TClass{C: t.C, Args: []Type{stripOpt(t.Args[0])}}}, true
 	}
 	if !ok || t.C.RubyName != "Array" || len(t.Args) != 1 || !leafOpt(t.Args[0]) && !valOpt(t.Args[0]) {
 		return expr{}, false

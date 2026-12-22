@@ -27,7 +27,7 @@ func (f *fctx) definedKind(v parser.Node) string {
 		}
 		return "expression"
 	case *parser.LocalVariableReadNode:
-		if e := f.genExpr(v, nil); e.src() != "" {
+		if e := f.genExpr(v, nil); !noGo(e.x) {
 			f.discardStmt(nodeOf(e)) // read only by defined?: Go still wants it used
 		}
 		if strings.HasPrefix(v.Name, "@") { // main's ivar, a local (decision 362)
@@ -160,7 +160,7 @@ func (f *fctx) useDefinedLocals(n parser.Node) {
 			if f.visibleLocal(r.Name) == nil && f.sameScopeLocal(r.Name) == nil {
 				return false, false // only assigned inside the operand, which never runs: no Go variable to use
 			}
-			if e := f.genExpr(r, nil); e.src() != "" {
+			if e := f.genExpr(r, nil); !noGo(e.x) {
 				f.discardStmt(nodeOf(e))
 			}
 			return false, false

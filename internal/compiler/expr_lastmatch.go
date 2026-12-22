@@ -1,7 +1,6 @@
 package compiler
 
 import (
-	"fmt"
 	"go/ast"
 	"go/token"
 	"strconv"
@@ -60,7 +59,7 @@ func (f *fctx) blockGivesString(n parser.Node, b *parser.BlockNode, sig *BlockSi
 			s.Ret = TVar{Name: "U"}
 			env := map[string]Type{}
 			f.binNext = bin
-			goRender(f.genClosure(n, b, &s, env))
+			f.genClosure(n, b, &s, env)
 			got = env["U"]
 		})
 	})
@@ -82,7 +81,7 @@ func (f *fctx) scanBlockLastMatch(n parser.Node, recv expr, name string, args []
 	loc, m := b.Location, "rb_m_"
 	r := f.newTmp()
 	f.define(goExpr(r), nodeOf(recv))
-	set := &exprNode{Node: &parser.NilNode{Location: loc}, e: expr{x: goExpr(fmt.Sprintf("func() { m_ := rbAs[*MatchData](any(%s), \"MatchData\"); %s = &m_ }()", goLocalName(m), f.lastMatch)), typ: TVoid{}, stmt: true}}
+	set := &exprNode{Node: &parser.NilNode{Location: loc}, e: expr{x: callOf(lineLit("()", define([]ast.Expr{id("m_")}, rbAsCall("*MatchData", goCall("any", "", id(goLocalName(m))), "MatchData")), assign([]ast.Expr{goExpr(f.lastMatch)}, addr(id("m_"))))), typ: TVoid{}, stmt: true}}
 	blk := &parser.BlockNode{Location: loc, Locals: append([]string{m}, b.Locals...),
 		Parameters: &parser.BlockParametersNode{Location: loc, Parameters: &parser.ParametersNode{Location: loc, Requireds: []parser.Node{&parser.RequiredParameterNode{Location: loc, Name: m}}}},
 		Body:       &parser.StatementsNode{Location: st.Location, Body: append([]parser.Node{set}, st.Body...)}}
@@ -117,8 +116,8 @@ func (f *fctx) grepBlockLastMatch(n parser.Node, recv expr, name string, args []
 	f.define(goExpr(pat), xOf(f.genExpr(args[0], nil)))
 	env := map[string]Type{"E": at.Args[0]}
 	blk := f.genClosure(n, b, e.M.Block, env)
-	code := fmt.Sprintf("rbGrepLM(&%s, %s, %s.s, %v, %s)", f.lastMatch, pat, r, name == "grep_v", goRender(blk))
-	return expr{x: goExpr(code), typ: TClass{C: f.c.classes["Array"], Args: []Type{subst(e.M.Block.Ret, env)}}}, true
+	code := goCall("rbGrepLM", "", addr(goExpr(f.lastMatch)), id(pat), selX(id(r), "s"), id(strconv.FormatBool(name == "grep_v")), blk)
+	return expr{x: code, typ: TClass{C: f.c.classes["Array"], Args: []Type{subst(e.M.Block.Ret, env)}}}, true
 }
 
 // lastMatchVar is the Go variable holding the frame's last match ($~, decision 171).

@@ -205,6 +205,18 @@ func (f *fctx) genOrAssignAttr(n *parser.CallOrWriteNode) expr {
 	return f.genOrAssign(n, expr{x: goExpr(tmp), typ: cur.typ}, n.Value, func(v expr) { f.callWriter(n, recv, n.WriteName, v) })
 }
 
+// noGo reports x writes no Go: nil, or an empty leaf.
+func noGo(x ast.Expr) bool {
+	id, ok := x.(*ast.Ident)
+	return x == nil || ok && id.Name == ""
+}
+
+// isNilIdent reports x is Go's nil.
+func isNilIdent(x ast.Expr) bool {
+	id, ok := x.(*ast.Ident)
+	return ok && id.Name == "nil"
+}
+
 // genAndAssign is `t &&= v` on the reader's value cur, held in a temporary: the writer runs with v only when cur is
 // truthy, and the value is cur's temporary after.
 func (f *fctx) genAndAssign(n parser.Node, cur expr, value parser.Node, write func(expr)) expr {
@@ -222,7 +234,7 @@ func (f *fctx) genAndAssign(n parser.Node, cur expr, value parser.Node, write fu
 	case unionFalsy(cur.typ):
 		cond = callOf(ast.NewIdent("rbTruthy"), cur.x)
 	}
-	if goRender(cond) != "" {
+	if !noGo(cond) {
 		f.openIf(nil, cond)
 		f.indent++
 	}
@@ -239,7 +251,7 @@ func (f *fctx) genAndAssign(n parser.Node, cur expr, value parser.Node, write fu
 		}
 	}
 	f.leaveBlock(saved)
-	if goRender(cond) != "" {
+	if !noGo(cond) {
 		f.indent--
 		f.emit("}")
 	}
@@ -444,11 +456,11 @@ func (f *fctx) destructureTuple(n parser.Node, v expr, t TTuple, lefts []parser.
 	if restT != nil {
 		midTs := t.Elems[lead : m-trail]
 		et := joinOrAny(midTs)
-		parts := make([]string, len(midTs))
+		parts := make([]ast.Expr, len(midTs))
 		for i, mt := range midTs {
-			parts[i] = goRender(f.coerce(n, expr{x: selX(xOf(v), "F"+strconv.Itoa(lead+i)), typ: mt}, et))
+			parts[i] = f.coerce(n, expr{x: selX(xOf(v), "F"+strconv.Itoa(lead+i)), typ: mt}, et)
 		}
-		f.assignTarget(restT, expr{x: arrayLit(f.c.goType(et), parts), typ: TClass{C: f.c.classes["Array"], Args: []Type{et}}})
+		f.assignTarget(restT, expr{x: arrayLitX(f.c.goType(et), parts), typ: TClass{C: f.c.classes["Array"], Args: []Type{et}}})
 	}
 	for j, r := range rights {
 		f.assignTarget(r, expr{x: selX(xOf(v), "F"+strconv.Itoa(m-trail+j)), typ: t.Elems[m-trail+j]})
@@ -756,7 +768,7 @@ func (f *fctx) multiLiteral(arr *parser.ArrayNode, lefts []parser.Node) []expr {
 		}
 		tmp := f.newTmp()
 		code := f.materialize(e)
-		if isNil(e.typ) || goRender(code) == "nil" {
+		if isNil(e.typ) || isNilIdent(code) {
 			f.varDecl(tmp, f.c.goType(e.typ), nil)
 		} else {
 			f.define(goExpr(tmp), code)

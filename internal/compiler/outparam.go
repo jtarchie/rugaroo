@@ -161,16 +161,10 @@ func appendsTo(body parser.Node, name string, passes func(*parser.CallNode, int)
 // outArgs passes a local's address for each out parameter: the callee appends to the caller's String, as in MRI.
 // outArgsX is outArgs over nodes: an argument it rewrote becomes that text.
 func (f *fctx) outArgsX(n parser.Node, m *Method, args []parser.Node, xs []ast.Expr) {
-	strs := renderAll(xs)
-	f.outArgs(n, m, args, strs)
-	for i, s := range strs {
-		if s != goRender(xs[i]) {
-			xs[i] = leaf(s)
-		}
-	}
+	f.outArgs(n, m, args, xs)
 }
 
-func (f *fctx) outArgs(n parser.Node, m *Method, args []parser.Node, codes []string) {
+func (f *fctx) outArgs(n parser.Node, m *Method, args []parser.Node, codes []ast.Expr) {
 	off := 0
 	if m.calleeDefaults {
 		off++
@@ -196,13 +190,13 @@ func (f *fctx) outArgs(n parser.Node, m *Method, args []parser.Node, codes []str
 			}
 			// ponytail: a gem's other argument (an ivar, `el.options[:raw_text] = +''`, a dynamic call's) gets the appends on a copy, as before decision 405; writing back to the expression's target is the upgrade
 			tmp := f.newTmp()
-			f.define(goExpr(tmp), goCall("String", "", goExpr(codes[off+i])))
-			codes[off+i] = "rbStrOut{&" + tmp + ", nil}"
+			f.define(goExpr(tmp), goCall("String", "", codes[off+i]))
+			codes[off+i] = strOut(id(tmp), id("nil"))
 			continue
 		}
-		f.dropHoisted(goExpr(codes[off+i]))
+		f.dropHoisted(codes[off+i])
 		if f.lenient() { // a gem caller: no alias proof and no shared buffer; the callee rebinds its copy and writes it back on return
-			codes[off+i] = "rbStrOut{&" + f.genExpr(lv, nil).src() + ", nil}"
+			codes[off+i] = strOut(f.genExpr(lv, nil).x, id("nil"))
 			continue
 		}
 		if why := f.appendWhy(lv.Name); why != "" {
@@ -213,8 +207,12 @@ func (f *fctx) outArgs(n parser.Node, m *Method, args []parser.Node, codes []str
 		}
 		f.strNoteAll(lv)
 		f.strCheckAppend(lv, "an out parameter (rbStrOut)")
-		codes[off+i] = "rbStrOut{&" + f.genExpr(lv, nil).src() + ", " + goRender(f.appendBufRef(lv.Name)) + "}"
+		codes[off+i] = strOut(f.genExpr(lv, nil).x, f.appendBufRef(lv.Name))
 	}
+}
+
+func strOut(s, buf ast.Expr) ast.Expr {
+	return &ast.CompositeLit{Type: id("rbStrOut"), Elts: []ast.Expr{addr(s), buf}}
 }
 
 // outArgRefused is decision 405's error for an argument that is no local; one the analysis can follow (an ivar, an attribute, an element) seeds decision 543's retry.
@@ -228,9 +226,13 @@ func (f *fctx) outArgRefused(n parser.Node, m *Method, p Param, args []parser.No
 
 // dropHoisted: an argument hoisted for evaluation order (`tN_ := local`) that outArgs passes by address instead is otherwise an unused Go variable.
 func (f *fctx) dropHoisted(code ast.Expr) {
+	c, ok := code.(*ast.Ident)
+	if !ok {
+		return
+	}
 	var n int
-	_, err := fmt.Sscanf(goRender(code), "t%d_", &n)
-	if err == nil && goRender(code) == fmt.Sprintf("t%d_", n) {
+	_, err := fmt.Sscanf(c.Name, "t%d_", &n)
+	if err == nil && c.Name == fmt.Sprintf("t%d_", n) {
 		f.discardStmt(code)
 	}
 }

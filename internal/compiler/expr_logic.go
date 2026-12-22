@@ -401,18 +401,19 @@ func (f *fctx) genAnd(n *parser.AndNode) expr {
 		typ = joinUnion(lf, r.e.typ)
 	}
 	tmp, lt := f.newTmp(), f.newTmp()
+	ltX := ast.Expr(id(lt))
 	f.varDecl(tmp, f.c.goType(typ), nil)
 	if isNil(l.typ) { // `nil && x`: x is dead, but still compiled (like `if nil`)
-		lt = f.valueOf(l).src()
+		ltX = f.valueOf(l).x
 		f.openIf(nil, ast.NewIdent("false"))
 	} else {
-		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(lt)}, Tok: token.DEFINE, Rhs: []ast.Expr{headInit(f.materialize(l))}}, f.truthy(n.Left, expr{x: goExpr(lt), typ: l.typ}))
+		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(lt)}, Tok: token.DEFINE, Rhs: []ast.Expr{headInit(f.materialize(l))}}, f.truthy(n.Left, expr{x: ltX, typ: l.typ}))
 	}
 	f.indent++
 	f.push()
 	for _, nw := range narrow {
 		if isOpt(l.typ) {
-			nw.code = goRender(derefOpt(goExpr(lt), l.typ))
+			nw.code = goRender(derefOpt(ltX, l.typ))
 		}
 		f.applyNarrow([]narrowInfo{nw})
 	}
@@ -423,10 +424,10 @@ func (f *fctx) genAnd(n *parser.AndNode) expr {
 	switch {
 	case unionL: // nil or false: checked into the result type, which holds both
 		f.emit("} else {")
-		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, expr{x: goExpr(lt), typ: TAny{}}, typ)}})
+		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, expr{x: ltX, typ: TAny{}}, typ)}})
 	case isAny(typ) || optBool:
 		f.emit("} else {")
-		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, expr{x: goExpr(lt), typ: l.typ}, typ)}})
+		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, expr{x: ltX, typ: l.typ}, typ)}})
 	}
 	f.emit("}")
 	return expr{x: goExpr(tmp), typ: typ}
