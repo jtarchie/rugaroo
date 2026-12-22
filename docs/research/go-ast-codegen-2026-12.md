@@ -83,7 +83,7 @@ compiler working with any mix, so areas convert when a feature needs them.
 Stages 0-5 are on main, each byte-identical under `scripts/gen-compare` (309 inputs) with the full suite green.
 Every declaration emitter builds nodes (`decl_ast.go`); method bodies and declarations are printed by go/printer.
 
-Cleanup stage so far (6a-6h, same gate):
+Cleanup stage so far (6a-6l, same gate):
 
 - 6a: Marshal's tables are nodes. The placer parses every expression a generator still wrote as text (`leafX`,
   `stmts_text.go`), so the tree go/printer gets holds 2-40 text leaves per program, down from about 12,000.
@@ -102,26 +102,45 @@ Cleanup stage so far (6a-6h, same gate):
   writes a func literal's nested statements whole and a block literal one statement per line: a method body's line
   budget counts its text's newlines, so a literal built as a block has to render as one.
 
-Still text, measured after 6h (non-test files): `goRender` 94 (from about 330), `.src()` 100, `strings.Join` 173,
-`fmt.Sprintf` 341 (most of these two are type and signature text, names and messages, not expressions).
+- 6i-6l: `narrowInfo.code`/`view`, `expr.view` and `local.view` are nodes. A block is closed with
+  `f.closeBlock()` and an else opened with `f.elseBlock()`; the closer of a func-literal opener comes from its node.
+  `f.emit` is left in `gen.go`'s own helpers and the else-if replay (7 calls, from 183).
+- Dynamic wrapper bodies were made statement trees (3df22caf) and put back as text (6l): a tree per wrapper means a
+  parse, tree rewrites and a rendering for the sharing key for every class and name, where the text path compares
+  strings and parses only the bodies it emits. Code generation of object_test went 13.8 s to 19.8 s (16.9 s with a
+  hand-rendered key). They stay text until emission; the tree version is in history for a design that does not pay per
+  wrapper (a key that does not need the rewritten body, or bodies built once per owner).
+
+Still text, measured after 6l (non-test files): `goRender` 78, `.src()` 98, `f.emit` 7, `strings.Join` 173,
+`fmt.Sprintf` 341 (most of the last two are type and signature text, names and messages, not expressions).
 
 - The block tree is still read from the brace depth of each statement's text (`stmtList.push`), so `emitStmtIn`
-  renders every statement it is given. All 183 `f.emit` calls left are structure (`}`, `} else {`, `}()`), none a
-  statement: the next step is an explicit open/close API, then text rendered only when something reads it.
-- `narrowInfo.code`/`view` and `expr.view` hold expressions as text.
+  renders every statement it is given (2.4% of code generation on 116_cuba_web). A method's text is also read for its
+  line budget, the `self` scan and probes, so rendering it only on demand means moving each of those to the tree.
 - Go type names (`goType` returns text) and func signature text.
-- Dynamic wrapper bodies: analysed by regex and deduplicated by their text, so they stay text until emission, where
-  `textStmts` parses them into nodes. Making them trees means tree twins of freeCall, unboxLeafSelf, okReturns and
-  dynShareable's scans.
-- The fixed Go in `dynamic_rt.go` (`dynEachHead`, `dynEachFuncs`), which could move to `prelude/go` (reorders the
-  output, so that step is gated by the suite, not gen-compare).
+- Dynamic wrapper bodies (above), and the fixed Go in `dynamic_rt.go` (`dynEachHead`, `dynEachFuncs`), which could
+  move to `prelude/go` (reorders the output, so that step is gated by the suite, not gen-compare).
 - Seven pass-through writes: prelude Go files, `//line`, the header, package vars, the regexp helpers, the Marshal code.
-- `goOut` still parses the printed units: holding nodes needs positions for `//line` and a pruner that does not read
-  `Ident.Obj`.
+- The output stage: each function is printed, the text parsed again in batches (`goOut`), pruned, and printed a
+  second time. That is the largest round trip left: about 12% of code generation (first print 8%, parse 4%).
 
-Cost: text round-trips were about 10-13% of code generation on 116_cuba_web after 6c (profile: go/parser 4.8%,
-printFunc 3.7%, goRender 2.7%, goExpr 1.6%, emitStmtIn 1.4%). Medians of 5 after 6e against 6c: 116_cuba_web 4.67 s
-to 4.55 s, stdlib_test 7.43 s to 6.83 s.
+Next (stage 7): the output stage holds nodes. Its blocker was the parser's name resolution, which the pruner
+(`Ident.Obj`, `Obj.Decl`, `Obj.Kind`), the import scan and the block-loop inliner read. `resolve.go` now does that
+resolution on any tree: it agrees with go/parser on every identifier of every prelude Go file (`TestResolve`) and on
+all but 1-2 of 170,000-470,000 identifiers of a generated program, those being a batch artifact of today's parse (a
+composite-literal key named like a type another batch declares). What is left to design:
+
+- Positions. The pruner compares positions in one space and removes comments by range; go/printer decides blank
+  lines between declarations from line numbers. The placer gives each function its own synthetic file, so lines
+  restart per function: either print kept declarations one at a time with separators computed as the text layout
+  has them today, or lay every declaration out in one line space after pruning.
+- Text units that stay text (prelude Go files, package vars, `%x{}` bodies) keep going through the parser, in the
+  same position space.
+- The 2-40 text leaves per program the placer could not parse have to be nodes first: the resolver sees a leaf as
+  one identifier.
+
+Timing gate: a merge is checked for code-generation time too (medians of 5 on object_test and stdlib_test against
+the commit before), since gen-compare cannot see a slowdown; 6j would have been caught before it reached main.
 
 ## Risks
 
