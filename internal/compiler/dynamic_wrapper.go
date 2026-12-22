@@ -793,7 +793,7 @@ func (c *Compiler) emitDynCall(f *fctx, e *entry, recv expr, env map[string]Type
 		if t, ok := subst(m.Params[0].Type, env).(TClass); ok { // MRI's <=> answers nil for an incomparable argument
 			f.openIf(convOK(c.goType(t)), &ast.UnaryExpr{Op: token.NOT, X: ast.NewIdent("ok")})
 			f.emitStmtIn("\t", &ast.ReturnStmt{Results: []ast.Expr{ast.NewIdent("nil")}})
-			f.emit("}")
+			f.closeBlock()
 		}
 	}
 	c.emitHashKeyMiss(f, m, env, req)
@@ -836,7 +836,7 @@ func (c *Compiler) emitDynCall(f *fctx, e *entry, recv expr, env map[string]Type
 	f.indent++
 	call(req+opt, rest != nil)
 	f.indent--
-	f.emit("}")
+	f.closeBlock()
 }
 
 // dynArityOverloads routes an argument count the method does not take to its decision-12 `__<name>_<count>`, as a typed call does.
@@ -885,7 +885,7 @@ func (c *Compiler) dynArityOverloads(f *fctx, e *entry, recv expr, env map[strin
 		f.indent++
 		f.emitDynReturn(f.callEntry(&parser.NilNode{}, cls.lookup(tw.Name), recv, nodes, nil))
 		f.indent--
-		f.emit("}")
+		f.closeBlock()
 	}
 }
 
@@ -948,7 +948,7 @@ func (c *Compiler) dynClassOverloads(f *fctx, e *entry, recv expr, req, opt int)
 			f.indent++
 			f.emitDynReturn(f.callEntry(&parser.NilNode{}, te, recv, nodes, nil))
 			f.indent--
-			f.emit("}")
+			f.closeBlock()
 		case opt == 0:
 			f.emitDynReturn(f.callEntry(&parser.NilNode{}, te, recv, nodes, nil))
 		default:
@@ -957,14 +957,14 @@ func (c *Compiler) dynClassOverloads(f *fctx, e *entry, recv expr, req, opt int)
 				f.indent++
 				f.emitDynReturn(f.callEntry(&parser.NilNode{}, te, recv, nodes[:k], nil))
 				f.indent--
-				f.emit("}")
+				f.closeBlock()
 			}
 		}
 		f.indent--
-		f.emit("}")
+		f.closeBlock()
 		if req == 0 {
 			f.indent--
-			f.emit("}")
+			f.closeBlock()
 		}
 	}
 }
@@ -1032,7 +1032,7 @@ func (c *Compiler) dynNumericMix(f *fctx, e *entry, env map[string]Type) {
 	}
 	f.openIf(nil, cond)
 	f.emitStmtIn("\t", &ast.ReturnStmt{Results: []ast.Expr{ret}})
-	f.emit("}")
+	f.closeBlock()
 }
 
 // dynNumericTwins is decision 12's choice of a `__<op>_<class>` twin by the argument's class, made at run time for a number's one-argument method.
@@ -1063,7 +1063,7 @@ func (c *Compiler) dynNumericTwins(f *fctx, cls *Class, e *entry, recv expr) {
 	}
 	if open {
 		f.caseClause(nil) // gocritic rejects a one-case switch
-		f.emit("}")
+		f.closeBlock()
 	}
 }
 
@@ -1084,7 +1084,7 @@ func (c *Compiler) dynNumericTower(f *fctx, cls *Class, e *entry, env map[string
 		// x's own wrapper, not the rbDyn dispatcher, which a pinned wrapper (DynOp_cmp) would keep in every program
 		f.emitTreeIn("\t\t", ifThen(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("r"), ast.NewIdent("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.TypeAssertExpr{X: ast.NewIdent("x"), Type: dynIface(gn)}}}, ast.NewIdent("ok"), &ast.ReturnStmt{Results: []ast.Expr{methodCall(ast.NewIdent("r"), gn, ast.NewIdent("y"))}}))
 		f.emitStmtIn("\t\t", &ast.ExprStmt{X: goCall("panic", "", goCall("rbNoMethod", "", strLit(m.Name), ast.NewIdent("x"), ast.NewIdent("false")))})
-		f.emit("\t}")
+		f.closeBlock()
 	}
 	if c.ownCoerce() { // an object's coerce (bindata's primitives answer it through method_missing), as MRI's
 		c.noteDyn("coerce")
@@ -1092,10 +1092,10 @@ func (c *Compiler) dynNumericTower(f *fctx, cls *Class, e *entry, env map[string
 		f.emitStmtIn("\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("_"), ast.NewIdent("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.TypeAssertExpr{X: &ast.IndexExpr{X: ast.NewIdent("args"), Index: intLit("0")}, Type: dynIface("DynCoerce")}}}, Cond: binX(ast.NewIdent("ok"), token.LOR, goCall("rbHasMissing", "", &ast.IndexExpr{X: ast.NewIdent("args"), Index: intLit("0")})), Body: &ast.BlockStmt{}})
 		f.emitStmtIn("\t\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("p")}, Tok: token.DEFINE, Rhs: []ast.Expr{selX(goCall("rbToAry", "", goCall("rbDynCoerce", "", ast.NewIdent("rbCall"), &ast.IndexExpr{X: ast.NewIdent("args"), Index: intLit("0")}, ast.NewIdent("self"))), "s")}}, Cond: &ast.BinaryExpr{X: goCall("len", "", ast.NewIdent("p")), Op: token.EQL, Y: intLit("2")}, Body: &ast.BlockStmt{}})
 		f.emitTreeIn("\t\t\t", ifThen(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("r"), ast.NewIdent("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.TypeAssertExpr{X: &ast.IndexExpr{X: ast.NewIdent("p"), Index: intLit("0")}, Type: dynIface(gn)}}}, ast.NewIdent("ok"), &ast.ReturnStmt{Results: []ast.Expr{methodCall(ast.NewIdent("r"), gn, &ast.IndexExpr{X: ast.NewIdent("p"), Index: intLit("1")})}}))
-		f.emit("\t\t}")
-		f.emit("\t}")
+		f.closeBlock()
+		f.closeBlock()
 	}
-	f.emit("}")
+	f.closeBlock()
 }
 
 // emitHashKeyMiss: a dynamic Hash lookup whose key cannot be one of its keys misses (bindata's `choices[nil]`).
@@ -1113,7 +1113,7 @@ func (c *Compiler) emitHashKeyMiss(f *fctx, m *Method, env map[string]Type, req 
 	}
 	f.openIf(convOK(c.goType(t)), &ast.UnaryExpr{Op: token.NOT, X: ast.NewIdent("ok")})
 	f.emitStmtIn("\t", &ast.ReturnStmt{Results: []ast.Expr{goExpr(miss)}})
-	f.emit("}")
+	f.closeBlock()
 }
 
 // emitFetchDefault: a dynamic `h.fetch(k, default)` whose default is not the Hash's V (concurrent-ruby's
@@ -1127,10 +1127,10 @@ func (c *Compiler) emitFetchDefault(f *fctx, m *Method, env map[string]Type) {
 	f.emitStmtIn("\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("_"), ast.NewIdent("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{callOf(&ast.IndexExpr{X: ast.NewIdent("rbConv"), Index: goExpr(c.goType(env["V"]))}, goCall("rbArg", "", ast.NewIdent("args"), intLit("1")))}}, Cond: &ast.BinaryExpr{X: &ast.UnaryExpr{Op: token.NOT, X: ast.NewIdent("ok")}, Op: token.LAND, Y: &ast.BinaryExpr{X: goCall("rbArg", "", ast.NewIdent("args"), intLit("1")), Op: token.NEQ, Y: ast.NewIdent("nil")}}, Body: &ast.BlockStmt{}})
 	f.emitStmtIn("\t\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("k"), ast.NewIdent("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{callOf(&ast.IndexExpr{X: ast.NewIdent("rbConv"), Index: goExpr(c.goType(env["K"]))}, &ast.IndexExpr{X: ast.NewIdent("args"), Index: intLit("0")})}}, Cond: ast.NewIdent("ok"), Body: &ast.BlockStmt{}}) // a key of another type misses: the default, as MRI's
 	f.emitTreeIn("\t\t\t", ifThen(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("v"), ast.NewIdent("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{methodCall(ast.NewIdent("self"), "rbGet", ast.NewIdent("k"))}}, ast.NewIdent("ok"), &ast.ReturnStmt{Results: []ast.Expr{ast.NewIdent("v")}}))
-	f.emit("\t\t}")
+	f.closeBlock()
 	f.emitStmtIn("\t\t", &ast.ReturnStmt{Results: []ast.Expr{goCall("rbArg", "", ast.NewIdent("args"), intLit("1"))}})
-	f.emit("\t}")
-	f.emit("}")
+	f.closeBlock()
+	f.closeBlock()
 }
 
 // ownCoerce reports a non-prelude class defining coerce or method_missing: only its objects can answer an Integer
@@ -1274,11 +1274,11 @@ func (c *Compiler) dynWideClassOverloads(f *fctx, e *entry, recv expr, req, maxA
 			f.indent++
 			f.emitDynReturn(f.callEntry(&parser.NilNode{}, te, recv, nodes, nil))
 			f.indent--
-			f.emit("}")
+			f.closeBlock()
 		}
 		f.indent -= 2
-		f.emit("\t}")
-		f.emit("}")
+		f.closeBlock()
+		f.closeBlock()
 	}
 }
 
@@ -1298,5 +1298,5 @@ func (c *Compiler) dynBlocklessEnum(f *fctx, e *entry, recv expr) {
 	f.indent++
 	f.emitDynReturn(f.callEntry(&parser.NilNode{}, tw, recv, nil, nil))
 	f.indent--
-	f.emit("}")
+	f.closeBlock()
 }

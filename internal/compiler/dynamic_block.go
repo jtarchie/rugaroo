@@ -36,7 +36,7 @@ func (c *Compiler) dynBlockArg(f *fctx, m *Method, env map[string]Type) parser.N
 		f.varDecl("blkFn_", "func(...any) any", nil)
 		f.openIf(nil, &ast.BinaryExpr{X: ast.NewIdent("blk_"), Op: token.NEQ, Y: ast.NewIdent("nil")})
 		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("blkFn_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{selX(ast.NewIdent("blk_"), "fn")}})
-		f.emit("}")
+		f.closeBlock()
 		ft := TFunc{Params: []Type{TAny{}}, Rest: true, Ret: TAny{}}
 		return &parser.BlockArgumentNode{Expression: &exprNode{e: expr{x: ast.NewIdent("blkFn_"), typ: ft}}}
 	}
@@ -71,9 +71,9 @@ func (c *Compiler) dynBlockArg(f *fctx, m *Method, env map[string]Type) parser.N
 	f.define(ast.NewIdent("blkFn_"), funcLit(strings.TrimPrefix(sig, "func")))
 	f.emitStmtIn("\t", &ast.IfStmt{Init: nil, Cond: &ast.BinaryExpr{X: ast.NewIdent("blk_"), Op: token.EQL, Y: ast.NewIdent("nil")}, Body: &ast.BlockStmt{}})
 	f.emitStmtIn("\t\t", &ast.ExprStmt{X: goCall("panic", "", goCall("NewLocalJumpError", "", goCall("Ref", "", goCall("String", "", strLit("no block given (yield)")))))})
-	f.emit("\t}")
+	f.closeBlock()
 	f.emitStmtIn("\t", body)
-	f.emit("}")
+	f.closeBlock()
 	if m.Block.Optional { // the method sees no block, as `block_given?` does
 		f.emitTree(ifThen(nil, binX(ast.NewIdent("blk_"), token.EQL, ast.NewIdent("nil")), &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("blkFn_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{ast.NewIdent("nil")}}))
 	}
@@ -134,7 +134,7 @@ func (c *Compiler) dynBlockTwin(f *fctx, e *entry, recv expr, env map[string]Typ
 	res := f.callEntry(&parser.NilNode{}, tw, recv, nodes, blk)
 	f.returnStmt(f.coerceX(&parser.NilNode{}, res, TAny{}))
 	f.indent--
-	f.emit("}")
+	f.closeBlock()
 }
 
 // twinEnv binds what the twin's signature names beyond the method's own env to untyped: an Enumerable includer with its
@@ -176,10 +176,10 @@ func (c *Compiler) dynIterCall(f *fctx, e *entry, recv expr, env map[string]Type
 	} else {
 		f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("NewLocalJumpError", "", goCall("Ref", "", goCall("String", "", strLit("no block given (yield)")))))})
 	}
-	f.emit("}")
+	f.closeBlock()
 	f.emitStmt(rangeOver(vars, call))
 	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("last_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{methodCall(ast.NewIdent("blk_"), "fn", goExprs(vars)...)}})
-	f.emit("}")
+	f.closeBlock()
 	if (eachReturnsSelf[e.M.Name] || coreEach(e.M)) && e.M.File.isPrelude() { // a core each-like iterator answers its receiver (`n.times do ... end && rest`, rubocop-ast's generated matchers; decision 444)
 		f.assignTo(ast.NewIdent("_"), ast.NewIdent("last_"))
 		f.returnStmt(goCall("any", "", ast.NewIdent("self")))

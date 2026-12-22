@@ -704,7 +704,7 @@ func (c *Compiler) restAdapterBody(f *fctx, cls *Class, e entry, s slot) methodB
 			f.bareReturn()
 		}
 		f.indent--
-		f.emit("}")
+		f.closeBlock()
 	}
 	f.exprStmt(goCall("rbArity", "", goCall("len", "", ast.NewIdent("rest_")), intLit(strconv.Itoa(req)), intLit(strconv.Itoa(maxArgs))))
 	f.emitStmtIn("\t", panicX(strLit("unreachable")))
@@ -883,7 +883,7 @@ func (c *Compiler) dynAdapterBody(cls *Class, e entry, s slot) methodBody {
 		if p.Rest {
 			f.emitStmt(&ast.RangeStmt{Key: ast.NewIdent("_"), Value: ast.NewIdent("x"), Tok: token.DEFINE, X: ast.NewIdent("rest_"), Body: &ast.BlockStmt{}})
 			f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("args_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("append", "", ast.NewIdent("args_"), f.coerceX(nil, expr{x: ast.NewIdent("x"), typ: subst(p.Type, env)}, TAny{}))}})
-			f.emit("}")
+			f.closeBlock()
 		}
 	}
 	if sm.Block != nil {
@@ -902,7 +902,7 @@ func (c *Compiler) dynAdapterBody(cls *Class, e entry, s slot) methodBody {
 		}
 		f.openIf(nil, &ast.BinaryExpr{X: ast.NewIdent("blk"), Op: token.NEQ, Y: ast.NewIdent("nil")})
 		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("args_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("append", "", ast.NewIdent("args_"), &ast.CompositeLit{Type: ast.NewIdent("rbBlockArg"), Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("fn"), Value: fn}}})}})
-		f.emit("}")
+		f.closeBlock()
 	}
 	c.noteDyn(e.M.Name)
 	call := ast.Expr(spreadCall(ast.NewIdent("rbDyn"+goMethodName(e.M.Name)), ast.NewIdent("rbFCall"), ast.NewIdent("self"), ast.NewIdent("args_"))) // a slot is self's own call: private methods answer
