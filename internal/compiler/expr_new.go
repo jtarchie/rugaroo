@@ -104,7 +104,7 @@ func (f *fctx) genNew(n parser.Node, cls *Class, args []parser.Node, exprs []exp
 			return f.genNew(n, inst, args, exprs, expected, block)
 		}
 		if et, ok := expected.(TClass); ok && et.C == cls { // an open X.new in pass 1, or an instance the restart will have
-			return expr{x: ast.NewIdent("nil"), typ: et}
+			return expr{x: leaf("nil"), typ: et}
 		}
 	}
 	var codes []ast.Expr
@@ -591,7 +591,7 @@ func (f *fctx) sysErrorArgs(n parser.Node, cls *Class, args []parser.Node, exprs
 		loc := f.genMethodCall(args[1], f.genExpr(args[1], nil), "to_s", nil, nil)
 		msg = callOf(ast.NewIdent("rbSysLocMessage"), f.coerce(args[1], loc, f.cls("String")), msg)
 	}
-	code := ast.Expr(callOf(ast.NewIdent("rbSysMessage"), callOf(&ast.ParenExpr{X: &ast.StarExpr{X: goExpr(cls.Name)}}, ast.NewIdent("nil")), msg))
+	code := ast.Expr(callOf(ast.NewIdent("rbSysMessage"), callOf(&ast.ParenExpr{X: &ast.StarExpr{X: goExpr(cls.Name)}}, leaf("nil")), msg))
 	return []parser.Node{&exprNode{Node: n, e: expr{x: code, typ: str}}}, true
 }
 

@@ -146,7 +146,7 @@ func (f *fctx) genBegin(n *parser.BeginNode, t tail) {
 		// `retry` leaves the rescue with the flag set; the begin runs again
 		f.indent--
 		f.openFor(nil)
-		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(retryFlag)}, Tok: token.DEFINE, Rhs: []ast.Expr{ast.NewIdent("false")}})
+		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(retryFlag)}, Tok: token.DEFINE, Rhs: []ast.Expr{leaf("false")}})
 		f.buf.add(call)
 		f.emitStmtIn("\t", &ast.IfStmt{Init: nil, Cond: &ast.UnaryExpr{Op: token.NOT, X: goExpr(retryFlag)}, Body: &ast.BlockStmt{}})
 		f.emitStmtIn("\t\t", &ast.BranchStmt{Tok: token.BREAK})
@@ -204,7 +204,7 @@ func (f *fctx) genWrapper(n *parser.BeginNode, inner tail, w *wrapFrame) {
 		saved := f.enterBlock()
 		f.genStmts(n.Statements, bodyTail)
 		if ran != "" && !terminates(n.Statements) {
-			f.assignTo(goExpr(ran), ast.NewIdent("true"))
+			f.assignTo(goExpr(ran), leaf("true"))
 		}
 		f.leaveBlock(saved)
 	})
@@ -213,19 +213,19 @@ func (f *fctx) genWrapper(n *parser.BeginNode, inner tail, w *wrapFrame) {
 			f.emitStmt(&ast.DeferStmt{Call: callOf(funcLit("()"))})
 			saved := f.enterBlock()
 			f.indent++
-			f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("r_")}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("recover", "")}}, &ast.BinaryExpr{X: ast.NewIdent("r_"), Op: token.NEQ, Y: ast.NewIdent("nil")})
+			f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{leaf("r_")}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("recover", "")}}, &ast.BinaryExpr{X: leaf("r_"), Op: token.NEQ, Y: leaf("nil")})
 			f.indent++
 			for rc := n.RescueClause; rc != nil; rc = rc.Subsequent {
 				if rc.Reference != nil || readsErrorInfo(rc.Statements) { // `=> e` or $! may ask for its backtrace: record the frames now (decisions 106, 414)
-					f.assignTo(ast.NewIdent("r_"), goCall("rbCaptureBacktrace", "", ast.NewIdent("r_")))
+					f.assignTo(leaf("r_"), goCall("rbCaptureBacktrace", "", leaf("r_")))
 					break
 				}
 			}
-			f.assignTo(ast.NewIdent("r_"), goCall("rbWrapPanic", "", ast.NewIdent("r_")))
+			f.assignTo(leaf("r_"), goCall("rbWrapPanic", "", leaf("r_")))
 			for rc := n.RescueClause; rc != nil; rc = rc.Subsequent {
 				f.genRescueClause(rc, inner)
 			}
-			f.exprStmt(goCall("panic", "", ast.NewIdent("r_")))
+			f.exprStmt(goCall("panic", "", leaf("r_")))
 			f.indent--
 			f.closeBlock()
 			f.indent--
@@ -246,14 +246,14 @@ func (f *fctx) genWrapper(n *parser.BeginNode, inner tail, w *wrapFrame) {
 			pending := ""
 			switch {
 			case terminates(n.EnsureClause.Statements):
-				f.assignTo(ast.NewIdent("_"), goCall("recover", "")) // it always jumps: the exception is dropped
+				f.assignTo(leaf("_"), goCall("recover", "")) // it always jumps: the exception is dropped
 			case containsJump(n.EnsureClause):
 				pending = f.newTmp()
 				f.define(goExpr(pending), goCall("recover", ""))
 			}
 			f.genStmts(n.EnsureClause.Statements, tail{})
 			if pending != "" {
-				f.openIf(nil, &ast.BinaryExpr{X: goExpr(pending), Op: token.NEQ, Y: ast.NewIdent("nil")})
+				f.openIf(nil, &ast.BinaryExpr{X: goExpr(pending), Op: token.NEQ, Y: leaf("nil")})
 				f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goExpr(pending))})
 				f.closeBlock()
 			}
@@ -269,7 +269,7 @@ func (f *fctx) genWrapper(n *parser.BeginNode, inner tail, w *wrapFrame) {
 	} else {
 		// begin/else: the rescues guard the body only, so they live in an inner
 		// literal; else runs after it when the body finished, under ensure
-		f.define(goExpr(ran), ast.NewIdent("false"))
+		f.define(goExpr(ran), leaf("false"))
 		f.exprStmt(goCall("rbBegin", "", funcLit("()")))
 		f.buf.add(rescue)
 		f.buf.add(body)
@@ -310,7 +310,7 @@ func (f *fctx) genRescueClause(rc *parser.RescueNode, t tail) {
 		classes = append(classes, f.c.classes["StandardError"])
 	}
 	isA := func(cls *Class) ast.Expr {
-		return callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: goExpr(f.c.goType(TClass{C: cls}))}, ast.NewIdent("r_"))
+		return callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: goExpr(f.c.goType(TClass{C: cls}))}, leaf("r_"))
 	}
 	var conds []ast.Expr
 	for _, cls := range classes { // the bare rescue's StandardError
@@ -323,7 +323,7 @@ func (f *fctx) genRescueClause(rc *parser.RescueNode, t tail) {
 				f.errorf(ex, "rescue *%s needs an Array of exception classes", f.f.text(sp.Expression.GetLocation()))
 			}
 			k := &ast.FieldList{List: []*ast.Field{{Names: []*ast.Ident{ast.NewIdent("k")}, Type: goExpr(f.c.goType(e.typ.(TClass).Args[0]))}}}
-			test := &ast.FuncLit{Type: &ast.FuncType{Params: k, Results: &ast.FieldList{List: []*ast.Field{{Type: ast.NewIdent("bool")}}}}, Body: &ast.BlockStmt{List: []ast.Stmt{retX(goCall("rbIsInstanceOf", "", ast.NewIdent("k"), ast.NewIdent("r_")))}}}
+			test := &ast.FuncLit{Type: &ast.FuncType{Params: k, Results: &ast.FieldList{List: []*ast.Field{{Type: leaf("bool")}}}}, Body: &ast.BlockStmt{List: []ast.Stmt{retX(goCall("rbIsInstanceOf", "", ast.NewIdent("k"), leaf("r_")))}}}
 			conds = append(conds, callOf(selX(ast.NewIdent("slices"), "ContainsFunc"), selX(f.materialize(e), "s"), test))
 			classes = append(classes, f.c.classes["Exception"])
 			continue
@@ -358,7 +358,7 @@ func (f *fctx) genRescueClause(rc *parser.RescueNode, t tail) {
 		f.bindRescue(rc.Reference, lt.Name, TClass{C: bind})
 	}
 	if f.c.gemBareRaise() {
-		f.emitStmt(&ast.DeferStmt{Call: callOf(goCall("rbErrinfoSet", "", ast.NewIdent("r_")))}) // $! for a bare raise this clause reaches through a call (decision 331)
+		f.emitStmt(&ast.DeferStmt{Call: callOf(goCall("rbErrinfoSet", "", leaf("r_")))}) // $! for a bare raise this clause reaches through a call (decision 331)
 	}
 	f.rescues++
 	f.genStmts(rc.Statements, t)
@@ -377,7 +377,7 @@ func (f *fctx) genRescueClause(rc *parser.RescueNode, t tail) {
 // clause gets a fresh Go binding of its own class. A local of that name
 // assigned before keeps its one type, so the clause shadows it.
 func (f *fctx) bindRescue(n parser.Node, name string, bind Type) {
-	val := expr{x: &ast.TypeAssertExpr{X: ast.NewIdent("r_"), Type: goExpr(f.c.goType(bind))}, typ: bind}
+	val := expr{x: &ast.TypeAssertExpr{X: leaf("r_"), Type: goExpr(f.c.goType(bind))}, typ: bind}
 	if outer := f.visibleLocal(name); outer != nil {
 		v := &local{name: name, goName: goLocalName(name), typ: bind, declared: true, info: outer.owner()}
 		f.scope.vars[name] = v

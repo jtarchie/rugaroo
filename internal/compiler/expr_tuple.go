@@ -142,7 +142,7 @@ func (f *fctx) tupleCall(n parser.Node, recv expr, name string, args []parser.No
 			for i := range tt.Elems {
 				fields[i] = selX(code, "F"+strconv.Itoa(i))
 			}
-			return expr{x: goCall("String", "", goCall("rbPack", "", &ast.CompositeLit{Type: &ast.ArrayType{Elt: ast.NewIdent("any")}, Elts: fields}, goCall("string", "", format))), typ: str}
+			return expr{x: goCall("String", "", goCall("rbPack", "", &ast.CompositeLit{Type: &ast.ArrayType{Elt: leaf("any")}, Elts: fields}, goCall("string", "", format))), typ: str}
 		}
 	}
 	if e := f.c.classes["Object"].lookup(name); e != nil && !untypedIntrinsics[name] {

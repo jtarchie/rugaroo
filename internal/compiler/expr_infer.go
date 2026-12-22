@@ -610,7 +610,7 @@ func (f *fctx) selfProcDecl(n *parser.LocalVariableWriteNode, ann, exp Type) Typ
 	if exp != nil || ann != nil || !f.lenient() || !selfCallingProc(n) {
 		return exp
 	}
-	f.assignLocal(n, n.Name, expr{x: ast.NewIdent("nil"), typ: TNil{}}, TAny{})
+	f.assignLocal(n, n.Name, expr{x: leaf("nil"), typ: TNil{}}, TAny{})
 	return TAny{}
 }
 

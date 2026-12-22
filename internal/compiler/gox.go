@@ -11,7 +11,21 @@ import (
 )
 
 // leaf is Go text held as a node until its expression is built natively (stage 3 of decision 587).
-func leaf(code string) *ast.Ident { return &ast.Ident{Name: code} }
+func leaf(code string) *ast.Ident {
+	if x := sharedIdents[code]; x != nil {
+		return x
+	}
+	return &ast.Ident{Name: code}
+}
+
+// sharedIdents is one node for each name codegen writes most: nothing writes to a built ident (the output stage places a copy), so its uses can share it.
+var sharedIdents = func() map[string]*ast.Ident {
+	m := map[string]*ast.Ident{}
+	for _, s := range []string{"len", "rbArity", "args", "self", "nil", "true", "false", "ok", "any", "panic", "Ref", "String", "Integer", "Symbol", "Float", "Opt", "OptOf", "Boolean", "bool", "rbGet", "rbPtrAny", "rbOptOf", "ToS", "rbAs", "rbArg", "recv", "blk_", "blk", "_", "r_", "kwh", "rbDyn_kw", "rbKwSplat", "append"} {
+		m[s] = &ast.Ident{Name: s}
+	}
+	return m
+}()
 
 // leaves is each text as a leaf.
 func leaves(codes ...string) []ast.Expr {
@@ -482,8 +496,22 @@ func intLit(code string) ast.Expr {
 	if digits, ok := strings.CutPrefix(code, "-"); ok {
 		return &ast.UnaryExpr{Op: token.SUB, X: &ast.BasicLit{Kind: token.INT, Value: digits}}
 	}
+	if len(code) == 1 && code[0] >= '0' && code[0] <= '9' {
+		return digitLits[code[0]-'0']
+	}
 	return &ast.BasicLit{Kind: token.INT, Value: code}
 }
+
+// argsLen is len(args), which every dynamic wrapper body tests, shared as sharedIdents are.
+var argsLen = goCall("len", "", leaf("args"))
+
+// digitLits are the integer literals 0-9, shared as sharedIdents are.
+var digitLits = func() (ls [10]*ast.BasicLit) {
+	for i := range ls {
+		ls[i] = &ast.BasicLit{Kind: token.INT, Value: strconv.Itoa(i)}
+	}
+	return ls
+}()
 
 // goIdentOr is code as an identifier node when it is one, else a leaf.
 func goIdentOr(code string) ast.Expr {
@@ -676,7 +704,7 @@ func renderType(b []byte, x ast.Expr) []byte {
 
 // dynIface is interface{ name(...any) any }, the shape every Dyn wrapper has.
 func dynIface(name string) *ast.InterfaceType {
-	ft := &ast.FuncType{Params: &ast.FieldList{List: []*ast.Field{{Type: &ast.Ellipsis{Elt: ast.NewIdent("any")}}}}, Results: &ast.FieldList{List: []*ast.Field{{Type: ast.NewIdent("any")}}}}
+	ft := &ast.FuncType{Params: &ast.FieldList{List: []*ast.Field{{Type: &ast.Ellipsis{Elt: leaf("any")}}}}, Results: &ast.FieldList{List: []*ast.Field{{Type: leaf("any")}}}}
 	return &ast.InterfaceType{Methods: &ast.FieldList{List: []*ast.Field{{Names: []*ast.Ident{ast.NewIdent(name)}, Type: ft}}}}
 }
 

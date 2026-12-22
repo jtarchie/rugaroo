@@ -488,7 +488,7 @@ func (f *fctx) declareAssign(n parser.Node, name string, typ Type, val expr, ann
 	}
 	if v.typ == nil && f.pass == 2 && f.lenient() && isVoid(val.typ) && !isNil(val.typ) && !val.stmt && !noGo(val.x) { // a gem's `result = super(*mods)` of a void method (Module#include): the call runs, the local is nil
 		f.emitExprStmt(n, val)
-		val = expr{x: ast.NewIdent("nil"), typ: TNil{}}
+		val = expr{x: leaf("nil"), typ: TNil{}}
 		v.typ, info.typ = TAny{}, TAny{}
 	}
 	code := f.coerce(n, val, v.typ)

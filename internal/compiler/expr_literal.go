@@ -36,7 +36,7 @@ func (f *fctx) genSugar(n parser.Node) expr {
 				iv = f.c.findIvar(f.owner, v.Name)
 			}
 			if iv == nil {
-				return expr{x: ast.NewIdent("nil"), typ: TNil{}}
+				return expr{x: leaf("nil"), typ: TNil{}}
 			}
 			set := ivarIsSet(f.selfCode, iv)
 			switch {
@@ -56,7 +56,7 @@ func (f *fctx) genSugar(n parser.Node) expr {
 		}
 		kind := f.definedKind(n.Value)
 		if kind == "" {
-			return expr{x: ast.NewIdent("nil"), typ: TNil{}}
+			return expr{x: leaf("nil"), typ: TNil{}}
 		}
 		f.c.strLits[kind] = true // MRI's answers are frozen literals
 		return expr{x: strLit(kind), typ: f.cls("String"), lit: true}
@@ -117,11 +117,11 @@ func (f *fctx) genLiteral(n parser.Node) (expr, bool) {
 		im := f.genExpr(n.Numeric, nil)
 		return expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: ast.NewIdent("Complex"), Elts: []ast.Expr{goCall("Integer", "", intLit("0")), f.coerceX(n, im, TAny{})}}}}, typ: f.cls("Complex")}, true
 	case *parser.TrueNode:
-		return expr{x: ast.NewIdent("true"), typ: f.cls("Boolean"), lit: true}, true
+		return expr{x: leaf("true"), typ: f.cls("Boolean"), lit: true}, true
 	case *parser.FalseNode:
-		return expr{x: ast.NewIdent("false"), typ: f.cls("Boolean"), lit: true}, true
+		return expr{x: leaf("false"), typ: f.cls("Boolean"), lit: true}, true
 	case *parser.NilNode:
-		return expr{x: ast.NewIdent("nil"), typ: TNil{}}, true
+		return expr{x: leaf("nil"), typ: TNil{}}, true
 	case *parser.SelfNode:
 		return expr{x: goExpr(f.selfCode), typ: f.selfType, classObj: f.selfClassObj}, true
 	case *parser.SymbolNode:
@@ -384,7 +384,7 @@ func (f *fctx) interpAppend(parts []interpPart) bool {
 		case p.kind == 'i':
 			f.assignTo(goExpr(buf), methodCall(ast.NewIdent("strconv"), "AppendInt", goExpr(buf), goCall("int64", "", p.int), intLit("10")))
 		case !srcIs(p.code, `""`):
-			f.assignTo(goExpr(buf), spreadCall(ast.NewIdent("append"), goExpr(buf), p.code))
+			f.assignTo(goExpr(buf), spreadCall(leaf("append"), goExpr(buf), p.code))
 		}
 	}
 	parts[0].code = goExpr(buf)

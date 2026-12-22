@@ -153,7 +153,7 @@ func (f *fctx) superNoParent(n parser.Node, args *parser.ArgumentsNode, forwardi
 		}
 		return expr{x: nil, typ: TVoid{}, stmt: true}
 	case "respond_to_missing?": // Object's answers false
-		return expr{x: goCall("Boolean", "", ast.NewIdent("false")), typ: f.cls("Boolean")}
+		return expr{x: goCall("Boolean", "", leaf("false")), typ: f.cls("Boolean")}
 	case "respond_to?":
 		return f.superRespondTo(n, args, forwarding)
 	case "inherited", "initialize_dup", "initialize_clone", "initialize_copy", "included", "extended", "prepended", "method_added":
@@ -184,7 +184,7 @@ func (f *fctx) superNoParent(n parser.Node, args *parser.ArgumentsNode, forwardi
 		rest := &parser.ArrayNode{Location: loc, Elements: elems}
 		arr := f.coerce(rest, f.genExpr(rest, at), at)
 		if kh != nil { // keywords are one trailing Hash, none when `**kw` is empty, as MRI passes them
-			arr = &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: ast.NewIdent("any")}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: spreadCall(ast.NewIdent("append"), selX(&ast.ParenExpr{X: arr}, "s"), callOf(ast.NewIdent("rbKwArgs"), f.coerce(kh, f.genExpr(kh, nil), TAny{})))}}}}
+			arr = &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: leaf("any")}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: spreadCall(leaf("append"), selX(&ast.ParenExpr{X: arr}, "s"), callOf(ast.NewIdent("rbKwArgs"), f.coerce(kh, f.genExpr(kh, nil), TAny{})))}}}}
 		}
 		return expr{x: goCall("panic", "", goCall("rbNoMethodArgs", "", goCall("string", "", sym), goExpr(f.selfCode), arr)), typ: TVoid{}, stmt: true, noreturn: true}
 	}
@@ -263,7 +263,7 @@ func (f *fctx) superBlock(n parser.Node, m *Method, env map[string]Type) ast.Exp
 	if !m.Block.Optional {
 		f.errorf(n, "super to %s needs a block, and this method has none to pass on", m.Name)
 	}
-	return ast.NewIdent("nil")
+	return leaf("nil")
 }
 
 // superModuleCall is the static call `super` makes to e. When e is a module body whose constraint names Self (`def

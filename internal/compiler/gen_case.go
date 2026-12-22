@@ -289,14 +289,14 @@ func (f *fctx) caseEqq(cond parser.Node, subj expr) ast.Expr {
 	}
 	if _, isNilCond := cond.(*parser.NilNode); isNilCond && isStrBuf(stripOpt(subj.typ)) { // `when nil` on a String!?: its nil pointer
 		if isOpt(subj.typ) {
-			return &ast.BinaryExpr{X: subj.x, Op: token.EQL, Y: ast.NewIdent("nil")}
+			return &ast.BinaryExpr{X: subj.x, Op: token.EQL, Y: leaf("nil")}
 		}
-		return ast.NewIdent("false")
+		return leaf("false")
 	}
 	condT := f.probeType(cond, subj.typ)
 	c := classOf(stripOpt(condT))
 	if !isAny(condT) && (c == nil || c.lookup("===") == nil) {
-		return callOf(ast.NewIdent("bool"), f.genMethodCall(cond, subj, "==", []parser.Node{cond}, nil).x)
+		return callOf(leaf("bool"), f.genMethodCall(cond, subj, "==", []parser.Node{cond}, nil).x)
 	}
 	e := f.genExpr(cond, nil)
 	arg := []parser.Node{&exprNode{e: subj}}
@@ -304,7 +304,7 @@ func (f *fctx) caseEqq(cond parser.Node, subj expr) ast.Expr {
 		e = withNode(f.coerceX(cond, e, TAny{}), TAny{})
 		return callOf(ast.NewIdent("rbTruthy"), f.genDynCall(cond, e, "===", arg).x)
 	}
-	return callOf(ast.NewIdent("bool"), f.genMethodCall(cond, e, "===", arg, nil).x)
+	return callOf(leaf("bool"), f.genMethodCall(cond, e, "===", arg, nil).x)
 }
 
 func (f *fctx) genTypeCase(n *parser.CaseNode, t tail) {
@@ -318,7 +318,7 @@ func (f *fctx) genTypeCase(n *parser.CaseNode, t tail) {
 	code := f.coerce(n.Predicate, subj, TAny{})
 	// a Go type switch needs an interface operand: box a @go_type value (Integer, String)
 	if cls, ok := subj.typ.(TClass); !isOpt(subj.typ) && f.c.goType(subj.typ) != "any" && (!ok || !cls.C.isStruct() || cls.C.metaOf != nil) { // a class object may be its concrete *X_Meta
-		code = callOf(ast.NewIdent("any"), code)
+		code = callOf(leaf("any"), code)
 	}
 	// a fresh name, not the local's: default and multi-class arms still see the local as declared
 	name := f.newTmp()

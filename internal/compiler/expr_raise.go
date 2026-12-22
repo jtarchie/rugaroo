@@ -21,12 +21,12 @@ func (f *fctx) genRaise(n *parser.CallNode) expr {
 	switch len(args) {
 	case 0:
 		if f.rescues > 0 { // re-raises the exception being handled
-			return expr{x: goCall("panic", "", ast.NewIdent("r_")), typ: TVoid{}, stmt: true, noreturn: true}
+			return expr{x: goCall("panic", "", leaf("r_")), typ: TVoid{}, stmt: true, noreturn: true}
 		}
 		{ // MRI re-raises $!, the exception a calling rescue clause handles (decision 331), else an empty RuntimeError (233; user code: 364)
 			val = f.genNew(n, f.c.classes["RuntimeError"], nil, []expr{{x: strLit(""), typ: f.cls("String"), lit: true}}, nil, nil)
 			tmp := f.newTmp()
-			f.emitTree(ifThen(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("rbErrinfo", "")}}, binX(goExpr(tmp), token.NEQ, ast.NewIdent("nil")), panicX(goExpr(tmp))))
+			f.emitTree(ifThen(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("rbErrinfo", "")}}, binX(goExpr(tmp), token.NEQ, leaf("nil")), panicX(goExpr(tmp))))
 			break
 		}
 	case 1:
@@ -99,11 +99,11 @@ func (f *fctx) raiseOne(n, arg parser.Node, exc *Class) expr {
 		return a
 	}
 	if isNil(a.typ) && f.pass < 2 { // `e = nil; ...; e = err`: pass 1 reads the local before its later writes widen it (decision 241)
-		return expr{x: ast.NewIdent("nil"), typ: TClass{C: exc}}
+		return expr{x: leaf("nil"), typ: TClass{C: exc}}
 	}
 	if (isAny(a.typ) || isUnion(a.typ)) && f.dynRaise() { // an untyped (or mixed) class, message or exception, decided at run time (decision 233)
 		f.c.noteDyn("new")
-		return expr{x: goCall("rbRaiseValue", "", f.coerceX(arg, a, TAny{}), ast.NewIdent("nil")), typ: TClass{C: exc}}
+		return expr{x: goCall("rbRaiseValue", "", f.coerceX(arg, a, TAny{}), leaf("nil")), typ: TClass{C: exc}}
 	}
 	f.errorf(arg, "raise needs an exception class, a String, or an exception object (got %s)", a.typ)
 	return expr{}

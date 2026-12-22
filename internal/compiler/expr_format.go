@@ -109,12 +109,12 @@ func (f *fctx) genLiteralFormat(n *parser.CallNode) (expr, bool) {
 	f.define(goExpr(buf), goCall("make", "", &ast.ArrayType{Elt: ast.NewIdent("byte")}, intLit("0"), intLit(strconv.Itoa(size))))
 	for i, d := range dirs {
 		if d.text != "" {
-			f.assignTo(goExpr(buf), spreadCall(ast.NewIdent("append"), goExpr(buf), strLit(d.text)))
+			f.assignTo(goExpr(buf), spreadCall(leaf("append"), goExpr(buf), strLit(d.text)))
 		}
 		f.assignTo(goExpr(buf), f.fmtCall(goExpr(buf), d, goExpr(vals[i]), types[i]))
 	}
 	if tail != "" {
-		f.assignTo(goExpr(buf), spreadCall(ast.NewIdent("append"), goExpr(buf), strLit(tail)))
+		f.assignTo(goExpr(buf), spreadCall(leaf("append"), goExpr(buf), strLit(tail)))
 	}
 	return expr{x: goCall("String", "", goExpr(buf)), typ: f.cls("String")}, true
 }

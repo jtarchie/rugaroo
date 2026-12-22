@@ -34,8 +34,8 @@ func anyRestBlock(b *BlockSig) bool {
 func (c *Compiler) dynBlockArg(f *fctx, m *Method, env map[string]Type) parser.Node {
 	if anyRestBlock(m.Block) { // the call's block as it is, a nil Proc when it gave none
 		f.varDecl("blkFn_", "func(...any) any", nil)
-		f.openIf(nil, &ast.BinaryExpr{X: ast.NewIdent("blk_"), Op: token.NEQ, Y: ast.NewIdent("nil")})
-		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("blkFn_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{selX(ast.NewIdent("blk_"), "fn")}})
+		f.openIf(nil, &ast.BinaryExpr{X: leaf("blk_"), Op: token.NEQ, Y: leaf("nil")})
+		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("blkFn_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{selX(leaf("blk_"), "fn")}})
 		f.closeBlock()
 		ft := TFunc{Params: []Type{TAny{}}, Rest: true, Ret: TAny{}}
 		return &parser.BlockArgumentNode{Expression: &exprNode{e: expr{x: ast.NewIdent("blkFn_"), typ: ft}}}
@@ -49,12 +49,12 @@ func (c *Compiler) dynBlockArg(f *fctx, m *Method, env map[string]Type) parser.N
 		vals[i] = id(fmt.Sprintf("a%d_", i))
 	}
 	ret := subst(m.Block.Ret, env)
-	call := callOf(selX(ast.NewIdent("blk_"), "fn"), vals...)
+	call := callOf(selX(leaf("blk_"), "fn"), vals...)
 	var self Type
 	if m.Block.Self != nil { // a bound block takes self first; only a bound rbBlockArg runs on it (decision 281)
 		self = subst(m.Block.Self, env)
 		params = append([]string{"self_ " + c.goType(self)}, params...)
-		call = spreadCall(selX(ast.NewIdent("blk_"), "fn"), callOf(id("rbBoundArgs"), append(xs(id("blk_"), id("self_")), vals...)...))
+		call = spreadCall(selX(leaf("blk_"), "fn"), callOf(id("rbBoundArgs"), append(xs(id("blk_"), id("self_")), vals...)...))
 	}
 	body := exprS(call)
 	sig := "func(" + strings.Join(params, ", ") + ")"
@@ -69,15 +69,15 @@ func (c *Compiler) dynBlockArg(f *fctx, m *Method, env map[string]Type) parser.N
 	}
 	ft := TFunc{Params: ps, Ret: ret, Proc: true, Self: self}
 	f.define(ast.NewIdent("blkFn_"), funcLit(strings.TrimPrefix(sig, "func")))
-	f.emitStmtIn("\t", &ast.IfStmt{Init: nil, Cond: &ast.BinaryExpr{X: ast.NewIdent("blk_"), Op: token.EQL, Y: ast.NewIdent("nil")}, Body: &ast.BlockStmt{}})
+	f.emitStmtIn("\t", &ast.IfStmt{Init: nil, Cond: &ast.BinaryExpr{X: leaf("blk_"), Op: token.EQL, Y: leaf("nil")}, Body: &ast.BlockStmt{}})
 	f.emitStmtIn("\t\t", &ast.ExprStmt{X: goCall("panic", "", goCall("NewLocalJumpError", "", goCall("Ref", "", goCall("String", "", strLit("no block given (yield)")))))})
 	f.closeBlock()
 	f.emitStmtIn("\t", body)
 	f.closeBlock()
 	if m.Block.Optional { // the method sees no block, as `block_given?` does
-		f.emitTree(ifThen(nil, binX(ast.NewIdent("blk_"), token.EQL, ast.NewIdent("nil")), &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("blkFn_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{ast.NewIdent("nil")}}))
+		f.emitTree(ifThen(nil, binX(leaf("blk_"), token.EQL, leaf("nil")), &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("blkFn_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{leaf("nil")}}))
 	}
-	f.assignTo(ast.NewIdent("_"), ast.NewIdent("blkFn_"))
+	f.assignTo(leaf("_"), ast.NewIdent("blkFn_"))
 	if m.Block.Optional && !m.Iterator && self == nil { // as it is: a Proc wrapped around it would never be nil (decision 307)
 		return &parser.BlockArgumentNode{Expression: &exprNode{e: expr{x: ast.NewIdent("blkFn_"), typ: TFunc{Params: ps, Ret: ret}}}}
 	}
@@ -91,16 +91,16 @@ func (c *Compiler) dynCallBlock(f *fctx, m *Method, env map[string]Type) parser.
 		// a synthesized new takes initialize's block (concurrent-ruby's `new(delayed, 1, *args, &block)` built at run
 		// time, decision 255): a block dropped here left BlockedTaskPromise's @Task nil
 		if init := m.Owner.metaOf.lookup("initialize"); init != nil && init.M.Block != nil {
-			f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("blk_"), ast.NewIdent("args")}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("rbPopBlock", "", ast.NewIdent("args"))}})
+			f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{leaf("blk_"), leaf("args")}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("rbPopBlock", "", leaf("args"))}})
 			return c.dynBlockArg(f, init.M, env)
 		}
 	}
 	if m.Block != nil {
-		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("blk_"), ast.NewIdent("args")}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("rbPopBlock", "", ast.NewIdent("args"))}})
+		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{leaf("blk_"), leaf("args")}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("rbPopBlock", "", leaf("args"))}})
 		return c.dynBlockArg(f, m, env)
 	}
 	if c.dynBlockNames[m.Name] || c.dynBlockAll { // a computed send with a block may reach any name (Homebrew's cask stanzas)
-		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("_"), ast.NewIdent("args")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("rbPopBlock", "", ast.NewIdent("args"))}})
+		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{leaf("_"), leaf("args")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("rbPopBlock", "", leaf("args"))}})
 	}
 	return nil
 }
@@ -122,9 +122,9 @@ func (c *Compiler) dynBlockTwin(f *fctx, e *entry, recv expr, env map[string]Typ
 	}
 	c.resolveMethod(tw.M)
 	env = twinEnv(tw.M, env)
-	f.openIf(&ast.ExprStmt{X: leaf("blk_, args := rbPopBlock(args)")}, &ast.BinaryExpr{X: ast.NewIdent("blk_"), Op: token.NEQ, Y: ast.NewIdent("nil")})
+	f.openIf(&ast.ExprStmt{X: leaf("blk_, args := rbPopBlock(args)")}, &ast.BinaryExpr{X: leaf("blk_"), Op: token.NEQ, Y: leaf("nil")})
 	f.indent++
-	f.exprStmt(goCall("rbArity", "", goCall("len", "", ast.NewIdent("args")), intLit(strconv.Itoa(len(tw.M.Params))), intLit(strconv.Itoa(len(tw.M.Params)))))
+	f.exprStmt(goCall("rbArity", "", argsLen, intLit(strconv.Itoa(len(tw.M.Params))), intLit(strconv.Itoa(len(tw.M.Params)))))
 	blk := c.dynBlockArg(f, tw.M, env)
 	nodes := make([]parser.Node, len(tw.M.Params))
 	for i, p := range tw.M.Params {
@@ -170,19 +170,19 @@ func (c *Compiler) dynIterCall(f *fctx, e *entry, recv expr, env map[string]Type
 	}
 	call := f.callCode(e, recv, codes, env)
 	f.varDecl("last_", "any", nil)
-	f.openIf(nil, &ast.BinaryExpr{X: ast.NewIdent("blk_"), Op: token.EQL, Y: ast.NewIdent("nil")})
+	f.openIf(nil, &ast.BinaryExpr{X: leaf("blk_"), Op: token.EQL, Y: leaf("nil")})
 	if len(vars) == 1 && e.M.File.isPrelude() && !mentionsVar(subst(e.M.Block.Params[0], env)) { // a prelude iterator without a block answers an Enumerator, as iterEnum's typed call does; not over a type variable, whose Enumerator would instantiate itself (Homebrew's `each_strongly_connected_component.to_a` on a TSort includer held untyped)
-		f.emitStmtIn("\t", &ast.ReturnStmt{Results: []ast.Expr{goCall("rbEnumOf", "", call, goCall("any", "", ast.NewIdent("self")), strLit(e.M.Name), ast.NewIdent("nil"), ast.NewIdent("nil"))}})
+		f.emitStmtIn("\t", &ast.ReturnStmt{Results: []ast.Expr{goCall("rbEnumOf", "", call, goCall("any", "", leaf("self")), strLit(e.M.Name), leaf("nil"), leaf("nil"))}})
 	} else {
 		f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("NewLocalJumpError", "", goCall("Ref", "", goCall("String", "", strLit("no block given (yield)")))))})
 	}
 	f.closeBlock()
 	f.emitStmt(rangeOver(vars, call))
-	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("last_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{methodCall(ast.NewIdent("blk_"), "fn", goExprs(vars)...)}})
+	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("last_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{methodCall(leaf("blk_"), "fn", goExprs(vars)...)}})
 	f.closeBlock()
 	if (eachReturnsSelf[e.M.Name] || coreEach(e.M)) && e.M.File.isPrelude() { // a core each-like iterator answers its receiver (`n.times do ... end && rest`, rubocop-ast's generated matchers; decision 444)
-		f.assignTo(ast.NewIdent("_"), ast.NewIdent("last_"))
-		f.returnStmt(goCall("any", "", ast.NewIdent("self")))
+		f.assignTo(leaf("_"), ast.NewIdent("last_"))
+		f.returnStmt(goCall("any", "", leaf("self")))
 		return
 	}
 	f.returnStmt(ast.NewIdent("last_"))

@@ -181,7 +181,7 @@ func (f *fctx) safeStringBang(n *parser.CallNode, lv parser.Node, write func(exp
 	x := f.genExpr(lv, nil)
 	res := f.newTmp()
 	f.varDecl(res, "any", nil)
-	f.openIf(nil, &ast.BinaryExpr{X: goCall("rbUnbox", "", goCall("any", "", xOf(x))), Op: token.NEQ, Y: ast.NewIdent("nil")})
+	f.openIf(nil, &ast.BinaryExpr{X: goCall("rbUnbox", "", goCall("any", "", xOf(x))), Op: token.NEQ, Y: leaf("nil")})
 	f.indent++
 	saved := f.enterBlock()
 	if lr, ok := lv.(*parser.LocalVariableReadNode); ok && isOpt(x.typ) {
@@ -293,7 +293,7 @@ func (f *fctx) untypedStringEdit(n *parser.CallNode, lv parser.Node, onString fu
 	x := f.genExpr(lv, nil)
 	res, sv := f.newTmp(), f.newTmp()
 	f.varDecl(res, "any", nil)
-	f.openIf(define([]ast.Expr{id(sv), id("ok")}, assertX(x.x, "String")), ast.NewIdent("ok"))
+	f.openIf(define([]ast.Expr{id(sv), id("ok")}, assertX(x.x, "String")), leaf("ok"))
 	f.indent++
 	f.emitStmtNote(assign([]ast.Expr{id("_")}, id(sv)), "an append chain's edit may read the local again instead")
 	saved := f.enterBlock()
@@ -309,7 +309,7 @@ func (f *fctx) untypedStringEdit(n *parser.CallNode, lv parser.Node, onString fu
 	case ok:
 		f.assignTo(goExpr(res), f.coerceX(n, r, TAny{}))
 	default:
-		f.exprStmt(goCall("panic", "", goCall("rbNoMethod", "", strLit(n.Name), goExpr(sv), ast.NewIdent("false"))))
+		f.exprStmt(goCall("panic", "", goCall("rbNoMethod", "", strLit(n.Name), goExpr(sv), leaf("false"))))
 	}
 	f.leaveBlock(saved)
 	f.indent--
@@ -398,7 +398,7 @@ func (f *fctx) stringAppendBang(n *parser.CallNode, lv parser.Node, args []parse
 		default:
 			code = f.coerce(arg, a, str)
 		}
-		acc = callOf(selX(ast.NewIdent("String"), "Op_plus"), acc, code)
+		acc = callOf(selX(leaf("String"), "Op_plus"), acc, code)
 	}
 	write(expr{x: acc, typ: str})
 	v := f.genExpr(lv, nil)
@@ -647,7 +647,7 @@ func (f *fctx) freshAppend(n *parser.CallNode) (expr, bool) {
 		return expr{}, false
 	}
 	a := f.genExpr(arg, str)
-	return expr{x: methodCall(ast.NewIdent("String"), "Op_plus", xOf(acc), f.coerceX(arg, a, str)), typ: str}, true
+	return expr{x: methodCall(leaf("String"), "Op_plus", xOf(acc), f.coerceX(arg, a, str)), typ: str}, true
 }
 
 // freshString: call returns a String no other reference holds, as MRI's do: `x.to_s` on a non-String, `s.dup`, `+s`.

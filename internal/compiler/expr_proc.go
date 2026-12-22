@@ -40,7 +40,7 @@ func (f *fctx) genLambda(n, block, params parser.Node, expected Type) expr {
 	var code ast.Expr
 	if src != "" && f.c.round { // its still-untyped parameters may break the body this round: its calls must still record what they pass
 		if f.attempt(func() { code = f.genClosure(n, block, sig, env) }) != nil {
-			return expr{x: ast.NewIdent("nil"), typ: TFunc{Params: sig.Params, Ret: TAny{}, Proc: true, Src: src, Rest: sig.Rest}}
+			return expr{x: leaf("nil"), typ: TFunc{Params: sig.Params, Ret: TAny{}, Proc: true, Src: src, Rest: sig.Rest}}
 		}
 	} else {
 		code = f.genClosure(n, block, sig, env)
@@ -362,7 +362,7 @@ func (f *fctx) evalProcArg(n *parser.CallNode, b *parser.BlockArgumentNode, recv
 		if ft, ok := o.Elem.(TFunc); ok && ft.Proc {
 			tmp := f.newTmp()
 			f.define(goExpr(tmp), nodeOf(p))
-			f.emitTree(ifThen(nil, binX(goExpr(tmp), token.EQL, ast.NewIdent("nil")), panicX(argErrorX(strLit("wrong number of arguments (given 0, expected 1..3)")))))
+			f.emitTree(ifThen(nil, binX(goExpr(tmp), token.EQL, leaf("nil")), panicX(argErrorX(strLit("wrong number of arguments (given 0, expected 1..3)")))))
 			p = expr{x: &ast.ParenExpr{X: &ast.StarExpr{X: goExpr(tmp)}}, typ: ft}
 		}
 	}
@@ -386,7 +386,7 @@ func (f *fctx) evalProcArg(n *parser.CallNode, b *parser.BlockArgumentNode, recv
 		tmp := f.newTmp()
 		f.define(goExpr(tmp), nodeOf(recv))
 		// ponytail: MRI runs the block with self nil, failing at its first call; this raises before it runs
-		f.emitTree(ifThen(nil, binX(goExpr(tmp), token.EQL, ast.NewIdent("nil")), panicX(goCall("rbNoMethod", "", strLit(n.Name), ast.NewIdent("nil"), ast.NewIdent("false")))))
+		f.emitTree(ifThen(nil, binX(goExpr(tmp), token.EQL, leaf("nil")), panicX(goCall("rbNoMethod", "", strLit(n.Name), leaf("nil"), leaf("false")))))
 		self = withNode(f.coerceX(n, withDeref(goExpr(tmp), o, expr{typ: o.Elem}), pt.Self), pt.Self)
 	}
 	if passRecv { // MRI's instance_eval yields the receiver too: `configure { |c| c.time_zone "UTC" }`
@@ -427,7 +427,7 @@ func (f *fctx) gemStringEval(n *parser.CallNode) expr {
 	if f.m != nil && f.m.Name == "method_missing" && n.Name != "instance_eval" {
 		// a method_missing memoizing the name it answers as a def (bindata's BasePrimitive): without it, the next
 		// call reaches method_missing again and gets the same answer (decision 324)
-		return expr{x: ast.NewIdent("nil"), typ: TNil{}, lit: true}
+		return expr{x: leaf("nil"), typ: TNil{}, lit: true}
 	}
 	msg := fmt.Sprintf("rugaroo: %s of a String at run time is not supported (%s:%d)", n.Name, f.f.Name, f.f.line(n.Location.StartOffset))
 	return expr{x: goCall("panic", "", goCall("NewNotImplementedError", "", goCall("Ref", "", goCall("String", "", strLit(msg))))), typ: TVoid{}, stmt: true, noreturn: true}
@@ -466,7 +466,7 @@ func (f *fctx) procCall(n parser.Node, recv expr, t TFunc, name string, args []p
 		return expr{x: intLit(strconv.Itoa(arity)), typ: f.cls("Integer"), lit: true}
 	case "lambda?":
 		f.discard(recv)
-		return expr{x: ast.NewIdent("true"), typ: f.cls("Boolean"), lit: true}
+		return expr{x: leaf("true"), typ: f.cls("Boolean"), lit: true}
 	case "parameters":
 		return f.procParameters(recv, t)
 	case "to_proc":
@@ -500,7 +500,7 @@ func (f *fctx) procParameters(recv expr, t TFunc) expr {
 	}
 	sym := f.cls("Symbol")
 	inner := TClass{C: f.c.classes["Array"], Args: []Type{sym}}
-	code := ast.Expr(&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: &ast.StarExpr{X: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: ast.NewIdent("Symbol")}}}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: &ast.CompositeLit{Type: &ast.ArrayType{Elt: &ast.StarExpr{X: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: ast.NewIdent("Symbol")}}}, Elts: items}}}}})
+	code := ast.Expr(&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: &ast.StarExpr{X: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: leaf("Symbol")}}}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: &ast.CompositeLit{Type: &ast.ArrayType{Elt: &ast.StarExpr{X: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: leaf("Symbol")}}}, Elts: items}}}}})
 	return expr{x: code, typ: TClass{C: f.c.classes["Array"], Args: []Type{inner}}}
 }
 
@@ -644,9 +644,9 @@ func (f *fctx) procInvokeLoose(recv expr, t TFunc, args []parser.Node) expr {
 		vals = append(vals, f.coerce(a, f.genExpr(a, nil), TAny{}))
 	}
 	all := f.newTmp()
-	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(all)}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.CompositeLit{Type: &ast.ArrayType{Elt: ast.NewIdent("any")}, Elts: vals}}})
+	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(all)}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.CompositeLit{Type: &ast.ArrayType{Elt: leaf("any")}, Elts: vals}}})
 	if spread != "" {
-		f.assignTo(goExpr(all), spreadCall(ast.NewIdent("append"), goExpr(all), goExpr(spread)))
+		f.assignTo(goExpr(all), spreadCall(leaf("append"), goExpr(all), goExpr(spread)))
 	}
 	codes := make([]ast.Expr, len(t.Params))
 	for i, p := range t.Params {

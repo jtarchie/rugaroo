@@ -89,7 +89,7 @@ func (f *fctx) forwardIter(n parser.Node, call ast.Expr, yields []Type) {
 	}
 	guard := !f.iterator && f.m != nil && f.m.Block != nil && (f.m.Block.Optional || f.m.Block.Untyped)
 	if guard { // `generator.each(&block)` called without one (prime's Prime.each(20)): no block, so nothing is yielded (decision 410)
-		f.openIf(nil, &ast.BinaryExpr{X: ast.NewIdent("blk"), Op: token.NEQ, Y: ast.NewIdent("nil")})
+		f.openIf(nil, &ast.BinaryExpr{X: leaf("blk"), Op: token.NEQ, Y: leaf("nil")})
 	}
 	f.emitStmt(rangeOver(rangeVars(list), call))
 	if f.iterator {
@@ -111,7 +111,7 @@ func (f *fctx) forwardClosure(n parser.Node, sig *BlockSig, env map[string]Type)
 	f.noteForwardedBlock(n, sig, env)
 	code := f.forwardClosureCode(n, sig, env)
 	if !isIdent(code, "blk") && f.m != nil && f.m.Block != nil && (f.m.Block.Optional || f.m.Block.Untyped) {
-		return callOf(ast.NewIdent("rbIfBlk"), &ast.BinaryExpr{X: ast.NewIdent("blk"), Op: token.NEQ, Y: ast.NewIdent("nil")}, code) // an adapter over a missing block is no block (bindata's `write(io, &block)`)
+		return callOf(ast.NewIdent("rbIfBlk"), &ast.BinaryExpr{X: leaf("blk"), Op: token.NEQ, Y: leaf("nil")}, code) // an adapter over a missing block is no block (bindata's `write(io, &block)`)
 	}
 	return code
 }
@@ -212,7 +212,7 @@ func (f *fctx) selfBlockAdapter(sig *BlockSig, env map[string]Type) ast.Expr {
 		params = append(params, fmt.Sprintf("p%d %s", i, f.c.goType(pt)))
 		args = append(args, f.coerce(nil, expr{x: ast.NewIdent("p" + strconv.Itoa(i)), typ: pt}, f.blockSig.Params[i]))
 	}
-	call := ast.Expr(callOf(ast.NewIdent("blk"), args...))
+	call := ast.Expr(callOf(leaf("blk"), args...))
 	return f.adapterFunc(params, call, f.adapterRet(sig, env, f.lenient()), f.blockSig.Ret)
 }
 
@@ -283,7 +283,7 @@ func (f *fctx) restBlockAdapter(n parser.Node, sig *BlockSig, env map[string]Typ
 			args = append(args, f.coerce(nil, expr{x: ast.NewIdent("p" + strconv.Itoa(i)), typ: subst(p, env)}, elem))
 		}
 	}
-	call := ast.Expr(callOf(ast.NewIdent("blk"), args...))
+	call := ast.Expr(callOf(leaf("blk"), args...))
 	return f.adapterFunc(params, call, f.adapterRet(sig, env, true), f.blockSig.Ret) // its only caller is lenient
 }
 
@@ -312,7 +312,7 @@ func (f *fctx) procArityAdapter(sig *BlockSig, env map[string]Type) ast.Expr {
 			args = append(args, zero(want))
 		}
 	}
-	call := ast.Expr(callOf(ast.NewIdent("blk"), args...))
+	call := ast.Expr(callOf(leaf("blk"), args...))
 	return f.adapterFunc(params, call, subst(sig.Ret, env), f.blockSig.Ret)
 }
 

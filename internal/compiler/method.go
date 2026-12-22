@@ -87,7 +87,7 @@ func (f *fctx) noBlockCall(args []parser.Node) expr {
 
 // dynCallLit is func(o_ any, args ...any) any { return rbDynName(how, o_, args...) }: a Method's dyn through the dispatcher.
 func dynCallLit(name, how string) *ast.FuncLit {
-	call := spreadCall(ast.NewIdent("rbDyn"+goMethodName(name)), ast.NewIdent(how), ast.NewIdent("o_"), ast.NewIdent("args"))
+	call := spreadCall(ast.NewIdent("rbDyn"+goMethodName(name)), ast.NewIdent(how), ast.NewIdent("o_"), leaf("args"))
 	return lineLit("(o_ any, args ...any) any", retX(call))
 }
 
@@ -274,12 +274,12 @@ func (f *fctx) dynClosure(e *entry, recvT Type, env map[string]Type, private, st
 	switch {
 	case e.M.Owner == nil: // a top-level def ignores its receiver
 		r = expr{x: goExpr(f.selfCode), typ: f.selfType}
-		f.assignTo(ast.NewIdent("_"), ast.NewIdent("o_"))
+		f.assignTo(leaf("_"), ast.NewIdent("o_"))
 	case f.c.goType(recvT) != "any":
-		r.x = ast.NewIdent("r_")
-		f.define(ast.NewIdent("r_"), callOf(&ast.IndexExpr{X: ast.NewIdent("rbAs"), Index: goExpr(f.c.goType(recvT))}, ast.NewIdent("o_"), strLit(recvT.String())))
+		r.x = leaf("r_")
+		f.define(leaf("r_"), callOf(&ast.IndexExpr{X: leaf("rbAs"), Index: goExpr(f.c.goType(recvT))}, ast.NewIdent("o_"), strLit(recvT.String())))
 		if e.M.postCount() > 0 {
-			f.assignTo(ast.NewIdent("_"), ast.NewIdent("r_")) // emitDynCall's post-parameter call may only panic (decision 23)
+			f.assignTo(leaf("_"), leaf("r_")) // emitDynCall's post-parameter call may only panic (decision 23)
 		}
 	}
 	f.c.emitDynCall(f, e, r, env, false)
@@ -334,7 +334,7 @@ func (f *fctx) genBoundMethod(n parser.Node, recv expr, name string, public bool
 	if twins { // `method(:putc).call("x")`: the twin is picked from the argument's class at run time
 		r := f.methodRecv(recv)
 		t := TClass{C: mc, Args: []Type{TAny{}}}
-		code := ast.Expr(&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Method"), Index: ast.NewIdent("any")}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("dyn"), Value: f.dynClosure(e, recv.typ, env, !public, false)}, &ast.KeyValueExpr{Key: ast.NewIdent("recv"), Value: f.coerce(n, r, TAny{})}, &ast.KeyValueExpr{Key: ast.NewIdent("info"), Value: f.boundInfo(n, e, r, name)}}}})
+		code := ast.Expr(&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Method"), Index: leaf("any")}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("dyn"), Value: f.dynClosure(e, recv.typ, env, !public, false)}, &ast.KeyValueExpr{Key: leaf("recv"), Value: f.coerce(n, r, TAny{})}, &ast.KeyValueExpr{Key: ast.NewIdent("info"), Value: f.boundInfo(n, e, r, name)}}}})
 		return expr{x: code, typ: t}
 	}
 	ft := f.methodFnType(n, fe, f.callEnv(n, fe, recv), nil)
@@ -353,7 +353,7 @@ func (f *fctx) genBoundMethod(n parser.Node, recv expr, name string, public bool
 		dyn = f.dynClosure(e, recv.typ, env, !public, false)
 	}
 	t := TClass{C: mc, Args: []Type{ft}}
-	code := ast.Expr(&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: goExpr(strings.TrimPrefix(f.c.goType(t), "*")), Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("fn"), Value: callOf(ast.NewIdent("Ref"), goExpr(fn))}, &ast.KeyValueExpr{Key: ast.NewIdent("dyn"), Value: dyn}, &ast.KeyValueExpr{Key: ast.NewIdent("recv"), Value: f.coerce(n, r, TAny{})}, &ast.KeyValueExpr{Key: ast.NewIdent("info"), Value: f.boundInfo(n, e, r, name)}}}})
+	code := ast.Expr(&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: goExpr(strings.TrimPrefix(f.c.goType(t), "*")), Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("fn"), Value: callOf(leaf("Ref"), goExpr(fn))}, &ast.KeyValueExpr{Key: ast.NewIdent("dyn"), Value: dyn}, &ast.KeyValueExpr{Key: leaf("recv"), Value: f.coerce(n, r, TAny{})}, &ast.KeyValueExpr{Key: ast.NewIdent("info"), Value: f.boundInfo(n, e, r, name)}}}})
 	return expr{x: code, typ: t}
 }
 
@@ -371,11 +371,11 @@ func (f *fctx) genDynMethod(n parser.Node, recv expr, name string, public bool) 
 	r := f.methodRecv(recv)
 	dyn := dynCallLit(name, how)
 	t := TClass{C: f.c.classes["Method"], Args: []Type{TAny{}}}
-	methodAny := &ast.IndexExpr{X: ast.NewIdent("Method"), Index: ast.NewIdent("any")}
+	methodAny := &ast.IndexExpr{X: ast.NewIdent("Method"), Index: leaf("any")}
 	// func(r_ any) *Method[any] { stmts... }(recv): the receiver is bound once
 	bindOnce := func(key ast.Expr, stmts ...ast.Stmt) expr {
 		info := addr(&ast.CompositeLit{Type: ast.NewIdent("rbMethodInfo"), Elts: xs(&ast.KeyValueExpr{Key: ast.NewIdent("name"), Value: strLit(name)}, &ast.KeyValueExpr{Key: ast.NewIdent("key"), Value: key})})
-		m := addr(&ast.CompositeLit{Type: methodAny, Elts: xs(&ast.KeyValueExpr{Key: ast.NewIdent("dyn"), Value: dyn}, &ast.KeyValueExpr{Key: ast.NewIdent("recv"), Value: ast.NewIdent("r_")}, &ast.KeyValueExpr{Key: ast.NewIdent("info"), Value: info})})
+		m := addr(&ast.CompositeLit{Type: methodAny, Elts: xs(&ast.KeyValueExpr{Key: ast.NewIdent("dyn"), Value: dyn}, &ast.KeyValueExpr{Key: leaf("recv"), Value: leaf("r_")}, &ast.KeyValueExpr{Key: ast.NewIdent("info"), Value: info})})
 		lit := lineLit("(r_ any) *Method[any]", append(stmts, retX(m))...)
 		return expr{x: callOf(lit, f.coerce(n, r, TAny{})), typ: t}
 	}
@@ -384,17 +384,17 @@ func (f *fctx) genDynMethod(n parser.Node, recv expr, name string, public bool) 
 			f.c.noteRespond(name)
 			key := goExpr(strconv.Quote("?#" + name))
 			if fn := f.c.noteAliasKey(name); fn != "" {
-				key = callOf(goExpr(fn), ast.NewIdent("r_"))
+				key = callOf(goExpr(fn), leaf("r_"))
 			}
 			// the receiver is bound once: it is both checked and kept
-			check := goCall("rbPublicMethodCheck", "", strLit(name), ast.NewIdent("r_"), goCall("rbResponds"+goMethodName(name), "", ast.NewIdent("r_"), ast.NewIdent("false")))
+			check := goCall("rbPublicMethodCheck", "", strLit(name), leaf("r_"), goCall("rbResponds"+goMethodName(name), "", leaf("r_"), leaf("false")))
 			return bindOnce(key, exprS(check))
 		}
 	}
 	if fn := f.c.noteAliasKey(name); fn != "" { // `p.method(:succ) == p.method(:next)` on an untyped p (prime's alias, decision 418)
-		return bindOnce(callOf(goExpr(fn), ast.NewIdent("r_")))
+		return bindOnce(callOf(goExpr(fn), leaf("r_")))
 	}
-	code := ast.Expr(&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Method"), Index: ast.NewIdent("any")}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("dyn"), Value: dyn}, &ast.KeyValueExpr{Key: ast.NewIdent("recv"), Value: f.coerce(n, r, TAny{})}, &ast.KeyValueExpr{Key: ast.NewIdent("info"), Value: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: ast.NewIdent("rbMethodInfo"), Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("name"), Value: strLit(name)}, &ast.KeyValueExpr{Key: ast.NewIdent("key"), Value: strLit("?#" + name)}}}}}}}})
+	code := ast.Expr(&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Method"), Index: leaf("any")}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("dyn"), Value: dyn}, &ast.KeyValueExpr{Key: leaf("recv"), Value: f.coerce(n, r, TAny{})}, &ast.KeyValueExpr{Key: ast.NewIdent("info"), Value: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: ast.NewIdent("rbMethodInfo"), Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("name"), Value: strLit(name)}, &ast.KeyValueExpr{Key: ast.NewIdent("key"), Value: strLit("?#" + name)}}}}}}}})
 	return expr{x: code, typ: t}
 }
 
@@ -513,7 +513,7 @@ func (f *fctx) genUnboundMethod(n parser.Node, recv expr, name string, public bo
 			return "*" + sub.meta.Name
 		})
 	}
-	code := ast.Expr(&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: goExpr(strings.TrimPrefix(f.c.goType(t), "*")), Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("fn"), Value: callOf(ast.NewIdent("Ref"), goExpr(fn))}, &ast.KeyValueExpr{Key: ast.NewIdent("dyn"), Value: dyn}, &ast.KeyValueExpr{Key: ast.NewIdent("info"), Value: info}}}})
+	code := ast.Expr(&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: goExpr(strings.TrimPrefix(f.c.goType(t), "*")), Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("fn"), Value: callOf(leaf("Ref"), goExpr(fn))}, &ast.KeyValueExpr{Key: ast.NewIdent("dyn"), Value: dyn}, &ast.KeyValueExpr{Key: ast.NewIdent("info"), Value: info}}}})
 	return expr{x: code, typ: t}
 }
 
@@ -629,7 +629,7 @@ func (f *fctx) methodInfo(n parser.Node, e *entry) ast.Expr {
 	kv := func(k string, v ast.Expr) ast.Expr { return &ast.KeyValueExpr{Key: ast.NewIdent(k), Value: v} }
 	return addr(&ast.CompositeLit{Type: ast.NewIdent("rbMethodInfo"), Elts: xs(kv("name", strLit(m.Name)), kv("key", strLit(key)), kv("owner", ownerCode),
 		kv("params", &ast.CompositeLit{Type: &ast.ArrayType{Elt: ast.NewIdent("rbParamInfo")}, Elts: ps}), kv("arity", intLit(strconv.Itoa(arity))), kv("loc", strLit(loc)),
-		kv("single", ast.NewIdent(strconv.FormatBool(single))), kv("known", ast.NewIdent("true")))})
+		kv("single", ast.NewIdent(strconv.FormatBool(single))), kv("known", leaf("true")))})
 }
 
 // cStyleParams: a prelude method stands for a C one, anonymous, unless it takes keywords: then MRI writes it in Ruby
@@ -800,7 +800,7 @@ func (f *fctx) methodCallTyped(n parser.Node, recv expr, kind string, ft TFunc, 
 		o = f.coerce(n, expr{x: o, typ: ft.Params[0]}, TAny{})
 		args = args[1:]
 	}
-	call := expr{x: goCall("rbMethodCallDyn", "", selX(xOf(m), "dyn"), o, selX(xOf(m), "info"), &ast.CompositeLit{Type: &ast.ArrayType{Elt: ast.NewIdent("any")}, Elts: f.anyArgsX(args)}), typ: TAny{}}
+	call := expr{x: goCall("rbMethodCallDyn", "", selX(xOf(m), "dyn"), o, selX(xOf(m), "info"), &ast.CompositeLit{Type: &ast.ArrayType{Elt: leaf("any")}, Elts: f.anyArgsX(args)}), typ: TAny{}}
 	if isVoid(ft.Ret) {
 		return expr{x: goExpr("_ = " + call.src()), typ: TVoid{}, stmt: true}
 	}

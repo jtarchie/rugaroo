@@ -49,7 +49,7 @@ func (f *fctx) patSubject(n parser.Node) expr {
 		if !parenNil(e.x) {
 			f.voidAsNil(e) // `case log_nil`: the call still runs
 		}
-		return expr{x: ast.NewIdent("nil"), typ: TNil{}}
+		return expr{x: leaf("nil"), typ: TNil{}}
 	}
 	tmp := f.newTmp()
 	f.define(goExpr(tmp), f.materialize(e))
@@ -65,7 +65,7 @@ func (f *fctx) patWrap(pm *patMatch, subj expr, code *stmtList) {
 		f.varDecl(pm.err, "string", nil)
 		if pm.usesKey {
 			f.varDecl(pm.keyHit, "bool", nil)
-			f.emitStmt(&ast.DeclStmt{Decl: &ast.GenDecl{Tok: token.VAR, Specs: []ast.Spec{&ast.ValueSpec{Names: []*ast.Ident{ast.NewIdent(pm.key), ast.NewIdent(pm.matchee)}, Type: ast.NewIdent("any")}}}})
+			f.emitStmt(&ast.DeclStmt{Decl: &ast.GenDecl{Tok: token.VAR, Specs: []ast.Spec{&ast.ValueSpec{Names: []*ast.Ident{ast.NewIdent(pm.key), ast.NewIdent(pm.matchee)}, Type: leaf("any")}}}})
 		}
 	}
 	f.buf.add(code)
@@ -193,7 +193,7 @@ func topClass(p parser.Node) parser.Node {
 
 func (f *fctx) patGuard(pm *patMatch, guard parser.Node, negate bool, okVar ast.Expr) {
 	if guard == nil {
-		f.assignTo(okVar, ast.NewIdent("true"))
+		f.assignTo(okVar, leaf("true"))
 		return
 	}
 	quiet := f.patQuiet
@@ -205,7 +205,7 @@ func (f *fctx) patGuard(pm *patMatch, guard parser.Node, negate bool, okVar ast.
 	}
 	f.patIf(pm, cond, func() ast.Expr { return strLit("guard clause does not return true") }, func() {
 		f.applyNarrow(nw)
-		f.assignTo(okVar, ast.NewIdent("true"))
+		f.assignTo(okVar, leaf("true"))
 	})
 }
 
@@ -217,7 +217,7 @@ func (f *fctx) genMatchRequired(n *parser.MatchRequiredNode) expr {
 	code := f.capture(func() {
 		f.varDecl(okVar, "bool", nil)
 		saved := f.enterBlock()
-		f.genPat(pm, n.Pattern, subj, func(expr) { f.assignTo(goExpr(okVar), ast.NewIdent("true")) })
+		f.genPat(pm, n.Pattern, subj, func(expr) { f.assignTo(goExpr(okVar), leaf("true")) })
 		f.leaveBlock(saved)
 		f.openIf(nil, &ast.UnaryExpr{Op: token.NOT, X: goExpr(okVar)})
 		f.indent++
@@ -226,7 +226,7 @@ func (f *fctx) genMatchRequired(n *parser.MatchRequiredNode) expr {
 		f.closeBlock()
 	})
 	f.patWrap(pm, subj, code)
-	return expr{x: ast.NewIdent("nil"), typ: TNil{}, done: true}
+	return expr{x: leaf("nil"), typ: TNil{}, done: true}
 }
 
 // genMatch is `v => pat` (bind or raise) or `v in pat` (true when it matches, binding as it goes).
@@ -264,7 +264,7 @@ func (f *fctx) matchPredicate(n *parser.MatchPredicateNode) (expr, *patMatch) {
 	code := f.capture(func() {
 		f.varDecl(okVar, "bool", nil)
 		saved := f.enterBlock()
-		f.genPat(pm, n.Pattern, subj, func(expr) { f.assignTo(goExpr(okVar), ast.NewIdent("true")) })
+		f.genPat(pm, n.Pattern, subj, func(expr) { f.assignTo(goExpr(okVar), leaf("true")) })
 		f.leaveBlock(saved)
 	})
 	f.patWrap(pm, subj, code)
@@ -298,7 +298,7 @@ func (f *fctx) patRaise(n parser.Node, pm *patMatch, subj expr) {
 
 func (f *fctx) withCause(code ast.Expr) ast.Expr {
 	if f.rescues > 0 {
-		return goCall("rbWithCause", "", code, ast.NewIdent("r_")) // raised while handling r_: MRI's cause
+		return goCall("rbWithCause", "", code, leaf("r_")) // raised while handling r_: MRI's cause
 	}
 	return code
 }
@@ -356,7 +356,7 @@ func (f *fctx) patFail(pm *patMatch, fail func() ast.Expr) {
 	pm.keyFail = false
 	msg := fail()
 	if pm.usesKey && !pm.keyFail {
-		f.assignTo(goExpr(pm.keyHit), ast.NewIdent("false"))
+		f.assignTo(goExpr(pm.keyHit), leaf("false"))
 	}
 	f.assignTo(goExpr(pm.err), msg)
 }
@@ -485,7 +485,7 @@ func (f *fctx) patNarrow(e expr, cls *Class) expr {
 				return expr{x: code, typ: base}
 			}
 		}
-		code = callOf(ast.NewIdent("any"), code)
+		code = callOf(leaf("any"), code)
 	case TAny:
 		if e.view != nil {
 			code = e.view
@@ -530,7 +530,7 @@ func (f *fctx) patAlt(pm *patMatch, p *parser.AlternationPatternNode, subj expr,
 	for _, a := range alts {
 		saved := f.enterBlock()
 		pm.dead = false
-		codes = append(codes, f.capture(func() { f.genPat(pm, a, subj, func(expr) { f.assignTo(goExpr(hit), ast.NewIdent("true")) }) }))
+		codes = append(codes, f.capture(func() { f.genPat(pm, a, subj, func(expr) { f.assignTo(goExpr(hit), leaf("true")) }) }))
 		allDead = allDead && pm.dead
 		f.leaveBlock(saved)
 	}
@@ -613,9 +613,9 @@ func (f *fctx) patArray(pm *patMatch, p *parser.ArrayPatternNode, subj expr, the
 		} else {
 			d := reparsed(s.arr)
 			et := s.elemType()
-			cond := ast.Expr(&ast.BinaryExpr{X: callOf(ast.NewIdent("len"), selX(d, "s")), Op: token.EQL, Y: intLit(strconv.Itoa(nreq + npost))})
+			cond := ast.Expr(&ast.BinaryExpr{X: callOf(leaf("len"), selX(d, "s")), Op: token.EQL, Y: intLit(strconv.Itoa(nreq + npost))})
 			if p.Rest != nil {
-				cond = &ast.BinaryExpr{X: callOf(ast.NewIdent("len"), selX(d, "s")), Op: token.GEQ, Y: intLit(strconv.Itoa(nreq + npost))}
+				cond = &ast.BinaryExpr{X: callOf(leaf("len"), selX(d, "s")), Op: token.GEQ, Y: intLit(strconv.Itoa(nreq + npost))}
 			}
 			for i, r := range p.Requireds {
 				items = append(items, item{r, expr{x: &ast.IndexExpr{X: selX(d, "s"), Index: intLit(strconv.Itoa(i))}, typ: et}})
@@ -655,7 +655,7 @@ func (f *fctx) patFind(pm *patMatch, p *parser.FindPatternNode, subj expr, then 
 		d := reparsed(s.arr)
 		n := len(p.Requireds)
 		et := s.elemType()
-		cond := ast.Expr(&ast.BinaryExpr{X: callOf(ast.NewIdent("len"), selX(d, "s")), Op: token.GEQ, Y: intLit(strconv.Itoa(n))})
+		cond := ast.Expr(&ast.BinaryExpr{X: callOf(leaf("len"), selX(d, "s")), Op: token.GEQ, Y: intLit(strconv.Itoa(n))})
 		lenMsg := func() ast.Expr {
 			given := callOf(selX(ast.NewIdent("strconv"), "Itoa"), goCall("len", "", selX(d, "s")))
 			return opChain(xs(s.insp(), strLit(" length mismatch (given "), given, strLit(", expected "+strconv.Itoa(n)+"+)")), token.ADD)
@@ -677,7 +677,7 @@ func (f *fctx) patFind(pm *patMatch, p *parser.FindPatternNode, subj expr, then 
 					if sp := p.Right; sp != nil && sp.Expression != nil {
 						f.genPat(pm, sp.Expression, expr{x: goCall("rbMidSplat", "", d, binX(ast.NewIdent(i), token.ADD, intLit(strconv.Itoa(n))), intLit("0")), typ: s.arr.typ}, func(expr) {})
 					}
-					f.assignTo(goExpr(found), ast.NewIdent("true"))
+					f.assignTo(goExpr(found), leaf("true"))
 					f.emitStmt(&ast.BranchStmt{Tok: token.BREAK})
 					return
 				}
@@ -770,7 +770,7 @@ func (f *fctx) patShape(pm *patMatch, p parser.Node, subj expr, method string, t
 		}
 		f.errorf(p, "%s pattern never matches String: String has no %s", map[string]string{"deconstruct": "an array", "deconstruct_keys": "a hash"}[method], method)
 	case TNil:
-		f.patIf(pm, ast.NewIdent("false"), noResp, nil)
+		f.patIf(pm, leaf("false"), noResp, nil)
 		return
 	case TOpt:
 		if !isAny(tt.Elem) {
@@ -798,8 +798,8 @@ func (f *fctx) patShape(pm *patMatch, p parser.Node, subj expr, method string, t
 	case TUnion:
 		if m, ok := f.unionShapeMember(tt, method); ok && m != nil { // none answering: the untyped path still declares the pattern's locals
 			v := f.newTmp()
-			bind := &ast.AssignStmt{Lhs: xs(ast.NewIdent(v), ast.NewIdent("ok")), Tok: token.DEFINE, Rhs: xs(assertX(xOf(subj), f.c.goType(m)))}
-			f.patIfInit(pm, bind, ast.NewIdent("ok"), noResp, func() {
+			bind := &ast.AssignStmt{Lhs: xs(ast.NewIdent(v), leaf("ok")), Tok: token.DEFINE, Rhs: xs(assertX(xOf(subj), f.c.goType(m)))}
+			f.patIfInit(pm, bind, leaf("ok"), noResp, func() {
 				f.discardStmt(goIdentOr(v))
 				f.patShape(pm, p, expr{x: goExpr(v), typ: m}, method, then)
 			})
@@ -939,12 +939,12 @@ func (f *fctx) patHash(pm *patMatch, p *parser.HashPatternNode, subj expr, then 
 				// MRI's Struct#deconstruct_keys answers {} for more keys than members
 				cond = ast.NewIdent(strconv.FormatBool(ok && len(keys) <= len(h.order)))
 			} else {
-				cond = callOf(ast.NewIdent("bool"), f.genMethodCall(k.node, h.hash, "key?", []parser.Node{&exprNode{Node: k.node, e: symExpr(k.name)}}, nil).x)
+				cond = callOf(leaf("bool"), f.genMethodCall(k.node, h.hash, "key?", []parser.Node{&exprNode{Node: k.node, e: symExpr(k.name)}}, nil).x)
 			}
 			f.patIf(pm, cond, func() ast.Expr {
 				if pm.single {
 					pm.usesKey, pm.keyFail = true, true
-					f.assignTo(goExpr(pm.keyHit), ast.NewIdent("true"))
+					f.assignTo(goExpr(pm.keyHit), leaf("true"))
 					f.assignTo(goExpr(pm.key), f.coerceX(k.node, symExpr(k.name), TAny{}))
 					f.assignTo(goExpr(pm.matchee), h.matchee())
 				}
@@ -969,7 +969,7 @@ func (f *fctx) patDeconstructKeys(pm *patMatch, p parser.Node, subj expr, names 
 	symT := f.cls("Symbol")
 	keysArg := func() expr {
 		if allKeys {
-			return expr{x: ast.NewIdent("nil"), typ: TNil{}}
+			return expr{x: leaf("nil"), typ: TNil{}}
 		}
 		elems := make([]string, len(names))
 		for i, n := range names {

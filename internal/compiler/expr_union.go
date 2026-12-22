@@ -40,7 +40,7 @@ func (f *fctx) optCall(n parser.Node, recv expr, name string, args []parser.Node
 		if name == "equal?" {
 			return expr{x: goCall("Boolean", "", goCall("rbIdentical", "", f.c.optAnyX(xOf(recv), recv.typ), arg)), typ: f.cls("Boolean")}
 		}
-		return expr{x: callOf(&ast.IndexExpr{X: ast.NewIdent("rbEq"), Index: ast.NewIdent("any")}, f.c.optAnyX(xOf(recv), recv.typ), arg), typ: f.cls("Boolean")}
+		return expr{x: callOf(&ast.IndexExpr{X: ast.NewIdent("rbEq"), Index: leaf("any")}, f.c.optAnyX(xOf(recv), recv.typ), arg), typ: f.cls("Boolean")}
 	case "!":
 		if isClass(recv.typ.(TOpt).Elem, "Boolean") {
 			return expr{x: goCall("Boolean", "", &ast.UnaryExpr{Op: token.NOT, X: optTruthy(recv.x, recv.typ)}), typ: f.cls("Boolean")}
@@ -76,7 +76,7 @@ func (f *fctx) nilClassArm(n parser.Node, recv expr, name string, args []parser.
 	rt := f.newTmp()
 	f.varDecl(rt, f.c.goType(recv.typ), nodeOf(recv)) // typed: `$!` outside a rescue is the literal nil
 	nt := f.cls("NilClass")
-	nilRecv, valRecv := expr{x: callOf(&ast.ParenExpr{X: &ast.StarExpr{X: goExpr(nc.Name)}}, ast.NewIdent("nil")), typ: nt}, withDeref(goExpr(rt), recv.typ, expr{typ: elem}) // a typed nil: its methods still run
+	nilRecv, valRecv := expr{x: callOf(&ast.ParenExpr{X: &ast.StarExpr{X: goExpr(nc.Name)}}, leaf("nil")), typ: nt}, withDeref(goExpr(rt), recv.typ, expr{typ: elem}) // a typed nil: its methods still run
 	var nilE, valE expr
 	f.probe(func() {
 		nilE = f.genMethodCall(n, nilRecv, name, args, block)
@@ -103,7 +103,7 @@ func (f *fctx) nilClassArm(n parser.Node, recv expr, name string, args []parser.
 			f.emitExprStmt(n, e)
 		case isClass(stripOpt(e.typ), "NilClass"):
 			f.emitExprStmt(n, e)
-			f.assignTo(goExpr(out), f.coerceX(n, expr{x: ast.NewIdent("nil"), typ: TNil{}}, t))
+			f.assignTo(goExpr(out), f.coerceX(n, expr{x: leaf("nil"), typ: TNil{}}, t))
 		default:
 			f.assignTo(goExpr(out), f.coerceX(n, e, t))
 		}
@@ -150,11 +150,11 @@ func (f *fctx) unionCall(n parser.Node, recv expr, u TUnion, name string, args [
 	args = f.pinArgs(args, len(args))
 	return f.unionSwitch(n, recv.x, u, func(m Type, code string) (expr, bool) {
 		if raises(m) {
-			f.exprStmt(goCall("panic", "", goCall("rbNoMethod", "", strLit(name), ast.NewIdent("nil"), ast.NewIdent("false"))))
+			f.exprStmt(goCall("panic", "", goCall("rbNoMethod", "", strLit(name), leaf("nil"), leaf("false"))))
 			return expr{}, false
 		}
 		if isNil(m) && nilOwn { // the program's own NilClass method (decision 186)
-			return f.genMethodCall(n, expr{x: callOf(&ast.ParenExpr{X: &ast.StarExpr{X: ast.NewIdent("NilClass")}}, ast.NewIdent("nil")), typ: f.cls("NilClass")}, name, args, block), true
+			return f.genMethodCall(n, expr{x: callOf(&ast.ParenExpr{X: &ast.StarExpr{X: ast.NewIdent("NilClass")}}, leaf("nil")), typ: f.cls("NilClass")}, name, args, block), true
 		}
 		if _, tuple := m.(TTuple); tuple && f.lenient() {
 			// a gem's mixed literal held in a union (`Node.new(:send, [left, right, :name])` beside `[1]`): the Array
@@ -256,7 +256,7 @@ func (f *fctx) unionSwitch(n parser.Node, subj ast.Expr, u TUnion, arm func(m Ty
 		}
 		f.caseClause(goIdentOr(goT))
 		if stmt, ok := bad[i]; ok {
-			f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(sw)}})
+			f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{leaf("_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(sw)}})
 			f.emitStmtIn("\t", &ast.ExprStmt{X: goExpr(stmt)})
 			continue
 		}
@@ -422,7 +422,7 @@ func (f *fctx) nilGuard(n parser.Node, recv expr, name string) expr {
 	f.nilGuarded[n] = true
 	code := f.pinX(recv.x)
 	f.openIf(nil, optIsNil(code, recv.typ))
-	f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("rbNoMethod", "", strLit(name), ast.NewIdent("nil"), ast.NewIdent("false")))})
+	f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("rbNoMethod", "", strLit(name), leaf("nil"), leaf("false")))})
 	f.closeBlock()
 	return withDeref(code, recv.typ, expr{typ: elem, bin: recv.bin, binDeps: recv.binDeps})
 }
@@ -520,7 +520,7 @@ func unionHasVar(u TUnion, name string) bool {
 // Homebrew's deep_remove_placeholders: a package-level checker cannot name U), else checked at run time, as untyped is.
 func (f *fctx) varToUnion(n parser.Node, e expr, t TVar, to TUnion) ast.Expr {
 	if unionHasVar(to, t.Name) {
-		return callOf(ast.NewIdent("any"), e.x)
+		return callOf(leaf("any"), e.x)
 	}
 	return f.noteConvX(n, goCall(f.c.unionFn(to), "", goCall("any", "", xOf(e))))
 }

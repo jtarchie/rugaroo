@@ -159,7 +159,7 @@ func (f *fctx) genNilBlockSplit(n *parser.CallNode) (expr, bool) {
 	}
 	out := f.newTmp()
 	f.varDecl(out, f.c.goType(t), nil)
-	f.openIf(nil, &ast.BinaryExpr{X: ast.NewIdent("blk"), Op: token.EQL, Y: ast.NewIdent("nil")})
+	f.openIf(nil, &ast.BinaryExpr{X: leaf("blk"), Op: token.EQL, Y: leaf("nil")})
 	f.indent++
 	f.assignTo(goExpr(out), f.coerceX(n, f.genExpr(&without, nil), t))
 	f.indent--

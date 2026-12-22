@@ -303,7 +303,7 @@ func (c *Compiler) astCheck(f *fctx, m *Method, text string) {
 
 // printBody prints a body's statements, placed, as gofmt formats a function holding them.
 func printBody(list []ast.Stmt, lines int) (string, error) {
-	return printFunc(&ast.FuncDecl{Name: ast.NewIdent("_"), Type: &ast.FuncType{Params: &ast.FieldList{}}}, list, lines)
+	return printFunc(&ast.FuncDecl{Name: leaf("_"), Type: &ast.FuncType{Params: &ast.FieldList{}}}, list, lines)
 }
 
 // printFunc prints head with body list as package p's one declaration, //line comments placed at column 1.

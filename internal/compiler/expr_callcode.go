@@ -803,9 +803,9 @@ func (f *fctx) wrapperSelfCall(e *entry, args []ast.Expr) (ast.Expr, bool) {
 	}
 	switch {
 	case targ != "" && f.c.plainSelf(m):
-		return freeCallN(freeFuncName(m), "", ast.NewIdent("self"), args), true
+		return freeCallN(freeFuncName(m), "", leaf("self"), args), true
 	case targ != "":
-		return freeCallN(freeFuncName(m), "["+targ+"]", ast.NewIdent("self"), args), true
+		return freeCallN(freeFuncName(m), "["+targ+"]", leaf("self"), args), true
 	}
 	return nil, false
 }
@@ -1150,9 +1150,9 @@ func (f *fctx) gemIntegerCall(n parser.Node, e *entry, recv expr, args []parser.
 				return expr{x: goCall("Integer", "", goExpr(v.String())), typ: f.cls("Integer"), lit: true}, true
 			}
 			f.warn(n, "Integer %s does not fit in 64 bits (no Bignum); using the nearest", v)
-			bound := ast.Expr(callOf(ast.NewIdent("Integer"), &ast.BasicLit{Kind: token.INT, Value: "9223372036854775807"})) // math.MaxInt64 spelled out: a gem local named math would shadow the package
+			bound := ast.Expr(callOf(leaf("Integer"), &ast.BasicLit{Kind: token.INT, Value: "9223372036854775807"})) // math.MaxInt64 spelled out: a gem local named math would shadow the package
 			if v.Sign() < 0 {
-				bound = callOf(ast.NewIdent("Integer"), &ast.UnaryExpr{Op: token.SUB, X: &ast.BasicLit{Kind: token.INT, Value: "9223372036854775808"}})
+				bound = callOf(leaf("Integer"), &ast.UnaryExpr{Op: token.SUB, X: &ast.BasicLit{Kind: token.INT, Value: "9223372036854775808"}})
 			}
 			return expr{x: bound, typ: f.cls("Integer"), lit: true}, true
 		}
@@ -1209,7 +1209,7 @@ func (f *fctx) nilKeyLookup(n parser.Node, e *entry, recv expr, args []parser.No
 	hit := f.callEntry(n, e, recv, []parser.Node{&exprNode{Node: args[0], e: withDeref(goExpr(k), a.typ, expr{typ: kt})}}, nil)
 	res := f.newTmp()
 	if miss == "false" {
-		f.define(goExpr(res), goCall("Boolean", "", ast.NewIdent("false")))
+		f.define(goExpr(res), goCall("Boolean", "", leaf("false")))
 		f.emitTree(ifThen(nil, optNotNil(goExpr(k), a.typ), &ast.AssignStmt{Lhs: []ast.Expr{goExpr(res)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, hit, f.cls("Boolean"))}}))
 		return expr{x: goExpr(res), typ: f.cls("Boolean")}, true
 	}
@@ -1267,7 +1267,7 @@ func (f *fctx) directCall(e *entry, selfRecv, recv expr, args []ast.Expr, env ma
 		bound.Env[instanceTP] = t
 		self := reparsed(selfRecv)
 		if !recv.classObj { // a class object behind its interface: the constraint is asserted, as decision 234 does
-			self = &ast.TypeAssertExpr{X: callOf(ast.NewIdent("any"), self), Type: &ast.IndexExpr{X: goExpr(e.Owner.selfName()), Index: ast.NewIdent("any" + comma(strings.Join(f.c.moduleCallArgs(bound), ", ")))}}
+			self = &ast.TypeAssertExpr{X: callOf(leaf("any"), self), Type: &ast.IndexExpr{X: goExpr(e.Owner.selfName()), Index: ast.NewIdent("any" + comma(strings.Join(f.c.moduleCallArgs(bound), ", ")))}}
 		}
 		return freeCallN(freeFuncName(e.M), moduleSelfArgs(e.Owner, f.c.moduleCallArgs(bound)), self, args), true
 	}

@@ -65,9 +65,9 @@ func (f *fctx) unionIsA(n parser.Node, recv expr, u TUnion, cls *Class) ast.Expr
 	}
 	switch {
 	case all:
-		return ast.NewIdent("true")
+		return leaf("true")
 	case len(tests) == 0:
-		return ast.NewIdent("false")
+		return leaf("false")
 	}
 	code := f.pinX(recv.x)
 	parts := make([]ast.Expr, 0, len(tests))
@@ -79,7 +79,7 @@ func (f *fctx) unionIsA(n parser.Node, recv expr, u TUnion, cls *Class) ast.Expr
 
 func (f *fctx) isA(n parser.Node, recv expr, cls *Class) ast.Expr {
 	if cls.universal { // every value, nil included, is an Object
-		return ast.NewIdent("true")
+		return leaf("true")
 	}
 	if isStrBuf(recv.typ) { // a mutable String is a String, known statically: no runtime check may box the pointer (decision 543)
 		return goExpr(strconv.FormatBool(f.c.classes["String"].isSubclassOf(cls)))
@@ -97,7 +97,7 @@ func (f *fctx) isA(n parser.Node, recv expr, cls *Class) ast.Expr {
 		return &ast.ParenExpr{X: &ast.BinaryExpr{X: optNotNil(recv.x, o), Op: token.LAND, Y: inner}}
 	}
 	if isNil(t) {
-		return ast.NewIdent("false")
+		return leaf("false")
 	}
 	if u, ok := t.(TUnion); ok {
 		return f.unionIsA(n, recv, u, cls)
@@ -129,18 +129,18 @@ func (f *fctx) isA(n parser.Node, recv expr, cls *Class) ast.Expr {
 	case TClass:
 		switch {
 		case t.C.isSubclassOf(cls):
-			return ast.NewIdent("true")
+			return leaf("true")
 		case cls.isStruct() && t.C.isStruct() && cls.isSubclassOf(t.C):
 			return callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: goExpr(f.c.goType(TClass{C: cls}))}, recv.x)
 		}
-		return ast.NewIdent("false")
+		return leaf("false")
 	case TTuple:
 		return goExpr(strconv.FormatBool(cls.RubyName == "Array"))
 	case TAny, TVar: // a generic T is some value known at run time, as untyped is (Self was resolved above)
 		return f.anyIsA(recv, cls)
 	case TVoid: // a void call's value is nil
 		f.voidAsNil(recv)
-		return ast.NewIdent("false")
+		return leaf("false")
 	case TFunc, TNil, TOpt, TUnion: // handled before the switch
 	}
 	f.errorf(n, "is_a? on %s is not supported", t)
@@ -151,7 +151,7 @@ func (f *fctx) isA(n parser.Node, recv expr, cls *Class) ast.Expr {
 func (f *fctx) anyIsA(recv expr, cls *Class) ast.Expr {
 	if cls.Name == "Integer" && f.c.classes["Bignum"] != nil {
 		code := f.pinX(recv.x)
-		return &ast.ParenExpr{X: &ast.BinaryExpr{X: callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: ast.NewIdent("Integer")}, code), Op: token.LOR, Y: callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: ast.NewIdent("Bignum")}, code)}}
+		return &ast.ParenExpr{X: &ast.BinaryExpr{X: callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: leaf("Integer")}, code), Op: token.LOR, Y: callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: ast.NewIdent("Bignum")}, code)}}
 	}
 	return callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: goExpr(f.c.isAGoType(cls))}, recv.x)
 }
@@ -343,7 +343,7 @@ func (f *fctx) narrowIsA(call *parser.CallNode, v *local) (ast.Expr, []narrowInf
 	}
 	if f.c.isNumericMod(cls) && !isOpt(v.typ) && f.numericAtRunTime(base) {
 		if _, tv := base.(TVar); tv {
-			code = callOf(ast.NewIdent("any"), code) // a Go type parameter is not an interface: a later type assertion on it would not compile
+			code = callOf(leaf("any"), code) // a Go type parameter is not an interface: a later type assertion on it would not compile
 		}
 		return cond, []narrowInfo{{local: v, typ: TClass{C: cls}, code: code}}
 	}

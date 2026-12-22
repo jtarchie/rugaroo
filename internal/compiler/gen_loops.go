@@ -629,9 +629,9 @@ func (f *fctx) emitNext(n parser.Node, l *loopFrame) {
 			t.record(TNil{})
 			f.bareReturn()
 		case isClass(t.typ, "Boolean"): // nil is falsy
-			f.returnStmt(ast.NewIdent("false"))
+			f.returnStmt(leaf("false"))
 		default:
-			f.returnStmt(f.coerceX(n, expr{x: ast.NewIdent("nil"), typ: TNil{}}, t.typ))
+			f.returnStmt(f.coerceX(n, expr{x: leaf("nil"), typ: TNil{}}, t.typ))
 		}
 	case l.next != "":
 		f.emitStmt(&ast.BranchStmt{Tok: token.GOTO, Label: ast.NewIdent(l.next)})

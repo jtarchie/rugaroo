@@ -46,12 +46,12 @@ func (f *fctx) genSplatArray(n *parser.ArrayNode, elemT, hint Type) expr {
 			if pt := parts[i].typ.(TClass).Args[0]; f.c.goType(pt) != f.c.goType(elemT) && !isAny(pt) {
 				// `[f, parent, *siblings]`: Formula elements into an Array[Formula?] convert one by one, as a lone element would
 				x := f.newTmp()
-				f.emitStmt(&ast.RangeStmt{Key: ast.NewIdent("_"), Value: goExpr(x), Tok: token.DEFINE, X: selX(&ast.ParenExpr{X: xOf(parts[i])}, "s"), Body: &ast.BlockStmt{}})
+				f.emitStmt(&ast.RangeStmt{Key: leaf("_"), Value: goExpr(x), Tok: token.DEFINE, X: selX(&ast.ParenExpr{X: xOf(parts[i])}, "s"), Body: &ast.BlockStmt{}})
 				f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(out), "s")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("append", "", selX(goExpr(out), "s"), f.coerceX(el, expr{x: goExpr(x), typ: pt}, elemT))}})
 				f.closeBlock()
 				continue
 			}
-			f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(out), "s")}, Tok: token.ASSIGN, Rhs: []ast.Expr{spreadCall(ast.NewIdent("append"), selX(goExpr(out), "s"), selX(&ast.ParenExpr{X: f.coerceX(el, parts[i], at)}, "s"))}})
+			f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(out), "s")}, Tok: token.ASSIGN, Rhs: []ast.Expr{spreadCall(leaf("append"), selX(goExpr(out), "s"), selX(&ast.ParenExpr{X: f.coerceX(el, parts[i], at)}, "s"))}})
 			continue
 		}
 		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(out), "s")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("append", "", selX(goExpr(out), "s"), f.coerceX(el, parts[i], elemT))}})
@@ -63,18 +63,18 @@ func (f *fctx) genSplatArray(n *parser.ArrayNode, elemT, hint Type) expr {
 // to_a (a tuple, MatchData, Hash, Range), nothing for nil, and x itself otherwise (`[*"a"]` is `["a"]`).
 func (f *fctx) splatToArray(el parser.Node, sp *parser.SplatNode, e expr) expr {
 	if isAny(e.typ) && f.lenient() { // `tags = [*tags]` of an untyped tags: spread as MRI would at run time
-		return expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: ast.NewIdent("any")}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: goCall("rbSplatObj", "", xOf(e))}}}}}, typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
+		return expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: leaf("any")}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: goCall("rbSplatObj", "", xOf(e))}}}}}, typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
 	}
 	spread := func(v expr) expr {
 		if c, ok := v.typ.(TClass); ok && f.c.isDelegator(c.C) { // its object's to_a, at run time (Homebrew's LazyObject)
-			return expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: ast.NewIdent("any")}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: goCall("rbSplatObj", "", f.coerceX(sp, v, TAny{}))}}}}}, typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
+			return expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: leaf("any")}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: goCall("rbSplatObj", "", f.coerceX(sp, v, TAny{}))}}}}}, typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
 		}
 		if c, ok := v.typ.(TClass); ok && c.C.lookup("to_a") == nil {
 			return expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: goExpr(f.c.goType(v.typ))}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: &ast.CompositeLit{Type: &ast.ArrayType{Elt: goExpr(f.c.goType(v.typ))}, Elts: []ast.Expr{xOf(v)}}}}}}}, typ: TClass{C: f.c.classes["Array"], Args: []Type{v.typ}}}
 		}
 		a := f.genMethodCall(el, v, "to_a", nil, nil)
 		if !isClass(a.typ, "Array") && f.lenient() && !isVoid(a.typ) { // a gem to_a that answers an Array or a tuple (a union): spread at run time
-			return expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: ast.NewIdent("any")}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: goCall("rbSplatAny", "", f.coerceX(sp, a, TAny{}))}}}}}, typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
+			return expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: leaf("any")}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: goCall("rbSplatAny", "", f.coerceX(sp, a, TAny{}))}}}}}, typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
 		}
 		if !isClass(a.typ, "Array") {
 			f.errorf(el, "*%s inside an array literal: %s#to_a is %s, not an Array", f.f.text(sp.Expression.GetLocation()), v.typ, a.typ)
@@ -114,11 +114,11 @@ func (f *fctx) splatToArray(el parser.Node, sp *parser.SplatNode, e expr) expr {
 			f.caseClause(goIdentOr(f.c.goType(m)))
 			f.indent++
 			a := member(m, sw)
-			f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(out), "s")}, Tok: token.ASSIGN, Rhs: []ast.Expr{spreadCall(ast.NewIdent("append"), selX(goExpr(out), "s"), selX(&ast.ParenExpr{X: f.coerceX(el, a, at)}, "s"))}})
+			f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(out), "s")}, Tok: token.ASSIGN, Rhs: []ast.Expr{spreadCall(leaf("append"), selX(goExpr(out), "s"), selX(&ast.ParenExpr{X: f.coerceX(el, a, at)}, "s"))}})
 			f.indent--
 		}
 		if slices.ContainsFunc(u.Members, isNil) {
-			f.caseClause(ast.NewIdent("nil")) // nil spreads as nothing
+			f.caseClause(leaf("nil")) // nil spreads as nothing
 		}
 		f.unionMiss(sw, u)
 		f.closeBlock()

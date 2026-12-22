@@ -130,7 +130,7 @@ func (f *fctx) genOrAssignIvar(n *parser.InstanceVariableOrWriteNode) expr {
 	if k, g := classOf(iv.Type), f.c.goType(iv.Type); k != nil && f.lenient() && !f.discover && !isOpt(iv.Type) && (g == k.ifaceName() || strings.HasPrefix(g, "*")) {
 		// a gem's ivar typed by its only assignment is still nil until then (bindata's `@factory ||= @obj_class.new`)
 		code := f.ivarCode(iv)
-		f.openIf(nil, &ast.BinaryExpr{X: code, Op: token.EQL, Y: ast.NewIdent("nil")})
+		f.openIf(nil, &ast.BinaryExpr{X: code, Op: token.EQL, Y: leaf("nil")})
 		f.indent++
 		saved := f.enterBlock()
 		v := f.genExpr(n.Value, iv.Type)
@@ -411,7 +411,7 @@ func (f *fctx) destructureOpt(n parser.Node, v expr, t TOpt, lefts []parser.Node
 			f.varDecl(vars[i], f.c.goType(optOf(tt.Elems[i])), nil)
 		}
 	}
-	f.openIf(nil, &ast.BinaryExpr{X: xOf(v), Op: token.NEQ, Y: ast.NewIdent("nil")})
+	f.openIf(nil, &ast.BinaryExpr{X: xOf(v), Op: token.NEQ, Y: leaf("nil")})
 	for i := range min(lead, len(tt.Elems)) {
 		et := tt.Elems[i]
 		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(vars[i])}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, expr{x: selX(xOf(v), "F"+strconv.Itoa(i)), typ: et}, optOf(et))}})
@@ -419,7 +419,7 @@ func (f *fctx) destructureOpt(n parser.Node, v expr, t TOpt, lefts []parser.Node
 	f.closeBlock()
 	for i, l := range lefts {
 		if i >= len(tt.Elems) {
-			f.assignTarget(l, expr{x: ast.NewIdent("nil"), typ: TNil{}})
+			f.assignTarget(l, expr{x: leaf("nil"), typ: TNil{}})
 			continue
 		}
 		f.assignTarget(l, flatOpt(expr{x: goExpr(vars[i]), typ: optOf(tt.Elems[i])}))
@@ -432,7 +432,7 @@ func (f *fctx) destructureLenient(v expr, t TTuple, lefts []parser.Node) {
 		if i < len(t.Elems) {
 			f.assignTarget(l, expr{x: selX(xOf(v), "F"+strconv.Itoa(i)), typ: t.Elems[i]})
 		} else {
-			f.assignTarget(l, expr{x: ast.NewIdent("nil"), typ: TNil{}})
+			f.assignTarget(l, expr{x: leaf("nil"), typ: TNil{}})
 		}
 	}
 }
@@ -510,10 +510,10 @@ func (f *fctx) destructureInto(n parser.Node, v expr, lefts []parser.Node, rest 
 		f.destructureUnionOrSplit(n, v, t, lefts, rest, rights, trail)
 	case TNil: // `q, a = nil`: every target nil, a rest an empty Array (decision 244)
 		for _, l := range append(slices.Clone(lefts), rights...) {
-			f.assignTarget(l, expr{x: ast.NewIdent("nil"), typ: TNil{}})
+			f.assignTarget(l, expr{x: leaf("nil"), typ: TNil{}})
 		}
 		if restT != nil {
-			f.assignTarget(restT, expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: ast.NewIdent("any")}, Elts: []ast.Expr{}}}}, typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}})
+			f.assignTarget(restT, expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: leaf("any")}, Elts: []ast.Expr{}}}}, typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}})
 		}
 	case TFunc, TVar, TVoid: // only tuples and Arrays split
 		f.errorf(n, "cannot destructure %s", v.typ)
@@ -528,7 +528,7 @@ func (f *fctx) optArrayOrEmpty(v expr) (expr, bool) {
 	}
 	tmp := f.newTmp()
 	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.DEFINE, Rhs: []ast.Expr{emptyLit(f.c.goType(c))}})
-	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("p")}, Tok: token.DEFINE, Rhs: []ast.Expr{f.materialize(v)}}, &ast.BinaryExpr{X: ast.NewIdent("p"), Op: token.NEQ, Y: ast.NewIdent("nil")})
+	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("p")}, Tok: token.DEFINE, Rhs: []ast.Expr{f.materialize(v)}}, &ast.BinaryExpr{X: ast.NewIdent("p"), Op: token.NEQ, Y: leaf("nil")})
 	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{derefOpt(ast.NewIdent("p"), v.typ)}})
 	f.closeBlock()
 	return expr{x: goExpr(tmp), typ: c}, true
@@ -600,7 +600,7 @@ func (f *fctx) destructureUnion(n parser.Node, v expr, u TUnion, lefts []parser.
 		default:
 			f.errorf(n, "cannot destructure %s (member %s)", u, m)
 		}
-		return expr{x: ast.NewIdent("nil"), typ: TNil{}}
+		return expr{x: leaf("nil"), typ: TNil{}}
 	}
 	ts := make([]Type, len(lefts))
 	for i := range lefts {
@@ -634,7 +634,7 @@ func (f *fctx) destructureUnion(n parser.Node, v expr, u TUnion, lefts []parser.
 		}
 		seen[goT] = true
 		f.caseClause(goIdentOr(goT))
-		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(sw)}})
+		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{leaf("_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(sw)}})
 		for i := range lefts {
 			if e := field(m, i, sw); !isNil(e.typ) {
 				f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(vars[i])}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, e, ts[i])}})
@@ -755,7 +755,7 @@ func (f *fctx) multiLiteral(arr *parser.ArrayNode, lefts []parser.Node) []expr {
 	vals := make([]expr, 0, len(arr.Elements))
 	for i, el := range arr.Elements {
 		if _, lit := el.(*parser.NilNode); lit && f.lenient() && f.targetType(lefts[i]) == nil {
-			vals = append(vals, expr{x: ast.NewIdent("nil"), typ: TNil{}}) // `name, arg = nil, ""` (getoptlong): the target is written nil, as `name = nil` is (decision 410)
+			vals = append(vals, expr{x: leaf("nil"), typ: TNil{}}) // `name, arg = nil, ""` (getoptlong): the target is written nil, as `name = nil` is (decision 410)
 			continue
 		}
 		e := f.genExpr(el, f.targetType(lefts[i]))

@@ -46,7 +46,7 @@ func (f *fctx) subBlockLastMatch(n parser.Node, recv expr, name string, args []p
 	if f.lastMatch != "" {
 		repl = callOf(ast.NewIdent("rbReBlockLM"+suffix), &ast.UnaryExpr{Op: token.AND, X: goExpr(f.lastMatch)}, goExpr(pat), blk)
 	}
-	code := ast.Expr(callOf(ast.NewIdent("String"), callOf(goExpr(sub), goExpr(pat), callOf(ast.NewIdent("string"), goExpr(r)), count, repl)))
+	code := ast.Expr(callOf(leaf("String"), callOf(goExpr(sub), goExpr(pat), callOf(ast.NewIdent("string"), goExpr(r)), count, repl)))
 	return expr{x: code, typ: f.cls("String"), bin: recv.bin, binDeps: recv.binDeps}, true
 }
 

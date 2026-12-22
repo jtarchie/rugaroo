@@ -18,7 +18,7 @@ func (f *fctx) coerceX(n parser.Node, e expr, to Type) ast.Expr {
 	if f.lenient() && isVoid(e.typ) && !isNil(e.typ) && to != nil && !isVoid(to) && !noGo(e.x) && !e.noreturn && !e.stmt {
 		// a gem's value of a void call (`yield self` where the block was typed void): the call runs, its value is nil (decision 244)
 		f.emitExprStmt(n, e)
-		e = expr{x: ast.NewIdent("nil"), typ: TNil{}}
+		e = expr{x: leaf("nil"), typ: TNil{}}
 	}
 	if isClass(e.typ, "NilClass") && isAny(to) && !e.lit && !isNilIdent(e.x) {
 		// a reopened NilClass's `self` (liquid's `def to_liquid = self`) is a typed nil pointer: boxed, it would not be nil
@@ -175,7 +175,7 @@ func (f *fctx) coerceToAny(e expr) ast.Expr { return f.coerceToAnyX(e) }
 func (f *fctx) coerceToAnyX(e expr) ast.Expr {
 	switch {
 	case isOpt(e.typ) && isNilIdent(e.x): // `T.let(nil, T.nilable(X))`: Opt(nil) could not infer its T
-		return ast.NewIdent("nil")
+		return leaf("nil")
 	case isOpt(e.typ):
 		switch e.typ.(TOpt).Elem.(type) {
 		case TStrBuf: // code D; strCoerce refuses this first, and coerceToAny has no node to name
@@ -245,7 +245,7 @@ func (f *fctx) coerceToUnionX(n parser.Node, e expr, to TUnion) ast.Expr {
 		}
 	case TNil:
 		if fits(t, to) || f.lenient() { // a gem's nil where its sig says non-nil: passed on, as MRI without Sorbet's run-time checks (decision 241)
-			return ast.NewIdent("nil")
+			return leaf("nil")
 		}
 	case TTuple:
 		if fits(t, to) {
@@ -508,7 +508,7 @@ func (f *fctx) coerceClassX(n parser.Node, e expr, to TClass) ast.Expr {
 	}
 	if ec, ok := e.typ.(TClass); ok && ec.C.hashBase && ec.C.Super == to.C { // a @go_type subclass where its base is wanted: the embedded base
 		if f.lenient() && slices.ContainsFunc(to.Args, func(a Type) bool { return !isAny(a) }) { // Array[any] inside, Array[String] wanted (Homebrew's NamedArgs < Array with a fixed Elem): converted at run time
-			return callOf(&ast.IndexExpr{X: ast.NewIdent("rbAs"), Index: goExpr(f.c.goType(to))}, goCall("any", "", embeddedSuper(ec.C, e.x)), strLit(to.String()))
+			return callOf(&ast.IndexExpr{X: leaf("rbAs"), Index: goExpr(f.c.goType(to))}, goCall("any", "", embeddedSuper(ec.C, e.x)), strLit(to.String()))
 		}
 		return embeddedSuper(ec.C, e.x)
 	}
@@ -684,7 +684,7 @@ func (f *fctx) coerceToOptX(n parser.Node, e expr, to TOpt) ast.Expr {
 		if valOpt(to) {
 			return &ast.CompositeLit{Type: goExpr(f.c.goType(to)), Elts: []ast.Expr{}}
 		}
-		return ast.NewIdent("nil")
+		return leaf("nil")
 	case isOpt(e.typ):
 		if valOpt(to) && !valOpt(e.typ) { // ponytail: a *T box of another class where Integer?/Float? is wanted
 			return goCall("rbOptFromPtr", "", nodeOf(e))

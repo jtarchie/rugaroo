@@ -140,7 +140,7 @@ func okReturns(body string) string {
 		case *ast.FuncLit:
 			return false
 		case *ast.ReturnStmt:
-			n.Results = append(n.Results, ast.NewIdent("true"))
+			n.Results = append(n.Results, leaf("true"))
 		}
 		return true
 	})

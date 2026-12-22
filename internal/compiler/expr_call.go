@@ -66,17 +66,17 @@ func (f *fctx) genKernelIntrinsic(n *parser.CallNode, expected Type) (expr, bool
 			c, _ := f.condX(n)
 			return expr{x: goCall("Boolean", "", c), typ: f.cls("Boolean")}, true
 		case f.m != nil && f.m.Block != nil: // a required block (or an iterator's loop body) is always there
-			return expr{x: goCall("Boolean", "", ast.NewIdent("true")), typ: f.cls("Boolean")}, true
+			return expr{x: goCall("Boolean", "", leaf("true")), typ: f.cls("Boolean")}, true
 		}
-		return expr{x: goCall("Boolean", "", ast.NewIdent("false")), typ: f.cls("Boolean")}, true
+		return expr{x: goCall("Boolean", "", leaf("false")), typ: f.cls("Boolean")}, true
 	case "alias_method":
 		if f.c.dmSites[n] {
-			return expr{x: ast.NewIdent("nil"), typ: TNil{}, lit: true}, true // boot made its alias (decision 330)
+			return expr{x: leaf("nil"), typ: TNil{}, lit: true}, true // boot made its alias (decision 330)
 		}
 		return expr{}, false
 	case "define_method", "define_singleton_method":
 		if f.c.dmSites[n] {
-			return expr{x: ast.NewIdent("nil"), typ: TNil{}, lit: true}, true // boot made its methods defs (decision 198)
+			return expr{x: leaf("nil"), typ: TNil{}, lit: true}, true // boot made its methods defs (decision 198)
 		}
 		if rec := f.c.smSites[n]; rec != nil {
 			return f.genExpr(rec, expected), true
@@ -112,7 +112,7 @@ func (f *fctx) genKernelCall(n *parser.CallNode, expected Type) (expr, bool) {
 		!slices.ContainsFunc(callArgs(n), func(a parser.Node) bool { _, sym := a.(*parser.SymbolNode); return !sym }) {
 		// main's `public`/`private`: top-level defs are private methods of Object already, and rugaroo calls them only
 		// receiverless, so a visibility switch there changes nothing it compiles (decision 364)
-		return expr{x: ast.NewIdent("nil"), typ: TNil{}, lit: true}, true
+		return expr{x: leaf("nil"), typ: TNil{}, lit: true}, true
 	}
 	if n.Receiver == nil {
 		return f.genKernelIntrinsic(n, expected)
@@ -732,7 +732,7 @@ func (f *fctx) voidAsNil(recv expr) expr {
 	if !noGo(recv.x) && !recv.done {
 		f.exprStmt(nodeOf(recv))
 	}
-	return expr{x: ast.NewIdent("nil"), typ: TNil{}}
+	return expr{x: leaf("nil"), typ: TNil{}}
 }
 
 // partlyLoaded is a block-less call, in a gem method, on a gem class that may define the method in a file the
@@ -1066,7 +1066,7 @@ func (f *fctx) iterCallValue(n *parser.CallNode, recv expr) (expr, bool) {
 		call := *n
 		call.Receiver = &exprNode{Node: n.Receiver, e: recv}
 		f.genStmt(&call, tail{})
-		return expr{x: ast.NewIdent("nil"), typ: TNil{}, lit: true}, true
+		return expr{x: leaf("nil"), typ: TNil{}, lit: true}, true
 	case !coreEach(e.M):
 		return f.iteratorValue(n), true
 	case f.lenient() && (blockBreaks(b.Body) || blockBreaksValue(b.Body)):
@@ -1103,7 +1103,7 @@ func (f *fctx) brokenIterValue(n *parser.CallNode, recv expr) expr {
 func (f *fctx) iteratorValue(n *parser.CallNode) expr {
 	if f.lenient() && n.Name == "loop" && kernelRecv(n) {
 		f.genStmt(n, tail{})
-		return expr{x: ast.NewIdent("nil"), typ: TNil{}, lit: true}
+		return expr{x: leaf("nil"), typ: TNil{}, lit: true}
 	}
 	f.errorf(n, "%s with a block is an iterator and can only be used as a statement", n.Name)
 	return expr{}
@@ -1204,7 +1204,7 @@ func (f *fctx) includerRootCall(n parser.Node, recv expr, name string, args []pa
 			return expr{}, false
 		}
 		e = k.lookup(name)
-		self = expr{x: &ast.TypeAssertExpr{X: goCall("any", "", xOf(recv)), Type: &ast.IndexExpr{X: goExpr(e.Owner.selfName()), Index: ast.NewIdent("any")}}, typ: TClass{C: k}}
+		self = expr{x: &ast.TypeAssertExpr{X: goCall("any", "", xOf(recv)), Type: &ast.IndexExpr{X: goExpr(e.Owner.selfName()), Index: leaf("any")}}, typ: TClass{C: k}}
 	}
 	call := func() expr {
 		saved := f.implicitCall
@@ -1298,7 +1298,7 @@ func (f *fctx) genMethodName(n *parser.CallNode) expr {
 	sym := f.cls("Symbol")
 	if f.m == nil {
 		t := TOpt{Elem: sym}
-		return expr{x: callOf(&ast.ParenExpr{X: goExpr(f.c.goType(t))}, ast.NewIdent("nil")), typ: t} // typed: `Opt(nil)` could not infer its parameter
+		return expr{x: callOf(&ast.ParenExpr{X: goExpr(f.c.goType(t))}, leaf("nil")), typ: t} // typed: `Opt(nil)` could not infer its parameter
 	}
 	name := f.m.Name
 	if n.Name == "__method__" && f.m.aliasOf != "" {

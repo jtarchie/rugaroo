@@ -291,7 +291,7 @@ func (f *fctx) genConstRead(n parser.Node) expr {
 		}
 	}
 	if f.lenient() { // gem code: MRI raises NameError where the read runs, not when the method loads (decision 218)
-		return expr{x: callOf(&ast.IndexExpr{X: ast.NewIdent("rbConstRead"), Index: ast.NewIdent("any")}, ast.NewIdent("false"), ast.NewIdent("nil"), strLit(f.constMissing(n))), typ: TAny{}}
+		return expr{x: callOf(&ast.IndexExpr{X: ast.NewIdent("rbConstRead"), Index: leaf("any")}, leaf("false"), leaf("nil"), strLit(f.constMissing(n))), typ: TAny{}}
 	}
 	if f.m == nil && f.closures == 0 { // load-time code always runs: MRI's NameError at load, reported now (decision 363)
 		f.errorf(n, "uninitialized constant %s", f.f.text(n.GetLocation()))
@@ -299,7 +299,7 @@ func (f *fctx) genConstRead(n parser.Node) expr {
 	if f.pass == 2 { // MRI raises NameError where the read runs: code that never runs it still compiles (decision 363)
 		f.c.warn(f.f, n, "uninitialized constant %s: raises NameError if this line runs", f.f.text(n.GetLocation()))
 	}
-	return expr{x: callOf(&ast.IndexExpr{X: ast.NewIdent("rbConstRead"), Index: ast.NewIdent("any")}, ast.NewIdent("false"), ast.NewIdent("nil"), strLit(f.constMissing(n))), typ: TAny{}} // a value anywhere: inside a literal too
+	return expr{x: callOf(&ast.IndexExpr{X: ast.NewIdent("rbConstRead"), Index: leaf("any")}, leaf("false"), leaf("nil"), strLit(f.constMissing(n))), typ: TAny{}} // a value anywhere: inside a literal too
 }
 
 // genData is the main file's DATA: one StringIO over the text after `__END__` (MRI's is a File at that offset; reading it reads the same).
@@ -554,7 +554,7 @@ func (f *fctx) genGlobalRead(n *parser.GlobalVariableReadNode) expr {
 		if f.rescues > 0 {
 			return f.genExpr(&parser.CallNode{Receiver: &parser.GlobalVariableReadNode{Name: "$!", Location: n.Location}, Name: "backtrace", Location: n.Location}, nil)
 		}
-		return expr{x: ast.NewIdent("nil"), typ: TOpt{Elem: TClass{C: f.c.classes["Array"], Args: []Type{f.cls("String")}}}}
+		return expr{x: leaf("nil"), typ: TOpt{Elem: TClass{C: f.c.classes["Array"], Args: []Type{f.cls("String")}}}}
 	case "$>":
 		return f.genGlobalRead(&parser.GlobalVariableReadNode{Name: "$stdout", Location: n.Location})
 	case "$<":
@@ -567,9 +567,9 @@ func (f *fctx) genGlobalRead(n *parser.GlobalVariableReadNode) expr {
 	switch n.Name {
 	case "$!": // the exception every rescue form handles, never nil there (decision 244); ponytail: elsewhere nil, where MRI's is the frame's last
 		if f.rescues > 0 {
-			return expr{x: callOf(&ast.IndexExpr{X: ast.NewIdent("rbAs"), Index: ast.NewIdent("ExceptionI")}, ast.NewIdent("r_"), strLit("Exception")), typ: f.cls("Exception")}
+			return expr{x: callOf(&ast.IndexExpr{X: leaf("rbAs"), Index: ast.NewIdent("ExceptionI")}, leaf("r_"), strLit("Exception")), typ: f.cls("Exception")}
 		}
-		return expr{x: ast.NewIdent("nil"), typ: TOpt{Elem: f.cls("Exception")}}
+		return expr{x: leaf("nil"), typ: TOpt{Elem: f.cls("Exception")}}
 	case "$0", "$PROGRAM_NAME":
 		name := f.c.programFile.Name
 		f.c.strLits[name] = true
@@ -640,7 +640,7 @@ func (f *fctx) genGlobalWrite(n *parser.GlobalVariableWriteNode) expr {
 		if typeEq(e.typ, f.cls("Float")) { // through a variable: a literal is a Go constant, which Integer(123.5) rejects
 			fl := f.newTmp()
 			f.varDecl(fl, "Float", nodeOf(e))
-			code = callOf(ast.NewIdent("Integer"), goExpr(fl))
+			code = callOf(leaf("Integer"), goExpr(fl))
 		} else {
 			code = f.coerce(n.Value, e, it)
 		}

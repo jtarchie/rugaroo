@@ -68,7 +68,7 @@ func (f *fctx) genBody(body parser.Node, params []*local, t tail, prologue func(
 		if readsLastMatch(body) {
 			f.lastMatch = "rbLM_"
 			f.varDecl("rbLM_", f.c.goType(TOpt{Elem: f.cls("MatchData")}), nil)
-			f.assignTo(ast.NewIdent("_"), ast.NewIdent("rbLM_")) // the read may sit in a gem statement that was skipped (decision 205)
+			f.assignTo(leaf("_"), ast.NewIdent("rbLM_")) // the read may sit in a gem statement that was skipped (decision 205)
 		}
 		f.hoistLocals(methodScope)
 		if f.owner != nil && f.m != nil && f.m.Node != nil && body == f.m.Node.Body {
@@ -253,16 +253,16 @@ func (c *Compiler) emitMethod1(m *Method) {
 		iv := c.findIvar(cls, m.Attr)
 		if m.Ret != nil && c.goType(m.Ret) != c.goType(iv.Type) { // a gem reader typed apart from its inherited ivar (`Exception` over @cause's `Exception?`)
 			f := c.newFctx(m.File, cls, m)
-			code := f.coerce(nil, expr{x: ivarPathX(ast.NewIdent("self"), iv), typ: iv.Type}, m.Ret)
+			code := f.coerce(nil, expr{x: ivarPathX(leaf("self"), iv), typ: iv.Type}, m.Ret)
 			c.decl(funcOf("(self "+c.recvType(cls)+")", m.GoName, "", "", c.goType(m.Ret), retX(code)), true, "")
 			return
 		}
-		c.decl(funcOf("(self "+c.recvType(cls)+")", m.GoName, "", "", c.goType(iv.Type), retX(ivarPathX(ast.NewIdent("self"), iv))), true, "") // a module's ivar too (decision 291)
+		c.decl(funcOf("(self "+c.recvType(cls)+")", m.GoName, "", "", c.goType(iv.Type), retX(ivarPathX(leaf("self"), iv))), true, "") // a module's ivar too (decision 291)
 		return
 	}
 	if m.Kind == kindAttrWriter {
 		iv := c.findIvar(cls, m.Attr)
-		path := ivarPathX(ast.NewIdent("self"), iv)
+		path := ivarPathX(leaf("self"), iv)
 		set := func(v ast.Expr) ast.Stmt {
 			return &ast.AssignStmt{Lhs: []ast.Expr{path}, Tok: token.ASSIGN, Rhs: []ast.Expr{v}}
 		}
@@ -283,7 +283,7 @@ func (c *Compiler) emitMethod1(m *Method) {
 			// a gem's writer takes T? (decision 323) of an ivar its class body set non-nil (Livecheck's @processed_urls):
 			// nil stores the slot's zero value, MRI's nil there
 			v := ast.NewIdent("v")
-			writer(false, &ast.IfStmt{Cond: &ast.BinaryExpr{X: v, Op: token.EQL, Y: ast.NewIdent("nil")}, Body: &ast.BlockStmt{List: []ast.Stmt{zero}}, Else: &ast.BlockStmt{List: []ast.Stmt{set(&ast.StarExpr{X: v})}}})
+			writer(false, &ast.IfStmt{Cond: &ast.BinaryExpr{X: v, Op: token.EQL, Y: leaf("nil")}, Body: &ast.BlockStmt{List: []ast.Stmt{zero}}, Else: &ast.BlockStmt{List: []ast.Stmt{set(&ast.StarExpr{X: v})}}})
 			return
 		}
 		c.decl(funcOf("(self *"+cls.Name+")", m.GoName, "", "v "+c.goType(iv.Type), "", append([]ast.Stmt{set(ast.NewIdent("v"))}, mark...)...), true, "")
@@ -434,8 +434,8 @@ func (c *Compiler) emitBody(m *Method, namedRet bool) methodBody {
 		}
 		if m.optionalBlockLocal() != "" {
 			f.varDecl(optBlockGo, c.goType(optBlockType(m)), nil)
-			f.openIf(nil, &ast.BinaryExpr{X: ast.NewIdent("blk"), Op: token.NEQ, Y: ast.NewIdent("nil")})
-			f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("p")}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.UnaryExpr{Op: token.AND, X: ast.NewIdent("blk")}}})
+			f.openIf(nil, &ast.BinaryExpr{X: leaf("blk"), Op: token.NEQ, Y: leaf("nil")})
+			f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("p")}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.UnaryExpr{Op: token.AND, X: leaf("blk")}}})
 			f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(optBlockGo)}, Tok: token.ASSIGN, Rhs: []ast.Expr{&ast.UnaryExpr{Op: token.AND, X: ast.NewIdent("p")}}})
 			f.closeBlock()
 			f.discardStmt(goIdentOr(optBlockGo))

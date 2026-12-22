@@ -105,7 +105,7 @@ func (f *fctx) noteRuntimeRegexp(n *parser.CallNode) {
 	for _, a := range callArgs(n) {
 		s, ok := a.(*parser.StringNode)
 		if !ok {
-			f.assignTo(ast.NewIdent("_"), ast.NewIdent("rxAltReady")) // this body may build what RE2 rejects: naming the engine keeps it
+			f.assignTo(leaf("_"), ast.NewIdent("rxAltReady")) // this body may build what RE2 rejects: naming the engine keeps it
 			return
 		}
 		p, err := rxPrepare(s.Unescaped.Value, false) // only decides whether the alternate engine is needed
@@ -113,7 +113,7 @@ func (f *fctx) noteRuntimeRegexp(n *parser.CallNode) {
 			_, err = regexp.Compile(p)
 		}
 		if err != nil {
-			f.assignTo(ast.NewIdent("_"), ast.NewIdent("rxAltReady"))
+			f.assignTo(leaf("_"), ast.NewIdent("rxAltReady"))
 			return
 		}
 	}
@@ -244,7 +244,7 @@ func (f *fctx) genCallForm(n *parser.CallNode, expected Type) (expr, bool) {
 		return f.genExpr(rec, expected), true
 	}
 	if n.Receiver != nil && f.c.dmSites[n] || f.isEvalSite(n) || f.c.blockEvalSites[n] { // boot made their methods defs (decisions 198, 204)
-		return expr{x: ast.NewIdent("nil"), typ: TNil{}, lit: true}, true
+		return expr{x: leaf("nil"), typ: TNil{}, lit: true}, true
 	}
 	for _, form := range []func() (expr, bool){
 		func() (expr, bool) { return f.genToEnum(n) },
@@ -450,7 +450,7 @@ func (f *fctx) genFoldOrLower(n *parser.CallNode, expected Type) (expr, bool) {
 		return f.genCall(c, expected), true
 	}
 	if f.frozenFlagConst(n) {
-		return expr{x: goCall("Boolean", "", ast.NewIdent("false")), typ: f.cls("Boolean")}, true
+		return expr{x: goCall("Boolean", "", leaf("false")), typ: f.cls("Boolean")}, true
 	}
 	return f.genStringLowering(n)
 }

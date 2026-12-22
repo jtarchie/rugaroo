@@ -283,7 +283,7 @@ func (c *Compiler) dynShareable(w dynWrapper, name string, ownerArm bool) (iface
 		// instantiation of the module's body per includer's interface (decision 485)
 		inst := c.re(`\b` + regexp.QuoteMeta(freeFuncName(e.M)) + `\[[^\]]*\]\(self\b`)
 		if inst.MatchString(body) {
-			cons := ast.Expr(&ast.IndexExpr{X: goExpr(mod.selfName()), Index: ast.NewIdent("any")})
+			cons := ast.Expr(&ast.IndexExpr{X: goExpr(mod.selfName()), Index: leaf("any")})
 			body = inst.ReplaceAllString(body, freeFuncName(e.M)+"["+goRender(cons)+"](self")
 			iface, rest = goRender(cons), inst.ReplaceAllString(rest, "")
 		}
@@ -506,7 +506,7 @@ func (c *Compiler) dynWrapperBody(cls *Class, e *entry) string {
 	f.indent = 1
 	f.implicitCall = true // the method may be private: method_missing, or one send reaches
 	f.plainCalls = cls.isStruct()
-	recv := expr{x: ast.NewIdent("self"), typ: cls.instance()}
+	recv := expr{x: leaf("self"), typ: cls.instance()}
 	if cls.metaOf != nil || cls.isStruct() {
 		recv.typ = TClass{C: cls}
 		if e.Owner.IsModule && !e.Owner.universal && e.Entry != nil && e.Entry != cls && e.Entry.isStruct() && c.constraintNamesSelf(e.Owner) {
@@ -559,8 +559,8 @@ func (c *Compiler) emitDynCall(f *fctx, e *entry, recv expr, env map[string]Type
 	c.dynBlocklessEnum(f, e, recv)
 	var kwh *exprNode // the call's keywords, passed on as **kwh (#51)
 	if m.hasKeywords() {
-		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("kwh"), ast.NewIdent("args")}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("rbDyn_kw", "", ast.NewIdent("args"), intLit(strconv.Itoa(req)))}})
-		kwh = &exprNode{e: expr{x: ast.NewIdent("kwh"), typ: TClass{C: c.classes["Hash"], Args: []Type{TClass{C: c.classes["Symbol"]}, TAny{}}}}}
+		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{leaf("kwh"), leaf("args")}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("rbDyn_kw", "", leaf("args"), intLit(strconv.Itoa(req)))}})
+		kwh = &exprNode{e: expr{x: leaf("kwh"), typ: TClass{C: c.classes["Hash"], Args: []Type{TClass{C: c.classes["Symbol"]}, TAny{}}}}}
 	}
 	maxArgs := req + opt
 	if rest != nil {
@@ -568,7 +568,7 @@ func (c *Compiler) emitDynCall(f *fctx, e *entry, recv expr, env map[string]Type
 	}
 	c.dynWideClassOverloads(f, e, recv, req, maxArgs)
 	c.dynArityOverloads(f, e, recv, env, req, maxArgs)
-	f.exprStmt(goCall("rbArity", "", goCall("len", "", ast.NewIdent("args")), intLit(strconv.Itoa(req)), intLit(strconv.Itoa(maxArgs))))
+	f.exprStmt(goCall("rbArity", "", argsLen, intLit(strconv.Itoa(req)), intLit(strconv.Itoa(maxArgs))))
 	if mix && rest == nil && opt == 0 {
 		c.dynTwinsAndNumbers(f, e, recv, env)
 	}
@@ -577,8 +577,8 @@ func (c *Compiler) emitDynCall(f *fctx, e *entry, recv expr, env map[string]Type
 	}
 	if m.Name == "<=>" && len(m.Params) == 1 && req == 1 {
 		if t, ok := subst(m.Params[0].Type, env).(TClass); ok { // MRI's <=> answers nil for an incomparable argument
-			f.openIf(&ast.ExprStmt{X: leaf("_, ok := rbConv[" + c.goType(t) + "](args[0])")}, &ast.UnaryExpr{Op: token.NOT, X: ast.NewIdent("ok")})
-			f.emitStmtIn("\t", &ast.ReturnStmt{Results: []ast.Expr{ast.NewIdent("nil")}})
+			f.openIf(&ast.ExprStmt{X: leaf("_, ok := rbConv[" + c.goType(t) + "](args[0])")}, &ast.UnaryExpr{Op: token.NOT, X: leaf("ok")})
+			f.emitStmtIn("\t", &ast.ReturnStmt{Results: []ast.Expr{leaf("nil")}})
 			f.closeBlock()
 		}
 	}
@@ -611,7 +611,7 @@ func (c *Compiler) emitDynCall(f *fctx, e *entry, recv expr, env map[string]Type
 		call(req, rest != nil)
 		return
 	}
-	f.openSwitch(nil, goCall("len", "", ast.NewIdent("args")))
+	f.openSwitch(nil, argsLen)
 	for k := req; k < req+opt; k++ {
 		f.caseClause(intLit(strconv.Itoa(k)))
 		f.indent++
@@ -664,9 +664,9 @@ func (c *Compiler) dynArityOverloads(f *fctx, e *entry, recv expr, env map[strin
 			nodes[i] = &exprNode{e: expr{x: c.dynArg(t, i), typ: t}}
 		}
 		if blockless {
-			f.openIf(nil, &ast.BinaryExpr{X: &ast.BinaryExpr{X: goCall("len", "", ast.NewIdent("args")), Op: token.EQL, Y: intLit(strconv.Itoa(n))}, Op: token.LAND, Y: &ast.BinaryExpr{X: ast.NewIdent("blk_"), Op: token.EQL, Y: ast.NewIdent("nil")}})
+			f.openIf(nil, &ast.BinaryExpr{X: &ast.BinaryExpr{X: argsLen, Op: token.EQL, Y: intLit(strconv.Itoa(n))}, Op: token.LAND, Y: &ast.BinaryExpr{X: leaf("blk_"), Op: token.EQL, Y: leaf("nil")}})
 		} else {
-			f.openIf(nil, &ast.BinaryExpr{X: goCall("len", "", ast.NewIdent("args")), Op: token.EQL, Y: intLit(strconv.Itoa(n))})
+			f.openIf(nil, &ast.BinaryExpr{X: argsLen, Op: token.EQL, Y: intLit(strconv.Itoa(n))})
 		}
 		f.indent++
 		f.emitDynReturn(f.callEntry(&parser.NilNode{}, cls.lookup(tw.Name), recv, nodes, nil))
@@ -685,7 +685,7 @@ func (f *fctx) emitDynReturn(res expr) {
 		f.exprStmt(nodeOf(res))
 	}
 	if !res.noreturn {
-		f.returnStmt(ast.NewIdent("nil"))
+		f.returnStmt(leaf("nil"))
 	}
 }
 
@@ -718,10 +718,10 @@ func (c *Compiler) dynClassOverloads(f *fctx, e *entry, recv expr, req, opt int)
 		}
 		te := cls.lookup(tw.Name)
 		if req == 0 { // `s.lines` with no argument: args[0] would panic before any count guard
-			f.openIf(nil, &ast.BinaryExpr{X: goCall("len", "", ast.NewIdent("args")), Op: token.GTR, Y: intLit("0")})
+			f.openIf(nil, &ast.BinaryExpr{X: argsLen, Op: token.GTR, Y: intLit("0")})
 			f.indent++
 		}
-		f.openIf(&ast.ExprStmt{X: leaf("x, ok := " + goRender(c.dynClassTest(t)))}, ast.NewIdent("ok"))
+		f.openIf(&ast.ExprStmt{X: leaf("x, ok := " + goRender(c.dynClassTest(t)))}, leaf("ok"))
 		f.indent++
 		nodes := []parser.Node{&exprNode{e: expr{x: ast.NewIdent("x"), typ: t}}}
 		for i := 1; i < len(tw.Params); i++ {
@@ -730,7 +730,7 @@ func (c *Compiler) dynClassOverloads(f *fctx, e *entry, recv expr, req, opt int)
 		}
 		switch {
 		case short:
-			f.openIf(nil, &ast.BinaryExpr{X: goCall("len", "", ast.NewIdent("args")), Op: token.EQL, Y: intLit(strconv.Itoa(len(tw.Params)))})
+			f.openIf(nil, &ast.BinaryExpr{X: argsLen, Op: token.EQL, Y: intLit(strconv.Itoa(len(tw.Params)))})
 			f.indent++
 			f.emitDynReturn(f.callEntry(&parser.NilNode{}, te, recv, nodes, nil))
 			f.indent--
@@ -739,7 +739,7 @@ func (c *Compiler) dynClassOverloads(f *fctx, e *entry, recv expr, req, opt int)
 			f.emitDynReturn(f.callEntry(&parser.NilNode{}, te, recv, nodes, nil))
 		default:
 			for k := max(req, 1); k <= req+opt; k++ {
-				f.openIf(nil, &ast.BinaryExpr{X: goCall("len", "", ast.NewIdent("args")), Op: token.EQL, Y: intLit(strconv.Itoa(k))})
+				f.openIf(nil, &ast.BinaryExpr{X: argsLen, Op: token.EQL, Y: intLit(strconv.Itoa(k))})
 				f.indent++
 				f.emitDynReturn(f.callEntry(&parser.NilNode{}, te, recv, nodes[:k], nil))
 				f.indent--
@@ -759,9 +759,9 @@ func (c *Compiler) dynClassOverloads(f *fctx, e *entry, recv expr, req, opt int)
 // (a gem's Range of untyped bounds is String#slice's Range[Integer]: ruby-macho's LCStr, decision 325).
 func (c *Compiler) dynClassTest(t TClass) ast.Expr {
 	if len(t.Args) > 0 {
-		return callOf(&ast.IndexExpr{X: ast.NewIdent("rbConv"), Index: goExpr(c.goType(t))}, &ast.IndexExpr{X: ast.NewIdent("args"), Index: &ast.BasicLit{Kind: token.INT, Value: "0"}})
+		return callOf(&ast.IndexExpr{X: ast.NewIdent("rbConv"), Index: goExpr(c.goType(t))}, &ast.IndexExpr{X: leaf("args"), Index: &ast.BasicLit{Kind: token.INT, Value: "0"}})
 	}
-	return &ast.TypeAssertExpr{X: &ast.IndexExpr{X: ast.NewIdent("args"), Index: &ast.BasicLit{Kind: token.INT, Value: "0"}}, Type: goExpr(c.goType(t))}
+	return &ast.TypeAssertExpr{X: &ast.IndexExpr{X: leaf("args"), Index: &ast.BasicLit{Kind: token.INT, Value: "0"}}, Type: goExpr(c.goType(t))}
 }
 
 // dynTwinsAndNumbers picks a twin by the argument's class (`xs * ","` is
@@ -775,7 +775,7 @@ func (c *Compiler) dynTwinsAndNumbers(f *fctx, e *entry, recv expr, env map[stri
 		c.dynNumericTwins(f, cls, e, recv)
 		return
 	}
-	c.dynNumericTwins(f, cls, e, expr{x: ast.NewIdent("self"), typ: TClass{C: cls}})
+	c.dynNumericTwins(f, cls, e, expr{x: leaf("self"), typ: TClass{C: cls}})
 	c.dynNumericMix(f, e, env)
 	c.dynNumericTower(f, cls, e, env)
 }
@@ -794,7 +794,7 @@ func (c *Compiler) dynNumericMix(f *fctx, e *entry, env map[string]Type) {
 			return
 		}
 	}
-	cond := ast.Expr(callOf(ast.NewIdent("rbNumMixed"), ast.NewIdent("self"), ast.NewIdent("args")))
+	cond := ast.Expr(callOf(ast.NewIdent("rbNumMixed"), leaf("self"), leaf("args")))
 	var ret ast.Expr
 	switch {
 	case m.Owner == c.classes["Comparable"]:
@@ -802,12 +802,12 @@ func (c *Compiler) dynNumericMix(f *fctx, e *entry, env map[string]Type) {
 		for i := range args {
 			args[i] = c.dynArg(TAny{}, i)
 		}
-		cond, ret = callOf(ast.NewIdent("rbNumOther"), ast.NewIdent("self"), ast.NewIdent("args")), f.rbNumCall(nil, m, ast.NewIdent("self"), args).x
+		cond, ret = callOf(ast.NewIdent("rbNumOther"), leaf("self"), leaf("args")), f.rbNumCall(nil, m, leaf("self"), args).x
 	case isClass(env["Self"], "Integer") && !slices.ContainsFunc(m.Params, func(p Param) bool { return !isNumeric(subst(p.Type, env)) }):
 		if fe, private := c.dynEntry(c.classes["Float"], m.Name); fe == nil || private {
 			return
 		}
-		ret = spreadCall(&ast.SelectorExpr{X: callOf(ast.NewIdent("Float"), ast.NewIdent("self")), Sel: ast.NewIdent("Dyn" + goMethodName(m.Name))}, ast.NewIdent("args"))
+		ret = spreadCall(&ast.SelectorExpr{X: callOf(leaf("Float"), leaf("self")), Sel: ast.NewIdent("Dyn" + goMethodName(m.Name))}, leaf("args"))
 	default:
 		return
 	}
@@ -833,7 +833,7 @@ func (c *Compiler) dynNumericTwins(f *fctx, cls *Class, e *entry, recv expr) {
 			continue
 		}
 		if !open {
-			f.openTypeSwitch("x", &ast.IndexExpr{X: ast.NewIdent("args"), Index: intLit("0")}) // one type per case: the pruner keeps a case only when its class is kept (no Rational code without a Rational)
+			f.openTypeSwitch("x", &ast.IndexExpr{X: leaf("args"), Index: intLit("0")}) // one type per case: the pruner keeps a case only when its class is kept (no Rational code without a Rational)
 			open = true
 		}
 		t := TClass{C: k}
@@ -858,21 +858,21 @@ func (c *Compiler) dynNumericTower(f *fctx, cls *Class, e *entry, env map[string
 	if !towerOps[m.Name] && !c.ownCoerce() {
 		return
 	}
-	f.openIf(&ast.ExprStmt{X: leaf("_, ok := rbConv[" + c.goType(TClass{C: cls}) + "](args[0])")}, &ast.UnaryExpr{Op: token.NOT, X: ast.NewIdent("ok")})
+	f.openIf(&ast.ExprStmt{X: leaf("_, ok := rbConv[" + c.goType(TClass{C: cls}) + "](args[0])")}, &ast.UnaryExpr{Op: token.NOT, X: leaf("ok")})
 	gn := "Dyn" + c.dynGoName(m.Name)
 	if towerOps[m.Name] {
-		f.emitStmtIn("\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("x"), ast.NewIdent("y"), ast.NewIdent("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("rbNumCoerce", "", ast.NewIdent("self"), &ast.IndexExpr{X: ast.NewIdent("args"), Index: intLit("0")})}}, Cond: ast.NewIdent("ok"), Body: &ast.BlockStmt{}})
+		f.emitStmtIn("\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("x"), ast.NewIdent("y"), leaf("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("rbNumCoerce", "", leaf("self"), &ast.IndexExpr{X: leaf("args"), Index: intLit("0")})}}, Cond: leaf("ok"), Body: &ast.BlockStmt{}})
 		// x's own wrapper, not the rbDyn dispatcher, which a pinned wrapper (DynOp_cmp) would keep in every program
-		f.emitTreeIn("\t\t", ifThen(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("r"), ast.NewIdent("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.TypeAssertExpr{X: ast.NewIdent("x"), Type: dynIface(gn)}}}, ast.NewIdent("ok"), &ast.ReturnStmt{Results: []ast.Expr{methodCall(ast.NewIdent("r"), gn, ast.NewIdent("y"))}}))
-		f.emitStmtIn("\t\t", &ast.ExprStmt{X: goCall("panic", "", goCall("rbNoMethod", "", strLit(m.Name), ast.NewIdent("x"), ast.NewIdent("false")))})
+		f.emitTreeIn("\t\t", ifThen(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("r"), leaf("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.TypeAssertExpr{X: ast.NewIdent("x"), Type: dynIface(gn)}}}, leaf("ok"), &ast.ReturnStmt{Results: []ast.Expr{methodCall(ast.NewIdent("r"), gn, ast.NewIdent("y"))}}))
+		f.emitStmtIn("\t\t", &ast.ExprStmt{X: goCall("panic", "", goCall("rbNoMethod", "", strLit(m.Name), ast.NewIdent("x"), leaf("false")))})
 		f.closeBlock()
 	}
 	if c.ownCoerce() { // an object's coerce (bindata's primitives answer it through method_missing), as MRI's
 		c.noteDyn("coerce")
 		c.noteRespond("coerce") // method_missing asks respond_to?(:coerce) of what it delegates to
-		f.emitStmtIn("\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("_"), ast.NewIdent("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.TypeAssertExpr{X: &ast.IndexExpr{X: ast.NewIdent("args"), Index: intLit("0")}, Type: dynIface("DynCoerce")}}}, Cond: binX(ast.NewIdent("ok"), token.LOR, goCall("rbHasMissing", "", &ast.IndexExpr{X: ast.NewIdent("args"), Index: intLit("0")})), Body: &ast.BlockStmt{}})
-		f.emitStmtIn("\t\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("p")}, Tok: token.DEFINE, Rhs: []ast.Expr{selX(goCall("rbToAry", "", goCall("rbDynCoerce", "", ast.NewIdent("rbCall"), &ast.IndexExpr{X: ast.NewIdent("args"), Index: intLit("0")}, ast.NewIdent("self"))), "s")}}, Cond: &ast.BinaryExpr{X: goCall("len", "", ast.NewIdent("p")), Op: token.EQL, Y: intLit("2")}, Body: &ast.BlockStmt{}})
-		f.emitTreeIn("\t\t\t", ifThen(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("r"), ast.NewIdent("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.TypeAssertExpr{X: &ast.IndexExpr{X: ast.NewIdent("p"), Index: intLit("0")}, Type: dynIface(gn)}}}, ast.NewIdent("ok"), &ast.ReturnStmt{Results: []ast.Expr{methodCall(ast.NewIdent("r"), gn, &ast.IndexExpr{X: ast.NewIdent("p"), Index: intLit("1")})}}))
+		f.emitStmtIn("\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{leaf("_"), leaf("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.TypeAssertExpr{X: &ast.IndexExpr{X: leaf("args"), Index: intLit("0")}, Type: dynIface("DynCoerce")}}}, Cond: binX(leaf("ok"), token.LOR, goCall("rbHasMissing", "", &ast.IndexExpr{X: leaf("args"), Index: intLit("0")})), Body: &ast.BlockStmt{}})
+		f.emitStmtIn("\t\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("p")}, Tok: token.DEFINE, Rhs: []ast.Expr{selX(goCall("rbToAry", "", goCall("rbDynCoerce", "", ast.NewIdent("rbCall"), &ast.IndexExpr{X: leaf("args"), Index: intLit("0")}, leaf("self"))), "s")}}, Cond: &ast.BinaryExpr{X: goCall("len", "", ast.NewIdent("p")), Op: token.EQL, Y: intLit("2")}, Body: &ast.BlockStmt{}})
+		f.emitTreeIn("\t\t\t", ifThen(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("r"), leaf("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.TypeAssertExpr{X: &ast.IndexExpr{X: ast.NewIdent("p"), Index: intLit("0")}, Type: dynIface(gn)}}}, leaf("ok"), &ast.ReturnStmt{Results: []ast.Expr{methodCall(ast.NewIdent("r"), gn, &ast.IndexExpr{X: ast.NewIdent("p"), Index: intLit("1")})}}))
 		f.closeBlock()
 		f.closeBlock()
 	}
@@ -892,7 +892,7 @@ func (c *Compiler) emitHashKeyMiss(f *fctx, m *Method, env map[string]Type, req 
 	if m.Name == "[]" {
 		miss = "rbUnbox(Opt(Hash_Default[" + c.goType(env["K"]) + ", " + c.goType(env["V"]) + "](self)))"
 	}
-	f.openIf(&ast.ExprStmt{X: leaf("_, ok := rbConv[" + c.goType(t) + "](args[0])")}, &ast.UnaryExpr{Op: token.NOT, X: ast.NewIdent("ok")})
+	f.openIf(&ast.ExprStmt{X: leaf("_, ok := rbConv[" + c.goType(t) + "](args[0])")}, &ast.UnaryExpr{Op: token.NOT, X: leaf("ok")})
 	f.emitStmtIn("\t", &ast.ReturnStmt{Results: []ast.Expr{goExpr(miss)}})
 	f.closeBlock()
 }
@@ -904,12 +904,12 @@ func (c *Compiler) emitFetchDefault(f *fctx, m *Method, env map[string]Type) {
 	if m.Name != "fetch" || m.Owner != c.classes["Hash"] || len(m.Params) != 2 || isAny(env["V"]) || isAny(env["K"]) {
 		return
 	}
-	f.openIf(nil, &ast.BinaryExpr{X: goCall("len", "", ast.NewIdent("args")), Op: token.EQL, Y: intLit("2")})
-	f.emitStmtIn("\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("_"), ast.NewIdent("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{callOf(&ast.IndexExpr{X: ast.NewIdent("rbConv"), Index: goExpr(c.goType(env["V"]))}, goCall("rbArg", "", ast.NewIdent("args"), intLit("1")))}}, Cond: &ast.BinaryExpr{X: &ast.UnaryExpr{Op: token.NOT, X: ast.NewIdent("ok")}, Op: token.LAND, Y: &ast.BinaryExpr{X: goCall("rbArg", "", ast.NewIdent("args"), intLit("1")), Op: token.NEQ, Y: ast.NewIdent("nil")}}, Body: &ast.BlockStmt{}})
-	f.emitStmtIn("\t\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("k"), ast.NewIdent("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{callOf(&ast.IndexExpr{X: ast.NewIdent("rbConv"), Index: goExpr(c.goType(env["K"]))}, &ast.IndexExpr{X: ast.NewIdent("args"), Index: intLit("0")})}}, Cond: ast.NewIdent("ok"), Body: &ast.BlockStmt{}}) // a key of another type misses: the default, as MRI's
-	f.emitTreeIn("\t\t\t", ifThen(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("v"), ast.NewIdent("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{methodCall(ast.NewIdent("self"), "rbGet", ast.NewIdent("k"))}}, ast.NewIdent("ok"), &ast.ReturnStmt{Results: []ast.Expr{ast.NewIdent("v")}}))
+	f.openIf(nil, &ast.BinaryExpr{X: argsLen, Op: token.EQL, Y: intLit("2")})
+	f.emitStmtIn("\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{leaf("_"), leaf("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{callOf(&ast.IndexExpr{X: ast.NewIdent("rbConv"), Index: goExpr(c.goType(env["V"]))}, goCall("rbArg", "", leaf("args"), intLit("1")))}}, Cond: &ast.BinaryExpr{X: &ast.UnaryExpr{Op: token.NOT, X: leaf("ok")}, Op: token.LAND, Y: &ast.BinaryExpr{X: goCall("rbArg", "", leaf("args"), intLit("1")), Op: token.NEQ, Y: leaf("nil")}}, Body: &ast.BlockStmt{}})
+	f.emitStmtIn("\t\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("k"), leaf("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{callOf(&ast.IndexExpr{X: ast.NewIdent("rbConv"), Index: goExpr(c.goType(env["K"]))}, &ast.IndexExpr{X: leaf("args"), Index: intLit("0")})}}, Cond: leaf("ok"), Body: &ast.BlockStmt{}}) // a key of another type misses: the default, as MRI's
+	f.emitTreeIn("\t\t\t", ifThen(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("v"), leaf("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{methodCall(leaf("self"), "rbGet", ast.NewIdent("k"))}}, leaf("ok"), &ast.ReturnStmt{Results: []ast.Expr{ast.NewIdent("v")}}))
 	f.closeBlock()
-	f.emitStmtIn("\t\t", &ast.ReturnStmt{Results: []ast.Expr{goCall("rbArg", "", ast.NewIdent("args"), intLit("1"))}})
+	f.emitStmtIn("\t\t", &ast.ReturnStmt{Results: []ast.Expr{goCall("rbArg", "", leaf("args"), intLit("1"))}})
 	f.closeBlock()
 	f.closeBlock()
 }
@@ -936,9 +936,11 @@ var hashKeyMiss = map[string]string{"[]": "nil", "key?": "Boolean(false)", "incl
 // one-argument `write` against REXML's two) reads past it, though rbArity
 // has already ruled that branch out.
 func (c *Compiler) dynArg(t Type, i int) ast.Expr {
-	arg := ast.Expr(&ast.IndexExpr{X: ast.NewIdent("args"), Index: intLit(strconv.Itoa(i))})
+	var arg ast.Expr
 	if i > 0 {
-		arg = callOf(ast.NewIdent("rbArg"), ast.NewIdent("args"), intLit(strconv.Itoa(i)))
+		arg = callOf(leaf("rbArg"), leaf("args"), intLit(strconv.Itoa(i)))
+	} else {
+		arg = &ast.IndexExpr{X: leaf("args"), Index: intLit("0")}
 	}
 	switch t := t.(type) {
 	case TStrBuf:
@@ -951,7 +953,7 @@ func (c *Compiler) dynArg(t Type, i int) ast.Expr {
 		return callOf(goExpr(c.unionFn(t)), arg)
 	case TClass, TFunc, TNil, TTuple, TVar, TVoid: // converted and checked by rbAs below
 	}
-	return callOf(&ast.IndexExpr{X: ast.NewIdent("rbAs"), Index: goExpr(c.goType(t))}, arg, strLit(t.String()))
+	return callOf(&ast.IndexExpr{X: leaf("rbAs"), Index: goExpr(c.goType(t))}, arg, strLit(t.String()))
 }
 
 // emitDynPostCall is a Dyn wrapper's call of a method with post parameters (concurrent-ruby's `evaluate_to(*args,
@@ -981,11 +983,11 @@ func (c *Compiler) emitDynPostCall(f *fctx, e *entry, recv expr, env map[string]
 	if rest != nil {
 		maxArgs = -1
 	}
-	f.exprStmt(goCall("rbArity", "", goCall("len", "", ast.NewIdent("args")), intLit(strconv.Itoa(len(lead)+len(post))), intLit(strconv.Itoa(maxArgs))))
+	f.exprStmt(goCall("rbArity", "", argsLen, intLit(strconv.Itoa(len(lead)+len(post))), intLit(strconv.Itoa(maxArgs))))
 	arg := func(t Type, idx string) parser.Node {
-		code := ast.Expr(&ast.IndexExpr{X: ast.NewIdent("args"), Index: goExpr(idx)})
+		code := ast.Expr(&ast.IndexExpr{X: leaf("args"), Index: goExpr(idx)})
 		if !isAny(t) {
-			code = callOf(&ast.IndexExpr{X: ast.NewIdent("rbAs"), Index: goExpr(c.goType(t))}, code, strLit(t.String()))
+			code = callOf(&ast.IndexExpr{X: leaf("rbAs"), Index: goExpr(c.goType(t))}, code, strLit(t.String()))
 		}
 		return &exprNode{e: expr{x: code, typ: t}}
 	}
@@ -1041,8 +1043,8 @@ func (c *Compiler) dynWideClassOverloads(f *fctx, e *entry, recv expr, req, maxA
 			continue
 		}
 		te := cls.lookup(tw.Name)
-		f.openIf(nil, &ast.BinaryExpr{X: &ast.BinaryExpr{X: goCall("len", "", ast.NewIdent("args")), Op: token.GEQ, Y: intLit(strconv.Itoa(treq))}, Op: token.LAND, Y: &ast.BinaryExpr{X: goCall("len", "", ast.NewIdent("args")), Op: token.LEQ, Y: intLit(strconv.Itoa(tmax))}})
-		f.emitStmtIn("\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("x"), ast.NewIdent("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{c.dynClassTest(t)}}, Cond: ast.NewIdent("ok"), Body: &ast.BlockStmt{}})
+		f.openIf(nil, &ast.BinaryExpr{X: &ast.BinaryExpr{X: argsLen, Op: token.GEQ, Y: intLit(strconv.Itoa(treq))}, Op: token.LAND, Y: &ast.BinaryExpr{X: argsLen, Op: token.LEQ, Y: intLit(strconv.Itoa(tmax))}})
+		f.emitStmtIn("\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("x"), leaf("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{c.dynClassTest(t)}}, Cond: leaf("ok"), Body: &ast.BlockStmt{}})
 		f.indent += 2
 		for k := treq; k <= tmax; k++ { // one `if` per count: gocritic rejects a one-case switch
 			nodes := []parser.Node{&exprNode{e: expr{x: ast.NewIdent("x"), typ: t}}}
@@ -1050,7 +1052,7 @@ func (c *Compiler) dynWideClassOverloads(f *fctx, e *entry, recv expr, req, maxA
 				pt := subst(tw.Params[i].Type, env)
 				nodes = append(nodes, &exprNode{e: expr{x: c.dynArg(pt, i), typ: pt}})
 			}
-			f.openIf(nil, &ast.BinaryExpr{X: goCall("len", "", ast.NewIdent("args")), Op: token.EQL, Y: intLit(strconv.Itoa(k))})
+			f.openIf(nil, &ast.BinaryExpr{X: argsLen, Op: token.EQL, Y: intLit(strconv.Itoa(k))})
 			f.indent++
 			f.emitDynReturn(f.callEntry(&parser.NilNode{}, te, recv, nodes, nil))
 			f.indent--
@@ -1074,7 +1076,7 @@ func (c *Compiler) dynBlocklessEnum(f *fctx, e *entry, recv expr) {
 	if tw == nil || tw.M.Block != nil || tw.M.generic() || len(tw.M.Params) != 0 || len(cls.TypeParams) > 0 && growsTypeParams(cls, tw) {
 		return // a twin answering a bigger generic (each_with_index's Enumerator[[E, Integer]]) is a Go instantiation cycle
 	}
-	f.openIf(nil, &ast.BinaryExpr{X: &ast.BinaryExpr{X: ast.NewIdent("blk_"), Op: token.EQL, Y: ast.NewIdent("nil")}, Op: token.LAND, Y: &ast.BinaryExpr{X: goCall("len", "", ast.NewIdent("args")), Op: token.EQL, Y: intLit("0")}})
+	f.openIf(nil, &ast.BinaryExpr{X: &ast.BinaryExpr{X: leaf("blk_"), Op: token.EQL, Y: leaf("nil")}, Op: token.LAND, Y: &ast.BinaryExpr{X: argsLen, Op: token.EQL, Y: intLit("0")}})
 	f.indent++
 	f.emitDynReturn(f.callEntry(&parser.NilNode{}, tw, recv, nil, nil))
 	f.indent--

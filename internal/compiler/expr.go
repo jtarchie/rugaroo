@@ -479,13 +479,13 @@ func (f *fctx) genRescueModifier(n *parser.RescueModifierNode, expected Type) ex
 	f.indent++
 	saved := f.enterBlock()
 	f.emitStmt(&ast.DeferStmt{Call: callOf(funcLit("()"))})
-	f.emitStmtIn("\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("r_")}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("recover", "")}}, Cond: &ast.BinaryExpr{X: ast.NewIdent("r_"), Op: token.NEQ, Y: ast.NewIdent("nil")}, Body: &ast.BlockStmt{}})
+	f.emitStmtIn("\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{leaf("r_")}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("recover", "")}}, Cond: &ast.BinaryExpr{X: leaf("r_"), Op: token.NEQ, Y: leaf("nil")}, Body: &ast.BlockStmt{}})
 	if readsErrorInfo(&parser.StatementsNode{Body: []parser.Node{n.RescueExpression}}) {
-		f.emitStmtIn("\t\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("r_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("rbCaptureBacktrace", "", ast.NewIdent("r_"))}})
+		f.emitStmtIn("\t\t", &ast.AssignStmt{Lhs: []ast.Expr{leaf("r_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("rbCaptureBacktrace", "", leaf("r_"))}})
 	}
-	f.emitStmtIn("\t\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("r_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("rbWrapPanic", "", ast.NewIdent("r_"))}})
-	f.emitStmtIn("\t\t", &ast.IfStmt{Init: nil, Cond: &ast.UnaryExpr{Op: token.NOT, X: callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: ast.NewIdent("StandardErrorI")}, ast.NewIdent("r_"))}, Body: &ast.BlockStmt{}})
-	f.emitStmtIn("\t\t\t", &ast.ExprStmt{X: goCall("panic", "", ast.NewIdent("r_"))})
+	f.emitStmtIn("\t\t", &ast.AssignStmt{Lhs: []ast.Expr{leaf("r_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("rbWrapPanic", "", leaf("r_"))}})
+	f.emitStmtIn("\t\t", &ast.IfStmt{Init: nil, Cond: &ast.UnaryExpr{Op: token.NOT, X: callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: ast.NewIdent("StandardErrorI")}, leaf("r_"))}, Body: &ast.BlockStmt{}})
+	f.emitStmtIn("\t\t\t", &ast.ExprStmt{X: goCall("panic", "", leaf("r_"))})
 	f.closeBlock()
 	f.indent += 2
 	f.rescues++
@@ -502,7 +502,7 @@ func (f *fctx) genRescueModifier(n *parser.RescueModifierNode, expected Type) ex
 	e = f.genExpr(n.Expression, typ)
 	if isVoid(e.typ) && !isNil(e.typ) { // `require(x) rescue nil`: the call runs, its value is nil
 		f.emitExprStmt(n, e)
-		f.assignTo(goExpr(tmp), ast.NewIdent("nil"))
+		f.assignTo(goExpr(tmp), leaf("nil"))
 	} else {
 		f.assignTo(goExpr(tmp), f.coerceX(n, e, typ))
 	}
@@ -622,7 +622,7 @@ func (f *fctx) endlessWhenNil(n *parser.RangeNode, elts []ast.Expr, elem Type, t
 	}
 	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(r), "e")}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n.Right, val, elem)}})
 	f.elseBlock()
-	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(r), "endless")}, Tok: token.ASSIGN, Rhs: []ast.Expr{ast.NewIdent("true")}})
+	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(r), "endless")}, Tok: token.ASSIGN, Rhs: []ast.Expr{leaf("true")}})
 	f.closeBlock()
 	return expr{x: goExpr(r), typ: t}
 }
@@ -695,7 +695,7 @@ func localVarRef(n parser.Node) (name string, depth uint32, ok bool) {
 func (f *fctx) genParens(n *parser.ParenthesesNode, expected Type) expr {
 	st, ok := n.Body.(*parser.StatementsNode)
 	if n.Body == nil || ok && st == nil { // `()` is nil (decision 364)
-		return expr{x: ast.NewIdent("nil"), typ: TNil{}, lit: true}
+		return expr{x: leaf("nil"), typ: TNil{}, lit: true}
 	}
 	if ok && len(st.Body) > 1 { // `(a; b)`: a begin's statements, its value the last
 		return f.genExpr(f.c.rewrite(n, func() parser.Node { return &parser.BeginNode{Location: n.Location, Statements: st} }), expected)

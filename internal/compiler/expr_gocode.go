@@ -71,7 +71,7 @@ func (f *fctx) valueOf(e expr) expr {
 		return e
 	}
 	f.exprStmt(x)
-	return expr{x: ast.NewIdent("nil"), typ: TNil{}}
+	return expr{x: leaf("nil"), typ: TNil{}}
 }
 
 // fitsValue is fits plus the one literal conversion Go makes exactly: an

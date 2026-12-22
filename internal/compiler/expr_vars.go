@@ -244,7 +244,7 @@ func (f *fctx) genIvarRead(n *parser.InstanceVariableReadNode) expr {
 		return expr{x: goCall("rbIvarGet", "", goExpr(f.selfCode), goCall("Symbol", "", strLit(n.Name))), typ: TAny{}}
 	}
 	if f.readsUnassigned(n.Name) {
-		return expr{x: ast.NewIdent("nil"), typ: TNil{}}
+		return expr{x: leaf("nil"), typ: TNil{}}
 	}
 	iv := f.ivar(n, n.Name, nil)
 	return withNode(ivarPathX(goIdentOr(f.selfCode), iv), iv.Type)
@@ -361,7 +361,7 @@ func (f *fctx) classVarRead(k *Const, name string) expr {
 
 func (f *fctx) classVarSet(k *Const) {
 	if k.inMethod {
-		f.assignTo(constSet(k), ast.NewIdent("true"))
+		f.assignTo(constSet(k), leaf("true"))
 	}
 }
 
@@ -671,7 +671,7 @@ func (f *fctx) blockParamValue(n parser.Node) expr {
 	if b == nil {
 		f.errorf(n, "the block parameter &%s has no block signature", f.m.BlockParam)
 	}
-	return expr{x: goCall("Ref", "", ast.NewIdent("blk")), typ: TFunc{Params: b.Params, Ret: b.Ret, Proc: true, Rest: b.Rest, Self: f.blockSelf(n), SelfPending: b.SelfPending, Src: b.Src}}
+	return expr{x: goCall("Ref", "", leaf("blk")), typ: TFunc{Params: b.Params, Ret: b.Ret, Proc: true, Rest: b.Rest, Self: f.blockSelf(n), SelfPending: b.SelfPending, Src: b.Src}}
 }
 
 // genLocalRead reads a local, or the method's own &block as a Proc value when
@@ -681,7 +681,7 @@ func (f *fctx) genLocalRead(n *parser.LocalVariableReadNode) expr {
 		return f.blockParamValue(n)
 	}
 	if slices.Contains(f.selfInit, n.Name) && f.visibleLocal(n.Name) == nil && f.sameScopeLocal(n.Name) == nil {
-		return expr{x: ast.NewIdent("nil"), typ: TNil{}, lit: true}
+		return expr{x: leaf("nil"), typ: TNil{}, lit: true}
 	}
 	v := f.readLocal(n)
 	out := expr{x: goExpr(v.goName), typ: v.typ, view: v.view}
@@ -749,7 +749,7 @@ func (f *fctx) genIvarsEval(b *parser.BlockNode, recv expr) (expr, bool) {
 	}
 	tmp := f.newTmp()
 	f.define(goExpr(tmp), nodeOf(recv))
-	last := expr{x: ast.NewIdent("nil"), typ: TNil{}, lit: true}
+	last := expr{x: leaf("nil"), typ: TNil{}, lit: true}
 	for _, x := range st.Body {
 		w := x.(*parser.InstanceVariableWriteNode) //nolint:forcetypeassert // checked above
 		v := f.genExpr(w.Value, nil)

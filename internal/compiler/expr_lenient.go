@@ -102,11 +102,11 @@ func (f *fctx) lenientMember(n parser.Node, recv expr, name string, args []parse
 	tmp := f.newTmp()
 	f.define(goExpr(tmp), xOf(f.genExpr(args[0], nil)))
 	call := f.genMethodCall(n, recv, name, []parser.Node{&exprNode{Node: args[0], e: expr{x: &ast.StarExpr{X: goExpr(tmp)}, typ: o.Elem}}}, nil)
-	test := ast.Expr(callOf(ast.NewIdent("bool"), call.x))
+	test := ast.Expr(callOf(leaf("bool"), call.x))
 	if !isClass(call.typ, "Boolean") { // an untyped receiver's include? answers untyped (rubocop's Badge#match_name?)
 		test = callOf(ast.NewIdent("rbTruthy"), f.coerce(n, call, TAny{}))
 	}
-	return expr{x: goCall("Boolean", "", &ast.BinaryExpr{X: &ast.BinaryExpr{X: goExpr(tmp), Op: token.NEQ, Y: ast.NewIdent("nil")}, Op: token.LAND, Y: test}), typ: f.cls("Boolean")}, true
+	return expr{x: goCall("Boolean", "", &ast.BinaryExpr{X: &ast.BinaryExpr{X: goExpr(tmp), Op: token.NEQ, Y: leaf("nil")}, Op: token.LAND, Y: test}), typ: f.cls("Boolean")}, true
 }
 
 // missMode is what a lookup answers on a miss (lookupMiss); missNone is "leave the call alone", missFetch is fetch before its shape picks block, arg or keyerror.
@@ -148,7 +148,7 @@ func (f *fctx) lenientLookup(n parser.Node, recv expr, name string, args []parse
 	stmts := f.capture(func() { call = f.genMethodCall(n, recv, name, rest, block) })
 	res := f.newTmp()
 	f.varDecl(res, f.c.goType(call.typ), nil)
-	f.openIf(define([]ast.Expr{id(k), id("ok")}, goCall("rbConv", "["+f.c.goType(kt)+"]", id(key))), ast.NewIdent("ok"))
+	f.openIf(define([]ast.Expr{id(k), id("ok")}, goCall("rbConv", "["+f.c.goType(kt)+"]", id(key))), leaf("ok"))
 	f.buf.add(stmts)
 	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(res)}, Tok: token.ASSIGN, Rhs: []ast.Expr{xOf(call)}})
 	f.elseBlock()
@@ -180,7 +180,7 @@ func (f *fctx) lookupMissed(n parser.Node, miss missMode, recv expr, kt Type, ke
 	switch miss {
 	case missDefault:
 		// a default proc takes (Hash[K, V], K): it cannot be handed this key, so the miss is loud rather than the static default
-		f.openIf(nil, &ast.BinaryExpr{X: xOf(f.genMethodCall(n, recv, "default_proc", nil, nil)), Op: token.NEQ, Y: ast.NewIdent("nil")})
+		f.openIf(nil, &ast.BinaryExpr{X: xOf(f.genMethodCall(n, recv, "default_proc", nil, nil)), Op: token.NEQ, Y: leaf("nil")})
 		f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("NewTypeError", "", goCall("Ref", "", goCall("String", "", strLit(fmt.Sprintf("rugaroo: a non-%s key reached a default proc taking %s (%s:%d, decision 314)",
 			kt, kt, f.f.Name, f.f.line(n.GetLocation().StartOffset)))))))})
 		f.closeBlock()
@@ -202,7 +202,7 @@ func (f *fctx) lookupMissed(n parser.Node, miss missMode, recv expr, kt Type, ke
 			f.assignTo(res.x, goCall("rbScanEq", "", f.materialize(recv), goExpr(key)))
 			break
 		}
-		f.assignTo(res.x, goCall("Boolean", "", ast.NewIdent("false")))
+		f.assignTo(res.x, goCall("Boolean", "", leaf("false")))
 	case missNone, missNil, missFetch:
 		f.assignTo(res.x, nilCode(f.c.goType(res.typ)))
 	}
@@ -306,11 +306,11 @@ func (f *fctx) lenientCall(n *parser.CallNode) (expr, bool) {
 		t := f.probeType(n.Receiver, nil)
 		if _, cls := t.(TClass); cls && strings.HasPrefix(f.c.goType(t), "*") { // a pointer (a leaf's *C, a Hash) is nil itself: in an any it would not be
 			r := f.genExpr(n.Receiver, nil)
-			return expr{x: goCall("Boolean", "", &ast.BinaryExpr{X: &ast.ParenExpr{X: xOf(r)}, Op: token.EQL, Y: ast.NewIdent("nil")}), typ: f.cls("Boolean")}, true
+			return expr{x: goCall("Boolean", "", &ast.BinaryExpr{X: &ast.ParenExpr{X: xOf(r)}, Op: token.EQL, Y: leaf("nil")}), typ: f.cls("Boolean")}, true
 		}
 		if f.lenientObject(t) {
 			r := f.genExpr(n.Receiver, nil)
-			return expr{x: goCall("Boolean", "", &ast.BinaryExpr{X: goCall("any", "", xOf(r)), Op: token.EQL, Y: ast.NewIdent("nil")}), typ: f.cls("Boolean")}, true
+			return expr{x: goCall("Boolean", "", &ast.BinaryExpr{X: goCall("any", "", xOf(r)), Op: token.EQL, Y: leaf("nil")}), typ: f.cls("Boolean")}, true
 		}
 	}
 	return expr{}, false
@@ -321,7 +321,7 @@ func (f *fctx) lenientSplat(a expr) expr {
 	if !isAny(a.typ) || !f.lenient() {
 		return a
 	}
-	return expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: ast.NewIdent("any")}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: goCall("rbSplatObj", "", xOf(a))}}}}}, typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
+	return expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: leaf("any")}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: goCall("rbSplatObj", "", xOf(a))}}}}}, typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
 }
 
 // mapFlatten is a gem's `xs.map! do |x| ... end.flatten!` (kramdown's update_tree and

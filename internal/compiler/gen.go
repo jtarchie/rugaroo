@@ -150,7 +150,7 @@ func (f *fctx) genEnd(n *parser.PostExecutionNode) {
 	})
 	f.openIf(nil, &ast.UnaryExpr{Op: token.NOT, X: goExpr(guard)})
 	f.indent++
-	f.assignTo(goExpr(guard), ast.NewIdent("true"))
+	f.assignTo(goExpr(guard), leaf("true"))
 	f.genStmt(call, tail{})
 	f.indent--
 	f.closeBlock()
@@ -393,7 +393,7 @@ func (f *fctx) assignTo(lhs ast.Expr, rhs ast.Expr) {
 	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{lhs}, Tok: token.ASSIGN, Rhs: []ast.Expr{rhs}})
 }
 
-func (f *fctx) discardStmt(x ast.Expr) { f.assignTo(ast.NewIdent("_"), x) }
+func (f *fctx) discardStmt(x ast.Expr) { f.assignTo(leaf("_"), x) }
 
 func (f *fctx) exprStmt(x ast.Expr) { f.emitStmt(&ast.ExprStmt{X: x}) }
 
@@ -600,7 +600,7 @@ func (f *fctx) applyTail(n parser.Node, e expr, t tail) {
 		// a void call where an untyped or optional value is wanted (`tap { work }`, `yield if c` last in a method answering
 		// bool?) runs as a statement and yields nil (decision 364)
 		f.emitExprStmt(n, e)
-		e = expr{x: ast.NewIdent("nil"), typ: TNil{}}
+		e = expr{x: leaf("nil"), typ: TNil{}}
 	}
 	switch t.kind {
 	case tailNone:
@@ -666,13 +666,13 @@ func (f *fctx) predicateResult(n parser.Node, e expr, t tail) bool {
 	switch {
 	case isVoid(e.typ):
 		f.emitExprStmt(n, e)
-		code = goCall("Boolean", "", ast.NewIdent("false"))
+		code = goCall("Boolean", "", leaf("false"))
 	case t.optArm && !isClass(e.typ, "Boolean"):
 		var ok bool
 		code, ok = f.truthinessX(e)
 		if !ok {
 			f.emitExprStmt(n, e)
-			code = goCall("Boolean", "", ast.NewIdent("true"))
+			code = goCall("Boolean", "", leaf("true"))
 		}
 	default:
 		return false
@@ -893,7 +893,7 @@ func (f *fctx) emptyTail(n parser.Node, t tail) {
 	if isVoid(t.typ) {
 		return
 	}
-	f.applyTail(n, expr{x: ast.NewIdent("nil"), typ: TNil{}}, t)
+	f.applyTail(n, expr{x: leaf("nil"), typ: TNil{}}, t)
 }
 
 // eachEditStmt is n, or the index loop an each whose block edits its String elements in place runs as (decision 444).
@@ -961,7 +961,7 @@ func (f *fctx) genStmt(n parser.Node, t tail) {
 		if f.retryFlag == "" || f.closures != f.retryDepth {
 			f.errorf(n, "retry is only supported directly in a rescue clause")
 		}
-		f.assignTo(goExpr(f.retryFlag), ast.NewIdent("true"))
+		f.assignTo(goExpr(f.retryFlag), leaf("true"))
 		f.bareReturn()
 	case *parser.ParenthesesNode:
 		f.genStmts(n.Body, t)
@@ -1045,7 +1045,7 @@ func (f *fctx) genReturn(n *parser.ReturnNode) {
 		f.userClosureReturn(n)
 	}
 	if f.closures > 0 && f.retTok != "" { // unwinds to the method (decision 247)
-		e := expr{x: ast.NewIdent("nil"), typ: TNil{}}
+		e := expr{x: leaf("nil"), typ: TNil{}}
 		switch {
 		case n.Arguments != nil && len(n.Arguments.Arguments) > 1: // `return row, col` (matrix's index) is [row, col] (decision 414)
 			e = f.genExpr(&parser.ArrayNode{Location: n.Arguments.Location, Elements: n.Arguments.Arguments}, f.ret)
@@ -1094,7 +1094,7 @@ func (f *fctx) genReturn(n *parser.ReturnNode) {
 		return
 	}
 	if !hasVal {
-		e = expr{x: ast.NewIdent("nil"), typ: TNil{}}
+		e = expr{x: leaf("nil"), typ: TNil{}}
 	}
 	if f.begins > 0 {
 		f.assignTo(goExpr(f.retVar), f.coerceSiteX("ret", n, e, f.ret))
@@ -1279,12 +1279,12 @@ func (f *fctx) returnUnwind(m *Method, namedRet bool) {
 	f.define(ast.NewIdent("rbRetTok_"), goCall("new", "", ast.NewIdent("byte")))
 	switch gt := f.c.goType(m.Ret); {
 	case !namedRet:
-		f.emitStmt(&ast.DeferStmt{Call: goCall("rbReturnRecover", "", ast.NewIdent("rbRetTok_"), ast.NewIdent("nil"))})
+		f.emitStmt(&ast.DeferStmt{Call: goCall("rbReturnRecover", "", ast.NewIdent("rbRetTok_"), leaf("nil"))})
 	case gt == "any":
 		f.emitStmt(&ast.DeferStmt{Call: goCall("rbReturnRecover", "", ast.NewIdent("rbRetTok_"), &ast.FuncLit{Type: funcLit("(v any)").Type, Body: &ast.BlockStmt{List: []ast.Stmt{&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("ret_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{ast.NewIdent("v")}}}}})})
 	default:
 		f.emitStmt(&ast.DeferStmt{Call: goCall("rbReturnRecover", "", ast.NewIdent("rbRetTok_"), funcLit("(v any)"))})
-		f.emitStmtIn("\t", &ast.IfStmt{Init: nil, Cond: &ast.BinaryExpr{X: ast.NewIdent("v"), Op: token.NEQ, Y: ast.NewIdent("nil")}, Body: &ast.BlockStmt{}}) // a nil-valued result stays ret_'s zero value
+		f.emitStmtIn("\t", &ast.IfStmt{Init: nil, Cond: &ast.BinaryExpr{X: ast.NewIdent("v"), Op: token.NEQ, Y: leaf("nil")}, Body: &ast.BlockStmt{}}) // a nil-valued result stays ret_'s zero value
 		f.emitStmtIn("\t\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("ret_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{&ast.TypeAssertExpr{X: ast.NewIdent("v"), Type: goExpr(gt)}}})
 		f.closeBlock()
 		f.closeBlock()

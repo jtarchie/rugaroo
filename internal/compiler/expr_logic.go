@@ -86,7 +86,7 @@ func (f *fctx) lift(n parser.Node, expected Type, gen func(t tail)) expr {
 			gen(tail{})
 		}
 		if isNil(typ) { // every branch is nil (`if c then end`): the value is nil, not void
-			return expr{x: ast.NewIdent("nil"), typ: TNil{}, lit: true}
+			return expr{x: leaf("nil"), typ: TNil{}, lit: true}
 		}
 		return expr{x: nil, typ: TVoid{}, stmt: true}
 	}
@@ -405,7 +405,7 @@ func (f *fctx) genAnd(n *parser.AndNode) expr {
 	f.varDecl(tmp, f.c.goType(typ), nil)
 	if isNil(l.typ) { // `nil && x`: x is dead, but still compiled (like `if nil`)
 		ltX = f.valueOf(l).x
-		f.openIf(nil, ast.NewIdent("false"))
+		f.openIf(nil, leaf("false"))
 	} else {
 		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(lt)}, Tok: token.DEFINE, Rhs: []ast.Expr{headInit(f.materialize(l))}}, f.truthy(n.Left, expr{x: ltX, typ: l.typ}))
 	}
