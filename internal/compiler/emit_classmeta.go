@@ -15,21 +15,21 @@ import (
 // descLists is the fields of a class object's descriptor that name other class objects: its descendant classes in
 // definition order, which is the order MRI's inherited hooks would see them (rugaroo's classes are all declared
 // statically; only rbDescendants reads them), its ancestors, and a class's direct subclasses and superclass.
-func (c *Compiler) descLists(desc *Class) []string {
-	var subs []string
+func (c *Compiler) descLists(desc *Class) []ast.Expr {
+	var subs []ast.Expr
 	for _, k := range c.classList {
 		if k != desc && !k.IsModule && k.metaOf == nil && k.meta != nil && k.isSubclassOf(desc) {
-			subs = append(subs, goRender(classObj(k)))
+			subs = append(subs, classObj(k))
 		}
 	}
-	fields := []string{descList("descDescendants", "any", subs)}
-	var anc []string
+	fields := []ast.Expr{descList("descDescendants", "any", subs)}
+	var anc []ast.Expr
 	viaPrepend := map[*Class]bool{} // M's own modules come with it, before the class, and are not listed again (decision 444)
 	for _, k := range fullAncestors(desc) {
 		for i := len(k.prepended) - 1; i >= 0; i-- { // `prepend M` puts M before the class (decision 199)
 			for _, m := range fullAncestors(k.prepended[i]) {
 				if m.meta != nil && !viaPrepend[m] {
-					anc = append(anc, goRender(classObj(m)))
+					anc = append(anc, classObj(m))
 				}
 				viaPrepend[m] = true
 			}
@@ -38,14 +38,14 @@ func (c *Compiler) descLists(desc *Class) []string {
 			continue
 		}
 		if k.meta != nil && (!k.hidden || k == desc) {
-			anc = append(anc, goRender(classObj(k)))
+			anc = append(anc, classObj(k))
 		}
 	}
-	var latent []string // run-time includes boot saw: listed once this object's include call ran (decision 331)
+	var latent []ast.Expr // run-time includes boot saw: listed once this object's include call ran (decision 331)
 	for k := desc; k != nil && !k.IsModule; k = k.Super {
 		for _, inc := range k.Includes {
 			if inc.latent && inc.Mod != nil && inc.Mod.meta != nil {
-				latent = append(latent, goRender(classObj(inc.Mod)))
+				latent = append(latent, classObj(inc.Mod))
 			}
 		}
 	}
@@ -54,15 +54,15 @@ func (c *Compiler) descLists(desc *Class) []string {
 		return fields
 	}
 	// Class#subclasses: the direct ones, newest first as MRI lists them
-	var direct []string
+	var direct []ast.Expr
 	for _, k := range slices.Backward(c.classList) {
 		if k.Super == desc && k.metaOf == nil && k.meta != nil {
-			direct = append(direct, goRender(classObj(k)))
+			direct = append(direct, classObj(k))
 		}
 	}
 	fields = append(fields, descList("descSubclasses", "any", direct))
 	if desc.Super != nil && desc.Super.meta != nil {
-		fields = append(fields, "descSuperclass: "+goRender(classObj(desc.Super)))
+		fields = append(fields, &ast.KeyValueExpr{Key: id("descSuperclass"), Value: classObj(desc.Super)})
 	}
 	return fields
 }
@@ -72,12 +72,17 @@ func classObj(cls *Class) ast.Expr {
 	return &ast.UnaryExpr{Op: token.AND, X: ast.NewIdent(classVar(cls) + "Obj")}
 }
 
-// descList is one slice field of a descriptor literal, or "" for an empty one (the zero value reads the same).
-func descList(field, elem string, items []string) string {
+// descList is one slice field of a descriptor literal, or nil for an empty one (the zero value reads the same).
+func descList(field, elem string, items []ast.Expr) ast.Expr {
 	if len(items) == 0 {
-		return ""
+		return nil
 	}
-	return field + ": []" + elem + "{" + strings.Join(items, ", ") + "}"
+	return &ast.KeyValueExpr{Key: id(field), Value: &ast.CompositeLit{Type: &ast.ArrayType{Elt: id(elem)}, Elts: items}}
+}
+
+// methodEntry is one rbConst of a method table: {"name", nil, inherited}.
+func methodEntry(name string, inherited bool) ast.Expr {
+	return &ast.CompositeLit{Elts: xs(strLit(name), id("nil"), id(strconv.FormatBool(inherited)))}
 }
 
 // fullAncestors is Module#ancestors: k, its modules (last included first,
@@ -114,12 +119,12 @@ func fullAncestors(k *Class) []*Class {
 // also descProtectedMethods), so the pruner drops the tables from programs that
 // don't reflect. descPrivateMethods and descProtectedMethods are its private and protected halves (decisions 181,
 // 331: liquid's Strainer.add_filter asks both).
-func (c *Compiler) descMethodTables(cls, desc *Class) []string {
+func (c *Compiler) descMethodTables(cls, desc *Class) []ast.Expr {
 	fields := c.descSingletonTables(cls, desc)
 	if desc == nil {
 		return fields
 	}
-	var pub []string
+	var pub []ast.Expr
 	seen := map[string]bool{}
 	for _, k := range desc.ancestors() {
 		for _, m := range k.reflected() {
@@ -138,7 +143,7 @@ func (c *Compiler) descMethodTables(cls, desc *Class) []string {
 				continue // a nested describe runs only its own tests: MRI undefines the rest (nuke_test_methods!)
 			}
 			seen[m.Name] = true
-			pub = append(pub, fmt.Sprintf("{%q, nil, %t}", m.Name, k != desc))
+			pub = append(pub, methodEntry(m.Name, k != desc))
 		}
 	}
 	var privExtra []string
@@ -152,11 +157,11 @@ func (c *Compiler) descMethodTables(cls, desc *Class) []string {
 }
 
 // kernelExtra appends each of names not yet seen, as an own method of Kernel.
-func kernelExtra(out []string, seen map[string]bool, names string) []string {
+func kernelExtra(out []ast.Expr, seen map[string]bool, names string) []ast.Expr {
 	for _, n := range strings.Fields(names) {
 		if !seen[n] {
 			seen[n] = true
-			out = append(out, fmt.Sprintf("{%q, nil, false}", n))
+			out = append(out, methodEntry(n, false))
 		}
 	}
 	return out
@@ -164,8 +169,8 @@ func kernelExtra(out []string, seen map[string]bool, names string) []string {
 
 // descSingletonTables lists a class object's own public methods (`def self.x`), and Kernel's module functions
 // (each Kernel method is callable as `Kernel.x`), for Module#singleton_methods and public_methods(false) (decision 181).
-func (c *Compiler) descSingletonTables(cls, desc *Class) []string {
-	var pub, priv []string
+func (c *Compiler) descSingletonTables(cls, desc *Class) []ast.Expr {
+	var pub, priv []ast.Expr
 	seen := map[string]bool{}
 	add := func(ms []*Method, private bool) {
 		for _, m := range ms {
@@ -173,7 +178,7 @@ func (c *Compiler) descSingletonTables(cls, desc *Class) []string {
 				continue
 			}
 			seen[m.Name] = true
-			pub = append(pub, fmt.Sprintf("{%q, nil, false}", m.Name))
+			pub = append(pub, methodEntry(m.Name, false))
 		}
 	}
 	add(cls.MethodList, false)
@@ -184,15 +189,16 @@ func (c *Compiler) descSingletonTables(cls, desc *Class) []string {
 	// its private ones (`private_class_method :new`), for a class object's private_methods (matrix's specs, decision 416)
 	for _, m := range cls.MethodList {
 		if m.Private && m.Name != "initialize" && !strings.HasPrefix(m.Name, "__") {
-			priv = append(priv, fmt.Sprintf("{%q, nil, false}", m.Name))
+			priv = append(priv, methodEntry(m.Name, false))
 		}
 	}
-	return []string{descList("descSingletonMethods", "rbConst", pub), descList("descPrivateSingletonMethods", "rbConst", priv)}
+	return []ast.Expr{descList("descSingletonMethods", "rbConst", pub), descList("descPrivateSingletonMethods", "rbConst", priv)}
 }
 
-func descVisibility(desc *Class, field string, has func(*Method) bool, extra ...string) string {
-	var out []string
+func descVisibility(desc *Class, field string, has func(*Method) bool, extra ...string) ast.Expr {
+	var out []ast.Expr
 	seen := map[string]bool{}
+	listed := map[string]bool{} // an extra name is listed even where a public prelude def of it was seen
 	for _, k := range desc.ancestors() {
 		for _, m := range k.reflected() {
 			if seen[m.Name] {
@@ -200,18 +206,15 @@ func descVisibility(desc *Class, field string, has func(*Method) bool, extra ...
 			}
 			seen[m.Name] = true // a redefinition hides an ancestor's of another visibility
 			if has(m) && m.Name != "initialize" && !strings.HasPrefix(m.Name, "__") {
-				out = append(out, fmt.Sprintf("{%q, nil, %t}", m.Name, k != desc))
+				out = append(out, methodEntry(m.Name, k != desc))
+				listed[m.Name] = listed[m.Name] || k == desc
 			}
 		}
 	}
-	listed := map[string]bool{} // an extra name is listed even where a public prelude def of it was seen
-	for _, x := range out {
-		listed[x] = true
-	}
 	for _, n := range extra {
-		if e := fmt.Sprintf("{%q, nil, false}", n); !listed[e] {
-			listed[e] = true
-			out = append(out, e)
+		if !listed[n] {
+			listed[n] = true
+			out = append(out, methodEntry(n, false))
 		}
 	}
 	return descList(field, "rbConst", out)

@@ -424,6 +424,19 @@ func moduleSelfArgs(mod *Class, targs []string) string {
 	return "[" + mod.selfName() + "[any" + comma(strings.Join(targs, ", ")) + "]" + comma(strings.Join(targs, ", ")) + "]"
 }
 
+// argNodes is argNames' list as nodes; spread when it ends in rest_...
+func argNodes(names string) ([]ast.Expr, bool) {
+	if names == "" {
+		return nil, false
+	}
+	as := strings.Split(names, ", ")
+	spread := false
+	if last := len(as) - 1; as[last] == "rest_..." {
+		as[last], spread = "rest_", true
+	}
+	return goExprs(as), spread
+}
+
 func bracket(targs []string) string {
 	if len(targs) == 0 {
 		return ""
@@ -456,14 +469,14 @@ func (c *Compiler) emitSends(reached func(string) bool) {
 		c.sendOut[name] = true
 		s := c.sends[name]
 		ps, ret := c.sig(s.m, map[string]Type{})
-		args := c.argNames(s.m)
+		args, spread := argNodes(c.argNames(s.m))
 		call := func(recv string, m *Method) []ast.Stmt {
-			return c.sendArm(goExpr(recv), m, goExpr(args), ret, "", map[string]Type{})
+			return c.sendArm(goExpr(recv), m, args, spread, ret, "", map[string]Type{})
 		}
 		armType := c.sendArmType(s.owner)
 		arms := c.sendArms(s.owner, s.m)
 		c.labels[name] = s.owner.RubyName + "#" + s.m.Name
-		selfType, tpDecl, dflt := goExpr(c.plainSelfType(s.owner)), "", ast.Expr(callOf(goExpr(freeFuncName(s.m)), ast.NewIdent("self"+comma(args))))
+		selfType, tpDecl, dflt := c.plainSelfType(s.owner), "", ast.Expr(callSpread(goExpr(freeFuncName(s.m)), append(xs(id("self")), args...), spread))
 		if s.owner.IsModule && !s.owner.universal {
 			// a generic dispatcher over the module's parameters; an arm names an includer at those parameters
 			tps := s.owner.TypeParams
@@ -471,26 +484,26 @@ func (c *Compiler) emitSends(reached func(string) bool) {
 				tpDecl = "[" + strings.Join(tps, ", ") + " comparable]"
 			}
 			ps, ret = c.sig(s.m, tvarEnv(tps))
-			selfType = &ast.IndexExpr{X: goExpr(s.owner.selfName()), Index: ast.NewIdent("any" + comma(strings.Join(tps, ", ")))}
-			dflt = callOf(ast.NewIdent(freeFuncName(s.m)+moduleSelfArgs(s.owner, tps)), ast.NewIdent("self"+comma(args)))
+			selfType = s.owner.selfName() + "[any" + comma(strings.Join(tps, ", ")) + "]"
+			dflt = callSpread(ast.NewIdent(freeFuncName(s.m)+moduleSelfArgs(s.owner, tps)), append(xs(id("self")), args...), spread)
 			call = func(recv string, m *Method) []ast.Stmt {
-				return c.sendArm(goExpr(recv), m, goExpr(args), ret, c.armTypeArgs(m.Owner, s.owner), tvarEnv(tps))
+				return c.sendArm(goExpr(recv), m, args, spread, ret, c.armTypeArgs(m.Owner, s.owner), tvarEnv(tps))
 			}
 		}
 		last := ast.Stmt(retX(dflt))
 		if ret == "" {
 			last = exprS(dflt)
 		}
-		c.decl(funcOf("", name, tpDecl, "self "+goRender(selfType)+comma(ps), ret, sendArms(arms, s.m.Name, armType, call), last), false, "")
+		c.decl(funcOf("", name, tpDecl, "self "+selfType+comma(ps), ret, sendArms(arms, s.m.Name, armType, call), last), false, "")
 	}
 }
 
 // sendArm is one dispatcher arm's body: the arm method's call (typeArgs instantiate a module's includer), returning its
 // value; a void override under a valued slot (`def frozen_string_literal; end`, rubocop's VimComment) answers nil.
-func (c *Compiler) sendArm(recv ast.Expr, m *Method, args ast.Expr, ret string, typeArgs string, env map[string]Type) []ast.Stmt {
-	code := ast.Expr(callOf(ast.NewIdent(freeFuncName(m)+typeArgs), ast.NewIdent(goRender(recv)+comma(goRender(args)))))
+func (c *Compiler) sendArm(recv ast.Expr, m *Method, args []ast.Expr, spread bool, ret string, typeArgs string, env map[string]Type) []ast.Stmt {
+	code := ast.Expr(callSpread(ast.NewIdent(freeFuncName(m)+typeArgs), append(xs(recv), args...), spread))
 	if typeArgs == "" && c.isDirectMethod(m) {
-		code = callOf(&ast.SelectorExpr{X: recv, Sel: ast.NewIdent(m.GoName)}, args) // a primitive's own Go method (String.FrozenQ)
+		code = callSpread(&ast.SelectorExpr{X: recv, Sel: ast.NewIdent(m.GoName)}, args, spread) // a primitive's own Go method (String.FrozenQ)
 	}
 	if ret == "" {
 		return []ast.Stmt{exprS(code), &ast.ReturnStmt{}}

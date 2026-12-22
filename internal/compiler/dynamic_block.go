@@ -41,38 +41,38 @@ func (c *Compiler) dynBlockArg(f *fctx, m *Method, env map[string]Type) parser.N
 		return &parser.BlockArgumentNode{Expression: &exprNode{e: expr{x: ast.NewIdent("blkFn_"), typ: ft}}}
 	}
 	params := make([]string, len(m.Block.Params))
-	vals := make([]string, len(m.Block.Params))
+	vals := make([]ast.Expr, len(m.Block.Params))
 	ps := make([]Type, len(m.Block.Params))
 	for i, p := range m.Block.Params {
 		ps[i] = subst(p, env)
 		params[i] = fmt.Sprintf("a%d_ %s", i, c.goType(ps[i]))
-		vals[i] = fmt.Sprintf("a%d_", i)
+		vals[i] = id(fmt.Sprintf("a%d_", i))
 	}
 	ret := subst(m.Block.Ret, env)
-	args := strings.Join(vals, ", ")
+	call := callOf(selX(ast.NewIdent("blk_"), "fn"), vals...)
 	var self Type
 	if m.Block.Self != nil { // a bound block takes self first; only a bound rbBlockArg runs on it (decision 281)
 		self = subst(m.Block.Self, env)
 		params = append([]string{"self_ " + c.goType(self)}, params...)
-		args = "rbBoundArgs(blk_, " + strings.Join(append([]string{"self_"}, vals...), ", ") + ")..."
+		call = spreadCall(selX(ast.NewIdent("blk_"), "fn"), callOf(id("rbBoundArgs"), append(xs(id("blk_"), id("self_")), vals...)...))
 	}
-	body := ast.Expr(callOf(selX(ast.NewIdent("blk_"), "fn"), goExpr(args)))
+	body := exprS(call)
 	sig := "func(" + strings.Join(params, ", ") + ")"
 	switch {
 	case isVoid(ret):
 	case isAny(ret):
 		sig += " any"
-		body = goExpr("return " + goRender(body))
+		body = retX(call)
 	default:
 		sig += " " + c.goType(ret)
-		body = goExpr(fmt.Sprintf("return rbAs[%s](%s, %q)", c.goType(ret), goRender(body), ret.String()))
+		body = retX(callOf(&ast.IndexExpr{X: id("rbAs"), Index: typeX(c.goType(ret))}, call, strLit(ret.String())))
 	}
 	ft := TFunc{Params: ps, Ret: ret, Proc: true, Self: self}
 	f.define(ast.NewIdent("blkFn_"), funcLit(strings.TrimPrefix(sig, "func")))
 	f.emitStmtIn("\t", &ast.IfStmt{Init: nil, Cond: &ast.BinaryExpr{X: ast.NewIdent("blk_"), Op: token.EQL, Y: ast.NewIdent("nil")}, Body: &ast.BlockStmt{}})
 	f.emitStmtIn("\t\t", &ast.ExprStmt{X: goCall("panic", "", goCall("NewLocalJumpError", "", goCall("Ref", "", goCall("String", "", strLit("no block given (yield)")))))})
 	f.emit("\t}")
-	f.emitStmtIn("\t", &ast.ExprStmt{X: body})
+	f.emitStmtIn("\t", body)
 	f.emit("}")
 	if m.Block.Optional { // the method sees no block, as `block_given?` does
 		f.emitTree(ifThen(nil, binX(ast.NewIdent("blk_"), token.EQL, ast.NewIdent("nil")), &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("blkFn_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{ast.NewIdent("nil")}}))
@@ -177,7 +177,7 @@ func (c *Compiler) dynIterCall(f *fctx, e *entry, recv expr, env map[string]Type
 		f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("NewLocalJumpError", "", goCall("Ref", "", goCall("String", "", strLit("no block given (yield)")))))})
 	}
 	f.emit("}")
-	f.emitStmt(rangeOver(rangeVars(strings.Join(vars, ", ")), call))
+	f.emitStmt(rangeOver(vars, call))
 	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("last_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{methodCall(ast.NewIdent("blk_"), "fn", goExprs(vars)...)}})
 	f.emit("}")
 	if (eachReturnsSelf[e.M.Name] || coreEach(e.M)) && e.M.File.isPrelude() { // a core each-like iterator answers its receiver (`n.times do ... end && rest`, rubocop-ast's generated matchers; decision 444)

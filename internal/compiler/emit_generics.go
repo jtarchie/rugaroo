@@ -44,10 +44,10 @@ func (c *Compiler) emitTuples() {
 		}
 		name := fmt.Sprintf("Tuple%d", n)
 		c.decl(typeDecl(name, "["+strings.Join(tps, ", ")+" comparable]", structOf(fields...)), false, "")
-		full := ast.Expr(&ast.IndexExpr{X: goExpr(name), Index: goExpr(strings.Join(tps, ", "))})
-		recv := "(t " + goRender(full) + ")"
-		c.decl(funcOf(recv, "Op_cmp", "", "o "+goRender(full), "Integer", append(cmp, retX(intLit("0")))...), false, "")
-		c.decl(funcOf("("+goRender(full)+")", "rbCmpPair", "", "t, o "+goRender(full), "Integer", retX(methodCall(t, "Op_cmp", o))), true, "") // rbCmpFunc: no boxing per comparison
+		full := name + "[" + strings.Join(tps, ", ") + "]"
+		recv := "(t " + full + ")"
+		c.decl(funcOf(recv, "Op_cmp", "", "o "+full, "Integer", append(cmp, retX(intLit("0")))...), false, "")
+		c.decl(funcOf("("+full+")", "rbCmpPair", "", "t, o "+full, "Integer", retX(methodCall(t, "Op_cmp", o))), true, "") // rbCmpFunc: no boxing per comparison
 		insp = append(append([]ast.Expr{strLit("[")}, insp...), strLit("]"))
 		c.decl(funcOf(recv, "Inspect", "", "", "String", retX(opChain(insp, token.ADD))), true, "")
 		c.decl(funcOf(recv, "ToS", "", "", "String", retX(methodCall(t, "Inspect"))), true, "")
@@ -65,10 +65,10 @@ func (c *Compiler) emitTuples() {
 			ifThen(nil, &ast.BinaryExpr{X: goCall("len", "", s), Op: token.NEQ, Y: intLit(strconv.Itoa(n))}, fail),
 		}
 		body = append(append(body, from...), retX(t, id("true")))
-		c.decl(funcOf("("+goRender(full)+")", "_FromAny", "", "a any", "(t "+goRender(full)+", ok bool)", body...), false, "")
+		c.decl(funcOf("("+full+")", "_FromAny", "", "a any", "(t "+full+", ok bool)", body...), false, "")
 		isArr := id("isArr")
 		c.decl(funcOf(recv, "Op_eq", "", "o any", "Boolean",
-			define(xs(o2, ok), &ast.TypeAssertExpr{X: o, Type: typeX(goRender(full))}),
+			define(xs(o2, ok), &ast.TypeAssertExpr{X: o, Type: typeX(full)}),
 			ifThen(nil, notX(ok),
 				ifThen(define(xs(a, isArr), &ast.TypeAssertExpr{X: o, Type: id("Array_Any")}), isArr, retX(methodCall(methodCall(t, "_ToAny"), "Op_eq", methodCall(a, "_ToAny")))),
 				retX(id("false"))),

@@ -64,7 +64,8 @@ func (c *Compiler) emitForwarders(cls *Class) {
 		if e.M.seqRest {
 			env := c.forwarderEnv(cls, e)
 			name, ps, ret := c.seqAdapterSig(e.M, env)
-			c.declTight(funcOf("(self "+recv+")", name, "", ps, ret, retX(goExpr("self."+e.M.GoName+"("+c.seqArgs(e.M)+")"))), true)
+			args, spread := c.seqArgs(e.M)
+			c.declTight(funcOf("(self "+recv+")", name, "", ps, ret, retX(callSpread(selX(id("self"), e.M.GoName), args, spread))), true)
 			continue
 		}
 		if !e.M.seqAdapter {
@@ -81,16 +82,18 @@ func (c *Compiler) emitForwarders(cls *Class) {
 		}
 		if !isVoid(e.M.Block.Ret) && len(e.M.Block.Params) == 1 { // `each { |x| ... }` whose block value is ignored: drop it
 			elem := c.goType(subst(e.M.Block.Params[0], env))
-			args := c.seqArgs(e.M)
+			args, spread := c.seqArgs(e.M)
 			wrapped := c.ignoredBlockValue(e.M, elem, env)
-			args = strings.Replace(args, "blk", wrapped, 1)
-			if !strings.Contains(c.argNames(e.M), "blk") {
-				args = strings.TrimPrefix(args+", "+wrapped, ", ")
+			if i := slices.IndexFunc(args, func(a ast.Expr) bool { x, ok := a.(*ast.Ident); return ok && x.Name == "blk" }); i >= 0 {
+				args[i] = wrapped
+			} else if !strings.Contains(c.argNames(e.M), "blk") {
+				args = append(nonNil(args), wrapped)
 			}
-			c.declTight(funcOf("(self "+recv+")", name, "", ps, ret, retX(goCall(seq, "", seqLit("(blk func("+elem+"))", c.blkCall(cls, e, goExpr(args)))))), false)
+			c.declTight(funcOf("(self "+recv+")", name, "", ps, ret, retX(goCall(seq, "", seqLit("(blk func("+elem+"))", c.blkCall(cls, e, args, spread))))), false)
 			continue
 		}
-		c.declTight(funcOf("(self "+recv+")", name, "", ps, ret, retX(goCall(seq, "", seqLit("(blk "+c.blockGoType(e.M.Block, env)+")", c.blkCall(cls, e, goExpr(c.seqArgs(e.M))))))), false)
+		args, spread := c.seqArgs(e.M)
+		c.declTight(funcOf("(self "+recv+")", name, "", ps, ret, retX(goCall(seq, "", seqLit("(blk "+c.blockGoType(e.M.Block, env)+")", c.blkCall(cls, e, args, spread))))), false)
 	}
 	for _, e := range c.publicEntries(cls) {
 		for _, s := range e.M.shadowed {
@@ -121,12 +124,12 @@ func (c *Compiler) emitProtoOpt(cls *Class, e entry, recv string) bool {
 		return false
 	}
 	env := c.forwarderEnv(cls, e)
-	args := make([]string, 0, 2+len(e.M.Params))
-	args = append(args, "self", "0")
+	args := make([]ast.Expr, 0, 2+len(e.M.Params))
+	args = append(args, id("self"), intLit("0"))
 	for _, p := range e.M.Params {
-		args = append(args, goRender(goZero(c.goType(subst(p.Type, env)))))
+		args = append(args, goZero(c.goType(subst(p.Type, env))))
 	}
-	call := ast.Expr(callOf(ast.NewIdent(freeFuncName(e.M)+c.forwardTypeArgs(e, cls)), goExpr(strings.Join(args, ", "))))
+	call := ast.Expr(callOf(ast.NewIdent(freeFuncName(e.M)+c.forwardTypeArgs(e, cls)), args...))
 	c.declTight(funcOf("(self "+recv+")", strings.TrimSuffix(e.M.GoName, "_opt"), "", "", "String", retX(goCall("rbAs", "[String]", goCall("any", "", call), strLit("String")))), true)
 	return true
 }
@@ -475,8 +478,9 @@ func seqDropped(m *Method) int {
 
 // seqArgs is argNames(m) with the params seqDropped leaves out passed as nil: a value-optional's zero (`ubound = nil`
 // that a call typed Integer is an rbOpt[Integer], prime's each, decision 410), else Go's nil.
-func (c *Compiler) seqArgs(m *Method) string {
+func (c *Compiler) seqArgs(m *Method) ([]ast.Expr, bool) {
 	as := strings.Split(c.argNames(m), ", ")
+	set := map[int]ast.Expr{}
 	dropped := seqDropped(m)
 	for _, p := range m.Params[len(m.Params)-dropped:] {
 		if p.Rest { // a dropped rest: the Go variadic gets no arguments
@@ -484,25 +488,46 @@ func (c *Compiler) seqArgs(m *Method) string {
 			continue
 		}
 		if i := slices.Index(as, goLocalName(p.Name)); i >= 0 {
-			as[i] = "nil"
+			set[i] = id("nil")
 			if t := c.goType(p.Type); m.calleeDefaults {
-				as[i] = "rbZero[" + t + "]()" // the callee runs the default: rbArgc says it was not passed
+				set[i] = callOf(&ast.IndexExpr{X: id("rbZero"), Index: typeX(t)}) // the callee runs the default: rbArgc says it was not passed
 			} else if lit, ok := goLiteralDefault(p.Default); ok {
-				as[i] = lit
+				set[i] = lit
 				if strings.HasPrefix(t, "*") {
-					as[i] = "Ref(" + lit + ")" // `which = :all` typed Symbol?
+					set[i] = callOf(id("Ref"), lit) // `which = :all` typed Symbol?
 				}
 			} else if emptyContainerDefault(p.Default) {
-				as[i] = goRender(emptyContainerCode(p.Default, t))
+				set[i] = emptyContainerCode(p.Default, t)
 			} else if strings.HasPrefix(t, "rbOpt[") {
-				as[i] = t + "{}"
+				set[i] = &ast.CompositeLit{Type: typeX(t)}
 			}
 		}
 	}
 	if m.calleeDefaults && len(as) > 0 && as[0] == "rbArgc" {
-		as[0] = strconv.Itoa(len(m.Params) - dropped)
+		set[0] = intLit(strconv.Itoa(len(m.Params) - dropped))
 	}
-	return strings.Join(as, ", ")
+	out := make([]ast.Expr, len(as))
+	spread := false
+	for i, a := range as {
+		switch x, ok := set[i]; {
+		case ok:
+			out[i] = x
+		case a == "rest_...":
+			out[i], spread = id("rest_"), true
+		default:
+			out[i] = goExpr(a)
+		}
+	}
+	return out, spread
+}
+
+// callArgs is fun(args...), its last argument spread when spread.
+func callSpread(fun ast.Expr, args []ast.Expr, spread bool) *ast.CallExpr {
+	call := callOf(fun, args...)
+	if spread {
+		call.Ellipsis = 1
+	}
+	return call
 }
 
 // sameIterator reports two iterators yielding the same Go types: an adapter returns the override's sequence.
@@ -520,7 +545,7 @@ func (c *Compiler) sameIterator(own, s slot) bool {
 // iterAdapterBody answers an iterator slot whose elements are untyped with an override yielding typed ones.
 func (c *Compiler) iterAdapterBody(cls *Class, e entry, s slot) ast.Stmt {
 	env, oenv := c.slotEnv(s), c.forwarderEnv(cls, e)
-	args := make([]string, 0, len(e.M.Params))
+	args := make([]ast.Expr, 0, len(e.M.Params))
 	for i, p := range e.M.Params {
 		if i >= len(s.e.M.Params) { // `each(*arg)` answering `each`: the slot passes nothing for the rest (ruby/spec's EachCounter)
 			if p.Rest {
@@ -533,7 +558,7 @@ func (c *Compiler) iterAdapterBody(cls *Class, e entry, s slot) ast.Stmt {
 		if from != to && to != "any" {
 			a = callOf(&ast.IndexExpr{X: ast.NewIdent("rbAs"), Index: goExpr(to)}, callOf(ast.NewIdent("any"), a), strLit(to))
 		}
-		args = append(args, goRender(a))
+		args = append(args, a)
 	}
 	elem, x := "any", goExpr("x")
 	if len(s.e.M.Block.Params) == 1 && len(e.M.Block.Params) == 1 { // the slot's element type: typed when the parent's yields are
@@ -542,7 +567,7 @@ func (c *Compiler) iterAdapterBody(cls *Class, e entry, s slot) ast.Stmt {
 			x = callOf(&ast.IndexExpr{X: ast.NewIdent("rbAs"), Index: goExpr(elem)}, callOf(ast.NewIdent("any"), ast.NewIdent("x")), strLit(elem))
 		}
 	}
-	loop := &ast.RangeStmt{Key: id("x"), Tok: token.DEFINE, X: c.blkCall(cls, e, goExpr(strings.Join(args, ", "))), Body: &ast.BlockStmt{List: []ast.Stmt{
+	loop := &ast.RangeStmt{Key: id("x"), Tok: token.DEFINE, X: c.blkCall(cls, e, args, false), Body: &ast.BlockStmt{List: []ast.Stmt{
 		ifThen(nil, notX(goCall("y", "", x)), &ast.ReturnStmt{}),
 	}}}
 	return retX(blockLit("(y func("+elem+") bool)", loop))
@@ -766,11 +791,11 @@ var selfWord = regexp.MustCompile(`\bSelf\b`)
 
 // blkCall calls the closure form of a seq-adapted method: a Go method, or on a @go_type subclass (whose own methods
 // are free funcs, decision 202) its free func.
-func (c *Compiler) blkCall(cls *Class, e entry, args ast.Expr) ast.Expr {
+func (c *Compiler) blkCall(cls *Class, e entry, args []ast.Expr, spread bool) ast.Expr {
 	if cls.GoType != "" && e.Owner == cls && !c.isDirectMethod(e.M) {
-		return callOf(ast.NewIdent(freeFuncName(e.M)+c.forwardTypeArgs(e, cls)), ast.NewIdent("self"+comma(goRender(args))))
+		return callSpread(ast.NewIdent(freeFuncName(e.M)+c.forwardTypeArgs(e, cls)), append([]ast.Expr{id("self")}, args...), spread)
 	}
-	return callOf(&ast.SelectorExpr{X: ast.NewIdent("self"), Sel: ast.NewIdent(e.M.GoName)}, args)
+	return callSpread(&ast.SelectorExpr{X: ast.NewIdent("self"), Sel: ast.NewIdent(e.M.GoName)}, args, spread)
 }
 
 // slotSeqAdapter emits the iterator adapter of a gem's closure override typed apart from the inherited iterator it
@@ -792,23 +817,24 @@ func (c *Compiler) slotSeqAdapter(cls *Class, e entry, env map[string]Type, recv
 		if sps == ps && sret == ret {
 			return false
 		}
-		conv := func(code, from, to string) string {
+		conv := func(code ast.Expr, from, to string) ast.Expr {
 			if from == to || to == "any" {
 				return code
 			}
-			return fmt.Sprintf("rbAs[%s](any(%s), %q)", to, code, to)
+			return callOf(&ast.IndexExpr{X: id("rbAs"), Index: typeX(to)}, callOf(id("any"), code), strLit(to))
 		}
-		var args []string
+		var args []ast.Expr
 		for i, p := range m.Params {
-			args = append(args, conv(goParamName(sm.Params, i), c.goType(subst(sm.Params[i].Type, senv)), c.goType(subst(p.Type, env))))
+			args = append(args, conv(goExpr(goParamName(sm.Params, i)), c.goType(subst(sm.Params[i].Type, senv)), c.goType(subst(p.Type, env))))
 		}
 		own, slotElem := c.goType(subst(m.Block.Params[0], env)), c.goType(subst(sm.Block.Params[0], senv))
-		blk := fmt.Sprintf("func(x %s) { y(%s) }", own, conv("x", own, slotElem))
+		yield := exprS(callOf(id("y"), conv(id("x"), own, slotElem)))
+		blk := lineLit("(x "+own+")", yield)
 		if r := subst(m.Block.Ret, env); !isVoid(r) {
-			blk = fmt.Sprintf("func(x %s) %s { y(%s); return *new(%s) }", own, c.goType(r), conv("x", own, slotElem), c.goType(r))
+			blk = lineLit("(x "+own+") "+c.goType(r), yield, retX(&ast.StarExpr{X: callOf(id("new"), typeX(c.goType(r)))}))
 		}
 		args = append(args, blk)
-		c.declTight(funcOf("(self "+recv+")", sm.GoName, "", sps, sret, retX(goCall("rbSeq", "", seqLit("(y func("+slotElem+"))", c.blkCall(cls, e, goExpr(strings.Join(args, ", "))))))), false)
+		c.declTight(funcOf("(self "+recv+")", sm.GoName, "", sps, sret, retX(goCall("rbSeq", "", seqLit("(y func("+slotElem+"))", c.blkCall(cls, e, args, false))))), false)
 		return true
 	}
 	return false
@@ -816,16 +842,16 @@ func (c *Compiler) slotSeqAdapter(cls *Class, e entry, env map[string]Type, recv
 
 // ignoredBlockValue is the closure an iterator adapter hands a closure-taking each: it passes the value on and drops what
 // the block returns. A `|*xs|` block packs several yielded values into one Array, as Enumerable's each does.
-func (c *Compiler) ignoredBlockValue(m *Method, elem string, env map[string]Type) string {
+func (c *Compiler) ignoredBlockValue(m *Method, elem string, env map[string]Type) ast.Expr {
 	bret := c.goType(subst(m.Block.Ret, env))
 	if !m.Block.Rest {
-		return fmt.Sprintf("func(x %s) %s { blk(x); return %s }", elem, bret, goRender(goZero(bret)))
+		return lineLit("(x "+elem+") "+bret, exprS(callOf(id("blk"), id("x"))), retX(goZero(bret)))
 	}
 	pack := ast.Expr(&ast.IndexExpr{X: ast.NewIdent("x"), Index: &ast.BasicLit{Kind: token.INT, Value: "0"}}) // ponytail: a typed rest takes the first value; pack like the untyped one if a gem needs it
 	if elem == "any" {
 		pack = callOf(ast.NewIdent("rbPackYield"), ast.NewIdent("x"))
 	}
-	return fmt.Sprintf("func(x ...%s) %s { blk(%s); return %s }", elem, bret, goRender(pack), goRender(goZero(bret)))
+	return lineLit("(x ..."+elem+") "+bret, exprS(callOf(id("blk"), pack)), retX(goZero(bret)))
 }
 
 // dynAdapterBody is a dynamic slot's body (decision 249): its arguments boxed, its block an rbBlockArg, the override
@@ -836,22 +862,22 @@ func (c *Compiler) dynAdapterBody(cls *Class, e entry, s slot) methodBody {
 	f.indent = 1
 	env := c.slotEnv(s)
 	sm := s.e.M
-	var vals []string
+	var vals []ast.Expr
 	rest := ""
 	for i, p := range sm.Params {
 		t := subst(p.Type, env)
 		if p.Rest {
 			rest = t.String()
-			f.define(ast.NewIdent("args_"), leaf(fmt.Sprintf("make([]any, 0, %d+len(rest_))", len(sm.Params))))
+			f.define(ast.NewIdent("args_"), goCall("make", "", &ast.ArrayType{Elt: id("any")}, intLit("0"), &ast.BinaryExpr{X: intLit(strconv.Itoa(len(sm.Params))), Op: token.ADD, Y: callOf(id("len"), id("rest_"))}))
 			continue
 		}
-		vals = append(vals, goRender(f.coerce(nil, expr{x: goExpr(goParamName(sm.Params, i)), typ: t}, TAny{})))
+		vals = append(vals, f.coerce(nil, expr{x: goExpr(goParamName(sm.Params, i)), typ: t}, TAny{}))
 	}
 	if rest == "" {
 		f.define(ast.NewIdent("args_"), goCall("make", "", &ast.ArrayType{Elt: ast.NewIdent("any")}, intLit("0"), intLit(strconv.Itoa(len(sm.Params)+1))))
 	}
 	if len(vals) > 0 {
-		f.assignTo(ast.NewIdent("args_"), goCall("append", "", slices.Concat([]ast.Expr{ast.NewIdent("args_")}, goExprs(vals))...))
+		f.assignTo(ast.NewIdent("args_"), goCall("append", "", slices.Concat([]ast.Expr{ast.NewIdent("args_")}, vals)...))
 	}
 	for _, p := range sm.Params {
 		if p.Rest {
@@ -861,21 +887,21 @@ func (c *Compiler) dynAdapterBody(cls *Class, e entry, s slot) methodBody {
 		}
 	}
 	if sm.Block != nil {
-		fn := "blk"
+		fn := ast.Expr(id("blk"))
 		if !anyRestBlock(sm.Block) { // the slot's typed block as an untyped one: each value asserted in, its result boxed out
-			bargs := make([]string, len(sm.Block.Params))
+			bargs := make([]ast.Expr, len(sm.Block.Params))
 			for i, p := range sm.Block.Params {
-				bargs[i] = goRender(f.coerce(nil, expr{x: goCall("rbArgAt", "", ast.NewIdent("xs"), intLit(strconv.Itoa(i))), typ: TAny{}}, subst(p, env)))
+				bargs[i] = f.coerce(nil, expr{x: goCall("rbArgAt", "", ast.NewIdent("xs"), intLit(strconv.Itoa(i))), typ: TAny{}}, subst(p, env))
 			}
-			call := ast.Expr(callOf(ast.NewIdent("blk"), goExpr(strings.Join(bargs, ", "))))
+			call := ast.Expr(callOf(ast.NewIdent("blk"), bargs...))
 			if bret := subst(sm.Block.Ret, env); isVoid(bret) {
-				fn = "func(xs ...any) any { " + goRender(call) + "; return nil }"
+				fn = lineLit("(xs ...any) any", exprS(call), retX(id("nil")))
 			} else {
-				fn = "func(xs ...any) any { return " + goRender(f.coerce(nil, expr{x: call, typ: bret}, TAny{})) + " }"
+				fn = lineLit("(xs ...any) any", retX(f.coerce(nil, expr{x: call, typ: bret}, TAny{})))
 			}
 		}
 		f.openIf(nil, &ast.BinaryExpr{X: ast.NewIdent("blk"), Op: token.NEQ, Y: ast.NewIdent("nil")})
-		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("args_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("append", "", ast.NewIdent("args_"), &ast.CompositeLit{Type: ast.NewIdent("rbBlockArg"), Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("fn"), Value: goExpr(fn)}}})}})
+		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("args_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("append", "", ast.NewIdent("args_"), &ast.CompositeLit{Type: ast.NewIdent("rbBlockArg"), Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("fn"), Value: fn}}})}})
 		f.emit("}")
 	}
 	c.noteDyn(e.M.Name)
@@ -917,20 +943,20 @@ func emptyContainerCode(n parser.Node, t string) ast.Expr {
 	return callOf(&ast.IndexExpr{X: ast.NewIdent("NewArray"), Index: ast.NewIdent("any")})
 }
 
-func goLiteralDefault(n parser.Node) (string, bool) {
+func goLiteralDefault(n parser.Node) (ast.Expr, bool) {
 	switch d := n.(type) {
 	case *parser.SymbolNode:
-		return "Symbol(" + strconv.Quote(d.Unescaped.Value) + ")", true
+		return callOf(id("Symbol"), strLit(d.Unescaped.Value)), true
 	case *parser.IntegerNode:
-		return "Integer(" + strconv.FormatInt(d.Value, 10) + ")", true
+		return callOf(id("Integer"), intLit(strconv.FormatInt(d.Value, 10))), true
 	case *parser.StringNode:
-		return "String(" + strconv.Quote(d.Unescaped.Value) + ")", true
+		return callOf(id("String"), strLit(d.Unescaped.Value)), true
 	case *parser.TrueNode:
-		return "Boolean(true)", true
+		return callOf(id("Boolean"), id("true")), true
 	case *parser.FalseNode:
-		return "Boolean(false)", true
+		return callOf(id("Boolean"), id("false")), true
 	}
-	return "", false
+	return nil, false
 }
 
 // seqLit is func sig { call } on one line, the closure rbSeq turns into an iterator.

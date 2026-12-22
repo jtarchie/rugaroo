@@ -183,9 +183,9 @@ func (c *Compiler) copyHookCall(cls *Class, e *entry, withFreeze bool) []ast.Stm
 			if !ok {
 				c.errorf(e.M.File, e.M.Node, "method %s: the default of parameter %s is not a literal, so a copy hook's call cannot pass it (decision 554)", e.M.Name, p.Name)
 			}
-			def = goExpr(lit)
+			def = lit
 			if strings.HasPrefix(gt, "*") {
-				def = callOf(ast.NewIdent("Ref"), goExpr(lit))
+				def = callOf(ast.NewIdent("Ref"), lit)
 			}
 		}
 		if p.Keyword && p.Name == "freeze" && withFreeze {

@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
@@ -199,7 +200,7 @@ func (c *Compiler) emitConst(k *Const) {
 	c.checkReopens(k)
 	c.decl(varDeclOf(k.GoName, typeX(c.goType(c.constType(k))), nil), true, "")
 	if k.guarded {
-		c.decl(varDeclOf(goRender(constSet(k)), id("bool"), nil), true, "")
+		c.decl(varDeclOf("rbSet_"+k.GoName, id("bool"), nil), true, "")
 	}
 }
 
@@ -253,18 +254,18 @@ func (c *Compiler) constEntries(cls *Class) []string {
 }
 
 // constValue is the Go expression for a constant's current value, boxed.
-func (c *Compiler) constValue(full string) (string, bool) {
+func (c *Compiler) constValue(full string) (ast.Expr, bool) {
 	if cls := c.classes[full]; cls != nil {
 		if cls.meta == nil {
-			return "", false
+			return nil, false
 		}
-		return classVar(cls), true
+		return goExpr(classVar(cls)), true
 	}
 	k := c.consts[full]
 	if isOpt(c.constType(k)) {
-		return goRender(c.optAny(goExpr(k.GoName), c.constType(k))), true
+		return c.optAny(goExpr(k.GoName), c.constType(k)), true
 	}
-	return k.GoName, true
+	return goExpr(k.GoName), true
 }
 
 // emitConstTable gives a class object its constant table. Values are read
@@ -278,16 +279,16 @@ func (c *Compiler) emitConstTable(cls *Class) {
 	// One static descriptor behind one method, where each piece was a method of its own on every class object
 	// (decision 506). descID is the class it describes (decision 82), -1 for Module's and Class's own instances;
 	// Module#=== reads it through the ancestry table (decision 76), and descAll answers for a universal class.
-	fields := []string{fmt.Sprintf("descKind: %q", kind), fmt.Sprintf("descID: %d", c.classID(desc))}
+	// eltsOf's last caller: decl_ast.go is another session's file, so it goes with that file's cleanup
+	fields := eltsOf("rbClassDesc", []string{fmt.Sprintf("descKind: %q", kind), fmt.Sprintf("descID: %d", c.classID(desc))})
 	if desc != nil {
 		if desc.universal {
-			fields = append(fields, "descAll: true")
+			fields = append(fields, &ast.KeyValueExpr{Key: id("descAll"), Value: id("true")})
 		}
 		fields = append(fields, c.descLists(desc)...)
 	}
 	fields = append(fields, c.descMethodTables(cls, desc)...)
-	fields = slices.DeleteFunc(fields, func(f string) bool { return f == "" })
-	c.decl(varDeclOf(cls.Name+"_desc", nil, linesLit(id("rbClassDesc"), eltsOf("rbClassDesc", fields))), false, "")
+	c.decl(varDeclOf(cls.Name+"_desc", nil, linesLit(id("rbClassDesc"), nonNil(fields))), false, "")
 	recv := "(self *" + cls.Name + ")"
 	c.decl(funcOf(recv, "_Desc", "", "", "*rbClassDesc", retX(addr(id(cls.Name+"_desc")))), true, "")
 	noConsts := funcOf(recv, "_Consts", "", "string", "[]rbConst", retX(id("nil")))
@@ -300,33 +301,40 @@ func (c *Compiler) emitConstTable(cls *Class) {
 	}
 	// One name's entries come from a switch, so const_get does not build the whole table per lookup (decision 332);
 	// "" is the whole table, for constants and the like.
-	var all []string
-	byName := map[string][]string{}
+	var all []ast.Expr
+	byName := map[string][]ast.Expr{}
 	var names []string
 	for _, full := range c.constEntries(desc) {
-		if v, ok := c.constValue(full); ok {
+		if _, ok := c.constValue(full); ok {
 			short := full[strings.LastIndex(full, ":")+1:]
 			inherited := strings.Contains(full, "::") && strings.TrimSuffix(full, "::"+short) != desc.RubyName
+			flag := ""
 			if k := c.classes[full]; k != nil && c.evalDefFlag(k) != "" { // defined when its eval runs (decision 324)
-				v = "rbEvalConst{&" + c.evalDefFlag(k) + ", " + v + "}"
+				flag = c.evalDefFlag(k)
 			} else if k := c.consts[full]; k != nil && k.guarded { // listed once main assigns it: `V2 = all(:V2)` must not find V2 itself (regexp_parser's UnicodeProperty)
-				v = "rbEvalConst{&" + goRender(constSet(k)) + ", " + v + "}"
+				flag = "rbSet_" + k.GoName
 			}
-			entry := fmt.Sprintf("{%q, %s, %t}", short, v, inherited)
-			all = append(all, entry)
+			entry := func() ast.Expr { // one tree per use: the placer positions each
+				v, _ := c.constValue(full)
+				if flag != "" {
+					v = &ast.CompositeLit{Type: id("rbEvalConst"), Elts: xs(addr(id(flag)), v)}
+				}
+				return &ast.CompositeLit{Elts: xs(strLit(short), v, id(strconv.FormatBool(inherited)))}
+			}
+			all = append(all, entry())
 			if _, seen := byName[short]; !seen {
 				names = append(names, short)
 			}
-			byName[short] = append(byName[short], entry)
+			byName[short] = append(byName[short], entry())
 		}
 	}
 	if len(all) == 0 {
 		c.decl(noConsts, true, "")
 		return
 	}
-	arms := []ast.Stmt{caseOf(xs(strLit("")), retX(linesLit(typeX("[]rbConst"), eltsOf("[]rbConst", all))))}
+	arms := []ast.Stmt{caseOf(xs(strLit("")), retX(linesLit(typeX("[]rbConst"), all)))}
 	for _, n := range names {
-		arms = append(arms, caseOf(xs(strLit(n)), retX(&ast.CompositeLit{Type: typeX("[]rbConst"), Elts: eltsOf("[]rbConst", byName[n])})))
+		arms = append(arms, caseOf(xs(strLit(n)), retX(&ast.CompositeLit{Type: typeX("[]rbConst"), Elts: byName[n]})))
 	}
 	c.decl(funcOf(recv, "_Consts", "", "name string", "[]rbConst", &ast.SwitchStmt{Tag: id("name"), Body: &ast.BlockStmt{List: arms}}, retX(id("nil"))), false, "")
 }

@@ -40,17 +40,17 @@ func (c *Compiler) emitClassType(cls *Class) {
 			goType = structOf(fields...)
 		}
 		c.decl(typeDecl(cls.Name, tp, goType), true, "")
-		inst, decl := goExpr(cls.Name), ""
+		inst, instText, decl := goExpr(cls.Name), cls.Name, ""
 		if tps := strings.Join(cls.TypeParams, ", "); tps != "" {
-			inst, decl = &ast.IndexExpr{X: goExpr(cls.Name), Index: goExpr(tps)}, "["+tps+" comparable]"
+			inst, instText, decl = &ast.IndexExpr{X: goExpr(cls.Name), Index: goExpr(tps)}, cls.Name+"["+tps+"]", "["+tps+" comparable]"
 		}
 		if cls.hashBase && len(cls.IvarList) > 0 {
-			c.decl(funcOf("(self *"+goRender(inst)+")", "_"+cls.Name, "", "", "*"+goRender(inst), retX(ast.NewIdent("self"))), true, "")
+			c.decl(funcOf("(self *"+instText+")", "_"+cls.Name, "", "", "*"+instText, retX(ast.NewIdent("self"))), true, "")
 		}
 		if cls.hashBase {
 			switch cls.Super.RubyName {
 			case "Hash":
-				c.decl(ctorOf(cls.ctorName(), decl, inst, superField(cls.Super), goExpr("NewHash[any, "+strings.Join(cls.TypeParams, ", ")+"]")), true, "")
+				c.decl(ctorOf(cls.ctorName(), decl, inst, superField(cls.Super), &ast.IndexListExpr{X: id("NewHash"), Indices: append(xs(id("any")), typesX(cls.TypeParams...)...)}), true, "")
 			case "Array", "Set", "Queue":
 				c.decl(ctorOf(cls.ctorName(), decl, inst, superField(cls.Super), goExpr(cls.Super.ctorName()+anyArgs(len(cls.Super.TypeParams)))), true, "")
 			default:
