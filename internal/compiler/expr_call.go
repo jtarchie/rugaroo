@@ -317,12 +317,20 @@ func (f *fctx) resolve(recvT Type, name string) *entry {
 }
 
 // raisesFirst is a receiver whose evaluation raises (a constant nothing defines, decision 363): the call is never made.
+// isConstReadAny is rbConstRead[any], built as an index or held as one leaf.
+func isConstReadAny(x ast.Expr) bool {
+	if ix, ok := x.(*ast.IndexExpr); ok {
+		return isIdent(ix.X, "rbConstRead") && isIdent(ix.Index, "any")
+	}
+	return isIdent(x, "rbConstRead[any]")
+}
+
 func raisesFirst(recv expr) bool {
 	if recv.noreturn && recv.stmt {
 		return true
 	}
 	c, ok := goX(recv).(*ast.CallExpr)
-	r := ok && len(c.Args) > 2 && goRender(c.Fun) == "rbConstRead[any]" && goRender(c.Args[0]) == "false" && goRender(c.Args[1]) == "nil"
+	r := ok && len(c.Args) > 2 && isConstReadAny(c.Fun) && isIdent(c.Args[0], "false") && isIdent(c.Args[1], "nil")
 	return r
 }
 
@@ -601,11 +609,11 @@ func (f *fctx) viewCall(n parser.Node, recv expr, name string, args []parser.Nod
 	var typed expr
 	f.probe(func() { typed = f.dispatch(n, recv, name, args, nil) })
 	f.c.noteDyn(name)
-	codes := []string{"rbCall", recv.view}
+	codes := []ast.Expr{id("rbCall"), goExpr(recv.view)}
 	for _, a := range args {
-		codes = append(codes, goRender(f.coerce(a, f.genExpr(a, nil), TAny{})))
+		codes = append(codes, f.coerce(a, f.genExpr(a, nil), TAny{}))
 	}
-	raw := expr{x: callOf(goExpr(rbDynFn(name)), goExpr(strings.Join(codes, ", "))), typ: TAny{}}
+	raw := expr{x: callOf(goExpr(rbDynFn(name)), codes...), typ: TAny{}}
 	// The raw result stays the view: `x << 1 << 2` sends both to the value.
 	return expr{x: f.coerceX(n, raw, typed.typ), typ: typed.typ, view: raw.src()}, true
 }
@@ -651,7 +659,7 @@ func (f *fctx) genIntrinsic(n parser.Node, recv expr, name string, args []parser
 			f.errorf(n, "%s takes one class", name)
 		}
 		check := f.isACheck(n, recv, args[0])
-		return expr{x: goCall("Boolean", "", check), typ: f.c.universalType(name, 1), lit: goRender(check) == "true" || goRender(check) == "false"}, true
+		return expr{x: goCall("Boolean", "", check), typ: f.c.universalType(name, 1), lit: isIdent(check, "true") || isIdent(check, "false")}, true
 	}
 	// `!=` is `!(==)` unless overridden: BasicObject#!= as a free func over any would bind == to identity.
 	if name == "!=" {
@@ -989,8 +997,8 @@ func (f *fctx) selfCall(n parser.Node, recv expr, name string, args []parser.Nod
 		// a module only ever extended onto classes (regexp_parser's Shared::ClassMethods): self is a class object, and
 		// `self < Sequence` is an ancestry test (decision 255), not a Module method every class object would answer
 		a := f.genExpr(args[0], nil)
-		code := fmt.Sprintf("rbModuleCmp(%s, %s, %t, %t)", goRender(f.coerce(nil, recv, TAny{})), goRender(f.coerce(args[0], a, TAny{})), name[0] == '>', len(name) == 2)
-		return expr{x: goExpr(code), typ: TOpt{Elem: f.cls("Boolean")}}
+		code := callOf(id("rbModuleCmp"), f.coerce(nil, recv, TAny{}), f.coerce(args[0], a, TAny{}), id(strconv.FormatBool(name[0] == '>')), id(strconv.FormatBool(len(name) == 2)))
+		return expr{x: code, typ: TOpt{Elem: f.cls("Boolean")}}
 	}
 	if f.owner.IsModule && f.lenient() && block == nil && f.c.classes["Class"].lookup(name) != nil {
 		// a module extended onto classes calling a Class method on self (bindata's DSLMixin: `superclass.dsl_parser`):

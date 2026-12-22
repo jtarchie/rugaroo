@@ -1,7 +1,6 @@
 package compiler
 
 import (
-	"fmt"
 	"go/ast"
 	"slices"
 
@@ -127,8 +126,8 @@ func (f *fctx) mixedArrayOp(n parser.Node, recv expr, name string, args []parser
 	j := TClass{C: f.c.classes[cls], Args: append(slices.Clone(ra[:len(ra)-1]), jt)}
 	r := f.coerce(n, recv, TAny{})
 	r = f.pinSimple(goRender(r))
-	r = goExpr(f.noteConv(n, fmt.Sprintf("rbAs[%s](%s, %q)", f.c.goType(j), goRender(r), j.String())))
+	r = f.noteConvX(n, rbAsCall(f.c.goType(j), r, j.String()))
 	arg := f.genExpr(args[0], nil)
-	ac := f.noteConv(n, fmt.Sprintf("rbAs[%s](%s, %q)", f.c.goType(j), goRender(f.coerce(args[0], arg, TAny{})), j.String()))
-	return f.genMethodCall(n, expr{x: r, typ: j}, name, []parser.Node{&exprNode{e: expr{x: goExpr(ac), typ: j}}}, nil), true
+	ac := f.noteConvX(n, rbAsCall(f.c.goType(j), f.coerce(args[0], arg, TAny{}), j.String()))
+	return f.genMethodCall(n, expr{x: r, typ: j}, name, []parser.Node{&exprNode{e: expr{x: ac, typ: j}}}, nil), true
 }

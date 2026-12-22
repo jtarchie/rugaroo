@@ -1,7 +1,6 @@
 package compiler
 
 import (
-	"fmt"
 	"go/ast"
 	"go/token"
 	"slices"
@@ -95,12 +94,12 @@ func (f *fctx) genSuper(n parser.Node, args *parser.ArgumentsNode, forwarding bo
 	if e == nil && f.m.superBridge {
 		// the target depends on the includer: its bridge calls it (superBridges)
 		env := map[string]Type{"Self": f.selfType}
-		codes, _ := f.genArgs(n, f.m, env, f.superArgs(n, args, forwarding), nil)
+		codes, _ := f.genArgsX(n, f.m, env, f.superArgs(n, args, forwarding), nil)
 		ret := subst(f.m.Ret, env)
 		if f.m.Ret == nil && f.m.inferring { // while the method's own return is still being inferred, the super value is untyped (bindata's `v, p, q = super(...)`)
 			ret = TAny{}
 		}
-		return expr{x: methodCall(goExpr(f.selfCode), bridgeName(f.m), goExprs(codes)...), typ: ret}
+		return expr{x: methodCall(goExpr(f.selfCode), bridgeName(f.m), codes...), typ: ret}
 	}
 	if e == nil {
 		return f.superNoParent(n, args, forwarding)
@@ -129,13 +128,13 @@ func (f *fctx) genSuper(n parser.Node, args *parser.ArgumentsNode, forwarding bo
 		env[k] = v
 	}
 	env["Self"] = f.selfType
-	codes, restIdx := f.genArgs(n, e.M, env, sargs, nil)
+	codes, restIdx := f.genArgsX(n, e.M, env, sargs, nil)
 	if e.M.Block != nil {
 		blk := f.superBlock(n, e.M, env)
 		if restIdx >= 0 {
-			codes = slices.Insert(codes, restIdx, goRender(blk))
+			codes = slices.Insert(codes, restIdx, blk)
 		} else {
-			codes = append(codes, goRender(blk))
+			codes = append(codes, blk)
 		}
 	}
 	if isSynthNew(e) && f.owner.metaOf != nil {
@@ -201,19 +200,20 @@ func (f *fctx) superNoParent(n parser.Node, args *parser.ArgumentsNode, forwardi
 // superSynthNew is `super` from a class's own `def self.new` into Class#new (elftools' ELFStruct.new): it makes an
 // object of the class self is, which only the run time knows, so a switch over the class objects that share the
 // constructor picks its Go constructor.
-func (f *fctx) superSynthNew(e *entry, codes []string, ret Type) expr {
+func (f *fctx) superSynthNew(e *entry, codes []ast.Expr, ret Type) expr {
 	base := e.M.Owner.metaOf
 	init := base.lookup("initialize")
-	tmps := make([]string, len(codes))
+	args := make([]ast.Expr, len(codes))
+	spread := false
 	for i, c := range codes {
-		tmps[i] = f.newTmp()
-		spread := strings.HasSuffix(c, "...") // a splat's slice, spread at the call
-		f.define(goExpr(tmps[i]), goIdentOr(strings.TrimSuffix(c, "...")))
-		if spread {
-			tmps[i] += "..."
+		t := f.newTmp()
+		args[i] = id(t)
+		if l, ok := c.(*ast.Ident); ok && strings.HasSuffix(l.Name, "...") { // a splat's slice, spread at the call
+			spread = true
+			c = goIdentOr(strings.TrimSuffix(l.Name, "..."))
 		}
+		f.define(goExpr(t), c)
 	}
-	args := strings.Join(tmps, ", ")
 	rt := f.c.goType(ret)
 	sw := f.newTmp()
 	f.varDecl(sw, rt, nil)
@@ -228,10 +228,10 @@ func (f *fctx) superSynthNew(e *entry, codes []string, ret Type) expr {
 			continue
 		}
 		f.caseClause(&ast.StarExpr{X: ast.NewIdent(k.meta.Name)})
-		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(sw)}, Tok: token.ASSIGN, Rhs: []ast.Expr{ctorCall(k.ctorName(), goExpr(args))}})
+		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(sw)}, Tok: token.ASSIGN, Rhs: []ast.Expr{ctorCall(k.ctorName(), args, spread)}})
 	}
 	f.caseClause(nil)
-	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(sw)}, Tok: token.ASSIGN, Rhs: []ast.Expr{ctorCall(base.ctorName(), goExpr(args))}})
+	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(sw)}, Tok: token.ASSIGN, Rhs: []ast.Expr{ctorCall(base.ctorName(), args, spread)}})
 	f.emit("}")
 	return expr{x: goExpr(sw), typ: ret}
 }
@@ -269,13 +269,13 @@ func (f *fctx) superBlock(n parser.Node, m *Method, env map[string]Type) ast.Exp
 // superModuleCall is the static call `super` makes to e. When e is a module body whose constraint names Self (`def
 // wait = self`), this class's own override returns its interface, so a generic Self param cannot satisfy it (have
 // Wait() DelayI, want Wait() Self): the call names the class interface, and a Self result converts back (decision 217).
-func (f *fctx) superModuleCall(e *entry, codes []string) ast.Expr {
+func (f *fctx) superModuleCall(e *entry, codes []ast.Expr) ast.Expr {
 	o := f.owner
 	if !e.Owner.IsModule || e.Owner.universal || len(e.Owner.TypeParams) > 0 || o.IsModule || !o.isStruct() || len(o.TypeParams) > 0 ||
 		mentionsVar(e.M.Ret) && !isSelfVar(e.M.Ret) || !f.c.constraintNamesSelf(e.Owner) {
-		return staticCallX(e.M, "", goIdentOr(f.selfCode), leaves(codes...))
+		return staticCallX(e.M, "", goIdentOr(f.selfCode), codes)
 	}
-	x := staticCallX(e.M, "["+o.ifaceName()+"]", goIdentOr(f.selfCode), leaves(codes...))
+	x := staticCallX(e.M, "["+o.ifaceName()+"]", goIdentOr(f.selfCode), codes)
 	if isSelfVar(e.M.Ret) {
 		x = goCall("rbAs", "[Self]", x, strLit("self")) // a call, so it stands as a statement too
 	}
@@ -342,22 +342,22 @@ func (f *fctx) genContainerSuper(n parser.Node, e *entry, args *parser.Arguments
 		}
 		targs = f.c.containerTargs(f.owner, st.Args)
 	}
-	codes, restIdx := f.genArgs(n, e.M, env, f.superArgs(n, args, forwarding), nil)
+	codes, restIdx := f.genArgsX(n, e.M, env, f.superArgs(n, args, forwarding), nil)
 	if e.M.Block != nil { // Thread#initialize's block (decisions 223, 239)
 		blk := f.superBlock(n, e.M, env)
 		if restIdx >= 0 {
-			codes = slices.Insert(codes, restIdx, goRender(blk))
+			codes = slices.Insert(codes, restIdx, blk)
 		} else {
-			codes = append(codes, goRender(blk))
+			codes = append(codes, blk)
 		}
 	}
-	call := ast.Expr(callOf(ast.NewIdent(freeFuncName(e.M)+targs), ast.NewIdent(goRender(embeddedSuper(f.owner, goExpr(f.selfCode)))+comma(strings.Join(codes, ", ")))))
+	call := ast.Expr(callOf(ast.NewIdent(freeFuncName(e.M)+targs), append([]ast.Expr{embeddedSuper(f.owner, goExpr(f.selfCode))}, codes...)...))
 	if f.c.isDirectMethod(e.M) { // a non-generic base's own Go method: no free func exists
-		call = callOf(&ast.SelectorExpr{X: embeddedSuper(f.owner, goExpr(f.selfCode)), Sel: ast.NewIdent(e.M.GoName)}, goExpr(strings.Join(codes, ", ")))
+		call = callOf(&ast.SelectorExpr{X: embeddedSuper(f.owner, goExpr(f.selfCode)), Sel: ast.NewIdent(e.M.GoName)}, codes...)
 	}
 	if tv, ok := e.M.Ret.(TVar); ok && tv.Name == "Self" { // `super` into Set#<<: the subclass object, not its embedded base
 		t := f.c.goType(f.selfType)
-		return expr{x: goExpr(fmt.Sprintf("func() %s { %s; return %s }()", t, goRender(call), f.selfCode)), typ: f.selfType}
+		return expr{x: callOf(lineLit("() "+t, exprS(call), retX(goExpr(f.selfCode)))), typ: f.selfType}
 	}
 	return expr{x: call, typ: subst(e.M.Ret, env)}
 }
@@ -412,11 +412,10 @@ func (f *fctx) superCountOverload(e *entry, sargs []parser.Node) *entry {
 	return e
 }
 
-// ctorCall is name(args), args a written argument list.
-func ctorCall(name string, args ast.Expr) *ast.CallExpr {
-	c := &ast.CallExpr{Fun: ast.NewIdent(name)}
-	if goRender(args) != "" {
-		c.Args = []ast.Expr{args}
+// ctorCall is name(args), the last spread when spread.
+func ctorCall(name string, args []ast.Expr, spread bool) *ast.CallExpr {
+	if spread {
+		return spreadCall(ast.NewIdent(name), args...)
 	}
-	return c
+	return callOf(ast.NewIdent(name), args...)
 }

@@ -21,7 +21,7 @@ func (f *fctx) optCall(n parser.Node, recv expr, name string, args []parser.Node
 	case "inspect":
 		return expr{x: goCall("rbInspect", "", f.c.optAnyX(xOf(recv), recv.typ)), typ: f.cls("String")}
 	case "to_json":
-		return expr{x: goCall("rbToJson", "", goExpr(strings.Join(append([]string{goRender(f.c.optAny(recv.x, recv.typ))}, f.jsonArgs(args)...), ", "))), typ: f.cls("String")}
+		return expr{x: goCall("rbToJson", "", append([]ast.Expr{f.c.optAny(recv.x, recv.typ)}, f.jsonArgs(args)...)...), typ: f.cls("String")}
 	case "==", "equal?":
 		if len(args) != 1 {
 			f.errorf(n, "%s takes one argument", name)
@@ -488,7 +488,7 @@ func (f *fctx) nilClassCall(n parser.Node, recv expr, name string, args []parser
 	e := f.operandAgain(probe, once, call)
 	f.assignTo(goExpr(tmp), f.coerceX(n, e, t))
 	f.indent--
-	if goRender(zero) != "" {
+	if zero != nil {
 		f.emit("} else {")
 		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{zero}})
 	}

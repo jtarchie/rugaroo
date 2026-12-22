@@ -253,11 +253,11 @@ func (f *fctx) blockArrayOf(n parser.Node, parts []expr) expr {
 		ts[i] = p.typ
 	}
 	et := joinOrAny(ts)
-	codes := make([]string, len(parts))
+	codes := make([]ast.Expr, len(parts))
 	for i, p := range parts {
-		codes[i] = goRender(f.coerce(n, p, et))
+		codes[i] = f.coerce(n, p, et)
 	}
-	return expr{x: arrayLit(f.c.goType(et), codes), typ: TClass{C: f.c.classes["Array"], Args: []Type{et}}}
+	return expr{x: arrayLitX(f.c.goType(et), codes), typ: TClass{C: f.c.classes["Array"], Args: []Type{et}}}
 }
 
 // bindTupleParams destructures one yielded tuple across several block params.
@@ -270,8 +270,8 @@ func (f *fctx) bindTupleParams(n parser.Node, names blockParams, tt TTuple) ([]s
 	}
 	p := f.newTmp()
 	return []string{p}, func() {
-		lhs := make([]string, 0, len(names))
-		rhs := make([]string, 0, len(names))
+		lhs := make([]ast.Expr, 0, len(names))
+		rhs := make([]ast.Expr, 0, len(names))
 		vars := make([]*local, 0, len(names))
 		var nested []func()
 		for i, nm := range names {
@@ -292,11 +292,11 @@ func (f *fctx) bindTupleParams(n parser.Node, names blockParams, tt TTuple) ([]s
 			if v.goName == "_" { // `|_, (token, _)|`: Go's `_ := x` declares nothing and does not compile
 				continue
 			}
-			lhs = append(lhs, v.goName)
-			rhs = append(rhs, fmt.Sprintf("%s.F%d", p, i))
+			lhs = append(lhs, id(v.goName))
+			rhs = append(rhs, selX(goExpr(p), "F"+strconv.Itoa(i)))
 		}
 		if len(lhs) > 0 {
-			f.define(goExpr(strings.Join(lhs, ", ")), goIdentOr(strings.Join(rhs, ", ")))
+			f.emitStmt(define(lhs, rhs...))
 		}
 		for _, d := range nested {
 			d()
@@ -660,7 +660,7 @@ func funcBlockArg(b *parser.BlockArgumentNode, want TFunc, self Type) (string, *
 // closureHead opens a closure's func literal; wrapped when a generic `{ (E) -> U? }` wants Go's *U around the block's
 // own U?: a leaf C's **C (decision 360), an Integer/Float rbOpt's *T (decision 396).
 func (f *fctx) closureHead(sig *BlockSig, env map[string]Type, ps []string, ret Type, retS string) bool {
-	if boxed := boxedLeafOpt(sig.Ret, env); goRender(boxed) != "" {
+	if boxed := boxedLeafOpt(sig.Ret, env); boxed != nil {
 		f.exprStmt(funcLit("(" + strings.Join(ps, ", ") + ") *" + f.c.goType(ret)))
 		f.indent++
 		f.returnStmt(callOf(&ast.IndexExpr{X: ast.NewIdent("rbBoxNil"), Index: boxed}, callOf(funcLit("()"+retS))))
@@ -706,7 +706,7 @@ func (f *fctx) genClosure(n parser.Node, block parser.Node, sig *BlockSig, env m
 		sym, ok := b.Expression.(*parser.SymbolNode)
 		if !ok {
 			if code, ok := f.objectBlockArg(n, b, sig, env, self); ok {
-				return goExpr(code)
+				return code
 			}
 			return f.genClosure(n, f.blockArgBlock(b, len(params)), sig, env)
 		}
@@ -931,13 +931,13 @@ func (f *fctx) genTupleIterCall(n *parser.CallNode, tt TTuple, t tail) bool {
 	tmp := f.newTmp()
 	recv := f.genExpr(n.Receiver, nil)
 	f.define(goExpr(tmp), f.materialize(recv))
-	parts := make([]string, len(tt.Elems))
+	parts := make([]ast.Expr, len(tt.Elems))
 	for i, ft := range tt.Elems {
-		parts[i] = goRender(f.coerce(n, expr{x: selX(goExpr(tmp), "F"+strconv.Itoa(i)), typ: ft}, et))
+		parts[i] = f.coerce(n, expr{x: selX(goExpr(tmp), "F"+strconv.Itoa(i)), typ: ft}, et)
 	}
 	at := TClass{C: f.c.classes["Array"], Args: []Type{et}}
 	pinned := *n
-	pinned.Receiver = &exprNode{Node: n.Receiver, e: expr{x: arrayLit(f.c.goType(et), parts), typ: at}}
+	pinned.Receiver = &exprNode{Node: n.Receiver, e: expr{x: arrayLitX(f.c.goType(et), parts), typ: at}}
 	return f.genIterCall(&pinned, t)
 }
 
@@ -1494,14 +1494,14 @@ func (f *fctx) yieldValues(n parser.Node, args []parser.Node) expr {
 		f.errorf(n, "yield in a method whose signature has no block")
 	}
 	if f.blockSig.Rest && !f.iterator {
-		return withNode(goCall("blk", "", argLeaves(f.restArgs(n, args, f.blockSig.Params))...), f.blockSig.Ret)
+		return withNode(spreadCall(id("blk"), f.restArgs(n, args, f.blockSig.Params)...), f.blockSig.Ret)
 	}
-	codes := make([]string, 0, len(args))
+	codes := make([]ast.Expr, 0, len(args))
 	if spread, ok := f.anySpread(args); ok && f.lenient() { // a gem's `yield(*args)`: each block parameter its position, nil past the end
 		tmp := f.newTmp()
-		f.define(goExpr(tmp), goIdentOr(spread))
+		f.define(goExpr(tmp), spread)
 		for i, want := range f.blockSig.Params {
-			codes = append(codes, goRender(f.coerce(n, expr{x: goCall("rbArgAt", "", goExpr(tmp), intLit(strconv.Itoa(i))), typ: TAny{}}, want)))
+			codes = append(codes, f.coerce(n, expr{x: goCall("rbArgAt", "", goExpr(tmp), intLit(strconv.Itoa(i))), typ: TAny{}}, want))
 		}
 		args = nil
 	} else if len(args) != len(f.blockSig.Params) {
@@ -1514,17 +1514,17 @@ func (f *fctx) yieldValues(n parser.Node, args []parser.Node) expr {
 		}
 		e := f.genExpr(a, want)
 		f.noteYield(i, a, e.typ)
-		codes = append(codes, goRender(f.coerce(a, e, f.blockSig.Params[i])))
+		codes = append(codes, f.coerce(a, e, f.blockSig.Params[i]))
 	}
 	if f.iterator && f.closures > 0 { // inside a block the method passes on (`@lock.synchronize { yield x }`): it runs during the
 		// iteration, so Go's yield may be called, but a consumer's break cannot return through it (decision 226)
-		f.openIf(nil, &ast.UnaryExpr{Op: token.NOT, X: goCall("yield", "", goExprs(codes)...)})
+		f.openIf(nil, &ast.UnaryExpr{Op: token.NOT, X: goCall("yield", "", codes...)})
 		f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", &ast.CompositeLit{Type: ast.NewIdent("rbIterBreak"), Elts: []ast.Expr{}})})
 		f.emit("}")
 		return expr{x: nil, typ: TVoid{}, stmt: true}
 	}
 	if f.iterator {
-		f.openIf(nil, &ast.UnaryExpr{Op: token.NOT, X: goCall("yield", "", goExprs(codes)...)})
+		f.openIf(nil, &ast.UnaryExpr{Op: token.NOT, X: goCall("yield", "", codes...)})
 		f.indent++
 		f.emitReturn()
 		f.indent--
@@ -1537,7 +1537,7 @@ func (f *fctx) yieldValues(n parser.Node, args []parser.Node) expr {
 		}
 		f.errorf(n, "a block stored from &%s cannot also be called here (yield/blk.call): its self is rebound by instance_eval", f.m.BlockParam)
 	}
-	return withNode(goCall("blk", "", leaves(codes...)...), f.blockSig.Ret)
+	return withNode(goCall("blk", "", codes...), f.blockSig.Ret)
 }
 
 // blockParam declares a block parameter: a fresh local that Go syntax

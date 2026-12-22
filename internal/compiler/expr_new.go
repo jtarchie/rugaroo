@@ -1,13 +1,11 @@
 package compiler
 
 import (
-	"fmt"
 	"go/ast"
 	"go/token"
 	"maps"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
 )
@@ -109,7 +107,7 @@ func (f *fctx) genNew(n parser.Node, cls *Class, args []parser.Node, exprs []exp
 			return expr{x: ast.NewIdent("nil"), typ: et}
 		}
 	}
-	var codes []string
+	var codes []ast.Expr
 	if init != nil {
 		env := map[string]Type{}
 		for k, v := range init.Env {
@@ -117,7 +115,7 @@ func (f *fctx) genNew(n parser.Node, cls *Class, args []parser.Node, exprs []exp
 		}
 		env["Self"] = TClass{C: cls}
 		var restIdx int
-		codes, restIdx = f.genArgs(n, init.M, env, args, exprs)
+		codes, restIdx = f.genArgsX(n, init.M, env, args, exprs)
 		if init.M.Block != nil {
 			blkCode := goExpr("nil")
 			switch {
@@ -128,15 +126,15 @@ func (f *fctx) genNew(n parser.Node, cls *Class, args []parser.Node, exprs []exp
 				f.errorf(n, "%s.new requires a block", cls.RubyName)
 			}
 			if restIdx >= 0 { // Go's variadic rest is last: the block goes before it (`X.new(a, *rest, &block)`)
-				codes = slices.Insert(codes, restIdx, goRender(blkCode))
+				codes = slices.Insert(codes, restIdx, blkCode)
 			} else {
-				codes = append(codes, goRender(blkCode))
+				codes = append(codes, blkCode)
 			}
 		}
 	} else if len(args) > 0 || len(exprs) > 0 {
 		f.errorf(n, "%s.new takes no arguments", cls.Name)
 	}
-	return expr{x: callOf(goExpr(cls.ctorName()), goExpr(strings.Join(codes, ", "))), typ: TClass{C: cls}, ctor: true}
+	return expr{x: callOf(goExpr(cls.ctorName()), codes...), typ: TClass{C: cls}, ctor: true}
 }
 
 // goTypeNewType is the type a blockless `X.new` of a @go_type class builds: the expected one, X itself, an untyped
@@ -332,15 +330,15 @@ func (f *fctx) containerCallX(e *entry, recv expr, args []ast.Expr, env map[stri
 	if rc, ok := recv.typ.(TClass); ok && rc.C.hashBase && m.Owner == rc.C.Super {
 		// an inherited Hash (or Array) method runs on the embedded Hash[any, V] (Array[E])
 		targs := f.c.containerTargs(rc.C, rc.Args)
-		call := func(base string) ast.Expr { return freeCallN(freeFuncName(m), targs, leaf(base), args) }
+		call := func(base ast.Expr) ast.Expr { return freeCallN(freeFuncName(m), targs, base, args) }
 		if f.c.isDirectMethod(m) { // a non-generic base's own Go method (Thread#name, Time#-): no free func exists
-			call = func(base string) ast.Expr { return methodCall(leaf(base), m.GoName, args...) }
+			call = func(base ast.Expr) ast.Expr { return methodCall(base, m.GoName, args...) }
 		}
 		if tv, ok := m.Ret.(TVar); ok && tv.Name == "Self" { // `-> self` (Set#add): the subclass object, not its embedded base
 			t := f.c.goType(recv.typ)
-			return leaf(fmt.Sprintf("func(r %s) %s { %s; return r }(%s)", t, t, goRender(call(goRender(embeddedSuper(rc.C, ast.NewIdent("r"))))), recv.src())), true
+			return callOf(lineLit("(r "+t+") "+t, exprS(call(embeddedSuper(rc.C, ast.NewIdent("r")))), retX(id("r"))), xOf(recv)), true
 		}
-		return call(goRender(embeddedSuper(rc.C, recv.x))), true
+		return call(embeddedSuper(rc.C, recv.x)), true
 	}
 	if rc, ok := recv.typ.(TClass); ok && rc.C.hashBase && m.Owner != rc.C && !m.Owner.universal && slices.Contains(rc.C.Super.ancestors(), m.Owner) {
 		// one the container has from a module (Array's Enumerable): called on the embedded container too

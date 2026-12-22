@@ -173,7 +173,7 @@ func (f *fctx) genInterp(n *parser.InterpolatedStringNode) expr {
 	}
 	switch len(lits) {
 	case 0:
-		return expr{x: goCall("rbConcat", "", goExpr(strings.Join(parts, ", "))), typ: f.cls("String")}
+		return expr{x: goCall("rbConcat", "", goExprs(parts)...), typ: f.cls("String")}
 	case 1:
 		return expr{x: goCall("rbNewStr", "", goExpr(lits[0]), opChain(goExprs(parts), token.ADD)), typ: f.cls("String")}
 	}
@@ -395,11 +395,11 @@ func (f *fctx) genInteger(n *parser.IntegerNode) expr {
 	}
 	if errors.Is(err, strconv.ErrRange) && f.lenient() { // a gem's unsigned 64-bit bound (bindata's Uint64 clamp): the nearest Integer, as no Integer exceeds it
 		f.warn(n, "Integer literal %s does not fit in 64 bits; it is clamped to the Integer range (decision 35)", code)
-		bound := goExpr("9223372036854775807") // math.MaxInt64 spelled out: a gem local named math would shadow the package
+		bound := "9223372036854775807" // math.MaxInt64 spelled out: a gem local named math would shadow the package
 		if strings.HasPrefix(code, "-") {
-			bound = &ast.UnaryExpr{Op: token.SUB, X: &ast.BasicLit{Kind: token.INT, Value: "9223372036854775808"}}
+			bound = "-9223372036854775808"
 		}
-		return withNode(goCall("Integer", "", intLit(goRender(bound))), f.cls("Integer"))
+		return withNode(goCall("Integer", "", intLit(bound)), f.cls("Integer"))
 	}
 	if errors.Is(err, strconv.ErrRange) { // raised where it runs, as an overflowing operation is: mspec's bignum_value helper is never called (decision 361)
 		f.warn(n, "Integer literal %s does not fit in 64 bits: there is no Bignum, so evaluating it raises RangeError (decision 361)", code)

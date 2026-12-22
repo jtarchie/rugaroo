@@ -4,7 +4,6 @@ import (
 	"go/ast"
 	"go/token"
 	"slices"
-	"strings"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
 )
@@ -150,14 +149,14 @@ func (f *fctx) genArray(n *parser.ArrayNode, expected Type) expr {
 		expected = f.literalMember(u, func(m Type) { f.genArray(n, m) }, func(m Type) bool { t, ok := m.(TTuple); return ok && len(t.Elems) == len(n.Elements) }, func(m Type) bool { return isClass(m, "Array") })
 	}
 	if tt, ok := expected.(TTuple); ok && len(tt.Elems) == len(n.Elements) {
-		codes := make([]string, len(n.Elements))
+		codes := make([]ast.Expr, len(n.Elements))
 		for i, el := range n.Elements {
 			mark := f.buf.Len()
 			e := f.genExpr(el, tt.Elems[i])
-			f.pinBefore(mark, codes[:i])
-			codes[i] = goRender(f.coerce(el, e, tt.Elems[i]))
+			f.pinBeforeX(mark, codes[:i])
+			codes[i] = f.coerce(el, e, tt.Elems[i])
 		}
-		return expr{x: &ast.CompositeLit{Type: goExpr(f.c.goType(tt)), Elts: []ast.Expr{goExpr(strings.Join(codes, ", "))}}, typ: tt}
+		return expr{x: &ast.CompositeLit{Type: goExpr(f.c.goType(tt)), Elts: codes}, typ: tt}
 	}
 	var elemT Type
 	if ec, ok := expected.(TClass); ok && ec.C.Name == "Array" {
@@ -204,20 +203,19 @@ func (f *fctx) genArray(n *parser.ArrayNode, expected Type) expr {
 			}
 		}
 	}
-	codes := make([]string, len(elems))
+	codes := make([]ast.Expr, len(elems))
 	for i, e := range elems {
-		codes[i] = goRender(f.coerce(n.Elements[i], e, elemT))
+		codes[i] = f.coerce(n.Elements[i], e, elemT)
 	}
 	t := TClass{C: f.c.classes["Array"], Args: []Type{elemT}}
-	return expr{x: &ast.ParenExpr{X: arrayLit(f.c.goType(elemT), codes)}, typ: t}
+	return expr{x: &ast.ParenExpr{X: arrayLitX(f.c.goType(elemT), codes)}, typ: t}
 }
 
-// pinBefore keeps Ruby's left-to-right evaluation when generating an
+// pinBeforeX keeps Ruby's left-to-right evaluation when generating an
 // operand emitted statements (a hoisted temporary, `x&.y`) after earlier
 // operands were generated as plain Go expressions: those earlier codes
 // are evaluated into temporaries placed before the new statements.
 // Constants need no pinning.
-// pinBeforeX is pinBefore over nodes.
 func (f *fctx) pinBeforeX(mark int, xs []ast.Expr) {
 	if !f.emittedSince(mark) {
 		return
@@ -228,21 +226,6 @@ func (f *fctx) pinBeforeX(mark int, xs []ast.Expr) {
 				t := f.newTmp()
 				f.define(goExpr(t), c)
 				xs[i] = &ast.Ident{Name: t}
-			}
-		}
-	})
-}
-
-func (f *fctx) pinBefore(mark int, codes []string) {
-	if !f.emittedSince(mark) {
-		return
-	}
-	f.insertAt(mark, func() {
-		for i, c := range codes {
-			if pinnable(c) {
-				t := f.newTmp()
-				f.define(goExpr(t), goIdentOr(c))
-				codes[i] = t
 			}
 		}
 	})
@@ -366,24 +349,16 @@ func (f *fctx) genHash(n parser.Node, elements []parser.Node, expected Type) exp
 		}
 	}
 	targs := "[" + f.c.goType(kT) + ", " + f.c.goType(vT) + "]"
-	// Hash's methods are free funcs (decision 86): the last pair's call is outermost, so the openers go in reverse.
-	var open, tail strings.Builder
-	for i := len(pairs) - 1; i >= 0; i-- {
-		if pairs[i].splat != nil {
-			open.WriteString("rbHashSplat(")
-		} else {
-			open.WriteString("Hash___Set" + targs + "(")
-		}
-	}
+	// Hash's methods are free funcs (decision 86): the last pair's call is outermost.
+	code := ast.Expr(goCall("NewHash", targs))
 	for _, p := range pairs {
 		if p.splat != nil {
-			tail.WriteString(", " + goRender(f.coerce(p.splat, p.v, TClass{C: f.c.classes["Hash"], Args: []Type{kT, vT}})) + ")")
+			code = callOf(id("rbHashSplat"), code, f.coerce(p.splat, p.v, TClass{C: f.c.classes["Hash"], Args: []Type{kT, vT}}))
 			continue
 		}
-		tail.WriteString(", " + goRender(f.coerce(n, f.strSnap(p.k), kT)) + ", " + goRender(f.coerce(n, p.v, vT)) + ")")
+		code = goCall("Hash___Set", targs, code, f.coerce(n, f.strSnap(p.k), kT), f.coerce(n, p.v, vT))
 	}
-	code := open.String() + "NewHash" + targs + "()" + tail.String()
-	return expr{x: goExpr(code), typ: TClass{C: f.c.classes["Hash"], Args: []Type{kT, vT}}}
+	return expr{x: code, typ: TClass{C: f.c.classes["Hash"], Args: []Type{kT, vT}}}
 }
 
 // joinOrAny is the element type of an unannotated literal: the join of its
@@ -410,10 +385,15 @@ func joinOrAny(ts []Type) Type {
 
 // arrayLit is a Go *Array literal of elems; Array is a struct holding its slice (decision 96).
 func arrayLit(elemGo string, elems []string) ast.Expr {
+	return arrayLitX(elemGo, goExprs(elems))
+}
+
+// arrayLitX is arrayLit with each element a node.
+func arrayLitX(elemGo string, elems []ast.Expr) ast.Expr {
 	if len(elems) == 0 {
 		return &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: goExpr(elemGo)}, Elts: []ast.Expr{}}}
 	}
-	return &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: goExpr(elemGo)}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: &ast.CompositeLit{Type: &ast.ArrayType{Elt: goExpr(elemGo)}, Elts: goExprs(elems)}}}}}
+	return &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: goExpr(elemGo)}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: &ast.CompositeLit{Type: &ast.ArrayType{Elt: goExpr(elemGo)}, Elts: elems}}}}}
 }
 
 // nilSlotLiteral is an Array literal of two or more elements, at least one a literal nil and every other one an

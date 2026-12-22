@@ -18,14 +18,14 @@ type fmtDirective struct {
 
 // spec is rbFormatSpec's rendering, which rbFormatOne reads.
 func (d fmtDirective) spec() string {
-	s := goExpr("%" + d.flags)
+	s := "%" + d.flags
 	if d.width > 0 {
-		s = ast.NewIdent(goRender(s) + strconv.Itoa(d.width))
+		s += strconv.Itoa(d.width)
 	}
 	if d.prec >= 0 {
-		s = &ast.SelectorExpr{X: s, Sel: ast.NewIdent(strconv.Itoa(d.prec))}
+		s += "." + strconv.Itoa(d.prec)
 	}
-	return goRender(s)
+	return s
 }
 
 // parseLiteralFormat is false for whatever rbFormat must see at run time: `*`, `N$`, `%<name>`, a malformed directive's ArgumentError.
@@ -208,10 +208,10 @@ func (f *fctx) genStrChain(n *parser.CallNode) (expr, bool) {
 			return expr{}, false
 		}
 	}
-	codes := make([]string, len(ops))
+	codes := make([]ast.Expr, len(ops))
 	for i := range ops { // ops run right to left; Ruby evaluates the leftmost first
 		o := ops[len(ops)-1-i]
-		codes[i] = goRender(f.coerce(o, f.genExpr(o, str), str))
+		codes[i] = f.coerce(o, f.genExpr(o, str), str)
 	}
-	return expr{x: goCall("rbConcat", "", goExpr(strings.Join(codes, ", "))), typ: str}, true
+	return expr{x: goCall("rbConcat", "", codes...), typ: str}, true
 }

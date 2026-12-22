@@ -141,7 +141,7 @@ func (f *fctx) instanceResult(e *entry, recv expr, r expr) expr {
 	want := TClass{C: rc.C.metaOf}
 	g, boxed := f.c.goType(want), f.coerceToAny(r)
 	if opt {
-		return expr{x: goExpr("func() " + g + " { v, _ := any(" + goRender(boxed) + ").(" + g + "); return v }()"), typ: TOpt{Elem: want}}
+		return expr{x: callOf(lineLit("() "+g, define(xs(id("v"), id("_")), assertX(callOf(id("any"), boxed), g)), retX(id("v")))), typ: TOpt{Elem: want}}
 	}
 	return expr{x: &ast.TypeAssertExpr{X: goCall("any", "", boxed), Type: goExpr(g)}, typ: want}
 }
@@ -1270,7 +1270,7 @@ func (f *fctx) directCall(e *entry, selfRecv, recv expr, args []ast.Expr, env ma
 		if !recv.classObj { // a class object behind its interface: the constraint is asserted, as decision 234 does
 			self = &ast.TypeAssertExpr{X: callOf(ast.NewIdent("any"), self), Type: &ast.IndexExpr{X: goExpr(e.Owner.selfName()), Index: ast.NewIdent("any" + comma(strings.Join(f.c.moduleCallArgs(bound), ", ")))}}
 		}
-		return freeCallN(freeFuncName(e.M), moduleSelfArgs(e.Owner, f.c.moduleCallArgs(bound)), leaf(goRender(self)), args), true
+		return freeCallN(freeFuncName(e.M), moduleSelfArgs(e.Owner, f.c.moduleCallArgs(bound)), self, args), true
 	}
 	if code, ok := f.dispatchCall(e, selfRecv, argList); ok {
 		return code, true
@@ -1344,7 +1344,7 @@ func (f *fctx) leafRecvSelf(recv expr, m *Method) expr {
 // valOptNils: `reduce(nil) { }` binds A to Integer? by the block, after its nil argument was coerced (decision 396).
 func (f *fctx) valOptNils(m *Method, codes []ast.Expr, restIdx int, env map[string]Type) {
 	for i, p := range m.Params {
-		if i < len(codes) && (restIdx < 0 || i < restIdx) && goRender(codes[i]) == "nil" && valOpt(subst(p.Type, env)) && !boxedValOpt(p.Type, env) {
+		if i < len(codes) && (restIdx < 0 || i < restIdx) && isIdent(codes[i], "nil") && valOpt(subst(p.Type, env)) && !boxedValOpt(p.Type, env) {
 			codes[i] = &ast.CompositeLit{Type: goExpr(f.c.goType(subst(p.Type, env))), Elts: []ast.Expr{}}
 		}
 	}
@@ -1377,7 +1377,7 @@ func flatCall(x ast.Expr, m *Method, env map[string]Type) ast.Expr {
 // flatLeafOpt is a call's code with a generic V? result, V = *C a leaf's, opened from Go's **C to the *C its C? is
 // (decision 360).
 func flatLeafOpt(x ast.Expr, decl Type, env map[string]Type) ast.Expr {
-	if goRender(boxedLeafOpt(decl, env)) != "" {
+	if boxedLeafOpt(decl, env) != nil {
 		return goCall("rbFlatNil", "", x)
 	}
 	if boxedValOpt(decl, env) {
@@ -1390,7 +1390,7 @@ func flatLeafOpt(x ast.Expr, decl Type, env map[string]Type) ast.Expr {
 		return goCall("rbOptFromPtr", "", x) // the copy: Array#[]'s pointer into its storage must not outlive a write (decision 396)
 	}
 	if t, ok := decl.(TClass); ok && t.C.RubyName == "Array" && len(t.Args) == 1 { // values_at's Array[E?]
-		if c := boxedLeafOpt(t.Args[0], env); goRender(c) != "" {
+		if c := boxedLeafOpt(t.Args[0], env); c != nil {
 			return goCall("rbFlatArray", "", x)
 		}
 		if boxedValOpt(t.Args[0], env) {
@@ -1410,8 +1410,8 @@ func flatLeafOpt(x ast.Expr, decl Type, env map[string]Type) ast.Expr {
 	}
 	if t, ok := decl.(TTuple); ok && len(t.Elems) == 2 { // minmax's [E?, E?] ponytail: other tuple and container shapes keep the boxes
 		a, b := boxedLeafOpt(t.Elems[0], env), boxedLeafOpt(t.Elems[1], env)
-		if goRender(a) != "" && goRender(b) != "" {
-			return goCall("rbFlatPair", "["+goRender(a)+", "+goRender(b)+"]", x)
+		if a != nil && b != nil {
+			return callOf(&ast.IndexListExpr{X: id("rbFlatPair"), Indices: []ast.Expr{a, b}}, x)
 		}
 		if boxedValOpt(t.Elems[0], env) && boxedValOpt(t.Elems[1], env) {
 			return goCall("rbOptPairFrom", "", x)

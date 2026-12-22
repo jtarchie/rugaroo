@@ -59,7 +59,10 @@ func (f *fctx) forwardIter(n parser.Node, call ast.Expr, yields []Type) {
 		vars[i] = f.newTmp()
 	}
 	list := strings.Join(vars, ", ")
-	args := list
+	args := make([]ast.Expr, len(vars))
+	for i, v := range vars {
+		args[i] = id(v)
+	}
 	var tt TTuple
 	if len(yields) == 1 {
 		tt, _ = yields[0].(TTuple)
@@ -67,27 +70,22 @@ func (f *fctx) forwardIter(n parser.Node, call ast.Expr, yields []Type) {
 	// A proc auto-splats a lone yielded tuple, like bindBlockParams for a literal block.
 	switch {
 	case len(f.blockSig.Params) > 1 && len(tt.Elems) == len(f.blockSig.Params):
-		fields := make([]string, len(tt.Elems))
-		for i := range fields {
-			fields[i] = fmt.Sprintf("%s.F%d", list, i)
+		args = make([]ast.Expr, len(tt.Elems))
+		for i := range args {
+			args[i] = selX(id(list), "F"+strconv.Itoa(i))
 		}
-		args = strings.Join(fields, ", ")
 	case f.blockSig.Rest && len(f.blockSig.Params) == 1 && !f.iterator:
 		// a named `&block` takes any number of values (rubocop's each_redundant_disable(&block) into a method yielding
 		// two; decision 444)
-		conv := make([]string, len(vars))
 		for i, v := range vars {
-			conv[i] = goRender(f.coerce(n, expr{x: goExpr(v), typ: yields[i]}, f.blockSig.Params[0]))
+			args[i] = f.coerce(n, expr{x: goExpr(v), typ: yields[i]}, f.blockSig.Params[0])
 		}
-		args = strings.Join(conv, ", ")
 	case len(yields) != len(f.blockSig.Params):
 		f.errorf(n, "the forwarded block takes %d values but %d are yielded", len(f.blockSig.Params), len(yields))
 	default:
-		conv := make([]string, len(vars)) // a Hash subclass's untyped keys into a block typed String
-		for i, v := range vars {
-			conv[i] = goRender(f.coerce(n, expr{x: goExpr(v), typ: yields[i]}, f.blockSig.Params[i]))
+		for i, v := range vars { // a Hash subclass's untyped keys into a block typed String
+			args[i] = f.coerce(n, expr{x: goExpr(v), typ: yields[i]}, f.blockSig.Params[i])
 		}
-		args = strings.Join(conv, ", ")
 	}
 	guard := !f.iterator && f.m != nil && f.m.Block != nil && (f.m.Block.Optional || f.m.Block.Untyped)
 	if guard { // `generator.each(&block)` called without one (prime's Prime.each(20)): no block, so nothing is yielded (decision 410)
@@ -95,11 +93,11 @@ func (f *fctx) forwardIter(n parser.Node, call ast.Expr, yields []Type) {
 	}
 	f.emitStmt(rangeOver(rangeVars(list), call))
 	if f.iterator {
-		f.emitStmtIn("\t", &ast.IfStmt{Init: nil, Cond: &ast.UnaryExpr{Op: token.NOT, X: goCall("yield", "", goExpr(args))}, Body: &ast.BlockStmt{}})
+		f.emitStmtIn("\t", &ast.IfStmt{Init: nil, Cond: &ast.UnaryExpr{Op: token.NOT, X: goCall("yield", "", args...)}, Body: &ast.BlockStmt{}})
 		f.emitStmtIn("\t\t", &ast.ReturnStmt{})
 		f.emit("\t}")
 	} else {
-		f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("blk", "", goExpr(args))})
+		f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("blk", "", args...)})
 	}
 	f.emit("}")
 	if guard {
@@ -112,13 +110,13 @@ func (f *fctx) forwardIter(n parser.Node, call ast.Expr, yields []Type) {
 func (f *fctx) forwardClosure(n parser.Node, sig *BlockSig, env map[string]Type) ast.Expr {
 	f.noteForwardedBlock(n, sig, env)
 	code := f.forwardClosureCode(n, sig, env)
-	if code != "blk" && f.m != nil && f.m.Block != nil && (f.m.Block.Optional || f.m.Block.Untyped) {
-		return callOf(ast.NewIdent("rbIfBlk"), &ast.BinaryExpr{X: ast.NewIdent("blk"), Op: token.NEQ, Y: ast.NewIdent("nil")}, goExpr(code)) // an adapter over a missing block is no block (bindata's `write(io, &block)`)
+	if !isIdent(code, "blk") && f.m != nil && f.m.Block != nil && (f.m.Block.Optional || f.m.Block.Untyped) {
+		return callOf(ast.NewIdent("rbIfBlk"), &ast.BinaryExpr{X: ast.NewIdent("blk"), Op: token.NEQ, Y: ast.NewIdent("nil")}, code) // an adapter over a missing block is no block (bindata's `write(io, &block)`)
 	}
-	return goExpr(code)
+	return code
 }
 
-func (f *fctx) forwardClosureCode(n parser.Node, sig *BlockSig, env map[string]Type) string {
+func (f *fctx) forwardClosureCode(n parser.Node, sig *BlockSig, env map[string]Type) ast.Expr {
 	if f.iterator {
 		f.errorf(n, "this method's block is an iterator (it yields); it can only be passed on to another iterator")
 	}
@@ -137,12 +135,12 @@ func (f *fctx) forwardClosureCode(n parser.Node, sig *BlockSig, env map[string]T
 		// Kernel#tap): X is untyped, the block's value nil
 		env[tv.Name] = TAny{}
 		params := make([]string, len(sig.Params))
-		args := make([]string, len(sig.Params))
+		args := make([]ast.Expr, len(sig.Params))
 		for i, p := range sig.Params {
 			params[i] = fmt.Sprintf("p%d %s", i, f.c.goType(subst(p, env)))
-			args[i] = fmt.Sprintf("p%d", i)
+			args[i] = id("p" + strconv.Itoa(i))
 		}
-		return f.adapterFunc(params, goExpr("blk("+strings.Join(args, ", ")+")"), TAny{}, f.blockSig.Ret)
+		return f.adapterFunc(params, callOf(id("blk"), args...), TAny{}, f.blockSig.Ret)
 	}
 	if sig.Self != nil && f.blockSig.Self != nil && !sig.Rest && !f.blockSig.Rest && !typeEq(subst(sig.Self, env), f.blockSig.Self) {
 		return f.selfBlockAdapter(sig, env)
@@ -154,14 +152,14 @@ func (f *fctx) forwardClosureCode(n parser.Node, sig *BlockSig, env map[string]T
 		// typed by its callers, to `scan_ancestors`, which yields an untyped local): Go func types are invariant, so each
 		// value is converted as an argument is (decision 484)
 		params := make([]string, len(sig.Params))
-		args := make([]string, len(sig.Params))
+		args := make([]ast.Expr, len(sig.Params))
 		for i, p := range sig.Params {
 			params[i] = fmt.Sprintf("p%d %s", i, f.c.goType(subst(p, env)))
-			args[i] = goRender(f.coerce(n, expr{x: ast.NewIdent("p" + strconv.Itoa(i)), typ: subst(p, env)}, f.blockSig.Params[i]))
+			args[i] = f.coerce(n, expr{x: ast.NewIdent("p" + strconv.Itoa(i)), typ: subst(p, env)}, f.blockSig.Params[i])
 		}
-		return f.adapterFunc(params, goExpr("blk("+strings.Join(args, ", ")+")"), subst(sig.Ret, env), f.blockSig.Ret)
+		return f.adapterFunc(params, callOf(id("blk"), args...), subst(sig.Ret, env), f.blockSig.Ret)
 	}
-	return "blk"
+	return id("blk")
 }
 
 // paramTypesDiffer reports a callee block (sig) one of whose values is another Go type than the forwarded block takes.
@@ -203,18 +201,18 @@ func (f *fctx) retTypesDiffer(sig *BlockSig, env map[string]Type) bool {
 // selfBlockAdapter passes this method's bound block (`T.proc.bind(Resource::Patch)`) on to a callee whose block binds
 // a superclass (`T.proc.bind(Resource)`): Go func types are invariant, and the self the callee binds is this object,
 // so the adapter asserts it back down (Homebrew's Resource::Patch#initialize; decision 290).
-func (f *fctx) selfBlockAdapter(sig *BlockSig, env map[string]Type) string {
+func (f *fctx) selfBlockAdapter(sig *BlockSig, env map[string]Type) ast.Expr {
 	self := subst(sig.Self, env)
 	params := make([]string, 0, 1+len(sig.Params))
 	params = append(params, "s "+f.c.goType(self))
-	args := make([]string, 0, 1+len(sig.Params))
-	args = append(args, fmt.Sprintf("rbAs[%s](s, %q)", f.c.goType(f.blockSig.Self), f.blockSig.Self.String()))
+	args := make([]ast.Expr, 0, 1+len(sig.Params))
+	args = append(args, rbAsCall(f.c.goType(f.blockSig.Self), id("s"), f.blockSig.Self.String()))
 	for i, p := range sig.Params {
 		pt := subst(p, env)
 		params = append(params, fmt.Sprintf("p%d %s", i, f.c.goType(pt)))
-		args = append(args, goRender(f.coerce(nil, expr{x: ast.NewIdent("p" + strconv.Itoa(i)), typ: pt}, f.blockSig.Params[i])))
+		args = append(args, f.coerce(nil, expr{x: ast.NewIdent("p" + strconv.Itoa(i)), typ: pt}, f.blockSig.Params[i]))
 	}
-	call := ast.Expr(callOf(ast.NewIdent("blk"), goExpr(strings.Join(args, ", "))))
+	call := ast.Expr(callOf(ast.NewIdent("blk"), args...))
 	return f.adapterFunc(params, call, f.adapterRet(sig, env, f.lenient()), f.blockSig.Ret)
 }
 
@@ -228,15 +226,15 @@ func (f *fctx) adapterRet(sig *BlockSig, env map[string]Type, untypedVar bool) T
 }
 
 // adapterFunc wraps call of the forwarded block: value dropped for a void ret, a zero for a void block, else coerced from blkRet.
-func (f *fctx) adapterFunc(params []string, call ast.Expr, ret, blkRet Type) string {
-	head := "func(" + strings.Join(params, ", ") + ")"
+func (f *fctx) adapterFunc(params []string, call ast.Expr, ret, blkRet Type) ast.Expr {
+	head := "(" + strings.Join(params, ", ") + ")"
 	switch {
 	case isVoid(ret):
-		return head + " { " + goRender(call) + " }"
+		return lineLit(head, exprS(call))
 	case isVoid(blkRet):
-		return head + " " + f.c.goType(ret) + " { " + goRender(call) + "; return " + goRender(goZero(f.c.goType(ret))) + " }"
+		return lineLit(head+" "+f.c.goType(ret), exprS(call), retX(goZero(f.c.goType(ret))))
 	}
-	return head + " " + f.c.goType(ret) + " { return " + goRender(f.coerce(nil, expr{x: call, typ: blkRet}, ret)) + " }"
+	return lineLit(head+" "+f.c.goType(ret), retX(f.coerce(nil, expr{x: call, typ: blkRet}, ret)))
 }
 
 // restBlockFunc is a Dyn wrapper's block (dynBlockArg) for a `(*untyped) -> untyped` block: already that func, nil
@@ -252,7 +250,7 @@ func restBlockFunc(b *parser.BlockArgumentNode, sig *BlockSig) (string, bool) {
 
 // restBlockAdapter passes the method's block where the callee's block differs in being variadic (gem code, decision
 // 248): a variadic callee's values fill the block's parameters (missing ones nil), a variadic block takes the callee's.
-func (f *fctx) restBlockAdapter(n parser.Node, sig *BlockSig, env map[string]Type) string {
+func (f *fctx) restBlockAdapter(n parser.Node, sig *BlockSig, env map[string]Type) ast.Expr {
 	if sig.Self != nil || f.blockSig.Self != nil {
 		f.errorf(n, "a forwarded block with a bound self and a rest parameter on one side only is not supported")
 	}
@@ -268,76 +266,79 @@ func (f *fctx) restBlockAdapter(n parser.Node, sig *BlockSig, env map[string]Typ
 			}
 		}
 	}
-	var params, args []string
+	var params []string
+	var args []ast.Expr
 	if sig.Rest { // func(xs ...E) R calling blk(p0, p1)
 		elem := subst(sig.Params[len(sig.Params)-1], env)
 		params = append(params, "xs ..."+f.c.goType(elem))
 		for i, want := range f.blockSig.Params {
-			args = append(args, goRender(f.coerce(nil, expr{x: goCall("rbArgAt", "", ast.NewIdent("xs"), intLit(strconv.Itoa(i))), typ: elem}, want)))
+			args = append(args, f.coerce(nil, expr{x: goCall("rbArgAt", "", ast.NewIdent("xs"), intLit(strconv.Itoa(i))), typ: elem}, want))
 		}
 	} else { // func(p0, p1) R calling blk(p0, p1) with blk variadic
 		elem := f.blockSig.Params[len(f.blockSig.Params)-1]
 		for i, p := range sig.Params {
 			params = append(params, fmt.Sprintf("p%d %s", i, f.c.goType(subst(p, env))))
-			args = append(args, goRender(f.coerce(nil, expr{x: ast.NewIdent("p" + strconv.Itoa(i)), typ: subst(p, env)}, elem)))
+			args = append(args, f.coerce(nil, expr{x: ast.NewIdent("p" + strconv.Itoa(i)), typ: subst(p, env)}, elem))
 		}
 	}
-	call := ast.Expr(callOf(ast.NewIdent("blk"), goExpr(strings.Join(args, ", "))))
+	call := ast.Expr(callOf(ast.NewIdent("blk"), args...))
 	return f.adapterFunc(params, call, f.adapterRet(sig, env, true), f.blockSig.Ret) // its only caller is lenient
 }
 
 // procArityAdapter passes the method's block where the callee yields another count of values, as a Ruby proc
 // tolerates: extra values dropped, missing ones nil (gem code, decision 172).
-func (f *fctx) procArityAdapter(sig *BlockSig, env map[string]Type) string {
-	var params, args []string
+func (f *fctx) procArityAdapter(sig *BlockSig, env map[string]Type) ast.Expr {
+	var params []string
+	var args []ast.Expr
+	zero := func(t Type) ast.Expr { return &ast.StarExpr{X: callOf(id("new"), goExpr(f.c.goType(t)))} }
 	switch { // `T.proc.bind(DSL)`: the self it is called with leads
 	case sig.Self != nil && f.blockSig.Self != nil:
 		params = append(params, "s_ "+f.c.goType(subst(sig.Self, env)))
-		args = append(args, goRender(f.coerce(nil, expr{x: ast.NewIdent("s_"), typ: subst(sig.Self, env)}, f.blockSig.Self)))
+		args = append(args, f.coerce(nil, expr{x: ast.NewIdent("s_"), typ: subst(sig.Self, env)}, f.blockSig.Self))
 	case sig.Self != nil: // a closure keeps its own self
 		params = append(params, "_ "+f.c.goType(subst(sig.Self, env)))
 	case f.blockSig.Self != nil:
-		args = append(args, "*new("+f.c.goType(f.blockSig.Self)+")")
+		args = append(args, zero(f.blockSig.Self))
 	}
 	for i, p := range sig.Params {
 		params = append(params, fmt.Sprintf("p%d %s", i, f.c.goType(subst(p, env))))
 	}
 	for i, want := range f.blockSig.Params {
 		if i < len(sig.Params) {
-			args = append(args, goRender(f.coerce(nil, expr{x: ast.NewIdent("p" + strconv.Itoa(i)), typ: subst(sig.Params[i], env)}, want)))
+			args = append(args, f.coerce(nil, expr{x: ast.NewIdent("p" + strconv.Itoa(i)), typ: subst(sig.Params[i], env)}, want))
 		} else {
-			args = append(args, "*new("+f.c.goType(want)+")")
+			args = append(args, zero(want))
 		}
 	}
-	call := ast.Expr(callOf(ast.NewIdent("blk"), goExpr(strings.Join(args, ", "))))
+	call := ast.Expr(callOf(ast.NewIdent("blk"), args...))
 	return f.adapterFunc(params, call, subst(sig.Ret, env), f.blockSig.Ret)
 }
 
 // restVoidAdapter is forwardClosureCode's value-to-void adapter where both blocks take `(*T)`: the values passed on as
 // they came, converted one by one when the element types differ (decision 497).
-func (f *fctx) restVoidAdapter(n parser.Node, sig *BlockSig, env map[string]Type) string {
+func (f *fctx) restVoidAdapter(n parser.Node, sig *BlockSig, env map[string]Type) ast.Expr {
 	if !typeEq(subst(sig.Params[0], env), f.blockSig.Params[0]) {
 		return f.restBlockAdapter(n, sig, env)
 	}
 	params := []string{"p0 ..." + f.c.goType(subst(sig.Params[0], env))}
-	return f.adapterFunc(params, goExpr("blk(p0...)"), sig.Ret, f.blockSig.Ret)
+	return f.adapterFunc(params, spreadCall(id("blk"), id("p0")), sig.Ret, f.blockSig.Ret)
 }
 
 // valueToVoidAdapter is a value block where the callee's is void (concurrent-ruby's ns_execute passing &task to
 // fallback_action): its value dropped.
-func (f *fctx) valueToVoidAdapter(n parser.Node, sig *BlockSig, env map[string]Type) string {
+func (f *fctx) valueToVoidAdapter(n parser.Node, sig *BlockSig, env map[string]Type) ast.Expr {
 	// a value block where the callee's is void (concurrent-ruby's ns_execute passing &task to fallback_action): its
 	// value dropped
 	params := make([]string, len(sig.Params))
-	args := make([]string, len(sig.Params))
+	args := make([]ast.Expr, len(sig.Params))
 	for i, p := range sig.Params {
 		params[i] = fmt.Sprintf("p%d %s", i, f.c.goType(subst(p, env)))
-		args[i] = goRender(f.coerce(nil, expr{x: ast.NewIdent("p" + strconv.Itoa(i)), typ: subst(p, env)}, f.blockSig.Params[i]))
+		args[i] = f.coerce(nil, expr{x: ast.NewIdent("p" + strconv.Itoa(i)), typ: subst(p, env)}, f.blockSig.Params[i])
 	}
 	if sig.Rest && f.blockSig.Rest && len(sig.Params) == 1 { // both `(*T)`: the values passed on as they came (decision 497)
 		return f.restVoidAdapter(n, sig, env)
 	}
-	return f.adapterFunc(params, goExpr("blk("+strings.Join(args, ", ")+")"), sig.Ret, f.blockSig.Ret)
+	return f.adapterFunc(params, callOf(id("blk"), args...), sig.Ret, f.blockSig.Ret)
 }
 
 // noteForwardedBlock records what a method's own unannotated &block is given when the method passes it on to one that
@@ -423,7 +424,7 @@ func (f *fctx) untypedForward() bool {
 
 // arityAdapter bridges a forwarded block whose count or rest differs from the callee's: in gem code, and for an
 // untyped block in user code (decision 556); another count in user code is a compile error.
-func (f *fctx) arityAdapter(n parser.Node, sig *BlockSig, env map[string]Type, untypedFwd bool) (string, bool) {
+func (f *fctx) arityAdapter(n parser.Node, sig *BlockSig, env map[string]Type, untypedFwd bool) (ast.Expr, bool) {
 	if sig.Rest != f.blockSig.Rest && (f.lenient() || untypedFwd) { // `&task` typed func(any) where the callee takes (*untyped) -> untyped, or back
 		return f.restBlockAdapter(n, sig, env), true
 	}
@@ -433,5 +434,5 @@ func (f *fctx) arityAdapter(n parser.Node, sig *BlockSig, env map[string]Type, u
 		}
 		f.errorf(n, "the forwarded block takes %d values but %d are passed", len(f.blockSig.Params), len(sig.Params))
 	}
-	return "", false
+	return nil, false
 }

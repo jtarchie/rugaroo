@@ -113,17 +113,17 @@ func (f *fctx) procSplatInvoke(recv expr, t TFunc, a parser.Node) expr {
 	e := f.genExpr(a, nil)
 	ary := f.newTmp()
 	f.define(goExpr(ary), goCall("rbToAry", "", f.coerceX(a, e, TAny{})))
-	codes := make([]string, 0, len(t.Params))
+	codes := make([]ast.Expr, 0, len(t.Params))
 	for i := range lead {
 		f.noteUse(Param{Pending: t.Src.arg(i)}, a, TAny{})
 		el := flatOpt(expr{x: goCall("rbSplatAt", "", goExpr(ary), intLit(strconv.Itoa(i))), typ: TOpt{Elem: TAny{}}})
-		codes = append(codes, goRender(f.coerce(a, el, t.Params[i])))
+		codes = append(codes, f.coerce(a, el, t.Params[i]))
 	}
 	if t.Rest {
 		f.noteUse(Param{Pending: t.Src.arg(lead)}, a, TAny{})
-		codes = append(codes, fmt.Sprintf("rbMidSplat(%s, %d, 0).s...", ary, lead))
+		return expr{x: spreadCall(derefCode(recv.x), append(codes, selX(callOf(id("rbMidSplat"), id(ary), intLit(strconv.Itoa(lead)), intLit("0")), "s"))...), typ: t.Ret}
 	}
-	return expr{x: callOf(derefCode(recv.x), goExpr(strings.Join(codes, ", "))), typ: t.Ret}
+	return expr{x: callOf(derefCode(recv.x), codes...), typ: t.Ret}
 }
 
 // noteProcMinArity records that a Proc of ft's Go type may be called with as few as n arguments: a dynamic call checks the
@@ -146,9 +146,9 @@ func isProcLiteral(n parser.Node, ft TFunc) bool {
 
 // selfProcArg passes `&p` straight on when p is a Proc whose self is rebound and the block wanted rebinds the same
 // self (decision 164): its Go func already takes self first, and wrapping it in a lexical call cannot.
-func (f *fctx) selfProcArg(b *parser.BlockArgumentNode, self Type) (string, bool) {
+func (f *fctx) selfProcArg(b *parser.BlockArgumentNode, self Type) (ast.Expr, bool) {
 	if self == nil {
-		return "", false
+		return nil, false
 	}
 	pt := f.probeType(b.Expression, nil)
 	o, isOpt := pt.(TOpt)
@@ -157,18 +157,18 @@ func (f *fctx) selfProcArg(b *parser.BlockArgumentNode, self Type) (string, bool
 	}
 	ft, ok := pt.(TFunc)
 	if !ok || !ft.Proc || ft.Self == nil || !typeEq(ft.Self, self) {
-		return "", false
+		return nil, false
 	}
 	p := f.genExpr(b.Expression, nil)
 	if isOpt {
-		return "rbBlockOf(" + p.src() + ")", true // `&nil` passes no block, as MRI's (Formula#service's `&self.class.service`)
+		return callOf(id("rbBlockOf"), xOf(p)), true // `&nil` passes no block, as MRI's (Formula#service's `&self.class.service`)
 	}
-	return goRender(derefCode(p.x)), true
+	return derefCode(p.x), true
 }
 
 // objectBlockArg is the block `&obj` passes when obj converts through its own to_proc
 // (toProcClosure) or is a Proc whose self the block rebinds (selfProcArg).
-func (f *fctx) objectBlockArg(n parser.Node, b *parser.BlockArgumentNode, sig *BlockSig, env map[string]Type, self Type) (string, bool) {
+func (f *fctx) objectBlockArg(n parser.Node, b *parser.BlockArgumentNode, sig *BlockSig, env map[string]Type, self Type) (ast.Expr, bool) {
 	if code, ok := f.toProcClosure(n, b, sig, env); ok {
 		return code, true
 	}
@@ -178,18 +178,20 @@ func (f *fctx) objectBlockArg(n parser.Node, b *parser.BlockArgumentNode, sig *B
 // toProcClosure is the block `&obj` passes when obj's class defines to_proc (toProcBlockArg).
 // MRI converts after the receiver and arguments: wrapped in a func called in the block
 // argument's own place (a func literal's first line is its type), Go does too.
-func (f *fctx) toProcClosure(n parser.Node, b *parser.BlockArgumentNode, sig *BlockSig, env map[string]Type) (string, bool) {
+func (f *fctx) toProcClosure(n parser.Node, b *parser.BlockArgumentNode, sig *BlockSig, env map[string]Type) (ast.Expr, bool) {
 	nb, tmp, conv, ok := f.toProcBlockArg(b)
 	if !ok {
-		return "", false
+		return nil, false
 	}
 	code := f.genClosure(n, nb, sig, env)
-	if head, _, ok := strings.Cut(goRender(code), "\n"); ok && strings.HasPrefix(head, "func(") && strings.HasSuffix(head, " {") {
-		return "func() " + head + "\n" + tmp + " := " + conv + "\n_ = " + tmp + "\nreturn " + goRender(code) + "\n}()", true
+	if text := goRender(code); strings.Contains(text, "\n") {
+		if head, _, _ := strings.Cut(text, "\n"); strings.HasPrefix(head, "func(") && strings.HasSuffix(head, " {") {
+			return goExpr("func() " + head + "\n" + tmp + " := " + conv + "\n_ = " + tmp + "\nreturn " + text + "\n}()"), true
+		}
 	}
 	f.define(goExpr(tmp), goIdentOr(conv))
 	f.discardStmt(goIdentOr(tmp))
-	return goRender(code), true
+	return code, true
 }
 
 // toProcBlockArg is `&obj` of an object whose class defines to_proc: obj.to_proc is
@@ -378,7 +380,7 @@ func (f *fctx) evalProcArg(n *parser.CallNode, b *parser.BlockArgumentNode, recv
 	if pt.SelfPending != "" {
 		f.noteUse(Param{Pending: pt.SelfPending}, n, f.concreteSelf(recv.typ))
 	}
-	codes := make([]string, 0, len(args)+2)
+	codes := make([]ast.Expr, 0, len(args)+2)
 	self := recv
 	if o, ok := recv.typ.(TOpt); ok && !isOpt(pt.Self) { // `@livecheck.instance_eval(&block)` of a Livecheck?: the object itself
 		tmp := f.newTmp()
@@ -391,16 +393,16 @@ func (f *fctx) evalProcArg(n *parser.CallNode, b *parser.BlockArgumentNode, recv
 		tmp := f.newTmp()
 		f.define(goExpr(tmp), nodeOf(self))
 		self.x = goExpr(tmp)
-		codes = append(codes, tmp, goRender(f.coerce(n, self, pt.Params[0])))
+		codes = append(codes, id(tmp), f.coerce(n, self, pt.Params[0]))
 	} else {
-		codes = append(codes, self.src())
+		codes = append(codes, xOf(self))
 	}
 	for i, a := range args {
 		pt0 := pt.Params[min(i, len(pt.Params)-1)]
 		e := f.genExpr(a, pt0)
-		codes = append(codes, goRender(f.coerce(a, e, pt0)))
+		codes = append(codes, f.coerce(a, e, pt0))
 	}
-	return expr{x: callOf(derefCode(p.x), goExpr(strings.Join(codes, ", "))), typ: pt.Ret}
+	return expr{x: callOf(derefCode(p.x), codes...), typ: pt.Ret}
 }
 
 // evalProcArgs is the values instance_eval/instance_exec passes the Proc pt: decision 183's unannotated &block takes any
@@ -435,16 +437,16 @@ func (f *fctx) gemStringEval(n *parser.CallNode) expr {
 // a dynamic block rebinds the self it is given first (decision 324).
 func (f *fctx) evalUntypedBlock(n parser.Node, p, recv expr, args []parser.Node, exec bool) expr {
 	self := f.coerce(n, recv, TAny{})
-	codes := []string{"*" + p.src(), goRender(self)}
+	codes := []ast.Expr{&ast.StarExpr{X: xOf(p)}, self}
 	if !exec {
-		codes = append(codes, goRender(self)) // instance_eval yields the receiver too
+		codes = append(codes, self) // instance_eval yields the receiver too
 	}
 	for _, a := range args {
 		if exec {
-			codes = append(codes, goRender(f.coerce(a, f.genExpr(a, nil), TAny{})))
+			codes = append(codes, f.coerce(a, f.genExpr(a, nil), TAny{}))
 		}
 	}
-	return expr{x: goCall("rbEvalBlock", "", goExpr(strings.Join(codes, ", "))), typ: TAny{}}
+	return expr{x: goCall("rbEvalBlock", "", codes...), typ: TAny{}}
 }
 
 // procCall is a method on a Proc value.
@@ -488,17 +490,17 @@ func (f *fctx) procCall(n parser.Node, recv expr, t TFunc, name string, args []p
 // would need carrying beside the func.
 func (f *fctx) procParameters(recv expr, t TFunc) expr {
 	f.discard(recv)
-	items := make([]string, 0, len(t.Params))
+	items := make([]ast.Expr, 0, len(t.Params))
 	for i := range t.Params {
 		kind := "req"
 		if t.Rest && i == len(t.Params)-1 {
 			kind = "rest"
 		}
-		items = append(items, fmt.Sprintf(`&Array[Symbol]{s: []Symbol{Symbol(%q), Symbol("p%d")}}`, kind, i+1))
+		items = append(items, arrayLitX("Symbol", []ast.Expr{callOf(id("Symbol"), strLit(kind)), callOf(id("Symbol"), strLit("p"+strconv.Itoa(i+1)))}))
 	}
 	sym := f.cls("Symbol")
 	inner := TClass{C: f.c.classes["Array"], Args: []Type{sym}}
-	code := ast.Expr(&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: &ast.StarExpr{X: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: ast.NewIdent("Symbol")}}}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: &ast.CompositeLit{Type: &ast.ArrayType{Elt: &ast.StarExpr{X: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: ast.NewIdent("Symbol")}}}, Elts: []ast.Expr{goExpr(strings.Join(items, ", "))}}}}}})
+	code := ast.Expr(&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: &ast.StarExpr{X: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: ast.NewIdent("Symbol")}}}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: &ast.CompositeLit{Type: &ast.ArrayType{Elt: &ast.StarExpr{X: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: ast.NewIdent("Symbol")}}}, Elts: items}}}}})
 	return expr{x: code, typ: TClass{C: f.c.classes["Array"], Args: []Type{inner}}}
 }
 
@@ -514,18 +516,18 @@ func (f *fctx) procInvoke(n parser.Node, recv expr, t TFunc, args []parser.Node)
 	last := len(t.Params) - 1
 	if t.Rest && isAny(t.Params[last]) && t.Self == nil && len(args) > last && slices.ContainsFunc(args[last:], isSplat) {
 		// `task.call(*args)` of a (*untyped) Proc: the leading values, then every rest value spread into one slice
-		codes := make([]string, last, last+1)
+		codes := make([]ast.Expr, last, last+1)
 		for i, a := range args[:last] {
-			codes[i] = goRender(f.coerce(a, f.genExpr(a, t.Params[i]), t.Params[i]))
+			codes[i] = f.coerce(a, f.genExpr(a, t.Params[i]), t.Params[i])
 		}
 		if t.Src.storedBlock() {
 			f.noteUse(Param{Pending: t.Src.argc(maxStoredBlockArgs + 1)}, n, TNil{}) // a splat: any count
 		}
 		spread, ok := f.anySpread(args[last:])
 		if !ok {
-			spread = "[]any{" + strings.Join(f.anyArgs(args[last:]), ", ") + "}"
+			spread = &ast.CompositeLit{Type: &ast.ArrayType{Elt: id("any")}, Elts: f.anyArgsX(args[last:])}
 		}
-		return expr{x: callOf(derefCode(recv.x), goExpr(strings.Join(append(codes, spread+"..."), ", "))), typ: t.Ret}
+		return expr{x: spreadCall(derefCode(recv.x), append(codes, spread)...), typ: t.Ret}
 	}
 	switch {
 	case t.Rest && len(args) < last:
@@ -533,7 +535,7 @@ func (f *fctx) procInvoke(n parser.Node, recv expr, t TFunc, args []parser.Node)
 	case !t.Rest && len(args) != len(t.Params):
 		f.errorf(n, "wrong number of arguments (given %d, expected %d)", len(args), len(t.Params))
 	}
-	codes := make([]string, len(args))
+	codes := make([]ast.Expr, len(args))
 	for i, a := range args {
 		pi := i
 		if t.Rest {
@@ -550,7 +552,7 @@ func (f *fctx) procInvoke(n parser.Node, recv expr, t TFunc, args []parser.Node)
 		case t.Src != "":
 			f.noteUse(Param{Pending: t.Src.arg(pi)}, a, e.typ)
 		}
-		codes[i] = goRender(f.coerce(a, e, t.Params[pi]))
+		codes[i] = f.coerce(a, e, t.Params[pi])
 	}
 	if t.Src.storedBlock() {
 		f.noteUse(Param{Pending: t.Src.argc(min(len(args), maxStoredBlockArgs+1))}, n, TNil{})
@@ -561,7 +563,7 @@ func (f *fctx) procInvoke(n parser.Node, recv expr, t TFunc, args []parser.Node)
 		}
 		f.errorf(n, "a Proc whose self is rebound by instance_eval cannot be called with call/./[]: it takes no lexical self (decision 164)")
 	}
-	return expr{x: callOf(derefCode(recv.x), goExpr(strings.Join(codes, ", "))), typ: t.Ret}
+	return expr{x: callOf(derefCode(recv.x), codes...), typ: t.Ret}
 }
 
 // procCompose is a Proc's >> or <<: a ref'd closure calling one Proc then the
@@ -588,15 +590,15 @@ func (f *fctx) procCompose(n parser.Node, recv expr, t TFunc, name string, args 
 	}
 	out := TFunc{Params: firstT.Params, Ret: secondT.Ret, Proc: true}
 	ps := make([]string, 0, len(firstT.Params))
-	as := make([]string, 0, len(firstT.Params))
+	as := make([]ast.Expr, 0, len(firstT.Params))
 	for i, p := range firstT.Params {
 		ps = append(ps, "a"+strconv.Itoa(i)+" "+f.c.goType(p))
-		as = append(as, "a"+strconv.Itoa(i))
+		as = append(as, id("a"+strconv.Itoa(i)))
 	}
-	inner := ast.Expr(callOf(&ast.ParenExpr{X: &ast.StarExpr{X: ast.NewIdent("first")}}, goExpr(strings.Join(as, ", "))))
-	body := goExpr("return (*second)(" + goRender(inner) + ")")
+	inner := ast.Expr(callOf(&ast.ParenExpr{X: &ast.StarExpr{X: ast.NewIdent("first")}}, as...))
+	body := ast.Stmt(retX(callOf(&ast.ParenExpr{X: &ast.StarExpr{X: ast.NewIdent("second")}}, inner)))
 	if isVoid(secondT.Ret) {
-		body = callOf(&ast.ParenExpr{X: &ast.StarExpr{X: ast.NewIdent("second")}}, inner)
+		body = exprS(callOf(&ast.ParenExpr{X: &ast.StarExpr{X: ast.NewIdent("second")}}, inner))
 	}
 	ret := ""
 	if !isVoid(secondT.Ret) {
@@ -607,9 +609,8 @@ func (f *fctx) procCompose(n parser.Node, recv expr, t TFunc, name string, args 
 	if name == "<<" {
 		params = "second " + f.c.goType(secondT) + ", first " + f.c.goType(firstT)
 	}
-	code := fmt.Sprintf("func(%s) %s { return Ref(func(%s)%s { %s }) }(%s, %s)",
-		params, f.c.goType(out), strings.Join(ps, ", "), ret, goRender(body), recv.src(), g.src())
-	return expr{x: goExpr(code), typ: out}
+	code := callOf(lineLit("("+params+") "+f.c.goType(out), retX(callOf(id("Ref"), lineLit("("+strings.Join(ps, ", ")+")"+ret, body)))), xOf(recv), xOf(g))
+	return expr{x: code, typ: out}
 }
 
 // localProcLiteral reports a local of the current method assigned a `proc { }` literal, whose self is the method's.
@@ -630,7 +631,7 @@ func (f *fctx) localProcLiteral(name string) bool {
 // procInvokeLoose calls a proc as Ruby's proc semantics do (gem code): a splat spread by position, extra arguments
 // dropped, missing ones nil.
 func (f *fctx) procInvokeLoose(recv expr, t TFunc, args []parser.Node) expr {
-	var vals []string // each argument as untyped, a splat's elements spread
+	var vals []ast.Expr // each argument as untyped, a splat's elements spread
 	spread := ""
 	for _, a := range args {
 		if sp, ok := a.(*parser.SplatNode); ok {
@@ -640,23 +641,23 @@ func (f *fctx) procInvokeLoose(recv expr, t TFunc, args []parser.Node) expr {
 			spread = tmp
 			continue
 		}
-		vals = append(vals, goRender(f.coerce(a, f.genExpr(a, nil), TAny{})))
+		vals = append(vals, f.coerce(a, f.genExpr(a, nil), TAny{}))
 	}
 	all := f.newTmp()
-	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(all)}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.CompositeLit{Type: &ast.ArrayType{Elt: ast.NewIdent("any")}, Elts: goExprs(vals)}}})
+	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(all)}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.CompositeLit{Type: &ast.ArrayType{Elt: ast.NewIdent("any")}, Elts: vals}}})
 	if spread != "" {
 		f.assignTo(goExpr(all), spreadCall(ast.NewIdent("append"), goExpr(all), goExpr(spread)))
 	}
-	codes := make([]string, len(t.Params))
+	codes := make([]ast.Expr, len(t.Params))
 	for i, p := range t.Params {
-		codes[i] = fmt.Sprintf("rbAs[%s](rbAt(%s, %d), %q)", f.c.goType(p), all, i, p.String())
+		codes[i] = rbAsCall(f.c.goType(p), callOf(id("rbAt"), id(all), intLit(strconv.Itoa(i))), p.String())
 	}
 	if spread != "" && len(t.Params) == 1 && f.c.goType(t.Params[0]) == "any" {
 		// a splat's count is known when it runs, and the block has one Go parameter: several values go as the Array a
 		// block of several parameters spreads (`yield(*pair)` into `|key, value|`; decision 444)
-		codes[0] = "rbYieldOne(" + all + ")"
+		codes[0] = callOf(id("rbYieldOne"), id(all))
 	}
-	return expr{x: callOf(derefCode(recv.x), goExpr(strings.Join(codes, ", "))), typ: t.Ret}
+	return expr{x: callOf(derefCode(recv.x), codes...), typ: t.Ret}
 }
 
 // procLiteral: `-> { }`, `proc { }`, `lambda { }`.

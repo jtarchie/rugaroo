@@ -1,12 +1,10 @@
 package compiler
 
 import (
-	"fmt"
 	"go/ast"
 	"go/token"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
 )
@@ -34,7 +32,7 @@ func (f *fctx) isACheck(n parser.Node, recv expr, classNode parser.Node) ast.Exp
 		return callOf(ast.NewIdent("rbIsInstanceOf"), f.coerce(classNode, k, TAny{}), f.coerce(n, recv, TAny{}))
 	}
 	c := f.isA(n, recv, cls)
-	if goRender(c) == "true" || goRender(c) == "false" {
+	if isIdent(c, "true") || isIdent(c, "false") {
 		f.discard(recv)
 	}
 	return c
@@ -72,11 +70,11 @@ func (f *fctx) unionIsA(n parser.Node, recv expr, u TUnion, cls *Class) ast.Expr
 		return ast.NewIdent("false")
 	}
 	code := f.pinSimple(recv.src())
-	parts := make([]string, 0, len(tests))
+	parts := make([]ast.Expr, 0, len(tests))
 	for _, g := range slices.Compact(tests) {
-		parts = append(parts, "rbIsA["+g+"]("+goRender(code)+")")
+		parts = append(parts, callOf(&ast.IndexExpr{X: id("rbIsA"), Index: goExpr(g)}, code))
 	}
-	return &ast.ParenExpr{X: goExpr(strings.Join(parts, " || "))}
+	return &ast.ParenExpr{X: opChain(parts, token.LOR)}
 }
 
 func (f *fctx) isA(n parser.Node, recv expr, cls *Class) ast.Expr {
@@ -86,8 +84,8 @@ func (f *fctx) isA(n parser.Node, recv expr, cls *Class) ast.Expr {
 	if isStrBuf(recv.typ) { // a mutable String is a String, known statically: no runtime check may box the pointer (decision 543)
 		return goExpr(strconv.FormatBool(f.c.classes["String"].isSubclassOf(cls)))
 	}
-	if c, ok := f.markerIsA(recv, cls); ok {
-		return goExpr(c)
+	if c, ok := f.markerIsAX(recv, cls); ok {
+		return c
 	}
 	if isClass(recv.typ, "Bignum") { // an Integer to Ruby (decision 372)
 		recv.typ = f.cls("Integer")
@@ -105,14 +103,14 @@ func (f *fctx) isA(n parser.Node, recv expr, cls *Class) ast.Expr {
 		return f.unionIsA(n, recv, u, cls)
 	}
 	if c, ok := f.numericIsA(recv, cls); ok {
-		return goExpr(c)
+		return c
 	}
 	if tc, ok := t.(TClass); ok && tc.C.shownAs != "" { // a stand-in answers as its shown class (decision 576)
 		t = TClass{C: f.c.shownClass(tc.C)}
 	}
 	if cls.IsModule {
 		if c, ok := f.runtimeModuleIsA(recv, cls); ok {
-			return goExpr(c)
+			return c
 		}
 		return goExpr(f.moduleIsA(n, t, cls))
 	}
@@ -161,67 +159,81 @@ func (f *fctx) anyIsA(recv expr, cls *Class) ast.Expr {
 // markerIsA is is_a? for TrueClass, FalseClass and NilClass, which have no
 // instances of their own: the Boolean or nil value decides.
 func (f *fctx) markerIsA(recv expr, cls *Class) (string, bool) {
+	x, ok := f.markerIsAX(recv, cls)
+	if !ok {
+		return "", false
+	}
+	return goRender(x), true
+}
+
+// markerIsAX is markerIsA as a node.
+func (f *fctx) markerIsAX(recv expr, cls *Class) (ast.Expr, bool) {
 	name := cls.RubyName
 	t := recv.typ
 	if u, ok := t.(TUnion); ok {
-		return unionMarkerIsA(recv.src(), u, name)
+		return unionMarkerIsA(recv.x, u, name)
 	}
 	if name == "Proc" {
 		if ft, ok := t.(TFunc); ok && ft.Proc {
-			return "true", true
+			return id("true"), true
 		}
 		if isAny(t) || isAbstract(t) {
-			return "rbIsProc(" + goRender(f.coerce(nil, recv, TAny{})) + ")", true
+			return callOf(id("rbIsProc"), f.coerce(nil, recv, TAny{})), true
 		}
-		return "false", true
+		return id("false"), true
 	}
 	if name != "TrueClass" && name != "FalseClass" && name != "NilClass" {
-		return "", false
+		return nil, false
 	}
 	if name == "NilClass" {
 		switch {
 		case isNil(t):
-			return "true", true
+			return id("true"), true
 		case isOpt(t):
-			return "(" + goRender(optIsNil(recv.x, t)) + ")", true
+			return &ast.ParenExpr{X: optIsNil(recv.x, t)}, true
 		case isAny(t) || isAbstract(t):
-			return "(rbUnbox(" + goRender(f.coerce(nil, recv, TAny{})) + ") == nil)", true
+			return &ast.ParenExpr{X: isNilX(callOf(id("rbUnbox"), f.coerce(nil, recv, TAny{})))}, true
 		}
-		return "false", true
+		return id("false"), true
 	}
-	not := map[bool]string{true: "", false: "!"}[name == "TrueClass"]
+	isBool := func(x ast.Expr) ast.Expr {
+		if name == "TrueClass" {
+			return callOf(id("bool"), x)
+		}
+		return notX(callOf(id("bool"), x))
+	}
 	switch {
 	case isClass(t, "Boolean"):
-		return not + "bool(" + recv.src() + ")", true
+		return isBool(recv.x), true
 	case isClass(stripOpt(t), "Boolean"):
-		return "(" + recv.src() + " != nil && " + not + "bool(*" + recv.src() + "))", true
+		return &ast.ParenExpr{X: &ast.BinaryExpr{X: &ast.BinaryExpr{X: recv.x, Op: token.NEQ, Y: id("nil")}, Op: token.LAND, Y: isBool(&ast.StarExpr{X: recv.x})}}, true
 	case isAny(t) || isAbstract(t):
-		return "rbIsBool(" + goRender(f.coerce(nil, recv, TAny{})) + ", " + strconv.FormatBool(name == "TrueClass") + ")", true
+		return callOf(id("rbIsBool"), f.coerce(nil, recv, TAny{}), id(strconv.FormatBool(name == "TrueClass"))), true
 	}
-	return "false", true
+	return id("false"), true
 }
 
 // unionMarkerIsA is markerIsA on a union (decision 150): a test of the
 // value when a member can be one, else false.
-func unionMarkerIsA(code string, u TUnion, name string) (string, bool) {
+func unionMarkerIsA(code ast.Expr, u TUnion, name string) (ast.Expr, bool) {
 	has := func(p func(Type) bool) bool { return slices.ContainsFunc(u.Members, p) }
 	switch name {
 	case "NilClass":
 		if has(isNil) {
-			return "(" + code + " == nil)", true
+			return &ast.ParenExpr{X: isNilX(code)}, true
 		}
 	case "TrueClass", "FalseClass":
 		if has(func(m Type) bool { return isClass(m, "Boolean") }) {
-			return "rbIsBool(" + code + ", " + strconv.FormatBool(name == "TrueClass") + ")", true
+			return callOf(id("rbIsBool"), code, id(strconv.FormatBool(name == "TrueClass"))), true
 		}
 	case "Proc":
 		if has(func(m Type) bool { ft, ok := m.(TFunc); return ok && ft.Proc }) {
-			return "rbIsProc(" + code + ")", true
+			return callOf(id("rbIsProc"), code), true
 		}
 	default:
-		return "", false
+		return nil, false
 	}
-	return "false", true
+	return id("false"), true
 }
 
 // isAGoType is the Go type an untyped value is asserted to for is_a?(cls).
@@ -245,11 +257,11 @@ func anyTypes(n int) []Type {
 
 // numericIsA is is_a?(Numeric) on a value whose class only the run time knows (untyped, a module type,
 // a type variable): the class ancestry table answers, as for Module#=== (decision 142).
-func (f *fctx) numericIsA(recv expr, cls *Class) (string, bool) {
+func (f *fctx) numericIsA(recv expr, cls *Class) (ast.Expr, bool) {
 	if !f.c.isNumericMod(cls) || !f.numericAtRunTime(recv.typ) {
-		return "", false
+		return nil, false
 	}
-	return fmt.Sprintf("rbKindOf(%s, %d)", recv.src(), f.c.classID(cls)), true
+	return callOf(id("rbKindOf"), recv.x, intLit(strconv.Itoa(f.c.classID(cls)))), true
 }
 
 // numericAtRunTime: whether a value of static type t is a Numeric is decided at run time.
@@ -273,23 +285,23 @@ func (c *Compiler) isNumericMod(cls *Class) bool { return cls != nil && cls == c
 
 // runtimeModuleIsA is `x.is_a?(mod)` where x's static type cannot decide it (untyped, or a class some subclass of
 // which includes mod): a switch on x's class ID over the closed world's classes that include mod (decision 228).
-func (f *fctx) runtimeModuleIsA(recv expr, mod *Class) (string, bool) {
+func (f *fctx) runtimeModuleIsA(recv expr, mod *Class) (ast.Expr, bool) {
 	t := stripOpt(recv.typ)
 	if v, ok := t.(TVar); ok && v.Name == "Self" && f.owner != nil {
 		t = TClass{C: f.owner}
 	}
 	c, ok := t.(TClass)
 	if mod.universal || isNil(t) || ok && (c.C.isSubclassOf(mod) || !c.C.includedBelow(mod)) {
-		return "", false // decided by the static type (moduleIsA)
+		return nil, false // decided by the static type (moduleIsA)
 	}
 	if !ok && !isAny(t) {
-		return "", false
+		return nil, false
 	}
 	if f.c.modIsA == nil {
 		f.c.modIsA = map[*Class]bool{}
 	}
 	f.c.modIsA[mod] = true // emitted with the program's tail (emitModIsA): a body is being written now
-	return "rbHasIsA_" + mod.Name + "(" + goRender(f.coerce(nil, recv, TAny{})) + ")", true
+	return callOf(id("rbHasIsA_"+mod.Name), f.coerce(nil, recv, TAny{})), true
 }
 
 // moduleIsA decides `x.is_a?(mod)` for a module mod and x of static type t.
@@ -318,39 +330,40 @@ func (f *fctx) moduleIsA(n parser.Node, t Type, mod *Class) string {
 // narrowIsA renders `x.is_a?(C)` in a condition and narrows x to C inside.
 func (f *fctx) narrowIsA(call *parser.CallNode, v *local) (string, []narrowInfo) {
 	recv := expr{x: goExpr(v.goName), typ: v.typ}
-	cond := f.isACheck(call, recv, call.Arguments.Arguments[0])
+	x := f.isACheck(call, recv, call.Arguments.Arguments[0])
+	cond := goRender(x)
 	cls := f.classRef(call.Arguments.Arguments[0])
 	if cls == nil { // a class value: nothing static to narrow to
-		return goRender(cond), nil
+		return cond, nil
 	}
 	base := stripOpt(v.typ)
 	code := goExpr(v.goName)
 	if isOpt(v.typ) {
 		code = derefOpt(goExpr(v.goName), v.typ)
 	}
-	if goRender(cond) == "true" || goRender(cond) == "false" || cls.universal {
-		return goRender(cond), nil
+	if isIdent(x, "true") || isIdent(x, "false") || cls.universal {
+		return cond, nil
 	}
 	if cls == f.c.classes["Proc"] && isAny(base) {
 		// a Proc is a Go func (rbIsProc's cases), not the prelude's Proc struct: an untyped value stays untyped
 		// (rubocop-ast's `tokens.is_a?(Proc)` on prism's deferred-token lambda; decision 496)
-		return goRender(cond), nil
+		return cond, nil
 	}
 	if nw, ok := f.narrowUnion(v, func(m Type) bool { mc := classOf(m); return mc != nil && mc.isSubclassOf(cls) }); ok {
-		return goRender(cond), []narrowInfo{nw} // the members that are a cls (decision 150)
+		return cond, []narrowInfo{nw} // the members that are a cls (decision 150)
 	}
 	if f.c.isNumericMod(cls) && !isOpt(v.typ) && f.numericAtRunTime(base) {
 		if _, tv := base.(TVar); tv {
 			code = callOf(ast.NewIdent("any"), code) // a Go type parameter is not an interface: a later type assertion on it would not compile
 		}
-		return goRender(cond), []narrowInfo{{local: v, typ: TClass{C: cls}, code: goRender(code)}}
+		return cond, []narrowInfo{{local: v, typ: TClass{C: cls}, code: goRender(code)}}
 	}
 	if bt, ok := base.(TClass); cls.IsModule || ok && bt.C.isSubclassOf(cls) {
 		// the class part is static: all the check can rule out is nil
 		if isOpt(v.typ) && !isAny(base) {
-			return goRender(cond), []narrowInfo{{local: v, typ: base}}
+			return cond, []narrowInfo{{local: v, typ: base}}
 		}
-		return goRender(cond), nil
+		return cond, nil
 	}
 	typ := TClass{C: cls}
 	for range cls.TypeParams {
@@ -358,15 +371,15 @@ func (f *fctx) narrowIsA(call *parser.CallNode, v *local) (string, []narrowInfo)
 	}
 	if bt, ok := base.(TClass); ok && !isAbstract(bt) && !cls.isSubclassOf(bt.C) {
 		// a String? tested for Regexp: never one, so the branch never runs; its x is cls's zero value, which compiles
-		return goRender(cond), []narrowInfo{{local: v, typ: typ, code: "*new(" + f.c.goType(typ) + ")"}}
+		return cond, []narrowInfo{{local: v, typ: typ, code: "*new(" + f.c.goType(typ) + ")"}}
 	}
 	if len(cls.TypeParams) > 0 {
 		if cls.hashBase {
-			return goRender(cond), []narrowInfo{{local: v, typ: typ, code: goRender(code) + ".(" + f.c.goType(typ) + ")"}}
+			return cond, []narrowInfo{{local: v, typ: typ, code: goRender(code) + ".(" + f.c.goType(typ) + ")"}}
 		}
-		return goRender(cond), []narrowInfo{{local: v, typ: typ, code: goRender(code) + ".(" + cls.anyName() + ")._ToAny()", view: goRender(code)}}
+		return cond, []narrowInfo{{local: v, typ: typ, code: goRender(code) + ".(" + cls.anyName() + ")._ToAny()", view: goRender(code)}}
 	}
-	return goRender(cond), []narrowInfo{{local: v, typ: typ, code: goRender(code) + ".(" + f.c.goType(typ) + ")"}}
+	return cond, []narrowInfo{{local: v, typ: typ, code: goRender(code) + ".(" + f.c.goType(typ) + ")"}}
 }
 
 // moduleCmp is `C < D` (<=, >, >=) on a class or module object: an ancestry test (rbModuleCmp), compiled where the
@@ -382,6 +395,6 @@ func (f *fctx) moduleCmp(t TClass, recv expr, name string, args []parser.Node, b
 		return expr{}, false
 	}
 	a := f.genExpr(args[0], nil)
-	code := fmt.Sprintf("rbModuleCmp(%s, %s, %t, %t)", goRender(f.coerce(nil, recv, TAny{})), goRender(f.coerce(args[0], a, TAny{})), name[0] == '>', len(name) == 2)
-	return expr{x: goExpr(code), typ: TOpt{Elem: f.cls("Boolean")}}, true
+	code := callOf(id("rbModuleCmp"), f.coerce(nil, recv, TAny{}), f.coerce(args[0], a, TAny{}), id(strconv.FormatBool(name[0] == '>')), id(strconv.FormatBool(len(name) == 2)))
+	return expr{x: code, typ: TOpt{Elem: f.cls("Boolean")}}, true
 }

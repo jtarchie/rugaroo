@@ -71,7 +71,7 @@ func (f *fctx) goTypeGuardX(n parser.Node, e expr, to Type) ast.Expr {
 		} else if from != "any" {
 			return nodeOf(e)
 		}
-		return leaf(f.noteConv(n, goRender(f.c.optOf(t.Elem, src))))
+		return f.noteConvX(n, f.c.optOf(t.Elem, src))
 	case TClass:
 		if from == "any" {
 			return f.noteConvX(n, rbAsCall(want, nodeOf(e), t.String()))
@@ -118,8 +118,8 @@ func (f *fctx) coerce0X(n parser.Node, e expr, to Type) ast.Expr {
 		e = expr{x: goCall("rbBignumToInt", "", xOf(e)), typ: f.cls("Integer")}
 	}
 	if u, ok := e.typ.(TUnion); ok {
-		if code, done := f.coerceFromUnion(n, e, u, to); done {
-			return leaf(code)
+		if x, done := f.coerceFromUnionX(n, e, u, to); done {
+			return leafOr(x)
 		}
 	}
 	switch to := to.(type) {
@@ -156,15 +156,15 @@ func (f *fctx) coerceToTupleX(n parser.Node, e expr, to TTuple) ast.Expr {
 		// `T.cast(pair, [T::Array[Formula], ...])` of a `[Array[Formula | Keg], ...]`: each element converts
 		t := f.newTmp()
 		f.define(goExpr(t), nodeOf(e))
-		codes := make([]string, len(to.Elems))
+		codes := make([]ast.Expr, len(to.Elems))
 		for i := range to.Elems {
 			el := expr{x: selX(goExpr(t), "F"+strconv.Itoa(i)), typ: from.Elems[i]}
 			if f.c.goType(from.Elems[i]) != f.c.goType(to.Elems[i]) { // a cast may narrow: checked at run time, as from untyped
 				el = expr{x: f.coerceToAnyX(el), typ: TAny{}}
 			}
-			codes[i] = goRender(f.coerce(n, el, to.Elems[i]))
+			codes[i] = f.coerce(n, el, to.Elems[i])
 		}
-		return &ast.CompositeLit{Type: goExpr(f.c.goType(to)), Elts: goExprs(codes)}
+		return &ast.CompositeLit{Type: goExpr(f.c.goType(to)), Elts: codes}
 	}
 	return nodeOf(e)
 }
@@ -252,7 +252,7 @@ func (f *fctx) coerceToUnionX(n parser.Node, e expr, to TUnion) ast.Expr {
 			return goCall("any", "", nodeOf(e))
 		}
 	case TVar:
-		return leaf(goRender(f.varToUnion(n, e, t, to)))
+		return f.varToUnion(n, e, t, to)
 	case TClass, TFunc, TOpt, TVoid:
 		if fitsValue(e, to) || e.lit && slices.ContainsFunc(to.Members, func(m Type) bool { return fitsValue(e, m) }) {
 			if e.lit && isClass(e.typ, "Integer") && !slices.ContainsFunc(to.Members, func(m Type) bool { return isClass(m, "Integer") }) {
@@ -268,8 +268,8 @@ func (f *fctx) coerceToUnionX(n parser.Node, e expr, to TUnion) ast.Expr {
 		}
 		for _, m := range to.Members { // through the first member e converts to (decision 179)
 			if mc, ok := m.(TClass); ok {
-				if code, ok := f.implicitConv(n, e, mc); ok {
-					return f.coerceX(n, expr{x: goExpr(code), typ: mc}, to)
+				if x, ok := f.implicitConvX(n, e, mc); ok {
+					return f.coerceX(n, expr{x: leafOr(x), typ: mc}, to)
 				}
 			}
 		}
@@ -277,7 +277,7 @@ func (f *fctx) coerceToUnionX(n parser.Node, e expr, to TUnion) ast.Expr {
 			return goCall(f.c.unionFn(to), "", f.coerceX(n, e, TAny{}))
 		}
 	}
-	return leaf(goRender(f.unionMismatch(n, e, to)))
+	return f.unionMismatch(n, e, to)
 }
 
 // sameGoMembers reports whether every member of from is held in to as the
@@ -321,14 +321,6 @@ func (f *fctx) instantiationMember(t Type, u TUnion) Type {
 // Boolean position tests truthiness, as for untyped. Anything else needs
 // the union narrowed first, as T? does (decision 20). done is false when
 // the target is a union, which coerceToUnion handles.
-func (f *fctx) coerceFromUnion(n parser.Node, e expr, u TUnion, to Type) (string, bool) {
-	x, ok := f.coerceFromUnionX(n, e, u, to)
-	if x == nil {
-		return "", ok
-	}
-	return goRender(x), ok
-}
-
 func (f *fctx) coerceFromUnionX(n parser.Node, e expr, u TUnion, to Type) (ast.Expr, bool) {
 	switch to := to.(type) {
 	case TStrBuf: // code U: a union never holds a mutable String, so its String member is a plain one
@@ -348,8 +340,8 @@ func (f *fctx) coerceFromUnionX(n parser.Node, e expr, u TUnion, to Type) (ast.E
 			if f.c.goType(to) == "any" {
 				return nodeOf(e), true
 			}
-			if code, ok := f.unionToValueBase(e, u, to); ok {
-				return leaf(code), true
+			if x, ok := f.unionToValueBaseX(e, u, to); ok {
+				return leafOr(x), true
 			}
 			return &ast.TypeAssertExpr{X: nodeOf(e), Type: leaf(f.c.goType(to))}, true
 		}
@@ -374,14 +366,6 @@ func (f *fctx) coerceFromUnionX(n parser.Node, e expr, u TUnion, to Type) (ast.E
 // unionToValueBase is a union with subclasses of a core value class where that class is wanted (rainbow's
 // `Presenter | NullPresenter` as a String, decision 444): each subclass member gives its embedded base value, which a
 // plain assertion to the base's Go type would not find.
-func (f *fctx) unionToValueBase(e expr, u TUnion, to TClass) (string, bool) {
-	x, ok := f.unionToValueBaseX(e, u, to)
-	if x == nil {
-		return "", ok
-	}
-	return goRender(x), ok
-}
-
 func (f *fctx) unionToValueBaseX(e expr, u TUnion, to TClass) (ast.Expr, bool) {
 	if to.C.GoType == "" || !slices.ContainsFunc(u.Members, func(m Type) bool { mc, ok := m.(TClass); return ok && mc.C != to.C && mc.C.Super == to.C }) {
 		return nil, false
@@ -427,14 +411,6 @@ func (f *fctx) truthinessX(e expr) (ast.Expr, bool) {
 
 // coerceIntoClass is the untyped value converted (rbAs also converts an Array/Hash of another instantiation, rbConv), or a
 // tuple as an Array.
-func (f *fctx) coerceIntoClass(n parser.Node, e expr, to TClass) (string, bool) {
-	x, ok := f.coerceIntoClassX(n, e, to)
-	if x == nil {
-		return "", ok
-	}
-	return goRender(x), ok
-}
-
 func (f *fctx) coerceIntoClassX(n parser.Node, e expr, to TClass) (ast.Expr, bool) {
 	if isAny(e.typ) {
 		return f.noteConvX(n, rbAsCall(f.c.goType(to), nodeOf(e), to.String())), true
@@ -463,14 +439,14 @@ func (f *fctx) tupleIntoArrayX(n parser.Node, e expr, tt TTuple, to TClass) ast.
 	et := to.Args[0]
 	tmp := f.newTmp()
 	f.define(goExpr(tmp), nodeOf(e))
-	parts := make([]string, len(tt.Elems))
+	parts := make([]ast.Expr, len(tt.Elems))
 	for i, el := range tt.Elems {
 		if !isAny(et) && !fitsValue(expr{typ: el}, et) {
 			f.errorf(n, "%s where %s is expected", e.typ, to)
 		}
-		parts[i] = goRender(f.coerce(n, expr{x: selX(goExpr(tmp), "F"+strconv.Itoa(i)), typ: el}, et))
+		parts[i] = f.coerce(n, expr{x: selX(goExpr(tmp), "F"+strconv.Itoa(i)), typ: el}, et)
 	}
-	return arrayLit(f.c.goType(et), parts)
+	return arrayLitX(f.c.goType(et), parts)
 }
 
 // checkTypeParamWhereClass: a Go type parameter is no concrete type, so go build would reject the pass; in user code it is the compile error, and decision 503's retry then keeps the first one.
@@ -492,12 +468,12 @@ func (f *fctx) coerceClassX(n parser.Node, e expr, to TClass) ast.Expr {
 		return f.coerceX(n, e, TAny{}) // Object is Go any: "a" must box as String, not string
 	}
 	if to.C.RubyName == "Boolean" {
-		if code, ok := f.truthiness(e); ok {
-			return leaf(code)
+		if x, ok := f.truthinessX(e); ok {
+			return leafOr(x)
 		}
 	}
-	if code, ok := f.coerceIntoClass(n, e, to); ok {
-		return leaf(code)
+	if x, ok := f.coerceIntoClassX(n, e, to); ok {
+		return leafOr(x)
 	}
 	if code, ok := bignumConv(e, to); ok {
 		return leaf(code)
@@ -511,7 +487,7 @@ func (f *fctx) coerceClassX(n parser.Node, e expr, to TClass) ast.Expr {
 		return leaf(code)
 	}
 	if isOpt(e.typ) {
-		return leaf(goRender(f.optWhereClass(n, e, to)))
+		return f.optWhereClass(n, e, to)
 	}
 	if isNil(e.typ) && f.nilAsZero() {
 		return &ast.StarExpr{X: goCall("new", "", goExpr(f.c.goType(to)))}
@@ -519,8 +495,8 @@ func (f *fctx) coerceClassX(n parser.Node, e expr, to TClass) ast.Expr {
 	if isNil(e.typ) {
 		f.errorf(n, "nil where %s is expected", to)
 	}
-	if code, ok := f.selfConv(n, e, to); ok {
-		return leaf(code)
+	if x, ok := f.selfConvX(n, e, to); ok {
+		return leafOr(x)
 	}
 	if l := f.leafSelf(e, to.C); l.src() != e.src() {
 		return xOf(l)
@@ -531,8 +507,8 @@ func (f *fctx) coerceClassX(n parser.Node, e expr, to TClass) ast.Expr {
 			f.errorf(n, "Float where Integer is expected; convert it (to_i, round, floor)")
 		}
 	} else if !fitsValue(e, to) {
-		if code, ok := f.implicitConv(n, e, to); ok {
-			return leaf(code)
+		if x, ok := f.implicitConvX(n, e, to); ok {
+			return leafOr(x)
 		}
 		f.errorf(n, "%s where %s is expected", e.typ, to)
 	}
@@ -568,13 +544,13 @@ func (f *fctx) coerceArgX(n parser.Node, a expr, p Param, env map[string]Type) a
 		return leaf(code)
 	}
 	if p.Want != nil && !isAny(a.typ) {
-		f.probe(func() { goRender(f.coerce(n, a, subst(p.Want, env))) }) // for its compile errors only: its statements (a tuple's temporary) would run the argument twice
+		f.probe(func() { f.coerce(n, a, subst(p.Want, env)) }) // for its compile errors only: its statements (a tuple's temporary) would run the argument twice
 	}
 	t := subst(p.Type, env)
 	x := f.coerceSiteX(f.argLabel(p), n, a, t)
 	code := x
-	if c := boxedLeafOpt(p.Type, env); goRender(c) != "" && goRender(code) != "nil" {
-		return goCall("rbBoxNil", "["+goRender(c)+"]", x) // a generic V? with V = *C (or CI) is Go **C (or *CI) (decisions 360, 378)
+	if c := boxedLeafOpt(p.Type, env); c != nil && !isIdent(c, "") && !isIdent(code, "nil") {
+		return callOf(&ast.IndexExpr{X: id("rbBoxNil"), Index: c}, x) // a generic V? with V = *C (or CI) is Go **C (or *CI) (decisions 360, 378)
 	}
 	if boxedValOpt(p.Type, env) {
 		if strings.HasSuffix(goRender(code), "]{}") {
@@ -650,14 +626,6 @@ var implicitConvs = map[string]string{"String": "to_str", "Integer": "to_int", "
 
 // selfConv is self converted where its class does not fit, as implicitConv does for a class: `File.basename(self)`
 // in a Pathname takes its to_path (decision 289). Self is generic, so fits alone would pass it unconverted.
-func (f *fctx) selfConv(n parser.Node, e expr, to TClass) (string, bool) {
-	x, ok := f.selfConvX(n, e, to)
-	if x == nil {
-		return "", ok
-	}
-	return goRender(x), ok
-}
-
 func (f *fctx) selfConvX(n parser.Node, e expr, to TClass) (ast.Expr, bool) {
 	if !isSelfVar(e.typ) || f.owner == nil || fits(TClass{C: f.owner}, to) {
 		return nil, false
@@ -667,14 +635,6 @@ func (f *fctx) selfConvX(n parser.Node, e expr, to TClass) (ast.Expr, bool) {
 
 // implicitConv is e converted to `to` through its class's conversion
 // method, chosen at compile time from e's static class (decision 179).
-func (f *fctx) implicitConv(n parser.Node, e expr, to TClass) (string, bool) {
-	x, ok := f.implicitConvX(n, e, to)
-	if x == nil {
-		return "", ok
-	}
-	return goRender(x), ok
-}
-
 func (f *fctx) implicitConvX(n parser.Node, e expr, to TClass) (ast.Expr, bool) {
 	from, ok := e.typ.(TClass)
 	if isSelfVar(e.typ) && f.owner != nil { // self in a struct class's method: its class's protocols (a Pathname's to_path)
@@ -874,4 +834,12 @@ func (c *Compiler) otherCoreClass(p, a TClass) bool {
 		return !t.C.IsModule && !t.C.universal && !c.isNumericMod(t.C) && !isNumeric(t) && t.C.GoType != ""
 	}
 	return p.C != a.C && core(p) && core(a) && !a.C.isSubclassOf(p.C) && !p.C.isSubclassOf(a.C)
+}
+
+// leafOr is x, or an empty leaf for none: what a text helper's "" became.
+func leafOr(x ast.Expr) ast.Expr {
+	if x == nil {
+		return leaf("")
+	}
+	return x
 }

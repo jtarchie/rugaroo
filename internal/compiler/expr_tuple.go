@@ -1,7 +1,6 @@
 package compiler
 
 import (
-	"fmt"
 	"go/ast"
 	"strconv"
 	"strings"
@@ -35,12 +34,12 @@ func (f *fctx) tupleLiteral(n parser.Node, elems []expr) (expr, bool) {
 	if !tupleTypes(ts) {
 		return expr{}, false
 	}
-	codes := make([]string, len(elems))
+	codes := make([]ast.Expr, len(elems))
 	for i, e := range elems {
-		codes[i] = goRender(f.coerce(n, e, e.typ))
+		codes[i] = f.coerce(n, e, e.typ)
 	}
 	tt := TTuple{Elems: ts}
-	return expr{x: &ast.CompositeLit{Type: goExpr(f.c.goType(tt)), Elts: []ast.Expr{goExpr(strings.Join(codes, ", "))}}, typ: tt}, true
+	return expr{x: &ast.CompositeLit{Type: goExpr(f.c.goType(tt)), Elts: codes}, typ: tt}, true
 }
 
 // tupleAsArray reports an Array method a tuple answers on the Array of its fields: any in gem code, else one that
@@ -68,11 +67,11 @@ func (f *fctx) literalTupleIter(n parser.Node, name string) bool {
 func (f *fctx) tupleArray(n parser.Node, recv expr, tt TTuple) expr {
 	code := f.pinSimple(recv.src())
 	et := joinOrAny(tt.Elems)
-	parts := make([]string, len(tt.Elems))
+	parts := make([]ast.Expr, len(tt.Elems))
 	for i, t := range tt.Elems {
-		parts[i] = goRender(f.coerce(n, expr{x: selX(code, "F"+strconv.Itoa(i)), typ: t}, et))
+		parts[i] = f.coerce(n, expr{x: selX(code, "F"+strconv.Itoa(i)), typ: t}, et)
 	}
-	return expr{x: arrayLit(f.c.goType(et), parts), typ: TClass{C: f.c.classes["Array"], Args: []Type{et}}}
+	return expr{x: arrayLitX(f.c.goType(et), parts), typ: TClass{C: f.c.classes["Array"], Args: []Type{et}}}
 }
 
 // tupleMutators are Array methods that change the receiver: on a tuple they would change a copy of its fields, so only
@@ -119,7 +118,7 @@ func (f *fctx) tupleCall(n parser.Node, recv expr, name string, args []parser.No
 			return f.tupleArray(n, recv, tt)
 		}
 	case "to_json":
-		return expr{x: methodCall(xOf(recv), "ToJson", goExpr(strings.Join(f.jsonArgs(args), ", "))), typ: f.cls("String")}
+		return expr{x: methodCall(xOf(recv), "ToJson", f.jsonArgs(args)...), typ: f.cls("String")}
 	case "<=>":
 		if oneArg {
 			a := f.genExpr(args[0], recv.typ)
@@ -139,11 +138,11 @@ func (f *fctx) tupleCall(n parser.Node, recv expr, name string, args []parser.No
 			code := f.pinSimple(recv.src()) // the receiver first, as Ruby evaluates it, then the format
 			str := f.cls("String")
 			format := f.coerce(args[0], f.genExpr(args[0], str), str)
-			fields := make([]string, len(tt.Elems))
+			fields := make([]ast.Expr, len(tt.Elems))
 			for i := range tt.Elems {
-				fields[i] = fmt.Sprintf("%s.F%d", goRender(code), i)
+				fields[i] = selX(code, "F"+strconv.Itoa(i))
 			}
-			return expr{x: goCall("String", "", goCall("rbPack", "", &ast.CompositeLit{Type: &ast.ArrayType{Elt: ast.NewIdent("any")}, Elts: []ast.Expr{goExpr(strings.Join(fields, ", "))}}, goCall("string", "", format))), typ: str}
+			return expr{x: goCall("String", "", goCall("rbPack", "", &ast.CompositeLit{Type: &ast.ArrayType{Elt: ast.NewIdent("any")}, Elts: fields}, goCall("string", "", format))), typ: str}
 		}
 	}
 	if e := f.c.classes["Object"].lookup(name); e != nil && !untypedIntrinsics[name] {
