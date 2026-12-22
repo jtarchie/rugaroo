@@ -19,7 +19,7 @@ type goOut struct {
 	decls    []ast.Decl
 	comments []*ast.CommentGroup
 	scope    *ast.Scope //nolint:staticcheck // the parser's resolution, which the pruner and the import scan read through Ident.Obj
-	unres    []*ast.Ident
+	unres    [][]*ast.Ident // each batch's: one growing list cost its size again in copies
 	pending  string // comments after a unit's last decl: one parse groups them with the next unit's doc comment
 	err      error
 	bad      string // the unit that did not parse, as parsed
@@ -123,7 +123,7 @@ func (o *goOut) parse(fset *token.FileSet, text []byte, pre int, holdTail bool) 
 			o.scope.Objects[name] = obj
 		}
 	}
-	o.unres = append(o.unres, f.Unresolved...)
+	o.unres = append(o.unres, f.Unresolved)
 }
 
 // file is the whole program as one parse would give it, each batch its own token.File in fset.
@@ -173,17 +173,17 @@ func (o *goOut) file(fset *token.FileSet) (*ast.File, error) {
 	if o.head == nil {
 		return nil, errors.New("no package clause emitted")
 	}
-	var unres []*ast.Ident
-	for _, id := range o.unres { // what one parse resolves at the end of the file: a name another unit declares
-		if obj := o.scope.Objects[id.Name]; obj != nil {
-			id.Obj = obj
-			continue
+	for _, ids := range o.unres { // what one parse resolves at the end of the file: a name another unit declares
+		for _, id := range ids {
+			if obj := o.scope.Objects[id.Name]; obj != nil {
+				id.Obj = obj
+			}
 		}
-		unres = append(unres, id)
 	}
+	o.unres = nil
 	h := o.head
 	return &ast.File{Doc: h.Doc, Package: h.Package, Name: h.Name, Decls: o.decls, FileStart: h.FileStart, FileEnd: token.Pos(fset.Base() - 1),
-		Scope: o.scope, Unresolved: unres, Comments: o.comments}, nil
+		Scope: o.scope, Comments: o.comments}, nil // Unresolved left nil: nothing reads it
 }
 
 // runLines caps a run's synthetic lines so each stays wider than any printed line.
@@ -258,7 +258,7 @@ func (o *goOut) run(fset *token.FileSet, i int, lead string) (int, string) {
 			o.scope.Objects[name] = obj
 		}
 	}
-	o.unres = append(o.unres, sub.Unresolved...)
+	o.unres = append(o.unres, sub.Unresolved)
 	o.decls = append(o.decls, decls...)
 	o.comments = append(o.comments, p.comments...)
 	o.delta[p.file] = delta
