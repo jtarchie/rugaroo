@@ -2,7 +2,9 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -58,18 +60,26 @@ func marshalKey(t Type) string {
 }
 
 // Marshal's generated cases name their types weakly, so pruning keeps the program's own; nil/"" and default keep gocritic's singleCaseSwitch quiet.
-const (
-	marshalDumpHead = "\tswitch x := v.(type) {\n\tcase nil:\n\t\treturn false\n"
-	marshalDumpTail = "\tdefault:\n\t\treturn false\n\t}\n\treturn true\n}\n\n"
-	marshalLoadHead = "\tswitch key {\n\tcase \"\":\n\t\treturn nil, false\n"
-	marshalLoadTail = "\tdefault:\n\t\treturn nil, false\n\t}\n}\n\n"
-)
+type marshalGen struct{ dump, load []ast.Stmt }
+
+func (g *marshalGen) add(typ string, dump []ast.Stmt, keyed, key string, load ...ast.Stmt) {
+	g.dump = append(g.dump, caseOf(typesX(typ), dump...))
+	g.load = append(g.load, caseOf(xs(goCall("rbKeyed", "["+keyed+"]", strLit(key))), load...))
+}
+
+// text is the dump and load functions over g's cases.
+func (g *marshalGen) text(dumpName, loadName string) string {
+	no := retX(id("false"))
+	dump := append(append([]ast.Stmt{caseOf(typesX("nil"), no)}, g.dump...), caseOf(nil, no))
+	none := retX(id("nil"), id("false"))
+	load := append(append([]ast.Stmt{caseOf(xs(strLit("")), none)}, g.load...), caseOf(nil, none))
+	return printDeclNode(funcOf("", dumpName, "", "w *rbMW, v any", "bool", typeSwitch("x", id("v"), dump...), retX(id("true"))), false, "") + "\n" +
+		printDeclNode(funcOf("", loadName, "", "r *rbMR, key string", "(any, bool)", &ast.SwitchStmt{Tag: id("key"), Body: &ast.BlockStmt{List: load}}), false, "") + "\n"
+}
 
 // prepareMarshal renders rbMDumpGen/rbMLoadGen before the tables, whose boxes and tuples its types add to, for a later round to emit once Marshal is reached.
 func (c *Compiler) prepareMarshal() {
-	var dump, load strings.Builder
-	dump.WriteString("func rbMDumpGen(w *rbMW, v any) bool {\n" + marshalDumpHead)
-	load.WriteString("func rbMLoadGen(r *rbMR, key string) (any, bool) {\n" + marshalLoadHead)
+	g := &marshalGen{}
 	// the untyped forms always: rbMDumpAnyForm writes an instantiation only Go code builds as one
 	for _, k := range []string{"Array", "Set", "Range"} {
 		c.noteMarshal(TClass{C: c.classes[k], Args: []Type{TAny{}}})
@@ -89,15 +99,15 @@ func (c *Compiler) prepareMarshal() {
 		slices.Sort(todo)
 		for _, k := range todo {
 			done[k] = true
-			c.emitMarshalType(&dump, &load, c.marshalSeen[k]) // rendering notes the nested types: the loop takes them next
+			c.emitMarshalType(g, c.marshalSeen[k]) // rendering notes the nested types: the loop takes them next
 		}
 	}
 	for _, cls := range c.classList {
 		if hook := cls.lookup("marshal_dump"); hook != nil && cls.metaOf == nil && cls.isStruct() && len(cls.TypeParams) == 0 {
-			c.marshalHook(&dump, &load, cls, hook)
+			c.marshalHook(g, cls, hook)
 		}
 	}
-	c.marshalCode = dump.String() + marshalDumpTail + load.String() + marshalLoadTail
+	c.marshalCode = g.text("rbMDumpGen", "rbMLoadGen")
 	c.marshalAt = len(c.marshalSeen)
 }
 
@@ -110,54 +120,53 @@ func (c *Compiler) emitMarshalClasses(reached func(string) bool) {
 		c.marshalSkipped = append(c.marshalSkipped, goName)
 		return false
 	}
-	var dump, load strings.Builder
-	dump.WriteString("func rbMDumpObjGen(w *rbMW, v any) bool {\n" + marshalDumpHead)
-	load.WriteString("func rbMLoadObjGen(r *rbMR, key string) (any, bool) {\n" + marshalLoadHead)
+	g := &marshalGen{}
+	w, x, r, tru := id("w"), id("x"), id("r"), id("true")
 	for _, cls := range c.classList {
 		if cls.metaOf != nil {
 			continue
 		}
 		tag := cls.displayName()
 		if cls.meta != nil && use(cls.meta.Name) {
-			fmt.Fprintf(&dump, "\tcase *%s:\n\t\tw.record('c', %q)\n", cls.meta.Name, tag)
-			fmt.Fprintf(&load, "\tcase rbKeyed[*%s](%q):\n\t\treturn %s, true\n", cls.meta.Name, "c"+tag, classVar(cls))
+			g.add("*"+cls.meta.Name, []ast.Stmt{exprS(methodCall(w, "record", goExpr("'c'"), strLit(tag)))}, "*"+cls.meta.Name, "c"+tag, retX(goExpr(classVar(cls)), tru))
 		}
 		if !cls.isStruct() || cls.universal || cls.byValue || len(cls.TypeParams) > 0 || cls.lookup("marshal_dump") != nil || !use(cls.Name) { // ponytail: a value class does not Marshal; load it by value when one must
 			continue
 		}
-		fmt.Fprintf(&dump, "\tcase *%s:\n\t\trbMDumpObj(w, %q, x)\n", cls.Name, tag)
-		fmt.Fprintf(&load, "\tcase rbKeyed[*%s](%q):\n\t\treturn rbMLoadObj(r, &%s{}), true\n", cls.Name, "o"+tag, cls.Name)
+		g.add("*"+cls.Name, []ast.Stmt{exprS(goCall("rbMDumpObj", "", w, strLit(tag), x))}, "*"+cls.Name, "o"+tag, retX(goCall("rbMLoadObj", "", r, addr(&ast.CompositeLit{Type: id(cls.Name)})), tru))
 	}
-	c.w("%s%s%s%s", dump.String(), marshalDumpTail, load.String(), marshalLoadTail)
+	c.out.WriteString(g.text("rbMDumpObjGen", "rbMLoadObjGen"))
 }
 
 // emitMarshalType: two Ruby types may share a Go type (an optional's box), so cases are keyed by the Go name.
-func (c *Compiler) emitMarshalType(dump, load *strings.Builder, t Type) {
+func (c *Compiler) emitMarshalType(g *marshalGen, t Type) {
 	name := strings.TrimPrefix(c.goType(t), "*")
 	if c.marshalGo[name] {
 		return
 	}
 	c.marshalGo[name] = true
 	if tt, ok := t.(TTuple); ok {
-		fields := make([]string, len(tt.Elems))
-		conv := make([]string, len(tt.Elems))
+		args := []ast.Expr{id("w"), strLit(name)}
+		conv := make([]ast.Expr, len(tt.Elems))
+		items := id("xs")
 		for i, e := range tt.Elems {
-			fields[i] = fmt.Sprintf("x.F%d", i)
-			conv[i] = fmt.Sprintf("F%d: rbMAs[%s](xs[%d])", i, c.goType(e), i)
+			f := fmt.Sprintf("F%d", i)
+			args = append(args, selX(id("x"), f))
+			conv[i] = &ast.KeyValueExpr{Key: id(f), Value: goCall("rbMAs", "["+c.goType(e)+"]", &ast.IndexExpr{X: items, Index: intLit(strconv.Itoa(i))})}
 		}
-		fmt.Fprintf(dump, "\tcase %s:\n\t\trbMDumpTuple(w, %q, %s)\n", name, name, strings.Join(fields, ", "))
-		fmt.Fprintf(load, "\tcase rbKeyed[%s](%q):\n\t\txs := rbMTupleItems(r, %d)\n\t\treturn %s{%s}, true\n",
-			name, "v"+name, len(tt.Elems), name, strings.Join(conv, ", "))
+		g.add(name, []ast.Stmt{exprS(goCall("rbMDumpTuple", "", args...))}, name, "v"+name,
+			define(xs(items), goCall("rbMTupleItems", "", id("r"), intLit(strconv.Itoa(len(tt.Elems))))),
+			retX(&ast.CompositeLit{Type: typeX(name), Elts: conv}, id("true")))
 		return
 	}
 	ct := t.(TClass)
 	kind := ct.C.Name
-	fmt.Fprintf(dump, "\tcase *%s:\n\t\trbMDump%s(w, %q, x, x)\n", name, kind, name)
-	fmt.Fprintf(load, "\tcase rbKeyed[*%s](%q):\n\t\treturn rbMLoad%s[%s](r), true\n", name, "o"+name, kind, c.goTypes(ct.Args))
+	g.add("*"+name, []ast.Stmt{exprS(goCall("rbMDump"+kind, "", id("w"), strLit(name), id("x"), id("x")))}, "*"+name, "o"+name,
+		retX(goCall("rbMLoad"+kind, "["+c.goTypes(ct.Args)+"]", id("r")), id("true")))
 }
 
 // marshalHook keeps a bad hook's compile error for when Marshal is reached: a program that never marshals may name a method marshal_dump.
-func (c *Compiler) marshalHook(dump, load *strings.Builder, cls *Class, hook *entry) {
+func (c *Compiler) marshalHook(g *marshalGen, cls *Class, hook *entry) {
 	defer func() {
 		if r := recover(); r != nil {
 			ce, ok := r.(compileError)
@@ -169,21 +178,22 @@ func (c *Compiler) marshalHook(dump, load *strings.Builder, cls *Class, hook *en
 			}
 		}
 	}()
-	c.emitMarshalHook(dump, load, cls, hook)
+	c.emitMarshalHook(g, cls, hook)
 }
 
 // emitMarshalHook: the load allocates without initialize, as MRI does, so marshal_load sees a blank object.
-func (c *Compiler) emitMarshalHook(dump, load *strings.Builder, cls *Class, hook *entry) {
+func (c *Compiler) emitMarshalHook(g *marshalGen, cls *Class, hook *entry) {
 	tag := cls.displayName()
 	if len(hook.M.Params) != 0 || isVoid(hook.M.Ret) {
 		c.errorf(hook.M.File, hook.M.Node, "marshal_dump takes no arguments and returns what to dump")
 	}
 	// the free func, not the method: a private hook has no forwarder, and MRI calls it regardless
-	fmt.Fprintf(dump, "\tcase *%s:\n\t\trbMDumpHook(w, %q, x, func() any { return %s })\n", cls.Name, tag, staticCallCode(hook.M, c.forwardTypeArgs(*hook, cls), "x", ""))
-	fmt.Fprintf(load, "\tcase rbKeyed[*%s](%q):\n\t\tx := &%s{}\n\t\tr.reg(x)\n", cls.Name, "u"+tag, cls.Name)
+	x := id("x")
+	dump := []ast.Stmt{exprS(goCall("rbMDumpHook", "", id("w"), strLit(tag), x, lineLit("() any", retX(goExpr(staticCallCode(hook.M, c.forwardTypeArgs(*hook, cls), "x", ""))))))}
+	load := []ast.Stmt{define(xs(x), addr(&ast.CompositeLit{Type: id(cls.Name)})), exprS(methodCall(id("r"), "reg", x))}
 	ld := cls.lookup("marshal_load")
 	if ld == nil {
-		fmt.Fprintf(load, "\t\tpanic(NewTypeError(Ref(String(%q))))\n", "instance of "+tag+" needs to have method 'marshal_load'")
+		g.add("*"+cls.Name, dump, "*"+cls.Name, "u"+tag, append(load, panicX(goCall("NewTypeError", "", goCall("Ref", "", goCall("String", "", strLit("instance of "+tag+" needs to have method 'marshal_load'"))))))...)
 		return
 	}
 	if len(ld.M.Params) != 1 || ld.M.Params[0].Rest || ld.M.Block != nil {
@@ -192,5 +202,5 @@ func (c *Compiler) emitMarshalHook(dump, load *strings.Builder, cls *Class, hook
 	env := composeEnv(ld.Env, nil)
 	env["Self"] = TClass{C: cls}
 	arg := "rbMAs[" + c.goType(subst(ld.M.Params[0].Type, env)) + "](r.value())"
-	fmt.Fprintf(load, "\t\t%s\n\t\treturn x, true\n", staticCallCode(ld.M, c.forwardTypeArgs(*ld, cls), "x", arg))
+	g.add("*"+cls.Name, dump, "*"+cls.Name, "u"+tag, append(load, exprS(goExpr(staticCallCode(ld.M, c.forwardTypeArgs(*ld, cls), "x", arg))), retX(x, id("true")))...)
 }

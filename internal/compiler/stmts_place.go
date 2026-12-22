@@ -186,6 +186,25 @@ func (p *placer) simpleAt(s ast.Stmt, at token.Pos) ast.Stmt {
 		c.Return = at
 		c.Results = p.exprs(s.Results)
 		return &c
+	case *ast.IfStmt: // inside a func literal written on one line
+		c := *s
+		c.If = at
+		if s.Init != nil {
+			c.Init = p.simpleAt(s.Init, token.NoPos)
+		}
+		c.Cond = p.expr(s.Cond)
+		c.Body = p.simpleAt(s.Body, token.NoPos).(*ast.BlockStmt)
+		if s.Else != nil {
+			c.Else = p.simpleAt(s.Else, token.NoPos)
+		}
+		return &c
+	case *ast.BlockStmt:
+		c := *s
+		c.List = make([]ast.Stmt, len(s.List))
+		for i, st := range s.List {
+			c.List[i] = p.simpleAt(st, token.NoPos)
+		}
+		return &c
 	case *ast.DeferStmt:
 		return &ast.DeferStmt{Defer: at, Call: p.expr(s.Call).(*ast.CallExpr)}
 	case *ast.GoStmt:
@@ -226,9 +245,15 @@ func (p *placer) exprs(xs []ast.Expr) []ast.Expr {
 	if xs == nil { // the printer writes = for a non-nil empty Values
 		return nil
 	}
-	out := make([]ast.Expr, len(xs))
-	for i, x := range xs {
-		out[i] = p.expr(x)
+	out := make([]ast.Expr, 0, len(xs))
+	for _, x := range xs {
+		if id, ok := x.(*ast.Ident); ok && !token.IsIdentifier(id.Name) {
+			if list := leafXs(id.Name); len(list) > 1 {
+				out = append(out, p.exprs(list)...)
+				continue
+			}
+		}
+		out = append(out, p.expr(x))
 	}
 	return out
 }
@@ -256,6 +281,15 @@ func (p *placer) expr(x ast.Expr) ast.Expr {
 	case *ast.CallExpr:
 		c := *x
 		c.Fun = p.expr(x.Fun)
+		if n := len(x.Args); n > 0 && !x.Ellipsis.IsValid() { // a spread still written as text
+			if id, ok := x.Args[n-1].(*ast.Ident); ok && strings.HasSuffix(id.Name, "...") {
+				if list := leafXs(strings.TrimSuffix(id.Name, "...")); list != nil {
+					c.Args = append(p.exprs(x.Args[:n-1]), p.exprs(list)...)
+					c.Ellipsis = p.here()
+					return &c
+				}
+			}
+		}
 		c.Args = p.exprs(x.Args)
 		if x.Ellipsis.IsValid() { // spreadCall's marker position 1 would read as the file's first line; after the arguments' lines
 			c.Ellipsis = p.here()
@@ -264,6 +298,11 @@ func (p *placer) expr(x ast.Expr) ast.Expr {
 	case *closureExpr:
 		return p.expr(x.FuncLit)
 	case *ast.Ident:
+		if !token.IsIdentifier(x.Name) {
+			if r := leafX(x.Name); r != nil {
+				return p.expr(r)
+			}
+		}
 		p.line += strings.Count(x.Name, "\n") // a closure still written as text: the printer counts its lines
 		return x
 	case *ast.IndexExpr:

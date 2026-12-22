@@ -148,7 +148,7 @@ func (c *Compiler) emitNext(reached, selected func(string) bool, kept keptCode) 
 				panic(*c.marshalErr)
 			}
 			c.marshalOut = true
-			c.w("%s", c.marshalCode)
+			c.out.WriteString(c.marshalCode)
 		case c.marshalOut && !c.marshalLate: // last: its cases are only the classes reached by then
 			c.marshalLate = true
 			c.emitMarshalClasses(reached)

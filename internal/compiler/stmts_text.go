@@ -39,7 +39,7 @@ func (t *textConv) next(before token.Pos) *ast.Comment {
 
 // noteAt takes the comment that follows pos on its line.
 func (t *textConv) noteAt(pos token.Pos) string {
-	if t.ci < len(t.comments) && t.file.Line(t.comments[t.ci].Pos()) == t.file.Line(pos) {
+	if t.ci < len(t.comments) && t.line(t.comments[t.ci].Pos()) == t.line(pos) {
 		t.ci++
 		return t.comments[t.ci-1].Text
 	}
@@ -164,7 +164,7 @@ func (t *textConv) stmt(s ast.Stmt) ast.Stmt {
 func (t *textConv) clean(n ast.Node) {
 	ast.Inspect(n, func(x ast.Node) bool {
 		fl, ok := x.(*ast.FuncLit)
-		if ok && t.file.Line(fl.Body.Lbrace) != t.file.Line(fl.Body.Rbrace) {
+		if ok && t.line(fl.Body.Lbrace) != t.line(fl.Body.Rbrace) {
 			noPos(fl.Type)
 			fl.Body = &ast.BlockStmt{Lbrace: builtBlock, List: t.list(fl.Body.List, fl.Body.Rbrace)}
 			return false
@@ -176,6 +176,57 @@ func (t *textConv) clean(n ast.Node) {
 		return true
 	})
 }
+
+// leafX is an expression still written as text as nodes, nil when it is not one expression or would print on other lines.
+func leafX(text string) ast.Expr {
+	if xs := leafXs(text); len(xs) == 1 {
+		return xs[0]
+	}
+	return nil
+}
+
+// leafXs is leafX for a comma-separated list.
+func leafXs(text string) []ast.Expr {
+	fset := token.NewFileSet()
+	f, err := goparser.ParseFile(fset, "", "package p\nfunc _() {\n_ = "+text+"\n}\n", goparser.ParseComments|goparser.SkipObjectResolution)
+	if err != nil {
+		return nil
+	}
+	body := f.Decls[0].(*ast.FuncDecl).Body
+	if len(body.List) != 1 {
+		return nil
+	}
+	as, ok := body.List[0].(*ast.AssignStmt)
+	if !ok || len(as.Lhs) != 1 {
+		return nil
+	}
+	t := &textConv{file: fset.File(f.Pos())}
+	for _, g := range f.Comments {
+		t.comments = append(t.comments, g.List...)
+	}
+	lines := 0
+	ast.Inspect(as, func(n ast.Node) bool {
+		fl, ok := n.(*ast.FuncLit)
+		if ok && t.line(fl.Body.Lbrace) != t.line(fl.Body.Rbrace) {
+			lines += t.line(fl.Body.Rbrace) - t.line(fl.Body.Lbrace)
+			return false
+		}
+		return true
+	})
+	if lines != strings.Count(text, "\n") {
+		return nil
+	}
+	for _, x := range as.Rhs {
+		t.clean(x)
+	}
+	if t.ci != len(t.comments) {
+		return nil
+	}
+	return as.Rhs
+}
+
+// line is pos's line in the text, whatever //line comments it holds.
+func (t *textConv) line(pos token.Pos) int { return t.file.PositionFor(pos, false).Line }
 
 // textBody is a body written as text with its nodes.
 func textBody(text string) methodBody {
