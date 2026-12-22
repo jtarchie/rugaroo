@@ -180,7 +180,9 @@ func (c *Compiler) emitNext(reached, selected func(string) bool, kept keptCode) 
 				panic(*c.marshalErr)
 			}
 			c.marshalOut = true
-			c.out.WriteString(c.marshalCode)
+			for _, d := range c.marshalCode {
+				c.decl(d, false, "")
+			}
 		case c.marshalOut && !c.marshalLate: // last: its cases are only the classes reached by then
 			c.marshalLate = true
 			c.emitMarshalClasses(reached)

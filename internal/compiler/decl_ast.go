@@ -50,12 +50,17 @@ func funcHead(recv, name, tparams, params, results string) *ast.FuncDecl {
 
 // funcDecl writes fd with body b: printed from the tree, or its header printed before the body's text.
 func (c *Compiler) funcDecl(fd *ast.FuncDecl, b methodBody) {
+	c.funcTight(fd, b)
+	c.out.WriteString("\n")
+}
+
+// funcTight is funcDecl with no blank line after it.
+func (c *Compiler) funcTight(fd *ast.FuncDecl, b methodBody) {
 	if c.nodeOut && b.list != nil {
 		c.nodeUnit(&nodeUnit{head: fd, list: b.list, lines: b.lines})
-		c.out.WriteString("\n")
 		return
 	}
-	c.out.WriteString(funcText(fd, b) + "\n")
+	c.out.WriteString(funcText(fd, b))
 }
 
 // funcText is fd with body b, ending in one newline; a body with no tree prints its text.

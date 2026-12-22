@@ -98,7 +98,7 @@ func (c *Compiler) emitForwarders(cls *Class) {
 	for _, e := range c.publicEntries(cls) {
 		for _, s := range e.M.shadowed {
 			ps, ret := c.sig(s.e.M, c.slotEnv(s))
-			c.out.WriteString(funcText(funcHead("(self "+recv+")", s.e.M.GoName, "", ps, ret), c.adapterBody(cls, e, s)))
+			c.funcTight(c.funcHead("(self "+recv+")", s.e.M.GoName, "", ps, ret), c.adapterBody(cls, e, s))
 		}
 	}
 	if c.includerCalls(cls, "class") {

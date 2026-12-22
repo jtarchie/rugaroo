@@ -280,7 +280,7 @@ type marshalState struct {
 	marshalSeen    map[string]Type // concrete container and tuple types of values, by Ruby type: Marshal's cases (decision 137)
 	marshalGo      map[string]bool // their Go types with a case emitted
 	marshalSkipped []string        // types left out of Marshal's cases as unreached: reaching one later recompiles eagerly
-	marshalCode    string          // rbMDumpGen/rbMLoadGen, rendered when the tables go out
+	marshalCode    []ast.Decl      // rbMDumpGen/rbMLoadGen, built before the tables and written when they go out
 	marshalErr     *compileError   // a bad marshal_dump/marshal_load, raised once Marshal is reached
 	marshalAt      int             // len(marshalSeen) then
 	marshalOut     bool            // rbMDumpGen/rbMLoadGen emitted

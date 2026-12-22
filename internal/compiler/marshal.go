@@ -67,14 +67,14 @@ func (g *marshalGen) add(typ string, dump []ast.Stmt, keyed, key string, load ..
 	g.load = append(g.load, caseOf(xs(goCall("rbKeyed", "["+keyed+"]", strLit(key))), load...))
 }
 
-// text is the dump and load functions over g's cases.
-func (g *marshalGen) text(dumpName, loadName string) string {
+// decls are the dump and load functions over g's cases.
+func (c *Compiler) marshalDecls(g *marshalGen, dumpName, loadName string) []ast.Decl {
 	no := retX(id("false"))
 	dump := append(append([]ast.Stmt{caseOf(typesX("nil"), no)}, g.dump...), caseOf(nil, no))
 	none := retX(id("nil"), id("false"))
 	load := append(append([]ast.Stmt{caseOf(xs(strLit("")), none)}, g.load...), caseOf(nil, none))
-	return printDeclNode(funcOf("", dumpName, "", "w *rbMW, v any", "bool", typeSwitch("x", id("v"), dump...), retX(id("true"))), false, "") + "\n" +
-		printDeclNode(funcOf("", loadName, "", "r *rbMR, key string", "(any, bool)", &ast.SwitchStmt{Tag: id("key"), Body: &ast.BlockStmt{List: load}}), false, "") + "\n"
+	return []ast.Decl{c.funcOf("", dumpName, "", "w *rbMW, v any", "bool", typeSwitch("x", id("v"), dump...), retX(id("true"))),
+		c.funcOf("", loadName, "", "r *rbMR, key string", "(any, bool)", &ast.SwitchStmt{Tag: id("key"), Body: &ast.BlockStmt{List: load}})}
 }
 
 // prepareMarshal renders rbMDumpGen/rbMLoadGen before the tables, whose boxes and tuples its types add to, for a later round to emit once Marshal is reached.
@@ -107,7 +107,7 @@ func (c *Compiler) prepareMarshal() {
 			c.marshalHook(g, cls, hook)
 		}
 	}
-	c.marshalCode = g.text("rbMDumpGen", "rbMLoadGen")
+	c.marshalCode = c.marshalDecls(g, "rbMDumpGen", "rbMLoadGen")
 	c.marshalAt = len(c.marshalSeen)
 }
 
@@ -135,7 +135,9 @@ func (c *Compiler) emitMarshalClasses(reached func(string) bool) {
 		}
 		g.add("*"+cls.Name, []ast.Stmt{exprS(goCall("rbMDumpObj", "", w, strLit(tag), x))}, "*"+cls.Name, "o"+tag, retX(goCall("rbMLoadObj", "", r, addr(&ast.CompositeLit{Type: id(cls.Name)})), tru))
 	}
-	c.out.WriteString(g.text("rbMDumpObjGen", "rbMLoadObjGen"))
+	for _, d := range c.marshalDecls(g, "rbMDumpObjGen", "rbMLoadObjGen") {
+		c.decl(d, false, "")
+	}
 }
 
 // emitMarshalType: two Ruby types may share a Go type (an optional's box), so cases are keyed by the Go name.

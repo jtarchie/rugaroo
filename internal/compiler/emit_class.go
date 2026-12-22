@@ -239,7 +239,7 @@ func (c *Compiler) emitBridges(cls *Class, recv string) {
 			msg := &ast.BinaryExpr{X: strLit("super: no superclass method '" + m.Name + "' for "), Op: token.ADD, Y: goCall("rbDescribe", "", ast.NewIdent("self"))}
 			body = []ast.Stmt{panicX(goCall("NewNoMethodError", "", goCall("Ref", "", goCall("String", "", msg))))}
 		}
-		c.out.WriteString(printDeclNode(c.funcOf("(self "+recv+")", bridgeName(m), "", ps, ret, body...), true, ""))
+		c.declTight(c.funcOf("(self "+recv+")", bridgeName(m), "", ps, ret, body...), true)
 	}
 }
 
