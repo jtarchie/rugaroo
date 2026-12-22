@@ -324,10 +324,10 @@ func printFunc(head *ast.FuncDecl, list []ast.Stmt, lines int) (string, error) {
 func (p *placer) funcDecl(head *ast.FuncDecl, list []ast.Stmt) *ast.FuncDecl {
 	fpos := p.next()
 	body := p.block(&ast.BlockStmt{List: list}, fpos)
-	fn, ft, name := *head, *head.Type, *head.Name
+	fn, ft, name := dup(p.own, head), dup(p.own, head.Type), dup(p.own, head.Name)
 	name.NamePos, ft.Func = fpos, fpos
-	fn.Name, fn.Type, fn.Body = &name, &ft, body
-	return &fn
+	fn.Name, fn.Type, fn.Body = name, ft, body
+	return fn
 }
 
 // gofmtConfig is the printer configuration gofmt uses.

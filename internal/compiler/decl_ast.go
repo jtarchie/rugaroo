@@ -184,48 +184,49 @@ func (p *placer) decl(d ast.Decl, oneLine bool, note string) ast.Decl {
 	var out ast.Decl
 	switch d := d.(type) {
 	case *ast.FuncDecl:
-		fd, ft := *d, *d.Type
-		ft.Func, fd.Type = at, &ft
-		oneLineTypes(&ft, at)
+		fd, ft := dup(p.own, d), dup(p.own, d.Type)
+		ft.Func, fd.Type = at, ft
+		oneLineTypes(ft, at)
 		if oneLine {
-			b := *d.Body
+			b := dup(p.own, d.Body)
 			b.Lbrace, b.Rbrace = at, at
-			fd.Body = &b
+			fd.Body = b
 		} else {
 			fd.Body = p.block(d.Body, at)
 		}
-		out = &fd
+		out = fd
 	case *ast.GenDecl:
-		g := *d
+		group, specs := d.Lparen.IsValid(), d.Specs
+		g := dup(p.own, d)
 		g.TokPos = at
-		g.Specs = make([]ast.Spec, len(d.Specs))
-		if d.Lparen.IsValid() { // a group: one spec per line
+		g.Specs = make([]ast.Spec, len(specs))
+		if group { // a group: one spec per line
 			g.Lparen = at
 		}
-		for i, s := range d.Specs {
+		for i, s := range specs {
 			g.Specs[i] = s
-			if vs, ok := s.(*ast.ValueSpec); ok && d.Lparen.IsValid() {
-				v := *vs
-				name := *vs.Names[0]
+			if vs, ok := s.(*ast.ValueSpec); ok && group {
+				v := dup(p.own, vs)
+				name := dup(p.own, vs.Names[0])
 				name.NamePos = p.next()
-				v.Names = append([]*ast.Ident{&name}, vs.Names[1:]...)
-				g.Specs[i] = &v
+				v.Names = append([]*ast.Ident{name}, vs.Names[1:]...)
+				g.Specs[i] = v
 			}
 			if ts, ok := s.(*ast.TypeSpec); ok {
-				t := *ts
+				t := dup(p.own, ts)
 				t.Type = p.fields(ts.Type, at, oneLine)
-				g.Specs[i] = &t
+				g.Specs[i] = t
 			}
 			if vs, ok := g.Specs[i].(*ast.ValueSpec); ok && len(vs.Values) > 0 {
-				v := *vs
+				v := dup(p.own, vs)
 				v.Values = p.exprs(vs.Values)
-				g.Specs[i] = &v
+				g.Specs[i] = v
 			}
 		}
-		if d.Lparen.IsValid() {
+		if group {
 			g.Rparen = p.next()
 		}
-		out = &g
+		out = g
 	}
 	return out
 }
@@ -250,40 +251,41 @@ func longOneLine(fd *ast.FuncDecl) string {
 // fields places a struct's or interface's braces at open and its fields on one line or one each.
 func (p *placer) fields(typ ast.Expr, open token.Pos, oneLine bool) ast.Expr {
 	place := func(fl *ast.FieldList) *ast.FieldList {
-		c := *fl
+		list := fl.List
+		c := dup(p.own, fl)
 		c.Opening = open
-		c.List = make([]*ast.Field, len(fl.List))
-		for i, f := range fl.List {
-			g := *f
+		c.List = make([]*ast.Field, len(list))
+		for i, f := range list {
+			g := dup(p.own, f)
 			oneLineTypes(g.Type, p.here())
 			if !oneLine {
 				at := p.next()
 				oneLineTypes(g.Type, at)
 				if len(g.Names) > 0 {
-					id := *g.Names[0]
+					id := dup(p.own, g.Names[0])
 					id.NamePos = at
-					g.Names = append([]*ast.Ident{&id}, g.Names[1:]...)
+					g.Names = append([]*ast.Ident{id}, g.Names[1:]...)
 				} else {
-					g.Type = leftAt(g.Type, at)
+					g.Type = p.leftAt(g.Type, at)
 				}
 			}
-			c.List[i] = &g
+			c.List[i] = g
 		}
 		c.Closing = open
 		if !oneLine {
 			c.Closing = p.next()
 		}
-		return &c
+		return c
 	}
 	switch t := typ.(type) {
 	case *ast.StructType:
-		c := *t
+		c := dup(p.own, t)
 		c.Struct, c.Fields = open, place(t.Fields)
-		return &c
+		return c
 	case *ast.InterfaceType:
-		c := *t
+		c := dup(p.own, t)
 		c.Interface, c.Methods = open, place(t.Methods)
-		return &c
+		return c
 	}
 	return typ
 }

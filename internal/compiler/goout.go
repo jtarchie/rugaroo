@@ -18,9 +18,9 @@ type goOut struct {
 	head     *ast.File
 	decls    []ast.Decl
 	comments []*ast.CommentGroup
-	scope    *ast.Scope //nolint:staticcheck // the parser's resolution, which the pruner and the import scan read through Ident.Obj
+	scope    *ast.Scope     //nolint:staticcheck // the parser's resolution, which the pruner and the import scan read through Ident.Obj
 	unres    [][]*ast.Ident // each batch's: one growing list cost its size again in copies
-	pending  string // comments after a unit's last decl: one parse groups them with the next unit's doc comment
+	pending  string         // comments after a unit's last decl: one parse groups them with the next unit's doc comment
 	err      error
 	bad      string // the unit that did not parse, as parsed
 	parsed   map[string]ast.Expr
@@ -229,12 +229,14 @@ func (o *goOut) run(fset *token.FileSet, i int, lead string) (int, string) {
 		line, nc := p.line, len(p.comments)
 		doc := p.trivia(pending)
 		var placed ast.Decl
+		cp := &cloner{} // a copy the placer and cloner then edit in place: placing a shared tree copied it twice
+		p.own = true
 		if n := u.node; n.head != nil {
-			placed = p.funcDecl(n.head, n.list)
+			placed = p.funcDecl(cp.decl(n.head).(*ast.FuncDecl), cp.stmts(n.list))
 		} else {
-			placed = p.decl(n.decl, n.oneLine, n.note)
+			placed = p.decl(cp.decl(n.decl), n.oneLine, n.note)
 		}
-		cl := &cloner{parsed: o.parsed}
+		cl := &cloner{parsed: o.parsed, own: true}
 		d := cl.decl(placed)
 		if cl.leaf {
 			p.line, p.comments = line, p.comments[:nc]
