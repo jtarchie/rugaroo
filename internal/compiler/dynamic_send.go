@@ -1,7 +1,6 @@
 package compiler
 
 import (
-	"fmt"
 	"go/ast"
 	"go/token"
 	"maps"
@@ -23,27 +22,49 @@ func (c *Compiler) emitMarkers(marker string, classes []*Class) {
 	}
 	c.markers[marker] = true
 	checks := c.markerChecks(marker, classes)
-	c.w("func rbHas%s(recv any) bool {\n%s\treturn false\n}\n\n", marker, checks)
+	c.decl(funcOf("", "rbHas"+marker, "", "recv any", "bool", append(checks, retX(id("false")))...), false, "")
 }
 
 // markerChecks is the statements that return true when recv is one of classes: a switch on its class ID, and
 // Boolean's marker method (emitted here), since no value answers Boolean's ID.
-func (c *Compiler) markerChecks(marker string, classes []*Class) string {
-	var ids []string
-	var b strings.Builder
+func (c *Compiler) markerChecks(marker string, classes []*Class) []ast.Stmt {
+	var ids []ast.Expr
+	var out []ast.Stmt
+	recv, ok, tru := id("recv"), id("ok"), retX(id("true"))
 	for _, cls := range classes {
 		if cls == c.classes["Boolean"] { // true and false answer TrueClass's and FalseClass's IDs, never Boolean's
-			c.w("func (self %s) %s() {}\n\n", c.recvType(cls), marker)
-			fmt.Fprintf(&b, "\tif _, ok := recv.(interface{ %s() }); ok {\n\t\treturn true\n\t}\n", marker)
+			c.decl(funcOf("(self "+c.recvType(cls)+")", marker, "", "", ""), true, "")
+			out = append(out, ifThen(define(xs(id("_"), ok), &ast.TypeAssertExpr{X: recv, Type: typeX("interface{ " + marker + "() }")}), ok, tru))
 		} else {
-			ids = append(ids, strconv.Itoa(c.classID(cls)))
+			ids = append(ids, intLit(strconv.Itoa(c.classID(cls))))
 		}
 	}
 	if len(ids) > 0 {
-		b.WriteString("\tif id, ok := recv.(interface{ _ClassID() int }); ok {\n")
-		fmt.Fprintf(&b, "\t\tswitch id._ClassID() {\n\t\tcase %s:\n\t\t\treturn true\n\t\tdefault:\n\t\t}\n\t}\n", strings.Join(ids, ", "))
+		cid := id("id")
+		out = append(out, ifThen(define(xs(cid, ok), &ast.TypeAssertExpr{X: recv, Type: typeX("interface{ _ClassID() int }")}), ok,
+			&ast.SwitchStmt{Tag: methodCall(cid, "_ClassID"), Body: &ast.BlockStmt{List: []ast.Stmt{caseOf(ids, tru), caseOf(nil)}}}))
 	}
-	return b.String()
+	return out
+}
+
+// respondMissing is respond_to?'s fallback: a respond_to_missing? the receiver defines decides.
+func respondMissing(name ast.Expr) []ast.Stmt {
+	recv, r, ok := id("recv"), id("r"), id("ok")
+	return []ast.Stmt{
+		ifThen(define(xs(r, ok), &ast.TypeAssertExpr{X: recv, Type: dynIface("DynRespondToMissingQ")}), ok,
+			retX(goCall("Boolean", "", goCall("rbTruthy", "", methodCall(r, "DynRespondToMissingQ", goCall("Symbol", "", name), goCall("Boolean", "", id("priv"))))))),
+		retX(id("false")),
+	}
+}
+
+// sendMissing is a send's fallback: method_missing when the receiver defines one, else NoMethodError.
+func sendMissing() []ast.Stmt {
+	recv, name, r, ok := id("recv"), id("name"), id("r"), id("ok")
+	return []ast.Stmt{
+		ifThen(define(xs(r, ok), &ast.TypeAssertExpr{X: recv, Type: dynIface("DynMethodMissing")}), ok,
+			retX(spreadCall(selX(r, "DynMethodMissing"), spreadCall(id("append"), &ast.CompositeLit{Type: typeX("[]any"), Elts: xs(goCall("Symbol", "", name))}, id("args"))))),
+		panicX(goCall("rbNoMethod", "", name, recv, id("false"))),
+	}
 }
 
 // emitRespond emits rbRespondsName(recv, priv), backed by a
@@ -61,17 +82,16 @@ func (c *Compiler) emitRespond(name string) {
 		}
 	}
 	checks := c.markerChecks("_Responds"+gn, public) // inline: the table had this one reader, and was a function per name (decision 485)
-	c.w("func rbResponds%s(recv any, priv bool) Boolean {\n%s", gn, checks)
+	body := checks
 	if procCallNames[name] || name == "arity" || name == "to_proc" || name == "lambda?" { // a Proc is a Go func: no class table (liquid's `operation.respond_to?(:call)`, decision 331)
-		c.w("\tif rbIsProc(recv) {\n\t\treturn true\n\t}\n")
+		body = append(body, ifThen(nil, goCall("rbIsProc", "", id("recv")), retX(id("true"))))
 	}
 	if len(c.privateIn(name)) > 0 {
-		c.w("\tif priv && rbHas_Private%s(recv) {\n\t\treturn true\n\t}\n", gn)
+		body = append(body, ifThen(nil, &ast.BinaryExpr{X: id("priv"), Op: token.LAND, Y: goCall("rbHas_Private"+gn, "", id("recv"))}, retX(id("true"))))
 	}
 	delete(c.dynLazy, "respond_to_missing?") // the fallback below needs its wrappers
-	c.w("\tif r, ok := recv.(interface{ DynRespondToMissingQ(...any) any }); ok {\n")
-	c.w("\t\treturn Boolean(rbTruthy(r.DynRespondToMissingQ(Symbol(%q), Boolean(priv))))\n\t}\n", name)
-	c.w("\treturn false\n}\n\n")
+	body = append(body, respondMissing(strLit(name))...)
+	c.decl(funcOf("", "rbResponds"+gn, "", "recv any, priv bool", "Boolean", body...), false, "")
 }
 
 // allMethodNames lists every method name a computed send may name.
@@ -124,21 +144,17 @@ func (c *Compiler) symbolLiterals() map[string]bool {
 // emitNameSwitches backs send and respond_to? with computed names.
 func (c *Compiler) emitNameSwitches() {
 	if c.dynEvery { // a forwarding respond_to_missing? alone (decision 509) asks respond_to? by name and sends nothing
-		c.w("func rbSendByName(recv any, name string, how int, args ...any) any {\n\tswitch name {\n")
+		arms := make([]ast.Stmt, 0, len(c.dynNames))
 		for _, name := range slices.Sorted(slices.Values(c.dynNames)) { // name order: noting order follows what discarded emissions noted (decision 432)
-			c.w("\tcase %q:\n\t\treturn rbDyn%s(how, recv, args...)\n", name, goMethodName(name))
+			arms = append(arms, caseOf(xs(strLit(name)), retX(spreadCall(id("rbDyn"+goMethodName(name)), id("how"), id("recv"), id("args")))))
 		}
-		c.w("\t}\n\tif r, ok := recv.(interface{ DynMethodMissing(...any) any }); ok {\n")
-		c.w("\t\treturn r.DynMethodMissing(append([]any{Symbol(name)}, args...)...)\n\t}\n")
-		c.w("\tpanic(rbNoMethod(name, recv, false))\n}\n\n")
+		c.decl(funcOf("", "rbSendByName", "", "recv any, name string, how int, args ...any", "any", append([]ast.Stmt{&ast.SwitchStmt{Tag: id("name"), Body: &ast.BlockStmt{List: arms}}}, sendMissing()...)...), false, "")
 	}
-	c.w("func rbResponds_byName(recv any, name string, priv bool) Boolean {\n\tswitch name {\n")
+	arms := make([]ast.Stmt, 0, len(c.respondNames))
 	for _, name := range slices.Sorted(slices.Values(c.respondNames)) {
-		c.w("\tcase %q:\n\t\treturn rbResponds%s(recv, priv)\n", name, goMethodName(name))
+		arms = append(arms, caseOf(xs(strLit(name)), retX(goCall("rbResponds"+goMethodName(name), "", id("recv"), id("priv")))))
 	}
-	c.w("\t}\n\tif r, ok := recv.(interface{ DynRespondToMissingQ(...any) any }); ok {\n")
-	c.w("\t\treturn Boolean(rbTruthy(r.DynRespondToMissingQ(Symbol(name), Boolean(priv))))\n\t}\n")
-	c.w("\treturn false\n}\n\n")
+	c.decl(funcOf("", "rbResponds_byName", "", "recv any, name string, priv bool", "Boolean", append([]ast.Stmt{&ast.SwitchStmt{Tag: id("name"), Body: &ast.BlockStmt{List: arms}}}, respondMissing(id("name"))...)...), false, "")
 }
 
 // noteSendOn asks for rbSendOn_K and rbResponds_on_K, K the Go names of the struct classes a computed send or
@@ -213,20 +229,12 @@ func nameCases(names []string, ret func(string) ast.Expr) []ast.Stmt {
 
 // emitSendPair emits rbSend<kind>_key and rbResponds_<kind>_key: rbSendByName and rbResponds_byName over the given names only, with the same method_missing and respond_to_missing? fallbacks.
 func (c *Compiler) emitSendPair(kind, key string, sends, responds []string) {
-	recv, name, r, ok := id("recv"), id("name"), id("r"), id("ok")
-	sym := goCall("Symbol", "", name)
+	recv := id("recv")
 	body := nameCases(sends, func(n string) ast.Expr {
 		return spreadCall(id("rbDyn"+goMethodName(n)), id("how"), recv, id("args"))
 	})
-	body = append(body,
-		ifThen(define(xs(r, ok), &ast.TypeAssertExpr{X: recv, Type: dynIface("DynMethodMissing")}), ok,
-			retX(spreadCall(selX(r, "DynMethodMissing"), spreadCall(id("append"), &ast.CompositeLit{Type: typeX("[]any"), Elts: xs(sym)}, id("args"))))),
-		panicX(goCall("rbNoMethod", "", name, recv, id("false"))))
-	c.decl(funcOf("", "rbSend"+kind+"_"+key, "", "recv any, name string, how int, args ...any", "any", body...), false, "")
+	c.decl(funcOf("", "rbSend"+kind+"_"+key, "", "recv any, name string, how int, args ...any", "any", append(body, sendMissing()...)...), false, "")
 	body = nameCases(responds, func(n string) ast.Expr { return goCall("rbResponds"+goMethodName(n), "", recv, id("priv")) })
-	body = append(body,
-		ifThen(define(xs(r, ok), &ast.TypeAssertExpr{X: recv, Type: dynIface("DynRespondToMissingQ")}), ok,
-			retX(goCall("Boolean", "", goCall("rbTruthy", "", methodCall(r, "DynRespondToMissingQ", sym, goCall("Boolean", "", id("priv"))))))),
-		retX(id("false")))
+	body = append(body, respondMissing(id("name"))...)
 	c.decl(funcOf("", "rbResponds_"+strings.ToLower(kind)+"_"+key, "", "recv any, name string, priv bool", "Boolean", body...), false, "")
 }
