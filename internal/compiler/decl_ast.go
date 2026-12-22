@@ -342,6 +342,9 @@ func stmtsSize(list []ast.Stmt) int {
 			n += stmtsSize(s.Body) + len(s.List)
 		case *ast.LabeledStmt:
 			n += stmtsSize([]ast.Stmt{s.Stmt})
+		case *commentStmt:
+		default:
+			n += exprSize(s)
 		}
 	}
 	return n
@@ -440,7 +443,7 @@ func blockLit(sig string, body ...ast.Stmt) *ast.FuncLit {
 }
 
 // exprSize is the lines x's literals can span: func literal bodies and composite elements.
-func exprSize(x ast.Expr) int {
+func exprSize(x ast.Node) int {
 	n := 0
 	ast.Inspect(x, func(nd ast.Node) bool {
 		switch nd := nd.(type) {

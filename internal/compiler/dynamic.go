@@ -8,6 +8,7 @@ import (
 	"go/token"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -115,11 +116,13 @@ func (c *Compiler) emitDynGen() {
 		if len(cases) == 0 {
 			continue
 		}
-		c.w("func (self %s) %s(rbDynName string, args []any) (any, bool) {\n\tswitch rbDynName {\n", c.recvType(cls), gen)
+		arms := make([]ast.Stmt, 0, len(cases)+1)
 		for _, k := range cases {
-			c.w("\tcase %q:\n%s", k.key, okReturns(k.body))
+			arms = append(arms, caseOf(xs(strLit(k.key)), textStmts(okReturns(k.body))...))
 		}
-		c.w("\tdefault:\n\t}\n\treturn nil, false\n}\n\n") // default: gocritic rejects a one-case switch
+		arms = append(arms, caseOf(nil)) // default: gocritic rejects a one-case switch
+		c.decl(funcOf("(self "+c.recvType(cls)+")", gen, "", "rbDynName string, args []any", "(any, bool)",
+			&ast.SwitchStmt{Tag: id("rbDynName"), Body: &ast.BlockStmt{List: arms}}, retX(id("nil"), id("false"))), false, "")
 	}
 	c.dynGen = nil
 }
@@ -207,8 +210,7 @@ func (c *Compiler) emitCallTables() {
 				cases = append(cases, w)
 			}
 		}
-		c.w("func (self %s) _Call(name string, args ...any) (any, bool) {\n", c.recvType(cls))
-		call := func(w dynWrapped) string {
+		call := func(w dynWrapped) ast.Expr {
 			if w.arm != nil {
 				// the owner had its own wrapper to call here before it joined the arm: the arm's body, not rbDynX, which would keep the dispatcher and all its other arms reach in a program of typed assertions (decisions 93, 505)
 				param, typ := "_", "any"
@@ -218,25 +220,26 @@ func (c *Compiler) emitCallTables() {
 				if selfIdent.MatchString(w.arm.body) {
 					param = "self"
 				}
-				return fmt.Sprintf("func(%s %s) any {\n%s}(self)", param, typ, w.arm.body)
+				return callOf(blockLit("("+param+" "+typ+") any", textStmts(w.arm.body)...), id("self"))
 			}
 			if w.goName == "" {
-				return fmt.Sprintf("rbDyn%s(rbFCall, self, args...)", goMethodName(w.name))
+				return spreadCall(id("rbDyn"+goMethodName(w.name)), id("rbFCall"), id("self"), id("args"))
 			}
-			return "self." + w.goName + "(args...)"
+			return spreadCall(selX(id("self"), w.goName), id("args"))
 		}
+		var body []ast.Stmt
 		switch len(cases) {
 		case 0:
 		case 1: // gocritic rejects a one-case switch
-			c.w("\tif name == %q {\n\t\treturn %s, true\n\t}\n", cases[0].name, call(cases[0]))
+			body = append(body, ifThen(nil, &ast.BinaryExpr{X: id("name"), Op: token.EQL, Y: strLit(cases[0].name)}, retX(call(cases[0]), id("true"))))
 		default: // Go compiles a string switch to a search, not a chain of compares
-			c.w("\tswitch name {\n")
-			for _, w := range cases {
-				c.w("\tcase %q:\n\t\treturn %s, true\n", w.name, call(w))
+			arms := make([]ast.Stmt, len(cases))
+			for i, w := range cases {
+				arms[i] = caseOf(xs(strLit(w.name)), retX(call(w), id("true")))
 			}
-			c.w("\t}\n")
+			body = append(body, &ast.SwitchStmt{Tag: id("name"), Body: &ast.BlockStmt{List: arms}})
 		}
-		c.w("\treturn nil, false\n}\n\n")
+		c.decl(funcOf("(self "+c.recvType(cls)+")", "_Call", "", "name string, args ...any", "(any, bool)", append(body, retX(id("nil"), id("false")))...), false, "")
 	}
 }
 
@@ -383,47 +386,69 @@ func (c *Compiler) dynGoName(name string) string {
 	return gn
 }
 
-// emitDynFallback is a dispatcher's tail before NoMethodError: what a Delegator does not define its object answers, as
+// dynFallback is a dispatcher's tail before NoMethodError: what a Delegator does not define its object answers, as
 // its method_missing does (decisions 294, 295; Homebrew's `dependables.values.map(&:to_a)` of Requirements; a static
 // call is decision 118's __getobj__ rewrite instead), then the receiver's own method_missing. Every object has
 // Kernel#===, so method_missing is never reached for it.
-func (c *Compiler) emitDynFallback(name, gn string) {
+func (c *Compiler) dynFallback(name, gn string) []ast.Stmt {
 	if name == "method_missing" || name == "===" {
-		return
+		return nil
 	}
+	recv, args, ok, blk, rest := id("recv"), id("args"), id("ok"), id("blk"), id("rest")
+	redo := func(v string, from ast.Expr) ast.Stmt {
+		return ifThen(define(xs(id(v), ok), from), ok, retX(spreadCall(id("rbDyn"+gn), id("how"), id(v), args)))
+	}
+	var out []ast.Stmt
 	if name != "__getobj__" {
-		c.w("\tif o, ok := rbDelegateObj(recv); ok {\n\t\treturn rbDyn%s(how, o, args...)\n\t}\n", gn)
+		out = append(out, redo("o", goCall("rbDelegateObj", "", recv)))
 	}
 	// a tuple that reached untyped code as it is (a union member keeps its Go type, decision 150): the Array it is
-	c.w("\tif t, ok := rbTupleArray(recv); ok {\n\t\treturn rbDyn%s(how, t, args...)\n\t}\n", gn)
+	out = append(out, redo("t", goCall("rbTupleArray", "", recv)))
+	popped := func(body ...ast.Stmt) ast.Stmt {
+		return ifThen(define(xs(blk, rest), goCall("rbPopBlock", "", args)),
+			&ast.BinaryExpr{X: notNil(blk), Op: token.LAND, Y: &ast.BinaryExpr{X: goCall("len", "", rest), Op: token.EQL, Y: intLit("0")}}, body...)
+	}
+	yield := methodCall(blk, "fn", recv)
 	switch name { // Kernel's block-taking methods on a value whose class defines none of its own (a gem class defines `then`, an Array does not)
 	case "then", "yield_self":
-		c.w("\tif blk, rest := rbPopBlock(args); blk != nil && len(rest) == 0 {\n\t\treturn blk.fn(recv)\n\t}\n")
+		out = append(out, popped(retX(yield)))
 	case "tap":
-		c.w("\tif blk, rest := rbPopBlock(args); blk != nil && len(rest) == 0 {\n\t\tblk.fn(recv)\n\t\treturn recv\n\t}\n")
+		out = append(out, popped(exprS(yield), retX(recv)))
 	}
 	delete(c.dynLazy, "method_missing") // the fallback below needs its wrappers
-	c.w("\tif r, ok := recv.(interface{ DynMethodMissing(...any) any }); ok {\n")
-	c.w("\t\treturn r.DynMethodMissing(append([]any{Symbol(%q)}, args...)...)\n\t}\n", name)
+	r := id("r")
+	return append(out, ifThen(define(xs(r, ok), &ast.TypeAssertExpr{X: recv, Type: dynIface("DynMethodMissing")}), ok,
+		retX(spreadCall(selX(r, "DynMethodMissing"), spreadCall(id("append"), &ast.CompositeLit{Type: typeX("[]any"), Elts: xs(goCall("Symbol", "", strLit(name)))}, args)))))
 }
 
-// emitPrivateKernelArms emits the arms where nil, a bare Object (Object.new, main) or a Proc answers a private
+func notNil(x ast.Expr) ast.Expr { return &ast.BinaryExpr{X: x, Op: token.NEQ, Y: id("nil")} }
+
+// selfIs is self := recv and then body, the statements of an arm whose receiver answers as it is.
+func selfIs(body string) []ast.Stmt {
+	return append([]ast.Stmt{define(xs(id("self")), id("recv"))}, textStmts(body)...)
+}
+
+// privateKernelArms are the arms where nil, a bare Object (Object.new, main) or a Proc answers a private
 // Kernel/Object function (`format`, `Integer`) for a receiverless-style call (`method(:format)`, `send`), never for a
 // plain `recv.format` (how is rbCall; decision 141). kernel is the public body, whose arms already answer there.
-func (c *Compiler) emitPrivateKernelArms(name, kernel string) {
+func (c *Compiler) privateKernelArms(name, kernel string) []ast.Stmt {
 	if kernel != "" {
-		return
+		return nil
 	}
 	priv := c.privateKernelBody(name)
 	if priv == "" {
-		return
+		return nil
 	}
+	recv, ok := id("recv"), id("ok")
+	notCall := &ast.BinaryExpr{X: id("how"), Op: token.NEQ, Y: id("rbCall")}
+	var out []ast.Stmt
 	_, conv := nilConversions[name]
 	_, op := nilOps[name]
 	if !conv && !op { // those already answered nil above
-		c.w("\tif recv == nil && how != rbCall {\n\t\tself := recv\n%s\t}\n", priv)
+		out = append(out, ifThen(nil, &ast.BinaryExpr{X: isNilX(recv), Op: token.LAND, Y: notCall}, selfIs(priv)...))
 	}
-	c.w("\tif _, ok := recv.(*Object); (ok || rbIsProc(recv)) && how != rbCall {\n\t\tself := recv\n%s\t}\n", priv)
+	bare := &ast.ParenExpr{X: &ast.BinaryExpr{X: ok, Op: token.LOR, Y: goCall("rbIsProc", "", recv)}}
+	return append(out, ifThen(define(xs(id("_"), ok), &ast.TypeAssertExpr{X: recv, Type: typeX("*Object")}), &ast.BinaryExpr{X: bare, Op: token.LAND, Y: notCall}, selfIs(priv)...))
 }
 
 // emitDynName emits rbDynName(how, recv, args...): the public wrapper, the
@@ -456,54 +481,63 @@ func (c *Compiler) emitDynName(name string) {
 		return true
 	})
 	gen := fmt.Sprintf("_DynGen%d", c.dynGenRound)
-	c.w("func rbDyn%s(how int, recv any, args ...any) any {\n", gn)
-	// the arms go first: their class IDs are exact, and a class they serve
-	// may still embed its parent's DynX, promoted by Go with the parent as self
-	c.emitDynArms(shared)
-	c.w("\tif r, ok := recv.(interface{ Dyn%s(...any) any }); ok {\n\t\treturn r.Dyn%s(args...)\n\t}\n", gn, gn)
+	recv, args, ok, r, v, s := id("recv"), id("args"), id("ok"), id("r"), id("v"), id("s")
+	notCall := &ast.BinaryExpr{X: id("how"), Op: token.NEQ, Y: id("rbCall")}
+	asserted := func(typ string) ast.Stmt { return define(xs(r, ok), &ast.TypeAssertExpr{X: recv, Type: typeX(typ)}) }
+	found := func(call ast.Expr) ast.Stmt { return ifThen(define(xs(v, ok), call), ok, retX(v)) }
+	// the arms go first: their class IDs are exact, and a class they serve may still embed its parent's DynX, promoted by Go with the parent as self
+	body := dynArms(shared)
+	body = append(body, ifThen(asserted("interface{ Dyn"+gn+"(...any) any }"), ok, retX(spreadCall(selX(r, "Dyn"+gn), args))))
 	if fn := seqNames[name]; fn != "" {
-		c.w("\tif s, ok := recv.(rbView); ok {\n\t\tif v, ok := %s(%q, s, args); ok {\n\t\t\treturn v\n\t\t}\n\t}\n", fn, name)
+		body = append(body, ifThen(define(xs(s, ok), &ast.TypeAssertExpr{X: recv, Type: id("rbView")}), ok, found(goCall(fn, "", strLit(name), s, args))))
 	}
 	if fn := hashViewNames[name]; fn != "" {
-		c.w("\tif s, ok := recv.(rbHashView); ok {\n\t\tif v, ok := %s(%q, s, args); ok {\n\t\t\treturn v\n\t\t}\n\t}\n", fn, name)
+		body = append(body, ifThen(define(xs(s, ok), &ast.TypeAssertExpr{X: recv, Type: id("rbHashView")}), ok, found(goCall(fn, "", strLit(name), s, args))))
 	}
+	genIface := "interface{ " + gen + "(string, []any) (any, bool) }"
 	if genPublic {
-		c.w("\tif r, ok := recv.(interface{ %s(string, []any) (any, bool) }); ok {\n\t\tif v, ok := r.%s(%q, args); ok {\n\t\t\treturn v\n\t\t}\n\t}\n", gen, gen, name)
+		body = append(body, ifThen(asserted(genIface), ok, found(methodCall(r, gen, strLit(name), args))))
 	}
 	if procCallNames[name] { // Proc#call's aliases, as the typed path (genProcCall) has them
-		c.w("\tif r, ok := rbDyn_procCall(recv, args); ok {\n\t\treturn r\n\t}\n")
+		body = append(body, ifThen(define(xs(r, ok), goCall("rbDyn_procCall", "", recv, args)), ok, retX(r)))
 	}
 	if moduleCmpNames[name] { // a class object's ancestry test, as the typed path (moduleCmp) has it: no Module method answers it
-		c.w("\tif rbDescOf(recv) != nil && len(args) == 1 {\n\t\tif r := rbModuleCmp(recv, args[0], %t, %t); r != nil {\n\t\t\treturn *r\n\t\t}\n\t\treturn nil\n\t}\n", name[0] == '>', len(name) == 2)
+		cmp := goCall("rbModuleCmp", "", recv, &ast.IndexExpr{X: args, Index: intLit("0")}, id(strconv.FormatBool(name[0] == '>')), id(strconv.FormatBool(len(name) == 2)))
+		body = append(body, ifThen(nil, &ast.BinaryExpr{X: notNil(goCall("rbDescOf", "", recv)), Op: token.LAND, Y: &ast.BinaryExpr{X: goCall("len", "", args), Op: token.EQL, Y: intLit("1")}},
+			ifThen(define(xs(r), cmp), notNil(r), retX(&ast.StarExpr{X: r})),
+			retX(id("nil"))))
 	}
-	kernel := c.nilKernelBody(name) // built once: a body that cannot cross `any` warns
+	kernel := c.nilKernelBody(name) // built once: a body that cannot cross any warns
+	arity := func(lo, hi int) ast.Stmt {
+		return exprS(goCall("rbArity", "", goCall("len", "", args), intLit(strconv.Itoa(lo)), intLit(strconv.Itoa(hi))))
+	}
 	if m := c.classes["NilClass"].Methods[name]; m != nil && m.File != nil && !m.File.isPrelude() {
 		// a reopened NilClass answers nil before Object/Kernel, as markerCall does for a typed nil (decision 281)
-		c.w("\tif recv == nil {\n\t\treturn (*NilClass)(nil).Dyn%s(args...)\n\t}\n", gn)
+		body = append(body, ifThen(nil, isNilX(recv), retX(spreadCall(selX(callOf(&ast.ParenExpr{X: typeX("*NilClass")}, id("nil")), "Dyn"+gn), args))))
 	}
 	if v, ok := nilConversions[name]; ok {
-		c.w("\tif recv == nil {\n\t\trbArity(len(args), 0, 0)\n\t\treturn %s\n\t}\n", v)
+		body = append(body, ifThen(nil, isNilX(recv), arity(0, 0), retX(goExpr(v))))
 	} else if op, ok := nilOps[name]; ok {
-		c.w("\tif recv == nil {\n\t\trbArity(len(args), %d, %d)\n\t\treturn %s\n\t}\n", op.min, op.max, op.code)
+		body = append(body, ifThen(nil, isNilX(recv), arity(op.min, op.max), retX(goExpr(op.code))))
 	} else if kernel != "" {
-		c.w("\tif recv == nil {\n\t\tself := recv\n%s\t}\n", kernel)
+		body = append(body, ifThen(nil, isNilX(recv), selfIs(kernel)...))
 	}
 	if kernel != "" { // a bare Object (Object.new, main) has only Kernel's and Object's methods; so has a Proc, a Go func (decision 241)
-		c.w("\tif _, ok := recv.(*Object); ok || rbIsProc(recv) {\n\t\tself := recv\n%s\t}\n", kernel)
+		body = append(body, ifThen(define(xs(id("_"), ok), &ast.TypeAssertExpr{X: recv, Type: typeX("*Object")}), &ast.BinaryExpr{X: ok, Op: token.LOR, Y: goCall("rbIsProc", "", recv)}, selfIs(kernel)...))
 	}
-	c.emitPrivateKernelArms(name, kernel)
-	c.emitBasicObjectArm(name, kernel)
+	body = append(body, c.privateKernelArms(name, kernel)...)
+	body = append(body, c.basicObjectArm(name, kernel)...)
 	if hidden {
-		c.w("\tif r, ok := recv.(interface{ _Dyn%s(...any) any }); ok && how != rbCall {\n\t\treturn r._Dyn%s(args...)\n\t}\n", gn, gn)
+		body = append(body, ifThen(asserted("interface{ _Dyn"+gn+"(...any) any }"), &ast.BinaryExpr{X: ok, Op: token.LAND, Y: notCall}, retX(spreadCall(selX(r, "_Dyn"+gn), args))))
 	}
 	if genPrivate {
-		c.w("\tif r, ok := recv.(interface{ %s(string, []any) (any, bool) }); ok && how != rbCall {\n\t\tif v, ok := r.%s(%q, args); ok {\n\t\t\treturn v\n\t\t}\n\t}\n", gen, gen, dynPrivKey+name)
+		body = append(body, ifThen(asserted(genIface), &ast.BinaryExpr{X: ok, Op: token.LAND, Y: notCall}, found(methodCall(r, gen, strLit(dynPrivKey+name), args))))
 	}
-	c.emitDynFallback(name, gn)
+	body = append(body, c.dynFallback(name, gn)...)
 	if hidden {
-		c.w("\tif rbHas_Private%s(recv) {\n\t\tpanic(rbPrivateMethod(%q, recv))\n\t}\n", gn, name)
+		body = append(body, ifThen(nil, goCall("rbHas_Private"+gn, "", recv), panicX(goCall("rbPrivateMethod", "", strLit(name), recv))))
 	}
-	c.emitDynTail(name)
+	c.decl(funcOf("", "rbDyn"+gn, "", "how int, recv any, args ...any", "any", append(body, dynTail(name)...)...), false, "")
 	for _, w := range own {
 		c.emitDynWrapper(w.cls, w.e, name, w.private, w.body)
 	}
@@ -523,28 +557,29 @@ var procCallNames = map[string]bool{"call": true, "[]": true, "yield": true, "==
 
 var moduleCmpNames = map[string]bool{"<": true, "<=": true, ">": true, ">=": true}
 
-// emitDynTail ends a dispatcher: what every receiver answers by Kernel when nothing above did, else NoMethodError.
-func (c *Compiler) emitDynTail(name string) {
+// dynTail ends a dispatcher: what every receiver answers by Kernel when nothing above did, else NoMethodError.
+func dynTail(name string) []ast.Stmt {
+	recv, arg := id("recv"), &ast.IndexExpr{X: id("args"), Index: intLit("0")}
+	arity := exprS(goCall("rbArity", "", goCall("len", "", id("args")), intLit("1"), intLit("1")))
 	switch name {
 	case "===":
 		// Kernel#===: == unless its class defines one.
 		// ponytail: a class object held untyped gets ==, not Module#=== (is_a?);
 		// needs a generated per-metaclass instance check.
-		c.w("\trbArity(len(args), 1, 1)\n\treturn Boolean(rbEq[any](recv, args[0]))\n}\n\n")
+		return []ast.Stmt{arity, retX(goCall("Boolean", "", goCall("rbEq", "[any]", recv, arg)))}
 	case "eql?", "equal?":
 		// Kernel's, on what defines none: a class object held untyped (the ast gem's `self.class.eql?(other.class)`;
 		// decision 497) compares by identity, as rbKeyEql does
-		c.w("\trbArity(len(args), 1, 1)\n\treturn Boolean(rbKeyEql(recv, args[0]))\n}\n\n")
-	default:
-		c.w("\tpanic(rbNoMethod(%q, recv, how == rbVCall))\n}\n\n", name)
+		return []ast.Stmt{arity, retX(goCall("Boolean", "", goCall("rbKeyEql", "", recv, arg)))}
 	}
+	return []ast.Stmt{panicX(goCall("rbNoMethod", "", strLit(name), recv, &ast.BinaryExpr{X: id("how"), Op: token.EQL, Y: id("rbVCall")}))}
 }
 
-// emitBasicObjectArm is a dispatcher's arm for a bare BasicObject (BasicObject.new): it answers __id__, which the
+// basicObjectArm is a dispatcher's arm for a bare BasicObject (BasicObject.new): it answers __id__, which the
 // dispatchers' class arms skip (#199).
-func (c *Compiler) emitBasicObjectArm(name, kernel string) {
+func (c *Compiler) basicObjectArm(name, kernel string) []ast.Stmt {
 	if bo := c.classes["BasicObject"]; kernel == "" || name != "__id__" || bo.Methods[name] == nil {
-		return
+		return nil
 	}
-	c.w("\tif _, ok := recv.(*BasicObject); ok {\n\t\tself := recv\n%s\t}\n", kernel)
+	return []ast.Stmt{ifThen(define(xs(id("_"), id("ok")), &ast.TypeAssertExpr{X: id("recv"), Type: typeX("*BasicObject")}), id("ok"), selfIs(kernel)...)}
 }

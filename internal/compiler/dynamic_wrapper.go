@@ -379,7 +379,7 @@ func (c *Compiler) shareableClass(w dynWrapper, name string) bool {
 // take it. A class resolves the name one way, so the public and private arms' IDs are disjoint; a private arm serves
 // only a call that may reach private methods (decision 485: one switch, where two cost every public receiver of a
 // name with private arms a second assertion).
-func (c *Compiler) emitDynArms(arms []*dynArm) {
+func dynArms(arms []*dynArm) []ast.Stmt {
 	cases := slices.Clone(arms)
 	slices.SortStableFunc(cases, func(a, b *dynArm) int { // public first, as when they were two switches
 		switch {
@@ -391,31 +391,34 @@ func (c *Compiler) emitDynArms(arms []*dynArm) {
 		return 1
 	})
 	if len(cases) == 0 {
-		return
+		return nil
 	}
-	c.w("\tif id, ok := recv.(interface{ _ClassID() int }); ok {\n")
-	arm := func(a *dynArm) {
+	recv, self, ok, cid := id("recv"), id("self"), id("ok"), id("id")
+	arm := func(a *dynArm) []ast.Stmt {
+		body := textStmts(a.body)
 		switch {
 		case a.iface != "":
-			c.w("\tif self, ok := recv.(%s); ok {\n%s}\n", a.iface, a.body)
+			return []ast.Stmt{ifThen(define(xs(self, ok), &ast.TypeAssertExpr{X: recv, Type: typeX(a.iface)}), ok, body...)}
 		case selfIdent.MatchString(a.body):
-			c.w("\tself := recv\n%s", a.body)
-		default:
-			c.w("%s", a.body)
+			return append([]ast.Stmt{define(xs(self), recv)}, body...)
 		}
+		return body
 	}
-	c.w("\tswitch id._ClassID() {\n")
+	clauses := make([]ast.Stmt, 0, len(cases)+1)
 	for _, a := range cases {
-		c.w("\tcase %s:\n", strings.Join(a.ids, ", "))
-		if a.private {
-			c.w("\tif how != rbCall {\n")
+		ids := make([]ast.Expr, len(a.ids))
+		for i, s := range a.ids {
+			ids[i] = intLit(s)
 		}
-		arm(a)
+		body := arm(a)
 		if a.private {
-			c.w("\t}\n")
+			body = []ast.Stmt{ifThen(nil, &ast.BinaryExpr{X: id("how"), Op: token.NEQ, Y: id("rbCall")}, body...)}
 		}
+		clauses = append(clauses, caseOf(ids, body...))
 	}
-	c.w("\tdefault:\n\t}\n\t}\n") // default: gocritic rejects a one-case switch; Go compiles the cases to a binary search
+	clauses = append(clauses, caseOf(nil)) // default: gocritic rejects a one-case switch; Go compiles the cases to a binary search
+	return []ast.Stmt{ifThen(define(xs(cid, ok), &ast.TypeAssertExpr{X: recv, Type: typeX("interface{ _ClassID() int }")}), ok,
+		&ast.SwitchStmt{Tag: methodCall(cid, "_ClassID"), Body: &ast.BlockStmt{List: clauses}})}
 }
 
 // dynWrapperBodyOrWarn is cls's wrapper body for e, or "" with a warning
@@ -451,7 +454,7 @@ func (c *Compiler) emitDynWrapper(cls *Class, e *entry, name string, private boo
 	if cls.RubyName == "Boolean" {
 		body = c.boolMarkerBody(name, prefix, body)
 	}
-	c.w("func (self %s) %s%s(args ...any) any {\n%s}\n\n", c.recvType(cls), prefix, goMethodName(name), body)
+	c.funcDecl(funcHead("(self "+c.recvType(cls)+")", prefix+goMethodName(name), "", "args ...any", "any"), textBody(body))
 	c.dynWrapped[cls] = append(c.dynWrapped[cls], dynWrapped{name: name, goName: prefix + goMethodName(name), own: !e.M.File.isPrelude()})
 }
 
