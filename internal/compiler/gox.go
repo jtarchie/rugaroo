@@ -42,7 +42,7 @@ func goCall(name, targs string, args ...ast.Expr) *ast.CallExpr {
 	if t, ok := strings.CutPrefix(targs, "["); ok {
 		fun = &ast.IndexExpr{X: fun, Index: leaf(strings.TrimSuffix(t, "]"))}
 	}
-	return &ast.CallExpr{Fun: fun, Args: nonNil(args)}
+	return newCall(fun, args)
 }
 
 // freeCall is name[targs](recv, args), args the rendered argument list.
@@ -52,7 +52,8 @@ func freeCall(name, targs, recv, args string) *ast.CallExpr {
 
 // freeCallN is freeCall with the receiver and each argument a node.
 func freeCallN(name, targs string, recv ast.Expr, args []ast.Expr) *ast.CallExpr {
-	return goCall(name, targs, append(append(make([]ast.Expr, 0, 1+len(args)), recv), args...)...)
+	var buf [4]ast.Expr // goCall copies the list, so a short one needs no allocation
+	return goCall(name, targs, append(append(buf[:0], recv), args...)...)
 }
 
 // argsCall appends argNames' list to call, a name each, spreading a trailing "x...": one leaf for the list would send the declaration back to the parser.
@@ -89,7 +90,7 @@ func renderAll(xs []ast.Expr) []string {
 
 // methodCall is recv.name(args...).
 func methodCall(recv ast.Expr, name string, args ...ast.Expr) *ast.CallExpr {
-	return &ast.CallExpr{Fun: &ast.SelectorExpr{X: recv, Sel: leaf(name)}, Args: nonNil(args)}
+	return newCall(&ast.SelectorExpr{X: recv, Sel: leaf(name)}, args)
 }
 
 // callee is the function a call names, the generic one without its type arguments.
@@ -547,7 +548,50 @@ func xOf(e expr) ast.Expr {
 
 // callOf is fun(args...).
 func callOf(fun ast.Expr, args ...ast.Expr) *ast.CallExpr {
-	return &ast.CallExpr{Fun: fun, Args: nonNil(args)}
+	return newCall(fun, args)
+}
+
+// newCall is fun(args) without args' nils, the call and its list allocated together; it keeps no reference to args, so a caller's variadic list stays on its stack.
+func newCall(fun ast.Expr, args []ast.Expr) *ast.CallExpr {
+	n := 0
+	for _, a := range args {
+		if a != nil {
+			n++
+		}
+	}
+	var c *ast.CallExpr
+	var xs []ast.Expr
+	switch n {
+	case 0:
+		return &ast.CallExpr{Fun: fun}
+	case 1:
+		p := &struct {
+			c  ast.CallExpr
+			xs [1]ast.Expr
+		}{}
+		c, xs = &p.c, p.xs[:0]
+	case 2:
+		p := &struct {
+			c  ast.CallExpr
+			xs [2]ast.Expr
+		}{}
+		c, xs = &p.c, p.xs[:0]
+	case 3:
+		p := &struct {
+			c  ast.CallExpr
+			xs [3]ast.Expr
+		}{}
+		c, xs = &p.c, p.xs[:0]
+	default:
+		c, xs = &ast.CallExpr{}, make([]ast.Expr, 0, n)
+	}
+	for _, a := range args {
+		if a != nil {
+			xs = append(xs, a)
+		}
+	}
+	c.Fun, c.Args = fun, xs
+	return c
 }
 
 // nonNil drops the nil an empty rendered argument (goExpr("")) left in a list; go/printer cannot print one.
