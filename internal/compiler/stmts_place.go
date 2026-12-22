@@ -121,8 +121,8 @@ func (p *placer) stmt(s ast.Stmt) ast.Stmt {
 			return &c
 		}
 		if s.List != nil { // an empty non-nil list prints case : instead of default:
-			c.List = make([]ast.Expr, len(s.List))
-			for i, x := range s.List {
+			c.List = p.exprs(s.List)
+			for i, x := range c.List {
 				c.List[i] = oneLineType(x, at)
 			}
 		}
