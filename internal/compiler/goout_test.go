@@ -47,32 +47,38 @@ func TestGoOutMatchesOneParse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	print := func(fs *token.FileSet, f *ast.File) string {
-		var buf bytes.Buffer
-		err := format.Node(&buf, fs, f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return buf.String()
+	var buf bytes.Buffer
+	err = format.Node(&buf, fsA, a)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if pa, pb := print(fsA, a), print(fsB, b); pa != pb {
-		t.Fatalf("printed output differs:\n%s", firstDiff(pa, pb))
+	pb, err := printChunks(fsB, b, func(p token.Pos) int { return o.vline(fsB, p) })
+	if err != nil {
+		t.Fatal(err)
 	}
-	res := func(f *ast.File) []string {
+	if pa := buf.String(); pa != string(pb) {
+		t.Fatalf("printed output differs:\n%s", firstDiff(pa, string(pb)))
+	}
+	res := func(f *ast.File, where func(token.Pos) string) []string {
 		var out []string
 		ast.Inspect(f, func(n ast.Node) bool {
 			if id, ok := n.(*ast.Ident); ok {
 				at := "unresolved"
 				if id.Obj != nil {
-					at = strconv.Itoa(int(id.Obj.Pos()))
+					at = where(id.Obj.Pos())
 				}
-				out = append(out, id.Name+"@"+strconv.Itoa(int(id.Pos()))+"->"+at)
+				out = append(out, id.Name+"@"+where(id.Pos())+"->"+at)
 			}
 			return true
 		})
 		return out
 	}
-	ra, rb := res(a), res(b)
+	ra := res(a, func(p token.Pos) string {
+		return strconv.Itoa(fsA.PositionFor(p, false).Line) + ":" + strconv.Itoa(fsA.PositionFor(p, false).Column)
+	})
+	rb := res(b, func(p token.Pos) string {
+		return strconv.Itoa(o.vline(fsB, p)) + ":" + strconv.Itoa(fsB.PositionFor(p, false).Column)
+	})
 	if len(ra) != len(rb) {
 		t.Fatalf("%d idents, want %d", len(rb), len(ra))
 	}

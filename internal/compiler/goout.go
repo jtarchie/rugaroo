@@ -12,8 +12,8 @@ import (
 // goOut places parsed units in one position space so that text and, later, built nodes print and prune as one file (decision 587).
 type goOut struct {
 	units    []string // emitted, parsed by file(): an emitProgram that redo discards costs no parse
-	size     int      // bytes added so far
-	lines    []int    // line-start offsets of the whole text
+	line     int      // lines of the whole text so far
+	delta    map[*token.File]int
 	head     *ast.File
 	decls    []ast.Decl
 	comments []*ast.CommentGroup
@@ -37,13 +37,9 @@ func (o *goOut) add(src string) {
 }
 
 // text carries its package clause in place (pre bytes) because ParseFile copies a string source but not a []byte one.
-func (o *goOut) parse(text []byte, pre int, holdTail bool) {
+func (o *goOut) parse(fset *token.FileSet, text []byte, pre int, holdTail bool) {
 	if len(text) == pre || o.err != nil {
 		return
-	}
-	fset := token.NewFileSet()
-	if pre > 0 {
-		fset.AddFile("", o.size-pre, 0) // the next base puts the unit's own bytes at offset o.size of the whole text
 	}
 	f, err := goparser.ParseFile(fset, "main.go", text, goparser.ParseComments)
 	if err != nil {
@@ -61,15 +57,19 @@ func (o *goOut) parse(text []byte, pre int, holdTail bool) {
 			src, o.pending, comments = src[:cut], string(src[cut:]), comments[:i]
 		}
 	}
-	for _, l := range fset.File(f.Package).Lines() { // the scanner's table, not a second pass over the text
+	tf := fset.File(f.Package)
+	if o.delta == nil {
+		o.delta = map[*token.File]int{}
+	}
+	o.delta[tf] = o.line + 1 - tf.PositionFor(tf.Pos(pre), false).Line
+	for _, l := range tf.Lines() { // the scanner's table, not a second pass over the text
 		if l >= pre && l < pre+len(src) {
-			o.lines = append(o.lines, o.size+l-pre)
+			o.line++
 		}
 	}
 	if o.head == nil {
 		o.head, o.scope = f, ast.NewScope(nil)
 	}
-	o.size += len(src)
 	o.decls = append(o.decls, f.Decls...)
 	o.comments = append(o.comments, comments...)
 	for name, obj := range f.Scope.Objects { // the parser keeps a redeclaration's first object
@@ -80,7 +80,7 @@ func (o *goOut) parse(text []byte, pre int, holdTail bool) {
 	o.unres = append(o.unres, f.Unresolved...)
 }
 
-// file is the whole program as one parse would give it, its text registered in fset as main.go.
+// file is the whole program as one parse would give it, each batch its own token.File in fset.
 func (o *goOut) file(fset *token.FileSet) (*ast.File, error) {
 	var buf []byte // one parse per batch, reused: a parse per method cost +10% of a small program's format phase
 	start := func() int {
@@ -96,25 +96,17 @@ func (o *goOut) file(fset *token.FileSet) (*ast.File, error) {
 	for _, u := range o.units {
 		buf = append(buf, u...)
 		if len(buf)-pre >= goOutBatch {
-			o.parse(buf, pre, true)
+			o.parse(fset, buf, pre, true)
 			pre = start()
 		}
 	}
-	o.parse(buf, pre, false)
+	o.parse(fset, buf, pre, false)
 	o.units, o.pending = nil, ""
 	if o.err != nil {
 		return nil, o.err
 	}
 	if o.head == nil {
 		return nil, errors.New("no package clause emitted")
-	}
-	tf := fset.AddFile("main.go", -1, o.size)
-	lines := o.lines
-	for len(lines) > 0 && lines[len(lines)-1] >= o.size {
-		lines = lines[:len(lines)-1]
-	}
-	if !tf.SetLines(lines) {
-		return nil, errors.New("bad line table")
 	}
 	var unres []*ast.Ident
 	for _, id := range o.unres { // what one parse resolves at the end of the file: a name another unit declares
@@ -125,6 +117,12 @@ func (o *goOut) file(fset *token.FileSet) (*ast.File, error) {
 		unres = append(unres, id)
 	}
 	h := o.head
-	return &ast.File{Doc: h.Doc, Package: h.Package, Name: h.Name, Decls: o.decls, FileStart: h.FileStart, FileEnd: token.Pos(tf.Base() + o.size),
+	return &ast.File{Doc: h.Doc, Package: h.Package, Name: h.Name, Decls: o.decls, FileStart: h.FileStart, FileEnd: token.Pos(fset.Base() - 1),
 		Scope: o.scope, Unresolved: unres, Comments: o.comments}, nil
+}
+
+// vline is pos's line in the text one parse of every batch would read: the line go/printer's layout of the whole file saw.
+func (o *goOut) vline(fset *token.FileSet, pos token.Pos) int {
+	tf := fset.File(pos)
+	return tf.PositionFor(pos, false).Line + o.delta[tf]
 }

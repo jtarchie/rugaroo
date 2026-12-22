@@ -7,6 +7,7 @@ import (
 	"go/ast"
 	"go/format"
 	"go/parser"
+	"go/printer"
 	"go/scanner"
 	"go/token"
 	"maps"
@@ -184,12 +185,11 @@ func formatGo(units *goOut, lazy map[string]bool, next func(reached, selected fu
 		return nil, err
 	}
 	used := usedStdImports([]ast.Node{f})
-	var buf bytes.Buffer
-	err = format.Node(&buf, fset, f)
+	buf, err := printChunks(fset, f, func(p token.Pos) int { return units.vline(fset, p) })
 	if err != nil {
 		return nil, fmt.Errorf("gofmt: %w", err)
 	}
-	out := tidyBraces(buf.Bytes())
+	out := tidyBraces(buf)
 	if len(used) == 0 {
 		return out, nil
 	}
@@ -211,6 +211,154 @@ func formatGo(units *goOut, lazy map[string]bool, next func(reached, selected fu
 	pkg := bytes.Index(out, []byte("package "+f.Name.Name+"\n"))
 	at := pkg + len("package "+f.Name.Name+"\n")
 	return slices.Concat(out[:at], []byte(imp.String()), out[at:]), nil
+}
+
+// gofmtNumbers is gofmt's printer configuration with format.Node's normalization of number literals (the printer's unexported 1<<30 mode bit).
+var gofmtNumbers = printer.Config{Mode: printer.UseSpaces | printer.TabIndent | printer.Mode(1<<30), Tabwidth: 8}
+
+// chunkEnd is the first or last thing a chunk prints: a declaration or a comment group.
+type chunkEnd struct {
+	pos  token.Pos // a comment's last line's start, or a declaration's end
+	decl ast.Decl
+}
+
+// chunk is a run of declarations and comments in one token.File.
+type chunk struct {
+	file        *token.File
+	decls       []ast.Decl
+	comments    []*ast.CommentGroup
+	first, last chunkEnd
+}
+
+// chunksOf splits f into its token.Files' runs, in order.
+func chunksOf(fset *token.FileSet, f *ast.File) []*chunk {
+	var out []*chunk
+	at := func(pos token.Pos, e chunkEnd) *chunk {
+		tf := fset.File(pos)
+		if len(out) == 0 || out[len(out)-1].file != tf {
+			out = append(out, &chunk{file: tf, first: e})
+		}
+		c := out[len(out)-1]
+		if e.pos > c.last.pos {
+			c.last = e
+		}
+		return c
+	}
+	comment := func(cg *ast.CommentGroup) {
+		c := at(cg.Pos(), chunkEnd{pos: cg.List[len(cg.List)-1].Pos()})
+		c.comments = append(c.comments, cg)
+	}
+	ci := 0
+	for _, d := range f.Decls {
+		for ; ci < len(f.Comments) && f.Comments[ci].Pos() < d.Pos(); ci++ {
+			comment(f.Comments[ci])
+		}
+		c := at(d.Pos(), chunkEnd{pos: d.End(), decl: d})
+		c.decls = append(c.decls, d)
+	}
+	for _, cg := range f.Comments[ci:] {
+		comment(cg)
+	}
+	return out
+}
+
+// printChunks prints f as format.Node would, a token.File's run at a time: go/printer compares comment offsets only within one file (decision 587).
+func printChunks(fset *token.FileSet, f *ast.File, vline func(token.Pos) int) ([]byte, error) {
+	var out, tmp bytes.Buffer
+	var prev chunkEnd
+	prevTok := token.ILLEGAL // the last declaration printed's, as go/printer's declList compares them
+	for _, c := range chunksOf(fset, f) {
+		sub := &ast.File{Package: c.file.Pos(0), Name: &ast.Ident{NamePos: c.file.Pos(0), Name: f.Name.Name}, Decls: c.decls, Comments: c.comments}
+		head := c.file == fset.File(f.Package)
+		if head {
+			sub.Package, sub.Name = f.Package, f.Name
+		}
+		tmp.Reset()
+		err := gofmtNumbers.Fprint(&tmp, fset, sub)
+		if err != nil {
+			return nil, fmt.Errorf("printing: %w", err)
+		}
+		b := tmp.Bytes()
+		if !head {
+			b = bytes.TrimLeft(bytes.TrimPrefix(b, []byte("package "+f.Name.Name)), "\n")
+		}
+		switch {
+		case head || out.Len() == 0:
+		case chunkBlank(fset, prev, c.first, prevTok, vline):
+			out.WriteByte('\n')
+		default:
+			b, err = alignSeam(&out, b)
+			if err != nil {
+				return nil, err
+			}
+		}
+		out.Write(b)
+		prev = c.last
+		if len(c.decls) > 0 {
+			prevTok = declTok(c.decls[len(c.decls)-1])
+		}
+	}
+	return out.Bytes(), nil
+}
+
+// chunkBlank: go/printer puts a blank line between x and y, printed in one call (printer.go's linebreak, writeCommentPrefix, writeCommentSuffix and print).
+func chunkBlank(fset *token.FileSet, x, y chunkEnd, prevTok token.Token, vline func(token.Pos) int) bool {
+	switch {
+	case x.decl != nil && y.decl != nil:
+		return vline(y.decl.Pos())-vline(x.pos) >= 2 || declTok(y.decl) != prevTok
+	case x.decl != nil: // the first comment of a group after a declaration: the line break it drops counts again
+		return true
+	case y.decl != nil: // one line break after the comment, and one more for a blank line in the layout
+		return vline(y.decl.Pos())-vline(x.pos) >= 2
+	case fset.File(x.pos).Name() != fset.File(y.pos).Name():
+		return true
+	}
+	return vline(y.pos)-vline(x.pos) >= 2
+}
+
+// alignSeam gofmts again the one-line declarations meeting at a seam with no blank line: go/printer aligns their bodies and comments as one block.
+func alignSeam(out *bytes.Buffer, b []byte) ([]byte, error) {
+	o := out.Bytes()
+	up := len(o)
+	for up > 0 {
+		i := bytes.LastIndexByte(o[:up-1], '\n') + 1
+		if !oneLineDecl(o[i:up]) {
+			break
+		}
+		up = i
+	}
+	down := 0
+	for down < len(b) {
+		j := bytes.IndexByte(b[down:], '\n') + down + 1
+		if j == down || !oneLineDecl(b[down:j]) || j < len(b) && strings.IndexByte("\t })", b[j]) >= 0 {
+			break
+		}
+		down = j
+	}
+	if up == len(o) || down == 0 {
+		return b, nil
+	}
+	block := slices.Concat([]byte("package p\n\n"), o[up:], b[:down])
+	got, err := format.Source(block)
+	if err != nil {
+		return nil, fmt.Errorf("aligning a seam: %w", err)
+	}
+	out.Truncate(up)
+	return slices.Concat(bytes.TrimPrefix(got, []byte("package p\n\n")), b[down:]), nil
+}
+
+func oneLineDecl(line []byte) bool {
+	return bytes.HasPrefix(line, []byte("func ")) || bytes.HasPrefix(line, []byte("type ")) || bytes.HasPrefix(line, []byte("var ")) || bytes.HasPrefix(line, []byte("const "))
+}
+
+func declTok(d ast.Decl) token.Token {
+	switch d := d.(type) {
+	case *ast.GenDecl:
+		return d.Tok
+	case *ast.FuncDecl:
+		return token.FUNC
+	}
+	return token.ILLEGAL
 }
 
 // cgoImport is `import "C"` under its preamble as line comments; a `// rugaroo:if Name` ... `// rugaroo:end` section
