@@ -116,9 +116,9 @@ func (f *fctx) zipLoopHead(m *Method, recv expr, codes []string, gp string) (ast
 	cur := ast.Expr(selX(goExpr(xa), "s"))                                                                                                // the Array's own: MRI reads self at each step
 	if each {
 		cur = goExpr(f.newTmp())
-		f.define(goRender(cur), methodCall(ast.NewIdent("slices"), "Clone", selX(goExpr(xa), "s")))
+		f.define(cur, methodCall(ast.NewIdent("slices"), "Clone", selX(goExpr(xa), "s")))
 	}
-	f.define(ys, goCall("rbZipTake", "", cur, selX(goExpr(ya), "s")))
+	f.define(goExpr(ys), goCall("rbZipTake", "", cur, selX(goExpr(ya), "s")))
 	var head ast.Stmt = rangeOver([]string{i}, cur)
 	pre := make([]ast.Stmt, 0, 2)
 	if !each { // the length re-read each step: the block may grow or shrink self

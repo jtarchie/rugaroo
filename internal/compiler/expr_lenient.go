@@ -100,9 +100,9 @@ func (f *fctx) lenientMember(n parser.Node, recv expr, name string, args []parse
 		return expr{}, false
 	}
 	tmp := f.newTmp()
-	f.define(tmp, xOf(f.genExpr(args[0], nil)))
+	f.define(goExpr(tmp), xOf(f.genExpr(args[0], nil)))
 	call := f.genMethodCall(n, recv, name, []parser.Node{&exprNode{Node: args[0], e: expr{x: &ast.StarExpr{X: goExpr(tmp)}, typ: o.Elem}}}, nil)
-	test := ast.Expr(callOf(ast.NewIdent("bool"), goExpr(call.src())))
+	test := ast.Expr(callOf(ast.NewIdent("bool"), call.x))
 	if !isClass(call.typ, "Boolean") { // an untyped receiver's include? answers untyped (rubocop's Badge#match_name?)
 		test = callOf(ast.NewIdent("rbTruthy"), f.coerce(n, call, TAny{}))
 	}
@@ -142,7 +142,7 @@ func (f *fctx) lenientLookup(n parser.Node, recv expr, name string, args []parse
 		return expr{}, false
 	}
 	key, k := f.newTmp(), f.newTmp()
-	f.define(key, xOf(f.genExpr(args[0], nil)))
+	f.define(goExpr(key), xOf(f.genExpr(args[0], nil)))
 	rest := append([]parser.Node{&exprNode{Node: args[0], e: expr{x: goExpr(k), typ: kt}}}, args[1:]...)
 	var call expr
 	stmts := f.capture(func() { call = f.genMethodCall(n, recv, name, rest, block) })
@@ -184,9 +184,9 @@ func (f *fctx) lookupMissed(n parser.Node, miss missMode, recv expr, kt Type, ke
 		f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("NewTypeError", "", goCall("Ref", "", goCall("String", "", strLit(fmt.Sprintf("rugaroo: a non-%s key reached a default proc taking %s (%s:%d, decision 314)",
 			kt, kt, f.f.Name, f.f.line(n.GetLocation().StartOffset)))))))})
 		f.emit("}")
-		f.assignTo(res.src(), f.coerceX(n, f.genMethodCall(n, recv, "default", nil, nil), res.typ))
+		f.assignTo(res.x, f.coerceX(n, f.genMethodCall(n, recv, "default", nil, nil), res.typ))
 	case missBlock: // the block again, its param untyped: MRI yields the key
-		f.assignTo(res.src(), callOf(&ast.ParenExpr{X: f.genClosure(n, block, &BlockSig{Params: []Type{TAny{}}, Ret: res.typ}, nil)}, goExpr(key)))
+		f.assignTo(res.x, callOf(&ast.ParenExpr{X: f.genClosure(n, block, &BlockSig{Params: []Type{TAny{}}, Ret: res.typ}, nil)}, goExpr(key)))
 	case missKeyError:
 		loc := n.GetLocation()
 		ke := &parser.CallNode{Location: loc, Receiver: &parser.ConstantReadNode{Location: loc, Name: "KeyError"}, Name: "__for",
@@ -196,15 +196,15 @@ func (f *fctx) lookupMissed(n parser.Node, miss missMode, recv expr, kt Type, ke
 				&exprNode{Node: n, e: expr{x: goExpr(key), typ: TAny{}}}}}}
 		f.exprStmt(goCall("panic", "", xOf(f.genExpr(ke, nil))))
 	case missArg:
-		f.assignTo(res.src(), f.coerceX(args[1], f.genExpr(args[1], res.typ), res.typ))
+		f.assignTo(res.x, f.coerceX(args[1], f.genExpr(args[1], res.typ), res.typ))
 	case missFalse:
 		if rc, ok := recv.typ.(TClass); ok && rc.C.RubyName == "Array" { // `elem == obj` each: an object with its own == may equal an element (patchelf's `[SHT_SYMTAB, SHT_DYNSYM].include?(shdr.sh_type)` of a bindata Uint32)
-			f.assignTo(res.src(), goCall("rbScanEq", "", f.materialize(recv), goExpr(key)))
+			f.assignTo(res.x, goCall("rbScanEq", "", f.materialize(recv), goExpr(key)))
 			break
 		}
-		f.assignTo(res.src(), goCall("Boolean", "", ast.NewIdent("false")))
+		f.assignTo(res.x, goCall("Boolean", "", ast.NewIdent("false")))
 	case missNone, missNil, missFetch:
-		f.assignTo(res.src(), nilCode(f.c.goType(res.typ)))
+		f.assignTo(res.x, nilCode(f.c.goType(res.typ)))
 	}
 }
 

@@ -95,8 +95,8 @@ func (f *fctx) isA(n parser.Node, recv expr, cls *Class) ast.Expr {
 	t := recv.typ
 	if o, ok := t.(TOpt); ok {
 		recv.x = f.pinSimple(recv.src())
-		inner := f.isA(n, withDeref(recv.src(), o, expr{typ: o.Elem}), cls)
-		return &ast.ParenExpr{X: &ast.BinaryExpr{X: optNotNil(recv.src(), o), Op: token.LAND, Y: inner}}
+		inner := f.isA(n, withDeref(recv.x, o, expr{typ: o.Elem}), cls)
+		return &ast.ParenExpr{X: &ast.BinaryExpr{X: optNotNil(recv.x, o), Op: token.LAND, Y: inner}}
 	}
 	if isNil(t) {
 		return ast.NewIdent("false")
@@ -133,7 +133,7 @@ func (f *fctx) isA(n parser.Node, recv expr, cls *Class) ast.Expr {
 		case t.C.isSubclassOf(cls):
 			return ast.NewIdent("true")
 		case cls.isStruct() && t.C.isStruct() && cls.isSubclassOf(t.C):
-			return callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: goExpr(f.c.goType(TClass{C: cls}))}, goExpr(recv.src()))
+			return callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: goExpr(f.c.goType(TClass{C: cls}))}, recv.x)
 		}
 		return ast.NewIdent("false")
 	case TTuple:
@@ -155,7 +155,7 @@ func (f *fctx) anyIsA(recv expr, cls *Class) ast.Expr {
 		code := f.pinSimple(recv.src())
 		return &ast.ParenExpr{X: &ast.BinaryExpr{X: callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: ast.NewIdent("Integer")}, code), Op: token.LOR, Y: callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: ast.NewIdent("Bignum")}, code)}}
 	}
-	return callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: goExpr(f.c.isAGoType(cls))}, goExpr(recv.src()))
+	return callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: goExpr(f.c.isAGoType(cls))}, recv.x)
 }
 
 // markerIsA is is_a? for TrueClass, FalseClass and NilClass, which have no
@@ -183,7 +183,7 @@ func (f *fctx) markerIsA(recv expr, cls *Class) (string, bool) {
 		case isNil(t):
 			return "true", true
 		case isOpt(t):
-			return "(" + goRender(optIsNil(recv.src(), t)) + ")", true
+			return "(" + goRender(optIsNil(recv.x, t)) + ")", true
 		case isAny(t) || isAbstract(t):
 			return "(rbUnbox(" + goRender(f.coerce(nil, recv, TAny{})) + ") == nil)", true
 		}
@@ -326,7 +326,7 @@ func (f *fctx) narrowIsA(call *parser.CallNode, v *local) (string, []narrowInfo)
 	base := stripOpt(v.typ)
 	code := goExpr(v.goName)
 	if isOpt(v.typ) {
-		code = derefOpt(v.goName, v.typ)
+		code = derefOpt(goExpr(v.goName), v.typ)
 	}
 	if goRender(cond) == "true" || goRender(cond) == "false" || cls.universal {
 		return goRender(cond), nil

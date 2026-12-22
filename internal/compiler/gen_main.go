@@ -343,9 +343,9 @@ func (f *fctx) genBodyConst(n *parser.ConstantWriteNode, t tail) {
 	k := f.c.consts[qualify(f.lex, n.Name)]
 	typ := f.c.constType(k)
 	f.lineOf(n)
-	f.assignTo(k.GoName, f.coerceX(n.Value, f.genExpr(n.Value, typ), typ))
+	f.assignTo(goExpr(k.GoName), f.coerceX(n.Value, f.genExpr(n.Value, typ), typ))
 	if g := cmp.Or(k.first, k); g.guarded {
-		f.assignTo(goRender(constSet(g)), ast.NewIdent("true"))
+		f.assignTo(constSet(g), ast.NewIdent("true"))
 	}
 	if t.kind != tailNone { // last in a block: the assignment's value is the block's
 		f.applyTail(n, expr{x: goExpr(k.GoName), typ: typ}, t)
@@ -400,15 +400,15 @@ func (f *fctx) genConstInit1(k *Const) {
 		f.exprStmt(methodCall(goCall("rbStderrIO", ""), "Write", goCall("String", "", strLit(msg))))
 	}
 	if sub.buf.Len() == 0 {
-		f.assignTo(name, code)
+		f.assignTo(goExpr(name), code)
 	} else {
-		f.assignTo(name, goCall("rbBeginV", "", funcLit("() "+f.c.goType(typ))))
+		f.assignTo(goExpr(name), goCall("rbBeginV", "", funcLit("() "+f.c.goType(typ))))
 		f.buf.add(sub.buf)
 		f.emitStmtIn("\t", &ast.ReturnStmt{Results: []ast.Expr{code}})
 		f.emit("})")
 	}
 	if t := cmp.Or(k.first, k); t.guarded {
-		f.assignTo(goRender(constSet(t)), ast.NewIdent("true"))
+		f.assignTo(constSet(t), ast.NewIdent("true"))
 	}
 }
 

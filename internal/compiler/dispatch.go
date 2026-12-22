@@ -457,7 +457,9 @@ func (c *Compiler) emitSends(reached func(string) bool) {
 		s := c.sends[name]
 		ps, ret := c.sig(s.m, map[string]Type{})
 		args := c.argNames(s.m)
-		call := func(recv string, m *Method) []ast.Stmt { return c.sendArm(recv, m, args, ret, "", map[string]Type{}) }
+		call := func(recv string, m *Method) []ast.Stmt {
+			return c.sendArm(goExpr(recv), m, goExpr(args), ret, "", map[string]Type{})
+		}
 		armType := c.sendArmType(s.owner)
 		arms := c.sendArms(s.owner, s.m)
 		c.labels[name] = s.owner.RubyName + "#" + s.m.Name
@@ -472,7 +474,7 @@ func (c *Compiler) emitSends(reached func(string) bool) {
 			selfType = &ast.IndexExpr{X: goExpr(s.owner.selfName()), Index: ast.NewIdent("any" + comma(strings.Join(tps, ", ")))}
 			dflt = callOf(ast.NewIdent(freeFuncName(s.m)+moduleSelfArgs(s.owner, tps)), ast.NewIdent("self"+comma(args)))
 			call = func(recv string, m *Method) []ast.Stmt {
-				return c.sendArm(recv, m, args, ret, c.armTypeArgs(m.Owner, s.owner), tvarEnv(tps))
+				return c.sendArm(goExpr(recv), m, goExpr(args), ret, c.armTypeArgs(m.Owner, s.owner), tvarEnv(tps))
 			}
 		}
 		last := ast.Stmt(retX(dflt))
@@ -485,10 +487,10 @@ func (c *Compiler) emitSends(reached func(string) bool) {
 
 // sendArm is one dispatcher arm's body: the arm method's call (typeArgs instantiate a module's includer), returning its
 // value; a void override under a valued slot (`def frozen_string_literal; end`, rubocop's VimComment) answers nil.
-func (c *Compiler) sendArm(recv string, m *Method, args, ret, typeArgs string, env map[string]Type) []ast.Stmt {
-	code := ast.Expr(callOf(ast.NewIdent(freeFuncName(m)+typeArgs), ast.NewIdent(recv+comma(args))))
+func (c *Compiler) sendArm(recv ast.Expr, m *Method, args ast.Expr, ret string, typeArgs string, env map[string]Type) []ast.Stmt {
+	code := ast.Expr(callOf(ast.NewIdent(freeFuncName(m)+typeArgs), ast.NewIdent(goRender(recv)+comma(goRender(args)))))
 	if typeArgs == "" && c.isDirectMethod(m) {
-		code = callOf(&ast.SelectorExpr{X: goExpr(recv), Sel: ast.NewIdent(m.GoName)}, goExpr(args)) // a primitive's own Go method (String.FrozenQ)
+		code = callOf(&ast.SelectorExpr{X: recv, Sel: ast.NewIdent(m.GoName)}, args) // a primitive's own Go method (String.FrozenQ)
 	}
 	if ret == "" {
 		return []ast.Stmt{exprS(code), &ast.ReturnStmt{}}

@@ -94,12 +94,12 @@ func addFrameLabels(fset *token.FileSet, f *ast.File, labels map[string]string) 
 		if !ok {
 			continue
 		}
-		name := goExpr(fd.Name.Name)
+		name := fd.Name.Name
 		if fd.Recv != nil && len(fd.Recv.List) > 0 {
-			name = &ast.SelectorExpr{X: goExpr(recvName(fd.Recv.List[0].Type)), Sel: ast.NewIdent(goRender(name))}
+			name = recvName(fd.Recv.List[0].Type) + "." + name
 		}
-		kept[goRender(name)] = true
-		if goRender(name) == "rbBacktraceFrames" {
+		kept[name] = true
+		if name == "rbBacktraceFrames" {
 			reader = true
 		}
 	}

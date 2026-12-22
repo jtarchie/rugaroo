@@ -263,12 +263,12 @@ func (p *placer) fields(typ ast.Expr, open token.Pos, oneLine bool) ast.Expr {
 }
 
 // ctorOf is a container class's constructor, one line: name[tparams]() *inst returning &inst{} or &inst{embed: *init()}.
-func ctorOf(name, tparams, inst, embed string, init ast.Expr) *ast.FuncDecl {
-	lit := &ast.CompositeLit{Type: goExpr(inst)}
+func ctorOf(name string, tparams string, inst ast.Expr, embed string, init ast.Expr) *ast.FuncDecl {
+	lit := &ast.CompositeLit{Type: inst}
 	if embed != "" {
 		lit.Elts = []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent(embed), Value: &ast.StarExpr{X: callOf(init)}}}
 	}
-	return funcOf("", name, tparams, "", "*"+inst, retX(&ast.UnaryExpr{Op: token.AND, X: lit}))
+	return funcOf("", name, tparams, "", "*"+goRender(inst), retX(&ast.UnaryExpr{Op: token.AND, X: lit}))
 }
 
 // ret0 returns the zero value of the Go type goType.

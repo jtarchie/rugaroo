@@ -617,7 +617,7 @@ func (f *fctx) plusAppend(name string, depth uint32, loc parser.Location, args [
 		codes[i] = x.src()
 		if len(args) > 1 {
 			codes[i] = f.newTmp()
-			f.define(codes[i], goCall("String", "", xOf(x)))
+			f.define(goExpr(codes[i]), goCall("String", "", xOf(x)))
 		}
 	}
 	li.appended, li.plusBuf = true, true
@@ -807,7 +807,7 @@ func (f *fctx) userAppend(n *parser.CallNode) (expr, bool) {
 			codes[j] = goRender(f.appendArgCode(n.Name, a, f.genExpr(a, nil)))
 			if len(args) > 1 {
 				tmp := f.newTmp()
-				f.define(tmp, goCall("String", "", goExpr(codes[j])))
+				f.define(goExpr(tmp), goCall("String", "", goExpr(codes[j])))
 				codes[j] = tmp
 			}
 		}
@@ -860,7 +860,7 @@ func (f *fctx) userSetbyte(n *parser.CallNode) (expr, bool) {
 	codes := [2]string{}
 	for j, a := range args { // MRI evaluates both before it checks the index
 		codes[j] = f.newTmp()
-		f.define(codes[j], goCall("Integer", "", f.coerceX(a, f.genExpr(a, intT), intT)))
+		f.define(goExpr(codes[j]), goCall("Integer", "", f.coerceX(a, f.genExpr(a, intT), intT)))
 	}
 	_, write, _ := f.stringBangTarget(n, n.Receiver)
 	write(expr{x: goCall("rbStrSetbyte", "", goExpr(buf), xOf(f.genExpr(n.Receiver, nil)), goExpr(codes[0]), goExpr(codes[1])), typ: str})
@@ -940,9 +940,9 @@ func (f *fctx) appendArgCode(name string, a parser.Node, x expr) ast.Expr {
 	case name == "append_as_bytes": // a String's bytes or an Integer's low byte, checked at run time as MRI does
 		return callOf(ast.NewIdent("rbBytesArg"), f.coerce(a, x, TAny{}))
 	case typeEq(x.typ, TOpt{Elem: str}): // `s << nil` raises TypeError in MRI too
-		return callOf(ast.NewIdent("rbMustStr"), goExpr(x.src()))
+		return callOf(ast.NewIdent("rbMustStr"), x.x)
 	case typeEq(x.typ, str):
-		return goExpr(x.src())
+		return x.x
 	case appendArgAtRunTime(x.typ): // converted when it runs, as String#+ takes an untyped argument (decision 543, §8 Q1)
 		return callOf(ast.NewIdent("rbAppendArg"), f.coerce(a, x, TAny{}))
 	}

@@ -34,7 +34,7 @@ func (f *fctx) leaveWrapper(k jumpKind) {
 		return
 	}
 	f.wrap.used[k] = true
-	f.assignTo(f.wrap.flag, intLit(strconv.Itoa(int(k))))
+	f.assignTo(goExpr(f.wrap.flag), intLit(strconv.Itoa(int(k))))
 	f.bareReturn()
 }
 
@@ -141,7 +141,7 @@ func (f *fctx) genBegin(n *parser.BeginNode, t tail) {
 		f.retryFlag, f.retryDepth = saved, savedDepth
 	})
 	if slices.Contains(w.used[:], true) {
-		f.define(w.flag, intLit("0"))
+		f.define(goExpr(w.flag), intLit("0"))
 	}
 	if retry {
 		// `retry` leaves the rescue with the flag set; the begin runs again
@@ -205,7 +205,7 @@ func (f *fctx) genWrapper(n *parser.BeginNode, inner tail, w *wrapFrame) {
 		saved := f.enterBlock()
 		f.genStmts(n.Statements, bodyTail)
 		if ran != "" && !terminates(n.Statements) {
-			f.assignTo(ran, ast.NewIdent("true"))
+			f.assignTo(goExpr(ran), ast.NewIdent("true"))
 		}
 		f.leaveBlock(saved)
 	})
@@ -218,11 +218,11 @@ func (f *fctx) genWrapper(n *parser.BeginNode, inner tail, w *wrapFrame) {
 			f.indent++
 			for rc := n.RescueClause; rc != nil; rc = rc.Subsequent {
 				if rc.Reference != nil || readsErrorInfo(rc.Statements) { // `=> e` or $! may ask for its backtrace: record the frames now (decisions 106, 414)
-					f.assignTo("r_", goCall("rbCaptureBacktrace", "", ast.NewIdent("r_")))
+					f.assignTo(ast.NewIdent("r_"), goCall("rbCaptureBacktrace", "", ast.NewIdent("r_")))
 					break
 				}
 			}
-			f.assignTo("r_", goCall("rbWrapPanic", "", ast.NewIdent("r_")))
+			f.assignTo(ast.NewIdent("r_"), goCall("rbWrapPanic", "", ast.NewIdent("r_")))
 			for rc := n.RescueClause; rc != nil; rc = rc.Subsequent {
 				f.genRescueClause(rc, inner)
 			}
@@ -247,10 +247,10 @@ func (f *fctx) genWrapper(n *parser.BeginNode, inner tail, w *wrapFrame) {
 			pending := ""
 			switch {
 			case terminates(n.EnsureClause.Statements):
-				f.assignTo("_", goCall("recover", "")) // it always jumps: the exception is dropped
+				f.assignTo(ast.NewIdent("_"), goCall("recover", "")) // it always jumps: the exception is dropped
 			case containsJump(n.EnsureClause):
 				pending = f.newTmp()
-				f.define(pending, goCall("recover", ""))
+				f.define(goExpr(pending), goCall("recover", ""))
 			}
 			f.genStmts(n.EnsureClause.Statements, tail{})
 			if pending != "" {
@@ -270,7 +270,7 @@ func (f *fctx) genWrapper(n *parser.BeginNode, inner tail, w *wrapFrame) {
 	} else {
 		// begin/else: the rescues guard the body only, so they live in an inner
 		// literal; else runs after it when the body finished, under ensure
-		f.define(ran, ast.NewIdent("false"))
+		f.define(goExpr(ran), ast.NewIdent("false"))
 		f.exprStmt(goCall("rbBegin", "", funcLit("()")))
 		f.buf.add(rescue)
 		f.buf.add(body)
@@ -377,7 +377,7 @@ func (f *fctx) bindRescue(n parser.Node, name string, bind Type) {
 	if outer := f.visibleLocal(name); outer != nil {
 		v := &local{name: name, goName: goLocalName(name), typ: bind, declared: true, info: outer.owner()}
 		f.scope.vars[name] = v
-		f.define(v.goName, nodeOf(val))
+		f.define(goExpr(v.goName), nodeOf(val))
 		f.discardStmt(goIdentOr(v.goName)) // the reads counted are the outer local's too
 		return
 	}
@@ -398,12 +398,12 @@ func (f *fctx) bindRescue(n parser.Node, name string, bind Type) {
 	if f.pass < 2 || !info.hoist {
 		v := &local{name: name, goName: goLocalName(name), typ: bind, declared: true, info: info}
 		f.scope.vars[name] = v
-		f.define(v.goName, nodeOf(val))
+		f.define(goExpr(v.goName), nodeOf(val))
 		f.noteUnused(v)
 		return
 	}
 	outer := &local{name: name, goName: goLocalName(name), typ: info.typ, declared: true, info: info}
-	f.assignTo(outer.goName, f.coerceX(n, val, outer.typ))
+	f.assignTo(goExpr(outer.goName), f.coerceX(n, val, outer.typ))
 	if isOpt(outer.typ) {
 		f.applyNarrow([]narrowInfo{{local: outer, typ: stripOpt(outer.typ)}})
 	}

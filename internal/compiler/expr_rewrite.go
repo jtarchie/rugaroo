@@ -105,7 +105,7 @@ func (f *fctx) noteRuntimeRegexp(n *parser.CallNode) {
 	for _, a := range callArgs(n) {
 		s, ok := a.(*parser.StringNode)
 		if !ok {
-			f.assignTo("_", ast.NewIdent("rxAltReady")) // this body may build what RE2 rejects: naming the engine keeps it
+			f.assignTo(ast.NewIdent("_"), ast.NewIdent("rxAltReady")) // this body may build what RE2 rejects: naming the engine keeps it
 			return
 		}
 		p, err := rxPrepare(s.Unescaped.Value, false) // only decides whether the alternate engine is needed
@@ -113,7 +113,7 @@ func (f *fctx) noteRuntimeRegexp(n *parser.CallNode) {
 			_, err = regexp.Compile(p)
 		}
 		if err != nil {
-			f.assignTo("_", ast.NewIdent("rxAltReady"))
+			f.assignTo(ast.NewIdent("_"), ast.NewIdent("rxAltReady"))
 			return
 		}
 	}
@@ -128,13 +128,13 @@ func (f *fctx) callSugar(n *parser.CallNode, expected Type) (expr, bool) {
 			ke := f.genExpr(key, nil)
 			if pinnable(ke.src()) && !ke.lit && !isVoid(ke.typ) {
 				t := f.newTmp()
-				f.define(t, nodeOf(ke))
+				f.define(goExpr(t), nodeOf(ke))
 				ke.x, ke.view = ast.NewIdent(t), ""
 			}
 			de := f.genExpr(def, expected)
 			if !de.lit && !isVoid(de.typ) && de.src() != "" && de.src() != "nil" {
 				t := f.newTmp()
-				f.define(t, nodeOf(de))
+				f.define(goExpr(t), nodeOf(de))
 				de.x, de.view = ast.NewIdent(t), ""
 			}
 			key, def = &exprNode{Node: key, e: ke}, &exprNode{Node: def, e: de}
@@ -286,7 +286,7 @@ func (f *fctx) genIndexSplat(n *parser.CallNode) (expr, bool) {
 		if goBareLit(e.src()) { // `"I".downcase(*o)`: an untyped Go constant would stay a Go string
 			f.varDecl(tmp, f.c.goType(e.typ), nodeOf(e))
 		} else {
-			f.define(tmp, nodeOf(e))
+			f.define(goExpr(tmp), nodeOf(e))
 		}
 		return &exprNode{Node: n, e: expr{x: goExpr(tmp), typ: e.typ}}
 	}
@@ -327,7 +327,7 @@ func (f *fctx) genIndexSplat(n *parser.CallNode) (expr, bool) {
 	for _, k := range arities {
 		f.caseClause(intLit(strconv.Itoa(k)))
 		f.indent++
-		f.assignTo(out, f.coerceX(n, f.genExpr(arm(k), nil), t))
+		f.assignTo(goExpr(out), f.coerceX(n, f.genExpr(arm(k), nil), t))
 		f.indent--
 	}
 	f.caseClause(nil)
@@ -658,7 +658,7 @@ func (f *fctx) fetchOtherDefault(n *parser.CallNode, expected Type) (expr, bool)
 		e := f.genExpr(node, nil)
 		if pinnable(e.src()) && !e.lit && !isVoid(e.typ) {
 			t := f.newTmp()
-			f.define(t, nodeOf(e))
+			f.define(goExpr(t), nodeOf(e))
 			e.x, e.view = ast.NewIdent(t), ""
 		}
 		return &exprNode{Node: node, e: e}

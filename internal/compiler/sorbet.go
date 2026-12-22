@@ -2,7 +2,6 @@ package compiler
 
 import (
 	"fmt"
-	"go/ast"
 	"strings"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
@@ -513,11 +512,11 @@ func sorbetCallType(n *parser.CallNode) string {
 	}
 	switch n.Name {
 	case "nilable":
-		t := goExpr(sorbetType(oneArg(n)))
-		if strings.Contains(goRender(t), "|") || strings.HasPrefix(goRender(t), "^") {
-			t = &ast.ParenExpr{X: t}
+		t := sorbetType(oneArg(n))
+		if strings.Contains(t, "|") || strings.HasPrefix(t, "^") {
+			t = "(" + t + ")"
 		}
-		return goRender(t) + "?"
+		return t + "?"
 	case "all": // ponytail: an intersection is typed as its first arm that is no core mixin; model RBS intersections when one needs both
 		for _, a := range callArgs(n) {
 			switch strings.TrimPrefix(constName(a), "::") {

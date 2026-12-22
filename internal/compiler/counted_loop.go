@@ -36,9 +36,9 @@ func (f *fctx) countedLoopHead(n *parser.CallNode, e *entry, recv expr, codes []
 		from, to := f.newTmp(), f.newTmp()
 		f.emitStmt(&ast.DeclStmt{Decl: &ast.GenDecl{Tok: token.VAR, Specs: []ast.Spec{&ast.ValueSpec{Names: []*ast.Ident{ast.NewIdent(from), ast.NewIdent(to)}, Type: ast.NewIdent("Integer"), Values: []ast.Expr{xOf(recv), goExpr(codes[0])}}}}})
 		if m.Name == "upto" { // gp >= from: past MaxInt gp++ wraps below it
-			return countedFor(gp, from, binX(binX(goExpr(gp), token.LEQ, goExpr(to)), token.LAND, binX(goExpr(gp), token.GEQ, goExpr(from))), token.INC), nil
+			return countedFor(gp, goExpr(from), binX(binX(goExpr(gp), token.LEQ, goExpr(to)), token.LAND, binX(goExpr(gp), token.GEQ, goExpr(from))), token.INC), nil
 		}
-		return countedFor(gp, from, binX(binX(goExpr(gp), token.GEQ, goExpr(to)), token.LAND, binX(goExpr(gp), token.LEQ, goExpr(from))), token.DEC), nil
+		return countedFor(gp, goExpr(from), binX(binX(goExpr(gp), token.GEQ, goExpr(to)), token.LAND, binX(goExpr(gp), token.LEQ, goExpr(from))), token.DEC), nil
 	case m.Owner == f.c.classes["Range"] && m.Name == "each" && len(codes) == 0 && isClass(rangeElem(recv.typ), "Integer"):
 		rn := rangeLiteral(n.Receiver)
 		if rn == nil || rn.Left == nil || rn.Right == nil || !f.integerNode(rn.Right) {
@@ -48,12 +48,12 @@ func (f *fctx) countedLoopHead(n *parser.CallNode, e *entry, recv expr, codes []
 			return nil, nil
 		}
 		r, from, to := f.newTmp(), f.newTmp(), f.newTmp()
-		f.define(r, nodeOf(recv))
+		f.define(goExpr(r), nodeOf(recv))
 		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(from), goExpr(to)}, Tok: token.DEFINE, Rhs: []ast.Expr{selX(goExpr(r), "b"), selX(goExpr(r), "e")}}) // locals, not the struct's fields: Go reloaded them every iteration
 		if rn.IsEXCLUDE_END() {
-			return countedFor(gp, from, binX(goExpr(gp), token.LSS, goExpr(to)), token.INC), nil
+			return countedFor(gp, goExpr(from), binX(goExpr(gp), token.LSS, goExpr(to)), token.INC), nil
 		}
-		return countedFor(gp, from, binX(binX(goExpr(gp), token.LEQ, goExpr(to)), token.LAND, binX(goExpr(gp), token.GEQ, goExpr(from))), token.INC), nil
+		return countedFor(gp, goExpr(from), binX(binX(goExpr(gp), token.LEQ, goExpr(to)), token.LAND, binX(goExpr(gp), token.GEQ, goExpr(from))), token.INC), nil
 	}
 	return nil, nil
 }
@@ -102,9 +102,9 @@ func (f *fctx) integerNode(n parser.Node) bool {
 }
 
 // countedFor is for gp := from; cond; gp++ (or gp--).
-func countedFor(gp, from string, cond ast.Expr, inc token.Token) *ast.ForStmt {
+func countedFor(gp string, from ast.Expr, cond ast.Expr, inc token.Token) *ast.ForStmt {
 	return &ast.ForStmt{
-		Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent(gp)}, Tok: token.DEFINE, Rhs: []ast.Expr{goExpr(from)}},
+		Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent(gp)}, Tok: token.DEFINE, Rhs: []ast.Expr{from}},
 		Cond: cond, Post: &ast.IncDecStmt{X: ast.NewIdent(gp), Tok: inc}, Body: &ast.BlockStmt{},
 	}
 }

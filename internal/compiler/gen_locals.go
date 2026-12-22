@@ -182,12 +182,12 @@ func (f *fctx) assignLocal(n parser.Node, name string, val expr, annotated Type)
 	if f.pass < 2 && info != nil && !info.annotated && !isOpt(val.typ) && !isOpt(info.typ) {
 		target = info.typ // the join so far: `x = B.new; x = C.new` makes x their common superclass, decided by pass 2; a T? into a T local stays an error (decision 20)
 	}
-	f.assignTo(existing.goName, f.coerceX(n, val, target))
+	f.assignTo(goExpr(existing.goName), f.coerceX(n, val, target))
 	if narrowed {
 		f.unnarrow(name)
 		if isOpt(existing.typ) && typeEq(stripOpt(existing.typ), val.typ) { // a T? local given a T stays narrowed
 			f.applyNarrow([]narrowInfo{{local: existing, typ: stripOpt(existing.typ)}})
-			return withDeref(existing.goName, existing.typ, expr{typ: stripOpt(existing.typ), stmt: true, done: true})
+			return withDeref(goExpr(existing.goName), existing.typ, expr{typ: stripOpt(existing.typ), stmt: true, done: true})
 		}
 	}
 	if e, ok := f.narrowLeafAssign(existing, val, narrowed); ok {
@@ -207,7 +207,7 @@ func (f *fctx) rebindFuncLocal(name string, existing *local, val expr, annotated
 	}
 	v := &local{name: name, goName: f.newTmp(), typ: val.typ, declared: true, info: existing.info}
 	f.scope.vars[name] = v
-	f.define(v.goName, nodeOf(val))
+	f.define(goExpr(v.goName), nodeOf(val))
 	f.discardStmt(goIdentOr(v.goName))
 	return expr{x: goExpr(v.goName), typ: v.typ, stmt: true, done: true}, true
 }
@@ -228,8 +228,8 @@ func (f *fctx) reassignView(n parser.Node, name string, info *localInfo, view *l
 	if info != nil {
 		f.noteReassign(n, name, info, view.base, val)
 	}
-	f.assignTo(view.goName, f.coerceX(n, val, view.typ))
-	f.assignTo(view.base.goName, f.coerceX(n, expr{x: goExpr(view.goName), typ: view.typ}, view.base.typ))
+	f.assignTo(goExpr(view.goName), f.coerceX(n, val, view.typ))
+	f.assignTo(goExpr(view.base.goName), f.coerceX(n, expr{x: goExpr(view.goName), typ: view.typ}, view.base.typ))
 	f.discardStmt(goIdentOr(view.base.goName)) // later reads may all go through the view
 	return expr{x: goExpr(view.goName), typ: view.typ, stmt: true, done: true}, true
 }
@@ -257,7 +257,7 @@ func (f *fctx) narrowAssign(v *local, val expr) (expr, bool) {
 		return expr{}, false
 	}
 	tmp := f.newTmp()
-	f.define(tmp, &ast.TypeAssertExpr{X: goExpr(v.goName), Type: goExpr(f.c.goType(val.typ))})
+	f.define(goExpr(tmp), &ast.TypeAssertExpr{X: goExpr(v.goName), Type: goExpr(f.c.goType(val.typ))})
 	f.discardStmt(goIdentOr(tmp))
 	f.applyNarrow([]narrowInfo{{local: v, typ: val.typ, code: tmp, assigned: true}})
 	return expr{x: goExpr(tmp), typ: val.typ, stmt: true, done: true}, true
@@ -453,7 +453,7 @@ func (f *fctx) narrowSet(v *local, val expr) expr {
 	}
 	nw := narrowInfo{local: v, typ: stripOpt(v.typ)}
 	f.applyNarrow([]narrowInfo{nw})
-	return withDeref(v.goName, v.typ, expr{typ: nw.typ, stmt: true, done: true})
+	return withDeref(goExpr(v.goName), v.typ, expr{typ: nw.typ, stmt: true, done: true})
 }
 
 // declareAssign emits the first assignment of a local.
@@ -496,17 +496,17 @@ func (f *fctx) declareAssign(n parser.Node, name string, typ Type, val expr, ann
 	}
 	switch {
 	case hoisted:
-		f.assignTo(v.goName, code)
+		f.assignTo(goExpr(v.goName), code)
 	case goRender(code) == "nil":
 		f.varDecl(v.goName, f.c.goType(v.typ), nil)
-	case f.concreteInit(val, goRender(code), v.typ), isAny(v.typ) && !isAny(val.typ):
+	case f.concreteInit(val, code, v.typ), isAny(v.typ) && !isAny(val.typ):
 		// concreteInit, or an untyped local seeded with a typed value: `:=`
 		// would give the local the value's Go type; later writes need goType
 		f.varDecl(v.goName, f.c.goType(v.typ), code)
 	case v.goName == "_": // `_, err = capture_io { }`: Go's blank declares nothing
 		f.discardStmt(code)
 	default:
-		f.define(v.goName, code)
+		f.define(goExpr(v.goName), code)
 	}
 	if f.pass < 2 {
 		info.writes++
@@ -519,12 +519,12 @@ func (f *fctx) declareAssign(n parser.Node, name string, typ Type, val expr, ann
 // type t, has a Go type other than the interface goType(t): `:=` would then
 // give the local the concrete type (*X, *X_Meta, Integer) and a later
 // assignment of a subclass, another class object or another value fails.
-func (f *fctx) concreteInit(val expr, code string, t Type) bool {
+func (f *fctx) concreteInit(val expr, code ast.Expr, t Type) bool {
 	gt := f.c.goType(t)
 	if cls, ok := t.(TClass); gt != "any" && (!ok || !cls.C.isStruct()) {
 		return false
 	}
-	if code != val.src() && !val.lit { // coerce converted it to gt
+	if goRender(code) != val.src() && !val.lit { // coerce converted it to gt
 		return false
 	}
 	return val.classObj || val.ctor || f.c.goType(val.typ) != gt

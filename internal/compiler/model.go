@@ -684,11 +684,11 @@ func anyArgs(n int) string {
 
 // embeddedSuper is how code reaches a @go_type subclass's embedded base: its address for a mutable base (Hash,
 // Array), the value itself for a value type (Pathname).
-func embeddedSuper(cls *Class, recv string) ast.Expr {
+func embeddedSuper(cls *Class, recv ast.Expr) ast.Expr {
 	if cls.Super.mutable() {
-		return &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: selX(goExpr(recv), superField(cls.Super))}}
+		return &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: selX(recv, superField(cls.Super))}}
 	}
-	return selX(goExpr(recv), superField(cls.Super))
+	return selX(recv, superField(cls.Super))
 }
 
 // leaf is a user or gem class no class inherits from: its objects are exactly *C, so values typed as it are *C rather

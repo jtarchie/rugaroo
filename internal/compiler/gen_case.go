@@ -42,7 +42,7 @@ func (f *fctx) genCase(n *parser.CaseNode, t tail) {
 		f.varDecl(tmp, "any", nil)
 		f.emitExprStmt(n.Predicate, subj)
 	} else {
-		f.define(tmp, f.materialize(subj))
+		f.define(goExpr(tmp), f.materialize(subj))
 	}
 	held := expr{x: goExpr(tmp), typ: subj.typ, bin: subj.bin, binDeps: subj.binDeps} // a binary String stays binary (decision 352)
 	st := stripOpt(subj.typ)
@@ -122,7 +122,7 @@ func (f *fctx) genIntCase(n *parser.CaseNode, t tail, subj expr) bool {
 	key := subj.src()
 	if isOpt(subj.typ) {
 		key = f.newTmp()
-		f.define(key, goCall("Integer", "", intLit(strconv.FormatInt(spare, 10))))
+		f.define(goExpr(key), goCall("Integer", "", intLit(strconv.FormatInt(spare, 10))))
 		f.openIf(nil, selX(xOf(subj), "ok"))
 		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(key)}, Tok: token.ASSIGN, Rhs: []ast.Expr{selX(xOf(subj), "v")}})
 		f.emit("}")
@@ -290,22 +290,22 @@ func (f *fctx) caseEqq(cond parser.Node, subj expr) ast.Expr {
 	}
 	if _, isNilCond := cond.(*parser.NilNode); isNilCond && isStrBuf(stripOpt(subj.typ)) { // `when nil` on a String!?: its nil pointer
 		if isOpt(subj.typ) {
-			return &ast.BinaryExpr{X: goExpr(subj.src()), Op: token.EQL, Y: ast.NewIdent("nil")}
+			return &ast.BinaryExpr{X: subj.x, Op: token.EQL, Y: ast.NewIdent("nil")}
 		}
 		return ast.NewIdent("false")
 	}
 	condT := f.probeType(cond, subj.typ)
 	c := classOf(stripOpt(condT))
 	if !isAny(condT) && (c == nil || c.lookup("===") == nil) {
-		return callOf(ast.NewIdent("bool"), goExpr(f.genMethodCall(cond, subj, "==", []parser.Node{cond}, nil).src()))
+		return callOf(ast.NewIdent("bool"), f.genMethodCall(cond, subj, "==", []parser.Node{cond}, nil).x)
 	}
 	e := f.genExpr(cond, nil)
 	arg := []parser.Node{&exprNode{e: subj}}
 	if isAny(condT) || isOpt(condT) {
 		e = withNode(f.coerceX(cond, e, TAny{}), TAny{})
-		return callOf(ast.NewIdent("rbTruthy"), goExpr(f.genDynCall(cond, e, "===", arg).src()))
+		return callOf(ast.NewIdent("rbTruthy"), f.genDynCall(cond, e, "===", arg).x)
 	}
-	return callOf(ast.NewIdent("bool"), goExpr(f.genMethodCall(cond, e, "===", arg, nil).src()))
+	return callOf(ast.NewIdent("bool"), f.genMethodCall(cond, e, "===", arg, nil).x)
 }
 
 func (f *fctx) genTypeCase(n *parser.CaseNode, t tail) {
@@ -326,7 +326,7 @@ func (f *fctx) genTypeCase(n *parser.CaseNode, t tail) {
 	numSubj := name // what the `when Numeric` arm reads: a switch with no other case may lose its variable
 	if slices.ContainsFunc(n.Conditions, func(w parser.Node) bool { return f.numericWhen(w.(*parser.WhenNode), subj.typ) != nil }) {
 		numSubj = f.newTmp()
-		f.define(numSubj, code)
+		f.define(goExpr(numSubj), code)
 		code = goExpr(numSubj)
 	}
 	f.openTypeSwitch(name, code)
@@ -390,7 +390,7 @@ func (f *fctx) genTypeCase(n *parser.CaseNode, t tail) {
 		if isUnion && subjLocal != nil {
 			f.applyNarrow(f.remainingNarrow(subjLocal, remaining)) // else holds the members no arm took
 		}
-		f.genCaseDefault(n, t, subj.typ, subjLocal, hasNil, numArm, numSubj)
+		f.genCaseDefault(n, t, subj.typ, subjLocal, hasNil, numArm, goExpr(numSubj))
 	}
 	f.indent--
 	f.leaveBlock(saved)
@@ -504,14 +504,14 @@ func (f *fctx) remainingNarrow(v *local, remaining []Type) []narrowInfo {
 }
 
 // genCaseDefault is a type switch's default arm: the `when Numeric` arm, asked of the ancestry table, then else.
-func (f *fctx) genCaseDefault(n *parser.CaseNode, t tail, subjT Type, subjLocal *local, hasNil bool, numArm *parser.WhenNode, numSubj string) {
+func (f *fctx) genCaseDefault(n *parser.CaseNode, t tail, subjT Type, subjLocal *local, hasNil bool, numArm *parser.WhenNode, numSubj ast.Expr) {
 	var elseSaved string
 	if numArm != nil {
-		f.openIf(nil, goCall("rbKindOf", "", goExpr(numSubj), intLit(strconv.Itoa(f.c.classID(f.c.classes["Numeric"])))))
+		f.openIf(nil, goCall("rbKindOf", "", numSubj, intLit(strconv.Itoa(f.c.classID(f.c.classes["Numeric"])))))
 		inner := f.enterBlock()
 		f.indent++
 		if subjLocal != nil {
-			f.applyNarrow([]narrowInfo{{local: subjLocal, typ: f.cls("Numeric"), code: numSubj}})
+			f.applyNarrow([]narrowInfo{{local: subjLocal, typ: f.cls("Numeric"), code: goRender(numSubj)}})
 		}
 		f.genStmts(numArm.Statements, t)
 		f.indent--

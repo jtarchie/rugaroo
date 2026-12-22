@@ -377,22 +377,22 @@ func (s *strFlow) declareIn(n parser.Node, owner string) {
 				s.declareAttrs(x, owner)
 			}
 			if (x.Name == "include" || x.Name == "extend") && x.Receiver == nil && owner != "" {
-				into := goExpr(owner)
+				into := owner
 				if x.Name == "extend" {
-					into = selX(into, "self")
+					into += ".self"
 				}
 				for _, a := range callArgs(x) {
 					if m := s.constClass(a); m != "" {
-						s.includes[goRender(into)] = append(s.includes[goRender(into)], m)
+						s.includes[into] = append(s.includes[into], m)
 					}
 				}
 			}
 		case *parser.DefNode:
-			o := goExpr(owner)
+			o := owner
 			if x.Receiver != nil { // `def self.x`: the class object's method
-				o = selX(o, "self")
+				o += ".self"
 			}
-			s.declare(x, goRender(o))
+			s.declare(x, o)
 		}
 		return false, true
 	})

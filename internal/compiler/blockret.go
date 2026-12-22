@@ -159,11 +159,11 @@ func (f *fctx) genFlagReturn(n *parser.ReturnNode) bool {
 	switch {
 	case f.ret != nil && !isVoid(f.ret):
 		fl.hasVal = true
-		f.assignTo(fl.val, f.coerceSiteX("ret", n, e, f.ret))
+		f.assignTo(goExpr(fl.val), f.coerceSiteX("ret", n, e, f.ret))
 	case n.Arguments != nil:
 		f.emitExprStmt(n, e)
 	}
-	f.assignTo(fl.stop, ast.NewIdent("true"))
+	f.assignTo(goExpr(fl.stop), ast.NewIdent("true"))
 	switch t := f.nextTail; {
 	case t.kind == tailNone || t.typ == nil:
 		f.bareReturn()
@@ -197,14 +197,14 @@ func zeroCode(g string) ast.Expr {
 // flagCheck runs the twin's call now and returns from the method when the block returned.
 func (f *fctx) flagCheck(fl *flagRet, out expr) expr {
 	tmp := f.newTmp()
-	f.define(tmp, nodeOf(out))
+	f.define(goExpr(tmp), nodeOf(out))
 	f.openIf(nil, goIdentOr(fl.stop))
 	f.indent++
 	val := ""
 	if fl.hasVal {
 		val = fl.val
 	}
-	f.methodExit(val)
+	f.methodExit(goExpr(val))
 	f.indent--
 	f.emit("}")
 	out.x = goExpr(tmp)
@@ -212,17 +212,17 @@ func (f *fctx) flagCheck(fl *flagRet, out expr) expr {
 }
 
 // methodExit leaves the method with the value code val ("": none), through any begin wrapper as a return does.
-func (f *fctx) methodExit(val string) {
+func (f *fctx) methodExit(val ast.Expr) {
 	switch {
-	case val == "" && f.ret != nil && !isVoid(f.ret) && !f.iterator:
-		f.methodExit(goRender(zeroCode(f.c.goType(f.ret))))
-	case val == "" || f.iterator || f.ret == nil || isVoid(f.ret):
+	case goRender(val) == "" && f.ret != nil && !isVoid(f.ret) && !f.iterator:
+		f.methodExit(zeroCode(f.c.goType(f.ret)))
+	case goRender(val) == "" || f.iterator || f.ret == nil || isVoid(f.ret):
 		f.emitReturn()
 	case f.begins > 0:
-		f.assignTo(f.retVar, goIdentOr(val))
+		f.assignTo(goExpr(f.retVar), val)
 		f.leaveWrapper(jumpReturn)
 	default:
-		f.returnStmt(goIdentOr(val))
+		f.returnStmt(val)
 	}
 }
 
@@ -236,12 +236,12 @@ func (f *fctx) stopAfterYield(n parser.Node, e expr) expr {
 		e = expr{x: ast.NewIdent("nil"), typ: TNil{}}
 	} else {
 		tmp := f.newTmp()
-		f.define(tmp, nodeOf(e))
+		f.define(goExpr(tmp), nodeOf(e))
 		e = expr{x: goExpr(tmp), typ: e.typ}
 	}
 	f.openIf(nil, &ast.StarExpr{X: goExpr(f.stopParam)})
 	f.indent++
-	f.methodExit("")
+	f.methodExit(nil)
 	f.indent--
 	f.emit("}")
 	return e

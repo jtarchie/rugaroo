@@ -415,7 +415,7 @@ func (f *fctx) genRescueModifier(n *parser.RescueModifierNode, expected Type) ex
 	if r.noreturn {
 		f.exprStmt(nodeOf(r))
 	} else {
-		f.assignTo(tmp, f.coerceX(n, r, typ))
+		f.assignTo(goExpr(tmp), f.coerceX(n, r, typ))
 	}
 	f.indent -= 2
 	f.emit("\t}")
@@ -423,9 +423,9 @@ func (f *fctx) genRescueModifier(n *parser.RescueModifierNode, expected Type) ex
 	e = f.genExpr(n.Expression, typ)
 	if isVoid(e.typ) && !isNil(e.typ) { // `require(x) rescue nil`: the call runs, its value is nil
 		f.emitExprStmt(n, e)
-		f.assignTo(tmp, ast.NewIdent("nil"))
+		f.assignTo(goExpr(tmp), ast.NewIdent("nil"))
 	} else {
-		f.assignTo(tmp, f.coerceX(n, e, typ))
+		f.assignTo(goExpr(tmp), f.coerceX(n, e, typ))
 	}
 	f.leaveBlock(saved)
 	f.indent--
@@ -527,15 +527,15 @@ func (f *fctx) nilableRangeEnd(n *parser.RangeNode, want Type, types []Type) boo
 func (f *fctx) endlessWhenNil(n *parser.RangeNode, code string, elem Type, t TClass) expr {
 	e := f.genExpr(n.Right, nil)
 	tmp, r := f.newTmp(), f.newTmp()
-	f.define(tmp, f.materialize(e))
+	f.define(goExpr(tmp), f.materialize(e))
 	if n.IsEXCLUDE_END() {
 		code += ", excl: true"
 	}
-	f.define(r, goExpr(code+"})"))
-	f.openIf(nil, optNotNil(tmp, e.typ))
+	f.define(goExpr(r), goExpr(code+"})"))
+	f.openIf(nil, optNotNil(goExpr(tmp), e.typ))
 	val := expr{x: goExpr(tmp), typ: e.typ}
 	if isOpt(e.typ) {
-		val = withDeref(tmp, e.typ, expr{typ: stripOpt(e.typ)})
+		val = withDeref(goExpr(tmp), e.typ, expr{typ: stripOpt(e.typ)})
 	}
 	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(r), "e")}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n.Right, val, elem)}})
 	f.emit("} else {")

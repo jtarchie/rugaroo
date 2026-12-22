@@ -3,8 +3,6 @@ package compiler
 import (
 	"context"
 	"fmt"
-	"go/ast"
-	"go/token"
 	"strings"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
@@ -223,9 +221,9 @@ func (c *Compiler) delegateDef(ctx context.Context, cls *Class, d delegation, m 
 		ps, params, args = append(ps, t.String()), append(params, a), append(args, a)
 		anns = append(anns, fmt.Sprintf("# @rbs %s: %s", a, t))
 	}
-	sig := ast.Expr(&ast.ParenExpr{X: goExpr(strings.Join(ps, ", "))})
+	sig := "(" + strings.Join(ps, ", ") + ")"
 	if len(m.TypeParams) > 0 {
-		sig = goExpr("[" + strings.Join(m.TypeParams, ", ") + "] " + goRender(sig))
+		sig = "[" + strings.Join(m.TypeParams, ", ") + "] " + sig
 	}
 	block := ""
 	if m.Block != nil {
@@ -240,34 +238,34 @@ func (c *Compiler) delegateDef(ctx context.Context, cls *Class, d delegation, m 
 			self = " [self: " + subst(m.Block.Self, env).String() + "]"
 		}
 		if m.Block.Optional { // `livecheck` reads without a block and configures with one: pass on whichever the caller gave
-			sig = goExpr(goRender(sig) + fmt.Sprintf(" ?{ (%s)%s -> %s }", strings.Join(ts, ", "), self, subst(m.Block.Ret, env)))
+			sig += fmt.Sprintf(" ?{ (%s)%s -> %s }", strings.Join(ts, ", "), self, subst(m.Block.Ret, env))
 			params, args = append(params, "&blk"), append(args, "&blk")
 		} else {
-			sig = goExpr(goRender(sig) + fmt.Sprintf(" { (%s)%s -> %s }", strings.Join(ts, ", "), self, subst(m.Block.Ret, env)))
+			sig += fmt.Sprintf(" { (%s)%s -> %s }", strings.Join(ts, ", "), self, subst(m.Block.Ret, env))
 			block = fmt.Sprintf(" { |%s| yield %s }", strings.Join(bs, ", "), strings.Join(bs, ", "))
 		}
 	}
-	sig = goExpr(goRender(sig) + " -> " + subst(m.Ret, env).String())
-	call := goExpr(d.accessor)
-	if goRender(call)[0] >= 'A' && goRender(call)[0] <= 'Z' { // resolved from the top level, as delegateTarget typed it
-		call = goExpr("::" + goRender(call))
+	sig += " -> " + subst(m.Ret, env).String()
+	call := d.accessor
+	if call[0] >= 'A' && call[0] <= 'Z' { // resolved from the top level, as delegateTarget typed it
+		call = "::" + call
 	}
 	guard := ""
 	if d.nilable {
-		guard, call = nilGuard(goRender(call), d.method), ast.NewIdent("target")
+		guard, call = nilGuard(call, d.method), "target"
 	}
 	if d.method == "[]" {
-		call = &ast.IndexExpr{X: call, Index: goExpr(strings.Join(args, ", "))}
+		call += "[" + strings.Join(args, ", ") + "]"
 	} else {
-		call = callOf(&ast.SelectorExpr{X: call, Sel: ast.NewIdent(d.method)}, goExpr(strings.Join(args, ", ")))
+		call += "." + d.method + "(" + strings.Join(args, ", ") + ")"
 	}
-	head := "#: " + goRender(sig)
+	head := "#: " + sig
 	if !full {
 		head = strings.Join(anns, "\n")
 	}
 	// padded so the def's line (errors, //line) is the def_delegators call's
 	line := f.line(n.Location.StartOffset)
-	src := head + "\ndef " + name + "(" + strings.Join(params, ", ") + ")\n" + guard + "  " + goRender(call) + block + "\nend\n"
+	src := head + "\ndef " + name + "(" + strings.Join(params, ", ") + ")\n" + guard + "  " + call + block + "\nend\n"
 	sf, def := c.synthDef(ctx, f, n, n.Name+" "+d.name, src, synthOpt{Origin: f.synthOrigin(), Pad: max(line-1-strings.Count(head, "\n")-1, 0)})
 	c.addDef(sf, cls, def, false, d.scope)
 }
@@ -374,14 +372,14 @@ func allLiteralNames(args []parser.Node) bool {
 // untypedDelegateDef forwards name to the accessor with no signature, so inference types it like any gem def.
 func (c *Compiler) untypedDelegateDef(ctx context.Context, cls *Class, d delegation) {
 	f, n := d.file, d.node
-	call, params := ast.Expr(callOf(&ast.SelectorExpr{X: ast.NewIdent("target"), Sel: ast.NewIdent(d.method)}, &ast.StarExpr{X: ast.NewIdent("args")}, &ast.UnaryExpr{Op: token.AND, X: ast.NewIdent("block")})), goExpr("*args, &block") // the block too, as Forwardable's forwarder passes it (rubocop's Config#each_key over @hash; decision 444)
+	call, params := "target."+d.method+"(*args, &block)", "*args, &block" // the block too, as Forwardable's forwarder passes it (rubocop's Config#each_key over @hash; decision 444)
 	switch d.method {
 	case "[]":
-		call, params = &ast.IndexExpr{X: ast.NewIdent("target"), Index: &ast.StarExpr{X: ast.NewIdent("args")}}, &ast.StarExpr{X: ast.NewIdent("args")}
+		call, params = "target[*args]", "*args"
 	case "each": // the form the untyped each dispatch takes
-		call, params = callOf(selX(ast.NewIdent("target"), "each"), &ast.UnaryExpr{Op: token.AND, X: ast.NewIdent("block")}), &ast.UnaryExpr{Op: token.AND, X: ast.NewIdent("block")}
+		call, params = "target.each(&block)", "&block"
 	}
-	src := "def " + d.name + "(" + goRender(params) + ")\n  target = " + d.accessor + " #: untyped\n  " + goRender(call) + "\nend\n"
+	src := "def " + d.name + "(" + params + ")\n  target = " + d.accessor + " #: untyped\n  " + call + "\nend\n"
 	sf, def := c.synthDef(ctx, f, n, n.Name+" "+d.name, src, synthOpt{Origin: f.synthOrigin(), Pad: max(f.line(n.Location.StartOffset)-3, 0)})
 	c.addDef(sf, cls, def, false, d.scope)
 }

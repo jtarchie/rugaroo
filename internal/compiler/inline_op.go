@@ -127,7 +127,7 @@ func inlineOperator(m *Method, recv expr, args []string) (ast.Expr, bool) {
 	if recv.src() == args[0] && !strings.Contains(body, "*") && !strings.Contains(body, "+") { // gocritic's dupSubExpr rejects `x == x` (NaN's test) and `x - x`
 		return nil, false
 	}
-	x := t.with(&ast.Ident{Name: goRender(goOperand(recv.src()))}, &ast.Ident{Name: goRender(goOperand(args[0]))}) // operands stay text until expressions are AST
+	x := t.with(&ast.Ident{Name: goRender(goOperand(recv.x))}, &ast.Ident{Name: goRender(goOperand(goExpr(args[0])))}) // operands stay text until expressions are AST
 	if t.bool {
 		x = &ast.CallExpr{Fun: &ast.Ident{Name: "Boolean"}, Args: []ast.Expr{x}}
 	} else if _, bare := x.(*ast.BinaryExpr); bare { // callers may append `.M()` to it

@@ -119,7 +119,7 @@ func (f *fctx) genWhileLoop(pred parser.Node, body *parser.StatementsNode, negat
 		cond = "!(" + cond + ")"
 		narrow = nil
 	}
-	brk := notCode(cond) // the break test
+	brk := notCode(goExpr(cond)) // the break test
 	f.indent--
 	if stmts.Len() == 0 {
 		f.openFor(goIdentOr(cond))
@@ -320,7 +320,7 @@ func (f *fctx) genDoWhile(pred parser.Node, body *parser.StatementsNode, negate 
 	if negate {
 		f.openIf(nil, goIdentOr(cond))
 	} else {
-		f.openIf(nil, notCode(cond))
+		f.openIf(nil, notCode(goExpr(cond)))
 	}
 	f.emitStmtIn("\t", &ast.BranchStmt{Tok: token.BREAK})
 	f.emit("}")
@@ -446,13 +446,13 @@ func (f *fctx) gemBreakValue(n *parser.BreakNode) bool {
 		// runs for its effects, and the call's value is nil, as a broken-out gem loop's is (decisions 233, 410)
 		l := f.loops[len(f.loops)-1]
 		if args := n.Arguments.Arguments; l.broke != nil && l.broke.res != "" && len(args) == 1 && f.begins <= l.begins {
-			f.assignTo(l.broke.res, f.coerceX(n, f.genExpr(args[0], nil), TAny{})) // the loop is a value: the break's
+			f.assignTo(goExpr(l.broke.res), f.coerceX(n, f.genExpr(args[0], nil), TAny{})) // the loop is a value: the break's
 			f.emitBreak(l)
 			return true
 		}
 		if bc := f.breakCatch; bc != nil && bc.res != "" && len(f.loops) == bc.depth+1 && len(n.Arguments.Arguments) == 1 && f.begins <= l.begins {
 			// the caught call compiled to this loop (`loop do ... break last ... end` as a method's value)
-			f.assignTo(bc.res, f.coerceX(n, f.genExpr(n.Arguments.Arguments[0], nil), TAny{}))
+			f.assignTo(goExpr(bc.res), f.coerceX(n, f.genExpr(n.Arguments.Arguments[0], nil), TAny{}))
 			f.emitBreak(l)
 			return true
 		}
@@ -501,7 +501,7 @@ func (f *fctx) genBreakCatchValue(c *parser.CallNode, b *parser.BlockNode, t tai
 	if isVoid(e.typ) || e.stmt {
 		f.emitExprStmt(c, e)
 	} else {
-		f.assignTo(tmp, f.coerceX(c, e, TAny{}))
+		f.assignTo(goExpr(tmp), f.coerceX(c, e, TAny{}))
 	}
 	f.indent--
 	body := f.buf.root()

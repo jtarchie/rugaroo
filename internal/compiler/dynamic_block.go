@@ -68,7 +68,7 @@ func (c *Compiler) dynBlockArg(f *fctx, m *Method, env map[string]Type) parser.N
 		body = goExpr(fmt.Sprintf("return rbAs[%s](%s, %q)", c.goType(ret), goRender(body), ret.String()))
 	}
 	ft := TFunc{Params: ps, Ret: ret, Proc: true, Self: self}
-	f.define("blkFn_", funcLit(strings.TrimPrefix(sig, "func")))
+	f.define(ast.NewIdent("blkFn_"), funcLit(strings.TrimPrefix(sig, "func")))
 	f.emitStmtIn("\t", &ast.IfStmt{Init: nil, Cond: &ast.BinaryExpr{X: ast.NewIdent("blk_"), Op: token.EQL, Y: ast.NewIdent("nil")}, Body: &ast.BlockStmt{}})
 	f.emitStmtIn("\t\t", &ast.ExprStmt{X: goCall("panic", "", goCall("NewLocalJumpError", "", goCall("Ref", "", goCall("String", "", strLit("no block given (yield)")))))})
 	f.emit("\t}")
@@ -77,7 +77,7 @@ func (c *Compiler) dynBlockArg(f *fctx, m *Method, env map[string]Type) parser.N
 	if m.Block.Optional { // the method sees no block, as `block_given?` does
 		f.emitTree(ifThen(nil, binX(ast.NewIdent("blk_"), token.EQL, ast.NewIdent("nil")), &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("blkFn_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{ast.NewIdent("nil")}}))
 	}
-	f.assignTo("_", ast.NewIdent("blkFn_"))
+	f.assignTo(ast.NewIdent("_"), ast.NewIdent("blkFn_"))
 	if m.Block.Optional && !m.Iterator && self == nil { // as it is: a Proc wrapped around it would never be nil (decision 307)
 		return &parser.BlockArgumentNode{Expression: &exprNode{e: expr{x: ast.NewIdent("blkFn_"), typ: TFunc{Params: ps, Ret: ret}}}}
 	}
@@ -181,7 +181,7 @@ func (c *Compiler) dynIterCall(f *fctx, e *entry, recv expr, env map[string]Type
 	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("last_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{methodCall(ast.NewIdent("blk_"), "fn", goExprs(vars)...)}})
 	f.emit("}")
 	if (eachReturnsSelf[e.M.Name] || coreEach(e.M)) && e.M.File.isPrelude() { // a core each-like iterator answers its receiver (`n.times do ... end && rest`, rubocop-ast's generated matchers; decision 444)
-		f.assignTo("_", ast.NewIdent("last_"))
+		f.assignTo(ast.NewIdent("_"), ast.NewIdent("last_"))
 		f.returnStmt(goCall("any", "", ast.NewIdent("self")))
 		return
 	}

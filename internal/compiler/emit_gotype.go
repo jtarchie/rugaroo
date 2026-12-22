@@ -254,8 +254,8 @@ func (c *Compiler) separateFreeFuncs() {
 // staticCallCode renders a non-virtual call of m on recv (private calls,
 // super). Attr accessors have no free func: they are plain methods on the
 // owner's struct, reached through the `_Owner()` every struct constraint has.
-func staticCallCode(m *Method, targs, recv, args string) ast.Expr {
-	return staticCallX(m, targs, leaf(recv), argLeaves(args))
+func staticCallCode(m *Method, targs string, recv string, args ast.Expr) ast.Expr {
+	return staticCallX(m, targs, leaf(recv), argLeaves(goRender(args)))
 }
 
 // staticCallX is staticCallCode as a node: the free func's call, else a leaf.
@@ -388,7 +388,7 @@ func ifaceObj(k *Class) bool {
 }
 
 // derefOpt is a T? value's T: the box opened, or a leaf's *C as it is (decision 360).
-func derefOpt(code string, t Type) ast.Expr { return derefOptX(goIdentOr(code), t) }
+func derefOpt(code ast.Expr, t Type) ast.Expr { return derefOptX(code, t) }
 
 func derefOptX(x ast.Expr, t Type) ast.Expr {
 	if leafOpt(t) {
@@ -401,8 +401,8 @@ func derefOptX(x ast.Expr, t Type) ast.Expr {
 }
 
 // withDeref is e holding code's optional value dereferenced, as its node.
-func withDeref(code string, t Type, e expr) expr {
-	x := derefOptX(goIdentOr(code), t)
+func withDeref(code ast.Expr, t Type, e expr) expr {
+	x := derefOptX(code, t)
 	e.x = x
 	return e
 }
@@ -427,19 +427,19 @@ func valScalar(t Type) bool {
 }
 
 // optIsNil is the Go test that T? code is nil.
-func optIsNil(code string, t Type) ast.Expr {
+func optIsNil(code ast.Expr, t Type) ast.Expr {
 	if valOpt(t) {
-		return &ast.UnaryExpr{Op: token.NOT, X: selX(goExpr(code), "ok")}
+		return &ast.UnaryExpr{Op: token.NOT, X: selX(code, "ok")}
 	}
-	return &ast.BinaryExpr{X: goExpr(code), Op: token.EQL, Y: ast.NewIdent("nil")}
+	return &ast.BinaryExpr{X: code, Op: token.EQL, Y: ast.NewIdent("nil")}
 }
 
 // optNotNil is the Go test that T? code holds a value.
-func optNotNil(code string, t Type) ast.Expr {
+func optNotNil(code ast.Expr, t Type) ast.Expr {
 	if valOpt(t) {
-		return selX(goExpr(code), "ok")
+		return selX(code, "ok")
 	}
-	return &ast.BinaryExpr{X: goExpr(code), Op: token.NEQ, Y: ast.NewIdent("nil")}
+	return &ast.BinaryExpr{X: code, Op: token.NEQ, Y: ast.NewIdent("nil")}
 }
 
 // boxedValOpt reports a signature's X? whose X is a type variable bound to Integer or Float: generic Go holds it as *T
@@ -450,7 +450,9 @@ func boxedValOpt(decl Type, env map[string]Type) bool {
 }
 
 // optOf converts untyped code to elem? (OptOf), a leaf's straight to its *C (decision 360).
-func (c *Compiler) optOf(elem Type, code string) ast.Expr { return c.optOfX(elem, leaf(code)) }
+func (c *Compiler) optOf(elem Type, code ast.Expr) ast.Expr {
+	return c.optOfX(elem, leaf(goRender(code)))
+}
 
 // optOfX is optOf around x.
 func (c *Compiler) optOfX(elem Type, x ast.Expr) ast.Expr {
@@ -465,7 +467,7 @@ func (c *Compiler) optOfX(elem Type, x ast.Expr) ast.Expr {
 }
 
 // optAny boxes a T? value as untyped (Opt), a leaf's *C as rbPtrAny does (decision 360).
-func (c *Compiler) optAny(code string, t Type) ast.Expr { return c.optAnyX(leaf(code), t) }
+func (c *Compiler) optAny(code ast.Expr, t Type) ast.Expr { return c.optAnyX(leaf(goRender(code)), t) }
 
 // optAnyX is optAny around x.
 func (c *Compiler) optAnyX(x ast.Expr, t Type) ast.Expr {

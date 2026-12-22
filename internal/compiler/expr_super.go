@@ -208,7 +208,7 @@ func (f *fctx) superSynthNew(e *entry, codes []string, ret Type) expr {
 	for i, c := range codes {
 		tmps[i] = f.newTmp()
 		spread := strings.HasSuffix(c, "...") // a splat's slice, spread at the call
-		f.define(tmps[i], goIdentOr(strings.TrimSuffix(c, "...")))
+		f.define(goExpr(tmps[i]), goIdentOr(strings.TrimSuffix(c, "...")))
 		if spread {
 			tmps[i] += "..."
 		}
@@ -228,10 +228,10 @@ func (f *fctx) superSynthNew(e *entry, codes []string, ret Type) expr {
 			continue
 		}
 		f.caseClause(&ast.StarExpr{X: ast.NewIdent(k.meta.Name)})
-		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(sw)}, Tok: token.ASSIGN, Rhs: []ast.Expr{ctorCall(k.ctorName(), args)}})
+		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(sw)}, Tok: token.ASSIGN, Rhs: []ast.Expr{ctorCall(k.ctorName(), goExpr(args))}})
 	}
 	f.caseClause(nil)
-	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(sw)}, Tok: token.ASSIGN, Rhs: []ast.Expr{ctorCall(base.ctorName(), args)}})
+	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(sw)}, Tok: token.ASSIGN, Rhs: []ast.Expr{ctorCall(base.ctorName(), goExpr(args))}})
 	f.emit("}")
 	return expr{x: goExpr(sw), typ: ret}
 }
@@ -351,9 +351,9 @@ func (f *fctx) genContainerSuper(n parser.Node, e *entry, args *parser.Arguments
 			codes = append(codes, goRender(blk))
 		}
 	}
-	call := ast.Expr(callOf(ast.NewIdent(freeFuncName(e.M)+targs), ast.NewIdent(goRender(embeddedSuper(f.owner, f.selfCode))+comma(strings.Join(codes, ", ")))))
+	call := ast.Expr(callOf(ast.NewIdent(freeFuncName(e.M)+targs), ast.NewIdent(goRender(embeddedSuper(f.owner, goExpr(f.selfCode)))+comma(strings.Join(codes, ", ")))))
 	if f.c.isDirectMethod(e.M) { // a non-generic base's own Go method: no free func exists
-		call = callOf(&ast.SelectorExpr{X: embeddedSuper(f.owner, f.selfCode), Sel: ast.NewIdent(e.M.GoName)}, goExpr(strings.Join(codes, ", ")))
+		call = callOf(&ast.SelectorExpr{X: embeddedSuper(f.owner, goExpr(f.selfCode)), Sel: ast.NewIdent(e.M.GoName)}, goExpr(strings.Join(codes, ", ")))
 	}
 	if tv, ok := e.M.Ret.(TVar); ok && tv.Name == "Self" { // `super` into Set#<<: the subclass object, not its embedded base
 		t := f.c.goType(f.selfType)
@@ -413,10 +413,10 @@ func (f *fctx) superCountOverload(e *entry, sargs []parser.Node) *entry {
 }
 
 // ctorCall is name(args), args a written argument list.
-func ctorCall(name, args string) *ast.CallExpr {
+func ctorCall(name string, args ast.Expr) *ast.CallExpr {
 	c := &ast.CallExpr{Fun: ast.NewIdent(name)}
-	if args != "" {
-		c.Args = []ast.Expr{goExpr(args)}
+	if goRender(args) != "" {
+		c.Args = []ast.Expr{args}
 	}
 	return c
 }

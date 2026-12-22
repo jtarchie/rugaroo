@@ -110,10 +110,10 @@ func (f *fctx) sureTakeCall(n parser.Node, recv expr, name string, args []parser
 	tmp, a := f.newTmp(), recv.src()
 	f.exprStmt(methodCall(goExpr(a), "rbCheckFrozen"))
 	if name == "shift" {
-		f.define(tmp, &ast.IndexExpr{X: selX(goExpr(a), "s"), Index: intLit("0")})
+		f.define(goExpr(tmp), &ast.IndexExpr{X: selX(goExpr(a), "s"), Index: intLit("0")})
 		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(a), "s")}, Tok: token.ASSIGN, Rhs: []ast.Expr{&ast.SliceExpr{X: selX(goExpr(a), "s"), Low: intLit("1")}}})
 	} else {
-		f.define(tmp, leaf(fmt.Sprintf("%s.s[len(%s.s)-1]", a, a)))
+		f.define(goExpr(tmp), leaf(fmt.Sprintf("%s.s[len(%s.s)-1]", a, a)))
 		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(a), "s")}, Tok: token.ASSIGN, Rhs: []ast.Expr{&ast.SliceExpr{X: selX(goExpr(a), "s"), High: binX(goCall("len", "", selX(goExpr(a), "s")), token.SUB, intLit("1"))}}})
 	}
 	return expr{x: goExpr(tmp), typ: t.Args[0]}, true

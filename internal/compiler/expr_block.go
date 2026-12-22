@@ -115,7 +115,7 @@ func (f *fctx) blockParamList(b parser.Node) blockParams {
 
 // bindLoneSub binds `|(x)|`, a destructuring of one target: x is the value's first element, where `|x|` would take the
 // whole value (rubocop's `scan(RE).map { |(digits)| digits.to_i }`; decision 444).
-func (f *fctx) bindLoneSub(sub []blockParam, t Type, src string) bool {
+func (f *fctx) bindLoneSub(sub []blockParam, t Type, src ast.Expr) bool {
 	if len(sub) != 1 || sub[0].Sub != nil || sub[0].Rest {
 		return false
 	}
@@ -125,20 +125,20 @@ func (f *fctx) bindLoneSub(sub []blockParam, t Type, src string) bool {
 		if len(tt.Elems) == 0 {
 			return false
 		}
-		first = expr{x: selX(goExpr(src), "F0"), typ: tt.Elems[0]}
+		first = expr{x: selX(src, "F0"), typ: tt.Elems[0]}
 	case TClass:
 		if tt.C.RubyName != "Array" || len(tt.Args) != 1 {
 			return false
 		}
-		first = genericOpt(expr{x: callOf(&ast.IndexExpr{X: ast.NewIdent("Array_Op_idx"), Index: goExpr(f.c.goType(tt.Args[0]))}, goExpr(src), intLit("0")), typ: TOpt{Elem: tt.Args[0]}})
+		first = genericOpt(expr{x: callOf(&ast.IndexExpr{X: ast.NewIdent("Array_Op_idx"), Index: goExpr(f.c.goType(tt.Args[0]))}, src, intLit("0")), typ: TOpt{Elem: tt.Args[0]}})
 	case TAny:
-		first = expr{x: goCall("Opt", "", callOf(&ast.IndexExpr{X: ast.NewIdent("Array_Op_idx"), Index: ast.NewIdent("any")}, goCall("rbToAry", "", goExpr(src)), intLit("0"))), typ: TAny{}}
+		first = expr{x: goCall("Opt", "", callOf(&ast.IndexExpr{X: ast.NewIdent("Array_Op_idx"), Index: ast.NewIdent("any")}, goCall("rbToAry", "", src), intLit("0"))), typ: TAny{}}
 	default:
 		return false
 	}
 	v := f.blockParam(sub[0].Name, first.typ)
 	if v.goName != "_" {
-		f.define(v.goName, nodeOf(first))
+		f.define(goExpr(v.goName), nodeOf(first))
 		f.noteUnused(v)
 	}
 	return true
@@ -218,7 +218,7 @@ func (f *fctx) bindSplatParams(n parser.Node, y Type, lead blockParams, rest str
 	case TAny: // MRI's to_ary: an Array splits, anything else is the first param
 		return []string{p}, func() {
 			a := f.newTmp()
-			f.define(a, goCall("rbToAry", "", goExpr(p)))
+			f.define(goExpr(a), goCall("rbToAry", "", goExpr(p)))
 			for i, nm := range lead {
 				f.bindBlockParam(nm.Name, flatOpt(expr{x: goCall("rbSplatAt", "", goExpr(a), intLit(strconv.Itoa(i))), typ: TOpt{Elem: TAny{}}}))
 			}
@@ -241,7 +241,7 @@ func (f *fctx) bindBlockParam(name string, e expr) {
 	case e.src() == "nil": // a slot past a pair's end (liquid's `|output, (name, args, kwargs)|` over a Hash's pairs, decision 331)
 		f.varDecl(v.goName, f.c.goType(v.typ), nil)
 	default:
-		f.define(v.goName, nodeOf(e))
+		f.define(goExpr(v.goName), nodeOf(e))
 	}
 	f.noteUnused(v)
 }
@@ -278,11 +278,11 @@ func (f *fctx) bindTupleParams(n parser.Node, names blockParams, tt TTuple) ([]s
 			if nm.Sub != nil { // `|(k, v), i|`
 				sub, t, src := nm.Sub, tt.Elems[i], ast.Expr(&ast.SelectorExpr{X: goExpr(p), Sel: ast.NewIdent("F" + strconv.Itoa(i))})
 				nested = append(nested, func() {
-					if f.bindLoneSub(sub, t, goRender(src)) {
+					if f.bindLoneSub(sub, t, src) {
 						return
 					}
 					gp, pro := f.bindBlockParams(n, sub, []Type{t})
-					f.define(gp[0], src)
+					f.define(goExpr(gp[0]), src)
 					pro()
 				})
 				continue
@@ -296,7 +296,7 @@ func (f *fctx) bindTupleParams(n parser.Node, names blockParams, tt TTuple) ([]s
 			rhs = append(rhs, fmt.Sprintf("%s.F%d", p, i))
 		}
 		if len(lhs) > 0 {
-			f.define(strings.Join(lhs, ", "), goIdentOr(strings.Join(rhs, ", ")))
+			f.define(goExpr(strings.Join(lhs, ", ")), goIdentOr(strings.Join(rhs, ", ")))
 		}
 		for _, d := range nested {
 			d()
@@ -387,7 +387,7 @@ func (f *fctx) bindArraySplat(n parser.Node, names blockParams, elem Type, untyp
 		a := p
 		if untyped {
 			a = f.newTmp()
-			f.define(a, goCall("rbToAry", "", goExpr(p)))
+			f.define(goExpr(a), goCall("rbToAry", "", goExpr(p)))
 		}
 		for i, nm := range names {
 			e := genericOpt(expr{x: callOf(goExpr(splat), goExpr(a), intLit(strconv.Itoa(i))), typ: TOpt{Elem: elem}})
@@ -398,7 +398,7 @@ func (f *fctx) bindArraySplat(n parser.Node, names blockParams, elem Type, untyp
 					st, code = o.Elem, callOf(ast.NewIdent("rbDerefOrNil"), code)
 				}
 				gp, pro := f.bindBlockParams(n, nm.Sub, []Type{st})
-				f.define(gp[0], code)
+				f.define(goExpr(gp[0]), code)
 				pro()
 				continue
 			}
@@ -453,11 +453,11 @@ func (f *fctx) bindBlockParams(n parser.Node, names blockParams, yields []Type) 
 			goParams = append(goParams, p)
 			sub, t := names[i].Sub, yields[i]
 			destructure = append(destructure, func() {
-				if f.bindLoneSub(sub, t, p) {
+				if f.bindLoneSub(sub, t, goExpr(p)) {
 					return
 				}
 				gp, pro := f.bindBlockParams(n, sub, []Type{t})
-				f.define(gp[0], goIdentOr(p))
+				f.define(goExpr(gp[0]), goIdentOr(p))
 				pro()
 			})
 		case i < len(names):
@@ -574,7 +574,7 @@ func (f *fctx) bindTupleUnionParams(n parser.Node, names blockParams, tts []TTup
 			f.discardStmt(goIdentOr(t))
 			for i, v := range vars {
 				if v.goName != "_" && i < len(tt.Elems) {
-					f.assignTo(v.goName, f.coerceX(n, expr{x: selX(goExpr(t), "F"+strconv.Itoa(i)), typ: tt.Elems[i]}, types[i]))
+					f.assignTo(goExpr(v.goName), f.coerceX(n, expr{x: selX(goExpr(t), "F"+strconv.Itoa(i)), typ: tt.Elems[i]}, types[i]))
 				}
 			}
 			f.indent--
@@ -891,7 +891,7 @@ func (f *fctx) bindFromRest(names blockParams, et Type) ([]string, func()) {
 	rp := f.newTmp()
 	return []string{rp + " ..." + f.c.goType(et)}, func() {
 		if _, untyped := et.(TAny); untyped && len(names) > 1 {
-			f.assignTo(rp, goCall("rbAutoSplat", "", goExpr(rp))) // a proc of two or more params splats a lone Array, as MRI's (decision 302)
+			f.assignTo(goExpr(rp), goCall("rbAutoSplat", "", goExpr(rp))) // a proc of two or more params splats a lone Array, as MRI's (decision 302)
 		}
 		for i, nm := range names {
 			f.bindBlockParam(nm.Name, expr{x: goCall("rbArgAt", "", goExpr(rp), intLit(strconv.Itoa(i))), typ: et})
@@ -930,7 +930,7 @@ func (f *fctx) genTupleIterCall(n *parser.CallNode, tt TTuple, t tail) bool {
 	et := joinAllUnion(tt.Elems)
 	tmp := f.newTmp()
 	recv := f.genExpr(n.Receiver, nil)
-	f.define(tmp, f.materialize(recv))
+	f.define(goExpr(tmp), f.materialize(recv))
 	parts := make([]string, len(tt.Elems))
 	for i, ft := range tt.Elems {
 		parts[i] = goRender(f.coerce(n, expr{x: selX(goExpr(tmp), "F"+strconv.Itoa(i)), typ: ft}, et))
@@ -1005,9 +1005,9 @@ func (f *fctx) genIterCall(n *parser.CallNode, t tail) bool {
 	switch {
 	case safe:
 		rt := f.newTmp()
-		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(rt)}, Tok: token.DEFINE, Rhs: []ast.Expr{headInit(recv.src())}}, optNotNil(rt, opt))
+		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(rt)}, Tok: token.DEFINE, Rhs: []ast.Expr{headInit(recv.x)}}, optNotNil(goExpr(rt), opt))
 		f.indent++
-		recv = withDeref(rt, opt, expr{typ: opt.Elem})
+		recv = withDeref(goExpr(rt), opt, expr{typ: opt.Elem})
 	case isOptRecv:
 		recv = f.nilGuard(n, recv, n.Name)
 	}
@@ -1061,7 +1061,7 @@ func (f *fctx) genBrokenIterLoop(n *parser.CallNode, e *entry, recv expr, t tail
 	f.genIterLoop(n, e, recv)
 	f.iterBroke = nil
 	if ended {
-		f.assignTo(res, f.coerceX(n, recv, TAny{}))
+		f.assignTo(goExpr(res), f.coerceX(n, recv, TAny{}))
 	}
 	if bt.used {
 		f.label(bt.label)
@@ -1342,7 +1342,7 @@ func (f *fctx) genIterLoop(n *parser.CallNode, e *entry, recv expr) {
 		blk, ok = f.blockArgBlock(ba, len(yields)), true
 	}
 	if !ok {
-		f.forwardIter(n, goRender(call), yields)
+		f.forwardIter(n, call, yields)
 		return
 	}
 	names := f.blockParamList(blk.Parameters)
@@ -1456,14 +1456,14 @@ func (f *fctx) yieldMaybeMissing(n *parser.YieldNode, v *local, args []parser.No
 		e := f.genExpr(a, params[i])
 		if !e.lit && !isSimpleGo(e.src()) {
 			tmp := f.newTmp()
-			f.define(tmp, nodeOf(e))
+			f.define(goExpr(tmp), nodeOf(e))
 			e.x = goExpr(tmp)
 		}
 		nodes[i] = &exprNode{Node: a, e: e}
 	}
 	const msg = "no block given (yield)"
 	f.c.strLits[msg] = true
-	exc := f.withCause(f.genNew(n, f.c.classes["LocalJumpError"], nil, []expr{{x: strLit(msg), typ: f.cls("String"), lit: true}}, nil, nil).src())
+	exc := f.withCause(f.genNew(n, f.c.classes["LocalJumpError"], nil, []expr{{x: strLit(msg), typ: f.cls("String"), lit: true}}, nil, nil).x)
 	f.openIf(nil, &ast.BinaryExpr{X: goExpr(v.goName), Op: token.EQL, Y: ast.NewIdent("nil")})
 	f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", exc)})
 	f.emit("}")
@@ -1499,7 +1499,7 @@ func (f *fctx) yieldValues(n parser.Node, args []parser.Node) expr {
 	codes := make([]string, 0, len(args))
 	if spread, ok := f.anySpread(args); ok && f.lenient() { // a gem's `yield(*args)`: each block parameter its position, nil past the end
 		tmp := f.newTmp()
-		f.define(tmp, goIdentOr(spread))
+		f.define(goExpr(tmp), goIdentOr(spread))
 		for i, want := range f.blockSig.Params {
 			codes = append(codes, goRender(f.coerce(n, expr{x: goCall("rbArgAt", "", goExpr(tmp), intLit(strconv.Itoa(i))), typ: TAny{}}, want)))
 		}

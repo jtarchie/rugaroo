@@ -323,11 +323,11 @@ func (f *fctx) containerCallX(e *entry, recv expr, args []ast.Expr, env map[stri
 		// a value base's method (Pathname's) on the embedded value, called as the base calls it
 		innerEnv := composeEnv(env, nil)
 		innerEnv["Self"] = TClass{C: rc.C.Super}
-		return f.callX(e, expr{x: embeddedSuper(rc.C, recv.src()), typ: TClass{C: rc.C.Super}}, args, innerEnv), true
+		return f.callX(e, expr{x: embeddedSuper(rc.C, recv.x), typ: TClass{C: rc.C.Super}}, args, innerEnv), true
 	}
 	if rc, ok := recv.typ.(TClass); ok && rc.C.hashBase && m.Owner == rc.C.Super && rc.C.Super.hashBase {
 		// Concurrent::Set < CRubySet < ::Set: the middle class's own method is a Go method on the embedded struct
-		return methodCall(embeddedSuper(rc.C, recv.src()), m.GoName, args...), true
+		return methodCall(embeddedSuper(rc.C, recv.x), m.GoName, args...), true
 	}
 	if rc, ok := recv.typ.(TClass); ok && rc.C.hashBase && m.Owner == rc.C.Super {
 		// an inherited Hash (or Array) method runs on the embedded Hash[any, V] (Array[E])
@@ -338,9 +338,9 @@ func (f *fctx) containerCallX(e *entry, recv expr, args []ast.Expr, env map[stri
 		}
 		if tv, ok := m.Ret.(TVar); ok && tv.Name == "Self" { // `-> self` (Set#add): the subclass object, not its embedded base
 			t := f.c.goType(recv.typ)
-			return leaf(fmt.Sprintf("func(r %s) %s { %s; return r }(%s)", t, t, goRender(call(goRender(embeddedSuper(rc.C, "r")))), recv.src())), true
+			return leaf(fmt.Sprintf("func(r %s) %s { %s; return r }(%s)", t, t, goRender(call(goRender(embeddedSuper(rc.C, ast.NewIdent("r"))))), recv.src())), true
 		}
-		return call(goRender(embeddedSuper(rc.C, recv.src()))), true
+		return call(goRender(embeddedSuper(rc.C, recv.x))), true
 	}
 	if rc, ok := recv.typ.(TClass); ok && rc.C.hashBase && m.Owner != rc.C && !m.Owner.universal && slices.Contains(rc.C.Super.ancestors(), m.Owner) {
 		// one the container has from a module (Array's Enumerable): called on the embedded container too
@@ -363,7 +363,7 @@ func (f *fctx) containerCallX(e *entry, recv expr, args []ast.Expr, env map[stri
 			innerEnv[k] = subst(v, binds)
 		}
 		maps.Copy(innerEnv, binds)
-		return f.callX(e, expr{x: embeddedSuper(rc.C, recv.src()), typ: inner}, args, innerEnv), true
+		return f.callX(e, expr{x: embeddedSuper(rc.C, recv.x), typ: inner}, args, innerEnv), true
 	}
 	return nil, false
 }
@@ -382,7 +382,7 @@ func (f *fctx) genGoTypeNew(n parser.Node, cls *Class, args []parser.Node, exprs
 		if len(t.Args) > 0 {
 			targs = "[" + f.c.goTypes(t.Args) + "]"
 		}
-		f.define(tmp, goCall(cls.ctorName()+targs, ""))
+		f.define(goExpr(tmp), goCall(cls.ctorName()+targs, ""))
 		obj := expr{x: goExpr(tmp), typ: t}
 		prev := f.implicitCall
 		f.implicitCall = true // new calls the private initialize
@@ -396,7 +396,7 @@ func (f *fctx) genGoTypeNew(n parser.Node, cls *Class, args []parser.Node, exprs
 	if sup := cls.Super; cls.hashBase && len(exprs) == 0 && len(args) > 0 && !sup.mutable() && sup.meta != nil && (init == nil || init.Owner == sup) {
 		// `Name.new("bob")` on a String (Pathname) subclass: the base's own new builds the embedded value
 		tmp := f.newTmp()
-		f.define(tmp, callOf(goExpr(cls.ctorName())))
+		f.define(goExpr(tmp), callOf(goExpr(cls.ctorName())))
 		built := f.genMethodCall(n, expr{x: goExpr(classVar(sup)), typ: TClass{C: sup.meta}, classObj: true}, "new", args, block)
 		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(tmp), superField(sup))}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, built, TClass{C: sup})}})
 		return expr{x: goExpr(tmp), typ: TClass{C: cls}}

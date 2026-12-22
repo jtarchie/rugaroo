@@ -50,7 +50,7 @@ func (f *fctx) blockSelf(n parser.Node) Type {
 
 // forwardIter passes the method's own block on to an iterator:
 // `list.each(&block)` re-yields every value (or calls the closure with it).
-func (f *fctx) forwardIter(n parser.Node, call string, yields []Type) {
+func (f *fctx) forwardIter(n parser.Node, call ast.Expr, yields []Type) {
 	if f.blockSig == nil {
 		f.errorf(n, "a block is forwarded from a method that takes none")
 	}
@@ -93,7 +93,7 @@ func (f *fctx) forwardIter(n parser.Node, call string, yields []Type) {
 	if guard { // `generator.each(&block)` called without one (prime's Prime.each(20)): no block, so nothing is yielded (decision 410)
 		f.openIf(nil, &ast.BinaryExpr{X: ast.NewIdent("blk"), Op: token.NEQ, Y: ast.NewIdent("nil")})
 	}
-	f.emitStmt(rangeOver(rangeVars(list), goExpr(call)))
+	f.emitStmt(rangeOver(rangeVars(list), call))
 	if f.iterator {
 		f.emitStmtIn("\t", &ast.IfStmt{Init: nil, Cond: &ast.UnaryExpr{Op: token.NOT, X: goCall("yield", "", goExpr(args))}, Body: &ast.BlockStmt{}})
 		f.emitStmtIn("\t\t", &ast.ReturnStmt{})
@@ -142,7 +142,7 @@ func (f *fctx) forwardClosureCode(n parser.Node, sig *BlockSig, env map[string]T
 			params[i] = fmt.Sprintf("p%d %s", i, f.c.goType(subst(p, env)))
 			args[i] = fmt.Sprintf("p%d", i)
 		}
-		return f.adapterFunc(params, "blk("+strings.Join(args, ", ")+")", TAny{}, f.blockSig.Ret)
+		return f.adapterFunc(params, goExpr("blk("+strings.Join(args, ", ")+")"), TAny{}, f.blockSig.Ret)
 	}
 	if sig.Self != nil && f.blockSig.Self != nil && !sig.Rest && !f.blockSig.Rest && !typeEq(subst(sig.Self, env), f.blockSig.Self) {
 		return f.selfBlockAdapter(sig, env)
@@ -159,7 +159,7 @@ func (f *fctx) forwardClosureCode(n parser.Node, sig *BlockSig, env map[string]T
 			params[i] = fmt.Sprintf("p%d %s", i, f.c.goType(subst(p, env)))
 			args[i] = goRender(f.coerce(n, expr{x: ast.NewIdent("p" + strconv.Itoa(i)), typ: subst(p, env)}, f.blockSig.Params[i]))
 		}
-		return f.adapterFunc(params, "blk("+strings.Join(args, ", ")+")", subst(sig.Ret, env), f.blockSig.Ret)
+		return f.adapterFunc(params, goExpr("blk("+strings.Join(args, ", ")+")"), subst(sig.Ret, env), f.blockSig.Ret)
 	}
 	return "blk"
 }
@@ -215,7 +215,7 @@ func (f *fctx) selfBlockAdapter(sig *BlockSig, env map[string]Type) string {
 		args = append(args, goRender(f.coerce(nil, expr{x: ast.NewIdent("p" + strconv.Itoa(i)), typ: pt}, f.blockSig.Params[i])))
 	}
 	call := ast.Expr(callOf(ast.NewIdent("blk"), goExpr(strings.Join(args, ", "))))
-	return f.adapterFunc(params, goRender(call), f.adapterRet(sig, env, f.lenient()), f.blockSig.Ret)
+	return f.adapterFunc(params, call, f.adapterRet(sig, env, f.lenient()), f.blockSig.Ret)
 }
 
 // adapterRet is sig's result for an adapter; `x.tap(&block)`'s X is bound by nothing at a forwarded block, so untyped (when untypedVar).
@@ -228,15 +228,15 @@ func (f *fctx) adapterRet(sig *BlockSig, env map[string]Type, untypedVar bool) T
 }
 
 // adapterFunc wraps call of the forwarded block: value dropped for a void ret, a zero for a void block, else coerced from blkRet.
-func (f *fctx) adapterFunc(params []string, call string, ret, blkRet Type) string {
+func (f *fctx) adapterFunc(params []string, call ast.Expr, ret, blkRet Type) string {
 	head := "func(" + strings.Join(params, ", ") + ")"
 	switch {
 	case isVoid(ret):
-		return head + " { " + call + " }"
+		return head + " { " + goRender(call) + " }"
 	case isVoid(blkRet):
-		return head + " " + f.c.goType(ret) + " { " + call + "; return " + goRender(goZero(f.c.goType(ret))) + " }"
+		return head + " " + f.c.goType(ret) + " { " + goRender(call) + "; return " + goRender(goZero(f.c.goType(ret))) + " }"
 	}
-	return head + " " + f.c.goType(ret) + " { return " + goRender(f.coerce(nil, expr{x: goExpr(call), typ: blkRet}, ret)) + " }"
+	return head + " " + f.c.goType(ret) + " { return " + goRender(f.coerce(nil, expr{x: call, typ: blkRet}, ret)) + " }"
 }
 
 // restBlockFunc is a Dyn wrapper's block (dynBlockArg) for a `(*untyped) -> untyped` block: already that func, nil
@@ -283,7 +283,7 @@ func (f *fctx) restBlockAdapter(n parser.Node, sig *BlockSig, env map[string]Typ
 		}
 	}
 	call := ast.Expr(callOf(ast.NewIdent("blk"), goExpr(strings.Join(args, ", "))))
-	return f.adapterFunc(params, goRender(call), f.adapterRet(sig, env, true), f.blockSig.Ret) // its only caller is lenient
+	return f.adapterFunc(params, call, f.adapterRet(sig, env, true), f.blockSig.Ret) // its only caller is lenient
 }
 
 // procArityAdapter passes the method's block where the callee yields another count of values, as a Ruby proc
@@ -310,7 +310,7 @@ func (f *fctx) procArityAdapter(sig *BlockSig, env map[string]Type) string {
 		}
 	}
 	call := ast.Expr(callOf(ast.NewIdent("blk"), goExpr(strings.Join(args, ", "))))
-	return f.adapterFunc(params, goRender(call), subst(sig.Ret, env), f.blockSig.Ret)
+	return f.adapterFunc(params, call, subst(sig.Ret, env), f.blockSig.Ret)
 }
 
 // restVoidAdapter is forwardClosureCode's value-to-void adapter where both blocks take `(*T)`: the values passed on as
@@ -320,7 +320,7 @@ func (f *fctx) restVoidAdapter(n parser.Node, sig *BlockSig, env map[string]Type
 		return f.restBlockAdapter(n, sig, env)
 	}
 	params := []string{"p0 ..." + f.c.goType(subst(sig.Params[0], env))}
-	return f.adapterFunc(params, "blk(p0...)", sig.Ret, f.blockSig.Ret)
+	return f.adapterFunc(params, goExpr("blk(p0...)"), sig.Ret, f.blockSig.Ret)
 }
 
 // valueToVoidAdapter is a value block where the callee's is void (concurrent-ruby's ns_execute passing &task to
@@ -337,7 +337,7 @@ func (f *fctx) valueToVoidAdapter(n parser.Node, sig *BlockSig, env map[string]T
 	if sig.Rest && f.blockSig.Rest && len(sig.Params) == 1 { // both `(*T)`: the values passed on as they came (decision 497)
 		return f.restVoidAdapter(n, sig, env)
 	}
-	return f.adapterFunc(params, "blk("+strings.Join(args, ", ")+")", sig.Ret, f.blockSig.Ret)
+	return f.adapterFunc(params, goExpr("blk("+strings.Join(args, ", ")+")"), sig.Ret, f.blockSig.Ret)
 }
 
 // noteForwardedBlock records what a method's own unannotated &block is given when the method passes it on to one that

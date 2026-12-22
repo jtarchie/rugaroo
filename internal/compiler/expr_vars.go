@@ -88,10 +88,10 @@ func (f *fctx) genIvarWrite1(n *parser.InstanceVariableWriteNode) expr {
 	}
 	code := f.ivarCode(iv)
 	f.storing++
-	f.assignTo(goRender(code), f.coerceSiteX("ivar "+iv.Name, n, val, iv.Type))
+	f.assignTo(code, f.coerceSiteX("ivar "+iv.Name, n, val, iv.Type))
 	f.storing--
 	f.markIvar(iv)
-	return f.ivarWritten(n, iv, val, goRender(code))
+	return f.ivarWritten(n, iv, val, code)
 }
 
 // untypedParamOver: an untyped gem param's class is unknown, so the ivar can't keep its placeholder's (net-ftp @sock, decision 458).
@@ -153,7 +153,7 @@ func (f *fctx) widenNilReset(n *parser.InstanceVariableWriteNode, iv *Ivar) {
 }
 
 // ivarWritten is an ivar write's value: what was assigned, as narrow as the write shows it.
-func (f *fctx) ivarWritten(n *parser.InstanceVariableWriteNode, iv *Ivar, val expr, code string) expr {
+func (f *fctx) ivarWritten(n *parser.InstanceVariableWriteNode, iv *Ivar, val expr, code ast.Expr) expr {
 	// the value is what was assigned: `@x = 1` is an Integer even when @x is Integer?
 	if isOpt(iv.Type) && !isAny(stripOpt(iv.Type)) && !isOpt(val.typ) && !isNil(val.typ) && !isAny(val.typ) {
 		f.narrowIvar(iv) // and reads after it, until a call through self (decision 148)
@@ -162,7 +162,7 @@ func (f *fctx) ivarWritten(n *parser.InstanceVariableWriteNode, iv *Ivar, val ex
 	if isAny(iv.Type) && immediateLit(n.Value) { // `@a = @b = 0` with @b untyped: @a takes 0's Integer, not @b's untyped (decision 394)
 		return expr{x: val.x, typ: val.typ, lit: val.lit, done: true} // still a literal: the next untyped store boxes it (liquid's `@a = @b = @c = 0`)
 	}
-	return expr{x: goExpr(code), typ: iv.Type, done: true}
+	return expr{x: code, typ: iv.Type, done: true}
 }
 
 // immediateLit: generating an immediate's literal again yields the same object, as reading it back would.
@@ -282,11 +282,11 @@ func (f *fctx) genIvarExpr(n parser.Node) expr {
 		f.noteLoopWrite(ivarNarrowKey(n.Name), val.typ)
 		f.unnarrow(ivarNarrowKey(n.Name))
 		f.joinIvar(iv, val, nil) // the stored value is the operator's result, never a literal
-		f.assignTo(goRender(code), f.coerceSiteX("ivar "+iv.Name, n, val, iv.Type))
+		f.assignTo(code, f.coerceSiteX("ivar "+iv.Name, n, val, iv.Type))
 		f.markIvar(iv)
 		if isOpt(iv.Type) && !isAny(stripOpt(iv.Type)) && !isOpt(val.typ) && !isNil(val.typ) && !isAny(val.typ) {
 			f.narrowIvar(iv)
-			return withDeref(goRender(code), iv.Type, expr{typ: stripOpt(iv.Type), done: true})
+			return withDeref(code, iv.Type, expr{typ: stripOpt(iv.Type), done: true})
 		}
 		return expr{x: code, typ: iv.Type, done: true}
 	}
@@ -316,14 +316,14 @@ func (f *fctx) genClassVarExpr(n parser.Node) expr {
 		k := f.classVar(n, n.Name)
 		t := f.c.constType(k)
 		val := f.genExpr(n.Value, t)
-		f.assignTo(k.GoName, f.coerceX(n, val, t))
+		f.assignTo(goExpr(k.GoName), f.coerceX(n, val, t))
 		f.classVarSet(k)
 		return expr{x: goExpr(k.GoName), typ: t, done: true}
 	case *parser.ClassVariableOperatorWriteNode:
 		k := f.classVar(n, n.Name)
 		t := f.c.constType(k)
 		val := f.genOp(n, f.classVarRead(k, n.Name), n.BinaryOperator, n.Value)
-		f.assignTo(k.GoName, f.coerceX(n, val, t))
+		f.assignTo(goExpr(k.GoName), f.coerceX(n, val, t))
 		return expr{x: goExpr(k.GoName), typ: t, done: true}
 	case *parser.ClassVariableOrWriteNode:
 		k := f.classVar(n, n.Name)
@@ -339,7 +339,7 @@ func (f *fctx) genClassVarExpr(n parser.Node) expr {
 		f.openIf(nil, cond)
 		f.indent++
 		val := f.genExpr(n.Value, t)
-		f.assignTo(k.GoName, f.coerceX(n, val, t))
+		f.assignTo(goExpr(k.GoName), f.coerceX(n, val, t))
 		f.classVarSet(k)
 		f.indent--
 		f.emit("}")
@@ -361,7 +361,7 @@ func (f *fctx) classVarRead(k *Const, name string) expr {
 
 func (f *fctx) classVarSet(k *Const) {
 	if k.inMethod {
-		f.assignTo(goRender(constSet(k)), ast.NewIdent("true"))
+		f.assignTo(constSet(k), ast.NewIdent("true"))
 	}
 }
 
@@ -529,7 +529,7 @@ func (f *fctx) nilIvar(name string, assigned Type) *Ivar {
 	return f.c.subclassIvar(f.owner, name)
 }
 
-func (f *fctx) ivarCode(iv *Ivar) ast.Expr { return ivarPath(f.selfCode, iv) }
+func (f *fctx) ivarCode(iv *Ivar) ast.Expr { return ivarPath(goExpr(f.selfCode), iv) }
 
 // readsUnassigned is a discovery read of an ivar no assignment has typed
 // yet (`unless @x; @x = ...`): it reads nil, and the ivar is declared T? by
@@ -748,7 +748,7 @@ func (f *fctx) genIvarsEval(b *parser.BlockNode, recv expr) (expr, bool) {
 		}
 	}
 	tmp := f.newTmp()
-	f.define(tmp, nodeOf(recv))
+	f.define(goExpr(tmp), nodeOf(recv))
 	last := expr{x: ast.NewIdent("nil"), typ: TNil{}, lit: true}
 	for _, x := range st.Body {
 		w := x.(*parser.InstanceVariableWriteNode) //nolint:forcetypeassert // checked above

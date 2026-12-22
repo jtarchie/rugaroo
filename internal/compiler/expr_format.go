@@ -106,15 +106,15 @@ func (f *fctx) genLiteralFormat(n *parser.CallNode) (expr, bool) {
 		size += len(d.text) + max(d.width, 8)
 	}
 	buf := f.newTmp()
-	f.define(buf, goCall("make", "", &ast.ArrayType{Elt: ast.NewIdent("byte")}, intLit("0"), intLit(strconv.Itoa(size))))
+	f.define(goExpr(buf), goCall("make", "", &ast.ArrayType{Elt: ast.NewIdent("byte")}, intLit("0"), intLit(strconv.Itoa(size))))
 	for i, d := range dirs {
 		if d.text != "" {
-			f.assignTo(buf, spreadCall(ast.NewIdent("append"), goExpr(buf), strLit(d.text)))
+			f.assignTo(goExpr(buf), spreadCall(ast.NewIdent("append"), goExpr(buf), strLit(d.text)))
 		}
-		f.assignTo(buf, f.fmtCall(buf, d, vals[i], types[i]))
+		f.assignTo(goExpr(buf), f.fmtCall(goExpr(buf), d, goExpr(vals[i]), types[i]))
 	}
 	if tail != "" {
-		f.assignTo(buf, spreadCall(ast.NewIdent("append"), goExpr(buf), strLit(tail)))
+		f.assignTo(goExpr(buf), spreadCall(ast.NewIdent("append"), goExpr(buf), strLit(tail)))
 	}
 	return expr{x: goCall("String", "", goExpr(buf)), typ: f.cls("String")}, true
 }
@@ -159,26 +159,26 @@ func (f *fctx) fmtScalar(t Type) bool {
 }
 
 // fmtCall is the helper call appending one directive's text for v (of type t) to buf.
-func (f *fctx) fmtCall(buf string, d fmtDirective, v string, t Type) ast.Expr {
+func (f *fctx) fmtCall(buf ast.Expr, d fmtDirective, v ast.Expr, t Type) ast.Expr {
 	left, zero := strings.Contains(d.flags, "-"), strings.Contains(d.flags, "0")
 	plain := strings.Trim(d.flags, "-0") == "" // + space # take rbFormat's path
 	verb := strconv.QuoteRune(rune(d.verb))
 	b := strconv.FormatBool
 	switch {
 	case plain && d.prec < 0 && isClass(t, "Integer") && strings.IndexByte("diuxX", d.verb) >= 0:
-		return callOf(ast.NewIdent("rbFmtInt"), goExpr(buf), goExpr(v), goExpr(verb), goExpr(strconv.Itoa(d.width)), goExpr(b(left)), goExpr(b(zero)), goExpr(strconv.Quote(d.spec())))
+		return callOf(ast.NewIdent("rbFmtInt"), buf, v, goExpr(verb), goExpr(strconv.Itoa(d.width)), goExpr(b(left)), goExpr(b(zero)), goExpr(strconv.Quote(d.spec())))
 	case plain && isClass(t, "Float") && d.verb == 'f':
 		prec := d.prec
 		if prec < 0 {
 			prec = 6
 		}
-		return callOf(ast.NewIdent("rbFmtFloat"), goExpr(buf), goExpr(v), goExpr(strconv.Itoa(prec)), goExpr(strconv.Itoa(d.width)), goExpr(b(left)), goExpr(b(zero)), goExpr(strconv.Quote(d.spec())))
+		return callOf(ast.NewIdent("rbFmtFloat"), buf, v, goExpr(strconv.Itoa(prec)), goExpr(strconv.Itoa(d.width)), goExpr(b(left)), goExpr(b(zero)), goExpr(strconv.Quote(d.spec())))
 	case d.flags == "" || d.flags == "-":
 		if d.prec < 0 && d.verb == 's' && isClass(t, "String") {
-			return callOf(ast.NewIdent("rbFmtStr"), goExpr(buf), goExpr(v), goExpr(strconv.Itoa(d.width)), goExpr(b(left)))
+			return callOf(ast.NewIdent("rbFmtStr"), buf, v, goExpr(strconv.Itoa(d.width)), goExpr(b(left)))
 		}
 	}
-	return callOf(ast.NewIdent("rbFmtAny"), goExpr(buf), goExpr(v), goExpr(verb), goExpr(strconv.Quote(d.spec())))
+	return callOf(ast.NewIdent("rbFmtAny"), buf, v, goExpr(verb), goExpr(strconv.Quote(d.spec())))
 }
 
 // genStrChain compiles `a + b + c ...` of Strings to one rbConcat (decision 377): one allocation, not one per `+`.

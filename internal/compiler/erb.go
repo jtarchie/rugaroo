@@ -311,7 +311,7 @@ func (f *fctx) genERBCall(n *parser.CallNode) (expr, bool) {
 		return expr{}, false
 	}
 	if r, ok := n.Receiver.(*parser.LocalVariableReadNode); ok {
-		f.assignTo("_", leaf(f.readLocal(r).goName+" // the template object: its result is spliced here"))
+		f.assignTo(ast.NewIdent("_"), leaf(f.readLocal(r).goName+" // the template object: its result is spliced here"))
 	}
 	tmp := f.newTmp()
 	f.varDecl(tmp, "String", nil)

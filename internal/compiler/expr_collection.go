@@ -130,14 +130,14 @@ func (f *fctx) splatToArray(el parser.Node, sp *parser.SplatNode, e expr) expr {
 		return spread(e)
 	}
 	rt := f.newTmp()
-	inner := withDeref(rt, o, expr{typ: o.Elem})
+	inner := withDeref(goExpr(rt), o, expr{typ: o.Elem})
 	var probe expr
 	f.probe(func() { probe = spread(inner) })
 	out := f.newTmp()
 	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(out)}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: goExpr(f.c.goType(probe.typ.(TClass).Args[0]))}, Elts: []ast.Expr{}}}}})
-	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(rt)}, Tok: token.DEFINE, Rhs: []ast.Expr{headInit(e.src())}}, optNotNil(rt, o))
+	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(rt)}, Tok: token.DEFINE, Rhs: []ast.Expr{headInit(e.x)}}, optNotNil(goExpr(rt), o))
 	f.indent++
-	f.assignTo(out, xOf(spread(inner)))
+	f.assignTo(goExpr(out), xOf(spread(inner)))
 	f.indent--
 	f.emit("}")
 	return expr{x: goExpr(out), typ: probe.typ}
@@ -226,7 +226,7 @@ func (f *fctx) pinBeforeX(mark int, xs []ast.Expr) {
 		for i, x := range xs {
 			if c := x; pinnable(goRender(c)) {
 				t := f.newTmp()
-				f.define(t, c)
+				f.define(goExpr(t), c)
 				xs[i] = &ast.Ident{Name: t}
 			}
 		}
@@ -241,7 +241,7 @@ func (f *fctx) pinBefore(mark int, codes []string) {
 		for i, c := range codes {
 			if pinnable(c) {
 				t := f.newTmp()
-				f.define(t, goIdentOr(c))
+				f.define(goExpr(t), goIdentOr(c))
 				codes[i] = t
 			}
 		}
@@ -257,7 +257,7 @@ func (f *fctx) pinExprs(mark int, es []expr) {
 		for i, e := range es {
 			if !e.lit && !isVoid(e.typ) && pinnable(e.src()) {
 				t := f.newTmp()
-				f.define(t, nodeOf(e))
+				f.define(goExpr(t), nodeOf(e))
 				es[i].x, es[i].view = ast.NewIdent(t), ""
 			}
 		}

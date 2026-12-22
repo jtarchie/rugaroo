@@ -225,7 +225,7 @@ func (f *fctx) cachedIvarStrCall(n *parser.CallNode) (expr, bool) {
 		}
 	}
 	s := f.ivarCode(iv)
-	cache := ast.Expr(&ast.UnaryExpr{Op: token.AND, X: ast.NewIdent(goRender(ivarPath(f.selfCode, iv))[:len(goRender(ivarPath(f.selfCode, iv)))-len(goFieldName(iv.Name))] + strCacheField(iv))})
+	cache := ast.Expr(&ast.UnaryExpr{Op: token.AND, X: ast.NewIdent(goRender(ivarPath(goExpr(f.selfCode), iv))[:len(goRender(ivarPath(goExpr(f.selfCode), iv)))-len(goFieldName(iv.Name))] + strCacheField(iv))})
 	if n.Name != "[]" {
 		ln := f.newTmp()
 		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(ln), ast.NewIdent("_")}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("rbStrCacheLenA", "", cache, s)}})

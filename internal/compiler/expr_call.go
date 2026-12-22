@@ -261,7 +261,7 @@ func (f *fctx) genSafeNav(n *parser.CallNode) expr {
 	rt := f.newTmp()
 	inner := expr{x: goExpr(rt), typ: recv.typ} // an untyped nil is nil too
 	if o, ok := recv.typ.(TOpt); ok {
-		inner = withDeref(rt, o, expr{typ: o.Elem})
+		inner = withDeref(goExpr(rt), o, expr{typ: o.Elem})
 	}
 	if nilUnion { // `@url&.to_s` of a String | URL | nil: a union holds nil as Go's nil, and the call sees the rest
 		inner = expr{x: goExpr(rt), typ: unionOf(slices.DeleteFunc(slices.Clone(u.Members), isNil)...)}
@@ -269,7 +269,7 @@ func (f *fctx) genSafeNav(n *parser.CallNode) expr {
 	call := func() expr { return f.genMethodCall(n, inner, n.Name, callArgs(n), n.Block) }
 	probe, once := f.genOperandOnce(call)
 	if vt := stripOpt(probe.e.typ); isVoid(vt) || isNil(vt) { // also a union whose members' calls are void or nil (`error_pipe&.close`)
-		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(rt)}, Tok: token.DEFINE, Rhs: []ast.Expr{headInit(recv.src())}}, optNotNil(rt, recv.typ))
+		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(rt)}, Tok: token.DEFINE, Rhs: []ast.Expr{headInit(recv.x)}}, optNotNil(goExpr(rt), recv.typ))
 		f.indent++
 		e := f.operandAgain(probe, once, call)
 		f.emitExprStmt(n, e)
@@ -280,10 +280,10 @@ func (f *fctx) genSafeNav(n *parser.CallNode) expr {
 	resT := optOf(probe.e.typ)
 	tmp := f.newTmp()
 	f.varDecl(tmp, f.c.goType(resT), nil)
-	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(rt)}, Tok: token.DEFINE, Rhs: []ast.Expr{headInit(recv.src())}}, optNotNil(rt, recv.typ))
+	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(rt)}, Tok: token.DEFINE, Rhs: []ast.Expr{headInit(recv.x)}}, optNotNil(goExpr(rt), recv.typ))
 	f.indent++
 	e := f.operandAgain(probe, once, call)
-	f.assignTo(tmp, f.coerceX(n, e, resT))
+	f.assignTo(goExpr(tmp), f.coerceX(n, e, resT))
 	f.indent--
 	f.emit("}")
 	return expr{x: goExpr(tmp), typ: resT}
@@ -411,8 +411,8 @@ func (f *fctx) gemCallValue(n parser.Node, recv expr, name string, args []parser
 	if name == "<=>" && len(args) == 1 && block == nil && f.lenient() && isAny(recv.typ) {
 		// an untyped receiver that is an Array when it runs: the same nil (decision 444)
 		r, a := f.newTmp(), f.newTmp()
-		f.define(r, nodeOf(recv))
-		f.define(a, f.coerceX(args[0], f.genExpr(args[0], nil), TAny{}))
+		f.define(goExpr(r), nodeOf(recv))
+		f.define(goExpr(a), f.coerceX(args[0], f.genExpr(args[0], nil), TAny{}))
 		rest := f.genMethodCall1(n, expr{x: goExpr(r), typ: TAny{}}, name, []parser.Node{&exprNode{Node: args[0], e: expr{x: goExpr(a), typ: TAny{}}}}, nil)
 		code := fmt.Sprintf("func() any { if x, ok := rbUnbox(%s).(Array_Any); ok { return rbArrayCmpTryAny(x._ToAny(), %s) }; return %s }()", r, a, goRender(f.coerce(n, rest, TAny{})))
 		return expr{x: goExpr(code), typ: TAny{}}, true
@@ -836,7 +836,7 @@ func (f *fctx) untypedCmpOp(n parser.Node, t TClass, recv expr, e *entry, args [
 	a.x = f.pinSimple(goRender(f.coerce(args[0], a, TAny{})))
 	a.typ = TAny{}
 	c := f.genMethodCall(n, r, "<=>", []parser.Node{&exprNode{Node: args[0], e: a}}, nil)
-	code := ast.Expr(callOf(ast.NewIdent("rbCmpOp"), f.coerce(n, c, TAny{}), strLit(e.M.Name), f.coerce(n, r, TAny{}), goExpr(a.src())))
+	code := ast.Expr(callOf(ast.NewIdent("rbCmpOp"), f.coerce(n, c, TAny{}), strLit(e.M.Name), f.coerce(n, r, TAny{}), a.x))
 	return expr{x: code, typ: f.cls("Boolean")}, true
 }
 
@@ -948,7 +948,7 @@ func (f *fctx) genAssignedArg(n *assignedArg, expected Type) expr {
 	e := f.genExpr(n.Node, expected)
 	if !e.lit && !isVoid(e.typ) && !isSimpleGo(e.src()) {
 		tmp := f.newTmp()
-		f.define(tmp, nodeOf(e))
+		f.define(goExpr(tmp), nodeOf(e))
 		e.x = goExpr(tmp)
 	}
 	*n.out = e

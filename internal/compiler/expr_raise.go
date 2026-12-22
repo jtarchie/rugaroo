@@ -63,14 +63,14 @@ func (f *fctx) genRaise(n *parser.CallNode) expr {
 		}
 		if len(args) == 3 { // `raise C, msg, backtrace`
 			tmp := f.newTmp()
-			f.define(tmp, nodeOf(val))
+			f.define(goExpr(tmp), nodeOf(val))
 			val.x = goExpr(tmp)
 			f.emitExprStmt(n, f.genMethodCall(n, val, "set_backtrace", args[2:], nil))
 		}
 	default:
 		f.errorf(n, "raise with %d arguments is not supported", len(args))
 	}
-	return expr{x: goCall("panic", "", f.withCause(val.src())), typ: TVoid{}, stmt: true, noreturn: true}
+	return expr{x: goCall("panic", "", f.withCause(val.x)), typ: TVoid{}, stmt: true, noreturn: true}
 }
 
 // raiseObject is `raise x, msg`'s x when it is an exception object, else nil; it generates x only when it is one.

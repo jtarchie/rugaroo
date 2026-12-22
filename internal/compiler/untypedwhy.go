@@ -1,7 +1,6 @@
 package compiler
 
 import (
-	"go/ast"
 	"slices"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
@@ -76,7 +75,7 @@ func (f *fctx) paramWhy(name string) why {
 		return why{text: "block param or local", root: local}
 	}
 	local.pos = f.m.srcPos
-	label := ast.Expr(callOf(goExpr(methodLabel(f.m)), goExpr(name)))
+	label := methodLabel(f.m) + "(" + name + ")"
 	i := slices.IndexFunc(f.m.Params, func(p Param) bool { return p.Name == name })
 	switch {
 	case i < 0 && f.blockSig != nil:
@@ -84,13 +83,13 @@ func (f *fctx) paramWhy(name string) why {
 	case i < 0:
 		return why{text: "local set by a non-plain write", root: local}
 	case f.paramWiden[name] != nil:
-		return why{text: "param widened by reassignment", root: untypedRoot{kind: "param reassigned", name: goRender(label), pos: f.m.srcPos, note: f.paramWidenWhy[name]}}
+		return why{text: "param widened by reassignment", root: untypedRoot{kind: "param reassigned", name: label, pos: f.m.srcPos, note: f.paramWidenWhy[name]}}
 	case f.m.Params[i].Pending != "":
-		return why{text: "param: no typed caller " + f.m.Name + "(" + name + ")", root: untypedRoot{kind: "param", name: goRender(label), pos: f.m.srcPos, key: f.m.Params[i].Pending}}
+		return why{text: "param: no typed caller " + f.m.Name + "(" + name + ")", root: untypedRoot{kind: "param", name: label, pos: f.m.srcPos, key: f.m.Params[i].Pending}}
 	case f.m.declared:
-		return why{text: "param: sig untyped " + f.m.Name + "(" + name + ")", root: untypedRoot{kind: "sig param", name: goRender(label), pos: f.m.srcPos, note: sigNote(f.m)}}
+		return why{text: "param: sig untyped " + f.m.Name + "(" + name + ")", root: untypedRoot{kind: "sig param", name: label, pos: f.m.srcPos, note: sigNote(f.m)}}
 	}
-	return why{text: "param: unannotated " + f.m.Name + "(" + name + ")", root: untypedRoot{kind: "param", name: goRender(label), pos: f.m.srcPos}}
+	return why{text: "param: unannotated " + f.m.Name + "(" + name + ")", root: untypedRoot{kind: "param", name: label, pos: f.m.srcPos}}
 }
 
 func (f *fctx) callWhy(n *parser.CallNode, depth int) why {

@@ -27,7 +27,7 @@ func (c *Compiler) emitIvarList(cls *Class) {
 		case TStrBuf: // inspect reads the bytes when it runs (S7); a pointer boxed into any would leak the flavor
 			val, isNil = goCall("rbStrBufAny", "", field), isNilPtr
 		case TOpt:
-			val, opt = c.optAny(goRender(field), t), true
+			val, opt = c.optAny(field, t), true
 			if isStrBuf(t.Elem) {
 				val = goCall("rbStrBufAny", "", field)
 			}

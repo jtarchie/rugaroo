@@ -50,16 +50,16 @@ func (c *Compiler) emitClassType(cls *Class) {
 		if cls.hashBase {
 			switch cls.Super.RubyName {
 			case "Hash":
-				c.decl(ctorOf(cls.ctorName(), decl, goRender(inst), superField(cls.Super), goExpr("NewHash[any, "+strings.Join(cls.TypeParams, ", ")+"]")), true, "")
+				c.decl(ctorOf(cls.ctorName(), decl, inst, superField(cls.Super), goExpr("NewHash[any, "+strings.Join(cls.TypeParams, ", ")+"]")), true, "")
 			case "Array", "Set", "Queue":
-				c.decl(ctorOf(cls.ctorName(), decl, goRender(inst), superField(cls.Super), goExpr(cls.Super.ctorName()+anyArgs(len(cls.Super.TypeParams)))), true, "")
+				c.decl(ctorOf(cls.ctorName(), decl, inst, superField(cls.Super), goExpr(cls.Super.ctorName()+anyArgs(len(cls.Super.TypeParams)))), true, "")
 			default:
 				if sup := cls.Super; sup.hashBase && sup.mutable() && len(sup.TypeParams) == 0 && decl == "" { // Concurrent::Set < CRubySet < ::Set
-					c.decl(ctorOf(cls.ctorName(), "", goRender(inst), superField(sup), ast.NewIdent(sup.ctorName())), true, "")
+					c.decl(ctorOf(cls.ctorName(), "", inst, superField(sup), ast.NewIdent(sup.ctorName())), true, "")
 					break
 				}
 				// a value base starts zero; super in initialize sets it
-				c.decl(ctorOf(cls.ctorName(), "", goRender(inst), "", nil), true, "")
+				c.decl(ctorOf(cls.ctorName(), "", inst, "", nil), true, "")
 			}
 		}
 	case cls.isTemplate(): // only its instances are Go structs (decision 308)
@@ -542,7 +542,7 @@ func (c *Compiler) emitCtor(cls *Class) {
 			c.decl(funcOf("", cls.ctorName(), "", "", cls.Name, retX(&ast.CompositeLit{Type: ast.NewIdent(cls.Name)})), true, "")
 			return
 		}
-		c.decl(ctorOf(cls.ctorName(), "", cls.Name, "", nil), true, "")
+		c.decl(ctorOf(cls.ctorName(), "", goExpr(cls.Name), "", nil), true, "")
 		if cls.isPerRun {
 			c.decl(funcOf("", "New"+cls.Name+"In", "", "k *"+cls.meta.Name, "*"+cls.Name, retX(&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: ast.NewIdent(cls.Name), Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("rbCls_"), Value: ast.NewIdent("k")}}}})), true, "")
 		}

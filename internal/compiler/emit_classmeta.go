@@ -347,7 +347,7 @@ func (c *Compiler) emitDynProcCall(procs []string) {
 		case isVoid(t.Ret):
 			body = append(body, exprS(call), retX(id("nil"), tru))
 		case isOpt(t.Ret):
-			body = append(body, retX(c.optAny(goRender(call), t.Ret), tru))
+			body = append(body, retX(c.optAny(call, t.Ret), tru))
 		default:
 			body = append(body, retX(call, tru))
 		}

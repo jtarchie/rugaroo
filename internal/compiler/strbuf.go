@@ -272,14 +272,14 @@ func (f *fctx) strBufBang(n *parser.CallNode, recv expr, args []parser.Node) (ex
 	}
 	recv = f.strBufRecvNN(n, recv)
 	r := f.newTmp()
-	f.define(r, nodeOf(recv))
+	f.define(goExpr(r), nodeOf(recv))
 	if strEditNames[n.Name] { // as a gem's rebinding edit (decision 172), written back into the shared contents
 		cur := func() string { return r + ".str()" }
 		write := func(e expr) { f.exprStmt(methodCall(goExpr(r), "replace", xOf(e))) }
 		if n.Name == "slice!" {
 			return f.stringSliceBang(n, args, cur, write)
 		}
-		return f.stringIndexSet(n, args, cur(), write)
+		return f.stringIndexSet(n, args, goExpr(cur()), write)
 	}
 	plain := *n
 	plain.Name = strBangPlain(n.Name)
@@ -341,11 +341,11 @@ func (f *fctx) strAppArg(n *parser.CallNode, a parser.Node) ast.Expr {
 	str := f.cls("String")
 	switch {
 	case isStrBuf(x.typ):
-		return callOf(selX(goExpr(x.src()), "str"))
+		return callOf(selX(x.x, "str"))
 	case typeEq(x.typ, str):
-		return goExpr(x.src())
+		return x.x
 	case typeEq(x.typ, TOpt{Elem: str}):
-		return callOf(ast.NewIdent("rbMustStr"), goExpr(x.src()))
+		return callOf(ast.NewIdent("rbMustStr"), x.x)
 	case isUnknown(x.typ) && f.c.unknownNow(): // an inference round: the argument's type is not settled yet
 		return callOf(ast.NewIdent("String"), strLit(""))
 	case appendArgAtRunTime(x.typ):
@@ -369,7 +369,7 @@ func (f *fctx) strBufAppend(n *parser.CallNode, recv expr, args []parser.Node) (
 		return expr{x: methodCall(xOf(recv), method, f.strAppArg(n, args[0])), typ: TStrBuf{}}, true
 	case "concat", "append_as_bytes":
 		r := f.newTmp()
-		f.define(r, nodeOf(recv))
+		f.define(goExpr(r), nodeOf(recv))
 		tmps := make([]string, len(args))
 		for i, a := range args { // MRI's concat reads every argument before it appends
 			tmps[i] = f.newTmp()
@@ -377,7 +377,7 @@ func (f *fctx) strBufAppend(n *parser.CallNode, recv expr, args []parser.Node) (
 			if n.Name == "concat" {
 				code = f.strAppArg(n, a)
 			}
-			f.define(tmps[i], goCall("String", "", code))
+			f.define(goExpr(tmps[i]), goCall("String", "", code))
 		}
 		for _, t := range tmps {
 			f.exprStmt(methodCall(goExpr(r), "app", goExpr(t)))
@@ -436,7 +436,7 @@ func (f *fctx) strLate(n *parser.CallNode, recv expr, args []parser.Node) expr {
 		return f.genMethodCall(n, snap, n.Name, args, nil)
 	}
 	r := f.newTmp()
-	f.define(r, nodeOf(recv))
+	f.define(goExpr(r), nodeOf(recv))
 	pinned := make([]parser.Node, len(args))
 	for i, a := range args {
 		if isSplat(a) {
@@ -448,7 +448,7 @@ func (f *fctx) strLate(n *parser.CallNode, recv expr, args []parser.Node) expr {
 			continue
 		}
 		t := f.newTmp()
-		f.define(t, nodeOf(x))
+		f.define(goExpr(t), nodeOf(x))
 		pinned[i] = &exprNode{Node: a, e: expr{x: goExpr(t), typ: x.typ}}
 	}
 	return f.genMethodCall(n, expr{x: methodCall(goExpr(r), "str"), typ: f.cls("String")}, n.Name, pinned, nil)
@@ -537,7 +537,7 @@ func (f *fctx) strPrintValue(n *parser.CallNode) (expr, bool) {
 	}
 	x := f.genExpr(args[0], nil)
 	t := f.newTmp()
-	f.define(t, nodeOf(x))
+	f.define(goExpr(t), nodeOf(x))
 	c, a := *n, *n.Arguments
 	a.Arguments = []parser.Node{&exprNode{Node: args[0], e: expr{x: methodCall(goExpr(t), "str"), typ: f.cls("String")}}}
 	c.Arguments = &a
@@ -576,7 +576,7 @@ func (f *fctx) strLateArgs(n *parser.CallNode) *parser.CallNode {
 			continue
 		}
 		t := f.newTmp()
-		f.define(t, nodeOf(x))
+		f.define(goExpr(t), nodeOf(x))
 		x = expr{x: goExpr(t), typ: x.typ}
 		if reader {
 			x = f.strSnap(x)
@@ -827,7 +827,7 @@ func (f *fctx) strLateKey(k expr, n parser.Node, late *bool) expr {
 	}
 	*late = true
 	t := f.newTmp()
-	f.define(t, nodeOf(k))
+	f.define(goExpr(t), nodeOf(k))
 	return expr{x: goExpr(t), typ: k.typ} // genHash snapshots it in the call that stores it
 }
 
@@ -837,7 +837,7 @@ func (f *fctx) strLatePin(e expr, n parser.Node, late bool) expr {
 		return e
 	}
 	t := f.newTmp()
-	f.define(t, nodeOf(e))
+	f.define(goExpr(t), nodeOf(e))
 	return expr{x: goExpr(t), typ: e.typ}
 }
 

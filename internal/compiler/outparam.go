@@ -196,11 +196,11 @@ func (f *fctx) outArgs(n parser.Node, m *Method, args []parser.Node, codes []str
 			}
 			// ponytail: a gem's other argument (an ivar, `el.options[:raw_text] = +''`, a dynamic call's) gets the appends on a copy, as before decision 405; writing back to the expression's target is the upgrade
 			tmp := f.newTmp()
-			f.define(tmp, goCall("String", "", goExpr(codes[off+i])))
+			f.define(goExpr(tmp), goCall("String", "", goExpr(codes[off+i])))
 			codes[off+i] = "rbStrOut{&" + tmp + ", nil}"
 			continue
 		}
-		f.dropHoisted(codes[off+i])
+		f.dropHoisted(goExpr(codes[off+i]))
 		if f.lenient() { // a gem caller: no alias proof and no shared buffer; the callee rebinds its copy and writes it back on return
 			codes[off+i] = "rbStrOut{&" + f.genExpr(lv, nil).src() + ", nil}"
 			continue
@@ -227,11 +227,11 @@ func (f *fctx) outArgRefused(n parser.Node, m *Method, p Param, args []parser.No
 }
 
 // dropHoisted: an argument hoisted for evaluation order (`tN_ := local`) that outArgs passes by address instead is otherwise an unused Go variable.
-func (f *fctx) dropHoisted(code string) {
+func (f *fctx) dropHoisted(code ast.Expr) {
 	var n int
-	_, err := fmt.Sscanf(code, "t%d_", &n)
-	if err == nil && code == fmt.Sprintf("t%d_", n) {
-		f.discardStmt(goIdentOr(code))
+	_, err := fmt.Sscanf(goRender(code), "t%d_", &n)
+	if err == nil && goRender(code) == fmt.Sprintf("t%d_", n) {
+		f.discardStmt(code)
 	}
 }
 

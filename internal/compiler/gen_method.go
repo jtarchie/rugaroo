@@ -68,7 +68,7 @@ func (f *fctx) genBody(body parser.Node, params []*local, t tail, prologue func(
 		if readsLastMatch(body) {
 			f.lastMatch = "rbLM_"
 			f.varDecl("rbLM_", f.c.goType(TOpt{Elem: f.cls("MatchData")}), nil)
-			f.assignTo("_", ast.NewIdent("rbLM_")) // the read may sit in a gem statement that was skipped (decision 205)
+			f.assignTo(ast.NewIdent("_"), ast.NewIdent("rbLM_")) // the read may sit in a gem statement that was skipped (decision 205)
 		}
 		f.hoistLocals(methodScope)
 		if f.owner != nil && f.m != nil && f.m.Node != nil && body == f.m.Node.Body {
@@ -404,7 +404,7 @@ func (c *Compiler) emitBody(m *Method, namedRet bool) methodBody {
 	prologue := func() {
 		for i, p := range m.Params {
 			if p.Out { // copied in, and back out however the method returns, so a raise keeps the appends as in MRI
-				f.define(goLocalName(p.Name), &ast.StarExpr{X: selX(goExpr(outParamName(m.Params, i)), "s")})
+				f.define(goExpr(goLocalName(p.Name)), &ast.StarExpr{X: selX(goExpr(outParamName(m.Params, i)), "s")})
 				f.emitStmt(&ast.DeferStmt{Call: callOf(&ast.FuncLit{Type: &ast.FuncType{Params: &ast.FieldList{}}, Body: &ast.BlockStmt{List: []ast.Stmt{&ast.AssignStmt{Lhs: []ast.Expr{&ast.StarExpr{X: selX(goExpr(outParamName(m.Params, i)), "s")}}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(goLocalName(p.Name))}}}}})})
 			}
 		}
@@ -418,9 +418,9 @@ func (c *Compiler) emitBody(m *Method, namedRet bool) methodBody {
 		for i, p := range m.Params {
 			switch {
 			case p.Keyword && m.calleeDefaults && p.Default != nil:
-				f.fillDefault(fmt.Sprintf("rbKw&%d == 0", 1<<kwBit), p)
+				f.fillDefault(goExpr(fmt.Sprintf("rbKw&%d == 0", 1<<kwBit)), p)
 			case m.calleeDefaults && p.Default != nil:
-				f.fillDefault(fmt.Sprintf("rbArgc <= %d", i), p)
+				f.fillDefault(goExpr(fmt.Sprintf("rbArgc <= %d", i)), p)
 			}
 			if p.Keyword {
 				kwBit++
@@ -485,7 +485,7 @@ func bodyOf(f *fctx, body string) methodBody {
 }
 
 // fillDefault runs a left-out param's default where Ruby does: in the callee, after the params before it.
-func (f *fctx) fillDefault(missing string, p Param) {
+func (f *fctx) fillDefault(missing ast.Expr, p Param) {
 	name := goLocalName(p.Name)
 	if info := f.localInfo(p.Name); f.pass == 2 && info != nil && info.reads == 1 {
 		name = "_" // never read: evaluated for its effects only
@@ -494,7 +494,7 @@ func (f *fctx) fillDefault(missing string, p Param) {
 			return // a literal has none, and Go rejects `_ = nil`
 		}
 	}
-	f.openIf(nil, goIdentOr(missing))
+	f.openIf(nil, missing)
 	f.indent++
 	d := f.genExpr(p.Default, p.Type)
 	var code ast.Expr
@@ -504,7 +504,7 @@ func (f *fctx) fillDefault(missing string, p Param) {
 	} else if err != nil {
 		panic(*err)
 	}
-	f.assignTo(name, code)
+	f.assignTo(goExpr(name), code)
 	f.indent--
 	f.emit("}")
 }

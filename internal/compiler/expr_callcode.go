@@ -779,7 +779,7 @@ func (f *fctx) coreEachValue(n parser.Node, m *Method, recv expr, block parser.N
 	if !iter {
 		return expr{}, false
 	}
-	f.define(tmp, f.materialize(recv))
+	f.define(goExpr(tmp), f.materialize(recv))
 	f.genIterCall(&pinned, tail{})
 	return expr{x: goExpr(tmp), typ: recv.typ}, true
 }
@@ -1204,17 +1204,17 @@ func (f *fctx) nilKeyLookup(n parser.Node, e *entry, recv expr, args []parser.No
 		return expr{}, false
 	}
 	k := f.newTmp()
-	f.define(k, xOf(f.genExpr(args[0], nil)))
-	hit := f.callEntry(n, e, recv, []parser.Node{&exprNode{Node: args[0], e: withDeref(k, a.typ, expr{typ: kt})}}, nil)
+	f.define(goExpr(k), xOf(f.genExpr(args[0], nil)))
+	hit := f.callEntry(n, e, recv, []parser.Node{&exprNode{Node: args[0], e: withDeref(goExpr(k), a.typ, expr{typ: kt})}}, nil)
 	res := f.newTmp()
 	if miss == "false" {
-		f.define(res, goCall("Boolean", "", ast.NewIdent("false")))
-		f.emitTree(ifThen(nil, optNotNil(k, a.typ), &ast.AssignStmt{Lhs: []ast.Expr{goExpr(res)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, hit, f.cls("Boolean"))}}))
+		f.define(goExpr(res), goCall("Boolean", "", ast.NewIdent("false")))
+		f.emitTree(ifThen(nil, optNotNil(goExpr(k), a.typ), &ast.AssignStmt{Lhs: []ast.Expr{goExpr(res)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, hit, f.cls("Boolean"))}}))
 		return expr{x: goExpr(res), typ: f.cls("Boolean")}, true
 	}
 	t := optOf(hit.typ)
 	f.varDecl(res, f.c.goType(t), nil)
-	f.emitTree(ifThen(nil, optNotNil(k, a.typ), &ast.AssignStmt{Lhs: []ast.Expr{goExpr(res)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, hit, t)}}))
+	f.emitTree(ifThen(nil, optNotNil(goExpr(k), a.typ), &ast.AssignStmt{Lhs: []ast.Expr{goExpr(res)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, hit, t)}}))
 	return expr{x: goExpr(res), typ: t}, true
 }
 
@@ -1315,14 +1315,14 @@ func goBareLit(code string) bool {
 }
 
 // goOperand parenthesizes code that is an operator expression.
-func goOperand(code string) ast.Expr {
-	switch x, err := goparser.ParseExpr(code); x.(type) {
+func goOperand(code ast.Expr) ast.Expr {
+	switch x, err := goparser.ParseExpr(goRender(code)); x.(type) {
 	case *ast.Ident, *ast.BasicLit, *ast.CallExpr, *ast.SelectorExpr, *ast.ParenExpr, *ast.IndexExpr:
 		if err == nil {
-			return goExpr(code)
+			return code
 		}
 	}
-	return &ast.ParenExpr{X: goExpr(code)}
+	return &ast.ParenExpr{X: code}
 }
 
 // leafRecv reports a receiver typed as a leaf class (decision 359).

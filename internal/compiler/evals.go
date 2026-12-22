@@ -395,7 +395,7 @@ func (f *fctx) genEvalSwitch(n *parser.CallNode, units []evalUnit) expr {
 		f.indent++
 		for _, k := range f.c.unitClasses(u.file) { // defined from here: const_get finds it (decision 324)
 			if flag := f.c.evalDefFlag(k); flag != "" {
-				f.assignTo(flag, ast.NewIdent("true"))
+				f.assignTo(goExpr(flag), ast.NewIdent("true"))
 			}
 		}
 		for _, st := range f.c.unitNodes(u.file) {

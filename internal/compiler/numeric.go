@@ -121,7 +121,7 @@ func (f *fctx) numericTower(n parser.Node, recv expr, e *entry, args []parser.No
 		for i, x := range xs {
 			codes[i] = goRender(f.coerce(args[i], x, TAny{}))
 		}
-		return f.rbNumCall(n, m, goRender(f.coerce(n, recv, TAny{})), codes), nil, true
+		return f.rbNumCall(n, m, f.coerce(n, recv, TAny{}), codes), nil, true
 	}
 	target := f.c.classes[numTower[top]]
 	if target.Name == "Bignum" && f.bignumLacks(name) {
@@ -285,7 +285,7 @@ func (f *fctx) numericMix(n parser.Node, recv expr, e *entry, args []parser.Node
 		for i, x := range xs {
 			codes[i] = goRender(f.coerce(args[i], x, TAny{}))
 		}
-		return f.rbNumCall(n, m, goRender(f.coerce(n, recv, TAny{})), codes)
+		return f.rbNumCall(n, m, f.coerce(n, recv, TAny{}), codes)
 	}
 	if tw := f.overload(e, recv.typ, nodes); tw != nil && len(args) == 1 && classTwins(m.Name) {
 		return f.callEntry(n, e, recv, nodes, nil) // `13[2.1]` is Integer's __idx_float: the twin for the argument's class (decision 12)
@@ -317,9 +317,9 @@ var intCmpOps = map[string]byte{"<": '<', "<=": 'l', ">": '>', ">=": 'g'}
 
 // rbNumCall calls Comparable method m with Self = rbNum, one Go type for
 // Integer and Float values (recv and args are untyped Go code).
-func (f *fctx) rbNumCall(n parser.Node, m *Method, recv string, args []string) expr {
+func (f *fctx) rbNumCall(n parser.Node, m *Method, recv ast.Expr, args []string) expr {
 	boxed := make([]string, 0, 1+len(args))
-	for _, a := range append([]string{recv}, args...) {
+	for _, a := range append([]string{goRender(recv)}, args...) {
 		boxed = append(boxed, "rbNum{"+a+"}")
 	}
 	code := ast.Expr(callOf(&ast.IndexExpr{X: goExpr(freeFuncName(m)), Index: ast.NewIdent("rbNum")}, goExpr(strings.Join(boxed, ", "))))

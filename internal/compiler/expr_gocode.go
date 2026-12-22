@@ -60,7 +60,7 @@ func isSimpleGo(code string) bool { return simpleGo.MatchString(code) }
 func (f *fctx) pinSimple(code string) ast.Expr {
 	if !isSimpleGo(code) {
 		tmp := f.newTmp()
-		f.define(tmp, goIdentOr(code))
+		f.define(goExpr(tmp), goIdentOr(code))
 		code = tmp
 	}
 	return goExpr(code)

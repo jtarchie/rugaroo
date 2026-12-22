@@ -87,10 +87,10 @@ func (c *Compiler) emitForwarders(cls *Class) {
 			if !strings.Contains(c.argNames(e.M), "blk") {
 				args = strings.TrimPrefix(args+", "+wrapped, ", ")
 			}
-			c.declTight(funcOf("(self "+recv+")", name, "", ps, ret, retX(goCall(seq, "", seqLit("(blk func("+elem+"))", goRender(c.blkCall(cls, e, args)))))), false)
+			c.declTight(funcOf("(self "+recv+")", name, "", ps, ret, retX(goCall(seq, "", seqLit("(blk func("+elem+"))", c.blkCall(cls, e, goExpr(args)))))), false)
 			continue
 		}
-		c.declTight(funcOf("(self "+recv+")", name, "", ps, ret, retX(goCall(seq, "", seqLit("(blk "+c.blockGoType(e.M.Block, env)+")", goRender(c.blkCall(cls, e, c.seqArgs(e.M))))))), false)
+		c.declTight(funcOf("(self "+recv+")", name, "", ps, ret, retX(goCall(seq, "", seqLit("(blk "+c.blockGoType(e.M.Block, env)+")", c.blkCall(cls, e, goExpr(c.seqArgs(e.M))))))), false)
 	}
 	for _, e := range c.publicEntries(cls) {
 		for _, s := range e.M.shadowed {
@@ -542,7 +542,7 @@ func (c *Compiler) iterAdapterBody(cls *Class, e entry, s slot) ast.Stmt {
 			x = callOf(&ast.IndexExpr{X: ast.NewIdent("rbAs"), Index: goExpr(elem)}, callOf(ast.NewIdent("any"), ast.NewIdent("x")), strLit(elem))
 		}
 	}
-	loop := &ast.RangeStmt{Key: id("x"), Tok: token.DEFINE, X: c.blkCall(cls, e, strings.Join(args, ", ")), Body: &ast.BlockStmt{List: []ast.Stmt{
+	loop := &ast.RangeStmt{Key: id("x"), Tok: token.DEFINE, X: c.blkCall(cls, e, goExpr(strings.Join(args, ", "))), Body: &ast.BlockStmt{List: []ast.Stmt{
 		ifThen(nil, notX(goCall("y", "", x)), &ast.ReturnStmt{}),
 	}}}
 	return retX(blockLit("(y func("+elem+") bool)", loop))
@@ -766,11 +766,11 @@ var selfWord = regexp.MustCompile(`\bSelf\b`)
 
 // blkCall calls the closure form of a seq-adapted method: a Go method, or on a @go_type subclass (whose own methods
 // are free funcs, decision 202) its free func.
-func (c *Compiler) blkCall(cls *Class, e entry, args string) ast.Expr {
+func (c *Compiler) blkCall(cls *Class, e entry, args ast.Expr) ast.Expr {
 	if cls.GoType != "" && e.Owner == cls && !c.isDirectMethod(e.M) {
-		return callOf(ast.NewIdent(freeFuncName(e.M)+c.forwardTypeArgs(e, cls)), ast.NewIdent("self"+comma(args)))
+		return callOf(ast.NewIdent(freeFuncName(e.M)+c.forwardTypeArgs(e, cls)), ast.NewIdent("self"+comma(goRender(args))))
 	}
-	return callOf(&ast.SelectorExpr{X: ast.NewIdent("self"), Sel: ast.NewIdent(e.M.GoName)}, goExpr(args))
+	return callOf(&ast.SelectorExpr{X: ast.NewIdent("self"), Sel: ast.NewIdent(e.M.GoName)}, args)
 }
 
 // slotSeqAdapter emits the iterator adapter of a gem's closure override typed apart from the inherited iterator it
@@ -808,7 +808,7 @@ func (c *Compiler) slotSeqAdapter(cls *Class, e entry, env map[string]Type, recv
 			blk = fmt.Sprintf("func(x %s) %s { y(%s); return *new(%s) }", own, c.goType(r), conv("x", own, slotElem), c.goType(r))
 		}
 		args = append(args, blk)
-		c.declTight(funcOf("(self "+recv+")", sm.GoName, "", sps, sret, retX(goCall("rbSeq", "", seqLit("(y func("+slotElem+"))", goRender(c.blkCall(cls, e, strings.Join(args, ", "))))))), false)
+		c.declTight(funcOf("(self "+recv+")", sm.GoName, "", sps, sret, retX(goCall("rbSeq", "", seqLit("(y func("+slotElem+"))", c.blkCall(cls, e, goExpr(strings.Join(args, ", "))))))), false)
 		return true
 	}
 	return false
@@ -842,16 +842,16 @@ func (c *Compiler) dynAdapterBody(cls *Class, e entry, s slot) methodBody {
 		t := subst(p.Type, env)
 		if p.Rest {
 			rest = t.String()
-			f.define("args_", leaf(fmt.Sprintf("make([]any, 0, %d+len(rest_))", len(sm.Params))))
+			f.define(ast.NewIdent("args_"), leaf(fmt.Sprintf("make([]any, 0, %d+len(rest_))", len(sm.Params))))
 			continue
 		}
 		vals = append(vals, goRender(f.coerce(nil, expr{x: goExpr(goParamName(sm.Params, i)), typ: t}, TAny{})))
 	}
 	if rest == "" {
-		f.define("args_", goCall("make", "", &ast.ArrayType{Elt: ast.NewIdent("any")}, intLit("0"), intLit(strconv.Itoa(len(sm.Params)+1))))
+		f.define(ast.NewIdent("args_"), goCall("make", "", &ast.ArrayType{Elt: ast.NewIdent("any")}, intLit("0"), intLit(strconv.Itoa(len(sm.Params)+1))))
 	}
 	if len(vals) > 0 {
-		f.assignTo("args_", goCall("append", "", slices.Concat([]ast.Expr{ast.NewIdent("args_")}, goExprs(vals))...))
+		f.assignTo(ast.NewIdent("args_"), goCall("append", "", slices.Concat([]ast.Expr{ast.NewIdent("args_")}, goExprs(vals))...))
 	}
 	for _, p := range sm.Params {
 		if p.Rest {
@@ -934,10 +934,10 @@ func goLiteralDefault(n parser.Node) (string, bool) {
 }
 
 // seqLit is func sig { call } on one line, the closure rbSeq turns into an iterator.
-func seqLit(sig, call string) *ast.FuncLit {
+func seqLit(sig string, call ast.Expr) *ast.FuncLit {
 	ft, ok := goExpr("func" + sig).(*ast.FuncType)
 	if !ok {
 		panic("rugaroo: seqLit: not a signature: " + sig)
 	}
-	return &ast.FuncLit{Type: ft, Body: &ast.BlockStmt{List: []ast.Stmt{exprS(goExpr(call))}}}
+	return &ast.FuncLit{Type: ft, Body: &ast.BlockStmt{List: []ast.Stmt{exprS(call)}}}
 }

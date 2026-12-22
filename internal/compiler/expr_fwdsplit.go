@@ -79,7 +79,7 @@ func (f *fctx) genSplatSwitch(n *parser.CallNode) (expr, bool) {
 		if goBareLit(e.src()) { // `"I".downcase(*o)`: an untyped Go constant would stay a Go string
 			f.varDecl(tmp, f.c.goType(e.typ), nodeOf(e))
 		} else {
-			f.define(tmp, nodeOf(e))
+			f.define(goExpr(tmp), nodeOf(e))
 		}
 		return &exprNode{Node: n, e: expr{x: goExpr(tmp), typ: e.typ}}
 	}
@@ -123,7 +123,7 @@ func (f *fctx) genSplatSwitch(n *parser.CallNode) (expr, bool) {
 	for _, k := range arities {
 		f.caseClause(intLit(strconv.Itoa(k)))
 		f.indent++
-		f.assignTo(out, f.coerceX(n, f.genExpr(arm(k), nil), t))
+		f.assignTo(goExpr(out), f.coerceX(n, f.genExpr(arm(k), nil), t))
 		f.indent--
 	}
 	f.caseClause(nil)
@@ -161,12 +161,12 @@ func (f *fctx) genNilBlockSplit(n *parser.CallNode) (expr, bool) {
 	f.varDecl(out, f.c.goType(t), nil)
 	f.openIf(nil, &ast.BinaryExpr{X: ast.NewIdent("blk"), Op: token.EQL, Y: ast.NewIdent("nil")})
 	f.indent++
-	f.assignTo(out, f.coerceX(n, f.genExpr(&without, nil), t))
+	f.assignTo(goExpr(out), f.coerceX(n, f.genExpr(&without, nil), t))
 	f.indent--
 	f.emit("} else {")
 	f.indent++
 	f.fwdSplit = true
-	f.assignTo(out, f.coerceX(n, f.genExpr(n, nil), t))
+	f.assignTo(goExpr(out), f.coerceX(n, f.genExpr(n, nil), t))
 	f.fwdSplit = false
 	f.indent--
 	f.emit("}")

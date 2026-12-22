@@ -221,9 +221,9 @@ func doubled(lenS func() ast.Expr, s, t ast.Expr, pos token.Pos) ast.Expr {
 }
 
 // headInit is headSafe for generated code text: an if header's init expression that holds a composite literal is parenthesized, or Go reads the literal's `{` as the body (`[x, 1][0]&.m`).
-func headInit(code string) ast.Expr {
-	if strings.Contains(code, "{") {
-		return &ast.ParenExpr{X: goExpr(code)}
+func headInit(code ast.Expr) ast.Expr {
+	if strings.Contains(goRender(code), "{") {
+		return &ast.ParenExpr{X: code}
 	}
-	return goExpr(code)
+	return code
 }

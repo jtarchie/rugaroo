@@ -1,7 +1,6 @@
 package compiler
 
 import (
-	"go/ast"
 	"regexp"
 	"slices"
 	"strings"
@@ -24,11 +23,11 @@ func (f *fctx) needOpenURILib(n parser.Node, instance bool, name string) {
 	if f.c.classes["OpenURI"] != nil && f.c.classes["OpenURI::OpenOptions"] != nil {
 		return
 	}
-	what := ast.Expr(selX(ast.NewIdent("URI"), "open"))
+	what := "URI.open"
 	if instance {
-		what = goExpr("URI#" + name)
+		what = "URI#" + name
 	}
-	f.errorf(n, "%s needs require \"open-uri\"", goRender(what))
+	f.errorf(n, "%s needs require \"open-uri\"", what)
 }
 
 // openURIMode splits a leading String mode argument off rest; a Hash (headers and options) is not one.

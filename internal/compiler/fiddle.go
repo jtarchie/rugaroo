@@ -3,7 +3,6 @@ package compiler
 import (
 	"context"
 	"fmt"
-	"go/ast"
 	"regexp"
 	"slices"
 	"strconv"
@@ -173,20 +172,20 @@ func (c *Compiler) collectFiddleCall(ctx context.Context, f *File, cls *Class, n
 		c.fiddleSlots = map[*Class]int{}
 	}
 	slot := c.fiddleSlots[cls]
-	fn := ast.Expr(callOf(ast.NewIdent("__fiddle_func_at"), intLit(strconv.Itoa(slot)), strLit(name))) // an Array slot, not a hash of the name per call (decision 329)
+	fn := fmt.Sprintf("__fiddle_func_at(%d, %q)", slot, name) // an Array slot, not a hash of the name per call (decision 329)
 	c.fiddleSlots[cls]++
-	call := ast.Expr(callOf(selX(fn, "call"), goExpr(strings.Join(params, ", "))))
+	call := fmt.Sprintf("%s.call(%s)", fn, strings.Join(params, ", "))
 	switch n := len(params); { // Fiddle.__call's fixed arity: no *args Array per call (decision 329)
 	case variadic: // type and value pairs after the fixed arguments, as MRI's Importer passes them (decision 426)
 		params, types = append(params, "*rest"), append(types, "*untyped")
-		call = callOf(selX(fn, "call"), goExpr(strings.Join(params, ", ")))
+		call = fmt.Sprintf("%s.call(%s)", fn, strings.Join(params, ", "))
 	case n >= 1 && n <= 3:
-		call = goExpr(fmt.Sprintf("::Fiddle.__call%d(%s)", n, strings.Join(append([]string{goRender(fn)}, params...), ", ")))
+		call = fmt.Sprintf("::Fiddle.__call%d(%s)", n, strings.Join(append([]string{fn}, params...), ", "))
 	case n <= 8:
-		call = goExpr(fmt.Sprintf("::Fiddle.__call(%s)", strings.Join(append([]string{goRender(fn), strconv.Itoa(n)}, params...), ", ")))
+		call = fmt.Sprintf("::Fiddle.__call(%s)", strings.Join(append([]string{fn, strconv.Itoa(n)}, params...), ", "))
 	}
 	src := fmt.Sprintf("#: (%s) -> %s\ndef self.%s(%s) = %s\n",
-		strings.Join(types, ", "), fiddleRubyType(ret), name, strings.Join(params, ", "), goRender(call))
+		strings.Join(types, ", "), fiddleRubyType(ret), name, strings.Join(params, ", "), call)
 	sf, def := c.synthDef(ctx, f, n, "Fiddle function", src, synthOpt{Origin: f.synthOrigin(), NoPath: true})
 	c.addMethod(sf, cls, def, false, scope)
 	if !variadic {
@@ -228,9 +227,9 @@ func (c *Compiler) addFiddleTwin(ctx context.Context, f *File, cls *Class, n *pa
 		return // stack arguments (the spread call, decision 426), or past Fiddle.__call's 8 slots: the extern calls Function#call
 	}
 	// The extern's own path in Go, as its synthesized body calls it.
-	slow := ast.Expr(callOf(ast.NewIdent("Fiddle_Meta___Call"), ast.NewIdent("Fiddle_class"), ast.NewIdent("f"), intLit(strconv.Itoa(len(args))), goExpr(strings.Join(append(slices.Clone(params), slices.Repeat([]string{"nil"}, 8-len(args))...), ", "))))
+	slow := fmt.Sprintf("Fiddle_Meta___Call(Fiddle_class, f, %d, %s)", len(args), strings.Join(append(slices.Clone(params), slices.Repeat([]string{"nil"}, 8-len(args))...), ", "))
 	if len(args) >= 1 && len(args) <= 3 {
-		slow = callOf(ast.NewIdent("Fiddle_Meta___Call"+strconv.Itoa(len(args))), ast.NewIdent("Fiddle_class"), ast.NewIdent("f"), goExpr(strings.Join(params, ", ")))
+		slow = fmt.Sprintf("Fiddle_Meta___Call%d(Fiddle_class, f, %s)", len(args), strings.Join(params, ", "))
 	}
 	var fast string
 	switch ret {
@@ -238,24 +237,24 @@ func (c *Compiler) addFiddleTwin(ctx context.Context, f *File, cls *Class, n *pa
 		fast = "rbFiddleCallTyped(fn, &in, &fl)\n\t\treturn"
 	case 1:
 		fast = "r, _ := rbFiddleCallTyped(fn, &in, &fl)\n\t\treturn NewFiddle_Pointer(rbFiddleIntValue(1, r), 0, nil)"
-		slow = goExpr(fmt.Sprintf("return rbAs[Fiddle_PointerI](%s, %q)", goRender(slow), "Fiddle::Pointer"))
+		slow = fmt.Sprintf("return rbAs[Fiddle_PointerI](%s, %q)", slow, "Fiddle::Pointer")
 	case 7, 8:
 		fast = fmt.Sprintf("_, x := rbFiddleCallTyped(fn, &in, &fl)\n\t\treturn rbFiddleFloatValue(%d, x)", ret)
-		slow = goExpr(fmt.Sprintf("return rbAs[Float](%s, %q)", goRender(slow), "Float"))
+		slow = fmt.Sprintf("return rbAs[Float](%s, %q)", slow, "Float")
 	case 11:
 		fast = "r, _ := rbFiddleCallTyped(fn, &in, &fl)\n\t\treturn rbFiddleBoolValue(r)"
-		slow = goExpr(fmt.Sprintf("return Boolean(rbTruthy(%s))", goRender(slow)))
+		slow = fmt.Sprintf("return Boolean(rbTruthy(%s))", slow)
 	default:
 		fast = fmt.Sprintf("r, _ := rbFiddleCallTyped(fn, &in, &fl)\n\t\treturn rbFiddleIntValue(%d, r)", ret)
-		slow = goExpr(fmt.Sprintf("return rbAs[Integer](%s, %q)", goRender(slow), "Integer"))
+		slow = fmt.Sprintf("return rbAs[Integer](%s, %q)", slow, "Integer")
 	}
 	rt, tname, cname := fiddleRubyType(ret), "__fiddle_t_"+name, "__fiddle_c_"+name
-	lookup := ast.Expr(callOf(ast.NewIdent("__fiddle_func_at"), intLit(strconv.Itoa(slot)), strLit(name)))
+	lookup := fmt.Sprintf("__fiddle_func_at(%d, %q)", slot, name)
 	src := fmt.Sprintf("#: (%s) -> %s\ndef self.%s(%s) = %s(%s)\n", strings.Join(types, ", "), rt, tname, strings.Join(params, ", "),
-		cname, strings.Join(append([]string{goRender(lookup)}, params...), ", "))
+		cname, strings.Join(append([]string{lookup}, params...), ", "))
 	src += fmt.Sprintf("#: (%s) -> %s\ndef self.%s(%s) = %%x{\n\tif fn := rbFiddleTyped(f, %s); fn != nil {\n\t\tvar in [8]uintptr\n\t\tvar fl [8]uint64\n%s\t\t%s\n\t}\n\t%s\n}\n",
 		strings.Join(append([]string{"::Fiddle::Function"}, types...), ", "), rt, cname, strings.Join(append([]string{"f"}, params...), ", "),
-		strings.Join(codes, ", "), place.String(), fast, goRender(slow))
+		strings.Join(codes, ", "), place.String(), fast, slow)
 	sf := c.synthFile(ctx, f, n, "Fiddle function", src, synthOpt{Origin: f.synthOrigin(), NoPath: true})
 	sf.goBody = true
 	for _, d := range c.synthDefs(f, n, "Fiddle function", sf) {

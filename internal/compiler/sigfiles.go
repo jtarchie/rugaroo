@@ -3,7 +3,6 @@ package compiler
 import (
 	"errors"
 	"fmt"
-	"go/ast"
 	"io/fs"
 	"maps"
 	"os"
@@ -39,8 +38,8 @@ func (c *Compiler) loadSigs(sources []Source) {
 		}
 	}
 	for _, path := range slices.Sorted(maps.Keys(c.parsed)) { // a foo.rbs beside foo.rb, as roundhouse and spinel write them: hints, so last, any other sig wins (decision 404)
-		if side := ast.Expr(selX(goExpr(strings.TrimSuffix(path, ".rb")), "rbs")); goRender(side) != path {
-			_ = c.loadSigFile(goRender(side), true, true) // a hint it cannot read is no hint (a source named with a NUL byte has no sidecar)
+		if side := strings.TrimSuffix(path, ".rb") + ".rbs"; side != path {
+			_ = c.loadSigFile(side, true, true) // a hint it cannot read is no hint (a source named with a NUL byte has no sidecar)
 		}
 	}
 }

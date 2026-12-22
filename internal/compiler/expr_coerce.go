@@ -67,11 +67,11 @@ func (f *fctx) goTypeGuardX(n parser.Node, e expr, to Type) ast.Expr {
 	case TOpt:
 		src := goExpr(e.src())
 		if isOpt(e.typ) {
-			src = f.c.optAny(e.src(), e.typ)
+			src = f.c.optAny(e.x, e.typ)
 		} else if from != "any" {
 			return nodeOf(e)
 		}
-		return leaf(f.noteConv(n, goRender(f.c.optOf(t.Elem, goRender(src)))))
+		return leaf(f.noteConv(n, goRender(f.c.optOf(t.Elem, src))))
 	case TClass:
 		if from == "any" {
 			return f.noteConvX(n, rbAsCall(want, nodeOf(e), t.String()))
@@ -155,7 +155,7 @@ func (f *fctx) coerceToTupleX(n parser.Node, e expr, to TTuple) ast.Expr {
 	if from, ok := e.typ.(TTuple); ok && len(from.Elems) == len(to.Elems) && f.c.goType(from) != f.c.goType(to) {
 		// `T.cast(pair, [T::Array[Formula], ...])` of a `[Array[Formula | Keg], ...]`: each element converts
 		t := f.newTmp()
-		f.define(t, nodeOf(e))
+		f.define(goExpr(t), nodeOf(e))
 		codes := make([]string, len(to.Elems))
 		for i := range to.Elems {
 			el := expr{x: selX(goExpr(t), "F"+strconv.Itoa(i)), typ: from.Elems[i]}
@@ -397,7 +397,7 @@ func (f *fctx) unionToValueBaseX(e expr, u TUnion, to TClass) (ast.Expr, bool) {
 		if mc.C.Super != to.C {
 			return nil, false
 		}
-		fmt.Fprintf(&b, "\tcase %s:\n\t\treturn %s\n", f.c.goType(m), goRender(embeddedSuper(mc.C, "v_")))
+		fmt.Fprintf(&b, "\tcase %s:\n\t\treturn %s\n", f.c.goType(m), goRender(embeddedSuper(mc.C, ast.NewIdent("v_"))))
 	}
 	fmt.Fprintf(&b, "\tdefault:\n\t\treturn v_.(%s)\n\t}\n}()", gt)
 	return leaf(b.String()), true
@@ -417,7 +417,7 @@ func (f *fctx) truthinessX(e expr) (ast.Expr, bool) {
 	case isAny(e.typ):
 		return goCall("Boolean", "", goCall("rbTruthy", "", nodeOf(e))), true // Ruby conditions test truthiness
 	case isOpt(e.typ):
-		return goCall("Boolean", "", optTruthy(e.src(), e.typ)), true // a predicate block's `seen.add?(x)`
+		return goCall("Boolean", "", optTruthy(e.x, e.typ)), true // a predicate block's `seen.add?(x)`
 	case f.lenient() && !isClass(e.typ, "Boolean") && !isVoid(e.typ):
 		// gem code: a predicate block's value is its truthiness (Homebrew's `select { |var| ENV.fetch(var) }`)
 		return goCall("Boolean", "", goCall("rbTruthy", "", f.coerceToAnyX(e))), true
@@ -462,7 +462,7 @@ func (f *fctx) checkProcShape(n parser.Node, e expr, to Type) {
 func (f *fctx) tupleIntoArrayX(n parser.Node, e expr, tt TTuple, to TClass) ast.Expr {
 	et := to.Args[0]
 	tmp := f.newTmp()
-	f.define(tmp, nodeOf(e))
+	f.define(goExpr(tmp), nodeOf(e))
 	parts := make([]string, len(tt.Elems))
 	for i, el := range tt.Elems {
 		if !isAny(et) && !fitsValue(expr{typ: el}, et) {
@@ -541,9 +541,9 @@ func (f *fctx) coerceClassX(n parser.Node, e expr, to TClass) ast.Expr {
 	}
 	if ec, ok := e.typ.(TClass); ok && ec.C.hashBase && ec.C.Super == to.C { // a @go_type subclass where its base is wanted: the embedded base
 		if f.lenient() && slices.ContainsFunc(to.Args, func(a Type) bool { return !isAny(a) }) { // Array[any] inside, Array[String] wanted (Homebrew's NamedArgs < Array with a fixed Elem): converted at run time
-			return callOf(&ast.IndexExpr{X: ast.NewIdent("rbAs"), Index: goExpr(f.c.goType(to))}, goCall("any", "", embeddedSuper(ec.C, e.src())), strLit(to.String()))
+			return callOf(&ast.IndexExpr{X: ast.NewIdent("rbAs"), Index: goExpr(f.c.goType(to))}, goCall("any", "", embeddedSuper(ec.C, e.x)), strLit(to.String()))
 		}
-		return embeddedSuper(ec.C, e.src())
+		return embeddedSuper(ec.C, e.x)
 	}
 	return nodeOf(e)
 }

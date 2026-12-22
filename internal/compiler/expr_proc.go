@@ -112,7 +112,7 @@ func (f *fctx) procSplatInvoke(recv expr, t TFunc, a parser.Node) expr {
 	}
 	e := f.genExpr(a, nil)
 	ary := f.newTmp()
-	f.define(ary, goCall("rbToAry", "", f.coerceX(a, e, TAny{})))
+	f.define(goExpr(ary), goCall("rbToAry", "", f.coerceX(a, e, TAny{})))
 	codes := make([]string, 0, len(t.Params))
 	for i := range lead {
 		f.noteUse(Param{Pending: t.Src.arg(i)}, a, TAny{})
@@ -123,7 +123,7 @@ func (f *fctx) procSplatInvoke(recv expr, t TFunc, a parser.Node) expr {
 		f.noteUse(Param{Pending: t.Src.arg(lead)}, a, TAny{})
 		codes = append(codes, fmt.Sprintf("rbMidSplat(%s, %d, 0).s...", ary, lead))
 	}
-	return expr{x: callOf(derefCode(recv.src()), goExpr(strings.Join(codes, ", "))), typ: t.Ret}
+	return expr{x: callOf(derefCode(recv.x), goExpr(strings.Join(codes, ", "))), typ: t.Ret}
 }
 
 // noteProcMinArity records that a Proc of ft's Go type may be called with as few as n arguments: a dynamic call checks the
@@ -163,7 +163,7 @@ func (f *fctx) selfProcArg(b *parser.BlockArgumentNode, self Type) (string, bool
 	if isOpt {
 		return "rbBlockOf(" + p.src() + ")", true // `&nil` passes no block, as MRI's (Formula#service's `&self.class.service`)
 	}
-	return goRender(derefCode(p.src())), true
+	return goRender(derefCode(p.x)), true
 }
 
 // objectBlockArg is the block `&obj` passes when obj converts through its own to_proc
@@ -187,7 +187,7 @@ func (f *fctx) toProcClosure(n parser.Node, b *parser.BlockArgumentNode, sig *Bl
 	if head, _, ok := strings.Cut(goRender(code), "\n"); ok && strings.HasPrefix(head, "func(") && strings.HasSuffix(head, " {") {
 		return "func() " + head + "\n" + tmp + " := " + conv + "\n_ = " + tmp + "\nreturn " + goRender(code) + "\n}()", true
 	}
-	f.define(tmp, goIdentOr(conv))
+	f.define(goExpr(tmp), goIdentOr(conv))
 	f.discardStmt(goIdentOr(tmp))
 	return goRender(code), true
 }
@@ -241,7 +241,7 @@ func (f *fctx) procBlock(ba *parser.BlockArgumentNode) *parser.BlockNode {
 		if kind != "Method" && !f.isLocalRead(ba.Expression) {
 			// read once, before the call, as MRI converts `&expr` once
 			tmp := f.newTmp()
-			f.define(tmp, f.coerceX(ba, f.genExpr(ba.Expression, nil), TAny{}))
+			f.define(goExpr(tmp), f.coerceX(ba, f.genExpr(ba.Expression, nil), TAny{}))
 			f.discardStmt(goIdentOr(tmp))
 			held := &exprNode{Node: ba.Expression, e: expr{x: goExpr(tmp), typ: TAny{}}}
 			call.Receiver = held
@@ -359,7 +359,7 @@ func (f *fctx) evalProcArg(n *parser.CallNode, b *parser.BlockArgumentNode, recv
 	if o, isOpt := p.typ.(TOpt); isOpt { // instance_eval(&nil) raises, as MRI does
 		if ft, ok := o.Elem.(TFunc); ok && ft.Proc {
 			tmp := f.newTmp()
-			f.define(tmp, nodeOf(p))
+			f.define(goExpr(tmp), nodeOf(p))
 			f.emitTree(ifThen(nil, binX(goExpr(tmp), token.EQL, ast.NewIdent("nil")), panicX(argErrorX(strLit("wrong number of arguments (given 0, expected 1..3)")))))
 			p = expr{x: &ast.ParenExpr{X: &ast.StarExpr{X: goExpr(tmp)}}, typ: ft}
 		}
@@ -382,14 +382,14 @@ func (f *fctx) evalProcArg(n *parser.CallNode, b *parser.BlockArgumentNode, recv
 	self := recv
 	if o, ok := recv.typ.(TOpt); ok && !isOpt(pt.Self) { // `@livecheck.instance_eval(&block)` of a Livecheck?: the object itself
 		tmp := f.newTmp()
-		f.define(tmp, nodeOf(recv))
+		f.define(goExpr(tmp), nodeOf(recv))
 		// ponytail: MRI runs the block with self nil, failing at its first call; this raises before it runs
 		f.emitTree(ifThen(nil, binX(goExpr(tmp), token.EQL, ast.NewIdent("nil")), panicX(goCall("rbNoMethod", "", strLit(n.Name), ast.NewIdent("nil"), ast.NewIdent("false")))))
-		self = withNode(f.coerceX(n, withDeref(tmp, o, expr{typ: o.Elem}), pt.Self), pt.Self)
+		self = withNode(f.coerceX(n, withDeref(goExpr(tmp), o, expr{typ: o.Elem}), pt.Self), pt.Self)
 	}
 	if passRecv { // MRI's instance_eval yields the receiver too: `configure { |c| c.time_zone "UTC" }`
 		tmp := f.newTmp()
-		f.define(tmp, nodeOf(self))
+		f.define(goExpr(tmp), nodeOf(self))
 		self.x = goExpr(tmp)
 		codes = append(codes, tmp, goRender(f.coerce(n, self, pt.Params[0])))
 	} else {
@@ -400,7 +400,7 @@ func (f *fctx) evalProcArg(n *parser.CallNode, b *parser.BlockArgumentNode, recv
 		e := f.genExpr(a, pt0)
 		codes = append(codes, goRender(f.coerce(a, e, pt0)))
 	}
-	return expr{x: callOf(derefCode(p.src()), goExpr(strings.Join(codes, ", "))), typ: pt.Ret}
+	return expr{x: callOf(derefCode(p.x), goExpr(strings.Join(codes, ", "))), typ: pt.Ret}
 }
 
 // evalProcArgs is the values instance_eval/instance_exec passes the Proc pt: decision 183's unannotated &block takes any
@@ -525,7 +525,7 @@ func (f *fctx) procInvoke(n parser.Node, recv expr, t TFunc, args []parser.Node)
 		if !ok {
 			spread = "[]any{" + strings.Join(f.anyArgs(args[last:]), ", ") + "}"
 		}
-		return expr{x: callOf(derefCode(recv.src()), goExpr(strings.Join(append(codes, spread+"..."), ", "))), typ: t.Ret}
+		return expr{x: callOf(derefCode(recv.x), goExpr(strings.Join(append(codes, spread+"..."), ", "))), typ: t.Ret}
 	}
 	switch {
 	case t.Rest && len(args) < last:
@@ -561,7 +561,7 @@ func (f *fctx) procInvoke(n parser.Node, recv expr, t TFunc, args []parser.Node)
 		}
 		f.errorf(n, "a Proc whose self is rebound by instance_eval cannot be called with call/./[]: it takes no lexical self (decision 164)")
 	}
-	return expr{x: callOf(derefCode(recv.src()), goExpr(strings.Join(codes, ", "))), typ: t.Ret}
+	return expr{x: callOf(derefCode(recv.x), goExpr(strings.Join(codes, ", "))), typ: t.Ret}
 }
 
 // procCompose is a Proc's >> or <<: a ref'd closure calling one Proc then the
@@ -636,7 +636,7 @@ func (f *fctx) procInvokeLoose(recv expr, t TFunc, args []parser.Node) expr {
 		if sp, ok := a.(*parser.SplatNode); ok {
 			e := f.genExpr(sp.Expression, nil)
 			tmp := f.newTmp()
-			f.define(tmp, goCall("rbSplatObj", "", f.coerceX(sp, e, TAny{}))) // an object's own to_a spreads (`yield(*pair)`, a Node; decision 444)
+			f.define(goExpr(tmp), goCall("rbSplatObj", "", f.coerceX(sp, e, TAny{}))) // an object's own to_a spreads (`yield(*pair)`, a Node; decision 444)
 			spread = tmp
 			continue
 		}
@@ -645,7 +645,7 @@ func (f *fctx) procInvokeLoose(recv expr, t TFunc, args []parser.Node) expr {
 	all := f.newTmp()
 	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(all)}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.CompositeLit{Type: &ast.ArrayType{Elt: ast.NewIdent("any")}, Elts: goExprs(vals)}}})
 	if spread != "" {
-		f.assignTo(all, spreadCall(ast.NewIdent("append"), goExpr(all), goExpr(spread)))
+		f.assignTo(goExpr(all), spreadCall(ast.NewIdent("append"), goExpr(all), goExpr(spread)))
 	}
 	codes := make([]string, len(t.Params))
 	for i, p := range t.Params {
@@ -656,7 +656,7 @@ func (f *fctx) procInvokeLoose(recv expr, t TFunc, args []parser.Node) expr {
 		// block of several parameters spreads (`yield(*pair)` into `|key, value|`; decision 444)
 		codes[0] = "rbYieldOne(" + all + ")"
 	}
-	return expr{x: callOf(derefCode(recv.src()), goExpr(strings.Join(codes, ", "))), typ: t.Ret}
+	return expr{x: callOf(derefCode(recv.x), goExpr(strings.Join(codes, ", "))), typ: t.Ret}
 }
 
 // procLiteral: `-> { }`, `proc { }`, `lambda { }`.
@@ -694,11 +694,11 @@ func adoptBind(ann, val Type) Type {
 
 // derefCode is `(*p)` for a Proc pointer p, and x itself for `(&x)`: a func just boxed as a Proc, whose `(*(&x))`
 // staticcheck's SA4001 rejects.
-func derefCode(p string) ast.Expr {
-	if inner, ok := strings.CutPrefix(p, "(&"); ok && strings.HasSuffix(inner, ")") && balancedParens(inner[:len(inner)-1]) {
+func derefCode(p ast.Expr) ast.Expr {
+	if inner, ok := strings.CutPrefix(goRender(p), "(&"); ok && strings.HasSuffix(inner, ")") && balancedParens(inner[:len(inner)-1]) {
 		return goExpr(inner[:len(inner)-1])
 	}
-	return &ast.ParenExpr{X: &ast.StarExpr{X: goExpr(p)}}
+	return &ast.ParenExpr{X: &ast.StarExpr{X: p}}
 }
 
 // isLocalRead reports whether n reads a local variable.
@@ -737,7 +737,7 @@ func (f *fctx) procFromBlockArg(n *parser.CallNode, ba *parser.BlockArgumentNode
 	if !f.isLocalRead(src) { // read once, as MRI converts `&expr` once
 		tmp := f.newTmp()
 		e := f.genExpr(src, nil)
-		f.define(tmp, nodeOf(e))
+		f.define(goExpr(tmp), nodeOf(e))
 		f.discardStmt(goIdentOr(tmp))
 		src = &exprNode{Node: src, e: expr{x: goExpr(tmp), typ: e.typ}}
 	}

@@ -2,7 +2,6 @@ package compiler
 
 import (
 	"context"
-	"go/ast"
 	"slices"
 	"strconv"
 	"strings"
@@ -96,24 +95,24 @@ func (c *Compiler) linkAliases(ctx context.Context) {
 // fixed-arity old method keeps its arity and signature, so `alias_method :eql?, :==` of Comparable#== is an
 // eql?(other) a value-keyed Hash finds, not an eql?(*args) (parser's Source::Range as a key).
 func (c *Compiler) aliasForwarder(ctx context.Context, a pendingAlias, e *entry) {
-	fwd, params, sig := ast.Expr(&ast.StarExpr{X: ast.NewIdent("args")}), ast.Expr(&ast.StarExpr{X: ast.NewIdent("args")}), ""
+	fwd, params, sig := "*args", "*args", ""
 	if n := fixedArity(e.M.Node); n >= 0 && e.M.Block == nil {
 		ps := make([]string, n)
 		for i := range ps {
 			ps[i] = "a" + strconv.Itoa(i)
 		}
-		fwd, params = goExpr(strings.Join(ps, ", ")), goExpr(strings.Join(ps, ", "))
+		fwd, params = strings.Join(ps, ", "), strings.Join(ps, ", ")
 		if !strings.Contains(e.M.sigText, "self") {
 			sig = e.M.sigText // Object's eql? slot is `(untyped) -> bool`
 		}
 	} else if e.M.Block != nil {
-		fwd, params = goExpr("*args, &blk"), goExpr("*args, &blk")
+		fwd, params = "*args, &blk", "*args, &blk"
 	}
-	call := ast.Expr(callOf(goExpr(a.oldName), fwd))
+	call := a.oldName + "(" + fwd + ")"
 	if !isIdentMethod(a.oldName) {
-		call = goExpr("self.send(:" + strconv.Quote(a.oldName) + ", " + goRender(fwd) + ")")
+		call = "self.send(:" + strconv.Quote(a.oldName) + ", " + fwd + ")"
 	}
-	c.addForwarderSig(ctx, a, sig, "("+goRender(params)+") = "+goRender(call))
+	c.addForwarderSig(ctx, a, sig, "("+params+") = "+call)
 }
 
 // addForwarderSig is addForwarder with a `#: sig` annotation above the def; none when sig is empty.

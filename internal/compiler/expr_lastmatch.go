@@ -25,9 +25,9 @@ func (f *fctx) subBlockLastMatch(n parser.Node, recv expr, name string, args []p
 		return expr{}, false
 	}
 	r := f.newTmp()
-	f.define(r, nodeOf(recv))
+	f.define(goExpr(r), nodeOf(recv))
 	pat := f.newTmp()
-	f.define(pat, goCall("rbPattern", "", f.coerceX(args[0], f.genExpr(args[0], nil), TAny{})))
+	f.define(goExpr(pat), goCall("rbPattern", "", f.coerceX(args[0], f.genExpr(args[0], nil), TAny{})))
 	sig, suffix := e.M.Block, ""
 	if str { // a String replacement needs no to_s through an untyped value (decision 489)
 		s := *sig
@@ -81,14 +81,14 @@ func (f *fctx) scanBlockLastMatch(n parser.Node, recv expr, name string, args []
 	}
 	loc, m := b.Location, "rb_m_"
 	r := f.newTmp()
-	f.define(r, nodeOf(recv))
+	f.define(goExpr(r), nodeOf(recv))
 	set := &exprNode{Node: &parser.NilNode{Location: loc}, e: expr{x: goExpr(fmt.Sprintf("func() { m_ := rbAs[*MatchData](any(%s), \"MatchData\"); %s = &m_ }()", goLocalName(m), f.lastMatch)), typ: TVoid{}, stmt: true}}
 	blk := &parser.BlockNode{Location: loc, Locals: append([]string{m}, b.Locals...),
 		Parameters: &parser.BlockParametersNode{Location: loc, Parameters: &parser.ParametersNode{Location: loc, Requireds: []parser.Node{&parser.RequiredParameterNode{Location: loc, Name: m}}}},
 		Body:       &parser.StatementsNode{Location: st.Location, Body: append([]parser.Node{set}, st.Body...)}}
 	matches := f.genMethodCall(n, expr{x: goExpr(r), typ: recv.typ}, "__scan_matches", args, nil)
 	ms := f.newTmp()
-	f.define(ms, nodeOf(matches))
+	f.define(goExpr(ms), nodeOf(matches))
 	f.genStmt(&parser.CallNode{Location: loc, Receiver: &exprNode{Node: &parser.NilNode{Location: loc}, e: expr{x: goExpr(ms), typ: matches.typ}}, Name: "each", Block: blk}, tail{})
 	return expr{x: goExpr(r), typ: recv.typ}, true
 }
@@ -112,9 +112,9 @@ func (f *fctx) grepBlockLastMatch(n parser.Node, recv expr, name string, args []
 		return expr{}, false
 	}
 	r := f.newTmp()
-	f.define(r, nodeOf(recv))
+	f.define(goExpr(r), nodeOf(recv))
 	pat := f.newTmp()
-	f.define(pat, xOf(f.genExpr(args[0], nil)))
+	f.define(goExpr(pat), xOf(f.genExpr(args[0], nil)))
 	env := map[string]Type{"E": at.Args[0]}
 	blk := f.genClosure(n, b, e.M.Block, env)
 	code := fmt.Sprintf("rbGrepLM(&%s, %s, %s.s, %v, %s)", f.lastMatch, pat, r, name == "grep_v", goRender(blk))

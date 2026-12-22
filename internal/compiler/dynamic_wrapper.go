@@ -785,7 +785,7 @@ func (c *Compiler) dynNumericMix(f *fctx, e *entry, env map[string]Type) {
 		for i := range args {
 			args[i] = goRender(c.dynArg(TAny{}, i))
 		}
-		cond, ret = callOf(ast.NewIdent("rbNumOther"), ast.NewIdent("self"), ast.NewIdent("args")), goExpr(f.rbNumCall(nil, m, "self", args).src())
+		cond, ret = callOf(ast.NewIdent("rbNumOther"), ast.NewIdent("self"), ast.NewIdent("args")), f.rbNumCall(nil, m, ast.NewIdent("self"), args).x
 	case isClass(env["Self"], "Integer") && !slices.ContainsFunc(m.Params, func(p Param) bool { return !isNumeric(subst(p.Type, env)) }):
 		if fe, private := c.dynEntry(c.classes["Float"], m.Name); fe == nil || private {
 			return
@@ -929,7 +929,7 @@ func (c *Compiler) dynArg(t Type, i int) ast.Expr {
 	case TAny:
 		return arg
 	case TOpt:
-		return c.optOf(t.Elem, goRender(arg))
+		return c.optOf(t.Elem, arg)
 	case TUnion:
 		return callOf(goExpr(c.unionFn(t)), arg)
 	case TClass, TFunc, TNil, TTuple, TVar, TVoid: // converted and checked by rbAs below

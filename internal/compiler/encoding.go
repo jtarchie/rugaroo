@@ -58,15 +58,15 @@ func (f *fctx) checkEncodingNames(n parser.Node, recv expr, name string, args []
 	if !ok {
 		return
 	}
-	key := goExpr(t.C.RubyName)
+	key := t.C.RubyName
 	if t.C.metaOf != nil {
-		key = selX(goExpr(t.C.metaOf.RubyName), "class")
+		key = t.C.metaOf.RubyName + ".class"
 	}
-	idx, ok := encodingArgs[goRender(key)][name]
+	idx, ok := encodingArgs[key][name]
 	if !ok {
 		return
 	}
-	if strings.HasSuffix(goRender(key), ".class") && idx == 1 && len(args) > 1 {
+	if strings.HasSuffix(key, ".class") && idx == 1 && len(args) > 1 {
 		if s, lit := args[1].(*parser.StringNode); !lit || strings.Contains(s.Unescaped.Value, ":") {
 			f.exprStmt(goCall("rbFileEncModes", "")) // the mode may name encodings: link the transcoder in (rbFileEncHook)
 			if !lit {
@@ -89,7 +89,7 @@ func (f *fctx) checkEncodingNames(n parser.Node, recv expr, name string, args []
 		lit := s.Unescaped.Value
 		names := []string{lit}
 		switch {
-		case goRender(key) == "File.class" || goRender(key) == "CSV.class":
+		case key == "File.class" || key == "CSV.class":
 			names = strings.Split(lit, ":")[1:] // the access mode comes first
 		case name == "set_encoding":
 			names = strings.Split(lit, ":")

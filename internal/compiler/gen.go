@@ -151,7 +151,7 @@ func (f *fctx) genEnd(n *parser.PostExecutionNode) {
 	})
 	f.openIf(nil, &ast.UnaryExpr{Op: token.NOT, X: goExpr(guard)})
 	f.indent++
-	f.assignTo(guard, ast.NewIdent("true"))
+	f.assignTo(goExpr(guard), ast.NewIdent("true"))
 	f.genStmt(call, tail{})
 	f.indent--
 	f.emit("}")
@@ -396,15 +396,15 @@ func (f *fctx) caseClause(list ast.Expr) {
 	f.emitStmt(c)
 }
 
-func (f *fctx) define(lhs string, rhs ast.Expr) {
-	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(lhs)}, Tok: token.DEFINE, Rhs: []ast.Expr{rhs}})
+func (f *fctx) define(lhs ast.Expr, rhs ast.Expr) {
+	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{lhs}, Tok: token.DEFINE, Rhs: []ast.Expr{rhs}})
 }
 
-func (f *fctx) assignTo(lhs string, rhs ast.Expr) {
-	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(lhs)}, Tok: token.ASSIGN, Rhs: []ast.Expr{rhs}})
+func (f *fctx) assignTo(lhs ast.Expr, rhs ast.Expr) {
+	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{lhs}, Tok: token.ASSIGN, Rhs: []ast.Expr{rhs}})
 }
 
-func (f *fctx) discardStmt(x ast.Expr) { f.assignTo("_", x) }
+func (f *fctx) discardStmt(x ast.Expr) { f.assignTo(ast.NewIdent("_"), x) }
 
 func (f *fctx) exprStmt(x ast.Expr) { f.emitStmt(&ast.ExprStmt{X: x}) }
 
@@ -616,12 +616,12 @@ func (f *fctx) applyTail(n parser.Node, e expr, t tail) {
 			// a gem override's untyped value under the return type it inherits: what fits, else its zero, as an adapter's
 			// (rubocop's ProgressFormatter#started ends in `output.puts` under SimpleTextFormatter#started's `@count = 0`;
 			// decisions 428, 444)
-			code = callOf(&ast.IndexExpr{X: ast.NewIdent("rbAsOrZero"), Index: goExpr(f.c.goType(t.typ))}, goExpr(e.src()))
+			code = callOf(&ast.IndexExpr{X: ast.NewIdent("rbAsOrZero"), Index: goExpr(f.c.goType(t.typ))}, e.x)
 		} else {
 			code = f.coerceSite("ret", n, e, t.typ)
 		}
 		if f.begins > 0 {
-			f.assignTo(f.retVar, code)
+			f.assignTo(goExpr(f.retVar), code)
 			return
 		}
 		f.returnStmt(code)
@@ -634,7 +634,7 @@ func (f *fctx) applyTail(n parser.Node, e expr, t tail) {
 		if f.predicateResult(n, e, t) {
 			return
 		}
-		f.assignTo(t.target, f.coerceX(n, e, t.typ))
+		f.assignTo(goExpr(t.target), f.coerceX(n, e, t.typ))
 	}
 }
 
@@ -669,20 +669,20 @@ func (f *fctx) predicateResult(n parser.Node, e expr, t tail) bool {
 		return false
 	}
 	if t.kind == tailAssign {
-		f.assignTo(t.target, goIdentOr(code))
+		f.assignTo(goExpr(t.target), goIdentOr(code))
 		return true
 	}
-	f.emitTailValue(code)
+	f.emitTailValue(goExpr(code))
 	return true
 }
 
 // emitTailValue returns code as the value of the function, or stores it where a deferred return reads it.
-func (f *fctx) emitTailValue(code string) {
+func (f *fctx) emitTailValue(code ast.Expr) {
 	if f.begins > 0 {
-		f.assignTo(f.retVar, goIdentOr(code))
+		f.assignTo(goExpr(f.retVar), code)
 		return
 	}
-	f.returnStmt(goIdentOr(code))
+	f.returnStmt(code)
 }
 
 func (f *fctx) emitExprStmt(n parser.Node, e expr) {
@@ -952,7 +952,7 @@ func (f *fctx) genStmt(n parser.Node, t tail) {
 		if f.retryFlag == "" || f.closures != f.retryDepth {
 			f.errorf(n, "retry is only supported directly in a rescue clause")
 		}
-		f.assignTo(f.retryFlag, ast.NewIdent("true"))
+		f.assignTo(goExpr(f.retryFlag), ast.NewIdent("true"))
 		f.bareReturn()
 	case *parser.ParenthesesNode:
 		f.genStmts(n.Body, t)
@@ -991,7 +991,7 @@ func (f *fctx) genSelfBind(n *parser.CallNode) {
 		return
 	}
 	tmp := f.newTmp()
-	f.define(tmp, f.coerceX(n, expr{x: goCall("any", "", goExpr(f.selfCode)), typ: TAny{}}, t))
+	f.define(goExpr(tmp), f.coerceX(n, expr{x: goCall("any", "", goExpr(f.selfCode)), typ: TAny{}}, t))
 	f.selfType, f.selfCode, f.owner = t, tmp, to.C // its ivars are self's (ArchRequirement's `@arch`)
 }
 
@@ -1088,7 +1088,7 @@ func (f *fctx) genReturn(n *parser.ReturnNode) {
 		e = expr{x: ast.NewIdent("nil"), typ: TNil{}}
 	}
 	if f.begins > 0 {
-		f.assignTo(f.retVar, f.coerceSiteX("ret", n, e, f.ret))
+		f.assignTo(goExpr(f.retVar), f.coerceSiteX("ret", n, e, f.ret))
 		f.leaveWrapper(jumpReturn)
 		return
 	}
@@ -1267,7 +1267,7 @@ func blockReturns(n parser.Node, inBlock bool) bool {
 func (f *fctx) returnUnwind(m *Method, namedRet bool) {
 	f.retTok = "rbRetTok_"
 	f.indent = 1
-	f.define("rbRetTok_", goCall("new", "", ast.NewIdent("byte")))
+	f.define(ast.NewIdent("rbRetTok_"), goCall("new", "", ast.NewIdent("byte")))
 	switch gt := f.c.goType(m.Ret); {
 	case !namedRet:
 		f.emitStmt(&ast.DeferStmt{Call: goCall("rbReturnRecover", "", ast.NewIdent("rbRetTok_"), ast.NewIdent("nil"))})

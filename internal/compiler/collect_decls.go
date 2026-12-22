@@ -3,8 +3,6 @@ package compiler
 import (
 	"context"
 	"fmt"
-	"go/ast"
-	"go/token"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -491,10 +489,10 @@ func delegatorDef(m *Method, target string) (string, bool) {
 // delegatorParams is m's parameter list as written and the arguments that pass each on, a block last whether or not m
 // names one; false for one it cannot spell (a destructuring parameter).
 func delegatorParams(m *Method) (params, args []string, ok bool) {
-	block := ast.Expr(&ast.UnaryExpr{Op: token.AND, X: ast.NewIdent("__blk")})
+	block := "&__blk"
 	defer func() {
 		if ok {
-			params, args = append(params, goRender(block)), append(args, goRender(block))
+			params, args = append(params, block), append(args, block)
 		}
 	}()
 	ps := m.Node.Parameters
@@ -502,7 +500,7 @@ func delegatorParams(m *Method) (params, args []string, ok bool) {
 		return nil, nil, true
 	}
 	if ps.Block != nil && amperParam(ps).Name != nil {
-		block = &ast.UnaryExpr{Op: token.AND, X: goExpr(*amperParam(ps).Name)}
+		block = "&" + *amperParam(ps).Name
 	}
 	for _, n := range slices.Concat(ps.Requireds, ps.Optionals) {
 		switch p := n.(type) {

@@ -14,10 +14,10 @@ import (
 )
 
 // definedIf is `defined?`'s answer kind (a frozen literal) when the Go bool cond holds at run time, else nil.
-func (f *fctx) definedIf(kind, cond string) expr {
+func (f *fctx) definedIf(kind string, cond ast.Expr) expr {
 	f.c.strLits[kind] = true
 	t := TOpt{Elem: f.cls("String")}
-	return expr{x: goExpr(fmt.Sprintf("func() %s { if %s { return Ref[String](%q) }; return nil }()", f.c.goType(t), cond, kind)), typ: t}
+	return expr{x: goExpr(fmt.Sprintf("func() %s { if %s { return Ref[String](%q) }; return nil }()", f.c.goType(t), goRender(cond), kind)), typ: t}
 }
 
 // genSugar renders syntax that reduces to a literal or a plain read:
@@ -27,7 +27,7 @@ func (f *fctx) genSugar(n parser.Node) expr {
 	case *parser.DefinedNode:
 		if _, ok := n.Value.(*parser.YieldNode); ok && f.m.optionalBlockLocal() != "" { // the block may be missing: answered at run time
 			c, _ := f.genCond(&parser.LocalVariableReadNode{Name: f.m.optionalBlockLocal(), Location: n.Location})
-			return f.definedIf("yield", c)
+			return f.definedIf("yield", goExpr(c))
 		}
 		switch v := n.Value.(type) {
 		case *parser.InstanceVariableReadNode: // decision 153: the object's assigned bit, or nil for an ivar self's class never has
@@ -45,13 +45,13 @@ func (f *fctx) genSugar(n parser.Node) expr {
 			case set == "": // discovery, before markIvarBits: only the type matters
 				set = "true"
 			}
-			return f.definedIf("instance-variable", set)
+			return f.definedIf("instance-variable", goExpr(set))
 		case *parser.ConstantReadNode, *parser.ConstantPathNode:
 			// a constant main may read before its assignment runs (BEGIN, a method called first) is defined once it has
 			var k *Const
 			_ = catchCompileError(func() { _, k = f.c.lookupConst(f.f, v, f.lex) }) // a private path: definedKind's nil
 			if k != nil && k.guarded {
-				return f.definedIf("constant", goRender(constSet(k)))
+				return f.definedIf("constant", constSet(k))
 			}
 		}
 		kind := f.definedKind(n.Value)
@@ -209,7 +209,7 @@ func (f *fctx) interpParts(ps []parser.Node, parts []interpPart) []interpPart {
 			late := isStrBuf(e.typ)
 			if late { // MRI reads a part's bytes when it joins them: a later part's append shows in this one (decision 543, S3)
 				t := f.newTmp()
-				f.define(t, nodeOf(e))
+				f.define(goExpr(t), nodeOf(e))
 				e = expr{x: methodCall(goExpr(t), "str"), typ: f.cls("String")}
 			} else {
 				e = f.strSnap(e)
@@ -217,7 +217,7 @@ func (f *fctx) interpParts(ps []parser.Node, parts []interpPart) []interpPart {
 			ip := interpPart{code: f.toS(st.Body[0], e), kind: 'o', node: st.Body[0], held: late, late: late}
 			if !late && !pureRead(st.Body[0]) && slices.ContainsFunc(parts, func(p interpPart) bool { return p.late }) {
 				t := f.newTmp()
-				f.define(t, goIdentOr(ip.code))
+				f.define(goExpr(t), goIdentOr(ip.code))
 				ip.code, ip.held = t, true
 			}
 			switch {
@@ -249,14 +249,14 @@ func (f *fctx) pinInterp(mark int, parts []interpPart, later interpPart) {
 			if p.kind == 'i' {
 				if pinnable(p.int) {
 					t := f.newTmp()
-					f.define(t, goIdentOr(p.int))
+					f.define(goExpr(t), goIdentOr(p.int))
 					parts[i].int, parts[i].code, parts[i].held = t, "Integer.ToS("+t+")", true // plainIntToS's spelling
 				}
 				continue
 			}
 			if pinnable(p.code) {
 				t := f.newTmp()
-				f.define(t, goIdentOr(p.code))
+				f.define(goExpr(t), goIdentOr(p.code))
 				parts[i].code, parts[i].held = t, true
 			}
 		}
@@ -352,13 +352,13 @@ func (f *fctx) interpAppend(parts []interpPart) bool {
 	}
 	arr, buf := f.newTmp(), f.newTmp()
 	f.varDecl(arr, "[64]byte", nil)
-	f.define(buf, &ast.SliceExpr{X: goExpr(arr), High: intLit("0")})
+	f.define(goExpr(buf), &ast.SliceExpr{X: goExpr(arr), High: intLit("0")})
 	for _, p := range parts {
 		switch {
 		case p.kind == 'i':
-			f.assignTo(buf, methodCall(ast.NewIdent("strconv"), "AppendInt", goExpr(buf), goCall("int64", "", goExpr(p.int)), intLit("10")))
+			f.assignTo(goExpr(buf), methodCall(ast.NewIdent("strconv"), "AppendInt", goExpr(buf), goCall("int64", "", goExpr(p.int)), intLit("10")))
 		case p.code != `""`:
-			f.assignTo(buf, spreadCall(ast.NewIdent("append"), goExpr(buf), goExpr(p.code)))
+			f.assignTo(goExpr(buf), spreadCall(ast.NewIdent("append"), goExpr(buf), goExpr(p.code)))
 		}
 	}
 	parts[0].code = buf

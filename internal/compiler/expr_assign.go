@@ -20,13 +20,13 @@ func (f *fctx) genOrAssign(n parser.Node, cur expr, value parser.Node, written .
 	case isAny(elem):
 		cond, want = &ast.UnaryExpr{Op: token.NOT, X: f.truthy(n, cur)}, TAny{}
 	case isOpt(cur.typ) && isClass(elem, "Boolean"):
-		cond, want = &ast.UnaryExpr{Op: token.NOT, X: optTruthy(cur.src(), cur.typ)}, cur.typ
+		cond, want = &ast.UnaryExpr{Op: token.NOT, X: optTruthy(cur.x, cur.typ)}, cur.typ
 	case isOpt(cur.typ):
-		cond, want = optIsNil(cur.src(), cur.typ), cur.typ
+		cond, want = optIsNil(cur.x, cur.typ), cur.typ
 	case isClass(cur.typ, "Boolean"):
-		cond, want = &ast.UnaryExpr{Op: token.NOT, X: goExpr(cur.src())}, cur.typ
+		cond, want = &ast.UnaryExpr{Op: token.NOT, X: cur.x}, cur.typ
 	case unionFalsy(cur.typ): // a union holding nil or false (decision 150)
-		cond, want = &ast.UnaryExpr{Op: token.NOT, X: callOf(ast.NewIdent("rbTruthy"), goExpr(cur.src()))}, cur.typ
+		cond, want = &ast.UnaryExpr{Op: token.NOT, X: callOf(ast.NewIdent("rbTruthy"), cur.x)}, cur.typ
 	default:
 		// never nil or false: Ruby leaves it alone and skips the value
 		return expr{x: cur.x, typ: cur.typ, done: true}
@@ -38,7 +38,7 @@ func (f *fctx) genOrAssign(n parser.Node, cur expr, value parser.Node, written .
 	if v.noreturn { // `x ||= raise(...)`
 		f.exprStmt(nodeOf(v))
 	} else {
-		f.assignTo(cur.src(), f.coerceX(value, v, want))
+		f.assignTo(cur.x, f.coerceX(value, v, want))
 		for _, w := range written {
 			w(expr{x: cur.x, typ: want})
 		}
@@ -47,7 +47,7 @@ func (f *fctx) genOrAssign(n parser.Node, cur expr, value parser.Node, written .
 	f.indent--
 	f.emit("}")
 	if isOpt(cur.typ) && !isAny(elem) && !isOpt(v.typ) && !isNil(v.typ) {
-		return withDeref(cur.src(), cur.typ, expr{typ: elem, done: true})
+		return withDeref(cur.x, cur.typ, expr{typ: elem, done: true})
 	}
 	if u, ok := cur.typ.(TUnion); ok && !v.noreturn && !isOpt(v.typ) && !isNil(v.typ) && !unionFalsy(v.typ) && slices.ContainsFunc(u.Members, isNil) {
 		// set or already truthy: its nil member is gone (decision 241)
@@ -134,7 +134,7 @@ func (f *fctx) genOrAssignIvar(n *parser.InstanceVariableOrWriteNode) expr {
 		f.indent++
 		saved := f.enterBlock()
 		v := f.genExpr(n.Value, iv.Type)
-		f.assignTo(goRender(code), f.coerceSiteX("ivar "+iv.Name, n.Value, v, iv.Type))
+		f.assignTo(code, f.coerceSiteX("ivar "+iv.Name, n.Value, v, iv.Type))
 		f.leaveBlock(saved)
 		f.indent--
 		f.emit("}")
@@ -184,7 +184,7 @@ func (f *fctx) genOpAssignAttr(n *parser.CallOperatorWriteNode) expr {
 	val := f.strFreshWrap(n, f.genOp(n, f.genMethodCall(n, recv, n.ReadName, nil, nil), n.BinaryOperator, n.Value))
 	val.x = f.pinSimple(val.src())
 	if f.nilGuarded[n] && isOpt(recv.typ) { // the reader's guard already raised on nil: the writer's receiver is not nil
-		recv = withDeref(recv.src(), recv.typ, expr{typ: stripOpt(recv.typ)})
+		recv = withDeref(recv.x, recv.typ, expr{typ: stripOpt(recv.typ)})
 	}
 	f.callWriter(n, recv, n.WriteName, val)
 	return expr{x: val.x, typ: val.typ, lit: val.lit, done: true}
@@ -198,10 +198,10 @@ func (f *fctx) genOrAssignAttr(n *parser.CallOrWriteNode) expr {
 		return cur // never nil or false: the writer never runs
 	}
 	if f.nilGuarded[n] && isOpt(recv.typ) { // as in genOpAssignAttr
-		recv = withDeref(recv.src(), recv.typ, expr{typ: stripOpt(recv.typ)})
+		recv = withDeref(recv.x, recv.typ, expr{typ: stripOpt(recv.typ)})
 	}
 	tmp := f.newTmp()
-	f.define(tmp, nodeOf(cur))
+	f.define(goExpr(tmp), nodeOf(cur))
 	return f.genOrAssign(n, expr{x: goExpr(tmp), typ: cur.typ}, n.Value, func(v expr) { f.callWriter(n, recv, n.WriteName, v) })
 }
 
@@ -214,13 +214,13 @@ func (f *fctx) genAndAssign(n parser.Node, cur expr, value parser.Node, write fu
 	case isAny(elem):
 		cond = f.truthy(n, cur)
 	case isOpt(cur.typ) && isClass(elem, "Boolean"):
-		cond = optTruthy(cur.src(), cur.typ)
+		cond = optTruthy(cur.x, cur.typ)
 	case isOpt(cur.typ):
-		cond = &ast.UnaryExpr{Op: token.NOT, X: &ast.ParenExpr{X: optIsNil(cur.src(), cur.typ)}}
+		cond = &ast.UnaryExpr{Op: token.NOT, X: &ast.ParenExpr{X: optIsNil(cur.x, cur.typ)}}
 	case isClass(cur.typ, "Boolean"):
-		cond = goExpr(cur.src())
+		cond = cur.x
 	case unionFalsy(cur.typ):
-		cond = callOf(ast.NewIdent("rbTruthy"), goExpr(cur.src()))
+		cond = callOf(ast.NewIdent("rbTruthy"), cur.x)
 	}
 	if goRender(cond) != "" {
 		f.openIf(nil, cond)
@@ -231,9 +231,9 @@ func (f *fctx) genAndAssign(n parser.Node, cur expr, value parser.Node, write fu
 	if v.noreturn {
 		f.exprStmt(nodeOf(v))
 	} else {
-		f.assignTo(cur.src(), f.coerceX(value, v, cur.typ))
+		f.assignTo(cur.x, f.coerceX(value, v, cur.typ))
 		if isOpt(cur.typ) && !isAny(elem) && !isOpt(v.typ) && !isNil(v.typ) {
-			write(withDeref(cur.src(), cur.typ, expr{typ: elem})) // just assigned: not nil
+			write(withDeref(cur.x, cur.typ, expr{typ: elem})) // just assigned: not nil
 		} else {
 			write(cur)
 		}
@@ -251,10 +251,10 @@ func (f *fctx) genAndAssignAttr(n *parser.CallAndWriteNode) expr {
 	recv := f.attrRecv(n, n.Receiver, n.IsSAFE_NAVIGATION(), n.ReadName)
 	cur := f.genMethodCall(n, recv, n.ReadName, nil, nil)
 	if f.nilGuarded[n] && isOpt(recv.typ) { // as in genOpAssignAttr
-		recv = withDeref(recv.src(), recv.typ, expr{typ: stripOpt(recv.typ)})
+		recv = withDeref(recv.x, recv.typ, expr{typ: stripOpt(recv.typ)})
 	}
 	tmp := f.newTmp()
-	f.define(tmp, nodeOf(cur))
+	f.define(goExpr(tmp), nodeOf(cur))
 	return f.genAndAssign(n, expr{x: goExpr(tmp), typ: cur.typ}, n.Value, func(v expr) { f.callWriter(n, recv, n.WriteName, v) })
 }
 
@@ -264,7 +264,7 @@ func (f *fctx) genIndexAndWrite(n *parser.IndexAndWriteNode) expr {
 	recv, as := f.indexOperands(n, n.Receiver, n.Arguments, n.Block, n.IsSAFE_NAVIGATION())
 	cur := f.genMethodCall(n, recv, "[]", as, nil)
 	tmp := f.newTmp()
-	f.define(tmp, nodeOf(cur))
+	f.define(goExpr(tmp), nodeOf(cur))
 	return f.genAndAssign(n, expr{x: goExpr(tmp), typ: cur.typ}, n.Value, func(v expr) {
 		f.emitExprStmt(n, f.genMethodCall(n, recv, "[]=", append(slices.Clone(as), &exprNode{Node: n.Value, e: v}), nil))
 	})
@@ -283,7 +283,7 @@ func (f *fctx) indexOperands(n, rn parser.Node, args *parser.ArgumentsNode, bloc
 			e := f.valueOf(f.genExpr(a, nil))
 			if !isSimpleGo(e.src()) {
 				tmp := f.newTmp()
-				f.define(tmp, f.materialize(e))
+				f.define(goExpr(tmp), f.materialize(e))
 				e.x = goExpr(tmp)
 			}
 			as = append(as, &exprNode{Node: a, e: e})
@@ -301,10 +301,10 @@ func (f *fctx) genIndexOrWrite(n *parser.IndexOrWriteNode) expr {
 		return cur // never nil or false: the writer never runs
 	}
 	tmp := f.newTmp()
-	f.define(tmp, nodeOf(cur))
+	f.define(goExpr(tmp), nodeOf(cur))
 	return f.genOrAssign(n, expr{x: goExpr(tmp), typ: cur.typ}, n.Value, func(v expr) {
 		if isOpt(v.typ) && !isAny(stripOpt(v.typ)) {
-			v = withDeref(v.src(), v.typ, expr{typ: stripOpt(v.typ)}) // just assigned: not nil
+			v = withDeref(v.x, v.typ, expr{typ: stripOpt(v.typ)}) // just assigned: not nil
 		}
 		f.emitExprStmt(n, f.genMethodCall(n, recv, "[]=", append(slices.Clone(as), &exprNode{Node: n.Value, e: v}), nil))
 	})
@@ -370,7 +370,7 @@ func (f *fctx) genMultiWrite(n *parser.MultiWriteNode) expr {
 	if v.lit { // typed: a literal (`a, b = 1`) is an Integer, not Go's int
 		f.varDecl(tmp, f.c.goType(v.typ), nodeOf(v))
 	} else {
-		f.define(tmp, nodeOf(v))
+		f.define(goExpr(tmp), nodeOf(v))
 	}
 	saved, savedProv := f.destructuring, f.mwProvisional
 	f.destructuring = f.discover && f.lenient() && f.storageDestructure(n.Value)
@@ -517,7 +517,7 @@ func (f *fctx) optArrayOrEmpty(v expr) (expr, bool) {
 	tmp := f.newTmp()
 	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.DEFINE, Rhs: []ast.Expr{emptyLit(f.c.goType(c))}})
 	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("p")}, Tok: token.DEFINE, Rhs: []ast.Expr{f.materialize(v)}}, &ast.BinaryExpr{X: ast.NewIdent("p"), Op: token.NEQ, Y: ast.NewIdent("nil")})
-	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{derefOpt("p", v.typ)}})
+	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{derefOpt(ast.NewIdent("p"), v.typ)}})
 	f.emit("}")
 	return expr{x: goExpr(tmp), typ: c}, true
 }
@@ -531,7 +531,7 @@ func (f *fctx) destructureOne(n parser.Node, v expr, t TClass, lefts []parser.No
 			f.errorf(n, "cannot destructure %s: its to_ary answers %s", v.typ, a.typ)
 		}
 		tmp := f.newTmp()
-		f.define(tmp, nodeOf(a))
+		f.define(goExpr(tmp), nodeOf(a))
 		if ac, ok := a.typ.(TClass); ok && f.lenient() && rest == nil && len(rights) == 0 && len(ac.Args) == 1 && isInterfaceObj(ac.Args[0]) {
 			// a gem's `v, d, v_inv = eigensystem` of Matrix values: each target its element, nil past the end, as a gem's T? is
 			// its T (decision 172); a *MatrixI would not be the receiver later calls take
@@ -674,7 +674,7 @@ func (f *fctx) assignTarget(target parser.Node, v expr) {
 		f.storing++ // a destructured store's conversion vetoes the ivar's typing as a plain one does (rubocop's `@options, paths = Options.new.parse(args)`; decision 444)
 		code := f.coerceSite("ivar "+iv.Name, t, v, iv.Type)
 		f.storing--
-		f.assignTo(goRender(f.ivarCode(iv)), code)
+		f.assignTo(f.ivarCode(iv), code)
 		f.markIvar(iv)
 	case *parser.MultiTargetNode:
 		if c, ok := stripOpt(v.typ).(TClass); ok && isOpt(v.typ) && c.C.RubyName != "Array" && c.C.lookup("to_ary") == nil {
@@ -695,7 +695,7 @@ func (f *fctx) assignTarget(target parser.Node, v expr) {
 			f.nilErrorf(t, "nested destructuring of a possibly-nil %s is not supported", v.typ)
 		}
 		tmp := f.newTmp()
-		f.define(tmp, f.materialize(v))
+		f.define(goExpr(tmp), f.materialize(v))
 		f.destructureInto(t, expr{x: goExpr(tmp), typ: v.typ}, t.Lefts, t.Rest, t.Rights)
 	case *parser.IndexTargetNode: // `h[k], o.x = ...` write through []= and x=
 		var args []parser.Node
@@ -711,11 +711,11 @@ func (f *fctx) assignTarget(target parser.Node, v expr) {
 			name = short
 		}
 		if g, typ := map[string]string{"$VERBOSE": "rbVerbose", "$/": "rbRS", "$;": "rbFS", "$,": "rbOFS", "$\\": "rbORS"}[name], map[string]string{"$VERBOSE": "Boolean", "$/": "String", "$;": "String", "$,": "String", "$\\": "String"}[name]; g != "" { // `@sep, $/ = $/, " "`: as genGlobalWrite
-			f.assignTo(g, f.coerceX(t, v, TOpt{Elem: f.cls(typ)}))
+			f.assignTo(goExpr(g), f.coerceX(t, v, TOpt{Elem: f.cls(typ)}))
 			return
 		}
 		if k := f.c.globals[name]; k != nil {
-			f.assignTo(k.GoName, f.coerceX(t, v, f.c.constType(k)))
+			f.assignTo(goExpr(k.GoName), f.coerceX(t, v, f.c.constType(k)))
 			return
 		}
 		if fn := map[string]string{"$stdout": "rbSetStdout", "$stderr": "rbSetStderr"}[name]; fn != "" { // `$stderr, old = out, $stderr`
@@ -759,7 +759,7 @@ func (f *fctx) multiLiteral(arr *parser.ArrayNode, lefts []parser.Node) []expr {
 		if isNil(e.typ) || goRender(code) == "nil" {
 			f.varDecl(tmp, f.c.goType(e.typ), nil)
 		} else {
-			f.define(tmp, code)
+			f.define(goExpr(tmp), code)
 		}
 		vals = append(vals, expr{x: goExpr(tmp), typ: e.typ})
 	}

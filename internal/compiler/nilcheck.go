@@ -209,14 +209,14 @@ func (f *fctx) nilSpaceship(n parser.Node, recv expr, name string, args []parser
 		return expr{}, false
 	}
 	rt, at, res := f.newTmp(), f.newTmp(), f.newTmp()
-	f.define(rt, f.materialize(recv))
+	f.define(goExpr(rt), f.materialize(recv))
 	a = f.genExpr(args[0], nil)
-	f.define(at, nodeOf(a))
+	f.define(goExpr(at), nodeOf(a))
 	ret := TOpt{Elem: f.cls("Integer")}
 	f.varDecl(res, f.c.goType(ret), nil)
-	f.openIf(nil, optNotNil(at, a.typ))
-	x := f.genMethodCall(n, expr{x: goExpr(rt), typ: recv.typ}, name, []parser.Node{&exprNode{Node: args[0], e: withDeref(at, a.typ, expr{typ: o.Elem})}}, nil)
-	f.assignTo(res, f.coerceX(n, x, ret))
+	f.openIf(nil, optNotNil(goExpr(at), a.typ))
+	x := f.genMethodCall(n, expr{x: goExpr(rt), typ: recv.typ}, name, []parser.Node{&exprNode{Node: args[0], e: withDeref(goExpr(at), a.typ, expr{typ: o.Elem})}}, nil)
+	f.assignTo(goExpr(res), f.coerceX(n, x, ret))
 	f.emit("}")
 	return expr{x: goExpr(res), typ: ret}, true
 }
