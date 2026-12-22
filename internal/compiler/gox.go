@@ -41,6 +41,21 @@ func freeCallN(name, targs string, recv ast.Expr, args []ast.Expr) *ast.CallExpr
 	return goCall(name, targs, append([]ast.Expr{recv}, args...)...)
 }
 
+// argsCall appends argNames' list to call, a name each, spreading a trailing "x...": one leaf for the list would send the declaration back to the parser.
+func argsCall(call *ast.CallExpr, names string) *ast.CallExpr {
+	if names == "" {
+		return call
+	}
+	for _, a := range strings.Split(names, ", ") {
+		if r, ok := strings.CutSuffix(a, "..."); ok {
+			a = r
+			call.Ellipsis = 1
+		}
+		call.Args = append(call.Args, ast.Expr(leaf(a)))
+	}
+	return call
+}
+
 // argLeaves is a rendered argument list as one leaf, none when empty.
 func argLeaves(args string) []ast.Expr {
 	if args == "" {

@@ -210,7 +210,7 @@ func (c *Compiler) emitBridges(cls *Class, recv string) {
 			if c.isDirectMethod(t.M) {
 				c.errorf(m.File, m.Node, "super into a primitive class method is not supported")
 			}
-			call := freeCallN(freeFuncName(t.M), c.forwardTypeArgs(t, cls), ast.NewIdent("self"), argLeaves(c.argNames(m)))
+			call := argsCall(goCall(freeFuncName(t.M), c.forwardTypeArgs(t, cls), ast.NewIdent("self")), c.argNames(m))
 			body = []ast.Stmt{&ast.ExprStmt{X: call}}
 			if b, ok := c.restBridge(cls, m, t, ret); ok {
 				body = b
@@ -524,7 +524,7 @@ func (c *Compiler) emitCtor(cls *Class) {
 		c.labels[cls.ctorName()] = "Class#new"
 		self := ast.NewIdent("self")
 		initCall := func(recv ast.Expr) ast.Stmt {
-			return &ast.ExprStmt{X: freeCallN(freeFuncName(init.M), "", recv, argLeaves(c.argNames(init.M)))}
+			return &ast.ExprStmt{X: argsCall(goCall(freeFuncName(init.M), "", recv), c.argNames(init.M))}
 		}
 		if cls.byValue {
 			c.decl(c.funcOf("", cls.ctorName(), "", ps, cls.Name, &ast.DeclStmt{Decl: varDeclOf("self", ast.NewIdent(cls.Name), nil)}, initCall(&ast.UnaryExpr{Op: token.AND, X: self}), retX(self)), false, "")
