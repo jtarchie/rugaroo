@@ -422,8 +422,10 @@ func (f *fctx) gemCallValue(n parser.Node, recv expr, name string, args []parser
 		f.define(goExpr(r), nodeOf(recv))
 		f.define(goExpr(a), f.coerceX(args[0], f.genExpr(args[0], nil), TAny{}))
 		rest := f.genMethodCall1(n, expr{x: goExpr(r), typ: TAny{}}, name, []parser.Node{&exprNode{Node: args[0], e: expr{x: goExpr(a), typ: TAny{}}}}, nil)
-		code := fmt.Sprintf("func() any { if x, ok := rbUnbox(%s).(Array_Any); ok { return rbArrayCmpTryAny(x._ToAny(), %s) }; return %s }()", r, a, goRender(f.coerce(n, rest, TAny{})))
-		return expr{x: goExpr(code), typ: TAny{}}, true
+		test := define([]ast.Expr{id("x"), id("ok")}, assertX(goCall("rbUnbox", "", goExpr(r)), "Array_Any"))
+		arr := retX(goCall("rbArrayCmpTryAny", "", methodCall(id("x"), "_ToAny"), goExpr(a)))
+		code := lineLit("() any", ifThen(test, id("ok"), arr), retX(f.coerceX(n, rest, TAny{})))
+		return expr{x: callOf(code), typ: TAny{}}, true
 	}
 	if _, lit := block.(*parser.BlockNode); lit && name == "flat_map" && len(args) == 0 && f.lenient() && !f.heldAsAny(recv.typ) {
 		// a gem block that answers an Array or one value, known when it runs (rubocop-ast's MlhsNode#assignments answers a
@@ -727,7 +729,7 @@ func (f *fctx) dispatch(n parser.Node, recv expr, name string, args []parser.Nod
 
 // voidAsNil runs a void call as a statement and stands nil in for its value (decision 119).
 func (f *fctx) voidAsNil(recv expr) expr {
-	if recv.src() != "" && !recv.done {
+	if !noGo(recv.x) && !recv.done {
 		f.exprStmt(nodeOf(recv))
 	}
 	return expr{x: ast.NewIdent("nil"), typ: TNil{}}
@@ -749,11 +751,11 @@ func (f *fctx) classCall(n parser.Node, t TClass, recv expr, name string, args [
 	if e, ok := f.moduleCmp(t, recv, name, args, block); ok {
 		return e
 	}
-	if isAbstract(t) && recv.src() != f.selfCode {
+	if isAbstract(t) && !srcIs(recv.x, f.selfCode) {
 		return f.abstractCall(n, t, recv, name, args, block)
 	}
 	e := t.C.lookup(name)
-	if (e == nil || f.c.topOverKernel(e, name)) && recv.src() == f.selfCode {
+	if (e == nil || f.c.topOverKernel(e, name)) && srcIs(recv.x, f.selfCode) {
 		if td := f.c.topDefs[name]; td != nil {
 			e = &entry{M: td}
 		}
@@ -780,7 +782,7 @@ func (f *fctx) classCall(n parser.Node, t TClass, recv expr, name string, args [
 // object's or a subclass's method found at run time, else the compile error.
 func (f *fctx) undefinedCall(n parser.Node, t TClass, recv expr, name string, args []parser.Node, block parser.Node) expr {
 	if mm := t.C.lookup("method_missing"); mm != nil {
-		if recv.src() == f.selfCode {
+		if srcIs(recv.x, f.selfCode) {
 			f.missingCalls++
 		}
 		return f.callMissing(n, mm, recv, name, args, block)

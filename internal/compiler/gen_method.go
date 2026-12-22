@@ -500,7 +500,7 @@ func (f *fctx) fillDefault(missing ast.Expr, p Param) {
 	var code ast.Expr
 	err := f.try(func() { code = f.coerce(p.Default, d, p.Type) })
 	if err != nil && f.lenient() { // a gem instance's `priority = elem` where Elem is not Priority (decision 312): checked when the default runs, as MRI's value would be wherever used
-		code = goExpr(f.noteConv(p.Default, fmt.Sprintf("rbAs[%s](any(%s), %q)", f.c.goType(p.Type), d.src(), p.Type.String())))
+		code = f.noteConvX(p.Default, rbAsCall(f.c.goType(p.Type), goCall("any", "", xOf(d)), p.Type.String()))
 	} else if err != nil {
 		panic(*err)
 	}

@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"go/ast"
 	"slices"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
@@ -9,14 +10,14 @@ import (
 // --int-overflow=promote (decision 372): Bignum exists only in that mode, so the default build never reaches these.
 
 // bignumConv: past 64 bits the Integer side raises RangeError, as MRI's conversion to a C long does.
-func bignumConv(e expr, to TClass) (string, bool) {
+func bignumConv(e expr, to TClass) (ast.Expr, bool) {
 	switch {
 	case to.C.Name == "Bignum" && isClass(e.typ, "Integer"):
-		return "Bignum{i: " + e.src() + "}", true
+		return &ast.CompositeLit{Type: id("Bignum"), Elts: []ast.Expr{&ast.KeyValueExpr{Key: id("i"), Value: xOf(e)}}}, true
 	case to.C.Name == "Integer" && isClass(e.typ, "Bignum"):
-		return "rbBignumToInt(" + e.src() + ")", true
+		return goCall("rbBignumToInt", "", xOf(e)), true
 	}
-	return "", false
+	return nil, false
 }
 
 // bignumFallback: Integer methods Bignum leaves out (times, chr, ...) run on the value as an Integer.

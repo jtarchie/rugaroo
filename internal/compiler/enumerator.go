@@ -45,7 +45,7 @@ func (f *fctx) inferYielder(n parser.Node, m *Method, env map[string]Type, block
 	saved := f.yielderFed
 	f.yielderFed = &fed
 	probeSig := &BlockSig{Params: []Type{TClass{C: yt.C, Args: []Type{TAny{}}}}, Ret: TVoid{}}
-	f.probe(func() { goRender(f.genClosure(n, block, probeSig, env)) })
+	f.probe(func() { f.genClosure(n, block, probeSig, env) })
 	f.yielderFed = saved
 	if len(fed) == 0 {
 		f.errorf(n, "cannot infer the element type of %s: the block feeds its yielder nothing (`y << value`); annotate the result (`#: Enumerator[Integer]`)", m.Name)

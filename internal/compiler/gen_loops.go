@@ -457,7 +457,7 @@ func (f *fctx) gemBreakValue(n *parser.BreakNode) bool {
 			return true
 		}
 		for _, a := range n.Arguments.Arguments {
-			if v := f.genExpr(a, nil); v.src() != "" && !v.done && !pureNode(a) {
+			if v := f.genExpr(a, nil); !noGo(v.x) && !v.done && !pureNode(a) {
 				f.discardStmt(nodeOf(v))
 			}
 		}

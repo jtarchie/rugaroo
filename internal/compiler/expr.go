@@ -44,6 +44,85 @@ func (e expr) src() string {
 	return goRender(e.x)
 }
 
+// srcIs reports goRender(x) == s, read off the node where its kind settles it.
+func srcIs(x ast.Expr, s string) bool {
+	switch v := x.(type) {
+	case nil:
+		return s == ""
+	case *ast.Ident:
+		return v.Name == s
+	case *ast.BasicLit:
+		return v.Value == s
+	case *ast.ParenExpr:
+		inner, ok := strings.CutPrefix(s, "(")
+		inner, ok2 := strings.CutSuffix(inner, ")")
+		return ok && ok2 && srcIs(v.X, inner)
+	case *ast.StarExpr:
+		inner, ok := strings.CutPrefix(s, "*")
+		return ok && srcIs(v.X, inner)
+	case *ast.SelectorExpr:
+		inner, ok := strings.CutSuffix(s, "."+v.Sel.Name)
+		return ok && srcIs(v.X, inner)
+	}
+	return !token.IsIdentifier(s) && goRender(x) == s // only an Ident renders as an identifier
+}
+
+// srcHasPrefix is strings.HasPrefix(goRender(x), p), read off x's leftmost leaf when that settles it.
+func srcHasPrefix(x ast.Expr, p string) bool {
+	head := x
+	for done := false; !done; {
+		switch v := head.(type) {
+		case *ast.CallExpr:
+			head = v.Fun
+		case *ast.SelectorExpr:
+			head = v.X
+		case *ast.IndexExpr:
+			head = v.X
+		case *ast.TypeAssertExpr:
+			head = v.X
+		case *ast.BinaryExpr:
+			head = v.X
+		default:
+			done = true
+		}
+	}
+	var h string
+	switch v := head.(type) {
+	case *ast.Ident:
+		h = v.Name
+	case *ast.BasicLit:
+		h = v.Value
+	}
+	switch {
+	case h == "":
+	case len(h) >= len(p):
+		return strings.HasPrefix(h, p)
+	case !strings.HasPrefix(p, h):
+		return false
+	}
+	return strings.HasPrefix(goRender(x), p)
+}
+
+// parenNil is strings.Trim(goRender(x), "()") == "nil": nil in any parentheses (a call of nil is no Go).
+func parenNil(x ast.Expr) bool {
+	for p, ok := x.(*ast.ParenExpr); ok; p, ok = x.(*ast.ParenExpr) {
+		x = p.X
+	}
+	id, ok := x.(*ast.Ident)
+	return ok && strings.Trim(id.Name, "()") == "nil"
+}
+
+// reparsed is goExpr(e.src()) where only a text root needs the parse.
+func reparsed(e expr) ast.Expr {
+	if x := e.node(); x != nil {
+		return x
+	}
+	if e.x == nil {
+		return nil
+	}
+	return goExpr(e.x.(*ast.Ident).Name)
+}
+
 // node is e's tree, or nil when e has none or its root is a text leaf.
 func (e expr) node() ast.Expr {
 	if id, ok := e.x.(*ast.Ident); ok && !token.IsIdentifier(id.Name) {
@@ -467,26 +546,33 @@ func (f *fctx) genRange(n *parser.RangeNode, expected Type) expr {
 		f.errorf(n, "cannot type this Range: an endpoint has no value")
 	}
 	t := TClass{C: f.c.classes["Range"], Args: []Type{elem}}
-	code := "(&" + strings.TrimPrefix(f.c.goType(t), "*") + "{"
+	kv := func(k string, v ast.Expr) ast.Expr { return &ast.KeyValueExpr{Key: id(k), Value: v} }
+	var elts []ast.Expr
 	if n.Left != nil {
-		code += "b: " + goRender(f.coerce(n.Left, f.genExpr(n.Left, elem), elem))
+		elts = append(elts, kv("b", f.coerceX(n.Left, f.genExpr(n.Left, elem), elem)))
 	} else {
-		code += "beginless: true"
+		elts = append(elts, kv("beginless", id("true")))
 	}
 	switch {
 	case inf:
-		code += ", endless: true, inf: true"
+		elts = append(elts, kv("endless", id("true")), kv("inf", id("true")))
 	case optEnd:
-		return f.endlessWhenNil(n, code, elem, t)
+		return f.endlessWhenNil(n, elts, elem, t)
 	case n.Right != nil:
-		code += ", e: " + goRender(f.coerce(n.Right, f.genExpr(n.Right, elem), elem))
+		elts = append(elts, kv("e", f.coerceX(n.Right, f.genExpr(n.Right, elem), elem)))
 	default:
-		code += ", endless: true"
+		elts = append(elts, kv("endless", id("true")))
 	}
-	if n.IsEXCLUDE_END() {
-		code += ", excl: true"
+	return expr{x: f.rangeLit(t, elts, n.IsEXCLUDE_END()), typ: t}
+}
+
+// rangeLit is (&Range[E]{elts}), with excl last.
+func (f *fctx) rangeLit(t TClass, elts []ast.Expr, excl bool) ast.Expr {
+	if excl {
+		elts = append(elts, &ast.KeyValueExpr{Key: id("excl"), Value: id("true")})
 	}
-	return expr{x: goExpr(code + "})"), typ: t}
+	lit := &ast.CompositeLit{Type: typeX(strings.TrimPrefix(f.c.goType(t), "*")), Elts: elts}
+	return &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: lit}}
 }
 
 // nilEndsOff: a literal nil end is no end, as MRI's `1..nil` is `1..` and `nil..nil` beginless and endless.
@@ -524,14 +610,11 @@ func (f *fctx) nilableRangeEnd(n *parser.RangeNode, want Type, types []Type) boo
 }
 
 // endlessWhenNil finishes genRange's code (open at its fields) for a nilableRangeEnd: the end set when b is not nil.
-func (f *fctx) endlessWhenNil(n *parser.RangeNode, code string, elem Type, t TClass) expr {
+func (f *fctx) endlessWhenNil(n *parser.RangeNode, elts []ast.Expr, elem Type, t TClass) expr {
 	e := f.genExpr(n.Right, nil)
 	tmp, r := f.newTmp(), f.newTmp()
 	f.define(goExpr(tmp), f.materialize(e))
-	if n.IsEXCLUDE_END() {
-		code += ", excl: true"
-	}
-	f.define(goExpr(r), goExpr(code+"})"))
+	f.define(goExpr(r), f.rangeLit(t, elts, n.IsEXCLUDE_END()))
 	f.openIf(nil, optNotNil(goExpr(tmp), e.typ))
 	val := expr{x: goExpr(tmp), typ: e.typ}
 	if isOpt(e.typ) {

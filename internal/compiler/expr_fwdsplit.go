@@ -76,7 +76,7 @@ func (f *fctx) genSplatSwitch(n *parser.CallNode) (expr, bool) {
 	}
 	pin := func(e expr) *exprNode {
 		tmp := f.newTmp()
-		if goBareLit(e.src()) { // `"I".downcase(*o)`: an untyped Go constant would stay a Go string
+		if bareLitX(e.x) { // `"I".downcase(*o)`: an untyped Go constant would stay a Go string
 			f.varDecl(tmp, f.c.goType(e.typ), nodeOf(e))
 		} else {
 			f.define(goExpr(tmp), nodeOf(e))

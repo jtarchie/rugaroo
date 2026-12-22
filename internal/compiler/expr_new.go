@@ -386,7 +386,7 @@ func (f *fctx) genGoTypeNew(n parser.Node, cls *Class, args []parser.Node, exprs
 		f.implicitCall = true // new calls the private initialize
 		init := f.callEntry(n, init, obj, args, block)
 		f.implicitCall = prev
-		if init.src() != "" {
+		if !noGo(init.x) {
 			f.exprStmt(nodeOf(init))
 		}
 		return obj

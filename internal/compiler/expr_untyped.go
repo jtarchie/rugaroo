@@ -732,12 +732,12 @@ func (f *fctx) genDynCall(n parser.Node, recv expr, name string, args []parser.N
 	case call != nil && hookNames[name] && isClassObjHook(call.Receiver): // the runtime calls a hook, private or not (ruby-macho's `private def inherited`)
 		how = "rbFCall"
 	}
-	recvAny := func() string { // after the arguments, as before the counter
-		rc := f.coerce(n, recv, TAny{})
+	recvAny := func() ast.Expr { // after the arguments, as before the counter
+		rc := leafOr(f.coerce(n, recv, TAny{}))
 		if unk {
-			return goRender(rc)
+			return rc
 		}
-		return f.dynHit(n, fmt.Sprintf("%s on %s argc=%d%s", name, typeString(recv.typ), len(args), kwShape(args)), goRender(rc))
+		return f.dynHit(n, fmt.Sprintf("%s on %s argc=%d%s", name, typeString(recv.typ), len(args), kwShape(args)), rc)
 	}
 	if !unk {
 		if e, ok := f.fastIntOp(name, args, how, recvAny); ok {
@@ -745,7 +745,7 @@ func (f *fctx) genDynCall(n parser.Node, recv expr, name string, args []parser.N
 		}
 	}
 	if spread, ok := f.anySpread(args); ok { // `x.m(a, *rest, *more, **kw)` untyped: one slice into the wrapper's ...any (decision 227)
-		return withNode(spreadCall(leaf(rbDynFn(name)), leaf(how), leaf(recvAny()), spread), TAny{Unknown: unk})
+		return withNode(spreadCall(leaf(rbDynFn(name)), leaf(how), recvAny(), spread), TAny{Unknown: unk})
 	}
 	argCodes := f.anyArgsX(args)
 	if i := slices.IndexFunc(argCodes, spreadLeaf); i >= 0 {
@@ -754,9 +754,9 @@ func (f *fctx) genDynCall(n parser.Node, recv expr, name string, args []parser.N
 		if len(argCodes) > i+1 {
 			spread = callOf(ast.NewIdent("append"), append([]ast.Expr{spread}, argCodes[i+1:]...)...)
 		}
-		return withNode(spreadCall(leaf(rbDynFn(name)), leaf(how), leaf(recvAny()), spread), TAny{Unknown: unk})
+		return withNode(spreadCall(leaf(rbDynFn(name)), leaf(how), recvAny(), spread), TAny{Unknown: unk})
 	}
-	return withNode(goCall(rbDynFn(name), "", append(leaves(how, recvAny()), argCodes...)...), TAny{Unknown: unk})
+	return withNode(goCall(rbDynFn(name), "", append([]ast.Expr{leaf(how), recvAny()}, argCodes...)...), TAny{Unknown: unk})
 }
 
 // jsonArgs is anyArgs for to_json, plus its `to_json(*a)` idiom: a lone
@@ -1019,12 +1019,15 @@ func (f *fctx) genSend(n parser.Node, recv expr, name string, args []parser.Node
 		if !ok {
 			f.errorf(n, "%s(*args) needs an Array of the name and arguments", name)
 		}
-		tail := "a_[1:]"
+		a := id("a_")
+		tail := ast.Expr(&ast.SliceExpr{X: a, Low: intLit("1")})
 		if blockArg != nil {
-			tail = "append(a_[1:len(a_):len(a_)], " + goRender(blockArg) + ")"
+			tail = goCall("append", "", goExpr("a_[1:len(a_):len(a_)]"), blockArg) // a leaf: goRender drops a 3-index slice's max
 		}
-		return expr{x: goExpr(fmt.Sprintf("func() any { a_ := %s; if len(a_) == 0 { panic(NewArgumentError(Ref(String(\"no method name given\")))) }; return %s(%s, rbConstName(a_[0]), %s, %s...) }()",
-			goRender(spread), fn, goRender(f.coerce(n, recv, TAny{})), how, tail)), typ: TAny{}}
+		noName := panicX(goCall("NewArgumentError", "", goCall("Ref", "", goCall("String", "", strLit("no method name given")))))
+		call := spreadCall(id(fn), f.coerce(n, recv, TAny{}), goCall("rbConstName", "", &ast.IndexExpr{X: a, Index: intLit("0")}), id(how), tail)
+		body := lineLit("() any", define([]ast.Expr{a}, spread), ifThen(nil, binX(goCall("len", "", a), token.EQL, intLit("0")), noName), retX(call))
+		return expr{x: callOf(body), typ: TAny{}}
 	}
 	nameExpr := f.genExpr(args[0], nil)
 	codes := []ast.Expr{f.coerce(n, recv, TAny{}), f.constName(args[0], nameExpr), id(how)}
@@ -1075,8 +1078,12 @@ func (f *fctx) dynBlockValue(n parser.Node, block parser.Node) (ast.Expr, bool) 
 			}
 			if opt && !fn.Rest {
 				gt := f.c.goType(e.typ)
-				deref := strings.Repeat("*", len(gt)-len(strings.TrimLeft(gt, "*"))) + e.src() // a Proc value is boxed again
-				return goExpr(fmt.Sprintf("func() rbBlockArg {\n\tif %s == nil {\n\t\treturn rbBlockArg{}\n\t}\n\treturn %s\n}()", e.src(), goRender(f.typedBlockArg(n, goExpr(deref), fn)))), true
+				deref := xOf(e) // a Proc value is boxed again
+				for range len(gt) - len(strings.TrimLeft(gt, "*")) {
+					deref = &ast.StarExpr{X: deref}
+				}
+				none := ifThen(nil, isNilX(xOf(e)), retX(&ast.CompositeLit{Type: id("rbBlockArg")}))
+				return callOf(blockLit("() rbBlockArg", none, retX(f.typedBlockArg(n, deref, fn)))), true
 			}
 			return nil, false
 		}
@@ -1087,7 +1094,7 @@ func (f *fctx) dynBlockValue(n parser.Node, block parser.Node) (ast.Expr, bool) 
 			return blockArgLit(xOf(e)), true
 		}
 		if opt && !fn.Rest {
-			code := goExpr(e.src())
+			code := reparsed(e)
 			if strings.HasPrefix(f.c.goType(e.typ), "*") { // a Proc value is boxed
 				code = &ast.StarExpr{X: code}
 			}
@@ -1313,7 +1320,8 @@ func (f *fctx) dynEachForward(n parser.Node, recv expr) expr {
 	} else if f.c.blocklessTwin["each"] { // a gem each's own `return self.dup unless block_given?` (prime's generators, decision 418)
 		f.c.noteDyn("__each_enum")
 		w := "Dyn" + goMethodName("__each_enum")
-		without = goExpr(fmt.Sprintf("func() any { if t_, ok := %s.(interface{ %s(...any) any }); ok { return t_.%s() }; return %s }()", rt, w, w, goRender(without)))
+		test := define([]ast.Expr{id("t_"), id("ok")}, assertX(id(rt), "interface{ "+w+"(...any) any }"))
+		without = callOf(lineLit("() any", ifThen(test, id("ok"), retX(methodCall(id("t_"), w))), retX(without)))
 	}
 	f.varDecl(out, "any", nil)
 	f.openIf(nil, &ast.BinaryExpr{X: ast.NewIdent("blk"), Op: token.EQL, Y: ast.NewIdent("nil")})
@@ -1473,7 +1481,7 @@ func (f *fctx) sendSwitch(n parser.Node, recv expr, on []*Class, args []parser.N
 		switch {
 		case e.noreturn:
 			f.emitExprStmt(n, e)
-		case isVoid(e.typ) || e.src() == "":
+		case isVoid(e.typ) || noGo(e.x):
 			f.emitExprStmt(n, e)
 			f.assignTo(goExpr(tmp), nilCode(goT))
 		default:

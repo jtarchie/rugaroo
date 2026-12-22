@@ -127,7 +127,7 @@ func (f *fctx) tupleCall(n parser.Node, recv expr, name string, args []parser.No
 	case "==":
 		if oneArg {
 			a := f.genExpr(args[0], nil)
-			code := goExpr(a.src()) // the same tuple type compares field-wise, without converting
+			code := reparsed(a) // the same tuple type compares field-wise, without converting
 			if !typeEq(a.typ, recv.typ) {
 				code = f.coerce(args[0], a, TAny{})
 			}

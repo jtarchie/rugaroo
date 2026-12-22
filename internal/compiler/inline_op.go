@@ -115,19 +115,19 @@ func (t *opTemplate) with(self, other ast.Expr) ast.Expr {
 }
 
 // inlineOperator: Go inlines `Float.Op_mul(a, b)` too, but leaves a NOP inline mark per call, a third of mandelbrot's inner loop (decision 401).
-func inlineOperator(m *Method, recv expr, args []string) (ast.Expr, bool) {
+func inlineOperator(m *Method, recv expr, args []ast.Expr) (ast.Expr, bool) {
 	if m.Kind != kindPrimitive || len(args) != 1 || len(m.Params) != 1 || m.Params[0].Name != "other" || classOf(recv.typ) != m.Owner || classOf(m.Params[0].Type) != m.Owner {
 		return nil, false
 	}
 	body := strings.TrimSpace(m.Node.Body.(*parser.StatementsNode).Body[0].(*parser.XStringNode).Unescaped.Value)
 	t := opTemplateOf(body)
-	if t == nil || t.bool && !isClass(m.Ret, "Boolean") || t.arith && goConstExpr(recv.src()) && goConstExpr(args[0]) { // `0.1 + 0.2` would fold exactly to 0.3
+	if t == nil || t.bool && !isClass(m.Ret, "Boolean") || t.arith && goConstExpr(recv.src()) && goConstExpr(goRender(args[0])) { // `0.1 + 0.2` would fold exactly to 0.3
 		return nil, false
 	}
-	if recv.src() == args[0] && !strings.Contains(body, "*") && !strings.Contains(body, "+") { // gocritic's dupSubExpr rejects `x == x` (NaN's test) and `x - x`
+	if sameSrc(recv.x, args[0]) && !strings.Contains(body, "*") && !strings.Contains(body, "+") { // gocritic's dupSubExpr rejects `x == x` (NaN's test) and `x - x`
 		return nil, false
 	}
-	x := t.with(&ast.Ident{Name: goRender(goOperand(recv.x))}, &ast.Ident{Name: goRender(goOperand(goExpr(args[0])))}) // operands stay text until expressions are AST
+	x := t.with(goOperand(recv.x), goOperand(args[0]))
 	if t.bool {
 		x = &ast.CallExpr{Fun: &ast.Ident{Name: "Boolean"}, Args: []ast.Expr{x}}
 	} else if _, bare := x.(*ast.BinaryExpr); bare { // callers may append `.M()` to it

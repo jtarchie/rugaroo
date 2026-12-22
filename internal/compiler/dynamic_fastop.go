@@ -13,7 +13,7 @@ import (
 var fastIntOps = map[string]bool{"<": true, "<=": true, ">": true, ">=": true, "+": true, "-": true}
 
 // fastIntOp is `x < y` (and the rest of fastIntOps) on an untyped x with an Integer or untyped y: an Integer x and y run Integer's own method, with no []any, boxed argument or wrapper's arity and coercion checks; anything else goes to the dispatcher as before (decision 535).
-func (f *fctx) fastIntOp(name string, args []parser.Node, how string, recvAny func() string) (expr, bool) {
+func (f *fctx) fastIntOp(name string, args []parser.Node, how string, recvAny func() ast.Expr) (expr, bool) {
 	if !fastIntOps[name] || len(args) != 1 || how != "rbCall" || !f.c.preludeIntOp(name) {
 		return expr{}, false
 	}
@@ -31,7 +31,7 @@ func (f *fctx) fastIntOp(name string, args []parser.Node, how string, recvAny fu
 		return expr{}, false
 	}
 	a := f.genExpr(args[0], nil)
-	code := goExpr(a.src())
+	code := reparsed(a)
 	if kind == "A" {
 		code = f.coerce(args[0], a, TAny{})
 	}
@@ -41,7 +41,7 @@ func (f *fctx) fastIntOp(name string, args []parser.Node, how string, recvAny fu
 	if f.pass == 2 { // only the final emission's sites are kept, as dynHit's
 		f.c.fastOps[name+" "+kind] = true
 	}
-	return expr{x: goCall(rbDynFn(name)+"_"+kind, "", goExpr(recvAny()), code), typ: TAny{}}, true
+	return expr{x: goCall(rbDynFn(name)+"_"+kind, "", recvAny(), code), typ: TAny{}}, true
 }
 
 // preludeIntOp reports whether Integer's operator is the prelude's, whose Go method the fast path calls.

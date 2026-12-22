@@ -625,7 +625,7 @@ func (c *Compiler) adapterBody(cls *Class, e entry, s slot) methodBody {
 		switch {
 		case !isVoid(ret):
 			f.returnStmt(f.coerceX(&parser.NilNode{}, res, ret))
-		case res.src() != "":
+		case !noGo(res.x):
 			f.exprStmt(nodeOf(res))
 		}
 		return bodyOf(f, f.buf.String())
@@ -665,7 +665,7 @@ func (c *Compiler) adapterBody(cls *Class, e entry, s slot) methodBody {
 		f.returnStmt(callOf(&ast.IndexExpr{X: ast.NewIdent("rbAsOrZero"), Index: goExpr(c.goType(ret))}, xOf(res)))
 	case !isVoid(ret):
 		f.returnStmt(f.coerceX(&parser.NilNode{}, res, ret))
-	case res.src() != "":
+	case !noGo(res.x):
 		f.exprStmt(nodeOf(res))
 	}
 	return bodyOf(f, f.buf.String())
@@ -697,7 +697,7 @@ func (c *Compiler) restAdapterBody(f *fctx, cls *Class, e entry, s slot) methodB
 		switch {
 		case !isVoid(ret):
 			f.returnStmt(f.coerceX(&parser.NilNode{}, res, ret))
-		case res.src() != "":
+		case !noGo(res.x):
 			f.exprStmt(nodeOf(res))
 			f.bareReturn()
 		default:

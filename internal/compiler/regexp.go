@@ -314,7 +314,7 @@ func (f *fctx) genRegexp(n parser.Node) expr {
 				alt = true // another pattern's text may hold what RE2 rejects (decision 242)
 			}
 			probe.WriteString("i") // under /x too: stripping a letter leaves it
-			srcParts = append(srcParts, goCall("string", "", goExpr(f.toS(p.Statements.Body[0], e))))
+			srcParts = append(srcParts, goCall("string", "", f.toS(p.Statements.Body[0], e)))
 		default:
 			f.c.unsupported(f.f, p)
 		}

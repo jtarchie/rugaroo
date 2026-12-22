@@ -163,7 +163,7 @@ func (f *fctx) methodFnType(n parser.Node, e *entry, env map[string]Type, self T
 
 // methodRecv holds a receiver in a temp: Go closures capture variables, and Ruby's Method keeps the object it was taken from.
 func (f *fctx) methodRecv(recv expr) expr {
-	if recv.src() == f.selfCode || recv.lit || recv.classObj {
+	if srcIs(recv.x, f.selfCode) || recv.lit || recv.classObj {
 		return recv
 	}
 	tmp := f.newTmp()
@@ -233,7 +233,7 @@ func (f *fctx) funcClosure(n parser.Node, params []Type, ret Type, call func(arg
 	res := call(nodes)
 	switch {
 	case isVoid(ret):
-		if res.src() != "" && res.src() != "nil" {
+		if !noGo(res.x) && !isNilIdent(res.x) {
 			f.exprStmt(nodeOf(res))
 		}
 	case res.noreturn:
@@ -316,7 +316,7 @@ func (f *fctx) genBoundMethod(n parser.Node, recv expr, name string, public bool
 	if isOpt(recv.typ) && !f.lenient() {
 		f.errorf(n, "possibly-nil %s has no method %s; check it first", recv.typ, name)
 	}
-	self := recv.src() == f.selfCode
+	self := srcIs(recv.x, f.selfCode)
 	if !self && methodDyn(recv.typ, f.lenient()) {
 		// a gem's union (`pattern.method(:convert)` after `respond_to?(:convert)`) is untyped here too (decision 244)
 		return f.genDynMethod(n, withNode(f.coerceX(n, recv, TAny{}), TAny{}), name, public)
@@ -455,7 +455,7 @@ func (f *fctx) genUnboundMethod(n parser.Node, recv expr, name string, public bo
 	}
 	// `self.class.instance_method(:m)` (Homebrew's Formula#initialize): the class is known only at run time, so the
 	// method dispatches through the receiver it is bound to and owner comes from the class object (decision 281)
-	runTime := !recv.classObj && recv.src() != f.selfCode
+	runTime := !recv.classObj && !srcIs(recv.x, f.selfCode)
 	cls := meta.metaOf
 	if len(cls.TypeParams) > 0 {
 		f.errorf(n, "%s.instance_method: %s is generic, and an UnboundMethod cannot carry its type arguments; use obj.method(:%s) (decision 141)", cls.RubyName, cls.RubyName, name)
@@ -506,7 +506,7 @@ func (f *fctx) genUnboundMethod(n parser.Node, recv expr, name string, public bo
 	t := TClass{C: f.c.classes["UnboundMethod"], Args: []Type{ft}}
 	info := f.methodInfo(n, e)
 	if runTime {
-		info = f.switchInfo(n, e, recvTmp, cls, name, func(sub *Class) string {
+		info = f.switchInfo(n, e, goIdentOr(recvTmp), cls, name, func(sub *Class) string {
 			if sub.meta == nil {
 				return ""
 			}
@@ -531,17 +531,19 @@ func (f *fctx) boundInfo(n parser.Node, e *entry, r expr, name string) ast.Expr 
 		}
 	case TAny, TFunc, TNil, TOpt, TTuple, TUnion, TVoid: // no subclasses to switch over
 	}
-	return f.switchInfo(n, e, r.src(), cls, name, func(sub *Class) string { return sub.concreteType() })
+	return f.switchInfo(n, e, xOf(r), cls, name, func(sub *Class) string { return sub.concreteType() })
 }
 
 // switchInfo is methodInfo for the definition the run-time class answers: a type switch on code over cls's
 // subclasses that override name, each case typed by goName (the instance's type, or its class object's).
-func (f *fctx) switchInfo(n parser.Node, e *entry, code string, cls *Class, name string, goName func(*Class) string) ast.Expr {
+func (f *fctx) switchInfo(n parser.Node, e *entry, code ast.Expr, cls *Class, name string, goName func(*Class) string) ast.Expr {
 	base := f.methodInfo(n, e)
 	if cls == nil || !cls.isStruct() || cls.universal || cls.metaOf != nil || len(cls.TypeParams) > 0 {
 		return base
 	}
-	var cases, first []string
+	var cases []ast.Stmt
+	var firstType string
+	var firstInfo ast.Expr
 	var walk func(k *Class)
 	walk = func(k *Class) {
 		for _, sub := range k.Subclasses {
@@ -549,10 +551,10 @@ func (f *fctx) switchInfo(n parser.Node, e *entry, code string, cls *Class, name
 				continue
 			}
 			if se := sub.lookup(name); se != nil && se.M != e.M && goName(sub) != "" {
-				info := goRender(f.methodInfo(n, se))
-				cases = append(cases, fmt.Sprintf("\tcase %s:\n\t\treturn %s\n", goName(sub), info))
-				if first == nil {
-					first = []string{goName(sub), info}
+				info := f.methodInfo(n, se)
+				cases = append(cases, caseOf(xs(typeX(goName(sub))), retX(info)))
+				if firstInfo == nil {
+					firstType, firstInfo = goName(sub), info
 				}
 			}
 			walk(sub)
@@ -563,9 +565,10 @@ func (f *fctx) switchInfo(n parser.Node, e *entry, code string, cls *Class, name
 	case 0:
 		return base
 	case 1: // a one-case type switch fails gocritic's singleCaseSwitch
-		return goExpr("func() *rbMethodInfo {\n\tif _, ok := any(" + code + ").(" + first[0] + "); ok {\n\t\treturn " + first[1] + "\n\t}\n\treturn " + goRender(base) + "\n}()")
+		test := define([]ast.Expr{id("_"), id("ok")}, assertX(goCall("any", "", code), firstType))
+		return callOf(blockLit("() *rbMethodInfo", ifThen(test, id("ok"), retX(firstInfo)), retX(base)))
 	}
-	return goExpr("func() *rbMethodInfo {\n\tswitch any(" + code + ").(type) {\n" + strings.Join(cases, "") + "\t}\n\treturn " + goRender(base) + "\n}()")
+	return callOf(blockLit("() *rbMethodInfo", typeSwitch("", goCall("any", "", code), cases...), retX(base)))
 }
 
 // overloads are a prelude method's twins by argument count (decision 12): `__first_0` for `first`.
@@ -812,7 +815,7 @@ func (f *fctx) unboundBind(n parser.Node, recv expr, ft TFunc, args []parser.Nod
 	u := f.methodRecv(recv)
 	a := f.genExpr(args[0], ft.Params[0])
 	obj := withNode(f.coerceX(args[0], a, ft.Params[0]), ft.Params[0])
-	obj.lit = a.lit && obj.src() == a.src()
+	obj.lit = a.lit && sameSrc(obj.x, a.x)
 	obj = f.methodRecv(obj)
 	rest := ft.Params[1:]
 	ps, as := make([]string, len(rest)), make([]ast.Expr, 0, 1+len(rest))

@@ -126,7 +126,7 @@ func (f *fctx) callSugar(n *parser.CallNode, expected Type) (expr, bool) {
 		key, def := callArgs(n)[0], callArgs(n)[1]
 		if !sideEffectFree(def) { // MRI evaluates the default (after the key) even when the key exists
 			ke := f.genExpr(key, nil)
-			if pinnable(ke.src()) && !ke.lit && !isVoid(ke.typ) {
+			if pinnableX(ke.x) && !ke.lit && !isVoid(ke.typ) {
 				t := f.newTmp()
 				f.define(goExpr(t), nodeOf(ke))
 				ke.x, ke.view = ast.NewIdent(t), nil
@@ -283,7 +283,7 @@ func (f *fctx) genIndexSplat(n *parser.CallNode) (expr, bool) {
 	}
 	pin := func(e expr) *exprNode {
 		tmp := f.newTmp()
-		if goBareLit(e.src()) { // `"I".downcase(*o)`: an untyped Go constant would stay a Go string
+		if bareLitX(e.x) { // `"I".downcase(*o)`: an untyped Go constant would stay a Go string
 			f.varDecl(tmp, f.c.goType(e.typ), nodeOf(e))
 		} else {
 			f.define(goExpr(tmp), nodeOf(e))
@@ -656,7 +656,7 @@ func (f *fctx) fetchOtherDefault(n *parser.CallNode, expected Type) (expr, bool)
 	}
 	pin := func(node parser.Node) parser.Node {
 		e := f.genExpr(node, nil)
-		if pinnable(e.src()) && !e.lit && !isVoid(e.typ) {
+		if pinnableX(e.x) && !e.lit && !isVoid(e.typ) {
 			t := f.newTmp()
 			f.define(goExpr(t), nodeOf(e))
 			e.x, e.view = ast.NewIdent(t), nil

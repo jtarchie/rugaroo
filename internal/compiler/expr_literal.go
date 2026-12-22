@@ -2,7 +2,6 @@ package compiler
 
 import (
 	"errors"
-	"fmt"
 	"go/ast"
 	"go/token"
 	"math"
@@ -17,7 +16,8 @@ import (
 func (f *fctx) definedIf(kind string, cond ast.Expr) expr {
 	f.c.strLits[kind] = true
 	t := TOpt{Elem: f.cls("String")}
-	return expr{x: goExpr(fmt.Sprintf("func() %s { if %s { return Ref[String](%q) }; return nil }()", f.c.goType(t), goRender(cond), kind)), typ: t}
+	ref := callOf(&ast.IndexExpr{X: id("Ref"), Index: id("String")}, strLit(kind))
+	return expr{x: callOf(lineLit("() "+f.c.goType(t), ifThen(nil, cond, retX(ref)), retX(id("nil")))), typ: t}
 }
 
 // genSugar renders syntax that reduces to a literal or a plain read:
@@ -142,9 +142,9 @@ func (f *fctx) genLiteral(n parser.Node) (expr, bool) {
 func (f *fctx) genInterp(n *parser.InterpolatedStringNode) expr {
 	ips := f.interpParts(n.Parts, nil)
 	if f.interpAppend(ips) {
-		return expr{x: goCall("String", "", goExpr(ips[0].code)), typ: f.cls("String")}
+		return expr{x: goCall("String", "", ips[0].code), typ: f.cls("String")}
 	}
-	parts := make([]string, len(ips))
+	parts := make([]ast.Expr, len(ips))
 	for i, p := range ips {
 		parts[i] = p.code
 	}
@@ -153,38 +153,64 @@ func (f *fctx) genInterp(n *parser.InterpolatedStringNode) expr {
 	}
 	allLit := true
 	for _, p := range parts {
-		if !strings.HasPrefix(p, `"`) {
+		if !quoteFirst(p) {
 			allLit = false
 		}
 	}
 	if allLit {
-		return expr{x: goCall("String", "", opChain(goExprs(parts), token.ADD)), typ: f.cls("String")}
+		return expr{x: goCall("String", "", opChain(parts, token.ADD)), typ: f.cls("String")}
 	}
 	if len(parts) == 1 { // "#{x}" is a new String, never x or x.to_s itself
-		return expr{x: goCall("rbStrClone", "", goExpr(parts[0])), typ: f.cls("String")}
+		return expr{x: goCall("rbStrClone", "", parts[0]), typ: f.cls("String")}
 	}
 	// Go's + hands back its lone non-empty operand itself, so `"#{a}#{""}"` would be a (and frozen with it): two
 	// non-empty literal parts can never be alone, one is checked for by identity, and none goes through rbConcat
-	var lits []string
+	var lits []ast.Expr
 	for _, p := range parts {
-		if strings.HasPrefix(p, `"`) && p != `""` {
+		if quoteFirst(p) && !srcIs(p, `""`) {
 			lits = append(lits, p)
 		}
 	}
 	switch len(lits) {
 	case 0:
-		return expr{x: goCall("rbConcat", "", goExprs(parts)...), typ: f.cls("String")}
+		return expr{x: goCall("rbConcat", "", parts...), typ: f.cls("String")}
 	case 1:
-		return expr{x: goCall("rbNewStr", "", goExpr(lits[0]), opChain(goExprs(parts), token.ADD)), typ: f.cls("String")}
+		return expr{x: goCall("rbNewStr", "", lits[0], opChain(parts, token.ADD)), typ: f.cls("String")}
 	}
-	return expr{x: &ast.ParenExpr{X: opChain(goExprs(parts), token.ADD)}, typ: f.cls("String")}
+	return expr{x: &ast.ParenExpr{X: opChain(parts, token.ADD)}, typ: f.cls("String")}
+}
+
+// quoteFirst is strings.HasPrefix(goRender(x), "\""): only x's leftmost leaf can start its rendering with a quote.
+func quoteFirst(x ast.Expr) bool {
+	for {
+		switch v := x.(type) {
+		case *ast.BasicLit:
+			return strings.HasPrefix(v.Value, `"`)
+		case *ast.Ident:
+			return strings.HasPrefix(v.Name, `"`)
+		case *ast.BinaryExpr:
+			x = v.X
+		case *ast.CallExpr:
+			x = v.Fun
+		case *ast.SelectorExpr:
+			x = v.X
+		case *ast.IndexExpr:
+			x = v.X
+		case *ast.TypeAssertExpr:
+			x = v.X
+		case *ast.SliceExpr:
+			x = v.X
+		default:
+			return strings.HasPrefix(goRender(x), `"`)
+		}
+	}
 }
 
 // interpPart is one piece of an interpolation: its Go String expression, and what interpAppend needs to build it in place.
 type interpPart struct {
-	code string
+	code ast.Expr
 	kind byte        // 'l' a literal, 's' a String value, 'i' an Integer with the prelude's to_s, 'o' anything else
-	int  string      // kind 'i': the Integer expression, written as digits
+	int  ast.Expr    // kind 'i': the Integer expression, written as digits
 	node parser.Node // an embedded part's expression; nil for a literal
 	held bool        // already read into a temporary
 	late bool        // a mutable String's pointer in a temporary: its snapshot is taken when the parts are joined
@@ -196,7 +222,7 @@ func (f *fctx) interpParts(ps []parser.Node, parts []interpPart) []interpPart {
 	for _, p := range ps {
 		switch p := p.(type) {
 		case *parser.StringNode:
-			parts = append(parts, interpPart{code: strconv.Quote(p.Unescaped.Value), kind: 'l'})
+			parts = append(parts, interpPart{code: strLit(p.Unescaped.Value), kind: 'l'})
 		case *parser.InterpolatedStringNode:
 			parts = f.interpParts(p.Parts, parts)
 		case *parser.EmbeddedStatementsNode:
@@ -217,14 +243,14 @@ func (f *fctx) interpParts(ps []parser.Node, parts []interpPart) []interpPart {
 			ip := interpPart{code: f.toS(st.Body[0], e), kind: 'o', node: st.Body[0], held: late, late: late}
 			if !late && !pureRead(st.Body[0]) && slices.ContainsFunc(parts, func(p interpPart) bool { return p.late }) {
 				t := f.newTmp()
-				f.define(goExpr(t), goIdentOr(ip.code))
-				ip.code, ip.held = t, true
+				f.define(goExpr(t), ip.code)
+				ip.code, ip.held = goExpr(t), true
 			}
 			switch {
 			case isClass(e.typ, "String"):
 				ip.kind = 's'
 			case f.plainIntToS(e, ip.code):
-				ip.kind, ip.int = 'i', e.src()
+				ip.kind, ip.int = 'i', xOf(e)
 			}
 			f.pinInterp(mark, parts, ip)
 			parts = append(parts, ip)
@@ -247,17 +273,17 @@ func (f *fctx) pinInterp(mark int, parts []interpPart, later interpPart) {
 				continue
 			}
 			if p.kind == 'i' {
-				if pinnable(p.int) {
+				if pinnableX(p.int) {
 					t := f.newTmp()
-					f.define(goExpr(t), goIdentOr(p.int))
-					parts[i].int, parts[i].code, parts[i].held = t, "Integer.ToS("+t+")", true // plainIntToS's spelling
+					f.define(goExpr(t), p.int)
+					parts[i].int, parts[i].code, parts[i].held = goExpr(t), callOf(selX(id("Integer"), "ToS"), goExpr(t)), true // plainIntToS's spelling
 				}
 				continue
 			}
-			if pinnable(p.code) {
+			if pinnableX(p.code) {
 				t := f.newTmp()
-				f.define(goExpr(t), goIdentOr(p.code))
-				parts[i].code, parts[i].held = t, true
+				f.define(goExpr(t), p.code)
+				parts[i].code, parts[i].held = goExpr(t), true
 			}
 		}
 	})
@@ -318,8 +344,8 @@ func appendsInPlace(later, earlier parser.Node) bool {
 
 // plainIntToS: e is a 64-bit Integer whose to_s compiled to the prelude's own (no program or gem redefines Integer#to_s),
 // so its digits can be written straight into the interpolation's buffer.
-func (f *fctx) plainIntToS(e expr, code string) bool {
-	if !isClass(e.typ, "Integer") || f.intMode() == "promote" || code != "Integer.ToS("+e.src()+")" {
+func (f *fctx) plainIntToS(e expr, code ast.Expr) bool {
+	if !isClass(e.typ, "Integer") || f.intMode() == "promote" || !isIntToS(code, e.x) {
 		return false
 	}
 	cls := f.c.classes["Integer"]
@@ -356,24 +382,33 @@ func (f *fctx) interpAppend(parts []interpPart) bool {
 	for _, p := range parts {
 		switch {
 		case p.kind == 'i':
-			f.assignTo(goExpr(buf), methodCall(ast.NewIdent("strconv"), "AppendInt", goExpr(buf), goCall("int64", "", goExpr(p.int)), intLit("10")))
-		case p.code != `""`:
-			f.assignTo(goExpr(buf), spreadCall(ast.NewIdent("append"), goExpr(buf), goExpr(p.code)))
+			f.assignTo(goExpr(buf), methodCall(ast.NewIdent("strconv"), "AppendInt", goExpr(buf), goCall("int64", "", p.int), intLit("10")))
+		case !srcIs(p.code, `""`):
+			f.assignTo(goExpr(buf), spreadCall(ast.NewIdent("append"), goExpr(buf), p.code))
 		}
 	}
-	parts[0].code = buf
+	parts[0].code = goExpr(buf)
 	return true
 }
 
-func (f *fctx) toS(n parser.Node, e expr) string {
+func (f *fctx) toS(n parser.Node, e expr) ast.Expr {
 	if isClass(e.typ, "String") {
-		return e.src()
+		return xOf(e)
 	}
 	r := f.genMethodCall(n, e, "to_s", nil, nil)
 	if !isClass(r.typ, "String") { // a dynamic to_s (a module's `"mkdir -p #{self}"`, brew's ObserverPathnameExtension)
-		return "rbToS(" + goRender(f.coerce(n, r, TAny{})) + ")"
+		return goCall("rbToS", "", f.coerce(n, r, TAny{}))
 	}
-	return r.src()
+	return xOf(r)
+}
+
+// isIntToS is goRender(code) == "Integer.ToS(" + goRender(x) + ")".
+func isIntToS(code, x ast.Expr) bool {
+	c, ok := code.(*ast.CallExpr)
+	if !ok {
+		return goRender(code) == "Integer.ToS("+goRender(x)+")"
+	}
+	return len(c.Args) == 1 && !c.Ellipsis.IsValid() && srcIs(c.Fun, "Integer.ToS") && sameSrc(c.Args[0], x)
 }
 
 // genInteger is an Integer literal: Go's spelling, a lenient gem's out-of-range one clamped (decision 35).

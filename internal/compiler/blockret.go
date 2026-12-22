@@ -258,7 +258,7 @@ func (f *fctx) openReturns(m *Method, namedRet bool) {
 }
 
 // blockArgFlag is blockArg, with the flag the block's returns set when the call can take one.
-func (f *fctx) blockArgFlag(n parser.Node, m *Method, env map[string]Type, block parser.Node) (string, *flagRet) {
+func (f *fctx) blockArgFlag(n parser.Node, m *Method, env map[string]Type, block parser.Node) (ast.Expr, *flagRet) {
 	var fl *flagRet
 	if f.flagCall(n, m, block) {
 		fl = &flagRet{depth: f.closures + 1, stop: f.newTmp(), val: f.newTmp()}
@@ -267,16 +267,16 @@ func (f *fctx) blockArgFlag(n parser.Node, m *Method, env map[string]Type, block
 	savedFlag := f.flagRet
 	f.flagRet = fl
 	defer func() { f.blockCalls, f.flagRet = f.blockCalls[:len(f.blockCalls)-1], savedFlag }()
-	code := f.blockArg(n, m, env, block)
+	code := leafOr(f.blockArg(n, m, env, block))
 	if fl == nil || !fl.used {
-		return goRender(code), nil
+		return code, nil
 	}
 	f.varDecl(fl.stop, "bool", nil)
 	if fl.hasVal {
 		f.varDecl(fl.val, f.c.goType(f.ret), nil)
 	}
 	f.c.noteFlagTwin(m)
-	return goRender(code), fl
+	return code, fl
 }
 
 // flagTwinCall calls m's twin with the flag, and returns from the method when the block returned.

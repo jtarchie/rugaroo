@@ -12,7 +12,7 @@ import (
 // RUGAROO_DYN_COUNT is a measurement build: the site key matches RUGAROO_UNTYPED_REPORT's site lines so the two join, and nothing is emitted when unset.
 
 // ponytail: plain `rbDyn_hits[id]++` loses increments when goroutines race on a site; atomic adds if a threaded program needs exact counts (never a lock).
-func (f *fctx) dynHit(n parser.Node, what, recv string) string {
+func (f *fctx) dynHit(n parser.Node, what string, recv ast.Expr) ast.Expr {
 	c := f.c
 	if !c.env.DynCount || f.pass != 2 {
 		return recv
@@ -27,7 +27,7 @@ func (f *fctx) dynHit(n parser.Node, what, recv string) string {
 		c.dynHitIDs[key] = id
 		c.dynHitKeys = append(c.dynHitKeys, key)
 	}
-	return fmt.Sprintf("rbDyn_hit(%d, %s)", id, recv)
+	return goCall("rbDyn_hit", "", intLit(strconv.Itoa(id)), recv)
 }
 
 // The write at exit rides on rbProfileStop, the one hook rbFinish calls after at_exit, so the prelude stays untouched; a -profile-out build sets it too and the two do not combine.

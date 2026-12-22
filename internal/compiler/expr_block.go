@@ -238,7 +238,7 @@ func (f *fctx) bindBlockParam(name string, e expr) {
 	v := f.blockParam(name, e.typ)
 	switch {
 	case v.goName == "_": // `_ := x` declares nothing: Go rejects it
-	case e.src() == "nil": // a slot past a pair's end (liquid's `|output, (name, args, kwargs)|` over a Hash's pairs, decision 331)
+	case isNilIdent(e.x): // a slot past a pair's end (liquid's `|output, (name, args, kwargs)|` over a Hash's pairs, decision 331)
 		f.varDecl(v.goName, f.c.goType(v.typ), nil)
 	default:
 		f.define(goExpr(v.goName), nodeOf(e))
@@ -392,7 +392,7 @@ func (f *fctx) bindArraySplat(n parser.Node, names blockParams, elem Type, untyp
 		for i, nm := range names {
 			e := genericOpt(expr{x: callOf(goExpr(splat), goExpr(a), intLit(strconv.Itoa(i))), typ: TOpt{Elem: elem}})
 			if nm.Sub != nil { // `|(k, v), i|`
-				st, code := e.typ, goExpr(e.src())
+				st, code := e.typ, reparsed(e)
 				if o, ok := st.(TOpt); ok && strings.HasPrefix(f.c.goType(o.Elem), "*Array[") && f.c.goType(st) == "*"+f.c.goType(o.Elem) {
 					// `|(a, b), (c, d)|` over pairs of pairs: a missing pair's targets are nil, as the splat of a nil Array's are
 					st, code = o.Elem, callOf(ast.NewIdent("rbDerefOrNil"), code)
@@ -639,22 +639,22 @@ func (f *fctx) withClosureSelf(self Type, gen func()) {
 
 // funcBlockArg is a dynBlockArg block func passed as a block: itself when the block is that shape (nil when the call
 // gave none), else boxed as the Proc genClosure adapts (optparse's on_tail rewritten to __on_tail_flag's (bool)).
-func funcBlockArg(b *parser.BlockArgumentNode, want TFunc, self Type) (string, *parser.BlockArgumentNode) {
+func funcBlockArg(b *parser.BlockArgumentNode, want TFunc, self Type) (ast.Expr, *parser.BlockArgumentNode) {
 	en, ok := b.Expression.(*exprNode)
 	if !ok {
-		return "", b
+		return nil, b
 	}
 	ft, isFn := en.e.typ.(TFunc)
 	switch {
 	case !isFn || ft.Proc || self != nil:
-		return "", b
+		return nil, b
 	case typeEq(ft, want):
-		return en.e.src(), b
+		return reparsed(en.e), b
 	case ft.Rest:
-		return "", b
+		return nil, b
 	}
 	ft.Proc = true
-	return "", &parser.BlockArgumentNode{Location: b.Location, Expression: &exprNode{Node: en.Node, e: expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: xOf(en.e)}}, typ: ft}}}
+	return nil, &parser.BlockArgumentNode{Location: b.Location, Expression: &exprNode{Node: en.Node, e: expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: xOf(en.e)}}, typ: ft}}}
 }
 
 // closureHead opens a closure's func literal; wrapped when a generic `{ (E) -> U? }` wants Go's *U around the block's
@@ -697,11 +697,11 @@ func (f *fctx) genClosure(n parser.Node, block parser.Node, sig *BlockSig, env m
 			return f.forwardClosure(b, sig, env)
 		}
 		if code, ok := restBlockFunc(b, sig); ok {
-			return goExpr(code)
+			return code
 		}
-		var code string
-		if code, b = funcBlockArg(b, TFunc{Params: params, Ret: subst(sig.Ret, env), Rest: sig.Rest}, self); code != "" {
-			return goExpr(code)
+		var code ast.Expr
+		if code, b = funcBlockArg(b, TFunc{Params: params, Ret: subst(sig.Ret, env), Rest: sig.Rest}, self); code != nil {
+			return code
 		}
 		sym, ok := b.Expression.(*parser.SymbolNode)
 		if !ok {

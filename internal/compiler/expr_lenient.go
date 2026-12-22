@@ -222,37 +222,37 @@ func (f *fctx) selfMissing() bool {
 // lenientClass converts what gem code passes where class to is wanted and user code would be a compile error
 // (decision 172): an Array[Sub] for Array[Base] (a converted copy, Go's instantiations being invariant), self where an
 // unrelated class is wanted (concurrent-ruby's Event as a Future, checked at run time), a T? for T (nil raises).
-func (f *fctx) lenientClass(n parser.Node, e expr, to TClass) (string, bool) {
+func (f *fctx) lenientClass(n parser.Node, e expr, to TClass) (ast.Expr, bool) {
 	if !f.lenient() {
-		return "", false
+		return nil, false
 	}
 	if ec, ok := e.typ.(TClass); ok && converts(to) && ec.C == to.C && f.c.goType(e.typ) != f.c.goType(to) {
-		return f.noteConv(n, fmt.Sprintf("rbAs[%s](%s, %q)", f.c.goType(to), e.src(), to.String())), true
+		return f.noteConvX(n, rbAsCall(f.c.goType(to), xOf(e), to.String())), true
 	}
 	if ec, ok := e.typ.(TClass); ok && ec.C == to.C && f.c.goType(e.typ) == f.c.goType(to) {
-		return e.src(), true // Array[untyped] where its sig says Array[A | B]: the same Go type, unions being untyped (decision 241)
+		return xOf(e), true // Array[untyped] where its sig says Array[A | B]: the same Go type, unions being untyped (decision 241)
 	}
 	if tv, ok := e.typ.(TVar); ok && tv.Name == "Self" && to.C.isStruct() && !to.C.universal && f.owner != nil &&
 		!f.owner.isSubclassOf(to.C) && !slices.Contains(f.owner.ancestors(), to.C) {
-		return f.noteConv(n, fmt.Sprintf("rbAs[%s](any(%s), %q)", f.c.goType(to), e.src(), to.String())), true
+		return f.noteConvX(n, rbAsCall(f.c.goType(to), goCall("any", "", xOf(e)), to.String())), true
 	}
 	if o, ok := e.typ.(TOpt); ok {
 		if code, ok := f.lenientOpt(n, e, o, to); ok {
-			return goRender(code), true
+			return code, true
 		}
 	}
 	if isNil(e.typ) && to.C.RubyName == "Boolean" { // a gem's predicate falling off with nil: false where a bool is kept (decision 233)
-		return "Boolean(false)", true
+		return callOf(id("Boolean"), id("false")), true
 	}
 	if to.C.isStruct() && !to.C.universal && len(to.C.TypeParams) == 0 && structValued(e.typ) {
 		// Ruby checks no types: a gem's `AbstractTab` where its sig says `Tab`, or nil where a class is expected, is the
 		// value it is; Go asserts it to the class's interface when it arrives (decision 225)
 		if isNil(e.typ) {
-			return "nil", true
+			return id("nil"), true
 		}
-		return f.noteConv(n, fmt.Sprintf("rbAs[%s](any(%s), %q)", f.c.goType(to), e.src(), to.String())), true
+		return f.noteConvX(n, rbAsCall(f.c.goType(to), goCall("any", "", xOf(e)), to.String())), true
 	}
-	return "", false
+	return nil, false
 }
 
 // lenientOpt is a gem's T? where T is wanted (decision 172).

@@ -3,6 +3,7 @@ package compiler
 import (
 	"errors"
 	"fmt"
+	"go/ast"
 	"os"
 	"slices"
 	"strconv"
@@ -867,11 +868,11 @@ func realType(t Type) bool { return t != nil && !isVoid(t) && !isNil(t) && !isAn
 
 // coercePending is coerceArg's check for a parameter typed from use: a
 // mismatch names the call its type came from.
-func (f *fctx) coercePending(p Param, code func() string) string {
+func (f *fctx) coercePending(p Param, code func() ast.Expr) ast.Expr {
 	if p.Pending == "" || f.c.infer == nil || f.c.round {
 		return code()
 	}
-	var out string
+	var out ast.Expr
 	err := catchCompileError(func() { out = code() })
 	if err != nil {
 		if from := f.c.infer.from[p.Pending]; from != "" {

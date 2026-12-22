@@ -1,7 +1,6 @@
 package compiler
 
 import (
-	"fmt"
 	"go/ast"
 	"go/token"
 	"math"
@@ -63,15 +62,15 @@ func (f *fctx) genCase(n *parser.CaseNode, t tail) {
 		return
 	}
 	// each arm's test is built before the switch: one may need statements (a union subject's type switch, a ternary), which cannot sit between cases
-	arms, pre := make([]string, len(n.Conditions)), make([]*stmtList, len(n.Conditions))
+	arms, pre := make([]ast.Expr, len(n.Conditions)), make([]*stmtList, len(n.Conditions))
 	for i, w := range n.Conditions {
 		build := func() {
 			pre[i] = f.capture(func() {
-				var conds []string
+				var conds []ast.Expr
 				for _, cond := range w.(*parser.WhenNode).Conditions {
-					conds = append(conds, goRender(f.caseEqq(cond, held)))
+					conds = append(conds, f.caseEqq(cond, held))
 				}
-				arms[i] = strings.Join(conds, " || ")
+				arms[i] = opChain(conds, token.LOR)
 			})
 		}
 		if i == 0 {
@@ -82,7 +81,7 @@ func (f *fctx) genCase(n *parser.CaseNode, t tail) {
 		build()
 		f.leaveBlock(saved)
 	}
-	if !strings.Contains(strings.Join(arms, "\n"), tmp) && !slices.ContainsFunc(pre, func(p *stmtList) bool { return strings.Contains(p.String(), tmp) }) { // every test folded (`case nil.class when NilClass`)
+	if !strings.Contains(strings.Join(renderAll(arms), "\n"), tmp) && !slices.ContainsFunc(pre, func(p *stmtList) bool { return strings.Contains(p.String(), tmp) }) { // every test folded (`case nil.class when NilClass`)
 		f.discardStmt(goIdentOr(tmp))
 	}
 	f.genCaseSwitch(n, t, 0, arms, pre)
@@ -153,7 +152,7 @@ func (f *fctx) genIntCase(n *parser.CaseNode, t tail, subj expr) bool {
 }
 
 // genCaseSwitch nests an arm whose test needed statements (pre) in the previous switch's default, so a later `when` runs only if no earlier one matched, as MRI's.
-func (f *fctx) genCaseSwitch(n *parser.CaseNode, t tail, from int, arms []string, pre []*stmtList) {
+func (f *fctx) genCaseSwitch(n *parser.CaseNode, t tail, from int, arms []ast.Expr, pre []*stmtList) {
 	f.buf.add(pre[from])
 	to := from + 1
 	for to < len(arms) && pre[to].Len() == 0 {
@@ -162,7 +161,7 @@ func (f *fctx) genCaseSwitch(n *parser.CaseNode, t tail, from int, arms []string
 	f.openSwitch(nil, nil)
 	f.switches++
 	for i := from; i < to; i++ {
-		f.caseClause(goIdentOr(arms[i]))
+		f.caseClause(arms[i])
 		saved := f.enterBlock()
 		f.indent++
 		f.genWhenArm(n.Conditions[i].(*parser.WhenNode), t)
@@ -282,7 +281,7 @@ func (f *fctx) caseEqq(cond parser.Node, subj expr) ast.Expr {
 		list := f.materialize(e)
 		x := f.newTmp()
 		eqq := f.caseEqq(&exprNode{Node: sp, e: expr{x: goExpr(x), typ: at.Args[0]}}, subj)
-		return goExpr(fmt.Sprintf("slices.ContainsFunc(%s.s, func(%s %s) bool { return %s })", goRender(list), x, f.c.goType(at.Args[0]), goRender(eqq)))
+		return methodCall(id("slices"), "ContainsFunc", selX(list, "s"), lineLit("("+x+" "+f.c.goType(at.Args[0])+") bool", retX(eqq)))
 	}
 	if cls := f.classRef(cond); cls != nil {
 		// not isACheck: its discard of a folded subject would land in the previous arm's body

@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
 	"strings"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
@@ -106,7 +107,7 @@ func deepCopy(from, to Type) bool {
 }
 
 // noteArgCopy: a user call that copies a container into a user method's parameter that holds it is a compile error once the pass stands.
-func (f *fctx) noteArgCopy(n parser.Node, a expr, p Param, code string) {
+func (f *fctx) noteArgCopy(n parser.Node, a expr, p Param, code ast.Expr) {
 	c := f.c
 	if f.pass != 2 || f.probeDepth > 0 || f.discover || c.round || c.inDryRun || f.lenient() || p.Pending == "" || isAny(p.Type) {
 		return

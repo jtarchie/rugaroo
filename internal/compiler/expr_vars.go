@@ -770,7 +770,7 @@ func (f *fctx) annotatedIvarValue(n parser.Node, val expr, ann Type) (expr, Type
 	}
 	if tc, ok := ann.(TClass); ok && !typeEq(val.typ, ann) { // `@input = T.let(Array(input), T::Array[String])`: a converted copy
 		if code, ok := f.lenientClass(n, val, tc); ok {
-			val = expr{x: goExpr(code), typ: ann}
+			val = expr{x: code, typ: ann}
 		}
 	}
 	if o, ok := val.typ.(TOpt); ok && !isOpt(ann) && typeEq(o.Elem, ann) { // `@name = T.let(name, String)` of a String?

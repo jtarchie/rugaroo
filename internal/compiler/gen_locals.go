@@ -207,7 +207,7 @@ func (f *fctx) assignLocal(n parser.Node, name string, val expr, annotated Type)
 // rebindFuncLocal: a gem rebinds its block parameter to what the block's call returned (`task = ScheduledTask.execute(&task)`):
 // a new Go variable of the value's type takes the name from here on.
 func (f *fctx) rebindFuncLocal(name string, existing *local, val expr, annotated Type) (expr, bool) {
-	if !f.lenient() || f.pass != 2 || annotated != nil || existing.base != nil || isNil(val.typ) || isAny(val.typ) || val.src() == "nil" || isFuncOrOptFunc(val.typ) || !isFuncOrOptFunc(existing.typ) {
+	if !f.lenient() || f.pass != 2 || annotated != nil || existing.base != nil || isNil(val.typ) || isAny(val.typ) || isNilIdent(val.x) || isFuncOrOptFunc(val.typ) || !isFuncOrOptFunc(existing.typ) {
 		return expr{}, false
 	}
 	v := &local{name: name, goName: f.newTmp(), typ: val.typ, declared: true, info: existing.info}
@@ -486,7 +486,7 @@ func (f *fctx) declareAssign(n parser.Node, name string, typ Type, val expr, ann
 	if f.pass == 2 {
 		v.typ = info.typ
 	}
-	if v.typ == nil && f.pass == 2 && f.lenient() && isVoid(val.typ) && !isNil(val.typ) && !val.stmt && val.src() != "" { // a gem's `result = super(*mods)` of a void method (Module#include): the call runs, the local is nil
+	if v.typ == nil && f.pass == 2 && f.lenient() && isVoid(val.typ) && !isNil(val.typ) && !val.stmt && !noGo(val.x) { // a gem's `result = super(*mods)` of a void method (Module#include): the call runs, the local is nil
 		f.emitExprStmt(n, val)
 		val = expr{x: ast.NewIdent("nil"), typ: TNil{}}
 		v.typ, info.typ = TAny{}, TAny{}
@@ -529,7 +529,7 @@ func (f *fctx) concreteInit(val expr, code ast.Expr, t Type) bool {
 	if cls, ok := t.(TClass); gt != "any" && (!ok || !cls.C.isStruct()) {
 		return false
 	}
-	if goRender(code) != val.src() && !val.lit { // coerce converted it to gt
+	if !sameSrc(code, val.x) && !val.lit { // coerce converted it to gt
 		return false
 	}
 	return val.classObj || val.ctor || f.c.goType(val.typ) != gt

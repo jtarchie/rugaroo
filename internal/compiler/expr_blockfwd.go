@@ -239,13 +239,15 @@ func (f *fctx) adapterFunc(params []string, call ast.Expr, ret, blkRet Type) ast
 
 // restBlockFunc is a Dyn wrapper's block (dynBlockArg) for a `(*untyped) -> untyped` block: already that func, nil
 // for none.
-func restBlockFunc(b *parser.BlockArgumentNode, sig *BlockSig) (string, bool) {
+func restBlockFunc(b *parser.BlockArgumentNode, sig *BlockSig) (ast.Expr, bool) {
 	en, ok := b.Expression.(*exprNode)
 	if !ok || !anyRestBlock(sig) {
-		return "", false
+		return nil, false
 	}
-	ft, ok := en.e.typ.(TFunc)
-	return en.e.src(), ok && !ft.Proc && ft.Rest
+	if ft, ok := en.e.typ.(TFunc); !ok || ft.Proc || !ft.Rest {
+		return nil, false
+	}
+	return reparsed(en.e), true
 }
 
 // restBlockAdapter passes the method's block where the callee's block differs in being variadic (gem code, decision

@@ -721,7 +721,7 @@ func (f *fctx) emitExprStmt(n parser.Node, e expr) {
 		*parser.LocalVariableOperatorWriteNode, *parser.InstanceVariableOperatorWriteNode,
 		*parser.CallOperatorWriteNode, *parser.CallOrWriteNode, *parser.IndexOrWriteNode, *parser.IndexOperatorWriteNode,
 		*parser.CallAndWriteNode, *parser.IndexAndWriteNode:
-		if e.stmt || endsCall(e) && !e.assert && (e.typ == nil || !strings.HasPrefix(e.src(), f.c.goType(e.typ)+"(")) { // a conversion is no statement
+		if e.stmt || endsCall(e) && !e.assert && (e.typ == nil || !srcHasPrefix(e.x, f.c.goType(e.typ)+"(")) { // a conversion is no statement
 			f.exprStmt(nodeOf(e))
 			return
 		}

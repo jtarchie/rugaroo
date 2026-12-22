@@ -103,7 +103,7 @@ func (f *fctx) strFreshWrap(n parser.Node, e expr) expr {
 		f.c.addPkgVar(fmt.Sprintf("var %s = &StrBuf{b: []byte(%s), frozen: true}", name, e.src()))
 		return expr{x: goExpr(name), typ: TStrBuf{}}
 	}
-	if e.src() == `""` || e.src() == `String.Op_pos(String(""))` {
+	if srcIs(e.x, `""`) || srcIs(e.x, `String.Op_pos(String(""))`) {
 		return expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: ast.NewIdent("StrBuf"), Elts: []ast.Expr{}}}}, typ: TStrBuf{}}
 	}
 	return expr{x: goCall("rbStrBuf", "", xOf(e)), typ: TStrBuf{}}
@@ -902,12 +902,12 @@ func (f *fctx) strCall(n **parser.CallNode) (expr, bool) {
 }
 
 // strCoerceIf is strCoerce for a program with mutable Strings; it decides every coercion to a mutable String.
-func (f *fctx) strCoerceIf(n parser.Node, e expr, to Type) (string, bool) {
+func (f *fctx) strCoerceIf(n parser.Node, e expr, to Type) (ast.Expr, bool) {
 	if f.c.strMut == nil || !holdsStrBuf(e.typ) && !holdsStrBuf(to) {
-		return "", false
+		return nil, false
 	}
 	x, ok := f.strCoerce(n, e, to)
-	return goRender(x), ok
+	return leafOr(x), ok
 }
 
 // strArgValue is a mutable String argument to a reader that keeps nothing (S1) or to a Hash key (S4): its snapshot.

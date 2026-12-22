@@ -265,7 +265,7 @@ func (f *fctx) unionSwitch(n parser.Node, subj ast.Expr, u TUnion, arm func(m Ty
 		e, ok := arm(m, code(m))
 		switch {
 		case !ok:
-		case tmp != "" && !e.noreturn && (e.src() == "" || isVoid(e.typ) && !isNil(e.typ)): // a void arm where another is untyped: run, and nil
+		case tmp != "" && !e.noreturn && (noGo(e.x) || isVoid(e.typ) && !isNil(e.typ)): // a void arm where another is untyped: run, and nil
 			f.emitExprStmt(n, e)
 		case tmp != "" && !e.noreturn:
 			f.assignTo(goExpr(tmp), f.coerceX(n, e, res))
@@ -522,7 +522,7 @@ func (f *fctx) varToUnion(n parser.Node, e expr, t TVar, to TUnion) ast.Expr {
 	if unionHasVar(to, t.Name) {
 		return callOf(ast.NewIdent("any"), e.x)
 	}
-	return goExpr(f.noteConv(n, f.c.unionFn(to)+"(any("+e.src()+"))"))
+	return f.noteConvX(n, goCall(f.c.unionFn(to), "", goCall("any", "", xOf(e))))
 }
 
 // plainOptEq: an Integer?, Float?, Symbol? or String? (decision 399) against a value of its own class, whose == (the prelude's) is Go's.

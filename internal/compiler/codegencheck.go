@@ -57,7 +57,7 @@ func (f *fctx) coerceSiteX(site string, n parser.Node, e expr, to Type) ast.Expr
 }
 
 // noteCodegen: only the final pass's code is the program.
-func (f *fctx) noteCodegen(n parser.Node, e expr, to Type, code string) {
+func (f *fctx) noteCodegen(n parser.Node, e expr, to Type, code ast.Expr) {
 	c := f.c
 	if c.codegen == nil || f.pass != 2 || f.probeDepth > 0 || f.discover || c.round || c.inDryRun || f.f == nil || to == nil || isVoid(to) {
 		return
@@ -323,18 +323,18 @@ func (f *fctx) noteCallAgree(n *parser.CallNode, e expr) {
 }
 
 // convKind is the cost class: "" free, "copy" a container rebuilt as another instantiation, "box", "assert", "opt" (into T?), "union", "other".
-func (c *Compiler) convKind(e expr, to Type, code string) string {
+func (c *Compiler) convKind(e expr, to Type, code ast.Expr) string {
 	c.quietTypes = true
 	from, want := c.goType(e.typ), c.goType(to)
 	c.quietTypes = false
-	if code == e.src() || from == want || isVoid(e.typ) {
+	if sameSrc(code, e.x) || from == want || isVoid(e.typ) {
 		return ""
 	}
 	fc, ok1 := stripOpt(e.typ).(TClass)
 	tc, ok2 := stripOpt(to).(TClass)
 	sameContainer := ok1 && ok2 && fc.C == tc.C && converts(tc)
 	switch {
-	case from != "any" && sameContainer && (strings.Contains(code, "rbAs[") || strings.Contains(code, "rbConv")):
+	case from != "any" && sameContainer && (strings.Contains(goRender(code), "rbAs[") || strings.Contains(goRender(code), "rbConv")):
 		return "copy"
 	case want == "any":
 		return "box"

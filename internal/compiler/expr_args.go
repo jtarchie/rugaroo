@@ -339,7 +339,7 @@ func (f *fctx) splatArgs(m *Method, args []parser.Node, skip bool, npos int) (st
 		return "", -1, nil
 	}
 	a := f.genExpr(sp.Expression, nil)
-	code := goExpr(a.src())
+	code := reparsed(a)
 	var elem Type
 	switch t := a.typ.(type) {
 	case TAny: // MRI's splat: an Array spreads, nil is nothing, anything else is one argument (bindata's `*args` of a Symbol)
@@ -390,7 +390,8 @@ func (f *fctx) splatParam(n parser.Node, m *Method, p Param, env map[string]Type
 		return got
 	}
 	def := f.coerceArg(n, f.defaultExpr(m, p, env), p, env)
-	return goExpr(fmt.Sprintf("func() %s {\n\tif len(%s.s) > %d {\n\t\treturn %s\n\t}\n\treturn %s\n}()", f.c.goType(closed(p.Type, env)), goRender(tmp), j, goRender(got), goRender(def)))
+	given := ifThen(nil, binX(goCall("len", "", selX(tmp, "s")), token.GTR, intLit(strconv.Itoa(j))), retX(got))
+	return callOf(blockLit("() "+f.c.goType(closed(p.Type, env)), given, retX(def)))
 }
 
 // kwArgs is a call's `name: value` arguments, matched to keyword parameters by name.

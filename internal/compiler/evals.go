@@ -153,7 +153,7 @@ func (f *fctx) runEvalsAt(n *parser.CallNode) []evalUnit {
 func (f *fctx) genRunEval(n *parser.CallNode, units []evalUnit) expr {
 	str := f.cls("String")
 	src := f.coerce(n, f.genExpr(callArgs(n)[0], str), str)
-	codes := make([]string, len(units))
+	codes := make([]ast.Expr, len(units))
 	types := make([]Type, len(units))
 	for i, u := range units {
 		env := map[string]Type{}
@@ -163,7 +163,7 @@ func (f *fctx) genRunEval(n *parser.CallNode, units []evalUnit) expr {
 			body = u.file.Root.Statements
 		}
 		blk := &parser.BlockNode{Location: n.Location, Body: body}
-		codes[i] = f.inFile(u.file, func() string { return goRender(f.genClosure(blk, blk, sig, env)) })
+		codes[i] = f.inFile(u.file, func() ast.Expr { return f.genClosure(blk, blk, sig, env) })
 		types[i] = subst(sig.Ret, env)
 	}
 	t := types[0]
@@ -178,12 +178,12 @@ func (f *fctx) genRunEval(n *parser.CallNode, units []evalUnit) expr {
 	for i, u := range units {
 		f.caseClause(strLit(u.src))
 		if isVoid(types[i]) {
-			f.emitStmtIn("\t", &ast.ExprStmt{X: callOf(&ast.ParenExpr{X: goExpr(codes[i])})})
+			f.emitStmtIn("\t", &ast.ExprStmt{X: callOf(&ast.ParenExpr{X: codes[i]})})
 			if !isVoid(t) {
 				f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(res)}, Tok: token.ASSIGN, Rhs: []ast.Expr{ast.NewIdent("nil")}})
 			}
 		} else {
-			f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(res)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, expr{x: callOf(&ast.ParenExpr{X: goExpr(codes[i])}), typ: types[i]}, t)}})
+			f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(res)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, expr{x: callOf(&ast.ParenExpr{X: codes[i]}), typ: types[i]}, t)}})
 		}
 	}
 	f.caseClause(nil)
@@ -196,7 +196,7 @@ func (f *fctx) genRunEval(n *parser.CallNode, units []evalUnit) expr {
 }
 
 // inFile runs gen with sf as the file being compiled, restored however gen leaves (a compile error unwinds to a retry).
-func (f *fctx) inFile(sf *File, gen func() string) string {
+func (f *fctx) inFile(sf *File, gen func() ast.Expr) ast.Expr {
 	saved := f.f
 	f.f = sf
 	defer func() { f.f = saved }()

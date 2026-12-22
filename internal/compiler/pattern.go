@@ -46,7 +46,7 @@ func (f *fctx) patSubject(n parser.Node) expr {
 		e = f.voidAsNil(e)
 	}
 	if isNil(e.typ) {
-		if strings.Trim(e.src(), "()") != "nil" {
+		if !parenNil(e.x) {
 			f.voidAsNil(e) // `case log_nil`: the call still runs
 		}
 		return expr{x: ast.NewIdent("nil"), typ: TNil{}}
@@ -58,7 +58,7 @@ func (f *fctx) patSubject(n parser.Node) expr {
 
 // patWrap emits the match's declarations before its code: the subject temp's use (a pattern like `in Object` reads nothing) and the failure message vars.
 func (f *fctx) patWrap(pm *patMatch, subj expr, code *stmtList) {
-	if subj.src() != "nil" && !usesGoName(code.String(), subj.src()) {
+	if !isNilIdent(subj.x) && !usesGoName(code.String(), subj.src()) {
 		f.discardStmt(nodeOf(subj))
 	}
 	if pm.single {
@@ -469,7 +469,7 @@ func (f *fctx) patNarrow(e expr, cls *Class) expr {
 		return e
 	}
 	base := stripOpt(e.typ)
-	code := goExpr(e.src())
+	code := reparsed(e)
 	if isOpt(e.typ) && !isAny(base) {
 		code = derefOpt(code, e.typ)
 	}
@@ -611,20 +611,20 @@ func (f *fctx) patArray(pm *patMatch, p *parser.ArrayPatternNode, subj expr, the
 				return
 			}
 		} else {
-			d := s.arr.src()
+			d := reparsed(s.arr)
 			et := s.elemType()
-			cond := ast.Expr(&ast.BinaryExpr{X: callOf(ast.NewIdent("len"), selX(goExpr(d), "s")), Op: token.EQL, Y: intLit(strconv.Itoa(nreq + npost))})
+			cond := ast.Expr(&ast.BinaryExpr{X: callOf(ast.NewIdent("len"), selX(d, "s")), Op: token.EQL, Y: intLit(strconv.Itoa(nreq + npost))})
 			if p.Rest != nil {
-				cond = &ast.BinaryExpr{X: callOf(ast.NewIdent("len"), selX(goExpr(d), "s")), Op: token.GEQ, Y: intLit(strconv.Itoa(nreq + npost))}
+				cond = &ast.BinaryExpr{X: callOf(ast.NewIdent("len"), selX(d, "s")), Op: token.GEQ, Y: intLit(strconv.Itoa(nreq + npost))}
 			}
 			for i, r := range p.Requireds {
-				items = append(items, item{r, expr{x: &ast.IndexExpr{X: selX(goExpr(d), "s"), Index: intLit(strconv.Itoa(i))}, typ: et}})
+				items = append(items, item{r, expr{x: &ast.IndexExpr{X: selX(d, "s"), Index: intLit(strconv.Itoa(i))}, typ: et}})
 			}
 			if sp, ok := p.Rest.(*parser.SplatNode); ok && sp.Expression != nil {
-				items = append(items, item{sp.Expression, expr{x: goCall("rbMidSplat", "", goExpr(d), intLit(strconv.Itoa(nreq)), intLit(strconv.Itoa(npost))), typ: s.arr.typ}})
+				items = append(items, item{sp.Expression, expr{x: goCall("rbMidSplat", "", d, intLit(strconv.Itoa(nreq)), intLit(strconv.Itoa(npost))), typ: s.arr.typ}})
 			}
 			for j, r := range p.Posts {
-				items = append(items, item{r, expr{x: &ast.IndexExpr{X: selX(goExpr(d), "s"), Index: binX(goCall("len", "", selX(goExpr(d), "s")), token.SUB, intLit(strconv.Itoa(npost-j)))}, typ: et}})
+				items = append(items, item{r, expr{x: &ast.IndexExpr{X: selX(d, "s"), Index: binX(goCall("len", "", selX(d, "s")), token.SUB, intLit(strconv.Itoa(npost-j)))}, typ: et}})
 			}
 			var steps func(k int)
 			steps = func(k int) {
@@ -634,7 +634,7 @@ func (f *fctx) patArray(pm *patMatch, p *parser.ArrayPatternNode, subj expr, the
 				}
 				f.genPat(pm, items[k].pat, items[k].e, func(expr) { steps(k + 1) })
 			}
-			f.patIf(pm, cond, lenMsg(callOf(selX(ast.NewIdent("strconv"), "Itoa"), goCall("len", "", selX(goExpr(d), "s")))), func() { steps(0) })
+			f.patIf(pm, cond, lenMsg(callOf(selX(ast.NewIdent("strconv"), "Itoa"), goCall("len", "", selX(d, "s")))), func() { steps(0) })
 			return
 		}
 		var steps func(k int)
@@ -652,18 +652,18 @@ func (f *fctx) patArray(pm *patMatch, p *parser.ArrayPatternNode, subj expr, the
 // patFind is `[*pre, a, b, *post]`: the first window where a, b match.
 func (f *fctx) patFind(pm *patMatch, p *parser.FindPatternNode, subj expr, then func(expr)) {
 	f.patDeconstruct(pm, p, subj, true, func(s seq) {
-		d := s.arr.src()
+		d := reparsed(s.arr)
 		n := len(p.Requireds)
 		et := s.elemType()
-		cond := ast.Expr(&ast.BinaryExpr{X: callOf(ast.NewIdent("len"), selX(goExpr(d), "s")), Op: token.GEQ, Y: intLit(strconv.Itoa(n))})
+		cond := ast.Expr(&ast.BinaryExpr{X: callOf(ast.NewIdent("len"), selX(d, "s")), Op: token.GEQ, Y: intLit(strconv.Itoa(n))})
 		lenMsg := func() ast.Expr {
-			given := callOf(selX(ast.NewIdent("strconv"), "Itoa"), goCall("len", "", selX(goExpr(d), "s")))
+			given := callOf(selX(ast.NewIdent("strconv"), "Itoa"), goCall("len", "", selX(d, "s")))
 			return opChain(xs(s.insp(), strLit(" length mismatch (given "), given, strLit(", expected "+strconv.Itoa(n)+"+)")), token.ADD)
 		}
 		f.patIf(pm, cond, lenMsg, func() {
 			found, i := f.newTmp(), f.newTmp()
 			f.varDecl(found, "bool", nil)
-			f.emitStmt(&ast.ForStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent(i)}, Tok: token.DEFINE, Rhs: []ast.Expr{intLit("0")}}, Cond: binX(binX(ast.NewIdent(i), token.ADD, intLit(strconv.Itoa(n))), token.LEQ, goCall("len", "", selX(goExpr(d), "s"))), Post: &ast.IncDecStmt{X: ast.NewIdent(i), Tok: token.INC}, Body: &ast.BlockStmt{}})
+			f.emitStmt(&ast.ForStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent(i)}, Tok: token.DEFINE, Rhs: []ast.Expr{intLit("0")}}, Cond: binX(binX(ast.NewIdent(i), token.ADD, intLit(strconv.Itoa(n))), token.LEQ, goCall("len", "", selX(d, "s"))), Post: &ast.IncDecStmt{X: ast.NewIdent(i), Tok: token.INC}, Body: &ast.BlockStmt{}})
 			saved := f.enterBlock()
 			f.indent++
 			single, dead := pm.single, pm.dead
@@ -672,16 +672,16 @@ func (f *fctx) patFind(pm *patMatch, p *parser.FindPatternNode, subj expr, then 
 			steps = func(k int) {
 				if k == n {
 					if sp := p.Left; sp != nil && sp.Expression != nil {
-						f.genPat(pm, sp.Expression, expr{x: goCall("rbMidSplat", "", goExpr(d), intLit("0"), binX(goCall("len", "", selX(goExpr(d), "s")), token.SUB, ast.NewIdent(i))), typ: s.arr.typ}, func(expr) {})
+						f.genPat(pm, sp.Expression, expr{x: goCall("rbMidSplat", "", d, intLit("0"), binX(goCall("len", "", selX(d, "s")), token.SUB, ast.NewIdent(i))), typ: s.arr.typ}, func(expr) {})
 					}
 					if sp := p.Right; sp != nil && sp.Expression != nil {
-						f.genPat(pm, sp.Expression, expr{x: goCall("rbMidSplat", "", goExpr(d), binX(ast.NewIdent(i), token.ADD, intLit(strconv.Itoa(n))), intLit("0")), typ: s.arr.typ}, func(expr) {})
+						f.genPat(pm, sp.Expression, expr{x: goCall("rbMidSplat", "", d, binX(ast.NewIdent(i), token.ADD, intLit(strconv.Itoa(n))), intLit("0")), typ: s.arr.typ}, func(expr) {})
 					}
 					f.assignTo(goExpr(found), ast.NewIdent("true"))
 					f.emitStmt(&ast.BranchStmt{Tok: token.BREAK})
 					return
 				}
-				f.genPat(pm, p.Requireds[k], expr{x: &ast.IndexExpr{X: selX(goExpr(d), "s"), Index: binX(ast.NewIdent(i), token.ADD, intLit(strconv.Itoa(k)))}, typ: et}, func(expr) { steps(k + 1) })
+				f.genPat(pm, p.Requireds[k], expr{x: &ast.IndexExpr{X: selX(d, "s"), Index: binX(ast.NewIdent(i), token.ADD, intLit(strconv.Itoa(k)))}, typ: et}, func(expr) { steps(k + 1) })
 			}
 			steps(0)
 			pm.single = single

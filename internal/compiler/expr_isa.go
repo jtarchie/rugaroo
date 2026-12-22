@@ -120,7 +120,7 @@ func (f *fctx) isA(n parser.Node, recv expr, cls *Class) ast.Expr {
 			t = TAny{}
 		}
 	}
-	if isAbstract(t) && recv.src() != f.selfCode {
+	if isAbstract(t) && !srcIs(recv.x, f.selfCode) {
 		t = TAny{}
 	}
 	switch t := t.(type) {

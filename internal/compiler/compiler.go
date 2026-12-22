@@ -1258,7 +1258,7 @@ func checkOverflowMode(where, mode string) string {
 	return mode
 }
 
-var intOps = map[string]string{"Op_plus": "+", "Op_minus": "-", "Op_mul": "*", "Op_neg": "-"}
+var intOps = map[string]token.Token{"Op_plus": token.ADD, "Op_minus": token.SUB, "Op_mul": token.MUL, "Op_neg": token.SUB}
 
 // intMode is the overflow mode of the Integer arithmetic being compiled: its file's own comment, else the flag's.
 func (f *fctx) intMode() string {
@@ -1270,21 +1270,25 @@ func (f *fctx) intMode() string {
 
 // intOpCode writes Integer +, -, * and -@ in a file whose mode differs from the program's on wrapping: plain Go
 // arithmetic in a wrap file, the checked helpers in a raise or promote file of a wrap program (decision 381).
-func (f *fctx) intOpCode(m *Method, recv expr, argList string) (string, bool) {
+func (f *fctx) intOpCode(m *Method, recv expr, args []ast.Expr) (ast.Expr, bool) {
 	wrapFile, wrapProg := f.intMode() == "wrap", f.c.env.IntOverflow == "wrap"
 	if wrapFile == wrapProg || m.Owner != f.c.classes["Integer"] || !isClass(recv.typ, "Integer") {
-		return "", false
+		return nil, false
 	}
 	op, ok := intOps[m.GoName]
 	switch {
 	case !ok:
-		return "", false
+		return nil, false
 	case wrapFile && m.GoName == "Op_neg":
-		return "(-" + recv.src() + ")", true
+		return &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.SUB, X: xOf(recv)}}, true
 	case wrapFile:
-		return "(" + recv.src() + " " + op + " " + argList + ")", true
+		var y ast.Expr = leaf(strings.Join(renderAll(args), ", ")) // an operator takes one argument; any other count stays as written
+		if len(args) == 1 {
+			y = args[0]
+		}
+		return &ast.ParenExpr{X: &ast.BinaryExpr{X: xOf(recv), Op: op, Y: y}}, true
 	}
-	return "rbIntChecked" + strings.TrimPrefix(m.GoName, "Op_") + "(" + recv.src() + comma(argList) + ")", true
+	return goCall("rbIntChecked"+strings.TrimPrefix(m.GoName, "Op_"), "", append([]ast.Expr{xOf(recv)}, args...)...), true
 }
 
 // classEvalSites are boot's class_eval call sites, known before any file is collected: a gem file the traced entry loads

@@ -447,7 +447,7 @@ func (f *fctx) rebindLocal(n parser.Node, name string, existing *local, val expr
 	case info == nil || info.annotated && !info.param && !f.lenient() || info.typ == nil: // a user `#: T` local stays T; a parameter's type is its callers'
 		delete(f.rebindAt, n)
 		return expr{}, false
-	case val.provisional || isVoid(typ) || isNil(typ) || val.src() == "nil" || typeEq(info.typ, typ):
+	case val.provisional || isVoid(typ) || isNil(typ) || isNilIdent(val.x) || typeEq(info.typ, typ):
 		delete(f.rebindAt, n)
 		return expr{}, false
 	case !ok:

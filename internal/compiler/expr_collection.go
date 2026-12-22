@@ -222,7 +222,7 @@ func (f *fctx) pinBeforeX(mark int, xs []ast.Expr) {
 	}
 	f.insertAt(mark, func() {
 		for i, x := range xs {
-			if c := x; pinnable(goRender(c)) {
+			if c := x; pinnableX(c) {
 				t := f.newTmp()
 				f.define(goExpr(t), c)
 				xs[i] = &ast.Ident{Name: t}
@@ -238,7 +238,7 @@ func (f *fctx) pinExprs(mark int, es []expr) {
 	}
 	f.insertAt(mark, func() {
 		for i, e := range es {
-			if !e.lit && !isVoid(e.typ) && pinnable(e.src()) {
+			if !e.lit && !isVoid(e.typ) && pinnableX(e.x) {
 				t := f.newTmp()
 				f.define(goExpr(t), nodeOf(e))
 				es[i].x, es[i].view = ast.NewIdent(t), nil

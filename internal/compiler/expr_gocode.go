@@ -18,6 +18,46 @@ func pinnable(code string) bool {
 	return true
 }
 
+// pinnableX is pinnable(goRender(x)), read off the node where its first characters settle it.
+func pinnableX(x ast.Expr) bool {
+	var head ast.Expr
+	switch v := x.(type) {
+	case nil:
+		return false
+	case *ast.Ident:
+		return pinnable(v.Name)
+	case *ast.BasicLit:
+		return pinnable(v.Value)
+	case *ast.ParenExpr, *ast.StarExpr:
+		return true
+	case *ast.CallExpr:
+		head = v.Fun
+	case *ast.SelectorExpr:
+		head = v.X
+	case *ast.IndexExpr:
+		head = v.X
+	case *ast.TypeAssertExpr:
+		head = v.X
+	}
+	if id, ok := head.(*ast.Ident); ok && len(id.Name) >= 2 { // the rendering goes on past the name, so only its first two bytes count
+		return pinnable(id.Name[:2] + ".")
+	}
+	return pinnable(goRender(x))
+}
+
+// sameSrc is goRender(a) == goRender(b), without rendering when the nodes settle it.
+func sameSrc(a, b ast.Expr) bool {
+	if a == b {
+		return true
+	}
+	if x, ok := a.(*ast.Ident); ok {
+		if y, ok := b.(*ast.Ident); ok {
+			return x.Name == y.Name
+		}
+	}
+	return goRender(a) == goRender(b)
+}
+
 // valueOf runs a nil-typed call as a statement: `-> nil` methods have no Go result (isVoid).
 func (f *fctx) valueOf(e expr) expr {
 	if !isNil(e.typ) || e.done {
@@ -86,7 +126,7 @@ func (f *fctx) pinX(x ast.Expr) ast.Expr {
 // discards simple code too: readLocal already counted a local's read, so
 // noteUnused will not, and Go rejects the unused variable.
 func (f *fctx) discard(e expr) {
-	if e.src() != "" && e.src() != "nil" && !e.lit {
+	if !noGo(e.x) && !isNilIdent(e.x) && !e.lit {
 		f.discardStmt(nodeOf(e))
 	}
 }

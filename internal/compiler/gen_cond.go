@@ -653,7 +653,7 @@ func (f *fctx) truthy(n parser.Node, e expr) ast.Expr {
 	case isOpt(e.typ):
 		return optTruthy(e.x, e.typ)
 	case isNil(e.typ) || isVoid(e.typ):
-		if !e.lit && e.src() != "" && e.src() != "nil" { // `puts "x" if log_it` with log_it typed nil: the call still runs (decision 334)
+		if !e.lit && !noGo(e.x) && !isNilIdent(e.x) { // `puts "x" if log_it` with log_it typed nil: the call still runs (decision 334)
 			f.emitExprStmt(n, e)
 		}
 		return ast.NewIdent("false")
