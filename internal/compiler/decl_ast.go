@@ -457,13 +457,3 @@ func exprSize(x ast.Node) int {
 	})
 	return n
 }
-
-// eltsOf parses element texts (key: value or {a, b}) as typ's composite elements.
-func eltsOf(typ string, elts []string) []ast.Expr {
-	x, err := goparser.ParseExpr(typ + "{" + strings.Join(elts, ", ") + "}")
-	if err != nil {
-		panic("rugaroo: eltsOf: " + err.Error())
-	}
-	noPos(x)
-	return x.(*ast.CompositeLit).Elts
-}

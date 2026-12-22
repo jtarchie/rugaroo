@@ -82,16 +82,6 @@ func (f *fctx) pinX(x ast.Expr) ast.Expr {
 	return tmp
 }
 
-// pinSimple returns code itself when it can be evaluated twice, else the temp it was just stored in.
-func (f *fctx) pinSimple(code string) ast.Expr {
-	if !isSimpleGo(code) {
-		tmp := f.newTmp()
-		f.define(goExpr(tmp), goIdentOr(code))
-		code = tmp
-	}
-	return goExpr(code)
-}
-
 // discard evaluates e for its effects where a fold drops its value. It
 // discards simple code too: readLocal already counted a local's read, so
 // noteUnused will not, and Go rejects the unused variable.

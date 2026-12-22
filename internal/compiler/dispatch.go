@@ -608,21 +608,19 @@ func (f *fctx) shadowedSelfCall(n parser.Node, e *entry, recv expr, name string,
 		}
 		return strings.Compare(a.Name, b.Name)
 	})
-	self := f.pinSimple(goRender(f.coerceToAny(recv)))
-	var b strings.Builder
-	b.WriteString("func() any { switch s := " + goRender(self) + ".(type) {\n")
+	self := f.pinX(f.coerceToAny(recv))
+	var clauses []ast.Stmt
 	for _, k := range arms {
 		impl := k.lookup(name)
 		r := f.callEntry(n, impl, expr{x: ast.NewIdent("s"), typ: TClass{C: k}}, args, nil)
 		if isVoid(r.typ) {
 			return expr{}, false
 		}
-		b.WriteString("case " + f.c.goType(TClass{C: k}) + ":\nreturn " + goRender(f.coerceToAny(r)) + "\n")
+		clauses = append(clauses, caseOf(xs(typeX(f.c.goType(TClass{C: k}))), retX(f.coerceToAny(r))))
 	}
 	d := f.callEntry(n, e, recv, args, nil)
 	if isVoid(d.typ) {
 		return expr{}, false
 	}
-	b.WriteString("}\nreturn " + goRender(f.coerceToAny(d)) + " }()")
-	return expr{x: goExpr(b.String()), typ: TAny{}}, true
+	return expr{x: callOf(blockLit("() any", typeSwitch("s", self, clauses...), retX(f.coerceToAny(d)))), typ: TAny{}}, true
 }

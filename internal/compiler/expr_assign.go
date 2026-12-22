@@ -182,7 +182,7 @@ func (f *fctx) genOpWrite(n parser.Node) expr {
 func (f *fctx) genOpAssignAttr(n *parser.CallOperatorWriteNode) expr {
 	recv := f.attrRecv(n, n.Receiver, n.IsSAFE_NAVIGATION(), n.ReadName)
 	val := f.strFreshWrap(n, f.genOp(n, f.genMethodCall(n, recv, n.ReadName, nil, nil), n.BinaryOperator, n.Value))
-	val.x = f.pinSimple(val.src())
+	val.x = f.pinX(val.x)
 	if f.nilGuarded[n] && isOpt(recv.typ) { // the reader's guard already raised on nil: the writer's receiver is not nil
 		recv = withDeref(recv.x, recv.typ, expr{typ: stripOpt(recv.typ)})
 	}
@@ -293,7 +293,7 @@ func (f *fctx) indexOperands(n, rn parser.Node, args *parser.ArgumentsNode, bloc
 	if args != nil {
 		for _, a := range args.Arguments {
 			e := f.valueOf(f.genExpr(a, nil))
-			if !isSimpleGo(e.src()) {
+			if !isSimpleX(e.x) {
 				tmp := f.newTmp()
 				f.define(goExpr(tmp), f.materialize(e))
 				e.x = goExpr(tmp)
@@ -328,7 +328,7 @@ func (f *fctx) genIndexOpWrite(n *parser.IndexOperatorWriteNode) expr {
 	recv, as := f.indexOperands(n, n.Receiver, n.Arguments, n.Block, n.IsSAFE_NAVIGATION())
 	unfused := func() expr {
 		val := f.genOp(n, f.genMethodCall(n, recv, "[]", as, nil), n.BinaryOperator, n.Value)
-		val.x = f.pinSimple(val.src())
+		val.x = f.pinX(val.x)
 		f.emitExprStmt(n, f.genMethodCall(n, recv, "[]=", append(slices.Clone(as), &exprNode{Node: n.Value, e: val}), nil))
 		return expr{x: val.x, typ: val.typ, lit: val.lit, done: true}
 	}
@@ -351,7 +351,7 @@ func (f *fctx) attrRecv(n, rn parser.Node, safe bool, name string) expr {
 		f.unnarrow(attrNarrowKey(name))
 	}
 	recv := f.valueOf(f.genExpr(rn, nil))
-	recv.x = f.pinSimple(recv.src())
+	recv.x = f.pinX(recv.x)
 	return recv
 }
 

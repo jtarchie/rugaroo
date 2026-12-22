@@ -1454,7 +1454,7 @@ func (f *fctx) yieldMaybeMissing(n *parser.YieldNode, v *local, args []parser.No
 			continue
 		}
 		e := f.genExpr(a, params[i])
-		if !e.lit && !isSimpleGo(e.src()) {
+		if !e.lit && !isSimpleX(e.x) {
 			tmp := f.newTmp()
 			f.define(goExpr(tmp), nodeOf(e))
 			e.x = goExpr(tmp)

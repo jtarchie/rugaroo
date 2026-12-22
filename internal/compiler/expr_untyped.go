@@ -1448,7 +1448,7 @@ func (f *fctx) sendSwitch(n parser.Node, recv expr, on []*Class, args []parser.N
 	if res == nil {
 		res = TNil{}
 	}
-	if !isSimpleGo(recv.src()) {
+	if !isSimpleX(recv.x) {
 		tmp := f.newTmp()
 		f.define(goExpr(tmp), f.materialize(recv))
 		recv.x = goExpr(tmp)

@@ -1,7 +1,6 @@
 package compiler
 
 import (
-	"fmt"
 	"go/ast"
 	"go/token"
 	"slices"
@@ -68,11 +67,17 @@ func (f *fctx) userCoerce(n parser.Node, recv expr, e *entry, args []parser.Node
 	}
 	if pc, ok := pair.typ.(TClass); ok && pc.C.RubyName == "Array" && len(pc.Args) == 1 && numLevel(classOf(pc.Args[0])) >= 0 {
 		r := f.genMethodCall(n, expr{x: &ast.IndexExpr{X: ast.NewIdent("a"), Index: intLit("0")}, typ: pc.Args[0]}, name, []parser.Node{&exprNode{Node: n, e: expr{x: &ast.IndexExpr{X: ast.NewIdent("a"), Index: intLit("1")}, typ: pc.Args[0]}}}, nil)
-		return expr{x: goExpr(fmt.Sprintf("func(p %s) %s { a := p.s; if len(a) != 2 { panic(NewTypeError(Ref(String(\"coerce must return [x, y]\")))) }; return %s }(%s)", f.c.goType(pair.typ), f.c.goType(r.typ), r.src(), pair.src())), typ: r.typ}, nil, true
+		return expr{x: callOf(lineLit("(p "+f.c.goType(pair.typ)+") "+f.c.goType(r.typ), define([]ast.Expr{id("a")}, selX(id("p"), "s")), coercePairCheck(), retX(r.x)), pair.x), typ: r.typ}, nil, true
 	}
 	r := f.genDynCall(n, expr{x: &ast.IndexExpr{X: ast.NewIdent("a"), Index: intLit("0")}, typ: TAny{}}, name, []parser.Node{&exprNode{Node: n, e: expr{x: &ast.IndexExpr{X: ast.NewIdent("a"), Index: intLit("1")}, typ: TAny{}}}})
-	code := fmt.Sprintf("func(p any) any { a := rbToAry(p).s; if len(a) != 2 { panic(NewTypeError(Ref(String(\"coerce must return [x, y]\")))) }; return %s }(%s)", goRender(f.coerce(n, r, TAny{})), goRender(f.coerce(n, pair, TAny{})))
-	return expr{x: goExpr(code), typ: TAny{}}, nil, true
+	ret := f.coerce(n, r, TAny{})
+	return expr{x: callOf(lineLit("(p any) any", define([]ast.Expr{id("a")}, selX(callOf(id("rbToAry"), id("p")), "s")), coercePairCheck(), retX(ret)), f.coerce(n, pair, TAny{})), typ: TAny{}}, nil, true
+}
+
+// coercePairCheck raises unless coerce answered a pair, held in a.
+func coercePairCheck() ast.Stmt {
+	msg := goCall("NewTypeError", "", goCall("Ref", "", goCall("String", "", strLit("coerce must return [x, y]"))))
+	return ifThen(nil, &ast.BinaryExpr{X: callOf(id("len"), id("a")), Op: token.NEQ, Y: intLit("2")}, panicX(msg))
 }
 
 // numericTower: a mix no twin takes converts its lower operand up numTower and runs typed, as MRI's coerce; Comparable's go through rbNum, as clamp answers the bound itself. Arguments are generated once and handed back as exprNodes, since probing them first made nested arithmetic exponential.

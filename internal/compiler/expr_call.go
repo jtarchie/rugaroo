@@ -954,7 +954,7 @@ type assignedArg struct {
 
 func (f *fctx) genAssignedArg(n *assignedArg, expected Type) expr {
 	e := f.genExpr(n.Node, expected)
-	if !e.lit && !isVoid(e.typ) && !isSimpleGo(e.src()) {
+	if !e.lit && !isVoid(e.typ) && !isSimpleX(e.x) {
 		tmp := f.newTmp()
 		f.define(goExpr(tmp), nodeOf(e))
 		e.x = goExpr(tmp)

@@ -369,7 +369,7 @@ func (f *fctx) genPat(pm *patMatch, p parser.Node, subj expr, then func(expr)) {
 	switch p.(type) {
 	case *parser.ImplicitNode, *parser.LocalVariableTargetNode:
 	default:
-		if !subj.lit && !isSimpleGo(subj.src()) && !isNil(subj.typ) {
+		if !subj.lit && !isSimpleX(subj.x) && !isNil(subj.typ) {
 			// a checked element or value is read by the check and again by what binds it: evaluate it once, if at all
 			tmp := f.newTmp()
 			s := expr{x: goExpr(tmp), typ: subj.typ, view: subj.view}
@@ -447,7 +447,7 @@ func (f *fctx) patValue(pm *patMatch, v parser.Node, subj expr, then func(expr))
 	f.patQuiet = false // `^(expr)` is the user's code
 	e := f.genExpr(v, subj.typ)
 	f.patQuiet = quiet
-	if !e.lit && !isSimpleGo(e.src()) && !isNil(e.typ) {
+	if !e.lit && !isSimpleX(e.x) && !isNil(e.typ) {
 		tmp := f.newTmp()
 		f.define(goExpr(tmp), nodeOf(e))
 		e.x = goExpr(tmp)

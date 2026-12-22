@@ -279,8 +279,7 @@ func (c *Compiler) emitConstTable(cls *Class) {
 	// One static descriptor behind one method, where each piece was a method of its own on every class object
 	// (decision 506). descID is the class it describes (decision 82), -1 for Module's and Class's own instances;
 	// Module#=== reads it through the ancestry table (decision 76), and descAll answers for a universal class.
-	// eltsOf's last caller: decl_ast.go is another session's file, so it goes with that file's cleanup
-	fields := eltsOf("rbClassDesc", []string{fmt.Sprintf("descKind: %q", kind), fmt.Sprintf("descID: %d", c.classID(desc))})
+	fields := []ast.Expr{&ast.KeyValueExpr{Key: id("descKind"), Value: strLit(kind)}, &ast.KeyValueExpr{Key: id("descID"), Value: intLit(strconv.Itoa(c.classID(desc)))}}
 	if desc != nil {
 		if desc.universal {
 			fields = append(fields, &ast.KeyValueExpr{Key: id("descAll"), Value: id("true")})

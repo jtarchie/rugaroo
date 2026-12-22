@@ -341,7 +341,7 @@ func (f *fctx) unionArgCall(n parser.Node, recv expr, name string, args []parser
 	}) {
 		return expr{}, false
 	}
-	if !isSimpleGo(recv.src()) {
+	if !isSimpleX(recv.x) {
 		tmp := f.newTmp()
 		f.define(goExpr(tmp), f.materialize(recv))
 		recv.x = goExpr(tmp)

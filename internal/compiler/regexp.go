@@ -349,7 +349,9 @@ func (f *fctx) genRegexp(n parser.Node) expr {
 		// MRI does; the lock is because threads are goroutines.
 		name := fmt.Sprintf("rbReO%d_%d", slices.Index(f.c.files, f.f), n.GetLocation().StartOffset) // one per literal, MRI's rule
 		f.c.addPkgVar("var " + name + " struct {\n\tsync.Mutex\n\tre *Regexp\n}")
-		code = goExpr(fmt.Sprintf("func() *Regexp {\n%[1]s.Lock()\ndefer %[1]s.Unlock()\nif %[1]s.re == nil {\n%[1]s.re = %[2]s\n}\nreturn %[1]s.re\n}()", name, goRender(code)))
+		re := selX(id(name), "re")
+		code = callOf(blockLit("() *Regexp", exprS(callOf(selX(id(name), "Lock"))), &ast.DeferStmt{Call: callOf(selX(id(name), "Unlock"))},
+			ifThen(nil, isNilX(re), assign(xs(re), code)), retX(re)))
 	}
 	return expr{x: code, typ: f.cls("Regexp")}
 }

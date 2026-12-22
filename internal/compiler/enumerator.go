@@ -380,11 +380,11 @@ func (f *fctx) genUserToEnum(n *parser.CallNode, expected Type) (expr, bool) {
 		return expr{}, false
 	}
 	r := f.valueOf(f.genExpr(n.Receiver, nil))
-	r.x = f.pinSimple(r.src())
+	r.x = f.pinX(r.x)
 	var as []parser.Node
 	for _, a := range args {
 		v := f.valueOf(f.genExpr(a, nil))
-		v.x = f.pinSimple(v.src())
+		v.x = f.pinX(v.x)
 		as = append(as, &exprNode{Node: a, e: v})
 	}
 	outerLoc, innerLoc := n.Location, *n.MessageLoc

@@ -162,6 +162,78 @@ func goRenderStmt(s ast.Stmt) string {
 	return b.String()
 }
 
+// goRenderNested is a statement inside a one-line func literal: goRenderStmt stops at a block's opening brace, and this goes on through its body.
+func goRenderNested(s ast.Stmt) string {
+	body := func(list []ast.Stmt) string {
+		parts := make([]string, len(list))
+		for i, st := range list {
+			parts[i] = goRenderNested(st)
+		}
+		if len(parts) == 0 {
+			return "}"
+		}
+		return " " + strings.Join(parts, "; ") + " }"
+	}
+	switch s := s.(type) {
+	case *ast.IfStmt:
+		out := goRenderStmt(s) + body(s.Body.List)
+		if s.Else != nil {
+			out += " else " + goRenderNested(s.Else)
+		}
+		return out
+	case *ast.BlockStmt:
+		return goRenderStmt(s) + body(s.List)
+	case *ast.SwitchStmt:
+		return goRenderStmt(s) + body(s.Body.List)
+	case *ast.TypeSwitchStmt:
+		return goRenderStmt(s) + body(s.Body.List)
+	case *ast.ForStmt:
+		return goRenderStmt(s) + body(s.Body.List)
+	case *ast.RangeStmt:
+		return goRenderStmt(s) + body(s.Body.List)
+	case *ast.CaseClause:
+		return strings.TrimSuffix(goRenderStmt(s)+body(s.Body), " }")
+	case *ast.LabeledStmt:
+		return goRenderStmt(s) + " " + goRenderNested(s.Stmt)
+	}
+	return goRenderStmt(s)
+}
+
+// goRenderLines is a block literal's statements, one per line, nested blocks opened out.
+func goRenderLines(list []ast.Stmt) string {
+	var b strings.Builder
+	for _, s := range list {
+		b.WriteString(goRenderMulti(s) + "\n")
+	}
+	return b.String()
+}
+
+func goRenderMulti(s ast.Stmt) string {
+	switch s := s.(type) {
+	case *ast.IfStmt:
+		out := goRenderStmt(s) + "\n" + goRenderLines(s.Body.List) + "}"
+		if s.Else != nil {
+			out += " else " + goRenderMulti(s.Else)
+		}
+		return out
+	case *ast.BlockStmt:
+		return goRenderStmt(s) + "\n" + goRenderLines(s.List) + "}"
+	case *ast.SwitchStmt:
+		return goRenderStmt(s) + "\n" + goRenderLines(s.Body.List) + "}"
+	case *ast.TypeSwitchStmt:
+		return goRenderStmt(s) + "\n" + goRenderLines(s.Body.List) + "}"
+	case *ast.ForStmt:
+		return goRenderStmt(s) + "\n" + goRenderLines(s.Body.List) + "}"
+	case *ast.RangeStmt:
+		return goRenderStmt(s) + "\n" + goRenderLines(s.Body.List) + "}"
+	case *ast.CaseClause:
+		return strings.TrimSuffix(goRenderStmt(s)+"\n"+goRenderLines(s.Body), "\n")
+	case *ast.LabeledStmt:
+		return goRenderStmt(s) + "\n" + goRenderMulti(s.Stmt)
+	}
+	return goRenderStmt(s)
+}
+
 // goRenderLoop is a for or range header through its opening brace.
 func goRenderLoop(s ast.Stmt) string {
 	var b strings.Builder
@@ -481,9 +553,13 @@ func renderType(b *strings.Builder, x ast.Expr) {
 		if x.Body == openBody {
 			b.WriteByte(0)
 		}
+		if x.Body != nil && x.Body.Lbrace == builtBlock && len(x.Body.List) > 0 { // a statement per line, as the placer prints it: line budgets count this text's newlines
+			b.WriteString("\n" + goRenderLines(x.Body.List) + "}")
+			return
+		}
 		if x.Body != nil && len(x.Body.List) > 0 { // a one-line literal: defer func() { *p.s = v }()
 			for i, s := range x.Body.List {
-				b.WriteString(map[bool]string{true: " ", false: "; "}[i == 0] + goRenderStmt(s))
+				b.WriteString(map[bool]string{true: " ", false: "; "}[i == 0] + goRenderNested(s))
 			}
 			b.WriteByte(' ')
 		}
