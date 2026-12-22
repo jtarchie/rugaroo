@@ -125,7 +125,7 @@ func (f *fctx) mixedArrayOp(n parser.Node, recv expr, name string, args []parser
 	}
 	j := TClass{C: f.c.classes[cls], Args: append(slices.Clone(ra[:len(ra)-1]), jt)}
 	r := f.coerce(n, recv, TAny{})
-	r = f.pinSimple(goRender(r))
+	r = f.pinX(r)
 	r = f.noteConvX(n, rbAsCall(f.c.goType(j), r, j.String()))
 	arg := f.genExpr(args[0], nil)
 	ac := f.noteConvX(n, rbAsCall(f.c.goType(j), f.coerce(args[0], arg, TAny{}), j.String()))

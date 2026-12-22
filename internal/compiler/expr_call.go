@@ -839,9 +839,9 @@ func (f *fctx) untypedCmpOp(n parser.Node, t TClass, recv expr, e *entry, args [
 	if ce == nil || ce.M.Owner == e.M.Owner || len(ce.M.Params) != 1 || !isAny(ce.M.Params[0].Type) {
 		return expr{}, false
 	}
-	r := expr{x: f.pinSimple(recv.src()), typ: recv.typ}
+	r := expr{x: f.pinX(recv.x), typ: recv.typ}
 	a := f.genExpr(args[0], nil)
-	a.x = f.pinSimple(goRender(f.coerce(args[0], a, TAny{})))
+	a.x = f.pinX(f.coerce(args[0], a, TAny{}))
 	a.typ = TAny{}
 	c := f.genMethodCall(n, r, "<=>", []parser.Node{&exprNode{Node: args[0], e: a}}, nil)
 	code := ast.Expr(callOf(ast.NewIdent("rbCmpOp"), f.coerce(n, c, TAny{}), strLit(e.M.Name), f.coerce(n, r, TAny{}), a.x))

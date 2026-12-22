@@ -56,6 +56,32 @@ var simpleGo = regexp.MustCompile(`^(?:[A-Za-z_][A-Za-z0-9_]*|\(\*[A-Za-z_][A-Za
 // isSimpleGo reports whether code can be evaluated twice without effects.
 func isSimpleGo(code string) bool { return simpleGo.MatchString(code) }
 
+// isSimpleX is isSimpleGo of x's rendering, read off the node.
+func isSimpleX(x ast.Expr) bool {
+	switch x := x.(type) {
+	case *ast.Ident:
+		return isSimpleGo(x.Name)
+	case *ast.BasicLit:
+		return isSimpleGo(x.Value)
+	case *ast.ParenExpr:
+		if s, ok := x.X.(*ast.StarExpr); ok {
+			v, ok := s.X.(*ast.Ident)
+			return ok && isSimpleGo("(*"+v.Name+")")
+		}
+	}
+	return false
+}
+
+// pinX returns x itself when it can be evaluated twice, else the temp it was just stored in.
+func (f *fctx) pinX(x ast.Expr) ast.Expr {
+	if isSimpleX(x) {
+		return x
+	}
+	tmp := goExpr(f.newTmp())
+	f.define(tmp, x)
+	return tmp
+}
+
 // pinSimple returns code itself when it can be evaluated twice, else the temp it was just stored in.
 func (f *fctx) pinSimple(code string) ast.Expr {
 	if !isSimpleGo(code) {

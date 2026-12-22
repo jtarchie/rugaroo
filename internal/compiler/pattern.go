@@ -749,7 +749,7 @@ func (f *fctx) patDeconstruct(pm *patMatch, p parser.Node, subj expr, needArray 
 		default:
 			f.errorf(p, "deconstruct must return an Array, not %s", s.typ)
 		}
-		s.x = f.pinSimple(s.src())
+		s.x = f.pinX(s.x)
 		then(seq{arr: s, insp: func() ast.Expr { return f.patInspect(p, s) }})
 	})
 }
@@ -809,7 +809,7 @@ func (f *fctx) patShape(pm *patMatch, p parser.Node, subj expr, method string, t
 	}
 	// at run time: whatever the value's class answers
 	anyS := withNode(f.coerceX(p, subj, TAny{}), TAny{})
-	anyS.x = f.pinSimple(anyS.src())
+	anyS.x = f.pinX(anyS.x)
 	sym := &parser.SymbolNode{Location: p.GetLocation(), Unescaped: parser.RubyString{Value: method}}
 	resp := f.genDynRespondTo(p, anyS, []parser.Node{sym})
 	f.patIf(pm, goCall("bool", "", resp.x), noResp, func() { then(anyS) })
@@ -1009,7 +1009,7 @@ func (f *fctx) patDeconstructKeys(pm *patMatch, p parser.Node, subj expr, names 
 		default:
 			f.errorf(p, "deconstruct_keys must return a Hash, not %s", s.typ)
 		}
-		s.x = f.pinSimple(s.src())
+		s.x = f.pinX(s.x)
 		then(kv{hash: s, matchee: func() ast.Expr { return f.coerce(p, s, TAny{}) }})
 	})
 }

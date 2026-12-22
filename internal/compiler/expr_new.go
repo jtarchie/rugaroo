@@ -276,7 +276,7 @@ func (f *fctx) genDataWith(n parser.Node, recv expr, args []parser.Node) (expr, 
 	} else if len(args) > 1 {
 		f.errorf(n, "with takes keyword arguments")
 	}
-	recv.x = f.pinSimple(recv.src())
+	recv.x = f.pinX(recv.x)
 	nodes := make([]parser.Node, len(vr.value.members))
 	for i, m := range vr.value.members {
 		v, ok := byName[m]

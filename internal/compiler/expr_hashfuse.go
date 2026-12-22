@@ -188,9 +188,9 @@ func (f *fctx) genFusedIndexAssign(n *parser.CallNode) (expr, bool) {
 		return expr{}, false
 	}
 	recv := f.valueOf(f.genExpr(n.Receiver, nil))
-	recv.x = f.pinSimple(recv.src())
+	recv.x = f.pinX(recv.x)
 	key := f.valueOf(f.genExpr(args[0], nil))
-	key.x = f.pinSimple(key.src())
+	key.x = f.pinX(key.x)
 	return f.genFusedSlot(val, recv, ht, key, val.Name, callArgs(val)[0], func() expr {
 		f.noFuse = n
 		defer func() { f.noFuse = nil }()

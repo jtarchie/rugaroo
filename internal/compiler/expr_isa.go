@@ -69,7 +69,7 @@ func (f *fctx) unionIsA(n parser.Node, recv expr, u TUnion, cls *Class) ast.Expr
 	case len(tests) == 0:
 		return ast.NewIdent("false")
 	}
-	code := f.pinSimple(recv.src())
+	code := f.pinX(recv.x)
 	parts := make([]ast.Expr, 0, len(tests))
 	for _, g := range slices.Compact(tests) {
 		parts = append(parts, callOf(&ast.IndexExpr{X: id("rbIsA"), Index: goExpr(g)}, code))
@@ -92,7 +92,7 @@ func (f *fctx) isA(n parser.Node, recv expr, cls *Class) ast.Expr {
 	}
 	t := recv.typ
 	if o, ok := t.(TOpt); ok {
-		recv.x = f.pinSimple(recv.src())
+		recv.x = f.pinX(recv.x)
 		inner := f.isA(n, withDeref(recv.x, o, expr{typ: o.Elem}), cls)
 		return &ast.ParenExpr{X: &ast.BinaryExpr{X: optNotNil(recv.x, o), Op: token.LAND, Y: inner}}
 	}
@@ -150,7 +150,7 @@ func (f *fctx) isA(n parser.Node, recv expr, cls *Class) ast.Expr {
 // anyIsA is is_a?(cls) on a value only the run time knows; a Bignum is an Integer to Ruby (decision 372).
 func (f *fctx) anyIsA(recv expr, cls *Class) ast.Expr {
 	if cls.Name == "Integer" && f.c.classes["Bignum"] != nil {
-		code := f.pinSimple(recv.src())
+		code := f.pinX(recv.x)
 		return &ast.ParenExpr{X: &ast.BinaryExpr{X: callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: ast.NewIdent("Integer")}, code), Op: token.LOR, Y: callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: ast.NewIdent("Bignum")}, code)}}
 	}
 	return callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: goExpr(f.c.isAGoType(cls))}, recv.x)

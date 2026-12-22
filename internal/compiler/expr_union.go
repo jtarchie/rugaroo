@@ -420,7 +420,7 @@ func (f *fctx) nilGuard(n parser.Node, recv expr, name string) expr {
 	elem := recv.typ.(TOpt).Elem
 	f.warn(n, "%s called on possibly-nil %s (raises NoMethodError on nil)", name, elem)
 	f.nilGuarded[n] = true
-	code := f.pinSimple(recv.src())
+	code := f.pinX(recv.x)
 	f.openIf(nil, optIsNil(code, recv.typ))
 	f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("rbNoMethod", "", strLit(name), ast.NewIdent("nil"), ast.NewIdent("false")))})
 	f.emit("}")
@@ -429,7 +429,7 @@ func (f *fctx) nilGuard(n parser.Node, recv expr, name string) expr {
 
 // nilFreeze is freeze/frozen?/dup/clone on a T?: nil's own answers (itself, true, itself), T's otherwise.
 func (f *fctx) nilFreeze(n parser.Node, recv expr, name string) expr {
-	rt := f.pinSimple(recv.src())
+	rt := f.pinX(recv.x)
 	inner := withDeref(rt, recv.typ, expr{typ: recv.typ.(TOpt).Elem})
 	if name == "frozen?" {
 		var e expr
