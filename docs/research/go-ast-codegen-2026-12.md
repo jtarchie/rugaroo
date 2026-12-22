@@ -158,22 +158,37 @@ the line buffer are gone. Signatures are built from parts, each type's text pars
 (`Compiler.typeNode`, copies handed out); forwarders pass one identifier per argument, so no declaration is
 written to the output as text and the text fallback fell from 1,620 declarations to 0 on stdlib_test.
 
-Against the text compiler (the commit before stage 0), code generation, median of 5:
+Against the text compiler (the commit before stage 0), after stages 8 and 9, code generation was 1-12% slower
+(object_test 10.0 s to 11.1 s, 005_word_count 380 ms to 426 ms) and peak RSS on object_test 1190 MB to 1420 MB. The
+gap was allocation, not work: on 005_word_count the compile's own CPU was lower than the text compiler's and the
+difference was the runtime mapping fresh heap (`madvise` under `allocSpan`); bytes allocated were up 12-26% and
+allocations 27-43%.
 
-| | text | now | |
-|---|---|---|---|
-| object_test | 10.0 s | 11.1 s | +11% |
-| stdlib_test | 4.82 s | 5.17 s | +7% |
-| 116_cuba_web | 3.43 s | 3.46 s | +1% |
-| 005_word_count | 380 ms | 426 ms | +12% |
+The allocation batch (14 commits, each with its numbers in its message) took object_test from 5403 MB and 96.8 M
+allocations to about 3900 MB and 72 M (the text compiler: 4271 MB, 67.5 M):
 
-The gap is allocation, not work: on 005_word_count the compile's own CPU is lower than the text compiler's (1.90 s
-against 2.33 s over 12 runs) and the difference is the runtime mapping fresh heap (`madvise` under `allocSpan`,
-83 ms more per run). Bytes allocated are up 12-26% and allocations 27-43% (object_test 4.3 GB to 5.4 GB, 66 M to
-94 M); peak RSS on object_test 1190 MB to 1420 MB. Where it goes on object_test: dynamic wrapper bodies are
-generated as nodes and then rendered to text (659 MB to 920 MB), the statement buffer's items (130 MB; `stmtItem`
-is 104 bytes, and `closer`, `note` and `segs` are rarely set), probes building nodes that are thrown away
-(160 MB to 190 MB), and the output stage's deep copy. Those are the levers left, in that order.
+- statement side: the renderer appends to one buffer and wrapper bodies render into a reused scratch; `stmtItem`
+  104 to 56 bytes; one `fctx` reused for every wrapper body (the largest single cut, 524 MB); the most-used names,
+  digits and `len(args)` are one shared node each (nothing writes to an unplaced node before the output stage's
+  copy); a call and its argument list are one allocation; heads built from parts.
+- output side: a node unit is copied once and placed in place, not copied by the placer and again by the cloner;
+  the resolver keeps one name stack per identifier instead of a scope map per block and replaces the parser's own
+  resolution pass for text batches; the placer reuses its line-table scratch; `publicEntries` is an iterator.
+
+| code generation, median of 5 | text | before the batch | after | against text |
+|---|---|---|---|---|
+| object_test | 10.01 s | 10.97 s | 10.26 s | +2.5% |
+| stdlib_test | 4.65 s | 5.11 s | 4.84 s | +4% |
+| 116_cuba_web | 3.29 s | 3.46 s | 3.39 s | +3% |
+| 005_word_count | 385 ms | 424 ms | 414 ms | +7% (29 ms) |
+
+Peak RSS on object_test: text 1160-1245 MB, before 1420 MB, after 1080-1180 MB.
+
+What is left of the gap is the node count itself (14% more allocations than text on object_test). Tried and
+dropped for showing nothing in time: a non-allocating ancestor check (`Class.allAncestors` is 14% of allocation
+counts in both compilers), stack buffers for the renderers (worse), sharing more names. Not attempted: parsing the
+prelude's Go lazily (005_word_count parses 3,242 declarations to keep 521, about 12% of its allocation, in both
+compilers), which needs the pruner's index to work without parsed declarations.
 
 Text by design, not to be converted: Go type names (`goType`), wrapper bodies until emission, messages, map keys,
 package var text, the prelude's Go files.
