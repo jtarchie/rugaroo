@@ -116,6 +116,8 @@ A real but small gain, for a small change.
 
 ## Recommendation
 
+*Item 1 is built: decision 588.*
+
 1. **Index loop in the Array copies.** In `specializeSelf`, when the copy is for `Array` and the program has not defined its own `Array#each`, emit `for i := 0; i < len(self.s); i++` for a range over `self.Each()`. The guard matters: MRI's `Enumerable#inject` on an Array does call a redefined `each` (unlike `count` and `sum`, which are C on Array; decision 402). It re-reads the length each step, as `Array_Each` does, so a block that changes the receiver sees what it sees today. It needs a new decision and a test with an overridden `Array#each`. Expected: 0 to −7% on the benchmarks, up to −43% on an `inject`-heavy loop.
 2. **Lazy prelude Go parse**, for compile time. Separate change; it would have helped the text compiler equally.
 3. **Nothing else from this list.** Dedupe, peephole, in-process type-check and a general block inliner each measured at or near zero.

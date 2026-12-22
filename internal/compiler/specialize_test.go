@@ -59,3 +59,30 @@ func main() {
 		t.Errorf("copy has no frame label: %v", labels)
 	}
 }
+
+func TestSpecializeIndexLoop(t *testing.T) {
+	const head = "package main\n\ntype Array[E comparable] struct{ s []E }\n\n"
+	const fold = "func Enumerable_Fold[Self Enumerable_Self[Self, E], E comparable](self Self, blk func(E)) {\n\tfor x := range self.Each() {\n\t\tblk(x)\n\t}\n}\n\nfunc main() { Enumerable_Fold[*Array[int], int](nil, nil) }\n"
+	for each, want := range map[string]string{
+		"func Array_Each[E comparable](self *Array[E]) []E { return self.s }\n\n": "for rbI_ := 0; ; rbI_++ {\n\t\tif rbI_ >= len(self.s) {\n\t\t\tbreak\n\t\t}\n\t\tx := self.s[rbI_]\n\t\tblk(x)",
+		"func Array_Each[E comparable](self *Array[E]) []E { return nil }\n\n":    "for x := range self.Each() {", // a program's own each: called
+	} {
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, "main.go", head+each+fold, parser.ParseComments)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = specializeSelf(fset, f, map[string]string{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		err = format.Node(&buf, fset, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("missing %q in\n%s", want, buf.String())
+		}
+	}
+}

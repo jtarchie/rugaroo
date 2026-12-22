@@ -3774,4 +3774,28 @@ module ArrayTests
       assert_equal [1, 2, 3, 4], ys
     end
   end
+
+  class ArrayEnumerableMutatingBlockTest < Minitest::Test
+    def test_block_that_changes_the_receiver
+      xs = [1, 2, 3]
+      total = xs.inject(0) do |acc, x|
+        xs << 9 if xs.size < 5
+        acc + x
+      end
+      assert_equal 24, total
+      ys = [1, 2, 3, 4]
+      seen = [] #: Array[Integer]
+      ys.each_with_object(seen) do |x, out|
+        ys.clear if x == 2
+        out << x
+      end
+      assert_equal [1, 2], seen
+      zs = [1, 2, 3]
+      parts = zs.partition do |x|
+        zs.pop if x == 1
+        x.odd?
+      end
+      assert_equal [[1], [2]], parts
+    end
+  end
 end

@@ -16,6 +16,7 @@ type specializer struct {
 	elemCons map[string]string // a single-parameter generic type's constraint: Array -> comparable
 	made     map[string]bool
 	queue    []specReq
+	ownEach  bool // Array_Each is the prelude's body
 }
 
 type specReq struct{ gen, name, container string }
@@ -25,6 +26,9 @@ func specializeSelf(fset *token.FileSet, f *ast.File, labels map[string]string) 
 	s := &specializer{gens: map[string]*ast.FuncDecl{}, elemCons: map[string]string{}, made: map[string]bool{}}
 	for _, d := range f.Decls {
 		s.index(d)
+		if fd, ok := d.(*ast.FuncDecl); ok && fd.Recv == nil && fd.Name.Name == "Array_Each" && fd.Body != nil {
+			s.ownEach = readsElems(fd.Body)
+		}
 	}
 	for _, d := range f.Decls {
 		s.rewrite(d)
@@ -38,6 +42,9 @@ func specializeSelf(fset *token.FileSet, f *ast.File, labels map[string]string) 
 		d, err := specCopy(fset, f, s.gens[r.gen], r.name, r.container, i)
 		if err != nil {
 			return err
+		}
+		if fd := d.Decls[0].(*ast.FuncDecl); r.container == "Array" && s.ownEach && blockLoopHelpers[r.name] != "Each" { //nolint:forcetypeassert // specCopy parsed a FuncDecl
+			indexLoops(fd)
 		}
 		s.rewrite(d.Decls[0])
 		merge(f, d)
@@ -219,4 +226,79 @@ func printDecl(fset *token.FileSet, d ast.Node, comments []*ast.CommentGroup) ([
 	buf.WriteString("package main\n")
 	err := printer.Fprint(&buf, fset, &printer.CommentedNode{Node: d, Comments: comments})
 	return buf.Bytes(), err
+}
+
+// readsElems: body reads self.s, which only the prelude's Go can; a program's own `def each` cannot, and every Enumerable method must then call it, as in MRI.
+func readsElems(body *ast.BlockStmt) bool {
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "s" && isIdent(sel.X, "self") {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
+// indexLoops: behind `range self.Each()` each element costs an iterator closure and a yield closure Go does not always inline (decision 588).
+func indexLoops(d *ast.FuncDecl) {
+	if d.Body == nil || len(d.Type.Params.List) == 0 || len(d.Type.Params.List[0].Names) != 1 || d.Type.Params.List[0].Names[0].Name != "self" {
+		return
+	}
+	list := func(l []ast.Stmt) {
+		for i := range l {
+			l[i] = indexLoop(l[i])
+		}
+	}
+	ast.Inspect(d.Body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.BlockStmt:
+			list(n.List)
+		case *ast.CaseClause:
+			list(n.Body)
+		case *ast.CommClause:
+			list(n.Body)
+		case *ast.LabeledStmt:
+			n.Stmt = indexLoop(n.Stmt)
+		}
+		return true
+	})
+}
+
+// indexLoop re-reads the length each step, as Array#each does: the block may grow or clear the receiver.
+func indexLoop(s ast.Stmt) ast.Stmt {
+	r, ok := s.(*ast.RangeStmt)
+	if !ok || r.Tok != token.DEFINE || r.Value != nil {
+		return s
+	}
+	x, ok := r.Key.(*ast.Ident)
+	if !ok || x.Name == "_" {
+		return s
+	}
+	c, ok := r.X.(*ast.CallExpr)
+	if !ok || len(c.Args) != 0 || len(r.Body.List) == 0 {
+		return s
+	}
+	switch r.Body.List[len(r.Body.List)-1].(type) {
+	case *ast.ReturnStmt, *ast.BranchStmt: // one element at most (`first`): as a plain for, the generated code's lint calls it a loop that never loops
+		return s
+	}
+	sel, ok := c.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "Each" || !isIdent(sel.X, "self") {
+		return s
+	}
+	p := r.For
+	id := func(name string) *ast.Ident { return &ast.Ident{NamePos: p, Name: name} }
+	elems := func() ast.Expr { return &ast.SelectorExpr{X: id("self"), Sel: id("s")} }
+	const i = "rbI_"
+	bind := &ast.AssignStmt{Lhs: []ast.Expr{x}, TokPos: p, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.IndexExpr{X: elems(), Lbrack: p, Index: id(i), Rbrack: p}}}
+	past := &ast.BinaryExpr{X: id(i), OpPos: p, Op: token.GEQ, Y: &ast.CallExpr{Fun: id("len"), Lparen: p, Args: []ast.Expr{elems()}, Rparen: p}}
+	stop := &ast.IfStmt{If: p, Cond: past, Body: &ast.BlockStmt{Lbrace: p, List: []ast.Stmt{&ast.BranchStmt{TokPos: p, Tok: token.BREAK}}, Rbrace: p}}
+	r.Body.List = append([]ast.Stmt{stop, bind}, r.Body.List...) // not a loop condition: the generated code's intrange lint would ask for `range len`, which reads the length once
+	return &ast.ForStmt{
+		For:  p,
+		Init: &ast.AssignStmt{Lhs: []ast.Expr{id(i)}, TokPos: p, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.BasicLit{ValuePos: p, Kind: token.INT, Value: "0"}}},
+		Post: &ast.IncDecStmt{X: id(i), TokPos: p, Tok: token.INC},
+		Body: r.Body,
+	}
 }
