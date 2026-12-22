@@ -220,65 +220,66 @@ func descVisibility(desc *Class, field string, has func(*Method) bool, extra ...
 // class value and Module#=== read these instead of reflect (decision 82).
 // Each piece is kept only where selected (decision 49).
 func (c *Compiler) emitClassMeta() {
-	id := func(name string) int { return c.classID(c.classes[name]) }
-	c.w("const (\n\trbNilClassID = %d\n\trbProcClassID = %d\n)\n\n", id("NilClass"), id("Proc"))
-	names := make([]string, 0, len(c.classList))
-	ancestry := make([]string, 0, len(c.classList))
-	refs := make([]string, 0, len(c.classList))
-	kernelInspect := make([]string, 0, len(c.classList))
+	cid := func(name string) int { return c.classID(c.classes[name]) }
+	itoa := func(n int) ast.Expr { return intLit(strconv.Itoa(n)) }
+	c.decl(constGroup([]string{"rbNilClassID", "rbProcClassID"}, xs(itoa(cid("NilClass")), itoa(cid("Proc")))), false, "")
+	names := make([]ast.Expr, 0, len(c.classList))
+	ancestry := make([]ast.Expr, 0, len(c.classList))
+	refs := make([]ast.Expr, 0, len(c.classList))
+	kernelInspect := make([]ast.Expr, 0, len(c.classList))
 	for _, cls := range c.classList {
 		e := cls.lookup("inspect") // Kernel's: an object's inspect carries a container's rbSeen into its ivars
-		kernelInspect = append(kernelInspect, strconv.FormatBool((cls.isStruct() || cls.RubyName == "Object") && !cls.IsModule && e != nil && e.Owner == c.classes["Kernel"]))
-		names = append(names, strconv.Quote(cls.displayName()))
-		var ids []string
+		kernelInspect = append(kernelInspect, id(strconv.FormatBool((cls.isStruct() || cls.RubyName == "Object") && !cls.IsModule && e != nil && e.Owner == c.classes["Kernel"])))
+		names = append(names, strLit(cls.displayName()))
+		var ids []ast.Expr
 		for _, k := range c.classList {
 			if !k.universal && cls.isSubclassOf(k) {
-				ids = append(ids, strconv.Itoa(c.classID(k)))
+				ids = append(ids, itoa(c.classID(k)))
 			}
 		}
-		ancestry = append(ancestry, "{"+strings.Join(ids, ", ")+"}")
-		refs = append(refs, strconv.FormatBool(c.emitClassID(cls)))
+		ancestry = append(ancestry, &ast.CompositeLit{Elts: ids})
+		refs = append(refs, id(strconv.FormatBool(c.emitClassID(cls))))
 	}
-	c.w("var rbClassNames = [...]string{%s}\n\n", strings.Join(names, ", "))
-	c.w("var rbAncestry = [...][]int{%s}\n\n", strings.Join(ancestry, ", "))
-	// a table, not a marker method: a `_Ref()` on every pointer class was 11k of the test programs' functions (decision 89)
-	c.w("var rbClassRefs = [...]bool{%s}\n\n", strings.Join(refs, ", "))
-	c.w("var rbKernelInspect = [...]bool{%s}\n\n", strings.Join(kernelInspect, ", "))
-	c.w("func rbRubyClassID(id int) int {\n\tswitch id {\n") // a generic instance is its template to Ruby (decision 308)
+	c.decl(varDeclOf("rbClassNames", nil, tableLit("string", names)), true, "")
+	c.decl(varDeclOf("rbAncestry", nil, tableLit("[]int", ancestry)), true, "")
+	// a table, not a marker method: a _Ref() on every pointer class was 11k of the test programs' functions (decision 89)
+	c.decl(varDeclOf("rbClassRefs", nil, tableLit("bool", refs)), true, "")
+	c.decl(varDeclOf("rbKernelInspect", nil, tableLit("bool", kernelInspect)), true, "")
+	var arms []ast.Stmt // a generic instance is its template to Ruby (decision 308)
 	for _, cls := range c.classList {
 		if len(cls.instances) > 0 {
-			ids := make([]string, len(cls.instances))
+			ids := make([]ast.Expr, len(cls.instances))
 			for i, inst := range cls.instances {
-				ids[i] = strconv.Itoa(c.classID(inst))
+				ids[i] = itoa(c.classID(inst))
 			}
-			c.w("\tcase %s:\n\t\treturn %d\n", strings.Join(ids, ", "), c.classID(cls))
+			arms = append(arms, caseOf(ids, retX(itoa(c.classID(cls)))))
 		}
 	}
-	c.w("\tdefault: // gocritic rejects the one-case switch\n\t\treturn id\n\t}\n}\n\n")
+	arms = append(arms, &notedStmt{Stmt: caseOf(nil, retX(id("id"))), note: "// gocritic rejects the one-case switch"})
+	c.decl(funcOf("", "rbRubyClassID", "", "id int", "int", &ast.SwitchStmt{Tag: id("id"), Body: &ast.BlockStmt{List: arms}}), false, "")
 	array := c.classID(c.classes["Array"])
 	for n := 2; n <= maxTuple; n++ { // every arity, as emitTuples
 		tps := make([]string, n)
 		for i := range n {
 			tps[i] = fmt.Sprintf("T%d", i)
 		}
-		c.w("func (Tuple%d[%s]) _ClassID() int { return %d }\n\n", n, strings.Join(tps, ", "), array)
+		c.decl(funcOf(fmt.Sprintf("(Tuple%d[%s])", n, strings.Join(tps, ", ")), "_ClassID", "", "", "int", retX(itoa(array))), true, "")
 	}
 }
 
-// emitProcTables emits rbIsProc and rbDyn_procCall last, once kept code has stopped growing: their cases are the Proc
-// types kept code makes (decision 431). Func types carry no methods, so a type switch lists them.
+// emitProcTables emits rbIsProc and rbDyn_procCall last, once kept code has stopped growing: their cases are the Proc types kept code makes (decision 431). Func types carry no methods, so a type switch lists them.
 func (c *Compiler) emitProcTables() {
-	c.w("func rbIsProc(a any) bool {\n")
 	if procs := c.keptProcs(); len(procs) > 0 {
-		c.w("\tswitch a.(type) {\n")
+		arms := make([]ast.Stmt, 0, len(procs)+1)
 		for _, p := range procs { // one case each, so the pruner can drop the unused (decision 49)
-			c.w("\tcase %s:\n\t\treturn true\n", p)
+			arms = append(arms, caseOf(typesX(p), retX(id("true"))))
 		}
-		c.w("\tdefault: // gocritic rejects the one-case switch pruning can leave\n\t\treturn false\n\t}\n}\n\n")
+		arms = append(arms, &notedStmt{Stmt: caseOf(nil, retX(id("false"))), note: "// gocritic rejects the one-case switch pruning can leave"})
+		c.decl(funcOf("", "rbIsProc", "", "a any", "bool", typeSwitch("", id("a"), arms...)), false, "")
 		c.emitDynProcCall(procs)
 		return
 	}
-	c.w("\treturn false\n}\n\n")
+	c.decl(funcOf("", "rbIsProc", "", "a any", "bool", retX(id("false"))), false, "")
 	c.emitDynProcCall(nil)
 }
 
@@ -306,14 +307,15 @@ func (c *Compiler) keptProcs() []string {
 	return out
 }
 
-// emitDynProcCall emits rbDyn_procCall: `call` on a Proc held untyped, switching over the program's Proc types (amends decision 47).
+// emitDynProcCall emits rbDyn_procCall: call on a Proc held untyped, switching over the program's Proc types (amends decision 47).
 func (c *Compiler) emitDynProcCall(procs []string) {
-	c.w("func rbDyn_procCall(recv any, args []any) (any, bool) {\n")
-	c.w("\tswitch p := recv.(type) {\n")
-	for _, p := range procs {
-		t := c.procFuncs[p]
-		if t.Self == nil && t.Rest && len(t.Params) == 1 && isAny(t.Params[0]) && isAny(t.Ret) { // a gem's `(*untyped)` block (decision 250)
-			c.w("\tcase %s:\n\t\treturn (*p)(args...), true\n", p)
+	p, args, tru := id("p"), id("args"), id("true")
+	var arms []ast.Stmt
+	for _, ps := range procs {
+		t := c.procFuncs[ps]
+		fn := &ast.ParenExpr{X: &ast.StarExpr{X: p}}
+		if t.Self == nil && t.Rest && len(t.Params) == 1 && isAny(t.Params[0]) && isAny(t.Ret) { // a gem's (*untyped) block (decision 250)
+			arms = append(arms, caseOf(typesX(ps), retX(spreadCall(fn, args), tru)))
 			continue
 		}
 		if t.Self != nil || slices.ContainsFunc(t.Params, isVoid) || t.Rest && len(t.Params) == 0 {
@@ -323,38 +325,42 @@ func (c *Compiler) emitDynProcCall(procs []string) {
 		if t.Rest {
 			fixed--
 		}
-		args := make([]string, fixed)
+		cargs := make([]ast.Expr, fixed)
 		for i, pt := range t.Params[:fixed] {
-			args[i] = goRender(c.dynArg(pt, i))
+			cargs[i] = c.dynArg(pt, i)
 		}
 		least, most := fixed, fixed
-		if n, ok := c.procMinArity[p]; ok { // a gem lambda's optional params, nil when not given (decision 416)
+		if n, ok := c.procMinArity[ps]; ok { // a gem lambda's optional params, nil when not given (decision 416)
 			least = n
 		}
-		if t.Rest { // `-> s, *args { }` (net-ftp's fixture handlers, decision 416): the rest after the fixed ones
+		var call ast.Expr = callOf(fn, cargs...)
+		if t.Rest { // -> s, *args { } (net-ftp's fixture handlers, decision 416): the rest after the fixed ones
 			et := t.Params[fixed]
-			args = append(args, fmt.Sprintf("rbRest[%s](args, %d, %q)...", c.goType(et), fixed, et.String()))
+			call = spreadCall(fn, append(cargs, goCall("rbRest", "["+c.goType(et)+"]", args, intLit(strconv.Itoa(fixed)), strLit(et.String())))...)
 			most = -1
 		}
-		call := "(*p)(" + strings.Join(args, ", ") + ")"
-		c.w("\tcase %s:\n\t\trbArity(len(args), %d, %d)\n", p, least, most)
+		body := []ast.Stmt{exprS(goCall("rbArity", "", goCall("len", "", args), intLit(strconv.Itoa(least)), intLit(strconv.Itoa(most))))}
 		switch {
 		case isVoid(t.Ret):
-			c.w("\t\t%s\n\t\treturn nil, true\n", call)
+			body = append(body, exprS(call), retX(id("nil"), tru))
 		case isOpt(t.Ret):
-			c.w("\t\treturn %s, true\n", c.optAny(call, t.Ret))
+			body = append(body, retX(goExpr(c.optAny(goRender(call), t.Ret)), tru))
 		default:
-			c.w("\t\treturn %s, true\n", call)
+			body = append(body, retX(call, tru))
 		}
+		arms = append(arms, caseOf(typesX(ps), body...))
 	}
-	c.w("\tdefault: // gocritic rejects the one-case switch pruning can leave\n\t\treturn nil, false\n\t}\n}\n\n")
+	arms = append(arms, &notedStmt{Stmt: caseOf(nil, retX(id("nil"), id("false"))), note: "// gocritic rejects the one-case switch pruning can leave"})
+	c.decl(funcOf("", "rbDyn_procCall", "", "recv any, args []any", "(any, bool)", typeSwitch("p", id("recv"), arms...)), false, "")
 }
 
 // emitClassID emits cls's _ClassID and reports whether its values are pointers, whose address is their identity (rbClassRefs: #inspect, object_id).
 func (c *Compiler) emitClassID(cls *Class) bool {
+	itoa := func(n int) ast.Expr { return intLit(strconv.Itoa(n)) }
 	if cls.universal && !cls.IsModule { // Object.new, BasicObject.new and main: heap objects of their own (#56)
-		c.w("func (*%s) _ClassID() int { return %d }\n\n", cls.Name, c.classID(cls))
-		c.w("func (self *%s) _Dup() any { dup := *self; return &dup }\n\n", cls.Name)
+		c.decl(funcOf("(*"+cls.Name+")", "_ClassID", "", "", "int", retX(itoa(c.classID(cls)))), true, "")
+		dup := id("dup")
+		c.decl(funcOf("(self *"+cls.Name+")", "_Dup", "", "", "any", define(xs(dup), &ast.StarExpr{X: id("self")}), retX(addr(dup))), true, "")
 		return true
 	}
 	if cls.IsModule || cls.universal || cls.GoType == "" && !cls.isStruct() {
@@ -362,11 +368,10 @@ func (c *Compiler) emitClassID(cls *Class) bool {
 	}
 	recv := c.recvType(cls)
 	if cls == c.classes["Boolean"] { // a metaclass shares its class's RubyName, so compare the class itself
-		c.w("func (self Boolean) _ClassID() int {\n\tif self {\n\t\treturn %d\n\t}\n\treturn %d\n}\n\n",
-			c.classID(c.classes["TrueClass"]), c.classID(c.classes["FalseClass"]))
+		c.decl(funcOf("(self Boolean)", "_ClassID", "", "", "int", ifThen(nil, id("self"), retX(itoa(c.classID(c.classes["TrueClass"])))), retX(itoa(c.classID(c.classes["FalseClass"])))), false, "")
 		return false
 	}
-	c.w("func (self %s) _ClassID() int { return %d }\n\n", recv, c.classID(c.shownClass(cls)))
+	c.decl(funcOf("(self "+recv+")", "_ClassID", "", "", "int", retX(itoa(c.classID(c.shownClass(cls))))), true, "")
 	return strings.HasPrefix(recv, "*")
 }
 
@@ -442,19 +447,18 @@ func (c *Compiler) objFreeze() bool {
 // emitFrozenFlag emits rbObjFrozenFlag: the frozen flag of a struct object, by its concrete class (a switch Go compiles
 // to a search on the type hash), or nil for anything else, which Kernel#freeze leaves as it is.
 func (c *Compiler) emitFrozenFlag() {
-	c.w("func rbObjFrozenFlag(a any) *bool {\n")
-	var cases []string
+	var body, arms []ast.Stmt
 	if c.objFreeze() {
 		for _, cls := range c.classList {
 			if cls.isStruct() && !cls.universal && !cls.IsModule && len(cls.TypeParams) == 0 && len(cls.root().TypeParams) == 0 && !cls.hashBase && !cls.byValue {
-				cases = append(cases, fmt.Sprintf("\tcase *%s:\n\t\treturn &v.%s\n", cls.Name, frozenField))
+				arms = append(arms, caseOf(typesX("*"+cls.Name), retX(addr(selX(id("v"), frozenField)))))
 			}
 		}
 	}
-	if len(cases) > 0 {
-		c.w("\tswitch v := a.(type) {\n%s\t}\n", strings.Join(cases, ""))
+	if len(arms) > 0 {
+		body = append(body, typeSwitch("v", id("a"), arms...))
 	}
-	c.w("\treturn nil\n}\n\n")
+	c.decl(funcOf("", "rbObjFrozenFlag", "", "a any", "*bool", append(body, retX(id("nil")))...), false, "")
 }
 
 // emitModIsA emits rbHasIsA_Mod for each module runtimeModuleIsA tested an untyped value against: a class-ID switch

@@ -148,13 +148,31 @@ func printDeclNode(d ast.Decl, oneLine bool, note string) string {
 		g := *d
 		g.TokPos = at
 		g.Specs = make([]ast.Spec, len(d.Specs))
+		if d.Lparen.IsValid() { // a group: one spec per line
+			g.Lparen = at
+		}
 		for i, s := range d.Specs {
 			g.Specs[i] = s
+			if vs, ok := s.(*ast.ValueSpec); ok && d.Lparen.IsValid() {
+				v := *vs
+				name := *vs.Names[0]
+				name.NamePos = p.next()
+				v.Names = append([]*ast.Ident{&name}, vs.Names[1:]...)
+				g.Specs[i] = &v
+			}
 			if ts, ok := s.(*ast.TypeSpec); ok {
 				t := *ts
 				t.Type = p.fields(ts.Type, at, oneLine)
 				g.Specs[i] = &t
 			}
+			if vs, ok := g.Specs[i].(*ast.ValueSpec); ok && len(vs.Values) > 0 {
+				v := *vs
+				v.Values = p.exprs(vs.Values)
+				g.Specs[i] = &v
+			}
+		}
+		if d.Lparen.IsValid() {
+			g.Rparen = p.next()
 		}
 		out = &g
 	}
@@ -240,6 +258,12 @@ func declSize(d ast.Decl) int {
 	case *ast.GenDecl:
 		n := 0
 		for _, s := range d.Specs {
+			n++
+			if vs, ok := s.(*ast.ValueSpec); ok {
+				for _, v := range vs.Values {
+					n += exprSize(v)
+				}
+			}
 			if ts, ok := s.(*ast.TypeSpec); ok {
 				switch t := ts.Type.(type) {
 				case *ast.StructType:
@@ -298,4 +322,109 @@ func oneLineTypes(x ast.Node, at token.Pos) {
 		}
 		return true
 	})
+}
+
+func id(s string) *ast.Ident { return ast.NewIdent(s) }
+
+func exprS(x ast.Expr) ast.Stmt { return &ast.ExprStmt{X: x} }
+
+func define(lhs []ast.Expr, rhs ...ast.Expr) *ast.AssignStmt {
+	return &ast.AssignStmt{Lhs: lhs, Tok: token.DEFINE, Rhs: rhs}
+}
+
+func assign(lhs []ast.Expr, rhs ...ast.Expr) *ast.AssignStmt {
+	return &ast.AssignStmt{Lhs: lhs, Tok: token.ASSIGN, Rhs: rhs}
+}
+
+func xs(x ...ast.Expr) []ast.Expr { return x }
+
+func isNilX(x ast.Expr) ast.Expr { return &ast.BinaryExpr{X: x, Op: token.EQL, Y: id("nil")} }
+func notX(x ast.Expr) ast.Expr   { return &ast.UnaryExpr{Op: token.NOT, X: x} }
+func addr(x ast.Expr) ast.Expr   { return &ast.UnaryExpr{Op: token.AND, X: x} }
+
+// typeSwitch is switch bind := x.(type) (switch x.(type) when bind is "").
+func typeSwitch(bind string, x ast.Expr, clauses ...ast.Stmt) *ast.TypeSwitchStmt {
+	a := exprS(&ast.TypeAssertExpr{X: x})
+	if bind != "" {
+		a = define(xs(id(bind)), &ast.TypeAssertExpr{X: x})
+	}
+	return &ast.TypeSwitchStmt{Assign: a, Body: &ast.BlockStmt{List: clauses}}
+}
+
+// caseOf is a case clause; no types is default.
+func caseOf(types []ast.Expr, body ...ast.Stmt) *ast.CaseClause {
+	return &ast.CaseClause{List: types, Body: body}
+}
+
+// typesX are Go types written as text.
+func typesX(ss ...string) []ast.Expr {
+	out := make([]ast.Expr, len(ss))
+	for i, s := range ss {
+		out[i] = typeX(s)
+	}
+	return out
+}
+
+// constGroup is const ( name = value ... ), one per line; Lparen only marks it a group for printDeclNode.
+func constGroup(names []string, values []ast.Expr) *ast.GenDecl {
+	g := &ast.GenDecl{Tok: token.CONST, Lparen: 1}
+	for i, n := range names {
+		g.Specs = append(g.Specs, &ast.ValueSpec{Names: []*ast.Ident{id(n)}, Values: []ast.Expr{values[i]}})
+	}
+	return g
+}
+
+// tableLit is [...]elem{elts}.
+func tableLit(elem string, elts []ast.Expr) ast.Expr {
+	return &ast.CompositeLit{Type: &ast.ArrayType{Len: &ast.Ellipsis{}, Elt: typeX(elem)}, Elts: elts}
+}
+
+// multiLine as a composite literal's Lbrace asks the placer for one element per line.
+const multiLine = token.Pos(-2)
+
+// linesLit is typ{elts} with one element per line.
+func linesLit(typ ast.Expr, elts []ast.Expr) *ast.CompositeLit {
+	return &ast.CompositeLit{Type: typ, Lbrace: multiLine, Elts: elts}
+}
+
+// aliasOf is type name[tparams] = typ.
+func aliasOf(name, tparams string, typ ast.Expr) *ast.GenDecl {
+	g := typeDecl(name, tparams, typ)
+	g.Specs[0].(*ast.TypeSpec).Assign = 1
+	return g
+}
+
+// blockLit is a func literal (sig as "(a A) R") whose statements print one per line.
+func blockLit(sig string, body ...ast.Stmt) *ast.FuncLit {
+	ft, ok := goExpr("func" + sig).(*ast.FuncType)
+	if !ok {
+		panic("rugaroo: blockLit: not a signature: " + sig)
+	}
+	return &ast.FuncLit{Type: ft, Body: &ast.BlockStmt{Lbrace: builtBlock, List: body}}
+}
+
+// exprSize is the lines x's literals can span: func literal bodies and composite elements.
+func exprSize(x ast.Expr) int {
+	n := 0
+	ast.Inspect(x, func(nd ast.Node) bool {
+		switch nd := nd.(type) {
+		case *ast.FuncLit:
+			n += stmtsSize(nd.Body.List) + 1
+			return false // its statements may be custom nodes Inspect cannot walk
+		case *ast.CompositeLit:
+			n += len(nd.Elts) + 1
+		}
+		return true
+	})
+	return n
+}
+
+// eltsOf parses element texts (key: value or {a, b}) as typ's composite elements.
+func eltsOf(typ string, elts []string) []ast.Expr {
+	x, err := goparser.ParseExpr(typ + "{" + strings.Join(elts, ", ") + "}")
+	if err != nil {
+		panic("rugaroo: eltsOf: " + err.Error())
+	}
+	noPos(x)
+	return x.(*ast.CompositeLit).Elts
 }

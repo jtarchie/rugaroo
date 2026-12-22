@@ -197,9 +197,9 @@ func (c *Compiler) emitConst(k *Const) {
 	}
 	c.lineDirective(k.File, k.Line)
 	c.checkReopens(k)
-	c.w("var %s %s\n\n", k.GoName, c.goType(c.constType(k)))
+	c.decl(varDeclOf(k.GoName, typeX(c.goType(c.constType(k))), nil), true, "")
 	if k.guarded {
-		c.w("var %s bool\n\n", goRender(constSet(k)))
+		c.decl(varDeclOf(goRender(constSet(k)), id("bool"), nil), true, "")
 	}
 }
 
@@ -286,20 +286,17 @@ func (c *Compiler) emitConstTable(cls *Class) {
 		fields = append(fields, c.descLists(desc)...)
 	}
 	fields = append(fields, c.descMethodTables(cls, desc)...)
-	c.w("var %s_desc = rbClassDesc{\n", cls.Name)
-	for _, f := range fields {
-		if f != "" {
-			c.w("\t%s,\n", f)
-		}
-	}
-	c.w("}\n\n")
-	c.w("func (self *%s) _Desc() *rbClassDesc { return &%s_desc }\n\n", cls.Name, cls.Name)
+	fields = slices.DeleteFunc(fields, func(f string) bool { return f == "" })
+	c.decl(varDeclOf(cls.Name+"_desc", nil, linesLit(id("rbClassDesc"), eltsOf("rbClassDesc", fields))), false, "")
+	recv := "(self *" + cls.Name + ")"
+	c.decl(funcOf(recv, "_Desc", "", "", "*rbClassDesc", retX(addr(id(cls.Name+"_desc")))), true, "")
+	noConsts := funcOf(recv, "_Consts", "", "string", "[]rbConst", retX(id("nil")))
 	if desc == nil {
-		c.w("func (self *%s) _Consts(string) []rbConst { return nil }\n\n", cls.Name)
+		c.decl(noConsts, true, "")
 		return
 	}
 	if flag := c.evalDefFlag(desc); flag != "" {
-		c.w("var %s bool\n\n", flag)
+		c.decl(varDeclOf(flag, id("bool"), nil), true, "")
 	}
 	// One name's entries come from a switch, so const_get does not build the whole table per lookup (decision 332);
 	// "" is the whole table, for constants and the like.
@@ -324,16 +321,12 @@ func (c *Compiler) emitConstTable(cls *Class) {
 		}
 	}
 	if len(all) == 0 {
-		c.w("func (self *%s) _Consts(string) []rbConst { return nil }\n\n", cls.Name)
+		c.decl(noConsts, true, "")
 		return
 	}
-	c.w("func (self *%s) _Consts(name string) []rbConst {\n\tswitch name {\n\tcase \"\":\n\t\treturn []rbConst{\n", cls.Name)
-	for _, e := range all {
-		c.w("\t\t\t%s,\n", e)
-	}
-	c.w("\t\t}\n")
+	arms := []ast.Stmt{caseOf(xs(strLit("")), retX(linesLit(typeX("[]rbConst"), eltsOf("[]rbConst", all))))}
 	for _, n := range names {
-		c.w("\tcase %q:\n\t\treturn []rbConst{%s}\n", n, strings.Join(byName[n], ", "))
+		arms = append(arms, caseOf(xs(strLit(n)), retX(&ast.CompositeLit{Type: typeX("[]rbConst"), Elts: eltsOf("[]rbConst", byName[n])})))
 	}
-	c.w("\t}\n\treturn nil\n}\n\n")
+	c.decl(funcOf(recv, "_Consts", "", "name string", "[]rbConst", &ast.SwitchStmt{Tag: id("name"), Body: &ast.BlockStmt{List: arms}}, retX(id("nil"))), false, "")
 }

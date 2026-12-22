@@ -2,9 +2,12 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
+	"go/token"
 	"hash/fnv"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -13,42 +16,64 @@ const maxTuple = 14
 
 // emitTuples emits every arity: the pruner keeps the ones kept code names (decision 432).
 func (c *Compiler) emitTuples() {
+	t, o, o2, ok, s, a := id("t"), id("o"), id("o2"), id("ok"), id("s"), id("a")
 	for n := 2; n <= maxTuple; n++ {
 		tps := make([]string, 0, n)
-		fields := make([]string, 0, n)
-		cmp := make([]string, 0, n)
-		vals, anys := make([]string, 0, n), make([]string, 0, n)
-		insp := make([]string, 0, n)
-		eq := make([]string, 0, n)
-		from := make([]string, 0, n)
-		plain := make([]string, 0, n)
+		fields := make([]*ast.Field, 0, n)
+		cmp := make([]ast.Stmt, 0, n+1)
+		vals, anys := make([]ast.Expr, 0, n), make([]ast.Expr, 0, n)
+		insp := make([]ast.Expr, 0, 2*n+1)
+		eq := make([]ast.Expr, 0, n)
+		from := make([]ast.Stmt, 0, n)
+		plain := make([]ast.Expr, 0, n)
 		for i := range n {
-			p := fmt.Sprintf("T%d", i)
-			plain = append(plain, "rbPlainKey["+p+"]()")
+			p, f := fmt.Sprintf("T%d", i), fmt.Sprintf("F%d", i)
+			plain = append(plain, goCall("rbPlainKey", "["+p+"]"))
 			tps = append(tps, p)
-			fields = append(fields, fmt.Sprintf("F%d %s", i, p))
-			cmp = append(cmp, fmt.Sprintf("if c := rbCmp(t.F%d, o.F%d); c != 0 {\n\t\treturn c\n\t}", i, i))
-			vals = append(vals, fmt.Sprintf("t.F%d", i))
-			anys = append(anys, fmt.Sprintf("rbUnbox(t.F%d)", i)) // a T? field (a *T box) reaches untyped as its value or nil, as an Array's does (decision 392)
-			insp = append(insp, fmt.Sprintf("rbInspect(t.F%d)", i))
-			eq = append(eq, fmt.Sprintf("rbEq(t.F%d, o2.F%d)", i, i))
-			from = append(from, fmt.Sprintf("\tif t.F%d, ok = rbConv[T%d](s[%d]); !ok {\n\t\treturn t, false\n\t}", i, i, i)) // elements convert as an Array's do
+			fields = append(fields, field(f, id(p)))
+			cv := id("c")
+			cmp = append(cmp, ifThen(define(xs(cv), goCall("rbCmp", "", selX(t, f), selX(o, f))), &ast.BinaryExpr{X: cv, Op: token.NEQ, Y: intLit("0")}, retX(cv)))
+			vals = append(vals, selX(t, f))
+			anys = append(anys, goCall("rbUnbox", "", selX(t, f))) // a T? field (a *T box) reaches untyped as its value or nil, as an Array's does (decision 392)
+			if i > 0 {
+				insp = append(insp, strLit(", "))
+			}
+			insp = append(insp, goCall("rbInspect", "", selX(t, f)))
+			eq = append(eq, goCall("rbEq", "", selX(t, f), selX(o2, f)))
+			from = append(from, &ast.IfStmt{Init: assign(xs(selX(t, f), ok), goCall("rbConv", "["+p+"]", &ast.IndexExpr{X: s, Index: intLit(strconv.Itoa(i))})), Cond: notX(ok), Body: &ast.BlockStmt{List: []ast.Stmt{retX(t, id("false"))}}}) // elements convert as an Array's do
 		}
 		name := fmt.Sprintf("Tuple%d", n)
-		c.w("type %s[%s comparable] struct {\n\t%s\n}\n\n", name, strings.Join(tps, ", "), strings.Join(fields, "\n\t"))
+		c.decl(typeDecl(name, "["+strings.Join(tps, ", ")+" comparable]", structOf(fields...)), false, "")
 		full := fmt.Sprintf("%s[%s]", name, strings.Join(tps, ", "))
-		c.w("func (t %s) Op_cmp(o %s) Integer {\n\t%s\n\treturn 0\n}\n\n", full, full, strings.Join(cmp, "\n\t"))
-		c.w("func (%s) rbCmpPair(t, o %s) Integer { return t.Op_cmp(o) }\n\n", full, full) // rbCmpFunc: no boxing per comparison
-		c.w("func (t %s) Inspect() String { return \"[\" + %s + \"]\" }\n\n", full, strings.Join(insp, ` + ", " + `))
-		c.w("func (t %s) ToS() String { return t.Inspect() }\n\n", full)
-		c.w("func (t %s) ToJson(state ...any) String { return rbJSONArray([]any{%s}, state) }\n\n", full, strings.Join(vals, ", "))
+		recv := "(t " + full + ")"
+		c.decl(funcOf(recv, "Op_cmp", "", "o "+full, "Integer", append(cmp, retX(intLit("0")))...), false, "")
+		c.decl(funcOf("("+full+")", "rbCmpPair", "", "t, o "+full, "Integer", retX(methodCall(t, "Op_cmp", o))), true, "") // rbCmpFunc: no boxing per comparison
+		insp = append(append([]ast.Expr{strLit("[")}, insp...), strLit("]"))
+		c.decl(funcOf(recv, "Inspect", "", "", "String", retX(opChain(insp, token.ADD))), true, "")
+		c.decl(funcOf(recv, "ToS", "", "", "String", retX(methodCall(t, "Inspect"))), true, "")
+		c.decl(funcOf(recv, "ToJson", "", "state ...any", "String", retX(goCall("rbJSONArray", "", &ast.CompositeLit{Type: &ast.ArrayType{Elt: id("any")}, Elts: vals}, id("state")))), true, "")
 		// a tuple that reaches untyped answers as an Array (decision 22)
-		c.w("func (t %s) _ToAny() *Array[any] { return %s }\n\n", full, goRender(arrayLit("any", anys)))
-		c.w("func (t %s) _Tuple() *Array[any] { return t._ToAny() }\n\n", full) // what a dynamic call on it answers through (rbDelegateObj)
+		c.decl(funcOf(recv, "_ToAny", "", "", "*Array[any]", retX(&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: typeX("Array[any]"), Elts: xs(&ast.KeyValueExpr{Key: id("s"), Value: &ast.CompositeLit{Type: &ast.ArrayType{Elt: id("any")}, Elts: anys}})}})), true, "")
+		c.decl(funcOf(recv, "_Tuple", "", "", "*Array[any]", retX(methodCall(t, "_ToAny"))), true, "") // what a dynamic call on it answers through (rbDelegateObj)
 		// and converts back where a dynamic call's parameter is a tuple (rbAs)
-		c.w("func (%s) _FromAny(a any) (t %s, ok bool) {\n\tarr, ok := a.(Array_Any)\n\tif !ok {\n\t\treturn t, false\n\t}\n\ts := arr._ToAny().s\n\tif len(s) != %d {\n\t\treturn t, false\n\t}\n%s\n\treturn t, true\n}\n\n", full, full, n, strings.Join(from, "\n"))
-		c.w("func (t %s) Op_eq(o any) Boolean {\n\to2, ok := o.(%s)\n\tif !ok {\n\t\tif a, isArr := o.(Array_Any); isArr {\n\t\t\treturn t._ToAny().Op_eq(a._ToAny())\n\t\t}\n\t\treturn false\n\t}\n\treturn %s\n}\n\n", full, full, strings.Join(eq, " && "))
-		c.w("func (t %s) rbPlain() bool { return %s }\n\n", full, strings.Join(plain, " && "))
+		arr := id("arr")
+		fail := retX(t, id("false"))
+		body := []ast.Stmt{
+			define(xs(arr, ok), &ast.TypeAssertExpr{X: a, Type: id("Array_Any")}),
+			ifThen(nil, notX(ok), fail),
+			define(xs(s), selX(methodCall(arr, "_ToAny"), "s")),
+			ifThen(nil, &ast.BinaryExpr{X: goCall("len", "", s), Op: token.NEQ, Y: intLit(strconv.Itoa(n))}, fail),
+		}
+		body = append(append(body, from...), retX(t, id("true")))
+		c.decl(funcOf("("+full+")", "_FromAny", "", "a any", "(t "+full+", ok bool)", body...), false, "")
+		isArr := id("isArr")
+		c.decl(funcOf(recv, "Op_eq", "", "o any", "Boolean",
+			define(xs(o2, ok), &ast.TypeAssertExpr{X: o, Type: typeX(full)}),
+			ifThen(nil, notX(ok),
+				ifThen(define(xs(a, isArr), &ast.TypeAssertExpr{X: o, Type: id("Array_Any")}), isArr, retX(methodCall(methodCall(t, "_ToAny"), "Op_eq", methodCall(a, "_ToAny")))),
+				retX(id("false"))),
+			retX(opChain(eq, token.LAND))), false, "")
+		c.decl(funcOf(recv, "rbPlain", "", "", "bool", retX(opChain(plain, token.LAND))), true, "")
 	}
 }
 
@@ -77,14 +102,14 @@ func (c *Compiler) emitUnions(reached func(string) bool) {
 		}
 		c.unionsOut[name] = true
 		u := c.unions[name]
-		exact := make([]string, 0, len(u.Members))
+		exact := make([]ast.Expr, 0, len(u.Members))
 		var conv, tuples []string
 		for _, m := range u.Members {
 			g := "nil"
 			if !isNil(m) {
 				g = c.goType(m)
 			}
-			exact = append(exact, g)
+			exact = append(exact, typeX(g))
 			switch m := m.(type) {
 			case TStrBuf: // code U: coerce refuses a union holding one, so this is a union no value reached
 				panic(compileError{proof: true, msg: fmt.Sprintf("a String appended to through an alias (decision 543) is held in %s here, which mutable Strings do not support yet; keep the String in its own variable", u)})
@@ -98,30 +123,32 @@ func (c *Compiler) emitUnions(reached func(string) bool) {
 			case TAny, TFunc, TNil, TOpt, TUnion, TVar, TVoid: // matched exactly or not at all
 			}
 		}
-		subs := c.valueSubclassArms(u)
-		sw := "switch a.(type)"
-		if subs != "" {
-			sw = "switch v := a.(type)"
+		a, v, ok := id("a"), id("v"), id("ok")
+		arms := append([]ast.Stmt{caseOf(exact, retX(a))}, c.valueSubclassArms(u)...)
+		bind := ""
+		if len(arms) > 1 {
+			bind = "v"
 		}
-		c.w("func %s(a any) any {\n\t%s {\n\tcase %s:\n\t\treturn a\n%s\t}\n", name, sw, strings.Join(exact, ", "), subs)
+		body := make([]ast.Stmt, 0, len(conv)+2)
+		body = append(body, typeSwitch(bind, a, arms...))
 		for _, g := range conv {
-			c.w("\tif v, ok := rbConv[%s](a); ok {\n\t\treturn v\n\t}\n", g)
+			body = append(body, ifThen(define(xs(v, ok), goCall("rbConv", "["+g+"]", a)), ok, retX(v)))
 		}
-		c.w("\tpanic(rbConvError(a, %q))\n}\n\n", u.String())
+		body = append(body, panicX(goCall("rbConvError", "", a, strLit(u.String()))))
+		c.decl(funcOf("", name, "", "a any", "any", body...), false, "")
 		if len(tuples) > 0 {
-			c.w("func %sOut(a any) any {\n\tswitch v := a.(type) {\n", name)
+			outs := make([]ast.Stmt, 0, len(tuples))
 			for _, g := range tuples {
-				c.w("\tcase %s:\n\t\treturn v._ToAny()\n", g)
+				outs = append(outs, caseOf(typesX(g), retX(methodCall(v, "_ToAny"))))
 			}
-			c.w("\t}\n\treturn a\n}\n\n")
+			c.decl(funcOf("", name+"Out", "", "a any", "any", typeSwitch("v", a, outs...), retX(a)), false, "")
 		}
 	}
 }
 
-// valueSubclassArms are a union's cases for a subclass of a value member (Homebrew's `Cask::DSL::Version < String`
-// into `String | Version`): MRI's object is a String, so the union holds its String (decision 374).
-func (c *Compiler) valueSubclassArms(u TUnion) string {
-	var b strings.Builder
+// valueSubclassArms are a union's cases for a subclass of a value member (Homebrew's Cask::DSL::Version < String into String | Version): MRI's object is a String, so the union holds its String (decision 374).
+func (c *Compiler) valueSubclassArms(u TUnion) []ast.Stmt {
+	var out []ast.Stmt
 	for _, m := range u.Members {
 		mc, ok := m.(TClass)
 		if !ok || mc.C.isStruct() || mc.C.IsModule || c.goType(m) != mc.C.Name {
@@ -129,11 +156,11 @@ func (c *Compiler) valueSubclassArms(u TUnion) string {
 		}
 		for _, k := range c.classList {
 			if k.Super == mc.C && k.metaOf == nil && !slices.ContainsFunc(u.Members, func(x Type) bool { xc, ok := x.(TClass); return ok && xc.C == k }) { // a member itself is matched exactly: a second arm would be a duplicate case
-				fmt.Fprintf(&b, "\tcase *%s:\n\t\treturn v.%s\n", k.Name, superField(mc.C))
+				out = append(out, caseOf(typesX("*"+k.Name), retX(selX(id("v"), superField(mc.C)))))
 			}
 		}
 	}
-	return b.String()
+	return out
 }
 
 // emitBoxes emits the helpers that open a T? box (*T) seen as `any`: generic
@@ -146,55 +173,57 @@ func (c *Compiler) emitBoxes() {
 	maps.Copy(all, c.boxes)
 	unbox := slices.Sorted(maps.Keys(all))
 	leaves := slices.Sorted(maps.Keys(c.leafBoxes))
-	c.w("func rbUnbox(a any) any {\n\tswitch v := a.(type) {\n")
-	for _, b := range leaves { // generic code holding E = C? of a leaf: a nil *C is nil, any other the object (decision 360)
-		c.w("\tcase %s:\n\t\tif v == nil {\n\t\t\treturn nil\n\t\t}\n", b)
+	v, a, b, k, d := id("v"), id("a"), id("b"), id("k"), id("d")
+	nilRet := func(ret ...ast.Expr) ast.Stmt { return ifThen(nil, isNilX(v), retX(ret...)) }
+	var arms []ast.Stmt
+	for _, bx := range leaves { // generic code holding E = C? of a leaf: a nil *C is nil, any other the object (decision 360)
+		arms = append(arms, caseOf(typesX(bx), nilRet(id("nil"))))
 	}
 	if c.strMut != nil { // a mutable String inside generic code is read as its snapshot (decision 543, §3.1)
-		for b := range all {
-			if strings.HasSuffix(b, "*StrBuf") {
-				all[b] = true // its box opens to the pointer, which the arm above then reads
+		for bx := range all {
+			if strings.HasSuffix(bx, "*StrBuf") {
+				all[bx] = true // its box opens to the pointer, which the arm above then reads
 			}
 		}
-		c.w("\tcase *StrBuf:\n\t\tif v == nil {\n\t\t\treturn nil\n\t\t}\n\t\treturn v.str()\n")
+		arms = append(arms, caseOf(typesX("*StrBuf"), nilRet(id("nil")), retX(methodCall(v, "str"))))
 	}
-	for _, b := range unbox {
-		if all[b] {
-			c.w("\tcase %s:\n\t\treturn rbUnbox(Opt(v))\n", b)
+	for _, bx := range unbox {
+		if all[bx] {
+			arms = append(arms, caseOf(typesX(bx), retX(goCall("rbUnbox", "", goCall("Opt", "", v)))))
 		} else {
-			c.w("\tcase %s:\n\t\treturn Opt(v)\n", b)
+			arms = append(arms, caseOf(typesX(bx), retX(goCall("Opt", "", v))))
 		}
 	}
-	c.w("\tcase rbOpt[Integer]:\n\t\treturn v.rbAny()\n\tcase rbOpt[Float]:\n\t\treturn v.rbAny()\n") // Integer?/Float? held by value (decision 396)
-	vals := c.valueClassNames()
-	for _, k := range vals { // a value class's C? too (decision 441)
-		c.w("\tcase rbOpt[%s]:\n\t\treturn v.rbAny()\n", k)
+	vals := append([]string{"Integer", "Float"}, c.valueClassNames()...) // Integer?/Float? held by value (decision 396); a value class's C? too (decision 441)
+	for _, vc := range vals {
+		arms = append(arms, caseOf(typesX("rbOpt["+vc+"]"), retX(methodCall(v, "rbAny"))))
 	}
-	c.w("\t}\n\treturn a\n}\n\n")
+	c.decl(funcOf("", "rbUnbox", "", "a any", "any", typeSwitch("v", a, arms...), retX(a)), false, "")
 	// rbKeyUnbox opens one level of a box used as a Hash key or in uniq/tally, which match by what it holds
-	c.w("func rbKeyUnbox(k any) (any, bool) {\n\tswitch v := k.(type) {\n")
-	for _, b := range leaves {
-		c.w("\tcase %s:\n\t\tif v == nil {\n\t\t\treturn nil, true\n\t\t}\n", b)
+	arms = make([]ast.Stmt, 0, len(leaves)+len(unbox)+len(vals))
+	for _, bx := range leaves {
+		arms = append(arms, caseOf(typesX(bx), nilRet(id("nil"), id("true"))))
 	}
-	for _, b := range unbox {
-		c.w("\tcase %s:\n\t\treturn Opt(v), true\n", b)
+	for _, bx := range unbox {
+		arms = append(arms, caseOf(typesX(bx), retX(goCall("Opt", "", v), id("true"))))
 	}
-	c.w("\tcase rbOpt[Integer]:\n\t\treturn v.rbAny(), true\n\tcase rbOpt[Float]:\n\t\treturn v.rbAny(), true\n")
-	for _, k := range vals {
-		c.w("\tcase rbOpt[%s]:\n\t\treturn v.rbAny(), true\n", k)
+	for _, vc := range vals {
+		arms = append(arms, caseOf(typesX("rbOpt["+vc+"]"), retX(methodCall(v, "rbAny"), id("true"))))
 	}
-	c.w("\t}\n\treturn nil, false\n}\n\n")
-	c.w("func rbCmpBox(a, b any) Integer {\n\tswitch v := a.(type) {\n")
-	for _, b := range boxes {
-		c.w("\tcase %s:\n\t\treturn rbCmpOpt(v, b.(%s))\n", b, b)
+	c.decl(funcOf("", "rbKeyUnbox", "", "k any", "(any, bool)", typeSwitch("v", k, arms...), retX(id("nil"), id("false"))), false, "")
+	arms = make([]ast.Stmt, 0, len(boxes)+1)
+	for _, bx := range boxes {
+		arms = append(arms, caseOf(typesX(bx), retX(goCall("rbCmpOpt", "", v, &ast.TypeAssertExpr{X: b, Type: typeX(bx)}))))
 	}
-	c.w("\tcase rbOptCmp:\n\t\treturn v.rbCmpWith(b)\n")
-	c.w("\t}\n\treturn rbCmpFailed(a, b)\n}\n\n")
+	arms = append(arms, caseOf(typesX("rbOptCmp"), retX(methodCall(v, "rbCmpWith", b))))
+	c.decl(funcOf("", "rbCmpBox", "", "a, b any", "Integer", typeSwitch("v", a, arms...), retX(goCall("rbCmpFailed", "", a, b))), false, "")
 	// Marshal.load fills a T? slot of generic code (rbMAs): a box of what it holds
-	c.w("func rbMBox(dst, v any) bool {\n\tswitch d := dst.(type) {\n\tcase nil:\n\t\treturn false\n")
-	for _, b := range unbox {
-		c.w("\tcase *%s:\n\t\tx := rbMAs[%s](v)\n\t\t*d = &x\n", b, b[1:])
+	arms = make([]ast.Stmt, 0, len(unbox)+3)
+	arms = append(arms, caseOf(typesX("nil"), retX(id("false"))))
+	for _, bx := range unbox {
+		x := id("x")
+		arms = append(arms, caseOf(typesX("*"+bx), define(xs(x), goCall("rbMAs", "["+bx[1:]+"]", v)), assign(xs(&ast.StarExpr{X: d}), addr(x))))
 	}
-	c.w("\tcase rbOptMSet:\n\t\td.rbMSet(v)\n")
-	c.w("\tdefault:\n\t\treturn false\n\t}\n\treturn true\n}\n\n")
+	arms = append(arms, caseOf(typesX("rbOptMSet"), exprS(methodCall(d, "rbMSet", v))), caseOf(nil, retX(id("false"))))
+	c.decl(funcOf("", "rbMBox", "", "dst, v any", "bool", typeSwitch("d", id("dst"), arms...), retX(id("true"))), false, "")
 }

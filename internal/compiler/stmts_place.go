@@ -108,6 +108,12 @@ func (p *placer) stmt(s ast.Stmt) ast.Stmt {
 	case *ast.CaseClause:
 		c := *s
 		c.Case, c.Colon = at, at
+		if s.List != nil { // an empty non-nil list prints case : instead of default:
+			c.List = make([]ast.Expr, len(s.List))
+			for i, x := range s.List {
+				c.List[i] = oneLineType(x, at)
+			}
+		}
 		c.Body = p.list(s.Body)
 		return &c
 	case *ast.BlockStmt:
@@ -284,7 +290,17 @@ func (p *placer) exprMore(x ast.Expr) ast.Expr {
 		return &c
 	case *ast.CompositeLit:
 		c := *x
-		c.Elts = p.exprs(x.Elts)
+		if x.Lbrace != multiLine {
+			c.Elts = p.exprs(x.Elts)
+			return &c
+		}
+		c.Lbrace = p.here()
+		c.Elts = make([]ast.Expr, len(x.Elts))
+		for i, e := range x.Elts {
+			at := p.next()
+			c.Elts[i] = leftAt(p.expr(e), at)
+		}
+		c.Rbrace = p.next()
 		return &c
 	case *ast.StarExpr:
 		c := *x
@@ -379,6 +395,27 @@ func leftAt(x ast.Expr, at token.Pos) ast.Expr {
 		c := *x
 		c.Map = at
 		return &c
+	}
+	return x
+}
+
+// oneLineType copies a built interface or struct type with its braces on line at: NoPos braces print one member per line.
+func oneLineType(x ast.Expr, at token.Pos) ast.Expr {
+	switch t := x.(type) {
+	case *ast.InterfaceType:
+		if !t.Methods.Opening.IsValid() {
+			c, m := *t, *t.Methods
+			m.Opening, m.Closing = at, at
+			c.Methods = &m
+			return &c
+		}
+	case *ast.StructType:
+		if !t.Fields.Opening.IsValid() {
+			c, f := *t, *t.Fields
+			f.Opening, f.Closing = at, at
+			c.Fields = &f
+			return &c
+		}
 	}
 	return x
 }

@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
 	"maps"
 	"slices"
 	"strconv"
@@ -46,19 +47,19 @@ func (c *Compiler) emitProgram() {
 		c.flushGo()
 	}
 	if slices.ContainsFunc(c.classList, func(cls *Class) bool { return cls.hashBase && cls.Super.RubyName == "Hash" }) {
-		c.w("type %s[V comparable] = Hash[any, V]\n\n", superField(c.classes["Hash"]))
+		c.decl(aliasOf(superField(c.classes["Hash"]), "[V comparable]", typeX("Hash[any, V]")), true, "")
 	}
 	if c.pruneGems { // stubRejected's stubs raise it, and they are written after the prune (decision 324)
-		c.w("var _ = NewNotImplementedError\n\n")
+		c.decl(varDeclOf("_", nil, id("NewNotImplementedError")), true, "")
 	}
 	based := map[*Class]bool{}
 	for _, cls := range c.classList {
 		if sup := cls.Super; cls.hashBase && sup.RubyName != "Hash" && !based[sup] {
 			based[sup] = true
 			if tps := strings.Join(sup.TypeParams, ", "); tps != "" {
-				c.w("type %s[%s comparable] = %s[%s]\n\n", superField(sup), tps, sup.Name, tps)
+				c.decl(aliasOf(superField(sup), "["+tps+" comparable]", typeX(sup.Name+"["+tps+"]")), true, "")
 			} else {
-				c.w("type %s = %s\n\n", superField(sup), sup.Name)
+				c.decl(aliasDecl(superField(sup), id(sup.Name)), true, "")
 			}
 		}
 	}
@@ -89,9 +90,11 @@ func (c *Compiler) emitProgram() {
 	}
 	if len(c.evalClasses) > 0 { // a constant a run-time eval defines is missing until then: MRI calls the module's const_missing (decision 324)
 		c.noteDyn("const_missing")
-		c.w("var _ = func() bool {\n\trbConstMissingHook = func(m rbModule, name string) (any, bool) {\n")
-		c.w("\t\tif r, ok := m.(interface{ DynConstMissing(...any) any }); ok {\n\t\t\treturn r.DynConstMissing(Symbol(name)), true\n\t\t}\n")
-		c.w("\t\treturn nil, false\n\t}\n\treturn true\n}()\n\n")
+		r, ok := id("r"), id("ok")
+		hook := blockLit("(m rbModule, name string) (any, bool)",
+			ifThen(define(xs(r, ok), &ast.TypeAssertExpr{X: id("m"), Type: dynIface("DynConstMissing")}), ok, retX(methodCall(r, "DynConstMissing", goCall("Symbol", "", id("name"))), id("true"))),
+			retX(id("nil"), id("false")))
+		c.decl(varDeclOf("_", nil, callOf(blockLit("() bool", assign(xs(id("rbConstMissingHook")), hook), retX(id("true"))))), false, "")
 	}
 
 	c.emitMain()
@@ -183,21 +186,26 @@ func (c *Compiler) tableInputs() tableInputs {
 // body has only the type parameter (Homebrew's `set_unique_stanza[U]` returning an ivar as Version?): nil, or the
 // object behind a new pointer. One case per class T? some call binds a type parameter to.
 func (c *Compiler) emitOptClassFrom() {
-	c.w("func rbOptClassFrom(zero any, v any) (any, bool) {\n\tswitch zero.(type) {\n")
+	v, x, ok, tru := id("v"), id("x"), id("ok"), id("true")
+	arms := make([]ast.Stmt, 0, len(c.optConv)+1)
 	for _, g := range slices.Sorted(maps.Keys(c.optConv)) {
+		got := addr(x)
+		box := "*" + g
 		if strings.HasPrefix(g, "*") { // a leaf's C? is its *C (decision 360): the object itself
-			c.w("\tcase %s:\n\t\tif v == nil {\n\t\t\treturn (%s)(nil), true\n\t\t}\n\t\tif x, ok := v.(%s); ok {\n\t\t\treturn x, true\n\t\t}\n", g, g, g)
-			continue
+			box, got = g, x
 		}
-		c.w("\tcase *%s:\n\t\tif v == nil {\n\t\t\treturn (*%s)(nil), true\n\t\t}\n\t\tif x, ok := v.(%s); ok {\n\t\t\treturn &x, true\n\t\t}\n", g, g, g)
+		arms = append(arms, caseOf(typesX(box),
+			ifThen(nil, isNilX(v), retX(callOf(&ast.ParenExpr{X: typeX(box)}, id("nil")), tru)),
+			ifThen(define(xs(x, ok), &ast.TypeAssertExpr{X: v, Type: typeX(g)}), ok, retX(got, tru))))
 	}
-	c.w("\tdefault: // gocritic rejects the one-case switch pruning can leave\n\t}\n\treturn nil, false\n}\n\n")
+	arms = append(arms, &notedStmt{Stmt: caseOf(nil), note: "// gocritic rejects the one-case switch pruning can leave"})
+	c.decl(funcOf("", "rbOptClassFrom", "", "zero any, v any", "(any, bool)", typeSwitch("", id("zero"), arms...), retX(id("nil"), id("false"))), false, "")
 }
 
 // emitTables: what every emitted body has contributed to.
 func (c *Compiler) emitTables() {
 	if c.usesLineNo { // $. is read: gets stores the line number for it (decision 425)
-		c.w("func init() { rbTrackLineNo = true }\n\n")
+		c.decl(funcOf("", "init", "", "", "", assign(xs(id("rbTrackLineNo")), id("true"))), true, "")
 	}
 	if c.dynEvery || c.respondEvery {
 		c.emitNameSwitches()
@@ -258,11 +266,12 @@ func (c *Compiler) keptStrLits() []string {
 
 // emitStringLits: each entry aliases every literal of its text in the program (rbStrFrozen); emitted with the proc tables, once kept code stopped growing.
 func (c *Compiler) emitStringLits() {
-	c.w("var rbStringLits = [...]string{\n")
-	for _, s := range c.keptStrLits() {
-		c.w("\t%s,\n", strconv.Quote(s))
+	kept := c.keptStrLits()
+	lits := make([]ast.Expr, 0, len(kept))
+	for _, s := range kept {
+		lits = append(lits, strLit(s))
 	}
-	c.w("}\n\n")
+	c.decl(varDeclOf("rbStringLits", nil, linesLit(&ast.ArrayType{Len: &ast.Ellipsis{}, Elt: id("string")}, lits)), false, "")
 }
 
 // emitLoadedFeatures emits rbLoadedFeatures, gem code's `$LOADED_FEATURES` (decision 444): the source files compiled
@@ -274,14 +283,14 @@ func (c *Compiler) emitLoadedFeatures() {
 			elems = append(elems, strconv.Quote(f.path))
 		}
 	}
-	c.w("func rbLoadedFeatures() *Array[String] {\n\treturn %s\n}\n\n", goRender(arrayLit("String", elems)))
+	c.decl(funcOf("", "rbLoadedFeatures", "", "", "*Array[String]", retX(arrayLit("String", elems))), false, "")
 }
 
 // emitSplatObj emits rbSplatObj, `*x` of an untyped x (decision 444): a gem or user object with its own to_a spreads
 // what it answers (parser's `name, = *node`: AST::Node#to_a is its children), one case per Go shape of such a to_a;
 // anything else is rbSplatAny's (an Array's elements, a Hash's pairs, nothing for nil, else x itself).
 func (c *Compiler) emitSplatObj() {
-	var cases strings.Builder
+	var arms []ast.Stmt
 	seen := map[string]bool{}
 	for _, cls := range c.classList {
 		m := cls.Methods["to_a"]
@@ -294,11 +303,12 @@ func (c *Compiler) emitSplatObj() {
 			continue
 		}
 		seen[shape] = true
-		fmt.Fprintf(&cases, "\tcase %s:\n\t\treturn rbSplatAny(any(r.%s()))\n", shape, m.GoName)
+		arms = append(arms, caseOf(typesX(shape), retX(goCall("rbSplatAny", "", goCall("any", "", methodCall(id("r"), m.GoName))))))
 	}
-	if cases.Len() == 0 { // no class has its own to_a: a switch would bind r for nothing
-		c.w("func rbSplatObj(x any) []any { return rbSplatAny(x) }\n\n")
+	splat := retX(goCall("rbSplatAny", "", id("x")))
+	if len(arms) == 0 { // no class has its own to_a: a switch would bind r for nothing
+		c.decl(funcOf("", "rbSplatObj", "", "x any", "[]any", splat), true, "")
 		return
 	}
-	c.w("func rbSplatObj(x any) []any {\n\tswitch r := x.(type) {\n%s\t}\n\treturn rbSplatAny(x)\n}\n\n", cases.String())
+	c.decl(funcOf("", "rbSplatObj", "", "x any", "[]any", typeSwitch("r", id("x"), arms...), splat), false, "")
 }
