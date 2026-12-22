@@ -454,7 +454,7 @@ func (c *Compiler) emitDynWrapper(cls *Class, e *entry, name string, private boo
 	if cls.RubyName == "Boolean" {
 		body = c.boolMarkerBody(name, prefix, body)
 	}
-	c.funcDecl(funcHead("(self "+c.recvType(cls)+")", prefix+goMethodName(name), "", "args ...any", "any"), textBody(body))
+	c.funcDecl(c.funcHead("(self "+c.recvType(cls)+")", prefix+goMethodName(name), "", "args ...any", "any"), textBody(body))
 	c.dynWrapped[cls] = append(c.dynWrapped[cls], dynWrapped{name: name, goName: prefix + goMethodName(name), own: !e.M.File.isPrelude()})
 }
 
@@ -759,9 +759,9 @@ func (c *Compiler) dynClassOverloads(f *fctx, e *entry, recv expr, req, opt int)
 // (a gem's Range of untyped bounds is String#slice's Range[Integer]: ruby-macho's LCStr, decision 325).
 func (c *Compiler) dynClassTest(t TClass) ast.Expr {
 	if len(t.Args) > 0 {
-		return callOf(&ast.IndexExpr{X: ast.NewIdent("rbConv"), Index: goExpr(c.goType(t))}, &ast.IndexExpr{X: leaf("args"), Index: &ast.BasicLit{Kind: token.INT, Value: "0"}})
+		return callOf(&ast.IndexExpr{X: ast.NewIdent("rbConv"), Index: c.goTypeX(t)}, &ast.IndexExpr{X: leaf("args"), Index: &ast.BasicLit{Kind: token.INT, Value: "0"}})
 	}
-	return &ast.TypeAssertExpr{X: &ast.IndexExpr{X: leaf("args"), Index: &ast.BasicLit{Kind: token.INT, Value: "0"}}, Type: goExpr(c.goType(t))}
+	return &ast.TypeAssertExpr{X: &ast.IndexExpr{X: leaf("args"), Index: &ast.BasicLit{Kind: token.INT, Value: "0"}}, Type: c.goTypeX(t)}
 }
 
 // dynTwinsAndNumbers picks a twin by the argument's class (`xs * ","` is
@@ -905,8 +905,8 @@ func (c *Compiler) emitFetchDefault(f *fctx, m *Method, env map[string]Type) {
 		return
 	}
 	f.openIf(nil, &ast.BinaryExpr{X: argsLen, Op: token.EQL, Y: intLit("2")})
-	f.emitStmtIn("\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{leaf("_"), leaf("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{callOf(&ast.IndexExpr{X: ast.NewIdent("rbConv"), Index: goExpr(c.goType(env["V"]))}, goCall("rbArg", "", leaf("args"), intLit("1")))}}, Cond: &ast.BinaryExpr{X: &ast.UnaryExpr{Op: token.NOT, X: leaf("ok")}, Op: token.LAND, Y: &ast.BinaryExpr{X: goCall("rbArg", "", leaf("args"), intLit("1")), Op: token.NEQ, Y: leaf("nil")}}, Body: &ast.BlockStmt{}})
-	f.emitStmtIn("\t\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("k"), leaf("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{callOf(&ast.IndexExpr{X: ast.NewIdent("rbConv"), Index: goExpr(c.goType(env["K"]))}, &ast.IndexExpr{X: leaf("args"), Index: intLit("0")})}}, Cond: leaf("ok"), Body: &ast.BlockStmt{}}) // a key of another type misses: the default, as MRI's
+	f.emitStmtIn("\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{leaf("_"), leaf("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{callOf(&ast.IndexExpr{X: ast.NewIdent("rbConv"), Index: c.goTypeX(env["V"])}, goCall("rbArg", "", leaf("args"), intLit("1")))}}, Cond: &ast.BinaryExpr{X: &ast.UnaryExpr{Op: token.NOT, X: leaf("ok")}, Op: token.LAND, Y: &ast.BinaryExpr{X: goCall("rbArg", "", leaf("args"), intLit("1")), Op: token.NEQ, Y: leaf("nil")}}, Body: &ast.BlockStmt{}})
+	f.emitStmtIn("\t\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("k"), leaf("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{callOf(&ast.IndexExpr{X: ast.NewIdent("rbConv"), Index: c.goTypeX(env["K"])}, &ast.IndexExpr{X: leaf("args"), Index: intLit("0")})}}, Cond: leaf("ok"), Body: &ast.BlockStmt{}}) // a key of another type misses: the default, as MRI's
 	f.emitTreeIn("\t\t\t", ifThen(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("v"), leaf("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{methodCall(leaf("self"), "rbGet", ast.NewIdent("k"))}}, leaf("ok"), &ast.ReturnStmt{Results: []ast.Expr{ast.NewIdent("v")}}))
 	f.closeBlock()
 	f.emitStmtIn("\t\t", &ast.ReturnStmt{Results: []ast.Expr{goCall("rbArg", "", leaf("args"), intLit("1"))}})
@@ -953,7 +953,7 @@ func (c *Compiler) dynArg(t Type, i int) ast.Expr {
 		return callOf(goExpr(c.unionFn(t)), arg)
 	case TClass, TFunc, TNil, TTuple, TVar, TVoid: // converted and checked by rbAs below
 	}
-	return callOf(&ast.IndexExpr{X: leaf("rbAs"), Index: goExpr(c.goType(t))}, arg, strLit(t.String()))
+	return callOf(&ast.IndexExpr{X: leaf("rbAs"), Index: c.goTypeX(t)}, arg, strLit(t.String()))
 }
 
 // emitDynPostCall is a Dyn wrapper's call of a method with post parameters (concurrent-ruby's `evaluate_to(*args,
@@ -987,7 +987,7 @@ func (c *Compiler) emitDynPostCall(f *fctx, e *entry, recv expr, env map[string]
 	arg := func(t Type, idx string) parser.Node {
 		code := ast.Expr(&ast.IndexExpr{X: leaf("args"), Index: goExpr(idx)})
 		if !isAny(t) {
-			code = callOf(&ast.IndexExpr{X: leaf("rbAs"), Index: goExpr(c.goType(t))}, code, strLit(t.String()))
+			code = callOf(&ast.IndexExpr{X: leaf("rbAs"), Index: c.goTypeX(t)}, code, strLit(t.String()))
 		}
 		return &exprNode{e: expr{x: code, typ: t}}
 	}
@@ -1001,7 +1001,7 @@ func (c *Compiler) emitDynPostCall(f *fctx, e *entry, recv expr, env map[string]
 		if isAny(t) {
 			code = goExpr(fmt.Sprintf("args[%d:len(args)-%d]", len(lead), len(post)))
 		}
-		code = &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: goExpr(c.goType(t))}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: code}}}}}
+		code = &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: c.goTypeX(t)}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: code}}}}}
 		nodes = append(nodes, &parser.SplatNode{Expression: &exprNode{e: expr{x: code, typ: TClass{C: c.classes["Array"], Args: []Type{t}}}}})
 	}
 	for j, p := range post {

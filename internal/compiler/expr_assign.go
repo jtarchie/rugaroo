@@ -56,7 +56,7 @@ func (f *fctx) genOrAssign(n parser.Node, cur expr, value parser.Node, written .
 			return expr{x: cur.x, typ: rest, done: true}
 		}
 		if _, ok := rest.(TClass); ok && !slices.ContainsFunc(u.Members, func(m Type) bool { return isClass(m, "Boolean") }) {
-			return expr{x: &ast.TypeAssertExpr{X: xOf(cur), Type: goExpr(f.c.goType(rest))}, typ: rest, done: true}
+			return expr{x: &ast.TypeAssertExpr{X: xOf(cur), Type: f.c.goTypeX(rest)}, typ: rest, done: true}
 		}
 	}
 	return expr{x: cur.x, typ: cur.typ, done: true}
@@ -548,7 +548,7 @@ func (f *fctx) destructureOne(n parser.Node, v expr, t TClass, lefts []parser.No
 			// a gem's `v, d, v_inv = eigensystem` of Matrix values: each target its element, nil past the end, as a gem's T? is
 			// its T (decision 172); a *MatrixI would not be the receiver later calls take
 			for i, l := range lefts {
-				f.assignTarget(l, expr{x: selX(callOf(&ast.IndexExpr{X: ast.NewIdent("rbArrAt"), Index: goExpr(f.c.goType(ac.Args[0]))}, goExpr(tmp), intLit(strconv.Itoa(i))), "v"), typ: ac.Args[0]})
+				f.assignTarget(l, expr{x: selX(callOf(&ast.IndexExpr{X: ast.NewIdent("rbArrAt"), Index: f.c.goTypeX(ac.Args[0])}, goExpr(tmp), intLit(strconv.Itoa(i))), "v"), typ: ac.Args[0]})
 			}
 			return
 		}
@@ -592,7 +592,7 @@ func (f *fctx) destructureUnion(n parser.Node, v expr, u TUnion, lefts []parser.
 			}
 		case TClass:
 			if mt.C.RubyName == "Array" {
-				return genericOpt(expr{x: callOf(&ast.IndexExpr{X: ast.NewIdent("Array_Op_idx"), Index: goExpr(f.c.goType(mt.Args[0]))}, goExpr(code), intLit(strconv.Itoa(i))), typ: TOpt{Elem: mt.Args[0]}})
+				return genericOpt(expr{x: callOf(&ast.IndexExpr{X: ast.NewIdent("Array_Op_idx"), Index: f.c.goTypeX(mt.Args[0])}, goExpr(code), intLit(strconv.Itoa(i))), typ: TOpt{Elem: mt.Args[0]}})
 			}
 			if i == 0 {
 				return expr{x: goExpr(code), typ: m}

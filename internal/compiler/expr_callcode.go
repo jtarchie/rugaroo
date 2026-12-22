@@ -1369,7 +1369,7 @@ func (f *fctx) leafRecvSelf(recv expr, m *Method) expr {
 func (f *fctx) valOptNils(m *Method, codes []ast.Expr, restIdx int, env map[string]Type) {
 	for i, p := range m.Params {
 		if i < len(codes) && (restIdx < 0 || i < restIdx) && isIdent(codes[i], "nil") && valOpt(subst(p.Type, env)) && !boxedValOpt(p.Type, env) {
-			codes[i] = &ast.CompositeLit{Type: goExpr(f.c.goType(subst(p.Type, env))), Elts: []ast.Expr{}}
+			codes[i] = &ast.CompositeLit{Type: f.c.goTypeX(subst(p.Type, env)), Elts: []ast.Expr{}}
 		}
 	}
 }

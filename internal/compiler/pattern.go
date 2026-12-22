@@ -505,7 +505,7 @@ func (f *fctx) patNarrow(e expr, cls *Class) expr {
 		}
 		return expr{x: methodCall(&ast.TypeAssertExpr{X: code, Type: ast.NewIdent(cls.Name + "_Any")}, "_ToAny"), typ: typ, view: code}
 	}
-	return expr{x: &ast.TypeAssertExpr{X: code, Type: goExpr(f.c.goType(typ))}, typ: typ}
+	return expr{x: &ast.TypeAssertExpr{X: code, Type: f.c.goTypeX(typ)}, typ: typ}
 }
 
 // patAlt is `a | b | c`: the first that matches (alternatives cannot bind).

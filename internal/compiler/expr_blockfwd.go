@@ -292,7 +292,7 @@ func (f *fctx) restBlockAdapter(n parser.Node, sig *BlockSig, env map[string]Typ
 func (f *fctx) procArityAdapter(sig *BlockSig, env map[string]Type) ast.Expr {
 	var params []string
 	var args []ast.Expr
-	zero := func(t Type) ast.Expr { return &ast.StarExpr{X: callOf(id("new"), goExpr(f.c.goType(t)))} }
+	zero := func(t Type) ast.Expr { return &ast.StarExpr{X: callOf(id("new"), f.c.goTypeX(t))} }
 	switch { // `T.proc.bind(DSL)`: the self it is called with leads
 	case sig.Self != nil && f.blockSig.Self != nil:
 		params = append(params, "s_ "+f.c.goType(subst(sig.Self, env)))

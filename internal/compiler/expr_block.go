@@ -130,7 +130,7 @@ func (f *fctx) bindLoneSub(sub []blockParam, t Type, src ast.Expr) bool {
 		if tt.C.RubyName != "Array" || len(tt.Args) != 1 {
 			return false
 		}
-		first = genericOpt(expr{x: callOf(&ast.IndexExpr{X: ast.NewIdent("Array_Op_idx"), Index: goExpr(f.c.goType(tt.Args[0]))}, src, intLit("0")), typ: TOpt{Elem: tt.Args[0]}})
+		first = genericOpt(expr{x: callOf(&ast.IndexExpr{X: ast.NewIdent("Array_Op_idx"), Index: f.c.goTypeX(tt.Args[0])}, src, intLit("0")), typ: TOpt{Elem: tt.Args[0]}})
 	case TAny:
 		first = expr{x: goCall("Opt", "", callOf(&ast.IndexExpr{X: ast.NewIdent("Array_Op_idx"), Index: leaf("any")}, goCall("rbToAry", "", src), intLit("0"))), typ: TAny{}}
 	default:

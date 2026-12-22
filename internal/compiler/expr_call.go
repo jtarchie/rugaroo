@@ -521,7 +521,7 @@ func (f *fctx) narrowRaises(name string, args []parser.Node, e expr) expr {
 	if !ok {
 		return e
 	}
-	return expr{x: &ast.TypeAssertExpr{X: &ast.ParenExpr{X: xOf(e)}, Type: goExpr(f.c.goType(want))}, typ: want, assert: true}
+	return expr{x: &ast.TypeAssertExpr{X: &ast.ParenExpr{X: xOf(e)}, Type: f.c.goTypeX(want)}, typ: want, assert: true}
 }
 
 // raisesType is narrowRaises' type: K for a call of name with the one argument K, a class below Exception that
@@ -942,7 +942,7 @@ func (f *fctx) genCallValue(n *parser.CallNode, expected Type) expr {
 	}
 	f.emitExprStmt(n, e)
 	if val.lit {
-		val.x = callOf(goExpr(f.c.goType(val.typ)), xOf(val))
+		val.x = callOf(f.c.goTypeX(val.typ), xOf(val))
 	}
 	return expr{x: val.x, typ: val.typ, classObj: val.classObj, done: true}
 }
@@ -1298,7 +1298,7 @@ func (f *fctx) genMethodName(n *parser.CallNode) expr {
 	sym := f.cls("Symbol")
 	if f.m == nil {
 		t := TOpt{Elem: sym}
-		return expr{x: callOf(&ast.ParenExpr{X: goExpr(f.c.goType(t))}, leaf("nil")), typ: t} // typed: `Opt(nil)` could not infer its parameter
+		return expr{x: callOf(&ast.ParenExpr{X: f.c.goTypeX(t)}, leaf("nil")), typ: t} // typed: `Opt(nil)` could not infer its parameter
 	}
 	name := f.m.Name
 	if n.Name == "__method__" && f.m.aliasOf != "" {

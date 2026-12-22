@@ -96,7 +96,7 @@ func (f *fctx) genFusedSlot(n parser.Node, recv expr, ht TClass, key expr, op st
 	res, slot := f.newTmp(), f.newTmp()
 	f.varDecl(res, f.c.goType(v), nil)
 	// K and V spelled out: Go cannot infer K from a String key and a Hash[untyped, V] (rubocop's `names[name] += 1`)
-	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(slot)}, Tok: token.DEFINE, Rhs: []ast.Expr{callOf(&ast.IndexListExpr{X: ast.NewIdent("rbHashSlot"), Indices: []ast.Expr{goExpr(f.c.goType(ht.Args[0])), goExpr(f.c.goType(v))}}, xOf(recv), f.coerceX(n, key, ht.Args[0]))}}, &ast.BinaryExpr{X: goExpr(slot), Op: token.NEQ, Y: leaf("nil")})
+	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(slot)}, Tok: token.DEFINE, Rhs: []ast.Expr{callOf(&ast.IndexListExpr{X: ast.NewIdent("rbHashSlot"), Indices: []ast.Expr{f.c.goTypeX(ht.Args[0]), f.c.goTypeX(v)}}, xOf(recv), f.coerceX(n, key, ht.Args[0]))}}, &ast.BinaryExpr{X: goExpr(slot), Op: token.NEQ, Y: leaf("nil")})
 	f.indent++
 	saved := f.enterBlock()
 	val := f.genOp(n, expr{x: &ast.ParenExpr{X: &ast.StarExpr{X: goExpr(slot)}}, typ: v}, op, value)

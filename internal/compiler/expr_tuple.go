@@ -39,7 +39,7 @@ func (f *fctx) tupleLiteral(n parser.Node, elems []expr) (expr, bool) {
 		codes[i] = f.coerce(n, e, e.typ)
 	}
 	tt := TTuple{Elems: ts}
-	return expr{x: &ast.CompositeLit{Type: goExpr(f.c.goType(tt)), Elts: codes}, typ: tt}, true
+	return expr{x: &ast.CompositeLit{Type: f.c.goTypeX(tt), Elts: codes}, typ: tt}, true
 }
 
 // tupleAsArray reports an Array method a tuple answers on the Array of its fields: any in gem code, else one that

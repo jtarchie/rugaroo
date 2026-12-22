@@ -310,7 +310,7 @@ func (f *fctx) genRescueClause(rc *parser.RescueNode, t tail) {
 		classes = append(classes, f.c.classes["StandardError"])
 	}
 	isA := func(cls *Class) ast.Expr {
-		return callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: goExpr(f.c.goType(TClass{C: cls}))}, leaf("r_"))
+		return callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: f.c.goTypeX(TClass{C: cls})}, leaf("r_"))
 	}
 	var conds []ast.Expr
 	for _, cls := range classes { // the bare rescue's StandardError
@@ -322,7 +322,7 @@ func (f *fctx) genRescueClause(rc *parser.RescueNode, t tail) {
 			if !isClass(e.typ, "Array") {
 				f.errorf(ex, "rescue *%s needs an Array of exception classes", f.f.text(sp.Expression.GetLocation()))
 			}
-			k := &ast.FieldList{List: []*ast.Field{{Names: []*ast.Ident{ast.NewIdent("k")}, Type: goExpr(f.c.goType(e.typ.(TClass).Args[0]))}}}
+			k := &ast.FieldList{List: []*ast.Field{{Names: []*ast.Ident{ast.NewIdent("k")}, Type: f.c.goTypeX(e.typ.(TClass).Args[0])}}}
 			test := &ast.FuncLit{Type: &ast.FuncType{Params: k, Results: &ast.FieldList{List: []*ast.Field{{Type: leaf("bool")}}}}, Body: &ast.BlockStmt{List: []ast.Stmt{retX(goCall("rbIsInstanceOf", "", ast.NewIdent("k"), leaf("r_")))}}}
 			conds = append(conds, callOf(selX(ast.NewIdent("slices"), "ContainsFunc"), selX(f.materialize(e), "s"), test))
 			classes = append(classes, f.c.classes["Exception"])
@@ -377,7 +377,7 @@ func (f *fctx) genRescueClause(rc *parser.RescueNode, t tail) {
 // clause gets a fresh Go binding of its own class. A local of that name
 // assigned before keeps its one type, so the clause shadows it.
 func (f *fctx) bindRescue(n parser.Node, name string, bind Type) {
-	val := expr{x: &ast.TypeAssertExpr{X: leaf("r_"), Type: goExpr(f.c.goType(bind))}, typ: bind}
+	val := expr{x: &ast.TypeAssertExpr{X: leaf("r_"), Type: f.c.goTypeX(bind)}, typ: bind}
 	if outer := f.visibleLocal(name); outer != nil {
 		v := &local{name: name, goName: goLocalName(name), typ: bind, declared: true, info: outer.owner()}
 		f.scope.vars[name] = v

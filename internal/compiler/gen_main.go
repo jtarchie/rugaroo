@@ -387,7 +387,7 @@ func (f *fctx) genConstInit1(k *Const) {
 	e := sub.genExpr(k.Value, typ)
 	code := sub.coerce(k.Value, e, typ)
 	if e.lit && typeEq(e.typ, typ) { // coerce boxed or converted any other literal
-		code = callOf(goExpr(f.c.goType(typ)), code)
+		code = callOf(f.c.goTypeX(typ), code)
 	}
 	body := sub.buf
 	sub.buf = &stmtList{}

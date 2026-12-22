@@ -262,7 +262,7 @@ func (f *fctx) narrowAssign(v *local, val expr) (expr, bool) {
 		return expr{}, false
 	}
 	tmp := f.newTmp()
-	f.define(goExpr(tmp), &ast.TypeAssertExpr{X: goExpr(v.goName), Type: goExpr(f.c.goType(val.typ))})
+	f.define(goExpr(tmp), &ast.TypeAssertExpr{X: goExpr(v.goName), Type: f.c.goTypeX(val.typ)})
 	f.discardStmt(goIdentOr(tmp))
 	f.applyNarrow([]narrowInfo{{local: v, typ: val.typ, code: goExpr(tmp), assigned: true}})
 	return expr{x: goExpr(tmp), typ: val.typ, stmt: true, done: true}, true
@@ -493,7 +493,7 @@ func (f *fctx) declareAssign(n parser.Node, name string, typ Type, val expr, ann
 	}
 	code := f.coerce(n, val, v.typ)
 	if val.lit && typeEq(val.typ, v.typ) {
-		code = callOf(goExpr(f.c.goType(v.typ)), code)
+		code = callOf(f.c.goTypeX(v.typ), code)
 	}
 	v.declared = true
 	if v.typ == nil {

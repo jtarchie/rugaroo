@@ -309,7 +309,7 @@ func (c *Compiler) emitMethod1(m *Method) {
 		if c.goFuncs != nil && c.gemFile(m.File) {
 			c.goFuncs[cls.Name+"."+m.GoName] = goFunc{methodKey(m), m.String()}
 		}
-		fd = funcHead("(self "+c.recvType(cls)+")", m.GoName, "", params, retDecl)
+		fd = c.funcHead("(self "+c.recvType(cls)+")", m.GoName, "", params, retDecl)
 	} else {
 		c.labels[freeFuncName(m)] = c.frameLabel(m)
 		if c.goFuncs != nil && c.gemFile(m.File) {
@@ -326,7 +326,7 @@ func (c *Compiler) emitMethod1(m *Method) {
 		case c.plainSelf(m):
 			self = "self " + c.plainSelfType(cls)
 		}
-		fd = funcHead("", freeFuncName(m), c.typeParamDecl(m), self+comma(params), retDecl)
+		fd = c.funcHead("", freeFuncName(m), c.typeParamDecl(m), self+comma(params), retDecl)
 	}
 	body := c.emitBody(m, namedRet)
 	if !c.isDirectMethod(m) && c.plainSelf(m) && body.namesSelf() { // the body is generated with self typed Self: name it the interface (decision 210)
@@ -362,7 +362,7 @@ func (c *Compiler) emitTopDef1(m *Method) {
 		params = "rbStop_ *bool" + comma(params)
 	}
 	c.labels[name] = "Object#" + m.Name
-	c.funcDecl(funcHead("", name, topTypeParamDecl(m), params, retDecl), c.emitBody(m, namedRet))
+	c.funcDecl(c.funcHead("", name, topTypeParamDecl(m), params, retDecl), c.emitBody(m, namedRet))
 }
 
 // frameLabel is m's name as MRI 4.0 labels its frames: 'K#m', 'K.s' for a
@@ -416,7 +416,7 @@ func (c *Compiler) emitBody(m *Method, namedRet bool) methodBody {
 		}
 		for i, p := range m.Params {
 			if p.Rest && p.Name != "_" && !repeatedParam(m.Params, i) { // `*_` binds nothing
-				f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(goLocalName(p.Name))}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: goExpr(c.goType(p.Type))}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: ast.NewIdent("rest_")}}}}}})
+				f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(goLocalName(p.Name))}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: c.goTypeX(p.Type)}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: ast.NewIdent("rest_")}}}}}})
 				f.discardStmt(goIdentOr(goLocalName(p.Name))) // `*_args` may go unused
 			}
 		}

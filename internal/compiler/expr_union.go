@@ -473,10 +473,10 @@ func (f *fctx) nilClassCall(n parser.Node, recv expr, name string, args []parser
 	case name == "to_i" && isClass(t, "Integer"), name == "to_f" && isClass(t, "Float"),
 		name == "=~" && (isOpt(t) || isAny(t)):
 	case name == "to_a" && isClass(t, "Array"):
-		zero = &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: goExpr(f.c.goType(t.(TClass).Args[0]))}}}}
+		zero = &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: f.c.goTypeX(t.(TClass).Args[0])}}}}
 	case name == "to_h" && isClass(t, "Hash"):
 		a := t.(TClass).Args
-		zero = callOf(&ast.IndexListExpr{X: ast.NewIdent("NewHash"), Indices: []ast.Expr{goExpr(f.c.goType(a[0])), goExpr(f.c.goType(a[1]))}})
+		zero = callOf(&ast.IndexListExpr{X: ast.NewIdent("NewHash"), Indices: []ast.Expr{f.c.goTypeX(a[0]), f.c.goTypeX(a[1])}})
 	default:
 		return expr{}, false
 	}

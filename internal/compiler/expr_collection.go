@@ -40,7 +40,7 @@ func (f *fctx) genSplatArray(n *parser.ArrayNode, elemT, hint Type) expr {
 	}
 	at := TClass{C: f.c.classes["Array"], Args: []Type{elemT}}
 	out := f.newTmp()
-	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(out)}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: goExpr(f.c.goType(elemT))}, Elts: []ast.Expr{}}}}})
+	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(out)}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: f.c.goTypeX(elemT)}, Elts: []ast.Expr{}}}}})
 	for i, el := range n.Elements {
 		if _, ok := el.(*parser.SplatNode); ok {
 			if pt := parts[i].typ.(TClass).Args[0]; f.c.goType(pt) != f.c.goType(elemT) && !isAny(pt) {
@@ -70,7 +70,7 @@ func (f *fctx) splatToArray(el parser.Node, sp *parser.SplatNode, e expr) expr {
 			return expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: leaf("any")}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: goCall("rbSplatObj", "", f.coerceX(sp, v, TAny{}))}}}}}, typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
 		}
 		if c, ok := v.typ.(TClass); ok && c.C.lookup("to_a") == nil {
-			return expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: goExpr(f.c.goType(v.typ))}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: &ast.CompositeLit{Type: &ast.ArrayType{Elt: goExpr(f.c.goType(v.typ))}, Elts: []ast.Expr{xOf(v)}}}}}}}, typ: TClass{C: f.c.classes["Array"], Args: []Type{v.typ}}}
+			return expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: f.c.goTypeX(v.typ)}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: &ast.CompositeLit{Type: &ast.ArrayType{Elt: f.c.goTypeX(v.typ)}, Elts: []ast.Expr{xOf(v)}}}}}}}, typ: TClass{C: f.c.classes["Array"], Args: []Type{v.typ}}}
 		}
 		a := f.genMethodCall(el, v, "to_a", nil, nil)
 		if !isClass(a.typ, "Array") && f.lenient() && !isVoid(a.typ) { // a gem to_a that answers an Array or a tuple (a union): spread at run time
@@ -103,7 +103,7 @@ func (f *fctx) splatToArray(el parser.Node, sp *parser.SplatNode, e expr) expr {
 		}
 		at := TClass{C: f.c.classes["Array"], Args: []Type{et}}
 		out, sw := f.newTmp(), f.newTmp()
-		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(out)}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: goExpr(f.c.goType(et))}, Elts: []ast.Expr{}}}}})
+		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(out)}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: f.c.goTypeX(et)}, Elts: []ast.Expr{}}}}})
 		f.openTypeSwitch(sw, nodeOf(e))
 		seen := map[string]bool{}
 		for _, m := range u.Members {
@@ -133,7 +133,7 @@ func (f *fctx) splatToArray(el parser.Node, sp *parser.SplatNode, e expr) expr {
 	var probe expr
 	f.probe(func() { probe = spread(inner) })
 	out := f.newTmp()
-	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(out)}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: goExpr(f.c.goType(probe.typ.(TClass).Args[0]))}, Elts: []ast.Expr{}}}}})
+	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(out)}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: f.c.goTypeX(probe.typ.(TClass).Args[0])}, Elts: []ast.Expr{}}}}})
 	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(rt)}, Tok: token.DEFINE, Rhs: []ast.Expr{headInit(e.x)}}, optNotNil(goExpr(rt), o))
 	f.indent++
 	f.assignTo(goExpr(out), xOf(spread(inner)))
@@ -156,7 +156,7 @@ func (f *fctx) genArray(n *parser.ArrayNode, expected Type) expr {
 			f.pinBeforeX(mark, codes[:i])
 			codes[i] = f.coerce(el, e, tt.Elems[i])
 		}
-		return expr{x: &ast.CompositeLit{Type: goExpr(f.c.goType(tt)), Elts: codes}, typ: tt}
+		return expr{x: &ast.CompositeLit{Type: f.c.goTypeX(tt), Elts: codes}, typ: tt}
 	}
 	var elemT Type
 	if ec, ok := expected.(TClass); ok && ec.C.Name == "Array" {

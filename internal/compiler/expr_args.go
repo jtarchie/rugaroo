@@ -41,6 +41,9 @@ func (f *fctx) genArgs(n parser.Node, m *Method, env map[string]Type, args []par
 // genArgsX is genArgs with each argument a node.
 func (f *fctx) genArgsX(n parser.Node, m *Method, env map[string]Type, args []parser.Node, exprs []expr) ([]ast.Expr, int) {
 	var codes []ast.Expr
+	if len(m.Params) > 0 {
+		codes = make([]ast.Expr, 0, len(m.Params))
+	}
 	restIdx := -1
 	savedM, savedShape := f.strArgM, f.strArgShape
 	f.strArgM, f.strArgShape = m, strShape(n)
@@ -561,7 +564,7 @@ func (f *fctx) keywordFromSplat(n parser.Node, m *Method, p Param, env map[strin
 			// a gem's `Action.new(range, enforcer, **attributes)` of an untyped Hash (parser's TreeRewriter#combine): its
 			// keys are checked to be Symbols when it runs, as MRI checks them (decision 444)
 			want := TClass{C: f.c.classes["Hash"], Args: []Type{f.cls("Symbol"), TAny{}}}
-			h = expr{x: callOf(&ast.IndexExpr{X: leaf("rbAs"), Index: goExpr(f.c.goType(want))}, f.coerceX(sp, h, TAny{}), strLit(want.String())), typ: want}
+			h = expr{x: callOf(&ast.IndexExpr{X: leaf("rbAs"), Index: f.c.goTypeX(want)}, f.coerceX(sp, h, TAny{}), strLit(want.String())), typ: want}
 			ht, ok = want, true
 		}
 		if !ok || ht.C.RubyName != "Hash" || isOpt(h.typ) || !isClass(ht.Args[0], "Symbol") {
@@ -1224,7 +1227,7 @@ func (f *fctx) restArgs(n parser.Node, args []parser.Node, params []Type) []ast.
 		codes = append(codes, f.coerce(args[i], e, params[i]))
 	}
 	elem := params[last]
-	acc := ast.Expr(&ast.CompositeLit{Type: &ast.ArrayType{Elt: goExpr(f.c.goType(elem))}})
+	acc := ast.Expr(&ast.CompositeLit{Type: &ast.ArrayType{Elt: f.c.goTypeX(elem)}})
 	for _, a := range args[last:] {
 		if sp, ok := a.(*parser.SplatNode); ok {
 			e := f.genExpr(sp.Expression, nil)

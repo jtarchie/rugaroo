@@ -304,6 +304,7 @@ type pathCache struct {
 	reCache        map[string]*regexp.Regexp // c.re's compiled patterns
 	bodyScratch    []byte                    // dynWrapperBody renders each body here before copying it out
 	wrapFctx       *fctx                     // dynWrapperBody's fctx, between bodies
+	typeXs         map[string]ast.Expr       // goTypeX's nodes, by Go type text
 }
 
 // tableState: what emitTables reads (see tableInputs) and the tables' bookkeeping.

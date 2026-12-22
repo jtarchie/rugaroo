@@ -131,7 +131,7 @@ func (f *fctx) isA(n parser.Node, recv expr, cls *Class) ast.Expr {
 		case t.C.isSubclassOf(cls):
 			return leaf("true")
 		case cls.isStruct() && t.C.isStruct() && cls.isSubclassOf(t.C):
-			return callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: goExpr(f.c.goType(TClass{C: cls}))}, recv.x)
+			return callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: f.c.goTypeX(TClass{C: cls})}, recv.x)
 		}
 		return leaf("false")
 	case TTuple:
@@ -360,7 +360,7 @@ func (f *fctx) narrowIsA(call *parser.CallNode, v *local) (ast.Expr, []narrowInf
 	}
 	if bt, ok := base.(TClass); ok && !isAbstract(bt) && !cls.isSubclassOf(bt.C) {
 		// a String? tested for Regexp: never one, so the branch never runs; its x is cls's zero value, which compiles
-		return cond, []narrowInfo{{local: v, typ: typ, code: &ast.StarExpr{X: callOf(id("new"), goExpr(f.c.goType(typ)))}}}
+		return cond, []narrowInfo{{local: v, typ: typ, code: &ast.StarExpr{X: callOf(id("new"), f.c.goTypeX(typ))}}}
 	}
 	if len(cls.TypeParams) > 0 {
 		if cls.hashBase {

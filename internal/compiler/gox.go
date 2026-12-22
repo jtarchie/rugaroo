@@ -517,6 +517,20 @@ var digitLits = func() (ls [10]*ast.BasicLit) {
 	return ls
 }()
 
+// goTypeX is goExpr of t's Go type, parsed once per compile: nothing writes to a built node, so its uses share it.
+func (c *Compiler) goTypeX(t Type) ast.Expr {
+	s := c.goType(t)
+	if x, ok := c.typeXs[s]; ok {
+		return x
+	}
+	if c.typeXs == nil {
+		c.typeXs = map[string]ast.Expr{}
+	}
+	x := goExpr(s)
+	c.typeXs[s] = x
+	return x
+}
+
 // goIdentOr is code as an identifier node when it is one, else a leaf.
 func goIdentOr(code string) ast.Expr {
 	if token.IsIdentifier(code) {

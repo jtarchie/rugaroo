@@ -277,7 +277,7 @@ func (f *fctx) dynClosure(e *entry, recvT Type, env map[string]Type, private, st
 		f.assignTo(leaf("_"), ast.NewIdent("o_"))
 	case f.c.goType(recvT) != "any":
 		r.x = leaf("r_")
-		f.define(leaf("r_"), callOf(&ast.IndexExpr{X: leaf("rbAs"), Index: goExpr(f.c.goType(recvT))}, ast.NewIdent("o_"), strLit(recvT.String())))
+		f.define(leaf("r_"), callOf(&ast.IndexExpr{X: leaf("rbAs"), Index: f.c.goTypeX(recvT)}, ast.NewIdent("o_"), strLit(recvT.String())))
 		if e.M.postCount() > 0 {
 			f.assignTo(leaf("_"), leaf("r_")) // emitDynCall's post-parameter call may only panic (decision 23)
 		}

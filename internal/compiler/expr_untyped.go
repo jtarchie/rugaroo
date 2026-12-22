@@ -461,7 +461,7 @@ func (f *fctx) dynEnumBlock(n parser.Node, recv expr, name string, args []parser
 		}
 		seenOwner[o] = true
 		t := TClass{C: o}
-		branch(goExpr(f.c.goType(t)), expr{x: goExpr(r), typ: t})
+		branch(f.c.goTypeX(t), expr{x: goExpr(r), typ: t})
 	}
 	if viewEnumNames[name] {
 		branch(nil, expr{x: goCall("rbViewEnum", "", goExpr(r), ast.NewIdent("rbElemsAny")), typ: TClass{C: f.c.classes["Enumerator"], Args: []Type{TAny{}}}})

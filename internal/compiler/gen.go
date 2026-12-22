@@ -633,7 +633,7 @@ func (f *fctx) applyTail(n parser.Node, e expr, t tail) {
 			// a gem override's untyped value under the return type it inherits: what fits, else its zero, as an adapter's
 			// (rubocop's ProgressFormatter#started ends in `output.puts` under SimpleTextFormatter#started's `@count = 0`;
 			// decisions 428, 444)
-			code = callOf(&ast.IndexExpr{X: ast.NewIdent("rbAsOrZero"), Index: goExpr(f.c.goType(t.typ))}, e.x)
+			code = callOf(&ast.IndexExpr{X: ast.NewIdent("rbAsOrZero"), Index: f.c.goTypeX(t.typ)}, e.x)
 		} else {
 			code = f.coerceSite("ret", n, e, t.typ)
 		}

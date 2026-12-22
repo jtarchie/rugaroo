@@ -25,7 +25,7 @@ func (f *fctx) coerceX(n parser.Node, e expr, to Type) ast.Expr {
 		return goCall("rbNilAny", "", nodeOf(e))
 	}
 	if isNilIdent(e.x) && valOpt(to) { // a nil relabeled as Integer? (`@x = nil #: Integer?`): rbOpt's zero (decision 396)
-		return &ast.CompositeLit{Type: goExpr(f.c.goType(to)), Elts: []ast.Expr{}}
+		return &ast.CompositeLit{Type: f.c.goTypeX(to), Elts: []ast.Expr{}}
 	}
 	if f.c.codegen != nil {
 		f.convDepth++
@@ -164,7 +164,7 @@ func (f *fctx) coerceToTupleX(n parser.Node, e expr, to TTuple) ast.Expr {
 			}
 			codes[i] = f.coerce(n, el, to.Elems[i])
 		}
-		return &ast.CompositeLit{Type: goExpr(f.c.goType(to)), Elts: codes}
+		return &ast.CompositeLit{Type: f.c.goTypeX(to), Elts: codes}
 	}
 	return nodeOf(e)
 }
@@ -481,7 +481,7 @@ func (f *fctx) coerceClassX(n parser.Node, e expr, to TClass) ast.Expr {
 		return f.optWhereClass(n, e, to)
 	}
 	if isNil(e.typ) && f.nilAsZero() {
-		return &ast.StarExpr{X: goCall("new", "", goExpr(f.c.goType(to)))}
+		return &ast.StarExpr{X: goCall("new", "", f.c.goTypeX(to))}
 	}
 	if isNil(e.typ) {
 		f.errorf(n, "nil where %s is expected", to)
@@ -508,7 +508,7 @@ func (f *fctx) coerceClassX(n parser.Node, e expr, to TClass) ast.Expr {
 	}
 	if ec, ok := e.typ.(TClass); ok && ec.C.hashBase && ec.C.Super == to.C { // a @go_type subclass where its base is wanted: the embedded base
 		if f.lenient() && slices.ContainsFunc(to.Args, func(a Type) bool { return !isAny(a) }) { // Array[any] inside, Array[String] wanted (Homebrew's NamedArgs < Array with a fixed Elem): converted at run time
-			return callOf(&ast.IndexExpr{X: leaf("rbAs"), Index: goExpr(f.c.goType(to))}, goCall("any", "", embeddedSuper(ec.C, e.x)), strLit(to.String()))
+			return callOf(&ast.IndexExpr{X: leaf("rbAs"), Index: f.c.goTypeX(to)}, goCall("any", "", embeddedSuper(ec.C, e.x)), strLit(to.String()))
 		}
 		return embeddedSuper(ec.C, e.x)
 	}
@@ -682,7 +682,7 @@ func (f *fctx) coerceToOptX(n parser.Node, e expr, to TOpt) ast.Expr {
 	switch {
 	case isNil(e.typ):
 		if valOpt(to) {
-			return &ast.CompositeLit{Type: goExpr(f.c.goType(to)), Elts: []ast.Expr{}}
+			return &ast.CompositeLit{Type: f.c.goTypeX(to), Elts: []ast.Expr{}}
 		}
 		return leaf("nil")
 	case isOpt(e.typ):

@@ -162,7 +162,8 @@ func holdsOpen(x ast.Expr) bool {
 func (it *stmtItem) textOf() string {
 	if it.text == "" && it.node != nil {
 		b := renderStmt(append(make([]byte, 0, 64), tabs(it.indent)...), it.node)
-		if line, closer, ok := strings.Cut(string(b), "\x00"); ok {
+		if i := bytes.IndexByte(b, 0); i >= 0 {
+			line, closer := string(b[:i]), string(b[i+1:])
 			if note := it.noteOf(); note != "" {
 				line += " // " + note
 			}
