@@ -15,11 +15,11 @@ func (c *Compiler) emitClassType(cls *Class) {
 	switch {
 	case cls.universal:
 		if !cls.IsModule {
-			pad := "byte" // not zero-size: Go may give every new zero-size value one address, and Object.new must be unique
+			pad := goExpr("byte") // not zero-size: Go may give every new zero-size value one address, and Object.new must be unique
 			if c.weakRefs() {
-				pad = "*byte" // a WeakRef's referent must not be tiny-allocated (weakRefs)
+				pad = &ast.StarExpr{X: ast.NewIdent("byte")} // a WeakRef's referent must not be tiny-allocated (weakRefs)
 			}
-			c.decl(typeDecl(cls.Name, "", structOf(field("_", goExpr(pad)))), true, "")
+			c.decl(typeDecl(cls.Name, "", structOf(field("_", pad))), true, "")
 		}
 	case cls.IsModule:
 		c.emitModuleInterface(cls)
@@ -40,26 +40,26 @@ func (c *Compiler) emitClassType(cls *Class) {
 			goType = structOf(fields...)
 		}
 		c.decl(typeDecl(cls.Name, tp, goType), true, "")
-		inst, decl := cls.Name, ""
+		inst, decl := goExpr(cls.Name), ""
 		if tps := strings.Join(cls.TypeParams, ", "); tps != "" {
-			inst, decl = cls.Name+"["+tps+"]", "["+tps+" comparable]"
+			inst, decl = &ast.IndexExpr{X: goExpr(cls.Name), Index: goExpr(tps)}, "["+tps+" comparable]"
 		}
 		if cls.hashBase && len(cls.IvarList) > 0 {
-			c.decl(funcOf("(self *"+inst+")", "_"+cls.Name, "", "", "*"+inst, retX(ast.NewIdent("self"))), true, "")
+			c.decl(funcOf("(self *"+goRender(inst)+")", "_"+cls.Name, "", "", "*"+goRender(inst), retX(ast.NewIdent("self"))), true, "")
 		}
 		if cls.hashBase {
 			switch cls.Super.RubyName {
 			case "Hash":
-				c.decl(ctorOf(cls.ctorName(), decl, inst, superField(cls.Super), goExpr("NewHash[any, "+strings.Join(cls.TypeParams, ", ")+"]")), true, "")
+				c.decl(ctorOf(cls.ctorName(), decl, goRender(inst), superField(cls.Super), goExpr("NewHash[any, "+strings.Join(cls.TypeParams, ", ")+"]")), true, "")
 			case "Array", "Set", "Queue":
-				c.decl(ctorOf(cls.ctorName(), decl, inst, superField(cls.Super), goExpr(cls.Super.ctorName()+anyArgs(len(cls.Super.TypeParams)))), true, "")
+				c.decl(ctorOf(cls.ctorName(), decl, goRender(inst), superField(cls.Super), goExpr(cls.Super.ctorName()+anyArgs(len(cls.Super.TypeParams)))), true, "")
 			default:
 				if sup := cls.Super; sup.hashBase && sup.mutable() && len(sup.TypeParams) == 0 && decl == "" { // Concurrent::Set < CRubySet < ::Set
-					c.decl(ctorOf(cls.ctorName(), "", inst, superField(sup), ast.NewIdent(sup.ctorName())), true, "")
+					c.decl(ctorOf(cls.ctorName(), "", goRender(inst), superField(sup), ast.NewIdent(sup.ctorName())), true, "")
 					break
 				}
 				// a value base starts zero; super in initialize sets it
-				c.decl(ctorOf(cls.ctorName(), "", inst, "", nil), true, "")
+				c.decl(ctorOf(cls.ctorName(), "", goRender(inst), "", nil), true, "")
 			}
 		}
 	case cls.isTemplate(): // only its instances are Go structs (decision 308)
@@ -293,7 +293,7 @@ func (c *Compiler) reshapedBridge(cls *Class, m *Method, t entry, ret string) ([
 		if p.Rest || p.KwRest || p.Default == nil && !p.Keyword {
 			return nil, false
 		}
-		args = append(args, goExpr(goZero(c.goType(subst(p.Type, tenv)))))
+		args = append(args, goZero(c.goType(subst(p.Type, tenv))))
 	}
 	call := freeCallN(freeFuncName(t.M), c.forwardTypeArgs(t, cls), ast.NewIdent("self"), args)
 	_, tret := c.sig(t.M, tenv)

@@ -611,20 +611,20 @@ func (f *fctx) applyTail(n parser.Node, e expr, t tail) {
 			f.emitExprStmt(n, e)
 			return
 		}
-		var code string
+		var code ast.Expr
 		if f.m != nil && f.m.inherited != nil && f.block == "" && f.lenient() && isAny(e.typ) && !isAny(t.typ) && typeEq(t.typ, f.m.Ret) {
 			// a gem override's untyped value under the return type it inherits: what fits, else its zero, as an adapter's
 			// (rubocop's ProgressFormatter#started ends in `output.puts` under SimpleTextFormatter#started's `@count = 0`;
 			// decisions 428, 444)
-			code = fmt.Sprintf("rbAsOrZero[%s](%s)", f.c.goType(t.typ), e.src())
+			code = callOf(&ast.IndexExpr{X: ast.NewIdent("rbAsOrZero"), Index: goExpr(f.c.goType(t.typ))}, goExpr(e.src()))
 		} else {
 			code = f.coerceSite("ret", n, e, t.typ)
 		}
 		if f.begins > 0 {
-			f.assignTo(f.retVar, goIdentOr(code))
+			f.assignTo(f.retVar, code)
 			return
 		}
-		f.returnStmt(goIdentOr(code))
+		f.returnStmt(code)
 	case tailAssign:
 		if t.typ == nil {
 			t.recordFrom(n, e.typ)

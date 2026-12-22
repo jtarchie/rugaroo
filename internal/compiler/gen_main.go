@@ -385,7 +385,7 @@ func (f *fctx) genConstInit1(k *Const) {
 	e := sub.genExpr(k.Value, typ)
 	code := sub.coerce(k.Value, e, typ)
 	if e.lit && typeEq(e.typ, typ) { // coerce boxed or converted any other literal
-		code = f.c.goType(typ) + "(" + code + ")"
+		code = callOf(goExpr(f.c.goType(typ)), code)
 	}
 	body := sub.buf
 	sub.buf = &stmtList{}
@@ -400,11 +400,11 @@ func (f *fctx) genConstInit1(k *Const) {
 		f.exprStmt(methodCall(goCall("rbStderrIO", ""), "Write", goCall("String", "", strLit(msg))))
 	}
 	if sub.buf.Len() == 0 {
-		f.assignTo(name, goIdentOr(code))
+		f.assignTo(name, code)
 	} else {
 		f.assignTo(name, goCall("rbBeginV", "", funcLit("() "+f.c.goType(typ))))
 		f.buf.add(sub.buf)
-		f.emitStmtIn("\t", &ast.ReturnStmt{Results: []ast.Expr{goExpr(code)}})
+		f.emitStmtIn("\t", &ast.ReturnStmt{Results: []ast.Expr{code}})
 		f.emit("})")
 	}
 	if t := cmp.Or(k.first, k); t.guarded {

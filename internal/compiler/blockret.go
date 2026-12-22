@@ -168,7 +168,7 @@ func (f *fctx) genFlagReturn(n *parser.ReturnNode) bool {
 	case t.kind == tailNone || t.typ == nil:
 		f.bareReturn()
 	default:
-		f.returnStmt(goIdentOr(zeroCode(f.c.goType(t.typ))))
+		f.returnStmt(zeroCode(f.c.goType(t.typ)))
 	}
 	return true
 }
@@ -184,14 +184,14 @@ func (f *fctx) closureLoop() *loopFrame {
 }
 
 // zeroCode is the zero value of Go type g.
-func zeroCode(g string) string {
+func zeroCode(g string) ast.Expr {
 	switch {
 	case g == "any" || g == "error" || strings.HasPrefix(g, "*") || strings.HasPrefix(g, "func(") || strings.HasPrefix(g, "[]") || strings.HasPrefix(g, "map["):
-		return "nil"
+		return ast.NewIdent("nil")
 	case g == "bool":
-		return "false"
+		return ast.NewIdent("false")
 	}
-	return "rbZero[" + g + "]()"
+	return callOf(&ast.IndexExpr{X: ast.NewIdent("rbZero"), Index: goExpr(g)})
 }
 
 // flagCheck runs the twin's call now and returns from the method when the block returned.
@@ -215,7 +215,7 @@ func (f *fctx) flagCheck(fl *flagRet, out expr) expr {
 func (f *fctx) methodExit(val string) {
 	switch {
 	case val == "" && f.ret != nil && !isVoid(f.ret) && !f.iterator:
-		f.methodExit(zeroCode(f.c.goType(f.ret)))
+		f.methodExit(goRender(zeroCode(f.c.goType(f.ret))))
 	case val == "" || f.iterator || f.ret == nil || isVoid(f.ret):
 		f.emitReturn()
 	case f.begins > 0:
@@ -269,14 +269,14 @@ func (f *fctx) blockArgFlag(n parser.Node, m *Method, env map[string]Type, block
 	defer func() { f.blockCalls, f.flagRet = f.blockCalls[:len(f.blockCalls)-1], savedFlag }()
 	code := f.blockArg(n, m, env, block)
 	if fl == nil || !fl.used {
-		return code, nil
+		return goRender(code), nil
 	}
 	f.varDecl(fl.stop, "bool", nil)
 	if fl.hasVal {
 		f.varDecl(fl.val, f.c.goType(f.ret), nil)
 	}
 	f.c.noteFlagTwin(m)
-	return code, fl
+	return goRender(code), fl
 }
 
 // flagTwinCall calls m's twin with the flag, and returns from the method when the block returned.

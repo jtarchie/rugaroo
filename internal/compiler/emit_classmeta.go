@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"go/ast"
 	goparser "go/parser"
+	"go/token"
 	"maps"
 	"slices"
 	"strconv"
@@ -18,7 +19,7 @@ func (c *Compiler) descLists(desc *Class) []string {
 	var subs []string
 	for _, k := range c.classList {
 		if k != desc && !k.IsModule && k.metaOf == nil && k.meta != nil && k.isSubclassOf(desc) {
-			subs = append(subs, classObj(k))
+			subs = append(subs, goRender(classObj(k)))
 		}
 	}
 	fields := []string{descList("descDescendants", "any", subs)}
@@ -28,7 +29,7 @@ func (c *Compiler) descLists(desc *Class) []string {
 		for i := len(k.prepended) - 1; i >= 0; i-- { // `prepend M` puts M before the class (decision 199)
 			for _, m := range fullAncestors(k.prepended[i]) {
 				if m.meta != nil && !viaPrepend[m] {
-					anc = append(anc, classObj(m))
+					anc = append(anc, goRender(classObj(m)))
 				}
 				viaPrepend[m] = true
 			}
@@ -37,14 +38,14 @@ func (c *Compiler) descLists(desc *Class) []string {
 			continue
 		}
 		if k.meta != nil && (!k.hidden || k == desc) {
-			anc = append(anc, classObj(k))
+			anc = append(anc, goRender(classObj(k)))
 		}
 	}
 	var latent []string // run-time includes boot saw: listed once this object's include call ran (decision 331)
 	for k := desc; k != nil && !k.IsModule; k = k.Super {
 		for _, inc := range k.Includes {
 			if inc.latent && inc.Mod != nil && inc.Mod.meta != nil {
-				latent = append(latent, classObj(inc.Mod))
+				latent = append(latent, goRender(classObj(inc.Mod)))
 			}
 		}
 	}
@@ -56,18 +57,20 @@ func (c *Compiler) descLists(desc *Class) []string {
 	var direct []string
 	for _, k := range slices.Backward(c.classList) {
 		if k.Super == desc && k.metaOf == nil && k.meta != nil {
-			direct = append(direct, classObj(k))
+			direct = append(direct, goRender(classObj(k)))
 		}
 	}
 	fields = append(fields, descList("descSubclasses", "any", direct))
 	if desc.Super != nil && desc.Super.meta != nil {
-		fields = append(fields, "descSuperclass: "+classObj(desc.Super))
+		fields = append(fields, "descSuperclass: "+goRender(classObj(desc.Super)))
 	}
 	return fields
 }
 
 // classObj is a class object as a descriptor names it: the address of its value, which is classVar's value.
-func classObj(cls *Class) string { return "&" + classVar(cls) + "Obj" }
+func classObj(cls *Class) ast.Expr {
+	return &ast.UnaryExpr{Op: token.AND, X: ast.NewIdent(classVar(cls) + "Obj")}
+}
 
 // descList is one slice field of a descriptor literal, or "" for an empty one (the zero value reads the same).
 func descList(field, elem string, items []string) string {
@@ -344,7 +347,7 @@ func (c *Compiler) emitDynProcCall(procs []string) {
 		case isVoid(t.Ret):
 			body = append(body, exprS(call), retX(id("nil"), tru))
 		case isOpt(t.Ret):
-			body = append(body, retX(goExpr(c.optAny(goRender(call), t.Ret)), tru))
+			body = append(body, retX(c.optAny(goRender(call), t.Ret), tru))
 		default:
 			body = append(body, retX(call, tru))
 		}

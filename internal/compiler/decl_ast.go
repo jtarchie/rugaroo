@@ -272,7 +272,7 @@ func ctorOf(name, tparams, inst, embed string, init ast.Expr) *ast.FuncDecl {
 }
 
 // ret0 returns the zero value of the Go type goType.
-func ret0(goType string) ast.Stmt { return retX(goExpr(goZero(goType))) }
+func ret0(goType string) ast.Stmt { return retX(goZero(goType)) }
 
 // typeX is a Go type written as text, parsed; goExpr's round trip would keep "struct { X }" a leaf.
 func typeX(s string) ast.Expr {

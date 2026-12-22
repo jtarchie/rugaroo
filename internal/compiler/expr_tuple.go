@@ -37,7 +37,7 @@ func (f *fctx) tupleLiteral(n parser.Node, elems []expr) (expr, bool) {
 	}
 	codes := make([]string, len(elems))
 	for i, e := range elems {
-		codes[i] = f.coerce(n, e, e.typ)
+		codes[i] = goRender(f.coerce(n, e, e.typ))
 	}
 	tt := TTuple{Elems: ts}
 	return expr{x: &ast.CompositeLit{Type: goExpr(f.c.goType(tt)), Elts: []ast.Expr{goExpr(strings.Join(codes, ", "))}}, typ: tt}, true
@@ -66,11 +66,11 @@ func (f *fctx) literalTupleIter(n parser.Node, name string) bool {
 
 // tupleArray is a tuple's fields as an Array of their join (untyped when mixed).
 func (f *fctx) tupleArray(n parser.Node, recv expr, tt TTuple) expr {
-	code := goRender(f.pinSimple(recv.src()))
+	code := f.pinSimple(recv.src())
 	et := joinOrAny(tt.Elems)
 	parts := make([]string, len(tt.Elems))
 	for i, t := range tt.Elems {
-		parts[i] = f.coerce(n, expr{x: selX(goExpr(code), "F"+strconv.Itoa(i)), typ: t}, et)
+		parts[i] = goRender(f.coerce(n, expr{x: selX(code, "F"+strconv.Itoa(i)), typ: t}, et))
 	}
 	return expr{x: arrayLit(f.c.goType(et), parts), typ: TClass{C: f.c.classes["Array"], Args: []Type{et}}}
 }
@@ -128,22 +128,22 @@ func (f *fctx) tupleCall(n parser.Node, recv expr, name string, args []parser.No
 	case "==":
 		if oneArg {
 			a := f.genExpr(args[0], nil)
-			code := a.src() // the same tuple type compares field-wise, without converting
+			code := goExpr(a.src()) // the same tuple type compares field-wise, without converting
 			if !typeEq(a.typ, recv.typ) {
 				code = f.coerce(args[0], a, TAny{})
 			}
-			return expr{x: methodCall(xOf(recv), "Op_eq", goExpr(code)), typ: f.cls("Boolean")}
+			return expr{x: methodCall(xOf(recv), "Op_eq", code), typ: f.cls("Boolean")}
 		}
 	case "pack": // a mixed literal like [str, n].pack("a4N") is a tuple; rbPack takes its fields as one []any (decision 138)
 		if oneArg {
-			code := goRender(f.pinSimple(recv.src())) // the receiver first, as Ruby evaluates it, then the format
+			code := f.pinSimple(recv.src()) // the receiver first, as Ruby evaluates it, then the format
 			str := f.cls("String")
 			format := f.coerce(args[0], f.genExpr(args[0], str), str)
 			fields := make([]string, len(tt.Elems))
 			for i := range tt.Elems {
-				fields[i] = fmt.Sprintf("%s.F%d", code, i)
+				fields[i] = fmt.Sprintf("%s.F%d", goRender(code), i)
 			}
-			return expr{x: goCall("String", "", goCall("rbPack", "", &ast.CompositeLit{Type: &ast.ArrayType{Elt: ast.NewIdent("any")}, Elts: []ast.Expr{goExpr(strings.Join(fields, ", "))}}, goCall("string", "", goExpr(format)))), typ: str}
+			return expr{x: goCall("String", "", goCall("rbPack", "", &ast.CompositeLit{Type: &ast.ArrayType{Elt: ast.NewIdent("any")}, Elts: []ast.Expr{goExpr(strings.Join(fields, ", "))}}, goCall("string", "", format))), typ: str}
 		}
 	}
 	if e := f.c.classes["Object"].lookup(name); e != nil && !untypedIntrinsics[name] {

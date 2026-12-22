@@ -41,8 +41,8 @@ func (f *fctx) argLabel(p Param) string {
 	return argSite(p)
 }
 
-func (f *fctx) coerceSite(site string, n parser.Node, e expr, to Type) string {
-	return goRender(f.coerceSiteX(site, n, e, to))
+func (f *fctx) coerceSite(site string, n parser.Node, e expr, to Type) ast.Expr {
+	return f.coerceSiteX(site, n, e, to)
 }
 
 // coerceSiteX is coerceSite as a node.

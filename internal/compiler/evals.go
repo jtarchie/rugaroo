@@ -174,7 +174,7 @@ func (f *fctx) genRunEval(n *parser.CallNode, units []evalUnit) expr {
 	if !isVoid(t) {
 		f.varDecl(res, f.c.goType(t), nil)
 	}
-	f.openSwitch(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(tmp)}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("string", "", goExpr(src))}}, goIdentOr(tmp))
+	f.openSwitch(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(tmp)}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("string", "", src)}}, goIdentOr(tmp))
 	for i, u := range units {
 		f.caseClause(strLit(u.src))
 		if isVoid(types[i]) {

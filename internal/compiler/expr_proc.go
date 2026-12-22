@@ -37,19 +37,19 @@ func (f *fctx) genLambda(n, block, params parser.Node, expected Type) expr {
 	saved := f.lambdaClosure
 	f.lambdaClosure = f.closures + 1
 	defer func() { f.lambdaClosure = saved }()
-	var code string
+	var code ast.Expr
 	if src != "" && f.c.round { // its still-untyped parameters may break the body this round: its calls must still record what they pass
-		if f.attempt(func() { code = goRender(f.genClosure(n, block, sig, env)) }) != nil {
+		if f.attempt(func() { code = f.genClosure(n, block, sig, env) }) != nil {
 			return expr{x: ast.NewIdent("nil"), typ: TFunc{Params: sig.Params, Ret: TAny{}, Proc: true, Src: src, Rest: sig.Rest}}
 		}
 	} else {
-		code = goRender(f.genClosure(n, block, sig, env))
+		code = f.genClosure(n, block, sig, env)
 	}
 	ft := TFunc{Params: sig.Params, Ret: subst(sig.Ret, env), Proc: true, Src: src, Rest: sig.Rest}
 	if l, ok := n.(*parser.LambdaNode); ok && f.f.lambdaOpt[l] > 0 { // `->(value, local = false)` takes 1 or 2 (net-ftp's TIME_PARSER, decision 416)
 		f.c.noteProcMinArity(ft, len(sig.Params)-f.f.lambdaOpt[l])
 	}
-	return expr{x: goCall("Ref", "", goExpr(code)), typ: ft}
+	return expr{x: goCall("Ref", "", code), typ: ft}
 }
 
 // paramsNode is a literal's parameter list node, nil when it has none.
@@ -117,7 +117,7 @@ func (f *fctx) procSplatInvoke(recv expr, t TFunc, a parser.Node) expr {
 	for i := range lead {
 		f.noteUse(Param{Pending: t.Src.arg(i)}, a, TAny{})
 		el := flatOpt(expr{x: goCall("rbSplatAt", "", goExpr(ary), intLit(strconv.Itoa(i))), typ: TOpt{Elem: TAny{}}})
-		codes = append(codes, f.coerce(a, el, t.Params[i]))
+		codes = append(codes, goRender(f.coerce(a, el, t.Params[i])))
 	}
 	if t.Rest {
 		f.noteUse(Param{Pending: t.Src.arg(lead)}, a, TAny{})
@@ -183,13 +183,13 @@ func (f *fctx) toProcClosure(n parser.Node, b *parser.BlockArgumentNode, sig *Bl
 	if !ok {
 		return "", false
 	}
-	code := goRender(f.genClosure(n, nb, sig, env))
-	if head, _, ok := strings.Cut(code, "\n"); ok && strings.HasPrefix(head, "func(") && strings.HasSuffix(head, " {") {
-		return "func() " + head + "\n" + tmp + " := " + conv + "\n_ = " + tmp + "\nreturn " + code + "\n}()", true
+	code := f.genClosure(n, nb, sig, env)
+	if head, _, ok := strings.Cut(goRender(code), "\n"); ok && strings.HasPrefix(head, "func(") && strings.HasSuffix(head, " {") {
+		return "func() " + head + "\n" + tmp + " := " + conv + "\n_ = " + tmp + "\nreturn " + goRender(code) + "\n}()", true
 	}
 	f.define(tmp, goIdentOr(conv))
 	f.discardStmt(goIdentOr(tmp))
-	return code, true
+	return goRender(code), true
 }
 
 // toProcBlockArg is `&obj` of an object whose class defines to_proc: obj.to_proc is
@@ -331,8 +331,8 @@ func (f *fctx) genInstanceEval(n *parser.CallNode, recv expr) (expr, bool) {
 		}
 		env := map[string]Type{}
 		sig := &BlockSig{Ret: TVar{Name: "Ret_"}, Self: recv.typ}
-		code := goRender(f.genClosure(n, b, sig, env))
-		return expr{x: callOf(goExpr(code), xOf(recv)), typ: subst(sig.Ret, env)}, true
+		code := f.genClosure(n, b, sig, env)
+		return expr{x: callOf(code, xOf(recv)), typ: subst(sig.Ret, env)}, true
 	case *parser.BlockArgumentNode:
 		return f.evalProcArg(n, b, recv, args, exec), true
 	}
@@ -391,14 +391,14 @@ func (f *fctx) evalProcArg(n *parser.CallNode, b *parser.BlockArgumentNode, recv
 		tmp := f.newTmp()
 		f.define(tmp, nodeOf(self))
 		self.x = goExpr(tmp)
-		codes = append(codes, tmp, f.coerce(n, self, pt.Params[0]))
+		codes = append(codes, tmp, goRender(f.coerce(n, self, pt.Params[0])))
 	} else {
 		codes = append(codes, self.src())
 	}
 	for i, a := range args {
 		pt0 := pt.Params[min(i, len(pt.Params)-1)]
 		e := f.genExpr(a, pt0)
-		codes = append(codes, f.coerce(a, e, pt0))
+		codes = append(codes, goRender(f.coerce(a, e, pt0)))
 	}
 	return expr{x: callOf(derefCode(p.src()), goExpr(strings.Join(codes, ", "))), typ: pt.Ret}
 }
@@ -435,13 +435,13 @@ func (f *fctx) gemStringEval(n *parser.CallNode) expr {
 // a dynamic block rebinds the self it is given first (decision 324).
 func (f *fctx) evalUntypedBlock(n parser.Node, p, recv expr, args []parser.Node, exec bool) expr {
 	self := f.coerce(n, recv, TAny{})
-	codes := []string{"*" + p.src(), self}
+	codes := []string{"*" + p.src(), goRender(self)}
 	if !exec {
-		codes = append(codes, self) // instance_eval yields the receiver too
+		codes = append(codes, goRender(self)) // instance_eval yields the receiver too
 	}
 	for _, a := range args {
 		if exec {
-			codes = append(codes, f.coerce(a, f.genExpr(a, nil), TAny{}))
+			codes = append(codes, goRender(f.coerce(a, f.genExpr(a, nil), TAny{})))
 		}
 	}
 	return expr{x: goCall("rbEvalBlock", "", goExpr(strings.Join(codes, ", "))), typ: TAny{}}
@@ -498,8 +498,8 @@ func (f *fctx) procParameters(recv expr, t TFunc) expr {
 	}
 	sym := f.cls("Symbol")
 	inner := TClass{C: f.c.classes["Array"], Args: []Type{sym}}
-	code := fmt.Sprintf("&Array[*Array[Symbol]]{s: []*Array[Symbol]{%s}}", strings.Join(items, ", "))
-	return expr{x: goExpr(code), typ: TClass{C: f.c.classes["Array"], Args: []Type{inner}}}
+	code := ast.Expr(&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: &ast.StarExpr{X: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: ast.NewIdent("Symbol")}}}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: &ast.CompositeLit{Type: &ast.ArrayType{Elt: &ast.StarExpr{X: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: ast.NewIdent("Symbol")}}}, Elts: []ast.Expr{goExpr(strings.Join(items, ", "))}}}}}})
+	return expr{x: code, typ: TClass{C: f.c.classes["Array"], Args: []Type{inner}}}
 }
 
 // procInvoke is a Proc's call/()/[]/yield/===: an arity check, each argument
@@ -516,7 +516,7 @@ func (f *fctx) procInvoke(n parser.Node, recv expr, t TFunc, args []parser.Node)
 		// `task.call(*args)` of a (*untyped) Proc: the leading values, then every rest value spread into one slice
 		codes := make([]string, last, last+1)
 		for i, a := range args[:last] {
-			codes[i] = f.coerce(a, f.genExpr(a, t.Params[i]), t.Params[i])
+			codes[i] = goRender(f.coerce(a, f.genExpr(a, t.Params[i]), t.Params[i]))
 		}
 		if t.Src.storedBlock() {
 			f.noteUse(Param{Pending: t.Src.argc(maxStoredBlockArgs + 1)}, n, TNil{}) // a splat: any count
@@ -550,7 +550,7 @@ func (f *fctx) procInvoke(n parser.Node, recv expr, t TFunc, args []parser.Node)
 		case t.Src != "":
 			f.noteUse(Param{Pending: t.Src.arg(pi)}, a, e.typ)
 		}
-		codes[i] = f.coerce(a, e, t.Params[pi])
+		codes[i] = goRender(f.coerce(a, e, t.Params[pi]))
 	}
 	if t.Src.storedBlock() {
 		f.noteUse(Param{Pending: t.Src.argc(min(len(args), maxStoredBlockArgs+1))}, n, TNil{})
@@ -593,10 +593,10 @@ func (f *fctx) procCompose(n parser.Node, recv expr, t TFunc, name string, args 
 		ps = append(ps, "a"+strconv.Itoa(i)+" "+f.c.goType(p))
 		as = append(as, "a"+strconv.Itoa(i))
 	}
-	inner := "(*first)(" + strings.Join(as, ", ") + ")"
-	body := "return (*second)(" + inner + ")"
+	inner := ast.Expr(callOf(&ast.ParenExpr{X: &ast.StarExpr{X: ast.NewIdent("first")}}, goExpr(strings.Join(as, ", "))))
+	body := goExpr("return (*second)(" + goRender(inner) + ")")
 	if isVoid(secondT.Ret) {
-		body = "(*second)(" + inner + ")"
+		body = callOf(&ast.ParenExpr{X: &ast.StarExpr{X: ast.NewIdent("second")}}, inner)
 	}
 	ret := ""
 	if !isVoid(secondT.Ret) {
@@ -608,7 +608,7 @@ func (f *fctx) procCompose(n parser.Node, recv expr, t TFunc, name string, args 
 		params = "second " + f.c.goType(secondT) + ", first " + f.c.goType(firstT)
 	}
 	code := fmt.Sprintf("func(%s) %s { return Ref(func(%s)%s { %s }) }(%s, %s)",
-		params, f.c.goType(out), strings.Join(ps, ", "), ret, body, recv.src(), g.src())
+		params, f.c.goType(out), strings.Join(ps, ", "), ret, goRender(body), recv.src(), g.src())
 	return expr{x: goExpr(code), typ: out}
 }
 
@@ -640,7 +640,7 @@ func (f *fctx) procInvokeLoose(recv expr, t TFunc, args []parser.Node) expr {
 			spread = tmp
 			continue
 		}
-		vals = append(vals, f.coerce(a, f.genExpr(a, nil), TAny{}))
+		vals = append(vals, goRender(f.coerce(a, f.genExpr(a, nil), TAny{})))
 	}
 	all := f.newTmp()
 	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(all)}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.CompositeLit{Type: &ast.ArrayType{Elt: ast.NewIdent("any")}, Elts: goExprs(vals)}}})

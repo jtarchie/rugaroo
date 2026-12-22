@@ -1451,11 +1451,11 @@ func (c *Compiler) requireRelative(ctx context.Context, f *File, n *parser.CallN
 	if str == nil {
 		c.errorf(f, n, "require_relative needs a string literal")
 	}
-	target := path.Join(path.Dir(f.Name), str.Unescaped.Value)
-	if !strings.HasSuffix(target, ".rb") {
-		target += ".rb"
+	target := goExpr(path.Join(path.Dir(f.Name), str.Unescaped.Value))
+	if !strings.HasSuffix(goRender(target), ".rb") {
+		target = selX(target, "rb")
 	}
-	c.loadPrelude(ctx, target)
+	c.loadPrelude(ctx, goRender(target))
 }
 
 // userRequireRelative loads the file a user file's top-level
@@ -1484,11 +1484,11 @@ func (c *Compiler) userRequireRelative(ctx context.Context, f *File, n *parser.C
 
 // relativeTarget is the path `require_relative "name"` in user file f names: beside f, with `.rb` added.
 func relativeTarget(f *File, name string) string {
-	target := filepath.Join(filepath.Dir(f.path), filepath.FromSlash(name))
-	if filepath.Ext(target) != ".rb" {
-		target += ".rb"
+	target := goExpr(filepath.Join(filepath.Dir(f.path), filepath.FromSlash(name)))
+	if filepath.Ext(goRender(target)) != ".rb" {
+		target = selX(target, "rb")
 	}
-	return target
+	return goRender(target)
 }
 
 // userRequire loads the file a user file's top-level `require "x"` finds
@@ -1532,9 +1532,9 @@ func (c *Compiler) findRequire(f *File, n *parser.CallNode) string {
 }
 
 func (c *Compiler) findRequireUncached(required string) string {
-	name := filepath.FromSlash(required)
-	if filepath.Ext(name) != ".rb" {
-		name += ".rb"
+	name := goExpr(filepath.FromSlash(required))
+	if filepath.Ext(goRender(name)) != ".rb" {
+		name = selX(name, "rb")
 	}
 	dirs := c.loadPath
 	first, _, _ := strings.Cut(required, "/")
@@ -1543,7 +1543,7 @@ func (c *Compiler) findRequireUncached(required string) string {
 	} else if bundledGems[first] && preludeLibs[required] == "" && c.preludeFS != nil { // prism and prism/x, not the prism/prism backend
 		dirs = append(slices.Clip(dirs), c.useBundled(first))
 	}
-	return resolveOnPath(dirs, name, func(p string) {
+	return resolveOnPath(dirs, goRender(name), func(p string) {
 		abs, err := filepath.Abs(p)
 		if err == nil {
 			c.noteInput(abs, nil, fs.ErrNotExist)

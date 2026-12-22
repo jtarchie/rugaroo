@@ -134,7 +134,7 @@ func (f *fctx) genArgsX(n parser.Node, m *Method, env map[string]Type, args []pa
 		if splatTmp != "" {
 			f.noteSplatUse(p, n, splatNode, ai-splatAt, splatElem)
 			f.unifySplat(m, p, env, splatElem)
-			codes = append(codes, leaf(f.splatParam(n, m, p, env, splatTmp, ai-splatAt, splatElem)))
+			codes = append(codes, leaf(goRender(f.splatParam(n, m, p, env, splatTmp, ai-splatAt, splatElem))))
 			ai++
 			continue
 		}
@@ -143,7 +143,7 @@ func (f *fctx) genArgsX(n parser.Node, m *Method, env map[string]Type, args []pa
 			continue
 		}
 		if p.Default != nil {
-			codes = append(codes, leaf(f.defaultArg(n, m, p, env)))
+			codes = append(codes, leaf(goRender(f.defaultArg(n, m, p, env))))
 			continue
 		}
 		f.errorf(n, "%s: wrong number of arguments (given %d, expected %d)", m, nargs, expected)
@@ -299,8 +299,8 @@ func (f *fctx) kwSplatAsPositional(m *Method, args []parser.Node) []parser.Node 
 		return args
 	}
 	h := f.genHash(kh, kh.Elements, nil)
-	code := "&Array[any]{s: rbKwArgs(" + f.coerce(kh, h, TAny{}) + ")}"
-	arr := expr{x: goExpr(code), typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
+	code := ast.Expr(&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: ast.NewIdent("any")}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: callOf(ast.NewIdent("rbKwArgs"), f.coerce(kh, h, TAny{}))}}}})
+	arr := expr{x: code, typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
 	out := slices.Clone(args[:len(args)-1])
 	return append(out, &parser.SplatNode{Location: kh.Location, Expression: &exprNode{Node: kh, e: arr}})
 }
@@ -339,11 +339,11 @@ func (f *fctx) splatArgs(m *Method, args []parser.Node, skip bool, npos int) (st
 		return "", -1, nil
 	}
 	a := f.genExpr(sp.Expression, nil)
-	code := a.src()
+	code := goExpr(a.src())
 	var elem Type
 	switch t := a.typ.(type) {
 	case TAny: // MRI's splat: an Array spreads, nil is nothing, anything else is one argument (bindata's `*args` of a Symbol)
-		code, elem = "&Array[any]{s: rbSplatObj("+a.src()+")}", TAny{}
+		code, elem = &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: ast.NewIdent("any")}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: callOf(ast.NewIdent("rbSplatObj"), goExpr(a.src()))}}}}, TAny{}
 	case TClass:
 		if t.C.RubyName == "Array" && len(t.Args) == 1 {
 			elem = t.Args[0]
@@ -355,17 +355,17 @@ func (f *fctx) splatArgs(m *Method, args []parser.Node, skip bool, npos int) (st
 		if f.resolve(t, "to_a") != nil { // `f(*range)`: what its to_a answers
 			if v := f.genMethodCall(sp, a, "to_a", nil, nil); isArrayOf(v.typ) {
 				if _, tup := v.typ.(TClass).Args[0].(TTuple); !tup {
-					code, elem = v.src(), v.typ.(TClass).Args[0]
+					code, elem = goExpr(v.src()), v.typ.(TClass).Args[0]
 					break
 				}
 			}
 		}
-		code, elem = "&Array[any]{s: rbSplatObj("+f.coerce(sp, a, TAny{})+")}", TAny{} // `f(*true)`: one argument
+		code, elem = &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: ast.NewIdent("any")}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: callOf(ast.NewIdent("rbSplatObj"), f.coerce(sp, a, TAny{}))}}}}, TAny{} // `f(*true)`: one argument
 	default:
-		code, elem = "&Array[any]{s: rbSplatObj("+f.coerce(sp, a, TAny{})+")}", TAny{}
+		code, elem = &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: ast.NewIdent("any")}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: callOf(ast.NewIdent("rbSplatObj"), f.coerce(sp, a, TAny{}))}}}}, TAny{}
 	}
 	at, tmp := len(args)-1, f.newTmp()
-	f.define(tmp, goIdentOr(code))
+	f.define(tmp, code)
 	var req []string
 	for _, p := range m.Params {
 		if p.Keyword && !p.KwRest && p.Default == nil {
@@ -384,13 +384,13 @@ func (f *fctx) splatArgs(m *Method, args []parser.Node, skip bool, npos int) (st
 
 // splatParam is parameter p's argument from element j of a splat's temp: the element when the array has one, else
 // (for an optional parameter whose default the caller evaluates) the default; a callee-side default sees the argc.
-func (f *fctx) splatParam(n parser.Node, m *Method, p Param, env map[string]Type, tmp string, j int, elem Type) string {
+func (f *fctx) splatParam(n parser.Node, m *Method, p Param, env map[string]Type, tmp string, j int, elem Type) ast.Expr {
 	got := f.coerceArg(n, expr{x: goCall("rbSplatElem", "", goExpr(tmp), intLit(strconv.Itoa(j))), typ: elem}, p, env)
 	if p.Default == nil || m.calleeDefaults {
 		return got
 	}
 	def := f.coerceArg(n, f.defaultExpr(m, p, env), p, env)
-	return fmt.Sprintf("func() %s {\n\tif len(%s.s) > %d {\n\t\treturn %s\n\t}\n\treturn %s\n}()", f.c.goType(closed(p.Type, env)), tmp, j, got, def)
+	return goExpr(fmt.Sprintf("func() %s {\n\tif len(%s.s) > %d {\n\t\treturn %s\n\t}\n\treturn %s\n}()", f.c.goType(closed(p.Type, env)), tmp, j, goRender(got), goRender(def)))
 }
 
 // kwArgs is a call's `name: value` arguments, matched to keyword parameters by name.
@@ -483,11 +483,11 @@ func (f *fctx) keywordArg(n parser.Node, m *Method, p Param, env map[string]Type
 						names = append(names, strconv.Quote(q.Name))
 					}
 				}
-				code := kw.splatTmp
+				code := goExpr(kw.splatTmp)
 				if len(names) > 0 {
-					code = "rbKwRestWithout(" + code + ", " + strings.Join(names, ", ") + ")"
+					code = callOf(ast.NewIdent("rbKwRestWithout"), code, goExpr(strings.Join(names, ", ")))
 				}
-				el = &parser.AssocSplatNode{Value: &exprNode{e: expr{x: goExpr(code), typ: f.splatHashType(kw)}}, Location: sp.Location}
+				el = &parser.AssocSplatNode{Value: &exprNode{e: expr{x: code, typ: f.splatHashType(kw)}}, Location: sp.Location}
 			}
 			if a, ok := el.(*parser.AssocNode); !ok || !kw.used[a.Key.(*parser.SymbolNode).Unescaped.Value] {
 				els = append(els, el)
@@ -501,16 +501,16 @@ func (f *fctx) keywordArg(n parser.Node, m *Method, p Param, env map[string]Type
 		unify(p.Type, h.typ, env)
 		code := f.coerceArg(n, h, p, env)
 		if hadSplat { // a splatted key a named keyword took is not rest's
-			code = kwRestWithout(code, m, kw)
+			code = kwRestWithout(goRender(code), m, kw)
 		}
-		return code, true
+		return goRender(code), true
 	}
 	if a := kw.named[p.Name]; a != nil {
 		kw.used[p.Name] = true
 		v := f.genExpr(a.Value, f.pendingWant(p, closed(p.Type, env)))
 		f.noteUse(p, a.Value, v.typ)
 		unify(p.Type, v.typ, env)
-		return f.coerceArg(a.Value, v, p, env), true
+		return goRender(f.coerceArg(a.Value, v, p, env)), true
 	}
 	if len(kw.splats) > 0 {
 		return f.keywordFromSplat(n, m, p, env, kw), false
@@ -519,7 +519,7 @@ func (f *fctx) keywordArg(n parser.Node, m *Method, p Param, env map[string]Type
 	case p.Default != nil && m.calleeDefaults:
 		return "rbZero[" + f.c.goType(subst(p.Type, env)) + "]()", false
 	case p.Default != nil:
-		return f.defaultArg(n, m, p, env), false
+		return goRender(f.defaultArg(n, m, p, env)), false
 	}
 	f.errorf(n, "%s: missing keyword: :%s", m, p.Name)
 	return "", false
@@ -527,7 +527,7 @@ func (f *fctx) keywordArg(n parser.Node, m *Method, p Param, env map[string]Type
 
 // kwRestWithout drops from a `**rest` built with splats the keys m's named
 // keyword parameters took by name.
-func kwRestWithout(code string, m *Method, kw *kwArgs) string {
+func kwRestWithout(code string, m *Method, kw *kwArgs) ast.Expr {
 	var names []string
 	for _, q := range m.Params {
 		if q.Keyword && !q.KwRest && kw.named[q.Name] != nil {
@@ -535,9 +535,9 @@ func kwRestWithout(code string, m *Method, kw *kwArgs) string {
 		}
 	}
 	if len(names) == 0 {
-		return code
+		return goExpr(code)
 	}
-	return "rbKwRestWithout(" + code + ", " + strings.Join(names, ", ") + ")"
+	return callOf(ast.NewIdent("rbKwRestWithout"), goExpr(code), goExpr(strings.Join(names, ", ")))
 }
 
 // keywordFromSplat takes keyword p from the call's `**h` at run time: h's
@@ -712,7 +712,7 @@ func (f *fctx) genRestArgs(n parser.Node, p Param, env map[string]Type, args []p
 					splats = map[int]bool{}
 				}
 				splats[len(codes)] = true
-				codes = append(codes, f.splatSlice(an, a.src(), ac.Args[0], subst(p.Type, env)))
+				codes = append(codes, goRender(f.splatSlice(an, a.src(), ac.Args[0], subst(p.Type, env))))
 				continue
 			}
 			mark := f.buf.Len()
@@ -730,7 +730,7 @@ func (f *fctx) genRestArgs(n parser.Node, p Param, env map[string]Type, args []p
 			f.strSnapOK++
 		}
 		unify(p.Type, a.typ, env)
-		codes = append(codes, f.coerceArg(an, a, p, env))
+		codes = append(codes, goRender(f.coerceArg(an, a, p, env)))
 		if held {
 			f.strSnapOK--
 		}
@@ -759,13 +759,13 @@ func (f *fctx) genRestArgs(n parser.Node, p Param, env map[string]Type, args []p
 }
 
 // splatSlice converts elements only when the Go types differ ([]Integer is not []any).
-func (f *fctx) splatSlice(n parser.Node, code string, from, to Type) string {
+func (f *fctx) splatSlice(n parser.Node, code string, from, to Type) ast.Expr {
 	ft, tt := f.c.goType(from), f.c.goType(to)
 	if ft == tt {
-		return "(" + code + ").s"
+		return selX(&ast.ParenExpr{X: goExpr(code)}, "s")
 	}
 	conv := f.coerce(n, expr{x: ast.NewIdent("x"), typ: from}, to)
-	return "rbSplat((" + code + ").s, func(x " + ft + ") " + tt + " { return " + conv + " })"
+	return goExpr("rbSplat((" + code + ").s, func(x " + ft + ") " + tt + " { return " + goRender(conv) + " })")
 }
 
 // overload stands in for RBS overloads (decision 12): a call whose argument
@@ -1216,10 +1216,10 @@ func (f *fctx) restArgs(n parser.Node, args []parser.Node, params []Type) string
 	codes := make([]string, 0, last+1)
 	for i := range last {
 		e := f.genExpr(args[i], params[i])
-		codes = append(codes, f.coerce(args[i], e, params[i]))
+		codes = append(codes, goRender(f.coerce(args[i], e, params[i])))
 	}
 	elem := params[last]
-	acc := "[]" + f.c.goType(elem) + "{}"
+	acc := ast.Expr(&ast.CompositeLit{Type: &ast.ArrayType{Elt: goExpr(f.c.goType(elem))}})
 	for _, a := range args[last:] {
 		if sp, ok := a.(*parser.SplatNode); ok {
 			e := f.genExpr(sp.Expression, nil)
@@ -1229,11 +1229,11 @@ func (f *fctx) restArgs(n parser.Node, args []parser.Node, params []Type) string
 			}
 			switch {
 			case isArr && t.C.RubyName == "Array" && typeEq(t.Args[0], elem):
-				acc = "append(" + acc + ", " + e.src() + ".s...)"
+				acc = spreadCall(ast.NewIdent("append"), acc, selX(goExpr(e.src()), "s"))
 			case isArr && t.C.RubyName == "Array" && isAny(elem):
-				acc = "append(" + acc + ", rbAnySlice(" + e.src() + ")...)"
+				acc = spreadCall(ast.NewIdent("append"), acc, callOf(ast.NewIdent("rbAnySlice"), goExpr(e.src())))
 			case isAny(e.typ) && isAny(elem): // MRI's splat of an untyped value: an Array spreads, nil is nothing, else one value
-				acc = "append(" + acc + ", rbSplatObj(" + e.src() + ")...)"
+				acc = spreadCall(ast.NewIdent("append"), acc, callOf(ast.NewIdent("rbSplatObj"), goExpr(e.src())))
 			default:
 				f.errorf(sp, "cannot splat %s into a block's *rest of %s", e.typ, elem)
 			}
@@ -1243,9 +1243,9 @@ func (f *fctx) restArgs(n parser.Node, args []parser.Node, params []Type) string
 			a = &parser.HashNode{Location: kw.Location, Elements: kw.Elements}
 		}
 		e := f.genExpr(a, elem)
-		acc = "append(" + acc + ", " + f.coerce(a, e, elem) + ")"
+		acc = callOf(ast.NewIdent("append"), acc, f.coerce(a, e, elem))
 	}
-	return strings.Join(append(codes, acc+"..."), ", ")
+	return strings.Join(append(codes, goRender(acc)+"..."), ", ")
 }
 
 // lastSplat is args' last argument when it is a `*x` splat.
@@ -1258,7 +1258,7 @@ func lastSplat(args []parser.Node) (*parser.SplatNode, bool) {
 }
 
 // blockArg is the Go value a call passes for m's block: the closure of the literal block, or nil.
-func (f *fctx) blockArg(n parser.Node, m *Method, env map[string]Type, block parser.Node) string {
+func (f *fctx) blockArg(n parser.Node, m *Method, env map[string]Type, block parser.Node) ast.Expr {
 	switch {
 	case block != nil:
 		f.inferYielder(n, m, env, block)
@@ -1270,7 +1270,7 @@ func (f *fctx) blockArg(n parser.Node, m *Method, env map[string]Type, block par
 			// gem instance_eval-ing it on another object): its self is the one it is called with (decision 324)
 			err := f.try(func() { f.probe(func() { goRender(f.genClosure(n, block, m.Block, maps.Clone(env))) }) })
 			if fn, ok := f.rebindableBlock(n, b, false); ok && err != nil {
-				return fn
+				return goExpr(fn)
 			}
 		}
 		if b, ok := block.(*parser.BlockNode); ok && f.lenient() && anyRestBlock(m.Block) && !f.selfClassObj && !isAny(f.selfType) && f.selfMissing() {
@@ -1281,16 +1281,16 @@ func (f *fctx) blockArg(n parser.Node, m *Method, env map[string]Type, block par
 			err := f.try(func() { f.probe(func() { goRender(f.genClosure(n, block, m.Block, maps.Clone(env))) }) })
 			if err == nil && f.missingCalls > before {
 				if fn, ok := f.rebindableBlock(n, b, true); ok {
-					return fn
+					return goExpr(fn)
 				}
 			}
 		}
 		f.binNext = m.binBlock // its String params are binary (decision 352)
-		return goRender(f.genClosure(n, block, m.Block, env))
+		return f.genClosure(n, block, m.Block, env)
 	case !m.Block.Optional:
 		f.errorf(n, "%s requires a block", m.Name)
 	}
-	return "nil"
+	return ast.NewIdent("nil")
 }
 
 // noteWideningUse: a gem's untyped value into an overridden method's slot (bindata's `obj.assign(value)` on a Base) or
@@ -1330,7 +1330,7 @@ func (f *fctx) emptySplat(args []parser.Node) bool {
 
 // defaultArg is a caller-evaluated default. The default is a node of the def's file (often the prelude): literal
 // text and error positions must come from there.
-func (f *fctx) defaultArg(n parser.Node, m *Method, p Param, env map[string]Type) string {
+func (f *fctx) defaultArg(n parser.Node, m *Method, p Param, env map[string]Type) ast.Expr {
 	d := f.defaultExpr(m, p, env)
 	unify(p.Type, d.typ, env)
 	return f.coerceArg(n, d, p, env)

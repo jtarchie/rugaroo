@@ -56,23 +56,23 @@ func (c *Compiler) dynBlockArg(f *fctx, m *Method, env map[string]Type) parser.N
 		params = append([]string{"self_ " + c.goType(self)}, params...)
 		args = "rbBoundArgs(blk_, " + strings.Join(append([]string{"self_"}, vals...), ", ") + ")..."
 	}
-	body := "blk_.fn(" + args + ")"
+	body := ast.Expr(callOf(selX(ast.NewIdent("blk_"), "fn"), goExpr(args)))
 	sig := "func(" + strings.Join(params, ", ") + ")"
 	switch {
 	case isVoid(ret):
 	case isAny(ret):
 		sig += " any"
-		body = "return " + body
+		body = goExpr("return " + goRender(body))
 	default:
 		sig += " " + c.goType(ret)
-		body = fmt.Sprintf("return rbAs[%s](%s, %q)", c.goType(ret), body, ret.String())
+		body = goExpr(fmt.Sprintf("return rbAs[%s](%s, %q)", c.goType(ret), goRender(body), ret.String()))
 	}
 	ft := TFunc{Params: ps, Ret: ret, Proc: true, Self: self}
 	f.define("blkFn_", funcLit(strings.TrimPrefix(sig, "func")))
 	f.emitStmtIn("\t", &ast.IfStmt{Init: nil, Cond: &ast.BinaryExpr{X: ast.NewIdent("blk_"), Op: token.EQL, Y: ast.NewIdent("nil")}, Body: &ast.BlockStmt{}})
 	f.emitStmtIn("\t\t", &ast.ExprStmt{X: goCall("panic", "", goCall("NewLocalJumpError", "", goCall("Ref", "", goCall("String", "", strLit("no block given (yield)")))))})
 	f.emit("\t}")
-	f.emitStmtIn("\t", &ast.ExprStmt{X: goExpr(body)})
+	f.emitStmtIn("\t", &ast.ExprStmt{X: body})
 	f.emit("}")
 	if m.Block.Optional { // the method sees no block, as `block_given?` does
 		f.emitTree(ifThen(nil, binX(ast.NewIdent("blk_"), token.EQL, ast.NewIdent("nil")), &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("blkFn_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{ast.NewIdent("nil")}}))
@@ -172,12 +172,12 @@ func (c *Compiler) dynIterCall(f *fctx, e *entry, recv expr, env map[string]Type
 	f.varDecl("last_", "any", nil)
 	f.openIf(nil, &ast.BinaryExpr{X: ast.NewIdent("blk_"), Op: token.EQL, Y: ast.NewIdent("nil")})
 	if len(vars) == 1 && e.M.File.isPrelude() && !mentionsVar(subst(e.M.Block.Params[0], env)) { // a prelude iterator without a block answers an Enumerator, as iterEnum's typed call does; not over a type variable, whose Enumerator would instantiate itself (Homebrew's `each_strongly_connected_component.to_a` on a TSort includer held untyped)
-		f.emitStmtIn("\t", &ast.ReturnStmt{Results: []ast.Expr{goCall("rbEnumOf", "", goExpr(call), goCall("any", "", ast.NewIdent("self")), strLit(e.M.Name), ast.NewIdent("nil"), ast.NewIdent("nil"))}})
+		f.emitStmtIn("\t", &ast.ReturnStmt{Results: []ast.Expr{goCall("rbEnumOf", "", call, goCall("any", "", ast.NewIdent("self")), strLit(e.M.Name), ast.NewIdent("nil"), ast.NewIdent("nil"))}})
 	} else {
 		f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("NewLocalJumpError", "", goCall("Ref", "", goCall("String", "", strLit("no block given (yield)")))))})
 	}
 	f.emit("}")
-	f.emitStmt(rangeOver(rangeVars(strings.Join(vars, ", ")), goExpr(call)))
+	f.emitStmt(rangeOver(rangeVars(strings.Join(vars, ", ")), call))
 	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("last_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{methodCall(ast.NewIdent("blk_"), "fn", goExprs(vars)...)}})
 	f.emit("}")
 	if (eachReturnsSelf[e.M.Name] || coreEach(e.M)) && e.M.File.isPrelude() { // a core each-like iterator answers its receiver (`n.times do ... end && rest`, rubocop-ast's generated matchers; decision 444)

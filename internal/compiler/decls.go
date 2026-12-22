@@ -190,12 +190,12 @@ func (c *Compiler) emitOptClassFrom() {
 	arms := make([]ast.Stmt, 0, len(c.optConv)+1)
 	for _, g := range slices.Sorted(maps.Keys(c.optConv)) {
 		got := addr(x)
-		box := "*" + g
+		box := ast.Expr(&ast.StarExpr{X: goExpr(g)})
 		if strings.HasPrefix(g, "*") { // a leaf's C? is its *C (decision 360): the object itself
-			box, got = g, x
+			box, got = goExpr(g), x
 		}
-		arms = append(arms, caseOf(typesX(box),
-			ifThen(nil, isNilX(v), retX(callOf(&ast.ParenExpr{X: typeX(box)}, id("nil")), tru)),
+		arms = append(arms, caseOf(typesX(goRender(box)),
+			ifThen(nil, isNilX(v), retX(callOf(&ast.ParenExpr{X: typeX(goRender(box))}, id("nil")), tru)),
 			ifThen(define(xs(x, ok), &ast.TypeAssertExpr{X: v, Type: typeX(g)}), ok, retX(got, tru))))
 	}
 	arms = append(arms, &notedStmt{Stmt: caseOf(nil), note: "// gocritic rejects the one-case switch pruning can leave"})

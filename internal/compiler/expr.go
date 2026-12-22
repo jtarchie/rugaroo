@@ -253,7 +253,7 @@ func (f *fctx) genLocalWrite(n *parser.LocalVariableWriteNode) expr {
 		if v := f.visibleLocal(n.Name); v != nil {
 			return expr{x: goExpr(v.goName), typ: v.typ, view: v.view, done: true}
 		}
-		return expr{x: goExpr(""), typ: TNil{}, done: true} // declared later in the def: not in scope here
+		return expr{x: nil, typ: TNil{}, done: true} // declared later in the def: not in scope here
 	}
 	val := f.localWriteValue(n, ann, exp)
 	if val.noreturn { // `x = raise "e"`: x still needs a Go type for the (unreachable) code after
@@ -469,7 +469,7 @@ func (f *fctx) genRange(n *parser.RangeNode, expected Type) expr {
 	t := TClass{C: f.c.classes["Range"], Args: []Type{elem}}
 	code := "(&" + strings.TrimPrefix(f.c.goType(t), "*") + "{"
 	if n.Left != nil {
-		code += "b: " + f.coerce(n.Left, f.genExpr(n.Left, elem), elem)
+		code += "b: " + goRender(f.coerce(n.Left, f.genExpr(n.Left, elem), elem))
 	} else {
 		code += "beginless: true"
 	}
@@ -479,7 +479,7 @@ func (f *fctx) genRange(n *parser.RangeNode, expected Type) expr {
 	case optEnd:
 		return f.endlessWhenNil(n, code, elem, t)
 	case n.Right != nil:
-		code += ", e: " + f.coerce(n.Right, f.genExpr(n.Right, elem), elem)
+		code += ", e: " + goRender(f.coerce(n.Right, f.genExpr(n.Right, elem), elem))
 	default:
 		code += ", endless: true"
 	}
@@ -532,7 +532,7 @@ func (f *fctx) endlessWhenNil(n *parser.RangeNode, code string, elem Type, t TCl
 		code += ", excl: true"
 	}
 	f.define(r, goExpr(code+"})"))
-	f.openIf(nil, goIdentOr(optNotNil(tmp, e.typ)))
+	f.openIf(nil, optNotNil(tmp, e.typ))
 	val := expr{x: goExpr(tmp), typ: e.typ}
 	if isOpt(e.typ) {
 		val = withDeref(tmp, e.typ, expr{typ: stripOpt(e.typ)})

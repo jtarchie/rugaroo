@@ -189,7 +189,7 @@ func (c *Compiler) emitMarshalHook(g *marshalGen, cls *Class, hook *entry) {
 	}
 	// the free func, not the method: a private hook has no forwarder, and MRI calls it regardless
 	x := id("x")
-	dump := []ast.Stmt{exprS(goCall("rbMDumpHook", "", id("w"), strLit(tag), x, lineLit("() any", retX(goExpr(staticCallCode(hook.M, c.forwardTypeArgs(*hook, cls), "x", ""))))))}
+	dump := []ast.Stmt{exprS(goCall("rbMDumpHook", "", id("w"), strLit(tag), x, lineLit("() any", retX(staticCallCode(hook.M, c.forwardTypeArgs(*hook, cls), "x", "")))))}
 	load := []ast.Stmt{define(xs(x), addr(&ast.CompositeLit{Type: id(cls.Name)})), exprS(methodCall(id("r"), "reg", x))}
 	ld := cls.lookup("marshal_load")
 	if ld == nil {
@@ -201,6 +201,6 @@ func (c *Compiler) emitMarshalHook(g *marshalGen, cls *Class, hook *entry) {
 	}
 	env := composeEnv(ld.Env, nil)
 	env["Self"] = TClass{C: cls}
-	arg := "rbMAs[" + c.goType(subst(ld.M.Params[0].Type, env)) + "](r.value())"
-	g.add("*"+cls.Name, dump, "*"+cls.Name, "u"+tag, append(load, exprS(goExpr(staticCallCode(ld.M, c.forwardTypeArgs(*ld, cls), "x", arg))), retX(x, id("true")))...)
+	arg := ast.Expr(callOf(&ast.IndexExpr{X: ast.NewIdent("rbMAs"), Index: goExpr(c.goType(subst(ld.M.Params[0].Type, env)))}, callOf(selX(ast.NewIdent("r"), "value"))))
+	g.add("*"+cls.Name, dump, "*"+cls.Name, "u"+tag, append(load, exprS(staticCallCode(ld.M, c.forwardTypeArgs(*ld, cls), "x", goRender(arg))), retX(x, id("true")))...)
 }

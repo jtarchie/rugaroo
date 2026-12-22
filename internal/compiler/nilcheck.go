@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
 	"regexp"
 	"slices"
 	"strings"
@@ -213,7 +214,7 @@ func (f *fctx) nilSpaceship(n parser.Node, recv expr, name string, args []parser
 	f.define(at, nodeOf(a))
 	ret := TOpt{Elem: f.cls("Integer")}
 	f.varDecl(res, f.c.goType(ret), nil)
-	f.openIf(nil, goIdentOr(optNotNil(at, a.typ)))
+	f.openIf(nil, optNotNil(at, a.typ))
 	x := f.genMethodCall(n, expr{x: goExpr(rt), typ: recv.typ}, name, []parser.Node{&exprNode{Node: args[0], e: withDeref(at, a.typ, expr{typ: o.Elem})}}, nil)
 	f.assignTo(res, f.coerceX(n, x, ret))
 	f.emit("}")
@@ -221,12 +222,12 @@ func (f *fctx) nilSpaceship(n parser.Node, recv expr, name string, args []parser
 }
 
 // optWhereClass is a T? where class T is expected: decision 20's error, or under --nil-check=runtime its T, checked.
-func (f *fctx) optWhereClass(n parser.Node, e expr, to TClass) string {
+func (f *fctx) optWhereClass(n parser.Node, e expr, to TClass) ast.Expr {
 	if f.nilAt(n) {
 		return f.coerceClass(n, f.nilUnwrap(n, e, to), to)
 	}
 	f.nilErrorf(n, "possibly-nil %s where %s is expected; check it first (`if x`, `x ||= ...`, `return unless x`)%s", e.typ, to, f.srcNote(n, " in "))
-	return ""
+	return nil
 }
 
 // srcNote is sep and the source n spans, quoted, when it is one short line of the file being compiled; "" otherwise
@@ -247,7 +248,7 @@ func (f *fctx) srcNote(n parser.Node, sep string) string {
 }
 
 // unionMismatch is a value no member of to takes; a T? whose T one does is checked under --nil-check=runtime.
-func (f *fctx) unionMismatch(n parser.Node, e expr, to TUnion) string {
+func (f *fctx) unionMismatch(n parser.Node, e expr, to TUnion) ast.Expr {
 	if isOpt(e.typ) && f.nilAt(n) {
 		return f.coerceToUnion(n, f.nilUnwrap(n, e, to), to)
 	}
@@ -255,7 +256,7 @@ func (f *fctx) unionMismatch(n parser.Node, e expr, to TUnion) string {
 		f.nilErrorf(n, "%s where %s is expected", e.typ, to)
 	}
 	f.errorf(n, "%s where %s is expected", e.typ, to)
-	return ""
+	return nil
 }
 
 // nilUnwrap is a T? value as its T under --nil-check=runtime, raising nilMessage's error when it is nil (decision 393).

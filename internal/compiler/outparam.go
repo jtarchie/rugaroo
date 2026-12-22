@@ -213,7 +213,7 @@ func (f *fctx) outArgs(n parser.Node, m *Method, args []parser.Node, codes []str
 		}
 		f.strNoteAll(lv)
 		f.strCheckAppend(lv, "an out parameter (rbStrOut)")
-		codes[off+i] = "rbStrOut{&" + f.genExpr(lv, nil).src() + ", " + f.appendBufRef(lv.Name) + "}"
+		codes[off+i] = "rbStrOut{&" + f.genExpr(lv, nil).src() + ", " + goRender(f.appendBufRef(lv.Name)) + "}"
 	}
 }
 

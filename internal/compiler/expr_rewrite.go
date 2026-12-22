@@ -57,7 +57,7 @@ func (f *fctx) genCallRewrite(n *parser.CallNode, expected Type) (expr, bool) {
 	if f.lenient() && f.undefsSingleton(n) {
 		// `singleton_class.send(:undef_method, :inherited)` ahead of a define_singleton_method (bindata's register_subclasses):
 		// the closed world has the one definition boot recorded, so removing the earlier one is a no-op (decision 301)
-		return expr{x: goExpr(""), typ: TVoid{}, stmt: true, done: true}, true
+		return expr{x: nil, typ: TVoid{}, stmt: true, done: true}, true
 	}
 	if e, ok := f.runtimeExtend(n); ok {
 		return e, true
@@ -87,7 +87,7 @@ func (f *fctx) runtimeExtend(n *parser.CallNode) (expr, bool) {
 		if f.classRef(a) == nil {
 			return expr{}, false
 		}
-		checks = append(checks, f.isACheck(n, self, a))
+		checks = append(checks, goRender(f.isACheck(n, self, a)))
 	}
 	msg := fmt.Sprintf("rugaroo: extend at run time is not supported (%s:%d)", f.f.Name, f.f.line(n.Location.StartOffset))
 	f.openIf(nil, &ast.UnaryExpr{Op: token.NOT, X: &ast.ParenExpr{X: opChain(goExprs(checks), token.LAND)}})

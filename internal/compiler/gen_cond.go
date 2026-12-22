@@ -268,13 +268,13 @@ func (f *fctx) applyNarrow(ns []narrowInfo) {
 		if base.base != nil {
 			base = base.base
 		}
-		code := nw.code
+		code := goExpr(nw.code)
 		var node ast.Expr
-		if code == "" {
+		if goRender(code) == "" {
 			node = derefOptX(goIdentOr(nw.local.goName), nw.local.typ)
-			code = goRender(node)
+			code = node
 		}
-		f.scope.vars[nw.local.name] = &local{name: nw.local.name, goName: code, node: node, typ: nw.typ, base: base, view: nw.view, declared: true, assigned: nw.assigned}
+		f.scope.vars[nw.local.name] = &local{name: nw.local.name, goName: goRender(code), node: node, typ: nw.typ, base: base, view: nw.view, declared: true, assigned: nw.assigned}
 	}
 }
 
@@ -367,7 +367,7 @@ func (f *fctx) narrowUnion(v *local, keep func(Type) bool) (narrowInfo, bool) {
 	case TNil:
 		return narrowInfo{}, false
 	case TOpt:
-		return narrowInfo{local: v, typ: to, code: f.c.optOf(to.Elem, v.goName)}, true
+		return narrowInfo{local: v, typ: to, code: goRender(f.c.optOf(to.Elem, v.goName))}, true
 	case TAny, TClass, TFunc, TTuple, TVar, TVoid:
 	}
 	return narrowInfo{local: v, typ: to, code: v.goName + ".(" + f.c.goType(to) + ")"}, true
@@ -549,7 +549,7 @@ func (f *fctx) genCond(n parser.Node) (string, []narrowInfo) {
 		}
 		tmp := f.newTmp()
 		f.define(tmp, ast.NewIdent("true"))
-		f.openIf(nil, goIdentOr(notCond(l)))
+		f.openIf(nil, notCond(l))
 		f.buf.add(stmts)
 		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(r)}})
 		f.emit("}")
@@ -644,7 +644,7 @@ func optTruthy(code string, t Type) ast.Expr {
 	if isClass(stripOpt(t), "Boolean") {
 		return goCall("rbTruthyOpt", "", goExpr(code))
 	}
-	return goExpr(optNotNil(code, t))
+	return optNotNil(code, t)
 }
 
 func (f *fctx) truthy(n parser.Node, e expr) ast.Expr {
@@ -683,11 +683,11 @@ func (f *fctx) truthy(n parser.Node, e expr) ast.Expr {
 
 // notCode is Go's negation of the bool expression c: `!(x)` for x, and x for `!(x)`, since staticcheck's SA4013 rejects
 // `!(!(x))` (an until's, or `while !done`'s, break test).
-func notCode(c string) string {
+func notCode(c string) ast.Expr {
 	if inner, ok := strings.CutPrefix(c, "!("); ok && strings.HasSuffix(inner, ")") && balancedParens(inner[:len(inner)-1]) {
-		return inner[:len(inner)-1]
+		return goExpr(inner[:len(inner)-1])
 	}
-	return "!(" + c + ")"
+	return &ast.UnaryExpr{Op: token.NOT, X: &ast.ParenExpr{X: goExpr(c)}}
 }
 
 // balancedParens reports whether s never closes more parentheses than it opened, and closes them all (string
@@ -733,7 +733,7 @@ func elseIfChain(body string, indent int) (string, bool) {
 }
 
 // notCond negates a Go condition, unwrapping one that is already `!(...)` (staticcheck SA4013).
-func notCond(c string) string {
+func notCond(c string) ast.Expr {
 	if strings.HasPrefix(c, "!(") && strings.HasSuffix(c, ")") && !strings.ContainsAny(c, "\"`'") { // a literal could hold a paren
 		depth := 0
 		for i, r := range c[1:] {
@@ -745,13 +745,13 @@ func notCond(c string) string {
 			}
 			if depth == 0 {
 				if i == len(c)-2 {
-					return c[2 : len(c)-1]
+					return goExpr(c[2 : len(c)-1])
 				}
 				break
 			}
 		}
 	}
-	return "!(" + c + ")"
+	return &ast.UnaryExpr{Op: token.NOT, X: &ast.ParenExpr{X: goExpr(c)}}
 }
 
 // narrowLocal: a write in a branch drops a hoisted local's view from scope.vars, and a guard after it must still find it (decision 357).

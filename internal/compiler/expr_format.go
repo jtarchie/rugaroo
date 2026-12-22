@@ -18,14 +18,14 @@ type fmtDirective struct {
 
 // spec is rbFormatSpec's rendering, which rbFormatOne reads.
 func (d fmtDirective) spec() string {
-	s := "%" + d.flags
+	s := goExpr("%" + d.flags)
 	if d.width > 0 {
-		s += strconv.Itoa(d.width)
+		s = ast.NewIdent(goRender(s) + strconv.Itoa(d.width))
 	}
 	if d.prec >= 0 {
-		s += "." + strconv.Itoa(d.prec)
+		s = &ast.SelectorExpr{X: s, Sel: ast.NewIdent(strconv.Itoa(d.prec))}
 	}
-	return s
+	return goRender(s)
 }
 
 // parseLiteralFormat is false for whatever rbFormat must see at run time: `*`, `N$`, `%<name>`, a malformed directive's ArgumentError.
@@ -111,7 +111,7 @@ func (f *fctx) genLiteralFormat(n *parser.CallNode) (expr, bool) {
 		if d.text != "" {
 			f.assignTo(buf, spreadCall(ast.NewIdent("append"), goExpr(buf), strLit(d.text)))
 		}
-		f.assignTo(buf, goIdentOr(f.fmtCall(buf, d, vals[i], types[i])))
+		f.assignTo(buf, f.fmtCall(buf, d, vals[i], types[i]))
 	}
 	if tail != "" {
 		f.assignTo(buf, spreadCall(ast.NewIdent("append"), goExpr(buf), strLit(tail)))
@@ -159,26 +159,26 @@ func (f *fctx) fmtScalar(t Type) bool {
 }
 
 // fmtCall is the helper call appending one directive's text for v (of type t) to buf.
-func (f *fctx) fmtCall(buf string, d fmtDirective, v string, t Type) string {
+func (f *fctx) fmtCall(buf string, d fmtDirective, v string, t Type) ast.Expr {
 	left, zero := strings.Contains(d.flags, "-"), strings.Contains(d.flags, "0")
 	plain := strings.Trim(d.flags, "-0") == "" // + space # take rbFormat's path
 	verb := strconv.QuoteRune(rune(d.verb))
 	b := strconv.FormatBool
 	switch {
 	case plain && d.prec < 0 && isClass(t, "Integer") && strings.IndexByte("diuxX", d.verb) >= 0:
-		return "rbFmtInt(" + buf + ", " + v + ", " + verb + ", " + strconv.Itoa(d.width) + ", " + b(left) + ", " + b(zero) + ", " + strconv.Quote(d.spec()) + ")"
+		return callOf(ast.NewIdent("rbFmtInt"), goExpr(buf), goExpr(v), goExpr(verb), goExpr(strconv.Itoa(d.width)), goExpr(b(left)), goExpr(b(zero)), goExpr(strconv.Quote(d.spec())))
 	case plain && isClass(t, "Float") && d.verb == 'f':
 		prec := d.prec
 		if prec < 0 {
 			prec = 6
 		}
-		return "rbFmtFloat(" + buf + ", " + v + ", " + strconv.Itoa(prec) + ", " + strconv.Itoa(d.width) + ", " + b(left) + ", " + b(zero) + ", " + strconv.Quote(d.spec()) + ")"
+		return callOf(ast.NewIdent("rbFmtFloat"), goExpr(buf), goExpr(v), goExpr(strconv.Itoa(prec)), goExpr(strconv.Itoa(d.width)), goExpr(b(left)), goExpr(b(zero)), goExpr(strconv.Quote(d.spec())))
 	case d.flags == "" || d.flags == "-":
 		if d.prec < 0 && d.verb == 's' && isClass(t, "String") {
-			return "rbFmtStr(" + buf + ", " + v + ", " + strconv.Itoa(d.width) + ", " + b(left) + ")"
+			return callOf(ast.NewIdent("rbFmtStr"), goExpr(buf), goExpr(v), goExpr(strconv.Itoa(d.width)), goExpr(b(left)))
 		}
 	}
-	return "rbFmtAny(" + buf + ", " + v + ", " + verb + ", " + strconv.Quote(d.spec()) + ")"
+	return callOf(ast.NewIdent("rbFmtAny"), goExpr(buf), goExpr(v), goExpr(verb), goExpr(strconv.Quote(d.spec())))
 }
 
 // genStrChain compiles `a + b + c ...` of Strings to one rbConcat (decision 377): one allocation, not one per `+`.
@@ -211,7 +211,7 @@ func (f *fctx) genStrChain(n *parser.CallNode) (expr, bool) {
 	codes := make([]string, len(ops))
 	for i := range ops { // ops run right to left; Ruby evaluates the leftmost first
 		o := ops[len(ops)-1-i]
-		codes[i] = f.coerce(o, f.genExpr(o, str), str)
+		codes[i] = goRender(f.coerce(o, f.genExpr(o, str), str))
 	}
 	return expr{x: goCall("rbConcat", "", goExpr(strings.Join(codes, ", "))), typ: str}, true
 }

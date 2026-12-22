@@ -283,9 +283,9 @@ func (c *Compiler) dynShareable(w dynWrapper, name string, ownerArm bool) (iface
 		// instantiation of the module's body per includer's interface (decision 485)
 		inst := c.re(`\b` + regexp.QuoteMeta(freeFuncName(e.M)) + `\[[^\]]*\]\(self\b`)
 		if inst.MatchString(body) {
-			cons := mod.selfName() + "[any]"
-			body = inst.ReplaceAllString(body, freeFuncName(e.M)+"["+cons+"](self")
-			iface, rest = cons, inst.ReplaceAllString(rest, "")
+			cons := ast.Expr(&ast.IndexExpr{X: goExpr(mod.selfName()), Index: ast.NewIdent("any")})
+			body = inst.ReplaceAllString(body, freeFuncName(e.M)+"["+goRender(cons)+"](self")
+			iface, rest = goRender(cons), inst.ReplaceAllString(rest, "")
 		}
 	}
 	call := "self." + e.M.GoName + "("
@@ -704,7 +704,7 @@ func (c *Compiler) dynClassOverloads(f *fctx, e *entry, recv expr, req, opt int)
 			f.openIf(nil, &ast.BinaryExpr{X: goCall("len", "", ast.NewIdent("args")), Op: token.GTR, Y: intLit("0")})
 			f.indent++
 		}
-		f.openIf(&ast.ExprStmt{X: leaf("x, ok := " + c.dynClassTest(t))}, ast.NewIdent("ok"))
+		f.openIf(&ast.ExprStmt{X: leaf("x, ok := " + goRender(c.dynClassTest(t)))}, ast.NewIdent("ok"))
 		f.indent++
 		nodes := []parser.Node{&exprNode{e: expr{x: ast.NewIdent("x"), typ: t}}}
 		for i := 1; i < len(tw.Params); i++ {
@@ -740,11 +740,11 @@ func (c *Compiler) dynClassOverloads(f *fctx, e *entry, recv expr, req, opt int)
 
 // dynClassTest is the Go test that args[0] is a t, for an overload picked by class: a generic instantiation converts
 // (a gem's Range of untyped bounds is String#slice's Range[Integer]: ruby-macho's LCStr, decision 325).
-func (c *Compiler) dynClassTest(t TClass) string {
+func (c *Compiler) dynClassTest(t TClass) ast.Expr {
 	if len(t.Args) > 0 {
-		return "rbConv[" + c.goType(t) + "](args[0])"
+		return callOf(&ast.IndexExpr{X: ast.NewIdent("rbConv"), Index: goExpr(c.goType(t))}, &ast.IndexExpr{X: ast.NewIdent("args"), Index: &ast.BasicLit{Kind: token.INT, Value: "0"}})
 	}
-	return "args[0].(" + c.goType(t) + ")"
+	return &ast.TypeAssertExpr{X: &ast.IndexExpr{X: ast.NewIdent("args"), Index: &ast.BasicLit{Kind: token.INT, Value: "0"}}, Type: goExpr(c.goType(t))}
 }
 
 // dynTwinsAndNumbers picks a twin by the argument's class (`xs * ","` is
@@ -777,25 +777,25 @@ func (c *Compiler) dynNumericMix(f *fctx, e *entry, env map[string]Type) {
 			return
 		}
 	}
-	cond := "rbNumMixed(self, args)"
-	var ret string
+	cond := ast.Expr(callOf(ast.NewIdent("rbNumMixed"), ast.NewIdent("self"), ast.NewIdent("args")))
+	var ret ast.Expr
 	switch {
 	case m.Owner == c.classes["Comparable"]:
 		args := make([]string, len(m.Params))
 		for i := range args {
 			args[i] = goRender(c.dynArg(TAny{}, i))
 		}
-		cond, ret = "rbNumOther(self, args)", f.rbNumCall(nil, m, "self", args).src()
+		cond, ret = callOf(ast.NewIdent("rbNumOther"), ast.NewIdent("self"), ast.NewIdent("args")), goExpr(f.rbNumCall(nil, m, "self", args).src())
 	case isClass(env["Self"], "Integer") && !slices.ContainsFunc(m.Params, func(p Param) bool { return !isNumeric(subst(p.Type, env)) }):
 		if fe, private := c.dynEntry(c.classes["Float"], m.Name); fe == nil || private {
 			return
 		}
-		ret = "Float(self).Dyn" + goMethodName(m.Name) + "(args...)"
+		ret = spreadCall(&ast.SelectorExpr{X: callOf(ast.NewIdent("Float"), ast.NewIdent("self")), Sel: ast.NewIdent("Dyn" + goMethodName(m.Name))}, ast.NewIdent("args"))
 	default:
 		return
 	}
-	f.openIf(nil, goIdentOr(cond))
-	f.emitStmtIn("\t", &ast.ReturnStmt{Results: []ast.Expr{goExpr(ret)}})
+	f.openIf(nil, cond)
+	f.emitStmtIn("\t", &ast.ReturnStmt{Results: []ast.Expr{ret}})
 	f.emit("}")
 }
 
@@ -919,22 +919,22 @@ var hashKeyMiss = map[string]string{"[]": "nil", "key?": "Boolean(false)", "incl
 // one-argument `write` against REXML's two) reads past it, though rbArity
 // has already ruled that branch out.
 func (c *Compiler) dynArg(t Type, i int) ast.Expr {
-	arg := fmt.Sprintf("args[%d]", i)
+	arg := ast.Expr(&ast.IndexExpr{X: ast.NewIdent("args"), Index: intLit(strconv.Itoa(i))})
 	if i > 0 {
-		arg = fmt.Sprintf("rbArg(args, %d)", i)
+		arg = callOf(ast.NewIdent("rbArg"), ast.NewIdent("args"), intLit(strconv.Itoa(i)))
 	}
 	switch t := t.(type) {
 	case TStrBuf:
 		panic(compileError{proof: true, msg: strDynMsg("", "it is called on an untyped receiver")})
 	case TAny:
-		return goExpr(arg)
+		return arg
 	case TOpt:
-		return goExpr(c.optOf(t.Elem, arg))
+		return c.optOf(t.Elem, goRender(arg))
 	case TUnion:
-		return callOf(goExpr(c.unionFn(t)), goExpr(arg))
+		return callOf(goExpr(c.unionFn(t)), arg)
 	case TClass, TFunc, TNil, TTuple, TVar, TVoid: // converted and checked by rbAs below
 	}
-	return callOf(&ast.IndexExpr{X: ast.NewIdent("rbAs"), Index: goExpr(c.goType(t))}, goExpr(arg), strLit(t.String()))
+	return callOf(&ast.IndexExpr{X: ast.NewIdent("rbAs"), Index: goExpr(c.goType(t))}, arg, strLit(t.String()))
 }
 
 // emitDynPostCall is a Dyn wrapper's call of a method with post parameters (concurrent-ruby's `evaluate_to(*args,
@@ -966,11 +966,11 @@ func (c *Compiler) emitDynPostCall(f *fctx, e *entry, recv expr, env map[string]
 	}
 	f.exprStmt(goCall("rbArity", "", goCall("len", "", ast.NewIdent("args")), intLit(strconv.Itoa(len(lead)+len(post))), intLit(strconv.Itoa(maxArgs))))
 	arg := func(t Type, idx string) parser.Node {
-		code := "args[" + idx + "]"
+		code := ast.Expr(&ast.IndexExpr{X: ast.NewIdent("args"), Index: goExpr(idx)})
 		if !isAny(t) {
-			code = fmt.Sprintf("rbAs[%s](%s, %q)", c.goType(t), code, t.String())
+			code = callOf(&ast.IndexExpr{X: ast.NewIdent("rbAs"), Index: goExpr(c.goType(t))}, code, strLit(t.String()))
 		}
-		return &exprNode{e: expr{x: goExpr(code), typ: t}}
+		return &exprNode{e: expr{x: code, typ: t}}
 	}
 	nodes := make([]parser.Node, 0, len(m.Params))
 	for i, p := range lead {
@@ -978,12 +978,12 @@ func (c *Compiler) emitDynPostCall(f *fctx, e *entry, recv expr, env map[string]
 	}
 	if rest != nil {
 		t := subst(rest.Type, env)
-		code := fmt.Sprintf("rbRest[%s](args[:len(args)-%d], %d, %q)", c.goType(t), len(post), len(lead), t.String())
+		code := goExpr(fmt.Sprintf("rbRest[%s](args[:len(args)-%d], %d, %q)", c.goType(t), len(post), len(lead), t.String()))
 		if isAny(t) {
-			code = fmt.Sprintf("args[%d:len(args)-%d]", len(lead), len(post))
+			code = goExpr(fmt.Sprintf("args[%d:len(args)-%d]", len(lead), len(post)))
 		}
-		code = fmt.Sprintf("(&Array[%s]{s: %s})", c.goType(t), code)
-		nodes = append(nodes, &parser.SplatNode{Expression: &exprNode{e: expr{x: goExpr(code), typ: TClass{C: c.classes["Array"], Args: []Type{t}}}}})
+		code = &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: goExpr(c.goType(t))}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: code}}}}}
+		nodes = append(nodes, &parser.SplatNode{Expression: &exprNode{e: expr{x: code, typ: TClass{C: c.classes["Array"], Args: []Type{t}}}}})
 	}
 	for j, p := range post {
 		nodes = append(nodes, arg(subst(p.Type, env), fmt.Sprintf("len(args)-%d", len(post)-j)))
@@ -1025,7 +1025,7 @@ func (c *Compiler) dynWideClassOverloads(f *fctx, e *entry, recv expr, req, maxA
 		}
 		te := cls.lookup(tw.Name)
 		f.openIf(nil, &ast.BinaryExpr{X: &ast.BinaryExpr{X: goCall("len", "", ast.NewIdent("args")), Op: token.GEQ, Y: intLit(strconv.Itoa(treq))}, Op: token.LAND, Y: &ast.BinaryExpr{X: goCall("len", "", ast.NewIdent("args")), Op: token.LEQ, Y: intLit(strconv.Itoa(tmax))}})
-		f.emitStmtIn("\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("x"), ast.NewIdent("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{goExpr(c.dynClassTest(t))}}, Cond: ast.NewIdent("ok"), Body: &ast.BlockStmt{}})
+		f.emitStmtIn("\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("x"), ast.NewIdent("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{c.dynClassTest(t)}}, Cond: ast.NewIdent("ok"), Body: &ast.BlockStmt{}})
 		f.indent += 2
 		for k := treq; k <= tmax; k++ { // one `if` per count: gocritic rejects a one-case switch
 			nodes := []parser.Node{&exprNode{e: expr{x: ast.NewIdent("x"), typ: t}}}

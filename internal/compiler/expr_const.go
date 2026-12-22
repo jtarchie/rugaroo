@@ -1,7 +1,6 @@
 package compiler
 
 import (
-	"fmt"
 	"go/ast"
 	"slices"
 	"strconv"
@@ -270,8 +269,8 @@ func (f *fctx) genConstRead(n parser.Node) expr {
 	}
 	switch {
 	case k != nil && k.guarded:
-		code := fmt.Sprintf("rbConstRead(%s, %s, %q)", goRender(constSet(k)), k.GoName, f.constMissing(n))
-		return expr{x: goExpr(code), typ: f.c.constType(k)}
+		code := ast.Expr(callOf(ast.NewIdent("rbConstRead"), constSet(k), goExpr(k.GoName), strLit(f.constMissing(n))))
+		return expr{x: code, typ: f.c.constType(k)}
 	case k != nil:
 		return expr{x: goExpr(k.GoName), typ: f.c.constType(k)}
 	case cls != nil && cls.meta != nil:
@@ -637,24 +636,24 @@ func (f *fctx) genGlobalWrite(n *parser.GlobalVariableWriteNode) expr {
 		f.c.usesLineNo = true
 		it := f.cls("Integer")
 		e := f.genExpr(n.Value, it)
-		var code string
+		var code ast.Expr
 		if typeEq(e.typ, f.cls("Float")) { // through a variable: a literal is a Go constant, which Integer(123.5) rejects
 			fl := f.newTmp()
 			f.varDecl(fl, "Float", nodeOf(e))
-			code = "Integer(" + fl + ")"
+			code = callOf(ast.NewIdent("Integer"), goExpr(fl))
 		} else {
 			code = f.coerce(n.Value, e, it)
 		}
 		tmp := f.newTmp()
-		f.varDecl(tmp, "Integer", goIdentOr(code)) // typed: a literal alone would be Go's int
+		f.varDecl(tmp, "Integer", code) // typed: a literal alone would be Go's int
 		f.exprStmt(methodCall(ast.NewIdent("rbLineNo"), "Store", goCall("int64", "", goExpr(tmp))))
 		return expr{x: goExpr(tmp), typ: it}
 	}
 	if n.Name == "$~" || n.Name == "$LAST_MATCH_INFO" { // the frame's last match, set as a MatchData or nil (decision 364)
 		want := TOpt{Elem: f.cls("MatchData")}
-		v := goRender(f.lastMatchVar(n))
-		f.assignTo(v, f.coerceX(n.Value, f.genExpr(n.Value, want), want))
-		return expr{x: goExpr(v), typ: want, done: true}
+		v := f.lastMatchVar(n)
+		f.assignTo(goRender(v), f.coerceX(n.Value, f.genExpr(n.Value, want), want))
+		return expr{x: v, typ: want, done: true}
 	}
 	if k := f.c.globals[n.Name]; k != nil {
 		t := f.c.constType(k)

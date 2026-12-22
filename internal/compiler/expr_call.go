@@ -269,18 +269,18 @@ func (f *fctx) genSafeNav(n *parser.CallNode) expr {
 	call := func() expr { return f.genMethodCall(n, inner, n.Name, callArgs(n), n.Block) }
 	probe, once := f.genOperandOnce(call)
 	if vt := stripOpt(probe.e.typ); isVoid(vt) || isNil(vt) { // also a union whose members' calls are void or nil (`error_pipe&.close`)
-		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(rt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(recv.src()))}}, goIdentOr(optNotNil(rt, recv.typ)))
+		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(rt)}, Tok: token.DEFINE, Rhs: []ast.Expr{headInit(recv.src())}}, optNotNil(rt, recv.typ))
 		f.indent++
 		e := f.operandAgain(probe, once, call)
 		f.emitExprStmt(n, e)
 		f.indent--
 		f.emit("}")
-		return expr{x: goExpr(""), typ: TVoid{}, stmt: true}
+		return expr{x: nil, typ: TVoid{}, stmt: true}
 	}
 	resT := optOf(probe.e.typ)
 	tmp := f.newTmp()
 	f.varDecl(tmp, f.c.goType(resT), nil)
-	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(rt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(recv.src()))}}, goIdentOr(optNotNil(rt, recv.typ)))
+	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(rt)}, Tok: token.DEFINE, Rhs: []ast.Expr{headInit(recv.src())}}, optNotNil(rt, recv.typ))
 	f.indent++
 	e := f.operandAgain(probe, once, call)
 	f.assignTo(tmp, f.coerceX(n, e, resT))
@@ -414,7 +414,7 @@ func (f *fctx) gemCallValue(n parser.Node, recv expr, name string, args []parser
 		f.define(r, nodeOf(recv))
 		f.define(a, f.coerceX(args[0], f.genExpr(args[0], nil), TAny{}))
 		rest := f.genMethodCall1(n, expr{x: goExpr(r), typ: TAny{}}, name, []parser.Node{&exprNode{Node: args[0], e: expr{x: goExpr(a), typ: TAny{}}}}, nil)
-		code := fmt.Sprintf("func() any { if x, ok := rbUnbox(%s).(Array_Any); ok { return rbArrayCmpTryAny(x._ToAny(), %s) }; return %s }()", r, a, f.coerce(n, rest, TAny{}))
+		code := fmt.Sprintf("func() any { if x, ok := rbUnbox(%s).(Array_Any); ok { return rbArrayCmpTryAny(x._ToAny(), %s) }; return %s }()", r, a, goRender(f.coerce(n, rest, TAny{})))
 		return expr{x: goExpr(code), typ: TAny{}}, true
 	}
 	if _, lit := block.(*parser.BlockNode); lit && name == "flat_map" && len(args) == 0 && f.lenient() && !f.heldAsAny(recv.typ) {
@@ -603,7 +603,7 @@ func (f *fctx) viewCall(n parser.Node, recv expr, name string, args []parser.Nod
 	f.c.noteDyn(name)
 	codes := []string{"rbCall", recv.view}
 	for _, a := range args {
-		codes = append(codes, f.coerce(a, f.genExpr(a, nil), TAny{}))
+		codes = append(codes, goRender(f.coerce(a, f.genExpr(a, nil), TAny{})))
 	}
 	raw := expr{x: callOf(goExpr(rbDynFn(name)), goExpr(strings.Join(codes, ", "))), typ: TAny{}}
 	// The raw result stays the view: `x << 1 << 2` sends both to the value.
@@ -651,7 +651,7 @@ func (f *fctx) genIntrinsic(n parser.Node, recv expr, name string, args []parser
 			f.errorf(n, "%s takes one class", name)
 		}
 		check := f.isACheck(n, recv, args[0])
-		return expr{x: goCall("Boolean", "", goExpr(check)), typ: f.c.universalType(name, 1), lit: check == "true" || check == "false"}, true
+		return expr{x: goCall("Boolean", "", check), typ: f.c.universalType(name, 1), lit: goRender(check) == "true" || goRender(check) == "false"}, true
 	}
 	// `!=` is `!(==)` unless overridden: BasicObject#!= as a free func over any would bind == to identity.
 	if name == "!=" {
@@ -833,11 +833,11 @@ func (f *fctx) untypedCmpOp(n parser.Node, t TClass, recv expr, e *entry, args [
 	}
 	r := expr{x: f.pinSimple(recv.src()), typ: recv.typ}
 	a := f.genExpr(args[0], nil)
-	a.x = f.pinSimple(f.coerce(args[0], a, TAny{}))
+	a.x = f.pinSimple(goRender(f.coerce(args[0], a, TAny{})))
 	a.typ = TAny{}
 	c := f.genMethodCall(n, r, "<=>", []parser.Node{&exprNode{Node: args[0], e: a}}, nil)
-	code := fmt.Sprintf("rbCmpOp(%s, %q, %s, %s)", f.coerce(n, c, TAny{}), e.M.Name, f.coerce(n, r, TAny{}), a.src())
-	return expr{x: goExpr(code), typ: f.cls("Boolean")}, true
+	code := ast.Expr(callOf(ast.NewIdent("rbCmpOp"), f.coerce(n, c, TAny{}), strLit(e.M.Name), f.coerce(n, r, TAny{}), goExpr(a.src())))
+	return expr{x: code, typ: f.cls("Boolean")}, true
 }
 
 // abstractCall: an Object or module value is Go any, so it dispatches as untyped.
@@ -989,7 +989,7 @@ func (f *fctx) selfCall(n parser.Node, recv expr, name string, args []parser.Nod
 		// a module only ever extended onto classes (regexp_parser's Shared::ClassMethods): self is a class object, and
 		// `self < Sequence` is an ancestry test (decision 255), not a Module method every class object would answer
 		a := f.genExpr(args[0], nil)
-		code := fmt.Sprintf("rbModuleCmp(%s, %s, %t, %t)", f.coerce(nil, recv, TAny{}), f.coerce(args[0], a, TAny{}), name[0] == '>', len(name) == 2)
+		code := fmt.Sprintf("rbModuleCmp(%s, %s, %t, %t)", goRender(f.coerce(nil, recv, TAny{})), goRender(f.coerce(args[0], a, TAny{})), name[0] == '>', len(name) == 2)
 		return expr{x: goExpr(code), typ: TOpt{Elem: f.cls("Boolean")}}
 	}
 	if f.owner.IsModule && f.lenient() && block == nil && f.c.classes["Class"].lookup(name) != nil {

@@ -461,7 +461,7 @@ func (c *Compiler) emitSends(reached func(string) bool) {
 		armType := c.sendArmType(s.owner)
 		arms := c.sendArms(s.owner, s.m)
 		c.labels[name] = s.owner.RubyName + "#" + s.m.Name
-		selfType, tpDecl, dflt := c.plainSelfType(s.owner), "", freeFuncName(s.m)+"(self"+comma(args)+")"
+		selfType, tpDecl, dflt := goExpr(c.plainSelfType(s.owner)), "", ast.Expr(callOf(goExpr(freeFuncName(s.m)), ast.NewIdent("self"+comma(args))))
 		if s.owner.IsModule && !s.owner.universal {
 			// a generic dispatcher over the module's parameters; an arm names an includer at those parameters
 			tps := s.owner.TypeParams
@@ -469,34 +469,34 @@ func (c *Compiler) emitSends(reached func(string) bool) {
 				tpDecl = "[" + strings.Join(tps, ", ") + " comparable]"
 			}
 			ps, ret = c.sig(s.m, tvarEnv(tps))
-			selfType = s.owner.selfName() + "[any" + comma(strings.Join(tps, ", ")) + "]"
-			dflt = freeFuncName(s.m) + moduleSelfArgs(s.owner, tps) + "(self" + comma(args) + ")"
+			selfType = &ast.IndexExpr{X: goExpr(s.owner.selfName()), Index: ast.NewIdent("any" + comma(strings.Join(tps, ", ")))}
+			dflt = callOf(ast.NewIdent(freeFuncName(s.m)+moduleSelfArgs(s.owner, tps)), ast.NewIdent("self"+comma(args)))
 			call = func(recv string, m *Method) []ast.Stmt {
 				return c.sendArm(recv, m, args, ret, c.armTypeArgs(m.Owner, s.owner), tvarEnv(tps))
 			}
 		}
-		last := ast.Stmt(retX(goExpr(dflt)))
+		last := ast.Stmt(retX(dflt))
 		if ret == "" {
-			last = exprS(goExpr(dflt))
+			last = exprS(dflt)
 		}
-		c.decl(funcOf("", name, tpDecl, "self "+selfType+comma(ps), ret, sendArms(arms, s.m.Name, armType, call), last), false, "")
+		c.decl(funcOf("", name, tpDecl, "self "+goRender(selfType)+comma(ps), ret, sendArms(arms, s.m.Name, armType, call), last), false, "")
 	}
 }
 
 // sendArm is one dispatcher arm's body: the arm method's call (typeArgs instantiate a module's includer), returning its
 // value; a void override under a valued slot (`def frozen_string_literal; end`, rubocop's VimComment) answers nil.
 func (c *Compiler) sendArm(recv string, m *Method, args, ret, typeArgs string, env map[string]Type) []ast.Stmt {
-	code := freeFuncName(m) + typeArgs + "(" + recv + comma(args) + ")"
+	code := ast.Expr(callOf(ast.NewIdent(freeFuncName(m)+typeArgs), ast.NewIdent(recv+comma(args))))
 	if typeArgs == "" && c.isDirectMethod(m) {
-		code = recv + "." + m.GoName + "(" + args + ")" // a primitive's own Go method (String.FrozenQ)
+		code = callOf(&ast.SelectorExpr{X: goExpr(recv), Sel: ast.NewIdent(m.GoName)}, goExpr(args)) // a primitive's own Go method (String.FrozenQ)
 	}
 	if ret == "" {
-		return []ast.Stmt{exprS(goExpr(code)), &ast.ReturnStmt{}}
+		return []ast.Stmt{exprS(code), &ast.ReturnStmt{}}
 	}
 	if _, mret := c.sig(m, env); mret == "" {
-		return []ast.Stmt{exprS(goExpr(code)), retX(goExpr(goZero(ret)))}
+		return []ast.Stmt{exprS(code), retX(goZero(ret))}
 	}
-	return []ast.Stmt{retX(goExpr(code))}
+	return []ast.Stmt{retX(code)}
 }
 
 // sendArmType is the Go type a dispatcher arm matches: an includer at the module's parameters, a struct class's concrete
@@ -593,21 +593,21 @@ func (f *fctx) shadowedSelfCall(n parser.Node, e *entry, recv expr, name string,
 		}
 		return strings.Compare(a.Name, b.Name)
 	})
-	self := goRender(f.pinSimple(f.coerceToAny(recv)))
+	self := f.pinSimple(goRender(f.coerceToAny(recv)))
 	var b strings.Builder
-	b.WriteString("func() any { switch s := " + self + ".(type) {\n")
+	b.WriteString("func() any { switch s := " + goRender(self) + ".(type) {\n")
 	for _, k := range arms {
 		impl := k.lookup(name)
 		r := f.callEntry(n, impl, expr{x: ast.NewIdent("s"), typ: TClass{C: k}}, args, nil)
 		if isVoid(r.typ) {
 			return expr{}, false
 		}
-		b.WriteString("case " + f.c.goType(TClass{C: k}) + ":\nreturn " + f.coerceToAny(r) + "\n")
+		b.WriteString("case " + f.c.goType(TClass{C: k}) + ":\nreturn " + goRender(f.coerceToAny(r)) + "\n")
 	}
 	d := f.callEntry(n, e, recv, args, nil)
 	if isVoid(d.typ) {
 		return expr{}, false
 	}
-	b.WriteString("}\nreturn " + f.coerceToAny(d) + " }()")
+	b.WriteString("}\nreturn " + goRender(f.coerceToAny(d)) + " }()")
 	return expr{x: goExpr(b.String()), typ: TAny{}}, true
 }

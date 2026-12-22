@@ -135,7 +135,7 @@ func (f *fctx) splatToArray(el parser.Node, sp *parser.SplatNode, e expr) expr {
 	f.probe(func() { probe = spread(inner) })
 	out := f.newTmp()
 	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(out)}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: goExpr(f.c.goType(probe.typ.(TClass).Args[0]))}, Elts: []ast.Expr{}}}}})
-	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(rt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(e.src()))}}, goIdentOr(optNotNil(rt, o)))
+	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(rt)}, Tok: token.DEFINE, Rhs: []ast.Expr{headInit(e.src())}}, optNotNil(rt, o))
 	f.indent++
 	f.assignTo(out, xOf(spread(inner)))
 	f.indent--
@@ -155,7 +155,7 @@ func (f *fctx) genArray(n *parser.ArrayNode, expected Type) expr {
 			mark := f.buf.Len()
 			e := f.genExpr(el, tt.Elems[i])
 			f.pinBefore(mark, codes[:i])
-			codes[i] = f.coerce(el, e, tt.Elems[i])
+			codes[i] = goRender(f.coerce(el, e, tt.Elems[i]))
 		}
 		return expr{x: &ast.CompositeLit{Type: goExpr(f.c.goType(tt)), Elts: []ast.Expr{goExpr(strings.Join(codes, ", "))}}, typ: tt}
 	}
@@ -206,7 +206,7 @@ func (f *fctx) genArray(n *parser.ArrayNode, expected Type) expr {
 	}
 	codes := make([]string, len(elems))
 	for i, e := range elems {
-		codes[i] = f.coerce(n.Elements[i], e, elemT)
+		codes[i] = goRender(f.coerce(n.Elements[i], e, elemT))
 	}
 	t := TClass{C: f.c.classes["Array"], Args: []Type{elemT}}
 	return expr{x: &ast.ParenExpr{X: arrayLit(f.c.goType(elemT), codes)}, typ: t}
@@ -224,9 +224,9 @@ func (f *fctx) pinBeforeX(mark int, xs []ast.Expr) {
 	}
 	f.insertAt(mark, func() {
 		for i, x := range xs {
-			if c := goRender(x); pinnable(c) {
+			if c := x; pinnable(goRender(c)) {
 				t := f.newTmp()
-				f.define(t, goIdentOr(c))
+				f.define(t, c)
 				xs[i] = &ast.Ident{Name: t}
 			}
 		}
@@ -377,10 +377,10 @@ func (f *fctx) genHash(n parser.Node, elements []parser.Node, expected Type) exp
 	}
 	for _, p := range pairs {
 		if p.splat != nil {
-			tail.WriteString(", " + f.coerce(p.splat, p.v, TClass{C: f.c.classes["Hash"], Args: []Type{kT, vT}}) + ")")
+			tail.WriteString(", " + goRender(f.coerce(p.splat, p.v, TClass{C: f.c.classes["Hash"], Args: []Type{kT, vT}})) + ")")
 			continue
 		}
-		tail.WriteString(", " + f.coerce(n, f.strSnap(p.k), kT) + ", " + f.coerce(n, p.v, vT) + ")")
+		tail.WriteString(", " + goRender(f.coerce(n, f.strSnap(p.k), kT)) + ", " + goRender(f.coerce(n, p.v, vT)) + ")")
 	}
 	code := open.String() + "NewHash" + targs + "()" + tail.String()
 	return expr{x: goExpr(code), typ: TClass{C: f.c.classes["Hash"], Args: []Type{kT, vT}}}

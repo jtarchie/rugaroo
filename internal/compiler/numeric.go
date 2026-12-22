@@ -70,7 +70,7 @@ func (f *fctx) userCoerce(n parser.Node, recv expr, e *entry, args []parser.Node
 		return expr{x: goExpr(fmt.Sprintf("func(p %s) %s { a := p.s; if len(a) != 2 { panic(NewTypeError(Ref(String(\"coerce must return [x, y]\")))) }; return %s }(%s)", f.c.goType(pair.typ), f.c.goType(r.typ), r.src(), pair.src())), typ: r.typ}, nil, true
 	}
 	r := f.genDynCall(n, expr{x: &ast.IndexExpr{X: ast.NewIdent("a"), Index: intLit("0")}, typ: TAny{}}, name, []parser.Node{&exprNode{Node: n, e: expr{x: &ast.IndexExpr{X: ast.NewIdent("a"), Index: intLit("1")}, typ: TAny{}}}})
-	code := fmt.Sprintf("func(p any) any { a := rbToAry(p).s; if len(a) != 2 { panic(NewTypeError(Ref(String(\"coerce must return [x, y]\")))) }; return %s }(%s)", f.coerce(n, r, TAny{}), f.coerce(n, pair, TAny{}))
+	code := fmt.Sprintf("func(p any) any { a := rbToAry(p).s; if len(a) != 2 { panic(NewTypeError(Ref(String(\"coerce must return [x, y]\")))) }; return %s }(%s)", goRender(f.coerce(n, r, TAny{})), goRender(f.coerce(n, pair, TAny{})))
 	return expr{x: goExpr(code), typ: TAny{}}, nil, true
 }
 
@@ -119,9 +119,9 @@ func (f *fctx) numericTower(n parser.Node, recv expr, e *entry, args []parser.No
 	if viaCmp {
 		codes := make([]string, len(xs))
 		for i, x := range xs {
-			codes[i] = f.coerce(args[i], x, TAny{})
+			codes[i] = goRender(f.coerce(args[i], x, TAny{}))
 		}
-		return f.rbNumCall(n, m, f.coerce(n, recv, TAny{}), codes), nil, true
+		return f.rbNumCall(n, m, goRender(f.coerce(n, recv, TAny{})), codes), nil, true
 	}
 	target := f.c.classes[numTower[top]]
 	if target.Name == "Bignum" && f.bignumLacks(name) {
@@ -249,7 +249,7 @@ func (f *fctx) numericMix(n parser.Node, recv expr, e *entry, args []parser.Node
 		// gem code: an Integer against an untyped value that is a Float when it runs compares as numbers, where the
 		// implicit conversion truncated it or raised (prism's `common_whitespace < result`, Float::MAX; decision 496)
 		x := f.genExpr(args[0], nil)
-		return expr{x: goExpr(fmt.Sprintf("rbIntCmpAny('%c', %s, %s)", op, recv.src(), f.coerce(args[0], x, TAny{}))), typ: f.cls("Boolean")}
+		return expr{x: goExpr(fmt.Sprintf("rbIntCmpAny('%c', %s, %s)", op, recv.src(), goRender(f.coerce(args[0], x, TAny{})))), typ: f.cls("Boolean")}
 	}
 	x, args, ok := f.numericTower(n, recv, e, args, block)
 	if ok {
@@ -283,9 +283,9 @@ func (f *fctx) numericMix(n parser.Node, recv expr, e *entry, args []parser.Node
 	if m.Owner == f.c.classes["Comparable"] {
 		codes := make([]string, len(xs))
 		for i, x := range xs {
-			codes[i] = f.coerce(args[i], x, TAny{})
+			codes[i] = goRender(f.coerce(args[i], x, TAny{}))
 		}
-		return f.rbNumCall(n, m, f.coerce(n, recv, TAny{}), codes)
+		return f.rbNumCall(n, m, goRender(f.coerce(n, recv, TAny{})), codes)
 	}
 	if tw := f.overload(e, recv.typ, nodes); tw != nil && len(args) == 1 && classTwins(m.Name) {
 		return f.callEntry(n, e, recv, nodes, nil) // `13[2.1]` is Integer's __idx_float: the twin for the argument's class (decision 12)
@@ -322,14 +322,14 @@ func (f *fctx) rbNumCall(n parser.Node, m *Method, recv string, args []string) e
 	for _, a := range append([]string{recv}, args...) {
 		boxed = append(boxed, "rbNum{"+a+"}")
 	}
-	code := freeFuncName(m) + "[rbNum](" + strings.Join(boxed, ", ") + ")"
+	code := ast.Expr(callOf(&ast.IndexExpr{X: goExpr(freeFuncName(m)), Index: ast.NewIdent("rbNum")}, goExpr(strings.Join(boxed, ", "))))
 	if v, ok := m.Ret.(TVar); ok && v.Name == "Self" {
-		return expr{x: selX(goExpr(code), "v"), typ: TAny{}}
+		return expr{x: selX(code, "v"), typ: TAny{}}
 	}
 	if m.generic() || mentionsVar(m.Ret) {
 		f.errorf(n, "%s with an Integer and a Float is not supported", m.Name)
 	}
-	return expr{x: goExpr(code), typ: m.Ret}
+	return expr{x: code, typ: m.Ret}
 }
 
 // isFloatInfinity is the constant Float::INFINITY.

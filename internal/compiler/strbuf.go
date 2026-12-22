@@ -145,7 +145,7 @@ func (f *fctx) strCoerce(n parser.Node, e expr, to Type) (string, bool) {
 	}
 	if isStrBuf(stripOpt(e.typ)) {
 		if f.strSnapOK > 0 && !holdsStrBuf(to) {
-			return f.coerce(n, f.strSnap(e), to), true
+			return goRender(f.coerce(n, f.strSnap(e), to)), true
 		}
 		f.strRefuseSink(n, to)
 	}
@@ -333,7 +333,7 @@ func (f *fctx) strBufRecvNN(n *parser.CallNode, recv expr) expr {
 }
 
 // strAppArg is the String an argument of an append on a mutable String adds.
-func (f *fctx) strAppArg(n *parser.CallNode, a parser.Node) string {
+func (f *fctx) strAppArg(n *parser.CallNode, a parser.Node) ast.Expr {
 	if isSplat(a) {
 		f.strErrorf(a, "a splat argument to String#%s is not supported", n.Name)
 	}
@@ -341,18 +341,18 @@ func (f *fctx) strAppArg(n *parser.CallNode, a parser.Node) string {
 	str := f.cls("String")
 	switch {
 	case isStrBuf(x.typ):
-		return x.src() + ".str()"
+		return callOf(selX(goExpr(x.src()), "str"))
 	case typeEq(x.typ, str):
-		return x.src()
+		return goExpr(x.src())
 	case typeEq(x.typ, TOpt{Elem: str}):
-		return "rbMustStr(" + x.src() + ")"
+		return callOf(ast.NewIdent("rbMustStr"), goExpr(x.src()))
 	case isUnknown(x.typ) && f.c.unknownNow(): // an inference round: the argument's type is not settled yet
-		return "String(\"\")"
+		return callOf(ast.NewIdent("String"), strLit(""))
 	case appendArgAtRunTime(x.typ):
-		return "rbAppendArg(" + f.coerce(a, x, TAny{}) + ")"
+		return callOf(ast.NewIdent("rbAppendArg"), f.coerce(a, x, TAny{}))
 	}
 	f.errorf(a, "String#%s takes a String here, not %s (append an Integer codepoint as i.chr(Encoding::UTF_8))", n.Name, x.typ)
-	return ""
+	return nil
 }
 
 // strBufAppend is the append family on a mutable String: in place, its value the String itself.
@@ -366,18 +366,18 @@ func (f *fctx) strBufAppend(n *parser.CallNode, recv expr, args []parser.Node) (
 			return expr{x: methodCall(xOf(recv), "appInt", xOf(f.genExpr(args[0], nil))), typ: TStrBuf{}}, true
 		}
 		method := map[string]string{"<<": "app", "replace": "replace"}[n.Name]
-		return expr{x: methodCall(xOf(recv), method, goExpr(f.strAppArg(n, args[0]))), typ: TStrBuf{}}, true
+		return expr{x: methodCall(xOf(recv), method, f.strAppArg(n, args[0])), typ: TStrBuf{}}, true
 	case "concat", "append_as_bytes":
 		r := f.newTmp()
 		f.define(r, nodeOf(recv))
 		tmps := make([]string, len(args))
 		for i, a := range args { // MRI's concat reads every argument before it appends
 			tmps[i] = f.newTmp()
-			code := "rbBytesArg(" + f.coerce(a, f.strSnap(f.genExpr(a, nil)), TAny{}) + ")"
+			code := ast.Expr(callOf(ast.NewIdent("rbBytesArg"), f.coerce(a, f.strSnap(f.genExpr(a, nil)), TAny{})))
 			if n.Name == "concat" {
 				code = f.strAppArg(n, a)
 			}
-			f.define(tmps[i], goCall("String", "", goExpr(code)))
+			f.define(tmps[i], goCall("String", "", code))
 		}
 		for _, t := range tmps {
 			f.exprStmt(methodCall(goExpr(r), "app", goExpr(t)))

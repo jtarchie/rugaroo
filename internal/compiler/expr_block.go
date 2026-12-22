@@ -255,7 +255,7 @@ func (f *fctx) blockArrayOf(n parser.Node, parts []expr) expr {
 	et := joinOrAny(ts)
 	codes := make([]string, len(parts))
 	for i, p := range parts {
-		codes[i] = f.coerce(n, p, et)
+		codes[i] = goRender(f.coerce(n, p, et))
 	}
 	return expr{x: arrayLit(f.c.goType(et), codes), typ: TClass{C: f.c.classes["Array"], Args: []Type{et}}}
 }
@@ -276,13 +276,13 @@ func (f *fctx) bindTupleParams(n parser.Node, names blockParams, tt TTuple) ([]s
 		var nested []func()
 		for i, nm := range names {
 			if nm.Sub != nil { // `|(k, v), i|`
-				sub, t, src := nm.Sub, tt.Elems[i], fmt.Sprintf("%s.F%d", p, i)
+				sub, t, src := nm.Sub, tt.Elems[i], ast.Expr(&ast.SelectorExpr{X: goExpr(p), Sel: ast.NewIdent("F" + strconv.Itoa(i))})
 				nested = append(nested, func() {
-					if f.bindLoneSub(sub, t, src) {
+					if f.bindLoneSub(sub, t, goRender(src)) {
 						return
 					}
 					gp, pro := f.bindBlockParams(n, sub, []Type{t})
-					f.define(gp[0], goIdentOr(src))
+					f.define(gp[0], src)
 					pro()
 				})
 				continue
@@ -392,13 +392,13 @@ func (f *fctx) bindArraySplat(n parser.Node, names blockParams, elem Type, untyp
 		for i, nm := range names {
 			e := genericOpt(expr{x: callOf(goExpr(splat), goExpr(a), intLit(strconv.Itoa(i))), typ: TOpt{Elem: elem}})
 			if nm.Sub != nil { // `|(k, v), i|`
-				st, code := e.typ, e.src()
+				st, code := e.typ, goExpr(e.src())
 				if o, ok := st.(TOpt); ok && strings.HasPrefix(f.c.goType(o.Elem), "*Array[") && f.c.goType(st) == "*"+f.c.goType(o.Elem) {
 					// `|(a, b), (c, d)|` over pairs of pairs: a missing pair's targets are nil, as the splat of a nil Array's are
-					st, code = o.Elem, fmt.Sprintf("rbDerefOrNil(%s)", code)
+					st, code = o.Elem, callOf(ast.NewIdent("rbDerefOrNil"), code)
 				}
 				gp, pro := f.bindBlockParams(n, nm.Sub, []Type{st})
-				f.define(gp[0], goIdentOr(code))
+				f.define(gp[0], code)
 				pro()
 				continue
 			}
@@ -660,10 +660,10 @@ func funcBlockArg(b *parser.BlockArgumentNode, want TFunc, self Type) (string, *
 // closureHead opens a closure's func literal; wrapped when a generic `{ (E) -> U? }` wants Go's *U around the block's
 // own U?: a leaf C's **C (decision 360), an Integer/Float rbOpt's *T (decision 396).
 func (f *fctx) closureHead(sig *BlockSig, env map[string]Type, ps []string, ret Type, retS string) bool {
-	if boxed := boxedLeafOpt(sig.Ret, env); boxed != "" {
+	if boxed := boxedLeafOpt(sig.Ret, env); goRender(boxed) != "" {
 		f.exprStmt(funcLit("(" + strings.Join(ps, ", ") + ") *" + f.c.goType(ret)))
 		f.indent++
-		f.returnStmt(callOf(&ast.IndexExpr{X: ast.NewIdent("rbBoxNil"), Index: goExpr(boxed)}, callOf(funcLit("()"+retS))))
+		f.returnStmt(callOf(&ast.IndexExpr{X: ast.NewIdent("rbBoxNil"), Index: boxed}, callOf(funcLit("()"+retS))))
 		return true
 	}
 	if boxedValOpt(sig.Ret, env) {
@@ -694,7 +694,7 @@ func (f *fctx) genClosure(n parser.Node, block parser.Node, sig *BlockSig, env m
 		body = b.Body
 	case *parser.BlockArgumentNode:
 		if f.isBlockParam(b.Expression) {
-			return goExpr(f.forwardClosure(b, sig, env))
+			return f.forwardClosure(b, sig, env)
 		}
 		if code, ok := restBlockFunc(b, sig); ok {
 			return goExpr(code)
@@ -933,7 +933,7 @@ func (f *fctx) genTupleIterCall(n *parser.CallNode, tt TTuple, t tail) bool {
 	f.define(tmp, f.materialize(recv))
 	parts := make([]string, len(tt.Elems))
 	for i, ft := range tt.Elems {
-		parts[i] = f.coerce(n, expr{x: selX(goExpr(tmp), "F"+strconv.Itoa(i)), typ: ft}, et)
+		parts[i] = goRender(f.coerce(n, expr{x: selX(goExpr(tmp), "F"+strconv.Itoa(i)), typ: ft}, et))
 	}
 	at := TClass{C: f.c.classes["Array"], Args: []Type{et}}
 	pinned := *n
@@ -1005,7 +1005,7 @@ func (f *fctx) genIterCall(n *parser.CallNode, t tail) bool {
 	switch {
 	case safe:
 		rt := f.newTmp()
-		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(rt)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(recv.src()))}}, goIdentOr(optNotNil(rt, opt)))
+		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(rt)}, Tok: token.DEFINE, Rhs: []ast.Expr{headInit(recv.src())}}, optNotNil(rt, opt))
 		f.indent++
 		recv = withDeref(rt, opt, expr{typ: opt.Elem})
 	case isOptRecv:
@@ -1258,9 +1258,9 @@ func (f *fctx) genForLoop(n *parser.ForNode, t tail) {
 	f.pushLoop(loopIter)
 	saved := f.enterBlock()
 	if len(tmps) == 0 {
-		f.openRange(goIdentOr(call))
+		f.openRange(call)
 	} else {
-		f.emitStmt(rangeOver(rangeVars(strings.Join(tmps, ", ")), goExpr(call)))
+		f.emitStmt(rangeOver(rangeVars(strings.Join(tmps, ", ")), call))
 	}
 	f.indent++
 	vals := make([]expr, len(yields))
@@ -1332,7 +1332,7 @@ func (f *fctx) genIterLoop(n *parser.CallNode, e *entry, recv expr) {
 	zipVal := false
 	if len(m.Block.Params) == 1 { // zip's `{ ([E, U?]) -> void }`: generic Go yields Tuple2[E, *U] (decision 396)
 		if p, ok := m.Block.Params[0].(TTuple); ok && len(p.Elems) == 2 && !isOpt(p.Elems[0]) && boxedValOpt(p.Elems[1], env) {
-			call = "rbZipValSeq(" + call + ")"
+			call = callOf(ast.NewIdent("rbZipValSeq"), call)
 			zipVal = true
 		}
 	}
@@ -1342,7 +1342,7 @@ func (f *fctx) genIterLoop(n *parser.CallNode, e *entry, recv expr) {
 		blk, ok = f.blockArgBlock(ba, len(yields)), true
 	}
 	if !ok {
-		f.forwardIter(n, call, yields)
+		f.forwardIter(n, goRender(call), yields)
 		return
 	}
 	names := f.blockParamList(blk.Parameters)
@@ -1366,9 +1366,9 @@ func (f *fctx) genIterLoop(n *parser.CallNode, e *entry, recv expr) {
 	case head != nil:
 		f.emitStmt(head)
 	case allBlank:
-		f.openRange(goIdentOr(call))
+		f.openRange(call)
 	default:
-		f.emitStmt(rangeOver(slices.DeleteFunc(slices.Clone(goParams), func(s string) bool { return strings.TrimSpace(s) == "" }), goExpr(call)))
+		f.emitStmt(rangeOver(slices.DeleteFunc(slices.Clone(goParams), func(s string) bool { return strings.TrimSpace(s) == "" }), call))
 	}
 	f.indent++
 	for _, s := range pre {
@@ -1463,9 +1463,9 @@ func (f *fctx) yieldMaybeMissing(n *parser.YieldNode, v *local, args []parser.No
 	}
 	const msg = "no block given (yield)"
 	f.c.strLits[msg] = true
-	exc := goRender(f.withCause(f.genNew(n, f.c.classes["LocalJumpError"], nil, []expr{{x: strLit(msg), typ: f.cls("String"), lit: true}}, nil, nil).src()))
+	exc := f.withCause(f.genNew(n, f.c.classes["LocalJumpError"], nil, []expr{{x: strLit(msg), typ: f.cls("String"), lit: true}}, nil, nil).src())
 	f.openIf(nil, &ast.BinaryExpr{X: goExpr(v.goName), Op: token.EQL, Y: ast.NewIdent("nil")})
-	f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goExpr(exc))})
+	f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", exc)})
 	f.emit("}")
 	f.push()
 	defer f.pop()
@@ -1501,7 +1501,7 @@ func (f *fctx) yieldValues(n parser.Node, args []parser.Node) expr {
 		tmp := f.newTmp()
 		f.define(tmp, goIdentOr(spread))
 		for i, want := range f.blockSig.Params {
-			codes = append(codes, f.coerce(n, expr{x: goCall("rbArgAt", "", goExpr(tmp), intLit(strconv.Itoa(i))), typ: TAny{}}, want))
+			codes = append(codes, goRender(f.coerce(n, expr{x: goCall("rbArgAt", "", goExpr(tmp), intLit(strconv.Itoa(i))), typ: TAny{}}, want)))
 		}
 		args = nil
 	} else if len(args) != len(f.blockSig.Params) {
@@ -1514,14 +1514,14 @@ func (f *fctx) yieldValues(n parser.Node, args []parser.Node) expr {
 		}
 		e := f.genExpr(a, want)
 		f.noteYield(i, a, e.typ)
-		codes = append(codes, f.coerce(a, e, f.blockSig.Params[i]))
+		codes = append(codes, goRender(f.coerce(a, e, f.blockSig.Params[i])))
 	}
 	if f.iterator && f.closures > 0 { // inside a block the method passes on (`@lock.synchronize { yield x }`): it runs during the
 		// iteration, so Go's yield may be called, but a consumer's break cannot return through it (decision 226)
 		f.openIf(nil, &ast.UnaryExpr{Op: token.NOT, X: goCall("yield", "", goExprs(codes)...)})
 		f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", &ast.CompositeLit{Type: ast.NewIdent("rbIterBreak"), Elts: []ast.Expr{}})})
 		f.emit("}")
-		return expr{x: goExpr(""), typ: TVoid{}, stmt: true}
+		return expr{x: nil, typ: TVoid{}, stmt: true}
 	}
 	if f.iterator {
 		f.openIf(nil, &ast.UnaryExpr{Op: token.NOT, X: goCall("yield", "", goExprs(codes)...)})
@@ -1529,7 +1529,7 @@ func (f *fctx) yieldValues(n parser.Node, args []parser.Node) expr {
 		f.emitReturn()
 		f.indent--
 		f.emit("}")
-		return expr{x: goExpr(""), typ: TVoid{}, stmt: true}
+		return expr{x: nil, typ: TVoid{}, stmt: true}
 	}
 	if f.blockSig.Self != nil { // an escaped block: its self is rebound by instance_eval, so a lexical call is a compile error (decision 164)
 		if f.blockSig.SelfPending != "" {

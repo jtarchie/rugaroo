@@ -11,7 +11,7 @@ import (
 )
 
 // coerce converts e to the representation of type `to`.
-func (f *fctx) coerce(n parser.Node, e expr, to Type) string { return goRender(f.coerceX(n, e, to)) }
+func (f *fctx) coerce(n parser.Node, e expr, to Type) ast.Expr { return f.coerceX(n, e, to) }
 
 // coerceX is coerce as a node, e's own node nested inside the conversion.
 func (f *fctx) coerceX(n parser.Node, e expr, to Type) ast.Expr {
@@ -65,13 +65,13 @@ func (f *fctx) goTypeGuardX(n parser.Node, e expr, to Type) ast.Expr {
 			return f.noteConvX(n, rbAsCall(want, goCall("any", "", nodeOf(e)), t.Name))
 		}
 	case TOpt:
-		src := e.src()
+		src := goExpr(e.src())
 		if isOpt(e.typ) {
 			src = f.c.optAny(e.src(), e.typ)
 		} else if from != "any" {
 			return nodeOf(e)
 		}
-		return leaf(f.noteConv(n, f.c.optOf(t.Elem, src)))
+		return leaf(f.noteConv(n, goRender(f.c.optOf(t.Elem, goRender(src)))))
 	case TClass:
 		if from == "any" {
 			return f.noteConvX(n, rbAsCall(want, nodeOf(e), t.String()))
@@ -162,7 +162,7 @@ func (f *fctx) coerceToTupleX(n parser.Node, e expr, to TTuple) ast.Expr {
 			if f.c.goType(from.Elems[i]) != f.c.goType(to.Elems[i]) { // a cast may narrow: checked at run time, as from untyped
 				el = expr{x: f.coerceToAnyX(el), typ: TAny{}}
 			}
-			codes[i] = f.coerce(n, el, to.Elems[i])
+			codes[i] = goRender(f.coerce(n, el, to.Elems[i]))
 		}
 		return &ast.CompositeLit{Type: goExpr(f.c.goType(to)), Elts: goExprs(codes)}
 	}
@@ -170,7 +170,7 @@ func (f *fctx) coerceToTupleX(n parser.Node, e expr, to TTuple) ast.Expr {
 }
 
 // coerceToAny boxes e as untyped code sees it.
-func (f *fctx) coerceToAny(e expr) string { return goRender(f.coerceToAnyX(e)) }
+func (f *fctx) coerceToAny(e expr) ast.Expr { return f.coerceToAnyX(e) }
 
 func (f *fctx) coerceToAnyX(e expr) ast.Expr {
 	switch {
@@ -218,8 +218,8 @@ func (f *fctx) coerceToVarX(n parser.Node, e expr, to TVar) ast.Expr {
 // already one (boxed as untyped code sees it, but a tuple keeps its Go type
 // so a member switch finds it), an untyped value is checked at run time,
 // and anything else is a compile error.
-func (f *fctx) coerceToUnion(n parser.Node, e expr, to TUnion) string {
-	return goRender(f.coerceToUnionX(n, e, to))
+func (f *fctx) coerceToUnion(n parser.Node, e expr, to TUnion) ast.Expr {
+	return f.coerceToUnionX(n, e, to)
 }
 
 func (f *fctx) coerceToUnionX(n parser.Node, e expr, to TUnion) ast.Expr {
@@ -252,7 +252,7 @@ func (f *fctx) coerceToUnionX(n parser.Node, e expr, to TUnion) ast.Expr {
 			return goCall("any", "", nodeOf(e))
 		}
 	case TVar:
-		return leaf(f.varToUnion(n, e, t, to))
+		return leaf(goRender(f.varToUnion(n, e, t, to)))
 	case TClass, TFunc, TOpt, TVoid:
 		if fitsValue(e, to) || e.lit && slices.ContainsFunc(to.Members, func(m Type) bool { return fitsValue(e, m) }) {
 			if e.lit && isClass(e.typ, "Integer") && !slices.ContainsFunc(to.Members, func(m Type) bool { return isClass(m, "Integer") }) {
@@ -277,7 +277,7 @@ func (f *fctx) coerceToUnionX(n parser.Node, e expr, to TUnion) ast.Expr {
 			return goCall(f.c.unionFn(to), "", f.coerceX(n, e, TAny{}))
 		}
 	}
-	return leaf(f.unionMismatch(n, e, to))
+	return leaf(goRender(f.unionMismatch(n, e, to)))
 }
 
 // sameGoMembers reports whether every member of from is held in to as the
@@ -468,7 +468,7 @@ func (f *fctx) tupleIntoArrayX(n parser.Node, e expr, tt TTuple, to TClass) ast.
 		if !isAny(et) && !fitsValue(expr{typ: el}, et) {
 			f.errorf(n, "%s where %s is expected", e.typ, to)
 		}
-		parts[i] = f.coerce(n, expr{x: selX(goExpr(tmp), "F"+strconv.Itoa(i)), typ: el}, et)
+		parts[i] = goRender(f.coerce(n, expr{x: selX(goExpr(tmp), "F"+strconv.Itoa(i)), typ: el}, et))
 	}
 	return arrayLit(f.c.goType(et), parts)
 }
@@ -483,8 +483,8 @@ func (f *fctx) checkTypeParamWhereClass(n parser.Node, e expr, to TClass) {
 }
 
 // coerceClass is coerce to a class type.
-func (f *fctx) coerceClass(n parser.Node, e expr, to TClass) string {
-	return goRender(f.coerceClassX(n, e, to))
+func (f *fctx) coerceClass(n parser.Node, e expr, to TClass) ast.Expr {
+	return f.coerceClassX(n, e, to)
 }
 
 func (f *fctx) coerceClassX(n parser.Node, e expr, to TClass) ast.Expr {
@@ -511,7 +511,7 @@ func (f *fctx) coerceClassX(n parser.Node, e expr, to TClass) ast.Expr {
 		return leaf(code)
 	}
 	if isOpt(e.typ) {
-		return leaf(f.optWhereClass(n, e, to))
+		return leaf(goRender(f.optWhereClass(n, e, to)))
 	}
 	if isNil(e.typ) && f.nilAsZero() {
 		return &ast.StarExpr{X: goCall("new", "", goExpr(f.c.goType(to)))}
@@ -550,8 +550,8 @@ func (f *fctx) coerceClassX(n parser.Node, e expr, to TClass) ast.Expr {
 
 // coerceArg coerces a call argument to its parameter. A `T | untyped`
 // parameter holds typed arguments to T and passes untyped ones as they are.
-func (f *fctx) coerceArg(n parser.Node, a expr, p Param, env map[string]Type) string {
-	return goRender(f.coerceArgX(n, a, p, env))
+func (f *fctx) coerceArg(n parser.Node, a expr, p Param, env map[string]Type) ast.Expr {
+	return f.coerceArgX(n, a, p, env)
 }
 
 // coerceArgX is coerceArg as a node.
@@ -563,21 +563,21 @@ func (f *fctx) coerceArgX(n parser.Node, a expr, p Param, env map[string]Type) a
 			defer func() { f.convSite = saved }()
 		}
 		f.noteWidenPending(n, a, p)
-		code := f.coercePending(p, func() string { q := p; q.Pending = ""; return f.coerceArg(n, a, q, env) })
+		code := f.coercePending(p, func() string { q := p; q.Pending = ""; return goRender(f.coerceArg(n, a, q, env)) })
 		f.noteArgCopy(n, a, p, code)
 		return leaf(code)
 	}
 	if p.Want != nil && !isAny(a.typ) {
-		f.probe(func() { f.coerce(n, a, subst(p.Want, env)) }) // for its compile errors only: its statements (a tuple's temporary) would run the argument twice
+		f.probe(func() { goRender(f.coerce(n, a, subst(p.Want, env))) }) // for its compile errors only: its statements (a tuple's temporary) would run the argument twice
 	}
 	t := subst(p.Type, env)
 	x := f.coerceSiteX(f.argLabel(p), n, a, t)
-	code := goRender(x)
-	if c := boxedLeafOpt(p.Type, env); c != "" && code != "nil" {
-		return goCall("rbBoxNil", "["+c+"]", x) // a generic V? with V = *C (or CI) is Go **C (or *CI) (decisions 360, 378)
+	code := x
+	if c := boxedLeafOpt(p.Type, env); goRender(c) != "" && goRender(code) != "nil" {
+		return goCall("rbBoxNil", "["+goRender(c)+"]", x) // a generic V? with V = *C (or CI) is Go **C (or *CI) (decisions 360, 378)
 	}
 	if boxedValOpt(p.Type, env) {
-		if strings.HasSuffix(code, "]{}") {
+		if strings.HasSuffix(goRender(code), "]{}") {
 			return &ast.Ident{Name: "nil"}
 		}
 		return goCall("rbOptToPtr", "", x) // a generic V? with V = Integer is Go *Integer (decision 396)
@@ -589,7 +589,7 @@ func (f *fctx) coerceArgX(n parser.Node, a expr, p Param, env map[string]Type) a
 	}
 	// A literal for a type variable is an untyped Go constant, from which Go
 	// would infer string or int, not String or Integer: name its type.
-	if _, ok := p.Type.(TVar); ok && a.lit && typeEq(a.typ, t) && code == a.src() {
+	if _, ok := p.Type.(TVar); ok && a.lit && typeEq(a.typ, t) && goRender(code) == a.src() {
 		return goCall(f.c.goType(t), "", x)
 	}
 	return x

@@ -23,7 +23,7 @@ func (f *fctx) hoistLocals(scope int) {
 		}
 	}
 	for _, li := range sortedLocals(f.locals) {
-		if li.scope == scope && li.appended && !strings.HasSuffix(f.appendBufRef(li.name), ".b") { // an out parameter appends through its caller's buffer
+		if li.scope == scope && li.appended && !strings.HasSuffix(goRender(f.appendBufRef(li.name)), ".b") { // an out parameter appends through its caller's buffer
 			f.varDecl(appendBuf(li.name), "[]byte", nil)
 			if li.plusBuf {
 				f.discardStmt(goIdentOr(appendBuf(li.name)))
@@ -488,25 +488,25 @@ func (f *fctx) declareAssign(n parser.Node, name string, typ Type, val expr, ann
 	}
 	code := f.coerce(n, val, v.typ)
 	if val.lit && typeEq(val.typ, v.typ) {
-		code = f.c.goType(v.typ) + "(" + code + ")"
+		code = callOf(goExpr(f.c.goType(v.typ)), code)
 	}
 	v.declared = true
 	if v.typ == nil {
-		f.errorf(n, "internal: local %s has no type (its value: %s)", name, code)
+		f.errorf(n, "internal: local %s has no type (its value: %s)", name, goRender(code))
 	}
 	switch {
 	case hoisted:
-		f.assignTo(v.goName, goIdentOr(code))
-	case code == "nil":
+		f.assignTo(v.goName, code)
+	case goRender(code) == "nil":
 		f.varDecl(v.goName, f.c.goType(v.typ), nil)
-	case f.concreteInit(val, code, v.typ), isAny(v.typ) && !isAny(val.typ):
+	case f.concreteInit(val, goRender(code), v.typ), isAny(v.typ) && !isAny(val.typ):
 		// concreteInit, or an untyped local seeded with a typed value: `:=`
 		// would give the local the value's Go type; later writes need goType
-		f.varDecl(v.goName, f.c.goType(v.typ), goIdentOr(code))
+		f.varDecl(v.goName, f.c.goType(v.typ), code)
 	case v.goName == "_": // `_, err = capture_io { }`: Go's blank declares nothing
-		f.discardStmt(goIdentOr(code))
+		f.discardStmt(code)
 	default:
-		f.define(v.goName, goIdentOr(code))
+		f.define(v.goName, code)
 	}
 	if f.pass < 2 {
 		info.writes++

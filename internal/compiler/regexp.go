@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"go/ast"
 	"hash/fnv"
 	"regexp"
 	"regexp/syntax"
@@ -212,24 +213,24 @@ func (f *fctx) genStaticRegexp(n *parser.RegularExpressionNode) expr {
 	if f.regexpLazy() { // compiled at its first use, not in this variable's initializer (decision 471)
 		ctor = "rbRegexpLazy"
 	}
-	args := fmt.Sprintf("%s(%s, %s, %q)", ctor, strconv.Quote(flags.goPrefix()+goPat), strconv.Quote(src), flags.opts())
-	name, ok := f.c.regexpVars[args]
+	args := ast.Expr(callOf(goExpr(ctor), goExpr(strconv.Quote(flags.goPrefix()+goPat)), goExpr(strconv.Quote(src)), strLit(flags.opts())))
+	name, ok := f.c.regexpVars[goRender(args)]
 	if !ok {
 		h := fnv.New64a()
-		_, _ = h.Write([]byte(args))                // a hash.Hash never fails
+		_, _ = h.Write([]byte(goRender(args)))      // a hash.Hash never fails
 		name = fmt.Sprintf("rbRe_%016x", h.Sum64()) // by pattern, not by when it was first rendered (decision 432)
-		f.c.regexpVars[args] = name
+		f.c.regexpVars[goRender(args)] = name
 		// the pattern goes out with its /i literals already folded (rxFold): a constant, so not folded again each run
 		folded := rxFold(flags.goPrefix() + goPat)
 		_, err := rxCompile(folded) // what the program compiles: it must not be the first to see an error
 		if err != nil {
 			f.errorf(n, "regexp /%s/ is not supported: %v", src, err)
 		}
-		init := fmt.Sprintf("%s(%s, %s, %q)", ctor, strconv.Quote(folded), strconv.Quote(src), flags.opts())
+		init := ast.Expr(callOf(goExpr(ctor), goExpr(strconv.Quote(folded)), goExpr(strconv.Quote(src)), strLit(flags.opts())))
 		if alt { // after the regexp2 engine registers, which naming it keeps (decision 242)
-			init = "rbRxAlt(rxAltReady, " + init + ")"
+			init = callOf(ast.NewIdent("rbRxAlt"), ast.NewIdent("rxAltReady"), init)
 		}
-		f.c.addPkgVar("var " + name + " = " + init)
+		f.c.addPkgVar("var " + name + " = " + goRender(init))
 	}
 	return expr{x: goExpr(name), typ: f.cls("Regexp")}
 }
@@ -337,9 +338,9 @@ func (f *fctx) genRegexp(n parser.Node) expr {
 	if f.lenient() {
 		ctor = f.lenientRegexpCtor()
 	}
-	code := fmt.Sprintf("%s(%s, %s, %q)", ctor, strconv.Quote(flags.goPrefix()), strings.Join(srcParts, " + "), flags.opts())
+	code := ast.Expr(callOf(goExpr(ctor), goExpr(strconv.Quote(flags.goPrefix())), goExpr(strings.Join(srcParts, " + ")), strLit(flags.opts())))
 	if alt { // names the regexp2 engine, so the pruner keeps it (decision 242)
-		code = "rbRxAlt(rxAltReady, " + code + ")"
+		code = callOf(ast.NewIdent("rbRxAlt"), ast.NewIdent("rxAltReady"), code)
 	}
 	if once {
 		// /o interpolates on first evaluation and keeps that Regexp. Not
@@ -347,9 +348,9 @@ func (f *fctx) genRegexp(n parser.Node) expr {
 		// MRI does; the lock is because threads are goroutines.
 		name := fmt.Sprintf("rbReO%d_%d", slices.Index(f.c.files, f.f), n.GetLocation().StartOffset) // one per literal, MRI's rule
 		f.c.addPkgVar("var " + name + " struct {\n\tsync.Mutex\n\tre *Regexp\n}")
-		code = fmt.Sprintf("func() *Regexp {\n%[1]s.Lock()\ndefer %[1]s.Unlock()\nif %[1]s.re == nil {\n%[1]s.re = %[2]s\n}\nreturn %[1]s.re\n}()", name, code)
+		code = goExpr(fmt.Sprintf("func() *Regexp {\n%[1]s.Lock()\ndefer %[1]s.Unlock()\nif %[1]s.re == nil {\n%[1]s.re = %[2]s\n}\nreturn %[1]s.re\n}()", name, goRender(code)))
 	}
-	return expr{x: goExpr(code), typ: f.cls("Regexp")}
+	return expr{x: code, typ: f.cls("Regexp")}
 }
 
 func isConstPath(n parser.Node) bool { _, ok := n.(*parser.ConstantPathNode); return ok }

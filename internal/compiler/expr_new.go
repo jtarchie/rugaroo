@@ -119,18 +119,18 @@ func (f *fctx) genNew(n parser.Node, cls *Class, args []parser.Node, exprs []exp
 		var restIdx int
 		codes, restIdx = f.genArgs(n, init.M, env, args, exprs)
 		if init.M.Block != nil {
-			blkCode := "nil"
+			blkCode := goExpr("nil")
 			switch {
 			case block != nil:
 				f.inferYielder(n, init.M, env, block)
-				blkCode = goRender(f.genClosure(n, block, init.M.Block, env))
+				blkCode = f.genClosure(n, block, init.M.Block, env)
 			case !init.M.Block.Optional:
 				f.errorf(n, "%s.new requires a block", cls.RubyName)
 			}
 			if restIdx >= 0 { // Go's variadic rest is last: the block goes before it (`X.new(a, *rest, &block)`)
-				codes = slices.Insert(codes, restIdx, blkCode)
+				codes = slices.Insert(codes, restIdx, goRender(blkCode))
 			} else {
-				codes = append(codes, blkCode)
+				codes = append(codes, goRender(blkCode))
 			}
 		}
 	} else if len(args) > 0 || len(exprs) > 0 {
@@ -585,16 +585,16 @@ func (f *fctx) sysErrorArgs(n parser.Node, cls *Class, args []parser.Node, exprs
 		return nil, false
 	}
 	str := TOpt{Elem: f.cls("String")}
-	msg := "nil"
+	msg := goExpr("nil")
 	if len(args) > 0 {
 		msg = f.coerce(args[0], f.genExpr(args[0], str), str)
 	}
 	if len(args) == 2 {
 		loc := f.genMethodCall(args[1], f.genExpr(args[1], nil), "to_s", nil, nil)
-		msg = fmt.Sprintf("rbSysLocMessage(%s, %s)", f.coerce(args[1], loc, f.cls("String")), msg)
+		msg = callOf(ast.NewIdent("rbSysLocMessage"), f.coerce(args[1], loc, f.cls("String")), msg)
 	}
-	code := fmt.Sprintf("rbSysMessage((*%s)(nil), %s)", cls.Name, msg)
-	return []parser.Node{&exprNode{Node: n, e: expr{x: goExpr(code), typ: str}}}, true
+	code := ast.Expr(callOf(ast.NewIdent("rbSysMessage"), callOf(&ast.ParenExpr{X: &ast.StarExpr{X: goExpr(cls.Name)}}, ast.NewIdent("nil")), msg))
+	return []parser.Node{&exprNode{Node: n, e: expr{x: code, typ: str}}}, true
 }
 
 // inValueGen is whether the function being compiled is one of a Struct/Data's generated methods (valueClassSource).

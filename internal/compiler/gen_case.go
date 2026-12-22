@@ -69,7 +69,7 @@ func (f *fctx) genCase(n *parser.CaseNode, t tail) {
 			pre[i] = f.capture(func() {
 				var conds []string
 				for _, cond := range w.(*parser.WhenNode).Conditions {
-					conds = append(conds, f.caseEqq(cond, held))
+					conds = append(conds, goRender(f.caseEqq(cond, held)))
 				}
 				arms[i] = strings.Join(conds, " || ")
 			})
@@ -272,17 +272,17 @@ func caseAsMatchIf(n *parser.CaseNode, subj parser.Node, untyped bool, isCls, is
 // caseEqq renders a `when`'s `cond === subj` as a Go bool: is_a? for a
 // class, the condition's own === when its class defines one (at run time
 // when it is untyped or T?), else ==, Object#==='s default.
-func (f *fctx) caseEqq(cond parser.Node, subj expr) string {
+func (f *fctx) caseEqq(cond parser.Node, subj expr) ast.Expr {
 	if sp, ok := cond.(*parser.SplatNode); ok { // `when *LIST`: any element's === matches
 		e := f.genExpr(sp.Expression, nil)
 		at, ok := e.typ.(TClass)
 		if !ok || at.C.RubyName != "Array" {
 			f.errorf(cond, "when *%s needs an Array", f.f.text(sp.Expression.GetLocation()))
 		}
-		list := goRender(f.materialize(e))
+		list := f.materialize(e)
 		x := f.newTmp()
 		eqq := f.caseEqq(&exprNode{Node: sp, e: expr{x: goExpr(x), typ: at.Args[0]}}, subj)
-		return fmt.Sprintf("slices.ContainsFunc(%s.s, func(%s %s) bool { return %s })", list, x, f.c.goType(at.Args[0]), eqq)
+		return goExpr(fmt.Sprintf("slices.ContainsFunc(%s.s, func(%s %s) bool { return %s })", goRender(list), x, f.c.goType(at.Args[0]), goRender(eqq)))
 	}
 	if cls := f.classRef(cond); cls != nil {
 		// not isACheck: its discard of a folded subject would land in the previous arm's body
@@ -290,22 +290,22 @@ func (f *fctx) caseEqq(cond parser.Node, subj expr) string {
 	}
 	if _, isNilCond := cond.(*parser.NilNode); isNilCond && isStrBuf(stripOpt(subj.typ)) { // `when nil` on a String!?: its nil pointer
 		if isOpt(subj.typ) {
-			return subj.src() + " == nil"
+			return &ast.BinaryExpr{X: goExpr(subj.src()), Op: token.EQL, Y: ast.NewIdent("nil")}
 		}
-		return "false"
+		return ast.NewIdent("false")
 	}
 	condT := f.probeType(cond, subj.typ)
 	c := classOf(stripOpt(condT))
 	if !isAny(condT) && (c == nil || c.lookup("===") == nil) {
-		return "bool(" + f.genMethodCall(cond, subj, "==", []parser.Node{cond}, nil).src() + ")"
+		return callOf(ast.NewIdent("bool"), goExpr(f.genMethodCall(cond, subj, "==", []parser.Node{cond}, nil).src()))
 	}
 	e := f.genExpr(cond, nil)
 	arg := []parser.Node{&exprNode{e: subj}}
 	if isAny(condT) || isOpt(condT) {
 		e = withNode(f.coerceX(cond, e, TAny{}), TAny{})
-		return "rbTruthy(" + f.genDynCall(cond, e, "===", arg).src() + ")"
+		return callOf(ast.NewIdent("rbTruthy"), goExpr(f.genDynCall(cond, e, "===", arg).src()))
 	}
-	return "bool(" + f.genMethodCall(cond, e, "===", arg, nil).src() + ")"
+	return callOf(ast.NewIdent("bool"), goExpr(f.genMethodCall(cond, e, "===", arg, nil).src()))
 }
 
 func (f *fctx) genTypeCase(n *parser.CaseNode, t tail) {
@@ -319,17 +319,17 @@ func (f *fctx) genTypeCase(n *parser.CaseNode, t tail) {
 	code := f.coerce(n.Predicate, subj, TAny{})
 	// a Go type switch needs an interface operand: box a @go_type value (Integer, String)
 	if cls, ok := subj.typ.(TClass); !isOpt(subj.typ) && f.c.goType(subj.typ) != "any" && (!ok || !cls.C.isStruct() || cls.C.metaOf != nil) { // a class object may be its concrete *X_Meta
-		code = "any(" + code + ")"
+		code = callOf(ast.NewIdent("any"), code)
 	}
 	// a fresh name, not the local's: default and multi-class arms still see the local as declared
 	name := f.newTmp()
 	numSubj := name // what the `when Numeric` arm reads: a switch with no other case may lose its variable
 	if slices.ContainsFunc(n.Conditions, func(w parser.Node) bool { return f.numericWhen(w.(*parser.WhenNode), subj.typ) != nil }) {
 		numSubj = f.newTmp()
-		f.define(numSubj, goIdentOr(code))
-		code = numSubj
+		f.define(numSubj, code)
+		code = goExpr(numSubj)
 	}
-	f.openTypeSwitch(name, goIdentOr(code))
+	f.openTypeSwitch(name, code)
 	f.switches++
 	hasNil := false
 	u, isUnion := subj.typ.(TUnion)

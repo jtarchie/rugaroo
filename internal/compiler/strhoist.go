@@ -224,17 +224,17 @@ func (f *fctx) cachedIvarStrCall(n *parser.CallNode) (expr, bool) {
 			return expr{}, false
 		}
 	}
-	s := goRender(f.ivarCode(iv))
-	cache := "&" + ivarPath(f.selfCode, iv)[:len(ivarPath(f.selfCode, iv))-len(goFieldName(iv.Name))] + strCacheField(iv)
+	s := f.ivarCode(iv)
+	cache := ast.Expr(&ast.UnaryExpr{Op: token.AND, X: ast.NewIdent(goRender(ivarPath(f.selfCode, iv))[:len(goRender(ivarPath(f.selfCode, iv)))-len(goFieldName(iv.Name))] + strCacheField(iv))})
 	if n.Name != "[]" {
 		ln := f.newTmp()
-		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(ln), ast.NewIdent("_")}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("rbStrCacheLenA", "", goExpr(cache), goExpr(s))}})
+		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(ln), ast.NewIdent("_")}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("rbStrCacheLenA", "", cache, s)}})
 		return expr{x: goExpr(ln), typ: intT}, true
 	}
 	lim, dst := f.newTmp(), f.newTmp()
-	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("_"), goExpr(lim)}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("rbStrCacheLenA", "", goExpr(cache), goExpr(s))}})
+	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("_"), goExpr(lim)}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("rbStrCacheLenA", "", cache, s)}})
 	f.varDecl(dst, "String", nil)
-	codes := []string{s}
+	codes := []string{goRender(s)}
 	for _, a := range args {
 		codes = append(codes, f.genExpr(a, intT).src())
 	}

@@ -122,20 +122,20 @@ func (f *fctx) genFusedSlot(n parser.Node, recv expr, ht TClass, key expr, op st
 // replaces tests the index for the read, again for the write, and for a negative index each time. An index outside
 // the Array (negative, or past the end: nil, or growth) takes that path, miss.
 func (f *fctx) genFusedElem(n parser.Node, recv expr, elem Type, idx expr, op string, value parser.Node, miss func() expr) expr {
-	res, i := f.newTmp(), f.newTmp()
+	res, i := f.newTmp(), goExpr(f.newTmp())
 	f.varDecl(res, f.c.goType(elem), nil)
 	if isOpt(idx.typ) { // an Integer? index (`--nil-check=runtime`, a gem's): nil takes the miss path, which raises as before
-		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(i)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(idx.src()))}}, &ast.BinaryExpr{X: selX(goExpr(i), "ok"), Op: token.LAND, Y: &ast.BinaryExpr{X: goCall("uint64", "", selX(goExpr(i), "v")), Op: token.LSS, Y: goCall("uint64", "", goCall("len", "", selX(xOf(recv), "s")))}})
-		i += ".v"
+		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{i}, Tok: token.DEFINE, Rhs: []ast.Expr{headInit(idx.src())}}, &ast.BinaryExpr{X: selX(i, "ok"), Op: token.LAND, Y: &ast.BinaryExpr{X: goCall("uint64", "", selX(i, "v")), Op: token.LSS, Y: goCall("uint64", "", goCall("len", "", selX(xOf(recv), "s")))}})
+		i = selX(i, "v")
 	} else {
-		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(i)}, Tok: token.DEFINE, Rhs: []ast.Expr{goIdentOr(headInit(idx.src()))}}, &ast.BinaryExpr{X: goCall("uint64", "", goExpr(i)), Op: token.LSS, Y: goCall("uint64", "", goCall("len", "", selX(xOf(recv), "s")))})
+		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{i}, Tok: token.DEFINE, Rhs: []ast.Expr{headInit(idx.src())}}, &ast.BinaryExpr{X: goCall("uint64", "", i), Op: token.LSS, Y: goCall("uint64", "", goCall("len", "", selX(xOf(recv), "s")))})
 	}
 	f.indent++
 	saved := f.enterBlock()
-	val := f.genOp(n, expr{x: &ast.IndexExpr{X: selX(xOf(recv), "s"), Index: goExpr(i)}, typ: elem}, op, value)
+	val := f.genOp(n, expr{x: &ast.IndexExpr{X: selX(xOf(recv), "s"), Index: i}, typ: elem}, op, value)
 	f.assignTo(res, f.coerceX(n, val, elem))
 	f.exprStmt(methodCall(xOf(recv), "rbCheckFrozen"))
-	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{&ast.IndexExpr{X: selX(xOf(recv), "s"), Index: goExpr(i)}}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(res)}})
+	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{&ast.IndexExpr{X: selX(xOf(recv), "s"), Index: i}}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(res)}})
 	f.leaveBlock(saved)
 	f.indent--
 	f.emit("} else {")

@@ -14,24 +14,24 @@ import (
 // The value is evaluated only when x is nil (or falsy, for untyped/bool).
 func (f *fctx) genOrAssign(n parser.Node, cur expr, value parser.Node, written ...func(expr)) expr {
 	elem := stripOpt(cur.typ)
-	var cond string
+	var cond ast.Expr
 	var want Type
 	switch {
 	case isAny(elem):
-		cond, want = "!"+goRender(f.truthy(n, cur)), TAny{}
+		cond, want = &ast.UnaryExpr{Op: token.NOT, X: f.truthy(n, cur)}, TAny{}
 	case isOpt(cur.typ) && isClass(elem, "Boolean"):
-		cond, want = "!"+goRender(optTruthy(cur.src(), cur.typ)), cur.typ
+		cond, want = &ast.UnaryExpr{Op: token.NOT, X: optTruthy(cur.src(), cur.typ)}, cur.typ
 	case isOpt(cur.typ):
-		cond, want = goRender(optIsNil(cur.src(), cur.typ)), cur.typ
+		cond, want = optIsNil(cur.src(), cur.typ), cur.typ
 	case isClass(cur.typ, "Boolean"):
-		cond, want = "!"+cur.src(), cur.typ
+		cond, want = &ast.UnaryExpr{Op: token.NOT, X: goExpr(cur.src())}, cur.typ
 	case unionFalsy(cur.typ): // a union holding nil or false (decision 150)
-		cond, want = "!rbTruthy("+cur.src()+")", cur.typ
+		cond, want = &ast.UnaryExpr{Op: token.NOT, X: callOf(ast.NewIdent("rbTruthy"), goExpr(cur.src()))}, cur.typ
 	default:
 		// never nil or false: Ruby leaves it alone and skips the value
 		return expr{x: cur.x, typ: cur.typ, done: true}
 	}
-	f.openIf(nil, goIdentOr(cond))
+	f.openIf(nil, cond)
 	f.indent++
 	saved := f.enterBlock()
 	v := f.genExpr(value, elem)
@@ -129,17 +129,17 @@ func (f *fctx) genOrAssignIvar(n *parser.InstanceVariableOrWriteNode) expr {
 	f.unnarrow(ivarNarrowKey(n.Name))
 	if k, g := classOf(iv.Type), f.c.goType(iv.Type); k != nil && f.lenient() && !f.discover && !isOpt(iv.Type) && (g == k.ifaceName() || strings.HasPrefix(g, "*")) {
 		// a gem's ivar typed by its only assignment is still nil until then (bindata's `@factory ||= @obj_class.new`)
-		code := goRender(f.ivarCode(iv))
-		f.openIf(nil, &ast.BinaryExpr{X: goExpr(code), Op: token.EQL, Y: ast.NewIdent("nil")})
+		code := f.ivarCode(iv)
+		f.openIf(nil, &ast.BinaryExpr{X: code, Op: token.EQL, Y: ast.NewIdent("nil")})
 		f.indent++
 		saved := f.enterBlock()
 		v := f.genExpr(n.Value, iv.Type)
-		f.assignTo(code, f.coerceSiteX("ivar "+iv.Name, n.Value, v, iv.Type))
+		f.assignTo(goRender(code), f.coerceSiteX("ivar "+iv.Name, n.Value, v, iv.Type))
 		f.leaveBlock(saved)
 		f.indent--
 		f.emit("}")
 		f.markIvar(iv)
-		return expr{x: goExpr(code), typ: iv.Type, done: true}
+		return expr{x: code, typ: iv.Type, done: true}
 	}
 	e := f.genOrAssign(n, expr{x: f.ivarCode(iv), typ: iv.Type}, n.Value)
 	f.markIvar(iv) // set or already truthy, so assigned either way
@@ -209,21 +209,21 @@ func (f *fctx) genOrAssignAttr(n *parser.CallOrWriteNode) expr {
 // truthy, and the value is cur's temporary after.
 func (f *fctx) genAndAssign(n parser.Node, cur expr, value parser.Node, write func(expr)) expr {
 	elem := stripOpt(cur.typ)
-	cond := ""
+	var cond ast.Expr
 	switch {
 	case isAny(elem):
-		cond = goRender(f.truthy(n, cur))
+		cond = f.truthy(n, cur)
 	case isOpt(cur.typ) && isClass(elem, "Boolean"):
-		cond = goRender(optTruthy(cur.src(), cur.typ))
+		cond = optTruthy(cur.src(), cur.typ)
 	case isOpt(cur.typ):
-		cond = "!(" + goRender(optIsNil(cur.src(), cur.typ)) + ")"
+		cond = &ast.UnaryExpr{Op: token.NOT, X: &ast.ParenExpr{X: optIsNil(cur.src(), cur.typ)}}
 	case isClass(cur.typ, "Boolean"):
-		cond = cur.src()
+		cond = goExpr(cur.src())
 	case unionFalsy(cur.typ):
-		cond = "rbTruthy(" + cur.src() + ")"
+		cond = callOf(ast.NewIdent("rbTruthy"), goExpr(cur.src()))
 	}
-	if cond != "" {
-		f.openIf(nil, goIdentOr(cond))
+	if goRender(cond) != "" {
+		f.openIf(nil, cond)
 		f.indent++
 	}
 	saved := f.enterBlock()
@@ -239,7 +239,7 @@ func (f *fctx) genAndAssign(n parser.Node, cur expr, value parser.Node, write fu
 		}
 	}
 	f.leaveBlock(saved)
-	if cond != "" {
+	if goRender(cond) != "" {
 		f.indent--
 		f.emit("}")
 	}
@@ -356,7 +356,7 @@ func (f *fctx) genMultiWrite(n *parser.MultiWriteNode) expr {
 			f.assignTarget(n.Lefts[i], v)
 		}
 		f.targetWhy = why{}
-		return expr{x: goExpr(""), typ: TVoid{}, stmt: true, done: true}
+		return expr{x: nil, typ: TVoid{}, stmt: true, done: true}
 	}
 	v := f.genExpr(n.Value, nil)
 	f.noteAnyTargets(n.Value, v, n.Lefts)
@@ -364,7 +364,7 @@ func (f *fctx) genMultiWrite(n *parser.MultiWriteNode) expr {
 	defer func() { f.targetWhy = why{} }()
 	if isNil(v.typ) { // `q, a = nil`: no value to hold (Go has no `x := nil`)
 		f.destructureInto(n, v, n.Lefts, n.Rest, n.Rights)
-		return expr{x: goExpr(""), typ: TVoid{}, stmt: true, done: true}
+		return expr{x: nil, typ: TVoid{}, stmt: true, done: true}
 	}
 	tmp := f.newTmp()
 	if v.lit { // typed: a literal (`a, b = 1`) is an Integer, not Go's int
@@ -446,7 +446,7 @@ func (f *fctx) destructureTuple(n parser.Node, v expr, t TTuple, lefts []parser.
 		et := joinOrAny(midTs)
 		parts := make([]string, len(midTs))
 		for i, mt := range midTs {
-			parts[i] = f.coerce(n, expr{x: selX(xOf(v), "F"+strconv.Itoa(lead+i)), typ: mt}, et)
+			parts[i] = goRender(f.coerce(n, expr{x: selX(xOf(v), "F"+strconv.Itoa(lead+i)), typ: mt}, et))
 		}
 		f.assignTarget(restT, expr{x: arrayLit(f.c.goType(et), parts), typ: TClass{C: f.c.classes["Array"], Args: []Type{et}}})
 	}
@@ -517,7 +517,7 @@ func (f *fctx) optArrayOrEmpty(v expr) (expr, bool) {
 	tmp := f.newTmp()
 	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.DEFINE, Rhs: []ast.Expr{emptyLit(f.c.goType(c))}})
 	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("p")}, Tok: token.DEFINE, Rhs: []ast.Expr{f.materialize(v)}}, &ast.BinaryExpr{X: ast.NewIdent("p"), Op: token.NEQ, Y: ast.NewIdent("nil")})
-	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(derefOpt("p", v.typ))}})
+	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{derefOpt("p", v.typ)}})
 	f.emit("}")
 	return expr{x: goExpr(tmp), typ: c}, true
 }
@@ -674,7 +674,7 @@ func (f *fctx) assignTarget(target parser.Node, v expr) {
 		f.storing++ // a destructured store's conversion vetoes the ivar's typing as a plain one does (rubocop's `@options, paths = Options.new.parse(args)`; decision 444)
 		code := f.coerceSite("ivar "+iv.Name, t, v, iv.Type)
 		f.storing--
-		f.assignTo(goRender(f.ivarCode(iv)), goIdentOr(code))
+		f.assignTo(goRender(f.ivarCode(iv)), code)
 		f.markIvar(iv)
 	case *parser.MultiTargetNode:
 		if c, ok := stripOpt(v.typ).(TClass); ok && isOpt(v.typ) && c.C.RubyName != "Array" && c.C.lookup("to_ary") == nil {
@@ -755,11 +755,11 @@ func (f *fctx) multiLiteral(arr *parser.ArrayNode, lefts []parser.Node) []expr {
 			e.typ = t
 		}
 		tmp := f.newTmp()
-		code := goRender(f.materialize(e))
-		if isNil(e.typ) || code == "nil" {
+		code := f.materialize(e)
+		if isNil(e.typ) || goRender(code) == "nil" {
 			f.varDecl(tmp, f.c.goType(e.typ), nil)
 		} else {
-			f.define(tmp, goIdentOr(code))
+			f.define(tmp, code)
 		}
 		vals = append(vals, expr{x: goExpr(tmp), typ: e.typ})
 	}

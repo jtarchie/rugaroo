@@ -113,17 +113,17 @@ func (f *fctx) zipLoopHead(m *Method, recv expr, codes []string, gp string) (ast
 	each := m.Name == "__zip_each"
 	xa, ya, ys, i := f.newTmp(), f.newTmp(), f.newTmp(), f.newTmp()
 	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(xa), goExpr(ya)}, Tok: token.DEFINE, Rhs: []ast.Expr{xOf(recv), goExpr(codes[0])}}) // both evaluated before zip reads either, as in MRI
-	cur := xa + ".s"                                                                                                                      // the Array's own: MRI reads self at each step
+	cur := ast.Expr(selX(goExpr(xa), "s"))                                                                                                // the Array's own: MRI reads self at each step
 	if each {
-		cur = f.newTmp()
-		f.define(cur, methodCall(ast.NewIdent("slices"), "Clone", selX(goExpr(xa), "s")))
+		cur = goExpr(f.newTmp())
+		f.define(goRender(cur), methodCall(ast.NewIdent("slices"), "Clone", selX(goExpr(xa), "s")))
 	}
-	f.define(ys, goCall("rbZipTake", "", goExpr(cur), selX(goExpr(ya), "s")))
-	var head ast.Stmt = rangeOver([]string{i}, goExpr(cur))
+	f.define(ys, goCall("rbZipTake", "", cur, selX(goExpr(ya), "s")))
+	var head ast.Stmt = rangeOver([]string{i}, cur)
 	pre := make([]ast.Stmt, 0, 2)
 	if !each { // the length re-read each step: the block may grow or shrink self
 		head = &ast.ForStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent(i)}, Tok: token.DEFINE, Rhs: []ast.Expr{intLit("0")}}, Post: &ast.IncDecStmt{X: ast.NewIdent(i), Tok: token.INC}, Body: &ast.BlockStmt{}}
-		pre = []ast.Stmt{&ast.IfStmt{Cond: binX(ast.NewIdent(i), token.GEQ, goCall("len", "", goExpr(cur))), Body: &ast.BlockStmt{List: []ast.Stmt{&ast.BranchStmt{Tok: token.BREAK}}}}}
+		pre = []ast.Stmt{&ast.IfStmt{Cond: binX(ast.NewIdent(i), token.GEQ, goCall("len", "", cur)), Body: &ast.BlockStmt{List: []ast.Stmt{&ast.BranchStmt{Tok: token.BREAK}}}}}
 	}
 	if gp == "_" {
 		return head, pre
@@ -132,5 +132,5 @@ func (f *fctx) zipLoopHead(m *Method, recv expr, codes []string, gp string) (ast
 	if f.zipVal {
 		pair = "rbZipPairVal"
 	}
-	return head, append(pre, &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent(gp)}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall(pair, "", goExpr(cur), goExpr(ys), ast.NewIdent(i))}})
+	return head, append(pre, &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent(gp)}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall(pair, "", cur, goExpr(ys), ast.NewIdent(i))}})
 }

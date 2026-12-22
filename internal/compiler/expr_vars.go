@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
 	"regexp"
 	"slices"
 	"strings"
@@ -85,12 +86,12 @@ func (f *fctx) genIvarWrite1(n *parser.InstanceVariableWriteNode) expr {
 	if !fitsValue(val, iv.Type) && (!f.lenient() || !isAny(val.typ)) { // a gem's `@v = T.let(v, T.untyped)` converts where it lands (decision 225)
 		f.errorf(n, "cannot assign %s to %s, which is %s%s", val.typ, n.Name, iv.Type, noJoinReason(iv, val.typ))
 	}
-	code := goRender(f.ivarCode(iv))
+	code := f.ivarCode(iv)
 	f.storing++
-	f.assignTo(code, f.coerceSiteX("ivar "+iv.Name, n, val, iv.Type))
+	f.assignTo(goRender(code), f.coerceSiteX("ivar "+iv.Name, n, val, iv.Type))
 	f.storing--
 	f.markIvar(iv)
-	return f.ivarWritten(n, iv, val, code)
+	return f.ivarWritten(n, iv, val, goRender(code))
 }
 
 // untypedParamOver: an untyped gem param's class is unknown, so the ivar can't keep its placeholder's (net-ftp @sock, decision 458).
@@ -269,8 +270,8 @@ func (f *fctx) genIvarExpr(n parser.Node) expr {
 		return f.genIvarWrite(n)
 	case *parser.InstanceVariableOperatorWriteNode:
 		iv := f.ivar(n, n.Name, nil)
-		code := goRender(f.ivarCode(iv))
-		cur := expr{x: goExpr(code), typ: iv.Type}
+		code := f.ivarCode(iv)
+		cur := expr{x: code, typ: iv.Type}
 		if v := f.scope.lookup(ivarNarrowKey(n.Name)); v != nil { // narrowed: @x is non-nil here (decision 148)
 			cur = expr{x: goExpr(v.goName), typ: v.typ}
 		}
@@ -281,13 +282,13 @@ func (f *fctx) genIvarExpr(n parser.Node) expr {
 		f.noteLoopWrite(ivarNarrowKey(n.Name), val.typ)
 		f.unnarrow(ivarNarrowKey(n.Name))
 		f.joinIvar(iv, val, nil) // the stored value is the operator's result, never a literal
-		f.assignTo(code, f.coerceSiteX("ivar "+iv.Name, n, val, iv.Type))
+		f.assignTo(goRender(code), f.coerceSiteX("ivar "+iv.Name, n, val, iv.Type))
 		f.markIvar(iv)
 		if isOpt(iv.Type) && !isAny(stripOpt(iv.Type)) && !isOpt(val.typ) && !isNil(val.typ) && !isAny(val.typ) {
 			f.narrowIvar(iv)
-			return withDeref(code, iv.Type, expr{typ: stripOpt(iv.Type), done: true})
+			return withDeref(goRender(code), iv.Type, expr{typ: stripOpt(iv.Type), done: true})
 		}
-		return expr{x: goExpr(code), typ: iv.Type, done: true}
+		return expr{x: code, typ: iv.Type, done: true}
 	}
 	f.c.unsupported(f.f, n)
 	return expr{}
@@ -331,11 +332,11 @@ func (f *fctx) genClassVarExpr(n parser.Node) expr {
 			return f.genOrAssign(n, expr{x: goExpr(k.GoName), typ: t}, n.Value)
 		}
 		// unset reads as nil: assign it then, as MRI's ||= does (or when it holds nil or false)
-		cond := "!" + goRender(constSet(k))
-		if c := goRender(f.truthyQuiet(expr{x: goExpr(k.GoName), typ: t})); c != "" {
-			cond += " || !(" + c + ")"
+		cond := ast.Expr(&ast.UnaryExpr{Op: token.NOT, X: constSet(k)})
+		if c := f.truthyQuiet(expr{x: goExpr(k.GoName), typ: t}); goRender(c) != "" {
+			cond = &ast.BinaryExpr{X: cond, Op: token.LOR, Y: &ast.UnaryExpr{Op: token.NOT, X: &ast.ParenExpr{X: c}}}
 		}
-		f.openIf(nil, goIdentOr(cond))
+		f.openIf(nil, cond)
 		f.indent++
 		val := f.genExpr(n.Value, t)
 		f.assignTo(k.GoName, f.coerceX(n, val, t))
@@ -528,7 +529,7 @@ func (f *fctx) nilIvar(name string, assigned Type) *Ivar {
 	return f.c.subclassIvar(f.owner, name)
 }
 
-func (f *fctx) ivarCode(iv *Ivar) ast.Expr { return goExpr(ivarPath(f.selfCode, iv)) }
+func (f *fctx) ivarCode(iv *Ivar) ast.Expr { return ivarPath(f.selfCode, iv) }
 
 // readsUnassigned is a discovery read of an ivar no assignment has typed
 // yet (`unless @x; @x = ...`): it reads nil, and the ivar is declared T? by

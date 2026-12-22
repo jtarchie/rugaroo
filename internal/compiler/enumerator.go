@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
 	"slices"
 	"strconv"
 	"strings"
@@ -103,14 +104,14 @@ func (f *fctx) iterEnum(n parser.Node, e *entry, recv expr, codes []string, env 
 	}
 	seq := f.callCode(e, expr{x: ast.NewIdent("r_"), typ: recv.typ}, names, env)
 	if len(params) == 2 {
-		seq = "rbPairSeq(" + seq + ")"
+		seq = callOf(ast.NewIdent("rbPairSeq"), seq)
 	}
-	meth := strconv.Quote(m.Name)
+	meth := goExpr(strconv.Quote(m.Name))
 	if len(codes) > 0 {
-		meth += ` + "(" + ` + strings.Join(inspected, ` + ", " + `) + ` + ")"`
+		meth = &ast.BinaryExpr{X: &ast.BinaryExpr{X: &ast.BinaryExpr{X: meth, Op: token.ADD, Y: strLit("(")}, Op: token.ADD, Y: goExpr(strings.Join(inspected, ` + ", " + `))}, Op: token.ADD, Y: strLit(")")}
 	}
 	code := fmt.Sprintf("func(%s) %s { return rbEnumOf(%s, any(r_), %s, nil, nil) }(%s)",
-		strings.Join(ps, ", "), f.c.goType(et), seq, meth, strings.Join(append([]string{goRender(f.materialize(recv))}, codes...), ", "))
+		strings.Join(ps, ", "), f.c.goType(et), goRender(seq), goRender(meth), strings.Join(append([]string{goRender(f.materialize(recv))}, codes...), ", "))
 	return expr{x: goExpr(code), typ: et}, true
 }
 
@@ -160,15 +161,15 @@ func (f *fctx) genToEnum(n *parser.CallNode) (expr, bool) {
 	if rest != "" {
 		as = append(as, rest)
 	}
-	call := f.selfCode + "." + m.GoName + "(" + strings.Join(as, ", ") + ")"
+	call := ast.Expr(callOf(&ast.SelectorExpr{X: goExpr(f.selfCode), Sel: ast.NewIdent(m.GoName)}, goExpr(strings.Join(as, ", "))))
 	if m.Owner != nil && (m.Owner.IsModule || f.lenient()) && !f.c.isDirectMethod(m) { // the free func: a module's constraint, or a gem class's pruned interface, may not name it (elftools' each_symbol)
 		targs := "[Self]"
 		if f.c.plainSelf(m) {
 			targs = ""
 		}
-		call = freeFuncName(m) + targs + "(" + f.selfCode + comma(strings.Join(as, ", ")) + ")"
+		call = callOf(ast.NewIdent(freeFuncName(m)+targs), ast.NewIdent(f.selfCode+comma(strings.Join(as, ", "))))
 	}
-	code := fmt.Sprintf("rbEnumOf(rbSeq(func(y func(%s)) { %s }), any(%s), %q, nil, nil)", elem, call, f.selfCode, name)
+	code := fmt.Sprintf("rbEnumOf(rbSeq(func(y func(%s)) { %s }), any(%s), %q, nil, nil)", elem, goRender(call), f.selfCode, name)
 	return expr{x: goExpr(code), typ: typ}, true
 }
 
@@ -248,9 +249,9 @@ func (f *fctx) enumArgs(n parser.Node, m *Method, args []parser.Node) ([]string,
 		case p.Keyword && !p.KwRest && !bare:
 			switch v := kw[p.Name]; {
 			case v != nil:
-				as = append(as, f.coerce(n, f.genExpr(v, p.Type), p.Type))
+				as = append(as, goRender(f.coerce(n, f.genExpr(v, p.Type), p.Type)))
 			case p.Default != nil:
-				as = append(as, f.coerce(n, f.genExpr(p.Default, p.Type), p.Type))
+				as = append(as, goRender(f.coerce(n, f.genExpr(p.Default, p.Type), p.Type)))
 			default:
 				return nil, "", false
 			}
@@ -266,9 +267,9 @@ func (f *fctx) enumArgs(n parser.Node, m *Method, args []parser.Node) ([]string,
 			if isSplat(args[i]) {
 				return nil, "", false
 			}
-			as = append(as, f.coerce(n, f.genExpr(args[i], p.Type), p.Type))
+			as = append(as, goRender(f.coerce(n, f.genExpr(args[i], p.Type), p.Type)))
 		case len(args) > 0 && p.Default != nil: // `to_enum(:each)` leaves the rest at their defaults
-			as = append(as, f.coerce(n, f.genExpr(p.Default, p.Type), p.Type))
+			as = append(as, goRender(f.coerce(n, f.genExpr(p.Default, p.Type), p.Type)))
 		default:
 			as = append(as, goLocalName(p.Name))
 		}
@@ -303,10 +304,10 @@ func (f *fctx) enumRest(n parser.Node, p Param, args []parser.Node, own bool) (s
 				parts = append(parts, "[]any{"+strings.Join(lits, ", ")+"}")
 				lits = nil
 			}
-			parts = append(parts, "rbSplatObj("+f.coerce(sp, f.genExpr(sp.Expression, nil), TAny{})+")")
+			parts = append(parts, "rbSplatObj("+goRender(f.coerce(sp, f.genExpr(sp.Expression, nil), TAny{}))+")")
 			continue
 		}
-		lits = append(lits, f.coerce(n, f.genExpr(a, p.Type), p.Type))
+		lits = append(lits, goRender(f.coerce(n, f.genExpr(a, p.Type), p.Type)))
 	}
 	if len(parts) == 0 {
 		return strings.Join(lits, ", "), true
@@ -466,23 +467,23 @@ func (f *fctx) enumBlock(m *Method, elem string) string {
 			ps[i] = fmt.Sprintf("x%d %s", i, f.c.goType(p))
 			fs[i] = fmt.Sprintf("F%d: x%d", i, i)
 		}
-		feed := fmt.Sprintf("y(%s{%s})", elem, strings.Join(fs, ", "))
+		feed := ast.Expr(callOf(ast.NewIdent("y"), &ast.CompositeLit{Type: goExpr(elem), Elts: []ast.Expr{goExpr(strings.Join(fs, ", "))}}))
 		if isVoid(m.Block.Ret) {
-			return fmt.Sprintf("func(%s) { %s }", strings.Join(ps, ", "), feed)
+			return fmt.Sprintf("func(%s) { %s }", strings.Join(ps, ", "), goRender(feed))
 		}
 		r := f.c.goType(m.Block.Ret)
-		return fmt.Sprintf("func(%s) %s { %s; return %s }", strings.Join(ps, ", "), r, feed, goZero(r))
+		return fmt.Sprintf("func(%s) %s { %s; return %s }", strings.Join(ps, ", "), r, goRender(feed), goRender(goZero(r)))
 	}
 	if isVoid(m.Block.Ret) {
 		return fmt.Sprintf("func(x %s) { y(x) }", elem)
 	}
 	r := f.c.goType(m.Block.Ret)
 	if m.Block.Rest { // `def each_symbol(&block)` of a gem: the block is variadic
-		pack := "x[0]"
+		pack := ast.Expr(&ast.IndexExpr{X: ast.NewIdent("x"), Index: &ast.BasicLit{Kind: token.INT, Value: "0"}})
 		if elem == "any" {
-			pack = "rbPackYield(x)"
+			pack = callOf(ast.NewIdent("rbPackYield"), ast.NewIdent("x"))
 		}
-		return fmt.Sprintf("func(x ...%s) %s { y(%s); return %s }", elem, r, pack, goZero(r))
+		return fmt.Sprintf("func(x ...%s) %s { y(%s); return %s }", elem, r, goRender(pack), goRender(goZero(r)))
 	}
-	return fmt.Sprintf("func(x %s) %s { y(x); return %s }", elem, r, goZero(r))
+	return fmt.Sprintf("func(x %s) %s { y(x); return %s }", elem, r, goRender(goZero(r)))
 }

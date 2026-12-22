@@ -248,7 +248,7 @@ func (c *Compiler) emitMethod1(m *Method) {
 		if m.Ret != nil && c.goType(m.Ret) != c.goType(iv.Type) { // a gem reader typed apart from its inherited ivar (`Exception` over @cause's `Exception?`)
 			f := c.newFctx(m.File, cls, m)
 			code := f.coerce(nil, expr{x: ivarPathX(ast.NewIdent("self"), iv), typ: iv.Type}, m.Ret)
-			c.decl(funcOf("(self "+c.recvType(cls)+")", m.GoName, "", "", c.goType(m.Ret), retX(goExpr(code))), true, "")
+			c.decl(funcOf("(self "+c.recvType(cls)+")", m.GoName, "", "", c.goType(m.Ret), retX(code)), true, "")
 			return
 		}
 		c.decl(funcOf("(self "+c.recvType(cls)+")", m.GoName, "", "", c.goType(iv.Type), retX(ivarPathX(ast.NewIdent("self"), iv))), true, "") // a module's ivar too (decision 291)
@@ -497,14 +497,14 @@ func (f *fctx) fillDefault(missing string, p Param) {
 	f.openIf(nil, goIdentOr(missing))
 	f.indent++
 	d := f.genExpr(p.Default, p.Type)
-	var code string
+	var code ast.Expr
 	err := f.try(func() { code = f.coerce(p.Default, d, p.Type) })
 	if err != nil && f.lenient() { // a gem instance's `priority = elem` where Elem is not Priority (decision 312): checked when the default runs, as MRI's value would be wherever used
-		code = f.noteConv(p.Default, fmt.Sprintf("rbAs[%s](any(%s), %q)", f.c.goType(p.Type), d.src(), p.Type.String()))
+		code = goExpr(f.noteConv(p.Default, fmt.Sprintf("rbAs[%s](any(%s), %q)", f.c.goType(p.Type), d.src(), p.Type.String())))
 	} else if err != nil {
 		panic(*err)
 	}
-	f.assignTo(name, goIdentOr(code))
+	f.assignTo(name, code)
 	f.indent--
 	f.emit("}")
 }

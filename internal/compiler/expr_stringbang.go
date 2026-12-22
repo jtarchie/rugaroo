@@ -271,12 +271,12 @@ func (f *fctx) stringReplaceBang(n *parser.CallNode, args []parser.Node, cur fun
 	if len(args) != map[string]int{"replace": 1, "clear": 0}[n.Name] {
 		return expr{}, false
 	}
-	with := `""`
+	with := goExpr(`""`)
 	if n.Name == "replace" {
 		with = f.coerce(args[0], f.genExpr(args[0], str), str)
 	}
 	tmp := f.newTmp()
-	f.define(tmp, goCall("rbStrReplace", "", goExpr(cur()), goExpr(with))) // cur: a non-String receiver raises as MRI's would
+	f.define(tmp, goCall("rbStrReplace", "", goExpr(cur()), with)) // cur: a non-String receiver raises as MRI's would
 	write(expr{x: goExpr(tmp), typ: str})
 	return expr{x: goExpr(tmp), typ: str}, true
 }
@@ -386,21 +386,21 @@ func (f *fctx) stringAppendBang(n *parser.CallNode, lv parser.Node, args []parse
 	if len(args) == 0 || n.Name == "<<" && len(args) != 1 {
 		return expr{}, false
 	}
-	acc := cur()
+	acc := goExpr(cur())
 	for _, arg := range args {
 		a := f.genExpr(arg, nil)
-		var code string
+		var code ast.Expr
 		switch {
 		case n.Name == "append_as_bytes": // a String's bytes or an Integer's low byte
-			code = "rbBytesArg(" + f.coerce(arg, a, TAny{}) + ")"
+			code = callOf(ast.NewIdent("rbBytesArg"), f.coerce(arg, a, TAny{}))
 		case typeEq(a.typ, TOpt{Elem: str}): // `s << nil` raises in MRI too
-			code = "rbMustStr(" + a.src() + ")"
+			code = callOf(ast.NewIdent("rbMustStr"), goExpr(a.src()))
 		default:
 			code = f.coerce(arg, a, str)
 		}
-		acc = "String.Op_plus(" + acc + ", " + code + ")"
+		acc = callOf(selX(ast.NewIdent("String"), "Op_plus"), acc, code)
 	}
-	write(expr{x: goExpr(acc), typ: str})
+	write(expr{x: acc, typ: str})
 	v := f.genExpr(lv, nil)
 	return expr{x: v.x, typ: v.typ, stmt: true, done: true}, true
 }
@@ -431,7 +431,7 @@ func (f *fctx) stringSliceBang(n *parser.CallNode, args []parser.Node, cur func(
 	i := f.coerce(args[0], f.genExpr(args[0], f.cls("Integer")), f.cls("Integer"))
 	k := f.coerce(args[1], f.genExpr(args[1], f.cls("Integer")), f.cls("Integer"))
 	got, rest := f.newTmp(), f.newTmp()
-	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(got), goExpr(rest)}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("rbStrSliceBang", "", goExpr(cur()), goExpr(i), goExpr(k))}})
+	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(got), goExpr(rest)}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("rbStrSliceBang", "", goExpr(cur()), i, k)}})
 	write(expr{x: goExpr(rest), typ: str})
 	return expr{x: goExpr(got), typ: TOpt{Elem: str}}, true
 }

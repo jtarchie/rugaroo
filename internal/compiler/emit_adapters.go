@@ -87,10 +87,10 @@ func (c *Compiler) emitForwarders(cls *Class) {
 			if !strings.Contains(c.argNames(e.M), "blk") {
 				args = strings.TrimPrefix(args+", "+wrapped, ", ")
 			}
-			c.declTight(funcOf("(self "+recv+")", name, "", ps, ret, retX(goCall(seq, "", seqLit("(blk func("+elem+"))", c.blkCall(cls, e, args))))), false)
+			c.declTight(funcOf("(self "+recv+")", name, "", ps, ret, retX(goCall(seq, "", seqLit("(blk func("+elem+"))", goRender(c.blkCall(cls, e, args)))))), false)
 			continue
 		}
-		c.declTight(funcOf("(self "+recv+")", name, "", ps, ret, retX(goCall(seq, "", seqLit("(blk "+c.blockGoType(e.M.Block, env)+")", c.blkCall(cls, e, c.seqArgs(e.M)))))), false)
+		c.declTight(funcOf("(self "+recv+")", name, "", ps, ret, retX(goCall(seq, "", seqLit("(blk "+c.blockGoType(e.M.Block, env)+")", goRender(c.blkCall(cls, e, c.seqArgs(e.M))))))), false)
 	}
 	for _, e := range c.publicEntries(cls) {
 		for _, s := range e.M.shadowed {
@@ -124,10 +124,10 @@ func (c *Compiler) emitProtoOpt(cls *Class, e entry, recv string) bool {
 	args := make([]string, 0, 2+len(e.M.Params))
 	args = append(args, "self", "0")
 	for _, p := range e.M.Params {
-		args = append(args, goZero(c.goType(subst(p.Type, env))))
+		args = append(args, goRender(goZero(c.goType(subst(p.Type, env)))))
 	}
-	call := freeFuncName(e.M) + c.forwardTypeArgs(e, cls) + "(" + strings.Join(args, ", ") + ")"
-	c.declTight(funcOf("(self "+recv+")", strings.TrimSuffix(e.M.GoName, "_opt"), "", "", "String", retX(goCall("rbAs", "[String]", goCall("any", "", goExpr(call)), strLit("String")))), true)
+	call := ast.Expr(callOf(ast.NewIdent(freeFuncName(e.M)+c.forwardTypeArgs(e, cls)), goExpr(strings.Join(args, ", "))))
+	c.declTight(funcOf("(self "+recv+")", strings.TrimSuffix(e.M.GoName, "_opt"), "", "", "String", retX(goCall("rbAs", "[String]", goCall("any", "", call), strLit("String")))), true)
 	return true
 }
 
@@ -139,14 +139,14 @@ func (c *Compiler) emitCmpAdapter(cls *Class, recv string) {
 	}
 	arg := c.argNames(e.M)
 	// Comparable's slot is `Op_cmp(Self)`; a wider parameter (Sorbet's `other: BasicObject`) still takes a Self
-	call := "self.cmpNil(" + arg + ")"
+	call := ast.Expr(callOf(selX(ast.NewIdent("self"), "cmpNil"), goExpr(arg)))
 	if strings.Contains(recv, "[") {
 		// a generic type's cmpNil forwarder is pruned unless an interface declares the name (isGenericForwarder), and none does: call the free func
-		call = freeFuncName(e.M) + c.forwardTypeArgs(*e, cls) + "(self, " + arg + ")"
+		call = callOf(ast.NewIdent(freeFuncName(e.M)+c.forwardTypeArgs(*e, cls)), ast.NewIdent("self"), goExpr(arg))
 	}
 	r := id("r")
 	c.decl(funcOf("(self "+recv+")", "Op_cmp", "", arg+" "+c.goType(c.cmpIncluder(cls)), "Integer",
-		ifThen(define(xs(r), goExpr(call)), selX(r, "ok"), retX(selX(r, "v"))),
+		ifThen(define(xs(r), call), selX(r, "ok"), retX(selX(r, "v"))),
 		panicX(goCall("rbCmpErr", "", id("self"), id(arg)))), false, "")
 }
 
@@ -493,7 +493,7 @@ func (c *Compiler) seqArgs(m *Method) string {
 					as[i] = "Ref(" + lit + ")" // `which = :all` typed Symbol?
 				}
 			} else if emptyContainerDefault(p.Default) {
-				as[i] = emptyContainerCode(p.Default, t)
+				as[i] = goRender(emptyContainerCode(p.Default, t))
 			} else if strings.HasPrefix(t, "rbOpt[") {
 				as[i] = t + "{}"
 			}
@@ -529,21 +529,21 @@ func (c *Compiler) iterAdapterBody(cls *Class, e entry, s slot) ast.Stmt {
 			panic(compileError{msg: fmt.Sprintf("%s#%s takes %d parameters where %s#%s's iterator takes %d", cls.RubyName, e.M.Name, len(e.M.Params), s.e.Owner.RubyName, s.e.M.Name, len(s.e.M.Params))})
 		}
 		from, to := c.goType(subst(s.e.M.Params[i].Type, env)), c.goType(subst(p.Type, oenv))
-		a := goParamName(s.e.M.Params, i)
+		a := goExpr(goParamName(s.e.M.Params, i))
 		if from != to && to != "any" {
-			a = fmt.Sprintf("rbAs[%s](any(%s), %q)", to, a, to)
+			a = callOf(&ast.IndexExpr{X: ast.NewIdent("rbAs"), Index: goExpr(to)}, callOf(ast.NewIdent("any"), a), strLit(to))
 		}
-		args = append(args, a)
+		args = append(args, goRender(a))
 	}
-	elem, x := "any", "x"
+	elem, x := "any", goExpr("x")
 	if len(s.e.M.Block.Params) == 1 && len(e.M.Block.Params) == 1 { // the slot's element type: typed when the parent's yields are
 		elem = c.goType(subst(s.e.M.Block.Params[0], env))
 		if own := c.goType(subst(e.M.Block.Params[0], oenv)); own != elem && elem != "any" {
-			x = fmt.Sprintf("rbAs[%s](any(x), %q)", elem, elem)
+			x = callOf(&ast.IndexExpr{X: ast.NewIdent("rbAs"), Index: goExpr(elem)}, callOf(ast.NewIdent("any"), ast.NewIdent("x")), strLit(elem))
 		}
 	}
-	loop := &ast.RangeStmt{Key: id("x"), Tok: token.DEFINE, X: goExpr(c.blkCall(cls, e, strings.Join(args, ", "))), Body: &ast.BlockStmt{List: []ast.Stmt{
-		ifThen(nil, notX(goCall("y", "", goExpr(x))), &ast.ReturnStmt{}),
+	loop := &ast.RangeStmt{Key: id("x"), Tok: token.DEFINE, X: c.blkCall(cls, e, strings.Join(args, ", ")), Body: &ast.BlockStmt{List: []ast.Stmt{
+		ifThen(nil, notX(goCall("y", "", x)), &ast.ReturnStmt{}),
 	}}}
 	return retX(blockLit("(y func("+elem+") bool)", loop))
 }
@@ -766,11 +766,11 @@ var selfWord = regexp.MustCompile(`\bSelf\b`)
 
 // blkCall calls the closure form of a seq-adapted method: a Go method, or on a @go_type subclass (whose own methods
 // are free funcs, decision 202) its free func.
-func (c *Compiler) blkCall(cls *Class, e entry, args string) string {
+func (c *Compiler) blkCall(cls *Class, e entry, args string) ast.Expr {
 	if cls.GoType != "" && e.Owner == cls && !c.isDirectMethod(e.M) {
-		return freeFuncName(e.M) + c.forwardTypeArgs(e, cls) + "(self" + comma(args) + ")"
+		return callOf(ast.NewIdent(freeFuncName(e.M)+c.forwardTypeArgs(e, cls)), ast.NewIdent("self"+comma(args)))
 	}
-	return "self." + e.M.GoName + "(" + args + ")"
+	return callOf(&ast.SelectorExpr{X: ast.NewIdent("self"), Sel: ast.NewIdent(e.M.GoName)}, goExpr(args))
 }
 
 // slotSeqAdapter emits the iterator adapter of a gem's closure override typed apart from the inherited iterator it
@@ -808,7 +808,7 @@ func (c *Compiler) slotSeqAdapter(cls *Class, e entry, env map[string]Type, recv
 			blk = fmt.Sprintf("func(x %s) %s { y(%s); return *new(%s) }", own, c.goType(r), conv("x", own, slotElem), c.goType(r))
 		}
 		args = append(args, blk)
-		c.declTight(funcOf("(self "+recv+")", sm.GoName, "", sps, sret, retX(goCall("rbSeq", "", seqLit("(y func("+slotElem+"))", c.blkCall(cls, e, strings.Join(args, ", ")))))), false)
+		c.declTight(funcOf("(self "+recv+")", sm.GoName, "", sps, sret, retX(goCall("rbSeq", "", seqLit("(y func("+slotElem+"))", goRender(c.blkCall(cls, e, strings.Join(args, ", "))))))), false)
 		return true
 	}
 	return false
@@ -819,13 +819,13 @@ func (c *Compiler) slotSeqAdapter(cls *Class, e entry, env map[string]Type, recv
 func (c *Compiler) ignoredBlockValue(m *Method, elem string, env map[string]Type) string {
 	bret := c.goType(subst(m.Block.Ret, env))
 	if !m.Block.Rest {
-		return fmt.Sprintf("func(x %s) %s { blk(x); return %s }", elem, bret, goZero(bret))
+		return fmt.Sprintf("func(x %s) %s { blk(x); return %s }", elem, bret, goRender(goZero(bret)))
 	}
-	pack := "x[0]" // ponytail: a typed rest takes the first value; pack like the untyped one if a gem needs it
+	pack := ast.Expr(&ast.IndexExpr{X: ast.NewIdent("x"), Index: &ast.BasicLit{Kind: token.INT, Value: "0"}}) // ponytail: a typed rest takes the first value; pack like the untyped one if a gem needs it
 	if elem == "any" {
-		pack = "rbPackYield(x)"
+		pack = callOf(ast.NewIdent("rbPackYield"), ast.NewIdent("x"))
 	}
-	return fmt.Sprintf("func(x ...%s) %s { blk(%s); return %s }", elem, bret, pack, goZero(bret))
+	return fmt.Sprintf("func(x ...%s) %s { blk(%s); return %s }", elem, bret, goRender(pack), goRender(goZero(bret)))
 }
 
 // dynAdapterBody is a dynamic slot's body (decision 249): its arguments boxed, its block an rbBlockArg, the override
@@ -845,7 +845,7 @@ func (c *Compiler) dynAdapterBody(cls *Class, e entry, s slot) methodBody {
 			f.define("args_", leaf(fmt.Sprintf("make([]any, 0, %d+len(rest_))", len(sm.Params))))
 			continue
 		}
-		vals = append(vals, f.coerce(nil, expr{x: goExpr(goParamName(sm.Params, i)), typ: t}, TAny{}))
+		vals = append(vals, goRender(f.coerce(nil, expr{x: goExpr(goParamName(sm.Params, i)), typ: t}, TAny{})))
 	}
 	if rest == "" {
 		f.define("args_", goCall("make", "", &ast.ArrayType{Elt: ast.NewIdent("any")}, intLit("0"), intLit(strconv.Itoa(len(sm.Params)+1))))
@@ -865,13 +865,13 @@ func (c *Compiler) dynAdapterBody(cls *Class, e entry, s slot) methodBody {
 		if !anyRestBlock(sm.Block) { // the slot's typed block as an untyped one: each value asserted in, its result boxed out
 			bargs := make([]string, len(sm.Block.Params))
 			for i, p := range sm.Block.Params {
-				bargs[i] = f.coerce(nil, expr{x: goCall("rbArgAt", "", ast.NewIdent("xs"), intLit(strconv.Itoa(i))), typ: TAny{}}, subst(p, env))
+				bargs[i] = goRender(f.coerce(nil, expr{x: goCall("rbArgAt", "", ast.NewIdent("xs"), intLit(strconv.Itoa(i))), typ: TAny{}}, subst(p, env)))
 			}
-			call := "blk(" + strings.Join(bargs, ", ") + ")"
+			call := ast.Expr(callOf(ast.NewIdent("blk"), goExpr(strings.Join(bargs, ", "))))
 			if bret := subst(sm.Block.Ret, env); isVoid(bret) {
-				fn = "func(xs ...any) any { " + call + "; return nil }"
+				fn = "func(xs ...any) any { " + goRender(call) + "; return nil }"
 			} else {
-				fn = "func(xs ...any) any { return " + f.coerce(nil, expr{x: goExpr(call), typ: bret}, TAny{}) + " }"
+				fn = "func(xs ...any) any { return " + goRender(f.coerce(nil, expr{x: call, typ: bret}, TAny{})) + " }"
 			}
 		}
 		f.openIf(nil, &ast.BinaryExpr{X: ast.NewIdent("blk"), Op: token.NEQ, Y: ast.NewIdent("nil")})
@@ -879,12 +879,12 @@ func (c *Compiler) dynAdapterBody(cls *Class, e entry, s slot) methodBody {
 		f.emit("}")
 	}
 	c.noteDyn(e.M.Name)
-	call := "rbDyn" + goMethodName(e.M.Name) + "(rbFCall, self, args_...)" // a slot is self's own call: private methods answer
+	call := ast.Expr(spreadCall(ast.NewIdent("rbDyn"+goMethodName(e.M.Name)), ast.NewIdent("rbFCall"), ast.NewIdent("self"), ast.NewIdent("args_"))) // a slot is self's own call: private methods answer
 	ret := subst(sm.Ret, env)
 	if isVoid(ret) {
-		f.exprStmt(goExpr(call))
+		f.exprStmt(call)
 	} else {
-		f.returnStmt(f.coerceX(nil, expr{x: goExpr(call), typ: TAny{}}, ret))
+		f.returnStmt(f.coerceX(nil, expr{x: call, typ: TAny{}}, ret))
 	}
 	return bodyOf(f, f.buf.String())
 }
@@ -904,17 +904,17 @@ func emptyContainerDefault(n parser.Node) bool {
 
 // emptyContainerCode is the Go expression for an empty container default of a parameter whose Go type is t
 // (`*Hash[K, V]`, `*Array[E]`, or any: an untyped `opts = {}` is a Hash of untyped).
-func emptyContainerCode(n parser.Node, t string) string {
+func emptyContainerCode(n parser.Node, t string) ast.Expr {
 	if _, isHash := n.(*parser.HashNode); isHash {
 		if strings.HasPrefix(t, "*Hash[") {
-			return "NewHash" + strings.TrimPrefix(t, "*Hash") + "()"
+			return callOf(ast.NewIdent("NewHash" + strings.TrimPrefix(t, "*Hash")))
 		}
-		return "NewHash[any, any]()"
+		return callOf(&ast.IndexListExpr{X: ast.NewIdent("NewHash"), Indices: []ast.Expr{ast.NewIdent("any"), ast.NewIdent("any")}})
 	}
 	if strings.HasPrefix(t, "*Array[") {
-		return "NewArray" + strings.TrimPrefix(t, "*Array") + "()"
+		return callOf(ast.NewIdent("NewArray" + strings.TrimPrefix(t, "*Array")))
 	}
-	return "NewArray[any]()"
+	return callOf(&ast.IndexExpr{X: ast.NewIdent("NewArray"), Index: ast.NewIdent("any")})
 }
 
 func goLiteralDefault(n parser.Node) (string, bool) {

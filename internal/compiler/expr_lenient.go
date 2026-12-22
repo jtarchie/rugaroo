@@ -102,11 +102,11 @@ func (f *fctx) lenientMember(n parser.Node, recv expr, name string, args []parse
 	tmp := f.newTmp()
 	f.define(tmp, xOf(f.genExpr(args[0], nil)))
 	call := f.genMethodCall(n, recv, name, []parser.Node{&exprNode{Node: args[0], e: expr{x: &ast.StarExpr{X: goExpr(tmp)}, typ: o.Elem}}}, nil)
-	test := "bool(" + call.src() + ")"
+	test := ast.Expr(callOf(ast.NewIdent("bool"), goExpr(call.src())))
 	if !isClass(call.typ, "Boolean") { // an untyped receiver's include? answers untyped (rubocop's Badge#match_name?)
-		test = "rbTruthy(" + f.coerce(n, call, TAny{}) + ")"
+		test = callOf(ast.NewIdent("rbTruthy"), f.coerce(n, call, TAny{}))
 	}
-	return expr{x: goCall("Boolean", "", &ast.BinaryExpr{X: &ast.BinaryExpr{X: goExpr(tmp), Op: token.NEQ, Y: ast.NewIdent("nil")}, Op: token.LAND, Y: goExpr(test)}), typ: f.cls("Boolean")}, true
+	return expr{x: goCall("Boolean", "", &ast.BinaryExpr{X: &ast.BinaryExpr{X: goExpr(tmp), Op: token.NEQ, Y: ast.NewIdent("nil")}, Op: token.LAND, Y: test}), typ: f.cls("Boolean")}, true
 }
 
 // missMode is what a lookup answers on a miss (lookupMiss); missNone is "leave the call alone", missFetch is fetch before its shape picks block, arg or keyerror.
@@ -204,7 +204,7 @@ func (f *fctx) lookupMissed(n parser.Node, miss missMode, recv expr, kt Type, ke
 		}
 		f.assignTo(res.src(), goCall("Boolean", "", ast.NewIdent("false")))
 	case missNone, missNil, missFetch:
-		f.assignTo(res.src(), goIdentOr(nilCode(f.c.goType(res.typ))))
+		f.assignTo(res.src(), nilCode(f.c.goType(res.typ)))
 	}
 }
 
@@ -278,7 +278,7 @@ func (f *fctx) lenientOpt(n parser.Node, e expr, o TOpt, to TClass) (string, boo
 		// `reduce(nil) { |d, f| add_delayed d, ... }` passes its nil accumulator on
 		return "rbDerefOrNil(" + e.src() + ")", true
 	}
-	return f.coerce(n, expr{x: goCall("rbMust", "", xOf(e), strLit(o.Elem.String())), typ: o.Elem}, to), true
+	return goRender(f.coerce(n, expr{x: goCall("rbMust", "", xOf(e), strLit(o.Elem.String())), typ: o.Elem}, to)), true
 }
 
 // bindGemUnbound: what a gem's argument left unbound (untyped, or T? for T[E]) is untyped, as for

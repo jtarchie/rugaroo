@@ -27,7 +27,7 @@ func (c *Compiler) emitIvarList(cls *Class) {
 		case TStrBuf: // inspect reads the bytes when it runs (S7); a pointer boxed into any would leak the flavor
 			val, isNil = goCall("rbStrBufAny", "", field), isNilPtr
 		case TOpt:
-			val, opt = goExpr(c.optAny(goRender(field), t)), true
+			val, opt = c.optAny(goRender(field), t), true
 			if isStrBuf(t.Elem) {
 				val = goCall("rbStrBufAny", "", field)
 			}
@@ -169,7 +169,7 @@ func (c *Compiler) copyHookCall(cls *Class, e *entry, withFreeze bool) []ast.Stm
 	args := []ast.Expr{&ast.UnaryExpr{Op: token.AND, X: ast.NewIdent("dup")}, ast.NewIdent("self")}
 	for i, p := range e.M.Params[1:] {
 		gt := c.goType(p.Type)
-		var def string
+		var def ast.Expr
 		switch d := p.Default.(type) {
 		case nil:
 			if !p.Keyword && !p.Rest && !p.KwRest {
@@ -183,9 +183,9 @@ func (c *Compiler) copyHookCall(cls *Class, e *entry, withFreeze bool) []ast.Stm
 			if !ok {
 				c.errorf(e.M.File, e.M.Node, "method %s: the default of parameter %s is not a literal, so a copy hook's call cannot pass it (decision 554)", e.M.Name, p.Name)
 			}
-			def = lit
+			def = goExpr(lit)
 			if strings.HasPrefix(gt, "*") {
-				def = "Ref(" + lit + ")"
+				def = callOf(ast.NewIdent("Ref"), goExpr(lit))
 			}
 		}
 		if p.Keyword && p.Name == "freeze" && withFreeze {
@@ -202,12 +202,12 @@ func (c *Compiler) copyHookCall(cls *Class, e *entry, withFreeze bool) []ast.Stm
 			default:
 				c.errorf(e.M.File, e.M.Node, "method %s: clone(freeze:) passes a Boolean, so the parameter freeze must be `bool?` or untyped, not %s (`#: (untyped, ?freeze: untyped) -> void`; decision 554)", e.M.Name, gt)
 			}
-			out = append(out, &ast.DeclStmt{Decl: varDeclOf(v.Name, goExpr(gt), goExpr(def))},
+			out = append(out, &ast.DeclStmt{Decl: varDeclOf(v.Name, goExpr(gt), def)},
 				ifThen(nil, &ast.BinaryExpr{X: freeze, Op: token.NEQ, Y: ast.NewIdent("nil")}, &ast.AssignStmt{Lhs: []ast.Expr{v}, Tok: token.ASSIGN, Rhs: []ast.Expr{val}}))
 			args = append(args, v)
 			continue
 		}
-		args = append(args, goExpr(def))
+		args = append(args, def)
 	}
 	return append(out, &ast.ExprStmt{X: goCall(freeFuncName(e.M), c.forwardTypeArgs(*e, cls), args...)})
 }

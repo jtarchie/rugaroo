@@ -31,7 +31,7 @@ func (f *fctx) fastIntOp(name string, args []parser.Node, how string, recvAny fu
 		return expr{}, false
 	}
 	a := f.genExpr(args[0], nil)
-	code := a.src()
+	code := goExpr(a.src())
 	if kind == "A" {
 		code = f.coerce(args[0], a, TAny{})
 	}
@@ -41,7 +41,7 @@ func (f *fctx) fastIntOp(name string, args []parser.Node, how string, recvAny fu
 	if f.pass == 2 { // only the final emission's sites are kept, as dynHit's
 		f.c.fastOps[name+" "+kind] = true
 	}
-	return expr{x: goCall(rbDynFn(name)+"_"+kind, "", goExpr(recvAny()), goExpr(code)), typ: TAny{}}, true
+	return expr{x: goCall(rbDynFn(name)+"_"+kind, "", goExpr(recvAny()), code), typ: TAny{}}, true
 }
 
 // preludeIntOp reports whether Integer's operator is the prelude's, whose Go method the fast path calls.

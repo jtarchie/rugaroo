@@ -126,7 +126,7 @@ func (f *fctx) genWhileLoop(pred parser.Node, body *parser.StatementsNode, negat
 	} else {
 		f.openFor(nil)
 		f.buf.add(stmts)
-		f.emitStmtIn("\t", &ast.IfStmt{Init: nil, Cond: goExpr(brk), Body: &ast.BlockStmt{}})
+		f.emitStmtIn("\t", &ast.IfStmt{Init: nil, Cond: brk, Body: &ast.BlockStmt{}})
 		f.emitStmtIn("\t\t", &ast.BranchStmt{Tok: token.BREAK})
 		f.emit("\t}")
 	}
@@ -320,7 +320,7 @@ func (f *fctx) genDoWhile(pred parser.Node, body *parser.StatementsNode, negate 
 	if negate {
 		f.openIf(nil, goIdentOr(cond))
 	} else {
-		f.openIf(nil, goIdentOr(notCode(cond)))
+		f.openIf(nil, notCode(cond))
 	}
 	f.emitStmtIn("\t", &ast.BranchStmt{Tok: token.BREAK})
 	f.emit("}")

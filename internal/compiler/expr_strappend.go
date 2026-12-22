@@ -2,6 +2,8 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
+	"go/token"
 	"regexp"
 	"slices"
 	"strings"
@@ -623,11 +625,11 @@ func (f *fctx) plusAppend(name string, depth uint32, loc parser.Location, args [
 	f.strNoteAll(at)
 	f.strCheckAppend(at, "rbStrAppend (+=)")
 	buf := f.appendBufRef(name)
-	code := f.genExpr(&parser.LocalVariableReadNode{Name: name, Depth: depth, Location: loc}, nil).src()
+	code := goExpr(f.genExpr(&parser.LocalVariableReadNode{Name: name, Depth: depth, Location: loc}, nil).src())
 	for _, c := range codes {
-		code = fmt.Sprintf("rbStrAppend(%s, %s, %s)", buf, code, c)
+		code = callOf(ast.NewIdent("rbStrAppend"), buf, code, goExpr(c))
 	}
-	return expr{x: goExpr(code), typ: str}, true
+	return expr{x: code, typ: str}, true
 }
 
 // changeAt records a setbyte c on the target; its value is the byte argument, not the String.
@@ -802,7 +804,7 @@ func (f *fctx) userAppend(n *parser.CallNode) (expr, bool) {
 			if isSplat(a) {
 				f.errorf(a, "a splat argument to String#%s is not supported", n.Name)
 			}
-			codes[j] = f.appendArgCode(n.Name, a, f.genExpr(a, nil))
+			codes[j] = goRender(f.appendArgCode(n.Name, a, f.genExpr(a, nil)))
 			if len(args) > 1 {
 				tmp := f.newTmp()
 				f.define(tmp, goCall("String", "", goExpr(codes[j])))
@@ -810,7 +812,7 @@ func (f *fctx) userAppend(n *parser.CallNode) (expr, bool) {
 			}
 		}
 		for _, c := range codes {
-			write(expr{x: goCall("rbStrAppend", "", goExpr(buf), xOf(f.genExpr(lv, nil)), goExpr(c)), typ: str})
+			write(expr{x: goCall("rbStrAppend", "", buf, xOf(f.genExpr(lv, nil)), goExpr(c)), typ: str})
 		}
 	}
 	v := f.genExpr(lv, nil)
@@ -829,7 +831,7 @@ func (f *fctx) userSetbyte(n *parser.CallNode) (expr, bool) {
 		if !typeEq(f.probeType(r, nil), str) {
 			return expr{}, false
 		}
-		why, buf = f.appendWhy(r.Name), f.appendBufRef(r.Name)
+		why, buf = f.appendWhy(r.Name), goRender(f.appendBufRef(r.Name))
 		if li := f.localInfo(r.Name); li != nil && why == "" {
 			li.appended = true
 		}
@@ -872,15 +874,15 @@ func ivarBuf(name string) string { return "rbBufIv_" + goLocalName(strings.TrimP
 func appendBuf(name string) string { return "rbBuf_" + goLocalName(name) }
 
 // appendBufRef is the *[]byte a local's appends go through: its own buffer, or an out parameter's caller's (decision 405).
-func (f *fctx) appendBufRef(name string) string {
+func (f *fctx) appendBufRef(name string) ast.Expr {
 	if f.m != nil {
 		for i, p := range f.m.Params {
 			if p.Out && p.Name == name {
-				return outParamName(f.m.Params, i) + ".b"
+				return selX(goExpr(outParamName(f.m.Params, i)), "b")
 			}
 		}
 	}
-	return "&" + appendBuf(f.localKey(name).name) // a version's buffer is its own (decision 507)
+	return &ast.UnaryExpr{Op: token.AND, X: goExpr(appendBuf(f.localKey(name).name))} // a version's buffer is its own (decision 507)
 }
 
 // proofErrorf is errorf for an edit the alias proof refused: marked, so a retry that leaves the receiver untyped, whose
@@ -932,20 +934,20 @@ func (f *fctx) userRebind(n *parser.CallNode) (expr, bool) {
 }
 
 // appendArgCode is the String an argument of a local's append adds.
-func (f *fctx) appendArgCode(name string, a parser.Node, x expr) string {
+func (f *fctx) appendArgCode(name string, a parser.Node, x expr) ast.Expr {
 	str := f.cls("String")
 	switch {
 	case name == "append_as_bytes": // a String's bytes or an Integer's low byte, checked at run time as MRI does
-		return "rbBytesArg(" + f.coerce(a, x, TAny{}) + ")"
+		return callOf(ast.NewIdent("rbBytesArg"), f.coerce(a, x, TAny{}))
 	case typeEq(x.typ, TOpt{Elem: str}): // `s << nil` raises TypeError in MRI too
-		return "rbMustStr(" + x.src() + ")"
+		return callOf(ast.NewIdent("rbMustStr"), goExpr(x.src()))
 	case typeEq(x.typ, str):
-		return x.src()
+		return goExpr(x.src())
 	case appendArgAtRunTime(x.typ): // converted when it runs, as String#+ takes an untyped argument (decision 543, §8 Q1)
-		return "rbAppendArg(" + f.coerce(a, x, TAny{}) + ")"
+		return callOf(ast.NewIdent("rbAppendArg"), f.coerce(a, x, TAny{}))
 	}
 	f.errorf(a, "String#%s takes a String here, not %s (append an Integer codepoint as i.chr(Encoding::UTF_8))", name, x.typ)
-	return ""
+	return nil
 }
 
 // appendArgAtRunTime: an argument of `<<`/`concat` of this type may be a String or an Integer codepoint only when it runs.

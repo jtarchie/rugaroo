@@ -3,6 +3,7 @@ package compiler
 import (
 	"context"
 	"fmt"
+	"go/ast"
 	"strconv"
 	"strings"
 
@@ -171,13 +172,13 @@ func (c *Compiler) attachFFI(ctx context.Context, f *File, cls *Class, n *parser
 	byval := false
 	for i, el := range arr.Elements {
 		p := fmt.Sprintf("a%d", i)
-		arg := p
+		arg := goExpr(p)
 		t := c.ffiType(f, cls, n, el)
 		sp := ffiStubParam{code: t.code}
 		switch t.kind {
 		case "byval":
 			sp.ctype, byval = c.ffiStructC(f, n, cls.RubyName, t.name, 0), true
-			arg = fmt.Sprintf("::FFI.__struct_addr(%s)", p)
+			arg = goExpr(fmt.Sprintf("::FFI.__struct_addr(%s)", p))
 		case "varargs":
 			if i != len(arr.Elements)-1 {
 				c.errorf(f, n, "FFI::Library#attach_function: :varargs must be the last argument type")
@@ -185,14 +186,14 @@ func (c *Compiler) attachFFI(ctx context.Context, f *File, cls *Class, n *parser
 			variadic = true
 			continue
 		case "ptr":
-			arg = fmt.Sprintf("::FFI.__ptr(%s)", p)
+			arg = goExpr(fmt.Sprintf("::FFI.__ptr(%s)", p))
 		case "callback":
-			arg = fmt.Sprintf("__ffi_cb(%s, %s)", ":"+t.name, p)
+			arg = callOf(ast.NewIdent("__ffi_cb"), goExpr(":"+t.name), goExpr(p))
 		case "enum":
-			arg = fmt.Sprintf("__ffi_enum_in(%s, %s)", ":"+t.name, p)
+			arg = callOf(ast.NewIdent("__ffi_enum_in"), goExpr(":"+t.name), goExpr(p))
 		}
 		params = append(params, p)
-		exprs = append(exprs, arg)
+		exprs = append(exprs, goRender(arg))
 		types = append(types, "untyped")
 		stub = append(stub, sp)
 	}
@@ -204,20 +205,20 @@ func (c *Compiler) attachFFI(ctx context.Context, f *File, cls *Class, n *parser
 	if c.fiddleSlots == nil {
 		c.fiddleSlots = map[*Class]int{}
 	}
-	fn := fmt.Sprintf("__ffi_func_at(%d, %q)", c.fiddleSlots[cls], name)
+	fn := ast.Expr(callOf(ast.NewIdent("__ffi_func_at"), intLit(strconv.Itoa(c.fiddleSlots[cls])), strLit(name)))
 	c.fiddleSlots[cls]++
-	call := fmt.Sprintf("::Fiddle.__call(%s)", strings.Join(append([]string{fn, strconv.Itoa(len(params))}, exprs...), ", "))
+	call := goExpr(fmt.Sprintf("::Fiddle.__call(%s)", strings.Join(append([]string{goRender(fn), strconv.Itoa(len(params))}, exprs...), ", ")))
 	switch n := len(params); {
 	case variadic: // type and value pairs after the fixed arguments (decision 426)
-		call = fmt.Sprintf("%s.call(%s)", fn, strings.Join(append(exprs, "*::FFI.__varargs(rest)"), ", "))
+		call = callOf(selX(fn, "call"), goExpr(strings.Join(append(exprs, "*::FFI.__varargs(rest)"), ", ")))
 		params, types = append(params, "*rest"), append(types, "*untyped")
 	case n > 8:
-		call = fmt.Sprintf("%s.call(%s)", fn, strings.Join(exprs, ", "))
+		call = callOf(selX(fn, "call"), goExpr(strings.Join(exprs, ", ")))
 	case n >= 1 && n <= 3:
-		call = fmt.Sprintf("::Fiddle.__call%d(%s)", n, strings.Join(append([]string{fn}, exprs...), ", "))
+		call = goExpr(fmt.Sprintf("::Fiddle.__call%d(%s)", n, strings.Join(append([]string{goRender(fn)}, exprs...), ", ")))
 	}
 	if rp.kind == "byval" || byval {
-		call = c.ffiStubCall(f, n, cls, fn, rp, stub, exprs, variadic)
+		call = goExpr(c.ffiStubCall(f, n, cls, goRender(fn), rp, stub, exprs, variadic))
 	}
 	retType := ffiRubyType(ret)
 	switch rp.kind {
@@ -225,14 +226,14 @@ func (c *Compiler) attachFFI(ctx context.Context, f *File, cls *Class, n *parser
 		full, _ := c.ffiStructNamed(cls.RubyName, rp.name)
 		retType = full
 	case "ptr":
-		call, retType = "::FFI::Pointer.__wrap("+call+")", "FFI::Pointer"
+		call, retType = goExpr("::FFI::Pointer.__wrap("+goRender(call)+")"), "FFI::Pointer"
 	case "enum":
-		call, retType = fmt.Sprintf("__ffi_enum_out(:%s, %s)", rp.name, call), "untyped"
+		call, retType = goExpr(fmt.Sprintf("__ffi_enum_out(:%s, %s)", rp.name, goRender(call))), "untyped"
 	case "callback":
 		c.errorf(f, n, "FFI::Library#attach_function: a callback cannot be a return type (decision 375)")
 	}
 	src := fmt.Sprintf("#: (%s) -> %s\ndef self.%s(%s)\n  %s\nend\n",
-		strings.Join(types, ", "), retType, name, strings.Join(params, ", "), call)
+		strings.Join(types, ", "), retType, name, strings.Join(params, ", "), goRender(call))
 	sf, def := c.synthDef(ctx, f, n, "FFI function", src, synthOpt{Origin: f.synthOrigin(), NoPath: true})
 	c.addMethod(sf, cls, def, false, scope)
 	// The gem also defines a private instance method, for a class that extends Library and calls it from its own methods.

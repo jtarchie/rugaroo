@@ -328,7 +328,7 @@ func (f *fctx) genERBCall(n *parser.CallNode) (expr, bool) {
 	f.emit("}")
 	if n.Name == "run" {
 		f.exprStmt(goCall("rbWriteOut", "", goCall("string", "", goExpr(tmp))))
-		return expr{x: goExpr(""), typ: TNil{}, stmt: true, done: true}, true
+		return expr{x: nil, typ: TNil{}, stmt: true, done: true}, true
 	}
 	return expr{x: goExpr(tmp), typ: f.cls("String")}, true
 }

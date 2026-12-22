@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/token"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -62,19 +63,19 @@ func (c *Compiler) goType(t Type) string {
 		case cls.IsModule:
 			return "any"
 		case cls.GoType != "":
-			name := cls.Name
+			name := goExpr(cls.Name)
 			if len(t.Args) > 0 {
 				if c.strMut != nil {
 					c.strTypeArgs(t)
 				}
-				name += "[" + c.goTypes(t.Args) + "]"
+				name = &ast.IndexExpr{X: name, Index: goExpr(c.goTypes(t.Args))}
 				c.noteArgBoxes(t.Args)
 				c.noteMarshal(t)
 			}
 			if cls.mutable() {
-				return "*" + name
+				return "*" + goRender(name)
 			}
-			return name
+			return goRender(name)
 		default:
 			return cls.objType()
 		}
@@ -82,18 +83,18 @@ func (c *Compiler) goType(t Type) string {
 		if leafOpt(t) || valOpt(t) {
 			return c.leafOptType(t)
 		}
-		s := "*" + c.goType(t.Elem)
+		s := ast.Expr(&ast.StarExpr{X: goExpr(c.goType(t.Elem))})
 		var vars []string
-		if freeVars(t, &vars); len(vars) == 0 && s != "*" && !c.quietTypes {
+		if freeVars(t, &vars); len(vars) == 0 && goRender(s) != "*" && !c.quietTypes {
 			if _, fn := t.Elem.(TFunc); !fn {
-				c.boxes[s] = isOpt(t.Elem)
+				c.boxes[goRender(s)] = isOpt(t.Elem)
 			}
 		}
-		return s
+		return goRender(s)
 	case TTuple:
-		name := fmt.Sprintf("Tuple%d[%s]", len(t.Elems), c.goTypes(t.Elems))
+		name := ast.Expr(&ast.IndexExpr{X: ast.NewIdent("Tuple" + strconv.Itoa(len(t.Elems))), Index: goExpr(c.goTypes(t.Elems))})
 		c.noteMarshal(t)
-		return name
+		return goRender(name)
 	case TVar:
 		return t.Name
 	case TFunc:
@@ -116,14 +117,14 @@ func (c *Compiler) goTypes(ts []Type) string {
 
 // recvType is the Go receiver type for methods on a concrete class.
 func (c *Compiler) recvType(cls *Class) string {
-	name := cls.Name
+	name := goExpr(cls.Name)
 	if len(cls.TypeParams) > 0 {
-		name += "[" + strings.Join(cls.TypeParams, ", ") + "]"
+		name = &ast.IndexExpr{X: name, Index: goExpr(strings.Join(cls.TypeParams, ", "))}
 	}
 	if cls.isStruct() && !cls.byValue || cls.mutable() {
-		return "*" + name
+		return "*" + goRender(name)
 	}
-	return name
+	return goRender(name)
 }
 
 // selfTypeFor is the Ruby type `self` denotes in signatures of entry e as
@@ -253,8 +254,8 @@ func (c *Compiler) separateFreeFuncs() {
 // staticCallCode renders a non-virtual call of m on recv (private calls,
 // super). Attr accessors have no free func: they are plain methods on the
 // owner's struct, reached through the `_Owner()` every struct constraint has.
-func staticCallCode(m *Method, targs, recv, args string) string {
-	return goRender(staticCallX(m, targs, leaf(recv), argLeaves(args)))
+func staticCallCode(m *Method, targs, recv, args string) ast.Expr {
+	return staticCallX(m, targs, leaf(recv), argLeaves(args))
 }
 
 // staticCallX is staticCallCode as a node: the free func's call, else a leaf.
@@ -350,18 +351,18 @@ func (c *Compiler) typeParamDecl(m *Method) string {
 
 // goZero is the zero value of Go type t as code: nil for any and the literal for a core value type, which gocritic's
 // newDeref rejects as `*new(any)` or `*new(Boolean)`.
-func goZero(t string) string {
+func goZero(t string) ast.Expr {
 	switch t {
 	case "any":
-		return "nil"
+		return ast.NewIdent("nil")
 	case "Boolean":
-		return "Boolean(false)"
+		return callOf(ast.NewIdent("Boolean"), ast.NewIdent("false"))
 	case "Integer", "Float":
-		return t + "(0)"
+		return callOf(goExpr(t), &ast.BasicLit{Kind: token.INT, Value: "0"})
 	case "String", "Symbol":
-		return t + `("")`
+		return callOf(goExpr(t), strLit(""))
 	}
-	return "*new(" + t + ")"
+	return &ast.StarExpr{X: callOf(ast.NewIdent("new"), goExpr(t))}
 }
 
 // leafOpt reports C? of a class whose Go value holds nil itself, so its C? is that type with no box: a leaf's *C
@@ -387,7 +388,7 @@ func ifaceObj(k *Class) bool {
 }
 
 // derefOpt is a T? value's T: the box opened, or a leaf's *C as it is (decision 360).
-func derefOpt(code string, t Type) string { return goRender(derefOptX(goIdentOr(code), t)) }
+func derefOpt(code string, t Type) ast.Expr { return derefOptX(goIdentOr(code), t) }
 
 func derefOptX(x ast.Expr, t Type) ast.Expr {
 	if leafOpt(t) {
@@ -407,11 +408,11 @@ func withDeref(code string, t Type, e expr) expr {
 }
 
 // nilCode is Ruby's nil as a value of Go type goT: an rbOpt's zero for Integer?/Float? (decision 396), else Go's nil.
-func nilCode(goT string) string {
+func nilCode(goT string) ast.Expr {
 	if strings.HasPrefix(goT, "rbOpt[") {
-		return goT + "{}"
+		return &ast.CompositeLit{Type: goExpr(goT)}
 	}
-	return "nil"
+	return ast.NewIdent("nil")
 }
 
 // valOpt reports Integer? or Float?, held by value as rbOpt[T] (decision 396).
@@ -434,11 +435,11 @@ func optIsNil(code string, t Type) ast.Expr {
 }
 
 // optNotNil is the Go test that T? code holds a value.
-func optNotNil(code string, t Type) string {
+func optNotNil(code string, t Type) ast.Expr {
 	if valOpt(t) {
-		return code + ".ok"
+		return selX(goExpr(code), "ok")
 	}
-	return code + " != nil"
+	return &ast.BinaryExpr{X: goExpr(code), Op: token.NEQ, Y: ast.NewIdent("nil")}
 }
 
 // boxedValOpt reports a signature's X? whose X is a type variable bound to Integer or Float: generic Go holds it as *T
@@ -449,7 +450,7 @@ func boxedValOpt(decl Type, env map[string]Type) bool {
 }
 
 // optOf converts untyped code to elem? (OptOf), a leaf's straight to its *C (decision 360).
-func (c *Compiler) optOf(elem Type, code string) string { return goRender(c.optOfX(elem, leaf(code))) }
+func (c *Compiler) optOf(elem Type, code string) ast.Expr { return c.optOfX(elem, leaf(code)) }
 
 // optOfX is optOf around x.
 func (c *Compiler) optOfX(elem Type, x ast.Expr) ast.Expr {
@@ -464,7 +465,7 @@ func (c *Compiler) optOfX(elem Type, x ast.Expr) ast.Expr {
 }
 
 // optAny boxes a T? value as untyped (Opt), a leaf's *C as rbPtrAny does (decision 360).
-func (c *Compiler) optAny(code string, t Type) string { return goRender(c.optAnyX(leaf(code), t)) }
+func (c *Compiler) optAny(code string, t Type) ast.Expr { return c.optAnyX(leaf(code), t) }
 
 // optAnyX is optAny around x.
 func (c *Compiler) optAnyX(x ast.Expr, t Type) ast.Expr {
@@ -482,21 +483,21 @@ func (c *Compiler) optAnyX(x ast.Expr, t Type) ast.Expr {
 
 // boxedLeafOpt is the leaf class C where a signature's X? has a type variable in X bound to C: the generic Go code
 // holds it as *V with V = *C, a **C, where the caller's C? is *C (decision 360).
-func boxedLeafOpt(decl Type, env map[string]Type) string {
+func boxedLeafOpt(decl Type, env map[string]Type) ast.Expr {
 	o, ok := decl.(TOpt)
 	if !ok || !mentionsVar(o.Elem) {
-		return ""
+		return nil
 	}
 	switch t := subst(o.Elem, env).(type) {
 	case TClass:
 		if nilObj(t) {
-			return t.C.objType()
+			return goExpr(t.C.objType())
 		}
 	case TStrBuf:
-		return "*StrBuf"
+		return &ast.StarExpr{X: ast.NewIdent("StrBuf")}
 	case TAny, TFunc, TNil, TOpt, TTuple, TUnion, TVar, TVoid:
 	}
-	return ""
+	return nil
 }
 
 // leafOptType is a leaf's C?: its *C, nil its nil, noted for the box helpers (decision 360).

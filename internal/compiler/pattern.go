@@ -275,14 +275,14 @@ func (f *fctx) matchPredicate(n *parser.MatchPredicateNode) (expr, *patMatch) {
 func (f *fctx) patRaise(n parser.Node, pm *patMatch, subj expr) {
 	msg := f.patInspect(n, subj)
 	if pm.single {
-		msg += ` + ": " + ` + pm.err
+		msg = &ast.BinaryExpr{X: &ast.BinaryExpr{X: msg, Op: token.ADD, Y: strLit(": ")}, Op: token.ADD, Y: goExpr(pm.err)}
 	}
 	strT := f.cls("String")
 	if pm.single && pm.usesKey {
 		f.openIf(nil, goIdentOr(pm.keyHit))
 		f.indent++
 		args := []parser.Node{
-			&exprNode{Node: n, e: expr{x: goCall("String", "", goExpr(msg)), typ: strT}},
+			&exprNode{Node: n, e: expr{x: goCall("String", "", msg), typ: strT}},
 			&exprNode{Node: n, e: expr{x: goExpr(pm.matchee), typ: TAny{}}},
 			&exprNode{Node: n, e: expr{x: goExpr(pm.key), typ: TAny{}}},
 		}
@@ -292,7 +292,7 @@ func (f *fctx) patRaise(n parser.Node, pm *patMatch, subj expr) {
 		f.indent--
 		f.emit("}")
 	}
-	e := f.genNew(n, f.c.classes["NoMatchingPatternError"], nil, []expr{{x: goCall("String", "", goExpr(msg)), typ: strT}}, nil, nil)
+	e := f.genNew(n, f.c.classes["NoMatchingPatternError"], nil, []expr{{x: goCall("String", "", msg), typ: strT}}, nil, nil)
 	f.exprStmt(goCall("panic", "", f.withCause(e.src())))
 }
 
@@ -304,14 +304,14 @@ func (f *fctx) withCause(code string) ast.Expr {
 }
 
 // patInspect is e.inspect as a Go string.
-func (f *fctx) patInspect(n parser.Node, e expr) string {
+func (f *fctx) patInspect(n parser.Node, e expr) ast.Expr {
 	if isNil(e.typ) {
-		return `"nil"`
+		return goExpr(`"nil"`)
 	}
 	quiet := f.patQuiet
 	f.patQuiet = true
 	defer func() { f.patQuiet = quiet }()
-	return "string(" + f.genMethodCall(n, e, "inspect", nil, nil).src() + ")"
+	return callOf(ast.NewIdent("string"), goExpr(f.genMethodCall(n, e, "inspect", nil, nil).src()))
 }
 
 // patIf emits `if cond { then }`, with an else recording fail's message in a single pattern. A cond of "false" never runs then: the arm is dead.
@@ -423,13 +423,13 @@ func (f *fctx) patConst(pm *patMatch, c parser.Node, subj expr, then func(expr))
 func (f *fctx) patValue(pm *patMatch, v parser.Node, subj expr, then func(expr)) {
 	if _, ok := v.(*parser.NilNode); ok {
 		cond, _ := f.markerIsA(subj, f.c.classes["NilClass"])
-		f.patIf(pm, cond, func() string { return `"nil === " + ` + f.patInspect(v, subj) + ` + " does not return true"` }, func() { then(subj) })
+		f.patIf(pm, cond, func() string { return `"nil === " + ` + goRender(f.patInspect(v, subj)) + ` + " does not return true"` }, func() { then(subj) })
 		return
 	}
 	if cls := f.classRef(v); cls != nil {
 		cond := f.caseEqq(v, subj)
-		f.patIf(pm, cond, func() string {
-			return strconv.Quote(cls.RubyName+" === ") + " + " + f.patInspect(v, subj) + ` + " does not return true"`
+		f.patIf(pm, goRender(cond), func() string {
+			return strconv.Quote(cls.RubyName+" === ") + " + " + goRender(f.patInspect(v, subj)) + ` + " does not return true"`
 		}, func() { then(f.patNarrow(subj, cls)) })
 		return
 	}
@@ -445,8 +445,8 @@ func (f *fctx) patValue(pm *patMatch, v parser.Node, subj expr, then func(expr))
 	}
 	pv := &exprNode{Node: v, e: e}
 	cond := f.caseEqq(pv, subj)
-	f.patIf(pm, cond, func() string {
-		return f.patInspect(v, e) + ` + " === " + ` + f.patInspect(v, subj) + ` + " does not return true"`
+	f.patIf(pm, goRender(cond), func() string {
+		return goRender(f.patInspect(v, e)) + ` + " === " + ` + goRender(f.patInspect(v, subj)) + ` + " does not return true"`
 	}, func() { then(subj) })
 }
 
@@ -460,26 +460,26 @@ func (f *fctx) patNarrow(e expr, cls *Class) expr {
 		return e
 	}
 	base := stripOpt(e.typ)
-	code := e.src()
+	code := goExpr(e.src())
 	if isOpt(e.typ) && !isAny(base) {
-		code = derefOpt(code, e.typ)
+		code = derefOpt(goRender(code), e.typ)
 	}
 	if bt, ok := base.(TClass); ok && bt.C.isSubclassOf(cls) {
-		return expr{x: goExpr(code), typ: base, view: e.view}
+		return expr{x: code, typ: base, view: e.view}
 	}
 	switch b := base.(type) {
 	case TStrBuf: // String === held: it is itself (decision 543)
-		return expr{x: goExpr(code), typ: base}
+		return expr{x: code, typ: base}
 	case TVar:
 		if b.Name == "Self" && f.owner != nil && !f.owner.IsModule {
 			if f.owner.isSubclassOf(cls) {
-				return expr{x: goExpr(code), typ: base}
+				return expr{x: code, typ: base}
 			}
 		}
-		code = "any(" + code + ")"
+		code = callOf(ast.NewIdent("any"), code)
 	case TAny:
 		if e.view != "" {
-			code = e.view
+			code = goExpr(e.view)
 		}
 	case TUnion: // an any already
 	case TClass:
@@ -494,9 +494,9 @@ func (f *fctx) patNarrow(e expr, cls *Class) expr {
 		for range cls.TypeParams {
 			typ.Args = append(typ.Args, TAny{})
 		}
-		return expr{x: methodCall(&ast.TypeAssertExpr{X: goExpr(code), Type: ast.NewIdent(cls.Name + "_Any")}, "_ToAny"), typ: typ, view: code}
+		return expr{x: methodCall(&ast.TypeAssertExpr{X: code, Type: ast.NewIdent(cls.Name + "_Any")}, "_ToAny"), typ: typ, view: goRender(code)}
 	}
-	return expr{x: &ast.TypeAssertExpr{X: goExpr(code), Type: goExpr(f.c.goType(typ))}, typ: typ}
+	return expr{x: &ast.TypeAssertExpr{X: code, Type: goExpr(f.c.goType(typ))}, typ: typ}
 }
 
 // patAlt is `a | b | c`: the first that matches (alternatives cannot bind).
@@ -605,9 +605,9 @@ func (f *fctx) patArray(pm *patMatch, p *parser.ArrayPatternNode, subj expr, the
 		} else {
 			d := s.arr.src()
 			et := s.elemType()
-			cond := "len(" + d + ".s) == " + strconv.Itoa(nreq+npost)
+			cond := ast.Expr(&ast.BinaryExpr{X: callOf(ast.NewIdent("len"), selX(goExpr(d), "s")), Op: token.EQL, Y: goExpr(strconv.Itoa(nreq + npost))})
 			if p.Rest != nil {
-				cond = "len(" + d + ".s) >= " + strconv.Itoa(nreq+npost)
+				cond = &ast.BinaryExpr{X: callOf(ast.NewIdent("len"), selX(goExpr(d), "s")), Op: token.GEQ, Y: goExpr(strconv.Itoa(nreq + npost))}
 			}
 			for i, r := range p.Requireds {
 				items = append(items, item{r, expr{x: &ast.IndexExpr{X: selX(goExpr(d), "s"), Index: intLit(strconv.Itoa(i))}, typ: et}})
@@ -626,7 +626,7 @@ func (f *fctx) patArray(pm *patMatch, p *parser.ArrayPatternNode, subj expr, the
 				}
 				f.genPat(pm, items[k].pat, items[k].e, func(expr) { steps(k + 1) })
 			}
-			f.patIf(pm, cond, lenMsg("strconv.Itoa(len("+d+".s))"), func() { steps(0) })
+			f.patIf(pm, goRender(cond), lenMsg("strconv.Itoa(len("+d+".s))"), func() { steps(0) })
 			return
 		}
 		var steps func(k int)
@@ -647,11 +647,11 @@ func (f *fctx) patFind(pm *patMatch, p *parser.FindPatternNode, subj expr, then 
 		d := s.arr.src()
 		n := len(p.Requireds)
 		et := s.elemType()
-		cond := "len(" + d + ".s) >= " + strconv.Itoa(n)
+		cond := ast.Expr(&ast.BinaryExpr{X: callOf(ast.NewIdent("len"), selX(goExpr(d), "s")), Op: token.GEQ, Y: goExpr(strconv.Itoa(n))})
 		lenMsg := func() string {
 			return s.insp() + ` + " length mismatch (given " + strconv.Itoa(len(` + d + `.s)) + ", expected ` + strconv.Itoa(n) + `+)"`
 		}
-		f.patIf(pm, cond, lenMsg, func() {
+		f.patIf(pm, goRender(cond), lenMsg, func() {
 			found, i := f.newTmp(), f.newTmp()
 			f.varDecl(found, "bool", nil)
 			f.emitStmt(&ast.ForStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent(i)}, Tok: token.DEFINE, Rhs: []ast.Expr{intLit("0")}}, Cond: binX(binX(ast.NewIdent(i), token.ADD, intLit(strconv.Itoa(n))), token.LEQ, goCall("len", "", selX(goExpr(d), "s"))), Post: &ast.IncDecStmt{X: ast.NewIdent(i), Tok: token.INC}, Body: &ast.BlockStmt{}})
@@ -705,7 +705,7 @@ func (f *fctx) patDeconstruct(pm *patMatch, p parser.Node, subj expr, needArray 
 				for i, et := range t.Elems {
 					elems[i] = expr{x: selX(xOf(s), "F"+strconv.Itoa(i)), typ: et}
 				}
-				then(seq{elems: elems, insp: func() string { return f.patInspect(p, s) }})
+				then(seq{elems: elems, insp: func() string { return goRender(f.patInspect(p, s)) }})
 				return
 			}
 			s = expr{x: methodCall(xOf(s), "_ToAny"), typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
@@ -719,7 +719,7 @@ func (f *fctx) patDeconstruct(pm *patMatch, p parser.Node, subj expr, needArray 
 				for i, m := range members {
 					elems[i] = f.genMethodCall(p, s, m, nil, nil)
 				}
-				then(seq{elems: elems, insp: func() string { return f.patInspect(p, f.genMethodCall(p, s, "deconstruct", nil, nil)) }})
+				then(seq{elems: elems, insp: func() string { return goRender(f.patInspect(p, f.genMethodCall(p, s, "deconstruct", nil, nil))) }})
 				return
 			}
 			s = f.genMethodCall(p, s, "deconstruct", nil, nil)
@@ -741,13 +741,13 @@ func (f *fctx) patDeconstruct(pm *patMatch, p parser.Node, subj expr, needArray 
 			f.errorf(p, "deconstruct must return an Array, not %s", s.typ)
 		}
 		s.x = f.pinSimple(s.src())
-		then(seq{arr: s, insp: func() string { return f.patInspect(p, s) }})
+		then(seq{arr: s, insp: func() string { return goRender(f.patInspect(p, s)) }})
 	})
 }
 
 // patShape checks that subj can be taken apart by method (deconstruct or deconstruct_keys) and runs then with it: statically for a class that defines it, by respond_to? for untyped (and for a class only some subclasses define it on), after a nil check for T?.
 func (f *fctx) patShape(pm *patMatch, p parser.Node, subj expr, method string, then func(expr)) {
-	noResp := func() string { return f.patInspect(p, subj) + ` + " does not respond to #` + method + `"` }
+	noResp := func() string { return goRender(f.patInspect(p, subj)) + ` + " does not respond to #` + method + `"` }
 	t := subj.typ
 	if v, ok := t.(TVar); ok && v.Name == "Self" && f.owner != nil && !f.owner.IsModule {
 		t = TClass{C: f.owner}
@@ -763,7 +763,7 @@ func (f *fctx) patShape(pm *patMatch, p parser.Node, subj expr, method string, t
 		return
 	case TOpt:
 		if !isAny(tt.Elem) {
-			f.patIf(pm, optNotNil(subj.src(), tt), noResp, func() {
+			f.patIf(pm, goRender(optNotNil(subj.src(), tt)), noResp, func() {
 				f.patShape(pm, p, withDeref(subj.src(), tt, expr{typ: tt.Elem}), method, then)
 			})
 			return
@@ -886,11 +886,11 @@ func (f *fctx) patHash(pm *patMatch, p *parser.HashPatternNode, subj expr, then 
 			case noRest:
 				size := f.genMethodCall(p, h.hash, "size", nil, nil)
 				f.patIf(pm, size.src()+" == "+strconv.Itoa(len(keys)), func() string {
-					return `"rest of " + ` + f.patInspect(p, f.patExcept(p, h.hash, names, symExpr)) + ` + " is not empty"`
+					return `"rest of " + ` + goRender(f.patInspect(p, f.patExcept(p, h.hash, names, symExpr))) + ` + " is not empty"`
 				}, func() { then(subj) })
 			case len(keys) == 0 && p.Rest == nil: // `{}` matches only an empty Hash
-				cond := f.genMethodCall(p, h.hash, "size", nil, nil).src() + " == 0"
-				f.patIf(pm, cond, func() string { return f.patInspect(p, h.hash) + ` + " is not empty"` }, func() { then(subj) })
+				cond := ast.Expr(&ast.BinaryExpr{X: goExpr(f.genMethodCall(p, h.hash, "size", nil, nil).src()), Op: token.EQL, Y: &ast.BasicLit{Kind: token.INT, Value: "0"}})
+				f.patIf(pm, goRender(cond), func() string { return goRender(f.patInspect(p, h.hash)) + ` + " is not empty"` }, func() { then(subj) })
 			default:
 				then(subj)
 			}
@@ -921,22 +921,22 @@ func (f *fctx) patHash(pm *patMatch, p *parser.HashPatternNode, subj expr, then 
 				return
 			}
 			k := keys[i]
-			var cond string
+			var cond ast.Expr
 			if h.members != nil {
 				_, ok := h.members[k.name]
 				// MRI's Struct#deconstruct_keys answers {} for more keys than members
-				cond = strconv.FormatBool(ok && len(keys) <= len(h.order))
+				cond = goExpr(strconv.FormatBool(ok && len(keys) <= len(h.order)))
 			} else {
-				cond = "bool(" + f.genMethodCall(k.node, h.hash, "key?", []parser.Node{&exprNode{Node: k.node, e: symExpr(k.name)}}, nil).src() + ")"
+				cond = callOf(ast.NewIdent("bool"), goExpr(f.genMethodCall(k.node, h.hash, "key?", []parser.Node{&exprNode{Node: k.node, e: symExpr(k.name)}}, nil).src()))
 			}
-			f.patIf(pm, cond, func() string {
+			f.patIf(pm, goRender(cond), func() string {
 				if pm.single {
 					pm.usesKey, pm.keyFail = true, true
 					f.assignTo(pm.keyHit, ast.NewIdent("true"))
 					f.assignTo(pm.key, f.coerceX(k.node, symExpr(k.name), TAny{}))
 					f.assignTo(pm.matchee, goIdentOr(h.matchee()))
 				}
-				return `"key not found: " + ` + f.patInspect(k.node, symExpr(k.name))
+				return `"key not found: " + ` + goRender(f.patInspect(k.node, symExpr(k.name)))
 			}, func() { present(i + 1) })
 		}
 		present(0)
@@ -976,7 +976,7 @@ func (f *fctx) patDeconstructKeys(pm *patMatch, p parser.Node, subj expr, names 
 					members[m] = f.genMethodCall(p, s, m, nil, nil)
 				}
 				then(kv{members: members, order: order, matchee: func() string {
-					return f.coerce(p, f.genMethodCall(p, s, "deconstruct_keys", []parser.Node{&exprNode{Node: p, e: keysArg()}}, nil), TAny{})
+					return goRender(f.coerce(p, f.genMethodCall(p, s, "deconstruct_keys", []parser.Node{&exprNode{Node: p, e: keysArg()}}, nil), TAny{}))
 				}})
 				return
 			}
@@ -998,6 +998,6 @@ func (f *fctx) patDeconstructKeys(pm *patMatch, p parser.Node, subj expr, names 
 			f.errorf(p, "deconstruct_keys must return a Hash, not %s", s.typ)
 		}
 		s.x = f.pinSimple(s.src())
-		then(kv{hash: s, matchee: func() string { return f.coerce(p, s, TAny{}) }})
+		then(kv{hash: s, matchee: func() string { return goRender(f.coerce(p, s, TAny{})) }})
 	})
 }
