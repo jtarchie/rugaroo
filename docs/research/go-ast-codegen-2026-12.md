@@ -78,6 +78,19 @@ a stage that needs a diff is wrong.
 Stage 3 is most of the work (~1,500 sites); stages 0-2 are the risk. Stage 3 can stop part way: the bridge keeps the
 compiler working with any mix, so areas convert when a feature needs them.
 
+## Status (2026-12-21)
+
+Stages 0-5 are on main, each byte-identical under `scripts/gen-compare` (309 inputs) with the full suite green.
+Every declaration emitter builds nodes (`decl_ast.go`); method bodies and declarations are printed by go/printer.
+
+Still text, for the cleanup stage:
+
+- Dynamic wrapper bodies: analysed by regex and deduplicated by their text, so they stay text until emission, where `textStmts` (`stmts_text.go`) parses them into nodes. Making them trees means tree twins of freeCall, unboxLeafSelf, okReturns and dynShareable's scans.
+- `marshal.go`'s dump and load cases, and the fixed Go in `dynamic_rt.go` (`dynEachHead`, `dynEachFuncs`), which could move to `prelude/go` (reorders the output, so that step is gated by the suite, not gen-compare).
+- Eight pass-through writes: prelude Go files, `//line`, the header, package vars, the regexp helpers, the Marshal code.
+- `goOut` still parses the printed units: holding nodes needs positions for `//line` and a pruner that does not read `Ident.Obj`.
+- The text path beside the tree (render, renderType, goRenderStmt, stmtList text, closureExpr.text) is still there as fallback and as the wrapper-body source.
+
 ## Risks
 
 - **Churn vs a fast-moving main** (~5 decisions/day). A long branch will not merge. Hence the bridge and byte-identical
