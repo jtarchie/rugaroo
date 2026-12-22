@@ -49,12 +49,12 @@ func (c *Compiler) emitForwarders(cls *Class) {
 		env := c.forwarderEnv(cls, e)
 		ps, ret := c.sig(m, env)
 		targs := c.forwardTypeArgs(e, cls)
-		body := goRender(flatLeafOpt(goCall(freeFuncName(m), targs, leaves(slices.DeleteFunc([]string{"self", c.argNames(m)}, func(s string) bool { return s == "" })...)...), m.Ret, env))
+		body := flatLeafOpt(goCall(freeFuncName(m), targs, leaves(slices.DeleteFunc([]string{"self", c.argNames(m)}, func(s string) bool { return s == "" })...)...), m.Ret, env)
+		st := ast.Stmt(retX(body))
 		if ret == "" {
-			c.w("func (self %s) %s(%s) { %s }\n", recv, m.GoName, ps, body)
-		} else {
-			c.w("func (self %s) %s(%s) %s { return %s }\n", recv, m.GoName, ps, ret, body)
+			st = exprS(body)
 		}
+		c.declTight(funcOf("(self "+recv+")", m.GoName, "", ps, ret, st), true)
 	}
 	c.emitBridges(cls, recv)
 	for _, e := range c.publicEntries(cls) {
@@ -64,7 +64,7 @@ func (c *Compiler) emitForwarders(cls *Class) {
 		if e.M.seqRest {
 			env := c.forwarderEnv(cls, e)
 			name, ps, ret := c.seqAdapterSig(e.M, env)
-			c.w("func (self %s) %s(%s) %s { return self.%s(%s) }\n", recv, name, ps, ret, e.M.GoName, c.seqArgs(e.M))
+			c.declTight(funcOf("(self "+recv+")", name, "", ps, ret, retX(goExpr("self."+e.M.GoName+"("+c.seqArgs(e.M)+")"))), true)
 			continue
 		}
 		if !e.M.seqAdapter {
@@ -87,17 +87,15 @@ func (c *Compiler) emitForwarders(cls *Class) {
 			if !strings.Contains(c.argNames(e.M), "blk") {
 				args = strings.TrimPrefix(args+", "+wrapped, ", ")
 			}
-			c.w("func (self %s) %s(%s) %s {\n\treturn %s(func(blk func(%s)) { %s })\n}\n",
-				recv, name, ps, ret, seq, elem, c.blkCall(cls, e, args))
+			c.declTight(funcOf("(self "+recv+")", name, "", ps, ret, retX(goCall(seq, "", seqLit("(blk func("+elem+"))", c.blkCall(cls, e, args))))), false)
 			continue
 		}
-		c.w("func (self %s) %s(%s) %s {\n\treturn %s(func(blk %s) { %s })\n}\n",
-			recv, name, ps, ret, seq, c.blockGoType(e.M.Block, env), c.blkCall(cls, e, c.seqArgs(e.M)))
+		c.declTight(funcOf("(self "+recv+")", name, "", ps, ret, retX(goCall(seq, "", seqLit("(blk "+c.blockGoType(e.M.Block, env)+")", c.blkCall(cls, e, c.seqArgs(e.M)))))), false)
 	}
 	for _, e := range c.publicEntries(cls) {
 		for _, s := range e.M.shadowed {
 			ps, ret := c.sig(s.e.M, c.slotEnv(s))
-			c.w("func (self %s) %s(%s) %s {\n%s}\n", recv, s.e.M.GoName, ps, ret, c.adapterBody(cls, e, s))
+			c.out.WriteString(funcText(funcHead("(self "+recv+")", s.e.M.GoName, "", ps, ret), c.adapterBody(cls, e, s)))
 		}
 	}
 	if c.includerCalls(cls, "class") {
@@ -109,9 +107,9 @@ func (c *Compiler) emitForwarders(cls *Class) {
 		case cls.metaOf != nil:
 			k = c.classes["Class"]
 		}
-		c.w("func (self %s) _ClassObj() %s { return %s }\n", recv, c.goType(TClass{C: c.classes["Class"]}), classVar(k))
+		c.declTight(funcOf("(self "+recv+")", "_ClassObj", "", "", c.goType(TClass{C: c.classes["Class"]}), retX(goExpr(classVar(k)))), true)
 	}
-	c.w("\n")
+	c.out.WriteString("\n")
 	c.emitEqAdapter(cls, recv)
 	c.emitCmpAdapter(cls, recv)
 }
@@ -129,7 +127,7 @@ func (c *Compiler) emitProtoOpt(cls *Class, e entry, recv string) bool {
 		args = append(args, goZero(c.goType(subst(p.Type, env))))
 	}
 	call := freeFuncName(e.M) + c.forwardTypeArgs(e, cls) + "(" + strings.Join(args, ", ") + ")"
-	c.w("func (self %s) %s() String { return rbAs[String](any(%s), \"String\") }\n", recv, strings.TrimSuffix(e.M.GoName, "_opt"), call)
+	c.declTight(funcOf("(self "+recv+")", strings.TrimSuffix(e.M.GoName, "_opt"), "", "", "String", retX(goCall("rbAs", "[String]", goCall("any", "", goExpr(call)), strLit("String")))), true)
 	return true
 }
 
@@ -146,8 +144,10 @@ func (c *Compiler) emitCmpAdapter(cls *Class, recv string) {
 		// a generic type's cmpNil forwarder is pruned unless an interface declares the name (isGenericForwarder), and none does: call the free func
 		call = freeFuncName(e.M) + c.forwardTypeArgs(*e, cls) + "(self, " + arg + ")"
 	}
-	c.w("func (self %s) Op_cmp(%s %s) Integer {\n\tif r := %s; r.ok {\n\t\treturn r.v\n\t}\n\tpanic(rbCmpErr(self, %s))\n}\n\n",
-		recv, arg, c.goType(c.cmpIncluder(cls)), call, arg)
+	r := id("r")
+	c.decl(funcOf("(self "+recv+")", "Op_cmp", "", arg+" "+c.goType(c.cmpIncluder(cls)), "Integer",
+		ifThen(define(xs(r), goExpr(call)), selX(r, "ok"), retX(selX(r, "v"))),
+		panicX(goCall("rbCmpErr", "", id("self"), id(arg)))), false, "")
 }
 
 // cmpIncluder is the type the Op_cmp adapter takes for cls: the topmost superclass that has Comparable (whose Self
@@ -182,8 +182,10 @@ func (c *Compiler) emitEqAdapter(cls *Class, recv string) {
 	if !ok || !isCls || r.C != c.classes["Boolean"] || c.goType(t) == "any" {
 		return // ponytail: T? or union params keep identity; assert via rbOptArg to widen
 	}
-	c.w("func (self %s) _EqAny(o any) Boolean {\n\tif o, ok := o.(%s); ok {\n\t\treturn self.%s(o)\n\t}\n\treturn false\n}\n\n",
-		recv, c.goType(t), e.M.GoName)
+	o, okv := id("o"), id("ok")
+	c.decl(funcOf("(self "+recv+")", "_EqAny", "", "o any", "Boolean",
+		ifThen(define(xs(o, okv), &ast.TypeAssertExpr{X: o, Type: typeX(c.goType(t))}), okv, retX(methodCall(id("self"), e.M.GoName, o))),
+		retX(id("false"))), false, "")
 }
 
 // slotEnv binds the type variables of slot s's signature, Self included.
@@ -516,7 +518,7 @@ func (c *Compiler) sameIterator(own, s slot) bool {
 }
 
 // iterAdapterBody answers an iterator slot whose elements are untyped with an override yielding typed ones.
-func (c *Compiler) iterAdapterBody(cls *Class, e entry, s slot) string {
+func (c *Compiler) iterAdapterBody(cls *Class, e entry, s slot) ast.Stmt {
 	env, oenv := c.slotEnv(s), c.forwarderEnv(cls, e)
 	args := make([]string, 0, len(e.M.Params))
 	for i, p := range e.M.Params {
@@ -540,8 +542,10 @@ func (c *Compiler) iterAdapterBody(cls *Class, e entry, s slot) string {
 			x = fmt.Sprintf("rbAs[%s](any(x), %q)", elem, elem)
 		}
 	}
-	return fmt.Sprintf("\treturn func(y func(%s) bool) {\n\t\tfor x := range %s {\n\t\t\tif !y(%s) {\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t}\n",
-		elem, c.blkCall(cls, e, strings.Join(args, ", ")), x)
+	loop := &ast.RangeStmt{Key: id("x"), Tok: token.DEFINE, X: goExpr(c.blkCall(cls, e, strings.Join(args, ", "))), Body: &ast.BlockStmt{List: []ast.Stmt{
+		ifThen(nil, notX(goCall("y", "", goExpr(x))), &ast.ReturnStmt{}),
+	}}}
+	return retX(blockLit("(y func("+elem+") bool)", loop))
 }
 
 // passArgc is "rbArgc" when an adapter from slot to own passes all n arguments it names, both with callee-side defaults:
@@ -556,7 +560,7 @@ func passArgc(slot, own *Method, n int) string {
 // adapterBody answers slot s of an ancestor's interface with cls's method e
 // (checked by checkAdaptable): an argument count e cannot take raises MRI's
 // ArgumentError, anything else converts across the two signatures.
-func (c *Compiler) adapterBody(cls *Class, e entry, s slot) string {
+func (c *Compiler) adapterBody(cls *Class, e entry, s slot) methodBody {
 	if s.dyn {
 		return c.dynAdapterBody(cls, e, s)
 	}
@@ -567,9 +571,10 @@ func (c *Compiler) adapterBody(cls *Class, e entry, s slot) string {
 			given = -1 // the counts agree, the types do not: MRI's TypeError would come from the body; say what rugaroo knows
 		}
 		if given >= 0 {
-			return fmt.Sprintf("\trbArity(%d, %d, %d)\n\tpanic(\"unreachable\")\n", given, req, maxArgs)
+			itoa := func(n int) ast.Expr { return intLit(strconv.Itoa(n)) }
+			return nodesBody(exprS(goCall("rbArity", "", itoa(given), itoa(req), itoa(maxArgs))), panicX(strLit("unreachable")))
 		}
-		return fmt.Sprintf("\tpanic(NewTypeError(Ref(String(%q))))\n", fmt.Sprintf("%s: %s overrides %s with another signature", cls.RubyName, e.M, s.e.M))
+		return nodesBody(panicX(goCall("NewTypeError", "", goCall("Ref", "", goCall("String", "", strLit(fmt.Sprintf("%s: %s overrides %s with another signature", cls.RubyName, e.M, s.e.M)))))))
 	}
 	file := cls.File
 	if e.M.File != nil {
@@ -585,7 +590,7 @@ func (c *Compiler) adapterBody(cls *Class, e entry, s slot) string {
 		return c.restAdapterBody(f, cls, e, s)
 	}
 	if e.M.Iterator && s.e.M.Iterator {
-		return c.iterAdapterBody(cls, e, s)
+		return nodesBody(c.iterAdapterBody(cls, e, s))
 	}
 	if kwSlot(e.M, s.e.M) {
 		env := c.slotEnv(s)
@@ -598,7 +603,7 @@ func (c *Compiler) adapterBody(cls *Class, e entry, s slot) string {
 		case res.src() != "":
 			f.exprStmt(nodeOf(res))
 		}
-		return f.buf.String()
+		return bodyOf(f, f.buf.String())
 	}
 	n := len(s.e.M.Params)
 	if req, maxArgs := arity(e.M); n < req || maxArgs >= 0 && n > maxArgs {
@@ -608,7 +613,7 @@ func (c *Compiler) adapterBody(cls *Class, e entry, s slot) string {
 		} else {
 			f.exprStmt(goCall("rbArity", "", intLit(strconv.Itoa(n)), intLit(strconv.Itoa(req)), intLit(strconv.Itoa(maxArgs))))
 			f.emitStmtIn("\t", panicX(strLit("unreachable")))
-			return f.buf.String()
+			return bodyOf(f, f.buf.String())
 		}
 	}
 	recv := expr{x: ast.NewIdent("self"), typ: TClass{C: cls}}
@@ -638,7 +643,7 @@ func (c *Compiler) adapterBody(cls *Class, e entry, s slot) string {
 	case res.src() != "":
 		f.exprStmt(nodeOf(res))
 	}
-	return f.buf.String()
+	return bodyOf(f, f.buf.String())
 }
 
 // restSlot reports a slot of only `*args` that m, with positional parameters alone, answers by argument count.
@@ -650,7 +655,7 @@ func restSlot(m, sm *Method) bool {
 }
 
 // restAdapterBody calls m with as many of rest_'s elements as were passed, or raises MRI's ArgumentError.
-func (c *Compiler) restAdapterBody(f *fctx, cls *Class, e entry, s slot) string {
+func (c *Compiler) restAdapterBody(f *fctx, cls *Class, e entry, s slot) methodBody {
 	recv := expr{x: ast.NewIdent("self"), typ: TClass{C: cls}}
 	env := c.slotEnv(s)
 	elem := subst(s.e.M.Params[0].Type, env)
@@ -678,7 +683,7 @@ func (c *Compiler) restAdapterBody(f *fctx, cls *Class, e entry, s slot) string 
 	}
 	f.exprStmt(goCall("rbArity", "", goCall("len", "", ast.NewIdent("rest_")), intLit(strconv.Itoa(req)), intLit(strconv.Itoa(maxArgs))))
 	f.emitStmtIn("\t", panicX(strLit("unreachable")))
-	return f.buf.String()
+	return bodyOf(f, f.buf.String())
 }
 
 // seqAdapterSig renders the iter.Seq adapter a closure override of an
@@ -803,8 +808,7 @@ func (c *Compiler) slotSeqAdapter(cls *Class, e entry, env map[string]Type, recv
 			blk = fmt.Sprintf("func(x %s) %s { y(%s); return *new(%s) }", own, c.goType(r), conv("x", own, slotElem), c.goType(r))
 		}
 		args = append(args, blk)
-		c.w("func (self %s) %s(%s) %s {\n\treturn rbSeq(func(y func(%s)) { %s })\n}\n",
-			recv, sm.GoName, sps, sret, slotElem, c.blkCall(cls, e, strings.Join(args, ", ")))
+		c.declTight(funcOf("(self "+recv+")", sm.GoName, "", sps, sret, retX(goCall("rbSeq", "", seqLit("(y func("+slotElem+"))", c.blkCall(cls, e, strings.Join(args, ", ")))))), false)
 		return true
 	}
 	return false
@@ -826,7 +830,7 @@ func (c *Compiler) ignoredBlockValue(m *Method, elem string, env map[string]Type
 
 // dynAdapterBody is a dynamic slot's body (decision 249): its arguments boxed, its block an rbBlockArg, the override
 // called through the dispatcher, the result converted to the slot's return type (TypeError when it is not one).
-func (c *Compiler) dynAdapterBody(cls *Class, e entry, s slot) string {
+func (c *Compiler) dynAdapterBody(cls *Class, e entry, s slot) methodBody {
 	f := c.newFctx(cls.File, cls, nil)
 	f.pass = 2
 	f.indent = 1
@@ -882,7 +886,7 @@ func (c *Compiler) dynAdapterBody(cls *Class, e entry, s slot) string {
 	} else {
 		f.returnStmt(f.coerceX(nil, expr{x: goExpr(call), typ: TAny{}}, ret))
 	}
-	return f.buf.String()
+	return bodyOf(f, f.buf.String())
 }
 
 // goLiteralDefault is a parameter default an adapter can pass as Go: a Symbol, Integer, String or boolean literal (matrix's
@@ -927,4 +931,13 @@ func goLiteralDefault(n parser.Node) (string, bool) {
 		return "Boolean(false)", true
 	}
 	return "", false
+}
+
+// seqLit is func sig { call } on one line, the closure rbSeq turns into an iterator.
+func seqLit(sig, call string) *ast.FuncLit {
+	ft, ok := goExpr("func" + sig).(*ast.FuncType)
+	if !ok {
+		panic("rugaroo: seqLit: not a signature: " + sig)
+	}
+	return &ast.FuncLit{Type: ft, Body: &ast.BlockStmt{List: []ast.Stmt{exprS(goExpr(call))}}}
 }

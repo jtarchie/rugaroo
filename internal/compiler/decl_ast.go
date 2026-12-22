@@ -48,20 +48,38 @@ func funcHead(recv, name, tparams, params, results string) *ast.FuncDecl {
 
 // funcDecl writes fd with body b: printed from the tree, or its header printed before the body's text.
 func (c *Compiler) funcDecl(fd *ast.FuncDecl, b methodBody) {
+	c.out.WriteString(funcText(fd, b) + "\n")
+}
+
+// funcText is fd with body b, ending in one newline; a body with no tree prints its text.
+func funcText(fd *ast.FuncDecl, b methodBody) string {
 	if b.list == nil {
 		var buf bytes.Buffer
 		err := gofmtConfig.Fprint(&buf, token.NewFileSet(), fd)
 		if err != nil {
 			panic(fmt.Sprintf("rugaroo: printing a function header: %v", err))
 		}
-		c.out.WriteString(buf.String() + " {\n" + b.text + "}\n\n")
-		return
+		return buf.String() + " {\n" + b.text + "}\n"
 	}
 	out, err := printFunc(fd, b.list, b.lines)
 	if err != nil {
 		panic(fmt.Sprintf("rugaroo: printing %s: %v", fd.Name.Name, err))
 	}
-	c.out.WriteString(strings.TrimPrefix(out, "package p\n\n") + "\n")
+	return strings.TrimPrefix(out, "package p\n\n")
+}
+
+// declTight writes d with no blank line after it: a run of forwarders stays one block, as gofmt keeps it.
+func (c *Compiler) declTight(d ast.Decl, oneLine bool) {
+	text := printDeclNode(d, oneLine, "")
+	if fd, ok := d.(*ast.FuncDecl); ok && oneLine && fd.Body != nil && len(fd.Body.List) == 1 && strings.Count(text, "\n") > 1 {
+		text = longOneLine(fd)
+	}
+	c.out.WriteString(text)
+}
+
+// nodesBody is a body built whole as nodes.
+func nodesBody(list ...ast.Stmt) methodBody {
+	return methodBody{list: list, lines: 4*stmtsSize(list) + 8}
 }
 
 // typeDecl is the declaration type name[tparams] typ; tparams is "[T comparable]" or "".
@@ -182,7 +200,25 @@ func printDeclNode(d ast.Decl, oneLine bool, note string) string {
 	if err != nil {
 		panic(fmt.Sprintf("rugaroo: printing a declaration: %v", err))
 	}
-	return strings.TrimPrefix(b.String(), "package p\n\n")
+	text := strings.TrimPrefix(b.String(), "package p\n\n")
+	return text
+}
+
+// longOneLine keeps a one-line func past go/printer's 100 columns on one line, as the text had it: the pruner's blank lines follow its line counts.
+func longOneLine(fd *ast.FuncDecl) string {
+	head := *fd
+	head.Body = nil
+	var b bytes.Buffer
+	err := gofmtConfig.Fprint(&b, token.NewFileSet(), fd.Body.List[0])
+	if err != nil {
+		panic(fmt.Sprintf("rugaroo: printing a statement: %v", err))
+	}
+	var h bytes.Buffer
+	err = gofmtConfig.Fprint(&h, token.NewFileSet(), &head)
+	if err != nil {
+		panic(fmt.Sprintf("rugaroo: printing a function header: %v", err))
+	}
+	return h.String() + " { " + b.String() + " }\n"
 }
 
 // fields places a struct's or interface's braces at open and its fields on one line or one each.
