@@ -204,10 +204,11 @@ func (o *goOut) run(fset *token.FileSet, i int, lead string) (int, string) {
 			lines += strings.Count(u.text, "\n")
 			continue
 		}
-		if lines+u.node.budget() > runLines && end > i {
+		b := u.node.budget()
+		if lines+b > runLines && end > i {
 			break
 		}
-		lines += u.node.budget()
+		lines += b
 		end = k + 1
 	}
 	if o.parsed == nil {
@@ -216,8 +217,11 @@ func (o *goOut) run(fset *token.FileSet, i int, lead string) (int, string) {
 	p := placeIn(fset, o.fileName(), lines, o.offs)
 	p.next() // the package clause printChunks writes and drops
 	delta := o.line + 1 - (p.line + 1)
-	var decls []ast.Decl
+	first := len(o.decls)
 	pending := lead
+	cp := &cloner{} // a copy the placer and cloner then edit in place: placing a shared tree copied it twice
+	cl := &cloner{parsed: o.parsed, own: true}
+	p.own = true
 	k := i
 	for ; k < end; k++ {
 		u := o.units[k]
@@ -229,14 +233,12 @@ func (o *goOut) run(fset *token.FileSet, i int, lead string) (int, string) {
 		line, nc := p.line, len(p.comments)
 		doc := p.trivia(pending)
 		var placed ast.Decl
-		cp := &cloner{} // a copy the placer and cloner then edit in place: placing a shared tree copied it twice
-		p.own = true
 		if n := u.node; n.head != nil {
 			placed = p.funcDecl(cp.decl(n.head).(*ast.FuncDecl), cp.stmts(n.list))
 		} else {
 			placed = p.decl(cp.decl(n.decl), n.oneLine, n.note)
 		}
-		cl := &cloner{parsed: o.parsed, own: true}
+		cl.cur, cl.leaf = token.NoPos, false
 		d := cl.decl(placed)
 		if cl.leaf {
 			p.line, p.comments = line, p.comments[:nc]
@@ -250,10 +252,10 @@ func (o *goOut) run(fset *token.FileSet, i int, lead string) (int, string) {
 		case *ast.GenDecl:
 			d.Doc = doc
 		}
-		decls = append(decls, d)
+		o.decls = append(o.decls, d)
 		pending = ""
 	}
-	sub := &ast.File{Decls: decls}
+	sub := &ast.File{Decls: o.decls[first:]}
 	resolveFile(sub)
 	for name, obj := range sub.Scope.Objects {
 		if o.scope.Objects[name] == nil {
@@ -261,7 +263,6 @@ func (o *goOut) run(fset *token.FileSet, i int, lead string) (int, string) {
 		}
 	}
 	o.unres = append(o.unres, sub.Unresolved)
-	o.decls = append(o.decls, decls...)
 	o.comments = append(o.comments, p.comments...)
 	o.delta[p.file] = delta
 	o.line = p.line + delta
