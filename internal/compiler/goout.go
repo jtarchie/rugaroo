@@ -86,11 +86,12 @@ func (o *goOut) parse(fset *token.FileSet, text []byte, pre int, holdTail bool) 
 	if len(text) == pre || o.err != nil {
 		return
 	}
-	f, err := goparser.ParseFile(fset, o.fileName(), text, goparser.ParseComments)
+	f, err := goparser.ParseFile(fset, o.fileName(), text, goparser.ParseComments|goparser.SkipObjectResolution)
 	if err != nil {
 		o.err, o.bad = err, string(text)
 		return
 	}
+	resolveFile(f) // the parser's own pass binds the same (TestResolve) with a scope map per block
 	src, comments := text[pre:], f.Comments
 	if holdTail {
 		last := f.Name.End()

@@ -9,18 +9,35 @@ import (
 
 // resolver follows go/parser/resolver.go (The Go Authors, BSD license), quirks included: the pruner and the import scan read Ident.Obj, which a tree built as nodes lacks.
 type resolver struct {
-	pkg, top   *ast.Scope //nolint:staticcheck // the parser's own types: prune.go reads them
-	labels     *ast.Scope //nolint:staticcheck // the parser's own types: prune.go reads them
+	pkg        *ast.Scope //nolint:staticcheck // the parser's own types: prune.go reads them
+	depth      int        // of the innermost open scope; 0 is pkg
+	names      map[string][]scoped
+	opened     []int        // len(log) at each open scope
+	log        []string     // names declared in open scopes, innermost last
+	labels     []*ast.Scope //nolint:staticcheck // the parser's own types: prune.go reads them
 	targets    [][]*ast.Ident
 	unresolved []*ast.Ident
 }
+
+// scoped is a name's object in the scope at depth: a stack per name instead of an ast.Scope map per block, which was most of the resolver's allocation.
+type scoped struct {
+	obj   *ast.Object //nolint:staticcheck // the parser's own types: prune.go reads them
+	depth int
+}
+
+// where a declaration goes: the innermost scope, the package or the function's labels.
+const (
+	inTop = iota
+	inPkg
+	inLabels
+)
 
 var unresolvedObj = new(ast.Object) //nolint:staticcheck // the parser's own types: prune.go reads them
 
 // resolveFile sets Obj on every identifier of f, and f's Scope and Unresolved, from f.Decls alone.
 func resolveFile(f *ast.File) {
 	pkg := ast.NewScope(nil)
-	r := &resolver{pkg: pkg, top: pkg}
+	r := &resolver{pkg: pkg, names: map[string][]scoped{}}
 	for _, d := range f.Decls {
 		ast.Walk(r, d)
 	}
@@ -35,23 +52,59 @@ func resolveFile(f *ast.File) {
 	f.Scope, f.Unresolved = pkg, r.unresolved[:i]
 }
 
-func (r *resolver) open()  { r.top = ast.NewScope(r.top) }
-func (r *resolver) close() { r.top = r.top.Outer }
+func (r *resolver) open() {
+	r.depth++
+	r.opened = append(r.opened, len(r.log))
+}
 
+func (r *resolver) close() {
+	n := len(r.opened) - 1
+	for _, name := range r.log[r.opened[n]:] {
+		s := r.names[name]
+		r.names[name] = s[:len(s)-1]
+	}
+	r.log, r.opened = r.log[:r.opened[n]], r.opened[:n]
+	r.depth--
+}
+
+// insert is ast.Scope.Insert on the innermost scope: the object already declared there, or nil after declaring obj.
+func (r *resolver) insert(obj *ast.Object) *ast.Object { //nolint:staticcheck // the parser's own types: prune.go reads them
+	if r.depth == 0 {
+		return r.pkg.Insert(obj)
+	}
+	s := r.names[obj.Name]
+	if n := len(s); n > 0 && s[n-1].depth == r.depth {
+		return s[n-1].obj
+	}
+	r.names[obj.Name] = append(s, scoped{obj, r.depth})
+	r.log = append(r.log, obj.Name)
+	return nil
+}
+
+func (r *resolver) lookup(name string) *ast.Object { //nolint:staticcheck // the parser's own types: prune.go reads them
+	if s := r.names[name]; len(s) > 0 {
+		return s[len(s)-1].obj
+	}
+	return r.pkg.Lookup(name)
+}
+
+// openLabels opens a function's label scope, made when it declares the first.
 func (r *resolver) openLabels() {
-	r.labels = ast.NewScope(r.labels)
+	r.labels = append(r.labels, nil)
 	r.targets = append(r.targets, nil)
 }
 
 func (r *resolver) closeLabels() {
 	n := len(r.targets) - 1
 	for _, id := range r.targets[n] {
-		id.Obj = r.labels.Lookup(id.Name)
+		if l := r.labels[n]; l != nil {
+			id.Obj = l.Lookup(id.Name)
+		}
 	}
-	r.targets, r.labels = r.targets[:n], r.labels.Outer
+	r.targets, r.labels = r.targets[:n], r.labels[:n]
 }
 
-func (r *resolver) declare(decl, data any, scope *ast.Scope, kind ast.ObjKind, ids ...*ast.Ident) { //nolint:staticcheck // the parser's own types: prune.go reads them
+func (r *resolver) declare(decl, data any, where int, kind ast.ObjKind, ids ...*ast.Ident) {
 	for _, id := range ids {
 		if id.Obj != nil {
 			panic(fmt.Sprintf("rugaroo: resolve: %s declared twice", id.Name))
@@ -61,8 +114,20 @@ func (r *resolver) declare(decl, data any, scope *ast.Scope, kind ast.ObjKind, i
 		if _, ok := decl.(*ast.Ident); !ok { // a receiver's type parameter is in scope but never an identifier's object
 			id.Obj = obj
 		}
-		if id.Name != "_" {
-			scope.Insert(obj)
+		if id.Name == "_" {
+			continue
+		}
+		switch where {
+		case inTop:
+			r.insert(obj)
+		case inPkg:
+			r.pkg.Insert(obj)
+		case inLabels:
+			n := len(r.labels) - 1
+			if r.labels[n] == nil {
+				r.labels[n] = ast.NewScope(nil)
+			}
+			r.labels[n].Insert(obj)
 		}
 	}
 }
@@ -77,7 +142,7 @@ func (r *resolver) shortVarDecl(decl *ast.AssignStmt) {
 		obj.Decl = decl
 		id.Obj = obj
 		if id.Name != "_" {
-			if alt := r.top.Insert(obj); alt != nil {
+			if alt := r.insert(obj); alt != nil {
 				id.Obj = alt
 			}
 		}
@@ -91,13 +156,11 @@ func (r *resolver) resolve(id *ast.Ident, collect bool) {
 	if id.Name == "_" {
 		return
 	}
-	for s := r.top; s != nil; s = s.Outer {
-		if obj := s.Lookup(id.Name); obj != nil {
-			if _, ok := obj.Decl.(*ast.Ident); !ok {
-				id.Obj = obj
-			}
-			return
+	if obj := r.lookup(id.Name); obj != nil {
+		if _, ok := obj.Decl.(*ast.Ident); !ok {
+			id.Obj = obj
 		}
+		return
 	}
 	if collect {
 		id.Obj = unresolvedObj
@@ -133,7 +196,7 @@ func (r *resolver) declareList(list *ast.FieldList, kind ast.ObjKind) {
 		return
 	}
 	for _, f := range list.List {
-		r.declare(f, nil, r.top, kind, f.Names...)
+		r.declare(f, nil, inTop, kind, f.Names...)
 	}
 }
 
@@ -172,7 +235,7 @@ func (r *resolver) recv(recv *ast.FieldList) {
 	}
 	for _, x := range decl {
 		if id, _ := x.(*ast.Ident); id != nil {
-			r.declare(x, nil, r.top, ast.Typ, id)
+			r.declare(x, nil, inTop, ast.Typ, id)
 		} else {
 			res = append(res, x)
 		}
@@ -233,7 +296,7 @@ func (r *resolver) Visit(node ast.Node) ast.Visitor {
 		r.resolveList(n.Methods)
 		r.declareList(n.Methods, ast.Fun)
 	case *ast.LabeledStmt:
-		r.declare(n, nil, r.labels, ast.Lbl, n.Label)
+		r.declare(n, nil, inLabels, ast.Lbl, n.Label)
 		ast.Walk(r, n.Stmt)
 	case *ast.AssignStmt:
 		r.exprs(n.Rhs)
@@ -342,7 +405,7 @@ func (r *resolver) Visit(node ast.Node) ast.Visitor {
 		r.declareList(n.Type.Results, ast.Var)
 		r.body(n.Body)
 		if n.Recv == nil && n.Name.Name != "init" {
-			r.declare(n, nil, r.pkg, ast.Fun, n.Name)
+			r.declare(n, nil, inPkg, ast.Fun, n.Name)
 		}
 	default:
 		return r
@@ -385,13 +448,13 @@ func (r *resolver) genDecl(n *ast.GenDecl) {
 			if vs.Type != nil {
 				ast.Walk(r, vs.Type)
 			}
-			r.declare(vs, i, r.top, kind, vs.Names...)
+			r.declare(vs, i, inTop, kind, vs.Names...)
 		}
 	}
 	if n.Tok == token.TYPE {
 		for _, spec := range n.Specs {
 			ts, _ := spec.(*ast.TypeSpec)
-			r.declare(ts, nil, r.top, ast.Typ, ts.Name)
+			r.declare(ts, nil, inTop, ast.Typ, ts.Name)
 			if ts.TypeParams != nil {
 				r.open()
 				defer r.close()
