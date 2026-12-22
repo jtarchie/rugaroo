@@ -251,13 +251,6 @@ func ivarBit(recv string, iv *Ivar) (field, mask string) {
 	return fmt.Sprintf("%s._%s().%s", recv, iv.Owner.Name, ivarSetField), fmt.Sprintf("1<<%d", slices.Index(iv.Owner.IvarList, iv))
 }
 
-func ivarAssigned(recv string, iv *Ivar) string {
-	if field, mask := ivarBit(recv, iv); field != "" {
-		return fmt.Sprintf("%s |= %s", field, mask)
-	}
-	return ""
-}
-
 func ivarIsSet(recv string, iv *Ivar) string {
 	if field, mask := ivarBit(recv, iv); field != "" {
 		return fmt.Sprintf("%s&(%s) != 0", field, mask)

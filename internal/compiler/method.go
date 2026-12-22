@@ -382,13 +382,15 @@ func (c *Compiler) noteAliasKey(name string) string {
 // emitAliasKeys emits each noted rbMethodKey_X: a type switch over aliasKeyClasses, "?#name" for any other receiver.
 func (c *Compiler) emitAliasKeys() {
 	for _, name := range slices.Sorted(maps.Keys(c.aliasKeys)) {
-		c.w("func rbMethodKey_%s(o any) string {\n\tswitch o.(type) {\n", goMethodName(name))
+		var arms []ast.Stmt
 		for _, cls := range c.aliasKeyClasses(name) {
 			m := cls.lookup(name).M
 			owner := m.Owner.RubyName
-			c.w("\tcase %s:\n\t\treturn %q\n", cls.concreteType(), owner+"#@"+m.File.Name+":"+strconv.Itoa(m.Node.Location.StartOffset))
+			arms = append(arms, &ast.CaseClause{List: []ast.Expr{goExpr(cls.concreteType())}, Body: []ast.Stmt{retX(strLit(owner + "#@" + m.File.Name + ":" + strconv.Itoa(m.Node.Location.StartOffset)))}})
 		}
-		c.w("\tdefault: // gocritic rejects the one-case switch pruning can leave\n\t}\n\treturn %q\n}\n\n", "?#"+name)
+		arms = append(arms, &notedStmt{Stmt: &ast.CaseClause{}, note: "// gocritic rejects the one-case switch pruning can leave"})
+		sw := &ast.TypeSwitchStmt{Assign: &ast.ExprStmt{X: &ast.TypeAssertExpr{X: ast.NewIdent("o")}}, Body: &ast.BlockStmt{List: arms}}
+		c.decl(funcOf("", "rbMethodKey_"+goMethodName(name), "", "o any", "string", sw, retX(strLit("?#"+name))), false, "")
 	}
 }
 

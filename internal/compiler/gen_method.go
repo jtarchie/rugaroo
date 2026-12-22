@@ -248,31 +248,39 @@ func (c *Compiler) emitMethod1(m *Method) {
 		if m.Ret != nil && c.goType(m.Ret) != c.goType(iv.Type) { // a gem reader typed apart from its inherited ivar (`Exception` over @cause's `Exception?`)
 			f := c.newFctx(m.File, cls, m)
 			code := f.coerce(nil, expr{x: ivarPathX(ast.NewIdent("self"), iv), typ: iv.Type}, m.Ret)
-			c.w("func (self %s) %s() %s { return %s }\n\n", c.recvType(cls), m.GoName, c.goType(m.Ret), code)
+			c.decl(funcOf("(self "+c.recvType(cls)+")", m.GoName, "", "", c.goType(m.Ret), retX(goExpr(code))), true, "")
 			return
 		}
-		c.w("func (self %s) %s() %s { return %s }\n\n", c.recvType(cls), m.GoName, c.goType(iv.Type), ivarPath("self", iv)) // a module's ivar too (decision 291)
+		c.decl(funcOf("(self "+c.recvType(cls)+")", m.GoName, "", "", c.goType(iv.Type), retX(ivarPathX(ast.NewIdent("self"), iv))), true, "") // a module's ivar too (decision 291)
 		return
 	}
 	if m.Kind == kindAttrWriter {
 		iv := c.findIvar(cls, m.Attr)
-		mark := ivarAssigned("self", iv)
-		if mark != "" {
-			mark = "; " + mark
+		path := ivarPathX(ast.NewIdent("self"), iv)
+		set := func(v ast.Expr) ast.Stmt {
+			return &ast.AssignStmt{Lhs: []ast.Expr{path}, Tok: token.ASSIGN, Rhs: []ast.Expr{v}}
 		}
+		var mark []ast.Stmt
+		if field, mask := ivarBit("self", iv); field != "" {
+			mark = []ast.Stmt{&ast.AssignStmt{Lhs: []ast.Expr{goExpr(field)}, Tok: token.OR_ASSIGN, Rhs: []ast.Expr{goExpr(mask)}}}
+		}
+		writer := func(oneLine bool, body ...ast.Stmt) {
+			c.decl(funcOf("(self *"+cls.Name+")", m.GoName, "", "v "+c.goType(m.Params[0].Type), "", append(body, mark...)...), oneLine, "")
+		}
+		zero := set(goCall("rbZero", "["+c.goType(iv.Type)+"]"))
 		if len(m.Params) == 1 && valOpt(m.Params[0].Type) && typeEq(stripOpt(m.Params[0].Type), iv.Type) {
-			c.w("func (self *%s) %s(v %s) {\n\tif !v.ok {\n\t\t%s = rbZero[%s]()\n\t} else {\n\t\t%s = v.v\n\t}%s\n}\n\n",
-				cls.Name, m.GoName, c.goType(m.Params[0].Type), ivarPath("self", iv), c.goType(iv.Type), ivarPath("self", iv), strings.ReplaceAll(mark, "; ", "\n\t"))
+			v := ast.NewIdent("v")
+			writer(false, &ast.IfStmt{Cond: &ast.UnaryExpr{Op: token.NOT, X: selX(v, "ok")}, Body: &ast.BlockStmt{List: []ast.Stmt{zero}}, Else: &ast.BlockStmt{List: []ast.Stmt{set(selX(v, "v"))}}})
 			return
 		}
 		if len(m.Params) == 1 && isOpt(m.Params[0].Type) && !isOpt(iv.Type) && c.goType(m.Params[0].Type) == "*"+c.goType(iv.Type) {
 			// a gem's writer takes T? (decision 323) of an ivar its class body set non-nil (Livecheck's @processed_urls):
 			// nil stores the slot's zero value, MRI's nil there
-			c.w("func (self *%s) %s(v %s) {\n\tif v == nil {\n\t\t%s = rbZero[%s]()\n\t} else {\n\t\t%s = *v\n\t}%s\n}\n\n",
-				cls.Name, m.GoName, c.goType(m.Params[0].Type), ivarPath("self", iv), c.goType(iv.Type), ivarPath("self", iv), strings.ReplaceAll(mark, "; ", "\n\t"))
+			v := ast.NewIdent("v")
+			writer(false, &ast.IfStmt{Cond: &ast.BinaryExpr{X: v, Op: token.EQL, Y: ast.NewIdent("nil")}, Body: &ast.BlockStmt{List: []ast.Stmt{zero}}, Else: &ast.BlockStmt{List: []ast.Stmt{set(&ast.StarExpr{X: v})}}})
 			return
 		}
-		c.w("func (self *%s) %s(v %s) { %s = v%s }\n\n", cls.Name, m.GoName, c.goType(iv.Type), ivarPath("self", iv), mark)
+		c.decl(funcOf("(self *"+cls.Name+")", m.GoName, "", "v "+c.goType(iv.Type), "", append([]ast.Stmt{set(ast.NewIdent("v"))}, mark...)...), true, "")
 		return
 	}
 	env := map[string]Type{}
@@ -289,12 +297,13 @@ func (c *Compiler) emitMethod1(m *Method) {
 		retDecl = "(ret_ " + ret + ")"
 	}
 	c.lineDirective(m.File, m.Line)
+	var fd *ast.FuncDecl
 	if c.isDirectMethod(m) {
 		c.labels[cls.Name+"."+m.GoName] = c.frameLabel(m)
 		if c.goFuncs != nil && c.gemFile(m.File) {
 			c.goFuncs[cls.Name+"."+m.GoName] = goFunc{methodKey(m), m.String()}
 		}
-		c.w("func (self %s) %s(%s) %s {\n", c.recvType(cls), m.GoName, params, retDecl)
+		fd = funcHead("(self "+c.recvType(cls)+")", m.GoName, "", params, retDecl)
 	} else {
 		c.labels[freeFuncName(m)] = c.frameLabel(m)
 		if c.goFuncs != nil && c.gemFile(m.File) {
@@ -311,23 +320,13 @@ func (c *Compiler) emitMethod1(m *Method) {
 		case c.plainSelf(m):
 			self = "self " + c.plainSelfType(cls)
 		}
-		c.w("func %s%s(%s%s) %s {\n", freeFuncName(m), c.typeParamDecl(m), self, comma(params), retDecl)
+		fd = funcHead("", freeFuncName(m), c.typeParamDecl(m), self+comma(params), retDecl)
 	}
-	if !c.isDirectMethod(m) && c.plainSelf(m) {
-		// the body is generated with self typed Self: name it the interface (decision 210)
-		saved := c.out
-		c.out = strings.Builder{} // ponytail: same address trick as constraintNamesSelf
-		c.emitBody(m, namedRet)
-		body := c.out.String()
-		c.out = saved
-		if selfWord.MatchString(body) {
-			c.w("\ttype Self = %s\n", c.plainSelfType(cls))
-		}
-		c.out.WriteString(body)
-	} else {
-		c.emitBody(m, namedRet)
+	body := c.emitBody(m, namedRet)
+	if !c.isDirectMethod(m) && c.plainSelf(m) && selfWord.MatchString(body.text) { // the body is generated with self typed Self: name it the interface (decision 210)
+		body = body.prepend("type Self = "+c.plainSelfType(cls), typeAlias("Self", goExpr(c.plainSelfType(cls))))
 	}
-	c.w("}\n\n")
+	c.funcDecl(fd, body)
 }
 
 // valueInit is a value class's initialize: it takes *C and writes the fields NewC returns (decision 441).
@@ -357,9 +356,7 @@ func (c *Compiler) emitTopDef1(m *Method) {
 		params = "rbStop_ *bool" + comma(params)
 	}
 	c.labels[name] = "Object#" + m.Name
-	c.w("func %s%s(%s) %s {\n", name, topTypeParamDecl(m), params, retDecl)
-	c.emitBody(m, namedRet)
-	c.w("}\n\n")
+	c.funcDecl(funcHead("", name, topTypeParamDecl(m), params, retDecl), c.emitBody(m, namedRet))
 }
 
 // frameLabel is m's name as MRI 4.0 labels its frames: 'K#m', 'K.s' for a
@@ -390,16 +387,14 @@ func topTypeParamDecl(m *Method) string {
 	return "[" + strings.Join(m.TypeParams, ", ") + " comparable]"
 }
 
-func (c *Compiler) emitBody(m *Method, namedRet bool) {
+func (c *Compiler) emitBody(m *Method, namedRet bool) methodBody {
 	if m.Kind == kindPrimitive {
 		x := m.Node.Body.(*parser.StatementsNode).Body[0].(*parser.XStringNode)
 		body := strings.TrimSpace(x.Unescaped.Value)
 		if !isVoid(m.Ret) && !m.Iterator && !strings.Contains(body, "\n") && !strings.HasPrefix(body, "return ") {
 			body = "return " + body
 		}
-		c.lineDirective(m.File, m.File.line(x.Location.StartOffset))
-		c.w("\t%s\n", strings.ReplaceAll(body, "\n", "\n\t"))
-		return
+		return methodBody{text: fmt.Sprintf("//line %s:%d\n\t%s\n", m.File.Name, m.File.line(x.Location.StartOffset), strings.ReplaceAll(body, "\n", "\n\t"))}
 	}
 	f := c.newFctx(m.File, m.Owner, m)
 	f.hasNamedRet = namedRet
@@ -463,13 +458,30 @@ func (c *Compiler) emitBody(m *Method, namedRet bool) {
 	}
 	body := f.buf.String()
 	c.astCheck(f, m, body)
-	if !f.probing() {
-		body = bodyText(f, body)
-	}
 	if i := strings.LastIndexByte(strings.TrimSuffix(body, "\n"), '\n') + 1; strings.HasPrefix(body[i:], "//line ") {
 		body = body[:i] // a last statement that emitted no Go (a trailing nil): its directive alone reads as a blank line to the whitespace linter
 	}
-	c.out.WriteString(body)
+	return bodyOf(f, body)
+}
+
+// bodyOf is f's statements as a tree, with body (its text) for a probe and for a statement still written as text.
+func bodyOf(f *fctx, body string) methodBody {
+	mb := methodBody{text: body, lines: 2*strings.Count(body, "\n") + 8}
+	if f.probing() {
+		return mb
+	}
+	list, err := f.buf.root().toAST()
+	if err != nil { // RUGAROO_AST_CHECK names the text statement
+		return mb
+	}
+	for len(list) > 0 {
+		if _, ok := list[len(list)-1].(*commentStmt); !ok {
+			break
+		}
+		list = list[:len(list)-1]
+	}
+	mb.list = list
+	return mb
 }
 
 // fillDefault runs a left-out param's default where Ruby does: in the callee, after the params before it.

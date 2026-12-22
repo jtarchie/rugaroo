@@ -1,9 +1,11 @@
 package compiler
 
 import (
-	"fmt"
+	"go/ast"
+	"go/token"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
@@ -13,11 +15,11 @@ func (c *Compiler) emitClassType(cls *Class) {
 	switch {
 	case cls.universal:
 		if !cls.IsModule {
+			pad := "byte" // not zero-size: Go may give every new zero-size value one address, and Object.new must be unique
 			if c.weakRefs() {
-				c.w("type %s struct{ _ *byte }\n\n", cls.Name) // a WeakRef's referent must not be tiny-allocated (weakRefs)
-			} else {
-				c.w("type %s struct{ _ byte }\n\n", cls.Name) // not zero-size: Go may give every new zero-size value one address, and Object.new must be unique
+				pad = "*byte" // a WeakRef's referent must not be tiny-allocated (weakRefs)
 			}
+			c.decl(typeDecl(cls.Name, "", structOf(field("_", goExpr(pad)))), true, "")
 		}
 	case cls.IsModule:
 		c.emitModuleInterface(cls)
@@ -26,42 +28,42 @@ func (c *Compiler) emitClassType(cls *Class) {
 		if len(cls.TypeParams) > 0 {
 			tp = "[" + strings.Join(cls.TypeParams, ", ") + " comparable]"
 		}
-		goType := cls.GoType
-		if cls.hashBase && len(cls.IvarList) > 0 { // a container subclass's own ivars sit beside the embedded container
-			var fields strings.Builder
+		goType := typeX(cls.GoType)
+		if st, ok := goType.(*ast.StructType); ok && cls.hashBase && len(cls.IvarList) > 0 { // a container subclass's own ivars sit beside the embedded container
+			fields := slices.Clone(st.Fields.List)
 			for _, iv := range cls.IvarList {
-				fmt.Fprintf(&fields, "; %s %s", goFieldName(iv.Name), c.goType(iv.Type))
+				fields = append(fields, field(goFieldName(iv.Name), goExpr(c.goType(iv.Type))))
 			}
 			if cls.ivarBits {
-				fmt.Fprintf(&fields, "; %s uint64", ivarSetField)
+				fields = append(fields, field(ivarSetField, ast.NewIdent("uint64")))
 			}
-			goType = strings.TrimSuffix(goType, " }") + fields.String() + " }"
+			goType = structOf(fields...)
 		}
-		c.w("type %s%s %s\n\n", cls.Name, tp, goType)
+		c.decl(typeDecl(cls.Name, tp, goType), true, "")
 		inst, decl := cls.Name, ""
 		if tps := strings.Join(cls.TypeParams, ", "); tps != "" {
 			inst, decl = cls.Name+"["+tps+"]", "["+tps+" comparable]"
 		}
 		if cls.hashBase && len(cls.IvarList) > 0 {
-			c.w("func (self *%s) _%s() *%s { return self }\n\n", inst, cls.Name, inst)
+			c.decl(funcOf("(self *"+inst+")", "_"+cls.Name, "", "", "*"+inst, retX(ast.NewIdent("self"))), true, "")
 		}
 		if cls.hashBase {
 			switch cls.Super.RubyName {
 			case "Hash":
-				c.w("func %s%s() *%s { return &%s{%s: *NewHash[any, %s]()} }\n\n", cls.ctorName(), decl, inst, inst, superField(cls.Super), strings.Join(cls.TypeParams, ", "))
+				c.decl(ctorOf(cls.ctorName(), decl, inst, superField(cls.Super), goExpr("NewHash[any, "+strings.Join(cls.TypeParams, ", ")+"]")), true, "")
 			case "Array", "Set", "Queue":
-				c.w("func %s%s() *%s { return &%s{%s: *%s%s()} }\n\n", cls.ctorName(), decl, inst, inst, superField(cls.Super), cls.Super.ctorName(), anyArgs(len(cls.Super.TypeParams)))
+				c.decl(ctorOf(cls.ctorName(), decl, inst, superField(cls.Super), goExpr(cls.Super.ctorName()+anyArgs(len(cls.Super.TypeParams)))), true, "")
 			default:
 				if sup := cls.Super; sup.hashBase && sup.mutable() && len(sup.TypeParams) == 0 && decl == "" { // Concurrent::Set < CRubySet < ::Set
-					c.w("func %s() *%s { return &%s{%s: *%s()} }\n\n", cls.ctorName(), inst, inst, superField(sup), sup.ctorName())
+					c.decl(ctorOf(cls.ctorName(), "", inst, superField(sup), ast.NewIdent(sup.ctorName())), true, "")
 					break
 				}
 				// a value base starts zero; super in initialize sets it
-				c.w("func %s() *%s { return &%s{} }\n\n", cls.ctorName(), inst, inst)
+				c.decl(ctorOf(cls.ctorName(), "", inst, "", nil), true, "")
 			}
 		}
 	case cls.isTemplate(): // only its instances are Go structs (decision 308)
-		c.w("type %s interface{ _%s() }\n\n", cls.anyName(), cls.anyName())
+		c.decl(typeDecl(cls.anyName(), "", ifaceOf(ifaceMethod("_"+cls.anyName(), "", ""))), true, "")
 	default:
 		c.emitStructClass(cls)
 	}
@@ -94,27 +96,27 @@ func (c *Compiler) emitModuleInterface(mod *Class) {
 	}
 	c.userTypeLine(mod)
 	if len(mod.IvarList) > 0 { // its state, a field of each includer (decision 147)
-		c.w("type %s struct {\n", ivarsType(mod))
+		var fields []*ast.Field
 		for _, iv := range mod.IvarList {
-			c.w("\t%s %s\n", goFieldName(iv.Name), c.goType(iv.Type))
+			fields = append(fields, field(goFieldName(iv.Name), goExpr(c.goType(iv.Type))))
 		}
 		if mod.ivarBits {
-			c.w("\t%s uint64\n", ivarSetField)
+			fields = append(fields, field(ivarSetField, ast.NewIdent("uint64")))
 		}
-		c.w("}\n\n")
+		c.decl(typeDecl(ivarsType(mod), "", structOf(fields...)), false, "")
 	}
-	c.w("type %s[Self any%s] interface {\n", mod.selfName(), tps)
+	var ms []*ast.Field
 	if len(mod.IvarList) > 0 {
-		c.w("\t_%s() *%s\n", mod.Name, ivarsType(mod))
+		ms = append(ms, ifaceMethod("_"+mod.Name, "", "*"+ivarsType(mod)))
 	}
 	for _, im := range ivarModules(mod) { // its included modules' state too (Obligation writes Dereferenceable's @value)
 		if im != mod {
-			c.w("\t_%s() *%s\n", im.Name, ivarsType(im))
+			ms = append(ms, ifaceMethod("_"+im.Name, "", "*"+ivarsType(im)))
 		}
 	}
 	for _, p := range c.coIncluded(mod) { // a sibling module that holds an ivar this one uses (decision 497)
 		if len(p.IvarList) > 0 && !slices.Contains(ivarModules(mod), p) && c.usesIvarOf(mod, p) {
-			c.w("\t_%s() *%s\n", p.Name, ivarsType(p))
+			ms = append(ms, ifaceMethod("_"+p.Name, "", "*"+ivarsType(p)))
 		}
 	}
 	// Constraint = what the module's bodies call on self (docs/design.md).
@@ -126,22 +128,22 @@ func (c *Compiler) emitModuleInterface(mod *Class) {
 		env := composeEnv(e.Env, nil)
 		env["Self"] = TVar{Name: "Self"}
 		ps, ret := c.sig(e.M, env)
-		c.w("\t%s(%s) %s\n", e.M.GoName, ps, ret)
+		ms = append(ms, ifaceMethod(e.M.GoName, ps, ret))
 	}
-	c.emitBridgeSigs(mod, TVar{Name: "Self"})
+	ms = append(ms, c.bridgeSigs(mod, TVar{Name: "Self"})...)
 	// self is some includer, whose to_s/inspect/... may override Object's
 	if mod.lookup("method_missing") == nil {
 		for _, e := range c.publicEntries(c.classes["Object"]) {
 			if called[e.M.Name] && mod.lookup(e.M.Name) == nil && c.topDefs[e.M.Name] == nil && !c.dispatchable(e.Owner, e.M) {
 				ps, ret := c.sig(e.M, map[string]Type{"Self": TVar{Name: "Self"}})
-				c.w("\t%s(%s) %s\n", e.M.GoName, ps, ret)
+				ms = append(ms, ifaceMethod(e.M.GoName, ps, ret))
 			}
 		}
 	}
 	if called["class"] {
-		c.w("\t_ClassObj() %s\n", c.goType(TClass{C: c.classes["Class"]}))
+		ms = append(ms, ifaceMethod("_ClassObj", "", c.goType(TClass{C: c.classes["Class"]})))
 	}
-	c.w("}\n\n")
+	c.decl(typeDecl(mod.selfName(), "[Self any"+tps+"]", ifaceOf(ms...)), false, "")
 }
 
 // bridgeName is the includer method a module method's `super` calls.
@@ -175,17 +177,20 @@ func (c *Compiler) superBridges(cls *Class) []entry {
 	return out
 }
 
-// emitBridgeSigs lists cls's super bridges in its interface.
-func (c *Compiler) emitBridgeSigs(cls *Class, self Type) {
-	for _, e := range c.superBridges(cls) {
+// bridgeSigs lists cls's super bridges for its interface.
+func (c *Compiler) bridgeSigs(cls *Class, self Type) []*ast.Field {
+	bridges := c.superBridges(cls)
+	out := make([]*ast.Field, 0, len(bridges))
+	for _, e := range bridges {
 		env := composeEnv(e.Env, nil)
 		env["Self"] = self
 		if self == nil {
 			env["Self"] = c.selfTypeFor(e, cls)
 		}
 		ps, ret := c.sig(e.M, env)
-		c.w("\t%s(%s) %s\n", bridgeName(e.M), ps, ret)
+		out = append(out, ifaceMethod(bridgeName(e.M), ps, ret))
 	}
+	return out
 }
 
 // emitBridges implements cls's super bridges: each calls the definition
@@ -198,106 +203,107 @@ func (c *Compiler) emitBridges(cls *Class, recv string) {
 		ps, ret := c.sig(m, env)
 		defs := cls.defsOf(m.Name)
 		i := slices.IndexFunc(defs, func(d entry) bool { return d.M == m })
-		var body string
+		var body []ast.Stmt
 		switch {
 		case i+1 < len(defs):
 			t := defs[i+1]
 			if c.isDirectMethod(t.M) {
 				c.errorf(m.File, m.Node, "super into a primitive class method is not supported")
 			}
-			body = fmt.Sprintf("%s%s(self%s)", freeFuncName(t.M), c.forwardTypeArgs(t, cls), comma(c.argNames(m)))
+			call := freeCallN(freeFuncName(t.M), c.forwardTypeArgs(t, cls), ast.NewIdent("self"), argLeaves(c.argNames(m)))
+			body = []ast.Stmt{&ast.ExprStmt{X: call}}
 			if b, ok := c.restBridge(cls, m, t, ret); ok {
 				body = b
 			} else if b, ok := c.reshapedBridge(cls, m, t, ret); ok {
 				body = b
 			} else if _, tret := c.sig(t.M, c.forwarderEnv(cls, t)); ret != "" && tret == "" { // a void parent under a valued override's bridge: nil
-				body += "; return " + goZero(ret)
+				body = append(body, ret0(ret))
 			} else if ret != "" && tret != ret && m.Ret != nil {
 				// the parent answers another Go type than the override (`[:b, super]` over a Symbol `foo`, ruby/spec's
 				// AliasWithSuper): converted, raising where they differ, not a go build failure (decision 416)
-				body = fmt.Sprintf("return rbAs[%s](any(%s), %q)", ret, body, m.Ret.String())
+				body = []ast.Stmt{retX(rbAsCall(ret, goCall("any", "", call), m.Ret.String()))}
 			} else if ret != "" {
-				body = "return " + body
+				body = []ast.Stmt{retX(call)}
 			}
 		case m.Name == "initialize": // BasicObject's does nothing
 		case hookNames[m.Name], m.Name == "initialize_dup", m.Name == "initialize_clone":
 			// Class's, Module's and Object's hooks do nothing (decision 232): a mixed-in `inherited` (decision 241) or
 			// `initialize_dup` (Homebrew's Downloadable, decision 290) calling super
 			if ret != "" {
-				body = "return " + goZero(ret)
+				body = []ast.Stmt{ret0(ret)}
 			}
 		case m.Name == "const_missing" && len(m.Params) == 1: // Module#const_missing: MRI's NameError (bindata's factories chain to it)
-			body = fmt.Sprintf("panic(NewNameError(Ref(String(\"uninitialized constant \" + string(rbToS(%s))))))", strings.Split(c.argNames(m), ", ")[0])
+			msg := &ast.BinaryExpr{X: strLit("uninitialized constant "), Op: token.ADD, Y: goCall("string", "", goCall("rbToS", "", ast.NewIdent(strings.Split(c.argNames(m), ", ")[0])))}
+			body = []ast.Stmt{panicX(goCall("NewNameError", "", goCall("Ref", "", goCall("String", "", msg))))}
 		default:
-			body = fmt.Sprintf("panic(NewNoMethodError(Ref(String(\"super: no superclass method '%s' for \" + rbDescribe(self)))))", m.Name)
+			msg := &ast.BinaryExpr{X: strLit("super: no superclass method '" + m.Name + "' for "), Op: token.ADD, Y: goCall("rbDescribe", "", ast.NewIdent("self"))}
+			body = []ast.Stmt{panicX(goCall("NewNoMethodError", "", goCall("Ref", "", goCall("String", "", msg))))}
 		}
-		c.w("func (self %s) %s(%s) %s { %s }\n", recv, bridgeName(m), ps, ret, body)
+		c.out.WriteString(printDeclNode(funcOf("(self "+recv+")", bridgeName(m), "", ps, ret, body...), true, ""))
 	}
 }
 
 // restBridge is a gem override `def m(*)` whose zsuper reaches a parent taking fixed positionals (rubocop's
 // Ext::RegexpNode#assign_properties(*) over Parser::AST::Node#assign_properties(properties)): the rest spreads into
 // them, its count checked as MRI's ArgumentError.
-func (c *Compiler) restBridge(cls *Class, m *Method, t entry, ret string) (string, bool) {
+func (c *Compiler) restBridge(cls *Class, m *Method, t entry, ret string) ([]ast.Stmt, bool) {
 	if !c.gemFile(m.File) || len(m.Params) != 1 || !m.Params[0].Rest || m.Block != nil || t.M.Block != nil || t.M.calleeDefaults || t.M.kwMask() {
-		return "", false
+		return nil, false
 	}
 	tenv := c.forwarderEnv(cls, t)
-	var args []string
+	var args []ast.Expr
 	for i, p := range t.M.Params {
 		if p.Rest || p.KwRest || p.Keyword || p.Post || p.Default != nil {
-			return "", false
+			return nil, false
 		}
 		gt := c.goType(subst(p.Type, tenv))
-		a := fmt.Sprintf("rest_[%d]", i)
+		var a ast.Expr = &ast.IndexExpr{X: ast.NewIdent("rest_"), Index: intLit(strconv.Itoa(i))}
 		if gt != "any" {
-			a = fmt.Sprintf("rbAs[%s](%s, %q)", gt, a, subst(p.Type, tenv).String())
+			a = rbAsCall(gt, a, subst(p.Type, tenv).String())
 		}
 		args = append(args, a)
 	}
-	n := len(t.M.Params)
-	call := fmt.Sprintf("rbArity(len(rest_), %d, %d); %s%s(self%s)", n, n, freeFuncName(t.M), c.forwardTypeArgs(t, cls), comma(strings.Join(args, ", ")))
+	n := intLit(strconv.Itoa(len(t.M.Params)))
+	arity := &ast.ExprStmt{X: goCall("rbArity", "", goCall("len", "", ast.NewIdent("rest_")), n, n)}
+	call := freeCallN(freeFuncName(t.M), c.forwardTypeArgs(t, cls), ast.NewIdent("self"), args)
 	_, tret := c.sig(t.M, tenv)
 	switch ret {
 	case "":
-		return call, true
+		return []ast.Stmt{arity, &ast.ExprStmt{X: call}}, true
 	case tret:
-		return strings.Replace(call, "; ", "; return ", 1), true
+		return []ast.Stmt{arity, retX(call)}, true
 	}
 	if tret == "" {
-		return call + "; return " + goZero(ret), true
+		return []ast.Stmt{arity, &ast.ExprStmt{X: call}, ret0(ret)}, true
 	}
-	return strings.Replace(call, "; ", fmt.Sprintf("; return rbAs[%s](any(", ret), 1) + fmt.Sprintf("), %q)", m.Ret), true
+	return []ast.Stmt{arity, retX(rbAsCall(ret, goCall("any", "", call), m.Ret.String()))}, true
 }
 
 // reshapedBridge is a gem override's super into a parent of another shape (Homebrew's
 // ObserverPathnameExtension#mkpath, no parameters and no value, over Pathname#mkpath(mode: nil) -> self): the parent's
 // missing optional parameters get their zero values, and a parent value the override's type cannot hold is dropped.
 // ponytail: super's value is the bridge type's zero then; type the bridge by the parent's return when a gem reads it.
-func (c *Compiler) reshapedBridge(cls *Class, m *Method, t entry, ret string) (string, bool) {
+func (c *Compiler) reshapedBridge(cls *Class, m *Method, t entry, ret string) ([]ast.Stmt, bool) {
 	if !c.gemFile(m.File) || len(m.Params) >= len(t.M.Params) || t.M.calleeDefaults || t.M.kwMask() || m.Block != nil || t.M.Block != nil {
-		return "", false
+		return nil, false
 	}
-	args := strings.Split(c.argNames(m), ", ")
-	if args[0] == "" {
-		args = nil
-	}
+	args := argLeaves(c.argNames(m))
 	tenv := c.forwarderEnv(cls, t)
 	for _, p := range t.M.Params[len(m.Params):] {
 		if p.Rest || p.KwRest || p.Default == nil && !p.Keyword {
-			return "", false
+			return nil, false
 		}
-		args = append(args, goZero(c.goType(subst(p.Type, tenv))))
+		args = append(args, goExpr(goZero(c.goType(subst(p.Type, tenv)))))
 	}
-	call := fmt.Sprintf("%s%s(self%s)", freeFuncName(t.M), c.forwardTypeArgs(t, cls), comma(strings.Join(args, ", ")))
+	call := freeCallN(freeFuncName(t.M), c.forwardTypeArgs(t, cls), ast.NewIdent("self"), args)
 	_, tret := c.sig(t.M, tenv)
 	switch ret {
 	case "":
-		return call, true
+		return []ast.Stmt{&ast.ExprStmt{X: call}}, true
 	case tret:
-		return "return " + call, true
+		return []ast.Stmt{retX(call)}, true
 	}
-	return call + "; return " + goZero(ret), true
+	return []ast.Stmt{&ast.ExprStmt{X: call}, ret0(ret)}, true
 }
 
 // hookNames are Class's and Module's callbacks, whose own definitions do nothing (decision 232).
@@ -383,65 +389,64 @@ func (c *Compiler) selfCalls(mod *Class) map[string]bool {
 
 func (c *Compiler) emitStructClass(cls *Class) {
 	if len(cls.Subclasses) > 0 && !cls.universal {
-		c.w("type %s = %s\n\n", superField(cls), cls.Name)
+		c.decl(aliasDecl(superField(cls), ast.NewIdent(cls.Name)), true, "")
 	}
 	c.userTypeLine(cls)
-	if cls.template != nil {
-		c.w("type %s struct { // %s\n", cls.Name, TClass{C: cls})
-	} else {
-		c.w("type %s struct {\n", cls.Name)
-	}
+	var fields []*ast.Field
 	if cls.byValue { // its fields only: an embedded Data's byte, a frozen flag or a WeakRef pointer is a fifth field Go would not keep in registers (decision 441)
-		c.emitIvarFields(cls)
+		fields = c.ivarFields(cls)
 	} else {
-		c.emitRootFields(cls)
+		fields = c.rootFields(cls)
 	}
 	if cls.isPerRun {
-		c.w("\trbCls_ *%s\n", cls.meta.Name) // the class object whose new made it (decision 259)
+		fields = append(fields, field("rbCls_", goExpr("*"+cls.meta.Name))) // the class object whose new made it (decision 259)
 	}
 	if cls.ivarBits {
-		c.w("\t%s uint64\n", ivarSetField)
+		fields = append(fields, field(ivarSetField, ast.NewIdent("uint64")))
 	}
 	for _, mod := range ownIvarModules(cls) {
-		c.w("\t%s %s\n", ivarsField(mod), ivarsType(mod))
+		fields = append(fields, field(ivarsField(mod), ast.NewIdent(ivarsType(mod))))
 	}
-	c.w("}\n\n")
-	// interface
-	c.w("type %s interface {\n", cls.ifaceName())
+	note := ""
+	if cls.template != nil {
+		note = "// " + TClass{C: cls}.String()
+	}
+	c.decl(typeDecl(cls.Name, "", structOf(fields...)), false, note)
+	var ms []*ast.Field
 	for _, k := range cls.structChain() {
-		c.w("\t_%s() *%s\n", k.Name, k.Name)
+		ms = append(ms, ifaceMethod("_"+k.Name, "", "*"+k.Name))
 	}
 	for _, mod := range ivarModules(cls) {
-		c.w("\t_%s() *%s\n", mod.Name, ivarsType(mod))
+		ms = append(ms, ifaceMethod("_"+mod.Name, "", "*"+ivarsType(mod)))
 	}
-	c.emitEntrySigs(cls)
-	c.emitBridgeSigs(cls, nil)
-	if c.includerCalls(cls, "class") {
-		// forwardTypeArgs binds Self to this interface, so it needs the module's `self.class` hook
-		c.w("\t_ClassObj() %s\n", c.goType(TClass{C: c.classes["Class"]}))
+	ms = append(ms, c.entrySigs(cls)...)
+	ms = append(ms, c.bridgeSigs(cls, nil)...)
+	if c.includerCalls(cls, "class") { // forwardTypeArgs binds Self to this interface, so it needs the module's self.class hook
+		ms = append(ms, ifaceMethod("_ClassObj", "", c.goType(TClass{C: c.classes["Class"]})))
 	}
-	if cls.meta != nil || cls.metaOf != nil {
-		// a metaclass inherits _ClassOf from Class/Module; listing it lets a
-		// singleton(C) value pass where Class or Module is expected
-		c.w("\t_ClassOf() %s\n", c.goType(TClass{C: cls.root().meta}))
+	if cls.meta != nil || cls.metaOf != nil { // a metaclass inherits _ClassOf from Class/Module; listing it lets a singleton(C) value pass where Class or Module is expected
+		ms = append(ms, ifaceMethod("_ClassOf", "", c.goType(TClass{C: cls.root().meta})))
 	}
 	isModule := cls.isSubclassOf(c.classes["Module"])
 	if isModule {
-		c.w("\t_Desc() *rbClassDesc\n")
+		ms = append(ms, ifaceMethod("_Desc", "", "*rbClassDesc"))
 	}
-	c.w("}\n\n")
+	c.decl(typeDecl(cls.ifaceName(), "", ifaceOf(ms...)), false, "")
 	c.emitSelfAccessor(cls)
 	if t := cls.template; t != nil { // the family marker an untyped is_a?/case/rescue asserts (decision 308)
-		c.w("func (*%s) _%s() {}\n\n", cls.Name, t.anyName())
+		c.decl(funcOf("(*"+cls.Name+")", "_"+t.anyName(), "", "", ""), true, "")
 	}
+	self := ast.NewIdent("self")
 	for _, mod := range ownIvarModules(cls) {
-		c.w("func (self *%s) _%s() *%s { return &self.%s }\n\n", cls.Name, mod.Name, ivarsType(mod), ivarsField(mod))
+		c.decl(funcOf("(self *"+cls.Name+")", "_"+mod.Name, "", "", "*"+ivarsType(mod), retX(&ast.UnaryExpr{Op: token.AND, X: selX(self, ivarsField(mod))})), true, "")
 	}
 	switch {
 	case cls.isPerRun:
-		c.w("func (self *%s) _ClassOf() %s {\n\tif self.rbCls_ != nil {\n\t\treturn self.rbCls_\n\t}\n\treturn %s\n}\n\n", cls.Name, c.goType(TClass{C: cls.root().meta}), classVar(cls))
+		k := selX(self, "rbCls_")
+		c.decl(funcOf("(self *"+cls.Name+")", "_ClassOf", "", "", c.goType(TClass{C: cls.root().meta}),
+			ifThen(nil, &ast.BinaryExpr{X: k, Op: token.NEQ, Y: ast.NewIdent("nil")}, retX(k)), retX(ast.NewIdent(classVar(cls)))), false, "")
 	case cls.meta != nil:
-		c.w("func (self %s) _ClassOf() %s { return %s }\n\n", c.recvType(cls), c.goType(TClass{C: cls.root().meta}), classVar(cls))
+		c.decl(funcOf("(self "+c.recvType(cls)+")", "_ClassOf", "", "", c.goType(TClass{C: cls.root().meta}), retX(ast.NewIdent(classVar(cls)))), true, "")
 	}
 	if isModule {
 		c.emitConstTable(cls)
@@ -450,7 +455,8 @@ func (c *Compiler) emitStructClass(cls *Class) {
 		// a metaclass has exactly one instance: the class object
 		// a named value, so a descriptor's `&X_classObj` is static data: Go copies a pointer variable's value into
 		// another initializer only before the first package-level call (cmd/compile's staticcopy, go.dev/issue/51913)
-		c.w("var %sObj %s\n\nvar %s = &%sObj\n\n", classVar(cls.metaOf), cls.Name, classVar(cls.metaOf), classVar(cls.metaOf))
+		c.decl(varDeclOf(classVar(cls.metaOf)+"Obj", ast.NewIdent(cls.Name), nil), true, "")
+		c.decl(varDeclOf(classVar(cls.metaOf), nil, &ast.UnaryExpr{Op: token.AND, X: ast.NewIdent(classVar(cls.metaOf) + "Obj")}), true, "")
 		if len(ownIvarModules(cls)) > 0 || len(cls.IvarList) > 0 { // class-level ivars by name: an `inherited`'s `child.instance_eval { @env = ... }` on an untyped child (decisions 241, 259)
 			c.emitIvarList(cls)
 		}
@@ -463,41 +469,45 @@ func (c *Compiler) emitStructClass(cls *Class) {
 	c.emitCtor(cls)
 }
 
-// emitRootFields writes a pointer class's own ivars and what its root carries for the whole program.
-func (c *Compiler) emitRootFields(cls *Class) {
+// rootFields are a pointer class's own ivars and what its root carries for the whole program.
+func (c *Compiler) rootFields(cls *Class) []*ast.Field {
+	var out []*ast.Field
 	switch {
 	case cls.Super != nil && !cls.Super.universal:
-		c.w("\t%s\n", superField(cls.Super))
+		out = append(out, field("", ast.NewIdent(superField(cls.Super))))
 	case c.objFreeze() && len(cls.TypeParams) == 0:
-		c.w("\t%s bool\n", frozenField) // Kernel#freeze's flag, on the root: every subclass embeds it (decision 221)
-	case len(cls.IvarList) == 0:
-		// zero-size allocations may share an address, merging distinct instances' identity
-		c.w("\t_ byte\n")
+		out = append(out, field(frozenField, ast.NewIdent("bool"))) // Kernel#freeze's flag, on the root: every subclass embeds it (decision 221)
+	case len(cls.IvarList) == 0: // zero-size allocations may share an address, merging distinct instances' identity
+		out = append(out, field("_", ast.NewIdent("byte")))
 	}
-	c.emitIvarFields(cls)
+	out = append(out, c.ivarFields(cls)...)
 	if (cls.Super == nil || cls.Super.universal) && c.weakRefs() {
-		c.w("\t_ *byte\n") // a WeakRef's referent must not be tiny-allocated (weakRefs); subclasses embed this root
+		out = append(out, field("_", goExpr("*byte"))) // a WeakRef's referent must not be tiny-allocated (weakRefs); subclasses embed this root
 	}
+	return out
 }
 
-func (c *Compiler) emitIvarFields(cls *Class) {
+func (c *Compiler) ivarFields(cls *Class) []*ast.Field {
+	var out []*ast.Field
 	for _, iv := range cls.IvarList {
-		c.w("\t%s %s\n", goFieldName(iv.Name), c.goType(iv.Type))
+		out = append(out, field(goFieldName(iv.Name), goExpr(c.goType(iv.Type))))
 		if c.strCached(iv) {
-			c.w("\t%s unsafe.Pointer\n", strCacheField(iv)) // its length scan, per String it holds (decision 454)
+			out = append(out, field(strCacheField(iv), selX(ast.NewIdent("unsafe"), "Pointer"))) // its length scan, per String it holds (decision 454)
 		}
 	}
+	return out
 }
 
 // emitSelfAccessor writes _C(), which every struct constraint has.
 func (c *Compiler) emitSelfAccessor(cls *Class) {
+	self := ast.NewIdent("self")
 	if !cls.byValue {
-		c.w("func (self *%s) _%s() *%s { return self }\n\n", cls.Name, cls.Name, cls.Name)
+		c.decl(funcOf("(self *"+cls.Name+")", "_"+cls.Name, "", "", "*"+cls.Name, retX(self)), true, "")
 		return
 	}
-	c.w("func (self %s) _%s() *%s { return &self }\n\n", cls.Name, cls.Name, cls.Name) // a copy's address: reads only, initialize writes the fields themselves (ivarPath)
-	for _, k := range cls.structChain()[1:] {                                          // Data's marker, which the dropped embed carried
-		c.w("func (%s) _%s() *%s { return new(%s) }\n\n", cls.Name, k.Name, k.Name, k.Name)
+	c.decl(funcOf("(self "+cls.Name+")", "_"+cls.Name, "", "", "*"+cls.Name, retX(&ast.UnaryExpr{Op: token.AND, X: self})), true, "") // a copy's address: reads only, initialize writes the fields themselves (ivarPath)
+	for _, k := range cls.structChain()[1:] {                                                                                         // Data's marker, which the dropped embed carried
+		c.decl(funcOf("("+cls.Name+")", "_"+k.Name, "", "", "*"+k.Name, retX(goCall("new", "", ast.NewIdent(k.Name)))), true, "")
 	}
 }
 
@@ -512,31 +522,36 @@ func (c *Compiler) emitCtor(cls *Class) {
 		env["Self"] = TClass{C: cls}
 		ps, _ := c.sig(init.M, env)
 		c.labels[cls.ctorName()] = "Class#new"
+		self := ast.NewIdent("self")
+		initCall := func(recv ast.Expr) ast.Stmt {
+			return &ast.ExprStmt{X: freeCallN(freeFuncName(init.M), "", recv, argLeaves(c.argNames(init.M)))}
+		}
 		if cls.byValue {
-			c.w("func %s(%s) %s {\n\tvar self %s\n\t%s(&self, %s)\n\treturn self\n}\n\n",
-				cls.ctorName(), ps, cls.Name, cls.Name, freeFuncName(init.M), c.argNames(init.M))
+			c.decl(funcOf("", cls.ctorName(), "", ps, cls.Name, &ast.DeclStmt{Decl: varDeclOf("self", ast.NewIdent(cls.Name), nil)}, initCall(&ast.UnaryExpr{Op: token.AND, X: self}), retX(self)), false, "")
 			return
 		}
-		c.w("func %s(%s) *%s {\n\tself := &%s{}\n\t%s(self, %s)\n\treturn self\n}\n\n",
-			cls.ctorName(), ps, cls.Name, cls.Name, freeFuncName(init.M), c.argNames(init.M))
+		newSelf := func(elts ...ast.Expr) ast.Stmt {
+			return &ast.AssignStmt{Lhs: []ast.Expr{self}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: ast.NewIdent(cls.Name), Elts: elts}}}}
+		}
+		c.decl(funcOf("", cls.ctorName(), "", ps, "*"+cls.Name, newSelf(), initCall(self), retX(self)), false, "")
 		if cls.isPerRun { // its class object's new: initialize already sees self.class (decision 259)
-			c.w("func New%sIn(k *%s, %s) *%s {\n\tself := &%s{rbCls_: k}\n\t%s(self, %s)\n\treturn self\n}\n\n",
-				cls.Name, cls.meta.Name, ps, cls.Name, cls.Name, freeFuncName(init.M), c.argNames(init.M))
+			c.decl(funcOf("", "New"+cls.Name+"In", "", "k *"+cls.meta.Name+", "+ps, "*"+cls.Name, newSelf(&ast.KeyValueExpr{Key: ast.NewIdent("rbCls_"), Value: ast.NewIdent("k")}), initCall(self), retX(self)), false, "")
 		}
 	} else {
 		if cls.byValue {
-			c.w("func %s() %s { return %s{} }\n\n", cls.ctorName(), cls.Name, cls.Name)
+			c.decl(funcOf("", cls.ctorName(), "", "", cls.Name, retX(&ast.CompositeLit{Type: ast.NewIdent(cls.Name)})), true, "")
 			return
 		}
-		c.w("func %s() *%s { return &%s{} }\n\n", cls.ctorName(), cls.Name, cls.Name)
+		c.decl(ctorOf(cls.ctorName(), "", cls.Name, "", nil), true, "")
 		if cls.isPerRun {
-			c.w("func New%sIn(k *%s) *%s { return &%s{rbCls_: k} }\n\n", cls.Name, cls.meta.Name, cls.Name, cls.Name)
+			c.decl(funcOf("", "New"+cls.Name+"In", "", "k *"+cls.meta.Name, "*"+cls.Name, retX(&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: ast.NewIdent(cls.Name), Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("rbCls_"), Value: ast.NewIdent("k")}}}})), true, "")
 		}
 	}
 }
 
-// emitEntrySigs writes cls's interface lines for its public methods, but those dispatched by type switch.
-func (c *Compiler) emitEntrySigs(cls *Class) {
+// entrySigs are cls's interface methods for its public methods, but those dispatched by type switch.
+func (c *Compiler) entrySigs(cls *Class) []*ast.Field {
+	var out []*ast.Field
 	for _, e := range c.publicEntries(cls) {
 		if cls.metaOf != nil && e.M.Name == "new" {
 			// Subclasses may take different initialize arguments, so `new`
@@ -550,19 +565,20 @@ func (c *Compiler) emitEntrySigs(cls *Class) {
 		env := composeEnv(e.Env, nil)
 		env["Self"] = c.selfTypeFor(e, cls)
 		ps, ret := c.sig(e.M, env)
-		c.w("\t%s(%s) %s\n", e.M.GoName, ps, ret)
+		out = append(out, ifaceMethod(e.M.GoName, ps, ret))
 		if e.M.seqAdapter || e.M.seqRest {
 			name, ps, ret := c.seqAdapterSig(e.M, env)
-			c.w("\t%s(%s) %s\n", name, ps, ret)
+			out = append(out, ifaceMethod(name, ps, ret))
 		}
 		for _, s := range e.M.shadowed {
 			ps, ret := c.sig(s.e.M, c.slotEnv(s))
-			c.w("\t%s(%s) %s\n", s.e.M.GoName, ps, ret)
+			out = append(out, ifaceMethod(s.e.M.GoName, ps, ret))
 		}
 		if e.M.GoName == "cmpNil" && len(e.M.Params) == 1 && (c.gemFile(e.M.File) || c.comparableBelow(cls)) { // emitCmpAdapter's Comparable slot; a user class only where it or a subclass has Comparable
-			c.w("\tOp_cmp(%s) Integer\n", c.goType(c.cmpIncluder(cls)))
+			out = append(out, ifaceMethod("Op_cmp", c.goType(c.cmpIncluder(cls)), "Integer"))
 		}
 	}
+	return out
 }
 
 // superField names the field a subclass embeds cls through: an alias, since

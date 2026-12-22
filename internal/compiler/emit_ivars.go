@@ -2,6 +2,9 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
+	"go/token"
+	"strconv"
 	"strings"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
@@ -12,135 +15,158 @@ func (c *Compiler) emitIvarList(cls *Class) {
 	if len(cls.IvarList) == 0 && len(ownIvarModules(cls)) == 0 {
 		return
 	}
-	var ivs []string
+	self := ast.NewIdent("self")
+	var ivs []ast.Expr
 	for _, iv := range c.ivarOrder(cls) {
-		field := ivarPath("self", iv)
-		val, opt, isNilCode := field, isAny(iv.Type), "false"
+		field := ivarPathX(self, iv)
+		val := field
+		opt := isAny(iv.Type)
+		var isNil ast.Expr = ast.NewIdent("false")
+		isNilPtr := &ast.BinaryExpr{X: field, Op: token.EQL, Y: ast.NewIdent("nil")}
 		switch t := iv.Type.(type) {
 		case TStrBuf: // inspect reads the bytes when it runs (S7); a pointer boxed into any would leak the flavor
-			val, isNilCode = "rbStrBufAny("+field+")", field+" == nil"
+			val, isNil = goCall("rbStrBufAny", "", field), isNilPtr
 		case TOpt:
-			val, opt = c.optAny(val, t), true
+			val, opt = goExpr(c.optAny(goRender(field), t)), true
 			if isStrBuf(t.Elem) {
-				val = "rbStrBufAny(" + field + ")"
+				val = goCall("rbStrBufAny", "", field)
 			}
 		case TFunc:
-			isNilCode = field + " == nil"
+			isNil = isNilPtr
 		case TVar:
-			isNilCode = "rbUnbox(any(" + field + ")) == nil"
+			isNil = &ast.BinaryExpr{X: goCall("rbUnbox", "", goCall("any", "", field)), Op: token.EQL, Y: ast.NewIdent("nil")}
 		case TClass:
 			if t.C.isStruct() && !t.C.byValue || t.C.mutable() { // an interface or a pointer
-				isNilCode = field + " == nil"
+				isNil = isNilPtr
 			}
 		case TUnion: // an any, like untyped
 			opt = true
 		case TAny, TNil, TTuple, TVoid: // held by value: never a nil pointer of its own
 		}
 		if set := ivarIsSet("self", iv); set != "" { // the bit, not the value, says whether it was assigned
-			ivs = append(ivs, fmt.Sprintf("{%q, %s, %s, !(%s)}", iv.Name, val, set, set))
+			ivs = append(ivs, &ast.CompositeLit{Elts: []ast.Expr{strLit(iv.Name), val, goExpr(set), &ast.UnaryExpr{Op: token.NOT, X: &ast.ParenExpr{X: goExpr(set)}}}})
 			continue
 		}
-		ivs = append(ivs, fmt.Sprintf("{%q, %s, %t, %s}", iv.Name, val, opt, isNilCode))
+		ivs = append(ivs, &ast.CompositeLit{Elts: []ast.Expr{strLit(iv.Name), val, ast.NewIdent(strconv.FormatBool(opt)), isNil}})
+	}
+	list := func(elts ...ast.Expr) ast.Expr {
+		return &ast.CompositeLit{Type: &ast.ArrayType{Elt: ast.NewIdent("rbIvar")}, Elts: elts}
 	}
 	// One name's entry comes from a switch, so instance_variable_get does not build the whole list (decision 332).
 	if len(ivs) == 0 {
-		c.w("func (self %s) _Ivars(string) []rbIvar { return nil }\n\n", c.recvType(cls))
+		c.decl(funcOf("(self "+c.recvType(cls)+")", "_Ivars", "", "string", "[]rbIvar", retX(ast.NewIdent("nil"))), true, "")
 	} else {
-		c.w("func (self %s) _Ivars(name string) []rbIvar {\n\tswitch name {\n\tcase \"\":\n\t\treturn []rbIvar{%s}\n", c.recvType(cls), strings.Join(ivs, ", "))
+		arms := []ast.Stmt{&ast.CaseClause{List: []ast.Expr{strLit("")}, Body: []ast.Stmt{retX(list(ivs...))}}}
 		seen := map[string]bool{}
 		for i, iv := range c.ivarOrder(cls) {
 			if !seen[iv.Name] { // the first, as the loop over the whole list finds
 				seen[iv.Name] = true
-				c.w("\tcase %q:\n\t\treturn []rbIvar{%s}\n", iv.Name, ivs[i])
+				arms = append(arms, &ast.CaseClause{List: []ast.Expr{strLit(iv.Name)}, Body: []ast.Stmt{retX(list(ivs[i]))}})
 			}
 		}
-		c.w("\t}\n\treturn nil\n}\n\n")
+		sw := &ast.SwitchStmt{Tag: ast.NewIdent("name"), Body: &ast.BlockStmt{List: arms}}
+		c.decl(funcOf("(self "+c.recvType(cls)+")", "_Ivars", "", "name string", "[]rbIvar", sw, retX(ast.NewIdent("nil"))), false, "")
 	}
 	if cls.byValue { // frozen: instance_variable_set has nothing to write (rbIvarSet raises)
 		return
 	}
 	// Kernel#instance_variable_set: the closed world knows every ivar's type, so a write converts to it
-	c.w("func (self *%s) _IvarSet(name string, v any) bool {\n\tswitch name {\n", cls.Name)
+	var arms []ast.Stmt
 	for _, iv := range c.ivarOrder(cls) {
-		field := "&" + ivarPath("self", iv)
+		field := &ast.UnaryExpr{Op: token.AND, X: ivarPathX(self, iv)}
+		v, name := ast.NewIdent("v"), strLit(iv.Name)
 		o, ok := iv.Type.(TOpt)
+		var call ast.Expr
 		switch {
 		case ok && leafOpt(o):
-			c.w("\tcase %q:\n\t\trbIvarAssignPtr(%s, v, %q)\n", iv.Name, field, iv.Name)
+			call = goCall("rbIvarAssignPtr", "", field, v, name)
 		case ok && valOpt(o):
-			c.w("\tcase %q:\n\t\trbIvarAssignVal(%s, v, %q)\n", iv.Name, field, iv.Name)
+			call = goCall("rbIvarAssignVal", "", field, v, name)
 		case ok:
-			c.w("\tcase %q:\n\t\trbIvarAssignOpt[%s](%s, v, %q)\n", iv.Name, c.goType(o.Elem), field, iv.Name)
+			call = goCall("rbIvarAssignOpt", "["+c.goType(o.Elem)+"]", field, v, name)
 		default:
-			c.w("\tcase %q:\n\t\trbIvarAssign(%s, v, %q)\n", iv.Name, field, iv.Name)
+			call = goCall("rbIvarAssign", "", field, v, name)
 		}
-		if s := ivarAssigned("self", iv); s != "" {
-			c.w("\t\t%s\n", s)
+		body := []ast.Stmt{&ast.ExprStmt{X: call}}
+		if field, mask := ivarBit("self", iv); field != "" {
+			body = append(body, &ast.AssignStmt{Lhs: []ast.Expr{goExpr(field)}, Tok: token.OR_ASSIGN, Rhs: []ast.Expr{goExpr(mask)}})
 		}
+		arms = append(arms, &ast.CaseClause{List: []ast.Expr{name}, Body: body})
 	}
-	c.w("\tdefault:\n\t\treturn false\n\t}\n\treturn true\n}\n\n")
+	arms = append(arms, &ast.CaseClause{Body: []ast.Stmt{retX(ast.NewIdent("false"))}})
+	sw := &ast.SwitchStmt{Tag: ast.NewIdent("name"), Body: &ast.BlockStmt{List: arms}}
+	c.decl(funcOf("(self *"+cls.Name+")", "_IvarSet", "", "name string, v any", "bool", sw, retX(ast.NewIdent("true"))), false, "")
 	c.emitIvarDel(cls)
 }
 
 // emitIvarDel feeds Kernel#remove_instance_variable: the field back to its zero value and its bit cleared.
 func (c *Compiler) emitIvarDel(cls *Class) {
-	var cases []string
+	var arms []ast.Stmt
 	for _, iv := range c.ivarOrder(cls) {
 		if field, mask := ivarBit("self", iv); field != "" && iv.Owner.ivarAsked { // a bit kept for decision 585 alone: no remove_instance_variable reaches it
-			cases = append(cases, fmt.Sprintf("\tcase %q:\n\t\trbIvarClear(&%s)\n\t\t%s &^= %s\n", iv.Name, ivarPath("self", iv), field, mask))
+			arms = append(arms, &ast.CaseClause{List: []ast.Expr{strLit(iv.Name)}, Body: []ast.Stmt{
+				&ast.ExprStmt{X: goCall("rbIvarClear", "", &ast.UnaryExpr{Op: token.AND, X: ivarPathX(ast.NewIdent("self"), iv)})},
+				&ast.AssignStmt{Lhs: []ast.Expr{goExpr(field)}, Tok: token.AND_NOT_ASSIGN, Rhs: []ast.Expr{goExpr(mask)}},
+			}})
 		}
 	}
-	if len(cases) == 0 {
+	if len(arms) == 0 {
 		return
 	}
-	c.w("func (self *%s) _IvarDel(name string) {\n\tswitch name {\n%s\tdefault: // an ivar the class lacks: nothing to clear (and gocritic rejects a one-case switch)\n\t}\n}\n\n", cls.Name, strings.Join(cases, ""))
+	arms = append(arms, &notedStmt{Stmt: &ast.CaseClause{}, note: "// an ivar the class lacks: nothing to clear (and gocritic rejects a one-case switch)"})
+	c.decl(funcOf("(self *"+cls.Name+")", "_IvarDel", "", "name string", "", &ast.SwitchStmt{Tag: ast.NewIdent("name"), Body: &ast.BlockStmt{List: arms}}), false, "")
 }
 
-// emitCopy feeds Ractor's deep copy (decision 103): a fresh struct with every
-// ivar copied through rbCopyAs, identity kept through seen. Pruned with
-// rbCopyDeep when no Ractor is used.
+// emitCopy feeds Ractor's deep copy (decision 103): a fresh struct with every ivar copied through rbCopyAs, identity kept through seen; pruned with rbCopyDeep when no Ractor is used.
 func (c *Compiler) emitCopy(cls *Class) {
+	self, dup, seen := ast.NewIdent("self"), ast.NewIdent("dup"), ast.NewIdent("seen")
+	copyIvar := func(to ast.Expr, iv *Ivar) ast.Stmt {
+		return &ast.AssignStmt{Lhs: []ast.Expr{ivarPathX(to, iv)}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("rbCopyAs", "", ivarPathX(self, iv), seen)}}
+	}
 	if cls.byValue { // a value has no identity to keep: its fields are copied into the copy Go already made
-		c.w("func (self %s) _Copy(seen map[any]any) any {\n", cls.Name)
-		for _, iv := range c.ivarOrder(cls) {
-			c.w("\t%s = rbCopyAs(%s, seen)\n", ivarPath("self", iv), ivarPath("self", iv))
+		ivs := c.ivarOrder(cls)
+		body := make([]ast.Stmt, 0, len(ivs)+1)
+		for _, iv := range ivs {
+			body = append(body, copyIvar(self, iv))
 		}
-		c.w("\treturn self\n}\n\n")
+		c.decl(funcOf("(self "+cls.Name+")", "_Copy", "", "seen map[any]any", "any", append(body, retX(self))...), false, "")
 		return
 	}
-	c.w("func (self *%s) _Copy(seen map[any]any) any {\n\tif self == nil {\n\t\treturn self\n\t}\n\tdup := *self\n\tseen[self] = &dup\n", cls.Name)
-	for _, iv := range c.ivarOrder(cls) {
-		c.w("\t%s = rbCopyAs(%s, seen)\n", ivarPath("dup", iv), ivarPath("self", iv))
+	body := []ast.Stmt{
+		ifThen(nil, &ast.BinaryExpr{X: self, Op: token.EQL, Y: ast.NewIdent("nil")}, retX(self)),
+		&ast.AssignStmt{Lhs: []ast.Expr{dup}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.StarExpr{X: self}}},
+		&ast.AssignStmt{Lhs: []ast.Expr{&ast.IndexExpr{X: seen, Index: self}}, Tok: token.ASSIGN, Rhs: []ast.Expr{&ast.UnaryExpr{Op: token.AND, X: dup}}},
 	}
-	c.w("\treturn &dup\n}\n\n")
+	for _, iv := range c.ivarOrder(cls) {
+		body = append(body, copyIvar(dup, iv))
+	}
+	c.decl(funcOf("(self *"+cls.Name+")", "_Copy", "", "seen map[any]any", "any", append(body, retX(&ast.UnaryExpr{Op: token.AND, X: dup}))...), false, "")
 }
 
 // emitDup is Object#dup for a struct class: a shallow copy, then the class's own initialize_copy (rbDup).
 func (c *Compiler) emitDup(cls *Class) {
 	if cls.byValue { // no initialize_copy: markValueClasses refused one
-		c.w("func (self %s) _Dup() any { return self }\n\n", cls.Name)
+		c.decl(funcOf("(self "+cls.Name+")", "_Dup", "", "", "any", retX(ast.NewIdent("self"))), true, "")
 		return
 	}
-	c.w("func (self *%s) _Dup() any {\n\tdup := *self\n", cls.Name)
-	call := func(e *entry) { c.emitHookCall(cls, e, false) }
+	dup := ast.NewIdent("dup")
+	body := []ast.Stmt{&ast.AssignStmt{Lhs: []ast.Expr{dup}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.StarExpr{X: ast.NewIdent("self")}}}}
 	if e := cls.lookup("initialize_dup"); e != nil && e.M.File != nil && !e.M.File.isPrelude() {
 		// ponytail: its super reaches Kernel's no-op, not the class's initialize_copy as MRI's Object#initialize_dup would
-		call(e)
+		body = append(body, c.copyHookCall(cls, e, false)...)
 	} else if e := cls.lookup("initialize_copy"); e != nil && e.M.File != nil && !e.M.File.isPrelude() {
-		call(e) // private: no forwarder
+		body = append(body, c.copyHookCall(cls, e, false)...) // private: no forwarder
 	}
-	c.w("\treturn &dup\n}\n\n")
+	c.decl(funcOf("(self *"+cls.Name+")", "_Dup", "", "", "any", append(body, retX(&ast.UnaryExpr{Op: token.AND, X: dup}))...), false, "")
 }
 
-// emitHookCall writes the call of copy hook e on `dup`, from `self`. A `freeze:` keyword takes the clone's freeze
-// argument when withFreeze and it is non-nil, else its own default; any other optional parameter its literal default.
-// `def initialize_copy` without the source (ruby/spec's def_spec): MRI's ArgumentError, as dup passes it (decision 416).
-func (c *Compiler) emitHookCall(cls *Class, e *entry, withFreeze bool) {
+// copyHookCall is the call of copy hook e on dup, from self. A freeze: keyword takes the clone's freeze argument when withFreeze and it is non-nil, else its own default; any other optional parameter its literal default. def initialize_copy without the source (ruby/spec's def_spec): MRI's ArgumentError, as dup passes it (decision 416).
+func (c *Compiler) copyHookCall(cls *Class, e *entry, withFreeze bool) []ast.Stmt {
 	if len(e.M.Params) == 0 {
-		c.w("\tpanic(NewArgumentError(Ref(String(\"wrong number of arguments (given 1, expected 0)\"))))\n")
-		return
+		return []ast.Stmt{panicX(argErrorX(strLit("wrong number of arguments (given 1, expected 0)")))}
 	}
-	args := []string{"&dup", "self"}
+	var out []ast.Stmt
+	args := []ast.Expr{&ast.UnaryExpr{Op: token.AND, X: ast.NewIdent("dup")}, ast.NewIdent("self")}
 	for i, p := range e.M.Params[1:] {
 		gt := c.goType(p.Type)
 		var def string
@@ -163,28 +189,30 @@ func (c *Compiler) emitHookCall(cls *Class, e *entry, withFreeze bool) {
 			}
 		}
 		if p.Keyword && p.Name == "freeze" && withFreeze {
-			v := fmt.Sprintf("fz%d", i)
-			c.w("\tvar %s %s = %s\n\tif freeze != nil {\n", v, gt, def)
+			v := ast.NewIdent(fmt.Sprintf("fz%d", i))
+			freeze := ast.NewIdent("freeze")
+			var val ast.Expr
 			switch {
 			case strings.HasPrefix(gt, "*"):
-				c.w("\t\t%s = freeze\n", v)
+				val = freeze
 			case gt == "Boolean":
-				c.w("\t\t%s = *freeze\n", v)
+				val = &ast.StarExpr{X: freeze}
 			case gt == "any":
-				c.w("\t\t%s = any(*freeze)\n", v)
+				val = goCall("any", "", &ast.StarExpr{X: freeze})
 			default:
 				c.errorf(e.M.File, e.M.Node, "method %s: clone(freeze:) passes a Boolean, so the parameter freeze must be `bool?` or untyped, not %s (`#: (untyped, ?freeze: untyped) -> void`; decision 554)", e.M.Name, gt)
 			}
-			c.w("\t}\n")
-			def = v
+			out = append(out, &ast.DeclStmt{Decl: varDeclOf(v.Name, goExpr(gt), goExpr(def))},
+				ifThen(nil, &ast.BinaryExpr{X: freeze, Op: token.NEQ, Y: ast.NewIdent("nil")}, &ast.AssignStmt{Lhs: []ast.Expr{v}, Tok: token.ASSIGN, Rhs: []ast.Expr{val}}))
+			args = append(args, v)
+			continue
 		}
-		args = append(args, def)
+		args = append(args, goExpr(def))
 	}
-	c.w("\t%s%s(%s)\n", freeFuncName(e.M), c.forwardTypeArgs(*e, cls), strings.Join(args, ", "))
+	return append(out, &ast.ExprStmt{X: goCall(freeFuncName(e.M), c.forwardTypeArgs(*e, cls), args...)})
 }
 
-// emitClone is Object#clone for a struct class whose own initialize_clone or initialize_dup makes _Dup the wrong copy:
-// a shallow copy, then initialize_clone (else initialize_copy), never initialize_dup (decision 554).
+// emitClone is Object#clone for a struct class whose own initialize_clone or initialize_dup makes _Dup the wrong copy: a shallow copy, then initialize_clone (else initialize_copy), never initialize_dup (decision 554).
 func (c *Compiler) emitClone(cls *Class) {
 	user := func(n string) *entry {
 		if e := cls.lookup(n); e != nil && e.M.File != nil && !e.M.File.isPrelude() {
@@ -195,16 +223,18 @@ func (c *Compiler) emitClone(cls *Class) {
 	if cls.byValue || (user("initialize_clone") == nil && user("initialize_dup") == nil) {
 		return
 	}
-	c.w("func (self *%s) _Clone(freeze *Boolean) any {\n\tdup := *self\n", cls.Name)
+	dup := ast.NewIdent("dup")
+	body := []ast.Stmt{&ast.AssignStmt{Lhs: []ast.Expr{dup}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.StarExpr{X: ast.NewIdent("self")}}}}
 	if c.objFreeze() {
-		c.w("\tdup.%s = false // the frozen state is applied after the hook\n", frozenField)
+		body = append(body, &notedStmt{Stmt: &ast.AssignStmt{Lhs: []ast.Expr{selX(dup, frozenField)}, Tok: token.ASSIGN, Rhs: []ast.Expr{ast.NewIdent("false")}}, note: "// the frozen state is applied after the hook"})
 	}
 	if e := user("initialize_clone"); e != nil {
-		c.emitHookCall(cls, e, true)
+		body = append(body, c.copyHookCall(cls, e, true)...)
 	} else if e := user("initialize_copy"); e != nil {
-		c.emitHookCall(cls, e, false)
+		body = append(body, c.copyHookCall(cls, e, false)...)
 	}
-	c.w("\t_ = freeze\n\treturn &dup\n}\n\n")
+	body = append(body, &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{ast.NewIdent("freeze")}}, retX(&ast.UnaryExpr{Op: token.AND, X: dup}))
+	c.decl(funcOf("(self *"+cls.Name+")", "_Clone", "", "freeze *Boolean", "any", body...), false, "")
 }
 
 // ivarOrder approximates MRI's (first assignment) with initialize's write order, super splicing in the parent's.

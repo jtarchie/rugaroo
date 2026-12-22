@@ -304,12 +304,19 @@ func (c *Compiler) astCheck(f *fctx, m *Method, text string) {
 
 // printBody prints a body's statements, placed, as gofmt formats a function holding them.
 func printBody(list []ast.Stmt, lines int) (string, error) {
+	return printFunc(&ast.FuncDecl{Name: ast.NewIdent("_"), Type: &ast.FuncType{Params: &ast.FieldList{}}}, list, lines)
+}
+
+// printFunc prints head with body list as package p's one declaration, //line comments placed at column 1.
+func printFunc(head *ast.FuncDecl, list []ast.Stmt, lines int) (string, error) {
 	fset := token.NewFileSet()
 	p := newPlacer(fset, lines)
 	pkg, fpos := p.next(), p.next()
 	body := p.block(&ast.BlockStmt{List: list}, fpos)
-	fn := &ast.FuncDecl{Name: &ast.Ident{Name: "_", NamePos: fpos}, Type: &ast.FuncType{Func: fpos, Params: &ast.FieldList{}}, Body: body}
-	file := &ast.File{Package: pkg, Name: &ast.Ident{Name: "p", NamePos: pkg}, Decls: []ast.Decl{fn}, Comments: p.comments}
+	fn, ft, name := *head, *head.Type, *head.Name
+	name.NamePos, ft.Func = fpos, fpos
+	fn.Name, fn.Type, fn.Body = &name, &ft, body
+	file := &ast.File{Package: pkg, Name: &ast.Ident{Name: "p", NamePos: pkg}, Decls: []ast.Decl{&fn}, Comments: p.comments}
 	var b bytes.Buffer
 	err := gofmtConfig.Fprint(&b, fset, file)
 	if err != nil {
@@ -320,20 +327,6 @@ func printBody(list []ast.Stmt, lines int) (string, error) {
 
 // gofmtConfig is the printer configuration gofmt uses.
 var gofmtConfig = printer.Config{Mode: printer.UseSpaces | printer.TabIndent, Tabwidth: 8}
-
-// bodyText is a method body's statements as gofmt prints them inside the function, without the wrapper printBody adds.
-func bodyText(f *fctx, text string) string {
-	list, err := f.buf.root().toAST()
-	if err != nil { // a statement still written as text: the body keeps its text (RUGAROO_AST_CHECK names it)
-		return text
-	}
-	out, err := printBody(list, 2*strings.Count(text, "\n")+8)
-	if err != nil {
-		panic(fmt.Sprintf("rugaroo: body print: %v", err))
-	}
-	out = strings.TrimPrefix(out, "package p\n\nfunc _() {\n")
-	return strings.TrimSuffix(out, "}\n")
-}
 
 // gofmtBody is the text codegen wrote, as gofmt formats a function holding it.
 func gofmtBody(text string) (string, error) {
