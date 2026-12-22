@@ -18,10 +18,43 @@ type stmtItem struct {
 	text   string
 	body   *stmtList
 	node   ast.Stmt
-	segs   []stmtSeg
-	closer string // the text a func-literal opener's node says closes it, once rendered
-	note   string // a trailing // comment on the line
+	ext    *itemExt // nil for a line that closes no block and has no note, which is most of them
 	indent int
+}
+
+type itemExt struct {
+	segs   []stmtSeg
+	one    [1]stmtSeg // segs' first backing: most blocks have one closer
+	closer string     // the text a func-literal opener's node says closes it, once rendered
+	note   string     // a trailing // comment on the line
+}
+
+func (it *stmtItem) extra() *itemExt {
+	if it.ext == nil {
+		it.ext = &itemExt{}
+	}
+	return it.ext
+}
+
+func (it *stmtItem) segsOf() []stmtSeg {
+	if it.ext == nil {
+		return nil
+	}
+	return it.ext.segs
+}
+
+func (it *stmtItem) noteOf() string {
+	if it.ext == nil {
+		return ""
+	}
+	return it.ext.note
+}
+
+func (it *stmtItem) closerOf() string {
+	if it.ext == nil {
+		return ""
+	}
+	return it.ext.closer
 }
 
 type segKind uint8
@@ -43,7 +76,10 @@ type stmtSeg struct {
 
 // pushNode appends statement n at indent, and returns the list the next statement goes to: its block when it opens one.
 func (s *stmtList) pushNode(n ast.Stmt, indent int, note string) *stmtList {
-	s.items = append(s.items, stmtItem{node: n, indent: indent, note: note})
+	s.items = append(s.items, stmtItem{node: n, indent: indent})
+	if note != "" {
+		s.items[len(s.items)-1].ext = &itemExt{note: note}
+	}
 	if !opens(n) {
 		return s
 	}
@@ -59,8 +95,11 @@ func (s *stmtList) pushSeg(kind segKind, n ast.Stmt, indent int) *stmtList {
 	if kind != segClose {
 		seg.body = &stmtList{parent: p}
 	}
-	op := &p.items[len(p.items)-1]
-	op.segs = append(op.segs, seg)
+	x := p.items[len(p.items)-1].extra()
+	if x.segs == nil {
+		x.segs = x.one[:0]
+	}
+	x.segs = append(x.segs, seg)
 	if seg.body != nil {
 		return seg.body
 	}
@@ -124,10 +163,11 @@ func (it *stmtItem) textOf() string {
 	if it.text == "" && it.node != nil {
 		b := renderStmt(append(make([]byte, 0, 64), tabs(it.indent)...), it.node)
 		if line, closer, ok := strings.Cut(string(b), "\x00"); ok {
-			if it.note != "" {
-				line += " // " + it.note
+			if note := it.noteOf(); note != "" {
+				line += " // " + note
 			}
-			it.text, it.closer = line+"\n", closer
+			it.text = line + "\n"
+			it.extra().closer = closer
 			return it.text
 		}
 		it.text = string(it.writeNote(b))
@@ -136,9 +176,9 @@ func (it *stmtItem) textOf() string {
 }
 
 func (it *stmtItem) writeNote(b []byte) []byte {
-	if it.note != "" {
+	if note := it.noteOf(); note != "" {
 		b = append(b, " // "...)
-		b = append(b, it.note...)
+		b = append(b, note...)
 	}
 	return append(b, '\n')
 }
@@ -162,8 +202,8 @@ func (sg *stmtSeg) textOf(op *stmtItem, first bool) string {
 		switch sg.kind {
 		case segClose:
 			closer := "}"
-			if op.textOf(); first && op.closer != "" {
-				closer = op.closer
+			if op.textOf(); first && op.closerOf() != "" {
+				closer = op.closerOf()
 			}
 			sg.text = tabs(sg.indent) + closer + "\n"
 		case segElse:
@@ -239,8 +279,8 @@ func (s *stmtList) render(b []byte) []byte {
 		if it.body != nil {
 			b = it.body.render(b)
 		}
-		for j := range it.segs {
-			sg := &it.segs[j]
+		for j := range it.segsOf() {
+			sg := &it.ext.segs[j]
 			b = append(b, sg.textOf(it, j == 0)...)
 			if sg.body != nil {
 				b = sg.body.render(b)
@@ -259,18 +299,18 @@ func (s *stmtList) newlines() int {
 		case it.text != "":
 			n += strings.Count(it.text, "\n")
 		case it.node != nil:
-			n += 1 + nlStmt(it.node) + strings.Count(it.note, "\n")
+			n += 1 + nlStmt(it.node) + strings.Count(it.noteOf(), "\n")
 		}
 		if it.body != nil {
 			n += it.body.newlines()
 		}
-		for j := range it.segs {
-			sg := &it.segs[j]
+		for j := range it.segsOf() {
+			sg := &it.ext.segs[j]
 			switch {
 			case sg.text != "":
 				n += strings.Count(sg.text, "\n")
 			case sg.kind == segClose && j == 0 && it.node != nil && it.text != "":
-				n += 1 + strings.Count(it.closer, "\n")
+				n += 1 + strings.Count(it.closerOf(), "\n")
 			case sg.kind == segElseIf:
 				n += 1 + nlStmt(sg.node)
 			default:
@@ -530,8 +570,8 @@ func (s *stmtList) hasDirective(first bool) bool {
 		if it.body != nil && it.body.hasDirective(false) {
 			return true
 		}
-		for j := range it.segs {
-			sg := &it.segs[j]
+		for j := range it.segsOf() {
+			sg := &it.ext.segs[j]
 			if sg.kind == segElseIf && dirStmt(sg.node, false) || sg.body != nil && sg.body.hasDirective(false) {
 				return true
 			}
@@ -632,14 +672,14 @@ func dirText(text string, atLine bool) bool {
 func (s *stmtList) mentions(word string) bool {
 	for i := range s.items {
 		it := &s.items[i]
-		if it.text != "" && it.node == nil && usesGoName(it.text, word) || it.node != nil && nodeMentions(it.node, word) || usesGoName(it.note, word) {
+		if it.text != "" && it.node == nil && usesGoName(it.text, word) || it.node != nil && nodeMentions(it.node, word) || usesGoName(it.noteOf(), word) {
 			return true
 		}
 		if it.body != nil && it.body.mentions(word) {
 			return true
 		}
-		for j := range it.segs {
-			sg := &it.segs[j]
+		for j := range it.segsOf() {
+			sg := &it.ext.segs[j]
 			if sg.node != nil && nodeMentions(sg.node, word) || sg.body != nil && sg.body.mentions(word) {
 				return true
 			}
@@ -722,8 +762,8 @@ func (it *stmtItem) textUpTo(open *stmtList) string {
 	if it.body != nil {
 		b = it.body.render(b)
 	}
-	for j := range it.segs {
-		sg := &it.segs[j]
+	for j := range it.segsOf() {
+		sg := &it.ext.segs[j]
 		b = append(b, sg.textOf(it, j == 0)...)
 		if sg.body == open {
 			return string(b)
@@ -781,8 +821,8 @@ func (s *stmtList) endsDirective() bool {
 		return false
 	}
 	it := &s.items[len(s.items)-1]
-	if n := len(it.segs); n > 0 {
-		if b := it.segs[n-1].body; b != nil && len(b.items) > 0 {
+	if n := len(it.segsOf()); n > 0 {
+		if b := it.ext.segs[n-1].body; b != nil && len(b.items) > 0 {
 			return b.endsDirective()
 		}
 		return false

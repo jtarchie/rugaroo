@@ -827,7 +827,7 @@ func (f *fctx) elseIf(body *stmtList) {
 	it := body.items[0]
 	f.buf = f.buf.pushSeg(segElseIf, it.node, f.indent)
 	f.buf.add(it.body)
-	for _, sg := range it.segs {
+	for _, sg := range it.segsOf() {
 		f.buf = f.buf.pushSeg(sg.kind, sg.node, f.indent)
 		if sg.body != nil {
 			f.buf.add(sg.body)

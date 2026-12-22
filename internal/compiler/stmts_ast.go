@@ -52,8 +52,8 @@ func (s *stmtList) toAST() ([]ast.Stmt, error) {
 		if err != nil {
 			return nil, err
 		}
-		if it.note != "" {
-			st = &notedStmt{Stmt: st, note: "// " + it.note}
+		if note := it.noteOf(); note != "" {
+			st = &notedStmt{Stmt: st, note: "// " + note}
 		}
 		switch st := st.(type) {
 		case *ast.CaseClause:
@@ -152,8 +152,8 @@ type notedStmt struct {
 
 // plainClose: the block ends at its first segment, a bare closer.
 func (it *stmtItem) plainClose() error {
-	if len(it.segs) != 1 || it.segs[0].body != nil {
-		return fmt.Errorf("block %q closes with %d segments", strings.TrimSpace(it.textOf()), len(it.segs))
+	if segs := it.segsOf(); len(segs) != 1 || segs[0].body != nil {
+		return fmt.Errorf("block %q closes with %d segments", strings.TrimSpace(it.textOf()), len(segs))
 	}
 	return nil
 }
@@ -161,7 +161,7 @@ func (it *stmtItem) plainClose() error {
 // elseOf hangs the item's } else { segments on c.
 func (it *stmtItem) elseOf(c *ast.IfStmt) error {
 	cur := c
-	for _, sg := range it.segs {
+	for _, sg := range it.segsOf() {
 		switch {
 		case sg.body == nil:
 			return nil
