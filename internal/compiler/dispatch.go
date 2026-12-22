@@ -457,7 +457,7 @@ func (c *Compiler) emitSends(reached func(string) bool) {
 		s := c.sends[name]
 		ps, ret := c.sig(s.m, map[string]Type{})
 		args := c.argNames(s.m)
-		call := func(recv string, m *Method) string { return c.sendArm(recv, m, args, ret, "", map[string]Type{}) }
+		call := func(recv string, m *Method) []ast.Stmt { return c.sendArm(recv, m, args, ret, "", map[string]Type{}) }
 		armType := c.sendArmType(s.owner)
 		arms := c.sendArms(s.owner, s.m)
 		c.labels[name] = s.owner.RubyName + "#" + s.m.Name
@@ -471,34 +471,32 @@ func (c *Compiler) emitSends(reached func(string) bool) {
 			ps, ret = c.sig(s.m, tvarEnv(tps))
 			selfType = s.owner.selfName() + "[any" + comma(strings.Join(tps, ", ")) + "]"
 			dflt = freeFuncName(s.m) + moduleSelfArgs(s.owner, tps) + "(self" + comma(args) + ")"
-			call = func(recv string, m *Method) string {
+			call = func(recv string, m *Method) []ast.Stmt {
 				return c.sendArm(recv, m, args, ret, c.armTypeArgs(m.Owner, s.owner), tvarEnv(tps))
 			}
 		}
-		c.w("func %s%s(self %s%s) %s {\n", name, tpDecl, selfType, comma(ps), ret)
-		c.writeSendArms(arms, s.m.Name, armType, call)
+		last := ast.Stmt(retX(goExpr(dflt)))
 		if ret == "" {
-			c.w("\t%s\n}\n\n", dflt)
-		} else {
-			c.w("\treturn %s\n}\n\n", dflt)
+			last = exprS(goExpr(dflt))
 		}
+		c.decl(funcOf("", name, tpDecl, "self "+selfType+comma(ps), ret, sendArms(arms, s.m.Name, armType, call), last), false, "")
 	}
 }
 
 // sendArm is one dispatcher arm's body: the arm method's call (typeArgs instantiate a module's includer), returning its
 // value; a void override under a valued slot (`def frozen_string_literal; end`, rubocop's VimComment) answers nil.
-func (c *Compiler) sendArm(recv string, m *Method, args, ret, typeArgs string, env map[string]Type) string {
+func (c *Compiler) sendArm(recv string, m *Method, args, ret, typeArgs string, env map[string]Type) []ast.Stmt {
 	code := freeFuncName(m) + typeArgs + "(" + recv + comma(args) + ")"
 	if typeArgs == "" && c.isDirectMethod(m) {
 		code = recv + "." + m.GoName + "(" + args + ")" // a primitive's own Go method (String.FrozenQ)
 	}
 	if ret == "" {
-		return code + "\n\t\treturn"
+		return []ast.Stmt{exprS(goExpr(code)), &ast.ReturnStmt{}}
 	}
 	if _, mret := c.sig(m, env); mret == "" {
-		return code + "\n\t\treturn " + goZero(ret)
+		return []ast.Stmt{exprS(goExpr(code)), retX(goExpr(goZero(ret)))}
 	}
-	return "return " + code
+	return []ast.Stmt{retX(goExpr(code))}
 }
 
 // sendArmType is the Go type a dispatcher arm matches: an includer at the module's parameters, a struct class's concrete
@@ -515,19 +513,18 @@ func (c *Compiler) sendArmType(owner *Class) func(k *Class) string {
 	}
 }
 
-// writeSendArms writes the dispatcher's type switch over arms (an `if` for one arm: gocritic rejects a one-case switch).
+// sendArms is the dispatcher's type switch over arms (an if for one arm: gocritic rejects a one-case switch).
 // v_: a Ruby local `v_` is v__ (goLocalName), so no parameter shadows it.
-func (c *Compiler) writeSendArms(arms []*Class, name string, armType func(*Class) string, call func(string, *Method) string) {
+func sendArms(arms []*Class, name string, armType func(*Class) string, call func(string, *Method) []ast.Stmt) ast.Stmt {
 	if len(arms) == 1 {
 		k := arms[0]
-		c.w("\tif v_, ok := self.(%s); ok {\n\t\t%s\n\t}\n", armType(k), call("v_", k.lookup(name).M))
-		return
+		return ifThen(define(xs(id("v_"), id("ok")), &ast.TypeAssertExpr{X: id("self"), Type: typeX(armType(k))}), id("ok"), call("v_", k.lookup(name).M)...)
 	}
-	c.w("\tswitch v_ := self.(type) {\n")
-	for _, k := range arms {
-		c.w("\tcase %s:\n\t\t%s\n", armType(k), call("v_", k.lookup(name).M))
+	clauses := make([]ast.Stmt, len(arms))
+	for i, k := range arms {
+		clauses[i] = caseOf(typesX(armType(k)), call("v_", k.lookup(name).M)...)
 	}
-	c.w("\t}\n")
+	return typeSwitch("v_", id("self"), clauses...)
 }
 
 // goCalled is every capitalized method name the prelude's Go text (`%x{}` bodies, prelude/go helpers) calls by selector:

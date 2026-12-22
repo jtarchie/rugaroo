@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 	"go/ast"
+	"go/token"
 	"maps"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
@@ -488,22 +488,19 @@ func (c *Compiler) emitRequireTable() {
 	for lib := range vendoredLibs {
 		names[lib] = true
 	}
-	c.w("func rbRequireComputed(name String) Boolean {\n\tif strings.HasPrefix(string(name), rbLibDir+\"/\") {\n\t\treturn false\n\t}\n")
-	c.w("\tswitch strings.TrimSuffix(string(name), \".rb\") {\n\tcase ")
-	for i, n := range slices.Sorted(maps.Keys(names)) {
-		if i > 0 {
-			c.w(",\n\t\t")
+	name := goCall("string", "", id("name"))
+	trimmed := goCall("strings.TrimSuffix", "", name, strLit(".rb"))
+	quoted := func(ns []string) []ast.Expr {
+		out := make([]ast.Expr, len(ns))
+		for i, n := range ns {
+			out[i] = strLit(n)
 		}
-		c.w("%s", strconv.Quote(n))
+		return out
 	}
-	c.w(":\n\t\treturn false\n\t}\n")
-	c.w("\tswitch first, _, _ := strings.Cut(strings.TrimSuffix(string(name), \".rb\"), \"/\"); first {\n\tcase ")
-	for i, n := range slices.Sorted(maps.Keys(mriLibs)) {
-		if i > 0 {
-			c.w(", ")
-		}
-		c.w("%q", n)
-	}
-	c.w(":\n\t\treturn false\n\t}\n")
-	c.w("\tpanic(NewLoadError(Ref(String(\"cannot load such file -- \" + string(name)))))\n}\n\n")
+	first := id("first")
+	c.decl(funcOf("", "rbRequireComputed", "", "name String", "Boolean",
+		ifThen(nil, goCall("strings.HasPrefix", "", name, &ast.BinaryExpr{X: id("rbLibDir"), Op: token.ADD, Y: strLit("/")}), retX(id("false"))),
+		&ast.SwitchStmt{Tag: trimmed, Body: &ast.BlockStmt{List: []ast.Stmt{&ast.CaseClause{List: quoted(slices.Sorted(maps.Keys(names))), Colon: multiLine, Body: []ast.Stmt{retX(id("false"))}}}}},
+		&ast.SwitchStmt{Init: define(xs(first, id("_"), id("_")), goCall("strings.Cut", "", trimmed, strLit("/"))), Tag: first, Body: &ast.BlockStmt{List: []ast.Stmt{caseOf(quoted(slices.Sorted(maps.Keys(mriLibs))), retX(id("false")))}}},
+		panicX(goCall("NewLoadError", "", goCall("Ref", "", goCall("String", "", &ast.BinaryExpr{X: strLit("cannot load such file -- "), Op: token.ADD, Y: name}))))), false, "")
 }

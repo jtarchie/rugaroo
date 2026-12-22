@@ -303,7 +303,7 @@ func stmtsSize(list []ast.Stmt) int {
 		case *ast.TypeSwitchStmt:
 			n += stmtsSize(s.Body.List)
 		case *ast.CaseClause:
-			n += stmtsSize(s.Body)
+			n += stmtsSize(s.Body) + len(s.List)
 		case *ast.LabeledStmt:
 			n += stmtsSize([]ast.Stmt{s.Stmt})
 		}

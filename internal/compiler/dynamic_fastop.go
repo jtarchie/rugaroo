@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
 	"maps"
 	"slices"
 
@@ -66,10 +67,11 @@ func (c *Compiler) emitFastOps() {
 		var name, kind string
 		_, _ = fmt.Sscanf(k, "%s %s", &name, &kind)
 		fn, meth := rbDynFn(name), goMethodName(name)
+		x, y, a, b, ok := id("x"), id("y"), id("a"), id("b"), id("ok")
 		if kind == "I" {
-			c.w("func %s_I(x any, y Integer) any {\n\tif a, ok := x.(Integer); ok {\n\t\treturn a.%s(y)\n\t}\n\treturn %s(rbCall, x, y)\n}\n\n", fn, meth, fn)
+			c.decl(funcOf("", fn+"_I", "", "x any, y Integer", "any", ifThen(define(xs(a, ok), &ast.TypeAssertExpr{X: x, Type: id("Integer")}), ok, retX(methodCall(a, meth, y))), retX(goCall(fn, "", id("rbCall"), x, y))), false, "")
 			continue
 		}
-		c.w("func %s_A(x, y any) any {\n\tif a, ok := x.(Integer); ok {\n\t\tif b, ok := y.(Integer); ok {\n\t\t\treturn a.%s(b)\n\t\t}\n\t}\n\treturn %s(rbCall, x, y)\n}\n\n", fn, meth, fn)
+		c.decl(funcOf("", fn+"_A", "", "x, y any", "any", ifThen(define(xs(a, ok), &ast.TypeAssertExpr{X: x, Type: id("Integer")}), ok, ifThen(define(xs(b, ok), &ast.TypeAssertExpr{X: y, Type: id("Integer")}), ok, retX(methodCall(a, meth, b)))), retX(goCall(fn, "", id("rbCall"), x, y))), false, "")
 	}
 }

@@ -108,6 +108,18 @@ func (p *placer) stmt(s ast.Stmt) ast.Stmt {
 	case *ast.CaseClause:
 		c := *s
 		c.Case, c.Colon = at, at
+		if s.Colon == multiLine { // one listed value per line, the first beside case
+			c.List = make([]ast.Expr, len(s.List))
+			for i, x := range s.List {
+				if i > 0 {
+					at = p.next()
+				}
+				c.List[i] = leftAt(x, at)
+			}
+			c.Colon = at
+			c.Body = p.list(s.Body)
+			return &c
+		}
 		if s.List != nil { // an empty non-nil list prints case : instead of default:
 			c.List = make([]ast.Expr, len(s.List))
 			for i, x := range s.List {
@@ -275,6 +287,9 @@ func (p *placer) exprMore(x ast.Expr) ast.Expr {
 	case *ast.TypeAssertExpr:
 		c := *x
 		c.X = p.expr(x.X)
+		if x.Type != nil {
+			c.Type = oneLineType(x.Type, p.here())
+		}
 		return &c
 	case *ast.SelectorExpr:
 		c := *x

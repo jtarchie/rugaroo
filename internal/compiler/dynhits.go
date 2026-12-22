@@ -2,6 +2,9 @@ package compiler
 
 import (
 	"fmt"
+	"go/ast"
+	"go/token"
+	"strconv"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
 )
@@ -29,17 +32,31 @@ func (f *fctx) dynHit(n parser.Node, what, recv string) string {
 
 // The write at exit rides on rbProfileStop, the one hook rbFinish calls after at_exit, so the prelude stays untouched; a -profile-out build sets it too and the two do not combine.
 func (c *Compiler) emitDynHits() {
-	c.w("var rbDyn_hits [%d]uint64\n\n", max(len(c.dynHitKeys), 1))
-	c.w("func rbDyn_hit(id int, v any) any {\n\trbDyn_hits[id]++\n\treturn v\n}\n\n")
-	c.w("var rbDyn_hitSites = [...]string{\n")
-	for _, k := range c.dynHitKeys {
-		c.w("\t%q,\n", k)
+	hits, idv, v, b, n, site := id("rbDyn_hits"), id("id"), id("v"), id("b"), id("n"), id("site")
+	c.decl(varDeclOf("rbDyn_hits", &ast.ArrayType{Len: intLit(strconv.Itoa(max(len(c.dynHitKeys), 1))), Elt: id("uint64")}, nil), true, "")
+	c.decl(funcOf("", "rbDyn_hit", "", "id int, v any", "any", &ast.IncDecStmt{X: &ast.IndexExpr{X: hits, Index: idv}, Tok: token.INC}, retX(v)), false, "")
+	keys := make([]ast.Expr, len(c.dynHitKeys))
+	for i, k := range c.dynHitKeys {
+		keys[i] = strLit(k)
 	}
-	c.w("}\n\n")
-	c.w("var _ = func() bool {\n\trbProfileStop = func() {\n\t\tpath := os.Getenv(\"RUGAROO_DYN_HITS\")\n\t\tif path == \"\" {\n\t\t\treturn\n\t\t}\n")
-	c.w("\t\tvar b []byte\n\t\tfor id, site := range rbDyn_hitSites {\n\t\t\tif n := rbDyn_hits[id]; n > 0 {\n")
-	c.w("\t\t\t\tb = strconv.AppendInt(b, int64(id), 10)\n\t\t\t\tb = append(b, ' ')\n\t\t\t\tb = strconv.AppendUint(b, n, 10)\n\t\t\t\tb = append(b, ' ')\n\t\t\t\tb = append(b, site...)\n\t\t\t\tb = append(b, '\\n')\n")
-	c.w("\t\t\t}\n\t\t}\n\t\t_ = os.WriteFile(path, b, 0o644)\n\t}\n\treturn true\n}()\n\n")
+	c.decl(varDeclOf("rbDyn_hitSites", nil, linesLit(&ast.ArrayType{Len: &ast.Ellipsis{}, Elt: id("string")}, keys)), false, "")
+	app := func(x ast.Expr) ast.Stmt { return assign(xs(b), goCall("append", "", b, x)) }
+	path := id("path")
+	stop := blockLit("()",
+		define(xs(path), goCall("os.Getenv", "", strLit("RUGAROO_DYN_HITS"))),
+		ifThen(nil, &ast.BinaryExpr{X: path, Op: token.EQL, Y: strLit("")}, &ast.ReturnStmt{}),
+		&ast.DeclStmt{Decl: &ast.GenDecl{Tok: token.VAR, Specs: []ast.Spec{&ast.ValueSpec{Names: []*ast.Ident{b}, Type: typeX("[]byte")}}}},
+		&ast.RangeStmt{Key: idv, Value: site, Tok: token.DEFINE, X: id("rbDyn_hitSites"), Body: &ast.BlockStmt{List: []ast.Stmt{
+			ifThen(define(xs(n), &ast.IndexExpr{X: hits, Index: idv}), &ast.BinaryExpr{X: n, Op: token.GTR, Y: intLit("0")},
+				assign(xs(b), goCall("strconv.AppendInt", "", b, goCall("int64", "", idv), intLit("10"))),
+				app(goExpr("' '")),
+				assign(xs(b), goCall("strconv.AppendUint", "", b, n, intLit("10"))),
+				app(goExpr("' '")),
+				assign(xs(b), spreadCall(id("append"), b, site)),
+				app(goExpr(`'\n'`))),
+		}}},
+		assign(xs(id("_")), goCall("os.WriteFile", "", path, b, intLit("0o644"))))
+	c.decl(varDeclOf("_", nil, callOf(blockLit("() bool", assign(xs(id("rbProfileStop")), stop), retX(id("true"))))), false, "")
 }
 
 // kwShape is a dynamic call's keyword shape for its RUGAROO_DYN_COUNT key: " kw=N" for N literal keywords, " kwsplat" when a **h is among them, "" for none.

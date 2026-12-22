@@ -11,9 +11,8 @@ import (
 )
 
 func (c *Compiler) emitMain() {
-	c.w("var rb_main = &Object{}\n\n")
+	c.decl(varDeclOf("rb_main", nil, addr(&ast.CompositeLit{Type: id("Object")})), true, "")
 	c.labels["main"] = "<main>"
-	c.w("func main() {\n\trbTrapSignals()\n\tdefer rbFlush()\n\tdefer rbTopRecover()\n")
 	prelude, all := c.mainBodies()
 	gen := func(file *File, stmts []parser.Node, indent int) *stmtList {
 		f := c.newFctx(file, nil, nil)
@@ -35,15 +34,40 @@ func (c *Compiler) emitMain() {
 			bodies = append([]fileBody{all[i]}, bodies...)
 		}
 	}
+	list := []ast.Stmt{exprS(goCall("rbTrapSignals", "")), &ast.DeferStmt{Call: goCall("rbFlush", "")}, &ast.DeferStmt{Call: goCall("rbTopRecover", "")}}
+	text := "\trbTrapSignals()\n\tdefer rbFlush()\n\tdefer rbTopRecover()\n"
+	failed := false
+	add := func(b *stmtList, block bool) {
+		t := b.String()
+		nodes, err := b.toAST()
+		failed = failed || err != nil
+		if block { // top-level locals are file-scoped in Ruby: a Go block each
+			text += "\t{\n" + t + "\t}\n"
+			list = append(list, &ast.BlockStmt{Lbrace: builtBlock, List: nodes})
+			return
+		}
+		text += t
+		list = append(list, nodes...)
+	}
 	if len(bodies) == 1 { // one file: its top level is main's
-		c.w("%s", gen(bodies[0].f, append(prelude, bodies[0].stmts...), 1).String())
+		add(gen(bodies[0].f, append(prelude, bodies[0].stmts...), 1), false)
 	} else {
-		c.w("%s", gen(c.mainFile, prelude, 1).String())
-		for _, b := range bodies { // top-level locals are file-scoped in Ruby: a Go block each
-			c.w("\t{\n%s\t}\n", gen(b.f, b.stmts, 2).String())
+		add(gen(c.mainFile, prelude, 1), false)
+		for _, b := range bodies {
+			add(gen(b.f, b.stmts, 2), true)
 		}
 	}
-	c.w("}\n\n")
+	for len(list) > 0 {
+		if _, ok := list[len(list)-1].(*commentStmt); !ok {
+			break
+		}
+		list = list[:len(list)-1]
+	}
+	mb := methodBody{text: text, lines: 2*strings.Count(text, "\n") + 8}
+	if !failed {
+		mb.list = list
+	}
+	c.funcDecl(funcHead("", "main", "", "", ""), mb)
 }
 
 // emitSynth emits a metaclass's generated method as a Go method.
@@ -54,11 +78,11 @@ func (c *Compiler) emitSynth(m *Method) {
 		c.lineDirective(cls.File, cls.Line) // its Go errors name the class, not a line counted on from the last directive
 	}
 	params, ret := c.sig(m, map[string]Type{"Self": TClass{C: cls}})
-	body := fmt.Sprintf("return String(%q)", cls.displayName())
+	var body ast.Expr = goCall("String", "", strLit(cls.displayName()))
 	if m.Name == "new" {
-		body = "return " + cls.ctorName() + "(" + c.argNames(m) + ")"
+		body = goExpr(cls.ctorName() + "(" + c.argNames(m) + ")")
 		if cls.isPerRun {
-			body = "return New" + cls.Name + "In(" + strings.TrimSuffix("self, "+c.argNames(m), ", ") + ")" // the object remembers this class object (decision 259)
+			body = goExpr("New" + cls.Name + "In(" + strings.TrimSuffix("self, "+c.argNames(m), ", ") + ")") // the object remembers this class object (decision 259)
 		}
 	}
 	if m.Name == "new" && cls.isTemplate() { // ponytail: no class-object new on a generic class held untyped; build its erasure instance
@@ -67,7 +91,7 @@ func (c *Compiler) emitSynth(m *Method) {
 	if m.Name == "new" {
 		c.labels[meta.Name+"."+m.GoName] = "Class#new"
 	}
-	c.w("func (self *%s) %s(%s) %s { %s }\n\n", meta.Name, m.GoName, params, ret, body)
+	c.decl(funcOf("(self *"+meta.Name+")", m.GoName, "", params, ret, retX(body)), true, "")
 }
 
 // classStmt stands in main's statement list for a class/module body's
