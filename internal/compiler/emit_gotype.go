@@ -63,19 +63,19 @@ func (c *Compiler) goType(t Type) string {
 		case cls.IsModule:
 			return "any"
 		case cls.GoType != "":
-			name := goExpr(cls.Name)
+			name := cls.Name
 			if len(t.Args) > 0 {
 				if c.strMut != nil {
 					c.strTypeArgs(t)
 				}
-				name = &ast.IndexExpr{X: name, Index: goExpr(c.goTypes(t.Args))}
+				name += "[" + c.goTypes(t.Args) + "]"
 				c.noteArgBoxes(t.Args)
 				c.noteMarshal(t)
 			}
 			if cls.mutable() {
-				return "*" + goRender(name)
+				return "*" + name
 			}
-			return goRender(name)
+			return name
 		default:
 			return cls.objType()
 		}
@@ -83,18 +83,17 @@ func (c *Compiler) goType(t Type) string {
 		if leafOpt(t) || valOpt(t) {
 			return c.leafOptType(t)
 		}
-		s := ast.Expr(&ast.StarExpr{X: goExpr(c.goType(t.Elem))})
+		s := "*" + c.goType(t.Elem)
 		var vars []string
-		if freeVars(t, &vars); len(vars) == 0 && goRender(s) != "*" && !c.quietTypes {
+		if freeVars(t, &vars); len(vars) == 0 && s != "*" && !c.quietTypes {
 			if _, fn := t.Elem.(TFunc); !fn {
-				c.boxes[goRender(s)] = isOpt(t.Elem)
+				c.boxes[s] = isOpt(t.Elem)
 			}
 		}
-		return goRender(s)
+		return s
 	case TTuple:
-		name := ast.Expr(&ast.IndexExpr{X: ast.NewIdent("Tuple" + strconv.Itoa(len(t.Elems))), Index: goExpr(c.goTypes(t.Elems))})
 		c.noteMarshal(t)
-		return goRender(name)
+		return "Tuple" + strconv.Itoa(len(t.Elems)) + "[" + c.goTypes(t.Elems) + "]"
 	case TVar:
 		return t.Name
 	case TFunc:
@@ -117,14 +116,14 @@ func (c *Compiler) goTypes(ts []Type) string {
 
 // recvType is the Go receiver type for methods on a concrete class.
 func (c *Compiler) recvType(cls *Class) string {
-	name := goExpr(cls.Name)
+	name := cls.Name
 	if len(cls.TypeParams) > 0 {
-		name = &ast.IndexExpr{X: name, Index: goExpr(strings.Join(cls.TypeParams, ", "))}
+		name += "[" + strings.Join(cls.TypeParams, ", ") + "]"
 	}
 	if cls.isStruct() && !cls.byValue || cls.mutable() {
-		return "*" + goRender(name)
+		return "*" + name
 	}
-	return goRender(name)
+	return name
 }
 
 // selfTypeFor is the Ruby type `self` denotes in signatures of entry e as
@@ -255,7 +254,11 @@ func (c *Compiler) separateFreeFuncs() {
 // super). Attr accessors have no free func: they are plain methods on the
 // owner's struct, reached through the `_Owner()` every struct constraint has.
 func staticCallCode(m *Method, targs string, recv string, args ast.Expr) ast.Expr {
-	return staticCallX(m, targs, leaf(recv), argLeaves(goRender(args)))
+	var argXs []ast.Expr
+	if args != nil {
+		argXs = []ast.Expr{args}
+	}
+	return staticCallX(m, targs, leaf(recv), argXs)
 }
 
 // staticCallX is staticCallCode as a node: the free func's call, else a leaf.
@@ -451,7 +454,7 @@ func boxedValOpt(decl Type, env map[string]Type) bool {
 
 // optOf converts untyped code to elem? (OptOf), a leaf's straight to its *C (decision 360).
 func (c *Compiler) optOf(elem Type, code ast.Expr) ast.Expr {
-	return c.optOfX(elem, leaf(goRender(code)))
+	return c.optOfX(elem, code)
 }
 
 // optOfX is optOf around x.
@@ -467,7 +470,7 @@ func (c *Compiler) optOfX(elem Type, x ast.Expr) ast.Expr {
 }
 
 // optAny boxes a T? value as untyped (Opt), a leaf's *C as rbPtrAny does (decision 360).
-func (c *Compiler) optAny(code ast.Expr, t Type) ast.Expr { return c.optAnyX(leaf(goRender(code)), t) }
+func (c *Compiler) optAny(code ast.Expr, t Type) ast.Expr { return c.optAnyX(code, t) }
 
 // optAnyX is optAny around x.
 func (c *Compiler) optAnyX(x ast.Expr, t Type) ast.Expr {

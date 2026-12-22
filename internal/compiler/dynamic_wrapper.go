@@ -14,22 +14,22 @@ import (
 )
 
 // nilKernelBody is the wrapper body for nil held untyped calling a public Kernel/Object method (`nil.should`): nil has no Go methods to assert.
-func (c *Compiler) nilKernelBody(name string) string {
+func (c *Compiler) nilKernelBody(name string) []ast.Stmt {
 	obj := c.classes["Object"]
 	e := obj.lookup(name)
 	if e == nil || e.M.Private || e.M.generic() || e.M.Block != nil || name == "initialize" {
-		return ""
+		return nil
 	}
 	return c.dynWrapperBodyOrWarn(obj, e, name)
 }
 
 // privateKernelBody is nilKernelBody for a private Kernel function (`format`, `Integer`): the body a receiverless-style call
 // (`method(:format)`, `send`) on nil, a bare Object or a Proc runs (decision 141).
-func (c *Compiler) privateKernelBody(name string) string {
+func (c *Compiler) privateKernelBody(name string) []ast.Stmt {
 	obj := c.classes["Object"]
 	e := obj.lookup(name)
 	if e == nil || !e.M.Private || e.M.generic() || e.M.Block != nil || name == "initialize" || rubyPrivate[name] {
-		return ""
+		return nil
 	}
 	return c.dynWrapperBodyOrWarn(obj, e, name)
 }
@@ -39,7 +39,7 @@ type dynWrapper struct {
 	cls     *Class
 	e       *entry
 	private bool
-	body    string
+	body    []ast.Stmt
 }
 
 // dynArm is a wrapper body shared by the classes in ids: self is recv
@@ -47,9 +47,10 @@ type dynWrapper struct {
 type dynArm struct {
 	ids     []string
 	iface   string
-	body    string
+	body    []ast.Stmt
 	private bool
 	members []dynWrapper
+	undo    func() // restores members[0]'s body, which a one-member arm emits as its own wrapper
 }
 
 // seqNames are the whole-array methods a dynamic call answers through the untyped view (decision 236), by the helper
@@ -139,28 +140,28 @@ func (c *Compiler) dynWrappers(name string) ([]dynWrapper, []*dynArm) {
 		if e != nil {
 			w.body = c.dynWrapperBodyOrWarn(cls, e, name)
 		}
-		if w.body == "" {
+		if len(w.body) == 0 {
 			if cls.isStruct() && cls.lookup(name) != nil {
 				bare = append(bare, cls)
 			}
 			continue
 		}
-		w.body = c.freeCall(cls, e, w.body)
+		c.freeCall(cls, e, w.body)
 		ws = append(ws, w)
 	}
 	asserted := c.dynAsserted(name)
 	for _, w := range ws {
 		// the owner joins its subclasses' arm unless Go reaches the wrapper by method, on it or promoted to a class below that has none (decision 505)
 		ownerArm := w.cls == w.e.Owner && !asserted && !slices.ContainsFunc(bare, func(b *Class) bool { return b.isSubclassOf(w.cls) })
-		iface, body, ok := c.dynShareable(w, name, ownerArm)
+		iface, undo, ok := c.dynShareable(w, name, ownerArm)
 		if !ok {
 			own = append(own, w)
 			continue
 		}
-		key := fmt.Sprintf("%t\x00%s\x00%s", w.private, iface, body)
+		key := fmt.Sprintf("%t\x00%s\x00%s", w.private, iface, stmtsKey(w.body))
 		a := arms[key]
 		if a == nil {
-			a = &dynArm{iface: iface, body: body, private: w.private}
+			a = &dynArm{iface: iface, body: w.body, private: w.private, undo: undo}
 			arms[key] = a
 			keys = append(keys, key)
 		}
@@ -172,6 +173,7 @@ func (c *Compiler) dynWrappers(name string) ([]dynWrapper, []*dynArm) {
 		if a := arms[k]; len(a.members) > 1 {
 			shared = append(shared, a)
 		} else {
+			a.undo()
 			own = append(own, a.members[0])
 		}
 	}
@@ -188,25 +190,40 @@ func (c *Compiler) dynAsserted(name string) bool {
 // literal naming the method, which would keep the forwarder on every reached class (decision 121). Only a
 // universal owner: a named constraint's free func (`Module_Name[ModuleI]`) is not the method a metaclass's
 // synth `Name()` overrides in Go, and a module constraint (`Comparable_Self[Self]`) needs the concrete class.
-func (c *Compiler) freeCall(cls *Class, e *entry, body string) string {
-	call := "self." + e.M.GoName + "("
-	if !strings.Contains(body, call) || c.isDirectMethod(e.M) {
-		return body
+func (c *Compiler) freeCall(cls *Class, e *entry, body []ast.Stmt) {
+	var calls []*ast.CallExpr
+	walkStmts(body, false, func(n ast.Node) {
+		if call, ok := n.(*ast.CallExpr); ok && selfMethod(call, e.M.GoName) != nil {
+			calls = append(calls, call)
+		}
+	})
+	if len(calls) == 0 || c.isDirectMethod(e.M) {
+		return
 	}
 	targ := "any"
 	if !e.Owner.universal {
 		targ = c.ownerIface(cls, e)
 		if targ == "" {
-			return body
+			return
 		}
 	}
-	if c.plainSelf(e.M) {
-		targ = ""
-	} else {
-		targ = "[" + targ + "]"
+	fun := ast.Expr(id(freeFuncName(e.M)))
+	if !c.plainSelf(e.M) {
+		fun = &ast.IndexExpr{X: fun, Index: typeX(targ)}
 	}
-	body = strings.ReplaceAll(body, call, freeFuncName(e.M)+targ+"(self, ")
-	return strings.ReplaceAll(body, "(self, )", "(self)")
+	for _, call := range calls {
+		call.Fun, call.Args = fun, append([]ast.Expr{call.Fun.(*ast.SelectorExpr).X}, call.Args...)
+	}
+}
+
+// selfMethod is the self of a call self.name(...), or nil.
+func selfMethod(call *ast.CallExpr, name string) *ast.Ident {
+	if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == name {
+		if x, ok := sel.X.(*ast.Ident); ok && x.Name == "self" {
+			return x
+		}
+	}
+	return nil
 }
 
 // ownerIface is the interface a struct class's wrapper instantiates an inherited class body with, as its forwarder
@@ -245,64 +262,139 @@ func (c *Compiler) re(pattern string) *regexp.Regexp {
 // dynShareable is w's body with nothing particular to its class, and the
 // interface its self must satisfy: a struct class (it has a _ClassID) reaching
 // a prelude or generated method whose body only calls that method on self, or passes self
-// to a universal owner's free func, whose Self is any.
-func (c *Compiler) dynShareable(w dynWrapper, name string, ownerArm bool) (iface, body string, ok bool) {
+// to a universal owner's free func, whose Self is any. It edits w.body in place; undo restores it.
+func (c *Compiler) dynShareable(w dynWrapper, name string, ownerArm bool) (iface string, undo func(), ok bool) {
 	cls, e := w.cls, w.e
 	if !c.shareableClass(w, name) {
-		return "", "", false
+		return "", nil, false
 	}
-	body = w.body
+	body := w.body
+	s := &shareScan{consumed: map[*ast.Ident]bool{}}
 	if e.Owner.universal {
-		body = unboxLeafSelf(cls, body)
-		for _, t := range []string{c.goType(TClass{C: cls}), c.recvType(cls)} {
-			body = strings.ReplaceAll(body, "["+t+"](self", "[any](self")
+		if u := unboxLeafSelf(cls, body); u != nil {
+			s.undos = append(s.undos, u)
 		}
 	}
-	rest := strings.ReplaceAll(body, "[any](self", "")
-	// a plain free func of the owner (its overloads too: Kernel___Sleep0) takes self as any or the owner's interface (decision 210)
-	plainLit := e.Owner.Name + "_"
-	plainMatch := func(s string) bool { _, n := cutPlainSelf(s, plainLit, false); return n > 0 }
-	plainCut := func(s string) string { out, _ := cutPlainSelf(s, plainLit, true); return out }
-	if regexp.QuoteMeta(e.Owner.Name) != e.Owner.Name { // never for a Ruby constant; keeps the regexp's meaning if a name ever carries metacharacters
-		plain := c.re(`\b` + e.Owner.Name + `_\w+\(self\b`)
-		plainMatch = plain.MatchString
-		plainCut = func(s string) string { return plain.ReplaceAllString(s, "") }
-	}
+	walkStmts(body, false, func(n ast.Node) {
+		if call, ok := n.(*ast.CallExpr); ok {
+			s.calls = append(s.calls, call)
+		}
+	})
 	if e.Owner.universal {
-		rest = plainCut(rest)
+		s.anyTypeArg(c.goType(TClass{C: cls}))
+		s.anyTypeArg(c.recvType(cls))
 	}
-	if oi := c.ownerIface(cls, e); oi != "" && (strings.Contains(rest, "["+oi+"](self") || plainMatch(rest)) {
-		iface, rest = oi, plainCut(strings.ReplaceAll(rest, "["+oi+"](self", "")) // self is recv asserted to the owner's interface
-	} else if oi == "" && !e.Owner.universal && !e.Owner.IsModule && e.Owner.isStruct() && len(e.Owner.TypeParams) == 0 && c.plainSelf(e.M) && plainMatch(rest) {
+	s.cut(func(call *ast.CallExpr) bool { return typeArg(call) == "any" })
+	// a plain free func of the owner (its overloads too: Kernel___Sleep0) takes self as any or the owner's interface (decision 210)
+	plain := func(call *ast.CallExpr) bool { return plainOwnerFunc(call.Fun, e.Owner.Name+"_") }
+	if e.Owner.universal {
+		s.cut(plain)
+	}
+	if oi := c.ownerIface(cls, e); oi != "" && (s.cut(func(call *ast.CallExpr) bool { return typeArg(call) == goRender(typeX(oi)) }) || s.cut(plain)) {
+		iface = oi // self is recv asserted to the owner's interface
+		s.cut(plain)
+	} else if oi == "" && !e.Owner.universal && !e.Owner.IsModule && e.Owner.isStruct() && len(e.Owner.TypeParams) == 0 && c.plainSelf(e.M) && s.cut(plain) {
 		// a class object's body already calls the owner's plain func (Module_ConstGet(self, ...)): the same text serves every metaclass
-		iface, rest = e.Owner.objType(), plainCut(rest)
+		iface = e.Owner.objType()
 	}
-	if mod := e.Owner; iface == "" && c.moduleArm(cls, e) {
+	if mod := e.Owner; iface == "" && c.moduleArm(cls, e) && s.instAt(freeFuncName(e.M), &ast.IndexExpr{X: goExpr(mod.selfName()), Index: ast.NewIdent("any")}) {
 		// a module method's body over the constraint itself (decision 208), the same for every includer (decision
 		// 234): self asserted to the constraint. Dispatched or not: a private one was a wrapper on each includer, and an
 		// instantiation of the module's body per includer's interface (decision 485)
-		inst := c.re(`\b` + regexp.QuoteMeta(freeFuncName(e.M)) + `\[[^\]]*\]\(self\b`)
-		if inst.MatchString(body) {
-			cons := ast.Expr(&ast.IndexExpr{X: goExpr(mod.selfName()), Index: ast.NewIdent("any")})
-			body = inst.ReplaceAllString(body, freeFuncName(e.M)+"["+goRender(cons)+"](self")
-			iface, rest = goRender(cons), inst.ReplaceAllString(rest, "")
-		}
+		iface = mod.selfName() + "[any]"
 	}
-	call := "self." + e.M.GoName + "("
-	if !w.private && iface == "" && strings.Contains(rest, call) {
+	if !w.private && iface == "" && s.cutRecv(e.M.GoName) {
 		env := composeEnv(e.Env, nil)
 		env["Self"] = c.selfTypeFor(*e, cls)
 		ps, ret := c.sig(e.M, env)
 		iface = fmt.Sprintf("interface{ %s(%s) %s }", e.M.GoName, ps, ret)
-		rest = strings.ReplaceAll(rest, call, "")
 	}
 	names := c.re(`\b` + regexp.QuoteMeta(cls.Name) + `(I|_Meta|_class)?\b`) // the class's own Go names, not a substring (rbArity holds an A)
 	// an owner's own wrapper is a Go method promoted to every struct below it, compiled per class and never called: its body names it only as its subclasses' bodies do, so it shares their arm (decision 505); Module's `<=>` too, though Go asserts DynOp_cmp, as rbCmpFailed answers a class object without it (decision 506)
-	ownName := !ownerArm && !c.moduleCmp(e.M) && strings.Contains(body+iface, cls.Name) && names.MatchString(body+iface)
-	if strings.Contains(rest, "self") && selfIdent.MatchString(rest) || ownName {
-		return "", "", false
+	ownName := !ownerArm && !c.moduleCmp(e.M) && (anyText(body, names.MatchString) || names.MatchString(iface))
+	if s.selfLeft(body) || ownName {
+		s.undo()
+		return "", nil, false
 	}
-	return iface, body, true
+	return iface, s.undo, true
+}
+
+// shareScan is dynShareable's walk of a body: its calls, the selfs a sharing pattern takes, and the edits made.
+type shareScan struct {
+	calls    []*ast.CallExpr
+	consumed map[*ast.Ident]bool
+	undos    []func()
+}
+
+func (s *shareScan) undo() {
+	for i := len(s.undos) - 1; i >= 0; i-- {
+		s.undos[i]()
+	}
+}
+
+// cut takes the self of each call match holds for whose first argument starts with a self not yet taken.
+func (s *shareScan) cut(match func(*ast.CallExpr) bool) (hit bool) {
+	for _, call := range s.calls {
+		if self := selfFirst(call); self != nil && !s.consumed[self] && match(call) {
+			s.consumed[self], hit = true, true
+		}
+	}
+	return hit
+}
+
+// cutRecv takes the receiver of each self.name(...) not yet taken.
+func (s *shareScan) cutRecv(name string) (hit bool) {
+	for _, call := range s.calls {
+		if self := selfMethod(call, name); self != nil && !s.consumed[self] {
+			s.consumed[self], hit = true, true
+		}
+	}
+	return hit
+}
+
+// anyTypeArg makes each F[t](self...) F[any](self...).
+func (s *shareScan) anyTypeArg(t string) {
+	t = goRender(typeX(t))
+	for _, call := range s.calls {
+		if typeArg(call) == t {
+			ix := call.Fun.(*ast.IndexExpr)
+			old := ix.Index
+			ix.Index = id("any")
+			s.undos = append(s.undos, func() { ix.Index = old })
+		}
+	}
+}
+
+// instAt makes each free[...](self...) free[cons](self...), taking its self.
+func (s *shareScan) instAt(free string, cons ast.Expr) (hit bool) {
+	for _, call := range s.calls {
+		if x, ok := instOf(call, free); ok && selfFirst(call) != nil {
+			old := call.Fun
+			call.Fun = &ast.IndexExpr{X: x, Index: cons}
+			s.undos = append(s.undos, func() { call.Fun = old })
+			s.consumed[selfFirst(call)], hit = true, true
+		}
+	}
+	return hit
+}
+
+// selfLeft: body still names self where no pattern took it (a literal or comment saying self counts, as in its text).
+func (s *shareScan) selfLeft(body []ast.Stmt) bool {
+	left := anyText(body, func(t string) bool { return t != "self" && selfIdent.MatchString(t) })
+	walkStmts(body, false, func(n ast.Node) {
+		if x, ok := n.(*ast.Ident); ok && x.Name == "self" && !s.consumed[x] {
+			left = true
+		}
+	})
+	return left
+}
+
+// typeArg is the rendered type argument of a call F[T](self...), "" for any other call.
+func typeArg(call *ast.CallExpr) string {
+	if ix, ok := call.Fun.(*ast.IndexExpr); ok && selfFirst(call) != nil {
+		return goRender(ix.Index)
+	}
+	return ""
 }
 
 // moduleArm reports a module method whose wrapper body can take the module's constraint as Self, the same for every
@@ -315,51 +407,188 @@ func (c *Compiler) moduleArm(cls *Class, e *entry) bool {
 	return c.dispatchable(mod, e.M) || !sigMentions(e.M, cls) && !c.constraintNamesSelf(mod)
 }
 
-// cutPlainSelf is `\b<lit>\w+\(self\b` removed from s (build) and counted, without the regexp engine: the bodies are scanned once per wrapper.
-func cutPlainSelf(s, lit string, build bool) (string, int) {
-	var out strings.Builder
-	n, last := 0, 0
-	for from := 0; ; {
-		k := strings.Index(s[from:], lit)
-		if k < 0 {
-			break
-		}
-		k += from
-		from = k + 1
-		if k > 0 && isASCIIWord(s[k-1]) {
-			continue // \b before the owner's name
-		}
-		j := k + len(lit)
-		for j < len(s) && isASCIIWord(s[j]) {
-			j++
-		}
-		if j == k+len(lit) || !strings.HasPrefix(s[j:], "(self") {
-			continue
-		}
-		e := j + len("(self")
-		if e < len(s) && isASCIIWord(s[e]) {
-			continue // \b after self
-		}
-		if build {
-			out.WriteString(s[last:k])
-		}
-		n++
-		last, from = e, e
+// selfFirst is the self a call's first argument starts with (F(self, ...), F(self.x)), or nil.
+func selfFirst(call *ast.CallExpr) *ast.Ident {
+	if len(call.Args) == 0 {
+		return nil
 	}
-	if !build || n == 0 {
-		return s, n
+	x := call.Args[0]
+	for {
+		switch y := x.(type) {
+		case *ast.Ident:
+			if y.Name == "self" {
+				return y
+			}
+			return nil
+		case *ast.SelectorExpr:
+			x = y.X
+		case *ast.CallExpr:
+			x = y.Fun
+		case *ast.IndexExpr:
+			x = y.X
+		case *ast.IndexListExpr:
+			x = y.X
+		case *ast.SliceExpr:
+			x = y.X
+		case *ast.TypeAssertExpr:
+			x = y.X
+		case *ast.BinaryExpr:
+			x = y.X
+		default:
+			return nil
+		}
 	}
-	out.WriteString(s[last:])
-	return out.String(), n
 }
 
-// unboxLeafSelf: self is never nil, so a leaf's `-> self` needs no rbPtrAny and shares one [any] arm (decision 398).
-func unboxLeafSelf(cls *Class, body string) string {
-	box := "return rbPtrAny[" + cls.Name + "]("
-	if i := strings.Index(body, box); cls.leaf() && i >= 0 && strings.HasSuffix(body, "[*"+cls.Name+"](self))\n") && strings.Count(body[i:], "\n") == 1 {
-		return body[:i] + "return " + body[i+len(box):len(body)-2] + "\n"
+// plainOwnerFunc: fun names lit followed by one or more word characters (Kernel_Sleep for lit Kernel_).
+func plainOwnerFunc(fun ast.Expr, lit string) bool {
+	var name string
+	switch f := fun.(type) {
+	case *ast.Ident:
+		name = f.Name
+	case *ast.SelectorExpr:
+		name = f.Sel.Name
 	}
-	return body
+	rest, ok := strings.CutPrefix(name, lit)
+	if !ok || rest == "" {
+		return false
+	}
+	for i := range len(rest) {
+		if !isASCIIWord(rest[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// instOf is the name node of a call free[A, ...](...) whose type arguments hold no brackets.
+func instOf(call *ast.CallExpr, free string) (ast.Expr, bool) {
+	var x ast.Expr
+	var idx []ast.Expr
+	switch f := call.Fun.(type) {
+	case *ast.IndexExpr:
+		x, idx = f.X, []ast.Expr{f.Index}
+	case *ast.IndexListExpr:
+		x, idx = f.X, f.Indices
+	default:
+		return nil, false
+	}
+	if n, ok := x.(*ast.Ident); !ok || n.Name != free {
+		return nil, false
+	}
+	for _, t := range idx {
+		if strings.Contains(goRender(t), "]") {
+			return nil, false
+		}
+	}
+	return x, true
+}
+
+// unboxLeafSelf: self is never nil, so a leaf's `-> self` needs no rbPtrAny and shares one [any] arm (decision 398); nil when no edit.
+func unboxLeafSelf(cls *Class, body []ast.Stmt) func() {
+	if !cls.leaf() || len(body) == 0 {
+		return nil
+	}
+	ret, ok := body[len(body)-1].(*ast.ReturnStmt)
+	if !ok || len(ret.Results) != 1 {
+		return nil
+	}
+	box, ok := ret.Results[0].(*ast.CallExpr)
+	if !ok || len(box.Args) != 1 || box.Ellipsis.IsValid() {
+		return nil
+	}
+	if f, ok := box.Fun.(*ast.IndexExpr); !ok || !isIdent(f.X, "rbPtrAny") || !isIdent(f.Index, cls.Name) {
+		return nil
+	}
+	in, ok := box.Args[0].(*ast.CallExpr)
+	if !ok || len(in.Args) != 1 || in.Ellipsis.IsValid() || !isIdent(in.Args[0], "self") {
+		return nil
+	}
+	if f, ok := in.Fun.(*ast.IndexExpr); !ok {
+		return nil
+	} else if star, ok := f.Index.(*ast.StarExpr); !ok || !isIdent(star.X, cls.Name) {
+		return nil
+	}
+	ret.Results[0] = in
+	return func() { ret.Results[0] = box }
+}
+
+// walkStmts calls fn on every node of list (func literal bodies unless skipFuncs): ast.Inspect panics on commentStmt, notedStmt, leadStmt.
+func walkStmts(list []ast.Stmt, skipFuncs bool, fn func(ast.Node)) {
+	for _, s := range list {
+		walkGo(s, skipFuncs, fn)
+	}
+}
+
+func walkGo(n ast.Node, skipFuncs bool, fn func(ast.Node)) {
+	ast.Inspect(n, func(x ast.Node) bool {
+		if x == nil {
+			return false
+		}
+		fn(x)
+		switch x := x.(type) {
+		case *commentStmt:
+			return false
+		case *notedStmt:
+			walkGo(x.Stmt, skipFuncs, fn)
+			return false
+		case *leadStmt:
+			walkGo(x.Stmt, skipFuncs, fn)
+			return false
+		case *ast.FuncLit:
+			if !skipFuncs {
+				walkGo(x.Type, skipFuncs, fn)
+				walkGo(x.Body, skipFuncs, fn)
+			}
+			return false
+		case *ast.BlockStmt:
+			walkStmts(x.List, skipFuncs, fn)
+			return false
+		case *ast.CaseClause:
+			for _, e := range x.List {
+				walkGo(e, skipFuncs, fn)
+			}
+			walkStmts(x.Body, skipFuncs, fn)
+			return false
+		case *ast.LabeledStmt:
+			walkGo(x.Label, skipFuncs, fn)
+			walkGo(x.Stmt, skipFuncs, fn)
+			return false
+		}
+		return true
+	})
+}
+
+// anyText reports whether pred holds for a name, literal or comment of list: what a scan of its text would see.
+func anyText(list []ast.Stmt, pred func(string) bool) bool {
+	hit := false
+	walkStmts(list, false, func(n ast.Node) {
+		if hit {
+			return
+		}
+		switch n := n.(type) {
+		case *ast.Ident:
+			hit = pred(n.Name)
+		case *ast.BasicLit:
+			hit = pred(n.Value)
+		case *commentStmt:
+			hit = pred(n.text)
+		case *notedStmt:
+			hit = pred(n.note)
+		case *leadStmt:
+			hit = slices.ContainsFunc(n.lead, pred)
+		}
+	})
+	return hit
+}
+
+// stmtsKey is list as printed: the text two wrapper bodies share an arm by.
+func stmtsKey(list []ast.Stmt) string {
+	out, err := printBody(list, 4*stmtsSize(list)+8)
+	if err != nil {
+		panic(fmt.Sprintf("rugaroo: printing a wrapper body: %v", err))
+	}
+	return out
 }
 
 // shareableClass: a struct class, or a generic class whose wrapper body is a universal owner's naming none of its type
@@ -395,11 +624,11 @@ func dynArms(arms []*dynArm) []ast.Stmt {
 	}
 	recv, self, ok, cid := id("recv"), id("self"), id("ok"), id("id")
 	arm := func(a *dynArm) []ast.Stmt {
-		body := textStmts(a.body)
+		body := a.body
 		switch {
 		case a.iface != "":
 			return []ast.Stmt{ifThen(define(xs(self, ok), &ast.TypeAssertExpr{X: recv, Type: typeX(a.iface)}), ok, body...)}
-		case selfIdent.MatchString(a.body):
+		case anyText(body, selfIdent.MatchString):
 			return append([]ast.Stmt{define(xs(self), recv)}, body...)
 		}
 		return body
@@ -424,7 +653,7 @@ func dynArms(arms []*dynArm) []ast.Stmt {
 // dynWrapperBodyOrWarn is cls's wrapper body for e, or "" with a warning
 // when its types cannot cross `any`: calling it dynamically raises
 // NoMethodError.
-func (c *Compiler) dynWrapperBodyOrWarn(cls *Class, e *entry, name string) (body string) {
+func (c *Compiler) dynWrapperBodyOrWarn(cls *Class, e *entry, name string) (body []ast.Stmt) {
 	defer func() {
 		if r := recover(); r != nil {
 			ce, ok := r.(compileError)
@@ -433,20 +662,20 @@ func (c *Compiler) dynWrapperBodyOrWarn(cls *Class, e *entry, name string) (body
 			}
 			if ce.proof && c.strMut != nil { // a mutable String parameter a dynamic call would bind a plain String to: code D, never a wrapper that raises
 				if c.dynEvery { // eager: refused only if pruning keeps the wrapper
-					body = c.strDynLateBody(c.strDynErr(e.M, "it is called on an untyped receiver"))
+					body = textStmts(c.strDynLateBody(c.strDynErr(e.M, "it is called on an untyped receiver")))
 					return
 				}
 				c.strDynRefuse(e.M, "it is called on an untyped receiver")
 			}
 			c.warn(nil, nil, "%s#%s cannot be called dynamically: %s", cls.RubyName, name, ce.Error())
-			body = ""
+			body = nil
 		}
 	}()
 	return c.dynWrapperBody(cls, e)
 }
 
 // emitDynWrapper emits cls's DynName (_DynName for a private method).
-func (c *Compiler) emitDynWrapper(cls *Class, e *entry, name string, private bool, body string) {
+func (c *Compiler) emitDynWrapper(cls *Class, e *entry, name string, private bool, body []ast.Stmt) {
 	prefix := "Dyn"
 	if private {
 		prefix = "_Dyn"
@@ -454,30 +683,32 @@ func (c *Compiler) emitDynWrapper(cls *Class, e *entry, name string, private boo
 	if cls.RubyName == "Boolean" {
 		body = c.boolMarkerBody(name, prefix, body)
 	}
-	c.funcDecl(funcHead("(self "+c.recvType(cls)+")", prefix+goMethodName(name), "", "args ...any", "any"), textBody(body))
+	c.funcDecl(funcHead("(self "+c.recvType(cls)+")", prefix+goMethodName(name), "", "args ...any", "any"), nodesBody(body...))
 	c.dynWrapped[cls] = append(c.dynWrapped[cls], dynWrapped{name: name, goName: prefix + goMethodName(name), own: !e.M.File.isPrelude()})
 }
 
 // boolMarkerBody is Boolean's wrapper body for name when the program reopens TrueClass or FalseClass with it: true and
 // false answer their own class's method, as a static call does (markerCall, decision 241), not Object's (Homebrew's
 // `false.present?` through an untyped value was true; decision 291).
-func (c *Compiler) boolMarkerBody(name, prefix, body string) string {
-	var b strings.Builder
+func (c *Compiler) boolMarkerBody(name, prefix string, body []ast.Stmt) []ast.Stmt {
+	var out []ast.Stmt
 	for _, side := range []struct {
-		cls, cond string
-	}{{"TrueClass", "self"}, {"FalseClass", "!self"}} {
+		cls  string
+		cond ast.Expr
+	}{{"TrueClass", id("self")}, {"FalseClass", notX(id("self"))}} {
 		k := c.classes[side.cls]
 		if k == nil {
 			continue
 		}
 		if m := k.Methods[name]; m != nil && m.File != nil && !m.File.isPrelude() {
-			fmt.Fprintf(&b, "\tif %s {\n\t\treturn (*%s)(nil).%s%s(args...)\n\t}\n", side.cond, k.Name, prefix, goMethodName(name))
+			nilOf := callOf(&ast.ParenExpr{X: &ast.StarExpr{X: id(k.Name)}}, id("nil"))
+			out = append(out, ifThen(nil, side.cond, retX(spreadCall(selX(nilOf, prefix+goMethodName(name)), id("args")))))
 		}
 	}
-	return b.String() + body
+	return append(out, body...)
 }
 
-func (c *Compiler) dynWrapperBody(cls *Class, e *entry) string {
+func (c *Compiler) dynWrapperBody(cls *Class, e *entry) []ast.Stmt {
 	m := e.M
 	file := cls.File
 	if m.File != nil {
@@ -510,7 +741,7 @@ func (c *Compiler) dynWrapperBody(cls *Class, e *entry) string {
 	env["Self"] = recv.typ
 	cls.containerEnv(env)
 	c.emitDynCall(f, e, recv, env, true)
-	return f.buf.String()
+	return textStmts(f.buf.String()) // gen's statement tree still holds text leaves, which the wrapper's analyses cannot see into
 }
 
 // emitDynCall emits a call to e from an `args ...any` list: MRI's arity check, each argument converted (TypeError), then the typed call, one arm per count of optional arguments; mix adds the numeric coercion arms, which name the receiver `self`.
@@ -560,7 +791,7 @@ func (c *Compiler) emitDynCall(f *fctx, e *entry, recv expr, env map[string]Type
 	}
 	if m.Name == "<=>" && len(m.Params) == 1 && req == 1 {
 		if t, ok := subst(m.Params[0].Type, env).(TClass); ok { // MRI's <=> answers nil for an incomparable argument
-			f.openIf(&ast.ExprStmt{X: leaf("_, ok := rbConv[" + c.goType(t) + "](args[0])")}, &ast.UnaryExpr{Op: token.NOT, X: ast.NewIdent("ok")})
+			f.openIf(convOK(c.goType(t)), &ast.UnaryExpr{Op: token.NOT, X: ast.NewIdent("ok")})
 			f.emitStmtIn("\t", &ast.ReturnStmt{Results: []ast.Expr{ast.NewIdent("nil")}})
 			f.emit("}")
 		}
@@ -704,7 +935,7 @@ func (c *Compiler) dynClassOverloads(f *fctx, e *entry, recv expr, req, opt int)
 			f.openIf(nil, &ast.BinaryExpr{X: goCall("len", "", ast.NewIdent("args")), Op: token.GTR, Y: intLit("0")})
 			f.indent++
 		}
-		f.openIf(&ast.ExprStmt{X: leaf("x, ok := " + goRender(c.dynClassTest(t)))}, ast.NewIdent("ok"))
+		f.openIf(define(xs(id("x"), id("ok")), c.dynClassTest(t)), ast.NewIdent("ok"))
 		f.indent++
 		nodes := []parser.Node{&exprNode{e: expr{x: ast.NewIdent("x"), typ: t}}}
 		for i := 1; i < len(tw.Params); i++ {
@@ -736,6 +967,11 @@ func (c *Compiler) dynClassOverloads(f *fctx, e *entry, recv expr, req, opt int)
 			f.emit("}")
 		}
 	}
+}
+
+// convOK is `_, ok := rbConv[goType](args[0])`.
+func convOK(goType string) ast.Stmt {
+	return define(xs(id("_"), id("ok")), callOf(&ast.IndexExpr{X: id("rbConv"), Index: typeX(goType)}, &ast.IndexExpr{X: id("args"), Index: intLit("0")}))
 }
 
 // dynClassTest is the Go test that args[0] is a t, for an overload picked by class: a generic instantiation converts
@@ -781,9 +1017,9 @@ func (c *Compiler) dynNumericMix(f *fctx, e *entry, env map[string]Type) {
 	var ret ast.Expr
 	switch {
 	case m.Owner == c.classes["Comparable"]:
-		args := make([]string, len(m.Params))
+		args := make([]ast.Expr, len(m.Params))
 		for i := range args {
-			args[i] = goRender(c.dynArg(TAny{}, i))
+			args[i] = c.dynArg(TAny{}, i)
 		}
 		cond, ret = callOf(ast.NewIdent("rbNumOther"), ast.NewIdent("self"), ast.NewIdent("args")), f.rbNumCall(nil, m, ast.NewIdent("self"), args).x
 	case isClass(env["Self"], "Integer") && !slices.ContainsFunc(m.Params, func(p Param) bool { return !isNumeric(subst(p.Type, env)) }):
@@ -841,7 +1077,7 @@ func (c *Compiler) dynNumericTower(f *fctx, cls *Class, e *entry, env map[string
 	if !towerOps[m.Name] && !c.ownCoerce() {
 		return
 	}
-	f.openIf(&ast.ExprStmt{X: leaf("_, ok := rbConv[" + c.goType(TClass{C: cls}) + "](args[0])")}, &ast.UnaryExpr{Op: token.NOT, X: ast.NewIdent("ok")})
+	f.openIf(convOK(c.goType(TClass{C: cls})), &ast.UnaryExpr{Op: token.NOT, X: ast.NewIdent("ok")})
 	gn := "Dyn" + c.dynGoName(m.Name)
 	if towerOps[m.Name] {
 		f.emitStmtIn("\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("x"), ast.NewIdent("y"), ast.NewIdent("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("rbNumCoerce", "", ast.NewIdent("self"), &ast.IndexExpr{X: ast.NewIdent("args"), Index: intLit("0")})}}, Cond: ast.NewIdent("ok"), Body: &ast.BlockStmt{}})
@@ -875,7 +1111,7 @@ func (c *Compiler) emitHashKeyMiss(f *fctx, m *Method, env map[string]Type, req 
 	if m.Name == "[]" {
 		miss = "rbUnbox(Opt(Hash_Default[" + c.goType(env["K"]) + ", " + c.goType(env["V"]) + "](self)))"
 	}
-	f.openIf(&ast.ExprStmt{X: leaf("_, ok := rbConv[" + c.goType(t) + "](args[0])")}, &ast.UnaryExpr{Op: token.NOT, X: ast.NewIdent("ok")})
+	f.openIf(convOK(c.goType(t)), &ast.UnaryExpr{Op: token.NOT, X: ast.NewIdent("ok")})
 	f.emitStmtIn("\t", &ast.ReturnStmt{Results: []ast.Expr{goExpr(miss)}})
 	f.emit("}")
 }
@@ -965,8 +1201,8 @@ func (c *Compiler) emitDynPostCall(f *fctx, e *entry, recv expr, env map[string]
 		maxArgs = -1
 	}
 	f.exprStmt(goCall("rbArity", "", goCall("len", "", ast.NewIdent("args")), intLit(strconv.Itoa(len(lead)+len(post))), intLit(strconv.Itoa(maxArgs))))
-	arg := func(t Type, idx string) parser.Node {
-		code := ast.Expr(&ast.IndexExpr{X: ast.NewIdent("args"), Index: goExpr(idx)})
+	arg := func(t Type, idx ast.Expr) parser.Node {
+		code := ast.Expr(&ast.IndexExpr{X: ast.NewIdent("args"), Index: idx})
 		if !isAny(t) {
 			code = callOf(&ast.IndexExpr{X: ast.NewIdent("rbAs"), Index: goExpr(c.goType(t))}, code, strLit(t.String()))
 		}
@@ -974,19 +1210,20 @@ func (c *Compiler) emitDynPostCall(f *fctx, e *entry, recv expr, env map[string]
 	}
 	nodes := make([]parser.Node, 0, len(m.Params))
 	for i, p := range lead {
-		nodes = append(nodes, arg(subst(p.Type, env), strconv.Itoa(i)))
+		nodes = append(nodes, arg(subst(p.Type, env), intLit(strconv.Itoa(i))))
 	}
 	if rest != nil {
 		t := subst(rest.Type, env)
-		code := goExpr(fmt.Sprintf("rbRest[%s](args[:len(args)-%d], %d, %q)", c.goType(t), len(post), len(lead), t.String()))
+		end := binX(goCall("len", "", id("args")), token.SUB, intLit(strconv.Itoa(len(post))))
+		code := ast.Expr(callOf(&ast.IndexExpr{X: id("rbRest"), Index: typeX(c.goType(t))}, &ast.SliceExpr{X: id("args"), High: end}, intLit(strconv.Itoa(len(lead))), strLit(t.String())))
 		if isAny(t) {
-			code = goExpr(fmt.Sprintf("args[%d:len(args)-%d]", len(lead), len(post)))
+			code = &ast.SliceExpr{X: id("args"), Low: intLit(strconv.Itoa(len(lead))), High: end}
 		}
 		code = &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: goExpr(c.goType(t))}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: code}}}}}
 		nodes = append(nodes, &parser.SplatNode{Expression: &exprNode{e: expr{x: code, typ: TClass{C: c.classes["Array"], Args: []Type{t}}}}})
 	}
 	for j, p := range post {
-		nodes = append(nodes, arg(subst(p.Type, env), fmt.Sprintf("len(args)-%d", len(post)-j)))
+		nodes = append(nodes, arg(subst(p.Type, env), binX(goCall("len", "", id("args")), token.SUB, intLit(strconv.Itoa(len(post)-j)))))
 	}
 	f.emitDynReturn(f.callEntry(&parser.NilNode{}, e, recv, nodes, nil))
 	return true

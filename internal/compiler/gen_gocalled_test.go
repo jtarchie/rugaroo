@@ -5,7 +5,6 @@ import (
 	"os"
 	"regexp"
 	"slices"
-	"strings"
 	"testing"
 	"testing/quick"
 )
@@ -21,26 +20,6 @@ func sameGoSelectorPairs(src []byte) bool {
 		want = append(want, [2]string{string(m[1]), string(m[2])})
 	}
 	return slices.Equal(got, want)
-}
-
-// cutPlainSelf must equal the regexp it replaced, on random text over an alphabet that hits every boundary rule.
-func TestCutPlainSelfMatchesRegexp(t *testing.T) {
-	t.Parallel()
-	re := regexp.MustCompile(`\bK_\w+\(self\b`)
-	words := []string{"K_", "K_a", "K_ab(self", "(self", "self", ")", " ", "_", "9", "xK_", "(selfx", "(self)", "K__z(self,", "[any](self"}
-	err := quick.Check(func(idx []uint8) bool {
-		var b strings.Builder
-		for _, i := range idx {
-			b.WriteString(words[int(i)%len(words)])
-		}
-		s := b.String()
-		got, n := cutPlainSelf(s, "K_", true)
-		_, m := cutPlainSelf(s, "K_", false)
-		return got == re.ReplaceAllString(s, "") && (n > 0) == re.MatchString(s) && m == n
-	}, &quick.Config{MaxCount: 50000})
-	if err != nil {
-		t.Error(err)
-	}
 }
 
 // goSelectorCalls must find what the regexp it replaced found, on the real prelude and on random text over the scanner's alphabet.

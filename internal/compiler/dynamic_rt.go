@@ -120,10 +120,10 @@ func (c *Compiler) emitDelegateObj() {
 			continue
 		}
 		body := c.dynWrapperBodyOrWarn(cls, e, "__getobj__")
-		if body == "" {
+		if len(body) == 0 {
 			continue
 		}
-		c.funcDecl(funcHead("(self "+c.recvType(cls)+")", "_DelegateObj", "", "", "any"), textBody("\tvar args []any\n"+body))
+		c.funcDecl(funcHead("(self "+c.recvType(cls)+")", "_DelegateObj", "", "", "any"), nodesBody(append([]ast.Stmt{&ast.DeclStmt{Decl: varDeclOf("args", typeX("[]any"), nil)}}, body...)...))
 	}
 	// a tuple in untyped code is an Array there (decision 22): `.map(&:last)` over Homebrew's [type, line] output pairs
 	d := id("d")

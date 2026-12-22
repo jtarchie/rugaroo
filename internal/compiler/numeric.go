@@ -123,9 +123,9 @@ func (f *fctx) numericTower(n parser.Node, recv expr, e *entry, args []parser.No
 		return expr{}, nodes, false
 	}
 	if viaCmp {
-		codes := make([]string, len(xs))
+		codes := make([]ast.Expr, len(xs))
 		for i, x := range xs {
-			codes[i] = goRender(f.coerce(args[i], x, TAny{}))
+			codes[i] = f.coerce(args[i], x, TAny{})
 		}
 		return f.rbNumCall(n, m, f.coerce(n, recv, TAny{}), codes), nil, true
 	}
@@ -287,9 +287,9 @@ func (f *fctx) numericMix(n parser.Node, recv expr, e *entry, args []parser.Node
 		return f.callEntry(n, e, recv, nodes, nil)
 	}
 	if m.Owner == f.c.classes["Comparable"] {
-		codes := make([]string, len(xs))
+		codes := make([]ast.Expr, len(xs))
 		for i, x := range xs {
-			codes[i] = goRender(f.coerce(args[i], x, TAny{}))
+			codes[i] = f.coerce(args[i], x, TAny{})
 		}
 		return f.rbNumCall(n, m, f.coerce(n, recv, TAny{}), codes)
 	}
@@ -323,9 +323,9 @@ var intCmpOps = map[string]byte{"<": '<', "<=": 'l', ">": '>', ">=": 'g'}
 
 // rbNumCall calls Comparable method m with Self = rbNum, one Go type for
 // Integer and Float values (recv and args are untyped Go code).
-func (f *fctx) rbNumCall(n parser.Node, m *Method, recv ast.Expr, args []string) expr {
+func (f *fctx) rbNumCall(n parser.Node, m *Method, recv ast.Expr, args []ast.Expr) expr {
 	boxed := make([]ast.Expr, 0, 1+len(args))
-	for _, a := range append([]ast.Expr{recv}, goExprs(args)...) {
+	for _, a := range append([]ast.Expr{recv}, args...) {
 		boxed = append(boxed, &ast.CompositeLit{Type: id("rbNum"), Elts: []ast.Expr{a}})
 	}
 	code := ast.Expr(callOf(&ast.IndexExpr{X: goExpr(freeFuncName(m)), Index: ast.NewIdent("rbNum")}, boxed...))
