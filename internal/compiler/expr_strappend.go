@@ -588,7 +588,7 @@ func (f *fctx) plusAppend(name string, depth uint32, loc parser.Location, args [
 	if f.lenient() {
 		return expr{}, false
 	}
-	if v := f.visibleLocal(name); v == nil || !typeEq(v.typ, str) || v.view != "" {
+	if v := f.visibleLocal(name); v == nil || !typeEq(v.typ, str) || v.view != nil {
 		return expr{}, false
 	}
 	plus := f.c.classes["String"].lookup("+")

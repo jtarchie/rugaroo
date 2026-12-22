@@ -241,7 +241,7 @@ func (f *fctx) pinExprs(mark int, es []expr) {
 			if !e.lit && !isVoid(e.typ) && pinnable(e.src()) {
 				t := f.newTmp()
 				f.define(goExpr(t), nodeOf(e))
-				es[i].x, es[i].view = ast.NewIdent(t), ""
+				es[i].x, es[i].view = ast.NewIdent(t), nil
 			}
 		}
 	})

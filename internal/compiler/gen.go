@@ -278,8 +278,8 @@ type local struct {
 	name     string
 	goName   string
 	typ      Type
-	base     *local // non-nil for a narrowed view of another local
-	view     string // see expr.view
+	base     *local   // non-nil for a narrowed view of another local
+	view     ast.Expr // see expr.view
 	declared bool
 	info     *localInfo // the Ruby local this binds; nil when not tracked
 	assigned bool       // a view narrowAssign made: a Go var a later write of its class updates in place (decision 283)
@@ -698,8 +698,8 @@ func (f *fctx) emitExprStmt(n parser.Node, e expr) {
 		f.discardStmt(nodeOf(e))
 		return
 	}
-	if e.view != "" {
-		e.x = goExpr(e.view) // the same call, without converting its result
+	if e.view != nil {
+		e.x = e.view // the same call, without converting its result
 	}
 	switch n.(type) {
 	case *parser.CallNode, *parser.YieldNode, *parser.SuperNode, *parser.ForwardingSuperNode,

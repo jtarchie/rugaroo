@@ -93,7 +93,7 @@ func firstCall(n parser.Node) (*parser.CallNode, bool) {
 // sureTakeCall: a marked take answers E itself, so no E? is allocated; only the prelude's own shift/pop/empty?.
 func (f *fctx) sureTakeCall(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) (expr, bool) {
 	call, ok := n.(*parser.CallNode)
-	if !ok || !f.c.sureTake[call] || len(args) != 0 || block != nil || recv.view != "" {
+	if !ok || !f.c.sureTake[call] || len(args) != 0 || block != nil || recv.view != nil {
 		return expr{}, false
 	}
 	t, ok := recv.typ.(TClass)

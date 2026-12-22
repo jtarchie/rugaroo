@@ -104,8 +104,8 @@ func (f *fctx) coerce0X(n parser.Node, e expr, to Type) ast.Expr {
 		return leaf(code)
 	}
 	f.checkProcShape(n, e, to)
-	if e.view != "" && isAny(to) {
-		return leaf(e.view) // the value itself, not a converted copy
+	if e.view != nil && isAny(to) {
+		return e.view // the value itself, not a converted copy
 	}
 	// `untyped?` is just untyped: its nil is Ruby's nil.
 	if o, ok := e.typ.(TOpt); ok && isAny(o.Elem) {

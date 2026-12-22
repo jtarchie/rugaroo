@@ -26,7 +26,7 @@ type expr struct {
 	// view is the untyped Go value that code converts, for an Array or Hash
 	// seen as another instantiation (decision 21): a narrowed local, or a
 	// call sent through it. Calls and untyped uses take the value itself.
-	view    string
+	view    ast.Expr
 	nilable bool // untyped collapsed from untyped? (Hash#[]): calls warn like T?'s
 	// provisional: an inference round's untyped result of a method whose parameters are not typed yet (decision 358)
 	provisional bool

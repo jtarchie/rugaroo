@@ -143,7 +143,7 @@ func (f *fctx) genInArms(n parser.Node, subj expr, subjLocal *local, arms []pars
 		if cls := f.classRef(topClass(pat)); cls != nil {
 			v := subjLocal
 			if ne := f.patNarrow(expr{x: goExpr(v.goName), typ: v.typ, view: v.view}, cls); !isIdent(ne.x, v.goName) {
-				f.applyNarrow([]narrowInfo{{local: v, typ: ne.typ, code: ne.x, view: goExpr(ne.view)}})
+				f.applyNarrow([]narrowInfo{{local: v, typ: ne.typ, code: ne.x, view: ne.view}})
 			}
 		}
 	}
@@ -487,8 +487,8 @@ func (f *fctx) patNarrow(e expr, cls *Class) expr {
 		}
 		code = callOf(ast.NewIdent("any"), code)
 	case TAny:
-		if e.view != "" {
-			code = goExpr(e.view)
+		if e.view != nil {
+			code = e.view
 		}
 	case TUnion: // an any already
 	case TClass:
@@ -503,7 +503,7 @@ func (f *fctx) patNarrow(e expr, cls *Class) expr {
 		for range cls.TypeParams {
 			typ.Args = append(typ.Args, TAny{})
 		}
-		return expr{x: methodCall(&ast.TypeAssertExpr{X: code, Type: ast.NewIdent(cls.Name + "_Any")}, "_ToAny"), typ: typ, view: goRender(code)}
+		return expr{x: methodCall(&ast.TypeAssertExpr{X: code, Type: ast.NewIdent(cls.Name + "_Any")}, "_ToAny"), typ: typ, view: code}
 	}
 	return expr{x: &ast.TypeAssertExpr{X: code, Type: goExpr(f.c.goType(typ))}, typ: typ}
 }

@@ -481,7 +481,7 @@ func (f *fctx) genMethodCall1(n parser.Node, recv expr, name string, args []pars
 		return e
 	}
 	f.checkEncodingNames(n, recv, name, args)
-	if recv.view != "" && block == nil {
+	if recv.view != nil && block == nil {
 		if e, ok := f.viewCall(n, recv, name, args); ok {
 			return e
 		}
@@ -609,13 +609,13 @@ func (f *fctx) viewCall(n parser.Node, recv expr, name string, args []parser.Nod
 	var typed expr
 	f.probe(func() { typed = f.dispatch(n, recv, name, args, nil) })
 	f.c.noteDyn(name)
-	codes := []ast.Expr{id("rbCall"), goExpr(recv.view)}
+	codes := []ast.Expr{id("rbCall"), recv.view}
 	for _, a := range args {
 		codes = append(codes, f.coerce(a, f.genExpr(a, nil), TAny{}))
 	}
 	raw := expr{x: callOf(goExpr(rbDynFn(name)), codes...), typ: TAny{}}
 	// The raw result stays the view: `x << 1 << 2` sends both to the value.
-	return expr{x: f.coerceX(n, raw, typed.typ), typ: typed.typ, view: raw.src()}, true
+	return expr{x: f.coerceX(n, raw, typed.typ), typ: typed.typ, view: raw.x}, true
 }
 
 // genIntrinsic compiles the methods the transpiler answers itself:

@@ -168,7 +168,7 @@ func (f *fctx) methodRecv(recv expr) expr {
 	}
 	tmp := f.newTmp()
 	f.define(goExpr(tmp), nodeOf(recv))
-	recv.x, recv.view = ast.NewIdent(tmp), ""
+	recv.x, recv.view = ast.NewIdent(tmp), nil
 	return recv
 }
 

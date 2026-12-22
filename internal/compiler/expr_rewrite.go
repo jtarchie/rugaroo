@@ -129,13 +129,13 @@ func (f *fctx) callSugar(n *parser.CallNode, expected Type) (expr, bool) {
 			if pinnable(ke.src()) && !ke.lit && !isVoid(ke.typ) {
 				t := f.newTmp()
 				f.define(goExpr(t), nodeOf(ke))
-				ke.x, ke.view = ast.NewIdent(t), ""
+				ke.x, ke.view = ast.NewIdent(t), nil
 			}
 			de := f.genExpr(def, expected)
 			if !de.lit && !isVoid(de.typ) && !noGo(de.x) && !isNilIdent(de.x) {
 				t := f.newTmp()
 				f.define(goExpr(t), nodeOf(de))
-				de.x, de.view = ast.NewIdent(t), ""
+				de.x, de.view = ast.NewIdent(t), nil
 			}
 			key, def = &exprNode{Node: key, e: ke}, &exprNode{Node: def, e: de}
 		}
@@ -659,7 +659,7 @@ func (f *fctx) fetchOtherDefault(n *parser.CallNode, expected Type) (expr, bool)
 		if pinnable(e.src()) && !e.lit && !isVoid(e.typ) {
 			t := f.newTmp()
 			f.define(goExpr(t), nodeOf(e))
-			e.x, e.view = ast.NewIdent(t), ""
+			e.x, e.view = ast.NewIdent(t), nil
 		}
 		return &exprNode{Node: node, e: e}
 	}
