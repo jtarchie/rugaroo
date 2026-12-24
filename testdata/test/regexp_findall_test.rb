@@ -787,4 +787,30 @@ module RegexpTests
                     "foo".gsub(/o/) { $~&.begin(0).to_s }]
     end
   end
+
+  # A Thread or Fiber block has its own $~, starting nil, as MRI's is thread- and fiber-local (decision 589).
+  class RegexpThreadLastMatchTest < Minitest::Test
+    def test_thread_keeps_callers_match
+      "foo" =~ /(o+)/
+      Thread.new { "bar" =~ /(a)/ }.join
+      Thread.start { "bar" =~ /(a)/ }.join
+      assert_equal "oo", $1
+    end
+
+    def test_thread_starts_without_a_match
+      "foo" =~ /(o+)/
+      t = Thread.new do
+        before = $1
+        "bar" =~ /(a)/
+        [before, $1]
+      end
+      assert_equal [[nil, "a"], "oo"], [t.value, $1]
+    end
+
+    def test_fiber_keeps_callers_match
+      "foo" =~ /(o+)/
+      got = Fiber.new { "bar" =~ /(a)/ ? $1 : nil }.resume
+      assert_equal %w[a oo], [got, $1]
+    end
+  end
 end

@@ -730,10 +730,15 @@ func (f *fctx) genClosure(n parser.Node, block parser.Node, sig *BlockSig, env m
 			f.applyTail(n, e, t)
 			return
 		}
-		saved := f.bodyStmts
+		saved, savedLM := f.bodyStmts, f.lastMatch
 		f.bodyStmts = body
+		if f.lastMatch != "" && f.asyncBlockHere() { // MRI's $~ is thread- and fiber-local: this block's starts nil (decision 589)
+			f.lastMatch = "rbLM" + f.newTmp()
+			f.varDecl(f.lastMatch, f.c.goType(TOpt{Elem: f.cls("MatchData")}), nil)
+			f.discardStmt(goExpr(f.lastMatch))
+		}
 		f.genStmts(body, t)
-		f.bodyStmts = saved
+		f.bodyStmts, f.lastMatch = saved, savedLM
 	}
 	// A block is its own Go function: a begin around the call (or in the
 	// method) must not route the block's value into the enclosing result.

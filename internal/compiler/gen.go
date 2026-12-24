@@ -1233,6 +1233,15 @@ func (f *fctx) asyncBlockCall() *Method {
 	return nil
 }
 
+// asyncBlockHere: the innermost literal block being generated is the one an asyncBlocks call runs on another goroutine.
+func (f *fctx) asyncBlockHere() bool {
+	if len(f.blockCalls) == 0 {
+		return false
+	}
+	b := f.blockCalls[len(f.blockCalls)-1]
+	return b.depth == f.closures && b.callee.Owner != nil && b.callee.Owner.metaOf != nil && asyncBlocks[b.callee.Owner.metaOf.RubyName+"."+b.callee.Name]
+}
+
 // unwindRetry: the token's header and prologue precede the body that discovers it needs them (decision 541).
 func (c *Compiler) unwindRetry(m *Method, emit func()) {
 	before := m.closureRet
