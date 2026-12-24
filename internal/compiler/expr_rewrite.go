@@ -16,6 +16,7 @@ import (
 // 171: it is the frame's), handed for an index to the helper that indexes it. nil for any other call. The type graph
 // types the call through it too.
 func lastMatchRewrite(n *parser.CallNode) parser.Node {
+	n = unsentLastMatch(n)
 	if !isRegexpConst(n.Receiver) || n.Name != "last_match" || n.Block != nil || len(callArgs(n)) > 1 {
 		return nil
 	}
@@ -25,6 +26,23 @@ func lastMatchRewrite(n *parser.CallNode) parser.Node {
 	}
 	return &parser.CallNode{Location: n.Location, Receiver: n.Receiver, Name: "__last_match_at",
 		Arguments: &parser.ArgumentsNode{Location: n.Location, Arguments: []parser.Node{gv, callArgs(n)[0]}}}
+}
+
+// unsentLastMatch is `Regexp.send(:last_match, ...)` (or public_send, __send__) as the plain call it names, so it reads the frame's $~ too; n otherwise.
+func unsentLastMatch(n *parser.CallNode) *parser.CallNode {
+	args := callArgs(n)
+	if !isRegexpConst(n.Receiver) || n.Name != "send" && n.Name != "public_send" && n.Name != "__send__" || len(args) == 0 {
+		return n
+	}
+	if sym, ok := args[0].(*parser.SymbolNode); !ok || sym.Unescaped.Value != "last_match" {
+		return n
+	}
+	c := *n
+	c.Name, c.Arguments = "last_match", nil
+	if len(args) > 1 {
+		c.Arguments = &parser.ArgumentsNode{Location: n.Arguments.Location, Arguments: args[1:]}
+	}
+	return &c
 }
 
 // genCallRewrite is a call compiled as another expression: Regexp.last_match on the caller's $~ (decision 232), a

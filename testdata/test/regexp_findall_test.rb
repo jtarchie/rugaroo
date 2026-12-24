@@ -827,6 +827,15 @@ module RegexpTests
     end
   end
 
+  # Regexp.send(:last_match, n) reads the frame's $~ as Regexp.last_match(n) does.
+  class RegexpSentLastMatchTest < Minitest::Test
+    def test_sent_last_match
+      "bar" =~ /(a)(r)/
+      assert_equal ["r", "a", "ar", "a"],
+                   [Regexp.send(:last_match, 2), Regexp.__send__(:last_match, 1), Regexp.public_send(:last_match).to_s, $1]
+    end
+  end
+
   # A Thread or Fiber block has its own $~, starting nil, as MRI's is thread- and fiber-local (decision 589).
   class RegexpThreadLastMatchTest < Minitest::Test
     def test_thread_keeps_callers_match

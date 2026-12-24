@@ -234,6 +234,7 @@ func readsLastMatch(body parser.Node) bool {
 		case *parser.GlobalVariableReadNode:
 			return n.Name == "$~" || n.Name == "$LAST_MATCH_INFO" || englishMatchRefs[n.Name] != ""
 		case *parser.CallNode: // Regexp.last_match reads the frame's $~ too
+			n = unsentLastMatch(n)
 			return isRegexpConst(n.Receiver) && n.Name == "last_match"
 		}
 		return false
