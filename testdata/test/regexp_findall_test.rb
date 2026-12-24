@@ -750,4 +750,41 @@ module RegexpTests
       assert_equal ["été", "\n", "noël", ""], s.split(/^|$/, -1)
     end
   end
+
+  # A scan/gsub/sub block reads each match through $~, $1, $& and Regexp.last_match, with or without block params.
+  class RegexpBlockLastMatchTest < Minitest::Test
+    def test_scan_literal_receiver
+      got = [] #: Array[String]
+      "hello".scan(/l/) { got << $~.to_s }
+      "hello".scan(/(l)/) { got << $1.to_s }
+      "hello".scan(/l./) { got << $&.to_s }
+      "hello".scan(/l/) { got << Regexp.last_match(0).to_s }
+      assert_equal %w[l l l l ll l l], got
+    end
+
+    def test_scan_block_params
+      got = [] #: Array[untyped]
+      "hello".scan(/l/) { |m| got << [m, $~.to_s] }
+      "hello".scan(/(l)(.)/) { |a, b| got << [a, b, $2] }
+      "a1b2".scan(/([a-z])(\d)/) { |pair| got << [pair, $1] }
+      assert_equal [%w[l l], %w[l l], %w[l l l], [%w[a 1], "a"], [%w[b 2], "b"]], got
+    end
+
+    def test_in_lambda_and_proc
+      got = [] #: Array[String]
+      l = -> { "xyz".scan(/y/) { got << $~.to_s } }
+      l.call
+      pr = proc { "xyz".scan(/z/) { got << $&.to_s } }
+      pr.call
+      f = ->(x) { x.sub(/(o+)/) { "<#{$1}>" } }
+      assert_equal ["y", "z", "f<oo>"], got + [f.call("foo")]
+    end
+
+    def test_sub_gsub_read_last_match
+      assert_equal ["heLLo", "hellllo", "heLlo", "hEllo", "f12"],
+                   ["hello".gsub(/l/) { $~.to_s.upcase }, "hello".gsub(/(l)/) { $1.to_s * 2 },
+                    "hello".sub(/l/) { $&.to_s.upcase }, "hello".sub(/(e)/) { Regexp.last_match(1).to_s.upcase },
+                    "foo".gsub(/o/) { $~&.begin(0).to_s }]
+    end
+  end
 end

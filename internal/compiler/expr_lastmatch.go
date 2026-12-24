@@ -71,7 +71,7 @@ func (f *fctx) blockGivesString(n parser.Node, b *parser.BlockNode, sig *BlockSi
 // as `s.__scan_matches(re).each { |m| <$~ = m>; ... }` and answers the receiver (decision 444).
 func (f *fctx) scanBlockLastMatch(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) (expr, bool) {
 	b, ok := block.(*parser.BlockNode)
-	if f.lastMatch == "" || !ok || name != "scan" || len(args) != 1 || b.Parameters != nil || b.Body == nil || !f.heldAsAny(recv.typ) && !isClass(recv.typ, "String") {
+	if f.lastMatch == "" || !ok || name != "scan" || len(args) != 1 || b.Body == nil || !f.heldAsAny(recv.typ) && !isClass(recv.typ, "String") {
 		return expr{}, false
 	}
 	st, ok := b.Body.(*parser.StatementsNode)
@@ -79,17 +79,57 @@ func (f *fctx) scanBlockLastMatch(n parser.Node, recv expr, name string, args []
 		return expr{}, false
 	}
 	loc, m := b.Location, "rb_m_"
+	bind, ok := f.scanParamBind(b, args[0], m)
+	if !ok {
+		return expr{}, false
+	}
 	r := f.newTmp()
-	f.define(goExpr(r), nodeOf(recv))
+	f.define(goExpr(r), typedConst(nodeOf(recv), f.c.goTypeX(recv.typ))) // a literal receiver is Go's string, not String
 	set := &exprNode{Node: &parser.NilNode{Location: loc}, e: expr{x: callOf(lineLit("()", define([]ast.Expr{id("m_")}, rbAsCall("*MatchData", goCall("any", "", id(goLocalName(m))), "MatchData")), assign([]ast.Expr{goExpr(f.lastMatch)}, addr(id("m_"))))), typ: TVoid{}, stmt: true}}
 	blk := &parser.BlockNode{Location: loc, Locals: append([]string{m}, b.Locals...),
 		Parameters: &parser.BlockParametersNode{Location: loc, Parameters: &parser.ParametersNode{Location: loc, Requireds: []parser.Node{&parser.RequiredParameterNode{Location: loc, Name: m}}}},
-		Body:       &parser.StatementsNode{Location: st.Location, Body: append([]parser.Node{set}, st.Body...)}}
+		Body:       &parser.StatementsNode{Location: st.Location, Body: append(append([]parser.Node{set}, bind...), st.Body...)}}
 	matches := f.genMethodCall(n, expr{x: goExpr(r), typ: recv.typ}, "__scan_matches", args, nil)
 	ms := f.newTmp()
 	f.define(goExpr(ms), nodeOf(matches))
 	f.genStmt(&parser.CallNode{Location: loc, Receiver: &exprNode{Node: &parser.NilNode{Location: loc}, e: expr{x: goExpr(ms), typ: matches.typ}}, Name: "each", Block: blk}, tail{})
 	return expr{x: goExpr(r), typ: recv.typ}, true
+}
+
+// scanParamBind binds a scan block's plain params to what MRI yields (groups when the literal has any, else the text); not ok when only run time knows.
+func (f *fctx) scanParamBind(b *parser.BlockNode, pat parser.Node, m string) ([]parser.Node, bool) {
+	if b.Parameters == nil {
+		return nil, true
+	}
+	bp, ok := b.Parameters.(*parser.BlockParametersNode)
+	if !ok || bp.Parameters == nil || len(bp.Locals) > 0 {
+		return nil, false
+	}
+	ps := bp.Parameters
+	if len(ps.Requireds) == 0 || len(ps.Optionals) > 0 || ps.Rest != nil || len(ps.Posts) > 0 || len(ps.Keywords) > 0 || ps.KeywordRest != nil || ps.Block != nil {
+		return nil, false
+	}
+	g, ok := f.literalGroups(pat)
+	if !ok {
+		return nil, false
+	}
+	loc := b.Location
+	val := &parser.CallNode{Location: loc, Receiver: &parser.LocalVariableReadNode{Location: loc, Name: m}, Name: "to_s"}
+	if g > 0 {
+		val.Name = "captures"
+	}
+	var targets []parser.Node
+	for _, p := range ps.Requireds {
+		rp, ok := p.(*parser.RequiredParameterNode)
+		if !ok {
+			return nil, false
+		}
+		targets = append(targets, &parser.LocalVariableTargetNode{Location: loc, Name: rp.Name})
+	}
+	if len(targets) == 1 {
+		return []parser.Node{&parser.LocalVariableWriteNode{Location: loc, Name: targets[0].(*parser.LocalVariableTargetNode).Name, Value: val}}, true
+	}
+	return []parser.Node{&parser.MultiWriteNode{Location: loc, Lefts: targets, Value: val}}, true
 }
 
 // grepBlockLastMatch is `xs.grep(re) { $1 }` / grep_v on an Array in a frame that reads $~: each test sets the
