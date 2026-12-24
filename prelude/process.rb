@@ -169,26 +169,16 @@ module Process
 
   # Process.spawn / wait / wait2 / waitpid (decision 107): a child started like
   # system's (decision 97's shell rule), reaped by wait, which sets $?.
-  #: (String, *String, **untyped) -> Integer
-  def self.spawn(cmd, *args, **opts) = %x{
-    if opts == nil || opts.live == 0 {
-      return rbSpawn(string(cmd), rest_)
-    }
-    full := make([]any, 0, len(rest_)+1)
-    full = append(full, cmd)
-    for _, a := range rest_ {
-      full = append(full, a)
-    }
-    return rbSpawnFull(full, opts)
-  }
+  #: (String, *untyped) -> Integer
+  def self.spawn(cmd, *args) = %x{ return rbSpawnFull(append([]any{cmd}, rest_...), nil) }
 
   # spawn's general form: an env Hash first, [program, argv0], options (decision 233). Calls whose first argument
   # is not a String reach it (decision 12's `__<name>_<class>`): Homebrew's SystemCommand#exec3.
-  #: (Hash[untyped, untyped], *untyped, **untyped) -> Integer
-  def self.__spawn_hash(env, *args, **opts) = %x{ return rbSpawnFull(append([]any{env}, rest_...), opts) }
+  #: (Hash[untyped, untyped], *untyped) -> Integer
+  def self.__spawn_hash(env, *args) = %x{ return rbSpawnFull(append([]any{env}, rest_...), nil) }
 
-  #: (Array[untyped], *untyped, **untyped) -> Integer
-  def self.__spawn_array(cmd, *args, **opts) = %x{ return rbSpawnFull(append([]any{cmd}, rest_...), opts) }
+  #: (Array[untyped], *untyped) -> Integer
+  def self.__spawn_array(cmd, *args) = %x{ return rbSpawnFull(append([]any{cmd}, rest_...), nil) }
 
   # A thread that reaps pid; its value is the child's Process::Status, its pid the child's.
   #: (Integer) -> Thread
@@ -250,9 +240,24 @@ end
 module Kernel
   private
 
-  # true on exit 0, false on another status, nil when the command could not run.
-  #: (String, *String) -> bool?
-  def system(cmd, *args) = %x{ return rbSystem(string(cmd), rest_) }
+  # Options are a trailing Hash, not `**`: redirection keys need not be Symbols (`[:out, :err] => log`; decision 591).
+  #: (String, *untyped) -> bool?
+  def system(cmd, *args) = %x{ return rbSystemFull(append([]any{cmd}, rest_...)) }
+
+  #: (Hash[untyped, untyped], *untyped) -> bool?
+  def __system_hash(env, *args) = %x{ return rbSystemFull(append([]any{env}, rest_...)) }
+
+  #: (Array[untyped], *untyped) -> bool?
+  def __system_array(cmd, *args) = %x{ return rbSystemFull(append([]any{cmd}, rest_...)) }
+
+  #: (String, *untyped) -> Integer
+  def spawn(cmd, *args) = %x{ return rbSpawnFull(append([]any{cmd}, rest_...), nil) }
+
+  #: (Hash[untyped, untyped], *untyped) -> Integer
+  def __spawn_hash(env, *args) = %x{ return rbSpawnFull(append([]any{env}, rest_...), nil) }
+
+  #: (Array[untyped], *untyped) -> Integer
+  def __spawn_array(cmd, *args) = %x{ return rbSpawnFull(append([]any{cmd}, rest_...), nil) }
 
   #: (String) -> String
   def __backtick(cmd) = %x{ return rbBacktick(string(cmd)) }

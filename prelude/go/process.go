@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -60,8 +61,7 @@ func rbClockGettime(id int) Float {
 // ponytail: one for the program, where MRI's is per thread.
 var rbLastStatus atomic.Pointer[Process_Status]
 
-// rbShellMeta are the characters that make MRI hand a command string to
-// /bin/sh rather than exec its words directly.
+// rbShellMeta are the characters that make MRI hand a command string to /bin/sh rather than exec its words directly.
 const rbShellMeta = "*?{}[]<>()~&|\\$;'`\"\n#="
 
 // rbShellWords are the reserved words and special built-ins MRI also sends to sh.
@@ -72,9 +72,6 @@ var rbShellWords = map[string]bool{
 	"shift": true, "then": true, "times": true, "trap": true, "unset": true, "until": true, "while": true,
 }
 
-// rbCommand builds a system/backtick command as MRI does: several
-// arguments exec directly, one string goes through sh -c when it has
-// shell syntax and is split on whitespace otherwise.
 // rbNoNul is MRI's StringValueCStr check.
 func rbNoNul(s string) {
 	if strings.IndexByte(s, 0) >= 0 {
@@ -82,6 +79,7 @@ func rbNoNul(s string) {
 	}
 }
 
+// rbCommand: several arguments exec directly, one string goes through sh -c when it has shell syntax (MRI's rule).
 func rbCommand(cmd string, args []String) *exec.Cmd {
 	for _, s := range append([]String{String(cmd)}, args...) {
 		rbNoNul(string(s))
@@ -103,8 +101,7 @@ func rbCommand(cmd string, args []String) *exec.Cmd {
 	return exec.Command(words[0], words[1:]...) //nolint:gosec // running the program's command is the point
 }
 
-// rbRunCommand runs c after flushing stdout, as MRI does before a spawn,
-// and records $?. started is false when the program could not be run.
+// rbRunCommand flushes stdout first, as MRI does before a spawn; started is false when the program could not run.
 func rbRunCommand(c *exec.Cmd) (started bool) {
 	rbFlush()
 	err := c.Run()
@@ -141,10 +138,14 @@ func rbStatusString(st *Process_Status) String {
 	return String(fmt.Sprintf("pid %d exit %d", st.pid, st.code))
 }
 
-func rbSystem(cmd string, args []String) *Boolean {
-	c := rbCommand(cmd, args)
-	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
-	if !rbRunCommand(c) {
+// rbSystemFull is system with spawn's arguments: env Hash, command forms and redirections (decision 591).
+func rbSystemFull(args []any) *Boolean {
+	c, closers := rbSpawnCmd(args, nil)
+	started := rbRunCommand(c)
+	for _, f := range closers {
+		_ = f.Close()
+	}
+	if !started {
 		return nil
 	}
 	st := rbLastStatus.Load()
@@ -161,9 +162,7 @@ func rbBacktick(cmd string) String {
 	return String(out.String())
 }
 
-// rbChildren are the processes Process.spawn started and nothing has
-// waited for yet, by pid; each has a goroutine waiting on it that closes
-// done (decision 107).
+// rbChildren: spawned, unwaited children by pid; a goroutine waiting on each closes done (decision 107).
 var (
 	rbChildrenMu sync.Mutex
 	rbChildren   = map[int]*rbChild{}
@@ -173,13 +172,6 @@ type rbChild struct {
 	cmd  *exec.Cmd
 	done chan struct{}
 	// the exit info is in cmd.ProcessState once done is closed
-}
-
-// rbSpawn starts a child with the program's standard streams and answers its pid.
-func rbSpawn(cmd string, args []String) Integer {
-	c := rbCommand(cmd, args)
-	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
-	return rbStartChild(c, nil)
 }
 
 // rbStartChild flushes stdout, starts c, closes the parent's copies of its redirection files and registers it for Process.wait (decision 107).
@@ -292,8 +284,7 @@ func rbPopen(cmd any, mode string, opts *Hash[Symbol, any]) *IO {
 	default:
 		panic(NewTypeError(Ref(String("no implicit conversion of " + rbClassName(cmd) + " into String"))))
 	}
-	c, theirs := rbSpawnCmd(args, opts)
-	var ours []*os.File // our pipe ends; theirs are the child's, closed in the parent once it starts
+	var ours, theirs []*os.File // our pipe ends; theirs are the child's, closed in the parent once it starts
 	pipe := func() (*os.File, *os.File) {
 		r, w, err := os.Pipe()
 		if err != nil {
@@ -305,16 +296,31 @@ func rbPopen(cmd any, mode string, opts *Hash[Symbol, any]) *IO {
 		return r, w
 	}
 	var rf, wf *os.File
+	seed := map[int]*os.File{} // the pipes go in first, so err: [:child, :out] finds the read pipe
 	if read {
 		r, w := pipe()
-		rf, c.Stdout = r, w
+		rf, seed[1] = r, w
 		ours, theirs = append(ours, r), append(theirs, w)
 	}
 	if write {
 		r, w := pipe()
-		wf, c.Stdin = w, r
+		wf, seed[0] = w, r
 		ours, theirs = append(ours, w), append(theirs, r)
 	}
+	var c *exec.Cmd
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				for _, f := range append(ours, theirs...) {
+					_ = f.Close()
+				}
+				panic(r)
+			}
+		}()
+		var opened []*os.File
+		c, opened = rbSpawnCmdSeed(args, opts, seed)
+		theirs = append(theirs, opened...)
+	}()
 	rbFlush()
 	err := c.Start()
 	for _, f := range theirs {
@@ -343,9 +349,7 @@ func rbLastStatusOpt() **Process_Status {
 	return nil
 }
 
-// rbSpawnFull is Process.spawn's general form (decision 233): an optional env Hash (nil unsets), the command as one
-// String (decision 97's shell rule), as a program and its arguments, or as [program, argv0] and its arguments; then
-// the options it honours: in:/out:/err: (an IO, a path String, or :close), chdir:, pgroup:, unsetenv_others:.
+// rbSpawnFull is Process.spawn's general form (decisions 233, 591): env Hash, command forms, redirections and options.
 // ponytail: other options (umask:, close_others:, an Integer fd key) are accepted and ignored.
 func rbSpawnFull(args []any, opts *Hash[Symbol, any]) Integer {
 	c, closers := rbSpawnCmd(args, opts)
@@ -354,6 +358,11 @@ func rbSpawnFull(args []any, opts *Hash[Symbol, any]) Integer {
 
 // rbSpawnCmd is the command rbSpawnFull and rbPopen start, not yet started; closers are the path redirections it opened, for the caller to close once the child holds its copies.
 func rbSpawnCmd(args []any, opts *Hash[Symbol, any]) (c *exec.Cmd, closers []*os.File) {
+	return rbSpawnCmdSeed(args, opts, nil)
+}
+
+// rbSpawnCmdSeed is rbSpawnCmd with the child's fds that seed already holds (popen's pipes), which redirections see.
+func rbSpawnCmdSeed(args []any, opts *Hash[Symbol, any], seed map[int]*os.File) (c *exec.Cmd, closers []*os.File) {
 	defer func() {
 		if r := recover(); r != nil { // a later option failed: release what earlier ones opened
 			for _, f := range closers {
@@ -362,13 +371,6 @@ func rbSpawnCmd(args []any, opts *Hash[Symbol, any]) (c *exec.Cmd, closers []*os
 			panic(r)
 		}
 	}()
-	redirect := func(v any, flag int, reading bool) *os.File {
-		f, owned := rbSpawnFile(v, flag, reading)
-		if owned {
-			closers = append(closers, f)
-		}
-		return f
-	}
 	var env map[string]any
 	if len(args) > 0 {
 		if h, ok := args[0].(Hash_Any); ok {
@@ -388,29 +390,18 @@ func rbSpawnCmd(args []any, opts *Hash[Symbol, any]) (c *exec.Cmd, closers []*os
 			args = args[1:]
 		}
 	}
-	var fds map[int]any // `198 => io` in a trailing options Hash (Homebrew's sandbox inheritance descriptor)
+	var pairs [][2]any // the options in order: keyword ones, then a trailing Hash's (Symbol, Integer, IO, File or Array keys)
+	if opts != nil {
+		for k, hv := range rbHashPairs(opts) {
+			pairs = append(pairs, [2]any{k, rbUnbox(hv)})
+		}
+	}
 	if n := len(args); n > 1 {
 		if h, ok := rbUnbox(args[n-1]).(Hash_Any); ok { // spawn's last Hash is its options, keywords or not
 			args = args[:n-1]
-			hh := h._ToAny()
-			merged := NewHash[Symbol, any]()
-			if opts != nil {
-				for k, hv := range rbHashPairs(opts) {
-					Hash___Set[Symbol, any](merged, k, hv)
-				}
+			for k, hv := range rbHashPairs(h._ToAny()) {
+				pairs = append(pairs, [2]any{rbUnbox(k), rbUnbox(hv)})
 			}
-			for k, hv := range rbHashPairs(hh) {
-				switch key := rbUnbox(k).(type) {
-				case Symbol:
-					Hash___Set[Symbol, any](merged, key, hv)
-				case Integer:
-					if fds == nil {
-						fds = map[int]any{}
-					}
-					fds[int(key)] = rbUnbox(hv)
-				}
-			}
-			opts = merged
 		}
 	}
 	if len(args) == 0 {
@@ -441,16 +432,11 @@ func rbSpawnCmd(args []any, opts *Hash[Symbol, any]) (c *exec.Cmd, closers []*os
 	}
 	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
 	clean := false
-	if opts != nil {
-		for k, hv := range rbHashPairs(opts) {
-			v := rbUnbox(hv)
-			switch string(k) {
-			case "in":
-				c.Stdin = redirect(v, os.O_RDONLY, true)
-			case "out":
-				c.Stdout = redirect(v, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, false)
-			case "err":
-				c.Stderr = redirect(v, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, false)
+	var redirs []rbRedir
+	for _, kv := range pairs {
+		k, v := kv[0], kv[1]
+		if s, ok := k.(Symbol); ok && s != "in" && s != "out" && s != "err" {
+			switch string(s) {
 			case "chdir":
 				c.Dir = string(rbToS(v))
 			case "pgroup":
@@ -459,23 +445,17 @@ func rbSpawnCmd(args []any, opts *Hash[Symbol, any]) (c *exec.Cmd, closers []*os
 				}
 			case "unsetenv_others", "close_others":
 				if _, ok := v.(Boolean); !ok && v != nil {
-					panic(NewArgumentError(Ref(String("expected true or false as " + string(k) + ": " + string(rbInspect(v))))))
+					panic(NewArgumentError(Ref(String("expected true or false as " + string(s) + ": " + string(rbInspect(v))))))
 				}
-				if k == "unsetenv_others" {
+				if s == "unsetenv_others" {
 					clean = rbTruthy(v)
 				}
 			}
-		}
-	}
-	for fd, v := range fds { // fd 3 and up: ExtraFiles[fd-3], the gaps closed in the child
-		if fd < 3 {
 			continue
 		}
-		for len(c.ExtraFiles) <= fd-3 {
-			c.ExtraFiles = append(c.ExtraFiles, nil)
-		}
-		c.ExtraFiles[fd-3] = redirect(v, os.O_RDONLY, true)
+		redirs = append(redirs, rbRedir{fds: rbSpawnFds(k), v: v})
 	}
+	closers = rbSpawnRedirect(c, redirs, closers, seed)
 	if env != nil || clean {
 		base := os.Environ()
 		if clean {
@@ -510,8 +490,104 @@ func rbSpawnCmd(args []any, opts *Hash[Symbol, any]) (c *exec.Cmd, closers []*os
 	return c, closers
 }
 
-// rbSpawnFile is a spawn redirection's file: an IO's own descriptor, a path opened with flag (owned: the caller closes it), or none for :close.
-func rbSpawnFile(v any, flag int, reading bool) (f *os.File, owned bool) {
+// rbRedir is one spawn redirection: the child's fds and what they get.
+type rbRedir struct {
+	fds []int
+	v   any
+}
+
+// rbSpawnFds reads a redirection key as MRI does: :in/:out/:err, a number, an IO (STDOUT, $stderr), a File, or an Array of those.
+func rbSpawnFds(k any) []int {
+	switch x := k.(type) {
+	case Symbol:
+		return []int{map[Symbol]int{"in": 0, "out": 1, "err": 2}[x]}
+	case Integer:
+		return []int{int(x)}
+	case *IO:
+		return []int{x.fd}
+	case *File:
+		return []int{rbFileFd(x.f)}
+	case Array_Any:
+		var fds []int
+		for _, e := range x._ToAny().s {
+			fds = append(fds, rbSpawnFds(rbUnbox(e))...)
+		}
+		return fds
+	}
+	panic(NewArgumentError(Ref(String("wrong exec option: " + string(rbInspect(k))))))
+}
+
+// rbSpawnRedirect: a value opens once for all of its key's fds; [:child, fd] resolves last, against the child's fds, as MRI's.
+func rbSpawnRedirect(c *exec.Cmd, redirs []rbRedir, owned []*os.File, seed map[int]*os.File) []*os.File {
+	got := map[int]*os.File{}
+	for fd, f := range seed {
+		got[fd] = f
+	}
+	var child []rbRedir
+	for _, r := range redirs {
+		if a, ok := r.v.(Array_Any); ok {
+			if s := a._ToAny().s; len(s) == 2 && rbUnbox(s[0]) == Symbol("child") {
+				child = append(child, r)
+				continue
+			}
+		}
+		f, own := rbSpawnFile(r.v, slices.Equal(r.fds, []int{0}))
+		if own {
+			owned = append(owned, f)
+		}
+		for _, fd := range r.fds {
+			got[fd] = f
+		}
+	}
+	for _, r := range child {
+		from := rbSpawnFds(rbUnbox(r.v.(Array_Any)._ToAny().s[1]))[0]
+		f, ok := got[from]
+		if !ok {
+			f = rbParentFd(from)
+		}
+		for _, fd := range r.fds {
+			got[fd] = f
+		}
+	}
+	for fd, f := range got { // fd 3 and up: ExtraFiles[fd-3], the gaps closed in the child
+		switch {
+		case fd == 0:
+			c.Stdin = f
+		case fd == 1:
+			c.Stdout = f
+		case fd == 2:
+			c.Stderr = f
+		case fd > 2:
+			for len(c.ExtraFiles) <= fd-3 {
+				c.ExtraFiles = append(c.ExtraFiles, nil)
+			}
+			c.ExtraFiles[fd-3] = f
+		}
+	}
+	return owned
+}
+
+// rbParentFd is the program's own descriptor fd as a redirection's value (:out, 2).
+func rbParentFd(fd int) *os.File {
+	if fd >= 0 && fd <= 2 {
+		return []*os.File{os.Stdin, os.Stdout, os.Stderr}[fd]
+	}
+	return nil
+}
+
+// rbSpawnFile: an IO/File passes its own fd, so the child shares its offset as in MRI; :close is /dev/null opened the other way, so the child's reads or writes fail with EBADF as on a closed fd.
+func rbSpawnFile(v any, reading bool) (f *os.File, owned bool) {
+	open := func(path string, flag, perm int) *os.File {
+		f, err := os.OpenFile(path, flag, os.FileMode(perm)) //nolint:gosec // the program's own redirection
+		if err != nil {
+			panic(rbSysErr(err, "rb_sysopen", path))
+		}
+		return f
+	}
+	flag := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+	if reading {
+		flag = os.O_RDONLY
+	}
 	switch x := v.(type) {
 	case *IO:
 		if reading && x.rf != nil {
@@ -522,13 +598,47 @@ func rbSpawnFile(v any, flag int, reading bool) (f *os.File, owned bool) {
 		}
 		return x.rbOSFile(), false
 	case *File:
+		if x.f == nil {
+			panic(NewIOError(Ref[String]("closed stream")))
+		}
 		return x.f, false
 	case String:
-		f, err := os.OpenFile(string(x), flag, 0o644) //nolint:gosec // the program's own redirection
-		if err != nil {
-			panic(rbSysErr(err, "rb_sysopen", string(x)))
+		return open(string(x), flag, 0o644), true
+	case Array_Any:
+		s := x._ToAny().s
+		if len(s) < 1 || len(s) > 3 {
+			break
 		}
-		return f, true
+		perm := 0o644
+		if len(s) > 1 {
+			switch m := rbUnbox(s[1]).(type) {
+			case Integer:
+				flag = int(m)
+			default:
+				flag, _ = rbOpenAccess(string(rbToS(m)))
+			}
+		}
+		if len(s) > 2 {
+			perm = int(rbUnbox(s[2]).(Integer))
+		}
+		return open(string(rbToS(s[0])), flag, perm), true
+	case Symbol:
+		switch x {
+		case "in", "out", "err":
+			return rbParentFd(rbSpawnFds(x)[0]), false
+		case "close":
+			if reading {
+				return open(os.DevNull, os.O_WRONLY, 0), true
+			}
+			return open(os.DevNull, os.O_RDONLY, 0), true
+		}
+	case Integer:
+		if x <= 2 {
+			return rbParentFd(int(x)), false
+		}
+		return os.NewFile(uintptr(rbDupFd(int(x))), ""), true
+	case nil:
+		return nil, false
 	}
-	return nil, false // :close, nil
+	panic(NewArgumentError(Ref(String("wrong exec redirect action"))))
 }

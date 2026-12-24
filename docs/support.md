@@ -80,7 +80,7 @@ ruby/spec numbers: `go run ./cmd/rubyspec core` on 2026-12-15 (commit 8f3bdda4, 
 | `Math` | stable | 116 of 117 (99%) | 126 |  |
 | `File`, `Dir`, `FileTest` | stable | 728 of 837 (87%) | 393 |  |
 | `File::Stat` | stable | 91 of 117 (78%) | 18 | Partial. |
-| `IO`, `ARGF`, `$stdin` | stable | 703 of 973 (72%) | 486 | `IO.popen`, `system` and backticks run real processes. |
+| `IO`, `ARGF`, `$stdin` | stable | 703 of 973 (72%) | 486 | `IO.popen`, `system` and backticks run real processes, with spawn's redirections ([decision 591](decisions/591.md)). |
 | `ENV` | stable | 75 of 90 (83%) | 103 |  |
 | `Kernel` | stable | 913 of 1,224 (75%) | 672 | No `eval`, `binding` or `load`. |
 | `Exception` and its subclasses | stable | 94 of 156 (60%) | 94 |  |
@@ -89,7 +89,7 @@ ruby/spec numbers: `go run ./cmd/rubyspec core` on 2026-12-15 (commit 8f3bdda4, 
 | `BasicObject`, `Object`, `nil`, `true`, `false` | stable | 84 of 116 (72%) | 67 |  |
 | `Thread`, `Queue`, `SizedQueue`, `Mutex`, `ThreadGroup` | stable | 174 of 280 (62%) | 268 | Goroutines and channels; `SizedQueue` is a Go channel (decision 403). |
 | `Fiber` | stable | 63 of 118 (53%) | 71 |  |
-| `Signal`, `Process` | stable | 67 of 145 (46%) | 251 | `trap`, `Process.kill`, `spawn`, `wait`. |
+| `Signal`, `Process` | stable | 67 of 145 (46%) | 251 | `trap`, `Process.kill`, `spawn` (env Hash, `in:`/`out:`/`err:` redirections, `chdir:`; [decision 591](decisions/591.md)), `wait`. |
 | `Marshal` | stable | 61 of 278 (22%) | 74 | Round-trips its own bytes, not MRI's, so specs that compare bytes fail; `load` also reads an MRI stream of core values (a gem's data file). |
 | `Encoding` | stable | 73 of 151 (48%) | 19 | 60 encodings ([list](#encodings)), no per-String tag ([decisions 136](decisions/136.md), [439](decisions/439.md)). |
 | `Warning`, `GC`, `ObjectSpace` | stable | 15 of 28 (54%) | 95 | The parts a program can observe; no heap walking. |
@@ -177,7 +177,7 @@ compiler answers. A standard library name not listed compiles as a no-op.
 | `net/http`, `net/https` | stable | [24](../examples/024_net_http/main.rb), [net_test](../testdata/test/net_test.rb) | Client and server. |
 | `observer` | stable | [64](../examples/064_observable/main.rb) | |
 | `open-uri` | stable | [95](../examples/095_open_uri/main.rb) | |
-| `open3` | stable | [57](../examples/057_open3/main.rb) | |
+| `open3` | stable | [57](../examples/057_open3/main.rb) | `capture2`/`capture2e`/`capture3`/`popen3` (block form) with spawn's command rules and options, and `stdin_data:` ([decision 591](decisions/591.md)). |
 | `optparse`, `optionparser` | stable | [76](../examples/076_optparse/main.rb) | |
 | `ostruct` | stable | [86](../examples/086_delegation/main.rb) | Fields are `untyped`. |
 | `rexml`, `rexml/document` | stable | [84](../examples/084_rexml/main.rb), [rexml_test](../testdata/test/rexml_test.rb) | A DOM and an XPath subset over a Go tokenizer. |

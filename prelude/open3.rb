@@ -13,29 +13,65 @@ module Process
   end
 end
 
-# Open3 execs argv directly, no shell string form; popen3 is block-only (no finalizer to reap an unwaited process).
+# Open3 runs its command as spawn does (decision 591 amends 67): env Hash, the shell rule, spawn's options and stdin_data:; popen3 is block-only (no finalizer to reap an unwaited process).
 module Open3
-  #: (String, *String) -> [String, Process::Status]
-  def self.capture2(cmd, *args) = %x{
-    s, st := rbOpen3Capture2(string(cmd), rest_)
+  #: (String, *untyped) -> [String, Process::Status]
+  def self.capture2(cmd, *args) = __c2(__cmd(cmd, args))
+
+  #: (Hash[untyped, untyped], *untyped) -> [String, Process::Status]
+  def self.__capture2_hash(env, *args) = __c2(__cmd(env, args))
+
+  #: (Array[untyped], *untyped) -> [String, Process::Status]
+  def self.__capture2_array(cmd, *args) = __c2(__cmd(cmd, args))
+
+  #: (String, *untyped) -> [String, Process::Status]
+  def self.capture2e(cmd, *args) = __c2e(__cmd(cmd, args))
+
+  #: (Hash[untyped, untyped], *untyped) -> [String, Process::Status]
+  def self.__capture2e_hash(env, *args) = __c2e(__cmd(env, args))
+
+  #: (Array[untyped], *untyped) -> [String, Process::Status]
+  def self.__capture2e_array(cmd, *args) = __c2e(__cmd(cmd, args))
+
+  #: (String, *untyped) -> [String, String, Process::Status]
+  def self.capture3(cmd, *args) = __c3(__cmd(cmd, args))
+
+  #: (Hash[untyped, untyped], *untyped) -> [String, String, Process::Status]
+  def self.__capture3_hash(env, *args) = __c3(__cmd(env, args))
+
+  #: (Array[untyped], *untyped) -> [String, String, Process::Status]
+  def self.__capture3_array(cmd, *args) = __c3(__cmd(cmd, args))
+
+  #: [T] (String, *untyped) { (Open3::Writer, Open3::Reader, Open3::Reader, Process::Waiter) -> T } -> T
+  def self.popen3(cmd, *args, &) = __p3(__cmd(cmd, args), &)
+
+  #: [T] (Hash[untyped, untyped], *untyped) { (Open3::Writer, Open3::Reader, Open3::Reader, Process::Waiter) -> T } -> T
+  def self.__popen3_hash(env, *args, &) = __p3(__cmd(env, args), &)
+
+  #: (untyped, Array[untyped]) -> Array[untyped]
+  def self.__cmd(first, rest) = [first] + rest
+
+  #: (Array[untyped]) -> [String, Process::Status]
+  def self.__c2(all) = %x{
+    s, st := rbOpen3Capture2(all.s)
     return Tuple2[String, *Process_Status]{F0: s, F1: st}
   }
 
-  #: (String, *String) -> [String, Process::Status]
-  def self.capture2e(cmd, *args) = %x{
-    s, st := rbOpen3Capture2e(string(cmd), rest_)
+  #: (Array[untyped]) -> [String, Process::Status]
+  def self.__c2e(all) = %x{
+    s, st := rbOpen3Capture2e(all.s)
     return Tuple2[String, *Process_Status]{F0: s, F1: st}
   }
 
-  #: (String, *String) -> [String, String, Process::Status]
-  def self.capture3(cmd, *args) = %x{
-    o, e, st := rbOpen3Capture3(string(cmd), rest_)
+  #: (Array[untyped]) -> [String, String, Process::Status]
+  def self.__c3(all) = %x{
+    o, e, st := rbOpen3Capture3(all.s)
     return Tuple3[String, String, *Process_Status]{F0: o, F1: e, F2: st}
   }
 
-  #: [T] (String, *String) { (Open3::Writer, Open3::Reader, Open3::Reader, Process::Waiter) -> T } -> T
-  def self.popen3(cmd, *args) = %x{
-    w, o, e, wt := rbOpen3Popen3Start(string(cmd), rest_)
+  #: [T] (Array[untyped]) { (Open3::Writer, Open3::Reader, Open3::Reader, Process::Waiter) -> T } -> T
+  def self.__p3(all) = %x{
+    w, o, e, wt := rbOpen3Popen3Start(all.s)
     defer rbOpen3Popen3Close(w, o, e, wt)
     return blk(w, o, e, wt)
   }

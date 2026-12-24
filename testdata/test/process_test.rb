@@ -5,6 +5,7 @@ require "tmpdir"
 require "fileutils"
 require "find"
 require "weakref"
+require "open3"
 
 # Runtime system helpers (#101): spawn/popen/Find/Dir.glob hardening, compared with MRI.
 module ProcessTests
@@ -138,6 +139,80 @@ module ProcessTests
       Process.wait(Process.spawn("true"))
       got << $?.to_i.to_s
       assert_equal ["out\nerr\n", "two args\n", "from file\n", "0"], got
+    end
+
+    # system/spawn redirections (decision 591): Array keys, [path, mode(, perm)], [:child, :out], a leading env Hash, chdir:.
+    def test_system_redirect_forms
+      Dir.mktmpdir do |d|
+        a = File.join(d, "a")
+        got = [] #: Array[untyped]
+        got << system("echo one; echo two 1>&2", [:out, :err] => a)
+        got << File.read(a)
+        system("echo E 1>&2", err: [:child, :out], out: [a, "w"])
+        got << File.read(a)
+        system("echo A", out: [a, "a", 0o600])
+        got << File.read(a)
+        system("echo F", 1 => a)
+        got << File.read(a)
+        system("echo G", STDOUT => [a, File::WRONLY | File::APPEND])
+        got << File.read(a)
+        system("cat", in: a, out: File::NULL)
+        system({ "RUGAROO_T" => "env" }, "echo $RUGAROO_T", out: a)
+        got << File.read(a)
+        Process.wait(spawn("pwd", chdir: d, out: a))
+        got << File.read(a).chomp.end_with?(File.basename(d))
+        got << system("echo C", out: :close)
+        assert_equal [true, "one\ntwo\n", "E\n", "E\nA\n", "F\n", "F\nG\n", "env\n", true, false], got
+      end
+    end
+
+    # The child writes at the parent File's offset, which it shares, as MRI.
+    def test_system_shares_file_offset
+      Dir.mktmpdir do |d|
+        path = File.join(d, "log")
+        log = File.open(path, "wb")
+        log.sync = true
+        log.print "AAA\n"
+        system("echo BBB", out: log)
+        log.print "CCC\n"
+        log.close
+        assert_equal "AAA\nBBB\nCCC\n", File.read(path)
+      end
+    end
+
+    def test_popen_err_to_child_out
+      assert_equal "pe\n", IO.popen("echo pe 1>&2", err: [:child, :out], &:read)
+    end
+  end
+
+  # Open3 runs its command as spawn does (decision 591): the shell rule, an env Hash, stdin_data:, chdir:.
+  class Open3Test < Minitest::Test
+    def test_capture_forms
+      got = [] #: Array[untyped]
+      o, s = Open3.capture2("echo hi | tr a-z A-Z")
+      got << o << s.success?
+      o, = Open3.capture2("cat", stdin_data: "fed")
+      got << o
+      o, e, s = Open3.capture3("echo out; echo err 1>&2; exit 4")
+      got << o << e << s.exitstatus
+      o, = Open3.capture2e("echo a; echo b 1>&2")
+      got << o
+      o, = Open3.capture2("pwd", chdir: "/")
+      got << o
+      o, = Open3.capture2({ "RUGAROO_V" => "9" }, "echo $RUGAROO_V")
+      got << o
+      o, = Open3.capture2("cat")
+      got << o
+      assert_equal ["HI\n", true, "fed", "out\n", "err\n", 4, "a\nb\n", "/\n", "9\n", ""], got
+    end
+
+    def test_popen3_shell_string
+      got = Open3.popen3("cat; echo z 1>&2") do |i, o, e, t|
+        i.write "x"
+        i.close
+        [o.read, e.read, t.value.success?]
+      end
+      assert_equal ["x", "z\n", true], got
     end
   end
 

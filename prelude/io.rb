@@ -276,9 +276,9 @@ class IO < Object
 
   # A String follows system's shell rule, an Array of Strings runs directly; closing the IO reaps the child into $?.
   # An env Hash may lead an Array command; opts are spawn's (decision 241).
-  # @rbs [T] (untyped, ?String, ?Hash[Symbol, untyped]) { (IO) -> T } -> T
-  def self.popen(cmd, mode = "r", opts = {})
-    io = __popen_enum(cmd, mode, opts)
+  # @rbs [T] (untyped, ?String, ?Hash[Symbol, untyped], **untyped) { (IO) -> T } -> T
+  def self.popen(cmd, mode = "r", opts = {}, **kw)
+    io = __popen_enum(cmd, mode, opts, **kw)
     begin
       yield io
     ensure
@@ -287,8 +287,15 @@ class IO < Object
   end
 
   # Blockless IO.popen (decision 12's `__<name>_enum` stands for "no block").
-  #: (untyped, ?String, ?Hash[Symbol, untyped]) -> IO
-  def self.__popen_enum(cmd, mode = "r", opts = {}) = %x{ return rbPopen(cmd, string(mode), opts) }
+  #: (untyped, ?String, ?Hash[Symbol, untyped], **untyped) -> IO
+  def self.__popen_enum(cmd, mode = "r", opts = {}, **kw) = %x{
+    if kw != nil {
+      for k, v := range rbHashPairs(kw) {
+        Hash___Set(opts, k, v)
+      }
+    }
+    return rbPopen(cmd, string(mode), opts)
+  }
 
   # src and dst are each a path or an open File/IO; copy_length bytes at most (nil: to the end), from src_offset when
   # given (an open src's position is then left alone, as MRI's pread); the count of bytes copied.
