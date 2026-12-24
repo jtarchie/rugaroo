@@ -806,14 +806,44 @@ module Enumerable
   #: (Integer) -> Array[E]
   def __min_1(n) = sort.take(n)
 
+  # Descending and stable, not sort.reverse: equal elements keep their order, as in every sort here (decision 594).
   #: (Integer) -> Array[E]
-  def __max_1(n) = sort.reverse.take(n)
+  def __max_1(n) = __sort_desc.take(n)
 
   #: [K] (Integer) { (E) -> K } -> Array[E]
   def __min_by_1(n) = sort_by { |x| yield x }.take(n)
 
   #: [K] (Integer) { (E) -> K } -> Array[E]
-  def __max_by_1(n) = sort_by { |x| yield x }.reverse.take(n)
+  def __max_by_1(n) = __sort_by_desc { |x| yield x }.take(n)
+
+  #: () -> Array[E]
+  def __sort_desc = %x{
+    out := &Array[E]{}
+    for x := range self.Each() {
+      out.s = append(out.s, x)
+    }
+    rbSortStable(out.s, func(a, b E) int { return int(rbCmp(b, a)) })
+    return out
+  }
+
+  #: [K] () { (E) -> K } -> Array[E]
+  def __sort_by_desc = %x{
+    type kv struct {
+      k K
+      v E
+    }
+    tmp := []kv{}
+    for x := range self.Each() {
+      tmp = append(tmp, kv{blk(x), x})
+    }
+    cmp := rbCmpFunc[K]()
+    rbSortStable(tmp, func(a, b kv) int { return int(cmp(b.k, a.k)) })
+    out := &Array[E]{s: make([]E, 0, len(tmp))}
+    for _, p := range tmp {
+      out.s = append(out.s, p.v)
+    }
+    return out
+  }
 
   #: () { (E, E) -> Integer } -> Array[E]
   def __sort_block = %x{

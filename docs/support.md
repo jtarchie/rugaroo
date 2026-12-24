@@ -71,7 +71,7 @@ ruby/spec numbers: `go run ./cmd/rubyspec core` on 2026-12-15 (commit 8f3bdda4, 
 | `Range` | stable | 430 of 464 (93%) | 142 |  |
 | `Set` | stable | 87 of 105 (83%) | 71 | Core, as in MRI 4.0. |
 | `Struct`, `Data` | stable | 134 of 163 (82%) | 95 |  |
-| `Enumerable` | stable | 251 of 347 (72%) | 189 | Elements with equal keys can come out of `sort_by`, `max_by(n)` and `min_by(n)` in another order than MRI's, whose order depends on the platform's `qsort_r`. |
+| `Enumerable` | stable | 251 of 347 (72%) | 189 | Every sort is stable: `sort`, `sort!`, `sort_by`, `sort_by!`, and `min`/`max`/`min_by`/`max_by` with a count keep equal elements in their original order. MRI's sort is unstable and its tie order depends on the platform's `qsort_r`, so tied elements can come out in another order than MRI's ([decision 594](decisions/594.md)). |
 | `Enumerator`, `Enumerator::Lazy`, arithmetic sequences | stable | 110 of 154 (71%) | 192 | `next`/`peek`, `Enumerator.new` generators. |
 | `Comparable` | stable | 17 of 20 (85%) | 34 | |
 | `Regexp`, `MatchData` | stable | 304 of 381 (80%) | 59 | Ruby syntax translated to Go's regexp engines. `Regexp.timeout=` and `Regexp.new(src, timeout:)` bound only backtracking patterns (backreferences, lookaround); the rest run in linear time and never time out ([decision 590](decisions/590.md)). |

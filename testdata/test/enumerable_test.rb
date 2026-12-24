@@ -312,4 +312,36 @@ module EnumerableTests
       assert_equal 6, (1..3).cycle(2).size
     end
   end
+
+  # Sorts are stable in rugaroo and unstable in MRI (decision 594), so only what both guarantee is checked.
+  class SortPropertiesTest < Minitest::Test
+    #: () -> Array[[Integer, Integer]]
+    def pairs = (0...200).map { |i| [(i * 7) % 3, i] }
+
+    def test_sort_by_sorted_same_elements
+      xs = pairs
+      got = xs.sort_by { |x| x[0] }
+      assert_equal got.map(&:first), got.map(&:first).sort
+      assert_equal xs.sort, got.sort
+      bang = xs.dup
+      bang.sort_by! { |x| x[0] }
+      assert_equal xs.sort, bang.sort
+      assert_equal got.map(&:first), bang.map(&:first)
+    end
+
+    def test_sort_block_sorted_same_elements
+      xs = pairs
+      got = xs.sort { |a, b| b.first <=> a.first }
+      assert_equal got.map(&:first), got.map(&:first).sort.reverse
+      assert_equal xs.sort, got.sort
+    end
+
+    def test_min_max_by_n_keys
+      xs = pairs
+      assert_equal [0] * 10, xs.min_by(10) { |x| x[0] }.map(&:first)
+      assert_equal [2] * 10, xs.max_by(10) { |x| x[0] }.map(&:first)
+      top = xs.max_by(10) { |x| x[0] }
+      assert_equal 10, (top & xs).size
+    end
+  end
 end
