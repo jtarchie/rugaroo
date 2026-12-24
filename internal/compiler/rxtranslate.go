@@ -621,10 +621,10 @@ var rxAltCompile func(pattern string) (rxAlt, error)
 var rxTimeout atomic.Int64
 
 // rxAltTimed is rxAltCompile with Regexp.new's own timeout, which Regexp.timeout= does not replace.
-var rxAltTimed func(pattern string, ns int64) (rxAlt, error)
+var rxAltTimed func(pattern string, ns int64) (rxAlt, error) //nolint:unused // set by rxalt.go, read by withTimeout
 
 // withTimeout is r with its own match limit: a copy on a fresh rxAlt engine, or r itself when RE2 runs it.
-func (r *rxRegexp) withTimeout(ns int64) *rxRegexp {
+func (r *rxRegexp) withTimeout(ns int64) *rxRegexp { //nolint:unused // the program's Regexp.new calls it (prelude/go/regexp.go), not the compiler
 	if r.alt == nil || rxAltTimed == nil {
 		return r
 	}

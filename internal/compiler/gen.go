@@ -1233,6 +1233,16 @@ func (f *fctx) asyncBlockCall() *Method {
 	return nil
 }
 
+// ownLastMatch gives a block another goroutine runs its own $~, starting nil, as MRI's is thread- and fiber-local (decision 589); the caller restores f.lastMatch.
+func (f *fctx) ownLastMatch() {
+	if f.lastMatch == "" || !f.asyncBlockHere() {
+		return
+	}
+	f.lastMatch = "rbLM" + f.newTmp()
+	f.varDecl(f.lastMatch, f.c.goType(TOpt{Elem: f.cls("MatchData")}), nil)
+	f.discardStmt(goExpr(f.lastMatch))
+}
+
 // asyncBlockHere: the innermost literal block being generated is the one an asyncBlocks call runs on another goroutine.
 func (f *fctx) asyncBlockHere() bool {
 	if len(f.blockCalls) == 0 {
