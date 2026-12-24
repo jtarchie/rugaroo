@@ -41,8 +41,9 @@ func (f *fctx) genRactorCall(n *parser.CallNode, cls *Class) (expr, bool) {
 		return f.genMethodCall(n, recv, "__new_named", args, n.Block), true
 	case kw != nil:
 		f.errorf(kw, "Ractor.new: name: together with positional arguments is not supported")
-	case len(args) > 3:
-		f.errorf(n, "Ractor.new takes at most 3 arguments")
+	case len(args) > 3: // decision 593: any count, through a rest overload (the arity ones stop at 3, as Thread.new's)
+		recv := expr{x: goExpr(classVar(cls)), typ: TClass{C: cls.meta}, classObj: true}
+		return f.genMethodCall(n, recv, "__new_rest", args, n.Block), true
 	}
 	return expr{}, false
 }

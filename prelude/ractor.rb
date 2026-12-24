@@ -86,6 +86,17 @@ class Ractor < Object
     return rbNewRactor().start(func() any { return blk(a, b, c) })
   }
 
+  # Past three arguments the compiler routes here (decision 593); untyped, since the arguments may differ in type.
+  #: (*untyped) { (*untyped) -> untyped } -> Ractor
+  def self.__new_rest(*args) = %x{
+    seen := map[any]any{}
+    as := make([]any, len(rest_))
+    for i, a := range rest_ {
+      as[i] = rbCopyAs(a, seen)
+    }
+    return rbNewRactor().start(func() any { return blk(as...) })
+  }
+
   # `Ractor.new(name: "w") { }`, routed by the compiler from a keyword literal (a Hash argument is a message, `__new_1`).
   #: (Hash[Symbol, String]) { () -> untyped } -> Ractor
   def self.__new_named(opts) = %x{

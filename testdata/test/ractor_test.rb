@@ -86,6 +86,15 @@ module RactorTests
       assert_nil Ractor.new { 1 }.name
     end
 
+    # Any number of arguments, a rest block parameter included (decision 593); each is copied, as with fewer.
+    def test_many_args
+      assert_equal 8, Ractor.new(1, 2, 3, 4, 5, 6, 7, 8) { |*a| a.size }.value
+      assert_equal [1, 2, [3, 4]], Ractor.new(1, 2, 3, 4) { |a, b, *c| [a, b, c] }.value
+      arr = [1, 2]
+      got = Ractor.new(arr, "s", 3, :k) { |a, *r| a << 9; [a, r] }.value
+      assert_equal [[[1, 2, 9], ["s", 3, :k]], [1, 2]], [got, arr]
+    end
+
     def test_send_and_receive
       echo = Ractor.new { Ractor.receive }
       echo.send("hi")

@@ -18,6 +18,3 @@ Ractor.new
 -- name_with_positional.rb --
 # error: main.rb:2: Ractor.new: name: together with positional arguments is not supported
 Ractor.new(1, name: "w") { |x| x }
--- too_many_args.rb --
-# error: main.rb:2: Ractor.new takes at most 3 arguments
-Ractor.new(1, 2, 3, 4) { |a, b, c, d| a + b + c + d }
