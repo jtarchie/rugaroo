@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("class B def f(...)g(...);for _i in A; super; end;; end; end; B.n\n")

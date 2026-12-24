@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("begin; rescue => e;  ensure; (while (case (42); in {a: ^(begin; raise \"e\"; rescue 2; end)} | {b: ^(begin; r\"e\"; rescue; e.sure;end)}; begin; rescue; e.m42; end; end) && (_w += 1) < 4; defined?h.tranin; end); end\n")

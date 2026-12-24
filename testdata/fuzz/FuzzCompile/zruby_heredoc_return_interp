@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("def f()[y,<<_H] end; f(1)\n #{return}(#{return})\n_H\n")

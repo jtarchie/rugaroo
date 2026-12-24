@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("/(]+){}/; [<<~_H, $2]\n  #{(  begin; break(); end  until class C_ < ->(a = (((\n) || (1) )) ) {}; break(42); end)}\n_H\n")
