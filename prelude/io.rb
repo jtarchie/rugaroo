@@ -451,10 +451,11 @@ class IO < Object
   def closed? = %x{ Boolean(self.closed) }
 
   #: () -> self
-  def dup = %x{
-    self.rbOpen()
-    return rbDup(self)
-  }
+  def dup = %x{ return rbIODup(self) }
+
+  # decision 592: dup2 onto this stream's descriptor
+  #: (untyped, ?String?) -> self
+  def reopen(other, mode = nil) = %x{ return rbIOReopen(self, other, mode) }
 
   #: () -> nil
   def close_read = %x{ self.rbCloseHalf(true) }

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -380,6 +381,112 @@ func rbSysopen(path, mode string, perm int) int {
 		panic(rbSysErr(err, "rb_sysopen", path))
 	}
 	return fd
+}
+
+// rbDup2 is dup2(2). Go's syscall has no Dup2 on linux/arm64, riscv64 or loong64 (only dup3) and no Dup3 on darwin, and a prelude file has no build tags, so the call goes by number.
+func rbDup2(oldfd, newfd int) error {
+	if oldfd == newfd {
+		return nil
+	}
+	nr := map[string]uintptr{"darwin": 90, "freebsd": 90, "netbsd": 90, "openbsd": 90, "linux/amd64": 33, "linux/386": 63, "linux/arm": 63}
+	n, ok := nr[runtime.GOOS]
+	if !ok {
+		n, ok = nr[runtime.GOOS+"/"+runtime.GOARCH]
+	}
+	if !ok && runtime.GOOS == "linux" {
+		n, ok = 24, true // dup3, on the architectures without dup2
+	}
+	if !ok {
+		return syscall.ENOSYS
+	}
+	if _, _, e := syscall.Syscall(n, uintptr(oldfd), uintptr(newfd), 0); e != 0 {
+		return e
+	}
+	return nil
+}
+
+// rbIOReopen dup2s onto self's fd, as MRI, so our writes, os.Stdout and later children all see the new file at no write-path cost (decision 592).
+func rbIOReopen(self *IO, other any, mode *String) *IO {
+	self.rbOpen()
+	var src *os.File
+	owned := false
+	switch x := rbUnbox(other).(type) {
+	case *IO:
+		x.rbOpen()
+		if !x.own && x.fd == 1 {
+			rbFlush()
+		}
+		if x.w != nil {
+			_ = x.w.Flush()
+		}
+		src = x.rbOSFile()
+	case *File:
+		x.rbOpen()
+		if x.w != nil {
+			_ = x.w.Flush()
+		}
+		src = x.f
+	case String:
+		flag := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+		if self.fd == 0 && !self.own {
+			flag = os.O_RDONLY
+		}
+		if mode != nil {
+			flag, _ = rbOpenAccess(string(*mode))
+		}
+		f, err := os.OpenFile(string(x), flag, 0o666) //nolint:gosec // the program's own path
+		if err != nil {
+			panic(rbSysErr(err, "rb_sysopen", string(x)))
+		}
+		src, owned = f, true
+	default:
+		panic(NewTypeError(Ref(String("no implicit conversion of " + rbClassName(other) + " into String"))))
+	}
+	if owned {
+		defer func() { _ = src.Close() }()
+	}
+	if self.w != nil {
+		_ = self.w.Flush()
+	}
+	dst := self.rbOSFile()
+	swap := func() {
+		if err := rbDup2(rbFileFd(src), rbFileFd(dst)); err != nil {
+			panic(rbSysErr(err, "dup2", ""))
+		}
+	}
+	switch {
+	case !self.own && self.fd == 1: // under stdout's own lock, so no write lands half before and half after
+		stdoutMu.Lock()
+		_ = stdout.Flush()
+		swap()
+		stdoutTTY = rbIsTTY(os.Stdout)
+		stdoutMu.Unlock()
+	case !self.own && self.fd == 0:
+		swap()
+		rbStdin.Reset(os.Stdin) // what was read ahead came from the old file
+	default:
+		swap()
+		if self.r != nil {
+			self.r.Reset(dst)
+		}
+	}
+	return self
+}
+
+// rbIODup gives a standard stream a new fd, so `orig = $stdout.dup` still reaches the old file after a reopen.
+func rbIODup(self *IO) *IO {
+	self.rbOpen()
+	if self.own {
+		return self
+	}
+	if self.fd == 1 {
+		rbFlush()
+	}
+	f := os.NewFile(uintptr(rbDupFd(self.fd)), []string{"<STDIN>", "<STDOUT>", "<STDERR>"}[self.fd])
+	if self.fd == 0 {
+		return rbIONew(f, nil, nil)
+	}
+	return rbIONew(nil, f, nil)
 }
 
 // rbDupFd is dup(2): a descriptor of the same open file, for an IO over a borrowed fd (autoclose: false).

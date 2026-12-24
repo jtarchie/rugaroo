@@ -80,7 +80,7 @@ ruby/spec numbers: `go run ./cmd/rubyspec core` on 2026-12-15 (commit 8f3bdda4, 
 | `Math` | stable | 116 of 117 (99%) | 126 |  |
 | `File`, `Dir`, `FileTest` | stable | 728 of 837 (87%) | 393 |  |
 | `File::Stat` | stable | 91 of 117 (78%) | 18 | Partial. |
-| `IO`, `ARGF`, `$stdin` | stable | 703 of 973 (72%) | 486 | `IO.popen`, `system` and backticks run real processes, with spawn's redirections ([decision 591](decisions/591.md)). |
+| `IO`, `ARGF`, `$stdin` | stable | 703 of 973 (72%) | 486 | `IO.popen`, `system` and backticks run real processes, with spawn's redirections ([decision 591](decisions/591.md)). `IO#reopen` on `$stdout`/`$stderr`/`$stdin` is a dup2, so children inherit it ([decision 592](decisions/592.md)). |
 | `ENV` | stable | 75 of 90 (83%) | 103 |  |
 | `Kernel` | stable | 913 of 1,224 (75%) | 672 | No `eval`, `binding` or `load`. |
 | `Exception` and its subclasses | stable | 94 of 156 (60%) | 94 |  |
