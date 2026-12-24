@@ -180,6 +180,19 @@ module ProcessTests
       end
     end
 
+    # A receiverless spawn is Process.spawn unless the class defines its own spawn.
+    class OwnSpawn
+      #: (Integer) -> String
+      def spawn(n) = "own #{n}"
+
+      #: () -> String
+      def go = spawn(3)
+    end
+
+    def test_own_spawn_method_wins
+      assert_equal "own 3", OwnSpawn.new.go
+    end
+
     def test_popen_err_to_child_out
       assert_equal "pe\n", IO.popen("echo pe 1>&2", err: [:child, :out], &:read)
     end

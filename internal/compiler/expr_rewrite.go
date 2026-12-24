@@ -171,7 +171,20 @@ func (f *fctx) callSugar(n *parser.CallNode, expected Type) (expr, bool) {
 		c.Name = to
 		return f.genCall(&c, expected), true
 	}
+	if f.kernelSpawn(n) { // decision 591: Process.spawn, not a Kernel method, which would add a dispatcher arm per class
+		c := *n
+		c.Receiver = &parser.ConstantReadNode{Location: n.Location, Name: "Process"}
+		return f.genCall(&c, expected), true
+	}
 	return expr{}, false
+}
+
+// kernelSpawn is a receiverless spawn that self's class does not define itself.
+func (f *fctx) kernelSpawn(n *parser.CallNode) bool {
+	if n.Name != "spawn" || n.Receiver != nil {
+		return false
+	}
+	return f.owner == nil || f.owner.lookup("spawn") == nil
 }
 
 // injectSymbol is Enumerable's `xs.inject(:+)` and `xs.inject(init, :*)` as `xs.inject(&:+)`: the literal Symbol names

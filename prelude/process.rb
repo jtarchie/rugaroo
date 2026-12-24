@@ -250,15 +250,6 @@ module Kernel
   #: (Array[untyped], *untyped) -> bool?
   def __system_array(cmd, *args) = %x{ return rbSystemFull(append([]any{cmd}, rest_...)) }
 
-  #: (String, *untyped) -> Integer
-  def spawn(cmd, *args) = %x{ return rbSpawnFull(append([]any{cmd}, rest_...), nil) }
-
-  #: (Hash[untyped, untyped], *untyped) -> Integer
-  def __spawn_hash(env, *args) = %x{ return rbSpawnFull(append([]any{env}, rest_...), nil) }
-
-  #: (Array[untyped], *untyped) -> Integer
-  def __spawn_array(cmd, *args) = %x{ return rbSpawnFull(append([]any{cmd}, rest_...), nil) }
-
   #: (String) -> String
   def __backtick(cmd) = %x{ return rbBacktick(string(cmd)) }
 
