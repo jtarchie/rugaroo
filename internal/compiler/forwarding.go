@@ -104,9 +104,29 @@ func (c *Compiler) forwardingCall(m *Method) (parser.Node, int) {
 		return false
 	})
 	if call == nil {
+		call = zsuperIn(m.Node.Body) // a bare `super` passes on every argument, as `super(...)` does
+	}
+	if call == nil {
 		c.errorf(m.File, m.Node, "def %s(...) needs one call that forwards with (...)", m.Name)
 	}
 	return call, given
+}
+
+// zsuperIn is the first bare `super` in body outside a nested def or lambda, or nil.
+func zsuperIn(body parser.Node) parser.Node {
+	var found parser.Node
+	anyNode(body, func(n parser.Node) bool {
+		switch n.(type) {
+		case *parser.ForwardingSuperNode:
+			if found == nil {
+				found = n
+			}
+		case *parser.DefNode, *parser.LambdaNode:
+			return false
+		}
+		return false
+	})
+	return found
 }
 
 // forwardingTarget is the method call reaches: on m's class (or self), a top-level def, or m's parent for super.
@@ -125,7 +145,7 @@ func (c *Compiler) forwardingTarget(m *Method, call parser.Node) *Method {
 		if target == nil {
 			target = c.topDefs[n.Name]
 		}
-	case *parser.SuperNode:
+	case *parser.SuperNode, *parser.ForwardingSuperNode:
 		if e := c.forwardParent(m); e != nil {
 			target = e.M
 		}
@@ -190,6 +210,9 @@ func (c *Compiler) forwardingOther(m *Method, n *parser.CallNode) *Method {
 // forwardArgs rewrites call's `...` into m's parameters in Ruby's order:
 // positional, *rest, posts, keywords, then the block.
 func (c *Compiler) forwardArgs(m *Method, call parser.Node, lead, given int) {
+	if _, zsuper := call.(*parser.ForwardingSuperNode); zsuper { // passes m's parameters and block itself
+		return
+	}
 	var pos, posts, kws []parser.Node
 	var rest parser.Node
 	loc := call.GetLocation()

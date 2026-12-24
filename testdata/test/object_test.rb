@@ -4918,6 +4918,18 @@ module ObjectTests
     def m(...) = super(...) * 2
   end
 
+  # A bare super in a (...) def forwards everything, in a for body or a block too.
+  class FwdZsuper < FwdP
+    def m(...)
+      out = 0
+      for _i in [1]
+        out += super
+      end
+      [1].each { out += super }
+      out
+    end
+  end
+
   class FwdSvc
     #: (String, ?times: Integer) -> String
     def run(name, times: 1) = name * times
@@ -4981,6 +4993,7 @@ module ObjectTests
   class ObjectRubySpecForwardAllTest < Minitest::Test
     def test_forward_all
       assert_equal [6, 8], [FwdC.new.m(1, y: 2), FwdC.new.m(4)]
+      assert_equal [6, 8], [FwdZsuper.new.m(1, y: 2), FwdZsuper.new.m(4)]
       svc = FwdSvc.new
       assert_equal ["abab", "x", 12], [svc.call("ab", times: 2), svc.call("x"), svc.via(3) { |v| v * 2 }]
     end
