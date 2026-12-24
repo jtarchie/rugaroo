@@ -291,6 +291,10 @@ class IO < Object
   def self.__popen_enum(cmd, mode = "r", opts = {}, **kw) = %x{
     if kw != nil {
       for k, v := range rbHashPairs(kw) {
+        if s, ok := rbUnbox(v).(String); ok && string(rbToS(k)) == "mode" { // IO.popen(cmd, mode: "w")
+          mode = s
+          continue
+        }
         Hash___Set(opts, k, v)
       }
     }

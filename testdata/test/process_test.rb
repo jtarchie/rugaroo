@@ -196,6 +196,11 @@ module ProcessTests
     def test_popen_err_to_child_out
       assert_equal "pe\n", IO.popen("echo pe 1>&2", err: [:child, :out], &:read)
     end
+
+    def test_popen_mode_keyword
+      assert_equal "hi\n", IO.popen("echo hi", mode: "r") { |io| io.read }
+      assert_equal "rw", IO.popen("cat", mode: "r+") { |io| io.write "rw"; io.close_write; io.read }
+    end
   end
 
   # Open3 runs its command as spawn does (decision 591): the shell rule, an env Hash, stdin_data:, chdir:.
