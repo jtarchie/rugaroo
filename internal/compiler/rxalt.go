@@ -19,17 +19,21 @@ var rxMatchTimeout = 10 * time.Second
 
 // rxAltReady registers the engine as a variable, not in init: a program's pattern variables initialize before init runs, so they name it to go after it.
 var rxAltReady = func() bool {
-	rxAltCompile = func(pattern string) (rxAlt, error) {
-		// RE2 mode keeps \w, \d and \s ASCII, as Ruby's; the translator already spelled Onigmo's classes and flags.
-		re, err := regexp2.Compile(rxAltCaret(pattern), regexp2.RE2)
-		if err != nil {
-			return nil, fmt.Errorf("regexp2: %w", err)
-		}
-		re.MatchTimeout = rxMatchTimeout
-		return rxAlt2{re, new(atomic.Pointer[rxRunes])}, nil
-	}
+	rxAltCompile = func(pattern string) (rxAlt, error) { return rxAlt2New(pattern, rxMatchTimeout, false) }
+	rxAltTimed = func(pattern string, ns int64) (rxAlt, error) { return rxAlt2New(pattern, time.Duration(ns), true) }
 	return true
 }()
+
+// rxAlt2New compiles pattern with match limit d; fixed: Regexp.new's timeout:, which Regexp.timeout= does not replace.
+func rxAlt2New(pattern string, d time.Duration, fixed bool) (rxAlt, error) {
+	// RE2 mode keeps \w, \d and \s ASCII, as Ruby's; the translator already spelled Onigmo's classes and flags.
+	re, err := regexp2.Compile(rxAltCaret(pattern), regexp2.RE2)
+	if err != nil {
+		return nil, fmt.Errorf("regexp2: %w", err)
+	}
+	re.MatchTimeout = d
+	return rxAlt2{re, new(atomic.Pointer[rxRunes]), pattern, fixed, new(atomic.Pointer[regexp2.Regexp])}, nil
+}
 
 // rxAltCaret spells Onigmo's ^ (a line start, but not the end after a final newline, which regexp2's (?m)^ also is) outside classes.
 func rxAltCaret(pattern string) string {
@@ -55,8 +59,30 @@ func rxAltCaret(pattern string) string {
 }
 
 type rxAlt2 struct {
-	re   *regexp2.Regexp
-	last *atomic.Pointer[rxRunes] // the last subject's runes: StringScanner matches each rest of one string in turn
+	re    *regexp2.Regexp
+	last  *atomic.Pointer[rxRunes] // the last subject's runes: StringScanner matches each rest of one string in turn
+	pat   string
+	fixed bool
+	timed *atomic.Pointer[regexp2.Regexp] // re's twin under the last Regexp.timeout= seen: regexp2 reads MatchTimeout per match, so it is never written once shared
+}
+
+// engine is re, or its twin compiled for the Regexp.timeout= now in force (decision 590).
+func (a rxAlt2) engine() *regexp2.Regexp {
+	ns := rxTimeout.Load()
+	if ns == 0 || a.fixed {
+		return a.re
+	}
+	d := time.Duration(ns)
+	if t := a.timed.Load(); t != nil && t.MatchTimeout == d {
+		return t
+	}
+	t, err := regexp2.Compile(rxAltCaret(a.pat), regexp2.RE2)
+	if err != nil { // compiled once already as re
+		return a.re
+	}
+	t.MatchTimeout = d
+	a.timed.Store(t)
+	return t
 }
 
 // rxRunes is a subject converted for regexp2, which matches runes: byteAt maps a rune index to its byte offset (one past
@@ -148,7 +174,8 @@ func (a rxAlt2) findAll(s string, from, n int) ([][]int, error) {
 	runes, byteAt, off := a.runesOf(s)
 	start := utf8.RuneCountInString(s[:from])
 	var out [][]int
-	m, err := a.re.FindRunesMatchStartingAt(runes, start)
+	re := a.engine()
+	m, err := re.FindRunesMatchStartingAt(runes, start)
 	for err == nil && m != nil && (n < 0 || len(out) < n) {
 		groups := m.Groups()
 		loc := make([]int, 2*len(groups))
@@ -162,7 +189,7 @@ func (a rxAlt2) findAll(s string, from, n int) ([][]int, error) {
 		if n >= 0 && len(out) == n {
 			break // no search past the last wanted match, which could only time out
 		}
-		m, err = a.re.FindNextMatch(m)
+		m, err = re.FindNextMatch(m)
 	}
 	switch {
 	case err == nil:

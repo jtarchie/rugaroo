@@ -6,6 +6,7 @@ package prelude
 import (
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"regexp/syntax"
 	"slices"
@@ -20,6 +21,50 @@ func rbRegexpOf(re *rxRegexp, src, opts string) *Regexp {
 	r := &Regexp{src: src, opts: opts, anch: new(atomic.Pointer[rxRegexp]), u8: rbRegexpUTF8(src, opts)}
 	r.re.Store(re)
 	return r
+}
+
+// rbRegexpTimeoutNS is a Regexp timeout in seconds as nanoseconds, 0 for nil; MRI's ArgumentError for one not above 0 (decision 590).
+func rbRegexpTimeoutNS(t any) int64 {
+	var secs float64
+	switch v := rbUnbox(t).(type) {
+	case nil:
+		return 0
+	case Integer:
+		secs = float64(v)
+	case Float:
+		secs = float64(v)
+	default:
+		panic(NewTypeError(Ref(String("no implicit conversion to float from " + strings.ToLower(rbClassName(t))))))
+	}
+	if math.IsNaN(secs) { // MRI takes NaN without complaint, and no match reaches it
+		return 0
+	}
+	if secs <= 0 {
+		panic(NewArgumentError(Ref(String("invalid timeout: " + string(rbToS(t))))))
+	}
+	if secs >= float64(math.MaxInt64)/1e9 {
+		return math.MaxInt64
+	}
+	return max(int64(secs*1e9), 1)
+}
+
+// rbRegexpTimeoutOf is a timeout in nanoseconds as Ruby's Float seconds, nil for 0.
+func rbRegexpTimeoutOf(ns int64) rbOpt[Float] {
+	if ns == 0 {
+		return rbOpt[Float]{}
+	}
+	return rbSome(Float(float64(ns) / 1e9))
+}
+
+// rbRegexpTimed is Regexp.new's timeout: a copy of r whose backtracking matches stop after t seconds; r itself for nil.
+func rbRegexpTimed(r *Regexp, t any) *Regexp {
+	if rbUnbox(t) == nil {
+		return r
+	}
+	ns := rbRegexpTimeoutNS(t)
+	c := rbRegexpOf(r.rx().withTimeout(ns), r.src, r.opts)
+	c.tmo = ns
+	return c
 }
 
 // rbRxLazy is the pattern of a Regexp that compiles at its first use (--regexp-compile=lazy, decision 471): a static

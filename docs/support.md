@@ -74,7 +74,7 @@ ruby/spec numbers: `go run ./cmd/rubyspec core` on 2026-12-15 (commit 8f3bdda4, 
 | `Enumerable` | stable | 251 of 347 (72%) | 189 | Elements with equal keys can come out of `sort_by`, `max_by(n)` and `min_by(n)` in another order than MRI's, whose order depends on the platform's `qsort_r`. |
 | `Enumerator`, `Enumerator::Lazy`, arithmetic sequences | stable | 110 of 154 (71%) | 192 | `next`/`peek`, `Enumerator.new` generators. |
 | `Comparable` | stable | 17 of 20 (85%) | 34 | |
-| `Regexp`, `MatchData` | stable | 304 of 381 (80%) | 59 | Ruby syntax translated to Go's regexp engines. |
+| `Regexp`, `MatchData` | stable | 304 of 381 (80%) | 59 | Ruby syntax translated to Go's regexp engines. `Regexp.timeout=` and `Regexp.new(src, timeout:)` bound only backtracking patterns (backreferences, lookaround); the rest run in linear time and never time out ([decision 590](decisions/590.md)). |
 | `Time` | stable | 430 of 527 (82%) | 125 |  |
 | `Random` | stable | 55 of 61 (90%) | 26 | The same sequence as MRI for a given seed. |
 | `Math` | stable | 116 of 117 (99%) | 126 |  |

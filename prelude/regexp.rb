@@ -7,7 +7,7 @@
 # match; see internal/compiler/regexp.go. rxRegexp (rxtranslate.go) matches
 # Onigmo's `^`, `\b` and multi-character `/i` folds where RE2's differ.
 
-# @go_type struct { re atomic.Pointer[rxRegexp]; lz *rbRxLazy; src string; opts string; anch *atomic.Pointer[rxRegexp]; u8 bool }
+# @go_type struct { re atomic.Pointer[rxRegexp]; lz *rbRxLazy; src string; opts string; anch *atomic.Pointer[rxRegexp]; u8 bool; tmo int64 }
 class Regexp < Object
   # Regexp.last_match(n): the compiler passes the caller's $~ (decision 232).
   #: (MatchData?, untyped) -> String?
@@ -28,17 +28,31 @@ class Regexp < Object
   FIXEDENCODING = 16 #: Integer
   NOENCODING = 32 #: Integer
 
-  # A regexp2 match (lookaround, backreference) that ran past 10 seconds; RE2 matches are linear and never raise it (decision 242).
+  # A regexp2 match past Regexp.timeout, its own timeout:, or else 10 seconds; RE2 matches are linear and never raise it (decisions 242, 590).
   class TimeoutError < RegexpError; end
 
   # A Regexp from a String at run time, translated from Ruby's syntax as an
   # interpolated literal is (decision 115). options: an Integer of
   # IGNORECASE | MULTILINE, a String of "m"/"i" flags, true for /i, or nil.
-  #: (untyped, ?untyped) -> Regexp
-  def self.new(pattern, options = nil) = %x{ return rbRegexpFromValue(pattern, options) }
+  #: (untyped, ?untyped, ?timeout: untyped) -> Regexp
+  def self.new(pattern, options = nil, timeout: nil) = %x{ return rbRegexpTimed(rbRegexpFromValue(pattern, options), timeout) }
 
-  #: (untyped, ?untyped) -> Regexp
-  def self.compile(pattern, options = nil) = %x{ return rbRegexpFromValue(pattern, options) }
+  #: (untyped, ?untyped, ?timeout: untyped) -> Regexp
+  def self.compile(pattern, options = nil, timeout: nil) = %x{ return rbRegexpTimed(rbRegexpFromValue(pattern, options), timeout) }
+
+  #: () -> Float?
+  def self.timeout = %x{ return rbRegexpTimeoutOf(rxTimeout.Load()) }
+
+  #: (untyped) -> untyped
+  def self.timeout=(t)
+    %x{
+      rxTimeout.Store(rbRegexpTimeoutNS(t))
+      return t
+    }
+  end
+
+  #: () -> Float?
+  def timeout = %x{ return rbRegexpTimeoutOf(self.tmo) }
 
   #: () -> Integer
   def options = %x{

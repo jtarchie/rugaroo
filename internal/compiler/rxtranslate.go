@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
 )
@@ -615,6 +616,24 @@ func (r *rxRegexp) altAll(s string, n int) [][]int {
 
 // rxAltCompile compiles a translated pattern RE2 rejected, when the program loaded an rxAlt engine; nil otherwise.
 var rxAltCompile func(pattern string) (rxAlt, error)
+
+// rxTimeout is Regexp.timeout in nanoseconds, 0 for none; only the rxAlt engine reads it, as RE2 is linear (decision 590).
+var rxTimeout atomic.Int64
+
+// rxAltTimed is rxAltCompile with Regexp.new's own timeout, which Regexp.timeout= does not replace.
+var rxAltTimed func(pattern string, ns int64) (rxAlt, error)
+
+// withTimeout is r with its own match limit: a copy on a fresh rxAlt engine, or r itself when RE2 runs it.
+func (r *rxRegexp) withTimeout(ns int64) *rxRegexp {
+	if r.alt == nil || rxAltTimed == nil {
+		return r
+	}
+	alt, err := rxAltTimed(r.pattern, ns)
+	if err != nil {
+		return r
+	}
+	return &rxRegexp{alt: rxAheadOr(r.pattern, alt), pattern: r.pattern}
+}
 
 // rxCompile compiles a translated pattern: RE2 when it can, else the rxAlt engine (decision 242). The error is RE2's
 // when no engine takes the pattern.

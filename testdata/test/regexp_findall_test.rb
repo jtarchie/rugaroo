@@ -788,6 +788,45 @@ module RegexpTests
     end
   end
 
+  # Regexp.timeout= and Regexp.new's timeout: stop a backtracking match with Regexp::TimeoutError (decision 590).
+  class RegexpTimeoutTest < Minitest::Test
+    def regexp_timeout_raises(re)
+      re =~ ("a" * 26) + "b"
+      :matched
+    rescue Regexp::TimeoutError => e
+      [e.class.superclass, e.message]
+    end
+
+    def test_global_timeout
+      before = Regexp.timeout
+      Regexp.timeout = 0.2
+      got = [before, Regexp.timeout, regexp_timeout_raises(/^(a*)*\1$/)]
+      assert_equal [nil, 0.2, [RegexpError, "regexp match timeout"]], got
+    ensure
+      Regexp.timeout = nil
+    end
+
+    def test_own_timeout
+      re = Regexp.new("^(a*)*\\1$", timeout: 0.2)
+      assert_equal [0.2, nil, 3.0, nil, [RegexpError, "regexp match timeout"]],
+                   [re.timeout, /a/.timeout, Regexp.new(/a/, timeout: 3).timeout, Regexp.timeout, regexp_timeout_raises(re)]
+    end
+
+    def test_invalid_timeout
+      got = [-1, 0, "1"].map do |t|
+        Regexp.timeout = t
+        :set
+      rescue ArgumentError, TypeError => e
+        [e.class, e.message]
+      end
+      Regexp.timeout = 1
+      assert_equal [[ArgumentError, "invalid timeout: -1"], [ArgumentError, "invalid timeout: 0"],
+                    [TypeError, "no implicit conversion to float from string"], 1.0], got + [Regexp.timeout]
+    ensure
+      Regexp.timeout = nil
+    end
+  end
+
   # A Thread or Fiber block has its own $~, starting nil, as MRI's is thread- and fiber-local (decision 589).
   class RegexpThreadLastMatchTest < Minitest::Test
     def test_thread_keeps_callers_match
