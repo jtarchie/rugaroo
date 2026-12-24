@@ -186,7 +186,7 @@ compiler answers. A standard library name not listed compiles as a no-op.
 | `singleton` | stable | [50](../examples/050_format_regexp/main.rb) | |
 | `socket` | stable | [91](../examples/091_socket/main.rb), [socket_test](../testdata/test/socket_test.rb) | TCP, UDP and Unix sockets over Go's `net`; `Socket.new` is not supported. |
 | `stringio` | stable | [45](../examples/045_stringio/main.rb) | |
-| `strscan` | stable | [47](../examples/047_strscan/main.rb) | |
+| `strscan` | stable | [47](../examples/047_strscan/main.rb) | `fixed_anchor: true` searches the whole string from the pointer on each match ([decision 51](decisions/051.md)). |
 | `tempfile` | stable | [54](../examples/054_fileutils/main.rb) | No finalizer: close and unlink explicitly. |
 | `time` | stable | [48](../examples/048_time_parse/main.rb) | `Time.parse`, `iso8601`, `strptime`, ... |
 | `timeout` | stable | [61](../examples/061_timeout/main.rb) | |

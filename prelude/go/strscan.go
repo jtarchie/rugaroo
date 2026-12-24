@@ -5,6 +5,7 @@ package prelude
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -13,6 +14,9 @@ import (
 // the text from the old pointer to the match end when str is set (else a
 // non-nil marker); nil on no match.
 func (s *StringScanner) do(re *Regexp, anchored, advance, str bool) *String {
+	if s.fixed && rbValidUTF8(s.str) {
+		return s.doFixed(re, anchored, advance, str)
+	}
 	rx := re.rx()
 	if anchored {
 		// each Regexp's \A-anchored twin, so a failed scan costs one attempt at the pointer instead of a search of the rest
@@ -39,6 +43,26 @@ func (s *StringScanner) do(re *Regexp, anchored, advance, str bool) *String {
 	} else {
 		loc = rx.FindStringSubmatchIndex(rest)
 	}
+	return s.record(rx, rest, loc, advance, str)
+}
+
+// doFixed: \A, ^ and lookbehind see the whole string; leftmost-first finds a match at the pointer whenever one exists, so anchored is a search that must start there.
+func (s *StringScanner) doFixed(re *Regexp, anchored, advance, str bool) *String {
+	rx := re.rx()
+	loc := slices.Clone(rbFindFrom(re, s.str)(s.pos))
+	if loc != nil && anchored && loc[0] != s.pos {
+		loc = nil
+	}
+	for i := range loc {
+		if loc[i] >= 0 {
+			loc[i] -= s.pos
+		}
+	}
+	return s.record(rx, s.str[s.pos:], loc, advance, str)
+}
+
+// record keeps loc (offsets into rest, the text from the pointer) as the last match, or clears it for nil.
+func (s *StringScanner) record(rx *rxRegexp, rest string, loc []int, advance, str bool) *String {
 	if loc == nil {
 		s.groups = nil
 		return nil

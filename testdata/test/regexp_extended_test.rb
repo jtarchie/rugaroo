@@ -409,4 +409,31 @@ module RegexpExtendedTests
       assert_raises(TypeError) { Regexp.last_match(Object.new) }
     end
   end
+
+  # fixed_anchor: true matches against the whole string, so \A, ^ and lookbehind see the text before the pointer.
+  class RegexpFixedAnchorTest < Minitest::Test
+    def test_fixed_anchor
+      s = StringScanner.new("xxab", fixed_anchor: true)
+      s.pos = 2
+      got = [s.fixed_anchor?, s.scan(/\Aab/), s.scan(/^ab/), s.check(/(?<=x)ab/), s.match?(/ab/), s.scan(/(?<=x)(a)b/),
+             s[1], s.pos, s.pre_match]
+      s.pos = 0
+      got += [s.scan_until(/(?<=x)a/), s.exist?(/b/)]
+      assert_equal [true, nil, nil, "ab", 2, "ab", "a", 4, "xx", "xxa", 1], got
+    end
+
+    def test_fixed_anchor_lines
+      u = StringScanner.new("ab\ncd", fixed_anchor: true)
+      u.pos = 3
+      got = [u.scan(/^cd/)]
+      u.pos = 4
+      assert_equal ["cd", nil], got << u.scan(/^d/)
+    end
+
+    def test_default_anchor
+      t = StringScanner.new("xxab")
+      t.pos = 2
+      assert_equal [false, false, "ab"], [StringScanner.new("a", fixed_anchor: false).fixed_anchor?, t.fixed_anchor?, t.scan(/\Aab/)]
+    end
+  end
 end

@@ -8,14 +8,17 @@
 
 # last is the previous pointer (for unscan); mbeg/mend bound the last match
 # (absolute byte offsets); groups is nil after a failed match.
-# @go_type struct { str string; pos int; last int; mbeg int; mend int; groups []*String; names []string }
+# @go_type struct { str string; pos int; last int; mbeg int; mend int; groups []*String; names []string; fixed bool }
 class StringScanner < Object
-  #: (String) -> StringScanner
-  def self.new(s) = %x{ return &StringScanner{str: string(s)} }
+  #: (String, ?fixed_anchor: bool) -> StringScanner
+  def self.new(s, fixed_anchor: false) = %x{ return &StringScanner{str: string(s), fixed: bool(fixed_anchor)} }
 
   # What a subclass's `super(string)` reaches (kramdown's Utils::StringScanner); StringScanner.new itself skips it.
-  #: (String) -> void
-  def initialize(s) = %x{ self.str = string(s) }
+  #: (String, ?fixed_anchor: bool) -> void
+  def initialize(s, fixed_anchor: false) = %x{ self.str, self.fixed = string(s), bool(fixed_anchor) }
+
+  #: () -> bool
+  def fixed_anchor? = %x{ Boolean(self.fixed) }
 
   #: () -> String
   def string = %x{ String(self.str) }
