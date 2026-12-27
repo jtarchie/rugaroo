@@ -392,6 +392,12 @@ func (s *splitter) frameNames(f *outFile) {
 
 // rbPkgFunc is a Go function's name without its package's path or, for a renamed one, as the single file has it.
 func rbPkgFunc(fn string) string {
+	name, rest := rbPkgName(fn)
+	return name + rest
+}
+
+// rbPkgName splits it: the function's name, and what names a closure in it or its type arguments.
+func rbPkgName(fn string) (string, string) {
 	head, rest := fn, ""
 	if i := strings.IndexByte(fn, '['); i >= 0 {
 		head, rest = fn[:i], fn[i:]
@@ -401,15 +407,16 @@ func rbPkgFunc(fn string) string {
 	name = strings.ReplaceAll(strings.ReplaceAll(name, "(*", ""), ")", "")
 	for i := len(name); i > 0; i = strings.LastIndexAny(name[:i], ".-") {
 		if old, ok := rbPkgFrames[pkg+"."+name[:i]]; ok {
-			return old + name[i:] + rest
+			return old, name[i:] + rest
 		}
 	}
-	return name + rest
+	return name, rest
 }
 
 // rbPkgForwarder reports a method that only calls a Ruby method's function; the ones that are Ruby methods are in the table.
 func rbPkgForwarder(fn string) bool {
-	return strings.Contains(fn, ".(") && strings.Contains(rbPkgFunc(fn), ".")
+	name, _ := rbPkgName(fn)
+	return strings.Contains(fn, ".(") && strings.Contains(name, ".")
 }
 
 // rbPkgFile is a frame's Ruby file: -trimpath puts the frame's own package in front of a relative one. mod is this package's.
