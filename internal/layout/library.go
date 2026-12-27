@@ -18,28 +18,34 @@ import (
 
 // The public API the compiler lists in a trailing comment (compiler.API).
 type api struct {
-	Classes []apiClass
-	Defs    []apiMethod
-	Consts  []apiName
+	Classes []apiClass  `json:"classes"`
+	Defs    []apiMethod `json:"defs"`
+	Consts  []apiName   `json:"consts"`
 }
 
-type apiName struct{ Ruby, Go string }
+type apiName struct {
+	Ruby string `json:"ruby"`
+	Go   string `json:"go"`
+}
 
 type apiClass struct {
 	apiName
-	Super   string
-	Module  bool
-	New     *apiMethod
-	Methods []apiMethod
+	Super   string      `json:"super"`
+	Module  bool        `json:"module"`
+	New     *apiMethod  `json:"new"`
+	Methods []apiMethod `json:"methods"`
 }
 
 type apiMethod struct {
 	apiName
-	Direct, Static, Iter, Attr bool
-	Skip                       string
-	doc                        string // its Ruby name in full, when it is not c#name
-	meta                       string // its receiver's type
-	recv                       string // a static method's receiver: the class object, as the wrapper names it
+	Direct bool   `json:"direct"`
+	Static bool   `json:"static"`
+	Attr   bool   `json:"attr"`
+	Iter   bool   `json:"iter"`
+	Skip   string `json:"skip"`
+	doc    string // its Ruby name in full, when it is not c#name
+	meta   string // its receiver's type
+	recv   string // a static method's receiver: the class object, as the wrapper names it
 }
 
 const apiMark = "\n// rugaroo:api "
@@ -339,49 +345,17 @@ func (f *facade) writeFunc(unit, name string, m apiMethod, c *apiClass) {
 		return
 	}
 	fd := d.node.(*ast.FuncDecl)
-	params := fd.Type.Params.List
-	call := ""
-	self := "x.ruby"
-	switch {
-	case fd.Recv != nil && c != nil:
-		call = self + "." + f.member(fd.Name.Name)
-	case fd.Recv != nil:
-		call = m.recv + "." + f.member(fd.Name.Name)
-	default:
-		if mm, ok := f.s.meth[d.objs[0]]; ok {
-			call = cond(c != nil, self, m.recv) + "." + mm.name
-			params = params[1:]
-		} else {
-			call = f.s.qualified(d.objs[0], "", o.imports)
-		}
-	}
-	var in, args []string
-	for i, p := range params {
-		if len(p.Names) > 0 && p.Names[0].Name == "self" && i == 0 {
-			args = append(args, cond(c != nil, self, m.recv))
-			continue
-		}
-		t, ok := f.goType(p.Type, unit, o)
-		if !ok {
-			skip("Go has no plain type for " + f.src(p.Type))
-			return
-		}
-		for _, id := range p.Names {
-			n := paramName(id.Name)
-			if n == "x" && c != nil {
-				n = "xArg"
-			}
-			in = append(in, n+" "+t)
-			args = append(args, f.toRuby(p.Type, n, unit, o))
-		}
+	call, in, why := f.call(d, m, c, unit, o)
+	if why != "" {
+		skip(why)
+		return
 	}
 	recv := ""
 	if c != nil {
 		recv = "(x *" + f.public(c) + ") "
 	}
-	call += "(" + strings.Join(args, ", ") + ")"
 	safe := m.Attr // an accessor; anything else may raise after the next edit of its body, and its signature must not change then
-	res, conv := "", ""
+	var res, conv string
 	if r := fd.Type.Results; r != nil && len(r.List) > 0 {
 		t, ok := f.goType(r.List[0].Type, unit, o)
 		if !ok || len(r.List) > 1 {
@@ -414,6 +388,46 @@ func (f *facade) writeFunc(unit, name string, m apiMethod, c *apiClass) {
 	default:
 		fmt.Fprintf(b, "%s%s (out %s, err error) {\n\tdefer %s(&err)\n\treturn %s, nil\n}\n", doc, head, res, catch, conv)
 	}
+}
+
+// call is the generated function's call from m's wrapper and the wrapper's parameters, or why it cannot be written.
+func (f *facade) call(d *decl, m apiMethod, c *apiClass, unit string, o *outFile) (call string, in []string, why string) {
+	fd := d.node.(*ast.FuncDecl)
+	params := fd.Type.Params.List
+	self := "x.ruby"
+	switch {
+	case fd.Recv != nil && c != nil:
+		call = self + "." + f.member(fd.Name.Name)
+	case fd.Recv != nil:
+		call = m.recv + "." + f.member(fd.Name.Name)
+	default:
+		if mm, ok := f.s.meth[d.objs[0]]; ok {
+			call = cond(c != nil, self, m.recv) + "." + mm.name
+			params = params[1:]
+		} else {
+			call = f.s.qualified(d.objs[0], "", o.imports)
+		}
+	}
+	var args []string
+	for i, p := range params {
+		if len(p.Names) > 0 && p.Names[0].Name == "self" && i == 0 {
+			args = append(args, cond(c != nil, self, m.recv))
+			continue
+		}
+		t, ok := f.goType(p.Type, unit, o)
+		if !ok {
+			return "", nil, "Go has no plain type for " + f.src(p.Type)
+		}
+		for _, id := range p.Names {
+			n := paramName(id.Name)
+			if n == "x" && c != nil {
+				n = "xArg"
+			}
+			in = append(in, n+" "+t)
+			args = append(args, f.toRuby(p.Type, n, unit, o))
+		}
+	}
+	return call + "(" + strings.Join(args, ", ") + ")", in, ""
 }
 
 func cond(b bool, x, y string) string {
@@ -684,7 +698,7 @@ func (f *facade) function(ft *ast.FuncType, x, unit string, o *outFile, toGo boo
 	if toGo {
 		conv, back = f.toRuby, f.toGo
 	}
-	var ps, as []string
+	ps, as := make([]string, 0, len(ft.Params.List)), make([]string, 0, len(ft.Params.List))
 	for i, p := range ft.Params.List {
 		v := "a" + strconv.Itoa(i)
 		ps, as = append(ps, v+" "+typ(p.Type)), append(as, conv(p.Type, v, unit, o))

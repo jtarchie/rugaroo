@@ -1477,7 +1477,7 @@ func mriSources(t *testing.T, dir, file string, src []byte) []byte {
 func passCacheKey(t *testing.T, dir, file string, src []byte, gen, gcflags string, pio progIO, args []string, want mriResult) string {
 	t.Helper()
 	cacheDir, err := os.UserCacheDir()
-	if !fastLane() || err != nil || os.Getenv("RUGAROO_NO_MRI_CACHE") != "" {
+	if !fastLane() || err != nil || os.Getenv("RUGAROO_NO_MRI_CACHE") != "" || os.Getenv("RUGAROO_LAYOUT") != "" { // the key is the one file's text, not the packages'
 		return ""
 	}
 	code, err := os.ReadFile(filepath.Join(gen, "main.go")) //nolint:gosec // under t.TempDir()

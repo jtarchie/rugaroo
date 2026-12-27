@@ -448,54 +448,67 @@ func (s *splitter) mergedUnit(u string) string {
 func (s *splitter) assign() error {
 	for {
 		for _, d := range s.decls {
-			switch {
-			case d.recv != nil:
-			case d.name() == "main", d.owner == "" && d.ownLine && !isPrelude(d.file) && !s.reopens(d):
-				d.unit = mainUnit
-				switch r := root(d.name()); {
-				case d.name() == "main":
-				case gemOf(d.file) != "":
-					d.unit = s.mergedUnit(gemOf(d.file))
-				case r != d.name() && s.namespace(r): // a namespace's constant
-					d.unit = s.mergedUnit(r)
-				}
-			case d.owner != "":
-				d.unit = s.unitOf(d.owner)
-			default:
-				d.unit = rtUnit
+			if d.recv == nil {
+				d.unit = s.firstUnit(d)
 			}
 		}
 		for changed := true; changed; {
 			changed = false
 			for _, d := range s.decls {
-				u := d.unit
-				if d.recv != nil {
-					if r := s.of[d.recv]; r != nil {
-						u = r.unit
-					}
-				} else if d.unit == rtUnit {
-					for _, n := range d.surface() {
-						s.deps(n, func(x *decl) {
-							if x.unit != "" && x.unit != rtUnit && x.unit != u {
-								if u == rtUnit {
-									u = x.unit
-								} else {
-									u = mainUnit
-								}
-							}
-						})
-					}
-				}
-				if u != d.unit {
+				if u := s.lift(d); u != d.unit {
 					d.unit, changed = u, true
 				}
 			}
 		}
 		if !s.mergeCycles() {
-			break
+			return s.hooks()
 		}
 	}
-	return s.hooks()
+}
+
+// firstUnit is a declaration's package by where it comes from.
+func (s *splitter) firstUnit(d *decl) string {
+	n := d.name()
+	switch r := root(n); {
+	case n == "main":
+		return mainUnit
+	case d.owner != "":
+		return s.unitOf(d.owner)
+	case !d.ownLine || isPrelude(d.file) || s.reopens(d):
+		return rtUnit
+	case gemOf(d.file) != "":
+		return s.mergedUnit(gemOf(d.file))
+	case r != n && s.namespace(r): // a namespace's constant
+		return s.mergedUnit(r)
+	}
+	return mainUnit
+}
+
+// lift is the package d must be in given where the others are: a method its type's, and a runtime declaration whose own
+// types are a package's that package, or main when they are several's.
+func (s *splitter) lift(d *decl) string {
+	if d.recv != nil {
+		if r := s.of[d.recv]; r != nil {
+			return r.unit
+		}
+		return d.unit
+	}
+	u := d.unit
+	if u != rtUnit {
+		return u
+	}
+	for _, n := range d.surface() {
+		s.deps(n, func(x *decl) {
+			switch {
+			case x.unit == "" || x.unit == rtUnit || x.unit == u:
+			case u == rtUnit:
+				u = x.unit
+			default:
+				u = mainUnit
+			}
+		})
+	}
+	return u
 }
 
 // reopens reports a function a reopened prelude class got from user code (String_Shout): it stays with its class.
@@ -704,8 +717,24 @@ func (s *splitter) declAt(p token.Pos) *decl {
 // billing.Invoice) and is exported when another package uses it; a field or method name is one name program-wide, since an
 // interface may ask any type for it.
 func (s *splitter) rename() {
+	crossed, where := s.crossings()
+	if s.api != nil { // the wrappers name them from another package
+		for n := range s.apiNames() {
+			if o := s.pkg.Scope().Lookup(n); o != nil {
+				crossed[o] = true
+			}
+		}
+	}
+	s.renameMembers(where)
+	s.renameTop(crossed)
+	s.nameUnits()
+}
+
+// crossings are the package-level names used outside their package, and each field or method name's packages: where it is
+// declared and where it is used.
+func (s *splitter) crossings() (map[types.Object]bool, map[string]map[string]bool) {
 	crossed := map[types.Object]bool{}
-	where := map[string]map[string]bool{} // a member name's packages: where it is declared, where it is used
+	where := map[string]map[string]bool{}
 	at := func(n, u string) {
 		if where[n] == nil {
 			where[n] = map[string]bool{}
@@ -713,6 +742,7 @@ func (s *splitter) rename() {
 		where[n][u] = true
 	}
 	for _, d := range s.decls {
+		s.crossHook(d, crossed)
 		ast.Inspect(d.node, func(n ast.Node) bool {
 			if lit, ok := n.(*ast.CompositeLit); ok {
 				s.positional(lit, func(f *types.Var) {
@@ -748,26 +778,28 @@ func (s *splitter) rename() {
 			}
 			return true
 		})
-		if d.hook != "" { // main writes the signature again
-			for _, n := range d.surface() {
-				ast.Inspect(n, func(n ast.Node) bool {
-					if id, ok := n.(*ast.Ident); ok {
-						if o := s.info.Uses[id]; o != nil && o.Parent() == s.pkg.Scope() {
-							crossed[o] = true
-						}
-					}
-					return true
-				})
-			}
-		}
 	}
-	if s.api != nil { // the wrappers name them from another package
-		for n := range s.apiNames() {
-			if o := s.pkg.Scope().Lookup(n); o != nil {
-				crossed[o] = true
-			}
-		}
+	return crossed, where
+}
+
+// crossHook adds the types of a hooked function's signature: main writes it again.
+func (s *splitter) crossHook(d *decl, crossed map[types.Object]bool) {
+	if d.hook == "" {
+		return
 	}
+	for _, n := range d.surface() {
+		ast.Inspect(n, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok {
+				if o := s.info.Uses[id]; o != nil && o.Parent() == s.pkg.Scope() {
+					crossed[o] = true
+				}
+			}
+			return true
+		})
+	}
+}
+
+func (s *splitter) renameMembers(where map[string]map[string]bool) {
 	members := map[string]bool{}
 	for n := range where {
 		members[n] = true
@@ -786,6 +818,9 @@ func (s *splitter) rename() {
 		members[e] = true
 		s.member[n] = e
 	}
+}
+
+func (s *splitter) renameTop(crossed map[types.Object]bool) {
 	taken := map[string]map[string]bool{}
 	scope := s.pkg.Scope()
 	for _, n := range scope.Names() {
@@ -821,6 +856,10 @@ func (s *splitter) rename() {
 		taken[d.unit][e] = true
 		s.names[o] = e
 	}
+}
+
+// nameUnits picks each package's name.
+func (s *splitter) nameUnits() {
 	s.idents[mainUnit] = mainUnit
 	if s.api != nil {
 		s.idents[mainUnit] = "program"

@@ -159,7 +159,7 @@ func (s *splitter) text(start, end int, d *decl, unit string, imports map[string
 	gone := map[*ast.Ident]bool{}
 	ast.Inspect(d.node, func(n ast.Node) bool {
 		if n != nil && s.off(n.Pos()) >= start && s.off(n.End()) <= end {
-			es = append(es, s.rewrite(n, unit, imports, gone)...)
+			es = append(es, s.rewrite(n, gone)...)
 		}
 		id, ok := n.(*ast.Ident)
 		if !ok || gone[id] || s.off(id.Pos()) < start || s.off(id.End()) > end {

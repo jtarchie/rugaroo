@@ -65,7 +65,7 @@ func (s *splitter) methods() {
 
 // rewrite is the edits of a node that is more than a name: a call of a function that is now a method, and an accessor that
 // returns its own receiver (self._Foo().x is self.x). It reports the identifiers it consumed.
-func (s *splitter) rewrite(n ast.Node, unit string, imports map[string]bool, gone map[*ast.Ident]bool) []edit {
+func (s *splitter) rewrite(n ast.Node, gone map[*ast.Ident]bool) []edit {
 	call, ok := n.(*ast.CallExpr)
 	if !ok {
 		return nil
