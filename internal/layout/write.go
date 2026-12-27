@@ -123,6 +123,9 @@ func (s *splitter) goFile(d *decl) string {
 	if g, ok := d.node.(*ast.GenDecl); ok && g.Tok == token.VAR && d.name() == "_" {
 		return "0_init.go"
 	}
+	if d.name() == "main" {
+		return cond(s.api == nil, "main.go", "require.go")
+	}
 	f := d.file
 	if f == "" {
 		return "runtime.go"

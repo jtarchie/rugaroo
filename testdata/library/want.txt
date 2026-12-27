@@ -1,0 +1,10 @@
+Invoice(100) 100 false [34 33 33]
+34 33 33 200 map[total:100] 103
+true
+hey 150
+ArgumentError: negative total true ArgumentError negative total
+<nil>
+woof WOOF true [dog animal]
+hi bob
+StandardError: go bug
+2 2
