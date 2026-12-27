@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/jtarchie/rugaroo/internal/compiler"
+	"github.com/jtarchie/rugaroo/internal/layout"
 )
 
 // Prelude holds prelude.rb, its require_relatives, prelude/go/*.go (pure-Go helpers embedded directly; see loadPreludeGo), and
@@ -183,4 +184,50 @@ func CompileTestsSkipping(ctx context.Context, files []File, seed *Inference) ([
 		return nil, warnings, skipped, fmt.Errorf("rugaroo: %w", err)
 	}
 	return out, warnings, skipped, nil
+}
+
+// ErrSinglePackage is Packages' error for a program it could only lay out as package main.
+var ErrSinglePackage = layout.ErrSinglePackage
+
+// Packages splits what Compile returned into a module's files by path (decision 596): the runtime in internal/rt, a package per
+// gem and Ruby namespace, and package main, a Go file per Ruby file. The code is Compile's; only names that cross packages
+// change. With ErrSinglePackage the files are still a whole program, in one package.
+func Packages(code []byte, module string) (map[string][]byte, error) {
+	files, err := layout.Split(code, module)
+	if err != nil {
+		return files, fmt.Errorf("rugaroo: %w", err)
+	}
+	return files, nil
+}
+
+// WritePackages writes Packages' files and go.mod and go.sum under dir, and returns why the program is one package, if it is.
+func WritePackages(dir, module string, code []byte) (string, error) {
+	files, err := Packages(code, module)
+	why := ""
+	if err != nil {
+		if files == nil {
+			return "", err
+		}
+		why = err.Error()
+	}
+	for name, text := range files {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		err = os.MkdirAll(filepath.Dir(p), 0o750)
+		if err == nil {
+			err = os.WriteFile(p, text, 0o600)
+		}
+		if err != nil {
+			return why, fmt.Errorf("rugaroo: %w", err)
+		}
+	}
+	err = WriteModule(dir)
+	if err != nil {
+		return why, err
+	}
+	mod := strings.Replace(GoMod, "module gen\n", "module "+module+"\n", 1)
+	err = os.WriteFile(filepath.Join(dir, "go.mod"), []byte(mod), 0o600)
+	if err != nil {
+		return why, fmt.Errorf("rugaroo: %w", err)
+	}
+	return why, nil
 }

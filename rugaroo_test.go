@@ -1161,10 +1161,33 @@ func copyPreludeGo(t *testing.T, gen string) {
 	}
 }
 
+// layoutPackages replaces gen's main.go with the packages it splits into.
+func layoutPackages(t *testing.T, gen string) {
+	t.Helper()
+	one := filepath.Join(gen, "main.go")
+	code, err := os.ReadFile(one) //nolint:gosec // under t.TempDir()
+	if err == nil {
+		err = os.Remove(one)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	why, err := WritePackages(gen, "gen", code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if why != "" {
+		t.Logf("LAYOUT one package: %s", why)
+	}
+}
+
 // goBuild builds gen's program; gcflags is extra compiler flags ("-l" skips inlining).
 func goBuild(t *testing.T, gen string, gcflags string) string {
 	t.Helper()
 	bin := filepath.Join(gen, "prog")
+	if os.Getenv("RUGAROO_LAYOUT") == "packages" { // the suite over the module gen -out writes (decision 596)
+		layoutPackages(t, gen)
+	}
 	if tinygoLane() {
 		out, stderr, bcode, err := runIO(t, gen, progIO{}, "tinygo", "build", "-trimpath", "-no-debug", "-o", bin, ".")
 		if err != nil || bcode != 0 {
