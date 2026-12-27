@@ -445,6 +445,9 @@ func (c *Compiler) emitStructClass(cls *Class) {
 	for _, mod := range ownIvarModules(cls) {
 		c.decl(c.funcOf("(self *"+cls.Name+")", "_"+mod.Name, "", "", "*"+ivarsType(mod), retX(&ast.UnaryExpr{Op: token.AND, X: selX(self, ivarsField(mod))})), true, "")
 	}
+	if c.carriesFrozen(cls) {
+		c.decl(c.funcOf("(self *"+cls.Name+")", "_FrozenFlag", "", "", "*bool", retX(addr(selX(self, frozenField)))), true, "")
+	}
 	switch {
 	case cls.isPerRun:
 		k := selX(self, "rbCls_")
