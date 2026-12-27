@@ -7,6 +7,7 @@ package layout
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -65,26 +66,38 @@ type splitter struct {
 	member  map[string]string       // new names of fields and methods
 	locals  map[string]bool         // every local name in the program: a package name or type must not meet one
 	idents  map[string]string       // a unit's import name
+	api     *api                    // a library's public API; nil for a program
+	meth    map[types.Object]method // free functions written as methods
 	uses    map[*ast.Ident]bool     // selector idents
 }
 
 // Split lays src out under the module path. The result maps a file's path in the module to its text; go.mod is the caller's.
 // When the program cannot be split it is laid out as package main alone and the error, an ErrSinglePackage, says why.
 func Split(src []byte, module string) (map[string][]byte, error) {
-	out, err := split(src, module, false)
+	out, err := split(src, module, false, nil)
 	if err == nil {
 		return out, nil
 	}
-	whole, werr := split(src, module, true)
+	whole, werr := split(src, module, true, nil)
 	if werr != nil {
 		return nil, werr
 	}
 	return whole, fmt.Errorf("%w: %w", ErrSinglePackage, err)
 }
 
-func split(src []byte, module string, single bool) (map[string][]byte, error) {
-	s := &splitter{src: src, module: module, fset: token.NewFileSet(), of: map[types.Object]*decl{}, merged: map[string]string{}, from: map[string]string{},
-		names: map[types.Object]string{}, member: map[string]string{}, locals: map[string]bool{}, idents: map[string]string{}, uses: map[*ast.Ident]bool{}}
+// Library lays out src, compiled as a library, for other Go code to import: the generated packages under internal/ and, over
+// them, packages with each public class and method in plain Go types.
+func Library(src []byte, module string) (map[string][]byte, error) {
+	a, err := readAPI(src)
+	if err != nil {
+		return nil, err
+	}
+	return split(src, module, false, a)
+}
+
+func split(src []byte, module string, single bool, a *api) (map[string][]byte, error) {
+	s := &splitter{api: a, src: src, module: module, fset: token.NewFileSet(), of: map[types.Object]*decl{}, merged: map[string]string{}, from: map[string]string{},
+		names: map[types.Object]string{}, member: map[string]string{}, locals: map[string]bool{}, idents: map[string]string{}, uses: map[*ast.Ident]bool{}, meth: map[types.Object]method{}}
 	f, err := parser.ParseFile(s.fset, "main.go", src, parser.ParseComments|parser.SkipObjectResolution)
 	if err != nil {
 		return nil, fmt.Errorf("layout: %w", err)
@@ -108,6 +121,7 @@ func split(src []byte, module string, single bool) (map[string][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.methods()
 	s.rename()
 	return s.write()
 }
@@ -319,6 +333,10 @@ func (s *splitter) own() {
 	for _, d := range s.decls {
 		d.owner = s.ownerOf(d.name())
 		switch {
+		case d.name() == "main":
+			if m := lineRE.FindSubmatch(s.src[d.pos:d.end]); m != nil {
+				d.file = string(m[1])
+			}
 		case d.ownLine:
 		case d.owner != "": // plumbing the compiler wrote for a class goes with the class
 			d.file = s.from[d.owner]
@@ -405,11 +423,16 @@ func (s *splitter) unitOf(class string) string {
 	u := gemOf(s.from[class])
 	if r := root(class); u == "" {
 		u = mainUnit // an anonymous class's name (rbAnon...) is no namespace
-		if ast.IsExported(r) && slices.ContainsFunc(s.classes, func(c string) bool { return strings.HasPrefix(c, r+"_") }) {
+		if s.namespace(r) {
 			u = r
 		}
 	}
 	return s.mergedUnit(u)
+}
+
+// namespace reports a top-level module or class with classes inside.
+func (s *splitter) namespace(r string) bool {
+	return ast.IsExported(r) && slices.ContainsFunc(s.classes, func(c string) bool { return strings.HasPrefix(c, r+"_") && len(c) > len(r)+1 })
 }
 
 func (s *splitter) mergedUnit(u string) string {
@@ -429,8 +452,12 @@ func (s *splitter) assign() error {
 			case d.recv != nil:
 			case d.name() == "main", d.owner == "" && d.ownLine && !isPrelude(d.file) && !s.reopens(d):
 				d.unit = mainUnit
-				if g := gemOf(d.file); g != "" && d.name() != "main" {
-					d.unit = s.mergedUnit(g)
+				switch r := root(d.name()); {
+				case d.name() == "main":
+				case gemOf(d.file) != "":
+					d.unit = s.mergedUnit(gemOf(d.file))
+				case r != d.name() && s.namespace(r): // a namespace's constant
+					d.unit = s.mergedUnit(r)
 				}
 			case d.owner != "":
 				d.unit = s.unitOf(d.owner)
@@ -734,9 +761,19 @@ func (s *splitter) rename() {
 			}
 		}
 	}
+	if s.api != nil { // the wrappers name them from another package
+		for n := range s.apiNames() {
+			if o := s.pkg.Scope().Lookup(n); o != nil {
+				crossed[o] = true
+			}
+		}
+	}
 	members := map[string]bool{}
 	for n := range where {
 		members[n] = true
+	}
+	for _, m := range s.meth {
+		members[m.name] = true
 	}
 	for _, n := range slices.Sorted(maps.Keys(where)) {
 		if ast.IsExported(n) || len(where[n]) < 2 || n == "error" {
@@ -785,6 +822,9 @@ func (s *splitter) rename() {
 		s.names[o] = e
 	}
 	s.idents[mainUnit] = mainUnit
+	if s.api != nil {
+		s.idents[mainUnit] = "program"
+	}
 	for _, d := range s.decls {
 		if s.idents[d.unit] != "" {
 			continue
@@ -846,11 +886,12 @@ func ident(unit string) string {
 
 // strip drops the namespace a package's name already says.
 func (s *splitter) strip(n string, d *decl) string {
-	if d.unit == rtUnit || d.unit == mainUnit || d.owner == "" {
+	r := root(cmp.Or(d.owner, n))
+	if d.unit == rtUnit || d.unit == mainUnit {
 		return n
 	}
-	ns := root(d.owner) + "_"
-	if ident(root(d.owner)) != ident(d.unit) { // a gem's other namespace
+	ns := r + "_"
+	if ident(r) != ident(d.unit) { // a gem's other namespace
 		return n
 	}
 	for _, p := range []string{"", "New", "super_", "rbSet_"} {

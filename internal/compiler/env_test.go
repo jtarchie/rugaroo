@@ -15,6 +15,7 @@ func TestLoadEnv(t *testing.T) {
 		"RUGAROO_ALL_LIBS":        func(e envConfig) bool { return e.AllLibs },
 		"RUGAROO_GEM_WARNINGS":    func(e envConfig) bool { return e.GemWarnings },
 		"RUGAROO_PRUNE_DEBUG":     func(e envConfig) bool { return e.PruneDebug },
+		"RUGAROO_LIBRARY":         func(e envConfig) bool { return e.Library },
 		"RUGAROO_NO_PRUNE":        func(e envConfig) bool { return e.NoPrune },
 		"RUGAROO_PRUNE_WHY":       func(e envConfig) bool { return e.PruneWhy },
 		"RUGAROO_KEEP_GOING":      func(e envConfig) bool { return e.KeepGoing },

@@ -12,6 +12,7 @@ type envConfig struct {
 	AllLibs       bool   // RUGAROO_ALL_LIBS: load every prelude lib, required or not
 	GemWarnings   bool   // RUGAROO_GEM_WARNINGS: print gem files' warnings too
 	PruneDebug    bool   // RUGAROO_PRUNE_DEBUG: why gem pruning reached each method name
+	Library       bool   // RUGAROO_LIBRARY: keep every public method of the user files and list them in a trailing rugaroo:api comment (decision 596)
 	NoPrune       bool   // RUGAROO_NO_PRUNE: keep every declaration
 	PruneWhy      bool   // RUGAROO_PRUNE_WHY: the keep chains of the pruner
 	KeepGoing     bool   // RUGAROO_KEEP_GOING: record a collect error and go on
@@ -55,6 +56,7 @@ func loadEnv() envConfig {
 		AllLibs:       set("RUGAROO_ALL_LIBS"),
 		GemWarnings:   set("RUGAROO_GEM_WARNINGS"),
 		PruneDebug:    set("RUGAROO_PRUNE_DEBUG"),
+		Library:       set("RUGAROO_LIBRARY"),
 		NoPrune:       set("RUGAROO_NO_PRUNE"),
 		PruneWhy:      set("RUGAROO_PRUNE_WHY"),
 		KeepGoing:     set("RUGAROO_KEEP_GOING"),

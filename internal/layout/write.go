@@ -2,6 +2,7 @@ package layout
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"go/ast"
 	"go/format"
@@ -23,15 +24,18 @@ type edit struct {
 type outFile struct {
 	body    bytes.Buffer
 	imports map[string]bool
+	pkg     string // its package's name, when its directory does not say it
 	line    string // the Ruby file the text so far leaves //line at
 }
 
 func (s *splitter) dir(unit string) string {
-	switch unit {
-	case mainUnit:
-		return ""
-	case rtUnit:
+	switch {
+	case unit == rtUnit:
 		return rtDir + "/"
+	case s.api != nil:
+		return "internal/" + s.idents[unit] + "/"
+	case unit == mainUnit:
+		return ""
 	}
 	return s.idents[unit] + "/"
 }
@@ -48,6 +52,9 @@ func (s *splitter) write() (map[string][]byte, error) {
 	var hooks bytes.Buffer
 	hookFile := &outFile{imports: map[string]bool{}}
 	for _, d := range s.decls {
+		if s.api != nil && d.name() == "_" && bytes.Contains(s.src[d.pos:d.end], []byte("SetGCPercent")) {
+			continue // the collector is the importing program's to tune
+		}
 		out := get(s.dir(d.unit) + s.goFile(d))
 		if !d.ownLine && out.line != d.file && d.file != "" {
 			fmt.Fprintf(&out.body, "\n//line %s:1\n", d.file)
@@ -55,7 +62,11 @@ func (s *splitter) write() (map[string][]byte, error) {
 		out.line = d.file
 		if d.hook == "" {
 			out.body.WriteString("\n")
-			out.body.WriteString(s.text(d.start, d.end, d, d.unit, out.imports))
+			text := s.text(d.start, d.end, d, d.unit, out.imports)
+			if s.api != nil && d.name() == "main" {
+				text = s.libraryBody(d, text)
+			}
+			out.body.WriteString(text)
 			out.body.WriteString("\n")
 			continue
 		}
@@ -63,7 +74,10 @@ func (s *splitter) write() (map[string][]byte, error) {
 	}
 	if hooks.Len() > 0 {
 		hookFile.body.WriteString("\n// The runtime's functions that know every class of the program: their bodies need the packages above it.\nfunc init() {\n" + hooks.String() + "}\n")
-		files["hooks.go"] = hookFile
+		files[s.dir(mainUnit)+"0_hooks.go"] = hookFile // first, as Go runs a package's inits in file order
+	}
+	if s.api != nil {
+		s.facade(files)
 	}
 	if split {
 		s.frameNames(get(rtDir + "/frames.go"))
@@ -73,6 +87,8 @@ func (s *splitter) write() (map[string][]byte, error) {
 		f := files[name]
 		pkg := path.Dir(name)
 		switch {
+		case f.pkg != "":
+			pkg = f.pkg
 		case pkg == ".":
 			pkg = mainUnit
 		default:
@@ -140,9 +156,13 @@ var buildSuffix = func() map[string]bool {
 // text is the source from start to end of d, with its names as they read in package unit; what it imports is added to imports.
 func (s *splitter) text(start, end int, d *decl, unit string, imports map[string]bool) string {
 	var es []edit
+	gone := map[*ast.Ident]bool{}
 	ast.Inspect(d.node, func(n ast.Node) bool {
+		if n != nil && s.off(n.Pos()) >= start && s.off(n.End()) <= end {
+			es = append(es, s.rewrite(n, unit, imports, gone)...)
+		}
 		id, ok := n.(*ast.Ident)
-		if !ok || s.off(id.Pos()) < start || s.off(id.End()) > end {
+		if !ok || gone[id] || s.off(id.Pos()) < start || s.off(id.End()) > end {
 			return true
 		}
 		if t := s.ident(id, unit, imports); t != id.Name {
@@ -150,7 +170,22 @@ func (s *splitter) text(start, end int, d *decl, unit string, imports map[string
 		}
 		return true
 	})
-	slices.SortFunc(es, func(a, b edit) int { return a.at - b.at })
+	if fd, ok := d.node.(*ast.FuncDecl); ok && start <= d.pos {
+		if m, ok := s.meth[d.objs[0]]; ok { // func T_M(self *T, x X) is func (self *T) M(x X)
+			p := fd.Type.Params.List
+			next := fd.Type.Params.Closing
+			if len(p) > 1 {
+				next = p[1].Pos()
+			}
+			es = slices.DeleteFunc(es, func(e edit) bool { return e.at >= s.off(fd.Name.Pos()) && e.end <= s.off(next) })
+			t := m.typ.Name()
+			if e := s.names[m.typ]; e != "" {
+				t = e
+			}
+			es = append(es, edit{s.off(fd.Name.Pos()), s.off(next), "(self *" + t + ") " + m.name + "("})
+		}
+	}
+	slices.SortStableFunc(es, func(a, b edit) int { return cmp.Or(cmp.Compare(a.at, b.at), cmp.Compare(a.end, b.end)) })
 	var b strings.Builder
 	at := start
 	if start < d.pos { // the comments before it: a linkname names the function
@@ -217,11 +252,23 @@ func (s *splitter) ident(id *ast.Ident, unit string, imports map[string]bool) st
 	if o.Parent() != s.pkg.Scope() || d == nil {
 		return id.Name
 	}
-	n := id.Name
+	if m, ok := s.meth[o]; ok { // not a call: the method's function
+		return "(*" + s.qualified(m.typ, unit, imports) + ")." + m.name
+	}
+	if s.info.Defs[id] == o {
+		return cmp.Or(s.names[o], id.Name)
+	}
+	return s.qualified(o, unit, imports)
+}
+
+// qualified is a package-level name as package unit writes it.
+func (s *splitter) qualified(o types.Object, unit string, imports map[string]bool) string {
+	d := s.of[o]
+	n := o.Name()
 	if e := s.names[o]; e != "" {
 		n = e
 	}
-	if d.unit != unit && s.info.Defs[id] != o {
+	if d.unit != unit {
 		s.importUnit(d.unit, imports)
 		n = s.idents[d.unit] + "." + n
 	}
@@ -292,14 +339,7 @@ func (s *splitter) writeHook(d *decl, out, hookFile *outFile, hooks *bytes.Buffe
 	fmt.Fprintf(&out.body, "\n// %s is set by package main, which knows every class.\nvar %s func%s\n%s%s {\n\t%s\n}\n", d.hook, d.hook, sig, head, plist, call)
 	up, _ := params(mainUnit, hookFile.imports)
 	s.importUnit(d.unit, hookFile.imports)
-	fmt.Fprintf(hooks, "\n//line %s:%d\n%s.%s = func%s %s\n", cmpOr(d.file, "runtime.go"), 1, s.idents[d.unit], d.hook, up, s.text(s.off(fd.Body.Pos()), s.off(fd.Body.End()), d, mainUnit, hookFile.imports))
-}
-
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
+	fmt.Fprintf(hooks, "\n//line %s:%d\n%s.%s = func%s %s\n", cmp.Or(d.file, "runtime.go"), 1, s.idents[d.unit], d.hook, up, s.text(s.off(fd.Body.Pos()), s.off(fd.Body.End()), d, mainUnit, hookFile.imports))
 }
 
 // renumber shifts p0_, p1_, ... by the receiver, which the call counts first.
@@ -332,6 +372,8 @@ func (s *splitter) frameNames(f *outFile) {
 				t = e
 			}
 			now = t + "." + now
+		} else if m, ok := s.meth[d.objs[0]]; ok {
+			now = cmp.Or(s.names[m.typ], m.typ.Name()) + "." + m.name
 		} else if e := s.names[d.objs[0]]; e != "" {
 			now = e
 		}
@@ -362,13 +404,18 @@ func rbPkgFunc(fn string) string {
 	return name + rest
 }
 
+// rbPkgForwarder reports a method that only calls a Ruby method's function; the ones that are Ruby methods are in the table.
+func rbPkgForwarder(fn string) bool {
+	return strings.Contains(fn, ".(") && strings.Contains(rbPkgFunc(fn), ".")
+}
+
 // rbPkgFile is a frame's Ruby file: -trimpath puts the frame's own package in front of a relative one. mod is this package's.
 func rbPkgFile(f runtime.Frame, mod string) string {
 	root := strings.TrimSuffix(mod, "` + rtDir + `/")
 	fn, _, _ := strings.Cut(f.Function, "[")
 	if i := strings.LastIndexByte(fn, '/'); i >= 0 {
 		pkg, _, _ := strings.Cut(fn[i+1:], ".")
-		dir := pkg + "/"
+		dir := "` + cond(s.api != nil, "internal/", "") + `" + pkg + "/"
 		if pkg == "rt" {
 			dir = "` + rtDir + `/"
 		}
@@ -382,5 +429,6 @@ func rbPkgFile(f runtime.Frame, mod string) string {
 // frameText points the runtime's readers of Go frames at rbPkgFunc and rbPkgFile.
 func frameText(src []byte) []byte {
 	src = bytes.ReplaceAll(src, []byte(`fn = strings.TrimPrefix(fn, "main.")`), []byte(`fn = rbPkgFunc(fn)`))
+	src = bytes.ReplaceAll(src, []byte(`strings.Contains(f.Function, ".(")`), []byte(`rbPkgForwarder(f.Function)`))
 	return bytes.ReplaceAll(src, []byte(`strings.TrimPrefix(f.File, mod)`), []byte(`rbPkgFile(f, mod)`))
 }

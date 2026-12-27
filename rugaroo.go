@@ -203,6 +203,21 @@ func Packages(code []byte, module string) (map[string][]byte, error) {
 // WritePackages writes Packages' files and go.mod and go.sum under dir, and returns why the program is one package, if it is.
 func WritePackages(dir, module string, code []byte) (string, error) {
 	files, err := Packages(code, module)
+	return writePackages(dir, module, files, err)
+}
+
+// WriteLibrary is WritePackages for code compiled with RUGAROO_LIBRARY set: a module other Go code imports, its public
+// methods over plain Go types and the generated packages under internal/.
+func WriteLibrary(dir, module string, code []byte) error {
+	files, err := layout.Library(code, module)
+	if err != nil {
+		return fmt.Errorf("rugaroo: %w", err)
+	}
+	_, err = writePackages(dir, module, files, nil)
+	return err
+}
+
+func writePackages(dir, module string, files map[string][]byte, err error) (string, error) {
 	why := ""
 	if err != nil {
 		if files == nil {

@@ -24,7 +24,7 @@ import (
 
 const usage = `usage: rugaroo build [-o prog] [-I dir]... [-gem dir]... [-main file | -trace [-trace-also args]... [-rubyopt opt]...] [-int-overflow raise|wrap|promote] [-regexp-compile lazy|eager] [-cgo] [-compiler gc|tinygo] [-race] [-gcflags flags] [-debug] [-pgo profile] [-profile-out file] [-work] main.rb [traced args...]
        rugaroo run [-I dir]... [-gem dir]... [-main file | -trace [-rubyopt opt]...] [-int-overflow raise|wrap|promote] [-regexp-compile lazy|eager] [-cgo] [-compiler gc|tinygo] [-race] [-gcflags flags] [-debug] [-pgo profile] [-profile-out file] [-work] main.rb [args...]
-       rugaroo gen [-out dir [-module path]] [-I dir]... [-gem dir]... [-main file | -trace [-rubyopt opt]...] [-int-overflow raise|wrap|promote] [-regexp-compile lazy|eager] [-cgo] [-compiler gc|tinygo] main.rb [traced args...] > main.go
+       rugaroo gen [-out dir [-module path] [-lib]] [-I dir]... [-gem dir]... [-main file | -trace [-rubyopt opt]...] [-int-overflow raise|wrap|promote] [-regexp-compile lazy|eager] [-cgo] [-compiler gc|tinygo] main.rb [traced args...] > main.go
        rugaroo test [-I dir]... [-int-overflow raise|wrap|promote] [-regexp-compile lazy|eager] [-cgo] [-compiler gc|tinygo] [-race] [-gcflags flags] [-debug] [-pgo profile] [-profile-out file] [-work] [paths...] [minitest flags: -v, -s seed, -n pattern, -e pattern, -S kinds, --show-skips]
        rugaroo web [-addr 127.0.0.1:8080]
        rugaroo web -static dir -assets https://host/path/`
@@ -62,6 +62,10 @@ func main() {
 	if cmd == "gen" {
 		fs.StringVar(&opts.out, "out", "", "write a Go module of packages to this directory instead of one file to stdout (decision 596)")
 		fs.StringVar(&opts.module, "module", "", "with -out: the module's path (default: the directory's name)")
+		fs.BoolFunc("lib", "with -out: a library for other Go code to import, its public Ruby methods as Go ones over plain Go types", func(string) error {
+			opts.lib = true
+			return os.Setenv("RUGAROO_LIBRARY", "1")
+		})
 	} else {
 		fs.BoolVar(&opts.packages, "packages", false, "build the program as the packages gen -out writes instead of one file (decision 596)")
 	}
@@ -231,6 +235,9 @@ func genModule(code []byte, opts buildOpts) error {
 	if err != nil {
 		return err
 	}
+	if opts.lib {
+		return rugaroo.WriteLibrary(opts.out, module, code) //nolint:wrapcheck // already "rugaroo: "-prefixed
+	}
 	why, err := rugaroo.WritePackages(opts.out, module, code)
 	if why != "" {
 		fmt.Fprintln(os.Stderr, "warning:", why+"; wrote one package")
@@ -262,6 +269,7 @@ func clearGenerated(dir string) error {
 type buildOpts struct {
 	out      string // gen -out: the module's directory
 	module   string // gen -module
+	lib      bool   // gen -lib: a library, not a program
 	packages bool   // -packages: build the module gen -out writes
 	race     bool
 	gcflags  string
