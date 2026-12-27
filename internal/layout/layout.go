@@ -363,9 +363,19 @@ func prefixes(n string) []string {
 }
 
 func (s *splitter) ownerOf(n string) string {
-	for _, p := range []string{"rbSet_", "rbSend_", "super_", "New", "Dyn"} {
-		n = strings.TrimPrefix(n, p)
+	if c := s.classIn(n); c != "" {
+		return c
 	}
+	for _, p := range []string{"rbSet_", "rbSend_", "super_", "New"} {
+		if rest, ok := strings.CutPrefix(n, p); ok {
+			return s.classIn(rest)
+		}
+	}
+	return ""
+}
+
+// classIn is the user class a name starts with: Foo, FooI, Foo_Bar.
+func (s *splitter) classIn(n string) string {
 	for _, c := range s.classes {
 		if rest, ok := strings.CutPrefix(n, c); ok && (rest == "" || rest == "I" || rest[0] == '_') {
 			return c
@@ -545,6 +555,14 @@ func (s *splitter) mergeCycles() bool {
 		s.deps(d.node, func(x *decl) { g[d.unit][x.unit] = true })
 	}
 	merged := false
+	for u := range g { // no package can import main, whether or not main names it back
+		if u != mainUnit && g[u][mainUnit] {
+			s.merged[u], merged = mainUnit, true
+		}
+	}
+	if merged {
+		return true
+	}
 	for _, c := range components(g) {
 		if len(c) < 2 {
 			continue
@@ -650,6 +668,17 @@ func (s *splitter) hooks() error {
 		}
 		if !s.canHook(d) {
 			return fmt.Errorf("%s (package %s) needs %s (package %s) and is not a plain function", s.show(d), d.unit, s.show(up), up.unit)
+		}
+		for _, n := range d.surface() {
+			var out *decl
+			s.deps(n, func(x *decl) {
+				if x.unit != d.unit && (d.unit == rtUnit || !g[d.unit][x.unit]) {
+					out = x
+				}
+			})
+			if out != nil {
+				return fmt.Errorf("the signature of %s (package %s) names %s (package %s)", s.show(d), d.unit, s.show(out), out.unit)
+			}
 		}
 		h := "Hook"
 		if d.recv != nil {
@@ -771,6 +800,11 @@ func (s *splitter) crossings() (map[types.Object]bool, map[string]map[string]boo
 					crossed[o] = true
 				}
 			case o.Pkg() == s.pkg && isMember(o):
+				if v, ok := o.(*types.Var); ok && v.Embedded() { // the field is named after its type, which is exported for it
+					if t := s.pkg.Scope().Lookup(id.Name); t != nil && s.of[t] != nil && s.of[t].unit != u {
+						crossed[t] = true
+					}
+				}
 				at(id.Name, u)
 				if x := s.declAt(o.Pos()); x != nil {
 					at(id.Name, x.unit)
@@ -808,7 +842,7 @@ func (s *splitter) renameMembers(where map[string]map[string]bool) {
 		members[m.name] = true
 	}
 	for _, n := range slices.Sorted(maps.Keys(where)) {
-		if ast.IsExported(n) || len(where[n]) < 2 || n == "error" {
+		if ast.IsExported(n) || len(where[n]) < 2 || n == "error" || n == "_" {
 			continue
 		}
 		e := exported(n)
