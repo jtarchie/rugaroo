@@ -109,8 +109,6 @@ func (f *fctx) tupleCall(n parser.Node, recv expr, name string, args []parser.No
 		return expr{x: selX(xOf(recv), "F"+strconv.Itoa(i)), typ: tt.Elems[i]}
 	}
 	switch name {
-	case "[]":
-		f.errorf(n, "tuple index must be a literal in range")
 	case "to_s", "inspect":
 		return expr{x: methodCall(xOf(recv), goMethodName(name)), typ: f.cls("String")}
 	case "to_a": // the fields as an Array, joined (decision 241)
