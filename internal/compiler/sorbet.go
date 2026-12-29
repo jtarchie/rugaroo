@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // Sorbet's types are run-time calls; rewriting them into `#:` annotations at parse time keeps the rest of the compiler Sorbet-blind (decision 196).

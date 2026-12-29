@@ -6,9 +6,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 
-	"github.com/jtarchie/rugaroo/internal/rbs"
+	"github.com/rugaroo-ruby/rugaroo/internal/rbs"
 )
 
 // valueKind is which of Struct.new / Data.define declared a value class.

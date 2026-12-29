@@ -6,7 +6,7 @@ import (
 	"go/token"
 	"strconv"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // RUGAROO_DYN_COUNT is a measurement build: the site key matches RUGAROO_UNTYPED_REPORT's site lines so the two join, and nothing is emitted when unset.

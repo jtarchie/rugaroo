@@ -4,7 +4,7 @@ import (
 	"go/ast"
 	"go/token"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // ---- a shift/pop an emptiness guard proves non-nil (decision 391)

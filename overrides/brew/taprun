@@ -7,8 +7,8 @@ B=/opt/homebrew/bin/brew-rugaroo
 [ -L $B ] || ln -s "$PWD/work/homebrew/bin/brew" $B
 tools/install-wrapper work/homebrew "$(cd ../.. && pwd)"
 M() { HOMEBREW_RUGAROO_MRI=1 $B "$@"; }
-reset() { M uninstall --cask rugaroo >/dev/null 2>&1; M untap jtarchie/rugaroo >/dev/null 2>&1; M untrust https://github.com/jtarchie/rugaroo >/dev/null 2>&1; }
-cmds=("tap jtarchie/rugaroo https://github.com/jtarchie/rugaroo" "trust jtarchie/rugaroo" "install rugaroo")
+reset() { M uninstall --cask rugaroo >/dev/null 2>&1; M untap rugaroo-ruby/rugaroo >/dev/null 2>&1; M untrust https://github.com/rugaroo-ruby/rugaroo >/dev/null 2>&1; }
+cmds=("tap rugaroo-ruby/rugaroo https://github.com/rugaroo-ruby/rugaroo" "trust rugaroo-ruby/rugaroo" "install rugaroo")
 for mode in mri bin; do
   reset
   for i in 0 1 2; do

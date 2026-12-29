@@ -79,7 +79,7 @@ files type it, and the few files that call C through Spinel's FFI (its HTTP
 server, its sqlite binding) are replaced by Ruby shims that the program loads
 first, marking the originals loaded with
 `$LOADED_FEATURES << File.expand_path("blog/runtime/db.rb", __dir__)`. The
-shims are the [roundhouse-rugaroo](https://github.com/jtarchie/roundhouse-rugaroo)
+shims are the [roundhouse-rugaroo](https://github.com/rugaroo-ruby/roundhouse-rugaroo)
 gem, whose README walks from `rails new` to a running binary.
 
 Roundhouse's `runtime/` is a framework the app carries, not the app's own code,
@@ -95,7 +95,7 @@ over HTTP, its answers equal to MRI's on the same files
 
 A gem whose real version is a C extension can be replaced by a pure-Ruby gem
 that rugaroo carries and compiles as your code. Today that is `sqlite3`: the
-sqlite3 gem's API from [sqlite3-fiddle](https://github.com/jtarchie/sqlite3-fiddle),
+sqlite3 gem's API from [sqlite3-fiddle](https://github.com/rugaroo-ruby/sqlite3-fiddle),
 which calls libsqlite3 through `fiddle` (no cgo). The program writes
 `require "sqlite3"` as usual and runs unchanged on MRI with the real gem. The
 machine that runs the binary needs libsqlite3. Proof:

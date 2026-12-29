@@ -5,7 +5,7 @@ import (
 	"maps"
 	"strings"
 
-	parser "github.com/jtarchie/go-ruby-prism/parser"
+	parser "github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // assigned: the locals every path to a point assigned; dead = unreachable (after a jump).

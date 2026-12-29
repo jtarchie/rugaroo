@@ -6,9 +6,9 @@ import (
 	"hash/fnv"
 	"slices"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 
-	"github.com/jtarchie/rugaroo/internal/boot"
+	"github.com/rugaroo-ruby/rugaroo/internal/boot"
 )
 
 // MRI's Class.new/Module.new make a class at run time; a closed world

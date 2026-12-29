@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // genBody runs the two-pass body generation into f.buf.

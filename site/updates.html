@@ -60,11 +60,11 @@ footer p { margin: 4px 0; }
     <time datetime="2026-10-27">October 27, 2026</time>
     <h2>A Rails app, compiled to one Go binary <span class="exp">experimental</span></h2>
     <p><a href="https://rubys.github.io/roundhouse/">Roundhouse</a> turns a Rails app into plain Ruby with no Rails left in it, written for the <a href="https://github.com/matz/spinel">Spinel</a> compiler. rugaroo now compiles that output too. Roundhouse's Blog app (articles, nested comments, validations, partials and JSON views) becomes one native binary that serves HTTP, and it answers the same as when the same code runs on Ruby.</p>
-    <p>The handful of files that only work under Spinel (its HTTP server, its sqlite binding, two crypto helpers) are replaced by Ruby versions in the <a href="https://github.com/jtarchie/roundhouse-rugaroo">roundhouse-rugaroo</a> gem. The rest of the app is compiled as roundhouse wrote it.</p>
+    <p>The handful of files that only work under Spinel (its HTTP server, its sqlite binding, two crypto helpers) are replaced by Ruby versions in the <a href="https://github.com/rugaroo-ruby/roundhouse-rugaroo">roundhouse-rugaroo</a> gem. The rest of the app is compiled as roundhouse wrote it.</p>
 
     <h3>Try the Blog</h3>
     <p>You need Go and Ruby 4.0.</p>
-<pre><code>git clone https://github.com/jtarchie/rugaroo.git
+<pre><code>git clone https://github.com/rugaroo-ruby/rugaroo.git
 cd rugaroo
 go install ./cmd/rugaroo
 bundle install --gemfile examples/135_roundhouse_blog/Gemfile
@@ -75,18 +75,18 @@ rugaroo run -gem blog/runtime main.rb   <span class="c"># compiled</span></code>
     <p>Both print the same fifteen requests: listing, showing and editing articles, a failed create, a new article and comment, an update and two deletes. <code>-gem blog/runtime</code> tells rugaroo that directory is library code the app carries (roundhouse's runtime), compiled like an installed gem: only what the app reaches.</p>
 
     <h3>Your own app</h3>
-    <p>The <a href="https://github.com/jtarchie/roundhouse-rugaroo#getting-started">roundhouse-rugaroo README</a> walks from <code>rails new</code> and a scaffold to a running binary.</p>
+    <p>The <a href="https://github.com/rugaroo-ruby/roundhouse-rugaroo#getting-started">roundhouse-rugaroo README</a> walks from <code>rails new</code> and a scaffold to a running binary.</p>
 
     <h3>Not yet</h3>
     <ul>
       <li>CSS and JavaScript assets aren't served, so pages are unstyled. Forms still work.</li>
       <li>Live updates over Action Cable (WebSockets) aren't supported.</li>
     </ul>
-    <p>Details: <a href="https://github.com/jtarchie/rugaroo/blob/main/examples/135_roundhouse_blog/README.md">example 135</a>, <a href="https://github.com/jtarchie/rugaroo/blob/main/docs/decisions/404.md">decision 404</a> and <a href="https://github.com/jtarchie/rugaroo/blob/main/docs/decisions/405.md">405</a>.</p>
+    <p>Details: <a href="https://github.com/rugaroo-ruby/rugaroo/blob/main/examples/135_roundhouse_blog/README.md">example 135</a>, <a href="https://github.com/rugaroo-ruby/rugaroo/blob/main/docs/decisions/404.md">decision 404</a> and <a href="https://github.com/rugaroo-ruby/rugaroo/blob/main/docs/decisions/405.md">405</a>.</p>
   </article>
 </main>
 <footer>
-  <p><a href="/">Home</a> · <a href="https://play.rugaroo.dev">Playground</a> · <a href="https://github.com/jtarchie/rugaroo">Source</a> · <a href="https://github.com/jtarchie/rugaroo/blob/main/docs/README.md">Docs</a></p>
+  <p><a href="/">Home</a> · <a href="https://play.rugaroo.dev">Playground</a> · <a href="https://github.com/rugaroo-ruby/rugaroo">Source</a> · <a href="https://github.com/rugaroo-ruby/rugaroo/blob/main/docs/README.md">Docs</a></p>
 </footer>
 </body>
 </html>

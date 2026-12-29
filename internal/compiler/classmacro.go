@@ -6,9 +6,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 
-	"github.com/jtarchie/rugaroo/internal/boot"
+	"github.com/rugaroo-ruby/rugaroo/internal/boot"
 )
 
 // A gem's class macro makes a class of its arguments and a literal block (Mustermann's

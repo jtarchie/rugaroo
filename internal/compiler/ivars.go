@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // ivarKey names one class's ivar in the discovery-time sets (nilIvars, ivarReadFirst).

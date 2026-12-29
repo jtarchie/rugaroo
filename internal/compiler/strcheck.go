@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // strCheckPlace is a place of the alias class as RUGAROO_STRBUF_CHECK reports it (decision 543, §5).

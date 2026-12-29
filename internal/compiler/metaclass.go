@@ -2,7 +2,7 @@ package compiler
 
 import (
 	"cmp"
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 	"math"
 	"slices"
 )

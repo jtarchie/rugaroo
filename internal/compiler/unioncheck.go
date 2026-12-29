@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // unionCheckComment is a source's `# union_check: mode` line (decision 542).

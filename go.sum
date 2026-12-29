@@ -4,8 +4,8 @@ github.com/ebitengine/purego v0.11.3 h1:OB+JLpdm7ioymhyA+6s5kbb/uOuYycAgL8NNTFc5
 github.com/ebitengine/purego v0.11.3/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
 github.com/goccy/go-yaml v1.19.2 h1:PmFC1S6h8ljIz6gMRBopkjP1TVT7xuwrButHID66PoM=
 github.com/goccy/go-yaml v1.19.2/go.mod h1:XBurs7gK8ATbW4ZPGKgcbrY1Br56PdM69F7LkFRi1kA=
-github.com/jtarchie/go-ruby-prism v1.4.0 h1:ItpQb2POigIR66skylb9+qBdIR5kRIdGns3KttdDuvs=
-github.com/jtarchie/go-ruby-prism v1.4.0/go.mod h1:SBMzw0jkh1/gY6JByegrNVmrOHMXA5MWft6l55mUAcI=
+github.com/rugaroo-ruby/go-ruby-prism v1.4.1 h1:uZbvouOR8OxYE6jOET50BqpM9qWHzQruaHVEm9Ugf8c=
+github.com/rugaroo-ruby/go-ruby-prism v1.4.1/go.mod h1:LfOV31OeZqmY7fAze7PEZhn7bq3qBVS2ULZjDMPUidM=
 github.com/tetratelabs/wazero v1.12.0 h1:DuWcpNu/FzgEXgGBDp8J1Spc+CWOvvtvVyjKlaZopYU=
 github.com/tetratelabs/wazero v1.12.0/go.mod h1:LvKtzl2RqO4gyF27BiXU+nKAjcV8f38U+kP/q2vgxh0=
 golang.org/x/sys v0.51.0 h1:GiQbI5SIsPK6ijvHbEJTccHfVpu1NeUOzk2I0ojkU/s=

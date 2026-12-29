@@ -14,13 +14,13 @@ Ruby is not needed to compile (the Ruby parser is built in), only to compare
 output or to compile programs that load gems.
 
 ```sh
-go install github.com/jtarchie/rugaroo/cmd/rugaroo@latest
+go install github.com/rugaroo-ruby/rugaroo/cmd/rugaroo@latest
 ```
 
-Or with Homebrew (`brew tap jtarchie/rugaroo https://github.com/jtarchie/rugaroo`,
-`brew trust jtarchie/rugaroo`, since Homebrew 7 loads casks only from trusted taps,
+Or with Homebrew (`brew tap rugaroo-ruby/rugaroo https://github.com/rugaroo-ruby/rugaroo`,
+`brew trust rugaroo-ruby/rugaroo`, since Homebrew 7 loads casks only from trusted taps,
 then `brew install rugaroo`), or a binary from the
-[releases page](https://github.com/jtarchie/rugaroo/releases) for Linux and
+[releases page](https://github.com/rugaroo-ruby/rugaroo/releases) for Linux and
 macOS. Go is still needed either way, since rugaroo runs `go build`.
 
 To try it without installing anything, use the [playground](https://play.rugaroo.dev).

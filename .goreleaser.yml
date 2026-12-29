@@ -44,7 +44,7 @@ homebrew_casks:
       - rugaroo
     directory: Casks
     repository:
-      owner: jtarchie
+      owner: rugaroo-ruby
       name: rugaroo
     homepage: "https://rugaroo.dev"
     description: "Compiles typed Ruby to a native Go binary"
@@ -62,6 +62,6 @@ homebrew_casks:
 
 release:
   github:
-    owner: jtarchie
+    owner: rugaroo-ruby
     name: rugaroo
   prerelease: auto

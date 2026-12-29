@@ -13,7 +13,7 @@ const t = s => `${s < 1 ? (s * 1000).toFixed(0) + ' ms' : s + ' s'}`;
 let h = rows.map(r => `      <div class="brow"><span class="bname">${r.n}</span><span class="btrack" title="${r.n}: MRI ${t(r.mri)}, YJIT ${t(r.yjit)}, rugaroo ${t(r.rg)}"><span class="l1"><span class="bar rg" style="width:${pct(r.sr)}%"></span><span class="bval">${x(r.sr)}×</span></span><span class="bar yj" style="width:${pct(r.sy)}%"></span></span></div>`).join('\n');
 let tbl = rows.map(r => `<tr><td>${r.n}</td><td>${t(r.mri)}</td><td>${t(r.yjit)}</td><td>${t(r.rg)}</td><td>${x(r.sr)}×</td></tr>`).join('');
 console.log(`  <h2>About 3.7× faster than MRI</h2>
-  <p class="sub">Speedup over plain MRI (1×) on the <a href="https://github.com/jtarchie/rugaroo/tree/main/benchmarks">benchmark workloads</a>, against MRI with YJIT. All 18 together take 1.53 s compiled and 5.5 s on MRI. Median of 9 runs on one Apple-silicon machine.</p>
+  <p class="sub">Speedup over plain MRI (1×) on the <a href="https://github.com/rugaroo-ruby/rugaroo/tree/main/benchmarks">benchmark workloads</a>, against MRI with YJIT. All 18 together take 1.53 s compiled and 5.5 s on MRI. Median of 9 runs on one Apple-silicon machine.</p>
   <figure class="bench" aria-labelledby="bench-cap">
     <figcaption id="bench-cap" class="legend"><span><i class="sw rg"></i>rugaroo</span><span><i class="sw yj"></i>MRI + YJIT</span><span><i class="sw base"></i>MRI = 1×</span></figcaption>
     <div class="bchart" style="--one:${pct(1)}%">
@@ -22,5 +22,5 @@ ${h}
     </div>
     <details><summary>Table</summary><table><thead><tr><th>workload</th><th>MRI</th><th>MRI+YJIT</th><th>rugaroo</th><th>speedup</th></tr></thead><tbody>${tbl}</tbody></table></details>
   </figure>
-  <p class="sub out">Where it trails, and how it compares with spinel, Crystal and hand-written Go: <a href="https://github.com/jtarchie/rugaroo/blob/main/BENCHMARKS.md">BENCHMARKS.md</a>.</p>
+  <p class="sub out">Where it trails, and how it compares with spinel, Crystal and hand-written Go: <a href="https://github.com/rugaroo-ruby/rugaroo/blob/main/BENCHMARKS.md">BENCHMARKS.md</a>.</p>
 `);

@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	parser "github.com/jtarchie/go-ruby-prism/parser"
+	parser "github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // methodFn reports whether t is a Method or UnboundMethod (kind), and its Proc type F when it still has one (decision 141).

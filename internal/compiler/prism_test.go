@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jtarchie/go-ruby-prism/wasm"
+	"github.com/rugaroo-ruby/go-ruby-prism/wasm"
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
 )

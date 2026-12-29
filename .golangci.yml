@@ -86,8 +86,8 @@ linters:
             - "!**/examples/**"
           allow:
             - "$gostd"
-            - "github.com/jtarchie/rugaroo/internal/compiler"
-            - "github.com/jtarchie/rugaroo/internal/layout"
+            - "github.com/rugaroo-ruby/rugaroo/internal/compiler"
+            - "github.com/rugaroo-ruby/rugaroo/internal/layout"
             - "golang.org/x/tools/txtar" # rugaroo_test.go: testdata/errors archives
         # cmd/rugaroo is the process boundary: flags in, exit code out.
         # depguard matches `allow` entries by prefix, so allowing the root
@@ -98,9 +98,9 @@ linters:
             - "!**/cmd/rubyspec/**"
           allow:
             - "$gostd"
-            - "github.com/jtarchie/rugaroo"
+            - "github.com/rugaroo-ruby/rugaroo"
           deny:
-            - pkg: "github.com/jtarchie/rugaroo/internal"
+            - pkg: "github.com/rugaroo-ruby/rugaroo/internal"
               desc: cmd/ reaches the compiler only through the root package
         # cmd/rubyspec finds the example an error lands in, so it parses Ruby too.
         RubySpec:
@@ -108,10 +108,10 @@ linters:
             - "**/cmd/rubyspec/**"
           allow:
             - "$gostd"
-            - "github.com/jtarchie/rugaroo"
-            - "github.com/jtarchie/go-ruby-prism/parser"
+            - "github.com/rugaroo-ruby/rugaroo"
+            - "github.com/rugaroo-ruby/go-ruby-prism/parser"
           deny:
-            - pkg: "github.com/jtarchie/rugaroo/internal"
+            - pkg: "github.com/rugaroo-ruby/rugaroo/internal"
               desc: cmd/ reaches the compiler only through the root package
         # The compiler owns the parser and the formatter; it reaches the RBS
         # parser and the boot snapshot, but never the CLI or the root.
@@ -120,11 +120,11 @@ linters:
             - "**/internal/compiler/**"
           allow:
             - "$gostd"
-            - "github.com/jtarchie/go-ruby-prism/parser"
-            - "github.com/jtarchie/go-ruby-prism/wasm" # TestPrismWasm: the program's prism.wasm is the parser's (decision 514)
+            - "github.com/rugaroo-ruby/go-ruby-prism/parser"
+            - "github.com/rugaroo-ruby/go-ruby-prism/wasm" # TestPrismWasm: the program's prism.wasm is the parser's (decision 514)
             - "github.com/tetratelabs/wazero" # the parser's compilation cache (decision 156); already its dependency
-            - "github.com/jtarchie/rugaroo/internal/rbs"
-            - "github.com/jtarchie/rugaroo/internal/boot" # the gem load phase at compile time (decision 161)
+            - "github.com/rugaroo-ruby/rugaroo/internal/rbs"
+            - "github.com/rugaroo-ruby/rugaroo/internal/boot" # the gem load phase at compile time (decision 161)
             - "github.com/dlclark/regexp2" # patterns RE2 cannot match (decision 242): validated here, emitted into programs that need it
         # boot is a stdlib-only leaf: it runs MRI and reports what it saw,
         # and must not reach the compiler, the RBS parser or the root.

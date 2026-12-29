@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	parser "github.com/jtarchie/go-ruby-prism/parser"
+	parser "github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // Pattern matching (decision 143): case/in, `v => pat` and `v in pat`. Each pattern is a chain of Go ifs, one per check, with the rest of the match nested in the success branch; bindings are ordinary local writes.

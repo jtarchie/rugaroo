@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // procRunNames are the calls that run a Proc value with the arguments as given.

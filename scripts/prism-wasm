@@ -6,7 +6,7 @@
 # Rerun with scripts/vendor-prism <version> after moving go-ruby-prism to another prism release. Needs go, no docker.
 set -eu
 cd "$(dirname "$0")/.."
-dir=$(go list -m -f '{{.Dir}}' github.com/jtarchie/go-ruby-prism)
+dir=$(go list -m -f '{{.Dir}}' github.com/rugaroo-ruby/go-ruby-prism)
 wasm="$dir/wasm/prism.wasm"
 version=$(sed -n 's/^const prismVersion = "\(.*\)"$/\1/p' internal/compiler/prism.go) # TestPrismWasm checks pm_version against it
 sum=$(shasum -a 256 "$wasm" | cut -d' ' -f1)

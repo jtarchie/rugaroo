@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // yielderClass is Enumerator::Yielder, whose element type Enumerator.new infers from what its block feeds (decision 140).

@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // strUse is what a Ruby-bodied prelude or gem method does with one parameter (decision 543, §3.2).

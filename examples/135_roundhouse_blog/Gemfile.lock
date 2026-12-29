@@ -1,5 +1,5 @@
 GIT
-  remote: https://github.com/jtarchie/roundhouse-rugaroo.git
+  remote: https://github.com/rugaroo-ruby/roundhouse-rugaroo.git
   revision: 82f7ee181fbf843fdce0811847369b96c908a88e
   specs:
     roundhouse-rugaroo (0.1.0)

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	parser "github.com/jtarchie/go-ruby-prism/parser"
+	parser "github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // legacyOpBodies predate reading bodies as Go: arith ones fold when both sides are constant; their float64 is trusted.

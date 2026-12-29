@@ -9,7 +9,7 @@ import (
 	"runtime/debug"
 	"syscall/js"
 
-	"github.com/jtarchie/rugaroo"
+	"github.com/rugaroo-ruby/rugaroo"
 )
 
 const mainName = "main.rb"

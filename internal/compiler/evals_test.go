@@ -3,9 +3,9 @@ package compiler
 import (
 	"testing"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 
-	"github.com/jtarchie/rugaroo/internal/boot"
+	"github.com/rugaroo-ruby/rugaroo/internal/boot"
 )
 
 // A boot "path:line" splits at the last colon, so a gem path holding one still finds its compiled file.

@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // RUGAROO_FLOW_LOCALS_MEASURE (count|1) reports, on stderr, what typing each local per assignment (the version reaching a read) would gain: `count` leaves the solve as it is, `1` lets a read answer its reaching version so the gain cascades (a what-if: pair it with RUGAROO_TYPEGRAPH_STOP).

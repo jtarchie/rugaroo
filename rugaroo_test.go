@@ -32,7 +32,7 @@ import (
 
 	"golang.org/x/tools/txtar"
 
-	"github.com/jtarchie/rugaroo/internal/compiler"
+	"github.com/rugaroo-ruby/rugaroo/internal/compiler"
 )
 
 // gemCmd runs a Gemfile executable through bundler, so the versions pinned
@@ -2284,7 +2284,7 @@ func TestGoModNoReplace(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if !bytes.Contains(mod, []byte("module github.com/jtarchie/rugaroo")) {
+	if !bytes.Contains(mod, []byte("module github.com/rugaroo-ruby/rugaroo")) {
 		t.Fatal("go.mod does not look like this module's: nothing was checked")
 	}
 

@@ -19,7 +19,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jtarchie/rugaroo"
+	"github.com/rugaroo-ruby/rugaroo"
 )
 
 const usage = `usage: rugaroo build [-o prog] [-I dir]... [-gem dir]... [-main file | -trace [-trace-also args]... [-rubyopt opt]...] [-int-overflow raise|wrap|promote] [-regexp-compile lazy|eager] [-cgo] [-compiler gc|tinygo] [-race] [-gcflags flags] [-debug] [-pgo profile] [-profile-out file] [-work] main.rb [traced args...]

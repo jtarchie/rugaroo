@@ -6,7 +6,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // fastIntOps are the Integer operators an untyped receiver's call tries first on an Integer, before the dispatcher (decision 535).

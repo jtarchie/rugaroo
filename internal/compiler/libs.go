@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // preludeLibs maps what a user `require` names to the prelude file that defines it (decision 155). Anything not here is

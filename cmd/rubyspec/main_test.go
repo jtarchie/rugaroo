@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
-	"github.com/jtarchie/rugaroo"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/rugaroo"
 )
 
 // TestMain lets a test run main() as a child process (RUBYSPEC_TEST_MAIN=1), for flags and exit statuses.

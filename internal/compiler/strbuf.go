@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // strBufDeny are calls on a mutable String that keep or change the receiver itself, beside what MRI's table (strRecvKept) lists.
