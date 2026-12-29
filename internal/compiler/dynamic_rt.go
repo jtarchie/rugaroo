@@ -26,7 +26,7 @@ func (c *Compiler) emitClassOf() {
 		c.decl(varDeclOf("rbNilClassObj", nil, addr(&ast.CompositeLit{Type: id("rbNilClass")})), true, "")
 	}
 	a, v := id("a"), id("v")
-	body := append(c.classOfByID(), c.shownClassOf()...)
+	body := slices.Concat(c.classOfByID(), c.shownClassOf(), c.containerClassOf())
 	arms := []ast.Stmt{caseOf(typesX("nil"), retX(goExpr(nilClass)))}
 	ownClass := retX(&ast.TypeAssertExpr{X: methodCall(v, "_ClassOf"), Type: id("ClassI")})
 	for _, cls := range c.classList {
@@ -71,6 +71,21 @@ func (c *Compiler) shownClassOf() []ast.Stmt {
 		out = append(out, ifThen(define(xs(v, ok), &ast.TypeAssertExpr{X: id("a"), Type: typeX("interface{ _ClassID() int }")}),
 			&ast.BinaryExpr{X: ok, Op: token.LAND, Y: &ast.BinaryExpr{X: methodCall(v, "_ClassID"), Op: token.EQL, Y: intLit(strconv.Itoa(c.classID(k)))}},
 			retX(goExpr(classVar(k)))))
+	}
+	return out
+}
+
+// containerClassOf answers a Hash or Array subclass's own class, by _ClassID as shownClassOf does: it is generic, and the
+// container's case in the type switch below would take it.
+func (c *Compiler) containerClassOf() []ast.Stmt {
+	var out []ast.Stmt
+	v, ok := id("v"), id("ok")
+	for _, cls := range c.classList {
+		if cls.hashBase && cls.meta != nil {
+			out = append(out, ifThen(define(xs(v, ok), &ast.TypeAssertExpr{X: id("a"), Type: typeX("interface{ _ClassID() int }")}),
+				&ast.BinaryExpr{X: ok, Op: token.LAND, Y: &ast.BinaryExpr{X: methodCall(v, "_ClassID"), Op: token.EQL, Y: intLit(strconv.Itoa(c.classID(cls)))}},
+				retX(goExpr(classVar(cls)))))
+		}
 	}
 	return out
 }

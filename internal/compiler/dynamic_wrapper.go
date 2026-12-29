@@ -506,6 +506,7 @@ func (c *Compiler) dynWrapperBody(cls *Class, e *entry) string {
 	f.indent = 1
 	f.implicitCall = true // the method may be private: method_missing, or one send reaches
 	f.plainCalls = cls.isStruct()
+	f.exactMeta = cls.metaOf != nil
 	recv := expr{x: leaf("self"), typ: cls.instance()}
 	if cls.metaOf != nil || cls.isStruct() {
 		recv.typ = TClass{C: cls}

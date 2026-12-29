@@ -6901,7 +6901,7 @@ module ControlTests
     end
   end
 
-  # `rescue => name` assigns a local that is already there (decision 599).
+  # `rescue => name` assigns a local that is already there (decision 600).
   class RescueAssignTest < Minitest::Test
     def test_read_after_the_begin
       err = nil

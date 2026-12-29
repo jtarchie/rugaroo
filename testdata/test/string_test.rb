@@ -3447,7 +3447,7 @@ module StringTests
     end
   end
 
-  # decision 597: a method that only answers nil, interpolated
+  # decision 598: a method that only answers nil, interpolated
   class NilCall
     attr_reader :log
 

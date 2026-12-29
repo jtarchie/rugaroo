@@ -9,6 +9,8 @@ anything after the file is passed to the program. Tiers are as in
 | `rugaroo run [flags] main.rb [args...]` | stable | Compile, build and run; exits with the program's status. |
 | `rugaroo build [flags] [-o prog] main.rb` | stable | Write a binary (default: the file's name without `.rb`). |
 | `rugaroo gen [flags] main.rb > main.go` | stable | Print the generated Go. Needs no `go` command. |
+| `rugaroo gen -out dir [-module path] main.rb` | experimental | Write a Go module instead of one file: a package per gem and Ruby namespace, a Go file per Ruby file ([decision 597](decisions/597.md)). |
+| `rugaroo gen -lib -out dir -module path lib.rb` | experimental | Write a Go library: other Go code imports your public Ruby methods, with plain Go types and exceptions as `error`. |
 | `rugaroo test [flags] [paths...] [minitest flags]` | stable | Compile minitest files into one binary and run it. |
 | `rugaroo web [-addr host:port]` | experimental | A local playground: Ruby in, Go out, a Run button. |
 | `rugaroo web -static dir -assets URL` | experimental | Write the same playground as static files that compile in the browser. |
@@ -21,6 +23,10 @@ For `run`, `build` and `gen`; `test` takes `-I`, `-int-overflow`, `-regexp-compi
 | Flag | Tier | What it does |
 |---|---|---|
 | `-o prog` | stable | `build` only: the output binary. |
+| `-out dir` | experimental | `gen` only: write a module of packages to this directory. Files an earlier `gen` wrote there are replaced; yours stay. |
+| `-module path` | experimental | With `-out`: the module's path, such as `example.com/shop` (default: the directory's name). |
+| `-lib` | experimental | With `-out`: a library for Go code to import instead of a program. |
+| `-packages` | experimental | `build` and `run`: build the packages `gen -out` writes instead of one file. |
 | `-I dir` | stable | A directory `require` searches for your own files, as `ruby -I`. Repeatable. |
 | `-gem dir` | experimental | A directory of library code the program carries (a framework's runtime, a vendored gem), compiled as an installed gem is: only what the program reaches, leniently, its `sig/` beside a `lib/` read. `-I` is for your own code, compiled whole and strictly. Repeatable ([decision 406](decisions/406.md)). |
 | `-int-overflow mode` | stable (`raise`, `wrap`), experimental (`promote`) | What an Integer result past 64 bits does: `raise` a `RangeError` (the default), `wrap` around as two's complement, or `promote` to a Bignum as MRI does. A `# int_overflow: mode` line in a file does the same for the arithmetic written in that file, whatever the flag says (decision 381). |

@@ -656,6 +656,9 @@ func flatOptType(t Type) Type {
 // interface assertion cannot name both, so a type switch picks the class and converts each argument to its new's
 // parameter (decision 290). Positional parameters only; anything else keeps the single assertion.
 func (f *fctx) newBySubclass(m *Method, recv expr, args []ast.Expr, env map[string]Type, ret string) (ast.Expr, bool) {
+	if f.exactMeta && isIdent(recv.x, "self") { // a class object's own wrapper: self is that class, never a subclass
+		return nil, false
+	}
 	if m.calleeDefaults || m.kwMask() || m.Block != nil || len(args) != len(m.Params) || slices.ContainsFunc(m.Params, func(p Param) bool { return p.Rest || p.Keyword || p.KwRest }) {
 		return nil, false
 	}

@@ -86,7 +86,7 @@ module MethodTests
   end
 
   class MethodTest < Minitest::Test
-    # A generic method has no Method object here, but its parameters are known (decision 598).
+    # A generic method has no Method object here, but its parameters are known (decision 599).
     class Generic
       #: [T] (T, ?size: Integer) -> T
       def self.pick(x, size: 1) = x

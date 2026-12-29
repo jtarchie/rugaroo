@@ -384,7 +384,7 @@ func (f *fctx) bindRescue(n parser.Node, name string, bind Type, body *parser.St
 		f.define(goExpr(v.goName), nodeOf(val))
 		f.discardStmt(goIdentOr(v.goName)) // the reads counted are the outer local's too
 		return
-	} else if outer != nil { // assigned before: the clause writes that local, as any assignment does (decision 599)
+	} else if outer != nil { // assigned before: the clause writes that local, as any assignment does (decision 600)
 		tmp := f.newTmp()
 		f.define(goExpr(tmp), nodeOf(val))
 		f.assignLocal(n, name, expr{x: goExpr(tmp), typ: bind}, nil)

@@ -1,0 +1,57 @@
+// The Go program TestLibrary builds against testdata/library/shop.rb.
+package main
+
+import (
+	"errors"
+	"fmt"
+	"sync"
+
+	"example.com/shop"
+	"example.com/shop/billing"
+	"example.com/shop/store"
+)
+
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
+}
+
+func main() {
+	inv := must(billing.NewInvoice(100))
+	fmt.Println(inv, inv.Total(), must(inv.Overdue()), must(inv.Split(3)))
+	for c := range inv.EachCent() {
+		fmt.Print(c, " ")
+	}
+	fmt.Println(must(inv.Fold(4, func(x int) int { return x * 2 })), must(inv.ToH()), must(inv.AddAll(map[string]int{"a": 1, "b": 2})))
+	fmt.Println(inv.Note() == nil)
+	s := "hey"
+	inv.SetNote(&s)
+	fmt.Println(*inv.Note(), must(inv.Merge(must(billing.InvoiceOf(50)))).Total())
+	_, err := billing.NewInvoice(-1)
+	var e *billing.Error
+	fmt.Println(err, errors.As(err, &e), e.Class, e.Message)
+	_, err = inv.Split(0)
+	fmt.Println(err)
+	a := must(store.Find("dog"))
+	fmt.Println(must(a.Speak()), must(a.Shout()), must(store.Find("cat")) == nil, store.KINDS)
+	fmt.Println(must(shop.ShopGreeting("bob")))
+	_, err = inv.Fold(2, func(int) int { panic("go bug") })
+	fmt.Println(err)
+	var wg sync.WaitGroup
+	for g := range 50 {
+		wg.Go(func() {
+			i, err := billing.NewInvoice(g - 25)
+			if (err != nil) != (g < 25) {
+				panic("mixed up")
+			}
+			if err == nil && len(must(i.Split(3))) != 3 {
+				panic("bad")
+			}
+		})
+	}
+	wg.Wait()
+	c := must(shop.NewCounter())
+	fmt.Println(must(c.Bump(2)), c.N())
+}

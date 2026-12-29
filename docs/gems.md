@@ -44,7 +44,7 @@ Proof: [examples 115](../examples/115_rack_server/main.rb) (rack),
 [120](../examples/120_pairing_heap/main.rb) (pairing_heap),
 [144](../examples/144_redis_client/main.rb) (redis-client, through a small driver of
 your own: the gem's does not send commands under rugaroo, and there is no TLS;
-[decision 600](decisions/600.md)).
+[decision 601](decisions/601.md)).
 
 ## `-trace`
 

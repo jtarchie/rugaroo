@@ -237,7 +237,7 @@ module SocketTests
       server.close
     end
 
-    # IO#timeout on a socket (decision 600)
+    # IO#timeout on a socket (decision 601)
     def test_timeout
       server = TCPServer.new("127.0.0.1", 0)
       c = Socket.tcp("127.0.0.1", server.addr[1])
@@ -257,7 +257,7 @@ module SocketTests
       [c, a, server].each(&:close)
     end
 
-    # redis-client's connect (decision 598); SOL_TCP and TCP_KEEPIDLE are Linux's only
+    # redis-client's connect (decision 599); SOL_TCP and TCP_KEEPIDLE are Linux's only
     def test_tcp_resolv_timeout_and_keepalive
       server = TCPServer.new("127.0.0.1", 0)
       s = Socket.tcp("127.0.0.1", server.addr[1], connect_timeout: 2.0, resolv_timeout: 2.0)

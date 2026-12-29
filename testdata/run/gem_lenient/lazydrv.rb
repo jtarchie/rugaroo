@@ -1,5 +1,5 @@
 # redis-client's driver registry: a block requires the file that defines what it returns, and a Range's ends whose parts
-# overflow though the ends do not (decision 598).
+# overflow though the ends do not (decision 599).
 module Lazydrv
   @drivers = {}
 

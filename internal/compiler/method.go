@@ -49,7 +49,7 @@ func methodObjName(name string) (unbound, ok bool) {
 }
 
 // genericParameters is `K.method(:tcp).parameters` of a generic method, whose Method object has no one signature: the
-// list is known without making it (redis-client asks whether Socket.tcp takes resolv_timeout:, decision 598).
+// list is known without making it (redis-client asks whether Socket.tcp takes resolv_timeout:, decision 599).
 func (f *fctx) genericParameters(n *parser.CallNode) (expr, bool) {
 	r, ok := n.Receiver.(*parser.CallNode)
 	if !ok || n.Name != "parameters" || n.Arguments != nil || n.Block != nil || r.Name != "method" || r.Receiver == nil || r.Block != nil || len(callArgs(r)) != 1 {

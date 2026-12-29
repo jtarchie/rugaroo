@@ -7893,7 +7893,7 @@ module ObjectTests
     end
   end
 
-  # decision 597: a module method's super passes fewer arguments than the method takes, to a parent only the includer knows
+  # decision 598: a module method's super passes fewer arguments than the method takes, to a parent only the includer knows
   class ShapeBase
     attr_reader :name, :size
 
@@ -7989,7 +7989,7 @@ module ObjectTests
     end
   end
 
-  # Keyword types take what a **splat or a super passes (decision 598).
+  # Keyword types take what a **splat or a super passes (decision 599).
   class SplatConf
     attr_reader :tries, :size, :name
 

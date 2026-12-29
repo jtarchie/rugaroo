@@ -1,6 +1,6 @@
 # redis-client's ensure_connected: `raise preferred` in a rescue clause does not compile until the local's type settles, so
 # the method is generated twice; the second time the other branch's yield must not name the first one's rescued exception
-# (decision 597).
+# (decision 598).
 class Rescueleak
   class Down < StandardError; end
   class Garbled < StandardError; end
