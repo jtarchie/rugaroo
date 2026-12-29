@@ -1,5 +1,5 @@
 
-# rugaroo appends this to the gem's file (decision 603). Sidekiq reads its list of workers without the lock a finishing one takes.
+# rugaroo appends this to the gem's file (decision 604). Sidekiq reads its list of workers without the lock a finishing one takes.
 # Under MRI only one thread runs Ruby at a time, so that is safe; compiled threads run at the same time.
 module Sidekiq
   # The list of workers: a finishing one removes itself under @plock, so everything else that reads the list takes it too.

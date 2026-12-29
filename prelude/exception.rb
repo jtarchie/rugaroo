@@ -527,7 +527,7 @@ class LoadError < ScriptError; end
 #: (String) -> bot
 def __rugaroo_load_error(name) = raise(LoadError, "cannot load such file -- #{name}")
 
-# The block passed to the proc or lambda running, for a gem's `proc { |&blk| }` (decision 604).
+# The block passed to the proc or lambda running, for a gem's `proc { |&blk| }` (decision 605).
 #: () -> untyped
 def __rugaroo_proc_block = %x{ return rbProcBlockTake() }
 

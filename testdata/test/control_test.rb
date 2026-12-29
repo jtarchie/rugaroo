@@ -4593,7 +4593,7 @@ module ControlTests
     #: (*untyped) -> Array[untyped]
     def order_rest(*all) = all
 
-    # A call that only answers nil runs in its place, not ahead of the operands to its left (decision 602).
+    # A call that only answers nil runs in its place, not ahead of the operands to its left (decision 603).
     def test_nil_call_keeps_its_place
       log = [] #: Array[String]
       assert_equal ["a", nil, "b"], [order_say(log, "a"), order_nil(log), order_say(log, "b")]

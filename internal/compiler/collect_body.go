@@ -51,7 +51,7 @@ func (c *Compiler) collectBody(ctx context.Context, f *File, cls *Class, body pa
 				}
 			case *parser.SingletonClassNode:
 				c.scanAnon(ctx, f, n.Body, scope) // its defs' Class.new literals, as a class body's (decision 145)
-				c.collectSingletonClass(f, cls, n, scope)
+				c.collectSingletonClass(ctx, f, cls, n, scope)
 			case *parser.AliasMethodNode:
 				c.addAlias(f, cls, n, n.NewName, n.OldName)
 			case *parser.ClassVariableWriteNode:
@@ -479,7 +479,7 @@ func (c *Compiler) collectClassCall(ctx context.Context, f *File, cls *Class, n 
 		return true
 	}
 	if a := singletonAlias(n); a != nil { // `singleton_class.send :alias_method, :[], :new` (concurrent-ruby's LockFreeStack::Node, decision 253)
-		cls.singletonMisc = append(cls.singletonMisc, singletonMisc{node: a, scope: scope, file: f})
+		cls.singletonMisc = append(cls.singletonMisc, singletonMisc{node: a, scope: scope, file: f, after: len(cls.singletonDefs)})
 		return true
 	}
 	if n.Name == "prepend" && !f.isPrelude() && n.Receiver != nil && prependTarget(n) != nil { // `::Module.prepend M` in a body, as at the top level
@@ -489,7 +489,7 @@ func (c *Compiler) collectClassCall(ctx context.Context, f *File, cls *Class, n 
 	if c.collectAutoloadLoop(ctx, f, n, scope) {
 		return true
 	}
-	if n.Receiver != nil {
+	if n.Receiver != nil || c.ownForwardable(f, cls, n.Name) {
 		return false
 	}
 	c.rejectUnsupportedDecl(f, n)
@@ -754,7 +754,7 @@ func (c *Compiler) collectSingletonCall(f *File, cls *Class, s *parser.CallNode,
 	case slices.Contains([]string{"public", "private", "protected"}, s.Name) && s.Receiver == nil: // `public :a, :b`: of an extended module's method, ignored as collectVisibilityCall does
 		c.singletonVisibility(f, cls, s)
 	case s.Receiver == nil && slices.Contains([]string{"attr", "attr_reader", "attr_writer", "attr_accessor", "alias_method"}, s.Name):
-		cls.singletonMisc = append(cls.singletonMisc, singletonMisc{node: s, private: private, scope: scope, file: f})
+		cls.singletonMisc = append(cls.singletonMisc, singletonMisc{node: s, private: private, scope: scope, file: f, after: len(cls.singletonDefs)})
 	case (s.Name == "require" || s.Name == "require_relative") && s.Receiver == nil && c.methodRequiresRuntime: // the traced entry loaded it (decision 197)
 	case s.Name == "private_constant" && s.Receiver == nil:
 	case s.Name == "include" && s.Receiver == nil: // the singleton class's include is the class's extend

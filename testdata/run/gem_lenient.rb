@@ -77,6 +77,7 @@ require "lookish"
 require "eachlineish"
 require "hashslotish"
 require "branchlocal"
+require "webbish"
 p Foo::ORDERINGS
 p Foo::FLAGS
 p Foo::RETURN_IN_ORDER
@@ -324,6 +325,8 @@ p Hashslotish.new({ up: true, k: :z }).run
 p Hashslotish.new({ up: false, k: "a" }).run
 # a local assigned in one branch only, passed on from a block (Style/GuardClause#register_offense)
 p Branchlocal.new({ long: false }).reg(1), Branchlocal.new({ long: true }).reg(1)
+# a web framework's `class << self`: load-time guards, a class variable, new kept as new! (Sinatra::Base)
+p Webbish.demo
 # a method generated twice because a rescue clause's raise did not compile at first (redis-client, decision 598)
 p Rescueleak.new(1).run { |c| [c, 1] }, Rescueleak.new(0).run(again: false) { |c| [c, 2] }
 begin
@@ -334,7 +337,7 @@ end
 # a file required inside a block, and 2**64 as a part of a constant that fits (redis-client, decision 599)
 puts Lazydrv.driver(:plain).new("here")
 p Lazydrv::RANGE.begin, Lazydrv::RANGE.end, Lazydrv::FLOOR
-# the shapes sidekiq is written in (decision 603)
+# the shapes sidekiq is written in (decision 604)
 class Jobishbase
   include Jobish
   options("queue" => "low")

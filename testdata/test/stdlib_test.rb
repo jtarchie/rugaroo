@@ -2880,7 +2880,7 @@ module StdlibTests
     end
   end
 
-  # RubyGems' version class, which every Ruby program has without a require (decision 603).
+  # RubyGems' version class, which every Ruby program has without a require (decision 604).
   class GemVersionTest < Minitest::Test
     #: (String) -> Gem::Version
     def v(text) = Gem::Version.new(text)
@@ -2929,7 +2929,7 @@ module StdlibTests
     end
   end
 
-  # Logger's own formatter, subclassed and set (decision 603).
+  # Logger's own formatter, subclassed and set (decision 604).
   class LoggerFormatterTest < Minitest::Test
     class Short < Logger::Formatter
       #: (String, Time, String?, untyped) -> String

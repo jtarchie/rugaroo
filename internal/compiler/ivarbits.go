@@ -288,7 +288,7 @@ func (f *fctx) markIvar(iv *Ivar) {
 	}
 }
 
-// ivarBitStmt changes one bit atomically: a class's ivars share the word, so two threads that assign different ivars would race on it, and a lost OR reads as an ivar never assigned (decision 603).
+// ivarBitStmt changes one bit atomically: a class's ivars share the word, so two threads that assign different ivars would race on it, and a lost OR reads as an ivar never assigned (decision 604).
 func ivarBitStmt(op, field, mask string) ast.Stmt {
 	return &ast.ExprStmt{X: goCall("atomic."+op, "", &ast.UnaryExpr{Op: token.AND, X: goExpr(field)}, goExpr(mask))}
 }

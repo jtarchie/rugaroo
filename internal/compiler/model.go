@@ -516,6 +516,7 @@ type singletonMisc struct {
 	private bool
 	scope   []*Class
 	file    *File
+	after   int // how many of the class's singletonDefs were written above it
 }
 
 // Decision 3's naming still merges capitals (`foo_bar`/`fooBar`) and digits after `_` (`utf_8`/`utf8`), so reject those here, not at go build.

@@ -4,7 +4,7 @@ require "openssl"
 require "socket"
 require "redis_client/connection_mixin"
 
-# rugaroo compiles this in place of redis-client's own driver (decision 603), which appends to one String from several
+# rugaroo compiles this in place of redis-client's own driver (decision 604), which appends to one String from several
 # methods, something rugaroo does not follow inside a gem (decision 543). Here each method returns its piece of the
 # command, and the pieces are joined. TLS (`ssl: true`, `rediss://`) checks the server's certificate and name unless
 # ssl_params say otherwise.

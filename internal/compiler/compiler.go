@@ -354,7 +354,7 @@ type tableState struct {
 	dynHitKeys          []string            // the same, by id
 	fastOps, fastOpsOut map[string]bool     // decision 535: the Integer fast-path helpers sites call ("< I"), and those written
 	dynHitsOut          bool                // the counters and their table are emitted (emitNext's last round)
-	procBlocks          bool                // a gem's proc or lambda literal takes `&blk` (decision 604)
+	procBlocks          bool                // a gem's proc or lambda literal takes `&blk` (decision 605)
 	procsOut            bool                // rbIsProc/rbDyn_procCall emitted, after every other table (emitProcTables)
 	procsAt             int                 // len(keptProcs()) then
 	optConv             map[string]bool     // class T?s bound to a method type parameter: rbOptClassFrom's cases (decision 295)

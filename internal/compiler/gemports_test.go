@@ -8,7 +8,7 @@ import (
 	"testing/fstest"
 )
 
-// TestPortedGemDirs: rugaroo's files come first, an appended one after the installed gem's own text, and a release they were not written for is an error (decision 603).
+// TestPortedGemDirs: rugaroo's files come first, an appended one after the installed gem's own text, and a release they were not written for is an error (decision 604).
 func TestPortedGemDirs(t *testing.T) {
 	t.Setenv("HOME", t.TempDir()) // the user cache
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())

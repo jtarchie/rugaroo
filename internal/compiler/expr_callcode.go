@@ -341,6 +341,11 @@ func (f *fctx) checkVisibility(n parser.Node, m *Method, recv expr) {
 	if srcIs(recv.x, f.selfCode) || f.implicitCall {
 		return
 	}
+	if c, ok := n.(*parser.CallNode); ok && hookNames[m.Name] {
+		if _, made := c.Receiver.(*exprNode); made { // hookCall's: Ruby calls a hook whatever its visibility
+			return
+		}
+	}
 	if m.Private && !kernelModuleFunction(m, recv.typ) {
 		f.errorf(n, "private method %s called on %s", m.Name, recv.typ)
 	}

@@ -3,6 +3,7 @@
 require "minitest/autorun"
 require "singleton"
 require "forwardable"
+require "delegate"
 
 # Helpers for the checks that were testdata/run/object_bug_class_name_generated_collision.rb.
 class User
@@ -7890,6 +7891,177 @@ module ObjectTests
 
     def test_all_assigned
       assert_equal "#<ObjectTests::IuPlain:X @x=1, @y=nil>", iu(IuPlain.new(1))
+    end
+  end
+
+  # what a `class << self` body may hold, and Class#new under another name (decision 602)
+  class SsGuards
+    class << self
+      @@seen = [] #: Array[String]
+      def modern = 1 if RUBY_VERSION >= "3.0"
+      unless RUBY_VERSION >= "3.0"
+        def old = "old"
+      end
+
+      #: (String) -> Integer
+      def note(s)
+        @@seen << s
+        @@seen.size
+      end
+    end
+
+    #: () -> Array[String]
+    def seen = @@seen
+  end
+
+  class SsSink
+    @@quiet = Object.new
+    #: (*String) -> String
+    def @@quiet.puts(*) = "quiet"
+    #: () -> Integer
+    def @@quiet.flush = 3
+    #: () -> [String, Integer]
+    def out = [@@quiet.puts("x", "y"), @@quiet.flush]
+  end
+
+  class SsPrivHook
+    @@kids = [] #: Array[String]
+
+    def self.inherited(sub)
+      super
+      @@kids << sub.name.to_s
+    end
+    private_class_method :inherited
+
+    #: () -> Array[String]
+    def self.kids = @@kids
+  end
+
+  class SsPrivKid < SsPrivHook; end
+
+  class SsOwnDelegate
+    #: (*Symbol) -> void
+    def self.delegate(*names)
+      @names = names
+    end
+
+    #: () -> Array[Symbol]?
+    def self.names = @names
+    delegate :a, :b
+  end
+
+  class SsArrayCast < DelegateClass(Array)
+    #: (Array[untyped]) -> void
+    def initialize(a)
+      super(a)
+    end
+  end
+
+  class SsAliasOrder
+    class << self
+      def greet = "one"
+      alias first_greet greet
+      def greet = "two"
+      alias second_greet greet
+    end
+  end
+
+  class SsNewBase
+    attr_reader :n #: Integer
+    #: (Integer) -> void
+    def initialize(n)
+      @n = n
+    end
+
+    class << self
+      alias new! new
+
+      #: (Integer) -> SsNewBase
+      def new(n)
+        new!(n + 1)
+      end
+    end
+  end
+
+  class SsNewKid < SsNewBase
+    #: (Integer) -> void
+    def initialize(n)
+      super(n * 100)
+    end
+  end
+
+  class SsSuperBase
+    attr_reader :n #: Integer
+    #: (Integer) -> void
+    def initialize(n)
+      @n = n
+    end
+  end
+
+  class SsSuperMid < SsSuperBase
+    #: (Integer) -> SsSuperMid
+    def self.new(n)
+      super(n + 1)
+    end
+  end
+
+  class SsSuperKid < SsSuperMid
+    #: (Integer) -> void
+    def initialize(n)
+      super(n * 100)
+    end
+  end
+
+  class SsNewBlock
+    attr_reader :v #: Integer
+    #: (Integer, by: Integer) { (Integer) -> Integer } -> void
+    def initialize(n, by:, &b)
+      @v = b.call(n) + by
+    end
+
+    class << self
+      alias make new
+    end
+  end
+
+  class ObjectSingletonBodyTest < Minitest::Test
+    def test_guards_and_class_variable
+      assert_equal 1, SsGuards.modern
+      refute_respond_to SsGuards, :old
+      SsGuards.note("a")
+      assert_equal 2, SsGuards.note("b")
+      assert_equal %w[a b], SsGuards.new.seen
+    end
+
+    def test_def_on_class_variable
+      assert_equal ["quiet", 3], SsSink.new.out
+    end
+
+    def test_private_hook
+      assert_equal ["ObjectTests::SsPrivKid"], SsPrivHook.kids
+    end
+
+    def test_own_delegate
+      assert_equal %i[a b], SsOwnDelegate.names
+    end
+
+    def test_delegate_class_of_generic
+      assert_equal [3, 1], [SsArrayCast.new([1, 2, 3]).size, SsArrayCast.new([1, 2]).first]
+    end
+
+    def test_alias_keeps_the_method_there_was
+      assert_equal %w[one two two], [SsAliasOrder.first_greet, SsAliasOrder.greet, SsAliasOrder.second_greet]
+    end
+
+    def test_alias_of_class_new
+      assert_equal [2, 300], [SsNewBase.new(1).n, SsNewKid.new(2).n]
+      assert_equal [SsNewBase, SsNewKid], [SsNewBase.new!(1).class, SsNewKid.new!(1).class]
+      assert_equal 13, SsNewBlock.make(2, by: 3) { |x| x * 5 }.v
+    end
+
+    def test_super_into_class_new
+      assert_equal [2, 200], [SsSuperMid.new(1).n, SsSuperKid.new(1).n]
+      assert_equal [SsSuperMid, SsSuperKid], [SsSuperMid.new(1).class, SsSuperKid.new(1).class]
     end
   end
 

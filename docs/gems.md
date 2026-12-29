@@ -47,7 +47,7 @@ Proof: [examples 115](../examples/115_rack_server/main.rb) (rack),
 
 **Sidekiq.** Jobs, retries, scheduled jobs and the dead set work with sidekiq
 8.1 and redis-client 0.31. rugaroo compiles its own version of a few of their
-files ([decision 603](decisions/603.md)); another release of either gem is an
+files ([decision 604](decisions/604.md)); another release of either gem is an
 error. Start the server from your program with `Sidekiq.configure_embed`, as the
 example does: the `sidekiq` command, the web UI, Pro and Enterprise are untried,
 and a job that uses Rails or ActiveRecord does not compile. Threads run at the same time,
