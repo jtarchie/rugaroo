@@ -2,6 +2,7 @@
 
 # The unmodified redis-client gem (what Sidekiq talks to Redis with) through a driver of our own, simple_connection.rb.
 # FakeRedis stands in for the server; against a real one, pass its host and port.
+require "openssl"
 require "redis-client"
 require "socket"
 require_relative "simple_connection"
@@ -44,4 +45,23 @@ def demo(port)
   end
 end
 
+# rediss:// checks the server's certificate against the system's, or against ca_file.
+#: (Integer, String) -> void
+def tls(port, ca)
+  redis = RedisClient.config(url: "rediss://localhost:#{port}", driver: SimpleConnection, ssl_params: { ca_file: ca }).new_client
+  puts redis.call("PING"), redis.call("SET", "secret", "x"), redis.call("GET", "secret")
+  redis.close
+
+  # The certificate names localhost and 127.0.0.1 only, and no system trusts its issuer.
+  unchecked = { verify_mode: OpenSSL::SSL::VERIFY_NONE }
+  [{}, { ca_file: ca }, unchecked].each do |params|
+    host = params.key?(:ca_file) ? "0.0.0.0" : "localhost"
+    puts RedisClient.config(host: host, port: port, ssl: true, driver: SimpleConnection, ssl_params: params, reconnect_attempts: 0).new_client.call("PING")
+  rescue RedisClient::CannotConnectError => e
+    puts e.message[/certificate verify failed/]
+  end
+end
+
 demo(FakeRedis.new.port)
+dir = File.join(__dir__.to_s, "tls")
+tls(FakeRedis.new(cert: File.join(dir, "server.crt"), key: File.join(dir, "server.key")).port, File.join(dir, "ca.crt"))

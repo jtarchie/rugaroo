@@ -43,8 +43,8 @@ Proof: [examples 115](../examples/115_rack_server/main.rb) (rack),
 [116](../examples/116_cuba_web/main.rb) (Cuba),
 [120](../examples/120_pairing_heap/main.rb) (pairing_heap),
 [144](../examples/144_redis_client/main.rb) (redis-client, through a small driver of
-your own: the gem's does not send commands under rugaroo, and there is no TLS;
-[decision 601](decisions/601.md)).
+your own, since the gem's does not send commands under rugaroo; TLS works;
+decisions [601](decisions/601.md), [602](decisions/602.md)).
 
 ## `-trace`
 

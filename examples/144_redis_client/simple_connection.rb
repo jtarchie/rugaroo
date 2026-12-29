@@ -1,25 +1,41 @@
 # rbs_inline: enabled
 
+require "openssl"
 require "socket"
 require "redis-client"
 
 # A redis-client driver (`driver: SimpleConnection`) that runs on MRI and compiles under rugaroo. The gem's own driver
 # appends to one String from several methods, which rugaroo does not follow inside a gem (decision 543); here each
-# method returns its piece of the command, and the pieces are joined. No TLS.
+# method returns its piece of the command, and the pieces are joined. TLS (`ssl: true`, `rediss://`)
+# checks the server's certificate and name unless ssl_params say otherwise.
 class SimpleConnection
   include RedisClient::ConnectionMixin
 
   EOL = "\r\n"
 
+  # config.ssl_params as a context; cert and key may be PEM text or a file's path, as with the gem's driver.
+  #: (Hash[Symbol, untyped]) -> OpenSSL::SSL::SSLContext
+  def self.ssl_context(ssl_params)
+    params = ssl_params.dup
+    cert = params[:cert]
+    params[:cert] = OpenSSL::X509::Certificate.new(pem(cert)) if cert.is_a?(String)
+    key = params[:key]
+    params[:key] = OpenSSL::PKey::RSA.new(pem(key)) if key.is_a?(String)
+    context = OpenSSL::SSL::SSLContext.new
+    context.set_params(params)
+    context
+  end
+
+  #: (String) -> String
+  def self.pem(text) = File.exist?(text) ? File.read(text) : text
+
   #: (untyped, connect_timeout: untyped, read_timeout: untyped, write_timeout: untyped) -> void
   def initialize(config, connect_timeout:, read_timeout:, write_timeout:)
     super(config)
-    raise ArgumentError, "SimpleConnection does not support TLS" if config.ssl
-
     @connect_timeout = seconds(connect_timeout) #: Float?
     @read_timeout = seconds(read_timeout) #: Float?
     @write_timeout = seconds(write_timeout) #: Float?
-    @socket = nil #: BasicSocket?
+    @socket = nil #: (BasicSocket | OpenSSL::SSL::SSLSocket)?
     connect
   end
 
@@ -63,7 +79,7 @@ class SimpleConnection
     parse(socket)
   rescue IO::TimeoutError
     raise error(RedisClient::ReadTimeoutError.with_config("Waited #{timeout || @read_timeout} seconds", config))
-  rescue SystemCallError, IOError => e
+  rescue SystemCallError, IOError, OpenSSL::SSL::SSLError => e
     raise error(connection_error(e.message))
   end
 
@@ -86,10 +102,24 @@ class SimpleConnection
       socket = Socket.tcp(config.host.to_s, Integer(config.port), connect_timeout: @connect_timeout, resolv_timeout: @connect_timeout)
       socket.setsockopt(Socket::IPPROTO_TCP, Socket::TCP_NODELAY, 1)
       socket.setsockopt(Socket::SOL_SOCKET, Socket::SO_KEEPALIVE, true)
-      @socket = socket
+      @socket = config.ssl ? secure(socket) : socket
     end
-  rescue SystemCallError, IOError, SocketError => e
+  rescue SystemCallError, IOError, SocketError, OpenSSL::SSL::SSLError => e
     raise RedisClient::CannotConnectError, e.message
+  end
+
+  # The handshake may take as long as connecting did.
+  #: (BasicSocket) -> OpenSSL::SSL::SSLSocket
+  def secure(socket)
+    socket.timeout = @connect_timeout
+    ssl = OpenSSL::SSL::SSLSocket.new(socket, config.ssl_context)
+    ssl.sync_close = true
+    ssl.hostname = config.host.to_s
+    ssl.connect
+    ssl
+  rescue StandardError
+    socket.close
+    raise
   end
 
   # The gem's error factories are untyped to rugaroo, and raise needs an exception.
@@ -104,7 +134,7 @@ class SimpleConnection
     Float(timeout)
   end
 
-  #: () -> BasicSocket
+  #: () -> (BasicSocket | OpenSSL::SSL::SSLSocket)
   def open_socket
     @socket || raise(IOError, "closed stream")
   end
@@ -116,7 +146,7 @@ class SimpleConnection
     socket.write(bytes)
   rescue IO::TimeoutError
     raise error(RedisClient::WriteTimeoutError.with_config("Waited #{@write_timeout} seconds", config))
-  rescue SystemCallError, IOError => e
+  rescue SystemCallError, IOError, OpenSSL::SSL::SSLError => e
     raise error(connection_error(e.message))
   end
 
@@ -130,7 +160,7 @@ class SimpleConnection
     "*#{parts.size}\r\n".b + parts.join
   end
 
-  #: (BasicSocket) -> String
+  #: (BasicSocket | OpenSSL::SSL::SSLSocket) -> String
   def line(socket)
     text = socket.gets(EOL)
     raise EOFError, "end of file reached" if text.nil? || !text.end_with?(EOL)
@@ -139,7 +169,7 @@ class SimpleConnection
   end
 
   # One reply; the first byte names its type (RESP3, https://redis.io/docs/latest/develop/reference/protocol-spec/).
-  #: (BasicSocket) -> untyped
+  #: (BasicSocket | OpenSSL::SSL::SSLSocket) -> untyped
   def parse(socket)
     head = line(socket)
     rest = head.byteslice(1..).to_s
@@ -158,7 +188,7 @@ class SimpleConnection
     end
   end
 
-  #: (BasicSocket, Integer) -> String?
+  #: (BasicSocket | OpenSSL::SSL::SSLSocket, Integer) -> String?
   def blob(socket, size)
     return nil if size < 0
 
@@ -169,14 +199,14 @@ class SimpleConnection
     text.valid_encoding? ? text : text.b
   end
 
-  #: (BasicSocket, Integer) -> Array[untyped]?
+  #: (BasicSocket | OpenSSL::SSL::SSLSocket, Integer) -> Array[untyped]?
   def sequence(socket, size)
     return nil if size < 0
 
     Array.new(size) { parse(socket) }
   end
 
-  #: (BasicSocket, Integer) -> Hash[untyped, untyped]
+  #: (BasicSocket | OpenSSL::SSL::SSLSocket, Integer) -> Hash[untyped, untyped]
   def map(socket, size)
     pairs = {} #: Hash[untyped, untyped]
     size.times do

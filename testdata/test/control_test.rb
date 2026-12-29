@@ -4575,6 +4575,36 @@ module ControlTests
 
   # Operands run left to right even when a later one hoists a temporary (`x&.y`) (decision 98).
   class ControlEvalOrderTest < Minitest::Test
+    #: (Array[String], String) -> String
+    def order_say(log, s)
+      log << s
+      s
+    end
+
+    #: (Array[String]) -> nil
+    def order_nil(log)
+      log << "nil"
+      nil
+    end
+
+    #: (untyped, untyped, untyped) -> Array[untyped]
+    def order_args(a, b, c) = [a, b, c]
+
+    #: (*untyped) -> Array[untyped]
+    def order_rest(*all) = all
+
+    # A call that only answers nil runs in its place, not ahead of the operands to its left (decision 602).
+    def test_nil_call_keeps_its_place
+      log = [] #: Array[String]
+      assert_equal ["a", nil, "b"], [order_say(log, "a"), order_nil(log), order_say(log, "b")]
+      assert_equal ["c", nil, "d"], order_args(order_say(log, "c"), order_nil(log), order_say(log, "d"))
+      assert_equal ["e", nil, "f"], order_rest(order_say(log, "e"), order_nil(log), order_say(log, "f"))
+      pairs = { x: order_say(log, "g"), y: order_nil(log), z: order_say(log, "h") }
+      assert_equal 3, pairs.size
+      assert_equal ["i", "j", nil], [order_say(log, "i"), *[order_say(log, "j")], order_nil(log)]
+      assert_equal "a nil b c nil d e nil f g nil h i j nil", log.join(" ")
+    end
+
     def test_args_and_array_elements
       log = [] #: Array[Integer]
       h = { a: 1 } #: Hash[Symbol, Integer]
