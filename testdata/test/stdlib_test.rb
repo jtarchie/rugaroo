@@ -2973,4 +2973,27 @@ module StdlibTests
       assert_equal [false, false, true, true, true], [l.debug?, l.info?, l.warn?, l.error?, l.fatal?]
     end
   end
+
+  # Time.at of a value whose class only the run knows (decision 610).
+  class TimeAtUntypedTest < Minitest::Test
+    #: (untyped) -> Float
+    def seconds(value) = Time.at(value).to_f
+
+    def test_each_class
+      assert_equal 2.0, seconds(2)
+      assert_equal 1.5, seconds(1.5)
+      assert_equal 0.25, seconds(Rational(1, 4))
+      assert_equal 1.5, seconds(Time.at(1.5))
+      [nil, "x"].each { |v| assert_raises(TypeError) { seconds(v) } }
+    end
+
+    #: (untyped, untyped) -> Time
+    def shifted(value, sub) = Time.at(value, sub, :millisecond, in: "UTC")
+
+    def test_other_arguments
+      assert_equal 1.75, shifted(1.5, 250).to_f
+      assert_predicate shifted(1, 0), :utc?
+    end
+  end
+
 end

@@ -899,6 +899,9 @@ func (f *fctx) classOverload(m *Method, owner *Class, name string, args []parser
 	if o, ok := a.typ.(TOpt); ok && !nilEqualOps[m.Name] && (f.lenient() || f.nilTwin(args[0], m, o)) { // a gem's T? is its T, nil raising where used (decisions 172, 393); `==` answers false (decision 404)
 		a.typ = o.Elem
 	}
+	if isAny(a.typ) { // `Time.at(json["at"])`: a twin that asks the value's class at run time (decision 610)
+		return owner.lookup(name + "dyn")
+	}
 	if c, ok := a.typ.(TClass); ok {
 		if r := f.secondArgOverload(owner, name+snake(c.C.RubyName), args); r != nil {
 			return r

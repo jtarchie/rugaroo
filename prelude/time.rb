@@ -30,6 +30,18 @@ class Time < Object
     return &Time{t: time.Unix(0, 0).Add(rbRatDur(&sec.v)).Add(rbTimeSubsec(sub, unit)).In(loc), utc: utc}
   }
 
+  # Time.at of a value whose class is known only at run time (a number from JSON, decision 610).
+  #: (untyped, ?untyped, ?Symbol, ?in: untyped) -> Time
+  def self.__at_dyn(sec, sub = 0, unit = :microsecond, in: nil) = %x{
+    t, utc := rbTimeAt(sec)
+    loc := time.Local
+    if in != nil {
+      loc, utc = rbTimeZoneArg(in, time.Local)
+      t = t.In(loc)
+    }
+    return &Time{t: t.Add(rbTimeSubsec(sub, unit)), utc: utc}
+  }
+
   # Time.at(time): the same instant, in the in: zone or the argument's own.
   #: (Time, ?in: untyped) -> Time
   def self.__at_time(t, in: nil) = %x{
