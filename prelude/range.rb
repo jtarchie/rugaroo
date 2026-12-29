@@ -237,11 +237,30 @@ class Range < Object
   #: (E) -> bool
   def member?(v) = %x{ Boolean(rbRangeInclude(self, v)) }
 
+  # A number whose class only the run knows: 1.5 is in 1..4 (decision 610).
+  #: (untyped) -> bool
+  def __cover_q_dyn(v) = self === v
+
+  #: (untyped) -> bool
+  def __include_q_dyn(v) = %x{
+    x, ok := rbUnbox(v).(E)
+    if !ok {
+      return Boolean(rbRangeCoverNum(self, rbUnbox(v)))
+    }
+    return Boolean(rbRangeInclude(self, x))
+  }
+
+  #: (untyped) -> bool
+  def __member_q_dyn(v) = __include_q_dyn(v)
+
   # case/when: an incomparable value (another class, nil) is simply not covered.
   #: (untyped) -> bool
   def ===(v) = %x{
     x, ok := rbUnbox(v).(E)
-    return Boolean(ok && rbRangeCover(self, x))
+    if !ok {
+      return Boolean(rbRangeCoverNum(self, rbUnbox(v)))
+    }
+    return Boolean(rbRangeCover(self, x))
   }
 
   #: () -> Integer

@@ -7,13 +7,18 @@ import (
 	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
+// noteProcBlocks: a gem's proc or lambda literal takes `&blk` (decision 609), whose own type rbDyn_procCall's table needs.
+func (c *Compiler) noteProcBlocks(found bool) {
+	if found {
+		c.procBlocks = true
+		c.goType(TFunc{Params: []Type{TAny{}}, Rest: true, Ret: TAny{}, Proc: true})
+	}
+}
+
 // collect declares the classes, modules, methods and constants of f's top-level statements (the first pass over a file).
 func (c *Compiler) collect(ctx context.Context, f *File) { //nolint:gocognit // one case per kind of top-level statement
 	if c.gemFile(f) {
-		if lenientBlockParams(f) {
-			c.procBlocks = true
-			c.goType(TFunc{Params: []Type{TAny{}}, Rest: true, Ret: TAny{}, Proc: true}) // the block's own type, for rbDyn_procCall's table
-		}
+		c.noteProcBlocks(lenientBlockParams(f))
 	}
 	queue := f.Root.Statements.Body
 	locals := map[string]bool{} // the top level's, so far

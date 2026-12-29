@@ -585,17 +585,19 @@ func (c *Compiler) emitDynCall(f *fctx, e *entry, recv expr, env map[string]Type
 	}
 	c.emitHashKeyMiss(f, m, env, req)
 	c.emitFetchDefault(f, m, env)
+	e = dynTwin(e, req, opt, rest != nil || blk != nil)
+	m = e.M
 	call := func(k int, withRest bool) {
 		nodes := make([]parser.Node, 0, k+1)
 		for i := range k {
 			t := subst(m.Params[i].Type, env)
-			nodes = append(nodes, &exprNode{e: expr{x: c.dynArg(t, i), typ: t}})
+			nodes = append(nodes, &exprNode{e: expr{x: c.dynArgOf(m, m.Params[i].Type, t, i), typ: t}})
 		}
 		if withRest {
 			t := subst(rest.Type, env)
 			code := fmt.Sprintf("args[%d:]...", k) // untyped takes anything, nil included
 			if !isAny(t) {
-				code = fmt.Sprintf("rbRest[%s](args, %d, %q)...", c.goType(t), k, t.String())
+				code = fmt.Sprintf("rbRest[%s](args, %d, %q)...", c.goType(t), k, keptName(m, rest.Type, t))
 			}
 			nodes = append(nodes, &exprNode{e: expr{x: leaf(code), typ: t}}) // a spread is no expression goExpr could parse
 		}
@@ -662,7 +664,7 @@ func (c *Compiler) dynArityOverloads(f *fctx, e *entry, recv expr, env map[strin
 		nodes := make([]parser.Node, n)
 		for i := range n {
 			t := subst(tw.Params[i].Type, envT)
-			nodes[i] = &exprNode{e: expr{x: c.dynArg(t, i), typ: t}}
+			nodes[i] = &exprNode{e: expr{x: c.dynArgOf(tw, tw.Params[i].Type, t, i), typ: t}}
 		}
 		if blockless {
 			f.openIf(nil, &ast.BinaryExpr{X: &ast.BinaryExpr{X: argsLen, Op: token.EQL, Y: intLit(strconv.Itoa(n))}, Op: token.LAND, Y: &ast.BinaryExpr{X: leaf("blk_"), Op: token.EQL, Y: leaf("nil")}})
@@ -727,7 +729,7 @@ func (c *Compiler) dynClassOverloads(f *fctx, e *entry, recv expr, req, opt int)
 		nodes := []parser.Node{&exprNode{e: expr{x: ast.NewIdent("x"), typ: t}}}
 		for i := 1; i < len(tw.Params); i++ {
 			pt := tw.Params[i].Type
-			nodes = append(nodes, &exprNode{e: expr{x: c.dynArg(pt, i), typ: pt}})
+			nodes = append(nodes, &exprNode{e: expr{x: c.dynArgOf(tw, tw.Params[i].Type, pt, i), typ: pt}})
 		}
 		switch {
 		case short:
@@ -936,12 +938,18 @@ var hashKeyMiss = map[string]string{"[]": "nil", "key?": "Boolean(false)", "incl
 // dispatcher branch for more arguments than one site passes (Logger's
 // one-argument `write` against REXML's two) reads past it, though rbArity
 // has already ruled that branch out.
-func (c *Compiler) dynArg(t Type, i int) ast.Expr {
+func (c *Compiler) dynArg(t Type, i int) ast.Expr { return c.dynArgOf(nil, nil, t, i) }
+
+// dynArgOf is dynArg for m's parameter declared as decl.
+func (c *Compiler) dynArgOf(m *Method, decl, t Type, i int) ast.Expr {
 	var arg ast.Expr
 	if i > 0 {
 		arg = callOf(leaf("rbArg"), leaf("args"), intLit(strconv.Itoa(i)))
 	} else {
 		arg = argsAt0
+	}
+	if readsInt(m, decl) {
+		return readInt(decl, arg)
 	}
 	switch t := t.(type) {
 	case TStrBuf:
@@ -954,7 +962,27 @@ func (c *Compiler) dynArg(t Type, i int) ast.Expr {
 		return callOf(goExpr(c.unionFn(t)), arg)
 	case TClass, TFunc, TNil, TTuple, TVar, TVoid: // converted and checked by rbAs below
 	}
-	return callOf(&ast.IndexExpr{X: leaf("rbAs"), Index: c.goTypeX(t)}, arg, strLit(t.String()))
+	return rbAsCall(c.goType(t), arg, t.String())
+}
+
+// dynTwin is the `__<name>_dyn` twin that asks its first argument's class itself (`Range#include?`), taken once no twin by
+// class has matched (decision 610); e when it has none.
+func dynTwin(e *entry, req, opt int, other bool) *entry {
+	if req != 1 || opt != 0 || other || strings.HasPrefix(e.M.Name, "__") || e.M.Owner == nil {
+		return e
+	}
+	if tw := e.M.Owner.lookup("__" + overloadBase(e.M.Name) + "_dyn"); tw != nil && tw.M.Owner == e.M.Owner && len(tw.M.Params) == 1 {
+		return &entry{M: tw.M, Owner: e.Owner, Env: e.Env, Entry: e.Entry}
+	}
+	return e
+}
+
+// keptName is t's name for rbAs, marked when a *rest parameter declared as decl keeps its Integers (rbAsInt's rule).
+func keptName(m *Method, decl, t Type) string {
+	if isClass(t, "Integer") && !readsInt(m, decl) {
+		return "kept Integer"
+	}
+	return t.String()
 }
 
 // emitDynPostCall is a Dyn wrapper's call of a method with post parameters (concurrent-ruby's `evaluate_to(*args,
@@ -988,7 +1016,7 @@ func (c *Compiler) emitDynPostCall(f *fctx, e *entry, recv expr, env map[string]
 	arg := func(t Type, idx string) parser.Node {
 		code := ast.Expr(&ast.IndexExpr{X: leaf("args"), Index: goExpr(idx)})
 		if !isAny(t) {
-			code = callOf(&ast.IndexExpr{X: leaf("rbAs"), Index: c.goTypeX(t)}, code, strLit(t.String()))
+			code = rbAsCall(c.goType(t), code, t.String())
 		}
 		return &exprNode{e: expr{x: code, typ: t}}
 	}
@@ -998,7 +1026,7 @@ func (c *Compiler) emitDynPostCall(f *fctx, e *entry, recv expr, env map[string]
 	}
 	if rest != nil {
 		t := subst(rest.Type, env)
-		code := goExpr(fmt.Sprintf("rbRest[%s](args[:len(args)-%d], %d, %q)", c.goType(t), len(post), len(lead), t.String()))
+		code := goExpr(fmt.Sprintf("rbRest[%s](args[:len(args)-%d], %d, %q)", c.goType(t), len(post), len(lead), keptName(m, rest.Type, t)))
 		if isAny(t) {
 			code = goExpr(fmt.Sprintf("args[%d:len(args)-%d]", len(lead), len(post)))
 		}
@@ -1051,7 +1079,7 @@ func (c *Compiler) dynWideClassOverloads(f *fctx, e *entry, recv expr, req, maxA
 			nodes := []parser.Node{&exprNode{e: expr{x: ast.NewIdent("x"), typ: t}}}
 			for i := 1; i < k; i++ {
 				pt := subst(tw.Params[i].Type, env)
-				nodes = append(nodes, &exprNode{e: expr{x: c.dynArg(pt, i), typ: pt}})
+				nodes = append(nodes, &exprNode{e: expr{x: c.dynArgOf(tw, tw.Params[i].Type, pt, i), typ: pt}})
 			}
 			f.openIf(nil, &ast.BinaryExpr{X: argsLen, Op: token.EQL, Y: intLit(strconv.Itoa(k))})
 			f.indent++

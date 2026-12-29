@@ -30,6 +30,17 @@ class Time < Object
     return &Time{t: time.Unix(0, 0).Add(rbRatDur(&sec.v)).Add(rbTimeSubsec(sub, unit)).In(loc), utc: utc}
   }
 
+  # Time.at of a value whose class is known only at run time (a number from JSON, decision 610).
+  #: (untyped, ?untyped, ?Symbol, ?in: untyped) -> Time
+  def self.__at_dyn(sec, sub = 0, unit = :microsecond, in: nil) = %x{
+    t, utc := rbTimeAt(sec)
+    if in != nil {
+      loc, zoneUTC := rbTimeZoneArg(in, time.Local)
+      t, utc = t.In(loc), zoneUTC
+    }
+    return &Time{t: t.Add(rbTimeSubsec(sub, unit)), utc: utc}
+  }
+
   # Time.at(time): the same instant, in the in: zone or the argument's own.
   #: (Time, ?in: untyped) -> Time
   def self.__at_time(t, in: nil) = %x{
@@ -291,6 +302,18 @@ class Time < Object
 
   #: (Rational) -> Time
   def __minus_rational(secs) = %x{ return &Time{t: self.t.Add(-rbRatDur(&secs.v)), utc: self.utc} }
+
+  # A number of seconds whose class only the run knows (decision 610).
+  #: (untyped) -> Time
+  def __plus_dyn(secs) = %x{ return &Time{t: self.t.Add(rbTimeSecs(secs)), utc: self.utc} }
+
+  #: (untyped) -> untyped
+  def __minus_dyn(other) = %x{
+    if t, ok := rbUnbox(other).(*Time); ok {
+      return Float(self.t.Sub(t.t).Seconds())
+    }
+    return &Time{t: self.t.Add(-rbTimeSecs(other)), utc: self.utc}
+  }
 
   #: (Time) -> Float
   def __minus_time(other) = %x{ Float(self.t.Sub(other.t).Seconds()) }
