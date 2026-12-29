@@ -450,19 +450,19 @@ func (c *Compiler) objFreeze() bool {
 	return c.objFreezeMemo == 2
 }
 
-// emitFrozenFlag emits rbObjFrozenFlag: the frozen flag of a struct object, by its concrete class (a switch Go compiles
-// to a search on the type hash), or nil for anything else, which Kernel#freeze leaves as it is.
+// carriesFrozen reports whether cls is a root struct class holding the freeze flag (rootFields).
+func (c *Compiler) carriesFrozen(cls *Class) bool {
+	return c.objFreeze() && cls.isStruct() && !cls.universal && !cls.IsModule && !cls.byValue && !cls.hashBase &&
+		(cls.Super == nil || cls.Super.universal) && len(cls.TypeParams) == 0
+}
+
+// emitFrozenFlag emits rbObjFrozenFlag: the frozen flag of a struct object, through the _FrozenFlag its root class
+// declares and every subclass gets by embedding it, or nil for anything else, which Kernel#freeze leaves as it is.
 func (c *Compiler) emitFrozenFlag() {
-	var body, arms []ast.Stmt
+	var body []ast.Stmt
 	if c.objFreeze() {
-		for _, cls := range c.classList {
-			if cls.isStruct() && !cls.universal && !cls.IsModule && len(cls.TypeParams) == 0 && len(cls.root().TypeParams) == 0 && !cls.hashBase && !cls.byValue {
-				arms = append(arms, caseOf(typesX("*"+cls.Name), retX(addr(selX(id("v"), frozenField)))))
-			}
-		}
-	}
-	if len(arms) > 0 {
-		body = append(body, typeSwitch("v", id("a"), arms...))
+		v, ok := id("v"), id("ok")
+		body = append(body, ifThen(define(xs(v, ok), &ast.TypeAssertExpr{X: id("a"), Type: goExpr("interface{ _FrozenFlag() *bool }")}), ok, retX(methodCall(v, "_FrozenFlag"))))
 	}
 	c.decl(c.funcOf("", "rbObjFrozenFlag", "", "a any", "*bool", append(body, retX(id("nil")))...), false, "")
 }

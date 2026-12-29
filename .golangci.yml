@@ -87,6 +87,7 @@ linters:
           allow:
             - "$gostd"
             - "github.com/jtarchie/rugaroo/internal/compiler"
+            - "github.com/jtarchie/rugaroo/internal/layout"
             - "golang.org/x/tools/txtar" # rugaroo_test.go: testdata/errors archives
         # cmd/rugaroo is the process boundary: flags in, exit code out.
         # depguard matches `allow` entries by prefix, so allowing the root
@@ -130,6 +131,12 @@ linters:
         Boot:
           files:
             - "**/internal/boot/**"
+          allow:
+            - "$gostd"
+        # layout is a stdlib-only leaf: generated text in, files out.
+        Layout:
+          files:
+            - "**/internal/layout/**"
           allow:
             - "$gostd"
         # rbs is a stdlib-only leaf.

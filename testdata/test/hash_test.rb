@@ -2940,4 +2940,19 @@ module HashTests
       assert_equal %i[x y], h.dig(:pt, :x, :y)
     end
   end
+
+  class ClassOfHash < Hash; end
+  class ClassOfArray < Array; end
+
+  class HashSubclassClassTest < Minitest::Test
+    #: (untyped) -> untyped
+    def class_of(x) = x.class
+
+    def test_class_of_an_untyped_container_subclass
+      assert_equal ClassOfHash, class_of(ClassOfHash.new)
+      assert_equal ClassOfArray, class_of(ClassOfArray.new)
+      assert_equal Hash, class_of({ a: 1 })
+      assert_equal Array, class_of([1])
+    end
+  end
 end
