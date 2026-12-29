@@ -102,6 +102,16 @@ Smaller cases go in `testdata/`:
 - `# args: a b`, `# env: K=V` and `# stdin: "Go-quoted\n"` (repeatable) feed both MRI and the binary; `# load_path: dir` (repeatable, relative to the file) is `-I dir` for both `ruby` and the compile; `# stderr: match` also compares stderr (only where MRI prints no backtrace).
 - `# skip: reason` in either marks a known failure, which is skipped unless `RUGAROO_RUN_SKIPPED=1`. When you fix the bug, remove the line.
 
+## Compile time over run time
+
+rugaroo is a compiler, not a Ruby runtime written in Go. When Ruby code needs new support, take the first of these that works:
+1. Resolve it in `internal/compiler`: expand a class macro, `define_method`, `method(:name)` or `send` with a known name into ordinary classes, methods and direct Go calls.
+2. Give the value a static type, so the call is direct: fix inference, or use the gem's `sig/`. An untyped receiver costs a type switch on every call.
+3. Generate code specific to the program (a type switch over its classes, a slot per name).
+4. Only then add a run-time helper in `prelude/go`, for what depends on run-time values. The decision file says why 1-3 cannot do it.
+
+Never: `eval`, `reflect`, an interpreter, or a method table looked up by name. Core and stdlib methods in `prelude/` are the library, not a run-time mechanism, so they are fine. For a gem program, compare the dynamic call sites before and after (`RUGAROO_UNTYPED_REPORT=1`); a change should not raise them without a reason.
+
 ## Architecture
 
 - `rugaroo.go`: public `Compile`. It embeds `prelude.rb` + `prelude/*.rb` + `prelude/go/*.go` via `//go:embed`. `prelude.rb` `require_relative`s the core (what MRI defines without a require); a library file is instead mapped from its require name in `internal/compiler/libs.go` and loads only when user code has a literal `require` for it (decision 155), `require_relative`-ing what MRI's own file loads. A new `.rb` prelude file goes in one of those two places; `prelude/go/*.go` files are globbed and always loaded, so a core helper may name a lib's type only inside a single-type `case` (the pruner drops it).
