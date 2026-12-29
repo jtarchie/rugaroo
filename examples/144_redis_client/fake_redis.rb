@@ -1,11 +1,18 @@
 # rbs_inline: enabled
 
+require "openssl"
 require "socket"
 
 # Enough of a Redis server for one client at a time, so the example runs without one.
 class FakeRedis
-  #: () -> void
-  def initialize
+  # With the paths of a certificate and its key, the server speaks TLS.
+  #: (?cert: String?, ?key: String?) -> void
+  def initialize(cert: nil, key: nil)
+    if cert && key
+      @context = OpenSSL::SSL::SSLContext.new #: OpenSSL::SSL::SSLContext?
+      @context.cert = OpenSSL::X509::Certificate.new(File.read(cert))
+      @context.key = OpenSSL::PKey::RSA.new(File.read(key))
+    end
     @server = TCPServer.new("127.0.0.1", 0)
     @strings = {} #: Hash[String, String]
     @lists = {} #: Hash[String, Array[String]]
@@ -20,15 +27,32 @@ class FakeRedis
   #: () -> void
   def serve
     loop do
-      client = @server.accept
-      while (command = read_command(client))
-        client.write(reply(command))
+      socket = @server.accept
+      context = @context
+      if context
+        secure = OpenSSL::SSL::SSLSocket.new(socket, context)
+        secure.sync_close = true
+        begin
+          secure.accept
+          converse(secure)
+        rescue OpenSSL::SSL::SSLError, SystemCallError
+          socket.close # the client refused the certificate
+        end
+      else
+        converse(socket)
       end
-      client.close
     end
   end
 
-  #: (TCPSocket) -> Array[String]?
+  #: (TCPSocket | OpenSSL::SSL::SSLSocket) -> void
+  def converse(client)
+    while (command = read_command(client))
+      client.write(reply(command))
+    end
+    client.close
+  end
+
+  #: (TCPSocket | OpenSSL::SSL::SSLSocket) -> Array[String]?
   def read_command(client)
     head = client.gets
     return nil if head.nil?

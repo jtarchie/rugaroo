@@ -2,6 +2,8 @@
 
 require "minitest/autorun"
 require "openssl"
+require "socket"
+require "tempfile"
 require "base64"
 
 module OpensslTests
@@ -85,6 +87,156 @@ module OpensslTests
     def test_pbkdf2
       key = OpenSSL::PKCS5.pbkdf2_hmac("secret", "salt", 1000, 32, "SHA256")
       assert_equal "a8df899f3c4f204d967e0ad63c092987c10055ebb017b3d9d28add218d4f7aad", key.unpack1("H*")
+    end
+  end
+
+  # TLS sockets (decision 607) against a server in the same program; testdata/tls holds its certificate.
+  class TLSTest < Minitest::Test
+    #: (String) -> String
+    def tls_file(name) = File.expand_path("../tls/#{name}", __dir__.to_s)
+
+    #: () -> Integer
+    def tls_server
+      context = OpenSSL::SSL::SSLContext.new
+      context.cert = OpenSSL::X509::Certificate.new(File.read(tls_file("server.crt")))
+      context.key = OpenSSL::PKey::RSA.new(File.read(tls_file("server.key")))
+      server = TCPServer.new("127.0.0.1", 0)
+      Thread.new do
+        loop do
+          socket = server.accept
+          Thread.new { tls_echo(OpenSSL::SSL::SSLSocket.new(socket, context)) }
+        end
+      end
+      Integer(server.addr[1])
+    end
+
+    # Echoes lines, but not those that start with "quiet".
+    #: (OpenSSL::SSL::SSLSocket) -> void
+    def tls_echo(ssl)
+      ssl.sync_close = true
+      ssl.accept
+      while (line = ssl.gets)
+        ssl.write("echo #{line}") unless line.start_with?("quiet")
+      end
+      ssl.close
+    rescue OpenSSL::SSL::SSLError, SystemCallError
+      ssl.to_io.close # the client refused the certificate
+    end
+
+    #: (?Hash[Symbol, untyped]) -> OpenSSL::SSL::SSLContext
+    def tls_context(params = {})
+      context = OpenSSL::SSL::SSLContext.new
+      all = { ca_file: tls_file("ca.crt") } #: Hash[Symbol, untyped]
+      context.set_params(all.merge(params))
+      context
+    end
+
+    #: (String?, OpenSSL::SSL::SSLContext) -> OpenSSL::SSL::SSLSocket
+    def tls_connect(host, context)
+      ssl = OpenSSL::SSL::SSLSocket.new(TCPSocket.new("127.0.0.1", tls_server), context)
+      ssl.sync_close = true
+      ssl.hostname = host if host
+      ssl.connect
+      ssl
+    end
+
+    # The reason in parentheses; the rest of the message holds a port.
+    #: (String?, OpenSSL::SSL::SSLContext) -> String?
+    def tls_refusal(host, context)
+      tls_connect(host, context)
+      "connected"
+    rescue OpenSSL::SSL::SSLError => e
+      e.message[/certificate verify failed \(.*\)/]
+    end
+
+    def test_round_trip
+      ssl = tls_connect("localhost", tls_context)
+      ssl.write("a\r\n")
+      assert_equal "echo a\r\n", ssl.gets("\r\n")
+      ssl.puts "bcd"
+      assert_equal "echo", ssl.read(4)
+      assert_equal " bcd\n", ssl.readpartial(100)
+      assert_equal "TLSv1.3", ssl.ssl_version
+      refute ssl.closed?
+      ssl.close
+      assert ssl.closed?
+      assert ssl.to_io.closed?
+    end
+
+    # More than one TLS record each way.
+    def test_large
+      ssl = tls_connect("localhost", tls_context)
+      ssl.write("#{"x" * 100_000}\n")
+      assert_equal 100_006, ssl.gets.to_s.bytesize
+      ssl.close
+    end
+
+    def test_certificate_checks
+      assert_equal "connected", tls_refusal("localhost", tls_context)
+      assert_equal "connected", tls_refusal("127.0.0.1", tls_context)
+      assert_equal "certificate verify failed (hostname mismatch)", tls_refusal("example.com", tls_context)
+      assert_equal "connected", tls_refusal("example.com", tls_context({ verify_hostname: false }))
+      assert_equal "connected", tls_refusal("example.com", tls_context({ verify_mode: OpenSSL::SSL::VERIFY_NONE }))
+    end
+
+    # MRI checks no name when the program gave none.
+    def test_no_hostname
+      assert_equal "connected", tls_refusal(nil, tls_context)
+    end
+
+    def test_untrusted_issuer
+      context = OpenSSL::SSL::SSLContext.new
+      context.verify_mode = OpenSSL::SSL::VERIFY_PEER
+      assert_equal "certificate verify failed (unable to get local issuer certificate)", tls_refusal("localhost", context)
+    end
+
+    def test_bare_context_checks_nothing
+      context = OpenSSL::SSL::SSLContext.new
+      assert_equal OpenSSL::SSL::VERIFY_NONE, context.verify_mode
+      refute context.verify_hostname
+      assert_equal "connected", tls_refusal("example.com", context)
+    end
+
+    def test_max_version
+      assert_equal "TLSv1.2", tls_connect("localhost", tls_context({ max_version: :TLS1_2 })).ssl_version
+    end
+
+    def test_timeout
+      ssl = tls_connect("localhost", tls_context)
+      ssl.timeout = 0.05
+      ssl.write("quiet\n")
+      e = assert_raises(IO::TimeoutError) { ssl.gets }
+      assert_equal "Timed out while waiting to become readable!", e.message
+      ssl.timeout = nil
+      ssl.write("again\n") # the session outlives a timeout
+      assert_equal "echo again\n", ssl.gets
+      ssl.close
+    end
+
+    def test_handshake_timeout
+      silent = TCPServer.new("127.0.0.1", 0)
+      socket = TCPSocket.new("127.0.0.1", Integer(silent.addr[1]))
+      socket.timeout = 0.05
+      assert_raises(IO::TimeoutError) { OpenSSL::SSL::SSLSocket.new(socket, tls_context).connect }
+    end
+
+    def test_not_tls
+      plain = TCPServer.new("127.0.0.1", 0)
+      Thread.new { plain.accept.write("hello there\n") }
+      ssl = OpenSSL::SSL::SSLSocket.new(TCPSocket.new("127.0.0.1", Integer(plain.addr[1])), tls_context)
+      message = begin
+        ssl.connect
+        ""
+      rescue OpenSSL::SSL::SSLError => e
+        e.message
+      end
+      assert message.end_with?("wrong version number")
+    end
+
+    def test_bad_input
+      assert_raises(OpenSSL::X509::CertificateError) { OpenSSL::X509::Certificate.new("junk") }
+      assert_raises(NoMethodError) { OpenSSL::SSL::SSLContext.new.set_params({ nope: 1 }) }
+      assert_raises(OpenSSL::SSL::SSLError) { OpenSSL::SSL::SSLSocket.new(TCPSocket.new("127.0.0.1", tls_server), tls_context({ ca_file: "nope.crt" })) }
     end
   end
 end

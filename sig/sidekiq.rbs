@@ -1,0 +1,5 @@
+# The sidekiq gem ships no signatures; this is what an example's `rbs validate` needs.
+module Sidekiq
+  module Job
+  end
+end

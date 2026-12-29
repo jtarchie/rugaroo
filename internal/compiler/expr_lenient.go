@@ -11,17 +11,22 @@ import (
 )
 
 // lenientBlockParams rewrites a gem file's block and lambda params rugaroo cannot bind as Ruby binds them: `&blk` (dropBlockArgParam)
-// and a lambda's defaults (decision 241).
-func lenientBlockParams(file *File) {
+// and a lambda's defaults (decision 241). It reports whether a proc or lambda literal took a `&blk`.
+func lenientBlockParams(file *File) (procBlocks bool) {
+	procs := map[*parser.BlockNode]bool{} // visited after the call that holds them
 	anyNode(file.Root, func(n parser.Node) bool {
 		switch b := n.(type) {
+		case *parser.CallNode:
+			if blk, ok := b.Block.(*parser.BlockNode); ok && b.Receiver == nil && (b.Name == "proc" || b.Name == "lambda") {
+				procs[blk] = true
+			}
 		case *parser.BlockNode:
 			body := b.Body
-			dropBlockArgParam(b.Parameters, &body)
+			procBlocks = dropBlockArgParam(b.Parameters, &body, procs[b]) || procBlocks
 			b.Body = body
 		case *parser.LambdaNode:
 			body := b.Body
-			dropBlockArgParam(b.Parameters, &body)
+			procBlocks = dropBlockArgParam(b.Parameters, &body, true) || procBlocks
 			b.Body = body
 			if k := optionalLambdaParams(b); k > 0 {
 				if file.lambdaOpt == nil {
@@ -32,21 +37,27 @@ func lenientBlockParams(file *File) {
 		}
 		return false
 	})
+	return procBlocks
 }
 
-// dropBlockArgParam turns a gem block's or lambda's `&blk` param into a local that is nil: rugaroo passes no block to a
-// block (decision 241). ponytail: a caller's block is dropped (concurrent-ruby's logger then logs nil for a lazy message).
-func dropBlockArgParam(params parser.Node, body *parser.Node) {
+// dropBlockArgParam turns a gem block's `&blk` param into a local that is nil: rugaroo passes no block to a block
+// (decision 241). A proc or lambda literal's holds the block an untyped `.call` passed, if any (decision 609). It
+// reports the latter. ponytail: a typed call's block is still dropped.
+func dropBlockArgParam(params parser.Node, body *parser.Node, isProc bool) bool {
 	bp, ok := params.(*parser.BlockParametersNode)
 	if !ok || bp.Parameters == nil || bp.Parameters.Block == nil {
-		return
+		return false
 	}
 	blk := amperParam(bp.Parameters)
 	bp.Parameters.Block = nil
 	if blk.Name == nil {
-		return
+		return false
 	}
-	w := &parser.LocalVariableWriteNode{Location: blk.Location, Name: *blk.Name, NameLoc: blk.Location, Value: &parser.NilNode{Location: blk.Location}}
+	value := parser.Node(&parser.NilNode{Location: blk.Location})
+	if isProc {
+		value = &parser.CallNode{Location: blk.Location, Name: "__rugaroo_proc_block"}
+	}
+	w := &parser.LocalVariableWriteNode{Location: blk.Location, Name: *blk.Name, NameLoc: blk.Location, Value: value}
 	switch b := (*body).(type) {
 	case nil:
 		*body = &parser.StatementsNode{Location: blk.Location, Body: []parser.Node{w}}
@@ -58,6 +69,7 @@ func dropBlockArgParam(params parser.Node, body *parser.Node) {
 		}
 		b.Statements.Body = append([]parser.Node{w}, b.Statements.Body...)
 	}
+	return isProc
 }
 
 // optionalLambdaParams gives a gem lambda's optional params their defaults as a block's get them (optionalBlockParams),

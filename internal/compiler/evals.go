@@ -25,6 +25,12 @@ func (c *Compiler) collectBootEvals(ctx context.Context, evals []boot.EvalInfo) 
 	}
 }
 
+// gemEvalFile is a gem's string class_eval, collected into target.
+type gemEvalFile struct {
+	file   *File
+	target *Class
+}
+
 // collectGemEvals is collectBootEvals for a program compiled without a trace: the evals gem code ran, as soon as the gem is
 // loaded, so a user's class body after the require still reopens what they made. One on a class not collected yet (a
 // user's subclass whose body calls the gem's `set`) waits for the last call. A user file's own eval stays an error.
@@ -101,6 +107,9 @@ func (c *Compiler) collectBootEval(ctx context.Context, e boot.EvalInfo) {
 	switch {
 	case e.Kind == "class_eval" && target != nil:
 		c.noteEvalUnit(site, e.Source, sf)
+		if c.gemFile(f) {
+			c.gemEvalFiles = append(c.gemEvalFiles, gemEvalFile{file: sf, target: target})
+		}
 		c.collectBody(ctx, sf, target, sf.Root.Statements, c.lexicalOf(target), true)
 		c.markEvalClasses(f, ln, sf)
 	case e.Kind == "instance_eval" && target != nil:

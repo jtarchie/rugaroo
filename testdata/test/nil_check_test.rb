@@ -291,4 +291,43 @@ module NilCheckTests
       assert_equal [1, nil], got
     end
   end
+
+  # `h[k] ||= v` and `h[k] += v` on a receiver that may be nil: the read raises, so the write is not checked again (decision 608).
+  class IndexWriteTest < Minitest::Test
+    class Conf
+      #: () -> void
+      def initialize = @values = {} #: Hash[Symbol, Integer]
+
+      #: (Symbol) -> Integer?
+      def [](key) = @values[key]
+
+      #: (Symbol, Integer) -> void
+      def []=(key, value)
+        @values[key] = value
+      end
+    end
+
+    #: (Conf?) -> Integer?
+    def tag(conf)
+      conf[:tag] ||= 7
+      conf[:tag] ||= 8
+      conf[:tag]
+    end
+
+    #: (Hash[String, Integer]?) -> void
+    def count(hash)
+      hash["a"] += 1
+    end
+
+    def test_index_writes
+      assert_equal 7, tag(Conf.new)
+      e = assert_raises(NoMethodError) { tag(nil) }
+      assert_equal "undefined method '[]' for nil", e.message
+      hash = { "a" => 1 }
+      count(hash)
+      assert_equal({ "a" => 2 }, hash)
+      assert_raises(NoMethodError) { count(nil) }
+    end
+  end
+
 end

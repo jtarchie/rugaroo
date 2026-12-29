@@ -1,0 +1,4 @@
+class RedisClient
+  def pipelined: (?exception: untyped) { (untyped) -> untyped } -> untyped
+  def multi: (?watch: untyped) { (untyped) -> untyped } -> untyped
+end

@@ -971,11 +971,31 @@ func (c *Compiler) isIterator(m *Method, bs *BlockSig) bool {
 	if _, ok := m.Ret.(TVoid); !ok && m.Ret != nil && !isNil(m.Ret) {
 		return false
 	}
+	if m.Ret == nil && c.gemFile(m.File) && endsInValue(m.Node) {
+		return false
+	}
 	if m.Kind == kindPrimitive {
 		x := m.Node.Body.(*parser.StatementsNode).Body[0].(*parser.XStringNode)
 		return strings.Contains(x.Unescaped.Value, "func(yield ")
 	}
 	return m.Kind != kindDef || !containsRescueClause(m.Node.Body)
+}
+
+// endsInValue reports a def whose last expression reads a variable: redis-client's build_transaction yields its
+// transaction and then returns it, so its callers want that value, which a Go iterator has no place for.
+func endsInValue(d *parser.DefNode) bool {
+	if d == nil {
+		return false
+	}
+	st, ok := d.Body.(*parser.StatementsNode)
+	if !ok || len(st.Body) == 0 {
+		return false
+	}
+	switch st.Body[len(st.Body)-1].(type) {
+	case *parser.LocalVariableReadNode, *parser.InstanceVariableReadNode:
+		return true
+	}
+	return false
 }
 
 // containsNestedYield reports a yield inside a block or lambda in n (not in a nested def).

@@ -14,16 +14,49 @@ class Logger < Object
   DEFAULT_DATETIME_FORMAT = "%Y-%m-%dT%H:%M:%S.%6N" #: String
 
   attr_accessor :progname #: String?
-  attr_accessor :formatter #: (^(String, Time, String?, untyped) -> String)?
+  attr_reader :formatter #: ((^(String, Time, String?, untyped) -> String) | Logger::Formatter)?
   attr_accessor :datetime_format #: String?
 
-  #: (untyped) -> void
-  def initialize(logdev)
+  # MRI's formatter object: subclassed for a format of one's own.
+  class Formatter < Object
+    attr_accessor :datetime_format #: String?
+
+    #: () -> void
+    def initialize
+      @datetime_format = nil
+    end
+
+    #: (String, Time, String?, untyped) -> String
+    def call(severity, time, progname, msg)
+      ts = time.strftime(@datetime_format || DEFAULT_DATETIME_FORMAT)
+      format("%.1s, [%s #%d] %5s -- %s: %s\n", severity, ts, Process.pid, severity, progname || "", msg2str(msg))
+    end
+
+    private
+
+    #: (untyped) -> String
+    def msg2str(msg)
+      case msg
+      when String then msg
+      when Exception then "#{msg.message} (#{msg.class})\n#{msg.backtrace&.join("\n")}"
+      else msg.inspect
+      end
+    end
+  end
+
+  #: (untyped, ?level: untyped, ?progname: String?, ?formatter: ((^(String, Time, String?, untyped) -> String) | Logger::Formatter)?, ?datetime_format: String?) -> void
+  def initialize(logdev, level: DEBUG, progname: nil, formatter: nil, datetime_format: nil)
     @level = DEBUG
-    @progname = nil
-    @formatter = nil
-    @datetime_format = nil
+    self.level = level
+    @progname = progname
+    @formatter = formatter
+    @datetime_format = datetime_format
     @io = logdev.is_a?(String) ? File.new(logdev, "a") : logdev
+  end
+
+  #: (((^(String, Time, String?, untyped) -> String) | Logger::Formatter)?) -> void
+  def formatter=(formatter)
+    @formatter = formatter
   end
 
   #: () -> Integer
@@ -163,7 +196,11 @@ class Logger < Object
     label = SEV_LABEL[severity] || "ANY"
     now = Time.now
     fmtr = @formatter
-    line = fmtr ? fmtr.call(label, now, progname, msg) : __default_format(label, now, msg, progname)
+    line = case fmtr
+           when nil then __default_format(label, now, msg, progname)
+           when Logger::Formatter then fmtr.call(label, now, progname, msg)
+           else fmtr.call(label, now, progname, msg)
+           end
     io = @io
     return unless io
 
