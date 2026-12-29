@@ -902,7 +902,7 @@ class Hash < Object
       return nil
     }
     v, _ := self.rbGet(rbAs[K](k, "key"))
-    return v
+    return rbUnbox(v)
   }
 
   #: (untyped, untyped) -> void

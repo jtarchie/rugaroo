@@ -324,6 +324,14 @@ func yieldValueUsed(body parser.Node, tailUsed bool, ampDefs map[string]bool) bo
 			return
 		}
 		switch x := x.(type) {
+		case *parser.CallNode:
+			if b, ok := x.Block.(*parser.BlockNode); ok && x.Name == "synchronize" { // its value is its block's: `def sync = @mutex.synchronize { yield }`
+				walk(x.Receiver, false, tail)
+				walk(b.Body, stmt, tail)
+				return
+			}
+		case *parser.DefinedNode:
+			return
 		case *parser.YieldNode:
 			if !stmt || tail {
 				used = true
@@ -482,7 +490,7 @@ func callsUsed(n parser.Node, used map[string]int) {
 func splatYields(body parser.Node) bool {
 	found := false
 	walkNode(body, func(x parser.Node) (bool, bool) {
-		if opensScope(x) {
+		if opensScope(x) || isDefined(x) {
 			return false, false
 		}
 		if y, ok := x.(*parser.YieldNode); ok && y.Arguments != nil && slices.ContainsFunc(y.Arguments.Arguments, isSplat) {
@@ -532,10 +540,20 @@ func (c *Compiler) yieldShape(m *Method) (n int, optional, ok bool) {
 			if x.Receiver == nil && x.Name == "block_given?" {
 				optional = true
 			}
+		case *parser.DefinedNode: // `defined?(yield)` asks what block_given? does, and yields nothing
+			if _, ok := x.Value.(*parser.YieldNode); ok {
+				optional = true
+			}
+			return false, false
 		}
 		return false, true
 	})
 	return n, optional, n >= 0 && agree
+}
+
+func isDefined(n parser.Node) bool {
+	_, ok := n.(*parser.DefinedNode)
+	return ok
 }
 
 // includeFromEach types `include Enumerable` written without type args

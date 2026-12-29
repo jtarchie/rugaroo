@@ -8,6 +8,8 @@ require "opish"
 require "buildish"
 require "poolish"
 require "rescuish"
+require "mergish"
+require "yieldish"
 require "runclassish"
 
 d = Clonish::MockDs.new({ a: 1 })
@@ -61,3 +63,23 @@ puts rds.sql, rds.loud?, rds.class.equal?(rdb.dataset_class), rds.is_a?(Runclass
 p rds.class.superclass, rds.class.include?(Runclassish::Loud), Runclassish::MockDs.include?(Runclassish::Loud)
 rex = Runclassish::Ds.new(rdb, { a: 1 }).with_extend(Runclassish::Loud)
 puts rex.sql, rex.loud?, rex.frozen?, rex.db.equal?(rdb), rex.class.superclass
+
+Yieldish.infl { |x| p x }
+p Yieldish.infl
+begin
+  Yieldish::Db.after
+rescue ArgumentError => yerr
+  p yerr.message
+end
+Yieldish::Db.after { |db| p [:a, db] }
+Yieldish::Db.after { |db| p [:b, db] }
+Yieldish::Db.hook.call(3)
+p Yieldish::Db.connect(4).n, Yieldish::Db.connect(5) { |d| d.n + 1 }
+ydb = Yieldish::Db.new(1) { |x| p x.n }
+p ydb.size, ydb.fill, ydb.bump, ydb.fill, ydb.quiet, ydb.fill
+
+mds = Mergish::Ds.new({})
+puts mds.from(:a, :b).sql
+puts mds.from(:a, "z").sql
+puts mds.plain(:c).sql
+p mds.from.opts
