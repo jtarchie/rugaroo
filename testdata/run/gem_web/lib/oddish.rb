@@ -60,10 +60,12 @@ module Oddish
 
   def self.opts(options = nil) = scan("a", **options)
   def self.wrap(s) = s.to_s =~ /\A\((.*)\)\z/ && "/#$1/"
+
   def self.where
     file, line = caller_locations.first
     [file.nil?, line.to_i]
   end
+
   def self.files = caller(1).map! { |l| l.split(/:(?=\d|in )/, 3)[0, 2] }
   def self.key(secret) = secret.dup.force_encoding(Encoding::BINARY).slice!(0, 4)
 end

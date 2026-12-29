@@ -36,6 +36,7 @@ class Meth
   def self.a(*codes) = codes.flat_map(&method(:Array))
   def self.b(xs) = xs.map(&method(:dbl))
   def self.c(xs) = xs.map(&method(:Integer))
+
   def self.g(*codes, &block)
     args = [1]
     codes = codes.flat_map(&method(:Array))
@@ -43,6 +44,7 @@ class Meth
     codes.each { |c| args << c }
     args.size
   end
+
   def trip(x) = x * 3
   def e(xs) = xs.map(&method(:trip))
   def f(xs, o) = xs.map(&o.method(:trip))

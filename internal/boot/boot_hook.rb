@@ -311,35 +311,33 @@ module RugarooBoot
       end
     end
 
-    # A string eval reaches the compiler only through the manifest. Kernel#eval,
-    # Module#class_eval/module_eval and BasicObject#instance_eval are each
-    # hooked for their String form; the block form is the source already.
-    def install_evals
-      Kernel.prepend(Module.new do
-        def eval(*args, **kw, &blk)
-          ::RugarooBoot.record_eval(args[0], args[2], args[3], "eval", nil) if args[0].is_a?(String)
-          super(*args, **kw, &blk)
-        end
-      end)
-      Module.prepend(Module.new do
-        def class_eval(*args, **kw, &blk)
-          ::RugarooBoot.record_eval(args[0], args[1], args[2], "class_eval", self) if args[0].is_a?(String)
-          ::RugarooBoot.record_block_eval(blk, self) if blk && args.empty?
-          super(*args, **kw, &blk)
-        end
+    # What each eval method is recorded as: a named module's class_eval or instance_eval, or a plain eval (decision 204).
+    EVAL_KINDS = { eval: "eval", class_eval: "class_eval", module_eval: "class_eval", instance_eval: "instance_eval" }.freeze
 
-        def module_eval(*args, **kw, &blk)
-          ::RugarooBoot.record_eval(args[0], args[1], args[2], "class_eval", self) if args[0].is_a?(String)
-          ::RugarooBoot.record_block_eval(blk, self) if blk && args.empty?
-          super(*args, **kw, &blk)
+    # A string eval reaches the compiler only through the manifest. TracePoints, not a prepended wrapper: MRI looks up
+    # the constants and locals of the String where the method is called from, which a wrapper's `super` would be
+    # (Sequel's `module_eval("def >(o) BooleanExpression.new(...) end")`). The call gives the receiver and the caller,
+    # and the event after it the source, or for a class_eval its block.
+    def install_evals
+      call = nil
+      @eval_tp = TracePoint.new(:c_call, :b_call, :script_compiled) do |tp|
+        case tp.event
+        when :c_call
+          kind = EVAL_KINDS[tp.method_id]
+          call = kind && tp.defined_class != ::Binding ? [kind, tp.self, "#{tp.path}:#{tp.lineno}", ::Thread.current] : nil
+        when :script_compiled
+          if call && tp.eval_script && call[3] == ::Thread.current
+            code = tp.instruction_sequence
+            named = !code.path.start_with?("(eval at ") # neither file nor line was given
+            record_eval(tp.eval_script, named ? code.path : nil, named ? code.first_lineno : nil, *call[0, 3])
+          end
+          call = nil
+        else
+          record_block_eval(tp.path, tp.lineno, call[1]) if call && call[0] == "class_eval" && call[3] == ::Thread.current
+          call = nil
         end
-      end)
-      BasicObject.prepend(Module.new do
-        def instance_eval(*args, **kw, &blk)
-          ::RugarooBoot.record_eval(args[0], args[1], args[2], "instance_eval", self) if args[0].is_a?(String)
-          super(*args, **kw, &blk)
-        end
-      end)
+      end
+      @eval_tp.enable
     end
 
     # `Sets.const_set(name, set)` at load time (rubocop-ast names each NodePattern set as it compiles a pattern): a
@@ -386,29 +384,27 @@ module RugarooBoot
     # The order boot made methods in, across evals and define_method calls: the last of a name is the one it left.
     def next_seq = @seq = (@seq || 0) + 1
 
-    # Where it was called, what it evaluated, and on what: a named module's class_eval or instance_eval (decision 204).
-    def record_eval(src, file, line, kind, recv)
-      loc = caller_locations(2, 1).first
-      named = recv.is_a?(Module) ? safe_name(recv) : nil
-      if kind == "class_eval" && recv.singleton_class? && recv.attached_object.is_a?(Module)
+    # What was evaluated, where the caller placed it, on what, and where it was called.
+    def record_eval(src, file, line, kind, recv, from)
+      named = Module === recv && kind != "eval" ? safe_name(recv) : nil
+      if kind == "class_eval" && recv.singleton_class? && Module === recv.attached_object
         # `singleton_class.class_eval("def x() ...")` (Sinatra's define_singleton): the defs are the class's own methods,
         # as an instance_eval of the class makes them
         kind = "instance_eval"
         named = safe_name(recv.attached_object)
       end
       @evals << { "file" => text(file), "line" => line, "source" => text(src), "kind" => kind, "self" => named, "seq" => next_seq,
-                  "caller" => loc ? "#{loc.path}:#{loc.lineno}" : nil }
+                  "caller" => from }
     end
 
     # `klass.class_eval do def x ... end end` on a module the caller computed: the block's location, compiled into
     # that module as its body (decision 204).
-    def record_block_eval(blk, recv)
-      loc = blk.source_location
+    def record_block_eval(path, line, recv)
       named = safe_name(recv)
-      return unless loc && named
+      return unless path && named
 
-      @evals << { "file" => loc[0], "line" => loc[1], "source" => nil, "kind" => "class_eval_block", "self" => named,
-                  "caller" => "#{loc[0]}:#{loc[1]}" }
+      @evals << { "file" => path, "line" => line, "source" => nil, "kind" => "class_eval_block", "self" => named,
+                  "caller" => "#{path}:#{line}" }
     end
 
     def record_autoload(owner, name, path)
@@ -580,6 +576,7 @@ module RugarooBoot
       state = class_state
       load_unresolved_autoloads(autoloads)
       @class_tp&.disable
+      @eval_tp&.disable
       @line_tp&.disable
       @alias_tp&.disable
       @attr_tp&.disable

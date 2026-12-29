@@ -6,6 +6,7 @@ class Hkish < Hash
   end
 
   def [](key) = super(low(key))
+
   def []=(key, value)
     super(low(key), value)
   end
@@ -19,10 +20,10 @@ class Hkish < Hash
   def update(hash, &block)
     hash.each do |key, value|
       self[key] = if block_given? && include?(key)
-        block.call(key, self[key], value)
-      else
-        value
-      end
+                    block.call(key, self[key], value)
+                  else
+                    value
+                  end
     end
     self
   end

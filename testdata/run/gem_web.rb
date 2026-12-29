@@ -14,6 +14,7 @@ require "headerish"
 require "smallish"
 require "countish"
 require "rodish"
+require "evalish"
 
 # routes and filters: a block's self is the app instance; helpers' defs are the class's own
 class Shop < Webish::App
@@ -100,7 +101,7 @@ p URI::RFC2396_Parser.new.escape("a b/é"), URI::RFC2396_Parser.new.escape("/a",
 hk = Hkish["B" => 1, "a" => 2]
 p hk.fetch_values("A", "B")
 p hk.key("2")
-hk.update({"C" => 3})
+hk.update({ "C" => 3 })
 p hk
 p hk.transform_keys!(&:to_s)
 
@@ -176,3 +177,6 @@ rescue ArgumentError => e
   puts e.message
 end
 p Rodish::App.pick(1), Rodish::App.pick(1, { a: 2 })
+
+# strings evaluated at load that name what surrounds the call
+puts Evalish::Name.new("a") > 1, Evalish::Name.new("b") <= "c", Evalish::Name.new("d").shout, Evalish::Name.made

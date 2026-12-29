@@ -57,6 +57,7 @@ module Setish
     set :dump, proc { !test? }
     set :hosts, ->() do
       return { all: true } if test?
+
       if port == 4567
         { permitted: ["localhost", 1] }
       else
