@@ -237,6 +237,41 @@ module SocketTests
       server.close
     end
 
+    # IO#timeout on a socket (decision 601)
+    def test_timeout
+      server = TCPServer.new("127.0.0.1", 0)
+      c = Socket.tcp("127.0.0.1", server.addr[1])
+      a = server.accept
+      assert_nil c.timeout
+      c.timeout = 0.05
+      e = assert_raises(IO::TimeoutError) { c.gets("\r\n") }
+      assert_equal "Blocking operation timed out!", e.message
+      assert_raises(IO::TimeoutError) { c.read(3) }
+      a.write("abcd\r\n")
+      assert_equal "abcd\r\n", c.gets("\r\n")
+      c.timeout = nil
+      a.write("xy")
+      assert_equal "xy", c.read(2)
+      e = assert_raises(ArgumentError) { c.timeout = -1.0 }
+      assert_equal "time interval must not be negative", e.message
+      [c, a, server].each(&:close)
+    end
+
+    # redis-client's connect (decision 599); SOL_TCP and TCP_KEEPIDLE are Linux's only
+    def test_tcp_resolv_timeout_and_keepalive
+      server = TCPServer.new("127.0.0.1", 0)
+      s = Socket.tcp("127.0.0.1", server.addr[1], connect_timeout: 2.0, resolv_timeout: 2.0)
+      s.setsockopt(Socket::SOL_SOCKET, Socket::SO_KEEPALIVE, true)
+      s.setsockopt(Socket::IPPROTO_TCP, Socket::TCP_KEEPINTVL, 15)
+      s.setsockopt(Socket::IPPROTO_TCP, Socket::TCP_KEEPCNT, 7)
+      s.close
+      server.close
+      e = assert_raises(IO::TimeoutError) { Socket.tcp("nope.invalid", 1, resolv_timeout: 0.00001) }
+      assert_equal "user specified timeout for nope.invalid:1", e.message
+      linux = RUBY_PLATFORM.include?("linux")
+      assert_equal [linux, linux], [Socket.const_defined?(:SOL_TCP), Socket.const_defined?(:TCP_KEEPIDLE)]
+    end
+
     def test_udp
       u = UDPSocket.new
       assert_equal ["AF_INET", 0, "0.0.0.0", "0.0.0.0"], u.addr

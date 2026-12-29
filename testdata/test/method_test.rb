@@ -86,6 +86,16 @@ module MethodTests
   end
 
   class MethodTest < Minitest::Test
+    # A generic method has no Method object here, but its parameters are known (decision 599).
+    class Generic
+      #: [T] (T, ?size: Integer) -> T
+      def self.pick(x, size: 1) = x
+    end
+
+    def test_generic_parameters
+      assert_equal [[:req, :x], [:key, :size]], Generic.method(:pick).parameters
+    end
+
     def test_several_double_splats
       a = { print_stdout: false } #: Hash[Symbol, untyped]
       b = { timeout: 3, x: 1 } #: Hash[Symbol, untyped]

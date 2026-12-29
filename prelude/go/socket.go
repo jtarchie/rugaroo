@@ -28,6 +28,20 @@ var rbSoReusePort = func() int {
 	return 0x200
 }()
 
+// rbSockKeep is TCP_KEEPIDLE, TCP_KEEPINTVL and TCP_KEEPCNT by number: darwin's syscall package lacks the last two.
+var rbSockKeep = func() [3]int {
+	switch runtime.GOOS {
+	case "linux":
+		return [3]int{4, 5, 6}
+	case "darwin":
+		return [3]int{0x10, 0x101, 0x102}
+	}
+	return [3]int{0x100, 0x200, 0x400} // FreeBSD
+}()
+
+// rbOnLinux is whether the constants linuxConst names are defined.
+func rbOnLinux() bool { return runtime.GOOS == "linux" }
+
 // rbSockConsts are Socket's constants, from this platform's syscall package as MRI's come from its headers (decision 135).
 var rbSockConsts = map[string]int{
 	"AF_INET": syscall.AF_INET, "AF_INET6": syscall.AF_INET6, "AF_UNIX": syscall.AF_UNIX, "AF_UNSPEC": syscall.AF_UNSPEC,
@@ -37,7 +51,8 @@ var rbSockConsts = map[string]int{
 	"SO_KEEPALIVE": syscall.SO_KEEPALIVE, "SO_LINGER": syscall.SO_LINGER, "SO_BROADCAST": syscall.SO_BROADCAST, "SO_OOBINLINE": syscall.SO_OOBINLINE,
 	"SO_RCVBUF": syscall.SO_RCVBUF, "SO_SNDBUF": syscall.SO_SNDBUF, "SO_TYPE": syscall.SO_TYPE, "SO_ERROR": syscall.SO_ERROR,
 	"IPPROTO_IP": syscall.IPPROTO_IP, "IPPROTO_IPV6": syscall.IPPROTO_IPV6, "IPPROTO_TCP": syscall.IPPROTO_TCP, "IPPROTO_UDP": syscall.IPPROTO_UDP,
-	"TCP_NODELAY": syscall.TCP_NODELAY, "INADDR_ANY": 0, "SHUT_RD": syscall.SHUT_RD, "SHUT_WR": syscall.SHUT_WR, "SHUT_RDWR": syscall.SHUT_RDWR,
+	"TCP_NODELAY": syscall.TCP_NODELAY, "TCP_KEEPINTVL": rbSockKeep[1], "TCP_KEEPCNT": rbSockKeep[2],
+	"SOL_TCP": syscall.IPPROTO_TCP, "TCP_KEEPIDLE": rbSockKeep[0], "INADDR_ANY": 0, "SHUT_RD": syscall.SHUT_RD, "SHUT_WR": syscall.SHUT_WR, "SHUT_RDWR": syscall.SHUT_RDWR,
 	"MSG_PEEK": syscall.MSG_PEEK, "MSG_OOB": syscall.MSG_OOB, "SOMAXCONN": syscall.SOMAXCONN,
 }
 
@@ -155,7 +170,38 @@ func rbSockFile(fd int) net.Conn {
 
 // rbSockNew is a fresh handle over a stream connection.
 func rbSockNew(kind string, c net.Conn) *BasicSocket_Handle__ {
-	return &BasicSocket_Handle__{kind: kind, c: c, r: bufio.NewReader(c)}
+	h := &BasicSocket_Handle__{kind: kind, c: c}
+	h.r = bufio.NewReader(rbSockWait{h})
+	return h
+}
+
+// rbSockWait reads a handle's connection, each wait held to its timeout (BasicSocket#timeout=).
+type rbSockWait struct{ h *BasicSocket_Handle__ }
+
+func (w rbSockWait) Read(b []byte) (int, error) {
+	if t := w.h.tmo.Load(); t > 0 {
+		_ = w.h.c.SetReadDeadline(time.Now().Add(time.Duration(t)))
+	}
+	n, err := w.h.c.Read(b)
+	if n == 0 {
+		w.h.timedOut(err)
+	}
+	return n, err //nolint:wrapcheck // the reader's own error: io.EOF must stay io.EOF
+}
+
+// limit is timeout=: 0 lifts it, and a deadline already set with it.
+func (self *BasicSocket_Handle__) limit(secs float64) {
+	self.tmo.Store(int64(secs * float64(time.Second)))
+	if secs == 0 && self.c != nil {
+		_ = self.c.SetDeadline(time.Time{})
+	}
+}
+
+// timedOut raises MRI's IO::TimeoutError when err is timeout='s deadline.
+func (self *BasicSocket_Handle__) timedOut(err error) {
+	if self.tmo.Load() > 0 && errors.Is(err, os.ErrDeadlineExceeded) {
+		panic(NewIO_TimeoutError(Ref(String("Blocking operation timed out!"))))
+	}
 }
 
 // rbSockDialTCP is TCPSocket.new and Socket.tcp: connect to host:port, from local when given, within timeout seconds when positive.
@@ -188,6 +234,17 @@ func rbSockDialTCP(host string, port int, local *String, localPort *Integer, tim
 		panic(rbSockErr(err, "getaddrinfo(3)", detail))
 	}
 	return rbSockNew("tcp", c)
+}
+
+// rbSockResolveWithin is Socket.tcp's resolv_timeout:, raising when host is not resolved in secs; any other failure is
+// left for the dial to report. ponytail: the dial looks the name up again.
+func rbSockResolveWithin(host string, port int, secs float64) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(secs*float64(time.Second)))
+	defer cancel()
+	_, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	if err != nil && ctx.Err() != nil {
+		panic(NewIO_TimeoutError(Ref(String("user specified timeout for " + net.JoinHostPort(host, strconv.Itoa(port))))))
+	}
 }
 
 // rbSockListenTCP is TCPServer.new: host "" listens on every address, as MRI's nil host.

@@ -8,10 +8,13 @@ class BasicSocket < Object
   include IOWritable
   include IOReadable
 
-  # @go_type struct { kind string; c net.Conn; ln net.Listener; r *bufio.Reader; path *string; fam int; rdone, wdone, closed atomic.Bool }
+  # @go_type struct { kind string; c net.Conn; ln net.Listener; r *bufio.Reader; path *string; fam int; tmo atomic.Int64; rdone, wdone, closed atomic.Bool }
   class Handle__ < Object
-    #: (String, Integer, String?, Integer?, Float?, bool) -> BasicSocket::Handle__
-    def self.dial_tcp(host, port, local, local_port, timeout, for_socket) = %x{
+    #: (String, Integer, String?, Integer?, Float?, bool, ?Float?) -> BasicSocket::Handle__
+    def self.dial_tcp(host, port, local, local_port, timeout, for_socket, resolv_timeout = nil) = %x{
+      if resolv_timeout.ok {
+        rbSockResolveWithin(string(host), int(port), float64(resolv_timeout.v))
+      }
       t := 0.0
       if timeout.ok {
         t = float64(timeout.v)
@@ -63,11 +66,18 @@ class BasicSocket < Object
     def write(x) = %x{
       self.writable()
       s := string(rbToS(x))
+      if t := self.tmo.Load(); t > 0 {
+        _ = self.c.SetWriteDeadline(time.Now().Add(time.Duration(t)))
+      }
       if _, err := io.WriteString(self.c, s); err != nil {
+        self.timedOut(err)
         panic(rbSockErr(err, "", ""))
       }
       return Integer(len(s))
     }
+
+    #: (Float) -> void
+    def limit(seconds) = %x{ self.limit(float64(seconds)) }
 
     #: () -> String?
     def gets = %x{
@@ -358,6 +368,17 @@ class BasicSocket < Object
   #: (?Numeric?) -> self
   def wait_writable(timeout = nil) = self
 
+  # IO#timeout: how long one wait of a read or write may take before IO::TimeoutError; nil is for ever.
+  attr_reader :timeout #: Float?
+
+  #: (Float?) -> void
+  def timeout=(seconds)
+    raise ArgumentError, "time interval must not be negative" if seconds && seconds < 0
+
+    @timeout = seconds
+    @h.limit(seconds || 0.0)
+  end
+
   #: () -> self
   def to_io = self
 
@@ -592,6 +613,11 @@ class Socket < BasicSocket
   IPPROTO_TCP = __const("IPPROTO_TCP") #: Integer
   IPPROTO_UDP = __const("IPPROTO_UDP") #: Integer
   TCP_NODELAY = __const("TCP_NODELAY") #: Integer
+  TCP_KEEPINTVL = __const("TCP_KEEPINTVL") #: Integer
+  TCP_KEEPCNT = __const("TCP_KEEPCNT") #: Integer
+  # Linux only (linuxConst in internal/compiler): undefined on macOS, as MRI's.
+  SOL_TCP = __const("SOL_TCP") #: Integer
+  TCP_KEEPIDLE = __const("TCP_KEEPIDLE") #: Integer
   INADDR_ANY = __const("INADDR_ANY") #: Integer
   SHUT_RD = __const("SHUT_RD") #: Integer
   SHUT_WR = __const("SHUT_WR") #: Integer
@@ -611,9 +637,9 @@ class Socket < BasicSocket
   }
 
   # The connected Socket for the block, closed when it returns; the block's value is the result.
-  #: [T] (String, Integer, ?String?, ?Integer?, ?connect_timeout: Float?) { (Socket) -> T } -> T
-  def self.tcp(host, port, local_host = nil, local_port = nil, connect_timeout: nil)
-    s = Socket.__wrap(BasicSocket::Handle__.dial_tcp(host, port, local_host, local_port, connect_timeout, true))
+  #: [T] (String, Integer, ?String?, ?Integer?, ?connect_timeout: Float?, ?resolv_timeout: Float?) { (Socket) -> T } -> T
+  def self.tcp(host, port, local_host = nil, local_port = nil, connect_timeout: nil, resolv_timeout: nil)
+    s = Socket.__wrap(BasicSocket::Handle__.dial_tcp(host, port, local_host, local_port, connect_timeout, true, resolv_timeout))
     begin
       yield s
     ensure
@@ -628,8 +654,8 @@ class Socket < BasicSocket
     [c, c.remote_address]
   end
 
-  #: (String, Integer, ?String?, ?Integer?, ?connect_timeout: Float?) -> Socket
-  def self.__tcp_enum(host, port, local_host = nil, local_port = nil, connect_timeout: nil) = Socket.__wrap(BasicSocket::Handle__.dial_tcp(host, port, local_host, local_port, connect_timeout, true))
+  #: (String, Integer, ?String?, ?Integer?, ?connect_timeout: Float?, ?resolv_timeout: Float?) -> Socket
+  def self.__tcp_enum(host, port, local_host = nil, local_port = nil, connect_timeout: nil, resolv_timeout: nil) = Socket.__wrap(BasicSocket::Handle__.dial_tcp(host, port, local_host, local_port, connect_timeout, true, resolv_timeout))
 
   #: () -> String
   def self.gethostname = %x{

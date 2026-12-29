@@ -3446,4 +3446,43 @@ module StringTests
       assert_equal 1, "a^b".count("^", "^")
     end
   end
+
+  # decision 598: a method that only answers nil, interpolated
+  class NilCall
+    attr_reader :log
+
+    def initialize = @log = []
+
+    def path
+      nil
+    end
+
+    def noisy
+      @log << "noisy"
+      nil
+    end
+
+    def say(x)
+      @log << x
+      x
+    end
+
+    def url = "unix://#{path}"
+  end
+
+  class StringNilInterpolationTest < Minitest::Test
+    def test_nil_answers
+      c = NilCall.new
+      assert_equal ["unix://", "[]", "", :s, true], [c.url, "[#{c.path}]", "#{c.path}", :"s#{c.path}", /x#{c.path}y/.match?("xy")]
+    end
+
+    def test_order
+      c = NilCall.new
+      assert_equal "ab", "#{c.say("a")}#{c.noisy}#{c.say("b")}"
+      assert_equal %w[a noisy b], c.log
+      d = NilCall.new
+      assert(/\A#{d.say("a")}#{d.noisy}#{d.say("b")}\z/.match?("ab"))
+      assert_equal %w[a noisy b], d.log
+    end
+  end
 end

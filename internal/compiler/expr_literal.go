@@ -232,6 +232,9 @@ func (f *fctx) interpParts(ps []parser.Node, parts []interpPart) []interpPart {
 			}
 			mark := f.buf.Len()
 			e := f.genExpr(st.Body[0], nil)
+			if isNil(e.typ) && !parenNil(e.x) { // `"#{log_nil}"`: the Go call has no value, so it runs as a statement and the part is nil's
+				e = f.voidAsNil(e)
+			}
 			late := isStrBuf(e.typ)
 			if late { // MRI reads a part's bytes when it joins them: a later part's append shows in this one (decision 543, S3)
 				t := f.newTmp()

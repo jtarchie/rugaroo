@@ -20,6 +20,10 @@ module OpensslTests
   V15_SIG = Base64.strict_decode64("EdLJfxb6xW7qv2CR0ejWVQvZzEnz9+ANL7fAV0GDSrg5Rs/brbYr0s+UFBYd6nqpVLBB3lH0DRItg81EpLhFyEEMBIE9vvo87xwzZkO0enGwN8djLBZBFbAq+g5p8SKgtRE8ypgYLRk5lPGhse65DVNO1zslf2N+UPD+8NDldwymgn10EHOzGIqzVZg3Podpaql/mnbAPdbO+eVugEjyx5ohRLXW5VybxPD2reCf0WZHmdum2M48RMRQ1Xsm7eatSJT0DBq7+GnTnEDQv3ixZH9G1hr1lxrafG4OWBB70DrgZuLuYu031k7VpbNmyjqzptza+mjTT8hAzafzlcnIIQ==")
 
   class RSATest < Minitest::Test
+    def test_ssl_error_class
+      assert_equal OpenSSL::OpenSSLError, OpenSSL::SSL::SSLError.superclass
+    end
+
     def test_public_key
       key = OpenSSL::PKey::RSA.new(PEM)
       assert key.public?

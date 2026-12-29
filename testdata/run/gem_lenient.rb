@@ -3,6 +3,8 @@
 # Gem code compiled leniently (decision 410): constants a constant's value assigns, a container ivar reset to nil,
 # and a nil in a multiple assignment; matrix's shapes (decision 414); attr_accessor(*CONST) (decision 427).
 require "foo"
+require "rescueleak"
+require "lazydrv"
 require "ng"
 require "mx"
 require "ftpish"
@@ -324,3 +326,13 @@ p Hashslotish.new({ up: false, k: "a" }).run
 p Branchlocal.new({ long: false }).reg(1), Branchlocal.new({ long: true }).reg(1)
 # a web framework's `class << self`: load-time guards, a class variable, new kept as new! (Sinatra::Base)
 p Webbish.demo
+# a method generated twice because a rescue clause's raise did not compile at first (redis-client, decision 598)
+p Rescueleak.new(1).run { |c| [c, 1] }, Rescueleak.new(0).run(again: false) { |c| [c, 2] }
+begin
+  Rescueleak.new(2).run
+rescue Rescueleak::Down => e
+  p e.message
+end
+# a file required inside a block, and 2**64 as a part of a constant that fits (redis-client, decision 599)
+puts Lazydrv.driver(:plain).new("here")
+p Lazydrv::RANGE.begin, Lazydrv::RANGE.end, Lazydrv::FLOOR

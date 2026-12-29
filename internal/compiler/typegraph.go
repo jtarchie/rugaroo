@@ -1725,7 +1725,7 @@ func (g *typeGraph) invoke(m, callee *Method, args []Type, n *parser.CallNode) T
 		g.lits = nil
 		g.noteShapes(m, callee, n)
 	}
-	g.flowKeywords(m, callee, n, false)
+	g.flowKeywords(m, callee, callArgs(n), false)
 	if b, ok := n.Block.(*parser.BlockNode); ok {
 		g.blockSeen[b] = true
 		unshadow := func() {}
@@ -1867,7 +1867,7 @@ func (g *typeGraph) dynCall(m *Method, n *parser.CallNode, args []Type) {
 		if len(pos) <= np || rest {
 			g.flowArgs(cm, pos, true)
 		}
-		g.flowKeywords(m, cm, n, true) // `x.captures(n, named: true)` is a use of every captures' `named:`
+		g.flowKeywords(m, cm, callArgs(n), true) // `x.captures(n, named: true)` is a use of every captures' `named:`
 	}
 }
 
@@ -1930,7 +1930,11 @@ func (g *typeGraph) super(m *Method, n parser.Node, args []Type) (t Type) {
 		return g.superNew(m, n, args)
 	}
 	if e.M.File != nil && !e.M.File.isPrelude() && e.M.Kind == kindDef && e.M.Node != nil {
+		if sn, ok := n.(*parser.SuperNode); ok && sn.Arguments != nil {
+			args = positionalFor(e.M, &parser.CallNode{Location: sn.Location, Name: m.Name, Arguments: sn.Arguments}, args)
+		}
 		g.flowArgs(e.M, args, false)
+		g.superKeywords(m, e.M, n)
 		if r, ok := sigRet(e.M); ok {
 			return r
 		}
@@ -2435,14 +2439,16 @@ func diverges(st *parser.StatementsNode) bool {
 	return false
 }
 
-// flowKeywords passes a call's `name: value` arguments to the keyword parameters of the same name; dyn is a call on
-// an untyped receiver, which may reach callee (dynCall).
-func (g *typeGraph) flowKeywords(m, callee *Method, n *parser.CallNode, dyn bool) {
-	for _, a := range callArgs(n) {
+// flowKeywords passes a call's `name: value` arguments to the keyword parameters of the same name, and what a `**h`
+// holds to every keyword parameter the call does not name; dyn is a call on an untyped receiver, which may reach
+// callee (dynCall).
+func (g *typeGraph) flowKeywords(m, callee *Method, args []parser.Node, dyn bool) {
+	for _, a := range args {
 		kh, ok := a.(*parser.KeywordHashNode)
 		if !ok {
 			continue
 		}
+		named := map[string]bool{}
 		for _, e := range kh.Elements {
 			as, ok := e.(*parser.AssocNode)
 			if !ok {
@@ -2452,11 +2458,67 @@ func (g *typeGraph) flowKeywords(m, callee *Method, n *parser.CallNode, dyn bool
 			if !ok {
 				continue
 			}
+			named[sym.Unescaped.Value] = true
 			for _, p := range callee.Params {
 				if p.Keyword && p.Pending != "" && p.Name == sym.Unescaped.Value {
 					g.flowParam(callee, p, g.eval(m, as.Value), dyn)
 				}
 			}
+		}
+		for _, e := range kh.Elements {
+			if sp, ok := e.(*parser.AssocSplatNode); ok && sp.Value != nil {
+				g.flowSplat(callee, named, g.eval(m, sp.Value), dyn)
+			}
+		}
+	}
+}
+
+// flowSplat passes the values of a `**h` of type h to callee's keyword parameters outside named: any of them may be in it.
+func (g *typeGraph) flowSplat(callee *Method, named map[string]bool, h Type, dyn bool) {
+	if h == nil && !g.resolved || isNil(h) {
+		return
+	}
+	v := Type(TAny{})
+	if hc, ok := stripOpt(h).(TClass); ok && hc.C.RubyName == "Hash" && len(hc.Args) == 2 {
+		v = hc.Args[1]
+	} else if holdsUnknown(h) && !g.resolved {
+		return
+	}
+	for _, p := range callee.Params {
+		switch {
+		case !p.Keyword || p.Pending == "" || named[p.Name]:
+		case isAny(v) && !dyn: // not left out of the join as an untyped argument is: `size: 1` would make a `size: 2.5` in h an Integer
+			g.last = "untyped **splat"
+			g.flow(paramSlot(p.Pending), v)
+		default:
+			g.flowParam(callee, p, v, dyn)
+		}
+	}
+}
+
+// superKeywords passes the keywords of a super in m, or for a bare super m's own, to callee's.
+func (g *typeGraph) superKeywords(m, callee *Method, n parser.Node) {
+	if sn, ok := n.(*parser.SuperNode); ok {
+		if sn.Arguments != nil {
+			g.flowKeywords(m, callee, sn.Arguments.Arguments, false)
+		}
+		return
+	}
+	named := map[string]bool{}
+	for _, own := range m.Params {
+		if !own.Keyword {
+			continue
+		}
+		named[own.Name] = true
+		for _, p := range callee.Params {
+			if p.Keyword && p.Pending != "" && p.Name == own.Name {
+				g.flowParam(callee, p, g.paramType(m, own.Name), false)
+			}
+		}
+	}
+	for _, own := range m.Params {
+		if own.KwRest {
+			g.flowSplat(callee, named, g.paramType(m, strings.TrimLeft(own.Name, "*&")), false)
 		}
 	}
 }
@@ -3803,7 +3865,7 @@ func (g *typeGraph) construct(m *Method, inst *Class, n *parser.CallNode, args [
 		g.lits = nil
 		g.noteShapes(m, e.M, n)
 	}
-	g.flowKeywords(m, e.M, n, false)
+	g.flowKeywords(m, e.M, callArgs(n), false)
 }
 
 // recAcc is what the calls of one parameter pass as an options Hash (infer_record.go's record shapes): how many
