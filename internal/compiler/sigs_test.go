@@ -8,7 +8,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/jtarchie/rugaroo/internal/rbs"
+	"github.com/rugaroo-ruby/rugaroo/internal/rbs"
 )
 
 func sigReturn(t *testing.T, c *Compiler, name string) string {

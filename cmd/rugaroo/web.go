@@ -23,8 +23,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jtarchie/rugaroo"
-	"github.com/jtarchie/rugaroo/examples"
+	"github.com/rugaroo-ruby/rugaroo"
+	"github.com/rugaroo-ruby/rugaroo/examples"
 )
 
 //go:embed web.html

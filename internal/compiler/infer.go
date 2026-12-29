@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // Parameter types from use (decision 146). A def parameter with no

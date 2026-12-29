@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/jtarchie/rugaroo"
+	"github.com/rugaroo-ruby/rugaroo"
 )
 
 func TestBuildAndRun(t *testing.T) {

@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/jtarchie/rugaroo/internal/compiler"
-	"github.com/jtarchie/rugaroo/internal/layout"
+	"github.com/rugaroo-ruby/rugaroo/internal/compiler"
+	"github.com/rugaroo-ruby/rugaroo/internal/layout"
 )
 
 // Prelude holds prelude.rb, its require_relatives, prelude/go/*.go (pure-Go helpers embedded directly; see loadPreludeGo), and

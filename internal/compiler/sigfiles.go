@@ -10,9 +10,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 
-	"github.com/jtarchie/rugaroo/internal/rbs"
+	"github.com/rugaroo-ruby/rugaroo/internal/rbs"
 )
 
 // loadSigs parses .rbs signature files beside each user source (a `sig/`

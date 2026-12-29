@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 
-	"github.com/jtarchie/rugaroo/internal/boot"
+	"github.com/rugaroo-ruby/rugaroo/internal/boot"
 )
 
 // TestInferCache: a hit must equal a cold compile byte for byte, and an edited input must compile cold (decision 430).

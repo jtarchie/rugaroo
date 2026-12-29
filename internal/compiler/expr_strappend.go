@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // strAppendNames are the String appends rugaroo compiles as a rebinding or a buffer append: `<<`, `concat`, and Ruby 3.4's

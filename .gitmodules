@@ -1,3 +1,3 @@
 [submodule "gems/sqlite3-fiddle"]
 	path = gems/sqlite3-fiddle
-	url = https://github.com/jtarchie/sqlite3-fiddle.git
+	url = https://github.com/rugaroo-ruby/sqlite3-fiddle.git

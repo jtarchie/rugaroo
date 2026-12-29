@@ -23,8 +23,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
-	"github.com/jtarchie/rugaroo"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/rugaroo"
 )
 
 //go:embed mspec.rb

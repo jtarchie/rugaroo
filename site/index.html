@@ -118,8 +118,8 @@ footer a { text-decoration: underline; }
     <p class="lede">rugaroo compiles typed Ruby into a single Go file and a static native binary. No interpreter, no runtime library, and the same output as <code>ruby</code>, byte for byte.</p>
     <div class="ctas">
       <a class="pill lit" href="https://play.rugaroo.dev">Try the playground</a>
-      <a class="pill" href="https://github.com/jtarchie/rugaroo/blob/main/docs/getting-started.md">Get started</a>
-      <a class="pill" href="https://github.com/jtarchie/rugaroo">GitHub</a>
+      <a class="pill" href="https://github.com/rugaroo-ruby/rugaroo/blob/main/docs/getting-started.md">Get started</a>
+      <a class="pill" href="https://github.com/rugaroo-ruby/rugaroo">GitHub</a>
       <a class="pill" href="/updates.html">What's new</a>
     </div>
   </section>
@@ -184,7 +184,7 @@ footer a { text-decoration: underline; }
   </div>
 
   <h2>About 3.7× faster than MRI</h2>
-  <p class="sub">Speedup over plain MRI (1×) on the <a href="https://github.com/jtarchie/rugaroo/tree/main/benchmarks">benchmark workloads</a>, against MRI with YJIT. All 18 together take 1.53 s compiled and 5.5 s on MRI. Median of 9 runs on one Apple-silicon machine.</p>
+  <p class="sub">Speedup over plain MRI (1×) on the <a href="https://github.com/rugaroo-ruby/rugaroo/tree/main/benchmarks">benchmark workloads</a>, against MRI with YJIT. All 18 together take 1.53 s compiled and 5.5 s on MRI. Median of 9 runs on one Apple-silicon machine.</p>
   <figure class="bench" aria-labelledby="bench-cap">
     <figcaption id="bench-cap" class="legend"><span><i class="sw rg"></i>rugaroo</span><span><i class="sw yj"></i>MRI + YJIT</span><span><i class="sw base"></i>MRI = 1×</span></figcaption>
     <div class="bchart" style="--one:5.56%">
@@ -210,7 +210,7 @@ footer a { text-decoration: underline; }
     </div>
     <details><summary>Table</summary><table><thead><tr><th>workload</th><th>MRI</th><th>MRI+YJIT</th><th>rugaroo</th><th>speedup</th></tr></thead><tbody><tr><td>fib(32)</td><td>260 ms</td><td>93 ms</td><td>16 ms</td><td>16×</td></tr><tr><td>splay tree</td><td>210 ms</td><td>120 ms</td><td>14 ms</td><td>15×</td></tr><tr><td>classes, polymorphic calls</td><td>260 ms</td><td>170 ms</td><td>23 ms</td><td>11×</td></tr><tr><td>blocks, procs, enumerators</td><td>360 ms</td><td>340 ms</td><td>33 ms</td><td>11×</td></tr><tr><td>binary trees</td><td>82 ms</td><td>69 ms</td><td>8 ms</td><td>10×</td></tr><tr><td>Array map/select/sum</td><td>150 ms</td><td>130 ms</td><td>15 ms</td><td>10×</td></tr><tr><td>Math.sin/cos</td><td>86 ms</td><td>73 ms</td><td>9 ms</td><td>9.6×</td></tr><tr><td>Hash counting</td><td>110 ms</td><td>97 ms</td><td>12 ms</td><td>9.2×</td></tr><tr><td>string build/split</td><td>110 ms</td><td>110 ms</td><td>15 ms</td><td>7.3×</td></tr><tr><td>pairing_heap gem</td><td>660 ms</td><td>350 ms</td><td>91 ms</td><td>7.3×</td></tr><tr><td>sort_by/group_by/tally, Set</td><td>550 ms</td><td>520 ms</td><td>100 ms</td><td>5.5×</td></tr><tr><td>regexp, StringScanner</td><td>750 ms</td><td>730 ms</td><td>180 ms</td><td>4.2×</td></tr><tr><td>format, StringIO</td><td>480 ms</td><td>450 ms</td><td>120 ms</td><td>4.0×</td></tr><tr><td>Bignum</td><td>210 ms</td><td>210 ms</td><td>57 ms</td><td>3.7×</td></tr><tr><td>raise/rescue, catch/throw</td><td>280 ms</td><td>250 ms</td><td>110 ms</td><td>2.5×</td></tr><tr><td>liquid gem</td><td>380 ms</td><td>300 ms</td><td>170 ms</td><td>2.2×</td></tr><tr><td>JSON generate + parse</td><td>140 ms</td><td>150 ms</td><td>110 ms</td><td>1.3×</td></tr><tr><td>kramdown gem</td><td>460 ms</td><td>580 ms</td><td>400 ms</td><td>1.1×</td></tr></tbody></table></details>
   </figure>
-  <p class="sub out">Where it trails, and how it compares with spinel, Crystal and hand-written Go: <a href="https://github.com/jtarchie/rugaroo/blob/main/BENCHMARKS.md">BENCHMARKS.md</a>.</p>
+  <p class="sub out">Where it trails, and how it compares with spinel, Crystal and hand-written Go: <a href="https://github.com/rugaroo-ruby/rugaroo/blob/main/BENCHMARKS.md">BENCHMARKS.md</a>.</p>
 
   <h2>Checked against ruby/spec</h2>
   <p class="sub"><a href="https://github.com/ruby/spec">ruby/spec</a> is the executable specification Ruby implementations test against. rugaroo compiles and runs it, as well as checking every example and test in its own suite against MRI's output.</p>
@@ -219,7 +219,7 @@ footer a { text-decoration: underline; }
     <div class="tile"><p class="big">78%</p><p>of the <code>core</code> examples that run pass</p></div>
     <div class="tile"><p class="big">9,821</p><p>skipped, mostly for what rugaroo leaves out on purpose: Bignum (off by default), in-place String mutation, encoding tags, <code>eval</code></p></div>
   </div>
-  <p class="sub out">Measured 2026-11-22. Per-directory numbers and how to rerun them: <a href="https://github.com/jtarchie/rugaroo/blob/main/README.md#performance-and-conformance">README</a>.</p>
+  <p class="sub out">Measured 2026-11-22. Per-directory numbers and how to rerun them: <a href="https://github.com/rugaroo-ruby/rugaroo/blob/main/README.md#performance-and-conformance">README</a>.</p>
 
   <h2>Why a werewolf?</h2>
   <div class="tiles">
@@ -229,7 +229,7 @@ footer a { text-decoration: underline; }
   </div>
 
   <h2>Real gems, too <span class="exp">experimental</span></h2>
-  <p class="sub">The sqlite3 gem's API, unmodified, over libsqlite3. rugaroo compiles the pure-Ruby <a href="https://github.com/jtarchie/sqlite3-fiddle">sqlite3-fiddle</a> in place of the C extension, so the binary still needs no cgo. Gem support works on the gems it is tested with; the core language and standard library are the <a href="https://github.com/jtarchie/rugaroo/blob/main/docs/support.md">stable part</a>.</p>
+  <p class="sub">The sqlite3 gem's API, unmodified, over libsqlite3. rugaroo compiles the pure-Ruby <a href="https://github.com/rugaroo-ruby/sqlite3-fiddle">sqlite3-fiddle</a> in place of the C extension, so the binary still needs no cgo. Gem support works on the gems it is tested with; the core language and standard library are the <a href="https://github.com/rugaroo-ruby/rugaroo/blob/main/docs/support.md">stable part</a>.</p>
   <div class="code">
     <figure>
       <figcaption>books.rb</figcaption>
@@ -258,18 +258,18 @@ Neuromancer (1984)
 2</code></pre>
     </figure>
   </div>
-  <p class="sub out">The full tour (blobs, prepared statements, transactions, Ruby-defined SQL functions) is <a href="https://github.com/jtarchie/rugaroo/blob/main/examples/122_sqlite3/main.rb">example 122</a>.</p>
+  <p class="sub out">The full tour (blobs, prepared statements, transactions, Ruby-defined SQL functions) is <a href="https://github.com/rugaroo-ruby/rugaroo/blob/main/examples/122_sqlite3/main.rb">example 122</a>.</p>
 
   <h2>Install</h2>
   <div class="install">
-    <pre><code>go install github.com/jtarchie/rugaroo/cmd/rugaroo@latest
+    <pre><code>go install github.com/rugaroo-ruby/rugaroo/cmd/rugaroo@latest
 rugaroo run greet.rb</code></pre>
     <p>Needs Go 1.26 or newer. Ruby isn't needed to compile. Experimental: it handles a large subset of Ruby, not all of it.</p>
   </div>
 </main>
 <footer>
   <p>A rougarou is a shape-shifter from Cajun folklore. This one turns Ruby into Go.</p>
-  <p><a href="https://play.rugaroo.dev">Playground</a> · <a href="/updates.html">Updates</a> · <a href="https://github.com/jtarchie/rugaroo">Source</a> · <a href="https://github.com/jtarchie/rugaroo/blob/main/docs/README.md">Docs</a> · <a href="https://github.com/jtarchie/rugaroo/blob/main/docs/support.md">What works</a> · <a href="https://github.com/jtarchie/rugaroo/blob/main/docs/design.md">Design notes</a></p>
+  <p><a href="https://play.rugaroo.dev">Playground</a> · <a href="/updates.html">Updates</a> · <a href="https://github.com/rugaroo-ruby/rugaroo">Source</a> · <a href="https://github.com/rugaroo-ruby/rugaroo/blob/main/docs/README.md">Docs</a> · <a href="https://github.com/rugaroo-ruby/rugaroo/blob/main/docs/support.md">What works</a> · <a href="https://github.com/rugaroo-ruby/rugaroo/blob/main/docs/design.md">Design notes</a></p>
 </footer>
 </body>
 </html>

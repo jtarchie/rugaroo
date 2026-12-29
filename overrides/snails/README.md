@@ -7,7 +7,7 @@ this checkout's rugaroo, and diffs the HTTP answers: they are equal (13 requests
 
 Snails' runtime is copied unchanged except for what is listed under "Upstream candidates".
 
-For building your own Snails app, use the [snails-rugaroo](https://github.com/jtarchie/snails-rugaroo) gem
+For building your own Snails app, use the [snails-rugaroo](https://github.com/rugaroo-ruby/snails-rugaroo) gem
 (`snails-rugaroo build`): it packages the stand-ins, fixes and signatures here and leaves the app untouched. This
 directory stays as the test and benchmark harness.
 

@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // lenientBlockParams rewrites a gem file's block and lambda params rugaroo cannot bind as Ruby binds them: `&blk` (dropBlockArgParam)

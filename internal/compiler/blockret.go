@@ -5,7 +5,7 @@ import (
 	"go/token"
 	"strings"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // A block return through a flag the yielding twin checks costs a Go return, not a panic (decision 541).

@@ -7,9 +7,9 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 
-	"github.com/jtarchie/rugaroo/internal/rbs"
+	"github.com/rugaroo-ruby/rugaroo/internal/rbs"
 )
 
 // addAlias is `alias new old` / `alias_method :new, :old`: a copy of the

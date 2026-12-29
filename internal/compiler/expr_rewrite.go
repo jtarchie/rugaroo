@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // lastMatchRewrite is what `Regexp.last_match` and `Regexp.last_match(i)` are compiled as: the caller's $~ (decision

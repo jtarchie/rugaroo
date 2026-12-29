@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // sendSpec is a type-switch dispatcher for a struct class's method that some subclass overrides (#96 phase 3b).

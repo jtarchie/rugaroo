@@ -7,9 +7,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 
-	"github.com/jtarchie/rugaroo/internal/rbs"
+	"github.com/rugaroo-ruby/rugaroo/internal/rbs"
 )
 
 // Decision 169: a gem defines far more than a program runs, and code that never runs need not type-check.

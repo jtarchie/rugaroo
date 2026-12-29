@@ -15,7 +15,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // bundledGems are gems carried whole in vendored/<name>/{lib,sig} and compiled as installed gems, so no `ruby` is needed (decision 427).

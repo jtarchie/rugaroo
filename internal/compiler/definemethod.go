@@ -7,9 +7,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 
-	"github.com/jtarchie/rugaroo/internal/boot"
+	"github.com/rugaroo-ruby/rugaroo/internal/boot"
 )
 
 // No run-time define_method: boot's methods become defs with captures baked in, and the call is a no-op (decision 198).

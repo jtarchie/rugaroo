@@ -3,7 +3,7 @@ package rugaroo
 import (
 	"context"
 
-	"github.com/jtarchie/rugaroo/internal/compiler"
+	"github.com/rugaroo-ruby/rugaroo/internal/compiler"
 )
 
 // StubsPath is where PreludeStubs' output goes, relative to the repo root: the only prelude/go file the embed pattern leaves out.

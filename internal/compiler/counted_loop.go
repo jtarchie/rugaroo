@@ -5,7 +5,7 @@ import (
 	"go/token"
 	"strings"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // countedLoopHead: Go does not inline a loop body past its budget into an iterator, so each element of times/upto/downto/(a..b).each was an indirect closure call (decision 387).

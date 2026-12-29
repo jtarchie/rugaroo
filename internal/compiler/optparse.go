@@ -3,7 +3,7 @@ package compiler
 import (
 	"strings"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // optKind types OptionParser#on at compile time (decision 101): the

@@ -5,8 +5,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
-	"github.com/jtarchie/rugaroo/internal/rbs"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/rugaroo/internal/rbs"
 )
 
 // armRet is the return type of the first of m's `.rbs` overloads the

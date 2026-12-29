@@ -11,9 +11,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 
-	"github.com/jtarchie/rugaroo/internal/boot"
+	"github.com/rugaroo-ruby/rugaroo/internal/boot"
 )
 
 // CompileWithBoot is CompileFilesWithWarnings for a program that requires a

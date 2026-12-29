@@ -6,7 +6,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // hoistLocals declares, at the top of a Ruby scope's Go body, the locals

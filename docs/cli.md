@@ -48,7 +48,7 @@ For `run`, `build` and `gen`; `test` takes `-I`, `-int-overflow`, `-regexp-compi
 
 ## Make a hot program faster
 
-Go's compiler can use a CPU profile of a program to inline more at the call sites that are actually hot (profile-guided optimization, PGO). It only helps when the profile comes from **the same program**: a shared profile of rugaroo's core library measured as noise on programs it had not seen ([#116](https://github.com/jtarchie/rugaroo/issues/116)). The loop:
+Go's compiler can use a CPU profile of a program to inline more at the call sites that are actually hot (profile-guided optimization, PGO). It only helps when the profile comes from **the same program**: a shared profile of rugaroo's core library measured as noise on programs it had not seen ([#116](https://github.com/rugaroo-ruby/rugaroo/issues/116)). The loop:
 
 ```sh
 rugaroo build -profile-out cpu.pprof -o prog main.rb   # a binary that profiles itself

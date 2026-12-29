@@ -3,7 +3,7 @@ package compiler
 import (
 	"strconv"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // procParam is one entry of Proc#parameters: its kind and name ("" for an unnamed destructuring one).

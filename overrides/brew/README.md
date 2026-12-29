@@ -62,7 +62,7 @@ from its target) and uninstalls wget with your Homebrew before each run; the tra
 rm /opt/homebrew/bin/brew-rugaroo                    # when done
 ```
 
-`brew tap jtarchie/rugaroo https://github.com/jtarchie/rugaroo`, `brew trust jtarchie/rugaroo` and `brew install rugaroo`
+`brew tap rugaroo-ruby/rugaroo https://github.com/rugaroo-ruby/rugaroo`, `brew trust rugaroo-ruby/rugaroo` and `brew install rugaroo`
 (this repository's own cask) on macOS (decision 374): the tap loads every brew command file (its completion list), and the
 install reads the cask with a run-time `instance_eval`, which the trace records and the binary runs compiled. Only the
 traced cask text compiles in; a new release of the tap needs a new build. `tools/git-https` is the git brew runs here:

@@ -1,7 +1,7 @@
 package compiler
 
 import (
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // lowerSingletonDefs gives a fresh object's `def x.m` its own anonymous class, which the closed world compiles (decision 364).

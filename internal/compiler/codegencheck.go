@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // codegenCheck is RUGAROO_CODEGEN_CHECK=1: where codegen's types and the graph's disagree at a run-time cost.

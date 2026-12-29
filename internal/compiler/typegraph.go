@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
-	"github.com/jtarchie/rugaroo/internal/rbs"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/rugaroo/internal/rbs"
 )
 
 // RUGAROO_TYPEGRAPH spike: does Crystal-style propagation with a cheap evaluator agree with codegen-driven inference?

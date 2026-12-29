@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jtarchie/rugaroo/internal/rbs"
+	"github.com/rugaroo-ruby/rugaroo/internal/rbs"
 )
 
 // Generic struct classes are monomorphized (decision 308): a template is never emitted, each closed instantiation is a cloned struct class.

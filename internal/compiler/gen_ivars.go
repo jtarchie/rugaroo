@@ -5,7 +5,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // refineIvars types an ivar first assigned an unannotated `[]`/`{}` by

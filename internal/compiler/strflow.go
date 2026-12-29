@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // strKey names a syntax node across the compile's passes: its file and span (decision 543).

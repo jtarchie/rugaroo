@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // openURIReadMode is MRI's OpenURI.open_uri mode check: "r", "rb", optionally with ":encoding".

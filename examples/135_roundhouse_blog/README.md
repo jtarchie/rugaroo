@@ -9,7 +9,7 @@ the binary's answers equal MRI's on the same files.
 
 Nothing in `blog/` is edited. Its few Spinel-only files (the tep HTTP server,
 sqlite and crypto over Spinel's FFI) are replaced by the
-[roundhouse-rugaroo](https://github.com/jtarchie/roundhouse-rugaroo) gem, which
+[roundhouse-rugaroo](https://github.com/rugaroo-ruby/roundhouse-rugaroo) gem, which
 `Gemfile` pulls from GitHub, and the gem's `sig/` adds the types roundhouse's own
 `.rbs` files leave to Spinel's inference ([decisions 404](../../docs/decisions/404.md)
 and [405](../../docs/decisions/405.md)).

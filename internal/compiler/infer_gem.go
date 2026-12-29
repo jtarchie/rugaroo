@@ -1,7 +1,7 @@
 package compiler
 
 import (
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // onlyInterpolated reports whether body reads local name, and only as a whole `#{name}` interpolation or the receiver of

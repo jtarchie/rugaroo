@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/jtarchie/go-ruby-prism/parser"
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // floatTruncators are core classes whose C methods take an Integer by NUM2LONG; numeric classes, Range, Kernel and

@@ -125,7 +125,7 @@ Never: `eval`, `reflect`, an interpreter, or a method table looked up by name. C
   - When the generated Go doesn't parse, the raw output is written to `$TMPDIR/rugaroo-bad-output.go`.
 
 - `prelude/`: the core library in Ruby; its conventions (`%x{}`, `@go_type`, `prelude/go/` helpers) are in `prelude/CLAUDE.md`.
-- `gems/<name>/`: vendored pure-Ruby gems as git submodules, mirrored into `vendored/<name>/` by `scripts/vendor-gems` (committed; `TestVendoredMirror` fails on drift) so the embed works from the module proxy; they run on MRI unchanged and are embedded and compiled as user code when required (`vendoredLibs` in `libs.go`, decision 328); `TestVendoredGemsMRI` runs each one's `test/*_test.rb` under MRI with its lib on the load path. sqlite3-fiddle (github.com/jtarchie/sqlite3-fiddle) is the first; its CI also compiles its test with rugaroo.
+- `gems/<name>/`: vendored pure-Ruby gems as git submodules, mirrored into `vendored/<name>/` by `scripts/vendor-gems` (committed; `TestVendoredMirror` fails on drift) so the embed works from the module proxy; they run on MRI unchanged and are embedded and compiled as user code when required (`vendoredLibs` in `libs.go`, decision 328); `TestVendoredGemsMRI` runs each one's `test/*_test.rb` under MRI with its lib on the load path. sqlite3-fiddle (github.com/rugaroo-ruby/sqlite3-fiddle) is the first; its CI also compiles its test with rugaroo.
 
 
 ### Key representation rules (details in docs/decisions/)

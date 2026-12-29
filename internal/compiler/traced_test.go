@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/jtarchie/rugaroo/internal/boot"
+	"github.com/rugaroo-ruby/rugaroo/internal/boot"
 )
 
 func TestTracedEntry(t *testing.T) {
