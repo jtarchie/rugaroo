@@ -119,9 +119,12 @@ func (f *fctx) bindTypeParams(n parser.Node, m *Method, env map[string]Type) {
 func (f *fctx) callEntry(n parser.Node, e *entry, recv expr, args []parser.Node, block parser.Node) expr {
 	if b, ok := block.(*parser.BlockNode); ok && e.M.Block != nil && e.M.Block.Self != nil {
 		if self := blockSelfAt(e.M, recv.typ); !typeEq(self, e.M.Block.Self) {
-			saved := f.instBlock
+			saved, savedArm := f.instBlock, f.armBlock
 			f.instBlock = instBlock{b, self}
-			defer func() { f.instBlock = saved }()
+			if ps := f.c.blockParamsAt(e.M, recv.typ); ps != nil {
+				f.armBlock = armBlock{b, ps}
+			}
+			defer func() { f.instBlock, f.armBlock = saved, savedArm }()
 		}
 	}
 	return f.instanceResult(e, recv, f.callEntryAny(n, e, recv, args, block))
@@ -552,7 +555,9 @@ func (f *fctx) callMethod0(n parser.Node, e *entry, recv expr, args []parser.Nod
 	recv = f.leafRecvSelf(recv, m)
 	var armT Type // the `.rbs` overload arm this call takes (decision 12), picked before the merged parameters check the arguments
 	if len(m.arms) > 0 {
-		armT = f.armRet(n, m, args)
+		saved := f.armBlock
+		armT, f.armBlock = f.callArm(n, m, args, block)
+		defer func() { f.armBlock = saved }()
 	}
 	f.nilRecv = recv.typ
 	codes, restIdx := f.genArgsX(n, m, env, args, nil)
@@ -995,6 +1000,10 @@ func (f *fctx) genInMethodRequire(n *parser.CallNode) expr {
 	switch {
 	case f.c.gemFile(f.f) && f.c.nestedRequired[f.c.nestedTarget(f.f, n)]:
 		return f.genRuntimeRequire(n) // compiled in with the file that names it (loadNestedRequires)
+	case f.c.gemFile(f.f) && slices.ContainsFunc(f.c.computedRequires, func(s computedSite) bool { return s.call == n }):
+		return f.genRuntimeRequire(n) // of a file boot loaded (loadComputedRequires)
+	case f.c.gemFile(f.f) && len(f.c.bootLoaded) > 0 && f.c.nestedTarget(f.f, n) != "":
+		return f.genRuntimeRequire(n) // a file boot never loaded (the other arm of Roda's `if Rack.release >= '3'`): MRI's LoadError where it runs
 	case n.Name == "require_relative" && !f.f.isPrelude():
 		f.errorf(n, "require_relative must be a top-level statement: rugaroo loads files at compile time")
 	case n.Name == "require" && f.c.findRequire(f.f, n) != "":

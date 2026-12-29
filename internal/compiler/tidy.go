@@ -14,7 +14,10 @@ import (
 // for a parameter nothing reads (a gem's branch that read it did not compile). Nodes may be shared: it copies what it
 // changes.
 func tidyBody(list []ast.Stmt, params []Param) []ast.Stmt {
-	t := &tidier{written: map[string]bool{}}
+	t := &tidier{written: map[string]bool{}, defined: map[string]bool{}}
+	for _, p := range params {
+		t.defined[goLocalName(p.Name)] = true
+	}
 	for _, st := range list {
 		inspectStmt(st, t.note)
 	}
@@ -30,6 +33,7 @@ func tidyBody(list []ast.Stmt, params []Param) []ast.Stmt {
 type tidier struct {
 	code    []string        // the leaves that hold code, not one name
 	written map[string]bool // names assigned, redeclared or whose address is taken: a guard on one says nothing later
+	defined map[string]bool // the parameters, and names one `:=` declared: a second is another variable
 }
 
 func (t *tidier) note(n ast.Node) {
@@ -45,8 +49,13 @@ func (t *tidier) note(n ast.Node) {
 		}
 	case *ast.AssignStmt:
 		for _, l := range n.Lhs {
-			if s, ok := identText(l); ok && (n.Tok != token.DEFINE || !isTemp(s)) {
+			s, ok := identText(l)
+			switch {
+			case !ok || n.Tok == token.DEFINE && isTemp(s):
+			case n.Tok != token.DEFINE || t.defined[s]:
 				t.written[s] = true
+			default:
+				t.defined[s] = true
 			}
 		}
 	case *ast.ValueSpec:

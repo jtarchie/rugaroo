@@ -55,7 +55,7 @@ func (f *fctx) genIf(n parser.Node, pred parser.Node, then parser.Node, els pars
 	if els == nil && f.predicateTail(t) {
 		tThen.optArm = true // no else: the whole `if` is a `T?`, so this side is its truthiness (decision 567)
 	}
-	f.genBranch(then, tThen)
+	failed := f.genBranch(then, tThen)
 	var join []narrowInfo
 	if els == nil {
 		join = f.joinNarrowing(elseNarrow)
@@ -80,7 +80,10 @@ func (f *fctx) genIf(n parser.Node, pred parser.Node, then parser.Node, els pars
 		f.indent++
 		f.applyNarrow(elseNarrow)
 		f.c.markSureTake(pred, negate, e.Statements)
-		f.genBranch(e.Statements, t)
+		err := f.genBranch(e.Statements, t)
+		if err != nil && failed != nil && t.kind == tailAssign && f.inBranch > 0 {
+			panic(*failed) // `x = if a then ... else ... end` with no arm that compiles: the branch around it raises, as an assignment nothing reads would not lint
+		}
 		f.indent--
 		f.leaveBranch(saved, e.Statements)
 		f.closeBlock()

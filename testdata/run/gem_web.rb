@@ -12,6 +12,8 @@ require "payish"
 require "indiffish"
 require "headerish"
 require "smallish"
+require "countish"
+require "rodish"
 
 # routes and filters: a block's self is the app instance; helpers' defs are the class's own
 class Shop < Webish::App
@@ -148,3 +150,29 @@ p Mrg.opts(true), Mrg.opts({ img: 3, session: true })
 p Red.total(["ab", "c"]), Red.join(["ab", "c"]), Red.join([1, 2]), Red.join([]), Red.total([])
 p Meth.a(1, [2, 3], nil), Meth.b([1, 2]), Meth.c(["1", 2.5]), Meth.g(1, [2]), Meth.g
 p Meth.new.e([1, 2]), Meth.new.f([1], Meth.new)
+
+# methods that share a local of the class body, one of them changing it; a loop's local is each pass's own
+p Countish::Base::BOOT, Countish::Base.next_name("run"), Countish::Base.next_name("run"), Countish::Base.names_made
+p Countish::Base.lock_free?, Countish::Base.first_seen(:a), Countish::Base.first_seen(:b)
+p Countish::Base.swap, Countish::Base.scale(true), Countish::Base.scale(false), Countish::Base.swap
+p Countish::Base.hit_left, Countish::Base.hit_right, Countish::Base.left_hits, Countish::Base.right_hits
+
+# plugins: a file behind a computed require, a private method the plugin's module overrides in one app only
+class Dumped < Rodish::App
+  plugin :dump, "a 'b c'"
+end
+
+class Undumped < Rodish::App; end
+p Rodish::ALLOW, Rodish::CACHE_CONTROL, Dumped.opts[:words], Dumped.opts[:up].call("x"), Undumped.opts
+p Dumped.new.run([1]), Dumped.new.run("s"), Dumped.new.run(nil)
+begin
+  Dumped.new.run(3)
+rescue ArgumentError => e
+  puts e.message
+end
+begin
+  Undumped.new.run([1])
+rescue ArgumentError => e
+  puts e.message
+end
+p Rodish::App.pick(1), Rodish::App.pick(1, { a: 2 })

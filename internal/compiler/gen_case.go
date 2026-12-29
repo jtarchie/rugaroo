@@ -407,20 +407,24 @@ func (f *fctx) genTypeCase(n *parser.CaseNode, t tail) {
 // genBranch is an if/else branch's statements. In gem code a branch that does not compile (concurrent-ruby's
 // `if Concurrent.on_jruby?` body calling `java.util...`) raises NotImplementedError if reached, as a when arm does,
 // rather than costing its whole method (decision 251).
-func (f *fctx) genBranch(n parser.Node, t tail) {
+// It answers that error, nil when the branch compiled.
+func (f *fctx) genBranch(n parser.Node, t tail) *compileError {
 	if !f.branchLenient || n == nil { // the last resort of a gem method that otherwise does not compile
 		f.genStmts(n, t)
-		return
+		return nil
 	}
+	f.inBranch++
 	err := f.tryClean(func() { f.genStmts(n, t) })
+	f.inBranch--
 	if err != nil {
 		miss := goCall("panic", "", goCall("NewNotImplementedError", "", goCall("Ref", "", goCall("String", "", strLit("rugaroo: a branch does not compile: "+err.Error())))))
 		if t.kind == tailAssign && t.typ != nil && !isVoid(t.typ) { // were every branch a bare panic, the assignment's use would be dead code to go vet
 			f.assignTo(goExpr(t.target), f.coerceX(n, expr{x: miss, typ: TVoid{}, noreturn: true}, t.typ))
-			return
+			return err
 		}
 		f.exprStmt(miss)
 	}
+	return err
 }
 
 // genWhenArm is a type switch arm's statements. In gem code an arm that does not compile (one the subject's inferred type

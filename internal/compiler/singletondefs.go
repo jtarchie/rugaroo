@@ -116,19 +116,27 @@ func lowerDefaultWrites(n parser.Node) {
 				continue
 			}
 			st, ok := paren.Body.(*parser.StatementsNode)
-			if !ok || len(st.Body) != 1 {
+			if !ok || len(st.Body) == 0 {
 				continue
 			}
-			w, ok := st.Body[0].(*parser.LocalVariableWriteNode)
-			if !ok {
-				continue
+			omitted := func(w *parser.LocalVariableWriteNode, v parser.Node) parser.Node { // `w = v if <the argument was left out>`
+				loc := w.Location
+				call := &parser.CallNode{Location: loc, Name: omittedArg, Arguments: &parser.ArgumentsNode{Location: loc, Arguments: []parser.Node{
+					&parser.IntegerNode{Location: loc, Value: int64(len(d.Parameters.Requireds) + i)}}}}
+				return &parser.LocalVariableWriteNode{Location: loc, Name: w.Name, NameLoc: w.NameLoc, Value: &parser.IfNode{Location: loc, Predicate: call,
+					Statements: &parser.StatementsNode{Location: loc, Body: []parser.Node{v}}}}
 			}
-			loc := w.Location
-			st.Body[0] = w.Value
-			omitted := &parser.CallNode{Location: loc, Name: omittedArg, Arguments: &parser.ArgumentsNode{Location: loc, Arguments: []parser.Node{
-				&parser.IntegerNode{Location: loc, Value: int64(len(d.Parameters.Requireds) + i)}}}}
-			init = append(init, &parser.LocalVariableWriteNode{Location: loc, Name: w.Name, NameLoc: w.NameLoc, Value: &parser.IfNode{Location: loc, Predicate: omitted,
-				Statements: &parser.StatementsNode{Location: loc, Body: []parser.Node{&parser.LocalVariableReadNode{Location: loc, Name: opt.Name}}}}})
+			for len(st.Body) > 1 { // `opts = (positional = false; OPTS)`: a flag, then the value
+				w, ok := st.Body[0].(*parser.LocalVariableWriteNode)
+				if !ok || !literalDefault(w.Value) {
+					break
+				}
+				init, st.Body = append(init, omitted(w, w.Value)), st.Body[1:]
+			}
+			if w, ok := st.Body[0].(*parser.LocalVariableWriteNode); ok && len(st.Body) == 1 {
+				st.Body[0] = w.Value
+				init = append(init, omitted(w, &parser.LocalVariableReadNode{Location: w.Location, Name: opt.Name}))
+			}
 		}
 		if len(init) > 0 {
 			prependToBody(d, init...)

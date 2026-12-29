@@ -363,7 +363,7 @@ func (f *fctx) genRescueClause(rc *parser.RescueNode, t tail) {
 	f.rescues++
 	f.genStmts(rc.Statements, t)
 	f.rescues--
-	if !terminates(rc.Statements) {
+	if !terminates(rc.Statements) && !f.endsUnreachable() {
 		f.bareReturn()
 	}
 	f.indent--

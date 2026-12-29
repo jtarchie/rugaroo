@@ -37,8 +37,15 @@ func (c *Compiler) collectDefineMethods(ctx context.Context, entries []boot.Meth
 			blocks[e.Block] = c.passedBlockSite(e.Block)
 		}
 	}
+	siteOf := func(e boot.MethodInfo) *dmSite {
+		if e.Block != "" {
+			return blocks[e.Block]
+		}
+		return sites[boot.Loc{File: realPath(e.File), Line: e.Line}]
+	}
+	c.declareDMCells(ctx, entries, siteOf)
 	for _, e := range entries {
-		c.keepGoing(func() { c.collectDefineMethod(ctx, sites, blocks, e) })
+		c.keepGoing(func() { c.collectDefineMethod(ctx, siteOf(e), e) })
 	}
 }
 
@@ -95,12 +102,8 @@ func (c *Compiler) scopeInside(f *File, n parser.Node, scope []*Class) []*Class 
 	return scope
 }
 
-func (c *Compiler) collectDefineMethod(ctx context.Context, sites map[boot.Loc]*dmSite, blocks map[string]*dmSite, e boot.MethodInfo) {
+func (c *Compiler) collectDefineMethod(ctx context.Context, site *dmSite, e boot.MethodInfo) {
 	{
-		site := sites[boot.Loc{File: realPath(e.File), Line: e.Line}]
-		if e.Block != "" {
-			site = blocks[e.Block]
-		}
 		owner := c.classes[e.Owner]
 		if site == nil || owner == nil {
 			return // a site outside the closed world (sorbet-runtime's own), or an anonymous owner
@@ -120,6 +123,9 @@ func (c *Compiler) collectDefineMethod(ctx context.Context, sites map[boot.Loc]*
 			owner.singletonDefs = append(owner.singletonDefs, singletonDef{node: def, scope: site.scope, file: sf, booted: max(e.Seq, 1)})
 		default:
 			c.addDef(sf, owner, def, e.Private, site.scope)
+			if m := owner.Methods[e.Name]; m != nil {
+				m.bootMade = true
+			}
 		}
 	}
 }
@@ -176,7 +182,8 @@ func (c *Compiler) defineMethodSource(site *dmSite, e boot.MethodInfo) string {
 		b.WriteString("(" + f.text(bp.Parameters.Location) + ")")
 	}
 	b.WriteString("\n")
-	for _, name := range c.dmCaptures(site) {
+	edits, captured := c.cellEdits(site, e)
+	for _, name := range captured {
 		lit, ok := e.Captures[name]
 		if !ok {
 			c.errorf(f, site.call, "define_method %s captures %s, which boot could not record as plain data or a constant's element (decision 198)", e.Name, name)
@@ -187,32 +194,44 @@ func (c *Compiler) defineMethodSource(site *dmSite, e boot.MethodInfo) string {
 		b.WriteString(name + " = " + lit + "\n")
 	}
 	if blk.Body != nil {
-		b.WriteString(blockAsMethodBody(f, blk))
+		b.WriteString(blockAsMethodBody(f, blk, edits...))
 	}
 	b.WriteString("\nend\n")
 	return b.String()
 }
 
-// dmCaptures finds outer locals the block reads; a write is an error since baked-in copies can't share state.
-func (c *Compiler) dmCaptures(site *dmSite) []string {
-	var out []string
+// dmUse is one place a define_method block names a local of the scope around it.
+type dmUse struct {
+	name  string
+	node  parser.Node
+	write bool
+}
+
+// dmUses are those places, in source order.
+func dmUses(blk *parser.BlockNode) []dmUse {
+	var out []dmUse
 	var walk func(n parser.Node, nest uint32)
 	walk = func(n parser.Node, nest uint32) {
+		use := func(name string, depth uint32, write bool) {
+			if depth > nest {
+				out = append(out, dmUse{name: name, node: n, write: write})
+			}
+		}
 		switch n := n.(type) {
 		case nil:
 			return
 		case *parser.LocalVariableReadNode:
-			if n.Depth > nest && !slices.Contains(out, n.Name) {
-				out = append(out, n.Name)
-			}
+			use(n.Name, n.Depth, false)
 		case *parser.LocalVariableWriteNode:
-			if n.Depth > nest {
-				c.errorf(site.file, n, "define_method block assigns the captured local %s (decision 198)", n.Name)
-			}
+			use(n.Name, n.Depth, true)
 		case *parser.LocalVariableOperatorWriteNode:
-			if n.Depth > nest {
-				c.errorf(site.file, n, "define_method block assigns the captured local %s (decision 198)", n.Name)
-			}
+			use(n.Name, n.Depth, true)
+		case *parser.LocalVariableOrWriteNode:
+			use(n.Name, n.Depth, true)
+		case *parser.LocalVariableAndWriteNode:
+			use(n.Name, n.Depth, true)
+		case *parser.LocalVariableTargetNode:
+			use(n.Name, n.Depth, true)
 		case *parser.BlockNode, *parser.LambdaNode:
 			for _, ch := range n.CompactChildNodes() {
 				walk(ch, nest+1)
@@ -223,12 +242,114 @@ func (c *Compiler) dmCaptures(site *dmSite) []string {
 			walk(ch, nest)
 		}
 	}
-	walk(site.block.Body, 0)
+	walk(blk.Body, 0)
 	return out
 }
 
-// blockAsMethodBody is body's text with each `next` that leaves the block itself (not a nested one) as `return`.
-func blockAsMethodBody(f *File, blk *parser.BlockNode) string {
+// dmCaptures finds outer locals the block reads; a write is an error since baked-in copies can't share state.
+func (c *Compiler) dmCaptures(site *dmSite) []string {
+	var out []string
+	for _, u := range dmUses(site.block) {
+		if u.write {
+			c.errorf(site.file, u.node, "define_method block assigns the captured local %s (decision 198)", u.name)
+		}
+		if !slices.Contains(out, u.name) {
+			out = append(out, u.name)
+		}
+	}
+	return out
+}
+
+// dmMutex is how boot writes a Mutex a block captured.
+const dmMutex = "::Mutex.new"
+
+// declareDMCells makes a constant of each variable boot's define_method blocks share: one some block assigns, held in a
+// one-element Array (`CELL[0] = CELL.fetch(0) + 1`), or a Mutex, which is itself what they share. It starts with the value
+// it had when its first method was made: the program runs its load-time calls again (decision 611).
+func (c *Compiler) declareDMCells(ctx context.Context, entries []boot.MethodInfo, site func(boot.MethodInfo) *dmSite) {
+	shared := map[int]bool{}
+	for _, e := range entries {
+		if s := site(e); s != nil {
+			for _, u := range dmUses(s.block) {
+				if u.write || e.Captures[u.name] == dmMutex {
+					shared[e.Cells[u.name]] = true
+				}
+			}
+		}
+	}
+	c.dmCells = map[int]string{}
+	starts := map[int]string{}
+	for _, e := range entries {
+		s := site(e)
+		if s == nil || c.classes[e.Owner] == nil {
+			continue
+		}
+		for _, u := range dmUses(s.block) { // a local it does not name may not be assigned yet
+			name := u.name
+			id, lit := e.Cells[name], e.Captures[name]
+			if !shared[id] || lit == "" || strings.HasPrefix(lit, "proc@") {
+				continue
+			}
+			if c.dmCells[id] != "" {
+				if starts[id] != lit {
+					c.errorf(s.file, s.call, "define_method %s shares the local %s, which changed after an earlier method captured it (decision 611)", e.Name, name)
+				}
+				continue
+			}
+			konst := fmt.Sprintf("RUGAROO_CELL_%d", len(c.dmCells)+1)
+			c.dmCells[id], starts[id] = "::"+e.Owner+"::"+konst, lit
+			if lit != dmMutex {
+				lit = "[" + lit + "]"
+			}
+			c.collectBootEval(ctx, boot.EvalInfo{Kind: "const_set", Self: e.Owner, Source: konst + " = " + lit + "\n",
+				Caller: fmt.Sprintf("%s:%d", s.file.path, s.file.line(s.call.Location.StartOffset))})
+		}
+	}
+}
+
+// cellEdits writes a block's uses of the variables declareDMCells made constants of; the rest it reads are returned.
+func (c *Compiler) cellEdits(site *dmSite, e boot.MethodInfo) (edits []textEdit, rest []string) {
+	for _, u := range dmUses(site.block) {
+		cell := c.dmCells[e.Cells[u.name]]
+		if cell == "" {
+			if u.write {
+				c.errorf(site.file, u.node, "define_method block assigns the captured local %s, whose value boot could not record as plain data (decision 611)", u.name)
+			}
+			if !slices.Contains(rest, u.name) {
+				rest = append(rest, u.name)
+			}
+			continue
+		}
+		get := cell + ".fetch(0)"
+		if e.Captures[u.name] == dmMutex {
+			get = cell
+		}
+		// `x op= v` is `CELL[0] = CELL.fetch(0) op (v)`
+		opWrite := func(name, op, value parser.Location, sign string) {
+			end := parser.Location{StartOffset: value.StartOffset + value.Length}
+			edits = append(edits, textEdit{name, cell + "[0]"}, textEdit{op, "= " + get + " " + sign},
+				textEdit{parser.Location{StartOffset: value.StartOffset}, "("}, textEdit{end, ")"})
+		}
+		switch n := u.node.(type) {
+		case *parser.LocalVariableReadNode:
+			edits = append(edits, textEdit{n.Location, get})
+		case *parser.LocalVariableWriteNode:
+			edits = append(edits, textEdit{n.NameLoc, cell + "[0]"})
+		case *parser.LocalVariableOperatorWriteNode:
+			opWrite(n.NameLoc, n.BinaryOperatorLoc, n.Value.GetLocation(), n.BinaryOperator)
+		case *parser.LocalVariableOrWriteNode:
+			opWrite(n.NameLoc, n.OperatorLoc, n.Value.GetLocation(), "||")
+		case *parser.LocalVariableAndWriteNode:
+			opWrite(n.NameLoc, n.OperatorLoc, n.Value.GetLocation(), "&&")
+		case *parser.LocalVariableTargetNode:
+			edits = append(edits, textEdit{n.Location, cell + "[0]"})
+		}
+	}
+	return edits, rest
+}
+
+// blockAsMethodBody is body's text with each `next` that leaves the block itself (not a nested one) as `return`, and edits made.
+func blockAsMethodBody(f *File, blk *parser.BlockNode, edits ...textEdit) string {
 	body := blk.Body
 	loc := body.GetLocation()
 	if bn, ok := body.(*parser.BeginNode); ok { // a block with rescue: its implicit begin starts at the block's `do`
@@ -241,31 +362,20 @@ func blockAsMethodBody(f *File, blk *parser.BlockNode) string {
 		}
 		loc = parser.Location{StartOffset: from, Length: blk.ClosingLoc.StartOffset - from}
 	}
-	start := loc.StartOffset
-	text := []byte(f.text(loc))
-	var nexts []int
 	var walk func(n parser.Node)
 	walk = func(n parser.Node) {
 		switch n := n.(type) {
 		case nil, *parser.BlockNode, *parser.LambdaNode, *parser.DefNode:
 			return
 		case *parser.NextNode:
-			nexts = append(nexts, n.KeywordLoc.StartOffset-start)
+			edits = append(edits, textEdit{n.KeywordLoc, "return"})
 		}
 		for _, ch := range n.CompactChildNodes() {
 			walk(ch)
 		}
 	}
 	walk(body)
-	var b strings.Builder
-	prev := 0
-	for _, at := range nexts {
-		b.Write(text[prev:at])
-		b.WriteString("return")
-		prev = at + len("next")
-	}
-	b.Write(text[prev:])
-	return b.String()
+	return editText(f, loc, edits)
 }
 
 // markDefineMethods marks the define_method calls boot recorded before collect, so a class body can drop a statement
@@ -705,9 +815,83 @@ func defParamNamed(d *parser.DefNode, name string) bool {
 	return false
 }
 
+// sentCall is the method n calls and its arguments, `x.send(:name, ...)` as `x.name(...)`.
+func sentCall(n *parser.CallNode) (string, []parser.Node) {
+	args := callArgs(n)
+	if n.Name == "send" || n.Name == "__send__" || n.Name == "public_send" {
+		if len(args) > 0 {
+			if name, ok := symbolName(args[0]); ok {
+				return name, args[1:]
+			}
+		}
+	}
+	return n.Name, args
+}
+
+// collectBootAttrs declares the accessors a method's attr_* calls made at load, their names computed there (Roda's
+// `mod.send(:attr_reader, opt_name)`), and makes those calls, and the remove_method after them, no-ops (decision 612). It answers the methods it made: an alias record of one is done.
+func (c *Compiler) collectBootAttrs(ctx context.Context, entries []boot.AttrInfo) map[*Method]bool {
+	made := map[*Method]bool{}
+	at := map[boot.Loc][]boot.AttrInfo{}
+	for _, e := range entries {
+		k := boot.Loc{File: realPath(e.File), Line: e.Line}
+		at[k] = append(at[k], e)
+	}
+	for _, path := range slices.Sorted(maps.Keys(c.parsed)) {
+		f := c.parsed[path]
+		if !c.gemFile(f) {
+			continue
+		}
+		removed := map[boot.Loc]bool{}
+		computed := func(names []string, visit func(*parser.CallNode, boot.Loc)) {
+			anyNode(f.Root, func(n parser.Node) bool {
+				call, ok := n.(*parser.CallNode)
+				if !ok {
+					return false
+				}
+				if name, args := sentCall(call); !slices.Contains(names, name) || len(args) == 0 || allLiteralNames(args) {
+					return false
+				}
+				loc := call.Location
+				if call.MessageLoc != nil {
+					loc = *call.MessageLoc
+				}
+				visit(call, f.bootLoc(loc.StartOffset))
+				return false
+			})
+		}
+		computed([]string{"attr_reader", "attr_writer", "attr_accessor"}, func(call *parser.CallNode, loc boot.Loc) {
+			for _, e := range at[loc] {
+				c.dmSites[call] = true
+				if e.Removed != nil {
+					removed[boot.Loc{File: realPath(e.Removed.File), Line: e.Removed.Line}] = true
+				}
+				cls := c.classes[e.Owner]
+				if cls == nil || cls.Methods[e.Name] != nil {
+					continue
+				}
+				src := "def " + synthDefName + " = @" + e.Attr + "\n"
+				if ivar, writes := strings.CutSuffix(e.Attr, "="); writes {
+					src = "def " + synthDefName + "(value) = @" + ivar + " = value\n"
+				}
+				sf, def := c.synthDef(ctx, f, call, "attr "+e.Name, src, synthOpt{Origin: originSource, Pin: true})
+				def.Name = e.Name
+				c.addDef(sf, cls, def, e.Private, c.nestingOf(cls))
+				made[cls.Methods[e.Name]] = true
+			}
+		})
+		computed([]string{"remove_method"}, func(call *parser.CallNode, loc boot.Loc) {
+			if removed[loc] {
+				c.dmSites[call] = true
+			}
+		})
+	}
+	return made
+}
+
 // collectBootAliases declares the aliases boot's alias_method calls with a computed name made, and makes those calls
 // no-ops (decision 330): `%w[b i].each { |t| alias_method("convert_#{t}".to_sym, :convert_em) }` in a class body.
-func (c *Compiler) collectBootAliases(entries []boot.AliasInfo) {
+func (c *Compiler) collectBootAliases(entries []boot.AliasInfo, made map[*Method]bool) {
 	if len(entries) == 0 {
 		return
 	}
@@ -720,7 +904,10 @@ func (c *Compiler) collectBootAliases(entries []boot.AliasInfo) {
 		f := c.parsed[path]
 		anyNode(f.Root, func(n parser.Node) bool {
 			call, ok := n.(*parser.CallNode)
-			if !ok || call.Name != "alias_method" || call.Receiver != nil || allLiteralNames(callArgs(call)) {
+			if !ok {
+				return false
+			}
+			if name, args := sentCall(call); name != "alias_method" || allLiteralNames(args) {
 				return false
 			}
 			loc := call.Location
@@ -734,7 +921,7 @@ func (c *Compiler) collectBootAliases(entries []boot.AliasInfo) {
 			c.dmSites[call] = true
 			for _, e := range es {
 				// ponytail: a computed singleton alias stays a run-time NoMethodError; route it through singletonMisc when a gem needs one
-				if cls := c.classes[e.Owner]; cls != nil && !e.Singleton {
+				if cls := c.classes[e.Owner]; cls != nil && !e.Singleton && !made[cls.Methods[e.Name]] {
 					c.addAliasNamed(f, cls, call, e.Name, e.Old)
 				}
 			}
@@ -770,16 +957,33 @@ func (c *Compiler) collectBootIncludes(entries []boot.IncludeInfo) {
 			target = sites[boot.Loc{File: realPath(at.File), Line: at.Line}]
 		}
 		mod := c.classes[e.Module]
-		if target == nil || mod == nil || !mod.IsModule || target.IsModule || c.staticallyIncludes(target, mod) {
+		if target == nil || mod == nil || !mod.IsModule || target.IsModule {
 			continue
 		}
 		f := c.parsed[realPath(e.File)]
 		if f == nil {
 			continue // an include from outside the closed world (a gem rugaroo does not compile)
 		}
+		if e.Extend { // Roda's plugin: `extend(plugin::ClassMethods)`
+			if !c.extendsModule(target, mod) {
+				target.extends = append(target.extends, Include{ref: constRef{node: constPathNode(e.Module, parser.Location{}), file: f}, srcPos: srcPos{f, e.Line}})
+			}
+			continue
+		}
+		if c.staticallyIncludes(target, mod) {
+			continue
+		}
 		target.Includes = append(target.Includes, Include{ref: constRef{node: constPathNode(e.Module, parser.Location{}), file: f},
 			srcPos: srcPos{f, e.Line}, latent: true})
 	}
+}
+
+// extendsModule reports whether cls's own body (or an earlier boot record) extends mod, itself or through a module.
+func (c *Compiler) extendsModule(cls, mod *Class) bool {
+	return slices.ContainsFunc(cls.extends, func(ext Include) bool {
+		k, _ := c.lookupConst(ext.ref.file, ext.ref.node, ext.ref.scope)
+		return k == mod || k != nil && c.staticallyIncludes(k, mod)
+	})
 }
 
 // declareLatentIvars gives each class object with a latent include the ivar its include calls fill (after buildMetas).

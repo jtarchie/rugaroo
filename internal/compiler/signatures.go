@@ -797,7 +797,7 @@ func (c *Compiler) inheritSignature(m *Method) bool { //nolint:cyclop,gocognit /
 	m.inherited = e.M
 	m.TypeParams = e.M.TypeParams
 	for _, p := range e.M.Params {
-		m.Params = append(m.Params, Param{Name: p.Name, Type: subst(p.Type, e.Env), Default: p.Default, Rest: p.Rest, Keyword: p.Keyword, KwRest: p.KwRest, Post: p.Post, Want: subst(p.Want, e.Env), Pending: p.Pending})
+		m.Params = append(m.Params, Param{Name: p.Name, Type: c.hookParam(m, subst(p.Type, e.Env)), Default: p.Default, Rest: p.Rest, Keyword: p.Keyword, KwRest: p.KwRest, Post: p.Post, Want: subst(p.Want, e.Env), Pending: p.Pending})
 	}
 	if m.Node != nil && m.Node.Parameters != nil {
 		// its own defaults, not the parent's: rubocop-ast's `updated(type = nil, children = nil, properties = {})` over
@@ -838,6 +838,29 @@ func (c *Compiler) inheritSignature(m *Method) bool { //nolint:cyclop,gocognit /
 	m.Iterator = e.M.Iterator && (m.Kind != kindDef || !containsRescueClause(m.Node.Body))
 	c.bindParamNames(m)
 	return true
+}
+
+// hookParam is inherited parameter type t for a method boot's define_method made: a class the `inherited` hook rebuilt
+// for m's own class is that one. The block given to App.route takes an App::RodaRequest, with the methods App's plugins
+// added to it, where the method it overrides says Roda::RodaRequest (decision 612).
+func (c *Compiler) hookParam(m *Method, t Type) Type {
+	if !m.bootMade {
+		return t
+	}
+	return c.hookClassFor(m.Owner, t)
+}
+
+// hookClassFor is the class the `inherited` hook built for owner from t, t itself when it built none.
+func (c *Compiler) hookClassFor(owner *Class, t Type) Type {
+	tc, ok := t.(TClass)
+	if !ok {
+		return t
+	}
+	k := c.classes[owner.RubyName+"::"+tc.C.RubyName[strings.LastIndexByte(tc.C.RubyName, ':')+1:]]
+	if k == nil || !k.hookBuilt || !k.isSubclassOf(tc.C) {
+		return t
+	}
+	return TClass{C: k}
 }
 
 // inheritRet gives m its parent's return, or leaves a def's to inferRet: the inherited return stands only if the

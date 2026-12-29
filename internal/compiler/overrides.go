@@ -112,6 +112,21 @@ func (c *Class) includerDefines(name string, seen map[*Class]bool) bool {
 	return false
 }
 
+// includerInherits reports whether a class including module c has another name in its ancestors, another module's or a
+// superclass's: one of the two overrides the other (Roda's plugins, each a module over the base's private methods).
+func (c *Class) includerInherits(name string, seen map[*Class]bool) bool {
+	for _, inc := range c.includers {
+		if seen[inc] {
+			continue
+		}
+		seen[inc] = true
+		if slices.ContainsFunc(inc.ancestors(), func(k *Class) bool { return k != c && !k.universal && k.Methods[name] != nil }) || inc.includerInherits(name, seen) {
+			return true
+		}
+	}
+	return false
+}
+
 // kernelFnShadow reports a user def named like one of the prelude's private Kernel functions (`def self.rand(n)`):
 // the def keeps its own signature and is no override of Kernel's slot (decision 571).
 func (c *Compiler) kernelFnShadow(m, parent *Method) bool {
@@ -125,7 +140,7 @@ func kernelFn(m *Method) bool {
 		m.File != nil && m.File.isPrelude()
 }
 
-// staticPrivate: a private method no subclass overrides, called directly. One a subclass overrides still dispatches
+// staticPrivate: a private method no other in some class's ancestors overrides or is overridden by, called directly. One a subclass overrides still dispatches
 // on self, as MRI's (concurrent-ruby's private __initialize_atomic_fields__, which attr_atomic redefines per class;
 // decision 253).
 func staticPrivate(m *Method) bool {
@@ -146,7 +161,7 @@ func staticPrivate(m *Method) bool {
 }
 
 func staticPrivate0(m *Method) bool {
-	if m.Owner.descendantDefines(m.Name, true) || !m.Owner.universal && m.Owner.includerDefines(m.Name, map[*Class]bool{}) {
+	if m.Owner.descendantDefines(m.Name, true) || !m.Owner.universal && (m.Owner.includerDefines(m.Name, map[*Class]bool{}) || m.Owner.includerInherits(m.Name, map[*Class]bool{})) {
 		return false
 	}
 	if sup := m.Owner.Super; sup != nil { // an override of a dispatched private method: its slot

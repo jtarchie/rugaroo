@@ -491,7 +491,7 @@ func (f *fctx) bindBlockParams(n parser.Node, names blockParams, yields []Type) 
 
 // plainBlockParam: a gem's param a branch or nested write rebinds may take any class (gemish's `word = sym if ...`): untyped over its Go param.
 func (f *fctx) plainBlockParam(n parser.Node, name string, t Type, destructure *[]func()) string {
-	if !f.lenient() || isAny(t) || !blockWritesParam(n, name) {
+	if !f.lenient() || isAny(t) || !blockWritesParam(n, name) || f.writesKeepType(n, name, t) {
 		return f.blockParam(name, t).goName
 	}
 	p := f.newTmp()
@@ -500,6 +500,48 @@ func (f *fctx) plainBlockParam(n parser.Node, name string, t Type, destructure *
 		f.varDecl(v.goName, "any", f.coerceX(n, expr{x: goExpr(p), typ: t}, TAny{}))
 	})
 	return p
+}
+
+// writesKeepType: each write of n's block param name is `name = v`, v a call on name itself that is a t again
+// (`value = value.downcase if lower`), so the param keeps its type.
+func (f *fctx) writesKeepType(n parser.Node, name string, t Type) bool {
+	call, ok := n.(*parser.CallNode)
+	if !ok {
+		return false
+	}
+	blk, ok := call.Block.(*parser.BlockNode)
+	if !ok || blk.Body == nil {
+		return false
+	}
+	var values []parser.Node
+	if anyNode(blk.Body, func(x parser.Node) bool {
+		p := localNamePtr(x)
+		if _, read := x.(*parser.LocalVariableReadNode); read || p == nil || *p != name {
+			return false
+		}
+		w, plain := x.(*parser.LocalVariableWriteNode)
+		if !plain {
+			return true
+		}
+		v, isCall := w.Value.(*parser.CallNode)
+		if !isCall || v.Arguments != nil || v.Block != nil || !isLocalRead(v.Receiver, name) {
+			return true
+		}
+		values = append(values, v)
+		return false
+	}) {
+		return false
+	}
+	return f.attempt(func() {
+		f.probe(func() {
+			f.blockParam(name, t)
+			for _, v := range values {
+				if e := f.genExpr(v, nil); !typeEq(e.typ, t) {
+					f.errorf(v, "%s is a %s", name, e.typ)
+				}
+			}
+		})
+	}) == nil
 }
 
 // blockWritesParam: the block of call n writes its param name, after renameReassignedParams took the top-level writes.
@@ -745,7 +787,10 @@ func (f *fctx) genClosure(n parser.Node, block parser.Node, sig *BlockSig, env m
 	}
 	bindParams := func() ([]string, func()) {
 		f.binParams, f.viewSplat = bin, f.windowSplat(block)
-		defer func() { f.binParams, f.viewSplat = false, false }()
+		if b, ok := block.(*parser.BlockNode); ok && f.armBlock.block == b {
+			f.armParams = f.armBlock.params
+		}
+		defer func() { f.binParams, f.viewSplat, f.armParams = false, false, nil }()
 		return f.bindClosureParams(n, names, params, sig.Rest)
 	}
 	gen := func(t tail) {
@@ -872,7 +917,10 @@ func (f *fctx) genClosure(n parser.Node, block parser.Node, sig *BlockSig, env m
 // param is a Go `...E`, which its `*name` holds as an Array (decision 152).
 func (f *fctx) bindClosureParams(n parser.Node, names blockParams, params []Type, rest bool) ([]string, func()) {
 	if rest && len(params) == 1 && !names.hasRest() {
-		return f.bindFromRest(names, params[0])
+		return f.bindFromRest(n, names, params[0])
+	}
+	if arm := f.armParams; arm != nil && !rest && len(names) <= len(params) && !names.hasTuple() && !names.hasRest() {
+		return f.bindNarrowed(n, names, params, arm)
 	}
 	k, lead, extra := len(params), names, blockParams(nil)
 	restName := ""
@@ -920,17 +968,35 @@ func (f *fctx) bindClosureParams(n parser.Node, names blockParams, params []Type
 
 // bindFromRest binds `|a, b|` for a block the method calls as `{ (*T) -> R }`: each name is that argument, or nil
 // (T's zero value) past the ones passed.
-func (f *fctx) bindFromRest(names blockParams, et Type) ([]string, func()) {
+func (f *fctx) bindFromRest(n parser.Node, names blockParams, et Type) ([]string, func()) {
+	arm := f.armParams
 	rp := f.newTmp()
 	return []string{rp + " ..." + f.c.goType(et)}, func() {
 		if _, untyped := et.(TAny); untyped && len(names) > 1 {
 			f.assignTo(goExpr(rp), goCall("rbAutoSplat", "", goExpr(rp))) // a proc of two or more params splats a lone Array, as MRI's (decision 302)
 		}
 		for i, nm := range names {
-			f.bindBlockParam(nm.Name, expr{x: goCall("rbArgAt", "", goExpr(rp), intLit(strconv.Itoa(i))), typ: et})
+			f.bindBlockParam(nm.Name, f.armParam(n, expr{x: goCall("rbArgAt", "", goExpr(rp), intLit(strconv.Itoa(i))), typ: et}, i, arm))
 		}
 		if len(names) == 0 {
 			f.discardStmt(goIdentOr(rp))
+		}
+	}
+}
+
+// bindNarrowed binds a block's names to the types its call gives them (arm), each checked against the Go param's.
+func (f *fctx) bindNarrowed(n parser.Node, names blockParams, params, arm []Type) ([]string, func()) {
+	ps, tmps := make([]string, len(params)), make([]string, len(params))
+	for i, p := range params {
+		tmps[i] = "_"
+		if i < len(names) {
+			tmps[i] = f.newTmp()
+		}
+		ps[i] = tmps[i] + " " + f.c.goType(p)
+	}
+	return ps, func() {
+		for i, nm := range names {
+			f.bindBlockParam(nm.Name, f.armParam(n, expr{x: goExpr(tmps[i]), typ: params[i]}, i, arm))
 		}
 	}
 }

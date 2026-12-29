@@ -144,7 +144,13 @@ func (c *Compiler) declareAnon(ctx context.Context, f *File, call *parser.CallNo
 	if len(args) == 1 {
 		sup := args[0]
 		switch a := sup.(type) {
-		case *parser.ConstantReadNode, *parser.ConstantPathNode:
+		case *parser.ConstantReadNode:
+		case *parser.ConstantPathNode:
+			if isSelfNode(a.Parent) && len(scope) > 0 && scope[len(scope)-1].IsModule { // Roda's inherited: expandInherited writes a class per subclass
+				if k, _ := c.lookupConst(f, a, scope); k == nil {
+					c.errorf(f, a, "Class.new's superclass %s is another class for each class that extends %s (decision 604)", f.text(a.Location), scope[len(scope)-1].RubyName)
+				}
+			}
 		case *parser.ClassVariableReadNode: // `Class.new(@@global_strainer)`: the class that cvar's own Class.new literal made (decision 331)
 			hidden := c.cvarAnonClass(a.Name, scope)
 			if hidden == nil {

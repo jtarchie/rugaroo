@@ -204,11 +204,38 @@ func (c *Compiler) scanRequires(ctx context.Context, sources []Source) (libs []s
 		sc.parsed[path] = uf
 		sc.walk(uf)
 	}
+	sc.walkComputed()
 	err = sc.spinelFFI()
 	if err != nil {
 		return nil, nil, err
 	}
 	return sc.libs, sc.parsed, nil
+}
+
+// walkComputed walks the files boot loaded behind a gem's computed requires (loadComputedRequires): the libraries they
+// name (Roda's json plugin's `require 'json'`) load before any user file, as any other's.
+func (sc *requireScan) walkComputed() {
+	for len(sc.computed) > 0 { // a file walked here may add its own
+		prefix := sc.computed[0]
+		sc.computed = sc.computed[1:]
+		for _, path := range sc.c.bootOrder {
+			if sc.seen[path] || !sc.c.underPrefix(path, prefix) {
+				continue
+			}
+			sc.seen[path] = true
+			src, err := sc.c.readUser(path)
+			if err != nil {
+				continue // the collect pass reports it
+			}
+			uf, err := sc.c.parseSource(sc.ctx, path, src)
+			if err != nil {
+				panic(compileError{msg: err.Error()})
+			}
+			uf.path = path
+			sc.parsed[path] = uf
+			sc.walk(uf)
+		}
+	}
 }
 
 // spinelFFI reads Spinel ffi_* forms as the gem's (decision 375) unless the program defines an ffi_* method MRI would call.
@@ -250,12 +277,13 @@ func (sc *requireScan) spinelFFI() error {
 
 // requireScan is scanRequires' state: the files parsed so far by real path, and the lib names found in order.
 type requireScan struct {
-	c      *Compiler
-	ctx    context.Context //nolint:containedctx // a short-lived walker
-	parsed map[string]*File
-	seen   map[string]bool // real paths walked, and "lib:name" for libs found
-	libs   []string
-	top    bool // at a file's top level (not inside a method): a computed require there is an error
+	c        *Compiler
+	ctx      context.Context //nolint:containedctx // a short-lived walker
+	parsed   map[string]*File
+	seen     map[string]bool // real paths walked, and "lib:name" for libs found
+	libs     []string
+	computed []string // the prefixes of gem files' computed requires
+	top      bool     // at a file's top level (not inside a method): a computed require there is an error
 }
 
 func (sc *requireScan) walk(f *File) {
@@ -365,6 +393,9 @@ func (sc *requireScan) require(f *File, call *parser.CallNode, top bool) {
 		str, _ = args[0].(*parser.StringNode)
 	}
 	if str == nil {
+		if prefix := computedRequire(call); prefix != "" && sc.c.gemFile(f) {
+			sc.computed = append(sc.computed, prefix)
+		}
 		if top && !sc.c.methodRequiresRuntime { // decision 197: the trace compiled in what a computed require loads
 			sc.c.errorf(f, call, "%s needs a string literal: rugaroo loads libraries at compile time", call.Name)
 		}

@@ -14,6 +14,7 @@ import (
 
 // Class is a Ruby class or module.
 type Class struct {
+	hookBuilt      bool   // an `inherited` hook built it for the class it is nested in (expandInherited)
 	Name           string // Go identifier: "Resty_Actions_Show"
 	RubyName       string // constant path: "Resty::Actions::Show"
 	IsModule       bool
@@ -224,6 +225,7 @@ type Method struct {
 	forwardAll   bool   // `def f(...)`: its signature is its forwarding target's (resolveForwarding)
 	resolved     bool
 	inherited    *Method // signature source for unannotated overrides
+	bootMade     bool    // a define_method boot ran made it (decision 198)
 	retTentative bool    // inheritSignature left Ret to inferRet: the inherited return stands only if the body's returns fit it (decision 564)
 	ownRet       bool    // retTentative, and the body's returns did not fit: relinkOverrides gives it its own Go name
 	inheritedRet Type    // that inherited return

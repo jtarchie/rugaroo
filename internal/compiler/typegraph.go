@@ -617,13 +617,17 @@ func (g *typeGraph) bindBlockSelf(m, callee *Method, n *parser.CallNode) func() 
 	if callee.Block == nil || callee.Block.Self == nil || callee.Block.SelfPending != "" || mentionsVar(callee.Block.Self) {
 		return func() {}
 	}
-	recv := g.self(m)
-	if n.Receiver != nil {
-		recv = g.eval(m, n.Receiver)
-	}
 	saved := g.blkSelf
-	g.blkSelf = blockSelfAt(callee, recv)
+	g.blkSelf = blockSelfAt(callee, g.receiver(m, n))
 	return func() { g.blkSelf = saved }
+}
+
+// receiver is the type call n is made on: self when it names none.
+func (g *typeGraph) receiver(m *Method, n *parser.CallNode) Type {
+	if n.Receiver == nil {
+		return g.self(m)
+	}
+	return g.eval(m, n.Receiver)
 }
 
 func (g *typeGraph) gap(n parser.Node) Type {
@@ -1601,7 +1605,7 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 		return t // `xs.each_with_index` without a block: an Enumerator of what the block would take
 	}
 	ret := e.M.Ret
-	if at := g.armRet(e.M, positional(n, args)); at != nil {
+	if at, _, ok := g.arm(e.M, callArgs(n), positional(n, args)); ok {
 		ret = at
 	}
 	if ret == nil {
@@ -1757,13 +1761,7 @@ func (g *typeGraph) invoke(m, callee *Method, args []Type, n *parser.CallNode) T
 		unshadow := func() {}
 		if bp := g.blockParams(b.Parameters); bp != nil {
 			unshadow = g.shadow(bp.Requireds)
-			for i, r := range bp.Requireds {
-				if rp, ok := r.(*parser.RequiredParameterNode); ok {
-					if t := g.read(yieldSlot(callee, i)); t != nil {
-						g.flow(g.localSlot(m, rp.Name), t)
-					}
-				}
-			}
+			g.flowBlockParams(m, callee, args, n, bp)
 		}
 		unflow := g.flowBlock(m, b.Location.StartOffset)
 		unbind := g.bindBlockSelf(m, callee, n)
@@ -1792,6 +1790,28 @@ func (g *typeGraph) invoke(m, callee *Method, args []Type, n *parser.CallNode) T
 		g.last = "return of a program method: " + g.whyAny[retSlot(callee)]
 	}
 	return t
+}
+
+// flowBlockParams gives a literal block's parameters what its call passes them: the types the call's overload or the
+// receiver's own classes fix, else what callee yields.
+func (g *typeGraph) flowBlockParams(m, callee *Method, args []Type, n *parser.CallNode, bp *parser.ParametersNode) {
+	_, fixed, _ := g.arm(callee, callArgs(n), args)
+	if fixed == nil && callee.Block != nil && callee.Block.Self != nil && callee.Block.SelfPending == "" {
+		fixed = g.c.blockParamsAt(callee, g.receiver(m, n))
+	}
+	for i, r := range bp.Requireds {
+		rp, ok := r.(*parser.RequiredParameterNode)
+		if !ok {
+			continue
+		}
+		if i < len(fixed) {
+			g.flow(g.localSlot(m, rp.Name), fixed[i])
+			continue
+		}
+		if t := g.read(yieldSlot(callee, i)); t != nil {
+			g.flow(g.localSlot(m, rp.Name), t)
+		}
+	}
 }
 
 // flowArgs binds positional arguments as Ruby does: the leading parameters, then the post ones from the end, the rest
@@ -2773,7 +2793,7 @@ func intrinsic(g *typeGraph, n *parser.CallNode, recv Type) (Type, bool) {
 		return recv, true
 	case "to_proc":
 		if tc, ok := recv.(TClass); ok && tc.C.RubyName == "Symbol" {
-			return TFunc{Proc: true, Ret: TAny{}}, true
+			return TFunc{Proc: true, Params: []Type{TAny{}}, Rest: true, Ret: TAny{}}, true
 		}
 	}
 	return nil, false
@@ -3007,41 +3027,34 @@ func (g *typeGraph) setInInit(cls *Class, name string) bool {
 	return found
 }
 
-// armRet is the return of the first of m's overloads its arguments fit, by count and each argument's class; nil when
-// m has none or none fits. ponytail: literal-value arms (decision 12) are matched by class only.
-func (g *typeGraph) armRet(m *Method, args []Type) (t Type) {
-	argc := len(args)
+// arm is the overload of m a call takes, by armOf's rule on the types solved so far, with its return and what it gives
+// the call's block; ok is false when m has none, none fits, or an argument is not typed yet.
+// ponytail: literal-value arms (decision 12) are matched by class only.
+func (g *typeGraph) arm(m *Method, args []parser.Node, types []Type) (ret Type, block []Type, ok bool) {
+	if len(m.arms) == 0 {
+		return nil, nil, false
+	}
 	defer func() {
 		if recoverGraph(recover()) { // resolveType reports an unknown name as a compile error
-			t = nil
+			ret, block, ok = nil, nil, false
 		}
 	}()
-	sc := typeScope{class: m.Owner, lex: m.Scope, srcPos: srcPos{m.File, m.Line}}
-	for _, arm := range m.arms {
-		req := 0
-		for _, p := range arm.Params {
-			if !p.Optional {
-				req++
-			}
+	known := true
+	arm, sc := g.c.armOf(m, args, func(i int, t rbs.Type, sc typeScope) bool {
+		pt := g.c.resolveType(t, sc)
+		if i >= len(types) || types[i] == nil || !complete(types[i]) || holdsAny(types[i]) {
+			known = known && i < len(types) && isAny(types[i])
+			return !takesAny(m.arms[len(m.arms)-1])
 		}
-		if argc < req || argc > len(arm.Params) {
-			continue
-		}
-		sc.methodTPs = arm.TypeParams
-		fitsAll := true
-		for i, a := range args {
-			pt := g.c.resolveType(arm.Params[i].Type, sc)
-			if a != nil && complete(a) && !holdsAny(a) && !mentionsVar(pt) && !isAny(pt) && !fits(a, pt) {
-				fitsAll = false
-				break
-			}
-		}
-		if !fitsAll {
-			continue
-		}
-		return g.c.resolveType(arm.Return, sc)
+		return mentionsVar(pt) || isAny(pt) || fits(types[i], pt)
+	})
+	if arm == nil {
+		return nil, nil, false
 	}
-	return nil
+	if known {
+		block = g.c.armBlockParams(m, arm, sc)
+	}
+	return g.c.resolveType(arm.Return, sc), block, true
 }
 
 // twin is twinFor after the `@self` form the receiver's type picks (`compact` on an Array[T?] is `__compact_opt`), by

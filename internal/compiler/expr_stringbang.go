@@ -730,8 +730,12 @@ func (f *fctx) freshAppend(n *parser.CallNode) (expr, bool) {
 	return expr{x: methodCall(leaf("String"), "Op_plus", xOf(acc), f.coerceX(arg, a, str)), typ: str}, true
 }
 
-// freshString: call returns a String no other reference holds, as MRI's do: `x.to_s` on a non-String, `s.dup`, `+s`.
+// freshString: call returns a String no other reference holds, as MRI's do: `x.to_s` on a non-String, `s.dup`, `+s`,
+// and a String's `tr`, `strip`, ... (Roda's `value.tr('-', '_').upcase!`).
 func (f *fctx) freshString(call *parser.CallNode) bool {
+	if call.Receiver != nil && freshStrCalls[call.Name] && isClass(f.probeType(call.Receiver, nil), "String") {
+		return true
+	}
 	if call.Receiver == nil || call.Block != nil || len(callArgs(call)) > 0 {
 		return false
 	}

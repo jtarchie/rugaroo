@@ -24,7 +24,7 @@ type textEdit struct {
 
 // editText is f's text of loc with edits, which do not overlap, applied.
 func editText(f *File, loc parser.Location, edits []textEdit) string {
-	slices.SortFunc(edits, func(a, b textEdit) int { return a.loc.StartOffset - b.loc.StartOffset })
+	slices.SortStableFunc(edits, func(a, b textEdit) int { return a.loc.StartOffset - b.loc.StartOffset })
 	var b strings.Builder
 	at := loc.StartOffset
 	for _, e := range edits {
@@ -60,16 +60,16 @@ func (c *Compiler) superChain(cls *Class) []*Class {
 	return out
 }
 
-// singletonInChain is the class method name cls answers and the class defining it, nil when no program class does.
-func (c *Compiler) singletonInChain(cls *Class, name string) (*Class, *singletonDef) {
+// singletonInChain is the class method name cls answers, nil when no program class defines it.
+func (c *Compiler) singletonInChain(cls *Class, name string) *singletonDef {
 	for _, k := range c.superChain(cls) {
 		for i := len(k.singletonDefs) - 1; i >= 0; i-- {
 			if k.singletonDefs[i].node.Name == name {
-				return k, &k.singletonDefs[i]
+				return &k.singletonDefs[i]
 			}
 		}
 	}
-	return nil, nil
+	return nil
 }
 
 // macroClassNew is the `Class.new(K, &block)` or `Class.new(K) do ... end` that is all of def's body, and whether the
@@ -98,7 +98,7 @@ func (c *Compiler) expandClassMacro(f *File, recv *Class, n *parser.CallNode, na
 	if !ok || f.isPrelude() || outerLocal(blk.Body) != "" {
 		return "", false
 	}
-	_, d := c.singletonInChain(recv, n.Name)
+	d := c.singletonInChain(recv, n.Name)
 	if d == nil || !c.gemFile(d.file) {
 		return "", false
 	}
@@ -353,7 +353,7 @@ func (c *Compiler) mixinMacro(f *File, cls *Class, n *parser.CallNode) ([]parser
 	if n.Receiver != nil || f.isPrelude() {
 		return nil, false
 	}
-	_, d := c.singletonInChain(cls, n.Name)
+	d := c.singletonInChain(cls, n.Name)
 	if d == nil || !c.gemFile(d.file) || d.node.Parameters == nil {
 		return nil, false
 	}
@@ -457,19 +457,26 @@ func (c *Compiler) collectMacroClass(ctx context.Context, f *File, n *parser.Cal
 	return sf
 }
 
-// inheritedMacro is what a gem's `inherited(sub)` hook builds for each subclass: `v = Class.new(K)`, class methods given
-// to v by define_singleton_method, and `sub.const_set(:N, v)` (Mustermann's Translator).
+// inheritedMacro is what a gem's `inherited(sub)` hook builds for each subclass (Mustermann's Translator, Roda).
 type inheritedMacro struct {
-	owner    *Class
-	def      singletonDef
+	file     *File
+	scope    []*Class
 	sub      string // the hook's parameter
-	sup      string // K, from the top
-	name     string // N
-	defs     []*parser.CallNode
+	classes  []*hookClass
 	consumed []parser.Node
 }
 
-// expandInherited gives cls, just declared, the class its superclass's hook builds for it, as `class N < K ... end` in
+// hookClass is one of them: `v = Class.new(K)`, what is done to v (class methods by define_singleton_method, `v.a = x`),
+// and `sub.const_set(:N, v)`.
+type hookClass struct {
+	local string
+	sup   parser.Node // K, which `self::K` makes the superclass's own
+	name  string      // N
+	defs  []*parser.CallNode
+	sets  []*parser.CallNode
+}
+
+// expandInherited gives cls, just declared, the classes its superclass's hook builds for it, as `class N < K ... end` in
 // its body, and takes those statements out of the hook (decision 604).
 func (c *Compiler) expandInherited(ctx context.Context, f *File, n *parser.ClassNode, cls *Class, scope []*Class) {
 	if f.isPrelude() || cls.superRef == nil {
@@ -481,27 +488,69 @@ func (c *Compiler) expandInherited(ctx context.Context, f *File, n *parser.Class
 		return
 	}
 	var src strings.Builder
-	fmt.Fprintf(&src, "class %s < %s\n", m.name, m.sup)
-	for _, call := range m.defs {
-		name, _ := symbolName(callArgs(call)[0])
-		blk, _ := call.Block.(*parser.BlockNode)
-		var edits []textEdit
-		anyNode(blk.Body, func(x parser.Node) bool {
-			if r, ok := x.(*parser.LocalVariableReadNode); ok && r.Name == m.sub {
-				edits = append(edits, textEdit{r.Location, "::" + cls.RubyName})
-			}
-			return false
-		})
-		fmt.Fprintf(&src, "def self.%s\n%s\nend\n", name, editText(m.def.file, blk.Body.GetLocation(), edits))
+	for _, k := range m.classes {
+		from := c.hookSuper(m, k, sup)
+		if from == nil {
+			c.errorf(m.file, k.sup, "inherited: no class %s for %s", m.file.text(k.sup.GetLocation()), cls.RubyName)
+		}
+		fmt.Fprintf(&src, "class %s < ::%s\n", k.name, from.RubyName)
+		for _, call := range k.defs {
+			name, _ := symbolName(callArgs(call)[0])
+			blk, _ := call.Block.(*parser.BlockNode)
+			fmt.Fprintf(&src, "def self.%s\n%s\nend\n", name, c.hookText(m, blk.Body, cls))
+		}
+		for _, call := range k.sets {
+			fmt.Fprintf(&src, "self.%s = %s\n", strings.TrimSuffix(call.Name, "="), c.hookText(m, callArgs(call)[0], cls))
+		}
+		src.WriteString("end\n")
 	}
-	src.WriteString("end\n")
 	sf := c.synthFile(ctx, f, n, "inherited", src.String(), synthOpt{Origin: originSource, Pin: true})
-	k, ok := sf.Root.Statements.Body[0].(*parser.ClassNode)
-	if !ok {
-		c.errorf(f, n, "generated source has %T where a class belongs", sf.Root.Statements.Body[0])
-	}
 	c.loadMacroFile(f, &parser.CallNode{Location: n.Location}, sf)
-	c.collectClass(ctx, sf, k, scope)
+	for _, st := range sf.Root.Statements.Body {
+		k, ok := st.(*parser.ClassNode)
+		if !ok {
+			c.errorf(f, n, "generated source has %T where a class belongs", st)
+		}
+		c.collectClass(ctx, sf, k, scope)
+	}
+	for _, k := range m.classes {
+		if made := c.classes[cls.RubyName+"::"+k.name]; made != nil {
+			made.hookBuilt = true
+		}
+	}
+}
+
+// hookSuper is the class k is built from for a subclass of sup.
+func (c *Compiler) hookSuper(m *inheritedMacro, k *hookClass, sup *Class) *Class {
+	if p, ok := k.sup.(*parser.ConstantPathNode); ok && isSelfNode(p.Parent) {
+		for _, anc := range c.superChain(sup) {
+			if own := c.classes[anc.RubyName+"::"+*p.Name]; own != nil {
+				return own
+			}
+		}
+		return nil
+	}
+	cls, _ := c.lookupConst(m.file, k.sup, m.scope)
+	return cls
+}
+
+// hookText is n's text where cls stands for the hook's parameter and each constant is written from the top.
+func (c *Compiler) hookText(m *inheritedMacro, n parser.Node, cls *Class) string {
+	var edits []textEdit
+	anyNode(n, func(x parser.Node) bool {
+		switch x := x.(type) {
+		case *parser.LocalVariableReadNode:
+			if x.Name == m.sub {
+				edits = append(edits, textEdit{x.Location, "::" + cls.RubyName})
+			}
+		case *parser.ConstantReadNode:
+			if k, _ := c.lookupConst(m.file, x, m.scope); k != nil {
+				edits = append(edits, textEdit{x.Location, "::" + k.RubyName})
+			}
+		}
+		return false
+	})
+	return editText(m.file, n.GetLocation(), edits)
 }
 
 // macroLoad runs a synthesized file's class body at a place in the file its macro is called from.
@@ -517,79 +566,139 @@ func (c *Compiler) loadMacroFile(f *File, at *parser.CallNode, sf *File) {
 	c.macroLoads = append(c.macroLoads, macroLoad{from: f, load: &loadFile{call: at, file: sf}})
 }
 
+// inheritedHook is the `inherited` sup's subclasses run: a class method in its chain, or a method of a module one of
+// those classes extends.
+func (c *Compiler) inheritedHook(sup *Class) (node **parser.DefNode, f *File, scope []*Class) {
+	for _, k := range c.superChain(sup) {
+		for i := len(k.singletonDefs) - 1; i >= 0; i-- {
+			if d := &k.singletonDefs[i]; d.node.Name == "inherited" {
+				return &d.node, d.file, d.scope
+			}
+		}
+		for _, ext := range slices.Backward(k.extends) {
+			mod, _ := c.lookupConst(ext.ref.file, ext.ref.node, ext.ref.scope)
+			if mod == nil {
+				continue
+			}
+			if m := mod.Methods["inherited"]; m != nil {
+				return &m.Node, m.File, m.Scope
+			}
+		}
+	}
+	return nil, nil, nil
+}
+
 // inheritedMacroOf is the class-building hook sup's subclasses run, nil when it has none; its statements leave the hook
 // the first time.
 func (c *Compiler) inheritedMacroOf(sup *Class) *inheritedMacro {
-	owner, d := c.singletonInChain(sup, "inherited")
-	if d == nil || !c.gemFile(d.file) {
+	node, f, scope := c.inheritedHook(sup)
+	if node == nil || !c.gemFile(f) {
 		return nil
 	}
-	if m, ok := c.inheritedMacros[owner]; ok {
+	if m, ok := c.inheritedMacros[*node]; ok {
 		return m
 	}
 	if c.inheritedMacros == nil {
-		c.inheritedMacros = map[*Class]*inheritedMacro{}
+		c.inheritedMacros = map[*parser.DefNode]*inheritedMacro{}
 	}
-	m := c.readInheritedMacro(owner, *d)
-	c.inheritedMacros[owner] = m
+	m := c.readInheritedMacro(*node, f, scope)
 	if m != nil {
-		body, _ := d.node.Body.(*parser.StatementsNode)
-		st, def := *body, *d.node
+		body, _ := (*node).Body.(*parser.StatementsNode)
+		st, def := *body, **node
 		st.Body = slices.DeleteFunc(slices.Clone(body.Body), func(n parser.Node) bool { return slices.Contains(m.consumed, n) })
 		def.Body = &st
-		d.node = &def
+		*node = &def
+	}
+	c.inheritedMacros[*node] = m
+	return m
+}
+
+func (c *Compiler) readInheritedMacro(def *parser.DefNode, f *File, scope []*Class) *inheritedMacro {
+	body, ok := def.Body.(*parser.StatementsNode)
+	if !ok || def.Parameters == nil || len(def.Parameters.Requireds) != 1 {
+		return nil
+	}
+	p, ok := def.Parameters.Requireds[0].(*parser.RequiredParameterNode)
+	if !ok {
+		return nil
+	}
+	m := &inheritedMacro{file: f, scope: scope, sub: p.Name}
+	for _, st := range body.Body {
+		if w, ok := st.(*parser.LocalVariableWriteNode); ok {
+			call, isModule := anonClassCall(w.Value)
+			if call != nil && !isModule && call.Block == nil && len(callArgs(call)) == 1 {
+				m.classes = append(m.classes, &hookClass{local: w.Name, sup: callArgs(call)[0]})
+				m.consumed = append(m.consumed, st)
+				continue
+			}
+		}
+		if call, ok := st.(*parser.CallNode); ok && call.Name == "const_set" && isLocalRead(call.Receiver, m.sub) && len(callArgs(call)) == 2 {
+			made, isModule := anonClassCall(callArgs(call)[1]) // `sub.const_set(:N, Class.new(K))`, no local between
+			name, named := symbolName(callArgs(call)[0])
+			if made != nil && !isModule && made.Block == nil && len(callArgs(made)) == 1 && named {
+				m.classes = append(m.classes, &hookClass{name: name, sup: callArgs(made)[0]})
+				m.consumed = append(m.consumed, st)
+				continue
+			}
+		}
+		for _, k := range m.classes {
+			if !anyNode(st, func(n parser.Node) bool { return isLocalRead(n, k.local) }) {
+				continue
+			}
+			if !c.readHookUse(m, k, st) {
+				return nil // the class is used some other way
+			}
+			m.consumed = append(m.consumed, st)
+			break
+		}
+	}
+	if len(m.classes) == 0 || slices.ContainsFunc(m.classes, func(k *hookClass) bool { return k.name == "" }) {
+		return nil
 	}
 	return m
 }
 
-func (c *Compiler) readInheritedMacro(owner *Class, d singletonDef) *inheritedMacro {
-	body, ok := d.node.Body.(*parser.StatementsNode)
-	if !ok || d.node.Parameters == nil || len(d.node.Parameters.Requireds) != 1 {
-		return nil
-	}
-	p, ok := d.node.Parameters.Requireds[0].(*parser.RequiredParameterNode)
+// readHookUse takes one statement about k's class into k; false when it is none of the forms a class statement has.
+func (c *Compiler) readHookUse(m *inheritedMacro, k *hookClass, st parser.Node) bool {
+	call, ok := st.(*parser.CallNode)
 	if !ok {
-		return nil
+		return false
 	}
-	m := &inheritedMacro{owner: owner, def: d, sub: p.Name}
-	local := ""
-	reads := func(n parser.Node, name string) bool {
-		r, ok := n.(*parser.LocalVariableReadNode)
-		return ok && r.Name == name
+	args := callArgs(call)
+	switch {
+	case call.Name == "define_singleton_method" && isLocalRead(call.Receiver, k.local) && len(args) == 1 && c.ownsBlock(call, m.sub):
+		k.defs = append(k.defs, call)
+	case call.Name == "const_set" && isLocalRead(call.Receiver, m.sub) && len(args) == 2 && isLocalRead(args[1], k.local):
+		k.name, _ = symbolName(args[0])
+	case strings.HasSuffix(call.Name, "=") && isIdentMethod(strings.TrimSuffix(call.Name, "=")) && isLocalRead(call.Receiver, k.local) && len(args) == 1 && c.hookValue(m, args[0]):
+		k.sets = append(k.sets, call)
+	default:
+		return false
 	}
-	for _, st := range body.Body {
-		if w, ok := st.(*parser.LocalVariableWriteNode); ok && local == "" {
-			call, isModule := anonClassCall(w.Value)
-			if call == nil || isModule || call.Block != nil || len(callArgs(call)) != 1 {
-				continue
-			}
-			k, _ := c.lookupConst(d.file, callArgs(call)[0], d.scope)
-			if k == nil {
-				return nil
-			}
-			local, m.sup, m.consumed = w.Name, "::"+k.RubyName, append(m.consumed, st)
-			continue
+	return true
+}
+
+// hookValue reports a value the class statement can compute: the subclass, a class, a literal, or a call on one of them.
+func (c *Compiler) hookValue(m *inheritedMacro, n parser.Node) bool {
+	return !anyNode(n, func(x parser.Node) bool {
+		switch x := x.(type) {
+		case *parser.LocalVariableReadNode:
+			return x.Name != m.sub
+		case *parser.ConstantReadNode:
+			k, _ := c.lookupConst(m.file, x, m.scope)
+			return k == nil
+		case *parser.CallNode:
+			return x.Receiver == nil || x.Block != nil
+		case *parser.SymbolNode, *parser.StringNode, *parser.IntegerNode, *parser.NilNode, *parser.TrueNode, *parser.FalseNode, *parser.ArgumentsNode:
+			return false
 		}
-		call, ok := st.(*parser.CallNode)
-		var args []parser.Node
-		if ok {
-			args = callArgs(call)
-		}
-		switch {
-		case local == "" || !anyNode(st, func(n parser.Node) bool { return reads(n, local) }):
-		case ok && call.Name == "define_singleton_method" && reads(call.Receiver, local) && len(args) == 1 && c.ownsBlock(call, m.sub):
-			m.defs, m.consumed = append(m.defs, call), append(m.consumed, st)
-		case ok && call.Name == "const_set" && reads(call.Receiver, m.sub) && len(args) == 2 && reads(args[1], local):
-			m.name, _ = symbolName(args[0])
-			m.consumed = append(m.consumed, st)
-		default:
-			return nil // the class is used some other way
-		}
-	}
-	if m.name == "" {
-		return nil
-	}
-	return m
+		return true
+	})
+}
+
+func isLocalRead(n parser.Node, name string) bool {
+	r, ok := n.(*parser.LocalVariableReadNode)
+	return ok && r.Name == name
 }
 
 // ownsBlock reports a define_singleton_method with a literal name and a parameterless literal block that reads no

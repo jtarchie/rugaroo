@@ -109,6 +109,9 @@ type fctx struct {
 	wrap             *wrapFrame  // the innermost begin wrapper
 	retryFlag        string      // set by `retry` in the rescue clauses being generated
 	declBin          bool        // declareAssign's value is a binary String: declareLocal leaves the local's bin state to it
+	armBlock         armBlock    // the literal block being passed to a method with overloads (decision 612)
+	inBranch         int         // the gem branches around this code that raise if it does not compile (genBranch)
+	armParams        []Type      // armBlock's types, while that block's parameters are bound
 	instBlock        instBlock   // the literal block being passed to a `[self: instance]` one (decision 603)
 	binNext          bool        // the next closure is a `@binary block` method's: its String params are binary (decision 352)
 	binParams        bool        // binding that closure's params
@@ -606,6 +609,10 @@ func (t tail) recordFrom(n parser.Node, ty Type) {
 // applyTail finishes a value-producing statement in tail position.
 func (f *fctx) applyTail(n parser.Node, e expr, t tail) {
 	if e.noreturn {
+		if live := liveStringEval(e.x); live != nil && t.kind == tailNone {
+			f.exprStmt(live)
+			return
+		}
 		f.exprStmt(nodeOf(e))
 		return
 	}

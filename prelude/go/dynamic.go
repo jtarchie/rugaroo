@@ -248,3 +248,8 @@ func rbPublicMethodCheck(name string, recv any, public Boolean) {
 		panic(NewNameError(Ref(String("method '" + name + "' for class '" + rbClassName(recv) + "' is private"))))
 	}
 }
+
+// rbNoStringEval raises for a gem's eval of a String built at run time (decision 301); it never returns.
+func rbNoStringEval(msg string) any {
+	panic(NewNotImplementedError(Ref(String(msg))))
+}

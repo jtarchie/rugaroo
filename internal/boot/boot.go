@@ -33,6 +33,7 @@ type Manifest struct {
 	Classes        []ClassInfo             `json:"classes"`
 	DefineMethods  []MethodInfo            `json:"define_methods"`
 	Aliases        []AliasInfo             `json:"aliases"`  // each alias_method boot ran (decision 330)
+	Attrs          []AttrInfo              `json:"attrs"`    // each accessor an attr_* call left (decision 612)
 	Includes       []IncludeInfo           `json:"includes"` // each module an include call added during boot (decision 331)
 	Evals          []EvalInfo              `json:"evals"`
 	Autoloads      []AutoloadInfo          `json:"autoloads"`
@@ -76,12 +77,24 @@ type AliasInfo struct {
 	Loc              // the alias_method call
 }
 
+// AttrInfo is an accessor an attr_* call made: Attr is the name it was given (`x`, `x=`), Name the one it is left under
+// once aliases and removals ran, Removed where remove_method took Attr away.
+type AttrInfo struct {
+	Owner   string `json:"owner"`
+	Name    string `json:"name"`
+	Attr    string `json:"attr"`
+	Private bool   `json:"private"`
+	Removed *Loc   `json:"removed"`
+	Loc            // the attr_* call
+}
+
 // IncludeInfo is one module an include call added during boot: to the class Owner names, or (anonymous) the one the
 // Class.new call at Site ("path:line") made; File and Line are the include call's.
 type IncludeInfo struct {
 	Owner  string `json:"owner"`
 	Site   string `json:"site"`
 	Module string `json:"module"`
+	Extend bool   `json:"extend,omitempty"` // `extend`: added to the class object
 	Loc           // the include call
 }
 
@@ -132,6 +145,7 @@ type MethodInfo struct {
 	Private        bool              `json:"private"`
 	ModuleFunction bool              `json:"module_function"`    // also a singleton method (module_function scope)
 	Captures       map[string]string `json:"captures,omitempty"` // the caller's plain-data locals, as Ruby literals (decision 198)
+	Cells          map[string]int    `json:"cells,omitempty"`    // each captured variable's number: methods with one number share it (decision 611)
 	Block          string            `json:"block,omitempty"`    // "path:line" of the block a `define_method(name, &blk)` passed; Captures are its own (decision 603)
 	Seq            int               `json:"seq,omitempty"`      // when boot made it, among define_method calls and evals
 }

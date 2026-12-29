@@ -1,0 +1,6 @@
+# The roda gem ships no signatures; this is what an example's `rbs validate` needs (the compiler reads sig/gems/roda).
+class Roda
+  def self.plugin: (Symbol, *untyped) -> void
+  def self.route: () { (untyped) [self: Roda] -> untyped } -> void
+  def self.call: (Hash[String, untyped]) -> untyped
+end

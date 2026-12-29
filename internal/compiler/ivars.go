@@ -217,6 +217,7 @@ func (c *Compiler) coIncludedIvar(mod *Class, name string, t Type, f *File, line
 // A local the body binds once to a literal names the ivar itself: a define_method's baked-in capture (ruby-macho's
 // def_mask_reader, decision 325).
 func (c *Compiler) declareComputedIvars() {
+	c.declareBootIvars()
 	for _, cls := range c.classList {
 		for _, m := range cls.MethodList {
 			if m.Node == nil || m.File == nil || !c.gemFile(m.File) {
@@ -241,6 +242,48 @@ func (c *Compiler) declareComputedIvars() {
 				}
 				return false
 			})
+		}
+	}
+}
+
+// declareBootIvars declares, untyped, the class-level ivars boot left under a prefix some gem method sets on another
+// object by a computed name (`@roda_class.instance_variable_set(:"@opt_#{k}", v)`, Roda's options; decision 612).
+func (c *Compiler) declareBootIvars() {
+	if len(c.bootState) == 0 {
+		return
+	}
+	var prefixes []string
+	for _, f := range c.files {
+		if !c.gemFile(f) {
+			continue
+		}
+		anyNode(f.Root, func(n parser.Node) bool {
+			call, ok := n.(*parser.CallNode)
+			if !ok || call.Name != "instance_variable_set" || call.Receiver == nil || len(callArgs(call)) != 2 {
+				return false
+			}
+			var parts []parser.Node
+			switch name := callArgs(call)[0].(type) {
+			case *parser.InterpolatedSymbolNode:
+				parts = name.Parts
+			case *parser.InterpolatedStringNode:
+				parts = name.Parts
+			}
+			if len(parts) > 0 {
+				if lit, ok := parts[0].(*parser.StringNode); ok && len(lit.Unescaped.Value) > 1 && lit.Unescaped.Value[0] == '@' {
+					prefixes = append(prefixes, lit.Unescaped.Value)
+				}
+			}
+			return false
+		})
+	}
+	for _, s := range c.bootState {
+		cls := c.classes[s.Owner]
+		if cls == nil || cls.meta == nil || !slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(s.Ivar, p) }) {
+			continue
+		}
+		if c.findIvar(cls.meta, s.Ivar) == nil {
+			c.declareIvar(cls.meta, s.Ivar, TAny{}, cls.File, cls.Line)
 		}
 	}
 }

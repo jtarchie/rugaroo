@@ -261,11 +261,13 @@ type bootFacts struct {
 	dmSites          map[*parser.CallNode]bool             // define_method calls boot recorded: no-ops at run time (decision 198)
 	dmDefined        map[*parser.CallNode]bool             // the define_method calls boot's methods became defs from
 	valueCalls       map[string]int                        // names of calls whose value is used, 2 with a block (callValueUsed)
+	bootState        []boot.ClassStateInfo                 // every class-level ivar boot left
+	dmCells          map[int]string                        // the constant each variable define_method blocks share became (decision 611)
 	gemEvals         []boot.EvalInfo                       // a plain (not traced) compile's boot evals not collected yet (collectGemEvals, decision 603)
 	macroLoads       []macroLoad                           // where each class a macro made has its class body run (decision 604)
 	reboundProcs     map[parser.Node]bool                  // Proc literals that become a method's body (decision 603)
 	isaOwners        []*Class                              // isaClasses' answer
-	inheritedMacros  map[*Class]*inheritedMacro            // per class with an inherited hook, the class it builds for each subclass, or nil (decision 604)
+	inheritedMacros  map[*parser.DefNode]*inheritedMacro   // per `inherited` hook, the classes it builds for each subclass, or nil (decision 604)
 	gemDepth         int                                   // how many gem files loadUserFile is inside
 	smSites          map[*parser.CallNode]*parser.CallNode // a gem's run-time define_singleton_method: the call recording it (decision 324)
 	bootBranches     map[branchKey]boot.BranchInfo         // each if/unless boot ran, by where it starts (decision 201)
@@ -281,6 +283,8 @@ type bootFacts struct {
 	bootLoadPath     []string                              // $LOAD_PATH as boot left it, nil without a boot (decision 301)
 	booted           bool                                  // a boot snapshot ran: a gem autoload it did not resolve is never reached (decision 175)
 	bootLoaded       map[string]bool                       // real paths of the files boot loaded
+	bootOrder        []string                              // the same, in the order their loads finished
+	computedRequires []computedSite                        // gem requires of a computed name (loadComputedRequires)
 	nestedRequired   map[string]bool                       // real paths a gem file requires inside a block or method, compiled in (loadNestedRequires)
 	bootStructs      map[string][]boot.StructProp          // each T::Struct's props boot saw (decision 241)
 }
@@ -999,6 +1003,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.noNilDefer, c.nilDeferUsed, opts.nilDeferred = opts.noNilDefer, &opts.nilDeferred, false
 	c.loadPreludeGo()
 	c.srcCache = opts.fileCache()
+	c.noteBootLoaded(opts.boot)
 	libs, parsed, perr := c.scanRequires(ctx, sources)
 	if perr != nil {
 		return nil, perr
@@ -1010,14 +1015,13 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	var dms []boot.MethodInfo
 	if opts.boot != nil {
 		c.booted = true
-		dms = opts.boot.DefineMethods
+		dms, c.bootState = opts.boot.DefineMethods, opts.boot.ClassState
 		c.indexBootBranches(opts.boot.Branches)
 		c.branchReads = opts.bootReads()
 		c.bootConstClasses = opts.boot.ConstClasses
 		c.bootDelegators = parseDelegators(opts.boot.Delegators)
 		c.bootLoadPath = opts.boot.LoadPath
 		c.bootStructs = opts.boot.Structs
-		c.noteBootLoaded(opts.boot.LoadOrder)
 		if !opts.mainLast {
 			c.gemEvals = opts.boot.Evals
 		}
@@ -1051,7 +1055,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.collectDefineMethods(ctx, dms)
 	c.collectSingletonSlots(ctx, opts.boot)
 	if opts.boot != nil {
-		c.collectBootAliases(opts.boot.Aliases)
+		c.collectBootAliases(opts.boot.Aliases, c.collectBootAttrs(ctx, opts.boot.Attrs))
 		c.collectBootIncludes(opts.boot.Includes)
 	}
 	c.collectSingletonTemplates(ctx)
@@ -1632,6 +1636,7 @@ func (c *Compiler) loadUserFile(ctx context.Context, target string, src []byte) 
 	if gem {
 		c.gemDepth--
 		if c.gemDepth == 0 { // the gem a user file requires is in: what its load evaluated comes before the user's next statement
+			c.loadComputedRequires(ctx, uf)
 			c.collectGemEvals(ctx, false)
 		}
 	}
@@ -1646,10 +1651,15 @@ func (c *Compiler) markRequired(uf *File) {
 	c.required[uf] = true
 }
 
-func (c *Compiler) noteBootLoaded(files []string) {
-	c.bootLoaded = make(map[string]bool, len(files))
-	for _, p := range files {
-		c.bootLoaded[c.real(p)] = true
+func (c *Compiler) noteBootLoaded(b *boot.Manifest) {
+	if b == nil {
+		return
+	}
+	c.bootLoaded = make(map[string]bool, len(b.LoadOrder))
+	for _, p := range b.LoadOrder {
+		p = c.real(p)
+		c.bootLoaded[p] = true
+		c.bootOrder = append(c.bootOrder, p)
 	}
 }
 
@@ -1664,6 +1674,10 @@ func (c *Compiler) loadNestedRequires(ctx context.Context, uf *File) {
 	walkNode(uf.Root, func(n parser.Node) (bool, bool) {
 		call, ok := n.(*parser.CallNode)
 		if !ok {
+			return false, true
+		}
+		if prefix := computedRequire(call); prefix != "" {
+			c.computedRequires = append(c.computedRequires, computedSite{prefix, call})
 			return false, true
 		}
 		target := c.nestedTarget(uf, call)
@@ -1684,6 +1698,63 @@ func (c *Compiler) loadNestedRequires(ctx context.Context, uf *File) {
 			}
 		}
 		return false, true
+	})
+}
+
+// computedSite is a gem's require of a name it builds behind a literal prefix.
+type computedSite struct {
+	prefix string
+	call   *parser.CallNode
+}
+
+// computedRequire is the prefix of `require "roda/plugins/#{name}"`, "" for any other call.
+func computedRequire(n *parser.CallNode) string {
+	if n.Receiver != nil || n.Name != "require" {
+		return ""
+	}
+	str, ok := firstArg(callArgs(n)).(*parser.InterpolatedStringNode)
+	if !ok || len(str.Parts) == 0 {
+		return ""
+	}
+	lit, ok := str.Parts[0].(*parser.StringNode)
+	if !ok || !strings.Contains(lit.Unescaped.Value, "/") {
+		return ""
+	}
+	return lit.Unescaped.Value
+}
+
+// loadComputedRequires compiles in the files boot loaded under the prefix of a computed require of the gem uf just
+// loaded (Roda's plugins, which the user's class body names after it), in boot's order; the require itself checks its
+// name against them at run time (rbRequireComputed, decision 612).
+func (c *Compiler) loadComputedRequires(ctx context.Context, uf *File) {
+	for _, path := range c.bootOrder {
+		if c.loaded[path] {
+			continue
+		}
+		for _, site := range c.computedRequires { // a file loaded here may add its own
+			if !c.underPrefix(path, site.prefix) {
+				continue
+			}
+			src, err := os.ReadFile(path) //nolint:gosec,nolintlint // a file boot loaded, in a gem's lib directory
+			if err != nil {
+				panic(compileError{msg: err.Error()})
+			}
+			c.gemDepth++ // one of the gem's own files, not a gem a user file requires
+			nf := c.loadUserFile(ctx, path, src)
+			c.gemDepth--
+			if nf != nil {
+				c.addMainStmt(uf, &loadFile{call: site.call, file: nf})
+			}
+			break
+		}
+	}
+}
+
+// underPrefix reports whether path is a gem file whose require name starts with prefix.
+func (c *Compiler) underPrefix(path, prefix string) bool {
+	return slices.ContainsFunc(c.gemDirs, func(dir string) bool {
+		rel, err := filepath.Rel(c.real(dir), path)
+		return err == nil && strings.HasPrefix(filepath.ToSlash(rel), prefix)
 	})
 }
 

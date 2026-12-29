@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -50,18 +51,41 @@ func (f *fctx) blockSelf(n parser.Node) Type {
 	return b.Self
 }
 
-// blockSelfAt is the self of a block given to m on recv: m's `[self: C]`, and for `[self: instance]` of a class method the
-// class it is called on, so a route block in `class App < Sinatra::Base` sees App's own methods (decision 603).
+// blockSelfAt is the self of a block given to m on recv: m's `[self: C]`, and for `[self: instance]` of a class method, or
+// of a module the class extends, the class it is called on, so a route block in `class App < Sinatra::Base` sees App's own methods (decision 603).
 func blockSelfAt(m *Method, recv Type) Type {
 	self := m.Block.Self
 	rc, ok := recv.(TClass)
-	if !ok || m.sig == nil || m.sig.Block == nil || m.Owner == nil || m.Owner.metaOf == nil || rc.C.metaOf == nil {
+	if !ok || m.sig == nil || m.sig.Block == nil || m.Owner == nil || rc.C.metaOf == nil {
 		return self
 	}
-	if _, inst := m.sig.Block.Self.(rbs.Instance); !inst || !rc.C.metaOf.isSubclassOf(m.Owner.metaOf) {
+	if _, inst := m.sig.Block.Self.(rbs.Instance); !inst {
 		return self
+	}
+	if m.Owner.metaOf != nil && !rc.C.metaOf.isSubclassOf(m.Owner.metaOf) || m.Owner.metaOf == nil && (!m.Owner.IsModule || !rc.C.isSubclassOf(m.Owner)) {
+		return self // neither a class method nor an extended module's
 	}
 	return TClass{C: rc.C.metaOf}
+}
+
+// blockParamsAt are the types a `[self: instance]` block given to m on recv takes: m's own, but a class the `inherited`
+// hook rebuilt for recv is recv's (App.route's request is an App::RodaRequest, with the methods App's plugins added to
+// it; decision 612). nil when none is.
+func (c *Compiler) blockParamsAt(m *Method, recv Type) []Type {
+	self, ok := blockSelfAt(m, recv).(TClass)
+	if !ok || typeEq(self, m.Block.Self) {
+		return nil
+	}
+	out, own := slices.Clone(m.Block.Params), false
+	for i, p := range out {
+		if t := c.hookClassFor(self.C, p); !typeEq(t, p) {
+			out[i], own = t, true
+		}
+	}
+	if !own {
+		return nil
+	}
+	return out
 }
 
 // forwardIter passes the method's own block on to an iterator:

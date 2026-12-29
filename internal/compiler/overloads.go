@@ -9,37 +9,92 @@ import (
 	"github.com/rugaroo-ruby/rugaroo/internal/rbs"
 )
 
-// armRet is the return type of the first of m's `.rbs` overloads the
-// call's arguments fit (decision 12): by count, then each argument's class,
-// then the literal value of a literal or constant argument against a
-// literal type.
-func (f *fctx) armRet(n parser.Node, m *Method, args []parser.Node) Type {
+// armOf is the first of m's overloads a call takes: by count, then as fit says of each argument. An arm that takes any
+// arguments (`*untyped`) takes a splat's too. nil when none does.
+func (c *Compiler) armOf(m *Method, args []parser.Node, fit func(i int, t rbs.Type, sc typeScope) bool) (*rbs.MethodType, typeScope) {
 	sc := typeScope{class: m.Owner, lex: m.Scope, srcPos: srcPos{m.File, m.Line}}
+	splat := slices.ContainsFunc(args, isSplat)
 arms:
 	for _, arm := range m.arms {
+		sc.methodTPs = arm.TypeParams
+		if takesAny(arm) {
+			return arm, sc
+		}
 		req := 0
 		for _, p := range arm.Params {
 			if !p.Optional {
 				req++
 			}
 		}
-		if len(args) < req || len(args) > len(arm.Params) {
+		if splat || len(args) < req || len(args) > len(arm.Params) {
 			continue
 		}
-		sc.methodTPs = arm.TypeParams
-		for i, a := range args {
-			if !f.argFits(a, arm.Params[i].Type, sc) {
+		for i := range args {
+			if !fit(i, arm.Params[i].Type, sc) {
 				continue arms
 			}
 		}
-		return f.c.resolveType(arm.Return, sc)
+		return arm, sc
 	}
-	arms := make([]string, len(m.arms))
-	for i, a := range m.arms {
-		arms[i] = a.String()
+	return nil, sc
+}
+
+// takesAny is an arm `(*untyped) ...`: the signature its method is compiled with, where the others only say more about
+// some calls (decision 612).
+func takesAny(arm *rbs.MethodType) bool {
+	if len(arm.Params) != 1 || arm.Params[0].Kind != rbs.ParamRest || len(arm.TypeParams) > 0 {
+		return false
 	}
-	f.errorf(n, "no signature of %s matches this call: %s", m.Name, strings.Join(arms, " | "))
-	return nil
+	_, untyped := arm.Params[0].Type.(rbs.Untyped)
+	return untyped
+}
+
+// armBlock is a literal block and the parameter types its call's overload arm gives it.
+type armBlock struct {
+	block  *parser.BlockNode
+	params []Type
+}
+
+// callArm picks the `.rbs` overload a call takes (decision 12): its return type, and its block's parameter types
+// (decision 612).
+func (f *fctx) callArm(n parser.Node, m *Method, args []parser.Node, block parser.Node) (Type, armBlock) {
+	arm, sc := f.c.armOf(m, args, func(i int, t rbs.Type, sc typeScope) bool { return f.argFits(args[i], t, sc) })
+	if arm == nil {
+		arms := make([]string, len(m.arms))
+		for i, a := range m.arms {
+			arms[i] = a.String()
+		}
+		f.errorf(n, "no signature of %s matches this call: %s", m.Name, strings.Join(arms, " | "))
+	}
+	b, _ := block.(*parser.BlockNode)
+	return f.c.resolveType(arm.Return, sc), armBlock{b, f.c.armBlockParams(m, arm, sc)}
+}
+
+// armBlockParams are the types arm says its block is given, nil when they are its method's own.
+func (c *Compiler) armBlockParams(m *Method, arm *rbs.MethodType, sc typeScope) []Type {
+	if arm.Block == nil || !takesAny(m.arms[len(m.arms)-1]) {
+		return nil
+	}
+	var out []Type
+	for _, p := range arm.Block.Params {
+		if p.Kind != rbs.ParamPositional {
+			return nil
+		}
+		out = append(out, c.resolveType(p.Type, sc))
+	}
+	return out
+}
+
+// armParam is e, one of the values a block was called with, as the type its call's arm gives it, checked here: the gem
+// decides at run time what it passes.
+func (f *fctx) armParam(n parser.Node, e expr, i int, params []Type) expr {
+	if i >= len(params) || typeEq(e.typ, params[i]) || isAny(params[i]) {
+		return e
+	}
+	if isOpt(params[i]) {
+		return expr{x: f.coerceX(n, e, params[i]), typ: params[i]}
+	}
+	return expr{x: callOf(&ast.IndexExpr{X: leaf("rbAs"), Index: f.c.goTypeX(params[i])}, xOf(e), strLit(params[i].String())), typ: params[i]}
 }
 
 // argFits reports whether argument a may be passed as an arm's parameter of type t.

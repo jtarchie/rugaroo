@@ -200,7 +200,7 @@ func (c *Compiler) classBodyCall(f *File, n *parser.CallNode, scope []*Class, lo
 		c.errorf(f, n, "unsupported call in class body: %s", n.Name)
 	}
 	if n.Receiver == nil && c.gemFile(f) && len(scope) > 0 && !scope[len(scope)-1].escapes {
-		_, d := c.singletonInChain(scope[len(scope)-1], n.Name)
+		d := c.singletonInChain(scope[len(scope)-1], n.Name)
 		scope[len(scope)-1].escapes = d != nil && passesSelf(d.node.Body)
 	}
 	c.addClassStmt(f, n, scope)

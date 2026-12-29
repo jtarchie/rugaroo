@@ -1,0 +1,78 @@
+# Vendored RBS for the part of roda 3.111 an app reaches (docs/design.md decisions 160, 612). A route block's parameters
+# are what its matchers capture: `r.on "users", Integer do |id|` is given an Integer. The last arm is any other list.
+class Roda
+  attr_reader request: RodaRequest
+  attr_reader response: RodaResponse
+
+  module RodaPlugins
+    module Base
+      module ClassMethods
+        def route: () ?{ (Roda::RodaRequest) [self: instance] -> untyped } -> untyped
+      end
+
+      module InstanceMethods
+        @_request: Roda::RodaRequest
+        @_response: Roda::RodaResponse
+
+        def initialize: (Hash[String, untyped]) -> void
+        def _roda_main_route: (Roda::RodaRequest) -> untyped
+        def _roda_run_main_route: (Roda::RodaRequest) -> untyped
+        def env: () -> Hash[String, untyped]
+      end
+
+      module RequestMethods
+        @captures: Array[untyped]
+        @remaining_path: String
+        @env: Hash[String, untyped]
+
+        def on: (singleton(Integer)) ?{ (Integer) -> untyped } -> untyped
+              | (singleton(String)) ?{ (String) -> untyped } -> untyped
+              | (Symbol) ?{ (String) -> untyped } -> untyped
+              | (String, singleton(Integer)) ?{ (Integer) -> untyped } -> untyped
+              | (String, singleton(Integer), singleton(Integer)) ?{ (Integer, Integer) -> untyped } -> untyped
+              | (String, singleton(String)) ?{ (String) -> untyped } -> untyped
+              | (String, Symbol) ?{ (String) -> untyped } -> untyped
+              | (String) ?{ () -> untyped } -> untyped
+              | () ?{ () -> untyped } -> untyped
+              | (*untyped) ?{ (*untyped) -> untyped } -> untyped
+
+        def is: (singleton(Integer)) ?{ (Integer) -> untyped } -> untyped
+              | (singleton(String)) ?{ (String) -> untyped } -> untyped
+              | (Symbol) ?{ (String) -> untyped } -> untyped
+              | (String, singleton(Integer)) ?{ (Integer) -> untyped } -> untyped
+              | (String, singleton(Integer), singleton(Integer)) ?{ (Integer, Integer) -> untyped } -> untyped
+              | (String, singleton(String)) ?{ (String) -> untyped } -> untyped
+              | (String, Symbol) ?{ (String) -> untyped } -> untyped
+              | (String) ?{ () -> untyped } -> untyped
+              | () ?{ () -> untyped } -> untyped
+              | (*untyped) ?{ (*untyped) -> untyped } -> untyped
+
+        def get: (singleton(Integer)) ?{ (Integer) -> untyped } -> untyped
+               | (singleton(String)) ?{ (String) -> untyped } -> untyped
+               | (Symbol) ?{ (String) -> untyped } -> untyped
+               | (String, singleton(Integer)) ?{ (Integer) -> untyped } -> untyped
+               | (String, singleton(Integer), singleton(Integer)) ?{ (Integer, Integer) -> untyped } -> untyped
+               | (String, singleton(String)) ?{ (String) -> untyped } -> untyped
+               | (String, Symbol) ?{ (String) -> untyped } -> untyped
+               | (String) ?{ () -> untyped } -> untyped
+               | () ?{ () -> untyped } -> untyped
+               | (*untyped) ?{ (*untyped) -> untyped } -> untyped
+
+        def post: (singleton(Integer)) ?{ (Integer) -> untyped } -> untyped
+                | (singleton(String)) ?{ (String) -> untyped } -> untyped
+                | (Symbol) ?{ (String) -> untyped } -> untyped
+                | (String, singleton(Integer)) ?{ (Integer) -> untyped } -> untyped
+                | (String, singleton(Integer), singleton(Integer)) ?{ (Integer, Integer) -> untyped } -> untyped
+                | (String, singleton(String)) ?{ (String) -> untyped } -> untyped
+                | (String, Symbol) ?{ (String) -> untyped } -> untyped
+                | (String) ?{ () -> untyped } -> untyped
+                | () ?{ () -> untyped } -> untyped
+                | (*untyped) ?{ (*untyped) -> untyped } -> untyped
+
+        def root: () ?{ () -> untyped } -> untyped
+        def response: () -> Roda::RodaResponse
+        def remaining_path: () -> String
+      end
+    end
+  end
+end

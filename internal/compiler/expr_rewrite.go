@@ -426,6 +426,8 @@ func (f *fctx) symbolToProc(n *parser.CallNode, expected Type) (expr, bool) {
 		return expr{x: goCall("Ref", "", goExpr(f.symbolProcAny(sym.Unescaped.Value))), typ: ft}, true
 	case ok && ft.Proc:
 		return f.genLambda(n, &parser.BlockArgumentNode{Location: n.Location, Expression: sym}, nil, ft), true
+	case f.lenient(): // nothing says what it is given (Roda's `@opt_json_serializer || :to_json.to_proc`)
+		return expr{x: goCall("Ref", "", goExpr(f.symbolProcAny(sym.Unescaped.Value))), typ: TFunc{Params: []Type{TAny{}}, Ret: TAny{}, Proc: true, Rest: true}}, true
 	}
 	return expr{}, false
 }

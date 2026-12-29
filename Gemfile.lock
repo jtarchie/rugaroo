@@ -81,6 +81,8 @@ GEM
       drb
       forwardable
       ipaddr
+    roda (3.111.0)
+      rack
     rss (0.3.3)
       rexml
     sidekiq (8.1.8)
@@ -153,6 +155,7 @@ DEPENDENCIES
   redis-client (= 0.31.0)
   resolv-replace (~> 0.1.1)
   rinda (~> 0.2.0)
+  roda (~> 3.111)
   rss (~> 0.3.2)
   sidekiq (= 8.1.8)
   sinatra (~> 4.2)
@@ -212,6 +215,7 @@ CHECKSUMS
   resolv-replace (0.1.1) sha256=473519b05a0189452034f950f0e0af7fa745b2657ab3db85402953ac6beb688f
   rexml (3.4.4) sha256=19e0a2c3425dfbf2d4fc1189747bdb2f849b6c5e74180401b15734bc97b5d142
   rinda (0.2.0) sha256=bb4566af73c9b78e80bc41202140860e33150ee2a0eacdf6dfe583e1aa0b03fa
+  roda (3.111.0) sha256=15b3c48e52d563b1ab621cab314231be3b5dcb39afc87a718481ec18bd2b200e
   rss (0.3.3) sha256=37ef1ec4d691d67edbe92159079a4e89a0965e6a6b32246009ae3d734d12d1ab
   sidekiq (8.1.8) sha256=27cde03db00d3b683b75225733a37f9b6537ef8067e7b377e216e553d21f9104
   sinatra (4.2.2) sha256=3a0e63c600eb65d7ad6fa0d597a9533f2870d1862cc63ab7b0f7f0ad449ad42f

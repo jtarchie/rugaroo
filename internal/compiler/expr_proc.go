@@ -453,7 +453,25 @@ func (f *fctx) gemStringEval(n *parser.CallNode, recv expr) expr {
 		f.discard(recv) // `(scope_class || Object).class_eval(src)`: the temporary it was built in is used
 	}
 	msg := fmt.Sprintf("rugaroo: %s of a String at run time is not supported (%s:%d)", n.Name, f.f.Name, f.f.line(n.Location.StartOffset))
-	return expr{x: goCall("panic", "", goCall("NewNotImplementedError", "", goCall("Ref", "", goCall("String", "", strLit(msg))))), typ: TVoid{}, stmt: true, noreturn: true}
+	return expr{x: goCall("panic", "", goCall("rbNoStringEval", "", strLit(msg))), typ: TVoid{}, stmt: true, noreturn: true}
+}
+
+// liveStringEval is a gemStringEval's panic as the plain call inside it, which raises too: a statement whose value
+// nobody wants, so the code after it is not dead to go vet (Roda's `class_eval("def ..."); private name`). nil for
+// any other.
+func liveStringEval(x ast.Expr) ast.Expr {
+	call, ok := x.(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 {
+		return nil
+	}
+	in, ok := call.Args[0].(*ast.CallExpr)
+	if !ok {
+		return nil
+	}
+	if fn, ok := identText(in.Fun); !ok || fn != "rbNoStringEval" {
+		return nil
+	}
+	return in
 }
 
 // evalUntypedBlock is a gem's instance_eval/instance_exec of an untyped &block (bindata's `parser.instance_eval(&block)`):

@@ -80,6 +80,14 @@ func (f *fctx) genKernelIntrinsic(n *parser.CallNode, expected Type) (expr, bool
 			return expr{x: leaf("nil"), typ: TNil{}, lit: true}, true // boot made its alias (decision 330)
 		}
 		return expr{}, false
+	case "private", "public", "protected":
+		// a gem's class method changing a method it just made (`define_method(meth, &block); private meth`): boot's record of
+		// that method has the visibility it ended with, and the call answers its argument (decision 612)
+		if args := callArgs(n); f.lenient() && f.c.booted && f.m != nil && f.owner != nil && (f.owner.metaOf != nil || f.owner.IsModule) && len(args) == 1 && !isSplat(args[0]) && !allLiteralNames(args) &&
+			f.resolve(f.selfType, n.Name) == nil {
+			return f.genExpr(args[0], expected), true
+		}
+		return expr{}, false
 	case "define_method", "define_singleton_method":
 		if f.c.dmSites[n] {
 			return expr{x: leaf("nil"), typ: TNil{}, lit: true}, true // boot made its methods defs (decision 198)
@@ -806,9 +814,9 @@ func (f *fctx) undefinedCall(n parser.Node, t TClass, recv expr, name string, ar
 	if (t.C.RubyName == "Module" || t.C.RubyName == "Class" || (t.C.isStruct() && t.C.descendantDefines(name, false))) && block == nil {
 		return f.descendantCall(n, t.C, recv, name, args)
 	}
-	if f.lenient() && block != nil && t.C.isStruct() && t.C.descendantDefines(name, false) {
+	if classObj := t.C.RubyName == "Module" || t.C.RubyName == "Class"; f.lenient() && block != nil && (classObj || t.C.isStruct() && t.C.descendantDefines(name, false)) {
 		// with a block too (rubocop-ast's `child.visit_all_descendants(&block)` on a child narrowed to ::AST::Node,
-		// whose RuboCop subclass includes the method's module; decision 444)
+		// whose RuboCop subclass includes the method's module; decision 444), or some module's own (Roda's `plugin.configure(self, *args, &block)`)
 		return f.universalBlockCall(n, withNode(f.coerceX(n, recv, TAny{}), TAny{}), name, args, block)
 	}
 	if f.strAppendRefused(n, t, name) {

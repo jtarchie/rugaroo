@@ -347,6 +347,9 @@ func mergeArms(sd *rbs.MethodDecl) *rbs.MethodType {
 	if sd == nil || len(sd.Overloads) < 2 {
 		return nil
 	}
+	if last := sd.Overloads[len(sd.Overloads)-1]; takesAny(last) {
+		return last
+	}
 	first := sd.Overloads[0]
 	out := &rbs.MethodType{TypeParams: first.TypeParams, Block: first.Block}
 	var rets []rbs.Type

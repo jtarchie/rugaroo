@@ -10,6 +10,7 @@ module RugarooBoot
   @classes = {} # name => { name:, super:, path:, line: }
   @define_methods = [] # { owner:, name:, file:, line:, source: }
   @dm_owners = []      # the class each of them is on, by index
+  @dm_bindings = []    # the binding its block closes over, by index
   @aliases = []        # { owner:, singleton:, name:, old:, file:, line: }
   @includes = []       # { owner:, site:, module:, file:, line: }
   @evals = []          # { file:, line:, source:, caller: }
@@ -32,6 +33,7 @@ module RugarooBoot
       install_class_trace
       install_define_method
       install_alias_method
+      install_attrs
       install_include
       install_evals
       install_const_set
@@ -114,12 +116,13 @@ module RugarooBoot
         from = m && m.original_name != name ? m.owner : nil
         blk = passed_block(m, path, line, b)
         @dm_owners << owner
+        @dm_bindings << (closed = blk ? (blk.binding rescue nil) : b)
         @define_methods << {
           "owner" => safe_name(named), "singleton" => singleton, "name" => name.to_s, "file" => path, "line" => line,
           "source" => nil, "seq" => next_seq, "from" => safe_name(from), "private" => owner.private_method_defined?(name),
           "module_function" => !singleton && named.singleton_class.method_defined?(name) &&
                                named.singleton_class.instance_method(name).source_location == m&.source_location,
-          "captures" => captures(blk ? (blk.binding rescue nil) : b),
+          "captures" => captures(closed),
           "block" => blk && "#{blk.source_location[0]}:#{blk.source_location[1]}"
         }
       end
@@ -142,10 +145,33 @@ module RugarooBoot
 
     # What boot's define_method calls left behind: a passed block whose method was removed again (Sinatra's
     # generate_method keeps the UnboundMethod only) is no method of the class.
+    # Each has the visibility it ended with: `define_method(meth, &block); private meth`.
     def kept_define_methods
+      @define_methods.each_with_index { |d, i| d["private"] = @dm_owners[i].private_method_defined?(d["name"]) }
       @define_methods.each_with_index.reject do |d, i|
         d["block"] && !@dm_owners[i].method_defined?(d["name"]) && !@dm_owners[i].private_method_defined?(d["name"])
       end.map(&:first)
+    end
+
+    # A local two blocks close over is one variable. Which are the same: each is filled with a token of its own, and one
+    # already filled is the one another binding filled. Every define_method entry gets the numbers of its own (decision 611).
+    def number_cells
+      token = Struct.new(:id)
+      held = []
+      @define_methods.zip(@dm_bindings) do |d, b|
+        next unless b
+
+        d["cells"] = b.local_variables.to_h do |v|
+          value = b.local_variable_get(v)
+          unless token === value
+            held << [b, v, value]
+            value = b.local_variable_set(v, token.new(held.size))
+          end
+          [v.to_s, value.id]
+        end
+      end
+    ensure
+      held&.each { |b, v, value| b.local_variable_set(v, value) }
     end
 
     # Each alias_method MRI ran, by its caller's line: a computed name (`%w[b i].each { |t| alias_method("convert_#{t}", :convert_em) }`)
@@ -163,7 +189,42 @@ module RugarooBoot
       @alias_tp.enable
     end
 
-    # Each module an `include` call added during boot (decision 331): a method's `send(:include, filter)` (liquid's
+    # Each attr_reader, attr_writer and attr_accessor call, and where a remove_method took one of theirs away: Roda's
+    # opt_attr_reader makes a reader, aliases it and removes the first name (decision 612).
+    def install_attrs
+      @attrs = []
+      @attr_tp = TracePoint.new(:c_return) do |tp|
+        owner = tp.self
+        next unless Module === owner && !owner.singleton_class?
+
+        case tp.method_id
+        when :attr_reader, :attr_writer, :attr_accessor
+          Array(tp.return_value).each { |name| @attrs << { owner: owner, name: name, file: tp.path, line: tp.lineno } }
+        when :remove_method
+          gone = @attrs.select { |a| a[:owner].equal?(owner) && !a[:gone] && !method_in?(owner, a[:name]) }
+          gone.each { |a| a[:gone] = { "file" => tp.path, "line" => tp.lineno } }
+        end
+      end
+      @attr_tp.enable
+    end
+
+    def method_in?(owner, name) = owner.method_defined?(name, false) || owner.private_method_defined?(name, false)
+
+    # The accessors those calls left, by the name they ended under and the one that says which ivar they are for.
+    def attrs
+      @attrs.group_by { |a| a[:owner] }.flat_map do |owner, made|
+        next [] unless (named = safe_name(owner))
+
+        kept = (owner.instance_methods(false) + owner.private_instance_methods(false)).group_by { |m| owner.instance_method(m).original_name }
+        made.flat_map do |a|
+          at = { "owner" => named, "file" => a[:file], "line" => a[:line], "removed" => a[:gone] }
+          names = kept[a[:name]] || []
+          names.map { |m| at.merge("name" => m.to_s, "attr" => a[:name].to_s, "private" => owner.private_method_defined?(m)) }
+        end
+      end
+    end
+
+    # Each module an `include` or `extend` call added during boot (decisions 331, 612): a method's `send(:include, filter)` (liquid's
     # Strainer.add_filter) names its module only at run time. An anonymous class is named by its Class.new call site.
     def install_include
       @anon_sites = {}.compare_by_identity
@@ -174,20 +235,21 @@ module RugarooBoot
           next unless tp.event == :c_return && tp.self.equal?(Class) && tp.return_value.is_a?(Class)
 
           @anon_sites[tp.return_value] ||= "#{tp.path}:#{tp.lineno}"
-        when :include
+        when :include, :extend
           next unless Module === tp.self
 
+          owner = tp.self
+          into = tp.method_id == :extend ? owner.singleton_class : owner
           if tp.event == :c_call
-            stack << MOD_ANCESTORS.bind_call(tp.self)
+            stack << MOD_ANCESTORS.bind_call(into)
             next
           end
           before = stack.pop || []
-          owner = tp.self
-          (MOD_ANCESTORS.bind_call(owner) - before).each do |m|
+          (MOD_ANCESTORS.bind_call(into) - before).each do |m|
             next if m.is_a?(Class)
 
             @includes << { "owner" => (MOD_NAME.bind_call(owner) unless @anon_sites.key?(owner)), "site" => @anon_sites[owner],
-                           "module" => MOD_NAME.bind_call(m), "file" => tp.path, "line" => tp.lineno }
+                           "module" => MOD_NAME.bind_call(m), "extend" => tp.method_id == :extend, "file" => tp.path, "line" => tp.lineno }
           end
         end
       end
@@ -201,7 +263,7 @@ module RugarooBoot
       nesting = (b.eval("Module.nesting") rescue [])
       b.local_variables.each_with_object({}) do |v, out|
         value = b.local_variable_get(v)
-        lit = literal(value) || held_by_constant(value, nesting)
+        lit = literal(value) || held_by_constant(value, nesting) || (Mutex === value ? "::Mutex.new" : nil)
         out[v.to_s] = lit if lit
       end
     end
@@ -520,12 +582,14 @@ module RugarooBoot
       @class_tp&.disable
       @line_tp&.disable
       @alias_tp&.disable
+      @attr_tp&.disable
       @include_tp&.disable
       classes = @classes.map do |name, info|
         owner = RugarooBoot.const_at(name)
         anc = owner.is_a?(Module) ? owner.ancestors.map { |a| safe_name(a) } : []
         info.merge("ancestors" => anc)
       end
+      number_cells
       manifest = {
         "loaded_features" => loaded_features,
         "load_order" => (@lazy_features || loaded_features), # every file in the order its load finished, the lazy phase's last
@@ -534,6 +598,7 @@ module RugarooBoot
         "classes" => classes,
         "define_methods" => kept_define_methods,
         "aliases" => @aliases,
+        "attrs" => attrs,
         "includes" => @includes,
         "evals" => @evals.uniq { |e| [e["source"], e["kind"], e["self"], e["caller"]] },
         "autoloads" => autoloads,

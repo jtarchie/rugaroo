@@ -218,7 +218,7 @@ func (c *Compiler) programSlots(s *slotSite) []string {
 			reflectiveCalls[name] || declarationCalls[name] || slices.Contains(snClassReflect, name) { // the last three: core methods the compiler answers, with no def to find
 			continue
 		}
-		if _, d := c.singletonInChain(s.cls, name); d != nil || slices.ContainsFunc([]string{"Class", "Module", "Object", "Kernel", "BasicObject"}, func(k string) bool {
+		if d := c.singletonInChain(s.cls, name); d != nil || slices.ContainsFunc([]string{"Class", "Module", "Object", "Kernel", "BasicObject"}, func(k string) bool {
 			return c.classes[k].Methods[name] != nil
 		}) {
 			continue
