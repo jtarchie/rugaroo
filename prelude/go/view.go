@@ -528,6 +528,21 @@ func rbHashViewCopy(s rbHashView) rbHashView {
 	return s._Dup().(rbHashView)
 }
 
+// rbHashViewMerge stores each argument's entries in out; a block among args resolves a key both hold.
+func rbHashViewMerge(out rbHashView, args []any) {
+	blk, others := rbPopBlock(args)
+	for _, a := range others {
+		other := rbHashViewArg(a)
+		for _, k := range rbHashViewKeys(other) {
+			v := other._Get(k)
+			if blk != nil && out._Has(k) {
+				v = blk.fn(rbUnbox(k), rbUnbox(out._Get(k)), rbUnbox(v))
+			}
+			out._Store(k, v)
+		}
+	}
+}
+
 // rbHashViewCall answers a dynamic call of name on a Hash's view, or false when name is not one of its names.
 func rbHashViewCall(name string, s rbHashView, args []any) (any, bool) { //nolint:cyclop,gocognit,gocyclo // one switch per name
 	if b, rest := rbPopBlock(args); b == nil { // a forwarder's `&block` the caller did not give is not an argument (rubocop's Config#replace)
@@ -551,20 +566,12 @@ func rbHashViewCall(name string, s rbHashView, args []any) (any, bool) { //nolin
 		}
 		return Boolean(true), true
 	case "merge":
-		rbArity(len(args), 1, 1)
 		out := rbHashViewCopy(s)
-		other := rbHashViewArg(args[0])
-		for _, k := range rbHashViewKeys(other) {
-			out._Store(k, other._Get(k))
-		}
+		rbHashViewMerge(out, args)
 		return out, true
 	case "merge!", "update":
-		rbArity(len(args), 1, 1)
 		s.rbCheckFrozen()
-		other := rbHashViewArg(args[0])
-		for _, k := range rbHashViewKeys(other) {
-			s._Store(k, other._Get(k))
-		}
+		rbHashViewMerge(s, args)
 		return s, true
 	case "except", "slice":
 		ks := rbNewKeySet(args)

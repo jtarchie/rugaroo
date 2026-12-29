@@ -1358,6 +1358,15 @@ class Array < Object
     return rbFlattenRows(self.s, int(depth))
   }
 
+  # Rows that may be nil (`map { |l| l.split(":")[0, 2] }`): nil stays an element, as MRI's (decision 603).
+  # @self Array[Array[U]?]
+  # @rbs [U] (?Integer) -> Array[untyped]
+  def __flatten_opt(depth = -1) = %x{
+    out := &Array[any]{}
+    rbFlattenInto(out, self._ToAny().s, int(depth))
+    return out
+  }
+
   # @self Array[[K, V]]
   # @rbs [K, V] () -> Hash[K, V]
   def to_h

@@ -69,6 +69,7 @@ type (
 		Params []Type
 		Ret    Type
 		Self   Type // `^() [self: C] -> R`: what `self` is inside it, or nil
+		Rest   bool // `^(*T) -> R`: the last parameter is a rest's element type
 	}
 	// Literal is a literal type: `"foo"`, `:foo` or `42`. Kind is the base
 	// class the value is a member of (LitString, LitSymbol or LitInteger); Value
@@ -268,5 +269,9 @@ func (t Proc) String() string {
 	if t.Self != nil {
 		self = " [self: " + t.Self.String() + "]"
 	}
-	return "^(" + join(t.Params) + ")" + self + " -> " + t.Ret.String()
+	params := join(t.Params)
+	if last := len(t.Params) - 1; t.Rest {
+		params = params[:len(params)-len(t.Params[last].String())] + "*" + t.Params[last].String()
+	}
+	return "^(" + params + ")" + self + " -> " + t.Ret.String()
 }

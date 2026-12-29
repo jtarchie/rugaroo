@@ -2955,4 +2955,69 @@ module HashTests
       assert_equal Array, class_of([1])
     end
   end
+
+  class Tagged < Hash #[Symbol, Integer]
+    def self.[](*args)
+      out = new
+      out[:n] = args.size
+      out
+    end
+
+    def initialize
+      super
+      @tag = "t"
+    end
+    attr_accessor :tag
+
+    def merge(_other) = dup.tap { |h| h[:m] = 1 }
+    def twice = dup.tap { |h| h[:n] = 2 }
+  end
+
+  class Noted < Array #[Integer]
+    attr_accessor :note
+  end
+
+  class SubclassTest < Minitest::Test
+    def test_dup_and_clone_keep_the_class
+      h = Tagged.new
+      h[:a] = 1
+      copy = h.dup
+      copy[:z] = 9
+      assert_equal [Tagged, "t", { a: 1, z: 9 }], [copy.class, copy.tag, copy.to_h]
+      assert_equal({ a: 1 }, h.to_h)
+      assert_equal [Tagged, Tagged], [h.twice.class, h.clone.class]
+      assert_equal [false, true], [h.freeze.dup.frozen?, h.clone.frozen?]
+    end
+
+    def test_array_subclass
+      a = Noted.new
+      a << 1
+      a.note = "n"
+      b = a.dup
+      b << 2
+      assert_equal [[1], [1, 2]], [a.to_a, b.to_a]
+      assert_equal [Noted, "n"], [b.class, b.note]
+    end
+
+    def test_an_override_answers_its_own_class
+      assert_equal [Tagged, "t"], [Tagged[1, 2].class, Tagged[1].tag]
+      assert_equal Tagged, Tagged[1].merge({}).class
+    end
+
+    #: (untyped) -> String
+    def kind(v)
+      case v
+      when Tagged then v.tag
+      when Noted then "noted"
+      when Hash then "hash"
+      when Array then "array"
+      else "other"
+      end
+    end
+
+    def test_case_when
+      kinds = [Tagged.new, Noted.new, { a: 1 }, [1], 3].map { |v| kind(v) }
+      assert_equal %w[t noted hash array other], kinds
+    end
+  end
 end

@@ -119,6 +119,9 @@ func parseFile(ctx context.Context, p *parser.Parser, name string, src []byte, o
 	if origin != originPrelude {
 		lowerSingletonDefs(f.Root)
 		lowerBlockParamWrites(f.Root)
+		lowerDefaultWrites(f.Root)
+		lowerEmbeddedVars(f.Root)
+		lowerFreshBangs(f.Root)
 		f.unsetMainIvars = lowerMainIvars(f.Root)
 		f.lastLinePrints = lowerLastLine(f.Root)
 		lowerProcParams(f.Root)

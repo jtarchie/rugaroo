@@ -36,6 +36,7 @@ type typeGraph struct {
 	evals          map[*Method]int
 	cur            *Method
 	gaps           map[string]int
+	blkSelf        Type // self inside a literal block whose method rebinds it (`[self: C]`), else nil
 	methods        []*Method
 	last           string             // the latest gap: why the next slot to turn untyped did (a guess, for the report)
 	whyAny         map[string]string  // each untyped slot's
@@ -594,10 +595,35 @@ func (g *typeGraph) paramValue(p Param) Type {
 }
 
 func (g *typeGraph) self(m *Method) Type {
+	if g.blkSelf != nil {
+		return g.blkSelf
+	}
 	if m.Owner == nil { // the top level's self is main, an Object
 		return TClass{C: g.c.classes["Object"]}
 	}
 	return TClass{C: m.Owner}
+}
+
+// ivarOwner is the class whose instance variables m's code reads here: self's, inside a block a signature rebinds self for.
+func (g *typeGraph) ivarOwner(m *Method) *Class {
+	if t, ok := g.blkSelf.(TClass); ok {
+		return t.C
+	}
+	return m.Owner
+}
+
+// bindBlockSelf makes callee's `[self: C]` the self of the literal block n gives it, and answers what undoes that.
+func (g *typeGraph) bindBlockSelf(m, callee *Method, n *parser.CallNode) func() {
+	if callee.Block == nil || callee.Block.Self == nil || callee.Block.SelfPending != "" || mentionsVar(callee.Block.Self) {
+		return func() {}
+	}
+	recv := g.self(m)
+	if n.Receiver != nil {
+		recv = g.eval(m, n.Receiver)
+	}
+	saved := g.blkSelf
+	g.blkSelf = blockSelfAt(callee, recv)
+	return func() { g.blkSelf = saved }
 }
 
 func (g *typeGraph) gap(n parser.Node) Type {
@@ -849,7 +875,7 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 	case *parser.InstanceVariableWriteNode:
 		v := g.eval(m, n.Value)
 		if m.Owner != nil {
-			g.flow(ivarSlot(m.Owner, n.Name), v)
+			g.flow(ivarSlot(g.ivarOwner(m), n.Name), v)
 			g.assigned(n.Name, nil, nil)
 			return g.ivarWritten(m.Owner, n.Name, v, v)
 		}
@@ -857,8 +883,8 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 	case *parser.InstanceVariableOrWriteNode:
 		v := g.eval(m, n.Value)
 		if m.Owner != nil {
-			g.flow(ivarSlot(m.Owner, n.Name), v)
-			return g.ivarWritten(m.Owner, n.Name, g.read(ivarSlot(m.Owner, n.Name)), v)
+			g.flow(ivarSlot(g.ivarOwner(m), n.Name), v)
+			return g.ivarWritten(m.Owner, n.Name, g.read(ivarSlot(g.ivarOwner(m), n.Name)), v)
 		}
 		return v
 	case *parser.InstanceVariableReadNode:
@@ -868,10 +894,10 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 		if t, ok := g.nar[n.Name]; ok {
 			return t
 		}
-		if t := g.ivar(m.Owner, n.Name); t != nil {
+		if t := g.ivar(g.ivarOwner(m), n.Name); t != nil {
 			return t
 		}
-		if iv := g.c.findIvar(m.Owner, n.Name); iv != nil && iv.Type != nil && !isAny(iv.Type) && g.annotatedIvar(iv) { // an annotation, which no write types
+		if iv := g.c.findIvar(g.ivarOwner(m), n.Name); iv != nil && iv.Type != nil && !isAny(iv.Type) && g.annotatedIvar(iv) { // an annotation, which no write types
 			return g.c.strPlain(iv.Type)
 		}
 		return nil
@@ -959,8 +985,8 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 	case *parser.InstanceVariableAndWriteNode:
 		v := g.eval(m, n.Value)
 		if m.Owner != nil {
-			g.flow(ivarSlot(m.Owner, n.Name), v)
-			return g.read(ivarSlot(m.Owner, n.Name))
+			g.flow(ivarSlot(g.ivarOwner(m), n.Name), v)
+			return g.read(ivarSlot(g.ivarOwner(m), n.Name))
 		}
 		return v
 	case *parser.CallOperatorWriteNode:
@@ -1107,8 +1133,8 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 	case *parser.InstanceVariableOperatorWriteNode:
 		v := g.eval(m, n.Value)
 		if m.Owner != nil {
-			g.flow(ivarSlot(m.Owner, n.Name), v)
-			return g.ivarWritten(m.Owner, n.Name, g.read(ivarSlot(m.Owner, n.Name)), v)
+			g.flow(ivarSlot(g.ivarOwner(m), n.Name), v)
+			return g.ivarWritten(m.Owner, n.Name, g.read(ivarSlot(g.ivarOwner(m), n.Name)), v)
 		}
 		return v
 	case *parser.RangeNode:
@@ -1740,7 +1766,9 @@ func (g *typeGraph) invoke(m, callee *Method, args []Type, n *parser.CallNode) T
 			}
 		}
 		unflow := g.flowBlock(m, b.Location.StartOffset)
+		unbind := g.bindBlockSelf(m, callee, n)
 		g.loopBody(m, b.Body, true)
+		unbind()
 		unflow()
 		unshadow()
 	}
@@ -2079,7 +2107,7 @@ func (g *typeGraph) target(m *Method, t parser.Node, et Type) {
 		g.flowWrite(m, lw.Name, et, lw.Location.StartOffset)
 	case *parser.InstanceVariableTargetNode:
 		if m.Owner != nil {
-			g.flow(ivarSlot(m.Owner, lw.Name), et)
+			g.flow(ivarSlot(g.ivarOwner(m), lw.Name), et)
 			g.assigned(lw.Name, nil, nil)
 		}
 	case *parser.MultiTargetNode:
@@ -2414,7 +2442,7 @@ func (g *typeGraph) afterStmt(m *Method, s parser.Node) {
 		if m.Owner == nil {
 			return
 		}
-		if o, ok := g.read(ivarSlot(m.Owner, s.Name)).(TOpt); ok && g.neverNil(m, s.Value) {
+		if o, ok := g.read(ivarSlot(g.ivarOwner(m), s.Name)).(TOpt); ok && g.neverNil(m, s.Value) {
 			g.narrow(map[string]Type{s.Name: o.Elem})
 		}
 	}
@@ -2851,7 +2879,7 @@ func (g *typeGraph) rootOf(m *Method, n parser.Node) string {
 		if m.Owner == nil {
 			return "ivar at the top level"
 		}
-		return "ivar: " + g.whyAny[ivarSlot(m.Owner, n.Name)]
+		return "ivar: " + g.whyAny[ivarSlot(g.ivarOwner(m), n.Name)]
 	case *parser.CallNode:
 		if w := g.callWhy[n]; !strings.HasPrefix(w, "call on untyped") {
 			return "result of " + n.Name + ": " + w
@@ -2894,7 +2922,7 @@ func (g *typeGraph) fill(m *Method, n *parser.CallNode, rc TClass, env map[strin
 		g.flow(g.localSlot(m, r.Name), t)
 	case *parser.InstanceVariableReadNode:
 		if m.Owner != nil {
-			g.flow(ivarSlot(m.Owner, r.Name), t)
+			g.flow(ivarSlot(g.ivarOwner(m), r.Name), t)
 		}
 	}
 }

@@ -1,7 +1,10 @@
 package compiler
 
 import (
+	"cmp"
 	"github.com/jtarchie/go-ruby-prism/parser"
+	"math"
+	"slices"
 )
 
 // buildMetas gives every struct class, and every class or module with
@@ -66,12 +69,28 @@ func (c *Compiler) metaFor(cls *Class) *Class {
 	return m
 }
 
+// singletonOrder is the order defs were made in, by index: a gem's source as written, then what boot saw its load make,
+// then the program's own, which reopens the class after requiring the gem.
+func (c *Compiler) singletonOrder(defs []singletonDef) []int {
+	order := make([]int, len(defs))
+	rank := make([]int, len(defs))
+	for i, d := range defs {
+		order[i], rank[i] = i, d.booted
+		if d.booted == 0 && !d.file.isPrelude() && !c.gemFile(d.file) {
+			rank[i] = math.MaxInt
+		}
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(rank[a], rank[b]) })
+	return order
+}
+
 // applySingletonDefs gives cls's metaclass m its class methods, then the attrs and aliases of its `class << self` bodies.
 func (c *Compiler) applySingletonDefs(cls, m *Class) {
 	applied := make([]bool, len(cls.singletonMisc))
-	for i, d := range cls.singletonDefs {
+	for _, i := range c.singletonOrder(cls.singletonDefs) {
+		d := cls.singletonDefs[i]
 		for j, a := range cls.singletonMisc { // an alias keeps the method there was: before a def below it redefines the old name
-			if nn, on, ok := singletonAliasNames(a.node); ok && !applied[j] && a.after <= i && on == d.node.Name {
+			if nn, on, ok := singletonAliasNames(a.node); ok && d.booted == 0 && !applied[j] && a.after <= i && on == d.node.Name {
 				applied[j] = true
 				c.addSingletonAlias(m, a, nn, on)
 			}

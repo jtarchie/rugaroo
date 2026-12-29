@@ -465,7 +465,11 @@ func (c *Compiler) emitBody(m *Method, namedRet bool) methodBody {
 	if c.env.ASTCheck {
 		c.astCheck(f, m, f.buf.String())
 	}
-	return bodyOf(f)
+	mb := bodyOf(f)
+	if mb.list != nil {
+		mb.list = tidyBody(mb.list, m.Params)
+	}
+	return mb
 }
 
 // bodyOf is f's statements as a tree, and as text, rendered only for a probe or a statement still written as text.

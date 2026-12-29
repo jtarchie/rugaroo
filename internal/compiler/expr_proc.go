@@ -16,6 +16,18 @@ import (
 // type (`#: ^(Integer) -> Integer`); a lambda without parameters may infer
 // its return type from its body.
 func (f *fctx) genLambda(n, block, params parser.Node, expected Type) expr {
+	saved := f.lambdaClosure
+	f.lambdaClosure = f.closures + 1
+	defer func() { f.lambdaClosure = saved }()
+	if f.c.reboundProcs[block] {
+		b, _ := block.(*parser.BlockNode)
+		if l, ok := block.(*parser.LambdaNode); ok {
+			b = lambdaBlock(l)
+		}
+		if fn, ok := f.rebindableBlock(n, b, true); ok {
+			return expr{x: goCall("Ref", "", fn), typ: TFunc{Params: []Type{TAny{}}, Rest: true, Ret: TAny{}, Proc: true}}
+		}
+	}
 	sig := &BlockSig{Ret: TVar{Name: "Ret_"}}
 	if o, ok := expected.(TOpt); ok { // a lambda literal where a Proc? is expected is never nil
 		expected = o.Elem
@@ -45,9 +57,6 @@ func (f *fctx) genLambda(n, block, params parser.Node, expected Type) expr {
 		f.c.noteProcSplat(src)
 	}
 	env := map[string]Type{}
-	saved := f.lambdaClosure
-	f.lambdaClosure = f.closures + 1
-	defer func() { f.lambdaClosure = saved }()
 	var code ast.Expr
 	if src != "" && f.c.round { // its still-untyped parameters may break the body this round: its calls must still record what they pass
 		if f.attempt(func() { code = f.genClosure(n, block, sig, env) }) != nil {
@@ -326,7 +335,7 @@ func (f *fctx) genInstanceEval(n *parser.CallNode, recv expr) (expr, bool) {
 		return f.genRunEval(n, units), true
 	}
 	if n.Block == nil && f.lenient() && len(args) > 0 { // gem code (decision 172)
-		return f.gemStringEval(n), true
+		return f.gemStringEval(n, recv), true
 	}
 	if n.Block == nil {
 		f.errorf(n, "%s needs a block or a Proc (a String to eval is not supported)", n.Name)
@@ -365,7 +374,7 @@ func (f *fctx) evalProcArg(n *parser.CallNode, b *parser.BlockArgumentNode, recv
 		target = callArgs(c)[0] // `&T.cast(block, T.proc.returns(T.anything))` of an untyped block still rebinds (Homebrew's AbstractFlightBlock#abstract_phase)
 	}
 	p := f.genExpr(target, nil)
-	if isAny(p.typ) && target != b.Expression {
+	if isAny(p.typ) && f.lenient() {
 		ft := TFunc{Params: []Type{TAny{}}, Rest: true, Ret: TAny{}, Proc: true}
 		p = withNode(f.coerceX(b, p, ft), ft)
 	}
@@ -434,11 +443,14 @@ func (f *fctx) evalProcArgs(n *parser.CallNode, pt TFunc, args []parser.Node, ex
 
 // gemStringEval is a gem's run-time string eval: it fails only if it runs, as a ScriptError a loader can rescue
 // (Formulary's `module_eval(contents, path)`, decision 301).
-func (f *fctx) gemStringEval(n *parser.CallNode) expr {
+func (f *fctx) gemStringEval(n *parser.CallNode, recv expr) expr {
 	if f.m != nil && f.m.Name == "method_missing" && n.Name != "instance_eval" {
 		// a method_missing memoizing the name it answers as a def (bindata's BasePrimitive): without it, the next
 		// call reaches method_missing again and gets the same answer (decision 324)
 		return expr{x: leaf("nil"), typ: TNil{}, lit: true}
+	}
+	if !recv.classObj {
+		f.discard(recv) // `(scope_class || Object).class_eval(src)`: the temporary it was built in is used
 	}
 	msg := fmt.Sprintf("rugaroo: %s of a String at run time is not supported (%s:%d)", n.Name, f.f.Name, f.f.line(n.Location.StartOffset))
 	return expr{x: goCall("panic", "", goCall("NewNotImplementedError", "", goCall("Ref", "", goCall("String", "", strLit(msg))))), typ: TVoid{}, stmt: true, noreturn: true}
@@ -451,6 +463,10 @@ func (f *fctx) evalUntypedBlock(n parser.Node, p, recv expr, args []parser.Node,
 	codes := []ast.Expr{&ast.StarExpr{X: xOf(p)}, self}
 	if !exec {
 		codes = append(codes, self) // instance_eval yields the receiver too
+	} else if slices.ContainsFunc(args, isSplat) {
+		if spread, ok := f.anySpread(args); ok { // `instance_exec(*args, &block)`
+			return expr{x: spreadCall(id("rbEvalBlock"), append(codes, spread)...), typ: TAny{}}
+		}
 	}
 	for _, a := range args {
 		if exec {

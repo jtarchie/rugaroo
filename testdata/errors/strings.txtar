@@ -27,23 +27,6 @@ s = <<~EOS
   #{x; 2}
 EOS
 puts s
--- interp_ivar_shorthand.rb --
-# error: main.rb:10: unsupported syntax: EmbeddedVariableNode
-# rbs_inline: enabled
-class A
-  #: () -> void
-  def initialize
-    @n = 1
-  end
-
-  #: () -> String
-  def show = "n=#@n"
-end
-puts A.new.show
--- interp_gvar_shorthand.rb --
-# error: main.rb:3: unsupported syntax: EmbeddedVariableNode
-# rbs_inline: enabled
-puts "prog=#$0"
 -- shovel.rb --
 # warning: is a mutable String (*StrBuf)
 # rbs_inline: enabled

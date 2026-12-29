@@ -91,6 +91,12 @@ func (f *fctx) mixedArrayOp(n parser.Node, recv expr, name string, args []parser
 		return expr{}, false
 	}
 	at := f.probeType(args[0], nil)
+	if cls == "Hash" && f.lenient() && isAny(at) && !isAny(recv.typ.(TClass).Args[1]) {
+		// a gem's `{ img_src: "'self'" }.merge options`, options untyped: MRI's result, a new Hash, holds any value (decision 603)
+		wide := TClass{C: f.c.classes["Hash"], Args: []Type{TAny{}, TAny{}}}
+		r := f.noteConvX(n, rbAsCall(f.c.goType(wide), f.coerce(n, recv, TAny{}), wide.String()))
+		return f.genMethodCall(n, expr{x: r, typ: wide}, name, args, nil), true
+	}
 	if !isClass(at, cls) {
 		return expr{}, false
 	}

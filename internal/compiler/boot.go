@@ -137,7 +137,8 @@ func bootSources(ctx context.Context, sources []Source, loadPath []string) ([]So
 		if !a.Resolved && a.Loaded == "" {
 			// registered and never loaded by this run: offered, and compiled only when a compiled file names its constant
 			// (neededAutoloads; rubocop's AnnotationComment, which a file with no comment never loads; decision 444)
-			if p := lazyAutoloadPath(a.Path, m.LoadPath); p != "" && !seen[realPath(p)] {
+			// boot tried each once the program was done: one that did not load (tilt's adapter of a gem not installed) is none MRI has either
+			if p := lazyAutoloadPath(a.Path, m.LoadPath); p != "" && !seen[realPath(p)] && (a.Owner == "" || order[realPath(p)] > 0) {
 				a.Loaded = p
 				if m.Lazy == nil {
 					m.Lazy = map[string]bool{}

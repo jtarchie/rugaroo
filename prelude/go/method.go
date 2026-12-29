@@ -193,3 +193,11 @@ func rbParamsText(ps []rbParamInfo) string {
 	}
 	return strings.Join(parts, ", ")
 }
+
+// rbUnboundBlock is an UnboundMethod of owner running blk with the bound object as self (decision 603). The block takes
+// what it is given, so an argument count MRI's method would refuse is not checked.
+func rbUnboundBlock(owner ModuleI, name any, blk func(any, ...any) any) *UnboundMethod[any] {
+	n := string(rbToS(name))
+	info := &rbMethodInfo{name: n, key: string(owner.Name()) + "#" + n, owner: owner, arity: -1, known: true}
+	return &UnboundMethod[any]{dyn: func(recv any, args ...any) any { return blk(recv, args...) }, info: info}
+}

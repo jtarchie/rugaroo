@@ -94,6 +94,9 @@ module URI
 
   # The escape/unescape half of MRI's URI parsers, which Rack::Utils reaches through URI::RFC2396_PARSER.
   class RFC2396_Parser
+    #: (String) -> Generic
+    def parse(str) = URI.parse(str)
+
     # With schemes, only a URI of one of them, whatever its case (MRI's lookahead in front of the same pattern).
     #: (?Array[String]? schemes) -> Regexp
     def make_regexp(schemes = nil)
@@ -108,14 +111,29 @@ module URI
       return rbRegexpLenient("(?m)", string(lead)+rbURIAbsRefSrc, "x")
     }
 
+    # The patterns this parser itself escapes by; MRI's hash also has the URI's parts (`:HOST`, `:QUERY`).
+    #: () -> Hash[Symbol, Regexp]
+    def regexp = { ESCAPED: /%[a-fA-F\d]{2}/, UNSAFE: /[^\-_.!~*'()a-zA-Z\d;\/?:@&=+$,\[\]]/ }
+
+    #: (String, ?(Regexp | String)? unsafe) -> String
+    def escape(str, unsafe = nil)
+      return __escape(str) if unsafe.nil?
+
+      re = unsafe.is_a?(Regexp) ? unsafe : Regexp.new("[#{Regexp.escape(unsafe)}]")
+      str.gsub(re) { |s| s.bytes.map { |b| format("%%%02X", b) }.join }
+    end
+
     #: (String) -> String
-    def escape(str) = %x{ String(rbURIEscape(string(str))) }
+    def __escape(str) = %x{ String(rbURIEscape(string(str))) }
 
     #: (String) -> String
     def unescape(str) = %x{ String(rbURIUnescape(string(str))) }
   end
 
   class RFC3986_Parser
+    #: (String) -> Generic
+    def parse(str) = URI.parse(str)
+
     # With schemes, only a URI of one of them, whatever its case (MRI's lookahead in front of the same pattern).
     #: (?Array[String]? schemes) -> Regexp
     def make_regexp(schemes = nil)
@@ -137,6 +155,7 @@ module URI
     def unescape(str) = %x{ String(rbURIUnescape(string(str))) }
   end
 
+  Parser = RFC3986_Parser
   RFC2396_PARSER = RFC2396_Parser.new
   RFC3986_PARSER = RFC3986_Parser.new
   DEFAULT_PARSER = RFC3986_PARSER

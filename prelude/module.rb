@@ -54,6 +54,11 @@ class Module < Object
   #: (?bool) -> Array[Symbol]
   def instance_methods(inherit = true) = public_instance_methods(inherit) + protected_instance_methods(inherit)
 
+  # `define_method(name, &block)`, `instance_method(name)` and `remove_method(name)` in a row (decision 603): the method
+  # that runs block on what it is bound to, never on the class.
+  #: (String | Symbol) { (*untyped) [self: untyped] -> untyped } -> UnboundMethod[untyped]
+  def __rugaroo_unbound_block(name, &block) = %x{ return rbUnboundBlock(any(self).(ModuleI), name, blk) }
+
   # Protected instance methods, from their own generated table (decision 331).
   #: (?bool) -> Array[Symbol]
   def protected_instance_methods(inherit = true) = %x{
@@ -188,6 +193,25 @@ class Module < Object
     raise NameError, "wrong constant name #{n}" unless n.match?(/\A[A-Z]\w*\z/)
 
     value
+  end
+
+  # The name and value of an evaluated `def x() :y; end`, or the method `def x?() !!x; end` negates twice (true last):
+  # what a gem's class method that defines class methods by name evaluates for a plain value (decision 605).
+  #: (untyped) -> [String, untyped, bool]
+  def __rugaroo_literal_def(src)
+    m = src.to_s.match(/\Adef ([^\s(]+)\(\) (.*); end\z/m)
+    name = m ? m[1].to_s : ""
+    text = m ? m[2].to_s : ""
+    case text
+    when "true" then return [name, true, false]
+    when "false" then return [name, false, false]
+    when "nil" then return [name, nil, false]
+    when /\A-?\d+\z/ then return [name, text.to_i, false]
+    when /\A:\w+[?!=]?\z/ then return [name, text[1..].to_s.to_sym, false]
+    when /\A:"[^"\\#]*"\z/ then return [name, text[2...-1].to_s.to_sym, false]
+    when /\A!!\w+\z/ then return [name, text[2..], true]
+    end
+    raise NotImplementedError, "rugaroo: class_eval of a String at run time is not supported: #{src}"
   end
 end
 

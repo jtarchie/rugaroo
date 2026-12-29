@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -451,6 +452,14 @@ func (c *Compiler) inferRet(m *Method) {
 	}
 	if m.inferring && c.pruneGems && c.gemFile(m.File) { // a gem's recursion (bindata's `superclass.dsl_parser`): untyped at the inner call, the outer run types the rest
 		m.Ret, m.retWhy = hintOr(m, TAny{}), "recursive"
+		if m.Owner != nil && m.Owner.copiesContainer() && onlyAnswersSelf(m.Node) { // IndifferentHash#merge!, whose values are converted by IndifferentHash.[], which calls it
+			self := TClass{C: m.Owner}
+			for _, p := range m.Owner.TypeParams {
+				self.Args = append(self.Args, TVar{Name: p})
+			}
+			m.Ret, m.retWhy = self, ""
+			return
+		}
 		c.taintRetWalks(m)
 		return
 	}
@@ -757,7 +766,7 @@ func (c *Compiler) ancestorSig(m *Method) *rbs.MethodType {
 }
 
 // inheritSignature copies the signature of the method m overrides, if any.
-func (c *Compiler) inheritSignature(m *Method) bool {
+func (c *Compiler) inheritSignature(m *Method) bool { //nolint:cyclop,gocognit // each check is a reason not to inherit
 	if m.Owner == nil {
 		return false
 	}
@@ -766,6 +775,14 @@ func (c *Compiler) inheritSignature(m *Method) bool {
 		return false
 	}
 	c.resolveMethod(e.M)
+	if m.Owner.hashBase { // `class Headers < Hash; def fetch_values(*a)`: Hash's (*K) is the embedded container's, whose keys are untyped
+		env := maps.Clone(e.Env)
+		if env == nil {
+			env = map[string]Type{}
+		}
+		m.Owner.containerEnv(env)
+		e = &entry{M: e.M, Owner: e.Owner, Env: env, Entry: e.Entry}
+	}
 	if !c.sameParamShape(m, e.M) { // `def initialize = super(4)`: its own parameters, typed as any def's (decision 146)
 		return false
 	}
@@ -827,7 +844,7 @@ func (c *Compiler) inheritSignature(m *Method) bool {
 // body's returns fit it (decision 564).
 func (c *Compiler) inheritRet(m *Method, e *entry) {
 	r := subst(e.M.Ret, e.Env)
-	if r != nil && !isAny(r) && !isVoid(r) && m.Kind == kindDef && m.Node != nil && !e.M.inferRet && !c.gemFile(m.File) && c.inheritsRet(m) {
+	if r != nil && !isAny(r) && !isVoid(r) && m.Kind == kindDef && m.Node != nil && !e.M.inferRet && (!c.gemFile(m.File) || makesContainer(m, r)) && c.inheritsRet(m) {
 		m.inheritedRet, m.retTentative, m.inferRet = r, true, true
 		return
 	}
@@ -851,12 +868,42 @@ func (c *Compiler) tentativeRet(m *Method, ret Type) Type {
 		return ret
 	}
 	toFloat := isClass(ret, "Integer") && isClass(stripOpt(m.inheritedRet), "Float") // a literal converts, as it did when the return was inherited
-	m.ownRet = !toFloat && !fits(ret, m.inheritedRet)
+	m.ownRet = !toFloat && !fits(ret, m.inheritedRet) || keepsSubclass(ret, m.inheritedRet)
 	if !m.ownRet {
 		return m.inheritedRet
 	}
 	m.retWhy = "own return: does not fit the inherited " + typeString(m.inheritedRet) + " (decision 564)"
 	return ret
+}
+
+// onlyAnswersSelf is a def whose last statement is self and which returns nothing else early.
+func onlyAnswersSelf(def *parser.DefNode) bool {
+	body, ok := def.Body.(*parser.StatementsNode)
+	if !ok || len(body.Body) == 0 {
+		return false
+	}
+	if _, self := body.Body[len(body.Body)-1].(*parser.SelfNode); !self {
+		return false
+	}
+	return !anyNode(body, func(n parser.Node) bool { _, ret := n.(*parser.ReturnNode); return ret })
+}
+
+// makesContainer is an override in a container's subclass (or its class method) of a method answering that container:
+// `def self.[](*args) = new.merge!(...)` of a Hash subclass answers its own class, not Hash.[]'s Hash (decision 606).
+func makesContainer(m *Method, r Type) bool {
+	cls := m.Owner
+	if cls != nil && cls.metaOf != nil {
+		cls = cls.metaOf
+	}
+	rc, ok := r.(TClass)
+	return ok && cls != nil && cls.copiesContainer() && cls.isSubclassOf(rc.C)
+}
+
+// keepsSubclass: ret is a container's subclass where the inherited return is the container, whose slot would drop it.
+func keepsSubclass(ret, inherited Type) bool {
+	rc, ok := ret.(TClass)
+	ic, isClass := inherited.(TClass)
+	return ok && isClass && rc.C != ic.C && rc.C.copiesContainer() && rc.C.isSubclassOf(ic.C)
 }
 
 // yieldArity is how many values every yield in body passes (not counting a nested def's), false when there is none,

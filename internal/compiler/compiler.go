@@ -261,6 +261,12 @@ type bootFacts struct {
 	dmSites          map[*parser.CallNode]bool             // define_method calls boot recorded: no-ops at run time (decision 198)
 	dmDefined        map[*parser.CallNode]bool             // the define_method calls boot's methods became defs from
 	valueCalls       map[string]int                        // names of calls whose value is used, 2 with a block (callValueUsed)
+	gemEvals         []boot.EvalInfo                       // a plain (not traced) compile's boot evals not collected yet (collectGemEvals, decision 603)
+	macroLoads       []macroLoad                           // where each class a macro made has its class body run (decision 604)
+	reboundProcs     map[parser.Node]bool                  // Proc literals that become a method's body (decision 603)
+	isaOwners        []*Class                              // isaClasses' answer
+	inheritedMacros  map[*Class]*inheritedMacro            // per class with an inherited hook, the class it builds for each subclass, or nil (decision 604)
+	gemDepth         int                                   // how many gem files loadUserFile is inside
 	smSites          map[*parser.CallNode]*parser.CallNode // a gem's run-time define_singleton_method: the call recording it (decision 324)
 	bootBranches     map[branchKey]boot.BranchInfo         // each if/unless boot ran, by where it starts (decision 201)
 	branchReads      map[string]string                     // options.branchReads
@@ -953,7 +959,7 @@ func panicToError(r any, sources []Source, mainLast, errStack bool) error {
 	return err
 }
 
-func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options, dynEvery bool) (out []byte, err error) {
+func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options, dynEvery bool) (out []byte, err error) { //nolint:cyclop // the passes, in order
 	var c *Compiler
 	defer func() {
 		if r := recover(); r != nil {
@@ -1012,6 +1018,9 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 		c.bootLoadPath = opts.boot.LoadPath
 		c.bootStructs = opts.boot.Structs
 		c.noteBootLoaded(opts.boot.LoadOrder)
+		if !opts.mainLast {
+			c.gemEvals = opts.boot.Evals
+		}
 	}
 	dms = c.withStaticDefineMethods(opts, dms)
 	c.markDefineMethods(dms)
@@ -1035,11 +1044,12 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 		c.userFiles = append(c.userFiles, uf)
 		c.collectLazy(ctx, path, uf)
 	}
-	c.collectGemEvals(ctx, opts)
+	c.collectGemEvals(ctx, true)
 	for _, uf := range c.userFiles {
 		c.keepGoing(func() { c.collectERB(ctx, uf) }) // templates need every constant collected (decision 111)
 	}
 	c.collectDefineMethods(ctx, dms)
+	c.collectSingletonSlots(ctx, opts.boot)
 	if opts.boot != nil {
 		c.collectBootAliases(opts.boot.Aliases)
 		c.collectBootIncludes(opts.boot.Includes)
@@ -1057,7 +1067,11 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.mainFile = c.userFiles[0]
 	c.programFile = c.mainFile
 	if opts.mainLast { // a traced compile's -main is the program `ruby` ran: its $0 (decision 197)
-		c.programFile = c.userFiles[len(c.userFiles)-1]
+		for _, uf := range c.userFiles {
+			if !uf.synth {
+				c.programFile = uf
+			}
+		}
 	}
 	if opts.instAt == nil {
 		opts.instAt = map[string]srcPos{}
@@ -1608,13 +1622,28 @@ func (c *Compiler) loadUserFile(ctx context.Context, target string, src []byte) 
 	}
 	c.files = append(c.files, uf)
 	c.userFiles = append(c.userFiles, uf)
+	c.markRequired(uf)
+	gem := c.gemFile(uf)
+	if gem {
+		c.gemDepth++
+	}
+	c.collect(ctx, uf)
+	c.loadNestedRequires(ctx, uf)
+	if gem {
+		c.gemDepth--
+		if c.gemDepth == 0 { // the gem a user file requires is in: what its load evaluated comes before the user's next statement
+			c.collectGemEvals(ctx, false)
+		}
+	}
+	return uf
+}
+
+// markRequired: uf's top level runs where a loadFile stands, not as a body of its own.
+func (c *Compiler) markRequired(uf *File) {
 	if c.required == nil {
 		c.required = map[*File]bool{}
 	}
 	c.required[uf] = true
-	c.collect(ctx, uf)
-	c.loadNestedRequires(ctx, uf)
-	return uf
 }
 
 func (c *Compiler) noteBootLoaded(files []string) {

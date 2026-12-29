@@ -46,6 +46,8 @@ type fctx struct {
 	f                *File
 	owner            *Class
 	m                *Method
+	adapter          bool     // an override's parent-slot adapter: what it passes on types no parameter
+	looseLit         bool     // a user file's argument to a gem's untyped parameter: its Hash and Array literals hold anything, as what the gem stores in them may be (decision 603)
 	implicitCall     bool     // calling method_missing/respond_to_missing? on the program's behalf
 	plainCalls       bool     // a struct's Dyn wrapper body: calls stay `self.M()`, the form dynShareable and freeCall read
 	exactMeta        bool     // a class object's Dyn wrapper body: self is that class itself, not a subclass (newBySubclass)
@@ -107,6 +109,7 @@ type fctx struct {
 	wrap             *wrapFrame  // the innermost begin wrapper
 	retryFlag        string      // set by `retry` in the rescue clauses being generated
 	declBin          bool        // declareAssign's value is a binary String: declareLocal leaves the local's bin state to it
+	instBlock        instBlock   // the literal block being passed to a `[self: instance]` one (decision 603)
 	binNext          bool        // the next closure is a `@binary block` method's: its String params are binary (decision 352)
 	binParams        bool        // binding that closure's params
 	viewSplat        bool        // binding a windowSafe block's params: destructuring copies out of the window (decision 386)

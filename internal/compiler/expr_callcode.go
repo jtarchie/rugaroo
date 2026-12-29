@@ -117,6 +117,13 @@ func (f *fctx) bindTypeParams(n parser.Node, m *Method, env map[string]Type) {
 
 // callEntry calls e; in gem code, a call the static signature cannot take falls back to a run-time dispatch (genDynCall).
 func (f *fctx) callEntry(n parser.Node, e *entry, recv expr, args []parser.Node, block parser.Node) expr {
+	if b, ok := block.(*parser.BlockNode); ok && e.M.Block != nil && e.M.Block.Self != nil {
+		if self := blockSelfAt(e.M, recv.typ); !typeEq(self, e.M.Block.Self) {
+			saved := f.instBlock
+			f.instBlock = instBlock{b, self}
+			defer func() { f.instBlock = saved }()
+		}
+	}
 	return f.instanceResult(e, recv, f.callEntryAny(n, e, recv, args, block))
 }
 

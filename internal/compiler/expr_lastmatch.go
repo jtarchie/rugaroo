@@ -209,6 +209,9 @@ func (f *fctx) genMatchSet(n *parser.CallNode) (expr, bool) {
 	if n.Name == "match" {
 		return expr{x: goCall("rbMatchKeep", "", &ast.UnaryExpr{Op: token.AND, X: goExpr(f.lastMatch)}, xOf(m)), typ: m.typ}, true
 	}
+	if isAny(m.typ) { // `str =~ pattern` of an untyped pattern in gem code: a Regexp's match, or nil
+		m = withNode(f.coerceX(n, m, TOpt{Elem: f.cls("MatchData")}), TOpt{Elem: f.cls("MatchData")})
+	}
 	set := "rbMatchSet"
 	if bin { // a binary subject's =~ is a byte index (decision 352)
 		set = "rbMatchSetBin"

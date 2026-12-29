@@ -55,6 +55,10 @@ func (c *Compiler) collect(ctx context.Context, f *File) {
 					c.addMainStmt(f, n)
 				}
 			case *parser.ConstantPathWriteNode: // `Rack::X = v` at the top level
+				if mf, v := c.collectMacroConst(ctx, f, n.Value, nil); mf != f {
+					c.addConstAt(mf, v, c.declName(f, n.Target, nil), v, nil)
+					return
+				}
 				c.scanAnon(ctx, f, n.Value, nil)
 				c.addConstAt(f, n, c.declName(f, n.Target, nil), n.Value, nil)
 			case *parser.PreExecutionNode: // BEGIN runs before the rest of its file, in the top-level scope

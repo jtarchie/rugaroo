@@ -31,14 +31,76 @@ func (c *Compiler) collectDefineMethods(ctx context.Context, entries []boot.Meth
 	for _, uf := range c.userFiles {
 		c.indexDefineMethods(uf, uf.Root, nil, sites)
 	}
+	blocks := map[string]*dmSite{}
 	for _, e := range entries {
-		c.keepGoing(func() { c.collectDefineMethod(ctx, sites, e) })
+		if e.Block != "" && blocks[e.Block] == nil {
+			blocks[e.Block] = c.passedBlockSite(e.Block)
+		}
+	}
+	for _, e := range entries {
+		c.keepGoing(func() { c.collectDefineMethod(ctx, sites, blocks, e) })
 	}
 }
 
-func (c *Compiler) collectDefineMethod(ctx context.Context, sites map[boot.Loc]*dmSite, e boot.MethodInfo) {
+// passedBlockSite is the literal block (or lambda) at loc, "path:line", which a `define_method(name, &blk)` was given,
+// with its own lexical scope: the first one on the line is the outermost. nil when no compiled file holds it.
+func (c *Compiler) passedBlockSite(loc string) *dmSite {
+	f, ln := c.callerFile(loc)
+	if f == nil {
+		return nil
+	}
+	var site *dmSite
+	var walk func(n parser.Node, scope []*Class)
+	walk = func(n parser.Node, scope []*Class) {
+		if n == nil || site != nil {
+			return
+		}
+		blk, _ := n.(*parser.BlockNode)
+		if l, ok := n.(*parser.LambdaNode); ok {
+			blk = lambdaBlock(l)
+		}
+		if blk != nil && f.line(blk.Location.StartOffset) == ln {
+			site = &dmSite{file: f, call: &parser.CallNode{Location: blk.Location}, block: blk, scope: scope}
+			c.rebindProc(n)
+			return
+		}
+		scope = c.scopeInside(f, n, scope)
+		for _, ch := range n.CompactChildNodes() {
+			walk(ch, scope)
+		}
+	}
+	walk(f.Root, nil)
+	return site
+}
+
+// lambdaBlock is `->(a) { ... }` as the block of a `lambda` call.
+func lambdaBlock(l *parser.LambdaNode) *parser.BlockNode {
+	return &parser.BlockNode{Location: l.Location, Locals: l.Locals, Parameters: l.Parameters, Body: l.Body, OpeningLoc: l.OpeningLoc, ClosingLoc: l.ClosingLoc}
+}
+
+// scopeInside is the lexical scope of n's children: a class or module statement adds its class.
+func (c *Compiler) scopeInside(f *File, n parser.Node, scope []*Class) []*Class {
+	var path parser.Node
+	switch n := n.(type) {
+	case *parser.ClassNode:
+		path = n.ConstantPath
+	case *parser.ModuleNode:
+		path = n.ConstantPath
+	default:
+		return scope
+	}
+	if cls := c.classes[c.declName(f, path, scope)]; cls != nil {
+		return append(slices.Clip(scope), cls)
+	}
+	return scope
+}
+
+func (c *Compiler) collectDefineMethod(ctx context.Context, sites map[boot.Loc]*dmSite, blocks map[string]*dmSite, e boot.MethodInfo) {
 	{
 		site := sites[boot.Loc{File: realPath(e.File), Line: e.Line}]
+		if e.Block != "" {
+			site = blocks[e.Block]
+		}
 		owner := c.classes[e.Owner]
 		if site == nil || owner == nil {
 			return // a site outside the closed world (sorbet-runtime's own), or an anonymous owner
@@ -52,10 +114,10 @@ func (c *Compiler) collectDefineMethod(ctx context.Context, sites map[boot.Loc]*
 		c.dmDefined[site.call] = true
 		switch {
 		case e.Singleton:
-			owner.singletonDefs = append(owner.singletonDefs, singletonDef{node: def, scope: site.scope, file: sf})
+			owner.singletonDefs = append(owner.singletonDefs, singletonDef{node: def, scope: site.scope, file: sf, booted: max(e.Seq, 1)})
 		case e.ModuleFunction:
 			c.addDef(sf, owner, def, true, site.scope)
-			owner.singletonDefs = append(owner.singletonDefs, singletonDef{node: def, scope: site.scope, file: sf})
+			owner.singletonDefs = append(owner.singletonDefs, singletonDef{node: def, scope: site.scope, file: sf, booted: max(e.Seq, 1)})
 		default:
 			c.addDef(sf, owner, def, e.Private, site.scope)
 		}
@@ -67,14 +129,6 @@ func (c *Compiler) indexDefineMethods(f *File, n parser.Node, scope []*Class, ou
 	switch n := n.(type) {
 	case nil:
 		return
-	case *parser.ClassNode:
-		if cls := c.classes[c.declName(f, n.ConstantPath, scope)]; cls != nil {
-			scope = append(slices.Clip(scope), cls)
-		}
-	case *parser.ModuleNode:
-		if cls := c.classes[c.declName(f, n.ConstantPath, scope)]; cls != nil {
-			scope = append(slices.Clip(scope), cls)
-		}
 	case *parser.CallNode:
 		if blk, ok := n.Block.(*parser.BlockNode); ok && isDefineMethodCall(n) {
 			loc := n.Location
@@ -84,6 +138,7 @@ func (c *Compiler) indexDefineMethods(f *File, n parser.Node, scope []*Class, ou
 			out[f.bootLoc(loc.StartOffset)] = &dmSite{file: f, call: n, block: blk, scope: scope}
 		}
 	}
+	scope = c.scopeInside(f, n, scope)
 	for _, ch := range n.CompactChildNodes() {
 		c.indexDefineMethods(f, ch, scope, out)
 	}
@@ -105,6 +160,9 @@ func isDefineMethodCall(n *parser.CallNode) bool {
 	return false
 }
 
+// synthDefName stands where the method's real name may not be spelled.
+const synthDefName = "__rugaroo_dm"
+
 // defineMethodSource rebuilds the block as a def; captured locals become literal assignments so each method is self-contained.
 func (c *Compiler) defineMethodSource(site *dmSite, e boot.MethodInfo) string {
 	f, blk := site.file, site.block
@@ -113,7 +171,7 @@ func (c *Compiler) defineMethodSource(site *dmSite, e boot.MethodInfo) string {
 	if e.Singleton {
 		b.WriteString("self.")
 	}
-	b.WriteString("__rugaroo_dm") // the real name may not be an identifier (`gcc-11`); collectDefineMethod sets it on the node
+	b.WriteString(synthDefName) // the real name may not be an identifier (`gcc-11`); collectDefineMethod sets it on the node
 	if bp, ok := blk.Parameters.(*parser.BlockParametersNode); ok && bp.Parameters != nil {
 		b.WriteString("(" + f.text(bp.Parameters.Location) + ")")
 	}
@@ -438,6 +496,11 @@ func (c *Compiler) addSynthDefs(ctx context.Context, f *File, at parser.Node, cl
 func (c *Compiler) overrideWithSingletons(ctx context.Context, cls *Class, name string, sites []selfSingletonSite, ids []int) {
 	om := cls.Methods[name]
 	d, f := om.Node, om.File
+	if d.DefKeywordLoc == d.Location { // an attr_reader's def (addModuleAttr): no text of its own to put the check in
+		c.addAttrReaderDef(ctx, cls, om)
+		om = cls.Methods[name]
+		d, f = om.Node, om.File
+	}
 	fwd, ok := defForwardArgs(d)
 	if !ok {
 		c.warn(f, d, "define_singleton_method(:%s) cannot be checked for in this def's parameters; the def runs as is", name)
@@ -863,4 +926,65 @@ func (c *Compiler) withStaticDefineMethods(opts *options, dms []boot.MethodInfo)
 		return c.staticDefineMethods()
 	}
 	return dms
+}
+
+// addAttrReaderDef gives the reader an attr_* declared its Ruby text, `def x = @x`, at the attr's place.
+func (c *Compiler) addAttrReaderDef(ctx context.Context, cls *Class, om *Method) {
+	sf, def := c.synthDef(ctx, om.File, om.Node, om.Name, "def "+om.Name+" = @"+om.Name, synthOpt{Origin: originSource, Pin: true})
+	c.addDef(sf, cls, def, om.Private, om.Scope)
+}
+
+// unboundBlockDef rewrites the idiom that makes a method of a block without leaving it on the class (Sinatra's and Grape's
+// generate_method; decision 603), `define_method(name, &block); m = instance_method(name); remove_method(name)`, as
+// `m = __rugaroo_unbound_block(name, &block)`: the three statements together make an UnboundMethod running the block,
+// which needs no method table at run time. n itself when its body has no such run.
+func unboundBlockDef(n *parser.DefNode) *parser.DefNode {
+	body, ok := n.Body.(*parser.StatementsNode)
+	if !ok {
+		return n
+	}
+	for i := 0; i+2 < len(body.Body); i++ {
+		w := unboundBlockWrite(body.Body[i], body.Body[i+1], body.Body[i+2])
+		if w == nil {
+			continue
+		}
+		st, def := *body, *n
+		st.Body = slices.Concat(body.Body[:i], []parser.Node{w}, body.Body[i+3:])
+		def.Body = &st
+		return unboundBlockDef(&def)
+	}
+	return n
+}
+
+// unboundBlockWrite is the one statement for the idiom's three, nil when they are not it: each on self, naming the
+// method by the same local.
+func unboundBlockWrite(def, get, remove parser.Node) parser.Node {
+	named := func(n parser.Node, method string) (string, *parser.CallNode) {
+		call, ok := n.(*parser.CallNode)
+		if !ok || call.Receiver != nil || call.Name != method || len(callArgs(call)) != 1 {
+			return "", nil
+		}
+		r, ok := callArgs(call)[0].(*parser.LocalVariableReadNode)
+		if !ok {
+			return "", nil
+		}
+		return r.Name, call
+	}
+	w, ok := get.(*parser.LocalVariableWriteNode)
+	if !ok {
+		return nil
+	}
+	name, call := named(def, "define_method")
+	got, _ := named(w.Value, "instance_method")
+	gone, _ := named(remove, "remove_method")
+	if name == "" || got != name || gone != name || w.Name == name {
+		return nil
+	}
+	if _, ok := call.Block.(*parser.BlockArgumentNode); !ok {
+		return nil
+	}
+	made, out := *call, *w
+	made.Name = "__rugaroo_unbound_block"
+	out.Value = &made
+	return &out
 }

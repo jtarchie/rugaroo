@@ -451,6 +451,9 @@ func (c *Compiler) collectClass(ctx context.Context, f *File, n *parser.ClassNod
 	if !reopen && !f.isPrelude() {
 		c.hooks = append(c.hooks, classHook{name: "inherited", cls: cls, node: n, file: f})
 	}
+	if !reopen {
+		c.expandInherited(ctx, f, n, cls, append(append([]*Class(nil), scope...), cls))
+	}
 	c.collectBody(ctx, f, cls, n.Body, append(append([]*Class(nil), scope...), cls), true)
 	c.addInstanceDelegators(ctx, cls, append(append([]*Class(nil), scope...), cls))
 	if props, ok := f.sorbetStructs[n]; ok && cls.Methods["initialize"] == nil {

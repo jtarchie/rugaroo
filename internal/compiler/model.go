@@ -20,6 +20,7 @@ type Class struct {
 	GoType         string    // `@go_type` underlying Go type; "" for struct classes
 	hashBase       bool      // a user class extending Hash or Array: embeds a Hash[any, V] or an Array[E] (decisions 165, 202)
 	constSingleton bool      // the hidden class of `X = K.new` with `def X.m`: live whenever the program is (no code names it)
+	escapes        bool      // made by a class macro (decision 604): its body runs where the macro is called, whoever names it
 	shapeFixed     bool      // link is done: its methods, subclasses and includers no longer change (staticPrivate caches)
 	prunedDefs     []*Method // gem methods nothing reaches (decision 169): not compiled, still listed by reflection (decision 444)
 	selfDefs       bool      // some method has `# @self` (selfOverload)
@@ -434,11 +435,43 @@ func (c *Class) methodSet() []entry {
 	}
 	if c.Super != nil {
 		for _, e := range c.Super.methodSet() {
+			if e.M.Name == "dup" && c.copiesContainer() { // Hash#dup makes a Hash; a subclass's copy is of its own class, as Object#dup's (decision 606)
+				if o := c.objectDup(); o != nil {
+					e = *o
+				}
+			}
 			add(e)
 		}
 	}
 	c.msetCache = out
 	return out
+}
+
+// copiesContainer is a subclass of a container (Hash, Array, Set), whose _Dup copies the container it embeds.
+func (c *Class) copiesContainer() bool {
+	if !c.hashBase || c.Super == nil || !c.Super.mutable() {
+		return false
+	}
+	if c.Super.hashBase {
+		return c.Super.copiesContainer()
+	}
+	e := c.Super.lookup("dup")
+	return e != nil && e.Owner == c.Super
+}
+
+// markedContainer is a user or gem container subclass a type switch cannot list as one Go type: generic in V, or subclassed.
+func (c *Class) markedContainer() bool {
+	return c.copiesContainer() && c.File != nil && !c.File.isPrelude() && (len(c.TypeParams) > 0 || len(c.Subclasses) > 0)
+}
+
+// objectDup is Object#dup.
+func (c *Class) objectDup() *entry {
+	for k := c.Super; k != nil; k = k.Super {
+		if k.universal {
+			return k.lookup("dup")
+		}
+	}
+	return nil
 }
 
 func (c *Class) lookup(name string) *entry {
@@ -508,6 +541,7 @@ type singletonDef struct {
 	private bool
 	scope   []*Class
 	file    *File
+	booted  int // from a boot record, the when-th boot made: it has no place among the source's defs and aliases
 }
 
 // singletonMisc is an attr_* call or an alias inside `class << self`.

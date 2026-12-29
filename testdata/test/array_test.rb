@@ -3809,4 +3809,24 @@ module ArrayTests
       assert_equal [[1], [2]], parts
     end
   end
+
+  class NilableRowsTest < Minitest::Test
+    #: (Array[String], Integer) -> Array[Array[String]?]
+    def rows(lines, count) = lines.map { |s| s.empty? ? nil : s.split(":", 3)[0, count] }
+
+    def test_flatten_reaches_the_rows
+      xs = rows(["ax:1:b", "", "c:2"], 2)
+      assert_equal ["ax", "1", nil, "c", "2"], xs.flatten
+      assert_equal ["ax", "1", nil, "c", "2"], xs.flatten(1)
+    end
+
+    def test_block_parameters_split_a_row
+      xs = rows(["ax:1:b", "", "c:2"], 2)
+      assert_equal ["ax/1", "/", "c/2"], xs.map { |file, line| "#{file}/#{line}" }
+      seen = [] #: Array[String]
+      xs.each { |file, line| seen << "#{file} #{line}" }
+      assert_equal ["ax 1", " ", "c 2"], seen
+      assert_equal [["c", "2"]], xs.select { |_file, *rest| rest.first == "2" }
+    end
+  end
 end

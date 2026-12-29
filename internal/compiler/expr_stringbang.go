@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/token"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
@@ -38,7 +39,7 @@ func parenWrite(n parser.Node) *parser.LocalVariableWriteNode {
 
 // genStringBang compiles a String bang method (and <<) on a local in a gem file as a rebinding of that local
 // (decision 172): Strings stay values (decision 136), and `x.sub!(a, b)` is `x = x.sub(a, b)`, nil when unchanged.
-func (f *fctx) genStringBang(n *parser.CallNode) (expr, bool) {
+func (f *fctx) genStringBang(n *parser.CallNode) (expr, bool) { //nolint:cyclop // one step per receiver shape
 	if e, ok := f.userAppend(n); ok {
 		return e, true
 	}
@@ -73,6 +74,24 @@ func (f *fctx) genStringBang(n *parser.CallNode) (expr, bool) {
 		outer.Receiver = lv
 		return f.genStringBang(&outer)
 	}
+	if r, ok := n.Receiver.(*parser.CallNode); ok && r.Name == "force_encoding" && len(callArgs(r)) == 1 && f.lenient() && strings.HasSuffix(n.Name, "!") {
+		if lv, local := r.Receiver.(*parser.LocalVariableReadNode); local { // Sinatra's `data.force_encoding(enc).encode!`: force_encoding answers data itself
+			f.exprStmt(nodeOf(f.genExpr(r, nil)))
+			cp := *n
+			cp.Receiver = lv
+			n = &cp
+		}
+	}
+	if r, ok := n.Receiver.(*parser.CallNode); ok && r.Receiver == nil && f.lenient() && f.m != nil && r.Block == nil && len(callArgs(r)) == 0 {
+		if e := f.resolve(f.selfType, r.Name); e != nil && e.M.Owner != nil && readsIvar(e.M) { // `payload << element`: self's own attribute (Mustermann)
+			own, cp := *r, *n
+			own.Receiver = &parser.SelfNode{Location: r.Location}
+			cp.Receiver = &own
+			if f.attrTarget(&own) {
+				n = &cp
+			}
+		}
+	}
 	lv, write, ok := f.stringBangTarget(n, n.Receiver)
 	if !ok || !f.lenient() || !strings.HasSuffix(n.Name, "!") && !strAppendNames[n.Name] && n.Name != "replace" && n.Name != "clear" && n.Name != "[]=" {
 		return expr{}, false
@@ -86,7 +105,68 @@ func (f *fctx) genStringBang(n *parser.CallNode) (expr, bool) {
 	if it := f.heldBlockParam(lv); it != "" && strAppendNames[n.Name] && !f.noStrIndexSet { // noStrIndexSet: the non-String arm's own `<<`
 		return f.heldParamAppend(n, lv, it, write)
 	}
+	if arr, i := f.arrayHolding(lv); arr != "" && strAppendNames[n.Name] {
+		plain := write
+		write = func(e expr) {
+			plain(e)
+			loc := n.Location
+			f.exprStmt(nodeOf(f.genExpr(&parser.CallNode{Location: loc, Receiver: &parser.LocalVariableReadNode{Location: loc, Name: arr}, Name: "[]=",
+				Arguments: &parser.ArgumentsNode{Location: loc, Arguments: []parser.Node{&exprNode{Node: lv, e: expr{x: intLit(strconv.Itoa(i)), typ: f.cls("Integer")}}, lv}}}, nil)))
+		}
+	}
 	return f.stringBangOn(n, lv, write)
+}
+
+// arrayHolding is the local Array whose literal made lv's String as its element i, `uri = [host = String.new]`
+// (Sinatra's Helpers#uri), and that only grows until lv's last append: that element is the String each append rebinds
+// (decision 603). "" when there is none.
+func (f *fctx) arrayHolding(lv parser.Node) (string, int) {
+	r, ok := lv.(*parser.LocalVariableReadNode)
+	if !ok || f.m == nil || f.m.Node == nil || f.m.Node.Body == nil {
+		return "", 0
+	}
+	writes := map[string]int{}
+	arr, at, end, last := "", 0, 0, 0
+	walkNode(f.m.Node.Body, func(n parser.Node) (bool, bool) {
+		switch n := n.(type) {
+		case *parser.LocalVariableWriteNode:
+			writes[n.Name]++
+			lit, ok := n.Value.(*parser.ArrayNode)
+			if !ok {
+				break
+			}
+			for i, el := range lit.Elements {
+				if _, splat := el.(*parser.SplatNode); splat {
+					break
+				}
+				if w, ok := el.(*parser.LocalVariableWriteNode); ok && w.Name == r.Name {
+					arr, at, end = n.Name, i, endOf(n)
+				}
+			}
+		case *parser.CallNode:
+			if on, ok := n.Receiver.(*parser.LocalVariableReadNode); ok && on.Name == r.Name && strAppendNames[n.Name] {
+				last = max(last, endOf(n))
+			}
+		}
+		return false, !opensScope(n)
+	})
+	if arr == "" || writes[arr] != 1 || writes[r.Name] != 1 {
+		return "", 0
+	}
+	grows := map[int]bool{} // where each `arr << x` reads arr
+	moved := anyNode(f.m.Node.Body, func(n parser.Node) bool {
+		if c, ok := n.(*parser.CallNode); ok && (c.Name == "<<" || c.Name == "push") {
+			if on, ok := c.Receiver.(*parser.LocalVariableReadNode); ok && on.Name == arr {
+				grows[on.Location.StartOffset] = true
+			}
+		}
+		on, ok := n.(*parser.LocalVariableReadNode)
+		return ok && on.Name == arr && on.Location.StartOffset >= end && on.Location.StartOffset < last && !grows[on.Location.StartOffset]
+	})
+	if moved {
+		return "", 0
+	}
+	return arr, at
 }
 
 // freshPieceIters yield Strings (or numbers) nothing else holds: a rebinding append on their block parameter loses nothing.
@@ -587,8 +667,8 @@ func (f *fctx) attrTarget(t *parser.CallNode) bool {
 	if isAny(rt) { // kramdown's `last.value << text` on an untyped tree's child: written back by a dynamic name= call
 		return f.c.anyClassHasAccessor(t.Name)
 	}
-	cls := classOf(rt)
-	return cls != nil && cls.lookup(t.Name+"=") != nil
+	e := f.resolve(rt, t.Name+"=") // rt may be a generic method body's Self
+	return e != nil && e.M.Owner != nil
 }
 
 // anyClassHasAccessor is whether some class has both `name` and `name=`. Memoized per name; classList only grows (a metaclass is made on demand, metaclass.go), so a new length drops the memo. The scan per call was 26% of a large gem compile's CPU.
@@ -664,4 +744,17 @@ func (f *fctx) freshString(call *parser.CallNode) bool {
 		return cls && !isClass(rt, "String")
 	}
 	return false
+}
+
+// readsIvar is an attr_reader, or a def that is one.
+func readsIvar(m *Method) bool {
+	if m.Node == nil {
+		return true
+	}
+	st, ok := m.Node.Body.(*parser.StatementsNode)
+	if !ok || len(st.Body) != 1 || m.Node.Parameters != nil {
+		return false
+	}
+	_, ok = st.Body[0].(*parser.InstanceVariableReadNode)
+	return ok
 }

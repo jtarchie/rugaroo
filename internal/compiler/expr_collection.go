@@ -165,7 +165,7 @@ func (f *fctx) genArray(n *parser.ArrayNode, expected Type) expr {
 	hint := elemT
 	if isAny(expected) {
 		hint = TAny{} // a nested literal is untyped-expected too: an Array, not a tuple
-		if f.lenient() && len(n.Elements) > 0 {
+		if (f.lenient() || f.looseLit) && len(n.Elements) > 0 {
 			// a gem's literal into an untyped slot holds anything later (kramdown's `%w[template]` option default, which
 			// its validator map!s to Symbols): Array[untyped], which rbConv still hands a typed reader (decision 330)
 			elemT = TAny{}
@@ -297,6 +297,8 @@ func (f *fctx) genHash(n parser.Node, elements []parser.Node, expected Type) exp
 	var kT, vT Type
 	if ec, ok := stripOpt(expected).(TClass); ok && ec.C.RubyName == "Hash" {
 		kT, vT = ec.Args[0], ec.Args[1]
+	} else if f.looseLit {
+		kT, vT = TAny{}, TAny{}
 	}
 	type kv struct {
 		k, v  expr
@@ -320,6 +322,12 @@ func (f *fctx) genHash(n parser.Node, elements []parser.Node, expected Type) exp
 			if f.lenient() && isAny(h.typ) { // a gem's `new(**formula_hash)` of an untyped Hash: converted where it lands (decision 249)
 				anyHash := TClass{C: f.c.classes["Hash"], Args: []Type{TAny{}, TAny{}}}
 				h = withNode(f.coerceX(sp, h, anyHash), anyHash)
+			}
+			if ot, isO := h.typ.(TOpt); isO && f.lenient() && isClass(ot.Elem, "Hash") { // `**nil` passes no keywords
+				tmp := f.newTmp()
+				f.define(goExpr(tmp), nodeOf(h))
+				typ := f.c.goType(ot.Elem)
+				h = withNode(callOf(lineLit("() "+typ, ifThen(nil, optNotNil(goExpr(tmp), ot), retX(derefOpt(goExpr(tmp), ot))), retX(emptyLit(typ)))), ot.Elem)
 			}
 			ht, ok := h.typ.(TClass)
 			if !ok || ht.C.RubyName != "Hash" {

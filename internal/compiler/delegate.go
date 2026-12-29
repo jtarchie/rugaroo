@@ -27,6 +27,9 @@ func (c *Compiler) delegateClassSuper(ctx context.Context, f *File, call *parser
 	if tc, _ := c.lookupConst(f, args[0], scope); tc != nil && len(tc.TypeParams) > 0 { // DelegateClass(Array): nothing names its elements
 		typ += "[" + strings.TrimSuffix(strings.Repeat("untyped, ", len(tc.TypeParams)), ", ") + "]"
 	}
+	if c.gemFile(f) { // MRI wraps whatever it is given: Mustermann's translators over DelegateClass(Node) also take Arrays and Strings (decision 604)
+		typ = "untyped"
+	}
 	name := "DelegateClass_" + strings.ReplaceAll(strings.TrimPrefix(target, "::"), "::", "_")
 	if c.classes[qualify(scope, name)] == nil {
 		line := f.line(call.Location.StartOffset)

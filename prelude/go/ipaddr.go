@@ -82,7 +82,7 @@ func rbIPAddrMaskBits(a netip.Addr) (int, bool) {
 }
 
 // rbIPAddrCoerce turns <=>/==/include?'s argument into an address+prefix; ok is false for anything but an IPAddr or String.
-func rbIPAddrCoerce(other any) (addr netip.Addr, bits int, ok bool, exc any) {
+func rbIPAddrCoerce(like netip.Addr, other any) (addr netip.Addr, bits int, ok bool, exc any) {
 	switch v := other.(type) {
 	case *IPAddr:
 		return v.addr, v.bits, true, nil
@@ -93,6 +93,13 @@ func rbIPAddrCoerce(other any) (addr netip.Addr, bits int, ok bool, exc any) {
 		}
 
 		return a, b, true, nil
+	case Integer: // an address of like's family
+		n := big.NewInt(int64(v))
+		if n.Sign() < 0 || n.BitLen() > like.BitLen() {
+			return netip.Addr{}, 0, false, NewIPAddr_InvalidAddressError(Ref(String("invalid address: " + n.String())))
+		}
+
+		return rbIPAddrFromBig(like, n), like.BitLen(), true, nil
 	default:
 		return netip.Addr{}, 0, false, nil
 	}

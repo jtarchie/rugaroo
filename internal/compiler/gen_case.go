@@ -274,6 +274,10 @@ func caseAsMatchIf(n *parser.CaseNode, subj parser.Node, untyped bool, isCls, is
 func (f *fctx) caseEqq(cond parser.Node, subj expr) ast.Expr {
 	if sp, ok := cond.(*parser.SplatNode); ok { // `when *LIST`: any element's === matches
 		e := f.genExpr(sp.Expression, nil)
+		if isAny(e.typ) && f.lenient() { // a gem's `when *quotes` of an untyped keyword
+			arr := TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}
+			e = withNode(f.coerceX(cond, e, arr), arr)
+		}
 		at, ok := e.typ.(TClass)
 		if !ok || at.C.RubyName != "Array" {
 			f.errorf(cond, "when *%s needs an Array", f.f.text(sp.Expression.GetLocation()))
@@ -363,7 +367,10 @@ func (f *fctx) genTypeCase(n *parser.CaseNode, t tail) {
 		if len(wn.Conditions) != 1 {
 			toAny = false
 		}
-		slices.Sort(cases) // Go rejects a type listed twice, e.g. `when nil, Object`
+		slices.Sort(cases)                          // Go rejects a type listed twice, e.g. `when nil, Object`
+		if i := slices.Index(cases, "nil"); i > 0 { // gocritic's caseOrder wants it before `any`
+			cases = slices.Insert(slices.Delete(cases, i, i+1), 0, "nil")
+		}
 		f.emitStmt(&ast.CaseClause{List: goExprs(slices.Compact(cases))})
 		saved := f.enterBlock()
 		f.indent++
@@ -407,7 +414,12 @@ func (f *fctx) genBranch(n parser.Node, t tail) {
 	}
 	err := f.tryClean(func() { f.genStmts(n, t) })
 	if err != nil {
-		f.exprStmt(goCall("panic", "", goCall("NewNotImplementedError", "", goCall("Ref", "", goCall("String", "", strLit("rugaroo: a branch does not compile: "+err.Error()))))))
+		miss := goCall("panic", "", goCall("NewNotImplementedError", "", goCall("Ref", "", goCall("String", "", strLit("rugaroo: a branch does not compile: "+err.Error())))))
+		if t.kind == tailAssign && t.typ != nil && !isVoid(t.typ) { // were every branch a bare panic, the assignment's use would be dead code to go vet
+			f.assignTo(goExpr(t.target), f.coerceX(n, expr{x: miss, typ: TVoid{}, noreturn: true}, t.typ))
+			return
+		}
+		f.exprStmt(miss)
 	}
 }
 
@@ -552,6 +564,8 @@ func (f *fctx) numericWhen(wn *parser.WhenNode, subj Type) *Class {
 // the arm's type, and whether _ToAny() gives the arm that type.
 func (f *fctx) whenClass(cls *Class) ([]string, Type, bool) {
 	switch {
+	case cls.markedContainer(): // the arm keeps the object untyped: _ToAny() would be the Hash it embeds (decision 606)
+		return []string{cls.anyName()}, TAny{}, false
 	case cls.isTemplate(): // any instance: the arm keeps the value untyped (decision 308)
 		return []string{cls.anyName()}, TAny{}, false
 	case len(cls.TypeParams) > 0:

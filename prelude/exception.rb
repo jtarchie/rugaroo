@@ -522,10 +522,20 @@ class ScriptError < Exception; end
 
 # Raised only for a require in a method that names a file outside the closed world (decision 197); otherwise an unknown
 # library is a compile error (decision 68).
-class LoadError < ScriptError; end
+class LoadError < ScriptError
+  # What could not be loaded; nil for a LoadError the program made.
+  #: String?
+  attr_reader :path
+
+  #: (String) -> self
+  def __load_path(path)
+    @path = path
+    self
+  end
+end
 
 #: (String) -> bot
-def __rugaroo_load_error(name) = raise(LoadError, "cannot load such file -- #{name}")
+def __rugaroo_load_error(name) = raise(LoadError.new("cannot load such file -- #{name}").__load_path(name))
 
 # The block passed to the proc or lambda running, for a gem's `proc { |&blk| }` (decision 609).
 #: () -> untyped

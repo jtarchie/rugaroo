@@ -436,4 +436,24 @@ module RegexpExtendedTests
       assert_equal [false, false, "ab"], [StringScanner.new("a", fixed_anchor: false).fixed_anchor?, t.fixed_anchor?, t.scan(/\Aab/)]
     end
   end
+
+  class SharedGroupNameTest < Minitest::Test
+    def test_groups_of_one_name_stay_apart
+      re = /\A(?:\/f\/(?<splat>.*?)\.(?<splat>.*))\Z/
+      assert_equal({ "splat" => [1, 2] }, re.named_captures)
+      m = re.match("/f/a/b.txt")
+      raise "no match" unless m
+
+      assert_equal ["a/b", "txt"], m.captures
+      assert_equal "txt", m["splat"]
+      ahead = /(?<a>x)(?!q)(?<b>y)(?<a>z)?/
+      assert_equal({ "a" => [1, 3], "b" => [2] }, ahead.named_captures)
+      assert_equal "[y]", "xyz".sub(ahead, '[\k<b>]')
+    end
+
+    def test_backreference
+      m = /(?<q>['"])(?!z).*?\k<q>/.match(%q(a "b" 'c'))
+      assert_equal '"b"', m && m[0]
+    end
+  end
 end

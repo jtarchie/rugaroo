@@ -148,6 +148,10 @@ func (f *fctx) unionCall(n parser.Node, recv expr, u TUnion, name string, args [
 		return f.genMethodCall(n, expr{x: recv.x, typ: TAny{}}, name, args, block)
 	}
 	args = f.pinArgs(args, len(args))
+	nilRaises := ""
+	if slices.ContainsFunc(u.Members, raises) {
+		nilRaises = name
+	}
 	return f.unionSwitch(n, recv.x, u, func(m Type, code string) (expr, bool) {
 		if raises(m) {
 			f.exprStmt(goCall("panic", "", goCall("rbNoMethod", "", strLit(name), leaf("nil"), leaf("false"))))
@@ -162,7 +166,7 @@ func (f *fctx) unionCall(n parser.Node, recv expr, u TUnion, name string, args [
 			return f.genMethodCall(n, expr{x: methodCall(goExpr(code), "_ToAny"), typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}, name, args, block), true
 		}
 		return f.genMethodCall(n, expr{x: goExpr(code), typ: m}, name, args, block), true
-	}, func(m Type, msg string) string { return fmt.Sprintf("%s (a member of %s)", msg, u) }, f.unionRecvRaise(name))
+	}, func(m Type, msg string) string { return fmt.Sprintf("%s (a member of %s)", msg, u) }, f.unionRecvRaise(name), nilRaises)
 }
 
 // pinArgs evaluates args[:upto] that are not pure into temps, in order, so
@@ -195,7 +199,7 @@ func (f *fctx) pinArgs(args []parser.Node, upto int) []parser.Node {
 // emits a statement that never completes and reports false. The arms' types
 // join into the result: a temp, or nothing when every arm is void. A member
 // whose arm does not compile is an error, worded by fail.
-func (f *fctx) unionSwitch(n parser.Node, subj ast.Expr, u TUnion, arm func(m Type, code string) (expr, bool), fail func(m Type, msg string) string, raise unionRaise) expr {
+func (f *fctx) unionSwitch(n parser.Node, subj ast.Expr, u TUnion, arm func(m Type, code string) (expr, bool), fail func(m Type, msg string) string, raise unionRaise, nilRaises string) expr {
 	sw := f.newTmp()
 	code := func(m Type) string {
 		if isNil(m) {
@@ -250,11 +254,9 @@ func (f *fctx) unionSwitch(n parser.Node, subj ast.Expr, u TUnion, arm func(m Ty
 	f.openTypeSwitch(sw, subj)
 	f.switches++
 	for i, m := range u.Members {
-		goT := "nil"
-		if !isNil(m) {
-			goT = f.c.goType(m)
+		if !f.memberClause(m, nilRaises) {
+			continue
 		}
-		f.caseClause(goIdentOr(goT))
 		if stmt, ok := bad[i]; ok {
 			f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{leaf("_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(sw)}})
 			f.emitStmtIn("\t", &ast.ExprStmt{X: goExpr(stmt)})
@@ -275,13 +277,37 @@ func (f *fctx) unionSwitch(n parser.Node, subj ast.Expr, u TUnion, arm func(m Ty
 		f.indent--
 		f.leaveBlock(saved)
 	}
-	f.unionMiss(sw, u)
+	f.unionDefault(sw, u, nilRaises)
 	f.switches--
 	f.closeBlock()
 	if tmp == "" {
 		return expr{typ: TVoid{}, done: true}
 	}
 	return expr{x: goExpr(tmp), typ: res}
+}
+
+// memberClause opens member m's case. A nil that only raises NoMethodError has none: unionDefault raises it, since go vet
+// rejects a `case nil` it can prove dead (decision 603).
+func (f *fctx) memberClause(m Type, nilRaises string) bool {
+	switch {
+	case !isNil(m):
+		f.caseClause(goIdentOr(f.c.goType(m)))
+	case nilRaises != "":
+		return false
+	default:
+		f.caseClause(goIdentOr("nil"))
+	}
+	return true
+}
+
+// unionDefault is unionMiss for a call of the method nilRaises, which nil, a member, does not answer.
+func (f *fctx) unionDefault(sw string, u Type, nilRaises string) {
+	if nilRaises == "" {
+		f.unionMiss(sw, u)
+		return
+	}
+	f.caseClause(nil)
+	f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("rbUnionMiss", "", strLit(nilRaises), goExpr(sw), strLit(u.String())))})
 }
 
 // unionMiss: an untyped container's element under a signature's union can be of no member; it raises as rbAs does, never the zero value (decision 526).
@@ -356,7 +382,7 @@ func (f *fctx) unionArgCall(n parser.Node, recv expr, name string, args []parser
 		return f.genMethodCall(n, recv, name, margs, block), true
 	}, func(m Type, msg string) string {
 		return fmt.Sprintf("%s (argument %d is %s, and %s is a member; narrow it first)", msg, at+1, u, m)
-	}, f.unionArgRaise(recv, name)), true
+	}, f.unionArgRaise(recv, name), ""), true
 }
 
 // allLiteral reports arguments that are all literals, which are never unions.

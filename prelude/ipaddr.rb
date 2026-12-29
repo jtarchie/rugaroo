@@ -33,7 +33,10 @@ class IPAddr < Object
 
   #: (untyped) -> bool
   def include?(other) = %x{
-    o, bits, ok, exc := rbIPAddrCoerce(other)
+    if other == nil { // MRI's nil.to_i: Rack::Protection asks about a request without a Host
+      other = Integer(0)
+    }
+    o, bits, ok, exc := rbIPAddrCoerce(self.addr, other)
     if exc != nil {
       panic(exc)
     }
@@ -71,7 +74,7 @@ class IPAddr < Object
 
   #: (untyped) -> bool
   def ==(other) = %x{
-    o, _, ok, _ := rbIPAddrCoerce(other)
+    o, _, ok, _ := rbIPAddrCoerce(self.addr, other)
     return Boolean(ok && self.addr.Is4() == o.Is4() && self.addr.Compare(o) == 0)
   }
 

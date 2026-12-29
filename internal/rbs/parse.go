@@ -413,6 +413,12 @@ func (p *parser) parseProc() (Type, error) {
 	}
 	var out Proc
 	for p.peek() != ")" {
+		if p.peek() == "*" && !out.Rest { // `^(Integer, *String) -> void`: the last parameter's element type
+			p.next()
+			out.Rest = true
+		} else if out.Rest {
+			return nil, fmt.Errorf("rbs: unexpected %q after a proc's rest parameter", p.peek())
+		}
 		t, err := p.parseType()
 		if err != nil {
 			return nil, err

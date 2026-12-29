@@ -121,8 +121,12 @@ func (c *Compiler) emitDynGen() {
 			arms = append(arms, caseOf(xs(strLit(k.key)), textStmts(okReturns(k.body))...))
 		}
 		arms = append(arms, caseOf(nil)) // default: gocritic rejects a one-case switch
+		miss := retX(id("nil"), id("false"))
+		if cls.copiesContainer() && slices.ContainsFunc(cls.Super.ancestors(), func(k *Class) bool { return len(c.dynGen[k]) > 0 }) {
+			miss = retX(callOf(selX(embeddedSuper(cls, id("self")), gen), id("rbDynName"), id("args"))) // a Hash subclass's keys: this method hides the one Go promotes (decision 606)
+		}
 		c.decl(funcOf("(self "+c.recvType(cls)+")", gen, "", "rbDynName string, args []any", "(any, bool)",
-			&ast.SwitchStmt{Tag: id("rbDynName"), Body: &ast.BlockStmt{List: arms}}, retX(id("nil"), id("false"))), false, "")
+			&ast.SwitchStmt{Tag: id("rbDynName"), Body: &ast.BlockStmt{List: arms}}, miss), false, "")
 	}
 	c.dynGen = nil
 }
@@ -343,6 +347,9 @@ func growsTypeParams(cls *Class, e *entry) bool {
 		case TTuple:
 			return mentionsVar(t)
 		case TClass:
+			if cls.copiesContainer() && t.C == cls.Super { // Rack::Headers#update(hash): the Hash a Headers embeds, which is there already
+				return false
+			}
 			return !own(t) && !bareArgs(t) && mentionsVar(t)
 		case TUnion: // its package-level rbUnion helper cannot name the class's parameters (Set#merge's Array[E] | Set[E])
 			return slices.ContainsFunc(t.Members, grows) || mentionsVar(t)
@@ -456,7 +463,7 @@ func (c *Compiler) privateKernelArms(name, kernel string) []ast.Stmt {
 // method_missing, then NoMethodError. Wrappers whose bodies are the same
 // for many classes (an inherited prelude method: `self.ToS()`) become one
 // arm of the dispatcher, chosen by class ID, instead of a copy per class.
-func (c *Compiler) emitDynName(name string) {
+func (c *Compiler) emitDynName(name string) { //nolint:cyclop // the dispatcher's arms, in order
 	gn := c.dynGoName(name)
 	hidden := len(c.privateIn(name)) > 0
 	own, shared := c.dynWrappers(name)
@@ -467,6 +474,9 @@ func (c *Compiler) emitDynName(name string) {
 		}
 		if len(w.cls.TypeParams) == 0 || dynPinned[name] || name == "to_json" || strings.Contains(w.body, "//line") {
 			return false
+		}
+		if w.cls.copiesContainer() && w.e != nil && w.e.M.File != nil && !w.e.M.File.isPrelude() {
+			return false // a Hash subclass's own merge, asked before the view answers as the Hash it embeds (decision 606)
 		}
 		if c.dynGen == nil {
 			c.dynGen = map[*Class][]dynGenCase{}

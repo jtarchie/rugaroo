@@ -132,6 +132,8 @@ type MethodInfo struct {
 	Private        bool              `json:"private"`
 	ModuleFunction bool              `json:"module_function"`    // also a singleton method (module_function scope)
 	Captures       map[string]string `json:"captures,omitempty"` // the caller's plain-data locals, as Ruby literals (decision 198)
+	Block          string            `json:"block,omitempty"`    // "path:line" of the block a `define_method(name, &blk)` passed; Captures are its own (decision 603)
+	Seq            int               `json:"seq,omitempty"`      // when boot made it, among define_method calls and evals
 }
 
 // EvalInfo is a string eval: Source is the evaluated text.
@@ -141,6 +143,7 @@ type EvalInfo struct {
 	Caller string `json:"caller"`         // "path:line" of the eval call's caller (ParseLoc)
 	Kind   string `json:"kind"`           // eval, class_eval (module_eval) or instance_eval
 	Self   string `json:"self"`           // the named module it ran on, "" for eval or an object
+	Seq    int    `json:"seq,omitempty"`  // when boot ran it, among evals and define_method calls
 	Lazy   bool   `json:"lazy,omitempty"` // recorded while boot loaded an autoload the program never touched (decision 444)
 }
 

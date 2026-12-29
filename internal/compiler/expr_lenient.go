@@ -102,8 +102,11 @@ func (f *fctx) lenientMember(n parser.Node, recv expr, name string, args []parse
 	if !f.lenient() || len(args) != 1 || isSplat(args[0]) || name != "include?" && name != "member?" && name != "key?" && name != "has_key?" {
 		return expr{}, false
 	}
-	if rc, ok := recv.typ.(TClass); ok && len(rc.Args) > 0 && isOpt(rc.Args[0]) {
+	if rc, ok := recv.typ.(TClass); ok && len(rc.Args) > 0 && (isOpt(rc.Args[0]) || isAny(rc.Args[0])) {
 		return expr{}, false // nil is one of its keys (liquid's `LITERALS = { nil => nil, 'nil' => nil, ... }`, decision 331)
+	}
+	if e := f.resolve(recv.typ, name); e != nil && !isAny(recv.typ) && len(e.M.Params) == 1 && isAny(e.M.Params[0].Type) {
+		return expr{}, false // the method answers for nil itself (IPAddr#include?, decision 603)
 	}
 	var a expr
 	f.probe(func() { a = f.genExpr(args[0], nil) })

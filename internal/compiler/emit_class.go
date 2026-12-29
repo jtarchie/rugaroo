@@ -48,6 +48,13 @@ func (c *Compiler) emitClassType(cls *Class) {
 		if cls.hashBase && len(cls.IvarList) > 0 {
 			c.decl(c.funcOf("(self *"+instText+")", "_"+cls.Name, "", "", "*"+instText, retX(ast.NewIdent("self"))), true, "")
 		}
+		if cls.copiesContainer() {
+			c.emitDup(cls)
+		}
+		if cls.markedContainer() { // what a `when H` asks: Go has no case for every H[V] (decision 606)
+			c.decl(typeDecl(cls.anyName(), "", ifaceOf(c.ifaceMethod("_"+cls.anyName(), "", ""))), true, "")
+			c.decl(c.funcOf("(*"+instText+")", "_"+cls.anyName(), "", "", ""), true, "")
+		}
 		if cls.hashBase {
 			switch cls.Super.RubyName {
 			case "Hash":

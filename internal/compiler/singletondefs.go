@@ -86,17 +86,120 @@ func lowerBlockParamWrites(n parser.Node) {
 			renameLocal(d.Body, b, shadow)
 			d.Locals = append(d.Locals, shadow)
 			init := &parser.LocalVariableWriteNode{Location: d.Body.GetLocation(), Name: shadow, NameLoc: d.Body.GetLocation(), Value: &parser.LocalVariableReadNode{Location: d.Body.GetLocation(), Name: b}}
-			switch body := d.Body.(type) {
-			case *parser.StatementsNode:
-				body.Body = append([]parser.Node{init}, body.Body...)
-			case *parser.BeginNode:
-				if body.Statements != nil {
-					body.Statements.Body = append([]parser.Node{init}, body.Statements.Body...)
-				}
-			}
+			prependToBody(d, init)
 		}
 	}
 	for _, ch := range n.CompactChildNodes() {
 		lowerBlockParamWrites(ch)
 	}
+}
+
+// omittedArg is the intrinsic that tells whether the caller left out positional parameter i.
+const omittedArg = "__rugaroo_omitted"
+
+// lowerDefaultWrites gives a parameter default that writes a local (`def set(option, value = (not_set = true))`, how a
+// def tells an omitted argument from a given one) its value alone, and the body `not_set = value if <value was omitted>`
+// first: the local is nil when the argument is given, as in MRI (decision 603).
+func lowerDefaultWrites(n parser.Node) {
+	if n == nil {
+		return
+	}
+	if d, ok := n.(*parser.DefNode); ok && d.Parameters != nil && d.Body != nil {
+		var init []parser.Node
+		for i, p := range d.Parameters.Optionals {
+			opt, ok := p.(*parser.OptionalParameterNode)
+			if !ok {
+				continue
+			}
+			paren, ok := opt.Value.(*parser.ParenthesesNode)
+			if !ok {
+				continue
+			}
+			st, ok := paren.Body.(*parser.StatementsNode)
+			if !ok || len(st.Body) != 1 {
+				continue
+			}
+			w, ok := st.Body[0].(*parser.LocalVariableWriteNode)
+			if !ok {
+				continue
+			}
+			loc := w.Location
+			st.Body[0] = w.Value
+			omitted := &parser.CallNode{Location: loc, Name: omittedArg, Arguments: &parser.ArgumentsNode{Location: loc, Arguments: []parser.Node{
+				&parser.IntegerNode{Location: loc, Value: int64(len(d.Parameters.Requireds) + i)}}}}
+			init = append(init, &parser.LocalVariableWriteNode{Location: loc, Name: w.Name, NameLoc: w.NameLoc, Value: &parser.IfNode{Location: loc, Predicate: omitted,
+				Statements: &parser.StatementsNode{Location: loc, Body: []parser.Node{&parser.LocalVariableReadNode{Location: loc, Name: opt.Name}}}}})
+		}
+		if len(init) > 0 {
+			prependToBody(d, init...)
+		}
+	}
+	for _, ch := range n.CompactChildNodes() {
+		lowerDefaultWrites(ch)
+	}
+}
+
+// prependToBody puts init before d's first statement.
+func prependToBody(d *parser.DefNode, init ...parser.Node) {
+	switch body := d.Body.(type) {
+	case *parser.StatementsNode:
+		body.Body = append(init, body.Body...)
+	case *parser.BeginNode:
+		if body.Statements != nil {
+			body.Statements.Body = append(init, body.Statements.Body...)
+		}
+	}
+}
+
+// lowerEmbeddedVars spells an interpolated `#$1` or `#@x` as the `#{$1}` it is.
+func lowerEmbeddedVars(n parser.Node) {
+	if n == nil {
+		return
+	}
+	var parts []parser.Node
+	switch n := n.(type) {
+	case *parser.InterpolatedStringNode:
+		parts = n.Parts
+	case *parser.InterpolatedSymbolNode:
+		parts = n.Parts
+	case *parser.InterpolatedXStringNode:
+		parts = n.Parts
+	case *parser.InterpolatedRegularExpressionNode:
+		parts = n.Parts
+	}
+	for i, p := range parts {
+		if v, ok := p.(*parser.EmbeddedVariableNode); ok {
+			parts[i] = &parser.EmbeddedStatementsNode{Location: v.Location, OpeningLoc: v.OperatorLoc, ClosingLoc: v.OperatorLoc,
+				Statements: &parser.StatementsNode{Location: v.Location, Body: []parser.Node{v.Variable}}}
+		}
+	}
+	for _, ch := range n.CompactChildNodes() {
+		lowerEmbeddedVars(ch)
+	}
+}
+
+// freshBangs are the bang methods whose value, on an object nothing else holds, is the plain method's.
+var freshBangs = map[string]string{"slice!": "slice", "map!": "map", "collect!": "collect"}
+
+// freshCalls answer a new Array or String each time.
+var freshCalls = setOf("dup", "split", "map", "collect", "select", "reject", "keys", "values", "sort", "sort_by", "caller", "chars", "bytes", "lines", "scan")
+
+// lowerFreshBangs spells a bang method on a new object, whose change nothing else can see, as the plain one
+// (`secret.dup.force_encoding(enc).slice!(0, 32)`, `caller(1).map! { }`), which an immutable String has and which may
+// answer another element type (decision 603).
+func lowerFreshBangs(n parser.Node) {
+	if n == nil {
+		return
+	}
+	if call, ok := n.(*parser.CallNode); ok && freshBangs[call.Name] != "" && isFresh(call.Receiver) && (call.Block != nil || call.Arguments != nil) {
+		call.Name = freshBangs[call.Name]
+	}
+	for _, ch := range n.CompactChildNodes() {
+		lowerFreshBangs(ch)
+	}
+}
+
+func isFresh(n parser.Node) bool {
+	call, ok := n.(*parser.CallNode)
+	return ok && (freshCalls[call.Name] || call.Name == "force_encoding" && isFresh(call.Receiver))
 }

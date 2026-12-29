@@ -1,0 +1,9 @@
+# The sinatra gem ships no signatures; this is what an example's `rbs validate` needs (the compiler reads sig/gems/sinatra).
+module Sinatra
+  class Base
+    def self.set: (untyped, ?untyped) ?{ () -> untyped } -> untyped
+    def self.helpers: (*Module) ?{ () [self: Class] -> void } -> untyped
+    def self.get: (untyped, ?untyped) { (*untyped) [self: instance] -> untyped } -> untyped
+    def self.call: (Hash[String, untyped]) -> untyped
+  end
+end
