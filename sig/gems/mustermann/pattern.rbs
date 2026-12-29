@@ -1,0 +1,8 @@
+# Vendored RBS for the part of mustermann 3.1 its code does not tell (docs/design.md decisions 160, 603): Pattern#match
+# makes a SimpleMatch, and RegexpBased, which overrides it, answers Regexp#match's MatchData.
+module Mustermann
+  class Pattern
+    def match: (untyped string) -> untyped
+    def peek_match: (untyped string) -> untyped
+  end
+end

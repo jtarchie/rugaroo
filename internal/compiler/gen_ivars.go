@@ -306,9 +306,31 @@ func (c *Compiler) walkIvarClasses() {
 				}
 			}
 		}
+		c.discoverBlockIvars()
 	}
 	c.discovering = false
 	c.eraseDiscoveryUnknowns()
+}
+
+// discoverBlockIvars dry-runs the class-body calls whose block assigns an ivar: run on an instance (Sinatra's
+// `before { @user = ... }`), it may be the ivar's only write (decision 603).
+func (c *Compiler) discoverBlockIvars() {
+	for _, cs := range c.classStmts {
+		writes := anyNode(cs.Node, func(n parser.Node) bool {
+			switch n.(type) {
+			case *parser.BlockNode, *parser.LambdaNode:
+				return anyNode(n, func(x parser.Node) bool { _, w := ivarNodeName(x); return w })
+			}
+			return false
+		})
+		if writes {
+			_ = catchCompileError(func() { // a dry run: genClassStmt reports errors
+				f := c.classStmtCtx(cs)
+				f.discover = true
+				f.genBody(cs.Node, nil, tail{}, nil)
+			})
+		}
+	}
 }
 
 // eraseDiscoveryUnknowns: discovery's walks read what was not known yet (unknownNow), and an ivar a write of such a

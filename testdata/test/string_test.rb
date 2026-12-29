@@ -3485,4 +3485,15 @@ module StringTests
       assert_equal %w[a noisy b], d.log
     end
   end
+
+  class ShorthandInterpolationTest < Minitest::Test
+    def setup = @name = "ada"
+
+    def test_shorthand
+      assert_equal "hi ada!", "hi #@name!"
+      assert "x-y" =~ /(\w)-(\w)/
+      assert_equal "y/x", "#$2/#$1"
+      assert_match(/\A#@name\z/, "ada")
+    end
+  end
 end

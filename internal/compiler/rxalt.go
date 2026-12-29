@@ -36,9 +36,11 @@ func rxAlt2New(pattern string, d time.Duration, fixed bool) (rxAlt, error) {
 }
 
 // rxAltCaret spells Onigmo's ^ (a line start, but not the end after a final newline, which regexp2's (?m)^ also is) outside classes.
+// A second group of a name gets a name of its own, since regexp2 makes one group of them (names takes the suffix off).
 func rxAltCaret(pattern string) string {
 	var b strings.Builder
 	inClass := false
+	seen := map[string]int{}
 	for i := 0; i < len(pattern); i++ {
 		switch c := pattern[i]; {
 		case c == '\\' && i+1 < len(pattern):
@@ -52,11 +54,29 @@ func rxAltCaret(pattern string) string {
 		case c == '^' && !inClass:
 			b.WriteString(`(?:\A|(?<=\n)(?!\z))`)
 			continue
+		case c == '(' && !inClass:
+			open := "(?<"
+			if strings.HasPrefix(pattern[i:], "(?P<") {
+				open = "(?P<"
+			}
+			name, _, ok := strings.Cut(strings.TrimPrefix(pattern[i:], open), ">")
+			if !ok || !strings.HasPrefix(pattern[i:], open) || strings.ContainsAny(name[:min(1, len(name))], "=!") {
+				break
+			}
+			seen[name]++
+			if seen[name] > 1 && !strings.Contains(pattern, `\k<`+name+">") { // a backreference reads whichever matched last, which the one group is
+				b.WriteString(open + name + rxDupGroup + strconv.Itoa(seen[name]) + ">")
+				i += len(open) + len(name)
+				continue
+			}
 		}
 		b.WriteByte(pattern[i])
 	}
 	return b.String()
 }
+
+// rxDupGroup ends the name of a group whose own name an earlier group has.
+const rxDupGroup = "_rbdup"
 
 type rxAlt2 struct {
 	re    *regexp2.Regexp
@@ -163,7 +183,7 @@ func (a rxAlt2) names() []string {
 	out := make([]string, len(nums))
 	for i, n := range nums {
 		if name := a.re.GroupNameFromNumber(n); name != strconv.Itoa(n) {
-			out[i] = name
+			out[i], _, _ = strings.Cut(name, rxDupGroup)
 		}
 	}
 	return out

@@ -138,7 +138,7 @@ func (c *Compiler) resolveProc(t rbs.Proc, sc typeScope) Type {
 	if t.Self != nil { // a Proc instance_eval rebinds (decision 164)
 		self = c.resolveType(t.Self, sc)
 	}
-	return TFunc{Params: ps, Ret: c.resolveType(t.Ret, sc), Proc: true, Self: self}
+	return TFunc{Params: ps, Ret: c.resolveType(t.Ret, sc), Proc: true, Self: self, Rest: t.Rest}
 }
 
 // resolveIntersection: a value of `A & B` is each operand, so any one types it soundly; Go has no struct-and-interface intersection (decision 315).

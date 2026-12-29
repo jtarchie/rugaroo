@@ -3,6 +3,7 @@ package compiler
 import (
 	"go/ast"
 	"go/token"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -66,11 +67,16 @@ func (f *fctx) superRespondTo(n parser.Node, args *parser.ArgumentsNode, forward
 	var sargs []parser.Node
 	if forwarding || args == nil {
 		for _, p := range f.m.Params {
-			sargs = append(sargs, &parser.LocalVariableReadNode{Name: p.Name, Location: n.GetLocation()})
+			var arg parser.Node = &parser.LocalVariableReadNode{Name: p.Name, Location: n.GetLocation()}
+			if p.Rest {
+				arg = &parser.SplatNode{Expression: arg, Location: n.GetLocation()}
+			}
+			sargs = append(sargs, arg)
 		}
 	} else {
 		sargs = args.Arguments
 	}
+	sargs = f.splitRespondArgs(sargs)
 	if len(sargs) == 0 || len(sargs) > 2 {
 		f.errorf(n, "super in respond_to? needs the method name")
 	}
@@ -154,6 +160,11 @@ func (f *fctx) superNoParent(n parser.Node, args *parser.ArgumentsNode, forwardi
 		return expr{x: nil, typ: TVoid{}, stmt: true}
 	case "respond_to_missing?": // Object's answers false
 		return expr{x: goCall("Boolean", "", leaf("false")), typ: f.cls("Boolean")}
+	case "is_a?", "kind_of?", "instance_of?":
+		if all := f.superArgs(n, args, forwarding); len(all) == 1 && f.m.Name != "instance_of?" {
+			self := expr{x: goExpr(f.selfCode), typ: f.selfType, classObj: f.selfClassObj}
+			return expr{x: goCall("Boolean", "", goCall("rbIsInstanceOf", "", f.coerce(n, f.genExpr(all[0], nil), TAny{}), f.coerce(n, self, TAny{}))), typ: f.cls("Boolean")}
+		}
 	case "respond_to?":
 		return f.superRespondTo(n, args, forwarding)
 	case "inherited", "initialize_dup", "initialize_clone", "initialize_copy", "included", "extended", "prepended", "method_added":
@@ -314,11 +325,44 @@ func (f *fctx) genContainerSuper(n parser.Node, e *entry, args *parser.Arguments
 	if f.c.isDirectMethod(e.M) { // a non-generic base's own Go method: no free func exists
 		call = callOf(&ast.SelectorExpr{X: embeddedSuper(f.owner, goExpr(f.selfCode)), Sel: ast.NewIdent(e.M.GoName)}, codes...)
 	}
+	if tw := f.superBlockForm(n, e); tw != nil { // `super(other)` in a merge! given a block passes it on: the parent's block form when there is one (decision 603)
+		with := callOf(ast.NewIdent(freeFuncName(tw.M)+targs), append(append([]ast.Expr{embeddedSuper(f.owner, goExpr(f.selfCode))}, codes...), f.superBlock(n, tw.M, env))...)
+		base := TClass{C: f.owner.Super}
+		for _, p := range base.C.TypeParams {
+			base.Args = append(base.Args, env[p])
+		}
+		ret := maps.Clone(env)
+		ret["Self"] = base
+		call = callOf(lineLit("() "+f.c.goType(subst(e.M.Ret, ret)), ifThen(nil, &ast.BinaryExpr{X: leaf("blk"), Op: token.NEQ, Y: leaf("nil")}, retX(with)), retX(call)))
+	}
 	if tv, ok := e.M.Ret.(TVar); ok && tv.Name == "Self" { // `super` into Set#<<: the subclass object, not its embedded base
 		t := f.c.goType(f.selfType)
 		return expr{x: callOf(lineLit("() "+t, exprS(call), retX(goExpr(f.selfCode)))), typ: f.selfType}
 	}
 	return expr{x: call, typ: subst(e.M.Ret, env)}
+}
+
+// superBlockForm is the `__<name>_block` form of a container's method that itself takes no block, for a super without
+// one of its own in a method that may be given one.
+func (f *fctx) superBlockForm(n parser.Node, e *entry) *entry {
+	switch s := n.(type) {
+	case *parser.SuperNode:
+		if s.Block != nil {
+			return nil
+		}
+	case *parser.ForwardingSuperNode:
+		if s.Block != nil {
+			return nil
+		}
+	}
+	if e.M.Block != nil || f.blockSig == nil || f.iterator || f.m == nil || f.m.Block == nil || f.c.isDirectMethod(e.M) {
+		return nil
+	}
+	tw := f.owner.Super.lookup("__" + overloadBase(e.M.Name) + "_block")
+	if tw == nil || tw.Owner != e.Owner || tw.M.Block == nil || len(tw.M.Params) != len(e.M.Params) {
+		return nil
+	}
+	return tw
 }
 
 // superValueInit is `super(path)` in initialize of a Pathname (String) subclass: the embedded base is Base.new(path).
@@ -429,4 +473,23 @@ func (f *fctx) superNewBlock(n parser.Node) parser.Node {
 		return &parser.BlockArgumentNode{Location: n.GetLocation(), Expression: &parser.LocalVariableReadNode{Location: n.GetLocation(), Name: f.m.BlockParam}}
 	}
 	return nil
+}
+
+// splitRespondArgs spells a gem's `respond_to?(*args)` as `respond_to?(args[0], args[1])`: nil is not "include private".
+func (f *fctx) splitRespondArgs(args []parser.Node) []parser.Node {
+	if len(args) != 1 || !f.lenient() {
+		return args
+	}
+	sp, ok := args[0].(*parser.SplatNode)
+	if !ok {
+		return args
+	}
+	if _, isLocal := sp.Expression.(*parser.LocalVariableReadNode); !isLocal {
+		return args
+	}
+	at := func(i string) parser.Node {
+		return &parser.CallNode{Location: sp.Location, Receiver: sp.Expression, Name: "[]", Arguments: &parser.ArgumentsNode{Location: sp.Location,
+			Arguments: []parser.Node{&exprNode{Node: sp, e: expr{x: intLit(i), typ: f.cls("Integer"), lit: true}}}}}
+	}
+	return []parser.Node{at("0"), at("1")}
 }

@@ -10,7 +10,7 @@ import (
 	"github.com/jtarchie/rugaroo/internal/rbs"
 )
 
-func (c *Compiler) collectBody(ctx context.Context, f *File, cls *Class, body parser.Node, scope []*Class, loadTime bool) {
+func (c *Compiler) collectBody(ctx context.Context, f *File, cls *Class, body parser.Node, scope []*Class, loadTime bool) { //nolint:cyclop,gocognit // one case per node kind
 	if body == nil {
 		return
 	}
@@ -30,6 +30,7 @@ func (c *Compiler) collectBody(ctx context.Context, f *File, cls *Class, body pa
 	for len(queue) > 0 {
 		n := queue[0]
 		queue = queue[1:]
+		n = c.firstWrite(cls, n, scope)
 		c.keepGoing(func() {
 			switch n := n.(type) {
 			case *parser.DefNode:
@@ -40,6 +41,13 @@ func (c *Compiler) collectBody(ctx context.Context, f *File, cls *Class, body pa
 					return
 				}
 				if c.collectConstClassEval(ctx, f, n, scope) {
+					return
+				}
+				if c.collectClassMacro(ctx, f, cls, n, scope) {
+					return
+				}
+				if body, ok := c.mixinMacro(f, cls, n); ok {
+					queue = append(body, queue...)
 					return
 				}
 				if !isDescribe(n) { // a describe's block is a class body, collected as one
@@ -66,6 +74,12 @@ func (c *Compiler) collectBody(ctx context.Context, f *File, cls *Class, body pa
 			case *parser.ModuleNode:
 				c.collectModule(ctx, f, n, scope)
 			case *parser.ConstantWriteNode:
+				if mf, v := c.collectMacroConst(ctx, f, n.Value, scope); mf != f {
+					made := *n
+					made.Value = v
+					c.collectBodyConst(ctx, mf, &made, scope, locals)
+					return
+				}
 				c.collectBodyConst(ctx, f, n, scope, locals)
 			case *parser.MultiWriteNode, *parser.ConstantPathWriteNode:
 				c.collectBodyWrite(ctx, f, n, scope, locals, loadTime)
@@ -84,6 +98,22 @@ func (c *Compiler) collectBody(ctx context.Context, f *File, cls *Class, body pa
 		})
 	}
 	c.collectIvarDecls(f, cls, body, scope)
+}
+
+// firstWrite is a class body's `X ||= v` or `@@x ||= v` as `X = v` when nothing has assigned it yet: the closed world
+// knows (Mustermann's `@@uri ||= URI::RFC2396_Parser.new`; decision 603).
+func (c *Compiler) firstWrite(cls *Class, n parser.Node, scope []*Class) parser.Node {
+	switch n := n.(type) {
+	case *parser.ConstantOrWriteNode:
+		if name := qualify(scope, n.Name); c.consts[name] == nil && c.classes[name] == nil {
+			return &parser.ConstantWriteNode{Location: n.Location, Name: n.Name, NameLoc: n.NameLoc, Value: n.Value, OperatorLoc: n.OperatorLoc}
+		}
+	case *parser.ClassVariableOrWriteNode:
+		if !slices.ContainsFunc(c.superChain(cls), func(k *Class) bool { return k.cvars[n.Name] != nil }) {
+			return &parser.ClassVariableWriteNode{Location: n.Location, Name: n.Name, NameLoc: n.NameLoc, Value: n.Value, OperatorLoc: n.OperatorLoc}
+		}
+	}
+	return n
 }
 
 // collectBodyDef is a def in a class body: its method, its visibility (a bare `private` does not reach `def self.x`),
@@ -168,6 +198,10 @@ func (c *Compiler) classBodyCall(f *File, n *parser.CallNode, scope []*Class, lo
 			c.errorf(f, n, "unsupported statement in class body: %s", f.text(n.Location))
 		}
 		c.errorf(f, n, "unsupported call in class body: %s", n.Name)
+	}
+	if n.Receiver == nil && c.gemFile(f) && len(scope) > 0 && !scope[len(scope)-1].escapes {
+		_, d := c.singletonInChain(scope[len(scope)-1], n.Name)
+		scope[len(scope)-1].escapes = d != nil && passesSelf(d.node.Body)
 	}
 	c.addClassStmt(f, n, scope)
 }
@@ -474,7 +508,7 @@ func (c *Compiler) rejectUnsupportedDecl(f *File, n *parser.CallNode) {
 // include, visibility, ...). It returns false for anything else, which a
 // load-time class body takes as a statement to run when the class is defined
 // (decision 166).
-func (c *Compiler) collectClassCall(ctx context.Context, f *File, cls *Class, n *parser.CallNode, vis *visibility, scope []*Class) bool {
+func (c *Compiler) collectClassCall(ctx context.Context, f *File, cls *Class, n *parser.CallNode, vis *visibility, scope []*Class) bool { //nolint:cyclop // one case per class macro
 	if c.anonDefineMethod(ctx, f, cls, n, vis, scope) || c.collectIOExtend(f, n, scope) || c.collectConstExtend(ctx, f, n, scope) || c.collectRefineOrRequire(ctx, f, n, scope) {
 		return true
 	}
@@ -534,7 +568,7 @@ func (c *Compiler) collectClassCall(ctx context.Context, f *File, cls *Class, n 
 		}
 		c.collectDelegation(f, cls, n, args, scope, true)
 	default:
-		if specForms[n.Name] && !f.isPrelude() {
+		if specForms[n.Name] && !f.isPrelude() && !c.inheritsSingleton(cls, n.Name) {
 			c.collectSpecForm(ctx, f, cls, n, scope)
 			return true
 		}

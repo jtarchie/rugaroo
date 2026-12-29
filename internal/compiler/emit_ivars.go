@@ -150,14 +150,40 @@ func (c *Compiler) emitDup(cls *Class) {
 		return
 	}
 	dup := ast.NewIdent("dup")
-	body := []ast.Stmt{&ast.AssignStmt{Lhs: []ast.Expr{dup}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.StarExpr{X: ast.NewIdent("self")}}}}
+	recv := cls.Name
+	from := ast.Expr(&ast.StarExpr{X: ast.NewIdent("self")})
+	if cls.hashBase { // the embedded container is copied too: a struct copy would share its storage, and copy its atomics
+		if len(cls.TypeParams) > 0 {
+			recv += "[" + strings.Join(cls.TypeParams, ", ") + "]"
+		}
+		base := embeddedSuper(cls, ast.NewIdent("self"))
+		var cp ast.Expr
+		if cls.Super.hashBase {
+			cp = rbAsCall("*"+cls.Super.Name, methodCall(base, "_Dup"), cls.Super.RubyName)
+		} else {
+			args := make([]Type, len(cls.TypeParams))
+			for i, p := range cls.TypeParams {
+				args[i] = TVar{Name: p}
+			}
+			cp = callOf(goExpr(freeFuncName(cls.Super.lookup("dup").M)+c.containerTargs(cls, args)), base)
+		}
+		elts := []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent(superField(cls.Super)), Value: &ast.StarExpr{X: cp}}}
+		for _, iv := range cls.IvarList {
+			elts = append(elts, &ast.KeyValueExpr{Key: ast.NewIdent(goFieldName(iv.Name)), Value: selX(ast.NewIdent("self"), goFieldName(iv.Name))})
+		}
+		if cls.ivarBits {
+			elts = append(elts, &ast.KeyValueExpr{Key: ast.NewIdent(ivarSetField), Value: selX(ast.NewIdent("self"), ivarSetField)})
+		}
+		from = &ast.CompositeLit{Type: goExpr(recv), Elts: elts}
+	}
+	body := []ast.Stmt{&ast.AssignStmt{Lhs: []ast.Expr{dup}, Tok: token.DEFINE, Rhs: []ast.Expr{from}}}
 	if e := cls.lookup("initialize_dup"); e != nil && e.M.File != nil && !e.M.File.isPrelude() {
 		// ponytail: its super reaches Kernel's no-op, not the class's initialize_copy as MRI's Object#initialize_dup would
 		body = append(body, c.copyHookCall(cls, e, false)...)
 	} else if e := cls.lookup("initialize_copy"); e != nil && e.M.File != nil && !e.M.File.isPrelude() {
 		body = append(body, c.copyHookCall(cls, e, false)...) // private: no forwarder
 	}
-	c.decl(c.funcOf("(self *"+cls.Name+")", "_Dup", "", "", "any", append(body, retX(&ast.UnaryExpr{Op: token.AND, X: dup}))...), false, "")
+	c.decl(c.funcOf("(self *"+recv+")", "_Dup", "", "", "any", append(body, retX(&ast.UnaryExpr{Op: token.AND, X: dup}))...), false, "")
 }
 
 // copyHookCall is the call of copy hook e on dup, from self. A freeze: keyword takes the clone's freeze argument when withFreeze and it is non-nil, else its own default; any other optional parameter its literal default. def initialize_copy without the source (ruby/spec's def_spec): MRI's ArgumentError, as dup passes it (decision 416).

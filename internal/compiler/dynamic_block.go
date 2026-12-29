@@ -21,7 +21,9 @@ func (c *Compiler) dynBlockable(name string, m *Method) bool {
 		return false
 	}
 	// an optional block's method called dynamically without one (matrix's `r.column(0)`) takes nil for it (decision 414)
-	return (c.dynBlockNames[name] || c.dynBlockAll || m.Block.Optional && !m.Iterator) && (!m.Block.Rest || anyRestBlock(m.Block))
+	// so does a Hash or Array subclass's own (Rack::Headers#update, merge! by alias): left out, the container it embeds would answer (decision 606)
+	own := m.Owner != nil && m.Owner.copiesContainer() && m.File != nil && !m.File.isPrelude()
+	return (c.dynBlockNames[name] || c.dynBlockAll || (m.Block.Optional || own) && !m.Iterator) && (!m.Block.Rest || anyRestBlock(m.Block))
 }
 
 // anyRestBlock is a gem's unannotated `&block`, `(*untyped) -> untyped`: the dynamic call's rbBlockArg as it is.
@@ -32,6 +34,15 @@ func anyRestBlock(b *BlockSig) bool {
 // dynBlockArg is the block a dynamic call passes as its last argument (rbBlockArg), as the method's typed block: each
 // value boxed in, its result asserted out; nil when the call passed none and the block is optional (decision 243).
 func (c *Compiler) dynBlockArg(f *fctx, m *Method, env map[string]Type) parser.Node {
+	if anyRestBlock(m.Block) && m.Block.Self != nil { // `[self: C]`: only a bound rbBlockArg runs on the self it is given (decision 281)
+		self := subst(m.Block.Self, env)
+		f.varDecl("blkFn_", "func("+c.goType(self)+", ...any) any", nil)
+		call := spreadCall(selX(leaf("blk_"), "fn"), callOf(id("rbBoundArgs"), id("blk_"), id("self_"), id("xs_")))
+		call.Args[0].(*ast.CallExpr).Ellipsis = 1
+		f.emitTree(ifThen(nil, binX(leaf("blk_"), token.NEQ, leaf("nil")), &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("blkFn_")}, Tok: token.ASSIGN,
+			Rhs: []ast.Expr{lineLit("(self_ "+c.goType(self)+", xs_ ...any) any", retX(call))}}))
+		return &parser.BlockArgumentNode{Expression: &exprNode{e: expr{x: ast.NewIdent("blkFn_"), typ: TFunc{Params: []Type{TAny{}}, Rest: true, Ret: TAny{}, Self: self}}}}
+	}
 	if anyRestBlock(m.Block) { // the call's block as it is, a nil Proc when it gave none
 		f.varDecl("blkFn_", "func(...any) any", nil)
 		f.openIf(nil, &ast.BinaryExpr{X: leaf("blk_"), Op: token.NEQ, Y: leaf("nil")})

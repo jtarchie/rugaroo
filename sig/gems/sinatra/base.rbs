@@ -1,0 +1,24 @@
+# Vendored RBS for the part of sinatra 4.2 no call in the gem types (docs/design.md decisions 160, 603): the blocks an
+# app hands to its route, filter and error methods run with an instance of the app class as self.
+module Sinatra
+  class Base
+    def self.get: (untyped, ?untyped) ?{ (*untyped) [self: instance] -> untyped } -> untyped
+    def self.put: (untyped, ?untyped) ?{ (*untyped) [self: instance] -> untyped } -> untyped
+    def self.post: (untyped, ?untyped) ?{ (*untyped) [self: instance] -> untyped } -> untyped
+    def self.delete: (untyped, ?untyped) ?{ (*untyped) [self: instance] -> untyped } -> untyped
+    def self.head: (untyped, ?untyped) ?{ (*untyped) [self: instance] -> untyped } -> untyped
+    def self.options: (untyped, ?untyped) ?{ (*untyped) [self: instance] -> untyped } -> untyped
+    def self.patch: (untyped, ?untyped) ?{ (*untyped) [self: instance] -> untyped } -> untyped
+    def self.link: (untyped, ?untyped) ?{ (*untyped) [self: instance] -> untyped } -> untyped
+    def self.unlink: (untyped, ?untyped) ?{ (*untyped) [self: instance] -> untyped } -> untyped
+    def self.before: (?untyped, **untyped) ?{ (*untyped) [self: instance] -> untyped } -> untyped
+    def self.after: (?untyped, **untyped) ?{ (*untyped) [self: instance] -> untyped } -> untyped
+    def self.error: (*untyped) ?{ (*untyped) [self: instance] -> untyped } -> untyped
+    def self.not_found: () ?{ (*untyped) [self: instance] -> untyped } -> untyped
+    def self.condition: (?untyped) ?{ (*untyped) [self: instance] -> untyped } -> untyped
+    def self.add_filter: (untyped, ?untyped, **untyped) ?{ (*untyped) [self: instance] -> untyped } -> untyped
+    def self.route: (untyped, untyped, ?untyped) ?{ (*untyped) [self: instance] -> untyped } -> untyped
+    def self.compile!: (untyped, untyped, (^(*untyped) [self: instance] -> untyped)?, **untyped) -> untyped
+    def self.generate_method: (untyped) ?{ (*untyped) [self: instance] -> untyped } -> UnboundMethod[untyped]
+  end
+end

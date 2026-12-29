@@ -119,22 +119,28 @@ func (f *fctx) genClassStmt(cs *classStmt) {
 }
 
 func (f *fctx) genClassStmt0(cs *classStmt) {
-	sub := f.c.newFctx(cs.file, nil, nil)
-	if n := len(cs.scope); n > 0 && cs.scope[n-1].meta != nil {
-		cls := cs.scope[n-1]
-		sub.selfType, sub.selfCode, sub.selfClassObj = TClass{C: cls.meta}, classVar(cls), true
-		sub.owner = cls.meta // `@x = v` in a class body is the class object's ivar
-	}
-	sub.lex = cs.scope
+	sub := f.c.classStmtCtx(cs)
 	sub.indent = f.indent
-	sub.retVar = ""
-	sub.bodyUnit = cs.unit
 	// its own Go block: each statement's temporaries (and a unit's locals) restart in a fresh fctx
 	sub.indent++
 	f.emitStmt(&ast.BlockStmt{})
 	defer f.closeBlock()
 	sub.genBody(cs.Node, nil, tail{}, nil)
 	f.buf.add(sub.buf)
+}
+
+// classStmtCtx is the context a class-body statement runs in: self is the class object.
+func (c *Compiler) classStmtCtx(cs *classStmt) *fctx {
+	sub := c.newFctx(cs.file, nil, nil)
+	if n := len(cs.scope); n > 0 && cs.scope[n-1].meta != nil {
+		cls := cs.scope[n-1]
+		sub.selfType, sub.selfCode, sub.selfClassObj = TClass{C: cls.meta}, classVar(cls), true
+		sub.owner = cls.meta // `@x = v` in a class body is the class object's ivar
+	}
+	sub.lex = cs.scope
+	sub.retVar = ""
+	sub.bodyUnit = cs.unit
+	return sub
 }
 
 // constInit stands in main's statement list for a constant assignment, so
@@ -200,6 +206,9 @@ func (c *Compiler) mainBodies() ([]parser.Node, []fileBody) {
 	}
 	for _, cs := range c.classStmts {
 		own[cs.file] = append(own[cs.file], cs)
+	}
+	for _, m := range c.macroLoads {
+		own[m.from] = append(own[m.from], m.load)
 	}
 	stmts := map[*File][]parser.Node{}
 	for _, n := range c.mainStmts {

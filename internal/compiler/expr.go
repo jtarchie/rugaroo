@@ -197,6 +197,14 @@ func (f *fctx) genExpr(n parser.Node, expected Type) expr {
 			expected = t
 		}
 	}
+	if f.looseLit { // for a literal and the literals in it, not what else computes an element
+		switch n.(type) {
+		case *parser.HashNode, *parser.KeywordHashNode, *parser.ArrayNode:
+		default:
+			f.looseLit = false
+			defer func() { f.looseLit = true }()
+		}
+	}
 	e := f.genExpr0(n, expected)
 	if f.c.strMut != nil {
 		e = f.strFreshWrap(n, e)

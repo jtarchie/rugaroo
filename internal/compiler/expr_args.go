@@ -39,7 +39,7 @@ func (f *fctx) genArgs(n parser.Node, m *Method, env map[string]Type, args []par
 }
 
 // genArgsX is genArgs with each argument a node.
-func (f *fctx) genArgsX(n parser.Node, m *Method, env map[string]Type, args []parser.Node, exprs []expr) ([]ast.Expr, int) {
+func (f *fctx) genArgsX(n parser.Node, m *Method, env map[string]Type, args []parser.Node, exprs []expr) ([]ast.Expr, int) { //nolint:cyclop,gocognit // Ruby's argument binding
 	var codes []ast.Expr
 	if len(m.Params) > 0 {
 		codes = make([]ast.Expr, 0, len(m.Params))
@@ -93,7 +93,14 @@ func (f *fctx) genArgsX(n parser.Node, m *Method, env map[string]Type, args []pa
 	npost := m.postCount() // post params (`def f(a, *r, z)`) take the last arguments
 	posts := 0
 	take := func(p Param, i int) {
+		loose := f.looseLit
+		f.looseLit = (isAny(p.Type) || isClass(stripOpt(p.Type), "Hash") || isClass(stripOpt(p.Type), "Array")) && !f.lenient() && f.c.gemFile(m.File)
 		an, a := f.argAt(n, p, env, args, exprs, i, codes)
+		if call, ok := an.(*parser.CallNode); ok && f.looseLit && call.Name == "merge" && isClass(a.typ, "Hash") {
+			t := TClass{C: f.c.classes["Hash"], Args: []Type{TAny{}, TAny{}}}
+			a = withNode(f.coerceX(an, a, t), t)
+		}
+		f.looseLit = loose
 		a = f.strArgValue(an, m, p, a)
 		f.noteUse(p, an, a.typ)
 		f.noteRecUse(p, an, a.typ)

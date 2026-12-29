@@ -439,7 +439,8 @@ func (f *fctx) dynEnumBlock(n parser.Node, recv expr, name string, args []parser
 			fmt.Fprintf(os.Stderr, "rugaroo: arm %s of %s does not compile: %s\n", cmp.Or(goRender(head), "default"), name, err.Error())
 		}
 		if err != nil {
-			f.exprStmt(goCall("panic", "", goCall("rbNoMethod", "", strLit(name), goExpr(r), leaf("false"))))
+			miss := goCall("panic", "", goCall("rbNoMethod", "", strLit(name), goExpr(r), leaf("false")))
+			f.assignTo(goExpr(tmp), f.coerceX(n, expr{x: miss, typ: TVoid{}, noreturn: true}, TAny{})) // not a bare panic: were every arm one, what follows would be dead code to go vet
 		} else if e := f.genMethodCall(n, on, name, args, block); isVoid(e.typ) || e.stmt {
 			f.emitExprStmt(n, e)
 		} else {
@@ -903,7 +904,8 @@ func (f *fctx) ownSendOrName(n parser.Node, recv expr, name string, args []parse
 	}
 	var owners []string
 	for _, cls := range f.c.classList {
-		if m := cls.Methods["send"]; m != nil && !cls.universal && !cls.IsModule && cls.metaOf == nil && m.Owner == cls {
+		if m := cls.Methods["send"]; m != nil && !cls.universal && !cls.IsModule && cls.metaOf == nil && m.Owner == cls &&
+			!slices.ContainsFunc(cls.ancestors()[1:], func(a *Class) bool { return !a.universal && a.Methods["send"] != nil }) { // a superclass's arm takes its subclasses
 			owners = append(owners, f.c.goType(cls.instance()))
 		}
 	}
@@ -913,7 +915,7 @@ func (f *fctx) ownSendOrName(n parser.Node, recv expr, name string, args []parse
 	slices.Sort(owners)
 	owners = slices.Compact(owners)
 	r := f.newTmp()
-	f.define(goExpr(r), f.coerceX(n, recv, TAny{}))
+	f.define(goExpr(r), callOf(id("any"), f.coerceX(n, recv, TAny{}))) // its Go type may be a narrower interface, which the switch's cases need not implement
 	pinned := make([]parser.Node, len(args))
 	for i, a := range args {
 		t := f.newTmp()
@@ -1134,7 +1136,11 @@ func (f *fctx) rebindableBlock(n parser.Node, b *parser.BlockNode, typedSelf boo
 	}
 	vals := append([]ast.Expr{id("s_")}, argAts(len(names))...)
 	clo := f.genClosure(n, b, &BlockSig{Params: anyTypes(len(names)), Ret: TAny{}, Self: TAny{}}, map[string]Type{})
-	self := define(xs(id("s_"), id("xs_")), callOf(id("rbSelfOr"), f.coerce(n, expr{x: goExpr(f.selfCode), typ: f.selfType, classObj: f.selfClassObj}, TAny{}), id("xs_")))
+	rest := "xs_"
+	if len(names) == 0 {
+		rest = "_"
+	}
+	self := define(xs(id("s_"), id(rest)), callOf(id("rbSelfOr"), f.coerce(n, expr{x: goExpr(f.selfCode), typ: f.selfType, classObj: f.selfClassObj}, TAny{}), id("xs_")))
 	return closureCallLit("(xs_ ...any) any", clo, append(append([]ast.Stmt{self}, autoSplat(len(names), "xs_")...), retX(callOf(&ast.ParenExpr{X: clo}, vals...)))...), true
 }
 

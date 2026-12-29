@@ -134,6 +134,10 @@ func (c *Compiler) emitUnions(reached func(string) bool) {
 		for _, g := range conv {
 			body = append(body, ifThen(define(xs(v, ok), goCall("rbConv", "["+g+"]", a)), ok, retX(v)))
 		}
+		if slices.ContainsFunc(u.Members, func(m Type) bool { return isClass(m, "String") }) && c.gemToStr() {
+			// `File.fnmatch(pattern, obj)`, a path Pathname | String: MRI asks the object's to_str, as rbAs[String] does (decision 603)
+			body = append(body, ifThen(define(xs(v, ok), goCall("rbImplicitConv", "[String]", a)), ok, retX(v)))
+		}
 		body = append(body, panicX(goCall("rbConvError", "", a, strLit(u.String()))))
 		c.decl(c.funcOf("", name, "", "a any", "any", body...), false, "")
 		if len(tuples) > 0 {
@@ -144,6 +148,14 @@ func (c *Compiler) emitUnions(reached func(string) bool) {
 			c.decl(c.funcOf("", name+"Out", "", "a any", "any", typeSwitch("v", a, outs...), retX(a)), false, "")
 		}
 	}
+}
+
+// gemToStr is whether a class of the program, not the prelude's, answers to_str itself.
+func (c *Compiler) gemToStr() bool {
+	return slices.ContainsFunc(c.classList, func(k *Class) bool {
+		m := k.Methods["to_str"]
+		return m != nil && m.File != nil && !m.File.isPrelude()
+	})
 }
 
 // valueSubclassArms are a union's cases for a subclass of a value member (Homebrew's Cask::DSL::Version < String into String | Version): MRI's object is a String, so the union holds its String (decision 374).

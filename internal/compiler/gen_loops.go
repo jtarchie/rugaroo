@@ -594,7 +594,12 @@ func (f *fctx) genNext(n *parser.NextNode) {
 			f.closureValue(n, n.Arguments)
 			return
 		}
-		f.errorf(n, "next with a value is not supported")
+		if !f.lenient() { // #294: whether user code's compiles too is open
+			f.errorf(n, "next with a value is not supported")
+		}
+		for _, a := range n.Arguments.Arguments { // a gem's while loop's `next base = base.superclass`: evaluated, and dropped as in MRI
+			f.genStmt(a, tail{})
+		}
 	}
 	f.emitNext(n, l)
 }

@@ -98,6 +98,12 @@ func (f *fctx) raiseOne(n, arg parser.Node, exc *Class) expr {
 	if c := classOf(a.typ); c != nil && c.isSubclassOf(exc) {
 		return a
 	}
+	if c := classOf(stripOpt(a.typ)); c != nil && isOpt(a.typ) && c.isSubclassOf(exc) && f.lenient() { // a gem's `raise first_failure`, nil at first
+		tmp := f.newTmp()
+		f.define(goExpr(tmp), nodeOf(a))
+		f.emitTree(ifThen(nil, binX(goExpr(tmp), token.EQL, leaf("nil")), panicX(goCall("NewTypeError", "", goCall("Ref", "", goCall("String", "", strLit("exception class/object expected")))))))
+		return withDeref(goExpr(tmp), a.typ, expr{typ: stripOpt(a.typ)})
+	}
 	if isNil(a.typ) && f.pass < 2 { // `e = nil; ...; e = err`: pass 1 reads the local before its later writes widen it (decision 241)
 		return expr{x: leaf("nil"), typ: TClass{C: exc}}
 	}

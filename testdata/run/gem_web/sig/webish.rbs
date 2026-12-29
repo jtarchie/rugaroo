@@ -1,0 +1,9 @@
+module Webish
+  class App
+    def self.get: (String) { (*untyped) [self: instance] -> untyped } -> untyped
+    def self.before: () { (*untyped) [self: instance] -> untyped } -> untyped
+    def self.compile!: (String, String, ^(*untyped) [self: instance] -> untyped) -> UnboundMethod[untyped]
+    def self.generate_method: (String) { (*untyped) [self: instance] -> untyped } -> UnboundMethod[untyped]
+    def self.unbound: (String) -> UnboundMethod[untyped]
+  end
+end

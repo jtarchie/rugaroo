@@ -267,3 +267,10 @@ func (c *Compiler) skipFailingTests() []SkippedTest {
 	}
 	return out
 }
+
+// inheritsSingleton reports that a program class above cls defines the class method name (Sinatra::Base.before): the
+// call is that method's, not Minitest::Spec's DSL. Superclasses are not linked yet; one that does not resolve is not it.
+func (c *Compiler) inheritsSingleton(cls *Class, name string) bool {
+	_, d := c.singletonInChain(cls, name)
+	return d != nil
+}

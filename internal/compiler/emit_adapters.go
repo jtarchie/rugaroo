@@ -266,6 +266,8 @@ func (c *Compiler) adapts(from, to Type, arg bool) bool {
 		return true
 	case !arg && widerResult(from, to): // `-> Array[Sub]` over `-> Array[Parent]`: the adapter returns a converted copy (decision 404)
 		return true
+	case !arg && keepsSubclass(from, to): // a Hash subclass over a Hash: the adapter answers the Hash it embeds (decision 606)
+		return true
 	case isVoid(from):
 		return false
 	case c.goType(from) == c.goType(to) || isAny(to) || c.goType(to) == "any": // a union is Go any: any value boxes into it
@@ -320,7 +322,7 @@ func (c *Compiler) checkAdaptable(own, s slot) {
 		return
 	}
 	for _, p := range sm.Params {
-		if p.Rest {
+		if p.Rest && !sameRest(m, sm) {
 			fail("an override of a rest-parameter method must keep the signature")
 		}
 	}
@@ -611,6 +613,7 @@ func (c *Compiler) adapterBody(cls *Class, e entry, s slot) methodBody {
 	f.scope = &scope{vars: map[string]*local{}}
 	f.pass = 2
 	f.indent = 1
+	f.adapter = true
 	if restSlot(e.M, s.e.M) {
 		return c.restAdapterBody(f, cls, e, s)
 	}
@@ -653,6 +656,11 @@ func (c *Compiler) adapterBody(cls *Class, e entry, s slot) methodBody {
 		}
 		args[i] = &exprNode{e: a}
 	}
+	if sameRest(e.M, s.e.M) {
+		at := TClass{C: c.classes["Array"], Args: []Type{subst(s.e.M.Params[0].Type, env)}}
+		rest := &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: goExpr(strings.TrimPrefix(c.goType(at), "*")), Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: ast.NewIdent("rest_")}}}}
+		args = []parser.Node{&parser.SplatNode{Expression: &exprNode{e: expr{x: rest, typ: at}}}}
+	}
 	f.argcPass = passArgc(s.e.M, e.M, n)
 	res := f.callEntry(&parser.NilNode{}, &e, recv, args, nil)
 	f.argcPass = ""
@@ -669,6 +677,12 @@ func (c *Compiler) adapterBody(cls *Class, e entry, s slot) methodBody {
 		f.exprStmt(nodeOf(res))
 	}
 	return bodyOf(f)
+}
+
+// sameRest reports two methods of only `*args`, alike but for the return: the adapter passes them on.
+func sameRest(m, sm *Method) bool {
+	one := func(m *Method) bool { return len(m.Params) == 1 && m.Params[0].Rest && m.Block == nil }
+	return one(m) && one(sm) && typeEq(m.Params[0].Type, sm.Params[0].Type)
 }
 
 // restSlot reports a slot of only `*args` that m, with positional parameters alone, answers by argument count.

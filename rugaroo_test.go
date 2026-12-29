@@ -198,13 +198,34 @@ func lintGenerated(t *testing.T, mod string) {
 	copyPreludeGo(t, mod)
 	// --timeout=0: under the full suite's parallel builds this pass outlasts the config's 5m; go test's -timeout still bounds it
 	start = time.Now()
-	lintOut, lintErr, code, err := runIO(t, mod, trim, "golangci-lint", "run", "--allow-parallel-runners", "--timeout=0", "./...")
+	lintOut, lintErr, code, err := runIO(t, mod, trim, "golangci-lint", "run", "--allow-parallel-runners", "--timeout=0", "--disable=whitespace", "./...")
 	timed("lint", t.Name(), time.Since(start))
 	if err != nil || code != 0 {
 		err = errors.Join(err, errors.New(lintErr))
 		t.Fatalf("golangci-lint on generated code: %v\n%s", err, lintOut)
 	}
+	// whitespace on its own, without the //line comments: it rescans a file's comments for every block, 17 minutes for 145_sinatra_web against 20 s (decision 603)
+	for _, gen := range mustGlob(t, filepath.Join(mod, "*", "main.go")) {
+		src, rerr := os.ReadFile(gen) //nolint:gosec // under t.TempDir()
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		rerr = os.WriteFile(gen, lineDirective.ReplaceAll(src, nil), 0o600) //nolint:gosec // under t.TempDir()
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+	}
+	start = time.Now()
+	lintOut, lintErr, code, err = runIO(t, mod, trim, "golangci-lint", "run", "--allow-parallel-runners", "--timeout=0", "--enable-only=whitespace", "./...")
+	timed("lint-whitespace", t.Name(), time.Since(start))
+	if err != nil || code != 0 {
+		err = errors.Join(err, errors.New(lintErr))
+		t.Fatalf("golangci-lint whitespace on generated code: %v\n%s", err, lintOut)
+	}
 }
+
+// lineDirective takes the blank line on either side, too: next to a directive for a statement without Go, it is no block's edge.
+var lineDirective = regexp.MustCompile(`(?m)(?:^\n)?^[ \t]*//line .*\n\n?`)
 
 // writeModule makes dir a Go module the generated programs build in.
 func writeModule(t *testing.T, dir string) {

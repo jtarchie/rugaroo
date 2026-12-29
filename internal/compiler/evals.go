@@ -25,6 +25,26 @@ func (c *Compiler) collectBootEvals(ctx context.Context, evals []boot.EvalInfo) 
 	}
 }
 
+// collectGemEvals is collectBootEvals for a program compiled without a trace: the evals gem code ran, as soon as the gem is
+// loaded, so a user's class body after the require still reopens what they made. One on a class not collected yet (a
+// user's subclass whose body calls the gem's `set`) waits for the last call. A user file's own eval stays an error.
+func (c *Compiler) collectGemEvals(ctx context.Context, last bool) {
+	var wait []boot.EvalInfo
+	evals := c.gemEvals
+	c.gemEvals = nil
+	for _, e := range evals {
+		f, _ := c.callerFile(e.Caller)
+		switch {
+		case f == nil || !c.gemFile(f):
+		case c.loaded[f.path] && c.classes[e.Self] != nil:
+			c.keepGoing(func() { c.collectBootEval(ctx, e) })
+		case !last:
+			wait = append(wait, e)
+		}
+	}
+	c.gemEvals = append(wait, c.gemEvals...)
+}
+
 // callerFile is the compiled file and line of a boot "path:line", or nil.
 func (c *Compiler) callerFile(loc string) (*File, int) {
 	l, ok := boot.ParseLoc(loc)
@@ -88,7 +108,7 @@ func (c *Compiler) collectBootEval(ctx context.Context, e boot.EvalInfo) {
 		for _, st := range sf.Root.Statements.Body {
 			switch n := st.(type) {
 			case *parser.DefNode: // an instance_eval'd def is the module's singleton method
-				target.singletonDefs = append(target.singletonDefs, singletonDef{node: n, scope: c.lexicalOf(target), file: sf})
+				target.singletonDefs = append(target.singletonDefs, singletonDef{node: n, scope: c.lexicalOf(target), file: sf, booted: max(e.Seq, 1)})
 			case *parser.ClassNode:
 				c.collectClass(ctx, sf, n, nil)
 			case *parser.ModuleNode:

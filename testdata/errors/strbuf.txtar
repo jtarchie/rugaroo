@@ -385,7 +385,7 @@ o = Pg.new
 Thread.new { o.add("b") }.join
 p o.out
 -- strbuf_ivar_instance_eval.rb --
-# error: main.rb:7: instance variables are only supported in struct classes and modules
+# error: main.rb:7: undefined method << for String: `@out` is appended to here
 class Pg
   def initialize = @out = +"a"
   def out = @out

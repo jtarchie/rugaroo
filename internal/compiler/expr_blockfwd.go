@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/jtarchie/go-ruby-prism/parser"
+
+	"github.com/jtarchie/rugaroo/internal/rbs"
 )
 
 // concreteSelf is the class an escaped block's self is bound to at t: a
@@ -46,6 +48,20 @@ func (f *fctx) blockSelf(n parser.Node) Type {
 		panic(*ce)
 	}
 	return b.Self
+}
+
+// blockSelfAt is the self of a block given to m on recv: m's `[self: C]`, and for `[self: instance]` of a class method the
+// class it is called on, so a route block in `class App < Sinatra::Base` sees App's own methods (decision 603).
+func blockSelfAt(m *Method, recv Type) Type {
+	self := m.Block.Self
+	rc, ok := recv.(TClass)
+	if !ok || m.sig == nil || m.sig.Block == nil || m.Owner == nil || m.Owner.metaOf == nil || rc.C.metaOf == nil {
+		return self
+	}
+	if _, inst := m.sig.Block.Self.(rbs.Instance); !inst || !rc.C.metaOf.isSubclassOf(m.Owner.metaOf) {
+		return self
+	}
+	return TClass{C: rc.C.metaOf}
 }
 
 // forwardIter passes the method's own block on to an iterator:
@@ -142,7 +158,7 @@ func (f *fctx) forwardClosureCode(n parser.Node, sig *BlockSig, env map[string]T
 		}
 		return f.adapterFunc(params, callOf(id("blk"), args...), TAny{}, f.blockSig.Ret)
 	}
-	if sig.Self != nil && f.blockSig.Self != nil && !sig.Rest && !f.blockSig.Rest && !typeEq(subst(sig.Self, env), f.blockSig.Self) {
+	if sig.Self != nil && f.blockSig.Self != nil && sig.Rest == f.blockSig.Rest && !typeEq(subst(sig.Self, env), f.blockSig.Self) {
 		return f.selfBlockAdapter(sig, env)
 	}
 	unify(sig.Ret, f.blockSig.Ret, env)
@@ -192,8 +208,15 @@ func (f *fctx) untypedRetVars(sig *BlockSig, env map[string]Type) {
 // by truthiness.
 func (f *fctx) retTypesDiffer(sig *BlockSig, env map[string]Type) bool {
 	ret := subst(sig.Ret, env)
-	if isVoid(ret) || isVoid(f.blockSig.Ret) || mentionsVar(ret) {
+	if isVoid(ret) || isVoid(f.blockSig.Ret) {
 		return false
+	}
+	var vars []string
+	freeVars(sig.Ret, &vars)
+	for _, v := range vars {
+		if env[v] == nil { // still to be bound; a bound one may be this class's own (a Hash subclass's V)
+			return false
+		}
 	}
 	return f.c.goType(ret) != f.c.goType(f.blockSig.Ret)
 }
@@ -207,12 +230,21 @@ func (f *fctx) selfBlockAdapter(sig *BlockSig, env map[string]Type) ast.Expr {
 	params = append(params, "s "+f.c.goType(self))
 	args := make([]ast.Expr, 0, 1+len(sig.Params))
 	args = append(args, rbAsCall(f.c.goType(f.blockSig.Self), id("s"), f.blockSig.Self.String()))
+	last := len(sig.Params) - 1
 	for i, p := range sig.Params {
 		pt := subst(p, env)
+		if sig.Rest && i == last {
+			params = append(params, fmt.Sprintf("p%d ...%s", i, f.c.goType(pt)))
+			args = append(args, ast.NewIdent("p"+strconv.Itoa(i)))
+			continue
+		}
 		params = append(params, fmt.Sprintf("p%d %s", i, f.c.goType(pt)))
 		args = append(args, f.coerce(nil, expr{x: ast.NewIdent("p" + strconv.Itoa(i)), typ: pt}, f.blockSig.Params[i]))
 	}
 	call := ast.Expr(callOf(leaf("blk"), args...))
+	if sig.Rest {
+		call = spreadCall(leaf("blk"), args...)
+	}
 	return f.adapterFunc(params, call, f.adapterRet(sig, env, f.lenient()), f.blockSig.Ret)
 }
 
@@ -292,7 +324,7 @@ func (f *fctx) restBlockAdapter(n parser.Node, sig *BlockSig, env map[string]Typ
 func (f *fctx) procArityAdapter(sig *BlockSig, env map[string]Type) ast.Expr {
 	var params []string
 	var args []ast.Expr
-	zero := func(t Type) ast.Expr { return &ast.StarExpr{X: callOf(id("new"), f.c.goTypeX(t))} }
+	zero := func(t Type) ast.Expr { return goZero(f.c.goType(t)) }
 	switch { // `T.proc.bind(DSL)`: the self it is called with leads
 	case sig.Self != nil && f.blockSig.Self != nil:
 		params = append(params, "s_ "+f.c.goType(subst(sig.Self, env)))

@@ -17,6 +17,9 @@ func isIsA(n *parser.CallNode) bool {
 // type decides it, otherwise a type assertion.
 func (f *fctx) isACheck(n parser.Node, recv expr, classNode parser.Node) ast.Expr {
 	cls := f.classRef(classNode)
+	if c, ok := f.ownIsA(n, recv, classNode, cls != nil); ok {
+		return c
+	}
 	if cls == nil {
 		// a class value: its class object answers at run time (decision 76)
 		k := f.genExpr(classNode, nil)
@@ -36,6 +39,46 @@ func (f *fctx) isACheck(n parser.Node, recv expr, classNode parser.Node) ast.Exp
 		f.discard(recv)
 	}
 	return c
+}
+
+// ownIsA is recv.is_a?(k) where a program class defines is_a? itself (Mustermann's AST nodes take a Symbol,
+// `node.is_a?(:splat)`; decision 603): its method when recv is one, asked at run time for an untyped recv and a k that is
+// no class constant, which Object's is_a? would refuse.
+func (f *fctx) ownIsA(n parser.Node, recv expr, k parser.Node, isConst bool) (ast.Expr, bool) {
+	own := f.c.isaClasses()
+	if len(own) == 0 {
+		return nil, false
+	}
+	if e := f.resolve(recv.typ, "is_a?"); e != nil && !e.M.File.isPrelude() {
+		return callOf(id("rbTruthy"), f.coerce(n, f.callEntry(n, e, recv, []parser.Node{k}, nil), TAny{})), true
+	}
+	if isConst || !isAny(recv.typ) {
+		return nil, false
+	}
+	v, arg := f.newTmp(), f.newTmp()
+	f.define(goExpr(v), f.coerce(n, recv, TAny{}))
+	f.define(goExpr(arg), f.coerce(k, f.genExpr(k, nil), TAny{}))
+	body := make([]ast.Stmt, 0, len(own)+1)
+	for _, cls := range own {
+		t := TClass{C: cls}
+		call := f.callEntry(n, cls.lookup("is_a?"), expr{x: id("o"), typ: t}, []parser.Node{&exprNode{Node: k, e: expr{x: goExpr(arg), typ: TAny{}}}}, nil)
+		is := define([]ast.Expr{id("o"), id("ok")}, &ast.TypeAssertExpr{X: goExpr(v), Type: f.c.goTypeX(t)})
+		body = append(body, ifThen(is, id("ok"), retX(callOf(id("rbTruthy"), f.coerce(n, call, TAny{})))))
+	}
+	return callOf(blockLit("() bool", append(body, retX(callOf(id("rbIsInstanceOf"), goExpr(arg), goExpr(v))))...)), true
+}
+
+// isaClasses are the topmost program classes with an is_a? of their own.
+func (c *Compiler) isaClasses() []*Class {
+	if c.isaOwners == nil {
+		c.isaOwners = []*Class{}
+		for _, cls := range c.classList {
+			if m := cls.Methods["is_a?"]; m != nil && cls.metaOf == nil && !cls.IsModule && !m.File.isPrelude() {
+				c.isaOwners = append(c.isaOwners, cls)
+			}
+		}
+	}
+	return c.isaOwners
 }
 
 // unionIsA is is_a?(cls) on a union (decision 150), decided per member:
@@ -360,7 +403,7 @@ func (f *fctx) narrowIsA(call *parser.CallNode, v *local) (ast.Expr, []narrowInf
 	}
 	if bt, ok := base.(TClass); ok && !isAbstract(bt) && !cls.isSubclassOf(bt.C) {
 		// a String? tested for Regexp: never one, so the branch never runs; its x is cls's zero value, which compiles
-		return cond, []narrowInfo{{local: v, typ: typ, code: &ast.StarExpr{X: callOf(id("new"), f.c.goTypeX(typ))}}}
+		return cond, []narrowInfo{{local: v, typ: typ, code: goZero(f.c.goType(typ))}}
 	}
 	if len(cls.TypeParams) > 0 {
 		if cls.hashBase {

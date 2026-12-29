@@ -204,6 +204,9 @@ func (f *fctx) injectSymbol(n *parser.CallNode) *parser.CallNode {
 		f.probe(func() { recv = f.genExpr(n.Receiver, nil) })
 		recvT = recv.typ
 	}
+	if sym, ok := args[len(args)-1].(*parser.SymbolNode); ok && isAny(recvT) && f.lenient() && n.Name != "sum" {
+		return foldBySymbol(n, args, sym) // a gem's `body.map(&:bytesize).reduce(0, :+)` on an untyped body (decision 603)
+	}
 	e := f.resolve(recvT, n.Name)
 	if e == nil || e.M.Owner == nil { // a program's own top-level `def sum(xs)` (or inject, reduce): its call, not Enumerable's
 		return nil
@@ -224,6 +227,11 @@ func (f *fctx) injectSymbol(n *parser.CallNode) *parser.CallNode {
 		}
 		return nil
 	}
+	return foldBySymbol(n, args, sym)
+}
+
+// foldBySymbol is `xs.inject(init, :+)` as `xs.inject(init, &:+)`.
+func foldBySymbol(n *parser.CallNode, args []parser.Node, sym *parser.SymbolNode) *parser.CallNode {
 	c := *n
 	c.Block = &parser.BlockArgumentNode{Location: sym.Location, Expression: sym}
 	c.Arguments = nil

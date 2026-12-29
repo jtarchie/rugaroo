@@ -409,10 +409,19 @@ func (f *fctx) bindArraySplat(n parser.Node, names blockParams, elem Type, untyp
 
 // bindBlockParams declares block params for the yielded types, returning
 // the Go loop/closure parameter names and a destructuring prologue.
-func (f *fctx) bindBlockParams(n parser.Node, names blockParams, yields []Type) (goParams []string, prologue func()) {
+func (f *fctx) bindBlockParams(n parser.Node, names blockParams, yields []Type) (goParams []string, prologue func()) { //nolint:cyclop // one case per shape of parameters and yields
 	if f.c.env.why() {
 		f.blockWhy = f.blockParamWhy(n)
 		defer func() { f.blockWhy = why{} }()
+	}
+	if o, ok := firstType(yields).(TOpt); ok && len(yields) == 1 && len(names) > 1 && strings.HasPrefix(f.c.goType(o.Elem), "*Array[") && f.c.goType(o) == "*"+f.c.goType(o.Elem) {
+		// `|file, line|` over Array? values (`map { |l| l.split(":")[0, 2] }`): an Array splats, nil's names are all nil (decision 603)
+		p := f.newTmp()
+		return []string{p}, func() {
+			gp, pro := f.bindBlockParams(n, names, []Type{o.Elem})
+			f.define(goExpr(gp[0]), callOf(ast.NewIdent("rbDerefOrNil"), goExpr(p)))
+			pro()
+		}
 	}
 	if names.hasRest() {
 		return f.bindRestParams(n, names, yields)
@@ -676,12 +685,28 @@ func (f *fctx) closureHead(sig *BlockSig, env map[string]Type, ps []string, ret 
 	return false
 }
 
+// instBlock is a literal block whose self is a subclass of the one its method's signature names (blockSelfAt).
+type instBlock struct {
+	block *parser.BlockNode
+	self  Type
+}
+
 // genClosure renders a block as a Go func literal.
-func (f *fctx) genClosure(n parser.Node, block parser.Node, sig *BlockSig, env map[string]Type) ast.Expr {
+func (f *fctx) genClosure(n parser.Node, block parser.Node, sig *BlockSig, env map[string]Type) ast.Expr { //nolint:cyclop,gocognit // a block's parameters, self and body
 	bin := f.binNext
 	f.binNext = false
 	params := substAll(sig.Params, env)
 	self := subst(sig.Self, env) // an escaped block's self, a leading Go param (decision 164)
+	param, narrowed := self, false
+	if b, ok := block.(*parser.BlockNode); ok && self != nil && f.instBlock.block == b {
+		self, narrowed = f.instBlock.self, true
+	}
+	written := block != nil && !f.amperBlock(block)                                // `&@blk` reads the enclosing self's @blk
+	if t, ok := self.(TClass); ok && t.C.isStruct() && f.owner != t.C && written { // an `@x` in it is that object's
+		savedOwner := f.owner
+		f.owner = t.C
+		defer func() { f.owner = savedOwner }()
+	}
 	var body parser.Node
 	var names blockParams
 	var symbolCall string
@@ -785,7 +810,11 @@ func (f *fctx) genClosure(n parser.Node, block parser.Node, sig *BlockSig, env m
 	}
 	ps, pro := bindParams()
 	if self != nil {
-		ps = append([]string{"self " + f.c.goType(self)}, ps...)
+		name := "self "
+		if narrowed {
+			name = "self_ "
+		}
+		ps = append([]string{name + f.c.goType(param)}, ps...)
 	}
 	retS := ""
 	if !isVoid(ret) {
@@ -796,6 +825,10 @@ func (f *fctx) genClosure(n parser.Node, block parser.Node, sig *BlockSig, env m
 	}
 	wrapped := f.closureHead(sig, env, ps, ret, retS)
 	f.indent++
+	if narrowed {
+		f.define(leaf("self"), rbAsCall(f.c.goType(self), id("self_"), self.String()))
+		f.assignTo(leaf("_"), leaf("self"))
+	}
 	pro()
 	if c, ok := n.(*parser.CallNode); ok {
 		f.openMemo(c, names)
@@ -1642,4 +1675,10 @@ func blankRepeated(names blockParams) {
 			}
 		}
 	}
+}
+
+// amperBlock: block stands for a `&x` argument. A node made from another file's text has no place in this one.
+func (f *fctx) amperBlock(block parser.Node) bool {
+	at := block.GetLocation().StartOffset
+	return at < len(f.f.Src) && f.f.Src[at] == '&'
 }

@@ -300,10 +300,10 @@ func rbEachRepeated[E comparable](all []E, k int, combo bool, yield func(*Array[
 
 // rbMidSplat is `a, *mid, z = arr`'s mid: what the lead and trail targets leave, possibly empty.
 func rbMidSplat[E comparable](a *Array[E], lead, trail int) *Array[E] {
-	end := max(len(a.s)-trail, lead)
-	if lead >= len(a.s) {
+	if a == nil || lead >= len(a.s) { // nil's `*mid` is [], as MRI's
 		return &Array[E]{}
 	}
+	end := max(len(a.s)-trail, lead)
 	return &Array[E]{s: append([]E{}, a.s[lead:end]...)}
 }
 
@@ -522,4 +522,13 @@ func rbArrayCmpTryAny(a *Array[any], other any) any {
 		return r.v
 	}
 	return nil
+}
+
+// rbAnyArray is a new Array of a's elements that holds anything (decision 603).
+func rbAnyArray[T comparable](a *Array[T]) *Array[any] {
+	out := &Array[any]{s: make([]any, len(a.s))}
+	for i, x := range a.s {
+		out.s[i] = x
+	}
+	return out
 }

@@ -259,7 +259,7 @@ func eraseVars(t rbs.Type, vars map[string]bool) rbs.Type {
 	case rbs.Intersection:
 		return rbs.Intersection{Elems: all(t.Elems)}
 	case rbs.Proc:
-		p := rbs.Proc{Params: all(t.Params), Ret: eraseVars(t.Ret, vars)}
+		p := rbs.Proc{Params: all(t.Params), Ret: eraseVars(t.Ret, vars), Rest: t.Rest}
 		if t.Self != nil {
 			p.Self = eraseVars(t.Self, vars)
 		}

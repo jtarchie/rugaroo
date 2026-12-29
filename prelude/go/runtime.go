@@ -889,6 +889,14 @@ func rbImplicitConv[T any](a any) (T, bool) {
 	return zero, false
 }
 
+// rbUnionMiss is what a call of name on a value of no member of a union raises: nil has no such method.
+func rbUnionMiss(name string, a any, want string) any {
+	if a == nil {
+		return rbNoMethod(name, nil, false)
+	}
+	return rbConvError(a, want)
+}
+
 // rbConvError is MRI's "no implicit conversion" TypeError.
 func rbConvError(a any, want string) any {
 	name := rbClassName(a)

@@ -398,6 +398,14 @@ func (f *fctx) genMultiWrite(n *parser.MultiWriteNode) expr {
 // destructureOpt is `a, b = pair_or_nil` (decision 222).
 func (f *fctx) destructureOpt(n parser.Node, v expr, t TOpt, lefts []parser.Node, rest parser.Node, trail int) {
 	lead := len(lefts)
+	if c, isObj := t.Elem.(TClass); isObj && f.lenient() && rest == nil && trail == 0 && lead > 0 && c.C.RubyName != "Array" && c.C.lookup("to_ary") == nil {
+		// a gem's `filename, line = caller_locations.first`: the object (or nil) alone, the rest nil (decision 364)
+		f.assignTarget(lefts[0], v)
+		for _, l := range lefts[1:] {
+			f.assignTarget(l, expr{x: leaf("nil"), typ: TNil{}})
+		}
+		return
+	}
 	tt, ok := t.Elem.(TTuple)
 	if !ok || rest != nil && !isBareRest(rest) || trail > 0 || lead > len(tt.Elems) && !f.lenient() || rest == nil && lead < len(tt.Elems) {
 		f.errorf(n, "cannot destructure %s", v.typ)

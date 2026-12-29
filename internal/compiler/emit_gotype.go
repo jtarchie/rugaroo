@@ -365,6 +365,9 @@ func goZero(t string) ast.Expr {
 	case "String", "Symbol":
 		return callOf(goExpr(t), strLit(""))
 	}
+	if strings.HasPrefix(t, "*") {
+		return callOf(&ast.ParenExpr{X: goExpr(t)}, ast.NewIdent("nil"))
+	}
 	return &ast.StarExpr{X: callOf(ast.NewIdent("new"), goExpr(t))}
 }
 

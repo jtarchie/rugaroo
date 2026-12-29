@@ -33,7 +33,7 @@ func (f *fctx) whyUndefined(n parser.Node, t TClass, recv expr, name string) {
 }
 
 // genKernelIntrinsic handles the receiverless calls the compiler builds itself.
-func (f *fctx) genKernelIntrinsic(n *parser.CallNode, expected Type) (expr, bool) {
+func (f *fctx) genKernelIntrinsic(n *parser.CallNode, expected Type) (expr, bool) { //nolint:cyclop // one case per intrinsic
 	switch n.Name {
 	case "raise", "fail":
 		return f.genRaise(n), true
@@ -44,6 +44,12 @@ func (f *fctx) genKernelIntrinsic(n *parser.CallNode, expected Type) (expr, bool
 			return expr{}, false
 		}
 		return f.genMethodName(n), true
+	case omittedArg:
+		i, ok := callArgs(n)[0].(*parser.IntegerNode)
+		if !ok || f.m == nil {
+			return expr{}, false
+		}
+		return withNode(goExpr(fmt.Sprintf("Boolean(rbArgc <= %d)", i.Value)), f.cls("Boolean")), true
 	case "__dir__":
 		if n.Arguments != nil || n.Block != nil {
 			return expr{}, false
@@ -646,6 +652,7 @@ func (f *fctx) genIntrinsic(n parser.Node, recv expr, name string, args []parser
 		}
 	}
 	if name == "respond_to?" && block == nil && len(args) >= 1 {
+		args = f.splitRespondArgs(args)
 		e, ok := f.genRespondTo(n, recv, args)
 		if !ok {
 			e = f.genDynRespondTo(n, recv, args)

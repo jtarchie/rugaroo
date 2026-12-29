@@ -31,6 +31,12 @@ func (f *fctx) coerceX(n parser.Node, e expr, to Type) ast.Expr {
 		f.convDepth++
 		defer func() { f.convDepth-- }() // a compile error unwinds through here
 	}
+	if call, ok := n.(*parser.CallNode); ok && f.m == nil && f.lenient() && isAny(to) && isFresh(call) && isClass(e.typ, "Array") {
+		if tc, _ := e.typ.(TClass); len(tc.Args) == 1 && !isAny(tc.Args[0]) {
+			// a gem's `set :add_charset, %w[a b].map { }`, a setting it later appends a Regexp to: MRI's Array holds anything (decision 603)
+			return goCall("any", "", goCall("rbAnyArray", "", nodeOf(e)))
+		}
+	}
 	x := f.coerce0X(n, e, to)
 	if f.lenient() && f.pass == 2 && sameSrc(x, e.x) {
 		x = f.goTypeGuardX(n, e, to)
@@ -481,7 +487,7 @@ func (f *fctx) coerceClassX(n parser.Node, e expr, to TClass) ast.Expr {
 		return f.optWhereClass(n, e, to)
 	}
 	if isNil(e.typ) && f.nilAsZero() {
-		return &ast.StarExpr{X: goCall("new", "", f.c.goTypeX(to))}
+		return goZero(f.c.goType(to))
 	}
 	if isNil(e.typ) {
 		f.errorf(n, "nil where %s is expected", to)
@@ -713,6 +719,9 @@ func (f *fctx) coerceToOptX(n parser.Node, e expr, to TOpt) ast.Expr {
 func (f *fctx) noteWidenPending(n parser.Node, a expr, p Param) {
 	c := f.c
 	if c.round || c.infer == nil || c.inDryRun || f.discover || f.probeDepth > 0 {
+		return
+	}
+	if f.adapter { // the slot's untyped elements, written after the bodies: no call of the program's
 		return
 	}
 	if !f.lenient() {

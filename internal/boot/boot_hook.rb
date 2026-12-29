@@ -9,6 +9,7 @@
 module RugarooBoot
   @classes = {} # name => { name:, super:, path:, line: }
   @define_methods = [] # { owner:, name:, file:, line:, source: }
+  @dm_owners = []      # the class each of them is on, by index
   @aliases = []        # { owner:, singleton:, name:, old:, file:, line: }
   @includes = []       # { owner:, site:, module:, file:, line: }
   @evals = []          # { file:, line:, source:, caller: }
@@ -111,15 +112,40 @@ module RugarooBoot
         named = singleton ? owner.attached_object : owner
         m = (owner.instance_method(name) rescue nil)
         from = m && m.original_name != name ? m.owner : nil
+        blk = passed_block(m, path, line, b)
+        @dm_owners << owner
         @define_methods << {
           "owner" => safe_name(named), "singleton" => singleton, "name" => name.to_s, "file" => path, "line" => line,
-          "source" => nil, "from" => safe_name(from), "private" => owner.private_method_defined?(name),
+          "source" => nil, "seq" => next_seq, "from" => safe_name(from), "private" => owner.private_method_defined?(name),
           "module_function" => !singleton && named.singleton_class.method_defined?(name) &&
                                named.singleton_class.instance_method(name).source_location == m&.source_location,
-          "captures" => captures(b)
+          "captures" => captures(blk ? (blk.binding rescue nil) : b),
+          "block" => blk && "#{blk.source_location[0]}:#{blk.source_location[1]}"
         }
       end
       @define_method_tp.enable
+    end
+
+    # The Proc of a `define_method(name, &block)` (Sinatra's `set`, Mustermann's `on`): the method is that block, so its
+    # place and its own captured locals are what the compiler needs, not the call's (decision 603). nil for a literal
+    # block, which starts on the call's line.
+    def passed_block(m, path, line, b)
+      loc = m&.source_location
+      return if loc.nil? || b.nil? || (loc[0] == path && loc[1] == line)
+
+      b.local_variables.each do |v|
+        value = b.local_variable_get(v)
+        return value if Proc === value && value.source_location == loc
+      end
+      nil
+    end
+
+    # What boot's define_method calls left behind: a passed block whose method was removed again (Sinatra's
+    # generate_method keeps the UnboundMethod only) is no method of the class.
+    def kept_define_methods
+      @define_methods.each_with_index.reject do |d, i|
+        d["block"] && !@dm_owners[i].method_defined?(d["name"]) && !@dm_owners[i].private_method_defined?(d["name"])
+      end.map(&:first)
     end
 
     # Each alias_method MRI ran, by its caller's line: a computed name (`%w[b i].each { |t| alias_method("convert_#{t}", :convert_em) }`)
@@ -295,11 +321,20 @@ module RugarooBoot
       Module.prepend(hook)
     end
 
+    # The order boot made methods in, across evals and define_method calls: the last of a name is the one it left.
+    def next_seq = @seq = (@seq || 0) + 1
+
     # Where it was called, what it evaluated, and on what: a named module's class_eval or instance_eval (decision 204).
     def record_eval(src, file, line, kind, recv)
       loc = caller_locations(2, 1).first
       named = recv.is_a?(Module) ? safe_name(recv) : nil
-      @evals << { "file" => text(file), "line" => line, "source" => text(src), "kind" => kind, "self" => named,
+      if kind == "class_eval" && recv.singleton_class? && recv.attached_object.is_a?(Module)
+        # `singleton_class.class_eval("def x() ...")` (Sinatra's define_singleton): the defs are the class's own methods,
+        # as an instance_eval of the class makes them
+        kind = "instance_eval"
+        named = safe_name(recv.attached_object)
+      end
+      @evals << { "file" => text(file), "line" => line, "source" => text(src), "kind" => kind, "self" => named, "seq" => next_seq,
                   "caller" => loc ? "#{loc.path}:#{loc.lineno}" : nil }
     end
 
@@ -497,7 +532,7 @@ module RugarooBoot
         "load_path" => $LOAD_PATH.map(&:to_s),
         "std_dirs" => [RbConfig::CONFIG["rubylibdir"], RbConfig::CONFIG["archdir"]], # MRI's own library: a file there is never a source (decision 404)
         "classes" => classes,
-        "define_methods" => @define_methods,
+        "define_methods" => kept_define_methods,
         "aliases" => @aliases,
         "includes" => @includes,
         "evals" => @evals.uniq { |e| [e["source"], e["kind"], e["self"], e["caller"]] },

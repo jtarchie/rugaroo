@@ -33,20 +33,6 @@ puts "aa".match?(/#{x; x}/)
 -- interpolation_empty.rb --
 # error: main.rb:2: interpolation must contain a single expression
 puts "aa".match?(/a#{}/)
--- interpolation_ivar_shorthand.rb --
-# error: main.rb:11: unsupported syntax: EmbeddedVariableNode
-class Foo
-  attr_reader :x #: String
-
-  #: () -> void
-  def initialize
-    @x = "a"
-  end
-
-  #: () -> bool
-  def m = /#@x/.match?("a")
-end
-puts Foo.new.m
 -- nil_subject.rb --
 # error: main.rb:2: nil where String is expected
 puts (/a/ =~ nil).inspect

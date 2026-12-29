@@ -72,17 +72,16 @@ func rbFindEach(root string, blk func(String) any) {
 	if _, err := os.Lstat(root); err != nil {
 		panic(NewErrno_ENOENT(Ref(String("No such file or directory - " + root))))
 	}
-	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil //nolint:nilerr // ignore_error: true, as MRI's
-		}
-		ran := false
+	visit := func(path string) (ran bool) {
 		rbCatch(Symbol("prune"), func(any) any {
 			blk(String(path))
 			ran = true
 			return nil
 		})
-		if !ran && d.IsDir() {
+		return ran
+	}
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !visit(path) && d.IsDir() { // an entry that cannot be read is passed over: ignore_error: true, as MRI's
 			return filepath.SkipDir
 		}
 		return nil
