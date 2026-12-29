@@ -21,6 +21,33 @@ func truncatesFloats(m *Method) bool {
 	return m.File != nil && m.File.isPrelude() && m.Owner != nil && floatTruncators[m.Owner.RubyName]
 }
 
+// floatKeepers are the core classes whose Integer parameters are no counts: MRI computes with a Float there.
+var floatKeepers = map[string]bool{"Integer": true, "Bignum": true, "Float": true, "Rational": true, "BigDecimal": true, "Complex": true, "Comparable": true, "Range": true, "Time": true, "Date": true, "DateTime": true, "Random": true}
+
+// intCounts are floatKeepers' methods that do take a count, an index or a base.
+var intCounts = map[string]bool{"<<": true, ">>": true, "[]": true, "round": true, "floor": true, "ceil": true, "truncate": true, "digits": true, "to_s": true, "first": true, "last": true, "min": true, "max": true,
+	"allbits?": true, "anybits?": true, "nobits?": true, "iso8601": true, "xmlschema": true}
+
+// isIntCount reports an intCounts method or a `__<name>_<suffix>` twin of one.
+func isIntCount(name string) bool {
+	if intCounts[name] || !strings.HasPrefix(name, "__") {
+		return intCounts[name]
+	}
+	for k := range intCounts {
+		if isTwinName(name, "__"+overloadBase(k)+"_") {
+			return true
+		}
+	}
+	return false
+}
+
+// readsInt reports whether m reads an untyped argument for its Integer parameter as MRI's NUM2LONG does, cutting a Float
+// (`xs.first(1.5)`), rather than refusing one (decision 610). t is the parameter's type as declared.
+func readsInt(m *Method, t Type) bool {
+	return m != nil && t != nil && m.File != nil && m.File.isPrelude() && m.Owner != nil && isClass(stripOpt(t), "Integer") &&
+		(!floatKeepers[m.Owner.RubyName] || isIntCount(m.Name))
+}
+
 // argcOr is argc, or under an adapter passing its own arguments on the count its caller gave, not how many it names
 // (decision 444).
 func (f *fctx) argcOr(argc string) string {
@@ -134,7 +161,7 @@ func (f *fctx) genArgsX(n parser.Node, m *Method, env map[string]Type, args []pa
 		if p.Rest {
 			restIdx = len(codes)
 			mark := f.buf.Len()
-			rest := f.genRestArgs(n, p, env, args, exprs, ai, max(nargs-npost, ai))
+			rest := f.genRestArgs(n, m, p, env, args, exprs, ai, max(nargs-npost, ai))
 			f.pinBeforeX(mark, codes)
 			codes = append(codes, rest...)
 			ai = nargs
@@ -194,7 +221,18 @@ func (f *fctx) truncFloat(m *Method, p Param, _ map[string]Type, a expr) expr {
 	if truncatesFloats(m) && isClass(a.typ, "Float") && isClass(p.Type, "Integer") {
 		return expr{x: goCall("rbNum2Long", "", xOf(a)), typ: f.cls("Integer")}
 	}
+	if isAny(a.typ) && !a.lit && !isNilIdent(a.x) && readsInt(m, p.Type) {
+		return withNode(readInt(p.Type, xOf(a)), p.Type)
+	}
 	return a
+}
+
+// readInt is the conversion readsInt asks for.
+func readInt(t Type, x ast.Expr) ast.Expr {
+	if isOpt(t) {
+		return goCall("rbOptOf", "[Integer]", x, strLit("Integer"))
+	}
+	return goCall("rbAs", "[Integer]", x, strLit("Integer"))
 }
 
 // argcCode is the argument count a callee-defaults method sees: a splat's is its real length (decision 184).
@@ -703,7 +741,7 @@ func (f *fctx) optJoin(m *Method, env map[string]Type, args []parser.Node) {
 }
 
 // genRestArgs: with a splat, one fresh slice, since Go spreads only a lone slice and Ruby's rest param never aliases the caller's array.
-func (f *fctx) genRestArgs(n parser.Node, p Param, env map[string]Type, args []parser.Node, exprs []expr, ai, nargs int) []ast.Expr {
+func (f *fctx) genRestArgs(n parser.Node, m *Method, p Param, env map[string]Type, args []parser.Node, exprs []expr, ai, nargs int) []ast.Expr {
 	var codes []ast.Expr
 	var splats map[int]bool
 	for ; ai < nargs; ai++ {
@@ -737,6 +775,7 @@ func (f *fctx) genRestArgs(n parser.Node, p Param, env map[string]Type, args []p
 		f.noteUse(p, an, a.typ)
 		f.noteRestPos(p, an, len(codes), a.typ)
 		f.noteAnyRest(p, an, a.typ)
+		a = f.truncFloat(m, p, env, a)
 		held := holdsStrBuf(a.typ) && f.strArgSnap(an, f.strArgM, p, !isStrBuf(stripOpt(a.typ)))
 		if isStrBuf(stripOpt(a.typ)) && held {
 			a, held = f.strSnap(a), false
@@ -899,7 +938,7 @@ func (f *fctx) classOverload(m *Method, owner *Class, name string, args []parser
 	if o, ok := a.typ.(TOpt); ok && !nilEqualOps[m.Name] && (f.lenient() || f.nilTwin(args[0], m, o)) { // a gem's T? is its T, nil raising where used (decisions 172, 393); `==` answers false (decision 404)
 		a.typ = o.Elem
 	}
-	if isAny(a.typ) { // `Time.at(json["at"])`: a twin that asks the value's class at run time (decision 610)
+	if isAny(a.typ) && !isUnknown(a.typ) { // `Time.at(json["at"])`: a twin that asks the value's class at run time (decision 610)
 		return owner.lookup(name + "dyn")
 	}
 	if c, ok := a.typ.(TClass); ok {

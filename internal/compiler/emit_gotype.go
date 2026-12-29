@@ -466,6 +466,9 @@ func (c *Compiler) optOfX(elem Type, x ast.Expr) ast.Expr {
 	if nilObj(elem) {
 		return goCall("rbOptNil", "["+c.goType(elem)+"]", x, name)
 	}
+	if isClass(elem, "Integer") {
+		return goCall("rbOptAsInt", "", x)
+	}
 	if valScalar(elem) {
 		return goCall("rbOptOf", "["+c.goType(elem)+"]", x, name)
 	}

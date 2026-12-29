@@ -181,6 +181,21 @@ func rbRangeCover[E comparable](r *Range[E], v E) bool {
 	return c < 0 || (c == 0 && !r.excl)
 }
 
+// rbRangeCoverNum is rbRangeCover for a number of the class the range's ends are not: 1.5 in 1..2 (decision 610).
+func rbRangeCoverNum[E comparable](r *Range[E], v any) bool {
+	switch v := v.(type) {
+	case Float:
+		if ir, ok := any(r).(*Range[Integer]); ok {
+			return rbRangeCover(&Range[Float]{b: Float(ir.b), e: Float(ir.e), excl: ir.excl, endless: ir.endless, beginless: ir.beginless}, v)
+		}
+	case Integer:
+		if fr, ok := any(r).(*Range[Float]); ok {
+			return rbRangeCover(fr, Float(v))
+		}
+	}
+	return false
+}
+
 // rbRangeCoverRange is Range#cover?(range), MRI's r_cover_range_p: o is empty-free, starts inside r and ends no later,
 // an exclusive o's last Integer counting as its end when r is inclusive.
 func rbRangeCoverRange[E comparable](r, o *Range[E]) bool {

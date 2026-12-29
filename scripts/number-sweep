@@ -1,0 +1,108 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Calls every core method of a number, Array, Hash, Range, String and Time that takes one argument with 1.5, -1.5, 2.0 and
+# 2, values whose class only the run knows, under MRI and rugaroo. A different answer fails; an exception where MRI answers
+# is counted only (decision 610). Methods rugaroo lacks are left out. usage: scripts/number-sweep RUGAROO_BINARY [-v]
+require "etc"
+require "open3"
+require "tmpdir"
+
+RUGAROO = File.expand_path(ARGV.fetch(0))
+VALUES = "[1.5, -1.5, 2.0, 2]"
+RECEIVERS = {
+  "Integer" => "7", "Float" => "7.5", "Rational" => "Rational(7, 2)", "Array" => "[3, 1, 2]", "FloatArray" => "[3.5, 1.5]",
+  "Hash" => "{ 1 => 10, 2 => 20 }", "Range" => "(1..4)", "FloatRange" => "(1.0..4.0)", "String" => '"hello"', "Time" => "Time.at(100).utc"
+}.freeze
+# getlocal and localtime take an offset, which a Float is ignored as (decision 39).
+SKIP = %i[getlocal localtime crypt shuffle sample sum pack unpack unpack1 encode force_encoding to_set].freeze
+OPERATORS = %i[== != <=> ===].freeze
+# An Array[Float] holds 2 as 2.0 (decision 12), a dynamic to_s takes no base, and a missed key is not compared by ==.
+KNOWN = /\A(FloatArray (<<|append|fill|prepend|push|unshift) 2|Integer (inspect|to_s) \S+|Hash assoc 2\.0)\z/
+
+def call(name)
+  case name
+  when :[] then "r[v]"
+  when /\A\w+[?!]?\z/ then "r.#{name}(v)"
+  when /\A[^\w\[!~]+\z/, :!= then "r #{name} v"
+  end
+end
+
+# Whether MRI answers the call for some value: a method that never does shows nothing.
+def answers?(source, code)
+  [1.5, 2].any? do |v| # rubocop:disable Lint/UnusedBlockArgument
+    r = eval(source) # rubocop:disable Lint/UselessAssignment
+    !eval(code).is_a?(Enumerator)
+  rescue StandardError
+    false
+  end
+end
+
+def calls(source)
+  recv = eval(source)
+  names = recv.public_methods.sort - SKIP
+  names.select! { |m| recv.method(m).arity.between?(-2, 1) && !recv.method(m).arity.zero? }
+  names.reject! { |m| [Kernel, BasicObject, Object].include?(recv.method(m).owner) && !OPERATORS.include?(m) }
+  names.filter_map { |m| [m, call(m)] }.select { |_, code| code && answers?(source, code) }
+end
+
+def program(label, source, wrap)
+  lines = calls(source).map { |m, code| "V.each { |v| try(\"#{label} #{m} \#{v}\") { r = #{wrap % source}; #{code} } }" }
+  <<~RUBY + lines.join("\n")
+    # rbs_inline: enabled
+
+    V = #{VALUES} #: Array[untyped]
+    #: (untyped) -> untyped
+    def u(x) = x
+    #: (String) { () -> untyped } -> void
+    def try(name)
+      puts "\#{name} => \#{yield.inspect}"
+    rescue StandardError => e
+      puts "\#{name} => !\#{e.class}"
+    end
+  RUBY
+end
+
+# Builds the program, dropping the lines rugaroo cannot compile until it does.
+def build(file)
+  loop do
+    _, err, status = Open3.capture3(RUGAROO, "build", "-o", "#{file}.bin", file)
+    return if status.success?
+
+    errors = err.lines.grep_v(/warning:/)
+    bad = errors.join.scan(/#{File.basename(file)}:(\d+)/).flatten.map(&:to_i).uniq
+    lines = File.readlines(file)
+    abort "#{file}: #{errors.first(5).join}" if bad.empty? || bad.any? { |n| !lines[n - 1].start_with?("V.each") }
+    bad.each { |n| lines[n - 1] = "#\n" }
+    File.write(file, lines.join)
+  end
+end
+
+def answers(*command) = Open3.capture2e(*command).first.lines(chomp: true).filter_map { |l| l.split(" => ", 2) if l.include?(" => ") }.to_h
+
+def sweep(file)
+  build(file)
+  mri = answers("ruby", "-W0", file)
+  ours = answers("#{file}.bin")
+  wrong = mri.reject { |k, v| ours[k] == v }
+  raised, silent = wrong.partition { |k, _| ours[k].nil? || ours[k].start_with?("!") }
+  silent.reject! { |k, _| KNOWN.match?(k) }
+  [mri.size, silent.map { |k, v| "#{File.basename(file, ".rb")}: #{k}: MRI #{v}, rugaroo #{ours[k]}" }, raised.map { |k, v| "#{k}: MRI #{v}, rugaroo #{ours[k]}" }]
+end
+
+Dir.mktmpdir do |dir|
+  $VERBOSE = nil
+  files = RECEIVERS.flat_map do |label, source|
+    { "typed" => "%s", "untyped" => "u(%s)" }.map do |kind, wrap|
+      File.join(dir, "#{label.downcase}_#{kind}.rb").tap { |f| File.write(f, program(label, source, wrap)) }
+    end
+  end
+  queue = files.each_with_object(Queue.new) { |f, q| q << f }.close
+  results = Array.new([Etc.nprocessors / 2, 1].max) { Thread.new { [].tap { |out| while (f = queue.pop) do out << sweep(f) end } } }.flat_map(&:value)
+  silent = results.flat_map { |r| r[1] }
+  raised = results.flat_map { |r| r[2] }
+  puts silent
+  puts raised if ARGV.include?("-v")
+  puts "#{results.sum(&:first)} calls: #{silent.size} answered differently, #{raised.size} raise where MRI answers"
+  exit 1 if silent.any? || results.sum(&:first) < 1500
+end

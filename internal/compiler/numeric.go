@@ -251,14 +251,14 @@ func (f *fctx) numConvert(n parser.Node, x expr, target *Class) expr {
 // argument itself. Arguments are generated once and passed on as exprNodes.
 // Any other call is plain callEntry.
 func (f *fctx) numericMix(n parser.Node, recv expr, e *entry, args []parser.Node, block parser.Node) expr {
-	if op, ok := intCmpOps[e.M.Name]; ok && len(args) == 1 && f.lenient() && isClass(recv.typ, "Integer") && anyOrUnion(f.probeType(args[0], nil)) {
-		// gem code: an Integer against an untyped value that is a Float when it runs compares as numbers, where the
-		// implicit conversion truncated it or raised (prism's `common_whitespace < result`, Float::MAX; decision 496)
-		x := f.genExpr(args[0], nil)
-		return expr{x: goCall("rbIntCmpAny", "", &ast.BasicLit{Kind: token.CHAR, Value: "'" + string(op) + "'"}, recv.x, f.coerce(args[0], x, TAny{})), typ: f.cls("Boolean")}
+	if x, ok := f.gemIntCmp(recv, e, args); ok {
+		return x
 	}
-	x, args, ok := f.numericTower(n, recv, e, args, block)
+	x, args, ok := f.numericAny(n, recv, e, args, block)
 	if ok {
+		return x
+	}
+	if x, args, ok = f.numericTower(n, recv, e, args, block); ok {
 		return x
 	}
 	if x, args, ok = f.userCoerce(n, recv, e, args, block); ok {
@@ -310,6 +310,65 @@ func (f *fctx) numericMix(n parser.Node, recv expr, e *entry, args []parser.Node
 		nodes[i] = &exprNode{Node: args[i], e: widen(x)}
 	}
 	return f.callEntry(n, fe, widen(recv), nodes, nil)
+}
+
+// numAnyOps are a number's methods whose result's class follows an argument known only at run time (`10 + json["price"]`):
+// true where it does, false where the method's own result type holds for every number.
+var numAnyOps = map[string]bool{
+	"+": true, "-": true, "*": true, "/": true, "%": true, "**": true, "pow": true, "modulo": true, "remainder": true, "divmod": true, "quo": true, "coerce": true, "clamp": true,
+	"<": false, "<=": false, ">": false, ">=": false, "<=>": false, "div": false, "fdiv": false, "between?": false,
+}
+
+// numAnyOp reports a call of m on a number of class rc that an untyped argument sends through the receiver's dynamic
+// wrapper, and whether the result is then untyped (decision 610). A Float computes with any real number as a Float, so
+// only Comparable's methods, which hand an argument back, ask there. Code generation and the type graph both ask it.
+func numAnyOp(m *Method, rc *Class) (untyped, ok bool) {
+	if numLevel(rc) < 0 || m.File == nil || !m.File.isPrelude() || m.Block != nil {
+		return false, false
+	}
+	if untyped, ok = numAnyOps[m.Name]; !ok || rc.Name != "Integer" && rc.Name != "Bignum" && rc.Name != "Rational" && m.Name != "clamp" && m.Name != "between?" {
+		return false, false
+	}
+	return untyped, true
+}
+
+// numericAny is a number's method given an untyped argument: MRI picks the arithmetic by the argument's class, so the
+// receiver's dynamic wrapper does (decision 610; the Integer parameter would cut a Float). Arguments are generated once
+// and handed back as exprNodes when it declines.
+func (f *fctx) numericAny(n parser.Node, recv expr, e *entry, args []parser.Node, block parser.Node) (expr, []parser.Node, bool) {
+	untyped, ok := numAnyOp(e.M, classOf(recv.typ))
+	if _, one := recv.typ.(TClass); !ok || !one || block != nil || len(args) == 0 {
+		return expr{}, args, false
+	}
+	xs, nodes := f.genNumArgs(e.M, map[string]Type{"Self": recv.typ}, args)
+	if xs == nil {
+		return expr{}, args, false
+	}
+	if !slices.ContainsFunc(xs, func(x expr) bool { return isAny(x.typ) && !isUnknown(x.typ) }) {
+		return expr{}, nodes, false
+	}
+	f.c.resolveMethod(e.M)
+	name := e.M.Name
+	if name == "pow" && len(args) == 1 {
+		name = "**" // Float has no pow for the wrapper to hand a Float to
+	}
+	r := f.genDynCall(n, withNode(f.coerceX(n, recv, TAny{}), TAny{}), name, nodes)
+	if untyped {
+		return r, nil, true
+	}
+	t := subst(e.M.Ret, map[string]Type{"Self": recv.typ})
+	return withNode(f.coerceX(n, r, t), t), nil, true
+}
+
+// gemIntCmp is gem code's `i < x` with an untyped or union x.
+func (f *fctx) gemIntCmp(recv expr, e *entry, args []parser.Node) (expr, bool) {
+	if op, ok := intCmpOps[e.M.Name]; ok && len(args) == 1 && f.lenient() && isClass(recv.typ, "Integer") && anyOrUnion(f.probeType(args[0], nil)) {
+		// gem code: an Integer against an untyped value that is a Float when it runs compares as numbers, where the
+		// implicit conversion truncated it or raised (prism's `common_whitespace < result`, Float::MAX; decision 496)
+		x := f.genExpr(args[0], nil)
+		return expr{x: goCall("rbIntCmpAny", "", &ast.BasicLit{Kind: token.CHAR, Value: "'" + string(op) + "'"}, recv.x, f.coerce(args[0], x, TAny{})), typ: f.cls("Boolean")}, true
+	}
+	return expr{}, false
 }
 
 // anyOrUnion reports an untyped value or a union (a local written a Float and an Integer).

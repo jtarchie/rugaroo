@@ -793,6 +793,36 @@ func rbAs[T any](a any, want string) T {
 	return v
 }
 
+// rbAsInt is rbAs[Integer] where the value is kept (a typed variable, parameter, result or key) rather than read as a
+// count: a Float raises, as cutting its fraction off would change the value without a word (decision 610).
+func rbAsInt(a any) Integer {
+	v, ok := a.(Integer)
+	if !ok {
+		return rbAsIntSlow(a)
+	}
+	return v
+}
+
+func rbAsIntSlow(a any) Integer { return rbAsSlow[Integer](a, "kept Integer") }
+
+// rbNoKeyFor reports a Float looked up in a Hash of Integer keys: no key of it is one, as 1 and 1.0 are different keys.
+func rbNoKeyFor[K any](k any) bool {
+	var zero K
+	if _, ok := any(zero).(Integer); !ok {
+		return false
+	}
+	_, ok := rbUnbox(k).(Float)
+	return ok
+}
+
+// rbOptAsInt is rbOptOf[Integer] by rbAsInt.
+func rbOptAsInt(a any) rbOpt[Integer] {
+	if a == nil {
+		return rbOpt[Integer]{}
+	}
+	return rbOpt[Integer]{rbAsInt(a), true}
+}
+
 // rbTryBox is rbMBox without Marshal's TypeError on a mismatch, so rbAsSlow's own fallbacks and message still apply.
 func rbTryBox(dst, v any) (ok bool) {
 	defer func() {
@@ -857,11 +887,22 @@ func rbAsSlow[T any](a any, want string) T {
 		// no to_int/to_str (Float#to_int put 0 for matrix's eigenvectors' 0.82; decision 420)
 		panic(rbConvError(a, want))
 	}
+	if _, isInt := any(zero).(Integer); isInt && want != rbCount {
+		switch v := rbUnbox(a).(type) { // kept, not counted with: cutting the fraction off would change the value without a word (decision 610)
+		case Float:
+			panic(rbConvError(v, rbCount))
+		case *BigDecimal:
+			panic(rbConvError(v, rbCount))
+		}
+	}
 	if t, ok := rbImplicitConv[T](a); ok {
 		return t
 	}
 	panic(rbConvError(a, want))
 }
+
+// rbCount is rbAs's want for an Integer read as a count or an index, where MRI's NUM2LONG cuts a Float (`xs.first(1.5)`).
+const rbCount = "Integer"
 
 // rbImplicitConv is MRI's implicit to_int/to_str of an object where an Integer or String is taken (bindata's
 // primitives answer them through method_missing; decision 324).
@@ -899,6 +940,7 @@ func rbUnionMiss(name string, a any, want string) any {
 
 // rbConvError is MRI's "no implicit conversion" TypeError.
 func rbConvError(a any, want string) any {
+	want = strings.TrimPrefix(want, "kept ")
 	name := rbClassName(a)
 	switch r := a.(type) {
 	case nil:

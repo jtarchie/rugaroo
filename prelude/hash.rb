@@ -889,12 +889,18 @@ class Hash < Object
 
   #: (untyped) -> bool
   def _has(k) = %x{
+    if rbNoKeyFor[K](k) {
+      return false
+    }
     _, ok := self.rbGet(rbAs[K](k, "key"))
     return Boolean(ok)
   }
 
   #: (untyped) -> untyped
   def _get(k) = %x{
+    if rbNoKeyFor[K](k) {
+      return nil
+    }
     v, _ := self.rbGet(rbAs[K](k, "key"))
     return v
   }
@@ -903,7 +909,11 @@ class Hash < Object
   def _store(k, v) = %x{ Hash_Op_idxSet(self, rbAs[K](k, "key"), rbAs[V](v, "value")) }
 
   #: (untyped) -> void
-  def _delete(k) = %x{ Hash_Delete(self, rbAs[K](k, "key")) }
+  def _delete(k) = %x{
+    if !rbNoKeyFor[K](k) {
+      Hash_Delete(self, rbAs[K](k, "key"))
+    }
+  }
 
   #: () -> untyped
   def _make = %x{ return NewHash[K, V]() }

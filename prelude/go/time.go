@@ -87,6 +87,19 @@ func rbRatDur(r *big.Rat) time.Duration {
 	return time.Duration(new(big.Int).Div(n.Num(), n.Denom()).Int64())
 }
 
+// rbTimeSecs is a number of seconds of any class as a duration.
+func rbTimeSecs(secs any) time.Duration {
+	switch v := rbUnbox(secs).(type) {
+	case Integer:
+		return time.Duration(v) * time.Second
+	case Float:
+		return rbTimeFloatDur(float64(v))
+	case *Rational:
+		return rbRatDur(&v.v)
+	}
+	panic(NewTypeError(Ref(String("can't convert " + rbClassName(secs) + " into an exact number"))))
+}
+
 // rbTimeAt is Time.at's instant for a value of any class: a number of seconds, or another Time in its own zone.
 func rbTimeAt(sec any) (t time.Time, utc bool) {
 	switch v := rbUnbox(sec).(type) {
