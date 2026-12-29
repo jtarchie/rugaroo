@@ -186,4 +186,46 @@ module JsonTests
       assert_equal true, [JSON::NestingError, SystemStackError].include?(klass)
     end
   end
+
+  # Floats of few decimals take a shorter path, and documents share output buffers between calls (decision 604).
+  class GeneratorPathsTest < Minitest::Test
+    # Its to_json generates another document while one is being written.
+    class Nested
+      #: (*untyped) -> String
+      def to_json(*_state) = "[#{JSON.generate({ "inner" => [1.5, "x"] })}]"
+    end
+
+    # Raises halfway through a document.
+    class Broken
+      #: (*untyped) -> String
+      def to_json(*_state) = raise(ArgumentError, "broken")
+    end
+
+    def test_float_digits
+      floats = [0.5, 1.25, 1.125, 0.001, 0.01, 10.0, 100.5, 0.1 + 0.2, 1.0005, 999_999_999_999.999, 1e12, 123_456_789.012, 1e15, 1e-5, -2.5, 0.0, -0.0, 4.35, 2.675]
+      assert_equal "[0.5,1.25,1.125,0.001,0.01,10.0,100.5,0.30000000000000004,1.0005,999999999999.999,1000000000000.0,123456789.012," \
+                   "1e+15,0.00001,-2.5,0.0,-0.0,4.35,2.675]", JSON.generate(floats)
+    end
+
+    def test_nested_and_interrupted_documents
+      assert_equal '{"a":[{"inner":[1.5,"x"]}],"b":2}', JSON.generate({ "a" => Nested.new, "b" => 2 })
+      assert_raises(ArgumentError) { JSON.generate(["half", Broken.new]) }
+      first = JSON.generate(["kept"])
+      JSON.generate(["overwrites?"])
+      assert_equal '["kept"]', first
+    end
+
+    def test_threads_do_not_share_a_document
+      out = Array.new(8) { [] } #: Array[Array[String]]
+      Array.new(8) { |t| Thread.new { 200.times { |i| out[t] << JSON.generate({ "t" => t, "i" => [i] * 20 }) } } }.each(&:join)
+      out.each_with_index { |docs, t| docs.each_with_index { |d, i| assert_equal({ "t" => t, "i" => [i] * 20 }, JSON.parse(d)) } }
+    end
+
+    def test_rows_of_different_widths
+      rows = [{ "a" => 1 }, { "a" => 1, "b" => 2, "c" => 3 }, {}, { "a" => { "x" => 1, "y" => [{}] } }, (1..70).to_h { |i| ["k#{i}", i] }, { "z" => nil }]
+      assert_equal rows, JSON.parse(JSON.generate(rows))
+      assert_equal({ "a" => 2 }, JSON.parse('{"a":1,"a":2}'))
+    end
+  end
+
 end

@@ -40,8 +40,8 @@ class NoopJob
   def perform(_number) = FINISHED.one
 end
 
-# Under half a millisecond of Ruby on MRI: build, serialize, parse and digest a document.
-class CpuJob
+# JSON, which MRI does in C: build a document, then serialize and parse it five times.
+class JsonJob
   include Sidekiq::Job
 
   #: (Integer) -> void
@@ -50,6 +50,27 @@ class CpuJob
     total = 0
     5.times { total += JSON.parse(JSON.generate(rows)).size }
     Digest::SHA256.hexdigest("#{number}:#{total}")
+    FINISHED.one
+  end
+end
+
+# Plain Ruby: total an order book by customer, rank the customers and write a report.
+class RubyJob
+  include Sidekiq::Job
+
+  #: (Integer) -> void
+  def perform(number)
+    totals = Hash.new(0) #: Hash[String, Integer]
+    seed = number + 1
+    2000.times do |i|
+      seed = ((seed * 1_103_515_245) + 12_345) % 2_147_483_648
+      cents = (seed % 9_000) + 100
+      fee = (cents * 5 / 100) + (cents * 3 / 100) + 20
+      totals["customer #{seed % 97}"] += cents - fee if i % 7 != 3
+    end
+    lines = totals.sort_by { |name, cents| [-cents, name] }.first(20).map { |name, cents| "#{name}: $#{cents / 100}.#{(cents % 100).to_s.rjust(2, "0")}" }
+    raise "empty report" if lines.join("\n").empty?
+
     FINISHED.one
   end
 end
@@ -76,7 +97,8 @@ def run(url, kind, count, concurrency)
   count.times do |i|
     case kind
     when "noop" then NoopJob.perform_async(i)
-    when "cpu" then CpuJob.perform_async(i)
+    when "json" then JsonJob.perform_async(i)
+    when "ruby" then RubyJob.perform_async(i)
     else IoJob.perform_async(i)
     end
   end

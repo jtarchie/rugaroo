@@ -52,6 +52,8 @@ error. Start the server from your program with `Sidekiq.configure_embed`, as the
 example does: the `sidekiq` command, the web UI, Pro and Enterprise are untried,
 and a job that uses Rails or ActiveRecord does not compile. Threads run at the same time,
 so a job that shares data with other jobs must lock it.
+For the most throughput set `config.concurrency` to the number of cores or more, and
+run with `GOGC=400` or higher if memory allows.
 
 ## `-trace`
 

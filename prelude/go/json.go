@@ -12,6 +12,7 @@ import (
 	"math/bits"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -202,6 +203,7 @@ type rbJSONFast[K comparable] struct {
 	i     int
 	limit int
 	keyOf func(string) K
+	keys  [8]uint8 // how many keys the last object at each depth had: rows of one array are alike, so the next takes its entries in one piece
 }
 
 func rbJSONFastParse[K comparable](s string, limit int, keyOf func(string) K) (any, bool) {
@@ -245,6 +247,9 @@ func (p *rbJSONFast[K]) value(depth int) (any, bool) {
 			if !ok {
 				return nil, false
 			}
+			if h.ents == nil {
+				h.ents = make([]rbHashEnt[K, any], 0, max(1, p.keys[depth&7]))
+			}
 			Hash_Op_idxSet(h, p.keyOf(k), v)
 			if p.i = rbJSONSkipSpace(p.s, p.i); p.i >= len(p.s) {
 				return nil, false
@@ -252,6 +257,7 @@ func (p *rbJSONFast[K]) value(depth int) (any, bool) {
 			p.i++
 			switch p.s[p.i-1] {
 			case '}':
+				p.keys[depth&7] = uint8(min(len(h.ents), 64)) //nolint:gosec // at most 64
 				return h, true
 			case ',':
 			default:
@@ -743,10 +749,39 @@ func rbJSONOpt(v any) string {
 
 // rbJSONGenerate is JSON.generate's body: obj written into st.buf as the gem's generate_json does.
 func rbJSONGenerate(obj any, st *rbJSONState) String {
-	n := len(st.buf)
+	n, own := rbJSONBegin(st)
 	rbJSONValueTo(st, obj)
+	return rbJSONEnd(st, n, own)
+}
+
+// rbJSONBufs holds output buffers between documents: a fresh one regrows from nothing, and past 32 KB each step takes
+// the lock all threads allocate large blocks under. One an exception unwinds past is left to the collector.
+var rbJSONBufs = sync.Pool{New: func() any { return new([]byte) }}
+
+// rbJSONBegin is where the value written next starts in st's buffer, and the pooled buffer when st had none.
+func rbJSONBegin(st *rbJSONState) (n int, own *[]byte) {
+	if st.buf == nil {
+		own, _ = rbJSONBufs.Get().(*[]byte)
+		if *own == nil {
+			*own = make([]byte, 0, 512)
+		}
+		st.buf = *own
+	}
+	return len(st.buf), own
+}
+
+// rbJSONEnd takes the value written since rbJSONBegin out as a String and hands the buffer back; one past 1 MB is not kept.
+func rbJSONEnd(st *rbJSONState, n int, own *[]byte) String {
 	out := String(st.buf[n:])
-	st.buf = st.buf[:n]
+	if own == nil {
+		st.buf = st.buf[:n]
+		return out
+	}
+	if cap(st.buf) <= 1<<20 {
+		*own = st.buf[:0]
+		rbJSONBufs.Put(own)
+	}
+	st.buf = nil
 	return out
 }
 
@@ -781,6 +816,10 @@ func rbJSONValueTo(st *rbJSONState, a any) {
 		st.buf = strconv.AppendInt(st.buf, int64(v), 10)
 		return
 	case Float:
+		if b, ok := rbJSONShortFloat(st.buf, float64(v)); ok {
+			st.buf = b
+			return
+		}
 		st.buf = append(st.buf, rbJSONFloat(float64(v), st)...)
 		return
 	case Boolean:
@@ -812,20 +851,16 @@ func rbJSONValueTo(st *rbJSONState, a any) {
 // rbJSONArray and rbJSONHash are Array#/Hash#to_json: the value written past the buffer's end, then taken out as a String.
 func rbJSONArray[E any](xs []E, args []any) String {
 	st := rbJSONStateOf(args)
-	n := len(st.buf)
+	n, own := rbJSONBegin(st)
 	rbJSONArrayTo(st, xs)
-	out := String(st.buf[n:])
-	st.buf = st.buf[:n]
-	return out
+	return rbJSONEnd(st, n, own)
 }
 
 func rbJSONHash[K, V comparable](h *Hash[K, V], args []any) String {
 	st := rbJSONStateOf(args)
-	n := len(st.buf)
+	n, own := rbJSONBegin(st)
 	rbJSONHashTo(st, h)
-	out := String(st.buf[n:])
-	st.buf = st.buf[:n]
-	return out
+	return rbJSONEnd(st, n, own)
 }
 
 func rbJSONIndent(st *rbJSONState, depth int) {
@@ -1016,6 +1051,28 @@ func rbJSONString(s string, st *rbJSONState) String {
 	}
 	b.WriteByte('"')
 	return String(b.String())
+}
+
+// rbJSONShortFloat appends a Float of at most three decimals below 1e12, most of the ones real data has, without
+// rbGrisu2: m/1000 rounds to f, and no other decimal of up to 15 digits does, so its digits are the shortest.
+func rbJSONShortFloat(dst []byte, f float64) ([]byte, bool) {
+	if !(f > 0 && f < 1e12) { // zero, a sign, NaN and the infinities are rbJSONFloat's
+		return dst, false
+	}
+	m := int64(f*1000 + 0.5)
+	if float64(m)/1000 != f {
+		return dst, false
+	}
+	dst = strconv.AppendInt(dst, m/1000, 10)
+	r := m % 1000
+	dst = append(dst, '.', byte('0'+r/100)) //nolint:gosec // one digit
+	if r%100 != 0 {
+		dst = append(dst, byte('0'+r/10%10)) //nolint:gosec // one digit
+	}
+	if r%10 != 0 {
+		dst = append(dst, byte('0'+r%10)) //nolint:gosec // one digit
+	}
+	return dst, true
 }
 
 // rbJSONFloat ports the json gem's fpconv_dtoa: Grisu2's digits (not
