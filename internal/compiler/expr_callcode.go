@@ -1217,7 +1217,7 @@ func (f *fctx) untypedTwinArg(e *entry, recvT Type, args []parser.Node, block pa
 		// `__tcp_enum` is the block-less form, not a by-class twin (net-ftp's `Socket.tcp(host, port)`, decision 416)
 		return rest != x.M.Name && rest != "" && rest[0] != '_' && rest != "enum" && (rest[0] < '0' || rest[0] > '9') && len(x.M.Params) == len(m.Params)
 	})
-	if !twin {
+	if !twin || rc.C.lookup(prefix+"dyn") != nil { // `__at_dyn` asks the class itself (decision 610)
 		return false
 	}
 	if f.c.resolveMethod(m); len(m.Params) > 0 && isAny(m.Params[0].Type) {

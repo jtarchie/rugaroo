@@ -2976,4 +2976,62 @@ module NumberTests
       end
     end
   end
+
+  # A number whose class only the run knows, as from JSON (decision 610; scripts/number-sweep tries every method).
+  class RuntimeNumberTest < Minitest::Test
+    #: (untyped) -> Integer
+    def kept(value) = value
+
+    #: (untyped) -> untyped
+    def later(value) = value
+
+    def test_arithmetic
+      x = later(1.5)
+      assert_equal [11.5, 8.5, 15.0, 1.0], [10 + x, 10 - x, 10 * x, 10 % x]
+      assert_in_delta 6.6667, 10 / x, 0.001
+      assert_in_delta 31.6228, 10**x, 0.001
+      assert_equal [6, 1.0], 10.divmod(x)
+      assert_equal 2.0, Rational(1, 2) + x
+      assert_equal [12, Integer], [10 + later(2), (10 + later(2)).class]
+    end
+
+    def test_comparisons
+      x = later(1.5)
+      assert_equal [true, true, false, false], [1 < x, 1 <= x, 1 > x, 1 >= x]
+      assert_equal(-1, 1 <=> x)
+      refute 1.between?(x, 5)
+      assert_equal 1.5, 1.clamp(x, 5)
+      assert_operator 1..2, :===, x
+      assert_includes 1..2, x
+    end
+
+    def test_accumulating
+      total = 0
+      [1.5, 2, 0.25].each { |x| total += later(x) }
+      assert_equal 3.75, total
+      assert_equal 4.5, [1, 2].sum { |n| n * later(1.5) }
+    end
+
+    def test_kept_as_an_integer
+      assert_equal 2, kept(2)
+      raised = begin
+        kept(1.5) == 1.5 # MRI keeps the Float; rugaroo cannot, and says so
+      rescue TypeError
+        true
+      end
+      assert raised
+    end
+
+    def test_counts_are_cut
+      assert_equal [[1], 2, "ab"], [[1, 2].first(later(1.5)), [1, 2][later(1.5)], "ab" * later(1.5)]
+      assert_equal [2], [1, 2].values_at(later(1.5))
+    end
+
+    def test_time
+      t = Time.at(100)
+      assert_equal [101.5, 98.5], [(t + later(1.5)).to_f, (t - later(1.5)).to_f]
+      assert_equal 0.0, t - later(t)
+    end
+  end
+
 end

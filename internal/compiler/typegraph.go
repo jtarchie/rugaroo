@@ -1524,6 +1524,9 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 	if t, ok := g.userCoerce(m, n, rc, args); ok {
 		return t
 	}
+	if untyped, ok := numAnyOp(e.M, rc.C); ok && untyped && n.Block == nil && slices.ContainsFunc(args, func(t Type) bool { return isAny(t) && !isUnknown(t) }) {
+		return TAny{}
+	}
 	if slices.ContainsFunc(e.M.Params, func(p Param) bool { return p.Pending != "" }) { // a core method typed from use (Observable#add_observer)
 		g.preludePending[e.M] = true
 		g.flowArgs(e.M, positionalFor(e.M, n, args), false)
@@ -3085,6 +3088,11 @@ func twinFor(cls *Class, e *entry, n *parser.CallNode, args []Type) *entry {
 		}
 	}
 	if argc >= 1 && classTwins(e.M.Name) && !slices.ContainsFunc(callArgs(n), isSplat) { // `xs[1..2]` is `__idx_range` (decision 12)
+		if isAny(args[0]) && !isUnknown(args[0]) {
+			if r := cls.lookup(base + "dyn"); r != nil { // `time - json["at"]` (decision 610)
+				return r
+			}
+		}
 		if c, ok := stripOpt(args[0]).(TClass); ok {
 			if r := cls.lookup(base + snake(c.C.RubyName)); r != nil && argc >= requiredArgs(r.M) && argc <= len(r.M.Params) {
 				return r

@@ -21,7 +21,7 @@ func leaf(code string) *ast.Ident {
 // sharedIdents is one node for each name codegen writes most: nothing writes to a built ident (the output stage places a copy), so its uses can share it.
 var sharedIdents = func() map[string]*ast.Ident {
 	m := map[string]*ast.Ident{}
-	for _, s := range []string{"len", "rbArity", "args", "self", "nil", "true", "false", "ok", "any", "panic", "Ref", "String", "Integer", "Symbol", "Float", "Opt", "OptOf", "Boolean", "bool", "rbGet", "rbPtrAny", "rbOptOf", "ToS", "rbAs", "rbArg", "recv", "blk_", "blk", "_", "r_", "kwh", "rbDyn_kw", "rbKwSplat", "append"} {
+	for _, s := range []string{"len", "rbArity", "args", "self", "nil", "true", "false", "ok", "any", "panic", "Ref", "String", "Integer", "Symbol", "Float", "Opt", "OptOf", "Boolean", "bool", "rbGet", "rbPtrAny", "rbOptOf", "ToS", "rbAs", "rbAsInt", "rbArg", "recv", "blk_", "blk", "_", "r_", "kwh", "rbDyn_kw", "rbKwSplat", "append"} {
 		m[s] = &ast.Ident{Name: s}
 	}
 	return m
@@ -483,7 +483,11 @@ func render(b []byte, x ast.Expr) []byte {
 }
 
 // rbAsCall is rbAs[want](x, "name"), the checked conversion of an untyped value.
+// An Integer place keeps the value, so a Float is no Integer there (rbAsInt, decision 610).
 func rbAsCall(want string, x ast.Expr, name string) *ast.CallExpr {
+	if want == "Integer" {
+		return goCall("rbAsInt", "", x)
+	}
 	return goCall("rbAs", "["+want+"]", x, strLit(name))
 }
 
