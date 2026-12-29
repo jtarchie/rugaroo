@@ -94,7 +94,7 @@ func (f *fctx) genSuper(n parser.Node, args *parser.ArgumentsNode, forwarding bo
 	if e == nil && f.m.superBridge {
 		// the target depends on the includer: its bridge calls it (superBridges)
 		env := map[string]Type{"Self": f.selfType}
-		codes, _ := f.genArgsX(n, f.m, env, f.superArgs(n, args, forwarding), nil)
+		codes, _ := f.genArgsX(n, f.c.bridgeShape(f.m), env, f.superArgs(n, args, forwarding), nil)
 		ret := subst(f.m.Ret, env)
 		if f.m.Ret == nil && f.m.inferring { // while the method's own return is still being inferred, the super value is untyped (bindata's `v, p, q = super(...)`)
 			ret = TAny{}

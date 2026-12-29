@@ -48,6 +48,37 @@ func methodObjName(name string) (unbound, ok bool) {
 	return unbound, unbound || name == "method" || name == "public_method"
 }
 
+// genericParameters is `K.method(:tcp).parameters` of a generic method, whose Method object has no one signature: the
+// list is known without making it (redis-client asks whether Socket.tcp takes resolv_timeout:, decision 598).
+func (f *fctx) genericParameters(n *parser.CallNode) (expr, bool) {
+	r, ok := n.Receiver.(*parser.CallNode)
+	if !ok || n.Name != "parameters" || n.Arguments != nil || n.Block != nil || r.Name != "method" || r.Receiver == nil || r.Block != nil || len(callArgs(r)) != 1 {
+		return expr{}, false
+	}
+	cls, name := f.classRef(r.Receiver), literalName(callArgs(r)[0])
+	if cls == nil || cls.meta == nil || name == "" || cls.meta.lookup("method") != nil && !cls.meta.lookup("method").M.File.isPrelude() {
+		return expr{}, false
+	}
+	e := cls.meta.lookup(name)
+	if e == nil || !e.M.generic() {
+		return expr{}, false
+	}
+	ps, _ := methodParams(e.M, false)
+	sym := func(s string) parser.Node {
+		return &parser.SymbolNode{Location: n.Location, Unescaped: parser.RubyString{Value: s}}
+	}
+	list := &parser.ArrayNode{Location: n.Location}
+	for _, p := range ps {
+		pair := &parser.ArrayNode{Location: n.Location, Elements: []parser.Node{sym(p[0])}}
+		if p[1] != "" {
+			pair.Elements = append(pair.Elements, sym(p[1]))
+		}
+		list.Elements = append(list.Elements, pair)
+	}
+	syms := TClass{C: f.c.classes["Array"], Args: []Type{f.cls("Symbol")}}
+	return f.genExpr(list, TClass{C: f.c.classes["Array"], Args: []Type{syms}}), true
+}
+
 // methodTarget checks that e can stand behind a Method value.
 func (f *fctx) methodTarget(n parser.Node, e *entry, name string, public bool) {
 	m := e.M

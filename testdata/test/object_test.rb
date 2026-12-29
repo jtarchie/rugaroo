@@ -7892,4 +7892,144 @@ module ObjectTests
       assert_equal "#<ObjectTests::IuPlain:X @x=1, @y=nil>", iu(IuPlain.new(1))
     end
   end
+
+  # decision 597: a module method's super passes fewer arguments than the method takes, to a parent only the includer knows
+  class ShapeBase
+    attr_reader :name, :size
+
+    def initialize(name = "anon", size = 7)
+      @name = name
+      @size = size
+    end
+
+    def label(x) = "<#{x}>"
+  end
+
+  module ShapeCode
+    attr_reader :code
+
+    def initialize(message = nil, code = nil)
+      super(message)
+      @code = code
+    end
+  end
+
+  module ShapeLast
+    attr_reader :tag
+
+    def initialize(tag, name)
+      super("#{name}!")
+      @tag = tag
+    end
+
+    def label(x, y) = super(y) + x
+  end
+
+  module ShapeNone
+    def initialize(a, b)
+      super()
+      @pair = [a, b]
+    end
+
+    def pair = @pair
+  end
+
+  module ShapeMany
+    def initialize(a, b, c, d)
+      super(a, b, c)
+      @d = d
+    end
+  end
+
+  class ShapeError < StandardError
+    include ShapeCode
+  end
+
+  class ShapeSubError < ShapeError; end
+
+  class ShapeItem < ShapeBase
+    include ShapeLast
+  end
+
+  class ShapePlain < ShapeBase
+    include ShapeNone
+  end
+
+  class ShapeNoneError < StandardError
+    include ShapeNone
+  end
+
+  class ShapeTooMany < ShapeBase
+    include ShapeMany
+  end
+
+  class SuperShapeTest < Minitest::Test
+    def test_exception_with_an_extra_argument
+      e = ShapeError.new("bad", "E1")
+      assert_equal ["bad", "E1"], [e.message, e.code]
+      s = ShapeSubError.new("worse", "E2")
+      assert_equal ["worse", "E2"], [s.message, s.code]
+      assert_equal ["ObjectTests::ShapeError", nil], [ShapeError.new.message, ShapeError.new.code]
+    end
+
+    def test_other_argument_and_parent_default
+      i = ShapeItem.new(3, "n")
+      assert_equal [3, "n!", 7, "<q>p"], [i.tag, i.name, i.size, i.label("p", "q")]
+    end
+
+    def test_no_arguments
+      x = ShapePlain.new(1, 2)
+      assert_equal ["anon", 7, [1, 2]], [x.name, x.size, x.pair]
+      assert_equal "ObjectTests::ShapeNoneError", ShapeNoneError.new(1, 2).message
+    end
+
+    def test_too_many_arguments
+      e = assert_raises(ArgumentError) { ShapeTooMany.new("1", 2, 3, 4) }
+      assert_equal "wrong number of arguments (given 3, expected 0..2)", e.message
+    end
+  end
+
+  # Keyword types take what a **splat or a super passes (decision 598).
+  class SplatConf
+    attr_reader :tries, :size, :name
+
+    def initialize(name: nil, tries: false, size: 1)
+      @name = name
+      @tries = tries
+      @size = size
+    end
+  end
+
+  class SplatSub < SplatConf
+    def initialize(name: nil, **kwargs)
+      super(name: name, **kwargs)
+    end
+  end
+
+  class SplatBare < SplatConf
+    def initialize(tries: 1, **rest) = super
+  end
+
+  class SplatKeywordTest < Minitest::Test
+    def direct(**kw) = SplatConf.new(**kw)
+
+    def sized(size: 1) = size
+
+    def test_super_with_splat
+      s = SplatSub.new(name: "n", tries: 3, size: 2.5)
+      assert_equal ["n", 3, 2.5], [s.name, s.tries, s.size]
+      assert_equal [nil, false, 1], [SplatSub.new.name, SplatSub.new.tries, SplatSub.new.size]
+    end
+
+    def test_bare_super
+      s = SplatBare.new(tries: 4, size: 0.5)
+      assert_equal [4, 0.5], [s.tries, s.size]
+    end
+
+    def test_call_with_splat
+      assert_equal [4, 1], [direct(tries: 4).tries, direct(tries: 4).size]
+      h = { size: 2.5 }
+      assert_in_delta 2.5, sized(**h)
+    end
+  end
 end

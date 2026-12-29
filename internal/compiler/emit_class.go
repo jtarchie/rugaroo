@@ -192,7 +192,7 @@ func (c *Compiler) bridgeSigs(cls *Class, self Type) []*ast.Field {
 		if self == nil {
 			env["Self"] = c.selfTypeFor(e, cls)
 		}
-		ps, ret := c.sig(e.M, env)
+		ps, ret := c.sig(c.bridgeShape(e.M), env)
 		out = append(out, c.ifaceMethod(bridgeName(e.M), ps, ret))
 	}
 	return out
@@ -205,7 +205,8 @@ func (c *Compiler) emitBridges(cls *Class, recv string) {
 		m := e.M
 		env := composeEnv(e.Env, nil)
 		env["Self"] = c.selfTypeFor(e, cls)
-		ps, ret := c.sig(m, env)
+		shape := c.bridgeShape(m)
+		ps, ret := c.sig(shape, env)
 		defs := cls.defsOf(m.Name)
 		i := slices.IndexFunc(defs, func(d entry) bool { return d.M == m })
 		var body []ast.Stmt
@@ -214,6 +215,10 @@ func (c *Compiler) emitBridges(cls *Class, recv string) {
 			t := defs[i+1]
 			if c.isDirectMethod(t.M) {
 				c.errorf(m.File, m.Node, "super into a primitive class method is not supported")
+			}
+			if shape != m {
+				c.funcTight(c.funcHead("(self "+recv+")", bridgeName(m), "", ps, ret), c.shapedBridge(cls, shape, t))
+				continue
 			}
 			call := argsCall(goCall(freeFuncName(t.M), c.forwardTypeArgs(t, cls), ast.NewIdent("self")), c.argNames(m))
 			body = []ast.Stmt{&ast.ExprStmt{X: call}}
@@ -246,6 +251,91 @@ func (c *Compiler) emitBridges(cls *Class, recv string) {
 		}
 		c.declTight(c.funcOf("(self "+recv+")", bridgeName(m), "", ps, ret, body...), true)
 	}
+}
+
+// bridgeShape is the method whose signature m's super bridge has: m itself, or, when every super in m passes the same
+// count of plain positionals and fewer than m takes (`def initialize(msg, code) = super(msg)`), a copy taking just
+// those, untyped: they need not be m's leading parameters, and what they must be differs per includer.
+func (c *Compiler) bridgeShape(m *Method) *Method {
+	count := -1
+	other := walkNode(m.Node.Body, func(x parser.Node) (bool, bool) {
+		switch x := x.(type) {
+		case *parser.ForwardingSuperNode: // passes m's own parameters
+			return true, false
+		case *parser.SuperNode:
+			var args []parser.Node
+			if x.Arguments != nil {
+				args = x.Arguments.Arguments
+			}
+			plain := !slices.ContainsFunc(args, func(a parser.Node) bool {
+				switch a.(type) {
+				case *parser.SplatNode, *parser.KeywordHashNode, *parser.ForwardingArgumentsNode:
+					return true
+				}
+				return false
+			})
+			if !plain || x.Block != nil || count >= 0 && count != len(args) {
+				return true, false
+			}
+			count = len(args)
+		case *parser.DefNode:
+			return false, false
+		}
+		return false, true
+	})
+	if other || count < 0 || count >= len(m.Params) {
+		return m
+	}
+	shape := *m
+	shape.calleeDefaults = false
+	shape.Params = make([]Param, count)
+	for i := range shape.Params {
+		shape.Params[i] = Param{Name: "arg" + strconv.Itoa(i), Type: TAny{}}
+	}
+	return &shape
+}
+
+// shapedBridge is the body of a bridge with bridgeShape's own signature: a call of t with the arguments super passed,
+// t's defaults filled as at any call, or MRI's ArgumentError when t does not take that many.
+func (c *Compiler) shapedBridge(cls *Class, shape *Method, t entry) methodBody {
+	f := c.newFctx(shape.File, cls, nil)
+	f.lex = shape.Scope
+	f.locals = map[localKey]*localInfo{}
+	f.scope = &scope{vars: map[string]*local{}}
+	f.pass = 2
+	f.indent = 1
+	n := len(shape.Params)
+	if req, maxArgs := arity(t.M); n < req || maxArgs >= 0 && n > maxArgs {
+		f.exprStmt(goCall("rbArity", "", intLit(strconv.Itoa(n)), intLit(strconv.Itoa(req)), intLit(strconv.Itoa(maxArgs))))
+		f.emitStmtIn("\t", panicX(strLit("unreachable")))
+		return bodyOf(f)
+	}
+	args := make([]parser.Node, n)
+	for i := range args {
+		args[i] = &exprNode{Node: shape.Node, e: expr{x: ast.NewIdent(goParamName(shape.Params, i)), typ: TAny{}}}
+	}
+	env := c.forwarderEnv(cls, t)
+	codes, restIdx := f.genArgsX(shape.Node, t.M, env, args, nil)
+	if t.M.Block != nil { // super passes none
+		if restIdx < 0 {
+			restIdx = len(codes)
+		}
+		codes = slices.Insert(codes, restIdx, ast.Expr(ast.NewIdent("nil")))
+	}
+	res := expr{x: freeCallN(freeFuncName(t.M), c.forwardTypeArgs(t, cls), ast.NewIdent("self"), codes), typ: subst(t.M.Ret, env)}
+	ret := subst(shape.Ret, env)
+	switch {
+	case isVoid(ret):
+		f.exprStmt(nodeOf(res))
+	case isVoid(res.typ): // a void parent under a valued override's bridge: nil
+		f.exprStmt(nodeOf(res))
+		f.returnStmt(goZero(c.goType(ret)))
+	case c.goType(res.typ) == c.goType(ret):
+		f.returnStmt(nodeOf(res))
+	default:
+		f.returnStmt(rbAsCall(c.goType(ret), goCall("any", "", nodeOf(res)), ret.String()))
+	}
+	return bodyOf(f)
 }
 
 // restBridge is a gem override `def m(*)` whose zsuper reaches a parent taking fixed positionals (rubocop's

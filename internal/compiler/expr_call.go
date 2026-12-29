@@ -238,6 +238,9 @@ func (f *fctx) genCall0(n *parser.CallNode, expected Type) expr {
 		recv = f.valueOf(f.genExpr(n.Receiver, nil))
 	}
 	if raisesFirst(recv) { // `Missing.record(x)`: the NameError comes first (decision 363)
+		if n.Arguments != nil {
+			f.useDefinedLocals(n.Arguments) // x's last write is not a wasted one
+		}
 		return recv
 	}
 	f.noteElems(n)

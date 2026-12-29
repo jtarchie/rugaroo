@@ -409,9 +409,18 @@ func (f *fctx) genConstInit1(k *Const) {
 		f.emitStmtIn("\t", &ast.ReturnStmt{Results: []ast.Expr{code}})
 		f.closeBlock()
 	}
-	if t := cmp.Or(k.first, k); t.guarded {
+	switch t := cmp.Or(k.first, k); {
+	case linuxConst(t):
+		f.assignTo(constSet(t), goCall("rbOnLinux", ""))
+	case t.guarded:
 		f.assignTo(constSet(t), leaf("true"))
 	}
+}
+
+// linuxConst reports a prelude constant MRI defines only on Linux: one Go program is built for either platform, so
+// where it runs decides whether the constant is there (`Socket.const_defined?(:SOL_TCP)`, which redis-client asks).
+func linuxConst(k *Const) bool {
+	return k.File.isPrelude() && (k.RubyName == "Socket::SOL_TCP" || k.RubyName == "Socket::TCP_KEEPIDLE")
 }
 
 // lambdaInside reports a lambda, proc or block in n, whose body hoists its own locals.
@@ -449,6 +458,7 @@ func (c *Compiler) guardConsts() {
 			continue
 		}
 		k := ci.k
+		k.guarded = k.guarded || linuxConst(k)
 		if !k.File.isPrelude() && (ran || c.initRuns(k, defs, done)) {
 			k.guarded, ran = true, true
 		}

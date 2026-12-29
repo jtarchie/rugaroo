@@ -186,6 +186,17 @@ func (f *fctx) embeddedConstGroups(file *File, p parser.Node) (int, bool) {
 	return f.literalGroups(n)
 }
 
+// pinRegexpParts reads the interpolated values so far into temporaries, before a statement a later one runs as.
+func (f *fctx) pinRegexpParts(parts []ast.Expr) {
+	for i, p := range parts {
+		if !quoteFirst(p) {
+			t := f.newTmp()
+			f.define(goExpr(t), p)
+			parts[i] = goExpr(t)
+		}
+	}
+}
+
 // genStaticRegexp is a literal without interpolation: validated now, compiled once into a package variable.
 func (f *fctx) genStaticRegexp(n *parser.RegularExpressionNode) expr {
 	flags := regexFlagsOf(n)
@@ -310,6 +321,10 @@ func (f *fctx) genRegexp(n parser.Node) expr {
 				f.errorf(p, "interpolation must contain a single expression")
 			}
 			e := f.genExpr(p.Statements.Body[0], nil)
+			if isNil(e.typ) && !parenNil(e.x) { // a call that only answers nil runs as a statement (interpParts): the values before it are read first
+				f.pinRegexpParts(srcParts)
+				e = f.voidAsNil(e)
+			}
 			if c, ok := p.Statements.Body[0].(*parser.CallNode); !f.f.isPrelude() && (ok && c.Name == "source" || isAny(e.typ) || isClass(e.typ, "Regexp")) {
 				alt = true // another pattern's text may hold what RE2 rejects (decision 242)
 			}

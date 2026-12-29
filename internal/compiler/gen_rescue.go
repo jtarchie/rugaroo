@@ -355,7 +355,7 @@ func (f *fctx) genRescueClause(rc *parser.RescueNode, t tail) {
 		if len(classes) > 1 {
 			bind = f.c.classes["Exception"]
 		}
-		f.bindRescue(rc.Reference, lt.Name, TClass{C: bind})
+		f.bindRescue(rc.Reference, lt.Name, TClass{C: bind}, rc.Statements)
 	}
 	if f.c.gemBareRaise() {
 		f.emitStmt(&ast.DeferStmt{Call: callOf(goCall("rbErrinfoSet", "", leaf("r_")))}) // $! for a bare raise this clause reaches through a call (decision 331)
@@ -374,15 +374,26 @@ func (f *fctx) genRescueClause(rc *parser.RescueNode, t tail) {
 // bindRescue binds `rescue => name`. The name is a local of the enclosing
 // method or block, nil when nothing was rescued: when it is read outside the
 // clause, the clause assigns it and narrows it to non-nil; otherwise each
-// clause gets a fresh Go binding of its own class. A local of that name
-// assigned before keeps its one type, so the clause shadows it.
-func (f *fctx) bindRescue(n parser.Node, name string, bind Type) {
+// clause gets a fresh Go binding of its own class.
+func (f *fctx) bindRescue(n parser.Node, name string, bind Type, body *parser.StatementsNode) {
 	val := expr{x: &ast.TypeAssertExpr{X: leaf("r_"), Type: f.c.goTypeX(bind)}, typ: bind}
-	if outer := f.visibleLocal(name); outer != nil {
+	if outer := f.visibleLocal(name); outer != nil && !f.holdsException(outer) && !f.readAfter(name, n) {
+		// it held another class, and nothing after the clause reads it: a binding of the clause's own
 		v := &local{name: name, goName: goLocalName(name), typ: bind, declared: true, info: outer.owner()}
 		f.scope.vars[name] = v
 		f.define(goExpr(v.goName), nodeOf(val))
 		f.discardStmt(goIdentOr(v.goName)) // the reads counted are the outer local's too
+		return
+	} else if outer != nil { // assigned before: the clause writes that local, as any assignment does (decision 599)
+		tmp := f.newTmp()
+		f.define(goExpr(tmp), nodeOf(val))
+		f.assignLocal(n, name, expr{x: goExpr(tmp), typ: bind}, nil)
+		if v := f.visibleLocal(name); v != nil && body != nil && !typeEq(v.typ, bind) && !writtenInBlock(body, name, false) {
+			if v.base != nil {
+				v = v.base
+			}
+			f.applyNarrow([]narrowInfo{{local: v, typ: bind, code: goExpr(tmp), assigned: true}}) // the exception, whatever the local held before
+		}
 		return
 	}
 	key := f.localKey(name)
@@ -413,6 +424,41 @@ func (f *fctx) bindRescue(n parser.Node, name string, bind Type) {
 	}
 }
 
+// holdsException reports a local that is nil or an exception so far, or untyped: one a rescue clause's exception fits.
+func (f *fctx) holdsException(v *local) bool {
+	if v.base != nil {
+		v = v.base
+	}
+	t := stripOpt(v.typ)
+	if t == nil || isNil(t) || isAny(t) || isClass(t, "NilClass") {
+		return true
+	}
+	c, ok := t.(TClass)
+	return ok && c.C.isSubclassOf(f.c.classes["Exception"])
+}
+
+// readAfter reports a read of name after ref, the rescue clause's `=> name`, other than in a clause that binds it.
+// ponytail: by position, so a loop's next pass reading it before writing it is not seen.
+func (f *fctx) readAfter(name string, ref parser.Node) bool {
+	root := parser.Node(f.f.Root)
+	if f.m != nil && f.m.Node != nil {
+		root = f.m.Node.Body
+	}
+	var visit func(x parser.Node) (hit, descend bool)
+	visit = func(x parser.Node) (hit, descend bool) {
+		switch x := x.(type) {
+		case *parser.RescueNode:
+			if lt, ok := x.Reference.(*parser.LocalVariableTargetNode); ok && lt.Name == name {
+				return x.Subsequent != nil && walkNode(x.Subsequent, visit), false
+			}
+		case *parser.LocalVariableReadNode:
+			return x.Name == name && x.Location.StartOffset > ref.GetLocation().StartOffset, true
+		}
+		return false, true
+	}
+	return walkNode(root, visit)
+}
+
 // terminates reports whether a statement list ends in a jump, so no Go
 // `return` may follow it (vet flags unreachable code).
 func terminates(st *parser.StatementsNode) bool {
@@ -424,6 +470,21 @@ func terminates(st *parser.StatementsNode) bool {
 		return true
 	case *parser.CallNode:
 		return kernelRecv(last) && (last.Name == "raise" || last.Name == "fail" || last.Name == "throw")
+	case *parser.IfNode: // `if again then retry else raise e end` (redis-client's ensure_connected)
+		return terminates(last.Statements) && elseTerminates(last.Subsequent)
+	case *parser.UnlessNode:
+		return terminates(last.Statements) && last.ElseClause != nil && terminates(last.ElseClause.Statements)
+	}
+	return false
+}
+
+// elseTerminates is terminates for what follows an if's first branch: its else, or an elsif with its own.
+func elseTerminates(n parser.Node) bool {
+	switch n := n.(type) {
+	case *parser.ElseNode:
+		return n != nil && terminates(n.Statements)
+	case *parser.IfNode:
+		return n != nil && terminates(n.Statements) && elseTerminates(n.Subsequent)
 	}
 	return false
 }
