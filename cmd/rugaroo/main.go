@@ -60,14 +60,14 @@ func main() {
 	}
 	var opts buildOpts
 	if cmd == "gen" {
-		fs.StringVar(&opts.out, "out", "", "write a Go module of packages to this directory instead of one file to stdout (decision 596)")
+		fs.StringVar(&opts.out, "out", "", "write a Go module of packages to this directory instead of one file to stdout (decision 597)")
 		fs.StringVar(&opts.module, "module", "", "with -out: the module's path (default: the directory's name)")
 		fs.BoolFunc("lib", "with -out: a library for other Go code to import, its public Ruby methods as Go ones over plain Go types", func(string) error {
 			opts.lib = true
 			return os.Setenv("RUGAROO_LIBRARY", "1")
 		})
 	} else {
-		fs.BoolVar(&opts.packages, "packages", false, "build the program as the packages gen -out writes instead of one file (decision 596)")
+		fs.BoolVar(&opts.packages, "packages", false, "build the program as the packages gen -out writes instead of one file (decision 597)")
 	}
 	fs.BoolVar(&opts.race, "race", false, "build with the race detector")
 	fs.StringVar(&opts.gcflags, "gcflags", "", "passed to go build (e.g. -e for every error)")

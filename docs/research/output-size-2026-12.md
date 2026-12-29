@@ -1,6 +1,6 @@
 # What is left in the output (2026-12-27)
 
-Research after decision 596, on `examples/116_cuba_web` (102,312 lines before the first item below landed). Measured by script or in a scratch copy unless marked otherwise. Nothing here is a decision.
+Research after decision 597, on `examples/116_cuba_web` (102,312 lines before the first item below landed). Measured by script or in a scratch copy unless marked otherwise. Nothing here is a decision.
 
 ## 1. One computed `const_get` keeps about 27% of the program
 

@@ -9,7 +9,7 @@ anything after the file is passed to the program. Tiers are as in
 | `rugaroo run [flags] main.rb [args...]` | stable | Compile, build and run; exits with the program's status. |
 | `rugaroo build [flags] [-o prog] main.rb` | stable | Write a binary (default: the file's name without `.rb`). |
 | `rugaroo gen [flags] main.rb > main.go` | stable | Print the generated Go. Needs no `go` command. |
-| `rugaroo gen -out dir [-module path] main.rb` | experimental | Write a Go module instead of one file: a package per gem and Ruby namespace, a Go file per Ruby file ([decision 596](decisions/596.md)). |
+| `rugaroo gen -out dir [-module path] main.rb` | experimental | Write a Go module instead of one file: a package per gem and Ruby namespace, a Go file per Ruby file ([decision 597](decisions/597.md)). |
 | `rugaroo gen -lib -out dir -module path lib.rb` | experimental | Write a Go library: other Go code imports your public Ruby methods, with plain Go types and exceptions as `error`. |
 | `rugaroo test [flags] [paths...] [minitest flags]` | stable | Compile minitest files into one binary and run it. |
 | `rugaroo web [-addr host:port]` | experimental | A local playground: Ruby in, Go out, a Run button. |

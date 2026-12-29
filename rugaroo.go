@@ -189,7 +189,7 @@ func CompileTestsSkipping(ctx context.Context, files []File, seed *Inference) ([
 // ErrSinglePackage is Packages' error for a program it could only lay out as package main.
 var ErrSinglePackage = layout.ErrSinglePackage
 
-// Packages splits what Compile returned into a module's files by path (decision 596): the runtime in internal/rt, a package per
+// Packages splits what Compile returned into a module's files by path (decision 597): the runtime in internal/rt, a package per
 // gem and Ruby namespace, and package main, a Go file per Ruby file. The code is Compile's; only names that cross packages
 // change. With ErrSinglePackage the files are still a whole program, in one package.
 func Packages(code []byte, module string) (map[string][]byte, error) {

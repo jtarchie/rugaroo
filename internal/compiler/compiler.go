@@ -1105,15 +1105,9 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 			lazy[k.GoName] = true
 		}
 	}
-	var api *API
-	var roots []string
-	if c.env.Library {
-		api, roots = c.libraryAPI()
-	}
+	api, roots := c.libraryAPI()
 	formatted, ferr := formatGo(c.gout, lazy, c.emitNext, c.labels, c.noPrune, c.env, c.ffiStubPreamble()+c.cPreamble, roots)
-	if api != nil && ferr == nil {
-		formatted = api.append(formatted)
-	}
+	formatted = api.append(formatted)
 	tick("format")
 	opts.warnings = c.shownWarnings() // the tail's bodies warn too
 	if c.env.UntypedReport != "" {

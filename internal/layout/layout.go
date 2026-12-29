@@ -1,5 +1,5 @@
 // Package layout turns the one Go file rugaroo generates into a module of packages: the runtime (what prelude/ declares) in
-// internal/rt, one package per top-level Ruby namespace, and package main, with one Go file per Ruby file (decision 596).
+// internal/rt, one package per top-level Ruby namespace, and package main, with one Go file per Ruby file (decision 597).
 //
 // It works on the finished text: a declaration moves whole, its bytes unchanged but for the names that must be qualified
 // or exported, so the code that runs is the code the single file has.
@@ -800,11 +800,7 @@ func (s *splitter) crossings() (map[types.Object]bool, map[string]map[string]boo
 					crossed[o] = true
 				}
 			case o.Pkg() == s.pkg && isMember(o):
-				if v, ok := o.(*types.Var); ok && v.Embedded() { // the field is named after its type, which is exported for it
-					if t := s.pkg.Scope().Lookup(id.Name); t != nil && s.of[t] != nil && s.of[t].unit != u {
-						crossed[t] = true
-					}
-				}
+				s.crossEmbedded(o, u, crossed)
 				at(id.Name, u)
 				if x := s.declAt(o.Pos()); x != nil {
 					at(id.Name, x.unit)
@@ -814,6 +810,16 @@ func (s *splitter) crossings() (map[types.Object]bool, map[string]map[string]boo
 		})
 	}
 	return crossed, where
+}
+
+// crossEmbedded adds the type of an embedded field used in unit u: the field is named after its type, which is exported for it.
+func (s *splitter) crossEmbedded(o types.Object, u string, crossed map[types.Object]bool) {
+	if v, ok := o.(*types.Var); !ok || !v.Embedded() {
+		return
+	}
+	if t := s.pkg.Scope().Lookup(o.Name()); t != nil && s.of[t] != nil && s.of[t].unit != u {
+		crossed[t] = true
+	}
 }
 
 // crossHook adds the types of a hooked function's signature: main writes it again.

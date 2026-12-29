@@ -1185,7 +1185,7 @@ func layoutPackages(t *testing.T, gen string) {
 func goBuild(t *testing.T, gen string, gcflags string) string {
 	t.Helper()
 	bin := filepath.Join(gen, "prog")
-	if os.Getenv("RUGAROO_LAYOUT") == "packages" { // the suite over the module gen -out writes (decision 596)
+	if os.Getenv("RUGAROO_LAYOUT") == "packages" { // the suite over the module gen -out writes (decision 597)
 		layoutPackages(t, gen)
 	}
 	if tinygoLane() {

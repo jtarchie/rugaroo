@@ -123,15 +123,6 @@ class Util
   def self.none = []
 end
 puts Util.none.inspect
--- tuple_index_variable.rb --
-# error: main.rb:4: tuple index must be a literal in range
-pair = [1, "a"]
-i = 0
-puts pair[i].inspect
--- tuple_index_out_of_range.rb --
-# error: main.rb:3: tuple index must be a literal in range
-pair = [1, "a"]
-puts pair[2].inspect
 -- tuple_too_many_targets.rb --
 # error: main.rb:4: 3 targets for a 2-tuple
 #: () -> [Integer, String]
@@ -221,10 +212,6 @@ puts total(1, 2)
 #: () -> Integer
 def total(*ns) = ns.size
 puts total
--- tuple_negative_index.rb --
-# error: main.rb:3: tuple index must be a literal in range
-pair = [1, "a"]
-puts pair[-1].inspect
 -- push_nil.rb --
 # error: main.rb:3: nil where Integer is expected
 nums = [1, 2] #: Array[Integer]

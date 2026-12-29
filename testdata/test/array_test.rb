@@ -2460,6 +2460,17 @@ module ArrayTests
 
   # a tuple (divmod's [q, r]) had no Kernel methods: undefined method for tuple
   class ArrayBugTupleKernelTest < Minitest::Test
+    def test_tuple_computed_index
+      pair = [1, "a"]
+      i = 0
+      assert_equal 1, pair[i]
+      assert_equal "a", pair[-1]
+      assert_nil pair[2]
+      seen = [] #: Array[untyped]
+      { "a" => 1 }.each { |kv| seen << kv[2] }
+      assert_equal [nil], seen
+    end
+
     def test_kernel_methods_on_tuple
       t = 7.divmod(2)
       assert_equal "<Array>", t.array_tag

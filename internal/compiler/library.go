@@ -7,7 +7,7 @@ import (
 )
 
 // API is what a library's user files offer other code: their public classes, methods, top-level defs and constants, by the
-// names the generated Go gives them (decision 596). The types are the Go declarations' own.
+// names the generated Go gives them (decision 597). The types are the Go declarations' own.
 type API struct {
 	Classes []APIClass  `json:"classes"`
 	Defs    []APIMethod `json:"defs"`
@@ -41,7 +41,11 @@ type APIMethod struct {
 
 const apiMark = "\n// rugaroo:api "
 
+// append adds the list to the program's code; neither a program that is no library nor one that failed to format has any.
 func (a *API) append(code []byte) []byte {
+	if a == nil || code == nil {
+		return code
+	}
 	b, err := json.Marshal(a)
 	if err != nil {
 		panic(err) // strings and bools only
@@ -50,7 +54,11 @@ func (a *API) append(code []byte) []byte {
 }
 
 // libraryAPI lists the user files' public API and the names the pruner must keep for it: nothing in the program calls most.
+// Both are nil unless this compile is a library's.
 func (c *Compiler) libraryAPI() (*API, []string) {
+	if !c.env.Library {
+		return nil, nil
+	}
 	api := &API{}
 	roots := []string{"rbLibCatch", "rbLibError", "rbLibSlice", "rbLibArray", "rbLibMap", "rbLibHash", "rbLibOpt", "rbLibSome", "rbLibPtr", "rbLibDeref", "rbLibRef", "rbLibAny", "rbLibGo"}
 	for _, cls := range c.classList {

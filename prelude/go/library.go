@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// rbLib* are the conversions a library's exported wrappers use between plain Go values and Ruby's (decision 596). Containers are
+// rbLib* are the conversions a library's exported wrappers use between plain Go values and Ruby's (decision 597). Containers are
 // copied: neither side sees the other's later changes.
 //
 // rbLibError is a Ruby exception that left a library call.

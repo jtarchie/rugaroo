@@ -8,7 +8,7 @@ import (
 )
 
 // TestPackages: a program laid out as packages prints what MRI prints, its backtrace included, and its namespaces, gems and
-// files are where decision 596 puts them.
+// files are where decision 597 puts them.
 func TestPackages(t *testing.T) {
 	skipSlow(t)
 	requireToolchain(t)
