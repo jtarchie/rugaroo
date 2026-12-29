@@ -472,6 +472,20 @@ func (s *sendNames) elems(v nval) nameSet {
 	return snJoin(s.find(s.root(v.e)).n, snOther)
 }
 
+// join is a value that is one of vs: a container stays the one it is, so what is stored through the value reaches it.
+func (s *sendNames) join(vs ...nval) nval {
+	out := nval{}
+	for _, v := range vs {
+		out.n.add(v.n)
+		if out.e == "" {
+			out.e = v.e
+		} else {
+			s.unify(out.e, v.e)
+		}
+	}
+	return out
+}
+
 func (s *sendNames) slotCls(k string) string { return "s:" + k }
 
 // flow joins v into slot k.
@@ -692,33 +706,33 @@ func (s *sendNames) ev(n parser.Node) nval { //nolint:cyclop,gocyclo,funlen,goco
 		return v
 	case *parser.IfNode:
 		s.ev(n.Predicate)
-		return nval{n: snJoin(s.ev(n.Statements).n, s.ev(n.Subsequent).n), e: snTopClass}
+		return s.join(s.ev(n.Statements), s.ev(n.Subsequent))
 	case *parser.UnlessNode:
 		s.ev(n.Predicate)
 		var els parser.Node
 		if n.ElseClause != nil {
 			els = n.ElseClause
 		}
-		return nval{n: snJoin(s.ev(n.Statements).n, s.ev(els).n), e: snTopClass}
+		return s.join(s.ev(n.Statements), s.ev(els))
 	case *parser.ElseNode:
 		return s.ev(n.Statements)
 	case *parser.CaseNode:
 		s.ev(n.Predicate)
-		out := nameSet{}
+		out := nval{}
 		for _, w := range n.Conditions {
 			if w, ok := w.(*parser.WhenNode); ok {
 				for _, c := range w.Conditions {
 					s.ev(c)
 				}
-				out.add(s.ev(w.Statements).n)
+				out = s.join(out, s.ev(w.Statements))
 			}
 		}
 		if n.ElseClause != nil {
-			out.add(s.ev(n.ElseClause).n)
+			out = s.join(out, s.ev(n.ElseClause))
 		} else {
-			out.add(snOther)
+			out.n.add(snOther)
 		}
-		return nval{n: out, e: snTopClass}
+		return out
 	case *parser.CaseMatchNode:
 		s.ev(n.Predicate)
 		for _, c := range n.Conditions {
@@ -728,21 +742,21 @@ func (s *sendNames) ev(n parser.Node) nval { //nolint:cyclop,gocyclo,funlen,goco
 		s.ev(n.ElseClause)
 		return s.topVal("a pattern match")
 	case *parser.AndNode:
-		return nval{n: snJoin(s.ev(n.Left).n, s.ev(n.Right).n), e: snTopClass}
+		return s.join(s.ev(n.Left), s.ev(n.Right))
 	case *parser.OrNode:
-		return nval{n: snJoin(s.ev(n.Left).n, s.ev(n.Right).n), e: snTopClass}
+		return s.join(s.ev(n.Left), s.ev(n.Right))
 	case *parser.BeginNode:
-		v := s.ev(n.Statements).n
+		v := s.ev(n.Statements)
 		if n.RescueClause != nil {
-			v = snJoin(v, s.ev(n.RescueClause).n)
+			v = s.join(v, s.ev(n.RescueClause))
 		}
 		if n.ElseClause != nil {
-			v = snJoin(v, s.ev(n.ElseClause).n)
+			v = s.join(v, s.ev(n.ElseClause))
 		}
 		if n.EnsureClause != nil {
 			s.ev(n.EnsureClause.Statements)
 		}
-		return nval{n: v, e: snTopClass}
+		return v
 	case *parser.RescueNode:
 		for _, x := range n.Exceptions {
 			s.ev(x)
@@ -750,13 +764,13 @@ func (s *sendNames) ev(n parser.Node) nval { //nolint:cyclop,gocyclo,funlen,goco
 		if n.Reference != nil {
 			s.target(n.Reference, s.topVal("an exception"))
 		}
-		v := s.ev(n.Statements).n
+		v := s.ev(n.Statements)
 		if n.Subsequent != nil {
-			v = snJoin(v, s.ev(n.Subsequent).n)
+			v = s.join(v, s.ev(n.Subsequent))
 		}
-		return nval{n: v, e: snTopClass}
+		return v
 	case *parser.RescueModifierNode:
-		return nval{n: snJoin(s.ev(n.Expression).n, s.ev(n.RescueExpression).n), e: snTopClass}
+		return s.join(s.ev(n.Expression), s.ev(n.RescueExpression))
 	case *parser.WhileNode:
 		s.ev(n.Predicate)
 		s.ev(n.Statements)
@@ -778,7 +792,9 @@ func (s *sendNames) ev(n parser.Node) nval { //nolint:cyclop,gocyclo,funlen,goco
 		return nval{n: snOther}
 	case *parser.NextNode:
 		if len(s.blocks) > 0 {
-			s.blocks[len(s.blocks)-1].add(s.argsValue(n.Arguments).n) // a per-pass accumulator: the slots it flows into report change
+			v := s.argsValue(n.Arguments)
+			s.escape(v)
+			s.blocks[len(s.blocks)-1].add(v.n) // a per-pass accumulator: the slots it flows into report change
 		} else {
 			s.argsValue(n.Arguments)
 		}
@@ -1725,12 +1741,14 @@ func (s *sendNames) callNamed(n parser.Node, recv nval, recvN parser.Node, name 
 	}
 	out := nameSet{}
 	known := false // the result is the defs' and models' only
+	ret := nval{}  // what the defs and attrs return
 	for _, d := range defs {
-		out.add(s.read("r:" + d.key).n)
+		ret = s.join(ret, s.read("r:"+d.key))
 	}
 	if len(args) == 0 && s.attrR[name] {
-		out.add(s.ivar("@" + name).n)
+		ret = s.join(ret, s.ivar("@"+name))
 	}
+	out.add(ret.n)
 	if strings.HasSuffix(name, "=") && len(args) == 1 && s.attrW[strings.TrimSuffix(name, "=")] {
 		s.flow("i:@"+strings.TrimSuffix(name, "="), vals[0])
 	}
@@ -1809,8 +1827,13 @@ func (s *sendNames) callNamed(n parser.Node, recv nval, recvN parser.Node, name 
 			}
 		}
 	}
-	if e == "" {
+	switch {
+	case e == "" && ret.e == "":
 		e = snTopClass
+	case e == "":
+		e = ret.e
+	default:
+		s.unify(e, ret.e)
 	}
 	res := s.block(recv, name, block, defs, opaque, vals)
 	if snIter[name] && (name == "map" || name == "collect" || name == "flat_map" || name == "filter_map" || name == "collect_concat" || name == "transform_values") && res != nil {
@@ -1818,11 +1841,18 @@ func (s *sendNames) callNamed(n parser.Node, recv nval, recvN parser.Node, name 
 		s.store(k, res.n)
 		if name == "flat_map" || name == "collect_concat" {
 			s.store(k, s.elems(*res))
+		} else {
+			s.escape(*res)
 		}
 		return nval{n: snOther, e: k}
 	}
 	if res != nil && (name == "map!" || name == "collect!") {
 		s.store(recv.e, res.n)
+		s.escape(*res)
+	}
+	if res != nil && (name == "then" || name == "yield_self") { // the block's value, not the receiver
+		out.add(res.n)
+		s.unify(e, res.e)
 	}
 	if s.breaks {
 		out.add(snTop("a break's value"))
@@ -2143,9 +2173,9 @@ func (s *sendNames) block(recv nval, name string, block parser.Node, defs []*snD
 		s.blocks = s.blocks[:len(s.blocks)-1]
 		acc.add(v.n)
 		for _, d := range defs {
-			s.flow("b:"+d.key, nval{n: *acc})
+			s.flow("b:"+d.key, nval{n: *acc, e: v.e})
 		}
-		return &nval{n: *acc, e: snTopClass}
+		return &nval{n: *acc, e: v.e}
 	}
 	return nil
 }
