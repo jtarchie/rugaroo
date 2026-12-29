@@ -30,7 +30,7 @@ func (f *fctx) genSplatArray(n *parser.ArrayNode, elemT, hint Type) expr {
 			}
 			ts = append(ts, ac.Args[0])
 		} else {
-			parts[i] = f.genExpr(el, hint)
+			parts[i] = f.genOperand(el, hint)
 			ts = append(ts, parts[i].typ)
 		}
 		f.pinExprs(mark, parts[:i])
@@ -152,7 +152,7 @@ func (f *fctx) genArray(n *parser.ArrayNode, expected Type) expr {
 		codes := make([]ast.Expr, len(n.Elements))
 		for i, el := range n.Elements {
 			mark := f.buf.Len()
-			e := f.genExpr(el, tt.Elems[i])
+			e := f.genOperand(el, tt.Elems[i])
 			f.pinBeforeX(mark, codes[:i])
 			codes[i] = f.coerce(el, e, tt.Elems[i])
 		}
@@ -183,7 +183,7 @@ func (f *fctx) genArray(n *parser.ArrayNode, expected Type) expr {
 	elems := make([]expr, len(n.Elements))
 	for i, el := range n.Elements {
 		mark := f.buf.Len()
-		elems[i] = f.genExpr(el, hint)
+		elems[i] = f.genOperand(el, hint)
 		f.pinExprs(mark, elems[:i])
 	}
 	if elemT == nil && f.c.unknownNow() && slices.ContainsFunc(elems, func(e expr) bool { return isUnknown(e.typ) }) {
@@ -209,6 +209,17 @@ func (f *fctx) genArray(n *parser.ArrayNode, expected Type) expr {
 	}
 	t := TClass{C: f.c.classes["Array"], Args: []Type{elemT}}
 	return expr{x: &ast.ParenExpr{X: arrayLitX(f.c.goType(elemT), codes)}, typ: t}
+}
+
+// genOperand is genExpr for one of several operands. A call that only answers nil has no Go value and runs as a
+// statement: here, before the caller pins, and not when the value is converted, which would put it ahead of the
+// operands to its left (decision 98).
+func (f *fctx) genOperand(n parser.Node, want Type) expr {
+	e := f.genExpr(n, want)
+	if _, call := e.x.(*ast.CallExpr); call && isNil(e.typ) && !e.noreturn && !e.done {
+		return f.voidAsNil(e)
+	}
+	return e
 }
 
 // pinBeforeX keeps Ruby's left-to-right evaluation when generating an
@@ -336,7 +347,7 @@ func (f *fctx) genHash(n parser.Node, elements []parser.Node, expected Type) exp
 		f.pinExprs(mark, done)
 		done = append(done, k)
 		mark = f.buf.Len()
-		v := f.strLatePin(f.genExpr(a.Value, vT), a.Value, late)
+		v := f.strLatePin(f.genOperand(a.Value, vT), a.Value, late)
 		f.pinExprs(mark, done)
 		done = append(done, v)
 		ks, vs = append(ks, f.strSnap(k).typ), append(vs, v.typ)

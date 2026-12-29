@@ -731,7 +731,7 @@ func (f *fctx) genRestArgs(n parser.Node, p Param, env map[string]Type, args []p
 				continue
 			}
 			mark := f.buf.Len()
-			a = f.genExpr(an, f.pendingWant(p, closed(p.Type, env)))
+			a = f.genOperand(an, f.pendingWant(p, closed(p.Type, env)))
 			f.pinBeforeX(mark, codes)
 		}
 		f.noteUse(p, an, a.typ)
@@ -1370,7 +1370,7 @@ func (f *fctx) argAt(n parser.Node, p Param, env map[string]Type, args []parser.
 		f.errorf(an, "splat into a non-rest parameter is not supported")
 	}
 	mark := f.buf.Len()
-	a := f.genExpr(an, f.pendingWant(p, closed(p.Type, env)))
+	a := f.genOperand(an, f.pendingWant(p, closed(p.Type, env)))
 	f.pinBeforeX(mark, codes)
 	return an, a
 }

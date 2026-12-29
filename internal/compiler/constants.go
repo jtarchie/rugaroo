@@ -144,7 +144,11 @@ func (c *Compiler) methodClassVars() {
 				}
 				k := &Const{RubyName: owner.RubyName + "::" + name, GoName: owner.Name + "_cv_" + strings.TrimPrefix(name, "@@"), Value: value, srcPos: srcPos{m.File, m.File.line(n.GetLocation().StartOffset)}, Scope: m.Scope, inMethod: true, guarded: true}
 				k.ann = m.File.trailingAnnotation(n)
-				if k.ann == "" && !isPlainLiteral(value) {
+				switch {
+				case k.ann != "" || isPlainLiteral(value):
+				case c.pruneGems && c.gemFile(m.File): // sidekiq's `@@identity ||= "..."`: nothing to annotate there
+					k.ann = "untyped"
+				default:
 					c.errorf(m.File, n, "class variable %s is first assigned in a method: annotate it (`%s = v #: T`)", name, name)
 				}
 				if owner.cvars == nil {

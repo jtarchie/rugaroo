@@ -262,3 +262,31 @@ func rbMutexSyncUnlock(m *Mutex, id int64) {
 	m.owner.Store(0)
 	m.mu.Unlock()
 }
+
+// rbProcBlocks holds, by goroutine, the block a dynamic call is passing to a Proc until the Proc's `&blk` takes it.
+var rbProcBlocks sync.Map
+
+// rbProcBlockPass offers blk to the Proc about to run and returns what puts the caller's own offer back.
+func rbProcBlockPass(blk *rbBlockArg) func() {
+	id := rbGoID()
+	old, had := rbProcBlocks.LoadAndDelete(id)
+	if blk != nil {
+		rbProcBlocks.Store(id, blk)
+	}
+	return func() {
+		if had {
+			rbProcBlocks.Store(id, old)
+		} else {
+			rbProcBlocks.Delete(id)
+		}
+	}
+}
+
+// rbProcBlockTake is the block offered to the running Proc, nil when its call passed none.
+func rbProcBlockTake() any {
+	blk, ok := rbProcBlocks.LoadAndDelete(rbGoID())
+	if !ok {
+		return nil
+	}
+	return &blk.(*rbBlockArg).fn
+}

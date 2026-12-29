@@ -537,6 +537,10 @@ end
 #: (String) -> bot
 def __rugaroo_load_error(name) = raise(LoadError.new("cannot load such file -- #{name}").__load_path(name))
 
+# The block passed to the proc or lambda running, for a gem's `proc { |&blk| }` (decision 609).
+#: () -> untyped
+def __rugaroo_proc_block = %x{ return rbProcBlockTake() }
+
 # Never raised by rugaroo (there is no eval); MRI's default message.
 class SyntaxError < ScriptError
   #: (?String?) -> void

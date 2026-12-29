@@ -1,6 +1,6 @@
 # rbs_inline: enabled
 
-# @go_type struct { done chan struct{}; err any; val any; aborting atomic.Bool; quiet atomic.Bool; name atomic.Pointer[String]; loc rbCallerFrames; locals sync.Map; fiddleErrno atomic.Int64; tvars sync.Map; group atomic.Pointer[ThreadGroup]; catches []any; pid int; errinfo atomic.Pointer[any] }
+# @go_type struct { done chan struct{}; err any; val any; aborting atomic.Bool; quiet atomic.Bool; name atomic.Pointer[String]; loc rbCallerFrames; locals sync.Map; fiddleErrno atomic.Int64; tvars sync.Map; group atomic.Pointer[ThreadGroup]; catches []any; pid int; errinfo atomic.Pointer[any]; prio atomic.Int64 }
 class Thread < Object
   # The block's value is kept for #value, untyped: Thread is not generic.
   #: () { () -> untyped } -> Thread
@@ -205,6 +205,17 @@ class Thread < Object
       panic(NewArgumentError(Ref(String("string contains null byte"))))
     }
     self.name.Store(&n)
+    return n}
+  end
+
+  #: () -> Integer
+  def priority = %x{ return Integer(self.prio.Load()) }
+
+  # Kept within -3..3 as MRI does; Go's scheduler has no priorities, so it is only remembered.
+  #: (Integer) -> Integer
+  def priority=(n)
+    %x{
+    self.prio.Store(min(max(int64(n), -3), 3))
     return n}
   end
 

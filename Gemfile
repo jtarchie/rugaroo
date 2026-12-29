@@ -28,8 +28,11 @@ gem "pairing_heap", "~> 3.1"
 # prints inferred RBS. See CLAUDE.md for when to reach for it.
 gem "tyda", require: false, group: :development
 
-# Redis client under Sidekiq, compiled unmodified with a driver of our own (example 144).
+# Redis client under Sidekiq (example 144).
 gem "redis-client", "0.31.0"
+
+# Background jobs (example 146).
+gem "sidekiq", "8.1.8"
 
 # Markdown to HTML (example 123): rugaroo compiles the unmodified gem from a traced run (decision 330).
 gem "kramdown", "~> 2.5"

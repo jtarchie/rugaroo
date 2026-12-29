@@ -190,6 +190,14 @@ func (f *fctx) genOpAssignAttr(n *parser.CallOperatorWriteNode) expr {
 	return expr{x: val.x, typ: val.typ, lit: val.lit, done: true}
 }
 
+// readGuarded is recv for the write of an `h[k] ||= v` whose read n guarded: that guard already raised on nil.
+func (f *fctx) readGuarded(n parser.Node, recv expr) expr {
+	if f.nilGuarded[n] && isOpt(recv.typ) {
+		return withDeref(recv.x, recv.typ, expr{typ: stripOpt(recv.typ), bin: recv.bin, binDeps: recv.binDeps})
+	}
+	return recv
+}
+
 // genOrAssignAttr: Ruby's `recv.x || recv.x = v`, so the writer runs only when the reader is nil/false.
 func (f *fctx) genOrAssignAttr(n *parser.CallOrWriteNode) expr {
 	recv := f.attrRecv(n, n.Receiver, n.IsSAFE_NAVIGATION(), n.ReadName)
@@ -314,6 +322,7 @@ func (f *fctx) genIndexOrWrite(n *parser.IndexOrWriteNode) expr {
 	}
 	tmp := f.newTmp()
 	f.define(goExpr(tmp), nodeOf(cur))
+	recv = f.readGuarded(n, recv)
 	return f.genOrAssign(n, expr{x: goExpr(tmp), typ: cur.typ}, n.Value, func(v expr) {
 		if isOpt(v.typ) && !isAny(stripOpt(v.typ)) {
 			v = withDeref(v.x, v.typ, expr{typ: stripOpt(v.typ)}) // just assigned: not nil
@@ -329,7 +338,7 @@ func (f *fctx) genIndexOpWrite(n *parser.IndexOperatorWriteNode) expr {
 	unfused := func() expr {
 		val := f.genOp(n, f.genMethodCall(n, recv, "[]", as, nil), n.BinaryOperator, n.Value)
 		val.x = f.pinX(val.x)
-		f.emitExprStmt(n, f.genMethodCall(n, recv, "[]=", append(slices.Clone(as), &exprNode{Node: n.Value, e: val}), nil))
+		f.emitExprStmt(n, f.genMethodCall(n, f.readGuarded(n, recv), "[]=", append(slices.Clone(as), &exprNode{Node: n.Value, e: val}), nil))
 		return expr{x: val.x, typ: val.typ, lit: val.lit, done: true}
 	}
 	if at, ok := recv.typ.(TClass); ok && at.C == f.c.classes["Array"] && len(as) == 1 && (isClass(at.Args[0], "Integer") || isClass(at.Args[0], "Float")) &&

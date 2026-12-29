@@ -1,0 +1,83 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Sidekiq's throughput under MRI, MRI with YJIT and rugaroo: the same jobs (benchmarks/sidekiq/main.rb) against a real
+# Redis this script starts for itself and stops. Needs redis-server on PATH and the repo's bundle.
+#
+#   scripts/benchmark-sidekiq            # every kind of job, 3 runs each
+#   scripts/benchmark-sidekiq json       # one kind: noop, ruby, json or io
+#   RUNS=5 CONCURRENCY=10 RUGAROO=/path/to/rugaroo scripts/benchmark-sidekiq
+#
+# Jobs per second is the median, timed inside the program from the server's start to the last job, so neither Ruby's boot
+# nor enqueuing counts. Memory is the process's peak. The last column is rugaroo with more room: OPEN threads (one per
+# core, and 500 for io, whose jobs only wait) and GOGC=1600, which lets the heap grow further between collections.
+
+require "etc"
+require "open3"
+require "socket"
+require "tmpdir"
+
+ROOT = File.expand_path("..", __dir__)
+MAIN = File.join(ROOT, "benchmarks/sidekiq/main.rb")
+RUNS = Integer(ENV.fetch("RUNS", "3"))
+CONCURRENCY = Integer(ENV.fetch("CONCURRENCY", "5")) # Sidekiq's own default
+COUNTS = { "noop" => 100_000, "ruby" => 10_000, "json" => 10_000, "io" => 1_000 }.freeze
+
+OPENED = "rugaroo, opened up"
+OPEN = Hash.new(Integer(ENV.fetch("OPEN", Etc.nprocessors.to_s))).merge("io" => 500).freeze
+
+def median(values) = values.sort[values.size / 2]
+
+def with_redis(dir)
+  port = TCPServer.open("127.0.0.1", 0) { |s| s.addr[1] }
+  pid = Process.spawn("redis-server", "--port", port.to_s, "--bind", "127.0.0.1", "--save", "", "--dir", dir, out: File::NULL)
+  100.times do
+    TCPSocket.open("127.0.0.1", port).close
+    break
+  rescue Errno::ECONNREFUSED
+    sleep 0.05
+  end
+  yield port
+ensure
+  if pid
+    Process.kill("TERM", pid)
+    Process.wait(pid)
+  end
+end
+
+# [jobs per second, peak megabytes] of one run on an empty database.
+def measure(cmd, port, kind, open: false)
+  TCPSocket.open("127.0.0.1", port) do |s|
+    s.write("FLUSHALL\r\n")
+    s.gets
+  end
+  count = COUNTS.fetch(kind) * (open && kind == "io" ? 20 : 1)
+  threads = open ? OPEN[kind] : CONCURRENCY
+  env = open ? { "GOGC" => "1600" } : {}
+  mac = RUBY_PLATFORM.include?("darwin")
+  out, err, status = Open3.capture3(env, "/usr/bin/time", mac ? "-l" : "-v", *cmd, "redis://127.0.0.1:#{port}/0", kind, count.to_s, threads.to_s, chdir: ROOT)
+  abort "#{cmd.join(" ")} #{kind}: #{status.inspect}\n#{err}" unless status.success?
+
+  peak = mac ? err[/(\d+)\s+maximum resident/, 1].to_i / 1024 : err[/Maximum resident.*: (\d+)/, 1].to_i
+  [count / Float(out), peak / 1024.0]
+end
+
+kinds = ARGV.empty? ? COUNTS.keys : ARGV
+Dir.mktmpdir("rugaroo-sidekiq-") do |dir|
+  rugaroo = ENV["RUGAROO"] || File.join(dir, "rugaroo").tap { |bin| system("go", "build", "-o", bin, "./cmd/rugaroo", chdir: ROOT, exception: true) }
+  bin = File.join(dir, "bench")
+  _, err, status = Open3.capture3(rugaroo, "build", "-o", bin, MAIN, chdir: ROOT)
+  abort err unless status.success?
+
+  cols = { "MRI" => ["ruby", MAIN], "MRI+YJIT" => ["ruby", "--yjit", MAIN], "rugaroo" => [bin], OPENED => [bin] }
+  puts "#{RUBY_DESCRIPTION}, #{CONCURRENCY} threads, median of #{RUNS}", "", "| Job | #{cols.keys.join(" | ")} |", "|---|#{"---:|" * cols.size}"
+  with_redis(dir) do |port|
+    kinds.each do |kind|
+      runs = cols.transform_values { [] }
+      RUNS.times { cols.each { |name, cmd| runs[name] << measure(cmd, port, kind, open: name == OPENED) } } # interleaved, so a noisy moment hits every column
+      cells = runs.each_value.map { |r| format("%<rate>d/s, %<mb>d MB", rate: median(r.map(&:first)), mb: median(r.map(&:last))) }
+      puts "| #{kind} | #{cells.join(" | ")} |"
+      warn "#{kind}: #{runs.map { |name, r| "#{name} #{r.map { |rate, _| rate.round }.sort.join(" ")}" }.join(", ")}" # every run, for the spread
+    end
+  end
+end

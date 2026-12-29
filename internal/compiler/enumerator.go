@@ -441,7 +441,7 @@ func enumsItself(m *Method) bool {
 
 // eachReturnsSelf are the iterators whose value in MRI is their receiver.
 var eachReturnsSelf = map[string]bool{"each": true, "each_with_index": true, "each_pair": true, "each_key": true, "each_value": true, "reverse_each": true,
-	"each_line": true, "each_char": true, "each_byte": true, "times": true}
+	"each_line": true, "each_char": true, "each_byte": true, "each_index": true, "times": true}
 
 // coreReturnsSelf are iterators whose value is their receiver only as the prelude's: `step`, and Range#% with a block
 // (decision 559). A gem's own `step` keeps its value, so these stay out of the name-only eachReturnsSelf.
