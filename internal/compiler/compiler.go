@@ -273,6 +273,8 @@ type bootFacts struct {
 	bootDelegators   map[boot.Loc][]string                 // def_delegators' names boot saw, by call site (decision 204)
 	bootLoadPath     []string                              // $LOAD_PATH as boot left it, nil without a boot (decision 301)
 	booted           bool                                  // a boot snapshot ran: a gem autoload it did not resolve is never reached (decision 175)
+	bootLoaded       map[string]bool                       // real paths of the files boot loaded
+	nestedRequired   map[string]bool                       // real paths a gem file requires inside a block or method, compiled in (loadNestedRequires)
 	bootStructs      map[string][]boot.StructProp          // each T::Struct's props boot saw (decision 241)
 }
 
@@ -1007,6 +1009,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 		c.bootDelegators = parseDelegators(opts.boot.Delegators)
 		c.bootLoadPath = opts.boot.LoadPath
 		c.bootStructs = opts.boot.Structs
+		c.noteBootLoaded(opts.boot.LoadOrder)
 	}
 	dms = c.withStaticDefineMethods(opts, dms)
 	c.markDefineMethods(dms)
@@ -1607,7 +1610,66 @@ func (c *Compiler) loadUserFile(ctx context.Context, target string, src []byte) 
 	}
 	c.required[uf] = true
 	c.collect(ctx, uf)
+	c.loadNestedRequires(ctx, uf)
 	return uf
+}
+
+func (c *Compiler) noteBootLoaded(files []string) {
+	c.bootLoaded = make(map[string]bool, len(files))
+	for _, p := range files {
+		c.bootLoaded[c.real(p)] = true
+	}
+}
+
+// loadNestedRequires compiles in the files a gem file requires inside a block or a method, when boot saw them load
+// (redis-client's `register_driver(:ruby) { require "redis_client/ruby_connection"; RubyConnection }`): their
+// load-time statements run after the file's own, and the require itself answers false (genInMethodRequire). One boot
+// never ran names a file whose load nothing recorded, and stays an error.
+func (c *Compiler) loadNestedRequires(ctx context.Context, uf *File) {
+	if c.methodRequiresRuntime || !c.gemFile(uf) || len(c.bootLoaded) == 0 {
+		return
+	}
+	walkNode(uf.Root, func(n parser.Node) (bool, bool) {
+		call, ok := n.(*parser.CallNode)
+		if !ok {
+			return false, true
+		}
+		target := c.nestedTarget(uf, call)
+		if target == "" || !c.bootLoaded[target] {
+			return false, true
+		}
+		if c.nestedRequired == nil {
+			c.nestedRequired = map[string]bool{}
+		}
+		c.nestedRequired[target] = true
+		if !c.loaded[target] {
+			src, err := os.ReadFile(target) //nolint:gosec,nolintlint // a file boot loaded, found on the load path
+			if err != nil {
+				panic(compileError{msg: err.Error()})
+			}
+			if nf := c.loadUserFile(ctx, target, src); nf != nil {
+				c.addMainStmt(uf, &loadFile{call: call, file: nf})
+			}
+		}
+		return false, true
+	})
+}
+
+// nestedTarget is the real path of the file a literal require names, "" for anything else.
+func (c *Compiler) nestedTarget(f *File, n *parser.CallNode) string {
+	if n.Receiver != nil || n.Name != "require" && n.Name != "require_relative" {
+		return ""
+	}
+	target := ""
+	if n.Name == "require" {
+		target = c.findRequire(f, n)
+	} else if str, ok := firstArg(callArgs(n)).(*parser.StringNode); ok {
+		target = relativeTarget(f, str.Unescaped.Value)
+	}
+	if target == "" {
+		return ""
+	}
+	return c.real(target)
 }
 
 // dumpBadOutput saves unparsable output for debugging in a fresh temp file (a fixed name follows a planted symlink and is shared by concurrent compiles) and says where, or why it could not.

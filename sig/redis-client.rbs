@@ -1,0 +1,8 @@
+# The redis-client gem ships no signatures; this is what an example's `rbs validate` needs.
+class RedisClient
+  module ConnectionMixin
+  end
+
+  class Error < StandardError
+  end
+end

@@ -6900,4 +6900,94 @@ module ControlTests
       assert_equal [true, true, false], ["s" === "s", EqqPt.new(1) === EqqPt.new(1), EqqPt.new(1) === 3]
     end
   end
+
+  # `rescue => name` assigns a local that is already there (decision 600).
+  class RescueAssignTest < Minitest::Test
+    def test_read_after_the_begin
+      err = nil
+      begin
+        raise "x"
+      rescue => err
+      end
+      assert_equal "x", err&.message
+    end
+
+    def test_from_a_block
+      err = nil
+      [1, 2].each do |n|
+        raise "y#{n}"
+      rescue ArgumentError, RuntimeError => err
+        break
+      end
+      assert_equal "y1", err ? err.message : "none"
+    end
+
+    def test_the_last_one_wins
+      last = nil
+      3.times do |i|
+        raise "try #{i}" if i < 2
+      rescue => last
+        next
+      end
+      assert_equal "try 1", last ? last.message : "none"
+    end
+
+    def reused(e)
+      begin
+        raise "p"
+      rescue => e
+        [e.message, e.class]
+      end
+    end
+
+    # both branches of the clause's last if jump: no statement may follow them in the Go
+    def retried(limit)
+      tries = 0
+      begin
+        raise ArgumentError, "try #{tries}"
+      rescue ArgumentError => error
+        if tries < limit
+          tries += 1
+          retry
+        else
+          raise error
+        end
+      end
+    end
+
+    def test_retry_or_raise
+      e = assert_raises(ArgumentError) { retried(2) }
+      assert_equal "try 2", e.message
+    end
+
+    def test_an_unrelated_name_is_reused
+      e = [1, 2].sum
+      assert_equal 3, e
+      begin
+        raise "q"
+      rescue => e
+        assert_equal "q", e.message
+      end
+    end
+
+    def test_a_name_that_held_another_class
+      e = 5
+      begin
+        raise ArgumentError, "w"
+      rescue ArgumentError => e
+        assert_equal "w", e.message
+      end
+      assert_equal ArgumentError, e.class
+      assert_equal [["p", RuntimeError], ["p", RuntimeError]], [reused(3), reused("s")]
+    end
+
+    def test_nothing_raised_keeps_the_value
+      err = nil
+      begin
+        [1].first
+      rescue => err
+      end
+      assert_nil err
+    end
+  end
 end

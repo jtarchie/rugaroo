@@ -18,7 +18,7 @@ The binary itself needs neither Ruby nor the gems.
 
 | Your program | Route | Tested with |
 |---|---|---|
-| `require`s a pure-Ruby gem by a literal name | [Installed gems](#installed-gems) | rack, rackup, Cuba, pairing_heap |
+| `require`s a pure-Ruby gem by a literal name | [Installed gems](#installed-gems) | rack, rackup, Cuba, pairing_heap, redis-client (with its own driver replaced) |
 | loads files by computed name (`require "x/#{name}"`), or builds classes at load time from data | [`-trace`](#-trace) | kramdown, liquid, Homebrew's `brew` |
 | needs a gem with a C extension | Not supported, unless rugaroo carries a pure-Ruby replacement ([vendored gems](#vendored-gems)) | sqlite3, prism |
 
@@ -41,7 +41,10 @@ Warnings inside gem files are hidden; `RUGAROO_GEM_WARNINGS=1` shows them.
 
 Proof: [examples 115](../examples/115_rack_server/main.rb) (rack),
 [116](../examples/116_cuba_web/main.rb) (Cuba),
-[120](../examples/120_pairing_heap/main.rb) (pairing_heap).
+[120](../examples/120_pairing_heap/main.rb) (pairing_heap),
+[144](../examples/144_redis_client/main.rb) (redis-client, through a small driver of
+your own: the gem's does not send commands under rugaroo, and there is no TLS;
+[decision 601](decisions/601.md)).
 
 ## `-trace`
 

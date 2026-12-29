@@ -30,12 +30,12 @@ func (f *fctx) probe(fn func()) {
 	}
 	// the nesting fn entered: balanced when it returns, left behind when a caller recovers its compile error (an untyped call's retry)
 	frames, block, rbScope := len(f.rbFrames), f.block, f.rbScope
-	closures, lambdaClosure, loops, begins, unionArm, retryFlag, retryDepth := f.closures, f.lambdaClosure, f.loops, f.begins, f.unionArm, f.retryFlag, f.retryDepth
+	closures, lambdaClosure, loops, begins, rescues, unionArm, retryFlag, retryDepth := f.closures, f.lambdaClosure, f.loops, f.begins, f.rescues, f.unionArm, f.retryFlag, f.retryDepth
 	defer func() {
 		f.probeDepth--
 		f.buf, f.tmp, f.blockCtr, f.indent = savedBuf, savedTmp, savedCtr, savedIndent
 		f.rbFrames, f.scope, f.block, f.rbScope = f.rbFrames[:frames], sc, block, rbScope
-		f.closures, f.lambdaClosure, f.loops, f.begins, f.unionArm, f.retryFlag, f.retryDepth = closures, lambdaClosure, loops, begins, unionArm, retryFlag, retryDepth
+		f.closures, f.lambdaClosure, f.loops, f.begins, f.rescues, f.unionArm, f.retryFlag, f.retryDepth = closures, lambdaClosure, loops, begins, rescues, unionArm, retryFlag, retryDepth
 		for k, li := range f.locals { // the discarded output declared no local: the real run must declare it (not find it "hoisted" from this pass)
 			if was, ok := decls[k]; ok {
 				li.declPass, li.declBlock, li.declRuby, li.hoist = was.pass, was.block, was.ruby, was.hoist

@@ -981,6 +981,8 @@ func (f *fctx) genInMethodRequire(n *parser.CallNode) expr {
 		return f.genRuntimeRequire(n)
 	}
 	switch {
+	case f.c.gemFile(f.f) && f.c.nestedRequired[f.c.nestedTarget(f.f, n)]:
+		return f.genRuntimeRequire(n) // compiled in with the file that names it (loadNestedRequires)
 	case n.Name == "require_relative" && !f.f.isPrelude():
 		f.errorf(n, "require_relative must be a top-level statement: rugaroo loads files at compile time")
 	case n.Name == "require" && f.c.findRequire(f.f, n) != "":
@@ -1046,19 +1048,24 @@ func dropVars(t Type, vars []string) Type {
 
 // foldInt is an Integer expression of literals only (`(1 << 64) - 1`), computed exactly.
 func (f *fctx) foldInt(n parser.Node) (*big.Int, bool) {
+	return f.foldIntPow(n, f.intMode() == "promote")
+}
+
+// foldIntPow is foldInt, folding a power too when pow is set.
+func (f *fctx) foldIntPow(n parser.Node, pow bool) (*big.Int, bool) {
 	switch n := n.(type) {
 	case *parser.IntegerNode:
 		v, ok := new(big.Int).SetString(strings.ReplaceAll(f.f.text(n.Location), "_", ""), 0)
 		return v, ok
 	case *parser.ParenthesesNode:
 		if st, ok := n.Body.(*parser.StatementsNode); ok && len(st.Body) == 1 {
-			return f.foldInt(st.Body[0])
+			return f.foldIntPow(st.Body[0], pow)
 		}
 	case *parser.CallNode:
 		if n.Receiver == nil || n.Block != nil {
 			return nil, false
 		}
-		a, ok := f.foldInt(n.Receiver)
+		a, ok := f.foldIntPow(n.Receiver, pow)
 		if !ok {
 			return nil, false
 		}
@@ -1069,7 +1076,7 @@ func (f *fctx) foldInt(n parser.Node) (*big.Int, bool) {
 		if len(args) != 1 {
 			return nil, false
 		}
-		b, ok := f.foldInt(args[0])
+		b, ok := f.foldIntPow(args[0], pow)
 		if !ok {
 			return nil, false
 		}
@@ -1080,8 +1087,16 @@ func (f *fctx) foldInt(n parser.Node) (*big.Int, bool) {
 			return new(big.Int).Sub(a, b), true
 		case "*":
 			return new(big.Int).Mul(a, b), true
+		case "/":
+			if b.Sign() != 0 { // Ruby's division floors
+				q, r := new(big.Int).QuoRem(a, b, new(big.Int))
+				if r.Sign() != 0 && r.Sign() != b.Sign() {
+					q.Sub(q, big.NewInt(1))
+				}
+				return q, true
+			}
 		case "**":
-			if f.intMode() == "promote" && b.Sign() >= 0 && b.IsInt64() && b.Int64() < 1024 { // promote only: a gem's overflowing power still raises by default
+			if pow && b.Sign() >= 0 && b.IsInt64() && b.Int64() < 1024 {
 				return new(big.Int).Exp(a, b, nil), true
 			}
 		case "<<":
@@ -1148,10 +1163,10 @@ func (f *fctx) gemCallShortcut(n parser.Node, e *entry, recv expr, args []parser
 func (f *fctx) gemIntegerCall(n parser.Node, e *entry, recv expr, args []parser.Node) (expr, bool) {
 	call, isCall := n.(*parser.CallNode)
 	if isCall && call.Name == e.M.Name { // not case's `when 0`, which hands its === the literal
+		if v, ok := f.foldIntPow(n, true); ok && v.IsInt64() { // `((2**64) / 2) - 1`: only the parts overflow; a power that is itself too big still raises
+			return expr{x: goCall("Integer", "", goExpr(v.String())), typ: f.cls("Integer"), lit: true}, true
+		}
 		if v, ok := f.foldInt(n); ok {
-			if v.IsInt64() {
-				return expr{x: goCall("Integer", "", goExpr(v.String())), typ: f.cls("Integer"), lit: true}, true
-			}
 			f.warn(n, "Integer %s does not fit in 64 bits (no Bignum); using the nearest", v)
 			bound := ast.Expr(callOf(leaf("Integer"), &ast.BasicLit{Kind: token.INT, Value: "9223372036854775807"})) // math.MaxInt64 spelled out: a gem local named math would shadow the package
 			if v.Sign() < 0 {

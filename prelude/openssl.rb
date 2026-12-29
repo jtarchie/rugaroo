@@ -6,6 +6,10 @@ require_relative "openssl_ssl"
 module OpenSSL
   class OpenSSLError < StandardError; end
 
+  module SSL
+    class SSLError < OpenSSLError; end # for a client's `rescue`; nothing raises it while there is no TLS
+  end
+
   module HMAC
     # A digest is named by a String ("SHA256"); OpenSSL::Digest objects are not modelled.
     #: (String, String, String) -> String
