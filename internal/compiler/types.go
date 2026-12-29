@@ -561,7 +561,8 @@ func joinClasses(a, b Type) (Type, bool) {
 		return TClass{C: classOf(a), Args: []Type{TAny{}}}, true
 	}
 	// Subclass / superclass: pick the ancestor.
-	if ca, cb := classOf(a), classOf(b); ca != nil && cb != nil && ca != cb {
+	// Not a family class and its container: a slot of the container's type holds the embedded one, without its class (decision 614).
+	if ca, cb := classOf(a), classOf(b); ca != nil && cb != nil && ca != cb && !heldAs(ca, cb) && !heldAs(cb, ca) {
 		if ca.isSubclassOf(cb) {
 			return b, true
 		}
@@ -586,6 +587,9 @@ func joinClasses(a, b Type) (Type, bool) {
 	}
 	return nil, false
 }
+
+// heldAs reports a family class and the core container it embeds.
+func heldAs(k, container *Class) bool { return k.family && container.GoType != "" }
 
 // joinTuples: a re-pushed popped `[node?, :close]` and `[node, :open]` are one `[Node?, Symbol]`, not two unions members of one Go type (decision 384).
 func joinTuples(a, b Type) (Type, bool) {

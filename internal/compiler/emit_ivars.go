@@ -156,24 +156,47 @@ func (c *Compiler) emitDup(cls *Class) {
 		if len(cls.TypeParams) > 0 {
 			recv += "[" + strings.Join(cls.TypeParams, ", ") + "]"
 		}
-		base := embeddedSuper(cls, ast.NewIdent("self"))
-		var cp ast.Expr
-		if cls.Super.hashBase {
-			cp = rbAsCall("*"+cls.Super.Name, methodCall(base, "_Dup"), cls.Super.RubyName)
-		} else {
+		self := ast.NewIdent("self")
+		base := embeddedSuper(cls, self)
+		own := func(k *Class) []ast.Expr { // what k's struct holds beside the container
+			names := make([]string, 0, len(k.IvarList)+1)
+			for _, iv := range k.IvarList {
+				names = append(names, goFieldName(iv.Name))
+			}
+			if k.ivarBits {
+				names = append(names, ivarSetField)
+			}
+			if k.family {
+				for _, mod := range ownIvarModules(k) {
+					names = append(names, ivarsField(mod))
+				}
+			}
+			elts := make([]ast.Expr, 0, len(names))
+			for _, n := range names {
+				from := ast.Expr(self)
+				if k != cls { // a parent's bookkeeping field is hidden by the child's
+					from = selX(self, superPath(cls, k))
+				}
+				elts = append(elts, &ast.KeyValueExpr{Key: ast.NewIdent(n), Value: selX(from, n)})
+			}
+			return elts
+		}
+		var held ast.Expr
+		switch {
+		case cls.family:
+			held = containerLit(cls, func(top *Class) ast.Expr {
+				return &ast.StarExpr{X: callOf(goExpr(freeFuncName(top.Super.lookup("dup").M)+c.containerTargs(cls, nil)), base)}
+			}, own)
+		case cls.Super.hashBase:
+			held = &ast.StarExpr{X: rbAsCall("*"+cls.Super.Name, methodCall(base, "_Dup"), cls.Super.RubyName)}
+		default:
 			args := make([]Type, len(cls.TypeParams))
 			for i, p := range cls.TypeParams {
 				args[i] = TVar{Name: p}
 			}
-			cp = callOf(goExpr(freeFuncName(cls.Super.lookup("dup").M)+c.containerTargs(cls, args)), base)
+			held = &ast.StarExpr{X: callOf(goExpr(freeFuncName(cls.Super.lookup("dup").M)+c.containerTargs(cls, args)), base)}
 		}
-		elts := []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent(superField(cls.Super)), Value: &ast.StarExpr{X: cp}}}
-		for _, iv := range cls.IvarList {
-			elts = append(elts, &ast.KeyValueExpr{Key: ast.NewIdent(goFieldName(iv.Name)), Value: selX(ast.NewIdent("self"), goFieldName(iv.Name))})
-		}
-		if cls.ivarBits {
-			elts = append(elts, &ast.KeyValueExpr{Key: ast.NewIdent(ivarSetField), Value: selX(ast.NewIdent("self"), ivarSetField)})
-		}
+		elts := append([]ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent(superField(cls.Super)), Value: held}}, own(cls)...)
 		from = &ast.CompositeLit{Type: goExpr(recv), Elts: elts}
 	}
 	body := []ast.Stmt{&ast.AssignStmt{Lhs: []ast.Expr{dup}, Tok: token.DEFINE, Rhs: []ast.Expr{from}}}

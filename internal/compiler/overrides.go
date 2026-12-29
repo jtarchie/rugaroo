@@ -58,7 +58,7 @@ func (c *Compiler) linkOverrides(cls *Class) {
 	c.linkOverrides(sup)
 	for _, m := range cls.MethodList {
 		pe := sup.lookup(m.Name)
-		if pe == nil || !inInterface(m) || !inInterface(pe.M) || m.seqAdapter != pe.M.seqAdapter {
+		if pe == nil || !inInterface(m) || !inInterface(pe.M) || m.seqAdapter != pe.M.seqAdapter || cls.family && cls.containerOwned(pe.Owner) { // the container is not reached through the family's interface
 			continue
 		}
 		if m.retTentative && m.Ret == nil { // linked as the inherited return; relinkOverrides splits the slot if inference finds its own (decision 564)
@@ -246,7 +246,7 @@ func (c *Compiler) relinkOverrides() {
 			return
 		}
 		for _, m := range cls.MethodList {
-			if m.Kind != kindDef || !inInterface(m) || m.seqAdapter || !c.gemFile(m.File) && !m.ownRet {
+			if m.Kind != kindDef || !inInterface(m) || m.seqAdapter || !c.gemFile(m.File) && !m.ownRet && !mentionsSelf(m.Ret) { // an inferred `self` names each class's own interface
 				continue
 			}
 			own := slot{e: entry{M: m, Owner: cls, Env: map[string]Type{}, Entry: cls}, in: cls}
@@ -347,7 +347,7 @@ func (c *Compiler) parentSlots(cls *Class, m *Method) []slot {
 	if sup := cls.Super; sup != nil && !sup.universal {
 		if pe := sup.lookup(m.Name); pe != nil {
 			in := sup
-			if cls.hashBase && sup.GoType != "" && !sup.hashBase {
+			if cls.hashBase && (sup.GoType != "" && !sup.hashBase || sup.family && cls.containerOwned(pe.Owner)) {
 				in = cls // a core container's own slot, typed as the subclass embeds it (containerEnv)
 			}
 			out = append(append(out, slot{e: *pe, in: in}), pe.M.shadowed...)

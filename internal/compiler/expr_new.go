@@ -70,6 +70,19 @@ func (f *fctx) newOverloaded(cls *Class, n *parser.CallNode) bool {
 	return len(args) < requiredArgs(init.M) || !rest && len(args) > len(init.M.Params)
 }
 
+// newInit is the initialize `cls.new` runs, nil for a family's when only its container has one: the constructor builds
+// the empty container.
+func (f *fctx) newInit(n parser.Node, cls *Class, given int) *entry {
+	init := cls.lookup("initialize")
+	if init == nil || !cls.family || !cls.containerOwned(init.Owner) {
+		return init
+	}
+	if given > 0 {
+		f.errorf(n, "%s.new with arguments is not supported", cls.Name)
+	}
+	return nil
+}
+
 func (f *fctx) genNew(n parser.Node, cls *Class, args []parser.Node, exprs []expr, expected Type, block parser.Node) expr {
 	if err, bad := f.c.badClasses[cls]; bad {
 		panic(err)
@@ -98,7 +111,7 @@ func (f *fctx) genNew(n parser.Node, cls *Class, args []parser.Node, exprs []exp
 		}
 		args = f.keywordMembers(n, vr, args)
 	}
-	init := cls.lookup("initialize")
+	init := f.newInit(n, cls, len(args)+len(exprs))
 	if cls.isTemplate() {
 		if inst := f.newInstance(n, cls, init, args, exprs, expected); inst != nil {
 			return f.genNew(n, inst, args, exprs, expected, block)
@@ -313,21 +326,30 @@ type withMember struct {
 
 func (w *withMember) GetLocation() parser.Location { return parser.Location{} }
 
+// instanceClass is the class type of a receiver, self in a family's method (its interface, TVar Self) included.
+func (f *fctx) instanceClass(t Type) (TClass, bool) {
+	if tv, ok := t.(TVar); ok && tv.Name == "Self" && f.owner != nil && f.owner.family {
+		return TClass{C: f.owner}, true
+	}
+	tc, ok := t.(TClass)
+	return tc, ok
+}
+
 // containerCallCode is callCode on a subclass of a core class (decision 202): an inherited method runs on the
 // embedded base, a middle subclass's own method on its embedded struct.
 func (f *fctx) containerCallX(e *entry, recv expr, args []ast.Expr, env map[string]Type) (ast.Expr, bool) {
 	m := e.M
-	if rc, ok := recv.typ.(TClass); ok && rc.C.hashBase && m.Owner == rc.C.Super && !rc.C.Super.mutable() {
+	if rc, ok := f.instanceClass(recv.typ); ok && rc.C.hashBase && !rc.C.family && m.Owner == rc.C.Super && !rc.C.Super.mutable() {
 		// a value base's method (Pathname's) on the embedded value, called as the base calls it
 		innerEnv := composeEnv(env, nil)
 		innerEnv["Self"] = TClass{C: rc.C.Super}
 		return f.callX(e, expr{x: embeddedSuper(rc.C, recv.x), typ: TClass{C: rc.C.Super}}, args, innerEnv), true
 	}
-	if rc, ok := recv.typ.(TClass); ok && rc.C.hashBase && m.Owner == rc.C.Super && rc.C.Super.hashBase {
+	if rc, ok := f.instanceClass(recv.typ); ok && rc.C.hashBase && !rc.C.family && m.Owner == rc.C.Super && rc.C.Super.hashBase {
 		// Concurrent::Set < CRubySet < ::Set: the middle class's own method is a Go method on the embedded struct
 		return methodCall(embeddedSuper(rc.C, recv.x), m.GoName, args...), true
 	}
-	if rc, ok := recv.typ.(TClass); ok && rc.C.hashBase && m.Owner == rc.C.Super {
+	if rc, ok := f.instanceClass(recv.typ); ok && rc.C.hashBase && m.Owner == rc.C.embedder().Super {
 		// an inherited Hash (or Array) method runs on the embedded Hash[any, V] (Array[E])
 		targs := f.c.containerTargs(rc.C, rc.Args)
 		call := func(base ast.Expr) ast.Expr { return freeCallN(freeFuncName(m), targs, base, args) }
@@ -340,13 +362,14 @@ func (f *fctx) containerCallX(e *entry, recv expr, args []ast.Expr, env map[stri
 		}
 		return call(embeddedSuper(rc.C, recv.x)), true
 	}
-	if rc, ok := recv.typ.(TClass); ok && rc.C.hashBase && m.Owner != rc.C && !m.Owner.universal && slices.Contains(rc.C.Super.ancestors(), m.Owner) {
+	if rc, ok := f.instanceClass(recv.typ); ok && rc.C.hashBase && m.Owner != rc.C && rc.C.containerOwned(m.Owner) {
 		// one the container has from a module (Array's Enumerable): called on the embedded container too
-		inner := TClass{C: rc.C.Super}
-		if rc.C.Super.RubyName == "Hash" {
+		base := rc.C.embedder().Super
+		inner := TClass{C: base}
+		if base.RubyName == "Hash" && !rc.C.family {
 			inner.Args = append([]Type{TAny{}}, rc.Args...)
 		} else {
-			for range rc.C.Super.TypeParams {
+			for range base.TypeParams {
 				inner.Args = append(inner.Args, TAny{})
 			}
 		}
@@ -354,7 +377,7 @@ func (f *fctx) containerCallX(e *entry, recv expr, args []ast.Expr, env map[stri
 		innerEnv["Self"] = inner
 		binds := map[string]Type{}
 		rc.C.containerEnv(binds)
-		if rc.C.Super.RubyName == "Hash" && len(rc.Args) > 0 {
+		if base.RubyName == "Hash" && len(rc.Args) > 0 {
 			binds["V"] = rc.Args[0]
 		}
 		for k, v := range innerEnv { // Enumerable's E is Hash's [K, V]: bind those inside it

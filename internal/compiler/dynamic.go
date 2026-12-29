@@ -122,7 +122,7 @@ func (c *Compiler) emitDynGen() {
 		}
 		arms = append(arms, caseOf(nil)) // default: gocritic rejects a one-case switch
 		miss := retX(id("nil"), id("false"))
-		if cls.copiesContainer() && slices.ContainsFunc(cls.Super.ancestors(), func(k *Class) bool { return len(c.dynGen[k]) > 0 }) {
+		if cls.copiesContainer() && slices.ContainsFunc(cls.embedder().Super.ancestors(), func(k *Class) bool { return len(c.dynGen[k]) > 0 }) {
 			miss = retX(callOf(selX(embeddedSuper(cls, id("self")), gen), id("rbDynName"), id("args"))) // a Hash subclass's keys: this method hides the one Go promotes (decision 606)
 		}
 		c.decl(funcOf("(self "+c.recvType(cls)+")", gen, "", "rbDynName string, args []any", "(any, bool)",
@@ -267,7 +267,7 @@ func (c *Compiler) dynEntry(cls *Class, name string) (*entry, bool) {
 	if len(cls.TypeParams) > 0 && growsTypeParams(cls, e) {
 		return nil, false
 	}
-	if cls.hashBase && e.Owner != cls && e.Owner.IsModule && slices.Contains(cls.Super.ancestors(), e.Owner) {
+	if e.Owner != cls && e.Owner.IsModule && cls.containerOwned(e.Owner) {
 		return nil, false // the embedded base's own module method (Pathname's Comparable): its Self is the base, not cls
 	}
 	return e, e.M.Private && !rubyPrivate[name] && name != "method_missing"
@@ -347,7 +347,7 @@ func growsTypeParams(cls *Class, e *entry) bool {
 		case TTuple:
 			return mentionsVar(t)
 		case TClass:
-			if cls.copiesContainer() && t.C == cls.Super { // Rack::Headers#update(hash): the Hash a Headers embeds, which is there already
+			if cls.copiesContainer() && t.C == cls.embedder().Super { // Rack::Headers#update(hash): the Hash a Headers embeds, which is there already
 				return false
 			}
 			return !own(t) && !bareArgs(t) && mentionsVar(t)

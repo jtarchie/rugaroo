@@ -130,6 +130,9 @@ func (c *Compiler) recvType(cls *Class) string {
 // seen from class cls: the entry class for struct hierarchies, cls itself
 // for primitives.
 func (c *Compiler) selfTypeFor(e entry, cls *Class) Type {
+	if cls.family && !e.Entry.family { // the container's own slot, as the family's topmost class embeds it
+		return TClass{C: cls.embedder()}
+	}
 	if cls.isStruct() {
 		return TClass{C: e.Entry}
 	}

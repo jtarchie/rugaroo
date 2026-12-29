@@ -26,12 +26,35 @@ func (c *Compiler) needsForwarder(cls *Class, e entry) bool {
 	switch {
 	case e.Owner == cls && c.isDirectMethod(e.M):
 		return false
-	case cls.hashBase && e.Owner != cls && slices.Contains(cls.Super.ancestors(), e.Owner):
+	case e.Owner != cls && cls.containerOwned(e.Owner):
 		return false // a typed call is intercepted in callCode
 	case e.M.Kind == kindAttrReader || e.M.Kind == kindAttrWriter:
 		return false // never touches virtual self
 	}
 	return c.wantsForwarder(cls, e)
+}
+
+// emitContainerRec has a container that holds an object of cls, a container's subclass with its own inspect or ==, ask
+// that: `[params].inspect` reaches the elements through _InspectRec and _EqRec, which the embedded container answers
+// (decision 614).
+func (c *Compiler) emitContainerRec(cls *Class, recv string) {
+	if !cls.copiesContainer() || cls.File == nil || cls.File.isPrelude() {
+		return
+	}
+	for _, r := range []struct{ name, rec, params, arg, want string }{
+		{"inspect", "_InspectRec", "_ any", "", "() String"},
+		{"==", "_EqRec", "other any, _ any", "other", "(other any) Boolean"},
+	} {
+		e := cls.lookup(r.name)
+		if e == nil || e.M.File == nil || e.M.File.isPrelude() || e.M.Private {
+			continue
+		}
+		ps, ret := c.sig(e.M, c.forwarderEnv(cls, *e))
+		if strings.Contains(ps, ",") || !strings.HasSuffix(r.want, " "+ret) || r.arg != "" && !strings.HasSuffix(ps, " any") {
+			continue
+		}
+		c.decl(c.funcOf("(self "+recv+")", r.rec, "", r.params, ret, retX(argsCall(methodCall(id("self"), e.M.GoName), r.arg))), true, "")
+	}
 }
 
 // emitForwarders emits, for a concrete class, a Go method per inherited or
@@ -56,6 +79,7 @@ func (c *Compiler) emitForwarders(cls *Class) {
 		}
 		c.declTight(c.funcOf("(self "+recv+")", m.GoName, "", ps, ret, st), true)
 	}
+	c.emitContainerRec(cls, recv)
 	c.emitBridges(cls, recv)
 	for _, e := range c.publicEntries(cls) {
 		if c.emitProtoOpt(cls, e, recv) {
@@ -137,7 +161,7 @@ func (c *Compiler) emitProtoOpt(cls *Class, e entry, recv string) bool {
 // emitCmpAdapter: Comparable_Self and rbCmp need Op_cmp(T) Integer, so a nil <=> (Float's NaN) raises there, as MRI's rb_cmpint.
 func (c *Compiler) emitCmpAdapter(cls *Class, recv string) {
 	e := cls.lookup("<=>")
-	if e == nil || e.M.GoName != "cmpNil" || len(e.M.Params) != 1 || !c.wantsForwarder(cls, *e) {
+	if e == nil || e.M.GoName != "cmpNil" || len(e.M.Params) != 1 || !c.wantsForwarder(cls, *e) || cls.containerOwned(e.Owner) {
 		return
 	}
 	arg := c.argNames(e.M)
@@ -175,7 +199,7 @@ func (c *Compiler) cmpIncluder(cls *Class) Type {
 // Op_eq(any): _EqAny asserts the class and answers false for anything else.
 func (c *Compiler) emitEqAdapter(cls *Class, recv string) {
 	e := cls.lookup("==")
-	if !cls.isStruct() || e == nil || e.M.Private || e.M.generic() || len(e.M.Params) != 1 {
+	if !cls.isStruct() || e == nil || e.M.Private || e.M.generic() || len(e.M.Params) != 1 || cls.containerOwned(e.Owner) {
 		return
 	}
 	env := composeEnv(e.Env, nil)

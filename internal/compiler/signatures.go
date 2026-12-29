@@ -919,14 +919,14 @@ func makesContainer(m *Method, r Type) bool {
 		cls = cls.metaOf
 	}
 	rc, ok := r.(TClass)
-	return ok && cls != nil && cls.copiesContainer() && cls.isSubclassOf(rc.C)
+	return ok && cls != nil && cls.copiesContainer() && !rc.C.family && cls.isSubclassOf(rc.C)
 }
 
 // keepsSubclass: ret is a container's subclass where the inherited return is the container, whose slot would drop it.
 func keepsSubclass(ret, inherited Type) bool {
 	rc, ok := ret.(TClass)
 	ic, isClass := inherited.(TClass)
-	return ok && isClass && rc.C != ic.C && rc.C.copiesContainer() && rc.C.isSubclassOf(ic.C)
+	return ok && isClass && rc.C != ic.C && rc.C.copiesContainer() && !ic.C.family && rc.C.isSubclassOf(ic.C)
 }
 
 // yieldArity is how many values every yield in body passes (not counting a nested def's), false when there is none,

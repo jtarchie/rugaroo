@@ -1,6 +1,11 @@
 package compiler
 
-import "context"
+import (
+	"context"
+	"slices"
+	"strconv"
+	"strings"
+)
 
 // linkSupers resolves every superclass and include, and refuses a cycle: what constant lookup and ancestors() need,
 // so the mutable-String walk (strFlowRun) runs after it and names classes as Ruby resolves them (decision 584).
@@ -15,6 +20,60 @@ func (c *Compiler) linkSupers() {
 		}
 	}
 	c.checkCycles()
+	c.markFamilies()
+}
+
+// markFamilies makes a user or gem subclass of a container (Hash, Array, Set) that has subclasses of its own, and those
+// subclasses, ordinary struct classes: self is their interface, so a method of the parent reaches the child's override.
+// Only the topmost embeds the container, and what no class of the family defines runs there (decision 614). A subclass
+// nothing extends has no override to miss and keeps decision 165's direct calls.
+func (c *Compiler) markFamilies() {
+	var family []*Class
+	for _, cls := range c.classList {
+		if cls.File != nil && !cls.File.isPrelude() && cls.copiesContainer() && (len(cls.Subclasses) > 0 || cls.Super.hashBase) {
+			family = append(family, cls)
+		}
+	}
+	for _, cls := range family {
+		cls.family, cls.GoType, cls.TypeParams = true, "", nil
+	}
+}
+
+// addFamilySlots gives a family's topmost class `def m(...) = super` for each container method only a class below it
+// overrides (`[]` in a grandchild of Hash): a call on a value typed as the parent then reaches the override, where the
+// container's own method would be called directly.
+func (c *Compiler) addFamilySlots(ctx context.Context) {
+	for _, cls := range slices.Clone(c.classList) {
+		if !cls.family || cls.embedder() == cls {
+			continue
+		}
+		top := cls.embedder()
+		for _, e := range cls.methodSet() {
+			pe := top.lookup(e.M.Name)
+			if e.Owner == top || e.M.Kind != kindDef || e.M.File == nil || e.M.File.isPrelude() || pe == nil || !top.containerOwned(pe.Owner) || pe.M.Name == "initialize" {
+				continue
+			}
+			params := "*args"
+			n := fixedArity(e.M.Node)
+			if n < 0 {
+				n = fixedArity(pe.M.Node)
+			}
+			if n >= 0 {
+				ps := make([]string, n)
+				for i := range ps {
+					ps[i] = "a" + strconv.Itoa(i)
+				}
+				params = strings.Join(ps, ", ")
+			}
+			if pe.M.Block != nil {
+				params = strings.TrimPrefix(params+", &blk", ", ")
+			}
+			c.addForwarder(ctx, pendingAlias{f: top.File, cls: top, n: e.M.Node, newName: e.M.Name}, "("+params+") = super")
+			for _, k := range c.classList {
+				k.msetCache, k.msetIndex = nil, nil
+			}
+		}
+	}
 }
 
 func (c *Compiler) link(ctx context.Context) {
@@ -40,6 +99,7 @@ func (c *Compiler) link(ctx context.Context) {
 	c.applyPrepends()
 	c.copyIncluderTemplates()
 	c.linkAliases(ctx)
+	c.addFamilySlots(ctx)
 	c.separateFreeFuncs()
 	c.methodClassVars()
 	c.userGlobals()

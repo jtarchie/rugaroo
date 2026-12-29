@@ -119,6 +119,9 @@ func (f *fctx) genSuper(n parser.Node, args *parser.ArgumentsNode, forwarding bo
 		}
 		return f.genContainerSuper(n, e, args, forwarding)
 	}
+	if f.owner.containerOwned(e.Owner) {
+		return f.heldModuleSuper(n, e, f.superArgs(n, args, forwarding))
+	}
 	sargs := f.superArgs(n, args, forwarding)
 	if e.M.valueGen && (e.M.Name == "initialize" || e.M.Name == "__struct_initialize") && len(sargs) == 1 {
 		// keywords into the generated initialize (decision 549): a literal list maps to members now, a ** splat at run time
@@ -147,6 +150,38 @@ func (f *fctx) genSuper(n parser.Node, args *parser.ArgumentsNode, forwarding bo
 		}
 	}
 	return withNode(f.superModuleCall(e, codes), subst(e.M.Ret, env))
+}
+
+// heldModuleSuper is `super` into a method the container has from a module (Array's Enumerable#first): a call on the
+// embedded container.
+func (f *fctx) heldModuleSuper(n parser.Node, e *entry, args []parser.Node) expr {
+	base := f.owner.embedder().Super
+	held := TClass{C: base, Args: anyTypes(len(base.TypeParams))}
+	if len(f.owner.TypeParams) > 0 {
+		held.Args[len(held.Args)-1] = TVar{Name: f.owner.TypeParams[0]}
+	}
+	block := superBlockNode(n)
+	if block == nil && f.blockSig != nil && e.M.Block != nil { // super passes the method's own block on
+		if f.m.BlockParam == "" {
+			f.errorf(n, "super to %s passes this method's block on: name it (&block)", e.M.Name)
+		}
+		loc := n.GetLocation()
+		block = &parser.BlockArgumentNode{Location: loc, Expression: &parser.LocalVariableReadNode{Location: loc, Name: f.m.BlockParam}}
+	}
+	return f.callEntry(n, e, expr{x: embeddedSuper(f.owner, goExpr(f.selfCode)), typ: held}, args, block)
+}
+
+// superBlockNode is the block written on a super call.
+func superBlockNode(n parser.Node) parser.Node {
+	switch s := n.(type) {
+	case *parser.SuperNode:
+		return s.Block
+	case *parser.ForwardingSuperNode:
+		if s.Block != nil {
+			return s.Block
+		}
+	}
+	return nil
 }
 
 // superNoParent is super where no parent method is in the closed world: Object's and Class's own (initialize, the
@@ -294,7 +329,7 @@ func (f *fctx) superArgs(n parser.Node, args *parser.ArgumentsNode, forwarding b
 // genContainerSuper is `super` into a core class's method from its subclass (decision 202): the method on the
 // embedded base.
 func (f *fctx) genContainerSuper(n parser.Node, e *entry, args *parser.ArgumentsNode, forwarding bool) expr {
-	if f.owner == nil || !f.owner.hashBase || e.Owner != f.owner.Super {
+	if f.owner == nil || !f.owner.hashBase || e.Owner != f.owner.embedder().Super {
 		f.errorf(n, "super into a primitive class method is not supported")
 	}
 	env := map[string]Type{}
@@ -327,7 +362,7 @@ func (f *fctx) genContainerSuper(n parser.Node, e *entry, args *parser.Arguments
 	}
 	if tw := f.superBlockForm(n, e); tw != nil { // `super(other)` in a merge! given a block passes it on: the parent's block form when there is one (decision 603)
 		with := callOf(ast.NewIdent(freeFuncName(tw.M)+targs), append(append([]ast.Expr{embeddedSuper(f.owner, goExpr(f.selfCode))}, codes...), f.superBlock(n, tw.M, env))...)
-		base := TClass{C: f.owner.Super}
+		base := TClass{C: f.owner.embedder().Super}
 		for _, p := range base.C.TypeParams {
 			base.Args = append(base.Args, env[p])
 		}
@@ -358,7 +393,7 @@ func (f *fctx) superBlockForm(n parser.Node, e *entry) *entry {
 	if e.M.Block != nil || f.blockSig == nil || f.iterator || f.m == nil || f.m.Block == nil || f.c.isDirectMethod(e.M) {
 		return nil
 	}
-	tw := f.owner.Super.lookup("__" + overloadBase(e.M.Name) + "_block")
+	tw := f.owner.embedder().Super.lookup("__" + overloadBase(e.M.Name) + "_block")
 	if tw == nil || tw.Owner != e.Owner || tw.M.Block == nil || len(tw.M.Params) != len(e.M.Params) {
 		return nil
 	}
@@ -382,7 +417,7 @@ func (f *fctx) superValueInit(n parser.Node, args *parser.ArgumentsNode, forward
 		built := f.genMethodCall(n, base, "new", sa, nil)
 		return expr{x: goExpr(f.selfCode + "." + superField(o.Super) + " = *" + goRender(f.coerce(n, built, rt))), typ: TVoid{}, stmt: true}, true
 	}
-	if f.m.Name != "initialize" || o == nil || !o.hashBase || o.Super.mutable() || o.Super.meta == nil {
+	if f.m.Name != "initialize" || o == nil || !o.hashBase || o.family || o.Super.mutable() || o.Super.meta == nil {
 		return expr{}, false
 	}
 	base := expr{x: goExpr(classVar(o.Super)), typ: TClass{C: o.Super.meta}, classObj: true}

@@ -1423,7 +1423,7 @@ func (f *fctx) overloadOwner(m *Method, recvT Type) *Class {
 	if rc, ok := recvT.(TClass); ok {
 		return rc.C
 	}
-	if tv, ok := recvT.(TVar); ok && tv.Name == "Self" && f.owner != nil && !f.owner.IsModule && m.Owner != nil && m.Owner.IsModule {
+	if tv, ok := recvT.(TVar); ok && tv.Name == "Self" && f.owner != nil && !f.owner.IsModule && m.Owner != nil && (m.Owner.IsModule || f.owner.family) { // a family's: its container's twins, their type parameters bound
 		return f.owner
 	}
 	return m.Owner

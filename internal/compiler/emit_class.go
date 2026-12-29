@@ -83,7 +83,7 @@ func (c *Compiler) publicEntries(cls *Class) iter.Seq2[int, entry] { // a sequen
 	return func(yield func(int, entry) bool) {
 		i := 0
 		for _, e := range cls.methodSet() {
-			if staticPrivate(e.M) || e.M.generic() || e.M.Name == "initialize" {
+			if staticPrivate(e.M) || e.M.generic() || e.M.Name == "initialize" || cls.family && cls.containerOwned(e.Owner) { // the container's run on the container
 				continue
 			}
 			if !yield(i, e) {
@@ -568,7 +568,9 @@ func (c *Compiler) emitStructClass(cls *Class) {
 		return
 	}
 	c.emitIvarList(cls)
-	c.emitCopy(cls)
+	if !cls.family { // no container has one: a Ractor's copy is made by its elements
+		c.emitCopy(cls)
+	}
 	c.emitDup(cls)
 	c.emitClone(cls)
 	c.emitCtor(cls)
@@ -578,6 +580,8 @@ func (c *Compiler) emitStructClass(cls *Class) {
 func (c *Compiler) rootFields(cls *Class) []*ast.Field {
 	var out []*ast.Field
 	switch {
+	case cls.family && cls.embedder() == cls:
+		out = append(out, field("", goExpr(embeddedType(cls.Super))))
 	case cls.Super != nil && !cls.Super.universal:
 		out = append(out, field("", ast.NewIdent(superField(cls.Super))))
 	case c.objFreeze() && len(cls.TypeParams) == 0:
@@ -622,6 +626,9 @@ func (c *Compiler) emitCtor(cls *Class) {
 		c.lineDirective(cls.File, cls.Line) // a Go error here names the class, not a line counted on from the last directive
 	}
 	init := cls.lookup("initialize")
+	if cls.family && init != nil && cls.containerOwned(init.Owner) {
+		init = nil // the literal builds the empty container
+	}
 	if init != nil {
 		env := composeEnv(init.Env, nil)
 		env["Self"] = TClass{C: cls}
@@ -636,7 +643,7 @@ func (c *Compiler) emitCtor(cls *Class) {
 			return
 		}
 		newSelf := func(elts ...ast.Expr) ast.Stmt {
-			return &ast.AssignStmt{Lhs: []ast.Expr{self}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: ast.NewIdent(cls.Name), Elts: elts}}}}
+			return &ast.AssignStmt{Lhs: []ast.Expr{self}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: ast.NewIdent(cls.Name), Elts: append(c.emptyContainer(cls), elts...)}}}}
 		}
 		c.decl(c.funcOf("", cls.ctorName(), "", ps, "*"+cls.Name, newSelf(), initCall(self), retX(self)), false, "")
 		if cls.isPerRun { // its class object's new: initialize already sees self.class (decision 259)
@@ -645,6 +652,10 @@ func (c *Compiler) emitCtor(cls *Class) {
 	} else {
 		if cls.byValue {
 			c.decl(c.funcOf("", cls.ctorName(), "", "", cls.Name, retX(&ast.CompositeLit{Type: ast.NewIdent(cls.Name)})), true, "")
+			return
+		}
+		if cls.family {
+			c.decl(c.funcOf("", cls.ctorName(), "", "", "*"+cls.Name, retX(&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: ast.NewIdent(cls.Name), Elts: c.emptyContainer(cls)}})), true, "")
 			return
 		}
 		c.decl(ctorOf(cls.ctorName(), "", goExpr(cls.Name), "", nil), true, "")
@@ -691,6 +702,44 @@ func (c *Compiler) entrySigs(cls *Class) []*ast.Field {
 // (`Calc#calc`) would clash with it. Lowercase with a trailing `_`, it is
 // neither a method nor an ivar name (goLocalName).
 func superField(cls *Class) string { return "super_" + cls.Name + "_" }
+
+// embeddedType is the Go type a family's topmost class embeds its container base as: every type parameter untyped.
+func embeddedType(base *Class) string {
+	if base.RubyName == "Hash" {
+		return superField(base) + "[any]" // the alias fixes K
+	}
+	return superField(base) + anyArgs(len(base.TypeParams))
+}
+
+// superPath selects ancestor k's struct inside cls's.
+func superPath(cls, k *Class) string {
+	var fields []string
+	for cls != k {
+		cls = cls.Super
+		fields = append(fields, superField(cls))
+	}
+	return strings.Join(fields, ".")
+}
+
+// emptyContainer is the fields of a new cls that build a family's empty container: a zero Hash has no table.
+func (c *Compiler) emptyContainer(cls *Class) []ast.Expr {
+	if !cls.family {
+		return nil
+	}
+	return []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent(superField(cls.Super)), Value: containerLit(cls, func(top *Class) ast.Expr {
+		return &ast.StarExpr{X: callOf(goExpr(top.Super.ctorName() + anyArgs(len(top.Super.TypeParams))))}
+	}, func(*Class) []ast.Expr { return nil })}}
+}
+
+// containerLit is what a family class's embedded field holds: container's value for the topmost class, else its parent's
+// struct with the same below it and the parent's own fields.
+func containerLit(cls *Class, container func(top *Class) ast.Expr, fields func(*Class) []ast.Expr) ast.Expr {
+	if cls.embedder() == cls {
+		return container(cls)
+	}
+	below := &ast.KeyValueExpr{Key: ast.NewIdent(superField(cls.Super.Super)), Value: containerLit(cls.Super, container, fields)}
+	return &ast.CompositeLit{Type: ast.NewIdent(cls.Super.Name), Elts: append([]ast.Expr{below}, fields(cls.Super)...)}
+}
 
 // weakRefs reports whether the program loads WeakRef. Go's allocator batches pointer-free objects of 16 bytes or
 // less into one slot, and a weak pointer into such a slot "may never become nil" while a neighbour lives (package

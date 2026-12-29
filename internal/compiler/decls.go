@@ -84,7 +84,7 @@ func (c *Compiler) emitProgram() {
 	}
 	based := map[*Class]bool{}
 	for _, cls := range c.classList {
-		if sup := cls.Super; cls.hashBase && sup.RubyName != "Hash" && !based[sup] {
+		if sup := cls.Super; cls.hashBase && !sup.family && sup.RubyName != "Hash" && !based[sup] {
 			based[sup] = true
 			if tps := strings.Join(sup.TypeParams, ", "); tps != "" {
 				c.decl(aliasOf(superField(sup), "["+tps+" comparable]", typeX(sup.Name+"["+tps+"]")), true, "")

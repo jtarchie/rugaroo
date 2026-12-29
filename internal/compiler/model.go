@@ -19,6 +19,7 @@ type Class struct {
 	RubyName       string // constant path: "Resty::Actions::Show"
 	IsModule       bool
 	GoType         string    // `@go_type` underlying Go type; "" for struct classes
+	family         bool      // a container subclass laid out as a struct class: it, or its superclass, is one with subclasses (decision 614)
 	hashBase       bool      // a user class extending Hash or Array: embeds a Hash[any, V] or an Array[E] (decisions 165, 202)
 	constSingleton bool      // the hidden class of `X = K.new` with `def X.m`: live whenever the program is (no code names it)
 	escapes        bool      // made by a class macro (decision 604): its body runs where the macro is called, whoever names it
@@ -442,7 +443,7 @@ func (c *Class) methodSet() []entry {
 					e = *o
 				}
 			}
-			add(e)
+			add(c.fromContainer(e))
 		}
 	}
 	c.msetCache = out
@@ -451,6 +452,9 @@ func (c *Class) methodSet() []entry {
 
 // copiesContainer is a subclass of a container (Hash, Array, Set), whose _Dup copies the container it embeds.
 func (c *Class) copiesContainer() bool {
+	if c.family {
+		return true
+	}
 	if !c.hashBase || c.Super == nil || !c.Super.mutable() {
 		return false
 	}
@@ -463,7 +467,7 @@ func (c *Class) copiesContainer() bool {
 
 // markedContainer is a user or gem container subclass a type switch cannot list as one Go type: generic in V, or subclassed.
 func (c *Class) markedContainer() bool {
-	return c.copiesContainer() && c.File != nil && !c.File.isPrelude() && (len(c.TypeParams) > 0 || len(c.Subclasses) > 0)
+	return !c.family && c.copiesContainer() && c.File != nil && !c.File.isPrelude() && (len(c.TypeParams) > 0 || len(c.Subclasses) > 0)
 }
 
 // objectDup is Object#dup.
@@ -517,6 +521,9 @@ func (c *Class) ancestors() []*Class {
 func (c *Class) structChain() []*Class {
 	var out []*Class
 	for k := c; k != nil && !k.universal; k = k.Super {
+		if c.family && !k.family { // the container is a field of the topmost, not a struct of the chain
+			break
+		}
 		out = append(out, k)
 	}
 	return out
@@ -594,7 +601,9 @@ func (c *Class) defsOf(name string) []entry {
 		}
 	}
 	if c.Super != nil {
-		out = append(out, c.Super.defsOf(name)...)
+		for _, e := range c.Super.defsOf(name) {
+			out = append(out, c.fromContainer(e))
+		}
 	}
 	return out
 }
@@ -682,6 +691,36 @@ func (m *Method) String() string {
 	return fmt.Sprintf("%s#%s", owner, m.Name)
 }
 
+// embedder is the class whose struct holds the container: a family's topmost class, else cls itself.
+func (cls *Class) embedder() *Class {
+	for cls.family && cls.Super != nil && cls.Super.family {
+		cls = cls.Super
+	}
+	return cls
+}
+
+// fromContainer is a method cls inherits from the container it embeds, whose type parameters are untyped: all of them
+// but a Hash subclass's V outside a family (decision 165).
+func (cls *Class) fromContainer(e entry) entry {
+	if !cls.hashBase || cls.Super.hashBase || !cls.containerOwned(e.Owner) {
+		return e
+	}
+	vars := map[string]Type{}
+	for _, p := range cls.Super.TypeParams {
+		vars[p] = TAny{}
+		if slices.Contains(cls.TypeParams, p) {
+			vars[p] = TVar{Name: p}
+		}
+	}
+	e.Env = composeEnv(e.Env, vars)
+	return e
+}
+
+// containerOwned reports a method owner the embedded base brings: the base itself or what it includes.
+func (cls *Class) containerOwned(owner *Class) bool {
+	return cls.hashBase && owner != nil && !owner.universal && slices.Contains(cls.embedder().Super.ancestors(), owner)
+}
+
 // containerEnv adds the embedded container's fixed type args to env: a Hash subclass's keys are untyped (decision 165).
 func (cls *Class) containerEnv(env map[string]Type) {
 	if !cls.hashBase || cls.Super == nil {
@@ -693,6 +732,9 @@ func (cls *Class) containerEnv(env map[string]Type) {
 	}
 	if base.RubyName == "Hash" {
 		env["K"] = TAny{}
+		if cls.family {
+			env["V"] = TAny{}
+		}
 		return
 	}
 	for _, p := range base.TypeParams { // an Array (Set, Queue) subclass's elements are untyped
@@ -702,9 +744,10 @@ func (cls *Class) containerEnv(env map[string]Type) {
 
 // containerTargs are the Go type args of the embedded container's free funcs for a subclass instantiated with args.
 func (c *Compiler) containerTargs(cls *Class, args []Type) string {
+	base := cls.embedder().Super
 	switch {
-	case cls.Super.RubyName != "Hash":
-		return anyArgs(len(cls.Super.TypeParams))
+	case cls.family, base.RubyName != "Hash":
+		return anyArgs(len(base.TypeParams))
 	case len(args) == 0:
 		return ""
 	}
@@ -722,6 +765,10 @@ func anyArgs(n int) string {
 // embeddedSuper is how code reaches a @go_type subclass's embedded base: its address for a mutable base (Hash,
 // Array), the value itself for a value type (Pathname).
 func embeddedSuper(cls *Class, recv ast.Expr) ast.Expr {
+	if cls.family { // recv may be an interface: the accessor every struct class has gives the struct that embeds it
+		top := cls.embedder()
+		return &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: selX(methodCall(recv, "_"+top.Name), superField(top.Super))}}
+	}
 	if cls.Super.mutable() {
 		return &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: selX(recv, superField(cls.Super))}}
 	}
