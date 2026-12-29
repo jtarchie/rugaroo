@@ -1554,6 +1554,9 @@ func (f *fctx) yieldMaybeMissing(n *parser.YieldNode, v *local, args []parser.No
 		}
 		e := f.genExpr(a, params[i])
 		if !e.lit && !isSimpleX(e.x) {
+			if e.view != nil { // the value itself, once: the call would evaluate the view a second time
+				e = expr{x: e.view, typ: TAny{}}
+			}
 			tmp := f.newTmp()
 			f.define(goExpr(tmp), nodeOf(e))
 			e.x = goExpr(tmp)

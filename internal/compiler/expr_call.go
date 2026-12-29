@@ -79,15 +79,9 @@ func (f *fctx) genKernelIntrinsic(n *parser.CallNode, expected Type) (expr, bool
 		if f.c.dmSites[n] {
 			return expr{x: leaf("nil"), typ: TNil{}, lit: true}, true // boot made its alias (decision 330)
 		}
-		return expr{}, false
+		return f.genSelfAlias(n, expected)
 	case "private", "public", "protected":
-		// a gem's class method changing a method it just made (`define_method(meth, &block); private meth`): boot's record of
-		// that method has the visibility it ended with, and the call answers its argument (decision 612)
-		if args := callArgs(n); f.lenient() && f.c.booted && f.m != nil && f.owner != nil && (f.owner.metaOf != nil || f.owner.IsModule) && len(args) == 1 && !isSplat(args[0]) && !allLiteralNames(args) &&
-			f.resolve(f.selfType, n.Name) == nil {
-			return f.genExpr(args[0], expected), true
-		}
-		return expr{}, false
+		return f.genVisibility(n, expected)
 	case "define_method", "define_singleton_method":
 		if f.c.dmSites[n] {
 			return expr{x: leaf("nil"), typ: TNil{}, lit: true}, true // boot made its methods defs (decision 198)
@@ -108,6 +102,52 @@ func (f *fctx) genKernelIntrinsic(n *parser.CallNode, expected Type) (expr, bool
 		f.errorf(n, "%s is not supported", n.Name)
 	}
 	return expr{}, false
+}
+
+// genSelfAlias is a gem's `alias_method :x, :x`, which only quiets MRI's redefinition warning: its name.
+func (f *fctx) genSelfAlias(n *parser.CallNode, expected Type) (expr, bool) {
+	args := callArgs(n)
+	if !f.lenient() || len(args) != 2 || !allLiteralNames(args) {
+		return expr{}, false
+	}
+	a, _ := symbolName(args[0])
+	if b, _ := symbolName(args[1]); a == "" || a != b {
+		return expr{}, false
+	}
+	return f.genExpr(args[0], expected), true
+}
+
+// genVisibility is a gem's class method changing a method it just made (`define_method(meth, &block); private meth`):
+// boot's record of that method has the visibility it ended with, and the call answers its arguments (decision 612).
+func (f *fctx) genVisibility(n *parser.CallNode, expected Type) (expr, bool) {
+	args := callArgs(n)
+	if !f.lenient() || len(args) == 0 {
+		return expr{}, false
+	}
+	if !allLiteralNames(args) {
+		inClass := f.c.booted && f.m != nil && f.owner != nil && (f.owner.metaOf != nil || f.owner.IsModule)
+		if !inClass || len(args) != 1 || isSplat(args[0]) || !f.ownVisibility(n.Name) {
+			return expr{}, false
+		}
+		return f.genExpr(args[0], expected), true
+	}
+	if !f.c.evalDefines(args) { // the methods a string eval beside it made (decision 204)
+		return expr{}, false
+	}
+	if len(args) == 1 {
+		return f.genExpr(args[0], expected), true
+	}
+	e := f.genExpr(&parser.ArrayNode{Location: n.Location, Elements: args}, expected)
+	tmp := f.newTmp()
+	f.define(goExpr(tmp), nodeOf(e))
+	f.assignTo(leaf("_"), goExpr(tmp)) // mostly a statement
+	return expr{x: goExpr(tmp), typ: e.typ, done: true}, true
+}
+
+// ownVisibility reports that name (private, public) is Module's here, not a method of self's own.
+func (f *fctx) ownVisibility(name string) bool {
+	e := f.resolve(f.selfType, name)
+	return e == nil || e.M.File != nil && e.M.File.isPrelude()
 }
 
 // ownBinding is a receiverless `binding` the class defines itself (rubocop-ast's NodePattern::Compiler keeps a Binding
@@ -421,6 +461,9 @@ func (f *fctx) genMethodCall0(n parser.Node, recv expr, name string, args []pars
 	if e, ok := f.gemCallValue(n, recv, name, args, block); ok {
 		return e
 	}
+	if e, ok := f.moduleLabelCall(n, recv, name, args, block); ok {
+		return e
+	}
 	return f.genMethodCall1(n, recv, name, args, block)
 }
 
@@ -457,6 +500,36 @@ func (f *fctx) gemCallValue(n parser.Node, recv expr, name string, args []parser
 		}
 	}
 	return expr{}, false
+}
+
+// moduleLabelCall is `mod.deprecate_constant(:X)`, which warns only with Warning[:deprecated], off by default, and
+// `mod.set_temporary_name(s)`, as direct calls: as methods of Module, a gem's call on an untyped module (Roda's and Sequel's
+// helpers) put both on every class object, 1 in 10 functions of example 147 (decision 615).
+func (f *fctx) moduleLabelCall(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) (expr, bool) {
+	if name != "deprecate_constant" && (name != "set_temporary_name" || len(args) != 1) || len(args) == 0 || block != nil || slices.ContainsFunc(args, isSplat) {
+		return expr{}, false
+	}
+	k := classOf(recv.typ)
+	isMod := isAny(recv.typ) || k != nil && (k.metaOf != nil || k.RubyName == "Module" || k.RubyName == "Class")
+	if !isMod || f.c.programTakes(name, len(args)) {
+		return expr{}, false
+	}
+	call := []ast.Expr{f.coerceX(n, recv, TAny{})}
+	for _, a := range args {
+		call = append(call, f.coerceX(a, f.genExpr(a, nil), TAny{}))
+	}
+	fn := map[string]string{"deprecate_constant": "rbDeprecateConstant", "set_temporary_name": "rbSetTemporaryName"}[name]
+	return expr{x: goCall(fn, "", call...), typ: TAny{}}, true
+}
+
+// programTakes reports whether a method of the program (not the prelude) called name takes argc arguments.
+func (c *Compiler) programTakes(name string, argc int) bool {
+	return c.programDefines(name) && slices.ContainsFunc(c.classList, func(cls *Class) bool {
+		return slices.ContainsFunc(cls.MethodList, func(m *Method) bool {
+			req, most := arity(m)
+			return m.Name == name && (m.File == nil || !m.File.isPrelude()) && argc >= req && (most < 0 || argc <= most)
+		})
+	})
 }
 
 // getobjCall is `__getobj__`, typed by what the delegator wraps when delegateType knows it (decision 284).

@@ -449,11 +449,37 @@ func (f *fctx) gemStringEval(n *parser.CallNode, recv expr) expr {
 		// call reaches method_missing again and gets the same answer (decision 324)
 		return expr{x: leaf("nil"), typ: TNil{}, lit: true}
 	}
+	if srcs := f.bootSources(n); len(srcs) > 0 {
+		src := callArgs(n)[0]
+		site := strLit(fmt.Sprintf("%s:%d", f.f.Name, f.f.line(n.Location.StartOffset)))
+		args := slices.Concat([]ast.Expr{site, f.coerce(n, recv, TAny{}), f.coerce(src, f.genExpr(src, nil), TAny{})}, srcs)
+		return expr{x: goCall("rbBootEvaluated", "", args...), typ: TAny{}}
+	}
 	if !recv.classObj {
 		f.discard(recv) // `(scope_class || Object).class_eval(src)`: the temporary it was built in is used
 	}
 	msg := fmt.Sprintf("rugaroo: %s of a String at run time is not supported (%s:%d)", n.Name, f.f.Name, f.f.line(n.Location.StartOffset))
 	return expr{x: goCall("panic", "", goCall("rbNoStringEval", "", strLit(msg))), typ: TVoid{}, stmt: true, noreturn: true}
+}
+
+// bootSources are the Strings boot saw n, a class_eval of a computed source, compile on named modules of the program
+// (Sequel's `mod.class_eval lines.join("\n")`): their bodies are collected already, so with one of them on its module the call
+// does nothing (decision 204).
+func (f *fctx) bootSources(n *parser.CallNode) []ast.Expr {
+	if n.Name != "class_eval" && n.Name != "module_eval" || len(callArgs(n)) == 0 {
+		return nil
+	}
+	loc := n.Location
+	if n.MessageLoc != nil {
+		loc = *n.MessageLoc
+	}
+	var out []ast.Expr
+	for _, e := range f.c.evalSources[f.f.bootLoc(loc.StartOffset)] {
+		if f.c.classes[e.Self] != nil {
+			out = append(out, strLit(f.c.classes[e.Self].displayName()), strLit(e.Source))
+		}
+	}
+	return out
 }
 
 // liveStringEval is a gemStringEval's panic as the plain call inside it, which raises too: a statement whose value

@@ -124,44 +124,58 @@ func (c *Compiler) constType(k *Const) (typ Type) {
 	return k.Type
 }
 
-// widenConstElems is a gem's Hash or Array constant t with its element untyped when a `K[k] = v` (or `K << v`) in its file
-// stores a v its element type cannot hold: net-ftp's `FACT_PARSERS = Hash.new(CASE_DEPENDENT_PARSER)` given a two-param
-// TIME_PARSER, as MRI's Hash holds any value (decision 416).
+// widenConstElems is a gem's Hash or Array constant t with its element (or key) untyped when a `K[k] = v` (or `K << v`) in
+// its file stores one its type cannot hold: net-ftp's `FACT_PARSERS = Hash.new(CASE_DEPENDENT_PARSER)` given a two-param
+// TIME_PARSER, Sequel's POOL_CLASS_MAP of Symbols given `K[k.to_s]`, as MRI's Hash holds any value (decision 416).
 func (c *Compiler) widenConstElems(k *Const, f *fctx, t Type) Type {
 	tc, ok := t.(TClass)
 	if !ok || len(tc.Args) == 0 || tc.C.RubyName != "Hash" && tc.C.RubyName != "Array" {
 		return t
 	}
 	short := k.RubyName[strings.LastIndex(k.RubyName, ":")+1:]
-	vi := len(tc.Args) - 1
-	if isAny(tc.Args[vi]) {
-		return t
-	}
-	widen := false
+	targs := slices.Clone(tc.Args)
 	anyNode(k.File.Root, func(n parser.Node) bool {
 		call, ok := n.(*parser.CallNode)
-		if widen || !ok || call.Name != "[]=" && call.Name != "<<" || !namesConst(call.Receiver, short) {
+		if !ok || call.Name != "[]=" && call.Name != "<<" || !namesConst(call.Receiver, short) {
 			return false
 		}
 		args := callArgs(call)
 		if len(args) == 0 {
 			return false
 		}
-		var v expr
-		if catchCompileError(func() { f.probe(func() { v = f.genExpr(args[len(args)-1], nil) }) }) != nil {
-			return false
+		last := len(targs) - 1
+		if !c.constElemFits(f, args[len(args)-1], targs[last]) {
+			targs[last] = TAny{}
 		}
-		_, vf := v.typ.(TFunc)
-		_, ef := tc.Args[vi].(TFunc)
-		widen = vf && ef && c.goType(v.typ) != c.goType(tc.Args[vi]) || !vf && !isAny(v.typ) && !fits(v.typ, tc.Args[vi])
+		if last == 1 && len(args) == 2 && !c.constElemFits(f, args[0], targs[0]) {
+			targs[0] = TAny{}
+		}
 		return false
 	})
-	if !widen {
-		return t
+	return TClass{C: tc.C, Args: targs}
+}
+
+// constElemFits reports that a container of elem holds n's value, or that its type is not known here (it reads a local).
+func (c *Compiler) constElemFits(f *fctx, n parser.Node, elem Type) bool {
+	if isAny(elem) {
+		return true
 	}
-	args := slices.Clone(tc.Args)
-	args[vi] = TAny{}
-	return TClass{C: tc.C, Args: args}
+	var v expr
+	if catchCompileError(func() { f.probe(func() { v = f.genExpr(n, nil) }) }) != nil {
+		if call, ok := n.(*parser.CallNode); ok && call.Name == "to_s" { // whatever the local is
+			v.typ = f.cls("String")
+		} else if ok && call.Name == "to_sym" {
+			v.typ = f.cls("Symbol")
+		} else {
+			return true
+		}
+	}
+	_, vf := v.typ.(TFunc)
+	_, ef := elem.(TFunc)
+	if vf && ef {
+		return c.goType(v.typ) == c.goType(elem)
+	}
+	return vf || isAny(v.typ) || fits(v.typ, elem)
 }
 
 // namesConst reports n reading the constant short, bare or as the last segment of a path.

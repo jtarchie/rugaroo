@@ -338,7 +338,11 @@ func (c *Compiler) typeParamDecl(m *Method) string {
 	var tps []string
 	if m.Owner.GoType == "" && !c.plainSelf(m) {
 		cons := c.constraint(m.Owner)
-		if selfInContainer(m) { // `return Scalar.new(other), self` (matrix's coerce): Tuple2's elements are comparable (decision 412)
+		switch { // `[self, name]`: a container's elements are comparable (decision 412). A caller hands its own Self on, so a program's all say it; each is a pointer or an interface, which are
+		case m.File == nil || m.File.isPrelude() && !selfInContainer(m):
+		case cons == "any":
+			cons = "comparable"
+		default:
 			cons = "interface{ " + cons + "; comparable }"
 		}
 		tps = append(tps, "Self "+cons)

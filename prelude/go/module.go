@@ -39,6 +39,7 @@ type rbClassDesc struct {
 	descProtectedMethods        []rbConst
 	descSingletonMethods        []rbConst
 	descPrivateSingletonMethods []rbConst
+	descTempName                string // an anonymous module's set_temporary_name
 }
 
 // rbDescOf is a class object's descriptor, or nil for any other value.
@@ -47,6 +48,11 @@ func rbDescOf(m any) *rbClassDesc {
 		return t._Desc()
 	}
 	return nil
+}
+
+// rbUnnamed reports a module no constant names: its name is the place it was made, or a temporary one.
+func rbUnnamed(m ModuleI) bool {
+	return rbDescOf(m).descTempName != "" || strings.HasPrefix(string(m.Name()), "#<")
 }
 
 // rbIsModuleObj reports whether m is a module's object (not a class's).
@@ -312,6 +318,50 @@ func rbIncludeAtRun(self, mod any) {
 		return
 	}
 	panic(NewNotImplementedError(Ref(String("rugaroo: " + rbClassName(mod) + " is included at run time where the traced run did not include it (decision 331)"))))
+}
+
+// rbSetTemporaryName is Module#set_temporary_name, called directly: as a method, every class object would carry it.
+func rbSetTemporaryName(mod, name any) any {
+	m, ok := mod.(ModuleI)
+	if !ok {
+		panic(rbNoMethod("set_temporary_name", mod, false))
+	}
+	s, _ := rbUnbox(name).(String)
+	switch {
+	case !rbUnnamed(m):
+		panic(NewRuntimeError(Ref(String("can't change permanent name"))))
+	case name != nil && s == "":
+		panic(NewArgumentError(Ref(String("empty class/module name"))))
+	case rbConstPath(string(s)):
+		panic(NewArgumentError(Ref(String("the temporary name must not be a constant path to avoid confusion"))))
+	}
+	rbDescOf(m).descTempName = string(s)
+	return mod
+}
+
+// rbDeprecateConstant is Module#deprecate_constant without the warning: its module.
+func rbDeprecateConstant(mod any, _ ...any) any {
+	if _, ok := mod.(ModuleI); !ok {
+		panic(rbNoMethod("deprecate_constant", mod, false))
+	}
+	return mod
+}
+
+func rbConstPath(s string) bool {
+	for part := range strings.SplitSeq(s, "::") {
+		if part == "" || !unicode.IsUpper([]rune(part)[0]) || strings.ContainsFunc(part, func(r rune) bool { return r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+			return false
+		}
+	}
+	return true
+}
+
+// rbExtendAtRun is Module#extend called at run time: a no-op for a class that has mod, else an error, as the closed
+// world cannot add it.
+func rbExtendAtRun(self, mod any) {
+	if !rbIsInstanceOf(mod, self) {
+		panic(NewNotImplementedError(Ref(String("rugaroo: " + rbClassName(self) + " is extended at run time with a module the traced run did not extend it with (decision 612)"))))
+	}
 }
 
 // rbNilAny is nil itself for a NilClass-typed value, which Go holds as a typed nil pointer (decision 331).

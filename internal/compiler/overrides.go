@@ -72,7 +72,7 @@ func (c *Compiler) linkOverrides(cls *Class) {
 			continue
 		}
 		// `_` + lowercase never comes out of camel-casing (decision 3)
-		m.GoName = goMethodName(m.Name) + "_of" + cls.Name
+		m.GoName = methodGoName(m.File, m.Name) + "_of" + cls.Name
 		m.shadowed = append([]slot{{e: *pe, in: sup}}, pe.M.shadowed...)
 		kept := m.shadowed[:0]
 		for _, s := range m.shadowed {
@@ -204,11 +204,19 @@ func (c *Compiler) inheritRedeclaredReaders() {
 // blockEachOfEnumerable is an Enumerable includer's `each` written with a block and returning self (Ruby's idiom)
 // rather than as an iterator: Enumerable's methods reach it through the seqAdapter iterator.
 func (c *Compiler) blockEachOfEnumerable(cls *Class, m *Method) bool {
-	if m.Name != "each" || m.Block == nil || m.Iterator || len(m.Block.Params) != 1 || cls.IsModule || m.File == nil || m.File.isPrelude() {
+	if m.Name != "each" || m.Block == nil || m.Iterator || len(m.Block.Params) != 1 || m.File == nil || m.File.isPrelude() {
 		return false
 	}
 	enum := c.classes["Enumerable"]
-	return enum != nil && slices.Contains(cls.ancestors(), enum)
+	if enum == nil || !cls.IsModule {
+		return enum != nil && slices.Contains(cls.ancestors(), enum)
+	}
+	return slices.ContainsFunc(c.classList, func(k *Class) bool { // a module's each is the slot of the classes that mix in both (Sequel::Model extends Enumerable and its ClassMethods)
+		if k.IsModule || !slices.ContainsFunc(k.Includes, func(inc Include) bool { return inc.Mod == cls }) {
+			return false
+		}
+		return slices.Contains(k.ancestors(), enum)
+	})
 }
 
 // restEachOfEnumerable reports an iterator `each(*args) { }` under Enumerable, whose slot is `each()`: the iterator
@@ -246,7 +254,7 @@ func (c *Compiler) relinkOverrides() {
 			return
 		}
 		for _, m := range cls.MethodList {
-			if m.Kind != kindDef || !inInterface(m) || m.seqAdapter || !c.gemFile(m.File) && !m.ownRet && !mentionsSelf(m.Ret) { // an inferred `self` names each class's own interface
+			if m.Kind != kindDef || !inInterface(m) || m.seqAdapter || m.seqRest || !c.gemFile(m.File) && !m.ownRet && !mentionsSelf(m.Ret) { // an inferred `self` names each class's own interface
 				continue
 			}
 			own := slot{e: entry{M: m, Owner: cls, Env: map[string]Type{}, Entry: cls}, in: cls}
@@ -322,6 +330,9 @@ func (c *Compiler) relinkModuleOverrides(cls *Class) {
 			}
 			pe := cls.Super.lookup(m.Name)
 			oe := cls.lookup(m.Name)
+			if oe != nil && oe.M == m {
+				c.linkSiblingModules(cls, mod, *oe)
+			}
 			if pe == nil || oe == nil || oe.M != m || pe.M == m || !inInterface(pe.M) || pe.M.seqAdapter {
 				continue
 			}
@@ -337,6 +348,26 @@ func (c *Compiler) relinkModuleOverrides(cls *Class) {
 			}
 			c.shadowSlot(m, slot{e: *oe, in: cls}, ps, mod.Name)
 		}
+	}
+}
+
+// linkSiblingModules: mod's method also answers for the same-named one of another module cls includes, which that
+// module's body calls on self through its own Self constraint (Sequel::Model's ClassMethods#first over Enumerable's,
+// Associations' freeze over InstanceMethods'). Of another Go signature, it gets its own name and cls an adapter.
+func (c *Compiler) linkSiblingModules(cls, mod *Class, own entry) {
+	for _, inc := range cls.Includes {
+		if inc.Mod == nil || inc.Mod == mod || len(inc.Args) != len(inc.Mod.TypeParams) {
+			continue
+		}
+		env := map[string]Type{}
+		for i, tp := range inc.Mod.TypeParams {
+			env[tp] = inc.Args[i]
+		}
+		pm := inc.Mod.Methods[own.M.Name]
+		if pm == nil || pm.Kind != kindDef || !inInterface(pm) || pm.seqAdapter || slices.ContainsFunc(own.M.shadowed, func(x slot) bool { return x.e.M == pm }) {
+			continue
+		}
+		c.shadowSlot(own.M, slot{e: own, in: cls}, slot{e: entry{M: pm, Owner: inc.Mod, Env: env, Entry: cls}, in: cls}, mod.Name)
 	}
 }
 
@@ -439,7 +470,7 @@ func (c *Compiler) dynAdaptable(m *Method, s slot, cls *Class) bool {
 	}
 	// a module cls includes itself: its slot is its Self constraint's, which names the module's own signature (one a
 	// superclass includes is that class's interface slot); `<=>`'s Op_cmp slot has emitCmpAdapter
-	if s.e.Owner != nil && s.e.Owner.IsModule && s.in == cls && sm.GoName == m.GoName || sm.GoName == "Op_cmp" || m.GoName == "cmpNil" {
+	if s.e.Owner != nil && s.e.Owner.IsModule && s.in == cls && sm.GoName == m.GoName && !m.Owner.IsModule || sm.GoName == "Op_cmp" || m.GoName == "cmpNil" {
 		return false // under another Go name (the module's own `_of` one) the adapter answers the constraint (LambdaNode#receiver under MethodDispatchNode's)
 	}
 	if slices.ContainsFunc(sm.Params, func(p Param) bool { return p.Keyword || p.KwRest }) {
@@ -477,7 +508,7 @@ func (c *Compiler) shadowSlot(m *Method, own, s slot, of string) {
 		}
 	}
 	if same {
-		m.GoName = goMethodName(m.Name) + "_of" + of
+		m.GoName = methodGoName(m.File, m.Name) + "_of" + of
 	}
 	m.shadowed = append(m.shadowed, s)
 }

@@ -476,7 +476,9 @@ func (c *Compiler) inferRet(m *Method) {
 	if c.inheritsRet(m) {
 		c.inferRet(m.inherited)
 		m.Ret = m.inherited.Ret
-		return
+		if m.Kind != kindDef || !c.gemFile(m.File) || !namesStruct(m.Ret) {
+			return
+		}
 	}
 	nw := len(c.Warnings)
 	var f *fctx
@@ -497,6 +499,10 @@ func (c *Compiler) inferRet(m *Method) {
 	if err != nil && m.recursed {
 		err = catchCompileError(func() { c.inferRecursive(m, run, &ts) })
 	}
+	if err != nil && m.Ret != nil { // the inherited return stands
+		c.dropWarnings(nw)
+		return
+	}
 	if err != nil {
 		c.retFailed(m, nw, err)
 		return
@@ -509,14 +515,13 @@ func (c *Compiler) inferRet(m *Method) {
 		ret, m.retWhy = TAny{}, "abstract (raises)"
 	}
 	ret = c.joinReturns(m, c.roundBottomReturns(m, ts), ret)
+	if m.Ret != nil {
+		m.keepOwnRet(ts, ret)
+		c.countRetWalk(m)
+		return
+	}
 	if isAny(ret) && m.retWhy == "" {
-		m.retWhy = "body's value is untyped"
-		if b, ok := m.Node.Body.(*parser.StatementsNode); ok && c.env.why() && len(b.Body) > 0 {
-			last := why{text: "?"}
-			_ = catchCompileError(func() { last = f.untypedWhy(b.Body[len(b.Body)-1], 1) })
-			m.retWhy += ": " + last.text
-			m.retRoot = last.root
-		}
+		f.noteUntypedRet(m)
 	}
 	if c.overriddenSelfRet(m, ret) {
 		ret = TClass{C: m.Owner}
@@ -527,6 +532,31 @@ func (c *Compiler) inferRet(m *Method) {
 	m.roundRet = c.awaitsParams(m, ret)
 	c.noteHardAny(m, ret)
 	c.countRetWalk(m)
+}
+
+// keepOwnRet: a gem override of an inferred class return answers that class unless its body is known not to: Sequel's
+// Function#* returns a Function where NumericMethods' returns a NumericExpression.
+func (m *Method) keepOwnRet(ts []Type, ret Type) {
+	if !slices.ContainsFunc(ts, holdsAny) && !fits(ret, m.Ret) {
+		m.Ret, m.retWhy = ret, "own return: does not fit the inherited "+typeString(m.Ret)
+	}
+}
+
+// noteUntypedRet says why m's body, just walked by f, is untyped.
+func (f *fctx) noteUntypedRet(m *Method) {
+	m.retWhy = "body's value is untyped"
+	if b, ok := m.Node.Body.(*parser.StatementsNode); ok && f.c.env.why() && len(b.Body) > 0 {
+		last := why{text: "?"}
+		_ = catchCompileError(func() { last = f.untypedWhy(b.Body[len(b.Body)-1], 1) })
+		m.retWhy += ": " + last.text
+		m.retRoot = last.root
+	}
+}
+
+// namesStruct reports a struct class's C or C?.
+func namesStruct(t Type) bool {
+	k := classOf(stripOpt(t))
+	return t != nil && k != nil && k.isStruct() && !k.universal && k.metaOf == nil
 }
 
 // joinReturns joins a method's return types, starting from ret when there are none.
@@ -743,6 +773,17 @@ func superPassesLocals(body parser.Node) bool {
 	})
 }
 
+// testsTypedParam reports a parameter whose class m's body tests where parent gives it a type: m takes other classes too.
+func (c *Compiler) testsTypedParam(m, parent *Method) bool {
+	names, _, _ := c.defParams(m, m.Node.Parameters)
+	for i, p := range parent.Params {
+		if i < len(names) && !isAny(p.Type) && !p.Rest && !p.Keyword && !p.KwRest && typeTested(m.Node.Body, names[i]) {
+			return true
+		}
+	}
+	return false
+}
+
 // ancestorSig is the signature a sig file gives m's name on a superclass that does not define the method itself: an
 // abstract declaration, as rubocop's Cop::Base documents `on_send(node)` and every cop defines it (decision 470).
 // A superclass that defines the method is inheritSignature's case. Gem code only, and only a single overload that
@@ -788,6 +829,9 @@ func (c *Compiler) inheritSignature(m *Method) bool { //nolint:cyclop,gocognit /
 	}
 	if m.Name == "initialize" && m.Node != nil && !superPassesLocals(m.Node.Body) {
 		return false // `def initialize(executor) = super(Event.new(executor))`: same shape, other meaning (decision 286)
+	}
+	if m.Name == "initialize" && m.Node != nil && c.gemFile(m.File) && c.testsTypedParam(m, e.M) {
+		return false // Sequel::NoMatchingRow's `initialize(msg = nil)`, given the Dataset or a message, over Exception's String?
 	}
 	if e.M.Block != nil && m.Node != nil && !e.M.Block.Rest {
 		if n, ok := yieldArity(m.Node.Body); ok && n != len(e.M.Block.Params) {

@@ -1498,3 +1498,14 @@ class P
   def initialize = @name = "x"
 end
 puts P.new.name
+-- module_self_as_integer.rb --
+# error: Self where Integer is expected
+module Holder
+  def tag(hash) = hash.merge(model: self)
+end
+
+class Held
+  include Holder
+end
+
+p Held.new.tag({ a: 1 }).keys

@@ -276,15 +276,29 @@ func (f *fctx) superBlock(n parser.Node, m *Method, env map[string]Type) ast.Exp
 // Wait() DelayI, want Wait() Self): the call names the class interface, and a Self result converts back (decision 217).
 func (f *fctx) superModuleCall(e *entry, codes []ast.Expr) ast.Expr {
 	o := f.owner
-	if !e.Owner.IsModule || e.Owner.universal || len(e.Owner.TypeParams) > 0 || o.IsModule || !o.isStruct() || len(o.TypeParams) > 0 ||
-		mentionsVar(e.M.Ret) && !isSelfVar(e.M.Ret) || !f.c.constraintNamesSelf(e.Owner) {
+	if mentionsVar(e.M.Ret) && !isSelfVar(e.M.Ret) || !f.c.needsIfaceSelf(o, e.Owner) {
 		return staticCallX(e.M, "", goIdentOr(f.selfCode), codes)
 	}
-	x := staticCallX(e.M, "["+o.ifaceName()+"]", goIdentOr(f.selfCode), codes)
+	x := staticCallX(e.M, "["+ifaceSelf(o, e)+"]", goIdentOr(f.selfCode), codes)
 	if isSelfVar(e.M.Ret) {
 		x = goCall("rbAs", "[Self]", x, strLit("self")) // a call, so it stands as a statement too
 	}
 	return x
+}
+
+// needsIfaceSelf reports a module whose constraint only cls's interface satisfies: it names Self, and an inherited
+// method answering self answers that interface, not cls's own pointer.
+func (c *Compiler) needsIfaceSelf(cls, mod *Class) bool {
+	return mod.IsModule && !mod.universal && len(mod.TypeParams) == 0 && !cls.IsModule && cls.isStruct() && len(cls.TypeParams) == 0 && c.constraintNamesSelf(mod)
+}
+
+// ifaceSelf is the interface e's module is instantiated at in cls: the class that includes it, whose interface the
+// methods cls inherits answer.
+func ifaceSelf(cls *Class, e *entry) string {
+	if e.Entry != nil && e.Entry.isStruct() && !e.Entry.IsModule {
+		return e.Entry.ifaceName()
+	}
+	return cls.ifaceName()
 }
 
 // superArgs is what `super` passes: its arguments, or for a zsuper the

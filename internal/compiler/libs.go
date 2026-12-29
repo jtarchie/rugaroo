@@ -393,7 +393,7 @@ func (sc *requireScan) require(f *File, call *parser.CallNode, top bool) {
 		str, _ = args[0].(*parser.StringNode)
 	}
 	if str == nil {
-		if prefix := computedRequire(call); prefix != "" && sc.c.gemFile(f) {
+		if prefix := sc.c.computedRequire(f, call); prefix != "" && sc.c.gemFile(f) {
 			sc.computed = append(sc.computed, prefix)
 		}
 		if top && !sc.c.methodRequiresRuntime { // decision 197: the trace compiled in what a computed require loads
@@ -468,12 +468,19 @@ func (c *Compiler) loadLibs(ctx context.Context, libs []string, all bool) {
 func (f *fctx) genRuntimeRequire(n *parser.CallNode) expr {
 	args := callArgs(n)
 	str, ok := firstArg(args).(*parser.StringNode)
-	if !ok && len(args) == 1 && n.Name == "require" { // a computed name: checked against the compiled files at run time
+	dir, inGem := "", false
+	if n.Name == "require_relative" {
+		dir, inGem = f.c.gemRelDir(f.f)
+	}
+	if !ok && len(args) == 1 && (n.Name == "require" || inGem) { // a computed name: checked against the compiled files at run time
 		a := f.genExpr(args[0], f.cls("String"))
 		if !typeEq(a.typ, f.cls("String")) {
 			a.x = &ast.TypeAssertExpr{X: goCall("rbMust", "", xOf(a), strLit("String")), Type: ast.NewIdent("String")}
 		}
 		f.c.needRequireTable = true
+		if dir != "" {
+			a.x = &ast.BinaryExpr{X: strLit(dir), Op: token.ADD, Y: xOf(a)}
+		}
 		return expr{x: goCall("rbRequireComputed", "", xOf(a)), typ: f.cls("Boolean")}
 	}
 	if !ok || len(args) != 1 {

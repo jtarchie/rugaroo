@@ -139,7 +139,7 @@ func (c *Compiler) addForwarder(ctx context.Context, a pendingAlias, rest string
 
 func (c *Compiler) copyAlias(cls *Class, old *Method, nn string) *Method {
 	m := *old
-	m.Name, m.GoName = nn, goMethodName(nn)
+	m.Name, m.GoName = nn, methodGoName(cls.File, nn)
 	if m.aliasOf == "" {
 		m.aliasOf = old.Name
 	}
@@ -254,7 +254,7 @@ func (c *Compiler) inlineOverloads(f *File, n *parser.DefNode, line int) (*rbs.M
 func (c *Compiler) addDef(f *File, cls *Class, n *parser.DefNode, private bool, scope []*Class) {
 	line := f.line(n.Location.StartOffset)
 	n = unboundBlockDef(n)
-	m := &Method{Name: n.Name, GoName: goMethodName(n.Name), Owner: cls, Node: n, srcPos: srcPos{f, line}, Private: private || cls != nil && cls.metaOf == nil && rubyPrivate[n.Name], Scope: scope}
+	m := &Method{Name: n.Name, GoName: methodGoName(f, n.Name), Owner: cls, Node: n, srcPos: srcPos{f, line}, Private: private || cls != nil && cls.metaOf == nil && rubyPrivate[n.Name], Scope: scope}
 	c.defInlineSig(f, n, m, line)
 	if m.sig == nil && m.sigText == "" && cls != nil {
 		m.sigText = protocolSig(n) // `def respond_to_missing?(name, priv)`: Ruby's protocol fixes its types (decision 182)
@@ -330,7 +330,7 @@ func (c *Compiler) addBlocklessTwin(f *File, cls *Class, n *parser.DefNode, m *M
 		ps.Block = nil
 		tw.Parameters = &ps
 	}
-	t := &Method{Name: name, GoName: goMethodName(name), Owner: cls, Node: &tw, srcPos: m.srcPos, Private: m.Private, Scope: m.Scope, blocklessOf: m}
+	t := &Method{Name: name, GoName: methodGoName(m.File, name), Owner: cls, Node: &tw, srcPos: m.srcPos, Private: m.Private, Scope: m.Scope, blocklessOf: m}
 	cls.MethodList = append(cls.MethodList, t)
 	cls.Methods[name] = t
 	if c.blocklessTwin == nil {
@@ -434,13 +434,13 @@ func (c *Compiler) addAttrs(f *File, cls *Class, n *parser.CallNode, args []pars
 			continue
 		}
 		if kind.reads() {
-			m := &Method{Name: name, GoName: goMethodName(name), Owner: cls, Kind: kindAttrReader, Attr: "@" + name, srcPos: srcPos{f, line}, Private: private, Scope: scope}
+			m := &Method{Name: name, GoName: methodGoName(f, name), Owner: cls, Kind: kindAttrReader, Attr: "@" + name, srcPos: srcPos{f, line}, Private: private, Scope: scope}
 			m.sig = &rbs.MethodType{Return: at}
 			cls.Methods[name] = m
 			cls.MethodList = append(cls.MethodList, m)
 		}
 		if kind.writes() {
-			m := &Method{Name: name + "=", GoName: goMethodName(name + "="), Owner: cls, Kind: kindAttrWriter, Attr: "@" + name, srcPos: srcPos{f, line}, Private: private, Scope: scope}
+			m := &Method{Name: name + "=", GoName: methodGoName(f, name+"="), Owner: cls, Kind: kindAttrWriter, Attr: "@" + name, srcPos: srcPos{f, line}, Private: private, Scope: scope}
 			m.sig = &rbs.MethodType{Params: []rbs.Param{{Type: at, Name: name}}, Return: rbs.Void{}}
 			cls.Methods[name+"="] = m
 			cls.MethodList = append(cls.MethodList, m)

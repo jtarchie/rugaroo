@@ -249,6 +249,19 @@ func rbPublicMethodCheck(name string, recv any, public Boolean) {
 	}
 }
 
+// rbBootEvaluated is a gem's class_eval, at site, of a String built at run time: nil when it is one compiled into mod
+// already (done holds each module's name and source), else rbNoStringEval's error (decision 204).
+func rbBootEvaluated(site string, mod, src any, done ...string) any {
+	if m, ok := mod.(ModuleI); ok {
+		for i := 0; i+1 < len(done); i += 2 {
+			if done[i] == string(m.Name()) && done[i+1] == string(rbToS(src)) {
+				return nil
+			}
+		}
+	}
+	return rbNoStringEval("rugaroo: class_eval of a String at run time is not supported (" + site + ")")
+}
+
 // rbNoStringEval raises for a gem's eval of a String built at run time (decision 301); it never returns.
 func rbNoStringEval(msg string) any {
 	panic(NewNotImplementedError(Ref(String(msg))))

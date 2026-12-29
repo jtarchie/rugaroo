@@ -111,6 +111,13 @@ func lowerDefaultWrites(n parser.Node) {
 			if !ok {
 				continue
 			}
+			if ret, v := returnDefault(opt.Value); ret != nil { // `opts = nil || (return self)`: the body's first statement, when the argument was left out
+				loc := ret.Location
+				opt.Value = &parser.ParenthesesNode{Location: loc, Body: &parser.StatementsNode{Location: loc, Body: []parser.Node{v}}} // not a literal: the callee counts its arguments
+				init = append(init, &parser.IfNode{Location: loc, Predicate: omittedCall(loc, len(d.Parameters.Requireds)+i),
+					Statements: &parser.StatementsNode{Location: loc, Body: []parser.Node{ret}}})
+				continue
+			}
 			paren, ok := opt.Value.(*parser.ParenthesesNode)
 			if !ok {
 				continue
@@ -121,9 +128,7 @@ func lowerDefaultWrites(n parser.Node) {
 			}
 			omitted := func(w *parser.LocalVariableWriteNode, v parser.Node) parser.Node { // `w = v if <the argument was left out>`
 				loc := w.Location
-				call := &parser.CallNode{Location: loc, Name: omittedArg, Arguments: &parser.ArgumentsNode{Location: loc, Arguments: []parser.Node{
-					&parser.IntegerNode{Location: loc, Value: int64(len(d.Parameters.Requireds) + i)}}}}
-				return &parser.LocalVariableWriteNode{Location: loc, Name: w.Name, NameLoc: w.NameLoc, Value: &parser.IfNode{Location: loc, Predicate: call,
+				return &parser.LocalVariableWriteNode{Location: loc, Name: w.Name, NameLoc: w.NameLoc, Value: &parser.IfNode{Location: loc, Predicate: omittedCall(loc, len(d.Parameters.Requireds)+i),
 					Statements: &parser.StatementsNode{Location: loc, Body: []parser.Node{v}}}}
 			}
 			for len(st.Body) > 1 { // `opts = (positional = false; OPTS)`: a flag, then the value
@@ -145,6 +150,34 @@ func lowerDefaultWrites(n parser.Node) {
 	for _, ch := range n.CompactChildNodes() {
 		lowerDefaultWrites(ch)
 	}
+}
+
+// omittedCall asks whether the call left out argument i.
+func omittedCall(loc parser.Location, i int) parser.Node {
+	return &parser.CallNode{Location: loc, Name: omittedArg, Arguments: &parser.ArgumentsNode{Location: loc, Arguments: []parser.Node{
+		&parser.IntegerNode{Location: loc, Value: int64(i)}}}}
+}
+
+// returnDefault is the return a parameter default always runs, `(return v)` or `nil || (return v)`, and the value left
+// in its place; nil when the default is another.
+func returnDefault(n parser.Node) (*parser.ReturnNode, parser.Node) {
+	if or, ok := n.(*parser.OrNode); ok {
+		switch or.Left.(type) {
+		case *parser.NilNode, *parser.FalseNode:
+			ret, _ := returnDefault(or.Right)
+			return ret, or.Left
+		}
+		return nil, nil
+	}
+	if paren, ok := n.(*parser.ParenthesesNode); ok {
+		if st, ok := paren.Body.(*parser.StatementsNode); ok && len(st.Body) == 1 {
+			n = st.Body[0]
+		}
+	}
+	if ret, ok := n.(*parser.ReturnNode); ok {
+		return ret, &parser.NilNode{Location: ret.Location}
+	}
+	return nil, nil
 }
 
 // prependToBody puts init before d's first statement.

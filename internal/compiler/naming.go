@@ -19,6 +19,17 @@ var opNames = map[string]string{
 
 var suffixWords = map[string]bool{"q": true, "bang": true, "set": true}
 
+// methodGoName is the Go name of a method f defines. `_` + a capital is where generated helpers (`_Clone`, `_Ivars`)
+// and class markers (`_Date`) live, so a program's `def _clone` is `_Clone_u`: `_` + lowercase never comes out of
+// camel-casing (decision 3). The prelude's own `def _to_any` is the helper.
+func methodGoName(f *File, name string) string {
+	g := goMethodName(name)
+	if len(g) > 1 && g[0] == '_' && g[1] != '_' && f != nil && !f.isPrelude() {
+		return g + "_u"
+	}
+	return g
+}
+
 // goMethodName maps a Ruby method name to an exported Go identifier.
 // `end_with?` → EndWithQ, `upcase!` → UpcaseBang, `x=` → XSet, `__write` → __Write.
 func goMethodName(name string) string {

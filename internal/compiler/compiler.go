@@ -278,6 +278,7 @@ type bootFacts struct {
 	evalUnits        map[boot.Loc][]evalUnit               // where an instance_eval boot ran that defined classes: each source and its parsed file, whose load-time statements run at the call (decision 324)
 	runEvals         map[boot.Loc][]evalUnit               // where a run-time instance_eval the trace saw was called: each source, compiled to run there (decision 374)
 	evalClasses      map[*Class]bool                       // classes a run-time string eval defines: constant lookups see them once it has run (decision 324)
+	evalSources      map[boot.Loc][]boot.EvalInfo          // the class_evals boot ran at each site, for a source computed there
 	blockEvalSites   map[*parser.CallNode]bool             // `klass.class_eval do ... end` boot ran: its block is that module's body (decision 204)
 	bootDelegators   map[boot.Loc][]string                 // def_delegators' names boot saw, by call site (decision 204)
 	bootLoadPath     []string                              // $LOAD_PATH as boot left it, nil without a boot (decision 301)
@@ -1062,6 +1063,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.collectSingletonTemplates(ctx)
 	c.collectObjectExtends(ctx)
 	c.placePendingAutoloads()
+	c.lowerProcExecs()
 	if len(c.kept) > 0 {
 		c.errorf(nil, nil, "%d collect errors:\n%s", len(c.kept), strings.Join(c.kept, "\n"))
 	}
@@ -1329,12 +1331,15 @@ func (f *fctx) intOpCode(m *Method, recv expr, args []ast.Expr) (ast.Expr, bool)
 // collects its class_eval before main's turn collects the evals (racc's do_parse, decision 427).
 func (c *Compiler) classEvalSites(m *boot.Manifest) map[boot.Loc]bool {
 	sites := map[boot.Loc]bool{}
+	c.evalSources = map[boot.Loc][]boot.EvalInfo{}
 	if m == nil {
 		return sites
 	}
 	for _, e := range m.Evals {
 		if l, ok := boot.ParseLoc(e.Caller); ok && e.Kind == "class_eval" && e.Self != "" {
-			sites[boot.Loc{File: c.real(l.File), Line: l.Line}] = true
+			at := boot.Loc{File: c.real(l.File), Line: l.Line}
+			sites[at] = true
+			c.evalSources[at] = append(c.evalSources[at], e)
 		}
 	}
 	return sites
@@ -1677,7 +1682,7 @@ func (c *Compiler) loadNestedRequires(ctx context.Context, uf *File) {
 		if !ok {
 			return false, true
 		}
-		if prefix := computedRequire(call); prefix != "" {
+		if prefix := c.computedRequire(uf, call); prefix != "" {
 			c.computedRequires = append(c.computedRequires, computedSite{prefix, call})
 			return false, true
 		}
@@ -1708,10 +1713,18 @@ type computedSite struct {
 	call   *parser.CallNode
 }
 
-// computedRequire is the prefix of `require "roda/plugins/#{name}"`, "" for any other call.
-func computedRequire(n *parser.CallNode) string {
-	if n.Receiver != nil || n.Name != "require" {
+// computedRequire is the prefix of `require "roda/plugins/#{name}"`, or of `require_relative "pool/#{name}"` in a gem
+// as the require name it means, "" for any other call.
+func (c *Compiler) computedRequire(f *File, n *parser.CallNode) string {
+	if n.Receiver != nil || n.Name != "require" && n.Name != "require_relative" {
 		return ""
+	}
+	dir := ""
+	if n.Name == "require_relative" {
+		var ok bool
+		if dir, ok = c.gemRelDir(f); !ok {
+			return ""
+		}
 	}
 	str, ok := firstArg(callArgs(n)).(*parser.InterpolatedStringNode)
 	if !ok || len(str.Parts) == 0 {
@@ -1721,7 +1734,22 @@ func computedRequire(n *parser.CallNode) string {
 	if !ok || !strings.Contains(lit.Unescaped.Value, "/") {
 		return ""
 	}
-	return lit.Unescaped.Value
+	return dir + lit.Unescaped.Value
+}
+
+// gemRelDir is the directory of a gem's file f as a require name spells it: `sequel/`, "" for a gem's lib itself.
+func (c *Compiler) gemRelDir(f *File) (string, bool) {
+	for _, dir := range c.gemDirs {
+		rel, err := filepath.Rel(c.real(dir), filepath.Dir(c.real(f.path)))
+		switch rel = filepath.ToSlash(rel); {
+		case err != nil || rel == ".." || strings.HasPrefix(rel, "../"):
+		case rel == ".":
+			return "", true
+		default:
+			return rel + "/", true
+		}
+	}
+	return "", false
 }
 
 // loadComputedRequires compiles in the files boot loaded under the prefix of a computed require of the gem uf just

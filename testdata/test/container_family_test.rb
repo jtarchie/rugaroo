@@ -151,6 +151,33 @@ module ContainerFamilyTests
     end
   end
 
+  module Label
+    def label = "#{self} #{to_s.size} #{inspect}"
+    def pick(key) = self[key]
+    def many? = size > 1
+    def same?(other) = self == other
+  end
+
+  class Labelled < Hash
+    include Label
+
+    def show = label
+  end
+
+  class Defaulted < Labelled
+    def [](key) = super || :none
+  end
+
+  class ModuleOnFamilyTest < Minitest::Test
+    def test_a_modules_calls_on_self
+      hash = Defaulted.new
+      hash[:a] = 1
+      hash[:b] = 2
+      assert_equal "#{{ a: 1, b: 2 }} 12 #{{ a: 1, b: 2 }}", hash.show
+      assert_equal [1, :none, true, true], [hash.pick(:a), hash.pick(:z), hash.many?, hash.same?(hash.dup)]
+    end
+  end
+
   # An ordinary class whose override answers its parent's self
   class Base
     attr_reader :items

@@ -757,7 +757,7 @@ func (c *Compiler) seqAdapterSig(m *Method, env map[string]Type) (name, params, 
 	it.Params = m.Params[:len(m.Params)-seqDropped(m)]
 	it.calleeDefaults = m.calleeDefaults && slices.ContainsFunc(it.Params, func(p Param) bool { return p.Default != nil }) // the adapter passes the count, its callers do not
 	params, ret = c.sig(&it, env)
-	return goMethodName(m.Name), params, ret
+	return methodGoName(m.File, m.Name), params, ret
 }
 
 // sigMentions reports whether m's parameters, block or return name cls, which

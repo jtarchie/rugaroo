@@ -1,9 +1,11 @@
 package compiler
 
 import (
+	"bytes"
 	"cmp"
 	"fmt"
 	"go/ast"
+	"go/token"
 	"slices"
 	"strings"
 
@@ -93,7 +95,17 @@ func (c *Compiler) emitSynth(m *Method) {
 	if m.Name == "new" {
 		c.labels[meta.Name+"."+m.GoName] = "Class#new"
 	}
+	if m.Name != "new" && c.tempNamed(cls) {
+		name := selX(methodCall(id("self"), "_Desc"), "descTempName")
+		c.decl(c.funcOf("(self *"+meta.Name+")", m.GoName, "", params, ret, ifThen(nil, &ast.BinaryExpr{X: name, Op: token.NEQ, Y: strLit("")}, retX(goCall("String", "", name))), retX(body)), false, "")
+		return
+	}
 	c.decl(c.funcOf("(self *"+meta.Name+")", m.GoName, "", params, ret, retX(body)), true, "")
+}
+
+// tempNamed reports an anonymous class in a program that names set_temporary_name: its name is read at run time.
+func (c *Compiler) tempNamed(cls *Class) bool {
+	return strings.HasPrefix(cls.Display, "#<") && slices.ContainsFunc(c.userFiles, func(uf *File) bool { return bytes.Contains(uf.Src, []byte("set_temporary_name")) })
 }
 
 // classStmt stands in main's statement list for a class/module body's

@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/rugaroo-ruby/go-ruby-prism/parser"
@@ -172,4 +173,67 @@ func textWith(n parser.Node, name, val string) (string, bool) {
 		}
 	}
 	return b.String(), true
+}
+
+// lowerProcExecs turns `instance_exec(&RULES)`, a class body running a constant's `proc do ... end` on its class, into a
+// call of a class method made from the proc's body: the body calls that class's methods, which as a value of its own it
+// has no self to find on (Sequel's DEFAULT_INFLECTIONS_PROC, decision 613). The method keeps the constant's file and
+// scope, so the constants in the body are the ones the proc sees.
+func (c *Compiler) lowerProcExecs() {
+	for _, cs := range c.classStmts {
+		if len(cs.scope) == 0 {
+			continue
+		}
+		if st, ok := cs.Node.(*parser.StatementsNode); ok {
+			for i, n := range st.Body {
+				st.Body[i] = c.lowerProcExec(cs, n)
+			}
+			continue
+		}
+		cs.Node = c.lowerProcExec(cs, cs.Node)
+	}
+}
+
+func (c *Compiler) lowerProcExec(cs *classStmt, n parser.Node) parser.Node {
+	call, ok := n.(*parser.CallNode)
+	if !ok || call.Receiver != nil || call.Name != "instance_exec" || call.Arguments != nil {
+		return n
+	}
+	ba, ok := call.Block.(*parser.BlockArgumentNode)
+	if !ok {
+		return n
+	}
+	_, k := c.lookupConst(cs.file, ba.Expression, cs.scope)
+	if k == nil || len(k.rewrites) > 0 || k.first != nil {
+		return n
+	}
+	pc, ok := k.Value.(*parser.CallNode)
+	if !ok || !procLiteral(pc) || pc.Name != "proc" {
+		return n
+	}
+	b, ok := pc.Block.(*parser.BlockNode)
+	if !ok || b.Parameters != nil || b.Body == nil || anyNode(b.Body, leavesProc) {
+		return n
+	}
+	cls := cs.scope[len(cs.scope)-1]
+	name := "__exec_" + strings.ReplaceAll(k.RubyName, "::", "_")
+	if !slices.ContainsFunc(cls.singletonDefs, func(d singletonDef) bool { return d.node.Name == name }) {
+		def := &parser.DefNode{Location: pc.Location, Name: name, NameLoc: pc.Location, Body: b.Body}
+		cls.singletonDefs = append(cls.singletonDefs, singletonDef{node: def, scope: k.Scope, file: k.File})
+		c.keepNames = append(c.keepNames, name)
+	}
+	run := *call
+	run.Name, run.Block = name, nil
+	return &run
+}
+
+// leavesProc is a node that means something else in a method than in a proc: a jump out, or an outer local.
+func leavesProc(n parser.Node) bool {
+	switch n := n.(type) {
+	case *parser.ReturnNode, *parser.BreakNode, *parser.NextNode, *parser.RedoNode, *parser.YieldNode:
+		return true
+	case *parser.LocalVariableReadNode:
+		return n.Depth > 0
+	}
+	return false
 }

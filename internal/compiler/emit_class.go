@@ -635,8 +635,12 @@ func (c *Compiler) emitCtor(cls *Class) {
 		ps, _ := c.sig(init.M, env)
 		c.labels[cls.ctorName()] = "Class#new"
 		self := ast.NewIdent("self")
+		targ := ""
+		if c.needsIfaceSelf(cls, init.Owner) {
+			targ = "[" + ifaceSelf(cls, init) + "]"
+		}
 		initCall := func(recv ast.Expr) ast.Stmt {
-			return &ast.ExprStmt{X: argsCall(goCall(freeFuncName(init.M), "", recv), c.argNames(init.M))}
+			return &ast.ExprStmt{X: argsCall(goCall(freeFuncName(init.M), targ, recv), c.argNames(init.M))}
 		}
 		if cls.byValue {
 			c.decl(c.funcOf("", cls.ctorName(), "", ps, cls.Name, &ast.DeclStmt{Decl: varDeclOf("self", ast.NewIdent(cls.Name), nil)}, initCall(&ast.UnaryExpr{Op: token.AND, X: self}), retX(self)), false, "")
@@ -665,9 +669,24 @@ func (c *Compiler) emitCtor(cls *Class) {
 	}
 }
 
+// familySigs are the container's methods a module's Self constraint may ask a family class for: every object has them,
+// and the embedded container's Go methods answer.
+func (c *Compiler) familySigs(cls *Class) []*ast.Field {
+	var out []*ast.Field
+	if !cls.family {
+		return nil
+	}
+	for _, m := range [][3]string{{"to_s", "", "String"}, {"inspect", "", "String"}, {"==", "other any", "Boolean"}} {
+		if e := cls.lookup(m[0]); e != nil && cls.containerOwned(e.Owner) {
+			out = append(out, c.ifaceMethod(e.M.GoName, m[1], m[2]))
+		}
+	}
+	return out
+}
+
 // entrySigs are cls's interface methods for its public methods, but those dispatched by type switch.
 func (c *Compiler) entrySigs(cls *Class) []*ast.Field {
-	var out []*ast.Field
+	out := c.familySigs(cls)
 	for _, e := range c.publicEntries(cls) {
 		if cls.metaOf != nil && e.M.Name == "new" {
 			// Subclasses may take different initialize arguments, so `new`

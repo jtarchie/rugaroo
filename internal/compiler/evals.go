@@ -467,3 +467,16 @@ func wrapBigLiterals(src string) string {
 	}
 	return b.String()
 }
+
+// evalDefines reports that every name in args is a method some string eval boot saw defines.
+func (c *Compiler) evalDefines(args []parser.Node) bool {
+	return !slices.ContainsFunc(args, func(a parser.Node) bool {
+		name, ok := symbolName(a)
+		return !ok || !slices.ContainsFunc(c.gemEvalFiles, func(e gemEvalFile) bool {
+			return anyNode(e.file.Root, func(n parser.Node) bool {
+				d, isDef := n.(*parser.DefNode)
+				return isDef && d.Name == name
+			})
+		})
+	})
+}

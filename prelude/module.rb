@@ -132,6 +132,32 @@ class Module < Object
   #: (untyped) -> void
   def __include_at_run(mod) = %x{ rbIncludeAtRun(self, mod) }
 
+  # Run-time visibility of methods a computed module got as it loaded (Sequel's `mod.send(:private, name)`): the method has
+  # the visibility boot saw it end with, so this checks that it is private already and answers its arguments.
+  #: (*untyped) -> untyped
+  def private(*names)
+    names.flatten.each { |n| __private_at_run(__method_sym(n)) }
+    names.size > 1 ? names : names.first
+  end
+
+  #: (Symbol) -> void
+  def __private_at_run(name) = %x{
+    if slices.Contains(rbMethodNames(rbDescOf(self).descMethods, true).s, name) {
+      panic(NewNotImplementedError(Ref(String("rugaroo: " + string(any(self).(ModuleI).Name()) + "#" + string(name) + " is made private at run time, where the traced run left it public (decision 612)"))))
+    }
+  }
+
+  # Run-time extend of a module held in a variable (Sequel's `extend(class_methods)`): the closed world gave the class
+  # every module boot saw it extend, so this checks that it did (decisions 241, 612).
+  #: (*untyped) -> Module
+  def extend(*mods)
+    mods.each { |m| __extend_at_run(m) }
+    self
+  end
+
+  #: (untyped) -> void
+  def __extend_at_run(mod) = %x{ rbExtendAtRun(self, mod) }
+
   # Whether mod is among the modules self includes, its ancestors' too (Homebrew's `cmd_class&.include?(ShellCommand)`).
   #: (untyped) -> bool
   def include?(mod) = %x{
