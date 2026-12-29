@@ -726,7 +726,7 @@ func singletonSelf(n parser.Node) bool {
 	return false
 }
 
-func (c *Compiler) collectSingletonClass(f *File, cls *Class, n *parser.SingletonClassNode, scope []*Class) {
+func (c *Compiler) collectSingletonClass(ctx context.Context, f *File, cls *Class, n *parser.SingletonClassNode, scope []*Class) {
 	if _, ok := n.Expression.(*parser.SelfNode); !ok || cls == nil {
 		target, _ := c.lookupConst(f, n.Expression, scope) // `class << Section`: that class's singleton, from wherever it is opened
 		if target == nil || cls == nil {
@@ -739,8 +739,15 @@ func (c *Compiler) collectSingletonClass(f *File, cls *Class, n *parser.Singleto
 		return
 	}
 	private := false
-	for _, s := range st.Body {
+	for queue := st.Body; len(queue) > 0; {
+		s := queue[0]
+		queue = queue[1:]
 		switch s := s.(type) {
+		case *parser.IfNode, *parser.UnlessNode: // `alias new! new unless method_defined? :new!`: the taken branch, in place, as a class body's
+			queue = append(slices.Clip(c.classBodyBranch(f, s, scope)), queue...)
+		case *parser.ClassVariableWriteNode: // Ruby looks past the singleton class: the variable is the enclosing class's
+			c.scanAnon(ctx, f, s.Value, scope)
+			c.addClassVar(f, scope[len(scope)-1], s, scope)
 		case *parser.DefNode:
 			if s.Receiver != nil {
 				c.errorf(f, s, "a def with a receiver inside `class << self` is not supported")
@@ -753,7 +760,7 @@ func (c *Compiler) collectSingletonClass(f *File, cls *Class, n *parser.Singleto
 		case *parser.CallNode:
 			private = c.collectSingletonCall(f, cls, s, private, scope)
 		case *parser.AliasMethodNode:
-			cls.singletonMisc = append(cls.singletonMisc, singletonMisc{node: s, scope: scope, file: f})
+			cls.singletonMisc = append(cls.singletonMisc, singletonMisc{node: s, scope: scope, file: f, after: len(cls.singletonDefs)})
 		case *parser.ConstantWriteNode: // ponytail: the owner's constant, not the singleton class's; lexical lookup from its defs is the same
 			c.addConst(f, s, s.Name, scope)
 		default:

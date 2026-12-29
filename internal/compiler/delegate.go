@@ -23,6 +23,10 @@ func (c *Compiler) delegateClassSuper(ctx context.Context, f *File, call *parser
 		c.errorf(f, args[0], "DelegateClass takes a class constant")
 	}
 	target := f.text(args[0].GetLocation())
+	typ := target
+	if tc, _ := c.lookupConst(f, args[0], scope); tc != nil && len(tc.TypeParams) > 0 { // DelegateClass(Array): nothing names its elements
+		typ += "[" + strings.TrimSuffix(strings.Repeat("untyped, ", len(tc.TypeParams)), ", ") + "]"
+	}
 	name := "DelegateClass_" + strings.ReplaceAll(strings.TrimPrefix(target, "::"), "::", "_")
 	if c.classes[qualify(scope, name)] == nil {
 		line := f.line(call.Location.StartOffset)
@@ -49,7 +53,7 @@ func (c *Compiler) delegateClassSuper(ctx context.Context, f *File, call *parser
   #: (untyped) -> bool
   def ==(other) = other.equal?(self) || __getobj__ == other
 end
-`, name, target)
+`, name, typ)
 		const label = "internal error: generated DelegateClass does not parse"
 		sf := c.synthFile(ctx, f, call, label, src, synthOpt{Origin: originSource, Pad: line - 1, NoPath: true})
 		cn, ok := sf.Root.Statements.Body[0].(*parser.ClassNode)

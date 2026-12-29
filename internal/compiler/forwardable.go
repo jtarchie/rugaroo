@@ -405,3 +405,13 @@ func (c *Compiler) delegateConst(f *File, n *parser.CallNode, acc string) Type {
 	c.errorf(f, n, "%s: uninitialized constant %s", n.Name, acc)
 	return nil
 }
+
+// ownForwardable reports a Forwardable call's name the class defines itself (`def self.delegate`, Sinatra::Delegator),
+// which wins over the macro.
+func (c *Compiler) ownForwardable(f *File, cls *Class, name string) bool {
+	switch name {
+	case "delegate", "def_delegator", "def_delegators":
+		return !f.isPrelude() && c.hasClassMethod(cls, name)
+	}
+	return false
+}

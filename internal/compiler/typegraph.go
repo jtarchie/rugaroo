@@ -1921,7 +1921,13 @@ func (g *typeGraph) super(m *Method, n parser.Node, args []Type) (t Type) {
 		if m.Name == "initialize" {
 			return TNil{}
 		}
+		if m.isClassNew() {
+			return g.superNew(m, n, args)
+		}
 		return g.gap(n)
+	}
+	if isSynthNew(e) && m.isClassNew() {
+		return g.superNew(m, n, args)
 	}
 	if e.M.File != nil && !e.M.File.isPrelude() && e.M.Kind == kindDef && e.M.Node != nil {
 		g.flowArgs(e.M, args, false)
@@ -1934,6 +1940,29 @@ func (g *typeGraph) super(m *Method, n parser.Node, args []Type) (t Type) {
 		return e.M.Ret
 	}
 	return TAny{}
+}
+
+// superNew is super into Class#new (fctx.superNew): its arguments reach the initialize of each class self may be.
+func (g *typeGraph) superNew(m *Method, n parser.Node, args []Type) Type {
+	call := &parser.CallNode{Location: n.GetLocation(), Name: "new"}
+	switch s := n.(type) {
+	case *parser.SuperNode:
+		call.Arguments = s.Arguments
+	case *parser.ForwardingSuperNode:
+		an := &parser.ArgumentsNode{Location: s.Location}
+		for _, p := range m.Params {
+			if !p.Keyword && !p.KwRest && !p.Rest && !strings.HasPrefix(p.Name, "&") {
+				an.Arguments = append(an.Arguments, &parser.LocalVariableReadNode{Name: p.Name, Location: s.Location})
+			}
+		}
+		call.Arguments = an
+	}
+	family := []*Class{m.Owner.metaOf}
+	for i := 0; i < len(family); i++ {
+		g.construct(m, family[i], call, args)
+		family = append(family, family[i].Subclasses...)
+	}
+	return TClass{C: m.Owner.metaOf}
 }
 
 // attrUpdate is `recv.name op= value`: a read, the operator, a write.

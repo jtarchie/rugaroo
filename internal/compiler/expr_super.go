@@ -104,6 +104,9 @@ func (f *fctx) genSuper(n parser.Node, args *parser.ArgumentsNode, forwarding bo
 	if e == nil {
 		return f.superNoParent(n, args, forwarding)
 	}
+	if isSynthNew(e) && f.owner.metaOf != nil { // Class#new under a parent's synthesized one (elftools' ELFStruct.new)
+		return f.superNew(n, f.superArgs(n, args, forwarding))
+	}
 	if e.Owner.GoType != "" {
 		if r, ok := f.superValueInit(n, args, forwarding); ok && f.m.Name == "initialize" {
 			return r
@@ -136,9 +139,6 @@ func (f *fctx) genSuper(n parser.Node, args *parser.ArgumentsNode, forwarding bo
 		} else {
 			codes = append(codes, blk)
 		}
-	}
-	if isSynthNew(e) && f.owner.metaOf != nil {
-		return f.superSynthNew(e, codes, subst(e.M.Ret, env))
 	}
 	return withNode(f.superModuleCall(e, codes), subst(e.M.Ret, env))
 }
@@ -188,52 +188,11 @@ func (f *fctx) superNoParent(n parser.Node, args *parser.ArgumentsNode, forwardi
 		}
 		return expr{x: goCall("panic", "", goCall("rbNoMethodArgs", "", goCall("string", "", sym), goExpr(f.selfCode), arr)), typ: TVoid{}, stmt: true, noreturn: true}
 	}
-	if f.m.Name == "new" && f.owner != nil && f.owner.metaOf != nil && len(f.owner.metaOf.Subclasses) == 0 {
-		// a class's own `def self.new(...)` ending in super (rubocop's Team.new): Class#new, the object through
-		// initialize. ponytail: a class with subclasses still errors, since self may be one of them (decision 444)
-		return f.genNew(n, f.owner.metaOf, f.superArgs(n, args, forwarding), nil, nil, nil)
+	if f.m.isClassNew() {
+		return f.superNew(n, f.superArgs(n, args, forwarding))
 	}
 	f.errorf(n, "super: no parent method %s", f.m.Name)
 	return expr{}
-}
-
-// superSynthNew is `super` from a class's own `def self.new` into Class#new (elftools' ELFStruct.new): it makes an
-// object of the class self is, which only the run time knows, so a switch over the class objects that share the
-// constructor picks its Go constructor.
-func (f *fctx) superSynthNew(e *entry, codes []ast.Expr, ret Type) expr {
-	base := e.M.Owner.metaOf
-	init := base.lookup("initialize")
-	args := make([]ast.Expr, len(codes))
-	spread := false
-	for i, c := range codes {
-		t := f.newTmp()
-		args[i] = id(t)
-		if l, ok := c.(*ast.Ident); ok && strings.HasSuffix(l.Name, "...") { // a splat's slice, spread at the call
-			spread = true
-			c = goIdentOr(strings.TrimSuffix(l.Name, "..."))
-		}
-		f.define(goExpr(t), c)
-	}
-	rt := f.c.goType(ret)
-	sw := f.newTmp()
-	f.varDecl(sw, rt, nil)
-	f.openTypeSwitch("", goCall("any", "", goExpr(f.selfCode)))
-	family := []*Class{base}
-	for i := 0; i < len(family); i++ {
-		family = append(family, family[i].Subclasses...)
-	}
-	for _, k := range family {
-		ki := k.lookup("initialize")
-		if k.meta == nil || !k.isStruct() || k.isTemplate() || k.isPerRun || (ki == nil) != (init == nil) || ki != nil && ki.M != init.M {
-			continue
-		}
-		f.caseClause(&ast.StarExpr{X: ast.NewIdent(k.meta.Name)})
-		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(sw)}, Tok: token.ASSIGN, Rhs: []ast.Expr{ctorCall(k.ctorName(), args, spread)}})
-	}
-	f.caseClause(nil)
-	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(sw)}, Tok: token.ASSIGN, Rhs: []ast.Expr{ctorCall(base.ctorName(), args, spread)}})
-	f.closeBlock()
-	return expr{x: goExpr(sw), typ: ret}
 }
 
 // superBlock is the block `super` passes to m (decision 223): its own literal, else the current method's block, which
@@ -412,10 +371,62 @@ func (f *fctx) superCountOverload(e *entry, sargs []parser.Node) *entry {
 	return e
 }
 
-// ctorCall is name(args), the last spread when spread.
-func ctorCall(name string, args []ast.Expr, spread bool) *ast.CallExpr {
-	if spread {
-		return spreadCall(ast.NewIdent(name), args...)
+// isClassNew: a class's own `def self.new`, or an alias of Class#new, whose super is Class#new.
+func (m *Method) isClassNew() bool {
+	return m.Owner != nil && m.Owner.metaOf != nil && (m.Name == "new" || m.aliasOf == "new")
+}
+
+// superNew is super into Class#new: a new object of the class self is, which only the run time knows, through that
+// class's own initialize. A class with no subclass is its own constructor.
+func (f *fctx) superNew(n parser.Node, args []parser.Node) expr {
+	base := f.owner.metaOf
+	block := f.superNewBlock(n)
+	family := []*Class{base}
+	for i := 0; i < len(family); i++ {
+		family = append(family, family[i].Subclasses...)
 	}
-	return callOf(ast.NewIdent(name), args...)
+	perRun := slices.ContainsFunc(family, func(k *Class) bool { return k.isPerRun })
+	if len(family) == 1 && !perRun {
+		return f.genNew(n, base, args, nil, nil, block)
+	}
+	ret := TClass{C: base}
+	out, cls := f.newTmp(), ""
+	f.varDecl(out, f.c.goType(ret), nil)
+	if perRun {
+		cls = f.newTmp()
+	}
+	f.openTypeSwitch(cls, goCall("any", "", goExpr(f.selfCode)))
+	for _, k := range family {
+		if k.meta == nil || !k.isStruct() || k.isTemplate() {
+			continue
+		}
+		f.caseClause(&ast.StarExpr{X: ast.NewIdent(k.meta.Name)})
+		obj := f.genNew(n, k, args, nil, nil, block)
+		if call, ok := obj.x.(*ast.CallExpr); ok && k.isPerRun { // the object remembers the class object it came from (decision 259)
+			obj = withNode(callOf(ast.NewIdent("New"+k.Name+"In"), slices.Insert(slices.Clone(call.Args), 0, ast.Expr(ast.NewIdent(cls)))...), obj.typ)
+		}
+		f.assignTo(goExpr(out), f.coerce(n, obj, ret))
+	}
+	f.caseClause(nil) // a generic class's object: never a nil in its place
+	f.exprStmt(goCall("panic", "", goCall("NewNotImplementedError", "", goCall("Ref", "", goCall("String", "", strLit("rugaroo: super into Class#new for a generic subclass"))))))
+	f.closeBlock()
+	return expr{x: goExpr(out), typ: ret}
+}
+
+// superNewBlock is the block super passes on to initialize: its own, else the method's.
+func (f *fctx) superNewBlock(n parser.Node) parser.Node {
+	switch s := n.(type) {
+	case *parser.SuperNode:
+		if s.Block != nil {
+			return s.Block
+		}
+	case *parser.ForwardingSuperNode:
+		if s.Block != nil {
+			return s.Block
+		}
+	}
+	if f.m.BlockParam != "" {
+		return &parser.BlockArgumentNode{Location: n.GetLocation(), Expression: &parser.LocalVariableReadNode{Location: n.GetLocation(), Name: f.m.BlockParam}}
+	}
+	return nil
 }

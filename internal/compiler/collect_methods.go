@@ -152,6 +152,10 @@ func (c *Compiler) addMethod(f *File, cls *Class, n *parser.DefNode, private boo
 		c.addConstSingletonDef(f, n, r, scope)
 		return
 	}
+	if r, ok := n.Receiver.(*parser.ClassVariableReadNode); ok && cls != nil && !f.isPrelude() && cls.cvars[r.Name] != nil {
+		c.addObjectSingletonDef(f, n, cls.cvars[r.Name], r.Name, "Cv_"+strings.TrimPrefix(r.Name, "@@"), scope)
+		return
+	}
 	if n.Receiver != nil && !f.isPrelude() {
 		if _, self := n.Receiver.(*parser.SelfNode); !self {
 			if target, _ := c.lookupConst(f, n.Receiver, scope); target != nil { // `def BasePrimitive.bit_aligned`: that class's method
@@ -567,12 +571,17 @@ func (c *Compiler) defParams(m *Method, ps *parser.ParametersNode) (names []stri
 // addConstSingletonDef is `X = K.new(...)` then `def X.m`: X's singleton class becomes a hidden subclass of K holding
 // m, and X is built from it (ponytail: X.class names the subclass; give it K's name if a program prints it).
 func (c *Compiler) addConstSingletonDef(f *File, n *parser.DefNode, r *parser.ConstantReadNode, scope []*Class) {
-	k := c.consts[qualify(scope, r.Name)]
+	c.addObjectSingletonDef(f, n, c.consts[qualify(scope, r.Name)], r.Name, r.Name, scope)
+}
+
+// addObjectSingletonDef is addConstSingletonDef for the object k holds, a constant's or a class variable's (`def
+// @@eats_errors.puts(*) end`), written name in the source; prefix names the hidden class.
+func (c *Compiler) addObjectSingletonDef(f *File, n *parser.DefNode, k *Const, name, prefix string, scope []*Class) {
 	call, ok := k.Value.(*parser.CallNode)
 	if !ok || call.Receiver == nil {
-		c.errorf(f, n, "def %s.%s: rugaroo gives a singleton method only to a constant built by `Klass.new(...)` or `Klass[...]`", r.Name, n.Name)
+		c.errorf(f, n, "def %s.%s: rugaroo gives a singleton method only to a constant or class variable built by `Klass.new(...)` or `Klass[...]`", name, n.Name)
 	}
-	subName := r.Name + "__Singleton"
+	subName := prefix + "__Singleton"
 	sub := c.classes[qualify(scope, subName)]
 	if sub == nil {
 		sub = c.declareClass(f, qualify(scope, subName), f.line(n.Location.StartOffset), false)
@@ -626,8 +635,9 @@ func singletonAlias(n *parser.CallNode) *parser.CallNode {
 
 // aliasNewReq is a class's `alias_method :x, :new` waiting for its synthesized new.
 type aliasNewReq struct {
-	d singletonMisc
-	m *Class
+	d    singletonMisc
+	m    *Class
+	name string // of an `alias name new`, or one the class's own `def new` follows; else "" (aliasNew)
 }
 
 // applyAliasNews makes each queued alias of a synthesized new (decision 253).
@@ -635,6 +645,10 @@ func (c *Compiler) applyAliasNews(ctx context.Context) {
 	for len(c.aliasNews) > 0 {
 		r := c.aliasNews[0]
 		c.aliasNews = c.aliasNews[1:]
+		if r.name != "" {
+			c.aliasClassNew(ctx, r)
+			continue
+		}
 		c.aliasNew(ctx, r.d, r.m, r.d.node.(*parser.CallNode)) //nolint:forcetypeassert // queued from a CallNode
 	}
 }
@@ -784,4 +798,29 @@ func fixedArity(n *parser.DefNode) int {
 		}
 	}
 	return len(ps.Requireds)
+}
+
+// aliasClassNew is a class's `alias new! new` where new is Class#new, which has no def to copy: a def with initialize's
+// own parameters and `#:`, whose super, under the name it aliases, is Class#new (superNew).
+func (c *Compiler) aliasClassNew(ctx context.Context, r aliasNewReq) {
+	params, call, sig := "*args, &block", "super(*args, &block)", ""
+	if init := r.m.metaOf.lookup("initialize"); init == nil || init.M.Node == nil || init.M.Node.Parameters == nil {
+		params, call = "", "super()"
+	} else if ps := init.M.Node.Parameters; len(ps.Optionals) == 0 && ps.Rest == nil && ps.KeywordRest == nil && requiredKeywords(ps) {
+		// ponytail: a default's expression would read initialize's scope, so those take the rest form
+		params, call = init.M.File.text(ps.Location), "super"
+		if t := init.M.sigText; strings.HasSuffix(t, "-> void") {
+			sig = strings.TrimSuffix(t, "void") + r.m.metaOf.RubyName
+		}
+	}
+	c.addForwarderSig(ctx, pendingAlias{f: r.d.file, cls: r.m, n: r.d.node, newName: r.name, oldName: "new"}, sig, "("+params+") = "+call)
+	r.m.Methods[r.name].aliasOf = "new"
+}
+
+// requiredKeywords reports parameters whose keywords, if any, all lack a default.
+func requiredKeywords(ps *parser.ParametersNode) bool {
+	return !slices.ContainsFunc(ps.Keywords, func(k parser.Node) bool {
+		_, req := k.(*parser.RequiredKeywordParameterNode)
+		return !req
+	})
 }

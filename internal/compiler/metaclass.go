@@ -50,13 +50,45 @@ func (c *Compiler) metaFor(cls *Class) *Class {
 	cls.meta = m
 	sup.Subclasses = append(sup.Subclasses, m)
 	c.classList = append(c.classList, m)
-	for _, d := range cls.singletonDefs {
+	c.applySingletonDefs(cls, m)
+	synth := []string{"name", "to_s", "inspect"}
+	if cls.isStruct() && !cls.universal && m.Methods["new"] == nil {
+		synth = append(synth, "new")
+	}
+	for _, name := range synth {
+		if m.Methods[name] != nil || inheritsUserDef(sup, name) {
+			continue
+		}
+		sm := &Method{Name: name, GoName: goMethodName(name), Owner: m, Kind: kindSynth, srcPos: srcPos{cls.File, cls.Line}, Private: name == "new" && cls.privateNew}
+		m.Methods[name] = sm
+		m.MethodList = append(m.MethodList, sm)
+	}
+	return m
+}
+
+// applySingletonDefs gives cls's metaclass m its class methods, then the attrs and aliases of its `class << self` bodies.
+func (c *Compiler) applySingletonDefs(cls, m *Class) {
+	applied := make([]bool, len(cls.singletonMisc))
+	for i, d := range cls.singletonDefs {
+		for j, a := range cls.singletonMisc { // an alias keeps the method there was: before a def below it redefines the old name
+			if nn, on, ok := singletonAliasNames(a.node); ok && !applied[j] && a.after <= i && on == d.node.Name {
+				applied[j] = true
+				c.addSingletonAlias(m, a, nn, on)
+			}
+		}
 		c.addDef(d.file, m, d.node, d.private, d.scope)
 	}
 	var ofSynth []singletonMisc // `alias_method :[], :new`: after the synthesized new it names (decision 253)
-	for _, d := range cls.singletonMisc {
+	for i, d := range cls.singletonMisc {
+		if applied[i] {
+			continue
+		}
 		switch n := d.node.(type) {
 		case *parser.AliasMethodNode:
+			if nn, on, ok := singletonAliasNames(n); ok {
+				c.addSingletonAlias(m, d, nn, on)
+				continue
+			}
 			c.addAlias(d.file, m, n, n.NewName, n.OldName)
 		case *parser.CallNode:
 			if args := callArgs(n); n.Name == "alias_method" {
@@ -76,19 +108,6 @@ func (c *Compiler) metaFor(cls *Class) *Class {
 	for _, d := range ofSynth { // applied by link once the synthesized new exists (applyAliasNews)
 		c.aliasNews = append(c.aliasNews, aliasNewReq{d: d, m: m})
 	}
-	synth := []string{"name", "to_s", "inspect"}
-	if cls.isStruct() && !cls.universal && m.Methods["new"] == nil {
-		synth = append(synth, "new")
-	}
-	for _, name := range synth {
-		if m.Methods[name] != nil || inheritsUserDef(sup, name) {
-			continue
-		}
-		sm := &Method{Name: name, GoName: goMethodName(name), Owner: m, Kind: kindSynth, srcPos: srcPos{cls.File, cls.Line}, Private: name == "new" && cls.privateNew}
-		m.Methods[name] = sm
-		m.MethodList = append(m.MethodList, sm)
-	}
-	return m
 }
 
 // inheritsUserDef: a user-defined class-level name/to_s/inspect wins over a subclass's generated one.
@@ -225,4 +244,33 @@ func (f *fctx) descendantRet(cls *Class, name string) Type {
 		return nil
 	}
 	return out
+}
+
+// singletonAliasNames is a `class << self` body's `alias new old` or `alias_method :new, :old`.
+func singletonAliasNames(n parser.Node) (newName, oldName string, ok bool) {
+	var a, b parser.Node
+	switch n := n.(type) {
+	case *parser.AliasMethodNode:
+		a, b = n.NewName, n.OldName
+	case *parser.CallNode:
+		args := callArgs(n)
+		if n.Name != "alias_method" || len(args) != 2 {
+			return "", "", false
+		}
+		a, b = args[0], args[1]
+	default:
+		return "", "", false
+	}
+	newName, ok = symbolName(a)
+	oldName, ok2 := symbolName(b)
+	return newName, oldName, ok && ok2
+}
+
+// addSingletonAlias aliases the class method m has now, an ancestor's (linkAliases), or Class#new (aliasClassNew).
+func (c *Compiler) addSingletonAlias(m *Class, d singletonMisc, newName, oldName string) {
+	if oldName == "new" && m.Methods["new"] == nil && !inheritsUserDef(m.Super, "new") {
+		c.aliasNews = append(c.aliasNews, aliasNewReq{d: d, m: m, name: newName})
+		return
+	}
+	c.addAliasNamed(d.file, m, d.node, newName, oldName)
 }
