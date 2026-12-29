@@ -8,7 +8,7 @@ import (
 )
 
 // collect declares the classes, modules, methods and constants of f's top-level statements (the first pass over a file).
-func (c *Compiler) collect(ctx context.Context, f *File) {
+func (c *Compiler) collect(ctx context.Context, f *File) { //nolint:gocognit // one case per kind of top-level statement
 	if c.gemFile(f) {
 		if lenientBlockParams(f) {
 			c.procBlocks = true
