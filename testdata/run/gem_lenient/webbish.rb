@@ -1,5 +1,5 @@
 # Sinatra::Base's `class << self`: guards only the load can answer, a class variable, Class#new kept under another name
-# before the class's own new, and a module's own `delegate` that defines methods (decision 598).
+# before the class's own new, and a module's own `delegate` that defines methods (decision 602).
 module Webbish
   class Wrapper
     attr_reader :app

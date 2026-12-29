@@ -7894,7 +7894,7 @@ module ObjectTests
     end
   end
 
-  # what a `class << self` body may hold, and Class#new under another name (decision 598)
+  # what a `class << self` body may hold, and Class#new under another name (decision 602)
   class SsGuards
     class << self
       @@seen = [] #: Array[String]
