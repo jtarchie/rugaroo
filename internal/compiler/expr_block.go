@@ -708,7 +708,7 @@ func (f *fctx) genClosure(n parser.Node, block parser.Node, sig *BlockSig, env m
 			if code, ok := f.objectBlockArg(n, b, sig, env, self); ok {
 				return code
 			}
-			return f.genClosure(n, f.blockArgBlock(b, len(params)), sig, env)
+			return f.genClosure(n, f.blockArgBlock(b, f.methodRefArity(b, params, sig.Rest)), sig, env)
 		}
 		if untypedRest(params, sig.Rest) && self == nil { // `super(&:<=)` into a gem's untyped &block
 			return goExpr(f.symbolProcAny(sym.Unescaped.Value))

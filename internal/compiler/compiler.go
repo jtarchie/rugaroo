@@ -265,6 +265,7 @@ type bootFacts struct {
 	bootBranches     map[branchKey]boot.BranchInfo         // each if/unless boot ran, by where it starts (decision 201)
 	branchReads      map[string]string                     // options.branchReads
 	bootConstClasses map[string]string                     // constant -> the class boot saw it name (decision 203)
+	gemEvalFiles     []gemEvalFile                         // the string class_evals of gem files, with the module each ran on
 	evalSites        map[boot.Loc]bool                     // where each string eval boot compiled is: a no-op (decision 204)
 	evalUnits        map[boot.Loc][]evalUnit               // where an instance_eval boot ran that defined classes: each source and its parsed file, whose load-time statements run at the call (decision 324)
 	runEvals         map[boot.Loc][]evalUnit               // where a run-time instance_eval the trace saw was called: each source, compiled to run there (decision 374)
@@ -353,6 +354,7 @@ type tableState struct {
 	dynHitKeys          []string            // the same, by id
 	fastOps, fastOpsOut map[string]bool     // decision 535: the Integer fast-path helpers sites call ("< I"), and those written
 	dynHitsOut          bool                // the counters and their table are emitted (emitNext's last round)
+	procBlocks          bool                // a gem's proc or lambda literal takes `&blk` (decision 604)
 	procsOut            bool                // rbIsProc/rbDyn_procCall emitted, after every other table (emitProcTables)
 	procsAt             int                 // len(keptProcs()) then
 	optConv             map[string]bool     // class T?s bound to a method type parameter: rbOptClassFrom's cases (decision 295)
@@ -1033,6 +1035,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 		c.userFiles = append(c.userFiles, uf)
 		c.collectLazy(ctx, path, uf)
 	}
+	c.collectGemEvals(ctx, opts)
 	for _, uf := range c.userFiles {
 		c.keepGoing(func() { c.collectERB(ctx, uf) }) // templates need every constant collected (decision 111)
 	}

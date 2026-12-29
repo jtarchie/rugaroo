@@ -89,7 +89,7 @@ func (c *Compiler) emitIvarList(cls *Class) {
 		}
 		body := []ast.Stmt{&ast.ExprStmt{X: call}}
 		if field, mask := ivarBit("self", iv); field != "" {
-			body = append(body, &ast.AssignStmt{Lhs: []ast.Expr{goExpr(field)}, Tok: token.OR_ASSIGN, Rhs: []ast.Expr{goExpr(mask)}})
+			body = append(body, ivarBitStmt("OrUint64", field, mask))
 		}
 		arms = append(arms, &ast.CaseClause{List: []ast.Expr{name}, Body: body})
 	}
@@ -106,7 +106,7 @@ func (c *Compiler) emitIvarDel(cls *Class) {
 		if field, mask := ivarBit("self", iv); field != "" && iv.Owner.ivarAsked { // a bit kept for decision 585 alone: no remove_instance_variable reaches it
 			arms = append(arms, &ast.CaseClause{List: []ast.Expr{strLit(iv.Name)}, Body: []ast.Stmt{
 				&ast.ExprStmt{X: goCall("rbIvarClear", "", &ast.UnaryExpr{Op: token.AND, X: ivarPathX(ast.NewIdent("self"), iv)})},
-				&ast.AssignStmt{Lhs: []ast.Expr{goExpr(field)}, Tok: token.AND_NOT_ASSIGN, Rhs: []ast.Expr{goExpr(mask)}},
+				ivarBitStmt("AndUint64", field, "^uint64("+mask+")"),
 			}})
 		}
 	}

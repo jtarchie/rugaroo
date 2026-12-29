@@ -268,7 +268,7 @@ func (c *Compiler) emitMethod1(m *Method) {
 		}
 		var mark []ast.Stmt
 		if field, mask := ivarBit("self", iv); field != "" {
-			mark = []ast.Stmt{&ast.AssignStmt{Lhs: []ast.Expr{goExpr(field)}, Tok: token.OR_ASSIGN, Rhs: []ast.Expr{goExpr(mask)}}}
+			mark = []ast.Stmt{ivarBitStmt("OrUint64", field, mask)}
 		}
 		writer := func(oneLine bool, body ...ast.Stmt) {
 			c.decl(funcOf("(self *"+cls.Name+")", m.GoName, "", "v "+c.goType(m.Params[0].Type), "", append(body, mark...)...), oneLine, "")

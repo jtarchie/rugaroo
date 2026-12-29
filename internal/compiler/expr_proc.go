@@ -21,6 +21,17 @@ func (f *fctx) genLambda(n, block, params parser.Node, expected Type) expr {
 		expected = o.Elem
 	}
 	var src lambdaSrc
+	if u, ok := expected.(TUnion); ok { // the one Proc type among the members (Logger#formatter=)
+		var procs []Type
+		for _, m := range u.Members {
+			if mt, ok := m.(TFunc); ok && mt.Proc {
+				procs = append(procs, m)
+			}
+		}
+		if len(procs) == 1 {
+			expected = procs[0]
+		}
+	}
 	if ft, ok := expected.(TFunc); ok && ft.Proc {
 		sig = &BlockSig{Params: ft.Params, Ret: ft.Ret, Rest: ft.Rest}
 		if names := f.blockParamList(params); ft.Rest && (len(names) != len(ft.Params) || !names.hasRest()) && !isProcLiteral(n, ft) {

@@ -59,6 +59,10 @@ func CompileWithGemDirs(ctx context.Context, preludeFS, gemSigs fs.FS, sources [
 	if len(all) == 0 {
 		return CompileFilesWithWarnings(ctx, preludeFS, sources, loadPath...)
 	}
+	all, err = portedGemDirs(preludeFS, all)
+	if err != nil {
+		return nil, nil, err
+	}
 	return CompileWithBoot(ctx, preludeFS, gemSigs, sources, all, loadPath...)
 }
 

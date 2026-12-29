@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"go/ast"
@@ -260,6 +261,9 @@ type requireScan struct {
 func (sc *requireScan) walk(f *File) {
 	if f.data != nil {
 		sc.lib("stringio")
+	}
+	if bytes.Contains(f.Src, []byte("Gem::Version")) { // MRI loads RubyGems itself, unasked
+		sc.lib("rubygems")
 	}
 	prev := sc.top // a require inside a method that names a file walks it: the caller's position is restored after
 	sc.top = true

@@ -25,6 +25,31 @@ func (c *Compiler) collectBootEvals(ctx context.Context, evals []boot.EvalInfo) 
 	}
 }
 
+// gemEvalFile is a gem's string class_eval, collected into target.
+type gemEvalFile struct {
+	file   *File
+	target *Class
+}
+
+// collectGemEvals compiles the string class_evals a required gem ran as it loaded (sidekiq's define_class_attribute), once
+// its modules are collected; a traced run (mainLast) collects every eval itself.
+func (c *Compiler) collectGemEvals(ctx context.Context, opts *options) {
+	if opts.boot != nil && !opts.mainLast {
+		c.collectBootEvals(ctx, c.gemEvals(opts.boot.Evals))
+	}
+}
+
+// gemEvals are the string evals gem files ran on a named module.
+func (c *Compiler) gemEvals(evals []boot.EvalInfo) []boot.EvalInfo {
+	var out []boot.EvalInfo
+	for _, e := range evals {
+		if f, _ := c.callerFile(e.Caller); f != nil && c.gemFile(f) && e.Kind == "class_eval" && c.classes[e.Self] != nil {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 // callerFile is the compiled file and line of a boot "path:line", or nil.
 func (c *Compiler) callerFile(loc string) (*File, int) {
 	l, ok := boot.ParseLoc(loc)
@@ -81,6 +106,9 @@ func (c *Compiler) collectBootEval(ctx context.Context, e boot.EvalInfo) {
 	switch {
 	case e.Kind == "class_eval" && target != nil:
 		c.noteEvalUnit(site, e.Source, sf)
+		if c.gemFile(f) {
+			c.gemEvalFiles = append(c.gemEvalFiles, gemEvalFile{file: sf, target: target})
+		}
 		c.collectBody(ctx, sf, target, sf.Root.Statements, c.lexicalOf(target), true)
 		c.markEvalClasses(f, ln, sf)
 	case e.Kind == "instance_eval" && target != nil:

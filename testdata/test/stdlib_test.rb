@@ -2880,6 +2880,78 @@ module StdlibTests
     end
   end
 
+  # RubyGems' version class, which every Ruby program has without a require (decision 603).
+  class GemVersionTest < Minitest::Test
+    #: (String) -> Gem::Version
+    def v(text) = Gem::Version.new(text)
+
+    def test_compare
+      assert_operator v("3.2.0"), :<, v("3.10")
+      assert_equal v("1.0"), v("1")
+      assert_equal(-1, v("1.0.a") <=> v("1.0"))
+      assert_equal(-1, v("1.0.b2") <=> v("1.0.b10"))
+      assert_equal "1.10", %w[1.10 1.2 1.a 0.9].map { |s| v(s) }.max.to_s
+      assert_operator v("1"), :>, "0.5"
+    end
+
+    def test_parts
+      assert_equal [7, 2, 4], v("7.2.4").segments
+      assert_equal "1.0.pre.rc1", v("1.0-rc1").to_s
+      assert_equal "1.3", v("1.2.3").bump.to_s
+      assert_equal "1.0", v("1.0.rc1").release.to_s
+      assert_predicate v("1.0.rc1"), :prerelease?
+      assert_equal "#<Gem::Version \"2.1\">", v("2.1").inspect
+    end
+
+    def test_equality_and_validity
+      refute v("1.0").eql?(v("1"))
+      assert v("1.0").hash == v("1").hash # the numbers are not MRI's
+      assert_equal "2", Gem::Version.create("2").to_s
+      refute Gem::Version.correct?("junk!")
+      e = assert_raises(ArgumentError) { v("junk!") }
+      assert_equal "Malformed version number string junk!", e.message
+    end
+  end
+
+  class ThreadPriorityTest < Minitest::Test
+    def test_priority
+      t = Thread.new { 1 }
+      assert_equal 0, t.priority
+      t.priority = -1
+      assert_equal(-1, t.priority)
+      t.priority = 9
+      assert_equal 3, t.priority
+      t.join
+    end
+
+    def test_ruby_description
+      assert RUBY_DESCRIPTION.start_with?("ruby 4.")
+    end
+  end
+
+  # Logger's own formatter, subclassed and set (decision 603).
+  class LoggerFormatterTest < Minitest::Test
+    class Short < Logger::Formatter
+      #: (String, Time, String?, untyped) -> String
+      def call(severity, _time, program, message) = "#{severity[0]} #{program.inspect} #{message}\n"
+    end
+
+    def test_formatter_object
+      out = StringIO.new
+      log = Logger.new(out, level: Logger::INFO, progname: "app", formatter: Short.new)
+      log.debug("hidden")
+      log.info("shown")
+      log.formatter = ->(severity, _time, _program, message) { "#{severity}=#{message}\n" }
+      log.warn("lambda")
+      assert_equal "I \"app\" shown\nWARN=lambda\n", out.string
+    end
+
+    def test_default_formatter
+      line = Logger::Formatter.new.call("INFO", Time.at(0).utc, "prog", "hi").sub(/#\d+/, "#pid")
+      assert_match(/\AI, \[1970-01-01T00:00:00\.000000 #pid\]  INFO -- prog: hi\n\z/, line)
+    end
+  end
+
   # a Delegator subclass keeps its object through its own __setobj__; IPAddr#to_string writes every group out
   class DelegatorIPAddrLoggerTest < Minitest::Test
     def test_delegator_subclass

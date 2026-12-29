@@ -10,7 +10,10 @@ import (
 // collect declares the classes, modules, methods and constants of f's top-level statements (the first pass over a file).
 func (c *Compiler) collect(ctx context.Context, f *File) {
 	if c.gemFile(f) {
-		lenientBlockParams(f)
+		if lenientBlockParams(f) {
+			c.procBlocks = true
+			c.goType(TFunc{Params: []Type{TAny{}}, Rest: true, Ret: TAny{}, Proc: true}) // the block's own type, for rbDyn_procCall's table
+		}
 	}
 	queue := f.Root.Statements.Body
 	locals := map[string]bool{} // the top level's, so far

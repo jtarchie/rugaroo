@@ -55,7 +55,9 @@ func (f *fctx) gemDynShortcut(n parser.Node, recv expr, name string, args []pars
 		// Array's own blockless form over its elements (decision 444)
 		f.c.dynEach = true
 		elems := expr{x: goCall("rbElemsAny", "", f.coerceX(n, recv, TAny{})), typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
-		return f.genMethodCall(n, elems, name, args, nil), true
+		// an untyped count (sidekiq's `args.each_slice(batch_size)`) as an Integer: left untyped, the call comes back here
+		count := expr{x: f.coerceX(args[0], f.genExpr(args[0], nil), f.cls("Integer")), typ: f.cls("Integer")}
+		return f.genMethodCall(n, elems, name, []parser.Node{&exprNode{Node: args[0], e: count}}, nil), true
 	case (name == "with_index" || name == "each_with_index") && len(args) == 0:
 		// `x.each.with_index` with no block on an untyped Enumerator (or anything with an each): the pairs, as an
 		// Array's each_with_index enumerator gives them (decision 444)
@@ -671,7 +673,8 @@ func (f *fctx) genRespondTo(n parser.Node, recv expr, args []parser.Node) (expr,
 		f.discard(recv)
 		return expr{x: goCall("Boolean", "", leaf("true")), typ: f.cls("Boolean")}, true
 	}
-	if cls.IsModule || cls.descendantDefines(name, priv) { // a module's value is some includer
+	// a module's value is some includer; a Class or Module value is any class, with its own singleton methods
+	if cls.IsModule || cls.RubyName == "Class" || cls.RubyName == "Module" || cls.descendantDefines(name, priv) {
 		return expr{}, false
 	}
 	if rm := cls.lookup("respond_to_missing?"); rm != nil {

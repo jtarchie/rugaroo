@@ -1,0 +1,38 @@
+# Vendored RBS for the parts of sidekiq 8.1 whose types no call in the gem settles (docs/design.md decision 160).
+module Sidekiq
+  def self.redis: () ?{ (untyped) -> untyped } -> untyped
+
+  class Config
+    def redis: () ?{ (untyped) -> untyped } -> untyped
+  end
+
+  class Capsule
+    def redis: () ?{ (untyped) -> untyped } -> untyped
+  end
+
+  module Component
+    def redis: () ?{ (untyped) -> untyped } -> untyped
+  end
+
+  class RingBuffer
+    @buf: Array[untyped]
+    def each: () { (untyped) -> void } -> untyped
+  end
+
+  class Processor
+    class SharedWorkState
+      def dup: () -> Hash[untyped, untyped]
+    end
+  end
+
+  module Job
+    module Options
+      module ClassMethods
+        def sidekiq_options: (?untyped) -> untyped
+      end
+    end
+    module ClassMethods
+      def sidekiq_options: (?untyped) -> untyped
+    end
+  end
+end

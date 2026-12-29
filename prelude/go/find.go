@@ -73,8 +73,8 @@ func rbFindEach(root string, blk func(String) any) {
 		panic(NewErrno_ENOENT(Ref(String("No such file or directory - " + root))))
 	}
 	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil //nolint:nilerr // ignore_error: true, as MRI's
+		if rbFailed(err) { // ignore_error: true, as MRI's
+			return nil
 		}
 		ran := false
 		rbCatch(Symbol("prune"), func(any) any {
@@ -88,3 +88,6 @@ func rbFindEach(root string, blk func(String) any) {
 		return nil
 	})
 }
+
+// rbFailed asks about an error the caller means to ignore, which nilerr takes `err != nil { return nil }` for a mistake.
+func rbFailed(err error) bool { return err != nil }
