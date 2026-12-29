@@ -180,3 +180,4 @@ p Rodish::App.pick(1), Rodish::App.pick(1, { a: 2 })
 
 # strings evaluated at load that name what surrounds the call
 puts Evalish::Name.new("a") > 1, Evalish::Name.new("b") <= "c", Evalish::Name.new("d").shout, Evalish::Name.made
+puts Evalish::Name.new("e").yell, Evalish::Name.new("f").scream

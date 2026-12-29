@@ -50,6 +50,9 @@ func (c *Compiler) collectBody(ctx context.Context, f *File, cls *Class, body pa
 					queue = append(body, queue...)
 					return
 				}
+				if loadTime && n.Receiver == nil && slices.Contains([]string{"include", "extend", "prepend"}, n.Name) {
+					n = c.mixinOnce(ctx, f, n, scope)
+				}
 				if !isDescribe(n) { // a describe's block is a class body, collected as one
 					c.scanAnon(ctx, f, n, scope)
 				}

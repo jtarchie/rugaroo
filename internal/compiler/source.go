@@ -121,6 +121,7 @@ func parseFile(ctx context.Context, p *parser.Parser, name string, src []byte, o
 		lowerBlockParamWrites(f.Root)
 		lowerDefaultWrites(f.Root)
 		lowerEmbeddedVars(f.Root)
+		lowerLoadStatements(f.Root)
 		lowerFreshBangs(f.Root)
 		f.unsetMainIvars = lowerMainIvars(f.Root)
 		f.lastLinePrints = lowerLastLine(f.Root)

@@ -176,11 +176,26 @@ func (c *Compiler) declareAnon(ctx context.Context, f *File, call *parser.CallNo
 		c.anonRun = &run
 	}
 	defer func() { c.anonRun = saved }()
+	loads := c.mixinLoads
+	c.mixinLoads = false // not for a literal inside this one
+	if loads && isModule && !anyNode(blk.Body, declaresConst) {
+		c.collectBody(ctx, f, cls, blk.Body, append(slices.Clip(scope), cls), true)
+		return cls
+	}
 	c.collectBody(ctx, f, cls, blk.Body, scope, false)
 	if len(run) > 0 {
 		c.declareAnonRun(f, call, cls, run, scope)
 	}
 	return cls
+}
+
+// declaresConst reports a statement that makes a constant.
+func declaresConst(n parser.Node) bool {
+	switch n.(type) {
+	case *parser.ConstantWriteNode, *parser.ConstantOrWriteNode, *parser.ConstantPathWriteNode, *parser.ClassNode, *parser.ModuleNode:
+		return true
+	}
+	return false
 }
 
 // declareAnonRun makes a Class.new block's statements (`@x = v`, `desc st.desc`, ...) the class's singleton

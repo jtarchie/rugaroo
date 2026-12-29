@@ -63,6 +63,10 @@ func (c *Compiler) linkAliases(ctx context.Context) {
 				e = mod.lookup(a.oldName)
 			}
 		}
+		if own := a.cls.Methods[a.oldName]; e == nil && own != nil && c.gemFile(a.f) {
+			// made by a string eval boot ran before the alias (Sequel's `alias fetch with_sql`), collected after it
+			e = &entry{M: own, Owner: a.cls, Env: map[string]Type{}, Entry: a.cls}
+		}
 		if e == nil && a.oldName == "respond_to?" && c.gemFile(a.f) { // an intrinsic with no Method (genRespondTo): forward the call
 			c.addForwarder(ctx, a, "(symbol, include_private = false) = respond_to?(symbol, include_private)")
 			continue

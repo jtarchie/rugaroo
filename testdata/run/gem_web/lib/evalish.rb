@@ -28,6 +28,8 @@ module Evalish
     def to_s = @name
 
     class_eval("def shout = Pair.new('!', self, self)")
+    alias_method :yell, :shout # made by the eval above
+    alias scream shout
     singleton_class.class_eval("def made = Pair.new('made', 1, 2)", __FILE__, __LINE__)
   end
 

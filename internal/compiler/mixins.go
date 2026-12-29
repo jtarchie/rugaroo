@@ -391,8 +391,47 @@ func prependTarget(n *parser.CallNode) parser.Node {
 	return nil
 }
 
+// mixinOnce is the include, extend or prepend of a class body that runs at load, its Module.new literals named: each
+// literal's block runs once too, so its statements are load-time ones, as a named module's are.
+func (c *Compiler) mixinOnce(ctx context.Context, f *File, n *parser.CallNode, scope []*Class) *parser.CallNode {
+	if f.isPrelude() || !slices.ContainsFunc(callArgs(n), func(a parser.Node) bool {
+		call, isModule := anonClassCall(a)
+		return call != nil && isModule
+	}) {
+		return n
+	}
+	saved := c.mixinLoads
+	c.mixinLoads = true
+	defer func() { c.mixinLoads = saved }()
+	mix, args := *n, *n.Arguments
+	args.Arguments = c.namedModules(ctx, f, args.Arguments, scope)
+	mix.Arguments = &args
+	return &mix
+}
+
+// namedModules is args with each `Module.new do ... end` literal as the name of its hidden module (decision 613).
+func (c *Compiler) namedModules(ctx context.Context, f *File, args []parser.Node, scope []*Class) []parser.Node {
+	if f.isPrelude() {
+		return args
+	}
+	out := slices.Clone(args)
+	for i, a := range out {
+		call, isModule := anonClassCall(a)
+		if call == nil || !isModule {
+			continue
+		}
+		c.scanAnonClass(ctx, f, call, true, scope)
+		if err, failed := c.anonErrors[call]; failed {
+			panic(err)
+		}
+		out[i] = &parser.ConstantReadNode{Location: call.Location, Name: c.anonClasses[call].RubyName}
+	}
+	return out
+}
+
 // collectMixinCall is a class body's include, extend or prepend (decision 199: prepend applies at link).
 func (c *Compiler) collectMixinCall(ctx context.Context, f *File, cls *Class, n *parser.CallNode, args []parser.Node, scope []*Class) {
+	args = c.namedModules(ctx, f, args, scope)
 	switch n.Name {
 	case "mixes_in_class_methods":
 		for _, a := range args {

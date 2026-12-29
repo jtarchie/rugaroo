@@ -284,6 +284,7 @@ type bootFacts struct {
 	booted           bool                                  // a boot snapshot ran: a gem autoload it did not resolve is never reached (decision 175)
 	bootLoaded       map[string]bool                       // real paths of the files boot loaded
 	bootOrder        []string                              // the same, in the order their loads finished
+	mixinLoads       bool                                  // the Module.new literals being named belong to a mixin of a class body that runs at load (mixinOnce)
 	computedRequires []computedSite                        // gem requires of a computed name (loadComputedRequires)
 	nestedRequired   map[string]bool                       // real paths a gem file requires inside a block or method, compiled in (loadNestedRequires)
 	bootStructs      map[string][]boot.StructProp          // each T::Struct's props boot saw (decision 241)
