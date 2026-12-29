@@ -632,6 +632,14 @@ func (f *fctx) withIndexChain(n *parser.CallNode) *parser.CallNode {
 	var recv expr
 	f.probe(func() { recv = f.genExpr(inner.Receiver, nil) })
 	name := "__" + inner.Name + "_with_index"
+	if isAny(recv.typ) && f.lenient() && f.c.classes["Array"].lookup(inner.Name) != nil {
+		// sidekiq's `procs.select.with_index { }` on an untyped list: the Array's own chain; another receiver raises TypeError
+		list := TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}
+		in, out := *inner, *n
+		in.Receiver = &exprNode{Node: inner.Receiver, e: expr{x: f.coerceX(inner.Receiver, f.genExpr(inner.Receiver, nil), list), typ: list}}
+		out.Receiver = &in
+		return &out
+	}
 	if f.resolve(recv.typ, name) == nil {
 		return nil
 	}

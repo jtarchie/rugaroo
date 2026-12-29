@@ -124,12 +124,24 @@ func (c *Compiler) beginRequires(ctx context.Context, f *File, n *parser.BeginNo
 		body[i] = &parser.NilNode{Location: call.Location} // already loaded: false in MRI, unused here
 		if uf != nil {
 			body[i] = &loadFile{call: call, file: uf}
+		} else if n.RescueClause != nil && c.missingLib(f, call) {
+			raise := *call
+			raise.Name = "__rugaroo_load_error"
+			body[i] = &raise
 		}
 	}
 	b := *n
 	b.Statements = &parser.StatementsNode{Location: n.Statements.Location, Body: body}
 	c.scanAnon(ctx, f, &b, nil)
 	return &b
+}
+
+// missingLib is a gem file's `require "sidekiq-ent/version"` nothing answers: an optional gem that is not installed,
+// whose LoadError the begin around it rescues.
+func (c *Compiler) missingLib(f *File, call *parser.CallNode) bool {
+	name, ok := firstArg(callArgs(call)).(*parser.StringNode)
+	return ok && call.Name == "require" && c.gemFile(f) && c.findRequire(f, call) == "" &&
+		!builtinLib(name.Unescaped.Value) && !mriLib(name.Unescaped.Value)
 }
 
 // requireHook is the call to Kernel#__require_<lib> that stands in for a

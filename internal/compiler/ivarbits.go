@@ -5,7 +5,6 @@ import (
 	"go/ast"
 	"go/token"
 	"slices"
-	"strconv"
 
 	parser "github.com/jtarchie/go-ruby-prism/parser"
 )
@@ -145,6 +144,7 @@ func (c *Compiler) ivarsAssigned(k *Class, m *Method, memo map[ivarInitKey][]str
 // ivars it lists; true when one receiver's type does not say (untyped, Object, a class object, a call the settled
 // type graph did not walk, self inside a block), which tracks every user class as before decision 583.
 func (c *Compiler) markIvarAskers() bool {
+	c.markEvalAskers()
 	var calls []*parser.CallNode
 	var files []*File
 	inBlock := false // a block's self may be another object (instance_eval, instance_exec, a DSL): its graph self is the method's
@@ -187,6 +187,12 @@ func (c *Compiler) markIvarAskers() bool {
 			return true
 		}
 	}
+	askIvars(ks)
+	return false
+}
+
+// askIvars keeps the bits of every ivar an instance of one of ks may hold.
+func askIvars(ks []*Class) {
 	for _, k := range ks {
 		for _, a := range k.ancestors() { // a superclass's or module's ivar keeps its bit in its owner's struct
 			if a.File != nil && !a.File.isPrelude() && len(a.IvarList) > 0 {
@@ -194,7 +200,25 @@ func (c *Compiler) markIvarAskers() bool {
 			}
 		}
 	}
-	return false
+}
+
+// markEvalAskers marks the classes a string class_eval's own `instance_variable_defined?(:@x)` asks (sidekiq's
+// define_class_attribute): its self is an instance of the module it ran on.
+func (c *Compiler) markEvalAskers() {
+	for _, e := range c.gemEvalFiles {
+		asks := e.file.Root.Statements != nil && anyNode(e.file.Root.Statements, func(n parser.Node) bool {
+			call, ok := n.(*parser.CallNode)
+			return ok && call.Receiver == nil && slices.Contains(ivarAskers, call.Name)
+		})
+		if !asks {
+			continue
+		}
+		for _, k := range c.classList {
+			if slices.Contains(k.ancestors(), e.target) { // an extended class is its metaclass here (decision 229)
+				askIvars([]*Class{k})
+			}
+		}
+	}
 }
 
 // ivarAskClasses is recvClasses, with a module standing for its includers (the closed world's extend is an include,
@@ -253,15 +277,20 @@ func ivarBit(recv string, iv *Ivar) (field, mask string) {
 
 func ivarIsSet(recv string, iv *Ivar) string {
 	if field, mask := ivarBit(recv, iv); field != "" {
-		return fmt.Sprintf("%s&(%s) != 0", field, mask)
+		return fmt.Sprintf("atomic.LoadUint64(&%s)&(%s) != 0", field, mask)
 	}
 	return ""
 }
 
 func (f *fctx) markIvar(iv *Ivar) {
-	if field, _ := ivarBit(f.selfCode, iv); field != "" {
-		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(field)}, Tok: token.OR_ASSIGN, Rhs: []ast.Expr{binX(intLit("1"), token.SHL, intLit(strconv.Itoa(slices.Index(iv.Owner.IvarList, iv))))}})
+	if field, mask := ivarBit(f.selfCode, iv); field != "" {
+		f.emitStmt(ivarBitStmt("OrUint64", field, mask))
 	}
+}
+
+// ivarBitStmt changes one bit atomically: a class's ivars share the word, so two threads that assign different ivars would race on it, and a lost OR reads as an ivar never assigned (decision 608).
+func ivarBitStmt(op, field, mask string) ast.Stmt {
+	return &ast.ExprStmt{X: goCall("atomic."+op, "", &ast.UnaryExpr{Op: token.AND, X: goExpr(field)}, goExpr(mask))}
 }
 
 // scratchIvar is the Go local holding a scratch ivar for one call.

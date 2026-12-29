@@ -4,6 +4,7 @@
 # and a nil in a multiple assignment; matrix's shapes (decision 414); attr_accessor(*CONST) (decision 427).
 require "foo"
 require "rescueleak"
+require "jobish"
 require "lazydrv"
 require "ng"
 require "mx"
@@ -336,3 +337,17 @@ end
 # a file required inside a block, and 2**64 as a part of a constant that fits (redis-client, decision 599)
 puts Lazydrv.driver(:plain).new("here")
 p Lazydrv::RANGE.begin, Lazydrv::RANGE.end, Lazydrv::FLOOR
+# the shapes sidekiq is written in (decision 608)
+class Jobishbase
+  include Jobish
+  options("queue" => "low")
+end
+class Jobishsub < Jobishbase
+end
+p Jobishbase.options_hash, Jobishbase.retry_block, Jobishsub.options_hash
+jobish = Jobish::Runner.new
+p jobish.options_of([Jobishsub, 1].first), jobish.options_of([String, 1].first), jobish.options_of([2, "x"].first)
+p jobish.multi { |box| box.add("mine") }
+p jobish.reload([21, "x"].first), jobish.tagged, jobish.starts
+p jobish.bucket([25, "x"].first), jobish.missing([%w[a b c], 1].first, [[1, nil, 3], 1].first)
+p jobish.batches([[1, 2, 3], 1].first), jobish.nonce

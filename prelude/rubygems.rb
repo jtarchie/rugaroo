@@ -61,9 +61,44 @@ module Gem
   class Version
     include Comparable
 
-    #: (String) -> void
+    PATTERN = /\A\s*([0-9]+(?:\.[0-9a-zA-Z]+)*(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)?\s*\z/ #: Regexp
+
+    #: (untyped) -> bool
+    def self.correct?(version) = version.nil? || PATTERN.match?(version.to_s)
+
+    #: (untyped) -> Version
+    def self.create(input) = input.is_a?(Version) ? input : new(input)
+
+    #: (untyped) -> void
     def initialize(version)
-      @version = version.strip #: String
+      raise ArgumentError, "Malformed version number string #{version}" unless Version.correct?(version)
+
+      text = version.to_s.strip
+      @version = text.empty? ? "0" : text.gsub("-", ".pre.") #: String
+    end
+
+    #: () -> String
+    def inspect = "#<Gem::Version #{@version.inspect}>"
+
+    #: (untyped) -> bool
+    def eql?(other)
+      return false unless other.is_a?(Version)
+
+      other.version == @version
+    end
+
+    #: () -> Integer
+    def hash = canonical_segments.hash
+
+    #: () -> Version
+    def release = prerelease? ? Version.new(segments.take_while { |s| s.is_a?(Integer) }.join(".")) : self
+
+    # The next version of the segment before the last: 1.2.3 is 1.3.
+    #: () -> Version
+    def bump
+      segs = segments.take_while { |s| s.is_a?(Integer) }.map { |s| s.to_s.to_i }
+      segs.pop if segs.size > 1
+      Version.new([*segs[0...-1], (segs.last || 0) + 1].join("."))
     end
 
     #: () -> String
@@ -87,8 +122,12 @@ module Gem
       release + pre
     end
 
-    #: (Version) -> Integer
+    # A String is compared as the version it names.
+    #: (untyped) -> Integer?
     def <=>(other)
+      return Version.correct?(other) ? self <=> Version.new(other) : nil if other.is_a?(String)
+      return nil unless other.is_a?(Version)
+
       a = canonical_segments
       b = other.canonical_segments
       (a.size > b.size ? a.size : b.size).times do |i|

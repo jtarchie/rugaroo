@@ -316,12 +316,19 @@ func (c *Compiler) keptProcs() []string {
 // emitDynProcCall emits rbDyn_procCall: call on a Proc held untyped, switching over the program's Proc types (amends decision 47).
 func (c *Compiler) emitDynProcCall(procs []string) {
 	p, args, tru := id("p"), id("args"), id("true")
+	popBlock := func(blk ast.Expr, tok token.Token) ast.Stmt {
+		return &ast.AssignStmt{Lhs: []ast.Expr{blk, args}, Tok: tok, Rhs: []ast.Expr{goCall("rbPopBlock", "", args)}}
+	}
+	var popArm []ast.Stmt
+	if !c.procBlocks { // in each arm, since pruning can leave none to read args
+		popArm = []ast.Stmt{popBlock(id("_"), token.ASSIGN)}
+	}
 	var arms []ast.Stmt
 	for _, ps := range procs {
 		t := c.procFuncs[ps]
 		fn := &ast.ParenExpr{X: &ast.StarExpr{X: p}}
 		if t.Self == nil && t.Rest && len(t.Params) == 1 && isAny(t.Params[0]) && isAny(t.Ret) { // a gem's (*untyped) block (decision 250)
-			arms = append(arms, caseOf(typesX(ps), retX(spreadCall(fn, args), tru)))
+			arms = append(arms, caseOf(typesX(ps), append(slices.Clone(popArm), retX(spreadCall(fn, args), tru))...))
 			continue
 		}
 		if t.Self != nil || slices.ContainsFunc(t.Params, isVoid) || t.Rest && len(t.Params) == 0 {
@@ -346,6 +353,7 @@ func (c *Compiler) emitDynProcCall(procs []string) {
 			most = -1
 		}
 		body := []ast.Stmt{exprS(goCall("rbArity", "", goCall("len", "", args), intLit(strconv.Itoa(least)), intLit(strconv.Itoa(most))))}
+		body = append(slices.Clone(popArm), body...)
 		switch {
 		case isVoid(t.Ret):
 			body = append(body, exprS(call), retX(id("nil"), tru))
@@ -357,7 +365,12 @@ func (c *Compiler) emitDynProcCall(procs []string) {
 		arms = append(arms, caseOf(typesX(ps), body...))
 	}
 	arms = append(arms, &notedStmt{Stmt: caseOf(nil, retX(id("nil"), id("false"))), note: "// gocritic rejects the one-case switch pruning can leave"})
-	c.decl(c.funcOf("", "rbDyn_procCall", "", "recv any, args []any", "(any, bool)", typeSwitch("p", id("recv"), arms...)), false, "")
+	// the call's block, last in args, is no positional argument; a proc written with `&blk` takes it (decision 609)
+	body := make([]ast.Stmt, 0, 3)
+	if c.procBlocks {
+		body = append(body, popBlock(id("blk"), token.DEFINE), &ast.DeferStmt{Call: callOf(callOf(id("rbProcBlockPass"), id("blk")))})
+	}
+	c.decl(c.funcOf("", "rbDyn_procCall", "", "recv any, args []any", "(any, bool)", append(body, typeSwitch("p", id("recv"), arms...))...), false, "")
 }
 
 // emitClassID emits cls's _ClassID and reports whether its values are pointers, whose address is their identity (rbClassRefs: #inspect, object_id).

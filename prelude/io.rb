@@ -908,6 +908,7 @@ ENV = ENVClass.new #: ENVClass
 RUBY_VERSION = "4.0.0" #: String
 RUBY_PLATFORM = ENVClass.__platform #: String
 RUBY_ENGINE = "ruby" #: String
+RUBY_DESCRIPTION = "ruby #{RUBY_VERSION} (rugaroo) [#{RUBY_PLATFORM}]" #: String
 RUBY_ENGINE_VERSION = RUBY_VERSION #: String
 
 # ARGF (decision 95): the files named in its argv (ARGV for ARGF itself) read in turn, each shifted out of

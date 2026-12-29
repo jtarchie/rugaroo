@@ -953,6 +953,34 @@ func (f *fctx) methodRefBlock(ba *parser.BlockArgumentNode, nparams int) *parser
 	}
 }
 
+// methodRefArity is how many of a `(*untyped)` block's values `&method(:name)` hands on: what the target takes, up to a
+// parameter whose default is not nil (sidekiq's safe_thread(&method(:run)) yields none, @callback one or two). A block of
+// other parameters, or a target that is not known, gets them all.
+func (f *fctx) methodRefArity(ba *parser.BlockArgumentNode, params []Type, rest bool) int {
+	n := len(params)
+	if !untypedRest(params, rest) {
+		return n
+	}
+	call, ok := ba.Expression.(*parser.CallNode)
+	if !ok || call.Name != "method" || len(callArgs(call)) != 1 || literalName(callArgs(call)[0]) == "" {
+		return n
+	}
+	recvT := f.selfType
+	if call.Receiver != nil {
+		recvT = f.probeType(call.Receiver, nil)
+	}
+	e := f.resolve(stripOpt(recvT), literalName(callArgs(call)[0]))
+	if e == nil {
+		return n
+	}
+	for i, p := range e.M.Params {
+		if _, isNil := p.Default.(*parser.NilNode); p.Rest || p.Keyword || p.KwRest || p.Default != nil && !isNil {
+			return i
+		}
+	}
+	return len(e.M.Params)
+}
+
 // blockArity is how many values the method n calls yields to its block, or -1 when n's target is unknown.
 func (f *fctx) blockArity(n *parser.CallNode) int {
 	var recvT Type
