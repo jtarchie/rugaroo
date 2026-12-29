@@ -155,6 +155,7 @@ type Compiler struct {
 	specClasses           int                               // describes declared, for their classes' Go names
 	anonClasses           map[*parser.CallNode]*Class       // each literal's class
 	inheritedAliases      []pendingAlias                    // aliases of an ancestor's method, copied once supers resolve
+	runSites              map[*parser.CallNode]*runSite     // Class.new calls whose superclass is known when they run (decision 616)
 	unnamedAnon           map[*parser.CallNode]bool         // Class.new literals no constant names: they run inherited where evaluated
 	anonRun               *[]parser.Node                    // collecting a Class.new block inside a method: its statements that run per evaluation (decision 259)
 	ivarReadFirst         map[ivarKey]bool                  // owner#@x read before any assignment typed it, in discovery: declared T?
@@ -1058,6 +1059,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.collectSingletonSlots(ctx, opts.boot)
 	if opts.boot != nil {
 		c.collectBootAliases(opts.boot.Aliases, c.collectBootAttrs(ctx, opts.boot.Attrs))
+		c.collectRunClasses(opts.boot.RunClasses)
 		c.collectBootIncludes(opts.boot.Includes)
 	}
 	c.collectSingletonTemplates(ctx)

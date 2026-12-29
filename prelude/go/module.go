@@ -356,6 +356,22 @@ func rbConstPath(s string) bool {
 	return true
 }
 
+// rbRunClassReady checks a class `Class.new(k)` made before its first object: the modules boot saw it end with are in, as
+// its object has their methods (decision 616).
+func rbRunClassReady(k any) {
+	on, _ := rbIvarGet(k, Symbol("@__rugaroo_included")).(*Array[any])
+	for _, mod := range rbDescOf(k).descLatent {
+		if on == nil || !slices.Contains(on.s, mod) {
+			panic(NewNotImplementedError(Ref(String("rugaroo: an object of " + rbClassName(k) + " is made before it includes " + rbClassName(mod) + ", as the traced run did (decision 616)"))))
+		}
+	}
+}
+
+// rbNoRunClass is a `Class.new(k)` of a class boot never saw there.
+func rbNoRunClass(k any, site string) any {
+	return NewNotImplementedError(Ref(String("rugaroo: Class.new(" + rbDescribe(k) + ") at " + site + " makes a class the traced run did not make, or made with different modules (decision 616)")))
+}
+
 // rbExtendAtRun is Module#extend called at run time: a no-op for a class that has mod, else an error, as the closed
 // world cannot add it.
 func rbExtendAtRun(self, mod any) {

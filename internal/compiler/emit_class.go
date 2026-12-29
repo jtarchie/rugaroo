@@ -622,6 +622,10 @@ func (c *Compiler) emitSelfAccessor(cls *Class) {
 
 // emitCtor writes cls's NewX, and NewXIn for a per-run Class.new class (decision 259).
 func (c *Compiler) emitCtor(cls *Class) {
+	blankIn := retX(&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: ast.NewIdent(cls.Name), Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("rbCls_"), Value: ast.NewIdent("k")}}}})
+	if cls.isRunClass {
+		c.decl(c.funcOf("", "New"+cls.Name+"Blank", "", "k *"+cls.meta.Name, "*"+cls.Name, append(c.runReady(cls), blankIn)...), true, "")
+	}
 	if cls.File != nil && !cls.File.isPrelude() && cls.Line > 0 {
 		c.lineDirective(cls.File, cls.Line) // a Go error here names the class, not a line counted on from the last directive
 	}
@@ -651,7 +655,7 @@ func (c *Compiler) emitCtor(cls *Class) {
 		}
 		c.decl(c.funcOf("", cls.ctorName(), "", ps, "*"+cls.Name, newSelf(), initCall(self), retX(self)), false, "")
 		if cls.isPerRun { // its class object's new: initialize already sees self.class (decision 259)
-			c.decl(c.funcOf("", "New"+cls.Name+"In", "", "k *"+cls.meta.Name+", "+ps, "*"+cls.Name, newSelf(&ast.KeyValueExpr{Key: ast.NewIdent("rbCls_"), Value: ast.NewIdent("k")}), initCall(self), retX(self)), false, "")
+			c.decl(c.funcOf("", "New"+cls.Name+"In", "", "k *"+cls.meta.Name+", "+ps, "*"+cls.Name, append(c.runReady(cls), newSelf(&ast.KeyValueExpr{Key: ast.NewIdent("rbCls_"), Value: ast.NewIdent("k")}), initCall(self), retX(self))...), false, "")
 		}
 	} else {
 		if cls.byValue {
@@ -664,7 +668,7 @@ func (c *Compiler) emitCtor(cls *Class) {
 		}
 		c.decl(ctorOf(cls.ctorName(), "", goExpr(cls.Name), "", nil), true, "")
 		if cls.isPerRun {
-			c.decl(c.funcOf("", "New"+cls.Name+"In", "", "k *"+cls.meta.Name, "*"+cls.Name, retX(&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: ast.NewIdent(cls.Name), Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("rbCls_"), Value: ast.NewIdent("k")}}}})), true, "")
+			c.decl(c.funcOf("", "New"+cls.Name+"In", "", "k *"+cls.meta.Name, "*"+cls.Name, append(c.runReady(cls), blankIn)...), true, "")
 		}
 	}
 }

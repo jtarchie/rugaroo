@@ -319,6 +319,10 @@ func (f *fctx) genRescueClause(rc *parser.RescueNode, t tail) {
 	for _, ex := range rc.Exceptions {
 		if sp, ok := ex.(*parser.SplatNode); ok { // `rescue *ERRORS`: class objects checked at run time
 			e := f.genExpr(sp.Expression, nil)
+			if isAny(e.typ) { // `rescue *@error_classes` of an untyped value: what `[*v]` holds
+				held := &exprNode{Node: sp.Expression, e: e}
+				e = f.genExpr(&parser.ArrayNode{Location: sp.Location, Elements: []parser.Node{&parser.SplatNode{Location: sp.Location, Expression: held}}}, TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}})
+			}
 			if !isClass(e.typ, "Array") {
 				f.errorf(ex, "rescue *%s needs an Array of exception classes", f.f.text(sp.Expression.GetLocation()))
 			}

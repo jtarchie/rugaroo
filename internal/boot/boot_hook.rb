@@ -231,10 +231,8 @@ module RugarooBoot
       stack = []
       @include_tp = TracePoint.new(:c_call, :c_return) do |tp|
         case tp.method_id
-        when :new
-          next unless tp.event == :c_return && tp.self.equal?(Class) && tp.return_value.is_a?(Class)
-
-          @anon_sites[tp.return_value] ||= "#{tp.path}:#{tp.lineno}"
+        when :initialize # not :new, which MRI 4 inlines for a blockless `Class.new(k)`
+          @anon_sites[tp.self] ||= "#{tp.path}:#{tp.lineno}" if tp.event == :c_return && Class === tp.self
         when :include, :extend
           next unless Module === tp.self
 
@@ -248,12 +246,30 @@ module RugarooBoot
           (MOD_ANCESTORS.bind_call(into) - before).each do |m|
             next if m.is_a?(Class)
 
-            @includes << { "owner" => (MOD_NAME.bind_call(owner) unless @anon_sites.key?(owner)), "site" => @anon_sites[owner],
+            @includes << { "owner" => MOD_NAME.bind_call(owner), "site" => @anon_sites[owner],
                            "module" => MOD_NAME.bind_call(m), "extend" => tp.method_id == :extend, "file" => tp.path, "line" => tp.lineno }
           end
         end
       end
       @include_tp.enable
+    end
+
+    # Each kind of class a `Class.new(k)` call made: its site, its parent (a name, or the kind that made it) and the modules
+    # it ended up including, outermost last. One row per kind, however many the program made.
+    def run_classes
+      kinds = {}.compare_by_identity
+      rows = {}
+      @anon_sites.each do |k, site| # in creation order: a parent is before its subclasses
+        sup = k.superclass
+        parent = kinds[sup] || MOD_NAME.bind_call(sup)
+        mods = (k.included_modules - sup.included_modules).map { |m| MOD_NAME.bind_call(m) }.reverse
+        next if parent.nil? || mods.include?(nil)
+
+        key = "#{site}<#{parent}+#{mods.join(",")}"
+        kinds[k] = key
+        rows[key] ||= { "key" => key, "site" => site, "parent" => (parent unless kinds[sup]), "parent_key" => kinds[sup], "modules" => mods }
+      end
+      rows.values
     end
 
     # The caller's locals as Ruby expressions: a literal for plain data, else the constant that holds the same object.
@@ -597,6 +613,7 @@ module RugarooBoot
         "aliases" => @aliases,
         "attrs" => attrs,
         "includes" => @includes,
+        "run_classes" => run_classes,
         "evals" => @evals.uniq { |e| [e["source"], e["kind"], e["self"], e["caller"]] },
         "autoloads" => autoloads,
         "class_state" => state,

@@ -46,6 +46,7 @@ type Class struct {
 	instanceDelegator *instanceDelegator // `class << self; def method_added(m) = singleton_class.def_delegator(:instance, m)`: prime's (decision 410)
 	perRun            []string           // a Class.new literal whose block runs statements: a fresh class object per evaluation, its body `self.rugaroo_class_body` taking these captured locals (decision 259)
 	isPerRun          bool
+	isRunClass        bool              // made by a Class.new of a class held in a value (decision 616)
 	singletonMisc     []singletonMisc   // attr_*/alias inside `class << self`, applied to the metaclass once it exists
 	privateNew        bool              // `private_class_method :new`
 	undefs            map[string]bool   // `undef x`: calls through this class find nothing, even inherited

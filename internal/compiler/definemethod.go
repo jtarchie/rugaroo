@@ -952,7 +952,7 @@ func (c *Compiler) collectBootIncludes(entries []boot.IncludeInfo) {
 	}
 	for _, e := range entries {
 		target := c.classes[e.Owner]
-		if e.Site != "" {
+		if target == nil && e.Site != "" { // no constant names it
 			at, _ := boot.ParseLoc(e.Site)
 			target = sites[boot.Loc{File: realPath(at.File), Line: at.Line}]
 		}

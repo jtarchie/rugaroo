@@ -32,9 +32,10 @@ type Manifest struct {
 	StdDirs        []string                `json:"std_dirs"`        // rubylibdir and archdir: MRI's own library, never a source (decision 404)
 	Classes        []ClassInfo             `json:"classes"`
 	DefineMethods  []MethodInfo            `json:"define_methods"`
-	Aliases        []AliasInfo             `json:"aliases"`  // each alias_method boot ran (decision 330)
-	Attrs          []AttrInfo              `json:"attrs"`    // each accessor an attr_* call left (decision 612)
-	Includes       []IncludeInfo           `json:"includes"` // each module an include call added during boot (decision 331)
+	Aliases        []AliasInfo             `json:"aliases"`     // each alias_method boot ran (decision 330)
+	Attrs          []AttrInfo              `json:"attrs"`       // each accessor an attr_* call left (decision 612)
+	Includes       []IncludeInfo           `json:"includes"`    // each module an include call added during boot (decision 331)
+	RunClasses     []RunClassInfo          `json:"run_classes"` // each kind of class a Class.new(k) call made (decision 616)
 	Evals          []EvalInfo              `json:"evals"`
 	Autoloads      []AutoloadInfo          `json:"autoloads"`
 	ClassState     []ClassStateInfo        `json:"class_state"`
@@ -96,6 +97,16 @@ type IncludeInfo struct {
 	Module string `json:"module"`
 	Extend bool   `json:"extend,omitempty"` // `extend`: added to the class object
 	Loc           // the include call
+}
+
+// RunClassInfo is one kind of class the Class.new call at Site ("path:line") made: a subclass of the class Parent names,
+// or of the kind ParentKey, that ended up including Modules (in include order). Key tells the kinds apart.
+type RunClassInfo struct {
+	Key       string   `json:"key"`
+	Site      string   `json:"site"`
+	Parent    string   `json:"parent"`
+	ParentKey string   `json:"parent_key"`
+	Modules   []string `json:"modules"`
 }
 
 // StructProp is one T::Struct prop as MRI holds it: its Sorbet type's text, and its default's literal source if it has a

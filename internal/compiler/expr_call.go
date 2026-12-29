@@ -75,6 +75,11 @@ func (f *fctx) genKernelIntrinsic(n *parser.CallNode, expected Type) (expr, bool
 			return expr{x: goCall("Boolean", "", leaf("true")), typ: f.cls("Boolean")}, true
 		}
 		return expr{x: goCall("Boolean", "", leaf("false")), typ: f.cls("Boolean")}, true
+	case allocateCall:
+		if f.owner == nil || f.owner.metaOf == nil || !f.owner.metaOf.isRunClass {
+			return expr{}, false
+		}
+		return f.genRunAllocate(n), true
 	case "alias_method":
 		if f.c.dmSites[n] {
 			return expr{x: leaf("nil"), typ: TNil{}, lit: true}, true // boot made its alias (decision 330)
@@ -258,8 +263,8 @@ func (f *fctx) genCall0(n *parser.CallNode, expected Type) expr {
 	if err, ok := f.c.anonErrors[n]; ok {
 		panic(err)
 	}
-	if cls := f.c.anonClasses[n]; cls != nil {
-		return f.genAnonClass(n, cls, expected)
+	if e, ok := f.genClassLiteral(n, expected); ok {
+		return e
 	}
 	if cls := f.classRef(classMakerRecv(n)); cls != nil {
 		if err, bad := f.c.badClasses[cls]; bad {
@@ -1246,13 +1251,18 @@ func (f *fctx) genAllocate(n parser.Node, recv expr, name string, args []parser.
 		len(meta.metaOf.Subclasses) != 0 || meta.metaOf.lookup("allocate") != nil {
 		return expr{}, false
 	}
-	for _, iv := range f.c.ivarOrder(meta.metaOf) {
-		if g := f.c.goType(iv.Type); g != "any" && !strings.HasPrefix(g, "*") && !strings.HasSuffix(g, "I") && g != "Boolean" && !strings.HasPrefix(g, "rbOpt[") {
-			f.errorf(n, "%s.allocate: %s is %s, which would read as its zero value, not nil, before initialize", meta.metaOf.RubyName, iv.Name, iv.Type)
-		}
-	}
+	f.checkAllocates(n, meta.metaOf)
 	f.discardStmt(nodeOf(recv))
 	return expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: goExpr(meta.metaOf.Name), Elts: []ast.Expr{}}}}, typ: TClass{C: meta.metaOf}}, true
+}
+
+// checkAllocates refuses a class with an ivar that would not read nil (or false, as falsy) before initialize.
+func (f *fctx) checkAllocates(n parser.Node, cls *Class) {
+	for _, iv := range f.c.ivarOrder(cls) {
+		if g := f.c.goType(iv.Type); g != "any" && !strings.HasPrefix(g, "*") && !strings.HasSuffix(g, "I") && g != "Boolean" && !strings.HasPrefix(g, "rbOpt[") {
+			f.errorf(n, "%s.allocate: %s is %s, which would read as its zero value, not nil, before initialize", cls.RubyName, iv.Name, iv.Type)
+		}
+	}
 }
 
 // kernelMethodsMRI is `Kernel.methods(false)` on the MRI release .mri-version names; regenerate with

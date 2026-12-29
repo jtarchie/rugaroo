@@ -459,6 +459,9 @@ func (f *fctx) genPerRunClass(n *parser.CallNode, cls *Class) expr {
 		h.Arguments = &parser.ArgumentsNode{Arguments: []parser.Node{obj}}
 		f.genStmt(h, tail{})
 	}
+	if cls.isRunClass {
+		return expr{x: goExpr(k), typ: TClass{C: cls.meta}} // no block
+	}
 	args := make([]parser.Node, 0, len(cls.perRun))
 	for _, name := range cls.perRun {
 		args = append(args, &parser.LocalVariableReadNode{Name: name, Location: n.Location})
