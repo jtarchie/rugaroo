@@ -43,11 +43,11 @@ Proof: [examples 115](../examples/115_rack_server/main.rb) (rack),
 [116](../examples/116_cuba_web/main.rb) (Cuba),
 [120](../examples/120_pairing_heap/main.rb) (pairing_heap),
 [144](../examples/144_redis_client/main.rb) (redis-client, TLS too),
-[145](../examples/145_sidekiq/main.rb) (Sidekiq's client and server).
+[146](../examples/146_sidekiq/main.rb) (Sidekiq's client and server).
 
 **Sidekiq.** Jobs, retries, scheduled jobs and the dead set work with sidekiq
 8.1 and redis-client 0.31. rugaroo compiles its own version of a few of their
-files ([decision 604](decisions/604.md)); another release of either gem is an
+files ([decision 608](decisions/608.md)); another release of either gem is an
 error. Start the server from your program with `Sidekiq.configure_embed`, as the
 example does: the `sidekiq` command, the web UI, Pro and Enterprise are untried,
 and a job that uses Rails or ActiveRecord does not compile. Threads run at the same time,

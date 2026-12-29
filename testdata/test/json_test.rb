@@ -187,7 +187,7 @@ module JsonTests
     end
   end
 
-  # Floats of few decimals take a shorter path, and documents share output buffers between calls (decision 604).
+  # Floats of few decimals take a shorter path, and documents share output buffers between calls (decision 608).
   class GeneratorPathsTest < Minitest::Test
     # Its to_json generates another document while one is being written.
     class Nested

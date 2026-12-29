@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# The shapes sidekiq 8.1 is written in (decision 604).
+# The shapes sidekiq 8.1 is written in (decision 608).
 module Jobish
   # Class attributes a subclass inherits, from a string class_eval.
   module Options

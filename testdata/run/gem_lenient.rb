@@ -337,7 +337,7 @@ end
 # a file required inside a block, and 2**64 as a part of a constant that fits (redis-client, decision 599)
 puts Lazydrv.driver(:plain).new("here")
 p Lazydrv::RANGE.begin, Lazydrv::RANGE.end, Lazydrv::FLOOR
-# the shapes sidekiq is written in (decision 604)
+# the shapes sidekiq is written in (decision 608)
 class Jobishbase
   include Jobish
   options("queue" => "low")

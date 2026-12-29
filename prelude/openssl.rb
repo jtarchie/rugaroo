@@ -4,7 +4,7 @@ require_relative "openssl_ssl"
 require_relative "socket"
 
 # RSA public-key verify (Homebrew's JWS check), Digest, HMAC, PBKDF2 and TLS sockets over Go's crypto/tls: no signing or
-# keygen (decisions 281, 404, 603).
+# keygen (decisions 281, 404, 607).
 module OpenSSL
   class OpenSSLError < StandardError; end
 

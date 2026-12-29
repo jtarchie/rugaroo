@@ -41,7 +41,7 @@ func lenientBlockParams(file *File) (procBlocks bool) {
 }
 
 // dropBlockArgParam turns a gem block's `&blk` param into a local that is nil: rugaroo passes no block to a block
-// (decision 241). A proc or lambda literal's holds the block an untyped `.call` passed, if any (decision 605). It
+// (decision 241). A proc or lambda literal's holds the block an untyped `.call` passed, if any (decision 609). It
 // reports the latter. ponytail: a typed call's block is still dropped.
 func dropBlockArgParam(params parser.Node, body *parser.Node, isProc bool) bool {
 	bp, ok := params.(*parser.BlockParametersNode)

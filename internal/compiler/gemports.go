@@ -14,7 +14,7 @@ import (
 	"strings"
 )
 
-// gemPorts are the gems some of whose files rugaroo replaces or adds to, with the versions the changes were written against (decision 604).
+// gemPorts are the gems some of whose files rugaroo replaces or adds to, with the versions the changes were written against (decision 608).
 // gemports/<gem>/ holds them by their path under the gem's lib/: x.rb takes the file's place, x.append.rb goes after its text.
 var gemPorts = map[string]string{"redis-client": "0.31.", "sidekiq": "8.1."}
 

@@ -3,7 +3,7 @@
 
 require "redis_client"
 
-# rugaroo compiles this in place of sidekiq's own file (decision 604), which builds its client class while it runs
+# rugaroo compiles this in place of sidekiq's own file (decision 608), which builds its client class while it runs
 # (RedisClient::Decorator.create, method_missing). This one says the same in classes a compiler can read.
 module Sidekiq
   class RedisClientAdapter

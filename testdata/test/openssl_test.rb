@@ -90,7 +90,7 @@ module OpensslTests
     end
   end
 
-  # TLS sockets (decision 603) against a server in the same program; testdata/tls holds its certificate.
+  # TLS sockets (decision 607) against a server in the same program; testdata/tls holds its certificate.
   class TLSTest < Minitest::Test
     #: (String) -> String
     def tls_file(name) = File.expand_path("../tls/#{name}", __dir__.to_s)

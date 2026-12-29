@@ -292,7 +292,7 @@ module NilCheckTests
     end
   end
 
-  # `h[k] ||= v` and `h[k] += v` on a receiver that may be nil: the read raises, so the write is not checked again (decision 604).
+  # `h[k] ||= v` and `h[k] += v` on a receiver that may be nil: the read raises, so the write is not checked again (decision 608).
   class IndexWriteTest < Minitest::Test
     class Conf
       #: () -> void

@@ -1,5 +1,5 @@
 
-# rugaroo appends this to the gem's file (decision 604). Sidekiq sets a worker's stop flag from another thread without a lock.
+# rugaroo appends this to the gem's file (decision 608). Sidekiq sets a worker's stop flag from another thread without a lock.
 # Under MRI only one thread runs Ruby at a time, so that is safe; compiled threads run at the same time.
 module Sidekiq
   STOP_LOCK = Mutex.new

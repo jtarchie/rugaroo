@@ -365,7 +365,7 @@ func (c *Compiler) emitDynProcCall(procs []string) {
 		arms = append(arms, caseOf(typesX(ps), body...))
 	}
 	arms = append(arms, &notedStmt{Stmt: caseOf(nil, retX(id("nil"), id("false"))), note: "// gocritic rejects the one-case switch pruning can leave"})
-	// the call's block, last in args, is no positional argument; a proc written with `&blk` takes it (decision 605)
+	// the call's block, last in args, is no positional argument; a proc written with `&blk` takes it (decision 609)
 	body := make([]ast.Stmt, 0, 3)
 	if c.procBlocks {
 		body = append(body, popBlock(id("blk"), token.DEFINE), &ast.DeferStmt{Call: callOf(callOf(id("rbProcBlockPass"), id("blk")))})
