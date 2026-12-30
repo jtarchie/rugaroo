@@ -75,6 +75,20 @@ module EnumerableTests
       assert_equal [4, 1], (1..4).minmax { |a, b| b <=> a }
     end
 
+    # The caller's own Hash is counted into, whatever types it has (decision 632).
+    def test_tally_into_a_hash_of_other_types
+      empty = {}
+      [1, 2, 1].tally(empty)
+      assert_equal({ 1 => 2, 2 => 1 }, empty)
+      words = %w[a b a] #: untyped
+      counts = { "a" => 1 }
+      assert_same counts, words.tally(counts)
+      assert_equal({ "a" => 3, "b" => 1 }, counts)
+      zero = Hash.new(0)
+      %w[q r q].tally(zero)
+      assert_equal({ "q" => 2, "r" => 1 }, zero)
+    end
+
     def test_tally_into_hash
       h = { 1 => 5 }
       assert_equal({ 1 => 6, 2 => 1, 3 => 1 }, [1, 2, 3].tally(h))
