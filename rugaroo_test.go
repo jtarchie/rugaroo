@@ -200,13 +200,8 @@ func lintGenerated(t *testing.T, mod string) {
 	}
 	copyPreludeGo(t, mod)
 	// --timeout=0: under the full suite's parallel builds this pass outlasts the config's 5m; go test's -timeout still bounds it
-	start = time.Now()
-	lintOut, lintErr, code, err := runIO(t, mod, trim, "golangci-lint", "run", "--allow-parallel-runners", "--timeout=0", "--disable=whitespace", "./...")
-	timed("lint", t.Name(), time.Since(start))
-	if err != nil || code != 0 {
-		err = errors.Join(err, errors.New(lintErr))
-		t.Fatalf("golangci-lint on generated code: %v\n%s", err, lintOut)
-	}
+	batches := lintBatches(t, mod)
+	golangciLint(t, mod, batches, "lint", "--disable=whitespace")
 	// whitespace on its own, without the //line comments: it rescans a file's comments for every block, 17 minutes for 145_sinatra_web against 20 s (decision 603)
 	for _, gen := range mustGlob(t, filepath.Join(mod, "*", "main.go")) {
 		src, rerr := os.ReadFile(gen) //nolint:gosec // under t.TempDir()
@@ -218,12 +213,42 @@ func lintGenerated(t *testing.T, mod string) {
 			t.Fatal(rerr)
 		}
 	}
-	start = time.Now()
-	lintOut, lintErr, code, err = runIO(t, mod, trim, "golangci-lint", "run", "--allow-parallel-runners", "--timeout=0", "--enable-only=whitespace", "./...")
-	timed("lint-whitespace", t.Name(), time.Since(start))
-	if err != nil || code != 0 {
-		err = errors.Join(err, errors.New(lintErr))
-		t.Fatalf("golangci-lint whitespace on generated code: %v\n%s", err, lintOut)
+	golangciLint(t, mod, batches, "lint-whitespace", "--enable-only=whitespace")
+}
+
+// lintBatchBytes is how much generated Go one golangci-lint run loads: all the examples at once need more than 20 GB, and the morning's machine has 13 (decision 623).
+const lintBatchBytes = 8 << 20
+
+// lintBatches groups mod's packages by their size, in name order.
+func lintBatches(t *testing.T, mod string) [][]string {
+	t.Helper()
+	var batches [][]string
+	size := int64(lintBatchBytes)
+	for _, gen := range mustGlob(t, filepath.Join(mod, "*", "main.go")) {
+		fi, err := os.Stat(gen)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if size += fi.Size(); size > lintBatchBytes {
+			batches, size = append(batches, nil), fi.Size()
+		}
+		last := len(batches) - 1
+		batches[last] = append(batches[last], "./"+filepath.Base(filepath.Dir(gen)))
+	}
+	return batches
+}
+
+// golangciLint runs golangci-lint over each batch with one linter selection, and reports every batch's findings.
+func golangciLint(t *testing.T, mod string, batches [][]string, step, linters string) {
+	t.Helper()
+	for _, pkgs := range batches {
+		start := time.Now()
+		args := append([]string{"run", "--allow-parallel-runners", "--timeout=0", linters}, pkgs...)
+		out, stderr, code, err := runIO(t, mod, progIO{env: []string{"GOFLAGS=-trimpath"}}, "golangci-lint", args...)
+		timed(step, strings.Join(pkgs, ","), time.Since(start))
+		if err != nil || code != 0 {
+			t.Errorf("golangci-lint %s on %s: %v\n%s", linters, strings.Join(pkgs, " "), errors.Join(err, errors.New(stderr)), out)
+		}
 	}
 }
 
