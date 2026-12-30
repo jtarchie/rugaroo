@@ -4232,6 +4232,8 @@ func (g *typeGraph) safeNav(m *Method, n *parser.CallNode, recv Type, args []Typ
 			return nil, false
 		}
 		inner = unionOf(slices.DeleteFunc(slices.Clone(r.Members), isNil)...)
+	case TNil:
+		return TNil{}, true
 	default:
 		return nil, false
 	}

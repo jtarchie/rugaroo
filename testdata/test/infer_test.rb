@@ -1348,7 +1348,7 @@ module InferTests
   end
 end
 
-# A local only ever nil is nil wherever it is read (#309).
+# A local only ever nil is nil wherever it is read, and nothing `&.` calls on it runs (#309).
 module InferTests
   class NilOnlyLocalTest < Minitest::Test
     def infer_nil = nil
@@ -1478,6 +1478,54 @@ module InferTests
       assert_equal ["iv", 2, "<>"], [b.or_else, b.test, b.show]
       assert_nil b.size
       assert_nil b.v&.length
+    end
+  end
+
+  class SafeNavigationOnNilTest < Minitest::Test
+    def infer_count(n)
+      @count = @count.to_i + 1
+      n
+    end
+
+    def infer_nil_call
+      @called = true
+      nil
+    end
+
+    def test_calls
+      x = nil
+      assert_nil x&.length
+      assert_nil x&.length&.succ
+      assert_nil x&.no_such_method
+      assert_nil(nil&.length)
+      assert_equal true, x&.length.nil?
+      assert_equal 3, x&.length || 3
+      assert_equal "len ", "len #{x&.length}"
+    end
+
+    def test_arguments_do_not_run
+      x = nil
+      @count = 0
+      assert_nil x&.push(infer_count(1))
+      assert_nil x&.a(infer_count(1))&.b(infer_count(2)) { 1 }
+      assert_nil x&.a(*[infer_count(1)], **{ b: infer_count(1) })
+      assert_nil x&.[](infer_count(1))
+      x&.size = infer_count(1)
+      assert_equal 0, @count
+    end
+
+    def test_blocks_do_not_run
+      x = nil
+      ran = 0
+      assert_nil(x&.map { |y| ran += y })
+      assert_nil x&.map(&:succ)
+      assert_equal 0, ran
+    end
+
+    def test_receiver_runs_once
+      @called = false
+      assert_nil infer_nil_call&.length
+      assert_equal true, @called
     end
   end
 end
