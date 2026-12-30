@@ -169,6 +169,23 @@ func insideScope(sc, outer *scope) bool {
 	return false
 }
 
+// localScope is the body whose blocks may write the local name: the block being generated when every write is in it (the
+// local is the block's own), else the method's.
+func (f *fctx) localScope(body parser.Node, name string) parser.Node {
+	if f.bodyStmts == nil || f.isParam(name) {
+		return body
+	}
+	in := f.bodyStmts.GetLocation()
+	outside := walkNode(body, func(x parser.Node) (bool, bool) {
+		at := x.GetLocation().StartOffset
+		return assignsLocalHere(x, name) && (at < in.StartOffset || at >= in.StartOffset+in.Length), true
+	})
+	if outside {
+		return body
+	}
+	return f.bodyStmts
+}
+
 // callNarrowing: a T? local that survived a nil-raising call n always runs is non-nil after it, since MRI raised otherwise (decision 357).
 func (f *fctx) callNarrowing(n parser.Node) []narrowInfo {
 	var ns []narrowInfo
@@ -195,7 +212,7 @@ func (f *fctx) callNarrowing(n parser.Node) []narrowInfo {
 			}
 			seen[lv.Name] = true
 			v := f.narrowLocal(lv.Name)
-			if v == nil || v.base != nil || !isOpt(v.typ) || isAny(stripOpt(v.typ)) || assignsLocal(n, lv.Name) || body != nil && f.c.blockWritesLocal(body, lv.Name, f.isParam(lv.Name)) {
+			if v == nil || v.base != nil || !isOpt(v.typ) || isAny(stripOpt(v.typ)) || assignsLocal(n, lv.Name) || body != nil && f.c.blockWritesLocal(f.localScope(body, lv.Name), lv.Name, f.isParam(lv.Name)) {
 				return
 			}
 			ns = append(ns, narrowInfo{local: v, typ: stripOpt(v.typ)})

@@ -3496,4 +3496,21 @@ module StringTests
       assert_match(/\A#@name\z/, "ada")
     end
   end
+
+  class ManyAffixesTest < Minitest::Test
+    #: (untyped) -> untyped
+    def string_affixes(u) = [u.start_with?("a", "b", "c", "d", "h"), u.end_with?("a", "b", "c", "d", "z"), u.end_with?("a", "b", "p")]
+
+    def test_more_than_the_overloads_take
+      pre = %w[a h]
+      s = "http"
+      assert_equal [true, true, true], [s.start_with?(*pre), s.start_with?("x", *pre), s.start_with?("a", "b", "c", "d", "h")]
+      assert_equal [true, true, false], [s.end_with?("a", "b", "c", "d", "p"), :http.start_with?(*pre), :http.end_with?("a", "b", "c", "d", "e")]
+      assert_equal [[true, false, true]] * 2, [string_affixes("http"), string_affixes(:http)]
+    end
+
+    def test_regexp_match_block
+      assert_equal ["c", nil, "a"], [/b(.)/.match("abc") { |m| m[1].to_s }, /q/.match("abc") { |m| m[0].to_s }, :abc.match(/b/) { |m| m.pre_match }]
+    end
+  end
 end

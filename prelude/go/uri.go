@@ -253,3 +253,19 @@ const rbURIAbsRefSrc = `
         )
         (?:\#((?:[\-_.!~*'()a-zA-Z\d;/?:@&=+$,\[\]]|%[a-fA-F\d]{2})*))?                  (?# 9: fragment)
       `
+
+// rbURIComponent is URI::Generic#query= and #fragment='s escaping; a query also escapes `"`, "#", "'", "<", ">" and "`".
+func rbURIComponent(s string, fragment bool) string {
+	var b strings.Builder
+	for i := range len(s) {
+		c := s[i]
+		switch {
+		case c == '\t' || c == '\r' || c == '\n':
+		case c > ' ' && c < 0x7f && (fragment || strings.IndexByte("\"#'<>`", c) < 0):
+			b.WriteByte(c)
+		default:
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String()
+}

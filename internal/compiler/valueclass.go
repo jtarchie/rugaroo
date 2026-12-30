@@ -270,7 +270,7 @@ func valueClassSource(kind valueKind, full string, members []string, types []rbs
 	for kind == valueStruct && !inferred && firstOpt > 0 && nilableRBS(types[firstOpt-1]) {
 		firstOpt--
 	}
-	// Parameters are __v0, __v1, ... and members are read as self.m, so
+	// Parameters are __v0, __v1, ... and members are read as @m (MRI reads the slot, whatever accessor the class defines over it), so
 	// a member may be named like a keyword (:end) or like a generated
 	// parameter (:other).
 	sigs := make([]string, len(members))
@@ -288,13 +288,13 @@ func valueClassSource(kind valueKind, full string, members []string, types []rbs
 			sigs[i], params[i] = "?"+sigs[i], vars[i]+" = nil"
 		}
 		syms[i] = ":" + m
-		reads[i] = "self." + m
+		reads[i] = "@" + m
 		eqs[i] = "self." + m + " == __other." + m
 		if kind == valueStruct && !scalarMember(types[i]) { // a Struct can hold itself: a member that could lead back compares through StructEq.same (decision 407)
 			eqs[i] = "::StructEq.same(self." + m + ", __other." + m + ")"
 		}
-		insp[i] = m + "=#{self." + m + ".inspect}"
-		pairs[i] = m + ": self." + m
+		insp[i] = m + "=#{@" + m + ".inspect}"
+		pairs[i] = m + ": @" + m
 	}
 	if !inferred {
 		fmt.Fprintf(&b, "  #: (%s) -> void\n", strings.Join(sigs, ", "))
@@ -346,7 +346,7 @@ func valueClassSource(kind valueKind, full string, members []string, types []rbs
 	// MRI's deconstruct_keys: every member for nil, {} for more keys than members, else the requested keys up to the first non-member (decision 143)
 	whens := make([]string, len(members))
 	for i, m := range members {
-		whens[i] = fmt.Sprintf("      when %s then __h[%s] = self.%s\n", syms[i], syms[i], m)
+		whens[i] = fmt.Sprintf("      when %s then __h[%s] = @%s\n", syms[i], syms[i], m)
 	}
 	if len(members) == 0 {
 		whens = []string{"      when nil then return __h\n"} // no member names: the first key ends it
@@ -369,15 +369,15 @@ func valueClassSource(kind valueKind, full string, members []string, types []rbs
 		// [] and []= take a member's index, Symbol or String, with MRI's errors
 		gets, sets := make([]string, 0, len(members)+1), make([]string, 0, len(members)+1)
 		for _, m := range members {
-			gets = append(gets, fmt.Sprintf("    when %q then self.%s\n", m, m))
-			sets = append(sets, fmt.Sprintf("    when %q then self.%s = __v\n", m, m))
+			gets = append(gets, fmt.Sprintf("    when %q then @%s\n", m, m))
+			sets = append(sets, fmt.Sprintf("    when %q then @%s = __v\n", m, m))
 		}
 		if len(members) == 0 {
 			gets, sets = []string{"    when nil then nil\n"}, []string{"    when nil then nil\n"} // a case needs a when
 		}
 		index := fmt.Sprintf("      __i = __k < 0 ? __k + %d : __k\n      raise IndexError, \"offset #{__k} too small for struct(size:%d)\" if __i < 0\n      raise IndexError, \"offset #{__k} too large for struct(size:%d)\" if __i >= %d\n", len(members), len(members), len(members), len(members))
 		fmt.Fprintf(&b, "  #: (Integer | Symbol | String) -> untyped\n  def [](__k)\n    if __k.is_a?(Integer)\n%s      return __to_a.fetch(__i)\n    end\n    case __k.to_s\n%s    else raise NameError, \"no member '#{__k}' in struct\"\n    end\n  end\n", index, strings.Join(gets, ""))
-		fmt.Fprintf(&b, "  #: (Integer | Symbol | String, untyped) -> untyped\n  def []=(__k, __v)\n    __name = __k.to_s\n    if __k.is_a?(Integer)\n%s      __name = __members.fetch(__i).to_s\n    end\n    case __name\n%s    else raise NameError, \"no member '#{__k}' in struct\"\n    end\n    __v\n  end\n", index, strings.Join(sets, ""))
+		fmt.Fprintf(&b, "  #: (Integer | Symbol | String, untyped) -> untyped\n  def []=(__k, __v)\n    raise FrozenError, \"can't modify frozen #{self.class}: #{inspect}\" if __frozen_flag?\n    __name = __k.to_s\n    if __k.is_a?(Integer)\n%s      __name = __members.fetch(__i).to_s\n    end\n    case __name\n%s    else raise NameError, \"no member '#{__k}' in struct\"\n    end\n    __v\n  end\n", index, strings.Join(sets, ""))
 		extra := pub
 		extra("values_at", "  #: (*Integer) -> Array[untyped]\n  def values_at(*__is) = __is.map { |__i| self[__i] }\n")
 		extra("dig", "  # @dynamic\n  #: (Integer | Symbol | String, *untyped) -> untyped\n  def dig(__k, *__rest)\n    __v = self[__k]\n    return __v if __rest.empty? || __v.nil?\n    return __v.dig(__rest.fetch(0)) if __rest.size == 1\n    __v.dig(__rest.fetch(0), __rest.fetch(1))\n  end\n") // ponytail: no splat into a dynamic call, so dig goes 3 deep; build the call per depth when deeper is needed

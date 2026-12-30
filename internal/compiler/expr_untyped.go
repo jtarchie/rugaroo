@@ -689,10 +689,25 @@ func (f *fctx) genRespondTo(n parser.Node, recv expr, args []parser.Node) (expr,
 	return expr{x: goCall("Boolean", "", leaf("false")), typ: f.cls("Boolean")}, true
 }
 
+// affixList is the Array a start_with?/end_with? call takes its candidates from: `path.end_with?(*EXTS)`, whose list may
+// be empty, which is false in Ruby, or more of them than the prelude has a method for. Nil for any other call.
+func affixList(name string, args []parser.Node) parser.Node {
+	if name != "end_with?" && name != "start_with?" || len(args) == 0 {
+		return nil
+	}
+	if len(args) == 1 && isSplat(args[0]) {
+		return args[0].(*parser.SplatNode).Expression
+	}
+	if len(args) <= 4 && !slices.ContainsFunc(args, isSplat) {
+		return nil
+	}
+	return &parser.ArrayNode{Location: args[0].GetLocation(), Elements: args}
+}
+
 // dynTwin is the prelude method a dynamic call's shape names instead of name.
 func (f *fctx) dynTwin(name string, args []parser.Node) (string, []parser.Node) {
-	if (name == "end_with?" || name == "start_with?") && len(args) == 1 && isSplat(args[0]) { // `path.end_with?(*EXTS)` on an untyped path: the list may be empty, which is false in Ruby
-		return "__" + strings.TrimSuffix(name, "?") + "_any", []parser.Node{args[0].(*parser.SplatNode).Expression}
+	if list := affixList(name, args); list != nil {
+		return "__" + strings.TrimSuffix(name, "?") + "_any", []parser.Node{list}
 	}
 	if (name == "unpack" || name == "unpack1") && f.lenient() { // a gem's 64-bit fields wrap (decision 324)
 		return "__" + name + "_wrap", args
@@ -1079,8 +1094,11 @@ func (f *fctx) dynBlockValue(n parser.Node, block parser.Node) (ast.Expr, bool) 
 			return blockArgLit(fn), true
 		}
 		clo := f.genClosure(n, b, &BlockSig{Params: anyTypes(len(names)), Ret: TAny{}}, map[string]Type{})
-		self := assign(xs(id("_"), id("xs_")), callOf(id("rbSelfOr"), id("nil"), id("xs_")))
-		return blockArgLit(closureCallLit("(xs_ ...any) any", clo, append(append([]ast.Stmt{self}, autoSplat(len(names), "xs_")...), retX(callOf(&ast.ParenExpr{X: clo}, argAts(len(names))...)))...)), true
+		var self []ast.Stmt
+		if len(names) > 0 { // a block without parameters reads none of its values
+			self = append(self, assign(xs(id("_"), id("xs_")), callOf(id("rbSelfOr"), id("nil"), id("xs_"))))
+		}
+		return blockArgLit(closureCallLit("(xs_ ...any) any", clo, append(append(self, autoSplat(len(names), "xs_")...), retX(callOf(&ast.ParenExpr{X: clo}, argAts(len(names))...)))...)), true
 	case *parser.BlockArgumentNode:
 		if b.Expression == nil {
 			return nil, false

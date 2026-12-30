@@ -71,7 +71,7 @@ func rbFormat(format string, args []any) string {
 		v, ok := h._ToAny().rbGet(key)
 		if !ok {
 			e := NewKeyError(Ref(String("key" + name + " not found")))
-			e.receiver, e.key, e.has_key = args[0], key, true
+			e.receiver, e.key, e.has_key, e.has_receiver = args[0], key, true, true
 			panic(e)
 		}
 		return rbUnbox(v)

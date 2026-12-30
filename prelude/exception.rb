@@ -265,6 +265,10 @@ module Errno
     Errno = ::Errno::ECONNABORTED.new.errno.to_i #: Integer
   end
 
+  class EALREADY < SystemCallError
+    Errno = ::Errno::EALREADY.new.errno.to_i #: Integer
+  end
+
   class ENOTCONN < SystemCallError
     Errno = ::Errno::ENOTCONN.new.errno.to_i #: Integer
   end
@@ -356,12 +360,35 @@ class NameError < StandardError
   # @rbs @receiver: untyped
   # @rbs @has_receiver: bool
 
-  # `NameError.new(msg, name)`: name as given (decision 365).
+  # `NameError.new(msg, name)`: name as given (decision 365). A Hash is `NameError.new(msg, receiver: obj)`'s keyword.
   #: (String, untyped) -> NameError
   def self.__new_2(message, name)
     e = new(message)
-    e.__set_name(name)
+    if name.is_a?(Hash)
+      opts = name #: Hash[untyped, untyped]
+      e.__set_receiver(opts[:receiver])
+    else
+      e.__set_name(name)
+    end
     e
+  end
+
+  # `NameError.new(msg, name, receiver: obj)`.
+  #: (String, untyped, untyped) -> NameError
+  def self.__new_3(message, name, opts)
+    e = new(message)
+    e.__set_name(name)
+    if opts.is_a?(Hash)
+      kw = opts #: Hash[untyped, untyped]
+      e.__set_receiver(kw[:receiver])
+    end
+    e
+  end
+
+  #: (untyped) -> void
+  def __set_receiver(r)
+    @receiver = r
+    @has_receiver = true
   end
 
   #: (untyped) -> void
@@ -390,12 +417,26 @@ end
 class NoMethodError < NameError
   # @rbs @args: untyped
 
-  # `NoMethodError.new(msg, name, args)` (decision 370).
+  # `NoMethodError.new(msg, name, args)` (decision 370). A Hash is `NoMethodError.new(msg, name, receiver: obj)`'s keyword.
   #: (String, untyped, untyped) -> NoMethodError
   def self.__new_3(message, name, args)
     e = new(message)
     e.__set_name(name)
+    if args.is_a?(Hash)
+      opts = args #: Hash[untyped, untyped]
+      e.__set_receiver(opts[:receiver])
+    else
+      e.__set_args(args)
+    end
+    e
+  end
+
+  #: (String, untyped, untyped, Hash[Symbol, untyped]) -> NoMethodError
+  def self.__new_4(message, name, args, opts)
+    e = new(message)
+    e.__set_name(name)
     e.__set_args(args)
+    e.__set_receiver(opts[:receiver])
     e
   end
 
@@ -415,6 +456,16 @@ class KeyError < IndexError
   # @rbs @key: untyped
   # @rbs @receiver: untyped
   # @rbs @has_key: bool
+  # @rbs @has_receiver: bool
+
+  # `KeyError.new(msg, receiver: hash, key: k)`, either one alone too.
+  #: (String, Hash[Symbol, untyped]) -> KeyError
+  def self.__new_2(message, opts)
+    e = new(message)
+    e.__set_receiver(opts[:receiver]) if opts.key?(:receiver)
+    e.__set_key(opts[:key]) if opts.key?(:key)
+    e
+  end
 
   #: () -> untyped
   def key
@@ -425,7 +476,7 @@ class KeyError < IndexError
 
   #: () -> untyped
   def receiver
-    raise ArgumentError, "no receiver is available" unless @has_key
+    raise ArgumentError, "no receiver is available" unless @has_receiver
 
     @receiver
   end
@@ -439,8 +490,19 @@ class KeyError < IndexError
 
   #: (untyped, untyped) -> void
   def __set(receiver, key)
-    @receiver = receiver
-    @key = key
+    __set_receiver(receiver)
+    __set_key(key)
+  end
+
+  #: (untyped) -> void
+  def __set_receiver(r)
+    @receiver = r
+    @has_receiver = true
+  end
+
+  #: (untyped) -> void
+  def __set_key(k)
+    @key = k
     @has_key = true
   end
 end

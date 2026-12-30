@@ -8,8 +8,12 @@ require_relative "ipaddr"
 module URI
   class Error < StandardError; end
   class InvalidURIError < Error; end
+  class InvalidComponentError < Error; end
+  class BadURIError < Error; end
 
   class Generic < Object
+    include URI
+
     #: (String?, String?, String?, Integer?, String, String?, String?) -> void
     def initialize(scheme, userinfo, host, port, path, query, fragment)
       @scheme = scheme
@@ -46,6 +50,174 @@ module URI
       return nil if parts.length < 2
 
       parts[1]
+    end
+
+    #: (String?) -> String?
+    def scheme=(v)
+      __check(v, /\A[A-Za-z][A-Za-z0-9+\-.]*\z/, "bad component(expected scheme component): #{v}")
+      @scheme = v&.downcase
+    end
+
+    # nil leaves the userinfo as it is, as MRI's does; `user = nil` removes it.
+    #: (String?) -> String?
+    def userinfo=(v)
+      return nil if v.nil?
+
+      __check(v, /\A(?:%\h\h|[!$&-.0-9:;=A-Z_a-z~])*\z/, "bad component(expected userinfo component or user component): #{v}")
+      @userinfo = v
+    end
+
+    #: (String?) -> String?
+    def user=(v)
+      @userinfo = nil if v.nil?
+      self.userinfo = v
+    end
+
+    #: (String?) -> String?
+    def password=(v)
+      u = user
+      raise InvalidURIError, "password component depends user component" if v && u.nil?
+
+      __check(v, /\A(?:%\h\h|[!$&-.0-9:;=A-Z_a-z~])*\z/, "bad password component")
+      @userinfo = v ? "#{u}:#{v}" : u
+    end
+
+    # A new host or port drops the userinfo, so that a password never goes to another server.
+    #: (String?) -> String?
+    def host=(v)
+      __check(v, /\A(?:\[[0-9A-Fa-f:.]+\]|(?:%\h\h|[!$&-.0-9;=A-Z_a-z~])*)\z/, "bad component(expected host component): #{v}")
+      @host = v
+      @userinfo = nil
+      v
+    end
+
+    # The host without an IPv6 address's brackets.
+    #: () -> String?
+    def hostname
+      h = @host
+      return h if h.nil? || !h.start_with?("[") || !h.end_with?("]")
+
+      h[1..-2]
+    end
+
+    #: (String?) -> String?
+    def hostname=(v)
+      self.host = v && !v.start_with?("[") && v.include?(":") ? "[#{v}]" : v
+    end
+
+    #: ((Integer | String)?) -> (Integer | String)?
+    def port=(v)
+      if v.is_a?(String)
+        __check(v, /\A[0-9]*\z/, "bad component(expected port component): #{v.inspect}")
+        @port = v.empty? ? nil : v.to_i
+      else
+        @port = v
+      end
+      @userinfo = nil
+      v
+    end
+
+    #: (String) -> String
+    def path=(v)
+      if @scheme && @scheme != "ftp"
+        __check(v, %r{\A(?:/(?:%\h\h|[!$&-.0-9:;=@A-Z_a-z~/])*)?\z}, "bad component(expected absolute path component): #{v}")
+      else
+        __check(v, %r{\A(?:/(?:%\h\h|[!$&-.0-9:;=@A-Z_a-z~/])*|(?:%\h\h|[!$&-.0-9;=@A-Z_a-z~])*(?:/(?:%\h\h|[!$&-.0-9:;=@A-Z_a-z~/])*)?)\z}, "bad component(expected relative path component): #{v}")
+      end
+      @path = v
+    end
+
+    #: (String?) -> String?
+    def query=(v)
+      if v && (m = v.match(/(%\H\H)/))
+        raise InvalidURIError, "invalid percent escape: #{m[1]}"
+      end
+      @query = v && __component(v, false)
+    end
+
+    #: (String?) -> String?
+    def fragment=(v)
+      @fragment = v && __component(v, true)
+    end
+
+    #: (String?, Regexp, String) -> void
+    def __check(v, re, msg)
+      raise InvalidComponentError, msg if v && !v.match?(re)
+    end
+
+    # MRI's escaping of a query or fragment: tab and newlines dropped, a byte the component cannot hold as %XX.
+    #: (String, bool) -> String
+    def __component(v, fragment) = %x{ String(rbURIComponent(string(v), bool(fragment))) }
+
+    #: () -> bool
+    def absolute? = !@scheme.nil?
+
+    #: () -> bool
+    def relative? = @scheme.nil?
+
+    # The proxy the environment names for this URI (`http_proxy`, `https_proxy`, `no_proxy`), or nil.
+    # @dynamic
+    #: (?untyped env) -> Generic?
+    def find_proxy(env = nil)
+      sch = @scheme
+      raise BadURIError, "relative URI: #{self}" if sch.nil?
+
+      vars = env.nil? ? ENV.to_h : env.to_h #: Hash[String, String]
+      proxy = __proxy_var("#{sch.downcase}_proxy", vars)
+      return nil if proxy.nil? || proxy.empty?
+
+      h = hostname
+      addr = h && __address(h)
+      return nil if addr && (addr.start_with?("127.") || addr == "::1")
+
+      skip = vars["no_proxy"] || vars["NO_PROXY"]
+      return nil if h && skip && !Generic.use_proxy?(h, addr, @port, skip)
+
+      URI.parse(proxy)
+    end
+
+    # HTTP_PROXY is what a CGI server makes of a request's Proxy header, so under one (REQUEST_METHOD is set) only the
+    # lower-case name counts.
+    #: (String, Hash[String, String]) -> String?
+    def __proxy_var(name, vars)
+      return vars[name] || vars[name.upcase] unless name == "http_proxy"
+      return vars[name] || vars["CGI_HTTP_PROXY"] if vars.key?("REQUEST_METHOD")
+
+      proxy = vars[name]
+      return proxy if proxy
+
+      proxy = vars["HTTP_PROXY"]
+      warn "The environment variable HTTP_PROXY is discouraged.  Please use http_proxy instead." if proxy
+      proxy
+    end
+
+    #: (String) -> String?
+    def __address(host) = %x{
+      addrs, err := net.DefaultResolver.LookupHost(context.Background(), string(host))
+      if err != nil || len(addrs) == 0 {
+        return nil
+      }
+      return Ref(String(addrs[0]))
+    }
+
+    # Whether hostname (at addr) is not one of no_proxy's hosts, domains or networks.
+    #: (String, String?, Integer?, String) -> bool
+    def self.use_proxy?(hostname, addr, port, no_proxy)
+      dotted = ".#{hostname.downcase}"
+      no_proxy.split(/[,\s]+/).each do |entry|
+        host, only = entry.downcase.split(":", 2)
+        next if host.nil? || host.empty? || (only && only.to_i != port)
+        return false if host.start_with?(".") ? hostname.downcase.end_with?(host) : dotted.end_with?(".#{host}")
+        return false if addr && __covers?(host, addr)
+      end
+      true
+    end
+
+    #: (String, String) -> bool
+    def self.__covers?(network, addr)
+      IPAddr.new(network).include?(IPAddr.new(addr))
+    rescue IPAddr::Error
+      false
     end
 
     #: () -> String
@@ -220,5 +392,14 @@ module URI
   }
 end
 
-#: (String) -> URI::Generic
-def URI(str) = URI.parse(str)
+module Kernel
+  private
+
+  #: (untyped) -> URI::Generic
+  def URI(uri)
+    return uri if uri.is_a?(URI::Generic)
+    raise ArgumentError, "bad argument (expected URI object or URI string)" unless uri.is_a?(String)
+
+    URI.parse(uri)
+  end
+end

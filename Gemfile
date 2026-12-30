@@ -35,6 +35,9 @@ gem "redis-client", "0.31.0"
 # Background jobs (example 146).
 gem "sidekiq", "8.1.8"
 
+# HTTP client (example 149): rugaroo compiles the unmodified gem from a traced run.
+gem "faraday", "2.16.0"
+
 # Markdown to HTML (example 123): rugaroo compiles the unmodified gem from a traced run (decision 330).
 gem "kramdown", "~> 2.5"
 

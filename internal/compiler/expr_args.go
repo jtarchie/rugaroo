@@ -292,9 +292,40 @@ func (f *fctx) splatOverRest(m *Method, args []parser.Node) []parser.Node {
 func (f *fctx) rewriteSplats(m *Method, args []parser.Node, hasRest bool) []parser.Node {
 	args = f.tupleSplats(args)
 	if hasRest {
-		return f.splatOverRest(m, args)
+		return f.splatOverRest(m, f.kwSplatIntoRest(m, args))
 	}
 	return f.kwSplatAsPositional(m, args)
+}
+
+// kwSplatIntoRest is kwSplatAsPositional for a method whose *rest takes the Hash: `H.new(k, *args, **opts)` into
+// `initialize(k, *args)` passes no Hash when opts is empty. The splat keeps the Hash's own type.
+func (f *fctx) kwSplatIntoRest(m *Method, args []parser.Node) []parser.Node {
+	kh := onlyKwSplats(args)
+	if kh == nil || m.hasKeywords() || m.postCount() != 0 {
+		return args
+	}
+	before := args[:len(args)-1]
+	if _, ok := kwSplatParam(m, len(before)); ok && !slices.ContainsFunc(before, isSplat) {
+		return args // a positional parameter takes it
+	}
+	h := f.genHash(kh, kh.Elements, nil)
+	if !isClass(h.typ, "Hash") {
+		return args
+	}
+	arr := expr{x: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: f.c.goTypeX(h.typ)}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: callOf(ast.NewIdent("rbKwRestArg"), xOf(h))}}}}, typ: TClass{C: f.c.classes["Array"], Args: []Type{h.typ}}}
+	return append(slices.Clone(before), &parser.SplatNode{Location: kh.Location, Expression: &exprNode{Node: kh, e: arr}})
+}
+
+// onlyKwSplats is a call's trailing keywords when they are all `**h`; nil otherwise.
+func onlyKwSplats(args []parser.Node) *parser.KeywordHashNode {
+	if len(args) == 0 {
+		return nil
+	}
+	kh, ok := args[len(args)-1].(*parser.KeywordHashNode)
+	if !ok || len(kh.Elements) == 0 || slices.ContainsFunc(kh.Elements, func(el parser.Node) bool { _, ok := el.(*parser.AssocSplatNode); return !ok }) {
+		return nil
+	}
+	return kh
 }
 
 // tupleSplats is `f(a, *t)` for a tuple t (`Process.setrlimit(:CORE, *Process.getrlimit(r))`): its length is known, so
@@ -343,11 +374,8 @@ func (f *fctx) tupleSplats(args []parser.Node) []parser.Node {
 // passes nothing for an empty h and h as one positional Hash otherwise, so it becomes a splat of rbKwArgs(h), whose
 // arity and types splatArgs checks at run time.
 func (f *fctx) kwSplatAsPositional(m *Method, args []parser.Node) []parser.Node {
-	if len(args) == 0 || m.hasKeywords() || m.postCount() != 0 || slices.ContainsFunc(args, isSplat) {
-		return args
-	}
-	kh, ok := args[len(args)-1].(*parser.KeywordHashNode)
-	if !ok || len(kh.Elements) == 0 || slices.ContainsFunc(kh.Elements, func(el parser.Node) bool { _, ok := el.(*parser.AssocSplatNode); return !ok }) {
+	kh := onlyKwSplats(args)
+	if kh == nil || m.hasKeywords() || m.postCount() != 0 || slices.ContainsFunc(args, isSplat) {
 		return args
 	}
 	if p, ok := kwSplatParam(m, len(args)-1); ok && (mentionsVar(p.Type) || p.Default == nil && takesHash(p.Type)) {

@@ -6,11 +6,7 @@ require_relative "socket"
 # RSA public-key verify (Homebrew's JWS check), Digest, HMAC, PBKDF2 and TLS sockets over Go's crypto/tls: no signing or
 # keygen (decisions 281, 404, 607).
 module OpenSSL
-  class OpenSSLError < StandardError; end
-
   module SSL
-    class SSLError < OpenSSLError; end
-
     TLS1_VERSION = 0x301 #: Integer
     TLS1_1_VERSION = 0x302 #: Integer
     TLS1_2_VERSION = 0x303 #: Integer

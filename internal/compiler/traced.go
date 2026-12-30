@@ -194,6 +194,10 @@ func CompileTrace(ctx context.Context, preludeFS, gemSigs fs.FS, main string, ru
 	}
 	tick("trace")
 	src, dirs := TracedEntry(l, main)
+	dirs, err := portedGemDirs(preludeFS, dirs) // MRI ran the gems' own files; the compile takes rugaroo's for the ones it replaces (decision 608)
+	if err != nil {
+		return nil, nil, err
+	}
 	more, err := mainRequires(ctx, main, append(slices.Clone(loadPath), dirs...), src)
 	if err != nil {
 		return nil, nil, err

@@ -501,7 +501,12 @@ func (f *fctx) typeCaseArm(wn *parser.WhenNode, subjT Type, isUnion bool, remain
 				}
 				arm.exact = false
 			}
-			if cls.IsModule && (!f.c.isNumericMod(cls) || !f.numericAtRunTime(subjT)) && f.moduleIsA(c, subjT, cls) == "false" {
+			if cls.IsModule && (!f.c.isNumericMod(cls) || !f.numericAtRunTime(subjT)) && f.moduleKnown(subjT, cls) == "false" {
+				continue
+			}
+			if ks := f.runTimeIncluders(subjT, cls); ks != nil { // the value stays as it is
+				arm.cases = append(arm.cases, ks...)
+				arm.typ, arm.toAny = TAny{}, false
 				continue
 			}
 			if isClass(subjT, "Bignum") && cls.Name == "Integer" { // an Integer to Ruby (decision 372)
@@ -517,6 +522,25 @@ func (f *fctx) typeCaseArm(wn *parser.WhenNode, subjT Type, isUnion bool, remain
 		arm.typ, arm.toAny = unionOf(took...), false
 	}
 	return arm
+}
+
+// runTimeIncluders is `when SomeModule` where only the run knows whether the subject includes it: the Go types of the
+// classes that do. Nil when the module is a class or the answer is static.
+func (f *fctx) runTimeIncluders(subjT Type, mod *Class) []string {
+	if !mod.IsModule || mod.universal || f.c.isNumericMod(mod) || f.moduleKnown(subjT, mod) != "" {
+		return nil
+	}
+	out := []string{}
+	for _, k := range f.c.classList {
+		if k.Super != nil && slices.Contains(k.Super.allAncestors(), mod) {
+			continue // its parent's case takes it
+		}
+		if !k.IsModule && !k.universal && k.metaOf == nil && slices.Contains(k.allAncestors(), mod) {
+			goTypes, _, _ := f.whenClass(k)
+			out = append(out, goTypes...)
+		}
+	}
+	return out
 }
 
 // takeMembers removes from *remaining the members mine holds for and returns them.

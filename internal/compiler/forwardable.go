@@ -254,9 +254,12 @@ func (c *Compiler) delegateDef(ctx context.Context, cls *Class, d delegation, m 
 	if d.nilable {
 		guard, call = nilGuard(call, d.method), "target"
 	}
-	if d.method == "[]" {
+	switch {
+	case d.method == "[]":
 		call += "[" + strings.Join(args, ", ") + "]"
-	} else {
+	case isWriterName(d.method):
+		call += "." + strings.TrimSuffix(d.method, "=") + " = " + strings.Join(args, ", ")
+	default:
 		call += "." + d.method + "(" + strings.Join(args, ", ") + ")"
 	}
 	head := "#: " + sig
@@ -379,6 +382,9 @@ func (c *Compiler) untypedDelegateDef(ctx context.Context, cls *Class, d delegat
 	case "each": // the form the untyped each dispatch takes
 		call, params = "target.each(&block)", "&block"
 	}
+	if isWriterName(d.method) {
+		call, params = "target."+strings.TrimSuffix(d.method, "=")+" = v", "v"
+	}
 	src := "def " + d.name + "(" + params + ")\n  target = " + d.accessor + " #: untyped\n  " + call + "\nend\n"
 	sf, def := c.synthDef(ctx, f, n, n.Name+" "+d.name, src, synthOpt{Origin: f.synthOrigin(), Pad: max(f.line(n.Location.StartOffset)-3, 0)})
 	c.addDef(sf, cls, def, false, d.scope)
@@ -414,4 +420,9 @@ func (c *Compiler) ownForwardable(f *File, cls *Class, name string) bool {
 		return !f.isPrelude() && c.hasClassMethod(cls, name)
 	}
 	return false
+}
+
+// isWriterName reports an attribute writer's name (`host=`), which is called as an assignment.
+func isWriterName(name string) bool {
+	return len(name) > 1 && strings.HasSuffix(name, "=") && (name[0] == '_' || name[0] >= 'a' && name[0] <= 'z' || name[0] >= 'A' && name[0] <= 'Z')
 }

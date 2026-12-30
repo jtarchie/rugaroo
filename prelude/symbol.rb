@@ -108,6 +108,21 @@ class Symbol < Object
   #: (String, String, String) -> bool
   def __start_with_q_3(a, b, c) = name.start_with?(a) || name.start_with?(b) || name.start_with?(c)
 
+  #: (String, String, String, String) -> bool
+  def __start_with_q_4(a, b, c, d) = name.__start_with_q_4(a, b, c, d)
+
+  #: (String, String, String) -> bool
+  def __end_with_q_3(a, b, c) = name.__end_with_q_3(a, b, c)
+
+  #: (String, String, String, String) -> bool
+  def __end_with_q_4(a, b, c, d) = name.__end_with_q_4(a, b, c, d)
+
+  #: (Array[String]) -> bool
+  def __start_with_any(list) = name.__start_with_any(list)
+
+  #: (Array[String]) -> bool
+  def __end_with_any(list) = name.__end_with_any(list)
+
   #: (String, String) -> bool
   def __end_with_q_2(a, b) = name.end_with?(a) || name.end_with?(b)
 

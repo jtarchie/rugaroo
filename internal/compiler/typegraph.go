@@ -1482,6 +1482,9 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 	if e := rc.C.lookup("new"); e != nil && e.Owner != nil && e.Owner.metaOf != nil && e.M.File != nil && e.M.File.isPrelude() { // the core class's own `def self.new` (Hash, OptionParser) // a class with its own `def self.new` (OptionParser): a call like any other
 		ownNew = true
 	}
+	if rc.C.metaOf != nil && rc.C.metaOf.IsModule && rc.C.lookup("new") != nil { // a module has no other `new` than its own (Faraday.new, which answers a Connection)
+		ownNew = true
+	}
 	if rc.C.metaOf != nil && n.Name == "new" && !ownNew { // Foo.new: initialize's parameters, an instance
 		inst := rc.C.metaOf
 		if inst.isTemplate() { // the instance the compiler built for these arguments (decision 308)
@@ -1891,9 +1894,10 @@ func (g *typeGraph) untypeParams(callee *Method) {
 	}
 }
 
-// dynCall is a call on an untyped receiver in gem code: its typed arguments are uses of every gem method of the name.
+// dynCall is a call on an untyped receiver in gem code, or in a program that uses one: its typed arguments are uses of
+// every gem method of the name (`conn.post("", { query: q })` on an untyped conn, where the one typed call passes a String).
 func (g *typeGraph) dynCall(m *Method, n *parser.CallNode, args []Type) {
-	if m.File == nil || !g.c.gemFile(m.File) {
+	if m.File == nil || m.File.isPrelude() {
 		return
 	}
 	// an explicit receiver other than self cannot reach a private method: MRI raises NoMethodError, the dispatcher rbPrivateMethod
@@ -1910,6 +1914,9 @@ func (g *typeGraph) dynCall(m *Method, n *parser.CallNode, args []Type) {
 	pos := positional(n, args)
 	if ivar, ok := strings.CutSuffix(n.Name, "="); ok && len(pos) == 1 && pos[0] != nil && !isAny(pos[0]) && !holdsUnknown(pos[0]) {
 		for _, w := range g.attrWriters()[n.Name] { // `x.value = v` on an untyped x writes every class's @value
+			if !g.c.gemFile(m.File) && !g.c.gemFile(w.File) {
+				continue // the program's own classes keep the types its typed writes give them
+			}
 			g.flow(ivarSlot(w.Owner, "@"+ivar), pos[0])
 			if len(w.Params) == 1 && w.Params[0].Pending != "" {
 				g.flow(dynSlot(w.Params[0].Pending), pos[0])

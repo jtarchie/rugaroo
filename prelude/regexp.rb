@@ -97,6 +97,13 @@ class Regexp < Object
     return &m
   }
 
+  # match with a block: the block's value on a match, else nil.
+  #: [U] (String | untyped) { (MatchData) -> U } -> U?
+  def __match_block(s)
+    md = match(s)
+    md.nil? ? nil : yield(md)
+  end
+
   # match?(s, pos): whether a match starts at or after character pos.
   #: (String, Integer) -> bool
   def __match_q_2(s, pos) = !__match_2(s, pos).nil?
@@ -762,6 +769,12 @@ class Symbol
 
   #: (Regexp) -> MatchData?
   def match(re) = re.match(name)
+
+  #: [U] (Regexp) { (MatchData) -> U } -> U?
+  def __match_block(re)
+    md = re.match(name)
+    md.nil? ? nil : yield(md)
+  end
 
   #: (Regexp) -> bool
   def match?(re) = re.match?(name)
