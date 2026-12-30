@@ -20,6 +20,9 @@ func (f *fctx) coerceX(n parser.Node, e expr, to Type) ast.Expr {
 		f.emitExprStmt(n, e)
 		e = expr{x: leaf("nil"), typ: TNil{}}
 	}
+	if to != nil && !isVoid(to) {
+		f.checkVoidUse(n, e)
+	}
 	if isClass(e.typ, "NilClass") && isAny(to) && !e.lit && !isNilIdent(e.x) {
 		// a reopened NilClass's `self` (liquid's `def to_liquid = self`) is a typed nil pointer: boxed, it would not be nil
 		return goCall("rbNilAny", "", nodeOf(e))

@@ -572,6 +572,9 @@ func (f *fctx) genMethodCall1(n parser.Node, recv expr, name string, args []pars
 	if e, ok := f.lenientMember(n, recv, name, args); ok {
 		return e
 	}
+	if f.readsCoreVoid(n, recv, name, block) { // whichever override runs answers its own value
+		return f.genDynCall(n, recv, name, args)
+	}
 	if meta := f.metaOfType(recv.typ); name == "new" && meta != nil && len(meta.metaOf.Subclasses) == 0 {
 		if vr := meta.metaOf.valueRoot(); vr != nil && generatedInit(meta.metaOf) { // `klass.new(a: 1)` on a held Struct/Data class: keywords by member, as genNew's
 			if kwHasSplat(args) && !f.inValueGen() { // mapped at run time (decision 549)
