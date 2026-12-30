@@ -210,6 +210,7 @@ type inferCacheFile struct {
 	Resolved     bool                      `json:"resolved,omitempty"`
 	Recv         map[string]cachedType     `json:"recv,omitempty"`     // callRecv by callKey
 	Branches     map[string]string         `json:"branches,omitempty"` // branchReads
+	Unstable     []boot.Unstable           `json:"unstable,omitempty"` // the boot's values Boot leaves out: another run makes them otherwise (decision 626)
 }
 
 // binaryID is the hash of the running compiler: a cache from another build (another prelude, other rules) never loads.
@@ -250,11 +251,16 @@ func inferCachePath(sources []Source, opts *options) string {
 	return filepath.Join(base, "rugaroo", "infer", hex.EncodeToString(h.Sum(nil))[:32]+".json")
 }
 
-func bootHash(opts *options) string {
-	var b any = opts.boot
-	if m := opts.boot; m != nil { // branches are keyed by what the compile read of them (branchReads): what a method body MRI ran during boot took varies run to run (cuba's net/protocol.rb:197)
+// bootHash is the hash of m, opts.boot without the values that differ each run.
+func bootHash(opts *options, m *boot.Manifest) string {
+	var b any = m
+	if m != nil { // branches are keyed by what the compile read of them (branchReads): what a method body MRI ran during boot took varies run to run (cuba's net/protocol.rb:197)
 		bm := *m
 		bm.Branches = nil
+		bm.ClassState = slices.Clone(m.ClassState)
+		for i := range bm.ClassState {
+			bm.ClassState[i].Desc = "" // a String ivar's text, which no compile reads and a random one changes
+		}
 		b = &bm
 	}
 	data, err := json.Marshal(struct {
@@ -329,14 +335,15 @@ func readInferCache(path string) *inferCacheFile {
 }
 
 // changed lists the inputs whose content differs now; a different boot manifest changes everything ("").
-func (cf *inferCacheFile) changed(opts *options) []string {
-	if cf.Boot != bootHash(opts) {
+func (cf *inferCacheFile) changed(ctx context.Context, opts *options) []string {
+	m := maskedBoot(ctx, opts.boot, cf.Unstable)
+	if cf.Boot != bootHash(opts, m) {
 		return []string{""}
 	}
 	if len(cf.Branches) > 0 {
 		var bs []boot.BranchInfo
-		if opts.boot != nil {
-			bs = opts.boot.Branches
+		if m != nil {
+			bs = m.Branches
 		}
 		idx := indexBranches(bs)
 		for _, k := range slices.Sorted(maps.Keys(cf.Branches)) {
@@ -456,7 +463,7 @@ func writeInferCache(path string, opts *options) error {
 	if inf == nil || path == "" {
 		return nil // nothing was inferred: a program with no pending keys has nothing to keep
 	}
-	cf := inferCacheFile{Version: inferCacheVersion, Boot: bootHash(opts), Inputs: opts.inputs, Branches: opts.branchReads, Types: map[pendingKey]cachedType{}, From: inf.from, Instances: opts.instances, Refine: opts.refineOut}
+	cf := inferCacheFile{Version: inferCacheVersion, Boot: bootHash(opts, opts.boot), Unstable: opts.unstable, Inputs: opts.inputs, Branches: opts.branchReads, Types: map[pendingKey]cachedType{}, From: inf.from, Instances: opts.instances, Refine: opts.refineOut}
 	for k, t := range inf.types {
 		ct, err := encodeType(t)
 		if err != nil {
@@ -505,6 +512,10 @@ func writeInferCache(path string, opts *options) error {
 // compile answers from the output cache when every input is as the stored compile saw it (decisions 430, 510).
 func compile(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
 	if !inferCacheOn.Load() || opts.seed != nil || opts.infer != nil || uncachedDebug() {
+		err := opts.settleBoot(ctx)
+		if err != nil {
+			return nil, err
+		}
 		return opts.finish(compileFresh(ctx, preludeFS, sources, opts))
 	}
 	opts.env = loadEnv()
@@ -513,7 +524,7 @@ func compile(ctx context.Context, preludeFS fs.FS, sources []Source, opts *optio
 	if !opts.env.NoOutputCache && !opts.env.diagnostic() {
 		outPath = outputCachePath(path, sources, opts)
 	}
-	if out, ok := readOutputCache(outPath, opts); ok {
+	if out, ok := readOutputCache(ctx, outPath, opts); ok {
 		if opts.env.Timing {
 			fmt.Fprintf(os.Stderr, "rugaroo: output cache: hit, %d inputs\n", len(opts.inputs))
 		}
@@ -548,7 +559,7 @@ func (o *options) finish(out []byte, err error) ([]byte, error) {
 func compileInferCached(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options, path string) ([]byte, error) {
 	cf := readInferCache(path)
 	if cf != nil && path != "" {
-		if changed := cf.changed(opts); len(changed) > 0 { // liquid: a seed-started round typed ResourceLimits#render_length untyped, cold Integer?
+		if changed := cf.changed(ctx, opts); len(changed) > 0 { // liquid: a seed-started round typed ResourceLimits#render_length untyped, cold Integer?
 			if opts.env.Timing {
 				fmt.Fprintf(os.Stderr, "rugaroo: infer cache: %d of %d inputs changed (%s ...): compiling cold\n", len(changed), len(cf.Inputs), changed[0])
 			}
@@ -556,6 +567,7 @@ func compileInferCached(ctx context.Context, preludeFS fs.FS, sources []Source, 
 		}
 	}
 	if cf != nil {
+		opts.maskBoot(ctx, cf.Unstable) // boot is what the stored compile saw but for these, so no second one is needed
 		opts.infer, opts.instances, opts.refineIn = cf.inference(), slices.Clone(cf.Instances), cf.Refine
 		opts.cacheHit, opts.widenRedo, opts.branchReads = true, cf.WidenRedo, maps.Clone(cf.Branches) // the solves' reads typed what the hit reuses
 		if opts.env.Timing {
@@ -573,8 +585,13 @@ func compileInferCached(ctx context.Context, preludeFS fs.FS, sources []Source, 
 		if opts.env.Timing {
 			fmt.Fprintf(os.Stderr, "rugaroo: infer cache: cached start failed (%v); compiling cold\n", err)
 		}
+		opts.unmaskBoot()
 		opts.infer, opts.instances, opts.instAt, opts.refineIn, opts.refineOut = nil, nil, nil, nil, nil
 		opts.warnings, opts.skipped, opts.goFuncs, opts.instRestarts, opts.widenRedo, opts.branchReads = nil, nil, nil, 0, 0, nil
+	}
+	err := opts.settleBoot(ctx)
+	if err != nil {
+		return nil, err
 	}
 	out, err := compileFresh(ctx, preludeFS, sources, opts)
 	if err == nil && len(opts.strSeeds) == 0 { // ponytail: a mutable-String compile keeps no inference; the output cache still answers it
@@ -603,6 +620,7 @@ type outputCacheHeader struct {
 	Boot     string            `json:"boot"`
 	Inputs   map[string]string `json:"inputs"`
 	Branches map[string]string `json:"branches,omitempty"`
+	Unstable []boot.Unstable   `json:"unstable,omitempty"`
 	Warnings []string          `json:"warnings,omitempty"`
 	Skipped  []SkippedTest     `json:"skipped,omitempty"`
 }
@@ -636,7 +654,7 @@ var goToolchain = sync.OnceValue(func() string {
 	return string(out)
 })
 
-func readOutputCache(path string, opts *options) ([]byte, bool) {
+func readOutputCache(ctx context.Context, path string, opts *options) ([]byte, bool) {
 	if path == "" {
 		return nil, false
 	}
@@ -649,8 +667,8 @@ func readOutputCache(path string, opts *options) ([]byte, bool) {
 	if !ok || json.Unmarshal(head, &hd) != nil || hd.Version != outputCacheVersion {
 		return nil, false
 	}
-	cf := inferCacheFile{Boot: hd.Boot, Inputs: hd.Inputs, Branches: hd.Branches}
-	if changed := cf.changed(opts); len(changed) > 0 {
+	cf := inferCacheFile{Boot: hd.Boot, Inputs: hd.Inputs, Branches: hd.Branches, Unstable: hd.Unstable}
+	if changed := cf.changed(ctx, opts); len(changed) > 0 {
 		if opts.env.Timing {
 			fmt.Fprintf(os.Stderr, "rugaroo: output cache: %d of %d inputs changed (%s ...)\n", len(changed), len(hd.Inputs), changed[0])
 		}
@@ -666,7 +684,7 @@ func saveOutputCache(path string, out []byte, opts *options) {
 	if path == "" || opts.inputs == nil {
 		return
 	}
-	head, err := json.Marshal(outputCacheHeader{Version: outputCacheVersion, Boot: bootHash(opts), Inputs: opts.inputs, Branches: opts.branchReads, Warnings: opts.warnings, Skipped: opts.skipped})
+	head, err := json.Marshal(outputCacheHeader{Version: outputCacheVersion, Boot: bootHash(opts, opts.boot), Unstable: opts.unstable, Inputs: opts.inputs, Branches: opts.branchReads, Warnings: opts.warnings, Skipped: opts.skipped})
 	if err != nil {
 		return
 	}

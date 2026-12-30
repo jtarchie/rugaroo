@@ -1163,6 +1163,9 @@ func symbolBlock(ba *parser.BlockArgumentNode, name string) *parser.BlockNode {
 // genCallStmt is a call in statement position: an iterator with a block
 // (literal, `&:name` or `&proc`) becomes a loop.
 func (f *fctx) genCallStmt(n *parser.CallNode, t tail) {
+	if f.c.dmStores[n] && f.c.smSites[n] != nil { // before a form reads its block or `singleton_class`, no value here (decision 626)
+		n = f.c.smSites[n]
+	}
 	if ba, ok := n.Block.(*parser.BlockArgumentNode); ok && !f.isBlockParam(ba.Expression) {
 		c := *n
 		if sym, ok := ba.Expression.(*parser.SymbolNode); ok {

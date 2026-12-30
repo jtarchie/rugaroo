@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -56,7 +57,7 @@ func TestPackages(t *testing.T) {
 }
 
 // TestLibrary: a Go module imports a Ruby library: plain values, blocks, iterators, exceptions as errors, a subclass behind its
-// parent's type, and fifty goroutines under the race detector.
+// parent's type, value classes, and fifty goroutines under the race detector.
 func TestLibrary(t *testing.T) {
 	skipSlow(t)
 	t.Setenv("RUGAROO_LIBRARY", "1")
@@ -94,6 +95,36 @@ func TestLibrary(t *testing.T) {
 	if err != nil || exit != 0 || got != string(want) {
 		t.Errorf("exit %d; %v\n%s\n--- got\n%s--- want\n%s", exit, err, stderr, got, want)
 	}
+
+	// the same classes as pointers: no # @value, and an equal? that keeps every Data class one (decision 441)
+	src = append([]byte(strings.Replace(string(src), "# @value\n", "\n", 1)), "ORIGIN.equal?(ORIGIN)\n"...)
+	code, _, err = Compile(t.Context(), "testdata/library/shop.rb", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pointers := t.TempDir()
+	err = WriteLibrary(pointers, "example.com/shop", code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"shop.go", "geometry/geometry.go"} {
+		byValue, byPointer := goSignatures(t, filepath.Join(gen, f)), goSignatures(t, filepath.Join(pointers, f))
+		if len(byValue) == 0 || !slices.Equal(byValue, byPointer) {
+			t.Errorf("%s: the Go API depends on whether a class is a value\n--- value\n%s\n--- pointer\n%s", f, strings.Join(byValue, "\n"), strings.Join(byPointer, "\n"))
+		}
+	}
+}
+
+var signatureRE = regexp.MustCompile(`(?m)^(func .*? \{|type .*|var [^=]*|// .* has no Go wrapper.*)`)
+
+// goSignatures is what a library's file declares, without the bodies.
+func goSignatures(t *testing.T, file string) []string {
+	t.Helper()
+	src, err := os.ReadFile(file) //nolint:gosec // a file the test wrote
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signatureRE.FindAllString(string(src), -1)
 }
 
 // TestPackagesCoreFiles: a core class's type and what the compiler writes for it are in the file named for its prelude file,

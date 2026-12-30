@@ -165,6 +165,7 @@ func (c *Compiler) compileSlots(ctx context.Context, s *slotSite, b *boot.Manife
 			sd := &cls.singletonDefs[i]
 			if sd.booted > 0 && made[cls.RubyName+"."+sd.node.Name] {
 				c.askSlot(ctx, sd, index[sd.node.Name])
+				delete(c.dmUnset, cls.RubyName+"."+sd.node.Name)
 			}
 		}
 	}
