@@ -676,7 +676,7 @@ var tgUnknown = TAny{Unknown: true} // an empty literal's element: whatever is s
 // tgJoin is join with containers joined part by part, so `[]` and an Array of Foo are an Array of Foo.
 func (g *typeGraph) join(a, b Type) Type {
 	if fa, ok := a.(TFunc); ok { // `block || :<=.to_proc`: the block a call site gave keeps its identity
-		if fb, ok := b.(TFunc); ok && (fa.Src == "") != (fb.Src == "") {
+		if fb, ok := b.(TFunc); ok && (fa.Src == "") != (fb.Src == "") && fa.Curry == fb.Curry {
 			if fa.Src == "" {
 				return fb
 			}
@@ -687,8 +687,8 @@ func (g *typeGraph) join(a, b Type) Type {
 		return j
 	}
 	if fa, ok := a.(TFunc); ok && fa.Src != "" && g.solving {
-		if fb, ok := b.(TFunc); ok && fb.Src != "" { // two lambdas one slot holds are one function type (the compiler's procAlias)
-			return TFunc{Proc: true, Src: g.alias(fa.Src, fb.Src), Ret: TAny{}}
+		if fb, ok := b.(TFunc); ok && fb.Src != "" && fa.Curry == fb.Curry { // two lambdas one slot holds are one function type (the compiler's procAlias)
+			return TFunc{Proc: true, Src: g.alias(fa.Src, fb.Src), Ret: TAny{}, Curry: fa.Curry}
 		}
 	}
 	ca, ok1 := a.(TClass)
@@ -1438,6 +1438,12 @@ func (g *typeGraph) send(m *Method, n *parser.CallNode, recv Type, args []Type) 
 		}
 		return g.gapOf("call on untyped " + g.rootOf(m, n.Receiver))
 	case TFunc:
+		if t, ok := g.callCurry(r, n.Name, args, g.curryLiteral(m, n), slices.ContainsFunc(callArgs(n), isSplat)); ok {
+			return t
+		}
+		if r.Curry.on() { // a call the compiler refuses
+			return g.gapOf("a curried Proc's " + n.Name)
+		}
 		if t, ok := g.callLambda(r, n.Name, args, slices.ContainsFunc(callArgs(n), isSplat)); ok {
 			return t
 		}
@@ -3673,6 +3679,11 @@ func (g *typeGraph) callLambda(f TFunc, name string, args []Type, splat bool) (T
 		g.lambdaArgc[f.Src] = map[int]bool{}
 	}
 	g.lambdaArgc[f.Src][len(args)] = true
+	return g.lambdaResult(f)
+}
+
+// lambdaResult is what a call of the lambda f names answers.
+func (g *typeGraph) lambdaResult(f TFunc) (Type, bool) {
 	t := g.read(g.lambdaRet(f.Src))
 	if t == nil {
 		if g.resolved {

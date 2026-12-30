@@ -49,6 +49,8 @@ type cachedType struct {
 	Rest bool         `json:"rest,omitempty"`
 	Src  string       `json:"src,omitempty"`
 	SP   string       `json:"sp,omitempty"`
+	CN   int          `json:"cn,omitempty"`
+	CA   int          `json:"ca,omitempty"`
 }
 
 var errUncachedType = errors.New("type kind the inference cache does not store")
@@ -130,7 +132,7 @@ func encodeType(t Type) (cachedType, error) {
 		if err != nil {
 			return cachedType{}, err
 		}
-		return cachedType{K: "func", A: ps, R: r, S: s, P: t.Proc, Rest: t.Rest, Src: string(t.Src), SP: string(t.SelfPending)}, nil
+		return cachedType{K: "func", A: ps, R: r, S: s, P: t.Proc, Rest: t.Rest, Src: string(t.Src), SP: string(t.SelfPending), CN: t.Curry.N, CA: t.Curry.At}, nil
 	case TVar:
 		return cachedType{K: "var", N: t.Name}, nil
 	case TAny:
@@ -174,7 +176,7 @@ func decodeType(c *cachedType) Type {
 	case "union":
 		return TUnion{Members: decodeTypes(c.A)}
 	case "func":
-		return TFunc{Params: decodeTypes(c.A), Ret: decodeType(c.R), Self: decodeType(c.S), Proc: c.P, Rest: c.Rest, Src: lambdaSrc(c.Src), SelfPending: pendingKey(c.SP)}
+		return TFunc{Params: decodeTypes(c.A), Ret: decodeType(c.R), Self: decodeType(c.S), Proc: c.P, Rest: c.Rest, Src: lambdaSrc(c.Src), SelfPending: pendingKey(c.SP), Curry: curryAt{c.CN, c.CA}}
 	case "var":
 		return TVar{Name: c.N}
 	case "nil":

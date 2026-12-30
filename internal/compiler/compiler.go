@@ -393,6 +393,7 @@ type tableState struct {
 	procShapes          map[string]string   // per procTypes entry: its funcShape, once (keptProcs)
 	keptView            keptCode            // the pruner's view of the kept program (emitNext sets it)
 	procSplat           map[lambdaSrc]bool  // proc literals that split a lone Array argument of call across their parameters (decision 546)
+	procCurried         map[string]bool     // the procTypes entries a curried Proc has: a dynamic call passes several arguments on
 	procMinArity        map[string]int      // per procTypes entry: the fewest arguments a gem lambda of that Go type takes (decision 416)
 	argBoxes            map[string]bool     // T? boxes of generic type arguments, which generic code may hold
 	// concrete T? Go types (*T) rendered anywhere, for rbUnbox; the value

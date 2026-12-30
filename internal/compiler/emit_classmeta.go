@@ -352,6 +352,13 @@ func (c *Compiler) emitDynProcCall(procs []string) {
 			call = spreadCall(fn, append(cargs, goCall("rbRest", "["+c.goType(et)+"]", args, intLit(strconv.Itoa(fixed)), strLit(et.String())))...)
 			most = -1
 		}
+		if _, nested := t.Ret.(TFunc); nested && c.procCurried[ps] { // ponytail: a plain lambda of the same Go type takes several too
+			given := goCall("len", "", args)
+			arms = append(arms, caseOf(typesX(ps), append(slices.Clone(popArm), ifThen(nil, binX(given, token.EQL, intLit("0")), retX(p, tru)),
+				ifThen(nil, binX(given, token.EQL, intLit("1")), retX(call, tru)),
+				retX(goCall("rbDyn_procCall", "", call, &ast.SliceExpr{X: args, Low: intLit("1")})))...))
+			continue
+		}
 		body := []ast.Stmt{exprS(goCall("rbArity", "", goCall("len", "", args), intLit(strconv.Itoa(least)), intLit(strconv.Itoa(most))))}
 		body = append(slices.Clone(popArm), body...)
 		switch {

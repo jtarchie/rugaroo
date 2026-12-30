@@ -44,6 +44,12 @@ func (c *Compiler) goFuncType(t TFunc) string {
 		if freeVars(t, &vars); len(vars) == 0 && !c.quietTypes {
 			c.procTypes["*"+s] = true
 			c.procFuncs["*"+s] = t
+			if t.Curry.on() {
+				if c.procCurried == nil {
+					c.procCurried = map[string]bool{}
+				}
+				c.procCurried["*"+s] = true
+			}
 		}
 		return "*" + s
 	}

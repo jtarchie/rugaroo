@@ -473,6 +473,7 @@ func (f *fctx) genMethodCall0(n parser.Node, recv expr, name string, args []pars
 	if k := f.valueAnnRecv(recv); k != nil && slices.Contains(valueOps, name) {
 		f.errorf(n, "%s on %s, a # @value class: its copies have no identity and cannot be changed (decision 441)", name, k.RubyName)
 	}
+	f.untypedCurry(n, recv, name)
 	if e, ok := f.lenientLookup(n, recv, name, args, block); ok {
 		return e
 	}

@@ -522,10 +522,23 @@ func (f *fctx) evalUntypedBlock(n parser.Node, p, recv expr, args []parser.Node,
 
 // procCall is a method on a Proc value.
 func (f *fctx) procCall(n parser.Node, recv expr, t TFunc, name string, args []parser.Node, block parser.Node) expr {
-	if block != nil && slices.Contains([]string{"call", "()", "[]", "yield", "===", "arity", "lambda?", "parameters", "to_proc", ">>", "<<"}, name) {
+	if block != nil && slices.Contains([]string{"call", "()", "[]", "yield", "===", "arity", "lambda?", "parameters", "to_proc", ">>", "<<", "curry"}, name) {
 		f.errorf(n, "a Proc's %s does not take a block", name)
 	}
+	if t.Curry.on() { // MRI's curried lambda takes any count
+		switch name {
+		case "call", "()", "[]", "yield", "===":
+			return f.curryInvoke(n, recv, t, args)
+		case "arity":
+			f.discard(recv)
+			return expr{x: intLit("-1"), typ: f.cls("Integer"), lit: true}
+		case "parameters":
+			f.errorf(n, "parameters of a curried Proc is not supported")
+		}
+	}
 	switch name {
+	case "curry":
+		return f.procCurry(n, recv, t, args)
 	case "call", "()", "[]", "yield", "===":
 		return f.procInvoke(n, recv, t, args)
 	case "arity":
