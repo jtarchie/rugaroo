@@ -34,7 +34,7 @@ var inferCacheOn atomic.Bool
 // SetInferCache turns the inference cache on for this process; the CLI does, tests do not, so the oracle stays cold.
 func SetInferCache(on bool) { inferCacheOn.Store(on) }
 
-const inferCacheVersion = 6 // 4: the solve's whole state, so a hit runs none (decision 510); 5: no_opt_store (decision 537); 6: no_fresh (decision 538)
+const inferCacheVersion = 7 // 7: Unstable's environment (decision 628); 4: the solve's whole state, so a hit runs none (decision 510); 5: no_opt_store (decision 537); 6: no_fresh (decision 538)
 
 // cachedType is a Type with its classes by Ruby name; decode builds placeholder classes that rehome resolves.
 type cachedType struct {
@@ -259,7 +259,14 @@ func bootHash(opts *options, m *boot.Manifest) string {
 		bm.Branches = nil
 		bm.ClassState = slices.Clone(m.ClassState)
 		for i := range bm.ClassState {
-			bm.ClassState[i].Desc = "" // a String ivar's text, which no compile reads and a random one changes
+			bm.ClassState[i] = boot.ClassStateInfo{Owner: m.ClassState[i].Owner, Ivar: m.ClassState[i].Ivar} // all a compile reads: what it holds can be random, or the environment's
+		}
+		bm.EnvReads, bm.EnvOrder, bm.DefineMethods, bm.Evals = nil, nil, slices.Clone(m.DefineMethods), slices.Clone(m.Evals) // which variables a line read can depend on their values (`ENV["A"] || ENV["B"]`)
+		for i := range bm.DefineMethods {
+			bm.DefineMethods[i].Env = nil
+		}
+		for i := range bm.Evals {
+			bm.Evals[i].Env = nil
 		}
 		b = &bm
 	}
@@ -612,7 +619,7 @@ func (cf *inferCacheFile) sameInputs(now map[string]string) error {
 	return nil
 }
 
-const outputCacheVersion = 1
+const outputCacheVersion = 2 // 2: Unstable's environment (decision 628)
 
 // outputCacheHeader is the first line of an output cache entry; the formatted Go follows it.
 type outputCacheHeader struct {

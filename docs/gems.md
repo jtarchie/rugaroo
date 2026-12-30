@@ -40,6 +40,18 @@ program computes it when it starts
 ([decision 626](decisions/626.md)). Only gem methods the program can reach
 are compiled.
 
+**Environment variables.** A gem that reads a variable as it loads
+(`setting :api_key, ENV["API_KEY"]`) reads it again each time your program
+starts, and the build machine's value is not in the program
+([decision 628](decisions/628.md)). To find such values, the second run of the
+load phase has other values for the variables the first one read. A gem that checks `RACK_ENV`,
+`DEBUG` or `NO_COLOR` as it loads follows the machine it runs on, except where the check decides which
+code exists (a `require`, a `def`): that stays as it was on the build machine.
+The build prints a warning, with the variable's name and never its value,
+for whatever stays or cannot be read again. Read those before you ship a program
+that was built where a real secret was set, or build without the secret. `HOME`, `PATH` and Ruby's own variables are
+not checked this way, and what your own file keeps from a variable that is not set at the build may stay unset.
+
 Warnings inside gem files are hidden; `RUGAROO_GEM_WARNINGS=1` shows them.
 
 Proof: [examples 115](../examples/115_rack_server/main.rb) (rack),
