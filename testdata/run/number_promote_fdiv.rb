@@ -15,3 +15,21 @@ begin
 rescue ZeroDivisionError => e
   puts e.message
 end
+
+# Floored division of a Bignum: the quotient rounds down and the remainder has the divisor's sign.
+bn_x = 2**100
+bn_y = 3**41
+def bn_floored(a, b)
+  puts "#{a / b} #{a % b} #{a.divmod(b).inspect}"
+end
+bn_floored(bn_x, bn_y)
+bn_floored(-bn_x, bn_y)
+bn_floored(bn_x, -bn_y)
+bn_floored(-bn_x, -bn_y)
+bn_floored(-bn_x, bn_x)
+bn_floored(bn_y, -bn_x)
+begin
+  puts bn_x % (bn_y - bn_y)
+rescue ZeroDivisionError => e
+  puts e.message
+end

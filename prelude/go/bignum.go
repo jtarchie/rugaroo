@@ -104,7 +104,7 @@ func rbBigMul(x, y Bignum) Bignum {
 	return rbBigOp(x, y, (*big.Int).Mul)
 }
 
-// rbBigDivMod is Ruby's floored division and modulo; Go's big.Int.DivMod is Euclidean, so a negative divisor differs.
+// rbBigDivMod is Ruby's floored division and modulo.
 func rbBigDivMod(x, y Bignum) (Bignum, Bignum) {
 	if x.b == nil && y.b == nil && (y.i != -1 || x.i != math.MinInt) {
 		return Bignum{i: x.i.Op_div(y.i)}, Bignum{i: x.i.Op_mod(y.i)} // a zero divisor is Go's panic: ZeroDivisionError (rbWrapPanic)
@@ -114,11 +114,7 @@ func rbBigDivMod(x, y Bignum) (Bignum, Bignum) {
 	if d.Sign() == 0 {
 		panic(NewZeroDivisionError(Ref(String("divided by 0"))))
 	}
-	q, r := new(big.Int).QuoRem(rbBigIn(x, &zx), d, new(big.Int))
-	if r.Sign() != 0 && r.Sign() != d.Sign() {
-		q.Sub(q, big.NewInt(1))
-		r.Add(r, d)
-	}
+	q, r := new(big.Int).Divide(rbBigIn(x, &zx), d, new(big.Int), big.Floor)
 	return rbBigOf(q), rbBigOf(r)
 }
 

@@ -78,7 +78,7 @@ func Greeter_Greet(self *Greeter, times Integer) *Array[String] {
 
 ## Install
 
-You need **Go 1.26 or newer** on your `PATH`: rugaroo calls `go build` to
+You need **Go 1.27 or newer** on your `PATH`: rugaroo calls `go build` to
 produce the binary. Ruby is *not* needed to compile programs (the Ruby parser,
 Prism, is embedded as WebAssembly).
 

@@ -31,8 +31,9 @@ var Prelude embed.FS
 //go:embed sig/gems/*/*.rbs
 var GemSigs embed.FS
 
-// GoVersion is the go directive for the module generated code builds in.
-const GoVersion = "1.26.0"
+// GoVersion is the go directive for the module generated code builds in. 1.27 is the first Go whose Unicode tables are
+// MRI 4.0's (17; decision 620).
+const GoVersion = "1.27.0"
 
 //go:embed go.sum
 var goSum string
@@ -43,7 +44,7 @@ var goSum string
 const GoMod = "module gen\n\ngo " + GoVersion + "\n\nrequire (\n\tgithub.com/dlclark/regexp2 " + regexp2Version + "\n\tgithub.com/ebitengine/purego " + puregoVersion + "\n\tgithub.com/goccy/go-yaml " + goYAMLVersion + "\n\tgithub.com/tetratelabs/wazero " + wazeroVersion + "\n\tgolang.org/x/sys " + xSysVersion + "\n\tgolang.org/x/text " + xTextVersion + "\n)\n"
 
 // regexp2Version, puregoVersion, goYAMLVersion, xTextVersion, wazeroVersion and xSysVersion (wazero's dependency) are the
-// pins GoMod and GoSum derive from; TestGoModMatchesRepo holds them to go.mod. x/text and x/sys need go 1.26 (GoVersion).
+// pins GoMod and GoSum derive from; TestGoModMatchesRepo holds them to go.mod.
 const (
 	regexp2Version = "v1.12.0"
 	puregoVersion  = "v0.11.3"

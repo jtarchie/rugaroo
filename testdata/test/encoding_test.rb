@@ -500,6 +500,18 @@ module EncodingTests
       assert "ꭰ".casecmp?("Ꭰ")
       refute "É".capitalize.equal?("É")
     end
+
+    # Letters Unicode 16 and 17 added: Go before 1.27 does not know them (decision 620).
+    def test_unicode_17_letters
+      "\u{10D50}\u{A7CB}\u{1C89}\u{A7DA}\u{16EA0}".each_char do |c|
+        assert_match(/\p{Lu}/, c)
+        assert_match(/[[:alpha:]]/, c)
+        assert_match(/[[:upper:]]/, c)
+        assert_equal "\"#{c}\"", c.inspect
+      end
+      assert_equal [0x10D70, 0x264, 0x1C8A, 0xA7DB, 0x16EBB], "\u{10D50}\u{A7CB}\u{1C89}\u{A7DA}\u{16EA0}".downcase.codepoints
+      assert_match(/\u{1C8A}/i, "\u{1C89}")
+    end
   end
 
   # The multibyte encodings x/text's tables carry, with MRI's byte structure and corrections (decision 380).
