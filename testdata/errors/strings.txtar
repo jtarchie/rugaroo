@@ -43,7 +43,7 @@ t = grow(s)
 s << "1"
 puts t
 -- out_param_returned_kept.rb --
-# error: mutable String flow not followed
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 # rbs_inline: enabled
 def grow(s) = s << "xyz"
 def keep(s)
@@ -54,7 +54,7 @@ end
 s = +"abc"
 keep(s)
 -- shovel_passed.rb --
-# error: mutable String flow not followed
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 # rbs_inline: enabled
 $kept = [] #: Array[String]
 #: (String) -> void
@@ -103,13 +103,13 @@ rescue RuntimeError
   retry
 end
 -- shovel_not_fresh.rb --
-# error: reaches an untyped value here, which rugaroo does not follow
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 # rbs_inline: enabled
 s = ARGV.first || +"x"
 s << "y"
 puts s
 -- shovel_fresh_name_untyped_receiver.rb --
-# error: main.rb:9: mutable String flow not followed: untyped -> String!
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 # A dispatch on an untyped receiver may reach a user `strip` that returns a String it keeps: not a new String by its name.
 class Keep
   def initialize = @s = "a".dup
@@ -121,7 +121,7 @@ x = k.strip #: String
 x << "b"
 p k.shown
 -- shovel_fresh_name_union_receiver.rb --
-# error: << on String | String!: a String appended to through an alias (decision 543) is held in it
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 # The union's String#strip and Keep#strip meet at codegen (code U); `k.shown` under `is_a?(Keep)` is Keep's alone (decision 586).
 # rbs_inline: enabled
 class Keep
@@ -137,7 +137,7 @@ x = k.strip
 x << "b"
 p(k.is_a?(Keep) ? k.shown : k)
 -- shovel_fresh_name_method_missing.rb --
-# error: main.rb:10: mutable String flow not followed: untyped -> String!
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 # A method_missing answers every name a dispatch may send, here with a String it keeps.
 class Keep
   def initialize = @s = "a".dup
@@ -150,7 +150,7 @@ x = k.strip #: String
 x << "b"
 p k.shown
 -- shovel_fresh_name_alias.rb --
-# error: main.rb:8: mutable String flow not followed: untyped -> String!
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 class Keep
   def initialize = @s = "a".dup
   def shown = @s
@@ -345,7 +345,7 @@ module V
 end
 V.into(+"a")
 -- out_param_stored.rb --
-# error: main.rb:6: undefined method << for String: `io` is appended to through an alias on line 5, so rugaroo shares it as a mutable String (decision 543), but it may be held in `@kept` here; `@kept` is an instance variable of a class object
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 module V
   #: (String) -> nil
   def self.into(io)

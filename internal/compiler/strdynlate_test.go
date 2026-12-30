@@ -39,11 +39,10 @@ func TestStrDynLateEagerKept(t *testing.T) {
 				t.Fatalf("no %s in strbuf.txtar", name)
 			}
 			src, _, _ = strings.Cut(src, "\n-- ")
-			want, _, _ := strings.Cut(strings.TrimPrefix(src, "# error: "), "\n")
 			opts := options{testEager: true}
 			_, err := compile(context.Background(), os.DirFS("../.."), []Source{{Name: "main.rb", Src: []byte(src + "\n")}}, &opts)
-			if err == nil || !strings.Contains(err.Error(), want) {
-				t.Fatalf("err = %v, want %q", err, want)
+			if err != nil || !strings.Contains(strings.Join(opts.warnings, "\n"), "decision 619") {
+				t.Fatalf("err = %v, warnings %q: want the refusal's fallback (decision 619)", err, opts.warnings)
 			}
 		})
 	}

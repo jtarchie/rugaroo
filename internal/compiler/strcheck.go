@@ -99,7 +99,7 @@ func (c *Compiler) strCheckReport() {
 			}
 		case sfIvar:
 			verdict = c.strCheckIvar(p.owner, p.name)
-		case sfElem, sfAnon, sfOpaque:
+		case sfElem, sfAnon, sfOpaque, sfStatic:
 		}
 		if verdict == "DISAGREE" {
 			bad++
@@ -248,6 +248,8 @@ func sfKindName(k sfKind) string {
 		return "element"
 	case sfAnon:
 		return "value"
+	case sfStatic:
+		return "static"
 	case sfFresh:
 		return "fresh"
 	case sfOpaque:

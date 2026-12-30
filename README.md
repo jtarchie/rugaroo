@@ -127,8 +127,8 @@ and no `define_method` with a computed name or body in your own code (a literal
 compiled in). Strings are Go strings; changing one in place (`<<`, `concat`, `replace`, `clear`, and the bang
 edits `upcase!`, `gsub!`, `chomp!`, `[]=`, `slice!` ...) works, as a plain string where nothing else holds the
 String and as a shared mutable buffer where something does (an alias, an Array element, an attribute), with a
-warning for each; `insert`, `prepend` and a bang with a block (`gsub!(re) { }`) on one are compile errors, and
-`setbyte` works only on a local nothing else holds or an ivar built in `initialize`. Integers are 64-bit and
+warning for each; calls on one whose uses rugaroo cannot type are dynamic, so slower, and changing one that another
+thread can reach is a compile error. Integers are 64-bit and
 raise `RangeError` on overflow unless you opt into `--int-overflow=wrap` or
 `promote`. `Hash#[]` returns `T?`, so typed code checks for nil or uses
 `fetch`, unless you opt into `--nil-check=runtime`. Each of these trade-offs has a numbered decision in the

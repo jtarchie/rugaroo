@@ -98,6 +98,9 @@ type Compiler struct {
 	strReached            []string                          // RUGAROO_STRBUF_REPORT: the library callees a mutable String reached
 	strGem                map[pendingKey]bool               // options.strGem
 	strCopy               []strKey                          // options.strCopy
+	strSites              map[strKey]bool                   // options.strSites
+	strLoose              []strKey                          // options.strLoose
+	strLooseOn            bool                              // options.strLoose has some
 	strSoft               int                               // options.strSoft
 	strSeen               *[]strKey                         // options.strSeen
 	strCollecting         bool                              // options.strCollecting
@@ -524,6 +527,8 @@ type options struct {
 	strDoomed     bool                     // the collecting compile noted one: its own result is not the program's
 	strGem        map[pendingKey]bool      // gem parameters a user's mutable String reaches (decision 618): untyped, so the String goes in by reference
 	strCopy       []strKey                 // seeds the analysis refused: each goes into a gem as a copy, with a warning
+	strLoose      []strKey                 // seeds whose Strings the typed analysis refused: held untyped (decision 619)
+	strSites      map[strKey]bool          // and where their Strings are made, found by every pass; the value is a frozen literal's
 	strSoft       int                      // strSoftOn: the compile notes them; strSoftOff: their retry was refused, and they pass a copy, with a warning
 }
 
@@ -563,7 +568,9 @@ const (
 // mutable: the program compiled before they were looked for, so it still does, with a warning (decision 618).
 func compileFresh(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
 	opts.strGem, opts.strSoft, opts.strCopy = map[pendingKey]bool{}, strSoftOn, nil
+	opts.strLoose, opts.strSites = nil, map[strKey]bool{}
 	out, err := compileSeeded(ctx, preludeFS, sources, opts)
+	out, err = compileLoose(ctx, preludeFS, sources, opts, out, err)
 	if err != nil && len(opts.strGem) > 0 {
 		if opts.env.Timing {
 			fmt.Fprintf(os.Stderr, "rugaroo: mutable Strings: a gem's cannot be shared (%v), compiling again with copies\n", err)
@@ -573,6 +580,55 @@ func compileFresh(ctx context.Context, preludeFS fs.FS, sources []Source, opts *
 		out, err = compileSeeded(ctx, preludeFS, sources, opts)
 	}
 	return out, err
+}
+
+// compileLoose is the retry for Strings the typed analysis cannot share: they are held untyped, as a gem's are, so
+// every holder still sees an append, at the cost of dynamic calls on them (decision 619).
+func compileLoose(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options, out []byte, first error) ([]byte, error) {
+	if first == nil || opts.skipTests || len(opts.strSeeds) == 0 {
+		return out, first
+	}
+	seen, err := []strKey{}, first
+	opts.strSeen = &seen
+	defer func() { opts.strSeen, opts.strCollecting, opts.strDoomed = nil, false, false }()
+	for range 8 {
+		var ce compileError
+		if !errors.As(err, &ce) {
+			break
+		}
+		move := ce.drop
+		for _, k := range seen { // each edit of a String the loose ones turned untyped
+			if !slices.Contains(opts.strLoose, k) && !slices.Contains(move, k) {
+				move = append(move, k)
+			}
+		}
+		if len(move) == 0 && ce.seed.file != "" && !slices.Contains(opts.strLoose, ce.seed) {
+			move = []strKey{ce.seed}
+		}
+		if len(move) == 0 { // code generation refused: which class it was is not known
+			move = opts.strSeeds
+		}
+		if len(move) == 0 {
+			break
+		}
+		opts.strLoose = append(opts.strLoose, move...)
+		opts.strSeeds = slices.DeleteFunc(slices.Clone(opts.strSeeds), func(k strKey) bool { return slices.Contains(move, k) })
+		if opts.env.Timing {
+			fmt.Fprintf(os.Stderr, "rugaroo: mutable Strings: %d held untyped (%v), compiling again\n", len(opts.strLoose), err)
+		}
+		seen = seen[:0]
+		opts.strCollecting, opts.strDoomed = true, false
+		opts.strReset()
+		out, err = compileFreshOnce(ctx, preludeFS, sources, opts)
+		if err == nil {
+			return out, nil
+		}
+	}
+	if opts.env.Timing {
+		fmt.Fprintf(os.Stderr, "rugaroo: mutable Strings: holding them untyped failed: %v\n", err)
+	}
+	opts.strLoose, opts.strSites = nil, map[strKey]bool{}
+	return nil, first
 }
 
 // compileSeeded compiles once; on a refused append, again with the alias analysis seeded and every other refusal noted (decision 543, §2.1).
@@ -1032,6 +1088,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.noPrune = opts.noPrune
 	c.methodRequiresRuntime = opts.mainLast
 	c.env = compileEnv(opts)
+	c.strLoose, c.strLooseOn = opts.strLoose, len(opts.strLoose) > 0
 	c.genCount, c.genLimit = opts.genCount, opts.genLimit
 	c.noNilDefer, c.nilDeferUsed, opts.nilDeferred = opts.noNilDefer, &opts.nilDeferred, false
 	c.loadPreludeGo()
@@ -1119,7 +1176,8 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.nameGo()
 	c.strSeen, c.strCollecting, c.strGem, c.strSoft, c.strCopy = opts.strSeen, opts.strCollecting, opts.strGem, opts.strSoft, opts.strCopy
 	c.linkSupers()
-	c.strFlowRun(opts.strSeeds)
+	c.strSites = opts.strSites
+	c.strFlowRun(opts.strSeeds, opts.strLoose)
 	c.link(ctx)
 	c.checkAbstractIncludes()
 	c.guardConsts() // before any body is typed: defined?(X) on a guarded constant is String?

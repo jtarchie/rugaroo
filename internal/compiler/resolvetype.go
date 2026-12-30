@@ -182,7 +182,10 @@ func scopeTypeVar(t rbs.Name, sc typeScope) Type {
 }
 
 // resolveNameType resolves a `Foo` / `Foo[A]` type: a type variable or a class.
-func (c *Compiler) resolveNameType(t rbs.Name, sc typeScope) Type {
+func (c *Compiler) resolveNameType(t rbs.Name, sc typeScope) Type { //nolint:cyclop // one check per kind of name
+	if c.strLooseOn && t.Name == "String" && sc.File != nil && !sc.File.isPrelude() && !c.gemFile(sc.File) {
+		return TAny{} // no slot may hold a copy of a mutable String the typed analysis refused (decision 619)
+	}
 	if v := scopeTypeVar(t, sc); v != nil {
 		return v
 	}

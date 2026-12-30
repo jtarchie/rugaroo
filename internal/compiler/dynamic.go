@@ -407,10 +407,21 @@ func sharedStrArm(name, gn string) ast.Stmt {
 		body = []ast.Stmt{retX(methodCall(s, "replace", arg))}
 	case "clear", "freeze":
 		body = []ast.Stmt{retX(methodCall(s, name))}
-	case "insert", "prepend":
+	case "insert", "prepend", "setbyte":
 		body = []ast.Stmt{retX(spreadCall(selX(s, name), args))}
 	case "frozen?":
 		body = []ast.Stmt{retX(goCall("Boolean", "", goExpr("s.frozen")))}
+	case "clamp", "capitalize": // strRecvKept: MRI's value is s itself when in range, or empty
+		same := goExpr("ok && string(r) == string(s.str())")
+		if name == "capitalize" {
+			same = goExpr("ok && len(r) == 0")
+		}
+		get := spreadCall(id("rbDyn"+gn), id("how"), goCall("any", "", methodCall(s, "str")), args)
+		body = []ast.Stmt{define(xs(id("v")), get), ifThen(define(xs(id("r"), ok), &ast.TypeAssertExpr{X: id("v"), Type: id("String")}), same, retX(s)), retX(id("v"))}
+	case "each_byte", "each_char", "each_codepoint", "each_grapheme_cluster", "each_line", "enum_for", "to_enum", "upto": // an Enumerator reads s as it is when asked
+		bare := ifThen(define(xs(id("b"), id("_")), goCall("rbPopBlock", "", args)), goExpr("b == nil"),
+			panicX(goCall("NewNotImplementedError", "", goCall("Ref", "", goCall("String", "", strLit("rugaroo: "+name+" without a block on a String that is appended to through an alias is not supported; call it on a copy (.dup)"))))))
+		body = append([]ast.Stmt{bare}, body...)
 	case "to_s", "to_str", "itself", "force_encoding":
 		body = []ast.Stmt{retX(s)}
 	case "+@":

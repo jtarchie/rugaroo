@@ -47,7 +47,7 @@ var laterBlocks = setOf("lambda", "proc", "new", "start", "fork", "define_method
 // freshStrCalls return a new String, never their receiver or an argument.
 var freshStrCalls = setOf("dup", "clone", "+", "*", "%", "join", "format", "sprintf", "upcase", "downcase",
 	"capitalize", "swapcase", "strip", "lstrip", "rstrip", "chomp", "chop", "center", "ljust", "rjust", "reverse",
-	"tr", "delete", "squeeze", "sub", "gsub", "inspect", "b")
+	"tr", "delete", "squeeze", "sub", "gsub", "inspect", "b", "to_s")
 
 // scalarStrMethods return no String, so none shares the receiver's bytes: the only reads a setbyte target allows before its last write (decision 395).
 // ponytail: by name; a per-method "always copies in Go" table would also allow upcase, center, ... before a write.
@@ -447,10 +447,13 @@ func (p *appendProof) fresh(v parser.Node) bool {
 
 // freshCallee: c, named like a method that returns a new String, resolves to one (a user `strip` may return an ivar, Hash#delete an element, MRI's `"".capitalize` its receiver).
 func (f *fctx) freshCallee(c *parser.CallNode) bool {
+	rt := stripOpt(f.probeType(c.Receiver, nil))
+	if c.Name == "to_s" && (isClass(rt, "Integer") || isClass(rt, "Float") || isClass(rt, "Symbol")) {
+		return true
+	}
 	if strRecvKept[strShape(c)] != "" {
 		return false
 	}
-	rt := stripOpt(f.probeType(c.Receiver, nil))
 	if isStrBuf(rt) { // a mutable String: String's methods, on its snapshot
 		rt = f.cls("String")
 	}

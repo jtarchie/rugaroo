@@ -7,19 +7,19 @@ th = Thread.new { s << "b" }
 th.join
 p t
 -- strbuf_from_opaque.rb --
-# error: a mutable String (appended to through an alias, decision 543) reaches an untyped value here, which rugaroo
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 s = ARGV.first || +"x"
 t = s
 s << "y"
 p t
 -- strbuf_opaque_into_container.rb --
-# error: a mutable String (appended to through an alias, decision 543) reaches an untyped value here, which rugaroo
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 rows = []
 rows << (ARGV[0] || "dflt")
 rows.each { |r| r << "!" }
 puts rows[0]
 -- strbuf_untyped_val.rb --
-# error: is held in [Integer, String!] here, which mutable Strings do not support yet
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 s = +"a"
 t = s
 x = [1, s]
@@ -27,7 +27,7 @@ s << "b"
 p x
 p t
 -- strbuf_untyped_param.rb --
-# error: show's parameter x is a Integer | String, and a String appended to through an alias reaches it (decision
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 def show(x)
   p x
 end
@@ -38,12 +38,12 @@ show(s)
 s << "b"
 show(t)
 -- strbuf_container_sort.rb --
-# error: undefined method sort for Array: its Strings are appended to through an alias (decision 543), and mutable
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 rows = [+"b", +"a"]
 rows.each { |r| r << "!" }
 puts rows.sort.first, rows.uniq.size, rows.min, rows.max
 -- strbuf_set_member.rb --
-# error: a String appended to through an alias (decision 543) is held in a Set[String!], where rugaroo does not follow
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 require "set"
 buf = +"a"
 t = buf
@@ -59,14 +59,14 @@ n = 0
 s.each_char { |c| t << c if (n += 1) < 3 }
 p s
 -- strbuf_tap_then.rb --
-# error: undefined method tap for String: the String is appended to through an alias (decision 543) and may change
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 s = +"a"
 t = s.tap { |x| x << "b" }
 u = s.then { |x| x }
 s << "c"
 p t, u
 -- strbuf_self_return_clamp.rb --
-# error: undefined method clamp for String: the String is appended to through an alias (decision 543), and clamp keeps
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 s = +"b"
 t = s
 u = s.clamp("a", "c")
@@ -99,7 +99,7 @@ rescue => e
   p e.message, t
 end
 -- strbuf_annotated_sig.rb --
-# error: mutable String flow not followed: a String appended to through an alias (decision 543) reaches a String here
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 # @rbs buf: String
 # @rbs return: String
 def mark(buf)
@@ -112,7 +112,7 @@ c = mark(a)
 c << "?"
 p a, b, c
 -- strbuf_block_yield.rb --
-# error: mutable String flow not followed: a String appended to through an alias (decision 543) reaches a String here
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 def each_buf(a, b)
   yield a
   yield b
@@ -122,7 +122,7 @@ y = +"y"
 each_buf(x, y) { |s| s << "!" }
 p x, y
 -- strbuf_range_of_bufs.rb --
-# error: branches have incompatible types String! and String
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 a = +"a"
 b = a
 r = (a..(+"c"))
@@ -135,7 +135,7 @@ t = s
 r = s.gsub(/a/) { s << "y"; "b" }
 p r, t
 -- strbuf_method_splat.rb --
-# error: so rugaroo shares it as a mutable String (decision 543), but it may hold the String from `*bufs`
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 def app(*bufs)
   bufs.each { |b| b << "!" }
 end
@@ -144,14 +144,14 @@ b = +"b"
 app(a, b)
 p a, b
 -- strbuf_inject.rb --
-# error: so rugaroo shares it as a mutable String (decision 543), but it may hold the String from `acc`
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 words = %w[a b c]
 out = words.inject(+"") { |acc, w| acc << w }
 t = out
 out << "!"
 p t
 -- strbuf_closure_lambda_arg.rb --
-# error: so rugaroo shares it as a mutable String (decision 543), but it may hold the String from `x`
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 add = ->(x) { x << "b" }
 s = +"a"
 t = s
@@ -171,7 +171,7 @@ parts = "a,b".partition(sep)
 sep << "!"
 p parts[1], t
 -- strbuf_mri_recv_returned.rb --
-# error: MRI's capitalize is or keeps the String itself
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 buf = +""
 al = buf
 t = buf.capitalize
@@ -192,65 +192,65 @@ t = "a".clamp(buf, "z")
 al << "x"
 p t
 -- strbuf_mri_recv_symbol_proc.rb --
-# error: capitalize on a mutable String (decision 543) is not supported here
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 rows = [+"a", +""]
 cs = rows.map(&:capitalize)
 rows.each { |r| r << "x" }
 p cs
 -- strbuf_constant.rb --
-# error: undefined method << for String: `t` is appended to through an alias on line 4, so rugaroo shares it as a mutable String (decision 543), but it may hold the String from `BUF` on line 3
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 BUF = +"a"
 t = BUF
 t << "x"
 p BUF
 -- strbuf_global.rb --
-# error: but it may hold the String from `$out` on line 3, which something else may still hold
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 $out = +"a" #: String
 t = $out
 t << "x"
 p $out
 -- strbuf_struct_member.rb --
-# error: but it may hold the String from `s.name` on line 4
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 S = Struct.new(:name)
 s = S.new(+"n")
 t = s.name
 t << "x"
 p s.name
 -- strbuf_tuple.rb --
-# error: main.rb:6: a String appended to through an alias (decision 543) is held in [String!, Integer] here
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 s = +"a"
 t = s
 pair = [t, 1]
 s << "x"
 p pair
 -- strbuf_union.rb --
-# error: main.rb:4: branches have incompatible types String! and Integer
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 s = +"a"
 t = s
 x = ARGV.empty? ? t : 1
 s << "x"
 p x
 -- strbuf_container_zip.rb --
-# error: undefined method zip for Array: its Strings are appended to through an alias (decision 543)
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 rows = [+"a", +"b"]
 rows.each { |r| r << "!" }
 p rows.zip([1, 2])
 -- strbuf_blockless_enum.rb --
-# error: undefined method each_char for String: the String is appended to through an alias (decision 543), and each_char keeps or changes the String itself
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 s = +"ab"
 t = s
 e = s.each_char
 s << "c"
 p e.to_a, t
 -- strbuf_setbyte.rb --
-# error: undefined method setbyte for String: the String is appended to through an alias (decision 543)
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 s = +"ab"
 t = s
 s << "c"
 s.setbyte(0, 65)
 p t
 -- strbuf_to_s_override.rb --
-# error: main.rb:7: a String appended to through an alias (decision 543) reaches the value of `Pg#to_s` here, and the runtime calls `to_s` expecting a plain String
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 class Pg
   def to_s
     s = +"a"
@@ -262,7 +262,7 @@ end
 puts Pg.new.to_s
 puts "#{Pg.new}"
 -- strbuf_dyn_reached_param.rb --
-# error: main.rb:6: undefined method << for String: `s` is appended to through an alias on line 5, so rugaroo shares it as a mutable String (decision 543), but `add` has a mutable String parameter and is called dynamically on line 6
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 def add(b) = b << "!"
 s = +"a"
 t = s
@@ -270,7 +270,7 @@ add(s)
 send(:add, +"q")
 p t
 -- strbuf_dyn_call.rb --
-# error: main.rb:6: a mutable String (appended to through an alias, decision 543) reaches an untyped value here
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 s = +"a"
 t = s
 s << "x"
@@ -278,7 +278,7 @@ o = [1, "z"].first #: untyped
 o.foo(t) if o.respond_to?(:foo)
 p t
 -- strbuf_dispatcher.rb --
-# error: main.rb:3: undefined method << for String: `A#add` has a mutable String parameter (a String appended to through an alias reaches it, decision 543), and it is called on an untyped receiver
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 class A
   def add(b) = b << "!"
 end
@@ -289,7 +289,7 @@ o = [A.new, 1].first #: untyped
 o.add(1)
 p t
 -- strbuf_capitalize_empty.rb --
-# error: undefined method capitalize for String: the String is appended to through an alias (decision 543), and MRI's capitalize is or keeps the String itself
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 def run
   s = +""
   t = s.capitalize
@@ -311,7 +311,7 @@ t = s
 s << "b"
 p t
 -- strbuf_class_new_untyped.rb --
-# error: main.rb:3: undefined method << for String: `W#initialize` has a mutable String parameter (a String appended to through an alias reaches it, decision 543), and its class object's `new` is called on an untyped value
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 class W
   def initialize(buf)
     buf << "init"
@@ -324,7 +324,7 @@ k = [W, String].first #: untyped
 k.new(1) if ARGV.size > 5
 p t
 -- strbuf_nil_param.rb --
-# error: main.rb:2: add's parameter b is a String?, and a String appended to through an alias reaches it (decision 543): only a String parameter can be mutable
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 def add(b)
   b << "x"
 end
@@ -345,7 +345,7 @@ end
 k = K.new; s = +"a"; t = s
 k.both(s); p t
 -- strbuf_class_ivar.rb --
-# error: main.rb:4: undefined method << for String: `@log` is appended to here, and rugaroo shares such a String as a mutable String (decision 543) only in an object's instance variable; `@log` is an instance variable of a class object
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 class Pg
   def self.setup = @log = +""
   def self.add(s) = @log << s
@@ -355,7 +355,7 @@ Pg.setup
 Pg.add("a")
 p Pg.log
 -- strbuf_ivar_get.rb --
-# error: main.rb:7: undefined method << for String: `@out` is appended to through an alias on line 4, so rugaroo shares it as a mutable String (decision 543), and it is held in `@out`, which instance_variable_get reads or writes by name here
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 class Pg
   def initialize = @out = +"a"
   def add(s) = @out << s
@@ -365,7 +365,7 @@ t = o.instance_variable_get(:@out)
 o.add("b")
 p t
 -- strbuf_ivar_set_computed.rb --
-# error: which instance_variable_set reads or writes by name here
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 class Pg
   def initialize = @out = +"a"
   def add(s) = @out << s
@@ -394,7 +394,7 @@ o = Pg.new
 o.instance_eval { @out << "b" }
 p o.out
 -- strbuf_ivar_from_constant.rb --
-# error: main.rb:4: undefined method << for String: `@out` is appended to through an alias on line 5, so rugaroo shares it as a mutable String (decision 543), but it may hold the String from `LOG` on line 4, which something else may still hold
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 class Pg
   LOG = +""
   def initialize = @out = LOG
@@ -403,7 +403,7 @@ end
 Pg.new.add("a")
 p Pg::LOG
 -- strbuf_seed_named_not_array_push.rb --
-# error: main.rb:6: undefined method << for String: `@out` is appended to through an alias on line 11, so rugaroo shares it as a mutable String (decision 543), but it may hold the String from `LOGS` on line 6
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 LOGS = [] #: Array[String]
 def strbuf_keep(v) = v
 class Sink
@@ -424,7 +424,7 @@ t = o.out
 o.add("b")
 p t
 -- strbuf_cvar_append.rb --
-# error: main.rb:4: undefined method << for String: Strings are immutable in rugaroo
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 class Pg
   @@log = +""
   def add(s) = @@log << s
@@ -442,7 +442,7 @@ o = Pg.new
 o.out <<= "b"
 p o.out
 -- strbuf_ivar_reader_dynamic.rb --
-# error: main.rb:3: undefined method << for String: `Pg#out` answers a mutable String (a String appended to through an alias, decision 543), and it is called on an untyped receiver
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 class Pg
   attr_reader :out
   def initialize = @out = +"a"
@@ -456,7 +456,7 @@ v = show(o)
 o.add("c")
 p v
 -- strbuf_ivar_method_object.rb --
-# error: a String appended to through an alias (decision 543) is held in a Method[^() -> String!], where rugaroo does not follow it
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 class Pg
   attr_reader :out
   def initialize = @out = +"a"
@@ -468,7 +468,7 @@ v = m.call
 o.add("b")
 p v
 -- strbuf_singleton_attr.rb --
-# error: main.rb:4: undefined method << for String: `the value of Pg.log` is appended to through an alias on line 8, so rugaroo shares it as a mutable String (decision 543), but it may be held in `@log` here; `@log` is an instance variable of a class object
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 class Pg
   class << self
     attr_accessor :log
@@ -478,7 +478,7 @@ Pg.log = +""
 Pg.log << "a"
 p Pg.log
 -- strbuf_send_ivar_get.rb --
-# error: main.rb:5: undefined method << for String: `@out` is appended to through an alias on line 4, so rugaroo shares it as a mutable String (decision 543), and it is held in `@out`, which send reads or writes by name here
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 class Pg
   def initialize = @out = +"a"
   def add(s) = @out << s
@@ -489,7 +489,7 @@ x = o.snap
 o.add("b")
 p x
 -- strbuf_marshal_load.rb --
-# error: main.rb:8: undefined method << for String: `@out` is appended to through an alias on line 4, so rugaroo shares it as a mutable String (decision 543), and it is held in `@out`, which load reads or writes by name here
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 class Pg
   def initialize = @out = +"a"
   def add(s) = @out << s
@@ -511,7 +511,7 @@ o.out << "b"
 o.out ||= +"z"
 p o.out, k
 -- strbuf_fresh_name_dispatch.rb --
-# error: mutable String flow not followed: untyped -> String!
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 # A dispatch on an untyped receiver reaches OpenStruct's method_missing, which returns the String it stores: not a new String by its name.
 require "ostruct"
 def add(s) = s << "b"
@@ -524,7 +524,7 @@ p o.strip
 -- strbuf_gem_keeps.rb --
 # gem: ../run/strbuf_gem
 # load_path: ../run/strbuf_gem
-# error: reaches `SbGem::Box#keep`'s parameter `s`, which may keep, return or change it
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 require "sb_gem"
 box = SbGem::Box.new
 buf = +"ab"
@@ -535,7 +535,7 @@ p box.kept
 -- strbuf_gem_records.rb --
 # gem: ../run/strbuf_gem
 # load_path: ../run/strbuf_gem
-# error: reaches `SbGem::Box#record`'s parameter `s`
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 require "sb_gem"
 box = SbGem::Box.new
 buf = +"ab"
@@ -546,7 +546,7 @@ p box.log
 -- strbuf_gem_echoes.rb --
 # gem: ../run/strbuf_gem
 # load_path: ../run/strbuf_gem
-# error: reaches `SbGem::Box#echo`'s parameter `s`
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 require "sb_gem"
 box = SbGem::Box.new
 buf = +"ab"
@@ -557,7 +557,7 @@ p t
 -- strbuf_gem_appends.rb --
 # gem: ../run/strbuf_gem
 # load_path: ../run/strbuf_gem
-# error: add_tail appends to `buf`: Strings are immutable in rugaroo, and `buf` is stored or passed on line 7 before its last append (decision 405)
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 require "sb_gem"
 box = SbGem::Box.new
 buf = +"ab"
@@ -568,7 +568,7 @@ p buf
 -- strbuf_gem_block_value.rb --
 # gem: strbuf_gem
 # load_path: strbuf_gem
-# error: main.rb:9: a mutable String (appended to through an alias, decision 543) reaches an untyped value here
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 # A block's value handed to a gem method that keeps it.
 require "sbg"
 buf = +"a"
@@ -578,7 +578,7 @@ p Sbg.collect { buf }
 -- strbuf_gem_calls_string_method.rb --
 # gem: strbuf_gem
 # load_path: strbuf_gem
-# error: sbg.rb:8: undefined method upcase for String: a String appended to through an alias (decision 543) reaches a call of upcase in gem code (Sbg.call_name)
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 # A gem method calling a String method on a user method's mutable String: a compile error at the gem's line, never decision 205's stub.
 require "sbg"
 class U
@@ -591,7 +591,8 @@ p Sbg.call_name(u)
 -- strbuf_gem_plain_into_mutable_param.rb --
 # gem: strbuf_gem
 # load_path: strbuf_gem
-# error: `U#add` has a mutable String parameter (a String appended to through an alias reaches it, decision 543), and it is called on an untyped receiver
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
+# The append raises NoMethodError at run time: the String comes from where nothing marks it mutable.
 # A gem passing a plain String to a user method whose parameter is mutable, through an untyped receiver: code D at the user's method.
 require "sbg"
 class U
@@ -609,7 +610,7 @@ u.add(w)
 Sbg.feed(u)
 p u.n
 -- strbuf_typed_callee_untyped_receiver.rb --
-# error: main.rb:5: undefined method << for String: `s` is appended to through an alias on line 13, so rugaroo shares it as a mutable String (decision 543), but it may hold the String from `KEPT` on line 5
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 # An untyped receiver keeps the join by name (decision 586): `m.mark(s)` binds Other#mark too, whose ivar holds a constant.
 class Other
   KEPT = "kept"
@@ -637,7 +638,7 @@ strbuf_go(strbuf_pick, buf)
 Other.new.mark("x")
 p t
 -- strbuf_typed_callee_union_receiver.rb --
-# error: main.rb:5: undefined method << for String: `s` is appended to through an alias on line 13, so rugaroo shares it as a mutable String (decision 543), but it may hold the String from `KEPT` on line 5
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 # A receiver the type graph types as a union holding the conflicting class binds that class's method (decision 586).
 class Other
   KEPT = "kept"
@@ -665,7 +666,7 @@ strbuf_go(strbuf_pick, buf)
 Other.new.mark("x")
 p t
 -- strbuf_typed_callee_module_receiver.rb --
-# error: main.rb:17: a mutable String (appended to through an alias, decision 543) reaches an untyped value here
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 # A module-typed receiver binds only its includers' methods in the walk (decision 586), but code generation calls it
 # through a dispatcher, which a mutable String never crosses (code D).
 module Target

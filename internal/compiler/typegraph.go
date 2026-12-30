@@ -723,6 +723,11 @@ func (g *typeGraph) join(a, b Type) Type {
 
 func (g *typeGraph) eval(m *Method, n parser.Node) Type {
 	t := g.eval0(m, n)
+	if len(g.c.strSites) > 0 && isClass(t, "String") {
+		if _, ok := g.c.strSites[strKeyOf(m.File, n)]; ok {
+			t = TAny{} // a mutable String the typed analysis refused (decision 619)
+		}
+	}
 	if g.seen != nil && g.resolved && n != nil {
 		g.seen.vals[n] = t
 	}
@@ -4229,7 +4234,7 @@ func (g *typeGraph) flowParam(callee *Method, p Param, a Type, dyn bool) {
 	g.noteUse(p, a, dyn)
 	switch {
 	case p.Pending == "":
-	case !dyn && a != nil && holdsAny(a) && (!isAny(a) || callee.File != nil && !g.c.gemFile(callee.File)):
+	case !dyn && a != nil && holdsAny(a) && !g.c.strLooseOn && (!isAny(a) || callee.File != nil && !g.c.gemFile(callee.File)):
 		g.flow(weakSlot(p.Pending), a) // a use holding untyped is left out of the join (joinUses); a gem's wholly untyped one untypes
 		if g.gemKey[p.Pending] && g.cur != nil && (g.cur.File == nil || !g.c.gemFile(g.cur.File)) {
 			g.flow("u:"+string(p.Pending), a) // from the program's own code, where the final pass widens nothing (noteWidenPending)

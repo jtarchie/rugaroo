@@ -75,6 +75,34 @@ func (x *StrBuf) freeze() *StrBuf { x.frozen = true; return x }
 // rbStrBuf is a new mutable String holding a copy of s.
 func rbStrBuf(s String) *StrBuf { return &StrBuf{b: []byte(s)} }
 
+// setbyte is String#setbyte in place.
+func (x *StrBuf) setbyte(args ...any) any {
+	rbArity(len(args), 2, 2)
+	i, b := int(rbAs[Integer](args[0], "Integer")), rbAs[Integer](args[1], "Integer")
+	if x.frozen {
+		strBufFrozen(x)
+	}
+	n := len(x.b)
+	if i < -n || i >= n {
+		panic(NewIndexError(Ref(String("index " + strconv.Itoa(i) + " out of string"))))
+	}
+	if i < 0 {
+		i += n
+	}
+	s := []byte(string(x.str()))
+	s[i] = byte(b)
+	x.replace(String(s))
+	return args[1]
+}
+
+// rbStrShare is a new String an untyped call made, held as a mutable one; anything else is itself (decision 619).
+func rbStrShare(v any) any {
+	if s, ok := v.(String); ok {
+		return rbStrBuf(s)
+	}
+	return v
+}
+
 // rbStrBufView is a mutable String over s's own bytes, for a place no append reaches: cap is len, so an append would copy.
 func rbStrBufView(s String) *StrBuf {
 	return &StrBuf{b: unsafe.Slice(unsafe.StringData(string(s)), len(s))[:len(s):len(s)], frozen: rbStrFrozen(string(s), false)} //nolint:gosec // never written

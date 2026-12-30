@@ -53,6 +53,7 @@ const (
 	sfFresh
 	sfOpaque
 	sfIvar
+	sfStatic // a constant, global or class variable: shared only untyped (decision 619)
 )
 
 type sfPlace struct {
@@ -113,7 +114,8 @@ type strFlow struct {
 	lex      []*Class            // the class and module bodies the walk is in, for resolving a constant as Ruby does
 	parent   map[int]int         // the closure's path back to a seed, which RUGAROO_STRBUF_WHY prints with an error
 	debugWhy bool
-	adj      map[int][]int  // the closure's edges both ways, for the seeds a refused place reaches (refusedSeeds)
+	adj      map[int][]int // the closure's edges both ways, for the seeds a refused place reaches (refusedSeeds)
+	statics  map[string]int
 	ivars    map[string]int // sfIvarKey -> the ivar's place
 	early    []sfEarly      // calls bound before the walk reached their callee's body
 	writes   map[strKey]int // a local's `x = v`: its place, for an annotation on it
@@ -150,11 +152,11 @@ var sfSameElems = setOf("select", "filter", "reject", "sort", "sort_by", "revers
 var sfThreadCalls = setOf("new", "start", "fork", "timeout", "push", "async")
 
 // strFlowRun reads only syntax: a flow it cannot follow is an opaque origin, a compile error behind an appended String (decision 543, §2.3).
-func (c *Compiler) strFlowRun(seeds []strKey) {
-	if len(seeds) == 0 {
+func (c *Compiler) strFlowRun(seeds, loose []strKey) {
+	if len(seeds)+len(loose) == 0 {
 		return
 	}
-	if c.round { // a round only solves the type graph, which never holds the flavor (§2.3); the final pass's walk reads its receiver types (decision 586)
+	if c.round && len(loose) == 0 { // a round only solves the type graph, which never holds the flavor (§2.3); the final pass's walk reads its receiver types (decision 586)
 		c.strSeen, c.strCollecting = nil, false // its seeded appends are refused again, in dry runs: nothing to note
 		return
 	}
@@ -186,6 +188,12 @@ func (c *Compiler) strFlowRun(seeds []strKey) {
 	s.bindPending()
 	s.joinFamilies()
 	s.joinIvars()
+	if len(loose) > 0 {
+		s.looseSites(loose)
+	}
+	if c.round || len(seeds) == 0 {
+		return
+	}
 	c.strMut = s.solve(seeds)
 	if c.env.StrbufCheck != "" && c.strMut != nil {
 		c.strCheck = &strCheckState{wrapped: map[strKey]bool{}, cuts: map[string]int{}}
@@ -616,6 +624,9 @@ func (s *strFlow) eval(n parser.Node) []int {
 		return s.attrWrite(n)
 	case *sfNode:
 		return n.ids
+	case *parser.ConstantReadNode, *parser.ConstantWriteNode, *parser.GlobalVariableReadNode, *parser.GlobalVariableWriteNode,
+		*parser.ClassVariableReadNode, *parser.ClassVariableWriteNode:
+		return s.evalStatic(n)
 	case *parser.MultiWriteNode:
 		return s.multi(n)
 	case *parser.StringNode:
@@ -710,6 +721,43 @@ func (s *strFlow) ivarPlace(name string, n parser.Node) int {
 		s.ivars[k] = s.place(sfPlace{kind: sfIvar, name: name, node: n, owner: owner})
 	}
 	return s.ivars[k]
+}
+
+// evalStatic is a constant's, global's or class variable's read or write: its place.
+func (s *strFlow) evalStatic(n parser.Node) []int {
+	switch n := n.(type) {
+	case *parser.ConstantReadNode:
+		return s.static(n.Name, n, nil)
+	case *parser.ConstantWriteNode:
+		return s.static(n.Name, n, n.Value)
+	case *parser.GlobalVariableReadNode:
+		return s.static(n.Name, n, nil)
+	case *parser.GlobalVariableWriteNode:
+		return s.static(n.Name, n, n.Value)
+	case *parser.ClassVariableReadNode:
+		return s.static(n.Name, n, nil)
+	case *parser.ClassVariableWriteNode:
+		return s.static(n.Name, n, n.Value)
+	}
+	return nil
+}
+
+// static is the place of a constant, global or class variable, by name: two classes' of one name share it, which only
+// makes the class larger.
+func (s *strFlow) static(name string, n, value parser.Node) []int {
+	id, ok := s.statics[name]
+	if !ok {
+		id = s.place(sfPlace{kind: sfStatic, name: name, node: n})
+		if s.statics == nil {
+			s.statics = map[string]int{}
+		}
+		s.statics[name] = id
+	}
+	if value != nil {
+		s.edge(s.eval(value), id, value)
+	}
+	s.seedAt[strKeyOf(s.file, n)] = []int{id}
+	return []int{id}
 }
 
 // evalIvar is an instance variable's read or write: its place.
@@ -1727,10 +1775,47 @@ func (s *strFlow) kernelCall(c *sfCall) []int {
 	return s.opaque(c.n)
 }
 
+// sfSymbolFresh is n's `&:dup`, whose method makes a new String, or nil.
+func sfSymbolFresh(n *parser.CallNode) parser.Node {
+	if ba, ok := n.Block.(*parser.BlockArgumentNode); ok {
+		if sym, ok := ba.Expression.(*parser.SymbolNode); ok && freshStrCalls[sym.Unescaped.Value] {
+			return ba
+		}
+	}
+	return nil
+}
+
+// newStrings is `map(&:dup)`, whose elements are new Strings, or a number's to_s.
+func (s *strFlow) newStrings(c *sfCall) ([]int, bool) {
+	n := c.n
+	if at := sfSymbolFresh(n); at != nil && (n.Name == "map" || n.Name == "collect") {
+		f := s.freshAt(n)
+		s.edge(s.opaque(at), s.elemOf(f[0]), n)
+		return f, true
+	}
+	if n.Name == "to_s" && s.recvNoString(c) {
+		return s.opaque(n), true
+	}
+	return nil, false
+}
+
+// recvNoString: c's receiver is a literal that is no String, or the graph types it as something else.
+func (s *strFlow) recvNoString(c *sfCall) bool {
+	switch c.n.Receiver.(type) {
+	case *parser.IntegerNode, *parser.FloatNode, *parser.SymbolNode:
+		return true
+	}
+	ks, ok := s.typedRecv(c)
+	return ok && !slices.Contains(ks, s.c.classes["String"])
+}
+
 // libraryCall is a call on a receiver no user method answers by name: a container's or a String's, by MRI's behaviour.
 func (s *strFlow) libraryCall(c *sfCall) []int {
 	n := c.n
 	if r, ok := s.editCall(c); ok {
+		return r
+	}
+	if r, ok := s.newStrings(c); ok {
 		return r
 	}
 	switch {
@@ -1821,6 +1906,41 @@ func sfThreadConst(n parser.Node) bool {
 		return true
 	}
 	return false
+}
+
+// looseSites are the new Strings of classes the typed analysis refused: each is a *StrBuf held untyped, as a gem's is
+// (decision 619). A String another thread may reach stays an error, as an append to it would race.
+func (s *strFlow) looseSites(seeds []strKey) {
+	m, why := s.closure(seeds)
+	lost := false
+	for _, p := range slices.Sorted(maps.Keys(m)) {
+		pl := s.places[p]
+		if _, ok := s.threads[p]; ok && pl.kind == sfLocal {
+			s.checkLocal(&strMutable{}, p, why)
+		}
+		if len(s.threadAt) > 0 && (pl.kind == sfIvar || pl.kind == sfStatic) {
+			at := s.threadAt[0]
+			s.c.errorf(pl.file, pl.node, "undefined method << for String: %s, and it is held in `%s`, which a block that may run on another thread (line %d) can reach; build a String per thread and join them",
+				s.seedName(p, why), pl.name, at.file.line(at.node.GetLocation().StartOffset))
+		}
+		if pl.node == nil || pl.file == nil {
+			continue
+		}
+		call, ok := pl.node.(*parser.CallNode)
+		_, sym := pl.node.(*parser.BlockArgumentNode) // sfSymbolFresh
+		if pl.kind == sfFresh || pl.kind == sfOpaque && (sym || ok && call.Receiver != nil && freshStrCalls[call.Name]) {
+			s.c.strSites[strKeyOf(pl.file, pl.node)] = pl.frozen
+		}
+		lost = lost || pl.kind == sfOpaque || pl.kind == sfFresh && ok && !freshSite(call) // a `strip` may also be a user's method that hands out what it keeps
+	}
+	if !lost {
+		return
+	}
+	for _, pl := range s.places { // one came from where the walk does not follow: any String made to be changed, as in a gem
+		if pl.kind == sfFresh && pl.node != nil && pl.file != nil && freshSite(pl.node) {
+			s.c.strSites[strKeyOf(pl.file, pl.node)] = pl.frozen
+		}
+	}
 }
 
 // solve closes the seeds' alias class over the edges both ways (every origin is in the class, §2.4) and checks each place in it.
@@ -1958,6 +2078,9 @@ func (s *strFlow) check(res *strMutable, p int, why map[int]int) {
 		s.checkLocal(res, p, why)
 	case sfIvar:
 		s.checkIvar(res, p, why)
+	case sfStatic:
+		s.code = "O"
+		s.c.errorf(pl.file, pl.node, "undefined method << for String: Strings are immutable in rugaroo, and %s, but `%s` holds it", s.seedName(p, why), pl.name)
 	case sfRet, sfElem, sfAnon:
 	}
 }

@@ -661,7 +661,9 @@ func (f *fctx) symbolBlockCall(n, block parser.Node, name string, names blockPar
 	for _, nm := range names[1:] {
 		args = append(args, &parser.LocalVariableReadNode{Name: nm.Name, Location: block.GetLocation()})
 	}
-	return f.genMethodCall(n, expr{x: goExpr(v.goName), typ: v.typ}, name, args, nil)
+	e := f.genMethodCall(n, expr{x: goExpr(v.goName), typ: v.typ}, name, args, nil)
+	e, _ = f.looseStr(block, e)
+	return e
 }
 
 // checkPairResult: a `&:name` block whose call answers no pair where one is wanted (`pairs.reduce(&:join)`, the Hash arm

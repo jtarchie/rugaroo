@@ -67,6 +67,9 @@ func (f *fctx) strSnap(e expr) expr {
 // strFreshWrap builds an allocation site the analysis chose as a *StrBuf (decision 543, W1).
 func (f *fctx) strFreshWrap(n parser.Node, e expr) expr {
 	m := f.c.strMut
+	if e, ok := f.looseStr(n, e); ok {
+		return e
+	}
 	if f.gemFreshStr(n, e) {
 		return expr{x: goCall("any", "", goCall("rbStrBuf", "", xOf(e))), typ: TAny{}}
 	}
@@ -113,6 +116,31 @@ func (f *fctx) strFreshWrap(n parser.Node, e expr) expr {
 	return expr{x: goCall("rbStrBuf", "", xOf(e)), typ: TStrBuf{}}
 }
 
+// looseOn: this is user code of a program that holds mutable Strings untyped (decision 619).
+func (f *fctx) looseOn() bool { return len(f.c.strSites) > 0 && f.f != nil && !f.f.isPrelude() }
+
+// looseStr is a String the typed analysis could not share, made here: a *StrBuf held untyped, as a gem's (decision 619).
+func (f *fctx) looseStr(n parser.Node, e expr) (expr, bool) {
+	if len(f.c.strSites) == 0 || f.f == nil || !isClass(e.typ, "String") && !isAny(e.typ) {
+		return e, false
+	}
+	frozen, ok := f.c.strSites[strKeyOf(f.f, n)]
+	if c, call := n.(*parser.CallNode); !ok || call && c.Receiver != nil && c.Name != "+@" && !f.freshCallee(c) {
+		return e, false
+	}
+	if f.pass == 2 {
+		f.c.warn(f.f, n, "`%s` is a mutable String whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)", strings.TrimSpace(firstLine(f.f.text(n.GetLocation()))))
+	}
+	x := goCall("rbStrBuf", "", xOf(e))
+	if isAny(e.typ) { // a call on one: `up = s.upcase; up << "!"`
+		return expr{x: goCall("rbStrShare", "", xOf(e)), typ: TAny{}}, true
+	}
+	if frozen {
+		x = goCall("rbStrBuf("+e.src()+").freeze", "")
+	}
+	return expr{x: goCall("any", "", x), typ: TAny{}}, true
+}
+
 // gemFreshStr reports a new String gem code makes to change later (`String.new`, `+""`, `"".dup`): a *StrBuf held
 // untyped, so every holder sees an append as in MRI, whatever path the value takes (decision 618).
 func (f *fctx) gemFreshStr(n parser.Node, e expr) bool {
@@ -144,6 +172,10 @@ func freshSite(n parser.Node) bool {
 // gemTakesStr notes a user's new String (`s = +""`) passed to a gem parameter the walk does not prove only read: the
 // compile runs again with s a mutable String and the parameter untyped, so the gem's appends reach s (decision 618).
 func (f *fctx) gemTakesStr(an parser.Node, m *Method, p Param, a expr) {
+	if isAny(p.Type) && isClass(a.typ, "String") && f.userAppends(m, p.Name) {
+		_ = f.proofErrorf(an, an, "`%s` appends to `%s`, which it takes untyped (decision 619)", m, f.f.text(an.GetLocation()))
+		return
+	}
 	if !f.gemCall(m) || !isClass(a.typ, "String") || !isAny(p.Type) && !isClass(stripOpt(p.Type), "String") {
 		return
 	}
@@ -153,6 +185,21 @@ func (f *fctx) gemTakesStr(an parser.Node, m *Method, p Param, a expr) {
 	if f.freshHeld(an) != nil {
 		f.gemMayChange(an, m, p)
 	}
+}
+
+// userAppends reports a user's method, called from user code, whose body appends to its parameter name.
+func (f *fctx) userAppends(m *Method, name string) bool {
+	if name == "" || f.pass != 2 || f.lenient() || f.c.strSeen == nil || m == nil || m.Node == nil || m.File == nil || m.File.isPrelude() || f.c.gemFile(m.File) || f.f == nil || f.f.isPrelude() {
+		return false
+	}
+	return anyNode(m.Node.Body, func(n parser.Node) bool {
+		c, ok := n.(*parser.CallNode)
+		if !ok || !strAppendFamily[c.Name] {
+			return false
+		}
+		lv, ok := c.Receiver.(*parser.LocalVariableReadNode)
+		return ok && lv.Name == name
+	})
 }
 
 // gemTakesHeld is gemTakesStr for the new Strings a gem call's literals hold: `new({ append: s })`, `new(out: s)`,
@@ -271,7 +318,7 @@ var gemFreshText = regexp.MustCompile(`\bString\.new\b|\+["']|["']\.(dup|b)\b`)
 
 // hasSharedStrs is whether gem code may make a mutable String held untyped, so untyped reads must open one.
 func (c *Compiler) hasSharedStrs() bool {
-	if len(c.strGem) > 0 {
+	if len(c.strGem) > 0 || len(c.strSites) > 0 {
 		return true
 	}
 	if c.sharedStrs == 0 {
@@ -997,12 +1044,11 @@ func (c *Compiler) strAttrTypes(m *Method) {
 // strAppendRefused is the append error marked as a seed, so no untyped retry hides it as a run-time NoMethodError (§2.1); true: noted, go on.
 func (f *fctx) strAppendRefused(n parser.Node, t TClass, name string) bool {
 	c, ok := n.(*parser.CallNode)
-	if !ok || t.C.RubyName != "String" || !strAppendFamily[name] && (strBangs[name] == "" && !strEditNames[name] || c.Block != nil) || f.lenient() || c.Receiver == nil {
+	if !ok || t.C.RubyName != "String" || !strAppendFamily[name] && strBangs[name] == "" && !strEditNames[name] && name != "insert" && name != "prepend" || f.lenient() || c.Receiver == nil {
 		return false
 	}
 	switch c.Receiver.(type) {
-	case *parser.ClassVariableReadNode, *parser.GlobalVariableReadNode, *parser.ConstantReadNode,
-		*parser.ConstantPathNode, *parser.SelfNode: // not followed: today's error stands
+	case *parser.ConstantPathNode, *parser.SelfNode: // not followed: today's error stands
 		return false
 	}
 	return f.proofErrorf(c.Receiver, n, "undefined method %s for String: Strings are immutable in rugaroo; build a new one (s += x, s = s.sub(...)), write into a StringIO (decision 58), or append to (decision 382) or setbyte (decision 395) a String local nothing else holds", name)
@@ -1057,6 +1103,7 @@ func (c *Compiler) strLinkTypes() {
 
 // strCall compiles a call on a mutable receiver, `p(buf)`'s value or `x.equal?(buf)`; else it may rewrite *n for late snapshots.
 func (f *fctx) strCall(n **parser.CallNode) (expr, bool) {
+	f.looseKept(*n)
 	if !f.strOn() {
 		return expr{}, false
 	}
@@ -1096,6 +1143,40 @@ func (f *fctx) strCoerceIf(n parser.Node, e expr, to Type) (ast.Expr, bool) {
 	}
 	x, ok := f.strCoerce(n, e, to)
 	return leafOr(x), ok
+}
+
+// looseKept refuses a call whose value MRI makes hold an argument (`"a".upto(s)`, `x.partition(s)`) when it may be a
+// mutable String held untyped: rugaroo's holds a copy (decision 619).
+func (f *fctx) looseKept(n *parser.CallNode) {
+	if !f.looseOn() || f.lenient() || f.pass != 2 {
+		return
+	}
+	if edit := strAppendFamily[n.Name] || strBangs[n.Name] != "" || strEditNames[n.Name] || n.Name == "insert" || n.Name == "prepend" || n.Name == "setbyte"; edit && n.Receiver != nil &&
+		f.c.strSeen != nil && !slices.Contains(f.c.strLoose, strKeyOf(f.f, n.Receiver)) && isAny(stripOpt(f.probeType(n.Receiver, nil))) {
+		_ = f.proofErrorf(n.Receiver, n, "`%s` is changed while held untyped (decision 619)", f.f.text(n.Receiver.GetLocation())) // it joins them
+	}
+	if n.Block != nil || n.Name == "[]=" || strArgKept[strShape(n)] == "" && !strArgReturned[n.Name] {
+		return
+	}
+	for _, a := range callArgs(n) {
+		if isAny(stripOpt(f.probeType(a, nil))) {
+			f.strErrorf(a, "a String appended to through an alias (decision 543) reaches `%s`, which keeps or returns it in MRI; pass a copy (`.dup`)", n.Name)
+		}
+	}
+}
+
+// looseArg refuses the same of a core method the walk does not prove a reader: StringIO.new, Kernel#String.
+func (f *fctx) looseArg(n parser.Node, m *Method, p Param, a expr) {
+	if !f.looseOn() || f.lenient() || f.pass != 2 || !isAny(stripOpt(a.typ)) || m == nil || m.File == nil || !m.File.isPrelude() {
+		return
+	}
+	str := isClass(stripOpt(p.Type), "String")
+	if !str && (!isAny(p.Type) || m.Name != "String") {
+		return
+	}
+	if ok, did := f.strArgRule(m, p); !ok {
+		f.strErrorf(n, "a String appended to through an alias (decision 543) reaches `%s`'s parameter `%s`, which may keep, return or change it (%s); pass a copy (`.dup`)", m, p.Name, strings.TrimPrefix(did, "refused: "))
+	}
 }
 
 // strArgValue is a mutable String argument to a reader that keeps nothing (S1) or to a Hash key (S4): its snapshot.

@@ -39,7 +39,7 @@ func parenWrite(n parser.Node) *parser.LocalVariableWriteNode {
 
 // genStringBang compiles a String bang method (and <<) on a local in a gem file as a rebinding of that local
 // (decision 172): Strings stay values (decision 136), and `x.sub!(a, b)` is `x = x.sub(a, b)`, nil when unchanged.
-func (f *fctx) genStringBang(n *parser.CallNode) (expr, bool) { //nolint:cyclop // one step per receiver shape
+func (f *fctx) genStringBang(n *parser.CallNode) (expr, bool) { //nolint:cyclop,gocognit // one step per receiver shape
 	if e, ok := f.userAppend(n); ok {
 		return e, true
 	}
@@ -93,7 +93,8 @@ func (f *fctx) genStringBang(n *parser.CallNode) (expr, bool) { //nolint:cyclop 
 		}
 	}
 	lv, write, ok := f.stringBangTarget(n, n.Receiver)
-	if !ok || !f.lenient() || !strings.HasSuffix(n.Name, "!") && !strAppendNames[n.Name] && n.Name != "replace" && n.Name != "clear" && n.Name != "[]=" {
+	loose := ok && f.looseOn() && isAny(f.probeType(lv, nil)) // edited in place, or it raises (decision 619)
+	if !ok || !f.lenient() && !loose || !strings.HasSuffix(n.Name, "!") && !strAppendNames[n.Name] && n.Name != "replace" && n.Name != "clear" && n.Name != "[]=" {
 		return expr{}, false
 	}
 	if n.IsSAFE_NAVIGATION() { // kramdown's `second&.gsub!(re, s)`: nothing when the local is nil
@@ -379,8 +380,7 @@ func (f *fctx) untypedStringEdit(n *parser.CallNode, lv parser.Node, onString fu
 	saved := f.enterBlock()
 	var r expr
 	ok := false
-	err := f.tryClean(func() { r, ok = onString(sv) })
-	if err != nil { // `@tree.children << el`: no String takes an Element
+	if f.lenient() && f.tryClean(func() { r, ok = onString(sv) }) != nil { // `@tree.children << el`: no String takes an Element
 		ok = false
 	}
 	switch {
@@ -398,7 +398,12 @@ func (f *fctx) untypedStringEdit(n *parser.CallNode, lv parser.Node, onString fu
 	f.sharedStringEdit(n, x, res)
 	saved = f.enterBlock()
 	f.noStrIndexSet = true
-	e := f.genExpr(n, nil)
+	var e expr
+	if n.Block != nil && !f.lenient() { // user code calls no block on an untyped receiver
+		e = expr{x: goCall("panic", "", goCall("rbNoMethod", "", strLit(n.Name), xOf(x), leaf("false"))), typ: TVoid{}, stmt: true}
+	} else {
+		e = f.genExpr(n, nil)
+	}
 	f.noStrIndexSet = false
 	if e.stmt || isVoid(e.typ) {
 		f.exprStmt(nodeOf(e))
