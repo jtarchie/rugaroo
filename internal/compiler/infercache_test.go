@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -114,7 +116,7 @@ func TestInferCacheBranches(t *testing.T) {
 		t.Fatal("the branch at /x.rb:2:3 was not found")
 	}
 	m := &boot.Manifest{Branches: []boot.BranchInfo{read, other}}
-	cf := inferCacheFile{Boot: bootHash(&options{boot: m}), Branches: c.branchReads}
+	cf := inferCacheFile{Boot: bootHash(&options{boot: m}, m), Branches: c.branchReads}
 	if len(cf.Branches) != 1 {
 		t.Fatalf("reads %v: want the one branch asked about", cf.Branches)
 	}
@@ -123,13 +125,13 @@ func TestInferCacheBranches(t *testing.T) {
 		r.Then, r.Else, o.Else = then, els, oelse
 		return &options{boot: &boot.Manifest{Branches: []boot.BranchInfo{r, o}}}
 	}
-	if ch := cf.changed(with(2, 0, 1)); len(ch) != 0 {
+	if ch := cf.changed(t.Context(), with(2, 0, 1)); len(ch) != 0 {
 		t.Errorf("a count that changed and nothing else: changed %q", ch)
 	}
-	if ch := cf.changed(with(1, 0, 0)); len(ch) != 0 {
+	if ch := cf.changed(t.Context(), with(1, 0, 0)); len(ch) != 0 {
 		t.Errorf("a branch the compile never read: changed %q", ch)
 	}
-	if ch := cf.changed(with(1, 1, 1)); len(ch) == 0 {
+	if ch := cf.changed(t.Context(), with(1, 1, 1)); len(ch) == 0 {
 		t.Error("the read branch ran its other arm too, and the cache did not see it")
 	}
 }
@@ -216,5 +218,61 @@ func TestEvictLRU(t *testing.T) {
 		if (err == nil) != want {
 			t.Errorf("%s: kept %v, want %v", filepath.Base(p), err == nil, want)
 		}
+	}
+}
+
+// TestCachesUnstableBoot: a gem that captures a random value hits both caches, from one boot: the entry says which of its
+// values to leave out (decision 626).
+func TestCachesUnstableBoot(t *testing.T) {
+	_, err := exec.LookPath("ruby")
+	if err != nil {
+		t.Skip("boot needs ruby")
+	}
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", "")
+	dir := t.TempDir()
+	lib := filepath.Join(dir, "lib")
+	err = os.Mkdir(lib, 0o750)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boots := filepath.Join(dir, "boots")
+	gem := "File.write(" + strconv.Quote(boots) + ", \"x\", mode: \"a\")\nclass Tok\n  def self.make(n, v)\n    define_method(n) { v }\n  end\n  make :key, rand(1 << 60).to_s\n  @seen = rand(1 << 60).to_s\n\n  def twice(x) = x * 2\n\n  def never(y) = y.to_s\nend\n"
+	err = os.WriteFile(filepath.Join(lib, "tok.rb"), []byte(gem), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := []byte("require \"tok\"\nputs Tok.new.key.size\nputs Tok.new.twice(2)\n")
+	main := filepath.Join(dir, "app.rb")
+	err = os.WriteFile(main, app, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	SetInferCache(true)
+	defer SetInferCache(false)
+	fsys := os.DirFS("../..")
+	run := func(noOutput string, wantBoots int) []byte {
+		t.Helper()
+		t.Setenv("RUGAROO_NO_OUTPUT_CACHE", noOutput)
+		_ = os.Remove(boots)
+		out, _, err := CompileWithBoot(context.Background(), fsys, fsys, []Source{{Name: "app.rb", Src: app, Path: main}}, []string{lib})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ran, err := os.ReadFile(boots) //nolint:gosec // under t.TempDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ran) != wantBoots {
+			t.Errorf("%d boots, want %d", len(ran), wantBoots)
+		}
+		return out
+	}
+	cold := run("", 2)
+	if !bytes.Equal(cold, run("", 1)) {
+		t.Error("an output cache hit differs from the cold compile")
+	}
+	if !bytes.Equal(cold, run("1", 1)) {
+		t.Error("an inference cache hit differs from the cold compile")
 	}
 }

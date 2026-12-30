@@ -30,7 +30,7 @@ func (c *Compiler) collectBody(ctx context.Context, f *File, cls *Class, body pa
 	for len(queue) > 0 {
 		n := queue[0]
 		queue = queue[1:]
-		n = c.firstWrite(cls, n, scope)
+		n = c.firstWrite(f, cls, n, scope)
 		c.keepGoing(func() {
 			switch n := n.(type) {
 			case *parser.DefNode:
@@ -105,8 +105,10 @@ func (c *Compiler) collectBody(ctx context.Context, f *File, cls *Class, body pa
 
 // firstWrite is a class body's `X ||= v` or `@@x ||= v` as `X = v` when nothing has assigned it yet: the closed world
 // knows (Mustermann's `@@uri ||= URI::RFC2396_Parser.new`; decision 603).
-func (c *Compiler) firstWrite(cls *Class, n parser.Node, scope []*Class) parser.Node {
+func (c *Compiler) firstWrite(f *File, cls *Class, n parser.Node, scope []*Class) parser.Node {
 	switch n := n.(type) {
+	case *parser.CallNode:
+		return c.constSetWrite(f, n)
 	case *parser.ConstantOrWriteNode:
 		if name := qualify(scope, n.Name); c.consts[name] == nil && c.classes[name] == nil {
 			return &parser.ConstantWriteNode{Location: n.Location, Name: n.Name, NameLoc: n.NameLoc, Value: n.Value, OperatorLoc: n.OperatorLoc}
