@@ -153,7 +153,7 @@ func unstableDecision(env []boot.EnvRead) string {
 	if len(env) == 0 {
 		return "626"
 	}
-	return "630"
+	return "628"
 }
 
 // bootEnvOf are the variables Mask says e's local name comes from.
