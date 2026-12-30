@@ -2,7 +2,46 @@
 
 # Etc: getlogin/nprocessors/getpwuid/getpwnam/systmpdir, backed by os/user and runtime; loads only on a literal `require "etc"` (decisions 50, 155).
 module Etc
-  Passwd = Struct.new(:name, :passwd, :uid, :gid, :gecos, :dir, :shell, :change, :uclass, :expire) #: [String, String?, Integer, Integer, String, String, String?, Integer?, String?, Integer?]
+  Passwd = Struct.new(:name, :passwd, :uid, :gid, :gecos, :dir, :shell, :change, :uclass, :expire) do #: [String, String?, Integer, Integer, String, String, String?, Integer?, String?, Integer?]
+    # change, uclass and expire are BSD's: on Linux MRI's struct ends at shell. One Go file serves every platform, so the fields stay and what lists them stops short (decision 623).
+    #: () -> bool
+    def self.__bsd? = %x{ Boolean(runtime.GOOS != "linux") }
+
+    #: () -> Array[Symbol]
+    def self.members = Passwd.__bsd? ? [:name, :passwd, :uid, :gid, :gecos, :dir, :shell, :change, :uclass, :expire] : [:name, :passwd, :uid, :gid, :gecos, :dir, :shell]
+
+    #: () -> Array[Symbol]
+    def __members = Passwd.members
+
+    #: () -> Array[untyped]
+    def __to_a = Passwd.__bsd? ? [name, passwd, uid, gid, gecos, dir, shell, change, uclass, expire] : [name, passwd, uid, gid, gecos, dir, shell]
+
+    #: () -> Array[untyped]
+    def __pp_values = __to_a
+
+    #: () -> Hash[Symbol, untyped]
+    def __to_h
+      h = { name: name, passwd: passwd, uid: uid, gid: gid, gecos: gecos, dir: dir, shell: shell } #: Hash[Symbol, untyped]
+      if Passwd.__bsd?
+        h[:change] = change
+        h[:uclass] = uclass
+        h[:expire] = expire
+      end
+      h
+    end
+
+    #: () -> String
+    def __inspect
+      bsd = Passwd.__bsd? ? ", change=#{change.inspect}, uclass=#{uclass.inspect}, expire=#{expire.inspect}" : ""
+      "#<struct Etc::Passwd name=#{name.inspect}, passwd=#{passwd.inspect}, uid=#{uid.inspect}, gid=#{gid.inspect}, gecos=#{gecos.inspect}, dir=#{dir.inspect}, shell=#{shell.inspect}#{bsd}>"
+    end
+
+    #: () -> Integer
+    def size = Passwd.__bsd? ? 10 : 7
+
+    #: () -> Integer
+    def length = size
+  end
   Group = Struct.new(:name, :passwd, :gid, :mem) #: [String, String?, Integer, Array[String]]
 
   #: () -> String?

@@ -66,10 +66,10 @@ module Process
     def inspect = "#<Process::Status: #{to_s}>"
   end
 
-  # macOS's values, as MRI reports them there; only these three clocks exist.
+  # This platform's values, as MRI reports them; only these three clocks exist.
   CLOCK_REALTIME = 0 #: Integer
-  CLOCK_MONOTONIC = 6 #: Integer
-  CLOCK_PROCESS_CPUTIME_ID = 12 #: Integer
+  CLOCK_MONOTONIC = __clock_monotonic #: Integer
+  CLOCK_PROCESS_CPUTIME_ID = __clock_cputime #: Integer
 
   # getrlimit/setrlimit's resources, this platform's values (Go's syscall names these seven)
   RLIMIT_AS = __rlimit("AS") #: Integer
@@ -84,6 +84,12 @@ module Process
   # wait's flag values; wait/waitpid take no flags argument (decision 107).
   WNOHANG = 1 #: Integer
   WUNTRACED = 2 #: Integer
+
+  #: () -> Integer
+  def self.__clock_monotonic = %x{ Integer(rbClockMonotonic) }
+
+  #: () -> Integer
+  def self.__clock_cputime = %x{ Integer(rbClockCPUTime) }
 
   # Seconds as a Float. The monotonic clock counts from process start (MRI's
   # from boot), so only differences mean anything, as in MRI. No unit

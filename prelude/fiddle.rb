@@ -407,7 +407,16 @@ module Fiddle
 
   # A C function at an address, called with arguments converted by its TYPE_* list.
   class Function
-    DEFAULT = 1
+    DEFAULT = __default_abi #: Integer
+
+    # libffi's FFI_DEFAULT_ABI: FFI_UNIX64 on x86-64, FFI_SYSV on arm64.
+    #: () -> Integer
+    def self.__default_abi = %x{
+      if runtime.GOARCH == "amd64" {
+        return 2
+      }
+      return 1
+    }
 
     attr_reader :ptr #: Integer
     attr_reader :abi #: Integer

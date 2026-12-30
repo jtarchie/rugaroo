@@ -82,7 +82,7 @@ module FiddleTests
       toupper = Fiddle::Function.new(libc["toupper"], [Fiddle::TYPE_INT], Fiddle::TYPE_INT)
       isdigit = Fiddle::Function.new(libc["isdigit"], [Fiddle::TYPE_INT], Fiddle::TYPE_INT)
       assert_equal [3.0, 65, true], [sqrt.call(9), toupper.call(97), isdigit.call(55) != 0]
-      assert_equal [true, 1], [libc["sqrt"] == sqrt.to_i, sqrt.abi]
+      assert_equal [true, Fiddle::Function::DEFAULT], [libc["sqrt"] == sqrt.to_i, sqrt.abi] # 2 on x86-64, 1 on arm64
     end
 
     def test_last_error_is_errno

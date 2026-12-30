@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -41,13 +42,23 @@ func rbClockGettimeUnit(id int, unit string) any {
 	panic(NewArgumentError(Ref(String("unexpected unit: " + unit))))
 }
 
+// The platform's clock ids (time.h).
+var rbClockMonotonic, rbClockCPUTime = rbClockIDs()
+
+func rbClockIDs() (monotonic, cpu int) {
+	if runtime.GOOS == "darwin" {
+		return 6, 12
+	}
+	return 1, 2
+}
+
 func rbClockGettime(id int) Float {
 	switch id {
 	case 0:
 		return Float(float64(time.Now().UnixNano()) / 1e9)
-	case 6:
+	case rbClockMonotonic:
 		return Float(time.Since(rbProcessStart).Seconds())
-	case 12:
+	case rbClockCPUTime:
 		var ru syscall.Rusage
 		if err := syscall.Getrusage(syscall.RUSAGE_SELF, &ru); err != nil {
 			panic(NewStandardError(Ref(String(err.Error()))))

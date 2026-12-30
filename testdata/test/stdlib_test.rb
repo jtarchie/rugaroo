@@ -1122,6 +1122,7 @@ module StdlibTests
         assert_equal [true, true, true], [st.uid == Process.uid, st.gid.is_a?(Integer), Pathname(path).grpowned? == File.stat(path).grpowned?]
         assert_equal [true, true], [Process.groups.is_a?(Array), Process.groups.all?(Integer)]
         File.chown(nil, nil, path)
+        st = File.stat(path) # Linux counts a chown that changes nothing as a change
         assert_equal [true, true], [File.ctime(path) == st.ctime, Pathname(path).ctime == st.ctime]
         assert_equal [true, true, "/a/b"], [File.absolute_path(path) == path, File.absolute_path("~x") == File.join(Dir.pwd, "~x"), File.absolute_path("b", "/a")]
         assert_equal 1, Pathname(path).chown(nil, Process.gid)
@@ -1175,13 +1176,15 @@ module StdlibTests
 
     def test_env_tz
       old = ENV["TZ"]
-      got = ["JST-9", "PST8", "CET", "America/New_York", "CST6:30", "hello-foo", ""].map do |tz|
+      got = ["JST-9", "PST8", "Europe/Paris", "America/New_York", "CST6:30", "hello-foo"].map do |tz|
         ENV["TZ"] = tz
         t = Time.at(0)
         [t.utc_offset, t.zone, Time.local(2000, 7, 1).utc_offset]
       end
       assert_equal [[32400, "JST", 32400], [-28800, "PST", -28800], [3600, "CET", 7200], [-18000, "EST", -14400],
-                    [-23400, "CST", -23400], [0, "UTC", 0], [0, "UTC", 0]], got
+                    [-23400, "CST", -23400], [0, RUBY_PLATFORM.include?("linux") ? "hello" : "UTC", 0]], got
+      ENV["TZ"] = "" # its name depends on the tzdata installed
+      assert_equal [0, 0], [Time.at(0).utc_offset, Time.local(2000, 7, 1).utc_offset]
     ensure
       ENV["TZ"] = old
     end
@@ -1209,7 +1212,7 @@ module StdlibTests
       assert_equal true, Process.clock_gettime(Process::CLOCK_REALTIME) > 1_700_000_000
       assert_equal true, Process.pid > 0
       assert_equal true, Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID) >= 0
-      assert_equal [0, 6], [Process::CLOCK_REALTIME, Process::CLOCK_MONOTONIC]
+      assert_equal [0, *(RUBY_PLATFORM.include?("darwin") ? [6, 12] : [1, 2])], [Process::CLOCK_REALTIME, Process::CLOCK_MONOTONIC, Process::CLOCK_PROCESS_CPUTIME_ID]
       e = assert_raises(SystemCallError) { Process.clock_gettime(99) }
       assert_equal "Errno::EINVAL", e.class.to_s
     end

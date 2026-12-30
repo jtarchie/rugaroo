@@ -138,7 +138,9 @@ func rbSockErr(err error, label, detail string) any {
 	switch {
 	case errors.As(err, &dns):
 		msg := rbGaiNoName()
-		if !dns.IsNotFound {
+		if dns.IsTemporary || dns.IsTimeout { // EAI_AGAIN
+			msg = "Temporary failure in name resolution"
+		} else if !dns.IsNotFound {
 			msg = dns.Err
 		}
 		return NewSocket_ResolutionError(Ref(String(label + ": " + msg)))
@@ -247,9 +249,13 @@ func rbSockResolveWithin(host string, port int, secs float64) {
 	}
 }
 
-// rbSockListenTCP is TCPServer.new: host "" listens on every address, as MRI's nil host.
+// rbSockListenTCP is TCPServer.new: host "" listens on every address, as MRI's nil host: glibc's getaddrinfo answers 0.0.0.0 first, macOS's ::.
 func rbSockListenTCP(host string, port int) *BasicSocket_Handle__ {
-	ln, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	network := "tcp"
+	if host == "" && runtime.GOOS == "linux" {
+		network = "tcp4"
+	}
+	ln, err := net.Listen(network, net.JoinHostPort(host, strconv.Itoa(port)))
 	if err != nil {
 		panic(rbSockErr(err, "getaddrinfo(3)", rbSockFor("bind(2)", host, port)))
 	}
@@ -431,6 +437,9 @@ func rbSockAddrinfo(sa syscall.Sockaddr, socktype, proto int) *Addrinfo {
 		}
 	case *syscall.SockaddrUnix:
 		a.fam, a.path = syscall.AF_UNIX, s.Name
+		if s.Name == "@" { // Go's reading of an unbound Unix socket on Linux
+			a.path = ""
+		}
 	default:
 		a.fam = syscall.AF_UNIX // an unbound Unix socket
 	}

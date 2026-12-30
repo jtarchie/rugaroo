@@ -116,7 +116,7 @@ module FileUtilsTests
       end
     end
 
-    # Relative paths: MRI compares names textually and only catches these (an absolute /var vs /private/var tmpdir slips past it).
+    # Relative paths: MRI compares names textually and only catches these (an absolute /var vs /private/var tmpdir slips past it, and past refuse's D, which only macOS has).
     def test_cp_r_dir_into_itself
       Dir.mktmpdir do |d|
         Dir.chdir(d) do
@@ -126,9 +126,9 @@ module FileUtilsTests
           File.write("t/sub/g", "2")
           before = Dir.glob("t/**/*").sort
           m = refuse(d) { FileUtils.cp_r("t", "t/b") }
-          assert_equal "cannot copy directory X to itself t/b", m.sub(%r{directory /\S*/t to}, "directory X to")
+          assert_equal "cannot copy directory X to itself t/b", m.sub(%r{directory (?:/\S*|D)/t to}, "directory X to")
           m = refuse(d) { FileUtils.cp_r("t", "t") }
-          assert_equal "cannot copy directory X to itself t/t", m.sub(%r{directory /\S*/t to}, "directory X to")
+          assert_equal "cannot copy directory X to itself t/t", m.sub(%r{directory (?:/\S*|D)/t to}, "directory X to")
           assert_equal before, Dir.glob("t/**/*").sort
           assert_equal "1", File.read("t/f")
         end

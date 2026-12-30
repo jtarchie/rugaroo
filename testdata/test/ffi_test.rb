@@ -18,7 +18,7 @@ module FfiTests
     attach_function :strlen, [:string], :size_t
     attach_function :atoi, [:string], :int
     attach_function :ldexp, [:double, :int], :double
-    attach_function :fabsf, [:float], :float
+    attach_function :copysignf, [:float, :float], :float
     attach_function :toupper, [:int], :int
     attach_function :strchr, [:string, :int], :pointer
     attach_function :memcpy, [:pointer, :pointer, :size_t], :pointer
@@ -78,7 +78,7 @@ module FfiTests
   class FfiTest < Minitest::Test
     def test_calls
       assert_equal [7, 3, 5, 42], [Lib.labs(-7), Lib.ffi_abs(-3), Lib.strlen("hello"), Lib.atoi("42abc")]
-      assert_equal [1280.0, 2.5, 65], [Lib.ldexp(5.0, 8), Lib.fabsf(-2.5), Lib.toupper(97)]
+      assert_equal [1280.0, 2.5, 65], [Lib.ldexp(5.0, 8), Lib.copysignf(-2.5, 1.0), Lib.toupper(97)]
     end
 
     def test_enum

@@ -637,7 +637,7 @@ func rbResetLocalZone(tz *String) {
 			p, more, _ := strings.Cut(rest, ":")
 			n, err := strconv.Atoi(p)
 			if err != nil {
-				if k == 0 {
+				if k == 0 && runtime.GOOS != "linux" { // glibc keeps the letters it read, at offset 0
 					name = "UTC"
 				}
 				break

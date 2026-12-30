@@ -218,7 +218,7 @@ module SocketTests
       assert_equal "ok\n", peer.gets
       [server, client, peer].each(&:close)
       assert_equal TCPServer, TCPServer.open("127.0.0.1", 0).class
-      assert_equal "AF_INET6", TCPServer.new(0).addr[0]
+      assert_equal RUBY_PLATFORM.include?("linux") ? "AF_INET" : "AF_INET6", TCPServer.new(0).addr[0]
     end
 
     def test_socket_tcp
@@ -289,7 +289,9 @@ module SocketTests
       assert_equal 5, v.send("hello", 0)
       assert_equal "hel", u.recv(3)
       cls, msg = socket_raised { v.send("x", 0, "127.0.0.1", port) }
-      assert_equal ["Errno::EISCONN", "Socket is already connected - sendto(2) for \"127.0.0.1\" port P"], [cls, mask(msg, port)]
+      # Linux sends to the address given, connected or not
+      refused = ["Errno::EISCONN", "Socket is already connected - sendto(2) for \"127.0.0.1\" port P"]
+      assert_equal RUBY_PLATFORM.include?("linux") ? ["none", ""] : refused, [cls, mask(msg, port)]
       assert v.peeraddr[1] == port
       assert /\A#<UDPSocket:fd \d+, AF_INET, 127\.0\.0\.1, \d+>\z/.match?(u.inspect)
       u.close
@@ -425,7 +427,7 @@ module SocketTests
       e = assert_raises(Socket::ResolutionError) { Socket.getaddrinfo("nonexistent.invalid", 80) }
       assert e.message.start_with?("getaddrinfo: ")
       name = Socket.gethostname
-      assert_kind_of String, name
+      assert_equal String, name.class # not the name itself: a cached MRI run may be another host's
       refute name.empty?
       list = Socket.ip_address_list
       assert list.all? { |a| a.is_a?(Addrinfo) }

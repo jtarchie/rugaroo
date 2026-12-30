@@ -41,6 +41,6 @@ rescue ArgumentError => e
   puts "#{e.class}: #{e.message}"
 end
 
-p Etc::Passwd.new("alice", "x", 1000, 1000, "Alice Example", "/home/alice", "/bin/bash", 0, "", 0)
+p Etc::Passwd.new("alice", "x", 1000, 1000, "Alice Example", "/home/alice", "/bin/bash") # the BSD-only members (change, uclass, expire) are left out: Linux has none
 p Etc::Passwd.new("bob", "x", 1001, 1001, "Bob Example", "/home/bob")
 p Etc::Passwd.members

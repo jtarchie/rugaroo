@@ -2334,7 +2334,9 @@ module NumberTests
     def test_float_step
       a = [] #: Array[Float]
       1.0.step(2.0, 0.1) { |x| a << x }
-      assert_equal [1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9000000000000001, 2.0], a
+      # i * 0.1 + 1.0 rounds once where the CPU has a fused multiply-add (arm64) and twice elsewhere
+      fused = RUBY_PLATFORM.match?(/arm64|aarch64/)
+      assert_equal fused ? [1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9000000000000001, 2.0] : [1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7000000000000002, 1.8, 1.9, 2.0], a
       b = [] #: Array[Float]
       1.0.step(0.0, -0.25) { |x| b << x }
       c = [] #: Array[Float]

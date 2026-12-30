@@ -222,6 +222,7 @@ var (
 	rbFiddleCallbacks    [2000]atomic.Pointer[func(*[8]uintptr, *[8]uint64) uintptr] // by purego's index; nil: purego's own path
 	rbFiddleCallbackOnce sync.Once
 	rbFiddleCallbackOK   bool
+	rbFiddleCallbackOrig func(*rbPuregoCallbackArgs) // purego's own; not captured: its assembly calls the wrapper by code pointer, so a closure's variables are lost
 )
 
 // rbFiddleIntRegs is how many integer arguments the C ABI passes in registers (System V amd64: 6).
@@ -239,7 +240,7 @@ func rbFiddleCallbackInstalled() bool {
 		if runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" { // ponytail: other register files and frame layouts keep purego's path
 			return
 		}
-		orig := rbPuregoCallbackWrap
+		rbFiddleCallbackOrig = rbPuregoCallbackWrap
 		rbPuregoCallbackWrap = func(a *rbPuregoCallbackArgs) {
 			if a.index < uintptr(len(rbFiddleCallbacks)) {
 				if run := rbFiddleCallbacks[a.index].Load(); run != nil {
@@ -254,7 +255,7 @@ func rbFiddleCallbackInstalled() bool {
 					return
 				}
 			}
-			orig(a)
+			rbFiddleCallbackOrig(a)
 		}
 		rbFiddleCallbackOK = true
 	})
