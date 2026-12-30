@@ -14,13 +14,6 @@ TestStripped/run/gem_web
 TestStripped/run/require_shims
 
 # Known failures: take the line out with the fix.
-# Go does not build: a local that is only ever nil (`value = nil; value || x`), #309.
-TestStripped/example/020_untyped
-TestStripped/example/031_ruby_semantics
-TestStripped/run/control_output
-TestStripped/test/pattern test_nil_and_optional
-TestStripped/test/rxjson test_any_value_interpolates_through_to
-TestStripped/test/string test_interpolation_calls_to_s_on
 # TypeError "no implicit conversion of Hash into Hash[Symbol, String]": one call passes a Hash of one value type and another a mixed
 # one (`f({ a: "x" })`, `f({ a: "x", b: 1 })`); the mixed argument is left out of the parameter's join (typegraph.go, flowParam).
 TestStripped/test/openssl test_certificate_checks

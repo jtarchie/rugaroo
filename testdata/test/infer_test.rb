@@ -1347,3 +1347,137 @@ module InferTests
     end
   end
 end
+
+# A local only ever nil is nil wherever it is read (#309).
+module InferTests
+  class NilOnlyLocalTest < Minitest::Test
+    def infer_nil = nil
+
+    def infer_nil_local
+      v = nil
+      v
+    end
+
+    def infer_nil_early(flag)
+      v = nil
+      return v if flag
+
+      v || "late"
+    end
+
+    def infer_nil_keyword(name: "d", size: 1) = [name, size]
+
+    def infer_nil_show(x) = x.inspect
+
+    def test_logic
+      name = nil
+      assert_equal "anon", name || "anon"
+      assert_equal "anon", (name or "anon")
+      assert_nil(name && 1)
+      assert_nil(name || nil)
+      assert_equal true, !name
+    end
+
+    def test_conditions
+      name = nil
+      assert_equal 2, name ? 1 : 2
+      seen = []
+      seen << "if" if name
+      seen << "unless" unless name
+      seen << (name.nil? ? "nil" : "set")
+      seen << "while" while name
+      case name
+      when nil then seen << "case"
+      else seen << "other"
+      end
+      case name
+      in nil then seen << "in"
+      end
+      assert_equal %w[unless nil case in], seen
+    end
+
+    def test_interpolation_and_arguments
+      name = nil
+      assert_equal "a  b", "a #{name} b"
+      assert_equal "nil", infer_nil_show(name)
+      assert_equal [nil, 1], infer_nil_keyword(name: name)
+      assert_equal [nil, 1], [name, 1]
+      assert_equal [1], [name, 1].compact
+      assert_equal({ a: nil }, { a: name })
+    end
+
+    def test_returns
+      assert_nil infer_nil_local
+      assert_nil infer_nil_early(true)
+      assert_equal "late", infer_nil_early(false)
+    end
+
+    def test_blocks
+      name = nil
+      assert_equal [nil, nil], [1, 2].map { name }
+      assert_equal [1, 2], [1, 2].map { |i| name || i }
+      assert_equal 7, -> { name || 7 }.call
+      2.times { name = nil }
+      assert_equal "still", name || "still"
+    end
+
+    def test_assigned_later
+      x = nil
+      x ||= 5
+      assert_equal 5, x
+      y = nil
+      y &&= 5
+      assert_nil y
+      z = nil
+      z = 3 if z.nil?
+      assert_equal 3, z
+    end
+
+    def test_multiple_assignment
+      a, b = nil, nil
+      assert_equal [1, 2], [a || 1, b || 2]
+      c, d = nil, 3
+      assert_equal 3, c || d
+      e, (f, g) = 1, [nil, 2]
+      assert_equal [1, nil, 2], [e, f, g]
+      h, i = infer_nil, 4
+      assert_equal 4, h || i
+      j = k = nil
+      assert_equal 6, j || k || 6
+    end
+
+    def test_declared_in_a_branch
+      if infer_nil.nil?
+        m = nil
+      end
+      assert_equal "x", m || "x"
+    end
+
+    def test_defined
+      name = nil
+      assert_equal "local-variable", defined?(name)
+    end
+  end
+
+  class NilOnlyIvarTest < Minitest::Test
+    class Box
+      attr_reader :v
+
+      def initialize
+        @v = nil
+      end
+
+      def or_else = @v || "iv"
+      def test = @v ? 1 : 2
+      def show = "<#{@v}>"
+      def size = @v&.length
+    end
+
+    def test_ivar
+      b = Box.new
+      assert_equal ["iv", 2, "<>"], [b.or_else, b.test, b.show]
+      assert_nil b.size
+      assert_nil b.v&.length
+    end
+  end
+end

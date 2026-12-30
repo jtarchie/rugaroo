@@ -160,9 +160,7 @@ func (f *fctx) useDefinedLocals(n parser.Node) {
 			if f.visibleLocal(r.Name) == nil && f.sameScopeLocal(r.Name) == nil {
 				return false, false // only assigned inside the operand, which never runs: no Go variable to use
 			}
-			if e := f.genExpr(r, nil); !noGo(e.x) {
-				f.discardStmt(nodeOf(e))
-			}
+			f.discard(f.genExpr(r, nil))
 			return false, false
 		case *parser.BlockNode, *parser.LambdaNode:
 			return false, false
