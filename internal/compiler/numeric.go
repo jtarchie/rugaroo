@@ -171,10 +171,18 @@ func (f *fctx) genNumArgs(m *Method, self map[string]Type, args []parser.Node) (
 		if i < len(m.Params) && !m.Params[i].Rest {
 			hint = subst(m.Params[i].Type, self)
 		}
-		xs[i] = f.genExpr(x, hint)
+		xs[i] = f.plainAny(x, f.genExpr(x, hint))
 		nodes[i] = &exprNode{Node: x, e: xs[i]}
 	}
 	return xs, nodes
+}
+
+// plainAny is x, a nilable untyped value (what zip's block gets) made a plain untyped one, which holds the nil itself (decision 629).
+func (f *fctx) plainAny(n parser.Node, x expr) expr {
+	if o, ok := x.typ.(TOpt); ok && isAny(o.Elem) && !isUnknown(o.Elem) {
+		return withNode(f.coerceX(n, x, TAny{}), TAny{})
+	}
+	return x
 }
 
 // checkNumeric: Numeric's methods only type calls on a Numeric value (Go any), so each number class must define or undefine every one, or a call would reach a body that raises.
@@ -272,6 +280,7 @@ func (f *fctx) numericMix(n parser.Node, recv expr, e *entry, args []parser.Node
 	if x, args, ok = f.userCoerce(n, recv, e, args, block); ok {
 		return x
 	}
+	args = f.untypedOrder(recv, e, args, block)
 	m := e.M
 	if _, kw := lastArg(args).(*parser.KeywordHashNode); kw || !isNumeric(recv.typ) || block != nil || len(args) == 0 || len(args) != len(m.Params) { // `k: v` goes to the method's keyword twin
 		return f.callEntry(n, e, recv, args, block)
@@ -318,6 +327,41 @@ func (f *fctx) numericMix(n parser.Node, recv expr, e *entry, args []parser.Node
 		nodes[i] = &exprNode{Node: args[i], e: widen(x)}
 	}
 	return f.callEntry(n, fe, widen(recv), nodes, nil)
+}
+
+// ordersBy reports a core class's own `<`, `<=`, `>` or `>=` on values of type t, which MRI fails with "comparison of Float
+// with nil failed" (ArgumentError) where any other operator's argument is a TypeError (decision 629).
+func ordersBy(m *Method, t Type) bool {
+	if m == nil || m.File == nil || !m.File.isPrelude() {
+		return false
+	}
+	switch m.Name {
+	case "<", "<=", ">", ">=":
+	default:
+		return false
+	}
+	tc, ok := t.(TClass)
+	return ok && len(tc.Args) == 0 && tc.C.File != nil && tc.C.File.isPrelude() && (m.Owner == tc.C || m.Owner.RubyName == "Comparable")
+}
+
+// cmpArg is x as an ordering operator's argument of class t: rbAsSlow reads the "cmp " as the error to raise.
+func cmpArg(goT string, x ast.Expr, t Type) ast.Expr {
+	return goCall("rbAs", "["+goT+"]", x, strLit("cmp "+t.String()))
+}
+
+// untypedOrder is `x > v` on a core value with v untyped, v checked as ordersBy says.
+func (f *fctx) untypedOrder(recv expr, e *entry, args []parser.Node, block parser.Node) []parser.Node {
+	if f.pass != 2 || len(args) != 1 || block != nil || !ordersBy(e.M, recv.typ) {
+		return args
+	}
+	if _, ok := args[0].(*parser.SplatNode); ok {
+		return args
+	}
+	a := f.plainAny(args[0], f.genExpr(args[0], recv.typ))
+	if isAny(a.typ) && !isUnknown(a.typ) && !isNilIdent(a.x) {
+		a = expr{x: cmpArg(f.c.goType(recv.typ), xOf(a), recv.typ), typ: recv.typ}
+	}
+	return []parser.Node{&exprNode{Node: args[0], e: a}}
 }
 
 // numAnyOps are a number's methods whose result's class follows an argument known only at run time (`10 + json["price"]`):

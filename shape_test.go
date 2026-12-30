@@ -20,7 +20,7 @@ import (
 // shapeFile records what each example's Go looks like, so a change that keeps the output but makes the program bigger or less typed fails (decision 621).
 const shapeFile = "testdata/shape.tsv"
 
-var updateShapes = flag.Bool("update", false, "record the examples' shapes in testdata/shape.tsv")
+var updateShapes = flag.Bool("update", false, "record the examples' shapes in testdata/shape.tsv, and what TestStripped finds in testdata/stripped.tsv")
 
 // shape is what decision 621 holds an example's generated Go to.
 type shape struct {
