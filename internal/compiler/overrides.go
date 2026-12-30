@@ -254,7 +254,7 @@ func (c *Compiler) relinkOverrides() {
 			return
 		}
 		for _, m := range cls.MethodList {
-			if m.Kind != kindDef || !inInterface(m) || m.seqAdapter || m.seqRest || !c.gemFile(m.File) && !m.ownRet && !mentionsSelf(m.Ret) { // an inferred `self` names each class's own interface
+			if m.Kind != kindDef || !inInterface(m) || m.seqAdapter || m.seqRest || !c.gemFile(m.File) && !m.ownRet && !mentionsSelf(m.Ret) && !overridesInstance(m) { // an inferred `self` names each class's own interface
 				continue
 			}
 			own := slot{e: entry{M: m, Owner: cls, Env: map[string]Type{}, Entry: cls}, in: cls}

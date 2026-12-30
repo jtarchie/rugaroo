@@ -341,7 +341,7 @@ func (c *Compiler) convKind(e expr, to Type, code ast.Expr) string {
 		return "copy"
 	}
 	switch {
-	case from != "any" && sameContainer && (strings.Contains(goRender(code), "rbAs[") || strings.Contains(goRender(code), "rbConv")):
+	case from != "any" && sameContainer && (strings.Contains(goRender(code), "rbAs[") || strings.Contains(goRender(code), "rbConv") || strings.Contains(goRender(code), "OptOf[")):
 		return "copy"
 	case want == "any":
 		return "box"

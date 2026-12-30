@@ -1347,3 +1347,267 @@ module InferTests
     end
   end
 end
+
+# A local only ever nil is nil wherever it is read, and nothing `&.` calls on it runs (#309).
+module InferTests
+  class NilOnlyLocalTest < Minitest::Test
+    def infer_nil = nil
+
+    def infer_nil_local
+      v = nil
+      v
+    end
+
+    def infer_nil_early(flag)
+      v = nil
+      return v if flag
+
+      v || "late"
+    end
+
+    def infer_nil_keyword(name: "d", size: 1) = [name, size]
+
+    def infer_nil_show(x) = x.inspect
+
+    def test_logic
+      name = nil
+      assert_equal "anon", name || "anon"
+      assert_equal "anon", (name or "anon")
+      assert_nil(name && 1)
+      assert_nil(name || nil)
+      assert_equal true, !name
+    end
+
+    def test_conditions
+      name = nil
+      assert_equal 2, name ? 1 : 2
+      seen = []
+      seen << "if" if name
+      seen << "unless" unless name
+      seen << (name.nil? ? "nil" : "set")
+      seen << "while" while name
+      case name
+      when nil then seen << "case"
+      else seen << "other"
+      end
+      case name
+      in nil then seen << "in"
+      end
+      assert_equal %w[unless nil case in], seen
+    end
+
+    def test_interpolation_and_arguments
+      name = nil
+      assert_equal "a  b", "a #{name} b"
+      assert_equal "nil", infer_nil_show(name)
+      assert_equal [nil, 1], infer_nil_keyword(name: name)
+      assert_equal [nil, 1], [name, 1]
+      assert_equal [1], [name, 1].compact
+      assert_equal({ a: nil }, { a: name })
+    end
+
+    def test_returns
+      assert_nil infer_nil_local
+      assert_nil infer_nil_early(true)
+      assert_equal "late", infer_nil_early(false)
+    end
+
+    def test_blocks
+      name = nil
+      assert_equal [nil, nil], [1, 2].map { name }
+      assert_equal [1, 2], [1, 2].map { |i| name || i }
+      assert_equal 7, -> { name || 7 }.call
+      2.times { name = nil }
+      assert_equal "still", name || "still"
+    end
+
+    def test_assigned_later
+      x = nil
+      x ||= 5
+      assert_equal 5, x
+      y = nil
+      y &&= 5
+      assert_nil y
+      z = nil
+      z = 3 if z.nil?
+      assert_equal 3, z
+    end
+
+    def test_multiple_assignment
+      a, b = nil, nil
+      assert_equal [1, 2], [a || 1, b || 2]
+      c, d = nil, 3
+      assert_equal 3, c || d
+      e, (f, g) = 1, [nil, 2]
+      assert_equal [1, nil, 2], [e, f, g]
+      h, i = infer_nil, 4
+      assert_equal 4, h || i
+      j = k = nil
+      assert_equal 6, j || k || 6
+    end
+
+    def test_declared_in_a_branch
+      if infer_nil.nil?
+        m = nil
+      end
+      assert_equal "x", m || "x"
+    end
+
+    def test_defined
+      name = nil
+      assert_equal "local-variable", defined?(name)
+    end
+  end
+
+  class NilOnlyIvarTest < Minitest::Test
+    class Box
+      attr_reader :v
+
+      def initialize
+        @v = nil
+      end
+
+      def or_else = @v || "iv"
+      def test = @v ? 1 : 2
+      def show = "<#{@v}>"
+      def size = @v&.length
+    end
+
+    def test_ivar
+      b = Box.new
+      assert_equal ["iv", 2, "<>"], [b.or_else, b.test, b.show]
+      assert_nil b.size
+      assert_nil b.v&.length
+    end
+  end
+
+  class SafeNavigationOnNilTest < Minitest::Test
+    def infer_count(n)
+      @count = @count.to_i + 1
+      n
+    end
+
+    def infer_nil_call
+      @called = true
+      nil
+    end
+
+    def test_calls
+      x = nil
+      assert_nil x&.length
+      assert_nil x&.length&.succ
+      assert_nil x&.no_such_method
+      assert_nil(nil&.length)
+      assert_equal true, x&.length.nil?
+      assert_equal 3, x&.length || 3
+      assert_equal "len ", "len #{x&.length}"
+    end
+
+    def test_arguments_do_not_run
+      x = nil
+      @count = 0
+      assert_nil x&.push(infer_count(1))
+      assert_nil x&.a(infer_count(1))&.b(infer_count(2)) { 1 }
+      assert_nil x&.a(*[infer_count(1)], **{ b: infer_count(1) })
+      assert_nil x&.[](infer_count(1))
+      x&.size = infer_count(1)
+      assert_equal 0, @count
+    end
+
+    def test_blocks_do_not_run
+      x = nil
+      ran = 0
+      assert_nil(x&.map { |y| ran += y })
+      assert_nil x&.map(&:succ)
+      assert_equal 0, ran
+    end
+
+    def test_receiver_runs_once
+      @called = false
+      assert_nil infer_nil_call&.length
+      assert_equal true, @called
+    end
+  end
+
+  # One call passes a container of one element type, another a mixed one: the parameter holds both (#309).
+  class MixedContainerArgTest < Minitest::Test
+    class Box
+      def initialize(opts) = @opts = opts
+      def get(key) = @opts[key]
+      def set(key, value) = @opts[key] = value
+    end
+
+    class SubBox < Box
+      def initialize(opts) = super(opts)
+    end
+
+    def hash_pairs(h) = h.map { |k, v| "#{k}=#{v}" }.join(",")
+    def hash_a(h) = h[:a]
+    def hash_size(h) = h ? h.size : 0
+    def hash_nested(h) = h[:a][:b]
+    def hash_rows(rows) = rows.map { |r| "#{r[:n]}#{r.size}" }
+    def hash_opts(first, *rest, o: {}) = [first[:a], rest.size, o[:k]]
+    def hash_outer(h) = hash_a(h)
+    def hash_merged(params = {}) = { ca: "x" }.merge(params)
+
+    def hash_kind(x)
+      case x
+      when Integer then "int"
+      when Hash then hash_pairs(x)
+      else "other"
+      end
+    end
+
+    def test_hash
+      assert_equal "a=x", hash_pairs({ a: "x" })
+      assert_equal "a=x,b=1", hash_pairs({ a: "x", b: 1 })
+      assert_equal "a=1,k=v", hash_pairs({ a: 1, "k" => "v" })
+    end
+
+    def test_element
+      assert_equal 1, hash_a({ a: 1 })
+      assert_equal "s", hash_a({ a: "s", b: nil })
+      assert_equal 2, hash_outer({ a: 2 })
+      assert_equal "t", hash_outer({ a: "t", b: 1 })
+    end
+
+    def test_optional
+      assert_equal 0, hash_size(nil)
+      assert_equal 1, hash_size({ a: 1 })
+      assert_equal 2, hash_size({ a: 1, b: "x" })
+    end
+
+    def test_union
+      assert_equal "int", hash_kind(1)
+      assert_equal "a=1", hash_kind({ a: 1 })
+      assert_equal "a=x,b=2", hash_kind({ a: "x", b: 2 })
+      assert_equal "other", hash_kind(nil)
+    end
+
+    def test_nested
+      assert_equal 1, hash_nested({ a: { b: 1 } })
+      assert_equal "s", hash_nested({ a: { b: "s", c: 1 } })
+      assert_equal ["11"], hash_rows([{ n: 1 }])
+      assert_equal %w[q2 21], hash_rows([{ n: "q", m: 1 }, { n: 2 }])
+    end
+
+    def test_keyword_and_rest
+      assert_equal [1, 0, 1], hash_opts({ a: 1 }, o: { k: 1 })
+      assert_equal ["x", 0, "a"], hash_opts({ a: "x", b: 1 }, o: { k: "a", j: 2 })
+      assert_equal ["x", 2, nil], hash_opts({ a: "x", b: 1 }, { z: 1 }, { z: 1, y: "s" })
+    end
+
+    def test_merged
+      assert_equal({ ca: "x" }, hash_merged)
+      assert_equal({ ca: "x", v: false }, hash_merged({ v: false }))
+      assert_equal({ ca: "x", v: 1, w: "s" }, hash_merged({ v: 1, w: "s" }))
+    end
+
+    def test_kept
+      a = Box.new({ x: 1 })
+      b = SubBox.new({ x: 1, y: "s" })
+      b.set(:z, :q)
+      assert_equal [1, "s", :q], [a.get(:x), b.get(:y), b.get(:z)]
+    end
+  end
+end

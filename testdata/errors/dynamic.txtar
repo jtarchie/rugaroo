@@ -72,11 +72,6 @@ puts len(w)
 # rbs_inline: enabled
 n = 5
 puts n || 3
--- nil_in_multiple_assignment.rb --
-# error: main.rb:3: cannot infer a type from nil
-# rbs_inline: enabled
-a, b = nil, 1
-puts a.inspect, b
 -- ivar_only_nil.rb --
 # warning: main.rb:6: instance variable @v is only ever nil
 # rbs_inline: enabled
