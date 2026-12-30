@@ -448,6 +448,7 @@ func (f *fctx) genMethodCall0(n parser.Node, recv expr, name string, args []pars
 		// forwards what it lacks (method_missing, a Delegator) forwards this too
 		name = "=="
 	}
+	f.noteBaseCall(n, recv.typ, name)
 	f.strContainerCall(n, recv, name)
 	if isStrBuf(recv.typ) && f.strOn() { // a call that is not written as one (`s += x`, a `when`): a read of the snapshot
 		if strBufDeny[name] || strAppendFamily[name] || strSelfReturns[name] || block != nil || strRecvKept[fmt.Sprintf("%s/%d", name, len(args))] != "" || strRecvKept[name] != "" {

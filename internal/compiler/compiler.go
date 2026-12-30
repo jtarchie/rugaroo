@@ -277,6 +277,8 @@ type bootFacts struct {
 	dmDefined        map[*parser.CallNode]bool             // the define_method calls boot's methods became defs from
 	valueCalls       map[string]int                        // names of calls whose value is used, 2 with a block (callValueUsed)
 	slotReads        map[string]int                        // overrideRead's calls
+	heldAsBase       map[*Class]bool                       // the core subclasses a value of became its core value (heldasbase.go)
+	baseCalls        []baseCall                            // calls on a core class a subclass overrides
 	readResults      map[string]int                        // resultRead's calls, over every file but the prelude
 	bootState        []boot.ClassStateInfo                 // every class-level ivar boot left
 	dmCells          map[int]string                        // the constant each variable define_method blocks share became (decision 611)
@@ -1252,6 +1254,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.goFuncs = map[string]goFunc{}
 	c.codegen = newCodegenCheck(c.env)
 	c.emitProgram()
+	c.warnBaseCalls()
 	c.strReport()
 	c.strCheckReport()
 	opts.goFuncs = c.goFuncs
