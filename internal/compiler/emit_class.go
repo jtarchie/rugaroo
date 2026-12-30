@@ -584,7 +584,7 @@ func (c *Compiler) rootFields(cls *Class) []*ast.Field {
 		out = append(out, field("", goExpr(embeddedType(cls.Super))))
 	case cls.Super != nil && !cls.Super.universal:
 		out = append(out, field("", ast.NewIdent(superField(cls.Super))))
-	case c.objFreeze() && len(cls.TypeParams) == 0:
+	case (c.objFreeze() || cls == c.classes["Data"] && c.dataFreeze()) && len(cls.TypeParams) == 0:
 		out = append(out, field(frozenField, ast.NewIdent("bool"))) // Kernel#freeze's flag, on the root: every subclass embeds it (decision 221)
 	case len(cls.IvarList) == 0: // zero-size allocations may share an address, merging distinct instances' identity
 		out = append(out, field("_", ast.NewIdent("byte")))

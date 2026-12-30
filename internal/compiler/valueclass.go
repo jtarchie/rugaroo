@@ -396,6 +396,9 @@ func valueClassSource(kind valueKind, full string, members []string, types []rbs
 	for i, m := range members {
 		fmt.Fprintf(&b, "    @%s = %s\n", m, vars[i])
 	}
+	if kind == valueData {
+		b.WriteString("    __freeze_data\n")
+	}
 	b.WriteString("  end\n")
 	fmt.Fprintf(&b, "  #: () -> Array[Symbol]\n  def self.members = [%s]\n", strings.Join(syms, ", "))
 	// a member's accessor wins over a same-named helper, as in MRI; generated code calls the always-emitted `__` twins

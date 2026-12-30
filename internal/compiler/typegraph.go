@@ -1051,11 +1051,14 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 		g.loopBody(m, n.Statements, false)
 		return TNil{}
 	case *parser.CaseNode:
-		g.eval(m, n.Predicate)
+		subj := g.eval(m, n.Predicate)
 		var ts []Type
 		br := g.flowBranch(n)
 		for _, w := range n.Conditions {
 			if wn, ok := w.(*parser.WhenNode); ok {
+				for _, c := range wn.Conditions {
+					g.caseEqq(m, c, subj)
+				}
 				ts = append(ts, br.arm(diverges(wn.Statements), func() Type {
 					return g.under(g.whenFacts(m, n.Predicate, wn), func() Type { return g.eval(m, wn.Statements) })
 				}))
@@ -1210,8 +1213,21 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 	case *parser.RegularExpressionNode, *parser.InterpolatedRegularExpressionNode:
 		return g.cls("Regexp")
 	}
-	if _, ok := n.(*parser.ForNode); ok {
+	switch n := n.(type) {
+	case *parser.ForNode:
 		defer g.flowLoop(n)()
+	case *parser.CaseMatchNode:
+		subj := g.eval(m, n.Predicate)
+		for _, in := range n.Conditions {
+			if in, ok := in.(*parser.InNode); ok {
+				p, _, _ := splitGuard(in.Pattern)
+				g.patEqq(m, p, subj)
+			}
+		}
+	case *parser.MatchPredicateNode:
+		g.patEqq(m, n.Pattern, g.eval(m, n.Value))
+	case *parser.MatchRequiredNode:
+		g.patEqq(m, n.Pattern, g.eval(m, n.Value))
 	}
 	for _, child := range n.CompactChildNodes() { // a node kind with no rule: what it holds still runs (its calls pass arguments)
 		g.eval(m, child)
@@ -1555,8 +1571,11 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 			return t
 		}
 	}
-	if untyped, ok := numAnyOp(e.M, rc.C); ok && untyped && n.Block == nil && slices.ContainsFunc(args, func(t Type) bool { return isAny(t) && !isUnknown(t) }) {
+	if untyped, ok := g.c.numAnyOp(e.M, rc.C); ok && untyped && n.Block == nil && slices.ContainsFunc(args, func(t Type) bool { return isAny(t) && !isUnknown(t) }) {
 		return TAny{}
+	}
+	if n.Name == "clamp" && n.Block == nil && numLevel(rc.C) >= 0 && slices.ContainsFunc(args, func(t Type) bool { return numLevel(classOf(t)) >= 0 && classOf(t) != rc.C }) {
+		return TAny{} // a bound of another number class is answered itself (numericTower)
 	}
 	if slices.ContainsFunc(e.M.Params, func(p Param) bool { return p.Pending != "" }) { // a core method typed from use (Observable#add_observer)
 		g.preludePending[e.M] = true
@@ -2508,13 +2527,95 @@ func (g *typeGraph) instanceOf(m *Method, n parser.Node) Type {
 	return TClass{C: inst, Args: args}
 }
 
+// caseEqq is the `cond === subj` a `when` or a value pattern runs (fctx.caseEqq): a Proc's parameter, or the parameter
+// of a `===` the program wrote, takes the subject (decision 627).
+func (g *typeGraph) caseEqq(m *Method, cond parser.Node, subj Type) {
+	switch c := cond.(type) {
+	case nil, *parser.NilNode, *parser.TrueNode, *parser.FalseNode, *parser.IntegerNode, *parser.FloatNode, *parser.StringNode,
+		*parser.SymbolNode, *parser.RegularExpressionNode:
+		return
+	case *parser.SplatNode:
+		t := g.eval(m, c.Expression)
+		if tt, ok := t.(TTuple); ok {
+			for _, e := range tt.Elems {
+				g.runEqq(m, cond, e, subj)
+			}
+			return
+		}
+		g.runEqq(m, cond, elemOf(t), subj)
+		return
+	}
+	g.runEqq(m, cond, g.eval(m, cond), subj)
+}
+
+func (g *typeGraph) runEqq(m *Method, cond parser.Node, t, subj Type) {
+	if t = stripOpt(t); t == nil {
+		return
+	}
+	switch k := t.(type) {
+	case TFunc:
+	case TClass:
+		if e := k.C.lookup("==="); e == nil || e.M.File == nil || e.M.File.isPrelude() {
+			return
+		}
+	default:
+		return
+	}
+	g.send(m, &parser.CallNode{Location: cond.GetLocation(), Name: "==="}, t, []Type{subj})
+}
+
+// patEqq runs each value pattern of p on what it is asked about: subj, or an element of it, whose type is not followed.
+func (g *typeGraph) patEqq(m *Method, p parser.Node, subj Type) {
+	parts := func(ps ...parser.Node) {
+		for _, p := range ps {
+			g.patEqq(m, p, TAny{})
+		}
+	}
+	switch p := p.(type) {
+	case nil, *parser.LocalVariableTargetNode, *parser.ImplicitNode, *parser.AssocSplatNode, *parser.NoKeywordsParameterNode, *parser.ImplicitRestNode, *parser.SplatNode:
+	case *parser.AlternationPatternNode:
+		g.patEqq(m, p.Left, subj)
+		g.patEqq(m, p.Right, subj)
+	case *parser.CapturePatternNode:
+		g.patEqq(m, p.Value, subj)
+	case *parser.ParenthesesNode:
+		g.patEqq(m, p.Body, subj)
+	case *parser.PinnedVariableNode:
+		g.caseEqq(m, p.Variable, subj)
+	case *parser.PinnedExpressionNode:
+		g.caseEqq(m, p.Expression, subj)
+	case *parser.ArrayPatternNode:
+		if p.Constant != nil {
+			g.caseEqq(m, p.Constant, subj)
+		}
+		parts(p.Requireds...)
+		parts(p.Posts...)
+	case *parser.FindPatternNode:
+		if p.Constant != nil {
+			g.caseEqq(m, p.Constant, subj)
+		}
+		parts(p.Requireds...)
+	case *parser.HashPatternNode:
+		if p.Constant != nil {
+			g.caseEqq(m, p.Constant, subj)
+		}
+		for _, e := range p.Elements {
+			if a, ok := e.(*parser.AssocNode); ok {
+				parts(a.Value)
+			}
+		}
+	default:
+		g.caseEqq(m, p, subj)
+	}
+}
+
 // whenFacts: `case x when Foo` holds x as a Foo in that branch.
 func (g *typeGraph) whenFacts(m *Method, subject parser.Node, w *parser.WhenNode) map[string]Type {
 	k := varKey(subject)
 	if k == "" || len(w.Conditions) != 1 {
 		return nil
 	}
-	if t := g.instanceOf(m, w.Conditions[0]); t != nil {
+	if t := g.instanceOf(m, w.Conditions[0]); t != nil && ownEqq(classOf(t)) == nil {
 		return map[string]Type{k: t}
 	}
 	return nil

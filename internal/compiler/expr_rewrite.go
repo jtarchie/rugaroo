@@ -493,6 +493,9 @@ func (f *fctx) genFoldOrLower(n *parser.CallNode, expected Type) (expr, bool) {
 	if c := slicePattern(n); c != nil {
 		return f.genCall(c, expected), true
 	}
+	if e, ok := f.genFreezeData(n); ok {
+		return e, true
+	}
 	if f.frozenFlagConst(n) {
 		return expr{x: goCall("Boolean", "", leaf("false")), typ: f.cls("Boolean")}, true
 	}

@@ -113,13 +113,8 @@ func (f *fctx) numericTower(n parser.Node, recv expr, e *entry, args []parser.No
 			return expr{}, nodes, false
 		}
 	}
-	top, mixed, intFloat := la, false, isNumeric(recv.typ)
-	for _, x := range xs {
-		if l := numLevel(classOf(x.typ)); l >= 0 && l != la {
-			mixed, top, intFloat = true, max(top, l), intFloat && isNumeric(x.typ)
-		}
-	}
-	if !mixed || intFloat || top > la && (len(args) != 1 || block != nil) {
+	top, mixed, intFloat := numMix(recv, xs)
+	if !mixed || intFloat || top > la && (len(args) != 1 && !viaCmp || block != nil) {
 		return expr{}, nodes, false
 	}
 	if viaCmp {
@@ -137,6 +132,19 @@ func (f *fctx) numericTower(n parser.Node, recv expr, e *entry, args []parser.No
 		return f.callEntry(n, e, recv, f.towerArgs(xs, args, target), block), nil, true
 	}
 	return f.genMethodCall(n, f.numConvert(n, recv, target), name, f.towerArgs(xs, args, target), block), nil, true
+}
+
+// numMix is the highest numTower level of a call's receiver and arguments, whether their classes differ, and whether
+// only by Integer and Float, which numericMix takes.
+func numMix(recv expr, xs []expr) (top int, mixed, intFloat bool) {
+	la := numLevel(classOf(recv.typ))
+	top, intFloat = la, isNumeric(recv.typ)
+	for _, x := range xs {
+		if l := numLevel(classOf(x.typ)); l >= 0 && l != la {
+			mixed, top, intFloat = true, max(top, l), intFloat && isNumeric(x.typ)
+		}
+	}
+	return top, mixed, intFloat
 }
 
 // towerArgs are the arguments converted up to target.
@@ -237,7 +245,7 @@ func (f *fctx) numConvert(n parser.Node, x expr, target *Class) expr {
 	name := map[string]string{"Bignum": "__to_big", "Rational": "to_r", "Float": "to_f", "BigDecimal": "to_d", "Complex": "to_c"}[target.Name]
 	switch {
 	case target.Name == "BigDecimal" && from.Name == "Rational":
-		name = "__to_d" // to_d needs digits; MRI's coerce takes the BigDecimal's
+		f.errorf(n, "a Rational and a BigDecimal have no common form here: convert one, as with to_d(digits) (decision 142)") // every operator of the pair has a twin, which knows the BigDecimal's precision
 	case target.Name == "Complex" && from.Name == "BigDecimal":
 		f.errorf(n, "a BigDecimal does not mix with a Complex (rugaroo's Complex parts are Integer, Rational or Float; decision 142)")
 	}
@@ -321,10 +329,20 @@ var numAnyOps = map[string]bool{
 
 // numAnyOp reports a call of m on a number of class rc that an untyped argument sends through the receiver's dynamic
 // wrapper, and whether the result is then untyped (decision 610). A Float computes with any real number as a Float, so
-// only Comparable's methods, which hand an argument back, ask there. Code generation and the type graph both ask it.
-func numAnyOp(m *Method, rc *Class) (untyped, ok bool) {
+// only Comparable's methods, which hand an argument back, ask there; a program that requires bigdecimal asks for each,
+// as the argument may be one (decision 142). Code generation and the type graph both ask it.
+func (c *Compiler) numAnyOp(m *Method, rc *Class) (untyped, ok bool) {
 	if numLevel(rc) < 0 || m.File == nil || !m.File.isPrelude() || m.Block != nil {
 		return false, false
+	}
+	if c.classes["BigDecimal"] != nil {
+		switch rc.Name {
+		case "BigDecimal": // the others take an untyped argument themselves
+			return m.Name == "fdiv", m.Name == "fdiv" || m.Name == "<=>"
+		case "Float":
+			untyped, ok = numAnyOps[m.Name]
+			return untyped || m.Name == "fdiv", ok
+		}
 	}
 	if untyped, ok = numAnyOps[m.Name]; !ok || rc.Name != "Integer" && rc.Name != "Bignum" && rc.Name != "Rational" && m.Name != "clamp" && m.Name != "between?" {
 		return false, false
@@ -336,7 +354,7 @@ func numAnyOp(m *Method, rc *Class) (untyped, ok bool) {
 // receiver's dynamic wrapper does (decision 610; the Integer parameter would cut a Float). Arguments are generated once
 // and handed back as exprNodes when it declines.
 func (f *fctx) numericAny(n parser.Node, recv expr, e *entry, args []parser.Node, block parser.Node) (expr, []parser.Node, bool) {
-	untyped, ok := numAnyOp(e.M, classOf(recv.typ))
+	untyped, ok := f.c.numAnyOp(e.M, classOf(recv.typ))
 	if _, one := recv.typ.(TClass); !ok || !one || block != nil || len(args) == 0 {
 		return expr{}, args, false
 	}

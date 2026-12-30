@@ -51,6 +51,7 @@ module BigDecimalTests
       assert_equal "0.209876544320987654432098765443209876544233333e0", (Rational(1, 3) - long).inspect
       r = Rational(1, 3) #: untyped
       assert_equal "0.86419755308641975530864197553086419755133333e-1", (r % long).inspect
+      assert_equal "0.86419755308641975530864197553086419755133333e-1", (Rational(1, 3) % long).inspect
     end
 
     def test_rounding
@@ -272,6 +273,79 @@ module BigDecimalTests
       prods = [BigDecimal("1" + "0" * 40) * BigDecimal("5" + "0" * 20), BigDecimal("1.5") * BigDecimal("2"), BigDecimal("1") / BigDecimal("4"), BigDecimal("1" + "0" * 30) + 1, BigDecimal("1" + "0" * 30) - BigDecimal("1" + "0" * 29)]
       assert_equal ["0.5e61", "0.3e1", "0.25e0", "0.1000000000000000000000000000001e31", "0.9e30"], prods.map(&:to_s)
       assert_equal [61, 1, 0, 31, 30], prods.map(&:exponent)
+    end
+  end
+end
+
+# Every operator between a BigDecimal and another number, typed and untyped, digit for digit (#308, decision 142).
+module BigDecimalTests
+  class BigDecimalMixTest < Minitest::Test
+    LONG = BigDecimal("0.1234567890123456789012345678901234567891")
+    WIDE = BigDecimal("12345678901234567890.5")
+
+    def mix_error
+      yield.to_s
+    rescue ZeroDivisionError, FloatDomainError, ArgumentError => e
+      e.class.to_s
+    end
+
+    def test_rational_receiver
+      r = Rational(1, 3)
+      assert_equal "0.86419755308641975530864197553086419755133333e-1", r.modulo(LONG).to_s
+      assert_equal "0.86419755308641975530864197553086419755133333e-1", r.remainder(LONG).to_s
+      assert_equal "-0.5643741754850088461199294560405643741535714285714286e-1", Rational(-22, 7).remainder(LONG).to_s
+      assert_equal "[2, 0.86419755308641975530864197553086419755133333e-1]", r.divmod(LONG).inspect
+      assert_equal 2, r.div(LONG)
+      assert_equal "0.2700000024300000221130002012283018311773549634419810373313127e1", r.quo(LONG).to_s
+      assert_equal "0.12345678901234567890833333333333333333333333333333333333e20", (r + WIDE).to_s
+      assert_operator Rational(5, 2), :==, BigDecimal("2.5")
+      refute_operator Rational(5, 2), :!=, BigDecimal("2.5")
+      infinite = BigDecimal("-Infinity")
+      assert_equal ["NaN", "FloatDomainError", "ZeroDivisionError", "0"], [mix_error { r % infinite }, mix_error { r % BigDecimal("NaN") }, mix_error { r % BigDecimal("0") }, mix_error { r.div(infinite) }]
+    end
+
+    def test_integer_and_float_receivers
+      assert_equal 4.11522630041152e+17, 1_234_567_890_123_456_789.fdiv(BigDecimal("3"))
+      assert_equal "0.15588457268119895641747017073553e2", (3**BigDecimal("2.5")).to_s
+      assert_equal "0.98821176880261854124965423263522e1", (2.5**BigDecimal("2.5")).to_s
+      assert_equal "0.30864219753086421975308642197530864218e-1", 2.5.remainder(LONG).to_s
+      infinite = BigDecimal("-Infinity")
+      assert_equal ["NaN", "NaN", "0", "-1"], [7.remainder(infinite), 0.5.remainder(infinite), 0.5.div(infinite), 7.div(infinite)].map(&:to_s)
+      assert_equal([1, -1], [Float::INFINITY, -Float::INFINITY].map { |f| f <=> BigDecimal("NaN") })
+    end
+
+    def test_bigdecimal_receiver
+      r = Rational(1, 3)
+      assert_equal "0.333333333333333333333333333333333333333333333e0", LONG.coerce(r).first.to_s
+      assert_equal "0.333333333333333333333333333333333333e0", WIDE.coerce(r).first.to_s
+      assert_equal 0, BigDecimal("0.#{"3" * 45}") <=> r
+      assert_equal Rational(-22, 7), LONG.clamp(Rational(-22, 7), Rational(-22, 7))
+      assert_equal "0.3333333333333e-32", BigDecimal("0.#{"3" * 45}").sub(r, 20).to_s
+    end
+
+    def test_bounds_of_another_class
+      five = BigDecimal("5")
+      assert_equal [true, false, true], [Rational(1, 3).between?(LONG, five), 7.between?(LONG, five), 0.2.between?(LONG, five)]
+      assert_equal [LONG, five, 0.2], [Rational(1, 9).clamp(LONG, five), 7.clamp(LONG, five), 0.2.clamp(LONG, five)]
+    end
+
+    def test_powers_of_special_values
+      inf = BigDecimal("Infinity")
+      assert_equal %w[0.0 Infinity 0.1e1], [BigDecimal("0.5")**inf, BigDecimal("2")**inf, BigDecimal("1")**inf].map(&:to_s)
+      assert_equal %w[-0.0 0.0], [(-inf)**-3, (-inf)**-2].map(&:to_s)
+      assert_equal "-0.156e2", BigDecimal("-2.5").power(3, 3).to_s
+      assert_raises(Math::DomainError) { BigDecimal("-2")**inf }
+    end
+
+    # Numbers whose class only the run knows.
+    def test_untyped_operands
+      mixed = [Rational(1, 3), 7, 0.5, LONG] #: Array[untyped]
+      assert_equal %w[0.86419755308641975530864197553086419755133333e-1 0.864198153086419815308641981530864198104e-1 0.61728439506172843950617284395061728436e-2 0.0], mixed.map { |v| (v % LONG).to_s }
+      assert_equal %w[0.456790122345679012234567901223456790122433333e0 0.71234567890123456789012345678901234567891e1], mixed.first(2).map { |v| (v + LONG).to_s }
+      any = mixed.last
+      assert_equal "0.6234567890123456789012345678901234567891e0", (0.5 + any).to_s
+      assert_equal [true, 1, 4], [0.1 < any, 1.5 <=> any, 0.5.div(any)]
+      assert_equal 1, LONG <=> mixed[2] - 1
     end
   end
 end

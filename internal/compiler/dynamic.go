@@ -46,7 +46,7 @@ func (c *Compiler) emitDynamic(reached, selected func(string) bool) bool {
 			for _, name := range slices.Clone(c.dynNames) { // a name called on an untyped value may reach a method_missing asking respond_to? of it (bindata's BasePrimitive: `kind.to_i`)
 				c.noteRespond(name)
 			}
-			for _, name := range []string{"to_int", "to_str"} { // rbImplicitConv asks an object's method_missing
+			for _, name := range append(c.objectNames(), "to_int", "to_str") { // rbImplicitConv asks an object's method_missing
 				c.noteRespond(name)
 			}
 		}
