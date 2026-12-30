@@ -43,7 +43,7 @@ are compiled.
 **Environment variables.** A gem that reads a variable as it loads
 (`setting :api_key, ENV["API_KEY"]`) reads it again each time your program
 starts, and the build machine's value is not in the program
-([decision 630](decisions/630.md)). To find such values, the second run of the
+([decision 628](decisions/628.md)). To find such values, the second run of the
 load phase has other values for the variables the first one read. A gem that checks `RACK_ENV`,
 `DEBUG` or `NO_COLOR` as it loads follows the machine it runs on, except where the check decides which
 code exists (a `require`, a `def`): that stays as it was on the build machine.

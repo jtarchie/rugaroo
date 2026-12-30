@@ -190,12 +190,15 @@ func (s *sendNames) keepSlots() map[string]*nameSet {
 	return s.slots
 }
 
-func (s *sendNames) files() []*File {
-	out := slices.Clone(s.c.files)
-	for _, k := range slices.SortedFunc(maps.Keys(s.c.erbSnippets), func(a, b *parser.CallNode) int { return a.Location.StartOffset - b.Location.StartOffset }) {
-		out = append(out, s.c.erbSnippets[k])
+func (s *sendNames) files() []*File { return s.c.codeFiles() }
+
+// codeFiles is every file of Ruby the compile holds: sources, ERB templates and evaluated strings.
+func (c *Compiler) codeFiles() []*File {
+	out := slices.Clone(c.files)
+	for _, k := range slices.SortedFunc(maps.Keys(c.erbSnippets), func(a, b *parser.CallNode) int { return a.Location.StartOffset - b.Location.StartOffset }) {
+		out = append(out, c.erbSnippets[k])
 	}
-	for _, units := range s.c.runEvals {
+	for _, units := range c.runEvals {
 		for _, u := range units {
 			out = append(out, u.file)
 		}
@@ -2569,7 +2572,7 @@ func (c *Compiler) noteForwardNames() {
 	if c.dynAll {
 		return
 	}
-	for _, name := range c.forwardNames() {
+	for _, name := range append(c.forwardNames(), c.objectNames()...) {
 		c.noteRespond(name)
 	}
 }

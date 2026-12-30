@@ -1,6 +1,6 @@
 # load_path: lib
 # TestBootEnv builds this under one environment and runs it under others: each line but the last ones must be what Ruby
-# prints there (decision 630).
+# prints there (decision 628).
 require "envlib"
 
 class EnvApp < EnvBase

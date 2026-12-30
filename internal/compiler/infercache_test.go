@@ -279,7 +279,7 @@ func TestCachesUnstableBoot(t *testing.T) {
 }
 
 // TestCachesBootEnv: a value the program reads again at start is in no cache key and in no cache file; what is compiled as
-// the build machine's environment has it is in both keys (decision 630).
+// the build machine's environment has it is in both keys (decision 628).
 func TestCachesBootEnv(t *testing.T) {
 	_, err := exec.LookPath("ruby")
 	if err != nil {

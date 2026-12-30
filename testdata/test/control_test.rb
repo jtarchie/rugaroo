@@ -7060,3 +7060,149 @@ module ControlTests
     end
   end
 end
+
+# A Proc in a `when` or `in` is called, and a class's own `===` asked (#308, decision 627).
+module ControlTests
+  CASE_BIG = ->(x) { x > 3 }
+  CASE_ANY_OF = [->(x) { x == 1 }, "z", 5..6, Symbol]
+
+  module CaseEven
+    def self.===(other) = other.even?
+  end
+
+  class CaseNine
+    class << self
+      def ===(other) = other == 9
+    end
+  end
+
+  class CaseLookup
+    def initialize = @names = { 1 => "x" }
+    def ===(other) = @names[other]
+  end
+
+  class CaseMineError < StandardError
+    def self.===(error) = error.message == "mine"
+  end
+
+  class CaseYes
+    def ==(_other) = true
+  end
+
+  CASE_YES = CaseYes.new
+
+  class CaseProcTest < Minitest::Test
+    def case_kind(v)
+      case v
+      when ->(x) { x.respond_to?(:each) } then "list"
+      else "one"
+      end
+    end
+
+    def case_big(v)
+      case v
+      when CASE_BIG then "big"
+      else "small"
+      end
+    end
+
+    def case_local(v)
+      long = proc { |x| x.to_s.size > 1 }
+      case v
+      when Symbol, long then "long"
+      else "short"
+      end
+    end
+
+    def case_splat(v)
+      case v
+      when *CASE_ANY_OF then "in"
+      else "out"
+      end
+    end
+
+    def case_method(v)
+      case v
+      when method(:case_three?) then "three"
+      else "other"
+      end
+    end
+
+    def case_three?(x) = x == 3
+
+    def case_in(v)
+      case v
+      in [->(x) { x > 1 }, Integer] then "pair"
+      in { a: ->(x) { x == 2 } } then "hash"
+      in Integer | ->(x) { x == "q" } then "alt"
+      else "none"
+      end
+    end
+
+    def test_proc_in_when
+      assert_equal %w[list one one], [case_kind([1, 2]), case_kind(3), case_kind("s")]
+      assert_equal %w[big small big], [case_big(5), case_big(1), case_big(3.7)]
+      assert_equal %w[long short long], [case_local(55), case_local("a"), case_local(:s)]
+      assert_equal %w[in in in out out], [1, "z", 5.5, "y", 2].map { |v| case_splat(v) }
+      assert_equal %w[three other], [case_method(3), case_method(4)]
+    end
+
+    def test_proc_in_pattern
+      assert_equal %w[pair none hash none alt alt none], [[2, 3], [1, 3], { a: 2 }, { a: 3 }, 1, "q", "z"].map { |v| case_in(v) }
+    end
+
+    def test_clauses_run_in_order
+      seen = []
+      got = case 5
+            when ->(x) { seen << :a; x > 9 } then 1 # rubocop:disable Style/Semicolon
+            when ->(_x) { seen << :b; :truthy } then 2 # rubocop:disable Style/Semicolon
+            when ->(_x) { seen << :c; true } then 3 # rubocop:disable Style/Semicolon
+            end
+      assert_equal 2, got
+      assert_equal %i[a b], seen
+    end
+
+    def case_own(v)
+      case v
+      when CaseNine then "nine"
+      when CaseEven then "even"
+      else "odd"
+      end
+    end
+
+    def case_lookup(v)
+      case v
+      when CaseLookup.new then "has"
+      else "no"
+      end
+    end
+
+    def case_rescue(message)
+      raise ArgumentError, message
+    rescue CaseMineError
+      "mine"
+    rescue StandardError => e
+      e.message
+    end
+
+    def test_own_case_equality
+      assert_equal %w[nine even odd], [case_own(9), case_own(2), case_own(3)]
+      assert_equal %w[has no], [case_lookup(1), case_lookup(2)]
+      assert_equal %w[mine other], [case_rescue("mine"), case_rescue("other")]
+    end
+
+    def case_literals(v)
+      case v
+      when "a" then "string"
+      when nil then "nil"
+      when CASE_YES then "yes"
+      else "none"
+      end
+    end
+
+    # The condition's == is asked, not the subject's.
+    def test_condition_receives_the_comparison
+      assert_equal %w[yes yes string nil], [CaseYes.new, 1, "a", nil].map { |v| case_literals(v) }
+    end
+  end
+end

@@ -43,11 +43,12 @@ func (c *Compiler) emitIvarList(cls *Class) {
 			opt = true
 		case TAny, TNil, TTuple, TVoid: // held by value: never a nil pointer of its own
 		}
+		name := cls.ivarListName(iv)
 		if set := ivarIsSet("self", iv); set != "" { // the bit, not the value, says whether it was assigned
-			ivs = append(ivs, &ast.CompositeLit{Elts: []ast.Expr{strLit(iv.Name), val, goExpr(set), &ast.UnaryExpr{Op: token.NOT, X: &ast.ParenExpr{X: goExpr(set)}}}})
+			ivs = append(ivs, &ast.CompositeLit{Elts: []ast.Expr{strLit(name), val, goExpr(set), &ast.UnaryExpr{Op: token.NOT, X: &ast.ParenExpr{X: goExpr(set)}}}})
 			continue
 		}
-		ivs = append(ivs, &ast.CompositeLit{Elts: []ast.Expr{strLit(iv.Name), val, ast.NewIdent(strconv.FormatBool(opt)), isNil}})
+		ivs = append(ivs, &ast.CompositeLit{Elts: []ast.Expr{strLit(name), val, ast.NewIdent(strconv.FormatBool(opt)), isNil}})
 	}
 	list := func(elts ...ast.Expr) ast.Expr {
 		return &ast.CompositeLit{Type: &ast.ArrayType{Elt: ast.NewIdent("rbIvar")}, Elts: elts}
@@ -67,14 +68,17 @@ func (c *Compiler) emitIvarList(cls *Class) {
 		sw := &ast.SwitchStmt{Tag: ast.NewIdent("name"), Body: &ast.BlockStmt{List: arms}}
 		c.decl(c.funcOf("(self "+c.recvType(cls)+")", "_Ivars", "", "name string", "[]rbIvar", sw, retX(ast.NewIdent("nil"))), false, "")
 	}
-	if cls.byValue { // frozen: instance_variable_set has nothing to write (rbIvarSet raises)
+	if cls.byValue { // a Data (a `# @value` class refuses the call at compile time): frozen, so there is nothing to write
+		raise := &ast.ExprStmt{X: goCall("rbFrozenErr", "", self)}
+		c.decl(c.funcOf("(self "+cls.Name+")", "_IvarSet", "", "string, any", "bool", raise, retX(ast.NewIdent("false"))), false, "")
+		c.decl(c.funcOf("(self "+cls.Name+")", "_IvarDel", "", "string", "", raise), false, "")
 		return
 	}
 	// Kernel#instance_variable_set: the closed world knows every ivar's type, so a write converts to it
 	var arms []ast.Stmt
 	for _, iv := range c.ivarOrder(cls) {
 		field := &ast.UnaryExpr{Op: token.AND, X: ivarPathX(self, iv)}
-		v, name := ast.NewIdent("v"), strLit(iv.Name)
+		v, name := ast.NewIdent("v"), strLit(cls.ivarListName(iv)) // a member's is one instance_variable_set cannot spell, but Marshal.load does
 		o, ok := iv.Type.(TOpt)
 		var call ast.Expr
 		switch {
@@ -103,7 +107,7 @@ func (c *Compiler) emitIvarList(cls *Class) {
 func (c *Compiler) emitIvarDel(cls *Class) {
 	var arms []ast.Stmt
 	for _, iv := range c.ivarOrder(cls) {
-		if field, mask := ivarBit("self", iv); field != "" && iv.Owner.ivarAsked { // a bit kept for decision 585 alone: no remove_instance_variable reaches it
+		if field, mask := ivarBit("self", iv); field != "" && iv.Owner.ivarAsked && !cls.isMember(iv.Name) { // a bit kept for decision 585 alone: no remove_instance_variable reaches it
 			arms = append(arms, &ast.CaseClause{List: []ast.Expr{strLit(iv.Name)}, Body: []ast.Stmt{
 				&ast.ExprStmt{X: goCall("rbIvarClear", "", &ast.UnaryExpr{Op: token.AND, X: ivarPathX(ast.NewIdent("self"), iv)})},
 				ivarBitStmt("AndUint64", field, "^uint64("+mask+")"),
@@ -200,6 +204,9 @@ func (c *Compiler) emitDup(cls *Class) {
 		from = &ast.CompositeLit{Type: goExpr(recv), Elts: elts}
 	}
 	body := []ast.Stmt{&ast.AssignStmt{Lhs: []ast.Expr{dup}, Tok: token.DEFINE, Rhs: []ast.Expr{from}}}
+	if c.carriesFrozen(cls.root()) && !cls.isSubclassOf(c.classes["Data"]) { // a dup of a frozen object is not frozen; a Data's always is
+		body = append(body, &ast.AssignStmt{Lhs: []ast.Expr{selX(dup, frozenField)}, Tok: token.ASSIGN, Rhs: []ast.Expr{ast.NewIdent("false")}})
+	}
 	if e := cls.lookup("initialize_dup"); e != nil && e.M.File != nil && !e.M.File.isPrelude() {
 		// ponytail: its super reaches Kernel's no-op, not the class's initialize_copy as MRI's Object#initialize_dup would
 		body = append(body, c.copyHookCall(cls, e, false)...)

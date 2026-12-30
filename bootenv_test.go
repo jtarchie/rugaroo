@@ -11,7 +11,7 @@ import (
 )
 
 // TestBootEnv: what a gem makes of the environment as it loads is made again when the program starts, and nothing of the
-// build machine's is in the Go (decision 630). Each binary runs under environments it was not built under, against MRI.
+// build machine's is in the Go (decision 628). Each binary runs under environments it was not built under, against MRI.
 func TestBootEnv(t *testing.T) {
 	requireToolchain(t)
 	dir := filepath.Join("testdata", "bootenv")
@@ -47,7 +47,7 @@ func TestBootEnv(t *testing.T) {
 			"EnvBase#passed_key reads a value made from the environment variable FAKE_KEY, read at ",
 			"EnvBase#evaluated reads a value made from the environment variable FAKE_KEY, read at ",
 			"EnvBase#passed_mode may be made from the environment variable FAKE_MODE, read at ",
-			"compiled as on the build machine (decision 630)",
+			"compiled as on the build machine (decision 628)",
 		} {
 			if !strings.Contains(said, want) {
 				t.Errorf("build %d: no warning says %q", i, want)

@@ -243,6 +243,7 @@ type memoState struct {
 	rootN               int
 	privateInMemo       map[string][]*Class // memo of privateIn, valid while classList has privateInN classes
 	privateInN          int
+	dataFreezeMemo      int                           // dataFreeze: 0 unasked, 1 no, 2 yes
 	objFreezeMemo       int                           // objFreeze: 0 unasked, 1 no, 2 yes
 	recMemo             map[pendingKey]recShape       // paramShape's answers, this compile
 	ivarNodes           map[parser.Node][]parser.Node // eachIvarName's nodes by body, this compile
@@ -274,6 +275,7 @@ type bootFacts struct {
 	unstableConsts   map[boot.Loc]bool                     // const_set calls of such a value
 	dmDefined        map[*parser.CallNode]bool             // the define_method calls boot's methods became defs from
 	valueCalls       map[string]int                        // names of calls whose value is used, 2 with a block (callValueUsed)
+	slotReads        map[string]int                        // overrideRead's calls
 	readResults      map[string]int                        // resultRead's calls, over every file but the prelude
 	bootState        []boot.ClassStateInfo                 // every class-level ivar boot left
 	dmCells          map[int]string                        // the constant each variable define_method blocks share became (decision 611)

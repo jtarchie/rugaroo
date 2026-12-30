@@ -251,7 +251,7 @@ func (c *Compiler) noteUnset(at srcPos, owner, name string, singleton bool, what
 	}
 	k := unsetKey(owner, name, singleton)
 	if len(env) > 0 {
-		c.dmUnset[k] = fmt.Sprintf("%s: %s reads a value made from %s (%s), which rugaroo cannot compute at start here: calling it raises NotImplementedError (decision 630)",
+		c.dmUnset[k] = fmt.Sprintf("%s: %s reads a value made from %s (%s), which rugaroo cannot compute at start here: calling it raises NotImplementedError (decision 628)",
 			at, k, unstableOf(env, true), what)
 		return
 	}
@@ -271,7 +271,7 @@ func (c *Compiler) noteKept(site *dmSite, e boot.MethodInfo) {
 		}
 		k := unsetKey(e.Owner, e.Name, e.Singleton)
 		if c.dmUnset[k] == "" {
-			c.dmUnset[k] = fmt.Sprintf("%s: %s may be made from %s: it stays as on the build machine (decision 630)",
+			c.dmUnset[k] = fmt.Sprintf("%s: %s may be made from %s: it stays as on the build machine (decision 628)",
 				srcPos{site.file, site.file.line(site.call.Location.StartOffset)}, k, unstableOf(u.Env, true))
 		}
 	}
@@ -302,9 +302,9 @@ func (c *Compiler) warnUnset(us []boot.Unstable) {
 	for _, u := range us {
 		switch u.Kind {
 		case boot.UnstableFixed:
-			c.addWarning(nil, fmt.Sprintf("%s: the gems do not load with another value of %s: what they make of it as they load may stay as on the build machine (decision 630)", u.Env[0].Loc, u.Env[0]))
+			c.addWarning(nil, fmt.Sprintf("%s: the gems do not load with another value of %s: what they make of it as they load may stay as on the build machine (decision 628)", u.Env[0].Loc, u.Env[0]))
 		case boot.UnstableClass:
-			c.addWarning(nil, u.Name+": which class it names depends on the environment, and stays as on the build machine (decision 630)")
+			c.addWarning(nil, u.Name+": which class it names depends on the environment, and stays as on the build machine (decision 628)")
 		}
 	}
 	for _, k := range slices.Sorted(keysOf(c.dmUnset)) {
@@ -469,7 +469,7 @@ func (c *Compiler) refuseUnstableConst(f *File, ln int, e boot.EvalInfo, name st
 }
 
 // readsEnv reports a condition that names ENV, or one boot found the environment to decide: the program evaluates it
-// (decision 630).
+// (decision 628).
 func (c *Compiler) readsEnv(f *File, n parser.Node) bool {
 	var pred parser.Node
 	switch n := n.(type) {
@@ -523,7 +523,7 @@ var loadsCode = map[string]bool{
 // warnEnvBranch says that a branch the environment decides was compiled as the build machine's.
 func (c *Compiler) warnEnvBranch(f *File, n parser.Node) {
 	if c.readsEnv(f, n) {
-		c.addWarning(nil, fmt.Sprintf("%s: this condition reads the environment as the gem loads, and what it guards declares or loads code: compiled as on the build machine (decision 630)",
+		c.addWarning(nil, fmt.Sprintf("%s: this condition reads the environment as the gem loads, and what it guards declares or loads code: compiled as on the build machine (decision 628)",
 			srcPos{f, f.line(n.GetLocation().StartOffset)}))
 	}
 }

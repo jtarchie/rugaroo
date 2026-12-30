@@ -2,7 +2,7 @@ require "digest"
 require "etc"
 require "socket"
 
-# Settings read from the environment as a gem loads, in every place boot's record of the load phase reaches (decision 630).
+# Settings read from the environment as a gem loads, in every place boot's record of the load phase reaches (decision 628).
 module EnvState
   CONST = ENV.fetch("FAKE_KEY", "unset")
   DERIVED = "k-#{ENV.fetch("FAKE_KEY", "unset")}"

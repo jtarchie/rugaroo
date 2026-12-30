@@ -24,7 +24,7 @@ type Unstable struct {
 	Owner string    `json:"owner,omitempty"`  // UnstableDefault: the struct
 	Name  string    `json:"name,omitempty"`   // UnstableCapture: the local; UnstableEval: the def, or "" for code outside one
 	Class string    `json:"class,omitempty"`  // UnstableCapture: the value's class when both boots agree on it
-	Env   []EnvRead `json:"env,omitempty"`    // the environment variables it comes from, as far as boot can tell (decision 630)
+	Env   []EnvRead `json:"env,omitempty"`    // the environment variables it comes from, as far as boot can tell (decision 628)
 	Soft  bool      `json:"soft,omitempty"`   // both boots agree, but its line read Env: computed at start where that is possible, else boot's
 	ByEnv bool      `json:"by_env,omitempty"` // UnstableBranch: the boot it differs in had another environment
 }
@@ -62,7 +62,7 @@ func (m *Manifest) checked() bool {
 type Defs func(a, b string) []string
 
 // FindUnstable boots again, as Capture did for m, and lists what the two captured differently: with another clock, host
-// name and value of each environment variable the first one read (decision 630). gem reports a file of a gem's: a variable
+// name and value of each environment variable the first one read (decision 628). gem reports a file of a gem's: a variable
 // only the program's own files read, and that is not set, stays unset, since it may switch on something to run.
 func (m *Manifest) FindUnstable(ctx context.Context, defs Defs, gem func(path string) bool) ([]Unstable, error) {
 	if m.again == nil || !m.checked() {

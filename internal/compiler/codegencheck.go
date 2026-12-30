@@ -225,10 +225,14 @@ func (c *Compiler) typeAgree(formatted []byte) {
 			if !funcs[cls.Name+"_"+m.GoName] {
 				continue
 			}
-			k := cmpT(m.Ret, tgSeen.slots[retSlot(m)])
+			ret := m.Ret
+			if m.slotOwn != nil { // Ret is also what its overrides answer; the slot is the body's (decision 625)
+				ret = m.slotOwn
+			}
+			k := cmpT(ret, tgSeen.slots[retSlot(m)])
 			rt[k]++
 			if k != "same" {
-				fmt.Fprintf(os.Stderr, "rugaroo: agree ret %s\t%s\tcodegen %s\tgraph %s\n", k, methodLabel(m), typeString(m.Ret), typeString(tgSeen.slots[retSlot(m)]))
+				fmt.Fprintf(os.Stderr, "rugaroo: agree ret %s\t%s\tcodegen %s\tgraph %s\n", k, methodLabel(m), typeString(ret), typeString(tgSeen.slots[retSlot(m)]))
 			}
 		}
 	}

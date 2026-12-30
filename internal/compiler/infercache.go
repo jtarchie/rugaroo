@@ -34,7 +34,7 @@ var inferCacheOn atomic.Bool
 // SetInferCache turns the inference cache on for this process; the CLI does, tests do not, so the oracle stays cold.
 func SetInferCache(on bool) { inferCacheOn.Store(on) }
 
-const inferCacheVersion = 7 // 7: Unstable's environment (decision 630); 4: the solve's whole state, so a hit runs none (decision 510); 5: no_opt_store (decision 537); 6: no_fresh (decision 538)
+const inferCacheVersion = 7 // 7: Unstable's environment (decision 628); 4: the solve's whole state, so a hit runs none (decision 510); 5: no_opt_store (decision 537); 6: no_fresh (decision 538)
 
 // cachedType is a Type with its classes by Ruby name; decode builds placeholder classes that rehome resolves.
 type cachedType struct {
@@ -619,7 +619,7 @@ func (cf *inferCacheFile) sameInputs(now map[string]string) error {
 	return nil
 }
 
-const outputCacheVersion = 2 // 2: Unstable's environment (decision 630)
+const outputCacheVersion = 2 // 2: Unstable's environment (decision 628)
 
 // outputCacheHeader is the first line of an output cache entry; the formatted Go follows it.
 type outputCacheHeader struct {

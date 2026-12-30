@@ -47,7 +47,7 @@ module RugarooBoot
       move_clock if ENV["RUGAROO_BOOT_CHECK"]
     end
 
-    # The boot that is compared gives each variable the program or a gem read another value (decision 630), from lines of
+    # The boot that is compared gives each variable the program or a gem read another value (decision 628), from lines of
     # "action text name", none of them its value now: unset it, set it to the text, or put the text after what it holds.
     def change_env(changes)
       changes.each_line(chomp: true) do |change|
@@ -66,7 +66,7 @@ module RugarooBoot
                    find_all partition any? all? invert key rassoc sort sort_by min_by max_by reduce inject each_with_object
                    each_with_index group_by inspect except].freeze
 
-    # Which environment variables code outside MRI's own library reads, and where: names only, never a value (decision 630).
+    # Which environment variables code outside MRI's own library reads, and where: names only, never a value (decision 628).
     def install_env
       @env_order = {} # each name, the one read last at the end
       @env_reads = {} # [name, path, line] => whether it raises when unset
@@ -124,7 +124,7 @@ module RugarooBoot
 
     def env_reads = @env_reads.map { |(name, path, line), strict| { "name" => name, "file" => path, "line" => line, "strict" => strict } }
 
-    # The host's and the user's names, in the boot that is compared (decision 630).
+    # The host's and the user's names, in the boot that is compared (decision 628).
     def move_host
       return unless ENV["RUGAROO_BOOT_HOST"]
 
@@ -586,7 +586,7 @@ module RugarooBoot
              when Mutex, Queue then "<#{kind}>"
              when Hash then "Hash(size=#{value.size}, default=#{!value.default.nil? || !value.default_proc.nil?})"
              when Array then "Array(size=#{value.size})"
-             else kind.to_s # never a String's text: it may be a secret (decision 630)
+             else kind.to_s # never a String's text: it may be a secret (decision 628)
              end
       { "owner" => owner, "ivar" => ivar, "kind" => kind, "desc" => desc,
         "recreate" => recreate, "frozen" => value.frozen? }

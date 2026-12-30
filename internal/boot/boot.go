@@ -44,7 +44,7 @@ type Manifest struct {
 	Delegators     map[string][]string                                         `json:"delegators"`    // def_delegators' method names by "path:line" (decision 204)
 	Structs        map[string][]StructProp                                     `json:"structs"`       // each T::Struct's props after load (decision 241)
 	LoadOrder      []string                                                    `json:"load_order"`    // every loaded file in the order its load finished, the unresolved autoloads boot loaded afterwards last (decision 444)
-	EnvReads       []EnvRead                                                   `json:"env_reads"`     // the environment variables read during boot, outside MRI's own library (decision 630)
+	EnvReads       []EnvRead                                                   `json:"env_reads"`     // the environment variables read during boot, outside MRI's own library (decision 628)
 	EnvOrder       []string                                                    `json:"env_order"`     // their names, the one read last at the end: a boot that failed most likely failed on it
 	again          func(ctx context.Context, env ...string) (*Manifest, error) // the same boot once more (FindUnstable)
 	took           time.Duration
@@ -144,7 +144,7 @@ type BranchInfo struct {
 	Then int       `json:"then"`
 	Else int       `json:"else"`
 	Arms []ArmInfo `json:"arms"` // a case's when/else arms, by where each arm's body starts
-	Env  bool      `json:"-"`    // Mask: the environment decides it; the counts are still this machine's (decision 630)
+	Env  bool      `json:"-"`    // Mask: the environment decides it; the counts are still this machine's (decision 628)
 }
 
 // ArmInfo is one arm of a branch: where its body starts and how often it ran.
@@ -179,7 +179,7 @@ type MethodInfo struct {
 	Cells          map[string]int    `json:"cells,omitempty"`    // each captured variable's number: methods with one number share it (decision 611)
 	Block          string            `json:"block,omitempty"`    // "path:line" of the block a `define_method(name, &blk)` passed; Captures are its own (decision 603)
 	Seq            int               `json:"seq,omitempty"`      // when boot made it, among define_method calls and evals
-	Env            []EnvRead         `json:"env,omitempty"`      // what the lines of the calls that led here read (decision 630)
+	Env            []EnvRead         `json:"env,omitempty"`      // what the lines of the calls that led here read (decision 628)
 	EnvCaptures    []Unstable        `json:"-"`                  // Mask: which of Captures it took out come from the environment, or may
 }
 
