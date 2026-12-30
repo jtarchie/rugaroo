@@ -70,6 +70,12 @@ type splitter struct {
 	api     *api                    // a library's public API; nil for a program
 	meth    map[types.Object]method // free functions written as methods
 	uses    map[*ast.Ident]bool     // selector idents
+
+	lists map[*ast.KeyValueExpr]bool // descriptors' subclass lists; true when package main sets it (tables.go)
+	wide  map[*ast.Ident]bool        // parameter types written any
+	anon  map[string]string          // an anonymous class's gem namespace
+	gems  map[string]bool            // packages of gem code alone
+	lits  map[string][]string        // each package's string literals
 }
 
 // Split lays src out under the module path. The result maps a file's path in the module to its text; go.mod is the caller's.
@@ -99,7 +105,8 @@ func Library(src []byte, module string, core map[string]string) (map[string][]by
 
 func split(src []byte, module string, core map[string]string, single bool, a *api) (map[string][]byte, error) {
 	s := &splitter{api: a, src: src, core: core, module: module, fset: token.NewFileSet(), of: map[types.Object]*decl{}, merged: map[string]string{}, from: map[string]string{},
-		names: map[types.Object]string{}, member: map[string]string{}, locals: map[string]bool{}, idents: map[string]string{}, uses: map[*ast.Ident]bool{}, meth: map[types.Object]method{}}
+		names: map[types.Object]string{}, member: map[string]string{}, locals: map[string]bool{}, idents: map[string]string{}, uses: map[*ast.Ident]bool{}, meth: map[types.Object]method{},
+		lists: map[*ast.KeyValueExpr]bool{}, wide: map[*ast.Ident]bool{}, anon: map[string]string{}}
 	f, err := parser.ParseFile(s.fset, "main.go", src, parser.ParseComments|parser.SkipObjectResolution)
 	if err != nil {
 		return nil, fmt.Errorf("layout: %w", err)
@@ -120,10 +127,15 @@ func split(src []byte, module string, core map[string]string, single bool, a *ap
 		}
 		return s.write()
 	}
+	s.anonymousClasses()
+	s.subclassLists()
+	s.widen()
 	err = s.assign()
 	if err != nil {
 		return nil, err
 	}
+	s.raiseLists()
+	s.shareLiterals()
 	s.methods()
 	s.rename()
 	return s.write()
@@ -396,7 +408,12 @@ func (s *splitter) deps(n ast.Node, f func(*decl)) {
 		return
 	}
 	ast.Inspect(n, func(n ast.Node) bool {
-		if id, ok := n.(*ast.Ident); ok {
+		if kv, ok := n.(*ast.KeyValueExpr); ok {
+			if _, list := s.lists[kv]; list {
+				return false
+			}
+		}
+		if id, ok := n.(*ast.Ident); ok && !s.wide[id] {
 			if o := s.info.Uses[id]; o != nil && o.Parent() == s.pkg.Scope() {
 				if d := s.of[o]; d != nil {
 					f(d)
@@ -439,7 +456,10 @@ func (s *splitter) unitOf(class string) string {
 	u := gemOf(s.from[class])
 	if r := root(class); u == "" {
 		u = mainUnit // an anonymous class's name (rbAnon...) is no namespace
-		if s.namespace(r) {
+		switch {
+		case s.anon[class] != "":
+			u = cmp.Or(gemOf(s.from[s.anon[class]]), u)
+		case s.namespace(r):
 			u = r
 		}
 	}
@@ -544,6 +564,7 @@ func (s *splitter) reopens(d *decl) bool {
 
 // mergeCycles joins the namespaces of one import cycle and reports whether it joined any.
 func (s *splitter) mergeCycles() bool {
+	s.gems = s.gemUnits()
 	g := map[string]map[string]bool{}
 	for _, d := range s.decls {
 		if d.unit == rtUnit {
@@ -558,7 +579,7 @@ func (s *splitter) mergeCycles() bool {
 			}
 			continue
 		}
-		s.deps(d.node, func(x *decl) { g[d.unit][x.unit] = true })
+		s.needs(d, func(x *decl) { g[d.unit][x.unit] = true })
 	}
 	merged := false
 	for u := range g { // no package can import main, whether or not main names it back
@@ -644,7 +665,7 @@ func (s *splitter) reach() map[string]map[string]bool {
 			g[d.unit] = map[string]bool{rtUnit: true}
 		}
 		if d.owner != "" || d.unit == mainUnit {
-			s.deps(d.node, func(x *decl) { g[d.unit][x.unit] = true })
+			s.needs(d, func(x *decl) { g[d.unit][x.unit] = true })
 		} else {
 			for _, n := range d.surface() {
 				s.deps(n, func(x *decl) { g[d.unit][x.unit] = true })
@@ -723,9 +744,12 @@ func exported(n string) string {
 	return upper(n)
 }
 
-// home is the package a use of an identifier is compiled in: a hooked function's body is in main.
+// home is the package a use of an identifier is compiled in: a hooked function's body and a raised list are in main.
 func (s *splitter) home(d *decl, p token.Pos) string {
 	if d.hook != "" && p >= d.node.(*ast.FuncDecl).Body.Pos() {
+		return mainUnit
+	}
+	if s.raised(d, p) {
 		return mainUnit
 	}
 	return d.unit
@@ -778,6 +802,9 @@ func (s *splitter) crossings() (map[types.Object]bool, map[string]map[string]boo
 	}
 	for _, d := range s.decls {
 		s.crossHook(d, crossed)
+		if lit := varLit(d); lit != nil && slices.ContainsFunc(lit.Elts, func(e ast.Expr) bool { return s.raised(d, e.Pos()) }) {
+			crossed[d.objs[0]] = true // package main sets its list
+		}
 		ast.Inspect(d.node, func(n ast.Node) bool {
 			if lit, ok := n.(*ast.CompositeLit); ok {
 				s.positional(lit, func(f *types.Var) {
@@ -801,6 +828,7 @@ func (s *splitter) crossings() (map[types.Object]bool, map[string]map[string]boo
 				if s.uses[id] {
 					at(id.Name, u)
 				}
+				s.crossParent(id, u, crossed)
 			case o.Parent() == s.pkg.Scope():
 				if x := s.of[o]; x != nil && x.unit != u {
 					crossed[o] = true
@@ -824,6 +852,23 @@ func (s *splitter) crossEmbedded(o types.Object, u string, crossed map[types.Obj
 		return
 	}
 	if t := s.pkg.Scope().Lookup(o.Name()); t != nil && s.of[t] != nil && s.of[t].unit != u {
+		crossed[t] = true
+	}
+}
+
+// parent is the type a selector the checker left alone names as an embedded field (x.super_Foo_), or nil.
+func (s *splitter) parent(id *ast.Ident) types.Object {
+	if !s.uses[id] || !strings.HasPrefix(id.Name, "super_") {
+		return nil
+	}
+	if t := s.pkg.Scope().Lookup(id.Name); t != nil && s.of[t] != nil && s.of[t].isType() {
+		return t
+	}
+	return nil
+}
+
+func (s *splitter) crossParent(id *ast.Ident, u string, crossed map[types.Object]bool) {
+	if t := s.parent(id); t != nil && s.of[t].unit != u {
 		crossed[t] = true
 	}
 }

@@ -51,7 +51,14 @@ func (s *splitter) write() (map[string][]byte, error) {
 	split := s.idents[rtUnit] != ""
 	var hooks bytes.Buffer
 	hookFile := &outFile{imports: map[string]bool{}}
+	if s.lits != nil {
+		s.writeLiterals(get)
+	}
+	s.writeLists(hookFile)
 	for _, d := range s.decls {
+		if s.lits != nil && d.name() == litsVar {
+			continue
+		}
 		if s.api != nil && d.name() == "_" && bytes.Contains(s.src[d.pos:d.end], []byte("SetGCPercent")) {
 			continue // the collector is the importing program's to tune
 		}
@@ -74,6 +81,8 @@ func (s *splitter) write() (map[string][]byte, error) {
 	}
 	if hooks.Len() > 0 {
 		hookFile.body.WriteString("\n// The runtime's functions that know every class of the program: their bodies need the packages above it.\nfunc init() {\n" + hooks.String() + "}\n")
+	}
+	if hookFile.body.Len() > 0 {
 		files[s.dir(mainUnit)+"0_hooks.go"] = hookFile // first, as Go runs a package's inits in file order
 	}
 	if s.api != nil {
@@ -161,6 +170,12 @@ func (s *splitter) text(start, end int, d *decl, unit string, imports map[string
 	var es []edit
 	gone := map[*ast.Ident]bool{}
 	ast.Inspect(d.node, func(n ast.Node) bool {
+		if kv, ok := n.(*ast.KeyValueExpr); ok && s.lists[kv] && s.off(kv.Pos()) >= start {
+			if s.off(kv.End()) <= end {
+				es = append(es, s.cut(d, kv))
+			}
+			return false
+		}
 		if n != nil && s.off(n.Pos()) >= start && s.off(n.End()) <= end {
 			es = append(es, s.rewrite(n, gone)...)
 		}
@@ -214,6 +229,9 @@ func (s *splitter) text(start, end int, d *decl, unit string, imports map[string
 }
 
 func (s *splitter) ident(id *ast.Ident, unit string, imports map[string]bool) string {
+	if s.wide[id] {
+		return "any"
+	}
 	o := s.info.Uses[id]
 	if o == nil {
 		o = s.info.Defs[id]
@@ -223,6 +241,9 @@ func (s *splitter) ident(id *ast.Ident, unit string, imports map[string]bool) st
 	}
 	switch p := o.(type) {
 	case nil:
+		if t := s.parent(id); t != nil && s.names[t] != "" {
+			return s.names[t]
+		}
 		if s.uses[id] && s.member[id.Name] != "" {
 			return s.member[id.Name]
 		}
@@ -339,11 +360,38 @@ func (s *splitter) writeHook(d *decl, out, hookFile *outFile, hooks *bytes.Buffe
 			head = strings.Replace(head, s.text(s.off(r.Pos()), s.off(r.End()), d, d.unit, out.imports), "(p0_ "+t+")", 1)
 		}
 	}
+	if d.owner != "" { // the body is the Ruby method's frame, not this
+		head = "\n" + hiddenLine + strings.TrimLeft(lineRE.ReplaceAllString(head, ""), "\n")
+		out.line = ""
+	}
 	fmt.Fprintf(&out.body, "\n// %s is set by package main, which knows every class.\nvar %s func%s\n%s%s {\n\t%s\n}\n", d.hook, d.hook, sig, head, plist, call)
 	up, _ := params(mainUnit, hookFile.imports)
 	s.importUnit(d.unit, hookFile.imports)
+	if d.owner != "" {
+		s.writeBody(d, up, hookFile, hooks)
+		return
+	}
 	fmt.Fprintf(hooks, "\n//line %s:%d\n%s.%s = func%s %s\n", cmp.Or(d.file, "runtime.go"), 1, s.idents[d.unit], d.hook, up, s.text(s.off(fd.Body.Pos()), s.off(fd.Body.End()), d, mainUnit, hookFile.imports))
 }
+
+// hiddenLine keeps a function out of backtraces, which list the frames of Ruby files.
+const hiddenLine = "//line hooks.go:1\n"
+
+// writeBody writes a gem function's body as a function of package main, so that a backtrace can name it as the method it is
+// (frameNames); a dispatcher, which is no Ruby method, stays out of backtraces.
+func (s *splitter) writeBody(d *decl, sig string, hookFile *outFile, hooks *bytes.Buffer) {
+	body := d.node.(*ast.FuncDecl).Body
+	line := hiddenLine
+	if d.ownLine {
+		m := lineRE.FindAll(s.src[d.start:d.pos], -1)
+		line = string(m[len(m)-1]) + "\n"
+	}
+	fmt.Fprintf(hooks, "\n%s.%s = %s\n", s.idents[d.unit], d.hook, d.bodyName())
+	fmt.Fprintf(&hookFile.body, "\n%sfunc %s%s %s\n", line, d.bodyName(), sig, s.text(s.off(body.Pos()), s.off(body.End()), d, mainUnit, hookFile.imports))
+}
+
+// bodyName is the function of package main that a gem function's hook is set to.
+func (d *decl) bodyName() string { return "h" + d.hook[1:] }
 
 // renumber shifts p0_, p1_, ... by the receiver, which the call counts first.
 func renumber(sig string) string {
@@ -379,6 +427,12 @@ func (s *splitter) frameNames(f *outFile) {
 			now = cmp.Or(s.names[m.typ], m.typ.Name()) + "." + m.name
 		} else if e := s.names[d.objs[0]]; e != "" {
 			now = e
+		}
+		if d.hook != "" && d.owner != "" {
+			if d.ownLine {
+				fmt.Fprintf(b, "\t%q: %q,\n", s.idents[mainUnit]+"."+d.bodyName(), old)
+			}
+			continue
 		}
 		if old != now {
 			pkg := s.idents[d.unit]
