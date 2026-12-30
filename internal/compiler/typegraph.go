@@ -1553,8 +1553,11 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 			return t
 		}
 	}
-	if untyped, ok := numAnyOp(e.M, rc.C); ok && untyped && n.Block == nil && slices.ContainsFunc(args, func(t Type) bool { return isAny(t) && !isUnknown(t) }) {
+	if untyped, ok := g.c.numAnyOp(e.M, rc.C); ok && untyped && n.Block == nil && slices.ContainsFunc(args, func(t Type) bool { return isAny(t) && !isUnknown(t) }) {
 		return TAny{}
+	}
+	if n.Name == "clamp" && n.Block == nil && numLevel(rc.C) >= 0 && slices.ContainsFunc(args, func(t Type) bool { return numLevel(classOf(t)) >= 0 && classOf(t) != rc.C }) {
+		return TAny{} // a bound of another number class is answered itself (numericTower)
 	}
 	if slices.ContainsFunc(e.M.Params, func(p Param) bool { return p.Pending != "" }) { // a core method typed from use (Observable#add_observer)
 		g.preludePending[e.M] = true

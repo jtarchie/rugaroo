@@ -157,7 +157,7 @@ compiler answers. A standard library name not listed compiles as a no-op.
 | `abbrev` | stable | [63](../examples/063_abbrev/main.rb) | |
 | `base64` | stable | [46](../examples/046_digests/main.rb), [stdlib_test](../testdata/test/stdlib_test.rb) | |
 | `benchmark` | stable | [48](../examples/048_time_parse/main.rb), [stdlib_test](../testdata/test/stdlib_test.rb) | |
-| `bigdecimal`, `bigdecimal/util` | stable | [82](../examples/082_bigdecimal/main.rb), [bigdecimal_test](../testdata/test/bigdecimal_test.rb) | Over Go's `math/big`, with bigdecimal 4.1's precision rules. |
+| `bigdecimal`, `bigdecimal/util` | stable | [82](../examples/082_bigdecimal/main.rb), [bigdecimal_test](../testdata/test/bigdecimal_test.rb) | Over Go's `math/big`, with bigdecimal 4.0.1's precision rules. |
 | `cgi`, `cgi/escape`, `cgi/util` | stable | [46](../examples/046_digests/main.rb), [stdlib_test](../testdata/test/stdlib_test.rb) | Escaping helpers. |
 | `csv` | stable | [49](../examples/049_csv/main.rb), [85](../examples/085_csv_headers/main.rb) | |
 | `date` | stable | [39](../examples/039_date/main.rb), [94](../examples/094_datetime/main.rb), [date_test](../testdata/test/date_test.rb) | Proleptic Gregorian only: MRI's Julian dates before 1582 are not modelled. |

@@ -4,7 +4,7 @@
 //
 // BigDecimal (decision 112): sign, a non-negative mantissa and a decimal
 // exponent (value = mant × 10^exp, trailing zeros stripped), or Infinity
-// / NaN. The rules are bigdecimal 4.1's (its C source): a quotient gets
+// / NaN. The rules are bigdecimal 4.0.1's (its C source): a quotient gets
 // max(precision(a), precision(b)) + 16 significant digits (at least 32)
 // rounded half-up, add/sub/mult are exact unless given digits, Floats
 // convert by their shortest representation capped at 16 digits.
@@ -708,12 +708,19 @@ func rbBDFromBigFloat(z *big.Float, prec int) *BigDecimal {
 // is 1 / x^n by the division rule); any other exponent goes through
 // exp(y·ln x) at max(digits(x), digits(y), 16) + 16 significant digits.
 func rbBDPow(x *BigDecimal, y any, prec int) *BigDecimal {
-	yd := rbBDArg(y, 0)
+	digs := prec
+	if digs == 0 {
+		digs = x.digits()
+	}
+	yd := rbBDArg(y, max(digs, 2*rbBDDoubleFig))
 	if x.kind == rbBDNaN || yd.kind == rbBDNaN {
 		return rbBDSpecial(rbBDNaN, false)
 	}
 	if yd.isZero() {
 		return rbBDNew(rbBDOne, 0)
+	}
+	if yd.kind == rbBDInf {
+		return rbBDPowInf(x, yd.neg)
 	}
 	if yd.kind == rbBDFinite && yd.exp >= 0 && prec == 0 { // an integer exponent
 		n := new(big.Int).Mul(yd.mant, rbBDPow10(yd.exp))
@@ -723,7 +730,7 @@ func rbBDPow(x *BigDecimal, y any, prec int) *BigDecimal {
 		k := int(n.Int64())
 		if x.kind == rbBDInf {
 			if yd.neg {
-				return rbBDZero(false)
+				return rbBDZero(x.neg && k%2 == 1)
 			}
 			return rbBDSpecial(rbBDInf, x.neg && k%2 == 1)
 		}
@@ -740,15 +747,34 @@ func rbBDPow(x *BigDecimal, y any, prec int) *BigDecimal {
 		}
 		return r
 	}
+	if x.neg && yd.exp >= 0 { // a whole exponent, to prec digits: the sign is its parity's
+		odd := yd.exp == 0 && yd.mant.Bit(0) == 1
+		if x.isZero() && !odd {
+			x = rbBDZero(false)
+		} else if !x.isZero() {
+			r := *rbBDPow(rbBDAbs(x), yd, prec)
+			r.neg = odd
+			return &r
+		}
+	}
 	if x.neg && !x.isZero() {
+		if x.kind == rbBDInf && yd.neg {
+			return rbBDZero(false)
+		}
 		panic(NewMath_DomainError(Ref(String("Computation results in complex number"))))
+	}
+	if x.kind == rbBDInf {
+		if yd.neg {
+			return rbBDZero(false)
+		}
+		return x
 	}
 	if prec == 0 {
 		prec = max(x.digits(), yd.digits(), rbBDDoubleFig) + rbBDDoubleFig
 	}
 	if x.isZero() {
 		if yd.neg {
-			return rbBDSpecial(rbBDInf, false)
+			return rbBDSpecial(rbBDInf, x.neg && yd.exp == 0 && yd.mant.Bit(0) == 1)
 		}
 		return rbBDZero(false)
 	}
@@ -763,7 +789,33 @@ func rbBDPow(x *BigDecimal, y any, prec int) *BigDecimal {
 	}
 	lx := rbBDLn(toFloat(x), bits)
 	ylx := new(big.Float).SetPrec(bits).Mul(toFloat(yd), lx)
+	if ylx.MantExp(nil) > 31 { // the limit a whole exponent has too
+		panic(NewArgumentError(Ref(String("exponent too large"))))
+	}
 	return rbBDFromBigFloat(rbBDExp(ylx, bits), prec)
+}
+
+// rbBDPowInf is x ** Infinity, or x ** -Infinity.
+func rbBDPowInf(x *BigDecimal, neg bool) *BigDecimal {
+	c, _ := rbBDCmp(rbBDAbs(x), rbBDNew(rbBDOne, 0))
+	switch {
+	case x.neg && !x.isZero():
+		if c > 0 && neg || c < 0 && !neg {
+			return rbBDZero(false)
+		}
+		panic(NewMath_DomainError(Ref(String("Result undefined for negative base raised to infinite power"))))
+	case c == 0:
+		return rbBDNew(rbBDOne, 0)
+	case (c > 0) == neg:
+		return rbBDZero(false)
+	}
+	return rbBDSpecial(rbBDInf, false)
+}
+
+func rbBDAbs(x *BigDecimal) *BigDecimal {
+	out := *x
+	out.neg = false
+	return &out
 }
 
 // rbBDLn is ln(z) for z > 0 at the given precision: argument reduction by powers of two, then the atanh series.
@@ -878,8 +930,60 @@ func rbBDHash(x *BigDecimal) Integer {
 	return rbHash(String(rbBDToS(x, "")))
 }
 
-// rbBDCoercePrec is GetCoercePrec: the digits a Rational operand is divided to.
-func rbBDCoercePrec(x *BigDecimal) int { return max((x.digits()+8)/9*9, 2*rbBDDoubleFig) }
+// rbBDCoercePrec is GetCoercePrec: the digits a Rational operand is divided to, x's length in MRI's groups of nine
+// digits, which are counted from the decimal point.
+func rbBDCoercePrec(x *BigDecimal) int {
+	if x.kind != rbBDFinite || x.isZero() {
+		return 2 * rbBDDoubleFig
+	}
+	first, last := x.exponent10()+8, x.exp // ceil and floor of the two ends over 9
+	groups := (first - rbBDMod9(first) - last + rbBDMod9(last)) / 9
+	return max(groups*9, 2*rbBDDoubleFig)
+}
+
+// rbBDCoerceDigits is GetCoercePrec for a call given its digits: those, not x's own.
+func rbBDCoerceDigits(x *BigDecimal, digits Integer) int {
+	if digits == 0 {
+		return rbBDCoercePrec(x)
+	}
+	return max(rbBDDigits(digits), 2*rbBDDoubleFig)
+}
+
+// rbBDMod9 is n modulo 9, never negative.
+func rbBDMod9(n int) int { return ((n % 9) + 9) % 9 }
+
+// rbBDNumDiv is Numeric#div's quotient of a Rational or Float x: (x / y).floor, before it is an Integer.
+func rbBDNumDiv(x any, y *BigDecimal) *BigDecimal {
+	if y.isZero() {
+		panic(NewZeroDivisionError(Ref(String("divided by 0"))))
+	}
+	q := rbBDDiv(rbBDArg(x, rbBDCoercePrec(y)), y, 0)
+	rbBDCheckNum(q)
+	if q = rbBDRoundAt(q, 0, rbBDRoundFloor, false); q.isZero() {
+		return rbBDZero(false) // an Integer 0 has no sign
+	}
+	return q
+}
+
+// rbBDNumMod is x % y as MRI finds it: a Rational's is Numeric's x - y * x.div(y), another number is coerced.
+func rbBDNumMod(x any, y *BigDecimal) *BigDecimal {
+	if r, ok := x.(*Rational); ok {
+		p := rbBDMul(y, rbBDNumDiv(x, y), 0)
+		return rbBDAddSub(rbBDArg(r, rbBDCoercePrec(p)), p, true, 0)
+	}
+	_, m := rbBDDivmod(rbBDArg(x, 0), y, false)
+	return m
+}
+
+// rbBDNumRemainder is Numeric#remainder: x % y, less y where the signs of x and y differ.
+func rbBDNumRemainder(x any, y *BigDecimal) *BigDecimal {
+	z := rbBDNumMod(x, y)
+	a := rbBDArg(x, 0)
+	if z.isZero() || a.kind == rbBDNaN || y.kind == rbBDNaN || a.isZero() || y.isZero() || a.neg == y.neg {
+		return z
+	}
+	return rbBDAddSub(z, y, true, 0)
+}
 
 // rbBDDigits checks a digits argument: MRI's "negative precision".
 func rbBDDigits(n Integer) int {
@@ -936,6 +1040,27 @@ func rbBDOrder(x *BigDecimal, other any) Integer {
 		}
 	}
 	panic(rbCmpErr(x, rbUnbox(other)))
+}
+
+// rbBDBounds is `lo <=> hi` of clamp's bounds, raising where it is nil.
+func rbBDBounds(lo, hi any) Integer {
+	a, b := rbUnbox(lo), rbUnbox(hi)
+	if x, ok := a.(*BigDecimal); ok {
+		return rbBDOrder(x, b)
+	}
+	if y, ok := b.(*BigDecimal); ok {
+		if rbNumTowerLevel(a) < 0 {
+			panic(rbCmpErr(a, b))
+		}
+		return -rbBDOrder(y, a)
+	}
+	if rbNumTowerLevel(a) < 0 || rbNumTowerLevel(b) < 0 {
+		panic(rbCmpErr(a, b))
+	}
+	if c := rbNumCmp(a, b); c != nil {
+		return *c
+	}
+	panic(rbCmpErr(a, b))
 }
 
 // rbBDConvert is Kernel#BigDecimal.
