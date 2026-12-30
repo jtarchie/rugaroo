@@ -633,7 +633,7 @@ func skipIfMarkedAs(t *testing.T, src []byte, names ...string) {
 		t.Skip("known failure: " + strings.Join(reasons, "; "))
 	}
 	if skip, _ := laneSkipsFor(t, names...); skip {
-		t.Skip("pins another lane's answer (testdata/int-overflow, decision 372; testdata/cgo, decision 426), or listed in testdata/stripped-skip.txt (decision 632)")
+		t.Skip("pins another lane's answer (testdata/int-overflow, decision 372; testdata/cgo, decision 426), or listed in testdata/stripped-skip.txt (decision 629)")
 	}
 }
 
@@ -657,7 +657,7 @@ func laneSkipsFor(t *testing.T, names ...string) (skip bool, methods []string) {
 		filepath.Join("testdata", "cgo", backend+"-skip.txt"),
 	}
 	if os.Getenv("RUGAROO_RUN_SKIPPED") == "" {
-		files = append(files, filepath.Join("testdata", "stripped-skip.txt")) // names only TestStripped's cases (decision 632)
+		files = append(files, filepath.Join("testdata", "stripped-skip.txt")) // names only TestStripped's cases (decision 629)
 	}
 	if tinygoLane() { // what TinyGo cannot build or run, and what it cannot on this OS only (decision 443)
 		files = append(files, filepath.Join("testdata", "tinygo", "tinygo-skip.txt"), filepath.Join("testdata", "tinygo", "tinygo-"+runtime.GOOS+"-skip.txt"))

@@ -230,7 +230,7 @@ class Hash < Object
     self
   end
 
-  # tally(hash)'s count of one element, whatever the Hash's own types are (decision 632).
+  # tally(hash)'s count of one element, whatever the Hash's own types are (decision 629).
   #: (untyped) -> void
   def __tally_add(x) = %x{
     k := rbAs[K](x, "K")

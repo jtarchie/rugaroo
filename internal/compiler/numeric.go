@@ -177,7 +177,7 @@ func (f *fctx) genNumArgs(m *Method, self map[string]Type, args []parser.Node) (
 	return xs, nodes
 }
 
-// plainAny is x, a nilable untyped value (what zip's block gets) made a plain untyped one, which holds the nil itself (decision 632).
+// plainAny is x, a nilable untyped value (what zip's block gets) made a plain untyped one, which holds the nil itself (decision 629).
 func (f *fctx) plainAny(n parser.Node, x expr) expr {
 	if o, ok := x.typ.(TOpt); ok && isAny(o.Elem) && !isUnknown(o.Elem) {
 		return withNode(f.coerceX(n, x, TAny{}), TAny{})
@@ -330,7 +330,7 @@ func (f *fctx) numericMix(n parser.Node, recv expr, e *entry, args []parser.Node
 }
 
 // ordersBy reports a core class's own `<`, `<=`, `>` or `>=` on values of type t, which MRI fails with "comparison of Float
-// with nil failed" (ArgumentError) where any other operator's argument is a TypeError (decision 632).
+// with nil failed" (ArgumentError) where any other operator's argument is a TypeError (decision 629).
 func ordersBy(m *Method, t Type) bool {
 	if m == nil || m.File == nil || !m.File.isPrelude() {
 		return false

@@ -75,7 +75,7 @@ module EnumerableTests
       assert_equal [4, 1], (1..4).minmax { |a, b| b <=> a }
     end
 
-    # The caller's own Hash is counted into, whatever types it has (decision 632).
+    # The caller's own Hash is counted into, whatever types it has (decision 629).
     def test_tally_into_a_hash_of_other_types
       empty = {}
       [1, 2, 1].tally(empty)

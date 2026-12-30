@@ -1,4 +1,4 @@
-# What TestStripped (decision 632) leaves out, by reason. A line is a program, or a minitest file and one of its methods, whose body
+# What TestStripped (decision 629) leaves out, by reason. A line is a program, or a minitest file and one of its methods, whose body
 # is emptied for both MRI and rugaroo. RUGAROO_RUN_SKIPPED=1 runs the programs listed here. Compile errors are not listed here but
 # recorded in stripped.tsv.
 

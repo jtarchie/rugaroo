@@ -375,13 +375,13 @@ func (f *fctx) coerceFromUnionX(n parser.Node, e expr, u TUnion, to Type) (ast.E
 	return nil, true
 }
 
-// checksSelf reports a module method's untyped or union value wanted as self's own type, checked at run time (decision 632).
+// checksSelf reports a module method's untyped or union value wanted as self's own type, checked at run time (decision 629).
 func (f *fctx) checksSelf(e expr, to Type) bool {
 	return isSelfVar(to) && isSelfVar(f.selfType) && (isAny(e.typ) || isUnion(e.typ)) && !isNilIdent(e.x) && !f.lenient()
 }
 
 // reinstantiates reports whether u holds to's container with other type arguments (Hash[Symbol, String] beside the
-// Hash[Symbol, untyped] wanted): Go's assertion would panic on it, so it converts, and that is a copy (decision 632).
+// Hash[Symbol, untyped] wanted): Go's assertion would panic on it, so it converts, and that is a copy (decision 629).
 func (c *Compiler) reinstantiates(u TUnion, to TClass) bool {
 	return len(to.Args) > 0 && slices.ContainsFunc(u.Members, func(m Type) bool {
 		mc, ok := m.(TClass)

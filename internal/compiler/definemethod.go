@@ -47,6 +47,9 @@ func (c *Compiler) collectDefineMethods(ctx context.Context, entries []boot.Meth
 	}
 	entries = c.declareDMCells(ctx, entries, siteOf)
 	for _, e := range entries {
+		if s := siteOf(e); s != nil {
+			c.noteKept(s, e)
+		}
 		c.keepGoing(func() { c.collectDefineMethod(ctx, siteOf(e), e) })
 	}
 }
@@ -349,7 +352,7 @@ func (c *Compiler) cellEdits(site *dmSite, e boot.MethodInfo) (edits []textEdit,
 		}
 		get := cell + ".fetch(0)"
 		if _, ok := boot.IsUnstable(e.Captures[u.name]); ok {
-			get = "(" + get + " { " + unstableRaise(e.Name+" captured "+u.name+", which Ruby makes anew each run and this run has not set") + " })"
+			get = "(" + get + " { " + unstableRaise(e.Name+" captured "+u.name+", which this run has not set", bootEnvOf(e, u.name)) + " })"
 		}
 		if e.Captures[u.name] == dmMutex {
 			get = cell

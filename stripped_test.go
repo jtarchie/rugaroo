@@ -22,7 +22,7 @@ import (
 	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
-// strippedFile records what does not compile once its annotations are gone: a gap in inference, not a wrong answer. It may only shrink (decision 632).
+// strippedFile records what does not compile once its annotations are gone: a gap in inference, not a wrong answer. It may only shrink (decision 629).
 const strippedFile = "testdata/stripped.tsv"
 
 // strippedSkips lists the programs the lane leaves out and the wrong answers it knows, each with its reason, in laneSkips' format.
@@ -90,7 +90,7 @@ func checkStripped(t *testing.T, program string, recorded map[strippedRow]string
 		want, ok := recorded[strippedRow{program, test}]
 		switch {
 		case !ok:
-			t.Errorf("compiled without annotations before and no longer does (decision 632): %s %s", test, got[test])
+			t.Errorf("compiled without annotations before and no longer does (decision 629): %s %s", test, got[test])
 		case want != got[test]:
 			t.Logf("another compile error than %s records: %s %s", strippedFile, test, got[test])
 		}

@@ -1300,7 +1300,7 @@ module InferTests
   end
 end
 
-# What running the suite without its annotations found (decision 632).
+# What running the suite without its annotations found (decision 629).
 module InferTests
   class HashCells
     def cell(h) = h[:a].to_s

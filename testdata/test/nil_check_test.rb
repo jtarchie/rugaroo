@@ -100,7 +100,7 @@ module NilCheckTests
       assert_equal [TypeError, "no implicit conversion of nil into Integer"], error_of { 1 << int(0) }
     end
 
-    # the block's value unused: `1.5 + x` is no Go statement (decision 632)
+    # the block's value unused: `1.5 + x` is no Go statement (decision 629)
     #: () { () -> void } -> Class?
     def raised
       yield

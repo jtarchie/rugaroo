@@ -301,7 +301,7 @@ func (f *fctx) scopeCallsOn(name string, pred func(*parser.CallNode) bool) bool 
 }
 
 // usedAsArray reports a call on local name, in the scope being compiled, that a tuple cannot answer: a mutator, a
-// `!` method or an iterator of Array's, or `frozen?`, as a tuple's copies hold no frozen flag (decision 632).
+// `!` method or an iterator of Array's, or `frozen?`, as a tuple's copies hold no frozen flag (decision 629).
 func (f *fctx) usedAsArray(name string) bool {
 	arr := f.c.classes["Array"]
 	return f.scopeCallsOn(name, func(c *parser.CallNode) bool {

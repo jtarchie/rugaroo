@@ -44,14 +44,32 @@ type Manifest struct {
 	Delegators     map[string][]string                                         `json:"delegators"`    // def_delegators' method names by "path:line" (decision 204)
 	Structs        map[string][]StructProp                                     `json:"structs"`       // each T::Struct's props after load (decision 241)
 	LoadOrder      []string                                                    `json:"load_order"`    // every loaded file in the order its load finished, the unresolved autoloads boot loaded afterwards last (decision 444)
+	EnvReads       []EnvRead                                                   `json:"env_reads"`     // the environment variables read during boot, outside MRI's own library (decision 628)
+	EnvOrder       []string                                                    `json:"env_order"`     // their names, the one read last at the end: a boot that failed most likely failed on it
 	again          func(ctx context.Context, env ...string) (*Manifest, error) // the same boot once more (FindUnstable)
-	Lazy           map[string]bool                                             `json:"-"` // real paths of autoload files boot registered but never loaded, offered to the compiler (decision 444)
+	took           time.Duration
+	Lazy           map[string]bool `json:"-"` // real paths of autoload files boot registered but never loaded, offered to the compiler (decision 444)
 }
 
 // Loc is a file and 1-based line; records embed it so "file"/"line" stay flat JSON keys, and bare "path:line" strings go through String/ParseLoc.
 type Loc struct {
 	File string `json:"file"`
 	Line int    `json:"line"`
+}
+
+// EnvRead is one environment variable a line of the program or a gem read, "*" when it read them all. It never holds a value.
+type EnvRead struct {
+	Name string `json:"name"`
+	Loc
+	Strict bool `json:"strict,omitempty"` // ENV.fetch without a default, which raises when it is unset
+}
+
+// String is the variable's name.
+func (e EnvRead) String() string {
+	if e.Name == "*" {
+		return "the environment (ENV)"
+	}
+	return "the environment variable " + e.Name
 }
 
 // String is "file:line".
@@ -126,6 +144,7 @@ type BranchInfo struct {
 	Then int       `json:"then"`
 	Else int       `json:"else"`
 	Arms []ArmInfo `json:"arms"` // a case's when/else arms, by where each arm's body starts
+	Env  bool      `json:"-"`    // Mask: the environment decides it; the counts are still this machine's (decision 628)
 }
 
 // ArmInfo is one arm of a branch: where its body starts and how often it ran.
@@ -160,17 +179,21 @@ type MethodInfo struct {
 	Cells          map[string]int    `json:"cells,omitempty"`    // each captured variable's number: methods with one number share it (decision 611)
 	Block          string            `json:"block,omitempty"`    // "path:line" of the block a `define_method(name, &blk)` passed; Captures are its own (decision 603)
 	Seq            int               `json:"seq,omitempty"`      // when boot made it, among define_method calls and evals
+	Env            []EnvRead         `json:"env,omitempty"`      // what the lines of the calls that led here read (decision 628)
+	EnvCaptures    []Unstable        `json:"-"`                  // Mask: which of Captures it took out come from the environment, or may
 }
 
 // EvalInfo is a string eval: Source is the evaluated text.
 type EvalInfo struct {
 	Loc
-	Source string `json:"source"`
-	Caller string `json:"caller"`         // "path:line" of the eval call's caller (ParseLoc)
-	Kind   string `json:"kind"`           // eval, class_eval (module_eval) or instance_eval
-	Self   string `json:"self"`           // the named module it ran on, "" for eval or an object
-	Seq    int    `json:"seq,omitempty"`  // when boot ran it, among evals and define_method calls
-	Lazy   bool   `json:"lazy,omitempty"` // recorded while boot loaded an autoload the program never touched (decision 444)
+	Source   string     `json:"source"`
+	Caller   string     `json:"caller"`         // "path:line" of the eval call's caller (ParseLoc)
+	Kind     string     `json:"kind"`           // eval, class_eval (module_eval) or instance_eval
+	Self     string     `json:"self"`           // the named module it ran on, "" for eval or an object
+	Seq      int        `json:"seq,omitempty"`  // when boot ran it, among evals and define_method calls
+	Lazy     bool       `json:"lazy,omitempty"` // recorded while boot loaded an autoload the program never touched (decision 444)
+	Env      []EnvRead  `json:"env,omitempty"`  // as MethodInfo's
+	Unstable []Unstable `json:"-"`              // Mask: what it took out, or for a const_set may have to
 }
 
 // AutoloadInfo is an autoload registration and whether boot resolved it.
@@ -271,10 +294,12 @@ func runRuby(ctx context.Context, args, env []string, stdout func(context.Cancel
 // loadPaths as `-I` directories, and returns the boot manifest. This executes
 // the program's load phase (decision 262).
 func Capture(ctx context.Context, entry string, loadPaths ...string) (*Manifest, error) {
+	start := time.Now()
 	m, err := capture(ctx, nil, entry, loadPaths...)
 	if err != nil {
 		return nil, err
 	}
+	m.took = time.Since(start)
 	m.again = func(ctx context.Context, env ...string) (*Manifest, error) {
 		return capture(ctx, env, entry, loadPaths...)
 	}
@@ -310,11 +335,15 @@ func capture(ctx context.Context, extra []string, entry string, loadPaths ...str
 	}
 	args = append(args, "--", entry) // "--": an entry named -x.rb is a file, not an option
 	stderr, err := runRuby(ctx, args, env, nil)
+	var read []string
+	if err != nil {
+		stderr, read = withoutEnv(stderr, out)
+	}
 	if errors.Is(err, exec.ErrNotFound) {
 		return nil, fmt.Errorf("boot %s: running the program's load phase needs ruby on PATH", entry)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("boot %s: %w\n%s", entry, err, stderr)
+		return nil, &failedBoot{fmt.Errorf("boot %s: %w\n%s", entry, err, stderr), read}
 	}
 	info, err := os.Stat(out)
 	if err != nil {
@@ -334,6 +363,31 @@ func capture(ctx context.Context, extra []string, entry string, loadPaths ...str
 	}
 	return &m, nil
 }
+
+// withoutEnv is a failed boot's stderr with each environment value the load phase read as its variable's name: Ruby's own
+// message can quote one (`Integer(ENV["KEY"])`), and a build's log is no place for it. The failed run still wrote a
+// manifest, whose EnvOrder is read.
+func withoutEnv(stderr, manifest string) (text string, read []string) {
+	var m Manifest
+	data, err := os.ReadFile(manifest) //nolint:gosec // under os.MkdirTemp
+	if err != nil || json.Unmarshal(data, &m) != nil {
+		return stderr, nil
+	}
+	for _, r := range m.EnvReads {
+		if v := os.Getenv(r.Name); len(v) >= minEnvText && !keptEnv(r.Name) {
+			stderr = strings.ReplaceAll(stderr, v, "$"+r.Name)
+		}
+	}
+	return stderr, m.EnvOrder
+}
+
+// failedBoot is a load phase that raised, with the variables it read, the last at the end.
+type failedBoot struct {
+	error
+	read []string
+}
+
+func (f *failedBoot) Unwrap() error { return f.error }
 
 // Gemfile is the one FindGems and Capture use when BUNDLE_GEMFILE is unset and the program's directory holds none; "" looks among all installed gems. Only
 // the test suite sets it, to compile the gem versions its MRI side runs (decision 481): the environment would reach the

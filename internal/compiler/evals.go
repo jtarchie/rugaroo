@@ -84,6 +84,9 @@ func (c *Compiler) collectBootEval(ctx context.Context, e boot.EvalInfo) {
 			c.refuseUnstableConst(f, ln, e, name)
 			return
 		}
+		if e.Unstable != nil && c.consts[e.Self+"::"+strings.SplitN(e.Source, " = ", 2)[0]] != nil {
+			return // constSetWrite's: the program computes it
+		}
 		sf, err := parseFile(ctx, c.parser, f.Name, []byte(e.Source), originSource)
 		if err != nil {
 			return
@@ -100,7 +103,7 @@ func (c *Compiler) collectBootEval(ctx context.Context, e boot.EvalInfo) {
 		return // evaluated on a class whose file the program does not hold (an autoload boot loaded only to see it; decision 444)
 	}
 	if _, ok := boot.IsUnstable(e.Source); ok {
-		c.errorAt(srcPos{f, ln}, "%s of a String that differs each time the gem loads (a random value, the time or a process id) outside the body of a def: it cannot be compiled in (decision 626)", e.Kind)
+		c.errorAt(srcPos{f, ln}, "%s of a String made as the gem loads (a random value, the time, a process id, the host's name or an environment variable) outside the body of a def: it cannot be compiled in (decision 626)", e.Kind)
 	}
 	site := boot.Loc{File: f.path, Line: ln}
 	c.evalSites[site] = true

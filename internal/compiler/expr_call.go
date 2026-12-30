@@ -1136,7 +1136,7 @@ func (f *fctx) selfCall(n parser.Node, recv expr, name string, args []parser.Nod
 }
 
 // moduleSelfCmp is `self < o` in a program's module over Comparable (a reopened Comparable's helper), where nothing says o is of
-// self's type: self's own operator, found at run time, takes a Float beside an Integer and words its ArgumentError as MRI does (decision 632).
+// self's type: self's own operator, found at run time, takes a Float beside an Integer and words its ArgumentError as MRI does (decision 629).
 func (f *fctx) moduleSelfCmp(n parser.Node, e *entry, recv expr, name string, args []parser.Node, block parser.Node) (expr, bool) {
 	switch name {
 	case "<", "<=", ">", ">=", "<=>", "between?", "clamp":

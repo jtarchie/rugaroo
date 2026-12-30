@@ -32,7 +32,7 @@ module Comparable
   #: (self) -> self
   def at_least(o) = self < o ? o : self
 
-  # without a signature, o is whatever the callers pass (decision 632)
+  # without a signature, o is whatever the callers pass (decision 629)
   def at_most(o) = self > o ? o : self
   def order(o) = self <=> o
   def inside?(lo, hi) = between?(lo, hi)

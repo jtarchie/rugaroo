@@ -69,7 +69,7 @@ func (c *Compiler) collectBodyConst(ctx context.Context, f *File, n *parser.Cons
 			k.initAt = &at
 		}
 	}
-	if arm, ok := c.loadTimeArm(f, n.Value, scope); ok && len(arm) > 0 && declares(n.Value) && len(scope) > 0 {
+	if arm, ok := c.declaringArm(f, n.Value, scope); ok && len(arm) > 0 {
 		// `Impl = case when on_cruby? then class CImpl < Base; end; CImpl ... end`: the arm boot ran declares, and its last value is the constant's
 		c.collectBody(ctx, f, scope[len(scope)-1], &parser.StatementsNode{Location: n.Location, Body: arm[:len(arm)-1]}, scope, true)
 		cp := *n
