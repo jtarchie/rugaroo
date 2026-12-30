@@ -27,24 +27,25 @@ var hookFS embed.FS
 
 // Manifest is what one boot recorded.
 type Manifest struct {
-	LoadedFeatures []string                `json:"loaded_features"` // files loaded during boot
-	LoadPath       []string                `json:"load_path"`       // $LOAD_PATH as boot left it: what `$LOAD_PATH` reads in the compiled program (decision 301)
-	StdDirs        []string                `json:"std_dirs"`        // rubylibdir and archdir: MRI's own library, never a source (decision 404)
-	Classes        []ClassInfo             `json:"classes"`
-	DefineMethods  []MethodInfo            `json:"define_methods"`
-	Aliases        []AliasInfo             `json:"aliases"`     // each alias_method boot ran (decision 330)
-	Attrs          []AttrInfo              `json:"attrs"`       // each accessor an attr_* call left (decision 612)
-	Includes       []IncludeInfo           `json:"includes"`    // each module an include call added during boot (decision 331)
-	RunClasses     []RunClassInfo          `json:"run_classes"` // each kind of class a Class.new(k) call made (decision 616)
-	Evals          []EvalInfo              `json:"evals"`
-	Autoloads      []AutoloadInfo          `json:"autoloads"`
-	ClassState     []ClassStateInfo        `json:"class_state"`
-	Branches       []BranchInfo            `json:"branches"`
-	ConstClasses   map[string]string       `json:"const_classes"` // a constant naming a class under another name (decision 203)
-	Delegators     map[string][]string     `json:"delegators"`    // def_delegators' method names by "path:line" (decision 204)
-	Structs        map[string][]StructProp `json:"structs"`       // each T::Struct's props after load (decision 241)
-	LoadOrder      []string                `json:"load_order"`    // every loaded file in the order its load finished, the unresolved autoloads boot loaded afterwards last (decision 444)
-	Lazy           map[string]bool         `json:"-"`             // real paths of autoload files boot registered but never loaded, offered to the compiler (decision 444)
+	LoadedFeatures []string                                                    `json:"loaded_features"` // files loaded during boot
+	LoadPath       []string                                                    `json:"load_path"`       // $LOAD_PATH as boot left it: what `$LOAD_PATH` reads in the compiled program (decision 301)
+	StdDirs        []string                                                    `json:"std_dirs"`        // rubylibdir and archdir: MRI's own library, never a source (decision 404)
+	Classes        []ClassInfo                                                 `json:"classes"`
+	DefineMethods  []MethodInfo                                                `json:"define_methods"`
+	Aliases        []AliasInfo                                                 `json:"aliases"`     // each alias_method boot ran (decision 330)
+	Attrs          []AttrInfo                                                  `json:"attrs"`       // each accessor an attr_* call left (decision 612)
+	Includes       []IncludeInfo                                               `json:"includes"`    // each module an include call added during boot (decision 331)
+	RunClasses     []RunClassInfo                                              `json:"run_classes"` // each kind of class a Class.new(k) call made (decision 616)
+	Evals          []EvalInfo                                                  `json:"evals"`
+	Autoloads      []AutoloadInfo                                              `json:"autoloads"`
+	ClassState     []ClassStateInfo                                            `json:"class_state"`
+	Branches       []BranchInfo                                                `json:"branches"`
+	ConstClasses   map[string]string                                           `json:"const_classes"` // a constant naming a class under another name (decision 203)
+	Delegators     map[string][]string                                         `json:"delegators"`    // def_delegators' method names by "path:line" (decision 204)
+	Structs        map[string][]StructProp                                     `json:"structs"`       // each T::Struct's props after load (decision 241)
+	LoadOrder      []string                                                    `json:"load_order"`    // every loaded file in the order its load finished, the unresolved autoloads boot loaded afterwards last (decision 444)
+	again          func(ctx context.Context, env ...string) (*Manifest, error) // the same boot once more (FindUnstable)
+	Lazy           map[string]bool                                             `json:"-"` // real paths of autoload files boot registered but never loaded, offered to the compiler (decision 444)
 }
 
 // Loc is a file and 1-based line; records embed it so "file"/"line" stay flat JSON keys, and bare "path:line" strings go through String/ParseLoc.
@@ -270,6 +271,18 @@ func runRuby(ctx context.Context, args, env []string, stdout func(context.Cancel
 // loadPaths as `-I` directories, and returns the boot manifest. This executes
 // the program's load phase (decision 262).
 func Capture(ctx context.Context, entry string, loadPaths ...string) (*Manifest, error) {
+	m, err := capture(ctx, nil, entry, loadPaths...)
+	if err != nil {
+		return nil, err
+	}
+	m.again = func(ctx context.Context, env ...string) (*Manifest, error) {
+		return capture(ctx, env, entry, loadPaths...)
+	}
+	return m, nil
+}
+
+// capture is Capture with extra environment for the hook.
+func capture(ctx context.Context, extra []string, entry string, loadPaths ...string) (*Manifest, error) {
 	dir, err := os.MkdirTemp("", "rugaroo-boot-")
 	if err != nil {
 		return nil, fmt.Errorf("boot: %w", err)
@@ -285,7 +298,7 @@ func Capture(ctx context.Context, entry string, loadPaths ...string) (*Manifest,
 		return nil, fmt.Errorf("boot: %w", err)
 	}
 	out := filepath.Join(dir, "manifest.json")
-	env := append(os.Environ(), "RUGAROO_BOOT_OUT="+out)
+	env := append(append(os.Environ(), "RUGAROO_BOOT_OUT="+out), extra...)
 	var args []string
 	if g := fallbackGemfile(filepath.Dir(entry)); g != "" { // the versions FindGems found; before the hook, which then records nothing of Bundler's own load
 		args = append(args, "-rbundler/setup")
