@@ -262,10 +262,11 @@ module Enumerable
   end
 
   # tally(hash): the counts go into hash, past its default; frozen raises even when there is nothing to count.
-  #: (Hash[E, Integer]) -> Hash[E, Integer]
+  # Its types are the argument's own, not E and Integer: `h = {}` or an untyped E would count into a converted copy (decision 629).
+  #: [K, V] (Hash[K, V]) -> Hash[K, V]
   def __tally_1(out)
     out.__check_frozen
-    each { |x| out[x] = out.fetch(x, 0) + 1 }
+    each { |x| out.__tally_add(x) }
     out
   end
 

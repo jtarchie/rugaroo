@@ -980,6 +980,9 @@ func (c *Compiler) dynArgOf(m *Method, decl, t Type, i int) ast.Expr {
 		return callOf(goExpr(c.unionFn(t)), arg)
 	case TClass, TFunc, TNil, TTuple, TVar, TVoid: // converted and checked by rbAs below
 	}
+	if ordersBy(m, t) {
+		return cmpArg(c.goType(t), arg, t)
+	}
 	return rbAsCall(c.goType(t), arg, t.String())
 }
 

@@ -32,10 +32,25 @@ rugaroo run main.rb
 A `require` that names neither your own file nor a standard library is looked
 up as an installed gem, through Bundler when a `Gemfile` sits beside the
 program. `ruby` must be on `PATH` at build time. rugaroo runs the gem's load
-phase once under MRI, records what metaprogramming produced (methods from
+phase under MRI, records what metaprogramming produced (methods from
 `define_method`, `attr_*` built in loops, constants), and compiles the gem's
-methods with those results written in. Only gem methods the program can reach
+methods with those results written in. It runs it a second time to find what
+Ruby makes anew each run (a random secret, the time): that is left out, and your
+program computes it when it starts
+([decision 626](decisions/626.md)). Only gem methods the program can reach
 are compiled.
+
+**Environment variables.** A gem that reads a variable as it loads
+(`setting :api_key, ENV["API_KEY"]`) reads it again each time your program
+starts, and the build machine's value is not in the program
+([decision 628](decisions/628.md)). To find such values, the second run of the
+load phase has other values for the variables the first one read. A gem that checks `RACK_ENV`,
+`DEBUG` or `NO_COLOR` as it loads follows the machine it runs on, except where the check decides which
+code exists (a `require`, a `def`): that stays as it was on the build machine.
+The build prints a warning, with the variable's name and never its value,
+for whatever stays or cannot be read again. Read those before you ship a program
+that was built where a real secret was set, or build without the secret. `HOME`, `PATH` and Ruby's own variables are
+not checked this way, and what your own file keeps from a variable that is not set at the build may stay unset.
 
 Warnings inside gem files are hidden; `RUGAROO_GEM_WARNINGS=1` shows them.
 

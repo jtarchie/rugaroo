@@ -435,7 +435,7 @@ func (f *fctx) patValue(pm *patMatch, v parser.Node, subj expr, then func(expr))
 		}, func() { then(subj) })
 		return
 	}
-	if cls := f.classRef(v); cls != nil {
+	if cls := f.classRef(v); cls != nil && ownEqq(cls) == nil {
 		cond := f.caseEqq(v, subj)
 		f.patIf(pm, cond, func() ast.Expr {
 			return opChain(xs(strLit(cls.RubyName+" === "), f.patInspect(v, subj), strLit(" does not return true")), token.ADD)

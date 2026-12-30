@@ -1,13 +1,13 @@
 # rbs_inline: enabled
 
 # BigDecimal (decision 112): arbitrary-precision decimals over math/big,
-# with bigdecimal 4.1's precision rules (prelude/go/bigdecimal.go).
+# with bigdecimal 4.0.1's precision rules (prelude/go/bigdecimal.go).
 # Operands may be a BigDecimal, Integer, Float or Rational.
 # @go_type struct { mant *big.Int; exp int; neg bool; kind int }
 class BigDecimal < Object
   include Numeric
 
-  VERSION = "4.1.2" #: String
+  VERSION = "4.0.1" #: String
 
   ROUND_MODE = 256 #: Integer
   ROUND_UP = 1 #: Integer
@@ -51,7 +51,7 @@ class BigDecimal < Object
   def quo(other) = self / other
 
   #: (untyped, Integer) -> BigDecimal
-  def __quo_2(other, digits) = __div_2(other, digits)
+  def __quo_2(other, digits) = __idiv_2(other, digits)
 
   #: (untyped) -> BigDecimal
   def %(other) = %x{
@@ -82,21 +82,18 @@ class BigDecimal < Object
   }
 
   #: (untyped, Integer) -> BigDecimal
-  def __div_2(other, digits) = %x{
-    if digits < 0 {
-      panic(NewArgumentError(Ref(String("negative precision"))))
-    }
-    return rbBDDiv(self, rbBDArg(other, max(int(digits), rbBDCoercePrec(self))), int(digits))
+  def __idiv_2(other, digits) = %x{
+    return rbBDDiv(self, rbBDArg(other, rbBDCoerceDigits(self, digits)), rbBDDigits(digits))
   }
 
   #: (untyped, Integer) -> BigDecimal
-  def add(other, digits) = %x{ return rbBDAddSub(self, rbBDArg(other, rbBDCoercePrec(self)), false, rbBDDigits(digits)) }
+  def add(other, digits) = %x{ return rbBDAddSub(self, rbBDArg(other, rbBDCoerceDigits(self, digits)), false, rbBDDigits(digits)) }
 
   #: (untyped, Integer) -> BigDecimal
-  def sub(other, digits) = %x{ return rbBDAddSub(self, rbBDArg(other, rbBDCoercePrec(self)), true, rbBDDigits(digits)) }
+  def sub(other, digits) = %x{ return rbBDAddSub(self, rbBDArg(other, rbBDCoerceDigits(self, digits)), true, rbBDDigits(digits)) }
 
   #: (untyped, Integer) -> BigDecimal
-  def mult(other, digits) = %x{ return rbBDMul(self, rbBDArg(other, rbBDCoercePrec(self)), rbBDDigits(digits)) }
+  def mult(other, digits) = %x{ return rbBDMul(self, rbBDArg(other, rbBDCoerceDigits(self, digits)), rbBDDigits(digits)) }
 
   #: (untyped) -> BigDecimal
   def **(other) = %x{ return rbBDPow(self, other, 0) }
@@ -139,13 +136,17 @@ class BigDecimal < Object
   }
 
   #: (Integer) -> Integer?
-  def __cmp_integer(other) = self <=> BigDecimal.__from(other)
+  def __cmp_integer(other) = self <=> __arg(other)
 
   #: (Float) -> Integer?
-  def __cmp_float(other) = self <=> BigDecimal.__from(other)
+  def __cmp_float(other) = self <=> __arg(other)
 
+  #: (Rational) -> Integer?
+  def __cmp_rational(other) = self <=> __arg(other)
+
+  # Another number as MRI's coerce makes it: a Rational is divided to self's precision, at least 32 digits.
   #: (untyped) -> BigDecimal
-  def self.__from(v) = %x{ return rbBDArg(v, 32) }
+  def __arg(v) = %x{ return rbBDArg(v, rbBDCoercePrec(self)) }
 
   #: (untyped) -> bool
   def ==(other) = %x{ return Boolean(rbBDRel(self, other, "==")) }
@@ -174,7 +175,7 @@ class BigDecimal < Object
 
   #: (untyped, untyped) -> untyped
   def clamp(lo, hi)
-    raise ArgumentError, "min argument must be less than or equal to max argument" if BigDecimal.__from(lo).__order(hi) > 0
+    raise ArgumentError, "min argument must be less than or equal to max argument" if __bounds(lo, hi) > 0
     return lo if __order(lo) < 0
     return hi if __order(hi) > 0
 
@@ -198,11 +199,15 @@ class BigDecimal < Object
   #: (untyped) -> Integer
   def __order(other) = %x{ return rbBDOrder(self, other) }
 
+  # clamp's own `lo <=> hi`.
+  #: (untyped, untyped) -> Integer
+  def __bounds(lo, hi) = %x{ return rbBDBounds(lo, hi) }
+
   #: () -> Integer
   def hash = %x{ return rbBDHash(self) }
 
   #: (untyped) -> [BigDecimal, BigDecimal]
-  def coerce(other) = [BigDecimal.__from(other), self]
+  def coerce(other) = [__arg(other), self]
 
   # Rounded to an Integer (half up).
   #: () -> Integer
@@ -395,8 +400,8 @@ class BigDecimal < Object
   # Numeric#step: self, then each step added, while within limit.
   #: (untyped, ?untyped) { (BigDecimal) -> void } -> void
   def step(limit, by = 1)
-    lim = BigDecimal.__from(limit)
-    inc = BigDecimal.__from(by)
+    lim = __arg(limit)
+    inc = __arg(by)
     raise ArgumentError, "step can't be 0" if inc.zero?
 
     i = self
@@ -441,8 +446,15 @@ class Integer
   #: (BigDecimal) -> [Float, Float]
   def __coerce_big_decimal(other) = [other.to_f, to_f]
 
+  # MRI's Numeric#fdiv: self as a Float first.
   #: (BigDecimal) -> Float
-  def __fdiv_big_decimal(other) = (BigDecimal(self) / other).to_f
+  def __fdiv_big_decimal(other) = (BigDecimal(to_f) / other).to_f
+
+  #: (BigDecimal) -> BigDecimal
+  def __pow_big_decimal(other) = BigDecimal(self)**other
+
+  #: (BigDecimal) -> BigDecimal
+  def __remainder_big_decimal(other) = %x{ return rbBDNumRemainder(self, other) }
 end
 
 class Float
@@ -463,6 +475,32 @@ class Float
 
   #: (BigDecimal) -> [Float, Float]
   def __coerce_big_decimal(other) = [other.to_f, to_f]
+
+  #: (BigDecimal) -> BigDecimal
+  def __pow_big_decimal(other) = BigDecimal(self)**other
+
+  # MRI's Float#div is Numeric's, (self / other).floor: 0 by an infinite other, where BigDecimal#div has -1.
+  #: (BigDecimal) -> Integer
+  def __idiv_big_decimal(other) = %x{ return rbBDToI(rbBDNumDiv(self, other)) }
+
+  #: (BigDecimal) -> BigDecimal
+  def __remainder_big_decimal(other) = %x{ return rbBDNumRemainder(self, other) }
+
+  # MRI's flo_cmp puts an infinite self past every other number, a NaN too.
+  #: (BigDecimal) -> Integer?
+  def __cmp_big_decimal(other) = %x{
+    if math.IsInf(float64(self), 0) && other.kind == rbBDNaN {
+      if self > 0 {
+        return rbSome(Integer(1))
+      }
+      return rbSome(Integer(-1))
+    }
+    c, ok := rbBDCmp(rbBDFromFloat(float64(self), 0), other)
+    if !ok {
+      return rbOpt[Integer]{}
+    }
+    return rbSome(Integer(c))
+  }
 end
 
 class String
@@ -477,10 +515,6 @@ end
 class Rational
   #: (Integer) -> BigDecimal
   def to_d(precision) = BigDecimal(self, precision)
-
-  # A mix with a BigDecimal no twin below takes (decision 142).
-  #: () -> BigDecimal
-  def __to_d = BigDecimal.__from(self)
 
   # At other's coerce precision, as MRI's BigDecimal#coerce: a fixed one loses digits of a longer other.
   #: (BigDecimal) -> BigDecimal
@@ -498,6 +532,29 @@ class Rational
   #: (BigDecimal) -> BigDecimal
   def __div_big_decimal(other) = __to_d_for(other) / other
 
+  #: (BigDecimal) -> BigDecimal
+  def __quo_big_decimal(other) = __to_d_for(other) / other
+
   #: (BigDecimal) -> Float
   def __fdiv_big_decimal(other) = (__to_d_for(other) / other).to_f
+
+  #: (BigDecimal) -> Integer?
+  def __cmp_big_decimal(other) = __to_d_for(other) <=> other
+
+  # MRI's Rational has Numeric's %, div, divmod and remainder: x - y * (x / y).floor over the operators above, not
+  # BigDecimal's own division (decision 142).
+  #: (BigDecimal) -> BigDecimal
+  def __mod_big_decimal(other) = %x{ return rbBDNumMod(self, other) }
+
+  #: (BigDecimal) -> BigDecimal
+  def __modulo_big_decimal(other) = %x{ return rbBDNumMod(self, other) }
+
+  #: (BigDecimal) -> Integer
+  def __idiv_big_decimal(other) = %x{ return rbBDToI(rbBDNumDiv(self, other)) }
+
+  #: (BigDecimal) -> [Integer, BigDecimal]
+  def __divmod_big_decimal(other) = [__idiv_big_decimal(other), __mod_big_decimal(other)]
+
+  #: (BigDecimal) -> BigDecimal
+  def __remainder_big_decimal(other) = %x{ return rbBDNumRemainder(self, other) }
 end

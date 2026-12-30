@@ -450,6 +450,10 @@ func (c *Compiler) inferRet(m *Method) {
 		c.noteCallee(m)
 		return
 	}
+	if c.inferFromRoot(m) {
+		return
+	}
+	m.slotOwn, m.ownRet = nil, false
 	if m.inferring && c.pruneGems && c.gemFile(m.File) { // a gem's recursion (bindata's `superclass.dsl_parser`): untyped at the inner call, the outer run types the rest
 		m.Ret, m.retWhy = hintOr(m, TAny{}), "recursive"
 		if m.Owner != nil && m.Owner.copiesContainer() && onlyAnswersSelf(m.Node) { // IndifferentHash#merge!, whose values are converted by IndifferentHash.[], which calls it
@@ -485,15 +489,8 @@ func (c *Compiler) inferRet(m *Method) {
 	var ts []Type
 	run := func(drop bool) {
 		f = c.newFctx(m.File, m.Owner, m)
-		f.retVar = "ret_"
-		f.ret = nil // inferRecursive's candidate types the recursive calls only: a return wider than it widens the join, not fails (decision 355)
-		f.dropFailing = drop
-		if c.unwindsReturn(m) {
-			f.retTok = "rbRetTok_" // a block's return is a returned value too (decision 247)
-		}
 		ts = nil
-		f.retTypes = &ts
-		f.genBody(m.Node.Body, c.paramLocals(m), tail{kind: tailReturn, types: &ts}, nil)
+		c.walkReturns(f, drop, &ts)
 	}
 	err := catchCompileError(func() { run(false) })
 	if err != nil && m.recursed {
@@ -526,12 +523,27 @@ func (c *Compiler) inferRet(m *Method) {
 	if c.overriddenSelfRet(m, ret) {
 		ret = TClass{C: m.Owner}
 	}
+	if c.solveSlot(m, ret, len(ts) == 0) {
+		return
+	}
 	ret = hintOr(m, ret)
 	ret = c.tentativeRet(m, ret)
 	m.Ret = ret
 	m.roundRet = c.awaitsParams(m, ret)
 	c.noteHardAny(m, ret)
 	c.countRetWalk(m)
+}
+
+// walkReturns generates f's method in a dry run, its output unused, for the types it returns.
+func (c *Compiler) walkReturns(f *fctx, drop bool, ts *[]Type) {
+	f.retVar = "ret_"
+	f.ret = nil // inferRecursive's candidate types the recursive calls only: a return wider than it widens the join, not fails (decision 355)
+	f.dropFailing = drop
+	if c.unwindsReturn(f.m) {
+		f.retTok = "rbRetTok_" // a block's return is a returned value too (decision 247)
+	}
+	f.retTypes = ts
+	f.genBody(f.m.Node.Body, c.paramLocals(f.m), tail{kind: tailReturn, types: ts}, nil)
 }
 
 // keepOwnRet: a gem override of an inferred class return answers that class unless its body is known not to: Sequel's
@@ -1266,7 +1278,7 @@ func (c *Compiler) checkKeywordSig(m *Method) {
 func (c *Compiler) typeAbstracts() {
 	for _, k := range c.classList {
 		for _, m := range k.MethodList {
-			if !m.inferRet || m.Kind != kindDef || !c.gemFile(m.File) || !onlyRaises(m.Node) && !onlyLiteral(m.Node) {
+			if !m.inferRet || m.slotOwn != nil || m.Kind != kindDef || !c.gemFile(m.File) || !onlyRaises(m.Node) && !onlyLiteral(m.Node) {
 				continue
 			}
 			ret := c.literalType(m.Node) // the parent's own answer (nil, or `def arity = 1`'s Integer) stays one

@@ -80,6 +80,13 @@ func (c *Compiler) collectBootEval(ctx context.Context, e boot.EvalInfo) {
 		if target == nil {
 			return
 		}
+		if name, ok := unstableConst(e); ok {
+			c.refuseUnstableConst(f, ln, e, name)
+			return
+		}
+		if e.Unstable != nil && c.consts[e.Self+"::"+strings.SplitN(e.Source, " = ", 2)[0]] != nil {
+			return // constSetWrite's: the program computes it
+		}
 		sf, err := parseFile(ctx, c.parser, f.Name, []byte(e.Source), originSource)
 		if err != nil {
 			return
@@ -95,6 +102,9 @@ func (c *Compiler) collectBootEval(ctx context.Context, e boot.EvalInfo) {
 	if e.Lazy && e.Self != "" && c.classes[e.Self] == nil {
 		return // evaluated on a class whose file the program does not hold (an autoload boot loaded only to see it; decision 444)
 	}
+	if _, ok := boot.IsUnstable(e.Source); ok {
+		c.errorAt(srcPos{f, ln}, "%s of a String made as the gem loads (a random value, the time, a process id, the host's name or an environment variable) outside the body of a def: it cannot be compiled in (decision 626)", e.Kind)
+	}
 	site := boot.Loc{File: f.path, Line: ln}
 	c.evalSites[site] = true
 	e.Source = wrapBigLiterals(e.Source)
@@ -104,6 +114,9 @@ func (c *Compiler) collectBootEval(ctx context.Context, e boot.EvalInfo) {
 	}
 	sf.path, sf.pinLine = f.path, ln
 	target := c.classes[e.Self]
+	if target != nil {
+		c.noteUnsetEval(srcPos{f, ln}, e, sf)
+	}
 	switch {
 	case e.Kind == "class_eval" && target != nil:
 		c.noteEvalUnit(site, e.Source, sf)

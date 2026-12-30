@@ -1163,6 +1163,9 @@ func symbolBlock(ba *parser.BlockArgumentNode, name string) *parser.BlockNode {
 // genCallStmt is a call in statement position: an iterator with a block
 // (literal, `&:name` or `&proc`) becomes a loop.
 func (f *fctx) genCallStmt(n *parser.CallNode, t tail) {
+	if f.c.dmStores[n] && f.c.smSites[n] != nil { // before a form reads its block or `singleton_class`, no value here (decision 626)
+		n = f.c.smSites[n]
+	}
 	if ba, ok := n.Block.(*parser.BlockArgumentNode); ok && !f.isBlockParam(ba.Expression) {
 		c := *n
 		if sym, ok := ba.Expression.(*parser.SymbolNode); ok {
@@ -1215,7 +1218,7 @@ func (f *fctx) cannotRespond(pred parser.Node) bool {
 	if !ok || rc.C.universal || rc.C.IsModule || rc.C.metaOf != nil || len(rc.C.Subclasses) > 0 && rc.C.GoType == "" {
 		return false
 	}
-	return rc.C.lookup(sym.Unescaped.Value) == nil && rc.C.lookup("method_missing") == nil && rc.C.lookup("respond_to_missing?") == nil
+	return rc.C.lookup(sym.Unescaped.Value) == nil && !f.c.respondsBeyond(rc.C, sym.Unescaped.Value, false, f.lenient()) && rc.C.lookup("method_missing") == nil && rc.C.lookup("respond_to_missing?") == nil
 }
 
 // unwindsReturn: a gem method (decision 172) with a `return` inside a block that is a Go closure: the return panics

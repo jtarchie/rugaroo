@@ -144,7 +144,7 @@ func (c *Compiler) compileSlots(ctx context.Context, s *slotSite, b *boot.Manife
 		}
 		made[e.Self+"."+def.Name] = true
 		s.names = append(s.names, def.Name)
-		if def.Body != nil && !slotLiteral(def, sf) {
+		if def.Body != nil && !slotLiteral(def, sf) && len(e.Unstable) == 0 { // a String without its value (decision 626) equals none the program evaluates
 			fmt.Fprintf(&arms, "  when %s then return __rugaroo_smset(%s, proc { %s })\n", rubyQuote(e.Source), rubyQuote(def.Name), sf.text(def.Body.GetLocation()))
 		}
 	}
@@ -165,6 +165,7 @@ func (c *Compiler) compileSlots(ctx context.Context, s *slotSite, b *boot.Manife
 			sd := &cls.singletonDefs[i]
 			if sd.booted > 0 && made[cls.RubyName+"."+sd.node.Name] {
 				c.askSlot(ctx, sd, index[sd.node.Name])
+				delete(c.dmUnset, cls.RubyName+"."+sd.node.Name)
 			}
 		}
 	}

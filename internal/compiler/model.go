@@ -232,6 +232,8 @@ type Method struct {
 	retTentative bool    // inheritSignature left Ret to inferRet: the inherited return stands only if the body's returns fit it (decision 564)
 	ownRet       bool    // retTentative, and the body's returns did not fit: relinkOverrides gives it its own Go name
 	inheritedRet Type    // that inherited return
+	slotOwn      Type    // of a nil slot's definitions (decision 625): what this body answers, where Ret is also its overrides'
+	solving      bool    // its nil slot is being typed: Ret is the last pass's, or not known yet
 	inferRet     bool    // no return annotation: Ret comes from the body (inferRet)
 	advisoryRet  bool    // a sidecar's `untyped` return: a hint, so the body types it as an unannotated def's (decision 494)
 	hintRet      Type    // that hint, resolved: what an inference that ends untyped falls back to

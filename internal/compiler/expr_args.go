@@ -1046,7 +1046,7 @@ func optOn(owner *Class, m *Method) bool {
 	return owner.RubyName == "OptionParser" && (m.Name == "on" || m.Name == "on_tail" || m.Name == "on_head")
 }
 
-// classTwins: a method named like an operator's overloads (`div` and `/`'s `__div_integer`) takes none by class, which are the operator's.
+// classTwins: a method named like an operator's overloads (`pow` and `**`'s `__pow_big_decimal`) takes none by class, which are the operator's.
 func classTwins(name string) bool {
 	if _, op := opNames[name]; op {
 		return true
@@ -1095,6 +1095,9 @@ var overloadSuffixes = strings.NewReplacer("?", "_q", "!", "_bang") // built onc
 
 // overloadBase is name as its `__<base>_<suffix>` overloads spell it.
 func overloadBase(name string) string {
+	if name == "div" { // `__div_integer` is `/`'s
+		return "idiv"
+	}
 	if op, ok := opNames[name]; ok {
 		return strings.ToLower(strings.TrimPrefix(op, "Op_"))
 	}

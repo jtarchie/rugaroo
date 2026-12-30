@@ -72,12 +72,23 @@ func sendMissing() []ast.Stmt {
 // a block) and, when private methods count, the _PrivateName markers.
 func (c *Compiler) emitRespond(name string) {
 	gn := c.dynGoName(name)
+	delete(c.dynLazy, "respond_to_missing?") // the fallback below needs its wrappers
+	if c.objectAnswers(name) {
+		c.decl(c.funcOf("", "rbResponds"+gn, "", "recv any, priv bool", "Boolean", c.respondToObjects(name)...), false, "")
+		return
+	}
 	var public []*Class
+	var protected []ast.Expr
 	for _, cls := range c.classList {
 		if cls.IsModule || cls.universal || rubyPrivate[name] {
 			continue
 		}
-		if e := cls.lookup(name); e != nil && !e.M.Private {
+		e := cls.lookup(name)
+		if e != nil && e.M.Protected && !e.M.Private {
+			protected = append(protected, intLit(strconv.Itoa(c.classID(cls))))
+			continue
+		}
+		if e != nil && !e.M.Private || e == nil && c.coreAnswers(cls, name, c.pruneGems) {
 			public = append(public, cls)
 		}
 	}
@@ -88,13 +99,22 @@ func (c *Compiler) emitRespond(name string) {
 			body = append(body, ifThen(define(xs(id("_"), id("ok")), &ast.TypeAssertExpr{X: id("recv"), Type: goExpr("*StrBuf")}), id("ok"), retX(id("true"))))
 		}
 	}
-	if procCallNames[name] || name == "arity" || name == "to_proc" || name == "lambda?" { // a Proc is a Go func: no class table (liquid's `operation.respond_to?(:call)`, decision 331)
+	if nc := c.classes["NilClass"]; slices.Contains(public, nc) { // nil has no Go method to ask its class by
+		body = append(body, ifThen(nil, &ast.BinaryExpr{X: id("recv"), Op: token.EQL, Y: id("nil")}, retX(id("true"))))
+	}
+	if mriMethods["Proc"][name] { // a Proc is a Go func: no class table (liquid's `operation.respond_to?(:call)`, decision 331)
 		body = append(body, ifThen(nil, goCall("rbIsProc", "", id("recv")), retX(id("true"))))
+	}
+	if len(protected) > 0 {
+		body = append(body, ifThen(define(xs(id("id"), id("ok")), &ast.TypeAssertExpr{X: id("recv"), Type: typeX("interface{ _ClassID() int }")}), &ast.BinaryExpr{X: id("ok"), Op: token.LAND, Y: id("priv")},
+			&ast.SwitchStmt{Tag: methodCall(id("id"), "_ClassID"), Body: &ast.BlockStmt{List: []ast.Stmt{caseOf(protected, retX(id("true"))), caseOf(nil)}}}))
 	}
 	if len(c.privateIn(name)) > 0 {
 		body = append(body, ifThen(nil, &ast.BinaryExpr{X: id("priv"), Op: token.LAND, Y: goCall("rbHas_Private"+gn, "", id("recv"))}, retX(id("true"))))
 	}
-	delete(c.dynLazy, "respond_to_missing?") // the fallback below needs its wrappers
+	if c.objectAnswersPrivate(name) { // `respond_to?(:puts, true)`
+		body = append(body, ifThen(nil, id("priv"), retX(id("true"))))
+	}
 	body = append(body, respondMissing(strLit(name))...)
 	c.decl(c.funcOf("", "rbResponds"+gn, "", "recv any, priv bool", "Boolean", body...), false, "")
 }
@@ -192,6 +212,9 @@ func (c *Compiler) noteSendOn(classes []*Class) string {
 		c.noteDyn(name)
 		c.noteRespond(name)
 	}
+	for _, name := range c.objectNames() {
+		c.noteRespond(name)
+	}
 	return key
 }
 
@@ -221,7 +244,7 @@ func (c *Compiler) sendOnNames(classes []*Class) []string {
 func (c *Compiler) emitSendOn() {
 	for _, key := range slices.Sorted(maps.Keys(c.sendOn)) {
 		names := c.sendOnNames(c.sendOn[key])
-		c.emitSendPair("On", key, names, names)
+		c.emitSendPair("On", key, names, slices.Compact(slices.Sorted(slices.Values(slices.Concat(names, c.objectNames())))))
 	}
 }
 

@@ -9,6 +9,8 @@ import (
 
 	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 
+	"github.com/rugaroo-ruby/rugaroo/internal/boot"
+
 	"github.com/rugaroo-ruby/rugaroo/internal/rbs"
 )
 
@@ -614,6 +616,9 @@ func (c *Compiler) bootStructProps(ctx context.Context, f *File, cls *Class, pro
 		}
 		if bp.Default != "" {
 			p.def, p.optional = bp.Default, true
+			if _, ok := boot.IsUnstable(bp.Default); ok {
+				p.def = unstableRaise(p.name+" has a default made anew each run", nil)
+			}
 		}
 		extra = append(extra, p)
 		readers.WriteString("#: () -> " + p.rbs + "\ndef " + p.name + " = @" + p.name + "\n")

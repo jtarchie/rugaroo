@@ -6,6 +6,8 @@
 # actually loaded, every class/ancestor defined, and the objects held in class
 # state. The manifest is written as JSON to the file named by RUGAROO_BOOT_OUT.
 
+require "rbconfig" # RubyGems loads it anyway
+
 module RugarooBoot
   @classes = {} # name => { name:, super:, path:, line: }
   @define_methods = [] # { owner:, name:, file:, line:, source: }
@@ -30,6 +32,8 @@ module RugarooBoot
       require "coverage"
       Coverage.start(branches: true) # which arm of each load-time if boot took (decision 201)
       @features = $LOADED_FEATURES.dup
+      change_env(ENV.delete("RUGAROO_BOOT_ENV").to_s)
+      install_env # before the traces, which would see its methods
       install_class_trace
       install_define_method
       install_alias_method
@@ -40,6 +44,115 @@ module RugarooBoot
       install_autoload
       install_private_constant
       @delegators = {}
+      move_clock if ENV["RUGAROO_BOOT_CHECK"]
+    end
+
+    # The boot that is compared gives each variable the program or a gem read another value (decision 628), from lines of
+    # "action text name", none of them its value now: unset it, set it to the text, or put the text after what it holds.
+    def change_env(changes)
+      changes.each_line(chomp: true) do |change|
+        action, text, name = change.split(" ", 3)
+        case action
+        when "unset" then ENV.delete(name)
+        when "set" then ENV[name] = text
+        when "append" then ENV[name] = "#{ENV.fetch(name, nil)}#{text}"
+        end
+      end
+    end
+
+    ENV_NAMED = %i[[] fetch key? include? has_key? member? assoc delete].freeze
+    ENV_LISTED = %i[values_at slice].freeze
+    ENV_WHOLE = %i[to_h to_hash to_a each each_pair each_value values map flat_map filter_map collect select filter reject find detect
+                   find_all partition any? all? invert key rassoc sort sort_by min_by max_by reduce inject each_with_object
+                   each_with_index group_by inspect except].freeze
+
+    # Which environment variables code outside MRI's own library reads, and where: names only, never a value (decision 628).
+    def install_env
+      @env_order = {} # each name, the one read last at the end
+      @env_reads = {} # [name, path, line] => whether it raises when unset
+      @env_lines = {} # "path:line" => what that line reads
+      ENV.singleton_class.prepend(Module.new do
+        ENV_NAMED.each do |m|
+          define_method(m) do |*args, &blk|
+            ::RugarooBoot.record_env(args.first(1), m == :fetch && args.size == 1 && !blk) # not fetch's default, which may be a value
+            super(*args, &blk)
+          end
+        end
+        ENV_LISTED.each do |m|
+          define_method(m) do |*args|
+            ::RugarooBoot.record_env(args, false)
+            super(*args)
+          end
+        end
+        (ENV_WHOLE & ENV.methods).each do |m|
+          define_method(m) do |*args, &blk|
+            ::RugarooBoot.record_env(["*"], false)
+            super(*args, &blk)
+          end
+        end
+      end)
+    end
+
+    STD_DIRS = [RbConfig::CONFIG["rubylibdir"], RbConfig::CONFIG["archdir"]].map { |d| "#{d}/" }.freeze
+
+    def record_env(names, strict)
+      at = caller_locations(2, 1)&.first
+      return if at.nil? || at.path.start_with?("<internal:", __FILE__, *STD_DIRS)
+
+      names.grep(::String).each do |name|
+        name = text(name)
+        @env_order.delete(name)
+        @env_order[name] = true
+        key = [name, at.path, at.lineno]
+        (@env_lines["#{at.path}:#{at.lineno}"] ||= []) << { "name" => name, "file" => at.path, "line" => at.lineno } unless @env_reads.key?(key)
+        @env_reads[key] ||= strict
+      end
+    end
+
+    # What the lines of the calls now running read of the environment, up to the file being loaded: the argument of a
+    # macro (`setting :verbose, ENV["VERBOSE"] == "1"`) is most likely made from it, whatever it came out as.
+    def env_of_calls
+      return [] if @env_lines.empty?
+
+      out = []
+      caller_locations(2).each do |l|
+        out |= @env_lines["#{l.path}:#{l.lineno}"] || []
+        break if l.label == "<top (required)>" || l.label == "<main>"
+      end
+      out
+    end
+
+    def env_reads = @env_reads.map { |(name, path, line), strict| { "name" => name, "file" => path, "line" => line, "strict" => strict } }
+
+    # The host's and the user's names, in the boot that is compared (decision 628).
+    def move_host
+      return unless ENV["RUGAROO_BOOT_HOST"]
+
+      if !@host_moved && defined?(::Socket.gethostname)
+        @host_moved = true
+        ::Socket.singleton_class.prepend(Module.new { def gethostname = "#{super}-rugaroo" })
+      end
+      return if @login_moved || !defined?(::Etc.getlogin)
+
+      @login_moved = true
+      ::Etc.singleton_class.prepend(Module.new { def getlogin = "#{super}-rugaroo" })
+    end
+
+    # The boot whose captures are compared with the first one's (decision 626) runs with another date and time of day, so
+    # a year or a whole second a gem keeps differs too: over a year, a month, a day, an hour, a minute and a second on.
+    CLOCK_DAYS = 397
+    CLOCK_SECONDS = 3661
+
+    def move_clock
+      Time.singleton_class.prepend(Module.new { def now(...) = super + (CLOCK_DAYS * 86_400) + CLOCK_SECONDS })
+    end
+
+    def move_dates
+      return if @dates_moved || !ENV["RUGAROO_BOOT_CHECK"] || !defined?(::Date.today) || !defined?(::DateTime.now)
+
+      @dates_moved = true
+      ::Date.singleton_class.prepend(Module.new { def today(...) = super + CLOCK_DAYS })
+      ::DateTime.singleton_class.prepend(Module.new { def now(...) = super + CLOCK_DAYS + Rational(CLOCK_SECONDS, 86_400) })
     end
 
     attr_reader :delegators
@@ -76,6 +189,8 @@ module RugarooBoot
     def install_class_trace
       @class_tp = TracePoint.new(:class) do |tp|
         install_forwardable
+        move_dates
+        move_host
         klass = tp.self
         next unless klass.is_a?(Class) || klass.is_a?(Module)
 
@@ -122,7 +237,7 @@ module RugarooBoot
           "source" => nil, "seq" => next_seq, "from" => safe_name(from), "private" => owner.private_method_defined?(name),
           "module_function" => !singleton && named.singleton_class.method_defined?(name) &&
                                named.singleton_class.instance_method(name).source_location == m&.source_location,
-          "captures" => captures(closed),
+          "captures" => captures(closed), "env" => env_of_calls,
           "block" => blk && "#{blk.source_location[0]}:#{blk.source_location[1]}"
         }
       end
@@ -384,7 +499,7 @@ module RugarooBoot
       return unless loc
 
       @evals << { "file" => loc.path, "line" => loc.lineno, "source" => "#{name} = #{lit}\n", "kind" => "const_set", "self" => named,
-                  "caller" => "#{loc.path}:#{loc.lineno}" }
+  "env" => env_of_calls, "caller" => "#{loc.path}:#{loc.lineno}" }
     end
 
     def install_autoload
@@ -410,7 +525,7 @@ module RugarooBoot
         named = safe_name(recv.attached_object)
       end
       @evals << { "file" => text(file), "line" => line, "source" => text(src), "kind" => kind, "self" => named, "seq" => next_seq,
-                  "caller" => from }
+                  "env" => env_of_calls, "caller" => from }
     end
 
     # `klass.class_eval do def x ... end end` on a module the caller computed: the block's location, compiled into
@@ -471,8 +586,7 @@ module RugarooBoot
              when Mutex, Queue then "<#{kind}>"
              when Hash then "Hash(size=#{value.size}, default=#{!value.default.nil? || !value.default_proc.nil?})"
              when Array then "Array(size=#{value.size})"
-             when String then text(value)
-             else kind.to_s
+             else kind.to_s # never a String's text: it may be a secret (decision 628)
              end
       { "owner" => owner, "ivar" => ivar, "kind" => kind, "desc" => desc,
         "recreate" => recreate, "frozen" => value.frozen? }
@@ -621,6 +735,8 @@ module RugarooBoot
         "const_classes" => const_classes,
         "delegators" => @delegators,
         "structs" => sorbet_structs,
+        "env_reads" => env_reads,
+        "env_order" => @env_order.keys,
       }
       File.write(path, generate(manifest))
     end

@@ -8366,3 +8366,108 @@ module ObjectTests
     end
   end
 end
+
+# A Data object, and every other frozen value, refuses a write of an instance variable (#308, decision 627).
+module ObjectTests
+  FrozenPoint = Data.define(:x)
+  FrozenTyped = Data.define(:x, :y) #: [Integer, Integer]
+  FrozenStruct = Struct.new(:a)
+
+  FrozenPair = Data.define(:a, :b) do
+    attr_writer :extra
+
+    def boom = @other = 9
+    def memo = @memo ||= a + b
+    def count = @count = (@count || 0) + 1
+    def swap = (@p, @q = b, a)
+    def read = @memo
+  end
+
+  class FrozenTotal < Data.define(:a, :b) # rubocop:disable Style/DataInheritance
+    attr_reader :sum
+
+    def initialize(a:, b: 2)
+      @sum = a + b
+      super(a: a, b: b)
+    end
+  end
+
+  class FrozenLate < Data.define(:a) # rubocop:disable Style/DataInheritance
+    def initialize(a:)
+      super(a: a)
+      @late = 1
+    end
+  end
+
+  class FrozenPlain
+    attr_reader :x
+
+    def initialize = @x = 1
+  end
+
+  class FrozenWriteTest < Minitest::Test
+    def frozen_error
+      yield
+      "no error"
+    rescue FrozenError => e
+      e.message
+    end
+
+    def test_data_reflection
+      q = FrozenPoint.new(x: 1)
+      text = "can't modify frozen ObjectTests::FrozenPoint: #<data ObjectTests::FrozenPoint x=1>"
+      assert_equal text, frozen_error { q.instance_variable_set(:@x, 2) }
+      assert_equal text, frozen_error { q.instance_variable_set(:@y, 2) }
+      assert_equal text, frozen_error { q.remove_instance_variable(:@x) }
+      assert_equal text, frozen_error { q.instance_eval { @z = 2 } }
+      assert_equal text, frozen_error { q.dup.instance_variable_set(:@x, 2) }
+      assert_equal 1, q.x
+      assert_equal 5, q.with(x: 5).x
+      assert_empty q.instance_variables
+      assert_nil q.instance_variable_get(:@x)
+      assert_raises(NameError) { q.instance_variable_set("x", 2) }
+    end
+
+    def test_typed_data
+      t = FrozenTyped.new(1, 2)
+      assert_match(/FrozenTyped x=1, y=2/, frozen_error { t.instance_variable_set(:@x, 2) })
+      assert_match(/FrozenTyped x=1, y=2/, frozen_error { t.remove_instance_variable(:@x) })
+      assert_equal 1, t.x
+    end
+
+    def test_data_methods
+      q = FrozenPair.new(a: 1, b: 2)
+      text = "can't modify frozen ObjectTests::FrozenPair: #<data ObjectTests::FrozenPair a=1, b=2>"
+      assert_equal [text] * 5, [frozen_error { q.boom }, frozen_error { q.memo }, frozen_error { q.count }, frozen_error { q.swap }, frozen_error { q.extra = 1 }]
+      assert_nil q.read
+      assert_equal 7, q.with(a: 7).a
+    end
+
+    def test_data_initialize
+      assert_equal 3, FrozenTotal.new(a: 1).sum
+      assert_equal 6, FrozenTotal.new(a: 1).with(b: 5).sum
+      assert_match(/FrozenLate a=1/, frozen_error { FrozenLate.new(a: 1) })
+    end
+
+    def test_other_frozen_values
+      vals = [1, 1.5, :s, nil, true, 1..2, 3r, [1].freeze, FrozenStruct.new(1).freeze]
+      wants = ["Integer: 1", "Float: 1.5", "Symbol: :s", "NilClass: nil", "TrueClass: true", "Range: 1..2", "Rational: (3/1)", "Array: [1]",
+               "ObjectTests::FrozenStruct: #<struct ObjectTests::FrozenStruct a=1>"].map { |s| "can't modify frozen #{s}" }
+      assert_equal(wants, vals.map { |v| frozen_error { v.instance_variable_set(:@x, 1) } })
+      assert_equal(wants, vals.map { |v| frozen_error { v.remove_instance_variable(:@x) } })
+      assert_equal "can't modify frozen Integer: 1", frozen_error { 1.instance_variable_set(:@x, 1) }
+      assert_equal "can't modify frozen Symbol: :a", frozen_error { :a.instance_variable_set(:@x, 1) }
+      assert_equal "can't modify frozen Range: 1..2", frozen_error { (1..2).instance_variable_set(:@x, 1) }
+    end
+
+    def test_frozen_object
+      o = FrozenPlain.new.freeze
+      assert_match(/\Acan't modify frozen ObjectTests::FrozenPlain/, frozen_error { o.instance_variable_set(:@x, 2) })
+      assert_match(/\Acan't modify frozen ObjectTests::FrozenPlain/, frozen_error { o.remove_instance_variable(:@x) })
+      copy = o.dup
+      refute_predicate copy, :frozen?
+      copy.instance_variable_set(:@x, 4)
+      assert_equal [1, 4], [o.x, copy.x]
+    end
+  end
+end

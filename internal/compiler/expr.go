@@ -177,8 +177,8 @@ func goX(e expr) ast.Expr {
 // endsCall reports e's Go is a call, so it can stand as a statement.
 func endsCall(e expr) bool {
 	var ok bool
-	switch goX(e).(type) {
-	case *ast.CallExpr, *ast.TypeAssertExpr, *ast.ParenExpr: // an assertion stands alone only where e.assert does not say so
+	switch ast.Unparen(goX(e)).(type) { // `(a + b)` is a value, not a call: Integer's `1.5 + x` as Go arithmetic (decision 629)
+	case *ast.CallExpr, *ast.TypeAssertExpr: // an assertion stands alone only where e.assert does not say so
 		ok = true
 	}
 	return ok

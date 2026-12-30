@@ -100,6 +100,19 @@ module NilCheckTests
       assert_equal [TypeError, "no implicit conversion of nil into Integer"], error_of { 1 << int(0) }
     end
 
+    # the block's value unused: `1.5 + x` is no Go statement (decision 629)
+    #: () { () -> void } -> Class?
+    def raised
+      yield
+      nil
+    rescue StandardError => e
+      e.class
+    end
+
+    def test_unused_arithmetic
+      assert_equal [TypeError, TypeError, nil], [raised { 1.5 + flt(0) }, raised { 1 + flt(0) }, raised { 1.5 + flt(1) }]
+    end
+
     def test_float
       assert_equal [TypeError, "nil can't be coerced into Float"], error_of { 1.5 + flt(0) }
       assert_equal [TypeError, "nil can't be coerced into Float"], error_of { 1.5 * flt(0) }

@@ -26,6 +26,8 @@ type tgNode struct {
 }
 
 type typeGraph struct {
+	mixed          map[mixedKey][]*Method // overriders' answer for a module, while the class list is mixedN long
+	mixedN         int
 	c              *Compiler
 	solving        bool              // lambdas joined in one slot alias each other only while the graph solves
 	shadowed       map[string]string // a block parameter's name to its own slot's while the block's body is walked: `|x|` is the block's x, not the method's local
@@ -1052,11 +1054,14 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 		g.loopBody(m, n.Statements, false)
 		return TNil{}
 	case *parser.CaseNode:
-		g.eval(m, n.Predicate)
+		subj := g.eval(m, n.Predicate)
 		var ts []Type
 		br := g.flowBranch(n)
 		for _, w := range n.Conditions {
 			if wn, ok := w.(*parser.WhenNode); ok {
+				for _, c := range wn.Conditions {
+					g.caseEqq(m, c, subj)
+				}
 				ts = append(ts, br.arm(diverges(wn.Statements), func() Type {
 					return g.under(g.whenFacts(m, n.Predicate, wn), func() Type { return g.eval(m, wn.Statements) })
 				}))
@@ -1211,8 +1216,21 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 	case *parser.RegularExpressionNode, *parser.InterpolatedRegularExpressionNode:
 		return g.cls("Regexp")
 	}
-	if _, ok := n.(*parser.ForNode); ok {
+	switch n := n.(type) {
+	case *parser.ForNode:
 		defer g.flowLoop(n)()
+	case *parser.CaseMatchNode:
+		subj := g.eval(m, n.Predicate)
+		for _, in := range n.Conditions {
+			if in, ok := in.(*parser.InNode); ok {
+				p, _, _ := splitGuard(in.Pattern)
+				g.patEqq(m, p, subj)
+			}
+		}
+	case *parser.MatchPredicateNode:
+		g.patEqq(m, n.Pattern, g.eval(m, n.Value))
+	case *parser.MatchRequiredNode:
+		g.patEqq(m, n.Pattern, g.eval(m, n.Value))
 	}
 	for _, child := range n.CompactChildNodes() { // a node kind with no rule: what it holds still runs (its calls pass arguments)
 		g.eval(m, child)
@@ -1540,7 +1558,7 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 	}
 	if e.M.File != nil && !e.M.File.isPrelude() && e.M.Kind == kindDef && e.M.Node != nil {
 		ts := []Type{g.invoke(m, e.M, args, n)}
-		for _, o := range overriders(rc.C, n.Name, e.Owner, nil) { // a subclass's own definition may be the one that runs
+		for _, o := range g.overriders(rc.C, n.Name, e.Owner) { // a subclass's own definition may be the one that runs
 			ts = append(ts, g.invoke(m, o, args, n))
 		}
 		return g.joinAll(ts)
@@ -1559,8 +1577,11 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 			return t
 		}
 	}
-	if untyped, ok := numAnyOp(e.M, rc.C); ok && untyped && n.Block == nil && slices.ContainsFunc(args, func(t Type) bool { return isAny(t) && !isUnknown(t) }) {
+	if untyped, ok := g.c.numAnyOp(e.M, rc.C); ok && untyped && n.Block == nil && slices.ContainsFunc(args, func(t Type) bool { return isAny(t) && !isUnknown(t) }) {
 		return TAny{}
+	}
+	if n.Name == "clamp" && n.Block == nil && numLevel(rc.C) >= 0 && slices.ContainsFunc(args, func(t Type) bool { return numLevel(classOf(t)) >= 0 && classOf(t) != rc.C }) {
+		return TAny{} // a bound of another number class is answered itself (numericTower)
 	}
 	if slices.ContainsFunc(e.M.Params, func(p Param) bool { return p.Pending != "" }) { // a core method typed from use (Observable#add_observer)
 		g.preludePending[e.M] = true
@@ -1823,7 +1844,7 @@ func (g *typeGraph) invoke(m, callee *Method, args []Type, n *parser.CallNode) T
 		}
 		return r
 	}
-	t := g.read(retSlot(callee))
+	t := g.returns(callee)
 	if isAny(t) {
 		g.last = "return of a program method: " + g.whyAny[retSlot(callee)]
 	}
@@ -1983,6 +2004,47 @@ func (g *typeGraph) dynSplat(cm *Method, args []Type, si int) {
 	}
 }
 
+// returns is what m's body answers, as the graph has it so far. An empty body (`def note; end`) is not walked: nil.
+func (g *typeGraph) returns(m *Method) Type {
+	if m.Node != nil && m.Node.Body == nil && g.c.userFile(m.File) {
+		return TNil{}
+	}
+	return g.read(retSlot(m))
+}
+
+// overriders are the definitions of name a call on a cls may run, other than from's: its subclasses', and in the
+// program's own files those of the classes a module is mixed into (decision 625).
+func (g *typeGraph) overriders(cls *Class, name string, from *Class) []*Method {
+	out := overriders(cls, name, from, nil)
+	if !cls.IsModule {
+		return out
+	}
+	if g.mixed == nil || g.mixedN != len(g.c.classList) {
+		g.mixed, g.mixedN = map[mixedKey][]*Method{}, len(g.c.classList)
+	}
+	key := mixedKey{cls, name}
+	ms, ok := g.mixed[key]
+	if !ok {
+		for _, k := range g.c.inheritors(cls)[1:] {
+			if e := k.lookup(name); e != nil && e.Owner != from && e.M.Kind == kindDef && e.M.Node != nil && e.M.File != nil && g.c.userFile(e.M.File) && !slices.Contains(ms, e.M) {
+				ms = append(ms, e.M)
+			}
+		}
+		g.mixed[key] = ms
+	}
+	for _, m := range ms {
+		if !slices.Contains(out, m) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+type mixedKey struct {
+	mod  *Class
+	name string
+}
+
 // overriders are the definitions of name in cls's subclasses, other than from's.
 func overriders(cls *Class, name string, from *Class, out []*Method) []*Method {
 	for _, sub := range cls.Subclasses {
@@ -2028,7 +2090,7 @@ func (g *typeGraph) super(m *Method, n parser.Node, args []Type) (t Type) {
 		if r, ok := sigRet(e.M); ok {
 			return r
 		}
-		return g.read(retSlot(e.M))
+		return g.returns(e.M)
 	}
 	if e.M.Ret != nil && !mentionsVar(e.M.Ret) {
 		return e.M.Ret
@@ -2479,13 +2541,95 @@ func (g *typeGraph) instanceOf(m *Method, n parser.Node) Type {
 	return TClass{C: inst, Args: args}
 }
 
+// caseEqq is the `cond === subj` a `when` or a value pattern runs (fctx.caseEqq): a Proc's parameter, or the parameter
+// of a `===` the program wrote, takes the subject (decision 627).
+func (g *typeGraph) caseEqq(m *Method, cond parser.Node, subj Type) {
+	switch c := cond.(type) {
+	case nil, *parser.NilNode, *parser.TrueNode, *parser.FalseNode, *parser.IntegerNode, *parser.FloatNode, *parser.StringNode,
+		*parser.SymbolNode, *parser.RegularExpressionNode:
+		return
+	case *parser.SplatNode:
+		t := g.eval(m, c.Expression)
+		if tt, ok := t.(TTuple); ok {
+			for _, e := range tt.Elems {
+				g.runEqq(m, cond, e, subj)
+			}
+			return
+		}
+		g.runEqq(m, cond, elemOf(t), subj)
+		return
+	}
+	g.runEqq(m, cond, g.eval(m, cond), subj)
+}
+
+func (g *typeGraph) runEqq(m *Method, cond parser.Node, t, subj Type) {
+	if t = stripOpt(t); t == nil {
+		return
+	}
+	switch k := t.(type) {
+	case TFunc:
+	case TClass:
+		if e := k.C.lookup("==="); e == nil || e.M.File == nil || e.M.File.isPrelude() {
+			return
+		}
+	default:
+		return
+	}
+	g.send(m, &parser.CallNode{Location: cond.GetLocation(), Name: "==="}, t, []Type{subj})
+}
+
+// patEqq runs each value pattern of p on what it is asked about: subj, or an element of it, whose type is not followed.
+func (g *typeGraph) patEqq(m *Method, p parser.Node, subj Type) {
+	parts := func(ps ...parser.Node) {
+		for _, p := range ps {
+			g.patEqq(m, p, TAny{})
+		}
+	}
+	switch p := p.(type) {
+	case nil, *parser.LocalVariableTargetNode, *parser.ImplicitNode, *parser.AssocSplatNode, *parser.NoKeywordsParameterNode, *parser.ImplicitRestNode, *parser.SplatNode:
+	case *parser.AlternationPatternNode:
+		g.patEqq(m, p.Left, subj)
+		g.patEqq(m, p.Right, subj)
+	case *parser.CapturePatternNode:
+		g.patEqq(m, p.Value, subj)
+	case *parser.ParenthesesNode:
+		g.patEqq(m, p.Body, subj)
+	case *parser.PinnedVariableNode:
+		g.caseEqq(m, p.Variable, subj)
+	case *parser.PinnedExpressionNode:
+		g.caseEqq(m, p.Expression, subj)
+	case *parser.ArrayPatternNode:
+		if p.Constant != nil {
+			g.caseEqq(m, p.Constant, subj)
+		}
+		parts(p.Requireds...)
+		parts(p.Posts...)
+	case *parser.FindPatternNode:
+		if p.Constant != nil {
+			g.caseEqq(m, p.Constant, subj)
+		}
+		parts(p.Requireds...)
+	case *parser.HashPatternNode:
+		if p.Constant != nil {
+			g.caseEqq(m, p.Constant, subj)
+		}
+		for _, e := range p.Elements {
+			if a, ok := e.(*parser.AssocNode); ok {
+				parts(a.Value)
+			}
+		}
+	default:
+		g.caseEqq(m, p, subj)
+	}
+}
+
 // whenFacts: `case x when Foo` holds x as a Foo in that branch.
 func (g *typeGraph) whenFacts(m *Method, subject parser.Node, w *parser.WhenNode) map[string]Type {
 	k := varKey(subject)
 	if k == "" || len(w.Conditions) != 1 {
 		return nil
 	}
-	if t := g.instanceOf(m, w.Conditions[0]); t != nil && !g.looseStrFact(m, g.eval(m, subject), t) {
+	if t := g.instanceOf(m, w.Conditions[0]); t != nil && ownEqq(classOf(t)) == nil && !g.looseStrFact(m, g.eval(m, subject), t) {
 		return map[string]Type{k: t}
 	}
 	return nil
@@ -2691,7 +2835,15 @@ func (g *typeGraph) methodOf(kind string, e *entry, rc TClass, selfT Type) Type 
 	env := receiverEnv(e, expr{typ: rc})
 	ret, declared := sigRet(e.M)
 	if !declared {
-		if ret = g.read(retSlot(e.M)); ret == nil && !g.resolved {
+		rets := []Type{g.returns(e.M)}
+		for _, o := range g.overriders(rc.C, e.M.Name, e.Owner) {
+			if r, ok := sigRet(o); ok {
+				rets = append(rets, r)
+			} else {
+				rets = append(rets, g.returns(o))
+			}
+		}
+		if ret = g.joinAll(rets); ret == nil && !g.resolved {
 			return tgUnknown
 		}
 	}

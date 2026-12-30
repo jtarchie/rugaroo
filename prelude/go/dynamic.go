@@ -62,6 +62,14 @@ func (a rbNum) Op_cmp(b rbNum) Integer { return rbCmp(a.v, b.v) }
 
 func (a rbNum) Op_lt(b rbNum) Boolean { return rbCmp(a.v, b.v) < 0 }
 
+func (a rbNum) Op_le(b rbNum) Boolean { return rbCmp(a.v, b.v) <= 0 }
+
+func (a rbNum) Op_gt(b rbNum) Boolean { return rbCmp(a.v, b.v) > 0 }
+
+func (a rbNum) Op_ge(b rbNum) Boolean { return rbCmp(a.v, b.v) >= 0 }
+
+func (a rbNum) BetweenQ(lo, hi rbNum) Boolean { return a.Op_ge(lo) && a.Op_le(hi) }
+
 // rbConv is v as a T: v itself, nil for untyped, an Array or Hash of
 // another instantiation converted (rbFrom), or an Array as a tuple
 // (_FromAny, decision 22). Go instantiations are invariant, so
