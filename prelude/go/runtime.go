@@ -906,6 +906,9 @@ func rbAsSlow[T any](a any, want string) T {
 			return t
 		}
 	}
+	if recv, ok := strings.CutPrefix(want, "cmp "); ok { // the argument of a core class's `<` (decision 632)
+		panic(rbCmpErrOf(recv, a))
+	}
 	if want == "element" { // stored into a typed container through the untyped view: MRI's Array keeps the value as it is, so
 		// no to_int/to_str (Float#to_int put 0 for matrix's eigenvectors' 0.82; decision 420)
 		panic(rbConvError(a, want))

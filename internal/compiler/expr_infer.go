@@ -301,12 +301,12 @@ func (f *fctx) scopeCallsOn(name string, pred func(*parser.CallNode) bool) bool 
 }
 
 // usedAsArray reports a call on local name, in the scope being compiled, that a tuple cannot answer: a mutator, a
-// `!` method or an iterator of Array's.
+// `!` method or an iterator of Array's, or `frozen?`, as a tuple's copies hold no frozen flag (decision 632).
 func (f *fctx) usedAsArray(name string) bool {
 	arr := f.c.classes["Array"]
 	return f.scopeCallsOn(name, func(c *parser.CallNode) bool {
 		e := arr.lookup(c.Name)
-		return e != nil && (tupleMutators[c.Name] || strings.HasSuffix(c.Name, "!") || e.M.Iterator)
+		return e != nil && (tupleMutators[c.Name] || c.Name == "frozen?" || strings.HasSuffix(c.Name, "!") || e.M.Iterator)
 	})
 }
 
