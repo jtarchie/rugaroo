@@ -80,7 +80,7 @@ func (f *fctx) superRespondTo(n parser.Node, args *parser.ArgumentsNode, forward
 	if len(sargs) == 0 || len(sargs) > 2 {
 		f.errorf(n, "super in respond_to? needs the method name")
 	}
-	return f.genDynRespondTo(n, expr{x: goExpr(f.selfCode), typ: f.selfType}, sargs)
+	return f.genRespondByTable(n, expr{x: goExpr(f.selfCode), typ: f.selfType}, sargs)
 }
 
 func (f *fctx) genSuper(n parser.Node, args *parser.ArgumentsNode, forwarding bool) expr {

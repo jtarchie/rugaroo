@@ -1215,7 +1215,7 @@ func (f *fctx) cannotRespond(pred parser.Node) bool {
 	if !ok || rc.C.universal || rc.C.IsModule || rc.C.metaOf != nil || len(rc.C.Subclasses) > 0 && rc.C.GoType == "" {
 		return false
 	}
-	return rc.C.lookup(sym.Unescaped.Value) == nil && rc.C.lookup("method_missing") == nil && rc.C.lookup("respond_to_missing?") == nil
+	return rc.C.lookup(sym.Unescaped.Value) == nil && !f.c.respondsBeyond(rc.C, sym.Unescaped.Value, false, f.lenient()) && rc.C.lookup("method_missing") == nil && rc.C.lookup("respond_to_missing?") == nil
 }
 
 // unwindsReturn: a gem method (decision 172) with a `return` inside a block that is a Go closure: the return panics

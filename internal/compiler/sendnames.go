@@ -2569,7 +2569,7 @@ func (c *Compiler) noteForwardNames() {
 	if c.dynAll {
 		return
 	}
-	for _, name := range c.forwardNames() {
+	for _, name := range append(c.forwardNames(), c.objectNames()...) {
 		c.noteRespond(name)
 	}
 }
