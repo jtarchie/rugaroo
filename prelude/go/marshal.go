@@ -566,6 +566,13 @@ func rbMLoadCore(r *rbMR, key string) (any, bool) {
 	}
 }
 
+// rbMLoadData is rbMLoadObj for a Data object, frozen once its members are in (decision 627).
+func rbMLoadData(r *rbMR, v any) any {
+	rbMLoadObj(r, v)
+	*rbObjFrozenFlag(v) = true
+	return v
+}
+
 // rbMLoadObj goes through decision 123's _IvarSet, which converts each value to the ivar's type.
 func rbMLoadObj(r *rbMR, v any) any {
 	r.reg(v)

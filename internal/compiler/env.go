@@ -39,6 +39,7 @@ type envConfig struct {
 	CacheMaxMB    string // RUGAROO_CACHE_MAX_MB: the output cache's size cap in MB (2048 by default; the inference cache gets a quarter)
 	RBSCollection string // RUGAROO_RBS_COLLECTION: an `rbs collection install` directory to read gem signatures from (decision 457)
 	StrbufAll     bool   // RUGAROO_STRBUF_ALL: every String user code appends to is a mutable String, the stress lane (decision 543)
+	StrbufLoose   bool   // RUGAROO_STRBUF_LOOSE: every String user code makes to change is held untyped, the fallback's stress lane (decision 619)
 	StrbufCheck   string // RUGAROO_STRBUF_CHECK: the mutable-String check report, to stderr (1) or a file (strcheck.go)
 }
 
@@ -83,6 +84,7 @@ func loadEnv() envConfig {
 		NoOutputCache: set("RUGAROO_NO_OUTPUT_CACHE"),
 		CacheMaxMB:    os.Getenv("RUGAROO_CACHE_MAX_MB"),
 		StrbufAll:     set("RUGAROO_STRBUF_ALL"),
+		StrbufLoose:   set("RUGAROO_STRBUF_LOOSE"),
 		StrbufCheck:   os.Getenv("RUGAROO_STRBUF_CHECK"),
 	}
 }

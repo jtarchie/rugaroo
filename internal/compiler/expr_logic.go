@@ -211,7 +211,14 @@ func untypedContainer(a, b Type) (Type, bool) {
 // ---- operators, and/or
 
 func (f *fctx) genOp(n parser.Node, left expr, op string, right parser.Node) expr {
-	return f.genMethodCall(n, left, op, []parser.Node{right}, nil)
+	e := f.genMethodCall(n, left, op, []parser.Node{right}, nil)
+	if op != "<<" && f.c.strLooseOn && isOpWrite(n) { // `h[k] += x` is a new String, which may be a mutable one held untyped (decision 619)
+		var done bool
+		if e, done = f.looseStr(n, e); !done && isAny(e.typ) && f.looseOn() && !f.lenient() { // its receiver came from where the walk does not follow (`t.name += x` on a Struct)
+			e.x = goCall("rbStrShare", "", xOf(e))
+		}
+	}
+	return e
 }
 
 func (f *fctx) genOr(n *parser.OrNode) expr {

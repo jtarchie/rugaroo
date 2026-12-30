@@ -46,7 +46,7 @@ func (c *Compiler) emitDynamic(reached, selected func(string) bool) bool {
 			for _, name := range slices.Clone(c.dynNames) { // a name called on an untyped value may reach a method_missing asking respond_to? of it (bindata's BasePrimitive: `kind.to_i`)
 				c.noteRespond(name)
 			}
-			for _, name := range []string{"to_int", "to_str"} { // rbImplicitConv asks an object's method_missing
+			for _, name := range append(c.objectNames(), "to_int", "to_str") { // rbImplicitConv asks an object's method_missing
 				c.noteRespond(name)
 			}
 		}
@@ -395,18 +395,32 @@ func (c *Compiler) dynGoName(name string) string {
 
 // sharedStrArm is a dispatcher's answer for a mutable String held untyped (decision 618): an edit changes it in place,
 // a method that answers its receiver answers it, and any other reads its text.
-func sharedStrArm(name, gn string) ast.Stmt {
+func (c *Compiler) sharedStrArm(name, gn string) ast.Stmt {
 	s, ok, args := id("s"), id("ok"), id("args")
 	arg := goCall("rbAppendArg", "", goExpr("args[0]"))
 	body := []ast.Stmt{retX(spreadCall(id("rbDyn"+gn), id("how"), goCall("any", "", methodCall(s, "str")), args))}
 	switch name {
 	case "<<", "concat", "append_as_bytes":
+		if c.strLooseOn {
+			body = []ast.Stmt{retX(spreadCall(selX(s, map[bool]string{true: "appBytes", false: "appAll"}[name == "append_as_bytes"]), args))}
+			break
+		}
 		body = []ast.Stmt{&ast.RangeStmt{Key: id("_"), Value: id("a"), Tok: token.DEFINE, X: args,
 			Body: &ast.BlockStmt{List: []ast.Stmt{&ast.ExprStmt{X: methodCall(s, "app", goCall("rbAppendArg", "", id("a")))}}}}, retX(s)}
 	case "replace":
 		body = []ast.Stmt{retX(methodCall(s, "replace", arg))}
 	case "clear", "freeze":
 		body = []ast.Stmt{retX(methodCall(s, name))}
+	case "[]=":
+		if !c.strLooseOn { // a gem's is edited where it stands (sharedStringEdit)
+			break
+		}
+		body = []ast.Stmt{retX(spreadCall(selX(s, "setIndex"), args))}
+	case "slice!":
+		if !c.strLooseOn {
+			break
+		}
+		body = []ast.Stmt{retX(spreadCall(selX(s, "sliceBang"), args))}
 	case "insert", "prepend", "setbyte":
 		body = []ast.Stmt{retX(spreadCall(selX(s, name), args))}
 	case "frozen?":
@@ -424,12 +438,27 @@ func sharedStrArm(name, gn string) ast.Stmt {
 		body = append([]ast.Stmt{bare}, body...)
 	case "to_s", "to_str", "itself", "force_encoding":
 		body = []ast.Stmt{retX(s)}
+	case "object_id", "__id__":
+		if !c.strLooseOn {
+			break
+		}
+		body = []ast.Stmt{retX(goCall("rbStrBufID", "", s))}
 	case "+@":
 		body = []ast.Stmt{retX(methodCall(s, "uplus"))}
 	case "clone":
+		if c.strLooseOn {
+			body = []ast.Stmt{retX(spreadCall(selX(s, "clone"), args))}
+			break
+		}
 		body = []ast.Stmt{ifThen(nil, &ast.BinaryExpr{X: goCall("len", "", args), Op: token.EQL, Y: intLit("0")}, retX(methodCall(s, "copyOf", goExpr("s.frozen")))), body[0]}
 	case "dup":
 		body = []ast.Stmt{retX(goCall("rbStrBuf", "", methodCall(s, "str")))}
+	}
+	if kind := strBangs[name]; kind != "" && c.strLooseOn { // the plain method's result replaces the contents, as strBufBang does for a typed one
+		plain := strBangPlain(name)
+		c.noteDyn(plain)
+		delete(c.dynLazy, plain) // called from here only
+		body = []ast.Stmt{retX(methodCall(s, "edit", id(strconv.FormatBool(kind == "nil")), spreadCall(id("rbDyn"+c.dynGoName(plain)), id("how"), goCall("any", "", methodCall(s, "str")), args)))}
 	}
 	return ifThen(define(xs(s, ok), &ast.TypeAssertExpr{X: id("recv"), Type: goExpr("*StrBuf")}), ok, body...)
 }
@@ -448,7 +477,7 @@ func (c *Compiler) dynFallback(name, gn string) []ast.Stmt {
 	}
 	var out []ast.Stmt
 	if c.hasSharedStrs() {
-		out = append(out, sharedStrArm(name, gn))
+		out = append(out, c.sharedStrArm(name, gn))
 	}
 	if name != "__getobj__" {
 		out = append(out, redo("o", goCall("rbDelegateObj", "", recv)))

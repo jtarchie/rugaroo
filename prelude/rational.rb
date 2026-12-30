@@ -119,8 +119,10 @@ class Rational < Object
       return Boolean(self.v.IsInt() && self.v.Num().IsInt64() && self.v.Num().Int64() == int64(o))
     case Float:
       return Boolean(float64(self.ToF()) == float64(o))
+    case nil:
+      return false
     }
-    return false
+    return rbEq[any](rbUnbox(other), self) // MRI asks other == self
   }
 
   #: (untyped) -> bool

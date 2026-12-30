@@ -122,6 +122,7 @@ func (f *fctx) genArgsX(n parser.Node, m *Method, env map[string]Type, args []pa
 	ai := 0
 	npost := m.postCount() // post params (`def f(a, *r, z)`) take the last arguments
 	posts := 0
+	var late []lateArg
 	take := func(p Param, i int) {
 		loose := f.looseLit
 		f.looseLit = (isAny(p.Type) || isClass(stripOpt(p.Type), "Hash") || isClass(stripOpt(p.Type), "Array")) && !f.lenient() && f.c.gemFile(m.File)
@@ -133,6 +134,12 @@ func (f *fctx) genArgsX(n parser.Node, m *Method, env map[string]Type, args []pa
 		f.looseLit = loose
 		f.gemTakesStr(an, m, p, a)
 		f.looseArg(an, m, p, a)
+		held := f.looseLate(m, p, a, args[min(i+1, len(args)):])
+		if held {
+			t := goExpr(f.newTmp())
+			f.define(t, xOf(a))
+			a.x = t
+		}
 		a = f.strArgValue(an, m, p, a)
 		f.noteUse(p, an, a.typ)
 		f.noteRecUse(p, an, a.typ)
@@ -144,7 +151,12 @@ func (f *fctx) genArgsX(n parser.Node, m *Method, env map[string]Type, args []pa
 		f.nilArg = nilCall{m: call.m, recv: call.recv, param: p.Type}
 		defer func() { f.nilArg = prev }()
 		defer f.strArgHeld(m, p, a)()
-		codes = append(codes, f.coerceArgX(an, a, p, env))
+		code := f.coerceArgX(an, a, p, env)
+		if held {
+			late = append(late, lateArg{at: len(codes), code: code})
+			code = leaf("nil") // nothing for pinBeforeX to copy
+		}
+		codes = append(codes, code)
 	}
 	for _, p := range m.Params {
 		if p.Post {
@@ -195,6 +207,7 @@ func (f *fctx) genArgsX(n parser.Node, m *Method, env map[string]Type, args []pa
 		f.errorf(n, "%s: wrong number of arguments (given %d, expected %d)", m, nargs, expected)
 	}
 	kw.checkUnknown(f, m)
+	f.readLate(codes, late)
 	if m.kwMask() {
 		codes = append([]ast.Expr{opChain(append([]ast.Expr{intLit(strconv.Itoa(kw.mask))}, kw.runtime...), token.OR)}, codes...)
 		if restIdx >= 0 {
@@ -805,6 +818,7 @@ func (f *fctx) genRestArgs(n parser.Node, m *Method, p Param, env map[string]Typ
 			a = f.genOperand(an, f.pendingWant(p, closed(p.Type, env)))
 			f.pinBeforeX(mark, codes)
 		}
+		f.looseRest(an, m, p, a, args[min(ai+1, len(args)):])
 		f.noteUse(p, an, a.typ)
 		f.noteRestPos(p, an, len(codes), a.typ)
 		f.noteAnyRest(p, an, a.typ)
@@ -1032,7 +1046,7 @@ func optOn(owner *Class, m *Method) bool {
 	return owner.RubyName == "OptionParser" && (m.Name == "on" || m.Name == "on_tail" || m.Name == "on_head")
 }
 
-// classTwins: a method named like an operator's overloads (`div` and `/`'s `__div_integer`) takes none by class, which are the operator's.
+// classTwins: a method named like an operator's overloads (`pow` and `**`'s `__pow_big_decimal`) takes none by class, which are the operator's.
 func classTwins(name string) bool {
 	if _, op := opNames[name]; op {
 		return true
@@ -1081,6 +1095,9 @@ var overloadSuffixes = strings.NewReplacer("?", "_q", "!", "_bang") // built onc
 
 // overloadBase is name as its `__<base>_<suffix>` overloads spell it.
 func overloadBase(name string) string {
+	if name == "div" { // `__div_integer` is `/`'s
+		return "idiv"
+	}
 	if op, ok := opNames[name]; ok {
 		return strings.ToLower(strings.TrimPrefix(op, "Op_"))
 	}

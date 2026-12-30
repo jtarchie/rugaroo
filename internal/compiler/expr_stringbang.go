@@ -92,6 +92,9 @@ func (f *fctx) genStringBang(n *parser.CallNode) (expr, bool) { //nolint:cyclop,
 			}
 		}
 	}
+	if f.looseDynEdit(n) {
+		return expr{}, false
+	}
 	lv, write, ok := f.stringBangTarget(n, n.Receiver)
 	loose := ok && f.looseOn() && isAny(f.probeType(lv, nil)) // edited in place, or it raises (decision 619)
 	if !ok || !f.lenient() && !loose || !strings.HasSuffix(n.Name, "!") && !strAppendNames[n.Name] && n.Name != "replace" && n.Name != "clear" && n.Name != "[]=" {

@@ -345,7 +345,7 @@ module GenericClassTests
       assert Heap === held
     end
 
-    # decision 631: one instance's value is read, the other's is not
+    # decision 630: one instance's value is read, the other's is not
     def test_value_under_void
       kept = Kept.new("s")
       kept.get

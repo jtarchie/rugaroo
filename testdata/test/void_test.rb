@@ -4,7 +4,7 @@ require "logger"
 require "stringio"
 require "minitest/autorun"
 
-# Methods annotated to answer nothing, whose bodies or overrides answer a value the program reads (decision 631)
+# Methods annotated to answer nothing, whose bodies or overrides answer a value the program reads (decision 630)
 module VoidTests
   class Base
     #: () -> void

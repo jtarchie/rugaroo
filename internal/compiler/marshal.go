@@ -133,7 +133,11 @@ func (c *Compiler) emitMarshalClasses(reached func(string) bool) {
 		if !cls.isStruct() || cls.universal || cls.byValue || len(cls.TypeParams) > 0 || cls.lookup("marshal_dump") != nil || !use(cls.Name) { // ponytail: a value class does not Marshal; load it by value when one must
 			continue
 		}
-		g.add("*"+cls.Name, []ast.Stmt{exprS(goCall("rbMDumpObj", "", w, strLit(tag), x))}, "*"+cls.Name, "o"+tag, retX(goCall("rbMLoadObj", "", r, addr(&ast.CompositeLit{Type: id(cls.Name)})), tru))
+		load := "rbMLoadObj"
+		if c.isData(cls) && c.dataFreeze() {
+			load = "rbMLoadData"
+		}
+		g.add("*"+cls.Name, []ast.Stmt{exprS(goCall("rbMDumpObj", "", w, strLit(tag), x))}, "*"+cls.Name, "o"+tag, retX(goCall(load, "", r, addr(&ast.CompositeLit{Type: id(cls.Name)})), tru))
 	}
 	for _, d := range c.marshalDecls(g, "rbMDumpObjGen", "rbMLoadObjGen") {
 		c.decl(d, false, "")

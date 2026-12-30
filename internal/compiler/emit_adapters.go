@@ -85,6 +85,7 @@ func (c *Compiler) emitForwarders(cls *Class) {
 		if c.emitProtoOpt(cls, e, recv) {
 			continue
 		}
+		c.emitLooseShown(e, recv)
 		if e.M.seqRest {
 			env := c.forwarderEnv(cls, e)
 			name, ps, ret := c.seqAdapterSig(e.M, env)
@@ -371,6 +372,9 @@ func (c *Compiler) checkAdaptable(own, s slot) {
 		}
 	}
 	from, to := subst(m.Ret, oenv), subst(sm.Ret, env)
+	if from == nil && m.shownAny { // a to_s's own type, not inferred yet; emitLooseShown's adapter answers a String (decision 619)
+		from = TAny{}
+	}
 	if !c.adapts(from, to, false) && !gemConv(from, to) {
 		fail(fmt.Sprintf("its %s result cannot stand in for %s", from, to))
 	}

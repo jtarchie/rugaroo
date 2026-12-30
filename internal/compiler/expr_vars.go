@@ -86,6 +86,7 @@ func (f *fctx) genIvarWrite1(n *parser.InstanceVariableWriteNode) expr {
 	if !fitsValue(val, iv.Type) && (!f.lenient() || !isAny(val.typ)) { // a gem's `@v = T.let(v, T.untyped)` converts where it lands (decision 225)
 		f.errorf(n, "cannot assign %s to %s, which is %s%s", val.typ, n.Name, iv.Type, noJoinReason(iv, val.typ))
 	}
+	val = f.checkFrozen(val)
 	code := f.ivarCode(iv)
 	f.storing++
 	f.assignTo(code, f.coerceSiteX("ivar "+iv.Name, n, val, iv.Type))
@@ -265,10 +266,15 @@ func (f *fctx) genIvarExpr(n parser.Node) expr {
 	case *parser.ClassVariableReadNode, *parser.ClassVariableWriteNode, *parser.ClassVariableOperatorWriteNode, *parser.ClassVariableOrWriteNode:
 		return f.genClassVarExpr(n)
 	case *parser.InstanceVariableReadNode:
+		f.noMemberIvar(n, n.Name)
 		return f.genIvarRead(n)
 	case *parser.InstanceVariableWriteNode:
+		if f.owner == nil || !f.c.isData(f.owner) { // a Data's raises FrozenError, whatever the name
+			f.noMemberIvar(n, n.Name)
+		}
 		return f.genIvarWrite(n)
 	case *parser.InstanceVariableOperatorWriteNode:
+		f.noMemberIvar(n, n.Name)
 		iv := f.ivar(n, n.Name, nil)
 		code := f.ivarCode(iv)
 		cur := expr{x: code, typ: iv.Type}
@@ -282,6 +288,7 @@ func (f *fctx) genIvarExpr(n parser.Node) expr {
 		f.noteLoopWrite(ivarNarrowKey(n.Name), val.typ)
 		f.unnarrow(ivarNarrowKey(n.Name))
 		f.joinIvar(iv, val, nil) // the stored value is the operator's result, never a literal
+		val = f.checkFrozen(val)
 		f.assignTo(code, f.coerceSiteX("ivar "+iv.Name, n, val, iv.Type))
 		f.markIvar(iv)
 		if isOpt(iv.Type) && !isAny(stripOpt(iv.Type)) && !isOpt(val.typ) && !isNil(val.typ) && !isAny(val.typ) {
@@ -781,6 +788,9 @@ func (f *fctx) annotatedIvarValue(n parser.Node, val expr, ann Type) (expr, Type
 			f.nilErrorf(n, "possibly-nil %s where %s is expected; check it first (`if x`, `x ||= ...`, `return unless x`)", val.typ, ann)
 		}
 		val = expr{x: goCall("rbMust", "", xOf(val), strLit(ann.String())), typ: ann} // nil raises, as sorbet-runtime's T.let does (decision 172)
+	}
+	if isAny(ann) && !isAny(val.typ) && !isNil(val.typ) && !isVoid(val.typ) { // `@s = "x" #: untyped`: a String in the any, not Go's string
+		val = withNode(f.coerceX(n, val, ann), ann)
 	}
 	if o, ok := ann.(TOpt); ok && !isOpt(val.typ) && !isNil(val.typ) && !isAny(val.typ) {
 		val.typ = o.Elem // a T into a T? ivar: coerce wraps it

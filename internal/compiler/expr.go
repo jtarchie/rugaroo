@@ -177,8 +177,8 @@ func goX(e expr) ast.Expr {
 // endsCall reports e's Go is a call, so it can stand as a statement.
 func endsCall(e expr) bool {
 	var ok bool
-	switch goX(e).(type) {
-	case *ast.CallExpr, *ast.TypeAssertExpr, *ast.ParenExpr: // an assertion stands alone only where e.assert does not say so
+	switch ast.Unparen(goX(e)).(type) { // `(a + b)` is a value, not a call: Integer's `1.5 + x` as Go arithmetic (decision 629)
+	case *ast.CallExpr, *ast.TypeAssertExpr: // an assertion stands alone only where e.assert does not say so
 		ok = true
 	}
 	return ok
@@ -206,8 +206,8 @@ func (f *fctx) genExpr(n parser.Node, expected Type) expr {
 		}
 	}
 	e := f.genExpr0(n, expected)
-	if f.c.strMut != nil || len(f.c.strSites) > 0 || f.lenient() {
-		e = f.strFreshWrap(n, e)
+	if f.c.strMut != nil || f.c.strLooseOn || f.lenient() {
+		e = f.looseHeld(n, f.strFreshWrap(n, e))
 	}
 	switch n.(type) {
 	case *parser.YieldNode, *parser.SuperNode, *parser.ForwardingSuperNode: // the block or the parent may reassign ivars
@@ -294,7 +294,7 @@ func (f *fctx) genExpr0(n parser.Node, expected Type) expr {
 // genLocalOpWrite is `s op= x`; `s += x` on a mutable local is a new *StrBuf, as MRI rebinds (§2.5 of decision 543).
 func (f *fctx) genLocalOpWrite(n *parser.LocalVariableOperatorWriteNode) expr {
 	fresh := f.c.strMut != nil && f.c.strMut.fresh[strKeyOf(f.f, n)]
-	if n.BinaryOperator == "+" && !fresh {
+	if _, loose := f.c.strSites[strKeyOf(f.f, n)]; n.BinaryOperator == "+" && !fresh && !loose {
 		if val, ok := f.plusAppend(n.Name, n.Depth, n.Location, []parser.Node{n.Value}); ok {
 			return f.assignLocal(n, n.Name, val, nil)
 		}

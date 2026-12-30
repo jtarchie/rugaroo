@@ -396,6 +396,9 @@ func valueClassSource(kind valueKind, full string, members []string, types []rbs
 	for i, m := range members {
 		fmt.Fprintf(&b, "    @%s = %s\n", m, vars[i])
 	}
+	if kind == valueData {
+		b.WriteString("    __freeze_data\n")
+	}
 	b.WriteString("  end\n")
 	fmt.Fprintf(&b, "  #: () -> Array[Symbol]\n  def self.members = [%s]\n", strings.Join(syms, ", "))
 	// a member's accessor wins over a same-named helper, as in MRI; generated code calls the always-emitted `__` twins
@@ -426,11 +429,11 @@ func valueClassSource(kind valueKind, full string, members []string, types []rbs
 	if len(insp) > 0 {
 		fields = " " + strings.Join(insp, ", ")
 	}
-	fmt.Fprintf(&b, "  #: () -> String\n  def __inspect = \"#<%s #{__class_name}%s>\"\n", kind, fields) // the class's own name: MRI does not call an overridden `name`
-	pub("inspect", "  #: () -> String\n  def inspect = __inspect\n")
-	pub("to_s", "  #: () -> String\n  def to_s = __inspect\n") // MRI's to_s is inspect's C function, not a call of the method
+	fmt.Fprintf(&b, "  #: () -> ::String\n  def __inspect = \"#<%s #{__class_name}%s>\"\n", kind, fields) // the class's own name: MRI does not call an overridden `name`
+	pub("inspect", "  #: () -> ::String\n  def inspect = __inspect\n")
+	pub("to_s", "  #: () -> ::String\n  def to_s = __inspect\n") // MRI's to_s is inspect's C function, not a call of the method
 	// pp's Struct/Data layout (decision 113): the kind and the values, in members order
-	fmt.Fprintf(&b, "  #: () -> String\n  def __pp_kind = %q\n", kind)
+	fmt.Fprintf(&b, "  #: () -> ::String\n  def __pp_kind = %q\n", kind)
 	fmt.Fprintf(&b, "  #: () -> Array[untyped]\n  def __pp_values = [%s]\n", strings.Join(reads, ", "))
 	b.WriteString("  #: () -> Array[Symbol]\n  def __pp_members = __members\n")
 	// MRI's deconstruct_keys: every member for nil, {} for more keys than members, else the requested keys up to the first non-member (decision 143)

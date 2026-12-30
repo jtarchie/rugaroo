@@ -20,7 +20,14 @@ func (o *options) settleBoot(ctx context.Context) error {
 		return nil
 	}
 	tick := phaseTimer(loadEnv().Timing)
-	us, err := o.boot.FindUnstable(ctx, func(a, b string) []string { return unstableDefs(ctx, a, b) })
+	gems := make([]string, len(o.gemDirs))
+	for i, d := range o.gemDirs {
+		gems[i] = realPath(d)
+	}
+	gem := func(path string) bool {
+		return slices.ContainsFunc(gems, func(d string) bool { return within(d, realPath(path)) })
+	}
+	us, err := o.boot.FindUnstable(ctx, func(a, b string) []string { return unstableDefs(ctx, a, b) }, gem)
 	if err != nil {
 		return fmt.Errorf("boot: %w", err)
 	}
@@ -45,7 +52,7 @@ func (o *options) unmaskBoot() {
 }
 
 func maskedBoot(ctx context.Context, m *boot.Manifest, us []boot.Unstable) *boot.Manifest {
-	return m.Mask(us, func(src string, names []string) string { return dropDefs(ctx, src, names) })
+	return m.Mask(us, func(src string, drop []boot.Unstable) string { return dropDefs(ctx, src, drop) })
 }
 
 // evalDefs are an eval's source and the defs in it, outermost only; nil when it does not parse.
@@ -102,22 +109,61 @@ func unstableDefs(ctx context.Context, a, b string) []string {
 }
 
 // unstableEvalText is what the body dropDefs writes says, and how noteUnsetEval finds it.
-const unstableEvalText = " was evaluated from a String that Ruby makes anew each run"
+const unstableEvalText = " was evaluated from a String that holds a value the program must have at start"
 
-// dropDefs is src with the named defs raising instead of what they held.
-func dropDefs(ctx context.Context, src string, names []string) string {
+// dropDefs is src with the defs drop names raising instead of what they held.
+func dropDefs(ctx context.Context, src string, drop []boot.Unstable) string {
+	of := map[string][]boot.EnvRead{}
+	for _, u := range drop {
+		of[u.Name] = u.Env
+	}
 	f, defs := evalDefs(ctx, src)
-	if f == nil || slices.Contains(names, "") {
+	if _, outside := of[""]; f == nil || outside {
 		return boot.UnstableLit("")
 	}
-	return defBodies(f, defs, func(d *parser.DefNode) bool { return slices.Contains(names, d.Name) }, func(d *parser.DefNode) string {
-		return unstableRaise(d.Name + unstableEvalText)
+	return defBodies(f, defs, func(d *parser.DefNode) bool { _, ok := of[d.Name]; return ok }, func(d *parser.DefNode) string {
+		return unstableRaise(d.Name+unstableEvalText, of[d.Name])
 	})
 }
 
 // unstableRaise is Ruby that raises where a value boot could not keep would have been read.
-func unstableRaise(what string) string {
-	return "raise(::NotImplementedError, " + rubyQuote("rugaroo: "+what+" (a random value, the time or a process id), so it is not compiled in (decision 626)") + ")"
+func unstableRaise(what string, env []boot.EnvRead) string {
+	return "raise(::NotImplementedError, " + rubyQuote("rugaroo: "+what+" ("+unstableOf(env, false)+"), so it is not compiled in (decision "+unstableDecision(env)+")") + ")"
+}
+
+// unstableOf says what a value is made from: the environment variables boot knows of, by name only, else what it may be.
+func unstableOf(env []boot.EnvRead, lines bool) string {
+	if len(env) == 0 {
+		return "a random value, the time, a process id, the host's name or an environment variable"
+	}
+	var out []string
+	for _, e := range env {
+		t := e.String()
+		if lines {
+			t += ", read at " + e.Loc.String()
+		}
+		if !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	return strings.Join(out, " and ")
+}
+
+func unstableDecision(env []boot.EnvRead) string {
+	if len(env) == 0 {
+		return "626"
+	}
+	return "628"
+}
+
+// bootEnvOf are the variables Mask says e's local name comes from.
+func bootEnvOf(e boot.MethodInfo, name string) []boot.EnvRead {
+	for _, u := range e.EnvCaptures {
+		if u.Name == name {
+			return u.Env
+		}
+	}
+	return nil
 }
 
 func hasUnstable(e boot.MethodInfo) bool {
@@ -189,19 +235,46 @@ func ownUnstableCells(entries []boot.MethodInfo, written map[int]bool) []boot.Me
 // neverStored notes a method whose unstable local no call of the program can fill: it raises, unless a class method
 // that sets it at run time answers first (Sinatra's `set :session_secret, SecureRandom.hex(64)`; decision 605).
 func (c *Compiler) neverStored(site *dmSite, e boot.MethodInfo, local string) {
-	c.noteUnset(srcPos{site.file, site.file.line(site.call.Location.StartOffset)}, e.Owner, e.Name, e.Singleton, "its local "+local)
+	c.noteUnset(srcPos{site.file, site.file.line(site.call.Location.StartOffset)}, e.Owner, e.Name, e.Singleton, "its local "+local, bootEnvOf(e, local))
 }
 
-func (c *Compiler) noteUnset(at srcPos, owner, name string, singleton bool, what string) {
+func unsetKey(owner, name string, singleton bool) string {
+	if singleton {
+		return owner + "." + name
+	}
+	return owner + "#" + name
+}
+
+func (c *Compiler) noteUnset(at srcPos, owner, name string, singleton bool, what string, env []boot.EnvRead) {
 	if c.dmUnset == nil {
 		c.dmUnset = map[string]string{}
 	}
-	sep := "#"
-	if singleton {
-		sep = "."
+	k := unsetKey(owner, name, singleton)
+	if len(env) > 0 {
+		c.dmUnset[k] = fmt.Sprintf("%s: %s reads a value made from %s (%s), which rugaroo cannot compute at start here: calling it raises NotImplementedError (decision 628)",
+			at, k, unstableOf(env, true), what)
+		return
 	}
-	c.dmUnset[owner+sep+name] = fmt.Sprintf("%s: %s%s%s reads a value Ruby makes anew each run (%s: random, the time or a process id), which rugaroo cannot compute at start here: calling it raises NotImplementedError (decision 626)",
-		at, owner, sep, name, what)
+	c.dmUnset[k] = fmt.Sprintf("%s: %s reads a value Ruby makes anew each run (%s: random, the time, a process id, the host's name or an environment variable), which rugaroo cannot compute at start here: calling it raises NotImplementedError (decision 626)",
+		at, k, what)
+}
+
+// noteKept notes a method that keeps boot's value of a local its line may have made from the environment: neither boot
+// had it otherwise, and no call can fill it.
+func (c *Compiler) noteKept(site *dmSite, e boot.MethodInfo) {
+	for _, u := range e.EnvCaptures {
+		if !u.Soft || e.Block == "" || !slices.ContainsFunc(dmUses(site.block), func(d dmUse) bool { return d.name == u.Name }) {
+			continue
+		}
+		if c.dmUnset == nil {
+			c.dmUnset = map[string]string{}
+		}
+		k := unsetKey(e.Owner, e.Name, e.Singleton)
+		if c.dmUnset[k] == "" {
+			c.dmUnset[k] = fmt.Sprintf("%s: %s may be made from %s: it stays as on the build machine (decision 628)",
+				srcPos{site.file, site.file.line(site.call.Location.StartOffset)}, k, unstableOf(u.Env, true))
+		}
+	}
 }
 
 // noteUnsetEval is neverStored for the defs Mask emptied in an eval's source.
@@ -211,7 +284,13 @@ func (c *Compiler) noteUnsetEval(at srcPos, e boot.EvalInfo, sf *File) {
 	}
 	anyNode(sf.Root, func(n parser.Node) bool {
 		if d, ok := n.(*parser.DefNode); ok && d.Body != nil && strings.Contains(sf.text(d.Body.GetLocation()), unstableEvalText) {
-			c.noteUnset(at, e.Self, d.Name, d.Receiver != nil || e.Kind == "instance_eval", "part of the String it is evaluated from")
+			var env []boot.EnvRead
+			for _, u := range e.Unstable {
+				if u.Name == d.Name {
+					env = u.Env
+				}
+			}
+			c.noteUnset(at, e.Self, d.Name, d.Receiver != nil || e.Kind == "instance_eval", "part of the String it is evaluated from", env)
 		}
 		return false
 	})
@@ -219,7 +298,15 @@ func (c *Compiler) noteUnsetEval(at srcPos, e boot.EvalInfo, sf *File) {
 
 // warnUnset warns of the methods neverStored noted that no slot answers. It is the user's to know even of a gem: the
 // program compiles and then raises.
-func (c *Compiler) warnUnset() {
+func (c *Compiler) warnUnset(us []boot.Unstable) {
+	for _, u := range us {
+		switch u.Kind {
+		case boot.UnstableFixed:
+			c.addWarning(nil, fmt.Sprintf("%s: the gems do not load with another value of %s: what they make of it as they load may stay as on the build machine (decision 628)", u.Env[0].Loc, u.Env[0]))
+		case boot.UnstableClass:
+			c.addWarning(nil, u.Name+": which class it names depends on the environment, and stays as on the build machine (decision 628)")
+		}
+	}
 	for _, k := range slices.Sorted(keysOf(c.dmUnset)) {
 		c.addWarning(nil, c.dmUnset[k])
 	}
@@ -341,7 +428,7 @@ func (c *Compiler) noteUnstableConsts(m *boot.Manifest) {
 		return
 	}
 	for _, e := range m.Evals {
-		if _, ok := unstableConst(e); !ok {
+		if e.Unstable == nil {
 			continue
 		}
 		if f, ln := c.callerFile(e.Caller); f != nil {
@@ -376,7 +463,67 @@ func (c *Compiler) refuseUnstableConst(f *File, ln int, e boot.EvalInfo, name st
 			}
 			return false
 		}) {
-			c.errorAt(srcPos{f, ln}, "const_set of %s::%s: its value differs each time the gem loads (a random value, the time or a process id), so it cannot be compiled in; assign it as `%s = ...` (decision 626)", e.Self, name, name)
+			c.errorAt(srcPos{f, ln}, "const_set of %s::%s: its value is made as the gem loads (%s), so it cannot be compiled in; assign it as `%s = ...` (decision %s)", e.Self, name, unstableOf(e.Unstable[0].Env, true), name, unstableDecision(e.Unstable[0].Env))
 		}
+	}
+}
+
+// readsEnv reports a condition that names ENV, or one boot found the environment to decide: the program evaluates it
+// (decision 628).
+func (c *Compiler) readsEnv(f *File, n parser.Node) bool {
+	var pred parser.Node
+	switch n := n.(type) {
+	case *parser.IfNode:
+		pred = n.Predicate
+	case *parser.UnlessNode:
+		pred = n.Predicate
+	case *parser.CaseNode:
+		pred = n.Predicate
+	}
+	if !c.gemFile(f) || c.bootBranches == nil {
+		return false
+	}
+	return c.bootBranches[f.branchKey(n.GetLocation().StartOffset)].Env || pred != nil && anyNode(pred, func(x parser.Node) bool { return isTopConstNamed(x, "ENV") })
+}
+
+// runsByEnv reports a load-time if or unless the program decides by its own environment. One that declares or loads code
+// cannot be: the closed world has one answer, boot's.
+func (c *Compiler) runsByEnv(f *File, n parser.Node, scope []*Class) bool {
+	if !c.readsEnv(f, n) || declares(n) || anyNode(n, func(x parser.Node) bool {
+		call, ok := x.(*parser.CallNode)
+		return ok && loadsCode[call.Name]
+	}) {
+		return false
+	}
+	var pred parser.Node
+	switch n := n.(type) {
+	case *parser.IfNode:
+		pred = n.Predicate
+	case *parser.UnlessNode:
+		pred = n.Predicate
+	}
+	_, folds := c.foldCond(f, pred, scope)
+	return !folds
+}
+
+// topBranch is takenBranch at a file's top level, but for a branch the program decides by its environment.
+func (c *Compiler) topBranch(f *File, n parser.Node) ([]parser.Node, bool) {
+	if c.runsByEnv(f, n, nil) {
+		return nil, false
+	}
+	return c.takenBranch(f, n, nil)
+}
+
+// loadsCode are calls that bring files or methods into the program, beside classBodyDecls.
+var loadsCode = map[string]bool{
+	"require": true, "require_relative": true, "load": true, "autoload": true, "eval": true, "class_eval": true, "module_eval": true,
+	"instance_eval": true, "define_method": true, "define_singleton_method": true, "const_set": true, "include": true, "extend": true, "prepend": true,
+}
+
+// warnEnvBranch says that a branch the environment decides was compiled as the build machine's.
+func (c *Compiler) warnEnvBranch(f *File, n parser.Node) {
+	if c.readsEnv(f, n) {
+		c.addWarning(nil, fmt.Sprintf("%s: this condition reads the environment as the gem loads, and what it guards declares or loads code: compiled as on the build machine (decision 628)",
+			srcPos{f, f.line(n.GetLocation().StartOffset)}))
 	}
 }

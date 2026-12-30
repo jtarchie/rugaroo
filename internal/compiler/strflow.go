@@ -123,6 +123,9 @@ type strFlow struct {
 	threadAt []sfAt         // every block that may run on another thread: a mutable ivar is reachable from any of them
 	reflect  []sfReflect    // instance_variable_get/set calls, which read or write an ivar by name
 	attrs    []*sfDef       // attr_reader/attr_writer/attr_accessor's defs, walked before the program
+	loose    bool           // the fallback's walk (decision 619): it follows the operator writes looseWrite lists
+	toS      []looseToS     // `x.to_s` calls, for keepToS
+	tally    []sfTally      // `xs.tally` calls, for checkTally
 	seedOf   map[int]strKey // a seed's place -> the first seed keyed to it, which seedName names
 	code     string         // the fail-closed code of the refusal check is about to raise, for the check mode's report
 
@@ -163,6 +166,7 @@ func (c *Compiler) strFlowRun(seeds, loose []strKey) {
 	s := &strFlow{c: c, defs: map[string][]*sfDef{}, byNode: map[*parser.DefNode]*sfDef{}, seedAt: map[strKey][]int{},
 		dyn: map[string]sfAt{}, threads: map[int]parser.Node{}, in: map[int][]int{}, parent: map[int]int{}, supers: map[string]string{}, includes: map[string][]string{},
 		ivars: map[string]int{}, writes: map[strKey]int{}, synth: map[*parser.CallNode]bool{},
+		loose: len(loose) > 0,
 		typed: c.inferDone && c.infer != nil, retry: !c.inferDone || c.infer == nil}
 	s.places = append(s.places, sfPlace{}) // id 0 is no place
 	var files []*File
@@ -588,6 +592,11 @@ func sfIsFresh(n parser.Node) bool {
 
 // eval is the places n's value may be: one arm per syntax node the analysis follows, any other's value is opaque.
 func (s *strFlow) eval(n parser.Node) []int {
+	if s.loose {
+		if out, ok := s.looseWrite(n); ok {
+			return out
+		}
+	}
 	switch n := n.(type) {
 	case nil, *parser.NilNode, *parser.IntegerNode, *parser.FloatNode, *parser.SymbolNode, *parser.TrueNode, *parser.FalseNode:
 		return nil // never a String
@@ -1182,6 +1191,7 @@ func (s *strFlow) call(n *parser.CallNode) []int {
 	}
 	s.noteReflect(n, c.raw)
 	out := s.callValue(c)
+	s.noteToS(c.n, c.recv, out)
 	if !deferred {
 		return out
 	}
@@ -1912,7 +1922,7 @@ func sfThreadConst(n parser.Node) bool {
 // (decision 619). A String another thread may reach stays an error, as an append to it would race.
 func (s *strFlow) looseSites(seeds []strKey) {
 	m, why := s.closure(seeds)
-	lost := false
+	lost := s.c.env.StrbufLoose || slices.ContainsFunc(seeds, func(k strKey) bool { return !s.madeHere(k) })
 	for _, p := range slices.Sorted(maps.Keys(m)) {
 		pl := s.places[p]
 		if _, ok := s.threads[p]; ok && pl.kind == sfLocal {
@@ -1933,6 +1943,8 @@ func (s *strFlow) looseSites(seeds []strKey) {
 		}
 		lost = lost || pl.kind == sfOpaque || pl.kind == sfFresh && ok && !freshSite(call) // a `strip` may also be a user's method that hands out what it keeps
 	}
+	s.checkTally(m)
+	s.keepToS(m, lost)
 	if !lost {
 		return
 	}
@@ -1941,6 +1953,17 @@ func (s *strFlow) looseSites(seeds []strKey) {
 			s.c.strSites[strKeyOf(pl.file, pl.node)] = pl.frozen
 		}
 	}
+}
+
+// madeHere: the walk follows k's Strings to a place that makes one. `h[:a] << x` on a Hash.new(+"") has none.
+func (s *strFlow) madeHere(k strKey) bool {
+	m, _ := s.closure([]strKey{k})
+	for p := range m {
+		if s.places[p].kind == sfFresh {
+			return true
+		}
+	}
+	return len(m) == 0
 }
 
 // solve closes the seeds' alias class over the edges both ways (every origin is in the class, §2.4) and checks each place in it.

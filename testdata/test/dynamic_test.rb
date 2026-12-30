@@ -3899,3 +3899,78 @@ module DynamicTests
     end
   end
 end
+
+# respond_to? answers as MRI for every receiver and name (#308, decision 627).
+module DynamicTests
+  class RespondOwn
+    def each = 1
+    attr_accessor :acc
+    def respond_to_missing?(name, all) = name == :ghost || (all && name == :hidden) || super
+
+    def method_missing(name, *args) = name == :ghost ? 1 : super
+
+    protected def guarded = 3
+
+    private
+
+    def secret = 2
+  end
+
+  class RespondOverride
+    def respond_to?(name, all = false) = name == :magic || super
+  end
+
+  class RespondUndef
+    undef_method :tap
+  end
+
+  RespondStruct = Struct.new(:each)
+  RespondData = Data.define(:each)
+
+  class RespondTest < Minitest::Test
+    def respond_list(values, name) = values.map { |v| v.respond_to?(name) ? 1 : 0 }.join
+
+    def respond_values
+      one = RespondOwn.new
+      def one.single = 4
+      [[1], { a: 1 }, 1..2, "s", :s, 1, 1.5, nil, true, one, RespondOwn, RespondStruct.new(1), RespondData.new(each: 1), ->(x) { x }, 3r]
+    end
+
+    def test_untyped_receivers
+      vals = respond_values
+      assert_equal "111000000101100", respond_list(vals, :each)
+      assert_equal "100000000000000", respond_list(vals, :push)
+      assert_equal "000000000100000", respond_list(vals, :ghost)
+      assert_equal "000000000000000", respond_list(vals, :secret)
+      assert_equal "000000000000000", respond_list(vals, :guarded)
+      assert_equal "000000000100000", respond_list(vals, :single)
+      assert_equal "000000000100000", respond_list(vals, :acc=)
+      assert_equal "000000000000100", respond_list(vals, :with)
+      assert_equal "000000000000010", respond_list(vals, :call)
+      assert_equal "111111111111111", respond_list(vals, :instance_variable_get)
+      assert_equal "111111111111111", respond_list(vals, :is_a?)
+      assert_equal "000000000000000", respond_list(vals, :puts)
+      assert_equal "000000000000000", respond_list(vals, :nope)
+    end
+
+    def test_include_all
+      all = respond_values.map { |v| [v.respond_to?(:puts, true), v.respond_to?(:secret, true), v.respond_to?(:hidden, true)] }
+      assert_equal [[true, true, true]], all.values_at(9)
+      assert_equal [true, false, false], all.first
+    end
+
+    def test_overrides
+      vals = [RespondOverride.new, RespondUndef.new, 1, :s]
+      assert_equal "1000", respond_list(vals, :magic)
+      assert_equal "1011", respond_list(vals, :tap)
+      refute_respond_to RespondUndef.new, :tap
+      assert_respond_to RespondOverride.new, :magic
+    end
+
+    def test_in_a_lambda
+      list = ->(x) { x.respond_to?(:each) }
+      assert_equal [true, false, true], [[1], 2, 1..2].map(&list)
+      assert_equal [[1]], [[1], 2].select(&list)
+    end
+  end
+end

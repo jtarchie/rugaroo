@@ -89,6 +89,7 @@ linters:
             - "github.com/rugaroo-ruby/rugaroo/internal/compiler"
             - "github.com/rugaroo-ruby/rugaroo/internal/layout"
             - "github.com/rugaroo-ruby/rugaroo/internal/boot" # cost_test.go, rugaroo_test.go: the suite's Gemfile (decision 481)
+            - "github.com/rugaroo-ruby/go-ruby-prism/parser" # stripped_test.go: where the annotations are (decision 629)
             - "golang.org/x/tools/txtar" # rugaroo_test.go: testdata/errors archives
         # cmd/rugaroo is the process boundary: flags in, exit code out.
         # depguard matches `allow` entries by prefix, so allowing the root

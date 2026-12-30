@@ -11,7 +11,7 @@ import (
 )
 
 // A method annotated `-> void` or `-> nil` that some definition answers a value from, and whose result the program reads
-// (decision 631), returns what its bodies return, as one with no annotation does: Ruby does, and a nil in its place would
+// (decision 630), returns what its bodies return, as one with no annotation does: Ruby does, and a nil in its place would
 // say nothing. One whose result nothing reads keeps its annotation and its Go.
 
 // opensVoid reports a def of the program's whose void or nil return is typed from its bodies instead.

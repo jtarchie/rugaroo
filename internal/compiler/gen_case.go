@@ -23,7 +23,7 @@ func (f *fctx) genCase(n *parser.CaseNode, t tail) {
 			switch c := cond.(type) {
 			case *parser.NilNode:
 			case *parser.ConstantReadNode, *parser.ConstantPathNode:
-				if cls := f.classRef(c); cls == nil || slices.Contains([]string{"TrueClass", "FalseClass", "NilClass", "Proc"}, cls.RubyName) {
+				if cls := f.classRef(c); cls == nil || ownEqq(cls) != nil || slices.Contains([]string{"TrueClass", "FalseClass", "NilClass", "Proc"}, cls.RubyName) {
 					typeSwitch = false
 				}
 			default:
@@ -54,7 +54,7 @@ func (f *fctx) genCase(n *parser.CaseNode, t tail) {
 			subjNode = lv // a local's own reads: each test narrows it for its arm (`when Array` then o.partition)
 			f.discardStmt(goIdentOr(tmp))
 		}
-		isCls := func(c parser.Node) bool { return f.classRef(c) != nil }
+		isCls := func(c parser.Node) bool { k := f.classRef(c); return k != nil && ownEqq(k) == nil }
 		f.genStmt(caseAsMatchIf(n, subjNode, !isClass(st, "String"), isCls, f.whenRegexp), t)
 		return
 	}
@@ -287,7 +287,11 @@ func (f *fctx) caseEqq(cond parser.Node, subj expr) ast.Expr {
 		eqq := f.caseEqq(&exprNode{Node: sp, e: expr{x: goExpr(x), typ: at.Args[0]}}, subj)
 		return methodCall(id("slices"), "ContainsFunc", selX(list, "s"), lineLit("("+x+" "+f.c.goType(at.Args[0])+") bool", retX(eqq)))
 	}
+	arg := []parser.Node{&exprNode{Node: cond, e: subj}}
 	if cls := f.classRef(cond); cls != nil {
+		if ownEqq(cls) != nil { // `def self.===(x)`: the program's own test (decision 627)
+			return f.truthy(cond, f.genMethodCall(cond, f.genExpr(cond, nil), "===", arg, nil))
+		}
 		// not isACheck: its discard of a folded subject would land in the previous arm's body
 		return f.isA(cond, subj, cls)
 	}
@@ -298,23 +302,77 @@ func (f *fctx) caseEqq(cond parser.Node, subj expr) ast.Expr {
 		return leaf("false")
 	}
 	condT := f.probeType(cond, subj.typ)
+	if fn, ok := condT.(TFunc); ok && fn.Proc { // `when ->(x) { ... }`: Proc#=== runs it, and any truthy answer matches (decision 627)
+		return f.truthy(cond, f.genMethodCall(cond, f.genExpr(cond, nil), "===", arg, nil))
+	}
 	c := classOf(stripOpt(condT))
+	if isNil(condT) && f.condEquals(f.c.classes["NilClass"], subj.typ) { // nil === x is x.nil?, whatever x's own == says
+		if test, ok := f.markerIsAX(subj, f.c.classes["NilClass"]); ok {
+			return test
+		}
+	}
 	if !isAny(condT) && (c == nil || c.lookup("===") == nil) {
+		if f.condEquals(c, subj.typ) {
+			return f.truthy(cond, f.genMethodCall(cond, f.genExpr(cond, nil), "==", arg, nil))
+		}
 		return callOf(leaf("bool"), f.genMethodCall(cond, subj, "==", []parser.Node{cond}, nil).x)
 	}
 	e := f.genExpr(cond, nil)
-	arg := []parser.Node{&exprNode{e: subj}}
 	if isAny(condT) || isOpt(condT) {
 		e = withNode(f.coerceX(cond, e, TAny{}), TAny{})
 		return callOf(ast.NewIdent("rbTruthy"), f.genDynCall(cond, e, "===", arg).x)
 	}
-	return callOf(leaf("bool"), f.genMethodCall(cond, e, "===", arg, nil).x)
+	return f.truthy(cond, f.genMethodCall(cond, e, "===", arg, nil)) // a program's own === may answer any value
+}
+
+// ownEqq is the `===` a program's class or module defines on itself, which then decides `when K`, not is_a?.
+func ownEqq(cls *Class) *entry {
+	if cls.meta == nil {
+		return nil
+	}
+	if e := cls.meta.lookup("==="); e != nil && !e.M.File.isPrelude() {
+		return e
+	}
+	return nil
+}
+
+// ownEquals reports a class whose `==` the program wrote.
+func ownEquals(cls *Class) bool {
+	if cls == nil {
+		return false
+	}
+	e := cls.lookup("==")
+	return e != nil && e.M.File != nil && !e.M.File.isPrelude()
+}
+
+// condEquals: `when cond` without a === of its own is Object#===, `cond == subj`. Which side answers shows only when a
+// program's `==` is involved, so only then is the condition the receiver. A number asks the other side, as MRI's
+// Integer#== does, and so does a String, Array or Hash of an object that converts to one.
+func (f *fctx) condEquals(c *Class, subj Type) bool {
+	if c == nil {
+		return false
+	}
+	if ownEquals(c) {
+		return true
+	}
+	if numLevel(c) >= 0 {
+		return false
+	}
+	conv := map[string]string{"String": "to_str", "Array": "to_ary", "Hash": "to_hash"}[c.RubyName]
+	asks := func(k *Class) bool { return ownEquals(k) && (conv == "" || k.lookup(conv) == nil) }
+	if isAny(subj) {
+		return slices.ContainsFunc(f.c.classList, func(k *Class) bool { return !k.universal && k.metaOf == nil && asks(k) })
+	}
+	if u, ok := stripOpt(subj).(TUnion); ok {
+		return slices.ContainsFunc(u.Members, func(m Type) bool { return asks(classOf(m)) })
+	}
+	return asks(classOf(stripOpt(subj)))
 }
 
 // narrowArm narrows a case's subject in its arm. Where it may be a mutable String, a gem keeps it untyped, so an append
-// in the arm reaches it, and user code reads its text (decision 618).
+// in the arm reaches it, and other user code reads its text (decision 618).
 func (f *fctx) narrowArm(nw narrowInfo, shared bool) {
-	if shared && f.lenient() {
+	if shared && (f.lenient() || f.looseOn()) { // user code may keep it too (decision 619)
 		return
 	}
 	if shared {

@@ -534,8 +534,14 @@ func (f *fctx) universalCall(n parser.Node, recv expr, name string, args []parse
 	}
 	switch name {
 	case "to_s":
+		if f.c.keepsToS(f.f, n) {
+			return expr{x: goCall("rbToSKept", "", f.coerceX(n, recv, TAny{})), typ: TAny{}}
+		}
 		return expr{x: goCall("rbToS", "", xOf(recv)), typ: f.c.universalType(name, 0)}
 	case "inspect":
+		if f.c.keepsToS(f.f, n) {
+			return expr{x: goCall("rbInspectKept", "", f.coerceX(n, recv, TAny{})), typ: TAny{}}
+		}
 		return expr{x: goCall("rbInspect", "", xOf(recv)), typ: f.c.universalType(name, 0)}
 	case "to_json":
 		return expr{x: goCall("rbToJson", "", append([]ast.Expr{xOf(recv)}, f.jsonArgs(args)...)...), typ: f.cls("String")}
@@ -635,21 +641,29 @@ var notImplemented = map[string]bool{"fork": true}
 // rubyPrivate names methods Ruby makes private whoever defines them.
 var rubyPrivate = map[string]bool{"initialize": true, "respond_to_missing?": true, "initialize_copy": true}
 
+// literalIncludeAll is respond_to?'s second argument as a true or false node; not ok for one only the run knows.
+func literalIncludeAll(args []parser.Node) (parser.Node, bool) {
+	if len(args) > 1 {
+		switch args[1].(type) {
+		case *parser.TrueNode:
+			return args[1], true
+		case *parser.FalseNode, *parser.NilNode:
+		default:
+			return nil, false
+		}
+	}
+	return &parser.FalseNode{}, true
+}
+
 // genRespondTo decides `recv.respond_to?(:name, include_all)` for a typed
 // receiver, a literal name and a literal include_all: true for a public
 // method (any method with include_all), else respond_to_missing?, else
 // false. Returns false when the answer depends on the runtime class.
 func (f *fctx) genRespondTo(n parser.Node, recv expr, args []parser.Node) (expr, bool) {
 	name := literalName(args[0])
-	var includeAll parser.Node = &parser.FalseNode{}
-	if len(args) > 1 {
-		switch args[1].(type) {
-		case *parser.TrueNode:
-			includeAll = args[1]
-		case *parser.FalseNode, *parser.NilNode:
-		default:
-			return expr{}, false
-		}
+	includeAll, literal := literalIncludeAll(args)
+	if !literal {
+		return expr{}, false
 	}
 	_, priv := includeAll.(*parser.TrueNode)
 	var cls *Class
@@ -667,6 +681,9 @@ func (f *fctx) genRespondTo(n parser.Node, recv expr, args []parser.Node) (expr,
 	if name == "" || cls == nil {
 		return expr{}, false
 	}
+	if cls.descendantDefines("respond_to?", true) { // a subclass answers for itself
+		return expr{}, false
+	}
 	if cls.RubyName == "String" && stringMutators[name] { // MRI's in-place methods, which rugaroo compiles as rebinding (decisions 172, 382): answered, so prism's polyfill (`String.include(Module.new { def append_as_bytes ... })` unless `"".respond_to?(:append_as_bytes)`) stays out
 		f.discard(recv)
 		return expr{x: goCall("Boolean", "", leaf("true")), typ: f.cls("Boolean")}, true
@@ -675,7 +692,11 @@ func (f *fctx) genRespondTo(n parser.Node, recv expr, args []parser.Node) (expr,
 		f.discard(recv) // MRI's rb_f_notimplement: defined, raises NotImplementedError, and respond_to? is false
 		return expr{x: goCall("Boolean", "", leaf("false")), typ: f.cls("Boolean")}, true
 	}
-	if e := cls.lookup(name); e != nil && (priv || !e.M.Private && !rubyPrivate[name] || kernelModuleFunction(e.M, recv.typ)) {
+	if e := cls.lookup(name); e != nil && (priv || !e.M.Private && !e.M.Protected && !rubyPrivate[name] || kernelModuleFunction(e.M, recv.typ)) {
+		f.discard(recv)
+		return expr{x: goCall("Boolean", "", leaf("true")), typ: f.cls("Boolean")}, true
+	}
+	if f.c.respondsBeyond(cls, name, priv, f.lenient()) && !cls.IsModule && !cls.descendantLacks(f.c, name) {
 		f.discard(recv)
 		return expr{x: goCall("Boolean", "", leaf("true")), typ: f.cls("Boolean")}, true
 	}
@@ -1220,13 +1241,42 @@ func (f *fctx) noteDynAll() {
 	}
 }
 
-// universalNames answer respond_to? for every object.
-var universalNames = map[string]bool{"to_s": true, "inspect": true, "==": true, "!=": true, "!": true,
-	"nil?": true, "equal?": true, "class": true, "is_a?": true, "kind_of?": true, "respond_to?": true,
-	"send": true, "public_send": true, "hash": true, "then": true, "frozen?": true, "to_json": true}
-
-// genDynRespondTo answers respond_to? when the static type cannot.
+// genDynRespondTo answers respond_to? when the static type cannot: a class that overrides respond_to? is asked, any
+// other answers from the tables.
 func (f *fctx) genDynRespondTo(n parser.Node, recv expr, args []parser.Node) expr {
+	overrides := slices.ContainsFunc(f.c.classList, func(k *Class) bool { m := k.Methods["respond_to?"]; return m != nil && !m.File.isPrelude() })
+	if t, ok := recv.typ.(TClass); !overrides || ok && !t.C.universal && !t.C.IsModule && !t.C.descendantDefines("respond_to?", true) {
+		return f.genRespondByTable(n, recv, args)
+	}
+	f.c.noteDyn("respond_to?")
+	v, name := f.newTmp(), f.newTmp()
+	f.varDecl(v, "any", f.coerce(n, recv, TAny{}))
+	f.varDecl(name, "any", f.coerce(args[0], f.genExpr(args[0], nil), TAny{}))
+	passed := []ast.Expr{goExpr(name)}
+	table := slices.Clone(args)
+	if literalName(args[0]) == "" {
+		table[0] = &exprNode{Node: args[0], e: expr{x: goExpr(name), typ: TAny{}}}
+	}
+	if len(args) > 1 {
+		all := f.newTmp()
+		f.varDecl(all, "any", f.coerce(args[1], f.genExpr(args[1], nil), TAny{}))
+		passed = append(passed, goExpr(all))
+		table[1] = &exprNode{Node: args[1], e: expr{x: goExpr(all), typ: TAny{}}}
+	}
+	own := ifThen(define(xs(id("r"), id("ok")), &ast.TypeAssertExpr{X: goExpr(v), Type: dynIface("DynRespondToQ")}), id("ok"),
+		retX(goCall("Boolean", "", goCall("rbTruthy", "", methodCall(id("r"), "DynRespondToQ", passed...)))))
+	answer := f.genRespondByTable(n, expr{x: goExpr(v), typ: TAny{}}, table)
+	return expr{x: callOf(blockLit("() Boolean", own, retX(xOf(answer)))), typ: f.cls("Boolean")}
+}
+
+// genRespondByTable is Object#respond_to? of a value whose class the run time knows.
+func (f *fctx) genRespondByTable(n parser.Node, recv expr, args []parser.Node) expr {
+	if lit := literalName(args[0]); f.c.objectAnswers(lit) && len(args) == 1 {
+		if lack, hidden := f.c.objectExceptions(lit); len(lack)+len(hidden) == 0 {
+			f.discard(recv)
+			return expr{x: goCall("Boolean", "", leaf("true")), typ: f.cls("Boolean")}
+		}
+	}
 	r := f.coerce(n, recv, TAny{})
 	includeAll := func() ast.Expr {
 		if len(args) < 2 {
@@ -1235,9 +1285,6 @@ func (f *fctx) genDynRespondTo(n parser.Node, recv expr, args []parser.Node) exp
 		return callOf(id("rbTruthy"), f.coerce(args[1], f.genExpr(args[1], nil), TAny{}))
 	}
 	if lit := literalName(args[0]); lit != "" {
-		if universalNames[lit] {
-			return expr{x: goCall("Boolean", "", leaf("true")), typ: f.cls("Boolean")}
-		}
 		f.c.noteRespond(lit)
 		return expr{x: goCall("rbResponds"+goMethodName(lit), "", r, includeAll()), typ: f.cls("Boolean")}
 	}

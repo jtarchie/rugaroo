@@ -461,7 +461,7 @@ func (f *fctx) classEqqAsIsA(n parser.Node) parser.Node {
 	if !ok || call.Name != "===" || call.Receiver == nil || len(callArgs(call)) != 1 || f.classRef(call.Receiver) == nil {
 		return n
 	}
-	if _, lv := callArgs(call)[0].(*parser.LocalVariableReadNode); !lv {
+	if _, lv := callArgs(call)[0].(*parser.LocalVariableReadNode); !lv || ownEqq(f.classRef(call.Receiver)) != nil {
 		return n
 	}
 	return &parser.CallNode{Location: call.Location, Receiver: callArgs(call)[0], Name: "is_a?",

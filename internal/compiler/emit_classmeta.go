@@ -465,7 +465,7 @@ func (c *Compiler) objFreeze() bool {
 
 // carriesFrozen reports whether cls is a root struct class holding the freeze flag (rootFields).
 func (c *Compiler) carriesFrozen(cls *Class) bool {
-	return c.objFreeze() && cls.isStruct() && !cls.universal && !cls.IsModule && !cls.byValue && !cls.hashBase &&
+	return (c.objFreeze() || cls == c.classes["Data"] && c.dataFreeze()) && cls.isStruct() && !cls.universal && !cls.IsModule && !cls.byValue && !cls.hashBase &&
 		(cls.Super == nil || cls.Super.universal) && len(cls.TypeParams) == 0
 }
 
@@ -473,7 +473,7 @@ func (c *Compiler) carriesFrozen(cls *Class) bool {
 // declares and every subclass gets by embedding it, or nil for anything else, which Kernel#freeze leaves as it is.
 func (c *Compiler) emitFrozenFlag() {
 	var body []ast.Stmt
-	if c.objFreeze() {
+	if c.objFreeze() || c.dataFreeze() {
 		v, ok := id("v"), id("ok")
 		body = append(body, ifThen(define(xs(v, ok), &ast.TypeAssertExpr{X: id("a"), Type: goExpr("interface{ _FrozenFlag() *bool }")}), ok, retX(methodCall(v, "_FrozenFlag"))))
 	}

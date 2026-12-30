@@ -1299,3 +1299,51 @@ module InferTests
     end
   end
 end
+
+# What running the suite without its annotations found (decision 629).
+module InferTests
+  class HashCells
+    def cell(h) = h[:a].to_s
+    def cells(rows) = rows.map { |h| cell(h) }.join("|")
+  end
+
+  class StrippedTest < Minitest::Test
+    # A union of Hashes of two value types where one of them is wanted: converted, not asserted.
+    def test_hashes_of_two_value_types
+      assert_equal "1|two", HashCells.new.cells([{ a: 1, b: "x" }, { a: "two" }])
+    end
+
+    # A mixed Array literal asked whether it is frozen keeps the flag.
+    def test_a_mixed_array_literal_freezes
+      a = [1, "x"]
+      refute_predicate [1, "x"], :frozen?
+      a.freeze
+      assert a.frozen?
+      assert_raises(FrozenError) { a << 2 }
+      b = [1, { k: "v" }]
+      assert_equal b, Ractor.make_shareable(b)
+      assert b.frozen?
+    end
+
+    # MRI's ArgumentError, not a conversion's TypeError, for an untyped value a core `<` cannot order.
+    def test_an_untyped_value_out_of_order
+      odd = [nil, "x", 3] #: Array[untyped]
+      ["comparison of Float with nil failed", "comparison of Float with String failed"].zip(odd) do |message, v|
+        e = assert_raises(ArgumentError) { 2.5 > v }
+        assert_equal message, e.message
+        e = assert_raises(ArgumentError) { 2 <= v }
+        assert_equal message.sub("Float", "Integer"), e.message
+      end
+      e = assert_raises(ArgumentError) { "a" < odd[2] }
+      assert_equal "comparison of String with 3 failed", e.message
+      assert_equal true, 2.5 < odd[2]
+    end
+
+    # What zip pairs is a nilable untyped value: a Float in one is not cut to an Integer.
+    def test_a_nilable_untyped_operand
+      floats = [3.5, 0.5] #: Array[untyped]
+      got = [3, 1].zip(floats).map { |n, v| [n >= v, n + v, n * v] }
+      assert_equal [[false, 6.5, 10.5], [true, 1.5, 0.5]], got
+    end
+  end
+end
