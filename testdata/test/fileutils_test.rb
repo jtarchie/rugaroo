@@ -2,6 +2,8 @@
 
 require "minitest/autorun"
 require "fileutils"
+require "open3"
+require "pathname"
 require "tmpdir"
 
 # The old open-with-truncate emptied the source when src and dst were the same file; refuse masks the tmpdir because assert_raises would trace it.
@@ -772,6 +774,130 @@ module FileUtilsTests
         end
         assert_equal ["Errno::ENOENT No such file or directory @ rb_check_realpath_internal - missing",
                       "Errno::ENOENT No such file or directory @ rb_file_s_lstat - missing"], msgs
+      end
+    end
+  end
+
+  # The working directory is getcwd's real path whatever $PWD says, and what follows it agrees (decision 94).
+  class WorkingDirectoryTest < Minitest::Test
+    # A directory with a/sub, b, f and other/link (to a/sub); the working directory and $PWD are put back after.
+    #: () { (String) -> void } -> void
+    def cwd_in
+      old = Dir.pwd
+      env = ENV.fetch("PWD", "")
+      d = File.realpath(Dir.mktmpdir)
+      FileUtils.mkdir_p(["#{d}/a/sub", "#{d}/b", "#{d}/other"])
+      File.write("#{d}/a/g", "x")
+      File.write("#{d}/f", "x")
+      File.symlink("#{d}/a/sub", "#{d}/other/link")
+      begin
+        yield d
+      ensure
+        Dir.chdir(old)
+        ENV["PWD"] = env
+        FileUtils.rm_rf(d)
+      end
+    end
+
+    # Each way to ask, under d.
+    #: (String) -> Array[String]
+    def cwd_all(d)
+      out = [Dir.pwd, Dir.getwd, FileUtils.pwd, Pathname.pwd.to_s, File.expand_path("."), File.absolute_path("."), File.realpath("."),
+             File.dirname(File.expand_path("x")), File.dirname(File.expand_path("x", "y/..")), Pathname.new(".").expand_path.to_s, Open3.capture2("/bin/pwd", "-P")[0].chomp]
+      out.map { |s| s.delete_prefix(d) }.uniq
+    end
+
+    #: (String, ^() -> String) -> String
+    def cwd_try(d, f)
+      f.call.sub(d, "D")
+    rescue SystemCallError => e
+      "#{e.class} #{e.message.sub(d, "D")}"
+    end
+
+    # A shell sets PWD to the name it went by, so `cd link && ./prog` starts with a symlink's name.
+    def test_symlink
+      cwd_in do |d|
+        Dir.chdir("#{d}/other/link")
+        assert_equal ["/a/sub"], cwd_all(d)
+        ENV["PWD"] = "#{d}/other/link"
+        assert_equal ["/a/sub"], cwd_all(d)
+        assert_equal ["/a/g", "/a/x", "/other/link"], [File.realpath("../g"), File.expand_path("../x"), ENV.fetch("PWD")].map { |s| s.delete_prefix(d) }
+      end
+    end
+
+    def test_chdir_forms
+      cwd_in do |d|
+        Dir.chdir("#{d}/a")
+        got = [] #: Array[Array[String]]
+        Dir.chdir("sub") do
+          got << cwd_all(d)
+          Dir.chdir("#{d}/b") { got << cwd_all(d) }
+          got << cwd_all(d)
+        end
+        got << cwd_all(d)
+        begin
+          Dir.chdir("#{d}/b") { raise "x" }
+        rescue RuntimeError
+          got << cwd_all(d)
+        end
+        Thread.new { Dir.chdir("#{d}/b") }.join
+        got << cwd_all(d)
+        assert_equal [["/a/sub"], ["/b"], ["/a/sub"], ["/a"], ["/a"], ["/b"]], got
+      end
+    end
+
+    def test_renamed
+      cwd_in do |d|
+        Dir.chdir("#{d}/b")
+        assert_equal ["/b"], cwd_all(d)
+        File.rename("#{d}/b", "#{d}/c")
+        assert_equal ["/c"], cwd_all(d)
+        Dir.mkdir("#{d}/b")
+        assert_equal ["/c"], cwd_all(d)
+      end
+    end
+
+    def test_deleted
+      cwd_in do |d|
+        ENV["PWD"] = "#{d}/b"
+        Dir.chdir("#{d}/b")
+        Dir.rmdir("#{d}/b")
+        gone = "Errno::ENOENT No such file or directory - getcwd"
+        ask = [-> { Dir.pwd }, -> { File.expand_path("x") }, -> { File.absolute_path("x") }, -> { File.realpath(".") }, -> { Pathname.pwd.to_s },
+               -> { Dir.chdir("/") { "moved" } }] #: Array[^() -> String]
+        assert_equal [gone] * 6, ask.map { |f| cwd_try(d, f) }
+        Dir.mkdir("#{d}/b") # another directory at the old name is not this one
+        assert_equal [gone] * 6, ask.map { |f| cwd_try(d, f) }
+        assert_equal ["/q", "/q/x"], [File.expand_path("/q"), File.expand_path("x", "/q")]
+      end
+    end
+
+    def test_realpath_resolves_links_before_dotdot
+      cwd_in do |d|
+        Dir.chdir("#{d}/other")
+        paths = ["link/..", "link/../g", "#{d}/other/link/../g", "../f/", "../f/..", "/", "", "nope"]
+        assert_equal ["D/a", "D/a/g", "D/a/g", "D/f", "D", "/", "Errno::ENOENT No such file or directory @ rb_check_realpath_internal - ",
+                      "Errno::ENOENT No such file or directory @ rb_check_realpath_internal - nope"], paths.map { |p| cwd_try(d, -> { File.realpath(p) }) }
+      end
+    end
+
+    # chdir: moves the child only and leaves its environment alone: os/exec would set PWD.
+    def test_child_chdir
+      cwd_in do |d|
+        Dir.chdir("#{d}/a")
+        ENV["PWD"] = "/nowhere"
+        out = "#{d}/out"
+        got = [Open3.capture2("/bin/pwd", "-P", chdir: "#{d}/other/link")[0], Open3.capture2("/bin/pwd", "-P", chdir: "../b")[0], Open3.capture2("/usr/bin/env", chdir: "#{d}/b")[0][/^PWD=.*/].to_s]
+        system("/usr/bin/env", unsetenv_others: true, chdir: "/", out: out)
+        got << File.read(out) << Dir.pwd
+        assert_equal ["/a/sub\n", "/b\n", "PWD=/nowhere", "", "/a"], got.map { |s| s.delete_prefix(d) }
+      end
+    end
+
+    def test_chdir_errors
+      cwd_in do |d|
+        asks = [-> { Dir.chdir("#{d}/no").to_s }, -> { Dir.chdir("#{d}/no") { "in" } }] #: Array[^() -> String]
+        assert_equal ["Errno::ENOENT No such file or directory @ chdir_path - D/no", "Errno::ENOENT No such file or directory @ dir_chdir0 - D/no"], asks.map { |f| cwd_try(d, f) }
       end
     end
   end

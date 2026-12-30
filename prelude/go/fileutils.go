@@ -41,7 +41,7 @@ func rbSameFile(src, dst string) error {
 
 // rbResolve is EvalSymlinks of path's deepest existing ancestor plus the rest, so a not-yet-created dst compares by real location.
 func rbResolve(path string) string {
-	abs, err := filepath.Abs(path)
+	abs, err := rbAbs(path)
 	if err != nil {
 		return path
 	}
@@ -89,7 +89,7 @@ func rbCopyFile(src, dst string) error {
 // directory's mode once its children are in. removeDest unlinks a file or symlink standing where an entry goes (never a directory).
 func rbCopyTree(src, dst string, preserve, removeDest bool) error {
 	if rs, rd := rbResolve(src), rbResolve(dst); rd == rs || strings.HasPrefix(rd, rs+string(filepath.Separator)) {
-		abs, _ := filepath.Abs(src)
+		abs, _ := rbAbs(src)
 		return &rbArgError{"cannot copy directory " + abs + " to itself " + dst}
 	}
 	var dirs [][2]string
