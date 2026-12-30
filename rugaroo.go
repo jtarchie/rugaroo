@@ -195,7 +195,11 @@ var ErrSinglePackage = layout.ErrSinglePackage
 // gem and Ruby namespace, and package main, a Go file per Ruby file. The code is Compile's; only names that cross packages
 // change. With ErrSinglePackage the files are still a whole program, in one package.
 func Packages(code []byte, module string) (map[string][]byte, error) {
-	files, err := layout.Split(code, module)
+	core, err := layout.CoreFiles(Prelude)
+	if err != nil {
+		return nil, fmt.Errorf("rugaroo: %w", err)
+	}
+	files, err := layout.Split(code, module, core)
 	if err != nil {
 		return files, fmt.Errorf("rugaroo: %w", err)
 	}
@@ -211,7 +215,11 @@ func WritePackages(dir, module string, code []byte) (string, error) {
 // WriteLibrary is WritePackages for code compiled with RUGAROO_LIBRARY set: a module other Go code imports, its public
 // methods over plain Go types and the generated packages under internal/.
 func WriteLibrary(dir, module string, code []byte) error {
-	files, err := layout.Library(code, module)
+	core, err := layout.CoreFiles(Prelude)
+	if err != nil {
+		return fmt.Errorf("rugaroo: %w", err)
+	}
+	files, err := layout.Library(code, module, core)
 	if err != nil {
 		return fmt.Errorf("rugaroo: %w", err)
 	}

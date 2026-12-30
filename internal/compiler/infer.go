@@ -505,13 +505,19 @@ func (c *Compiler) callValueUsed(name string, withBlock bool) bool {
 	return c.valueCalls[name] > 1 || !withBlock && c.valueCalls[name] > 0
 }
 
-// callsUsed records each call's name in n whose value is used: 2 for a call with a block, else 1.
+// callsUsed records each call's name in n whose value is used: 2 for a call with a block, else 1; a super whose value is
+// used for more than the method's own as "super" and its def's name.
 func callsUsed(n parser.Node, used map[string]int) {
 	var walk func(parser.Node, bool, bool)
+	def := ""
 	walk = func(x parser.Node, stmt, tail bool) {
 		switch x := x.(type) {
 		case nil:
 			return
+		case *parser.SuperNode, *parser.ForwardingSuperNode:
+			if !stmt {
+				used["super "+def] = 1
+			}
 		case *parser.CallNode:
 			if !stmt || tail {
 				used[x.Name] = max(used[x.Name], map[bool]int{true: 2, false: 1}[x.Block != nil])
@@ -526,6 +532,11 @@ func callsUsed(n parser.Node, used map[string]int) {
 			stmt, tail = true, true
 		case *parser.ClassNode, *parser.ModuleNode, *parser.SingletonClassNode, *parser.WhileNode, *parser.UntilNode:
 			stmt, tail = true, false
+		}
+		if d, ok := x.(*parser.DefNode); ok {
+			outer := def
+			def = d.Name
+			defer func() { def = outer }()
 		}
 		control := false
 		switch x.(type) {

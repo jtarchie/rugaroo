@@ -2,7 +2,7 @@
 # frozen_string_literal: true
 
 # Writes internal/compiler/mri_methods.go: the public instance methods of MRI's core classes, which respond_to? answers
-# from where rugaroo has no such method (decision 629). Rerun after a Ruby upgrade: ruby --disable-gems scripts/gen-mri-methods
+# from where rugaroo has no such method (decision 627). Rerun after a Ruby upgrade: ruby --disable-gems scripts/gen-mri-methods
 CLASSES = [NilClass, TrueClass, FalseClass, Integer, Float, Rational, Complex, String, Symbol, Array, Hash, Range, Struct, Data,
            Proc, Method, UnboundMethod, Regexp, MatchData, Time, IO, File, Dir, Exception, Enumerator, Enumerator::Lazy, Random,
            Thread, Thread::Queue, Thread::Mutex, Fiber, Binding, Set, Class, Module, Comparable, Enumerable].freeze

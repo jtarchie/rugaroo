@@ -2035,7 +2035,7 @@ func rbIvarDefined(a, name any) bool {
 }
 
 // rbIvarCheck is rbFrozenCheck for a write by name: it also knows the values that are frozen by nature, which have no
-// ivars to write (decision 629). A frozen String is not asked: its table would be kept by every program that comes here,
+// ivars to write (decision 627). A frozen String is not asked: its table would be kept by every program that comes here,
 // and the write raises NameError anyway.
 func rbIvarCheck(a any) {
 	frozen := false

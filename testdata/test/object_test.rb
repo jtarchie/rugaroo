@@ -8351,7 +8351,7 @@ module ObjectTests
   end
 end
 
-# A Data object, and every other frozen value, refuses a write of an instance variable (#308, decision 629).
+# A Data object, and every other frozen value, refuses a write of an instance variable (#308, decision 627).
 module ObjectTests
   FrozenPoint = Data.define(:x)
   FrozenTyped = Data.define(:x, :y) #: [Integer, Integer]

@@ -3900,7 +3900,7 @@ module DynamicTests
   end
 end
 
-# respond_to? answers as MRI for every receiver and name (#308, decision 629).
+# respond_to? answers as MRI for every receiver and name (#308, decision 627).
 module DynamicTests
   class RespondOwn
     def each = 1

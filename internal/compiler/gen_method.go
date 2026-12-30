@@ -243,7 +243,7 @@ func (c *Compiler) emitMethod0(m *Method) {
 	c.emitMethod1(m)
 }
 
-// emitAttrWriter is `attr_writer :x`'s method. A Data's raises first (decision 629).
+// emitAttrWriter is `attr_writer :x`'s method. A Data's raises first (decision 627).
 func (c *Compiler) emitAttrWriter(cls *Class, m *Method) {
 	iv := c.findIvar(cls, m.Attr)
 	path := ivarPathX(leaf("self"), iv)

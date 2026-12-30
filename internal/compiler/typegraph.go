@@ -26,6 +26,8 @@ type tgNode struct {
 }
 
 type typeGraph struct {
+	mixed          map[mixedKey][]*Method // overriders' answer for a module, while the class list is mixedN long
+	mixedN         int
 	c              *Compiler
 	solving        bool              // lambdas joined in one slot alias each other only while the graph solves
 	shadowed       map[string]string // a block parameter's name to its own slot's while the block's body is walked: `|x|` is the block's x, not the method's local
@@ -1550,7 +1552,7 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 	}
 	if e.M.File != nil && !e.M.File.isPrelude() && e.M.Kind == kindDef && e.M.Node != nil {
 		ts := []Type{g.invoke(m, e.M, args, n)}
-		for _, o := range overriders(rc.C, n.Name, e.Owner, nil) { // a subclass's own definition may be the one that runs
+		for _, o := range g.overriders(rc.C, n.Name, e.Owner) { // a subclass's own definition may be the one that runs
 			ts = append(ts, g.invoke(m, o, args, n))
 		}
 		return g.joinAll(ts)
@@ -1836,7 +1838,7 @@ func (g *typeGraph) invoke(m, callee *Method, args []Type, n *parser.CallNode) T
 		}
 		return r
 	}
-	t := g.read(retSlot(callee))
+	t := g.returns(callee)
 	if isAny(t) {
 		g.last = "return of a program method: " + g.whyAny[retSlot(callee)]
 	}
@@ -1996,6 +1998,47 @@ func (g *typeGraph) dynSplat(cm *Method, args []Type, si int) {
 	}
 }
 
+// returns is what m's body answers, as the graph has it so far. An empty body (`def note; end`) is not walked: nil.
+func (g *typeGraph) returns(m *Method) Type {
+	if m.Node != nil && m.Node.Body == nil && g.c.userFile(m.File) {
+		return TNil{}
+	}
+	return g.read(retSlot(m))
+}
+
+// overriders are the definitions of name a call on a cls may run, other than from's: its subclasses', and in the
+// program's own files those of the classes a module is mixed into (decision 625).
+func (g *typeGraph) overriders(cls *Class, name string, from *Class) []*Method {
+	out := overriders(cls, name, from, nil)
+	if !cls.IsModule {
+		return out
+	}
+	if g.mixed == nil || g.mixedN != len(g.c.classList) {
+		g.mixed, g.mixedN = map[mixedKey][]*Method{}, len(g.c.classList)
+	}
+	key := mixedKey{cls, name}
+	ms, ok := g.mixed[key]
+	if !ok {
+		for _, k := range g.c.inheritors(cls)[1:] {
+			if e := k.lookup(name); e != nil && e.Owner != from && e.M.Kind == kindDef && e.M.Node != nil && e.M.File != nil && g.c.userFile(e.M.File) && !slices.Contains(ms, e.M) {
+				ms = append(ms, e.M)
+			}
+		}
+		g.mixed[key] = ms
+	}
+	for _, m := range ms {
+		if !slices.Contains(out, m) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+type mixedKey struct {
+	mod  *Class
+	name string
+}
+
 // overriders are the definitions of name in cls's subclasses, other than from's.
 func overriders(cls *Class, name string, from *Class, out []*Method) []*Method {
 	for _, sub := range cls.Subclasses {
@@ -2041,7 +2084,7 @@ func (g *typeGraph) super(m *Method, n parser.Node, args []Type) (t Type) {
 		if r, ok := sigRet(e.M); ok {
 			return r
 		}
-		return g.read(retSlot(e.M))
+		return g.returns(e.M)
 	}
 	if e.M.Ret != nil && !mentionsVar(e.M.Ret) {
 		return e.M.Ret
@@ -2485,7 +2528,7 @@ func (g *typeGraph) instanceOf(m *Method, n parser.Node) Type {
 }
 
 // caseEqq is the `cond === subj` a `when` or a value pattern runs (fctx.caseEqq): a Proc's parameter, or the parameter
-// of a `===` the program wrote, takes the subject (decision 629).
+// of a `===` the program wrote, takes the subject (decision 627).
 func (g *typeGraph) caseEqq(m *Method, cond parser.Node, subj Type) {
 	switch c := cond.(type) {
 	case nil, *parser.NilNode, *parser.TrueNode, *parser.FalseNode, *parser.IntegerNode, *parser.FloatNode, *parser.StringNode,
@@ -2778,7 +2821,15 @@ func (g *typeGraph) methodOf(kind string, e *entry, rc TClass, selfT Type) Type 
 	env := receiverEnv(e, expr{typ: rc})
 	ret, declared := sigRet(e.M)
 	if !declared {
-		if ret = g.read(retSlot(e.M)); ret == nil && !g.resolved {
+		rets := []Type{g.returns(e.M)}
+		for _, o := range g.overriders(rc.C, e.M.Name, e.Owner) {
+			if r, ok := sigRet(o); ok {
+				rets = append(rets, r)
+			} else {
+				rets = append(rets, g.returns(o))
+			}
+		}
+		if ret = g.joinAll(rets); ret == nil && !g.resolved {
 			return tgUnknown
 		}
 	}

@@ -7061,7 +7061,7 @@ module ControlTests
   end
 end
 
-# A Proc in a `when` or `in` is called, and a class's own `===` asked (#308, decision 629).
+# A Proc in a `when` or `in` is called, and a class's own `===` asked (#308, decision 627).
 module ControlTests
   CASE_BIG = ->(x) { x > 3 }
   CASE_ANY_OF = [->(x) { x == 1 }, "z", 5..6, Symbol]

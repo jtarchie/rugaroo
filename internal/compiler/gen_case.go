@@ -289,7 +289,7 @@ func (f *fctx) caseEqq(cond parser.Node, subj expr) ast.Expr {
 	}
 	arg := []parser.Node{&exprNode{Node: cond, e: subj}}
 	if cls := f.classRef(cond); cls != nil {
-		if ownEqq(cls) != nil { // `def self.===(x)`: the program's own test (decision 629)
+		if ownEqq(cls) != nil { // `def self.===(x)`: the program's own test (decision 627)
 			return f.truthy(cond, f.genMethodCall(cond, f.genExpr(cond, nil), "===", arg, nil))
 		}
 		// not isACheck: its discard of a folded subject would land in the previous arm's body
@@ -302,7 +302,7 @@ func (f *fctx) caseEqq(cond parser.Node, subj expr) ast.Expr {
 		return leaf("false")
 	}
 	condT := f.probeType(cond, subj.typ)
-	if fn, ok := condT.(TFunc); ok && fn.Proc { // `when ->(x) { ... }`: Proc#=== runs it, and any truthy answer matches (decision 629)
+	if fn, ok := condT.(TFunc); ok && fn.Proc { // `when ->(x) { ... }`: Proc#=== runs it, and any truthy answer matches (decision 627)
 		return f.truthy(cond, f.genMethodCall(cond, f.genExpr(cond, nil), "===", arg, nil))
 	}
 	c := classOf(stripOpt(condT))

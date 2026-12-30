@@ -40,6 +40,24 @@ module RugarooBoot
       install_autoload
       install_private_constant
       @delegators = {}
+      move_clock if ENV["RUGAROO_BOOT_CHECK"]
+    end
+
+    # The boot whose captures are compared with the first one's (decision 626) runs with another date and time of day, so
+    # a year or a whole second a gem keeps differs too: over a year, a month, a day, an hour, a minute and a second on.
+    CLOCK_DAYS = 397
+    CLOCK_SECONDS = 3661
+
+    def move_clock
+      Time.singleton_class.prepend(Module.new { def now(...) = super + (CLOCK_DAYS * 86_400) + CLOCK_SECONDS })
+    end
+
+    def move_dates
+      return if @dates_moved || !ENV["RUGAROO_BOOT_CHECK"] || !defined?(::Date.today) || !defined?(::DateTime.now)
+
+      @dates_moved = true
+      ::Date.singleton_class.prepend(Module.new { def today(...) = super + CLOCK_DAYS })
+      ::DateTime.singleton_class.prepend(Module.new { def now(...) = super + CLOCK_DAYS + Rational(CLOCK_SECONDS, 86_400) })
     end
 
     attr_reader :delegators
@@ -76,6 +94,7 @@ module RugarooBoot
     def install_class_trace
       @class_tp = TracePoint.new(:class) do |tp|
         install_forwardable
+        move_dates
         klass = tp.self
         next unless klass.is_a?(Class) || klass.is_a?(Module)
 

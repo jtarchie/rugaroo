@@ -269,8 +269,13 @@ type branchKey struct {
 // bootFacts: what the MRI boot run recorded about a gem program (decisions 198-204, 241, 301, 324).
 type bootFacts struct {
 	dmSites          map[*parser.CallNode]bool             // define_method calls boot recorded: no-ops at run time (decision 198)
+	dmStores         map[*parser.CallNode]bool             // those of them that fill a cell with a value Ruby makes anew each run (decision 626)
+	dmUnset          map[string]string                     // the methods neverStored noted, by name, and what to say of each
+	dmStoreSeq       int                                   // storeUnstable's methods, numbered
+	unstableConsts   map[boot.Loc]bool                     // const_set calls of such a value
 	dmDefined        map[*parser.CallNode]bool             // the define_method calls boot's methods became defs from
 	valueCalls       map[string]int                        // names of calls whose value is used, 2 with a block (callValueUsed)
+	slotReads        map[string]int                        // overrideRead's calls
 	readResults      map[string]int                        // resultRead's calls, over every file but the prelude
 	bootState        []boot.ClassStateInfo                 // every class-level ivar boot left
 	dmCells          map[int]string                        // the constant each variable define_method blocks share became (decision 611)
@@ -505,6 +510,8 @@ type options struct {
 	autoloaded    map[string][]string      // real path -> constants of each file boot's autoloads loaded (decision 175)
 	mainLast      bool                     // traced mode: the last source is the program's main file, and a require in a method resolves at run time (decisions 197, 288)
 	boot          *boot.Manifest           // what boot recorded: define_method calls (decision 198), branches taken (decision 201)
+	bootRaw       *boot.Manifest           // boot as recorded, once boot is without the values another run makes otherwise (settleBoot)
+	unstable      []boot.Unstable          // those values
 	goFuncs       map[string]goFunc        // out: each gem method's Go func name -> its methodKey and name
 	noPrune       bool                     // keep every declaration (RUGAROO_NO_PRUNE=1 also sets it): the whole-prelude program (decision 207)
 	env           envConfig                // the RUGAROO_* environment, read once by compile
@@ -1128,6 +1135,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.loadSigs(sources)
 	tick("prelude")
 	c.evalSites = c.classEvalSites(opts.boot)
+	c.noteUnstableConsts(opts.boot)
 	for i, src := range sources {
 		if i == len(sources)-1 && opts.mainLast && opts.boot != nil { // load-time evals run before the program's main file (decision 204)
 			c.collectBootEvals(ctx, opts.boot.Evals)
@@ -1148,6 +1156,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	}
 	c.collectDefineMethods(ctx, dms)
 	c.collectSingletonSlots(ctx, opts.boot)
+	c.warnUnset()
 	if opts.boot != nil {
 		c.collectBootAliases(opts.boot.Aliases, c.collectBootAttrs(ctx, opts.boot.Attrs))
 		c.collectRunClasses(opts.boot.RunClasses)

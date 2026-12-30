@@ -32,9 +32,12 @@ rugaroo run main.rb
 A `require` that names neither your own file nor a standard library is looked
 up as an installed gem, through Bundler when a `Gemfile` sits beside the
 program. `ruby` must be on `PATH` at build time. rugaroo runs the gem's load
-phase once under MRI, records what metaprogramming produced (methods from
+phase under MRI, records what metaprogramming produced (methods from
 `define_method`, `attr_*` built in loops, constants), and compiles the gem's
-methods with those results written in. Only gem methods the program can reach
+methods with those results written in. It runs it a second time to find what
+Ruby makes anew each run (a random secret, the time): that is left out, and your
+program computes it when it starts
+([decision 626](decisions/626.md)). Only gem methods the program can reach
 are compiled.
 
 Warnings inside gem files are hidden; `RUGAROO_GEM_WARNINGS=1` shows them.

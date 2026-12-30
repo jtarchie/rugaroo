@@ -13,7 +13,7 @@ import (
 var ivarWriters = []string{"instance_variable_set", "remove_instance_variable", "instance_eval", "instance_exec", "class_eval", "class_exec"}
 
 // dataFreeze reports whether the program could write an instance variable of a finished Data object: a method of one
-// writes a variable, or some file names a call that does (decision 629). Only then does Data carry the frozen flag its
+// writes a variable, or some file names a call that does (decision 627). Only then does Data carry the frozen flag its
 // generated initialize sets, which each such write checks: every other program's Data costs nothing.
 func (c *Compiler) dataFreeze() bool {
 	if c.dataFreezeMemo == 0 {
@@ -75,13 +75,13 @@ func (c *Class) ivarListName(iv *Ivar) string {
 }
 
 // noMemberIvar refuses the program's own `@a` in a Struct or Data with a member a: it would read or change the member
-// (decision 629).
+// (decision 627).
 func (f *fctx) noMemberIvar(n parser.Node, name string) {
 	if f.owner == nil || f.m != nil && (f.m.valueGen || f.m.File != nil && f.m.File.isPrelude()) || !f.owner.isMember(name) {
 		return
 	}
 	member := strings.TrimPrefix(name, "@")
-	f.errorf(n, "%s is not %s's member %s in Ruby, which keeps members out of instance variables: use %s (decision 629)", name, f.owner.RubyName, member, member)
+	f.errorf(n, "%s is not %s's member %s in Ruby, which keeps members out of instance variables: use %s (decision 627)", name, f.owner.RubyName, member, member)
 }
 
 // writesFrozen reports whether an ivar write of self here may find a finished, so frozen, Data.

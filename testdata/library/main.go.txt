@@ -4,10 +4,12 @@ package main
 import (
 	"errors"
 	"fmt"
+	"math"
 	"sync"
 
 	"example.com/shop"
 	"example.com/shop/billing"
+	"example.com/shop/geometry"
 	"example.com/shop/store"
 )
 
@@ -54,4 +56,83 @@ func main() {
 	wg.Wait()
 	c := must(shop.NewCounter())
 	fmt.Println(must(c.Bump(2)), c.N())
+	cells()
+	vecs()
+}
+
+// cells calls a Data class, which the library holds by value.
+func cells() {
+	c := must(shop.NewCell(1, 2))
+	show := func(cs ...*shop.Cell) {
+		for _, c := range cs {
+			if c == nil {
+				fmt.Print("nil ")
+				continue
+			}
+			fmt.Print(c.Row(), ",", c.Col(), " ")
+		}
+		fmt.Println()
+	}
+	show(must(c.Add(must(shop.NewCell(10, 20)))), c, shop.ORIGIN)
+	near := must(c.Neighbors())
+	show(near...)
+	show(must(c.Sum(near)))
+	costs := must(c.Costs())
+	total := 0
+	for k, n := range costs {
+		if k.Row()*10+k.Col() != n {
+			panic("wrong key")
+		}
+		total += n
+	}
+	fmt.Println(len(costs), total)
+	// keys go in by what inspect says, not in Go's random order, and equal ones are one key
+	for range 20 {
+		in := map[*shop.Cell]int{must(shop.NewCell(3, 0)): 30, must(shop.NewCell(1, 2)): 12, must(shop.NewCell(2, 0)): 20}
+		if got := must(c.ByCost(in)); got[0].Col() != 12 || got[1].Col() != 20 || got[2].Col() != 30 {
+			panic("out of order")
+		}
+		if *must(c.CostIn(in)) != 12 {
+			panic("equal cells are different keys")
+		}
+	}
+	moved := must(c.ShiftAll(map[string]*shop.Cell{"a": near[0]}))
+	show(moved["a"], near[0])
+	show(must(c.NextAfter(nil)), must(c.NextAfter(c)))
+	show(must(c.Reversed([]*shop.Cell{c, nil}))...)
+	show(must(c.Change(func(x *shop.Cell) *shop.Cell { return must(x.Add(x)) })))
+	for n := range c.EachNeighbor() {
+		show(n)
+	}
+	// nil where Ruby wants a Cell
+	_, err := c.Add(nil)
+	fmt.Println(err)
+	_, err = c.Ignore(nil)
+	fmt.Println(err)
+	_, err = c.Sum([]*shop.Cell{nil})
+	fmt.Println(err)
+	_, err = c.ByCost(map[*shop.Cell]int{nil: 1})
+	fmt.Println(err)
+	_, err = c.Change(func(*shop.Cell) *shop.Cell { return nil })
+	fmt.Println(err)
+}
+
+// vecs calls a class marked # @value, and one that holds it.
+func vecs() {
+	v := must(geometry.NewVec(1.5))
+	fmt.Println(v, must(v.Add(v)), must(v.Steps(3)))
+	_, err := geometry.NewVec(math.NaN())
+	fmt.Println(err)
+	fmt.Println(must(geometry.VecLongest(must(v.Steps(3)))), must(geometry.VecLongest(nil)) == nil)
+	fmt.Println(must(geometry.VecNames(map[*geometry.Vec]string{must(geometry.NewVec(2)): "b", v: "a"})))
+	fmt.Println(must(geometry.VecLength(v)), must(geometry.VecLength(nil)))
+	b := must(geometry.NewBody(v))
+	before := b.Pos()
+	must(b.Move())
+	fmt.Println(before, b.Pos(), v, b.Goal() == nil)
+	b.SetGoal(v)
+	b.SetPos(b.Goal())
+	fmt.Println(b.Goal(), b.Pos())
+	b.SetGoal(nil)
+	fmt.Println(b.Goal() == nil, *must(b.Rank(map[*geometry.Body]int{b: 7, must(geometry.NewBody(v)): 8})))
 }

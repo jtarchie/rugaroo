@@ -566,7 +566,7 @@ func rbMLoadCore(r *rbMR, key string) (any, bool) {
 	}
 }
 
-// rbMLoadData is rbMLoadObj for a Data object, frozen once its members are in (decision 629).
+// rbMLoadData is rbMLoadObj for a Data object, frozen once its members are in (decision 627).
 func rbMLoadData(r *rbMR, v any) any {
 	rbMLoadObj(r, v)
 	*rbObjFrozenFlag(v) = true

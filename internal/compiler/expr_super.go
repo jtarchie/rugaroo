@@ -90,7 +90,9 @@ func (f *fctx) genSuper(n parser.Node, args *parser.ArgumentsNode, forwarding bo
 	e := f.superEntry()
 	if e != nil {
 		e = f.superCountOverload(e, f.superArgs(n, args, forwarding))
-		f.c.inferRet(e.M)
+		if !e.M.solving || e.M.slotOwn == nil {
+			f.c.inferRet(e.M)
+		}
 		if f.lenient() { // an override's super is no evidence of what the method's other (dynamic) callers pass (bindata's String#assign)
 			saved := f.superTarget
 			f.superTarget = e.M
@@ -149,7 +151,7 @@ func (f *fctx) genSuper(n parser.Node, args *parser.ArgumentsNode, forwarding bo
 			codes = append(codes, blk)
 		}
 	}
-	return withNode(f.superModuleCall(e, codes), subst(e.M.Ret, env))
+	return f.slotSuper(n, e.M, withNode(f.superModuleCall(e, codes), subst(e.M.Ret, env)))
 }
 
 // heldModuleSuper is `super` into a method the container has from a module (Array's Enumerable#first): a call on the

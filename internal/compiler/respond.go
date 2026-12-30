@@ -43,7 +43,7 @@ func (c *Compiler) lacksObjects(cls *Class, name string) bool {
 	return false
 }
 
-// coreAnswers: MRI's cls has a public method name that no class of the program lists (decision 629). A gem asks
+// coreAnswers: MRI's cls has a public method name that no class of the program lists (decision 627). A gem asks
 // respond_to? to find out what it may call, so there only what rugaroo compiles counts.
 func (c *Compiler) coreAnswers(cls *Class, name string, gem bool) bool {
 	has := func(core string) bool { return intrinsicMethods[core][name] || !gem && mriMethods[core][name] }
