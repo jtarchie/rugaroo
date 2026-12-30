@@ -31,6 +31,14 @@ end
 module Comparable
   #: (self) -> self
   def at_least(o) = self < o ? o : self
+
+  # without a signature, o is whatever the callers pass (decision 632)
+  def at_most(o) = self > o ? o : self
+  def order(o) = self <=> o
+  def inside?(lo, hi) = between?(lo, hi)
+
+  #: (self) -> bool
+  def over?(o) = self > o
 end
 
 #: (untyped) -> untyped
@@ -38,6 +46,14 @@ def string_reopen_ident(v) = v
 
 module StringReopenTests
   class StringReopenTest < Minitest::Test
+    def test_unannotated_comparable_helpers
+      assert_equal [3, 2.5, "a"], [3.at_most(5), 3.at_most(2.5), "b".at_most("a")]
+      assert_equal [-1, 1, nil], [3.order(4.5), "b".order("a"), 3.order("x")]
+      assert_equal [true, false], [3.inside?(1, 5), "c".inside?("a", "b")]
+      assert_equal [true, true], [3.over?(2), "b".over?("a")]
+      assert_raises(ArgumentError) { 3.at_most("x") }
+    end
+
     def test_reopened_methods_reach_every_receiver
       assert_equal "HI!", "hi".shout
       assert_equal true, "abba".palindrome?

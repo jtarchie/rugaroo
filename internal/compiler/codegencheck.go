@@ -337,6 +337,9 @@ func (c *Compiler) convKind(e expr, to Type, code ast.Expr) string {
 	fc, ok1 := stripOpt(e.typ).(TClass)
 	tc, ok2 := stripOpt(to).(TClass)
 	sameContainer := ok1 && ok2 && fc.C == tc.C && converts(tc)
+	if u, ok := e.typ.(TUnion); ok && ok2 && c.reinstantiates(u, tc) {
+		return "copy"
+	}
 	switch {
 	case from != "any" && sameContainer && (strings.Contains(goRender(code), "rbAs[") || strings.Contains(goRender(code), "rbConv")):
 		return "copy"

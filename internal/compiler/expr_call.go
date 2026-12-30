@@ -1089,6 +1089,9 @@ func (f *fctx) selfCall(n parser.Node, recv expr, name string, args []parser.Nod
 		return f.universalCall(n, recv, name, args, block)
 	}
 	if e := f.owner.lookup(name); e != nil && !f.c.topOverKernel(e, name) {
+		if x, ok := f.moduleSelfCmp(n, e, recv, name, args, block); ok {
+			return x
+		}
 		return f.selfDefCall(n, e, recv, name, args, block, false)
 	}
 	if td := f.c.topDefs[name]; td != nil {
@@ -1130,6 +1133,33 @@ func (f *fctx) selfCall(n parser.Node, recv expr, name string, args []parser.Nod
 		f.errorf(n, "undefined method %s for %s", name, f.owner.displayName())
 	}
 	return f.universalCall(n, recv, name, args, block)
+}
+
+// moduleSelfCmp is `self < o` in a program's module over Comparable (a reopened Comparable's helper), where nothing says o is of
+// self's type: self's own operator, found at run time, takes a Float beside an Integer and words its ArgumentError as MRI does (decision 632).
+func (f *fctx) moduleSelfCmp(n parser.Node, e *entry, recv expr, name string, args []parser.Node, block parser.Node) (expr, bool) {
+	switch name {
+	case "<", "<=", ">", ">=", "<=>", "between?", "clamp":
+	default:
+		return expr{}, false
+	}
+	if !f.owner.IsModule || e.M.Owner != f.c.classes["Comparable"] || f.f == nil || f.f.isPrelude() || block != nil {
+		return expr{}, false
+	}
+	typed := true
+	done := make([]parser.Node, len(args))
+	for i, n := range args {
+		if _, ok := n.(*parser.SplatNode); ok {
+			return expr{}, false
+		}
+		a := f.genExpr(n, nil)
+		typed = typed && isSelfVar(a.typ)
+		done[i] = &exprNode{Node: n, e: a}
+	}
+	if typed {
+		return f.selfDefCall(n, e, recv, name, done, block, false), true
+	}
+	return f.genDynCall(n, recv, name, done), true
 }
 
 // selfDefCall is selfCall's call of the owner's method (or a top-level def, top): a Kernel function or top-level def a
