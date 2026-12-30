@@ -67,14 +67,16 @@ var toolchainErr = sync.OnceValue(func() error {
 			return fmt.Errorf("%s is required (run `bundle install`): %w\n%s", c[0], err, rdocNoise.ReplaceAll(out, nil))
 		}
 	}
-	_, err = exec.LookPath("golangci-lint")
-	if err != nil {
-		return fmt.Errorf("golangci-lint is required: %w", err)
+	if deepLane {
+		_, err = exec.LookPath("golangci-lint")
+		if err != nil {
+			return fmt.Errorf("golangci-lint is required under -tags deep: %w", err)
+		}
 	}
 	return nil
 })
 
-// requireToolchain fails the test unless ruby is .mri-version's, the Gemfile's rbs tools and golangci-lint are present.
+// requireToolchain fails the test unless ruby is .mri-version's, the Gemfile's rbs tools and, under -tags deep, golangci-lint are present.
 func requireToolchain(t *testing.T) {
 	t.Helper()
 	err := toolchainErr()
@@ -156,7 +158,10 @@ func TestExamples(t *testing.T) {
 			})
 		}
 	})
-	if t.Failed() || tinygoLane() || fastLane() { // the generated Go's lint is gc's; TestPreludeGo vets TinyGo's helpers
+	if *updateShapes && shapeLane() {
+		writeShapes(t)
+	}
+	if t.Failed() || tinygoLane() || !deepLane { // the generated Go's lint is gc's; TestPreludeGo vets TinyGo's helpers
 		return
 	}
 	lintGenerated(t, mod)
@@ -165,14 +170,11 @@ func TestExamples(t *testing.T) {
 // tinygoLane is RUGAROO_COMPILER=tinygo's opt-in lane: TestExamples builds with tinygo (decision 443).
 func tinygoLane() bool { return os.Getenv("RUGAROO_COMPILER") == "tinygo" }
 
-// fastLane is `go test -short`, the edit loop: same programs, same MRI comparison, without the examples' vet and lint, -race, or inlining (decision 544).
-func fastLane() bool { return testing.Short() }
-
-// skipSlow skips, under -short, a single test that takes minutes and checks what the examples and testdata programs mostly cover too (decision 544).
+// skipSlow skips, outside the deep lane, a single test that takes minutes and checks what the examples and testdata programs mostly cover too (decision 621).
 func skipSlow(t *testing.T) {
 	t.Helper()
-	if testing.Short() {
-		t.Skip("slow; skipped under -short (decision 544)")
+	if !deepLane {
+		t.Skip("slow; runs under -tags deep (decision 621)")
 	}
 }
 
@@ -256,7 +258,7 @@ func TestRun(t *testing.T) {
 			}
 			skipIfMarked(t, src)
 			gen := transpile(t, rb, src) // Compile names it by its base; the path is for require_relative
-			// -l skips inlining, ~40% of compile CPU; TestExamples keeps the default build users get.
+			// -l skips inlining, ~40% of compile CPU; TestExamples keeps the default build users get under -tags deep.
 			sameAsRuby(t, filepath.Dir(rb), filepath.Base(rb), gen, "-l")
 		})
 	}
@@ -983,7 +985,12 @@ func testExample(t *testing.T, dir, gen string) {
 	if err != nil || strings.TrimSpace(fmtOut) != "" {
 		t.Fatalf("gofmt: %v %s", err, fmtOut)
 	}
-	// 3. compare with MRI; examples keep inlining, the default build users get
+	code, err := os.ReadFile(filepath.Join(gen, "main.go")) //nolint:gosec // under t.TempDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkShape(t, filepath.Base(dir), code)
+	// 3. compare with MRI; under -tags deep examples keep inlining, the default build users get
 	sameAsRuby(t, dir, "main.rb", gen, "")
 }
 
@@ -1217,7 +1224,7 @@ func goBuild(t *testing.T, gen string, gcflags string) string {
 		}
 		return bin
 	}
-	if fastLane() && !strings.Contains(gcflags, "-l") { // examples too skip inlining here (decision 544)
+	if !deepLane && !strings.Contains(gcflags, "-l") { // examples too skip inlining here (decision 544)
 		gcflags += " -l"
 	}
 	// -dwarf=false: debug info is a quarter of each cache entry and no test reads it (decision 88); a repeated -gcflags replaces the earlier one, so it is composed here
@@ -1225,7 +1232,7 @@ func goBuild(t *testing.T, gen string, gcflags string) string {
 	// -trimpath: the build cache hits across temp dirs.
 	args := []string{"build", "-trimpath", "-gcflags=" + gcflags, "-o", bin, "."}
 	code, err := os.ReadFile(filepath.Join(gen, "main.go")) //nolint:gosec // under t.TempDir()
-	if !fastLane() && (err != nil || len(goStmt.FindAllIndex(code, 2)) > 1) {
+	if deepLane && (err != nil || len(goStmt.FindAllIndex(code, 2)) > 1) {
 		// -race only where a program starts goroutines beyond the always-on signal loop: it turns off the compiler's parallel backend, doubling compile time (decision 88)
 		args = slices.Insert(args, 1, "-race")
 	}
@@ -1518,11 +1525,11 @@ func mriSources(t *testing.T, dir, file string, src []byte) []byte {
 	return src
 }
 
-// passCacheKey is, under -short, the cache path recording that gen's program already matched want on these inputs, so sameAsRuby skips its build and run (decision 544); "" outside -short or with RUGAROO_NO_MRI_CACHE, where every program builds and runs.
+// passCacheKey is, outside the deep lane, the cache path recording that gen's program already matched want on these inputs, so sameAsRuby skips its build and run (decision 544); "" under -tags deep or with RUGAROO_NO_MRI_CACHE, where every program builds and runs.
 func passCacheKey(t *testing.T, dir, file string, src []byte, gen, gcflags string, pio progIO, args []string, want mriResult) string {
 	t.Helper()
 	cacheDir, err := os.UserCacheDir()
-	if !fastLane() || err != nil || os.Getenv("RUGAROO_NO_MRI_CACHE") != "" || os.Getenv("RUGAROO_LAYOUT") != "" { // the key is the one file's text, not the packages'
+	if deepLane || err != nil || os.Getenv("RUGAROO_NO_MRI_CACHE") != "" || os.Getenv("RUGAROO_LAYOUT") != "" { // the key is the one file's text, not the packages'
 		return ""
 	}
 	code, err := os.ReadFile(filepath.Join(gen, "main.go")) //nolint:gosec // under t.TempDir()

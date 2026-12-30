@@ -184,18 +184,20 @@ calls on `untyped` values go through switches generated from the whole program
 
 ## Development
 
-Running the test suite needs Ruby ≥ 4.0 (to produce the expected output),
-Bundler and [golangci-lint](https://golangci-lint.run) on `PATH`:
+Running the test suite needs Ruby ≥ 4.0 (to produce the expected output)
+and Bundler; the deep lane also needs [golangci-lint](https://golangci-lint.run) on `PATH`:
 
 ```sh
 bundle install          # rbs, rbs-inline, webrick, rackup
 go test ./...           # every example and test file, compared against MRI
 go test -run 'TestExamples/each/005_word_count' .    # one example
+go test -tags deep ./...    # slower: also lints the generated Go, -race, inlined builds
 ```
 
 There are no golden files: MRI's output is the only expectation. Each
 `examples/*/main.rb` must pass `rbs validate`, the generated Go must pass
-`gofmt`, `go vet` and `golangci-lint`, and the binary's stdout and exit code
+`gofmt` (and `go vet` and `golangci-lint` under `-tags deep`) and get no bigger or
+less typed than `testdata/shape.tsv` records, and the binary's stdout and exit code
 must equal `ruby main.rb`. Behaviour checks live in `testdata/test/*_test.rb`
 as minitest files that must pass on both MRI and rugaroo. A cold run can take
 more than ten minutes; pass `-timeout 30m`.
