@@ -22,6 +22,7 @@ require "littok_gem"
 require "hagish_gem"
 require "strblock_gem"
 require "fastop_gem"
+require "conn_gem"
 
 puts CycLexer.new.advance(30_000)
 
@@ -82,3 +83,11 @@ rescue NoMethodError => e
   p e.class
 end
 p fo.shift(7), fo.shift(1.5), fo.shift(FastOpPos.new(1))
+
+# a gem parameter one call gives a String and another, on an untyped receiver in this file, a Hash
+conn = ConnGem.new("h:")
+puts conn.post("/a", "text")
+ConnGem.register(:n, 1)
+ConnGem.register(:conn, conn)
+puts ConnGem.lookup(:conn).post("/b", { q: "x" })
+p ConnGem::Stack.new.use(String, 1, 2).use(Array).names

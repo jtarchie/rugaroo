@@ -254,6 +254,7 @@ func (c *Compiler) inlineOverloads(f *File, n *parser.DefNode, line int) (*rbs.M
 func (c *Compiler) addDef(f *File, cls *Class, n *parser.DefNode, private bool, scope []*Class) {
 	line := f.line(n.Location.StartOffset)
 	n = unboundBlockDef(n)
+	c.forwardsAsRest(f, n)
 	m := &Method{Name: n.Name, GoName: methodGoName(f, n.Name), Owner: cls, Node: n, srcPos: srcPos{f, line}, Private: private || cls != nil && cls.metaOf == nil && rubyPrivate[n.Name], Scope: scope}
 	c.defInlineSig(f, n, m, line)
 	if m.sig == nil && m.sigText == "" && cls != nil {

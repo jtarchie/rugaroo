@@ -193,37 +193,6 @@ module Tag; end
 #: [T] (T) -> bool
 def tagged?(x) = x.is_a?(Tag)
 puts tagged?(1)
--- when_module_on_untyped.rb --
-# error: main.rb:7:
-# error: no runtime record of included modules
-# rbs_inline: enabled
-#: (untyped) -> String
-def f(v)
-  case v
-  when Comparable then "cmp"
-  else "no"
-  end
-end
-puts f(1)
--- when_module_on_struct_class.rb --
-# error: main.rb:14:
-# error: no runtime record of included modules
-# rbs_inline: enabled
-module Named
-end
-class Vehicle
-end
-class Car < Vehicle
-  include Named
-end
-#: (Vehicle) -> String
-def f(v)
-  case v
-  when Named then "named"
-  else "no"
-  end
-end
-puts f(Car.new), f(Vehicle.new)
 -- block_on_untyped.rb --
 # error: main.rb:5: blocks on untyped receivers are not supported
 # rbs_inline: enabled

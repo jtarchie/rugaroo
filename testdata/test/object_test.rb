@@ -8204,4 +8204,149 @@ module ObjectTests
       assert_in_delta 2.5, sized(**h)
     end
   end
+
+  # Class methods, delegation and Struct accessors as a gem's configuration classes write them (Faraday).
+  class GemIdiomTest < Minitest::Test
+    class Codec
+      #: (String) -> String
+      def enc(s) = s.upcase
+    end
+
+    module Outer
+      class << self
+        extend Forwardable
+        def_delegators :codec, :enc
+
+        #: () -> Codec
+        def codec = Codec.new
+      end
+    end
+
+    class Target
+      attr_accessor :host #: String
+
+      #: () -> void
+      def initialize = @host = "a"
+    end
+
+    class Box
+      extend Forwardable
+      def_delegators :@target, :host, :host=
+
+      #: () -> void
+      def initialize
+        @target = Target.new #: Target
+      end
+    end
+
+    class Shape
+      #: (untyped) -> bool
+      def self.mine?(v) = v.is_a?(self)
+    end
+
+    class Square < Shape; end
+
+    module Marked; end
+
+    class First
+      include Marked
+    end
+
+    class Second < First; end
+
+    Req = Struct.new(:params, :n) do #: [Hash[String, Integer]?, Integer]
+      remove_method :params=
+      #: (Hash[String, Integer]?) -> void
+      def params=(h)
+        old = params
+        if old && h
+          old.replace(h)
+        else
+          self[:params] = h
+        end
+      end
+
+      remove_method :n
+      #: () -> Integer
+      def n = -1
+    end
+
+    #: (untyped) -> String
+    def object_marked(x)
+      case x
+      when Marked then "marked"
+      when Second then "second"
+      else "other"
+      end
+    end
+
+    def test_delegators_of_the_class_itself
+      assert_equal "ABC", Outer.enc("abc")
+    end
+
+    def test_delegated_writer
+      box = Box.new
+      box.host = "b"
+      assert_equal "b", box.host
+    end
+
+    def test_is_a_self
+      assert_equal [true, false, true, false],
+                   [Shape.mine?(Square.new), Square.mine?(Shape.new), Square.mine?(Square.new), Shape.mine?(1)]
+    end
+
+    def test_when_module
+      assert_equal %w[marked marked other other], [First.new, Second.new, 1, nil].map { |x| object_marked(x) }
+    end
+
+    ReadOnly = Struct.new(:a) do
+      undef_method :a=
+    end
+
+    def test_struct_without_a_writer
+      assert_equal 1, ReadOnly.new(1).a
+    end
+
+    # Struct's own `[]`, `[]=` and to_a skip an accessor the class redefined.
+    def test_struct_members_skip_redefined_accessors
+      r = Req.new({ "a" => 1 }, 5)
+      r.params = { "b" => 2 }
+      assert_equal [{ "b" => 2 }, 5, -1, [{ "b" => 2 }, 5]], [r.params, r[:n], r.n, r.to_a]
+      r.params = nil
+      r.params = { "c" => 3 }
+      assert_equal({ params: { "c" => 3 }, n: 5 }, r.to_h)
+      r.freeze
+      assert_raises(FrozenError) { r[:n] = 3 }
+    end
+
+    def test_error_receiver_and_key
+      e = NameError.new("no m", :m, receiver: 3)
+      assert_equal ["no m", :m, 3], [e.message, e.name, e.receiver]
+      assert_equal 4, NameError.new("x", receiver: 4).receiver
+      n = NoMethodError.new("x", :foo, [1], receiver: "s")
+      assert_equal [:foo, [1], "s"], [n.name, n.args, n.receiver]
+      k = KeyError.new("m", receiver: { a: 1 }, key: :b)
+      assert_equal [:b, { a: 1 }], [k.key, k.receiver]
+      assert_raises(ArgumentError) { KeyError.new("m", key: 2).receiver }
+    end
+
+    def test_lambda_from_a_symbol
+      up = lambda(&:upcase) #: ^(String) -> String
+      assert_equal "AB", up.call("ab")
+      assert_equal true, up.lambda?
+    end
+  end
+
+  # `**opts` passed on to a method that takes `*args` is no argument when opts is empty.
+  class EmptyKeywordSplatTest < Minitest::Test
+    #: (Integer, *untyped) -> Array[untyped]
+    def object_rest(_first, *args) = args
+
+    #: (*untyped, **untyped) -> Array[untyped]
+    def object_wrap(*args, **opts) = object_rest(1, *args, **opts)
+
+    def test_empty_and_not
+      assert_equal [[], [2], [{ x: 1 }], [2, { x: 1 }]], [object_wrap, object_wrap(2), object_wrap(x: 1), object_wrap(2, x: 1)]
+    end
+  end
 end

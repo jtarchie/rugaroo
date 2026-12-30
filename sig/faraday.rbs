@@ -1,0 +1,7 @@
+# Vendored RBS for faraday 2.16 (example 149): the gem ships none. What the example's own code names; its calls are untyped.
+module Faraday
+  def self.new: (?untyped url, ?untyped options, **untyped) ?{ (untyped) -> void } -> untyped
+
+  class ConnectionFailed < StandardError
+  end
+end

@@ -12,6 +12,12 @@ GEM
       rack-session (>= 2.0.0)
     date (3.6.0)
     drb (2.2.3)
+    faraday (2.16.0)
+      faraday-net_http (>= 2.0, < 3.6)
+      json
+      logger
+    faraday-net_http (3.5.0)
+      net-http (~> 0.5)
     ffi (1.17.3)
     ffi (1.17.3-arm64-darwin)
     fiddle (1.1.8)
@@ -33,6 +39,9 @@ GEM
     net-ftp (0.3.9)
       net-protocol
       time
+    net-http (0.11.1)
+      net-protocol (>= 0.3.0)
+      uri (>= 0.11.1)
     net-imap (0.6.8)
       date
       net-protocol
@@ -113,6 +122,7 @@ GEM
     tyda (0.0.20261012123826-arm64-darwin)
     tyda (0.0.20261012123826-x86_64-darwin)
     tyda (0.0.20261012123826-x86_64-linux)
+    uri (1.1.4)
     webrick (1.9.2)
 
 PLATFORMS
@@ -128,6 +138,7 @@ DEPENDENCIES
   csv (= 3.3.5)
   cuba (~> 4.0)
   drb (~> 2.2.3)
+  faraday (= 2.16.0)
   ffi (~> 1.17)
   fiddle (= 1.1.8)
   getoptlong (~> 0.2.1)
@@ -174,6 +185,8 @@ CHECKSUMS
   cuba (4.0.3) sha256=c67e3bc476719518cfbc5002273a8a9480a9f86a375ab0ce5c95aacfc7e24589
   date (3.6.0) sha256=18ac945c4e24ebd93534f8eab8c2fd8c5604b3e977105b3798d62a1e8d27b580
   drb (2.2.3) sha256=0b00d6fdb50995fe4a45dea13663493c841112e4068656854646f418fda13373
+  faraday (2.16.0) sha256=61129eff2d33a61d95d659de0abc553f53a9b9cca876495498a8b1ed711666a6
+  faraday-net_http (3.5.0) sha256=2e7094c34e38754ee048cc3df47376f8657005d9375f8473bce1c3b526a22e36
   ffi (1.17.3) sha256=0e9f39f7bb3934f77ad6feab49662be77e87eedcdeb2a3f5c0234c2938563d4c
   ffi (1.17.3-arm64-darwin) sha256=0c690555d4cee17a7f07c04d59df39b2fba74ec440b19da1f685c6579bb0717f
   fiddle (1.1.8) sha256=7fa8ee3627271497f3add5503acdbc3f40b32f610fc1cf49634f083ef3f32eee
@@ -190,6 +203,7 @@ CHECKSUMS
   mustermann (3.1.1) sha256=4c6170c7234d5499c345562ba7c7dfe73e1754286dcc1abb053064d66a127198
   mutex_m (0.3.0) sha256=cfcb04ac16b69c4813777022fdceda24e9f798e48092a2b817eb4c0a782b0751
   net-ftp (0.3.9) sha256=307817ccf7f428f79d083f7e36dbb46a9d1d375e0d23027824de1866f0b13b65
+  net-http (0.11.1) sha256=2d9b4c8547220c22943efa35447b324a8f84151a98a15159ff62f608981aac48
   net-imap (0.6.8) sha256=eb30bb62227b64a3af6b518b04b2375113d69f68f15de59b0193b07d98acf6d9
   net-pop (0.1.2) sha256=848b4e982013c15b2f0382792268763b748cce91c9e91e36b0f27ed26420dff3
   net-protocol (0.4.0) sha256=f9f90c8c6f64794a45160bf422177a336db12809de3beeeaa26b88fcd2e8c853
@@ -215,7 +229,7 @@ CHECKSUMS
   resolv-replace (0.1.1) sha256=473519b05a0189452034f950f0e0af7fa745b2657ab3db85402953ac6beb688f
   rexml (3.4.4) sha256=19e0a2c3425dfbf2d4fc1189747bdb2f849b6c5e74180401b15734bc97b5d142
   rinda (0.2.0) sha256=bb4566af73c9b78e80bc41202140860e33150ee2a0eacdf6dfe583e1aa0b03fa
-  roda (3.111.0) sha256=15b3c48e52d563b1ab621cab314231be3b5dcb39afc87a718481ec18bd2b200e
+  roda (3.111.0) sha256=15b3c48e52d563b1ab622cab314231be3b5dcb39afc87a718481ec18bd2b200e
   rss (0.3.3) sha256=37ef1ec4d691d67edbe92159079a4e89a0965e6a6b32246009ae3d734d12d1ab
   sidekiq (8.1.8) sha256=27cde03db00d3b683b75225733a37f9b6537ef8067e7b377e216e553d21f9104
   sinatra (4.2.2) sha256=3a0e63c600eb65d7ad6fa0d597a9533f2870d1862cc63ab7b0f7f0ad449ad42f
@@ -232,6 +246,7 @@ CHECKSUMS
   tyda (0.0.20261012123826-arm64-darwin) sha256=cf59fe85eee4a886ffb941a92041a86f9bcf5bbad596b8a112f03e1f8084a4ed
   tyda (0.0.20261012123826-x86_64-darwin) sha256=394db007871d00ac7b5463a45393374dedc90fb8e5052510f7ff1282f2f31037
   tyda (0.0.20261012123826-x86_64-linux) sha256=e631f5e5ff2ff238d99a7fc9ca75d61367511cc4797503059f8a8df4dedb3015
+  uri (1.1.4) sha256=06e7fcaad4d0798128e6e083cd41f73fcfcc2e287b69bbcdabd8a61b01dc5099
   webrick (1.9.2) sha256=beb4a15fc474defed24a3bda4ffd88a490d517c9e4e6118c3edce59e45864131
 
 BUNDLED WITH

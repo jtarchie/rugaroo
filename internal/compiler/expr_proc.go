@@ -830,3 +830,12 @@ func (f *fctx) procBlockArgCall(n *parser.CallNode, expected Type) (expr, bool) 
 	f.errorf(n, "proc needs a literal block or a Proc")
 	return expr{}, false
 }
+
+// symLambda is the block `lambda(&:response)` stands for: `{ |x| x.response }`.
+func symLambda(sym *parser.SymbolNode, loc parser.Location) *parser.BlockNode {
+	x := "x1_"
+	call := &parser.CallNode{Location: loc, Receiver: &parser.LocalVariableReadNode{Location: loc, Name: x}, Name: sym.Unescaped.Value}
+	return &parser.BlockNode{Location: loc, Locals: []string{x},
+		Parameters: &parser.BlockParametersNode{Location: loc, Parameters: &parser.ParametersNode{Location: loc, Requireds: []parser.Node{&parser.RequiredParameterNode{Location: loc, Name: x}}}},
+		Body:       &parser.StatementsNode{Location: loc, Body: []parser.Node{call}}}
+}

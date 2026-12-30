@@ -6,6 +6,7 @@ package prelude
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -68,8 +69,16 @@ func rbHTTPClientFor(h *Net_HTTP) *http.Client {
 			return conn, nil
 		},
 	}
-	if h.verifyMode != nil && *h.verifyMode == 0 { // OpenSSL::SSL::VERIFY_NONE
+	if h.proxy != "" {
+		if u, err := url.Parse(h.proxy); err == nil {
+			transport.Proxy = http.ProxyURL(u)
+		}
+	}
+	switch {
+	case h.verifyMode != nil && *h.verifyMode == 0: // OpenSSL::SSL::VERIFY_NONE
 		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // the caller asked for VERIFY_NONE
+	case len(h.caFiles) > 0 || h.caOnly:
+		transport.TLSClientConfig = &tls.Config{RootCAs: rbHTTPRoots(h.caFiles, h.caOnly), MinVersion: tls.VersionTLS12}
 	}
 	return &http.Client{
 		Transport:     transport,
@@ -78,12 +87,37 @@ func rbHTTPClientFor(h *Net_HTTP) *http.Client {
 	}
 }
 
+// rbHTTPRoots are the certificates in files, with the system's unless only.
+func rbHTTPRoots(files []string, only bool) *x509.CertPool {
+	roots := x509.NewCertPool()
+	if !only {
+		if sys, err := x509.SystemCertPool(); err == nil {
+			roots = sys
+		}
+	}
+	for _, f := range files {
+		b, err := os.ReadFile(f) //nolint:gosec // the certificate file the caller named
+		if err != nil || !roots.AppendCertsFromPEM(b) {
+			panic(NewOpenSSL_SSL_SSLError(Ref(String("SSL_CTX_load_verify_file: no certificate or crl found"))))
+		}
+	}
+	return roots
+}
+
 // rbHTTPFailure is the Ruby exception for a failed round trip; Client.Timeout covers dialing, headers and the body read, so one classification serves both.
 func rbHTTPFailure(err error) any {
 	var openErr *rbHTTPOpenErr
 	switch {
 	case errors.As(err, &openErr):
 		return rbHTTPOpenFailure(openErr)
+	case errors.As(err, new(*tls.CertificateVerificationError)) || errors.As(err, new(tls.RecordHeaderError)):
+		var tlsErr *tls.CertificateVerificationError
+		if errors.As(err, &tlsErr) {
+			err = tlsErr.Err
+		}
+		return NewOpenSSL_SSL_SSLError(Ref(String("SSL_connect returned=1 errno=0 state=error: " + rbTLSWhy(err))))
+	case errors.Is(err, http.ErrSchemeMismatch): // https to a port that answered in plain HTTP
+		return NewOpenSSL_SSL_SSLError(Ref(String("SSL_connect returned=1 errno=0 state=error: wrong version number")))
 	case errors.Is(err, context.DeadlineExceeded):
 		return NewNet_ReadTimeout(Ref(String("execution expired")))
 	default:
@@ -119,6 +153,9 @@ func rbHTTPRequest(h *Net_HTTP, method, path string, body *String, headers *Hash
 	}
 	// MRI sends the path as the request-target verbatim, so it can never name the host: a path without a leading "/" ("@evil.com/x" would turn host:port into userinfo) is parsed behind one and the slash dropped again.
 	base := scheme + "://" + net.JoinHostPort(string(h.address), strconv.Itoa(int(h.port)))
+	if scheme == "http" && h.port == 80 || scheme == "https" && h.port == 443 { // the default port is not named, in Host or to a proxy
+		base = strings.TrimSuffix(base, ":"+strconv.Itoa(int(h.port)))
+	}
 	noSlash := path[0] != '/'
 	if noSlash {
 		path = "/" + path
@@ -137,6 +174,7 @@ func rbHTTPRequest(h *Net_HTTP, method, path string, body *String, headers *Hash
 		req.URL.RawPath = strings.TrimPrefix(req.URL.RawPath, "/")
 	}
 	req.Header.Set("User-Agent", "Ruby")
+	req.Header.Set("Accept", "*/*")
 	for k, hv := range rbHashPairs(headers) {
 		req.Header.Set(string(k), string(hv))
 	}

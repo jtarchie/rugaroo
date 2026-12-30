@@ -26,7 +26,7 @@ func (c *Compiler) resolveForwarding(m *Method) {
 	call, given := c.forwardingCall(m)
 	target := c.forwardingTarget(m, call)
 	c.resolveMethod(target)
-	if target.forwardAll {
+	if target.forwardAll && !c.gemFile(m.File) {
 		c.errorf(m.File, call, "def %s(...) forwards to another (...) method; annotate one of them", m.Name)
 	}
 	m.forwardAll = true
@@ -269,4 +269,78 @@ func (c *Compiler) forwardArgs(m *Method, call parser.Node, lead, given int) {
 // resolves a copied default's constants as the real file does.
 func sameSource(gen, real *File) bool {
 	return gen != nil && real != nil && gen.synth && gen.path != "" && gen.path == real.path
+}
+
+// forwardsAsRest turns a gem's `def f(a, ...)` that forwards from more than one call (Faraday's RackBuilder#use) into
+// `def f(a, *rest, **kw, &blk)` with each `...` passing the three on: no one target gives it a signature. So does one that
+// forwards to what only its body's types tell (`self.class::Handler.new(...)`).
+func (c *Compiler) forwardsAsRest(f *File, d *parser.DefNode) {
+	if !isForwardAll(d) || !c.gemFile(f) {
+		return
+	}
+	var calls []parser.Node
+	anyNode(d.Body, func(n parser.Node) bool {
+		if args := callArgsNode(n); args != nil && len(args.Arguments) > 0 {
+			if _, ok := args.Arguments[len(args.Arguments)-1].(*parser.ForwardingArgumentsNode); ok {
+				calls = append(calls, n)
+			}
+		}
+		return false
+	})
+	if len(calls) == 0 || len(calls) == 1 && !forwardsToExpr(calls[0]) {
+		return
+	}
+	rest, kw, blk := "fwd_rest_", "fwd_kw_", "fwd_blk_"
+	loc := d.Location
+	d.Parameters.Rest = &parser.RestParameterNode{Location: loc, Name: &rest}
+	d.Parameters.KeywordRest = &parser.KeywordRestParameterNode{Location: loc, Name: &kw}
+	d.Parameters.Block = &parser.BlockParameterNode{Location: loc, Name: &blk}
+	d.Locals = append(d.Locals, rest, kw, blk)
+	for _, n := range calls {
+		at := n.GetLocation()
+		read := func(name string) parser.Node { return &parser.LocalVariableReadNode{Name: name, Location: at} }
+		args := callArgsNode(n)
+		args.Arguments = append(args.Arguments[:len(args.Arguments)-1], &parser.SplatNode{Expression: read(rest), Location: at},
+			&parser.KeywordHashNode{Location: at, Elements: []parser.Node{&parser.AssocSplatNode{Value: read(kw), Location: at}}})
+		pass := &parser.BlockArgumentNode{Expression: read(blk), Location: at}
+		switch n := n.(type) {
+		case *parser.CallNode:
+			n.Block = pass
+		case *parser.SuperNode:
+			n.Block = pass
+		}
+	}
+}
+
+// forwardsToExpr reports `recv.g(...)` on a receiver forwardingOther cannot type before bodies are.
+func forwardsToExpr(n parser.Node) bool {
+	call, ok := n.(*parser.CallNode)
+	if !ok {
+		return false
+	}
+	switch r := call.Receiver.(type) {
+	case *parser.ConstantPathNode:
+		for p := parser.Node(r); ; {
+			path, ok := p.(*parser.ConstantPathNode)
+			if !ok {
+				_, read := p.(*parser.ConstantReadNode)
+				return p != nil && !read
+			}
+			p = path.Parent
+		}
+	case *parser.CallNode:
+		return r.Receiver != nil || r.Arguments != nil
+	}
+	return false
+}
+
+// callArgsNode is a call's or super's argument list, or nil.
+func callArgsNode(n parser.Node) *parser.ArgumentsNode {
+	switch n := n.(type) {
+	case *parser.CallNode:
+		return n.Arguments
+	case *parser.SuperNode:
+		return n.Arguments
+	}
+	return nil
 }

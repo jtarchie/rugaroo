@@ -6,6 +6,7 @@ require "open-uri"
 require "openssl"
 require "rackup"
 require "socket"
+require "stringio"
 require "tmpdir"
 require "webrick"
 
@@ -529,6 +530,174 @@ module NetTests
         end
         assert_equal "Net::ReadTimeout", got
       end
+    end
+  end
+
+  # What an HTTP library builds on: a request made by hand, a session block, a proxy (Faraday's net_http adapter).
+  class ClientTest < Minitest::Test
+    #: () { (Integer, Queue[String]) -> void } -> void
+    def net_echo
+      server = TCPServer.new("127.0.0.1", 0)
+      port = server.addr[1]
+      seen = Queue.new #: Queue[String]
+      Thread.new do
+        loop do
+          conn = server.accept
+          line = conn.gets.to_s.chomp
+          size = 0
+          kept = [] #: Array[String]
+          while (header = conn.gets) && header != "\r\n"
+            name, value = header.chomp.split(": ", 2)
+            size = value.to_i if name.to_s.downcase == "content-length"
+            kept << "#{name.to_s.downcase}=#{value}" if %w[x-a proxy-authorization accept].include?(name.to_s.downcase)
+          end
+          seen << "#{line} #{kept.sort.join(",")} #{conn.read(size)}"
+          conn.write "HTTP/1.1 200 OK\r\nX-B: 1\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello"
+          conn.close
+        end
+      rescue IOError, SystemCallError
+        nil
+      end
+      begin
+        yield port, seen
+      ensure
+        server.close
+      end
+    end
+
+    def test_session_block_and_generic_request
+      net_echo do |port, seen|
+        http = Net::HTTP.new("127.0.0.1", port, nil)
+        http.write_timeout = 5
+        http.max_retries = 0
+        assert_equal [5, 0, false], [http.write_timeout.to_i, http.max_retries, http.started?]
+        req = Net::HTTPGenericRequest.new("POST", true, true, "/p?x=1", { "X-A" => "b" })
+        req.body = "data"
+        got = [] #: Array[String]
+        answer = http.start do |h|
+          got << h.started?.to_s
+          h.request(req) do |res|
+            got << res.code
+            res.read_body { |chunk| got << chunk }
+            res.each_header { |k, v| got << "#{k}: #{v}" if k == "x-b" }
+          end
+          42
+        end
+        assert_equal [42, false, ["true", "200", "hello", "x-b: 1"]], [answer, http.started?, got]
+        assert_equal "POST /p?x=1 HTTP/1.1 accept=*/*,x-a=b data", seen.pop
+      end
+    end
+
+    def test_body_stream_and_class_start
+      net_echo do |port, seen|
+        req = Net::HTTP::Post.new(URI.parse("http://127.0.0.1:#{port}/q?y=2"))
+        req["x-A"] = "c"
+        req["Content-Length"] = "3"
+        req.body_stream = StringIO.new("abc")
+        assert_equal ["c", "/q?y=2", "POST", true], [req["X-a"], req.path, req.method, req.request_body_permitted?]
+        body = Net::HTTP.start("127.0.0.1", port, use_ssl: false, read_timeout: 5) { |h| h.request(req).body }
+        assert_equal "hello", body
+        assert_equal "POST /q?y=2 HTTP/1.1 accept=*/*,x-a=c abc", seen.pop
+        put = Net::HTTP::Put.new("/")
+        put.body_stream = StringIO.new("a")
+        assert_raises(ArgumentError) { Net::HTTP.new("127.0.0.1", port).request(put) }
+      end
+    end
+
+    def test_proxy
+      net_echo do |port, seen|
+        http = Net::HTTP.new("example.test", 80, "127.0.0.1", port, "us", "p@")
+        assert_equal [true, "hello"], [http.proxy?, http.get("/z").body]
+        assert_equal "GET http://example.test/z HTTP/1.1 accept=*/*,proxy-authorization=Basic dXM6cEA= ", seen.pop
+      end
+    end
+
+    # https to a port that answers in plain text is OpenSSL's error, not an IOError.
+    def test_failed_tls_handshake
+      server = TCPServer.new("127.0.0.1", 0)
+      Thread.new do
+        conn = server.accept
+        conn.write "HTTP/1.1 400 Bad Request\r\n\r\n"
+        conn.readpartial(1024)
+        conn.close
+      end
+      http = Net::HTTP.new("127.0.0.1", server.addr[1])
+      http.use_ssl = true
+      got = begin
+        http.get("/")
+        "none"
+      rescue OpenSSL::SSL::SSLError => e
+        e.message[/wrong version number/].to_s # MRI's names the peer too
+      end
+      assert_equal "wrong version number", got
+      server.close
+    end
+  end
+
+  # URI's writers check what they are given, as MRI's.
+  class URIWriterTest < Minitest::Test
+    #: () { (URI::Generic) -> void } -> String
+    def net_uri
+      u = URI.parse("http://me:pw@h.com:8080/p?q=1#f")
+      yield u
+      u.to_s
+    rescue URI::Error => e
+      "#{e.class}: #{e.message}"
+    end
+
+    def test_path
+      assert_equal "http://me:pw@h.com:8080/a?q=1#f", net_uri { |u| u.path = "/a" }
+      assert_equal "http://me:pw@h.com:8080?q=1#f", net_uri { |u| u.path = "" }
+      assert_equal "URI::InvalidComponentError: bad component(expected absolute path component): a", net_uri { |u| u.path = "a" }
+      assert_equal "URI::InvalidComponentError: bad component(expected absolute path component): /a b", net_uri { |u| u.path = "/a b" }
+    end
+
+    def test_query_and_fragment
+      assert_equal "http://me:pw@h.com:8080/p?a=1%202#f", net_uri { |u| u.query = "a=1 2" }
+      assert_equal "http://me:pw@h.com:8080/p#f", net_uri { |u| u.query = nil }
+      assert_equal "URI::InvalidURIError: invalid percent escape: %zz", net_uri { |u| u.query = "a%zz" }
+      assert_equal "http://me:pw@h.com:8080/p?q=1#x%20y", net_uri { |u| u.fragment = "x y" }
+      assert_equal "http://me:pw@h.com:8080/p?q=1", net_uri { |u| u.fragment = nil }
+    end
+
+    def test_authority
+      assert_equal "http://e.com:8080/p?q=1#f", net_uri { |u| u.host = "e.com" }
+      assert_equal "http://[::1]:8080/p?q=1#f", net_uri { |u| u.hostname = "::1" }
+      assert_equal "http://h.com:82/p?q=1#f", net_uri { |u| u.port = "82" }
+      assert_equal 'URI::InvalidComponentError: bad component(expected port component): "x"', net_uri { |u| u.port = "x" }
+      assert_equal "https://me:pw@h.com:8080/p?q=1#f", net_uri { |u| u.scheme = "HTTPS" }
+      assert_equal "http://bob@h.com:8080/p?q=1#f", net_uri { |u| u.user = "bob" }
+      assert_equal "URI::InvalidComponentError: bad password component", net_uri { |u| u.password = "p@w" }
+      assert_equal "http://a:b@h.com:8080/p?q=1#f", net_uri { |u| u.userinfo = "a:b" }
+    end
+
+    #: (untyped) -> String
+    def net_kind(v)
+      case v
+      when String then "string"
+      when URI then "uri"
+      else "other"
+      end
+    end
+
+    def test_kind_and_conversion
+      u = URI.parse("http://[::1]/")
+      assert_equal ["::1", true, false, "b"], [u.hostname, u.absolute?, u.relative?, Kernel.URI("http://b/").host]
+      assert_equal %w[uri string other], [net_kind(u), net_kind("a"), net_kind(1)]
+      assert_same u, URI(u)
+    end
+
+    def test_find_proxy
+      env = { "http_proxy" => "http://proxy:3128", "no_proxy" => "internal.test,10.0.0.0/8,.corp.test,h:81" }
+      found = %w[http://93.184.216.34/ http://10.1.2.3/ http://127.0.0.1/ https://93.184.216.34/].map do |s|
+        URI.parse(s).find_proxy(env)&.to_s
+      end
+      assert_equal ["http://proxy:3128", nil, nil, nil], found
+      used = [["a.corp.test", 80], ["corp.test", 80], ["x.internal.test", 80], ["myinternal.test", 1], ["h", 80], ["h", 81]].map do |host, port|
+        URI::Generic.use_proxy?(host, nil, port, env["no_proxy"].to_s)
+      end
+      assert_equal [false, true, false, true, true, false], used
+      assert_raises(URI::BadURIError) { URI.parse("a").find_proxy(env) }
     end
   end
 end

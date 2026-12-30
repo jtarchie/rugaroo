@@ -23,7 +23,7 @@ example	lines	dyn_calls	every_name
 021_or_assign	4256	0	0
 022_multiple_assign	4244	0	0
 023_threads	5004	0	0
-024_net_http	15708	0	0
+024_net_http	17529	0	0
 025_resty	23433	0	0
 026_constants_reflection	30479	1	0
 027_extend_block	30503	1	0
@@ -31,7 +31,7 @@ example	lines	dyn_calls	every_name
 029_method_missing	4344	0	0
 030_dynamic_send	34883	17	0
 031_ruby_semantics	8392	1	0
-032_resty_reflective	72830	53	1
+032_resty_reflective	74801	54	1
 033_empty_literals	10258	1	0
 034_inferred_returns	6307	0	0
 035_ivar_containers	6540	0	0
@@ -94,7 +94,7 @@ example	lines	dyn_calls	every_name
 092_generators	11866	1	0
 093_pattern_matching	11387	7	0
 094_datetime	9726	0	0
-095_open_uri	25099	3	0
+095_open_uri	26555	4	0
 096_encoding	10410	0	0
 097_marshal	15801	2	0
 098_method_objects	6788	0	0
@@ -144,7 +144,8 @@ example	lines	dyn_calls	every_name
 142_io_buffer	16377	0	0
 143_enumerator_product	10433	3	0
 144_redis_client	55298	154	0
-145_sinatra_web	341921	2014	2
+145_sinatra_web	344579	2016	2
 146_sidekiq	189267	1040	1
-147_roda_web	223462	675	2
+147_roda_web	226427	676	2
 148_hash_family	7673	0	0
+149_faraday	198278	850	2

@@ -29,6 +29,8 @@ module Zlib
 
   class BufError < Error; end
 
+  class NeedDict < Error; end
+
   # A module, not MRI's class: GzipWriter/GzipReader dispatch dynamically instead of subclassing it.
   module GzipFile
     class Error < Zlib::Error; end

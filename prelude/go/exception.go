@@ -69,6 +69,8 @@ func rbErrnoOf(e any) *Integer {
 		n = syscall.ECONNRESET
 	case *Errno_ECONNABORTED:
 		n = syscall.ECONNABORTED
+	case *Errno_EALREADY:
+		n = syscall.EALREADY
 	case *Errno_ENOTCONN:
 		n = syscall.ENOTCONN
 	case *Errno_EISCONN:

@@ -2237,6 +2237,14 @@ func rbKwArgs(h any) []any {
 	return []any{h}
 }
 
+// rbKwRestArg is rbKwArgs for a `**h` that lands in a typed *rest.
+func rbKwRestArg[K, V comparable](h *Hash[K, V]) []*Hash[K, V] {
+	if h.live == 0 {
+		return nil
+	}
+	return []*Hash[K, V]{h}
+}
+
 // rbBlockArgAny is an untyped value passed as `&blk` to a dynamic call: no block for nil, else the Proc it holds.
 // ponytail: a Proc that binds self (instance_eval'd) is not callable this way; it raises as a non-Proc would.
 func rbBlockArgAny(p any) rbBlockArg {

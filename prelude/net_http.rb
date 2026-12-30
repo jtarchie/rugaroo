@@ -14,14 +14,192 @@ module Net
   class OpenTimeout < Timeout::Error; end
   class ReadTimeout < Timeout::Error; end
 
-  # @go_type struct { address String; port Integer; useSSL Boolean; openTimeout Float; readTimeout Float; verifyMode *Integer }
-  class HTTP < Object
-    #: (String, ?Integer) -> HTTP
-    def self.new(address, port = 80) = %x{ return &Net_HTTP{address: address, port: port, openTimeout: 60, readTimeout: 60} }
+  # A request built by hand (Net::HTTP::Get.new(path or URI), req["H"] = "v", req.body = ..., http.request(req)) instead of
+  # the get/post/etc. convenience methods.
+  class HTTPGenericRequest < Object
+    # @dynamic
+    #: (String, bool, bool, (String | URI::Generic), ?untyped) -> void
+    def initialize(m, reqbody, resbody, uri_or_path, initheader = nil)
+      @method = m
+      @request_has_body = reqbody
+      @response_has_body = resbody
+      @path = uri_or_path.is_a?(URI::Generic) ? uri_or_path.request_uri : uri_or_path
+      raise ArgumentError, "HTTP request path is empty" if @path.empty?
 
-    #: (String, Integer) { (HTTP) -> void } -> void
-    def self.start(address, port)
-      yield new(address, port)
+      @header = {} #: Hash[String, String]
+      if initheader.is_a?(Hash)
+        given = initheader #: Hash[untyped, untyped]
+        given.each { |k, v| self[k.to_s] = v.to_s unless v.nil? }
+      end
+      @body = nil #: String?
+      @body_stream = nil #: untyped
+    end
+
+    attr_reader :method #: String
+    attr_reader :path #: String
+    attr_reader :header #: Hash[String, String]
+    attr_reader :body #: String?
+    attr_reader :body_stream #: untyped
+
+    #: () -> bool
+    def request_body_permitted? = @request_has_body
+
+    #: () -> bool
+    def response_body_permitted? = @response_has_body
+
+    #: (String) -> String?
+    def [](name) = @header[name.downcase]
+
+    #: (String, String) -> void
+    def []=(name, value)
+      @header[name.downcase] = value
+    end
+
+    #: (String?) -> String?
+    def body=(data)
+      @body_stream = nil
+      @body = data
+    end
+
+    # An IO to send as the body, read whole when the request is sent.
+    #: (untyped) -> untyped
+    def body_stream=(io)
+      @body = nil
+      @body_stream = io
+    end
+
+    # @dynamic
+    #: () -> String?
+    def __body
+      io = @body_stream
+      return @body if io.nil?
+      unless self["Content-Length"] || self["Transfer-Encoding"]
+        raise ArgumentError, "Content-Length not given and Transfer-Encoding is not `chunked'"
+      end
+
+      io.read.to_s
+    end
+
+    #: (String, String) -> void
+    def basic_auth(user, pass)
+      self["Authorization"] = "Basic #{["#{user}:#{pass}"].pack("m0")}" # MRI's net/http does not load base64
+    end
+
+    #: (Hash[String, String]) -> void
+    def set_form_data(params)
+      self["Content-Type"] = "application/x-www-form-urlencoded"
+      self.body = URI.encode_www_form(params)
+    end
+
+    #: () -> String
+    def inspect = "#<#{__class_name} #{method}>"
+  end
+
+  class HTTPRequest < HTTPGenericRequest
+    #: ((String | URI::Generic), ?untyped) -> void
+    def initialize(path, initheader = nil)
+      super("", true, true, path, initheader)
+    end
+  end
+
+  # @go_type struct { address String; port Integer; useSSL Boolean; openTimeout Float; readTimeout Float; verifyMode *Integer; writeTimeout Float; maxRetries Integer; proxy string; caFiles []string; caOnly bool; started bool }
+  class HTTP < Object
+    # Without a proxy argument the environment's http_proxy is not looked at, where MRI's is.
+    #: (String, ?Integer?, ?(String | Symbol)?, ?Integer?, ?String?, ?String?, ?String?, ?bool?) -> HTTP
+    def self.new(address, port = nil, p_addr = nil, p_port = nil, p_user = nil, p_pass = nil, p_no_proxy = nil, p_use_ssl = nil)
+      http = __new(address, port || 80)
+      if p_addr.is_a?(String) && (p_no_proxy.nil? || URI::Generic.use_proxy?(address, address, port, p_no_proxy))
+        auth = p_user && "#{URI.encode_www_form_component(p_user)}:#{URI.encode_www_form_component(p_pass || "")}@"
+        http.__proxy("#{p_use_ssl ? "https" : "http"}://#{auth}#{p_addr}:#{p_port || 80}")
+      end
+      http
+    end
+
+    #: (String, Integer) -> HTTP
+    def self.__new(address, port) = %x{ return &Net_HTTP{address: address, port: port, openTimeout: 60, readTimeout: 60, writeTimeout: 60, maxRetries: 1} }
+
+    #: [T] (String, ?Integer?, ?use_ssl: bool, ?open_timeout: Float?, ?read_timeout: Float?, ?verify_mode: Integer?) { (HTTP) -> T } -> T
+    def self.start(address, port = nil, use_ssl: false, open_timeout: nil, read_timeout: nil, verify_mode: nil)
+      http = new(address, port || (use_ssl ? 443 : 80))
+      http.use_ssl = use_ssl
+      http.open_timeout = open_timeout if open_timeout
+      http.read_timeout = read_timeout if read_timeout
+      http.verify_mode = verify_mode if verify_mode
+      http.start { |h| yield h }
+    end
+
+    # Each request opens a connection of its own, so the session only marks itself started.
+    #: [T] () { (HTTP) -> T } -> T
+    def start
+      raise IOError, "HTTP session already opened" if started?
+
+      begin
+        __started(true)
+        yield self
+      ensure
+        __started(false)
+      end
+    end
+
+    #: () -> bool
+    def started? = %x{ Boolean(self.started) }
+
+    #: (bool) -> void
+    def __started(on)
+      %x{ self.started = bool(on) }
+    end
+
+    #: (String) -> void
+    def __proxy(url)
+      %x{ self.proxy = string(url) }
+    end
+
+    #: () -> bool
+    def proxy? = %x{ Boolean(self.proxy != "") }
+
+    # The connection takes no time limit of its own for a write: the whole round trip has read_timeout's.
+    #: () -> Float
+    def write_timeout = %x{ self.writeTimeout }
+
+    #: (Float) -> void
+    def write_timeout=(v)
+      %x{ self.writeTimeout = v }
+    end
+
+    #: () -> Integer
+    def max_retries = %x{ self.maxRetries }
+
+    # A request is sent once whatever this says, as MRI does for the ones it may not repeat.
+    #: (Integer) -> void
+    def max_retries=(n)
+      raise ArgumentError, "max_retries should be non-negative integer number" if n.negative?
+
+      __max_retries(n)
+    end
+
+    #: (Integer) -> void
+    def __max_retries(n)
+      %x{ self.maxRetries = n }
+    end
+
+    #: (String) -> void
+    def ca_file=(path)
+      %x{ self.caFiles, self.caOnly = []string{string(path)}, true }
+    end
+
+    #: (OpenSSL::X509::Store) -> void
+    def cert_store=(store)
+      __ca(store.__files, !store.__defaults)
+    end
+
+    #: (Array[String], bool) -> void
+    def __ca(files, only)
+      %x{
+        self.caFiles, self.caOnly = nil, bool(only)
+        for _, f := range files.s {
+          self.caFiles = append(self.caFiles, string(f))
+        }
+      }
     end
 
     #: (URI::Generic) -> String
@@ -100,8 +278,12 @@ module Net
     def delete(path, headers = {}) = __request("DELETE", path, nil, headers)
 
     # Sends a pre-built request object (Net::HTTP::Get.new(path) and friends).
-    #: (HTTPGenericRequest) -> HTTPResponse
-    def request(req) = __request(req.method, req.path, req.body, req.header)
+    #: (HTTPGenericRequest) ?{ (HTTPResponse) -> void } -> HTTPResponse
+    def request(req)
+      res = __request(req.method, req.path, req.__body, req.header)
+      yield res if block_given?
+      res
+    end
 
     #: () -> String
     def inspect = "#<Net::HTTP #{address}:#{port} open=false>"
@@ -111,86 +293,37 @@ module Net
     #: (String, String, String?, Hash[String, String]) -> HTTPResponse
     def __request(method, path, body, headers) = %x{ rbHTTPRequest(self, string(method), string(path), body, headers) }
 
-    # A request built by hand (Net::HTTP::Get.new(path), req["H"] = "v",
-    # req.body = ..., http.request(req)) instead of the get/post/etc.
-    # convenience methods.
-    class HTTPGenericRequest < Object
-      #: (String, ?Hash[String, String]?) -> void
-      def initialize(path, initheader = nil)
-        @path = path
-        @header = {}
-        initheader&.each { |k, v| @header[k] = v }
-        @body = nil
-      end
-
-      attr_reader :path #: String
-      attr_reader :header #: Hash[String, String]
-      attr_reader :body #: String?
-
-      #: () -> String
-      def method = ""
-
-      #: (String) -> String?
-      def [](name) = %x{
-        if v, ok := self.Header().rbGet(String(rbHTTPCanonKey(string(name)))); ok {
-          return Ref(v)
-        }
-        return nil
-      }
-
-      #: (String, String) -> void
-      def []=(name, value)
-        %x{ Hash_Op_idxSet(self.Header(), String(rbHTTPCanonKey(string(name))), value) }
-      end
-
-      #: (String) -> void
-      def body=(data)
-        @body = data
-      end
-
-      #: (String, String) -> void
-      def basic_auth(user, pass)
-        self["Authorization"] = "Basic #{["#{user}:#{pass}"].pack("m0")}" # MRI's net/http does not load base64
-      end
-
-      #: (Hash[String, String]) -> void
-      def set_form_data(params)
-        self["Content-Type"] = "application/x-www-form-urlencoded"
-        self.body = URI.encode_www_form(params)
-      end
-    end
-
-    class Get < HTTPGenericRequest
+    class Get < HTTPRequest
       #: () -> String
       def method = "GET"
     end
 
-    class Head < HTTPGenericRequest
+    class Head < HTTPRequest
       #: () -> String
       def method = "HEAD"
     end
 
-    class Post < HTTPGenericRequest
+    class Post < HTTPRequest
       #: () -> String
       def method = "POST"
     end
 
-    class Put < HTTPGenericRequest
+    class Put < HTTPRequest
       #: () -> String
       def method = "PUT"
     end
 
-    class Patch < HTTPGenericRequest
+    class Patch < HTTPRequest
       #: () -> String
       def method = "PATCH"
     end
 
-    class Delete < HTTPGenericRequest
+    class Delete < HTTPRequest
       #: () -> String
       def method = "DELETE"
     end
 
-    class Options < HTTPGenericRequest
+    class Options < HTTPRequest
       #: () -> String
       def method = "OPTIONS"
     end
@@ -213,6 +346,24 @@ module Net
     attr_reader :message #: String
     attr_reader :body #: String
     attr_reader :header #: Hash[String, String]
+
+    #: (String?) -> String?
+    def body=(v)
+      @body = v || ""
+      v
+    end
+
+    # The body is read whole with the response, so a block gets it in one piece.
+    #: () ?{ (String) -> void } -> String
+    def read_body
+      yield @body if block_given? && !@body.empty?
+      @body
+    end
+
+    #: () { (String, String) -> void } -> void
+    def each_header
+      @header.each { |k, v| yield k, v }
+    end
 
     # Case-insensitive; repeated headers are joined with ", " as Ruby does.
     #: (String) -> String?
@@ -254,6 +405,8 @@ module Net
 
   # MRI's net/protocol and net/http/exceptions: what error! raises, each holding its response.
   class ProtocolError < StandardError; end
+  class HTTPBadResponse < StandardError; end
+  class HTTPHeaderSyntaxError < StandardError; end
   class ProtoFatalError < ProtocolError; end
   class ProtoRetriableError < ProtocolError; end
   class ProtoServerError < ProtocolError; end

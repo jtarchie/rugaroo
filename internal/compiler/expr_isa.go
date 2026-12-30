@@ -23,8 +23,13 @@ func (f *fctx) isACheck(n parser.Node, recv expr, classNode parser.Node) ast.Exp
 	if cls == nil {
 		// a class value: its class object answers at run time (decision 76)
 		k := f.genExpr(classNode, nil)
+		_, self := classNode.(*parser.SelfNode)
 		switch t := k.typ.(type) {
 		case TAny:
+		case TVar:
+			if !self || f.owner == nil || f.owner.metaOf == nil { // `value.is_a?(self)` in a class method: the class it is called on
+				f.errorf(classNode, "is_a? needs a class or module, not %s", k.typ)
+			}
 		case TClass:
 			if !t.C.isSubclassOf(f.c.classes["Module"]) {
 				f.errorf(classNode, "is_a? needs a class or module, not %s", k.typ)
@@ -346,6 +351,15 @@ func (f *fctx) runtimeModuleIsA(recv expr, mod *Class) (ast.Expr, bool) {
 // when t's class decides it, and a compile error when t is untyped or a
 // subclass of its class includes mod (decision 21).
 func (f *fctx) moduleIsA(n parser.Node, t Type, mod *Class) string {
+	known := f.moduleKnown(t, mod)
+	if known == "" {
+		f.errorf(n, "is_a?(%s) on %s cannot be checked: rugaroo has no runtime record of included modules", mod.RubyName, stripOpt(t))
+	}
+	return known
+}
+
+// moduleKnown is moduleIsA's answer, or "" where t does not decide it.
+func (f *fctx) moduleKnown(t Type, mod *Class) string {
 	t = stripOpt(t)
 	if v, ok := t.(TVar); ok && v.Name == "Self" && f.owner != nil {
 		t = TClass{C: f.owner}
@@ -359,7 +373,7 @@ func (f *fctx) moduleIsA(n parser.Node, t Type, mod *Class) string {
 		return "true"
 	case isNil(t):
 	case !ok || c.C.includedBelow(mod):
-		f.errorf(n, "is_a?(%s) on %s cannot be checked: rugaroo has no runtime record of included modules", mod.RubyName, t)
+		return ""
 	}
 	return "false"
 }

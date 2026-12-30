@@ -58,9 +58,6 @@ puts "abc".match(/b/, 1, 2).inspect
 # error: main.rb:3: MatchData#[]: wrong number of arguments (given 2, expected 1)
 m = /(b)/.match("abc")
 puts m[0, 2].inspect if m
--- match_block.rb --
-# error: main.rb:2: match does not take a block
-puts(/b/.match("abc") { |m| m }.inspect)
 -- warn_index_nil_match.rb --
 # warning: main.rb:3: [] called on possibly-nil MatchData (raises NoMethodError on nil)
 m = "ab".match(/a/)

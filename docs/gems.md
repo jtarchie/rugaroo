@@ -19,7 +19,7 @@ The binary itself needs neither Ruby nor the gems.
 | Your program | Route | Tested with |
 |---|---|---|
 | `require`s a pure-Ruby gem by a literal name | [Installed gems](#installed-gems) | rack, rackup, Cuba, Sinatra, Roda, pairing_heap, redis-client, sidekiq |
-| loads files by computed name (`require "x/#{name}"`), or builds classes at load time from data | [`-trace`](#-trace) | kramdown, liquid, Homebrew's `brew` |
+| loads files by computed name (`require "x/#{name}"`), or builds classes at load time from data | [`-trace`](#-trace) | kramdown, liquid, Faraday, Homebrew's `brew` |
 | needs a gem with a C extension | Not supported, unless rugaroo carries a pure-Ruby replacement ([vendored gems](#vendored-gems)) | sqlite3, prism |
 
 ## Installed gems
@@ -77,7 +77,8 @@ and `-main` compiles from an entry file a trace wrote ([cli.md](cli.md)).
 The traced run executes the whole program, side effects included.
 
 Proof: [examples 123](../examples/123_kramdown/main.rb) (kramdown, with its
-rexml dependency) and [124](../examples/124_liquid/main.rb) (liquid), which
+rexml dependency), [124](../examples/124_liquid/main.rb) (liquid) and
+[149](../examples/149_faraday/main.rb) (Faraday with its JSON middleware), which
 compile unmodified and match MRI byte for byte; Homebrew's `brew info` and
 `brew install wget` (below).
 
