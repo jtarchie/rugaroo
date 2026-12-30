@@ -158,7 +158,7 @@ t = s
 add.call(s)
 p s, t
 -- strbuf_hash_default_shared.rb --
-# error: undefined method << for String: Strings are immutable in rugaroo; build a new one (s += x, s = s.sub(...)),
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 h = Hash.new(+"")
 h[:a] << "x"
 h[:b] << "y"
@@ -385,7 +385,7 @@ o = Pg.new
 Thread.new { o.add("b") }.join
 p o.out
 -- strbuf_ivar_instance_eval.rb --
-# error: main.rb:7: undefined method << for String: `@out` is appended to here
+# warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 class Pg
   def initialize = @out = +"a"
   def out = @out
@@ -689,3 +689,14 @@ t = buf
 strbuf_target_put(FileTarget.new, buf)
 Other.new.put("x")
 p t
+-- strbuf_untyped_tally.rb --
+# error: undefined method max for Array: its Strings are appended to through an alias
+s = +"a"
+t = s
+p [s, "b"].max, [s].tally
+t << "c"
+-- strbuf_untyped_rest_order.rb --
+# error: undefined method max for Array: its Strings are appended to through an alias
+s = +"a"
+t = s
+p [s, "b"].max, File.join(t, s << "c")

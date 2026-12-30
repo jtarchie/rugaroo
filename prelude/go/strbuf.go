@@ -41,6 +41,156 @@ func (x *StrBuf) appInt(i Integer) *StrBuf {
 	return x
 }
 
+// appAll is `s.concat(a, b)`: every argument is read before the first append, so s may be one of them.
+func (x *StrBuf) appAll(args ...any) *StrBuf {
+	var add String
+	for _, a := range args {
+		add += rbAppendArg(a)
+	}
+	return x.app(add)
+}
+
+// appBytes is `s.append_as_bytes("a", 0x141)`: a String's bytes or an Integer's low one.
+func (x *StrBuf) appBytes(args ...any) *StrBuf {
+	var add []byte
+	for _, a := range args {
+		if n, ok := rbUnbox(a).(Integer); ok {
+			add = append(add, byte(n)) //nolint:gosec // the low byte, as MRI's
+			continue
+		}
+		add = append(add, rbAs[String](a, "String")...)
+	}
+	return x.app(String(add))
+}
+
+// edit is a bang method an untyped call reached: v is what the plain method answered. A nilable one answers nil when
+// nothing changed (decision 619).
+func (x *StrBuf) edit(nilable bool, v any) any {
+	t, ok := rbUnbox(v).(String)
+	if !ok {
+		panic(NewNotImplementedError(Ref(String("rugaroo: a String edit without its arguments answers an Enumerator, which is not supported on a String that is appended to through an alias"))))
+	}
+	if !nilable {
+		return x.replace(t)
+	}
+	if r := x.bang(t); r != nil {
+		return r
+	}
+	return nil
+}
+
+// rbRangeOpen is a range whose mutable String bounds are read as their text now, for a method that reads the range.
+func rbRangeOpen[E comparable](r *Range[E]) *Range[E] {
+	b, bok := any(r.b).(*StrBuf)
+	e, eok := any(r.e).(*StrBuf)
+	if !bok && !eok {
+		return r
+	}
+	c := *r
+	if bok {
+		c.b = any(b.str()).(E)
+	}
+	if eok {
+		c.e = any(e.str()).(E)
+	}
+	return &c
+}
+
+// span is the bytes from and to that `s[args]` names, for `s[args] = v` and `s.slice!(args)`; ok is false where s has none.
+func (x *StrBuf) span(args []any) (from, to int, ok bool) {
+	s := string(x.str())
+	chars := func(at, n int) (int, int, bool) {
+		off := []int{0} // where each character starts, and the end
+		for c := range rbEachChar(s) {
+			off = append(off, off[len(off)-1]+len(c))
+		}
+		last := len(off) - 1
+		if at < 0 {
+			at += last
+		}
+		if at < 0 || at > last || n < 0 {
+			return 0, 0, false
+		}
+		return off[at], off[min(at+n, last)], true
+	}
+	switch at := rbUnbox(args[0]).(type) {
+	case String:
+		if i := strings.Index(s, string(at)); i >= 0 {
+			return i, i + len(at), true
+		}
+		return 0, 0, false
+	case *Regexp:
+		m := rbMatch(at, s)
+		if m == nil {
+			return 0, 0, false
+		}
+		g := Integer(0)
+		if len(args) > 1 {
+			if g, ok = rbUnbox(args[1]).(Integer); !ok {
+				g = (*MatchData).__Group(m, args[1])
+			}
+			if g < 0 {
+				g += Integer(len(m.groups))
+			}
+			if g < 0 || int(g) >= len(m.groups) {
+				panic(NewIndexError(Ref(String("index " + strconv.Itoa(int(g)) + " out of regexp"))))
+			}
+		}
+		return m.loc[2*g], m.loc[2*g+1], m.loc[2*g] >= 0
+	}
+	if len(args) > 1 {
+		return chars(int(rbAs[Integer](args[0], rbCount)), int(rbAs[Integer](args[1], rbCount)))
+	}
+	if sp, isRange := rbRangeSlice(rbUnbox(args[0]), Integer(rbStrLen(s))); isRange {
+		if sp == nil {
+			return 0, 0, false
+		}
+		return chars(int(sp.F0), int(sp.F1))
+	}
+	from, to, ok = chars(int(rbAs[Integer](args[0], rbCount)), 1)
+	return from, to, ok
+}
+
+// setIndex is `s[i] = v`, `s[i, n] = v`, `s[range] = v`, `s[re] = v` and `s[str] = v`, whose value is v.
+func (x *StrBuf) setIndex(args ...any) any {
+	rbArity(len(args), 2, 3)
+	at, v := args[:len(args)-1], args[len(args)-1]
+	t := rbAs[String](v, "String")
+	if x.frozen {
+		strBufFrozen(x)
+	}
+	from, to, ok := x.span(at)
+	if !ok {
+		switch a := rbUnbox(at[0]).(type) {
+		case String:
+			panic(NewIndexError(Ref(String("string not matched"))))
+		case *Regexp:
+			panic(NewIndexError(Ref(String("regexp not matched"))))
+		case Integer:
+			panic(NewIndexError(Ref(String("index " + strconv.Itoa(int(a)) + " out of string"))))
+		}
+		panic(NewRangeError(Ref(rbInspect(at[0]) + " out of range")))
+	}
+	s := x.str()
+	x.replace(s[:from] + t + s[to:])
+	return v
+}
+
+// sliceBang is `s.slice!(...)`: the part removed, or nil.
+func (x *StrBuf) sliceBang(args ...any) any {
+	rbArity(len(args), 1, 2)
+	if x.frozen {
+		strBufFrozen(x)
+	}
+	from, to, ok := x.span(args)
+	s := x.str()
+	if _, one := rbUnbox(args[0]).(Integer); !ok || one && len(args) == 1 && from == to {
+		return nil
+	}
+	x.replace(s[:from] + s[to:])
+	return rbStrClone(s[from:to])
+}
+
 // replace installs t's bytes with no spare capacity, so the next append copies and no snapshot's bytes are written.
 func (x *StrBuf) replace(t String) *StrBuf {
 	if x.frozen {
@@ -153,6 +303,17 @@ func (x *StrBuf) copyOf(frozen bool) *StrBuf {
 	d := rbStrBuf(x.str())
 	d.frozen = frozen
 	return d
+}
+
+// clone is `s.clone` and `s.clone(freeze: b)` of one held untyped.
+func (x *StrBuf) clone(args ...any) *StrBuf {
+	frozen := x.frozen
+	kw, rest := rbDyn_kw(args, 0)
+	rbArity(len(rest), 0, 0)
+	if v, ok := kw.rbGet("freeze"); ok && v != nil {
+		frozen = rbTruthy(v)
+	}
+	return x.copyOf(frozen)
 }
 
 // cloneStr is `s.clone` as a plain String, frozen when s is.

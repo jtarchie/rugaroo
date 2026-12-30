@@ -76,6 +76,7 @@ type inference struct {
 	// noOptStore: parameters whose container elements stay what callers pass under --nil-check=runtime (decision 537)
 	noOptStore      map[pendingKey]bool
 	optStoreRepairs int
+	voidOpen        map[pendingKey]bool // whether each method annotated void or nil answers what its bodies do, as its value is read (decision 630)
 	graphUnions     bool                // the last graph solve typed a user parameter as a union
 	graphShapes     bool                // and gave a parameter a record shape (infer_record.go)
 	graphKeep       map[pendingKey]Type // and those a final pass widened (widenRedo), kept over the next solve

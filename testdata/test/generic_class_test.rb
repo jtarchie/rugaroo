@@ -6,6 +6,17 @@ require "minitest/autorun"
 
 module GenericClassTests
   # @rbs generic T
+  class Kept
+    #: (T) -> void
+    def initialize(val)
+      @val = val
+    end
+
+    #: () -> void
+    def get = @val
+  end
+
+  # @rbs generic T
   class Box
     #: (T) -> void
     def initialize(v)
@@ -332,6 +343,13 @@ module GenericClassTests
       assert_equal [IntHeap, Heap, Object], IntHeap.ancestors.take(3)
       held = h #: untyped
       assert Heap === held
+    end
+
+    # decision 630: one instance's value is read, the other's is not
+    def test_value_under_void
+      kept = Kept.new("s")
+      kept.get
+      assert_equal 1, Kept.new(1).get
     end
 
     def test_untyped_receiver

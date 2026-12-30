@@ -221,6 +221,7 @@ type Method struct {
 	seqAdapter   bool   // a closure overriding an iterator: GoName gains _blk, an iter.Seq adapter keeps the name
 	staticPriv   int8   // staticPrivate's answer once class shapes are fixed (Class.shapeFixed): 0 unknown, 1 yes, 2 no
 	protoOpt     bool   // a to_s or inspect whose parameters are all optional (ast's `inspect(indent=0)`): GoName gains _opt, a no-argument adapter keeps the name the runtime asserts
+	shownAny     bool   // a user's to_s or inspect that may answer a mutable String held untyped: GoName gains _own, an adapter keeps the name the runtime asserts (looseShown)
 	seqRest      bool   // an iterator `each(*args)` under Enumerable: GoName gains _rest, a no-argument iter.Seq adapter keeps the name
 	shadowed     []slot // ancestors' interface slots this override's signature differs from, nearest first; adapters answer them
 	BlockParam   string // name of an explicit &block parameter
@@ -232,6 +233,7 @@ type Method struct {
 	ownRet       bool    // retTentative, and the body's returns did not fit: relinkOverrides gives it its own Go name
 	inheritedRet Type    // that inherited return
 	slotOwn      Type    // of a nil slot's definitions (decision 625): what this body answers, where Ret is also its overrides'
+	voidRet      Type    // the void or nil its annotation declares, where its bodies type it instead (decision 630)
 	solving      bool    // its nil slot is being typed: Ret is the last pass's, or not known yet
 	inferRet     bool    // no return annotation: Ret comes from the body (inferRet)
 	advisoryRet  bool    // a sidecar's `untyped` return: a hint, so the body types it as an unannotated def's (decision 494)

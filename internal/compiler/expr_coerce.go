@@ -20,6 +20,9 @@ func (f *fctx) coerceX(n parser.Node, e expr, to Type) ast.Expr {
 		f.emitExprStmt(n, e)
 		e = expr{x: leaf("nil"), typ: TNil{}}
 	}
+	if to != nil && !isVoid(to) {
+		f.checkVoidUse(n, e)
+	}
 	if isClass(e.typ, "NilClass") && isAny(to) && !e.lit && !isNilIdent(e.x) {
 		// a reopened NilClass's `self` (liquid's `def to_liquid = self`) is a typed nil pointer: boxed, it would not be nil
 		return goCall("rbNilAny", "", nodeOf(e))
@@ -122,6 +125,9 @@ func (f *fctx) coerce0X(n parser.Node, e expr, to Type) ast.Expr {
 	}
 	if isClass(e.typ, "Bignum") && takesInteger(to) { // `io.gets(2**128)`: MRI's RangeError, raised where it converts (decision 372)
 		e = expr{x: goCall("rbBignumToInt", "", xOf(e)), typ: f.cls("Integer")}
+	}
+	if f.checksSelf(e, to) {
+		return f.noteConvX(n, rbAsCall("Self", f.coerceToAnyX(e), "self's class"))
 	}
 	if u, ok := e.typ.(TUnion); ok {
 		if x, done := f.coerceFromUnionX(n, e, u, to); done {
@@ -349,6 +355,9 @@ func (f *fctx) coerceFromUnionX(n parser.Node, e expr, u TUnion, to Type) (ast.E
 			if x, ok := f.unionToValueBaseX(e, u, to); ok {
 				return leafOr(x), true
 			}
+			if f.c.reinstantiates(u, to) {
+				return f.noteConvX(n, rbAsCall(f.c.goType(to), nodeOf(e), to.String())), true
+			}
 			return &ast.TypeAssertExpr{X: nodeOf(e), Type: leaf(f.c.goType(to))}, true
 		}
 	case TOpt:
@@ -367,6 +376,20 @@ func (f *fctx) coerceFromUnionX(n parser.Node, e expr, u TUnion, to Type) (ast.E
 	}
 	f.errorf(n, "%s where %s is expected; narrow it first (`is_a?`, `case`/`when`, `if x`)", u, to)
 	return nil, true
+}
+
+// checksSelf reports a module method's untyped or union value wanted as self's own type, checked at run time (decision 629).
+func (f *fctx) checksSelf(e expr, to Type) bool {
+	return isSelfVar(to) && isSelfVar(f.selfType) && (isAny(e.typ) || isUnion(e.typ)) && !isNilIdent(e.x) && !f.lenient()
+}
+
+// reinstantiates reports whether u holds to's container with other type arguments (Hash[Symbol, String] beside the
+// Hash[Symbol, untyped] wanted): Go's assertion would panic on it, so it converts, and that is a copy (decision 629).
+func (c *Compiler) reinstantiates(u TUnion, to TClass) bool {
+	return len(to.Args) > 0 && slices.ContainsFunc(u.Members, func(m Type) bool {
+		mc, ok := m.(TClass)
+		return ok && mc.C == to.C && c.goType(m) != c.goType(to)
+	})
 }
 
 // unionToValueBase is a union with subclasses of a core value class where that class is wanted (rainbow's

@@ -3627,6 +3627,8 @@ module ArrayTests
       ints = [1, 300]
       assert_equal [true, false, false, true, false], [syms.include?(array_ident(:b)), syms.include?(array_ident("b")), syms.include?(array_ident(nil)), strs.include?(array_ident("b")), strs.include?(array_ident(:b))]
       assert_equal [true, true, false, true], [ints.include?(array_ident(300)), ints.include?(array_ident(300.0)), ints.member?(array_ident(4)), strs.include?(array_ident(+"a"))]
+      mixed = [array_ident(1), array_ident("a")]
+      assert_equal [true, false, true], [mixed.include?(1.0), mixed.include?(2.0), mixed.include?("a")]
     end
   end
 

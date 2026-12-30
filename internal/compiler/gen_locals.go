@@ -491,6 +491,7 @@ func (f *fctx) declareAssign(n parser.Node, name string, typ Type, val expr, ann
 		val = expr{x: leaf("nil"), typ: TNil{}}
 		v.typ, info.typ = TAny{}, TAny{}
 	}
+	f.checkVoidUse(n, val)
 	code := f.coerce(n, val, v.typ)
 	if val.lit && typeEq(val.typ, v.typ) {
 		code = callOf(f.c.goTypeX(v.typ), code)

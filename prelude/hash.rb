@@ -230,6 +230,17 @@ class Hash < Object
     self
   end
 
+  # tally(hash)'s count of one element, whatever the Hash's own types are (decision 629).
+  #: (untyped) -> void
+  def __tally_add(x) = %x{
+    k := rbAs[K](x, "K")
+    n := Integer(0)
+    if v, ok := self.rbGet(k); ok { // not `[]`: a default is no count
+      n = rbAs[Integer](any(v), "Integer")
+    }
+    Hash_Op_idxSet(self, k, rbAs[V](any(n.Op_plus(1)), "V"))
+  }
+
   #: (K, ?V?) -> V
   def fetch(k, default = nil)
     v = __fetch_opt(k, nil)

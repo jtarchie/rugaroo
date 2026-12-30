@@ -904,6 +904,9 @@ func rbAsSlow[T any](a any, want string) T {
 			return t
 		}
 	}
+	if recv, ok := strings.CutPrefix(want, "cmp "); ok { // the argument of a core class's `<` (decision 629)
+		panic(rbCmpErrOf(recv, a))
+	}
 	if want == "element" { // stored into a typed container through the untyped view: MRI's Array keeps the value as it is, so
 		// no to_int/to_str (Float#to_int put 0 for matrix's eigenvectors' 0.82; decision 420)
 		panic(rbConvError(a, want))
@@ -1142,12 +1145,21 @@ func rbEq[T comparable](a, b T) Boolean {
 	return Boolean(x == y)
 }
 
-// rbEqVar: rbEq[any] boxed x per call; for these classes the prelude's == is Go's == (decision 530).
+// rbEqVar: rbEq[any] boxed x per call; for these classes the prelude's == is Go's == (decision 530). It asks v's class,
+// not whether v is a T: T may be untyped itself, `[1, "a"].include?(1.0)` or a mutable String v (#305).
 func rbEqVar[T comparable](x T, v any) Boolean {
-	if w, ok := v.(T); ok {
-		switch any(x).(type) {
-		case Symbol, Integer, String:
-			return Boolean(x == w)
+	switch x := any(x).(type) {
+	case Symbol:
+		if w, ok := v.(Symbol); ok {
+			return x == w
+		}
+	case Integer:
+		if w, ok := v.(Integer); ok {
+			return x == w
+		}
+	case String:
+		if w, ok := v.(String); ok {
+			return x == w
 		}
 	}
 	return rbEq[any](x, v)

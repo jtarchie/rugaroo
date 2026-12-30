@@ -197,7 +197,7 @@ func (f *fctx) genMatchSet(n *parser.CallNode) (expr, bool) {
 	}
 	switch {
 	case f.c.matchSetType(n) != nil:
-	case n.Name == "index" && isClass(recvT, "String") && isClass(argT, "Regexp"): // String#index(re) sets $~ too
+	case n.Name == "index" && isClass(argT, "Regexp") && (isClass(recvT, "String") || isAny(recvT) && f.looseOn() && !f.lenient()): // String#index(re) sets $~ too, of one held untyped as well (decision 619)
 	case n.Name == "match" && (isClass(recvT, "Regexp") || isClass(argT, "Regexp")):
 	default:
 		return expr{}, false
