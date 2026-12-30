@@ -187,7 +187,7 @@ func CompileTrace(ctx context.Context, preludeFS, gemSigs fs.FS, main string, ru
 		l.LoadPath = appendUnseen(l.LoadPath, r.LoadPath)
 		l.StdDirs = appendUnseen(l.StdDirs, r.StdDirs)
 		for _, e := range r.Evals {
-			if !slices.Contains(l.Evals, e) {
+			if !slices.ContainsFunc(l.Evals, func(o boot.EvalInfo) bool { return o.Loc == e.Loc && o.Caller == e.Caller && o.Source == e.Source }) {
 				l.Evals = append(l.Evals, e)
 			}
 		}

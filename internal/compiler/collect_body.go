@@ -87,7 +87,7 @@ func (c *Compiler) collectBody(ctx context.Context, f *File, cls *Class, body pa
 			case *parser.MultiWriteNode, *parser.ConstantPathWriteNode:
 				c.collectBodyWrite(ctx, f, n, scope, locals, loadTime)
 			case *parser.IfNode, *parser.UnlessNode:
-				if ifn, isIf := n.(*parser.IfNode); (!isIf || !ruby2KeywordsShim(ifn)) && c.runsStatements(loadTime) && !declares(n) && !c.folds(f, n, scope) {
+				if ifn, isIf := n.(*parser.IfNode); (!isIf || !ruby2KeywordsShim(ifn)) && c.runsStatements(loadTime) && !declares(n) && (c.runsByEnv(f, n, scope) || !c.folds(f, n, scope)) {
 					c.classBodyNode(ctx, f, n, scope, loadTime) // `raise "x" if OS.mac?`: a run-time condition around load-time code
 					return
 				}

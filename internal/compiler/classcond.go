@@ -23,6 +23,9 @@ func (c *Compiler) takenBranch(f *File, n parser.Node, scope []*Class) (stmts []
 		v, ok := c.foldCond(f, n.Predicate, scope)
 		if !ok && c.gemFile(f) { // boot's answer folds gem code only (decision 201): a program's own `if ENV["PORT"]` is decided when it runs
 			v, ok = c.bootTook(f, n.Location, false)
+			if ok {
+				c.warnEnvBranch(f, n)
+			}
 		}
 		if !ok {
 			return nil, false
@@ -41,6 +44,9 @@ func (c *Compiler) takenBranch(f *File, n parser.Node, scope []*Class) (stmts []
 		v, ok := c.foldCond(f, n.Predicate, scope)
 		if !ok && c.gemFile(f) {
 			v, ok = c.bootTook(f, n.Location, true)
+			if ok {
+				c.warnEnvBranch(f, n)
+			}
 		}
 		if !ok {
 			return nil, false
@@ -461,6 +467,14 @@ func (c *Compiler) bootTook(f *File, loc parser.Location, unless bool) (value, o
 		return b.Then == 0, true
 	}
 	return b.Then > 0, true
+}
+
+// declaringArm is loadTimeArm of a constant's value that declares what it names.
+func (c *Compiler) declaringArm(f *File, n parser.Node, scope []*Class) ([]parser.Node, bool) {
+	if len(scope) == 0 || !declares(n) {
+		return nil, false
+	}
+	return c.loadTimeArm(f, n, scope)
 }
 
 // loadTimeArm is the statements of the arm MRI's load phase ran of an if/unless/case (a constant's value): folded,

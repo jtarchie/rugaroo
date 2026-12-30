@@ -1154,7 +1154,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	}
 	c.collectDefineMethods(ctx, dms)
 	c.collectSingletonSlots(ctx, opts.boot)
-	c.warnUnset()
+	c.warnUnset(opts.unstable)
 	if opts.boot != nil {
 		c.collectBootAliases(opts.boot.Aliases, c.collectBootAttrs(ctx, opts.boot.Attrs))
 		c.collectRunClasses(opts.boot.RunClasses)

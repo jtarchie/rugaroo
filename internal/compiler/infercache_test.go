@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -274,5 +275,85 @@ func TestCachesUnstableBoot(t *testing.T) {
 	}
 	if !bytes.Equal(cold, run("1", 1)) {
 		t.Error("an inference cache hit differs from the cold compile")
+	}
+}
+
+// TestCachesBootEnv: a value the program reads again at start is in no cache key and in no cache file; what is compiled as
+// the build machine's environment has it is in both keys (decision 630).
+func TestCachesBootEnv(t *testing.T) {
+	_, err := exec.LookPath("ruby")
+	if err != nil {
+		t.Skip("boot needs ruby")
+	}
+	home, dir := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", "")
+	lib, boots := filepath.Join(dir, "lib"), filepath.Join(dir, "boots")
+	err = os.Mkdir(lib, 0o750)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gem := "File.write(" + strconv.Quote(boots) + ", \"x\", mode: \"a\")\nclass Tok\n  def self.make(n, v)\n    define_method(n) { v }\n  end\n  make :key, ENV.fetch(\"FAKE_KEY\", \"none\")\n  @seen = ENV[\"FAKE_KEY\"]\n" +
+		"  @either = ENV[\"FAKE_KEY\"] || ENV[\"FAKE_OTHER\"]\n  if ENV[\"FAKE_MODE\"] == \"production\"\n    def mode = \"strict\"\n  else\n    def mode = \"loose\"\n  end\n\n  def twice(x) = x * 2\n\n  def never(y) = y.to_s\nend\n"
+	app := []byte("require \"tok\"\nputs Tok.new.key.size\nputs Tok.new.twice(2)\nputs Tok.new.mode\n")
+	main := filepath.Join(dir, "app.rb")
+	for path, src := range map[string]string{filepath.Join(lib, "tok.rb"): gem, main: string(app)} {
+		err = os.WriteFile(path, []byte(src), 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	SetInferCache(true)
+	defer SetInferCache(false)
+	fsys := os.DirFS("../..")
+	run := func(what string, wantBoots int) []byte {
+		t.Helper()
+		_ = os.Remove(boots)
+		out, _, err := CompileWithBoot(context.Background(), fsys, fsys, []Source{{Name: "app.rb", Src: app, Path: main}}, []string{lib})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ran, err := os.ReadFile(boots) //nolint:gosec // under t.TempDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ran) != wantBoots {
+			t.Errorf("%s: %d boots, want %d", what, len(ran), wantBoots)
+		}
+		return out
+	}
+	cold := run("not set", 2)
+	for _, kv := range [][2]string{{"FAKE_KEY", "build-time-fake"}, {"FAKE_KEY", "build-time-other"}, {"FAKE_UNRELATED", "build-time-fake"}} {
+		t.Setenv(kv[0], kv[1])
+		if !bytes.Equal(cold, run(kv[0], 1)) {
+			t.Errorf("%s changes the Go", kv[0])
+		}
+	}
+	t.Setenv("RUGAROO_NO_OUTPUT_CACHE", "1")
+	if !bytes.Equal(cold, run("inference cache", 1)) {
+		t.Error("FAKE_KEY changes the Go of an inference cache hit")
+	}
+	t.Setenv("RUGAROO_NO_OUTPUT_CACHE", "")
+	t.Setenv("FAKE_MODE", "production")
+	if bytes.Equal(cold, run("FAKE_MODE", 2)) {
+		t.Error("a build with another FAKE_MODE got the first one's def")
+	}
+	files := 0
+	err = filepath.WalkDir(home, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || strings.HasSuffix(filepath.Dir(path), "wazero") {
+			return err
+		}
+		data, err := os.ReadFile(path) //nolint:gosec // under t.TempDir()
+		if err != nil {
+			return err //nolint:wrapcheck // the test prints it
+		}
+		files++
+		if bytes.Contains(data, []byte("build-time-")) {
+			t.Errorf("a cache file holds the variable's value")
+		}
+		return nil
+	})
+	if err != nil || files == 0 {
+		t.Errorf("looked at %d cache files, err %v", files, err)
 	}
 }

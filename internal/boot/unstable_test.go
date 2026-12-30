@@ -24,18 +24,19 @@ class K
 end
 `)
 	defs := func(a, b string) []string { return []string{"a"} }
+	gem := func(string) bool { return true }
 	masked := make([]string, 2)
 	for i := range masked {
 		m, err := Capture(context.Background(), filepath.Join(dir, "entry.rb"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		us, err := m.FindUnstable(context.Background(), defs)
+		us, err := m.FindUnstable(context.Background(), defs, gem)
 		if err != nil {
 			t.Fatal(err)
 		}
 		m.Branches, m.Lazy = nil, nil
-		out := m.Mask(us, func(string, []string) string { return "masked" })
+		out := m.Mask(us, func(string, []Unstable) string { return "masked" })
 		data, err := json.Marshal(out)
 		if err != nil {
 			t.Fatal(err)

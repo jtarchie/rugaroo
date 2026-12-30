@@ -31,7 +31,7 @@ func (c *Compiler) collect(ctx context.Context, f *File) {
 		c.keepGoing(func() {
 			switch n := n.(type) {
 			case *parser.IfNode, *parser.UnlessNode: // a condition known at compile time keeps one branch (decision 167)
-				if branch, ok := c.takenBranch(f, n, nil); ok {
+				if branch, ok := c.topBranch(f, n); ok {
 					queue = append(slices.Clip(branch), queue...)
 					return
 				}
