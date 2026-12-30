@@ -8,3 +8,26 @@ woof WOOF true [dog animal]
 hi bob
 StandardError: go bug
 2 2
+11,22 1,2 0,0 
+1,3 2,2 
+4,7 
+2 35
+2,5 1,3 
+nil 2,4 
+nil 1,2 
+2,4 
+1,3 
+2,2 
+NoMethodError: undefined method for nil
+NoMethodError: undefined method for nil
+NoMethodError: undefined method for nil
+NoMethodError: undefined method for nil
+NoMethodError: undefined method for nil
+Vec(1.5) Vec(3.0) [Vec(1.5) Vec(3.0) Vec(4.5)]
+ArgumentError: not a number
+Vec(4.5) true
+[a=1.5 b=2.0]
+1.5 -1
+Vec(1.5) Vec(2.5) Vec(1.5) true
+Vec(1.5) Vec(1.5)
+true 7

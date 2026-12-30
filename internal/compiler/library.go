@@ -25,7 +25,8 @@ type APIClass struct {
 	APIName
 	Super   string      `json:"super"` // the user class it inherits from, by Go name
 	Module  bool        `json:"module"`
-	New     *APIMethod  `json:"new"` // nil for a module, or a private new
+	Value   bool        `json:"value,omitempty"` // a Go value struct: its type is C, not *C (decision 441)
+	New     *APIMethod  `json:"new"`             // nil for a module, or a private new
 	Methods []APIMethod `json:"methods"`
 }
 
@@ -60,7 +61,7 @@ func (c *Compiler) libraryAPI() (*API, []string) {
 		return nil, nil
 	}
 	api := &API{}
-	roots := []string{"rbLibCatch", "rbLibError", "rbLibSlice", "rbLibArray", "rbLibMap", "rbLibHash", "rbLibOpt", "rbLibSome", "rbLibPtr", "rbLibDeref", "rbLibRef", "rbLibAny", "rbLibGo"}
+	roots := []string{"rbLibCatch", "rbLibError", "rbLibSlice", "rbLibArray", "rbLibMap", "rbLibHash", "rbLibObjHash", "rbLibNew", "rbLibOptObj", "rbLibObjOpt", "rbLibOpt", "rbLibSome", "rbLibPtr", "rbLibDeref", "rbLibRef", "rbLibAny", "rbLibGo"}
 	for _, cls := range c.classList {
 		if !c.libraryFile(cls.File) || cls.metaOf != nil || cls.hidden || cls.isTemplate() || cls.isPerRun || len(cls.TypeParams) > 0 || strings.Contains(cls.RubyName, "#") {
 			continue
@@ -89,7 +90,7 @@ func (c *Compiler) libraryFile(f *File) bool { return f != nil && !f.isPrelude()
 // apiClass is a class's part of the API and the names to keep for it.
 func (c *Compiler) apiClass(cls *Class) (APIClass, []string) {
 	var roots []string
-	a := APIClass{APIName: APIName{cls.RubyName, cls.Name}, Module: cls.IsModule}
+	a := APIClass{APIName: APIName{cls.RubyName, cls.Name}, Module: cls.IsModule, Value: cls.byValue}
 	if s := cls.Super; s != nil && c.libraryFile(s.File) {
 		a.Super = s.Name
 	}

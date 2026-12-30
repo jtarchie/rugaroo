@@ -92,6 +92,44 @@ func rbLibHash[K, V comparable, GK cmp.Ordered, GV any](m map[GK]GV, fk func(GK)
 	return out
 }
 
+// rbLibObjHash is rbLibHash for keys that are objects: Go has no order for them, so they go in by what inspect says.
+func rbLibObjHash[K, V, GK comparable, GV any](m map[GK]GV, fk func(GK) K, fv func(GV) V) *Hash[K, V] {
+	type entry struct {
+		by string
+		k  K
+		v  GV
+	}
+	ents := make([]entry, 0, len(m))
+	for gk, v := range m {
+		k := fk(gk)
+		ents = append(ents, entry{string(rbInspect(k)), k, v})
+	}
+	slices.SortFunc(ents, func(a, b entry) int { return strings.Compare(a.by, b.by) })
+	out := NewHash[K, V]()
+	for _, e := range ents {
+		Hash___Set[K, V](out, e.k, fv(e.v))
+	}
+	return out
+}
+
+// rbLibNew is a value class's object (decision 441) as the pointer its Go wrapper holds: a copy, as every use of one is.
+func rbLibNew[T any](v T) *T { return &v }
+
+// rbLibOptObj and rbLibObjOpt are a value class's T? and that pointer: nil on one side is nil on the other.
+func rbLibOptObj[T any](o rbOpt[T]) *T {
+	if !o.ok {
+		return nil
+	}
+	return &o.v
+}
+
+func rbLibObjOpt[T any](p *T) rbOpt[T] {
+	if p == nil {
+		return rbOpt[T]{}
+	}
+	return rbSome(*p)
+}
+
 func rbLibOpt[E, G any](o rbOpt[E], f func(E) G) *G {
 	if !o.ok {
 		return nil
