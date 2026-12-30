@@ -267,10 +267,10 @@ func rbStrToC(s string, strict bool) *Complex {
 // rbComplexMake is Kernel#Complex: a String parses, and Complex parts combine as re + im*i (MRI's nucomp_s_convert).
 func rbComplexMake(re, im any) *Complex {
 	re, im = rbUnbox(re), rbUnbox(im)
-	if s, ok := re.(String); ok {
+	if s, ok := rbUnbox(re).(String); ok {
 		re = rbStrToC(string(s), true)
 	}
-	if s, ok := im.(String); ok {
+	if s, ok := rbUnbox(im).(String); ok {
 		im = rbStrToC(string(s), true)
 	}
 	if c, ok := re.(*Complex); ok {

@@ -94,6 +94,11 @@ func rbPlainAnyKey(a *any) bool {
 	if rbPlainKind(*a) {
 		return true
 	}
+	switch s := (*a).(type) { // a mutable String as a key is its text, as MRI's Hash copies one (decision 618); dropped from programs without StrBuf
+	case *StrBuf:
+		*a = s.str()
+		return false
+	}
 	if p, ok := rbKeyUnbox(*a); ok && rbPlainKind(p) {
 		*a = p
 		return true

@@ -102,6 +102,9 @@ class String < Object
   #: (untyped) -> bool
   def ==(other) = %x{
     o, ok := other.(String)
+    if !ok { // a box, or a mutable String (decision 618)
+      o, ok = rbUnbox(other).(String)
+    }
     return Boolean(ok && self == o)
   }
 

@@ -155,7 +155,7 @@ func rbLibAny(v any) any {
 // rbLibGo is an untyped Ruby value as a Go caller expects one; an object of the library stays the pointer it is.
 func rbLibGo(v any) any {
 	v = rbUnbox(v)
-	switch x := v.(type) {
+	switch x := rbUnbox(v).(type) {
 	case Integer:
 		return int(x)
 	case Float:

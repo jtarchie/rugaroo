@@ -157,6 +157,14 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 	}
 }
 
+// openStrParams leaves the gem parameters a user's mutable String reaches untyped, so it goes in by reference (decision 618).
+func (g *typeGraph) openStrParams() {
+	for k := range g.c.strGem {
+		g.node(paramSlot(k)).t = TAny{}
+		g.whyAny[paramSlot(k)] = "it takes a mutable String (decision 618)"
+	}
+}
+
 func (c *Compiler) solveTypeGraph() (*typeGraph, time.Duration, int) {
 	c.callRecv, c.recvKey, c.sendNames = map[*parser.CallNode]Type{}, map[string]Type{}, nil // a solve after a repair retypes receivers: the name sets follow it
 	g := &typeGraph{c: c, nodes: map[string]*tgNode{}, queued: map[*Method]bool{}, evals: map[*Method]int{}, gaps: map[string]int{}, whyAny: map[string]string{}, bodies: map[string]*Method{}, callWhy: map[*parser.CallNode]string{}, inInit: map[string]bool{}, blockSeen: map[*parser.BlockNode]bool{}, lambdas: map[lambdaSrc]int{}, lambdaArgc: map[lambdaSrc]map[int]bool{}, lamAlias: map[lambdaSrc]lambdaSrc{}, lamIn: map[lambdaSrc]*Method{}, preludePending: map[*Method]bool{}, recs: map[pendingKey]*recAcc{}, gemKey: map[pendingKey]bool{}, fresh: map[pendingKey]bool{}}
@@ -206,6 +214,7 @@ func (c *Compiler) solveTypeGraph() (*typeGraph, time.Duration, int) {
 			g.whyAny[paramSlot(k)] = "its method did not compile with it typed"
 		}
 	}
+	g.openStrParams()
 	g.solving = true
 	defer func() { g.solving, g.shadowed = false, nil }()
 	run := func() {
@@ -1249,6 +1258,10 @@ func (g *typeGraph) call(m *Method, n *parser.CallNode) Type {
 		delete(g.blockSeen, b)
 	}
 	t := g.call0(m, n)
+	if g.c.gemFreshSite(m.File, n) && isClass(t, "String") { // a mutable String, held untyped (decision 618)
+		g.last = "a gem's new String, shared with whoever holds it"
+		t = TAny{}
+	}
 	if ca := callArgs(n); len(ca) > 0 && isAssignName(n.Name) { // `a[i] = v` and `x.attr = v` are v, whatever the writer returns
 		t = g.eval(m, ca[len(ca)-1])
 	}

@@ -130,6 +130,9 @@ func (c *Compiler) emitUnions(reached func(string) bool) {
 			bind = "v"
 		}
 		body := make([]ast.Stmt, 0, len(conv)+2)
+		if c.hasSharedStrs() { // a mutable String is taken as its text (decision 618)
+			body = append(body, ifThen(define(xs(id("sb"), ok), &ast.TypeAssertExpr{X: a, Type: goExpr("*StrBuf")}), ok, assign(xs(a), methodCall(id("sb"), "str"))))
+		}
 		body = append(body, typeSwitch(bind, a, arms...))
 		for _, g := range conv {
 			body = append(body, ifThen(define(xs(v, ok), goCall("rbConv", "["+g+"]", a)), ok, retX(v)))
@@ -191,7 +194,7 @@ func (c *Compiler) emitBoxes() {
 	for _, bx := range leaves { // generic code holding E = C? of a leaf: a nil *C is nil, any other the object (decision 360)
 		arms = append(arms, caseOf(typesX(bx), nilRet(id("nil"))))
 	}
-	if c.strMut != nil { // a mutable String inside generic code is read as its snapshot (decision 543, §3.1)
+	if c.strMut != nil || c.hasSharedStrs() { // a mutable String inside generic code is read as its snapshot (decision 543, §3.1)
 		for bx := range all {
 			if strings.HasSuffix(bx, "*StrBuf") {
 				all[bx] = true // its box opens to the pointer, which the arm above then reads
@@ -221,6 +224,9 @@ func (c *Compiler) emitBoxes() {
 	}
 	for _, vc := range vals {
 		arms = append(arms, caseOf(typesX("rbOpt["+vc+"]"), retX(methodCall(v, "rbAny"), id("true"))))
+	}
+	if c.hasSharedStrs() {
+		arms = append(arms, caseOf(typesX("*StrBuf"), retX(methodCall(v, "str"), id("true"))))
 	}
 	c.decl(c.funcOf("", "rbKeyUnbox", "", "k any", "(any, bool)", typeSwitch("v", k, arms...), retX(id("nil"), id("false"))), false, "")
 	arms = make([]ast.Stmt, 0, len(boxes)+1)

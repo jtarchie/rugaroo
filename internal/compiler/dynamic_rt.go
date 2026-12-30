@@ -28,6 +28,10 @@ func (c *Compiler) emitClassOf() {
 	a, v := id("a"), id("v")
 	body := slices.Concat(c.classOfByID(), c.shownClassOf(), c.containerClassOf())
 	arms := []ast.Stmt{caseOf(typesX("nil"), retX(goExpr(nilClass)))}
+	if c.hasSharedStrs() { // it answers String's class ID, so what switches on IDs takes it for one (decision 618)
+		c.decl(c.funcOf("(*StrBuf)", "_ClassID", "", "", "int", retX(intLit(strconv.Itoa(c.classID(c.classes["String"]))))), true, "")
+		arms = append(arms, caseOf(typesX("*StrBuf"), retX(goCall("rbClassOf", "", goCall("any", "", methodCall(v, "str"))))))
+	}
 	ownClass := retX(&ast.TypeAssertExpr{X: methodCall(v, "_ClassOf"), Type: id("ClassI")})
 	for _, cls := range c.classList {
 		switch {

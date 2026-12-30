@@ -933,7 +933,7 @@ class ARGFClass < Object
   # gets(sep) or gets(limit)
   #: (String | Integer | nil) -> String?
   def __gets_1(arg) = %x{
-    switch v := arg.(type) {
+    switch v := rbUnbox(arg).(type) {
     case Integer:
       return self.argfGets(Ref(String("\\n")), int(v))
     case String:

@@ -180,7 +180,7 @@ class Regexp < Object
   # `case x when /re/` calls this; unlike match?, other types are false.
   #: (untyped) -> bool
   def ===(other) = %x{
-    switch other.(type) {
+    switch rbUnbox(other).(type) {
     case String, Symbol:
       s, _ := rbSubject(other)
       return Boolean(rbMatches(self, s))
@@ -441,7 +441,7 @@ class MatchData < Object
   #: (String | Symbol) -> Integer
   def __group(name) = %x{
     var s string
-    switch v := name.(type) {
+    switch v := rbUnbox(name).(type) {
     case String:
       s = string(v)
     case Symbol:

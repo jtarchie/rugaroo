@@ -230,7 +230,7 @@ func (q *rbPrettyPrint) seplist(n int, sep func(), each func(int)) {
 
 // rbPPKey is the identity pp.rb's cycle check keys on: a container's or object's pointer.
 func rbPPKey(v any) (any, bool) {
-	switch v.(type) {
+	switch rbUnbox(v).(type) {
 	case String, Symbol, Integer, Float, Boolean:
 		return nil, false
 	}
@@ -282,7 +282,7 @@ type rbPPValueClass interface {
 type rbPPUser interface{ PrettyPrint(q *PP) }
 
 func (q *rbPrettyPrint) prettyPrint(v any) {
-	switch x := v.(type) {
+	switch x := rbUnbox(v).(type) {
 	case nil:
 		q.text("nil")
 	case rbPPUser:

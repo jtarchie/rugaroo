@@ -71,7 +71,7 @@ func rbSockFamilyName(fam int) string {
 
 // rbSockArg turns a family or socket-type argument (nil, an Integer, or a Symbol/String such as :INET or "SOCK_STREAM") into its number.
 func rbSockArg(v any, prefix string) int {
-	switch x := v.(type) {
+	switch x := rbUnbox(v).(type) {
 	case nil:
 		return 0
 	case Integer:
@@ -520,7 +520,7 @@ func rbSockLookup(host string, fam int, label string) []netip.Addr {
 
 // rbSockService is a service argument's port: nil is 0, an Integer itself, a String a number or a service name.
 func rbSockService(service any, label string) (int, bool) {
-	switch s := service.(type) {
+	switch s := rbUnbox(service).(type) {
 	case nil:
 		return 0, false
 	case Integer:
@@ -607,7 +607,7 @@ func (self *BasicSocket_Handle__) acceptNonblock() *BasicSocket_Handle__ {
 // setsockopt sets an option on the descriptor: true/false are 1/0, an Integer itself, a String the raw bytes (a packed struct).
 func (self *BasicSocket_Handle__) setsockopt(level, opt int, val any) {
 	err := self.control(func(fd int) error {
-		switch v := val.(type) {
+		switch v := rbUnbox(val).(type) {
 		case Boolean:
 			n := 0
 			if v {

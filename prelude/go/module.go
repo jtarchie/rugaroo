@@ -186,7 +186,7 @@ func rbConstResolve(m rbModule, name any, inherit bool) (any, string) {
 func rbConstLookup(m rbModule, name any, inherit, missing bool) (any, string) {
 	var parts []string
 	var path string
-	switch n := name.(type) {
+	switch n := rbUnbox(name).(type) {
 	case Symbol:
 		path = string(n)
 		parts = []string{path}

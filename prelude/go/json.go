@@ -32,7 +32,7 @@ func rbToJson(a any, args ...any) String {
 	}
 	if j, ok := a.(interface{ DynToJson(...any) any }); ok {
 		r := j.DynToJson(args...)
-		if s, ok := r.(String); ok {
+		if s, ok := rbUnbox(r).(String); ok {
 			return s
 		}
 		panic(NewTypeError(Ref(String("wrong argument type " + rbClassName(r) + " (expected String)"))))
@@ -431,7 +431,7 @@ func (p *rbJSONFast[K]) num() (any, bool) {
 
 // rbJSONFreeze freezes every Array and Hash of a parsed document (freeze: true); Strings are values, always frozen.
 func rbJSONFreeze(v any) {
-	switch x := v.(type) {
+	switch x := rbUnbox(v).(type) {
 	case *Array[any]:
 		x.frozen.Store(true)
 		for _, e := range x.s {
@@ -738,7 +738,7 @@ func rbJSONStateOfMax(args []any, maxNesting int, allowNaN bool) *rbJSONState {
 
 // rbJSONOpt reads a String option; nil means "".
 func rbJSONOpt(v any) string {
-	switch s := v.(type) {
+	switch s := rbUnbox(v).(type) {
 	case nil:
 		return ""
 	case String:
@@ -808,7 +808,7 @@ func (self *Hash[K, V]) rbJSONTo(st *rbJSONState, v any) bool {
 
 // rbJSONValueTo is the gem's generate_json: exact core values skip their to_json, as json 2.x does (decision 346).
 func rbJSONValueTo(st *rbJSONState, a any) {
-	switch v := a.(type) {
+	switch v := rbUnbox(a).(type) {
 	case String:
 		rbJSONStringTo(st, string(v))
 		return
@@ -834,7 +834,7 @@ func rbJSONValueTo(st *rbJSONState, a any) {
 		}
 	}
 	u := rbUnbox(a) // a T? box (*T, **Array) or a typed nil
-	switch v := u.(type) {
+	switch v := rbUnbox(u).(type) {
 	case String, Integer, Float, Boolean, nil:
 		rbJSONValueTo(st, u)
 		return

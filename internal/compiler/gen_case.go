@@ -311,6 +311,27 @@ func (f *fctx) caseEqq(cond parser.Node, subj expr) ast.Expr {
 	return callOf(leaf("bool"), f.genMethodCall(cond, e, "===", arg, nil).x)
 }
 
+// narrowArm narrows a case's subject in its arm. Where it may be a mutable String, a gem keeps it untyped, so an append
+// in the arm reaches it, and user code reads its text (decision 618).
+func (f *fctx) narrowArm(nw narrowInfo, shared bool) {
+	if shared && f.lenient() {
+		return
+	}
+	if shared {
+		nw.code = rbAsCall("String", nw.code, "String")
+	}
+	f.applyNarrow([]narrowInfo{nw})
+}
+
+// sharedStrCase adds a mutable String to an untyped subject's String arm (decision 618).
+func (f *fctx) sharedStrCase(subj Type, cases []string, listed map[string]bool) ([]string, bool) {
+	if !isAny(subj) || !f.c.hasSharedStrs() || !slices.Contains(cases, "String") {
+		return cases, false
+	}
+	listed["*StrBuf"] = true
+	return append(cases, "*StrBuf"), true
+}
+
 func (f *fctx) genTypeCase(n *parser.CaseNode, t tail) {
 	subj := f.genExpr(n.Predicate, nil)
 	var subjLocal *local
@@ -367,6 +388,7 @@ func (f *fctx) genTypeCase(n *parser.CaseNode, t tail) {
 		if len(wn.Conditions) != 1 {
 			toAny = false
 		}
+		cases, shared := f.sharedStrCase(subj.typ, cases, listed)
 		slices.Sort(cases)                          // Go rejects a type listed twice, e.g. `when nil, Object`
 		if i := slices.Index(cases, "nil"); i > 0 { // gocritic's caseOrder wants it before `any`
 			cases = slices.Insert(slices.Delete(cases, i, i+1), 0, "nil")
@@ -379,7 +401,7 @@ func (f *fctx) genTypeCase(n *parser.CaseNode, t tail) {
 			armName, view = callOf(selX(id(name), "_ToAny")), id(name) // converted where read, like is_a? narrowing
 		}
 		if subjLocal != nil && (len(wn.Conditions) == 1 || arm.exact) {
-			f.applyNarrow([]narrowInfo{{local: subjLocal, typ: armType, code: armName, view: view}})
+			f.narrowArm(narrowInfo{local: subjLocal, typ: armType, code: armName, view: view}, shared)
 		}
 		f.genWhenArm(wn, t)
 		f.indent--

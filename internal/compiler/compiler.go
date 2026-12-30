@@ -96,8 +96,11 @@ type Compiler struct {
 	strByName             map[string][]*Method              // every method by name, for the overrides of a walked callee
 	strIvarErr            *compileError                     // the first mutable String stored in an ivar, raised after discoverIvars
 	strReached            []string                          // RUGAROO_STRBUF_REPORT: the library callees a mutable String reached
+	strGem                map[pendingKey]bool               // options.strGem
+	strSoft               int                               // options.strSoft
 	strSeen               *[]strKey                         // options.strSeen
 	strCollecting         bool                              // options.strCollecting
+	sharedStrs            int                               // hasSharedStrs: 0 not asked, 1 yes, -1 no
 	strDoomed             *compileError                     // the first refused append a collecting compile noted: what it reports, whatever follows
 	strDynLate            []compileError                    // code D refusals an eager pass deferred to its pruned output (strDynLateBody)
 	loadCode              map[*File]*stmtList               // a required file's top level, generated, for the loadFile that splices it
@@ -518,6 +521,8 @@ type options struct {
 	strSeen       *[]strKey                // non-nil: the compile notes every receiver whose append it refuses, in any pass
 	strCollecting bool                     // a refused append on a receiver not in strSeeds is noted and the compile goes on to find the others
 	strDoomed     bool                     // the collecting compile noted one: its own result is not the program's
+	strGem        map[pendingKey]bool      // gem parameters a user's mutable String reaches (decision 618): untyped, so the String goes in by reference
+	strSoft       int                      // strSoftOn: the compile notes them; strSoftOff: their retry was refused, and they pass a copy, with a warning
 }
 
 // ErrInternal marks an error that is a compiler bug (a panic that was neither a compile error nor an inference request), not a fault in the user's program.
@@ -547,8 +552,29 @@ type SkippedTest struct {
 	Reason string `json:"reason"` // the compile error, without its file:line
 }
 
-// compileFresh compiles once; on a refused append, again with the alias analysis seeded and every other refusal noted (decision 543, §2.1).
-func compileFresh(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) (out []byte, err error) {
+const (
+	strSoftOn = iota
+	strSoftOff
+)
+
+// compileFresh is compileSeeded, once more without the user Strings gems may change when the analysis cannot make them
+// mutable: the program compiled before they were looked for, so it still does, with a warning (decision 618).
+func compileFresh(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
+	opts.strGem, opts.strSoft = map[pendingKey]bool{}, strSoftOn
+	out, err := compileSeeded(ctx, preludeFS, sources, opts)
+	if err != nil && len(opts.strGem) > 0 {
+		if opts.env.Timing {
+			fmt.Fprintf(os.Stderr, "rugaroo: mutable Strings: a gem's cannot be shared (%v), compiling again with copies\n", err)
+		}
+		opts.strGem, opts.strSoft, opts.strSeeds = map[pendingKey]bool{}, strSoftOff, nil
+		opts.strReset()
+		out, err = compileSeeded(ctx, preludeFS, sources, opts)
+	}
+	return out, err
+}
+
+// compileSeeded compiles once; on a refused append, again with the alias analysis seeded and every other refusal noted (decision 543, §2.1).
+func compileSeeded(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) (out []byte, err error) {
 	var seen []strKey
 	opts.strSeen = &seen
 	defer func() { opts.strSeen, opts.strCollecting, opts.strDoomed = nil, false, false }()
@@ -1087,7 +1113,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	}
 	c.makeInstances(&opts.instances, opts.instAt)
 	c.nameGo()
-	c.strSeen, c.strCollecting = opts.strSeen, opts.strCollecting
+	c.strSeen, c.strCollecting, c.strGem, c.strSoft = opts.strSeen, opts.strCollecting, opts.strGem, opts.strSoft
 	c.linkSupers()
 	c.strFlowRun(opts.strSeeds)
 	c.link(ctx)

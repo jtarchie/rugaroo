@@ -382,7 +382,7 @@ func rbSpawnCmdSeed(args []any, opts *Hash[Symbol, any], seed map[int]*os.File) 
 				if strings.Contains(name, "=") {
 					panic(NewArgumentError(Ref(String("environment name contains a equal : " + name))))
 				}
-				if s, ok := v.(String); ok {
+				if s, ok := rbUnbox(v).(String); ok {
 					rbNoNul(string(s))
 				}
 				env[name] = v
@@ -588,7 +588,7 @@ func rbSpawnFile(v any, reading bool) (f *os.File, owned bool) {
 	if reading {
 		flag = os.O_RDONLY
 	}
-	switch x := v.(type) {
+	switch x := rbUnbox(v).(type) {
 	case *IO:
 		if reading && x.rf != nil {
 			return x.rf, false

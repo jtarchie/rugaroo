@@ -62,7 +62,7 @@ module RugarooBoot
 
     # Module#constants omits private ones; const_classes needs them too.
     def install_private_constant
-      @private_constants = Hash.new { |h, k| h[k] = [] }
+      @private_constants = Hash.new { |h, k| h[k] = [] }.compare_by_identity # a module may define its own hash
       Module.prepend(Module.new do
         def private_constant(*names)
           ::RugarooBoot.private_constants[self].concat(names)

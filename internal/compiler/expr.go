@@ -206,7 +206,7 @@ func (f *fctx) genExpr(n parser.Node, expected Type) expr {
 		}
 	}
 	e := f.genExpr0(n, expected)
-	if f.c.strMut != nil {
+	if f.c.strMut != nil || f.lenient() {
 		e = f.strFreshWrap(n, e)
 	}
 	switch n.(type) {

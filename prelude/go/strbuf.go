@@ -97,6 +97,36 @@ func (x *StrBuf) uplus() *StrBuf {
 	return x
 }
 
+// insert is `s.insert(i, t)`: a negative i counts from the end and puts t after that character.
+func (x *StrBuf) insert(args ...any) *StrBuf {
+	rbArity(len(args), 2, 2)
+	r := []rune(string(x.str()))
+	at, n := int(rbAs[Integer](args[0], rbCount)), len(r)
+	i := at
+	if i < 0 {
+		i += n + 1
+	}
+	if i < 0 || i > n {
+		panic(NewIndexError(Ref(String("index " + strconv.Itoa(at) + " out of string"))))
+	}
+	return x.replace(String(string(r[:i])) + rbAs[String](args[1], "String") + String(string(r[i:])))
+}
+
+func (x *StrBuf) prepend(args ...any) *StrBuf {
+	s := String("")
+	for _, a := range args {
+		s += rbAs[String](a, "String")
+	}
+	return x.replace(s + x.str())
+}
+
+// copyOf is `s.dup`, or `s.clone` when the copy keeps s's frozen state.
+func (x *StrBuf) copyOf(frozen bool) *StrBuf {
+	d := rbStrBuf(x.str())
+	d.frozen = frozen
+	return d
+}
+
 // cloneStr is `s.clone` as a plain String, frozen when s is.
 func (x *StrBuf) cloneStr() String {
 	s := rbStrClone(x.str())
@@ -126,7 +156,7 @@ func rbStrBufNN(x *StrBuf, name string) *StrBuf {
 func rbUTF8Chr(i Integer) String {
 	switch {
 	case i < 0 || i > 0x10FFFF:
-		panic(NewRangeError(Ref(String(Integer.ToS(i) + " out of char range"))))
+		panic(NewRangeError(Ref(Integer.ToS(i) + " out of char range")))
 	case i >= 0xD800 && i < 0xE000:
 		panic(NewRangeError(Ref(String("invalid codepoint 0x" + strings.ToUpper(strconv.FormatInt(int64(i), 16)) + " in UTF-8"))))
 	}

@@ -540,8 +540,8 @@ class File < Object
   #: (*(String | Array[untyped])) -> String
   def self.join(*parts) = %x{
     if len(rest_) == 2 { // two Strings, the common call: no flattening, one allocation
-      a, aok := rest_[0].(String)
-      b, bok := rest_[1].(String)
+      a, aok := rbUnbox(rest_[0]).(String)
+      b, bok := rbUnbox(rest_[1]).(String)
       if aok && bok && a != "" && b != "" && a[len(a)-1] != '/' && b[0] != '/' && strings.IndexByte(string(a), 0) < 0 && strings.IndexByte(string(b), 0) < 0 {
         return a + "/" + b
       }
@@ -550,7 +550,7 @@ class File < Object
     rbFlattenInto(flat, rest_, -1)
     out := ""
     for i, p := range flat.s {
-      str, ok := p.(String)
+      str, ok := rbUnbox(p).(String)
       if !ok {
         panic(NewTypeError(Ref(String("no implicit conversion of " + rbClassName(p) + " into String"))))
       }
@@ -859,7 +859,7 @@ class File < Object
   # gets(sep), gets(limit), gets(sep, limit) (decision 181): "" is paragraph mode, nil the rest of the file
   #: (String | Integer | nil) -> String?
   def __gets_1(arg) = %x{
-    switch v := arg.(type) {
+    switch v := rbUnbox(arg).(type) {
     case Integer:
       return rbGetsFrom(self.r, Ref(String("\\n")), int(v), &self.lineno)
     case String:

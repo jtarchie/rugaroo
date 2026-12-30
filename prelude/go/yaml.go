@@ -660,7 +660,7 @@ func rbYAMLFlow(c rbYAMLCore) string {
 
 // rbYAMLScalar is v's text on one line ("" for nil), or a literal block whose lines sit at indent.
 func rbYAMLScalar(v any, indent int, flow bool) string {
-	switch x := v.(type) {
+	switch x := rbUnbox(v).(type) {
 	case nil:
 		return ""
 	case rbYAMLCore:

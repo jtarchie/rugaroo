@@ -128,6 +128,7 @@ func (f *fctx) genArgsX(n parser.Node, m *Method, env map[string]Type, args []pa
 			a = withNode(f.coerceX(an, a, t), t)
 		}
 		f.looseLit = loose
+		f.gemTakesStr(an, m, p, a)
 		a = f.strArgValue(an, m, p, a)
 		f.noteUse(p, an, a.typ)
 		f.noteRecUse(p, an, a.typ)

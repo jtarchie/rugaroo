@@ -59,7 +59,7 @@ func rbTimeFloatDur(f float64) time.Duration {
 // rbTimeZoneArg resolves nil/Integer-offset/zone-String/`in:`-Hash (decision 23 has no real keyword params) to a Location and MRI's UTC flag (decision 39).
 // ponytail: no TypeError for a wrong argument class (e.g. Time.at's unsupported subsec arg); only unrecognised zone strings/out-of-range offsets raise.
 func rbTimeZoneArg(zone any, def *time.Location) (*time.Location, bool) {
-	switch v := zone.(type) {
+	switch v := rbUnbox(zone).(type) {
 	case String:
 		return rbTimeZoneLocation(rbTimeZoneOffset(string(v)))
 	case Integer:

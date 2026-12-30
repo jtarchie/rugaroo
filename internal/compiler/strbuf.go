@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -66,6 +67,9 @@ func (f *fctx) strSnap(e expr) expr {
 // strFreshWrap builds an allocation site the analysis chose as a *StrBuf (decision 543, W1).
 func (f *fctx) strFreshWrap(n parser.Node, e expr) expr {
 	m := f.c.strMut
+	if f.gemFreshStr(n, e) {
+		return expr{x: goCall("any", "", goCall("rbStrBuf", "", xOf(e))), typ: TAny{}}
+	}
 	if m != nil && f.f != nil && isStrBuf(stripOpt(e.typ)) && f.strCheckOn() { // a site the walk could not type (`h.delete(k)`) that is already a container's *StrBuf
 		f.c.strCheck.wrapped[strKeyOf(f.f, n)] = true
 	}
@@ -109,6 +113,88 @@ func (f *fctx) strFreshWrap(n parser.Node, e expr) expr {
 	return expr{x: goCall("rbStrBuf", "", xOf(e)), typ: TStrBuf{}}
 }
 
+// gemFreshStr reports a new String gem code makes to change later (`String.new`, `+""`, `"".dup`): a *StrBuf held
+// untyped, so every holder sees an append as in MRI, whatever path the value takes (decision 618).
+func (f *fctx) gemFreshStr(n parser.Node, e expr) bool {
+	return f.lenient() && f.f != nil && isClass(e.typ, "String") && f.c.gemFreshSite(f.f, n)
+}
+
+// gemFreshSite is gemFreshStr's syntax, which the type graph asks too: both must call the same sites untyped.
+func (c *Compiler) gemFreshSite(file *File, n parser.Node) bool {
+	return file != nil && c.gemFile(file) && freshSite(n)
+}
+
+// freshSite is a new String made to be changed.
+func freshSite(n parser.Node) bool {
+	call, ok := n.(*parser.CallNode)
+	if !ok || call.Receiver == nil || call.Block != nil {
+		return false
+	}
+	switch call.Name {
+	case "new":
+		k, ok := call.Receiver.(*parser.ConstantReadNode)
+		return ok && k.Name == "String"
+	case "+@", "dup", "b":
+		_, lit := call.Receiver.(*parser.StringNode)
+		return lit
+	}
+	return false
+}
+
+// gemTakesStr notes a user's new String (`s = +""`) passed to a gem parameter the walk does not prove only read: the
+// compile runs again with s a mutable String and the parameter untyped, so the gem's appends reach s (decision 618).
+func (f *fctx) gemTakesStr(an parser.Node, m *Method, p Param, a expr) {
+	name := ""
+	if lv, ok := an.(*parser.LocalVariableReadNode); ok && f.freshLocal(lv.Name) {
+		name = lv.Name
+	} else if freshSite(an) {
+		name = f.f.text(an.GetLocation())
+	}
+	if name == "" || f.pass != 2 || f.lenient() || f.f == nil || f.f.isPrelude() || f.c.gemFile(f.f) || m.File == nil || !f.c.gemFile(m.File) ||
+		!isClass(a.typ, "String") || !isAny(p.Type) && !isClass(stripOpt(p.Type), "String") {
+		return
+	}
+	if i := strParamIndex(m, p.Name); i >= 0 && f.c.strFamilyUse(m, i).use == strUseRead {
+		return
+	}
+	if f.c.strSoft == strSoftOff || f.c.strSeen == nil {
+		f.c.warn(f.f, an, "`%s` may change `%s`, which rugaroo cannot share here: it gets a copy (decision 618)", m, name)
+		return
+	}
+	if p.Pending != "" {
+		f.c.strGem[p.Pending] = true
+	}
+	_ = f.proofErrorf(an, an, "`%s` may change `%s` (decision 618)", m, name)
+}
+
+// freshLocal: a write of the local makes a new String to change (freshSite), as `s = +""` does.
+func (f *fctx) freshLocal(name string) bool {
+	return f.scopeRoot != nil && anyNode(f.scopeRoot, func(n parser.Node) bool {
+		w, ok := n.(*parser.LocalVariableWriteNode)
+		return ok && w.Name == name && freshSite(w.Value)
+	})
+}
+
+// gemFreshText finds a file that may hold a gemFreshSite, before any body is compiled.
+var gemFreshText = regexp.MustCompile(`\bString\.new\b|\+["']|["']\.(dup|b)\b`)
+
+// hasSharedStrs is whether gem code may make a mutable String held untyped, so untyped reads must open one.
+func (c *Compiler) hasSharedStrs() bool {
+	if len(c.strGem) > 0 {
+		return true
+	}
+	if c.sharedStrs == 0 {
+		c.sharedStrs = -1
+		for _, uf := range c.userFiles {
+			if c.gemFile(uf) && gemFreshText.Match(uf.Src) {
+				c.sharedStrs = 1
+				break
+			}
+		}
+	}
+	return c.sharedStrs > 0
+}
+
 func firstLine(s string) string {
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
 		return s[:i]
@@ -142,6 +228,9 @@ func (f *fctx) strCoerce(n parser.Node, e expr, to Type) (ast.Expr, bool) {
 			return goCall("rbStrBufView", "", e.x), true
 		}
 		f.strErrorf(n, "undefined method << for String: a String that something else may hold reaches a String appended to through an alias (decision 543), which rugaroo shares as a mutable String; start it fresh (`+\"\"`, `String.new` or `.dup`)")
+	}
+	if isStrBuf(e.typ) && isAny(to) && f.strSnapOK == 0 && f.c.hasSharedStrs() { // untyped reads and gem code open it (decision 618)
+		return goCall("any", "", e.x), true
 	}
 	if isStrBuf(stripOpt(e.typ)) {
 		if f.strSnapOK > 0 && !holdsStrBuf(to) {
@@ -180,6 +269,9 @@ func (f *fctx) strArgSnap(n parser.Node, m *Method, p Param, held bool) bool {
 		ok, did = false, "refused: a container of mutable Strings, which the walk does not follow"
 	}
 	f.strReach(m, p.Name, did)
+	if !ok && isAny(p.Type) && f.c.hasSharedStrs() && m != nil && m.File != nil && f.c.gemFile(m.File) {
+		return false // it goes in by reference (decision 618)
+	}
 	if !ok && !held && n != nil && f.pass == 2 && m != nil && m.File != nil && (m.File.isPrelude() || f.c.gemFile(m.File)) && (isClass(stripOpt(p.Type), "String") || isAny(p.Type)) { // code K: coerce would refuse it anyway, without naming the method
 		f.strErrorf(n, "a String appended to through an alias (decision 543) reaches `%s`'s parameter `%s`, which may keep, return or change it (%s); pass a copy (`.dup`)", m, p.Name, strings.TrimPrefix(did, "refused: "))
 	}

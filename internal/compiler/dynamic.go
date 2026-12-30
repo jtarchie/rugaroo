@@ -393,6 +393,36 @@ func (c *Compiler) dynGoName(name string) string {
 	return gn
 }
 
+// sharedStrArm is a dispatcher's answer for a mutable String held untyped (decision 618): an edit changes it in place,
+// a method that answers its receiver answers it, and any other reads its text.
+func sharedStrArm(name, gn string) ast.Stmt {
+	s, ok, args := id("s"), id("ok"), id("args")
+	arg := goCall("rbAppendArg", "", goExpr("args[0]"))
+	body := []ast.Stmt{retX(spreadCall(id("rbDyn"+gn), id("how"), goCall("any", "", methodCall(s, "str")), args))}
+	switch name {
+	case "<<", "concat", "append_as_bytes":
+		body = []ast.Stmt{&ast.RangeStmt{Key: id("_"), Value: id("a"), Tok: token.DEFINE, X: args,
+			Body: &ast.BlockStmt{List: []ast.Stmt{&ast.ExprStmt{X: methodCall(s, "app", goCall("rbAppendArg", "", id("a")))}}}}, retX(s)}
+	case "replace":
+		body = []ast.Stmt{retX(methodCall(s, "replace", arg))}
+	case "clear", "freeze":
+		body = []ast.Stmt{retX(methodCall(s, name))}
+	case "insert", "prepend":
+		body = []ast.Stmt{retX(spreadCall(selX(s, name), args))}
+	case "frozen?":
+		body = []ast.Stmt{retX(goCall("Boolean", "", goExpr("s.frozen")))}
+	case "to_s", "to_str", "itself", "force_encoding":
+		body = []ast.Stmt{retX(s)}
+	case "+@":
+		body = []ast.Stmt{retX(methodCall(s, "uplus"))}
+	case "clone":
+		body = []ast.Stmt{ifThen(nil, &ast.BinaryExpr{X: goCall("len", "", args), Op: token.EQL, Y: intLit("0")}, retX(methodCall(s, "copyOf", goExpr("s.frozen")))), body[0]}
+	case "dup":
+		body = []ast.Stmt{retX(goCall("rbStrBuf", "", methodCall(s, "str")))}
+	}
+	return ifThen(define(xs(s, ok), &ast.TypeAssertExpr{X: id("recv"), Type: goExpr("*StrBuf")}), ok, body...)
+}
+
 // dynFallback is a dispatcher's tail before NoMethodError: what a Delegator does not define its object answers, as
 // its method_missing does (decisions 294, 295; Homebrew's `dependables.values.map(&:to_a)` of Requirements; a static
 // call is decision 118's __getobj__ rewrite instead), then the receiver's own method_missing. Every object has
@@ -406,6 +436,9 @@ func (c *Compiler) dynFallback(name, gn string) []ast.Stmt {
 		return ifThen(define(xs(id(v), ok), from), ok, retX(spreadCall(id("rbDyn"+gn), id("how"), id(v), args)))
 	}
 	var out []ast.Stmt
+	if c.hasSharedStrs() {
+		out = append(out, sharedStrArm(name, gn))
+	}
 	if name != "__getobj__" {
 		out = append(out, redo("o", goCall("rbDelegateObj", "", recv)))
 	}

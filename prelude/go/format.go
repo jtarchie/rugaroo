@@ -268,7 +268,7 @@ func rbFormatOne(spec string, verb byte, v any) string {
 		if f, ok := v.(Float); ok {
 			v = rbFloatToI(float64(f))
 		}
-		switch x := v.(type) {
+		switch x := rbUnbox(v).(type) {
 		case Integer:
 			if x > math.MaxInt32 { // a C int, as MRI's NUM2INT
 				panic(NewRangeError(Ref(String("integer " + strconv.Itoa(int(x)) + " too big to convert to 'int'"))))
@@ -388,7 +388,7 @@ func rbFormatOne(spec string, verb byte, v any) string {
 
 // rbFormatInt reads a %d argument as MRI: a Float truncated, a String parsed.
 func rbFormatInt(v any) int {
-	switch n := v.(type) {
+	switch n := rbUnbox(v).(type) {
 	case Integer:
 		return int(n)
 	case Float:
@@ -402,7 +402,7 @@ func rbFormatInt(v any) int {
 }
 
 func rbFormatFloat(v any) float64 {
-	switch n := v.(type) {
+	switch n := rbUnbox(v).(type) {
 	case Integer:
 		return float64(n)
 	case Float:

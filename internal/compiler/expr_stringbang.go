@@ -395,6 +395,7 @@ func (f *fctx) untypedStringEdit(n *parser.CallNode, lv parser.Node, onString fu
 	f.indent--
 	f.elseBlock()
 	f.indent++
+	f.sharedStringEdit(n, x, res)
 	saved = f.enterBlock()
 	f.noStrIndexSet = true
 	e := f.genExpr(n, nil)
@@ -407,8 +408,60 @@ func (f *fctx) untypedStringEdit(n *parser.CallNode, lv parser.Node, onString fu
 	f.leaveBlock(saved)
 	f.indent--
 	f.closeBlock()
+	f.indent--
+	f.closeBlock()
 	f.emitStmtNote(assign([]ast.Expr{id("_")}, id(res)), "`x << a << b`: the chain reads x again, not this")
 	return expr{x: goExpr(res), typ: TAny{}}
+}
+
+// sharedStringEdit is untypedStringEdit's arm for a mutable String, changed in place for every holder (decision 618).
+// It leaves the else open for the call on anything else.
+func (f *fctx) sharedStringEdit(n *parser.CallNode, x expr, res string) {
+	str, sb, sv := f.cls("String"), f.newTmp(), f.newTmp()
+	f.openIf(define([]ast.Expr{id(sb), id("ok")}, &ast.TypeAssertExpr{X: xOf(x), Type: goExpr("*StrBuf")}), leaf("ok"))
+	f.indent++
+	saved := f.enterBlock()
+	args := callArgs(n)
+	if strAppendNames[n.Name] {
+		for _, a := range args {
+			f.exprStmt(goCall(sb+".app", "", goCall("rbAppendArg", "", f.coerceX(a, f.genExpr(a, nil), TAny{}))))
+		}
+		f.assignTo(goExpr(res), id(sb))
+	} else {
+		f.define(goExpr(sv), goCall(sb+".str", ""))
+		f.emitStmt(assign([]ast.Expr{id("_")}, id(sv)))
+		write := func(e expr) { f.exprStmt(goCall(sb+".replace", "", f.coerceX(n, e, str))) }
+		cur := &exprNode{Node: n.Receiver, e: expr{x: goExpr(sv), typ: str}}
+		var r expr
+		ok := false
+		err := f.tryClean(func() {
+			if n.Name == "[]=" {
+				r, ok = f.stringIndexSet(n, args, goExpr(sv), write)
+			} else {
+				r, ok = f.stringBangOn(n, cur, write)
+			}
+		})
+		switch {
+		case err != nil || !ok:
+			f.exprStmt(goCall("panic", "", goCall("rbNoMethod", "", strLit(n.Name), id(sb), leaf("false"))))
+		case r.noreturn:
+			f.exprStmt(nodeOf(r))
+		case n.Name == "replace" || n.Name == "clear":
+			f.assignTo(goExpr(res), id(sb))
+		case isOpt(r.typ) && n.Name != "slice!": // a bang edit answers its receiver, or nil when nothing changed
+			f.openIf(nil, notNil(xOf(r)))
+			f.indent++
+			f.assignTo(goExpr(res), id(sb))
+			f.indent--
+			f.closeBlock()
+		default:
+			f.assignTo(goExpr(res), f.coerceX(n, r, TAny{}))
+		}
+	}
+	f.leaveBlock(saved)
+	f.indent--
+	f.elseBlock()
+	f.indent++
 }
 
 // stringEditArgs reports `[]=` arguments only a String edit takes: Integer or Range indexes and a String value (a

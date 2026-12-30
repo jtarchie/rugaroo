@@ -780,7 +780,7 @@ func rbStrRecv(p *String, name string) String {
 
 // rbStrRecvAny is rbStrRecv for a local also holding other classes: only a String has the method.
 func rbStrRecvAny(v any, name string) String {
-	s, ok := v.(String)
+	s, ok := rbUnbox(v).(String)
 	if !ok {
 		panic(rbNoMethod(name, v, false))
 	}

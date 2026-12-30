@@ -276,7 +276,7 @@ func rbPack(items []any, format string) string {
 	}
 	str := func(nilOK bool) string {
 		v := next()
-		switch x := v.(type) {
+		switch x := rbUnbox(v).(type) {
 		case String:
 			return string(x)
 		case nil:

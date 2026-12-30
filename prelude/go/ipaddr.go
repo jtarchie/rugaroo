@@ -35,7 +35,7 @@ func rbIPAddrParse(s string) (netip.Addr, int, any) {
 
 // rbIPAddrMaskSpec turns mask's Integer (prefix length) or String (netmask) argument into a prefix length.
 func rbIPAddrMaskSpec(addr netip.Addr, spec any) (int, any) {
-	switch v := spec.(type) {
+	switch v := rbUnbox(spec).(type) {
 	case Integer:
 		n := int(v)
 		if n < 0 || n > addr.BitLen() {
@@ -83,7 +83,7 @@ func rbIPAddrMaskBits(a netip.Addr) (int, bool) {
 
 // rbIPAddrCoerce turns <=>/==/include?'s argument into an address+prefix; ok is false for anything but an IPAddr or String.
 func rbIPAddrCoerce(like netip.Addr, other any) (addr netip.Addr, bits int, ok bool, exc any) {
-	switch v := other.(type) {
+	switch v := rbUnbox(other).(type) {
 	case *IPAddr:
 		return v.addr, v.bits, true, nil
 	case String:

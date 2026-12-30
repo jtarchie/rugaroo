@@ -196,6 +196,10 @@ func (f *fctx) anyIsA(recv expr, cls *Class) ast.Expr {
 		code := f.pinX(recv.x)
 		return &ast.ParenExpr{X: &ast.BinaryExpr{X: callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: leaf("Integer")}, code), Op: token.LOR, Y: callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: ast.NewIdent("Bignum")}, code)}}
 	}
+	if f.c.hasSharedStrs() && f.c.classes["String"].isSubclassOf(cls) { // a mutable String is a String (decision 618)
+		code := f.pinX(recv.x)
+		return &ast.ParenExpr{X: &ast.BinaryExpr{X: callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: goExpr(f.c.isAGoType(cls))}, code), Op: token.LOR, Y: callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: goExpr("*StrBuf")}, code)}}
+	}
 	return callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: goExpr(f.c.isAGoType(cls))}, recv.x)
 }
 
@@ -410,6 +414,12 @@ func (f *fctx) narrowIsA(call *parser.CallNode, v *local) (ast.Expr, []narrowInf
 			return cond, []narrowInfo{{local: v, typ: typ, code: assertX(code, f.c.goType(typ))}}
 		}
 		return cond, []narrowInfo{{local: v, typ: typ, code: callOf(selX(assertX(code, cls.anyName()), "_ToAny")), view: code}}
+	}
+	if cls.RubyName == "String" && isAny(base) && f.c.hasSharedStrs() {
+		if f.lenient() {
+			return cond, nil // it may be a mutable String, which a gem's append in the branch must reach (decision 618)
+		}
+		return cond, []narrowInfo{{local: v, typ: typ, code: rbAsCall("String", code, "String")}}
 	}
 	return cond, []narrowInfo{{local: v, typ: typ, code: assertX(code, f.c.goType(typ))}}
 }
