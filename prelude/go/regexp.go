@@ -748,6 +748,28 @@ func rbReSubBin(re *Regexp, s string, n int, repl func(s string, loc []int, name
 	return rbReplaceLocs(s, rbFindAllBin(re, s, n), re.rx().SubexpNames(), repl)
 }
 
+// rbReSubLM is rbReSub with rbReBlockLM's block: gsub leaves its last match as the frame's, sub what its block left, and
+// either nil when nothing matched (decision 171).
+func rbReSubLM(lm ***MatchData, re *Regexp, s string, n int, repl func(s string, loc []int, names []string) string) string {
+	return rbReplaceLocsLM(lm, re, s, rbFindAll(re, s, n), n, repl)
+}
+
+// rbReSubLMBin is rbReSubLM on a binary String (decision 352).
+func rbReSubLMBin(lm ***MatchData, re *Regexp, s string, n int, repl func(s string, loc []int, names []string) string) string {
+	return rbReplaceLocsLM(lm, re, s, rbFindAllBin(re, s, n), n, repl)
+}
+
+func rbReplaceLocsLM(lm ***MatchData, re *Regexp, s string, locs [][]int, n int, repl func(s string, loc []int, names []string) string) string {
+	out := rbReplaceLocs(s, locs, re.rx().SubexpNames(), repl)
+	if len(locs) == 0 {
+		*lm = nil
+	} else if n < 0 {
+		m := rbMatchAt(re, s, locs[len(locs)-1])
+		*lm = &m
+	}
+	return out
+}
+
 // rbReplaceLocs is s with each match at locs replaced by repl's text.
 func rbReplaceLocs(s string, locs [][]int, names []string, repl func(s string, loc []int, names []string) string) string {
 	var b strings.Builder

@@ -427,6 +427,9 @@ var storeNames = map[string]bool{"<<": true, "push": true, "append": true, "unsh
 
 // genMethodCall dispatches a call on an already-generated receiver.
 func (f *fctx) genMethodCall(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
+	if e, ok := f.lastMatchCall(n, recv, name, args, block); ok {
+		return e
+	}
 	e := f.genMethodCall0(n, recv, name, args, block)
 	if isUnknown(recv.typ) && isAny(e.typ) && f.c.unknownNow() {
 		// whatever a value not known yet answers untyped is not known yet either: `@lexer.class.lex_en_start` while

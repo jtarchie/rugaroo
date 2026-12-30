@@ -55,7 +55,11 @@ func (f *fctx) genCase(n *parser.CaseNode, t tail) {
 			f.discardStmt(goIdentOr(tmp))
 		}
 		isCls := func(c parser.Node) bool { k := f.classRef(c); return k != nil && ownEqq(k) == nil }
-		f.genStmt(caseAsMatchIf(n, subjNode, !isClass(st, "String"), isCls, f.whenRegexp), t)
+		var other *exprNode // of a subject that may not be a String: that one's test, which is no match
+		if !isClass(st, "String") {
+			other = &exprNode{Node: n.Predicate, e: expr{x: goCall("Boolean", "", goCall("rbLMOther", "", addr(goExpr(f.lastMatch)), f.coerceX(n.Predicate, held, TAny{}))), typ: f.cls("Boolean")}}
+		}
+		f.genStmt(caseAsMatchIf(n, subjNode, other, f.caseMayBeSymbol(st), isCls, f.whenRegexp, f.whenList), t)
 		return
 	}
 	if f.genIntCase(n, t, held) {
@@ -226,9 +230,38 @@ func (f *fctx) whenRegexp(cond parser.Node) bool {
 	return false
 }
 
+// caseMayBeSymbol: a subject of type t may be a Symbol, which a Regexp matches by its name.
+func (f *fctx) caseMayBeSymbol(t Type) bool {
+	if u, ok := t.(TUnion); ok {
+		return slices.ContainsFunc(u.Members, f.caseMayBeSymbol)
+	}
+	return isClass(t, "Symbol") || isAny(t) && !f.lenient()
+}
+
+// whenList is the values a `when *n` tests in turn: a tuple's elements, or one Array (elems is false); nil for neither.
+func (f *fctx) whenList(n parser.Node) (list []parser.Node, elems bool) {
+	switch t := f.probeType(n, nil).(type) {
+	case TTuple:
+		for i := range t.Elems {
+			list = append(list, &parser.CallNode{Location: n.GetLocation(), Receiver: n, Name: "at", Arguments: &parser.ArgumentsNode{Location: n.GetLocation(), Arguments: []parser.Node{&exprNode{Node: n, e: expr{x: goCall("Integer", "", intLit(strconv.Itoa(i))), typ: f.cls("Integer")}}}}})
+		}
+		return list, true
+	case TClass:
+		if t.C.RubyName == "Array" {
+			return []parser.Node{n}, false
+		}
+	case TAny:
+		arr := TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}
+		return []parser.Node{&exprNode{Node: n, e: withNode(f.coerceX(n, f.genExpr(n, nil), arr), arr)}}, false
+	default:
+	}
+	return nil, false
+}
+
 // caseAsMatchIf is `case s when /re/ ... when X ... else ... end` as `if re =~ s ... elsif X === s ... else ... end`,
-// the regexp tests through =~ so the matching arm reads its own $~.
-func caseAsMatchIf(n *parser.CaseNode, subj parser.Node, untyped bool, isCls, isRx func(parser.Node) bool) parser.Node {
+// the regexp tests through =~ so the matching arm reads its own $~. A subject that may not be a String (other is not nil)
+// is tested `String === s` first, which narrows it for the arm, or, where it may be a Symbol, by `re === s`.
+func caseAsMatchIf(n *parser.CaseNode, subj parser.Node, other *exprNode, symbol bool, isCls, isRx func(parser.Node) bool, list func(parser.Node) ([]parser.Node, bool)) parser.Node {
 	var tail parser.Node
 	if n.ElseClause != nil {
 		tail = n.ElseClause
@@ -237,26 +270,7 @@ func caseAsMatchIf(n *parser.CaseNode, subj parser.Node, untyped bool, isCls, is
 		w := n.Conditions[i].(*parser.WhenNode) //nolint:forcetypeassert // a case's conditions are whens
 		var pred parser.Node
 		for _, cond := range w.Conditions {
-			loc := cond.GetLocation()
-			call := func(recv parser.Node, name string) parser.Node {
-				return &parser.CallNode{Location: loc, Receiver: recv, Name: name, Arguments: &parser.ArgumentsNode{Location: loc, Arguments: []parser.Node{subj}}}
-			}
-			test := call(cond, "===")
-			if isCls(cond) { // `when Array`: is_a?, which narrows the subject for its arm
-				test = &parser.CallNode{Location: loc, Receiver: subj, Name: "is_a?", Arguments: &parser.ArgumentsNode{Location: loc, Arguments: []parser.Node{cond}}}
-			}
-			switch c := cond.(type) {
-			case *parser.SplatNode: // ponytail: `when *list` as list.include?(s), == per element where MRI's is ===
-				test = call(c.Expression, "include?")
-			default:
-				if !isRx(cond) {
-					break
-				}
-				test = call(cond, "=~")
-				if untyped { // Regexp#=== is false for a non-String, where =~ raises
-					test = &parser.AndNode{Location: loc, Left: call(&parser.ConstantReadNode{Location: loc, Name: "String"}, "==="), Right: test}
-				}
-			}
+			test := caseMatchTest(cond, subj, other, symbol, isCls, isRx, list)
 			if pred == nil {
 				pred = test
 			} else {
@@ -268,10 +282,51 @@ func caseAsMatchIf(n *parser.CaseNode, subj parser.Node, untyped bool, isCls, is
 	return tail
 }
 
+// caseMatchTest is one `when` condition of caseAsMatchIf.
+func caseMatchTest(cond, subj parser.Node, other *exprNode, symbol bool, isCls, isRx func(parser.Node) bool, list func(parser.Node) ([]parser.Node, bool)) parser.Node {
+	loc := cond.GetLocation()
+	call := func(recv parser.Node, name string) parser.Node {
+		return &parser.CallNode{Location: loc, Receiver: recv, Name: name, Arguments: &parser.ArgumentsNode{Location: loc, Arguments: []parser.Node{subj}}}
+	}
+	if sp, ok := cond.(*parser.SplatNode); ok {
+		xs, elems := list(sp.Expression)
+		if elems {
+			var pred parser.Node
+			for _, x := range xs {
+				if test := call(x, "==="); pred == nil {
+					pred = test
+				} else {
+					pred = &parser.OrNode{Location: loc, Left: pred, Right: test}
+				}
+			}
+			return pred
+		}
+		if len(xs) == 0 {
+			return call(sp.Expression, "include?")
+		}
+		x := "when_x_"
+		each := &parser.LocalVariableReadNode{Location: loc, Name: x}
+		return &parser.CallNode{Location: loc, Receiver: xs[0], Name: "any?", Block: paramBlock(loc, x, call(each, "==="))}
+	}
+	switch {
+	case isCls(cond): // `when Array`: is_a?, which narrows the subject for its arm
+		return &parser.CallNode{Location: loc, Receiver: subj, Name: "is_a?", Arguments: &parser.ArgumentsNode{Location: loc, Arguments: []parser.Node{cond}}}
+	case !isRx(cond), other != nil && symbol:
+		return call(cond, "===")
+	case other != nil: // Regexp#=== is false for a non-String, where =~ raises
+		isStr := call(&parser.ConstantReadNode{Location: loc, Name: "String"}, "===")
+		return &parser.AndNode{Location: loc, Left: &parser.AndNode{Location: loc, Left: other, Right: isStr}, Right: call(cond, "=~")}
+	}
+	return call(cond, "=~")
+}
+
 // caseEqq renders a `when`'s `cond === subj` as a Go bool: is_a? for a
 // class, the condition's own === when its class defines one (at run time
 // when it is untyped or T?), else ==, Object#==='s default.
 func (f *fctx) caseEqq(cond parser.Node, subj expr) ast.Expr {
+	if x, ok := f.caseLastMatch(cond, subj); ok {
+		return x
+	}
 	if sp, ok := cond.(*parser.SplatNode); ok { // `when *LIST`: any element's === matches
 		e := f.genExpr(sp.Expression, nil)
 		if isAny(e.typ) && f.lenient() { // a gem's `when *quotes` of an untyped keyword

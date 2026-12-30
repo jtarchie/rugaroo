@@ -62,8 +62,8 @@ type fctx struct {
 	missingCalls     int      // receiverless calls compiled to self's method_missing, so far: a DSL block that needs them is rebound (blockArg)
 	ret              Type
 	iterator         bool
-	lastMatch        string // the Go variable of the frame's last match, when the body reads $~ or $1..$9 (decision 171)
-	inMatchSet       bool   // generating genMatchSet's own match call
+	lastMatch        string      // the Go variable of the frame's last match, when the body reads $~ or $1..$9 (decision 171)
+	lastMatchDone    parser.Node // the call being generated whose $~ is already seen to (lastMatchCall, genMatchSet)
 	blockSig         *BlockSig
 	buf              *stmtList
 	indent           int

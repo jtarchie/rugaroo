@@ -1390,7 +1390,7 @@ func (g *typeGraph) matchSet(m *Method, n *parser.CallNode, t Type) Type {
 		if g.lastMatchIn == nil {
 			g.lastMatchIn = map[*Method]bool{}
 		}
-		keeps = readsLastMatch(m.Node.Body)
+		keeps = defReadsLastMatch(m.Node)
 		g.lastMatchIn[m] = keeps
 	}
 	if keeps {
