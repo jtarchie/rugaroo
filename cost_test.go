@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/rugaroo-ruby/rugaroo/internal/boot"
 )
 
 // costLog is set on go build when the test binary is its -toolexec (TestCompileCost).
@@ -25,6 +27,11 @@ func TestMain(m *testing.M) {
 		if os.Getenv("GOGC") == "" { // the suite is ~265 compiles in this process, ten at once: at 400 it spends 20% less CPU collecting (612 s against 770 s warm, 6 GB peak; decision 544)
 			debug.SetGCPercent(400)
 		}
+		gemfile, err := filepath.Abs("Gemfile")
+		if err != nil {
+			panic(err)
+		}
+		boot.Gemfile = gemfile // compile the gem versions mriGems runs (decision 481)
 		os.Exit(m.Run())
 	}
 	tool := strings.TrimSuffix(filepath.Base(os.Args[1]), ".exe")

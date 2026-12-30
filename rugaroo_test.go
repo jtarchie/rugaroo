@@ -32,6 +32,7 @@ import (
 
 	"golang.org/x/tools/txtar"
 
+	"github.com/rugaroo-ruby/rugaroo/internal/boot"
 	"github.com/rugaroo-ruby/rugaroo/internal/compiler"
 )
 
@@ -1472,6 +1473,29 @@ func mriGems(dir string) []string {
 	}
 	path, _ := mriGemsPreload()
 	return []string{"-r", path}
+}
+
+// TestGemLookupUsesLock holds the compile side to the gem versions MRI's side runs (decision 481): a newer rack installed
+// beside the locked one was compiled while MRI ran the locked one.
+func TestGemLookupUsesLock(t *testing.T) {
+	requireToolchain(t)
+	t.Parallel()
+	lock, err := os.ReadFile("Gemfile.lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^    rack \((.+)\)$`).FindSubmatch(lock)
+	if m == nil {
+		t.Fatal("Gemfile.lock names no rack")
+	}
+	dirs, err := boot.FindGems(t.Context(), filepath.Join("examples", "115_rack_server"), []string{"rack"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join("rack-"+string(m[1]), "lib")
+	if len(dirs) != 1 || !strings.HasSuffix(dirs[0], want) {
+		t.Errorf("rack resolves to %q, want .../%s", dirs, want)
+	}
 }
 
 // rubyOutput is `ruby file`'s result, cached by source (which holds the args/env/stdin directives), Ruby, TZ, Gemfile.lock and checkout (RUGAROO_NO_MRI_CACHE=1 skips the cache).
