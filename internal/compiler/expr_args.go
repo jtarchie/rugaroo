@@ -77,6 +77,9 @@ func (f *fctx) genArgsX(n parser.Node, m *Method, env map[string]Type, args []pa
 	defer func() { f.strArgM, f.strArgShape = savedM, savedShape }()
 	call := nilCall{m: m, recv: f.nilRecv}
 	f.nilRecv = nil
+	if exprs == nil {
+		f.gemTakesHeld(m, args)
+	}
 	kw := &kwArgs{} // a method without keywords never writes its maps
 	if m.hasKeywords() {
 		if exprs == nil {

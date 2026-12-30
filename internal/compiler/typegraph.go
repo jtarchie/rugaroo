@@ -160,6 +160,9 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 // openStrParams leaves the gem parameters a user's mutable String reaches untyped, so it goes in by reference (decision 618).
 func (g *typeGraph) openStrParams() {
 	for k := range g.c.strGem {
+		if k == "" {
+			continue
+		}
 		g.node(paramSlot(k)).t = TAny{}
 		g.whyAny[paramSlot(k)] = "it takes a mutable String (decision 618)"
 	}
@@ -4025,7 +4028,7 @@ func (g *typeGraph) fillShapes(inf *inference) {
 			if p.Pending == "" || a == nil || a.calls == 0 {
 				continue
 			}
-			if a.bad {
+			if a.bad || g.c.strGem[p.Pending] { // or a key's value is a mutable String, held untyped (decision 618)
 				inf.types[recBadKey(p.Pending)] = g.cls("Boolean")
 				continue
 			}

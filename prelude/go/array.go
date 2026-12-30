@@ -346,7 +346,7 @@ func (self *Array[E]) rbCheckFrozen() {
 func rbAnySlice[E comparable](a *Array[E]) []any {
 	out := make([]any, len(a.s))
 	for i, x := range a.s {
-		out[i] = rbUnbox(x)
+		out[i] = rbElem(x)
 	}
 	return out
 }

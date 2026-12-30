@@ -80,6 +80,15 @@ func rbIdxHash[K comparable](k K) (uint64, bool) {
 	return rbValueKey(k)
 }
 
+// rbElem is an element read out untyped: its box opened, but a mutable String is itself, so an append reaches it (decision 618).
+func rbElem(v any) any {
+	switch s := v.(type) { // a single-type case: dropped from programs without StrBuf
+	case *StrBuf:
+		return s
+	}
+	return rbUnbox(v)
+}
+
 // rbPlainKind: kinds rbPlainKey trusts Go's == for, less Float (-0.0, NaN) and String (its box holds a mutable String).
 func rbPlainKind(v any) bool {
 	switch v.(type) {
@@ -178,7 +187,7 @@ func rbFetchMissView(h Hash_Any) *Hash[any, any] {
 // rbEachAny yields each pair unboxed, as _ToAny's copy holds them.
 func (self *Hash[K, V]) rbEachAny(yield func(k, v any) bool) {
 	for i := int(self.head); i < len(self.ents); i++ {
-		if !rbGone(self.gone, i) && !yield(rbUnbox(self.ents[i].k), rbUnbox(self.ents[i].v)) {
+		if !rbGone(self.gone, i) && !yield(rbUnbox(self.ents[i].k), rbElem(self.ents[i].v)) {
 			return
 		}
 	}
@@ -486,7 +495,7 @@ func rbDig(v any, keys []any) any {
 			panic(NewTypeError(Ref(String(rbClassName(x) + " does not have #dig method"))))
 		}
 	}
-	return rbUnbox(v)
+	return rbElem(v)
 }
 
 // rbKwSplat is `f(**h)` into named keyword parameters: a key that names

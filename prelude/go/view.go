@@ -113,7 +113,7 @@ func rbViewCmp(b *rbBlockArg, x, y any) Integer {
 	if b == nil {
 		return rbCmp(rbUnbox(x), rbUnbox(y))
 	}
-	r := rbUnbox(b.fn(x, y))
+	r := rbElem(b.fn(x, y))
 	if r == nil {
 		panic(rbCmpErr(rbUnbox(x), rbUnbox(y)))
 	}
@@ -178,7 +178,7 @@ func rbViewAssoc(s rbView, key any, at int) any {
 	for _, x := range rbViewElems(s) {
 		if a, ok := rbUnbox(x).(Array_Any); ok {
 			if inner := a._ToAny().s; len(inner) > at && rbEq[any](inner[at], key) {
-				return rbUnbox(x)
+				return rbElem(x)
 			}
 		}
 	}
@@ -269,12 +269,12 @@ func rbViewCall(name string, s rbView, args []any) (any, bool) { //nolint:cyclop
 		var best, raw any
 		for i, x := range rbViewElems(s) {
 			if i == 0 {
-				best, raw = rbUnbox(x), x
+				best, raw = rbElem(x), x
 				continue
 			}
 			c := rbViewCmp(b, x, raw)
 			if (name == "max") == (c > 0) && c != 0 {
-				best, raw = rbUnbox(x), x
+				best, raw = rbElem(x), x
 			}
 		}
 		return best, true
@@ -286,7 +286,7 @@ func rbViewCall(name string, s rbView, args []any) (any, bool) { //nolint:cyclop
 		}
 		parts := make([]string, int(s._Len()))
 		for i := range parts {
-			x := rbUnbox(s._At(Integer(i)))
+			x := rbElem(s._At(Integer(i)))
 			if a, ok := x.(Array_Any); ok {
 				parts[i] = string(Array_Join(a._ToAny(), sep))
 				continue
@@ -366,7 +366,7 @@ func rbViewCall(name string, s rbView, args []any) (any, bool) { //nolint:cyclop
 		hit := false
 		for _, x := range rbViewElems(s) {
 			if rbEq[any](rbUnbox(x), args[0]) {
-				found, hit = rbUnbox(x), true
+				found, hit = rbElem(x), true
 				continue
 			}
 			xs = append(xs, x)
@@ -388,7 +388,7 @@ func rbViewCall(name string, s rbView, args []any) (any, bool) { //nolint:cyclop
 		}
 		x := xs[i]
 		rbViewReplace(s, append(xs[:i:i], xs[i+1:]...))
-		return rbUnbox(x), true
+		return rbElem(x), true
 	case "concat":
 		rbArity(len(args), 1, 1)
 		s.rbCheckFrozen()
@@ -480,7 +480,7 @@ func rbViewCall(name string, s rbView, args []any) (any, bool) { //nolint:cyclop
 		xs := rbViewElems(s)
 		nested := false
 		for i, x := range xs {
-			xs[i] = rbUnbox(x)
+			xs[i] = rbElem(x)
 			if _, isArr := xs[i].(Array_Any); isArr {
 				nested = true
 			}
@@ -536,7 +536,7 @@ func rbHashViewMerge(out rbHashView, args []any) {
 		for _, k := range rbHashViewKeys(other) {
 			v := other._Get(k)
 			if blk != nil && out._Has(k) {
-				v = blk.fn(rbUnbox(k), rbUnbox(out._Get(k)), rbUnbox(v))
+				v = blk.fn(rbElem(k), rbElem(out._Get(k)), rbElem(v))
 			}
 			out._Store(k, v)
 		}
@@ -620,7 +620,7 @@ func rbHashViewCall(name string, s rbHashView, args []any) (any, bool) { //nolin
 		rbArity(len(args), 0, 1)
 		out := &Array[any]{}
 		for _, k := range rbHashViewKeys(s) {
-			out.s = append(out.s, rbUnbox(k), rbUnbox(s._Get(k)))
+			out.s = append(out.s, rbElem(k), rbElem(s._Get(k)))
 		}
 		if len(args) == 1 {
 			if depth := rbAs[Integer](args[0], "Integer"); depth > 1 {
@@ -640,7 +640,7 @@ func rbHashViewCall(name string, s rbHashView, args []any) (any, bool) { //nolin
 		rbArity(len(args), 1, 1)
 		for _, k := range rbHashViewKeys(s) {
 			if rbEq[any](rbUnbox(s._Get(k)), args[0]) {
-				return rbUnbox(k), true
+				return rbElem(k), true
 			}
 		}
 		return nil, true
@@ -712,7 +712,7 @@ func rbViewBy(s rbView, b *rbBlockArg, most bool) any {
 			best, key = x, k
 		}
 	}
-	return rbUnbox(best)
+	return rbElem(best)
 }
 
 // rbViewSortBy is the raw elements ordered by their block keys, stable as the typed path.
@@ -870,7 +870,7 @@ func rbViewBlockCall(name string, s rbView, args []any) (any, bool) { //nolint:c
 			if s._Len() == 0 {
 				return nil, true
 			}
-			return rbUnbox(s._At(0)), true
+			return rbElem(s._At(0)), true
 		}
 		n := int(rbAs[Integer](args[0], "Integer"))
 		if n < 0 {
@@ -881,7 +881,7 @@ func rbViewBlockCall(name string, s rbView, args []any) (any, bool) { //nolint:c
 		rbArity(len(args), 0, 0)
 		out := &Array[any]{}
 		for _, x := range rbViewElems(s) {
-			if v := rbUnbox(rbViewYield(b, x)); rbTruthy(v) {
+			if v := rbElem(rbViewYield(b, x)); rbTruthy(v) {
 				out.s = append(out.s, v)
 			}
 		}
@@ -908,13 +908,13 @@ func rbViewBlockCall(name string, s rbView, args []any) (any, bool) { //nolint:c
 	case "find", "detect":
 		rbArity(len(args), 0, 0)
 		if i := rbViewIndexWhere(s, b, false); i >= 0 {
-			return rbUnbox(s._At(Integer(i))), true
+			return rbElem(s._At(Integer(i))), true
 		}
 		return nil, true
 	case "rfind":
 		rbArity(len(args), 0, 0)
 		if i := rbViewIndexWhere(s, b, true); i >= 0 {
-			return rbUnbox(s._At(Integer(i))), true
+			return rbElem(s._At(Integer(i))), true
 		}
 		return nil, true
 	case "inject", "reduce":
@@ -929,7 +929,7 @@ func rbViewBlockCall(name string, s rbView, args []any) (any, bool) { //nolint:c
 		for _, x := range xs {
 			memo = rbViewYield(b, memo, x)
 		}
-		return rbUnbox(memo), true
+		return rbElem(memo), true
 	case "each_with_object":
 		rbArity(len(args), 1, 1)
 		for _, x := range rbViewElems(s) {
@@ -961,7 +961,7 @@ func rbViewBlockCall(name string, s rbView, args []any) (any, bool) { //nolint:c
 	case "bsearch":
 		rbArity(len(args), 0, 0)
 		if i := rbViewBsearch(s, b); i >= 0 {
-			return rbUnbox(s._At(Integer(i))), true
+			return rbElem(s._At(Integer(i))), true
 		}
 		return nil, true
 	case "bsearch_index":
@@ -1011,9 +1011,9 @@ func rbViewSum(_ string, s rbView, args []any) (any, bool) {
 		acc = args[0]
 	}
 	for _, x := range rbViewElems(s) {
-		v := rbUnbox(x)
+		v := rbElem(x)
 		if b != nil {
-			v = rbUnbox(b.fn(x))
+			v = rbElem(b.fn(x))
 		}
 		switch a := acc.(type) {
 		case Integer:
@@ -1199,7 +1199,7 @@ func rbHashViewBlockCall(name string, s rbHashView, args []any) (any, bool) { //
 		for _, p := range ps {
 			memo = rbViewYield(b, memo, p)
 		}
-		return rbUnbox(memo), true
+		return rbElem(memo), true
 	case "each_with_object":
 		rbArity(len(args), 1, 1)
 		for _, p := range rbHashViewPairs(s) {
@@ -1351,11 +1351,11 @@ func rbViewCore(name string, s rbView, args []any) (any, bool) { //nolint:cyclop
 		if name == "pop" {
 			x := s._At(n - 1)
 			s._Resize(n - 1)
-			return rbUnbox(x), true
+			return rbElem(x), true
 		}
 		x := s._At(0)
 		s._Drop(1)
-		return rbUnbox(x), true
+		return rbElem(x), true
 	case "shuffle", "shuffle!":
 		rbArity(len(args), 0, 1)
 		xs := rbViewElems(s)
@@ -1380,7 +1380,7 @@ func rbViewCore(name string, s rbView, args []any) (any, bool) { //nolint:cyclop
 		rng := rbViewRandom(args, opts)
 		if count < 0 {
 			if idx := rbSampleIdx(1, int(n), &rng.mt); len(idx) > 0 {
-				return rbUnbox(s._At(Integer(idx[0]))), true
+				return rbElem(s._At(Integer(idx[0]))), true
 			}
 			return nil, true
 		}
@@ -1421,7 +1421,7 @@ func rbViewEnum(recv any, elems func(any) *Array[any]) *Enumerator[any] {
 	}
 	return &Enumerator[any]{seq: func(yield func(any) bool) {
 		for i := Integer(0); i < v._Len(); i++ {
-			if !yield(rbUnbox(v._At(i))) {
+			if !yield(rbElem(v._At(i))) {
 				return
 			}
 		}
@@ -1434,7 +1434,7 @@ func rbViewAt(s rbView, i Integer) any {
 	if i = rbViewNorm(i, n); i < 0 || i >= n {
 		return nil
 	}
-	return rbUnbox(s._At(i))
+	return rbElem(s._At(i))
 }
 
 // rbViewIdx2 is self[start, count]: a new array of the same element type, nil when start is out of bounds.

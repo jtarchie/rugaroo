@@ -97,6 +97,7 @@ type Compiler struct {
 	strIvarErr            *compileError                     // the first mutable String stored in an ivar, raised after discoverIvars
 	strReached            []string                          // RUGAROO_STRBUF_REPORT: the library callees a mutable String reached
 	strGem                map[pendingKey]bool               // options.strGem
+	strCopy               []strKey                          // options.strCopy
 	strSoft               int                               // options.strSoft
 	strSeen               *[]strKey                         // options.strSeen
 	strCollecting         bool                              // options.strCollecting
@@ -402,7 +403,7 @@ type compileError struct {
 	proof   bool     // an in-place String edit the alias proof refused (decisions 382, 395, 405): no untyped retry may hide it
 	nilVeto bool     // decision 20's T? where T is expected (decision 440)
 	seed    strKey   // a proof error's receiver, which the mutable-String retry starts from (decision 543)
-	drop    []strKey // the seeds whose alias class the mutable-String analysis refused: a test suite retries without them
+	drop    []strKey // the seeds whose alias class the mutable-String analysis refused: dropRefusedSeeds retries without them
 }
 
 // Error is `file:line: msg`, or msg alone when there is no position.
@@ -522,6 +523,7 @@ type options struct {
 	strCollecting bool                     // a refused append on a receiver not in strSeeds is noted and the compile goes on to find the others
 	strDoomed     bool                     // the collecting compile noted one: its own result is not the program's
 	strGem        map[pendingKey]bool      // gem parameters a user's mutable String reaches (decision 618): untyped, so the String goes in by reference
+	strCopy       []strKey                 // seeds the analysis refused: each goes into a gem as a copy, with a warning
 	strSoft       int                      // strSoftOn: the compile notes them; strSoftOff: their retry was refused, and they pass a copy, with a warning
 }
 
@@ -560,7 +562,7 @@ const (
 // compileFresh is compileSeeded, once more without the user Strings gems may change when the analysis cannot make them
 // mutable: the program compiled before they were looked for, so it still does, with a warning (decision 618).
 func compileFresh(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
-	opts.strGem, opts.strSoft = map[pendingKey]bool{}, strSoftOn
+	opts.strGem, opts.strSoft, opts.strCopy = map[pendingKey]bool{}, strSoftOn, nil
 	out, err := compileSeeded(ctx, preludeFS, sources, opts)
 	if err != nil && len(opts.strGem) > 0 {
 		if opts.env.Timing {
@@ -615,13 +617,14 @@ func compileSeeded(ctx context.Context, preludeFS fs.FS, sources []Source, opts 
 		opts.strReset()
 		out, err = compileFreshOnce(ctx, preludeFS, sources, opts)
 	}
-	if opts.skipTests {
+	if opts.skipTests || len(opts.strGem) > 0 {
 		out, err = dropRefusedSeeds(ctx, preludeFS, sources, opts, &seen, out, err)
 	}
 	return out, err
 }
 
-// dropRefusedSeeds is a suite's retry: drop the seeds the analysis refused and compile again, so one refusal skips only its tests.
+// dropRefusedSeeds drops the seeds the analysis refused and compiles again: one refusal skips only its tests in a suite, and
+// copies only its own Strings into a gem (decision 618).
 func dropRefusedSeeds(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options, seen *[]strKey, out []byte, err error) ([]byte, error) {
 	for range 30 {
 		var ce compileError
@@ -629,6 +632,7 @@ func dropRefusedSeeds(ctx context.Context, preludeFS fs.FS, sources []Source, op
 			break
 		}
 		opts.strSeeds = slices.DeleteFunc(opts.strSeeds, func(k strKey) bool { return slices.Contains(ce.drop, k) })
+		opts.strCopy = append(opts.strCopy, ce.drop...)
 		if len(opts.strSeeds) == 0 {
 			break
 		}
@@ -1113,7 +1117,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	}
 	c.makeInstances(&opts.instances, opts.instAt)
 	c.nameGo()
-	c.strSeen, c.strCollecting, c.strGem, c.strSoft = opts.strSeen, opts.strCollecting, opts.strGem, opts.strSoft
+	c.strSeen, c.strCollecting, c.strGem, c.strSoft, c.strCopy = opts.strSeen, opts.strCollecting, opts.strGem, opts.strSoft, opts.strCopy
 	c.linkSupers()
 	c.strFlowRun(opts.strSeeds)
 	c.link(ctx)

@@ -884,7 +884,7 @@ class Hash < Object
     if !found {
       return rbNoKey
     }
-    return rbUnbox(v)
+    return rbElem(v)
   }
 
   #: (untyped) -> bool
@@ -902,7 +902,7 @@ class Hash < Object
       return nil
     }
     v, _ := self.rbGet(rbAs[K](k, "key"))
-    return rbUnbox(v)
+    return rbElem(v)
   }
 
   #: (untyped, untyped) -> void
@@ -970,7 +970,7 @@ class Hash < Object
         continue
       }
       k, v := self.ents[i].k, self.ents[i].v
-      Hash_Op_idxSet(out, rbUnbox(k), rbUnbox(v))
+      Hash_Op_idxSet(out, rbUnbox(k), rbElem(v))
     }
     return out
   }

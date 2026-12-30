@@ -259,7 +259,9 @@ func (s *strFlow) freshAt(n parser.Node) []int {
 
 // freshStr is a site that makes a new String.
 func (s *strFlow) freshStr(n parser.Node, frozen bool) []int {
-	return []int{s.place(sfPlace{kind: sfFresh, name: s.text(n), node: n, frozen: frozen, class: "String"})}
+	at := []int{s.place(sfPlace{kind: sfFresh, name: s.text(n), node: n, frozen: frozen, class: "String"})}
+	s.seedAt[strKeyOf(s.file, n)] = at // a literal's element given to a gem is its own seed (decision 618)
+	return at
 }
 
 // constClass is the full name of the class or module constant n names where the walk is, as Ruby resolves it

@@ -605,7 +605,7 @@ func (self *Enumerator_FilterMap[E]) DynEachWithIndex(args ...any) any {
 func (self *Enumerator_FilterMap[E]) rbDyn_keep(b *rbBlockArg, offset Integer) any {
 	out := &Array[any]{}
 	for i, x := range self.items.s {
-		if v := rbUnbox(rbViewYield(b, rbUnbox(any(x)), Integer(i)+offset)); rbTruthy(v) {
+		if v := rbElem(rbViewYield(b, rbElem(any(x)), Integer(i)+offset)); rbTruthy(v) {
 			out.s = append(out.s, v)
 		}
 	}

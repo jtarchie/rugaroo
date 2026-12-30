@@ -187,7 +187,7 @@ func (f *fctx) coerceToAnyX(e expr) ast.Expr {
 		case TStrBuf: // code D; strCoerce refuses this first, and coerceToAny has no node to name
 			panic(compileError{proof: true, msg: "a mutable String (appended to through an alias, decision 543) reaches an untyped value here, which rugaroo does not follow; pass a copy (`.dup`) or annotate the value `#: String`"})
 		case TVar, TOpt: // E? with E = T?: Opt leaves the inner box
-			return goCall("rbUnbox", "", goCall("Opt", "", xOf(e)))
+			return goCall("rbElem", "", goCall("Opt", "", xOf(e)))
 		case TAny, TClass, TFunc, TNil, TTuple, TUnion, TVoid: // a plain T?: Opt boxes it below
 		}
 		return f.c.optAnyX(nodeOf(e), e.typ)

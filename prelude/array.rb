@@ -1253,7 +1253,7 @@ class Array < Object
     }
     out := &Array[any]{s: make([]any, 0, len(self.s))}
     for _, x := range self.s {
-      out.s = append(out.s, rbUnbox(x))
+      out.s = append(out.s, rbElem(x))
     }
     return out
   }

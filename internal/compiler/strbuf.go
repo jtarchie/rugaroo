@@ -144,35 +144,126 @@ func freshSite(n parser.Node) bool {
 // gemTakesStr notes a user's new String (`s = +""`) passed to a gem parameter the walk does not prove only read: the
 // compile runs again with s a mutable String and the parameter untyped, so the gem's appends reach s (decision 618).
 func (f *fctx) gemTakesStr(an parser.Node, m *Method, p Param, a expr) {
-	name := ""
-	if lv, ok := an.(*parser.LocalVariableReadNode); ok && f.freshLocal(lv.Name) {
-		name = lv.Name
-	} else if freshSite(an) {
-		name = f.f.text(an.GetLocation())
-	}
-	if name == "" || f.pass != 2 || f.lenient() || f.f == nil || f.f.isPrelude() || f.c.gemFile(f.f) || m.File == nil || !f.c.gemFile(m.File) ||
-		!isClass(a.typ, "String") || !isAny(p.Type) && !isClass(stripOpt(p.Type), "String") {
+	if !f.gemCall(m) || !isClass(a.typ, "String") || !isAny(p.Type) && !isClass(stripOpt(p.Type), "String") {
 		return
 	}
-	if i := strParamIndex(m, p.Name); i >= 0 && f.c.strFamilyUse(m, i).use == strUseRead {
+	if i := strParamIndex(m, p.Name); i >= 0 && !p.Rest && f.c.strFamilyUse(m, i).use == strUseRead {
 		return
 	}
-	if f.c.strSoft == strSoftOff || f.c.strSeen == nil {
-		f.c.warn(f.f, an, "`%s` may change `%s`, which rugaroo cannot share here: it gets a copy (decision 618)", m, name)
-		return
+	if f.freshHeld(an) != nil {
+		f.gemMayChange(an, m, p)
 	}
-	if p.Pending != "" {
-		f.c.strGem[p.Pending] = true
-	}
-	_ = f.proofErrorf(an, an, "`%s` may change `%s` (decision 618)", m, name)
 }
 
-// freshLocal: a write of the local makes a new String to change (freshSite), as `s = +""` does.
-func (f *fctx) freshLocal(name string) bool {
-	return f.scopeRoot != nil && anyNode(f.scopeRoot, func(n parser.Node) bool {
-		w, ok := n.(*parser.LocalVariableWriteNode)
-		return ok && w.Name == name && freshSite(w.Value)
+// gemTakesHeld is gemTakesStr for the new Strings a gem call's literals hold: `new({ append: s })`, `new(out: s)`,
+// `list([s])`, a rest argument, and a local written as such a literal.
+func (f *fctx) gemTakesHeld(m *Method, args []parser.Node) {
+	if !f.gemCall(m) {
+		return
+	}
+	param := func(ok func(Param) bool) (p Param) {
+		if i := slices.IndexFunc(m.Params, ok); i >= 0 {
+			p = m.Params[i]
+		}
+		return p
+	}
+	for i, a := range args {
+		name := strParamName(m, i)
+		if name != "" && f.freshHeld(a) != nil { // take's
+			continue
+		}
+		p := param(func(p Param) bool { return name != "" && p.Name == name || name == "" && p.Rest })
+		if kw, ok := a.(*parser.KeywordHashNode); ok && m.hasKeywords() {
+			for _, el := range kw.Elements {
+				as, ok := el.(*parser.AssocNode)
+				if !ok {
+					continue
+				}
+				kp := param(func(p Param) bool {
+					k, ok := as.Key.(*parser.SymbolNode)
+					return ok && p.Keyword && p.Name == k.Unescaped.Value
+				})
+				f.eachHeld(as.Value, 0, func(s parser.Node) { f.gemMayChange(s, m, kp) })
+			}
+			continue
+		}
+		f.eachHeld(a, 0, func(s parser.Node) { f.gemMayChange(s, m, p) })
+	}
+}
+
+// gemCall: this is user code, being emitted, and m is a gem's.
+func (f *fctx) gemCall(m *Method) bool {
+	return f.pass == 2 && !f.lenient() && f.f != nil && !f.f.isPrelude() && !f.c.gemFile(f.f) && m != nil && m.File != nil && f.c.gemFile(m.File)
+}
+
+// freshHeld is n when it is a new String made to be changed, or a local holding one.
+func (f *fctx) freshHeld(n parser.Node) parser.Node {
+	if lv, ok := n.(*parser.LocalVariableReadNode); ok && f.localWrite(lv.Name, freshSite) != nil || freshSite(n) {
+		return n
+	}
+	return nil
+}
+
+// eachHeld calls fn with each new String n holds as a literal's element, or a local's literal's.
+func (f *fctx) eachHeld(n parser.Node, depth int, fn func(parser.Node)) {
+	if s := f.freshHeld(n); s != nil {
+		fn(s)
+		return
+	}
+	switch n := n.(type) {
+	case *parser.HashNode:
+		for _, el := range n.Elements {
+			f.eachHeld(el, depth, fn)
+		}
+	case *parser.KeywordHashNode:
+		for _, el := range n.Elements {
+			f.eachHeld(el, depth, fn)
+		}
+	case *parser.AssocNode:
+		f.eachHeld(n.Value, depth, fn)
+	case *parser.ArrayNode:
+		for _, el := range n.Elements {
+			f.eachHeld(el, depth, fn)
+		}
+	case *parser.LocalVariableReadNode:
+		lit := f.localWrite(n.Name, func(v parser.Node) bool {
+			switch v.(type) {
+			case *parser.HashNode, *parser.ArrayNode:
+				return true
+			}
+			return false
+		})
+		if lit != nil && depth < 3 {
+			f.eachHeld(lit, depth+1, fn)
+		}
+	}
+}
+
+// gemMayChange seeds s, or warns that the gem gets a copy when the analysis refused it before.
+func (f *fctx) gemMayChange(s parser.Node, m *Method, p Param) {
+	if isStrBuf(stripOpt(f.probeType(s, nil))) { // the seeded compile: shared already
+		return
+	}
+	if f.c.strSoft == strSoftOff || f.c.strSeen == nil || slices.Contains(f.c.strCopy, strKeyOf(f.f, s)) {
+		f.c.warn(f.f, s, "`%s` may change `%s`, which rugaroo cannot share here: it gets a copy (decision 618)", m, f.f.text(s.GetLocation()))
+		return
+	}
+	f.c.strGem[p.Pending] = true // "" for a parameter with a type of its own: the program shares Strings all the same
+	_ = f.proofErrorf(s, s, "`%s` may change `%s` (decision 618)", m, f.f.text(s.GetLocation()))
+}
+
+// localWrite is the value of a write of the local that ok takes, or nil.
+func (f *fctx) localWrite(name string, ok func(parser.Node) bool) (v parser.Node) {
+	if f.scopeRoot == nil {
+		return nil
+	}
+	anyNode(f.scopeRoot, func(n parser.Node) bool {
+		if w, is := n.(*parser.LocalVariableWriteNode); is && w.Name == name && ok(w.Value) {
+			v = w.Value
+		}
+		return v != nil
 	})
+	return v
 }
 
 // gemFreshText finds a file that may hold a gemFreshSite, before any body is compiled.
@@ -229,7 +320,7 @@ func (f *fctx) strCoerce(n parser.Node, e expr, to Type) (ast.Expr, bool) {
 		}
 		f.strErrorf(n, "undefined method << for String: a String that something else may hold reaches a String appended to through an alias (decision 543), which rugaroo shares as a mutable String; start it fresh (`+\"\"`, `String.new` or `.dup`)")
 	}
-	if isStrBuf(e.typ) && isAny(to) && f.strSnapOK == 0 && f.c.hasSharedStrs() { // untyped reads and gem code open it (decision 618)
+	if isAny(to) && f.goesUntyped(e.typ) {
 		return goCall("any", "", e.x), true
 	}
 	if isStrBuf(stripOpt(e.typ)) {
@@ -246,6 +337,11 @@ func (f *fctx) strCoerce(n parser.Node, e expr, to Type) (ast.Expr, bool) {
 	}
 	f.strErrorf(n, "mutable String flow not followed: %s -> %s (decision 543)", e.typ, to)
 	return nil, false
+}
+
+// goesUntyped: a mutable String, or a Hash or Array of them, may be held untyped, as untyped reads and gem code open one (decision 618).
+func (f *fctx) goesUntyped(t Type) bool {
+	return f.strSnapOK == 0 && f.c.hasSharedStrs() && (isStrBuf(t) || isClass(t, "Hash") || isClass(t, "Array"))
 }
 
 // strRuntimeSigs are the methods the runtime calls through a Go interface with a plain String in its signature (code P).
