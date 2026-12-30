@@ -61,6 +61,7 @@ type splitter struct {
 	of      map[types.Object]*decl
 	classes []string                // user classes' Go names, longest first
 	from    map[string]string       // a user class's Ruby file
+	core    map[string]string       // a prelude class's Ruby file (CoreFiles)
 	merged  map[string]string       // a namespace that shares another's package
 	names   map[types.Object]string // new names of package-level objects
 	member  map[string]string       // new names of fields and methods
@@ -73,12 +74,13 @@ type splitter struct {
 
 // Split lays src out under the module path. The result maps a file's path in the module to its text; go.mod is the caller's.
 // When the program cannot be split it is laid out as package main alone and the error, an ErrSinglePackage, says why.
-func Split(src []byte, module string) (map[string][]byte, error) {
-	out, err := split(src, module, false, nil)
+// core is CoreFiles' answer.
+func Split(src []byte, module string, core map[string]string) (map[string][]byte, error) {
+	out, err := split(src, module, core, false, nil)
 	if err == nil {
 		return out, nil
 	}
-	whole, werr := split(src, module, true, nil)
+	whole, werr := split(src, module, core, true, nil)
 	if werr != nil {
 		return nil, werr
 	}
@@ -87,16 +89,16 @@ func Split(src []byte, module string) (map[string][]byte, error) {
 
 // Library lays out src, compiled as a library, for other Go code to import: the generated packages under internal/ and, over
 // them, packages with each public class and method in plain Go types.
-func Library(src []byte, module string) (map[string][]byte, error) {
+func Library(src []byte, module string, core map[string]string) (map[string][]byte, error) {
 	a, err := readAPI(src)
 	if err != nil {
 		return nil, err
 	}
-	return split(src, module, false, a)
+	return split(src, module, core, false, a)
 }
 
-func split(src []byte, module string, single bool, a *api) (map[string][]byte, error) {
-	s := &splitter{api: a, src: src, module: module, fset: token.NewFileSet(), of: map[types.Object]*decl{}, merged: map[string]string{}, from: map[string]string{},
+func split(src []byte, module string, core map[string]string, single bool, a *api) (map[string][]byte, error) {
+	s := &splitter{api: a, src: src, core: core, module: module, fset: token.NewFileSet(), of: map[types.Object]*decl{}, merged: map[string]string{}, from: map[string]string{},
 		names: map[types.Object]string{}, member: map[string]string{}, locals: map[string]bool{}, idents: map[string]string{}, uses: map[*ast.Ident]bool{}, meth: map[types.Object]method{}}
 	f, err := parser.ParseFile(s.fset, "main.go", src, parser.ParseComments|parser.SkipObjectResolution)
 	if err != nil {
@@ -110,13 +112,14 @@ func split(src []byte, module string, single bool, a *api) (map[string][]byte, e
 	}
 	s.check()
 	s.collect()
+	s.own()
+	s.coreFiles()
 	if single {
 		for _, d := range s.decls {
 			d.unit = mainUnit
 		}
 		return s.write()
 	}
-	s.own()
 	err = s.assign()
 	if err != nil {
 		return nil, err
@@ -362,11 +365,14 @@ func prefixes(n string) []string {
 	return append(out, n)
 }
 
+// classPrefixes stand before a class's name in the names of what the compiler writes for it.
+var classPrefixes = []string{"rbSet_", "rbSend_", "super_", "New"}
+
 func (s *splitter) ownerOf(n string) string {
 	if c := s.classIn(n); c != "" {
 		return c
 	}
-	for _, p := range []string{"rbSet_", "rbSend_", "super_", "New"} {
+	for _, p := range classPrefixes {
 		if rest, ok := strings.CutPrefix(n, p); ok {
 			return s.classIn(rest)
 		}

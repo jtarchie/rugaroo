@@ -123,3 +123,41 @@ func goSignatures(t *testing.T, file string) []string {
 	}
 	return signatureRE.FindAllString(string(src), -1)
 }
+
+// TestPackagesCoreFiles: a core class's type and what the compiler writes for it are in the file named for its prelude file,
+// and a prelude/go file's Go file holds only its own helpers (#301).
+func TestPackagesCoreFiles(t *testing.T) {
+	want := map[string]string{
+		"type String string": "string.go", "type Integer int": "integer.go", "type Array[": "array.go", "type Hash[": "hash.go",
+		"type Object struct": "object.go", "type Exception struct": "exception.go", "type KeyError struct": "exception.go",
+		"func NewErrno_ENOENT(": "exception.go", "func (*Array[E]) rbFrom(": "go_array.go",
+	}
+	for name, c := range map[string]struct {
+		src  string
+		yaml bool
+	}{
+		"core": {"h = {\"a\" => [1, 2]}\nputs h[\"a\"]&.size\nputs h.fetch(\"b\")\n", false},
+		"yaml": {"require \"yaml\"\nh = {\"a\" => [1, 2]}\nputs h.to_yaml\nputs h.fetch(\"b\")\n", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			code, _, err := Compile(t.Context(), "main.rb", []byte(c.src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			files, err := Packages(code, "gen")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for decl, file := range want {
+				for f, text := range files {
+					if in := strings.Contains(string(text), "\n"+decl); in != (f == "internal/rt/"+file) {
+						t.Errorf("%q in %s: %v; it belongs in %s alone", decl, f, in, file)
+					}
+				}
+			}
+			if _, ok := files["internal/rt/go_yaml.go"]; ok != c.yaml {
+				t.Errorf("go_yaml.go written: %v, want %v", ok, c.yaml)
+			}
+		})
+	}
+}
