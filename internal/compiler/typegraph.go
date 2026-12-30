@@ -1548,6 +1548,11 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 	if t, ok := g.userCoerce(m, n, rc, args); ok {
 		return t
 	}
+	if len(args) == 1 && args[0] != nil && n.Block == nil && mixableOp(rc, n.Name) && complete(rc) && complete(args[0]) && !holdsUnknown(rc) && !holdsUnknown(args[0]) {
+		if t, ok := g.c.mixedContainer(rc, args[0], n.Name, g.c.pruneGems && g.c.gemFile(m.File)); ok {
+			return t
+		}
+	}
 	if untyped, ok := numAnyOp(e.M, rc.C); ok && untyped && n.Block == nil && slices.ContainsFunc(args, func(t Type) bool { return isAny(t) && !isUnknown(t) }) {
 		return TAny{}
 	}

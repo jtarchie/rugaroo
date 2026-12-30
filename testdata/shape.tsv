@@ -148,4 +148,4 @@ example	lines	dyn_calls	every_name
 146_sidekiq	189267	1040	1
 147_roda_web	226427	676	2
 148_hash_family	7673	0	0
-149_faraday	198278	850	2
+149_faraday	200848	879	2

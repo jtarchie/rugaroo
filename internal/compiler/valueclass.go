@@ -110,6 +110,88 @@ func (c *Compiler) collectValueClass(ctx context.Context, f *File, n *parser.Con
 	c.collectValueClassAs(ctx, f, n, call, kind, scope, false)
 }
 
+// valueClassAt is valueClass, or `Base.new(:a, :b)` where Base is a class over Struct with no members of its own (`class Base < Struct`): MRI
+// makes the struct class a subclass of Base (decision 624).
+func (c *Compiler) valueClassAt(f *File, n parser.Node, scope []*Class) (*parser.CallNode, valueKind) {
+	if call, kind := valueClass(n); call != nil {
+		return call, kind
+	}
+	call, ok := n.(*parser.CallNode)
+	if !ok || call.Name != "new" || f.isPrelude() || len(callArgs(call)) == 0 {
+		return nil, valueStruct
+	}
+	for _, a := range callArgs(call) { // cheap, and first: most `X.new(...)` are no struct class
+		switch a.(type) {
+		case *parser.SymbolNode, *parser.StringNode, *parser.KeywordHashNode:
+		default:
+			return nil, valueStruct
+		}
+	}
+	if len(c.structBases(f, call, scope)) == 0 {
+		return nil, valueStruct
+	}
+	return call, valueStruct
+}
+
+// structBases is call's receiver and its superclasses below Struct, nearest first, when they lead to Struct and none has members; nil otherwise.
+func (c *Compiler) structBases(f *File, call *parser.CallNode, scope []*Class) []*Class {
+	switch call.Receiver.(type) {
+	case *parser.ConstantReadNode, *parser.ConstantPathNode:
+	default:
+		return nil
+	}
+	cls, _ := c.lookupConst(f, call.Receiver, scope)
+	var out []*Class
+	for cls != nil && cls.value == nil && !cls.IsModule && !slices.Contains(out, cls) {
+		if cls.RubyName == "Struct" {
+			return out
+		}
+		r := cls.superRef
+		if r == nil {
+			return nil
+		}
+		out = append(out, cls)
+		cls, _ = c.lookupConst(r.file, r.node, r.scope)
+	}
+	return nil
+}
+
+// addBaseDefs gives cls its own copy of the instance methods bases define. MRI looks a struct's method up on it, then on Base, then on Struct, while the
+// members' helpers rugaroo generates sit on cls itself, below Base: without the copy they would win over Base's, and Base's super would find nothing.
+func (c *Compiler) addBaseDefs(cls *Class, bases []*Class) {
+	from := map[string]*Class{}
+	var defs []*Method
+	for _, b := range bases {
+		for _, m := range b.MethodList {
+			if m.Node == nil || m.Kind != kindDef {
+				continue
+			}
+			if o := from[m.Name]; o != nil && o != b {
+				c.errorAt(m.srcPos, "%s and %s, both under a struct class of %s, define %s; only one may (decision 624)", b.RubyName, o.RubyName, cls.RubyName, m.Name)
+			}
+			from[m.Name] = b
+			defs = append(defs, m)
+		}
+	}
+	for _, m := range defs {
+		c.addMethod(m.File, cls, m.Node, m.Private, m.Scope)
+	}
+}
+
+// keepOverridden keeps each method of gen that cls has another def of now under a hidden private name, where that def's super finds it.
+func keepOverridden(cls *Class, gen []*Method, tag string) {
+	for _, g := range gen {
+		m := cls.Methods[g.Name]
+		if m == nil || m == g || g.Kind != kindDef { // nil: the block undef'd it
+			continue
+		}
+		m.structDef = g
+		g.Name, g.GoName, g.Private = "__"+tag+"_"+g.Name, g.GoName+"_"+tag, true
+		cls.Methods[g.Name] = g
+		cls.MethodList = append(cls.MethodList, g)
+	}
+}
+
 // structNameArg refuses Struct.new's leading String, MRI's class name under Struct, where Data takes a String member.
 func (c *Compiler) structNameArg(f *File, a parser.Node, kind valueKind, first bool) {
 	if s, str := a.(*parser.StringNode); str && kind == valueStruct && first {
@@ -166,9 +248,15 @@ func (c *Compiler) collectValueClassAs(ctx context.Context, f *File, n *parser.C
 	}
 	cls := declare(f, full, line, false)
 	cls.superRef = &constRef{node: &parser.ConstantReadNode{Name: kind.superName()}, file: f}
+	bases := c.structBases(f, call, scope)
+	if kind == valueStruct && len(bases) > 0 {
+		cls.superRef = &constRef{node: call.Receiver, scope: scope, file: f}
+	}
+	// ponytail: a base's own each (Faraday::Options' yields name and value) does not answer Enumerable's one-element each, so such a class has no Enumerable
+	baseEach := slices.ContainsFunc(bases, func(b *Class) bool { return b.Methods["each"] != nil })
 	cls.value = &valueSpec{members: members, kind: kind, kwInit: kwInit == "true"}
 	label := "internal error: generated " + kind.String() + " does not parse"
-	sf := c.synthFile(ctx, f, n, label, valueClassSource(kind, full, members, types, kwInit, inferred), synthOpt{Origin: f.synthOrigin(), Pad: line - 1, Pin: true, NoPath: true})
+	sf := c.synthFile(ctx, f, n, label, valueClassSource(kind, full, members, types, kwInit, inferred, blockKwInit(call), baseEach), synthOpt{Origin: f.synthOrigin(), Pad: line - 1, Pin: true, NoPath: true})
 	sf.valueGen = true
 	gen, ok := sf.Root.Statements.Body[0].(*parser.ClassNode)
 	if !ok {
@@ -180,22 +268,22 @@ func (c *Compiler) collectValueClassAs(ctx context.Context, f *File, n *parser.C
 		// a writer no call types is untyped silently, as attr_writer's (decision 179)
 		m.attrWriter = inferred && strings.HasSuffix(m.Name, "=") && slices.Contains(members, strings.TrimSuffix(m.Name, "="))
 	}
+	if len(bases) > 0 {
+		gen := slices.Clone(cls.MethodList)
+		c.addBaseDefs(cls, bases)
+		keepOverridden(cls, gen, "struct")
+	}
 	if bn, ok := call.Block.(*parser.BlockNode); ok && bn.Body != nil {
 		gen := slices.Clone(cls.MethodList)
 		c.collectBody(ctx, f, cls, bn.Body, scope, false)
 		// MRI defines the accessors on the new class but the rest on
 		// Struct/Data, so a block def overrides those and super reaches
 		// them: keep each one under a hidden private name.
-		for _, g := range gen {
-			m := cls.Methods[g.Name]
-			if m == nil || m == g || g.Kind != kindDef { // nil: the block undef'd it
-				continue
-			}
-			m.structDef = g
-			g.Name, g.GoName, g.Private = "__struct_"+g.Name, g.GoName+"_struct", true
-			cls.Methods[g.Name] = g
-			cls.MethodList = append(cls.MethodList, g)
+		tag := "struct"
+		if len(bases) > 0 {
+			tag = "base"
 		}
+		keepOverridden(cls, gen, tag)
 	}
 }
 
@@ -239,14 +327,19 @@ func (c *Compiler) memberTypes(f *File, n *parser.ConstantWriteNode, call *parse
 	return tup.Elems, true
 }
 
+// namesEach reports a member named as a method Enumerable calls on self.
+func namesEach(members []string) bool {
+	return slices.Contains(members, "each") || slices.Contains(members, "to_a")
+}
+
 // valueClassSource is the Ruby for a Struct's or Data's generated members.
-func valueClassSource(kind valueKind, full string, members []string, types []rbs.Type, kwInit string, inferred bool) string {
+func valueClassSource(kind valueKind, full string, members []string, types []rbs.Type, kwInit string, inferred, ownKwInit, ownEach bool) string {
 	var b strings.Builder
 	b.WriteString("class GeneratedValueClass\n")
 	if kind == valueStruct {
 		// MRI's Struct includes Enumerable over its values. Here each struct class does: through the Struct base, the
 		// generated to_h's Symbol keys would fail the override check against Enumerable#to_h.
-		if !slices.Contains(members, "each") && !slices.Contains(members, "to_a") { // Enumerable calls both on self, so a member of either name has no Enumerable (ponytail: MRI's would call the accessor)
+		if !ownEach && !namesEach(members) { // Enumerable calls both on self, so a member of either name has no Enumerable (ponytail: MRI's would call the accessor)
 			b.WriteString("  include Enumerable #[untyped]\n")
 		}
 		fmt.Fprintf(&b, "  #: () -> bool?\n  def self.keyword_init? = %s\n", kwInit)
@@ -319,11 +412,8 @@ func valueClassSource(kind valueKind, full string, members []string, types []rbs
 	if len(eqs) == 0 {
 		eqs = []string{"true"}
 	}
-	loops := false // some member could lead back to the struct (a scalar-only struct cannot, and keeps the plain code)
-	for i := range members {
-		loops = loops || kind == valueStruct && !scalarMember(types[i])
-	}
-	if loops { // a Struct can hold itself (x[:a] = x), so ==, eql? and hash stop at a pair or object already in progress, as MRI's
+	loops := kind == valueStruct && slices.ContainsFunc(types, func(t rbs.Type) bool { return !scalarMember(t) }) // some member could lead back to the struct (a scalar-only struct cannot, and keeps the plain code)
+	if loops {                                                                                                    // a Struct can hold itself (x[:a] = x), so ==, eql? and hash stop at a pair or object already in progress, as MRI's
 		fmt.Fprintf(&b, "  #: (untyped) -> bool\n  def ==(__other)\n    return false unless __other.is_a?(::%s)\n    return false unless __other.class.equal?(self.class)\n    %s\n  end\n", full, strings.Join(eqs, " && "))
 		fmt.Fprintf(&b, "  #: (untyped) -> bool\n  def eql?(__other)\n    return false unless __other.is_a?(::%s)\n    return false unless __other.class.equal?(self.class)\n    return true if ::Struct.__rec_enter(1, self, __other)\n    begin\n      __to_h.eql?(__other.__to_h)\n    ensure\n      ::Struct.__rec_leave\n    end\n  end\n", full)
 		pub("hash", "  #: () -> Integer\n  def hash = ::Struct.__hash_rec(self) { __to_h.hash }\n")
@@ -386,13 +476,47 @@ func valueClassSource(kind valueKind, full string, members []string, types []rbs
 	} else {
 		pub("deconstruct", fmt.Sprintf("  #: () -> Array[untyped]\n  def deconstruct = [%s]\n", strings.Join(reads, ", ")))
 		// `with(k: v)` compiles to this: a copy of the receiver's class
-		fmt.Fprintf(&b, "  #: (%s) -> ::%s\n  def __with(%s) = self.class.new(%s)\n", strings.Join(sigs, ", "), full, strings.Join(vars, ", "), strings.Join(vars, ", "))
+		fmt.Fprintf(&b, "  #: (%s) -> ::%s\n  def __with(%s) = self.class.new(%s)\n", strings.Join(sigs, ", "), full, strings.Join(vars, ", "), newArgs(members, vars, ownKwInit))
 	}
 	// to_h { |name, value| } is the class's own twin, found before Enumerable's one-argument __to_h_block (decision 547); after the generated lines above, so they keep their numbers
 	b.WriteString("  # @dynamic\n  #: () { (Symbol, untyped) -> untyped } -> Hash[untyped, untyped]\n  def __to_h_block\n    out = {} #: Hash[untyped, untyped]\n    __to_h.each do |__k, __x|\n      __r = yield(__k, __x)\n      __pair = Array.try_convert(__r)\n      raise TypeError, \"wrong element type #{__r.nil? || __r == true || __r == false ? __r.inspect : __r.class} (expected array)\" if __pair.nil?\n      raise ArgumentError, \"element has wrong array length (expected 2, was #{__pair.size})\" unless __pair.size == 2\n\n      out[__pair[0]] = __pair[1]\n    end\n    out\n  end\n")
-	b.WriteString(kwHelpersSource(kind, full, members, types, inferred)) // last, so the generated lines above keep their numbers
+	b.WriteString(kwHelpersSource(kind, full, members, types, inferred, ownKwInit)) // last, so the generated lines above keep their numbers
 	b.WriteString("end\n")
 	return b.String()
+}
+
+// blockKwInit is whether a Struct.new/Data.define block has its own initialize that takes keywords.
+func blockKwInit(call *parser.CallNode) bool {
+	bn, ok := call.Block.(*parser.BlockNode)
+	if !ok {
+		return false
+	}
+	st, ok := bn.Body.(*parser.StatementsNode)
+	if !ok {
+		return false
+	}
+	for _, s := range st.Body {
+		if d, ok := s.(*parser.DefNode); ok && d.Name == "initialize" && d.Receiver == nil {
+			return defTakesKeywords(d)
+		}
+	}
+	return false
+}
+
+func defTakesKeywords(d *parser.DefNode) bool {
+	return d != nil && d.Parameters != nil && len(d.Parameters.Keywords) > 0
+}
+
+// newArgs is the generated code's arguments to new for every member: `v0, v1`, or `a: v0, b: v1` for a class whose own initialize takes keywords.
+func newArgs(members, vars []string, kw bool) string {
+	if !kw {
+		return strings.Join(vars, ", ")
+	}
+	out := make([]string, len(members))
+	for i, m := range members {
+		out[i] = m + ": " + vars[i]
+	}
+	return strings.Join(out, ", ")
 }
 
 func nilableRBS(t rbs.Type) bool {
@@ -482,7 +606,7 @@ func scalarMember(t rbs.Type) bool {
 // kwHelpersSource is the keyword twins of the generated initialize (decision 549): `super(**kw)` and `X.new(**h)`
 // reach them, since the positional initialize cannot take keywords. They check as MRI's initialize does: a Data
 // reports missing members before unknown keys, a Struct only unknown ones, with its own wording.
-func kwHelpersSource(kind valueKind, full string, members []string, types []rbs.Type, inferred bool) string {
+func kwHelpersSource(kind valueKind, full string, members []string, types []rbs.Type, inferred, ownKwInit bool) string {
 	var b strings.Builder
 	syms := make([]string, len(members))
 	reads := make([]string, len(members))
@@ -512,7 +636,7 @@ func kwHelpersSource(kind valueKind, full string, members []string, types []rbs.
 	for i := range members {
 		fmt.Fprintf(&b, "    %s = %s%s\n", vars[i], reads[i], kwCast(types[i], inferred))
 	}
-	fmt.Fprintf(&b, "    new(%s)\n  end\n", strings.Join(vars, ", "))
+	fmt.Fprintf(&b, "    new(%s)\n  end\n", newArgs(members, vars, ownKwInit))
 	return b.String()
 }
 

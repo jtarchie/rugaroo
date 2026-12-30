@@ -455,6 +455,7 @@ func (f *fctx) dynEnumBlock(n parser.Node, recv expr, name string, args []parser
 		branch(&ast.StarExpr{X: ast.NewIdent("ENVClass")}, expr{x: methodCall(methodCall(goExpr(r), "ToH"), "_ToAny"), typ: hashT})
 	}
 	seenOwner := map[*Class]bool{}
+	var owners []*Class
 	for _, m := range f.c.gemMethodsNamed(name) {
 		// a gem class with its own method of the name (rubocop's Config#transform_values, a forwarder to its Hash) is
 		// neither a Hash nor a list of elements: its method (decision 444)
@@ -463,6 +464,10 @@ func (f *fctx) dynEnumBlock(n parser.Node, recv expr, name string, args []parser
 			continue
 		}
 		seenOwner[o] = true
+		owners = append(owners, o)
+	}
+	slices.SortStableFunc(owners, func(a, b *Class) int { return len(b.allAncestors()) - len(a.allAncestors()) }) // a subclass before the class it is one of
+	for _, o := range owners {
 		t := TClass{C: o}
 		branch(f.c.goTypeX(t), expr{x: goExpr(r), typ: t})
 	}

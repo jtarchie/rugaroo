@@ -54,7 +54,7 @@ func (c *Compiler) scanAnon(ctx context.Context, f *File, n parser.Node, scope [
 		c.inBlockScan++
 		defer func() { c.inBlockScan-- }()
 	case *parser.CallNode:
-		if call, kind := valueClass(n); call != nil && len(callArgs(call)) > 0 && c.anonClasses[call] == nil {
+		if call, kind := c.valueClassAt(f, n, scope); call != nil && len(callArgs(call)) > 0 && c.anonClasses[call] == nil {
 			name := c.anonName(f, call)
 			// `Struct.new(:a)` anywhere but a constant assignment: a hidden value class per literal, as Class.new's
 			c.anonDepth++

@@ -846,6 +846,29 @@ func rbAsOrZero[T any](a any) T {
 	return z
 }
 
+// rbFits reports that a is a T, or converts to one without losing anything.
+func rbFits[T any](a any) bool {
+	if _, ok := a.(T); ok {
+		return true
+	}
+	if _, ok := rbUnbox(a).(T); ok {
+		return true
+	}
+	var zero T
+	if _, isInt := a.(Integer); isInt {
+		if _, isFloat := any(zero).(Float); isFloat {
+			return false // rbConv would make 2 of it 2.0
+		}
+	}
+	if _, ok := rbConv[T](a); ok {
+		return true
+	}
+	if a == nil {
+		return any(zero) == nil
+	}
+	return rbTryBox(&zero, a)
+}
+
 // rbAsSlow converts as rbConv does (nil for untyped, other Array/Hash
 // instantiations, an Array into a tuple), else raises.
 func rbAsSlow[T any](a any, want string) T {

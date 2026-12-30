@@ -317,3 +317,32 @@ module ValueTests
     end
   end
 end
+
+module ValueTests
+  # A Data whose own initialize takes keywords: new, `with` and a constant built in its reopened body go through it (decision 624).
+  ValuePaint = Data.define(:name, :coats, :tints) do
+    def initialize(name:, coats: 2, tints: ValuePaint::BASE)
+      raise ArgumentError, "no coats" if coats.to_i.zero?
+
+      tints |= [:gloss] if coats > 2
+      super
+    end
+
+    def thick? = coats > 2
+  end
+
+  class ValuePaint
+    BASE = %i[white grey].freeze
+    WALL = new(name: "wall")
+    DOOR = WALL.with(name: "door", coats: 3)
+  end
+
+  class DataKeywordInitializeTest < Minitest::Test
+    def test_paint
+      assert_equal [false, true], [ValuePaint::WALL.thick?, ValuePaint::DOOR.thick?]
+      assert_equal [%i[white grey], %i[white grey gloss]], [ValuePaint::WALL.tints, ValuePaint::DOOR.tints]
+      assert_equal ["wall", 2, "door", 3], [ValuePaint::WALL.name, ValuePaint::WALL.coats, ValuePaint::DOOR.name, ValuePaint::DOOR.coats]
+      assert_equal "no coats", assert_raises(ArgumentError) { ValuePaint.new(name: "x", coats: 0) }.message
+    end
+  end
+end

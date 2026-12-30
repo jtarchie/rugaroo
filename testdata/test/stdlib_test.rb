@@ -3000,3 +3000,15 @@ module StdlibTests
   end
 
 end
+
+module StdlibTests
+  # The machine a program reports (easypost's User-Agent; decision 624).
+  class GemPlatformTest < Minitest::Test
+    def test_local
+      l = Gem::Platform.local
+      assert_equal [l.cpu, l.os, l.version].compact.join("-"), l.to_s
+      assert_equal RUBY_PLATFORM[/\A[^-]+/], l.cpu
+      assert_equal 0, RUBY_PATCHLEVEL
+    end
+  end
+end

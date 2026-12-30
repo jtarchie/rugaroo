@@ -76,7 +76,7 @@ func (c *Compiler) collectBodyConst(ctx context.Context, f *File, n *parser.Cons
 		cp.Value = arm[len(arm)-1]
 		n = &cp
 	}
-	if call, kind := valueClass(n.Value); call != nil {
+	if call, kind := c.valueClassAt(f, n.Value, scope); call != nil {
 		c.collectValueClass(ctx, f, n, call, kind, scope)
 		return
 	}

@@ -246,6 +246,15 @@ func rbIsInstanceOf(k, v any) bool {
 	return d.descAll || d.descID >= 0 && rbKindOf(v, d.descID)
 }
 
+// rbRescueModule is k, what a rescue clause computed to match with: MRI takes only a class or module there.
+func rbRescueModule(k any) any {
+	k = rbUnbox(k)
+	if _, ok := k.(ModuleI); !ok {
+		panic(NewTypeError(Ref(String("class or module required for rescue clause"))))
+	}
+	return k
+}
+
 // rbDescendants is a class object's generated descendant list, in definition order.
 func rbDescendants(k any) []any {
 	return rbDescOf(k).descDescendants

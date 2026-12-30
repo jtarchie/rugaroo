@@ -719,7 +719,7 @@ func (f *fctx) coerceToOptX(n parser.Node, e expr, to TOpt) ast.Expr {
 // that does not fit. The parameter becomes the untyped container and the final pass runs again (decision 444).
 func (f *fctx) noteWidenPending(n parser.Node, a expr, p Param) {
 	c := f.c
-	if c.round || c.infer == nil || c.inDryRun || f.discover || f.probeDepth > 0 {
+	if c.round || c.infer == nil || c.inDryRun || f.discover || f.probeDepth > 0 || c.typesFixed {
 		return
 	}
 	if f.adapter { // the slot's untyped elements, written after the bodies: no call of the program's

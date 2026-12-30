@@ -341,6 +341,13 @@ func (f *fctx) genRescueClause(rc *parser.RescueNode, t tail) {
 			classes = append(classes, f.c.classes["Exception"])
 			continue
 		}
+		if cls == nil && !isConstNode(ex) { // `rescue @errmatch => e`: any Module's ===, asked at run time (decision 624)
+			matcher := expr{x: goCall("rbRescueModule", "", f.coerceX(ex, f.genExpr(ex, nil), TAny{})), typ: TAny{}}
+			raised := []parser.Node{&exprNode{Node: ex, e: expr{x: leaf("any(r_)"), typ: TAny{}}}}
+			conds = append(conds, callOf(ast.NewIdent("rbTruthy"), f.genDynCall(ex, matcher, "===", raised).x))
+			classes = append(classes, f.c.classes["Exception"])
+			continue
+		}
 		if cls == nil {
 			f.errorf(ex, "rescue needs exception class names")
 		}

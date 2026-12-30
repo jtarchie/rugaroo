@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"sort"
@@ -113,6 +114,11 @@ func parseFile(ctx context.Context, p *parser.Parser, name string, src []byte, o
 	for _, e := range res.Errors {
 		return nil, fmt.Errorf("%s:%d: syntax error: %s", name, f.line(e.Location.StartOffset), e.Message)
 	}
+	if origin == originSource && bytes.Contains(src, []byte("Module.new")) {
+		if out := lowerBlankModules(f); out != nil {
+			return parseFile(ctx, p, name, out, origin)
+		}
+	}
 	if nb := fillAnonForwards(f.Root); nb != nil {
 		return nil, fmt.Errorf("%s:%d: unsupported syntax: a `&nil` parameter (Ruby 4.1)", name, f.line(nb.GetLocation().StartOffset))
 	}
@@ -126,6 +132,7 @@ func parseFile(ctx context.Context, p *parser.Parser, name string, src []byte, o
 		f.unsetMainIvars = lowerMainIvars(f.Root)
 		f.lastLinePrints = lowerLastLine(f.Root)
 		lowerProcParams(f.Root)
+		lowerProcKeywords(f.Root)
 	}
 	f.indexComments(res.Comments)
 	if origin != originPrelude {
