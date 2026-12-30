@@ -32,6 +32,7 @@ type apiClass struct {
 	apiName
 	Super   string      `json:"super"`
 	Module  bool        `json:"module"`
+	Value   bool        `json:"value"`
 	New     *apiMethod  `json:"new"`
 	Methods []apiMethod `json:"methods"`
 }
@@ -395,6 +396,10 @@ func (f *facade) call(d *decl, m apiMethod, c *apiClass, unit string, o *outFile
 	fd := d.node.(*ast.FuncDecl)
 	params := fd.Type.Params.List
 	self := "x.ruby"
+	arg := self
+	if c != nil && c.Value {
+		arg = "*" + self
+	}
 	switch {
 	case fd.Recv != nil && c != nil:
 		call = self + "." + f.member(fd.Name.Name)
@@ -411,7 +416,7 @@ func (f *facade) call(d *decl, m apiMethod, c *apiClass, unit string, o *outFile
 	var args []string
 	for i, p := range params {
 		if len(p.Names) > 0 && p.Names[0].Name == "self" && i == 0 {
-			args = append(args, cond(c != nil, self, m.recv))
+			args = append(args, cond(c != nil, arg, m.recv))
 			continue
 		}
 		t, ok := f.goType(p.Type, unit, o)
@@ -519,10 +524,13 @@ func kind(e ast.Expr) (string, []ast.Expr) {
 
 var plain = map[string]string{"Integer": "int", "Float": "float64", "String": "string", "Symbol": "string", "Boolean": "bool", "any": "any"}
 
-// classOf is the class a type names, by pointer (*Foo) or by interface (FooI).
+// classOf is the class a type names: by pointer (*Foo), by interface (FooI), or, a value class, as itself (Foo).
 func (f *facade) classOf(k string) *apiClass {
+	if c := f.class[k]; c != nil && c.Value {
+		return c
+	}
 	if n, ok := strings.CutPrefix(k, "*"); ok {
-		if c := f.class[n]; c != nil && !c.Module {
+		if c := f.class[n]; c != nil && !c.Module && !c.Value {
 			return c // a constructor's result, for a class with subclasses
 		}
 		return nil
@@ -535,12 +543,30 @@ func (f *facade) classOf(k string) *apiClass {
 	return nil
 }
 
-// optional is the class of a FooI? (*FooI), nil in Go as a nil *Foo.
-func (f *facade) optional(k string) *apiClass {
+// optional is the class of a FooI? (*FooI) or a value class's Foo? (rbOpt[Foo]), nil in Go as a nil *Foo.
+func (f *facade) optional(k string, args []ast.Expr) *apiClass {
+	if k == "rbOpt" {
+		return f.valueClass(args[0])
+	}
 	if n, ok := strings.CutPrefix(k, "*"); ok && strings.HasSuffix(n, "I") {
 		return f.classOf(n)
 	}
 	return nil
+}
+
+// valueClass is the value class (decision 441) e names, nil for any other type.
+func (f *facade) valueClass(e ast.Expr) *apiClass {
+	k, _ := kind(e)
+	if c := f.class[k]; c != nil && c.Value {
+		return c
+	}
+	return nil
+}
+
+// isObject reports whether e is a class of the library or its T?: a pointer to the class's wrapper in Go.
+func (f *facade) isObject(e ast.Expr) bool {
+	k, args := kind(e)
+	return f.classOf(k) != nil || f.optional(k, args) != nil
 }
 
 // goType is the plain Go type for a generated one.
@@ -550,6 +576,9 @@ func (f *facade) goType(e ast.Expr, unit string, o *outFile) (string, bool) {
 		return t, true
 	}
 	if c := f.classOf(k); c != nil {
+		return "*" + f.publicIn(c, unit, o), true
+	}
+	if c := f.optional(k, args); c != nil {
 		return "*" + f.publicIn(c, unit, o), true
 	}
 	ts := make([]string, len(args))
@@ -564,7 +593,7 @@ func (f *facade) goType(e ast.Expr, unit string, o *outFile) (string, bool) {
 	case "*Array":
 		return "[]" + ts[0], true
 	case "*Hash":
-		if ts[0] != "string" && ts[0] != "int" && ts[0] != "float64" {
+		if ts[0] != "string" && ts[0] != "int" && ts[0] != "float64" && !f.isObject(args[0]) {
 			return "", false
 		}
 		return "map[" + ts[0] + "]" + ts[1], true
@@ -592,9 +621,6 @@ func (f *facade) goType(e ast.Expr, unit string, o *outFile) (string, bool) {
 			r = " " + t
 		}
 		return "func(" + strings.Join(ps, ", ") + ")" + r, true
-	}
-	if c := f.optional(k); c != nil {
-		return "*" + f.publicIn(c, unit, o), true
 	}
 	if s, ok := e.(*ast.StarExpr); ok && plain[strings.TrimPrefix(k, "*")] != "" {
 		t, ok := f.goType(s.X, unit, o)
@@ -628,7 +654,13 @@ func (f *facade) toGo(e ast.Expr, x, unit string, o *outFile) string {
 		return t + "(" + x + ")"
 	}
 	if c := f.classOf(k); c != nil {
+		if c.Value {
+			x = f.rt("rbLibNew", o) + "(" + x + ")"
+		}
 		return f.publicIn(c, unit, o) + "FromRuby(" + x + ")"
+	}
+	if c := f.optional(k, args); c != nil {
+		return f.publicIn(c, unit, o) + "FromRuby(" + f.rt(cond(c.Value, "rbLibOptObj", "rbLibDeref"), o) + "(" + x + "))"
 	}
 	switch k {
 	case "*Array":
@@ -651,9 +683,6 @@ func (f *facade) toGo(e ast.Expr, x, unit string, o *outFile) string {
 	case "func":
 		return f.function(e.(*ast.FuncType), x, unit, o, true)
 	}
-	if c := f.optional(k); c != nil {
-		return f.publicIn(c, unit, o) + "FromRuby(" + f.rt("rbLibDeref", o) + "(" + x + "))"
-	}
 	return f.rt("rbLibPtr", o) + "(" + x + ", " + f.lambda(e.(*ast.StarExpr).X, unit, o, true) + ")"
 }
 
@@ -666,21 +695,21 @@ func (f *facade) toRuby(e ast.Expr, x, unit string, o *outFile) string {
 	if plain[k] != "" {
 		return f.rt(k, o) + "(" + x + ")"
 	}
-	if f.classOf(k) != nil {
-		return x + ".Ruby()"
+	if c := f.classOf(k); c != nil {
+		return cond(c.Value, "*", "") + x + ".Ruby()" // nil has no value to copy: NoMethodError, as from the first call on a nil object
+	}
+	if c := f.optional(k, args); c != nil {
+		return f.rt(cond(c.Value, "rbLibObjOpt", "rbLibRef"), o) + "(" + x + ".Ruby())"
 	}
 	switch k {
 	case "*Array":
 		return f.rt("rbLibArray", o) + "(" + x + ", " + f.lambda(args[0], unit, o, false) + ")"
 	case "*Hash":
-		return f.rt("rbLibHash", o) + "(" + x + ", " + f.lambda(args[0], unit, o, false) + ", " + f.lambda(args[1], unit, o, false) + ")"
+		return f.rt(cond(f.isObject(args[0]), "rbLibObjHash", "rbLibHash"), o) + "(" + x + ", " + f.lambda(args[0], unit, o, false) + ", " + f.lambda(args[1], unit, o, false) + ")"
 	case "rbOpt":
 		return f.rt("rbLibSome", o) + "(" + x + ", " + f.lambda(args[0], unit, o, false) + ")"
 	case "func":
 		return f.function(e.(*ast.FuncType), x, unit, o, false)
-	}
-	if f.optional(k) != nil {
-		return f.rt("rbLibRef", o) + "(" + x + ".Ruby())"
 	}
 	return f.rt("rbLibPtr", o) + "(" + x + ", " + f.lambda(e.(*ast.StarExpr).X, unit, o, false) + ")"
 }
