@@ -593,7 +593,7 @@ func (f *fctx) keywordArg(n parser.Node, m *Method, p Param, env map[string]Type
 	}
 	if a := kw.named[p.Name]; a != nil {
 		kw.used[p.Name] = true
-		v := f.genExpr(a.Value, f.pendingWant(p, closed(p.Type, env)))
+		v := f.argFor(a.Value, p, func() expr { return f.genExpr(a.Value, f.pendingWant(p, closed(p.Type, env))) })
 		f.noteUse(p, a.Value, v.typ)
 		unify(p.Type, v.typ, env)
 		return f.coerceArg(a.Value, v, p, env), true
@@ -802,7 +802,7 @@ func (f *fctx) genRestArgs(n parser.Node, m *Method, p Param, env map[string]Typ
 				continue
 			}
 			mark := f.buf.Len()
-			a = f.genOperand(an, f.pendingWant(p, closed(p.Type, env)))
+			a = f.argFor(an, p, func() expr { return f.genOperand(an, f.pendingWant(p, closed(p.Type, env))) })
 			f.pinBeforeX(mark, codes)
 		}
 		f.noteUse(p, an, a.typ)
@@ -1448,7 +1448,7 @@ func (f *fctx) argAt(n parser.Node, p Param, env map[string]Type, args []parser.
 		f.errorf(an, "splat into a non-rest parameter is not supported")
 	}
 	mark := f.buf.Len()
-	a := f.genOperand(an, f.pendingWant(p, closed(p.Type, env)))
+	a := f.argFor(an, p, func() expr { return f.genOperand(an, f.pendingWant(p, closed(p.Type, env))) })
 	f.pinBeforeX(mark, codes)
 	return an, a
 }

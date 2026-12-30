@@ -12,10 +12,3 @@ TestStripped/test/generic_class
 # What a .rbs sidecar gives a gem's or a shim's methods (a block's self, a parameter's type; decisions 404, 603).
 TestStripped/run/gem_web
 TestStripped/run/require_shims
-
-# Known failures: take the line out with the fix.
-# TypeError "no implicit conversion of Hash into Hash[Symbol, String]": one call passes a Hash of one value type and another a mixed
-# one (`f({ a: "x" })`, `f({ a: "x", b: 1 })`); the mixed argument is left out of the parameter's join (typegraph.go, flowParam).
-TestStripped/test/openssl test_certificate_checks
-TestStripped/test/openssl test_max_version
-TestStripped/test/pattern test_case_in

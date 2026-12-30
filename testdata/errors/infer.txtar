@@ -38,6 +38,16 @@ a = [1]
 add_nil(a)
 add_nil([2, nil])
 p a
+-- mixed_container_copy.rb --
+# `add` writes into the Hash a variable holds: widened for the mixed call, the parameter would get a copy of it (#309).
+# error: main.rb:7: Hash[Symbol, Integer] passed to add(x), typed Hash[Symbol, untyped] from its calls, would be a converted copy that add may change or keep
+def add(x)
+  x[:z] = "new"
+end
+h = { a: 1 }
+add(h)
+add({ a: "x", b: 2 })
+p h
 -- copy_to_swapping_param.rb --
 # error: main.rb:9: Array[Integer] passed to swap!(xs), typed Array[Integer?] from its calls, would be a converted copy that swap! may change or keep
 # decision 537 narrows xs only under --nil-check=runtime; the default keeps decision 526's error

@@ -104,11 +104,16 @@ func (c *Compiler) emitUnions(reached func(string) bool) {
 		u := c.unions[name]
 		exact := make([]ast.Expr, 0, len(u.Members))
 		var conv, tuples []string
+		seen := map[string]bool{}
 		for _, m := range u.Members {
 			g := "nil"
 			if !isNil(m) {
 				g = c.goType(m)
 			}
+			if seen[g] { // two members of one Go type (a Hash of untyped beside a Hash of a union): a second case is a Go error
+				continue
+			}
+			seen[g] = true
 			exact = append(exact, typeX(g))
 			switch m := m.(type) {
 			case TStrBuf: // code U: coerce refuses a union holding one, so this is a union no value reached

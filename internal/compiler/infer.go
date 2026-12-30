@@ -76,9 +76,14 @@ type inference struct {
 	// noOptStore: parameters whose container elements stay what callers pass under --nil-check=runtime (decision 537)
 	noOptStore      map[pendingKey]bool
 	optStoreRepairs int
-	graphUnions     bool                // the last graph solve typed a user parameter as a union
-	graphShapes     bool                // and gave a parameter a record shape (infer_record.go)
-	graphKeep       map[pendingKey]Type // and those a final pass widened (widenRedo), kept over the next solve
+	graphUnions     bool // the last graph solve typed a user parameter as a union
+	graphShapes     bool // and gave a parameter a record shape (infer_record.go)
+	// mixed: user parameters a call passes a container holding untyped that their type cannot hold (mixedRepair, decision 526)
+	mixed        map[pendingKey]bool
+	mixedRepairs int
+	mixable      []pendingKey        // the parameters the last solve would widen for them (mixedRetry)
+	unfit        []pendingKey        // and those whose literal argument did not compile as their type
+	graphKeep    map[pendingKey]Type // and those a final pass widened (widenRedo), kept over the next solve
 }
 
 // awaited is the type of a slot no call has typed: not known yet while a round may still type it, else untyped.

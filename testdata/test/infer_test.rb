@@ -1528,4 +1528,86 @@ module InferTests
       assert_equal true, @called
     end
   end
+
+  # One call passes a container of one element type, another a mixed one: the parameter holds both (#309).
+  class MixedContainerArgTest < Minitest::Test
+    class Box
+      def initialize(opts) = @opts = opts
+      def get(key) = @opts[key]
+      def set(key, value) = @opts[key] = value
+    end
+
+    class SubBox < Box
+      def initialize(opts) = super(opts)
+    end
+
+    def hash_pairs(h) = h.map { |k, v| "#{k}=#{v}" }.join(",")
+    def hash_a(h) = h[:a]
+    def hash_size(h) = h ? h.size : 0
+    def hash_nested(h) = h[:a][:b]
+    def hash_rows(rows) = rows.map { |r| "#{r[:n]}#{r.size}" }
+    def hash_opts(first, *rest, o: {}) = [first[:a], rest.size, o[:k]]
+    def hash_outer(h) = hash_a(h)
+    def hash_merged(params = {}) = { ca: "x" }.merge(params)
+
+    def hash_kind(x)
+      case x
+      when Integer then "int"
+      when Hash then hash_pairs(x)
+      else "other"
+      end
+    end
+
+    def test_hash
+      assert_equal "a=x", hash_pairs({ a: "x" })
+      assert_equal "a=x,b=1", hash_pairs({ a: "x", b: 1 })
+      assert_equal "a=1,k=v", hash_pairs({ a: 1, "k" => "v" })
+    end
+
+    def test_element
+      assert_equal 1, hash_a({ a: 1 })
+      assert_equal "s", hash_a({ a: "s", b: nil })
+      assert_equal 2, hash_outer({ a: 2 })
+      assert_equal "t", hash_outer({ a: "t", b: 1 })
+    end
+
+    def test_optional
+      assert_equal 0, hash_size(nil)
+      assert_equal 1, hash_size({ a: 1 })
+      assert_equal 2, hash_size({ a: 1, b: "x" })
+    end
+
+    def test_union
+      assert_equal "int", hash_kind(1)
+      assert_equal "a=1", hash_kind({ a: 1 })
+      assert_equal "a=x,b=2", hash_kind({ a: "x", b: 2 })
+      assert_equal "other", hash_kind(nil)
+    end
+
+    def test_nested
+      assert_equal 1, hash_nested({ a: { b: 1 } })
+      assert_equal "s", hash_nested({ a: { b: "s", c: 1 } })
+      assert_equal ["11"], hash_rows([{ n: 1 }])
+      assert_equal %w[q2 21], hash_rows([{ n: "q", m: 1 }, { n: 2 }])
+    end
+
+    def test_keyword_and_rest
+      assert_equal [1, 0, 1], hash_opts({ a: 1 }, o: { k: 1 })
+      assert_equal ["x", 0, "a"], hash_opts({ a: "x", b: 1 }, o: { k: "a", j: 2 })
+      assert_equal ["x", 2, nil], hash_opts({ a: "x", b: 1 }, { z: 1 }, { z: 1, y: "s" })
+    end
+
+    def test_merged
+      assert_equal({ ca: "x" }, hash_merged)
+      assert_equal({ ca: "x", v: false }, hash_merged({ v: false }))
+      assert_equal({ ca: "x", v: 1, w: "s" }, hash_merged({ v: 1, w: "s" }))
+    end
+
+    def test_kept
+      a = Box.new({ x: 1 })
+      b = SubBox.new({ x: 1, y: "s" })
+      b.set(:z, :q)
+      assert_equal [1, "s", :q], [a.get(:x), b.get(:y), b.get(:z)]
+    end
+  end
 end

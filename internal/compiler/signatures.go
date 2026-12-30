@@ -441,7 +441,13 @@ func (c *Compiler) paramSig(m *Method) (string, bool) {
 // Node#receiver under MethodDispatchNode's): then it infers its own value, and typeAbstracts widens the parent to it.
 func (c *Compiler) inheritsRet(m *Method) bool {
 	abstract := m.inherited != nil && m.inherited.advisoryRet && m.inherited.Node != nil && onlyRaises(m.inherited.Node) // a sidecar's untyped hint on a stub that only raises types no override
-	return m.inherited != nil && !m.retTentative && !abstract && (!c.gemFile(m.File) || !onlyLiteral(m.inherited.Node))
+	return m.inherited != nil && !m.retTentative && !abstract && !overridesInstance(m) && (!c.gemFile(m.File) || !onlyLiteral(m.inherited.Node))
+}
+
+// overridesInstance: m overrides a method of an extended module, whose `instance` is another class in each extender
+// (decision 404), so m infers its own return.
+func overridesInstance(m *Method) bool {
+	return m.inherited != nil && m.inherited.Owner != nil && m.inherited.Owner != m.Owner && slices.Contains(m.inherited.Owner.TypeParams, instanceTP)
 }
 
 // inferRet: a dry run joins the body's returns; provisional until ivar discovery finishes (discoverIvars clears it).
