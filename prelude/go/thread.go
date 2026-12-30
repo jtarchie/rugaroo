@@ -124,8 +124,18 @@ func rbThreadStart(t *Thread, run func() any) *Thread {
 	return t
 }
 
+// rbGrowStack takes a server goroutine's stack to 16 KB in one step, while it has few frames to move: each doubling deep in a
+// handler copies all of them. More room gained nothing, and an idle connection keeps it until a collection (decision 162).
+//
+//go:noinline
+func rbGrowStack() byte {
+	var room [12 << 10]byte
+	return room[len(os.Args)%len(room)]
+}
+
 // rbRunAsThread runs f on this goroutine as a Thread of its own, so Thread.current and its locals are not main's: net/http's handler goroutine for WEBrick, which runs each connection in its own Thread.
 func rbRunAsThread(f func()) {
+	rbGrowStack()
 	t := &Thread{done: make(chan struct{})}
 	t.group.Store(rbMainThread.group.Load())
 	rbLiveThreads.Store(t, rbThreadSeq.Add(1))
