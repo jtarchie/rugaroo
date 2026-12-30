@@ -45,7 +45,7 @@ func (c *Compiler) collectDefineMethods(ctx context.Context, entries []boot.Meth
 		}
 		return sites[boot.Loc{File: realPath(e.File), Line: e.Line}]
 	}
-	c.declareDMCells(ctx, entries, siteOf)
+	entries = c.declareDMCells(ctx, entries, siteOf)
 	for _, e := range entries {
 		c.keepGoing(func() { c.collectDefineMethod(ctx, siteOf(e), e) })
 	}
@@ -266,22 +266,35 @@ func (c *Compiler) dmCaptures(site *dmSite) []string {
 // dmMutex is how boot writes a Mutex a block captured.
 const dmMutex = "::Mutex.new"
 
-// declareDMCells makes a constant of each variable boot's define_method blocks share: one some block assigns, held in a
-// one-element Array (`CELL[0] = CELL.fetch(0) + 1`), or a Mutex, which is itself what they share. It starts with the value
-// it had when its first method was made: the program runs its load-time calls again (decision 611).
-func (c *Compiler) declareDMCells(ctx context.Context, entries []boot.MethodInfo, site func(boot.MethodInfo) *dmSite) {
+// dmShared are the variables that need a constant of their own: one some block assigns, or a Mutex.
+func dmShared(entries []boot.MethodInfo, site func(boot.MethodInfo) *dmSite) map[int]bool {
 	shared := map[int]bool{}
 	for _, e := range entries {
-		if s := site(e); s != nil {
-			for _, u := range dmUses(s.block) {
-				if u.write || e.Captures[u.name] == dmMutex {
-					shared[e.Cells[u.name]] = true
-				}
+		s := site(e)
+		if s == nil {
+			continue
+		}
+		for _, u := range dmUses(s.block) {
+			if u.write || e.Captures[u.name] == dmMutex {
+				shared[e.Cells[u.name]] = true
 			}
 		}
 	}
+	return shared
+}
+
+// declareDMCells makes a constant of each variable boot's define_method blocks share: one some block assigns, held in a
+// one-element Array (`CELL[0] = CELL.fetch(0) + 1`), or a Mutex, which is itself what they share. It starts with the value
+// it had when its first method was made: the program runs its load-time calls again (decision 611).
+//
+// A capture Ruby makes anew each run is always in one, which the call fills when it runs (decision 626). The entries come
+// back with the cell of each such local.
+func (c *Compiler) declareDMCells(ctx context.Context, entries []boot.MethodInfo, site func(boot.MethodInfo) *dmSite) []boot.MethodInfo {
+	shared := dmShared(entries, site)
+	entries = ownUnstableCells(entries, shared)
 	c.dmCells = map[int]string{}
 	starts := map[int]string{}
+	var stores dmStores
 	for _, e := range entries {
 		s := site(e)
 		if s == nil || c.classes[e.Owner] == nil {
@@ -293,6 +306,10 @@ func (c *Compiler) declareDMCells(ctx context.Context, entries []boot.MethodInfo
 			if !shared[id] || lit == "" || strings.HasPrefix(lit, "proc@") {
 				continue
 			}
+			cls, unstable := boot.IsUnstable(lit)
+			if unstable {
+				stores.add(c, s, e, name, id)
+			}
 			if c.dmCells[id] != "" {
 				if starts[id] != lit {
 					c.errorf(s.file, s.call, "define_method %s shares the local %s, which changed after an earlier method captured it (decision 611)", e.Name, name)
@@ -301,13 +318,20 @@ func (c *Compiler) declareDMCells(ctx context.Context, entries []boot.MethodInfo
 			}
 			konst := fmt.Sprintf("RUGAROO_CELL_%d", len(c.dmCells)+1)
 			c.dmCells[id], starts[id] = "::"+e.Owner+"::"+konst, lit
-			if lit != dmMutex {
+			switch {
+			case unstable:
+				lit = unstableCellLit(cls)
+			case lit != dmMutex:
 				lit = "[" + lit + "]"
 			}
 			c.collectBootEval(ctx, boot.EvalInfo{Kind: "const_set", Self: e.Owner, Source: konst + " = " + lit + "\n",
 				Caller: fmt.Sprintf("%s:%d", s.file.path, s.file.line(s.call.Location.StartOffset))})
 		}
 	}
+	for _, s := range stores.sites {
+		c.storeUnstable(ctx, s, stores.at[s.call])
+	}
+	return entries
 }
 
 // cellEdits writes a block's uses of the variables declareDMCells made constants of; the rest it reads are returned.
@@ -324,6 +348,9 @@ func (c *Compiler) cellEdits(site *dmSite, e boot.MethodInfo) (edits []textEdit,
 			continue
 		}
 		get := cell + ".fetch(0)"
+		if _, ok := boot.IsUnstable(e.Captures[u.name]); ok {
+			get = "(" + get + " { " + unstableRaise(e.Name+" captured "+u.name+", which Ruby makes anew each run and this run has not set") + " })"
+		}
 		if e.Captures[u.name] == dmMutex {
 			get = cell
 		}
@@ -459,11 +486,12 @@ func blockAsMethodBody(f *File, blk *parser.BlockNode, edits ...textEdit) string
 // markDefineMethods marks the define_method calls boot recorded before collect, so a class body can drop a statement
 // that only makes methods.
 func (c *Compiler) markDefineMethods(entries []boot.MethodInfo) {
-	keys := map[boot.Loc]bool{}
+	keys := map[boot.Loc]bool{} // whether a method made there reads an unstable local
 	for _, e := range entries {
-		keys[boot.Loc{File: realPath(e.File), Line: e.Line}] = true
+		at := boot.Loc{File: realPath(e.File), Line: e.Line}
+		keys[at] = keys[at] || e.Block == "" && hasUnstable(e)
 	}
-	c.dmSites = map[*parser.CallNode]bool{}
+	c.dmSites, c.dmStores = map[*parser.CallNode]bool{}, map[*parser.CallNode]bool{}
 	for _, f := range c.parsed {
 		anyNode(f.Root, func(n parser.Node) bool {
 			if call, ok := n.(*parser.CallNode); ok && isDefineMethodCall(call) {
@@ -471,8 +499,8 @@ func (c *Compiler) markDefineMethods(entries []boot.MethodInfo) {
 				if call.MessageLoc != nil {
 					loc = *call.MessageLoc
 				}
-				if keys[f.bootLoc(loc.StartOffset)] {
-					c.dmSites[call] = true
+				if stores, ok := keys[f.bootLoc(loc.StartOffset)]; ok {
+					c.dmSites[call], c.dmStores[call] = true, stores
 				}
 			}
 			return false
@@ -482,14 +510,14 @@ func (c *Compiler) markDefineMethods(entries []boot.MethodInfo) {
 
 // onlyDefinesMethods reports whether n's calls into define_method are all ones boot recorded.
 func (c *Compiler) onlyDefinesMethods(n parser.Node) bool {
-	found := false
+	found, stores := false, false
 	anyNode(n, func(x parser.Node) bool {
 		if call, ok := x.(*parser.CallNode); ok && c.dmSites[call] {
-			found = true
+			found, stores = true, stores || c.dmStores[call]
 		}
 		return false
 	})
-	return found
+	return found && !stores // one that fills a cell runs (decision 626)
 }
 
 // procLiteral is `proc <block>` for the literal block boot saw a captured Proc made from, at "path:line".
