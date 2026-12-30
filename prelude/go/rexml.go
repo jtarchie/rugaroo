@@ -268,9 +268,11 @@ func rbRexmlUnnormalize(s string) string {
 
 var rbRexmlRef = regexp.MustCompile(`&(?:#[0-9]+|#x[0-9a-fA-F]+|[A-Za-z_:][-A-Za-z0-9_:.]*);`)
 
+var rbXMLEscaper = strings.NewReplacer("&", "&amp;", ">", "&gt;", "<", "&lt;", "\"", "&quot;", "'", "&apos;")
+
 // rbRexmlNormalize is Text::normalize without a DOCTYPE: & first, then the predefined entities.
 func rbRexmlNormalize(s string) string {
-	return strings.NewReplacer("&", "&amp;", ">", "&gt;", "<", "&lt;", "\"", "&quot;", "'", "&apos;").Replace(s)
+	return rbXMLEscaper.Replace(s)
 }
 
 // rbRexmlEmit writes a formatter's text to its output: $stdout (nil), an IO, a StringIO, or anything with write.

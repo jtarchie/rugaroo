@@ -69,7 +69,7 @@ class File < Object
     }
     access, spec, _ := strings.Cut(string(mode), ":")
     bin := strings.ContainsRune(access, 'b')
-    access = strings.NewReplacer("b", "", "t", "").Replace(access)
+    access = rbBareMode(access)
     excl := strings.HasPrefix(access, "w") && strings.HasSuffix(access, "x") // "wx": O_EXCL, only with w
     if excl {
       access = strings.TrimSuffix(access, "x")
