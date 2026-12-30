@@ -622,18 +622,30 @@ func directives(src []byte, kind string) []string {
 // unless RUGAROO_RUN_SKIPPED is set.
 func skipIfMarked(t *testing.T, src []byte) {
 	t.Helper()
+	skipIfMarkedAs(t, src, t.Name())
+}
+
+// skipIfMarkedAs is skipIfMarked for a case a lane's skip file lists under any of names.
+func skipIfMarkedAs(t *testing.T, src []byte, names ...string) {
+	t.Helper()
 	reasons := directives(src, "skip")
 	if len(reasons) > 0 && os.Getenv("RUGAROO_RUN_SKIPPED") == "" {
 		t.Skip("known failure: " + strings.Join(reasons, "; "))
 	}
-	if skip, _ := laneSkips(t); skip {
-		t.Skip("pins another lane's answer (testdata/int-overflow, decision 372; testdata/cgo, decision 426)")
+	if skip, _ := laneSkipsFor(t, names...); skip {
+		t.Skip("pins another lane's answer (testdata/int-overflow, decision 372; testdata/cgo, decision 426), or listed in testdata/stripped-skip.txt (decision 632)")
 	}
 }
 
 // laneSkips reads testdata/int-overflow/<mode>-skip.txt for RUGAROO_INT_OVERFLOW's lane (decision 372): a line naming
 // the test skips it; one naming the test and a minitest method excludes that method on both sides.
 func laneSkips(t *testing.T) (skip bool, methods []string) {
+	t.Helper()
+	return laneSkipsFor(t, t.Name())
+}
+
+// laneSkipsFor is laneSkips for a case listed under any of names: the stripped lane keeps the skips of the lane its program comes from.
+func laneSkipsFor(t *testing.T, names ...string) (skip bool, methods []string) {
 	t.Helper()
 	backend := "purego"
 	if os.Getenv("RUGAROO_CGO") != "" {
@@ -643,6 +655,9 @@ func laneSkips(t *testing.T) (skip bool, methods []string) {
 	files := []string{ // a Fiddle backend's lane is testdata/cgo/<backend>-skip.txt (decision 426)
 		filepath.Join("testdata", "int-overflow", cmp.Or(os.Getenv("RUGAROO_INT_OVERFLOW"), "raise")+"-skip.txt"),
 		filepath.Join("testdata", "cgo", backend+"-skip.txt"),
+	}
+	if os.Getenv("RUGAROO_RUN_SKIPPED") == "" {
+		files = append(files, filepath.Join("testdata", "stripped-skip.txt")) // names only TestStripped's cases (decision 632)
 	}
 	if tinygoLane() { // what TinyGo cannot build or run, and what it cannot on this OS only (decision 443)
 		files = append(files, filepath.Join("testdata", "tinygo", "tinygo-skip.txt"), filepath.Join("testdata", "tinygo", "tinygo-"+runtime.GOOS+"-skip.txt"))
@@ -657,9 +672,9 @@ func laneSkips(t *testing.T) (skip bool, methods []string) {
 	for line := range strings.Lines(string(data)) {
 		line, _, _ = strings.Cut(line, "#")
 		switch f := strings.Fields(line); {
-		case len(f) == 1 && f[0] == t.Name():
+		case len(f) == 1 && slices.Contains(names, f[0]):
 			skip = true
-		case len(f) == 2 && f[0] == t.Name():
+		case len(f) == 2 && slices.Contains(names, f[0]):
 			methods = append(methods, f[1])
 		}
 	}
