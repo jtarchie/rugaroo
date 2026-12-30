@@ -542,6 +542,7 @@ func (c *Compiler) dynWrapperBody(cls *Class, e *entry) string {
 
 // emitDynCall emits a call to e from an `args ...any` list: MRI's arity check, each argument converted (TypeError), then the typed call, one arm per count of optional arguments; mix adds the numeric coercion arms, which name the receiver `self`.
 func (c *Compiler) emitDynCall(f *fctx, e *entry, recv expr, env map[string]Type, mix bool) {
+	e = printedOf(e)
 	m := e.M
 	if m.postCount() > 0 {
 		if c.emitDynPostCall(f, e, recv, env) {

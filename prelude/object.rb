@@ -209,11 +209,18 @@ module Kernel
     nil
   end
 
-  # MRI returns its argument(s); rugaroo's p is a statement-only nil.
+  # `p x` as a statement. Where its value is read the compiler answers the argument(s), as MRI does (decision 38).
   #: (*untyped) -> nil
   def p(*args)
     args.each { |a| __write(a.inspect + "\n") }
     nil
+  end
+
+  # p(*xs) and p(k: v) whose value is read: only the run knows how many it prints.
+  #: (*untyped) -> untyped
+  def __printed(*args)
+    args.each { |a| __write(a.inspect + "\n") }
+    args.size > 1 ? args : args[0]
   end
 
   # `p bin`: a binary String's inspect (decision 352).

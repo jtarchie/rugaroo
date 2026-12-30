@@ -125,6 +125,7 @@ type fctx struct {
 	retTok           string                   // a gem method whose block returns: the per-call token its rbReturn panics carry (decision 247)
 	flagRet          *flagRet                 // the call whose block's returns set its flag (decision 541)
 	stmtCall         parser.Node              // the call genCallStmt is generating as a statement
+	unread           parser.Node              // the call being generated whose value nothing reads (decision 38)
 	stopParam        string                   // a returned-flag twin's flag parameter
 	blockCalls       []blockCall              // the calls whose literal blocks enclose the current position, innermost last (decision 541)
 	rescues          int                      // nesting depth of rescue clause bodies, where `raise` sets the new exception's cause (r_)
@@ -1189,7 +1190,11 @@ func (f *fctx) genCallStmt(n *parser.CallNode, t tail) {
 	}
 	savedStmt := f.stmtCall
 	f.stmtCall = n
-	defer func() { f.stmtCall = savedStmt }()
+	savedUnread := f.unread
+	if f.unreadTail(t) {
+		f.unread = n
+	}
+	defer func() { f.stmtCall, f.unread = savedStmt, savedUnread }()
 	var e expr
 	if t.kind == tailNone || t.kind == tailReturn && t.typ != nil && isVoid(t.typ) {
 		e = f.genCall(n, t.typ) // value unused: a setter needs no temp for it

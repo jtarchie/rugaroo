@@ -149,7 +149,7 @@ func methodDyn(recv Type, lenient bool) bool {
 // methodFnOf is the definition a bound Method of e takes F from, the overload of fewest arguments (`first`,
 // `__first_0`), and whether its twin is picked from the argument's class at run time, a Method[untyped].
 func methodFnOf(e *entry) (fe *entry, twins bool) {
-	fe = e
+	fe = printedOf(e)
 	if o := minOverload(e); o != nil {
 		fe = o
 	}

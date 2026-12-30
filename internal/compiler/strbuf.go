@@ -772,7 +772,11 @@ func (c *Compiler) strParamTypes(m *Method) {
 // strPrintValue is `x = p(buf)`: p prints the snapshot and its value is the String itself (decision 543, §3.3).
 func (f *fctx) strPrintValue(n *parser.CallNode) (expr, bool) {
 	args := callArgs(n)
-	if n.Receiver != nil || n.Name != "p" && n.Name != "pp" || len(args) != 1 || n.Block != nil || isSplat(args[0]) {
+	if n.Receiver != nil || n.Name != "p" && n.Name != "pp" || n.Block != nil {
+		return expr{}, false
+	}
+	if len(args) != 1 || isSplat(args[0]) {
+		f.warnPrintCopies(n, args)
 		return expr{}, false
 	}
 	if _, done := args[0].(*exprNode); done { // this rewrite's own call
@@ -783,7 +787,7 @@ func (f *fctx) strPrintValue(n *parser.CallNode) (expr, bool) {
 	if !loose && !isStrBuf(at) {
 		return expr{}, false
 	}
-	if f.stmtCall == parser.Node(n) { // a statement: nothing reads the value, so it is p's own nil, as the type graph has it
+	if f.unread == parser.Node(n) { // nothing reads the value, so it is p's own nil
 		return expr{}, false
 	}
 	x := f.genExpr(args[0], nil)
@@ -798,6 +802,22 @@ func (f *fctx) strPrintValue(n *parser.CallNode) (expr, bool) {
 	c.Arguments = &a
 	f.emitExprStmt(n, f.genCall0(&c, nil))
 	return expr{x: goExpr(t), typ: at, done: true}, true
+}
+
+// warnPrintCopies: the Array `x = p(buf, 1)` answers holds what buf was, where MRI's holds buf (decision 38).
+func (f *fctx) warnPrintCopies(n *parser.CallNode, args []parser.Node) {
+	if f.unread == parser.Node(n) || f.c.strMut == nil {
+		return
+	}
+	for _, a := range args {
+		if sp, ok := a.(*parser.SplatNode); ok && sp.Expression != nil {
+			a = sp.Expression
+		}
+		if _, done := a.(*exprNode); !done && holdsStrBuf(f.probeType(a, nil)) {
+			f.warn(n, "the Array %s answers holds a copy of a mutable String: a later append does not show in it (decision 38)", n.Name)
+			return
+		}
+	}
 }
 
 // strLateArgs: a later argument may append to a mutable String an earlier one passes, and MRI's method reads it after, so the pointer waits in a temporary and its snapshot is taken at the call.
@@ -1153,6 +1173,9 @@ func (f *fctx) strCall(n **parser.CallNode) (expr, bool) {
 		return e, true
 	}
 	*n = f.strLateArgs(c)
+	if f.unread == parser.Node(c) { // the same call; genCallStmt restores it
+		f.unread = *n
+	}
 	return expr{}, false
 }
 
