@@ -311,7 +311,7 @@ func (f *fctx) patInspect(n parser.Node, e expr) ast.Expr {
 	quiet := f.patQuiet
 	f.patQuiet = true
 	defer func() { f.patQuiet = quiet }()
-	return callOf(ast.NewIdent("string"), f.genMethodCall(n, e, "inspect", nil, nil).x)
+	return callOf(ast.NewIdent("string"), f.looseText(f.genMethodCall(n, e, "inspect", nil, nil)).x)
 }
 
 // patIf emits `if cond { then }`, with an else recording fail's message in a single pattern. A cond of "false" never runs then: the arm is dead.
@@ -487,6 +487,9 @@ func (f *fctx) patNarrow(e expr, cls *Class) expr {
 		}
 		code = callOf(leaf("any"), code)
 	case TAny:
+		if cls.RubyName == "String" && f.looseOn() { // it may be a mutable String (decision 619)
+			return e
+		}
 		if e.view != nil {
 			code = e.view
 		}

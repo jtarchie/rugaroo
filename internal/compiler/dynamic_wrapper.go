@@ -525,6 +525,15 @@ func (c *Compiler) dynWrapperBody(cls *Class, e *entry) string {
 	}
 	env["Self"] = recv.typ
 	cls.containerEnv(env)
+	if c.strLooseOn && cls.RubyName == "Range" && cls.metaOf == nil {
+		open := &ast.AssignStmt{Lhs: []ast.Expr{leaf("self")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("rbRangeOpen", "", leaf("self"))}}
+		switch {
+		case !rangeKeeps[m.Name]:
+			f.emitStmt(open)
+		case rangeCounts[m.Name]:
+			f.emitTree(ifThen(nil, &ast.BinaryExpr{X: argsLen, Op: token.GTR, Y: intLit("0")}, open))
+		}
+	}
 	c.emitDynCall(f, e, recv, env, true)
 	text := f.buf.textIn(&c.bodyScratch)
 	c.wrapFctx = f
@@ -578,7 +587,7 @@ func (c *Compiler) emitDynCall(f *fctx, e *entry, recv expr, env map[string]Type
 	}
 	if m.Name == "<=>" && len(m.Params) == 1 && req == 1 {
 		if t, ok := subst(m.Params[0].Type, env).(TClass); ok { // MRI's <=> answers nil for an incomparable argument
-			f.openIf(&ast.ExprStmt{X: leaf("_, ok := rbConv[" + c.goType(t) + "](args[0])")}, &ast.UnaryExpr{Op: token.NOT, X: leaf("ok")})
+			f.openIf(&ast.ExprStmt{X: leaf("_, ok := rbConv[" + c.goType(t) + "](" + c.dynArg0() + ")")}, &ast.UnaryExpr{Op: token.NOT, X: leaf("ok")})
 			f.emitStmtIn("\t", &ast.ReturnStmt{Results: []ast.Expr{leaf("nil")}})
 			f.closeBlock()
 		}
@@ -758,13 +767,22 @@ func (c *Compiler) dynClassOverloads(f *fctx, e *entry, recv expr, req, opt int)
 	}
 }
 
+// dynArg0 is a wrapper's first argument as a test of its class reads it: a mutable String held untyped is a String
+// (decision 618), and `<=>` answered nil for one.
+func (c *Compiler) dynArg0() string {
+	if c.strLooseOn {
+		return "rbUnbox(args[0])"
+	}
+	return "args[0]"
+}
+
 // dynClassTest is the Go test that args[0] is a t, for an overload picked by class: a generic instantiation converts
 // (a gem's Range of untyped bounds is String#slice's Range[Integer]: ruby-macho's LCStr, decision 325).
 func (c *Compiler) dynClassTest(t TClass) ast.Expr {
 	if len(t.Args) > 0 {
-		return callOf(&ast.IndexExpr{X: ast.NewIdent("rbConv"), Index: c.goTypeX(t)}, &ast.IndexExpr{X: leaf("args"), Index: &ast.BasicLit{Kind: token.INT, Value: "0"}})
+		return callOf(&ast.IndexExpr{X: ast.NewIdent("rbConv"), Index: c.goTypeX(t)}, goExpr(c.dynArg0()))
 	}
-	return &ast.TypeAssertExpr{X: &ast.IndexExpr{X: leaf("args"), Index: &ast.BasicLit{Kind: token.INT, Value: "0"}}, Type: c.goTypeX(t)}
+	return &ast.TypeAssertExpr{X: goExpr(c.dynArg0()), Type: c.goTypeX(t)}
 }
 
 // dynTwinsAndNumbers picks a twin by the argument's class (`xs * ","` is
@@ -895,7 +913,7 @@ func (c *Compiler) emitHashKeyMiss(f *fctx, m *Method, env map[string]Type, req 
 	if m.Name == "[]" {
 		miss = "rbElem(Opt(Hash_Default[" + c.goType(env["K"]) + ", " + c.goType(env["V"]) + "](self)))"
 	}
-	f.openIf(&ast.ExprStmt{X: leaf("_, ok := rbConv[" + c.goType(t) + "](args[0])")}, &ast.UnaryExpr{Op: token.NOT, X: leaf("ok")})
+	f.openIf(&ast.ExprStmt{X: leaf("_, ok := rbConv[" + c.goType(t) + "](" + c.dynArg0() + ")")}, &ast.UnaryExpr{Op: token.NOT, X: leaf("ok")})
 	f.emitStmtIn("\t", &ast.ReturnStmt{Results: []ast.Expr{goExpr(miss)}})
 	f.closeBlock()
 }
@@ -909,7 +927,7 @@ func (c *Compiler) emitFetchDefault(f *fctx, m *Method, env map[string]Type) {
 	}
 	f.openIf(nil, &ast.BinaryExpr{X: argsLen, Op: token.EQL, Y: intLit("2")})
 	f.emitStmtIn("\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{leaf("_"), leaf("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{callOf(&ast.IndexExpr{X: ast.NewIdent("rbConv"), Index: c.goTypeX(env["V"])}, goCall("rbArg", "", leaf("args"), intLit("1")))}}, Cond: &ast.BinaryExpr{X: &ast.UnaryExpr{Op: token.NOT, X: leaf("ok")}, Op: token.LAND, Y: &ast.BinaryExpr{X: goCall("rbArg", "", leaf("args"), intLit("1")), Op: token.NEQ, Y: leaf("nil")}}, Body: &ast.BlockStmt{}})
-	f.emitStmtIn("\t\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("k"), leaf("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{callOf(&ast.IndexExpr{X: ast.NewIdent("rbConv"), Index: c.goTypeX(env["K"])}, &ast.IndexExpr{X: leaf("args"), Index: intLit("0")})}}, Cond: leaf("ok"), Body: &ast.BlockStmt{}}) // a key of another type misses: the default, as MRI's
+	f.emitStmtIn("\t\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("k"), leaf("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{callOf(&ast.IndexExpr{X: ast.NewIdent("rbConv"), Index: c.goTypeX(env["K"])}, goExpr(c.dynArg0()))}}, Cond: leaf("ok"), Body: &ast.BlockStmt{}}) // a key of another type misses: the default, as MRI's
 	f.emitTreeIn("\t\t\t", ifThen(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("v"), leaf("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{methodCall(leaf("self"), "rbGet", ast.NewIdent("k"))}}, leaf("ok"), &ast.ReturnStmt{Results: []ast.Expr{ast.NewIdent("v")}}))
 	f.closeBlock()
 	f.emitStmtIn("\t\t", &ast.ReturnStmt{Results: []ast.Expr{goCall("rbArg", "", leaf("args"), intLit("1"))}})

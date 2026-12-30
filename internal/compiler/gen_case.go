@@ -312,9 +312,9 @@ func (f *fctx) caseEqq(cond parser.Node, subj expr) ast.Expr {
 }
 
 // narrowArm narrows a case's subject in its arm. Where it may be a mutable String, a gem keeps it untyped, so an append
-// in the arm reaches it, and user code reads its text (decision 618).
+// in the arm reaches it, and other user code reads its text (decision 618).
 func (f *fctx) narrowArm(nw narrowInfo, shared bool) {
-	if shared && f.lenient() {
+	if shared && (f.lenient() || f.looseOn()) { // user code may keep it too (decision 619)
 		return
 	}
 	if shared {

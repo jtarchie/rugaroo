@@ -55,9 +55,9 @@ func (f *fctx) strCheckAppend(n parser.Node, how string) {
 	f.c.strCheck.disagree = append(f.c.strCheck.disagree, fmt.Sprintf("DISAGREE %s:%d: `%s` is in the class, and its append compiled to %s", f.f.Name, f.f.line(n.GetLocation().StartOffset), f.f.text(n.GetLocation()), how))
 }
 
-// strNoteAll is RUGAROO_STRBUF_ALL: every receiver user code appends to as a plain String seeds the next compile (§5).
+// strNoteAll is RUGAROO_STRBUF_ALL (and RUGAROO_STRBUF_LOOSE, decision 619): every receiver user code appends to as a plain String seeds the next compile (§5).
 func (f *fctx) strNoteAll(n parser.Node) {
-	if !f.c.env.StrbufAll || f.c.strSeen == nil || f.f.isPrelude() || f.c.gemFile(f.f) {
+	if !f.c.env.StrbufAll && !f.c.env.StrbufLoose || f.c.strSeen == nil || f.f.isPrelude() || f.c.gemFile(f.f) {
 		return
 	}
 	*f.c.strSeen = append(*f.c.strSeen, strKeyOf(f.f, n))

@@ -534,8 +534,14 @@ func (f *fctx) universalCall(n parser.Node, recv expr, name string, args []parse
 	}
 	switch name {
 	case "to_s":
+		if f.c.keepsToS(f.f, n) {
+			return expr{x: goCall("rbToSKept", "", f.coerceX(n, recv, TAny{})), typ: TAny{}}
+		}
 		return expr{x: goCall("rbToS", "", xOf(recv)), typ: f.c.universalType(name, 0)}
 	case "inspect":
+		if f.c.keepsToS(f.f, n) {
+			return expr{x: goCall("rbInspectKept", "", f.coerceX(n, recv, TAny{})), typ: TAny{}}
+		}
 		return expr{x: goCall("rbInspect", "", xOf(recv)), typ: f.c.universalType(name, 0)}
 	case "to_json":
 		return expr{x: goCall("rbToJson", "", append([]ast.Expr{xOf(recv)}, f.jsonArgs(args)...)...), typ: f.cls("String")}

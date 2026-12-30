@@ -8349,4 +8349,20 @@ module ObjectTests
       assert_equal [[], [2], [{ x: 1 }], [2, { x: 1 }]], [object_wrap, object_wrap(2), object_wrap(x: 1), object_wrap(2, x: 1)]
     end
   end
+
+  # an ivar annotated untyped holds a String as Ruby's, not as Go's own string (#305)
+  class UntypedIvarLiteralTest < Minitest::Test
+    class Holder
+      attr_reader :text
+
+      def initialize
+        @text = "x" #: untyped
+      end
+    end
+
+    def test_literal
+      text = Holder.new.text
+      assert_equal ["x", '"x"', "String"], [text, text.inspect, text.class.name]
+    end
+  end
 end

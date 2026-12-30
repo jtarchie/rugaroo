@@ -98,6 +98,7 @@ type Compiler struct {
 	strReached            []string                          // RUGAROO_STRBUF_REPORT: the library callees a mutable String reached
 	strGem                map[pendingKey]bool               // options.strGem
 	strCopy               []strKey                          // options.strCopy
+	strToS                map[strKey]bool                   // keepToS: to_s calls whose value the program keeps, answered untyped
 	strSites              map[strKey]bool                   // options.strSites
 	strLoose              []strKey                          // options.strLoose
 	strLooseOn            bool                              // options.strLoose has some
@@ -572,6 +573,9 @@ const (
 func compileFresh(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
 	opts.strGem, opts.strSoft, opts.strCopy = map[pendingKey]bool{}, strSoftOn, nil
 	opts.strLoose, opts.strSites = nil, map[strKey]bool{}
+	if loadEnv().StrbufLoose && !opts.skipTests {
+		return compileForcedLoose(ctx, preludeFS, sources, opts)
+	}
 	out, err := compileSeeded(ctx, preludeFS, sources, opts)
 	out, err = compileLoose(ctx, preludeFS, sources, opts, out, err)
 	if err != nil && len(opts.strGem) > 0 {
@@ -632,6 +636,36 @@ func compileLoose(ctx context.Context, preludeFS fs.FS, sources []Source, opts *
 	}
 	opts.strLoose, opts.strSites = nil, map[strKey]bool{}
 	return nil, first
+}
+
+// compileForcedLoose is RUGAROO_STRBUF_LOOSE: compileLoose for every program, from every String its code changes.
+func compileForcedLoose(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) (out []byte, err error) {
+	seen := []strKey{}
+	opts.strSeen = &seen
+	defer func() { opts.strSeen, opts.strCollecting, opts.strDoomed = nil, false, false }()
+	opts.strLoose = []strKey{{}} // no String's key: the mode is on before any edit is found
+	for range 40 {
+		seen = seen[:0]
+		opts.strCollecting, opts.strDoomed = true, false
+		opts.strReset()
+		out, err = compileFreshOnce(ctx, preludeFS, sources, opts)
+		move := slices.Clone(seen)
+		var ce compileError
+		if errors.As(err, &ce) {
+			move = append(move, ce.seed)
+			move = append(move, ce.drop...)
+		}
+		n := len(opts.strLoose)
+		for _, k := range move {
+			if k.file != "" && !slices.Contains(opts.strLoose, k) {
+				opts.strLoose = append(opts.strLoose, k)
+			}
+		}
+		if len(opts.strLoose) == n {
+			break
+		}
+	}
+	return out, err
 }
 
 // compileSeeded compiles once; on a refused append, again with the alias analysis seeded and every other refusal noted (decision 543, §2.1).
