@@ -285,12 +285,18 @@ func Capture(ctx context.Context, entry string, loadPaths ...string) (*Manifest,
 		return nil, fmt.Errorf("boot: %w", err)
 	}
 	out := filepath.Join(dir, "manifest.json")
-	args := []string{"-r", hookPath} // by path, not `-I dir`: the temp dir would enter $LOAD_PATH and the output (decision 88)
+	env := append(os.Environ(), "RUGAROO_BOOT_OUT="+out)
+	var args []string
+	if g := fallbackGemfile(filepath.Dir(entry)); g != "" { // the versions FindGems found; before the hook, which then records nothing of Bundler's own load
+		args = append(args, "-rbundler/setup")
+		env = append(env, "BUNDLE_GEMFILE="+g)
+	}
+	args = append(args, "-r", hookPath) // by path, not `-I dir`: the temp dir would enter $LOAD_PATH and the output (decision 88)
 	for _, lp := range loadPaths {
 		args = append(args, "-I", lp)
 	}
 	args = append(args, "--", entry) // "--": an entry named -x.rb is a file, not an option
-	stderr, err := runRuby(ctx, args, append(os.Environ(), "RUGAROO_BOOT_OUT="+out), nil)
+	stderr, err := runRuby(ctx, args, env, nil)
 	if errors.Is(err, exec.ErrNotFound) {
 		return nil, fmt.Errorf("boot %s: running the program's load phase needs ruby on PATH", entry)
 	}
@@ -316,7 +322,21 @@ func Capture(ctx context.Context, entry string, loadPaths ...string) (*Manifest,
 	return &m, nil
 }
 
-// FindGems asks MRI, once, for the lib dirs of the installed gems providing names and their runtime dependencies, through Bundler when BUNDLE_GEMFILE is set or dir holds a Gemfile. Bundler's setup runs the Gemfile (decision 262).
+// Gemfile is the one FindGems and Capture use when BUNDLE_GEMFILE is unset and the program's directory holds none; "" looks among all installed gems. Only
+// the test suite sets it, to compile the gem versions its MRI side runs (decision 481): the environment would reach the
+// programs under test and win over example 135's own Gemfile.
+var Gemfile string
+
+// fallbackGemfile is Gemfile where it applies: "" when BUNDLE_GEMFILE or dir's own Gemfile decides.
+func fallbackGemfile(dir string) string {
+	_, err := os.Stat(filepath.Join(dir, "Gemfile"))
+	if err == nil || os.Getenv("BUNDLE_GEMFILE") != "" {
+		return ""
+	}
+	return Gemfile
+}
+
+// FindGems asks MRI, once, for the lib dirs of the installed gems providing names and their runtime dependencies, through Bundler when BUNDLE_GEMFILE is set, dir holds a Gemfile or Gemfile names one. Bundler's setup runs the Gemfile (decision 262).
 func FindGems(ctx context.Context, dir string, names []string) ([]string, error) {
 	script, err := hookFS.ReadFile("find_gems.rb")
 	if err != nil {
@@ -326,9 +346,12 @@ func FindGems(ctx context.Context, dir string, names []string) ([]string, error)
 	env := os.Environ()
 	gemfile := os.Getenv("BUNDLE_GEMFILE")
 	if gemfile == "" {
+		gemfile = fallbackGemfile(dir)
 		_, serr := os.Stat(filepath.Join(dir, "Gemfile"))
 		if serr == nil {
 			gemfile = filepath.Join(dir, "Gemfile")
+		}
+		if gemfile != "" {
 			env = append(env, "BUNDLE_GEMFILE="+gemfile)
 		}
 	}
