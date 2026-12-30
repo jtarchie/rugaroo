@@ -237,10 +237,6 @@ func rbTrapSignals() {
 	signal.Notify(rbSigCh, os.Interrupt, syscall.SIGTERM)
 	go func() {
 		for sig := range rbSigCh {
-			if rbTrapHook != nil {
-				rbSpawned.Store(true) // the hook runs Ruby here, off main
-				rbTagGoroutine()
-			}
 			if rbTrapHook != nil && rbTrapHook(sig) {
 				continue
 			}
@@ -334,6 +330,8 @@ var rbTrapHook func(sig os.Signal) bool
 
 // rbTrapped runs or ignores a trapped signal, reporting whether sig had a handler.
 func rbTrapped(sig os.Signal) bool {
+	rbSpawned.Store(true) // the handler runs Ruby here, off main
+	rbTagGoroutine()
 	rbTrapMu.Lock()
 	h, ok := rbTraps[sig]
 	rbTrapMu.Unlock()
@@ -1147,12 +1145,21 @@ func rbEq[T comparable](a, b T) Boolean {
 	return Boolean(x == y)
 }
 
-// rbEqVar: rbEq[any] boxed x per call; for these classes the prelude's == is Go's == (decision 530).
+// rbEqVar: rbEq[any] boxed x per call; for these classes the prelude's == is Go's == (decision 530). It asks v's class,
+// not whether v is a T: T may be untyped itself, `[1, "a"].include?(1.0)` or a mutable String v (#305).
 func rbEqVar[T comparable](x T, v any) Boolean {
-	if w, ok := v.(T); ok {
-		switch any(x).(type) {
-		case Symbol, Integer, String:
-			return Boolean(x == w)
+	switch x := any(x).(type) {
+	case Symbol:
+		if w, ok := v.(Symbol); ok {
+			return x == w
+		}
+	case Integer:
+		if w, ok := v.(Integer); ok {
+			return x == w
+		}
+	case String:
+		if w, ok := v.(String); ok {
+			return x == w
 		}
 	}
 	return rbEq[any](x, v)
@@ -2041,7 +2048,7 @@ func rbIvarDefined(a, name any) bool {
 // ivars to write (decision 627). A frozen String is not asked: its table would be kept by every program that comes here,
 // and the write raises NameError anyway.
 func rbIvarCheck(a any) {
-	frozen := false
+	var frozen bool
 	switch rbUnbox(a).(type) {
 	case nil:
 		frozen = true

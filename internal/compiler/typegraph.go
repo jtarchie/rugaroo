@@ -730,10 +730,13 @@ func (g *typeGraph) join(a, b Type) Type {
 
 func (g *typeGraph) eval(m *Method, n parser.Node) Type {
 	t := g.eval0(m, n)
-	if len(g.c.strSites) > 0 && isClass(t, "String") {
+	if g.c.strLooseOn && isClass(t, "String") {
 		if _, ok := g.c.strSites[strKeyOf(m.File, n)]; ok {
 			t = TAny{} // a mutable String the typed analysis refused (decision 619)
 		}
+	}
+	if g.c.strLooseOn && m.File != nil && !m.File.isPrelude() && !g.c.gemFile(m.File) && makesHeld(n) {
+		t, _ = looseHeldType(t)
 	}
 	if g.seen != nil && g.resolved && n != nil {
 		g.seen.vals[n] = t
@@ -1402,9 +1405,12 @@ func (g *typeGraph) matchSet(m *Method, n *parser.CallNode, t Type) Type {
 }
 
 // universalRet is universalType for a call without a block: what code generation answers whatever the value holds.
-func (g *typeGraph) universalRet(n *parser.CallNode) Type {
+func (g *typeGraph) universalRet(m *Method, n *parser.CallNode) Type {
 	if n.Block != nil {
 		return nil
+	}
+	if g.c.keepsToS(m.File, n) {
+		return TAny{}
 	}
 	return g.c.universalType(n.Name, len(callArgs(n)))
 }
@@ -1438,7 +1444,7 @@ func (g *typeGraph) send(m *Method, n *parser.CallNode, recv Type, args []Type) 
 			return tgUnknown
 		}
 		g.dynCall(m, n, args)
-		if t := g.universalRet(n); t != nil {
+		if t := g.universalRet(m, n); t != nil {
 			return t
 		}
 		return g.gapOf("call on untyped " + g.rootOf(m, n.Receiver))
@@ -1466,7 +1472,7 @@ func (g *typeGraph) send(m *Method, n *parser.CallNode, recv Type, args []Type) 
 		return g.callOn(m, n, TClass{C: g.c.classes["Array"], Args: []Type{tgKnown(g.partJoinAll(r.Elems))}}, args)
 	case TOpt, TVar, TVoid:
 	}
-	if t, ok := intrinsic(g, n, recv); ok {
+	if t, ok := intrinsic(g, m, n, recv); ok {
 		return t
 	}
 	return g.gapOf("call on " + strings.TrimPrefix(fmt.Sprintf("%T", recv), "compiler."))
@@ -1487,7 +1493,7 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 }
 
 func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Type) Type { //nolint:gocognit,cyclop // the receiver kinds in the order the compiler tries them
-	if t, ok := intrinsic(g, n, recv); ok {
+	if t, ok := intrinsic(g, m, n, recv); ok {
 		return t
 	}
 	rc, ok := recv.(TClass)
@@ -1567,6 +1573,10 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 			ts = append(ts, g.invoke(m, o, args, n))
 		}
 		return g.joinAll(ts)
+	}
+	if n.Block == nil && g.c.overCoreVoid(rc.C, e.M, n.Name) {
+		g.last = "an override answers a value where the core method declares none"
+		return TAny{}
 	}
 	if t, ok := g.attrCall(e, args); ok {
 		return t
@@ -2441,7 +2451,7 @@ func (g *typeGraph) facts(m *Method, pred parser.Node) (pos, neg map[string]Type
 				return g.isAFact(m, p.Receiver, k, t)
 			}
 		case p.Name == "instance_of?" && len(args) == 1:
-			if t := g.instanceOf(m, args[0]); t != nil {
+			if t := g.instanceOf(m, args[0]); t != nil && !g.looseStrFact(m, g.eval(m, p.Receiver), t) {
 				return map[string]Type{k: t}, nil
 			}
 		}
@@ -2455,11 +2465,19 @@ func (g *typeGraph) isAFact(m *Method, recv parser.Node, k string, t Type) (pos,
 	if isUnknown(cur) && !g.resolved {
 		return map[string]Type{k: tgUnknown}, nil
 	}
+	if g.looseStrFact(m, cur, t) {
+		return nil, nil
+	}
 	p, n := isAFacts(cur, t)
 	if n != nil {
 		return map[string]Type{k: p}, map[string]Type{k: n}
 	}
 	return map[string]Type{k: p}, nil
+}
+
+// looseStrFact: an untyped value found to be a String may be a mutable one, so it stays untyped (decision 619).
+func (g *typeGraph) looseStrFact(m *Method, cur, t Type) bool {
+	return g.c.strLooseOn && m.File != nil && !m.File.isPrelude() && cur != nil && isAny(stripOpt(cur)) && !isUnknown(cur) && isClass(t, "String")
 }
 
 // isANever is `x.is_a?(C)` on a variable whose known class or union of classes holds nothing that can be a C (decision 404).
@@ -2626,7 +2644,7 @@ func (g *typeGraph) whenFacts(m *Method, subject parser.Node, w *parser.WhenNode
 	if k == "" || len(w.Conditions) != 1 {
 		return nil
 	}
-	if t := g.instanceOf(m, w.Conditions[0]); t != nil && ownEqq(classOf(t)) == nil {
+	if t := g.instanceOf(m, w.Conditions[0]); t != nil && ownEqq(classOf(t)) == nil && !g.looseStrFact(m, g.eval(m, subject), t) {
 		return map[string]Type{k: t}
 	}
 	return nil
@@ -2975,8 +2993,8 @@ func positional(n *parser.CallNode, args []Type) []Type {
 }
 
 // intrinsic is what the codegen answers for a name with no method entry (raise, is_a?, class, ...); false for any other name.
-func intrinsic(g *typeGraph, n *parser.CallNode, recv Type) (Type, bool) {
-	if t := g.universalRet(n); t != nil { // the same whatever the receiver is
+func intrinsic(g *typeGraph, m *Method, n *parser.CallNode, recv Type) (Type, bool) {
+	if t := g.universalRet(m, n); t != nil { // the same whatever the receiver is
 		return t, true
 	}
 	switch name := n.Name; name {

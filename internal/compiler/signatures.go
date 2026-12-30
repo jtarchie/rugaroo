@@ -266,6 +266,7 @@ func (c *Compiler) resolveMethod(m *Method) {
 		c.escapeEvaledBlock(m)
 		m.Iterator = c.isIterator(m, m.Block)
 	}
+	c.openIfRead(m)
 	c.bindParamNames(m)
 }
 
@@ -441,7 +442,7 @@ func (c *Compiler) paramSig(m *Method) (string, bool) {
 // Node#receiver under MethodDispatchNode's): then it infers its own value, and typeAbstracts widens the parent to it.
 func (c *Compiler) inheritsRet(m *Method) bool {
 	abstract := m.inherited != nil && m.inherited.advisoryRet && m.inherited.Node != nil && onlyRaises(m.inherited.Node) // a sidecar's untyped hint on a stub that only raises types no override
-	return m.inherited != nil && !m.retTentative && !abstract && !overridesInstance(m) && (!c.gemFile(m.File) || !onlyLiteral(m.inherited.Node))
+	return m.inherited != nil && !m.retTentative && m.voidRet == nil && !c.looseShown(m) && !overridesInstance(m) && !abstract && (!c.gemFile(m.File) || !onlyLiteral(m.inherited.Node))
 }
 
 // overridesInstance: m overrides a method of an extended module, whose `instance` is another class in each extender
@@ -517,7 +518,7 @@ func (c *Compiler) inferRet(m *Method) {
 		// inherited signature this is (decision 233)
 		ret, m.retWhy = TAny{}, "abstract (raises)"
 	}
-	ret = c.joinReturns(m, c.roundBottomReturns(m, ts), ret)
+	ret = c.joinBody(m, ts, ret)
 	if m.Ret != nil {
 		m.keepOwnRet(ts, ret)
 		c.countRetWalk(m)
@@ -613,6 +614,9 @@ func (c *Compiler) retFailed(m *Method, nw int, err *compileError) {
 	case m.retTentative: // a body that does not infer alone (recursion through a helper): the inherited return, as before (decision 564)
 		c.dropWarnings(nw)
 		m.Ret, m.ownRet = m.inheritedRet, false
+	case m.voidRet != nil:
+		c.dropWarnings(nw)
+		c.widenVoid(m)
 	case c.round: // a body its still-untyped parameters break returns untyped this round, so its callers still record what they pass
 		c.dropWarnings(nw)
 		m.Ret, m.retWhy, m.roundRet = c.awaited(pendRound), "body fails with its parameters untyped (inference round)", true
@@ -851,6 +855,9 @@ func (c *Compiler) inheritSignature(m *Method) bool { //nolint:cyclop,gocognit /
 	if m.Name == "initialize" && m.Node != nil && c.gemFile(m.File) && c.testsTypedParam(m, e.M) {
 		return false // Sequel::NoMatchingRow's `initialize(msg = nil)`, given the Dataset or a message, over Exception's String?
 	}
+	if m.Name == "initialize" && m.Node != nil && c.strLooseOn && !m.File.isPrelude() && !c.gemFile(m.File) && e.M.File != nil && e.M.File.isPrelude() {
+		return false // Exception's String? would copy the mutable String its caller holds untyped (decision 619)
+	}
 	if e.M.Block != nil && m.Node != nil && !e.M.Block.Rest {
 		if n, ok := yieldArity(m.Node.Body); ok && n != len(e.M.Block.Params) {
 			return false // Matrix#each_with_index yields e, row, col over Enumerable's (E, Integer): its own block (decision 412)
@@ -898,6 +905,9 @@ func (c *Compiler) inheritSignature(m *Method) bool { //nolint:cyclop,gocognit /
 	c.inheritRet(m, e)
 	// decision 4 holds for the override's own body: a rescue around yield makes it a closure
 	m.Iterator = e.M.Iterator && (m.Kind != kindDef || !containsRescueClause(m.Node.Body))
+	if !m.inferRet { // over a core or gem method
+		c.openIfRead(m)
+	}
 	c.bindParamNames(m)
 	return true
 }
@@ -929,6 +939,10 @@ func (c *Compiler) hookClassFor(owner *Class, t Type) Type {
 // body's returns fit it (decision 564).
 func (c *Compiler) inheritRet(m *Method, e *entry) {
 	r := subst(e.M.Ret, e.Env)
+	if c.looseShown(m) { // a String would be a copy of the mutable String its body may answer
+		m.Ret = TAny{}
+		return
+	}
 	if r != nil && !isAny(r) && !isVoid(r) && m.Kind == kindDef && m.Node != nil && !e.M.inferRet && (!c.gemFile(m.File) || makesContainer(m, r)) && c.inheritsRet(m) {
 		m.inheritedRet, m.retTentative, m.inferRet = r, true, true
 		return
@@ -949,6 +963,10 @@ func sigRet(m *Method) (Type, bool) {
 // tentativeRet is the return of a def whose inherited return is tentative: the inherited one when the body's join
 // fits it, else the join (relinkOverrides then gives it its own Go name).
 func (c *Compiler) tentativeRet(m *Method, ret Type) Type {
+	if m.voidRet != nil { // decision 630
+		m.ownRet = m.inherited != nil && !isNil(ret)
+		return ret
+	}
 	if !m.retTentative {
 		return ret
 	}

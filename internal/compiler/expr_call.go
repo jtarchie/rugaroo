@@ -300,7 +300,7 @@ func (f *fctx) genCall0(n *parser.CallNode, expected Type) expr {
 	case n.Receiver == nil:
 		recv = expr{x: goExpr(f.selfCode), typ: f.selfType, classObj: f.selfClassObj}
 	default:
-		recv = f.valueOf(f.genExpr(n.Receiver, nil))
+		recv = f.pinLooseRecv(n, f.valueOf(f.genExpr(n.Receiver, nil)), callArgs(n))
 	}
 	if raisesFirst(recv) { // `Missing.record(x)`: the NameError comes first (decision 363)
 		if n.Arguments != nil {
@@ -316,7 +316,7 @@ func (f *fctx) genCall0(n *parser.CallNode, expected Type) expr {
 	if v, ok := f.iterCallValue(n, recv); ok {
 		return v
 	}
-	return f.genMethodCall(n, recv, n.Name, callArgs(n), n.Block)
+	return f.looseShownRead(n, recv, func() expr { return f.genMethodCall(n, recv, n.Name, callArgs(n), n.Block) })
 }
 
 func (f *fctx) genSafeNav(n *parser.CallNode) expr {
@@ -582,6 +582,9 @@ func (f *fctx) genMethodCall1(n parser.Node, recv expr, name string, args []pars
 	}
 	if e, ok := f.lenientMember(n, recv, name, args); ok {
 		return e
+	}
+	if f.readsCoreVoid(n, recv, name, block) { // whichever override runs answers its own value
+		return f.genDynCall(n, recv, name, args)
 	}
 	if meta := f.metaOfType(recv.typ); name == "new" && meta != nil && len(meta.metaOf.Subclasses) == 0 {
 		if vr := meta.metaOf.valueRoot(); vr != nil && generatedInit(meta.metaOf) { // `klass.new(a: 1)` on a held Struct/Data class: keywords by member, as genNew's

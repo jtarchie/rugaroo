@@ -1554,3 +1554,18 @@ p curried(->(a, b) { a + b })[1][2]
 # error: main.rb:2: unsupported block parameter form
 add = ->(a, b = 2) { a + b }
 p add.curry[1]
+-- initialize_value.rb --
+# error: main.rb:9: the value of Part#initialize cannot be used: its signature says it answers nothing (`-> void`)
+# it reached go build, as "(no value) used as value" (decision 630)
+class Part
+  def initialize = @size = 1
+end
+
+class Wheel < Part
+  def initialize
+    size = super
+    p size
+  end
+end
+
+Wheel.new

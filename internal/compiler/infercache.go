@@ -34,7 +34,7 @@ var inferCacheOn atomic.Bool
 // SetInferCache turns the inference cache on for this process; the CLI does, tests do not, so the oracle stays cold.
 func SetInferCache(on bool) { inferCacheOn.Store(on) }
 
-const inferCacheVersion = 8 // 8: mixed; 7: Unstable's environment (decision 628); 4: the solve's whole state, so a hit runs none (decision 510); 5: no_opt_store (decision 537); 6: no_fresh (decision 538)
+const inferCacheVersion = 9 // 4: the solve's whole state, so a hit runs none (decision 510); 5: no_opt_store (decision 537); 6: no_fresh (decision 538); 7: Unstable's environment (decision 628); 8: void_open (decision 630); 9: mixed (decision 526)
 
 // cachedType is a Type with its classes by Ruby name; decode builds placeholder classes that rehome resolves.
 type cachedType struct {
@@ -206,6 +206,7 @@ type inferCacheFile struct {
 	NoFresh      []pendingKey              `json:"no_fresh,omitempty"`
 	Mixed        []pendingKey              `json:"mixed,omitempty"`
 	MixedRepairs int                       `json:"mixed_repairs,omitempty"`
+	VoidOpen     []pendingKey              `json:"void_open,omitempty"`
 	OptRepairs   int                       `json:"opt_repairs,omitempty"`
 	GraphKeep    map[pendingKey]cachedType `json:"graph_keep,omitempty"`
 	GraphRepairs int                       `json:"graph_repairs,omitempty"`
@@ -393,6 +394,7 @@ func (cf *inferCacheFile) inference() *inference {
 	inf.none, inf.noUnion, inf.noDrop = set(cf.None), set(cf.NoUnion), set(cf.NoDrop)
 	inf.hardAny, inf.graphForce, inf.noOptStore, inf.noFresh = set(cf.HardAny), set(cf.GraphForce), set(cf.NoOptStore), set(cf.NoFresh)
 	inf.mixed, inf.mixedRepairs = set(cf.Mixed), cf.MixedRepairs
+	inf.voidOpen = set(cf.VoidOpen)
 	inf.optStoreRepairs = cf.OptRepairs
 	inf.graphRepairs, inf.settling, inf.resolved = cf.GraphRepairs, cf.Settling, cf.Resolved
 	if cf.GraphKeep != nil {
@@ -496,6 +498,7 @@ func writeInferCache(path string, opts *options) error {
 	cf.None, cf.NoUnion, cf.NoDrop = keys(inf.none), keys(inf.noUnion), keys(inf.noDrop)
 	cf.HardAny, cf.GraphForce, cf.NoOptStore, cf.NoFresh = keys(inf.hardAny), keys(inf.graphForce), keys(inf.noOptStore), keys(inf.noFresh)
 	cf.Mixed, cf.MixedRepairs = keys(inf.mixed), inf.mixedRepairs
+	cf.VoidOpen = keys(inf.voidOpen)
 	cf.OptRepairs = inf.optStoreRepairs
 	cf.GraphRepairs, cf.WidenRedo, cf.Settling, cf.Resolved = inf.graphRepairs, opts.widenRedo, inf.settling, inf.resolved
 	if inf.graphKeep != nil {

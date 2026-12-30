@@ -117,11 +117,17 @@ func (f *fctx) strFreshWrap(n parser.Node, e expr) expr {
 }
 
 // looseOn: this is user code of a program that holds mutable Strings untyped (decision 619).
-func (f *fctx) looseOn() bool { return len(f.c.strSites) > 0 && f.f != nil && !f.f.isPrelude() }
+func (f *fctx) looseOn() bool { return f.c.strLooseOn && f.f != nil && !f.f.isPrelude() }
+
+// looseDynEdit: this edit without a block of a String held untyped is a dynamic call, whose dispatcher changes it in
+// place (sharedStrArm). As one expression it runs at its turn among the operands around it (decision 619).
+func (f *fctx) looseDynEdit(n *parser.CallNode) bool {
+	return f.looseOn() && !f.lenient() && n.Block == nil && isEditName(n.Name) && isAny(stripOpt(f.probeType(n.Receiver, nil)))
+}
 
 // looseStr is a String the typed analysis could not share, made here: a *StrBuf held untyped, as a gem's (decision 619).
 func (f *fctx) looseStr(n parser.Node, e expr) (expr, bool) {
-	if len(f.c.strSites) == 0 || f.f == nil || !isClass(e.typ, "String") && !isAny(e.typ) {
+	if !f.c.strLooseOn || f.f == nil || !isClass(e.typ, "String") && !isAny(e.typ) {
 		return e, false
 	}
 	frozen, ok := f.c.strSites[strKeyOf(f.f, n)]
@@ -318,7 +324,7 @@ var gemFreshText = regexp.MustCompile(`\bString\.new\b|\+["']|["']\.(dup|b)\b`)
 
 // hasSharedStrs is whether gem code may make a mutable String held untyped, so untyped reads must open one.
 func (c *Compiler) hasSharedStrs() bool {
-	if len(c.strGem) > 0 || len(c.strSites) > 0 {
+	if len(c.strGem) > 0 || c.strLooseOn {
 		return true
 	}
 	if c.sharedStrs == 0 {
@@ -474,6 +480,8 @@ func strArgHand(m *Method) bool {
 	switch owner.RubyName {
 	case "Kernel", "Object", "IO", "BasicObject", "Module", "Class":
 		return strSnapKernel[m.Name] || strSnapReads[m.Name]
+	case "Array":
+		return m.Name == "join" // its separator (#305)
 	}
 	return strSnapOwners[owner.RubyName] && m.Name != "initialize" && m.Name != "new"
 }
@@ -764,7 +772,15 @@ func (c *Compiler) strParamTypes(m *Method) {
 // strPrintValue is `x = p(buf)`: p prints the snapshot and its value is the String itself (decision 543, §3.3).
 func (f *fctx) strPrintValue(n *parser.CallNode) (expr, bool) {
 	args := callArgs(n)
-	if n.Receiver != nil || n.Name != "p" && n.Name != "pp" || len(args) != 1 || n.Block != nil || !isStrBuf(f.probeType(args[0], nil)) {
+	if n.Receiver != nil || n.Name != "p" && n.Name != "pp" || len(args) != 1 || n.Block != nil || isSplat(args[0]) {
+		return expr{}, false
+	}
+	if _, done := args[0].(*exprNode); done { // this rewrite's own call
+		return expr{}, false
+	}
+	at := f.probeType(args[0], nil)
+	loose := isAny(at) && f.looseOn() && !f.lenient() // it may be a String held untyped (decision 619)
+	if !loose && !isStrBuf(at) {
 		return expr{}, false
 	}
 	if f.stmtCall == parser.Node(n) { // a statement: nothing reads the value, so it is p's own nil, as the type graph has it
@@ -773,11 +789,15 @@ func (f *fctx) strPrintValue(n *parser.CallNode) (expr, bool) {
 	x := f.genExpr(args[0], nil)
 	t := f.newTmp()
 	f.define(goExpr(t), nodeOf(x))
+	shown := expr{x: goExpr(t), typ: at}
+	if !loose {
+		shown = expr{x: methodCall(goExpr(t), "str"), typ: f.cls("String")}
+	}
 	c, a := *n, *n.Arguments
-	a.Arguments = []parser.Node{&exprNode{Node: args[0], e: expr{x: methodCall(goExpr(t), "str"), typ: f.cls("String")}}}
+	a.Arguments = []parser.Node{&exprNode{Node: args[0], e: shown}}
 	c.Arguments = &a
 	f.emitExprStmt(n, f.genCall0(&c, nil))
-	return expr{x: goExpr(t), typ: TStrBuf{}, done: true}, true
+	return expr{x: goExpr(t), typ: at, done: true}, true
 }
 
 // strLateArgs: a later argument may append to a mutable String an earlier one passes, and MRI's method reads it after, so the pointer waits in a temporary and its snapshot is taken at the call.
@@ -1056,7 +1076,7 @@ func (f *fctx) strAppendRefused(n parser.Node, t TClass, name string) bool {
 
 // strLateKey holds a mutable Hash-literal key as its pointer: MRI copies the key when the Hash is built, after every pair ran (S4).
 func (f *fctx) strLateKey(k expr, n parser.Node, late *bool) expr {
-	if !isStrBuf(stripOpt(k.typ)) {
+	if loose := isAny(k.typ) && f.looseOn() && !f.lenient(); !loose && !isStrBuf(stripOpt(k.typ)) {
 		return f.strLatePin(k, n, *late)
 	}
 	*late = true
@@ -1105,7 +1125,7 @@ func (c *Compiler) strLinkTypes() {
 func (f *fctx) strCall(n **parser.CallNode) (expr, bool) {
 	f.looseKept(*n)
 	if !f.strOn() {
-		return expr{}, false
+		return f.strPrintValue(*n)
 	}
 	c := *n
 	var rt Type
@@ -1151,7 +1171,7 @@ func (f *fctx) looseKept(n *parser.CallNode) {
 	if !f.looseOn() || f.lenient() || f.pass != 2 {
 		return
 	}
-	if edit := strAppendFamily[n.Name] || strBangs[n.Name] != "" || strEditNames[n.Name] || n.Name == "insert" || n.Name == "prepend" || n.Name == "setbyte"; edit && n.Receiver != nil &&
+	if isEditName(n.Name) && n.Receiver != nil &&
 		f.c.strSeen != nil && !slices.Contains(f.c.strLoose, strKeyOf(f.f, n.Receiver)) && isAny(stripOpt(f.probeType(n.Receiver, nil))) {
 		_ = f.proofErrorf(n.Receiver, n, "`%s` is changed while held untyped (decision 619)", f.f.text(n.Receiver.GetLocation())) // it joins them
 	}
@@ -1165,14 +1185,31 @@ func (f *fctx) looseKept(n *parser.CallNode) {
 	}
 }
 
+// isCopy is `x.dup` or `x.clone`.
+func isCopy(n parser.Node) bool {
+	c, ok := n.(*parser.CallNode)
+	return ok && c.Receiver != nil && c.Block == nil && (c.Name == "dup" || c.Name == "clone") && len(callArgs(c)) == 0
+}
+
+// looseCopy is `raise C, s.dup`'s message: nothing else holds the copy, so it passes as a plain String (decision 619).
+func (f *fctx) looseCopy(n parser.Node, e expr) expr {
+	if !f.looseOn() || f.lenient() || !isAny(e.typ) || !isCopy(n) {
+		return e
+	}
+	return withNode(f.coerceX(n, e, f.cls("String")), f.cls("String"))
+}
+
 // looseArg refuses the same of a core method the walk does not prove a reader: StringIO.new, Kernel#String.
 func (f *fctx) looseArg(n parser.Node, m *Method, p Param, a expr) {
-	if !f.looseOn() || f.lenient() || f.pass != 2 || !isAny(stripOpt(a.typ)) || m == nil || m.File == nil || !m.File.isPrelude() {
+	if !f.looseOn() || f.lenient() || f.pass != 2 || !isAny(stripOpt(a.typ)) || m == nil || m.File == nil || !m.File.isPrelude() && m.inherited == nil {
 		return
 	}
 	str := isClass(stripOpt(p.Type), "String")
 	if !str && (!isAny(p.Type) || m.Name != "String") {
 		return
+	}
+	if isCopy(n) {
+		return // the copy the error below asks for: nothing else holds it
 	}
 	if ok, did := f.strArgRule(m, p); !ok {
 		f.strErrorf(n, "a String appended to through an alias (decision 543) reaches `%s`'s parameter `%s`, which may keep, return or change it (%s); pass a copy (`.dup`)", m, p.Name, strings.TrimPrefix(did, "refused: "))
