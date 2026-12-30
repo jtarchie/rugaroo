@@ -237,10 +237,6 @@ func rbTrapSignals() {
 	signal.Notify(rbSigCh, os.Interrupt, syscall.SIGTERM)
 	go func() {
 		for sig := range rbSigCh {
-			if rbTrapHook != nil {
-				rbSpawned.Store(true) // the hook runs Ruby here, off main
-				rbTagGoroutine()
-			}
 			if rbTrapHook != nil && rbTrapHook(sig) {
 				continue
 			}
@@ -334,6 +330,8 @@ var rbTrapHook func(sig os.Signal) bool
 
 // rbTrapped runs or ignores a trapped signal, reporting whether sig had a handler.
 func rbTrapped(sig os.Signal) bool {
+	rbSpawned.Store(true) // the handler runs Ruby here, off main
+	rbTagGoroutine()
 	rbTrapMu.Lock()
 	h, ok := rbTraps[sig]
 	rbTrapMu.Unlock()
@@ -2038,7 +2036,7 @@ func rbIvarDefined(a, name any) bool {
 // ivars to write (decision 627). A frozen String is not asked: its table would be kept by every program that comes here,
 // and the write raises NameError anyway.
 func rbIvarCheck(a any) {
-	frozen := false
+	var frozen bool
 	switch rbUnbox(a).(type) {
 	case nil:
 		frozen = true
