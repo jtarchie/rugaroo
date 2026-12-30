@@ -277,6 +277,8 @@ type bootFacts struct {
 	dmDefined        map[*parser.CallNode]bool             // the define_method calls boot's methods became defs from
 	valueCalls       map[string]int                        // names of calls whose value is used, 2 with a block (callValueUsed)
 	slotReads        map[string]int                        // overrideRead's calls
+	nameReads        map[string]bool                       // nameRead's names
+	voidMaybe        map[pendingKey][]*Method              // the void methods decideVoids asks the graph about (decision 630)
 	readResults      map[string]int                        // resultRead's calls, over every file but the prelude
 	bootState        []boot.ClassStateInfo                 // every class-level ivar boot left
 	dmCells          map[int]string                        // the constant each variable define_method blocks share became (decision 611)
@@ -1058,6 +1060,9 @@ func (c *Compiler) roundPass(opts *options, tick func(string)) error {
 	}
 	c.fillFromGraph(opts.infer)
 	tick("graph")
+	if c.decideVoids(opts.infer) {
+		return errNeedInstances
+	}
 	if c.instMissing { // the graph named a generic instance this compile lacks: the pass runs again with it
 		return errNeedInstances
 	}

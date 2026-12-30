@@ -1563,6 +1563,10 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 		}
 		return g.joinAll(ts)
 	}
+	if n.Block == nil && g.c.overCoreVoid(rc.C, e.M, n.Name) {
+		g.last = "an override answers a value where the core method declares none"
+		return TAny{}
+	}
 	if t, ok := g.attrCall(e, args); ok {
 		return t
 	}

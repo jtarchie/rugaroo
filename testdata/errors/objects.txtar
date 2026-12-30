@@ -1524,3 +1524,18 @@ class Tip < Nest
 end
 
 p Wrap.new(Wrap.new(Tip.new)).walk
+-- initialize_value.rb --
+# error: main.rb:9: the value of Part#initialize cannot be used: its signature says it answers nothing (`-> void`)
+# it reached go build, as "(no value) used as value" (decision 630)
+class Part
+  def initialize = @size = 1
+end
+
+class Wheel < Part
+  def initialize
+    size = super
+    p size
+  end
+end
+
+Wheel.new
