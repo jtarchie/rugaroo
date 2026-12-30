@@ -59,7 +59,7 @@ func (f *fctx) genRaise(n *parser.CallNode) expr {
 				f.errorf(args[0], "%s is not an exception class", cls.RubyName)
 			}
 			msg := f.genExpr(args[1], f.cls("String"))
-			val = f.genNew(n, cls, nil, []expr{msg}, nil, nil)
+			val = f.genNew(n, cls, nil, []expr{f.looseCopy(args[1], msg)}, nil, nil)
 		}
 		if len(args) == 3 { // `raise C, msg, backtrace`
 			tmp := f.newTmp()

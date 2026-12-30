@@ -441,7 +441,7 @@ func (c *Compiler) paramSig(m *Method) (string, bool) {
 // Node#receiver under MethodDispatchNode's): then it infers its own value, and typeAbstracts widens the parent to it.
 func (c *Compiler) inheritsRet(m *Method) bool {
 	abstract := m.inherited != nil && m.inherited.advisoryRet && m.inherited.Node != nil && onlyRaises(m.inherited.Node) // a sidecar's untyped hint on a stub that only raises types no override
-	return m.inherited != nil && !m.retTentative && !abstract && (!c.gemFile(m.File) || !onlyLiteral(m.inherited.Node))
+	return m.inherited != nil && !m.retTentative && !c.looseShown(m) && !abstract && (!c.gemFile(m.File) || !onlyLiteral(m.inherited.Node))
 }
 
 // inferRet: a dry run joins the body's returns; provisional until ivar discovery finishes (discoverIvars clears it).
@@ -845,6 +845,9 @@ func (c *Compiler) inheritSignature(m *Method) bool { //nolint:cyclop,gocognit /
 	if m.Name == "initialize" && m.Node != nil && c.gemFile(m.File) && c.testsTypedParam(m, e.M) {
 		return false // Sequel::NoMatchingRow's `initialize(msg = nil)`, given the Dataset or a message, over Exception's String?
 	}
+	if m.Name == "initialize" && m.Node != nil && c.strLooseOn && !m.File.isPrelude() && !c.gemFile(m.File) && e.M.File != nil && e.M.File.isPrelude() {
+		return false // Exception's String? would copy the mutable String its caller holds untyped (decision 619)
+	}
 	if e.M.Block != nil && m.Node != nil && !e.M.Block.Rest {
 		if n, ok := yieldArity(m.Node.Body); ok && n != len(e.M.Block.Params) {
 			return false // Matrix#each_with_index yields e, row, col over Enumerable's (E, Integer): its own block (decision 412)
@@ -923,6 +926,10 @@ func (c *Compiler) hookClassFor(owner *Class, t Type) Type {
 // body's returns fit it (decision 564).
 func (c *Compiler) inheritRet(m *Method, e *entry) {
 	r := subst(e.M.Ret, e.Env)
+	if c.looseShown(m) { // a String would be a copy of the mutable String its body may answer
+		m.Ret = TAny{}
+		return
+	}
 	if r != nil && !isAny(r) && !isVoid(r) && m.Kind == kindDef && m.Node != nil && !e.M.inferRet && (!c.gemFile(m.File) || makesContainer(m, r)) && c.inheritsRet(m) {
 		m.inheritedRet, m.retTentative, m.inferRet = r, true, true
 		return

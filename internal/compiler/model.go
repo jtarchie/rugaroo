@@ -221,6 +221,7 @@ type Method struct {
 	seqAdapter   bool   // a closure overriding an iterator: GoName gains _blk, an iter.Seq adapter keeps the name
 	staticPriv   int8   // staticPrivate's answer once class shapes are fixed (Class.shapeFixed): 0 unknown, 1 yes, 2 no
 	protoOpt     bool   // a to_s or inspect whose parameters are all optional (ast's `inspect(indent=0)`): GoName gains _opt, a no-argument adapter keeps the name the runtime asserts
+	shownAny     bool   // a user's to_s or inspect that may answer a mutable String held untyped: GoName gains _own, an adapter keeps the name the runtime asserts (looseShown)
 	seqRest      bool   // an iterator `each(*args)` under Enumerable: GoName gains _rest, a no-argument iter.Seq adapter keeps the name
 	shadowed     []slot // ancestors' interface slots this override's signature differs from, nearest first; adapters answer them
 	BlockParam   string // name of an explicit &block parameter

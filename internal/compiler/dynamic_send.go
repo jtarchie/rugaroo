@@ -94,6 +94,11 @@ func (c *Compiler) emitRespond(name string) {
 	}
 	checks := c.markerChecks("_Responds"+gn, public) // inline: the table had this one reader, and was a function per name (decision 485)
 	body := checks
+	if c.strLooseOn && !rubyPrivate[name] { // a mutable String has String's methods and the edits String itself lacks here (decision 618)
+		if e := c.classes["String"].lookup(name); e != nil && !e.M.Private || isEditName(name) {
+			body = append(body, ifThen(define(xs(id("_"), id("ok")), &ast.TypeAssertExpr{X: id("recv"), Type: goExpr("*StrBuf")}), id("ok"), retX(id("true"))))
+		}
+	}
 	if nc := c.classes["NilClass"]; slices.Contains(public, nc) { // nil has no Go method to ask its class by
 		body = append(body, ifThen(nil, &ast.BinaryExpr{X: id("recv"), Op: token.EQL, Y: id("nil")}, retX(id("true"))))
 	}
@@ -128,6 +133,14 @@ func (c *Compiler) allMethodNames(gemOnly bool) []string {
 			if e.M.Name != "initialize" && !strings.HasPrefix(e.M.Name, "__") && !helper && (!preludeOnly || lits[e.M.Name]) {
 				seen[e.M.Name] = true
 			}
+		}
+	}
+	if c.strLooseOn { // a mutable String's edits, which String itself lacks here (decision 619)
+		for _, names := range []map[string]bool{strAppendFamily, strEditNames, setOf("insert", "prepend", "setbyte")} {
+			maps.Copy(seen, names)
+		}
+		for n := range strBangs {
+			seen[n] = true
 		}
 	}
 	out := make([]string, 0, len(seen))

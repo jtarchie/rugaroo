@@ -219,11 +219,17 @@ type interpPart struct {
 // interpParts appends the Go string pieces of an interpolation's parts.
 // Adjacent literals (`"a" "#{b}"`) nest an InterpolatedStringNode as a part.
 func (f *fctx) interpParts(ps []parser.Node, parts []interpPart) []interpPart {
-	for _, p := range ps {
+	for i, p := range ps {
 		switch p := p.(type) {
 		case *parser.StringNode:
 			parts = append(parts, interpPart{code: strLit(p.Unescaped.Value), kind: 'l'})
 		case *parser.InterpolatedStringNode:
+			if f.looseOn() && !f.lenient() && editsLater(ps[i+1:]) { // a literal of its own: MRI has joined it before the next one's edit runs (decision 619)
+				t := f.newTmp()
+				f.define(goExpr(t), xOf(f.genExpr(p, f.cls("String"))))
+				parts = append(parts, interpPart{code: goExpr(t), kind: 's', node: p, held: true})
+				continue
+			}
 			parts = f.interpParts(p.Parts, parts)
 		case *parser.EmbeddedStatementsNode:
 			st := p.Statements
@@ -236,11 +242,16 @@ func (f *fctx) interpParts(ps []parser.Node, parts []interpPart) []interpPart {
 				e = f.voidAsNil(e)
 			}
 			late := isStrBuf(e.typ)
-			if late { // MRI reads a part's bytes when it joins them: a later part's append shows in this one (decision 543, S3)
+			switch {
+			case isAny(e.typ) && f.looseOn() && !f.lenient() && editsLater(ps[i+1:]): // a String held untyped, as the next case (decision 619)
+				t := f.newTmp()
+				f.define(goExpr(t), goCall("rbToSKept", "", xOf(e)))
+				e, late = expr{x: goExpr(t), typ: TAny{}}, true
+			case late: // MRI reads a part's bytes when it joins them: a later part's append shows in this one (decision 543, S3)
 				t := f.newTmp()
 				f.define(goExpr(t), nodeOf(e))
 				e = expr{x: methodCall(goExpr(t), "str"), typ: f.cls("String")}
-			} else {
+			default:
 				e = f.strSnap(e)
 			}
 			ip := interpPart{code: f.toS(st.Body[0], e), kind: 'o', node: st.Body[0], held: late, late: late}

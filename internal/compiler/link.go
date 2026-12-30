@@ -130,6 +130,9 @@ func (c *Compiler) link(ctx context.Context) {
 			case protoOptShape(m):
 				m.protoOpt = true
 				m.GoName += "_opt"
+			case c.looseShown(m):
+				m.shownAny = true
+				m.GoName += looseShownSuffix
 			}
 		}
 	}

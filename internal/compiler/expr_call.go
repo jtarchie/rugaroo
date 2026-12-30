@@ -300,7 +300,7 @@ func (f *fctx) genCall0(n *parser.CallNode, expected Type) expr {
 	case n.Receiver == nil:
 		recv = expr{x: goExpr(f.selfCode), typ: f.selfType, classObj: f.selfClassObj}
 	default:
-		recv = f.valueOf(f.genExpr(n.Receiver, nil))
+		recv = f.pinLooseRecv(n, f.valueOf(f.genExpr(n.Receiver, nil)), callArgs(n))
 	}
 	if raisesFirst(recv) { // `Missing.record(x)`: the NameError comes first (decision 363)
 		if n.Arguments != nil {
@@ -316,7 +316,7 @@ func (f *fctx) genCall0(n *parser.CallNode, expected Type) expr {
 	if v, ok := f.iterCallValue(n, recv); ok {
 		return v
 	}
-	return f.genMethodCall(n, recv, n.Name, callArgs(n), n.Block)
+	return f.looseShownRead(n, recv, func() expr { return f.genMethodCall(n, recv, n.Name, callArgs(n), n.Block) })
 }
 
 func (f *fctx) genSafeNav(n *parser.CallNode) expr {
