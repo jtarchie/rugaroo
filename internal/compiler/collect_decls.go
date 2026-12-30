@@ -323,7 +323,7 @@ var helperMethodNames = map[string]bool{
 	"Append": true, "At": true, "Call": true, "ClassID": true, "ClassObj": true, "ClassOf": true, "Consts": true, "Copy": true,
 	"DefAny": true, "DelegateObj": true, "Delete": true, "Desc": true, "Drop": true, "Clone": true, "Dup": true, "EqAny": true, "FromAny": true,
 	"Get": true, "Has": true, "IvarDel": true, "Ivars": true, "IvarSet": true, "KeysAny": true, "Len": true, "Make": true,
-	"PairsAny": true, "Resize": true, "Set": true, "Store": true, "Sub": true, "ToAny": true, "Tuple": true,
+	"PairsAny": true, "Resize": true, "Set": true, "Store": true, "Sub": true, "ToAny": true, "Tuple": true, "Widened": true,
 }
 
 // nameGo keeps user classes and constants off every other package-level Go
@@ -429,7 +429,7 @@ func (c *Compiler) collectClass(ctx context.Context, f *File, n *parser.ClassNod
 		if call, ok := sup.(*parser.CallNode); ok && call.Name == "DelegateClass" {
 			sup = c.delegateClassSuper(ctx, f, call, scope)
 		}
-		if call, kind := valueClass(sup); call != nil && !reopen { // `class X < Struct.new(:a)`: a hidden value class as the super, as MRI's anonymous one
+		if call, kind := c.valueClassAt(f, sup, scope); call != nil && !reopen { // `class X < Struct.new(:a)`: a hidden value class as the super, as MRI's anonymous one
 			anon := "Struct_" + strings.ReplaceAll(name, "::", "_")
 			c.collectValueClassAs(ctx, f, &parser.ConstantWriteNode{Name: anon, Value: call, Location: call.Location, NameLoc: call.Location}, call, kind, scope, true)
 			sup = &parser.ConstantReadNode{Name: anon, Location: call.Location}

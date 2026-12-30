@@ -3021,3 +3021,25 @@ module HashTests
     end
   end
 end
+
+module HashTests
+  # A merge on a Hash only the run knows makes a Hash of whatever both hold (decision 624).
+  class UntypedMergeTest < Minitest::Test
+    #: (untyped, untyped) -> untyped
+    def hash_mix(a, b) = a.merge(b)
+
+    def test_merge_takes_another_value_type
+      h = { a: 1 }
+      assert_equal [{ a: 1, b: 2 }, { a: 1, b: "x" }, { a: 1, "s" => 1 }, { a: nil }, { a: 1 }],
+                   [hash_mix(h, { b: 2 }), hash_mix(h, { b: "x" }), hash_mix(h, { "s" => 1 }), hash_mix(h, { a: nil }), h]
+      assert_equal "{a: 1.5, b: 2}", hash_mix({ a: 1.5 }, { b: 2 }).inspect
+    end
+
+    def test_merge_keeps_the_default
+      d = Hash.new(0) #: Hash[Symbol, Integer]
+      d[:x] = 1
+      w = hash_mix(d, { y: "s" })
+      assert_equal [{ x: 1, y: "s" }, 0], [w, w[:zip]]
+    end
+  end
+end

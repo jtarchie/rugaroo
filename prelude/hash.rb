@@ -922,6 +922,20 @@ class Hash < Object
   #: () -> untyped
   def _dup = __dup_copy
 
+  # This Hash as an untyped one when it cannot hold k => v, for a dynamic merge, whose result is a new Hash of anything; else nil. One with a
+  # default proc keeps its types: the proc takes the typed Hash.
+  #: (untyped, untyped) -> untyped
+  def _widened(k, v) = %x{
+    if self.defProc != nil || rbFits[K](k) && rbFits[V](v) {
+      return nil
+    }
+    out := self._ToAny()
+    if self.hasDef {
+      out.defVal, out.hasDef = rbElem(self.defVal), true
+    }
+    return out
+  }
+
   # Blockless forms (decision 12's `__<name>_enum`): an Enumerator that answers size, to_a and inspect (Enumerator::Pending).
   #: () -> Enumerator::Pending[[K, V]]
   def __select_enum = Enumerator::Pending.new(self, "select", to_a, true)
@@ -1014,6 +1028,22 @@ class Hash < Object
   def __copy_default(other) = %x{
     self.defProc, self.hasDef, self.defVal = other.defProc, other.hasDef, other.defVal
   }
+
+  # MRI's ArgumentError for the keywords a Proc literal was called with (this Hash): one of required is missing, or, unless optional is nil
+  # (the literal takes `**rest`), one is not known.
+  #: (Array[Symbol], Array[Symbol]?) -> void
+  def __check_keywords(required, optional)
+    missing = required.reject { |k| __key_any?(k) }
+    raise ArgumentError, "missing keyword#{"s" if missing.size > 1}: #{missing.map(&:inspect).join(", ")}" unless missing.empty?
+    return if optional.nil?
+
+    known = required + optional
+    unknown = keys.reject { |k| known.any? { |s| s == k } }
+    raise ArgumentError, "unknown keyword#{"s" if unknown.size > 1}: #{unknown.map(&:inspect).join(", ")}" unless unknown.empty?
+  end
+
+  #: (untyped) -> bool
+  def __key_any?(k) = _has(k)
 
   #: () -> void
   def __check_frozen = %x{ self.rbCheckFrozen() }

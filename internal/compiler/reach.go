@@ -408,9 +408,7 @@ func (r *reach) walk(n parser.Node, skipDefs bool) {
 		for _, cls := range r.c.perRunClasses(n) {
 			r.named[cls] = true // evaluated here: its class object's methods run (decision 259)
 		}
-		if n.Receiver == nil && len(r.scope) > 0 && slices.ContainsFunc(r.scope[len(r.scope)-1].singletonDefs, func(d singletonDef) bool { return d.node.Name == n.Name }) {
-			r.named[r.scope[len(r.scope)-1]] = true // a body's `register :webrick, WEBrick` calls its own class method
-		}
+		r.bodyCall(n)
 		if r.call(n) {
 			return
 		}
@@ -426,6 +424,17 @@ func (r *reach) walk(n parser.Node, skipDefs bool) {
 	}
 	for _, ch := range n.CompactChildNodes() {
 		r.walk(ch, skipDefs)
+	}
+}
+
+// bodyCall makes the class whose body calls n on itself live: `register :webrick, WEBrick`, its own class method, or `NONE = new(max: 0)` (decision 624).
+func (r *reach) bodyCall(n *parser.CallNode) {
+	if len(r.scope) == 0 || n.Receiver != nil && !isSelfNode(n.Receiver) {
+		return
+	}
+	cls := r.scope[len(r.scope)-1]
+	if n.Name == "new" || n.Receiver == nil && slices.ContainsFunc(cls.singletonDefs, func(d singletonDef) bool { return d.node.Name == n.Name }) {
+		r.named[cls] = true
 	}
 }
 

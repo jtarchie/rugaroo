@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/rugaroo-ruby/go-ruby-prism/parser"
@@ -183,6 +185,7 @@ func (c *Compiler) defineMethodSource(site *dmSite, e boot.MethodInfo) string {
 	}
 	b.WriteString("\n")
 	edits, captured := c.cellEdits(site, e)
+	edits = append(edits, ivarNameEdits(site, e, edits)...)
 	for _, name := range captured {
 		lit, ok := e.Captures[name]
 		if !ok {
@@ -346,6 +349,81 @@ func (c *Compiler) cellEdits(site *dmSite, e boot.MethodInfo) (edits []textEdit,
 		}
 	}
 	return edits, rest
+}
+
+// ivarNameEdits writes the ivar's name in where a block computes it from the expression that named the method:
+// `define_method(snake(cls.name)) do instance_variable_set("@#{snake(cls.name)}", cls.new(self)) end` (easypost's services). Boot recorded the
+// method's name, so the ivar's is "@" and that, and the write is an ordinary one (decision 624). The expression must read captured locals only, and
+// nothing of self, which is the class outside the block and an instance inside.
+func ivarNameEdits(site *dmSite, e boot.MethodInfo, taken []textEdit) (edits []textEdit) {
+	args := callArgs(site.call)
+	if len(args) == 0 || !ivarName.MatchString("@"+e.Name) {
+		return nil
+	}
+	name := args[len(args)-1]
+	captured := map[parser.Node]bool{}
+	for _, u := range dmUses(site.block) {
+		captured[u.node] = !u.write
+	}
+	walkNode(site.block.Body, func(x parser.Node) (bool, bool) {
+		switch x := x.(type) {
+		case *parser.BlockNode, *parser.LambdaNode:
+			return false, false
+		case *parser.CallNode:
+			as := callArgs(x)
+			if !strings.HasPrefix(x.Name, "instance_variable_") || len(as) == 0 {
+				return false, true
+			}
+			str, ok := as[0].(*parser.InterpolatedStringNode)
+			if !ok || len(str.Parts) != 2 {
+				return false, true
+			}
+			lit, ok1 := str.Parts[0].(*parser.StringNode)
+			emb, ok2 := str.Parts[1].(*parser.EmbeddedStatementsNode)
+			if !ok1 || !ok2 || lit.Unescaped.Value != "@" || emb.Statements == nil || len(emb.Statements.Body) != 1 {
+				return false, true
+			}
+			expr := emb.Statements.Body[0]
+			if site.file.text(expr.GetLocation()) != site.file.text(name.GetLocation()) || !ofCaptures(expr, captured) ||
+				slices.ContainsFunc(taken, func(t textEdit) bool { return locInside(t.loc, str.Location) }) {
+				return false, true
+			}
+			iv, call, val := "@"+e.Name, x.Location, as[len(as)-1].GetLocation()
+			switch {
+			case x.Receiver == nil && x.Name == "instance_variable_set" && len(as) == 2:
+				end := val.StartOffset + val.Length
+				edits = append(edits, textEdit{parser.Location{StartOffset: call.StartOffset, Length: val.StartOffset - call.StartOffset}, "(" + iv + " = "},
+					textEdit{parser.Location{StartOffset: end, Length: call.StartOffset + call.Length - end}, ")"})
+			case x.Receiver == nil && x.Name == "instance_variable_get" && len(as) == 1:
+				edits = append(edits, textEdit{call, iv})
+			default:
+				edits = append(edits, textEdit{str.Location, strconv.Quote(iv)})
+			}
+		}
+		return false, true
+	})
+	return edits
+}
+
+var ivarName = regexp.MustCompile(`^@[a-zA-Z_][a-zA-Z0-9_]*$`)
+
+func locInside(in, out parser.Location) bool {
+	return in.StartOffset >= out.StartOffset && in.StartOffset < out.StartOffset+out.Length
+}
+
+// ofCaptures reports an expression of captured locals, constants, literals and calls on them: one value wherever it is written.
+func ofCaptures(n parser.Node, captured map[parser.Node]bool) bool {
+	return !anyNode(n, func(x parser.Node) bool {
+		switch x := x.(type) {
+		case *parser.CallNode:
+			return x.Receiver == nil || x.Block != nil
+		case *parser.LocalVariableReadNode:
+			return !captured[x]
+		case *parser.ArgumentsNode, *parser.ConstantReadNode, *parser.ConstantPathNode, *parser.StringNode, *parser.SymbolNode, *parser.IntegerNode:
+			return false
+		}
+		return true
+	})
 }
 
 // blockAsMethodBody is body's text with each `next` that leaves the block itself (not a nested one) as `return`, and edits made.

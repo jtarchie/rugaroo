@@ -290,7 +290,7 @@ func (sc *requireScan) walk(f *File) {
 	if f.data != nil {
 		sc.lib("stringio")
 	}
-	if bytes.Contains(f.Src, []byte("Gem::Version")) { // MRI loads RubyGems itself, unasked
+	if bytes.Contains(f.Src, []byte("Gem::Version")) || bytes.Contains(f.Src, []byte("Gem::Platform")) { // MRI loads RubyGems itself, unasked
 		sc.lib("rubygems")
 	}
 	prev := sc.top // a require inside a method that names a file walks it: the caller's position is restored after

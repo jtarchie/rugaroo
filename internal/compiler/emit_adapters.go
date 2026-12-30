@@ -608,6 +608,23 @@ func passArgc(slot, own *Method, n int) string {
 	return ""
 }
 
+// kwAdapterBody is adapterBody for a slot whose keywords e takes too (kwSlot).
+func (c *Compiler) kwAdapterBody(f *fctx, cls *Class, e entry, s slot) methodBody {
+	env := c.slotEnv(s)
+	recv := expr{x: ast.NewIdent("self"), typ: TClass{C: cls}}
+	res := f.callEntry(&parser.NilNode{}, &e, recv, kwAdapterArgs(s.e.M, env), nil)
+	ret := subst(s.e.M.Ret, env)
+	switch {
+	case c.unreadResult(e.M, res.typ, ret):
+		f.unreadReturn(res, ret)
+	case !isVoid(ret):
+		f.returnStmt(f.coerceX(&parser.NilNode{}, res, ret))
+	case !noGo(res.x):
+		f.exprStmt(nodeOf(res))
+	}
+	return bodyOf(f)
+}
+
 // adapterBody answers slot s of an ancestor's interface with cls's method e
 // (checked by checkAdaptable): an argument count e cannot take raises MRI's
 // ArgumentError, anything else converts across the two signatures.
@@ -645,17 +662,7 @@ func (c *Compiler) adapterBody(cls *Class, e entry, s slot) methodBody {
 		return nodesBody(c.iterAdapterBody(cls, e, s))
 	}
 	if kwSlot(e.M, s.e.M) {
-		env := c.slotEnv(s)
-		recv := expr{x: ast.NewIdent("self"), typ: TClass{C: cls}}
-		res := f.callEntry(&parser.NilNode{}, &e, recv, kwAdapterArgs(s.e.M, env), nil)
-		ret := subst(s.e.M.Ret, env)
-		switch {
-		case !isVoid(ret):
-			f.returnStmt(f.coerceX(&parser.NilNode{}, res, ret))
-		case !noGo(res.x):
-			f.exprStmt(nodeOf(res))
-		}
-		return bodyOf(f)
+		return c.kwAdapterBody(f, cls, e, s)
 	}
 	n := len(s.e.M.Params)
 	if req, maxArgs := arity(e.M); n < req || maxArgs >= 0 && n > maxArgs {
@@ -695,12 +702,64 @@ func (c *Compiler) adapterBody(cls *Class, e entry, s slot) methodBody {
 		// often an ivar assignment the caller ignores: rubocop's Ext::RegexpNode#assign_properties(*) sets @parsed_tree
 		// where Parser's answers the location); a typed mismatch is checkAdaptable's error instead
 		f.returnStmt(callOf(&ast.IndexExpr{X: ast.NewIdent("rbAsOrZero"), Index: goExpr(c.goType(ret))}, xOf(res)))
+	case c.unreadResult(e.M, res.typ, ret):
+		f.unreadReturn(res, ret)
 	case !isVoid(ret):
 		f.returnStmt(f.coerceX(&parser.NilNode{}, res, ret))
 	case !noGo(res.x):
 		f.exprStmt(nodeOf(res))
 	}
 	return bodyOf(f)
+}
+
+// unreadResult reports a gem override whose result cannot stand in for its slot's, of a name no call reads the result of: net-http-persistent's
+// store_connection ends in `@enqueued += 1` where connection_pool's ends in a push (decision 624).
+func (c *Compiler) unreadResult(m *Method, from, ret Type) bool {
+	return !isVoid(ret) && c.gemFile(m.File) && !isAny(from) && !c.adapts(from, ret, false) && !c.resultRead(m.Name)
+}
+
+// resultRead reports that some file, gems included, may read the result of a call to name: a call that is no statement of its own, a super in a
+// def of the name, or the name as a Symbol (send, method).
+func (c *Compiler) resultRead(name string) bool {
+	if c.readResults == nil {
+		c.readResults = map[string]int{}
+		for _, f := range c.files {
+			if f.isPrelude() || f.Root == nil {
+				continue
+			}
+			callsUsed(f.Root, c.readResults)
+			walkNode(f.Root, func(x parser.Node) (bool, bool) {
+				switch x := x.(type) {
+				case *parser.SymbolNode:
+					c.readResults[x.Unescaped.Value] = 1
+				case *parser.DefNode:
+					if x.Body != nil && walkNode(x.Body, func(y parser.Node) (bool, bool) {
+						switch y.(type) {
+						case *parser.SuperNode, *parser.ForwardingSuperNode:
+							return true, false
+						}
+						return false, true
+					}) {
+						c.readResults[x.Name] = 1
+					}
+				}
+				return false, true
+			})
+		}
+	}
+	return c.readResults[name] > 0
+}
+
+// unreadReturn calls the override and returns the slot's zero, which nothing reads.
+func (f *fctx) unreadReturn(res expr, ret Type) {
+	switch {
+	case noGo(res.x):
+	case isVoid(res.typ):
+		f.exprStmt(nodeOf(res))
+	default:
+		f.discardStmt(xOf(res))
+	}
+	f.returnStmt(&ast.StarExpr{X: goCall("new", "", goExpr(f.c.goType(ret)))})
 }
 
 // sameRest reports two methods of only `*args`, alike but for the return: the adapter passes them on.

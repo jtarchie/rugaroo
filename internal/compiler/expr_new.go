@@ -312,6 +312,13 @@ func (f *fctx) genDataWith(n parser.Node, recv expr, args []parser.Node) (expr, 
 		if !slices.ContainsFunc(nodes, func(x parser.Node) bool { _, ok := x.(*withMember); return ok }) {
 			f.discard(recv) // every member given: the receiver is still evaluated
 		}
+		if !generatedInit(cls) && defTakesKeywords(cls.lookup("initialize").M.Node) { // the class's own `initialize(max:, wait: 1)` gets every member by name, as MRI's with passes them (decision 624)
+			kw := &parser.KeywordHashNode{Location: n.GetLocation()}
+			for i, m := range vr.value.members {
+				kw.Elements = append(kw.Elements, &parser.AssocNode{Location: n.GetLocation(), Key: &parser.SymbolNode{Location: n.GetLocation(), Unescaped: parser.RubyString{Value: m}}, Value: nodes[i]})
+			}
+			nodes = []parser.Node{kw}
+		}
 		return f.genNew(n, cls, nodes, nil, nil, nil), true // no subclass: self.class.new is the constructor, not a _ClassOf() lookup
 	}
 	return f.genMethodCall(n, recv, "__with", nodes, nil), true

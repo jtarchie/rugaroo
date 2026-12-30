@@ -206,6 +206,7 @@ type dynState struct {
 	dynGo         map[string]string       // Go name → the Ruby name its dispatchers serve
 	dynWrapped    map[*Class][]dynWrapped // wrappers emitted, per class, for _Call
 	sendOn        map[string][]*Class     // per Go suffix, the struct classes a computed send/respond_to? on a receiver of known class may hold (decision 316)
+	blockAnswers  map[string]bool         // blockAnswerers' memo (decision 624)
 	ampDefs       map[string]bool         // user defs that forward a named &block to a callee using its value (decision 595)
 	dynBlockNames map[string]bool         // names a gem calls with a block on an untyped receiver: their block-taking methods get Dyn wrappers (decision 243)
 	dynBlockAll   bool                    // a gem sends a block to a computed name: every block-taking method gets a block wrapper (decision 243)
@@ -269,6 +270,7 @@ type bootFacts struct {
 	dmSites          map[*parser.CallNode]bool             // define_method calls boot recorded: no-ops at run time (decision 198)
 	dmDefined        map[*parser.CallNode]bool             // the define_method calls boot's methods became defs from
 	valueCalls       map[string]int                        // names of calls whose value is used, 2 with a block (callValueUsed)
+	readResults      map[string]int                        // resultRead's calls, over every file but the prelude
 	bootState        []boot.ClassStateInfo                 // every class-level ivar boot left
 	dmCells          map[int]string                        // the constant each variable define_method blocks share became (decision 611)
 	gemEvals         []boot.EvalInfo                       // a plain (not traced) compile's boot evals not collected yet (collectGemEvals, decision 603)
@@ -352,6 +354,7 @@ type refineState struct {
 	generic             map[pendingKey]bool         // decision 503's candidates (options.generic)
 	retTainted          map[*Method]bool            // return walks whose uses do not count: one read a recursion's provisional return or past a failure
 	rs                  *roundStats                 // this inference round's counters, under RUGAROO_TIMING or RUGAROO_ROUND_DUMP
+	typesFixed          bool                        // the pass stands: what formatGo still emits (dispatchers) may widen no parameter, as nothing runs again (decision 624)
 	widenChain          bool                        // this pass runs again if it widens a parameter, so it may widen in place (decision 480)
 	pendingParams       map[pendingKey]*Param       // each inferred parameter by its key, built on first use
 	dynSites            map[string]why              // RUGAROO_UNTYPED_REPORT: each dynamic call's root, by its entry in Warnings (noteDynSite)
@@ -1216,6 +1219,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	if err != nil {
 		return nil, err
 	}
+	c.typesFixed = true
 	lazy := map[string]bool{}
 	for _, k := range c.constList {
 		if k.File.isPrelude() {

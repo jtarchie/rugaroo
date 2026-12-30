@@ -45,7 +45,7 @@ func (c *Compiler) collect(ctx context.Context, f *File) {
 				c.collectTopDef(f, n)
 				c.scanDefBody(ctx, f, n.Body, nil)
 			case *parser.ConstantWriteNode:
-				if call, kind := valueClass(n.Value); call != nil {
+				if call, kind := c.valueClassAt(f, n.Value, nil); call != nil {
 					c.collectValueClass(ctx, f, n, call, kind, nil)
 					return
 				}

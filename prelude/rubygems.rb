@@ -34,6 +34,39 @@ module Gem
   #: () -> PathSupport
   def self.paths = PathSupport.new(@paths || {})
 
+  # What a program reports about its machine (easypost's User-Agent): the running one, where MRI answers the one it was built on.
+  class Platform
+    attr_reader :cpu #: String
+    attr_reader :os #: String
+    attr_reader :version #: String?
+
+    #: () -> Platform
+    def self.local
+      cpu, os = RUBY_PLATFORM.split("-", 2)
+      new(cpu.to_s, os.to_s, os == "darwin" ? __release.split(".").first : nil)
+    end
+
+    # Its own uname(1), not Etc's: every program naming Gem::Version loads this file.
+    #: () -> String
+    def self.__release = %x{
+      b, _ := exec.Command("uname", "-r").Output()
+      return String(strings.TrimSpace(string(b)))
+    }
+
+    #: (String, String, String?) -> void
+    def initialize(cpu, os, version)
+      @cpu = cpu
+      @os = os
+      @version = version
+    end
+
+    #: () -> Array[String?]
+    def to_a = [@cpu, @os, @version]
+
+    #: () -> String
+    def to_s = to_a.compact.join("-")
+  end
+
   # Where gems live, from GEM_HOME and GEM_PATH as `paths=` set them.
   class PathSupport
     #: (Hash[String, String]) -> void

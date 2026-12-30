@@ -33,6 +33,7 @@ type rbHashView interface {
 	_Delete(k any)
 	_Make() any
 	_Dup() any
+	_Widened(k, v any) any
 	rbCheckFrozen()
 }
 
@@ -528,8 +529,9 @@ func rbHashViewCopy(s rbHashView) rbHashView {
 	return s._Dup().(rbHashView)
 }
 
-// rbHashViewMerge stores each argument's entries in out; a block among args resolves a key both hold.
-func rbHashViewMerge(out rbHashView, args []any) {
+// rbHashViewMerge stores each argument's entries in out; a block among args resolves a key both hold. With widen (merge, whose out is a new
+// Hash) an entry out's types cannot hold makes it an untyped one: `{ a: 1 }.merge(b: "x")`. It answers out.
+func rbHashViewMerge(out rbHashView, args []any, widen bool) rbHashView {
 	blk, others := rbPopBlock(args)
 	for _, a := range others {
 		other := rbHashViewArg(a)
@@ -538,9 +540,15 @@ func rbHashViewMerge(out rbHashView, args []any) {
 			if blk != nil && out._Has(k) {
 				v = blk.fn(rbElem(k), rbElem(out._Get(k)), rbElem(v))
 			}
+			if widen {
+				if w, ok := out._Widened(k, v).(rbHashView); ok {
+					out = w
+				}
+			}
 			out._Store(k, v)
 		}
 	}
+	return out
 }
 
 // rbHashViewCall answers a dynamic call of name on a Hash's view, or false when name is not one of its names.
@@ -566,12 +574,10 @@ func rbHashViewCall(name string, s rbHashView, args []any) (any, bool) { //nolin
 		}
 		return Boolean(true), true
 	case "merge":
-		out := rbHashViewCopy(s)
-		rbHashViewMerge(out, args)
-		return out, true
+		return rbHashViewMerge(rbHashViewCopy(s), args, true), true
 	case "merge!", "update":
 		s.rbCheckFrozen()
-		rbHashViewMerge(s, args)
+		rbHashViewMerge(s, args, false)
 		return s, true
 	case "except", "slice":
 		ks := rbNewKeySet(args)

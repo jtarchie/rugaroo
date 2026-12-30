@@ -1,12 +1,4 @@
 Compile errors and warnings for control flow, exceptions, locals and assignment forms (docs/design.md decisions 4, 11, 14, 20, 33).
--- rescue_non_class.rb --
-# error: main.rb:5: rescue needs exception class names
-klass = StandardError
-begin
-  puts 1
-rescue klass
-  puts 2
-end
 -- rescue_ivar_target.rb --
 # error: main.rb:7: unsupported rescue target
 class Holder

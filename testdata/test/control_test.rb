@@ -7021,3 +7021,42 @@ module ControlTests
     end
   end
 end
+
+module ControlTests
+  CONTROL_KW = ->(env:, n:) { "#{env}-#{n}" }
+  CONTROL_KW_HASH = { a: lambda { |env:, n: 2, **kr| [env, n, kr] }, b: ->(x, k:) { [x, k] } }.freeze
+
+  # Proc literals with keywords whose calls are not all in view take them as one Hash (decision 624).
+  class ProcKeywordHashTest < Minitest::Test
+    def test_keywords
+      assert_equal %w[1-2 4-5], [CONTROL_KW.call(env: 1, n: 2), CONTROL_KW.call(n: 5, env: 4)]
+      assert_equal [[1, 2, { z: 3 }], ["s", 9, {}]], [CONTROL_KW_HASH[:a]&.call(env: 1, z: 3), CONTROL_KW_HASH[:a]&.call(env: "s", n: 9)]
+      assert_equal [7, "v"], CONTROL_KW_HASH[:b]&.call(7, k: "v")
+    end
+
+    def test_errors
+      e = assert_raises(ArgumentError) { CONTROL_KW.call(env: 1) }
+      assert_equal "missing keyword: :n", e.message
+      e = assert_raises(ArgumentError) { CONTROL_KW_HASH.fetch(:b).call(1, k: 2, q: 3) }
+      assert_equal "unknown keyword: :q", e.message
+    end
+  end
+
+  # `rescue` of a value: its ===, asked when an exception arrives (decision 624).
+  class RescueValueTest < Minitest::Test
+    #: (untyped) { () -> untyped } -> untyped
+    def control_rescue(matcher)
+      yield
+    rescue matcher => e
+      [:rescued, e.message]
+    end
+
+    def test_class_in_a_local
+      assert_equal [[:rescued, "a"], 1], [control_rescue(ArgumentError) { raise ArgumentError, "a" }, control_rescue(IOError) { 1 }]
+      e = assert_raises(TypeError) { control_rescue(TypeError) { raise TypeError, "t" } && control_rescue("x") { raise ArgumentError, "a" } }
+      assert_equal "class or module required for rescue clause", e.message
+      e = assert_raises(KeyError) { control_rescue(IOError) { raise KeyError, "k" } }
+      assert_equal "k", e.message
+    end
+  end
+end

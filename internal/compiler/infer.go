@@ -303,7 +303,7 @@ func (c *Compiler) resolvePending(m *Method, prm *Param, pp pendingParam) {
 // yieldValueUsed reports whether a yield in m's body is not a statement of its own (`out << yield`): the block's value
 // is then used, so it returns untyped rather than void (decision 183). With tailUsed (gem code), so is a yield whose
 // value the method returns (`@lock.synchronize { yield }` last, decision 226).
-func yieldValueUsed(body parser.Node, tailUsed bool, ampDefs map[string]bool) bool {
+func yieldValueUsed(body parser.Node, tailUsed bool, ampDefs, answers map[string]bool) bool {
 	used := false
 	valueBlocks := map[parser.Node]bool{} // blocks whose callee takes their value: `Array.new(n) { |i| yield i }` (matrix's build, decision 414)
 	anyNode(body, func(x parser.Node) bool {
@@ -325,7 +325,7 @@ func yieldValueUsed(body parser.Node, tailUsed bool, ampDefs map[string]bool) bo
 		}
 		switch x := x.(type) {
 		case *parser.CallNode:
-			if b, ok := x.Block.(*parser.BlockNode); ok && x.Name == "synchronize" { // its value is its block's: `def sync = @mutex.synchronize { yield }`
+			if b, ok := x.Block.(*parser.BlockNode); ok && answers[x.Name] { // its value is its block's: `def sync = @mutex.synchronize { yield }`
 				walk(x.Receiver, false, tail)
 				walk(b.Body, stmt, tail)
 				return
@@ -380,6 +380,69 @@ var blockValueTaken = map[string]bool{"map": true, "collect": true, "flat_map": 
 	"fill": true, "sub": true, "gsub": true, "bsearch": true, "bsearch_index": true, "index": true, "rindex": true, "find_all": true,
 	"each_with_object": false, "minmax_by": true, "chunk_while": true, "slice_when": true, "sort!": true, "sort_by!": true, "uniq!": true, "tally_by": true,
 	"filter!": true, "transform_values": true, "transform_keys": true, "merge": true, "merge!": true, "update": true, "match": true}
+
+// answersBlock are the core methods whose value is their block's; blockAnswerers adds the program's own.
+var answersBlock = []string{"synchronize", "open", "catch", "timeout", "chdir", "handle_interrupt"}
+
+// blockDropped are the core methods, beside each and its kin, that drop their block's value: a class's own def of that name may end in a yield, and
+// a call by that name is as likely core's.
+var blockDropped = map[string]bool{"reverse_each": true, "times": true, "upto": true, "downto": true, "step": true, "loop": true, "cycle": true, "tap": true}
+
+// blockAnswerers is the names of the methods that answer what their block answers: answersBlock, and each def of the program or its gems whose
+// last value is its yield's, straight or through another of them (`def redis = POOL.with { |c| yield c }`). A yield last in a block passed to
+// one is that call's value, not a dropped one (decision 624).
+func (c *Compiler) blockAnswerers() map[string]bool {
+	if c.blockAnswers != nil {
+		return c.blockAnswers
+	}
+	c.blockAnswers = map[string]bool{}
+	for _, n := range answersBlock {
+		c.blockAnswers[n] = true
+	}
+	var defs []*parser.DefNode
+	for _, f := range c.userFiles {
+		anyNode(f.Root, func(x parser.Node) bool {
+			if d, ok := x.(*parser.DefNode); ok && d.Body != nil && !strings.HasPrefix(d.Name, "each") && !blockDropped[d.Name] && !blockValueTaken[d.Name] {
+				defs = append(defs, d)
+			}
+			return false
+		})
+	}
+	for again := true; again; {
+		again = false
+		for _, d := range defs {
+			if !c.blockAnswers[d.Name] && answersYield(d.Body, c.blockAnswers) {
+				c.blockAnswers[d.Name], again = true, true
+			}
+		}
+	}
+	return c.blockAnswers
+}
+
+// answersYield reports whether n's value may be a yield's: its last statement, through branches, begin and the blocks of answers' methods.
+func answersYield(n parser.Node, answers map[string]bool) bool {
+	switch n := n.(type) {
+	case *parser.YieldNode:
+		return true
+	case *parser.CallNode:
+		b, ok := n.Block.(*parser.BlockNode)
+		return ok && answers[n.Name] && b.Body != nil && answersYield(b.Body, answers)
+	case *parser.StatementsNode:
+		return len(n.Body) > 0 && answersYield(n.Body[len(n.Body)-1], answers)
+	case *parser.BeginNode:
+		if n.ElseClause != nil {
+			return answersYield(n.ElseClause, answers)
+		}
+		return n.Statements != nil && answersYield(n.Statements, answers)
+	case *parser.IfNode, *parser.UnlessNode, *parser.ElseNode, *parser.CaseNode, *parser.WhenNode, *parser.ParenthesesNode:
+		for _, ch := range n.CompactChildNodes() {
+			if answersYield(ch, answers) {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // ampBlockDefs is the names of the user program's defs that keep their block as a named `&param` and hand it
 // to a callee that uses its value (forwardsBlockToValue), so a yield in a block passed to one is a used value (decision 595).

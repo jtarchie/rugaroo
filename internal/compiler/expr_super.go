@@ -237,6 +237,11 @@ func (f *fctx) superNoParent(n parser.Node, args *parser.ArgumentsNode, forwardi
 	if f.m.isClassNew() {
 		return f.superNew(n, f.superArgs(n, args, forwarding))
 	}
+	if o := f.owner; o != nil && !o.IsModule && o.valueRoot() == nil && slices.Contains(o.allAncestors(), f.c.classes["Struct"]) {
+		// `class Base < Struct` with no members: Base.new makes classes, never an instance, so only the copy in each of those runs (decision 624)
+		msg := "rugaroo: super in " + o.RubyName + "#" + f.m.Name + " without struct members"
+		return expr{x: goCall("panic", "", goCall("NewNotImplementedError", "", goCall("Ref", "", goCall("String", "", strLit(msg))))), typ: TVoid{}, stmt: true, noreturn: true}
+	}
 	f.errorf(n, "super: no parent method %s", f.m.Name)
 	return expr{}
 }

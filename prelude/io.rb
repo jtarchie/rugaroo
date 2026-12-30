@@ -910,6 +910,8 @@ RUBY_PLATFORM = ENVClass.__platform #: String
 RUBY_ENGINE = "ruby" #: String
 RUBY_DESCRIPTION = "ruby #{RUBY_VERSION} (rugaroo) [#{RUBY_PLATFORM}]" #: String
 RUBY_ENGINE_VERSION = RUBY_VERSION #: String
+RUBY_PATCHLEVEL = 0 #: Integer
+RUBY_RELEASE_DATE = "2025-12-25" #: String
 
 # ARGF (decision 95): the files named in its argv (ARGV for ARGF itself) read in turn, each shifted out of
 # argv as it opens, or stdin when argv is empty at the first read. MRI's argf.c next_argv states live in
