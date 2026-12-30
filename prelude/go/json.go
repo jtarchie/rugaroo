@@ -938,7 +938,7 @@ func rbJSONHashTo[K, V comparable](st *rbJSONState, h *Hash[K, V]) {
 	st.buf = append(st.buf, '}')
 }
 
-// rbJSONStringTo: not jsontext.AppendQuote (same escapes) because that needs go 1.27 in the generated module (decision 346).
+// rbJSONStringTo: not jsontext.AppendQuote (same escapes), which is slower on short strings (decision 346).
 func rbJSONStringTo(st *rbJSONState, s string) {
 	if st.scriptSafe || st.asciiOnly {
 		st.buf = append(st.buf, rbJSONString(s, st)...)
