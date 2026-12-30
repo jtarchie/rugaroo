@@ -1992,7 +1992,7 @@ func rbIvarNames(a any) *Array[Symbol] {
 	out := &Array[Symbol]{}
 	if o, ok := a.(interface{ _Ivars(name string) []rbIvar }); ok {
 		for _, iv := range o._Ivars("") {
-			if iv.opt || iv.val != nil && !iv.isNil {
+			if iv.name[0] == '@' && (iv.opt || iv.val != nil && !iv.isNil) {
 				out.s = append(out.s, Symbol(iv.name))
 			}
 		}
@@ -2034,10 +2034,45 @@ func rbIvarDefined(a, name any) bool {
 	return slices.Contains(rbIvarNames(a).s, Symbol(n))
 }
 
+// rbIvarCheck is rbFrozenCheck for a write by name: it also knows the values that are frozen by nature, which have no
+// ivars to write (decision 629). A frozen String is not asked: its table would be kept by every program that comes here,
+// and the write raises NameError anyway.
+func rbIvarCheck(a any) {
+	frozen := false
+	switch rbUnbox(a).(type) {
+	case nil:
+		frozen = true
+	case Boolean:
+		frozen = true
+	case Integer:
+		frozen = true
+	case Float:
+		frozen = true
+	case Symbol:
+		frozen = true
+	case *Rational:
+		frozen = true
+	case *Complex:
+		frozen = true
+	case Bignum:
+		frozen = true
+	case *BigDecimal:
+		frozen = true
+	case *Regexp:
+		frozen = true
+	default:
+		frozen = rbClassName(a) == "Range"
+	}
+	if frozen {
+		rbFrozenErr(a)
+	}
+	rbFrozenCheck(a)
+}
+
 // rbIvarSet is Kernel#instance_variable_set over the generated _IvarSet; an ivar the class lacks cannot be added.
 func rbIvarSet(a, name, v any) any {
 	n := rbIvarName(name)
-	rbFrozenCheck(a)
+	rbIvarCheck(a)
 	o, ok := a.(interface{ _IvarSet(string, any) bool })
 	if !ok || !o._IvarSet(n, rbUnbox(v)) {
 		panic(NewNameError(Ref(String("rugaroo: " + rbClassName(a) + " has no instance variable " + n + " (the closed world fixes each class's ivars)"))))
@@ -2048,7 +2083,7 @@ func rbIvarSet(a, name, v any) any {
 // rbIvarRemove is Kernel#remove_instance_variable over the generated _IvarDel (decision 153).
 func rbIvarRemove(a, name any) any {
 	n := rbIvarName(name)
-	rbFrozenCheck(a)
+	rbIvarCheck(a)
 	o, ok := a.(interface{ _IvarDel(string) })
 	if !ok || !rbIvarDefined(a, name) {
 		e := NewNameError(Ref(String("instance variable " + n + " not defined")))

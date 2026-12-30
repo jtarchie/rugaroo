@@ -243,6 +243,40 @@ func (c *Compiler) emitMethod0(m *Method) {
 	c.emitMethod1(m)
 }
 
+// emitAttrWriter is `attr_writer :x`'s method. A Data's raises first (decision 629).
+func (c *Compiler) emitAttrWriter(cls *Class, m *Method) {
+	iv := c.findIvar(cls, m.Attr)
+	path := ivarPathX(leaf("self"), iv)
+	set := func(v ast.Expr) ast.Stmt {
+		return &ast.AssignStmt{Lhs: []ast.Expr{path}, Tok: token.ASSIGN, Rhs: []ast.Expr{v}}
+	}
+	var mark []ast.Stmt
+	if field, mask := ivarBit("self", iv); field != "" {
+		mark = []ast.Stmt{ivarBitStmt("OrUint64", field, mask)}
+	}
+	var check []ast.Stmt
+	if c.isData(cls) && c.dataFreeze() {
+		check = []ast.Stmt{exprS(goCall("rbFrozenCheck", "", ast.NewIdent("self")))}
+	}
+	writer := func(oneLine bool, body ...ast.Stmt) {
+		c.decl(funcOf("(self *"+cls.Name+")", m.GoName, "", "v "+c.goType(m.Params[0].Type), "", append(append(check, body...), mark...)...), oneLine && check == nil, "")
+	}
+	zero := set(goCall("rbZero", "["+c.goType(iv.Type)+"]"))
+	if len(m.Params) == 1 && valOpt(m.Params[0].Type) && typeEq(stripOpt(m.Params[0].Type), iv.Type) {
+		v := ast.NewIdent("v")
+		writer(false, &ast.IfStmt{Cond: &ast.UnaryExpr{Op: token.NOT, X: selX(v, "ok")}, Body: &ast.BlockStmt{List: []ast.Stmt{zero}}, Else: &ast.BlockStmt{List: []ast.Stmt{set(selX(v, "v"))}}})
+		return
+	}
+	if len(m.Params) == 1 && isOpt(m.Params[0].Type) && !isOpt(iv.Type) && c.goType(m.Params[0].Type) == "*"+c.goType(iv.Type) {
+		// a gem's writer takes T? (decision 323) of an ivar its class body set non-nil (Livecheck's @processed_urls):
+		// nil stores the slot's zero value, MRI's nil there
+		v := ast.NewIdent("v")
+		writer(false, &ast.IfStmt{Cond: &ast.BinaryExpr{X: v, Op: token.EQL, Y: leaf("nil")}, Body: &ast.BlockStmt{List: []ast.Stmt{zero}}, Else: &ast.BlockStmt{List: []ast.Stmt{set(&ast.StarExpr{X: v})}}})
+		return
+	}
+	c.decl(funcOf("(self *"+cls.Name+")", m.GoName, "", "v "+c.goType(iv.Type), "", append(append(check, set(ast.NewIdent("v"))), mark...)...), check == nil, "")
+}
+
 func (c *Compiler) emitMethod1(m *Method) {
 	cls := m.Owner
 	if m.Kind == kindSynth {
@@ -261,32 +295,7 @@ func (c *Compiler) emitMethod1(m *Method) {
 		return
 	}
 	if m.Kind == kindAttrWriter {
-		iv := c.findIvar(cls, m.Attr)
-		path := ivarPathX(leaf("self"), iv)
-		set := func(v ast.Expr) ast.Stmt {
-			return &ast.AssignStmt{Lhs: []ast.Expr{path}, Tok: token.ASSIGN, Rhs: []ast.Expr{v}}
-		}
-		var mark []ast.Stmt
-		if field, mask := ivarBit("self", iv); field != "" {
-			mark = []ast.Stmt{ivarBitStmt("OrUint64", field, mask)}
-		}
-		writer := func(oneLine bool, body ...ast.Stmt) {
-			c.decl(funcOf("(self *"+cls.Name+")", m.GoName, "", "v "+c.goType(m.Params[0].Type), "", append(body, mark...)...), oneLine, "")
-		}
-		zero := set(goCall("rbZero", "["+c.goType(iv.Type)+"]"))
-		if len(m.Params) == 1 && valOpt(m.Params[0].Type) && typeEq(stripOpt(m.Params[0].Type), iv.Type) {
-			v := ast.NewIdent("v")
-			writer(false, &ast.IfStmt{Cond: &ast.UnaryExpr{Op: token.NOT, X: selX(v, "ok")}, Body: &ast.BlockStmt{List: []ast.Stmt{zero}}, Else: &ast.BlockStmt{List: []ast.Stmt{set(selX(v, "v"))}}})
-			return
-		}
-		if len(m.Params) == 1 && isOpt(m.Params[0].Type) && !isOpt(iv.Type) && c.goType(m.Params[0].Type) == "*"+c.goType(iv.Type) {
-			// a gem's writer takes T? (decision 323) of an ivar its class body set non-nil (Livecheck's @processed_urls):
-			// nil stores the slot's zero value, MRI's nil there
-			v := ast.NewIdent("v")
-			writer(false, &ast.IfStmt{Cond: &ast.BinaryExpr{X: v, Op: token.EQL, Y: leaf("nil")}, Body: &ast.BlockStmt{List: []ast.Stmt{zero}}, Else: &ast.BlockStmt{List: []ast.Stmt{set(&ast.StarExpr{X: v})}}})
-			return
-		}
-		c.decl(funcOf("(self *"+cls.Name+")", m.GoName, "", "v "+c.goType(iv.Type), "", append([]ast.Stmt{set(ast.NewIdent("v"))}, mark...)...), true, "")
+		c.emitAttrWriter(cls, m)
 		return
 	}
 	env := map[string]Type{}

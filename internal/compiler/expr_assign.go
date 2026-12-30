@@ -107,7 +107,12 @@ func (f *fctx) mayBeNil(n parser.Node) bool {
 }
 
 func (f *fctx) genOrAssignIvar(n *parser.InstanceVariableOrWriteNode) expr {
+	f.noMemberIvar(n, n.Name)
 	iv := f.c.findIvar(f.owner, n.Name)
+	if iv != nil && !f.discover && f.writesFrozen() { // `@x || (@x = v)`: only the write asks whether self is frozen
+		w := &parser.InstanceVariableWriteNode{Name: n.Name, NameLoc: n.NameLoc, Value: n.Value, Location: n.Location}
+		return f.genExpr(&parser.OrNode{Left: &parser.InstanceVariableReadNode{Name: n.Name, Location: n.NameLoc}, Right: w, Location: n.Location}, nil)
+	}
 	if iv == nil && f.discover {
 		// first seen through ||=: it starts out nil
 		var t Type
@@ -697,9 +702,11 @@ func (f *fctx) assignTarget(target parser.Node, v expr) {
 		v.provisional = v.provisional || f.mwProvisional && isAny(v.typ)
 		f.assignLocal(t, t.Name, v, nil)
 	case *parser.InstanceVariableTargetNode:
+		f.noMemberIvar(t, t.Name)
 		f.storageWrite = f.destructuring
 		iv := f.ivar(t, t.Name, v.typ)
 		f.storageWrite = false
+		v = f.checkFrozen(v)
 		f.storing++ // a destructured store's conversion vetoes the ivar's typing as a plain one does (rubocop's `@options, paths = Options.new.parse(args)`; decision 444)
 		code := f.coerceSite("ivar "+iv.Name, t, v, iv.Type)
 		f.storing--

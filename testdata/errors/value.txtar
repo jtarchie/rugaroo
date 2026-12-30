@@ -286,3 +286,17 @@ class P
   end
 end
 p P.new(1).x
+-- struct_member_ivar.rb --
+# error: :4: @width is not Box's member width in Ruby, which keeps members out of instance variables: use width (decision 629)
+Box = Struct.new(:width) do
+  def double
+    @width * 2
+  end
+end
+p Box.new(2).double
+-- data_member_ivar.rb --
+# error: :3: @x is not Pt's member x in Ruby, which keeps members out of instance variables: use x (decision 629)
+Pt = Data.define(:x) do
+  def grow = @x += 1
+end
+p Pt.new(1).grow

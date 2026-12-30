@@ -243,6 +243,7 @@ type memoState struct {
 	rootN               int
 	privateInMemo       map[string][]*Class // memo of privateIn, valid while classList has privateInN classes
 	privateInN          int
+	dataFreezeMemo      int                           // dataFreeze: 0 unasked, 1 no, 2 yes
 	objFreezeMemo       int                           // objFreeze: 0 unasked, 1 no, 2 yes
 	recMemo             map[pendingKey]recShape       // paramShape's answers, this compile
 	ivarNodes           map[parser.Node][]parser.Node // eachIvarName's nodes by body, this compile
