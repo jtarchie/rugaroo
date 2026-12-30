@@ -884,3 +884,94 @@ module MethodTests
     end
   end
 end
+
+# Proc#curry and Method#curry: nested closures made at compile time, no annotation (#309).
+module MethodTests
+  class CurryTest < Minitest::Test
+    def curry_note(x)
+      (@curry_notes ||= []) << x
+      x
+    end
+
+    def curry_first(f) = f[1]
+    def curry_pair(f, x, y) = f.call(x, y)
+    def curry_scaled(n) = ->(a, b) { a * b + n }.curry
+    def curry_mul(a, b) = a * b
+    def curry_optional(a, b = 2, *rest) = [a, b, rest]
+
+    def test_one_argument_at_a_time
+      add = ->(a, b, c) { a + b + c }
+      assert_equal 6, add.curry[1][2][3]
+      assert_equal 6, add.curry.(1).(2).(3)
+      assert_equal 6, add.curry.call(1).call(2).call(3)
+      assert_equal 6, add.curry(3)[1][2][3]
+    end
+
+    def test_several_at_once
+      c = ->(a, b, c) { a + b + c }.curry
+      assert_equal [6, 6, 6], [c[1, 2][3], c[1][2, 3], c[1, 2, 3]]
+      assert_equal 6, c[][1][2][3]
+    end
+
+    def test_a_partial_application_is_reused
+      add = ->(a, b, c) { a + b + c }
+      c = add.curry
+      five = c[2][3]
+      add = nil
+      assert_nil add
+      assert_equal [6, 15, 5], [five[1], five[10], five.(0)]
+      assert_equal 3, c[1][1][1]
+    end
+
+    def test_what_it_answers_about_itself
+      c = ->(a, b) { a + b }.curry
+      assert_equal [-1, true, true], [c.arity, c.lambda?, c.is_a?(Proc)]
+      assert_equal 3, c.curry[1][2]
+    end
+
+    def test_other_procs
+      assert_equal [1, 2], proc { |a, b| [a, b] }.curry[1][2]
+      assert_equal [[1, 2], 3], proc { |a, b| [a, b] }.curry[[1, 2]][3]
+      assert_equal 2, lambda { |a, b| a - b }.curry[5][3]
+      assert_equal 2, ->(x) { x + 1 }.curry[1]
+      assert_equal "A", lambda(&:upcase).curry["a"]
+      assert_equal 5, -> { 5 }.curry.call
+      nested = ->(a) { ->(b) { a - b } }
+      assert_equal [3, 3], [nested[5][2], nested.curry[5][2]]
+    end
+
+    def test_rest_parameters
+      r = ->(a, *b) { [a, b] }
+      assert_equal [1, []], r.curry[1]
+      assert_equal [1, [2, 3]], r.curry(3)[1][2][3]
+      assert_equal [1, [2, 3]], r.curry(3)[1, 2][3]
+    end
+
+    def test_methods
+      assert_equal [12, 12, 12], [method(:curry_mul).curry[3][4], method(:curry_mul).curry[3, 4], method(:curry_mul).curry(2)[3][4]]
+      assert_equal [1, 2, []], method(:curry_optional).curry[1]
+    end
+
+    def test_as_a_block_and_passed_on
+      times = ->(a, b) { a * b }.curry
+      assert_equal [2, 4], [1, 2].map(&times[2])
+      add = ->(a, b, c) { a + b + c }.curry
+      assert_equal 6, curry_first(add)[2][3]
+      assert_equal 6, curry_first(add)[2, 3]
+      assert_equal 7, curry_pair(add, 1, 2).call(4)
+      assert_equal 7, curry_scaled(1)[2][3]
+      table = { add: add, mul: ->(a, b, c) { a * b * c }.curry }
+      assert_equal([6, 24], [table[:add][1][2][3], table[:mul][2, 3][4]])
+    end
+
+    def test_arguments_run_in_order
+      k = ->(a, b) { a * 10 + b }.curry
+      i = 0
+      assert_equal 12, k[i += 1][i += 1]
+      i = 0
+      assert_equal 12, k[i += 1, i += 1]
+      assert_equal 34, k[curry_note(3), curry_note(4)]
+      assert_equal [3, 4], @curry_notes
+    end
+  end
+end

@@ -134,10 +134,6 @@ puts a, b, c
 #: () -> [Integer, Integer, Integer, Integer, Integer, Integer, Integer, Integer, Integer, Integer, Integer, Integer, Integer, Integer, Integer]
 def fifteen = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
 puts fifteen.inspect
--- multi_assign_nil.rb --
-# error: main.rb:2: cannot infer a type from nil; annotate the target first
-a, b = 1, nil
-puts a, b
 -- splat_possibly_short.rb --
 # error: main.rb:2: possibly-nil Integer? where Integer is expected; check it first (`if x`, `x ||= ...`, `return unless x`) in `b`
 [[1, 2], [3]].each { |a, b| p a + b }

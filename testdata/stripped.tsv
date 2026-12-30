@@ -12,7 +12,6 @@ example/083_pp		blocks on untyped receivers are not supported: parameter q of pr
 example/097_marshal		blocks on untyped receivers are not supported: `copy.items` is untyped; annotate where it comes from (`#: T`)
 example/108_proc_instance_eval		instance_eval on a Proc that does not escape cannot rebind self (decision 164)
 example/114_class_body_locals		constant Limits::BYTES is assigned inside its class body's statements (a local it reads, a begin or a block): give it a type (`#: T`, or `BYTES: T` in a .rbs file)
-example/115_rack_server		Array[String] where String is expected
 example/128_yaml		blocks on untyped receivers are not supported: `posts` is untyped; annotate where it comes from (`#: T`)
 example/133_string_setbyte		possibly-nil Integer? where Integer is expected; check it first (`if x`, `x ||= ...`, `return unless x`) in `x`
 example/135_roundhouse_blog		blocks on untyped receivers are not supported: parameter article of show_into is untyped, as no call gives it one type; annotate it (`# @rbs article: T`)
@@ -28,7 +27,6 @@ run/strbuf_ivar_output		out='s parameter out is a String?, and a String appended
 run/strbuf_untyped_holders		global variable $log is first assigned here: annotate it (`$log = v #: T`)
 run/struct_object_members		Array[Symbol] where Symbol is expected
 test/array		method evens returns both Array[untyped] and Array[Integer]; annotate its return type (`# @rbs return: T`)
-test/class_method		Hash[String, Integer] where Hash[String, Hash[String, Integer]] is expected; parameter h takes its type from the call at class_method_test.rb (decision 146): annotate it to take both
 test/control		only &:symbol, a Proc, a Method and a method's own &block are supported as block arguments
 test/dynamic		blocks on untyped receivers are not supported: parameter a of total_of is untyped, as no call gives it one type; annotate it (`# @rbs a: T`)
 test/enumerable	test_sort_block_sorted_same_elements	possibly-nil Integer? where Integer is expected; check it first (`if x`, `x ||= ...`, `return unless x`) in `a.first`

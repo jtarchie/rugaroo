@@ -133,7 +133,7 @@ func TestPackagesCoreFiles(t *testing.T) {
 	want := map[string]string{
 		"type String string": "string.go", "type Integer int": "integer.go", "type Array[": "array.go", "type Hash[": "hash.go",
 		"type Object struct": "object.go", "type Exception struct": "exception.go", "type KeyError struct": "exception.go",
-		"func NewErrno_ENOENT(": "exception.go", "func (*Array[E]) rbFrom(": "go_array.go",
+		"func NewKeyError(": "exception.go", "func (*Array[E]) rbFrom(": "go_array.go",
 	}
 	for name, c := range map[string]struct {
 		src  string

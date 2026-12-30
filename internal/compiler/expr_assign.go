@@ -778,7 +778,7 @@ func (f *fctx) assignCall(t parser.Node, recv parser.Node, name string, args []p
 func (f *fctx) multiLiteral(arr *parser.ArrayNode, lefts []parser.Node) []expr {
 	vals := make([]expr, 0, len(arr.Elements))
 	for i, el := range arr.Elements {
-		if _, lit := el.(*parser.NilNode); lit && f.lenient() && f.targetType(lefts[i]) == nil {
+		if _, lit := el.(*parser.NilNode); lit && f.targetType(lefts[i]) == nil {
 			vals = append(vals, expr{x: leaf("nil"), typ: TNil{}}) // `name, arg = nil, ""` (getoptlong): the target is written nil, as `name = nil` is (decision 410)
 			continue
 		}
@@ -786,7 +786,8 @@ func (f *fctx) multiLiteral(arr *parser.ArrayNode, lefts []parser.Node) []expr {
 		if isNil(e.typ) {
 			t := f.targetType(lefts[i])
 			if t == nil {
-				f.errorf(el, "cannot infer a type from nil; annotate the target first")
+				vals = append(vals, f.valueOf(e))
+				continue
 			}
 			e.typ = t
 		}

@@ -401,7 +401,12 @@ func (f *fctx) assignTo(lhs ast.Expr, rhs ast.Expr) {
 	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{lhs}, Tok: token.ASSIGN, Rhs: []ast.Expr{rhs}})
 }
 
-func (f *fctx) discardStmt(x ast.Expr) { f.assignTo(leaf("_"), x) }
+// discardStmt is `_ = x`; nil itself has nothing to use, and Go rejects `_ = nil`.
+func (f *fctx) discardStmt(x ast.Expr) {
+	if !isNilIdent(x) {
+		f.assignTo(leaf("_"), x)
+	}
+}
 
 func (f *fctx) exprStmt(x ast.Expr) { f.emitStmt(&ast.ExprStmt{X: x}) }
 
