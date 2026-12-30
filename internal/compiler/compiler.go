@@ -270,6 +270,7 @@ type bootFacts struct {
 	dmSites          map[*parser.CallNode]bool             // define_method calls boot recorded: no-ops at run time (decision 198)
 	dmDefined        map[*parser.CallNode]bool             // the define_method calls boot's methods became defs from
 	valueCalls       map[string]int                        // names of calls whose value is used, 2 with a block (callValueUsed)
+	slotReads        map[string]int                        // overrideRead's calls
 	readResults      map[string]int                        // resultRead's calls, over every file but the prelude
 	bootState        []boot.ClassStateInfo                 // every class-level ivar boot left
 	dmCells          map[int]string                        // the constant each variable define_method blocks share became (decision 611)

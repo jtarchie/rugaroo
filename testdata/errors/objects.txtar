@@ -1503,3 +1503,24 @@ class Held
 end
 
 p Held.new.tag({ a: 1 }).keys
+-- nil_slot_overrides_wrap_it.rb --
+# error: main.rb:4: Nest#walk answers nothing itself, and what its overrides return depends on calling it; annotate its return type (`# @rbs return: T`, or `untyped`)
+# each override wraps what another returns, so no one type holds it (decision 625); the call answered nil
+class Nest
+  def walk = nil
+end
+
+class Wrap < Nest
+  def initialize(inner)
+    super()
+    @inner = inner
+  end
+
+  def walk = [@inner.walk]
+end
+
+class Tip < Nest
+  def walk = 1
+end
+
+p Wrap.new(Wrap.new(Tip.new)).walk
