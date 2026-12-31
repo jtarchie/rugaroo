@@ -531,8 +531,8 @@ func rbDig(v any, keys []any) any {
 				return nil
 			}
 			v = a[i]
-		case interface{ _ToAny() *Hash[any, any] }:
-			v, _ = x._ToAny().rbGet(rbUnbox(k))
+		case interface{ _ValueAt(k any) any }: // a Hash, its default included
+			v = x._ValueAt(k)
 		case interface{ DynDig(...any) any }: // MRI's rb_obj_dig: an object with its own dig takes the remaining keys
 			return x.DynDig(keys[j:]...)
 		default:
@@ -540,6 +540,12 @@ func rbDig(v any, keys []any) any {
 		}
 	}
 	return rbElem(v)
+}
+
+// rbHashArg is whether a dynamic call's argument is a Hash.
+func rbHashArg(v any) bool {
+	_, ok := rbUnbox(v).(Hash_Any)
+	return ok
 }
 
 // rbKwSplat is `f(**h)` into named keyword parameters: a key that names

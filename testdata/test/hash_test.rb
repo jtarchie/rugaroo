@@ -3230,4 +3230,54 @@ module HashTests
       assert_empty h
     end
   end
+
+  # dig, sub/gsub with a Hash and format read a Hash as Hash#[] does: a missing key has the default.
+  class HashDefaultReadTest < Minitest::Test
+    def test_dig
+      zero = Hash.new(0) #: Hash[Symbol, Integer]
+      zero[:a] = 1
+      assert_equal [0, 1], [zero.dig(:x), zero.dig(:a)]
+      nest = Hash.new { |h, k| h[k] = Hash.new { |h2, k2| h2[k2] = "v#{k2}" } } #: Hash[Symbol, Hash[Symbol, String]]
+      assert_equal "vr", nest.dig(:q, :r)
+      assert_equal({ q: { r: "vr" } }, nest)
+      arr = [zero, { z: zero }]
+      assert_equal [0, 0], [arr.dig(0, :nope), arr.dig(1, :z, :nope)]
+      assert_equal [0, 0, nil], [zero.dup.dig(:x), zero.merge({ b: 2 }).dig(:x), zero.select { true }.dig(:x)]
+      assert_nil({ a: 1 }.dig(:x))
+    end
+
+    def test_reads_that_use_the_default_and_those_that_do_not
+      zero = Hash.new(0) #: Hash[Symbol, Integer]
+      zero[:a] = 1
+      assert_equal [1, 0], zero.values_at(:a, :x)
+      assert_equal [1, 9], zero.fetch_values(:a, :x) { 9 }
+      assert_raises(KeyError) { zero.fetch_values(:a, :x) }
+      assert_equal [{ a: 1 }, { a: 1 }, 7], [zero.slice(:a, :x), zero.except(:x), zero.fetch(:x, 7)]
+      assert_equal [false, nil, nil], [zero.key?(:x), zero.assoc(:x), zero.delete(:x)]
+    end
+
+    def test_sub_and_gsub_with_a_hash
+      map = Hash.new("?")
+      map["1"] = "one"
+      assert_equal ["one ?", "? 1", "1 ?", "one 2"], ["1 2".gsub(/\d/, map), "2 1".sub(/\d/, map), "1 2".gsub("2", map), "1 2".sub("1", map)]
+      up = Hash.new { |_, k| k.upcase } #: Hash[String, String]
+      up["a"] = "AAA"
+      assert_equal ["AAA B C", "B c"], ["a b c".gsub(/[a-c]/, up), "b c".sub(/[a-c]/, up)]
+      assert_equal ["1 ", "x "], ["a b".gsub(/[ab]/, { "a" => "1" }), "a b".gsub(/[ab]/, { "a" => :x, "b" => nil })]
+      assert_equal "a-b", "a.b".gsub(".", { "." => "-" })
+      n = Hash.new(0)
+      n["a"] = 5
+      assert_equal "5 0", "a b".gsub(/[ab]/, n)
+      x = [1, "a b"].last
+      assert_equal ["5 0", "5 b", "0 b"], [x.gsub(/[ab]/, n), x.sub(/[ab]/, n), x.gsub("a", Hash.new(0))]
+    end
+
+    def test_format
+      zero = Hash.new(0) #: Hash[Symbol, Integer]
+      zero[:a] = 1
+      assert_equal "1 0", format("%{a} %<x>d", zero)
+      assert_equal "", format("%{a}", { a: nil })
+      assert_raises(KeyError) { format("%{a}", Hash.new(nil)) }
+    end
+  end
 end

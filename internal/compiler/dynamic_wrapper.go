@@ -719,8 +719,12 @@ func (c *Compiler) dynClassOverloads(f *fctx, e *entry, recv expr, req, opt int)
 		return
 	}
 	prefix := "__" + overloadBase(m.Name) + "_"
+	c.dynHashTwins(f, e, recv)
 	for _, x := range cls.methodSet() {
 		tw := x.M
+		if hashTwin(m, tw) {
+			continue
+		}
 		// a twin shorter than the method stands for the counts it takes, where the method's own extra parameters are
 		// optional: `s.byteslice(a...b)` is `__byteslice_range`, byteslice's (Integer, ?Integer) aside (decision 496)
 		short := len(tw.Params) < len(m.Params) && len(tw.Params) >= max(req, 1)
@@ -770,6 +774,34 @@ func (c *Compiler) dynClassOverloads(f *fctx, e *entry, recv expr, req, opt int)
 			f.indent--
 			f.closeBlock()
 		}
+	}
+}
+
+// hashTwin reports m's twin by its second argument's class too, a Hash's: `gsub(/re/, hash)` is __gsub_regexp_hash.
+func hashTwin(m, tw *Method) bool {
+	if len(m.Params) != 2 || len(tw.Params) != 2 || !strings.HasSuffix(tw.Name, "_hash") || !isAny(tw.Params[1].Type) {
+		return false
+	}
+	t, ok := tw.Params[0].Type.(TClass)
+	return ok && tw.Name == "__"+overloadBase(m.Name)+"_"+snake(t.C.RubyName)+"_hash"
+}
+
+// dynHashTwins routes `x.gsub(re, hash)` on an untyped String to the twin a typed call takes (secondArgOverload).
+func (c *Compiler) dynHashTwins(f *fctx, e *entry, recv expr) {
+	cls := classOf(recv.typ)
+	for _, x := range cls.methodSet() {
+		if strings.HasSuffix(x.M.Name, "_hash") {
+			c.resolveMethod(x.M)
+		}
+		if !hashTwin(e.M, x.M) {
+			continue
+		}
+		t := x.M.Params[0].Type.(TClass) //nolint:forcetypeassert // hashTwin
+		f.openIf(&ast.ExprStmt{X: leaf("x, ok := " + goRender(c.dynClassTest(x.M, t)))}, leaf("ok && rbHashArg(rbArg(args, 1))"))
+		f.indent++
+		f.emitDynReturn(f.callEntry(&parser.NilNode{}, cls.lookup(x.M.Name), recv, []parser.Node{&exprNode{e: expr{x: ast.NewIdent("x"), typ: t}}, &exprNode{e: expr{x: leaf("rbArg(args, 1)"), typ: TAny{}}}}, nil))
+		f.indent--
+		f.closeBlock()
 	}
 }
 
