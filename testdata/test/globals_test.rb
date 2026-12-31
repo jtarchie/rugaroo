@@ -135,6 +135,20 @@ module GlobalsTests
       assert_equal "r\n", $_
     end
 
+    def test_every_write_form
+      $_ ||= "x"
+      a = $_
+      $_ += "y"
+      $_ &&= "#{$_}z"
+      [1].each { $_ += "!" }
+      b = $_
+      $_, c = "p", "q"
+      $, = $_
+      d = $,
+      $, = nil
+      assert_equal ["x", "xyz!", "p", "q", "p"], [a, b, $_, c, d]
+    end
+
     def sent(m, io)
       $_ = "old"
       v = io.send(m)
