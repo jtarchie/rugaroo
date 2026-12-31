@@ -8896,4 +8896,64 @@ module ObjectTests
       assert_equal [12, 10], [k.total, k.last]
     end
   end
+
+  class SetupBase
+    attr_accessor :w
+
+    def initialize
+      setup
+      @b = 2
+      more(1)
+      self.w = 1
+      @z = 0
+    end
+
+    def setup
+      @a = 1
+    end
+
+    def more(x)
+      @c = x
+    end
+
+    def late
+      @l = 9
+    end
+  end
+
+  module SetupMixin
+    def setup
+      super
+      @m = 1
+    end
+
+    def down(n) = n.zero? ? (@done = 1) : down(n - 1)
+  end
+
+  class SetupChild < SetupBase
+    include SetupMixin
+
+    def initialize
+      down(3)
+      super
+      @last = 1
+    end
+
+    def setup
+      @s = 3
+      super
+    end
+  end
+
+  # An ivar a method that initialize calls sets first is listed where that call stands.
+  class InitCallsOrderTest < Minitest::Test
+    def test_order
+      a = SetupBase.new
+      assert_equal %i[@a @b @c @w @z], a.instance_variables
+      assert_match(/@a=1, @b=2, @c=1, @w=1, @z=0>/, a.inspect)
+      a.late
+      assert_equal %i[@a @b @c @w @z @l], a.instance_variables
+      assert_equal %i[@done @s @a @m @b @c @w @z @last], SetupChild.new.instance_variables
+    end
+  end
 end

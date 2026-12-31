@@ -300,7 +300,52 @@ func (c *Compiler) emitClone(cls *Class) {
 	c.decl(c.funcOf("(self *"+cls.Name+")", "_Clone", "", "freeze *Boolean", "any", body...), false, "")
 }
 
-// ivarOrder approximates MRI's (first assignment) with initialize's write order, super splicing in the parent's.
+// selfWrites gives add the ivars of cls that e's body writes, in the order it runs, those of the methods it calls on self
+// and by super among them.
+func (c *Compiler) selfWrites(cls *Class, e *entry, walked map[*Method]bool, add func(*Ivar)) {
+	if e == nil || e.Owner == nil || e.Owner.universal || walked[e.M] {
+		return
+	}
+	walked[e.M] = true
+	if e.M.Node == nil {
+		if strings.HasSuffix(e.M.Name, "=") && e.M.Attr != "" {
+			add(c.findIvar(cls, e.M.Attr))
+		}
+		return
+	}
+	var walk func(n parser.Node)
+	walk = func(n parser.Node) {
+		if n == nil {
+			return
+		}
+		if mw, ok := n.(*parser.MultiWriteNode); ok { // its value runs before its targets are set
+			walk(mw.Value)
+		}
+		for _, ch := range n.CompactChildNodes() {
+			walk(ch)
+		}
+		switch n := n.(type) {
+		case *parser.InstanceVariableAndWriteNode: // sets nothing that was not set before
+		case *parser.SuperNode, *parser.ForwardingSuperNode:
+			c.selfWrites(cls, cls.nextEntry(e), walked, add)
+		case *parser.CallNode:
+			if n.Receiver != nil && !isSelf(n.Receiver) {
+				return
+			}
+			if t := cls.lookup(n.Name); t != nil && t.M.File != nil && !t.M.File.isPrelude() {
+				c.selfWrites(cls, t, walked, add)
+			}
+		default:
+			if name, write := ivarUse(n); write {
+				add(c.findIvar(cls, name))
+			}
+		}
+	}
+	walk(e.M.Node.Body)
+}
+
+// ivarOrder approximates MRI's (first assignment) with initialize's write order: a super splices in the parent's, and a
+// call on self (`setup`, `self.x = 1`) what the class's own method writes. One the run may skip counts as run.
 func (c *Compiler) ivarOrder(cls *Class) []*Ivar {
 	var out []*Ivar
 	seen := map[string]bool{} // by name: a subclass's and an ancestor's @x are one Ruby ivar
@@ -310,39 +355,7 @@ func (c *Compiler) ivarOrder(cls *Class) []*Ivar {
 			out = append(out, iv)
 		}
 	}
-	var fromInit func(k *Class)
-	fromInit = func(k *Class) {
-		if k == nil || k.universal {
-			return
-		}
-		e := k.lookup("initialize")
-		if e == nil || e.M.Node == nil {
-			return
-		}
-		var walk func(n parser.Node)
-		walk = func(n parser.Node) {
-			if n == nil {
-				return
-			}
-			if mw, ok := n.(*parser.MultiWriteNode); ok { // its value runs before its targets are set
-				walk(mw.Value)
-			}
-			for _, ch := range n.CompactChildNodes() {
-				walk(ch)
-			}
-			switch n.(type) {
-			case *parser.InstanceVariableAndWriteNode: // sets nothing that was not set before
-			case *parser.SuperNode, *parser.ForwardingSuperNode:
-				fromInit(e.Owner.Super)
-			default:
-				if name, write := ivarUse(n); write {
-					add(c.findIvar(cls, name))
-				}
-			}
-		}
-		walk(e.M.Node.Body)
-	}
-	fromInit(cls)
+	c.selfWrites(cls, cls.lookup("initialize"), map[*Method]bool{}, add)
 	chain := cls.structChain()
 	for i := len(chain) - 1; i >= 0; i-- {
 		for _, iv := range chain[i].IvarList {
