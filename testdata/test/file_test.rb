@@ -196,4 +196,67 @@ module FileTests
       assert_equal ["not opened for reading", ""], got
     end
   end
+
+  # `bom|utf-8` skips UTF-8's byte order mark, which a spreadsheet's CSV starts with.
+  class ByteOrderMarkTest < Minitest::Test
+    #: (String) -> Array[String]
+    def reads(content)
+      path = File.join(Dir.tmpdir.to_s, "rugaroo_bom_#{Process.pid}")
+      File.binwrite(path, content)
+      [
+        File.read(path, encoding: "bom|utf-8"), File.read(path, encoding: "BOM|UTF-8"), File.read(path, mode: "r:bom|utf-8"),
+        File.read(path, mode: "rb:BOM|UTF-8"), IO.read(path, encoding: "bom|utf-8"), File.read(path, encoding: "bom|utf-8:utf-8"),
+        File.open(path, "r:bom|utf-8") { |f| f.read.to_s }, File.open(path, encoding: "bom|utf-8") { |f| f.gets.to_s },
+        File.read(path, 2, encoding: "bom|utf-8")
+      ]
+    ensure
+      File.delete(path) if path
+    end
+
+    #: (String) -> Array[String]
+    def kept(content)
+      path = File.join(Dir.tmpdir.to_s, "rugaroo_bom_#{Process.pid}")
+      File.binwrite(path, content)
+      [File.read(path, encoding: "utf-8"), File.read(path), File.read(path, nil, 0, encoding: "bom|utf-8")]
+    ensure
+      File.delete(path) if path
+    end
+
+    def test_mark
+      assert_equal ["id\n"] * 8 + ["id"], reads("\xEF\xBB\xBFid\n")
+      assert_equal ["id\n"] * 8 + ["id"], reads("id\n")
+      assert_equal [""] * 9, reads("\xEF\xBB\xBF").map(&:to_s)
+      assert_equal ["\uFEFFid"] * 3, kept("\uFEFFid")
+    end
+  end
+
+  # The open flags, lock and seek constants are on both IO and File.
+  class ConstantsTest < Minitest::Test
+    class Includes
+      include File::Constants
+
+      #: () -> Integer
+      def flags = RDWR | CREAT
+    end
+
+    def test_both_classes
+      assert_equal [File::RDONLY, File::WRONLY, File::RDWR, File::CREAT, File::EXCL, File::TRUNC, File::APPEND], [IO::RDONLY, IO::WRONLY, IO::RDWR, IO::CREAT, IO::EXCL, IO::TRUNC, IO::APPEND]
+      assert_equal [File::NONBLOCK, File::NOCTTY, File::SYNC, File::DSYNC, File::NOFOLLOW], [IO::NONBLOCK, IO::NOCTTY, IO::SYNC, IO::DSYNC, IO::NOFOLLOW]
+      assert_equal [0, 1, 2], [File::SEEK_SET, File::SEEK_CUR, File::SEEK_END]
+      assert_equal [1, 2, 4, 8, "/dev/null", 2], [IO::LOCK_SH, IO::LOCK_EX, IO::LOCK_NB, IO::LOCK_UN, IO::NULL, IO::FNM_PATHNAME]
+      assert_equal [File::RDWR, File::LOCK_EX, "/dev/null"], [File::Constants::RDWR, File::Constants::LOCK_EX, File::Constants::NULL]
+      assert_equal File::RDWR | File::CREAT, Includes.new.flags
+      assert_equal [true, true], [File.include?(File::Constants), IO.include?(File::Constants)]
+    end
+
+    def test_used
+      path = File.join(Dir.tmpdir.to_s, "rugaroo_const_#{Process.pid}")
+      File.open(path, IO::RDWR | IO::CREAT) { |f| f.write("abc") }
+      assert_equal "c", File.open(path) { |f| f.seek(-1, File::SEEK_END); f.read }
+      File.open(path, IO::WRONLY | IO::TRUNC) { |f| f << "z" }
+      assert_equal "z", File.read(path)
+    ensure
+      File.delete(path) if path
+    end
+  end
 end

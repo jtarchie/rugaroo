@@ -7811,4 +7811,75 @@ module ControlTests
       assert_equal [1, 1], [keyed(pat: ->(x) { x }), keyed(pat: 3)]
     end
   end
+
+  # `(x&.v = 3)` is 3 whatever the setter returns, and nil when x is.
+  class SafeAssignTest < Minitest::Test
+    class Box
+      attr_reader :v #: Integer
+
+      #: () -> void
+      def initialize = @v = 0
+
+      #: (Integer) -> Symbol
+      def v=(x)
+        @v = x
+        :other
+      end
+    end
+
+    #: (bool) -> Box?
+    def box(some) = some ? Box.new : nil
+
+    #: (Box?, Integer) -> Integer?
+    def set(b, n) = b&.v = n
+
+    def test_value
+      b = box(true)
+      assert_equal 3, (b&.v = 3)
+      assert_equal 3, b&.v
+      assert_nil((box(false)&.v = 3))
+      r = b&.v = 4
+      assert_equal 4, r
+      assert_equal [5, nil], [set(b, 5), set(nil, 5)]
+      assert_equal "6", "#{b&.v = 6}"
+      c = Box.new
+      assert_equal 7, (c&.v = 7)
+    end
+
+    def test_value_runs_once
+      seen = [] #: Array[Integer]
+      n = lambda do |x|
+        seen << x
+        x
+      end #: ^(Integer) -> Integer
+      b = box(true)
+      assert_equal 1, (b&.v = n.call(1))
+      assert_nil((box(false)&.v = n.call(2)))
+      assert_equal [1], seen
+    end
+
+    def test_untyped
+      out = [Box.new, nil].map do |o| #: Array[untyped]
+        x = o #: untyped
+        (x&.v = 8)
+      end
+      assert_equal [8, nil], out
+    end
+  end
+
+  # A trailing block parameter after an optional one takes the value next to it, and what is past the names is dropped.
+  class BlockOptionalPostTest < Minitest::Test
+    def test_too_many_values
+      x = [[1], [1, 2], [1, 2, 3], [1, 2, 3, 4], [1, 2, 3, 4, 5]]
+      assert_equal [[1, 0, nil], [1, 0, 2], [1, 2, 3], [1, 2, 3], [1, 2, 3]], x.map { |a, b = 0, c| [a, b, c] }
+      assert_equal [[0, 1], [1, 2], [1, 2], [1, 2], [1, 2]], x.map { |b = 0, c| [b, c] }
+      assert_equal [[0, 1, nil], [0, 1, 2], [1, 2, 3], [1, 2, 3], [1, 2, 3]], x.map { |b = 0, c, d| [b, c, d] }
+      assert_equal [[1, 0, 9, nil], [1, 0, 9, 2], [1, 2, 9, 3], [1, 2, 3, 4], [1, 2, 3, 4]], x.map { |a, b = 0, c = 9, d| [a, b, c, d] }
+    end
+
+    def test_splat_takes_the_rest
+      x = [[1], [1, 2], [1, 2, 3], [1, 2, 3, 4, 5]]
+      assert_equal [[1, 0, nil], [1, 0, 2], [1, 2, 3], [1, 2, 5]], x.map { |a, b = 0, *, c| [a, b, c] }
+    end
+  end
 end

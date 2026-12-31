@@ -107,6 +107,7 @@ end
 class IO < Object
   include IOWritable
   include IOReadable
+  include File::Constants
 
   SEEK_SET = 0 #: Integer
   SEEK_CUR = 1 #: Integer

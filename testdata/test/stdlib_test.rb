@@ -2931,6 +2931,19 @@ module StdlibTests
     end
 
     # A program that seeds keeps MRI's sequence on every thread (decision 403).
+    # 0 is a seed like any other; no argument picks a new one.
+    def test_srand_zero
+      old = srand(0)
+      a = [rand(1_000_000), rand(1_000_000)]
+      assert_equal [684, 0], [srand(0).then { rand(1000) }, srand(0)]
+      assert_equal a, [rand(1_000_000), rand(1_000_000)]
+      assert_equal [0, 0], [Random.srand(0), Random.srand(0)]
+      srand
+      refute srand == srand
+    ensure
+      srand(old) if old
+    end
+
     def test_srand_sequence_across_threads
       srand(42)
       got = [rand(1000)]

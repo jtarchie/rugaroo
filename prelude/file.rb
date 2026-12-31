@@ -5,42 +5,96 @@ class File < Object
   include IOWritable
   include IOReadable
 
+  # The open flags, lock and fnmatch constants, which IO has too.
+  module Constants
+    #: (Integer) -> Integer
+    def self.__o(bit) = %x{
+      v := []int{syscall.O_RDONLY, syscall.O_WRONLY, syscall.O_RDWR, syscall.O_CREAT, syscall.O_EXCL, syscall.O_TRUNC, syscall.O_APPEND, syscall.O_NONBLOCK, syscall.O_NOCTTY, syscall.O_SYNC, syscall.O_NOFOLLOW, syscall.O_DSYNC}
+      return Integer(v[bit])
+    }
+
+    RDONLY = Constants.__o(0) #: Integer
+    WRONLY = Constants.__o(1) #: Integer
+    RDWR = Constants.__o(2) #: Integer
+    CREAT = Constants.__o(3) #: Integer
+    EXCL = Constants.__o(4) #: Integer
+    TRUNC = Constants.__o(5) #: Integer
+    APPEND = Constants.__o(6) #: Integer
+    NONBLOCK = Constants.__o(7) #: Integer
+    NOCTTY = Constants.__o(8) #: Integer
+    SYNC = Constants.__o(9) #: Integer
+    NOFOLLOW = Constants.__o(10) #: Integer
+    DSYNC = Constants.__o(11) #: Integer
+    BINARY = 0 #: Integer
+    SHARE_DELETE = 0 #: Integer
+    LOCK_SH = 1 #: Integer
+    LOCK_EX = 2 #: Integer
+    LOCK_NB = 4 #: Integer
+    LOCK_UN = 8 #: Integer
+    FNM_NOESCAPE = 1 #: Integer
+    FNM_PATHNAME = 2 #: Integer
+    FNM_DOTMATCH = 4 #: Integer
+    FNM_CASEFOLD = 8 #: Integer
+    FNM_EXTGLOB = 16 #: Integer
+    FNM_SYSCASE = 0 #: Integer
+    FNM_SHORTNAME = 0 #: Integer
+    NULL = "/dev/null" #: String
+  end
+
+  include File::Constants
+
+  SEEK_SET = 0 #: Integer
+  SEEK_CUR = 1 #: Integer
+  SEEK_END = 2 #: Integer
+
   # Modes "r", "w", "a", their "+" forms, "b", and ":ext[:int]" encodings (decision 136); failures raise MRI's Errno classes (decision 62).
   # MRI's forms: mode a String, Integer flags or the `mode:` keyword; perm for a created file; `flags:` or'd in.
-  # ponytail: other options (encoding:, binmode:, newline:) are accepted and ignored; honor them when a program needs one.
+  # ponytail: other options (binmode:, newline:, encoding: but for its `bom|`) are accepted and ignored; honor them when a program needs one.
   #: (String, ?(String | Integer | nil), ?Integer?, **untyped) -> File
   def self.new(path, mode = nil, perm = nil, **opts)
     m = mode.nil? ? opts.fetch(:mode, "r") : mode
     raise ArgumentError, "newline decorator with binary mode" if opts[:newline] && (opts[:binmode] || (m.is_a?(String) && m.split(":").first.to_s.include?("b")))
 
     extra = __int(opts.fetch(:flags, 0))
-    return __new_flags(path, m | extra, perm || 0o666) if m.is_a?(Integer)
-
-    __new_mode(path, m.to_s, extra, perm || 0o666)
+    f = m.is_a?(Integer) ? __new_flags(path, m | extra, perm || 0o666) : __new_mode(path, m.to_s, extra, perm || 0o666)
+    f.__skip_bom if __bom?(opts[:encoding])
+    f
   end
+
+  # Whether an `encoding:` or a `mode:` asks to skip the mark: "bom|utf-8", "r:BOM|UTF-8".
+  #: (untyped) -> bool
+  def self.__bom?(enc) = %x{
+    s, ok := rbUnbox(enc).(String)
+    return Boolean(ok && strings.Contains(strings.ToUpper(string(s)), "BOM|"))
+  }
+
+  # ponytail: UTF-8's mark only; a UTF-16 or UTF-32 one would name the encoding to convert from
+  #: () -> void
+  def __skip_bom = %x{
+    if self.r != nil {
+      if head, _ := self.r.Peek(3); string(head) == rbUTF8BOM {
+        _, _ = self.r.Discard(3)
+      }
+    }
+  }
+
+  # The mark's size at the start of the file at path, 0 when it has none or cannot be read.
+  #: (String) -> Integer
+  def self.__bom_size(path) = %x{
+    f, err := os.Open(string(path))
+    if err != nil {
+      return 0
+    }
+    defer f.Close()
+    var head [3]byte
+    if n, _ := io.ReadFull(f, head[:]); n == 3 && string(head[:]) == rbUTF8BOM {
+      return 3
+    }
+    return 0
+  }
 
   #: (untyped) -> Integer
   def self.__int(x) = %x{ return rbAs[Integer](x, "Integer") }
-
-  #: (Integer) -> Integer
-  def self.__o(bit) = %x{
-    v := []int{syscall.O_RDONLY, syscall.O_WRONLY, syscall.O_RDWR, syscall.O_CREAT, syscall.O_EXCL, syscall.O_TRUNC, syscall.O_APPEND, syscall.O_NONBLOCK, syscall.O_NOCTTY, syscall.O_SYNC, syscall.O_NOFOLLOW}
-    return Integer(v[bit])
-  }
-
-  RDONLY = __o(0) #: Integer
-  WRONLY = __o(1) #: Integer
-  RDWR = __o(2) #: Integer
-  CREAT = __o(3) #: Integer
-  EXCL = __o(4) #: Integer
-  TRUNC = __o(5) #: Integer
-  APPEND = __o(6) #: Integer
-  NONBLOCK = __o(7) #: Integer
-  NOCTTY = __o(8) #: Integer
-  SYNC = __o(9) #: Integer
-  NOFOLLOW = __o(10) #: Integer
-  BINARY = 0 #: Integer
-  SHARE_DELETE = 0 #: Integer
 
   # Integer open flags, as MRI's rb_sysopen; reading and writing follow the access bits.
   #: (String, Integer, Integer) -> File
@@ -110,12 +164,6 @@ class File < Object
   }
 
   SEPARATOR = "/" #: String
-  FNM_NOESCAPE = 1 #: Integer
-  FNM_PATHNAME = 2 #: Integer
-  FNM_DOTMATCH = 4 #: Integer
-  FNM_CASEFOLD = 8 #: Integer
-  FNM_EXTGLOB = 16 #: Integer
-  FNM_SYSCASE = 0 #: Integer
   ALT_SEPARATOR = nil #: String?
   PATH_SEPARATOR = ":" #: String
 
@@ -161,11 +209,6 @@ class File < Object
     return &Time{t: rbCtime(fi)}
   }
 
-  LOCK_SH = 1 #: Integer
-  LOCK_EX = 2 #: Integer
-  LOCK_NB = 4 #: Integer
-  LOCK_UN = 8 #: Integer
-
   # Sets access and modification times; the count of paths, as MRI's.
   #: (Time, Time, *String) -> Integer
   def self.utime(atime, mtime, *paths) = %x{
@@ -206,8 +249,9 @@ class File < Object
     mode = opts[:mode]
     raise IOError, "not opened for reading" if !opts.key?(:open_args) && mode.is_a?(String) && mode.start_with?("w", "a") && !mode.include?("+")
 
-    data = length.nil? && offset.nil? ? __read_all(path) : __read_at(path, length || -1, offset || 0)
     enc = opts[:encoding]
+    from = offset || (__bom?(enc) || __bom?(mode) ? __bom_size(path) : 0)
+    data = length.nil? && from == 0 && offset.nil? ? __read_all(path) : __read_at(path, length || -1, from)
     if enc.is_a?(String) && enc.include?(":")
       ext, int = enc.split(":", 2)
       return data.encode(int.to_s, ext.to_s.delete_prefix("BOM|").delete_prefix("bom|"))
@@ -356,8 +400,6 @@ class File < Object
     fi, err := os.Stat(string(path))
     return Boolean(err == nil && fi.IsDir())
   }
-
-  NULL = "/dev/null" #: String
 
   #: (String) -> bool
   def self.zero?(path) = exist?(path) && size(path) == 0

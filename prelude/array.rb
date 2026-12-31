@@ -986,6 +986,10 @@ class Array < Object
     self[(size - post > from ? size - post : from) + i]
   end
 
+  # Trailing name i with no splat before it (`|a, b = 0, c|`): the value after the optionals'.
+  #: (Integer, Integer, Integer, Integer) -> E?
+  def __bnext(i, pre, opt, post) = self[pre + __bopts(pre, opt, post) + i]
+
   #: (Integer) -> Array[E]
   def __last_1(n)
     raise ArgumentError, "negative array size" if n < 0
