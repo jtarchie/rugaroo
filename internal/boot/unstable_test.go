@@ -31,7 +31,7 @@ end
 		if err != nil {
 			t.Fatal(err)
 		}
-		us, err := m.FindUnstable(context.Background(), defs, gem)
+		us, err := m.FindUnstable(context.Background(), defs, gem, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
