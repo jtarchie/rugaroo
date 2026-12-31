@@ -1448,6 +1448,7 @@ func (f *fctx) kernelLoopValue(n *parser.CallNode, t tail) *tail {
 
 // genIterLoop emits the range loop of iterator entry e on recv.
 func (f *fctx) genIterLoop(n *parser.CallNode, e *entry, recv expr) {
+	n = f.c.spreadIter(f.yieldRecv(recv.typ), n)
 	recv = f.looseRange(recv, n.Name, len(callArgs(n)))
 	e, recv, args := f.numericIterArgs(e, recv, callArgs(n))
 	m := e.M
@@ -1512,6 +1513,9 @@ func (f *fctx) genIterLoop(n *parser.CallNode, e *entry, recv expr) {
 
 // genYield compiles `yield`: a direct call of the block, or a Proc call when the method's block is optional.
 func (f *fctx) genYield(n *parser.YieldNode) expr {
+	if f.m != nil && f.m.packsYield {
+		n = f.c.packedYield(n)
+	}
 	if f.stopParam != "" {
 		return f.stopAfterYield(n, f.genYield0(n))
 	}

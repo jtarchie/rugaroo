@@ -220,6 +220,7 @@ type Method struct {
 	Ret          Type
 	Iterator     bool   // block returns void → iter.Seq
 	seqAdapter   bool   // a closure overriding an iterator: GoName gains _blk, an iter.Seq adapter keeps the name
+	packsYield   bool   // an Enumerable's each that yields several values: its block takes them as one pair (packedYield)
 	inheritedVis bool   // made by linkVisibility: it answers the slot of the method it hides
 	staticPriv   int8   // staticPrivate's answer once class shapes are fixed (Class.shapeFixed): 0 unknown, 1 yes, 2 no
 	protoOpt     bool   // a to_s or inspect whose parameters are all optional (ast's `inspect(indent=0)`): GoName gains _opt, a no-argument adapter keeps the name the runtime asserts

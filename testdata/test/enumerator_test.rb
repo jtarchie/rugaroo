@@ -1448,3 +1448,38 @@ module EnumeratorTests
     end
   end
 end
+
+module EnumeratorTests
+  # `y.yield a, b` feeds one element of both values.
+  class YielderValuesTest < Minitest::Test
+    def pairs
+      Enumerator.new do |y|
+        y.yield 1, 2
+        y.yield 3, 4
+      end
+    end
+
+    def test_pairs
+      e = Enumerator.new do |y|
+        y.yield "a", 1
+        y.yield "b", 2
+      end
+      assert_equal [[["a", 1], ["b", 2]], ["a", 1], ["a1", "b2"]], [e.to_a, e.next, e.map { |a, b| "#{a}#{b}" }]
+      seen = []
+      e.each { |x| seen << x }
+      assert_equal [%w[a b], [["b", 2]]], [seen, e.select { |x| x[1] == 2 }]
+      g = pairs
+      assert_equal [{ 1 => 2, 3 => 4 }, [2, 12]], [g.to_h, g.lazy.map { |a, b| a * b }.to_a]
+    end
+
+    def test_mixed_counts
+      e = Enumerator.new do |y|
+        y.yield 1
+        y.yield 1, "a"
+        y.yield
+        y << 2
+      end
+      assert_equal [1, [1, "a"], nil, 2], e.to_a
+    end
+  end
+end

@@ -11,8 +11,13 @@ class Enumerator < Object
   #: [X] () { (Enumerator::Yielder[X]) -> untyped } -> Enumerator[X]
   def self.new = %x{ return rbEnumNew[X](nil, blk) }
 
-  #: [X] (Integer?) { (Enumerator::Yielder[X]) -> untyped } -> Enumerator[X]
-  def self.__new_1(size) = %x{ return rbEnumNew[X](rbOptToPtr(size), blk) }
+  # A size of nil or an Integer, or a callable asked when size is.
+  #: [X] ((Integer | ^() -> untyped)?) { (Enumerator::Yielder[X]) -> untyped } -> Enumerator[X]
+  def self.__new_1(size) = %x{
+    e := rbEnumNew[X](nil, blk)
+    e.size = rbEnumSizeArg(size)
+    return e
+  }
 
   # false is as falsy as nil in a generic U?, which `if v` only checks for nil.
   #: [T] (T) -> bool

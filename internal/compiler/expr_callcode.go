@@ -1127,6 +1127,9 @@ func (f *fctx) blocklessReturn(n parser.Node, m *Method, block parser.Node, env 
 		}
 		return withNode(rbAsCall(f.c.goType(t), f.materialize(out), t.String()), t)
 	}
+	if t, ok := f.c.guardedSelf(m, out.typ, env); ok && block != nil {
+		return withNode(rbAsCall(f.c.goType(t), f.materialize(out), t.String()), t)
+	}
 	if m.retUnion == nil || !isAny(out.typ) || block != nil || m.Block == nil {
 		return out
 	}

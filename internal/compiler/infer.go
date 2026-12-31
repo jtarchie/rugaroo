@@ -600,6 +600,9 @@ func (c *Compiler) yieldShape(m *Method) (n int, optional, ok bool) {
 			if x.Arguments != nil {
 				k = len(x.Arguments.Arguments)
 			}
+			if m.packsYield {
+				k = 1
+			}
 			if n >= 0 && k != n && agree {
 				agree = false // reported at this yield when the body compiles, not at link, where it would stop every round
 				m.yieldDisagree = fmt.Sprintf("method %s yields %d values here and %d before; annotate its block (`#: (...) { (T, ...) -> void } -> R`)", m.Name, k, n)

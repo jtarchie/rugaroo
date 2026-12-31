@@ -441,6 +441,7 @@ var storeNames = map[string]bool{"<<": true, "push": true, "append": true, "unsh
 
 // genMethodCall dispatches a call on an already-generated receiver.
 func (f *fctx) genMethodCall(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
+	block = f.c.spreadBlock(f.yieldRecv(recv.typ), name, args, block)
 	if e, ok := f.pValue(n, recv, name, args, block); ok {
 		return e
 	}
@@ -883,6 +884,7 @@ func (f *fctx) partlyLoaded(c *Class, block parser.Node) bool {
 
 // classCall dispatches on a class-typed receiver.
 func (f *fctx) classCall(n parser.Node, t TClass, recv expr, name string, args []parser.Node, block parser.Node) expr {
+	args = f.yielderArgs(n, t, name, args)
 	f.noteYielderFeed(recv, name, args)
 	if t.C.RubyName == "String" || t.C.RubyName == "Symbol" {
 		if list := affixList(name, args); list != nil && block == nil {

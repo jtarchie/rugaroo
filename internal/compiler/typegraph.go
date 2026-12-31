@@ -1058,7 +1058,13 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 		}
 		return nil
 	case *parser.YieldNode:
-		if n.Arguments != nil {
+		if m.packsYield {
+			t := TTuple{}
+			for _, a := range n.Arguments.Arguments {
+				t.Elems = append(t.Elems, g.eval(m, a))
+			}
+			g.flow(yieldSlot(m, 0), t)
+		} else if n.Arguments != nil {
 			for i, a := range n.Arguments.Arguments {
 				g.flow(yieldSlot(m, i), g.eval(m, a))
 			}
@@ -1461,6 +1467,7 @@ func (g *typeGraph) send(m *Method, n *parser.CallNode, recv Type, args []Type) 
 }
 
 func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type) Type {
+	n = g.c.spreadIter(recv, n)
 	t := g.callOn0(m, n, recv, args)
 	if !g.resolved && t != nil && holdsUntyped(t) && holdsUnknown(recv) { // `{}.sort_by { }.to_h` before anything is stored: not known yet, not untyped for good
 		return tgUnknown

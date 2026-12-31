@@ -172,6 +172,19 @@ func rbSizeOf(n Integer) func() *Integer {
 	return func() *Integer { return &n }
 }
 
+// rbEnumSizeArg is the size Enumerator.new was given: an Integer, nil, or a Proc that answers one.
+func rbEnumSizeArg(size any) func() *Integer {
+	switch n := rbUnbox(size).(type) {
+	case nil:
+		return nil
+	case Integer:
+		return rbSizeOf(n)
+	case *func() any:
+		return rbToEnumSize(n)
+	}
+	panic(NewNotImplementedError(Ref(String("an Enumerator's size is an Integer, nil or a Proc here"))))
+}
+
 // rbToEnumSize is the size a to_enum's block answers.
 func rbToEnumSize(blk *func() any) func() *Integer {
 	return func() *Integer {
