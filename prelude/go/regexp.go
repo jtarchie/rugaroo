@@ -67,6 +67,29 @@ func rbRegexpTimed(r *Regexp, t any) *Regexp {
 	return c
 }
 
+// rbRegexpMade is what Regexp.new answers for r, made from pattern: a Regexp of its own, not frozen as a literal is.
+func rbRegexpMade(r *Regexp, pattern, timeout any) *Regexp {
+	c := rbRegexpTimed(r, timeout)
+	if any(c) == rbUnbox(pattern) {
+		c = r.thaw()
+	}
+	c.fz = rbThawed
+	return c
+}
+
+func (r *Regexp) thaw() *Regexp {
+	c := rbRegexpOf(r.rx(), r.src, r.opts)
+	c.tmo, c.fz = r.tmo, rbThawed
+	return c
+}
+
+// _Dup is Object#dup's copy, never frozen (rbDup).
+func (r *Regexp) _Dup() any { return r.thaw() }
+
+func (r *Regexp) rbFrozen() bool { return r.fz != rbThawed }
+
+func (r *Regexp) rbSetFrozen() { r.fz = rbFroze }
+
 // rbRxLazy is the pattern of a Regexp that compiles at its first use (--regexp-compile=lazy, decision 471): a static
 // literal's translated pattern, or a gem's interpolated source (lenient). The compile runs once, behind this
 // Regexp's own sync.Once, and stores the result in the Regexp, so every use, lazy or not, is one atomic load and a

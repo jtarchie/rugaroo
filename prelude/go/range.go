@@ -9,6 +9,27 @@ import (
 	"strings"
 )
 
+// rbLitFrozen is the frozen state of a class whose literals are frozen, Range and Regexp: frozen from the start, but for
+// what dup or Regexp.new makes. An instance of a subclass, which no literal is, starts unfrozen (emitDup).
+type rbLitFrozen uint8
+
+const (
+	rbLiteral rbLitFrozen = iota
+	rbThawed
+	rbFroze
+)
+
+// _Dup is Object#dup's copy, never frozen (rbDup).
+func (r *Range[E]) _Dup() any {
+	c := *r
+	c.fz = rbThawed
+	return &c
+}
+
+func (r *Range[E]) rbFrozen() bool { return r.fz != rbThawed }
+
+func (r *Range[E]) rbSetFrozen() { r.fz = rbFroze }
+
 type Range_Any interface{ _ToAny() *Range[any] }
 
 // rbFrom converts another instantiation's Range (a gem's `i..(i + n)` of untyped bounds) to this one, bound by bound.

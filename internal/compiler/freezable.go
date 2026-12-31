@@ -289,9 +289,9 @@ func (c *Compiler) frozenCheck(owner *Class, self ast.Expr) ast.Stmt {
 }
 
 // goFlagged: owner is a prelude class kept in a Go struct of its own (Set, StringIO, Time) that some call may freeze, so
-// its struct carries the flag too. A class that answers frozen? itself (Array, Range) keeps its own.
+// its struct carries the flag too. A class that answers frozen? itself (Array) or has rbLitFrozen (Range, Regexp) keeps its own.
 func (c *Compiler) goFlagged(owner *Class) bool {
-	return owner != nil && owner.GoType != "" && owner.GoType != "struct{}" && strings.HasPrefix(owner.GoType, "struct") && !owner.hashBase &&
+	return owner != nil && owner.GoType != "" && owner.GoType != "struct{}" && strings.HasPrefix(owner.GoType, "struct") && !owner.hashBase && !strings.Contains(owner.GoType, "rbLitFrozen") &&
 		owner.File != nil && owner.File.isPrelude() && owner.lookup("frozen?").Owner.universal && c.freezables().has(owner)
 }
 

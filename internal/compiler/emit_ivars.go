@@ -223,6 +223,25 @@ func (c *Compiler) emitDup(cls *Class) {
 	c.decl(c.funcOf("(self *"+recv+")", "_Dup", "", "", "any", append(body, retX(&ast.UnaryExpr{Op: token.AND, X: dup}))...), false, "")
 }
 
+// emitLitFrozen is what a direct subclass of Range or Regexp does not take from the one it embeds (rbLitFrozen): no
+// literal is an instance of it, so it starts unfrozen, and its dup is of its own class.
+func (c *Compiler) emitLitFrozen(cls *Class) {
+	recv, self := "(self *"+cls.Name+")", ast.NewIdent("self")
+	base := selX(self, superField(cls.Super))
+	state := selX(base, "fz")
+	c.decl(c.funcOf(recv, "rbFrozen", "", "", "bool", retX(&ast.BinaryExpr{X: state, Op: token.EQL, Y: ast.NewIdent("rbFroze")})), false, "")
+	c.decl(c.funcOf(recv, "rbSetFrozen", "", "", "", &ast.AssignStmt{Lhs: []ast.Expr{state}, Tok: token.ASSIGN, Rhs: []ast.Expr{ast.NewIdent("rbFroze")}}), false, "")
+	held := &ast.StarExpr{X: rbAsCall("*"+cls.Super.Name+anyArgs(len(cls.Super.TypeParams)), methodCall(base, "_Dup"), cls.Super.RubyName)}
+	elts := []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent(superField(cls.Super)), Value: held}}
+	for _, iv := range cls.IvarList {
+		elts = append(elts, &ast.KeyValueExpr{Key: ast.NewIdent(goFieldName(iv.Name)), Value: selX(self, goFieldName(iv.Name))})
+	}
+	if cls.ivarBits {
+		elts = append(elts, &ast.KeyValueExpr{Key: ast.NewIdent(ivarSetField), Value: selX(self, ivarSetField)})
+	}
+	c.decl(c.funcOf(recv, "_Dup", "", "", "any", retX(&ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: goExpr(cls.Name), Elts: elts}})), false, "")
+}
+
 // copyHookCall is the call of copy hook e on dup, from self. A freeze: keyword takes the clone's freeze argument when withFreeze and it is non-nil, else its own default; any other optional parameter its literal default. def initialize_copy without the source (ruby/spec's def_spec): MRI's ArgumentError, as dup passes it (decision 416).
 func (c *Compiler) copyHookCall(cls *Class, e *entry, withFreeze bool) []ast.Stmt {
 	if len(e.M.Params) == 0 {

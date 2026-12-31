@@ -7,7 +7,7 @@
 # match; see internal/compiler/regexp.go. rxRegexp (rxtranslate.go) matches
 # Onigmo's `^`, `\b` and multi-character `/i` folds where RE2's differ.
 
-# @go_type struct { re atomic.Pointer[rxRegexp]; lz *rbRxLazy; src string; opts string; anch *atomic.Pointer[rxRegexp]; u8 bool; tmo int64 }
+# @go_type struct { re atomic.Pointer[rxRegexp]; lz *rbRxLazy; src string; opts string; anch *atomic.Pointer[rxRegexp]; u8 bool; tmo int64; fz rbLitFrozen }
 class Regexp < Object
   # Regexp.last_match(n): the compiler passes the caller's $~ (decision 232).
   #: (MatchData?, untyped) -> String?
@@ -35,10 +35,10 @@ class Regexp < Object
   # interpolated literal is (decision 115). options: an Integer of
   # IGNORECASE | MULTILINE, a String of "m"/"i" flags, true for /i, or nil.
   #: (untyped, ?untyped, ?timeout: untyped) -> Regexp
-  def self.new(pattern, options = nil, timeout: nil) = %x{ return rbRegexpTimed(rbRegexpFromValue(pattern, options), timeout) }
+  def self.new(pattern, options = nil, timeout: nil) = %x{ return rbRegexpMade(rbRegexpFromValue(pattern, options), pattern, timeout) }
 
   #: (untyped, ?untyped, ?timeout: untyped) -> Regexp
-  def self.compile(pattern, options = nil, timeout: nil) = %x{ return rbRegexpTimed(rbRegexpFromValue(pattern, options), timeout) }
+  def self.compile(pattern, options = nil, timeout: nil) = %x{ return rbRegexpMade(rbRegexpFromValue(pattern, options), pattern, timeout) }
 
   #: () -> Float?
   def self.timeout = %x{ return rbRegexpTimeoutOf(rxTimeout.Load()) }
@@ -270,13 +270,6 @@ class Regexp < Object
     }
     return out
   }
-
-  # Every Regexp is a literal, and literals are frozen.
-  #: () -> bool
-  def frozen? = true
-
-  #: () -> self
-  def freeze = self
 
   #: () -> String
   def inspect = %x{ String("/" + rbRegexpDesc(self.src) + "/" + strings.Trim(self.opts, "ues")) }

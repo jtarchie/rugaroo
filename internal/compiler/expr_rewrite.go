@@ -88,8 +88,14 @@ func (f *fctx) genCallRewrite(n *parser.CallNode, expected Type) (expr, bool) {
 		return e, true
 	}
 	if procLiteral(n.Receiver) && (n.Name == "freeze" || n.Name == "itself") && n.Arguments == nil && n.Block == nil {
-		if _, fn := expected.(TFunc); fn { // `T.let(-> {}.freeze, T.proc.void)`: the lambda at the expected type; freezing a Proc changes nothing it does
-			return f.genExpr(n.Receiver, expected), true
+		if _, fn := expected.(TFunc); fn { // `T.let(-> {}.freeze, T.proc.void)`: the lambda at the expected type; freezing a Proc changes nothing it does but answer frozen?
+			lit := f.genExpr(n.Receiver, expected)
+			if n.Name == "itself" || f.lenient() {
+				return lit, true
+			}
+			frozen := *n
+			frozen.Receiver = &exprNode{Node: n.Receiver, e: lit}
+			return f.genCall(&frozen, nil), true
 		}
 	}
 	return expr{}, false
