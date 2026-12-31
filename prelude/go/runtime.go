@@ -685,6 +685,9 @@ func rbRubyPlatform() string {
 	if arch == "" {
 		arch = runtime.GOARCH
 	}
+	if arch == "arm64" && runtime.GOOS == "linux" {
+		arch = "aarch64"
+	}
 	return arch + "-" + runtime.GOOS
 }
 
