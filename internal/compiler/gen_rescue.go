@@ -221,7 +221,7 @@ func (f *fctx) genWrapper(n *parser.BeginNode, inner tail, w *wrapFrame) {
 					break
 				}
 			}
-			f.assignTo(leaf("r_"), goCall("rbWrapPanic", "", leaf("r_")))
+			f.assignTo(leaf("r_"), f.caught())
 			for rc := n.RescueClause; rc != nil; rc = rc.Subsequent {
 				f.genRescueClause(rc, inner)
 			}
@@ -245,13 +245,30 @@ func (f *fctx) genWrapper(n *parser.BeginNode, inner tail, w *wrapFrame) {
 			// hold it, and re-raise only if the ensure body falls through.
 			pending := ""
 			switch {
+			case f.errinfoOn(): // the pending exception is $! here, and the cause of what the clause raises (decision 103)
+				p := f.newTmp()
+				f.define(goExpr(p), goCall("recover", ""))
+				f.openIf(nil, &ast.BinaryExpr{X: goExpr(p), Op: token.NEQ, Y: leaf("nil")})
+				f.indent++
+				f.assignTo(goExpr(p), goCall("rbWrapPanic", "", goCall("rbCaptureBacktrace", "", goExpr(p))))
+				f.pushErrinfo(p)
+				f.indent--
+				f.closeBlock()
+				if !terminates(n.EnsureClause.Statements) {
+					pending = p
+				}
 			case terminates(n.EnsureClause.Statements):
 				f.assignTo(leaf("_"), goCall("recover", "")) // it always jumps: the exception is dropped
 			case containsJump(n.EnsureClause):
 				pending = f.newTmp()
 				f.define(goExpr(pending), goCall("recover", ""))
 			}
+			rescues := f.rescues
+			if f.errinfoOn() {
+				f.rescues = 0 // $! is the pending exception, not the one an enclosing clause handles
+			}
 			f.genStmts(n.EnsureClause.Statements, tail{})
+			f.rescues = rescues
 			if pending != "" {
 				f.openIf(nil, &ast.BinaryExpr{X: goExpr(pending), Op: token.NEQ, Y: leaf("nil")})
 				f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goExpr(pending))})
@@ -368,7 +385,9 @@ func (f *fctx) genRescueClause(rc *parser.RescueNode, t tail) {
 		}
 		f.bindRescue(rc.Reference, lt.Name, TClass{C: bind}, rc.Statements)
 	}
-	if f.c.gemBareRaise() {
+	if f.errinfoOn() {
+		f.pushErrinfo("r_")
+	} else if f.c.gemBareRaise() {
 		f.emitStmt(&ast.DeferStmt{Call: callOf(goCall("rbErrinfoSet", "", leaf("r_")))}) // $! for a bare raise this clause reaches through a call (decision 331)
 	}
 	f.rescues++
@@ -507,6 +526,18 @@ func readsErrorInfo(n *parser.StatementsNode) bool {
 	}
 	return anyNode(n, func(x parser.Node) bool {
 		g, ok := x.(*parser.GlobalVariableReadNode)
-		return ok && (g.Name == "$!" || g.Name == "$@" || g.Name == "$ERROR_INFO" || g.Name == "$ERROR_POSITION")
+		return ok && isErrorInfo(g)
 	})
+}
+
+func isErrorInfo(g *parser.GlobalVariableReadNode) bool {
+	return g.Name == "$!" || g.Name == "$@" || g.Name == "$ERROR_INFO" || g.Name == "$ERROR_POSITION"
+}
+
+// caught is r_ as a rescue sees it: a Go panic as Ruby's exception, its cause the $! it was raised under.
+func (f *fctx) caught() ast.Expr {
+	if f.errinfoOn() {
+		return goCall("rbCaughtUnder", "", goCall("rbWrapPanic", "", leaf("r_")))
+	}
+	return goCall("rbWrapPanic", "", leaf("r_"))
 }

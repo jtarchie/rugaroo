@@ -9,13 +9,9 @@ import (
 )
 
 func (f *fctx) genRaise(n *parser.CallNode) expr {
-	args := callArgs(n)
-	if k, ok := lastNode(args).(*parser.KeywordHashNode); ok && len(args) > 1 && len(k.Elements) == 1 {
-		if a, ok := k.Elements[0].(*parser.AssocNode); ok {
-			if s, ok := a.Key.(*parser.SymbolNode); ok && s.Unescaped.Value == "cause" {
-				args = args[:len(args)-1] // ponytail: `cause:` is dropped; the lexical cause (decision 103) stands
-			}
-		}
+	args, cause := raiseCause(callArgs(n))
+	if cause != nil && len(args) == 0 {
+		f.errorf(n, "only cause is given with no arguments")
 	}
 	exc := f.c.classes["Exception"]
 	var val expr
@@ -70,7 +66,76 @@ func (f *fctx) genRaise(n *parser.CallNode) expr {
 	default:
 		f.errorf(n, "raise with %d arguments is not supported", len(args))
 	}
-	return expr{x: goCall("panic", "", f.withCause(val.x)), typ: TVoid{}, stmt: true, noreturn: true}
+	raised := ast.Expr(nil)
+	if cause != nil {
+		raised = goCall("rbRaiseCause", "", val.x, f.coerce(cause, f.genExpr(cause, nil), TAny{}))
+	} else {
+		raised = f.withCause(val.x)
+	}
+	return expr{x: goCall("panic", "", raised), typ: TVoid{}, stmt: true, noreturn: true}
+}
+
+// raiseCause takes `cause: x` off a raise's arguments.
+func raiseCause(args []parser.Node) (rest []parser.Node, cause parser.Node) {
+	k, ok := lastNode(args).(*parser.KeywordHashNode)
+	if !ok || len(k.Elements) != 1 {
+		return args, nil
+	}
+	a, ok := k.Elements[0].(*parser.AssocNode)
+	if !ok {
+		return args, nil
+	}
+	if s, ok := a.Key.(*parser.SymbolNode); !ok || s.Unescaped.Value != "cause" {
+		return args, nil
+	}
+	return args[:len(args)-1], a.Value
+}
+
+// tracksErrinfo reports a program that can see an exception's cause or $! past the clause it is written in: it calls
+// `cause` or `full_message`, or reads $! or $@ outside a rescue clause. Only then does each rescue and ensure clause of
+// its files keep MRI's $! on its thread and give what is raised under it a cause (decision 103).
+func (c *Compiler) tracksErrinfo() bool {
+	return c.readsCause.get(func() bool {
+		return slices.ContainsFunc(c.programCode(), func(f *File) bool { return errinfoRead(f.Root, false) })
+	})
+}
+
+func errinfoRead(n parser.Node, inRescue bool) bool {
+	switch x := n.(type) {
+	case nil:
+		return false
+	case *parser.RescueNode, *parser.RescueModifierNode:
+		inRescue = true
+	case *parser.EnsureNode, *parser.DefNode:
+		inRescue = false
+	case *parser.GlobalVariableReadNode:
+		return !inRescue && isErrorInfo(x)
+	case *parser.CallNode:
+		if x.Receiver != nil && (x.Name == "cause" || x.Name == "full_message") {
+			return true
+		}
+	case *parser.SymbolNode: // &:cause, send(:cause)
+		return x.Unescaped.Value == "cause" || x.Unescaped.Value == "full_message"
+	case *parser.AssocNode: // a `cause:` key asks nothing
+		if _, ok := x.Key.(*parser.SymbolNode); ok {
+			return errinfoRead(x.Value, inRescue)
+		}
+	}
+	for _, ch := range n.CompactChildNodes() {
+		if errinfoRead(ch, inRescue) {
+			return true
+		}
+	}
+	return false
+}
+
+// errinfoOn is tracksErrinfo for the file being compiled: a prelude method is C to MRI, whose own rescues are not Ruby's.
+func (f *fctx) errinfoOn() bool { return !f.f.isPrelude() && f.c.tracksErrinfo() }
+
+// pushErrinfo makes the exception in Go variable v $! until the deferred function being written ends, and the cause of
+// what is raised out of it.
+func (f *fctx) pushErrinfo(v string) {
+	f.emitStmt(&ast.DeferStmt{Call: callOf(selX(goCall("rbErrinfoPush", "", leaf(v)), "end"))})
 }
 
 // raiseSameClass is `raise e.class, msg`: a copy of e with msg, an Errno class's with MRI's text first.

@@ -22,6 +22,121 @@ func rbWithCause(e, handled any) any {
 	return e
 }
 
+// rbNoCause is the cause of an exception raised with `cause: nil`: none, and none is given later.
+var rbNoCause ExceptionI = &Exception{}
+
+// rbCauseOf is Exception#cause.
+func rbCauseOf(e ExceptionI) *ExceptionI {
+	if c := e._Exception().cause; c != nil && *c != rbNoCause {
+		return c
+	}
+	return nil
+}
+
+// rbRaiseCause is `raise e, cause: c`: c, or no cause for nil, whatever is being handled.
+func rbRaiseCause(e, c any) any {
+	x, ok := e.(ExceptionI)
+	if !ok {
+		return e
+	}
+	h, ok := rbUnbox(c).(ExceptionI)
+	switch {
+	case rbUnbox(c) == nil:
+		h = rbNoCause
+	case !ok:
+		panic(NewTypeError(Ref(String("exception object expected"))))
+	case h == x:
+		return e
+	case rbCausedBy(h, x):
+		panic(NewArgumentError(Ref(String("circular causes"))))
+	}
+	x._Exception().cause = &h
+	return e
+}
+
+// rbCausedBy is whether x is among h's causes.
+func rbCausedBy(h, x ExceptionI) bool {
+	for c := rbCauseOf(h); c != nil; c = rbCauseOf(*c) {
+		if *c == x {
+			return true
+		}
+	}
+	return false
+}
+
+// rbRaiseUnder gives e, raised while handled is $!, that cause unless it has one, is handled itself or is among its
+// causes. A `cause: nil` was for the raise that said it, so this one starts afresh.
+func rbRaiseUnder(e, handled any) any {
+	if x, ok := e.(ExceptionI); ok {
+		if c := x._Exception().cause; c != nil && *c == rbNoCause {
+			x._Exception().cause = nil
+		}
+	}
+	return rbGiveCause(e, handled)
+}
+
+func rbGiveCause(e, handled any) any {
+	h, ok := handled.(ExceptionI)
+	if x, isExc := e.(ExceptionI); ok && isExc && x != h && x._Exception().cause == nil && !rbCausedBy(h, x) {
+		x._Exception().cause = &h
+	}
+	return e
+}
+
+// rbCaughtUnder is a rescued exception with the thread's $! as its cause: what was raised in a method that a rescue or
+// ensure clause called, and rescued there.
+func rbCaughtUnder(e any) any { return rbGiveCause(e, rbErrinfo()) }
+
+// rbErrinfoHeld is the $! a rescue or ensure clause replaced while it runs.
+type rbErrinfoHeld struct {
+	t    *Thread
+	prev *any
+	h    any
+}
+
+// rbErrinfoPush makes h the thread's $! (decision 103). h may be a break or a throw passing an ensure: $! stays.
+func rbErrinfoPush(h any) *rbErrinfoHeld {
+	s := &rbErrinfoHeld{t: rbCurrentThread(), h: h}
+	s.prev = s.t.errinfo.Load()
+	if _, ok := h.(ExceptionI); ok {
+		s.t.errinfo.Store(&h)
+	}
+	return s
+}
+
+// end is deferred by the clause: $! is what it was, and what the clause raised has the exception it handled as its cause.
+func (s *rbErrinfoHeld) end() {
+	s.t.errinfo.Store(s.prev)
+	if x := recover(); x != nil {
+		panic(rbGiveCause(rbWrapPanic(rbCaptureBacktrace(x)), s.h))
+	}
+}
+
+// rbErrinfoExit is deferred by main: what ends the program is $! in the at_exit handlers.
+func rbErrinfoExit() {
+	if r := recover(); r != nil {
+		r = rbCaughtUnder(rbWrapPanic(rbCaptureBacktrace(r)))
+		rbErrinfoPush(r)
+		panic(r)
+	}
+}
+
+// rbErrinfoException is $! read outside a rescue clause.
+func rbErrinfoException() *ExceptionI {
+	if e, ok := rbErrinfo().(ExceptionI); ok {
+		return &e
+	}
+	return nil
+}
+
+// rbErrinfoBacktrace is $@ there.
+func rbErrinfoBacktrace() **Array[String] {
+	if e, ok := rbErrinfo().(ExceptionI); ok {
+		return rbBacktrace(e)
+	}
+	return nil
+}
+
 // rbErrnoOf is SystemCallError#errno: the platform's number for an Errno class rugaroo raises.
 func rbErrnoOf(e any) *Integer {
 	if x, ok := e.(interface{ rbErrnoClass() any }); ok { // a program's subclass of one

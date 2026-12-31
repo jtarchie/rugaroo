@@ -499,11 +499,14 @@ func (f *fctx) genRescueModifier(n *parser.RescueModifierNode, expected Type) ex
 	if readsErrorInfo(&parser.StatementsNode{Body: []parser.Node{n.RescueExpression}}) {
 		f.emitStmtIn("\t\t", &ast.AssignStmt{Lhs: []ast.Expr{leaf("r_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("rbCaptureBacktrace", "", leaf("r_"))}})
 	}
-	f.emitStmtIn("\t\t", &ast.AssignStmt{Lhs: []ast.Expr{leaf("r_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("rbWrapPanic", "", leaf("r_"))}})
+	f.emitStmtIn("\t\t", &ast.AssignStmt{Lhs: []ast.Expr{leaf("r_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.caught()}})
 	f.emitStmtIn("\t\t", &ast.IfStmt{Init: nil, Cond: &ast.UnaryExpr{Op: token.NOT, X: callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: ast.NewIdent("StandardErrorI")}, leaf("r_"))}, Body: &ast.BlockStmt{}})
 	f.emitStmtIn("\t\t\t", &ast.ExprStmt{X: goCall("panic", "", leaf("r_"))})
 	f.closeBlock()
 	f.indent += 2
+	if f.errinfoOn() {
+		f.pushErrinfo("r_")
+	}
 	f.rescues++
 	r = f.genExpr(n.RescueExpression, typ)
 	f.rescues--

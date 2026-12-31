@@ -15,11 +15,9 @@ class Exception < Object
     @message = message
   end
 
-  # The exception being handled when this one was raised: `raise` inside a
-  # rescue clause sets it (lexically; a raise in a method the clause calls
-  # does not, decision 103).
+  # The exception being handled when this one was raised (decision 103), or raise's `cause:`.
   #: () -> Exception?
-  def cause = @cause
+  def cause = %x{ return rbCauseOf(self) }
 
   #: (Exception) -> void
   def __set_cause(c)

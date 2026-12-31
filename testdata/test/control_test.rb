@@ -3467,6 +3467,110 @@ module ControlTests
       refute_nil kept_cause
     end
 
+    def errinfo_text = $!.inspect
+
+    def cause_wrap = raise(TypeError, "wrapped")
+
+    #: (Integer) -> void
+    def cause_deep(n) = n.zero? ? cause_wrap : cause_deep(n - 1)
+
+    #: () -> String
+    def cause_caught
+      cause_wrap
+      "none"
+    rescue TypeError => e
+      e.cause.inspect
+    end
+
+    #: () { () -> void } -> Array[String]
+    def causes
+      yield
+      ["no error"]
+    rescue StandardError => e
+      out = [e.message]
+      c = e.cause
+      while c
+        out << c.message
+        c = c.cause
+      end
+      out
+    end
+
+    # The cause is what is being handled where the raise runs, not where it is written (decision 103).
+    def test_cause_of_a_called_method
+      assert_equal %w[wrapped a], causes { begin; raise "a"; rescue; cause_wrap; end }
+      assert_equal %w[wrapped a], causes { begin; raise "a"; rescue; cause_deep(3); end }
+      assert_equal %w[wrapped a], causes { begin; raise "a"; rescue; [1].each { |_| cause_wrap }; end }
+      assert_equal %w[wrapped a], causes { raise "a" rescue cause_wrap }
+      assert_equal ["divided by 0", "a"], causes { begin; raise "a"; rescue; 1 / "".size; end }
+      assert_equal ['invalid value for Integer(): "z"', "a"], causes { begin; raise "a"; rescue; Integer("z"); end }
+      assert_equal %w[wrapped b a], causes { begin; raise "a"; rescue; begin; raise "b"; rescue; cause_wrap; end; end }
+      assert_equal %w[wrapped a], causes { begin; raise "a"; rescue; begin; raise "b"; rescue; 1; end; cause_wrap; end }
+      assert_equal %w[wrapped], causes { begin; raise "a"; rescue; 1; end; cause_wrap }
+      inner = begin
+        raise "a"
+      rescue RuntimeError
+        cause_caught
+      end
+      assert_equal "#<RuntimeError: a>", inner
+      assert_equal "nil", cause_caught
+    end
+
+    def test_cause_in_ensure
+      assert_equal %w[b a], causes { begin; raise "a"; ensure; raise "b"; end }
+      assert_equal %w[wrapped a], causes { begin; raise "a"; ensure; cause_wrap; end }
+      assert_equal %w[b], causes { begin; 1; ensure; raise "b"; end }
+      assert_equal %w[b], causes { begin; raise "a"; rescue; 1; ensure; raise "b"; end }
+    end
+
+    def test_cause_keyword
+      other = ArgumentError.new("o")
+      assert_equal %w[x o], causes { raise TypeError, "x", cause: other }
+      assert_equal %w[x o], causes { begin; raise "a"; rescue; raise TypeError.new("x"), cause: other; end }
+      assert_equal %w[TypeError o], causes { raise TypeError, cause: other }
+      assert_equal %w[x], causes { begin; raise "a"; rescue; raise TypeError, "x", cause: nil; end }
+      assert_equal %w[x], causes { begin; raise "a"; rescue; raise "x", cause: nil; end }
+      assert_equal %w[x a], causes { begin; raise "a"; rescue => e; raise TypeError, "x", cause: e; end }
+      assert_equal ["exception object expected"], causes { raise TypeError, "x", cause: "o" }
+      saved = TypeError.new("saved")
+      assert_equal %w[saved], causes { begin; raise "a"; rescue; raise saved, cause: nil; end }
+      assert_equal %w[saved b], causes { begin; raise "b"; rescue; raise saved; end }
+      assert_equal %w[saved b], causes { begin; raise "c"; rescue; raise saved; end }
+      a = RuntimeError.new("a")
+      assert_equal %w[a], causes { begin; begin; raise a; rescue; raise "b"; end; rescue; raise a; end }
+    end
+
+    def test_error_info_of_a_called_method
+      assert_equal "nil", errinfo_text
+      seen = [] #: Array[String]
+      begin
+        raise "a"
+      rescue RuntimeError
+        seen << errinfo_text
+        begin
+          raise "b"
+        rescue RuntimeError
+          seen << errinfo_text
+        end
+        seen << errinfo_text
+      end
+      seen << errinfo_text
+      begin
+        begin
+          raise "c"
+        ensure
+          seen << errinfo_text << $!.inspect
+        end
+      rescue RuntimeError
+        seen << "end"
+      end
+      [1].each { |_| begin; raise "d"; rescue; next; end }
+      seen << errinfo_text
+      catch(:out) { begin; raise "e"; rescue; throw :out; end }
+      seen << errinfo_text
+      assert_equal ["#<RuntimeError: a>", "#<RuntimeError: b>", "#<RuntimeError: a>", "nil", "#<RuntimeError: c>", "#<RuntimeError: c>", "end", "nil", "nil"], seen
+    end
+
     def test_raise_forms_and_messages
       out = [] #: Array[String]
       rows = [] #: Array[String]
