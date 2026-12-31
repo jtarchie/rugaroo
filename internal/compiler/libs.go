@@ -507,7 +507,7 @@ func (f *fctx) genRuntimeRequire(n *parser.CallNode) expr {
 		}
 		f.c.needRequireTable = true
 		if dir != "" {
-			a.x = &ast.BinaryExpr{X: strLit(dir), Op: token.ADD, Y: xOf(a)}
+			a.x = goCall("rbRelativeName", "", strLit(dir), xOf(a))
 		}
 		return expr{x: goCall("rbRequireComputed", "", xOf(a)), typ: f.cls("Boolean")}
 	}
