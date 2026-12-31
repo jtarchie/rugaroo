@@ -16,6 +16,7 @@ require "sig_hdr"
 require "sig_initself"
 require "sig_dynfwd"
 require "sig_defname"
+require "sig_gendyn"
 
 # const
 p SigConst::G.split("a& b"), SigConst::G::LIST
@@ -81,3 +82,9 @@ p SigDynfwd.redis { |c| c.ping.size }
 # defname
 p SigDefname::Token.new.default_options, SigDefname::Token.new.default_reaction
 p SigDefname::Client.new.nodes.map(&:id)
+
+# gendyn
+gendyn_r = SigGendyn::Request.new({})
+p SigGendyn.touch(gendyn_r), gendyn_r.get_header("a"), gendyn_r.set_header("b", "x")
+p SigGendyn.put(SigGendyn::Box.new, :s), SigGendyn.put(SigGendyn::Box.new, 2.5), SigGendyn::Box.wrap(3)
+p SigGendyn::Builder.new { run 1 }.ran, SigGendyn::Builder.new { |b| b.run 2 }.ran

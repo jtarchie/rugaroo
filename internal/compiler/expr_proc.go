@@ -613,6 +613,9 @@ func (f *fctx) evalProcArgs(n *parser.CallNode, pt TFunc, args []parser.Node, ex
 		}
 		return args, false
 	}
+	if !exec && len(args) == 0 && len(pt.Params) == 1 { // rack's `{ (Builder) [self: Builder] -> void }`
+		return nil, true
+	}
 	if len(args) != len(pt.Params) {
 		f.errorf(n, "%s passes %d values but the block takes %d", n.Name, len(args), len(pt.Params))
 	}

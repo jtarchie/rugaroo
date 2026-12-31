@@ -1,0 +1,17 @@
+module SigGendyn
+  module Env
+    def set_header: [V] (String name, V v) -> V
+    def get_header: (String name) -> untyped
+  end
+  class Box
+    def put: [T] (T v) -> T
+    def self.wrap: [T] (T v) -> Array[T]
+  end
+  class Builder
+    attr_reader ran: Array[untyped]
+    def initialize: () ?{ (Builder) [self: Builder] -> void } -> void
+    def run: (untyped x) -> untyped
+  end
+  def self.touch: (untyped r) -> untyped
+  def self.put: (untyped b, untyped v) -> untyped
+end
