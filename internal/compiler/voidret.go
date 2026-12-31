@@ -109,7 +109,7 @@ func (c *Compiler) decideVoids(inf *inference) bool {
 // openVoid leaves m's return to its bodies, and to the block's value where a body may end in it.
 func (c *Compiler) openVoid(m *Method) {
 	m.voidRet, m.Ret, m.inferRet, m.Iterator = m.Ret, nil, true, false
-	if m.Block != nil && isVoid(m.Block.Ret) && (m.Name != "each" || forwardsBlock(m) || yieldValueUsed(m.Node.Body, true, c.ampBlockDefs(), c.blockAnswerers())) {
+	if m.Block != nil && isVoid(m.Block.Ret) && !storesBlock(m) && (m.Name != "each" || forwardsBlock(m) || yieldValueUsed(m.Node.Body, true, c.ampBlockDefs(), c.blockAnswerers())) {
 		b := *m.Block // a core method's may be shared
 		b.Ret = TAny{}
 		b.Optional = b.Optional || forwardsBlock(m) || asksForBlock(m) // whatever the signature says, the body takes a call without one
@@ -127,6 +127,26 @@ func forwardsBlock(m *Method) bool {
 		}
 		lr, ok := ba.Expression.(*parser.LocalVariableReadNode)
 		return ok && lr.Name == name
+	})
+}
+
+// storesBlock reports a def that keeps its &block in an instance variable, whose type is the block's as the signature says it.
+func storesBlock(m *Method) bool {
+	name := blockName(m)
+	return name != "" && anyNode(m.Node.Body, func(n parser.Node) bool {
+		var v parser.Node
+		switch n := n.(type) {
+		case *parser.InstanceVariableWriteNode:
+			v = n.Value
+		case *parser.InstanceVariableOrWriteNode:
+			v = n.Value
+		default:
+			return false
+		}
+		return anyNode(v, func(x parser.Node) bool {
+			lr, ok := x.(*parser.LocalVariableReadNode)
+			return ok && lr.Name == name
+		})
 	})
 }
 
@@ -236,7 +256,7 @@ type readWalk struct {
 	below    map[*Class][]*Class    // each class's inheritors
 	syms     map[string]bool        // the Symbols spelled as values, any of which a block operand may be
 	walked   map[*parser.DefNode]bool
-	blocks   []readCtx              // what becomes of the results of the operands no name walk bounds
+	blocks   []readCtx // what becomes of the results of the operands no name walk bounds
 }
 
 func (c *Compiler) newReadWalk(typed bool) *readWalk {
