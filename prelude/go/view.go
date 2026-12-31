@@ -39,8 +39,8 @@ type rbHashView interface {
 
 // rbAnyKey is a typed key as an untyped Hash or Set holds it: a tuple is an Array there, which an Array found equal to it must hash as.
 func rbAnyKey(k any) any {
-	if t, ok := rbTupleArray(k); ok {
-		return t
+	if t, ok := k.(interface{ _Tuple() *Array[any] }); ok {
+		return t._Tuple()
 	}
 	return rbUnbox(k)
 }
