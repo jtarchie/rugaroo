@@ -642,22 +642,9 @@ func (f *fctx) endlessWhenNil(n *parser.RangeNode, elts []ast.Expr, elem Type, t
 	return expr{x: goExpr(r), typ: t}
 }
 
-// mentionsSelf reports whether t holds the Self type variable.
+// mentionsSelf reports whether t holds the Self type variable, outside unions and Procs.
 func mentionsSelf(t Type) bool {
-	switch t := t.(type) {
-	case TStrBuf:
-		return false // a leaf, as nil is (decision 543, §10.6)
-	case TVar:
-		return t.Name == "Self"
-	case TOpt:
-		return mentionsSelf(t.Elem)
-	case TClass:
-		return slices.ContainsFunc(t.Args, mentionsSelf)
-	case TTuple:
-		return slices.ContainsFunc(t.Elems, mentionsSelf)
-	case TAny, TFunc, TNil, TUnion, TVoid:
-	}
-	return false
+	return typeHolds(t, 0, func(t Type) bool { v, ok := t.(TVar); return ok && v.Name == "Self" })
 }
 
 // probing reports a dry-run generation (probe), whose output is discarded.

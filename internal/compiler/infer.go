@@ -804,21 +804,8 @@ func (c *Compiler) rehome(t Type) Type {
 			args[i] = c.rehome(a)
 		}
 		return TClass{C: cls, Args: args}
-	case TOpt:
-		return TOpt{Elem: c.rehome(t.Elem)}
-	case TTuple:
-		els := make([]Type, len(t.Elems))
-		for i, e := range t.Elems {
-			els[i] = c.rehome(e)
-		}
-		return TTuple{Elems: els}
-	case TFunc:
-		ps := make([]Type, len(t.Params))
-		for i, p := range t.Params {
-			ps[i] = c.rehome(p)
-		}
-		t.Params, t.Ret, t.Self = ps, c.rehome(t.Ret), c.rehome(t.Self)
-		return t
+	case TOpt, TTuple, TFunc:
+		return mapParts(t, c.rehome)
 	case TUnion:
 		ms := make([]Type, 0, len(t.Members))
 		for _, m := range t.Members {
@@ -863,24 +850,7 @@ func (c *Compiler) demoteUnions(m *Method) {
 }
 
 // holdsUnion reports whether t is or contains a union.
-func holdsUnion(t Type) bool {
-	switch t := t.(type) {
-	case TStrBuf: // a leaf, as nil is (decision 543, §10.6)
-		return false
-	case TUnion:
-		return true
-	case TOpt:
-		return holdsUnion(t.Elem)
-	case TClass:
-		return slices.ContainsFunc(t.Args, holdsUnion)
-	case TTuple:
-		return slices.ContainsFunc(t.Elems, holdsUnion)
-	case TFunc:
-		return slices.ContainsFunc(t.Params, holdsUnion) || holdsUnion(t.Ret)
-	case TAny, TNil, TVar, TVoid:
-	}
-	return false
-}
+func holdsUnion(t Type) bool { return typeHolds(t, inProcParams|inProcRet, isUnion) }
 
 // debugInfer prints what a method's trial compile (inferRet) could not compile, under RUGAROO_INFER_DEBUG.
 func (c *Compiler) debugInfer(err *compileError) {

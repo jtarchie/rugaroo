@@ -147,24 +147,13 @@ func (c *Compiler) valueBlocker(cls *Class) string {
 	return ""
 }
 
-// mentionsValueCandidate reports a Data or `# @value` class in t: its Go type is still being decided.
+// mentionsValueCandidate reports a Data or `# @value` class in t: its Go type is still being decided. Not in a Proc,
+// which valueFieldSize refuses.
 func mentionsValueCandidate(t Type) bool {
-	switch t := t.(type) {
-	case TStrBuf:
-		return false // a leaf, as nil is (decision 543, §10.6)
-	case TClass:
-		return t.C.value != nil && t.C.value.kind == valueData || t.C.valueAnn || slices.ContainsFunc(t.Args, mentionsValueCandidate)
-	case TOpt:
-		return mentionsValueCandidate(t.Elem)
-	case TTuple:
-		return slices.ContainsFunc(t.Elems, mentionsValueCandidate)
-	case TUnion:
-		return slices.ContainsFunc(t.Members, mentionsValueCandidate)
-	case TFunc:
-		return false // valueFieldSize refuses a Proc field
-	case TAny, TNil, TVar, TVoid:
-	}
-	return false
+	return typeHolds(t, inUnions, func(t Type) bool {
+		c := classOf(t)
+		return c != nil && (c.value != nil && c.value.kind == valueData || c.valueAnn)
+	})
 }
 
 // valueFieldSize is 0 for a field a value struct refuses: a Proc, untyped, anything whose size is not known here.

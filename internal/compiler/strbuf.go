@@ -1272,31 +1272,19 @@ func (c *Compiler) strRaiseIvarErr() {
 	}
 }
 
-// strPlain is t with each mutable String read as a plain one: the type graph never holds the flavor (§2.3), and an ivar's discovered type would bring it in.
+// strPlain is t with each mutable String read as a plain one, outside unions and Procs: the type graph never holds the flavor (§2.3), and an ivar's discovered type would bring it in.
 func (c *Compiler) strPlain(t Type) Type {
 	if c.strMut == nil || !holdsStrBuf(t) {
 		return t
 	}
-	switch t := t.(type) {
+	switch t.(type) {
 	case TStrBuf:
 		return TClass{C: c.classes["String"]}
-	case TClass:
-		args := make([]Type, len(t.Args))
-		for i, a := range t.Args {
-			args[i] = c.strPlain(a)
-		}
-		return TClass{C: t.C, Args: args}
-	case TOpt:
-		return TOpt{Elem: c.strPlain(t.Elem)}
-	case TTuple:
-		elems := make([]Type, len(t.Elems))
-		for i, e := range t.Elems {
-			elems[i] = c.strPlain(e)
-		}
-		return TTuple{Elems: elems}
-	case TAny, TFunc, TNil, TUnion, TVar, TVoid:
+	case TFunc, TUnion:
+		return t
+	case TAny, TClass, TNil, TOpt, TTuple, TVar, TVoid:
 	}
-	return t
+	return mapParts(t, c.strPlain)
 }
 
 // nilAnswers is a method String takes from Kernel or Object that nil answers too: a nil-able mutable receiver's call

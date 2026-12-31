@@ -842,24 +842,29 @@ func (f *fctx) widenUserContainer(n parser.Node, a expr, p Param) {
 // widenedTo is parameter type t with its container of ac's class, itself or a union's member, taking each type argument of ac
 // that holds untyped.
 func widenedTo(t Type, ac TClass) Type {
+	return widenArgs(t, ac, func(own, a Type) Type {
+		if holdsAny(a) && !isAny(own) {
+			return a
+		}
+		return own
+	})
+}
+
+// widenArgs is t with its container of w's class, itself or a union's member, taking what join makes of each of its type
+// arguments and w's.
+func widenArgs(t Type, w TClass, join func(own, other Type) Type) Type {
 	switch t := t.(type) {
 	case TOpt:
-		return optOf(widenedTo(t.Elem, ac))
+		return optOf(widenArgs(t.Elem, w, join))
 	case TUnion:
-		ms := make([]Type, len(t.Members))
-		for i, m := range t.Members {
-			ms[i] = widenedTo(m, ac)
-		}
-		return unionOf(ms...)
+		return mapParts(t, func(m Type) Type { return widenArgs(m, w, join) })
 	case TClass:
-		if t.C != ac.C || len(t.Args) == 0 || len(t.Args) != len(ac.Args) {
+		if t.C != w.C || len(t.Args) != len(w.Args) {
 			return t
 		}
 		args := slices.Clone(t.Args)
-		for i, a := range ac.Args {
-			if holdsAny(a) && !isAny(args[i]) {
-				args[i] = a
-			}
+		for i, a := range w.Args {
+			args[i] = join(args[i], a)
 		}
 		return TClass{C: t.C, Args: args}
 	case TAny, TFunc, TNil, TStrBuf, TTuple, TVar, TVoid:

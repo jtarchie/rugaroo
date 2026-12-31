@@ -385,9 +385,7 @@ func mentionsIdent(code string, idents []string) bool {
 }
 
 func mentionsVar(t Type) bool {
-	var vars []string
-	freeVars(t, &vars)
-	return len(vars) > 0
+	return typeHolds(t, inUnions|inProcs, func(t Type) bool { _, ok := t.(TVar); return ok })
 }
 
 // dynGoName is the Go name of name's dispatcher. Dispatchers are package-level, so a capital or digit that decision 3 merges (`foo_bar`/`fooBar`) collides across classes too
