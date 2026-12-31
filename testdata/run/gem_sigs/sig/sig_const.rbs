@@ -1,0 +1,7 @@
+module SigConst
+  module G
+    SEP: String
+    LIST: Array[String]
+    def self.split: (String s) -> Array[String]
+  end
+end

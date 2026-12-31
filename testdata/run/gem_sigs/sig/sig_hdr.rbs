@@ -1,0 +1,6 @@
+module SigHdr
+  class Headers < Hash[String, String | Array[String]]
+    KNOWN: Hash[String, String]
+    def self.[]: (*untyped items) -> instance
+  end
+end

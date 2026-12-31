@@ -1,0 +1,7 @@
+module SigProctype
+  class G
+    attr_reader handler: ^(untyped) -> untyped
+    def initialize: (?Proc? handler) ?{ (untyped) -> untyped } -> void
+    def run: (untyped x) -> untyped
+  end
+end

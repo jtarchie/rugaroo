@@ -1,0 +1,5 @@
+module SigGeneric
+  class G
+    def redis: [T] () { (untyped) -> T } -> T
+  end
+end

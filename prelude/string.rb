@@ -779,6 +779,38 @@ class String < Object
     return out
   }
 
+  # A separator only the run knows (rack's `qs.split(sep ? SEPS[sep] : /& */, limit)`).
+  #: (untyped, ?Integer) -> Array[String]
+  def __split_dyn(sep, limit = 0)
+    return __split_regexp(sep, limit) if sep.is_a?(Regexp)
+
+    __split_2(sep, limit)
+  end
+
+  # index, rindex, partition and rpartition by a pattern only the run knows, as split's.
+  #: (untyped) -> String
+  def __str_pat(pat) = %x{ return rbAs[String](pat, "String") }
+
+  #: (untyped, ?Integer?) -> Integer?
+  def __index_dyn(pat, start = nil)
+    return __index_regexp(pat, start) if pat.is_a?(Regexp)
+
+    start ? __index_2(pat, start) : index(__str_pat(pat))
+  end
+
+  #: (untyped, ?Integer?) -> Integer?
+  def __rindex_dyn(pat, pos = nil)
+    return __rindex_regexp(pat, pos) if pat.is_a?(Regexp)
+
+    pos ? __rindex_2(pat, pos) : rindex(__str_pat(pat))
+  end
+
+  #: (untyped) -> [String, String, String]
+  def __partition_dyn(pat) = pat.is_a?(Regexp) ? __partition_regexp(pat) : partition(__str_pat(pat))
+
+  #: (untyped) -> [String, String, String]
+  def __rpartition_dyn(pat) = pat.is_a?(Regexp) ? __rpartition_regexp(pat) : rpartition(__str_pat(pat))
+
   # slice is [] (decision 416: its forms mirror []'s, so an untyped receiver's call picks the same one).
   #: (Integer) -> String?
   def slice(i) = self[i]

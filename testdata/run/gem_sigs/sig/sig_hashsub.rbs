@@ -1,0 +1,6 @@
+module SigHashsub
+  class G[K, V] < Hash[K, V]
+    def []: (K key) -> V?
+    def []=: (K key, V value) -> V
+  end
+end

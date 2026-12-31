@@ -1,0 +1,73 @@
+# gem: gem_sigs/lib
+# load_path: gem_sigs/lib
+# What a gem's own signatures may say that its code does not (decision 648): each file is one shape from rack's or
+# sidekiq's community signatures.
+require "sig_const"
+require "sig_generic"
+require "sig_hashsub"
+require "sig_iface"
+require "sig_proctype"
+require "sig_setter"
+require "sig_store"
+require "sig_fwd"
+require "sig_split"
+require "sig_pats"
+require "sig_hdr"
+require "sig_initself"
+
+# const
+p SigConst::G.split("a& b"), SigConst::G::LIST
+
+# generic
+generic_g = SigGeneric::G.new
+p generic_g.redis { |c| c + 1 }
+p generic_g.redis { |c| c.to_s }
+
+# hashsub
+hashsub_g = SigHashsub::G.new
+hashsub_g["A"] = 1
+p hashsub_g["a"], hashsub_g
+
+# iface
+class SigApp
+  def call(env) = [200, env["p"].to_s]
+end
+p SigIface::G.new(SigApp.new).call({ "p" => 1 })
+p SigIface::G.new(->(env) { [201, "l"] }).call({})
+
+# proctype
+p SigProctype::G.new(->(x) { x * 2 }).run(4)
+p SigProctype::G.new { |x| x.to_s }.run(5)
+
+# setter
+setter_g = SigSetter::G.new
+p setter_g.size
+setter_g.size = 4
+p setter_g.grow, setter_g.size
+
+# store
+SigStore::G.on_boot { puts "a" }
+SigStore::G.on_boot { puts "b" }
+SigStore::G.boot
+
+# fwd
+p SigFwd::C.new(SigFwd::A.new).redis { |x| x + 1 }
+p SigFwd::C.new(SigFwd::B.new).redis { |x| [x] }
+
+# split
+split_g = SigSplit::G.new
+p split_g.cut("a& b", nil), split_g.cut("a; b", ";"), split_g.cut("axb", "x")
+
+# pats
+p SigPats::G.new.one(:re)
+p SigPats::G.new.one(:s)
+p SigPats::G.new.one(:n)
+
+# hdr
+hdr_r = SigHdr::Resp.new
+hdr_r.headers["X"] = "z"
+hdr_r.headers["l"] = 3
+p hdr_r.headers["X"], hdr_r.headers, SigHdr::Resp::DEFAULT
+
+# initself
+p SigInitself::App.new.go, SigInitself::Resp.new(1) { |r| r.status = 7 }.status, SigInitself::Sub.new(1) { |r| r.status = 7 }.status

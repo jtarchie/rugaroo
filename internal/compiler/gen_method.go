@@ -271,6 +271,11 @@ func (c *Compiler) emitAttrWriter(cls *Class, m *Method) {
 		writer(false, &ast.IfStmt{Cond: &ast.BinaryExpr{X: v, Op: token.EQL, Y: leaf("nil")}, Body: &ast.BlockStmt{List: []ast.Stmt{zero}}, Else: &ast.BlockStmt{List: []ast.Stmt{set(&ast.StarExpr{X: v})}}})
 		return
 	}
+	if len(m.Params) == 1 && isOpt(iv.Type) && typeEq(m.Params[0].Type, stripOpt(iv.Type)) { // the ivar holds nil until the first call, and the signature takes none (decision 648)
+		f := c.newFctx(m.File, cls, m)
+		writer(false, set(f.coerce(nil, expr{x: ast.NewIdent("v"), typ: m.Params[0].Type}, iv.Type)))
+		return
+	}
 	c.decl(funcOf("(self *"+cls.Name+")", m.GoName, "", "v "+c.goType(iv.Type), "", append(append(check, set(ast.NewIdent("v"))), mark...)...), check == nil, "")
 }
 

@@ -1,0 +1,12 @@
+module SigFwd
+  class A
+    def redis: [T] () { (Integer) -> T } -> T
+  end
+  class B
+    def redis: [T] () { (Integer) -> T } -> T
+  end
+  class C
+    attr_reader config: A | B
+    def redis: [T] () { (Integer) -> T } -> T
+  end
+end

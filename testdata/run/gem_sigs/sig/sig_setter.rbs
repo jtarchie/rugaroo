@@ -1,0 +1,5 @@
+module SigSetter
+  class G
+    attr_accessor size: Integer
+  end
+end

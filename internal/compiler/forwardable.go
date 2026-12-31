@@ -113,6 +113,9 @@ func (c *Compiler) expandDelegations(ctx context.Context) {
 func (c *Compiler) expandDelegation(ctx context.Context, cls *Class, d delegation) {
 	f, n := d.file, d.node
 	recvT := c.delegateTarget(cls, d)
+	if _, union := stripOpt(recvT).(TUnion); union && c.gemFile(f) {
+		recvT = TAny{} // sidekiq's `attr_reader config: Config | Capsule`: each class has its own method to forward to (decision 648)
+	}
 	if isAny(recvT) { // an untyped target (gem code): forward everything, dispatched at run time
 		c.untypedDelegateDef(ctx, cls, d)
 		return
