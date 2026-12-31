@@ -313,7 +313,7 @@ func yieldValueUsed(body parser.Node, tailUsed bool, ampDefs, answers map[string
 	used := false
 	valueBlocks := map[parser.Node]bool{} // blocks whose callee takes their value: `Array.new(n) { |i| yield i }` (matrix's build, decision 414)
 	anyNode(body, func(x parser.Node) bool {
-		if c, ok := x.(*parser.CallNode); ok && c.Block != nil && (blockValueTaken[c.Name] || ampDefs[c.Name]) {
+		if c, ok := x.(*parser.CallNode); ok && c.Block != nil && (takesBlockValue(c) || ampDefs[c.Name]) {
 			valueBlocks[c.Block] = true
 		}
 		return false
@@ -385,10 +385,21 @@ var blockValueTaken = map[string]bool{"map": true, "collect": true, "flat_map": 
 	"keep_if": true, "delete_if": true, "sort": true, "min": true, "max": true, "sum_by": true, "then": true, "yield_self": true,
 	"fill": true, "sub": true, "gsub": true, "bsearch": true, "bsearch_index": true, "index": true, "rindex": true, "find_all": true,
 	"each_with_object": false, "minmax_by": true, "chunk_while": true, "slice_when": true, "sort!": true, "sort_by!": true, "uniq!": true, "tally_by": true,
-	"filter!": true, "transform_values": true, "transform_keys": true, "merge": true, "merge!": true, "update": true, "match": true}
+	"filter!": true, "transform_values": true, "transform_values!": true, "transform_keys": true, "transform_keys!": true, "merge": true, "merge!": true, "update": true, "match": true,
+	"grep": true, "grep_v": true, "slice_before": true, "slice_after": true, "chunk": true, "minmax": true, "rfind": true, "classify": true, "divide": true,
+	"sub!": true, "gsub!": true, "to_set": true}
+
+// takesBlockValue is blockValueTaken by the call: `map.with_index { }` maps, `each.with_index { }` drops.
+func takesBlockValue(c *parser.CallNode) bool {
+	if c.Name == "with_index" {
+		r, ok := c.Receiver.(*parser.CallNode)
+		return ok && blockValueTaken[r.Name]
+	}
+	return blockValueTaken[c.Name]
+}
 
 // answersBlock are the core methods whose value is their block's; blockAnswerers adds the program's own.
-var answersBlock = []string{"synchronize", "open", "catch", "timeout", "chdir", "handle_interrupt"}
+var answersBlock = []string{"synchronize", "open", "catch", "timeout", "chdir", "handle_interrupt", "mktmpdir"}
 
 // blockDropped are the core methods, beside each and its kin, that drop their block's value: a class's own def of that name may end in a yield, and
 // a call by that name is as likely core's.
@@ -492,7 +503,7 @@ func forwardsBlockToValue(body parser.Node, blk string) bool {
 		case "send", "__send__", "public_send":
 			return true
 		}
-		return blockValueTaken[cn.Name]
+		return takesBlockValue(cn)
 	})
 }
 
