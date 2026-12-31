@@ -17,7 +17,7 @@ class Set < Object
       panic(NewTypeError(Ref(String("no implicit conversion into Set"))))
     }
     for _, e := range elems.s {
-      Set_Add(s, e.(X))
+      Set_Add(s, rbAs[X](e, "element"))
     }
     return s
   }
@@ -400,10 +400,23 @@ class Set < Object
       panic(NewArgumentError(Ref(String("value must be enumerable"))))
     }
     for _, e := range elems.s {
-      Set_Add(self, e.(E))
+      Set_Add(self, rbAs[E](e, "element"))
     }
     return self
   }
+
+  #: (untyped) -> self
+  def __merge_dyn(en) = __merge_any(en)
+
+  # Storing another class into a typed Set stays an error (decision 642).
+  #: (untyped) -> Set[E]
+  def __bitor_dyn(o) = dup.__merge_any(o)
+
+  #: (untyped) -> Set[E]
+  def __union_dyn(o) = dup.__merge_any(o)
+
+  #: (untyped) -> Set[E]
+  def __plus_dyn(o) = dup.__merge_any(o)
 
   #: (untyped, untyped) -> self
   def __merge_2(a, b) = __merge_any(a).__merge_any(b)
@@ -462,6 +475,101 @@ class Set < Object
     each { |x| out << x unless given.include?(x) }
     out
   end
+
+  # The same for an untyped argument, which may hold other classes, equal to no E, or be another Enumerable (decision 644).
+  #: (untyped) -> Set[E]
+  def __minus_dyn(o) = self - __eql_elems(o)
+
+  #: (untyped) -> Set[E]
+  def __difference_dyn(o) = self - __eql_elems(o)
+
+  #: (untyped) -> Set[E]
+  def __bitand_dyn(o)
+    out = Set.new #: Set[E]
+    given = Set.new(__eql_elems(o))
+    walk = __narrower?(o) ? to_a : given.to_a
+    walk.each { |x| out << x if include?(x) && given.include?(x) }
+    out
+  end
+
+  # o is a Set with more elements than self.
+  #: (untyped) -> bool
+  def __narrower?(o) = %x{
+    s, ok := rbUnbox(o).(Set_Any)
+    return Boolean(ok && Set_Size(s._ToAny()) > Set_Size(self))
+  }
+
+  #: (untyped) -> Set[E]
+  def __intersection_dyn(o) = __bitand_dyn(o)
+
+  #: (untyped) -> bool
+  def __disjoint_q_dyn(o) = __eql_elems(o).none? { |x| include?(x) }
+
+  #: (untyped) -> bool
+  def __intersect_q_dyn(o) = !__disjoint_q_dyn(o)
+
+  #: (untyped) -> self
+  def __subtract_dyn(o)
+    __frozen_guard
+    __eql_elems(o).each { |x| delete(x) }
+    self
+  end
+
+  #: (untyped) -> Array[E]
+  def __eql_elems(o) = %x{
+    xs, _, _ := rbSetElems[E](o)
+    return xs
+  }
+
+  # How the untyped Set o stands to self: bit 1 self is in it, 2 it is in self, 4 the sizes differ.
+  #: (untyped) -> Integer
+  def __subset_of(o) = %x{
+    if _, ok := rbUnbox(o).(Set_Any); !ok {
+      panic(NewArgumentError(Ref(String("value must be a set"))))
+    }
+    xs, n, _ := rbSetElems[E](o)
+    both := Integer(0)
+    for _, x := range xs.s {
+      if Set_IncludeQ(self, x) {
+        both++
+      }
+    }
+    r := Integer(0)
+    if both == Set_Size(self) {
+      r |= 1
+    }
+    if both == n {
+      r |= 2
+    }
+    if n != Set_Size(self) {
+      r |= 4
+    }
+    return r
+  }
+
+  #: (untyped) -> bool
+  def __subset_q_dyn(o) = __subset_of(o) & 1 != 0
+
+  #: (untyped) -> bool
+  def __le_dyn(o) = __subset_of(o) & 1 != 0
+
+  #: (untyped) -> bool
+  def __superset_q_dyn(o) = __subset_of(o) & 2 != 0
+
+  #: (untyped) -> bool
+  def __ge_dyn(o) = __subset_of(o) & 2 != 0
+
+  #: (untyped) -> bool
+  def __proper_subset_q_dyn(o) = __subset_of(o) & 5 == 5
+
+  #: (untyped) -> bool
+  def __lt_dyn(o) = __subset_of(o) & 5 == 5
+
+  #: (untyped) -> bool
+  def __proper_superset_q_dyn(o) = __subset_of(o) & 6 == 6
+
+  #: (untyped) -> bool
+  def __gt_dyn(o) = __subset_of(o) & 6 == 6
 
   #: (Set[E]) -> bool
   def subset?(o) = size <= o.size && all? { |x| o.include?(x) }

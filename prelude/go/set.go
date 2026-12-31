@@ -46,3 +46,31 @@ func rbEnumElems(xs any) (*Array[any], bool) {
 	}
 	return nil, false
 }
+
+// rbEqlElems are the untyped values an E may equal by eql?, in order.
+func rbEqlElems[E comparable](xs []any) *Array[E] {
+	out := &Array[E]{}
+	for _, x := range xs {
+		if e, ok := rbKeyConv[E](x); ok {
+			out.s = append(out.s, e)
+		}
+	}
+	return out
+}
+
+// rbSetElems is a Set operator's untyped argument: its elements that an E may equal, how many it has, and whether it is a Set.
+func rbSetElems[E comparable](v any) (*Array[E], Integer, bool) {
+	v = rbUnbox(v)
+	if s, ok := v.(*Set[E]); ok {
+		return Set_ToA(s), Set_Size(s), true
+	}
+	if s, ok := v.(Set_Any); ok {
+		xs := Set_ToA(s._ToAny()).s
+		return rbEqlElems[E](xs), Integer(len(xs)), true
+	}
+	xs, ok := rbEnumElems(v)
+	if !ok {
+		panic(NewArgumentError(Ref(String("value must be enumerable"))))
+	}
+	return rbEqlElems[E](xs.s), Integer(len(xs.s)), false
+}

@@ -4053,4 +4053,25 @@ module ArrayTests
       assert_equal [1, nil], Array[1, nil]
     end
   end
+
+  # The operators given an Array of another element type compare with eql? (decision 644).
+  class ArrayOtherElementsTest < Minitest::Test
+    #: (untyped) -> untyped
+    def u(x) = x
+
+    def test_typed_argument
+      e = [1, 2, 3]
+      f = [1.5, 2.0]
+      assert_equal [[2, 3], [2], [1, 2], [3]], [e - ["a", 1], e & [1.0, 2], e.difference([:a, 3]), e.intersection([nil, 3])]
+      assert_equal [f, [], [1.5], false], [f - [2], f & [2], f - [2.0], f.intersect?([2])]
+      assert_equal [[1], [nil]], [[1, nil] - [nil, "a"], [1, nil] & [nil, 2]]
+      assert_equal [[2, "b"]], [[1, "a"], [2, "b"]] - [[1, "a"]]
+    end
+
+    def test_untyped_argument
+      e = [1, 2, 3]
+      assert_equal [[1, 3], [2], true, false], [e - u(["a", 2]), e & u(["a", 2]), e.intersect?(u([nil, 2])), e.intersect?(u([2.0]))]
+      assert_raises(TypeError) { e - u(1) }
+    end
+  end
 end

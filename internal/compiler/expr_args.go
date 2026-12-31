@@ -1032,6 +1032,9 @@ func (f *fctx) classOverload(m *Method, owner *Class, recvT Type, name string, a
 		}
 		return tw
 	}
+	if tw := f.otherElemsTwin(m, owner, recvT, name, args, a.typ); tw != nil {
+		return tw
+	}
 	if c, ok := a.typ.(TClass); ok {
 		if r := f.secondArgOverload(owner, name+twinName(c.C), args); r != nil {
 			return r
@@ -1041,6 +1044,43 @@ func (f *fctx) classOverload(m *Method, owner *Class, recvT Type, name string, a
 		}
 	}
 	return nil
+}
+
+// keepsElems are the operators of a Set or an Array whose answer holds only the receiver's own elements, whatever classes
+// the other side's have.
+var keepsElems = setOf("-", "difference", "&", "intersection", "intersect?", "disjoint?", "subtract", "subset?", "<=", "superset?", ">=", "proper_subset?", "<", "proper_superset?", ">")
+
+// otherElemsTwin is the `_dyn` twin where the other side is known to be a Set or an Array but holds other classes than the
+// receiver does (`Set[1] - Set["a", 1]`): none of those is an element of it (decision 644).
+func (f *fctx) otherElemsTwin(m *Method, owner *Class, recvT Type, name string, args []parser.Node, arg Type) *entry {
+	if tt, ok := arg.(TTuple); ok { // a literal of several kinds, or a pair
+		arg = TClass{C: f.c.classes["Array"], Args: []Type{TUnion{Members: tt.Elems}}}
+	}
+	rc, ok := recvT.(TClass)
+	ac, isClass := arg.(TClass)
+	if !ok || !isClass || len(args) != 1 || len(m.Params) != 1 || !keepsElems[m.Name] || len(rc.Args) != 1 || len(ac.Args) != 1 || !lookupOwners[m.Owner.RubyName] || m.Owner.RubyName == "Hash" ||
+		ac.C.RubyName != "Set" && ac.C != m.Owner && (ac.C.RubyName != "Array" || m.Name != "subtract" && !isUnion(m.Params[0].Type)) {
+		return nil
+	}
+	if el := rc.Args[0]; isAny(el) || isUnknown(ac.Args[0]) || typeEq(el, ac.Args[0]) || emptyContainer(args[0]) {
+		return nil
+	}
+	tw := owner.lookup(name + "dyn")
+	if tw == nil || tw.M.Owner != m.Owner {
+		return nil
+	}
+	return tw
+}
+
+// emptyContainer reports `[]`, `Set[]` or `Set.new`, whose element type is whatever its place wants.
+func emptyContainer(n parser.Node) bool {
+	switch v := n.(type) {
+	case *parser.ArrayNode:
+		return len(v.Elements) == 0
+	case *parser.CallNode:
+		return v.Arguments == nil && v.Block == nil && (v.Name == "[]" || v.Name == "new") && isTopConst(v.Receiver, "Set")
+	}
+	return false
 }
 
 // classBlockOverload is `__<name>_<class>_block` for a call with a block by its one argument's class: sum(init)'s
