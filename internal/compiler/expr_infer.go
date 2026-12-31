@@ -692,12 +692,11 @@ func (f *fctx) noteAliasSrc(n *parser.LocalVariableWriteNode) {
 	}
 	writes := 0
 	anyNode(f.m.Node, func(x parser.Node) bool {
-		if _, and := x.(*parser.LocalVariableAndWriteNode); and || writtenLocal(x) != n.Name {
-			return false
-		}
-		writes++
-		if _, plain := x.(*parser.LocalVariableWriteNode); !plain {
+		if writtenLocal(x) == n.Name {
 			writes++
+			if _, plain := x.(*parser.LocalVariableWriteNode); !plain {
+				writes++
+			}
 		}
 		return false
 	})

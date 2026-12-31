@@ -79,6 +79,7 @@ require "eachlineish"
 require "hashslotish"
 require "branchlocal"
 require "webbish"
+require "lasttokish"
 p Foo::ORDERINGS
 p Foo::FLAGS
 p Foo::RETURN_IN_ORDER
@@ -356,3 +357,6 @@ p jobish.batches([[1, 2, 3], 1].first), jobish.nonce
 viewed = [1..3, "a".."c", [3, 1].each, [3, 1, 2].each.each_slice(2), [3, 1, 2].each_with_index.each_cons(2)] #: Array[untyped]
 viewed.each { |x| Seqviewish.seen(x).each { |row| p row } }
 p Seqviewish.grown([1, 2, 3]), viewed.map { |x| Seqviewish.returned(x) }
+# a local rebound by &&= is no longer the Array's String (decision 331)
+lasttok = Lasttokish.new("a ,b ")
+p lasttok.trim("zz,yy ".split(",").last), lasttok.list
