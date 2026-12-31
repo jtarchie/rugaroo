@@ -471,13 +471,6 @@ func rbZipViewEnumVal[E, U comparable](self *Array[E], other *Array[U]) *Enumera
 	}, any(self), "each", nil, nil)
 }
 
-// rbZipValEnumerator is rbZipValArray for zip's lazy Enumerator form.
-func rbZipValEnumerator[E, U comparable](e *Enumerator[Tuple2[E, *U]]) *Enumerator[Tuple2[E, rbOpt[U]]] {
-	return rbEnumOf(func(yield func(Tuple2[E, rbOpt[U]]) bool) {
-		e.seq(func(t Tuple2[E, *U]) bool { return yield(Tuple2[E, rbOpt[U]]{t.F0, rbOptFromPtr(t.F1)}) })
-	}, e.recv, e.meth, e.size, nil)
-}
-
 // rbCompactVal is compact of an Array[Integer?] or Array[Float?] (decision 396).
 func rbCompactVal[T comparable](a *Array[rbOpt[T]]) *Array[T] {
 	out := &Array[T]{s: make([]T, 0, len(a.s))}

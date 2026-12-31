@@ -1341,10 +1341,8 @@ func (s *sendNames) flowArgs(defs []*snDef, args []parser.Node, vals []nval) { /
 	splat := -1
 	for i, a := range args {
 		switch a.(type) {
-		case *parser.BlockArgumentNode:
-			continue
 		case *parser.KeywordHashNode:
-			if i == len(args)-1 || i == len(args)-2 && isBlockArg(args[len(args)-1]) {
+			if i == len(args)-1 {
 				kw = a
 			}
 		case *parser.SplatNode, *parser.ForwardingArgumentsNode:
@@ -1464,11 +1462,6 @@ func defsName(defs []*snDef) string {
 		return ""
 	}
 	return defs[0].name
-}
-
-func isBlockArg(n parser.Node) bool {
-	_, ok := n.(*parser.BlockArgumentNode)
-	return ok
 }
 
 func (s *sendNames) posVal(p []nval, i, splat int) nval {
