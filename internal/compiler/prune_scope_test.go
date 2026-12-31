@@ -23,6 +23,10 @@ func prunedDecls(t *testing.T, batches ...string) (kept, deadCases []string) {
 		p.add(f.Decls)
 		p.run()
 	}
+	return keptDecls(p)
+}
+
+func keptDecls(p *pruner) (kept, deadCases []string) {
 	for n := range p.kept {
 		switch n := n.(type) {
 		case *ast.FuncDecl:
