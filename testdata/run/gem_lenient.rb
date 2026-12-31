@@ -18,6 +18,7 @@ require "autoish/lazy_width"
 require "autoish/lazy_name"
 require "outish"
 require "unitish"
+require "pipeish"
 require "metaish"
 require "rexish"
 require "registryish_sub"
@@ -395,3 +396,9 @@ begin
 rescue ArgumentError => e
   puts e.message
 end
+
+# a gem's def that yields and then answers a literal or a call's value keeps that value (decision 649)
+pipe_client = Pipeish::Client.new
+pipe_client.pipelined { |c| c << "alone" }
+pipe_ran = pipe_client.pipelined { |c| c << "get" }
+p pipe_ran, pipe_client.pipelined { |_c| nil }
