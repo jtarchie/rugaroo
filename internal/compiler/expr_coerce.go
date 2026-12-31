@@ -575,6 +575,7 @@ func emptyLitEnd(x ast.Expr) bool {
 // parameter holds typed arguments to T and passes untyped ones as they are.
 func (f *fctx) coerceArg(n parser.Node, a expr, p Param, env map[string]Type) ast.Expr {
 	if p.Pending != "" {
+		a = f.freshMixed(n, a, p.Type)
 		if f.c.codegen != nil {
 			saved := f.convSite
 			f.convSite = argSite(p)

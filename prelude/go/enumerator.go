@@ -835,6 +835,15 @@ func rbEachlessEnum(v any) *Enumerator[any] {
 	return rbEnumOf(func(func(any) bool) { panic(rbNoMethod("each", v, false)) }, v, "each", func() *Integer { return nil }, nil)
 }
 
+// rbEnumGiven makes e, whose count n was cut to an Integer, show n where it is a Float: `each_cons(1.5)`.
+func rbEnumGiven[E comparable](e *Enumerator[E], n any) *Enumerator[E] {
+	if x, ok := rbUnbox(n).(Float); ok {
+		name, _, _ := strings.Cut(e.meth, "(")
+		e.meth = name + "(" + string(rbInspect(x)) + ")"
+	}
+	return e
+}
+
 // rbEnumNamed makes e, a to_enum lowered to Enumerator.new, show its receiver, method and arguments.
 func rbEnumNamed[E comparable](e *Enumerator[E], recv any, meth string, args ...any) *Enumerator[E] {
 	if len(args) > 0 {

@@ -654,6 +654,8 @@ func (f *fctx) genCondCall(n *parser.CallNode) (ast.Expr, []narrowInfo, bool) {
 		case isOpt(t) || isAny(t):
 			e := f.genExpr(n.Receiver, nil)
 			return optIsNil(e.x, e.typ), nil, true
+		case f.lenient() && classOf(t) != nil && strings.HasPrefix(f.c.goType(t), "*"): // nil itself, which in an any it would not be (lenientCall)
+			return isNilX(&ast.ParenExpr{X: f.genExpr(n.Receiver, nil).x}), nil, true
 		case f.lenientObject(t):
 			return isNilX(goCall("any", "", f.genExpr(n.Receiver, nil).x)), nil, true
 		}
