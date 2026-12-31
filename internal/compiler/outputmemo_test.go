@@ -250,19 +250,13 @@ var diskReaders = map[string]string{
 	"compiler.go:realPath":               "recorded by disk.realPath, its caller during a compile",
 	"gopoison.go:stdImporter":            "the standard library's export data; the key has the go command's version and GOROOT",
 	"compiler.go:unsupported":            "debugging: a Go stack; turns the output cache off",
-	"sendnames.go:unify":                 "debugging: prints",
-	"sendnames.go:store":                 "debugging: prints",
-	"sendnames.go:targets":               "debugging: prints",
-	"stmts_ast.go:astCheck":              "debugging; turns the output cache off",
 	"strflow.go:solve":                   "debugging; turns the cache off",
 	"strwalk.go:strReport":               "debugging; turns the cache off",
 	"strwalk.go:strReach":                "debugging; turns the cache off",
 	"typegraph.go:show":                  "debugging; turns the cache off",
 	"typegraph.go:checkUses":             "debugging; turns the cache off",
 	"typegraph.go:dump":                  "debugging; turns the cache off",
-	"typegraph_flow.go:newFlowLocals":    "debugging; turns the cache off",
 	"untypedreport.go:emitUntypedReport": "debugging; turns the cache off",
-	"typegraph_flow.go:flowReport":       "debugging; turns the cache off",
 }
 
 // TestDiskIsTheOnlyReader: a compile that looks at the disk or the environment past disk.go would leave the manifest short, and a cached answer would stand after what it read changed (decision 633).
