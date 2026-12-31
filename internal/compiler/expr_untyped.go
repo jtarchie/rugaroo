@@ -384,31 +384,31 @@ func (f *fctx) dynEnumBlock(n parser.Node, recv expr, name string, args []parser
 			if e := classOf(on.typ).lookup(name); e != nil && e.M.Iterator && e.M.Block != nil {
 				if _, isBlock := call.Block.(*parser.BlockNode); isBlock { // `each_key do ... end`, `each_cons(2) do |a, b| ... end` (rubocop's token pairs): a range loop, valued its receiver as MRI's
 					err := f.probeErr(func() { f.genIterLoop(call, e, on) })
-					f.indent++
-					if err != nil {
-						f.exprStmt(noMethod(name, goExpr(r)))
-					} else {
-						f.genIterLoop(call, e, on)
-						f.assignTo(goExpr(tmp), goIdentOr(r))
-					}
-					f.indent--
+					f.arm(func() {
+						if err != nil {
+							f.exprStmt(noMethod(name, goExpr(r)))
+						} else {
+							f.genIterLoop(call, e, on)
+							f.assignTo(goExpr(tmp), goIdentOr(r))
+						}
+					})
 					return
 				}
 			}
 		}
 		err := f.probeErr(func() { f.genMethodCall(n, on, name, args, block) })
-		f.indent++
 		if err != nil && f.c.env.ArmDebug && !f.probing() { // RUGAROO_ARM_DEBUG: why a receiver class of an untyped call raises NoMethodError
 			fmt.Fprintf(os.Stderr, "rugaroo: arm %s of %s does not compile: %s\n", cmp.Or(goRender(head), "default"), name, err.Error())
 		}
-		if err != nil {
-			f.assignTo(goExpr(tmp), f.coerce(n, expr{x: noMethod(name, goExpr(r)), typ: TVoid{}, noreturn: true}, TAny{})) // not a bare panic: were every arm one, what follows would be dead code to go vet
-		} else if e := f.genMethodCall(n, on, name, args, block); isVoid(e.typ) || e.stmt {
-			f.emitExprStmt(n, e)
-		} else {
-			f.assignTo(goExpr(tmp), f.coerce(n, e, TAny{}))
-		}
-		f.indent--
+		f.arm(func() {
+			if err != nil {
+				f.assignTo(goExpr(tmp), f.coerce(n, expr{x: noMethod(name, goExpr(r)), typ: TVoid{}, noreturn: true}, TAny{})) // not a bare panic: were every arm one, what follows would be dead code to go vet
+			} else if e := f.genMethodCall(n, on, name, args, block); isVoid(e.typ) || e.stmt {
+				f.emitExprStmt(n, e)
+			} else {
+				f.assignTo(goExpr(tmp), f.coerce(n, e, TAny{}))
+			}
+		})
 	}
 	branch(ast.NewIdent("Hash_Any"), expr{x: hashOn, typ: hashT})
 	if env := f.c.classes["ENVClass"]; env != nil && env.lookup("to_h") != nil { // ENV is Hash-like: its pairs, as a Hash (decision 229)
@@ -809,13 +809,13 @@ func (f *fctx) dynContainerCall(n parser.Node, recv expr, name string, args []pa
 	branch := func(head ast.Expr, on expr) {
 		f.caseClause(head)
 		err := f.probeErr(func() { f.genMethodCall(n, on, name, args, nil) })
-		f.indent++
-		if err != nil {
-			f.exprStmt(noMethod(name, goExpr(r)))
-		} else {
-			f.assignTo(goExpr(tmp), f.coerce(n, f.genMethodCall(n, on, name, args, nil), TAny{}))
-		}
-		f.indent--
+		f.arm(func() {
+			if err != nil {
+				f.exprStmt(noMethod(name, goExpr(r)))
+			} else {
+				f.assignTo(goExpr(tmp), f.coerce(n, f.genMethodCall(n, on, name, args, nil), TAny{}))
+			}
+		})
 	}
 	switch {
 	case onHash && name == "shift" && len(args) == 0: // it changes the Hash: on _ToAny's copy the receiver kept its pair
@@ -830,10 +830,7 @@ func (f *fctx) dynContainerCall(n parser.Node, recv expr, name string, args []pa
 		branch(ast.NewIdent("Array_Any"), expr{x: methodCall(goExpr(r), "_ToAny"), typ: TClass{C: arr, Args: []Type{TAny{}}}})
 	}
 	f.caseClause(nil)
-	f.indent++
-	other := f.genDynCall(n, expr{x: goExpr(r), typ: TAny{}}, name, args)
-	f.assignTo(goExpr(tmp), nodeOf(other))
-	f.indent--
+	f.arm(func() { f.assignTo(goExpr(tmp), nodeOf(f.genDynCall(n, expr{x: goExpr(r), typ: TAny{}}, name, args))) })
 	f.closeBlock()
 	return expr{x: goExpr(tmp), typ: TAny{}}, true
 }

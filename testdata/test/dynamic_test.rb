@@ -600,6 +600,20 @@ module DynamicTests
     def radius = 3
   end
 
+  # a local an argument writes, on a receiver whose class picks the method when it runs
+  class DynamicArgumentWriteTest < Minitest::Test
+    #: (untyped) -> Array[untyped]
+    def firsts(list) = [list.first(n = 2), n]
+
+    #: (untyped) -> Array[untyped]
+    def values(hash) = [hash.values_at(k = :a), k]
+
+    def test_argument_write
+      assert_equal [[1, 2], 2], firsts([1, 2, 3])
+      assert_equal [[1], :a], values({ a: 1 })
+    end
+  end
+
   class DynamicIsaAndCondTest < Minitest::Test
     def test_is_a_narrows_the_right_side_of_and
       assert_equal "big circle", big(CondCircle.new)
