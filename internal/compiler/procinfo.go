@@ -123,6 +123,74 @@ func procArity(lambda bool, ps []procParam) int {
 	return req
 }
 
+// procLit is a Proc literal as its source names it: a lambda or a proc, and its parameters.
+type procLit struct {
+	lambda bool
+	params []procParam
+	shared bool // a value of its type may be another literal's: the parameters are not known
+	mixed  bool // and one of a proc and a lambda: how a call binds is known when it runs
+}
+
+// procLit is the literal a Proc of type t is from, when it is only one or they are alike.
+func (f *fctx) procLit(t TFunc) (procLit, bool) {
+	l, ok := f.c.procLits[t.Src]
+	l.shared = l.shared || t.Shared
+	l.mixed = l.mixed || t.Lits == kindProc|kindLambda
+	return l, ok
+}
+
+// noteProcInto records that a slot of type to, typed from one Proc literal, takes a value of another's.
+func (c *Compiler) noteProcInto(from, to Type) {
+	if a, ok := from.(TFunc); ok {
+		if b, ok := stripOpt(to).(TFunc); ok {
+			c.noteProcPair(a.Src, b.Src)
+		}
+	}
+}
+
+// noteProcPair records that a value may be either literal's Proc.
+func (c *Compiler) noteProcPair(a, b lambdaSrc) {
+	x, ok1 := c.procLits[a]
+	y, ok2 := c.procLits[b]
+	if a == b || !ok1 || !ok2 {
+		return
+	}
+	mixed := x.mixed || y.mixed || x.lambda != y.lambda
+	x.shared, y.shared, x.mixed, y.mixed = true, true, mixed, mixed
+	c.procLits[a], c.procLits[b] = x, y
+}
+
+// noteProcLit records ft, literal n's type, for what a Proc answers by its literal: a proc, not a lambda, drops extra
+// arguments and binds nil to missing ones, called where the literal is known (procInvoke) and dynamically by its Go type.
+func (f *fctx) noteProcLit(n parser.Node, ft TFunc) procKind {
+	lambda, params, ok := procLiteralParams(n)
+	if f.c.procLits == nil {
+		f.c.procKinds, f.c.procLits = map[string]procKind{}, map[lambdaSrc]procLit{}
+	}
+	kind := kindProc
+	if lambda || !ok {
+		kind = kindLambda
+	}
+	f.c.procKinds[f.c.goType(ft)] |= kind
+	if ft.Src == "" || !ok {
+		return kind
+	}
+	if o := f.f.procArgsOrig[asBlockParams(params)]; o != nil {
+		params = o
+	}
+	was := f.c.procLits[ft.Src]
+	f.c.procLits[ft.Src] = procLit{lambda: lambda, params: procParams(lambda, params, f.f.movedOpts), shared: was.shared, mixed: was.mixed}
+	return kind
+}
+
+// procKind is which literals make Procs of one Go type.
+type procKind uint8
+
+const (
+	kindProc procKind = 1 << iota
+	kindLambda
+)
+
 // genProcInfo is `lambda?`, `arity` or `parameters` on a Proc literal: answered from its source, unbuilt (decision 364).
 func (f *fctx) genProcInfo(n *parser.CallNode) (expr, bool) {
 	if n.Receiver == nil || n.Arguments != nil || n.Block != nil || n.Name != "lambda?" && n.Name != "arity" && n.Name != "parameters" {
@@ -135,14 +203,18 @@ func (f *fctx) genProcInfo(n *parser.CallNode) (expr, bool) {
 	if o := f.f.procArgsOrig[asBlockParams(params)]; o != nil {
 		params = o
 	}
-	ps := procParams(lambda, params, f.f.movedOpts)
-	switch n.Name {
+	return f.procInfo(n, n.Name, lambda, procParams(lambda, params, f.f.movedOpts)), true
+}
+
+// procInfo is name (`lambda?`, `arity` or `parameters`) of a Proc whose literal has the parameters ps.
+func (f *fctx) procInfo(n parser.Node, name string, lambda bool, ps []procParam) expr {
+	switch name {
 	case "lambda?":
-		return expr{x: goExpr(strconv.FormatBool(lambda)), typ: f.cls("Boolean"), lit: true}, true
+		return expr{x: goExpr(strconv.FormatBool(lambda)), typ: f.cls("Boolean"), lit: true}
 	case "arity":
-		return expr{x: intLit(strconv.Itoa(procArity(lambda, ps))), typ: f.cls("Integer"), lit: true}, true
+		return expr{x: intLit(strconv.Itoa(procArity(lambda, ps))), typ: f.cls("Integer"), lit: true}
 	}
-	loc := n.Location
+	loc := n.GetLocation()
 	sym := func(s string) parser.Node {
 		return &parser.SymbolNode{Location: loc, Unescaped: parser.RubyString{Value: s}}
 	}
@@ -156,7 +228,7 @@ func (f *fctx) genProcInfo(n *parser.CallNode) (expr, bool) {
 	}
 	arr := f.c.classes["Array"]
 	want := TClass{C: arr, Args: []Type{TClass{C: arr, Args: []Type{f.cls("Symbol")}}}}
-	return f.genExpr(f.c.rewrite(n, func() parser.Node { return &parser.ArrayNode{Location: loc, Elements: rows} }), want), true
+	return f.genExpr(f.c.rewrite(n, func() parser.Node { return &parser.ArrayNode{Location: loc, Elements: rows} }), want)
 }
 
 func asBlockParams(n parser.Node) *parser.BlockParametersNode {

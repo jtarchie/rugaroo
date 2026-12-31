@@ -69,7 +69,12 @@ func (f *fctx) genLambda(n, block, params parser.Node, expected Type) expr {
 	if l, ok := n.(*parser.LambdaNode); ok && f.f.lambdaOpt[l] > 0 { // `->(value, local = false)` takes 1 or 2 (net-ftp's TIME_PARSER, decision 416)
 		f.c.noteProcMinArity(ft, len(sig.Params)-f.f.lambdaOpt[l])
 	}
-	return expr{x: goCall("Ref", "", code), typ: ft}
+	ft.Lits = f.noteProcLit(n, ft)
+	lit := goCall("Ref", "", code)
+	if isProcCall(n) && len(ft.Params) > 0 && !untypedRest(ft.Params, ft.Rest) {
+		lit = goCall("rbProcLit", "", lit) // marked where lambdas have this Go type too (emitProcTables)
+	}
+	return expr{x: lit, typ: ft}
 }
 
 // paramsNode is a literal's parameter list node, nil when it has none.
@@ -91,7 +96,9 @@ func procSplats(n parser.Node, ps *parser.ParametersNode) bool {
 		return false
 	}
 	for _, r := range ps.Requireds {
-		if _, ok := r.(*parser.RequiredParameterNode); !ok {
+		switch r.(type) {
+		case *parser.RequiredParameterNode, *parser.MultiTargetNode:
+		default:
 			return false
 		}
 	}
@@ -105,6 +112,21 @@ func isProcCall(n parser.Node) bool {
 		return false
 	}
 	return c.Name == "proc" && c.Receiver == nil || c.Name == "new" && isTopConst(c.Receiver, "Proc")
+}
+
+// isLambdaCall is a `lambda { }` call or a `->() { }`, whose arguments bind strictly.
+func isLambdaCall(n parser.Node) bool {
+	if _, ok := n.(*parser.LambdaNode); ok {
+		return true
+	}
+	c, ok := n.(*parser.CallNode)
+	return ok && c.Name == "lambda" && c.Receiver == nil
+}
+
+// isProcSrc reports a Proc known to be written as a `proc { }`, not a lambda.
+func (f *fctx) isProcSrc(t TFunc) bool {
+	l, ok := f.procLit(t)
+	return ok && !l.lambda && !l.mixed
 }
 
 // splatsLoneArg reports a one-argument call of a literal that splits a lone Array (procSplats).
@@ -646,6 +668,10 @@ func (f *fctx) procCall(n parser.Node, recv expr, t TFunc, name string, args []p
 			f.errorf(n, "parameters of a curried Proc is not supported")
 		}
 	}
+	if l, ok := f.procLit(t); ok && (!l.shared || name == "lambda?" && !l.mixed) && len(args) == 0 && (name == "lambda?" || name == "arity" || name == "parameters") {
+		f.discard(recv)
+		return f.procInfo(n, name, l.lambda, l.params)
+	}
 	switch name {
 	case "curry":
 		return f.procCurry(n, recv, t, args)
@@ -701,14 +727,33 @@ func (f *fctx) procParameters(recv expr, t TFunc) expr {
 	return expr{x: code, typ: TClass{C: f.c.classes["Array"], Args: []Type{inner}}}
 }
 
+// procCallLoose is a call whose arguments do not bind one by one: a proc's (or a gem's Proc's) with another count or a
+// lone Array, and one of a value that is a proc or a lambda, which rbDyn_procCall tells apart.
+func (f *fctx) procCallLoose(n parser.Node, recv expr, t TFunc, args []parser.Node) (expr, bool) {
+	if t.Self != nil {
+		return expr{}, false
+	}
+	uneven := len(args) != len(t.Params) || slices.ContainsFunc(args, isSplat)
+	if f.lenient() && !t.Rest && uneven {
+		return f.procInvokeLoose(recv, t, args), true
+	}
+	if l, _ := f.procLit(t); l.mixed && len(t.Params) > 0 && (uneven || len(args) == 1 && len(t.Params) > 1) {
+		return f.genDynCall(n, recv, "call", args), true
+	}
+	if f.splatsLoneArg(t, args) {
+		return f.procSplatInvoke(recv, t, args[0]), true
+	}
+	if !t.Rest && uneven && f.isProcSrc(t) {
+		return f.procInvokeLoose(recv, t, args), true
+	}
+	return expr{}, false
+}
+
 // procInvoke is a Proc's call/()/[]/yield/===: an arity check, each argument
 // coerced to its parameter, then a Go call through the function pointer.
 func (f *fctx) procInvoke(n parser.Node, recv expr, t TFunc, args []parser.Node) expr {
-	if f.lenient() && !t.Rest && t.Self == nil && (len(args) != len(t.Params) || slices.ContainsFunc(args, isSplat)) {
-		return f.procInvokeLoose(recv, t, args)
-	}
-	if f.splatsLoneArg(t, args) {
-		return f.procSplatInvoke(recv, t, args[0])
+	if e, ok := f.procCallLoose(n, recv, t, args); ok {
+		return e
 	}
 	last := len(t.Params) - 1
 	if t.Rest && isAny(t.Params[last]) && t.Self == nil && len(args) > last && slices.ContainsFunc(args[last:], isSplat) {
@@ -847,6 +892,9 @@ func (f *fctx) procInvokeLoose(recv expr, t TFunc, args []parser.Node) expr {
 	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(all)}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.CompositeLit{Type: &ast.ArrayType{Elt: leaf("any")}, Elts: vals}}})
 	if spread != "" {
 		f.assignTo(goExpr(all), spreadCall(leaf("append"), goExpr(all), goExpr(spread)))
+		if len(t.Params) > 1 && f.isProcSrc(t) { // the splat's count is known when it runs: one Array spreads again
+			f.assignTo(goExpr(all), goCall("rbAutoSplat", "", goExpr(all)))
+		}
 	}
 	codes := make([]ast.Expr, len(t.Params))
 	for i, p := range t.Params {

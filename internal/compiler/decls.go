@@ -155,7 +155,9 @@ func (c *Compiler) emitNext(reached, selected func(string) bool, kept keptCode) 
 	c.out.Reset()
 	c.nodeOut, c.nodes = true, nil
 	defer func() { c.nodeOut, c.nodes = false, nil }()
-	c.keptView = kept
+	if c.keptView = kept; c.dynEvery { // the last try: the tables name every Proc type and literal, as their own code may be what keeps one (`[proc { |a, b| }, proc { |a, *b| }].each { |q| q.call(1, 2) }`)
+		c.keptView = nil
+	}
 	for _, cls := range c.sortedClasses() {
 		if !c.fwdOut[cls] && (c.dynEvery || reached(cls.Name)) {
 			c.fwdOut[cls] = true

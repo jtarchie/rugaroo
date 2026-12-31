@@ -156,10 +156,12 @@ func rbEachPermutation[E comparable](all []E, k int, yield func(*Array[E]) bool)
 
 // rbToAry is destructuring's implicit to_ary on an untyped value: an
 // Array (any instantiation, tuples too) splits, anything else is one value.
-// ponytail: a user class's to_ary is not called; dispatch it through rbDyn if a program needs it.
 func rbToAry(x any) *Array[any] {
 	if a, ok := x.(Array_Any); ok {
 		return a._ToAny()
+	}
+	if a, ok := rbCheckAry(x); ok {
+		return a
 	}
 	return &Array[any]{s: []any{x}}
 }

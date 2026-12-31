@@ -285,6 +285,11 @@ func (c *Compiler) emitProcTables() {
 		}
 		arms = append(arms, &notedStmt{Stmt: caseOf(nil, retX(id("false"))), note: "// gocritic rejects the one-case switch pruning can leave"})
 		c.decl(c.funcOf("", "rbIsProc", "", "a any", "bool", typeSwitch("", id("a"), arms...)), false, "")
+		mark := ast.Expr(id("p"))
+		if slices.ContainsFunc(procs, func(p string) bool { return c.procKinds[p] == kindProc|kindLambda }) {
+			mark = goCall("rbMarkProc", "", id("p"))
+		}
+		c.decl(c.funcOf("", "rbProcLit", "[F any]", "p *F", "*F", retX(mark)), false, "")
 		c.emitDynProcCall(procs)
 		return
 	}
@@ -363,6 +368,14 @@ func (c *Compiler) emitDynProcCall(procs []string) {
 			continue
 		}
 		body := []ast.Stmt{exprS(goCall("rbArity", "", goCall("len", "", args), intLit(strconv.Itoa(least)), intLit(strconv.Itoa(most))))}
+		loose := assign(xs(args), goCall("rbProcArgs", "", args, intLit(strconv.Itoa(fixed)), id(strconv.FormatBool(t.Rest))))
+		switch c.procKinds[ps] {
+		case kindLambda:
+		case kindProc: // no lambda: a lone Array spreads, extra values go, missing ones are nil
+			body = []ast.Stmt{loose}
+		case kindProc | kindLambda:
+			body = []ast.Stmt{&ast.IfStmt{Cond: goCall("rbIsLooseProc", "", p), Body: &ast.BlockStmt{List: []ast.Stmt{loose}}, Else: &ast.BlockStmt{List: body}}}
+		}
 		body = append(slices.Clone(popArm), body...)
 		switch {
 		case isVoid(t.Ret):

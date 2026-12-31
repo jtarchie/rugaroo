@@ -922,6 +922,19 @@ func (f *fctx) bindClosureParams(n parser.Node, names blockParams, params []Type
 	if arm := f.armParams; arm != nil && !rest && len(names) <= len(params) && !names.hasTuple() && !names.hasRest() {
 		return f.bindNarrowed(n, names, params, arm)
 	}
+	if rest && len(params) == 1 && isAny(params[0]) && len(names) > 0 && (len(names) > 1 || names[0].Name == procArgs) && !isLambdaCall(n) {
+		goParams, pro := f.bindVariadic(n, names, params, rest)
+		rp, _, _ := strings.Cut(goParams[0], " ")
+		return goParams, func() { // `|a, *b|` and `|a, b = 2, *c|` spread a lone Array over their names, however the block is called (decision 367)
+			f.assignTo(goExpr(rp), goCall("rbAutoSplat", "", goExpr(rp)))
+			pro()
+		}
+	}
+	return f.bindVariadic(n, names, params, rest)
+}
+
+// bindVariadic is bindClosureParams for a closure whose names take the Go params by position.
+func (f *fctx) bindVariadic(n parser.Node, names blockParams, params []Type, rest bool) ([]string, func()) {
 	k, lead, extra := len(params), names, blockParams(nil)
 	restName := ""
 	if rest {

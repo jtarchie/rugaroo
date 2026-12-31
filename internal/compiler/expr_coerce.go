@@ -37,6 +37,7 @@ func (f *fctx) coerce(n parser.Node, e expr, to Type) ast.Expr {
 			return goCall("any", "", goCall("rbAnyArray", "", nodeOf(e)))
 		}
 	}
+	f.c.noteProcInto(e.typ, to)
 	x := f.coerce0(n, e, to)
 	if f.lenient() && f.pass == 2 && sameSrc(x, e.x) {
 		x = f.goTypeGuardX(n, e, to)

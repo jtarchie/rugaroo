@@ -109,6 +109,9 @@ func (f *fctx) aliasProcs(a, b Type) {
 	fa, ok1 := stripOpt(a).(TFunc)
 	fb, ok2 := stripOpt(b).(TFunc)
 	c := f.c
+	if ok1 && ok2 {
+		c.noteProcPair(fa.Src, fb.Src)
+	}
 	if !ok1 || !ok2 || c.infer == nil || !c.round || len(fa.Params) != len(fb.Params) || fa.Rest != fb.Rest {
 		return
 	}

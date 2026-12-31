@@ -2523,11 +2523,45 @@ func rbBlockOf[F any](p **F) F {
 // tuple) argument is its elements, so `|k, v|` given a Hash pair binds both.
 func rbAutoSplat(xs []any) []any {
 	if len(xs) == 1 {
-		if a, ok := rbUnbox(xs[0]).(Array_Any); ok {
+		x := xs[0]
+		if a, ok := rbUnbox(x).(Array_Any); ok {
 			return a._ToAny().s
+		}
+		if a, ok := rbCheckAry(x); ok {
+			return a.s
 		}
 	}
 	return xs
+}
+
+// rbProcArgs is a proc's arguments (not a lambda's) for its n leading parameters: a lone Array spread when it has another
+// parameter, nil for the missing and, without a *rest, no more than n.
+func rbProcArgs(xs []any, n int, rest bool) []any {
+	if n > 1 || n == 1 && rest {
+		xs = rbAutoSplat(xs)
+	}
+	if len(xs) < n {
+		return append(slices.Clone(xs), make([]any, n-len(xs))...)
+	}
+	if !rest {
+		return xs[:n]
+	}
+	return xs
+}
+
+// rbLooseProcs holds the procs (no lambdas) of a Go type that lambdas have too, for an untyped call to tell them apart.
+var rbLooseProcs sync.Map
+
+func rbMarkProc[F any](p *F) *F {
+	k := weak.Make(p)
+	rbLooseProcs.Store(k, true)
+	runtime.AddCleanup(p, func(k weak.Pointer[F]) { rbLooseProcs.Delete(k) }, k)
+	return p
+}
+
+func rbIsLooseProc[F any](p *F) bool {
+	_, ok := rbLooseProcs.Load(weak.Make(p))
+	return ok
 }
 
 // rbPackYield is the one value an Enumerable-style iterator hands on for a `yield a, b` (an Array) or `yield a` (a).
