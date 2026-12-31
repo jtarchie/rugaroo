@@ -295,6 +295,7 @@ func (g *typeGraph) flow(k string, t Type) {
 	}
 	t = g.closeTemplate(t)
 	g.markNonLit(k)
+	t = g.stableGem(k, t)
 	if g.noOptStore(k) { // its callers pass the element without nil: a T? stored or passed in is checked at run time
 		t = stripArgOpts(t)
 	}
@@ -341,6 +342,21 @@ func (g *typeGraph) flow(k string, t Type) {
 	for _, m := range n.order {
 		g.enqueue(m)
 	}
+}
+
+// stableGem is t, or untyped where RUGAROO_STABLE_GEMS is set and t would name a class of the program's own in a gem's parameter.
+func (g *typeGraph) stableGem(k string, t Type) Type {
+	if !g.c.env.StableGems || len(k) < 3 || !g.gemKey[pendingKey(k[2:])] || !typeHolds(t, inUnions|inProcs, g.ownClass) {
+		return t
+	}
+	g.last = "it is the program's own class (decision 636)"
+	return TAny{}
+}
+
+// ownClass reports a class of the program's own files, or its class object.
+func (g *typeGraph) ownClass(t Type) bool {
+	c := classOf(t)
+	return c != nil && c.File != nil && !c.File.isPrelude() && !g.c.gemFile(c.File)
 }
 
 // settle makes t parameter k's final type, noting a literal union (decision 538) in place of its p: join.
@@ -1058,7 +1074,13 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 		}
 		return nil
 	case *parser.YieldNode:
-		if n.Arguments != nil {
+		if m.packsYield {
+			t := TTuple{}
+			for _, a := range n.Arguments.Arguments {
+				t.Elems = append(t.Elems, g.eval(m, a))
+			}
+			g.flow(yieldSlot(m, 0), t)
+		} else if n.Arguments != nil {
 			for i, a := range n.Arguments.Arguments {
 				g.flow(yieldSlot(m, i), g.eval(m, a))
 			}
@@ -1255,6 +1277,11 @@ func (g *typeGraph) call(m *Method, n *parser.CallNode) Type {
 		delete(g.blockSeen, b)
 	}
 	t := g.pRet(m, n, g.call0(m, n))
+	if hasBlock && n.Name == "loop" && kernelRecv(n) && isVoid(t) {
+		if v := g.breakValues(m, b.Body); v != nil {
+			t = v
+		}
+	}
 	if g.c.gemFreshSite(m.File, n) && isClass(t, "String") { // a mutable String, held untyped (decision 618)
 		g.last = "a gem's new String, shared with whoever holds it"
 		t = TAny{}
@@ -1269,6 +1296,32 @@ func (g *typeGraph) call(m *Method, n *parser.CallNode) Type {
 		g.blockUntyped(m, b)
 	}
 	return t
+}
+
+// breakValues is the join of what the breaks out of a `loop do ... end` with this body pass, nil when none passes a value.
+func (g *typeGraph) breakValues(m *Method, body parser.Node) Type {
+	if body == nil || !blockBreaksValue(body) {
+		return nil
+	}
+	var ts []Type
+	if blockBreaks(body) {
+		ts = append(ts, TNil{})
+	}
+	walkNode(body, func(x parser.Node) (bool, bool) {
+		switch x := x.(type) {
+		case *parser.BreakNode:
+			if x.Arguments != nil && len(x.Arguments.Arguments) == 1 {
+				ts = append(ts, g.eval(m, x.Arguments.Arguments[0]))
+			} else if x.Arguments != nil {
+				ts = append(ts, TClass{C: g.c.classes["Array"], Args: []Type{TAny{}}})
+			}
+			return false, false
+		case *parser.WhileNode, *parser.UntilNode, *parser.ForNode, *parser.BlockNode, *parser.LambdaNode:
+			return false, false
+		}
+		return false, !opensScope(x)
+	})
+	return g.joinAll(ts)
 }
 
 // blockName is the name of m's `&block` parameter, "" when it has none.
@@ -1461,12 +1514,20 @@ func (g *typeGraph) send(m *Method, n *parser.CallNode, recv Type, args []Type) 
 }
 
 func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type) Type {
+	n = g.c.spreadIter(recv, n)
+	if name := g.c.calledName(m.File, recv, n, n.Name); name != n.Name {
+		call := *n
+		call.Name, n = name, &call
+	}
 	t := g.callOn0(m, n, recv, args)
 	if !g.resolved && t != nil && holdsUntyped(t) && holdsUnknown(recv) { // `{}.sort_by { }.to_h` before anything is stored: not known yet, not untyped for good
 		return tgUnknown
 	}
 	if k := heldMaker(recv, n.Name); k != nil { // `MyTime.at(0)` is a MyTime
 		return TClass{C: k}
+	}
+	if unnamedClass(recv, n.Name) {
+		return TOpt{Elem: TClass{C: g.c.classes["String"]}}
 	}
 	if rc, ok := recv.(TClass); ok && n.Name == "new" && rc.C.metaOf != nil { // `Sub.new` through a base's own `self.new` is a Sub
 		if tc, ok := stripOpt(t).(TClass); ok && tc.C != rc.C.metaOf && rc.C.metaOf.isSubclassOf(tc.C) {
@@ -1497,6 +1558,16 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 	}
 	if ca := callArgs(n); (n.Name == "send" || n.Name == "public_send" || n.Name == "__send__") && len(ca) > 0 && len(args) == len(ca) {
 		return g.sendByName(m, n, rc, ca, args)
+	}
+	if ix, ok := valueIndexNew(rc.C.metaOf, n); ok {
+		return g.callOn(m, ix, recv, args)
+	}
+	if rc.C.metaOf != nil && n.Name == "new" {
+		if _, splat, _ := dataKeywords(rc.C.metaOf, callArgs(n)); splat {
+			twin := *n
+			twin.Name = "__pos_new"
+			return g.callOn(m, &twin, recv, args)
+		}
 	}
 	ownNew := false
 	if e := rc.C.lookup("new"); e != nil && e.Owner != nil && e.Owner.metaOf != nil && e.M.File != nil && e.M.File.isPrelude() { // the core class's own `def self.new` (Hash, OptionParser) // a class with its own `def self.new` (OptionParser): a call like any other
@@ -2233,6 +2304,8 @@ func (g *typeGraph) target(m *Method, t parser.Node, et Type) {
 			g.flow(ivarSlot(g.ivarOwner(m), lw.Name), et)
 			g.assigned(lw.Name, nil, nil)
 		}
+	case *parser.GlobalVariableTargetNode:
+		g.flow("g:"+lw.Name, et)
 	case *parser.MultiTargetNode:
 		g.destructure(m, et, nil, lw.Lefts, lw.Rest, lw.Rights)
 	}
@@ -3877,6 +3950,14 @@ var containerMutators = map[string]bool{"push": true, "<<": true, "append": true
 func (g *typeGraph) widen(m *Method, n *parser.CallNode, rc TClass, callee *Method, args []Type) {
 	env := map[string]Type{}
 	bindArgs(callee.Params, args, env)
+	if strings.HasPrefix(callee.Name, "__idxset") && rc.C.RubyName == "Array" && len(args) > 0 { // `a[1..2] = v` splices v
+		for _, t := range spliced(args[len(args)-1]) {
+			if len(rc.C.TypeParams) == 1 && t != nil && !isUnknown(t) {
+				g.fill(m, n, TClass{C: rc.C, Args: []Type{tgUnknown}}, envOf(rc.C, []Type{t}))
+			}
+		}
+		return
+	}
 	targs := make([]Type, len(rc.C.TypeParams))
 	bound := false
 	for i, tp := range rc.C.TypeParams {
@@ -3889,6 +3970,17 @@ func (g *typeGraph) widen(m *Method, n *parser.CallNode, rc TClass, callee *Meth
 	if bound {
 		g.fill(m, n, TClass{C: rc.C, Args: slices.Repeat([]Type{tgUnknown}, len(targs))}, envOf(rc.C, targs))
 	}
+}
+
+// spliced is what an Array assignment to a range puts in: an Array's elements, else the value.
+func spliced(v Type) []Type {
+	if t, ok := v.(TTuple); ok {
+		return t.Elems
+	}
+	if t, ok := v.(TClass); ok && t.C.RubyName == "Array" && len(t.Args) == 1 {
+		return t.Args
+	}
+	return []Type{v}
 }
 
 func envOf(cls *Class, args []Type) map[string]Type {
@@ -4104,6 +4196,11 @@ func (g *typeGraph) construct(m *Method, inst *Class, n *parser.CallNode, args [
 	}
 	if e.M.File.isPrelude() {
 		g.preludePending[e.M] = true
+	}
+	if kw, _, ok := dataKeywords(inst, callArgs(n)); ok && kw != nil {
+		call := *n
+		call.Arguments = &parser.ArgumentsNode{Location: n.Location, Arguments: kw}
+		n, args = &call, []Type{nil}
 	}
 	if slices.ContainsFunc(callArgs(n), isSplat) {
 		g.untypeParams(e.M)

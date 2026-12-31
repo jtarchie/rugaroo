@@ -44,13 +44,6 @@ def ylds(n)
 end
 ylds(1) { |x| return }
 puts "after"
--- return_in_closure_of_iterator_method.rb --
-# error: main.rb:3: non-local return from a block is not supported (docs/design.md decision 4)
-def each_pair
-  [1, 2].map { |x| return if x > 5; x }
-  yield 1
-end
-each_pair { |x| puts x }
 -- return_in_thread_block.rb --
 # error: main.rb:4: non-local return from a block Thread.new runs on another goroutine is not supported
 #: () -> Integer

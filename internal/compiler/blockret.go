@@ -296,12 +296,15 @@ func (f *fctx) flagTwinCall(fl *flagRet, out expr) expr {
 	return f.flagCheck(fl, out)
 }
 
-// userClosureReturn picks decision 247's token for a user method's block return the flag did not take.
+// userClosureReturn picks decision 247's token for a user method's block return the flag did not take, and for one in a gem's iterator.
 func (f *fctx) userClosureReturn(n *parser.ReturnNode) {
 	if !f.userBlockReturn() {
 		return
 	}
 	if m := f.asyncBlockCall(); m != nil {
+		if f.lenient() { // it fails if it runs
+			return
+		}
 		f.errorf(n, "non-local return from a block %s runs on another goroutine is not supported (decision 541)", m)
 	}
 	if f.retTok == "" {

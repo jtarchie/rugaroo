@@ -268,10 +268,9 @@ func (t *rxTranslator) escape(inClass bool) (string, error) {
 	return esc, nil
 }
 
-// linebreakOrStart translates \R, a linebreak (\r\n as one, or any single line terminator), and a leading \G: where the
-// search began, which for one match is its start, \A of the text searched; Regexp#match(s, pos) searches the text from
-// pos for such a pattern. A scan or gsub would match only once (ponytail: \G as the end of the previous match needs the
-// engines to carry it). decision 444
+// linebreakOrStart translates \R, a linebreak (\r\n as one, or any single line terminator), and keeps a leading \G, where
+// the search began: RE2 has none, so the rxAlt engine carries it from match to match for scan and gsub (rxLed; decision
+// 638). Regexp#match(s, pos) searches the text from pos for such a pattern (decision 444).
 func linebreakOrStart(esc string, inClass, leading bool) (string, error) {
 	switch {
 	case esc[1] == 'R' && inClass:
@@ -279,7 +278,7 @@ func linebreakOrStart(esc string, inClass, leading bool) (string, error) {
 	case esc[1] == 'R':
 		return `(?:\r\n|[\n\x0b\x0c\r\x{85}\x{2028}\x{2029}])`, nil
 	case leading:
-		return `\A`, nil
+		return esc, nil
 	}
 	return "", fmt.Errorf(`%s is not supported by RE2`, esc)
 }

@@ -38,6 +38,10 @@ func (c *Compiler) emitMain() {
 	}
 	list := []ast.Stmt{exprS(goCall("rbTrapSignals", "")), &ast.DeferStmt{Call: goCall("rbFlush", "")}, &ast.DeferStmt{Call: goCall("rbTopRecover", "")}}
 	text := "\trbTrapSignals()\n\tdefer rbFlush()\n\tdefer rbTopRecover()\n"
+	if c.tracksErrinfo() { // at_exit handlers read $! (decision 103)
+		list = append(list, &ast.DeferStmt{Call: goCall("rbErrinfoExit", "")})
+		text += "\tdefer rbErrinfoExit()\n"
+	}
 	src := &stmtList{}
 	failed := false
 	add := func(b *stmtList, block bool) {
@@ -85,6 +89,9 @@ func (c *Compiler) emitSynth(m *Method) {
 	var body ast.Expr = goCall("String", "", strLit(cls.displayName()))
 	if m.Name == "new" {
 		body = goExpr(cls.ctorName() + "(" + c.argNames(m) + ")")
+		if ec := c.errnoClass(cls); ec != nil && c.coreInit(cls) { // `klass.new(msg)` with klass held in a value (decision 370)
+			body = goCall(cls.ctorName(), "", sysMessageCall(ec, goExpr(c.argNames(m))))
+		}
 		if cls.isPerRun {
 			body = goExpr("New" + cls.Name + "In(" + strings.TrimSuffix("self, "+c.argNames(m), ", ") + ")") // the object remembers this class object (decision 259)
 		}
@@ -351,7 +358,7 @@ func (f *fctx) genStandIn(n parser.Node, t tail) bool {
 	case *classStmt:
 		f.genClassStmt(n)
 	case *parser.ConstantWriteNode:
-		if k := f.c.consts[qualify(f.lex, n.Name)]; k == nil || !f.bodyUnit && !k.inMain && !k.inBody { // nil: written inside a block, which collect never sees; inBody: also inside a body's begin (decision 334)
+		if k := f.c.consts[qualify(f.lex, n.Name)]; k == nil || !f.bodyUnit && !k.inMain && !k.inBody && !k.inArm { // nil: written inside a block, which collect never sees; inBody: also inside a body's begin (decision 334)
 			return false
 		}
 		f.genBodyConst(n, t)

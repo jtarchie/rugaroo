@@ -478,6 +478,9 @@ func (f *fctx) tupleIntoArrayX(n parser.Node, e expr, tt TTuple, to TClass) ast.
 
 // checkTypeParamWhereClass: a Go type parameter is no concrete type, so go build would reject the pass; in user code it is the compile error, and decision 503's retry then keeps the first one.
 func (f *fctx) checkTypeParamWhereClass(n parser.Node, e expr, to TClass) {
+	if _, pair := e.typ.(TTuple); pair && f.pass == 2 && !f.lenient() && scalarClass[to.C.RubyName] { // nor has it a pair where a number is wanted (lenient code checks it at run time: goTypeGuardX)
+		f.errorf(n, "%s where %s is expected", e.typ, to)
+	}
 	tv, ok := e.typ.(TVar)
 	moduleSelf := ok && tv.Name == "Self" && f.owner != nil && f.owner.IsModule && to.C.GoType != "" // no includer of a user module is an Integer or a String
 	if !ok || tv.Name == "Self" && !moduleSelf || f.pass != 2 || f.f == nil || f.f.isPrelude() || f.c.gemFile(f.f) || f.c.goType(to) == "any" {
@@ -984,3 +987,6 @@ func leafOr(x ast.Expr) ast.Expr {
 	}
 	return x
 }
+
+// scalarClass are the core classes no Array is a value of.
+var scalarClass = map[string]bool{"Integer": true, "Float": true, "String": true, "Symbol": true}

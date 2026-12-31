@@ -1018,6 +1018,28 @@ class Hash < Object
     return rbElem(v)
   }
 
+  # Hash#[] by a key held untyped, its default included: what dig, gsub with a Hash and format's %{name} read through
+  # (rbHashDefAt). A key that cannot be one of its keys has the default value; the default proc takes a K.
+  #: (untyped) -> untyped
+  def _value_at(k) = %x{
+    var kk K
+    u := rbUnbox(k)
+    if x, ok := u.(K); ok {
+      kk = x
+    } else if x, ok := rbOptFrom[K](kk, u); ok {
+      kk = x
+    } else if _, untyped := any(&kk).(*any); !untyped || u != nil {
+      if self.hasDef {
+        return rbElem(self.defVal)
+      }
+      return nil
+    }
+    if v, ok := rbHashLookup(self, kk); ok {
+      return rbElem(v)
+    }
+    return nil
+  }
+
   #: (untyped) -> bool
   def _has(k) = %x{
     if rbNoKeyFor[K](k) {

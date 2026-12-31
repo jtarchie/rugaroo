@@ -809,10 +809,13 @@ func rbLMSetGsub(lm ***MatchData, re *Regexp, s string, loc []int) {
 }
 
 // rbReHash replaces a match by its value in h (sub/gsub with a Hash).
-func rbReHash(h *Hash[String, String]) func(s string, loc []int, names []string) string {
+func rbReHash(h any) func(s string, loc []int, names []string) string {
+	at, ok := rbUnbox(h).(interface{ _ValueAt(k any) any })
+	if !ok {
+		panic(rbConvError(h, "String"))
+	}
 	return func(s string, loc []int, _ []string) string {
-		v, _ := h.rbGet(String(s[loc[0]:loc[1]]))
-		return string(v)
+		return string(rbToS(at._ValueAt(String(s[loc[0]:loc[1]]))))
 	}
 }
 

@@ -8,12 +8,12 @@ import (
 	"fmt"
 	"math"
 	"math/big"
-	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 func rbTimeArgs(y, mo, d, h, mi, s Integer) {
@@ -284,7 +284,11 @@ func rbTimeInspect(t time.Time, utc bool) string {
 	if utc {
 		return s + " UTC"
 	}
-	return s + " " + rbStrftime(t, "%z", utc, false)
+	s += " " + rbStrftime(t, "%z", utc, false)
+	if _, off := t.Zone(); off%60 != 0 { // the seconds only here, not in to_s
+		s += fmt.Sprintf("%02d", max(off, -off)%60)
+	}
+	return s
 }
 
 // rbStrftimeMax is the longest result MRI's strftime builds before raising Errno::ERANGE (measured: "%3932160N" passes, one byte more fails).
@@ -578,22 +582,44 @@ func rbTimeParseOr(s string, layouts []string, msg string) *Time {
 	panic(NewArgumentError(Ref(String(msg))))
 }
 
-// rbTimeStrptime is Time.strptime over Date's strptime engine (rbDateStrptimeAll, every MRI directive): local time
-// unless the format read a zone, UTC mode for Z/UTC/GMT, a fixed offset otherwise; an epoch is local time too.
+// rbTimeStrptime is Time.strptime over Date's strptime (rbStrptimeFrags, every MRI directive): local time unless the format
+// read a zone, UTC mode for Z/UTC/GMT, a fixed offset otherwise; an epoch is local time too. What is larger than the
+// largest field given is now's.
 func rbTimeStrptime(s, format string) *Time {
-	f, ok := rbDateStrptimeAll(s, format)
+	f, ok := rbStrptimeFrags(s, format)
 	if !ok {
 		panic(NewArgumentError(Ref(String("invalid date or strptime format - '" + s + "' '" + format + "'"))))
 	}
-	switch z := strings.ToUpper(f.zone); {
-	case f.epoch:
-		return &Time{t: time.Date(f.y, time.Month(f.m), f.d, f.h, f.mi, f.s, f.ns, time.UTC).In(time.Local)}
-	case z == "":
-		return &Time{t: time.Date(f.y, time.Month(f.m), f.d, f.h, f.mi, f.s, f.ns, time.Local)}
-	case z == "Z" || z == "UTC" || z == "GMT":
-		return &Time{t: time.Date(f.y, time.Month(f.m), f.d, f.h, f.mi, f.s, f.ns, time.UTC), utc: true}
+	if f.has[rbFSeconds] {
+		return &Time{t: time.Unix(int64(f.v[rbFSeconds]), int64(f.v[rbFNs]))}
 	}
-	return &Time{t: time.Date(f.y, time.Month(f.m), f.d, f.h, f.mi, f.s, f.ns, time.FixedZone("", f.of))}
+	loc, utc := time.Local, false
+	switch z := strings.ToUpper(f.zone); {
+	case z == "":
+	case z == "Z" || z == "UTC" || z == "GMT":
+		loc, utc = time.UTC, true
+	default:
+		loc = time.FixedZone("", f.v[rbFOffset])
+	}
+	now := time.Now().In(loc)
+	if f.has[rbFCwyear] || f.has[rbFCweek] || f.has[rbFCwday] || f.has[rbFWnum0] || f.has[rbFWnum1] || f.has[rbFYday] {
+		f.fill(rbFYear, now.Year())
+		if day := rbDateOfFrags(f); !f.all(rbFMon, rbFMday) {
+			t := rbJDTime(day.jd)
+			f.set(rbFYear, t.Year())
+			f.set(rbFMon, int(t.Month()))
+			f.set(rbFMday, t.Day())
+		}
+	}
+	for _, d := range [][2]int{{rbFYear, now.Year()}, {rbFMon, int(now.Month())}, {rbFMday, now.Day()}, {rbFHour, now.Hour()}, {rbFMin, now.Minute()}} {
+		if f.has[d[0]] {
+			break
+		}
+		f.set(d[0], d[1])
+	}
+	f.fill(rbFMon, 1)
+	f.fill(rbFMday, 1)
+	return &Time{t: time.Date(f.v[rbFYear], time.Month(f.v[rbFMon]), f.v[rbFMday], f.v[rbFHour], f.v[rbFMin], f.v[rbFSec], f.v[rbFNs], loc), utc: utc}
 }
 
 // rbSystemLocal is Go's own Local, which loads lazily from $TZ: restored after ENV.delete("TZ") unset it, it reads the system zone, as MRI.
@@ -652,43 +678,150 @@ func rbResetLocalZone(tz *String) {
 	time.Local = time.FixedZone(name, off)
 }
 
-var rbTimeNewRe = regexp.MustCompile(`^(\d{4,})(?:-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?)?)?\s*(Z|[+-]\d{2}(?::?\d{2}(?::?\d{2})?)?)?$`)
+// rbTimeText reads Time.new's String from the left, as MRI's time_init_parse does: at is where the next part starts.
+type rbTimeText struct {
+	s  string
+	at int
+}
+
+func (p *rbTimeText) fail(msg string) { panic(NewArgumentError(Ref(String(msg)))) }
+
+// peek is the byte n past the next one, 0 at the end.
+func (p *rbTimeText) peek(n int) byte {
+	if p.at+n < len(p.s) {
+		return p.s[p.at+n]
+	}
+	return 0
+}
+
+func (p *rbTimeText) digit(n int) bool { return '0' <= p.peek(n) && p.peek(n) <= '9' }
+
+// digits is the run of digits from here.
+func (p *rbTimeText) digits() string {
+	from := p.at
+	for p.digit(0) {
+		p.at++
+	}
+	return p.s[from:p.at]
+}
+
+// two reads a separator and exactly two digits.
+func (p *rbTimeText) two(name, after string) int {
+	if !p.digit(1) || !p.digit(2) || p.digit(3) {
+		p.fail("two digits " + name + " is expected" + after + ": " + p.s[p.at:min(p.at+11, len(p.s))])
+	}
+	p.at += 3
+	return int(p.s[p.at-2]-'0')*10 + int(p.s[p.at-1]-'0')
+}
+
+// colon checks that the part next follows the part done of the time that starts at from.
+func (p *rbTimeText) colon(from int, done, next string) {
+	seen := p.s[from:min(p.at+1, len(p.s))]
+	switch p.peek(0) {
+	case ':':
+	case '.':
+		p.fail("fraction " + done + " is not supported: " + seen)
+	default:
+		p.fail("missing " + next + " part: " + seen)
+	}
+}
+
+func (p *rbTimeText) spaces() {
+	for p.at < len(p.s) && strings.IndexByte(" \t\n\v\f\r", p.s[p.at]) >= 0 {
+		p.at++
+	}
+}
+
+// year reads the sign and digits it starts with.
+func (p *rbTimeText) year() int {
+	if c := p.peek(0); (c == '-' || c == '+') && len(p.s) > 1 {
+		p.at++
+	}
+	digits := p.digits()
+	switch {
+	case p.at == 0 || p.s == "-" || p.s == "+":
+		p.fail("can't parse: " + string(rbInspect(String(p.s))))
+	case len(digits) < 4:
+		p.fail("year must be 4 or more digits: " + p.s[:p.at])
+	}
+	y, _ := strconv.Atoi(p.s[:p.at])
+	return y
+}
+
+// zone is what follows the date and time: a zone, or "" with nothing left.
+func (p *rbTimeText) zone() string {
+	p.spaces()
+	from := p.at
+	for p.at < len(p.s) && strings.IndexByte(" \t\n\v\f\r", p.s[p.at]) < 0 {
+		p.at++
+	}
+	z := p.s[from:p.at]
+	end := p.at
+	if p.spaces(); p.at < len(p.s) {
+		p.fail("can't parse at: " + p.s[p.at:])
+	}
+	if end < len(p.s) || z == "" && from > 0 && strings.IndexByte(" \t\n\v\f\r", p.s[from-1]) >= 0 {
+		p.fail("can't parse: " + string(rbInspect(String(p.s))))
+	}
+	return z
+}
 
 func rbTimeParseNew(s string, precision *Integer, in any) *Time {
-	m := rbTimeNewRe.FindStringSubmatch(s)
-	if m == nil || (m[2] != "" && m[4] == "") {
-		panic(NewArgumentError(Ref(String("can't parse: " + strconv.Quote(s)))))
+	p := &rbTimeText{s: s}
+	if strings.IndexByte(s, 0) >= 0 {
+		p.fail("string contains null byte")
 	}
-	num := func(x string, def int) int {
-		if x == "" {
-			return def
+	year, mon, day, hour, mi, sec, ns := p.year(), 1, 1, -1, 0, 0, 0
+	dated := p.peek(0) == '-'
+	if dated {
+		mon = p.two("mon", " after '-'")
+	}
+	if dated && p.peek(0) == '-' {
+		day = p.two("mday", " after '-'")
+		if c := p.peek(0); (c == ' ' || c == 'T') && p.digit(1) {
+			from := p.at + 1
+			hour = p.two("hour", "")
+			p.colon(from, "hour", "min")
+			mi = p.two("min", " after ':'")
+			p.colon(from, "min", "sec")
+			sec = p.two("sec", " after ':'")
+			if p.peek(0) == '.' {
+				p.at++
+				frac := p.digits()
+				if frac == "" {
+					_, n := utf8.DecodeRuneInString(s[p.at:])
+					p.fail("subsecond expected after dot: " + s[from:p.at+n])
+				}
+				if precision != nil && *precision >= 0 && int(*precision) < len(frac) {
+					frac = frac[:*precision]
+				}
+				ns, _ = strconv.Atoi((frac + "000000000")[:9])
+			}
 		}
-		v, _ := strconv.Atoi(x)
-		return v
 	}
-	ns := 0
-	if frac := m[7]; frac != "" {
-		if precision != nil && *precision >= 0 && int(*precision) < len(frac) {
-			frac = frac[:*precision]
-		}
-		frac = (frac + "000000000")[:9]
-		ns = num(frac, 0)
-	}
-	loc, utc := rbTimeZoneArg(in, time.Local)
-	switch z := m[8]; {
-	case z == "Z":
-		loc, utc = time.UTC, true
+	z := p.zone()
+	var loc *time.Location
+	var utc bool
+	switch {
 	case z != "":
-		digits := strings.ReplaceAll(z[1:], ":", "")
-		off := num(digits[0:2], 0)*3600 + num(digits[2:min(4, len(digits))], 0)*60
-		if len(digits) > 4 {
-			off += num(digits[4:], 0)
-		}
-		if z[0] == '-' {
-			off = -off
-		}
-		loc, utc = time.FixedZone("", off), false
+		loc, utc = rbTimeZoneLocation(rbTimeZoneOffset(z))
+	case dated && hour < 0:
+		p.fail("no time information")
+	default:
+		loc, utc = rbTimeZoneArg(in, time.Local)
 	}
-	t := time.Date(num(m[1], 0), time.Month(num(m[2], 1)), num(m[3], 1), num(m[4], 0), num(m[5], 0), num(m[6], 0), ns, loc)
-	return &Time{t: t, utc: utc}
+	hour = max(hour, 0)
+	switch {
+	case mon < 1 || mon > 12:
+		p.fail("mon out of range")
+	case day < 1 || day > 31:
+		p.fail("mday out of range")
+	case hour > 24:
+		p.fail("hour out of range")
+	case mi > 59 || hour == 24 && mi > 0:
+		p.fail("min out of range")
+	case sec > 60 || hour == 24 && sec > 0:
+		p.fail("sec out of range")
+	}
+	return &Time{t: time.Date(year, time.Month(mon), day, hour, mi, sec, ns, loc), utc: utc}
 }

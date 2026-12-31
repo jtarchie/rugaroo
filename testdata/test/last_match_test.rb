@@ -290,4 +290,35 @@ module LastMatchTests
       assert_equal ["#<Enumerator: \"abc\":gsub(/b/)>", nil], ["abc".gsub(/b/).inspect, "abc".gsub(/b/).size]
     end
   end
+
+  # defined? of a match's group is nil when the match has none, which only the run knows.
+  class DefinedTest < Minitest::Test
+    #: (String) -> Array[String?]
+    def answers(s)
+      s =~ /(b)|(c)/
+      [defined?($1), defined?($2), defined?($3), defined?($&), defined?($+), defined?($~)]
+    end
+
+    def test_groups
+      v = "global-variable"
+      assert_equal [v, nil, nil, v, v, v], answers("ab")
+      assert_equal [nil, v, nil, v, v, v], answers("c")
+      assert_equal [nil, nil, nil, nil, nil, v], answers("z")
+    end
+
+    def test_conditions
+      "ab" =~ /(b)|(c)/
+      assert_equal "one", defined?($1) ? "one" : "none"
+      assert_equal "none", defined?($2) ? "one" : "none"
+      assert_equal "b", defined?($1) && $1
+      refute defined?($2)
+    end
+
+    def test_inside_a_larger_operand
+      "ab" =~ /(b)|(c)/
+      assert_equal ["method", nil], [defined?($1.upcase), defined?($2.upcase)]
+      assert_equal ["expression", nil], [defined?([$1]), defined?([1, $2])]
+      assert_equal ["expression", "assignment"], [defined?($2 || 1), defined?(_x = $2)]
+    end
+  end
 end

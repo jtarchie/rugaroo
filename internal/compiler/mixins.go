@@ -286,6 +286,9 @@ func (c *Compiler) resolveMixinArgs(cls, host *Class, inc *Include, verb string)
 		}
 	}
 	if len(inc.args) == 0 && len(mod.TypeParams) > 0 && !inc.File.isPrelude() && host.Methods["each"] != nil {
+		if each := host.Methods["each"]; mod.RubyName == "Enumerable" && severalYields(each) {
+			each.packsYield, c.packsYields = true, true
+		}
 		inc.fromEach = true // typed once each's signature is resolved (includeFromEach)
 		untyped()
 		return

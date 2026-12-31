@@ -1382,6 +1382,13 @@ func lastSplat(args []parser.Node) (*parser.SplatNode, bool) {
 
 // blockArg is the Go value a call passes for m's block: the closure of the literal block, or nil.
 func (f *fctx) blockArg(n parser.Node, m *Method, env map[string]Type, block parser.Node) ast.Expr {
+	if block != nil && f.c.asksOwnBlock(m) {
+		return f.informedBlock(block, f.blockArg0(n, m, env, block))
+	}
+	return f.blockArg0(n, m, env, block)
+}
+
+func (f *fctx) blockArg0(n parser.Node, m *Method, env map[string]Type, block parser.Node) ast.Expr {
 	switch {
 	case block != nil:
 		if f.inferYielder(n, m, env, block) {

@@ -93,9 +93,11 @@ func TestCacheState(t *testing.T) {
 	f := inferCacheFile{}
 	fill(t, reflect.ValueOf(&f.Solve).Elem(), "solveState")
 	fill(t, reflect.ValueOf(&f.Pass).Elem(), "passState")
-	var fn TFunc
-	fill(t, reflect.ValueOf(&fn).Elem(), "TFunc")
-	f.Solve.Types["fn"] = fn
+	for _, typ := range []any{&TFunc{}, &TTuple{}, &TOpt{}, &TUnion{}, &TVar{}, &TAny{}} { // a type's own marks too
+		v := reflect.ValueOf(typ).Elem()
+		fill(t, v, v.Type().Name())
+		f.Solve.Types[pendingKey(v.Type().Name())] = v.Interface().(Type) //nolint:forcetypeassert // each is one
+	}
 	data, err := json.Marshal(f) //nolint:musttag // as writeInferCache does
 	if err != nil {
 		t.Fatal(err)

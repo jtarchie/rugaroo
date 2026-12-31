@@ -59,6 +59,7 @@ func (s *splitter) raiseLists() {
 	if len(s.lists) == 0 {
 		return
 	}
+	defer clear(s.sets)
 	g := s.reach()
 	for _, d := range s.decls {
 		lit := varLit(d)
@@ -107,14 +108,24 @@ func (s *splitter) raised(d *decl, p token.Pos) bool {
 	if len(s.lists) == 0 {
 		return false
 	}
-	lit := varLit(d)
-	if lit == nil {
-		return false
+	return slices.ContainsFunc(s.setLists(d), func(kv *ast.KeyValueExpr) bool { return p >= kv.Pos() && p < kv.End() })
+}
+
+// setLists are d's lists that package main sets.
+func (s *splitter) setLists(d *decl) []*ast.KeyValueExpr {
+	l, ok := s.sets[d]
+	if ok {
+		return l
 	}
-	return slices.ContainsFunc(lit.Elts, func(e ast.Expr) bool {
-		kv, ok := e.(*ast.KeyValueExpr)
-		return ok && s.lists[kv] && p >= kv.Pos() && p < kv.End()
-	})
+	if lit := varLit(d); lit != nil {
+		for _, e := range lit.Elts {
+			if kv, ok := e.(*ast.KeyValueExpr); ok && s.lists[kv] {
+				l = append(l, kv)
+			}
+		}
+	}
+	s.sets[d] = l
+	return l
 }
 
 // cut is the edit that takes a raised list out of its descriptor.

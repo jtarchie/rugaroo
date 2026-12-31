@@ -34,7 +34,7 @@ var inferCacheOn atomic.Bool
 // SetInferCache turns the inference cache on for this process; the CLI does, tests do not, so the oracle stays cold.
 func SetInferCache(on bool) { inferCacheOn.Store(on) }
 
-const inferCacheVersion = 15 // 4: the solve's whole state, so a hit runs none (decision 510); 5: no_opt_store (decision 537); 6: no_fresh (decision 538); 7: Unstable's environment (decision 628); 8: void_open (decision 630); 9: mixed (decision 526); 10: a Method's Opt (decision 141); 11: none, no_drop, hard_any and settling gone (decision 504); 12: every look at the disk, not only the files read (decision 633); 13: solveState and passState whole (decision 634)
+const inferCacheVersion = 16 // 4: the solve's whole state, so a hit runs none (decision 510); 5: no_opt_store (decision 537); 6: no_fresh (decision 538); 7: Unstable's environment (decision 628); 8: void_open (decision 630); 9: mixed (decision 526); 10: a Method's Opt (decision 141); 11: none, no_drop, hard_any and settling gone (decision 504); 12: every look at the disk, not only the files read (decision 633); 13: solveState and passState whole (decision 634); 16: a TTuple's Vals (decision 637)
 
 // cachedType is a Type with its classes by Ruby name; decode builds placeholder classes that rehome resolves.
 type cachedType struct {
@@ -55,6 +55,7 @@ type cachedType struct {
 	U    bool         `json:"u,omitempty"`
 	L    procKind     `json:"l,omitempty"`
 	Sh   bool         `json:"sh,omitempty"`
+	V    bool         `json:"v,omitempty"`
 }
 
 // typeMap is a map of types that JSON can hold (cachedType).
@@ -153,7 +154,7 @@ func encodeType(t Type) (cachedType, error) {
 		if err != nil {
 			return cachedType{}, err
 		}
-		return cachedType{K: "tuple", A: es}, nil
+		return cachedType{K: "tuple", A: es, V: t.Vals}, nil
 	case TUnion:
 		ms, err := encodeTypes(t.Members)
 		if err != nil {
@@ -213,7 +214,7 @@ func decodeType(c *cachedType) Type {
 	case "opt":
 		return TOpt{Elem: decodeType(c.R)}
 	case "tuple":
-		return TTuple{Elems: decodeTypes(c.A)}
+		return TTuple{Elems: decodeTypes(c.A), Vals: c.V}
 	case "union":
 		return TUnion{Members: decodeTypes(c.A)}
 	case "func":

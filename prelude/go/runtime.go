@@ -6,6 +6,7 @@ package prelude
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"iter"
 	"math"
 	"math/bits"
@@ -169,6 +170,60 @@ func (self *File) rbReadable() {
 	if self.r == nil {
 		panic(NewIOError(Ref[String]("not opened for reading")))
 	}
+	if self.w != nil && self.w.Buffered() > 0 { // what was written goes first: a read continues after it
+		_ = self.w.Flush()
+	}
+}
+
+// rbSeekTo moves the file and drops what was read ahead of the old place.
+func (self *File) rbSeekTo(offset int64, whence int) error {
+	if _, err := self.f.Seek(offset, whence); err != nil {
+		return err
+	}
+	if self.enc.raw != nil { // the file's own reader under any transcoder
+		self.enc.raw.Reset(self.f)
+	}
+	switch {
+	case self.enc.restart != nil: // what the transcoder read ahead is stale
+		self.r = self.enc.restart()
+	case self.enc.raw != nil:
+		self.r = self.enc.raw
+	case self.r != nil:
+		self.r.Reset(self.f)
+	}
+	return nil
+}
+
+// rbAheadLen counts the file's bytes read ahead of Ruby's position, with what ungetc pushed back.
+func (self *File) rbAheadLen() int {
+	if self.enc.ahead != nil {
+		return self.enc.ahead(self.r)
+	}
+	return self.r.Buffered()
+}
+
+// rbUnread is MRI's io_unread, before a write or when a position is asked for: the file goes back to where Ruby has read
+// to, and what ungetc pushed back is gone. A file that cannot seek (a terminal, a FIFO) keeps its read-ahead.
+func (self *File) rbUnread() {
+	if self.r != nil && (self.enc.restart != nil || self.r.Buffered() > 0) {
+		_ = self.rbSeekTo(-int64(self.rbAheadLen()), io.SeekCurrent)
+	}
+}
+
+func (self *File) rbUngetc(s string) {
+	src := self.enc.src // a transcoder
+	if src == nil {
+		src = self.f
+	}
+	ahead, _ := self.r.Peek(self.r.Buffered())
+	self.r = rbAhead(s+string(ahead), src)
+}
+
+// rbAhead reads src with s in front of it, s counted as Buffered.
+func rbAhead(s string, src io.Reader) *bufio.Reader {
+	r := bufio.NewReaderSize(io.MultiReader(strings.NewReader(s), src), max(4096, len(s)))
+	_, _ = r.Peek(len(s))
+	return r
 }
 
 func (self *StringIO) rbReadable() {
@@ -594,6 +649,14 @@ func rbArg(args []any, i int) any {
 
 // Ref boxes a value into T? (represented as *T).
 func Ref[T any](v T) *T { return &v }
+
+// rbOwnName is Module#name of a class no constant names: nil, unless its text is a name (set_temporary_name's, a subclass's).
+func rbOwnName(s String) *String {
+	if strings.HasPrefix(string(s), "#<") {
+		return nil
+	}
+	return &s
+}
 
 // rbSplatElem is element i of a splat into positional parameters, or the zero value past its end (decision 184).
 func rbSplatElem[E comparable](a *Array[E], i int) E {
@@ -2077,7 +2140,7 @@ func (w rbFrozenWrite) err() *FrozenError {
 		}
 	}
 	err := NewFrozenError(Ref("can't modify frozen " + name + ": " + rbInspect(w.obj)))
-	err.receiver, err.has_receiver = w.obj, true // a call of __SetReceiver here would keep NameError's in every program
+	err.__receiver, err.__has_receiver = w.obj, true // a call of __SetReceiver here would keep NameError's in every program
 	return err
 }
 

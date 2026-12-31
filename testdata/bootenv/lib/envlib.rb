@@ -8,6 +8,21 @@ module EnvState
   DERIVED = "k-#{ENV.fetch("FAKE_KEY", "unset")}"
   const_set(:TOKEN, ENV.fetch("FAKE_KEY", "unset"))
   const_set(:SWITCH, ENV["FAKE_SWITCH"] == "on")
+  BLOCK = ENV.fetch("FAKE_KEY") { "none" }
+  BLOCK_KEY = ENV.fetch("FAKE_KEY") { |name| "no #{name}" }
+  case ENV["FAKE_MODE"]
+  when "production" then LEVEL = 1
+  when nil then LEVEL = 0
+  else LEVEL = 2
+  end
+  case ENV["FAKE_COUNT"]
+  when "9"
+    LOW = "nine"
+    HIGH = ENV["FAKE_KEY"]
+  else
+    LOW = 1
+    ONLY_ELSE = true
+  end
   @ivar = ENV.fetch("FAKE_KEY", nil)
   def self.ivar = @ivar
 end

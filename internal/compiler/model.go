@@ -150,6 +150,7 @@ type Const struct {
 	guarded   bool         // may be read before its assignment runs (guardConsts)
 	inMethod  bool         // a class variable first assigned in a method: no init in main, reads check its set flag
 	inBody    bool         // reads a local of its class body: assigned in the body's grouped statements (decision 170)
+	inArm     bool         // assigned in the arms of a load-time if or case only the run decides, with inBody (decision 638)
 	inMain    bool         // a top-level constant reading a top-level local: assigned in place in its file's top level (decision 296)
 	initAt    *int         // a constant lifted out of another's value: the offset it initializes at (decision 244)
 	first     *Const       // a later `X = v` of the constant again: assigns first's variable, MRI's warning first (decision 363)
@@ -220,6 +221,8 @@ type Method struct {
 	Ret          Type
 	Iterator     bool   // block returns void → iter.Seq
 	seqAdapter   bool   // a closure overriding an iterator: GoName gains _blk, an iter.Seq adapter keeps the name
+	packsYield   bool   // an Enumerable's each that yields several values: its block takes them as one pair (packedYield)
+	inheritedVis bool   // made by linkVisibility: it answers the slot of the method it hides
 	staticPriv   int8   // staticPrivate's answer once class shapes are fixed (Class.shapeFixed): 0 unknown, 1 yes, 2 no
 	protoOpt     bool   // a to_s or inspect whose parameters are all optional (ast's `inspect(indent=0)`): GoName gains _opt, a no-argument adapter keeps the name the runtime asserts
 	shownAny     bool   // a user's to_s or inspect that may answer a mutable String held untyped: GoName gains _own, an adapter keeps the name the runtime asserts (looseShown)
@@ -597,9 +600,10 @@ type singletonDef struct {
 	booted  int // from a boot record, the when-th boot made: it has no place among the source's defs and aliases
 }
 
-// singletonMisc is an attr_* call or an alias inside `class << self`.
+// singletonMisc is an attr_* call, an alias or a visibility call inside `class << self`.
 type singletonMisc struct {
 	node    parser.Node
+	vis     *pendingVisibility // or a visibility call on a method not among the class's singletonDefs
 	private bool
 	scope   []*Class
 	file    *File

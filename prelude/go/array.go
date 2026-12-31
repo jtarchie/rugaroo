@@ -5,7 +5,9 @@ package prelude
 
 import (
 	"fmt"
+	"math/big"
 	"slices"
+	"strconv"
 )
 
 // rbFrom converts v, an Array of any instantiation, into this one: a
@@ -76,11 +78,49 @@ func rbSplatVal[E comparable](a *Array[E], i int) *E {
 	return &x
 }
 
-// rbCombinations is every k-combination of all, in MRI's order.
-func rbCombinations[E comparable](all []E, k int) *Array[*Array[E]] {
-	out := &Array[*Array[E]]{}
-	rbEachCombination(all, k, func(c *Array[E]) bool { out.s = append(out.s, c); return true })
-	return out
+// rbArrayEnum is a's Enumerator for one of its combination methods, k the argument inspect shows.
+func rbArrayEnum[E comparable](a *Array[E], name string, k *Integer, size func() *Integer, seq func(func(*Array[E]) bool)) *Enumerator[*Array[E]] {
+	if k != nil {
+		name += "(" + strconv.Itoa(int(*k)) + ")"
+	}
+	return rbEnumOf(seq, any(a), name, size, nil)
+}
+
+// rbCountOf is n as the size of an Enumerator.
+func rbCountOf(n *big.Int) *Integer {
+	if !n.IsInt64() {
+		panic(NewRangeError(Ref(String("the size of the Enumerator (" + n.String() + ") does not fit an Integer"))))
+	}
+	return Ref(Integer(n.Int64()))
+}
+
+// rbChoose is how many combinations of k elements n has, rbArrange how many permutations, and rbRepeatedSize either with repeats.
+func rbChoose(n, k int) *Integer {
+	if k < 0 || k > n {
+		return Ref(Integer(0))
+	}
+	return rbCountOf(new(big.Int).Binomial(int64(n), int64(k)))
+}
+
+func rbArrange(n, k int) *Integer {
+	if k < 0 || k > n {
+		return Ref(Integer(0))
+	}
+	return rbCountOf(new(big.Int).MulRange(int64(n-k+1), int64(n)))
+}
+
+func rbRepeatedSize(n, k int, combo bool) *Integer {
+	switch {
+	case k < 0 || n == 0 && k > 0:
+		return Ref(Integer(0))
+	case k == 0 || n == 1:
+		return Ref(Integer(1))
+	case combo:
+		return rbCountOf(new(big.Int).Binomial(int64(n+k-1), int64(n-1)))
+	case k > 63:
+		k = 64 // at least 2**64: past an Integer already
+	}
+	return rbCountOf(new(big.Int).Exp(big.NewInt(int64(n)), big.NewInt(int64(k)), nil))
 }
 
 // rbEachCombination yields each k-combination of all as a fresh Array, in MRI's order, until yield is false: the
@@ -114,13 +154,6 @@ func rbEachCombination[E comparable](all []E, k int, yield func(*Array[E]) bool)
 			idx[j] = idx[j-1] + 1
 		}
 	}
-}
-
-// rbPermutations is every k-permutation of all, in MRI's order.
-func rbPermutations[E comparable](all []E, k int) *Array[*Array[E]] {
-	out := &Array[*Array[E]]{}
-	rbEachPermutation(all, k, func(c *Array[E]) bool { out.s = append(out.s, c); return true })
-	return out
 }
 
 // rbEachPermutation yields each k-permutation of all as a fresh Array, in MRI's order, until yield is false.
@@ -265,28 +298,15 @@ func rbFlattenRows[U comparable](rows []*Array[U], depth int) *Array[U] {
 	return out
 }
 
-// rbRepeated is Array#repeated_combination (combo) or #repeated_permutation, eagerly in MRI's order.
-func rbRepeated[E comparable](all []E, k int, combo bool) *Array[*Array[E]] {
-	out := &Array[*Array[E]]{}
-	if k >= 0 && (len(all) > 0 || k == 0) && rbAllocTooBig(k, 8) { // MRI: ArgumentError from rb_ary_new's size check
-		panic(NewArgumentError(Ref(String("array size too big"))))
-	}
-	rbEachRepeated(all, k, combo, func(c *Array[E]) bool {
-		if rbAllocTooBig(len(out.s)+1, 24+k*8) { // eager, so the combinations built so far count
-			panic(NewNoMemoryError(Ref(String("failed to allocate memory"))))
-		}
-		out.s = append(out.s, c)
-		return true
-	})
-	return out
-}
-
 // rbEachRepeated yields each repeated k-combination (combo) or k-permutation of all as a fresh Array, in MRI's order,
 // until yield is false.
 func rbEachRepeated[E comparable](all []E, k int, combo bool, yield func(*Array[E]) bool) {
 	n := len(all)
 	if k < 0 || n == 0 && k > 0 {
 		return
+	}
+	if rbAllocTooBig(k, 8) { // MRI: ArgumentError from the size check of its index buffer
+		panic(NewArgumentError(Ref(String("array size too big"))))
 	}
 	idx := make([]int, k)
 	for {
@@ -541,4 +561,36 @@ func rbAnyArray[T comparable](a *Array[T]) *Array[any] {
 		out.s[i] = x
 	}
 	return out
+}
+
+// rbArrayKeep is keep_if and delete_if: the elements keep is true for, moved down in place as MRI does, so the block sees
+// them move and one that breaks, raises or throws leaves the rest, its own element first, behind those already kept.
+func rbArrayKeep[E comparable](a *Array[E], keep func(E) bool) {
+	i, n := 0, 0
+	defer func() {
+		if n < i && n < len(a.s) {
+			end := n + copy(a.s[n:], a.s[min(i, len(a.s)):])
+			clear(a.s[end:])
+			a.s = a.s[:end]
+		}
+	}()
+	for ; i < len(a.s); i++ {
+		x := a.s[i]
+		if !keep(x) {
+			continue
+		}
+		if n != i {
+			rbArrayStore(a, n, x)
+		}
+		n++
+	}
+}
+
+// rbArrayStore is a[i] = x for a slot that was there before a block ran, which may have taken it away.
+func rbArrayStore[E comparable](a *Array[E], i int, x E) {
+	for len(a.s) <= i {
+		var zero E
+		a.s = append(a.s, zero)
+	}
+	a.s[i] = x
 }

@@ -63,15 +63,24 @@ func rbFormat(format string, args []any) string {
 		if len(args) != 1 {
 			raise("one hash required")
 		}
-		h, ok := rbUnbox(args[0]).(Hash_Any)
+		h, ok := rbUnbox(args[0]).(interface {
+			_Lookup(k any) any
+			_ValueAt(k any) any
+		})
 		if !ok {
 			raise("one hash required")
 		}
 		key := Symbol(name[1 : len(name)-1])
-		v, ok := h._ToAny().rbGet(key)
-		if !ok {
+		v := h._Lookup(key)
+		switch v {
+		case nil:
+			return nil
+		case rbNoKey:
+			v = h._ValueAt(key) // the Hash's default, unless that is nil
+		}
+		if v == nil {
 			e := NewKeyError(Ref(String("key" + name + " not found")))
-			e.receiver, e.key, e.has_key, e.has_receiver = args[0], key, true, true
+			e.__receiver, e.__key, e.__has_key, e.__has_receiver = args[0], key, true, true
 			panic(e)
 		}
 		return rbUnbox(v)
@@ -98,7 +107,7 @@ func rbFormat(format string, args []any) string {
 		case Float:
 			w = rbFloatToI(float64(x))
 		default:
-			panic(NewTypeError(Ref(String("no implicit conversion of " + rbClassName(v) + " into Integer"))))
+			w = rbToInt(v)
 		}
 		return rbNum2Int(w)
 	}
@@ -249,6 +258,12 @@ func rbFormatSpec(flags string, width int, hasWidth bool, prec int, hasPrec bool
 
 // rbFormatOne formats v for one directive; spec is its flags, width and precision.
 func rbFormatOne(spec string, verb byte, v any) string {
+	if verb == 'f' {
+		switch r := v.(type) { // a case, not an assertion: the pruner drops it where the program has no Rational
+		case *Rational:
+			return rbFormatRat(spec, r)
+		}
+	}
 	if s, ok := rbFormatFast(spec, verb, v); ok {
 		return s
 	}
@@ -285,10 +300,12 @@ func rbFormatOne(spec string, verb byte, v any) string {
 				return fmt.Sprintf(spec+"s", "")
 			}
 			r, _ = utf8.DecodeRuneInString(string(x))
-		case nil:
-			panic(NewTypeError(Ref(String("no implicit conversion from nil to integer"))))
 		default:
-			panic(NewTypeError(Ref(String("no implicit conversion of " + rbClassName(v) + " into Integer"))))
+			if s, ok := rbCheckStr(v); ok && s != "" {
+				r, _ = utf8.DecodeRuneInString(string(s))
+			} else {
+				r = rune(rbToInt(v))
+			}
 		}
 		return fmt.Sprintf(spec+"c", r)
 	case 'd', 'i', 'u':
@@ -395,10 +412,8 @@ func rbFormatInt(v any) int {
 		return int(rbFloatToI(float64(n))) // truncates, as MRI; NaN and Inf are FloatDomainError, past 64 bits a RangeError (decision 35)
 	case String:
 		return int(rbStrictInt(n, 0)) // Kernel#Integer's rules: "1__2" is invalid
-	case nil:
-		panic(NewTypeError(Ref(String("can't convert nil into Integer"))))
 	}
-	panic(NewTypeError(Ref(String("can't convert " + rbClassName(v) + " into Integer"))))
+	return int(rbIntegerOf(v))
 }
 
 func rbFormatFloat(v any) float64 {
@@ -409,10 +424,8 @@ func rbFormatFloat(v any) float64 {
 		return float64(n)
 	case String:
 		return float64(rbStrictFloat(n)) // Kernel#Float's rules
-	case nil:
-		panic(NewTypeError(Ref(String("can't convert nil into Float"))))
 	}
-	panic(NewTypeError(Ref(String("can't convert " + rbClassName(v) + " into Float"))))
+	return float64(rbFloatOf(v))
 }
 
 // rbFormatHexFloat is %a/%A as C prints it: Go's hex float without the exponent's leading zero, then flags and width.

@@ -161,7 +161,7 @@ func staticPrivate(m *Method) bool {
 }
 
 func staticPrivate0(m *Method) bool {
-	if m.Owner.descendantDefines(m.Name, true) || !m.Owner.universal && (m.Owner.includerDefines(m.Name, map[*Class]bool{}) || m.Owner.includerInherits(m.Name, map[*Class]bool{})) {
+	if m.inheritedVis || m.Owner.descendantDefines(m.Name, true) || !m.Owner.universal && (m.Owner.includerDefines(m.Name, map[*Class]bool{}) || m.Owner.includerInherits(m.Name, map[*Class]bool{})) {
 		return false
 	}
 	if sup := m.Owner.Super; sup != nil { // an override of a dispatched private method: its slot

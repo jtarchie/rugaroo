@@ -185,6 +185,8 @@ rugaroo test test/                      # like `minitest test/`
 rugaroo test test/words_test.rb --seed 1 -v
 ```
 
+A suite may use gems, found through your `Gemfile`. After an edit only your own code is built again.
+
 ## Libraries and gems
 
 `require` works for most of the standard library, listed with its tier in

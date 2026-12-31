@@ -11,8 +11,21 @@ class Enumerator < Object
   #: [X] () { (Enumerator::Yielder[X]) -> untyped } -> Enumerator[X]
   def self.new = %x{ return rbEnumNew[X](nil, blk) }
 
-  #: [X] (Integer?) { (Enumerator::Yielder[X]) -> untyped } -> Enumerator[X]
-  def self.__new_1(size) = %x{ return rbEnumNew[X](rbOptToPtr(size), blk) }
+  # A size of nil, an Integer or Float::INFINITY, or a callable asked when size is.
+  #: [X] ((Integer | Float | ^() -> untyped)?) { (Enumerator::Yielder[X]) -> untyped } -> Enumerator[X]
+  def self.__new_1(size) = %x{
+    e := rbEnumNew[X](nil, blk)
+    e.size = rbEnumSizeArg(size)
+    return e
+  }
+
+  # Each value from the one before it, until the block raises StopIteration.
+  #: [X] (X, ?size: untyped) { (X) -> X } -> Enumerator[X]
+  def self.produce(initial, size: Float::INFINITY) = %x{ return rbProduce(func() X { return initial }, blk, size) }
+
+  # Without a first value the block makes it, given nil.
+  #: [X] (?size: untyped) { (untyped) -> X } -> Enumerator[X]
+  def self.__produce_0(size: Float::INFINITY) = %x{ return rbProduce(func() X { return blk(nil) }, func(x X) X { return blk(x) }, size) }
 
   # false is as falsy as nil in a generic U?, which `if v` only checks for nil.
   #: [T] (T) -> bool
@@ -71,6 +84,15 @@ class Enumerator < Object
       return rbOpt[Integer]{}
     }
     return rbOptFromPtr(self.size())
+  }
+
+  # size where the source says the iteration may never end (sizeOf).
+  #: () -> untyped
+  def __size_endless = %x{
+    if n := self.rbSize(); n != nil {
+      return *n
+    }
+    return Float(math.Inf(1))
   }
 
   #: (?Integer) { (E, Integer) -> void } -> void
@@ -447,48 +469,10 @@ class Enumerator
 
     # Lazy, so a chunk goes out as the next one starts and an infinite source works.
     #: () { (E, E) -> bool } -> Lazy[Array[E]]
-    def chunk_while = %x{
-      return rbLazy(func(yield func(*Array[E]) bool) {
-        var cur *Array[E]
-        var prev E
-        for x := range self.seq {
-          if cur != nil && bool(blk(prev, x)) {
-            cur.s = append(cur.s, x)
-          } else {
-            if cur != nil && !yield(cur) {
-              return
-            }
-            cur = &Array[E]{s: []E{x}}
-          }
-          prev = x
-        }
-        if cur != nil {
-          yield(cur)
-        }
-      }, any(self), "chunk_while")
-    }
+    def chunk_while = %x{ return rbLazy(rbSliceSeq(self.seq, func(a, b E) bool { return !bool(blk(a, b)) }), any(self), "chunk_while") }
 
     #: () { (E, E) -> bool } -> Lazy[Array[E]]
-    def slice_when = %x{
-      return rbLazy(func(yield func(*Array[E]) bool) {
-        var cur *Array[E]
-        var prev E
-        for x := range self.seq {
-          if cur != nil && !bool(blk(prev, x)) {
-            cur.s = append(cur.s, x)
-          } else {
-            if cur != nil && !yield(cur) {
-              return
-            }
-            cur = &Array[E]{s: []E{x}}
-          }
-          prev = x
-        }
-        if cur != nil {
-          yield(cur)
-        }
-      }, any(self), "slice_when")
-    }
+    def slice_when = %x{ return rbLazy(rbSliceSeq(self.seq, func(a, b E) bool { return bool(blk(a, b)) }), any(self), "slice_when") }
 
     #: (Integer) -> Lazy[E]
     def take(n) = %x{
@@ -696,6 +680,14 @@ class Enumerator
     def size = %x{
       if self.endless {
         panic(NewRangeError(Ref(String("cannot get the size of an endless arithmetic sequence (rugaroo has no Infinity Integer)"))))
+      }
+      return *self.rbSize()
+    }
+
+    #: () -> untyped
+    def __size_endless = %x{
+      if self.endless {
+        return Float(math.Inf(1))
       }
       return *self.rbSize()
     }

@@ -155,30 +155,36 @@ type Compiler struct {
 	quietTypes            bool                // goType without noting what the program needs: the check must not change the output
 	convs                 map[string]bool     // conversion sites emitted during a refineIvars dry run
 	Warnings              []string
-	methodRequiresRuntime bool                              // traced mode (-main): a require in a method resolves at run time, not at compile time (decisions 197, 288)
-	prepends              []pendingPrepend                  // prepends in load order, applied at link (decision 199)
-	badClasses            map[*Class]compileError           // gem classes that cannot compile, an error where reachable code names them
-	goFuncs               map[string]goFunc                 // each gem method's Go func name -> its key and name (decision 303)
-	kept                  []string                          // RUGAROO_KEEP_GOING: collect errors recorded instead of stopping
-	anonDepth             int                               // collecting an anonymous class body, whose errors scanAnon defers
-	constChain            []string                          // constants whose types are being inferred, for a cycle's message
-	classIDs              map[*Class]int                    // index in classList: the class's ID in the generated tables
-	specClasses           int                               // describes declared, for their classes' Go names
-	anonClasses           map[*parser.CallNode]*Class       // each literal's class
-	inheritedAliases      []pendingAlias                    // aliases of an ancestor's method, copied once supers resolve
-	runSites              map[*parser.CallNode]*runSite     // Class.new calls whose superclass is known when they run (decision 616)
-	unnamedAnon           map[*parser.CallNode]bool         // Class.new literals no constant names: they run inherited where evaluated
-	anonRun               *[]parser.Node                    // collecting a Class.new block inside a method: its statements that run per evaluation (decision 259)
-	ivarReadFirst         map[ivarKey]bool                  // owner#@x read before any assignment typed it, in discovery: declared T?
-	initWrites            map[*Class]*initWrites            // what each class's construction settles before other methods run (decision 394)
-	interpOnly            map[pendingKey]bool               // a gem parameter its body only interpolates: any value does (decision 330)
-	gemByName             map[string][]*Method              // gem methods by name, for a dynamic call's uses (decision 331)
-	gemParams             map[pendingKey]bool               // a gem method's parameters: every caller's disagreeing uses widen them (decision 331)
-	ivarBitsMarked        bool                              // markIvarBits ran: an unmarked defined?(@x) is a bug, not discovery
-	privateConsts         map[string]bool                   // private_constant's full names: no `M::X` path reaches them
-	anonErrors            map[*parser.CallNode]compileError // a literal whose body did not collect: raised where it is generated
-	specUses              []specUse                         // Minitest::Spec DSL calls, checked after link
-	fiddleTwins           map[*parser.DefNode]fiddleTwin    // an extern's typed twin, by the extern's def (decision 442)
+	methodRequiresRuntime bool                                    // traced mode (-main): a require in a method resolves at run time, not at compile time (decisions 197, 288)
+	prepends              []pendingPrepend                        // prepends in load order, applied at link (decision 199)
+	badClasses            map[*Class]compileError                 // gem classes that cannot compile, an error where reachable code names them
+	goFuncs               map[string]goFunc                       // each gem method's Go func name -> its key and name (decision 303)
+	kept                  []string                                // RUGAROO_KEEP_GOING: collect errors recorded instead of stopping
+	anonDepth             int                                     // collecting an anonymous class body, whose errors scanAnon defers
+	constChain            []string                                // constants whose types are being inferred, for a cycle's message
+	classIDs              map[*Class]int                          // index in classList: the class's ID in the generated tables
+	specClasses           int                                     // describes declared, for their classes' Go names
+	anonClasses           map[*parser.CallNode]*Class             // each literal's class
+	packed                map[*parser.YieldNode]*parser.YieldNode // packedYield's
+	packsYields           bool                                    // some each packs its yields (enumpack.go)
+	spreadBlocks          map[parser.Node]parser.Node             // spreadBlock's
+	blockAskers           map[*parser.DefNode]bool                // asksOwnBlock's
+	yieldedValues         map[parser.Node]bool                    // yielderArgs' Arrays
+	pendingVis            []pendingVisibility                     // `private :x` of a method not defined above it
+	inheritedAliases      []pendingAlias                          // aliases of an ancestor's method, copied once supers resolve
+	runSites              map[*parser.CallNode]*runSite           // Class.new calls whose superclass is known when they run (decision 616)
+	unnamedAnon           map[*parser.CallNode]bool               // Class.new literals no constant names: they run inherited where evaluated
+	anonRun               *[]parser.Node                          // collecting a Class.new block inside a method: its statements that run per evaluation (decision 259)
+	ivarReadFirst         map[ivarKey]bool                        // owner#@x read before any assignment typed it, in discovery: declared T?
+	initWrites            map[*Class]*initWrites                  // what each class's construction settles before other methods run (decision 394)
+	interpOnly            map[pendingKey]bool                     // a gem parameter its body only interpolates: any value does (decision 330)
+	gemByName             map[string][]*Method                    // gem methods by name, for a dynamic call's uses (decision 331)
+	gemParams             map[pendingKey]bool                     // a gem method's parameters: every caller's disagreeing uses widen them (decision 331)
+	ivarBitsMarked        bool                                    // markIvarBits ran: an unmarked defined?(@x) is a bug, not discovery
+	privateConsts         map[string]bool                         // private_constant's full names: no `M::X` path reaches them
+	anonErrors            map[*parser.CallNode]compileError       // a literal whose body did not collect: raised where it is generated
+	specUses              []specUse                               // Minitest::Spec DSL calls, checked after link
+	fiddleTwins           map[*parser.DefNode]fiddleTwin          // an extern's typed twin, by the extern's def (decision 442)
 
 	// parameter types from use (decision 146)
 	infer     *inference
@@ -294,6 +300,7 @@ type memoState struct {
 	coerceOwned         lazyBool                           // ownCoerce
 	coerceUser          lazyBool                           // userDefinesCoerce
 	bareRaise           lazyBool                           // gemBareRaise
+	readsCause          lazyBool                           // tracksErrinfo
 }
 
 // branchKey is where an if/unless/case starts: its line and the column on it (boot.BranchInfo's Loc and Col).
@@ -312,6 +319,8 @@ type bootFacts struct {
 	dmDefined        map[*parser.CallNode]bool             // the define_method calls boot's methods became defs from
 	valueCalls       map[string]int                        // names of calls whose value is used, 2 with a block (callValueUsed)
 	slotReads        map[string]int                        // overrideRead's calls
+	inherited        map[*Class][]*Class                   // inheritors' answers
+	inheritedAt      int                                   // classList's length when inherited was filled
 	heldAsBase       map[*Class]bool                       // the core subclasses a value of became its core value (heldasbase.go)
 	baseCalls        []baseCall                            // calls on a core class a subclass overrides
 	nameReads        map[string]bool                       // nameRead's names

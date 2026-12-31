@@ -233,6 +233,7 @@ func (f *fctx) genCall(n *parser.CallNode, expected Type) expr {
 
 func (f *fctx) genCall0(n *parser.CallNode, expected Type) expr {
 	defer f.afterCall(n) // after the arguments, which still read narrowed ivars
+	n = f.indexNew(n)
 	if e, ok := f.strCall(&n); ok {
 		return e
 	}
@@ -318,6 +319,11 @@ func (f *fctx) genCall0(n *parser.CallNode, expected Type) expr {
 }
 
 func (f *fctx) genSafeNav(n *parser.CallNode) expr {
+	return f.genSafeNavWith(n, func(inner expr) expr { return f.genMethodCall(n, inner, n.Name, callArgs(n), n.Block) })
+}
+
+// genSafeNavWith is genSafeNav, call making the call on the rest of the receiver.
+func (f *fctx) genSafeNavWith(n *parser.CallNode, call func(expr) expr) expr {
 	recv := f.genExpr(n.Receiver, nil)
 	if isNil(recv.typ) || isClass(recv.typ, "NilClass") { // always nil: MRI runs neither the arguments nor the block
 		f.discard(f.valueOf(recv))
@@ -329,7 +335,7 @@ func (f *fctx) genSafeNav(n *parser.CallNode) expr {
 		}
 		return expr{x: leaf("nil"), typ: TNil{}, lit: true}
 	}
-	return f.safeOn(n, recv, func(inner expr) expr { return f.genMethodCall(n, inner, n.Name, callArgs(n), n.Block) })
+	return f.safeOn(n, recv, call)
 }
 
 // safeOn is `recv&.` then what on answers for the rest of recv, nil when recv is nil.
@@ -440,6 +446,8 @@ var storeNames = map[string]bool{"<<": true, "push": true, "append": true, "unsh
 
 // genMethodCall dispatches a call on an already-generated receiver.
 func (f *fctx) genMethodCall(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
+	block = f.c.spreadBlock(f.yieldRecv(recv.typ), name, args, block)
+	name = f.c.calledName(f.f, recv.typ, n, name)
 	if e, ok := f.pValue(n, recv, name, args, block); ok {
 		return e
 	}
@@ -576,6 +584,29 @@ func (f *fctx) getobjCall(n parser.Node, recv expr) expr {
 	return x
 }
 
+// valueNewArgs is `klass.new(a: 1)` on a held Struct/Data class: keywords by member, as genNew's, or the twin that maps
+// a splat at run time (decision 549).
+func (f *fctx) valueNewArgs(n parser.Node, recv expr, args []parser.Node) (string, []parser.Node) {
+	meta := f.metaOfType(recv.typ)
+	if meta == nil || len(meta.metaOf.Subclasses) > 0 {
+		return "new", args
+	}
+	if vr := meta.metaOf.valueRoot(); vr != nil && generatedInit(meta.metaOf) {
+		if kwHasSplat(args) && !f.inValueGen() {
+			return "__kw_new", args
+		}
+		return "new", f.keywordMembers(n, vr, args)
+	}
+	kw, splat, ok := dataKeywords(meta.metaOf, args)
+	switch {
+	case splat:
+		return "__pos_new", args
+	case ok:
+		return "new", kw
+	}
+	return "new", args
+}
+
 func (f *fctx) genMethodCall1(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
 	if _, ok := recv.typ.(TVoid); ok { // a void call's value is nil, as in Ruby: run it, then call on nil (decision 119)
 		recv = f.voidAsNil(recv)
@@ -595,13 +626,8 @@ func (f *fctx) genMethodCall1(n parser.Node, recv expr, name string, args []pars
 	if f.readsCoreVoid(n, recv, name, block) { // whichever override runs answers its own value
 		return f.genDynCall(n, recv, name, args)
 	}
-	if meta := f.metaOfType(recv.typ); name == "new" && meta != nil && len(meta.metaOf.Subclasses) == 0 {
-		if vr := meta.metaOf.valueRoot(); vr != nil && generatedInit(meta.metaOf) { // `klass.new(a: 1)` on a held Struct/Data class: keywords by member, as genNew's
-			if kwHasSplat(args) && !f.inValueGen() { // mapped at run time (decision 549)
-				return f.genMethodCall(n, recv, "__kw_new", args, block)
-			}
-			args = f.keywordMembers(n, vr, args)
-		}
+	if name == "new" {
+		name, args = f.valueNewArgs(n, recv, args)
 	}
 	if e, ok := f.classObjCall(n, recv, name, args, block); ok {
 		return e
@@ -864,6 +890,7 @@ func (f *fctx) partlyLoaded(c *Class, block parser.Node) bool {
 
 // classCall dispatches on a class-typed receiver.
 func (f *fctx) classCall(n parser.Node, t TClass, recv expr, name string, args []parser.Node, block parser.Node) expr {
+	args = f.yielderArgs(n, t, name, args)
 	f.noteYielderFeed(recv, name, args)
 	if t.C.RubyName == "String" || t.C.RubyName == "Symbol" {
 		if list := affixList(name, args); list != nil && block == nil {
@@ -1045,20 +1072,35 @@ func (f *fctx) genCallValue(n *parser.CallNode, expected Type) expr {
 	if r := f.loopRescue(n); r != nil {
 		return f.lift(r, expected, func(t tail) { f.genStmt(r, t) })
 	}
+	if f.valuedLoop(n) {
+		return f.lift(n, expected, func(t tail) { f.genStmt(n, t) })
+	}
 	if expected != nil && !isAny(expected) { // `puts xs.sum { }`: an untyped slot says nothing about the call's type parameters (decision 348)
 		saved, savedNode := f.retHint, f.retHintNode
 		f.retHint, f.retHintNode = expected, n
 		defer func() { f.retHint, f.retHintNode = saved, savedNode }()
 	}
 	args := callArgs(n)
-	if !n.IsATTRIBUTE_WRITE() || len(args) == 0 || n.IsSAFE_NAVIGATION() {
+	if !n.IsATTRIBUTE_WRITE() || len(args) == 0 {
 		return f.genCall(n, expected)
 	}
+	if n.IsSAFE_NAVIGATION() { // the value again, or nil when the receiver is
+		return f.genSafeNavWith(n, func(inner expr) expr {
+			return f.assignedValue(n, args, func(args []parser.Node) expr { return f.genMethodCall(n, inner, n.Name, args, nil) })
+		})
+	}
+	return f.assignedValue(n, args, func(args []parser.Node) expr {
+		c, a := *n, *n.Arguments
+		a.Arguments = args
+		c.Arguments = &a
+		return f.genCall(&c, expected)
+	})
+}
+
+// assignedValue is the value of the attribute write that write renders over args: its last argument's.
+func (f *fctx) assignedValue(n parser.Node, args []parser.Node, write func([]parser.Node) expr) expr {
 	var val expr
-	c, a := *n, *n.Arguments
-	a.Arguments = append(append([]parser.Node{}, args[:len(args)-1]...), &assignedArg{Node: args[len(args)-1], out: &val})
-	c.Arguments = &a
-	e := f.genCall(&c, expected)
+	e := write(append(append([]parser.Node{}, args[:len(args)-1]...), &assignedArg{Node: args[len(args)-1], out: &val}))
 	if val.typ == nil {
 		return e // the setter never generated the value as an expression
 	}

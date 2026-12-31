@@ -3467,6 +3467,110 @@ module ControlTests
       refute_nil kept_cause
     end
 
+    def errinfo_text = $!.inspect
+
+    def cause_wrap = raise(TypeError, "wrapped")
+
+    #: (Integer) -> void
+    def cause_deep(n) = n.zero? ? cause_wrap : cause_deep(n - 1)
+
+    #: () -> String
+    def cause_caught
+      cause_wrap
+      "none"
+    rescue TypeError => e
+      e.cause.inspect
+    end
+
+    #: () { () -> void } -> Array[String]
+    def causes
+      yield
+      ["no error"]
+    rescue StandardError => e
+      out = [e.message]
+      c = e.cause
+      while c
+        out << c.message
+        c = c.cause
+      end
+      out
+    end
+
+    # The cause is what is being handled where the raise runs, not where it is written (decision 103).
+    def test_cause_of_a_called_method
+      assert_equal %w[wrapped a], causes { begin; raise "a"; rescue; cause_wrap; end }
+      assert_equal %w[wrapped a], causes { begin; raise "a"; rescue; cause_deep(3); end }
+      assert_equal %w[wrapped a], causes { begin; raise "a"; rescue; [1].each { |_| cause_wrap }; end }
+      assert_equal %w[wrapped a], causes { raise "a" rescue cause_wrap }
+      assert_equal ["divided by 0", "a"], causes { begin; raise "a"; rescue; 1 / "".size; end }
+      assert_equal ['invalid value for Integer(): "z"', "a"], causes { begin; raise "a"; rescue; Integer("z"); end }
+      assert_equal %w[wrapped b a], causes { begin; raise "a"; rescue; begin; raise "b"; rescue; cause_wrap; end; end }
+      assert_equal %w[wrapped a], causes { begin; raise "a"; rescue; begin; raise "b"; rescue; 1; end; cause_wrap; end }
+      assert_equal %w[wrapped], causes { begin; raise "a"; rescue; 1; end; cause_wrap }
+      inner = begin
+        raise "a"
+      rescue RuntimeError
+        cause_caught
+      end
+      assert_equal "#<RuntimeError: a>", inner
+      assert_equal "nil", cause_caught
+    end
+
+    def test_cause_in_ensure
+      assert_equal %w[b a], causes { begin; raise "a"; ensure; raise "b"; end }
+      assert_equal %w[wrapped a], causes { begin; raise "a"; ensure; cause_wrap; end }
+      assert_equal %w[b], causes { begin; 1; ensure; raise "b"; end }
+      assert_equal %w[b], causes { begin; raise "a"; rescue; 1; ensure; raise "b"; end }
+    end
+
+    def test_cause_keyword
+      other = ArgumentError.new("o")
+      assert_equal %w[x o], causes { raise TypeError, "x", cause: other }
+      assert_equal %w[x o], causes { begin; raise "a"; rescue; raise TypeError.new("x"), cause: other; end }
+      assert_equal %w[TypeError o], causes { raise TypeError, cause: other }
+      assert_equal %w[x], causes { begin; raise "a"; rescue; raise TypeError, "x", cause: nil; end }
+      assert_equal %w[x], causes { begin; raise "a"; rescue; raise "x", cause: nil; end }
+      assert_equal %w[x a], causes { begin; raise "a"; rescue => e; raise TypeError, "x", cause: e; end }
+      assert_equal ["exception object expected"], causes { raise TypeError, "x", cause: "o" }
+      saved = TypeError.new("saved")
+      assert_equal %w[saved], causes { begin; raise "a"; rescue; raise saved, cause: nil; end }
+      assert_equal %w[saved b], causes { begin; raise "b"; rescue; raise saved; end }
+      assert_equal %w[saved b], causes { begin; raise "c"; rescue; raise saved; end }
+      a = RuntimeError.new("a")
+      assert_equal %w[a], causes { begin; begin; raise a; rescue; raise "b"; end; rescue; raise a; end }
+    end
+
+    def test_error_info_of_a_called_method
+      assert_equal "nil", errinfo_text
+      seen = [] #: Array[String]
+      begin
+        raise "a"
+      rescue RuntimeError
+        seen << errinfo_text
+        begin
+          raise "b"
+        rescue RuntimeError
+          seen << errinfo_text
+        end
+        seen << errinfo_text
+      end
+      seen << errinfo_text
+      begin
+        begin
+          raise "c"
+        ensure
+          seen << errinfo_text << $!.inspect
+        end
+      rescue RuntimeError
+        seen << "end"
+      end
+      [1].each { |_| begin; raise "d"; rescue; next; end }
+      seen << errinfo_text
+      catch(:out) { begin; raise "e"; rescue; throw :out; end }
+      seen << errinfo_text
+      assert_equal ["#<RuntimeError: a>", "#<RuntimeError: b>", "#<RuntimeError: a>", "nil", "#<RuntimeError: c>", "#<RuntimeError: c>", "end", "nil", "nil"], seen
+    end
+
     def test_raise_forms_and_messages
       out = [] #: Array[String]
       rows = [] #: Array[String]
@@ -6143,6 +6247,79 @@ module ControlTests
       assert_equal "No such file or directory @ rb_sysopen - /nonexistent/control_zz", msg
     end
 
+    # decision 370: `raise Errno::X, msg` puts the system's text first, as `Errno::X.new(msg)` does
+    def test_raise_errno_message
+      opt = [1].empty? ? nil : "opt"
+      got = [
+        -> { raise Errno::ENOENT, "config.yml" }, -> { raise Errno::EPIPE }, -> { raise Errno::EACCES, "x", ["a:1"] },
+        -> { raise Errno::ENOENT, nil }, -> { fail Errno::EEXIST, opt }, -> { raise Errno::ENOENT.new("a"), "b" },
+        -> { raise Errno::EINVAL, "c", cause: nil }, -> { raise Errno::ENOENT.new("a", "loc") }
+      ].map do |f|
+        f.call.to_s
+      rescue SystemCallError => e
+        e.message
+      end
+      assert_equal ["No such file or directory - config.yml", "Broken pipe", "Permission denied - x", "No such file or directory",
+                    "File exists - opt", "b", "Invalid argument - c", "No such file or directory @ loc - a"], got
+      errs = [Errno::EPIPE, Errno::EINVAL].map { |k| k.new("held") }
+      assert_equal ["Broken pipe - held", "Invalid argument - held"], errs.map(&:message)
+      again = begin
+        raise Errno::EPIPE, "first"
+      rescue SystemCallError => e
+        begin
+          raise e.class, "second"
+        rescue SystemCallError => e2
+          e2.message
+        end
+      end
+      assert_equal "Broken pipe - second", again
+    end
+
+    class Gone < Errno::ENOENT; end
+
+    class GoneFile < Errno::ENOENT
+      def initialize(name, size)
+        @size = size
+        super("file #{name}")
+      end
+      attr_reader :size
+    end
+
+    class GoneDefault < Errno::ENOENT
+      def initialize(msg = "nothing") = super
+    end
+
+    def test_errno_subclasses
+      g = GoneFile.new("a", 3)
+      assert_equal ["No such file or directory - file a", 2, 3], [g.message, g.errno, g.size]
+      got = [-> { raise Gone, "x" }, -> { raise Gone }, -> { raise GoneDefault }, -> { raise GoneDefault, "z" }].map do |f|
+        f.call.to_s
+      rescue Errno::ENOENT => e
+        "#{e.message} #{e.errno}"
+      end
+      assert_equal ["No such file or directory - x 2", "No such file or directory 2", "No such file or directory - nothing 2",
+                    "No such file or directory - z 2"], got
+    end
+
+    def test_system_call_error_new
+      num = [:a, 2].last
+      errs = [SystemCallError.new("x"), SystemCallError.new(nil), SystemCallError.new("x", 2), SystemCallError.new(nil, 13),
+              SystemCallError.new(2), SystemCallError.new("x", 2, "loc"), SystemCallError.new(nil, nil), SystemCallError.new(num)]
+      assert_equal ["unknown error - x", "unknown error", "No such file or directory - x", "Permission denied", "No such file or directory",
+                    "No such file or directory @ loc - x", "unknown error", "No such file or directory"], errs.map(&:message)
+      assert_equal [nil, nil, 2, 13, 2, 2, nil, 2], errs.map(&:errno)
+      assert_equal [SystemCallError, SystemCallError, Errno::ENOENT, Errno::EACCES, Errno::ENOENT, Errno::ENOENT, SystemCallError, Errno::ENOENT],
+                   errs.map(&:class)
+      odd = SystemCallError.new("x", 99_999)
+      assert_equal [SystemCallError, 99_999, true], [odd.class, odd.errno, odd.message.start_with?("Unknown error")]
+      msg = begin
+        raise SystemCallError, "boom"
+      rescue SystemCallError => e
+        e.message
+      end
+      assert_equal "unknown error - boom", msg
+    end
+
     def test_signal_frozen_no_method
       s = SignalException.new(2, "name")
       assert_equal [2, "name"], [s.signo, s.message]
@@ -6827,7 +7004,43 @@ module ControlTests
     end
   end
 
+  class IteratorReturns
+    def initialize(xs) = @xs = xs
+
+    def expand
+      r = @xs.map { |x| yield x }
+      r.size
+    end
+
+    def each_until(stop, log)
+      expand do |x|
+        return if x == stop
+        next if x == 2
+
+        yield x
+      end
+      log << :end
+    ensure
+      log << :ensure
+    end
+  end
+
   class ControlBlockReturnTest < Minitest::Test
+    # an iterator's closure block returns from the iteration (decision 637)
+    def test_return_from_an_iterators_block
+      log = [] #: Array[Symbol]
+      seen = [] #: Array[Integer]
+      IteratorReturns.new([1, 2, 3, 4]).each_until(4, log) { |x| seen << x }
+      IteratorReturns.new([1, 2, 3, 4]).each_until(9, log) { |x| seen << x }
+      IteratorReturns.new([1, 2, 3, 4]).each_until(4, log) { |x| break if x == 3 }
+      IteratorReturns.new([5, 6]).each_until(6, log) do |x|
+        IteratorReturns.new([x, 7]).each_until(7, log) { |y| seen << y }
+      end
+      assert_equal [1, 3, 1, 3, 4, 5], seen
+      assert_equal %i[ensure end ensure ensure ensure ensure], log
+      assert_raises(ArgumentError) { IteratorReturns.new([1]).each_until(4, log) { raise ArgumentError, "x" } }
+    end
+
     def test_return_after_its_method_returned_raises_local_jump_error
       k = BlockKeeper.new
       assert_nil k.arm
@@ -7051,6 +7264,35 @@ module ControlTests
       assert_equal "missing keyword: :n", e.message
       e = assert_raises(ArgumentError) { CONTROL_KW_HASH.fetch(:b).call(1, k: 2, q: 3) }
       assert_equal "unknown keyword: :q", e.message
+    end
+  end
+
+  # two clauses bind the same name and only one reads it
+  class RescueUnusedTest < Minitest::Test
+    def test_second_unused
+      out = []
+      begin
+        raise "a"
+      rescue ArgumentError => e
+        out << "argument"
+      rescue => e
+        out << e.message
+      end
+      begin
+        raise "b"
+      rescue => e
+        out << "failed"
+      end
+      begin
+        raise "c"
+      rescue => e
+        [1].each { |e| out << e.to_s }
+      end
+      begin
+        raise "d"
+      rescue => e
+      end
+      assert_equal %w[a failed 1], out
     end
   end
 
@@ -7632,6 +7874,307 @@ module ControlTests
       assert_equal [5, 2, "s"], [called(->(x) { x + 1 }), called(2), called("s")]
       assert_equal [true, true, false], [matches?(->(x) { x > 1 }), matches?(1..3), matches?(5)]
       assert_equal [1, 1], [keyed(pat: ->(x) { x }), keyed(pat: 3)]
+    end
+  end
+
+  # `(x&.v = 3)` is 3 whatever the setter returns, and nil when x is.
+  class SafeAssignTest < Minitest::Test
+    class Box
+      attr_reader :v #: Integer
+
+      #: () -> void
+      def initialize = @v = 0
+
+      #: (Integer) -> Symbol
+      def v=(x)
+        @v = x
+        :other
+      end
+    end
+
+    #: (bool) -> Box?
+    def box(some) = some ? Box.new : nil
+
+    #: (Box?, Integer) -> Integer?
+    def set(b, n) = b&.v = n
+
+    def test_value
+      b = box(true)
+      assert_equal 3, (b&.v = 3)
+      assert_equal 3, b&.v
+      assert_nil((box(false)&.v = 3))
+      r = b&.v = 4
+      assert_equal 4, r
+      assert_equal [5, nil], [set(b, 5), set(nil, 5)]
+      assert_equal "6", "#{b&.v = 6}"
+      c = Box.new
+      assert_equal 7, (c&.v = 7)
+    end
+
+    def test_value_runs_once
+      seen = [] #: Array[Integer]
+      n = lambda do |x|
+        seen << x
+        x
+      end #: ^(Integer) -> Integer
+      b = box(true)
+      assert_equal 1, (b&.v = n.call(1))
+      assert_nil((box(false)&.v = n.call(2)))
+      assert_equal [1], seen
+    end
+
+    def test_untyped
+      out = [Box.new, nil].map do |o| #: Array[untyped]
+        x = o #: untyped
+        (x&.v = 8)
+      end
+      assert_equal [8, nil], out
+    end
+  end
+
+  # A trailing block parameter after an optional one takes the value next to it, and what is past the names is dropped.
+  class BlockOptionalPostTest < Minitest::Test
+    def test_too_many_values
+      x = [[1], [1, 2], [1, 2, 3], [1, 2, 3, 4], [1, 2, 3, 4, 5]]
+      assert_equal [[1, 0, nil], [1, 0, 2], [1, 2, 3], [1, 2, 3], [1, 2, 3]], x.map { |a, b = 0, c| [a, b, c] }
+      assert_equal [[0, 1], [1, 2], [1, 2], [1, 2], [1, 2]], x.map { |b = 0, c| [b, c] }
+      assert_equal [[0, 1, nil], [0, 1, 2], [1, 2, 3], [1, 2, 3], [1, 2, 3]], x.map { |b = 0, c, d| [b, c, d] }
+      assert_equal [[1, 0, 9, nil], [1, 0, 9, 2], [1, 2, 9, 3], [1, 2, 3, 4], [1, 2, 3, 4]], x.map { |a, b = 0, c = 9, d| [a, b, c, d] }
+    end
+
+    def test_splat_takes_the_rest
+      x = [[1], [1, 2], [1, 2, 3], [1, 2, 3, 4, 5]]
+      assert_equal [[1, 0, nil], [1, 0, 2], [1, 2, 3], [1, 2, 5]], x.map { |a, b = 0, *, c| [a, b, c] }
+    end
+  end
+end
+
+# An ensure that only puts values back is left alone by $!'s tracking; one that calls a method is not (decision 103).
+module ControlTests
+  class QuietEnsureTest < Minitest::Test
+    class Box
+      attr_reader :env
+
+      #: () -> void
+      def initialize = @env = { "a" => 1 } #: Hash[String, Integer]
+
+      def with(n)
+        old = env["a"]
+        env["a"] = n
+        yield
+      ensure
+        env["a"] = old || 0
+      end
+
+      def noisy(log)
+        yield
+      ensure
+        note(log)
+      end
+
+      def note(log) = log << $!.class.to_s
+    end
+
+    def test_values_put_back
+      b = Box.new
+      e = assert_raises(RuntimeError) { b.with(5) { raise "x" } }
+      assert_equal ["x", nil, 1], [e.message, e.cause, b.env["a"]]
+      seen = catch(:done) { b.with(7) { throw :done, b.env["a"] } }
+      assert_equal [7, 1], [seen, b.env["a"]]
+    end
+
+    def test_a_call_sees_the_exception
+      b = Box.new
+      log = [] #: Array[String]
+      b.noisy(log) { 1 }
+      assert_raises(KeyError) { b.noisy(log) { raise KeyError, "k" } }
+      assert_equal %w[NilClass KeyError], log
+    end
+  end
+
+  # `loop { break v }` as a value (decision 638)
+  class LoopValueTest < Minitest::Test
+    #: (Integer) -> Integer
+    def first_over(n)
+      i = 0
+      loop do
+        i += 1
+        break i * 2 if i > n
+      end
+    end
+
+    #: (Integer) -> Integer?
+    def maybe(n)
+      i = 0
+      loop do
+        i += 1
+        break if i > 10
+        break i if i * i > n
+      end
+    end
+
+    def early(n)
+      loop do
+        return "ret" if n > 5
+        n += 1
+        break "brk" if n == 3
+      end
+    end
+
+    def test_a_methods_value
+      assert_equal [8, 5, nil], [first_over(3), maybe(20), maybe(1000)]
+      assert_equal ["brk", "ret"], [early(1), early(9)]
+    end
+
+    def test_an_expression
+      i = 0
+      v = loop { break [1, 2] }
+      assert_equal 2, v.size
+      assert_equal [1, "a"], loop { break 1, "a" }
+      assert_equal [5, 7], [1, 2].map { |x| loop { i += x; break i if i > 4 } }
+      assert_equal "v: 3", "v: #{loop { break 3 }}"
+      assert_nil loop { break }
+      assert_equal 9, Kernel.loop { break 9 }
+    end
+
+    def test_nested
+      log = [] #: Array[String]
+      q = loop do
+        [1, 2, 3].each { |x| break if x == 2 }
+        break "out"
+      ensure
+        log << "ens"
+      end
+      assert_equal ["out", ["ens"]], [q, log]
+      e = [1, 2].each
+      got = [] #: Array[Integer]
+      assert_equal [[1, 2], [1, 2]], [loop { got << e.next }, got]
+      assert_equal 2, loop { break e.size; e.next }
+    end
+  end
+
+  # `raise k, msg` with the class in a local or a parameter, and SomeError.exception (decision 638)
+  class HeldExceptionClassTest < Minitest::Test
+    class Mine < StandardError
+      def initialize(a, b = 2) = super("mine #{a} #{b}")
+    end
+
+    class Own < StandardError
+      def self.exception(m) = new("own #{m}")
+    end
+
+    #: (untyped, untyped) -> untyped
+    def raised(k, m)
+      raise k, m
+    rescue Exception => e
+      [e.class, e.message]
+    end
+
+    #: (Class) -> untyped
+    def alone(k)
+      raise k
+    rescue Exception => e
+      [e.class, e.message]
+    end
+
+    def test_with_a_message
+      assert_equal [[ArgumentError, "s"], [Mine, "mine 1 2"]], [raised(ArgumentError, "s"), raised(Mine, 1)]
+      assert_equal [Errno::ENOENT, "No such file or directory - f"], raised(Errno::ENOENT, "f")
+      assert_equal [ArgumentError, "new"], raised(ArgumentError.new("old"), "new")
+      assert_equal [[TypeError, "exception class/object expected"]] * 3, [raised(5, "x"), raised("s", "x"), raised(String, "x")]
+    end
+
+    def test_alone
+      assert_equal [[TypeError, "TypeError"], [IOError, "IOError"]], [alone(TypeError), alone(IOError)]
+      assert_equal [TypeError, "exception class/object expected"], alone(String)
+      assert_equal ArgumentError, alone(Mine).first
+    end
+
+    def test_a_local
+      k = KeyError
+      e = assert_raises(KeyError) { raise k, "loc" }
+      assert_equal "loc", e.message
+    end
+
+    def test_exception
+      assert_equal "No such file or directory - msg", Errno::ENOENT.exception("msg").message
+      assert_equal ["mine 1 3", "own x", "ArgumentError"], [Mine.exception(1, 3), Own.exception("x"), ArgumentError.exception].map(&:message)
+      e = IOError.exception("a")
+      assert_equal ["a", "b", true], [e.message, e.exception("b").message, e.exception.equal?(e)]
+    end
+  end
+end
+
+# An exception class's own @cause and @message are its own: MRI keeps the exception's elsewhere (decision 103).
+module ControlTests
+  class OwnExceptionIvarsTest < Minitest::Test
+    class Located < StandardError
+      attr_reader :cause, :node
+
+      def initialize(cause:, node:)
+        super()
+        @cause = cause
+        @node = node
+      end
+
+      def message = "at #{@node}: #{@cause.message}"
+    end
+
+    class Numbered < StandardError
+      #: (Integer) -> void
+      def initialize(n)
+        super("odd")
+        @cause = n
+        @message = :sym
+      end
+
+      def mine = [@cause, @message]
+    end
+
+    class NoSuper < StandardError
+      #: (String) -> void
+      def initialize(text)
+        @message = text
+      end
+    end
+
+    def test_a_cause_of_its_own
+      e = assert_raises(Located) do
+        raise KeyError, "inner"
+      rescue KeyError => k
+        raise Located.new(cause: k, node: 7)
+      end
+      assert_equal ["at 7: inner", KeyError, 7], [e.message, e.cause.class, e.node]
+    end
+
+    def test_ivars_of_other_types
+      e = assert_raises(Numbered) do
+        raise "first"
+      rescue RuntimeError
+        raise Numbered.new(3)
+      end
+      assert_equal [[3, :sym], "first", "odd"], [e.mine, e.cause&.message, e.message]
+    end
+
+    class Missing < KeyError
+      #: (Symbol) -> void
+      def initialize(name)
+        super("missing")
+        @key = name
+        @receiver = 5
+      end
+
+      def mine = [@key, @receiver]
+    end
+
+    def test_a_key_error_of_its_own
+      e = Missing.new(:a)
+      assert_equal [[:a, 5], "missing"], [e.mine, e.message]
+      assert_raises(ArgumentError) { e.key }
+    end
+
+    def test_message_without_super_is_the_class
+      assert_equal "ControlTests::OwnExceptionIvarsTest::NoSuper", NoSuper.new("text").message
     end
   end
 end

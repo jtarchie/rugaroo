@@ -5,32 +5,30 @@
 # The exception hierarchy.
 
 class Exception < Object
-  # @rbs @cause: Exception?
+  # @rbs @__cause: Exception?
   # @rbs @__pcs: untyped
   # @rbs @__bt: Array[String]?
   # @rbs @__seen: bool
 
   #: (?String?) -> void
   def initialize(message = nil)
-    @message = message
+    @__message = message
   end
 
-  # The exception being handled when this one was raised: `raise` inside a
-  # rescue clause sets it (lexically; a raise in a method the clause calls
-  # does not, decision 103).
+  # The exception being handled when this one was raised (decision 103), or raise's `cause:`.
   #: () -> Exception?
-  def cause = @cause
+  def cause = %x{ return rbCauseOf(self) }
 
   #: (Exception) -> void
   def __set_cause(c)
-    @cause = c unless @cause
+    @__cause = c unless @__cause
   end
 
   # MRI order: message calls to_s, so overriding to_s changes message too.
 
   #: () -> String
   def to_s
-    m = @message
+    m = @__message
     return m if m
 
     __class_name
@@ -64,7 +62,7 @@ class Exception < Object
 
   #: (String) -> void
   def __set_message(msg)
-    @message = msg
+    @__message = msg
   end
 
   # MRI's rb_decorate_message: the class name after the first line (a lone trailing newline dropped), bold and underlined with highlight.
@@ -165,18 +163,19 @@ class EOFError < IOError; end
 class SystemCallError < StandardError
   # @rbs @__errno: Integer?
 
-  # `SystemCallError.new(msg, errno)`: that errno, MRI's text for it first (decision 370); `Errno::X.new(msg, location)`
-  # is genNew's (sysErrorArgs).
+  # `SystemCallError.new(msg, errno)` of a class held in a value: that errno, MRI's text for it first (decision 370).
+  # ponytail: a SystemCallError where one written out is the errno's class (genNew's sysErrorNew); picking it here would
+  # keep every Errno class in each program with a dynamic `new`.
   #: (String?, untyped) -> SystemCallError
   def self.__new_2(message, arg) = %x{
     e := NewSystemCallError(nil)
     if arg = rbUnbox(arg); arg == nil {
-      e.message = Ref("unknown error - " + rbDerefOrNil(message))
+      e.__message = Ref("unknown error - " + rbDerefOrNil(message))
       return e
     }
     n := rbIndexEnd(arg)
     e.__errno = rbSome(n)
-    e.message = Ref(String(rbStrerror(int(n)) + " - " + string(rbDerefOrNil(message))))
+    e.__message = Ref(String(rbStrerror(int(n)) + " - " + string(rbDerefOrNil(message))))
     return e
   }
 
@@ -331,8 +330,8 @@ end
 class RuntimeError < StandardError; end
 
 class FrozenError < RuntimeError
-  # @rbs @receiver: untyped
-  # @rbs @has_receiver: bool
+  # @rbs @__receiver: untyped
+  # @rbs @__has_receiver: bool
 
   # `FrozenError.new(msg, receiver: obj)` (decision 370).
   #: (String?, Hash[Symbol, untyped]) -> FrozenError
@@ -344,15 +343,15 @@ class FrozenError < RuntimeError
 
   #: (untyped) -> void
   def __set_receiver(r)
-    @receiver = r
-    @has_receiver = true
+    @__receiver = r
+    @__has_receiver = true
   end
 
   #: () -> untyped
   def receiver
-    raise ArgumentError, "no receiver is available" unless @has_receiver
+    raise ArgumentError, "no receiver is available" unless @__has_receiver
 
-    @receiver
+    @__receiver
   end
 end
 
@@ -362,9 +361,9 @@ class TypeError < StandardError; end
 
 # name and receiver are the call that failed, when rugaroo raised it (a dynamic call on an untyped value).
 class NameError < StandardError
-  # @rbs @name: untyped
-  # @rbs @receiver: untyped
-  # @rbs @has_receiver: bool
+  # @rbs @__name: untyped
+  # @rbs @__receiver: untyped
+  # @rbs @__has_receiver: bool
 
   # `NameError.new(msg, name)`: name as given (decision 365). A Hash is `NameError.new(msg, receiver: obj)`'s keyword.
   #: (String, untyped) -> NameError
@@ -393,35 +392,35 @@ class NameError < StandardError
 
   #: (untyped) -> void
   def __set_receiver(r)
-    @receiver = r
-    @has_receiver = true
+    @__receiver = r
+    @__has_receiver = true
   end
 
   #: (untyped) -> void
   def __set_name(name)
-    @name = name
+    @__name = name
   end
 
   #: () -> untyped
-  def name = @name
+  def name = @__name
 
   #: () -> untyped
   def receiver
-    raise ArgumentError, "no receiver is available" unless @has_receiver
+    raise ArgumentError, "no receiver is available" unless @__has_receiver
 
-    @receiver
+    @__receiver
   end
 
   #: (Symbol, untyped) -> void
   def __set_call(name, receiver)
-    @name = name
-    @receiver = receiver
-    @has_receiver = true
+    @__name = name
+    @__receiver = receiver
+    @__has_receiver = true
   end
 end
 
 class NoMethodError < NameError
-  # @rbs @args: untyped
+  # @rbs @__args: untyped
 
   # `NoMethodError.new(msg, name, args)` (decision 370). A Hash is `NoMethodError.new(msg, name, receiver: obj)`'s keyword.
   #: (String, untyped, untyped) -> NoMethodError
@@ -448,21 +447,21 @@ class NoMethodError < NameError
 
   #: (untyped) -> void
   def __set_args(a)
-    @args = a
+    @__args = a
   end
 
   #: () -> untyped
-  def args = @args
+  def args = @__args
 end
 
 class IndexError < StandardError; end
 
 # key and receiver are the Hash#fetch (or ENV.fetch) that failed, as MRI's.
 class KeyError < IndexError
-  # @rbs @key: untyped
-  # @rbs @receiver: untyped
-  # @rbs @has_key: bool
-  # @rbs @has_receiver: bool
+  # @rbs @__key: untyped
+  # @rbs @__receiver: untyped
+  # @rbs @__has_key: bool
+  # @rbs @__has_receiver: bool
 
   # `KeyError.new(msg, receiver: hash, key: k)`, either one alone too.
   #: (String, Hash[Symbol, untyped]) -> KeyError
@@ -475,16 +474,16 @@ class KeyError < IndexError
 
   #: () -> untyped
   def key
-    raise ArgumentError, "no key is available" unless @has_key
+    raise ArgumentError, "no key is available" unless @__has_key
 
-    @key
+    @__key
   end
 
   #: () -> untyped
   def receiver
-    raise ArgumentError, "no receiver is available" unless @has_receiver
+    raise ArgumentError, "no receiver is available" unless @__has_receiver
 
-    @receiver
+    @__receiver
   end
 
   #: (String, untyped, untyped) -> KeyError
@@ -502,27 +501,27 @@ class KeyError < IndexError
 
   #: (untyped) -> void
   def __set_receiver(r)
-    @receiver = r
-    @has_receiver = true
+    @__receiver = r
+    @__has_receiver = true
   end
 
   #: (untyped) -> void
   def __set_key(k)
-    @key = k
-    @has_key = true
+    @__key = k
+    @__has_key = true
   end
 end
 
 class StopIteration < IndexError
-  # @rbs @result: untyped
+  # @rbs @__result: untyped
 
   # What the finished iteration returned (`[1].each` → [1]); next raises it (decision 140).
   #: () -> untyped
-  def result = @result
+  def result = @__result
 
   #: (untyped) -> void
   def __set_result(r)
-    @result = r
+    @__result = r
   end
 end
 
@@ -531,22 +530,22 @@ class NoMatchingPatternError < StandardError; end
 
 # A hash pattern's missing key, and the Hash it was looked up in, as MRI's.
 class NoMatchingPatternKeyError < NoMatchingPatternError
-  # @rbs @key: untyped
-  # @rbs @matchee: untyped
-  # @rbs @has_key: bool
+  # @rbs @__key: untyped
+  # @rbs @__matchee: untyped
+  # @rbs @__has_key: bool
 
   #: () -> untyped
   def key
-    raise ArgumentError, "no key is available" unless @has_key
+    raise ArgumentError, "no key is available" unless @__has_key
 
-    @key
+    @__key
   end
 
   #: () -> untyped
   def matchee
-    raise ArgumentError, "no matchee is available" unless @has_key
+    raise ArgumentError, "no matchee is available" unless @__has_key
 
-    @matchee
+    @__matchee
   end
 
   #: (String, untyped, untyped) -> NoMatchingPatternKeyError
@@ -558,9 +557,9 @@ class NoMatchingPatternKeyError < NoMatchingPatternError
 
   #: (untyped, untyped) -> void
   def __set(matchee, key)
-    @matchee = matchee
-    @key = key
-    @has_key = true
+    @__matchee = matchee
+    @__key = key
+    @__has_key = true
   end
 end
 
@@ -568,16 +567,16 @@ end
 class UncaughtThrowError < ArgumentError
   #: (String, untyped, untyped) -> void
   def initialize(message, tag, value)
-    @message = message
-    @tag = tag
-    @value = value
+    @__message = message
+    @__tag = tag
+    @__value = value
   end
 
   #: () -> untyped
-  def tag = @tag
+  def tag = @__tag
 
   #: () -> untyped
-  def value = @value
+  def value = @__value
 end
 
 class RangeError < StandardError; end
@@ -597,7 +596,7 @@ class LoadError < ScriptError
 
   #: (String) -> self
   def __load_path(path)
-    @path = path
+    @__path = path
     self
   end
 end
@@ -613,7 +612,7 @@ def __rugaroo_proc_block = %x{ return rbProcBlockTake() }
 class SyntaxError < ScriptError
   #: (?String?) -> void
   def initialize(message = nil)
-    @message = message || "compile error"
+    @__message = message || "compile error"
   end
 end
 
@@ -633,12 +632,12 @@ class NoMemoryError < Exception; end
 # SIGINT/SIGTERM is raised (Interrupt/SignalException) only where the main
 # thread blocks (sleep, join, Queue#pop); a computing program dies by the signal (decision 60).
 class SignalException < Exception
-  # @rbs @signo: Integer
+  # @rbs @__signo: Integer
 
   #: (untyped) -> void
   def initialize(sig)
-    @signo = __signo(sig)
-    super("SIG#{__signame(@signo)}")
+    @__signo = __signo(sig)
+    super("SIG#{__signame(@__signo)}")
   end
 
   # `SignalException.new(signo, name)`: the name is the message; a signal name with one is MRI's ArgumentError (decision 370).
@@ -653,7 +652,7 @@ class SignalException < Exception
 
   #: (String) -> void
   def __set_message(m)
-    @message = m
+    @__message = m
   end
 
   #: (untyped) -> Integer
@@ -663,7 +662,7 @@ class SignalException < Exception
   def __signame(n) = %x{ return String(rbSignalName(syscall.Signal(n))) }
 
   #: () -> Integer
-  def signo = @signo
+  def signo = @__signo
 
   #: () -> String
   def signm = message
@@ -673,7 +672,7 @@ class Interrupt < SignalException
   #: (?String?) -> void
   def initialize(message = nil)
     super("INT")
-    @message = message || "Interrupt"
+    @__message = message || "Interrupt"
   end
 end
 
@@ -684,13 +683,13 @@ class NotImplementedError < ScriptError; end
 class SystemExit < Exception
   #: (Integer) -> void
   def initialize(status)
-    @message = "exit"
-    @status = status
+    @__message = "exit"
+    @__status = status
   end
 
   #: () -> Integer
-  def status = @status
+  def status = @__status
 
   #: () -> bool
-  def success? = @status == 0
+  def success? = @__status == 0
 end

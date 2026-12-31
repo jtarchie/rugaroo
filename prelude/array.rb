@@ -511,6 +511,42 @@ class Array < Object
     out
   end
 
+  # Without a block, an Enumerator that builds each Array as it is asked for, its size counted (decision 637).
+  #: (Integer) -> Enumerator[Array[E]]
+  def combination(k) = %x{
+    return rbArrayEnum(self, "combination", &k, func() *Integer { return rbChoose(len(self.s), int(k)) }, func(yield func(*Array[E]) bool) {
+      rbEachCombination(slices.Clone(self.s), int(k), yield)
+    })
+  }
+
+  #: () -> Enumerator[Array[E]]
+  def permutation = %x{
+    return rbArrayEnum(self, "permutation", nil, func() *Integer { return rbArrange(len(self.s), len(self.s)) }, func(yield func(*Array[E]) bool) {
+      rbEachPermutation(slices.Clone(self.s), len(self.s), yield)
+    })
+  }
+
+  #: (Integer) -> Enumerator[Array[E]]
+  def __permutation_1(k) = %x{
+    return rbArrayEnum(self, "permutation", &k, func() *Integer { return rbArrange(len(self.s), int(k)) }, func(yield func(*Array[E]) bool) {
+      rbEachPermutation(slices.Clone(self.s), int(k), yield)
+    })
+  }
+
+  #: (Integer) -> Enumerator[Array[E]]
+  def repeated_combination(k) = %x{
+    return rbArrayEnum(self, "repeated_combination", &k, func() *Integer { return rbRepeatedSize(len(self.s), int(k), true) }, func(yield func(*Array[E]) bool) {
+      rbEachRepeated(slices.Clone(self.s), int(k), true, yield)
+    })
+  }
+
+  #: (Integer) -> Enumerator[Array[E]]
+  def repeated_permutation(k) = %x{
+    return rbArrayEnum(self, "repeated_permutation", &k, func() *Integer { return rbRepeatedSize(len(self.s), int(k), false) }, func(yield func(*Array[E]) bool) {
+      rbEachRepeated(slices.Clone(self.s), int(k), false, yield)
+    })
+  }
+
   # combination, permutation, repeated_combination and repeated_permutation with a block (decision 581): each one a
   # fresh Array, streamed from a copy of self as MRI's (so a break stops it and memory is the one being built); self.
   #: (Integer) { (Array[E]) -> void } -> self
@@ -574,11 +610,13 @@ class Array < Object
   #: () { (E, E) -> Integer } -> self
   def __sort_bang_block = %x{
     self.rbCheckFrozen()
-    rbSortStable(self.s, func(a, b E) int {
+    s := slices.Clone(self.s) // a block that raises or breaks leaves self as it was
+    rbSortStable(s, func(a, b E) int {
       n := int(blk(a, b))
       self.rbFrozenGuard(NewFrozenError(Ref(String("array frozen during sort"))))
       return n
     })
+    self.s = s
     return self
   }
 
@@ -617,10 +655,13 @@ class Array < Object
   #: () { (E) -> E } -> self
   def map! = %x{
     self.rbCheckFrozen()
-    for i, x := range self.s {
-      y := blk(x)
+    for i := 0; ; i++ { // the length read again: the block may change the receiver
+      if i >= len(self.s) {
+        break
+      }
+      y := blk(self.s[i])
       self.rbFrozenGuard()
-      self.s[i] = y
+      rbArrayStore(self, i, y)
     }
     return self
   }
@@ -631,32 +672,22 @@ class Array < Object
   #: () { (E) -> bool } -> self
   def keep_if = %x{
     self.rbCheckFrozen()
-    out := self.s[:0]
-    for _, x := range self.s {
-      keep := bool(blk(x))
+    rbArrayKeep(self, func(x E) bool {
+      ok := bool(blk(x))
       self.rbFrozenGuard()
-      if keep {
-        out = append(out, x)
-      }
-    }
-    clear(self.s[len(out):])
-    self.s = out
+      return ok
+    })
     return self
   }
 
   #: () { (E) -> bool } -> self
   def delete_if = %x{
     self.rbCheckFrozen()
-    out := self.s[:0]
-    for _, x := range self.s {
-      drop := bool(blk(x))
+    rbArrayKeep(self, func(x E) bool {
+      ok := !bool(blk(x))
       self.rbFrozenGuard()
-      if !drop {
-        out = append(out, x)
-      }
-    }
-    clear(self.s[len(out):])
-    self.s = out
+      return ok
+    })
     return self
   }
 
@@ -971,6 +1002,15 @@ class Array < Object
   #: () -> E?
   def last = self[-1]
 
+  # A lambda's own check of how many arguments it was given; most is -1 with a rest (decision 637).
+  #: (Integer, Integer) -> void
+  def __check_count(least, most)
+    return if size >= least && (most.negative? || size <= most)
+
+    want = most.negative? ? "#{least}+" : least == most ? least.to_s : "#{least}..#{most}"
+    raise ArgumentError, "wrong number of arguments (given #{size}, expected #{want})"
+  end
+
   # MRI's split of a proc's arguments (decision 367): how many optionals take a value once the leading and trailing
   # names have theirs, the rest, and trailing name i.
   #: (Integer, Integer, Integer) -> Integer
@@ -993,6 +1033,10 @@ class Array < Object
     from = pre + __bopts(pre, opt, post)
     self[(size - post > from ? size - post : from) + i]
   end
+
+  # Trailing name i with no splat before it (`|a, b = 0, c|`): the value after the optionals'.
+  #: (Integer, Integer, Integer, Integer) -> E?
+  def __bnext(i, pre, opt, post) = self[pre + __bopts(pre, opt, post) + i]
 
   #: (Integer) -> Array[E]
   def __last_1(n)

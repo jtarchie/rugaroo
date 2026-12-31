@@ -83,9 +83,35 @@ func (f *fctx) noteYielderFeed(recv expr, name string, args []parser.Node) {
 	if !f.isProbedYielder(recv.typ) || len(args) != 1 || (name != "<<" && name != "yield") {
 		return
 	}
+	if name == "yield" && f.c.yieldedValues[args[0]] { // `y.yield k, v`: a pair, whatever the values' types
+		t := TTuple{Vals: true}
+		for _, a := range args[0].(*parser.ArrayNode).Elements { //nolint:forcetypeassert // yielderArgs made it
+			var v expr
+			f.probe(func() { v = f.genExpr(a, nil) })
+			t.Elems = append(t.Elems, v.typ)
+		}
+		*f.yielderFed = append(*f.yielderFed, t)
+		return
+	}
 	var a expr
 	f.probe(func() { a = f.genExpr(args[0], nil) })
 	*f.yielderFed = append(*f.yielderFed, a.typ)
+}
+
+// yielderArgs packs the values of `y.yield a, b` into one Array, as MRI's Enumerator hands them on, and none into nil.
+func (f *fctx) yielderArgs(n parser.Node, t TClass, name string, args []parser.Node) []parser.Node {
+	if name != "yield" || len(args) == 1 || t.C.RubyName != yielderClass || slices.ContainsFunc(args, isSplat) {
+		return args
+	}
+	if len(args) == 0 {
+		return []parser.Node{&parser.NilNode{Location: n.GetLocation()}}
+	}
+	pack := f.c.rewrite(args[0], func() parser.Node { return &parser.ArrayNode{Location: n.GetLocation(), Elements: args} })
+	if f.c.yieldedValues == nil {
+		f.c.yieldedValues = map[parser.Node]bool{}
+	}
+	f.c.yieldedValues[pack] = true
+	return []parser.Node{pack}
 }
 
 // yielderBlock is `&y` for a Yielder y: the block `{ |x_0| y << x_0 }`.
@@ -256,6 +282,19 @@ func (c *Compiler) guardedEnum(m *Method, ret Type) (Type, bool) {
 		return nil, false
 	}
 	return t, true
+}
+
+// guardedSelf is what a call of m with a block answers when m is guardedEnum's and its body ends in `self`: the receiver.
+func (c *Compiler) guardedSelf(m *Method, ret Type, env map[string]Type) (Type, bool) {
+	if _, ok := c.guardedEnum(m, ret); !ok {
+		return nil, false
+	}
+	body, _ := m.Node.Body.(*parser.StatementsNode)
+	self := env["Self"]
+	if self == nil || isAny(self) || mentionsVar(self) || !isSelf(body.Body[len(body.Body)-1]) || anyNode(&parser.StatementsNode{Body: body.Body[1:]}, func(x parser.Node) bool { _, r := x.(*parser.ReturnNode); return r }) {
+		return nil, false
+	}
+	return self, true
 }
 
 // namesMethod reports name being m or another name for it on owner (matrix's `alias_method :map, :collect`, `index`'s

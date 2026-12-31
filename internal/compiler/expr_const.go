@@ -65,7 +65,7 @@ func (f *fctx) definedKind(v parser.Node) string {
 		}
 		return ""
 	case *parser.GlobalVariableReadNode: // MRI's builtins always are; rugaroo rejects assigning any other (decision 109), so it never is
-		if slices.Contains(mriGlobals, v.Name) {
+		if slices.Contains(mriGlobals, v.Name) || englishGlobals[v.Name] != "" || englishMatchRefs[v.Name] != "" { // English's are defined whatever they hold
 			return "global-variable"
 		}
 		return ""
@@ -95,6 +95,8 @@ func (f *fctx) definedOther(v parser.Node) string {
 		*parser.ConstantOperatorWriteNode, *parser.ConstantOrWriteNode, *parser.IndexOperatorWriteNode,
 		*parser.CallOperatorWriteNode, *parser.CallOrWriteNode, *parser.IndexOrWriteNode, *parser.CallAndWriteNode, *parser.IndexAndWriteNode:
 		return "assignment"
+	case *parser.NumberedReferenceReadNode, *parser.BackReferenceReadNode: // when the match has the group: definedMatchRefs
+		return "global-variable"
 	case *parser.NilNode:
 		if f.f.unsetMainIvars[v] { // an unwritten main ivar inside a larger defined? (decision 362)
 			return ""
@@ -116,6 +118,24 @@ func (f *fctx) definedOther(v parser.Node) string {
 		return f.definedAssocs(v.Elements)
 	}
 	return "expression"
+}
+
+// definedMatchRefs is the `$1`, `$&` and their like defined?(n)'s answer hangs on: nil when the last match has no such
+// group, which only the run knows.
+func definedMatchRefs(n parser.Node) (refs []parser.Node) {
+	walkNode(n, func(c parser.Node) (bool, bool) {
+		switch c := c.(type) {
+		case *parser.NumberedReferenceReadNode, *parser.BackReferenceReadNode:
+			refs = append(refs, c)
+		case *parser.CallNode, *parser.ArgumentsNode, *parser.BlockArgumentNode, *parser.ArrayNode, *parser.SplatNode,
+			*parser.HashNode, *parser.KeywordHashNode, *parser.AssocNode, *parser.AssocSplatNode, *parser.ParenthesesNode:
+			return false, true
+		case *parser.StatementsNode:
+			return false, len(c.Body) == 1
+		}
+		return false, false
+	})
+	return refs
 }
 
 // definedAssocs is "expression", or "" when a key or value (or a ** operand) is not defined.
@@ -551,6 +571,9 @@ func (f *fctx) genGlobalRead(n *parser.GlobalVariableReadNode) expr {
 		if f.rescues > 0 {
 			return f.genExpr(&parser.CallNode{Receiver: &parser.GlobalVariableReadNode{Name: "$!", Location: n.Location}, Name: "backtrace", Location: n.Location}, nil)
 		}
+		if f.errinfoOn() {
+			return expr{x: goCall("rbErrinfoBacktrace", ""), typ: TOpt{Elem: TClass{C: f.c.classes["Array"], Args: []Type{f.cls("String")}}}}
+		}
 		return expr{x: leaf("nil"), typ: TOpt{Elem: TClass{C: f.c.classes["Array"], Args: []Type{f.cls("String")}}}}
 	case "$>":
 		return f.genGlobalRead(&parser.GlobalVariableReadNode{Name: "$stdout", Location: n.Location})
@@ -562,9 +585,12 @@ func (f *fctx) genGlobalRead(n *parser.GlobalVariableReadNode) expr {
 		return expr{x: goExpr(separatorVars[n.Name]), typ: TOpt{Elem: f.cls("String")}}
 	}
 	switch n.Name {
-	case "$!": // the exception every rescue form handles, never nil there (decision 244); ponytail: elsewhere nil, where MRI's is the frame's last
+	case "$!": // the exception every rescue form handles, never nil there (decision 244); elsewhere the thread's (decision 103)
 		if f.rescues > 0 {
 			return expr{x: callOf(&ast.IndexExpr{X: leaf("rbAs"), Index: ast.NewIdent("ExceptionI")}, leaf("r_"), strLit("Exception")), typ: f.cls("Exception")}
+		}
+		if f.errinfoOn() {
+			return expr{x: goCall("rbErrinfoException", ""), typ: TOpt{Elem: f.cls("Exception")}}
 		}
 		return expr{x: leaf("nil"), typ: TOpt{Elem: f.cls("Exception")}}
 	case "$0", "$PROGRAM_NAME":

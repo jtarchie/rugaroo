@@ -1455,6 +1455,9 @@ func (p *pruner) dropDeadClauses(body *ast.BlockStmt, own ast.Stmt) bool {
 			if d, ok := id.Obj.Decl.(ast.Node); ok && d.Pos() >= st.Pos() && d.End() <= st.End() {
 				return true // declared in the clause itself
 			}
+			if vs, ok := id.Obj.Decl.(*ast.ValueSpec); ok && slices.ContainsFunc(p.byName[id.Name], func(d ast.Node) bool { return d == vs }) {
+				return true // package-level (a dead class's object): Go does not ask for a use
+			}
 			if !slices.ContainsFunc(body.List, func(live ast.Stmt) bool { return mentions(live, id.Name) }) {
 				orphans = append(orphans, id.Name)
 			}

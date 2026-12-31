@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/rugaroo-ruby/go-ruby-prism/parser"
@@ -425,16 +426,12 @@ func valueClassSource(kind valueKind, full string, members []string, types []rbs
 		fmt.Fprintf(&b, "  #: (untyped) -> bool\n  def eql?(__other)\n    return false unless __other.is_a?(::%s)\n    return false unless __other.class.equal?(self.class)\n    __to_h.eql?(__other.__to_h)\n  end\n", full)
 		pub("hash", "  #: () -> Integer\n  def hash = __to_h.hash\n")
 	}
-	fields := ""
-	if len(insp) > 0 {
-		fields = " " + strings.Join(insp, ", ")
-	}
 	named := " #{__class_name}"
 	if strings.Contains(full, anonPrefix) { // no name to print, unless a subclass's
 		b.WriteString("  #: () -> ::String\n  def __named = __class_name.start_with?(\"#<\") ? \"\" : \" \" + __class_name\n")
 		named = "#{__named}"
 	}
-	fmt.Fprintf(&b, "  #: () -> ::String\n  def __inspect = \"#<%s%s%s>\"\n", kind, named, fields) // the class's own name: MRI does not call an overridden `name`
+	b.WriteString(inspectSource(kind, named, members, types, insp))
 	pub("inspect", "  #: () -> ::String\n  def inspect = __inspect\n")
 	pub("to_s", "  #: () -> ::String\n  def to_s = __inspect\n") // MRI's to_s is inspect's C function, not a call of the method
 	// pp's Struct/Data layout (decision 113): the kind and the values, in members order
@@ -509,6 +506,125 @@ func blockKwInit(call *parser.CallNode) bool {
 		}
 	}
 	return false
+}
+
+// dataKeywords are the arguments of a `new` by position on a Data class whose own initialize takes keywords, by member
+// name, as MRI's Data.new passes them; false when args need no change. splat: only __pos_new can name them, at run time.
+func dataKeywords(cls *Class, args []parser.Node) (kw []parser.Node, splat, ok bool) {
+	vr := cls.valueRoot()
+	if vr == nil || vr.value.kind != valueData || len(args) == 0 || generatedInit(cls) || !defTakesNames(cls.lookup("initialize").M.Node) {
+		return nil, false, false
+	}
+	if _, named := args[len(args)-1].(*parser.KeywordHashNode); named {
+		return nil, false, false
+	}
+	if slices.ContainsFunc(args, isSplat) {
+		return nil, true, true
+	}
+	hash := &parser.KeywordHashNode{Location: args[0].GetLocation()}
+	for i, a := range args {
+		if i >= len(vr.value.members) {
+			return nil, false, false
+		}
+		loc := a.GetLocation()
+		hash.Elements = append(hash.Elements, &parser.AssocNode{Location: loc, Key: &parser.SymbolNode{Location: loc, Unescaped: parser.RubyString{Value: vr.value.members[i]}}, Value: a})
+	}
+	return []parser.Node{hash}, false, true
+}
+
+// memberArity is how many arguments a Data's new takes by position, as MRI words it.
+func memberArity(vr *Class) string {
+	if len(vr.value.members) == 0 {
+		return "0"
+	}
+	return "0.." + strconv.Itoa(len(vr.value.members))
+}
+
+// addPositionalNews gives each Data class with its own keyword initialize the twin a `new(*args)` calls (dataKeywords).
+func (c *Compiler) addPositionalNews(ctx context.Context) {
+	for _, cls := range slices.Clone(c.classList) {
+		vr, init := cls.valueRoot(), cls.Methods["initialize"]
+		if vr == nil || vr.value.kind != valueData || init == nil || init.valueGen || init.File == nil || !defTakesNames(init.Node) {
+			continue
+		}
+		var b strings.Builder
+		b.WriteString("#: (*untyped) -> instance\ndef self.__pos_new(*__a)\n  case __a.size\n")
+		args := []string{}
+		for i := 0; i <= len(vr.value.members); i++ {
+			if err := keywordMismatch(init.Node, vr.value.members[:i]); err != "" {
+				fmt.Fprintf(&b, "  when %d then raise ArgumentError, %q\n", i, err)
+			} else {
+				fmt.Fprintf(&b, "  when %d then new(%s)\n", i, strings.Join(args, ", "))
+			}
+			if i < len(vr.value.members) {
+				args = append(args, fmt.Sprintf("%s: __a.fetch(%d)", vr.value.members[i], i))
+			}
+		}
+		fmt.Fprintf(&b, "  else raise ArgumentError, \"wrong number of arguments (given #{__a.size}, expected %s)\"\n  end\nend\n", memberArity(vr))
+		sf, def := c.synthDef(ctx, init.File, init.Node, cls.RubyName+".new", b.String(), synthOpt{Origin: originSource, Pin: true})
+		cls.singletonDefs = append(cls.singletonDefs, singletonDef{node: def, file: sf})
+	}
+}
+
+// keywordMismatch is MRI's error for calling d with the keywords names, "" when they fit.
+func keywordMismatch(d *parser.DefNode, names []string) string {
+	var missing, known, unknown []string
+	for _, k := range d.Parameters.Keywords {
+		switch k := k.(type) {
+		case *parser.RequiredKeywordParameterNode:
+			known = append(known, k.Name)
+			if !slices.Contains(names, k.Name) {
+				missing = append(missing, k.Name)
+			}
+		case *parser.OptionalKeywordParameterNode:
+			known = append(known, k.Name)
+		}
+	}
+	for _, m := range names {
+		if d.Parameters.KeywordRest == nil && !slices.Contains(known, m) {
+			unknown = append(unknown, m)
+		}
+	}
+	what, bad := "missing", missing
+	if len(missing) == 0 {
+		what, bad = "unknown", unknown
+	}
+	switch len(bad) {
+	case 0:
+		return ""
+	case 1:
+		return what + " keyword: :" + bad[0]
+	}
+	return what + " keywords: :" + strings.Join(bad, ", :")
+}
+
+// defTakesNames is defTakesKeywords or a `**rest`.
+func defTakesNames(d *parser.DefNode) bool {
+	if d == nil || d.Parameters == nil {
+		return false
+	}
+	_, rest := d.Parameters.KeywordRest.(*parser.KeywordRestParameterNode)
+	return rest || defTakesKeywords(d)
+}
+
+// valueIndexNew reads `Point[1, 2]` on a Struct or Data class as `Point.new(1, 2)`: MRI's [] is new under another name.
+func valueIndexNew(cls *Class, n *parser.CallNode) (*parser.CallNode, bool) {
+	if n.Name != "[]" || cls.valueRoot() == nil || cls.meta != nil && cls.meta.lookup("[]") != nil {
+		return n, false
+	}
+	call := *n
+	call.Name = "new"
+	return &call, true
+}
+
+// indexNew is valueIndexNew on a constant's class.
+func (f *fctx) indexNew(n *parser.CallNode) *parser.CallNode {
+	if n.Name == "[]" && isConstNode(n.Receiver) {
+		if cls := f.classRef(n.Receiver); cls != nil {
+			n, _ = valueIndexNew(cls, n)
+		}
+	}
+	return n
 }
 
 func defTakesKeywords(d *parser.DefNode) bool {
@@ -600,6 +716,26 @@ func lastConstName(n parser.Node) string {
 // from its calls, as unannotated defs are (decision 358).
 func (c *Compiler) membersFromNew(f *File, n *parser.ConstantWriteNode, kind valueKind, kwInit string, members int) bool {
 	return kind == valueStruct && kwInit != "true" && !c.gemFile(f) && fullNews(f.Root, n.Name, members)
+}
+
+// inspectSource is the generated __inspect: insp holds each member's `name=#{...}`. A class with a member that may lead
+// back to the object passes down what is being inspected, as an Array's inspect does (emitStructRec; decision 638).
+func inspectSource(kind valueKind, named string, members []string, types []rbs.Type, insp []string) string {
+	loops := false
+	for i, m := range members {
+		if !scalarMember(types[i]) {
+			insp[i], loops = m+"=#{::Struct.__inspect_in(@"+m+", __seen)}", true
+		}
+	}
+	fields := strings.Join(insp, ", ")
+	if fields != "" {
+		fields = " " + fields
+	}
+	if !loops { // the class's own name: MRI does not call an overridden `name`
+		return fmt.Sprintf("  #: () -> ::String\n  def __inspect = \"#<%s%s%s>\"\n", kind, named, fields)
+	}
+	return fmt.Sprintf("  #: (untyped) -> ::String\n  def __inspect_rec(__seen) = ::Struct.__inspect_rec(self, \"#<%s #{__class_name}:...>\", __seen) { |__seen| \"#<%s%s%s>\" }\n", kind, kind, named, fields) +
+		"  #: () -> ::String\n  def __inspect = __inspect_rec(nil)\n"
 }
 
 // scalarMember is a member type that cannot hold a Struct, Array or Hash, so comparing it cannot recurse into the struct that holds it.

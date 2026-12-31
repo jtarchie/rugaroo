@@ -68,10 +68,6 @@ class Dyn
   name = :x
   define_method(name) { 1 }
 end
--- define_method_proc_arg.rb --
-# error: main.rb:3: define_method is not supported
-body = proc { 1 }
-define_method(:x, &body)
 -- define_method_captures_local.rb --
 # error: main.rb:3: define_method x uses the enclosing local v
 v = 1
@@ -774,10 +770,45 @@ pt.with(x: 3)
 Point = Struct.new(:x, :y) #: [Integer, Integer]
 
 puts Point.new(x: 1)
+-- data_own_initialize_too_many.rb --
+# error: main.rb:6: Point.new: wrong number of arguments (given 3, expected 0..2)
+Point = Data.define(:x, :y) do
+  def initialize(x:, y: 0) = super
+end
+
+Point.new(1, 2, 3)
 -- private_attr_form.rb --
-# error: main.rb:3: unsupported private form
+# error: main.rb:7: private method pin called on Vault
 class Vault
   private attr_reader :pin #: Integer
+  def initialize = @pin = 1
+end
+
+Vault.new.pin
+-- protected_attr.rb --
+# error: main.rb:9: protected method pin called on Vault
+class Vault
+  def initialize = @pin = 1
+
+  protected
+
+  attr_reader :pin
+end
+Vault.new.pin
+-- private_inherited.rb --
+# error: main.rb:9: private method pin called on Vault
+class Base
+  def pin = 1
+end
+
+class Vault < Base
+  private :pin
+end
+Vault.new.pin
+-- private_unknown_form.rb --
+# error: main.rb:3: unsupported private form
+class Vault
+  private freeze
 end
 -- class_variable_read.rb --
 # warning: main.rb:4: uninitialized class variable @@count: raises NameError if this line runs
@@ -1556,10 +1587,6 @@ p wrap { |a, b| a + b }[1][2]
 # error: main.rb:2: curry on an untyped receiver is not supported
 def curried(f) = f.curry
 p curried(->(a, b) { a + b })[1][2]
--- curry_optional_parameter.rb --
-# error: main.rb:2: unsupported block parameter form
-add = ->(a, b = 2) { a + b }
-p add.curry[1]
 -- initialize_value.rb --
 # error: main.rb:9: the value of Part#initialize cannot be used: its signature says it answers nothing (`-> void`)
 # it reached go build, as "(no value) used as value" (decision 630)
@@ -1641,3 +1668,66 @@ go
 require "hookclassish"
 class Sub < Hookclassish::Base; end
 p Sub::Failure.level
+-- hash_subclass_brackets_without_initialize.rb --
+# error: Hash of a Counted is not supported where the class has @n, a Integer
+class Counted < Hash
+  def initialize
+    super
+    @n = 3
+  end
+  def n = @n
+end
+p Counted[1 => 2].n
+-- hash_family_new_with_a_block.rb --
+# error: Fam2.new with a block is not supported
+class Fam < Hash; end
+class Fam2 < Fam; end
+p Fam2.new { |_, k| k + 1 }[1]
+-- constant_under_a_condition_from_a_local.rb --
+# error: constant TOP is assigned under a condition from a local: give it a type
+unless ENV["RUGAROO_TEST_UNSET"]
+  t = 3
+  TOP = t + 1
+end
+p TOP
+-- constant_or_write_of_an_outer_one.rb --
+# error: X ||= ...: X, assigned at main.rb:2, may be nil or false
+X = ENV["RUGAROO_TEST_UNSET"]
+class A
+  X ||= 1
+end
+-- define_method_of_a_block_parameter.rb --
+# error: define_method is not supported
+class A
+  def self.mk(n, &m) = define_method(n, &m)
+  mk(:x) { 42 }
+end
+p A.new.x
+-- define_method_of_a_proc_assigned_twice.rb --
+# error: define_method is not supported
+class A
+  m = proc { 1 }
+  m = proc { 2 } if ARGV.empty?
+  define_method(:x, &m)
+end
+p A.new.x
+-- private_singleton_def_names_nothing.rb --
+module Helper
+  def help = "help"
+end
+class Tool
+  include Helper
+  private def self.nothing = 1 # `private` looks for an instance method, as in MRI
+end
+# error: main.rb:6: undefined method 'nothing' for class 'Tool'
+-- private_singleton_def_marks_instance_method.rb --
+module Helper
+  def help = "help"
+end
+class Tool
+  include Helper
+  def run = "run"
+  private def self.run = "class run"
+end
+Tool.new.run
+# error: main.rb:9: private method run called on Tool

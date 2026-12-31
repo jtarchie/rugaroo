@@ -363,3 +363,127 @@ module ValueTests
     end
   end
 end
+
+module ValueTests
+  # A Data's new passes its arguments by position to the class's own keyword initialize by member name; [] is new.
+  class DataPositionalInitializeTest < Minitest::Test
+    Point = Data.define(:x, :y) do
+      def initialize(x:, y: 0) = super(x:, y:)
+    end
+
+    class Span < Data.define(:from, :to)
+      def initialize(from:, to: from + 1)
+        super
+      end
+
+      def self.parse(text) = new(*text.split("-").map(&:to_i))
+      def size = to - from
+    end
+
+    Rest = Data.define(:a, :b) do
+      def initialize(**kw) = super(**kw)
+    end
+
+    Twice = Data.define(:v) do
+      def initialize(v:) = super(v: v * 2)
+    end
+
+    Plain = Data.define(:v, :w)
+    Pair = Struct.new(:a, :b)
+
+    def test_by_position
+      assert_equal "#<data ValueTests::DataPositionalInitializeTest::Point x=3, y=0>", Point.new(3).inspect
+      assert_equal [[3, 4], [1, 2], [7, 0], [1, 9]], [Point.new(3, 4), Point.new(x: 1, y: 2), Point[7], Point.new(1).with(y: 9)].map { |pt| [pt.x, pt.y] }
+      assert_equal [1, 6, 2], [Span.new(3).size, Span.new(3, 9).size, Span.new(from: 1).to]
+      assert_equal [2, 4], [1, 2].map { |v| Twice.new(v).v }
+      assert_equal({ a: 1, b: 2 }, Rest.new(1, 2).to_h)
+    end
+
+    def test_splat
+      assert_equal [4, 1], [Span.parse("3-7").size, Span.parse("3").size]
+      args = [1, 2, 3]
+      assert_equal "wrong number of arguments (given 3, expected 0..2)", assert_raises(ArgumentError) { Point.new(*args) }.message
+      assert_equal "missing keyword: :x", assert_raises(ArgumentError) { Point.new(*args.first(0)) }.message
+    end
+
+    def test_index
+      list = [5, 6]
+      assert_equal [[1, 2], [5, 6], [1, 3]], [Plain[1, 2], Plain[*list], Plain[v: 1, w: 3]].map(&:deconstruct)
+      assert_equal [1, nil], Pair[1].to_a
+    end
+  end
+
+  # A Struct or Data that holds itself, directly or through an Array, a Hash or a plain object (decision 638)
+  class RecursiveInspectTest < Minitest::Test
+    Loop = Struct.new(:a, :b)
+    Frozen = Data.define(:items)
+    Kw = Struct.new(:k, keyword_init: true)
+
+    class Holder
+      attr_accessor :v
+    end
+
+    Shout = Struct.new(:v) do
+      def inspect = "O!"
+    end
+
+    class Child < Loop
+      def inspect = "C(#{b})"
+    end
+
+    def test_struct
+      s = Loop.new(1, nil)
+      s.a = [s, s]
+      s.b = Loop.new(s, 2)
+      n = "struct ValueTests::RecursiveInspectTest::Loop"
+      want = "#<#{n} a=[#<#{n}:...>, #<#{n}:...>], b=#<#{n} a=#<#{n}:...>, b=2>>"
+      assert_equal [want, want], [s.inspect, s.to_s]
+      a = [1] #: Array[untyped]
+      a << Loop.new(a, 3)
+      assert_equal "[1, #<#{n} a=[...], b=3>]", a.inspect
+      assert_equal "#<#{n} a=1, b=1>", Loop.new(1, 1).inspect
+    end
+
+    def test_data_and_keywords
+      xs = [] #: Array[untyped]
+      d = Frozen.new(items: xs)
+      xs << d
+      n = "data ValueTests::RecursiveInspectTest::Frozen"
+      assert_equal "#<#{n} items=[#<#{n}:...>]>", d.inspect
+      k = Kw.new(k: 1)
+      k.k = { a: k }
+      n = "struct ValueTests::RecursiveInspectTest::Kw"
+      assert_equal "#<#{n} k={a: #<#{n}:...>}>", k.inspect
+    end
+
+    def test_through_an_object
+      h = Holder.new
+      s = Loop.new(h, 0)
+      h.v = s
+      assert_equal 1, s.inspect.scan(/:\.\.\.>/).size
+    end
+
+    def test_own_inspect
+      o = Shout.new(1)
+      o.v = o
+      assert_equal ["O!", "[O!]"], [o.inspect, [o].inspect]
+      assert_equal "#<struct ValueTests::RecursiveInspectTest::Shout v=O!>", o.to_s
+      assert_includes Loop.new([Child.new(1, 2)], Child.new(3, 4)).inspect, "a=[C(2)], b=C(4)"
+    end
+  end
+
+  class UnnamedClassNameTest < Minitest::Test
+    Late = Class.new
+
+    def test_name
+      k = Struct.new(:a)
+      assert_nil k.name
+      assert_nil Data.define(:a).name
+      assert_nil Class.new(StandardError).name
+      assert_nil Module.new.name
+      assert_nil k.new(1).class.name
+      assert_equal "#<Class:", k.to_s[0, 8]
+      assert_equal "ValueTests::UnnamedClassNameTest::Late", Late.name
+    end
+  end
+end
