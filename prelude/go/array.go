@@ -391,7 +391,7 @@ func rbAnySlice[E comparable](a *Array[E]) []any {
 }
 
 // rbSplatAny is `*x` of an untyped x into a call (decision 227): an Array's elements, nil none, a Hash its pairs, anything
-// else itself, as MRI's splat (to_a) does. ponytail: a user class's to_a is not called.
+// else of the core that has a to_a what it answers, and the rest itself, as MRI's splat does; a user class's to_a is rbSplatObj's.
 func rbSplatAny(x any) []any {
 	if o, ok := rbDelegateObj(x); ok { // `*lazy_languages`: a Delegator spreads its object (Homebrew's LazyObject)
 		x = o
@@ -410,6 +410,14 @@ func rbSplatAny(x any) []any {
 		return out
 	case Set_Any: // `each_node(*OPERATOR_KEYWORDS)`, a frozen Set constant (decision 444)
 		return Set_ToA(v._ToAny()).s
+	case Range_Any: // `Array(1..3)`
+		return Range_ToA(v._ToAny()).s
+	case Enumerator_Any:
+		return v._ToAny().ToA().s
+	case *Time:
+		return v.ToA().s
+	case *MatchData:
+		return rbAnySlice(v.ToA())
 	}
 	return []any{x}
 }

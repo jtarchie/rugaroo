@@ -266,6 +266,9 @@ class Time < Object
   #: () -> Integer
   def tv_nsec = nsec
 
+  #: () -> Array[untyped]
+  def to_a = [sec, min, hour, day, month, year, wday, yday, isdst, zone]
+
   #: () -> Float
   def to_f = %x{ Float(float64(self.t.UnixNano()) / 1e9) }
 
