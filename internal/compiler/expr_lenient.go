@@ -298,8 +298,10 @@ func (f *fctx) lenientOpt(n parser.Node, e expr, o TOpt, to TClass) (ast.Expr, b
 
 // bindGemUnbound: what a gem's argument left unbound (untyped, or T? for T[E]) is untyped, as for
 // `T::Array[T.type_parameter(:Elem)]` (decision 172).
-func (f *fctx) bindGemUnbound(m *Method, env map[string]Type, t Type) {
-	if f.lenient() {
+//
+// So is what an untyped argument of the program's own code leaves unbound (`xs.product(u)`): nothing else can bind it.
+func (f *fctx) bindGemUnbound(m *Method, env map[string]Type, t, arg Type) {
+	if f.lenient() || isAny(arg) && m.Owner != nil && m.Owner.metaOf == nil {
 		bindUntyped(m, env, t)
 	}
 }

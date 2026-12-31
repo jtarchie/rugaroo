@@ -89,9 +89,9 @@ puts JSON.generate
 -- regexp_new_arity.rb --
 # error: main.rb:2: Regexp.new: wrong number of arguments (given 3
 puts Regexp.new("a", "i", 1).inspect
--- string_where_regexp_expected.rb --
+-- integer_where_regexp_expected.rb --
 # error: main.rb:2:
-puts "abc".match?("b")
+puts "abc".match?(1)
 -- csv_unknown_option.rb --
 # error: main.rb:3: CSV option header_converters: is not supported
 require "csv"

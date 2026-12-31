@@ -376,7 +376,7 @@ var dynEnumNames = map[string]bool{
 // dynEnumBlock is a gem's `x.select { }` on an untyped x (decision 224): a Hash takes Hash[untyped, untyped]'s method,
 // anything else Array[untyped]'s over its elements (an Array's own, else what its each yields, rbEnumAny). Each branch
 // compiles on its own; one that cannot (a Hash-only name on the Array side) raises NoMethodError if taken.
-func (f *fctx) dynEnumBlock(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
+func (f *fctx) dynEnumBlock(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr { //nolint:cyclop,gocognit // one case per form of call
 	f.c.dynEach = true
 	hashT := TClass{C: f.c.classes["Hash"], Args: []Type{TAny{}, TAny{}}}
 	arrT := TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}
@@ -401,6 +401,10 @@ func (f *fctx) dynEnumBlock(n parser.Node, recv expr, name string, args []parser
 	}
 	f.openTypeSwitch(r, goCall("rbUnbox", "", xOf(recv)))
 	branch := func(head ast.Expr, on expr) {
+		name := name
+		if classOf(on.typ) == hashT.C && f.symbolFold(name, block) && len(args) == 0 { // `h.inject(:+)`: what two pairs make is no pair (pairFold)
+			name = "__fold_pairs"
+		}
 		f.caseClause(head)
 		f.redeclareBlockLocals(block) // each arm is the block's body again, in another Go scope
 		if call, ok := n.(*parser.CallNode); ok {
@@ -517,7 +521,7 @@ func (f *fctx) universalText(n parser.Node, recv expr, name string, args []parse
 }
 
 // universalCall handles Kernel-level methods on values of unknown type.
-func (f *fctx) universalCall(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
+func (f *fctx) universalCall(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr { //nolint:cyclop // one case per form of call
 	if block != nil {
 		return f.universalBlockCall(n, recv, name, args, block)
 	}
@@ -526,6 +530,9 @@ func (f *fctx) universalCall(n parser.Node, recv expr, name string, args []parse
 			f.errorf(n, "%s takes one argument", name)
 		}
 		return f.genExpr(args[0], exp)
+	}
+	if len(args) > 0 && f.c.universalType(name, 0) != nil && f.c.universalType(name, len(args)) == nil && isAny(recv.typ) { // `x.to_s(2)` is the class's own, not Kernel's
+		return f.genDynCall(n, recv, name, args)
 	}
 	switch name {
 	case "to_s", "inspect":
@@ -744,6 +751,13 @@ func (f *fctx) genDynCall(n parser.Node, recv expr, name string, args []parser.N
 	}
 	if !unk {
 		f.c.noteDyn(name)
+		if f.f != nil && !f.f.isPrelude() && !f.c.gemFile(f.f) {
+			if f.c.dynByUser == nil {
+				f.c.dynByUser = map[string]bool{}
+			}
+			f.c.dynByUser[name] = true
+		}
+		f.noteStrEdit(n, name)
 	}
 	if !unk && (f.m == nil || !f.m.quietDynamic) && !f.patQuiet && !f.c.isNumericMod(classOf(recv.typ)) { // a Numeric's class is chosen at run time by design (decision 142)
 		f.noteDynSite(n, n, recv.typ, fmt.Sprintf("dynamic call: %s on %s", name, recv.typ))
@@ -753,16 +767,9 @@ func (f *fctx) genDynCall(n parser.Node, recv expr, name string, args []parser.N
 			f.warn(n, "dynamic call: %s on %s", name, recv.typ)
 		}
 	}
-	how := "rbCall"
-	call, _ := n.(*parser.CallNode)
-	switch {
-	case call != nil && call.IsVARIABLE_CALL():
-		how = "rbVCall"
-	case f.implicitCall || call != nil && (call.Receiver == nil || isSelf(call.Receiver)):
-		how = "rbFCall"
-	case call != nil && hookNames[name] && isClassObjHook(call.Receiver): // the runtime calls a hook, private or not (ruby-macho's `private def inherited`)
-		how = "rbFCall"
-	}
+	how := f.dynHow(n, name)
+	defer func(implicit bool) { f.implicitCall = implicit }(f.implicitCall)
+	f.implicitCall = false       // the arguments' own calls are not the send's
 	recvAny := func() ast.Expr { // after the arguments, as before the counter
 		rc := leafOr(f.coerce(n, recv, TAny{}))
 		if unk {
@@ -790,6 +797,22 @@ func (f *fctx) genDynCall(n parser.Node, recv expr, name string, args []parser.N
 	return withNode(goCall(rbDynFn(name), "", append([]ast.Expr{leaf(how), recvAny()}, argCodes...)...), TAny{Unknown: unk})
 }
 
+// dynHow is the kind of dynamic call n is, for the dispatcher: which of private and protected methods answer it.
+func (f *fctx) dynHow(n parser.Node, name string) string {
+	call, _ := n.(*parser.CallNode)
+	switch {
+	case call != nil && call.IsVARIABLE_CALL():
+		return "rbVCall"
+	case f.implicitCall || call != nil && (call.Receiver == nil || isSelf(call.Receiver)):
+		return "rbFCall"
+	case call != nil && hookNames[name] && isClassObjHook(call.Receiver): // the runtime calls a hook, private or not (ruby-macho's `private def inherited`)
+		return "rbFCall"
+	case f.c.protectedFrom(name, f.owner):
+		return "rbProtCall"
+	}
+	return "rbCall"
+}
+
 // jsonArgs is anyArgs for to_json, plus its `to_json(*a)` idiom: a lone
 // splat of an Array passes the elements on.
 func (f *fctx) jsonArgs(args []parser.Node) []ast.Expr {
@@ -815,7 +838,7 @@ func (f *fctx) jsonArgs(args []parser.Node) []ast.Expr {
 // wrapper, since its result grows the class's type (Array[K]). On the [untyped] instantiation it grows nothing, so the
 // receiver is switched on (Hash_Any, Array_Any) and the method called there; anything else goes to the dispatcher
 // (decision 232).
-func (f *fctx) dynContainerCall(n parser.Node, recv expr, name string, args []parser.Node) (expr, bool) {
+func (f *fctx) dynContainerCall(n parser.Node, recv expr, name string, args []parser.Node) (expr, bool) { //nolint:cyclop,gocognit // one case per form of call
 	if f.inDynContainer {
 		return expr{}, false
 	}
@@ -826,8 +849,11 @@ func (f *fctx) dynContainerCall(n parser.Node, recv expr, name string, args []pa
 		switch {
 		case e == nil:
 			return false
+		case user && cls == arr && seqNames[name] == "rbViewRows": // the view's, for any number of Arrays
+			return false
 		case e.M.Block == nil:
-			return !e.M.generic() && (growsTypeParams(cls, e) || user && takesElems(cls, name))
+			return !e.M.generic() && (growsTypeParams(cls, e) || user && takesElems(cls, name)) && (!user || name == "shift" || !changesSelf(e.M)) ||
+				user && e.M.generic() && name != "to_h" && !changesSelf(e.M) && !e.M.hasKeywords()
 		}
 		return user && f.enumWithoutBlock(n, e.M)
 	}
@@ -838,36 +864,36 @@ func (f *fctx) dynContainerCall(n parser.Node, recv expr, name string, args []pa
 		views = slices.DeleteFunc([]*Class{f.c.classes["Range"], f.c.classes["Enumerator"], f.c.classes["Set"]}, func(cls *Class) bool { return !grows(cls) })
 	}
 	onHash, onArr := grows(hash), grows(arr)
-	if !onHash && !onArr || slices.ContainsFunc(args, func(a parser.Node) bool { _, sp := a.(*parser.SplatNode); return sp }) {
+	var own []*Class
+	if user {
+		own = f.dynEnumOwners(n, name)
+	}
+	if !onHash && !onArr && len(views)+len(own) == 0 || slices.ContainsFunc(args, func(a parser.Node) bool { _, sp := a.(*parser.SplatNode); return sp }) {
 		return expr{}, false
 	}
 	f.inDynContainer = true // the [untyped] method may itself call name dynamically (an arithmetic mix): plain dispatch there
 	defer func() { f.inDynContainer = false }()
 	tmp, r := f.newTmp(), f.newTmp()
 	anyArr := TClass{C: arr, Args: []Type{TAny{}}}
-	f.varDecl(tmp, "any", nil)
-	f.openTypeSwitch(r, goCall("rbUnbox", "", f.coerce(n, recv, TAny{})))
+	type arm struct {
+		head ast.Expr
+		on   expr
+	}
+	var arms []arm
 	branch := func(head ast.Expr, on expr) {
-		f.caseClause(head)
 		if tc := classOf(on.typ); tc != arr && takesElems(tc, name) { // `chain`'s Arrays of elements: any object, beside the receiver's
 			on = expr{x: f.coerce(n, f.genMethodCall(n, on, "to_a", nil, nil), anyArr), typ: anyArr}
 		}
 		err := f.probeErr(func() { f.genMethodCall(n, on, name, args, nil) })
-		f.arm(func() {
-			if err != nil {
-				f.exprStmt(noMethod(name, goExpr(r)))
-			} else {
-				f.assignTo(goExpr(tmp), f.coerce(n, f.genMethodCall(n, on, name, args, nil), TAny{}))
-			}
-		})
+		if err != nil && f.c.env.ArmDebug && !f.probing() {
+			fmt.Fprintf(os.Stderr, "rugaroo: arm %s of %s does not compile: %s\n", goRender(head), name, err.Error())
+		}
+		if err == nil { // else the dispatcher answers, or says what is wrong
+			arms = append(arms, arm{head, on})
+		}
 	}
-	switch {
-	case onHash && name == "shift" && len(args) == 0: // it changes the Hash: on _ToAny's copy the receiver kept its pair
-		f.caseClause(goExpr("interface{ _ShiftAny() any }"))
-		f.indent++
-		f.assignTo(goExpr(tmp), methodCall(goExpr(r), "_ShiftAny"))
-		f.indent--
-	case onHash:
+	shift := onHash && name == "shift" && len(args) == 0 // it changes the Hash: on _ToAny's copy the receiver kept its pair
+	if onHash && name != "shift" {
 		branch(ast.NewIdent("Hash_Any"), expr{x: methodCall(goExpr(r), "_ToAny"), typ: TClass{C: hash, Args: []Type{TAny{}, TAny{}}}})
 	}
 	if onArr {
@@ -875,10 +901,33 @@ func (f *fctx) dynContainerCall(n parser.Node, recv expr, name string, args []pa
 	}
 	for _, cls := range views {
 		if e := cls.lookup(name); cls.Name == "Range" && e.Owner.IsModule || name == "each" && cls.Name == "Range" { // Enumerable's: over the typed Range's own steps, as an untyped one cannot step a user class
-			branch(ast.NewIdent("rbRangeSeqViewer"), expr{x: methodCall(goExpr(r), "_SeqView"), typ: TClass{C: f.c.classes["Enumerator"], Args: []Type{TAny{}}}})
+			view := methodCall(goExpr(r), "_SeqView")
+			if name != "each" {
+				view = goCall("rbSeqNamed", "", goExpr(r)) // an Enumerator made from it names the Range
+			}
+			branch(ast.NewIdent("rbRangeSeqViewer"), expr{x: view, typ: TClass{C: f.c.classes["Enumerator"], Args: []Type{TAny{}}}})
 			continue
 		}
 		branch(ast.NewIdent(cls.Name+"_Any"), expr{x: methodCall(goExpr(r), "_ToAny"), typ: TClass{C: cls, Args: []Type{TAny{}}}})
+	}
+	for _, cls := range own {
+		t := TClass{C: cls}
+		branch(f.c.goTypeX(t), expr{x: goExpr(r), typ: t})
+	}
+	if len(arms) == 0 && !shift {
+		return expr{}, false
+	}
+	f.varDecl(tmp, "any", nil)
+	f.openTypeSwitch(r, goCall("rbUnbox", "", f.coerce(n, recv, TAny{})))
+	if shift {
+		f.caseClause(goExpr("interface{ _ShiftAny() any }"))
+		f.indent++
+		f.assignTo(goExpr(tmp), methodCall(goExpr(r), "_ShiftAny"))
+		f.indent--
+	}
+	for _, a := range arms {
+		f.caseClause(a.head)
+		f.arm(func() { f.assignTo(goExpr(tmp), f.coerce(n, f.genMethodCall(n, a.on, name, args, nil), TAny{})) })
 	}
 	f.caseClause(nil)
 	f.arm(func() { f.assignTo(goExpr(tmp), nodeOf(f.genDynCall(n, expr{x: goExpr(r), typ: TAny{}}, name, args))) })
@@ -888,6 +937,40 @@ func (f *fctx) dynContainerCall(n parser.Node, recv expr, name string, args []pa
 
 // copyChanged are the core block methods without a ! that change their receiver: on an [untyped] copy they would change that.
 var copyChanged = setOf("delete_if", "keep_if")
+
+// dynEnumOwners are the program's own classes that answer a blockless call of name with a method of Enumerable's that no
+// wrapper can hold, as it has type parameters or its form without a block is another method: `zip`, `inject(:+)`. A
+// subclass comes before the class it is one of.
+func (f *fctx) dynEnumOwners(n parser.Node, name string) []*Class {
+	enum := f.c.classes["Enumerable"]
+	m := enum.Methods[name]
+	if m == nil || m.Block == nil && (!m.generic() || changesSelf(m)) || m.Block != nil && !f.enumWithoutBlock(n, m) {
+		return nil
+	}
+	var out []*Class
+	for _, cls := range f.c.classList {
+		if cls.IsModule || cls.universal || cls.metaOf != nil || !cls.isStruct() || len(cls.TypeParams) > 0 || cls.File == nil || cls.File.isPrelude() {
+			continue
+		}
+		if e := cls.lookup(name); e == nil || e.Owner != enum {
+			continue
+		}
+		if e, _ := f.c.dynEntry(cls, name); e == nil {
+			out = append(out, cls)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b *Class) int { return len(b.allAncestors()) - len(a.allAncestors()) })
+	return out
+}
+
+// changesSelf reports whether m, a core method, changes its receiver: it asks whether that is frozen.
+func changesSelf(m *Method) bool {
+	if m.File == nil || !m.File.isPrelude() || m.Node == nil {
+		return false
+	}
+	body := m.File.text(m.Node.GetLocation())
+	return slices.ContainsFunc([]string{frozenGuardLine, "__frozen_guard", "rbCheckFrozen(", "__check_frozen"}, func(s string) bool { return strings.Contains(body, s) })
+}
 
 // enumWithoutBlock reports whether n calls m, a core method that must have a block, with none: its Enumerator (`x.each`,
 // `x.map`) or a form without one (`inject(:+)`) is a method of its own that a dispatcher's wrapper cannot hold.
@@ -1033,9 +1116,7 @@ func (f *fctx) unsplatName(args []parser.Node) []parser.Node {
 func (f *fctx) genSend(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
 	args = f.unsplatName(args)
 	if lit := literalName(args[0]); lit != "" {
-		if name != "public_send" {
-			f.implicitCall = true
-		}
+		f.implicitCall = name != "public_send" // `x.__send__(:public_send, :m)` calls m as public_send does
 		e := f.genMethodCall(n, recv, lit, args[1:], block)
 		f.implicitCall = false
 		return e
@@ -1080,7 +1161,7 @@ func (f *fctx) genSend(n parser.Node, recv expr, name string, args []parser.Node
 	}
 	how := "rbFCall"
 	if name == "public_send" {
-		how = "rbCall"
+		how = "rbProtCall" // wherever it stands
 	}
 	if _, ok := args[0].(*parser.SplatNode); ok && f.lenient() { // `send(*args, &block)`: the name is the first element
 		spread, ok := f.anySpread(args)

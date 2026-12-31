@@ -341,6 +341,12 @@ class String
 end
 
 class Float
+  #: () -> Integer
+  def numerator = to_r.numerator
+
+  #: () -> Integer
+  def denominator = to_r.denominator
+
   # Exact: every finite Float is a dyadic fraction.
   #: () -> Rational
   def to_r = %x{

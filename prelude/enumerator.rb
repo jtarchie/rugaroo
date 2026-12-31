@@ -380,7 +380,7 @@ class Enumerator < Object
     def to_a = %x{ self.items }
 
     #: () -> Select[untyped]
-    def _to_any = %x{ return &Enumerator_Select[any]{items: self.items._ToAny(), negate: self.negate, name: self.name} }
+    def _to_any = %x{ return &Enumerator_Select[any]{items: self.items._ToAny(), negate: self.negate, name: self.name, shown: self.shown} }
 
     #: () -> String
     def inspect = "#<Enumerator: #{__shown.empty? ? to_a.inspect : __shown}:#{__name}>"

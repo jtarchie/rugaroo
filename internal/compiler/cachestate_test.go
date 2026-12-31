@@ -65,6 +65,7 @@ var notCached = map[string]string{
 	"options.strCopy":       "as strSeeds",
 	"options.strLoose":      "as strSeeds",
 	"options.strSites":      "as strSeeds",
+	"options.strEdits":      "out",
 	"options.strSoft":       "as strSeeds",
 	"options.strSeen":       "out",
 	"options.strCollecting": "off but in a mutable-String retry",

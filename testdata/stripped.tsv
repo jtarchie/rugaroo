@@ -25,6 +25,7 @@ run/gem_lenient		undefined method next for PrimeishLast (a member of Enumerator[
 run/object_single_forwardable		def_delegator: names needs a return type annotation to be delegated through
 run/strbuf_ivar_output		out='s parameter out is a String?, and a String appended to through an alias reaches it (decision 543): only a String parameter can be mutable
 run/strbuf_untyped_holders		global variable $log is first assigned here: annotate it (`$log = v #: T`)
+run/string_untyped_edits		undefined method << for Hash[Symbol, String] (a member of Hash[Symbol, String] | String)
 run/struct_object_members		Array[Symbol] where Symbol is expected
 test/array		method evens returns both Array[untyped] and Array[Integer]; annotate its return type (`# @rbs return: T`)
 test/control		only &:symbol, a Proc, a Method and a method's own &block are supported as block arguments
