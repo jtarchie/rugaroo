@@ -121,6 +121,7 @@ type fctx struct {
 	instBlock        instBlock                // the literal block being passed to a `[self: instance]` one (decision 603)
 	binNext          bool                     // the next closure is a `@binary block` method's: its String params are binary (decision 352)
 	binNoted         strKey                   // the call whose binFact its twin just noted
+	encOff           bool                     // inside a call encCall already settled
 	binParams        bool                     // binding that closure's params
 	viewSplat        bool                     // binding a windowSafe block's params: destructuring copies out of the window (decision 386)
 	zipVal           bool                     // the iterator loop is zip's [E, U?] with U = Integer/Float: pairs open to rbOpt (decision 396)
@@ -216,6 +217,11 @@ type localInfo struct {
 	// binary values were read from (decision 352)
 	bin, text bool
 	binDeps   []*localInfo
+	enc       string       // the encoding a force_encoding statement gave it, until it is written again (decision 653)
+	encAt     int          // where that statement is: a read before it is of the String as it was
+	wasBin    bool         // that one was binary
+	tags      []encTag     // every such statement, in order: encAt is the last one's
+	writes    []int        // where the local is assigned, for a read between two of them
 	ver       *versionDecl // a version of a local, from a rebinding write (decision 507)
 }
 
@@ -223,9 +229,10 @@ type localInfo struct {
 // (its writes so far count as binary; decision 352). A pure-Ruby statement keeps the flag; the Go value is unchanged.
 func (f *fctx) noteBinStmt(n parser.Node) {
 	c, ok := n.(*parser.CallNode)
-	if !ok || c.Name != "force_encoding" || f.pass >= 2 || c.Arguments == nil || len(c.Arguments.Arguments) != 1 || !binaryEncodingArg(f.f, c.Arguments.Arguments[0]) {
+	if !ok || c.Name != "force_encoding" || f.pass >= 2 || c.Arguments == nil || len(c.Arguments.Arguments) != 1 {
 		return
 	}
+	enc := f.encArg(c.Arguments.Arguments[0])
 	lv, ok := c.Receiver.(*parser.LocalVariableReadNode)
 	st, direct := f.bodyStmts.(*parser.StatementsNode)
 	if !ok || !direct || !slices.Contains(st.Body, n) { // under an if or loop it may not run: the local stays text
@@ -233,13 +240,49 @@ func (f *fctx) noteBinStmt(n parser.Node) {
 	}
 	if v := f.scope.lookup(lv.Name); v != nil && isClass(stripOpt(v.typ), "String") {
 		if info := v.owner(); info != nil && info.declRuby == f.rbScope {
-			info.bin, info.text = true, false
+			off := c.Location.StartOffset
+			if !slices.ContainsFunc(info.tags, func(t encTag) bool { return t.off == off }) {
+				if len(info.tags) == 0 {
+					info.wasBin = info.isBin(nil)
+				}
+				info.tags = append(info.tags, encTag{off: off, enc: enc})
+			}
+			if enc == encBinary {
+				info.bin, info.text, info.enc = true, false, ""
+			} else {
+				info.bin, info.text, info.enc = false, true, enc
+			}
+			info.encAt = off
 		}
 	}
 }
 
+// encTag is a statement that retags a local's String.
+type encTag struct {
+	off int
+	enc string // "" for an encoding the compiler does not know
+}
+
+// encBetween is the encoding of a read at off between two retags, false when it is not between two.
+func (li *localInfo) encBetween(off int) (string, bool) {
+	if len(li.tags) < 2 || off < li.tags[0].off || off >= li.encAt {
+		return "", false
+	}
+	i := len(li.tags) - 1
+	for li.tags[i].off > off {
+		i--
+	}
+	if slices.ContainsFunc(li.writes, func(w int) bool { return w > li.tags[i].off && w < li.encAt }) {
+		return "", true
+	}
+	return li.tags[i].enc, true
+}
+
 // noteBin records what a write of the first passes put in the local: a binary String or not (decision 352).
-func (li *localInfo) noteBin(pass int, val expr) {
+func (li *localInfo) noteBin(pass int, at parser.Node, val expr) {
+	if li != nil && pass < 2 && at != nil && !slices.Contains(li.writes, at.GetLocation().StartOffset) {
+		li.writes = append(li.writes, at.GetLocation().StartOffset)
+	}
 	switch {
 	case li == nil || pass >= 2:
 	case val.bin:
@@ -250,7 +293,7 @@ func (li *localInfo) noteBin(pass int, val expr) {
 			}
 		}
 	default:
-		li.text = true
+		li.text, li.enc = true, ""
 	}
 }
 
@@ -1215,6 +1258,9 @@ func symbolBlock(ba *parser.BlockArgumentNode, name string, count int) *parser.B
 // genCallStmt is a call in statement position: an iterator with a block
 // (literal, `&:name` or `&proc`) becomes a loop.
 func (f *fctx) genCallStmt(n *parser.CallNode, t tail) {
+	if t.kind == tailNone {
+		n = f.encEachChar(n)
+	}
 	defer f.orderOperands(n)()
 	if f.c.dmStores[n] && f.c.smSites[n] != nil { // before a form reads its block or `singleton_class`, no value here (decision 626)
 		n = f.c.smSites[n]

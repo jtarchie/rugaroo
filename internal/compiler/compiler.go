@@ -98,7 +98,9 @@ type Compiler struct {
 	mainFile              *File                             // the first user file: $0, and the generated header
 	userFiles             []*File                           // in load order
 	binNote               binNote                           // what this compile's calls say of binary Strings (#150)
-	binNodes              map[strKey]bool                   // options.binMarked: the expressions to read as bytes
+	binNodes              map[strKey]encMark                // options.binMarked: the encodings of expressions' Strings
+	encPlan               encPlan                           // out: the method copies binFlow chose; in: those to make
+	encTab                *encTable                         // the prelude's encodings, once asked for
 	strMut                *strMutable                       // the mutable Strings this compile's alias analysis chose, or nil (decision 543)
 	strCheck              *strCheckState                    // RUGAROO_STRBUF_CHECK: what the emitting pass did with them
 	strLitBufs            map[strKey]string                 // a frozen literal built as a *StrBuf: its package variable
@@ -574,6 +576,9 @@ type options struct {
 	skipTests     bool          // a test_ method that fails to compile becomes a skip (SkippedTest) instead of an error
 	skipped       []SkippedTest // what skipTests skipped
 	warnings      []string
+	encPlan       encPlan  // out: the method copies binNodes goes with
+	encMarked     encPlan  // encPlan, for the pass that makes them
+	flowWarnings  []string // out: those of the walk binNodes came from, which the pass after it does not make
 	loadPath      []string // -I directories, which a user `require` searches first
 	gemDirs       []string // gem lib dirs, searched after loadPath (decision 173)
 	infer         *inference
@@ -604,8 +609,8 @@ type options struct {
 	refineIn      map[string]*refineRecord // refineIvars' records from the cache, by refineKind (decision 433)
 	refineOut     map[string]*refineRecord // out: this compile's, for the cache
 	whyReport     string                   // RUGAROO_UNTYPED_REPORT: the last compile's report (emitUntypedReport)
-	binNodes      map[strKey]bool          // out: the expressions a pass read as text that are only ever binary Strings (decision 352)
-	binMarked     map[strKey]bool          // binNodes, for the pass that reads them as bytes
+	binNodes      map[strKey]encMark       // out: the expressions whose Strings are only ever of one encoding, when a pass did not read them so (decisions 352, 653)
+	binMarked     map[strKey]encMark       // binNodes, for the pass that reads them so
 	strSeeds      []strKey                 // receivers whose append an earlier compile refused: the alias analysis starts from them (decision 543)
 	strSeen       *[]strKey                // non-nil: the compile notes every receiver whose append it refuses, in any pass
 	strCollecting bool                     // a refused append on a receiver not in strSeeds is noted and the compile goes on to find the others
@@ -1347,7 +1352,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.noPrune = opts.noPrune
 	c.methodRequiresRuntime = opts.mainLast
 	c.env = compileEnv(opts)
-	c.binNodes = opts.binMarked
+	c.binNodes, c.encPlan = opts.binMarked, opts.encMarked
 	c.strLoose, c.strLooseOn = opts.strLoose, len(opts.strLoose) > 0
 	c.genCount, c.genLimit = opts.genCount, opts.genLimit
 	c.noFloatWiden, c.floatWidened = opts.NoFloatWiden, &opts.floatWidened
@@ -1468,6 +1473,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	}
 	c.inferReturns()
 	c.relinkOverrides()
+	c.addEncCopies()
 	tick("infer")
 	c.goFuncs = map[string]goFunc{}
 	c.codegen = newCodegenCheck(c.env)
@@ -1496,7 +1502,10 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	formatted, ferr := formatGo(c.gout, lazy, c.emitNext, c.labels, c.noPrune, c.env, c.ffiStubPreamble()+c.cPreamble, roots, c.anyTested)
 	formatted = api.append(formatted)
 	tick("format")
+	shown := len(c.Warnings)
 	opts.binNodes = c.binFlow()
+	opts.encPlan = c.encPlan
+	opts.flowWarnings = slices.Clone(c.Warnings[shown:])
 	opts.warnings = c.shownWarnings() // the tail's bodies warn too
 	if c.env.UntypedReport != "" {
 		opts.whyReport = c.untypedReport()

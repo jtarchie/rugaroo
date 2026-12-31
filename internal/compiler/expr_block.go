@@ -705,7 +705,7 @@ func (f *fctx) symbolBlockCall(n, block parser.Node, name string, names blockPar
 	if name == "to_s" && len(args) == 0 && isAny(v.typ) && f.c.keepsToS(f.f, block) { // `map(&:to_s)` answers the Strings themselves (decision 619)
 		return expr{x: goCall("rbToSKept", "", goExpr(v.goName)), typ: TAny{}}
 	}
-	e := f.genMethodCall(n, expr{x: goExpr(v.goName), typ: v.typ}, name, args, nil)
+	e := f.genMethodCall(n, f.binMark(block, expr{x: goExpr(v.goName), typ: v.typ}), name, args, nil)
 	e, _ = f.looseStr(block, e)
 	return e
 }
@@ -1634,6 +1634,9 @@ func (f *fctx) kernelLoopValue(n *parser.CallNode, t tail) *tail {
 
 // genIterLoop emits the range loop of iterator entry e on recv.
 func (f *fctx) genIterLoop(n *parser.CallNode, e *entry, recv expr) {
+	if f.binNoting() {
+		f.noteRecv(n, recv.typ)
+	}
 	n = f.c.spreadIter(f.yieldRecv(recv.typ), n)
 	recv = f.looseRange(recv, n.Name, len(callArgs(n)))
 	e, recv, args := f.numericIterArgs(e, recv, callArgs(n))

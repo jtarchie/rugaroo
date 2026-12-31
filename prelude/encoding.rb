@@ -819,3 +819,172 @@ class Symbol
   #: () -> Encoding
   def encoding = name.ascii_only? ? Encoding::US_ASCII : name.encoding
 end
+
+class Array
+  # As __enc_shown, where the encoding is binary.
+  #: () -> Array[untyped]
+  def __bin_shown = %x{
+    out := &Array[any]{s: make([]any, len(self.s))}
+    for i, x := range self.s {
+      out.s[i] = rbBinShow(any(x))
+    }
+    return out
+  }
+
+  # The elements as `p` shows them, those that are Strings in the encoding enc.
+  #: (String) -> Array[untyped]
+  def __enc_shown(enc) = %x{
+    out := &Array[any]{s: make([]any, len(self.s))}
+    for i, x := range self.s {
+      out.s[i] = rbEncShow(any(x), enc)
+    }
+    return out
+  }
+end
+
+class Hash
+  # As Array's.
+  #: (bool, bool) -> Hash[untyped, untyped]
+  def __bin_shown(keys, values)
+    out = {} #: Hash[untyped, untyped]
+    each { |k, v| out[keys ? String.__bin_show(k) : k] = values ? String.__bin_show(v) : v }
+    out
+  end
+
+  # As Array's, for the keys in the encoding kenc and the values in enc, "" for neither.
+  #: (String, String) -> Hash[untyped, untyped]
+  def __enc_shown(kenc, enc)
+    out = {} #: Hash[untyped, untyped]
+    each { |k, v| out[String.__enc_show(k, kenc)] = String.__enc_show(v, enc) }
+    out
+  end
+end
+
+class String
+  #: (untyped, String) -> untyped
+  def self.__enc_show(x, enc) = %x{ return rbEncShow(x, enc) }
+end
+
+# A String whose encoding the compiler knows to be other than UTF-8 (decision 653).
+class String
+  #: () -> String
+  def __bin_dump = %x{ String(rbDump(string(self), true)) }
+
+  # The compiler calls these on a String it knows is in the encoding enc (decision 653): __enc_in gives each character
+  # one of its own that UTF-8 can hold, for the ordinary method to run on, and __enc_out gives the bytes back.
+  #: (String) -> String
+  def __enc_in(enc) = %x{ String(rbEncIn(string(self), string(enc))) }
+
+  #: (String) -> String
+  def __enc_out(enc) = %x{ String(rbEncOut(string(self), string(enc))) }
+
+  #: (String) -> Array[String]
+  def __enc_chars(enc) = %x{ return rbStrs(rbEncChars(string(self), string(enc))) }
+
+  #: (String) -> Array[Integer]
+  def __enc_codepoints(enc) = %x{
+    out := &Array[Integer]{}
+    for _, c := range rbEncChars(string(self), string(enc)) {
+      out.s = append(out.s, rbEncCode(c, string(enc)))
+    }
+    return out
+  }
+
+  #: (String) -> Integer
+  def __enc_length(enc) = %x{ return rbEncLen(string(self), string(enc)) }
+
+  #: (String) -> Integer
+  def __enc_ord(enc) = %x{
+    if self == "" {
+      panic(NewArgumentError(Ref[String]("empty string")))
+    }
+    return rbEncCode(string(self)[:rbEncCut(string(self), string(enc))], string(enc))
+  }
+
+  #: (String) -> String
+  def __enc_inspect(enc) = %x{ String(rbEncInspect(string(self), string(enc))) }
+
+  #: (String) -> bool
+  def __enc_valid(enc) = %x{ Boolean(rbEncValid(string(self), string(enc))) }
+
+  #: (String) -> Encoding
+  def __enc_encoding(enc) = Encoding.find(enc)
+
+  # What `p` shows for this String.
+  #: (String) -> untyped
+  def __enc_shown(enc) = %x{ return rbEncShown(rbEncInspect(string(self), string(enc))) }
+
+  # What MRI raises when a String in mine takes this one in its, unless one of them is ASCII only.
+  #: (String, String, String) -> String
+  def __enc_ok(taker, mine, its) = %x{
+    if self != "" && taker != "" && (!rbEncASCIICompat(string(mine)) || !rbEncASCIICompat(string(its)) || !rbASCII(string(self)) && !rbASCII(string(taker))) {
+      panic(NewEncoding_CompatibilityError(Ref(String("incompatible character encodings: " + rbEncShownName(string(its)) + " and " + rbEncShownName(string(mine))))))
+    }
+    return self
+  }
+
+  # self as a String of another encoding looks among others: itself when ASCII only, else one equal to none of them.
+  #: (bool) -> String
+  def __enc_other(compat) = %x{
+    if self == "" || bool(compat) && rbASCII(string(self)) {
+      return self
+    }
+    return "\\xFF\\xFEencoding\\x00" + self
+  }
+
+  #: (String?, String?, bool) -> bool
+  def self.__enc_eq(a, b, compat) = %x{
+    if a == nil || b == nil {
+      return Boolean(a == b)
+    }
+    return Boolean(*a == *b && (*a == "" || bool(compat) && rbASCII(string(*a))))
+  }
+
+  # `<=>` across encodings: equal bytes that are not the same text compare by order, the encodings' own.
+  #: (String, String, bool, Integer) -> Integer
+  def self.__enc_cmp(a, b, compat, order)
+    c = a <=> b
+    c == 0 && !__enc_eq(a, b, compat) ? order : c
+  end
+
+  #: (String, String, bool) -> Integer?
+  def self.__enc_casecmp(a, b, compat) = __enc_apart?(a, b, compat) ? nil : a.casecmp(b)
+
+  #: (String, String, bool) -> bool?
+  def self.__enc_casecmp_q(a, b, compat) = __enc_apart?(a, b, compat) ? nil : a.casecmp?(b)
+
+  #: (String, String, bool) -> bool
+  def self.__enc_apart?(a, b, compat) = !a.empty? && !b.empty? && !(compat && (a.ascii_only? || b.ascii_only?))
+
+  #: (Array[String], String) -> Array[String]
+  def self.__enc_outs(strs, enc) = strs.map { |s| s.__enc_out(enc) }
+
+  #: (Array[String], bool) -> Array[String]
+  def self.__enc_others(strs, compat) = strs.map { |s| s.__enc_other(compat) }
+
+  #: (String?, String) -> String?
+  def self.__enc_out_opt(s, enc) = s ? s.__enc_out(enc) : nil
+
+  # Of a binary String, these need no table of characters.
+  #: (String?) -> String
+  def self.__bin_inspect_opt(s) = %x{
+    if s == nil {
+      return "nil"
+    }
+    return String(rbDump(string(*s), true))
+  }
+
+  #: (untyped) -> untyped
+  def self.__bin_show(x) = %x{ return rbBinShow(x) }
+
+  #: (String?, String) -> String
+  def self.__enc_inspect_opt(s, enc) = s ? s.__enc_inspect(enc) : "nil"
+
+  #: (String?, String) -> untyped
+  def self.__enc_shown_opt(s, enc) = %x{
+    if s == nil {
+      return nil
+    }
+    return rbEncShown(rbEncInspect(string(*s), string(enc)))
+  }
+end

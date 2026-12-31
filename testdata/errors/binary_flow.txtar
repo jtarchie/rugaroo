@@ -1,5 +1,46 @@
-A parameter that is binary for one caller and text for another reads as text, with a warning (#150, decision 352).
--- mixed_parameter.rb --
+Strings whose encoding differs by path, or goes where the compiler does not follow it, warn (#150, decisions 352, 653).
+-- mixed_ivar.rb --
+# warning: `@s` holds a binary String at times and text at others: `length` reads it as text
+class Box
+  attr_accessor :s
+
+  def len = @s.length
+end
+b = Box.new
+b.s = "é".b
+puts b.len
+b.s = "é"
+puts b.len
+-- named_by_symbol.rb --
 # warning: `s` holds a binary String at times and text at others: `length` reads it as text
 def len(s) = s.length
-puts len("é".b), len("é")
+puts len("é".b), send(:len, "é")
+-- mixed_local.rb --
+# warning: `s` holds a binary String at times and text at others: `reverse` reads it as text
+s = "é"
+s = "é".b if ARGV.empty?
+puts s.reverse.bytesize
+-- mixed_elements.rb --
+# warning: `a` holds a binary String at times and text at others: `length` reads it as text
+a = ["é".b, "é"]
+p a.map(&:length)
+-- mixed_uniq.rb --
+# warning: uniq takes two of the same bytes for one, where Ruby does only when they are ASCII (decision 653)
+p ["é".b, "é"].uniq.size
+-- struct_member.rb --
+# warning: `S.new("é".b).s` holds a binary String at times and text at others: `length` reads it as text
+S = Struct.new(:s)
+p S.new("é".b).s.length
+-- sjis_lost.rb --
+# warning: `s` holds a String in Shift_JIS at times and one in another encoding at others: `length` reads it as UTF-8 (decision 653)
+s = "é"
+s = "あ".encode("Shift_JIS") if ARGV.empty?
+p s.length
+-- sjis_upcase.rb --
+# warning: upcase of a String in Shift_JIS changes only its ASCII letters
+p "あa".encode("Shift_JIS").upcase
+-- untyped_b.rb --
+# warning: the String `b` gives is read as UTF-8: its receiver is untyped
+#: () -> untyped
+def word = "héllo"
+p word.b

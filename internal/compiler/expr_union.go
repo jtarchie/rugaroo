@@ -451,7 +451,7 @@ func (f *fctx) nilGuard(n parser.Node, recv expr, name string) expr {
 	f.openIf(nil, optIsNil(code, recv.typ))
 	f.emitStmtIn("\t", &ast.ExprStmt{X: noMethod(name, leaf("nil"))})
 	f.closeBlock()
-	return withDeref(code, recv.typ, expr{typ: elem, bin: recv.bin, binDeps: recv.binDeps})
+	return withDeref(code, recv.typ, expr{typ: elem, bin: recv.bin, binDeps: recv.binDeps, enc: recv.enc})
 }
 
 // nilFreeze is freeze/frozen?/dup/clone on a T?: nil's own answers (itself, true, itself), T's otherwise.
