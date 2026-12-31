@@ -1335,6 +1335,16 @@ continued"
       assert_equal [104, 195, 169, 104, 233], bytes
     end
 
+    def test_upto_past_ascii
+      out = []
+      "B".upto("é") { |s| out << s }
+      assert_equal 701, out.size
+      assert_equal "ZZ", out.last
+      out = []
+      "Y".upto("b") { |s| out << s }
+      assert_equal ["Y", "Z", "[", "\\", "]", "^", "_", "`", "a", "b"], out
+    end
+
     # A match that is its own replacement: MRI answers the String, nil only when nothing matched.
     def test_bangs_that_change_nothing
       s = "abc".dup
