@@ -599,6 +599,7 @@ func kernelModuleFunction(m *Method, recv Type) bool {
 // callMethod is callMethod0 with binary Strings (decision 352): a `@binary` method's String result is binary.
 func (f *fctx) callMethod(n parser.Node, e *entry, recv expr, args []parser.Node, block parser.Node) expr {
 	f.binNoted = strKey{}
+	e = f.encCopyFor(n, e)
 	out := f.callMethod0(n, e, recv, args, block)
 	f.noteForceEncoding(e.M, recv, args)
 	f.noteBinFact(n, e.M, args, recv, out)
@@ -607,6 +608,9 @@ func (f *fctx) callMethod(n parser.Node, e *entry, recv expr, args []parser.Node
 		if b == 2 {
 			out.binDeps = recv.binDeps
 		}
+	}
+	if isClass(stripOpt(out.typ), "String") && !out.bin {
+		out = f.encResult(n, e.M, recv, args, block, out)
 	}
 	if recv.bin && e.M.Name == "+" && isClass(out.typ, "String") && len(args) == 1 { // bin + bin, or + ASCII text: binary, as MRI
 		var a expr
@@ -621,7 +625,7 @@ func (f *fctx) callMethod(n parser.Node, e *entry, recv expr, args []parser.Node
 // noteForceEncoding: `s.force_encoding(enc)` of anything but a literal BINARY may make the binary String it was read
 // from text (MRI changes it in place), so those locals are text in every read (decision 352).
 func (f *fctx) noteForceEncoding(m *Method, recv expr, args []parser.Node) {
-	if m.Name != "force_encoding" || !recv.bin || f.pass >= 2 || len(args) == 1 && binaryEncodingArg(f.f, args[0]) {
+	if m.Name != "force_encoding" || !recv.bin || f.pass >= 2 || len(args) == 1 && f.encArg(args[0]) == encBinary {
 		return
 	}
 	todo := slices.Clone(recv.binDeps) // and what those were read from: `y = x; y.force_encoding("UTF-8")` retags x's String too

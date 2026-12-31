@@ -181,6 +181,21 @@ STDOUT.set_encoding(nil)
 p redirected_out.string.bytes
 puts "é"
 
+# p, pp and inspect of Strings in other encodings, alone, in containers and through a method (decision 657)
+enc_bin = "é".b
+p enc_bin[0, 2], 1
+p(p(enc_bin))
+pp enc_bin
+pp({ a: enc_bin, "k" => [enc_bin, "é"] })
+puts [enc_bin, "é"].inspect, "#{[enc_bin]}", { enc_bin => 1 }.inspect
+def enc_shown(s)
+  p s
+  s.inspect
+end
+puts enc_shown(enc_bin), enc_shown("é")
+enc_sjis = "あa".encode("Shift_JIS")
+p enc_sjis, enc_sjis.chars, [enc_sjis], "あ\n\u0001".encode("UTF-16LE"), "é".encode("ISO-8859-1")
+
 # Output written before exit is flushed, and the status is kept.
 puts "before exit"
 print "no newline before exit"

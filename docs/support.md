@@ -125,12 +125,13 @@ byte and character was compared with MRI 4.0.
 - **Multibyte:** Shift_JIS, Windows-31J (SJIS, CP932), EUC-JP, CP51932, EUC-KR, CP949, GBK (CP936), GB2312,
   GB18030, Big5, CP950.
 
-A String carries no encoding of its own: it is text (UTF-8) or, where the
-compiler sees it, binary ([decision 352](decisions/352.md)). `force_encoding`
-with any other name (`"ISO-8859-1"`, `"Shift_JIS"`) keeps the bytes and reads
-them as UTF-8 (a compile-time warning when the name is a literal), and US-ASCII reports as UTF-8; convert text in another encoding
-where it enters, with `s.encode("UTF-8", "ISO-8859-1")`
-([decision 439](decisions/439.md)).
+A String carries no encoding of its own at run time. The compiler follows the
+encoding a literal `encode`, `force_encoding` or `b` gives one, through
+variables, methods, Arrays and Hashes, and answers `length`, `[]`, `==`, `p`
+and the rest as Ruby does ([decision 657](decisions/657.md)). Where it cannot
+be sure, the String reads as UTF-8 and a compile-time warning names the call;
+US-ASCII reports as UTF-8. Convert text in another encoding where it enters,
+with `s.encode("UTF-8", "ISO-8859-1")` ([decision 439](decisions/439.md)).
 
 Not supported, though MRI converts them: naming one in a literal is a compile
 error, and a name built at run time raises `Encoding::ConverterNotFoundError`.

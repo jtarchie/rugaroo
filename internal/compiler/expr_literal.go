@@ -252,7 +252,11 @@ func (f *fctx) interpParts(ps []parser.Node, parts []interpPart) []interpPart {
 				f.errorf(p, "interpolation must contain a single expression")
 			}
 			mark := f.buf.Len()
-			e := f.genExpr(st.Body[0], nil)
+			part := st.Body[0]
+			if x, ok := f.encShowIn(part); ok && !f.f.isPrelude() {
+				part = x
+			}
+			e := f.genExpr(part, nil)
 			if isNil(e.typ) && !parenNil(e.x) { // `"#{log_nil}"`: the Go call has no value, so it runs as a statement and the part is nil's
 				e = f.voidAsNil(e)
 			}

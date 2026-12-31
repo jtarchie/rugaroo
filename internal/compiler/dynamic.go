@@ -510,7 +510,14 @@ func (c *Compiler) sharedStrArm(name, gn string) ast.Stmt {
 		plain := strBangPlain(name)
 		c.noteDyn(plain)
 		delete(c.dynLazy, plain) // called from here only
-		body = []ast.Stmt{retX(methodCall(s, "edit", id(strconv.FormatBool(kind == "nil")), spreadCall(id("rbDyn"+c.dynGoName(plain)), id("how"), goCall("any", "", methodCall(s, "str")), args)))}
+		value := spreadCall(id("rbDyn"+c.dynGoName(plain)), id("how"), goCall("any", "", methodCall(s, "str")), args)
+		body = []ast.Stmt{retX(methodCall(s, "edit", id(strconv.FormatBool(kind == "nil")), value))}
+		switch name {
+		case "sub!", "gsub!":
+			body = []ast.Stmt{retX(methodCall(s, "editSubbed", value, args))}
+		case "tr!", "tr_s!":
+			body = []ast.Stmt{retX(methodCall(s, "editTred", value, args))}
+		}
 	}
 	return ifThen(define(xs(s, ok), &ast.TypeAssertExpr{X: id("recv"), Type: goExpr("*StrBuf")}), ok, body...)
 }

@@ -15,6 +15,7 @@ type strKey struct {
 	file     string
 	off, len int
 	name     string // a def's name: one attr_accessor's synthesized defs share their location
+	copy     string // the method copy the node is read in, "" for the method as written (decision 657)
 }
 
 func strKeyOf(f *File, n parser.Node) strKey {
@@ -62,6 +63,7 @@ type sfPlace struct {
 	file   *File
 	node   parser.Node
 	elem   int
+	key    int // of a Hash's keys, kept only for the walk of encodings (decision 657)
 	parent int
 	def    *sfDef
 	param  int    // positional index in def, or -1
@@ -85,6 +87,8 @@ type sfDef struct {
 	yields []int
 	owner  string // the class or module whose body holds the def, by full name (`A::B`, `A::B.self` for its class object); "" at the top level
 	done   bool   // its body was walked: params and yields hold every place
+	copy   string // the copy of the method this is (decision 657)
+	open   []int  // its *rest, **opts and the like, whose arguments the walk does not match
 }
 
 type sfScope struct {
@@ -298,6 +302,16 @@ func (s *strFlow) elemOf(i int) int {
 	return s.find(s.places[i].elem)
 }
 
+// keyOf is the place of Hash i's keys.
+func (s *strFlow) keyOf(i int) int {
+	i = s.find(i)
+	if s.places[i].key == 0 {
+		e := s.place(sfPlace{kind: sfElem, name: "a key of " + s.places[i].name, file: s.places[i].file, node: s.places[i].node})
+		s.places[i].key = e
+	}
+	return s.find(s.places[i].key)
+}
+
 // unify makes two places one: both names hold the same container.
 func (s *strFlow) unify(a, b int, depth int) {
 	a, b = s.find(a), s.find(b)
@@ -308,7 +322,14 @@ func (s *strFlow) unify(a, b int, depth int) {
 		return
 	}
 	ea, eb := s.places[a].elem, s.places[b].elem
+	ka, kb := s.places[a].key, s.places[b].key
 	s.places[b].parent = a
+	switch {
+	case ka != 0 && kb != 0:
+		s.unify(ka, kb, depth+1)
+	case kb != 0:
+		s.places[a].key = kb
+	}
 	switch {
 	case ea != 0 && eb != 0:
 		s.unify(ea, eb, depth+1)
@@ -324,6 +345,9 @@ func (s *strFlow) edge(from []int, to int) {
 		s.in[to] = append(s.in[to], o)
 		if k := s.places[s.find(o)].kind; k != sfOpaque {
 			s.unify(s.elemOf(o), s.elemOf(to), 0)
+			if s.bin != nil {
+				s.unify(s.keyOf(o), s.keyOf(to), 0)
+			}
 		}
 	}
 }
@@ -557,15 +581,24 @@ func (s *strFlow) params(ps *parser.ParametersNode, def *sfDef) []int {
 	if def != nil {
 		def.params = out
 	}
+	open := func(x parser.Node, id int) {
+		s.edge(s.opaque(x), id)
+		if def != nil {
+			def.open = append(def.open, id)
+		}
+	}
 	sink := func(p parser.Node) {
 		walkNode(p, func(x parser.Node) (bool, bool) {
 			switch x := x.(type) {
 			case *parser.RequiredParameterNode:
-				s.edge(s.opaque(x), add(x.Name, x, -1, ""))
+				open(x, add(x.Name, x, -1, ""))
 			case *parser.RestParameterNode:
 				if x.Name != nil {
 					id := add(*x.Name, x, -1, "")
 					s.edge(s.opaque(x), s.elemOf(id))
+					if def != nil {
+						def.open = append(def.open, id)
+					}
 				}
 			}
 			return false, true
@@ -579,6 +612,13 @@ func (s *strFlow) params(ps *parser.ParametersNode, def *sfDef) []int {
 	}
 	for _, p := range ps.Posts {
 		sink(p)
+	}
+	if kr, ok := ps.KeywordRest.(*parser.KeywordRestParameterNode); ok && kr.Name != nil && s.bin != nil {
+		id := add(*kr.Name, kr, -1, "")
+		s.edge(s.opaque(kr), s.elemOf(id))
+		if def != nil {
+			def.open = append(def.open, id)
+		}
 	}
 	for _, p := range ps.Keywords {
 		switch p := p.(type) {
@@ -636,6 +676,9 @@ func (s *strFlow) blockParams(b parser.Node, feed func(i int) []int) ([]int, []i
 			}
 			if from == nil {
 				from = s.opaque(s.places[id].node)
+				if s.bin != nil {
+					s.bin.loose = append(s.bin.loose, id)
+				}
 			}
 			s.edge(from, id)
 		}
@@ -644,13 +687,38 @@ func (s *strFlow) blockParams(b parser.Node, feed func(i int) []int) ([]int, []i
 		for _, name := range []string{"it", "_1", "_2"} {
 			id := s.place(sfPlace{kind: sfLocal, name: name, node: b, param: -1})
 			sc.vars[name] = id
+			if s.bin != nil && feed != nil && soleBlockParam(ps, name) {
+				if from := feed(0); from != nil {
+					s.edge(from, id)
+					continue
+				}
+			}
 			s.edge(s.opaque(b), id)
+			if s.bin != nil {
+				s.bin.loose = append(s.bin.loose, id)
+				if feed != nil {
+					for _, o := range feed(0) {
+						s.bin.maybe = append(s.bin.maybe, sfEdge{from: o, to: id})
+					}
+				}
+			}
 		}
 	}
 	if body == nil {
 		return nil, ids
 	}
 	return s.eval(body), ids
+}
+
+// soleBlockParam: a block whose parameters are ps takes one, the whole of what it is given, and calls it name.
+func soleBlockParam(ps parser.Node, name string) bool {
+	switch ps := ps.(type) {
+	case *parser.ItParametersNode:
+		return name == "it"
+	case *parser.NumberedParametersNode:
+		return name == "_1" && ps.Maximum == 1
+	}
+	return false
 }
 
 func sfIsFresh(n parser.Node) bool {
@@ -705,6 +773,11 @@ func (s *strFlow) eval0(n parser.Node) []int {
 		return s.evalIvar(n)
 	case *parser.CallOperatorWriteNode, *parser.CallOrWriteNode, *parser.CallAndWriteNode:
 		return s.attrWrite(n)
+	case *parser.ItLocalVariableReadNode:
+		if s.bin != nil {
+			return []int{s.local("it", 0)}
+		}
+		return s.opaque(n)
 	case *sfNode:
 		return n.ids
 	case *parser.ConstantReadNode, *parser.ConstantWriteNode, *parser.GlobalVariableReadNode, *parser.GlobalVariableWriteNode,
@@ -748,6 +821,15 @@ func (s *strFlow) evalDef(n *parser.DefNode) {
 	if def == nil {
 		return
 	}
+	s.walkDef(n, def)
+	if s.bin != nil {
+		for _, name := range s.bin.plan.copies[strKeyOf(s.file, n)] {
+			s.walkDef(n, s.copyOf(def, name))
+		}
+	}
+}
+
+func (s *strFlow) walkDef(n *parser.DefNode, def *sfDef) {
 	s.push(def)
 	s.params(n.Parameters, def)
 	if n.Body != nil {
@@ -1072,8 +1154,11 @@ func (s *strFlow) hash(n parser.Node, elems []parser.Node) []int {
 	h := s.place(sfPlace{kind: sfAnon, name: "the Hash " + s.text(n), node: n})
 	for _, e := range elems {
 		if a, ok := e.(*parser.AssocNode); ok {
-			s.eval(a.Key)
+			key := s.eval(a.Key)
 			s.edge(s.eval(a.Value), s.elemOf(h))
+			if s.bin != nil {
+				s.edge(key, s.keyOf(h))
+			}
 			continue
 		}
 		s.generic(e)
@@ -1145,6 +1230,7 @@ type sfCall struct {
 	file   *File
 	bound  map[*sfDef]bool // the user methods a deferred call was bound to
 	lib    []int           // a deferred call's value if a library method answers it
+	key    strKey          // the call, and the method copy it is in, for the plan of encodings
 	libOn  bool            // lib flows into value: the receiver may be an object no user method answers
 }
 
@@ -1355,6 +1441,9 @@ func (s *strFlow) callValue(c *sfCall) []int {
 
 func (s *strFlow) callArgs(n *parser.CallNode) *sfCall {
 	c := &sfCall{n: n, raw: callArgs(n), file: s.file}
+	if s.bin != nil {
+		c.key = s.bin.key(s, n)
+	}
 	if n.Receiver != nil {
 		c.rcls = s.recvConst(n.Receiver)
 		c.recv = s.eval(n.Receiver)
@@ -1522,6 +1611,9 @@ func (s *strFlow) placed(d *sfDef) bool {
 	if s.defOwner == nil {
 		s.defOwner, s.prepended = map[*parser.DefNode]string{}, map[string]bool{}
 		for _, k := range s.c.classList {
+			if s.bin != nil && k.metaOf != nil { // its defs are its class's singletonDefs, below
+				continue
+			}
 			for _, m := range k.MethodList {
 				if m.Node != nil {
 					s.defOwner[m.Node] = k.RubyName
@@ -1683,8 +1775,20 @@ func (s *strFlow) ctorCallees(c *sfCall) []*sfDef {
 	return out
 }
 
-// callees narrows the user methods of the call's name to those its receiver's classes reach (a top-level def is private).
+// callees is the user methods the call runs, a method's copy where the plan of encodings has one for it.
 func (s *strFlow) callees(c *sfCall) []*sfDef {
+	out := s.calleesOf(c)
+	if s.bin == nil || len(out) != 1 {
+		return out
+	}
+	if name := s.bin.plan.calls[c.key]; name != "" {
+		return []*sfDef{s.copyOf(out[0], name)}
+	}
+	return out
+}
+
+// calleesOf narrows the user methods of the call's name to those its receiver's classes reach (a top-level def is private).
+func (s *strFlow) calleesOf(c *sfCall) []*sfDef {
 	r := c.n.Receiver
 	if c.ctor {
 		return s.ctorCallees(c)
@@ -1836,9 +1940,27 @@ func (s *strFlow) callBlock(c *sfCall) ([]int, bool) {
 	blk, ok := c.n.Block.(*parser.BlockNode)
 	if !ok {
 		s.eval(c.n.Block)
+		if s.bin != nil && symbolArg(c.n.Block) != "" {
+			if feed := s.blockFeed(c); feed != nil {
+				s.bin.vals[s.bin.key(s, c.n.Block)] = feed(0)
+			}
+		}
 		return nil, false
 	}
 	val, params := s.blockParams(blk, s.blockFeed(c))
+	if s.bin != nil && c.known {
+		s.bin.dropped = append(s.bin.dropped, val...)
+	}
+	if s.bin != nil && len(c.recv) > 0 { // what a parameter not followed may get: an element, or a part of one
+		for _, id := range params {
+			if id == 0 || !slices.Contains(s.bin.loose, id) {
+				continue
+			}
+			for _, e := range s.elems(c.recv) {
+				s.bin.maybe = append(s.bin.maybe, sfEdge{from: e, to: id}, sfEdge{from: s.elemOf(e), to: id})
+			}
+		}
+	}
 	c.blk = params
 	switch c.n.Name {
 	case "map", "collect", "flat_map":
@@ -1850,6 +1972,9 @@ func (s *strFlow) callBlock(c *sfCall) ([]int, bool) {
 	case "then", "yield_self":
 		return val, true
 	case "find", "detect", "min_by", "max_by":
+		if s.bin != nil && s.hashRecv(c) {
+			return []int{s.hashPair(c)}, true
+		}
 		return s.elems(c.recv), !c.known
 	case "inject", "reduce": // the accumulator's flow is not followed: its parameter stays an opaque origin
 		return s.opaque(c.n), true
@@ -1900,7 +2025,11 @@ func (s *strFlow) libraryFeed(c *sfCall) func(int) []int {
 		}
 	case c.n.Name == "tap" || c.n.Name == "then" || c.n.Name == "yield_self":
 		return func(int) []int { return c.recv }
-	case s.bin != nil && c.n.Name != "each_with_index" && blockTakes(c.n.Block) > 1: // a Hash's key and value
+	case s.bin != nil && encParts[c.n.Name] && c.n.Receiver != nil:
+		return func(int) []int { return s.bin.maker(s, c.n, c.recv, "") }
+	case s.bin != nil && s.hashRecv(c):
+		return s.hashFeed(c)
+	case s.bin != nil && c.n.Name != "each_with_index" && blockTakes(c.n.Block) > 1: // the parts of each element
 		return nil
 	case sfElemBlocks[c.n.Name] && c.n.Receiver != nil:
 		return func(i int) []int {
@@ -1991,6 +2120,11 @@ func (s *strFlow) libraryCall(c *sfCall) []int {
 		return c.recv
 	case n.Name == "[]=" || n.Name == "store" || n.Name == "insert":
 		s.store(c, len(c.args)-1)
+		if s.bin != nil && n.Name != "insert" && len(c.args) == 2 {
+			for _, r := range c.recv {
+				s.edge(c.args[0], s.keyOf(r))
+			}
+		}
 		if n.Name == "insert" {
 			return c.recv
 		}
@@ -2017,7 +2151,9 @@ func (s *strFlow) libraryCall(c *sfCall) []int {
 			s.in[f[0]] = append(s.in[f[0]], c.recv...)
 		}
 		s.shareElems(f, [][]int{c.recv}, false)
-		s.shareElems(f, c.args, true)
+		if s.bin == nil || n.Name != "-" && n.Name != "&" { // whose elements are all the receiver's
+			s.shareElems(f, c.args, true)
+		}
 		return f
 	}
 	return s.opaque(n)
@@ -2067,6 +2203,9 @@ func (s *strFlow) shareElems(dst []int, srcs [][]int, followedOnly bool) {
 					continue
 				}
 				s.unify(s.elemOf(a), s.elemOf(d), 0)
+				if s.bin != nil {
+					s.unify(s.keyOf(a), s.keyOf(d), 0)
+				}
 			}
 		}
 	}

@@ -769,6 +769,7 @@ func (f *fctx) genDynCall(n parser.Node, recv expr, name string, args []parser.N
 		} else {
 			f.warn(n, "dynamic call: %s on %s", name, recv.typ)
 		}
+		f.warnDynEncoding(n, name, args)
 	}
 	how := f.dynHow(n, name)
 	defer func(implicit bool) { f.implicitCall = implicit }(f.implicitCall)
