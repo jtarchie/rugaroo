@@ -994,7 +994,7 @@ class File < Object
   def getc = %x{
     self.rbFrozenGuard()
     self.rbReadable()
-    return rbGetc(self.r, self.enc.utf())
+    return rbGetc(self.r, self.enc.chars())
   }
 
   #: () -> Integer?
@@ -1008,7 +1008,7 @@ class File < Object
   def readchar = %x{
     self.rbFrozenGuard()
     self.rbReadable()
-    return *rbEOF(rbGetc(self.r, self.enc.utf()))
+    return *rbEOF(rbGetc(self.r, self.enc.chars()))
   }
 
   #: () -> Integer
