@@ -758,7 +758,9 @@ func (f *fctx) enumAsGiven(n parser.Node, o *entry, recv expr, args []parser.Nod
 	self := f.valueOf(recv)
 	self.x = f.pinX(self.x)
 	given := f.valueOf(f.genExpr(args[0], nil))
-	given.x = f.pinX(given.x)
+	if _, lit := args[0].(*parser.FloatNode); !lit { // `-2.5` pinned would be a Go float64
+		given.x = f.pinX(given.x)
+	}
 	as := []parser.Node{&exprNode{Node: args[0], e: given}}
 	f.asGiven = true
 	defer func() { f.asGiven = false }()
