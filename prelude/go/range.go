@@ -235,6 +235,51 @@ func rbRangeCoverRange[E comparable](r, o *Range[E]) bool {
 	return re >= oe-1
 }
 
+// rbRangeCoverAny is rbRangeCoverRange for ranges whose elements only the run knows: bounds that do not compare
+// ("a".."b" in 1..5) are not covered, as in MRI.
+func rbRangeCoverAny(r, o *Range[any]) bool {
+	for _, x := range rbRangeEnds(r) {
+		for _, y := range rbRangeEnds(o) {
+			if !rbComparable(x, y) {
+				return false
+			}
+		}
+	}
+	return rbRangeCoverRange(r, o)
+}
+
+// rbRangeShape reports whether two ranges have the same kinds of ends.
+func rbRangeShape[E comparable](a, b *Range[E]) bool {
+	return a.excl == b.excl && a.endless == b.endless && a.beginless == b.beginless && a.inf == b.inf
+}
+
+// rbRangeEnds are the bounds r has.
+func rbRangeEnds(r *Range[any]) []any {
+	var out []any
+	if !r.beginless {
+		out = append(out, r.b)
+	}
+	if !r.endless {
+		out = append(out, r.e)
+	}
+	return out
+}
+
+// rbComparable reports whether a <=> b answers.
+func rbComparable(a, b any) bool {
+	a, b = rbUnbox(a), rbUnbox(b)
+	if c, ok := a.(interface{ DynOp_cmp(...any) any }); ok {
+		return c.DynOp_cmp(b) != nil
+	}
+	return bool(rbEq[any](a, b))
+}
+
+// rbRangeOf is the literal b..e of bounds only the run knows: a nil one is no bound, as in MRI (decision 496).
+func rbRangeOf(b, e any, excl bool) *Range[any] {
+	b, e = rbUnbox(b), rbUnbox(e)
+	return &Range[any]{b: b, e: e, excl: excl, beginless: b == nil, endless: e == nil}
+}
+
 // rbRangeIntSum is the sum of b..e (b <= e), a RangeError where MRI's is a Bignum (decision 35).
 func rbRangeIntSum(b, e Integer) Integer {
 	if b > -1<<30 && b < 1<<30 && e > -1<<30 && e < 1<<30 { // (e-b+1)*(b+e) fits
