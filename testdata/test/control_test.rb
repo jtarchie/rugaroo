@@ -2496,6 +2496,42 @@ module ControlTests
       assert_equal [2, 4], nv_xs.map { |x| next x * 2 }
       assert_equal [1], nv_xs.select { |n| next false if n > 1; true }
     end
+
+    def next_twice
+      yield 1
+      yield 2
+    end
+
+    # where nothing uses the value, it is evaluated and dropped (#294)
+    def test_next_with_a_value_nothing_uses
+      out = [] #: Array[Integer]
+      nums = [1, 2, 3] #: Array[Integer]
+      got = nums.each do |x|
+        next out.push(x * 10) if x > 1
+
+        out << x
+      end
+      assert_equal [[1, 20, 30], nums], [out, got]
+      i = 0
+      while i < 4
+        i += 1
+        next i if i == 2
+        next out.push(-i), 5 if i == 3
+
+        out << i
+      end
+      until i == 0
+        next i -= 1
+      end
+      assert_equal [[1, 20, 30, 1, -3, 4], 0], [out, i]
+      seen = [] #: Array[Integer]
+      nums.each { |n| next n }
+      next_twice { |z| next z if z == 1; seen << z }
+      1.upto(3) { |u| next nil if u == 2; seen << u }
+      { a: 1 }.each { |_k, v| next v if v == 1; seen << 9 }
+      nums.each_with_index { |a, j| next a + j if j == 0; seen << j }
+      assert_equal [2, 1, 3, 1, 2], seen
+    end
   end
 
   class ControlConditionalsTest < Minitest::Test
