@@ -7,6 +7,7 @@ class ClosedQueueError < StopIteration; end
 # sync.Mutex plus the owning goroutine's id (decision 104), for owned?, MRI's recursive-locking error and the non-owner unlock error.
 # ponytail: a dead thread's mutexes stay locked (MRI releases them); the upgrade is a per-Thread set of held mutexes, unlocked in rbThreadRun's exit defer.
 # @go_type struct { mu sync.Mutex; owner atomic.Int64 }
+# @named Thread::Mutex
 class Mutex < Object
   #: () -> Mutex
   def self.new = %x{ return &Mutex{} }
@@ -73,6 +74,7 @@ class Mutex < Object
 end
 
 # @go_type struct { cv rbCondVar }
+# @named Thread::ConditionVariable
 class ConditionVariable < Object
   #: () -> self
   def dup = %x{
@@ -128,6 +130,7 @@ end
 
 # @rbs generic E
 # @go_type struct { q *rbQueue[E] }
+# @named Thread::Queue
 class Queue < Object
   #: () -> self
   def freeze = %x{
@@ -236,6 +239,7 @@ end
 
 # @rbs generic E
 # @go_type struct { q *rbBounded[E] }
+# @named Thread::SizedQueue
 class SizedQueue < Object
   #: () -> self
   def freeze = %x{

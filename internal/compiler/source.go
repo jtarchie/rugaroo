@@ -299,6 +299,8 @@ func (f *File) annotations(ln int) map[string][]string {
 			out["hidden"] = nil
 		case t == "@frozen_writes":
 			out["frozen_writes"] = nil
+		case strings.HasPrefix(t, "@named "):
+			out["named"] = []string{strings.TrimSpace(t[len("@named "):])}
 		case strings.HasPrefix(t, "@shown_as "):
 			out["shown_as"] = []string{strings.TrimSpace(t[len("@shown_as "):])}
 		case t == "@value", strings.HasPrefix(t, "@value "), strings.HasPrefix(t, "@value:"):

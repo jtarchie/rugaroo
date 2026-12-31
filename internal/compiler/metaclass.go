@@ -49,7 +49,7 @@ func (c *Compiler) metaFor(cls *Class) *Class {
 		sup = c.classes["Class"]
 	}
 	m := &Class{Name: cls.metaName(), RubyName: cls.RubyName, Methods: map[string]*Method{}, Ivars: map[string]*Ivar{},
-		srcPos: srcPos{cls.File, cls.Line}, Super: sup, metaOf: cls}
+		srcPos: srcPos{cls.File, cls.Line}, Super: sup, metaOf: cls, Display: cls.Display}
 	cls.meta = m
 	sup.Subclasses = append(sup.Subclasses, m)
 	c.classList = append(c.classList, m)

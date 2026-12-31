@@ -221,6 +221,9 @@ func preludeClassAnns(f *File, cls *Class, ann map[string][]string) {
 	if _, ok := ann["frozen_writes"]; ok {
 		cls.frozenWrites = true
 	}
+	if v := ann["named"]; len(v) > 0 { // `# @named Thread::Queue`: the prelude keeps ::Queue, MRI's other name for it
+		cls.Display = v[0]
+	}
 	if v := ann["shown_as"]; len(v) > 0 {
 		cls.shownAs = v[0]
 	}
