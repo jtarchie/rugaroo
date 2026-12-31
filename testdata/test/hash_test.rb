@@ -3280,4 +3280,27 @@ module HashTests
       assert_raises(KeyError) { format("%{a}", Hash.new(nil)) }
     end
   end
+
+  class LeavingBlockTest < Minitest::Test
+    #: () { (Hash[Integer, Integer]) -> void } -> Hash[Integer, Integer]
+    def after
+      h = { 1 => 1, 2 => 2, 3 => 3, 4 => 4 }
+      begin
+        yield h
+      rescue RuntimeError
+        h
+      end
+      h
+    end
+
+    def test_block_leaves_an_in_place_method
+      assert_equal({ 1 => 1, 3 => 3, 4 => 4 }, after { |h| h.select! { |k, _v| break if k == 4; k.odd? } })
+      assert_equal({ 1 => 1, 3 => 3, 4 => 4 }, after { |h| h.keep_if { |k, _v| break if k == 4; k.odd? } })
+      assert_equal({ 2 => 2, 4 => 4 }, after { |h| h.reject! { |k, _v| break if k == 4; k.odd? } })
+      assert_equal({ 2 => 2, 4 => 4 }, after { |h| h.delete_if { |k, _v| k == 4 ? raise("stop") : k.odd? } })
+      assert_equal({ 2 => 2, 4 => 4 }, after { |h| catch(:out) { h.delete_if { |k, _v| k == 4 ? throw(:out) : k.odd? } } })
+      assert_equal({ 1 => 10, 2 => 20, 3 => 30, 4 => 4 }, after { |h| h.transform_values! { |v| v == 4 ? raise("stop") : v * 10 } })
+      assert_equal({ 3 => 3, 4 => 4, 10 => 1, 20 => 2 }, after { |h| h.transform_keys! { |k| k == 3 ? raise("stop") : k * 10 } })
+    end
+  end
 end
