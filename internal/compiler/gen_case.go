@@ -660,7 +660,7 @@ func (f *fctx) typeCaseArm(wn *parser.WhenNode, subjT Type, isUnion bool, remain
 			if isUnion {
 				if ms := takeMembers(remaining, func(m Type) bool {
 					mc := classOf(m)
-					return mc != nil && (f.c.shownClass(mc).isSubclassOf(cls) || numericUser(mc, cls))
+					return mc != nil && (f.c.shownClass(mc).isSubclassOf(cls) || f.c.answersAs(mc, cls) || numericUser(mc, cls))
 				}); len(ms) > 0 {
 					for _, m := range ms {
 						arm.cases = append(arm.cases, f.c.goType(m))

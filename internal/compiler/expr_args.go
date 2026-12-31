@@ -1051,7 +1051,7 @@ func (f *fctx) classOverload(m *Method, owner *Class, recvT Type, name string, a
 var keepsElems = setOf("-", "difference", "&", "intersection", "intersect?", "disjoint?", "subtract", "subset?", "<=", "superset?", ">=", "proper_subset?", "<", "proper_superset?", ">")
 
 // otherElemsTwin is the `_dyn` twin where the other side is known to be a Set or an Array but holds other classes than the
-// receiver does (`Set[1] - Set["a", 1]`): none of those is an element of it (decision 644).
+// receiver does (`Set[1] - Set["a", 1]`): none of those is an element of it (decision 646).
 func (f *fctx) otherElemsTwin(m *Method, owner *Class, recvT Type, name string, args []parser.Node, arg Type) *entry {
 	if tt, ok := arg.(TTuple); ok { // a literal of several kinds, or a pair
 		arg = TClass{C: f.c.classes["Array"], Args: []Type{TUnion{Members: tt.Elems}}}

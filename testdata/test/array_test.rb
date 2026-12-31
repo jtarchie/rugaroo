@@ -3812,6 +3812,22 @@ module ArrayTests
     end
   end
 
+  class NilElementsTest < Minitest::Test
+    #: () -> Array[nil]
+    def nils = [nil]
+
+    #: () -> Set[nil]
+    def nil_set = Set[nil]
+
+    def test_take_any_class
+      xs = nils
+      xs << 1
+      assert_equal [nil, 1], xs
+      assert_equal [[nil, 0], [nil, 1.5]], [nils + [0], nils.concat([1.5])]
+      assert_equal Set[nil, 0], nil_set + [0]
+    end
+  end
+
   class NilableRowsTest < Minitest::Test
     #: (Array[String], Integer) -> Array[Array[String]?]
     def rows(lines, count) = lines.map { |s| s.empty? ? nil : s.split(":", 3)[0, count] }
@@ -4054,7 +4070,7 @@ module ArrayTests
     end
   end
 
-  # The operators given an Array of another element type compare with eql? (decision 644).
+  # The operators given an Array of another element type compare with eql? (decision 646).
   class ArrayOtherElementsTest < Minitest::Test
     #: (untyped) -> untyped
     def u(x) = x
@@ -4075,7 +4091,7 @@ module ArrayTests
     end
   end
 
-  # An untyped index that is a Range at run time assigns the range (decision 644).
+  # An untyped index that is a Range at run time assigns the range (decision 646).
   class ArrayUntypedRangeTest < Minitest::Test
     #: (untyped) -> untyped
     def u(x) = x

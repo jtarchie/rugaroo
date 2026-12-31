@@ -1561,7 +1561,7 @@ module EnumeratorTests
     end
   end
 
-  # Blockless iterators and to_enum on typed and untyped receivers (decision 644).
+  # Blockless iterators and to_enum on typed and untyped receivers (decision 646).
   class BlocklessTest < Minitest::Test
     Pt = Struct.new(:x, :y)
 
@@ -1611,7 +1611,7 @@ module EnumeratorTests
     end
   end
 
-  # A blockless iterator's value is an Enumerator to every test, held untyped too (decision 644).
+  # A blockless iterator's value is an Enumerator to every test, held untyped too (decision 646).
   class BlocklessClassTest < Minitest::Test
     #: (untyped) -> untyped
     def u(x) = x
@@ -1638,6 +1638,11 @@ module EnumeratorTests
       assert_equal "#<Enumerator: [1, 2]:each_slice(1.5)>", u([1, 2]).each_slice(1.5).inspect
       assert_equal "#<Enumerator: [1, 2]:permutation(1.5)>", [1, 2].permutation(1.5).inspect
       assert_equal [[1], [2]], [1, 2].each_cons(1.5).to_a
+    end
+
+    def test_core_subclasses
+      assert_equal [true, true, true], [u([1].lazy).is_a?(Enumerator), [1].lazy.is_a?(Enumerator), u(1.step(5)).is_a?(Enumerator)]
+      assert_equal [true, true, false], [u(SizedQueue.new(1)).is_a?(Queue), u(Queue.new).is_a?(Queue), u(Queue.new).is_a?(SizedQueue)]
     end
 
     def test_narrowed

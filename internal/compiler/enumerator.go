@@ -431,7 +431,7 @@ func (f *fctx) enumRest(n parser.Node, p Param, args []parser.Node, own bool) ([
 
 // genRecvToEnum is `x.to_enum(:each, :diagonal)` where `x.each(:diagonal)` without a block is already an Enumerator
 // (matrix's `return to_enum :each, which unless block_given?`): that call, which defers the iteration as MRI's to_enum
-// does (decision 414). A core method's is one too, as is any on an untyped receiver in user code (decision 644). Any other
+// does (decision 414). A core method's is one too, as is any on an untyped receiver in user code (decision 646). Any other
 // method keeps to_enum's ordinary dispatch.
 func (f *fctx) genRecvToEnum(n *parser.CallNode, expected Type) (expr, bool) {
 	name, args, ok := toEnumOf(n)

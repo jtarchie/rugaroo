@@ -837,7 +837,7 @@ func (f *fctx) jsonArgs(args []parser.Node) []ast.Expr {
 	return []ast.Expr{leaf("(" + a.src() + ").s...")}
 }
 
-// dynHashProc is an untyped `x.to_proc` in user code, where x may be a Hash (decision 644).
+// dynHashProc is an untyped `x.to_proc` in user code, where x may be a Hash (decision 646).
 func (f *fctx) dynHashProc(n parser.Node, recv expr) (expr, bool) {
 	call, ok := n.(*parser.CallNode)
 	if !ok || call.Name != "to_proc" || call.Arguments != nil || f.inDynContainer || f.lenient() || f.f == nil || f.f.isPrelude() || f.c.programDefines("to_proc") {

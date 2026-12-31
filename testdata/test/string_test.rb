@@ -3552,7 +3552,7 @@ module StringTests
     end
   end
 
-  # sub and gsub whose replacement is a Hash only at run time (decision 644).
+  # sub and gsub whose replacement is a Hash only at run time (decision 646).
   class StringUntypedHashTest < Minitest::Test
     #: (untyped) -> untyped
     def u(x) = x

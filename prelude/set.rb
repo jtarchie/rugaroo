@@ -476,7 +476,7 @@ class Set < Object
     out
   end
 
-  # The same for an untyped argument, which may hold other classes, equal to no E, or be another Enumerable (decision 644).
+  # The same for an untyped argument, which may hold other classes, equal to no E, or be another Enumerable (decision 646).
   #: (untyped) -> Set[E]
   def __minus_dyn(o) = self - __eql_elems(o)
 

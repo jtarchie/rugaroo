@@ -332,7 +332,7 @@ module SetTests
     end
   end
 
-  # The operators given a container of another element type compare with eql? (decision 644).
+  # The operators given a container of another element type compare with eql? (decision 646).
   class SetOtherElementsTest < Minitest::Test
     #: (untyped) -> untyped
     def u(x) = x

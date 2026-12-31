@@ -724,11 +724,21 @@ func (f *fctx) gemIterValue(n parser.Node, m *Method, recv expr, block parser.No
 	return expr{x: goExpr(tmp), typ: TAny{}}, ok
 }
 
+// holdsNilableArray reports an Array with an Array? among its elements or theirs: `[[1], nil]`.
+func holdsNilableArray(t Type) bool {
+	tc, ok := t.(TClass)
+	if !ok || tc.C.RubyName != "Array" || len(tc.Args) != 1 {
+		return false
+	}
+	el := stripOpt(tc.Args[0])
+	return isOpt(tc.Args[0]) && isClass(el, "Array") || holdsNilableArray(el)
+}
+
 // chooserTwins are the forms Array#permutation and its siblings take for a count and no block.
 var chooserTwins = setOf("combination", "__permutation_1", "repeated_combination", "repeated_permutation")
 
 // enumAsGiven is `xs.each_cons(1.5)` without a block in user code: the count is read as 1, and inspect shows what was
-// given (decision 644).
+// given (decision 646).
 func (f *fctx) enumAsGiven(n parser.Node, o *entry, recv expr, args []parser.Node) (expr, bool) {
 	if f.asGiven || len(args) != 1 || !strings.HasSuffix(o.M.Name, "_enum") && !chooserTwins[o.M.Name] || f.lenient() || f.f == nil || f.f.isPrelude() || isSplat(args[0]) {
 		return expr{}, false
@@ -758,6 +768,9 @@ func (f *fctx) callMethod0(n parser.Node, e *entry, recv expr, args []parser.Nod
 		return r
 	}
 	o := f.callTwin(n, e, recv, args, block)
+	if o == nil && (m.Name == "flatten" || m.Name == "flatten!") && !f.lenient() && f.f != nil && !f.f.isPrelude() && isClass(recv.typ, "Array") && holdsNilableArray(recv.typ) {
+		f.errorf(n, "%s of an Array whose Arrays may be nil (%s) is not supported: its answer has no type; annotate it `Array[untyped]`", m.Name, recv.typ)
+	}
 	if r, ok := f.runTimeHash(n, e, recv, args, block); ok {
 		return r
 	}
@@ -1492,7 +1505,7 @@ func (f *fctx) untypedTwinArg(e *entry, recvT Type, args []parser.Node, block pa
 }
 
 // runTimeHash is a program's `s.gsub(pat, by)` where by is untyped: a Hash maps each match, any other value is the
-// replacement (decision 644).
+// replacement (decision 646).
 func (f *fctx) runTimeHash(n parser.Node, e *entry, recv expr, args []parser.Node, block parser.Node) (expr, bool) {
 	m := e.M
 	if m.Name != "sub" && m.Name != "gsub" || len(args) != 2 || block != nil || !isClass(recv.typ, "String") || m.File == nil || !m.File.isPrelude() ||

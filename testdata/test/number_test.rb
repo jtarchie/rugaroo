@@ -3166,7 +3166,7 @@ module NumberTests
     end
   end
 
-  # round(half:) on an untyped number (decision 644).
+  # round(half:) on an untyped number (decision 646).
   class UntypedRoundTest < Minitest::Test
     #: (untyped) -> untyped
     def u(x) = x

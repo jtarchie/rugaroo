@@ -3374,6 +3374,11 @@ module HashTests
     #: (untyped) -> untyped
     def loose(x) = x
 
+    def test_nilable_arrays
+      assert_equal [[nil], [nil, 1, 2]], [{ nil => [], [] => [] }.flatten(7), { nil => [1], [2] => [] }.flatten(2)]
+      assert_equal [1, nil, 2, 3], { 1 => nil, 2 => [3] }.flatten(-1)
+    end
+
     def test_depth_zero_and_below
       h = { [1] => [2, [3]] }
       assert_equal [[[1], [2, [3]]]], h.flatten(0)
@@ -3387,7 +3392,7 @@ module HashTests
     end
   end
 
-  # Hash#to_proc, typed and untyped, and transform_keys! by a Hash on an untyped one (decision 644).
+  # Hash#to_proc, typed and untyped, and transform_keys! by a Hash on an untyped one (decision 646).
   class HashProcTest < Minitest::Test
     class Kept < Hash; end
 

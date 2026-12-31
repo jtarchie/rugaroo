@@ -468,7 +468,7 @@ class Array < Object
   #: (Array[E]) -> Array[E]
   def difference(other) = self - other
 
-  # An untyped Array may hold other classes, which equal no E (decision 644).
+  # An untyped Array may hold other classes, which equal no E (decision 646).
   #: (untyped) -> Array[E]
   def __minus_dyn(other) = self - __eql_elems(other)
 
