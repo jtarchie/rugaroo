@@ -666,7 +666,7 @@ class String
 
   # gsub(pat).with_index(offset) { |match, i| }: the block's value replaces the match, as gsub's own block's does.
   #: (untyped, Integer) { (String, Integer) -> untyped } -> String
-  def __gsub_with_index(pat, offset) = %x{ String(rbReSub(rbPattern(pat), string(self), -1, rbReBlock(rbIndexed(offset, blk)))) }
+  def __indexed_gsub(pat, offset) = %x{ String(rbReSub(rbPattern(pat), string(self), -1, rbReBlock(rbIndexed(offset, blk)))) }
 
   # A pattern with groups yields each match's groups instead: that is
   # __scan_groups, which the compiler picks for a literal with groups.
@@ -679,9 +679,15 @@ class String
   }
 
   # scan where the pattern is known only at run time (a gem's untyped receiver, decision 331): each match, or each
-  # match's groups when the pattern has them, as MRI decides.
-  #: (Regexp) -> untyped
-  def __scan_any(re) = re.__groups? ? __scan_groups(re) : scan(re)
+  # match's groups when the pattern has them, as MRI decides. A String is matched as it is (rubocop's `@source.scan('*')`).
+  #: (untyped) -> untyped
+  def __scan_any(pat)
+    re = __pattern(pat)
+    re.__groups? ? __scan_groups(re) : scan(re)
+  end
+
+  #: (untyped) -> Regexp
+  def __pattern(pat) = %x{ return rbPattern(pat) }
 
   # The block form: the same values, yielded; self after.
   #: (Regexp) { (untyped) -> untyped } -> String

@@ -60,7 +60,7 @@ func declaresVoid(m *Method) bool {
 func (c *Compiler) voidRead(m *Method) bool {
 	key := voidKey(m)
 	if c.infer != nil {
-		if open, ok := c.infer.voidOpen[key]; ok && (open || !c.round) {
+		if open, ok := c.infer.VoidOpen[key]; ok && (open || !c.round) {
 			return open
 		}
 	}
@@ -90,21 +90,21 @@ func (c *Compiler) decideVoids(inf *inference) bool {
 	if len(c.voidMaybe) == 0 {
 		return false
 	}
-	if inf.voidOpen == nil {
-		inf.voidOpen = map[pendingKey]bool{}
+	if inf.VoidOpen == nil {
+		inf.VoidOpen = map[pendingKey]bool{}
 	}
 	w := c.newReadWalk(true)
 	w.run()
 	read, byUser := w.readMethods(false), w.readMethods(true)
 	opened := false
 	for k, ms := range c.voidMaybe {
-		inf.voidOpen[k] = slices.ContainsFunc(ms, func(m *Method) bool {
+		inf.VoidOpen[k] = slices.ContainsFunc(ms, func(m *Method) bool {
 			if c.gemFile(m.File) && !c.userOverrides(m) { // a gem's calls of its own mean what its signature says, and so may one on an untyped receiver
 				return byUser[m]
 			}
 			return read[m]
 		})
-		opened = opened || inf.voidOpen[k]
+		opened = opened || inf.VoidOpen[k]
 	}
 	return opened
 }
@@ -218,12 +218,14 @@ type readWalk struct {
 	def   *parser.DefNode
 
 	runnable map[mixedKey][]*Method // callable's answers
+	slots    map[*Method][]*Method  // each method's slotDefs
+	below    map[*Class][]*Class    // each class's inheritors
 	syms     map[string]bool        // the Symbols spelled as values, any of which a block operand may be
 	blocks   []readCtx              // what becomes of the results of the operands no name walk bounds
 }
 
 func (c *Compiler) newReadWalk(typed bool) *readWalk {
-	w := &readWalk{c: c, typed: typed, defs: map[string][]*Method{}, runnable: map[mixedKey][]*Method{}, syms: map[string]bool{}}
+	w := &readWalk{c: c, typed: typed, defs: map[string][]*Method{}, runnable: map[mixedKey][]*Method{}, slots: map[*Method][]*Method{}, below: map[*Class][]*Class{}, syms: map[string]bool{}}
 	for _, m := range c.userMethods() {
 		w.defs[defName(m)] = append(w.defs[defName(m)], m)
 	}
@@ -291,8 +293,11 @@ func (w *readWalk) readNames() map[string]bool {
 		}
 		reads[s.name] = true
 		var out []*parser.DefNode
-		for name, ms := range w.defs {
-			if name == strings.TrimPrefix(s.name, withBlock) || s.name == anyName {
+		for _, m := range w.defs[strings.TrimPrefix(s.name, withBlock)] {
+			out = append(out, m.Node)
+		}
+		if s.name == anyName {
+			for _, ms := range w.defs {
 				for _, m := range ms {
 					out = append(out, m.Node)
 				}
@@ -365,7 +370,7 @@ func (w *readWalk) callable(k *Class, name string) []*Method {
 	if ok {
 		return ms
 	}
-	for _, sub := range w.c.inheritors(k) {
+	for _, sub := range w.inheritors(k) {
 		if e := sub.lookup(name); e != nil && !slices.Contains(ms, e.M) {
 			ms = append(ms, e.M)
 		}
@@ -376,7 +381,25 @@ func (w *readWalk) callable(k *Class, name string) []*Method {
 
 // inSlot reports that d is m or a definition below it.
 func (w *readWalk) inSlot(m, d *Method) bool {
-	return m == d || m.Owner != nil && d.Owner != nil && slices.Contains(w.c.slotDefs(m), d)
+	if m == d || m.Owner == nil || d.Owner == nil {
+		return m == d
+	}
+	defs, ok := w.slots[m]
+	if !ok {
+		defs = slotDefsIn(m, w.inheritors(m.Owner))
+		w.slots[m] = defs
+	}
+	return slices.Contains(defs, d)
+}
+
+// inheritors is the compiler's, asked once per class: every call of the program asks it, and each answer walks every class.
+func (w *readWalk) inheritors(k *Class) []*Class {
+	ks, ok := w.below[k]
+	if !ok {
+		ks = w.c.inheritors(k)
+		w.below[k] = ks
+	}
+	return ks
 }
 
 // receivers are the classes of the receiver of s's call; false when the graph does not know them all.

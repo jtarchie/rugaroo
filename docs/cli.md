@@ -75,7 +75,7 @@ The program is built as several Go packages, so an edited test does not build th
 again, and Go does not inline, which halves its work. A test that computes for a long time runs up to twice as
 slow for it: `-packages=false` builds one optimized file instead, as `rugaroo build` does, and so do
 `-pgo`, `-profile-out` and `-compiler tinygo`. Any `-gcflags` of your own turns inlining back on
-([decision 638](decisions/638.md)).
+([decision 636](decisions/636.md)).
 
 ## `rugaroo web`
 

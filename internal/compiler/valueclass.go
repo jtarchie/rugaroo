@@ -244,6 +244,9 @@ func (c *Compiler) collectValueClassAs(ctx context.Context, f *File, n *parser.C
 		declare = c.declareHidden
 	}
 	cls := declare(f, full, line, false)
+	if hidden {
+		cls.Display = fmt.Sprintf("#<Class:%s:%d>", f.Name, line)
+	}
 	cls.superRef = &constRef{node: &parser.ConstantReadNode{Name: kind.superName()}, file: f}
 	bases := c.structBases(f, call, scope)
 	if kind == valueStruct && len(bases) > 0 {
@@ -426,7 +429,12 @@ func valueClassSource(kind valueKind, full string, members []string, types []rbs
 	if len(insp) > 0 {
 		fields = " " + strings.Join(insp, ", ")
 	}
-	fmt.Fprintf(&b, "  #: () -> ::String\n  def __inspect = \"#<%s #{__class_name}%s>\"\n", kind, fields) // the class's own name: MRI does not call an overridden `name`
+	named := " #{__class_name}"
+	if strings.Contains(full, anonPrefix) { // no name to print, unless a subclass's
+		b.WriteString("  #: () -> ::String\n  def __named = __class_name.start_with?(\"#<\") ? \"\" : \" \" + __class_name\n")
+		named = "#{__named}"
+	}
+	fmt.Fprintf(&b, "  #: () -> ::String\n  def __inspect = \"#<%s%s%s>\"\n", kind, named, fields) // the class's own name: MRI does not call an overridden `name`
 	pub("inspect", "  #: () -> ::String\n  def inspect = __inspect\n")
 	pub("to_s", "  #: () -> ::String\n  def to_s = __inspect\n") // MRI's to_s is inspect's C function, not a call of the method
 	// pp's Struct/Data layout (decision 113): the kind and the values, in members order

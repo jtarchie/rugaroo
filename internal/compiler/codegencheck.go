@@ -116,7 +116,7 @@ func (c *Compiler) graphFunc(gr, cg Type) Type {
 	out := cf
 	out.Params = slices.Clone(cf.Params)
 	for i := range out.Params {
-		if t, ok := c.infer.types[gf.Src.arg(i)]; ok {
+		if t, ok := c.infer.Types[gf.Src.arg(i)]; ok {
 			out.Params[i] = t
 		}
 	}

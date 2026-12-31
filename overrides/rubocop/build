@@ -16,5 +16,6 @@ flags=()
 cd "$W"
 cp "$here/main.rb" main.rb
 echo "MRI:      $(ruby $I main.rb --cache false --no-parallel a.rb 2>/dev/null | tail -1)"
-time "$rugaroo" build "${flags[@]}" $I -o "$W/rubocop" -trace main.rb --cache false --no-parallel a.rb
+# The Go compiler holds the peak: 23 GB at GOGC=100 and 40 GB at rugaroo's default of 400, in the same time (decision 515).
+time GOGC=${GOGC:-100} "$rugaroo" build "${flags[@]}" $I -o "$W/rubocop" -trace main.rb --cache false --no-parallel a.rb
 echo "compiled: $("$W/rubocop" --cache false --no-parallel a.rb 2>/dev/null | tail -1)"

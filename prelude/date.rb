@@ -61,13 +61,22 @@ class Date < Object
   }
 
   #: (String) -> Date
-  def self.iso8601(s) = parse(s)
+  def self.iso8601(s) = %x{ return rbNewDate(rbDateISO8601(string(s))) }
+
+  #: (String) -> Date
+  def self.xmlschema(s) = iso8601(s)
 
   #: (String) -> Date
   def self.rfc3339(s) = parse(s)
 
   #: (String) -> Date
   def self.httpdate(s) = parse(s)
+
+  #: (String) -> Date
+  def self.rfc2822(s) = DateTime.rfc2822(s).to_date
+
+  #: (String) -> Date
+  def self.rfc822(s) = rfc2822(s)
 
   #: (String) -> Date
   def self.jisx0301(s) = %x{
@@ -324,7 +333,7 @@ class DateTime < Date
   def self.today = raise(NoMethodError, "undefined method 'today' for class DateTime")
 
   #: (String) -> DateTime
-  def self.parse(s) = %x{ return rbNewDateTime(rbDateTimeParse(string(s))) }
+  def self.parse(s) = %x{ return rbNewDateTime(rbDateTimeParse(string(s), false)) }
 
   #: (String) -> DateTime
   def self.iso8601(s) = %x{ return rbNewDateTime(rbDateTimeISO8601(string(s))) }

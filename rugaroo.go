@@ -151,7 +151,7 @@ func CompileFiles(ctx context.Context, files []File, loadPath ...string) ([]byte
 	return out, warnings, nil
 }
 
-// CompileTests is CompileFiles for `rugaroo test`: with the gems the files require, as CompileWithGemDirs finds a program's (decision 638).
+// CompileTests is CompileFiles for `rugaroo test`: with the gems the files require, as CompileWithGemDirs finds a program's (decision 636).
 func CompileTests(ctx context.Context, files []File, gemDirs []string, loadPath ...string) ([]byte, []string, error) {
 	srcs := make([]compiler.Source, len(files))
 	for i, f := range files {
@@ -241,7 +241,7 @@ func WritePackages(dir, module string, code []byte) (string, error) {
 }
 
 // WriteTestPackages is WritePackages for `rugaroo test`, whose unchanged suite must not be laid out again: the files of one text are
-// kept in the user cache directory (decision 638). It reports false, with nothing written, for a program that cannot be split.
+// kept in the user cache directory (decision 636). It reports false, with nothing written, for a program that cannot be split.
 func WriteTestPackages(dir, module string, code []byte) (bool, error) {
 	stored, err := compiler.StoredText("packages "+module, code, func() ([]byte, error) {
 		var files map[string][]byte // nil: one package

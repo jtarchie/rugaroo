@@ -50,7 +50,7 @@ func CompileWithGemDirs(ctx context.Context, preludeFS, gemSigs fs.FS, sources [
 	return compileWithGems(ctx, preludeFS, gemSigs, sources, gemDirs, loadPath, boot.Capture)
 }
 
-// CompileTestsWithGemDirs is CompileWithGemDirs for the files of a test suite: boot requires every one and runs no test (decision 638).
+// CompileTestsWithGemDirs is CompileWithGemDirs for the files of a test suite: boot requires every one and runs no test (decision 636).
 func CompileTestsWithGemDirs(ctx context.Context, preludeFS, gemSigs fs.FS, sources []Source, gemDirs []string, loadPath ...string) ([]byte, []string, error) {
 	files := make([]string, len(sources))
 	for i, s := range sources {

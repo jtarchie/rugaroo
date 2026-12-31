@@ -1151,7 +1151,63 @@ func sfClassMaker(n parser.Node) bool {
 
 var sfDynNames = setOf("send", "public_send", "__send__", "method", "public_method", "instance_method")
 
+// template walks the ERB template the call n renders (decision 111): its code runs where the call is and names the caller's
+// locals. Its value is a new String.
+func (s *strFlow) template(n *parser.CallNode) {
+	t := s.c.erbSnippets[n]
+	if t == nil || s.file == t {
+		return
+	}
+	vars := map[string]int{}
+	for i := len(s.scopes) - 1; i >= 0; i-- { // the names in view here, the innermost of each
+		for name, id := range s.scopes[i].vars {
+			if vars[name] == 0 {
+				vars[name] = id
+			}
+		}
+		if s.scopes[i].def != nil {
+			break
+		}
+	}
+	here := s.scopes[len(s.scopes)-1]
+	for _, x := range t.Root.Statements.Body {
+		if w, ok := x.(*parser.LocalVariableWriteNode); ok && erbDeclares(w) && vars[w.Name] == 0 {
+			vars[w.Name] = s.local(w.Name, 0) // assigned further down
+		}
+	}
+	file, frozen := s.file, s.frozen
+	s.file, s.frozen = t, false
+	s.scopes = append(s.scopes, &sfScope{vars: vars, def: here.def})
+	s.stmts(t.Root.Statements)
+	s.pop()
+	s.file, s.frozen = file, frozen
+}
+
+// templateOutput is `<%= x %>`, `__erb1 << ((x).to_s)`: a copy of x.
+func (s *strFlow) templateOutput(n *parser.CallNode) bool {
+	if s.c.erbHosts[s.file] == nil || !erbOutput(n) {
+		return false
+	}
+	for _, a := range callArgs(n) {
+		if p, ok := a.(*parser.ParenthesesNode); ok {
+			if st, ok := p.Body.(*parser.StatementsNode); ok && len(st.Body) == 1 {
+				a = st.Body[0]
+			}
+		}
+		if c, ok := a.(*parser.CallNode); ok && c.Name == "to_s" && c.Receiver != nil {
+			s.eval(c.Receiver)
+			continue
+		}
+		s.eval(a)
+	}
+	return true
+}
+
 func (s *strFlow) call(n *parser.CallNode) []int {
+	if s.templateOutput(n) {
+		return nil
+	}
+	defer s.template(n)                                      // after its receiver and arguments
 	if (n.Name == "+@" || n.Name == "new") && sfIsFresh(n) { // `+"lit"`, String.new(s): a new String
 		for _, a := range callArgs(n) {
 			s.eval(a)

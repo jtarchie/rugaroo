@@ -11,11 +11,14 @@ import (
 	"github.com/rugaroo-ruby/rugaroo/internal/rbs"
 )
 
-// abstractStub reports a prelude module method whose body only raises NotImplementedError: a requirement the module
-// types its own calls by (Comparable#<=>), which the includer must meet.
+// abstractStub reports a prelude module method the module types its own calls by, which the includer must meet: one
+// whose body only raises NotImplementedError, and Comparable#<=>.
 func abstractStub(m *Method) bool {
 	if m.File == nil || !m.File.isPrelude() || m.Node == nil {
 		return false
+	}
+	if m.Name == "<=>" && m.Owner != nil && m.Owner.RubyName == "Comparable" {
+		return true
 	}
 	body := m.Node.Body
 	if st := soleStmt(body); st != nil {
@@ -610,6 +613,8 @@ func (c *Compiler) copyIncluderTemplates() {
 		if len(incs) == 0 || len(incs) != len(mod.includers) {
 			continue
 		}
+		// a class that extends the module calls the module's own (rubocop's SpaceCorrector over SurroundingSpace): it stays
+		extended := c.extendsAClass(mod)
 		var copied []*Method
 		for _, mm := range slices.Clone(mod.MethodList) {
 			if mm.Kind != kindDef || mm.Node == nil || mm.sigText != "" || mm.sig != nil || mentionsIvar(mm) || containsSuper(mm.Node.Body) ||
@@ -637,7 +642,7 @@ func (c *Compiler) copyIncluderTemplates() {
 				cls.MethodList = append(cls.MethodList, &cp)
 				cls.msetCache, cls.msetIndex = nil, nil
 			}
-			if !supered {
+			if !supered && !extended {
 				copied = append(copied, mm)
 			}
 		}
@@ -650,6 +655,13 @@ func (c *Compiler) copyIncluderTemplates() {
 			mod.msetCache, mod.msetIndex = nil, nil
 		}
 	}
+}
+
+// extendsAClass reports whether a class object includes mod (`extend Mod`).
+func (c *Compiler) extendsAClass(mod *Class) bool {
+	return slices.ContainsFunc(c.classList, func(k *Class) bool {
+		return k.metaOf != nil && slices.ContainsFunc(k.Includes, func(inc Include) bool { return inc.Mod == mod })
+	})
 }
 
 // callsIncluderOnly reports whether m's body calls on self a name that neither m's module nor Object (nor a top-level

@@ -224,6 +224,7 @@ func rbDirname(path string) string {
 func rbExtname(path string) string {
 	b := rbTrimSlash(path)
 	b = b[strings.LastIndexByte(b, '/')+1:]
+	b = strings.TrimLeft(b, ".")
 	i := strings.LastIndexByte(b, '.')
 	if i <= 0 || strings.TrimLeft(b, ".") == "" {
 		return ""
@@ -630,4 +631,13 @@ func rbDevMinor(dev uint64) Integer {
 		return Integer(dev&0xff | (dev>>12)&^0xff)
 	}
 	return Integer(dev & 0xffffff)
+}
+
+// rbRelativeName is the require name of require_relative's name in a gem's file in dir; an absolute one (`Dir[...].each
+// { |f| require_relative f }`) is its own.
+func rbRelativeName(dir string, name String) String {
+	if strings.HasPrefix(string(name), "/") {
+		return name
+	}
+	return String(filepath.Join(dir, string(name)))
 }

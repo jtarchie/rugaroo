@@ -364,20 +364,20 @@ func (c *Compiler) paramShape(k pendingKey) recShape {
 		c.recMemo = map[pendingKey]recShape{}
 	}
 	var out recShape
-	_, marked := c.infer.types[recMarkKey(k)]
-	_, bad := c.infer.types[recBadKey(k)]
+	_, marked := c.infer.Types[recMarkKey(k)]
+	_, bad := c.infer.Types[recBadKey(k)]
 	if marked && !bad {
 		out = recShape{}
 		prefix := string(k) + "%"
-		for fk, t := range c.infer.types {
+		for fk, t := range c.infer.Types {
 			name, ok := strings.CutPrefix(string(fk), prefix)
 			if !ok || name == "" || name == "!" || strings.HasPrefix(name, "?") {
 				continue
 			}
-			_, opt := c.infer.types[recOptKey(k, name)]
+			_, opt := c.infer.Types[recOptKey(k, name)]
 			out[name] = recField{typ: c.rehome(t), opt: opt}
 		}
-		for fk := range c.infer.types { // a field every call left untyped has no type key: optional, untyped
+		for fk := range c.infer.Types { // a field every call left untyped has no type key: optional, untyped
 			if name, ok := strings.CutPrefix(string(fk), prefix+"?"); ok {
 				if _, has := out[name]; !has {
 					out[name] = recField{typ: TAny{}, opt: true}

@@ -47,5 +47,78 @@ module ErbTests
       T
       assert_equal "1:1\n1:10\n2:2\n2:20\n", tpl.result(binding)
     end
+
+    # A template's code is the method's own, for decision 543's question of who holds a String.
+    def test_append_to_a_shared_string
+      a = +"a"
+      b = a
+      ERB.new("<% a << 'b' %>").result(binding)
+      assert_equal %w[ab ab], [a, b]
+      assert_equal "ab|abc|abc", ERB.new("<%= b %>|<% a << 'c' %><%= b %>|<%= a %><% b << 'd' %>").result(binding)
+      assert_equal %w[abcd abcd], [a, b]
+      seen = [] #: Array[String]
+      %w[q r].each do |w|
+        x = +"-"
+        y = x
+        seen << ERB.new("<% 2.times { x << w } %><%= y %>").result(binding) << y
+      end
+      assert_equal %w[-qq -qq -rr -rr], seen
+    end
+
+    def test_store_then_append
+      held = [] #: Array[String]
+      c = +"c"
+      ERB.new("<% held << c %>").result(binding)
+      c << "1"
+      assert_equal [["c1"], "c1"], [held, c]
+      d = +"d"
+      assert_equal "d", ERB.new("<%= d %><% d << '!' << '?' %>").result(binding)
+      assert_equal "d!?", d
+      e = +"e" # nothing else holds it: a plain buffer
+      assert_equal "e ef 2", ERB.new("<%= e %> <% e << 'f' %><%= e %> <%= e.size %>").result(binding)
+    end
+  end
+
+  class Page
+    attr_reader :log, :same
+
+    #: (Array[String]) -> void
+    def initialize(items)
+      @items = items
+      @made = 0
+      @log = +""
+      @same = @log
+    end
+
+    #: (String) -> String
+    def item(text) = "[#{text}]"
+
+    #: () -> String
+    def render
+      ERB.new("<% @items.each do |i| @made += 1; @log << i %><%= item(i) %><% end %> <%= @made %><% @late = 5 %>").result(binding) + @late.to_s
+    end
+  end
+
+  module Shout
+    TEMPLATE = ERB.new("<%= @word %>!")
+
+    #: () -> String
+    def shout
+      @word = "hey"
+      TEMPLATE.result(binding)
+    end
+  end
+
+  class Shouter
+    include Shout
+  end
+
+  class ErbIvarTest < Minitest::Test
+    def test_reads_and_writes_the_objects_ivars
+      page = Page.new(%w[a b])
+      assert_equal "[a][b] 25", page.render
+      assert_equal %w[ab ab], [page.log, page.same]
+      assert_equal "hey!", Shouter.new.shout
+    end
   end
 end

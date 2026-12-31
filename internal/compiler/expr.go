@@ -549,6 +549,9 @@ func (f *fctx) genRange(n *parser.RangeNode, expected Type) expr {
 			types = append(types, f.genExpr(p, want).typ)
 		}
 	})
+	if isClass(want, "Integer") && !isFloatInfinity(n.Right) && slices.ContainsFunc(types, f.mayNotBeInteger) {
+		want = nil // `xs[1..2.5]`: an index reads the ends as they are (rbIndexRange), anything else refuses the Range by its type
+	}
 	optEnd := f.nilableRangeEnd(n, want, types)
 	elem := want
 	inf := len(types) == 2 && isClass(types[0], "Integer") && isFloatInfinity(n.Right) && (want == nil || isClass(want, "Integer"))
@@ -579,7 +582,16 @@ func (f *fctx) genRange(n *parser.RangeNode, expected Type) expr {
 	default:
 		elts = append(elts, kv("endless", id("true")))
 	}
-	return expr{x: f.rangeLit(t, elts, n.IsEXCLUDE_END()), typ: t}
+	x := f.rangeLit(t, elts, n.IsEXCLUDE_END())
+	if holdsNil(elem) && slices.ContainsFunc(types, holdsNil) {
+		x = goCall("rbRangeEnds", "", x)
+	}
+	return expr{x: x, typ: t}
+}
+
+// mayNotBeInteger: a range's end of type t is another number, or only the run knows what it is.
+func (f *fctx) mayNotBeInteger(t Type) bool {
+	return isAny(t) && !f.lenient() || !isClass(t, "Integer") && numLevel(classOf(t)) >= 0
 }
 
 // rangeLit is (&Range[E]{elts}), with excl last.

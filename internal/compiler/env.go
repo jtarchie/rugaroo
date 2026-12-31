@@ -13,7 +13,7 @@ type envConfig struct {
 	GemWarnings   bool   // RUGAROO_GEM_WARNINGS: print gem files' warnings too
 	PruneDebug    bool   // RUGAROO_PRUNE_DEBUG: why gem pruning reached each method name
 	Library       bool   // RUGAROO_LIBRARY: keep every public method of the user files and list them in a trailing rugaroo:api comment (decision 597)
-	StableGems    bool   // RUGAROO_STABLE_GEMS: a gem's parameter holding a class of the program's own is untyped, so the gem's Go does not name it; `rugaroo test` sets it (decision 638)
+	StableGems    bool   // RUGAROO_STABLE_GEMS: a gem's parameter holding a class of the program's own is untyped, so the gem's Go does not name it; `rugaroo test` sets it (decision 636)
 	NoPrune       bool   // RUGAROO_NO_PRUNE: keep every declaration
 	PruneWhy      bool   // RUGAROO_PRUNE_WHY: the keep chains of the pruner
 	KeepGoing     bool   // RUGAROO_KEEP_GOING: record a collect error and go on

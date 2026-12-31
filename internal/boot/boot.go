@@ -299,7 +299,7 @@ func Capture(ctx context.Context, entry string, loadPaths ...string) (*Manifest,
 
 // CaptureLoad is Capture for a test suite: files are required in order, as Ruby's `minitest` command does, and the run ends
 // there. Its at_exit blocks do not run, so neither do the tests: a failing one must not fail the compile, nor what a test
-// does happen at a compile (decision 638).
+// does happen at a compile (decision 636).
 func CaptureLoad(ctx context.Context, files []string, loadPaths ...string) (*Manifest, error) {
 	r := bootRun{gemfile: filepath.Dir(files[0]), entry: files[0]}
 	for _, f := range files {

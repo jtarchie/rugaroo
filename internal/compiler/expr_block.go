@@ -922,6 +922,19 @@ func (f *fctx) bindClosureParams(n parser.Node, names blockParams, params []Type
 	if arm := f.armParams; arm != nil && !rest && len(names) <= len(params) && !names.hasTuple() && !names.hasRest() {
 		return f.bindNarrowed(n, names, params, arm)
 	}
+	if rest && len(params) == 1 && isAny(params[0]) && len(names) > 0 && (len(names) > 1 || names[0].Name == procArgs) && !isLambdaCall(n) {
+		goParams, pro := f.bindVariadic(n, names, params, rest)
+		rp, _, _ := strings.Cut(goParams[0], " ")
+		return goParams, func() { // `|a, *b|` and `|a, b = 2, *c|` spread a lone Array over their names, however the block is called (decision 367)
+			f.assignTo(goExpr(rp), goCall("rbAutoSplat", "", goExpr(rp)))
+			pro()
+		}
+	}
+	return f.bindVariadic(n, names, params, rest)
+}
+
+// bindVariadic is bindClosureParams for a closure whose names take the Go params by position.
+func (f *fctx) bindVariadic(n parser.Node, names blockParams, params []Type, rest bool) ([]string, func()) {
 	k, lead, extra := len(params), names, blockParams(nil)
 	restName := ""
 	if rest {
@@ -1004,9 +1017,9 @@ func (f *fctx) bindNarrowed(n parser.Node, names blockParams, params, arm []Type
 // withNextTail runs gen(t) with t as the tail a bare `next` returns through.
 func (f *fctx) withNextTail(t tail, gen func(tail)) {
 	saved := f.nextTail
+	defer func() { f.nextTail = saved }() // when gen panics too: an arm that does not compile is caught, and the enclosing block goes on
 	f.nextTail = t
 	gen(t)
-	f.nextTail = saved
 }
 
 // iterClassTwin is an iterator call's twin for its one argument's class, as other calls take: (1.0..2.0).step(0.5) is __step_float (decision 299).

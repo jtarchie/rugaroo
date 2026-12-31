@@ -494,10 +494,10 @@ class Integer < Object
   def __times_enum = %x{ return rbEnumOf(self.Times(), any(self), "times", rbSizeOf(max(self, 0)), nil) }
 
   #: (Integer) -> Enumerator[Integer]
-  def __upto_enum(limit) = %x{ return rbEnumOf(self.Upto(limit), any(self), "upto("+string(rbInspect(limit))+")", func() *Integer { n := rbRangeIntCount(self, limit, false); return &n }, nil) }
+  def __upto_enum(limit) = %x{ return rbEnumOf(self.Upto(limit), any(self), "upto("+string(rbInspect(limit))+")", func() *Integer { n := rbRangeIntCount(self, limit); return &n }, nil) }
 
   #: (Integer) -> Enumerator[Integer]
-  def __downto_enum(limit) = %x{ return rbEnumOf(self.Downto(limit), any(self), "downto("+string(rbInspect(limit))+")", func() *Integer { n := rbRangeIntCount(limit, self, false); return &n }, nil) }
+  def __downto_enum(limit) = %x{ return rbEnumOf(self.Downto(limit), any(self), "downto("+string(rbInspect(limit))+")", func() *Integer { n := rbRangeIntCount(limit, self); return &n }, nil) }
 
   #: (Integer) -> Integer
   def &(other) = %x{ self & other }
@@ -693,10 +693,13 @@ module Kernel
 
   #: (untyped) -> Array[untyped]
   def Array(x) = %x{
-    if x == nil { // to_ary/to_a are not consulted: an Array is itself, anything else is wrapped
-      return NewArray[any]()
+    if a, ok := x.(Array_Any); ok {
+      return a._ToAny()
     }
-    return rbToAry(x)
+    if a, ok := rbCheckAry(x); ok {
+      return a
+    }
+    return &Array[any]{s: rbSplatObj(x)} // to_a's Array, a Hash's pairs, nothing for nil, else x itself
   }
 
   #: (untyped) -> Integer

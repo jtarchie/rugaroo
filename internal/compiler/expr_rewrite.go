@@ -175,6 +175,9 @@ func (f *fctx) callSugar(n *parser.CallNode, expected Type) (expr, bool) {
 	if c := f.injectSymbol(n); c != nil {
 		return f.genCall(c, expected), true
 	}
+	if c := f.pairFold(n); c != nil {
+		return f.genCall(c, expected), true
+	}
 	if to := renamedCall(n); to != "" {
 		c := *n
 		c.Name = to
@@ -245,6 +248,51 @@ func foldBySymbol(n *parser.CallNode, args []parser.Node, sym *parser.SymbolNode
 		c.Arguments = &parser.ArgumentsNode{Location: n.Arguments.Location, Arguments: args[:1]}
 	}
 	return &c
+}
+
+// isFold is `xs.inject { }` or `reduce` with no initial value.
+func isFold(n *parser.CallNode) bool {
+	return (n.Name == "inject" || n.Name == "reduce") && n.Receiver != nil && n.Block != nil && len(callArgs(n)) == 0
+}
+
+// foldedPair is the pair Enumerable's inject takes one by one from a receiver of type recv: a Hash's, an Array of pairs'.
+func foldedPair(recv Type) (TTuple, bool) {
+	rc, ok := recv.(TClass)
+	if !ok {
+		return TTuple{}, false
+	}
+	e := rc.C.lookup("__fold_same")
+	if e == nil || len(rc.C.TypeParams) != len(rc.Args) {
+		return TTuple{}, false
+	}
+	env := map[string]Type{}
+	for i, tp := range rc.C.TypeParams {
+		env[tp] = rc.Args[i]
+	}
+	el := subst(e.M.Block.Params[0], e.Env) // Enumerable's E in terms of the class's own parameters
+	t, ok := subst(el, env).(TTuple)
+	return t, ok
+}
+
+// pairFold is `{ a: 1, b: 2 }.reduce { |a, b| a + b }`, a fold of pairs whose block answers no pair of their types: the
+// accumulator is untyped, the Array MRI has there.
+func (f *fctx) pairFold(n *parser.CallNode) *parser.CallNode {
+	if !isFold(n) {
+		return nil
+	}
+	pair, ok := foldedPair(f.probeType(n.Receiver, nil))
+	if !ok {
+		return nil
+	}
+	same := *n
+	same.Name = "__fold_same"
+	var got expr
+	err := f.attempt(func() { f.probe(func() { got = f.genExpr(&same, nil) }) })
+	if err == nil && typeEq(got.typ, pair) {
+		return nil
+	}
+	same.Name = "__fold_pairs"
+	return &same
 }
 
 // sumOwners are the classes whose sum sumPlus may rewrite.
@@ -626,27 +674,47 @@ func (f *fctx) stringElements(n *parser.CallNode) bool {
 
 // withIndexChains are the blockless Enumerable methods whose `.with_index { |x, i| }` feeds the block's value back; String's gsub(pat) is one too.
 var withIndexChains = map[string]bool{"sort_by": true, "min_by": true, "max_by": true, "group_by": true, "partition": true,
-	"select": true, "filter": true, "reject": true} // these three only where the class has the twin: Hash's (#155)
+	"select": true, "filter": true, "reject": true, // these three only where the class has the twin: Hash's (#155)
+	"find": true, "detect": true, "take_while": true, "drop_while": true}
 
-// withIndexChain is `xs.sort_by.with_index(off) { |x, i| }` (or `.each_with_index`) as `xs.__sort_by_with_index(off) { |x, i| }`:
-// the enumerator MRI builds is decided here, at compile time (#145).
-func (f *fctx) withIndexChain(n *parser.CallNode) *parser.CallNode {
+// withIndexEdits are the ones that change their receiver, or whose Enumerator no method can be called on (decision 576).
+var withIndexEdits = map[string]bool{"map!": true, "collect!": true, "select!": true, "filter!": true, "reject!": true, "keep_if": true,
+	"delete_if": true, "transform_values": true, "transform_values!": true, "transform_keys": true, "transform_keys!": true}
+
+// indexedChain is n when it reads `xs.sort_by.with_index(off) { }` or `.each_with_index { }`, as the one call of xs that says
+// the same, `xs.__indexed_sort_by(off) { }`, and the blockless call inside it. Not `__sort_by_...`: a `sort` call's overload scan would match it.
+func indexedChain(n *parser.CallNode) (call, inner *parser.CallNode) {
 	inner, ok := n.Receiver.(*parser.CallNode)
 	gsub := ok && inner.Name == "gsub" && len(callArgs(inner)) == 1 && !isSplat(callArgs(inner)[0])
-	if !ok || n.Name != "with_index" && n.Name != "each_with_index" || !withIndexChains[inner.Name] && !gsub || inner.Block != nil || inner.Arguments != nil && !gsub || inner.Receiver == nil {
-		return nil
+	if !ok || n.Name != "with_index" && n.Name != "each_with_index" || !withIndexChains[inner.Name] && !withIndexEdits[inner.Name] && !gsub ||
+		inner.Block != nil || inner.Arguments != nil && !gsub || inner.Receiver == nil {
+		return nil, nil
 	}
 	if _, ok := n.Block.(*parser.BlockNode); !ok {
-		return nil
+		return nil, nil
 	}
 	args := callArgs(n)
 	if n.Name == "each_with_index" && len(args) > 0 || len(args) > 1 {
+		return nil, nil
+	}
+	off := parser.Node(&parser.IntegerNode{Location: parser.Location{StartOffset: n.Location.StartOffset}, Value: 0}) // no source text: the literal is its Value
+	if len(args) == 1 {
+		off = args[0]
+	}
+	return &parser.CallNode{Location: n.Location, Receiver: inner.Receiver, Name: "__indexed_" + overloadBase(inner.Name), Block: n.Block,
+		Arguments: &parser.ArgumentsNode{Location: n.Location, Arguments: append(slices.Clone(callArgs(inner)), off)}}, inner
+}
+
+// withIndexChain is n as its indexedChain, where the receiver's class has the method:
+// the enumerator MRI builds is decided here, at compile time (#145).
+func (f *fctx) withIndexChain(n *parser.CallNode) *parser.CallNode {
+	call, inner := indexedChain(n)
+	if call == nil {
 		return nil
 	}
 	var recv expr
 	f.probe(func() { recv = f.genExpr(inner.Receiver, nil) })
-	name := "__" + inner.Name + "_with_index"
-	if isAny(recv.typ) && f.lenient() && f.c.classes["Array"].lookup(inner.Name) != nil {
+	if isAny(recv.typ) && f.lenient() && !withIndexEdits[inner.Name] && f.c.classes["Array"].lookup(inner.Name) != nil {
 		// sidekiq's `procs.select.with_index { }` on an untyped list: the Array's own chain; another receiver raises TypeError
 		list := TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}
 		in, out := *inner, *n
@@ -654,15 +722,10 @@ func (f *fctx) withIndexChain(n *parser.CallNode) *parser.CallNode {
 		out.Receiver = &in
 		return &out
 	}
-	if f.resolve(recv.typ, name) == nil {
+	if f.resolve(recv.typ, call.Name) == nil {
 		return nil
 	}
-	off := parser.Node(&parser.IntegerNode{Location: parser.Location{StartOffset: n.Location.StartOffset}, Value: 0}) // no source text: the literal is its Value
-	if len(args) == 1 {
-		off = args[0]
-	}
-	return &parser.CallNode{Location: n.Location, Receiver: inner.Receiver, Name: name, Block: n.Block,
-		Arguments: &parser.ArgumentsNode{Location: n.Location, Arguments: append(slices.Clone(callArgs(inner)), off)}}
+	return call
 }
 
 const slicePatternVar = "slice_pattern_x_"

@@ -290,7 +290,7 @@ type buildOpts struct {
 	module   string // gen -module
 	lib      bool   // gen -lib: a library, not a program
 	packages bool   // -packages: build the module gen -out writes
-	suite    bool   // `rugaroo test`: a program built again and again, its tests changing (decision 638)
+	suite    bool   // `rugaroo test`: a program built again and again, its tests changing (decision 636)
 	race     bool
 	gcflags  string
 	debug    bool   // -debug: keep DWARF (decision 437)
@@ -531,7 +531,7 @@ func checkCompiler(opts buildOpts) error {
 func buildFlags(opts buildOpts) []string {
 	var args []string
 	gc := opts.gcflags
-	if opts.packages && opts.suite && gc == "" { // most of a suite's time is its build, and not inlining halves the Go compiler's (decision 638)
+	if opts.packages && opts.suite && gc == "" { // most of a suite's time is its build, and not inlining halves the Go compiler's (decision 636)
 		gc = "-l"
 	}
 	plain := gc == "" || strings.HasPrefix(gc, "-") // no package pattern

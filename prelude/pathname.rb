@@ -18,7 +18,7 @@ class Pathname < Object
   end
 
   #: (untyped) -> String
-  def __path_of(path) = %x{ return rbToS(path) }
+  def __path_of(path) = %x{ return rbPathnameArg(path) }
 
   #: () -> Pathname
   def self.pwd = Pathname.new(Dir.pwd)
@@ -42,7 +42,11 @@ class Pathname < Object
   end
 
   #: (Pathname) -> Integer
-  def <=>(other) = @path <=> other.to_s
+  def <=>(other) = __order(@path, other.to_s)
+
+  # A "/" sorts before any other character, so a directory's entries stay together.
+  #: (String, String) -> Integer
+  def __order(a, b) = %x{ return Integer(rbPathCmp(string(a), string(b))) }
 
   #: (untyped) -> bool
   def ==(other) = other.is_a?(Pathname) && @path == other.to_s
@@ -63,19 +67,19 @@ class Pathname < Object
   def inspect = "#<Pathname:#{@path}>"
 
   #: (untyped) -> Pathname
-  def +(other)
-    o = __path_of(other)
-    Pathname.new(o.start_with?("/") ? o : __join(@path, o))
-  end
+  def +(other) = Pathname.new(__plus(@path, __path_of(other)))
 
   #: (String, String) -> String
-  def __join(a, b) = %x{ String(rbPathJoin(string(a), string(b))) }
+  def __plus(a, b) = %x{ String(rbPathPlus(string(a), string(b))) }
 
+  # From the last part back, so nothing before an absolute one counts.
   #: (*untyped) -> Pathname
   def join(*parts)
-    result = self #: Pathname
-    parts.each { |p| result = result + p }
-    result
+    return self if parts.empty?
+
+    path = __path_of(parts.last)
+    (parts.size - 2).downto(0) { |i| path = __plus(__path_of(parts[i]), path) }
+    Pathname.new(path.start_with?("/") ? path : __plus(@path, path))
   end
 
   #: (String | Pathname) -> Integer
@@ -113,13 +117,13 @@ class Pathname < Object
   def extname = File.extname(to_s)
 
   #: () -> Pathname
-  def parent = dirname
+  def parent = self + ".."
 
   #: (?bool) -> Array[Pathname]
   def children(with_directory = true)
     names = Dir.children(to_s)
-    if with_directory
-      names.map { |n| self + n }
+    if with_directory && @path != "."
+      names.map { |n| Pathname.new(File.join(@path, n)) }
     else
       names.map { |n| Pathname.new(n) }
     end
@@ -144,22 +148,30 @@ class Pathname < Object
   #: [T] (?(String | Integer | nil), ?Integer?, **untyped) { (File) -> T } -> T
   def open(mode = nil, perm = nil, **opts) = File.open(to_s, mode, perm, **opts) { |f| yield f }
 
-  #: () { (String) -> void } -> void
+  #: () { (String) -> void } -> nil
   def each_filename
-    to_s.split("/").each { |c| yield c if c != "" }
+    __names(@path).each { |c| yield c }
+    nil
   end
 
+  #: () -> Enumerator[String]
+  def __each_filename_enum = __names(@path).each
+
+  #: (String) -> Array[String]
+  def __names(path) = %x{
+    _, names := rbPathNames(string(path))
+    out := &Array[String]{s: make([]String, len(names))}
+    for i, n := range names {
+      out.s[i] = String(n)
+    }
+    return out
+  }
+
   #: (untyped) -> Pathname
-  def relative_path_from(base) = Pathname.new(__rel(__path_of(base), @path))
+  def relative_path_from(base) = Pathname.new(__rel(@path, __path_of(base)))
 
   #: (String, String) -> String
-  def __rel(b, p) = %x{
-    rel, err := filepath.Rel(string(b), string(p))
-    if err != nil {
-      panic(NewArgumentError(Ref(String("different prefix: " + string(p) + " and " + string(b)))))
-    }
-    return String(rel)
-  }
+  def __rel(path, base) = %x{ String(rbPathRel(string(path), string(base))) }
 
   # MRI's file-system half of Pathname, over File and Dir (#brew; decision 65's scope widened).
   #: (?(String | Pathname)?) -> Pathname
@@ -327,6 +339,16 @@ class Pathname < Object
     kids
   end
 
+  #: (?bool) -> Enumerator[Pathname]
+  def __each_child_enum(with_directory = true) = children(with_directory).each
+
+  # Every entry, "." and ".." too, each as a Pathname of its own name.
+  #: () { (Pathname) -> untyped } -> nil
+  def each_entry
+    entries.each { |e| yield e }
+    nil
+  end
+
   # The root first, then each path down to this one.
   #: () { (Pathname) -> untyped } -> nil
   def descend
@@ -363,10 +385,13 @@ class Pathname < Object
   #: (Regexp | String, String) -> Pathname
   def sub(pattern, replacement) = Pathname.new(to_s.sub(pattern, replacement))
 
+  #: (Regexp | String) { (String) -> untyped } -> Pathname
+  def __sub_block(pattern) = Pathname.new(to_s.sub(pattern) { |m| yield m })
+
   #: (String) -> Pathname
   def sub_ext(ext)
     e = extname
-    Pathname.new((e.empty? ? to_s : to_s[0, to_s.size - e.size].to_s) + ext)
+    Pathname.new((e.empty? ? @path : @path[0, @path.rindex(e) || 0].to_s) + ext)
   end
 
   #: () -> Array[Pathname]
@@ -375,33 +400,32 @@ class Pathname < Object
   # This path and each parent up to the root.
   #: () { (Pathname) -> void } -> nil
   def ascend(&blk)
-    path = self #: Pathname
-    loop do
-      blk.call(path)
-      up = path.dirname
-      break if up.to_s == path.to_s || up.to_s == "." && !path.to_s.start_with?("./") # MRI: a/b stops at a, ./a reaches .
-
-      path = up
+    blk.call(self)
+    path = __up(@path)
+    until path.empty?
+      blk.call(Pathname.new(path))
+      path = __up(path)
     end
     nil
   end
 
-  # `.` and `..` resolved lexically, as MRI's cleanpath.
-  #: () -> Pathname
-  def cleanpath
-    abs = absolute?
-    parts = [] #: Array[String]
-    to_s.split("/").each do |p|
-      next if p.empty? || p == "."
+  #: (String) -> String
+  def __up(path) = %x{ String(rbPathUp(string(path))) }
 
-      if p == ".." && !parts.empty? && parts.last != ".."
-        parts.pop
-      elsif p != ".." || !abs
-        parts << p
-      end
-    end
-    joined = parts.join("/")
-    return Pathname.new(abs ? "/#{joined}" : (joined.empty? ? "." : joined))
+  # `.` and `..` resolved lexically; with consider_symlink, a `..` after a name stays, as the name may be a link.
+  #: (?boolish) -> Pathname
+  def cleanpath(consider_symlink = false) = Pathname.new(__clean(@path, consider_symlink ? true : false))
+
+  #: (String, bool) -> String
+  def __clean(path, links) = %x{ String(rbPathClean(string(path), bool(links))) }
+
+  #: () -> bool
+  def mountpoint?
+    here = lstat
+    up = parent.lstat
+    here.dev != up.dev || here.ino == up.ino
+  rescue Errno::ENOENT
+    false
   end
 
   #: (Pathname | String) -> Pathname

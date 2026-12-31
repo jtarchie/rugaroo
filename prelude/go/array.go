@@ -156,10 +156,12 @@ func rbEachPermutation[E comparable](all []E, k int, yield func(*Array[E]) bool)
 
 // rbToAry is destructuring's implicit to_ary on an untyped value: an
 // Array (any instantiation, tuples too) splits, anything else is one value.
-// ponytail: a user class's to_ary is not called; dispatch it through rbDyn if a program needs it.
 func rbToAry(x any) *Array[any] {
 	if a, ok := x.(Array_Any); ok {
 		return a._ToAny()
+	}
+	if a, ok := rbCheckAry(x); ok {
+		return a
 	}
 	return &Array[any]{s: []any{x}}
 }
@@ -467,13 +469,6 @@ func rbZipViewEnumVal[E, U comparable](self *Array[E], other *Array[U]) *Enumera
 			}
 		}
 	}, any(self), "each", nil, nil)
-}
-
-// rbZipValEnumerator is rbZipValArray for zip's lazy Enumerator form.
-func rbZipValEnumerator[E, U comparable](e *Enumerator[Tuple2[E, *U]]) *Enumerator[Tuple2[E, rbOpt[U]]] {
-	return rbEnumOf(func(yield func(Tuple2[E, rbOpt[U]]) bool) {
-		e.seq(func(t Tuple2[E, *U]) bool { return yield(Tuple2[E, rbOpt[U]]{t.F0, rbOptFromPtr(t.F1)}) })
-	}, e.recv, e.meth, e.size, nil)
 }
 
 // rbCompactVal is compact of an Array[Integer?] or Array[Float?] (decision 396).

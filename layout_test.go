@@ -437,7 +437,7 @@ func TestPackagesEditGems(t *testing.T) {
 }
 
 // TestPackagesTestSuite: in what `rugaroo test` builds, a gem that is handed the program's own class (Rack::MockRequest.new(Shop), in a file
-// the gem autoloads) still names nothing of the program's, so an edit of a test or of the app leaves the gems' packages alone (decision 638).
+// the gem autoloads) still names nothing of the program's, so an edit of a test or of the app leaves the gems' packages alone (decision 636).
 func TestPackagesTestSuite(t *testing.T) {
 	requireToolchain(t)
 	t.Setenv("RUGAROO_STABLE_GEMS", "1")

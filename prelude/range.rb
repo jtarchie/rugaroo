@@ -24,14 +24,8 @@ class Range < Object
   #: [U] () { (E) -> U } -> Array[U]
   def map = %x{
     n := 0
-    if b, ok := any(self.b).(Integer); ok && !self.endless && !self.beginless {
-      e := any(self.e).(Integer)
-      if self.excl {
-        e-- // MinInt wraps to MaxInt: capped below like any huge range
-      }
-      if e >= b {
-        n = int(min(uint64(e)-uint64(b), 1<<20-1)) + 1
-      }
+    if b, e, open, ok := rbRangeInts(self); ok && !open && e >= b {
+      n = int(min(uint64(e)-uint64(b), 1<<20-1)) + 1
     }
     out := &Array[U]{s: make([]U, 0, n)}
     rbRangeEach(self, func(x E) bool {
@@ -68,9 +62,11 @@ class Range < Object
       if self.endless {
         panic(NewTypeError(Ref(String("can't iterate from NilClass"))))
       }
-      b, bok := any(self.b).(Integer)
-      e, eok := any(self.e).(Integer)
-      if !bok || !eok {
+      b, e, open, ok := rbRangeInts(self)
+      if open {
+        panic(NewTypeError(Ref(String("can't iterate from " + rbClassName(self.e)))))
+      }
+      if !ok {
         xs := []E{}
         rbRangeEach(self, func(x E) bool { xs = append(xs, x); return true })
         for i := len(xs) - 1; i >= 0; i-- {
@@ -79,12 +75,6 @@ class Range < Object
           }
         }
         return
-      }
-      if self.excl {
-        if e == math.MinInt {
-          return
-        }
-        e--
       }
       for i := e; i >= b; i-- {
         if !yield(any(i).(E)) || i == math.MinInt { // i-- would wrap
@@ -237,9 +227,14 @@ class Range < Object
   #: (E) -> bool
   def member?(v) = %x{ Boolean(rbRangeInclude(self, v)) }
 
-  # A number whose class only the run knows: 1.5 is in 1..4 (decision 610).
+  # A number or a Range whose class only the run knows: 1.5 and 2.0..3.0 are in 1..4 (decision 610).
   #: (untyped) -> bool
-  def __cover_q_dyn(v) = self === v
+  def __cover_q_dyn(v) = %x{
+    if o, ok := rbUnbox(v).(Range_Any); ok {
+      return Boolean(rbRangeCoverAny(self._ToAny(), o._ToAny()))
+    }
+    return Range_Op_eqq(self, v)
+  }
 
   #: (untyped) -> bool
   def __include_q_dyn(v) = %x{
@@ -266,20 +261,20 @@ class Range < Object
   #: () -> Integer
   def size = %x{
     rbRangeNoBegin(self)
-    b, ok := rbUnbox(any(self.b)).(Integer)
+    b, e, open, ok := rbRangeInts(self)
     if !ok {
       panic(NewTypeError(Ref(String("can't iterate from " + rbClassName(self.b)))))
     }
-    if self.endless {
+    if open {
       panic(NewRangeError(Ref(String("cannot get the size of endless range (rugaroo has no Infinity Integer)"))))
     }
-    return rbRangeIntCount(b, any(self.e).(Integer), self.excl)
+    return rbRangeIntCount(b, e)
   }
 
   #: () -> Integer
   def count = %x{
-    if b, ok := rbUnbox(any(self.b)).(Integer); ok && !self.endless && !self.beginless {
-      return rbRangeIntCount(b, any(self.e).(Integer), self.excl)
+    if b, e, open, ok := rbRangeInts(self); ok && !open {
+      return rbRangeIntCount(b, e)
     }
     n := Integer(0)
     rbRangeEach(self, func(E) bool { n++; return true })
@@ -291,13 +286,9 @@ class Range < Object
 
   #: () -> Integer
   def sum = %x{
-    b, bok := any(self.b).(Integer)
-    e, eok := any(self.e).(Integer)
-    if !bok || !eok || self.endless || self.beginless {
+    b, e, open, ok := rbRangeInts(self)
+    if !ok || open {
       panic(NewTypeError(Ref(String("rugaroo: Range#sum needs an Integer range"))))
-    }
-    if self.excl {
-      e--
     }
     if e < b {
       return 0
@@ -388,18 +379,13 @@ class Range < Object
 
   #: () -> Array[E]
   def to_a = %x{
-    if self.endless {
+    b, e, open, ok := rbRangeInts(self)
+    if self.endless || open && rbUnbox(any(self.e)) == nil {
       panic(NewRangeError(Ref(String("cannot convert endless range to an array"))))
     }
     n := 0 // an Integer range's length, capped as map's
-    if b, ok := any(self.b).(Integer); ok && !self.beginless {
-      e := any(self.e).(Integer)
-      if self.excl {
-        e--
-      }
-      if e >= b {
-        n = int(min(uint64(e)-uint64(b), 1<<20-1)) + 1
-      }
+    if ok && !open && e >= b {
+      n = int(min(uint64(e)-uint64(b), 1<<20-1)) + 1
     }
     out := &Array[E]{s: make([]E, 0, n)}
     rbRangeEach(self, func(x E) bool { out.s = append(out.s, x); return true })
@@ -425,18 +411,30 @@ class Range < Object
       }
       return false
     }
-    return Boolean(o.excl == self.excl && o.endless == self.endless && o.beginless == self.beginless && o.inf == self.inf && bool(rbEq(o.b, self.b)) && bool(rbEq(o.e, self.e)))
+    return Boolean(rbRangeShape(self, o) && (self.beginless || bool(rbEq(o.b, self.b))) && (self.endless || bool(rbEq(o.e, self.e))))
   }
 
   #: (untyped) -> bool
   def eql?(other) = %x{
     o, ok := other.(*Range[E])
-    return Boolean(ok && o.excl == self.excl && o.endless == self.endless && o.beginless == self.beginless && o.inf == self.inf && rbKeyEql(o.b, self.b) && rbKeyEql(o.e, self.e))
+    if !ok {
+      if a, ok := other.(Range_Any); ok {
+        return Range_EqlQ(self._ToAny(), a._ToAny())
+      }
+      return false
+    }
+    return Boolean(rbRangeShape(self, o) && (self.beginless || rbKeyEql(o.b, self.b)) && (self.endless || rbKeyEql(o.e, self.e)))
   }
 
   #: () -> Integer
   def hash = %x{
-    h := rbHash(self.b)*31 + rbHash(self.e)
+    h := Integer(0)
+    if !self.beginless {
+      h = rbHash(self.b) * 31
+    }
+    if !self.endless {
+      h += rbHash(self.e)
+    }
     if self.excl {
       h++
     }
@@ -512,6 +510,15 @@ class Range < Object
 
   #: (Range[E]) -> bool
   def overlap?(other) = %x{ Boolean(rbRangeOverlap(self, other)) }
+
+  #: (untyped) -> bool
+  def __overlap_q_dyn(v) = %x{
+    o, ok := rbUnbox(v).(Range_Any)
+    if !ok {
+      panic(NewTypeError(Ref(String("wrong argument type " + rbClassName(v) + " (expected Range)"))))
+    }
+    return Boolean(rbRangeOverlap(self._ToAny(), o._ToAny()))
+  }
 
   # The smallest value the block is true for (find-minimum), or one it answers 0 for (find-any: a number whose sign
   # says which way to look).

@@ -14,7 +14,8 @@ module Timeout
 
   #: [X] (Float?, singleton(StandardError)?, String?) { () -> X } -> X
   def self.timeout(sec = nil, klass = nil, message = nil, &block)
-    return block.call if sec.nil?
+    return block.call if sec.nil? || sec.zero? # no limit
+    raise ArgumentError, "Timeout sec must be a non-negative number" if sec.negative?
 
     k = klass || Error
     msg = message || "execution expired"

@@ -49,3 +49,11 @@ def erb_twice
   yield 2
 end
 puts ERB.new("<%= erb_twice { |i| i * 10 } %>").result(binding)
+
+# main's own ivars, and a class body's
+@erb_top = "main"
+puts ERB.new("<%= @erb_top %> <% @erb_new = 3 %><%= @erb_new %> <%= @erb_never.inspect %>").result(binding)
+class ErbBody
+  @klass = "K"
+  puts ERB.new("<%= @klass %>").result(binding)
+end

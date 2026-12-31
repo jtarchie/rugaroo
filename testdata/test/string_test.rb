@@ -3539,3 +3539,16 @@ module StringTests
     end
   end
 end
+
+module StringTests
+  class EachLineEnumTest < Minitest::Test
+    def test_arguments
+      assert_equal %w[a b], "a\nb\n".each_line(chomp: true).to_a
+      assert_equal [["a,", "b"], %w[a b]], ["a,b".each_line(",").to_a, "a,b".each_line(",", chomp: true).to_a]
+      assert_equal %w[A B], "a\nb".each_line(chomp: true).map(&:upcase)
+      e = "a\nb".each_line(chomp: true)
+      assert_nil e.size
+      assert_equal %w[a b], [e.next, e.next]
+    end
+  end
+end

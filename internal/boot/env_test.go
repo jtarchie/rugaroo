@@ -17,7 +17,7 @@ func findEnv(t *testing.T, src string) (*Manifest, []Unstable) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	us, err := m.FindUnstable(context.Background(), func(string, string) []string { return []string{"x"} }, func(string) bool { return true })
+	us, err := m.FindUnstable(context.Background(), func(string, string) []string { return []string{"x"} }, func(string) bool { return true }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestFindUnstableEnvHang(t *testing.T) {
 	if got := marked(m, us); got["key"] != "FAKE_KEY" {
 		t.Errorf("found %v", got)
 	}
-	if got := m.envChanges(func(string) bool { return false }); len(got) != 1 || got[0].Name != "FAKE_KEY" {
+	if got := m.envChanges(func(string) bool { return false }, nil); len(got) != 1 || got[0].Name != "FAKE_KEY" {
 		t.Errorf("a variable only the program reads, and that is not set, would be changed: %d", len(got))
 	}
 }

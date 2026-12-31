@@ -4,6 +4,8 @@ Compiles the rubocop CLI with rugaroo (#149, decision 444): rubocop 1.93.0, rubo
 engine, regexp_parser 2.13.1 (and parallel 2.3.0, racc 1.8.1), every registered cop, no `eval`, and no parser gem.
 The compiled binary's stdout and exit status equal MRI's on the test inputs (`docs/research/rubocop/results-2026-11-12.md`
 has the 1.92.1 numbers, decision 515 the 1.93 ones).
+Two known differences: no "Did you mean" suggestions (`DidYouMean` is not in rugaroo), and a file holding an Integer
+literal past 64 bits is one `Lint/Syntax` offense (decision 372).
 
 - `gem-patches/<gem>-<version>.patch`: applied with `patch -p1` to a copy of the installed gem. Each one replaces a
   dynamic Ruby feature a compiled program cannot do, or rewrites a line the same way under MRI. Two drop behaviour:
@@ -39,7 +41,7 @@ has the 1.92.1 numbers, decision 515 the 1.93 ones).
 - `bench path...`: median of 5 interleaved runs, MRI vs compiled.
 
 ```sh
-./build                                          # ~4-5 min transpile, then the Go build (~7-10 min optimized, ~16 GB)
+./build                                          # ~2 min transpile, then the Go build (~1.5 min, 23 GB)
 W=${TMPDIR:-/tmp}/rugaroo-rubocop
 cp ../../prelude/array.rb $W/array.rb; cp ../../examples/005_word_count/main.rb $W/word_count.rb
 ./check a.rb array.rb word_count.rb

@@ -102,25 +102,32 @@ module Psych
   #: (String, Hash[Symbol, untyped], bool, Array[String], Array[String]) -> untyped
   def self.__load_go(src, opts, unsafe, permitted, symbols) = %x{ return rbYAMLLoad(string(src), opts, bool(unsafe), permitted, symbols) }
 
-  # dump(o, io) writes to io and returns it; options are accepted and ignored (rbYAMLDump picks the layout).
+  # dump(o, io) writes to io and returns it; of the options only stringify_names is read (rbYAMLDump picks the layout).
   #: (untyped, ?untyped, ?untyped) -> untyped
   # @dynamic
-  def self.dump(o, io = nil, _opts = nil)
-    yaml = __dump(o)
-    return yaml if io.nil? || io.is_a?(Hash)
+  def self.dump(o, io = nil, opts = nil)
+    return __dump(o, io) if io.nil? || io.is_a?(Hash)
 
-    io.write(yaml)
+    io.write(__dump(o, opts))
     io
   end
 
+  # safe_dump refuses what safe_load would: a class or Symbol not permitted, an object met twice without aliases: true.
   #: (untyped, ?untyped, ?untyped) -> untyped
-  def self.safe_dump(o, io = nil, opts = nil) = dump(o, io, opts)
+  # @dynamic
+  def self.safe_dump(o, io = nil, opts = nil)
+    __check_dump(o, io.is_a?(Hash) ? io : opts)
+    dump(o, io, opts)
+  end
 
   #: (*untyped) -> String
-  def self.dump_stream(*objects) = objects.map { |o| __dump(o) }.join
+  def self.dump_stream(*objects) = objects.map { |o| __dump(o, nil) }.join
 
-  #: (untyped) -> String
-  def self.__dump(o) = %x{ return rbYAMLDump(o) }
+  #: (untyped, untyped) -> String
+  def self.__dump(o, opts) = %x{ return rbYAMLDump(o, opts) }
+
+  #: (untyped, untyped) -> void
+  def self.__check_dump(o, opts) = %x{ rbYAMLCheckDump(o, opts) }
 end
 
 YAML = Psych

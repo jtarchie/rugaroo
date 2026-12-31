@@ -48,6 +48,21 @@ func readsInt(m *Method, t Type) bool {
 		(!floatKeepers[m.Owner.RubyName] || isIntCount(m.Name))
 }
 
+// takesIndexRange reports a core parameter that reads a Range as positions (`xs[1..2.5]`): MRI cuts each end as it cuts an
+// Integer argument, where Range's own methods, clamp and rand compute with the ends as they are (decision 635).
+func takesIndexRange(m *Method, t Type) bool {
+	if m == nil || m.File == nil || !m.File.isPrelude() || m.Owner == nil || !floatTruncators[m.Owner.RubyName] && m.Owner.RubyName != "Integer" {
+		return false
+	}
+	t = stripOpt(t)
+	if u, ok := t.(TUnion); ok {
+		return slices.ContainsFunc(u.Members, func(t Type) bool { return isClass(rangeElem(t), "Integer") })
+	}
+	return isClass(rangeElem(t), "Integer")
+}
+
+func rangeOfT(c *Compiler, elem Type) Type { return TClass{C: c.classes["Range"], Args: []Type{elem}} }
+
 // argcOr is argc, or under an adapter passing its own arguments on the count its caller gave, not how many it names
 // (decision 444).
 func (f *fctx) argcOr(argc string) string {
@@ -226,6 +241,9 @@ func (f *fctx) unifySplat(m *Method, p Param, env map[string]Type, elem Type) {
 func (f *fctx) truncFloat(m *Method, p Param, _ map[string]Type, a expr) expr {
 	if truncatesFloats(m) && isClass(a.typ, "Float") && isClass(p.Type, "Integer") {
 		return expr{x: goCall("rbNum2Long", "", xOf(a)), typ: f.cls("Integer")}
+	}
+	if el := rangeElem(a.typ); el != nil && !isClass(el, "Integer") && takesIndexRange(m, p.Type) {
+		return expr{x: goCall("rbIndexRange", "", xOf(a)), typ: rangeOfT(f.c, f.cls("Integer"))}
 	}
 	if isAny(a.typ) && !a.lit && !isNilIdent(a.x) && readsInt(m, p.Type) {
 		return withNode(readInt(p.Type, xOf(a)), p.Type)

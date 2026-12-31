@@ -80,6 +80,8 @@ type fctx struct {
 	dropFailing      bool                 // a recursive method's first inference pass: a statement that fails drops out of the return join (decision 355)
 	locals           map[localKey]*localInfo
 	refined          map[localKey]Type        // `x = []`/`{}` typed by what is put in it (analyze)
+	nilReads         map[localKey]bool        // locals the first pass read while they held only nil (#309)
+	laterTyped       map[localKey]Type        // and what they were given further on: a loop's next turn reads that
 	openArgs         map[int]localKey         // an open literal passed as a memo (`each_with_object({})`): its offset -> the block param it binds (decision 344)
 	convs            map[int]bool             // pass 1's rbAs/OptOf conversion sites, by offset
 	nilDefer         *nilDeferral             // the nil sites the local typings analyze kept are checked at (decision 440)
@@ -287,6 +289,7 @@ type local struct {
 	view     ast.Expr   // see expr.view
 	info     *localInfo // the Ruby local this binds; nil when not tracked
 	assigned bool       // a view narrowAssign made: a Go var a later write of its class updates in place (decision 283)
+	contains bool       // a type switch's Array or Hash arm, whose Go variable is the class's interface: never a String
 }
 
 // owner is the Ruby local v binds, looking through narrowed views.
@@ -676,7 +679,7 @@ func (f *fctx) applyTail(n parser.Node, e expr, t tail) {
 			// a gem override's untyped value under the return type it inherits: what fits, else its zero, as an adapter's
 			// (rubocop's ProgressFormatter#started ends in `output.puts` under SimpleTextFormatter#started's `@count = 0`;
 			// decisions 428, 444)
-			code = callOf(&ast.IndexExpr{X: ast.NewIdent("rbAsOrZero"), Index: f.c.goTypeX(t.typ)}, e.x)
+			code = f.c.asOrZero(t.typ, e.x)
 		} else {
 			code = f.coerceSite("ret", n, e, t.typ)
 		}

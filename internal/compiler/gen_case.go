@@ -39,7 +39,7 @@ func (f *fctx) genCase(n *parser.CaseNode, t tail) {
 	tmp := f.newTmp()
 	if isNil(subj.typ) { // `case nil`: Go has no `x := nil`
 		f.varDecl(tmp, "any", nil)
-		f.emitExprStmt(n.Predicate, subj)
+		f.valueOf(subj)
 	} else {
 		f.define(goExpr(tmp), f.materialize(subj))
 	}
@@ -328,19 +328,7 @@ func (f *fctx) caseEqq(cond parser.Node, subj expr) ast.Expr {
 		return x
 	}
 	if sp, ok := cond.(*parser.SplatNode); ok { // `when *LIST`: any element's === matches
-		e := f.genExpr(sp.Expression, nil)
-		if isAny(e.typ) && f.lenient() { // a gem's `when *quotes` of an untyped keyword
-			arr := TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}
-			e = withNode(f.coerce(cond, e, arr), arr)
-		}
-		at, ok := e.typ.(TClass)
-		if !ok || at.C.RubyName != "Array" {
-			f.errorf(cond, "when *%s needs an Array", f.f.text(sp.Expression.GetLocation()))
-		}
-		list := f.materialize(e)
-		x := f.newTmp()
-		eqq := f.caseEqq(&exprNode{Node: sp, e: expr{x: goExpr(x), typ: at.Args[0]}}, subj)
-		return methodCall(id("slices"), "ContainsFunc", selX(list, "s"), lineLit("("+x+" "+f.c.goType(at.Args[0])+") bool", retX(eqq)))
+		return f.caseSplat(sp, subj)
 	}
 	arg := []parser.Node{&exprNode{Node: cond, e: subj}}
 	if cls := f.classRef(cond); cls != nil {
@@ -366,18 +354,75 @@ func (f *fctx) caseEqq(cond parser.Node, subj expr) ast.Expr {
 			return test
 		}
 	}
-	if !isAny(condT) && (c == nil || c.lookup("===") == nil) {
+	u, union := stripOpt(condT).(TUnion)
+	if union && !slices.ContainsFunc(u.Members, runsEqq) { // `when x` of an Integer or a String: ==, as each of them has it
+		union = false
+	}
+	if union || isAny(stripOpt(condT)) || isOpt(condT) && runsEqq(stripOpt(condT)) {
+		e := withNode(f.coerce(cond, f.genExpr(cond, nil), TAny{}), TAny{})
+		return callOf(ast.NewIdent("rbTruthy"), f.genDynCall(cond, e, "===", arg).x)
+	}
+	if c == nil || c.lookup("===") == nil {
 		if f.condEquals(c, subj.typ) {
 			return f.truthy(cond, f.genMethodCall(cond, f.genExpr(cond, nil), "==", arg, nil))
 		}
 		return callOf(leaf("bool"), f.genMethodCall(cond, subj, "==", []parser.Node{cond}, nil).x)
 	}
 	e := f.genExpr(cond, nil)
-	if isAny(condT) || isOpt(condT) {
-		e = withNode(f.coerce(cond, e, TAny{}), TAny{})
-		return callOf(ast.NewIdent("rbTruthy"), f.genDynCall(cond, e, "===", arg).x)
+	if el := rangeElem(condT); el != nil && typeEq(el, subj.typ) && c.lookup("===").M.File.isPrelude() && c.lookup("cover?").M.File.isPrelude() { // the same test on the value as it is: === takes it untyped, which boxes it
+		return f.truthy(cond, f.genMethodCall(cond, e, "cover?", arg, nil))
 	}
 	return f.truthy(cond, f.genMethodCall(cond, e, "===", arg, nil)) // a program's own === may answer any value
+}
+
+// runsEqq reports a condition's type whose `===` is not its `==`: a Proc, or a class with one of its own (a Regexp, a
+// Range, a class object, the program's own).
+func runsEqq(t Type) bool {
+	if fn, ok := t.(TFunc); ok {
+		return fn.Proc
+	}
+	c := classOf(t)
+	return isAny(t) || c != nil && c.lookup("===") != nil
+}
+
+// caseSplat is `when *LIST`: any element's === matches. A literal of mixed types tests each by its own type.
+func (f *fctx) caseSplat(sp *parser.SplatNode, subj expr) ast.Expr {
+	e := f.genExpr(sp.Expression, nil)
+	if tt, ok := e.typ.(TTuple); ok {
+		list := f.materialize(e)
+		conds := make([]ast.Expr, len(tt.Elems))
+		for i, t := range tt.Elems {
+			conds[i] = f.caseEqq(&exprNode{Node: sp, e: expr{x: selX(list, "F"+strconv.Itoa(i)), typ: t}}, subj)
+		}
+		return &ast.ParenExpr{X: opChain(conds, token.LOR)}
+	}
+	if isAny(e.typ) { // an untyped `*quotes`: an Array's elements, nothing for nil, another value itself
+		e = expr{x: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: id("Array"), Index: leaf("any")}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: id("s"), Value: goCall("rbSplatObj", "", xOf(e))}}}}, typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
+	} else if !isClass(e.typ, "Array") {
+		e = f.splatToArray(sp, sp, e)
+	}
+	at, ok := e.typ.(TClass)
+	if !ok || at.C.RubyName != "Array" {
+		f.errorf(sp, "when *%s needs an Array", f.f.text(sp.Expression.GetLocation()))
+	}
+	list := f.materialize(e)
+	x := f.newTmp()
+	var eqq ast.Expr
+	f.indent++
+	saved := f.enterBlock()
+	body := f.capture(func() { eqq = f.caseEqq(&exprNode{Node: sp, e: expr{x: goExpr(x), typ: at.Args[0]}}, subj) })
+	f.leaveBlock(saved)
+	f.indent--
+	sig := "(" + x + " " + f.c.goType(at.Args[0]) + ") bool"
+	test := ast.Expr(lineLit(sig, retX(eqq)))
+	if body.Len() > 0 { // a test that needs statements: they run per element
+		test = goExpr(f.newTmp())
+		f.define(test, funcLit(sig))
+		f.buf.add(body)
+		f.emitStmtIn("\t", retX(eqq))
+		f.closeBlock()
+	}
+	return methodCall(id("slices"), "ContainsFunc", selX(list, "s"), test)
 }
 
 // ownEqq is the `===` a program's class or module defines on itself, which then decides `when K`, not is_a?.
@@ -436,6 +481,11 @@ func (f *fctx) narrowArm(nw narrowInfo, shared bool) {
 	f.applyNarrow([]narrowInfo{nw})
 }
 
+// containerArm: every Go type of a type switch's arm is Array's or Hash's.
+func containerArm(cases []string) bool {
+	return !slices.ContainsFunc(cases, func(c string) bool { return c != "Array_Any" && c != "Hash_Any" })
+}
+
 // sharedStrCase adds a mutable String to an untyped subject's String arm (decision 618).
 func (f *fctx) sharedStrCase(subj Type, cases []string, listed map[string]bool) ([]string, bool) {
 	if !isAny(subj) || !f.c.hasSharedStrs() || !slices.Contains(cases, "String") {
@@ -454,6 +504,9 @@ func (f *fctx) genTypeCase(n *parser.CaseNode, t tail) {
 		subjLocal = f.attrLocal(n.Predicate) // an ivar or attribute reader narrows like a local (decision 148)
 	}
 	code := f.coerce(n.Predicate, subj, TAny{})
+	if isNil(subj.typ) { // `case nil`, or a call that answers nothing else, which coerce ran
+		code = callOf(leaf("any"), leaf("nil"))
+	}
 	// a Go type switch needs an interface operand: box a @go_type value (Integer, String)
 	if cls, ok := subj.typ.(TClass); !isOpt(subj.typ) && f.c.goType(subj.typ) != "any" && (!ok || !cls.C.isStruct() || cls.C.metaOf != nil) { // a class object may be its concrete *X_Meta
 		code = callOf(leaf("any"), code)
@@ -515,7 +568,7 @@ func (f *fctx) genTypeCase(n *parser.CaseNode, t tail) {
 		}
 		armName = f.heldArm(armName, armType, arm.exact || toAny || len(wn.Conditions) != 1)
 		if subjLocal != nil && (len(wn.Conditions) == 1 || arm.exact) {
-			f.narrowArm(narrowInfo{local: subjLocal, typ: armType, code: armName, view: view}, shared)
+			f.narrowArm(narrowInfo{local: subjLocal, typ: armType, code: armName, view: view, contains: containerArm(cases)}, shared)
 		}
 		f.genWhenArm(wn, t)
 		f.indent--

@@ -85,6 +85,11 @@ type comment struct {
 }
 
 func parseFile(ctx context.Context, p *parser.Parser, name string, src []byte, origin Origin) (*File, error) {
+	return parseCode(ctx, p, name, src, origin, true)
+}
+
+// parseCode is parseFile; mainSelf is that the code's top level runs with main as self (an ERB template's may be a method's).
+func parseCode(ctx context.Context, p *parser.Parser, name string, src []byte, origin Origin, mainSelf bool) (*File, error) {
 	name = safeName(name)
 	res, err := p.Parse(ctx, src)
 	if err != nil {
@@ -116,7 +121,7 @@ func parseFile(ctx context.Context, p *parser.Parser, name string, src []byte, o
 	}
 	if origin == originSource && bytes.Contains(src, []byte("Module.new")) {
 		if out := lowerBlankModules(f); out != nil {
-			return parseFile(ctx, p, name, out, origin)
+			return parseCode(ctx, p, name, out, origin, mainSelf)
 		}
 	}
 	if nb := fillAnonForwards(f.Root); nb != nil {
@@ -129,7 +134,9 @@ func parseFile(ctx context.Context, p *parser.Parser, name string, src []byte, o
 		lowerEmbeddedVars(f.Root)
 		lowerLoadStatements(f.Root)
 		lowerFreshBangs(f.Root)
-		f.unsetMainIvars = lowerMainIvars(f.Root)
+		if mainSelf {
+			f.unsetMainIvars = lowerMainIvars(f.Root)
+		}
 		f.lastLinePrints = lowerLastLine(f.Root)
 		lowerProcParams(f.Root)
 		lowerProcKeywords(f.Root)

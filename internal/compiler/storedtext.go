@@ -10,7 +10,7 @@ import (
 
 // StoredText is build's answer for text, from the user cache directory (rugaroo/pkg) when this compiler gave it before. build must read
 // nothing else: the key is the compiler's own hash, kind and text, so there is no other input whose change it could miss
-// (decision 638). It is on when the inference cache is, and RUGAROO_NO_OUTPUT_CACHE turns it off. A failed build is not kept.
+// (decision 636). It is on when the inference cache is, and RUGAROO_NO_OUTPUT_CACHE turns it off. A failed build is not kept.
 func StoredText(kind string, text []byte, build func() ([]byte, error)) ([]byte, error) {
 	env, id := loadEnv(), ""
 	base, err := os.UserCacheDir()

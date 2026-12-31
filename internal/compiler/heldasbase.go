@@ -1,6 +1,10 @@
 package compiler
 
-import "github.com/rugaroo-ruby/go-ruby-prism/parser"
+import (
+	"slices"
+
+	"github.com/rugaroo-ruby/go-ruby-prism/parser"
+)
 
 // A subclass of a core class that is its own Go type (StringIO, String, Array) embeds the core value, and where the core
 // class is expected it is that value: `[StringIO.new, MyIO.new]` holds two StringIOs, and a call there runs the core
@@ -31,12 +35,16 @@ func (f *fctx) noteBaseCall(n parser.Node, recv Type, name string) {
 	if f.pass != 2 || f.quiet != 0 || f.f.isPrelude() || n == nil || !ok || tc.C.GoType == "" || len(tc.C.Subclasses) == 0 {
 		return
 	}
-	for _, k := range f.c.inheritors(tc.C)[1:] {
-		if k.Methods[name] != nil && f.c.userFile(k.File) { // a gem's Hash subclass would warn at every h[k]
-			f.c.baseCalls = append(f.c.baseCalls, baseCall{f.f, n, tc.C, name})
-			return
-		}
+	if f.c.overriddenBelow(tc.C, name) {
+		f.c.baseCalls = append(f.c.baseCalls, baseCall{f.f, n, tc.C, name})
 	}
+}
+
+// overriddenBelow reports that a class of the program's below base has its own name: a gem's Hash subclass would warn at every h[k].
+func (c *Compiler) overriddenBelow(base *Class, name string) bool {
+	return c.baseOverrides.get(c, mixedKey{base, name}, func() bool {
+		return slices.ContainsFunc(c.inheritors(base)[1:], func(k *Class) bool { return k.Methods[name] != nil && c.userFile(k.File) })
+	})
 }
 
 // warnBaseCalls warns of each noted call that may be on a subclass's value held as the core one.

@@ -646,6 +646,9 @@ type rbOpt[T any] struct {
 // rbSome is a T where T? is wanted.
 func rbSome[T any](v T) rbOpt[T] { return rbOpt[T]{v, true} }
 
+// rbOptFloat is an Integer? where a Float? is wanted.
+func rbOptFloat(o rbOpt[Integer]) rbOpt[Float] { return rbOpt[Float]{Float(o.v), o.ok} }
+
 // rbOptFromPtr copies generic code's *T (Array#[]'s pointer into its storage) into a T?: the copy decision 396 is for.
 func rbOptFromPtr[T any](p *T) rbOpt[T] {
 	if p == nil {
@@ -833,6 +836,21 @@ func rbAsOrZero[T any](a any) T {
 	}
 	var z T
 	return z
+}
+
+// rbAsOrNil is rbAsOrZero for a T? that is Go's *T: the value boxed, or nil (rubocop's `attr_reader :cause` under
+// Exception#cause's Exception?).
+func rbAsOrNil[T any](a any) *T {
+	if a == nil {
+		return nil
+	}
+	if v, ok := a.(T); ok {
+		return &v
+	}
+	if v, ok := rbConv[T](a); ok {
+		return &v
+	}
+	return nil
 }
 
 // rbFits reports that a is a T, or converts to one without losing anything.
@@ -1236,6 +1254,9 @@ func rbKeyHash(k any) uint64 {
 	if h, ok := rbValueKey(k); ok {
 		return h
 	}
+	if v, ok := k.(interface{ Hash() Integer }); ok { // hash without eql?: a key by identity, but its hash is in an Array's of it
+		return uint64(v.Hash())
+	}
 	return rbHashComparable(k)
 }
 
@@ -1337,7 +1358,7 @@ func rbCmpOpt[T comparable](a, b *T) Integer {
 }
 
 // rbCmpFailed is <=> where no Op_cmp(T) applies: an untyped value asks
-// its DynOp_cmp wrapper, and a nil answer raises MRI's rb_cmperr.
+// its DynOp_cmp wrapper, any other is Object#<=>, and a nil answer raises MRI's rb_cmperr.
 func rbCmpFailed(a, b any) Integer {
 	a, b = rbUnbox(a), rbUnbox(b)
 	if c, ok := a.(interface{ DynOp_cmp(...any) any }); ok {
@@ -1348,8 +1369,27 @@ func rbCmpFailed(a, b any) Integer {
 		if r := rbModuleSpaceship(a, b); r.ok {
 			return r.v
 		}
+	} else if rbIdentical(a, b) { // Object#<=>, nil's and true's too: 0 for the same object (not rbEq, which would keep every ==)
+		return 0
 	}
 	panic(rbCmpErr(a, b))
+}
+
+// rbCmpNil is an untyped a <=> b, nil where MRI's is; rbCmpFailed keeps its own copy, which every program carries.
+func rbCmpNil(a, b any) rbOpt[Integer] {
+	if x, ok := a.(Integer); ok {
+		if y, ok := b.(Integer); ok {
+			return rbSome(x.Op_cmp(y))
+		}
+	}
+	if c, ok := a.(interface{ DynOp_cmp(...any) any }); ok {
+		r, ok := rbUnbox(c.DynOp_cmp(b)).(Integer)
+		return rbOpt[Integer]{r, ok}
+	}
+	if rbDescOf(a) != nil {
+		return rbModuleSpaceship(a, b)
+	}
+	return rbOpt[Integer]{}
 }
 
 // rbCmpErr is MRI's rb_cmperr, raised where <=> answered nil: it
@@ -2506,11 +2546,45 @@ func rbBlockOf[F any](p **F) F {
 // tuple) argument is its elements, so `|k, v|` given a Hash pair binds both.
 func rbAutoSplat(xs []any) []any {
 	if len(xs) == 1 {
-		if a, ok := rbUnbox(xs[0]).(Array_Any); ok {
+		x := xs[0]
+		if a, ok := rbUnbox(x).(Array_Any); ok {
 			return a._ToAny().s
+		}
+		if a, ok := rbCheckAry(x); ok {
+			return a.s
 		}
 	}
 	return xs
+}
+
+// rbProcArgs is a proc's arguments (not a lambda's) for its n leading parameters: a lone Array spread when it has another
+// parameter, nil for the missing and, without a *rest, no more than n.
+func rbProcArgs(xs []any, n int, rest bool) []any {
+	if n > 1 || n == 1 && rest {
+		xs = rbAutoSplat(xs)
+	}
+	if len(xs) < n {
+		return append(slices.Clone(xs), make([]any, n-len(xs))...)
+	}
+	if !rest {
+		return xs[:n]
+	}
+	return xs
+}
+
+// rbLooseProcs holds the procs (no lambdas) of a Go type that lambdas have too, for an untyped call to tell them apart.
+var rbLooseProcs sync.Map
+
+func rbMarkProc[F any](p *F) *F {
+	k := weak.Make(p)
+	rbLooseProcs.Store(k, true)
+	runtime.AddCleanup(p, func(k weak.Pointer[F]) { rbLooseProcs.Delete(k) }, k)
+	return p
+}
+
+func rbIsLooseProc[F any](p *F) bool {
+	_, ok := rbLooseProcs.Load(weak.Make(p))
+	return ok
 }
 
 // rbPackYield is the one value an Enumerable-style iterator hands on for a `yield a, b` (an Array) or `yield a` (a).

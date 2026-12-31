@@ -49,7 +49,8 @@ func (f *fctx) genIvarWrite1(n *parser.InstanceVariableWriteNode) expr {
 		ann = f.c.strIvarType(f.owner, n.Name, f.parseTypeAnn(n, t))
 		exp = ann
 	} else if iv := f.c.findIvar(f.owner, n.Name); iv != nil {
-		f.widenNilReset(n, iv)
+		_, reset := n.Value.(*parser.NilNode)
+		f.widenNilReset(reset, iv)
 		exp = iv.Type
 	} else if f.discover {
 		exp = f.openType(n.Value) // `@a = Array.new(n, nil)` is open as `@a = []` is
@@ -144,8 +145,8 @@ func isClassObj(t Type) bool {
 
 // widenNilReset makes a gem's ivar T? when a method resets it to nil (getoptlong's terminate: `@canonical_names = nil`
 // after `Hash.new` in initialize), as MRI holds nil after it (decision 410). A program's own ivar keeps its type.
-func (f *fctx) widenNilReset(n *parser.InstanceVariableWriteNode, iv *Ivar) {
-	if _, reset := n.Value.(*parser.NilNode); !reset || !f.discover || !f.lenient() || iv.Owner != f.owner {
+func (f *fctx) widenNilReset(reset bool, iv *Ivar) {
+	if !reset || !f.discover || !f.lenient() || iv.Owner != f.owner {
 		return
 	}
 	if !isOpt(iv.Type) && !isAny(iv.Type) && !isNil(iv.Type) {
@@ -688,6 +689,15 @@ func (f *fctx) genLocalRead(n *parser.LocalVariableReadNode) expr {
 		return expr{x: leaf("nil"), typ: TNil{}, lit: true}
 	}
 	v := f.readLocal(n)
+	if f.pass == 1 && v.base == nil && isNil(v.typ) {
+		key := f.localKey(n.Name)
+		if t := f.laterTyped[key]; t != nil {
+			return expr{x: goExpr(v.goName), typ: t}
+		}
+		if f.nilReads != nil {
+			f.nilReads[key] = true
+		}
+	}
 	if f.pass == 2 && v.base == nil && isNil(v.typ) { // a local only ever nil: nil itself, whatever reads it (#309)
 		return expr{x: leaf("nil"), typ: TNil{}, lit: true}
 	}
