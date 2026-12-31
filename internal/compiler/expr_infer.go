@@ -581,7 +581,22 @@ func (f *fctx) tallyInto(n *parser.CallNode, rt Type) *parser.CallNode {
 		c.Arguments = &parser.ArgumentsNode{Location: h.Location, Arguments: []parser.Node{&exprNode{Node: h, e: f.genExpr(h, wide)}}}
 		return &c
 	}
+	if h := f.toHashArg(args[0]); h != nil {
+		c := *n
+		c.Arguments = &parser.ArgumentsNode{Location: n.Arguments.Location, Arguments: []parser.Node{h}}
+		return &c
+	}
 	return n
+}
+
+// toHashArg is `a.to_hash` for an argument a whose class is no Hash but has the conversion: a parameter `Hash[K, V]`
+// has nothing else to learn its K and V from (#323). Nil for any other.
+func (f *fctx) toHashArg(a parser.Node) parser.Node {
+	t, ok := f.probeType(a, nil).(TClass)
+	if !ok || !t.C.isStruct() || t.C.universal || t.C.isSubclassOf(f.c.classes["Hash"]) || f.resolve(t, "to_hash") == nil {
+		return nil
+	}
+	return &parser.CallNode{Location: a.GetLocation(), Receiver: a, Name: "to_hash"}
 }
 
 // memoParam is the index of the block param an open literal argument binds: `each_with_object({}) { |x, acc| }` and
