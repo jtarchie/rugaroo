@@ -14,6 +14,12 @@ import (
 
 func (f *fctx) optCall(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
 	switch name {
+	case "to_s", "inspect":
+		if len(args) > 0 { // `n.to_s(2)`: the value's own, where nil's takes none
+			return f.genMethodCall(n, f.nilGuard(n, recv, name), name, args, block)
+		}
+	}
+	switch name {
 	case "nil?":
 		return expr{x: goCall("Boolean", "", optIsNil(recv.x, recv.typ)), typ: f.cls("Boolean")}
 	case "to_s":
@@ -483,6 +489,9 @@ func (f *fctx) nilFreeze(n parser.Node, recv expr, name string) expr {
 func (f *fctx) nilClassCall(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) (expr, bool) {
 	if (name == "=~") != (len(args) == 1) || len(args) > 1 {
 		return expr{}, false
+	}
+	if name != "to_h" { // only to_h's block does anything, and nil's to_h does not run it
+		block = nil
 	}
 	rt := f.newTmp()
 	inner := withDeref(goExpr(rt), recv.typ, expr{typ: recv.typ.(TOpt).Elem})

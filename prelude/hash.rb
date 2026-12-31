@@ -272,6 +272,7 @@ class Hash < Object
   # delete with a block: the block's value for a missing key.
   #: (K) { (K) -> V? } -> V?
   def __delete_block(k)
+    __check_frozen
     return yield(k) unless key?(k)
 
     v = fetch(k)
@@ -297,6 +298,15 @@ class Hash < Object
 
   #: () -> Hash[K, V]
   def __merge_0 = __dup_copy
+
+  #: (Hash[K, V], Hash[K, V]) -> Hash[K, V]
+  def __merge_2(a, b) = merge(a).update(b)
+
+  #: (Hash[K, V], Hash[K, V], Hash[K, V]) -> Hash[K, V]
+  def __merge_3(a, b, c) = merge(a).update(b).update(c)
+
+  #: (Hash[K, V], Hash[K, V]) { (K, V, V) -> V } -> Hash[K, V]
+  def __merge_2_block(a, b, &blk) = __merge_block(a, &blk).__update_block(b, &blk)
 
   # A new, unfrozen Hash with the same entries and default.
   #: () -> Hash[K, V]
@@ -358,6 +368,61 @@ class Hash < Object
 
   #: (K) -> bool
   def include?(k) = key?(k)
+
+  # The lookups of an untyped key where K is a type (decision 642): a value that is no K is no key.
+  #: (untyped) -> bool
+  def __key_q_dyn(k) = %x{
+    x, ok := rbKeyConv[K](k)
+    return Boolean(ok) && Hash_KeyQ(self, x)
+  }
+
+  #: (untyped) -> bool
+  def __has_key_q_dyn(k) = __key_q_dyn(k)
+
+  #: (untyped) -> bool
+  def __include_q_dyn(k) = __key_q_dyn(k)
+
+  #: (untyped) -> bool
+  def __member_q_dyn(k) = __key_q_dyn(k)
+
+  # A default proc would be called with, and may store, a key that is no K: rbAs raises there.
+  #: (untyped) -> V?
+  def __idx_dyn(k) = %x{
+    x, ok := rbKeyConv[K](k)
+    if !ok {
+      if self.defProc == nil {
+        return Hash_Default(self)
+      }
+      x = rbAs[K](k, "the Hash's key")
+    }
+    if v, ok := rbHashLookup(self, x); ok {
+      return &v
+    }
+    return nil
+  }
+
+  #: (untyped) -> V?
+  def __delete_dyn(k) = %x{
+    x, ok := rbKeyConv[K](k)
+    if !ok {
+      self.rbCheckFrozen()
+      return nil
+    }
+    return Hash_Delete(self, x)
+  }
+
+  #: (untyped) -> bool
+  def __value_q_dyn(v) = %x{
+    for i := int(self.head); i < len(self.ents); i++ {
+      if !rbGone(self.gone, i) && bool(rbEq(any(self.ents[i].v), v)) {
+        return true
+      }
+    }
+    return false
+  }
+
+  #: (untyped) -> bool
+  def __has_value_q_dyn(v) = __value_q_dyn(v)
 
   # Subset: every pair of self is in other, values by == (MRI's Hash#<=; rubocop's `@options > { cache: 'false' }`).
   #: (Hash[untyped, untyped]) -> bool
@@ -686,6 +751,24 @@ class Hash < Object
 
   #: () -> self
   def __merge_bang_0 = __update_0
+
+  #: (Hash[K, V], Hash[K, V]) -> self
+  def __update_2(a, b) = update(a).update(b)
+
+  #: (Hash[K, V], Hash[K, V], Hash[K, V]) -> self
+  def __update_3(a, b, c) = update(a).update(b).update(c)
+
+  #: (Hash[K, V], Hash[K, V]) -> self
+  def __merge_bang_2(a, b) = update(a).update(b)
+
+  #: (Hash[K, V], Hash[K, V], Hash[K, V]) -> self
+  def __merge_bang_3(a, b, c) = update(a).update(b).update(c)
+
+  #: (Hash[K, V], Hash[K, V]) { (K, V, V) -> V } -> self
+  def __update_2_block(a, b, &blk) = __update_block(a, &blk).__update_block(b, &blk)
+
+  #: (Hash[K, V], Hash[K, V]) { (K, V, V) -> V } -> self
+  def __merge_bang_2_block(a, b, &blk) = __update_block(a, &blk).__update_block(b, &blk)
 
   # Finds each pair again under the hash its key has now; of two keys that became equal, the first and the last value.
   #: () -> self
@@ -1137,7 +1220,7 @@ class Hash < Object
         continue
       }
       k, v := self.ents[i].k, self.ents[i].v
-      Hash_Op_idxSet(out, rbUnbox(k), rbElem(v))
+      Hash_Op_idxSet(out, rbAnyKey(k), rbElem(v))
     }
     return out
   }
@@ -1166,6 +1249,12 @@ class Hash < Object
 
   #: (K) -> [K, V]?
   def assoc(k) = key?(k) ? [k, fetch(k)] : nil
+
+  #: (untyped) -> [K, V]?
+  def rassoc(value)
+    each { |k, v| return [k, v] if v == value }
+    nil
+  end
 
   #: (Hash[K, V]) -> self
   def replace(other)

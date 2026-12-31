@@ -125,6 +125,18 @@ func (f *fctx) looseDynEdit(n *parser.CallNode) bool {
 	return f.looseOn() && !f.lenient() && n.Block == nil && isEditName(n.Name) && isAny(stripOpt(f.probeType(n.Receiver, nil)))
 }
 
+// noteStrEdit notes an edit by the program's own code of a receiver held untyped while Strings are values: were it one,
+// the call would raise NoMethodError, so untypedEdits asks whether a String reaches it (decision 642).
+func (f *fctx) noteStrEdit(n parser.Node, name string) {
+	c, ok := n.(*parser.CallNode)
+	if !ok || c.Receiver == nil || c.Block != nil || f.c.strLooseOn || f.pass != 2 || f.lenient() || f.f == nil || f.f.isPrelude() || !isEditName(name) {
+		return
+	}
+	if k := strKeyOf(f.f, c.Receiver); !slices.Contains(f.c.strEdits, k) {
+		f.c.strEdits = append(f.c.strEdits, k)
+	}
+}
+
 // looseStr is a String the typed analysis could not share, made here: a *StrBuf held untyped, as a gem's (decision 619).
 func (f *fctx) looseStr(n parser.Node, e expr) (expr, bool) {
 	if !f.c.strLooseOn || f.f == nil || !isClass(e.typ, "String") && !isAny(e.typ) {
@@ -140,6 +152,13 @@ func (f *fctx) looseStr(n parser.Node, e expr) (expr, bool) {
 	x := goCall("rbStrBuf", "", xOf(e))
 	if isAny(e.typ) { // a call on one: `up = s.upcase; up << "!"`
 		return expr{x: goCall("rbStrShare", "", xOf(e)), typ: TAny{}}, true
+	}
+	if c, call := n.(*parser.CallNode); call && f.c.keepsFrozen(c) { // of a String the walk did not follow
+		if clone, ok := xOf(e).(*ast.CallExpr); ok && len(callArgs(c)) == 0 && len(clone.Args) == 2 {
+			x = goCall("rbStrBufClone", "", clone.Args[0])
+		} else {
+			frozen = true
+		}
 	}
 	if frozen {
 		x = goCall("rbStrBuf("+e.src()+").freeze", "")
@@ -628,6 +647,13 @@ func (f *fctx) strBufAppend(n *parser.CallNode, recv expr, args []parser.Node) (
 // strBufSelf is what a mutable String answers about the object itself: identity, freezing, copies.
 func (f *fctx) strBufSelf(n *parser.CallNode, recv expr, args []parser.Node) (expr, bool) {
 	str, boolean := f.cls("String"), f.cls("Boolean")
+	if n.Name == "clone" && f.c.keepsFrozen(n) {
+		var frozen ast.Expr = selX(xOf(recv), "frozen")
+		if len(args) > 0 {
+			frozen = ast.NewIdent("true")
+		}
+		return expr{x: methodCall(xOf(recv), "copyOf", frozen), typ: TStrBuf{}}, true
+	}
 	if len(args) > 0 {
 		if n.Name == "equal?" && len(args) == 1 {
 			return f.strBufEqual(n, recv, args[0]), true
@@ -1199,6 +1225,35 @@ func (f *fctx) looseKept(n *parser.CallNode) {
 			f.strErrorf(a, "a String appended to through an alias (decision 543) reaches `%s`, which keeps or returns it in MRI; pass a copy (`.dup`)", n.Name)
 		}
 	}
+}
+
+// keepsFrozen is an `s.clone` or `s.clone(freeze: true)` whose copy may be frozen: s and the copy are then both mutable
+// Strings, which know (decision 543), since nothing tells a plain literal from a frozen one. Not where no user code freezes.
+func (c *Compiler) keepsFrozen(n *parser.CallNode) bool {
+	if n.Name != "clone" || n.Receiver == nil || n.Block != nil {
+		return false
+	}
+	if args := callArgs(n); len(args) > 0 {
+		kw, ok := args[0].(*parser.KeywordHashNode)
+		if !ok || len(args) != 1 || len(kw.Elements) != 1 {
+			return false
+		}
+		as, ok := kw.Elements[0].(*parser.AssocNode)
+		if !ok {
+			return false
+		}
+		_, ok = as.Value.(*parser.TrueNode)
+		return ok
+	}
+	return c.userFreezesStr()
+}
+
+func (c *Compiler) userFreezesStr() bool {
+	return c.userFreezes.get(func() bool {
+		return slices.ContainsFunc(c.userFiles, func(uf *File) bool {
+			return bytes.Contains(uf.Src, []byte("freeze")) || frozenLiteralComment.Match(uf.Src)
+		})
+	})
 }
 
 // isCopy is `x.dup` or `x.clone`.

@@ -486,4 +486,60 @@ module ValueTests
       assert_equal "ValueTests::UnnamedClassNameTest::Late", Late.name
     end
   end
+
+  # A Struct with no member types: what each_pair yields, what enumerators answer, and a member set to nil.
+  class StructCallsTest < Minitest::Test
+    Duo = Struct.new(:x, :y)
+    Cell = Struct.new(:x, :y)
+    Slot = Struct.new(:x, :y)
+    #: () -> Duo?
+    def self.maybe = Duo.new(1, 2)
+
+    def test_each_pair_yields_a_pair
+      seen = [] #: Array[untyped]
+      r = Duo.new(1, 2)
+      r.each_pair { |x| seen << x }
+      r.each_pair { |*x| seen << x.size }
+      r.each_pair { |k, v| seen << [v, k] }
+      r.each_pair { seen << it }
+      assert_equal [[:x, 1], [:y, 2], 1, 1, [1, :x], [2, :y], [:x, 1], [:y, 2]], seen
+      assert_equal [[:x, 1], [:y, 2]], r.each_pair.to_a
+    end
+
+    def test_enumerators_know_the_struct
+      r = Duo.new(1, 2)
+      assert_same r, r.each.with_index { |x, i| [x, i] }
+      assert_same r, r.each_pair.with_index { |x, i| [x, i] }
+      s = r.inspect
+      assert_equal ["#<Enumerator: #{s}:each>", "#<Enumerator: #{s}:each_pair>", "#<Enumerator: #{s}:select>", "#<Enumerator: #{s}:filter_map>"],
+                   [r.each.inspect, r.each_pair.inspect, r.select.inspect, r.filter_map.inspect]
+    end
+
+    def test_dig_of_no_member_is_nil
+      r = Duo.new(1, nil)
+      assert_equal [1, nil, nil, nil, nil], [r.dig(:x), r.dig(1, 5), r.dig(5), r.dig(-5), r.dig(:zz)]
+    end
+
+    def test_member_set_to_nil
+      c = Cell.new(1, 2)
+      c.x = nil
+      assert_nil c.x
+      assert_equal [nil, 2], c.to_a
+    end
+
+    def test_index_write_types_the_member
+      c = Slot.new(1, 2)
+      c[0] = nil
+      c["y"] = nil
+      assert_equal [nil, nil], c.to_a
+      assert_equal 9, (c[-1] = 9)
+      c[:x] = 4
+      assert_equal [4, 9], c.to_a
+      assert_raises(IndexError) { c[5] = 1 }
+    end
+
+    def test_to_h_with_a_block_on_a_nilable_struct
+      assert_equal({ 1 => "x", 2 => "y" }, StructCallsTest.maybe.to_h { |k, v| [v, k.to_s] })
+    end
+  end
 end

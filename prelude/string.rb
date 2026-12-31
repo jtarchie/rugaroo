@@ -271,6 +271,12 @@ class String < Object
   #: (String) -> bool
   def start_with?(s) = %x{ Boolean(strings.HasPrefix(string(self), string(s))) }
 
+  #: () -> bool
+  def __start_with_q_0 = false
+
+  #: () -> bool
+  def __end_with_q_0 = false
+
   #: (String, String) -> bool
   def __start_with_q_2(a, b) = start_with?(a) || start_with?(b)
 

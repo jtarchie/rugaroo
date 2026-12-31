@@ -176,8 +176,16 @@ func (f *fctx) coerceToTuple(n parser.Node, e expr, to TTuple) ast.Expr {
 		}
 		return &ast.CompositeLit{Type: f.c.goTypeX(to), Elts: codes}
 	}
-	if _, ok := e.typ.(TClass); ok && e.lit { // `{a: 1}.chain([1])`: a number is no pair
-		f.errorf(n, "%s where %s is expected", e.typ, to)
+	switch from := e.typ.(type) {
+	case TClass, TNil: // `{a: 1}.count(:a)`: a Symbol is no pair
+		if e.lit || !f.lenient() && !f.nilAsZero() {
+			f.errorf(n, "%s where %s is expected", e.typ, to)
+		}
+	case TTuple:
+		if !f.lenient() && len(from.Elems) != len(to.Elems) {
+			f.errorf(n, "%s where %s is expected", e.typ, to)
+		}
+	case TAny, TFunc, TOpt, TStrBuf, TUnion, TVar, TVoid:
 	}
 	return nodeOf(e)
 }
@@ -215,7 +223,7 @@ func (f *fctx) coerceToVar(n parser.Node, e expr, to TVar) ast.Expr {
 	}
 	if _, void := e.typ.(TVoid); !void && to.Name != "Self" && f.c.goType(to) == to.Name && !isNilIdent(e.x) { // a concrete value (a gem's untyped one too) for a type parameter in scope (Hash's V): checked at run time, decision 20
 		from := f.c.goType(e.typ)
-		if from == "any" && f.lenient() {
+		if from == "any" && (f.lenient() || isAny(e.typ)) {
 			return f.noteConv(n, rbAsCall(to.Name, nodeOf(e), to.Name))
 		}
 		if from != "any" && from != to.Name && from != "" {
@@ -478,7 +486,7 @@ func (f *fctx) tupleIntoArrayX(n parser.Node, e expr, tt TTuple, to TClass) ast.
 
 // checkTypeParamWhereClass: a Go type parameter is no concrete type, so go build would reject the pass; in user code it is the compile error, and decision 503's retry then keeps the first one.
 func (f *fctx) checkTypeParamWhereClass(n parser.Node, e expr, to TClass) {
-	if _, pair := e.typ.(TTuple); pair && f.pass == 2 && !f.lenient() && scalarClass[to.C.RubyName] { // nor has it a pair where a number is wanted (lenient code checks it at run time: goTypeGuardX)
+	if _, pair := e.typ.(TTuple); pair && f.pass == 2 && !f.lenient() && scalarClass[to.C.RubyName] { // nor has it a pair where a number or an Enumerator is wanted (lenient code checks it at run time: goTypeGuardX)
 		f.errorf(n, "%s where %s is expected", e.typ, to)
 	}
 	tv, ok := e.typ.(TVar)
@@ -999,4 +1007,4 @@ func leafOr(x ast.Expr) ast.Expr {
 }
 
 // scalarClass are the core classes no Array is a value of.
-var scalarClass = map[string]bool{"Integer": true, "Float": true, "String": true, "Symbol": true}
+var scalarClass = map[string]bool{"Integer": true, "Float": true, "String": true, "Symbol": true, "Range": true, "Enumerator": true}

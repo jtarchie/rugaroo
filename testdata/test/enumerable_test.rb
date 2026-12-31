@@ -653,4 +653,52 @@ module EnumerableTests
       assert_equal [[3, "b"]], q.select { |x| x[0] == 3 }
     end
   end
+
+  # An each-like call as a method's last value is its receiver, one that may be nil too.
+  class EachValueTest < Minitest::Test
+    class Bag
+      include Enumerable #[Integer]
+
+      #: (*Integer) -> void
+      def initialize(*xs)
+        @xs = xs
+      end
+
+      #: () { (Integer) -> void } -> void
+      def each(&block) = @xs.each(&block)
+    end
+
+    #: () -> Range[Integer]?
+    def maybe_range = (1..4)
+
+    #: () -> Array[Integer]?
+    def maybe_array = [1, 2]
+
+    #: () -> Array[Integer]?
+    def no_array = nil
+
+    def stepped(r)
+      r.step(3) { |x| x }
+    end
+
+    def walked(r)
+      r.each { |x| x }
+    end
+
+    def safely(r)
+      r&.each { |x| x }
+    end
+
+    def windows(r)
+      r.each_cons(1) { |a, b| [a, b] }
+    end
+
+    def test_value
+      assert_equal [1..4, [1, 2], [1, 2]], [stepped(maybe_range), walked(maybe_array), safely(maybe_array)]
+      assert_nil safely(no_array)
+      bag = Bag.new
+      assert_same bag, windows(bag)
+      assert_raises(NoMethodError) { walked(no_array) }
+    end
+  end
 end

@@ -324,10 +324,6 @@ Kernel.pp "x"
 # error: main.rb:3: private method puts called on singleton(Object)
 # rbs_inline: enabled
 Object.puts "x"
--- symbol_encoding.rb --
-# error: main.rb:3: undefined method encoding for Symbol
-# rbs_inline: enabled
-puts :abc.encoding
 -- string_shovel.rb --
 # warning: is a mutable String (*StrBuf)
 s = +"ab"

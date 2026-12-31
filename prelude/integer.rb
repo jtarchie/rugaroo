@@ -326,6 +326,9 @@ class Integer < Object
   #: (Integer) -> Integer
   def pow(exp) = self**exp
 
+  #: (Float) -> untyped
+  def __pow_float(exp) = to_f**exp
+
   #: (?Integer) -> Array[Integer]
   def digits(base = 10) = %x{
     if self < 0 {

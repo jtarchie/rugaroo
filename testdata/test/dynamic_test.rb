@@ -4150,4 +4150,211 @@ module DynamicTests
       assert_equal 6, u(Set[5, 1]).inject(:+)
     end
   end
+
+  # Library methods an untyped receiver answers through no wrapper of their own: generic ones, and forms chosen by the
+  # argument's class or count (decision 642)
+  class UntypedFormsTest < Minitest::Test
+    Pair = Struct.new(:x, :y)
+
+    class Bag
+      include Enumerable #[Integer]
+
+      #: () { (Integer) -> void } -> void
+      def each
+        yield 3
+        yield 1
+      end
+    end
+
+    #: (untyped) -> untyped
+    def u(x) = x
+
+    def test_set
+      s = u(Set[3, 1, 2])
+      assert_equal [Set[3, 1, 2, 9], Set[3, 1, 2, 9]], [s | [1, 9], s.union(Set[9])]
+      assert_equal [Set[1], Set[1, 2], Set[9, 3, 2]], [s & [1, 9], s.intersection(Set[1, 2]), s ^ [1, 9]]
+      assert_equal [Set[3, 2], Set[3]], [s - [1], s.difference([1, 2])]
+      assert_equal [true, false, true], [s.intersect?([1]), s.disjoint?(Set[1]), s.disjoint?([8])]
+      assert_equal [[3, "a"], [1, nil], [2, nil]], s.zip(["a"])
+      assert_equal [false, false, nil], [s.include?("x"), s === :x, s.delete?("x")]
+      assert_equal Set[3, 1, 2], s.delete("x")
+    end
+
+    def test_array_counts
+      a = u([3, 1, 2])
+      assert_equal [[3, 1, 2, 4, 5], [3, 1, 2]], [a.union([4], [5, 1]), a.union]
+      assert_equal [[3, 1, 2, "x"], [3], [1]], [a | ["x"], a.difference([1], [2]), a.intersection([1, 2], [1])]
+      assert_equal [[3, 2], [1, 2], []], [a.max(2), a.min(2), a.max(0)]
+      assert_equal [[1, 2], [3, nil], [2, nil]], [a.values_at(1..2), a.values_at(0, 9), a.values_at(2..3)]
+      assert_equal [[3], [1], [2]], a.zip
+      assert_equal [[3, 4, 7], [1, 5, nil], [2, nil, nil]], a.zip([4, 5], [7])
+      assert_equal [[3, 4, "a"], [3, 5, "a"], [1, 4, "a"], [1, 5, "a"], [2, 4, "a"], [2, 5, "a"]], a.product([4, 5], ["a"])
+      assert_equal [[3], []], [a.product.first, a.product([])]
+      assert_equal [3, 1, 2], a.to_ary
+    end
+
+    def test_array_changes
+      a = u([1, 2, 3, 4, 5])
+      assert_equal [[4, 5], [1]], [a.pop(2), a.shift(1)]
+      assert_equal [2, 3], a
+      assert_equal [2, 3, 7, 8, 9], a.concat([7], [8, 9])
+      assert_equal [2, 0, 0, 8, 9], a.fill(0, 1..2)
+      assert_equal [[1, 2], [1, 9, 9]], [u([1, 2]).fill(9, 5, -1), u([1, 2]).fill(9, 1, 2)]
+      assert_equal [[1, "x", nil], [1, "x", nil], [1]], [u([1, "x"]).fill(9, 3, 0), u([1, "x"]).fill(9, 3..1), u([1]).fill(9, 4)]
+      assert_equal [[1, 2], [3, 4]], [1, 3].zip(u([2, 4]))
+      assert_equal [[1, 2], [1, 4]], [1].product(u([2, 4]))
+    end
+
+    def test_a_frozen_receiver_that_would_not_change
+      h = u({ 1 => 2 }.freeze)
+      s = u(Set[1].freeze)
+      raised = [-> { h.delete("x") }, -> { s.delete("x") }, -> { s.delete?("x") }].map do |f|
+        f.call
+        nil
+      rescue FrozenError => e
+        e.class
+      end
+      assert_equal [FrozenError, FrozenError, FrozenError], raised
+    end
+
+    # a typed receiver whose argument only the run knows takes the method for that argument's class
+    def test_string_calls_by_the_arguments_class
+      s = "hello"
+      assert_equal %w[ll ll el e], [s[u(/l+/)], s[u("ll")], s[u(1..2)], s[u(1)]]
+      assert_equal [2, 2, 3], [s.index(u(/l/)), s.index(u("l")), s.rindex(u(/l/))]
+      assert_equal %w[heLlo heLLo heLLo], [s.sub(u(/l/), "L"), s.gsub(u(/l/), "L"), s.gsub(u("l"), "L")]
+      assert_equal [%w[l l], %w[l l]], [s.scan(u(/l/)), s.scan(u("l"))]
+      assert_equal [["he", "", "o"], %w[he lo], ["hello"]], [s.split(u(/l/)), s.split(u("l"), 2), s.split(u(nil))]
+      assert_equal [%w[he l lo], %w[hel l o]], [s.partition(u(/l/)), s.rpartition(u(/l/))]
+      assert_equal [true, true, true, false], [s.start_with?(u(/h/)), s.match?(u("h")), s.match?(u(/h/)), s.match?(u("x"))]
+      assert_equal ["el", "el"], [s.slice(u(1..2)), s.byteslice(u(1..2))]
+      raised = begin
+        s.sub(u(3), "")
+      rescue TypeError => e
+        e.class
+      end
+      assert_equal TypeError, raised
+    end
+
+    def test_an_untyped_value_no_container_can_hold
+      h = { a: 1 }
+      f = { 1.0 => 2 }
+      assert_equal [1, nil, nil], [h[u(:a)], h[u("a")], h[u(nil)]]
+      assert_equal [false, false, false, false, true], [h.key?(u("a")), h.include?(u(3)), h.member?(u(3)), h.value?(u("a")), h.value?(u(1))]
+      assert_nil h.delete(u("a"))
+      assert_equal [nil, 2, false], [f[u(1)], f[u(1.0)], f.key?(u(1))] # keys match by eql?
+      assert_equal [nil, false, false], [u(f)[1], u(f).key?(1), u(Set[1.0]).include?(1)]
+      h.default = 7
+      assert_equal 7, h[u("a")]
+      s = Set[1, 2]
+      assert_equal [false, false, true], [s.include?(u("a")), s === u("a"), s.include?(u(2))]
+      assert_equal Set[1, 2], s.delete(u("a"))
+      assert_equal Set[1, 2, 5], s.merge(u([5]))
+      assert_equal Set[2, 5], s.subtract(u([1]))
+      xs = [1, 2]
+      assert_equal [nil, 1, 1], [xs.index(u("a")), xs.index(u(2)), xs.find_index(u(2.0))]
+      assert_equal [nil, 2, [1]], [xs.delete(u("a")), xs.delete(u(2.0)), xs]
+    end
+
+    # a pair rugaroo keeps as a tuple is the same element and key as an Array of its values
+    def test_a_pair_is_its_array
+      a = [] #: Array[untyped]
+      a << :a << 10
+      assert_equal [true, true], [Set[[:a, 10]] == Set[a], { [:a, 10] => 1 } == { a => 1 }]
+      assert_equal true, [[:a, 10]].hash == [a].hash
+      assert_equal [[[:a, 10]], [], [[:a, 10]]], [u([[:a, 10]]) | [a], u([a]) - [[:a, 10]], u([[:a, 10]]) & [a]]
+      assert_equal 1, (u(Set[[:a, 10]]) | [a]).size
+    end
+
+    def test_struct_and_enumerable
+      assert_equal [[4, 7], [2, 8]], u(Pair.new(4, 2)).zip([7, 8])
+      assert_equal [[3, 7], [1, nil]], u(Bag.new).zip([7])
+      assert_equal [4, 6], [u(Bag.new).inject(:+), u(Pair.new(4, 2)).reduce(:+)]
+      assert_equal [[1, 7], [2, 8]], u((1..2)).zip([7, 8])
+      assert_equal [:a, 1, :b, 2], u({a: 1, b: 2}).inject(:+)
+      assert_equal [:b, 2], u({a: 1, b: 2}).rassoc(2)
+    end
+
+    def test_kernel_compare
+      h = u({a: 1})
+      assert_equal [0, nil, 0], [h <=> {a: 1}, h <=> 3, u((1..2)) <=> (1..2)]
+    end
+
+    def test_radix_and_rounding
+      assert_equal %w[1100 c 12], [u(12).to_s(2), u(12).to_s(16), u(12).to_s]
+      x = u(127.75)
+      assert_equal [128, 130, 127.8, 127, 120, 130, 120], [x.round(0), x.round(-1), x.round(1), x.floor(0), x.floor(-1), x.ceil(-1), x.truncate(-1)]
+      assert_kind_of Integer, x.round(0)
+      assert_equal [511, 4], [x.numerator, x.denominator]
+      assert_in_delta 498.83, u(12).pow(2.5), 0.01
+    end
+
+    def test_patterns
+      s = u("abc abc")
+      assert_equal ["a", true, false, %w[b b]], [s.match("b").pre_match, s.match?("b"), s.match?("z"), s.scan("b")]
+      assert_equal [false, false], [s.start_with?, s.end_with?]
+      y = u(:abc)
+      assert_equal ["b", "ab", "bc", "c", nil], [y.slice(1), y.slice(0, 2), y.slice(1..), y.slice(/c/), y.slice("z")]
+      assert_equal [nil, nil, true], [y.casecmp("abc"), y.casecmp?("abc"), y.match?("b")]
+      assert_equal Encoding::US_ASCII, y.encoding
+    end
+
+    def test_enumerator_names
+      assert_equal "#<Enumerator: 1..6:select>", u((1..6)).select.inspect
+      assert_equal "#<Enumerator: Set[1]:filter_map>", u(Set[1]).filter_map.inspect
+    end
+  end
+
+  # protected and private methods called on a value whose class only the run knows
+  class UntypedVisibilityTest < Minitest::Test
+    class Guarded
+      def compare(other) = other.shielded
+      def reach(other) = other.hidden
+      def same(x) = x
+      protected def shielded = 2
+      private def hidden = 1
+    end
+
+    class Child < Guarded
+      def through(other) = other.shielded
+    end
+
+    class Open
+      def shielded = 8
+    end
+
+    class Answering
+      def method_missing(name, *) = "missing #{name}"
+      def respond_to_missing?(*) = true
+      protected def shielded = 1
+    end
+
+    #: (untyped) -> untyped
+    def u(x) = x
+
+    #: () { () -> untyped } -> untyped
+    def refused
+      yield
+    rescue NoMethodError => e
+      e.message[/\A\w+ method '\w+'/]
+    end
+
+    def test_protected
+      a = u(Guarded.new)
+      assert_equal "protected method 'shielded'", refused { a.shielded }
+      assert_equal "protected method 'shielded'", refused { a.public_send(:shielded) }
+      name = %w[shielded hidden].first.to_s
+      assert_equal "protected method 'shielded'", refused { a.public_send(name) }
+      assert_equal [2, 2, 2, 8], [a.compare(a), a.send(:shielded), Child.new.through(a), u(Open.new).shielded]
+      assert_equal "missing shielded", u(Answering.new).shielded
+    end
+
+    def test_private_through_send
+      a = u(Guarded.new)
+      assert_equal 1, a.send(:hidden)
+      assert_equal "private method 'hidden'", refused { a.reach(a) }
+      assert_equal "private method 'hidden'", refused { a.__send__(:public_send, :hidden) }
+      assert_equal "private method 'hidden'", refused { a.send(:same, a.hidden) }
+    end
+  end
 end

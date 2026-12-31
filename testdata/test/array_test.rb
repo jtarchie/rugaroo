@@ -4013,5 +4013,44 @@ module ArrayTests
       d[0, 0] = [1, "a"]
       assert_equal [[1, 1.5, nil, 3], [:q, "c"], 27, [1, "a"]], [a, b, c.sum, d]
     end
+
+    def test_fill_of_an_empty_span_past_the_end
+      a = [1, nil] #: Array[Integer?]
+      assert_equal [[1, nil, nil], [1, nil, nil], [1, nil], [1, nil]], [a.dup.fill(9, 3, 0), a.dup.fill(9, 3..1), a.dup.fill(9, 4), a.dup.fill(9, 3, -1)]
+    end
+  end
+
+  # clone keeps frozen, and a mutator that changes nothing still checks it.
+  class FrozenNoOpTest < Minitest::Test
+    def test_clone_keeps_frozen
+      a = [[0], [2]].freeze.clone
+      assert_predicate a, :frozen?
+      assert_raises(FrozenError) { a << [1] }
+      t = [1, "a"].freeze
+      assert_equal [true, true, false, true], [t.clone.frozen?, [1, "a"].clone(freeze: true).frozen?, t.dup.frozen?, [1].clone(freeze: true).frozen?]
+    end
+
+    def test_no_op_mutators
+      a = [1].freeze
+      assert_raises(FrozenError) { a.slice!(9) }
+      assert_raises(FrozenError) { a.fill(1, 9) }
+      assert_equal 7, a.delete(9) { 7 }
+    end
+  end
+
+  class PadAndZipTest < Minitest::Test
+    def test_fill_of_nothing_past_the_end_grows
+      assert_equal [1, nil, nil, nil], [1, nil].fill(5, 4, 0)
+      assert_equal [1, nil], [1, nil].fill(5, 1, 0)
+    end
+
+    def test_mixed_arguments
+      seen = [] #: Array[untyped]
+      [1].zip([1, "a"]) { |x| seen << x }
+      assert_equal [[1, 1]], seen
+      assert_equal [[1, 1], [1, "a"]], [1].product([1, "a"])
+      [1].sum { |_x| 2.5 }
+      assert_equal [1, nil], Array[1, nil]
+    end
   end
 end

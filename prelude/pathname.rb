@@ -144,6 +144,13 @@ class Pathname < Object
   #: (untyped) -> Integer
   def write(data) = File.write(to_s, data)
 
+  # write given an offset or keywords, as File.write's.
+  #: (untyped, Integer?) -> Integer
+  def __write_2(data, offset) = File.__write_opts(to_s, data, offset)
+
+  #: (untyped, ?Integer?, **untyped) -> Integer
+  def __write_kw(data, offset = nil, **opts) = File.__write_opts(to_s, data, offset, **opts)
+
   # File.open on this path, as MRI's Pathname#open.
   #: [T] (?(String | Integer | nil), ?Integer?, **untyped) { (File) -> T } -> T
   def open(mode = nil, perm = nil, **opts) = File.open(to_s, mode, perm, **opts) { |f| yield f }

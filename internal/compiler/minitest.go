@@ -66,7 +66,13 @@ func (f *fctx) mtLiteral(n parser.Node, e *entry, recv expr, args []parser.Node)
 		test := f.genMethodCall(n, a, op, []parser.Node{&exprNode{Node: args[2], e: b}}, nil)
 		litArgs = append(litArgs, &exprNode{Node: args[0], e: a}, &exprNode{Node: args[1], e: opStr}, &exprNode{Node: args[2], e: b}, &exprNode{Node: n, e: test})
 	case "__assert_predicate_lit":
-		test := f.genMethodCall(n, a, op, nil, nil)
+		test, own := expr{}, false
+		if isStrBuf(a.typ) { // `frozen?` asks the mutable String itself, not its text
+			test, own = f.strBufSelf(&parser.CallNode{Location: n.GetLocation(), Name: op}, a, nil)
+		}
+		if !own {
+			test = f.genMethodCall(n, a, op, nil, nil)
+		}
 		litArgs = append(litArgs, &exprNode{Node: args[0], e: a}, &exprNode{Node: args[1], e: opStr}, &exprNode{Node: n, e: test})
 	default:
 		test := f.genMethodCall(n, a, "respond_to?", []parser.Node{sym}, nil)

@@ -16,6 +16,13 @@ func (self *Range[E]) _SeqView() *Enumerator[any] { return rbRangeSeq(self) }
 
 func (self *Enumerator[E]) _SeqView() *Enumerator[any] { return rbEnumeratorSeq(self) }
 
+// rbSeqNamed is v's view for a call that names its receiver: the Enumerator `r.select` answers is of r, not of r.each.
+func rbSeqNamed(v rbSeqViewer) *Enumerator[any] {
+	e := v._SeqView()
+	e.meth = ""
+	return e
+}
+
 // rbRangeSeqViewer is a Range alone.
 type rbRangeSeqViewer interface {
 	Range_Any

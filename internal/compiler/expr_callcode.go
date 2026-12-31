@@ -9,6 +9,7 @@ import (
 	"maps"
 	"math/big"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -146,10 +147,21 @@ func (f *fctx) callEntry(n parser.Node, e *entry, recv expr, args []parser.Node,
 		}
 	}
 	if rc, ok := recv.typ.(TClass); ok && mergesHeld(rc.C, e) {
+		if e.M.Name == "^" { // a subclass's starts from the argument, the core class's from self
+			sub := *e
+			sub.M = e.Owner.lookup("__xor_sub").M
+			e = &sub
+		}
 		r := f.newTmp()
 		f.define(goExpr(r), f.materialize(recv))
 		recv.x, recv.view = goExpr(r), nil
 		return f.heldMerge(n, rc, goExpr(r), f.callEntryAny(n, e, recv, args, block))
+	}
+	if r, ok := f.heldSelf(n, e, recv, args, block); ok {
+		return r
+	}
+	if rc, ok := recv.typ.(TClass); ok && !f.lenient() && rc.C.hashBase && rc.C.metaOf == nil && e.Owner == rc.C.embedder().Super && e.Owner.RubyName == "Set" && (e.M.Name == "classify" || e.M.Name == "divide") {
+		f.errorf(n, "%s of a %s is not supported: each group is a %s in Ruby and would be a plain Set here; call it on a copy, `Set.new(...)` (decision 632)", e.M.Name, rc.C.RubyName, rc.C.RubyName)
 	}
 	if unnamedClass(recv.typ, e.M.Name) {
 		return expr{x: goCall("rbOwnName", "", nodeOf(f.callEntryAny(n, e, recv, args, block))), typ: TOpt{Elem: TClass{C: f.c.classes["String"]}}}
@@ -168,10 +180,45 @@ func unnamedClass(recv Type, name string) bool {
 	return e != nil && e.M.Kind == kindSynth
 }
 
-// mergesHeld reports e as Hash's own merge or compact, called on a subclass k of Hash: MRI answers a dup of k's object, changed.
+// heldMerges are Hash's and Set's own methods that answer a dup of the receiver, changed.
+var heldMerges = map[string]map[string]bool{
+	"Hash": {"merge": true, "compact": true, "__merge_0": true, "__merge_2": true, "__merge_3": true, "__merge_block": true, "__merge_2_block": true},
+	"Set":  {"|": true, "+": true, "union": true, "&": true, "intersection": true, "-": true, "difference": true, "^": true, "flatten": true},
+}
+
+// mergesHeld reports e as one of heldMerges, called on a subclass k: MRI answers an object of k.
 func mergesHeld(k *Class, e *entry) bool {
-	return k != nil && k.hashBase && k.metaOf == nil && k.embedder().Super != nil && k.embedder().Super.RubyName == "Hash" && e.Owner == k.embedder().Super &&
-		(e.M.Name == "merge" || e.M.Name == "compact" || e.M.Name == "__merge_0" || e.M.Name == "__merge_block")
+	return k != nil && k.hashBase && k.metaOf == nil && k.embedder().Super != nil && e.Owner == k.embedder().Super && heldMerges[e.Owner.RubyName][e.M.Name]
+}
+
+// selfOrNil: core methods that answer the receiver when they changed it, else nil.
+var selfOrNil = setOf("select!", "filter!", "reject!", "compact!", "uniq!", "flatten!", "add?", "delete?")
+
+// answersSelf reports e as one of selfOrNil, called on a subclass k: what it answers is the object, not the container k embeds.
+func answersSelf(k *Class, e *entry) bool {
+	name := strings.TrimSuffix(strings.TrimPrefix(e.M.Name, "__"), "_block")
+	return k != nil && k.hashBase && k.metaOf == nil && k.embedder().Super != nil && e.Owner == k.embedder().Super && isOpt(e.M.Ret) && selfOrNil[name]
+}
+
+// heldSelf is such a call's value: recv, or nil where the core method answered nil.
+func (f *fctx) heldSelf(n parser.Node, e *entry, recv expr, args []parser.Node, block parser.Node) (expr, bool) {
+	rc, ok := recv.typ.(TClass)
+	if !ok || !answersSelf(rc.C, e) {
+		return expr{}, false
+	}
+	self := f.newTmp()
+	f.define(goExpr(self), f.materialize(recv))
+	recv.x, recv.view = goExpr(self), nil
+	made := f.callEntryAny(n, e, recv, args, block)
+	r, out, t := f.newTmp(), f.newTmp(), optOf(recv.typ)
+	f.define(goExpr(r), xOf(made))
+	f.varDecl(out, f.c.goType(t), nil)
+	f.openIf(nil, optNotNil(goExpr(r), made.typ))
+	f.indent++
+	f.assignTo(goExpr(out), f.coerce(n, recv, t))
+	f.indent--
+	f.closeBlock()
+	return expr{x: goExpr(out), typ: t}, true
 }
 
 // heldMerge is a dup of recv, an object of a Hash subclass, holding the Hash its merge or compact made.
@@ -694,7 +741,11 @@ func (f *fctx) callMethod0(n parser.Node, e *entry, recv expr, args []parser.Nod
 	if r, ok := f.gemCallForm(n, e, recv, args, block); ok {
 		return r
 	}
-	if o := f.callTwin(n, e, recv, args, block); o != nil {
+	o := f.callTwin(n, e, recv, args, block)
+	if r, ok := f.runTimeTwin(n, e, o, recv, args, block); ok {
+		return r
+	}
+	if o != nil {
 		return f.callEntry(n, o, recv, args, block)
 	}
 	env := f.callEnv(n, e, recv)
@@ -1411,6 +1462,107 @@ func (f *fctx) untypedTwinArg(e *entry, recvT Type, args []parser.Node, block pa
 	var a expr
 	f.probe(func() { a = f.genExpr(args[0], nil) })
 	return isAny(a.typ)
+}
+
+// runTimeTwin is a program's core call whose first argument is untyped (`s.sub(pat, "")`, pat a Regexp or a String): the
+// argument's class picks between the method and its twins by class where the call stands, so the receiver stays typed and
+// the result keeps its type. Twins that answer another type are left out: the call's type cannot depend on the run
+// (`xs[u]` is an element, so a Range there raises; decision 642). count is e's twin by how many arguments there are.
+func (f *fctx) runTimeTwin(n parser.Node, e, count *entry, recv expr, args []parser.Node, block parser.Node) (expr, bool) {
+	m := e.M
+	rc, ok := recv.typ.(TClass)
+	if !ok || block != nil || len(args) == 0 || m.File == nil || !m.File.isPrelude() || f.f == nil || f.f.isPrelude() || f.lenient() ||
+		strings.HasPrefix(m.Name, "__") || !classTwins(m.Name) || m.Block != nil || m.hasKeywords() {
+		return expr{}, false
+	}
+	prefix, own := "__"+overloadBase(m.Name)+"_", e
+	if count != nil {
+		if count.M.Name != prefix+strconv.Itoa(len(args)) {
+			return expr{}, false
+		}
+		own = count
+	}
+	twins := f.sameResultTwins(rc, own, prefix, len(args))
+	if len(twins) == 0 {
+		return expr{}, false
+	}
+	vals := make([]expr, len(args))
+	for i, a := range args {
+		if isSplat(a) {
+			return expr{}, false
+		}
+		f.probe(func() { vals[i] = f.genExpr(a, nil) })
+		if vals[i].typ == nil || isNil(vals[i].typ) || i == 0 && (!isAny(vals[i].typ) || isUnknown(vals[i].typ) || isNilIdent(vals[i].x)) {
+			return expr{}, false
+		}
+	}
+	self := expr{x: goExpr(f.newTmp()), typ: recv.typ}
+	f.define(self.x, f.materialize(recv))
+	nodes := make([]parser.Node, len(args))
+	for i, a := range args {
+		v := f.genExpr(a, nil)
+		t := expr{x: goExpr(f.newTmp()), typ: v.typ}
+		f.define(t.x, f.materialize(v))
+		nodes[i] = &exprNode{Node: a, e: t}
+	}
+	env := f.callEnv(n, own, recv)
+	ret := subst(own.M.Ret, env)
+	res, x := f.newTmp(), f.newTmp()
+	f.varDecl(res, f.c.goType(ret), nil)
+	f.openTypeSwitch(x, goCall("rbUnbox", "", xOf(nodes[0].(*exprNode).e))) //nolint:forcetypeassert // made above
+	f.indent++
+	arm := func(head ast.Expr, to *entry, first expr) {
+		f.indent--
+		f.caseClause(head)
+		f.indent++
+		as := append([]parser.Node{&exprNode{Node: args[0], e: first}}, nodes[1:]...)
+		f.assignTo(goExpr(res), f.coerce(n, f.callEntry(n, to, self, as, nil), ret))
+	}
+	for _, tw := range twins {
+		t := tw.M.Params[0].Type.(TClass) //nolint:forcetypeassert // sameResultTwins
+		if t.C.RubyName == "Array" {
+			t = subst(t, f.callEnv(n, tw, recv)).(TClass) //nolint:forcetypeassert // an Array's is one
+			arm(goExpr("Array_Any"), tw, expr{x: rbAsCall(f.c.goType(t), goExpr(x), t.String()), typ: t})
+			continue
+		}
+		if takesIndexRange(tw.M, t) {
+			arm(goExpr("Range_Any"), tw, expr{x: goCall("rbIndexRange", "", goExpr(x)), typ: t})
+			continue
+		}
+		arm(f.c.goTypeX(t), tw, expr{x: goExpr(x), typ: t})
+	}
+	first := subst(own.M.Params[0].Type, env)
+	arm(nil, own, expr{x: f.coerce(args[0], nodes[0].(*exprNode).e, first), typ: first}) //nolint:forcetypeassert // made above
+	f.indent--
+	f.closeBlock()
+	return expr{x: goExpr(res), typ: ret}, true
+}
+
+// sameResultTwins lists e's twins by the class of the first argument that take argc arguments and answer what e answers.
+func (f *fctx) sameResultTwins(rc TClass, e *entry, prefix string, argc int) []*entry {
+	if f.c.resolveMethod(e.M); len(e.M.Params) == 0 || e.M.Params[0].Rest || rc.C.lookup(prefix+"dyn") != nil {
+		return nil
+	}
+	if _, ok := stripOpt(e.M.Params[0].Type).(TClass); !ok || isAny(e.M.Params[0].Type) {
+		return nil
+	}
+	var out []*entry
+	for _, x := range rc.C.methodSet() {
+		tw := x.M
+		if !strings.HasPrefix(tw.Name, prefix) || strings.HasPrefix(tw.Name, prefix+"q_") || strings.HasPrefix(tw.Name, prefix+"bang_") || tw.generic() || tw.Block != nil {
+			continue
+		}
+		f.c.resolveMethod(tw)
+		if argc < requiredArgs(tw) || argc > len(tw.Params) || tw.Params[0].Rest || !typeEq(tw.Ret, e.M.Ret) {
+			continue
+		}
+		t, ok := tw.Params[0].Type.(TClass)
+		if !ok || typeEq(t, e.M.Params[0].Type) || len(t.Args) > 0 && t.C.RubyName != "Array" && !takesIndexRange(tw, t) || tw.Name != prefix+twinName(t.C) {
+			continue
+		}
+		out = append(out, f.resolve(rc, tw.Name))
+	}
+	return out
 }
 
 // nilKeyLookup is a gem's `h[k]` or `h.key?(k)` with k a K? where the Hash's K holds no nil (kramdown's

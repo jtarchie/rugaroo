@@ -298,6 +298,15 @@ func (q *rbPrettyPrint) prettyPrint(v any) {
 		q.ppHash(x._ToAny())
 	case Set_Any:
 		keys := rbHashKeys(x._ToAny().h)
+		if name := rbClassName(v); name != "Set" { // a subclass names itself
+			q.group(1, "#<"+name+":", ">", func() {
+				q.breakable(" ")
+				q.group(1, "{", "}", func() {
+					q.seplist(len(keys), nil, func(i int) { q.pp(keys[i]) })
+				})
+			})
+			return
+		}
 		q.group(1, "Set[", "]", func() {
 			q.seplist(len(keys), nil, func(i int) { q.pp(keys[i]) })
 		})

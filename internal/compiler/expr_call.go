@@ -429,6 +429,8 @@ func coreEach(m *Method) bool {
 		name = "%"
 	case strings.HasPrefix(name, "__step_"):
 		name = "step"
+	case strings.HasSuffix(name, "_view"): // `__each_cons_view` (decision 386)
+		name = strings.TrimSuffix(strings.TrimPrefix(name, "__"), "_view")
 	}
 	return (eachReturnsSelf[name] || coreReturnsSelf[name]) && m.File != nil && m.File.isPrelude() && isVoid(m.Ret)
 }
@@ -448,6 +450,9 @@ var storeNames = map[string]bool{"<<": true, "push": true, "append": true, "unsh
 func (f *fctx) genMethodCall(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
 	block = f.c.spreadBlock(f.yieldRecv(recv.typ), name, args, block)
 	name = f.c.calledName(f.f, recv.typ, n, name)
+	if w := structIndexWriter(recv.typ, name, args); w != "" {
+		name, args = w, args[1:]
+	}
 	if e, ok := f.pValue(n, recv, name, args, block); ok {
 		return e
 	}
@@ -1128,7 +1133,7 @@ type assignedArg struct {
 
 func (f *fctx) genAssignedArg(n *assignedArg, expected Type) expr {
 	e := f.genExpr(n.Node, expected)
-	if !e.lit && !isVoid(e.typ) && !isSimpleX(e.x) {
+	if !e.lit && !isVoid(e.typ) && !isSimpleX(e.x) && !isNilIdent(e.x) {
 		tmp := f.newTmp()
 		f.define(goExpr(tmp), nodeOf(e))
 		e.x = goExpr(tmp)

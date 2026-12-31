@@ -3321,4 +3321,52 @@ module HashTests
       assert_equal ["a", ["b"]], [one(&h), on_two(&h)]
     end
   end
+
+  class HashSeveralMergesTest < Minitest::Test
+    def test_merge
+      h = { a: 1 }
+      assert_equal({ a: 3, b: 2, c: 4 }, h.merge({ b: 2 }, { a: 3, c: 4 }))
+      assert_equal({ a: 5 }, h.merge({ a: 2 }, { a: 3 }, { a: 5 }))
+      assert_equal({ a: 6 }, h.merge({ a: 2 }, { a: 3 }) { |_k, x, y| x + y })
+      assert_equal({ a: 1 }, h)
+      h.merge!({ b: 2 }, { a: 3 })
+      h.update({ b: 2 }, { a: 3 }) { |_k, x, y| x * y }
+      assert_equal({ a: 9, b: 4 }, h)
+    end
+
+    #: (untyped) -> untyped
+    def loose(x) = x
+
+    def test_frozen
+      h = { a: 1 }.freeze
+      assert_raises(FrozenError) { h.delete(:zz) { 5 } }
+      assert_raises(FrozenError) { loose(h).delete("zz") }
+      assert_raises(FrozenError) { h.clone[:b] = 2 }
+      assert_equal 5, { a: 1 }.delete(:zz) { 5 }
+    end
+
+    #: () -> Hash[Symbol, Integer]?
+    def maybe = { a: 1 }
+
+    #: () -> Hash[Symbol, Integer]?
+    def nothing = nil
+
+    def test_to_h_block_on_nilable
+      assert_equal [{ 1 => "a" }, {}], [maybe, nothing].zip([0, 1]).map { |h, _| h.to_h { |k, v| [v, k.to_s] } }
+    end
+
+    class Totals < Hash
+      def bump
+        self[:n] ||= 0
+        self[:n] += 1
+      end
+    end
+
+    def test_untyped_value_into_a_subclass
+      t = Totals.new
+      t.bump
+      t.bump
+      assert_equal 2, t[:n]
+    end
+  end
 end

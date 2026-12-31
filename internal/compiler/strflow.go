@@ -163,15 +163,7 @@ func (c *Compiler) strFlowRun(seeds, loose []strKey) {
 		c.strSeen, c.strCollecting = nil, false // its seeded appends are refused again, in dry runs: nothing to note
 		return
 	}
-	s := c.newStrFlow()
-	s.loose = len(loose) > 0
-	var files []*File
-	for _, uf := range c.userFiles {
-		if uf.Root != nil && !uf.isPrelude() && !c.gemFile(uf) {
-			files = append(files, uf)
-		}
-	}
-	s.walk(files)
+	s := c.strFlowWalk(len(loose) > 0)
 	if len(loose) > 0 {
 		s.looseSites(loose)
 	}
@@ -182,6 +174,20 @@ func (c *Compiler) strFlowRun(seeds, loose []strKey) {
 	if c.env.StrbufCheck != "" && c.strMut != nil {
 		c.strCheck = &strCheckState{wrapped: map[strKey]bool{}, cuts: map[string]int{}}
 	}
+}
+
+// strFlowWalk walks the program's own files: the places a String may be in, and what flows between them.
+func (c *Compiler) strFlowWalk(loose bool) *strFlow {
+	s := c.newStrFlow()
+	s.loose = loose
+	var files []*File
+	for _, uf := range c.userFiles {
+		if uf.Root != nil && !uf.isPrelude() && !c.gemFile(uf) {
+			files = append(files, uf)
+		}
+	}
+	s.walk(files)
+	return s
 }
 
 func (c *Compiler) newStrFlow() *strFlow {
@@ -212,6 +218,54 @@ func (s *strFlow) walk(files []*File) {
 	s.bindPending()
 	s.joinFamilies()
 	s.joinIvars()
+}
+
+// untypedEdits are the edits of keys whose receiver a String made in the program may be, by what flows into it alone
+// (decision 642): an untyped `xs << x` that only an Array reaches is none.
+func (c *Compiler) untypedEdits(keys []strKey) []strKey {
+	if len(keys) == 0 {
+		return nil
+	}
+	var out []strKey
+	if catchCompileError(func() {
+		s := c.strFlowWalk(true)
+		from := map[int][]int{}
+		for _, e := range s.edges {
+			from[s.find(e.to)] = append(from[s.find(e.to)], s.find(e.from))
+		}
+		for to, recvs := range s.in { // `x.dup` is a String when x is
+			for _, r := range recvs {
+				from[s.find(to)] = append(from[s.find(to)], s.find(r))
+			}
+		}
+		for _, k := range keys {
+			if s.reachesString(from, s.seedAt[k]) {
+				out = append(out, k)
+			}
+		}
+	}) != nil {
+		return nil
+	}
+	return out
+}
+
+// reachesString: a String made in the program, no frozen literal, flows into one of places along from.
+func (s *strFlow) reachesString(from map[int][]int, places []int) bool {
+	seen := map[int]bool{}
+	todo := slices.Clone(places)
+	for len(todo) > 0 {
+		p := s.find(todo[len(todo)-1])
+		todo = todo[:len(todo)-1]
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		if pl := s.places[p]; pl.kind == sfFresh && !pl.frozen && (pl.class == "String" || pl.node != nil && freshSite(pl.node)) {
+			return true
+		}
+		todo = append(todo, from[p]...)
+	}
+	return false
 }
 
 func (s *strFlow) place(p sfPlace) int {
@@ -1897,6 +1951,11 @@ func sfSymbolFresh(n *parser.CallNode) parser.Node {
 func (s *strFlow) newStrings(c *sfCall) ([]int, bool) {
 	n := c.n
 	if at := sfSymbolFresh(n); at != nil && (n.Name == "map" || n.Name == "collect") {
+		if sym := at.(*parser.BlockArgumentNode).Expression.(*parser.SymbolNode); sym.Unescaped.Value == "clone" && s.c.userFreezesStr() { // each may be frozen, as clone's
+			a := s.place(sfPlace{kind: sfAnon, name: s.text(n), node: n})
+			s.edge(s.elems(c.recv), s.elemOf(a))
+			return []int{a}, true
+		}
 		f := s.freshAt(n)
 		s.edge(s.opaque(at), s.elemOf(f[0]))
 		return f, true
@@ -1948,6 +2007,10 @@ func (s *strFlow) libraryCall(c *sfCall) []int {
 	case n.Name == "concat" || n.Name == "replace": // an Array's concat shares the elements; a String's copies bytes
 		s.shareElems(c.recv, c.args, false)
 		return c.recv
+	case s.c.keepsFrozen(n) && !s.recvNoString(c): // frozen when its receiver is: both are mutable Strings or neither
+		f := []int{s.place(sfPlace{kind: sfAnon, name: s.text(n), node: n})}
+		s.edge(c.recv, f[0])
+		return f
 	case sfSameElems[n.Name] || freshStrCalls[n.Name]:
 		f := s.freshAt(n)
 		if n.Name == "dup" || n.Name == "clone" { // a copy is of its receiver's class, which a later call's receiver asks
