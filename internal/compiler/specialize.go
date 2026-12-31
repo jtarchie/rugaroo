@@ -245,21 +245,13 @@ func indexLoops(d *ast.FuncDecl) {
 	if d.Body == nil || len(d.Type.Params.List) == 0 || len(d.Type.Params.List[0].Names) != 1 || d.Type.Params.List[0].Names[0].Name != "self" {
 		return
 	}
-	list := func(l []ast.Stmt) {
-		for i := range l {
-			l[i] = indexLoop(l[i])
-		}
-	}
 	ast.Inspect(d.Body, func(n ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.BlockStmt:
-			list(n.List)
-		case *ast.CaseClause:
-			list(n.Body)
-		case *ast.CommClause:
-			list(n.Body)
-		case *ast.LabeledStmt:
-			n.Stmt = indexLoop(n.Stmt)
+		if list := goStmts(n); list != nil {
+			for i, s := range *list {
+				(*list)[i] = indexLoop(s)
+			}
+		} else if l, ok := n.(*ast.LabeledStmt); ok {
+			l.Stmt = indexLoop(l.Stmt)
 		}
 		return true
 	})

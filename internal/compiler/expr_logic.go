@@ -291,17 +291,7 @@ func (f *fctx) genOr(n *parser.OrNode) expr {
 		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(lt)}, Tok: token.DEFINE, Rhs: []ast.Expr{headInit(l.x)}}, optTruthy(goExpr(lt), l.typ))
 		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, withDeref(goExpr(lt), l.typ, expr{typ: lElem}), typ)}})
 	}
-	f.elseBlock()
-	f.indent++
-	re := f.operandAgain(r, once, func() expr { return f.genRight(n.Left, n.Right, lElem) })
-	if re.noreturn {
-		f.exprStmt(nodeOf(re))
-	} else {
-		f.assignTo(goExpr(tmp), f.coerceX(n, re, typ))
-	}
-	f.indent--
-	f.closeBlock()
-	return expr{x: goExpr(tmp), typ: typ}
+	return f.orElse(n, tmp, typ, lElem, r, once)
 }
 
 // genUnionOr is `l || r` on a union l (decision 150): l when truthy (its
@@ -327,6 +317,11 @@ func (f *fctx) genUnionOr(n *parser.OrNode, l expr, u TUnion) expr {
 	f.varDecl(tmp, f.c.goType(typ), nil)
 	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(lt)}, Tok: token.DEFINE, Rhs: []ast.Expr{headInit(l.x)}}, goCall("rbTruthy", "", goExpr(lt)))
 	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(tmp)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, expr{x: goExpr(lt), typ: TAny{}}, typ)}}) // a member, so the check passes
+	return f.orElse(n, tmp, typ, lElem, r, once)
+}
+
+// orElse ends n's if on its left side with the right side, stored in tmp too.
+func (f *fctx) orElse(n *parser.OrNode, tmp string, typ, lElem Type, r operand, once bool) expr {
 	f.elseBlock()
 	f.indent++
 	re := f.operandAgain(r, once, func() expr { return f.genRight(n.Left, n.Right, lElem) })

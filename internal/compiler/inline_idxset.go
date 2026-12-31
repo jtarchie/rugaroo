@@ -11,21 +11,30 @@ func inlineIdxSet(f *ast.File) {
 	if !preludeIdxSet(f) {
 		return // a program's own `def []=`: every store must call it, as in MRI
 	}
+	replaceStmts(f, idxSetFast)
+}
+
+// goStmts is the statement list a block or a clause holds, nil for another node.
+func goStmts(n ast.Node) *[]ast.Stmt {
+	switch n := n.(type) {
+	case *ast.BlockStmt:
+		return &n.List
+	case *ast.CaseClause:
+		return &n.Body
+	case *ast.CommClause:
+		return &n.Body
+	}
+	return nil
+}
+
+// replaceStmts puts fast's answer in the place of each statement it has one for.
+func replaceStmts(f *ast.File, fast func(ast.Stmt) ast.Stmt) {
 	ast.Inspect(f, func(n ast.Node) bool {
-		var list []ast.Stmt
-		switch b := n.(type) {
-		case *ast.BlockStmt:
-			list = b.List
-		case *ast.CaseClause:
-			list = b.Body
-		case *ast.CommClause:
-			list = b.Body
-		default:
-			return true
-		}
-		for i, s := range list {
-			if r := idxSetFast(s); r != nil {
-				list[i] = r
+		if list := goStmts(n); list != nil {
+			for i, s := range *list {
+				if r := fast(s); r != nil {
+					(*list)[i] = r
+				}
 			}
 		}
 		return true
@@ -133,25 +142,7 @@ func inlinePush(f *ast.File) {
 	if len(own) == 0 {
 		return
 	}
-	ast.Inspect(f, func(n ast.Node) bool {
-		var list []ast.Stmt
-		switch b := n.(type) {
-		case *ast.BlockStmt:
-			list = b.List
-		case *ast.CaseClause:
-			list = b.Body
-		case *ast.CommClause:
-			list = b.Body
-		default:
-			return true
-		}
-		for i, s := range list {
-			if r := pushFast(s, own); r != nil {
-				list[i] = r
-			}
-		}
-		return true
-	})
+	replaceStmts(f, func(s ast.Stmt) ast.Stmt { return pushFast(s, own) })
 }
 
 // preludeAppend is the prelude's body (frozen check, doubling growth, append, return self), not a program's own `def push`.

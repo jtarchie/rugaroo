@@ -879,7 +879,7 @@ func (c *Compiler) scopedClass(name string, scope []*Class) *Class {
 	return c.classes[name]
 }
 
-// nestingOf is the lexical scope a def written in cls's body has: each enclosing constant of its path, then cls.
+// nestingOf is the lexical scope code written in cls's body has: each enclosing constant of its path, then cls.
 func (c *Compiler) nestingOf(cls *Class) []*Class {
 	var out []*Class
 	parts := strings.Split(cls.RubyName, "::")

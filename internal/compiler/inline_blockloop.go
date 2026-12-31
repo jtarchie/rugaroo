@@ -55,14 +55,9 @@ func (b *blockInliner) rewriteFunc(body *ast.BlockStmt) {
 	b.labels = map[string]int{}
 	var lists []*[]ast.Stmt
 	ast.Inspect(body, func(n ast.Node) bool {
-		switch x := n.(type) {
-		case *ast.BlockStmt:
-			lists = append(lists, &x.List)
-		case *ast.CaseClause:
-			lists = append(lists, &x.Body)
-		case *ast.CommClause:
-			lists = append(lists, &x.Body)
-		case *ast.LabeledStmt:
+		if list := goStmts(n); list != nil {
+			lists = append(lists, list)
+		} else if x, ok := n.(*ast.LabeledStmt); ok {
 			b.labels[x.Label.Name]++
 		}
 		return true
@@ -457,15 +452,12 @@ func jumpReturns(list []ast.Stmt, v, label string, jumped *bool) []ast.Stmt {
 		r, ok := s.(*ast.ReturnStmt)
 		if !ok {
 			ast.Inspect(s, func(n ast.Node) bool {
+				if list := goStmts(n); list != nil {
+					*list = jumpReturns(*list, v, label, jumped)
+				}
 				switch x := n.(type) {
 				case *ast.FuncLit:
 					return false
-				case *ast.BlockStmt:
-					x.List = jumpReturns(x.List, v, label, jumped)
-				case *ast.CaseClause:
-					x.Body = jumpReturns(x.Body, v, label, jumped)
-				case *ast.CommClause:
-					x.Body = jumpReturns(x.Body, v, label, jumped)
 				case *ast.LabeledStmt:
 					if r, ok := x.Stmt.(*ast.ReturnStmt); ok {
 						x.Stmt = &ast.BlockStmt{Lbrace: r.Return, List: jumpReturns([]ast.Stmt{r}, v, label, jumped), Rbrace: r.End()}
