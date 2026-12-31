@@ -1617,6 +1617,15 @@ func rbStrFrozen(s string, freeze bool) bool {
 	return false
 }
 
+// rbStrOwnFrozen is whether freeze marked s, whose bytes are not a literal's: those count as frozen whether they are or not.
+func rbStrOwnFrozen(s String) bool {
+	if unsafe.StringData(string(s)) == nil {
+		return false
+	}
+	_, lit := rbFrozenLits[rbStrID{unsafe.StringData(string(s)), len(s)}]
+	return !lit && rbStrFrozen(string(s), false)
+}
+
 // rbFrozenConvert turns each shard's pending entries into weak ones, a shard's batch at a time: weak.Make runs
 // outside the shard's lock, and an entry replaced meanwhile (its string died and the address was refrozen) is left.
 func rbFrozenConvert() {

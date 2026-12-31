@@ -585,6 +585,10 @@ func (f *fctx) genLitFrozen(n *parser.CallNode) (expr, bool) {
 		if frozenArrayLit(r) && plainLit(r.Receiver) {
 			return answer("true")
 		}
+		if r.Name == "clone" && isTuple(f.probeType(r.Receiver, nil)) && f.frozenArray(r, nil) {
+			f.discardStmt(f.materialize(f.genExpr(r, nil)))
+			return answer("true")
+		}
 	case *parser.ConstantReadNode, *parser.ConstantPathNode:
 		if _, k := f.c.lookupConst(f.f, r, f.lex); k != nil && k.first == nil && frozenArrayLit(k.Value) && isTuple(f.c.constType(k)) {
 			if k.guarded { // the read may raise NameError
@@ -593,7 +597,7 @@ func (f *fctx) genLitFrozen(n *parser.CallNode) (expr, bool) {
 			return answer("true")
 		}
 	case *parser.LocalVariableReadNode:
-		if v := f.visibleLocal(r.Name); v != nil && isTuple(v.typ) && f.onlyFrozenArrays(r.Name) {
+		if v := f.visibleLocal(r.Name); v != nil && isTuple(v.typ) && f.onlyFrozenArrays(r.Name, nil) {
 			return answer("true")
 		}
 		if v := f.visibleLocal(r.Name); v != nil && isClass(v.typ, "String") && f.pass == 2 && !f.lenient() && !frozenLiteralComment.Match(f.f.Src) {
@@ -613,8 +617,25 @@ func frozenArrayLit(n parser.Node) bool {
 	return ok
 }
 
+// frozenArray is `[...].freeze`, or `x.clone` of one, x such a literal or a local outside seen that holds nothing else.
+func (f *fctx) frozenArray(n parser.Node, seen []string) bool {
+	call, ok := n.(*parser.CallNode)
+	if !ok || call.Name != "clone" || call.Block != nil || len(callArgs(call)) > 0 {
+		if ok && len(callArgs(call)) > 0 && f.c.keepsFrozen(call) { // `[...].clone(freeze: true)`
+			_, lit := call.Receiver.(*parser.ArrayNode)
+			return lit || f.frozenArray(call.Receiver, seen)
+		}
+		return frozenArrayLit(n)
+	}
+	if l, ok := call.Receiver.(*parser.LocalVariableReadNode); ok {
+		return !slices.Contains(seen, l.Name) && f.onlyFrozenArrays(l.Name, seen)
+	}
+	return f.frozenArray(call.Receiver, seen)
+}
+
 // onlyFrozenArrays: every write of local name in the scope being compiled stores a frozen Array literal.
-func (f *fctx) onlyFrozenArrays(name string) bool {
+func (f *fctx) onlyFrozenArrays(name string, seen []string) bool {
+	seen = append(slices.Clone(seen), name)
 	var body parser.Node = f.f.Root
 	if f.m != nil && f.m.Node != nil {
 		body = f.m.Node.Body
@@ -623,7 +644,7 @@ func (f *fctx) onlyFrozenArrays(name string) bool {
 	other := walkNode(body, func(n parser.Node) (hit, descend bool) {
 		if w, plain := n.(*parser.LocalVariableWriteNode); plain && w.Name == name {
 			some = true
-			return !frozenArrayLit(w.Value), true
+			return !f.frozenArray(w.Value, seen), true
 		}
 		if writtenLocal(n) == name {
 			return true, false

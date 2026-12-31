@@ -453,6 +453,9 @@ func (p *appendProof) fresh(v parser.Node) bool {
 		case "format", "sprintf":
 			return t.Receiver == nil
 		}
+		if t.Name == "clone" && p.f != nil && p.f.c.keepsFrozen(t) {
+			return p.fresh(t.Receiver) // else it may be frozen, as what it copies: decision 543's String knows
+		}
 		return t.Receiver != nil && freshStrCalls[t.Name] && (p.f == nil || p.f.freshCallee(t))
 	}
 	return false
@@ -951,9 +954,6 @@ func (f *fctx) userRebind(n *parser.CallNode) (expr, bool) {
 		}
 	}
 	_, write, _ := f.stringBangTarget(n, lv)
-	if li := f.localInfo(lv.Name); li != nil {
-		li.appended = true
-	}
 	f.strNoteAll(lv)
 	f.strCheckAppend(lv, "decision 455's rebind")
 	e, ok := f.stringReplaceBang(n, callArgs(n), func() ast.Expr { return f.genExpr(lv, nil).x }, write)

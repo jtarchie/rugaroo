@@ -36,6 +36,7 @@ type Compiler struct {
 	orderGraph *callGraph // what each def assigns and calls, for operands' order (evalorder.go)
 	// grouped state; fields are promoted, so c.name still works
 	accessorAny classMemo[string, bool] // anyClassHasAccessor's
+	userFreezes lazyBool                // keepsFrozen's: a user's file names freeze or freezes its literals
 	disk        *disk                   // every look at the file system, recorded for the caches' manifest (decisions 430, 633)
 	dynState
 	memoState

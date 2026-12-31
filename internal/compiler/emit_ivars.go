@@ -223,6 +223,24 @@ func (c *Compiler) emitDup(cls *Class) {
 	c.decl(c.funcOf("(self *"+recv+")", "_Dup", "", "", "any", append(body, retX(&ast.UnaryExpr{Op: token.AND, X: dup}))...), false, "")
 }
 
+// emitStrState is a String subclass's frozen state, kept by its own copy of the String's bytes (a literal's count as frozen), and
+// its copy, an unfrozen object of its class.
+func (c *Compiler) emitStrState(cls *Class) {
+	recv := "(self *" + cls.Name + ")"
+	held := selX(ast.NewIdent("self"), superField(cls.Super))
+	own := func(name string, freeze string) ast.Expr {
+		return goCall(name, "", goCall("string", "", held), ast.NewIdent(freeze))
+	}
+	c.decl(c.funcOf(recv, "rbFrozen", "", "", "bool", retX(goCall("rbStrOwnFrozen", "", held))), false, "")
+	c.decl(c.funcOf(recv, "rbSetFrozen", "", "", "",
+		&ast.AssignStmt{Lhs: []ast.Expr{held}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("rbStrClone", "", held)}},
+		exprS(own("rbStrFrozen", "true"))), false, "")
+	dup := ast.NewIdent("dup")
+	c.decl(c.funcOf(recv, "_Dup", "", "", "any", define(xs(dup), &ast.StarExpr{X: ast.NewIdent("self")}),
+		&ast.AssignStmt{Lhs: []ast.Expr{selX(dup, superField(cls.Super))}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("rbStrClone", "", held)}},
+		retX(addr(dup))), false, "")
+}
+
 // emitLitFrozen is what a direct subclass of Range or Regexp does not take from the one it embeds (rbLitFrozen): no
 // literal is an instance of it, so it starts unfrozen, and its dup is of its own class.
 func (c *Compiler) emitLitFrozen(cls *Class) {
