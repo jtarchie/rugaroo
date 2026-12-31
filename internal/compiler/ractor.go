@@ -67,18 +67,17 @@ func (f *fctx) checkIsolated(bn *parser.BlockNode) {
 		if name, _ := ivarUse(n); name != "" {
 			f.errorf(n, "can not access instance variables of shareable objects from non-main Ractors (Ractor::IsolationError)")
 		}
+		if name, _ := globalUse(n); name != "" {
+			f.errorf(n, "can not access global variables %s from non-main Ractors (Ractor::IsolationError)", name)
+		}
 		if name, _ := classVarUse(n); name != "" {
 			f.errorf(n, "can not access class variables from non-main Ractors (Ractor::IsolationError)")
 		}
-		switch x := n.(type) {
+		switch n.(type) {
 		case nil, *parser.DefNode, *parser.ClassNode, *parser.ModuleNode, *parser.SingletonClassNode:
 			return
 		case *parser.BlockNode, *parser.LambdaNode:
 			depth++
-		case *parser.GlobalVariableReadNode:
-			f.errorf(n, "can not access global variables %s from non-main Ractors (Ractor::IsolationError)", x.Name)
-		case *parser.GlobalVariableWriteNode:
-			f.errorf(n, "can not access global variables %s from non-main Ractors (Ractor::IsolationError)", x.Name)
 		}
 		for _, ch := range n.CompactChildNodes() {
 			walk(ch, depth)
