@@ -703,6 +703,9 @@ func (f *fctx) genParens(n *parser.ParenthesesNode, expected Type) expr {
 		f.errorf(n, "parenthesised statement lists are not supported")
 	}
 	e := f.genExpr(st.Body[0], expected)
+	if isNilIdent(e.x) { // `x = (h.default = nil)`: what takes a nil knows it by its name
+		return e
+	}
 	e.x = &ast.ParenExpr{X: xOf(e)}
 	return e
 }

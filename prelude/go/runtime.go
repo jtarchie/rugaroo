@@ -1310,6 +1310,9 @@ func rbValueKey(k any) (uint64, bool) {
 	if v, ok := k.(rbEqlHashAny); ok {
 		return uint64(v.Hash()), true
 	}
+	if t, ok := k.(interface{ _ToAny() *Array[any] }); ok { // a tuple beside an Array of the same elements is the same key
+		return uint64(Array_Hash(t._ToAny())), true
+	}
 	return 0, false
 }
 
@@ -1338,6 +1341,9 @@ func rbKeyEql(a, b any) bool {
 	}
 	if e, ok := a.(rbEqlHashAny); ok {
 		return rbTruthy(e.EqlQ(b))
+	}
+	if t, ok := a.(interface{ _ToAny() *Array[any] }); ok {
+		return bool(Array_EqlQ(t._ToAny(), b))
 	}
 	return false
 }

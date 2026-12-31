@@ -418,13 +418,19 @@ func rbViewCall(name string, s rbView, args []any) (any, bool) { //nolint:cyclop
 			}
 			to = max(n, from)
 			if len(args) > 2 && rbUnbox(args[2]) != nil {
-				to = from + max(int(rbAs[Integer](rbUnbox(args[2]), "Integer")), 0)
+				if to = from + int(rbAs[Integer](rbUnbox(args[2]), "Integer")); to <= from {
+					return s, true // nothing to fill, so nothing to grow either
+				}
 			}
 		}
 		for i := n; i < to; i++ {
-			s._Append(nil)
+			if i < from {
+				s._Append(nil)
+			} else {
+				s._Append(args[0])
+			}
 		}
-		for i := from; i < to; i++ {
+		for i := from; i < min(to, n); i++ {
 			s._Set(Integer(i), args[0])
 		}
 		return s, true

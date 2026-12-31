@@ -8177,4 +8177,27 @@ module ControlTests
       assert_equal "ControlTests::OwnExceptionIvarsTest::NoSuper", NoSuper.new("text").message
     end
   end
+
+  # nil taken apart by nested targets, and as the value of a write
+  class NilTargetsTest < Minitest::Test
+    Pair = Struct.new(:x, :y)
+
+    def test_nested_targets
+      (*a, b, c), d, e = nil
+      assert_equal [[], nil, nil, nil, nil], [a, b, c, d, e]
+      (f, g), h = nil, [3, 4]
+      assert_equal [nil, nil, [3, 4]], [f, g, h]
+      i, (j, *k) = nil, nil
+      assert_equal [nil, nil, []], [i, j, k]
+    end
+
+    def test_a_write_of_nil_is_nil
+      r = Pair.new(0, nil)
+      x = (r[1] = nil)
+      y = (r.y = nil)
+      h = {} #: Hash[Integer, Integer]
+      z = (h.default = nil)
+      assert_equal [nil, nil, nil], [x, y, z]
+    end
+  end
 end

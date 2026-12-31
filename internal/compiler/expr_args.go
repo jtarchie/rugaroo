@@ -150,7 +150,7 @@ func (f *fctx) genArgs(n parser.Node, m *Method, env map[string]Type, args []par
 		a = f.strArgValue(an, m, p, a)
 		a = f.truncFloat(m, p, env, a)
 		unify(p.Type, a.typ, env)
-		f.bindGemUnbound(m, env, p.Type)
+		f.bindGemUnbound(m, env, p.Type, a.typ)
 		prev := f.nilArg
 		f.nilArg = nilCall{m: call.m, recv: call.recv, param: p.Type}
 		defer func() { f.nilArg = prev }()
@@ -233,7 +233,7 @@ func (f *fctx) unifySplat(m *Method, p Param, env map[string]Type, elem Type) {
 		return
 	}
 	unify(p.Type, elem, env)
-	f.bindGemUnbound(m, env, p.Type)
+	f.bindGemUnbound(m, env, p.Type, elem)
 }
 
 // truncFloat is a Float argument where a core method takes an Integer: MRI's NUM2LONG truncates it (decision 181). A

@@ -1105,6 +1105,9 @@ func (f *fctx) assignedValue(n parser.Node, args []parser.Node, write func([]par
 		return e // the setter never generated the value as an expression
 	}
 	f.emitExprStmt(n, e)
+	if isNilIdent(val.x) { // `x = (h.default = nil)`: nil whatever the setter takes, and Go's nil has no type of its own
+		return expr{x: val.x, typ: TNil{}, done: true}
+	}
 	if val.lit {
 		val.x = callOf(f.c.goTypeX(val.typ), xOf(val))
 	}
@@ -1120,7 +1123,7 @@ type assignedArg struct {
 
 func (f *fctx) genAssignedArg(n *assignedArg, expected Type) expr {
 	e := f.genExpr(n.Node, expected)
-	if !e.lit && !isVoid(e.typ) && !isSimpleX(e.x) {
+	if !e.lit && !isVoid(e.typ) && !isSimpleX(e.x) && !isNilIdent(e.x) {
 		tmp := f.newTmp()
 		f.define(goExpr(tmp), nodeOf(e))
 		e.x = goExpr(tmp)

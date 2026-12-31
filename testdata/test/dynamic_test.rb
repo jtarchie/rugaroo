@@ -4199,6 +4199,31 @@ module DynamicTests
       assert_equal [2, 3], a
       assert_equal [2, 3, 7, 8, 9], a.concat([7], [8, 9])
       assert_equal [2, 0, 0, 8, 9], a.fill(0, 1..2)
+      assert_equal [[1, 2], [1, 9, 9]], [u([1, 2]).fill(9, 5, -1), u([1, 2]).fill(9, 1, 2)]
+      assert_equal [[1, 2], [3, 4]], [1, 3].zip(u([2, 4]))
+      assert_equal [[1, 2], [1, 4]], [1].product(u([2, 4]))
+    end
+
+    def test_a_frozen_receiver_that_would_not_change
+      h = u({ 1 => 2 }.freeze)
+      s = u(Set[1].freeze)
+      raised = [-> { h.delete("x") }, -> { s.delete("x") }, -> { s.delete?("x") }].map do |f|
+        f.call
+        nil
+      rescue FrozenError => e
+        e.class
+      end
+      assert_equal [FrozenError, FrozenError, FrozenError], raised
+    end
+
+    # a pair rugaroo keeps as a tuple is the same element and key as an Array of its values
+    def test_a_pair_is_its_array
+      a = [] #: Array[untyped]
+      a << :a << 10
+      assert_equal [true, true], [Set[[:a, 10]] == Set[a], { [:a, 10] => 1 } == { a => 1 }]
+      assert_equal true, [[:a, 10]].hash == [a].hash
+      assert_equal [[[:a, 10]], [], [[:a, 10]]], [u([[:a, 10]]) | [a], u([a]) - [[:a, 10]], u([[:a, 10]]) & [a]]
+      assert_equal 1, (u(Set[[:a, 10]]) | [a]).size
     end
 
     def test_struct_and_enumerable

@@ -794,6 +794,10 @@ func (f *fctx) assignTarget(target parser.Node, v expr) {
 		f.assignTo(to, code)
 		f.markIvar(iv)
 	case *parser.MultiTargetNode:
+		if isNil(v.typ) { // `(a, b), c = nil`: no value to hold, as in genMultiWrite
+			f.destructureInto(t, v, t.Lefts, t.Rest, t.Rights)
+			return
+		}
 		if c, ok := stripOpt(v.typ).(TClass); ok && isOpt(v.typ) && c.C.RubyName != "Array" && c.C.lookup("to_ary") == nil {
 			// `(a, b) = x` of an Integer?: x (nil or not) is the first target alone, as a one-element Array (decision 364)
 			gt := f.c.goType(v.typ)

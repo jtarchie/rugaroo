@@ -976,6 +976,13 @@ func (c *Compiler) emitHashKeyMiss(f *fctx, m *Method, env map[string]Type, req 
 		miss = "rbElem(Opt(Hash_Default[" + c.goType(env["K"]) + ", " + c.goType(env["V"]) + "](self)))"
 	}
 	f.openIf(&ast.ExprStmt{X: leaf("_, ok := rbConv[" + c.goType(t) + "](" + c.dynArg0() + ")")}, &ast.UnaryExpr{Op: token.NOT, X: leaf("ok")})
+	if strings.HasPrefix(m.Name, "delete") { // a frozen one refuses even what would change nothing
+		if m.Owner.RubyName == "Hash" {
+			f.emitStmtIn("\t", exprS(methodCall(leaf("self"), "rbCheckFrozen")))
+		} else if raise := c.frozenCheck(m.Owner, leaf("self")); raise != nil {
+			f.emitTreeIn("\t", raise)
+		}
+	}
 	f.emitStmtIn("\t", &ast.ReturnStmt{Results: []ast.Expr{goExpr(miss)}})
 	f.closeBlock()
 }
