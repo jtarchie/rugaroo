@@ -4012,4 +4012,12 @@ module DynamicTests
       assert_match(/FzAny/, frozen_error { x.w = 2 })
     end
   end
+
+  class BoolOwnTest < Minitest::Test
+    # true and false held untyped answer Boolean's own methods, not Object's
+    def test_frozen
+      vals = [true, false, nil, 1, :a, "s".dup, [1]] #: Array[untyped]
+      assert_equal [true, true, true, true, true, false, false], vals.map { |v| v.frozen? }
+    end
+  end
 end
