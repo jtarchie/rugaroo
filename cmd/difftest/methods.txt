@@ -1,0 +1,189 @@
+# The methods difftest may call, an allowed list (decision 642). Nothing here touches a file, a process, the network, the
+# environment, the clock or a random number, or answers an object id or an address.
+#
+#   names : arguments {block} | other arguments | ...
+#
+# `-` is no arguments. Words value.go's arg does not know are written as they are (chomp: true). A block's kind says what
+# it answers (gen.go, blockBody); a 2 after it means it is given two values, `?` that the call may also have no block.
+
+[array]
+& | - + <=> == eql? concat replace union difference intersection intersect? zip product : arr
+* : len | sep
+<< push append unshift prepend delete include? member? index find_index rindex count assoc rassoc : elem
+push append unshift : elem, elem
+concat zip product union push : -
+concat zip product : arr, arr
+first last pop shift min max : - | len
+[] slice at fetch dig delete_at slice! : int
+[] slice slice! : int, len | range
+fetch : int, elem | int {map}
+[]= : int, elem | int, len, arr | range, elem | range, arr
+insert : int, elem | int, elem, elem
+values_at : int, int | range
+fetch_values : int, int
+fill : elem | elem, int, len | {idx} | elem, range
+take drop : len
+rotate rotate! : - | int
+flatten flatten! : - | len
+delete_if keep_if select! filter! reject! : {pred}
+map! collect! : {map}
+sort_by! : {key}
+sort! : - | {cmp}
+uniq uniq! : - | {key}
+compact compact! reverse reverse! clear length size empty? to_a to_ary inspect to_s frozen? transpose deconstruct : -
+join : - | sep
+index find_index rindex : {pred}
+delete : elem {idx}
+each_index : {each}
+reverse_each : {each}
+combination permutation : pos {each}
+sum : - | num | {num}
+bsearch : {pred}
+[hash]
+[] fetch key? has_key? include? member? delete assoc dig to_proc.call : key
+[]= store : key, hval
+fetch : key, any | key {map}
+delete : key {map}
+fetch_values values_at slice except : key, key | key | -
+value? has_value? key rassoc : hval
+merge merge! update : - | hash | hash, hash | hash {merge}
+replace == eql? < <= > >= : hash
+length size empty? shift compact compact! invert keys values to_a rehash inspect to_s clear default default_proc frozen? compare_by_identity compare_by_identity? flatten to_h to_hash : -
+flatten : len
+any? none? count : -
+default= : any
+select select! filter filter! reject reject! keep_if delete_if any? all? none? one? count find detect find_all partition : {pred}
+map flat_map collect filter_map min_by max_by : {map}
+sort_by min_by max_by group_by : {key}
+each each_pair each_entry : {each}
+each_key each_value : {each}
+transform_values transform_values! : {map}
+transform_keys transform_keys! : {key} | hash
+to_h : {pair}
+dig : key, int
+[set]
+& | - ^ + == <=> === union intersection difference subset? superset? proper_subset? proper_superset? <= >= < > disjoint? intersect? : set
+| + - & union difference intersection merge subtract disjoint? intersect? : arr
+merge subtract : set | set, arr
+<< add add? delete delete? include? member? === : elem
+replace : set | arr
+map! collect! : {map}
+select! filter! reject! keep_if delete_if : {pred}
+classify : {key}
+divide : {key}
+each : {each}
+length size count empty? clear to_a to_set inspect to_s frozen? compare_by_identity compare_by_identity? flatten reset first min max : -
+join : - | sep
+[string]
++ << concat prepend == eql? <=> casecmp casecmp? replace start_with? end_with? delete_prefix delete_suffix delete_prefix! delete_suffix! include? : str
+start_with? end_with? concat prepend : str, str | -
+* : len
+% : any | num
+[] slice slice! byteslice : int | int, len | range
+[] slice slice! : pat | re, 1
+[]= : int, str | int, len, str | range, str | pat, str
+insert : int, str
+=~ match match? : re
+match match? : re, int
+start_with? : re
+index rindex byteindex : pat | pat, int
+partition rpartition : pat
+scan : pat | pat {each}
+sub gsub sub! gsub! : pat, str | pat {map} | re, hash
+gsub : re
+split : - | pat | pat, int | sep
+count delete delete! squeeze squeeze! : chars | chars, chars
+squeeze squeeze! : -
+tr tr! tr_s tr_s! : chars, chars
+center ljust rjust : width | width, str
+upcase downcase capitalize swapcase upcase! downcase! capitalize! swapcase! reverse reverse! strip lstrip rstrip strip! lstrip! rstrip! chomp chomp! chop chop! succ next succ! next! clear : -
+length size bytesize bytes chars lines codepoints grapheme_clusters hex oct to_i to_f to_s to_str to_sym intern to_r to_c inspect dump sum ord chr empty? ascii_only? valid_encoding? b scrub frozen? +@ -@ unicode_normalize : -
+chomp chomp! : str
+lines : chomp: true | sep
+to_i : base
+each_char each_byte each_line each_grapheme_cluster : {each}
+upto : str {each}
+getbyte : int
+setbyte : int, 65
+unpack unpack1 : "C*" | "a2"
+between? clamp : str, str
+encoding : -
+[integer]
++ - * / % <=> == < <= > >= div modulo divmod fdiv remainder pow coerce eql? === quo : num
+** : pos
+& | ^ << >> [] allbits? anybits? nobits? gcd lcm gcdlcm : int
+ceildiv : int
+abs magnitude succ next pred -@ +@ ~ to_i to_int to_f to_r to_c to_s inspect zero? positive? negative? nonzero? even? odd? integer? finite? infinite? bit_length size ord numerator denominator hash.class digits : -
+round floor ceil truncate : - | int
+round : half: :even | -1, half: :down
+to_s digits : base
+times : {each} | -
+upto downto : int {each} | int
+step : int, pos {each}
+between? clamp : int, int
+clamp : range
+[float]
++ - * / % <=> == < <= > >= div modulo divmod fdiv remainder coerce eql? === quo ** : num
+abs magnitude -@ +@ to_i to_int to_f to_r to_c to_s inspect zero? positive? negative? nonzero? integer? finite? infinite? nan? next_float prev_float numerator denominator rationalize : -
+round floor ceil truncate : - | int
+round : half: :even | 1, half: :down
+between? clamp : num, num
+step : num, 1.5 {each}
+[range]
+=== include? member? cover? : elem | range
+== eql? overlap? : range
+begin end first last min max size count sum to_a entries inspect to_s exclude_end? minmax frozen? : -
+first last min max : len
+step % : pos
+step : pos {each}
+each reverse_each : {each}
+bsearch : {pred}
+[struct]
+== eql? : pt
+[] dig : :x | 0 | "y" | 5
+[]= : :x, any | 0, any | "y", any | 5, any
+x y to_a deconstruct members values size length to_h inspect to_s frozen? : -
+x= y= : any
+deconstruct_keys : [:x] | nil
+values_at : 0, 1 | 0
+each each_pair : {each}
+select filter : {pred}
+to_h : {pair}
+[enum]
+each_with_index each_entry reverse_each : {each2}
+each_with_index : - | {each2}
+map collect flat_map collect_concat filter_map : {map} | -
+map.with_index each_with_index.map each.with_index : {map2}
+map.with_index each.with_index : 1 {map2}
+select filter find_all reject partition find detect find_index take_while drop_while all? any? none? one? count chunk_while.to_a.size : {pred}
+all? any? none? one? : elem | -
+sort_by min_by max_by minmax_by group_by uniq : {key}
+sort min max minmax : - | {cmp}
+min max min_by max_by : len {key}
+chunk_while slice_when : {pred2}
+slice_before slice_after : {pred} | elem
+chunk : {pred}
+each_slice each_cons : pos {each} | pos
+each_with_object : [] {memo}
+inject reduce : {acc} | elem {acc} | :+ | num, :+
+sum : - | num
+tally to_a entries to_set to_h first lazy.to_a compact uniq count minmax cycle.class : -
+to_h : {pair}
+first take drop : len
+include? member? count : elem
+zip : arr | arr, arr
+zip : arr {each}
+grep grep_v : klass | klass {map} | elem
+lazy.map lazy.select lazy.reject : {pred}
+cycle : 2 {each}
+[object]
+is_a? kind_of? instance_of? : klass
+== != eql? === : same | any
+dup clone itself freeze frozen? nil? to_s inspect class to_enum.class : -
+clone : freeze: true | freeze: false
+tap then yield_self : {map}
+respond_to? : :size | :nope | :each
+instance_variables : -
+[comparable]
+< <= > >= == <=> : same
+between? clamp : same, same
