@@ -1610,4 +1610,35 @@ module EnumeratorTests
       assert_raises(NoMethodError) { u(5).enum_for.next }
     end
   end
+
+  # A blockless iterator's value is an Enumerator to every test, held untyped too (decision 644).
+  class BlocklessClassTest < Minitest::Test
+    #: (untyped) -> untyped
+    def u(x) = x
+
+    #: (untyped) -> String
+    def kind(x)
+      case x
+      when Hash then "Hash"
+      when Enumerable then "Enumerable"
+      else "other"
+      end
+    end
+
+    def test_kinds
+      all = [[1].flat_map, [1].map, [1].select, { 1 => 2 }.select, (1..2).flat_map, (1..2).collect, [1].filter_map, [1].each]
+      assert_equal ["Enumerable"], all.map { |e| kind(e) }.uniq
+      assert_equal [true], all.map { |e| e.is_a?(Enumerator) && Enumerable === e }.uniq
+      assert_equal [false, "other"], [u(5).is_a?(Enumerator), kind(5)]
+    end
+
+    def test_narrowed
+      e = u([1, 2].each)
+      got = case e
+            when Enumerator then e.with_index.to_a
+            end
+      assert_equal [[1, 0], [2, 1]], got
+      assert_equal 1, e.next if e.is_a?(Enumerator)
+    end
+  end
 end

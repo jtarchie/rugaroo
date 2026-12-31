@@ -14,6 +14,10 @@ import (
 
 type Enumerator_Map_Any interface{ _ToAny() *Enumerator_Map[any] }
 
+type Enumerator_Pending_Any interface {
+	_ToAny() *Enumerator_Pending[any]
+}
+
 type Enumerator_FilterMap_Any interface {
 	_ToAny() *Enumerator_FilterMap[any]
 }

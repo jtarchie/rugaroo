@@ -25,7 +25,7 @@ func TestSeed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	o := options{seed: 328, n: 60, jobs: 4, size: 40, shrinking: 2 * time.Minute}
+	o := options{seed: 328, n: 60, jobs: 4, size: 40, shrinking: 2 * time.Minute, print: -1}
 	s := &session{runner: r, options: o, known: list, kinds: map[Kind]int{}, reasons: map[string]int{}, groups: map[string][]*group{}}
 	bugs, err := s.generate(t.Context())
 	if err != nil {
