@@ -310,7 +310,7 @@ func pureRead(n parser.Node) bool {
 		*parser.ClassVariableReadNode, *parser.ConstantReadNode, *parser.SelfNode:
 		return true
 	}
-	return sideEffectFree(n)
+	return isLiteral(n)
 }
 
 // callVisible: n reads memory a call can change; only a block or lambda can assign a local of the current scope.

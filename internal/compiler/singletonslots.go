@@ -84,7 +84,7 @@ func (s *slotSite) slotBody(f *File) (string, bool) {
 	bad := anyNode(s.blk.Body, func(n parser.Node) bool {
 		call, ok := n.(*parser.CallNode)
 		if !ok || call.Receiver != nil {
-			return isSelfNode(n)
+			return isSelf(n)
 		}
 		args := callArgs(call)
 		if len(args) != 1 || call.MessageLoc == nil {

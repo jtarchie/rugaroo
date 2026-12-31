@@ -64,10 +64,7 @@ func classLiteralRecv(n parser.Node) *parser.ConstantReadNode {
 			return nil
 		}
 		for _, e := range arr.Elements {
-			switch e.(type) {
-			case *parser.ConstantReadNode, *parser.IntegerNode, *parser.FloatNode, *parser.StringNode,
-				*parser.SymbolNode, *parser.NilNode, *parser.TrueNode, *parser.FalseNode:
-			default:
+			if _, isConst := e.(*parser.ConstantReadNode); !isConst && !isLiteral(e) {
 				return nil
 			}
 		}
@@ -690,9 +687,7 @@ func (c *Compiler) memberSymbol(f *File, n parser.Node, scope []*Class) (string,
 			return "", false
 		}
 		for _, e := range arr.Elements {
-			switch e.(type) {
-			case *parser.SymbolNode, *parser.StringNode, *parser.IntegerNode, *parser.FloatNode, *parser.NilNode, *parser.TrueNode, *parser.FalseNode:
-			default:
+			if !isLiteral(e) {
 				return "", false
 			}
 		}

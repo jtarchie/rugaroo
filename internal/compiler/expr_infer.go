@@ -123,7 +123,7 @@ func blockArrayNew(v parser.Node) *parser.CallNode {
 		return nil
 	}
 	args := callArgs(c)
-	if !isArrayConst(c.Receiver) || len(args) != 1 {
+	if !isTopConst(c.Receiver, "Array") || len(args) != 1 {
 		return nil
 	}
 	if _, s := args[0].(*parser.SplatNode); s {
@@ -136,17 +136,6 @@ func blockArrayNew(v parser.Node) *parser.CallNode {
 func (f *fctx) blockNewTable(n *parser.LocalVariableWriteNode, ann, exp Type) bool {
 	bn := blockArrayNew(n.Value)
 	return ann == nil && exp == nil && bn != nil && !f.lenient() && f.rowWritten(n.Name) && f.freshRowsBlock(bn)
-}
-
-// isArrayConst reports `Array` or `::Array`.
-func isArrayConst(n parser.Node) bool {
-	switch r := n.(type) {
-	case *parser.ConstantReadNode:
-		return r.Name == "Array"
-	case *parser.ConstantPathNode:
-		return r.Parent == nil && r.Name != nil && *r.Name == "Array"
-	}
-	return false
 }
 
 // freshRowsBlock reports a block whose value is a new Array each time (a literal, `Array.new(...)`, `[...] * n`) or a
@@ -176,7 +165,7 @@ func (f *fctx) freshRowsBlock(c *parser.CallNode) bool {
 		return f.arrayLitLocal(v.Name)
 	case *parser.CallNode:
 		if v.Name == "new" {
-			return isArrayConst(v.Receiver)
+			return isTopConst(v.Receiver, "Array")
 		}
 		_, lit := v.Receiver.(*parser.ArrayNode)
 		return v.Name == "*" && lit

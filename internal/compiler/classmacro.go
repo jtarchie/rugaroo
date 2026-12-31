@@ -373,8 +373,8 @@ func (c *Compiler) mixinMacro(f *File, cls *Class, n *parser.CallNode) ([]parser
 		switch call.Name {
 		case "class_eval", "module_eval", "class_exec", "module_exec":
 			ba, isArg := call.Block.(*parser.BlockArgumentNode)
-			if !isArg || len(args) > 0 || blk == nil || blk.Name == nil || !readsOnly(ba.Expression, *blk.Name) ||
-				test != nil && !isBlockGiven(test) && !readsOnly(test, *blk.Name) {
+			if !isArg || len(args) > 0 || blk == nil || blk.Name == nil || !isLocalRead(ba.Expression, *blk.Name) ||
+				test != nil && !isBlockGiven(test) && !isLocalRead(test, *blk.Name) {
 				return nil, false
 			}
 			switch b := n.Block.(type) {
@@ -394,7 +394,7 @@ func (c *Compiler) mixinMacro(f *File, cls *Class, n *parser.CallNode) ([]parser
 				return nil, false
 			}
 			sp, isSplat := args[0].(*parser.SplatNode)
-			if !isSplat || !readsOnly(sp.Expression, *rest.Name) || test != nil && !asksAny(test, *rest.Name) {
+			if !isSplat || !isLocalRead(sp.Expression, *rest.Name) || test != nil && !asksAny(test, *rest.Name) {
 				return nil, false
 			}
 			if len(callArgs(n)) > 0 {
@@ -420,11 +420,6 @@ func guardedCall(st parser.Node) (*parser.CallNode, parser.Node) {
 	return call, test
 }
 
-func readsOnly(n parser.Node, name string) bool {
-	r, ok := n.(*parser.LocalVariableReadNode)
-	return ok && r.Name == name
-}
-
 func isBlockGiven(n parser.Node) bool {
 	call, ok := n.(*parser.CallNode)
 	return ok && call.Receiver == nil && call.Name == "block_given?"
@@ -433,7 +428,7 @@ func isBlockGiven(n parser.Node) bool {
 // asksAny is `name.any?`.
 func asksAny(n parser.Node, name string) bool {
 	call, ok := n.(*parser.CallNode)
-	return ok && call.Name == "any?" && call.Block == nil && len(callArgs(call)) == 0 && readsOnly(call.Receiver, name)
+	return ok && call.Name == "any?" && call.Block == nil && len(callArgs(call)) == 0 && isLocalRead(call.Receiver, name)
 }
 
 func macroClassName(n *parser.CallNode) string {
@@ -521,7 +516,7 @@ func (c *Compiler) expandInherited(ctx context.Context, f *File, n *parser.Class
 
 // hookSuper is the class k is built from for a subclass of sup.
 func (c *Compiler) hookSuper(m *inheritedMacro, k *hookClass, sup *Class) *Class {
-	if p, ok := k.sup.(*parser.ConstantPathNode); ok && isSelfNode(p.Parent) {
+	if p, ok := k.sup.(*parser.ConstantPathNode); ok && isSelf(p.Parent) {
 		for _, anc := range c.superChain(sup) {
 			if own := c.classes[anc.RubyName+"::"+*p.Name]; own != nil {
 				return own
@@ -728,13 +723,8 @@ func passesSelf(body parser.Node) bool {
 	return anyNode(body, func(n parser.Node) bool {
 		call, ok := n.(*parser.CallNode)
 		if !ok {
-			return slices.ContainsFunc(n.CompactChildNodes(), isSelfNode)
+			return slices.ContainsFunc(n.CompactChildNodes(), isSelf)
 		}
-		return slices.ContainsFunc(callArgs(call), isSelfNode)
+		return slices.ContainsFunc(callArgs(call), isSelf)
 	})
-}
-
-func isSelfNode(n parser.Node) bool {
-	_, ok := n.(*parser.SelfNode)
-	return ok
 }

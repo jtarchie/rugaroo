@@ -125,8 +125,7 @@ func scopedDefault(m *Method) bool {
 // literalDefault reports whether a default means the same in any scope.
 func literalDefault(n parser.Node) bool {
 	switch n := n.(type) {
-	case *parser.IntegerNode, *parser.FloatNode, *parser.StringNode, *parser.SymbolNode,
-		*parser.NilNode, *parser.TrueNode, *parser.FalseNode, *parser.RegularExpressionNode:
+	case *parser.RegularExpressionNode:
 		return true
 	case *parser.ArrayNode:
 		for _, e := range n.Elements {
@@ -143,7 +142,7 @@ func literalDefault(n parser.Node) bool {
 		}
 		return true
 	}
-	return false
+	return isLiteral(n)
 }
 
 // nilCmpSig types a nilCmp `<=>` as (Owner) -> Integer?: MRI's nil for incomparable, which Comparable raises through emitCmpAdapter (decision 206).
@@ -1239,14 +1238,7 @@ func (c *Compiler) typeAbstracts() {
 // onlyLiteral reports a def whose body is empty or one literal: a placeholder its overrides fill with other kinds
 // (rubocop-ast's `def receiver; nil; end`, and NodePattern::Node's `def arity = 1` under Rest's `0..Float::INFINITY`).
 func onlyLiteral(d *parser.DefNode) bool {
-	if onlyNil(d) {
-		return true
-	}
-	switch soleStmt(d.Body).(type) {
-	case *parser.IntegerNode, *parser.FloatNode, *parser.TrueNode, *parser.FalseNode, *parser.SymbolNode, *parser.StringNode:
-		return true
-	}
-	return false
+	return onlyNil(d) || isLiteral(soleStmt(d.Body))
 }
 
 // literalType is the type of a placeholder def's one literal (onlyLiteral): TNil for nil or an empty body.

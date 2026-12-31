@@ -387,12 +387,8 @@ func (f *fctx) unionArgCall(n parser.Node, recv expr, name string, args []parser
 // allLiteral reports arguments that are all literals, which are never unions.
 func allLiteral(args []parser.Node) bool {
 	return !slices.ContainsFunc(args, func(a parser.Node) bool {
-		switch a.(type) {
-		case *parser.NilNode, *parser.TrueNode, *parser.FalseNode, *parser.IntegerNode, *parser.FloatNode,
-			*parser.StringNode, *parser.SymbolNode, *parser.RegularExpressionNode:
-			return false
-		}
-		return true
+		_, re := a.(*parser.RegularExpressionNode)
+		return !re && !isLiteral(a)
 	})
 }
 

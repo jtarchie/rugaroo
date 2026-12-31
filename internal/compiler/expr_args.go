@@ -347,7 +347,7 @@ func (f *fctx) tupleSplats(args []parser.Node) []parser.Node {
 			case *parser.LocalVariableReadNode:
 				return b.Depth > 0
 			}
-			return !sideEffectFree(b)
+			return !isLiteral(b)
 		})
 		if !ok {
 			if out != nil {

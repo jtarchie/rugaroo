@@ -146,7 +146,7 @@ func (c *Compiler) declareAnon(ctx context.Context, f *File, call *parser.CallNo
 		switch a := sup.(type) {
 		case *parser.ConstantReadNode:
 		case *parser.ConstantPathNode:
-			if isSelfNode(a.Parent) && len(scope) > 0 && scope[len(scope)-1].IsModule { // Roda's inherited: expandInherited writes a class per subclass
+			if isSelf(a.Parent) && len(scope) > 0 && scope[len(scope)-1].IsModule { // Roda's inherited: expandInherited writes a class per subclass
 				if k, _ := c.lookupConst(f, a, scope); k == nil {
 					c.errorf(f, a, "Class.new's superclass %s is another class for each class that extends %s (decision 604)", f.text(a.Location), scope[len(scope)-1].RubyName)
 				}

@@ -160,7 +160,7 @@ func singletonOf(n parser.Node, m string) bool {
 	case *parser.CallNode:
 		return n.Name == "singleton_class" && isLocalRead(n.Receiver, m)
 	case *parser.SingletonClassNode:
-		return isSelfNode(soleStmt(n.Body)) && isLocalRead(n.Expression, m)
+		return isSelf(soleStmt(n.Body)) && isLocalRead(n.Expression, m)
 	}
 	return false
 }

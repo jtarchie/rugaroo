@@ -127,8 +127,8 @@ func (c *Compiler) foldCond(f *File, n parser.Node, scope []*Class) (value, ok b
 // RUBY_ENGINE is "ruby" (prelude/io.rb): `RUBY_ENGINE == "truffleruby"` folds too (prism's serialize.rb, decision 427).
 func foldVersion(n *parser.CallNode) (value, ok bool) {
 	args := callArgs(n)
-	engine := isTopConstNamed(n.Receiver, "RUBY_ENGINE")
-	if len(args) != 1 || !isTopConstNamed(n.Receiver, "RUBY_VERSION") && !engine {
+	engine := isTopConst(n.Receiver, "RUBY_ENGINE")
+	if len(args) != 1 || !isTopConst(n.Receiver, "RUBY_VERSION") && !engine {
 		return false, false
 	}
 	s, isStr := args[0].(*parser.StringNode)
@@ -160,16 +160,6 @@ func foldVersion(n *parser.CallNode) (value, ok bool) {
 		return rubyVersion != v, true
 	}
 	return false, false
-}
-
-func isTopConstNamed(n parser.Node, name string) bool {
-	switch n := n.(type) {
-	case *parser.ConstantReadNode:
-		return n.Name == name
-	case *parser.ConstantPathNode:
-		return n.Parent == nil && *n.Name == name
-	}
-	return false
 }
 
 // foldDefined folds defined?(Const), defined?(A::B) and defined?(Const.meth).
@@ -360,7 +350,7 @@ func staticPath(f *File, n parser.Node) (string, bool) {
 		switch {
 		case x.Receiver == nil && x.Name == "__dir__" && len(args) == 0:
 			return dir, true
-		case isConstNamed(x.Receiver, "File") && (x.Name == "join" || x.Name == "expand_path"):
+		case isTopConst(x.Receiver, "File") && (x.Name == "join" || x.Name == "expand_path"):
 			parts := make([]string, 0, len(args))
 			for _, a := range args {
 				v, ok := staticPath(f, a)
@@ -379,16 +369,6 @@ func staticPath(f *File, n parser.Node) (string, bool) {
 		}
 	}
 	return "", false
-}
-
-func isConstNamed(n parser.Node, name string) bool {
-	switch c := n.(type) {
-	case *parser.ConstantReadNode:
-		return c.Name == name
-	case *parser.ConstantPathNode:
-		return c.Parent == nil && c.Name != nil && *c.Name == name
-	}
-	return false
 }
 
 // noteAutoload records an `autoload :X` constant: defined? answers for it before its file loads, as in MRI.
