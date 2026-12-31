@@ -11,11 +11,14 @@ import (
 	"github.com/rugaroo-ruby/rugaroo/internal/rbs"
 )
 
-// abstractStub reports a prelude module method whose body only raises NotImplementedError: a requirement the module
-// types its own calls by (Comparable#<=>), which the includer must meet.
+// abstractStub reports a prelude module method the module types its own calls by, which the includer must meet: one
+// whose body only raises NotImplementedError, and Comparable#<=>.
 func abstractStub(m *Method) bool {
 	if m.File == nil || !m.File.isPrelude() || m.Node == nil {
 		return false
+	}
+	if m.Name == "<=>" && m.Owner != nil && m.Owner.RubyName == "Comparable" {
+		return true
 	}
 	body := m.Node.Body
 	if st := soleStmt(body); st != nil {

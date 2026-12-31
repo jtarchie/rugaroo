@@ -290,8 +290,14 @@ class Object < BasicObject
 end
 
 module Comparable
+  # Object#<=> under a comparison: the object itself is equal, and nothing else compares.
   #: (self) -> Integer
-  def <=>(other) = raise(NotImplementedError)
+  def <=>(other) = %x{
+    if rbIdentical(self, other) {
+      return 0
+    }
+    panic(rbCmpErr(self, other))
+  }
 
   # MRI's Comparable#==: the same object, or `<=>` answering 0 (nil is not equal). An includer's own == wins, as in
   # MRI; without this, a gem class with only <=> (parser's Source::Range) compared by identity, and rubocop's

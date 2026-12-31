@@ -29,6 +29,7 @@ require "fiddle"
 require "fcntl"
 require "cgi"
 require "webrick"
+require "weakref"
 require "zlib"
 
 # Returns nil on MRI; void to rugaroo.
@@ -3140,6 +3141,23 @@ module StdlibTests
     def test_expires
       assert_equal "execution expired", assert_raises(Timeout::Error) { Timeout.timeout(0.02) { sleep 1 } }.message
       assert_equal "slow", assert_raises(ArgumentError) { Timeout.timeout(0.02, ArgumentError, "slow") { sleep 1 } }.message
+    end
+  end
+end
+
+module StdlibTests
+  class DigestTextTest < Minitest::Test
+    def test_equals_its_hex_text
+      d = Digest::SHA256.new.update("a")
+      hex = Digest::SHA256.hexdigest("a")
+      assert_equal [true, false, false, false, true, false], [d == hex, d == hex.upcase, d == "x", d.nil?, d == Digest::SHA256.new.update("a"), d != hex]
+    end
+  end
+
+  class WeakRefTextTest < Minitest::Test
+    def test_answers_as_its_referent
+      r = WeakRef.new("abc")
+      assert_equal ["abc", '"abc"', "abc!", true, false], [r.to_s, r.inspect, "#{r}!", r == "abc", r == "x"]
     end
   end
 end
