@@ -292,10 +292,10 @@ func (m *macroCall) substitute(st parser.Node, edits *[]textEdit) bool { //nolin
 // fixedArg is an argument that means the same inside the class the macro makes: a literal or a constant.
 func fixedArg(n parser.Node) bool {
 	switch n.(type) {
-	case *parser.SymbolNode, *parser.StringNode, *parser.IntegerNode, *parser.ConstantReadNode, *parser.ConstantPathNode, *parser.NilNode, *parser.TrueNode, *parser.FalseNode:
+	case *parser.ConstantReadNode, *parser.ConstantPathNode:
 		return true
 	}
-	return false
+	return isLiteral(n)
 }
 
 // collectClassMacro collects the class statement a class-body call of a macro on self stands for.
@@ -683,10 +683,10 @@ func (c *Compiler) hookValue(m *inheritedMacro, n parser.Node) bool {
 			return k == nil
 		case *parser.CallNode:
 			return x.Receiver == nil || x.Block != nil
-		case *parser.SymbolNode, *parser.StringNode, *parser.IntegerNode, *parser.NilNode, *parser.TrueNode, *parser.FalseNode, *parser.ArgumentsNode:
+		case *parser.ArgumentsNode:
 			return false
 		}
-		return true
+		return !isLiteral(x)
 	})
 }
 
