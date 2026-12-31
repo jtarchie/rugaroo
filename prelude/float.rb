@@ -400,10 +400,8 @@ module Kernel
       return v
     case String:
       return rbStrictFloat(v)
-    case nil:
-      panic(NewTypeError(Ref(String("can't convert nil into Float"))))
     }
-    panic(NewTypeError(Ref(String("can't convert " + rbClassName(x) + " into Float"))))
+    return rbFloatOf(x)
   }
 
   # exception: false answers nil where Float would raise
@@ -414,7 +412,7 @@ module Kernel
 
     begin
       Float(x)
-    rescue ArgumentError, TypeError
+    rescue ArgumentError, TypeError, RangeError
       nil
     end
   end

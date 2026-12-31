@@ -711,15 +711,16 @@ module Kernel
       return rbFloatToI(float64(v))
     case String:
       return rbStrictInt(v, 0)
-    case nil:
-      panic(NewTypeError(Ref(String("can't convert nil into Integer"))))
     }
-    panic(NewTypeError(Ref(String("can't convert " + rbClassName(x) + " into Integer"))))
+    return rbIntegerOf(x)
   }
 
   #: (untyped, Integer) -> Integer
   def __Integer_2(x, base) = %x{
     if v, ok := rbUnbox(x).(String); ok {
+      return rbStrictInt(v, int(base))
+    }
+    if v, ok := rbStrOf(x); ok {
       return rbStrictInt(v, int(base))
     }
     panic(NewArgumentError(Ref(String("base specified for non string value"))))
@@ -733,7 +734,7 @@ module Kernel
 
     begin
       base ? __Integer_2(x, base) : Integer(x)
-    rescue ArgumentError, TypeError, FloatDomainError
+    rescue ArgumentError, TypeError, RangeError
       nil
     end
   end

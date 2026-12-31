@@ -25,8 +25,8 @@ func (c *Compiler) noteRuntimeFallbacks() {
 	c.noteDyn("<=>") // rbCmp falls back to DynOp_cmp, and which instantiations see untyped values is unknown here
 	c.noteDyn("+")   // rbViewSum's fallback for elements that are not numbers
 	c.noteDyn("===") // the views' grep/count/include-pattern fallbacks
-	// rbCheckStr and rbCheckAry ask an object for its text or its Array (join, puts, flatten)
-	for _, name := range []string{"to_str", "to_ary", "method_missing", "respond_to_missing?"} {
+	// rbCheckStr and rbCheckAry ask an object for its text or its Array (join, puts, flatten), Integer() and its like for a number
+	for _, name := range append([]string{"to_str", "to_ary", "method_missing", "respond_to_missing?"}, numConvs...) {
 		if c.programDefines(name) {
 			c.noteDyn(name)
 		}

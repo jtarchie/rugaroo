@@ -445,13 +445,16 @@ func (f *fctx) noteElems(n *parser.CallNode) {
 		return
 	}
 	args := callArgs(n)
-	switch hash := isClass(stripOpt(t), "Hash"); {
+	hash := isClass(stripOpt(t), "Hash")
+	if !hash && n.Name == "[]=" && f.splicesArray(args) {
+		f.noteSplice(open, &elems[0], args[len(args)-1])
+		return
+	}
+	switch {
 	case !hash && slices.Contains([]string{"<<", "push", "append", "unshift", "prepend", "add", "enq"}, n.Name):
 		f.noteElem(open, &elems[0], args...)
 	case !hash && n.Name == "fill" && len(args) >= 1:
 		f.noteElem(open, &elems[0], args[0])
-	case !hash && n.Name == "[]=" && (len(args) == 3 || len(args) == 2 && (isRangeNode(args[0]) || isClass(f.probeType(args[0], nil), "Range"))):
-		f.noteSplice(open, &elems[0], args[len(args)-1])
 	case !hash && n.Name == "[]=" && len(args) == 2:
 		f.noteElem(open, &elems[0], args[1])
 		if !seeded {
@@ -464,23 +467,21 @@ func (f *fctx) noteElems(n *parser.CallNode) {
 	}
 }
 
+// splicesArray is the arguments of `a[i, n] = v` or `a[range] = v`.
+func (f *fctx) splicesArray(args []parser.Node) bool {
+	return len(args) == 3 || len(args) == 2 && (isRangeNode(args[0]) || isClass(f.probeType(args[0], nil), "Range"))
+}
+
 // noteSplice records what `a[range] = v` or `a[i, n] = v` puts in an open Array: v's elements when it is an Array, else v.
 func (f *fctx) noteSplice(open *bool, elems *[]Type, v parser.Node) {
 	if lit, ok := v.(*parser.ArrayNode); ok && !slices.ContainsFunc(lit.Elements, isSplat) {
 		f.noteElem(open, elems, lit.Elements...)
 		return
 	}
-	switch t := f.probeType(v, nil).(type) {
-	case TTuple:
-		*elems = append(*elems, t.Elems...)
-	case TClass:
-		if t.C.RubyName == "Array" && len(t.Args) == 1 && !isUnknown(t.Args[0]) {
-			*elems = append(*elems, t.Args[0])
-			return
+	for _, t := range spliced(f.probeType(v, nil)) {
+		if !isUnknown(t) {
+			*elems = append(*elems, t)
 		}
-		f.noteElem(open, elems, v)
-	default:
-		f.noteElem(open, elems, v)
 	}
 }
 

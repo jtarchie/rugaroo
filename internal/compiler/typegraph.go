@@ -3918,13 +3918,11 @@ func (g *typeGraph) widen(m *Method, n *parser.CallNode, rc TClass, callee *Meth
 
 // spliced is what an Array assignment to a range puts in: an Array's elements, else the value.
 func spliced(v Type) []Type {
-	switch t := v.(type) {
-	case TTuple:
+	if t, ok := v.(TTuple); ok {
 		return t.Elems
-	case TClass:
-		if t.C.RubyName == "Array" && len(t.Args) == 1 {
-			return t.Args
-		}
+	}
+	if t, ok := v.(TClass); ok && t.C.RubyName == "Array" && len(t.Args) == 1 {
+		return t.Args
 	}
 	return []Type{v}
 }
