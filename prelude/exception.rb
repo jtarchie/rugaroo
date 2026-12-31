@@ -15,11 +15,9 @@ class Exception < Object
     @message = message
   end
 
-  # The exception being handled when this one was raised: `raise` inside a
-  # rescue clause sets it (lexically; a raise in a method the clause calls
-  # does not, decision 103).
+  # The exception being handled when this one was raised (decision 103), or raise's `cause:`.
   #: () -> Exception?
-  def cause = @cause
+  def cause = %x{ return rbCauseOf(self) }
 
   #: (Exception) -> void
   def __set_cause(c)
@@ -165,8 +163,9 @@ class EOFError < IOError; end
 class SystemCallError < StandardError
   # @rbs @__errno: Integer?
 
-  # `SystemCallError.new(msg, errno)`: that errno, MRI's text for it first (decision 370); `Errno::X.new(msg, location)`
-  # is genNew's (sysErrorArgs).
+  # `SystemCallError.new(msg, errno)` of a class held in a value: that errno, MRI's text for it first (decision 370).
+  # ponytail: a SystemCallError where one written out is the errno's class (genNew's sysErrorNew); picking it here would
+  # keep every Errno class in each program with a dynamic `new`.
   #: (String?, untyped) -> SystemCallError
   def self.__new_2(message, arg) = %x{
     e := NewSystemCallError(nil)

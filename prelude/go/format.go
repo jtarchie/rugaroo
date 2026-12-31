@@ -63,13 +63,22 @@ func rbFormat(format string, args []any) string {
 		if len(args) != 1 {
 			raise("one hash required")
 		}
-		h, ok := rbUnbox(args[0]).(Hash_Any)
+		h, ok := rbUnbox(args[0]).(interface {
+			_Lookup(k any) any
+			_ValueAt(k any) any
+		})
 		if !ok {
 			raise("one hash required")
 		}
 		key := Symbol(name[1 : len(name)-1])
-		v, ok := h._ToAny().rbGet(key)
-		if !ok {
+		v := h._Lookup(key)
+		switch v {
+		case nil:
+			return nil
+		case rbNoKey:
+			v = h._ValueAt(key) // the Hash's default, unless that is nil
+		}
+		if v == nil {
 			e := NewKeyError(Ref(String("key" + name + " not found")))
 			e.receiver, e.key, e.has_key, e.has_receiver = args[0], key, true, true
 			panic(e)

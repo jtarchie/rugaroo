@@ -542,3 +542,35 @@ func rbAnyArray[T comparable](a *Array[T]) *Array[any] {
 	}
 	return out
 }
+
+// rbArrayKeep is keep_if and delete_if: the elements keep is true for, moved down in place as MRI does, so the block sees
+// them move and one that breaks, raises or throws leaves the rest, its own element first, behind those already kept.
+func rbArrayKeep[E comparable](a *Array[E], keep func(E) bool) {
+	i, n := 0, 0
+	defer func() {
+		if n < i && n < len(a.s) {
+			end := n + copy(a.s[n:], a.s[min(i, len(a.s)):])
+			clear(a.s[end:])
+			a.s = a.s[:end]
+		}
+	}()
+	for ; i < len(a.s); i++ {
+		x := a.s[i]
+		if !keep(x) {
+			continue
+		}
+		if n != i {
+			rbArrayStore(a, n, x)
+		}
+		n++
+	}
+}
+
+// rbArrayStore is a[i] = x for a slot that was there before a block ran, which may have taken it away.
+func rbArrayStore[E comparable](a *Array[E], i int, x E) {
+	for len(a.s) <= i {
+		var zero E
+		a.s = append(a.s, zero)
+	}
+	a.s[i] = x
+}

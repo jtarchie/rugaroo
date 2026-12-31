@@ -1279,4 +1279,68 @@ module MethodTests
       refute own_block { |x| x }
     end
   end
+
+  class AliasBase
+    #: () -> Integer
+    def one = 1
+    alias uno one
+    alias_method :eins, :uno
+
+    #: () -> Integer
+    def other = 1
+  end
+
+  class AliasSub < AliasBase
+    alias mine one
+
+    #: () -> Integer
+    def one = 2
+  end
+
+  class AliasUnused < AliasBase
+    #: () -> Integer
+    def one = 3
+  end
+
+  # An alias is == to its original: MRI compares the definition, not the name.
+  class AliasEqualTest < Minitest::Test
+    def test_user_methods
+      a = AliasBase.new
+      assert_equal [true, true, false], [a.method(:one) == a.method(:uno), a.method(:one) == a.method(:eins), a.method(:one) == a.method(:other)]
+      assert_equal [true, true], [a.method(:one).eql?(a.method(:uno)), a.method(:one).hash == a.method(:uno).hash]
+      refute_equal a.method(:one), AliasBase.new.method(:uno)
+      assert_equal [:one, :uno], [a.method(:one).name, a.method(:uno).name]
+      assert_equal 1, [a.method(:one), a.method(:uno)].uniq.size
+    end
+
+    def test_inherited
+      b = AliasSub.new
+      assert_equal [false, true, true], [b.method(:mine) == b.method(:one), b.method(:mine) == b.method(:uno), b.method(:uno) == b.method(:eins)]
+      assert_equal AliasBase.instance_method(:one), AliasSub.instance_method(:mine)
+      assert_equal AliasBase.instance_method(:one), AliasSub.instance_method(:uno)
+      refute_equal AliasBase.instance_method(:one), AliasSub.instance_method(:one)
+    end
+
+    def test_core_methods
+      assert String.instance_method(:size) == String.instance_method(:length)
+      assert String.instance_method(:to_s) == String.instance_method(:to_str)
+      assert String.instance_method(:next) == String.instance_method(:succ)
+      refute String.instance_method(:upcase) == String.instance_method(:downcase)
+      refute String.instance_method(:size) == String.instance_method(:bytesize)
+      assert Integer.instance_method(:succ) == Integer.instance_method(:next)
+      assert Integer.instance_method(:%) == Integer.instance_method(:modulo)
+      refute Integer.instance_method(:to_i) == Integer.instance_method(:to_int)
+      assert Float.instance_method(:abs) == Float.instance_method(:magnitude)
+      assert Time.instance_method(:mon) == Time.instance_method(:month)
+      assert Time.instance_method(:gmtime) == Time.instance_method(:utc)
+      assert Complex.instance_method(:arg) == Complex.instance_method(:phase)
+      assert Symbol.instance_method(:id2name) == Symbol.instance_method(:to_s)
+      assert File.method(:delete) == File.method(:unlink)
+      assert Regexp.method(:escape) == Regexp.method(:quote)
+      assert Dir.method(:pwd) == Dir.method(:getwd)
+      a = [1]
+      assert a.method(:size) == a.method(:length)
+      assert a.method(:to_s) == a.method(:inspect)
+    end
+  end
 end

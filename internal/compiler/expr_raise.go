@@ -9,13 +9,9 @@ import (
 )
 
 func (f *fctx) genRaise(n *parser.CallNode) expr {
-	args := callArgs(n)
-	if k, ok := lastNode(args).(*parser.KeywordHashNode); ok && len(args) > 1 && len(k.Elements) == 1 {
-		if a, ok := k.Elements[0].(*parser.AssocNode); ok {
-			if s, ok := a.Key.(*parser.SymbolNode); ok && s.Unescaped.Value == "cause" {
-				args = args[:len(args)-1] // ponytail: `cause:` is dropped; the lexical cause (decision 103) stands
-			}
-		}
+	args, cause := raiseCause(callArgs(n))
+	if cause != nil && len(args) == 0 {
+		f.errorf(n, "only cause is given with no arguments")
 	}
 	exc := f.c.classes["Exception"]
 	var val expr
@@ -36,7 +32,7 @@ func (f *fctx) genRaise(n *parser.CallNode) expr {
 		cls := f.classRef(args[0])
 		if c, ok := args[0].(*parser.CallNode); ok && cls == nil && c.Name == "class" && c.Receiver != nil && c.Arguments == nil {
 			// `raise e.class, msg` (rack's re-raise): a copy of e with msg, as Exception#exception(msg) makes
-			val = f.genMethodCall(n, f.genExpr(c.Receiver, nil), "exception", args[1:2], nil)
+			val = f.raiseSameClass(n, f.genExpr(c.Receiver, nil), args[1])
 			if cl := classOf(val.typ); !isAny(val.typ) && (cl == nil || !cl.isSubclassOf(exc)) {
 				f.errorf(args[0], "raise %s: not an exception", val.typ)
 			}
@@ -59,7 +55,7 @@ func (f *fctx) genRaise(n *parser.CallNode) expr {
 			if !cls.isSubclassOf(exc) {
 				f.errorf(args[0], "%s is not an exception class", cls.RubyName)
 			}
-			val = f.genNew(n, cls, nil, []expr{f.looseCopy(args[1], f.raiseMessage(cls, args[1]))}, nil, nil)
+			val = f.raiseNew(n, cls, f.looseCopy(args[1], f.raiseMessage(cls, args[1])))
 		}
 		if len(args) == 3 { // `raise C, msg, backtrace`
 			tmp := f.newTmp()
@@ -70,7 +66,103 @@ func (f *fctx) genRaise(n *parser.CallNode) expr {
 	default:
 		f.errorf(n, "raise with %d arguments is not supported", len(args))
 	}
-	return expr{x: goCall("panic", "", f.withCause(val.x)), typ: TVoid{}, stmt: true, noreturn: true}
+	raised := ast.Expr(nil)
+	if cause != nil {
+		raised = goCall("rbRaiseCause", "", val.x, f.coerce(cause, f.genExpr(cause, nil), TAny{}))
+	} else {
+		raised = f.withCause(val.x)
+	}
+	return expr{x: goCall("panic", "", raised), typ: TVoid{}, stmt: true, noreturn: true}
+}
+
+// raiseCause takes `cause: x` off a raise's arguments.
+func raiseCause(args []parser.Node) (rest []parser.Node, cause parser.Node) {
+	k, ok := lastNode(args).(*parser.KeywordHashNode)
+	if !ok || len(k.Elements) != 1 {
+		return args, nil
+	}
+	a, ok := k.Elements[0].(*parser.AssocNode)
+	if !ok {
+		return args, nil
+	}
+	if s, ok := a.Key.(*parser.SymbolNode); !ok || s.Unescaped.Value != "cause" {
+		return args, nil
+	}
+	return args[:len(args)-1], a.Value
+}
+
+// tracksErrinfo reports a program that can see an exception's cause or $! past the clause it is written in: it calls
+// `cause` or `full_message`, or reads $! or $@ outside a rescue clause. Only then does each rescue and ensure clause of
+// its files keep MRI's $! on its thread and give what is raised under it a cause (decision 103).
+func (c *Compiler) tracksErrinfo() bool {
+	return c.readsCause.get(func() bool {
+		return slices.ContainsFunc(c.programCode(), func(f *File) bool { return errinfoRead(f.Root, false) })
+	})
+}
+
+func errinfoRead(n parser.Node, inRescue bool) bool {
+	switch x := n.(type) {
+	case nil:
+		return false
+	case *parser.RescueNode, *parser.RescueModifierNode:
+		inRescue = true
+	case *parser.EnsureNode, *parser.DefNode:
+		inRescue = false
+	case *parser.GlobalVariableReadNode:
+		return !inRescue && isErrorInfo(x)
+	case *parser.CallNode:
+		if x.Receiver != nil && (x.Name == "cause" || x.Name == "full_message") {
+			return true
+		}
+	case *parser.SymbolNode: // &:cause, send(:cause)
+		return x.Unescaped.Value == "cause" || x.Unescaped.Value == "full_message"
+	case *parser.AssocNode: // a `cause:` key asks nothing
+		if _, ok := x.Key.(*parser.SymbolNode); ok {
+			return errinfoRead(x.Value, inRescue)
+		}
+	}
+	for _, ch := range n.CompactChildNodes() {
+		if errinfoRead(ch, inRescue) {
+			return true
+		}
+	}
+	return false
+}
+
+// errinfoOn is tracksErrinfo for the file being compiled: a prelude method is C to MRI, whose own rescues are not Ruby's.
+func (f *fctx) errinfoOn() bool { return !f.f.isPrelude() && f.c.tracksErrinfo() }
+
+// pushErrinfo makes the exception in Go variable v $! until the deferred function being written ends, and the cause of
+// what is raised out of it.
+func (f *fctx) pushErrinfo(v string) {
+	f.emitStmt(&ast.DeferStmt{Call: callOf(selX(goCall("rbErrinfoPush", "", leaf(v)), "end"))})
+}
+
+// raiseSameClass is `raise e.class, msg`: a copy of e with msg, an Errno class's with MRI's text first.
+func (f *fctx) raiseSameClass(n parser.Node, e expr, msg parser.Node) expr {
+	cls, sce, str := classOf(e.typ), f.c.classes["SystemCallError"], f.cls("String")
+	if cls == nil || sce == nil || f.f.isPrelude() || !cls.isSubclassOf(sce) && !sce.isSubclassOf(cls) {
+		return f.genMethodCall(n, e, "exception", []parser.Node{msg}, nil)
+	}
+	tmp := f.newTmp()
+	f.define(goExpr(tmp), nodeOf(e))
+	e.x = goExpr(tmp)
+	m := f.coerce(msg, f.genExpr(msg, str), TOpt{Elem: str})
+	text := &exprNode{Node: msg, e: expr{x: &ast.StarExpr{X: callOf(ast.NewIdent("rbSysMessage"), goExpr(tmp), m)}, typ: str}}
+	return f.genMethodCall(n, e, "exception", []parser.Node{text}, nil)
+}
+
+// raiseNew is the exception `raise cls` or `raise cls, msg` builds, an Errno class's with MRI's text first (decision 370).
+func (f *fctx) raiseNew(n parser.Node, cls *Class, msg ...expr) expr {
+	if ec := f.c.errnoClass(cls); ec != nil && !f.f.isPrelude() && f.c.coreInit(cls) {
+		str := TOpt{Elem: f.cls("String")}
+		m := ast.Expr(leaf("nil"))
+		if len(msg) > 0 {
+			m = f.coerce(n, msg[0], str)
+		}
+		msg = []expr{{x: sysMessageCall(ec, m), typ: str}}
+	}
+	return f.genNew(n, cls, nil, append([]expr{}, msg...), nil, nil)
 }
 
 // raiseMessage is `raise cls, arg`'s message: for `raise LoadError, e` e's to_s, which message asks for in MRI.
@@ -98,7 +190,7 @@ func (f *fctx) raiseOne(n, arg parser.Node, exc *Class) expr {
 		if !cls.isSubclassOf(exc) {
 			f.errorf(arg, "%s is not an exception class", cls.RubyName)
 		}
-		return f.genNew(n, cls, nil, []expr{}, nil, nil)
+		return f.raiseNew(n, cls)
 	}
 	a := f.genExpr(arg, nil)
 	if isClass(a.typ, "String") {

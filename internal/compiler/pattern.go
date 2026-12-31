@@ -297,6 +297,9 @@ func (f *fctx) patRaise(n parser.Node, pm *patMatch, subj expr) {
 }
 
 func (f *fctx) withCause(code ast.Expr) ast.Expr {
+	if f.rescues > 0 && f.errinfoOn() {
+		return goCall("rbRaiseUnder", "", code, leaf("r_"))
+	}
 	if f.rescues > 0 {
 		return goCall("rbWithCause", "", code, leaf("r_")) // raised while handling r_: MRI's cause
 	}

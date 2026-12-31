@@ -4,6 +4,7 @@
 package prelude
 
 import (
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -21,8 +22,126 @@ func rbWithCause(e, handled any) any {
 	return e
 }
 
+// rbNoCause is the cause of an exception raised with `cause: nil`: none, and none is given later.
+var rbNoCause ExceptionI = &Exception{}
+
+// rbCauseOf is Exception#cause.
+func rbCauseOf(e ExceptionI) *ExceptionI {
+	if c := e._Exception().cause; c != nil && *c != rbNoCause {
+		return c
+	}
+	return nil
+}
+
+// rbRaiseCause is `raise e, cause: c`: c, or no cause for nil, whatever is being handled.
+func rbRaiseCause(e, c any) any {
+	x, ok := e.(ExceptionI)
+	if !ok {
+		return e
+	}
+	h, ok := rbUnbox(c).(ExceptionI)
+	switch {
+	case rbUnbox(c) == nil:
+		h = rbNoCause
+	case !ok:
+		panic(NewTypeError(Ref(String("exception object expected"))))
+	case h == x:
+		return e
+	case rbCausedBy(h, x):
+		panic(NewArgumentError(Ref(String("circular causes"))))
+	}
+	x._Exception().cause = &h
+	return e
+}
+
+// rbCausedBy is whether x is among h's causes.
+func rbCausedBy(h, x ExceptionI) bool {
+	for c := rbCauseOf(h); c != nil; c = rbCauseOf(*c) {
+		if *c == x {
+			return true
+		}
+	}
+	return false
+}
+
+// rbRaiseUnder gives e, raised while handled is $!, that cause unless it has one, is handled itself or is among its
+// causes. A `cause: nil` was for the raise that said it, so this one starts afresh.
+func rbRaiseUnder(e, handled any) any {
+	if x, ok := e.(ExceptionI); ok {
+		if c := x._Exception().cause; c != nil && *c == rbNoCause {
+			x._Exception().cause = nil
+		}
+	}
+	return rbGiveCause(e, handled)
+}
+
+func rbGiveCause(e, handled any) any {
+	h, ok := handled.(ExceptionI)
+	if x, isExc := e.(ExceptionI); ok && isExc && x != h && x._Exception().cause == nil && !rbCausedBy(h, x) {
+		x._Exception().cause = &h
+	}
+	return e
+}
+
+// rbCaughtUnder is a rescued exception with the thread's $! as its cause: what was raised in a method that a rescue or
+// ensure clause called, and rescued there.
+func rbCaughtUnder(e any) any { return rbGiveCause(e, rbErrinfo()) }
+
+// rbErrinfoHeld is the $! a rescue or ensure clause replaced while it runs.
+type rbErrinfoHeld struct {
+	t    *Thread
+	prev *any
+	h    any
+}
+
+// rbErrinfoPush makes h the thread's $! (decision 103). h may be a break or a throw passing an ensure: $! stays.
+func rbErrinfoPush(h any) *rbErrinfoHeld {
+	s := &rbErrinfoHeld{t: rbCurrentThread(), h: h}
+	s.prev = s.t.errinfo.Load()
+	if _, ok := h.(ExceptionI); ok {
+		s.t.errinfo.Store(&h)
+	}
+	return s
+}
+
+// end is deferred by the clause: $! is what it was, and what the clause raised has the exception it handled as its cause.
+func (s *rbErrinfoHeld) end() {
+	s.t.errinfo.Store(s.prev)
+	if x := recover(); x != nil {
+		panic(rbGiveCause(rbWrapPanic(rbCaptureBacktrace(x)), s.h))
+	}
+}
+
+// rbErrinfoExit is deferred by main: what ends the program is $! in the at_exit handlers.
+func rbErrinfoExit() {
+	if r := recover(); r != nil {
+		r = rbCaughtUnder(rbWrapPanic(rbCaptureBacktrace(r)))
+		rbErrinfoPush(r)
+		panic(r)
+	}
+}
+
+// rbErrinfoException is $! read outside a rescue clause.
+func rbErrinfoException() *ExceptionI {
+	if e, ok := rbErrinfo().(ExceptionI); ok {
+		return &e
+	}
+	return nil
+}
+
+// rbErrinfoBacktrace is $@ there.
+func rbErrinfoBacktrace() **Array[String] {
+	if e, ok := rbErrinfo().(ExceptionI); ok {
+		return rbBacktrace(e)
+	}
+	return nil
+}
+
 // rbErrnoOf is SystemCallError#errno: the platform's number for an Errno class rugaroo raises.
 func rbErrnoOf(e any) *Integer {
+	if x, ok := e.(interface{ rbErrnoClass() any }); ok { // a program's subclass of one
+		e = x.rbErrnoClass()
+	}
 	var n syscall.Errno
 	switch e.(type) {
 	case *Errno_ENOENT:
@@ -126,8 +245,11 @@ func rbRaiseValue(x any, msg any) ExceptionI {
 // rbStrerror is C's strerror text for errno n, capitalized as MRI's messages print it.
 func rbStrerror(n int) string {
 	s := syscall.Errno(n).Error()
-	if s == "" {
-		return "Unknown error " + strconv.Itoa(n)
+	if s == "" || strings.HasPrefix(s, "errno ") {
+		if runtime.GOOS == "linux" {
+			return "Unknown error " + strconv.Itoa(n)
+		}
+		return "Unknown error: " + strconv.Itoa(n)
 	}
 	return strings.ToUpper(s[:1]) + s[1:]
 }
@@ -135,7 +257,7 @@ func rbStrerror(n int) string {
 // rbSysMessage is the message of `Errno::X.new(m)` (genNew): MRI's, the error's text then the given one
 // (`Invalid argument - x`, `Invalid argument @ location - x`); one rugaroo's runtime built already starts with the text.
 func rbSysMessage(e any, m *String) *String {
-	n := rbErrnoOf(e) // ponytail: SystemCallError itself keeps its message ("unknown error - " in MRI); naming its type here made every program keep the class
+	n := rbErrnoOf(e)
 	if n == nil {
 		return m
 	}
@@ -154,4 +276,127 @@ func rbSysMessage(e any, m *String) *String {
 // rbSysLocMessage is `Errno::X.new(m, location)`'s message before rbSysMessage puts the error's text first.
 func rbSysLocMessage(loc String, m *String) *String {
 	return Ref(String("@ " + string(loc) + " - " + string(rbDerefOrNil(m))))
+}
+
+// rbSysUnknown is `SystemCallError.new(m)`'s message.
+func rbSysUnknown(m *String) *String {
+	if m == nil {
+		return Ref(String("unknown error"))
+	}
+	return Ref("unknown error - " + *m)
+}
+
+// rbSysErrorNew is `SystemCallError.new(errno)`, `(msg, errno)` and `(msg, errno, location)`: the errno's own class when
+// it has one, else a SystemCallError that keeps the number.
+func rbSysErrorNew(args ...any) SystemCallErrorI {
+	msg, num := any(nil), rbUnbox(args[0])
+	if len(args) > 1 {
+		msg, num = num, rbUnbox(args[1])
+	} else if s, ok := rbImplicitConv[String](num); ok {
+		msg, num = s, nil
+	}
+	var m *String
+	if msg != nil {
+		m = Ref(rbAs[String](msg, "String"))
+	}
+	if num == nil {
+		return NewSystemCallError(rbSysUnknown(m))
+	}
+	n := rbIndexEnd(num)
+	s := rbStrerror(int(n))
+	if len(args) > 2 {
+		if loc := rbUnbox(args[2]); loc != nil {
+			s += " @ " + string(rbAs[String](loc, "String"))
+		}
+	}
+	if m != nil {
+		s += " - " + string(*m)
+	}
+	if e := rbErrnoNew(syscall.Errno(n), Ref(String(s))); e != nil {
+		return e
+	}
+	e := NewSystemCallError(Ref(String(s)))
+	e.__errno = rbSome(n)
+	return e
+}
+
+// rbErrnoNew is an instance of n's Errno class; nil without one, or when it is one the program did not load
+// (errno_process.rb).
+func rbErrnoNew(n syscall.Errno, m *String) SystemCallErrorI {
+	switch n {
+	case syscall.ENOENT:
+		return NewErrno_ENOENT(m)
+	case syscall.EBADF:
+		return NewErrno_EBADF(m)
+	case syscall.EEXIST:
+		return NewErrno_EEXIST(m)
+	case syscall.EACCES:
+		return NewErrno_EACCES(m)
+	case syscall.EISDIR:
+		return NewErrno_EISDIR(m)
+	case syscall.ENOTDIR:
+		return NewErrno_ENOTDIR(m)
+	case syscall.ENOTEMPTY:
+		return NewErrno_ENOTEMPTY(m)
+	case syscall.EBUSY:
+		return NewErrno_EBUSY(m)
+	case syscall.ESPIPE:
+		return NewErrno_ESPIPE(m)
+	case syscall.EROFS:
+		return NewErrno_EROFS(m)
+	case syscall.ELOOP:
+		return NewErrno_ELOOP(m)
+	case syscall.EINVAL:
+		return NewErrno_EINVAL(m)
+	case syscall.ECHILD:
+		return NewErrno_ECHILD(m)
+	case syscall.ECONNREFUSED:
+		return NewErrno_ECONNREFUSED(m)
+	case syscall.EADDRINUSE:
+		return NewErrno_EADDRINUSE(m)
+	case syscall.EADDRNOTAVAIL:
+		return NewErrno_EADDRNOTAVAIL(m)
+	case syscall.EPIPE:
+		return NewErrno_EPIPE(m)
+	case syscall.ECONNRESET:
+		return NewErrno_ECONNRESET(m)
+	case syscall.ECONNABORTED:
+		return NewErrno_ECONNABORTED(m)
+	case syscall.EALREADY:
+		return NewErrno_EALREADY(m)
+	case syscall.ENOTCONN:
+		return NewErrno_ENOTCONN(m)
+	case syscall.EISCONN:
+		return NewErrno_EISCONN(m)
+	case syscall.EDESTADDRREQ:
+		return NewErrno_EDESTADDRREQ(m)
+	case syscall.ETIMEDOUT:
+		return NewErrno_ETIMEDOUT(m)
+	case syscall.EHOSTUNREACH:
+		return NewErrno_EHOSTUNREACH(m)
+	case syscall.ENETUNREACH:
+		return NewErrno_ENETUNREACH(m)
+	case syscall.EAFNOSUPPORT:
+		return NewErrno_EAFNOSUPPORT(m)
+	case syscall.EMFILE:
+		return NewErrno_EMFILE(m)
+	case syscall.ENOTTY:
+		return NewErrno_ENOTTY(m)
+	case syscall.ENODEV:
+		return NewErrno_ENODEV(m)
+	case syscall.ENOSYS:
+		return NewErrno_ENOSYS(m)
+	case syscall.EOPNOTSUPP:
+		return NewErrno_EOPNOTSUPP(m)
+	case syscall.ERANGE:
+		return NewErrno_ERANGE(m)
+	case syscall.EAGAIN:
+		return NewErrno_EAGAIN(m)
+	case syscall.ESRCH, syscall.EPERM:
+		if rbKillErrnoHook != nil {
+			e, _ := rbKillErrnoHook(n, strings.TrimPrefix(string(*m), rbStrerror(int(n)))).(SystemCallErrorI)
+			return e
+		}
+	}
+	return nil
 }

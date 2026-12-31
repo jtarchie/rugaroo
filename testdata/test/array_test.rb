@@ -3939,4 +3939,47 @@ module ArrayTests
       assert_equal 3, (1..5).find.with_index { |_x, i| i == 2 } # rubocop:disable Lint/AmbiguousBlockAssociation
     end
   end
+
+  # A block that breaks, raises or throws out of an in-place method leaves what MRI leaves: the elements it had not
+  # reached stay, its own first.
+  class LeavingBlockTest < Minitest::Test
+    #: () { (Array[Integer]) -> void } -> Array[Integer]
+    def after
+      a = [1, 2, 3, 4, 5]
+      begin
+        yield a
+      rescue RuntimeError
+        a
+      end
+      a
+    end
+
+    def test_break
+      assert_equal [1, 3, 4, 5], after { |a| a.select! { |x| break if x == 4; x.odd? } }
+      assert_equal [1, 3, 4, 5], after { |a| a.filter! { |x| break if x == 4; x.odd? } }
+      assert_equal [1, 3, 4, 5], after { |a| a.keep_if { |x| break if x == 4; x.odd? } }
+      assert_equal [2, 4, 5], after { |a| a.reject! { |x| break if x == 4; x.odd? } }
+      assert_equal [2, 4, 5], after { |a| a.delete_if { |x| break if x == 4; x.odd? } }
+      assert_equal [1, 2, 3, 4, 5], after { |a| a.delete_if { |_x| break } }
+      assert_equal [1, 3, 4, 5], after { |a| a.select!.with_index { |x, i| break if i == 3; x.odd? } }
+      assert_equal [10, 20, 30, 4, 5], after { |a| a.map! { |x| break if x == 4; x * 10 } }
+    end
+
+    def test_raise_and_throw
+      assert_equal [2, 4, 5], after { |a| a.delete_if { |x| x == 4 ? raise("stop") : x.odd? } }
+      assert_equal [1, 3, 4, 5], after { |a| a.select! { |x| x == 4 ? raise("stop") : x.odd? } }
+      assert_equal [2, 4, 5], after { |a| catch(:out) { a.delete_if { |x| x == 4 ? throw(:out) : x.odd? } } }
+      assert_equal [10, 20, 30, 4, 5], after { |a| a.map! { |x| x == 4 ? raise("stop") : x * 10 } }
+      assert_equal [1, 2, 3, 4, 5], after { |a| a.sort! { |x, y| x == 4 || y == 4 ? raise("stop") : y <=> x } }
+      assert_equal [1, 2, 3, 4, 5], after { |a| a.sort_by! { |x| x == 4 ? raise("stop") : -x } }
+    end
+
+    def test_block_changes_the_receiver
+      assert_equal [2, 4], after { |a| a.delete_if { |x| a << 9 if a.size < 7; x.odd? } }
+      assert_equal [1, 3, 5, 9, 9], after { |a| a.select! { |x| a << 9 if a.size < 7; x.odd? } }
+      assert_equal [2, 3, 4, 5, 6, 10, 10], after { |a| a.map! { |x| a << 9 if a.size < 7; x + 1 } }
+      assert_empty after { |a| a.delete_if { |x| a.clear if x == 3; true } }
+      assert_equal [1, 2, 3, 4], after { |a| a.select! { |x| a.pop if x == 2; true } }
+    end
+  end
 end

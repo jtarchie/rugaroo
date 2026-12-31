@@ -43,8 +43,8 @@ func (f *fctx) useGenNew(cls *Class, n *parser.CallNode) bool {
 	if isSynthNew(cls.meta.lookup("new")) && !f.newOverloaded(cls, n) {
 		return true
 	}
-	if sce := f.c.classes["SystemCallError"]; sce != nil && cls != sce && cls.isSubclassOf(sce) && len(callArgs(n)) <= 2 && !f.f.isPrelude() {
-		return true // Errno::X.new(msg, location): sysErrorArgs, not SystemCallError.new(msg, errno)'s overload
+	if sce := f.c.classes["SystemCallError"]; sce != nil && cls.isSubclassOf(sce) && !f.f.isPrelude() && (cls == sce && n.Block == nil && len(callArgs(n)) > 0 || cls != sce && len(callArgs(n)) <= 2) {
+		return true // sysErrorArgs' and sysErrorNew's, not the class object's new
 	}
 	if cls == f.c.classes["Hash"] && n.Arguments == nil && n.Block == nil {
 		return true
@@ -83,6 +83,16 @@ func (f *fctx) newInit(n parser.Node, cls *Class, given int) *entry {
 	return nil
 }
 
+func (f *fctx) checkPrivateNew(n parser.Node, cls *Class) {
+	if c, ok := n.(*parser.CallNode); ok && c.Receiver != nil && !f.insideClass(cls) {
+		for k := cls; k != nil; k = k.Super {
+			if k.privateNew {
+				f.errorf(n, "private method 'new' called for class %s", cls.RubyName)
+			}
+		}
+	}
+}
+
 // refuseProcSubclass: a Proc is a Go func, which a struct cannot be, so is_a?(Proc) and call would miss it (decision 632).
 func (f *fctx) refuseProcSubclass(n parser.Node, cls *Class) {
 	if proc := f.c.classes["Proc"]; cls != proc && cls.isSubclassOf(proc) {
@@ -94,14 +104,11 @@ func (f *fctx) genNew(n parser.Node, cls *Class, args []parser.Node, exprs []exp
 	if err, bad := f.c.badClasses[cls]; bad {
 		panic(err)
 	}
-	if c, ok := n.(*parser.CallNode); ok && c.Receiver != nil && !f.insideClass(cls) {
-		for k := cls; k != nil; k = k.Super {
-			if k.privateNew {
-				f.errorf(n, "private method 'new' called for class %s", cls.RubyName)
-			}
-		}
-	}
+	f.checkPrivateNew(n, cls)
 	f.refuseProcSubclass(n, cls)
+	if e, ok := f.sysErrorNew(n, cls, args, exprs, block); ok {
+		return e
+	}
 	if a, ok := f.sysErrorArgs(n, cls, args, exprs, block); ok {
 		args = a
 	}
@@ -655,15 +662,42 @@ func (f *fctx) refineTemplate(li *localInfo) Type {
 	return f.c.classType(tc.C, args, tc.C.srcPos)
 }
 
+// errnoClass is the Errno class a SystemCallError class is or inherits from (`class Gone < Errno::ENOENT`), whose errno
+// and text it has; nil for SystemCallError itself and for any other class.
+func (c *Compiler) errnoClass(cls *Class) *Class {
+	sce := c.classes["SystemCallError"]
+	if sce == nil || !cls.isSubclassOf(sce) {
+		return nil
+	}
+	for cls != sce && (cls.File == nil || !cls.File.isPrelude()) {
+		cls = cls.Super
+	}
+	if cls == sce {
+		return nil
+	}
+	return cls
+}
+
 // sysErrorArgs is `Errno::X.new`, `Errno::X.new(msg)` and `Errno::X.new(msg, location)` written in a program: MRI's
 // message, the error's text first (`Invalid argument @ location - msg`, rbSysMessage, decision 370). rugaroo's own raises
-// build their messages whole, so only these calls compose one.
+// build their messages whole, so only these calls compose one. A program's own initialize composes it where it calls
+// super.
 func (f *fctx) sysErrorArgs(n parser.Node, cls *Class, args []parser.Node, exprs []expr, block parser.Node) ([]parser.Node, bool) {
-	sce := f.c.classes["SystemCallError"]
+	ec := f.c.errnoClass(cls)
 	c, ok := n.(*parser.CallNode)
-	if !ok || f.f.isPrelude() || sce == nil || cls == sce || !cls.isSubclassOf(sce) || exprs != nil || block != nil || len(args) > 2 || c.Name != "new" {
+	if !ok || f.f.isPrelude() || ec == nil || exprs != nil || block != nil || len(args) > 2 || c.Name != "new" || !f.c.coreInit(cls) {
 		return nil, false
 	}
+	return f.sysMessageArgs(n, ec, args), true
+}
+
+// coreInit is whether cls has Exception's own initialize.
+func (c *Compiler) coreInit(cls *Class) bool {
+	init := cls.lookup("initialize")
+	return init != nil && init.M.File.isPrelude()
+}
+
+func (f *fctx) sysMessageArgs(n parser.Node, ec *Class, args []parser.Node) []parser.Node {
 	str := TOpt{Elem: f.cls("String")}
 	msg := goExpr("nil")
 	if len(args) > 0 {
@@ -673,8 +707,32 @@ func (f *fctx) sysErrorArgs(n parser.Node, cls *Class, args []parser.Node, exprs
 		loc := f.genMethodCall(args[1], f.genExpr(args[1], nil), "to_s", nil, nil)
 		msg = callOf(ast.NewIdent("rbSysLocMessage"), f.coerce(args[1], loc, f.cls("String")), msg)
 	}
-	code := ast.Expr(callOf(ast.NewIdent("rbSysMessage"), callOf(&ast.ParenExpr{X: &ast.StarExpr{X: goExpr(cls.Name)}}, leaf("nil")), msg))
-	return []parser.Node{&exprNode{Node: n, e: expr{x: code, typ: str}}}, true
+	return []parser.Node{&exprNode{Node: n, e: expr{x: sysMessageCall(ec, msg), typ: str}}}
+}
+
+func sysMessageCall(ec *Class, msg ast.Expr) ast.Expr {
+	return callOf(ast.NewIdent("rbSysMessage"), callOf(&ast.ParenExpr{X: &ast.StarExpr{X: goExpr(ec.Name)}}, leaf("nil")), msg)
+}
+
+// sysErrorNew is `SystemCallError.new(msg)`, `(errno)`, `(msg, errno)` and `(msg, errno, location)`: a String alone is a
+// SystemCallError, an errno its Errno class's instance, chosen at run time (rbSysErrorNew), as in MRI.
+func (f *fctx) sysErrorNew(n parser.Node, cls *Class, args []parser.Node, exprs []expr, block parser.Node) (expr, bool) {
+	if sce := f.c.classes["SystemCallError"]; sce == nil || cls != sce || f.f.isPrelude() || block != nil || len(args)+len(exprs) == 0 || len(args) > 3 {
+		return expr{}, false
+	}
+	for _, a := range args {
+		exprs = append(exprs, f.genExpr(a, nil))
+	}
+	typ := TClass{C: cls}
+	if t := exprs[0].typ; len(exprs) == 1 && (isNil(t) || isClass(stripOpt(t), "String")) {
+		msg := f.coerce(n, exprs[0], TOpt{Elem: f.cls("String")})
+		return expr{x: callOf(goExpr(cls.ctorName()), callOf(ast.NewIdent("rbSysUnknown"), msg)), typ: typ}, true
+	}
+	codes := make([]ast.Expr, len(exprs))
+	for i, e := range exprs {
+		codes[i] = f.coerce(n, e, TAny{})
+	}
+	return expr{x: callOf(ast.NewIdent("rbSysErrorNew"), codes...), typ: typ}, true
 }
 
 // inValueGen is whether the function being compiled is one of a Struct/Data's generated methods (valueClassSource).

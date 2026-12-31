@@ -20,6 +20,18 @@ func (f *fctx) definedIf(kind string, cond ast.Expr) expr {
 	return expr{x: callOf(lineLit("() "+f.c.goType(t), ifThen(nil, cond, retX(ref)), retX(id("nil")))), typ: t}
 }
 
+// matchRefsSet is the Go test that the last match has every group defined?(n)'s answer hangs on, nil when it names none.
+func (f *fctx) matchRefsSet(n parser.Node) (cond ast.Expr) {
+	for _, ref := range definedMatchRefs(n) {
+		set := ast.Expr(&ast.BinaryExpr{X: nodeOf(f.genMatchRef(ref)), Op: token.NEQ, Y: leaf("nil")})
+		if cond != nil {
+			set = &ast.BinaryExpr{X: cond, Op: token.LAND, Y: set}
+		}
+		cond = set
+	}
+	return cond
+}
+
 // genSugar renders syntax that reduces to a literal or a plain read:
 // `defined?` (answered at compile time), `__LINE__`, `{ a: }`, `:"#{x}"`.
 func (f *fctx) genSugar(n parser.Node) expr {
@@ -57,6 +69,9 @@ func (f *fctx) genSugar(n parser.Node) expr {
 		kind := f.definedKind(n.Value)
 		if kind == "" {
 			return expr{x: leaf("nil"), typ: TNil{}}
+		}
+		if cond := f.matchRefsSet(n.Value); cond != nil {
+			return f.definedIf(kind, cond)
 		}
 		f.c.strLits[kind] = true // MRI's answers are frozen literals
 		return expr{x: strLit(kind), typ: f.cls("String"), lit: true}

@@ -574,11 +574,13 @@ class Array < Object
   #: () { (E, E) -> Integer } -> self
   def __sort_bang_block = %x{
     self.rbCheckFrozen()
-    rbSortStable(self.s, func(a, b E) int {
+    s := slices.Clone(self.s) // a block that raises or breaks leaves self as it was
+    rbSortStable(s, func(a, b E) int {
       n := int(blk(a, b))
       self.rbFrozenGuard(NewFrozenError(Ref(String("array frozen during sort"))))
       return n
     })
+    self.s = s
     return self
   }
 
@@ -617,10 +619,13 @@ class Array < Object
   #: () { (E) -> E } -> self
   def map! = %x{
     self.rbCheckFrozen()
-    for i, x := range self.s {
-      y := blk(x)
+    for i := 0; ; i++ { // the length read again: the block may change the receiver
+      if i >= len(self.s) {
+        break
+      }
+      y := blk(self.s[i])
       self.rbFrozenGuard()
-      self.s[i] = y
+      rbArrayStore(self, i, y)
     }
     return self
   }
@@ -631,32 +636,22 @@ class Array < Object
   #: () { (E) -> bool } -> self
   def keep_if = %x{
     self.rbCheckFrozen()
-    out := self.s[:0]
-    for _, x := range self.s {
-      keep := bool(blk(x))
+    rbArrayKeep(self, func(x E) bool {
+      ok := bool(blk(x))
       self.rbFrozenGuard()
-      if keep {
-        out = append(out, x)
-      }
-    }
-    clear(self.s[len(out):])
-    self.s = out
+      return ok
+    })
     return self
   }
 
   #: () { (E) -> bool } -> self
   def delete_if = %x{
     self.rbCheckFrozen()
-    out := self.s[:0]
-    for _, x := range self.s {
-      drop := bool(blk(x))
+    rbArrayKeep(self, func(x E) bool {
+      ok := !bool(blk(x))
       self.rbFrozenGuard()
-      if !drop {
-        out = append(out, x)
-      }
-    }
-    clear(self.s[len(out):])
-    self.s = out
+      return ok
+    })
     return self
   }
 
@@ -993,6 +988,10 @@ class Array < Object
     from = pre + __bopts(pre, opt, post)
     self[(size - post > from ? size - post : from) + i]
   end
+
+  # Trailing name i with no splat before it (`|a, b = 0, c|`): the value after the optionals'.
+  #: (Integer, Integer, Integer, Integer) -> E?
+  def __bnext(i, pre, opt, post) = self[pre + __bopts(pre, opt, post) + i]
 
   #: (Integer) -> Array[E]
   def __last_1(n)
