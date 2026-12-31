@@ -1632,6 +1632,14 @@ module EnumeratorTests
       assert_equal [false, "other"], [u(5).is_a?(Enumerator), kind(5)]
     end
 
+    def test_inspect_shows_the_count_given
+      assert_equal "#<Enumerator: [1, 2]:each_cons(1.5)>", [1, 2].each_cons(1.5).inspect
+      assert_equal "#<Enumerator: 1..3:each_slice(2.5)>", (1..3).each_slice(u(2.5)).inspect
+      assert_equal "#<Enumerator: [1, 2]:each_slice(1.5)>", u([1, 2]).each_slice(1.5).inspect
+      assert_equal "#<Enumerator: [1, 2]:permutation(1.5)>", [1, 2].permutation(1.5).inspect
+      assert_equal [[1], [2]], [1, 2].each_cons(1.5).to_a
+    end
+
     def test_narrowed
       e = u([1, 2].each)
       got = case e

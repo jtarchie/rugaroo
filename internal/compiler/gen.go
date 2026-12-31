@@ -40,6 +40,7 @@ type fctx struct {
 	curBlock         parser.Node                   // the block of the call overload is resolving
 	lambdaClosure    int                           // f.closures inside the innermost lambda body, whose `return` is its own
 	inDynContainer   bool                          // dynContainerCall is generating its default arm: the plain dispatcher
+	asGiven          bool                          // enumAsGiven's own call
 	retHint          Type                          // the expected type of retHintNode's result, for type params its arguments leave open
 	retHintNode      parser.Node
 	c                *Compiler

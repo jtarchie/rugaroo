@@ -724,6 +724,30 @@ func (f *fctx) gemIterValue(n parser.Node, m *Method, recv expr, block parser.No
 	return expr{x: goExpr(tmp), typ: TAny{}}, ok
 }
 
+// chooserTwins are the forms Array#permutation and its siblings take for a count and no block.
+var chooserTwins = setOf("combination", "__permutation_1", "repeated_combination", "repeated_permutation")
+
+// enumAsGiven is `xs.each_cons(1.5)` without a block in user code: the count is read as 1, and inspect shows what was
+// given (decision 644).
+func (f *fctx) enumAsGiven(n parser.Node, o *entry, recv expr, args []parser.Node) (expr, bool) {
+	if f.asGiven || len(args) != 1 || !strings.HasSuffix(o.M.Name, "_enum") && !chooserTwins[o.M.Name] || f.lenient() || f.f == nil || f.f.isPrelude() || isSplat(args[0]) {
+		return expr{}, false
+	}
+	call, ok := n.(*parser.CallNode)
+	if t := f.probeType(args[0], nil); !ok || !isClass(t, "Float") && !isAny(t) {
+		return expr{}, false
+	}
+	self := f.valueOf(recv)
+	self.x = f.pinX(self.x)
+	given := f.valueOf(f.genExpr(args[0], nil))
+	given.x = f.pinX(given.x)
+	as := []parser.Node{&exprNode{Node: args[0], e: given}}
+	f.asGiven = true
+	defer func() { f.asGiven = false }()
+	made := f.callEntry(n, o, self, as, nil)
+	return f.enumNamed(made, self, call.Name, as), true
+}
+
 func (f *fctx) callMethod0(n parser.Node, e *entry, recv expr, args []parser.Node, block parser.Node) expr {
 	m := e.M
 	f.c.inferRet(m)
@@ -741,7 +765,15 @@ func (f *fctx) callMethod0(n parser.Node, e *entry, recv expr, args []parser.Nod
 		return r
 	}
 	if o != nil {
+		if r, ok := f.enumAsGiven(n, o, recv, args); ok {
+			return r
+		}
 		return f.callEntry(n, o, recv, args, block)
+	}
+	if chooserTwins[m.Name] && block == nil {
+		if r, ok := f.enumAsGiven(n, e, recv, args); ok {
+			return r
+		}
 	}
 	env := f.callEnv(n, e, recv)
 	f.checkVisibility(n, m, recv)
