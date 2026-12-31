@@ -51,3 +51,37 @@ class Casish
     end.join
   end
 end
+
+# An exception with its own cause reader, kept before it is raised (rubocop's ErrorWithAnalyzedFileLocation).
+class Causish < StandardError
+  attr_reader :cause, :cop
+
+  def initialize(cause:, cop:)
+    super()
+    @cause = cause
+    @cop = cop
+  end
+end
+
+class Causes
+  # rubocop-ast's Node: to_a is another name of the children reader
+  class Tree
+    attr_reader :children
+    alias to_a children
+
+    def initialize(children) = @children = children
+  end
+
+  def initialize = @errors = []
+
+  def guard(cop)
+    yield
+  rescue StandardError => e
+    @errors << Causish.new(cause: e, cop: cop)
+  end
+
+  def each = @errors.each { |e| yield e.cause, e.cop }
+  def elements(node) = Array(node).compact
+  def stars(match) = match[0].scan("*").count
+  def largest(list) = list.map { |s| s.scan(/(\d+)\$/).map { |(d)| d.to_i }.max }.max
+end

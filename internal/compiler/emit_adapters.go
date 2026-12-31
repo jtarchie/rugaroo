@@ -723,7 +723,7 @@ func (c *Compiler) adapterBody(cls *Class, e entry, s slot) methodBody {
 		// a gem override's untyped value under a typed slot: what fits, else the slot's zero (its last statement is
 		// often an ivar assignment the caller ignores: rubocop's Ext::RegexpNode#assign_properties(*) sets @parsed_tree
 		// where Parser's answers the location); a typed mismatch is checkAdaptable's error instead
-		f.returnStmt(callOf(&ast.IndexExpr{X: ast.NewIdent("rbAsOrZero"), Index: goExpr(c.goType(ret))}, xOf(res)))
+		f.returnStmt(c.asOrZero(ret, xOf(res)))
 	} else {
 		f.adapterReturn(e.M, res, ret)
 	}
@@ -1071,4 +1071,14 @@ func seqLit(sig string, call ast.Expr) *ast.FuncLit {
 		panic("rugaroo: seqLit: not a signature: " + sig)
 	}
 	return &ast.FuncLit{Type: ft, Body: &ast.BlockStmt{List: []ast.Stmt{exprS(call)}}}
+}
+
+// asOrZero is an untyped x as t: what fits, else t's zero.
+func (c *Compiler) asOrZero(t Type, x ast.Expr) ast.Expr {
+	if o, ok := t.(TOpt); ok {
+		if g := c.goType(o.Elem); c.goType(t) == "*"+g { // a class's *CI: the value itself is no pointer
+			return callOf(&ast.IndexExpr{X: ast.NewIdent("rbAsOrNil"), Index: goExpr(g)}, x)
+		}
+	}
+	return callOf(&ast.IndexExpr{X: ast.NewIdent("rbAsOrZero"), Index: goExpr(c.goType(t))}, x)
 }

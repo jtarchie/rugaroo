@@ -4032,5 +4032,43 @@ module DynamicTests
         assert_equal ["low", IndexError], [e.message, e.cause.class]
       end
     end
+
+    # Object#<=> is 0 for the same or an equal object, nil and true too, so max and sort of them run
+    def test_equal_without_own_cmp
+      nils = [nil, nil] #: Array[untyped]
+      assert_equal [nil, nil, [nil, nil]], [nils.max, nils.min, nils.sort]
+      o = Object.new
+      objs = [o, o] #: Array[untyped]
+      assert_same o, objs.max
+      mixed = [nil, 1] #: Array[untyped]
+      assert_equal "comparison of NilClass with 1 failed", assert_raises(ArgumentError) { mixed.max }.message
+    end
+
+    class ArrBag
+      include Enumerable
+
+      #: () { (Integer) -> void } -> void
+      def each
+        yield 1
+        yield 2
+      end
+    end
+
+    class ArrOwn
+      #: () -> Array[Integer]
+      def to_a = [3, 4]
+    end
+
+    class ArrAry
+      #: () -> Array[Integer]
+      def to_ary = [5]
+    end
+
+    # Kernel#Array asks to_ary, then to_a
+    def test_kernel_array
+      vals = [ArrBag.new, ArrOwn.new, ArrAry.new, { a: 1 }, 1..3, nil, "s", [6]] #: Array[untyped]
+      assert_equal [[1, 2], [3, 4], [5], [[:a, 1]], [1, 2, 3], [], ["s"], [6]], vals.map { |v| Array(v) }
+      assert_equal [[:a, 1]], Array({ a: 1 })
+    end
   end
 end

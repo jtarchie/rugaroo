@@ -835,6 +835,21 @@ func rbAsOrZero[T any](a any) T {
 	return z
 }
 
+// rbAsOrNil is rbAsOrZero for a T? that is Go's *T: the value boxed, or nil (rubocop's `attr_reader :cause` under
+// Exception#cause's Exception?).
+func rbAsOrNil[T any](a any) *T {
+	if a == nil {
+		return nil
+	}
+	if v, ok := a.(T); ok {
+		return &v
+	}
+	if v, ok := rbConv[T](a); ok {
+		return &v
+	}
+	return nil
+}
+
 // rbFits reports that a is a T, or converts to one without losing anything.
 func rbFits[T any](a any) bool {
 	if _, ok := a.(T); ok {
@@ -1337,7 +1352,7 @@ func rbCmpOpt[T comparable](a, b *T) Integer {
 }
 
 // rbCmpFailed is <=> where no Op_cmp(T) applies: an untyped value asks
-// its DynOp_cmp wrapper, and a nil answer raises MRI's rb_cmperr.
+// its DynOp_cmp wrapper, any other is Object#<=>, and a nil answer raises MRI's rb_cmperr.
 func rbCmpFailed(a, b any) Integer {
 	a, b = rbUnbox(a), rbUnbox(b)
 	if c, ok := a.(interface{ DynOp_cmp(...any) any }); ok {
@@ -1348,6 +1363,8 @@ func rbCmpFailed(a, b any) Integer {
 		if r := rbModuleSpaceship(a, b); r.ok {
 			return r.v
 		}
+	} else if rbEq[any](a, b) { // Object#<=>, nil's and true's too: 0 for the same or an equal object
+		return 0
 	}
 	panic(rbCmpErr(a, b))
 }

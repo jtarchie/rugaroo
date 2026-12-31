@@ -374,3 +374,9 @@ p cas.seen
 p cas.merged({ "a" => { 1 => 2 }, "b" => [1], "c" => 3 }, { "a" => { 3 => 4 }, "b" => [2], "c" => 4 })
 cas_a = CasNode.new([], "a")
 p cas.static([cas_a, CasNode.new([cas_a, cas_a], :begin)]), cas.static([CasNode.new([CasNode.new([], 1)], :begin), cas_a])
+causes = Causes.new
+causes.guard(:a) { raise "one" }
+causes.guard(:b) { Integer("x") }
+causes.each { |e, cop| p e&.message, cop }
+p causes.elements([Causes::Tree.new([1, nil, 2]), 1].first), causes.elements([nil, 1].first), causes.elements([{ a: 1 }, 1].first)
+p causes.stars("a*b**".match(/.*/)), causes.largest(["%s", "%d"]), causes.largest(["%1$s %3$s"])
