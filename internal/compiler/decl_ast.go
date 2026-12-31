@@ -558,7 +558,7 @@ func (c *Compiler) fieldsOf(s string, one bool) *ast.FieldList {
 		if f.Type == nil {
 			return nil
 		}
-		f.Type = copyType(f.Type)
+		f.Type = copyExpr(f.Type)
 		if dots {
 			f.Type = &ast.Ellipsis{Elt: f.Type}
 		}
@@ -593,7 +593,7 @@ func (c *Compiler) typeNode(s string) ast.Expr {
 		return x
 	}
 	x, err := goparser.ParseExpr(s)
-	if err != nil || s == "" || strings.TrimSpace(s) != s || !copyable(x) {
+	if err != nil || s == "" || strings.TrimSpace(s) != s {
 		x = nil
 	} else {
 		noPos(x)
@@ -603,129 +603,6 @@ func (c *Compiler) typeNode(s string) ast.Expr {
 	}
 	c.types[s] = x
 	return x
-}
-
-// copyable is whether copyType copies every node of n; anything else stays a parse per use.
-func copyable(n ast.Node) bool {
-	ok := true
-	ast.Inspect(n, func(n ast.Node) bool {
-		switch n.(type) {
-		case nil, *ast.Ident, *ast.SelectorExpr, *ast.StarExpr, *ast.ArrayType, *ast.MapType, *ast.ChanType, *ast.FuncType, *ast.StructType, *ast.InterfaceType, *ast.Ellipsis, *ast.IndexExpr, *ast.IndexListExpr, *ast.ParenExpr, *ast.BinaryExpr, *ast.UnaryExpr, *ast.BasicLit, *ast.FieldList, *ast.Field:
-		default:
-			ok = false
-		}
-		return ok
-	})
-	return ok
-}
-
-// copyType deep-copies a cached type tree: a later pass may place, resolve or edit the copy in place.
-func copyType(x ast.Expr) ast.Expr {
-	switch x := x.(type) {
-	case nil:
-		return nil
-	case *ast.Ident:
-		n := *x
-		return &n
-	case *ast.BasicLit:
-		n := *x
-		return &n
-	case *ast.SelectorExpr:
-		n := *x
-		n.X, n.Sel = copyType(x.X), copyIdent(x.Sel)
-		return &n
-	case *ast.StarExpr:
-		n := *x
-		n.X = copyType(x.X)
-		return &n
-	case *ast.ArrayType:
-		n := *x
-		n.Len, n.Elt = copyType(x.Len), copyType(x.Elt)
-		return &n
-	case *ast.MapType:
-		n := *x
-		n.Key, n.Value = copyType(x.Key), copyType(x.Value)
-		return &n
-	case *ast.ChanType:
-		n := *x
-		n.Value = copyType(x.Value)
-		return &n
-	case *ast.FuncType:
-		n := *x
-		n.TypeParams, n.Params, n.Results = copyFields(x.TypeParams), copyFields(x.Params), copyFields(x.Results)
-		return &n
-	case *ast.StructType:
-		n := *x
-		n.Fields = copyFields(x.Fields)
-		return &n
-	case *ast.InterfaceType:
-		n := *x
-		n.Methods = copyFields(x.Methods)
-		return &n
-	case *ast.Ellipsis:
-		n := *x
-		n.Elt = copyType(x.Elt)
-		return &n
-	case *ast.IndexExpr:
-		n := *x
-		n.X, n.Index = copyType(x.X), copyType(x.Index)
-		return &n
-	case *ast.IndexListExpr:
-		n := *x
-		n.X = copyType(x.X)
-		n.Indices = make([]ast.Expr, len(x.Indices))
-		for i, y := range x.Indices {
-			n.Indices[i] = copyType(y)
-		}
-		return &n
-	case *ast.ParenExpr:
-		n := *x
-		n.X = copyType(x.X)
-		return &n
-	case *ast.BinaryExpr:
-		n := *x
-		n.X, n.Y = copyType(x.X), copyType(x.Y)
-		return &n
-	case *ast.UnaryExpr:
-		n := *x
-		n.X = copyType(x.X)
-		return &n
-	}
-	panic(fmt.Sprintf("rugaroo: copying %T", x))
-}
-
-func copyIdent(x *ast.Ident) *ast.Ident {
-	if x == nil {
-		return nil
-	}
-	n := *x
-	return &n
-}
-
-func copyFields(fl *ast.FieldList) *ast.FieldList {
-	if fl == nil {
-		return nil
-	}
-	n := *fl
-	if fl.List != nil {
-		n.List = make([]*ast.Field, len(fl.List))
-		for i, f := range fl.List {
-			g := *f
-			if f.Names != nil {
-				g.Names = make([]*ast.Ident, len(f.Names))
-				for j, nm := range f.Names {
-					g.Names[j] = copyIdent(nm)
-				}
-			}
-			g.Type = copyType(f.Type)
-			if f.Tag != nil {
-				t := *f.Tag
-				g.Tag = &t
-			}
-			n.List[i] = &g
-		}
-	}
-	return &n
 }
 
 // ifaceMethod is an interface method name(params) results.
