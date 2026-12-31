@@ -541,16 +541,23 @@ func (f *fctx) stringAppendBang(n *parser.CallNode, lv parser.Node, args []parse
 		return expr{}, false
 	}
 	acc := cur()
+	owned := f.ownedAppend(lv)
 	for _, arg := range args {
 		a := f.genExpr(arg, nil)
 		var code ast.Expr
 		switch {
+		case owned && n.Name != "append_as_bytes" && appendArgAtRunTime(a.typ) && !isOpt(a.typ): // an Integer is a codepoint, as on a mutable String
+			code = callOf(ast.NewIdent("rbAppendArg"), f.coerce(arg, a, TAny{}))
 		case n.Name == "append_as_bytes": // a String's bytes or an Integer's low byte
 			code = callOf(ast.NewIdent("rbBytesArg"), f.coerce(arg, a, TAny{}))
 		case typeEq(a.typ, TOpt{Elem: str}): // `s << nil` raises in MRI too
 			code = callOf(ast.NewIdent("rbMustStr"), a.x)
 		default:
 			code = f.coerce(arg, a, str)
+		}
+		if owned {
+			acc = callOf(ast.NewIdent("rbStrAppend"), f.appendBufRef(lv.(*parser.LocalVariableReadNode).Name), acc, code)
+			continue
 		}
 		acc = callOf(selX(leaf("String"), "Op_plus"), acc, code)
 	}

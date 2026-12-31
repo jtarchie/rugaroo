@@ -72,3 +72,10 @@ Decision 643 types them where every holder's field agrees: kramdown's sites went
 Decision 644 is the `attr_accessor` cause: Sinatra 1618 -> 1545 sites, Faraday 714 -> 708. A field typed for the first
 time runs code that was only ever dynamic before: it exposed a `&block` of nil passed on as a block, so each rule needs
 the examples' output checked against MRI and not only the count.
+
+Decision 647 is about 618's mutable Strings, the largest rise since v0.3.0: a gem's new String stays typed while one
+local alone holds it, and an untyped value tested for String is read directly. Sinatra 1544 -> 1515, Faraday 708 -> 690,
+kramdown 683 -> 649, Roda 513 -> 507.
+
+Tried and dropped: applying decision 392 (values read back out of a container do not type an ivar) in the type graph as
+well as in discovery. No site was typed, and the graph disagreed with code generation on more calls.

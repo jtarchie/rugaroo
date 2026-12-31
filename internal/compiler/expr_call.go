@@ -233,7 +233,7 @@ func (f *fctx) genCall(n *parser.CallNode, expected Type) expr {
 
 func (f *fctx) genCall0(n *parser.CallNode, expected Type) expr {
 	defer f.afterCall(n) // after the arguments, which still read narrowed ivars
-	n = f.indexNew(n)
+	n = f.strRead(f.indexNew(n))
 	if e, ok := f.strCall(&n); ok {
 		return e
 	}

@@ -613,7 +613,7 @@ func (f *fctx) narrowIsA(call *parser.CallNode, v *local) (ast.Expr, []narrowInf
 	}
 	if cls.RubyName == "String" && isAny(base) && f.c.hasSharedStrs() {
 		if f.lenient() || f.looseOn() {
-			return cond, nil // it may be a mutable String, which a gem's append in the branch must reach (decision 618)
+			return cond, []narrowInfo{{local: v, typ: TAny{}, code: code, isStr: true}} // it may be a mutable String, which a gem's append in the branch must reach (decision 618)
 		}
 		return cond, []narrowInfo{{local: v, typ: typ, code: rbAsCall("String", code, "String")}}
 	}

@@ -473,6 +473,7 @@ func (f *fctx) condEquals(c *Class, subj Type) bool {
 // in the arm reaches it, and other user code reads its text (decision 618).
 func (f *fctx) narrowArm(nw narrowInfo, shared bool) {
 	if shared && (f.lenient() || f.looseOn()) { // user code may keep it too (decision 619)
+		f.applyNarrow([]narrowInfo{{local: nw.local, typ: TAny{}, code: nw.code, isStr: true}})
 		return
 	}
 	if shared {
