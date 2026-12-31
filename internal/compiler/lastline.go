@@ -3,12 +3,16 @@ package compiler
 import (
 	"reflect"
 	"slices"
+	"strconv"
 
 	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
 // lastLineLocal is $_ as a per-frame local (decision 446); the `$` keeps any Ruby local name from reaching it.
 const lastLineLocal = "$_"
+
+// sentLocal, with a number, holds the value of a send that may be a gets (lowerSent).
+const sentLocal = "$sent"
 
 // lastLineNames are $_ and English's name for it.
 var lastLineNames = map[string]bool{"$_": true, "$LAST_READ_LINE": true}
@@ -173,15 +177,32 @@ func walkLastLine(slot reflect.Value, depth uint32, prints map[*parser.CallNode]
 				Subsequent: &parser.ElseNode{Location: l, Statements: &parser.StatementsNode{Location: l, Body: []parser.Node{&parser.NilNode{Location: l}}}}})))
 		case (x.Name == "gets" || x.Name == "readline") && x.Block == nil:
 			slot.Set(reflect.ValueOf(parser.Node(&parser.LocalVariableWriteNode{Location: x.Location, Name: lastLineLocal, NameLoc: x.Location, Value: x, Depth: depth})))
-		case sentName(x) != nil: // $_ = __line_or(m, recv.send(m, ...), $_)
-			l := x.Location
-			args := []parser.Node{sentName(x), x, read}
-			call := &parser.CallNode{Location: l, Name: "__line_or", Arguments: &parser.ArgumentsNode{Location: l, Arguments: args}}
-			slot.Set(reflect.ValueOf(parser.Node(&parser.LocalVariableWriteNode{Location: l, Name: lastLineLocal, NameLoc: l, Value: call, Depth: depth})))
+		case sentName(x) != nil:
+			lowerSent(slot, x, read, depth)
 		}
 		return
 	}
 	forNodeChildren(reflect.ValueOf(n), func(child reflect.Value) { walkLastLine(child, depth, prints) })
+}
+
+// lowerSent keeps $_ over `recv.send(m, ...)`: a literal gets or readline sets it, any other literal does not, and a
+// name only the run knows is `($sent = recv.send(m, ...); $_ = __line_or(m, $sent, $_); $sent)`, the call's own value.
+func lowerSent(slot reflect.Value, x *parser.CallNode, read parser.Node, depth uint32) {
+	l := x.Location
+	assign := func(name string, v parser.Node) *parser.LocalVariableWriteNode {
+		return &parser.LocalVariableWriteNode{Location: l, Name: name, NameLoc: l, Value: v, Depth: depth}
+	}
+	if lit := literalName(sentName(x)); lit != "" {
+		if lit == "gets" || lit == "readline" {
+			slot.Set(reflect.ValueOf(parser.Node(assign(lastLineLocal, x))))
+		}
+		return
+	}
+	sent := sentLocal + strconv.Itoa(l.StartOffset) // one local for each call, so none widens another's type
+	value := &parser.LocalVariableReadNode{Location: l, Name: sent, Depth: depth}
+	line := &parser.CallNode{Location: l, Name: "__line_or", Arguments: &parser.ArgumentsNode{Location: l, Arguments: []parser.Node{sentName(x), value, read}}}
+	slot.Set(reflect.ValueOf(parser.Node(&parser.ParenthesesNode{Location: l,
+		Body: &parser.StatementsNode{Location: l, Body: []parser.Node{assign(sent, x), assign(lastLineLocal, line), value}}})))
 }
 
 // sentName is the method name of a `send`/`public_send`/`__send__` whose name reads without side effects, so it can be read twice.

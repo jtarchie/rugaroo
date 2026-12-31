@@ -134,6 +134,9 @@ func goLocalName(name string) string {
 	if name == lastLineLocal { // $_ as a frame's local (decision 446)
 		return "lastLine_"
 	}
+	if n, ok := strings.CutPrefix(name, sentLocal); ok {
+		return "sent" + n + "_"
+	}
 	if goKeywords[name] || name != "_" && strings.HasSuffix(name, "_") {
 		return name + "_"
 	}
