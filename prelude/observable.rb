@@ -6,6 +6,7 @@
 # each includer's struct (decision 147). The observer's type is inferred from
 # the program's add_observer calls (decision 317), so notify_observers' `send`
 # switches over those classes' names only (decision 316), not every name.
+# @frozen_writes
 module Observable
   # @rbs @observer_state: bool?
 

@@ -496,6 +496,9 @@ func (f *fctx) genFoldOrLower(n *parser.CallNode, expected Type) (expr, bool) {
 	if e, ok := f.genFreezeData(n); ok {
 		return e, true
 	}
+	if e, ok := f.genFrozenGuard(n); ok {
+		return e, true
+	}
 	if e, ok := f.genLitFrozen(n); ok {
 		return e, true
 	}

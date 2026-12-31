@@ -205,6 +205,10 @@ class Time < Object
   # MRI converts the receiver in place.
   #: () -> Time
   def utc = %x{
+    if self.utc {
+      return self
+    }
+    self.rbFrozenGuard()
     self.t, self.utc = self.t.UTC(), true
     return self
   }
@@ -215,9 +219,18 @@ class Time < Object
   #: (?untyped) -> Time
   def localtime(off = nil) = %x{
     loc, utc := rbTimeZoneArg(off, time.Local)
+    self.rbFrozenGuard()
     self.t, self.utc = self.t.In(loc), utc
     return self
   }
+
+  # A copy, as utc and localtime change the receiver.
+  #: () -> Time
+  def dup = %x{ return &Time{t: self.t, utc: self.utc} }
+
+  # What Kernel#clone copies with.
+  #: () -> untyped
+  def _dup = dup
 
   #: () -> Time
   def getutc = %x{ return &Time{t: self.t.UTC(), utc: true} }

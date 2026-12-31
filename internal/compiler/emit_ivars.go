@@ -193,6 +193,8 @@ func (c *Compiler) emitDup(cls *Class) {
 			}, own)
 		case cls.Super.hashBase:
 			held = &ast.StarExpr{X: rbAsCall("*"+cls.Super.Name, methodCall(base, "_Dup"), cls.Super.RubyName)}
+		case c.isDirectMethod(cls.Super.lookup("dup").M): // Time, Random: a Go method, not a free func
+			held = &ast.StarExpr{X: methodCall(base, "Dup")}
 		default:
 			args := make([]Type, len(cls.TypeParams))
 			for i, p := range cls.TypeParams {
@@ -207,10 +209,10 @@ func (c *Compiler) emitDup(cls *Class) {
 	if c.carriesFrozen(cls.root()) && !cls.isSubclassOf(c.classes["Data"]) { // a dup of a frozen object is not frozen; a Data's always is
 		body = append(body, &ast.AssignStmt{Lhs: []ast.Expr{selX(dup, frozenField)}, Tok: token.ASSIGN, Rhs: []ast.Expr{ast.NewIdent("false")}})
 	}
-	if e := cls.lookup("initialize_dup"); e != nil && e.M.File != nil && !e.M.File.isPrelude() {
+	if e := cls.lookup("initialize_dup"); e != nil && e.M.File != nil {
 		// ponytail: its super reaches Kernel's no-op, not the class's initialize_copy as MRI's Object#initialize_dup would
 		body = append(body, c.copyHookCall(cls, e, false)...)
-	} else if e := cls.lookup("initialize_copy"); e != nil && e.M.File != nil && !e.M.File.isPrelude() {
+	} else if e := cls.lookup("initialize_copy"); e != nil && e.M.File != nil {
 		body = append(body, c.copyHookCall(cls, e, false)...) // private: no forwarder
 	}
 	c.decl(c.funcOf("(self *"+recv+")", "_Dup", "", "", "any", append(body, retX(&ast.UnaryExpr{Op: token.AND, X: dup}))...), false, "")
@@ -271,7 +273,7 @@ func (c *Compiler) copyHookCall(cls *Class, e *entry, withFreeze bool) []ast.Stm
 // emitClone is Object#clone for a struct class whose own initialize_clone or initialize_dup makes _Dup the wrong copy: a shallow copy, then initialize_clone (else initialize_copy), never initialize_dup (decision 554).
 func (c *Compiler) emitClone(cls *Class) {
 	user := func(n string) *entry {
-		if e := cls.lookup(n); e != nil && e.M.File != nil && !e.M.File.isPrelude() {
+		if e := cls.lookup(n); e != nil && e.M.File != nil {
 			return e
 		}
 		return nil

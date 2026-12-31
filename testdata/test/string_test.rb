@@ -3514,3 +3514,28 @@ module StringTests
     end
   end
 end
+
+def string_raised
+  yield
+  "nothing raised"
+rescue StandardError => e
+  "#{e.class}: #{e.message}"
+end
+
+module StringTests
+  class CloneFreezeTest < Minitest::Test
+    def test_clone_keeps_drops_or_adds_the_flag
+      s = "ab".dup.freeze
+      t = "ab".dup
+      assert_equal [true, false, true, false], [s.clone.frozen?, s.clone(freeze: false).frozen?, t.clone(freeze: true).frozen?, t.clone.frozen?]
+      refute t.frozen?
+    end
+
+    def test_values_that_are_always_frozen
+      assert_equal "ArgumentError: can't unfreeze Integer", string_raised { 1.clone(freeze: false) }
+      assert_equal "ArgumentError: can't unfreeze Symbol", string_raised { :a.clone(freeze: false) }
+      assert_equal "ArgumentError: can't unfreeze Float", string_raised { 1.5.clone(freeze: false) }
+      assert_equal [1, :a], [1.clone(freeze: true), :a.clone]
+    end
+  end
+end

@@ -84,6 +84,7 @@ class Tempfile < DelegateClass(File)
 
   #: () -> bool?
   def close!
+    __frozen_guard
     close(true)
   end
 
@@ -112,6 +113,7 @@ class Tempfile < DelegateClass(File)
   def unlink
     return nil if @unlinked
 
+    __frozen_guard
     File.delete(@file.path) if File.exist?(@file.path)
     @unlinked = true
   end

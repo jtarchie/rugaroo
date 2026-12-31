@@ -135,3 +135,77 @@ module SetTests
     end
   end
 end
+
+def set_raised
+  yield
+  "nothing raised"
+rescue StandardError => e
+  "#{e.class}: #{e.message}"
+end
+
+def set_any(x) = [x, "", nil].first
+
+module SetTests
+  # Decision 221: a frozen Set refuses each change, also one that would change nothing.
+  class FrozenSetTest < Minitest::Test
+    FROZEN = "FrozenError: can't modify frozen Set: Set[1, 2]"
+
+    def test_every_mutator_raises
+      s = Set[1, 2].freeze
+      got = [
+        set_raised { s << 3 }, set_raised { s.add(1) }, set_raised { s.add?(1) }, set_raised { s.delete(9) }, set_raised { s.delete?(9) },
+        set_raised { s.clear }, set_raised { s.merge([]) }, set_raised { s.merge([3]) }, set_raised { s.subtract([]) },
+        set_raised { s.replace([1]) }, set_raised { s.map! { |x| x } }, set_raised { s.select! { true } }, set_raised { s.reject! { false } },
+        set_raised { s.delete_if { false } }, set_raised { s.keep_if { true } }, set_raised { s.compare_by_identity }
+      ]
+      assert_equal [FROZEN], got.uniq
+      assert_equal [1, 2], s.to_a
+    end
+
+    def test_an_untyped_set
+      s = set_any(Set[1, 2])
+      s.freeze
+      got = [set_raised { s << 3 }, set_raised { s.delete(1) }, set_raised { s.clear }, set_raised { s.merge([3]) }]
+      assert_equal [FROZEN], got.uniq
+      assert s.frozen?
+    end
+
+    def test_copies
+      s = Set[1, 2].freeze
+      assert_equal [true, false, true, false], [s.frozen?, s.dup.frozen?, s.clone.frozen?, s.clone(freeze: false).frozen?]
+      assert_equal FROZEN, set_raised { s.clone << 3 }
+      assert_equal [1, 2, 3], (s.dup << 3).to_a
+      t = Set[1]
+      u = t.clone
+      u << 2
+      assert_equal [[1], [1, 2]], [t.to_a, u.to_a]
+      refute s.map { |x| x }.to_set.frozen?
+      refute (s | [3]).frozen?
+    end
+
+    def test_the_receiver
+      s = Set[1].freeze
+      e = assert_raises(FrozenError) { s << 2 }
+      assert_same s, e.receiver
+    end
+  end
+
+  class ChangeDuringEachTest < Minitest::Test
+    def test_what_mri_refuses
+      s = Set[1, 2]
+      assert_equal "RuntimeError", set_raised { s.each { s << 9 } }[/\A\w+/]
+      assert_equal "RuntimeError: cannot add to set during iteration", set_raised { s.each { s.merge([1]) } }
+      assert_equal "RuntimeError: cannot replace set during iteration", set_raised { s.each { s.replace([1]) } }
+      assert_equal "RuntimeError: compare_by_identity during iteration", set_raised { s.each { s.compare_by_identity } }
+      assert_equal "RuntimeError", set_raised { s.select! { |x| s << (x + 10); true } }[/\A\w+/]
+      assert_equal [1, 2], s.to_a
+    end
+
+    def test_deleting_and_adding_what_is_there
+      s = Set[1, 2, 3]
+      s.each { |x| s << x }
+      s.each { |x| s.delete(x) if x.odd? }
+      assert_equal [2], s.to_a
+    end
+  end
+end

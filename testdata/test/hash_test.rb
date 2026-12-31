@@ -3043,3 +3043,31 @@ module HashTests
     end
   end
 end
+
+def hash_any(x) = [x, "", nil].first
+
+def hash_raised
+  yield
+  "nothing raised"
+rescue StandardError => e
+  "#{e.class}: #{e.message}"
+end
+
+module HashTests
+  class ChangeDuringEachTest < Minitest::Test
+    def test_replace_and_compare_by_identity
+      h = { a: 1 }
+      assert_equal "RuntimeError: can't replace hash during iteration", hash_raised { h.each { h.replace({ b: 2 }) } }
+      assert_equal "RuntimeError: compare_by_identity during iteration", hash_raised { h.each { h.compare_by_identity } }
+      assert_equal({ a: 1 }, h)
+    end
+
+    def test_untyped_shift_changes_the_hash
+      h = hash_any({ a: 1, b: 2 })
+      assert_equal [:a, 1], h.shift
+      assert_equal({ b: 2 }, h)
+      h.freeze
+      assert_equal "FrozenError: can't modify frozen Hash: {b: 2}", hash_raised { h.shift }
+    end
+  end
+end

@@ -1,9 +1,12 @@
 package compiler
 
 import (
+	"bytes"
 	"go/ast"
+	"go/token"
 	"math"
 	"slices"
+	"strings"
 
 	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
@@ -33,7 +36,7 @@ func (c *Compiler) freezables() *freezable {
 // the ivar questions; a receiver it leaves untyped, or `freeze` named as a Symbol or String, may be any object.
 func (c *Compiler) markFreezables() {
 	z := &freezable{set: map[*Class]bool{}}
-	z.all = c.namesFreeze() && !c.markFreezers(z)
+	z.all = c.wholePrelude || c.namesFreeze() && !c.markFreezers(z)
 	c.freezableMemo = z
 }
 
@@ -252,6 +255,9 @@ func (c *Compiler) freezeType(z *freezable, t Type, elems bool) bool {
 		if k.lookup("freeze") == nil { // a BasicObject proxy: its method_missing may freeze what it holds
 			return false
 		}
+		if d := c.classes["Delegator"]; d != nil && k.isSubclassOf(d) { // it freezes the object it stands for, of any class
+			return false
+		}
 		z.set[k] = true
 	}
 	return ok
@@ -272,12 +278,81 @@ func (c *Compiler) frozenCheck(owner *Class, self ast.Expr) ast.Stmt {
 	}
 	switch {
 	case !c.freezables().has(owner):
+	case c.goFlagged(owner):
+		return frozenRaise(self, self)
 	case c.flagged(owner):
 		return frozenRaise(methodCall(self, "_"+owner.Name), self)
 	case owner.root().hashBase || owner.hashBase:
 		return exprS(goCall("rbFrozenWriteCheck", "", self))
 	}
 	return nil
+}
+
+// goFlagged: owner is a prelude class kept in a Go struct of its own (Set, StringIO, Time) that some call may freeze, so
+// its struct carries the flag too. A class that answers frozen? itself (Array, Range) keeps its own.
+func (c *Compiler) goFlagged(owner *Class) bool {
+	return owner != nil && owner.GoType != "" && owner.GoType != "struct{}" && strings.HasPrefix(owner.GoType, "struct") && !owner.hashBase &&
+		owner.File != nil && owner.File.isPrelude() && owner.lookup("frozen?").Owner.universal && c.freezables().has(owner)
+}
+
+// unfrozen is `dup.frozen_ = false`: a copy of a frozen object is not frozen.
+func unfrozen(dup ast.Expr) ast.Stmt {
+	return &ast.AssignStmt{Lhs: []ast.Expr{selX(dup, frozenField)}, Tok: token.ASSIGN, Rhs: []ast.Expr{ast.NewIdent("false")}}
+}
+
+// objectFlagged: cls is Object and some call may freeze a plain Object.new. Every other class has its own flag, so
+// Object's subclasses do not count.
+func (c *Compiler) objectFlagged(cls *Class) bool {
+	z := c.freezables()
+	return cls.RubyName == "Object" && (z.all || z.set[cls])
+}
+
+// frozenGuardLine is where a prelude method's Go body asks whether self is frozen: goGuards writes the check where some
+// call of the program may freeze one, and nothing elsewhere, so a program that freezes no Set runs the Set it always did.
+// `self.rbFrozenGuard(exc)` raises exc instead. An Array's asks again after a block, which may have frozen it.
+const frozenGuardLine = "self.rbFrozenGuard("
+
+func (c *Compiler) goGuards(owner *Class, body string) string {
+	if !strings.Contains(body, frozenGuardLine) {
+		return body
+	}
+	var out []string
+	for l := range strings.SplitSeq(body, "\n") {
+		_, args, guard := strings.Cut(l, frozenGuardLine)
+		args, _, _ = strings.Cut(args, " //")
+		exc := strings.TrimSuffix(args, ")")
+		if exc == "" {
+			exc = "rbFrozenWrite{self}"
+		}
+		switch {
+		case !guard:
+			out = append(out, l)
+		case c.goFlagged(owner):
+			out = append(out, "if self."+frozenField+" {", "\tpanic("+exc+")", "}")
+		case owner.RubyName == "Array" && c.freezables().has(owner):
+			out = append(out, "if self.frozen.Load() {", "\tpanic("+exc+")", "}")
+		}
+	}
+	return strings.TrimSpace(strings.Join(out, "\n"))
+}
+
+// genFrozenGuard is `__frozen_guard` in a prelude method written in Ruby: the same question as frozenGuardLine's.
+func (f *fctx) genFrozenGuard(n *parser.CallNode) (expr, bool) {
+	if n.Name != "__frozen_guard" || n.Receiver != nil || f.f == nil || !f.f.isPrelude() {
+		return expr{}, false
+	}
+	if raise := f.c.frozenCheck(f.owner, goExpr(f.selfCode)); raise != nil {
+		f.emitTree(raise)
+	}
+	return expr{x: leaf("nil"), typ: TNil{}, lit: true}, true
+}
+
+// frozenErrRaise is rbFrozenErr's body (prelude/go/runtime.go) in a program that never asks an exception's receiver.
+const frozenErrRaise = `panic(NewFrozenError(Ref("can't modify frozen " + String(rbClassName(p)) + ": " + rbInspect(p))))`
+
+// namesReceiver: some code may ask a FrozenError for the object that was frozen.
+func (c *Compiler) namesReceiver() bool {
+	return slices.ContainsFunc(c.userFiles, func(uf *File) bool { return bytes.Contains(uf.Src, []byte("receiver")) })
 }
 
 // flagged: owner's root carries the frozen flag.

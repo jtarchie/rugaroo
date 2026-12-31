@@ -1,6 +1,7 @@
 # rbs_inline: enabled
 
 # No shared IO base (decision 48), so the log device is untyped and dispatched dynamically; see decision 68.
+# @frozen_writes
 class Logger < Object
   DEBUG = 0
   INFO = 1

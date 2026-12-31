@@ -32,6 +32,7 @@ class StringIO < Object
   #: () -> String
   def string = %x{
     self.mu.Lock(); defer self.mu.Unlock() // MRI's GVL makes each call atomic; a goroutine per Thread needs a lock per object
+    self.rbFrozenGuard()
     return String(self.buf)
   }
 
@@ -39,6 +40,7 @@ class StringIO < Object
   def string=(s)
     %x{
     self.mu.Lock(); defer self.mu.Unlock()
+    self.rbFrozenGuard()
     self.buf, self.pos, self.lineno = []byte(string(s)), 0, 0
     return s}
   end
@@ -53,6 +55,7 @@ class StringIO < Object
   #: (untyped) -> Integer
   def write(x) = %x{
     self.mu.Lock(); defer self.mu.Unlock()
+    self.rbFrozenGuard()
     self.rbWritable()
     s := string(rbToS(x))
     if self.appendMode {
@@ -114,6 +117,7 @@ class StringIO < Object
   #: () -> String
   def read = %x{
     self.mu.Lock(); defer self.mu.Unlock()
+    self.rbFrozenGuard()
     self.rbReadable()
     s := String(self.buf[min(self.pos, len(self.buf)):])
     self.pos = max(self.pos, len(self.buf))
@@ -124,6 +128,7 @@ class StringIO < Object
   #: (Integer) -> String?
   def __read_1(n) = %x{ // nil at EOF, as MRI's read(n)
     self.mu.Lock(); defer self.mu.Unlock()
+    self.rbFrozenGuard()
     self.rbReadable()
     if self.pos >= len(self.buf) && n > 0 {
       return nil
@@ -138,6 +143,7 @@ class StringIO < Object
   #: (?untyped) -> String
   def sysread(n = nil) = %x{
     self.mu.Lock(); defer self.mu.Unlock()
+    self.rbFrozenGuard()
     self.rbReadable()
     rest := self.buf[min(self.pos, len(self.buf)):]
     k := len(rest)
@@ -177,6 +183,7 @@ class StringIO < Object
   #: (?untyped, ?untyped) -> StringIO
   def reopen(obj = nil, mode = nil) = %x{
     self.mu.Lock(); defer self.mu.Unlock()
+    self.rbFrozenGuard()
     if other, ok := rbUnbox(obj).(*StringIO); ok {
       self.buf = slices.Clone(other.buf)
       self.readOpen, self.writeOpen, self.canRead, self.canWrite, self.appendMode = other.readOpen, other.writeOpen, other.canRead, other.canWrite, other.appendMode
@@ -211,6 +218,7 @@ class StringIO < Object
   #: (?untyped, ?untyped, ?chomp: bool) -> String?
   def gets(a = $/, b = nil, chomp: false) = %x{
     self.mu.Lock(); defer self.mu.Unlock()
+    self.rbFrozenGuard()
     self.rbReadable()
     sep, all, limit := "\\n", false, -1
     sepArg := func(v any) {
@@ -289,6 +297,7 @@ class StringIO < Object
   #: () -> String?
   def getc = %x{
     self.mu.Lock(); defer self.mu.Unlock()
+    self.rbFrozenGuard()
     self.rbReadable()
     if self.pos >= len(self.buf) {
       return nil
@@ -302,6 +311,7 @@ class StringIO < Object
   #: () -> Integer?
   def getbyte = %x{
     self.mu.Lock(); defer self.mu.Unlock()
+    self.rbFrozenGuard()
     self.rbReadable()
     if self.pos >= len(self.buf) {
       return rbOpt[Integer]{}
@@ -365,6 +375,7 @@ class StringIO < Object
   #: (untyped) -> nil
   def ungetc(c) = %x{ // replaces the last-read char's bytes at pos with c, or prepends c at pos 0
     self.mu.Lock(); defer self.mu.Unlock()
+    self.rbFrozenGuard()
     self.rbReadable()
     var s string
     switch v := c.(type) {
@@ -399,6 +410,7 @@ class StringIO < Object
   #: (Integer?) -> nil
   def ungetbyte(b) = %x{
     self.mu.Lock(); defer self.mu.Unlock()
+    self.rbFrozenGuard()
     self.rbReadable()
     if !b.ok {
       return
@@ -438,6 +450,7 @@ class StringIO < Object
   #: () -> bool
   def eof? = %x{
     self.mu.Lock(); defer self.mu.Unlock()
+    self.rbFrozenGuard()
     self.rbReadable()
     return Boolean(self.pos >= len(self.buf))
   }
@@ -445,6 +458,7 @@ class StringIO < Object
   #: () -> Integer
   def rewind = %x{
     self.mu.Lock(); defer self.mu.Unlock()
+    self.rbFrozenGuard()
     self.pos, self.lineno = 0, 0
     return 0
   }
@@ -452,6 +466,7 @@ class StringIO < Object
   #: () -> Integer
   def pos = %x{
     self.mu.Lock(); defer self.mu.Unlock()
+    self.rbFrozenGuard()
     return Integer(self.pos)
   }
 
@@ -459,6 +474,7 @@ class StringIO < Object
   def pos=(n)
     %x{
     self.mu.Lock(); defer self.mu.Unlock()
+    self.rbFrozenGuard()
     if n < 0 {
       panic(NewErrno_EINVAL(Ref(String("Invalid argument"))))
     }
@@ -469,12 +485,14 @@ class StringIO < Object
   #: () -> Integer
   def lineno = %x{
     self.mu.Lock(); defer self.mu.Unlock()
+    self.rbFrozenGuard()
     return Integer(self.lineno)
   }
 
   #: () -> Integer
   def size = %x{
     self.mu.Lock(); defer self.mu.Unlock()
+    self.rbFrozenGuard()
     return Integer(len(self.buf))
   }
 
@@ -484,6 +502,7 @@ class StringIO < Object
   #: (Integer, ?Integer) -> Integer
   def seek(offset, whence = IO::SEEK_SET) = %x{
     self.mu.Lock(); defer self.mu.Unlock()
+    self.rbFrozenGuard()
     if !self.readOpen && !self.writeOpen {
       panic(NewIOError(Ref[String]("closed stream")))
     }
@@ -507,25 +526,39 @@ class StringIO < Object
   #: () -> Integer
   def tell = pos
 
+  # MRI's copy shares the position and the contents, so it is the object itself here.
+  # ponytail: `clone(freeze: true)` of an unfrozen one is not frozen; the upgrade is a struct of its own around the shared part.
+  #: () -> untyped
+  def _dup = %x{
+    self.rbFrozenGuard()
+    return self
+  }
+
   # Bytes in, bytes out already: no transcoding to turn off.
   #: () -> StringIO
-  def binmode = self
+  def binmode
+    __frozen_guard
+    self
+  end
 
   #: () -> nil
   def close = %x{
     self.mu.Lock(); defer self.mu.Unlock()
+    self.rbFrozenGuard()
     self.readOpen, self.writeOpen = false, false
   }
 
   #: () -> bool
   def closed? = %x{
     self.mu.Lock(); defer self.mu.Unlock()
+    self.rbFrozenGuard()
     return Boolean(!self.readOpen && !self.writeOpen)
   }
 
   #: () -> nil
   def close_read = %x{
     self.mu.Lock(); defer self.mu.Unlock()
+    self.rbFrozenGuard()
     if !self.canRead {
       panic(NewIOError(Ref[String]("closing non-duplex IO for reading")))
     }
@@ -535,18 +568,21 @@ class StringIO < Object
   #: () -> bool
   def closed_read? = %x{
     self.mu.Lock(); defer self.mu.Unlock()
+    self.rbFrozenGuard()
     return Boolean(!self.readOpen)
   }
 
   #: () -> bool
   def closed_write? = %x{
     self.mu.Lock(); defer self.mu.Unlock()
+    self.rbFrozenGuard()
     return Boolean(!self.writeOpen)
   }
 
   #: () -> nil
   def close_write = %x{
     self.mu.Lock(); defer self.mu.Unlock()
+    self.rbFrozenGuard()
     if !self.canWrite {
       panic(NewIOError(Ref[String]("closing non-duplex IO for writing")))
     }
@@ -556,6 +592,7 @@ class StringIO < Object
   #: (Integer) -> Integer
   def truncate(newlen) = %x{
     self.mu.Lock(); defer self.mu.Unlock()
+    self.rbFrozenGuard()
     self.rbWritable()
     if newlen < 0 {
       panic(NewErrno_EINVAL(Ref(String("Invalid argument - negative length"))))

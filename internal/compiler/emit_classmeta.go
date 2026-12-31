@@ -386,7 +386,11 @@ func (c *Compiler) emitClassID(cls *Class) bool {
 	if cls.universal && !cls.IsModule { // Object.new, BasicObject.new and main: heap objects of their own (#56)
 		c.decl(c.funcOf("(*"+cls.Name+")", "_ClassID", "", "", "int", retX(itoa(c.classID(cls)))), true, "")
 		dup := id("dup")
-		c.decl(c.funcOf("(self *"+cls.Name+")", "_Dup", "", "", "any", define(xs(dup), &ast.StarExpr{X: id("self")}), retX(addr(dup))), true, "")
+		body := []ast.Stmt{define(xs(dup), &ast.StarExpr{X: id("self")})}
+		if c.objectFlagged(cls) {
+			body = append(body, unfrozen(dup))
+		}
+		c.decl(c.funcOf("(self *"+cls.Name+")", "_Dup", "", "", "any", append(body, retX(addr(dup)))...), true, "")
 		return true
 	}
 	if cls.IsModule || cls.universal || cls.GoType == "" && !cls.isStruct() {

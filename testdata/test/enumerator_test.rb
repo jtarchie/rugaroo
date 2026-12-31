@@ -1206,3 +1206,28 @@ module EnumeratorTests
     end
   end
 end
+
+module EnumeratorTests
+  class FrozenEnumeratorTest < Minitest::Test
+    def frozen_message
+      yield
+      "nothing raised"
+    rescue StandardError => e
+      "#{e.class}: #{e.message}"
+    end
+
+    def test_a_frozen_one_keeps_its_place
+      e = [1, 2].each.freeze
+      msg = "FrozenError: can't modify frozen Enumerator: #<Enumerator: [1, 2]:each>"
+      assert_equal [msg] * 3, [frozen_message { e.next }, frozen_message { e.peek }, frozen_message { e.rewind }]
+      assert_equal [true, false, [1, 2]], [e.frozen?, e.dup.frozen?, e.to_a]
+    end
+
+    def test_a_copy_has_its_own_place
+      e = [1, 2].each
+      f = e.dup
+      assert_equal [1, 2, 1], [e.next, e.next, f.next]
+      assert_equal "TypeError: can't copy execution context", frozen_message { e.dup }
+    end
+  end
+end

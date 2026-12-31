@@ -17,7 +17,11 @@ type StrBuf struct {
 // strBufFrozen is the out-of-line FrozenError path, so app stays inlinable.
 //
 //go:noinline
-func strBufFrozen(x *StrBuf) { rbFrozenErr(x.str()) }
+func strBufFrozen(x *StrBuf) {
+	s := x.str()
+	rbStrFrozen(string(s), true) // the error's receiver is as frozen as x
+	rbFrozenErr(s)
+}
 
 // str snapshots the bytes: appends only write past len (decision 332), so the snapshot never changes.
 func (x *StrBuf) str() String {

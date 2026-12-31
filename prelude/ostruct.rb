@@ -13,7 +13,7 @@ class OpenStruct < Object
   #: (Symbol, *untyped) -> untyped
   def method_missing(name, *args)
     n = name.to_s
-    return @table[n.delete_suffix("=").to_sym] = args.first if n.end_with?("=")
+    return self[n.delete_suffix("=")] = args.first if n.end_with?("=")
 
     @table[name]
   end
@@ -26,7 +26,26 @@ class OpenStruct < Object
 
   #: (untyped, untyped) -> untyped
   def []=(name, value)
-    @table[name.to_s.to_sym] = value
+    key = name.to_s.to_sym
+    __frozen_guard unless @table.key?(key) # MRI defines the new field's methods, on a frozen object, before it asks the table
+    @table[key] = value
+  end
+
+  #: (untyped) -> void
+  def initialize_dup(_other)
+    @table = @table.dup
+  end
+
+  # ponytail: takes no `freeze:`, so MRI's ArgumentError for `clone(freeze: v)` is not raised.
+  #: (untyped) -> void
+  def initialize_clone(_other)
+    @table = @table.dup unless @table.frozen?
+  end
+
+  #: () -> self
+  def freeze
+    @table.freeze
+    super
   end
 
   #: () -> Hash[Symbol, untyped]
@@ -56,6 +75,7 @@ class OpenStruct < Object
 
   #: (untyped) -> untyped
   def delete_field(name)
+    __frozen_guard
     key = name.to_s.to_sym
     raise NameError, "no field '#{key}' in #{inspect}" unless @table.key?(key)
 

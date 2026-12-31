@@ -312,6 +312,9 @@ class Hash < Object
   #: () -> self
   def compare_by_identity = %x{
     self.rbCheckFrozen()
+    if self.iter > 0 {
+      panic(NewRuntimeError(Ref[String]("compare_by_identity during iteration")))
+    }
     self.idx.plain, self.idx.ident, self.idx.str = true, true, false
     clear(self.idx.byHash)
     return self
@@ -1027,6 +1030,9 @@ class Hash < Object
 
   #: (Hash[K, V]) -> self
   def replace(other)
+    __check_frozen
+    raise "can't replace hash during iteration" if __iterating?
+
     pairs = other.to_a
     clear
     pairs.each { |k, v| self[k] = v }
@@ -1058,6 +1064,9 @@ class Hash < Object
 
   #: () -> void
   def __check_frozen = %x{ self.rbCheckFrozen() }
+
+  #: () -> bool
+  def __iterating? = %x{ Boolean(self.iter > 0) }
 
   #: () -> self
   def to_hash = self

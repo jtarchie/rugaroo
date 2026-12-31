@@ -674,3 +674,15 @@ func rbHashOfAny[K comparable](k K) uint64 {
 
 // rbIntHashSeed varies rbHashOf's Integer hashes per process, as the hash seed does strings'.
 var rbIntHashSeed = rbHashComparable(uint64(0))
+
+// _ShiftAny is an untyped receiver's shift: _ToAny's copy would lose the change.
+func (self *Hash[K, V]) _ShiftAny() any {
+	self.rbCheckFrozen()
+	i := rbHashFirst(self)
+	if i < 0 {
+		return nil
+	}
+	pair := Tuple2[any, any]{rbElem(self.ents[i].k), rbElem(self.ents[i].v)}
+	rbHashDropAt(self, i)
+	return pair
+}

@@ -247,6 +247,7 @@ type memoState struct {
 	dataFreezeMemo      int                           // dataFreeze: 0 unasked, 1 no, 2 yes
 	freezeNameMemo      int                           // namesFreeze: 0 unasked, 1 no, 2 yes
 	freezableMemo       *freezable                    // freezables' answer
+	wholePrelude        bool                          // compiling for prelude/go's stubs and TestPreludeWhole: every class carries what some program needs
 	moduleHosts         map[*Class][]*Class           // runsOn, per module
 	initCalled          int                           // callsInitialize: 0 unasked, 1 no, 2 yes
 	freshMemo           map[*Method]map[int]bool      // freshWrites, per initialize
@@ -1249,6 +1250,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.loadPrelude(ctx, "prelude.rb")
 	c.loadIntOverflow(ctx)
 	c.loadLibs(ctx, libs, opts.allLibs || c.env.AllLibs)
+	c.wholePrelude = opts.allLibs
 	c.loadSigs(sources)
 	tick("prelude")
 	c.evalSites = c.classEvalSites(opts.boot)
