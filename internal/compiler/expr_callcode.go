@@ -884,7 +884,7 @@ func (f *fctx) eachValue(m *Method, recv expr) expr {
 			case "each_entry", "reverse_each", "each_slice", "each_cons":
 				return recv
 			}
-			return expr{x: goCall("rbEnumResult", "", selX(x, "res"), selX(x, "recv")), typ: TAny{}}
+			return expr{x: goCall("rbEachValue", "", selX(x, "res"), selX(x, "recv")), typ: TAny{}}
 		case "Enumerator::Lazy":
 			return expr{x: goCall("rbLazyResult", "", selX(x, "src"), selX(x, "meth")), typ: TAny{}}
 		}

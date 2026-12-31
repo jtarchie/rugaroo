@@ -116,6 +116,19 @@ func rbEnumResult(res *any, recv any) any {
 	return recv
 }
 
+// rbReplaced marks an iteration whose value is made of its block's values, which an Enumerator kept apart from its call
+// does not collect (a blockless gsub's `each { }`).
+type rbReplaced struct{}
+
+// rbEachValue is what an Enumerator's `each { }` answers.
+func rbEachValue(res *any, recv any) any {
+	v := rbEnumResult(res, recv)
+	if _, ok := v.(rbReplaced); ok {
+		panic(NewNotImplementedError(Ref(String("rugaroo: the String a kept gsub Enumerator's each answers; give the block to gsub"))))
+	}
+	return v
+}
+
 func rbEnumInspect(recv any, meth string) String {
 	return "#<Enumerator: " + rbInspect(recv) + ":" + String(meth) + ">"
 }

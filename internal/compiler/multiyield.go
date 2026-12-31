@@ -51,7 +51,7 @@ func lowerMultiYield(root parser.Node) {
 		if !ok || r.Block != nil || defs[r.Name] {
 			continue
 		}
-		if n.Name == "each" && n.Arguments == nil && r.Receiver != nil && eachReceivers[r.Name] && !n.IsSAFE_NAVIGATION() && !r.IsSAFE_NAVIGATION() {
+		if n.Name == "each" && n.Arguments == nil && r.Receiver != nil && (eachReceivers[r.Name] || r.Name == "gsub" && len(callArgs(r)) == 1) && !n.IsSAFE_NAVIGATION() && !r.IsSAFE_NAVIGATION() {
 			n.Name, n.Receiver, n.Arguments, n.MessageLoc = r.Name, r.Receiver, r.Arguments, r.MessageLoc
 			continue
 		}

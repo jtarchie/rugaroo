@@ -262,4 +262,32 @@ module LastMatchTests
       assert_nil $~
     end
   end
+
+  # gsub(pat) without a block: an Enumerator of the matches, each the frame's $~ while it is looked at.
+  class GsubEnumeratorTest < Minitest::Test
+    def texts(str) = str.gsub(/a(.)/).map { $1 }
+
+    def indexed(str) = str.gsub(/[ac]/).with_index { |m, i| "#{m}#{i}" }
+
+    def test_each_match_is_the_last
+      "hello" =~ /l/
+      e = "hello world".gsub(/o/)
+      assert_equal "l", $~[0]
+      assert_equal %w[o o], e.to_a
+      assert_equal 7, $~.begin(0)
+      assert_equal([4, 7], e.map { $~.begin(0) })
+      assert_equal %w[b c], texts("abac")
+      assert_equal [], "abc".gsub(/z/).to_a
+      assert_nil $~
+    end
+
+    def test_value
+      assert_equal "a0bc1", indexed("abc")
+      assert_equal("aa0bcc1", "abc".gsub(/([ac])/).with_index { |m, i| "#{m}#{$1}#{i}" })
+      assert_equal "c", $1
+      assert_equal("a1c", "abc".gsub("b").with_index(1) { |_, i| i })
+      assert_equal("a!bc!", "abc".gsub(/[ac]/).each { |m| "#{m}!" })
+      assert_equal ["#<Enumerator: \"abc\":gsub(/b/)>", nil], ["abc".gsub(/b/).inspect, "abc".gsub(/b/).size]
+    end
+  end
 end

@@ -1067,6 +1067,9 @@ func (f *fctx) coreEachWanted(m *Method, t tail) bool {
 // A T? receiver is guarded first: `&.` skips the loop on nil, `.` raises.
 func (f *fctx) genIterCall(n *parser.CallNode, t tail) bool {
 	n = f.zipEachBlock(n, t)
+	if f.withIndexChain(n) != nil { // `s.gsub(re).with_index { }` is a String, not the loop its Enumerator's with_index is
+		return false
+	}
 	if cls := f.classRef(n.Receiver); cls != nil && cls.meta == nil {
 		return false
 	}

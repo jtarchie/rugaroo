@@ -667,6 +667,14 @@ class String
   #: (untyped) { (String) -> untyped } -> String
   def __gsub_block(pat) = %x{ String(rbReSub(rbPattern(pat), string(self), -1, rbReBlock(blk))) }
 
+  # Without a block: the matches as an Enumerator (decision 171).
+  #: (untyped) -> Enumerator[String]
+  def __gsub_1(pat) = %x{ return rbGsubEnum(nil, rbPattern(pat), pat, string(self)) }
+
+  # gsub(pat).with_index(offset) { |match, i| }: the block's value replaces the match, as gsub's own block's does.
+  #: (untyped, Integer) { (String, Integer) -> untyped } -> String
+  def __gsub_with_index(pat, offset) = %x{ String(rbReSub(rbPattern(pat), string(self), -1, rbReBlock(rbIndexed(offset, blk)))) }
+
   # A pattern with groups yields each match's groups instead: that is
   # __scan_groups, which the compiler picks for a literal with groups.
   #: (Regexp) -> Array[String]
