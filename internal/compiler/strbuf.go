@@ -545,6 +545,9 @@ func (f *fctx) strBufBang(n *parser.CallNode, recv expr, args []parser.Node) (ex
 		}
 		return f.stringIndexSet(n, args, cur(), write)
 	}
+	asks := f.bangAsks(n, args)
+	n = f.bangArgs(n)
+	args = callArgs(n)
 	plain := *n
 	plain.Name = strBangPlain(n.Name)
 	nv := f.strLate(&plain, expr{x: goExpr(r), typ: TStrBuf{}}, args)
@@ -553,6 +556,9 @@ func (f *fctx) strBufBang(n *parser.CallNode, recv expr, args []parser.Node) (ex
 	}
 	if kind == "self" {
 		return expr{x: methodCall(goExpr(r), "replace", xOf(nv)), typ: TStrBuf{}}, true
+	}
+	if asks != "" {
+		return expr{x: methodCall(goExpr(r), "bang"+asks, xOf(nv), f.coerce(n, f.genExpr(args[0], nil), TAny{})), typ: TOpt{Elem: TStrBuf{}}}, true
 	}
 	return expr{x: methodCall(goExpr(r), "bang", xOf(nv)), typ: TOpt{Elem: TStrBuf{}}}, true
 }

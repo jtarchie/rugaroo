@@ -1335,6 +1335,39 @@ continued"
       assert_equal [104, 195, 169, 104, 233], bytes
     end
 
+    # A match that is its own replacement: MRI answers the String, nil only when nothing matched.
+    def test_bangs_that_change_nothing
+      s = "abc".dup
+      assert_equal "abc", s.sub!(/b/, "b")
+      assert_equal "abc", s.sub!("b", "b")
+      assert_equal "abc", s.gsub!(/b/, { "b" => "b" })
+      assert_equal "abc", s.sub!(/$/, "")
+      assert_equal "abc", s.sub!(/B/i, "b")
+      assert_equal "abc", s.tr!("a-c", "a-c")
+      assert_equal "abc", s.tr_s!("a", "a")
+      assert_nil s.sub!(/x/, "x")
+      assert_nil s.gsub!("x", "")
+      assert_nil s.sub!(/\d+\z/, "")
+      assert_nil s.tr!("x", "x")
+      assert_nil s.tr!("x-z", "a-c")
+      assert_nil s.delete!("z")
+      assert_nil s.squeeze!
+      assert_nil s.downcase!
+      t = "abbbbab".dup
+      assert_equal "abbbbab", t.gsub!(/\Aa|bab\z/, "ab")
+    end
+
+    def test_bangs_on_a_shared_string_that_change_nothing
+      s = +"abc"
+      t = s
+      t << "d"
+      assert_equal "abcd", s.sub!(/b/, "b")
+      assert_equal "abcd", s.gsub!("b", "b")
+      assert_equal "abcd", s.tr!("b", "b")
+      assert_nil s.sub!(/x/, "x")
+      assert_nil s.tr!("x", "x")
+    end
+
     def test_upto
       out = [] #: Array[String]
       "a".upto("e") { |s| out << s }
