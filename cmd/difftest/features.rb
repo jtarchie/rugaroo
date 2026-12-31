@@ -152,5 +152,5 @@ end
 p "a/" + Path_ID.new, ["a", Path_ID.new].join("-")
 
 # case: a hash with a default block
-h = Hash.new { |hash, k| hash[k] = k.to_s }
+h = Hash.new { |hash, k| hash[k] = k.to_s } #: Hash[Integer, String]
 p h[1], h

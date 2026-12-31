@@ -80,7 +80,7 @@ func render(cases map[int]Case, plain bool) string {
 			bodies.WriteString(body + "\n")
 			continue
 		}
-		fmt.Fprintf(&bodies, "def case_%d\n  %s\nend\n", i, strings.ReplaceAll(body, "\n", "\n  "))
+		fmt.Fprintf(&bodies, "def case_%d\n  %s\n  nil\nend\n", i, strings.ReplaceAll(body, "\n", "\n  "))
 		fmt.Fprintf(&calls, "run(\"%d\") { case_%d }\n", i, i)
 	}
 	text := defs.String() + bodies.String()
@@ -186,10 +186,15 @@ func (r *runner) once(ctx context.Context, cases map[int]Case) (int, map[int]Res
 	k, errText := r.build(ctx, dir)
 	if k != same {
 		id := caseAt(src, errText)
-		if id < 0 {
+		if id < 0 && len(cases) > 1 {
 			return stop(cases, k, errText)
 		}
-		return id, map[int]Result{id: {Kind: k, Rug: errText}}, false
+		id = max(id, sortedKeys(cases)[0])
+		c := Result{Kind: k, Rug: errText}
+		if k.bug() && len(cases) == 1 { // what Ruby says of it, so that shrinking does not end at a program that is wrong in Ruby too
+			c.Ruby = r.exec(ctx, dir, r.ruby, "--disable-gems", "-W0", "main.rb").out[id]
+		}
+		return id, map[int]Result{id: c}, false
 	}
 	want := r.exec(ctx, dir, r.ruby, "--disable-gems", "-W0", "main.rb")
 	if want.last >= 0 {

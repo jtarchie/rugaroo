@@ -423,7 +423,7 @@ func sides(r Result) string {
 		}
 		return "  " + strings.ReplaceAll(clip(s, 14), "\n", "\n  ") + "\n"
 	}
-	if r.Ruby == "" && r.Kind != silent {
+	if r.Kind == refused || r.Ruby == "" && r.Kind != silent {
 		return "rugaroo:\n" + show(r.Rug)
 	}
 	return "Ruby:\n" + show(r.Ruby) + "rugaroo:\n" + show(r.Rug)

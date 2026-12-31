@@ -18,7 +18,7 @@ class Card
     @n = n
   end
 
-  def <=>(other) = n <=> other.n
+  def <=>(other) = other.is_a?(Card) ? n <=> other.n : nil
   def inspect = "Card(#{n})"
 end
 # needs: Bag

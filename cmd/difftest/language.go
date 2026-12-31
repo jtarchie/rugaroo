@@ -185,7 +185,7 @@ func (g gen) pattern() Case {
 				return "{ a: " + p1 + ", **nil }", "{ a: " + v1 + " }"
 			}
 		}
-		return pick(g, name(), v, "Integer", "String | Symbol", "Integer => "+name(), "(1..)", "nil", "_"), v
+		return pick(g, name(), v, "Integer", "String | Symbol", "Integer => "+name(), "1..5", "nil", "_"), v
 	}
 	var arms []stmt
 	var value string
@@ -205,7 +205,7 @@ func (g gen) pattern() Case {
 	if g.chance(70) {
 		arms = append(arms, line("else p :none"))
 	}
-	if g.chance(50) {
+	if g.chance(80) { // a pattern that can never match a type that is known is a compile error
 		value = "u(" + value + ")"
 	}
 	return treeCase("pattern", "", []stmt{line("x = " + value), {"case x", arms, "end"}})
@@ -285,7 +285,7 @@ func (g gen) params() Case {
 	if g.chance(30) {
 		add("**kw", "kw")
 		if g.chance(60) {
-			args = append(args, pick(g, "y: 1", "**{ y: 2 }", "\"s\" => 3"))
+			args = append(args, pick(g, "y: 1", "**{ y: 2 }"))
 		}
 	}
 	decl := "def params_ID(" + strings.Join(ps, ", ") + ")\n  p [" + strings.Join(shown, ", ") + "]\nend"

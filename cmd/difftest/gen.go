@@ -116,7 +116,7 @@ func (g gen) call(area string, methods []method) call {
 	if c.block.exit == "return" {
 		c.use = "last"
 	}
-	if c.state == "each" && (c.use == "last" || !slices.Contains([]string{"arr", "hash", "set"}, c.recv.kind)) {
+	if c.state == "each" && (c.use == "last" || c.view == "untyped" || c.view == "union" || !slices.Contains([]string{"arr", "hash", "set"}, c.recv.kind)) {
 		c.state = "fresh"
 	}
 	if c.view == "elems" && c.recv.kind != "arr" && c.recv.kind != "hash" && c.recv.kind != "set" {
