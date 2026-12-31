@@ -241,7 +241,8 @@ func (f *fctx) genExpr0(n parser.Node, expected Type) expr {
 	case *parser.LocalVariableOperatorWriteNode:
 		return f.genLocalOpWrite(n)
 	case *parser.InstanceVariableReadNode, *parser.InstanceVariableWriteNode, *parser.InstanceVariableOperatorWriteNode,
-		*parser.ClassVariableReadNode, *parser.ClassVariableWriteNode, *parser.ClassVariableOperatorWriteNode, *parser.ClassVariableOrWriteNode:
+		*parser.ClassVariableReadNode, *parser.ClassVariableWriteNode, *parser.ClassVariableOperatorWriteNode, *parser.ClassVariableOrWriteNode,
+		*parser.ClassVariableAndWriteNode:
 		return f.genIvarExpr(n)
 	case *parser.CallNode:
 		e := f.genCallValue(n, expected)

@@ -389,7 +389,7 @@ func (r *reach) walk(n parser.Node, skipDefs bool) {
 		r.consts[*n.Name] = true
 		r.nameConst(n, *n.Name)
 		return
-	case *parser.ClassVariableReadNode, *parser.ClassVariableWriteNode, *parser.ClassVariableOrWriteNode, *parser.ClassVariableOperatorWriteNode:
+	case *parser.ClassVariableReadNode, *parser.ClassVariableWriteNode, *parser.ClassVariableOrWriteNode, *parser.ClassVariableOperatorWriteNode, *parser.ClassVariableAndWriteNode:
 		name, _ := classVarUse(n)
 		r.consts[name] = true // a reached method's @@x keeps the body's assignment (decision 281)
 	case *parser.ConstantPathWriteNode: // its target declares

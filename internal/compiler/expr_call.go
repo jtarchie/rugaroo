@@ -329,10 +329,15 @@ func (f *fctx) genSafeNav(n *parser.CallNode) expr {
 		}
 		return expr{x: leaf("nil"), typ: TNil{}, lit: true}
 	}
+	return f.safeOn(n, recv, func(inner expr) expr { return f.genMethodCall(n, inner, n.Name, callArgs(n), n.Block) })
+}
+
+// safeOn is `recv&.` then what on answers for the rest of recv, nil when recv is nil.
+func (f *fctx) safeOn(n parser.Node, recv expr, on func(expr) expr) expr {
 	u, nilUnion := recv.typ.(TUnion)
 	nilUnion = nilUnion && slices.ContainsFunc(u.Members, isNil)
 	if !isOpt(recv.typ) && !isAny(recv.typ) && !nilUnion {
-		return f.genMethodCall(n, recv, n.Name, callArgs(n), n.Block)
+		return on(recv)
 	}
 	rt := f.newTmp()
 	inner := expr{x: goExpr(rt), typ: recv.typ} // an untyped nil is nil too
@@ -342,7 +347,7 @@ func (f *fctx) genSafeNav(n *parser.CallNode) expr {
 	if nilUnion { // `@url&.to_s` of a String | URL | nil: a union holds nil as Go's nil, and the call sees the rest
 		inner = expr{x: goExpr(rt), typ: unionOf(slices.DeleteFunc(slices.Clone(u.Members), isNil)...)}
 	}
-	call := func() expr { return f.genMethodCall(n, inner, n.Name, callArgs(n), n.Block) }
+	call := func() expr { return on(inner) }
 	probe, once := f.genOperandOnce(call)
 	if vt := stripOpt(probe.e.typ); isVoid(vt) || isNil(vt) { // also a union whose members' calls are void or nil (`error_pipe&.close`)
 		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(rt)}, Tok: token.DEFINE, Rhs: []ast.Expr{headInit(recv.x)}}, optNotNil(goExpr(rt), recv.typ))
