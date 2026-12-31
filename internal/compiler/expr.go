@@ -213,6 +213,7 @@ func (f *fctx) genExpr(n parser.Node, expected Type) expr {
 	case *parser.YieldNode, *parser.SuperNode, *parser.ForwardingSuperNode: // the block or the parent may reassign ivars
 		f.unnarrowIvars()
 	}
+	e = f.binMark(n, e)
 	f.c.noteMarshal(e.typ)
 	f.c.noteAnyViewed(e.typ)
 	if tc, ok := e.typ.(TClass); ok && tc.C.Name == "Range" && mentionsVar(tc.Args[0]) && !f.f.isPrelude() {

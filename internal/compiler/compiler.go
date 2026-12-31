@@ -94,6 +94,8 @@ type Compiler struct {
 	bodyGroup             *classStmt                        // collecting a class body with locals: its statements, as one unit (decision 170)
 	mainFile              *File                             // the first user file: $0, and the generated header
 	userFiles             []*File                           // in load order
+	binNote               binNote                           // what this compile's calls say of binary Strings (#150)
+	binNodes              map[strKey]bool                   // options.binMarked: the expressions to read as bytes
 	strMut                *strMutable                       // the mutable Strings this compile's alias analysis chose, or nil (decision 543)
 	strCheck              *strCheckState                    // RUGAROO_STRBUF_CHECK: what the emitting pass did with them
 	strLitBufs            map[strKey]string                 // a frozen literal built as a *StrBuf: its package variable
@@ -552,6 +554,7 @@ type passState struct {
 type options struct {
 	passState
 	final         *passState    // out: the state the pass that made the program ran from; nil when the inference cache cannot store it
+	dynEvery      bool          // out: that pass emitted every dispatcher
 	files         *fileCache    // parsed source files, for the compile's next rounds and passes (decision 479)
 	nilDeferred   bool          // out: the last compile kept a typing decision 440's run-time checks allowed
 	purego        bool          // Fiddle's default backend whatever RUGAROO_CGO says: PreludeWhole type-checks without cgo (decision 426)
@@ -588,6 +591,8 @@ type options struct {
 	refineIn      map[string]*refineRecord // refineIvars' records from the cache, by refineKind (decision 433)
 	refineOut     map[string]*refineRecord // out: this compile's, for the cache
 	whyReport     string                   // RUGAROO_UNTYPED_REPORT: the last compile's report (emitUntypedReport)
+	binNodes      map[strKey]bool          // out: the expressions a pass read as text that are only ever binary Strings (decision 352)
+	binMarked     map[strKey]bool          // binNodes, for the pass that reads them as bytes
 	strSeeds      []strKey                 // receivers whose append an earlier compile refused: the alias analysis starts from them (decision 543)
 	strSeen       *[]strKey                // non-nil: the compile notes every receiver whose append it refuses, in any pass
 	strCollecting bool                     // a refused append on a receiver not in strSeeds is noted and the compile goes on to find the others
@@ -664,7 +669,7 @@ func (o *options) strPlain() bool {
 
 // noteFinal keeps the state of a pass that made a program, for the inference cache.
 func (o *options) noteFinal(dynEvery bool) {
-	o.final = nil
+	o.final, o.dynEvery = nil, dynEvery
 	if o.strPlain() { // ponytail: a mutable-String compile keeps no inference; the output cache still answers it
 		st := o.passState
 		st.DynEvery = dynEvery
@@ -1266,6 +1271,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.noPrune = opts.noPrune
 	c.methodRequiresRuntime = opts.mainLast
 	c.env = compileEnv(opts)
+	c.binNodes = opts.binMarked
 	c.strLoose, c.strLooseOn = opts.strLoose, len(opts.strLoose) > 0
 	c.genCount, c.genLimit = opts.genCount, opts.genLimit
 	c.noNilDefer, c.nilDeferUsed, opts.nilDeferred = opts.NoNilDefer, &opts.nilDeferred, false
@@ -1410,6 +1416,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	formatted, ferr := formatGo(c.gout, lazy, c.emitNext, c.labels, c.noPrune, c.env, c.ffiStubPreamble()+c.cPreamble, roots, c.anyTested)
 	formatted = api.append(formatted)
 	tick("format")
+	opts.binNodes = c.binFlow()
 	opts.warnings = c.shownWarnings() // the tail's bodies warn too
 	if c.env.UntypedReport != "" {
 		opts.whyReport = c.untypedReport()

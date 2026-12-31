@@ -551,8 +551,10 @@ func kernelModuleFunction(m *Method, recv Type) bool {
 
 // callMethod is callMethod0 with binary Strings (decision 352): a `@binary` method's String result is binary.
 func (f *fctx) callMethod(n parser.Node, e *entry, recv expr, args []parser.Node, block parser.Node) expr {
+	f.binNoted = strKey{}
 	out := f.callMethod0(n, e, recv, args, block)
 	f.noteForceEncoding(e.M, recv, args)
+	f.noteBinFact(n, e.M, args, recv, out)
 	if b := e.M.binary; (b == 1 || b == 2 && recv.bin) && binCarrier(out.typ) && !readAll(e.M, args) {
 		out.bin = true
 		if b == 2 {
@@ -575,8 +577,14 @@ func (f *fctx) noteForceEncoding(m *Method, recv expr, args []parser.Node) {
 	if m.Name != "force_encoding" || !recv.bin || f.pass >= 2 || len(args) == 1 && binaryEncodingArg(f.f, args[0]) {
 		return
 	}
-	for _, d := range recv.binDeps {
-		d.text = true
+	todo := slices.Clone(recv.binDeps) // and what those were read from: `y = x; y.force_encoding("UTF-8")` retags x's String too
+	for len(todo) > 0 {
+		d := todo[len(todo)-1]
+		todo = todo[:len(todo)-1]
+		if !d.text {
+			d.text = true
+			todo = append(todo, d.binDeps...)
+		}
 	}
 }
 

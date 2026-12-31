@@ -1,0 +1,5 @@
+A parameter that is binary for one caller and text for another reads as text, with a warning (#150, decision 352).
+-- mixed_parameter.rb --
+# warning: `s` holds a binary String at times and text at others: `length` reads it as text
+def len(s) = s.length
+puts len("é".b), len("é")
