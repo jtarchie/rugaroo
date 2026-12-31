@@ -296,6 +296,25 @@ func (c *Compiler) readsHeld(body string) string {
 	return body
 }
 
+// unaskedConvs takes out of the prelude's Go the asking for to_str and to_ary that no object of the program can answer, so
+// a program without them pays nothing for it (decision 420).
+func (c *Compiler) unaskedConvs() *strings.Replacer {
+	if c.programDefines("method_missing") {
+		return strings.NewReplacer()
+	}
+	out := []string{`got = rbMissingConv(v, "to_str")`, "got = nil", `got = rbMissingConv(v, "to_ary")`, "got = nil"}
+	if !c.programDefines("to_str") && !c.programDefines("to_path") {
+		out = append(out, " := rbImplicitConv[String](v)", " := rbNoStr()")
+	}
+	if !c.programDefines("to_str") {
+		out = append(out, " := rbCheckStr(v)", " := rbNoStr()")
+	}
+	if !c.programDefines("to_ary") {
+		out = append(out, " := rbCheckAry(v)", " := rbNoAry()", " := rbCheckAry(x)", " := rbNoAry()")
+	}
+	return strings.NewReplacer(out...)
+}
+
 // markHeldGo records the core classes whose Go value a subclass in the program embeds, and has the prelude's helpers read those too.
 func (c *Compiler) markHeldGo() {
 	c.heldGo = map[string]bool{}
@@ -304,8 +323,10 @@ func (c *Compiler) markHeldGo() {
 			c.heldGo[c.goType(TClass{C: cls})] = true
 		}
 	}
+	unasked := c.unaskedConvs()
 	for i := range c.verbatim {
 		c.verbatim[i].code = c.readsHeld(c.verbatim[i].code)
+		c.verbatim[i].code = unasked.Replace(c.verbatim[i].code)
 		if c.loaded[preludeLibs["__hash_identity"]] {
 			c.verbatim[i].code = strings.Replace(c.verbatim[i].code, "\tif idx.plain || idx.str {\n", "\tif idx.ident { return rbIdentKey(k), 0, false }; if idx.plain || idx.str {\n", 1) // rbKeyIndex#find (decision 444)
 		}

@@ -552,6 +552,9 @@ class File < Object
     for i, p := range flat.s {
       str, ok := rbUnbox(p).(String)
       if !ok {
+        str, ok = rbPathText(p)
+      }
+      if !ok {
         panic(NewTypeError(Ref(String("no implicit conversion of " + rbClassName(p) + " into String"))))
       }
       s := string(str)

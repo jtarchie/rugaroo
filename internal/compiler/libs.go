@@ -25,6 +25,8 @@ var preludeLibs = map[string]string{
 	"__weakkeymap":             "prelude/weakkeymap.rb",         // no require: the program names ObjectSpace::WeakKeyMap (decision 578)
 	"__reflection":             "prelude/reflection.rb",         // no require: a private_methods/protected_methods call (requireScan.visit, decision 416)
 	"__hash_identity":          "prelude/hash_identity.rb",      // no require: a compare_by_identity call (requireScan.visit, decision 444)
+	"__implicit_conv":          "prelude/implicit_conv.rb",      // no require: a def of to_ary (requireScan.visit, decision 420)
+	"__stringio_conv":          "prelude/stringio_conv.rb",      // __implicit_conv and stringio together (loadLibs)
 	"__bignum":                 "prelude/bignum.rb",             // no require: --int-overflow=promote (decision 372) // no require of its own: named by Errno::ESRCH/EPERM (requireScan.visit)
 	"stringio":                 "prelude/stringio.rb",
 	"fileutils":                "prelude/fileutils.rb",
@@ -332,6 +334,10 @@ func namedCoreLib(n parser.Node) string {
 		if n.Unescaped.Value == "compare_by_identity" {
 			return "__hash_identity"
 		}
+	case *parser.DefNode:
+		if n.Name == "to_ary" {
+			return "__implicit_conv" // decision 420
+		}
 	}
 	return ""
 }
@@ -479,6 +485,9 @@ func (c *Compiler) loadLibs(ctx context.Context, libs []string, all bool) {
 		} else if file := vendoredLibs[strings.TrimSuffix(lib, ".rb")]; file != "" {
 			c.loadVendored(ctx, file)
 		}
+	}
+	if c.loaded[preludeLibs["__implicit_conv"]] && c.loaded[preludeLibs["stringio"]] {
+		c.loadPrelude(ctx, preludeLibs["__stringio_conv"])
 	}
 }
 

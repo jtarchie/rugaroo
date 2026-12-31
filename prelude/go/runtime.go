@@ -1544,6 +1544,14 @@ func rbFrozenConvert() {
 	}
 }
 
+// rbNilCmp is nil <=> b: only nil compares with nil.
+func rbNilCmp(b any) any {
+	if rbUnbox(b) == nil {
+		return Integer(0)
+	}
+	return nil
+}
+
 // rbHeldAs is a as core type T: a itself, or the T a subclass of it embeds (rbMBox's generated cases).
 func rbHeldAs[T any](a any) (T, bool) {
 	if v, ok := a.(T); ok {
