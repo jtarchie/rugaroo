@@ -84,11 +84,14 @@ func rbEnumOf[E comparable](seq func(func(E) bool), recv any, meth string, size 
 	return e
 }
 
-// rbEnumNew is Enumerator.new: the block runs on each iteration, feeding a Yielder; a consumer that stops early unwinds it (rbSeq's rbStop). The block is void, so any statement may end it (decision 140), and StopIteration#result is nil.
-func rbEnumNew[E comparable](size *Integer, blk func(*Enumerator_Yielder[E])) *Enumerator[E] {
+// rbEnumNew is Enumerator.new: the block runs on each iteration, feeding a Yielder; a consumer that stops early unwinds it (rbSeq's rbStop). Its value is the iteration's: what each { } and StopIteration#result answer (decision 140).
+func rbEnumNew[E comparable](size *Integer, blk func(*Enumerator_Yielder[E]) any) *Enumerator[E] {
 	e := &Enumerator[E]{meth: "each"}
 	e.recv = rbEnumGenerator{}
-	e.seq = rbSeq(func(f func(E)) { blk(&Enumerator_Yielder[E]{fn: f}) })
+	e.seq = rbSeq(func(f func(E)) {
+		r := blk(&Enumerator_Yielder[E]{fn: f})
+		e.res = &r
+	})
 	if size != nil {
 		n := *size
 		e.size = func() *Integer { return &n }
@@ -308,6 +311,42 @@ func rbSlicesView[E comparable](seq func(func(E) bool), n int) func(func(*Array[
 		}
 		if len(cur.s) > 0 {
 			yield(cur)
+		}
+	}
+}
+
+// rbWithObject pairs each element with memo.
+func rbWithObject[E, A comparable](seq func(func(E) bool), memo A) func(func(Tuple2[E, A]) bool) {
+	return func(yield func(Tuple2[E, A]) bool) {
+		for x := range seq {
+			if !yield(Tuple2[E, A]{x, memo}) {
+				return
+			}
+		}
+	}
+}
+
+// rbReverseSeq is seq from its last element, read whole when it runs.
+func rbReverseSeq[E comparable](seq func(func(E) bool)) func(func(E) bool) {
+	return func(yield func(E) bool) {
+		for _, x := range slices.Backward(slices.Collect(iter.Seq[E](seq))) {
+			if !yield(x) {
+				return
+			}
+		}
+	}
+}
+
+// rbCycleSeq is seq's elements over and over, n times or without end.
+func rbCycleSeq[E comparable](seq func(func(E) bool), n *Integer) func(func(E) bool) {
+	return func(yield func(E) bool) {
+		all := slices.Collect(iter.Seq[E](seq))
+		for i := Integer(0); len(all) > 0 && (n == nil || i < *n); i++ {
+			for _, x := range all {
+				if !yield(x) {
+					return
+				}
+			}
 		}
 	}
 }

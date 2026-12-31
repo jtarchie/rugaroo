@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,32 +15,32 @@ import (
 // yielderClass is Enumerator::Yielder, whose element type Enumerator.new infers from what its block feeds (decision 140).
 const yielderClass = "Enumerator::Yielder"
 
-// inferYielder binds X of a block taking a Yielder[X] (`Enumerator.new { |y| y << 1 }`) from the annotation, else from what a probe of the block feeds y.
-func (f *fctx) inferYielder(n parser.Node, m *Method, env map[string]Type, block parser.Node) {
+// inferYielder binds X of a block taking a Yielder[X] (`Enumerator.new { |y| y << 1 }`) from the annotation, else from what a probe of the block feeds y; false for any other block.
+func (f *fctx) inferYielder(n parser.Node, m *Method, env map[string]Type, block parser.Node) bool {
 	if m.Block == nil || len(m.Block.Params) != 1 {
-		return
+		return false
 	}
 	yt, ok := m.Block.Params[0].(TClass)
 	if !ok || yt.C.RubyName != yielderClass || len(yt.Args) != 1 {
-		return
+		return false
 	}
 	v, ok := yt.Args[0].(TVar)
 	if !ok {
-		return
+		return false
 	}
 	if _, bound := env[v.Name]; bound {
-		return
+		return true
 	}
 	if n == f.retHintNode && f.retHint != nil && unify(m.Ret, f.retHint, env) {
 		if _, bound := env[v.Name]; bound {
-			return
+			return true
 		}
 	}
 	// pass 2's locals hold pass 1's bound Yielder[X] (`z = [y, 1][0]`, `(nil; y)`), which the probe no longer takes for
 	// its Yielder[untyped]: it would see only the feeds through y itself, so pass 1's join stands (#198)
 	if t, ok := f.yielderElems[n]; ok && f.pass == 2 {
 		env[v.Name] = t
-		return
+		return true
 	}
 	var fed []Type
 	saved := f.yielderFed
@@ -53,6 +54,21 @@ func (f *fctx) inferYielder(n parser.Node, m *Method, env map[string]Type, block
 	env[v.Name] = f.joinAll(n, fed)
 	if f.pass < 2 && f.yielderElems != nil {
 		f.yielderElems[n] = env[v.Name]
+	}
+	return true
+}
+
+// valuedYielder ends an Enumerator.new block with a nil when its last statement has no value to give (a user's void
+// `each { |x| y << x }`): any statement may end it (decision 140), and the iteration then answers nil.
+func (f *fctx) valuedYielder(n parser.Node, m *Method, env map[string]Type, block parser.Node) {
+	b, ok := block.(*parser.BlockNode)
+	if !ok || b.Body == nil || f.probeErr(func() { f.genClosure(n, block, m.Block, maps.Clone(env)) }) == nil {
+		return
+	}
+	if body, ok := b.Body.(*parser.StatementsNode); ok {
+		if _, done := body.Body[len(body.Body)-1].(*parser.NilNode); !done {
+			body.Body = append(body.Body, &parser.NilNode{Location: b.Location})
+		}
 	}
 }
 
@@ -114,9 +130,16 @@ func (f *fctx) iterEnum(n parser.Node, e *entry, recv expr, codes []ast.Expr, en
 	if len(codes) > 0 {
 		meth = &ast.BinaryExpr{X: &ast.BinaryExpr{X: &ast.BinaryExpr{X: meth, Op: token.ADD, Y: strLit("(")}, Op: token.ADD, Y: opChain(inspected, token.ADD)}, Op: token.ADD, Y: strLit(")")}
 	}
-	fn := lineLit("("+strings.Join(ps, ", ")+") "+f.c.goType(et), retX(goCall("rbEnumOf", "", seq, callOf(id("any"), id("r_")), meth, id("nil"), id("nil"))))
+	size := ast.Expr(id("nil"))
+	if countSized[m.Name] {
+		size = goCall("rbCountSize", "", callOf(id("any"), id("r_")))
+	}
+	fn := lineLit("("+strings.Join(ps, ", ")+") "+f.c.goType(et), retX(goCall("rbEnumOf", "", seq, callOf(id("any"), id("r_")), meth, size, id("nil"))))
 	return expr{x: callOf(fn, append([]ast.Expr{f.materialize(recv)}, codes...)...), typ: et}, true
 }
+
+// countSized are the core iterators whose Enumerator's size is their receiver's, where that has one (rbCountSize).
+var countSized = map[string]bool{"each": true, "each_with_index": true, "reverse_each": true, "each_pair": true, "each_key": true, "each_value": true}
 
 // iterEnumType is the Enumerator a blockless call of the prelude iterator m answers (iterEnum): of what its block
 // takes, a pair for two. Code generation and the type graph both ask it (decision 579).

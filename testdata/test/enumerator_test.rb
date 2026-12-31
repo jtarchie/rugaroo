@@ -1305,4 +1305,41 @@ module EnumeratorTests
       assert_equal [[3, 1, [], 0], [0, nil, [1, 2, 3], nil]], [1, nil].map { |v| %i[count find drop_while find_index].map { |m| ask(x, m) { v } } }
     end
   end
+
+  class ValueTest < Minitest::Test
+    #: () { (Integer) -> void } -> void
+    def feed
+      yield 1
+    end
+
+    def test_new_answers_its_block
+      e = Enumerator.new { |y| y << 1; :done } # rubocop:disable Style/Semicolon
+      got = e.each { |x| x }
+      assert_equal :done, got
+      assert_equal 1, e.next
+      err = assert_raises(StopIteration) { e.next }
+      assert_equal :done, err.result
+      assert_equal([1], Enumerator.new { |y| feed { |x| y << x } }.to_a) # its last statement has no value here
+    end
+
+    def test_blockless_forms
+      r = [1, 2, 3].reverse_each
+      assert_instance_of Enumerator, r
+      assert_equal "#<Enumerator: [1, 2, 3]:reverse_each>", r.inspect
+      assert_equal [[3, 2, 1], 3, 3], [r.to_a, r.size, r.next]
+      assert_equal "#<Enumerator: 1..3:reverse_each>", (1..3).reverse_each.inspect
+      assert_equal ["#<Enumerator: [1]:cycle(2)>", "#<Enumerator: [1]:cycle>"], [[1].cycle(2).inspect, [1].cycle.inspect]
+      assert_equal [1, 2, 1, 2], [1, 2].cycle(2).to_a
+      assert_equal [1, 2, 1], [1, 2].cycle.first(3)
+      assert_match(/\A#<Enumerator:0x[0-9a-f]+>\z/, [1].each.to_s)
+      assert_match(/\A#<Enumerator::Lazy:0x[0-9a-f]+>\z/, "#{[1].lazy}")
+    end
+
+    def test_sizes
+      assert_equal [2, 1], [[1, 2].each_with_index.size, [1].reverse_each.size]
+      h = { a: 1 }
+      assert_equal [1, 1, 1], [h.each.size, h.each_key.size, h.each_value.size]
+      assert_equal [3, 2, 1], [(1..3).each.size, "\u00e9".each_byte.size, "\u00e9".each_codepoint.size]
+    end
+  end
 end

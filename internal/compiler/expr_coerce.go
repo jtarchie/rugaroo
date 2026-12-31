@@ -423,6 +423,8 @@ func (f *fctx) truthinessX(e expr) (ast.Expr, bool) {
 		return goCall("Boolean", "", goCall("rbTruthy", "", nodeOf(e))), true // Ruby conditions test truthiness
 	case isOpt(e.typ):
 		return goCall("Boolean", "", optTruthy(e.x, e.typ)), true // a predicate block's `seen.add?(x)`
+	case isTuple(e.typ): // `xs.each_with_index.select { |pair| pair }`: an Array is truthy
+		return goCall("Boolean", "", goCall("rbTruthy", "", f.coerceToAny(e))), true
 	case f.lenient() && !isClass(e.typ, "Boolean") && !isVoid(e.typ):
 		// gem code: a predicate block's value is its truthiness (Homebrew's `select { |var| ENV.fetch(var) }`)
 		return goCall("Boolean", "", goCall("rbTruthy", "", f.coerceToAny(e))), true

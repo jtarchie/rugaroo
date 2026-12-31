@@ -1362,7 +1362,9 @@ func lastSplat(args []parser.Node) (*parser.SplatNode, bool) {
 func (f *fctx) blockArg(n parser.Node, m *Method, env map[string]Type, block parser.Node) ast.Expr {
 	switch {
 	case block != nil:
-		f.inferYielder(n, m, env, block)
+		if f.inferYielder(n, m, env, block) {
+			f.valuedYielder(n, m, env, block)
+		}
 		if f.lenient() { // a gem's `@h ||= Hash.new { |h, k| ... }` into an untyped ivar: nothing binds K, V
 			bindUntyped(m, env, m.Block.Params...) // only what the block is passed: its result (map's U) is inferred from the body
 		}
