@@ -650,6 +650,15 @@ type rbIOEnc struct {
 	restart     func() *bufio.Reader                  // a fresh transcoder over raw, after a seek
 }
 
+// utf reports that what is read is UTF-8, so characters may be several bytes.
+func (e *rbIOEnc) utf() bool {
+	enc := e.ext
+	if e.intern != "" {
+		enc = e.intern
+	}
+	return enc == "" || strings.HasPrefix(enc, "UTF-8") || strings.HasPrefix(enc, "UTF8-")
+}
+
 // rbFileEncHook stays nil until the compiler sees a File.open, File.new or CSV.open whose mode may name encodings (rbFileEncModes), so other programs carry no transcoder (decision 136). Atomic: every such call site sets it, and threads open files.
 var rbFileEncHook atomic.Pointer[func(access, spec string, bin bool) func(*File)]
 
@@ -729,11 +738,9 @@ func rbSkipBOM(r *bufio.Reader, ext string) string {
 	return ext
 }
 
-// readerFor wraps the file's own reader, never an earlier transcoder, so a second set_encoding does not convert twice; what that transcoder read ahead (through r) goes back in front, as MRI keeps it.
+// readerFor wraps the file's own reader (r, or what is under r's transcoder), so a second set_encoding does not convert twice; what that transcoder read ahead (through r) goes back in front, as MRI keeps it.
 func (e *rbIOEnc) readerFor(r *bufio.Reader) *bufio.Reader {
-	if e.raw == nil {
-		e.raw = r
-	}
+	e.raw = r // no transcoder: the file's own reader, or what ungetc made of it
 	if e.unread != nil {
 		e.raw = e.unread(r)
 	}

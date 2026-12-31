@@ -144,7 +144,7 @@ func bareRaiseOutside(n parser.Node, inRescue bool) bool {
 func (c *Compiler) gemBareRaise() bool {
 	if c.bareRaise == 0 {
 		c.bareRaise = 1
-		for _, f := range c.userFiles {
+		for _, f := range c.programCode() {
 			if c.gemFile(f) && anyNode(f.Root, func(n parser.Node) bool {
 				call, ok := n.(*parser.CallNode)
 				return ok && call.Name == "raise" && call.Receiver == nil && call.Arguments == nil

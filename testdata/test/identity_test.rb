@@ -110,6 +110,24 @@ module IdentityTests
       assert([s.dup, s | [b], s & [a], s - [b]].all?(&:compare_by_identity?))
     end
 
+    def test_a_frozen_one_already_by_identity_may_ask
+      h = { a: 1 }.compare_by_identity.freeze
+      s = Set[:a].compare_by_identity.freeze
+      assert_same h, h.compare_by_identity
+      assert_same s, s.compare_by_identity
+    end
+
+    def test_groups_keep_it_and_except_drops_the_default
+      s = Set[:a, :b].compare_by_identity
+      assert_equal [true, true], s.classify { |x| x == :a }.values.map(&:compare_by_identity?)
+      assert_equal [true, true], s.divide { |x| x == :a }.map(&:compare_by_identity?)
+      h = Hash.new(1) #: Hash[Symbol, Integer]
+      h.compare_by_identity
+      h[:a] = 2
+      assert_nil h.except(:a).default
+      assert_predicate h.except(:a), :compare_by_identity?
+    end
+
     def test_the_smaller_side_orders_an_intersection
       assert_equal [4, 3], (Set[1, 2, 3, 4] & Set[4, 3, 9]).to_a
       assert_equal [4, 3], (Set[4, 3, 9] & Set[1, 2, 3, 4]).to_a

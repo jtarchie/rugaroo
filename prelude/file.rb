@@ -994,7 +994,7 @@ class File < Object
   def getc = %x{
     self.rbFrozenGuard()
     self.rbReadable()
-    return rbGetc(self.r)
+    return rbGetc(self.r, self.enc.utf())
   }
 
   #: () -> Integer?
@@ -1008,7 +1008,7 @@ class File < Object
   def readchar = %x{
     self.rbFrozenGuard()
     self.rbReadable()
-    return *rbEOF(rbGetc(self.r))
+    return *rbEOF(rbGetc(self.r, self.enc.utf()))
   }
 
   #: () -> Integer
@@ -1025,9 +1025,12 @@ class File < Object
     rbUngetc(&self.r, string(s))
   }
 
-  # An Integer is a codepoint of the read encoding (UTF-8), as MRI's rb_enc_uint_chr.
+  # An Integer is a codepoint of the read encoding, as MRI's rb_enc_uint_chr: UTF-8, or else a byte.
   #: (Integer) -> nil
-  def __ungetc_integer(c) = ungetc(c.chr(Encoding::UTF_8))
+  def __ungetc_integer(c) = ungetc(__utf8? ? c.chr(Encoding::UTF_8) : c.chr)
+
+  #: () -> bool
+  def __utf8? = %x{ Boolean(self.enc.utf()) }
 
   #: () { (String) -> void } -> void
   def each_char

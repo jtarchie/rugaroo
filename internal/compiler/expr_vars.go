@@ -793,7 +793,7 @@ func (f *fctx) annotatedIvarValue(n parser.Node, val expr, ann Type) (expr, Type
 		}
 		val = expr{x: goCall("rbMust", "", xOf(val), strLit(ann.String())), typ: ann} // nil raises, as sorbet-runtime's T.let does (decision 172)
 	}
-	if isAny(ann) && !isAny(val.typ) && !isNil(val.typ) && !isVoid(val.typ) { // `@s = "x" #: untyped`: a String in the any, not Go's string
+	if (isAny(ann) || isUnion(ann)) && !isAny(val.typ) && !isUnion(val.typ) && !isNil(val.typ) && !isVoid(val.typ) { // `@s = "x" #: untyped`: a String in the any, not Go's string
 		val = withNode(f.coerceX(n, val, ann), ann)
 	}
 	if o, ok := ann.(TOpt); ok && !isOpt(val.typ) && !isNil(val.typ) && !isAny(val.typ) {
@@ -841,11 +841,11 @@ func (c *Compiler) writerReachable(name string) bool {
 	attr := regexp.QuoteMeta(strings.TrimSuffix(name, "="))
 	assign := regexp.MustCompile(`\.\s*` + attr + `\s*(?:\|\||&&|\*\*|<<|>>|[-+*/%|&^])?=(?:[^=~>]|$)`)
 	r := c.symbolLiterals()[name]
-	for _, f := range c.files {
+	for _, f := range c.allCode() {
 		if r {
 			break
 		}
-		r = !f.isPrelude() && (assign.Match(f.Src) || sendCall.Match(f.Src))
+		r = assign.Match(f.Src) || sendCall.Match(f.Src)
 	}
 	c.writerReach[name] = r
 	return r

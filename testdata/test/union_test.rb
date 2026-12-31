@@ -5,6 +5,59 @@ require "minitest/autorun"
 # Union types (decision 150): `A | B` values, calls on them as per-member
 # type switches, narrowing by is_a?/case/nil checks, and the untyped boundary.
 
+# what `||=` and `&&=` read and write: attributes and elements that may hold nil or false
+class UnionSlots
+  attr_accessor :v #: Integer | String | nil
+  attr_accessor :b #: Integer | bool
+  attr_accessor :h #: Hash[Symbol, Integer | String]
+  attr_reader :log #: Array[Symbol]
+
+  # @rbs v: Integer | String | nil
+  # @rbs b: Integer | bool
+  def initialize(v, b)
+    @v = v
+    @b = b
+    @h = {}
+    @log = []
+  end
+
+  def none
+    @log << :read
+    nil
+  end
+
+  #: (Integer) -> void
+  def none=(_n)
+    @log << :write
+  end
+
+  #: (Integer) -> nil
+  def [](_k) = nil
+
+  #: (Integer, Integer) -> void
+  def []=(_k, _v)
+    @log << :set
+  end
+
+  def self_or = self.v ||= "s"
+  def self_and = self.b &&= 4
+end
+
+class UnionLitCell
+  attr_reader :v, :n, :u
+
+  def initialize
+    @v = false #: Integer | bool
+    @n = 4 #: Integer | bool
+    @u = nil
+    @u = true #: bool | String
+  end
+end
+
+class UnionPlainBox
+  attr_accessor :v
+end
+
 #: (Integer | String) -> String
 def union_show(x) = "#{x}!"
 
@@ -857,6 +910,81 @@ module UnionTests
       assert_equal ["nil", "derived"], [h.leaf, h.obj]
       h.leaf = leaf_or_nil(5)
       assert_equal "leaf 5", h.leaf
+    end
+
+    def test_or_assign_writes_an_attribute_that_may_be_falsy
+      s = UnionSlots.new(nil, false)
+      assert_equal 4, (s.v ||= 4)
+      assert_equal 4, s.v
+      s.v ||= "no"
+      assert_equal 4, s.v
+      s.b ||= 5
+      assert_equal 5, s.b
+      assert_equal "s", UnionSlots.new(nil, true).self_or
+      assert_equal 7, UnionSlots.new(7, true).self_or
+      kept = nil #: Integer | String | nil
+      t = UnionSlots.new(nil, false)
+      t.v ||= kept
+      assert_nil t.v
+    end
+
+    def test_and_assign_writes_only_a_truthy_attribute
+      s = UnionSlots.new(nil, false)
+      s.v &&= 1
+      assert_nil s.v
+      assert_equal false, s.self_and
+      s = UnionSlots.new("a", true)
+      s.v &&= 1
+      assert_equal 1, s.v
+      assert_equal 4, s.self_and
+      assert_equal 4, s.b
+    end
+
+    def test_or_assign_writes_a_union_element
+      h = {} #: Hash[Symbol, Integer | String]
+      assert_equal 3, (h[:a] ||= 3)
+      h[:a] ||= "no"
+      h[:b] &&= 4
+      assert_equal({ a: 3 }, h)
+      h[:a] &&= "yes"
+      assert_equal({ a: "yes" }, h)
+      m = { a: nil, b: false, c: 1, d: "s" }
+      m[:a] ||= 10
+      m[:b] ||= "eleven"
+      m[:c] ||= 12
+      m[:z] ||= 13
+      assert_equal({ a: 10, b: "eleven", c: 1, d: "s", z: 13 }, m)
+      xs = [1, "x"] #: Array[Integer | String]
+      xs[3] ||= 4
+      xs[0] ||= 9
+      assert_equal [1, "x", nil, 4], xs
+      s = UnionSlots.new(1, true)
+      s.h[:k] ||= "v"
+      s.h[:k] ||= 2
+      assert_equal({ k: "v" }, s.h)
+    end
+
+    def test_or_assign_on_a_reader_that_answers_only_nil
+      s = UnionSlots.new(1, true)
+      assert_equal 4, (s.none ||= 4)
+      s.none &&= 5
+      assert_equal 6, (s[1] ||= 6)
+      s[1] &&= 7
+      assert_equal %i[read write read set], s.log
+    end
+
+    def test_or_assign_types_an_inferred_writer
+      b = UnionPlainBox.new
+      b.v &&= 3
+      assert_nil b.v
+      b.v ||= 3
+      assert_equal 3, b.v
+    end
+
+    def test_literal_in_an_annotated_union_ivar
+      c = UnionLitCell.new
+      assert_equal [false, 4, true], [c.v, c.n, c.u]
+      assert_equal "false 4", "#{c.v.inspect} #{c.n.inspect}"
     end
   end
 end

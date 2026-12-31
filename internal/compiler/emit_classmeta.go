@@ -466,11 +466,7 @@ const frozenField = "frozen_"
 func (c *Compiler) namesFreeze() bool {
 	if c.freezeNameMemo == 0 {
 		c.freezeNameMemo = 1
-		files := slices.Clone(c.userFiles)
-		for _, e := range c.gemEvalFiles {
-			files = append(files, e.file)
-		}
-		for _, uf := range files {
+		for _, uf := range c.allCode() {
 			if bytes.Contains(uf.Src, []byte("freeze")) || bytes.Contains(uf.Src, []byte("make_shareable")) { // a quick no: freezables looks at the calls
 				c.freezeNameMemo = 2
 				break

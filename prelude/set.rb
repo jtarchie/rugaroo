@@ -98,6 +98,9 @@ class Set < Object
 
   #: () -> self
   def compare_by_identity = %x{
+    if self.h.idx.ident {
+      return self
+    }
     self.rbFrozenGuard()
     Set___Settled(self, "compare_by_identity during iteration")
     Hash_CompareByIdentity(self.h)

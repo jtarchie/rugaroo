@@ -330,6 +330,9 @@ func (f *fctx) genHash(n parser.Node, elements []parser.Node, expected Type) exp
 				h = withNode(callOf(lineLit("() "+typ, ifThen(nil, optNotNil(goExpr(tmp), ot), retX(derefOpt(goExpr(tmp), ot))), retX(emptyLit(typ)))), ot.Elem)
 			}
 			ht, ok := h.typ.(TClass)
+			if in, sub := containerInst(ht); ok && sub && in.C.RubyName == "Hash" { // `**my_hash` of a `class MyH < Hash`
+				h, ht = expr{x: embeddedSuper(ht.C, h.x), typ: in}, in
+			}
 			if !ok || ht.C.RubyName != "Hash" {
 				f.errorf(sp, "**%s must be a Hash, not %s", f.f.text(sp.Value.GetLocation()), h.typ)
 			}

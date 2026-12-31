@@ -199,7 +199,7 @@ func (f *fctx) isA(n parser.Node, recv expr, cls *Class) ast.Expr {
 
 // anyIsA is is_a?(cls) on a value only the run time knows; a Bignum is an Integer to Ruby (decision 372).
 func (f *fctx) anyIsA(recv expr, cls *Class) ast.Expr {
-	if cls.Name == "Integer" && f.c.classes["Bignum"] != nil {
+	if f.c.wideInteger(cls) {
 		code := f.pinX(recv.x)
 		return &ast.ParenExpr{X: &ast.BinaryExpr{X: callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: leaf("Integer")}, code), Op: token.LOR, Y: callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: ast.NewIdent("Bignum")}, code)}}
 	}
@@ -250,13 +250,28 @@ func numericUser(k, num *Class) bool {
 
 // memberIsA: a value of class mc, a union's member, is a cls.
 func memberIsA(mc, cls *Class) bool {
-	return mc != nil && (mc.isSubclassOf(cls) || numericUser(mc, cls))
+	return mc != nil && (mc.isSubclassOf(cls) || numericUser(mc, cls) || bignumAsInteger(mc, cls))
+}
+
+// bignumAsInteger: a Bignum is an Integer to Ruby, though no Go type or subclass says so (decision 372).
+func bignumAsInteger(mc, cls *Class) bool {
+	return mc.Name == "Bignum" && cls.Name == "Integer"
 }
 
 // keepsHeld: a value of a type only the run knows, found to be a cls, stays untyped, as it may be the program's subclass,
 // whose class and own methods cls's Go type would lose. The prelude's own code wants only the core value.
 func (f *fctx) keepsHeld(cls *Class) bool {
-	return f.f != nil && !f.f.isPrelude() && len(heldSubs(cls)) > 0
+	return f.f != nil && !f.f.isPrelude() && f.c.manyGoTypes(cls)
+}
+
+// manyGoTypes: a value that is a cls may have a Go type other than cls's: the program's subclass, or a Bignum for Integer (decision 372).
+func (c *Compiler) manyGoTypes(cls *Class) bool {
+	return len(heldSubs(cls)) > 0 || c.wideInteger(cls)
+}
+
+// wideInteger: cls is Integer in a program whose integers grow into Bignums.
+func (c *Compiler) wideInteger(cls *Class) bool {
+	return cls.Name == "Integer" && c.classes["Bignum"] != nil
 }
 
 // heldTypes are the Go types a test for cls lists beside cls's own; none for a generic cls, whose _Any interface they

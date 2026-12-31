@@ -733,6 +733,24 @@ func (cls *Class) containerOwned(owner *Class) bool {
 	return cls.hashBase && owner != nil && !owner.universal && slices.Contains(cls.embedder().Super.ancestors(), owner)
 }
 
+// containerInst is the container a value of the subclass t embeds, at its type arguments: Array[untyped] for a
+// `class MyA < Array`, a Hash's V as the subclass has it. False when t is no such subclass.
+func containerInst(t TClass) (TClass, bool) {
+	if t.C == nil || !t.C.hashBase {
+		return TClass{}, false
+	}
+	base := t.C.embedder().Super
+	inner := TClass{C: base}
+	if base.RubyName == "Hash" && !t.C.family {
+		inner.Args = append([]Type{TAny{}}, t.Args...)
+		return inner, len(inner.Args) == len(base.TypeParams)
+	}
+	for range base.TypeParams {
+		inner.Args = append(inner.Args, TAny{})
+	}
+	return inner, len(inner.Args) > 0
+}
+
 // containerEnv adds the embedded container's fixed type args to env: a Hash subclass's keys are untyped (decision 165).
 func (cls *Class) containerEnv(env map[string]Type) {
 	if !cls.hashBase || cls.Super == nil {
