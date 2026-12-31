@@ -83,6 +83,16 @@ func (f *fctx) newInit(n parser.Node, cls *Class, given int) *entry {
 	return nil
 }
 
+func (f *fctx) checkPrivateNew(n parser.Node, cls *Class) {
+	if c, ok := n.(*parser.CallNode); ok && c.Receiver != nil && !f.insideClass(cls) {
+		for k := cls; k != nil; k = k.Super {
+			if k.privateNew {
+				f.errorf(n, "private method 'new' called for class %s", cls.RubyName)
+			}
+		}
+	}
+}
+
 // refuseProcSubclass: a Proc is a Go func, which a struct cannot be, so is_a?(Proc) and call would miss it (decision 632).
 func (f *fctx) refuseProcSubclass(n parser.Node, cls *Class) {
 	if proc := f.c.classes["Proc"]; cls != proc && cls.isSubclassOf(proc) {
@@ -94,13 +104,7 @@ func (f *fctx) genNew(n parser.Node, cls *Class, args []parser.Node, exprs []exp
 	if err, bad := f.c.badClasses[cls]; bad {
 		panic(err)
 	}
-	if c, ok := n.(*parser.CallNode); ok && c.Receiver != nil && !f.insideClass(cls) {
-		for k := cls; k != nil; k = k.Super {
-			if k.privateNew {
-				f.errorf(n, "private method 'new' called for class %s", cls.RubyName)
-			}
-		}
-	}
+	f.checkPrivateNew(n, cls)
 	f.refuseProcSubclass(n, cls)
 	if e, ok := f.sysErrorNew(n, cls, args, exprs, block); ok {
 		return e

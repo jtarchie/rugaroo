@@ -258,6 +258,32 @@ module URI
     #: (String) -> Generic
     def +(rel) = merge(rel)
 
+    # Two URIs of one class whose parts are the same, a scheme and host in any case and an empty path being "/".
+    #: (untyped) -> bool
+    def ==(other)
+      return true if equal?(other)
+      return false unless other.is_a?(Generic) && other.class == self.class
+
+      path = @path.empty? ? "/" : @path
+      other_path = other.path.empty? ? "/" : other.path
+      path == other_path && @scheme&.downcase == other.scheme&.downcase && @host&.downcase == other.host&.downcase && __same_rest?(other)
+    end
+
+    # The parts as they are written, for a Hash key and uniq.
+    #: (untyped) -> bool
+    def eql?(other)
+      return true if equal?(other)
+      return false unless other.is_a?(Generic) && other.class == self.class
+
+      @path == other.path && @scheme == other.scheme && @host == other.host && __same_rest?(other)
+    end
+
+    #: (Generic) -> bool
+    def __same_rest?(other) = @userinfo == other.userinfo && @port == other.port && @query == other.query && @fragment == other.fragment
+
+    #: () -> Integer
+    def hash = to_s.hash
+
     #: () -> String
     def inspect = "#<#{__class_name} #{to_s}>"
   end

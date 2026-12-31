@@ -1222,6 +1222,28 @@ module StdlibTests
 
   # Was testdata/run/uri_mid.rb.
   class URITest < Minitest::Test
+    #: (String, String) -> Array[bool]
+    def same(a, b)
+      x = URI(a)
+      y = URI(b)
+      [x == y, x.eql?(y), x.hash == y.hash]
+    end
+
+    def test_equality
+      assert_equal [true, true, true], same("http://a.com/x", "http://a.com/x")
+      assert_equal [true, false, false], same("http://A.com/x", "http://a.com/x")
+      assert_equal [true, false, false], same("http://a.com", "http://a.com/")
+      assert_equal [true, true, true], same("http://a.com:80/", "http://a.com/")
+      ["http://a.com:81/", "https://a.com/", "http://a.com/?", "http://a.com/#", "http://u@a.com/", "http://a.com/y", "http://b.com/"].each do |s|
+        assert_equal [false, false, false], same(s, "http://a.com/"), s
+      end
+      x = URI("http://a.com/x")
+      assert_equal [false, true, true], [x == "http://a.com/x", x != URI("http://a.com/y"), x == x.dup]
+      assert_equal 2, [x, URI("http://a.com/x"), URI("http://a.com/y")].uniq.size
+      assert_equal 1, { x => 1 }[URI("http://a.com/x")]
+      assert_includes [x], URI("http://a.com/x")
+    end
+
     def test_make_regexp_with_schemes
       all = URI::RFC2396_PARSER.make_regexp
       web = URI::RFC2396_PARSER.make_regexp(%w[http https])
