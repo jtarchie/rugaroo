@@ -483,6 +483,7 @@ func (c *Compiler) userGlobals() {
 			return false
 		})
 	}
+	c.guardGlobals()
 	for _, f := range c.files { // `$a, $b = 1, 2`, where no write of its own names the type (decision 638)
 		if f.isPrelude() || f.Root == nil {
 			continue
@@ -490,6 +491,25 @@ func (c *Compiler) userGlobals() {
 		anyNode(f.Root, func(n parser.Node) bool {
 			if mw, ok := n.(*parser.MultiWriteNode); ok {
 				c.multiGlobals(f, mw)
+			}
+			return false
+		})
+	}
+}
+
+// guardGlobals gives a set flag to each global some `||=` writes and whose type cannot say it is still nil: `$t ||= {}`
+// may be its first write (#293).
+func (c *Compiler) guardGlobals() {
+	for _, f := range c.files {
+		if f.isPrelude() || f.Root == nil {
+			continue
+		}
+		anyNode(f.Root, func(n parser.Node) bool {
+			if w, ok := n.(*parser.GlobalVariableOrWriteNode); ok {
+				if k := c.globals[w.Name]; k != nil {
+					_, null := k.Value.(*parser.NilNode)
+					k.guarded = !null && !strings.HasSuffix(strings.TrimSpace(k.ann), "?")
+				}
 			}
 			return false
 		})

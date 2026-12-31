@@ -846,6 +846,7 @@ func (f *fctx) assignTarget(target parser.Node, v expr) {
 		}
 		if k := f.c.globals[name]; k != nil {
 			f.assignTo(goExpr(k.GoName), f.coerce(t, v, f.c.constType(k)))
+			f.globalSet(k)
 			return
 		}
 		if fn := map[string]string{"$stdout": "rbSetStdout", "$stderr": "rbSetStderr"}[name]; fn != "" { // `$stderr, old = out, $stderr`

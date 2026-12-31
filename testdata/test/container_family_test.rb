@@ -203,4 +203,64 @@ module ContainerFamilyTests
       assert_equal [[1, 2], %w[1 2]], [Middle.new, Leaf.new].map { |b| b.add(1).add(2).items }
     end
   end
+
+  # `new` in a class method builds the class it was called on, however far down (#293).
+  class Made < Hash
+    attr_reader :n
+
+    def initialize(n = 0)
+      super()
+      @n = n
+    end
+
+    def self.make = new
+    def self.sized(n) = new(n + 1)
+    def self.twice = self.new(2)
+  end
+
+  class MadeMore < Made
+    def initialize(n = 0)
+      super(n * 2)
+    end
+  end
+
+  class MadeMost < MadeMore
+  end
+
+  class MadeList < Array
+    def self.make = new
+  end
+
+  class MadeListMore < MadeList
+  end
+
+  class MadeSet < Set
+    def self.make = new
+
+    def self.of(x)
+      s = new
+      s << x
+      s
+    end
+  end
+
+  class MadeSetMore < MadeSet
+  end
+
+  class InheritedNewTest < Minitest::Test
+    def test_hash_family
+      assert_equal %w[Made MadeMore MadeMost], [Made, MadeMore, MadeMost].map { |k| k.make.class.name.split("::").last }
+      assert_equal MadeMost, MadeMost.make.class
+      assert_equal [2, 4, 4], [Made.sized(1).n, MadeMore.sized(1).n, MadeMost.twice.n]
+      h = MadeMore.make
+      h[:a] = 1
+      assert_equal 1, h[:a]
+    end
+
+    def test_array_and_set_families
+      assert_equal [MadeList, MadeListMore], [MadeList.make.class, MadeListMore.make.class]
+      assert_equal [MadeSet, MadeSetMore], [MadeSet.make.class, MadeSetMore.of(3).class]
+      assert_equal [3], MadeSetMore.of(3).to_a
+    end
+  end
 end
