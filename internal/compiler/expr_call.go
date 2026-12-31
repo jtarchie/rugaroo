@@ -321,6 +321,16 @@ func (f *fctx) genCall0(n *parser.CallNode, expected Type) expr {
 
 func (f *fctx) genSafeNav(n *parser.CallNode) expr {
 	recv := f.genExpr(n.Receiver, nil)
+	if isNil(recv.typ) || isClass(recv.typ, "NilClass") { // always nil: MRI runs neither the arguments nor the block
+		f.discard(f.valueOf(recv))
+		if n.Arguments != nil {
+			f.useDefinedLocals(n.Arguments)
+		}
+		if n.Block != nil {
+			f.useDefinedLocals(n.Block)
+		}
+		return expr{x: leaf("nil"), typ: TNil{}, lit: true}
+	}
 	u, nilUnion := recv.typ.(TUnion)
 	nilUnion = nilUnion && slices.ContainsFunc(u.Members, isNil)
 	if !isOpt(recv.typ) && !isAny(recv.typ) && !nilUnion {
@@ -427,6 +437,12 @@ var storeNames = map[string]bool{"<<": true, "push": true, "append": true, "unsh
 
 // genMethodCall dispatches a call on an already-generated receiver.
 func (f *fctx) genMethodCall(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
+	if e, ok := f.pValue(n, recv, name, args, block); ok {
+		return e
+	}
+	if e, ok := f.lastMatchCall(n, recv, name, args, block); ok {
+		return e
+	}
 	e := f.genMethodCall0(n, recv, name, args, block)
 	if isUnknown(recv.typ) && isAny(e.typ) && f.c.unknownNow() {
 		// whatever a value not known yet answers untyped is not known yet either: `@lexer.class.lex_en_start` while
@@ -442,6 +458,7 @@ func (f *fctx) genMethodCall0(n parser.Node, recv expr, name string, args []pars
 		// forwards what it lacks (method_missing, a Delegator) forwards this too
 		name = "=="
 	}
+	f.noteBaseCall(n, recv.typ, name)
 	f.strContainerCall(n, recv, name)
 	if isStrBuf(recv.typ) && f.strOn() { // a call that is not written as one (`s += x`, a `when`): a read of the snapshot
 		if strBufDeny[name] || strAppendFamily[name] || strSelfReturns[name] || block != nil || strRecvKept[fmt.Sprintf("%s/%d", name, len(args))] != "" || strRecvKept[name] != "" {
@@ -463,6 +480,7 @@ func (f *fctx) genMethodCall0(n parser.Node, recv expr, name string, args []pars
 	if k := f.valueAnnRecv(recv); k != nil && slices.Contains(valueOps, name) {
 		f.errorf(n, "%s on %s, a # @value class: its copies have no identity and cannot be changed (decision 441)", name, k.RubyName)
 	}
+	f.untypedCurry(n, recv, name)
 	if e, ok := f.lenientLookup(n, recv, name, args, block); ok {
 		return e
 	}

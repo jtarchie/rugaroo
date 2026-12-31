@@ -547,6 +547,7 @@ func (f *fctx) coerceClassX(n parser.Node, e expr, to TClass) ast.Expr {
 		return f.coerceX(n, e, TAny{})
 	}
 	if ec, ok := e.typ.(TClass); ok && ec.C.hashBase && ec.C.embedder().Super == to.C { // a @go_type subclass where its base is wanted: the embedded base
+		f.noteHeldAsBase(ec.C)
 		if f.lenient() && slices.ContainsFunc(to.Args, func(a Type) bool { return !isAny(a) }) { // Array[any] inside, Array[String] wanted (Homebrew's NamedArgs < Array with a fixed Elem): converted at run time
 			return callOf(&ast.IndexExpr{X: leaf("rbAs"), Index: f.c.goTypeX(to)}, goCall("any", "", embeddedSuper(ec.C, e.x)), strLit(to.String()))
 		}
@@ -732,6 +733,10 @@ func (f *fctx) coerceToOptX(n parser.Node, e expr, to TOpt) ast.Expr {
 		if from, ok := e.typ.(TOpt); ok && leafOpt(from) && leafRecv(from.Elem) && leafOpt(to) && !leafRecv(to.Elem) {
 			return goCall("rbIfaceOf", "["+f.c.goType(to.Elem)+"]", nodeOf(e)) // a nil *C into an interface would be a typed nil, not nil
 		}
+		from, _ := stripOpt(e.typ).(TClass)
+		if tc, ok := to.Elem.(TClass); ok && from.C == tc.C && converts(tc) && f.c.goType(from) != f.c.goType(tc) { // another instantiation: Go has no conversion, so nil or a rebuilt container
+			return f.noteConvX(n, f.c.optOfX(to.Elem, f.coerceX(n, e, TAny{})))
+		}
 		return nodeOf(e)
 	case isAny(e.typ):
 		return f.noteConvX(n, f.c.optOfX(to.Elem, nodeOf(e)))
@@ -804,35 +809,130 @@ func (f *fctx) noteWidenPending(n parser.Node, a expr, p Param) {
 	c.widenParam(p.Pending, t)
 }
 
-// widenUserContainer: converting a caller's container that holds untyped is a copy the callee's writes never reach (decision 526).
+// widenUserContainer: converting a caller's container that holds untyped is a copy the callee's writes never reach, and raises
+// on the first value that does not fit (decision 526). The parameter is widened to it: by the next solve, or, where the graph
+// sees no untyped part in the call, here.
 func (f *fctx) widenUserContainer(n parser.Node, a expr, p Param) {
 	c := f.c
 	if f.pass != 2 || len(c.retStack) > 0 { // an earlier pass's locals, and a return walk's callee returns, are provisional (decision 512)
 		return
 	}
-	pc, ok := stripOpt(p.Type).(TClass)
-	ac, ok2 := stripOpt(a.typ).(TClass)
-	if !ok || !ok2 || pc.C != ac.C || len(pc.Args) == 0 || len(pc.Args) != len(ac.Args) || !holdsAny(ac) || typeEq(pc, ac) {
+	ac, ok := stripOpt(a.typ).(TClass)
+	if !ok || !holdsAny(ac) {
 		return
 	}
-	args := slices.Clone(pc.Args)
-	for i, t := range ac.Args {
-		if holdsAny(t) {
-			args[i] = t
-		}
+	t := widenedTo(p.Type, ac)
+	if typeEq(t, p.Type) {
+		return
 	}
-	var t Type = TClass{C: pc.C, Args: args}
-	if typeEq(t, pc) {
+	if !c.infer.mixed[p.Pending] && c.infer.mixedRepairs < maxGraphRepairs && c.env.GraphOnly {
+		if c.mixedPending == nil {
+			c.mixedPending = map[pendingKey]bool{}
+		}
+		c.mixedPending[p.Pending] = true
 		return
 	}
 	if !c.widenChain { // no pass left to widen in: the copy stays, so it is an error
 		pn := strings.TrimLeft(p.Name, "*&")
 		c.aliasErrs = append(c.aliasErrs, compileError{pos: srcPos{f.f, f.f.shownLine(n.GetLocation().StartOffset)}, msg: fmt.Sprintf("%s is passed where %s is %s, a converted copy: annotate the parameter (`# @rbs %s: %s`)", a.typ, pn, p.Type, pn, t)})
 	}
-	if isOpt(p.Type) {
-		t = TOpt{Elem: t}
-	}
 	c.widenParam(p.Pending, t)
+}
+
+// widenedTo is parameter type t with its container of ac's class, itself or a union's member, taking each type argument of ac
+// that holds untyped.
+func widenedTo(t Type, ac TClass) Type {
+	switch t := t.(type) {
+	case TOpt:
+		return optOf(widenedTo(t.Elem, ac))
+	case TUnion:
+		ms := make([]Type, len(t.Members))
+		for i, m := range t.Members {
+			ms[i] = widenedTo(m, ac)
+		}
+		return unionOf(ms...)
+	case TClass:
+		if t.C != ac.C || len(t.Args) == 0 || len(t.Args) != len(ac.Args) {
+			return t
+		}
+		args := slices.Clone(t.Args)
+		for i, a := range ac.Args {
+			if holdsAny(a) && !isAny(args[i]) {
+				args[i] = a
+			}
+		}
+		return TClass{C: t.C, Args: args}
+	case TAny, TFunc, TNil, TStrBuf, TTuple, TVar, TVoid:
+	}
+	return t
+}
+
+// argFor generates argument n for p with gen. A literal that does not compile as p's type (`f({ a: "x", b: 1 })` into a
+// Hash[Symbol, String]) notes p for the retry (mixedRetry).
+func (f *fctx) argFor(n parser.Node, p Param, gen func() expr) expr {
+	if p.Pending == "" || !isContainerLit(n) || f.c.infer == nil || f.c.round || f.lenient() {
+		return gen()
+	}
+	f.widenForLiteral(n, p)
+	failed := true
+	defer func() {
+		if failed {
+			f.c.infer.unfit = append(f.c.infer.unfit, p.Pending)
+		}
+	}()
+	e := gen()
+	failed = false
+	return e
+}
+
+// widenForLiteral is widenUserContainer for an Array or Hash literal passed straight to p, which compiles as p's type with each
+// untyped element converted: `f({ a: v })` into a Hash[Symbol, Integer] would raise where v is a String.
+func (f *fctx) widenForLiteral(n parser.Node, p Param) {
+	c := f.c
+	if f.pass != 2 || f.adapter || c.inDryRun || f.discover || f.probeDepth > 0 || c.typesFixed || len(c.retStack) > 0 {
+		return
+	}
+	var own Type
+	err := catchCompileError(func() {
+		if f.litHoldsUntyped(n, p.Type) {
+			own = f.probeType(n, nil)
+		}
+	})
+	if err == nil && own != nil { // else the literal's own error is the one to report
+		f.widenUserContainer(n, expr{typ: own}, p)
+	}
+}
+
+// litHoldsUntyped: literal n has an untyped element where the container type to has a typed one. An empty literal inside it takes
+// any type.
+func (f *fctx) litHoldsUntyped(n parser.Node, to Type) bool {
+	to = stripOpt(to)
+	if u, ok := to.(TUnion); ok {
+		return slices.ContainsFunc(u.Members, func(m Type) bool { return f.litHoldsUntyped(n, m) })
+	}
+	tc, ok := to.(TClass)
+	if !ok {
+		return false
+	}
+	elem := func(e parser.Node, t Type) bool {
+		if _, splat := e.(*parser.SplatNode); splat || isAny(t) {
+			return false
+		}
+		if isContainerLit(e) {
+			return f.litHoldsUntyped(e, t)
+		}
+		return isAny(f.probeType(e, t))
+	}
+	switch n := n.(type) {
+	case *parser.ArrayNode:
+		return isClass(tc, "Array") && slices.ContainsFunc(n.Elements, func(e parser.Node) bool { return elem(e, tc.Args[0]) })
+	case *parser.HashNode:
+		return isClass(tc, "Hash") && slices.ContainsFunc(n.Elements, func(e parser.Node) bool {
+			a, ok := e.(*parser.AssocNode)
+			return ok && (elem(a.Key, tc.Args[0]) || elem(a.Value, tc.Args[1]))
+		})
+	}
+	return false
 }
 
 // widenParam records a parameter the final pass widens to t. The pass runs again for it, so its output is not kept,

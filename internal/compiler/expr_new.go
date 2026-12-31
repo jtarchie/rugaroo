@@ -83,7 +83,7 @@ func (f *fctx) newInit(n parser.Node, cls *Class, given int) *entry {
 	return nil
 }
 
-// refuseProcSubclass: a Proc is a Go func, which a struct cannot be, so is_a?(Proc) and call would miss it (decision 637).
+// refuseProcSubclass: a Proc is a Go func, which a struct cannot be, so is_a?(Proc) and call would miss it (decision 632).
 func (f *fctx) refuseProcSubclass(n parser.Node, cls *Class) {
 	if proc := f.c.classes["Proc"]; cls != proc && cls.isSubclassOf(proc) {
 		f.errorf(n, "%s.new is not supported: a subclass of Proc has no Go func to call", cls.RubyName)
@@ -454,7 +454,7 @@ func (f *fctx) genGoTypeNew(n parser.Node, cls *Class, args []parser.Node, exprs
 	return expr{x: goCall(cls.ctorName()+targs, ""), typ: t}
 }
 
-// coreBuilt: a class of a String or StringIO family without an initialize of its own, whose core class's new builds what the object embeds (decision 637).
+// coreBuilt: a class of a String or StringIO family without an initialize of its own, whose core class's new builds what the object embeds (decision 632).
 func (cls *Class) coreBuilt() bool {
 	init := cls.lookup("initialize")
 	return cls.valueFamily() && (init == nil || cls.containerOwned(init.Owner))
@@ -469,7 +469,7 @@ func (f *fctx) genCoreBuilt(n parser.Node, cls *Class, args []parser.Node, block
 }
 
 // buildsMutableBase reports a subclass without its own initialize of a base held by pointer (StringIO, Time, Regexp, an
-// Enumerator with its block), whose zero Go value is no usable object: the base's own new builds it (decision 637).
+// Enumerator with its block), whose zero Go value is no usable object: the base's own new builds it (decision 632).
 func (f *fctx) buildsMutableBase(cls *Class, init *entry, args []parser.Node, exprs []expr, block parser.Node) bool {
 	sup := cls.Super
 	if !cls.hashBase || cls.family || len(exprs) > 0 || !sup.mutable() || sup.meta == nil || sup.meta.lookup("new") == nil || init != nil && init.Owner != sup {

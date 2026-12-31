@@ -189,7 +189,7 @@ func (c *Compiler) emitDup(cls *Class) {
 		switch {
 		case cls.family:
 			held = containerLit(cls, func(top *Class) ast.Expr {
-				if e := top.Super.lookup("dup"); !top.Super.mutable() { // a String copies as a Go value (decision 637)
+				if e := top.Super.lookup("dup"); !top.Super.mutable() { // a String copies as a Go value (decision 632)
 					return base
 				} else if e.Owner != top.Super { // a StringIO or Time has only Object's dup, a copy of its fields
 					return &ast.StarExpr{X: base}
@@ -286,7 +286,7 @@ func (c *Compiler) emitClone(cls *Class) {
 	}
 	dup := ast.NewIdent("dup")
 	body := []ast.Stmt{&ast.AssignStmt{Lhs: []ast.Expr{dup}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.StarExpr{X: ast.NewIdent("self")}}}}
-	if c.objFreeze() {
+	if c.carriesFrozen(cls.root()) {
 		body = append(body, &notedStmt{Stmt: &ast.AssignStmt{Lhs: []ast.Expr{selX(dup, frozenField)}, Tok: token.ASSIGN, Rhs: []ast.Expr{ast.NewIdent("false")}}, note: "// the frozen state is applied after the hook"})
 	}
 	if e := user("initialize_clone"); e != nil {

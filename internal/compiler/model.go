@@ -20,7 +20,7 @@ type Class struct {
 	IsModule       bool
 	GoType         string    // `@go_type` underlying Go type; "" for struct classes
 	family         bool      // a container subclass laid out as a struct class: it, or its superclass, is one with subclasses (decision 614)
-	numericUsers   []*Class  // Numeric's: the program's `class X < Numeric`, Objects to Go (decisions 365, 637)
+	numericUsers   []*Class  // Numeric's: the program's `class X < Numeric`, Objects to Go (decisions 365, 632)
 	numericOf      *Class    // Numeric, of such a class
 	hashBase       bool      // a user class extending Hash or Array: embeds a Hash[any, V] or an Array[E] (decisions 165, 202)
 	constSingleton bool      // the hidden class of `X = K.new` with `def X.m`: live whenever the program is (no code names it)

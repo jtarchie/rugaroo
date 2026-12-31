@@ -147,8 +147,8 @@ func (c *Compiler) mixedContainer(recv, at Type, name string, lenient bool) (j T
 	case isAny(a) && isAny(b), typeEq(a, b):
 		return TClass{}, false
 	case isAny(a) || isAny(b):
-		if !lenient {
-			return TClass{}, false // user code: the untyped side is converted to the typed one, as before
+		if !lenient && (isAny(a) || !hash) {
+			return TClass{}, false // user code: the typed side fits the untyped one, and `xs + ys` keeps xs's type, ys converted to it
 		}
 	case fitsValue(expr{typ: b}, a) || fitsValue(expr{typ: a}, b):
 		return TClass{}, false

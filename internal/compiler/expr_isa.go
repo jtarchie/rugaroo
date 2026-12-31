@@ -232,7 +232,7 @@ func (f *fctx) testsAny(cls *Class) {
 }
 
 // heldSubs are the program's subclasses of core class cls, which embed its Go value (decision 202): no cls to Go, so a
-// test for cls lists them, and a value found to be a cls keeps its own type, not cls's (decision 637).
+// test for cls lists them, and a value found to be a cls keeps its own type, not cls's (decision 632).
 func heldSubs(cls *Class) []*Class {
 	out := slices.Clone(cls.numericUsers)
 	for _, k := range cls.Subclasses { // one with subclasses is a family, whose interface covers those too
@@ -277,7 +277,7 @@ func (c *Compiler) heldTypes(cls *Class) []string {
 var coreAssert = regexp.MustCompile(`(ok :?= )(rbUnbox\([a-z_]+(?:\[\d\])?\)|other)\.\((\*?[A-Z]\w*)\)`)
 
 // readsHeld is a prelude Go body whose reads of a core value also take the program's subclasses of it, by the value they
-// embed (`"q".eql?(MyString.new("q"))`; decision 637). A program without one keeps the body as it is.
+// embed (`"q".eql?(MyString.new("q"))`; decision 632). A program without one keeps the body as it is.
 func (c *Compiler) readsHeld(body string) string {
 	if len(c.heldGo) == 0 || !strings.Contains(body, "rbUnbox(") && !strings.Contains(body, "other.(") {
 		return body
@@ -564,7 +564,7 @@ func (f *fctx) narrowIsA(call *parser.CallNode, v *local) (ast.Expr, []narrowInf
 }
 
 // narrowHeld is narrowIsA for a value only the run knows and Numeric, or a core class the program subclasses: that one stays what it is, or,
-// in the prelude's own code, is the core value read out of it (decision 637).
+// in the prelude's own code, is the core value read out of it (decision 632).
 func (f *fctx) narrowHeld(v *local, base Type, code ast.Expr, cls *Class) ([]narrowInfo, bool) {
 	_, tv := base.(TVar)
 	if tv {

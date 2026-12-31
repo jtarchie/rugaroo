@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"math"
 	"slices"
 
 	parser "github.com/rugaroo-ruby/go-ruby-prism/parser"
@@ -73,7 +74,7 @@ func (c *Compiler) markUnsetIvars() {
 						set = c.ivarsAssigned(k, e.M, memo, map[*Method]bool{})
 					}
 				}
-				if !slices.Contains(set, iv.Name) {
+				if !slices.Contains(set, iv.Name) || c.writtenAfterFreeze(k, iv.Name) {
 					a.ivarBits, iv.unset = true, true
 					if a.unsetIvar == "" {
 						a.unsetIvar = iv.Name
@@ -295,3 +296,38 @@ func ivarBitStmt(op, field, mask string) ast.Stmt {
 
 // scratchIvar is the Go local holding a scratch ivar for one call.
 func scratchIvar(name string) string { return "rbIvS_" + goFieldName(name) }
+
+// writtenAfterFreeze: k's initialize itself, or a method it calls, freezes self ahead of a write of the ivar, so the
+// FrozenError's inspect, like MRI's, must leave out an ivar no write reached (decision 221).
+func (c *Compiler) writtenAfterFreeze(k *Class, ivar string) bool {
+	e := k.lookup("initialize")
+	if e == nil || e.M.Node == nil || e.M.Node.Body == nil || !c.freezables().has(k) {
+		return false
+	}
+	frozenAt := math.MaxInt
+	selfCalls(e.M.Node.Body, func(call *parser.CallNode) {
+		freezes := call.Name == "freeze"
+		if h := k.lookup(call.Name); !freezes && h != nil && h.M.Node != nil && h.M.File != nil && !h.M.File.isPrelude() {
+			selfCalls(h.M.Node.Body, func(in *parser.CallNode) { freezes = freezes || in.Name == "freeze" })
+		}
+		if freezes {
+			frozenAt = min(frozenAt, call.Location.StartOffset)
+		}
+	})
+	return anyNode(e.M.Node.Body, func(n parser.Node) bool {
+		w, ok := n.(*parser.InstanceVariableWriteNode)
+		return ok && w.Name == ivar && w.Location.StartOffset+w.Location.Length > frozenAt
+	})
+}
+
+// selfCalls visits each call on self in body.
+func selfCalls(body parser.Node, visit func(*parser.CallNode)) {
+	anyNode(body, func(n parser.Node) bool {
+		if call, ok := n.(*parser.CallNode); ok {
+			if _, self := call.Receiver.(*parser.SelfNode); self || call.Receiver == nil {
+				visit(call)
+			}
+		}
+		return false
+	})
+}

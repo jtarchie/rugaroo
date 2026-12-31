@@ -22,7 +22,7 @@ class PP < Object
     switch o := rbUnbox(out).(type) {
     case nil:
       rbWriteOut(s)
-      return nil
+      return rbStdoutIO()
     case String:
       return o + String(s)
     case interface{ Write(any) Integer }:

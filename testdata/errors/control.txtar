@@ -95,9 +95,6 @@ puts(s || "b")
 # error: main.rb:3: `||` on a non-nilable Integer is always the left side
 count = 0
 puts(count || 1)
--- multi_nil_into_new_local.rb --
-# error: main.rb:2: cannot infer a type from nil; annotate the target first
-a, b = nil, 1
 -- multi_tuple_arity.rb --
 # error: main.rb:4: 3 targets for a 2-tuple
 #: () -> [Integer, Integer]

@@ -1,4 +1,4 @@
-# Nothing here but the case reaches the interface an Array or a Range answers a type test with (decisions 49, 637):
+# Nothing here but the case reaches the interface an Array or a Range answers a type test with (decisions 49, 632):
 # standalone, as any other generic call in the program would keep it.
 def pick(i) = [[1], 1..2, 1.5, :z, nil][i]
 x = pick(0)

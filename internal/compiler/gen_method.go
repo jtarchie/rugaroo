@@ -49,6 +49,7 @@ func (f *fctx) genBody(body parser.Node, params []*local, t tail, prologue func(
 		for _, p := range params {
 			f.scope.vars[p.name] = &local{name: p.name, goName: p.goName, typ: p.typ, declared: true, info: f.locals[localKey{methodScope, p.name}]}
 		}
+		f.declareLastMatch(body)
 		if prologue != nil {
 			prologue()
 		}
@@ -63,12 +64,6 @@ func (f *fctx) genBody(body parser.Node, params []*local, t tail, prologue func(
 					v.info.typ = w
 				}
 			}
-		}
-		f.lastMatch = ""
-		if readsLastMatch(body) {
-			f.lastMatch = "rbLM_"
-			f.varDecl("rbLM_", f.c.goType(TOpt{Elem: f.cls("MatchData")}), nil)
-			f.assignTo(leaf("_"), ast.NewIdent("rbLM_")) // the read may sit in a gem statement that was skipped (decision 205)
 		}
 		f.hoistLocals(methodScope)
 		if f.owner != nil && f.m != nil && f.m.Node != nil && body == f.m.Node.Body {
@@ -243,7 +238,7 @@ func (c *Compiler) emitMethod0(m *Method) {
 	c.emitMethod1(m)
 }
 
-// emitAttrWriter is `attr_writer :x`'s method. A Data's raises first (decision 627).
+// emitAttrWriter is `attr_writer :x`'s method. A frozen object's raises first (decisions 221, 627).
 func (c *Compiler) emitAttrWriter(cls *Class, m *Method) {
 	iv := c.findIvar(cls, m.Attr)
 	path := ivarPathX(leaf("self"), iv)
@@ -257,6 +252,8 @@ func (c *Compiler) emitAttrWriter(cls *Class, m *Method) {
 	var check []ast.Stmt
 	if c.isData(cls) && c.dataFreeze() {
 		check = []ast.Stmt{exprS(goCall("rbFrozenCheck", "", ast.NewIdent("self")))}
+	} else if raise := c.frozenCheck(cls, leaf("self")); raise != nil && !m.File.isPrelude() {
+		check = []ast.Stmt{raise}
 	}
 	writer := func(oneLine bool, body ...ast.Stmt) {
 		c.decl(funcOf("(self *"+cls.Name+")", m.GoName, "", "v "+c.goType(m.Params[0].Type), "", append(append(check, body...), mark...)...), oneLine && check == nil, "")

@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"go/ast"
+	"slices"
 	"strings"
 
 	"github.com/rugaroo-ruby/go-ruby-prism/parser"
@@ -59,6 +60,12 @@ func (h heldCheck) held(n parser.Node) bool {
 		return true // conservative: rebinding the name or splitting into it
 	case *parser.DefNode:
 		return false // its own scope
+	case *parser.CaseNode: // `case x`: each `when` only tests it
+		return h.heldIn(x, x.Predicate)
+	case *parser.IfNode:
+		return h.heldIn(x, x.Predicate)
+	case *parser.UnlessNode:
+		return h.heldIn(x, x.Predicate)
 	case *parser.CallNode:
 		if x.Receiver == nil && (x.Name == "binding" || x.Name == "eval" || x.Name == "local_variables") {
 			return true
@@ -79,10 +86,15 @@ func (h heldCheck) held(n parser.Node) bool {
 		}
 		return h.held(x.Block)
 	}
-	if flowNil(n) {
-		return false
-	}
+	return !flowNil(n) && h.heldIn(n, nil)
+}
+
+// heldIn is held of n's children; the test of a condition, where it is the name alone, only looks at it.
+func (h heldCheck) heldIn(n, test parser.Node) bool {
 	for _, ch := range n.CompactChildNodes() {
+		if r, ok := ch.(*parser.LocalVariableReadNode); ok && ch == test && r.Name == h.name {
+			continue
+		}
 		if h.held(ch) {
 			return true
 		}
@@ -118,7 +130,8 @@ func (f *fctx) noteArgCopy(n parser.Node, a expr, p Param, code ast.Expr) {
 		}
 		c.optArgNil[p.Pending] = true
 	}
-	if c.convKind(a, p.Type, code) != "copy" {
+	to, union := unionContainer(a.typ, p.Type)
+	if !union && c.convKind(a, p.Type, code) != "copy" {
 		return
 	}
 	m := c.pendingMethod(p.Pending)
@@ -126,7 +139,7 @@ func (f *fctx) noteArgCopy(n parser.Node, a expr, p Param, code ast.Expr) {
 		return
 	}
 	pn := strings.TrimLeft(p.Name, "*&")
-	if !deepCopy(a.typ, p.Type) && !c.paramHeld(m, pn) {
+	if !deepCopy(a.typ, to) && !c.paramHeld(m, pn) {
 		return
 	}
 	line := 0
@@ -146,6 +159,31 @@ func (f *fctx) noteArgCopy(n parser.Node, a expr, p Param, code ast.Expr) {
 		return
 	}
 	c.aliasErrs = append(c.aliasErrs, err)
+}
+
+// unionContainer is the member of a union parameter that takes a container a holds (itself, or a member of the union it is) as
+// a converted copy: one of its class where none is its own instantiation. to itself, and false, for any other conversion.
+func unionContainer(a, to Type) (Type, bool) {
+	u, ok := stripOpt(to).(TUnion)
+	if !ok {
+		return to, false
+	}
+	held := []Type{stripOpt(a)}
+	if au, ok := stripOpt(a).(TUnion); ok {
+		held = au.Members
+	}
+	for _, h := range held {
+		ac, ok := h.(TClass)
+		if !ok || !converts(ac) || slices.ContainsFunc(u.Members, func(m Type) bool { return typeEq(m, ac) }) {
+			continue
+		}
+		for _, m := range u.Members {
+			if mc, ok := m.(TClass); ok && mc.C == ac.C {
+				return m, true
+			}
+		}
+	}
+	return to, false
 }
 
 func (m *Method) paramName(key pendingKey) string {

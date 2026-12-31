@@ -13,6 +13,11 @@ import (
 // genOrAssign renders `x ||= value` for a target whose current value is cur.
 // The value is evaluated only when x is nil (or falsy, for untyped/bool).
 func (f *fctx) genOrAssign(n parser.Node, cur expr, value parser.Node, written ...func(expr)) expr {
+	return f.genOrAssignTo(n, cur, nil, value, written...)
+}
+
+// genOrAssignTo is genOrAssign; iv is the target when it is an instance variable.
+func (f *fctx) genOrAssignTo(n parser.Node, cur expr, iv *Ivar, value parser.Node, written ...func(expr)) expr {
 	elem := stripOpt(cur.typ)
 	var cond ast.Expr
 	var want Type
@@ -38,7 +43,11 @@ func (f *fctx) genOrAssign(n parser.Node, cur expr, value parser.Node, written .
 	if v.noreturn { // `x ||= raise(...)`
 		f.exprStmt(nodeOf(v))
 	} else {
-		f.assignTo(cur.x, f.coerceX(value, v, want))
+		to := cur.x
+		if iv != nil { // only the write asks whether self is frozen
+			v, to = f.checkFrozen(n, v, iv)
+		}
+		f.assignTo(to, f.coerceX(value, v, want))
 		for _, w := range written {
 			w(expr{x: cur.x, typ: want})
 		}
@@ -138,15 +147,15 @@ func (f *fctx) genOrAssignIvar(n *parser.InstanceVariableOrWriteNode) expr {
 		f.openIf(nil, &ast.BinaryExpr{X: code, Op: token.EQL, Y: leaf("nil")})
 		f.indent++
 		saved := f.enterBlock()
-		v := f.genExpr(n.Value, iv.Type)
-		f.assignTo(code, f.coerceSiteX("ivar "+iv.Name, n.Value, v, iv.Type))
+		v, to := f.checkFrozen(n, f.genExpr(n.Value, iv.Type), iv)
+		f.assignTo(to, f.coerceSiteX("ivar "+iv.Name, n.Value, v, iv.Type))
 		f.leaveBlock(saved)
 		f.indent--
 		f.closeBlock()
 		f.markIvar(iv)
 		return expr{x: code, typ: iv.Type, done: true}
 	}
-	e := f.genOrAssign(n, expr{x: f.ivarCode(iv), typ: iv.Type}, n.Value)
+	e := f.genOrAssignTo(n, expr{x: f.ivarCode(iv), typ: iv.Type}, iv, n.Value)
 	f.markIvar(iv) // set or already truthy, so assigned either way
 	if isOpt(iv.Type) && !isAny(stripOpt(iv.Type)) && !isOpt(e.typ) {
 		f.narrowIvar(iv) // non-nil from here on (decision 148)
@@ -706,11 +715,11 @@ func (f *fctx) assignTarget(target parser.Node, v expr) {
 		f.storageWrite = f.destructuring
 		iv := f.ivar(t, t.Name, v.typ)
 		f.storageWrite = false
-		v = f.checkFrozen(v)
+		v, to := f.checkFrozen(t, v, iv)
 		f.storing++ // a destructured store's conversion vetoes the ivar's typing as a plain one does (rubocop's `@options, paths = Options.new.parse(args)`; decision 444)
 		code := f.coerceSite("ivar "+iv.Name, t, v, iv.Type)
 		f.storing--
-		f.assignTo(f.ivarCode(iv), code)
+		f.assignTo(to, code)
 		f.markIvar(iv)
 	case *parser.MultiTargetNode:
 		if c, ok := stripOpt(v.typ).(TClass); ok && isOpt(v.typ) && c.C.RubyName != "Array" && c.C.lookup("to_ary") == nil {
@@ -778,7 +787,7 @@ func (f *fctx) assignCall(t parser.Node, recv parser.Node, name string, args []p
 func (f *fctx) multiLiteral(arr *parser.ArrayNode, lefts []parser.Node) []expr {
 	vals := make([]expr, 0, len(arr.Elements))
 	for i, el := range arr.Elements {
-		if _, lit := el.(*parser.NilNode); lit && f.lenient() && f.targetType(lefts[i]) == nil {
+		if _, lit := el.(*parser.NilNode); lit && f.targetType(lefts[i]) == nil {
 			vals = append(vals, expr{x: leaf("nil"), typ: TNil{}}) // `name, arg = nil, ""` (getoptlong): the target is written nil, as `name = nil` is (decision 410)
 			continue
 		}
@@ -786,7 +795,8 @@ func (f *fctx) multiLiteral(arr *parser.ArrayNode, lefts []parser.Node) []expr {
 		if isNil(e.typ) {
 			t := f.targetType(lefts[i])
 			if t == nil {
-				f.errorf(el, "cannot infer a type from nil; annotate the target first")
+				vals = append(vals, f.valueOf(e))
+				continue
 			}
 			e.typ = t
 		}

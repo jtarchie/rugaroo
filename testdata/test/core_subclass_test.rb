@@ -5,7 +5,7 @@ require "set"
 require "stringio"
 require "time"
 
-# Decision 637: a program's subclass of a core class is a core value to every type test, and keeps its class.
+# Decision 632: a program's subclass of a core class is a core value to every type test, and keeps its class.
 module CoreSubclassTests
   class Str < String
     def own = "own #{size}"

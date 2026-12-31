@@ -442,7 +442,13 @@ func (c *Compiler) paramSig(m *Method) (string, bool) {
 // Node#receiver under MethodDispatchNode's): then it infers its own value, and typeAbstracts widens the parent to it.
 func (c *Compiler) inheritsRet(m *Method) bool {
 	abstract := m.inherited != nil && m.inherited.advisoryRet && m.inherited.Node != nil && onlyRaises(m.inherited.Node) // a sidecar's untyped hint on a stub that only raises types no override
-	return m.inherited != nil && !m.retTentative && m.voidRet == nil && !c.looseShown(m) && !abstract && (!c.gemFile(m.File) || !onlyLiteral(m.inherited.Node))
+	return m.inherited != nil && !m.retTentative && m.voidRet == nil && !c.looseShown(m) && !overridesInstance(m) && !abstract && (!c.gemFile(m.File) || !onlyLiteral(m.inherited.Node))
+}
+
+// overridesInstance: m overrides a method of an extended module, whose `instance` is another class in each extender
+// (decision 404), so m infers its own return.
+func overridesInstance(m *Method) bool {
+	return m.inherited != nil && m.inherited.Owner != nil && m.inherited.Owner != m.Owner && slices.Contains(m.inherited.Owner.TypeParams, instanceTP)
 }
 
 // inferRet: a dry run joins the body's returns; provisional until ivar discovery finishes (discoverIvars clears it).
@@ -932,6 +938,10 @@ func (c *Compiler) hookClassFor(owner *Class, t Type) Type {
 // inheritRet gives m its parent's return, or leaves a def's to inferRet: the inherited return stands only if the
 // body's returns fit it (decision 564).
 func (c *Compiler) inheritRet(m *Method, e *entry) {
+	if m.Name == "initialize" && e.M.valueGen { // a Struct's own `super; freeze`: new answers the object, whatever this one's last value is
+		m.Ret, m.inferRet = TVoid{}, false
+		return
+	}
 	r := subst(e.M.Ret, e.Env)
 	if c.looseShown(m) { // a String would be a copy of the mutable String its body may answer
 		m.Ret = TAny{}

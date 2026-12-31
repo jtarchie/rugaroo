@@ -375,7 +375,7 @@ func receiverEnv(e *entry, recv expr) map[string]Type {
 		env["Self"] = TClass{C: e.Entry} // a subclass's include bound at the superclass whose <=> answers it (stubImplementer)
 	}
 	if rc := classOf(recv.typ); rc != nil && rc.hashBase && !rc.copiesContainer() && e.Owner != nil && e.Owner.IsModule && e.Entry == rc.embedder().Super && !typeEq(e.M.Ret, TVar{Name: "Self"}) {
-		env["Self"] = TClass{C: e.Entry} // `MyString.new("a") < "b"`: String's Comparable, on the String it embeds (decision 637)
+		env["Self"] = TClass{C: e.Entry} // `MyString.new("a") < "b"`: String's Comparable, on the String it embeds (decision 632)
 	}
 	if t := exactInstance(e, recv); t != nil {
 		env[instanceTP] = t

@@ -49,6 +49,7 @@ type (
 		Src         lambdaSrc  // a lambda typed from its calls: the key its arguments are recorded under (decision 146)
 		Rest        bool       // the last param is a `*rest`'s element type; the Go func is variadic (decision 152)
 		Self        Type       // non-nil: a Proc (or block) that escaped, taking `self` as a leading Go param (decision 164)
+		Curry       curryAt    // set on a Proc that curry made
 		SelfPending pendingKey // the inference key Self's type is recorded under (decision 164)
 	}
 	// TAny is `untyped`. Unknown marks one that is not known yet in an inference round (docs/research/inference-2026-11.md):
@@ -292,7 +293,7 @@ func typeEq(a, b Type) bool {
 		return ok && a.Name == b.Name
 	case TFunc:
 		b, ok := b.(TFunc)
-		if !ok || a.Proc != b.Proc || a.Rest != b.Rest || len(a.Params) != len(b.Params) || !typeEq(a.Ret, b.Ret) || !sameSelf(a.Self, b.Self) {
+		if !ok || a.Proc != b.Proc || a.Curry != b.Curry || a.Rest != b.Rest || len(a.Params) != len(b.Params) || !typeEq(a.Ret, b.Ret) || !sameSelf(a.Self, b.Self) {
 			return false
 		}
 		for i := range a.Params {
@@ -370,7 +371,7 @@ func subst(t Type, env map[string]Type) Type {
 		for i, p := range t.Params {
 			ps[i] = subst(p, env)
 		}
-		return TFunc{Params: ps, Ret: subst(t.Ret, env), Proc: t.Proc, Rest: t.Rest, Self: subst(t.Self, env), SelfPending: t.SelfPending, Src: t.Src}
+		return TFunc{Params: ps, Ret: subst(t.Ret, env), Proc: t.Proc, Rest: t.Rest, Self: subst(t.Self, env), SelfPending: t.SelfPending, Src: t.Src, Curry: t.Curry}
 	case TUnion:
 		ms := make([]Type, len(t.Members))
 		for i, m := range t.Members {
@@ -561,7 +562,7 @@ func joinClasses(a, b Type) (Type, bool) {
 		return TClass{C: classOf(a), Args: []Type{TAny{}}}, true
 	}
 	// Subclass / superclass: pick the ancestor.
-	// Not a subclass of a core class and that class: a slot of the core type holds the embedded value, without its class (decisions 614, 637).
+	// Not a subclass of a core class and that class: a slot of the core type holds the embedded value, without its class (decisions 614, 632).
 	if ca, cb := classOf(a), classOf(b); ca != nil && cb != nil && ca != cb && !heldAs(ca, cb) && !heldAs(cb, ca) {
 		if ca.isSubclassOf(cb) {
 			return b, true
