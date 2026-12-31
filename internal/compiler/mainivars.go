@@ -79,7 +79,7 @@ func (m *mainIvars) write(name string) string {
 
 // lower is n as a local of main, or nil when n is no ivar node.
 func (m *mainIvars) lower(n parser.Node, depth uint32) parser.Node {
-	if name, write := ivarNodeName(n); name != "" {
+	if name, write := ivarUse(n); name != "" {
 		if m.dry {
 			if write {
 				m.any[name] = true

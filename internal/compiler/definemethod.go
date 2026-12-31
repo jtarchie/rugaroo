@@ -218,26 +218,12 @@ func dmUses(blk *parser.BlockNode) []dmUse {
 	var out []dmUse
 	var walk func(n parser.Node, nest uint32)
 	walk = func(n parser.Node, nest uint32) {
-		use := func(name string, depth uint32, write bool) {
-			if depth > nest {
-				out = append(out, dmUse{name: name, node: n, write: write})
-			}
+		if name, depth, write := localUse(n); depth > nest {
+			out = append(out, dmUse{name: name, node: n, write: write})
 		}
 		switch n := n.(type) {
 		case nil:
 			return
-		case *parser.LocalVariableReadNode:
-			use(n.Name, n.Depth, false)
-		case *parser.LocalVariableWriteNode:
-			use(n.Name, n.Depth, true)
-		case *parser.LocalVariableOperatorWriteNode:
-			use(n.Name, n.Depth, true)
-		case *parser.LocalVariableOrWriteNode:
-			use(n.Name, n.Depth, true)
-		case *parser.LocalVariableAndWriteNode:
-			use(n.Name, n.Depth, true)
-		case *parser.LocalVariableTargetNode:
-			use(n.Name, n.Depth, true)
 		case *parser.BlockNode, *parser.LambdaNode:
 			for _, ch := range n.CompactChildNodes() {
 				walk(ch, nest+1)

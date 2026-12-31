@@ -402,7 +402,7 @@ func (f *fctx) lambdaValue(x parser.Node, t Type) bool {
 		}
 		writes := 0
 		other := anyNode(body, func(n parser.Node) bool {
-			if !assignsLocalHere(n, v.Name) {
+			if writtenLocal(n) != v.Name {
 				return false
 			}
 			w, ok := n.(*parser.LocalVariableWriteNode)

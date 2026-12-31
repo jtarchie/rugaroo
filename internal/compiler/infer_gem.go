@@ -10,6 +10,7 @@ func onlyInterpolated(body parser.Node, name string) bool {
 	reads, ok := 0, true
 	var walk func(parser.Node, bool)
 	walk = func(n parser.Node, interp bool) {
+		ok = ok && writtenLocal(n) != name
 		switch x := n.(type) {
 		case nil, *parser.DefNode:
 			return
@@ -19,16 +20,6 @@ func onlyInterpolated(body parser.Node, name string) bool {
 				ok = ok && interp
 			}
 			return
-		case *parser.LocalVariableWriteNode:
-			ok = ok && x.Name != name
-		case *parser.LocalVariableOperatorWriteNode:
-			ok = ok && x.Name != name
-		case *parser.LocalVariableOrWriteNode:
-			ok = ok && x.Name != name
-		case *parser.LocalVariableAndWriteNode:
-			ok = ok && x.Name != name
-		case *parser.LocalVariableTargetNode:
-			ok = ok && x.Name != name
 		case *parser.EmbeddedStatementsNode:
 			if x.Statements != nil && len(x.Statements.Body) == 1 {
 				if r, isRead := x.Statements.Body[0].(*parser.LocalVariableReadNode); isRead {

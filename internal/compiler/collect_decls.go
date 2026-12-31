@@ -874,11 +874,12 @@ func (c *Compiler) classEvalConstsAgree(body parser.Node, cls *Class, scope []*C
 		if n == nil || !ok {
 			return
 		}
+		if writesConst(n) {
+			ok = false
+			return
+		}
 		switch n := n.(type) {
-		case *parser.ConstantWriteNode, *parser.ConstantOrWriteNode, *parser.ConstantAndWriteNode,
-			*parser.ConstantOperatorWriteNode, *parser.ConstantPathWriteNode, *parser.ConstantPathOrWriteNode,
-			*parser.ConstantPathAndWriteNode, *parser.ConstantPathOperatorWriteNode, *parser.ConstantTargetNode,
-			*parser.ConstantPathTargetNode, *parser.ClassNode, *parser.ModuleNode:
+		case *parser.ClassNode, *parser.ModuleNode:
 			ok = false
 			return
 		case *parser.ConstantReadNode:

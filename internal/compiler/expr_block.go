@@ -515,8 +515,7 @@ func (f *fctx) writesKeepType(n parser.Node, name string, t Type) bool {
 	}
 	var values []parser.Node
 	if anyNode(blk.Body, func(x parser.Node) bool {
-		p := localNamePtr(x)
-		if _, read := x.(*parser.LocalVariableReadNode); read || p == nil || *p != name {
+		if writtenLocal(x) != name {
 			return false
 		}
 		w, plain := x.(*parser.LocalVariableWriteNode)
@@ -568,11 +567,7 @@ func blockWritesParam(n parser.Node, name string) bool {
 				return false, false
 			}
 		}
-		if _, read := x.(*parser.LocalVariableReadNode); read {
-			return false, true
-		}
-		p := localNamePtr(x)
-		return p != nil && *p == name, true
+		return writtenLocal(x) == name, true
 	})
 }
 

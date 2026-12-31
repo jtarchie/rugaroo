@@ -62,53 +62,6 @@ func (o *opFacts) read(name string, bare bool) {
 	}
 }
 
-// writtenVar is the variable node n assigns.
-func writtenVar(n parser.Node) string {
-	switch x := n.(type) {
-	case *parser.LocalVariableWriteNode:
-		return x.Name
-	case *parser.LocalVariableTargetNode:
-		return x.Name
-	case *parser.LocalVariableOperatorWriteNode:
-		return x.Name
-	case *parser.LocalVariableOrWriteNode:
-		return x.Name
-	case *parser.LocalVariableAndWriteNode:
-		return x.Name
-	case *parser.InstanceVariableWriteNode:
-		return x.Name
-	case *parser.InstanceVariableTargetNode:
-		return x.Name
-	case *parser.InstanceVariableOperatorWriteNode:
-		return x.Name
-	case *parser.InstanceVariableOrWriteNode:
-		return x.Name
-	case *parser.InstanceVariableAndWriteNode:
-		return x.Name
-	case *parser.ClassVariableWriteNode:
-		return x.Name
-	case *parser.ClassVariableTargetNode:
-		return x.Name
-	case *parser.ClassVariableOperatorWriteNode:
-		return x.Name
-	case *parser.ClassVariableOrWriteNode:
-		return x.Name
-	case *parser.GlobalVariableWriteNode:
-		return x.Name
-	case *parser.GlobalVariableTargetNode:
-		return x.Name
-	case *parser.GlobalVariableOperatorWriteNode:
-		return x.Name
-	case *parser.GlobalVariableAndWriteNode:
-		return x.Name
-	case *parser.ClassVariableAndWriteNode:
-		return x.Name
-	case *parser.GlobalVariableOrWriteNode:
-		return x.Name
-	}
-	return ""
-}
-
 // walk adds n's facts; bare says n's value is part of the Go expression itself.
 func (o *opFacts) walk(n parser.Node, bare bool) {
 	if n == nil || opensScope(n) {

@@ -237,17 +237,10 @@ func (f *fctx) writesKey(n parser.Node, key string) bool {
 		name = "@" + attr
 	}
 	return anyNode(n, func(x parser.Node) bool {
+		if use, write := ivarUse(x); write {
+			return use == name
+		}
 		switch x := x.(type) {
-		case *parser.InstanceVariableWriteNode:
-			return x.Name == name
-		case *parser.InstanceVariableOperatorWriteNode:
-			return x.Name == name
-		case *parser.InstanceVariableOrWriteNode:
-			return x.Name == name
-		case *parser.InstanceVariableAndWriteNode:
-			return x.Name == name
-		case *parser.InstanceVariableTargetNode:
-			return x.Name == name
 		case *parser.YieldNode, *parser.SuperNode, *parser.ForwardingSuperNode:
 			return true
 		case *parser.CallNode:

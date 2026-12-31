@@ -83,21 +83,12 @@ func (w windowCheck) isW(n parser.Node) bool {
 
 // ok walks n: immediate says n's value is used at once, nested that n is inside a block, lambda or def in the window's block, where w may not appear at all (a closure could keep it).
 func (w windowCheck) ok(n parser.Node, immediate, nested bool) bool {
+	if name, _, _ := localUse(n); name == w.name {
+		return false
+	}
 	switch x := n.(type) {
 	case nil:
 		return true
-	case *parser.LocalVariableReadNode:
-		return x.Name != w.name
-	case *parser.LocalVariableWriteNode:
-		return x.Name != w.name && w.ok(x.Value, false, nested)
-	case *parser.LocalVariableTargetNode:
-		return x.Name != w.name
-	case *parser.LocalVariableOperatorWriteNode:
-		return x.Name != w.name && w.ok(x.Value, false, nested)
-	case *parser.LocalVariableAndWriteNode:
-		return x.Name != w.name && w.ok(x.Value, false, nested)
-	case *parser.LocalVariableOrWriteNode:
-		return x.Name != w.name && w.ok(x.Value, false, nested)
 	case *parser.BlockNode, *parser.LambdaNode, *parser.DefNode:
 		nested = true
 	case *parser.StatementsNode:

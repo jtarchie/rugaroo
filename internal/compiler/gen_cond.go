@@ -178,7 +178,7 @@ func (f *fctx) localScope(body parser.Node, name string) parser.Node {
 	in := f.bodyStmts.GetLocation()
 	outside := walkNode(body, func(x parser.Node) (bool, bool) {
 		at := x.GetLocation().StartOffset
-		return assignsLocalHere(x, name) && (at < in.StartOffset || at >= in.StartOffset+in.Length), true
+		return writtenLocal(x) == name && (at < in.StartOffset || at >= in.StartOffset+in.Length), true
 	})
 	if outside {
 		return body
@@ -248,21 +248,7 @@ func (f *fctx) callNarrowing(n parser.Node) []narrowInfo {
 
 // assignsLocal reports whether n assigns local name in any form.
 func assignsLocal(n parser.Node, name string) bool {
-	return anyNode(n, func(x parser.Node) bool {
-		switch x := x.(type) {
-		case *parser.LocalVariableWriteNode:
-			return x.Name == name
-		case *parser.LocalVariableOperatorWriteNode:
-			return x.Name == name
-		case *parser.LocalVariableOrWriteNode:
-			return x.Name == name
-		case *parser.LocalVariableAndWriteNode:
-			return x.Name == name
-		case *parser.LocalVariableTargetNode:
-			return x.Name == name
-		}
-		return false
-	})
+	return anyNode(n, func(x parser.Node) bool { return writtenLocal(x) == name })
 }
 
 // Narrowed ivars/attr readers share scope.vars with locals under ":" keys no identifier can spell.

@@ -319,7 +319,7 @@ func (c *Compiler) discoverBlockIvars() {
 		writes := anyNode(cs.Node, func(n parser.Node) bool {
 			switch n.(type) {
 			case *parser.BlockNode, *parser.LambdaNode:
-				return anyNode(n, func(x parser.Node) bool { _, w := ivarNodeName(x); return w })
+				return anyNode(n, func(x parser.Node) bool { _, w := ivarUse(x); return w })
 			}
 			return false
 		})
@@ -392,25 +392,6 @@ func (c *Compiler) declareGemClassIvars() {
 	}
 }
 
-// ivarNodeName is the ivar n reads or writes in any form (a multi-assign target too), and whether it writes; "" for other nodes.
-func ivarNodeName(n parser.Node) (name string, write bool) {
-	switch x := n.(type) {
-	case *parser.InstanceVariableReadNode:
-		return x.Name, false
-	case *parser.InstanceVariableWriteNode:
-		return x.Name, true
-	case *parser.InstanceVariableTargetNode:
-		return x.Name, true
-	case *parser.InstanceVariableOrWriteNode:
-		return x.Name, true
-	case *parser.InstanceVariableAndWriteNode:
-		return x.Name, true
-	case *parser.InstanceVariableOperatorWriteNode:
-		return x.Name, true
-	}
-	return "", false
-}
-
 // eachIvarName calls fn for each instance variable n reads or writes, outside nested defs and class bodies. The nodes
 // are found once per body and pass: includerClassWrites asks about every method of every includer for each ivar a
 // module names, which walked rubocop's bodies for 4% of its compile.
@@ -424,7 +405,7 @@ func (c *Compiler) eachIvarName(n parser.Node, fn func(string, parser.Node)) {
 			if opensScope(x) {
 				return false, false
 			}
-			if name, _ := ivarNodeName(x); name != "" {
+			if name, _ := ivarUse(x); name != "" {
 				nodes = append(nodes, x)
 			}
 			return false, true
@@ -435,7 +416,7 @@ func (c *Compiler) eachIvarName(n parser.Node, fn func(string, parser.Node)) {
 		c.ivarNodes[n] = nodes
 	}
 	for _, x := range nodes {
-		name, _ := ivarNodeName(x)
+		name, _ := ivarUse(x)
 		fn(name, x)
 	}
 }
@@ -478,7 +459,7 @@ func (c *Compiler) includerClassWrites(mod *Class, name string) bool {
 					continue
 				}
 				c.eachIvarName(m.Node.Body, func(n string, x parser.Node) {
-					if _, w := ivarNodeName(x); w && n == name {
+					if _, w := ivarUse(x); w && n == name {
 						writes = true
 					}
 				})
@@ -537,7 +518,7 @@ func mentionsIvar(m *Method) bool {
 	found := false
 	if m.Node != nil {
 		found = walkNode(m.Node.Body, func(n parser.Node) (bool, bool) {
-			if name, _ := ivarNodeName(n); name != "" {
+			if name, _ := ivarUse(n); name != "" {
 				return true, false
 			}
 			call, ok := n.(*parser.CallNode)

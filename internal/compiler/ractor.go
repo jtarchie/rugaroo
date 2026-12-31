@@ -61,24 +61,24 @@ func (f *fctx) checkIsolated(bn *parser.BlockNode) {
 	}
 	var walk func(n parser.Node, depth uint32)
 	walk = func(n parser.Node, depth uint32) {
-		if name, d, ok := localVarRef(n); ok {
+		if name, d, _ := localUse(n); name != "" {
 			note(name, d, depth)
+		}
+		if name, _ := ivarUse(n); name != "" {
+			f.errorf(n, "can not access instance variables of shareable objects from non-main Ractors (Ractor::IsolationError)")
+		}
+		if name, _ := classVarUse(n); name != "" {
+			f.errorf(n, "can not access class variables from non-main Ractors (Ractor::IsolationError)")
 		}
 		switch x := n.(type) {
 		case nil, *parser.DefNode, *parser.ClassNode, *parser.ModuleNode, *parser.SingletonClassNode:
 			return
 		case *parser.BlockNode, *parser.LambdaNode:
 			depth++
-		case *parser.InstanceVariableReadNode, *parser.InstanceVariableWriteNode, *parser.InstanceVariableTargetNode,
-			*parser.InstanceVariableAndWriteNode, *parser.InstanceVariableOrWriteNode, *parser.InstanceVariableOperatorWriteNode:
-			f.errorf(n, "can not access instance variables of shareable objects from non-main Ractors (Ractor::IsolationError)")
 		case *parser.GlobalVariableReadNode:
 			f.errorf(n, "can not access global variables %s from non-main Ractors (Ractor::IsolationError)", x.Name)
 		case *parser.GlobalVariableWriteNode:
 			f.errorf(n, "can not access global variables %s from non-main Ractors (Ractor::IsolationError)", x.Name)
-		case *parser.ClassVariableReadNode, *parser.ClassVariableWriteNode, *parser.ClassVariableTargetNode,
-			*parser.ClassVariableAndWriteNode, *parser.ClassVariableOrWriteNode, *parser.ClassVariableOperatorWriteNode:
-			f.errorf(n, "can not access class variables from non-main Ractors (Ractor::IsolationError)")
 		}
 		for _, ch := range n.CompactChildNodes() {
 			walk(ch, depth)

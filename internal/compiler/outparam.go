@@ -132,8 +132,8 @@ func mayReturnLocal(body parser.Node, name string) bool {
 func appendsTo(body parser.Node, name string, passes func(*parser.CallNode, int) bool) bool {
 	appends, rebinds := false, false
 	walkNode(body, func(n parser.Node) (bool, bool) {
-		switch t := n.(type) {
-		case *parser.CallNode:
+		rebinds = rebinds || writtenLocal(n) == name
+		if t, ok := n.(*parser.CallNode); ok {
 			if lv, ok := t.Receiver.(*parser.LocalVariableReadNode); ok && lv.Name == name && (strAppendNames[t.Name] || strRebindNames[t.Name]) {
 				appends = true
 			}
@@ -142,16 +142,6 @@ func appendsTo(body parser.Node, name string, passes func(*parser.CallNode, int)
 					appends = true
 				}
 			}
-		case *parser.LocalVariableWriteNode:
-			rebinds = rebinds || t.Name == name
-		case *parser.LocalVariableOrWriteNode:
-			rebinds = rebinds || t.Name == name
-		case *parser.LocalVariableAndWriteNode:
-			rebinds = rebinds || t.Name == name
-		case *parser.LocalVariableOperatorWriteNode:
-			rebinds = rebinds || t.Name == name
-		case *parser.LocalVariableTargetNode:
-			rebinds = rebinds || t.Name == name
 		}
 		return false, !opensScope(n)
 	})
