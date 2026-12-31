@@ -23,6 +23,7 @@ require "hagish_gem"
 require "strblock_gem"
 require "fastop_gem"
 require "conn_gem"
+require "modivar_gem"
 
 puts CycLexer.new.advance(30_000)
 
@@ -91,3 +92,19 @@ ConnGem.register(:n, 1)
 ConnGem.register(:conn, conn)
 puts ConnGem.lookup(:conn).post("/b", { q: "x" })
 p ConnGem::Stack.new.use(String, 1, 2).use(Array).names
+
+# a gem module's ivars: typed where every write agrees, nil in a class whose initialize skips the module's
+res = ModIvarGem::Plain.new.write("ab").write("cde")
+p res.length, res.header("content-length"), res.headers.class, res.body
+shared = res.body
+shared << "x"
+p res.body.size, res.kids
+bare = ModIvarGem::Bare.new("b")
+p bare.length, bare.headers, bare.body
+begin
+  bare.write("z")
+rescue NoMethodError => e
+  p e.class
+end
+p ModIvarGem::Other.new.retag(5).tag, ModIvarGem::Other.new.retag([1]).tag, ModIvarGem::Plain.new.tag
+p ModIvarGem.rename(ModIvarGem::Plain.new, 7).named

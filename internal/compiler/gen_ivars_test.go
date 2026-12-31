@@ -49,6 +49,21 @@ func TestUntypedKeyHashIvarTyped(t *testing.T) {
 	}
 }
 
+// A gem module's ivar takes the type the solve saw every write give it, a Hash subclass's too; one an includer writes with another type stays untyped (decision 638).
+func TestGemModuleIvarTyped(t *testing.T) {
+	t.Parallel()
+	gem := "class Heads < Hash\nend\n\nclass Log\nend\n\nmodule Res\n  attr_reader :heads, :size, :tag\n\n  def initialize\n    @heads = Heads.new\n    @size = 0\n    @tag = \"t\"\n    @log = Log.new\n    @kind = Log\n  end\n\n  def add(s)\n    @size += 1\n    self\n  end\nend\n\nclass A\n  include Res\nend\n\nclass B\n  include Res\n\n  def retag\n    @tag = 1\n    self\n  end\nend\n"
+	out, err := compileGemApp(t, map[string]string{"res.rb": gem}, "require \"res\"\na = A.new.add(\"x\")\np a.heads, a.size, a.tag\np B.new.retag.tag\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"heads **Heads[any]", "size rbOpt[Integer]", "tag any", "log *Log", "kind any"} {
+		if !strings.Contains(strings.Join(strings.Fields(out), " "), want) {
+			t.Errorf("want %q in the generated Go", want)
+		}
+	}
+}
+
 // Values read back out of storage (kramdown's env save/restore) leave @tree to its typed writes; an untyped return (liquid's Cycle @name) still declares untyped (decision 392).
 func TestStoredIvarTyped(t *testing.T) {
 	t.Parallel()

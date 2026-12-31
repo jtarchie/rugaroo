@@ -23,6 +23,7 @@ type tgNode struct {
 	readers map[*Method]bool
 	order   []*Method // readers in the order they first read: a map's order would make the work list, and so the solve, differ run to run
 	evals   int
+	differ  bool // its flows are not all one type, nil aside
 }
 
 type typeGraph struct {
@@ -146,6 +147,7 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 			inf.Types[pendingKey(key)] = n.t
 		}
 	}
+	inf.ModIvars = g.modIvars()
 	blocks := g.fillBlocks(inf)
 	if g.seen != nil {
 		g.seen.slots = map[string]Type{}
@@ -313,6 +315,7 @@ func (g *typeGraph) flow(k string, t Type) {
 			return // demoted (decision 150): a use with no common class is left out, its call reports the mismatch
 		}
 	}
+	n.differ = n.differ || n.t != nil && !isNil(n.t) && !isNil(t) && !typeEq(stripOpt(n.t), stripOpt(t))
 	var nt Type
 	switch {
 	case n.t == nil:
@@ -1498,10 +1501,21 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 	if rc, ok := recv.(TClass); ok && n.Name == "new" && rc.C.metaOf != nil { // `Sub.new` through a base's own `self.new` is a Sub
 		if tc, ok := stripOpt(t).(TClass); ok && tc.C != rc.C.metaOf && rc.C.metaOf.isSubclassOf(tc.C) {
 			g.construct(m, rc.C.metaOf, n, args)
-			return TClass{C: rc.C.metaOf}
+			t = TClass{C: rc.C.metaOf}
 		}
+		return hashBaseArgs(t)
 	}
 	return t
+}
+
+// hashBaseArgs is a new Hash or Array subclass with the arguments it leaves out untyped, as goTypeNewType builds it.
+func hashBaseArgs(t Type) Type {
+	tc, ok := t.(TClass)
+	if !ok || !tc.C.hashBase || len(tc.Args) >= len(tc.C.TypeParams) {
+		return t
+	}
+	tc.Args = slices.Concat(tc.Args, slices.Repeat([]Type{TAny{}}, len(tc.C.TypeParams)-len(tc.Args)))
+	return tc
 }
 
 func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Type) Type { //nolint:gocognit,cyclop // the receiver kinds in the order the compiler tries them

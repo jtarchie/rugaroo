@@ -921,6 +921,11 @@ func (f *fctx) classCall(n parser.Node, t TClass, recv expr, name string, args [
 		}
 		return f.genDynCall(n, anyRecv, name, args)
 	}
+	if ba, ok := block.(*parser.BlockArgumentNode); ok && f.lenient() && e.M.Block == nil && !dynEnumNames[name] && e.M.File != nil && e.M.File.isPrelude() && f.isBlockParam(ba.Expression) {
+		// a gem forwards the &block it may not have been given to a core method that takes none (Sequel's
+		// `dataset.first(*args, &block)`): the dispatcher drops it (decision 638); dynEnumBlock's arms are typed calls that come back here
+		return f.universalBlockCall(n, withNode(f.coerce(n, recv, TAny{}), TAny{}), name, args, block)
+	}
 	if x, ok := f.untypedCmpOp(n, t, recv, e, args, block); ok {
 		return x
 	}

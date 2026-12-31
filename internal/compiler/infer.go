@@ -79,6 +79,7 @@ type solveState struct {
 	Mixed        map[pendingKey]bool
 	MixedRepairs int
 	GraphKeep    typeMap[pendingKey] // parameters a final pass widened (widenRedo), kept over the next solve
+	ModIvars     typeMap[string]     // a gem module's ivars by "Module@name", as the graph types every write to them (decision 638)
 	RecvAt       typeMap[string]     // a cache hit's only: the receiver types the cold final pass found, by callKey, as its nodes are another process's
 }
 

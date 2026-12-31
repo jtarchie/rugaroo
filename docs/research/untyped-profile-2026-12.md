@@ -40,3 +40,11 @@ what a rule was measured to remove. Cuba and Roda make few calls, so their share
 | kramdown's `@tree`, saved in a mixed Array and an options Hash | 4.0% | kramdown 28% |
 
 The last two causes are read from the flow trace and the gem's source; no rule was tried.
+
+## The first rule from it
+
+Decision 638 types a gem module's ivars from the solve. Roda's dynamic calls went from 363 to 283, Faraday's from 630
+to 621. Sidekiq's barely moved, although its share of the cause was 21%: redis-client's `@config` is untyped where it
+arrives, not where it is stored. So a cause's share is a ceiling, and the flow trace (`RUGAROO_TYPEGRAPH_SHOW`) is the
+next step before a rule. The trace also found a gap the ranking did not name: a `class X < Hash` had no type arguments
+in the graph.

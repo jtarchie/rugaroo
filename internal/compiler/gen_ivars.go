@@ -439,7 +439,7 @@ func (c *Compiler) includerClassWrites(mod *Class, name string) bool {
 	return any
 }
 
-// declareGemModuleIvars declares, untyped, each instance variable a gem module's methods use: its state struct and
+// declareGemModuleIvars declares each instance variable a gem module's methods use, untyped unless the last solve typed it (decision 638): its state struct and
 // the includers' fields are laid out before any body is generated (decision 147; lenient, decision 172).
 func (c *Compiler) declareGemModuleIvars() {
 	if !c.pruneGems {
@@ -468,7 +468,7 @@ func (c *Compiler) declareGemModuleIvars() {
 						mod.scratchIvars[name] = &Ivar{Name: name, Type: TAny{}, Owner: mod, scratch: true}
 					}
 				default:
-					c.declareIvar(mod, name, TAny{}, m.File, m.File.line(n.GetLocation().StartOffset))
+					c.declareIvar(mod, name, c.modIvarType(mod, name), m.File, m.File.line(n.GetLocation().StartOffset))
 				}
 			})
 		}
