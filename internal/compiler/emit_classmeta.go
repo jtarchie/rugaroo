@@ -383,7 +383,9 @@ func (c *Compiler) emitDynProcCall(procs []string) {
 			}
 			body = []ast.Stmt{&ast.IfStmt{Cond: isLoose, Body: &ast.BlockStmt{List: loose}, Else: &ast.BlockStmt{List: body}}}
 		}
-		body = append(slices.Clone(popArm), body...)
+		if len(body) > 0 { // else nothing here reads args
+			body = append(slices.Clone(popArm), body...)
+		}
 		switch {
 		case isVoid(t.Ret):
 			body = append(body, exprS(call), retX(id("nil"), tru))
