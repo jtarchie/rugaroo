@@ -2,6 +2,8 @@
 
 **Question.** zruby (tenderlove/zruby) builds SSA from Prism with Braun et al. 2013 ("Simple and Efficient Construction of SSA Form", CC 2013): one walk, lazy phis, loop headers sealed when the back edge is known, trivial phis removed. rugaroo approximates the same local dataflow three times (`rebind.go` for decision 507's versions, `unset.go`'s `maybeUnset`, the measurement-only `typegraph_flow.go`), and all three give up on a local carried around a loop. Would one Braun pass that types each version, loops included, type enough more to be worth building?
 
+**The code is gone** (2026-12-30): the switch and `internal/compiler/typegraph_flow.go` were deleted once this was answered; `git show e37f1aaa:internal/compiler/typegraph_flow.go` has the file, and `git grep flow e37f1aaa -- internal/compiler/typegraph.go` its hooks.
+
 **Method.** `RUGAROO_FLOW_LOCALS_MEASURE=count|1 RUGAROO_TYPEGRAPH_STOP=1 RUGAROO_NO_OUTPUT_CACHE=1 rugaroo gen -trace` on examples 123 (kramdown) and 124 (liquid), and on rubocop through `overrides/rubocop/setup` (`gen $I -trace main.rb --cache false --no-parallel a.rb`), at c63539da. `count` leaves the solve as it is; `1` lets reads take their version so the gain cascades. The ceiling for loops is the "written in a loop, with a typed write" bucket: what a pass that versions loop-carried locals could type at most.
 
 **Result** (receivers, the call sites that would stop being dynamic):

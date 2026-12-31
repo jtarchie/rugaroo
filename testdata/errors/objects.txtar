@@ -1589,3 +1589,48 @@ require "stringio"
 class Log < StringIO; end
 
 Log.open("a") { |io| p io.class }
+-- class_new_assigns_enclosing_local.rb --
+# error: :4: a Class.new block assigns the enclosing local a (decision 259)
+def go
+  a = 0
+  Class.new { a, _b = 1, 2 }
+  a
+end
+go
+-- class_new_rescues_into_enclosing_local.rb --
+# error: a Class.new block assigns the enclosing local e (decision 259)
+def go
+  e = nil
+  Class.new do
+    begin
+      raise "x"
+    rescue => e
+    end
+  end
+  e
+end
+go
+-- class_new_matches_into_enclosing_local.rb --
+# error: a Class.new block assigns the enclosing local n (decision 259)
+def go
+  n = 0
+  Class.new { { x: 5 } => { x: n } }
+  n
+end
+go
+-- class_new_loops_over_enclosing_local.rb --
+# error: a Class.new block assigns the enclosing local i (decision 259)
+def go
+  i = 0
+  Class.new { for i in [1, 2] do end }
+  i
+end
+go
+-- class_new_names_a_group_as_enclosing_local.rb --
+# error: a Class.new block assigns the enclosing local word (decision 259)
+def go
+  word = ""
+  Class.new { /(?<word>x)/ =~ "x" }
+  word
+end
+go

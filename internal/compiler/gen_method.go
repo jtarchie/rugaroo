@@ -47,7 +47,7 @@ func (f *fctx) genBody(body parser.Node, params []*local, t tail, prologue func(
 		f.tmp, f.blockCtr, f.block = 0, 0, ""
 		f.scope = &scope{vars: map[string]*local{}}
 		for _, p := range params {
-			f.scope.vars[p.name] = &local{name: p.name, goName: p.goName, typ: p.typ, declared: true, info: f.locals[localKey{methodScope, p.name}]}
+			f.scope.vars[p.name] = &local{name: p.name, goName: p.goName, typ: p.typ, info: f.locals[localKey{methodScope, p.name}]}
 		}
 		f.declareLastMatch(body)
 		if prologue != nil {
@@ -211,10 +211,10 @@ func (c *Compiler) paramLocals(m *Method) []*local {
 		if p.Rest || p.Out {
 			goName = goLocalName(p.Name) // bound from rest_ or the out pointer in the prologue
 		}
-		ps = append(ps, &local{name: p.Name, goName: goName, typ: t, declared: true})
+		ps = append(ps, &local{name: p.Name, goName: goName, typ: t})
 	}
 	if name := m.optionalBlockLocal(); name != "" {
-		ps = append(ps, &local{name: name, goName: optBlockGo, typ: optBlockType(m), declared: true})
+		ps = append(ps, &local{name: name, goName: optBlockGo, typ: optBlockType(m)})
 	}
 	return ps
 }
@@ -409,7 +409,6 @@ func (c *Compiler) emitBody(m *Method, namedRet bool) methodBody {
 		return methodBody{text: fmt.Sprintf("//line %s:%d\n\t%s\n", m.File.Name, m.File.line(x.Location.StartOffset), strings.ReplaceAll(body, "\n", "\n\t"))}
 	}
 	f := c.newFctx(m.File, m.Owner, m)
-	f.hasNamedRet = namedRet
 	f.retVar = "ret_"
 	f.openReturns(m, namedRet)
 	params := c.paramLocals(m)
@@ -468,9 +467,6 @@ func (c *Compiler) emitBody(m *Method, namedRet bool) methodBody {
 		f.indent--
 		f.closeBlock()
 	}
-	if c.env.ASTCheck {
-		c.astCheck(f, m, f.buf.String())
-	}
 	mb := bodyOf(f)
 	if mb.list != nil {
 		mb.list = tidyBody(mb.list, m.Params)
@@ -492,7 +488,7 @@ func bodyOf(f *fctx) methodBody {
 		return mb
 	}
 	list, err := f.buf.root().toAST()
-	if err != nil { // RUGAROO_AST_CHECK names the text statement
+	if err != nil { // a statement is still text
 		return mb
 	}
 	for len(list) > 0 {

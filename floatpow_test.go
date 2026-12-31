@@ -94,6 +94,9 @@ func init() {
 
 func TestFloatPowFastPaths(t *testing.T) {
 	requireToolchain(t)
+	if os.Getenv("RUGAROO_LAYOUT") == "packages" {
+		t.Skip("powCheck calls the runtime's own functions, which only the single file's package main can")
+	}
 	t.Parallel()
 	slot(t)
 	gen := transpile(t, "float_pow.rb", []byte("puts ARGV.size.to_f ** 0.5\n"))

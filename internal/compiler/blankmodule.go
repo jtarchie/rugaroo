@@ -169,17 +169,9 @@ func singletonOf(n parser.Node, m string) bool {
 
 // writtenLocal is the local x assigns, or "".
 func writtenLocal(x parser.Node) string {
-	switch w := x.(type) {
-	case *parser.LocalVariableWriteNode:
-		return w.Name
-	case *parser.LocalVariableOperatorWriteNode:
-		return w.Name
-	case *parser.LocalVariableOrWriteNode:
-		return w.Name
-	case *parser.LocalVariableAndWriteNode:
-		return w.Name
-	case *parser.LocalVariableTargetNode:
-		return w.Name
+	name, _, write := localUse(x)
+	if !write {
+		return ""
 	}
-	return ""
+	return name
 }

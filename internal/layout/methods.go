@@ -15,7 +15,8 @@ type method struct {
 
 // methods finds the functions the compiler wrote free only because a method can be overridden or asked for through an
 // interface: Billing_Invoice_Split(self *Billing_Invoice) becomes (self *Billing_Invoice) Split(). A name the program asks any
-// type for, or the type already has, is left alone, so no type gains a method some code could notice.
+// type for, or the type already has, is left alone, so no type gains a method some code could notice. A gem's stay as they
+// are: which names are asked for depends on the user's code, and a gem's text must not.
 func (s *splitter) methods() {
 	asked := map[string]bool{}
 	ast.Inspect(s.file, func(n ast.Node) bool {
@@ -33,7 +34,7 @@ func (s *splitter) methods() {
 	})
 	for _, d := range s.decls {
 		fd, ok := d.node.(*ast.FuncDecl)
-		if !ok || fd.Recv != nil || fd.Type.TypeParams != nil || fd.Body == nil || d.hook != "" || d.owner == "" || d.unit == rtUnit || d.objs[0] == nil {
+		if !ok || fd.Recv != nil || fd.Type.TypeParams != nil || fd.Body == nil || d.hook != "" || d.owner == "" || s.stable(d.unit) || d.objs[0] == nil {
 			continue
 		}
 		ps := fd.Type.Params.List

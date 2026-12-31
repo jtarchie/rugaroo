@@ -22,7 +22,7 @@ func (c *Compiler) refineIvars() {
 		for _, cls := range c.classList {
 			for _, name := range slices.Sorted(maps.Keys(cls.Ivars)) {
 				iv := cls.Ivars[name]
-				if t := refineContainer(iv.Type, iv.open, iv.elems, iv.Owner != nil && c.gemFile(iv.Owner.File), iv.Owner != nil && c.gemFile(iv.Owner.File) && c.env.InferUnknown); t != nil && typed[iv] == nil {
+				if t := refineContainer(iv.Type, iv.open, iv.elems, iv.Owner != nil && c.gemFile(iv.Owner.File)); t != nil && typed[iv] == nil {
 					cands = append(cands, iv)
 					typed[iv], orig[iv] = t, iv.Type
 					iv.Type = t
@@ -41,15 +41,12 @@ func (c *Compiler) refineIvars() {
 		iv.Type = orig[iv]
 	}
 	kind, sig := c.refineKind(), refineCands(cands, typed, orig)
-	if r := c.refineIn[kind]; !c.round && r != nil && slices.Equal(r.Cands, sig) && len(r.Accepted) == len(cands) && (r.NilSites == nil || !c.noNilDefer) { // a hit: the same candidates from the same state (decision 433)
+	if r := c.refineIn[kind]; r != nil && slices.Equal(r.Cands, sig) && len(r.Accepted) == len(cands) && (r.NilSites == nil || !c.noNilDefer) { // a hit: the same candidates from the same state (decision 433)
 		c.replayRefine(r, cands, typed, orig)
 		c.refineOut[kind] = r
 		return
 	}
-	var snap refineSnap
-	if !c.round {
-		snap = c.takeRefineSnap()
-	}
+	snap := c.takeRefineSnap()
 	c.baseFailed = nil
 	base, _ := c.dryRunIvarUsers(cands)
 	attempt := func(d *nilDeferral) (*compileError, bool) {
@@ -61,7 +58,6 @@ func (c *Compiler) refineIvars() {
 		for k := range convs {
 			ok = ok && base[k]
 		}
-		c.rs.try(ok)
 		return err, ok
 	}
 	var retry nilRetry
@@ -82,41 +78,18 @@ func (c *Compiler) refineIvars() {
 		}
 		return ok
 	}
-	if prev := c.roundRefine[kind]; !c.round || prev == nil || !try(seedSet(cands, sig, prev)) {
-		salvage(cands, try) // a failed last try leaves the original types
-	}
+	salvage(cands, try) // a failed last try leaves the original types
 	accepted := make([]bool, len(cands))
 	for i, iv := range cands {
 		accepted[i] = typeEq(iv.Type, typed[iv])
 	}
 	c.noteRefineDrops(cands, typed, accepted)
-	if c.round {
-		c.roundRefine[kind] = &refineRecord{Cands: sig, Accepted: accepted}
-		c.rs.accepted(c, sig, accepted)
-		return
-	}
 	if c.refineOut == nil {
 		return
 	}
 	if rec := c.recordRefine(snap, sig, accepted); rec != nil {
 		c.refineOut[kind] = rec
 	}
-}
-
-// seedSet is every candidate but the typings the previous inference round dropped: a round tries that set first and
-// searches only when it does not compile (decision 444). The final pass always searches.
-func seedSet(cands []*Ivar, sig []string, prev *refineRecord) map[*Ivar]bool {
-	dropped := map[string]bool{}
-	for i, s := range prev.Cands {
-		dropped[s] = !prev.Accepted[i]
-	}
-	set := map[*Ivar]bool{}
-	for i, iv := range cands {
-		if !dropped[sig[i]] {
-			set[iv] = true
-		}
-	}
-	return set
 }
 
 // setIvarTypes gives each candidate its typed type when set has it, else its original.
@@ -173,7 +146,6 @@ func (c *Compiler) dryRunIvarUsers(ivs []*Ivar) (map[string]bool, *compileError)
 			if !slices.ContainsFunc(ivs, func(iv *Ivar) bool { return cls.isSubclassOf(iv.Owner) }) {
 				continue
 			}
-			c.rs.sees(cls)
 			for _, m := range cls.MethodList {
 				if m.Kind == kindDef {
 					c.inferRet(m)
@@ -266,10 +238,7 @@ func (c *Compiler) discoverIvars() {
 
 // walkIvarClasses dry-runs every class's methods that name an ivar, so each write declares its ivar.
 func (c *Compiler) walkIvarClasses() {
-	walks := 2
-	if c.env.InferUnknown {
-		walks = 3 // a type crosses one class per walk: Lexer reads LexerStrings' ivars through its methods' results
-	}
+	const walks = 3 // a type crosses one class per walk: Lexer reads LexerStrings' ivars through its methods' results
 	c.discovering = true
 	for range walks {
 		for _, cls := range c.classList {
@@ -342,9 +311,6 @@ func (c *Compiler) eraseDiscoveryUnknowns() {
 		for _, iv := range cls.Ivars {
 			iv.Type = eraseUnknown(iv.Type)
 		}
-	}
-	if !c.env.InferUnknown {
-		return
 	}
 	for _, m := range c.inferredMethods() {
 		if m.Ret != nil && holdsUnknown(m.Ret) {

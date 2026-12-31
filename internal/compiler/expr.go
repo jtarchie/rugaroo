@@ -214,6 +214,10 @@ func (f *fctx) genExpr(n parser.Node, expected Type) expr {
 		f.unnarrowIvars()
 	}
 	f.c.noteMarshal(e.typ)
+	f.c.noteAnyViewed(e.typ)
+	if tc, ok := e.typ.(TClass); ok && tc.C.Name == "Range" && mentionsVar(tc.Args[0]) && !f.f.isPrelude() {
+		f.c.anyViewTVar = true
+	}
 	if fn, ok := e.typ.(TFunc); ok && fn.Proc {
 		f.c.goType(fn) // a proc literal's Go type is written out inline, so rbIsProc (Marshal's "Proc" TypeError) would miss it
 	}
@@ -450,9 +454,7 @@ func constPath(path string) parser.Node {
 // expected (wrapper arguments).
 type exprNode struct {
 	parser.Node
-	e        expr
-	blockArg bool // a dynamic call's block value, appended to its arguments (universalBlockCall): not a parameter's use
-	use      Type // what a pending parameter records instead of e.typ: a union argument's arm records the union (unionArgCall)
+	e expr
 }
 
 func (x *exprNode) GetLocation() parser.Location {

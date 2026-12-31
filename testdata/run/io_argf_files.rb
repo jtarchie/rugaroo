@@ -30,3 +30,14 @@ $stdout.sync = true
 p $stdout.sync
 STDERR.puts "after sync"
 puts "ordered"
+
+# a byte that is not UTF-8 is a character of its own, and each file's last bytes end one (decision 136)
+Dir.mktmpdir do |dir|
+  raw = File.join(dir, "raw.bin")
+  File.binwrite(raw, "\xFF\xC3\xA9\xE3")
+  2.times { ARGV << raw }
+  ARGF.each_char { |c| p c.bytes }
+  ARGV << raw
+  ARGF.binmode
+  ARGF.each_char { |c| p c.bytes }
+end

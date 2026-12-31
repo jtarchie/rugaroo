@@ -390,7 +390,7 @@ func (f *fctx) bindRescue(n parser.Node, name string, bind Type, body *parser.St
 	val := expr{x: &ast.TypeAssertExpr{X: leaf("r_"), Type: f.c.goTypeX(bind)}, typ: bind}
 	if outer := f.visibleLocal(name); outer != nil && !f.holdsException(outer) && !f.readAfter(name, n) {
 		// it held another class, and nothing after the clause reads it: a binding of the clause's own
-		v := &local{name: name, goName: goLocalName(name), typ: bind, declared: true, info: outer.owner()}
+		v := &local{name: name, goName: goLocalName(name), typ: bind, info: outer.owner()}
 		f.scope.vars[name] = v
 		f.define(goExpr(v.goName), nodeOf(val))
 		f.discardStmt(goIdentOr(v.goName)) // the reads counted are the outer local's too
@@ -422,13 +422,13 @@ func (f *fctx) bindRescue(n parser.Node, name string, bind Type, body *parser.St
 		}
 	}
 	if f.pass < 2 || !info.hoist {
-		v := &local{name: name, goName: goLocalName(name), typ: bind, declared: true, info: info}
+		v := &local{name: name, goName: goLocalName(name), typ: bind, info: info}
 		f.scope.vars[name] = v
 		f.define(goExpr(v.goName), nodeOf(val))
 		f.noteUnused(v)
 		return
 	}
-	outer := &local{name: name, goName: goLocalName(name), typ: info.typ, declared: true, info: info}
+	outer := &local{name: name, goName: goLocalName(name), typ: info.typ, info: info}
 	f.assignTo(goExpr(outer.goName), f.coerceX(n, val, outer.typ))
 	if isOpt(outer.typ) {
 		f.applyNarrow([]narrowInfo{{local: outer, typ: stripOpt(outer.typ)}})

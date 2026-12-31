@@ -262,31 +262,13 @@ func (c *Compiler) shownWarnings() []string {
 	return slices.DeleteFunc(slices.Clone(c.Warnings), func(w string) bool { return strings.HasPrefix(w, dynSiteMark) })
 }
 
-// useWhy is the root of an untyped argument n, for the report's list of a parameter's uses.
-func (f *fctx) useWhy(n parser.Node, t Type) string {
-	if f.c.env.UntypedReport == "" || f.pass != 2 || t == nil || !isAny(stripOpt(t)) {
-		return ""
-	}
-	if en, ok := n.(*exprNode); ok {
-		n = en.Node
-	}
-	text := ""
-	_ = catchCompileError(func() {
-		w := f.untypedWhy(n, 1)
-		if text = w.text; w.root.passes() {
-			text = w.root.kind + " " + w.root.name
-		}
-	})
-	return text
-}
-
-// amendWhy puts what growState or the final pass did to key in front of the round's own reason.
+// amendWhy puts what the final pass did to key in front of the solve's own reason.
 func (inf *inference) amendWhy(key pendingKey, text string) {
 	if inf.why == nil {
 		return
 	}
 	if old := inf.why[key]; old != "" {
-		text += "; this round: " + old
+		text += "; the solve: " + old
 	}
 	inf.why[key] = text
 }
@@ -298,24 +280,22 @@ func (c *Compiler) rootReason(r untypedRoot) string {
 	case r.key != "":
 		switch {
 		case c.infer == nil:
-			return none + " (no inference rounds ran)"
+			return none + " (no solve ran)"
 		case c.infer.why[r.key] != "":
 			return c.infer.why[r.key]
-		case c.infer.none[r.key]:
-			return "no call typed it in the last round, and it recorded no uses"
 		}
-		return none + " (the last round did not decide this key)"
+		return none + " (the solve did not decide this key)"
 	case r.kind == "block param" && r.m != nil:
 		return c.yieldReason(r.m)
 	case r.lam != "":
 		var parts []string
 		for i := range maxStoredBlockArgs {
-			if k := r.lam.arg(i); c.infer != nil && (c.infer.why[k] != "" || c.infer.none[k]) {
+			if k := r.lam.arg(i); c.infer != nil && c.infer.why[k] != "" {
 				parts = append(parts, fmt.Sprintf("parameter %d: %s", i, c.rootReason(untypedRoot{key: k})))
 			}
 		}
 		if len(parts) == 0 {
-			return none + " (no round decided this lambda's parameters)"
+			return none + " (the solve did not decide this lambda's parameters)"
 		}
 		return strings.Join(parts, " | ")
 	case r.m != nil:
@@ -412,11 +392,7 @@ func (c *Compiler) untypedReport() string {
 		top += len(e.sites)
 	}
 	var b strings.Builder
-	lane := "default rounds"
-	if c.env.InferUnknown {
-		lane = "RUGAROO_INFER_UNKNOWN rounds"
-	}
-	fmt.Fprintf(&b, "rugaroo: untyped report (%s): %d dynamic call sites, %d roots; the top 10 roots cover %d sites\n", lane, total, len(entries), top)
+	fmt.Fprintf(&b, "rugaroo: untyped report: %d dynamic call sites, %d roots; the top 10 roots cover %d sites\n", total, len(entries), top)
 	for i, e := range entries {
 		fmt.Fprintf(&b, "%4d. %d sites: %s\n", i+1, len(e.sites), text(e))
 		fmt.Fprintf(&b, "      why: %s\n", c.rootReason(e.root))

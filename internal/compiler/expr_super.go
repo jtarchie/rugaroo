@@ -93,11 +93,6 @@ func (f *fctx) genSuper(n parser.Node, args *parser.ArgumentsNode, forwarding bo
 		if !e.M.solving || e.M.slotOwn == nil {
 			f.c.inferRet(e.M)
 		}
-		if f.lenient() { // an override's super is no evidence of what the method's other (dynamic) callers pass (bindata's String#assign)
-			saved := f.superTarget
-			f.superTarget = e.M
-			defer func() { f.superTarget = saved }()
-		}
 	}
 	if e == nil && f.m.superBridge {
 		// the target depends on the includer: its bridge calls it (superBridges)

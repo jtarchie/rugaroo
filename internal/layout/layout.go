@@ -46,6 +46,8 @@ type decl struct {
 	owner      string       // the user class it belongs to
 	unit       string       // the package it lands in
 	hook       string       // the variable its body moved behind, when it reaches a package above its own
+	body       string       // the package that body is in
+	user       *userPart    // the part of the body that package main puts before it
 	index      int
 }
 
@@ -76,6 +78,15 @@ type splitter struct {
 	anon  map[string]string          // an anonymous class's gem namespace
 	gems  map[string]bool            // packages of gem code alone
 	lits  map[string][]string        // each package's string literals
+
+	rank    map[string]int             // the stable packages, each after those it imports (stable.go)
+	drop    map[ast.Node]token.Pos     // what a stable package's text leaves out, up to where
+	partial map[*ast.CompositeLit]bool // raised lists that keep some of their elements below
+	lifted  map[ast.Node]*lift         // closures a hook makes
+	chunks  []chunk                    // the parts of main's body that are other packages'
+	lines   [][]int                    // the //line comments
+	ids     *classIDs                  // the class IDs; nil for one package
+	below   map[string]bool            // every local name in the stable packages
 }
 
 // Split lays src out under the module path. The result maps a file's path in the module to its text; go.mod is the caller's.
@@ -106,7 +117,8 @@ func Library(src []byte, module string, core map[string]string) (map[string][]by
 func split(src []byte, module string, core map[string]string, single bool, a *api) (map[string][]byte, error) {
 	s := &splitter{api: a, src: src, core: core, module: module, fset: token.NewFileSet(), of: map[types.Object]*decl{}, merged: map[string]string{}, from: map[string]string{},
 		names: map[types.Object]string{}, member: map[string]string{}, locals: map[string]bool{}, idents: map[string]string{}, uses: map[*ast.Ident]bool{}, meth: map[types.Object]method{},
-		lists: map[*ast.KeyValueExpr]bool{}, wide: map[*ast.Ident]bool{}, anon: map[string]string{}}
+		lists: map[*ast.KeyValueExpr]bool{}, wide: map[*ast.Ident]bool{}, anon: map[string]string{},
+		drop: map[ast.Node]token.Pos{}, lifted: map[ast.Node]*lift{}, partial: map[*ast.CompositeLit]bool{}, below: map[string]bool{}}
 	f, err := parser.ParseFile(s.fset, "main.go", src, parser.ParseComments|parser.SkipObjectResolution)
 	if err != nil {
 		return nil, fmt.Errorf("layout: %w", err)
@@ -130,11 +142,14 @@ func split(src []byte, module string, core map[string]string, single bool, a *ap
 	s.anonymousClasses()
 	s.subclassLists()
 	s.widen()
+	s.readIDs()
 	err = s.assign()
 	if err != nil {
 		return nil, err
 	}
+	s.siteIDs()
 	s.raiseLists()
+	s.loadChunks()
 	s.shareLiterals()
 	s.methods()
 	s.rename()
@@ -408,6 +423,9 @@ func (s *splitter) deps(n ast.Node, f func(*decl)) {
 		return
 	}
 	ast.Inspect(n, func(n ast.Node) bool {
+		if s.drop[n] != token.NoPos || s.lifted[n] != nil {
+			return false
+		}
 		if kv, ok := n.(*ast.KeyValueExpr); ok {
 			if _, list := s.lists[kv]; list {
 				return false
@@ -675,50 +693,92 @@ func (s *splitter) reach() map[string]map[string]bool {
 	return g
 }
 
-// hooks moves to package main the body of each function that names a package its own may not import: the runtime's few
-// switches over every class (rbClassOf, rbUnbox), which the closed world only knows at the top.
+// hooks moves up the body of each function that names a package its own may not import: the runtime's few switches over every
+// class (rbClassOf, rbUnbox), which the closed world only knows at the top. A body goes no higher than it must, so that only
+// what names the user's code is package main's.
 func (s *splitter) hooks() error {
+	s.order()
+	s.numberIDs()
+	s.raiseDispatchers()
 	g := s.reach()
 	seen := map[string]bool{}
-	for _, d := range s.decls {
-		if d.unit == mainUnit {
-			continue
-		}
-		var up *decl
-		s.deps(d.node, func(x *decl) {
-			if x.unit != d.unit && (d.unit == rtUnit || !g[d.unit][x.unit]) {
-				up = x
-			}
-		})
-		if up == nil {
-			continue
-		}
-		if !s.canHook(d) {
-			return fmt.Errorf("%s (package %s) needs %s (package %s) and is not a plain function", s.show(d), d.unit, s.show(up), up.unit)
-		}
-		for _, n := range d.surface() {
-			var out *decl
-			s.deps(n, func(x *decl) {
-				if x.unit != d.unit && (d.unit == rtUnit || !g[d.unit][x.unit]) {
-					out = x
-				}
-			})
-			if out != nil {
-				return fmt.Errorf("the signature of %s (package %s) names %s (package %s)", s.show(d), d.unit, s.show(out), out.unit)
-			}
-		}
-		h := "Hook"
-		if d.recv != nil {
-			h += upper(strings.TrimLeft(d.recv.Name(), "_"))
-		}
-		h += upper(strings.TrimLeft(strings.TrimPrefix(d.objs[0].Name(), "rb"), "_"))
+	name := func(h string) string {
 		for seen[h] {
 			h += "_"
 		}
 		seen[h] = true
-		d.hook = h
+		return h
+	}
+	for _, d := range s.decls {
+		if d.unit == mainUnit {
+			continue
+		}
+		reaches := func(u string) bool { return u == d.unit || d.unit != rtUnit && g[d.unit][u] }
+		above := func(n ast.Node) bool {
+			for u := range s.unitsOf(n, d.unit) {
+				if !reaches(u) {
+					return true
+				}
+			}
+			return false
+		}
+		if !above(d.node) && (d.unit != rtUnit || !alwaysHook[s.show(d)]) {
+			continue
+		}
+		if !s.canHook(d) {
+			if d.unit != rtUnit || !s.liftClosures(d, above) {
+				up := s.firstAbove(d.node, reaches)
+				if up == nil {
+					continue // class IDs alone, which any package can name
+				}
+				return fmt.Errorf("%s (package %s) needs %s (package %s) and is not a plain function", s.show(d), d.unit, s.show(up), up.unit)
+			}
+			s.nameLifts(d, name)
+			continue
+		}
+		for _, n := range d.surface() {
+			if out := s.firstAbove(n, reaches); out != nil {
+				return fmt.Errorf("the signature of %s (package %s) names %s (package %s)", s.show(d), d.unit, s.show(out), out.unit)
+			}
+		}
+		d.hook = name(s.hookName(d))
+		s.placeBody(d)
 	}
 	return nil
+}
+
+// placeBody says where a hooked function's body goes: to the package that may name all it does, but for the arms that know the
+// user's classes, which go to package main when they can be asked first. A gem's arms are not split off the runtime's the same
+// way: each value of the runtime's would be asked about twice (4% of a Sinatra request), and a gem does not change.
+func (s *splitter) placeBody(d *decl) {
+	d.body = mainUnit
+	if !s.stable(d.unit) {
+		return
+	}
+	body := d.node.(*ast.FuncDecl).Body
+	d.body = s.lower(s.unitsOf(body, d.unit))
+	if d.body == mainUnit && !d.ownLine && s.splitBody(d) {
+		d.body = s.lower(s.unitsOf(body, d.unit))
+	}
+}
+
+func (s *splitter) hookName(d *decl) string {
+	h := "Hook"
+	if d.recv != nil {
+		h += upper(strings.TrimLeft(d.recv.Name(), "_"))
+	}
+	return h + upper(strings.TrimLeft(strings.TrimPrefix(d.objs[0].Name(), "rb"), "_"))
+}
+
+// firstAbove is a declaration n names in a package reaches refuses, or nil.
+func (s *splitter) firstAbove(n ast.Node, reaches func(string) bool) *decl {
+	var up *decl
+	s.deps(n, func(x *decl) {
+		if up == nil && !reaches(x.unit) {
+			up = x
+		}
+	})
+	return up
 }
 
 func (s *splitter) show(d *decl) string {
@@ -744,13 +804,27 @@ func exported(n string) string {
 	return upper(n)
 }
 
-// home is the package a use of an identifier is compiled in: a hooked function's body and a raised list are in main.
+// home is the package a use of an identifier is compiled in: a hooked function's body, a raised list, a lifted closure and a
+// part of main are not in their declaration's.
 func (s *splitter) home(d *decl, p token.Pos) string {
 	if d.hook != "" && p >= d.node.(*ast.FuncDecl).Body.Pos() {
-		return mainUnit
+		if d.user != nil && d.user.has(p) {
+			return mainUnit
+		}
+		return d.body
 	}
 	if s.raised(d, p) {
 		return mainUnit
+	}
+	for n, l := range s.lifted {
+		if p >= n.Pos() && p < n.End() {
+			return l.unit
+		}
+	}
+	if d.name() == "main" && len(s.chunks) > 0 {
+		if c := s.chunkAt(p); c != nil {
+			return c.unit
+		}
 	}
 	return d.unit
 }
@@ -899,16 +973,29 @@ func (s *splitter) renameMembers(where map[string]map[string]bool) {
 		members[m.name] = true
 	}
 	for _, n := range slices.Sorted(maps.Keys(where)) {
-		if ast.IsExported(n) || len(where[n]) < 2 || n == "error" || n == "_" {
+		below := false // a stable package's names do not wait for another to use them
+		for u := range where[n] {
+			below = below || s.stable(u)
+		}
+		if ast.IsExported(n) || !below && len(where[n]) < 2 || n == "error" || n == "_" {
 			continue
 		}
 		e := exported(n)
+		if goMethods[e] {
+			e += "_"
+		}
 		for members[e] {
 			e += "_"
 		}
 		members[e] = true
 		s.member[n] = e
 	}
+}
+
+// goMethods are the names Go's libraries look for on a value: no field or method becomes one.
+var goMethods = map[string]bool{
+	"As": true, "Close": true, "Error": true, "Flush": true, "Format": true, "GoString": true, "Is": true, "Len": true, "Less": true, "Read": true,
+	"ReadFrom": true, "String": true, "Swap": true, "Temporary": true, "Timeout": true, "Unwrap": true, "Write": true, "WriteString": true, "WriteTo": true,
 }
 
 func (s *splitter) renameTop(crossed map[types.Object]bool) {
@@ -928,8 +1015,9 @@ func (s *splitter) renameTop(crossed map[types.Object]bool) {
 		if d == nil || n == "main" {
 			continue
 		}
+		out := crossed[o] || s.stable(d.unit) // a stable package's names do not wait for another to use them
 		e := s.strip(n, d)
-		if crossed[o] {
+		if out {
 			e = exported(e)
 		}
 		if e == n {
@@ -937,7 +1025,7 @@ func (s *splitter) renameTop(crossed map[types.Object]bool) {
 		}
 		if taken[d.unit][e] || s.locals[e] || types.Universe.Lookup(e) != nil {
 			e = n
-			if crossed[o] {
+			if out {
 				e = exported(n)
 			}
 			for e != n && (taken[d.unit][e] || s.locals[e]) {
@@ -955,6 +1043,13 @@ func (s *splitter) nameUnits() {
 	if s.api != nil {
 		s.idents[mainUnit] = "program"
 	}
+	for id, o := range s.info.Defs { // a local of the user's does not rename a package for the others: alias
+		if o != nil && s.locals[id.Name] && !s.below[id.Name] && o.Parent() != s.pkg.Scope() && !isMember(o) {
+			if d := s.declAt(id.Pos()); d != nil && s.stable(s.home(d, id.Pos())) {
+				s.below[id.Name] = true
+			}
+		}
+	}
 	for _, d := range s.decls {
 		if s.idents[d.unit] != "" {
 			continue
@@ -963,11 +1058,23 @@ func (s *splitter) nameUnits() {
 		if token.IsKeyword(id) || types.Universe.Lookup(id) != nil || id == "main" && d.unit != mainUnit {
 			id += "pkg"
 		}
-		for s.locals[id] || s.importName(id) || d.unit != rtUnit && id == rtUnit || slices.Contains(slices.Collect(maps.Values(s.idents)), id) {
+		for s.below[id] || s.importName(id) || d.unit != rtUnit && id == rtUnit || slices.Contains(slices.Collect(maps.Values(s.idents)), id) {
 			id += "pkg"
 		}
 		s.idents[d.unit] = id // the runtime keeps rt as its package's name and is imported under this one
 	}
+}
+
+// alias is the name package in imports unit under: its own, unless a local of the user's code has it.
+func (s *splitter) alias(unit, in string) string {
+	id := s.idents[unit]
+	if s.stable(in) {
+		return id
+	}
+	for s.locals[id] || id != s.idents[unit] && slices.Contains(slices.Collect(maps.Values(s.idents)), id) {
+		id += "pkg"
+	}
+	return id
 }
 
 // positional calls f for each field a literal without keys sets (rbIvar{"@x", v, false, false}): it names them all.

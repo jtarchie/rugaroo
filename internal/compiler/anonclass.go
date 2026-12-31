@@ -205,19 +205,17 @@ func (c *Compiler) declareAnonRun(f *File, call *parser.CallNode, cls *Class, ru
 	caps := []string{}
 	var walk func(n parser.Node, nest uint32)
 	walk = func(n parser.Node, nest uint32) {
+		if name, depth, write := localUse(n); depth > nest {
+			if write {
+				c.errorf(f, n, "a Class.new block assigns the enclosing local %s (decision 259)", name)
+			}
+			if !slices.Contains(caps, name) {
+				caps = append(caps, name)
+			}
+		}
 		switch n := n.(type) {
 		case nil, *parser.DefNode:
 			return
-		case *parser.LocalVariableReadNode:
-			if n.Depth > nest && !slices.Contains(caps, n.Name) {
-				caps = append(caps, n.Name)
-			}
-		case *parser.LocalVariableWriteNode:
-			if n.Depth > nest {
-				c.errorf(f, n, "a Class.new block assigns the enclosing local %s (decision 259)", n.Name)
-			}
-		case *parser.LocalVariableOperatorWriteNode, *parser.LocalVariableOrWriteNode, *parser.LocalVariableAndWriteNode:
-			c.errorf(f, n, "a Class.new block assigns an enclosing local (decision 259)")
 		case *parser.BlockNode, *parser.LambdaNode:
 			for _, ch := range n.CompactChildNodes() {
 				walk(ch, nest+1)
@@ -251,6 +249,26 @@ func (c *Compiler) declareAnonRun(f *File, call *parser.CallNode, cls *Class, ru
 // a program can call by accident.
 const anonBodyName = "rugaroo_class_body"
 
+// localUse is the local n itself reads or writes and how many blocks out it lives; "" when n is neither. A target is a
+// write from a multiple assignment, a for, a rescue, a pattern or a regexp's named group.
+func localUse(n parser.Node) (name string, depth uint32, write bool) {
+	switch n := n.(type) {
+	case *parser.LocalVariableReadNode:
+		return n.Name, n.Depth, false
+	case *parser.LocalVariableWriteNode:
+		return n.Name, n.Depth, true
+	case *parser.LocalVariableOperatorWriteNode:
+		return n.Name, n.Depth, true
+	case *parser.LocalVariableOrWriteNode:
+		return n.Name, n.Depth, true
+	case *parser.LocalVariableAndWriteNode:
+		return n.Name, n.Depth, true
+	case *parser.LocalVariableTargetNode:
+		return n.Name, n.Depth, true
+	}
+	return "", 0, false
+}
+
 // outerLocal is the first local body reads or writes from outside its block: any such use (`v ||= 1`, `v, w = ...`) diverges once it becomes a def.
 func outerLocal(body parser.Node) string {
 	found := ""
@@ -259,23 +277,11 @@ func outerLocal(body parser.Node) string {
 		if n == nil || found != "" {
 			return
 		}
-		name, depth := "", uint32(0)
-		switch n := n.(type) {
-		case *parser.LocalVariableReadNode:
-			name, depth = n.Name, n.Depth
-		case *parser.LocalVariableWriteNode:
-			name, depth = n.Name, n.Depth
-		case *parser.LocalVariableOperatorWriteNode:
-			name, depth = n.Name, n.Depth
-		case *parser.LocalVariableOrWriteNode:
-			name, depth = n.Name, n.Depth
-		case *parser.LocalVariableAndWriteNode:
-			name, depth = n.Name, n.Depth
-		case *parser.LocalVariableTargetNode:
-			name, depth = n.Name, n.Depth
+		switch n.(type) {
 		case *parser.BlockNode, *parser.LambdaNode:
 			nest++
 		}
+		name, depth, _ := localUse(n)
 		if depth > nest {
 			found = name
 			return

@@ -1048,7 +1048,7 @@ class Hash < Object
   #: () -> self
   def to_hash = self
 
-  # A Hash's entries as an untyped Hash, else nil; an object's to_hash is called (untyped return as Array.try_convert).
+  # A Hash (or a subclass's object) itself, else nil; an object's to_hash is called (untyped return as Array.try_convert).
   # @dynamic
   #: (untyped) -> untyped
   def self.try_convert(obj)
@@ -1067,8 +1067,8 @@ class Hash < Object
 
   #: (untyped) -> untyped
   def self.__try_hash(obj) = %x{
-    if h, ok := rbUnbox(obj).(Hash_Any); ok {
-      return h._ToAny()
+    if _, ok := rbUnbox(obj).(Hash_Any); ok {
+      return obj // itself: a subclass's object, or one the caller changes
     }
     return nil
   }

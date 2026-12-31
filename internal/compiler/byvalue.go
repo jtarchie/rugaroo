@@ -74,8 +74,8 @@ func (c *Compiler) markValueClasses() {
 
 // observesIdentity reports an identity call or ObjectSpace/WeakRef anywhere in user or gem code (identityNames).
 func (c *Compiler) observesIdentity() bool {
-	for _, f := range c.files {
-		if f.isPrelude() || f.valueGen || f.Root == nil {
+	for _, f := range c.allCode() {
+		if f.valueGen {
 			continue
 		}
 		if anyNode(f.Root, func(n parser.Node) bool {

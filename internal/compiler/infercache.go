@@ -27,14 +27,14 @@ import (
 	"github.com/rugaroo-ruby/rugaroo/internal/boot"
 )
 
-// Decision 430: the rounds' result is kept on disk so an unchanged program compiles in one pass; any changed input compiles cold, as rounds started from a stale seed can end elsewhere.
+// Decision 430: the solve's result is kept on disk so an unchanged program compiles in one pass; any changed input compiles cold, as a solve started from a stale seed can end elsewhere.
 
 var inferCacheOn atomic.Bool
 
 // SetInferCache turns the inference cache on for this process; the CLI does, tests do not, so the oracle stays cold.
 func SetInferCache(on bool) { inferCacheOn.Store(on) }
 
-const inferCacheVersion = 11 // 11: every look at the disk, not only the files read (decision 633); 4: the solve's whole state, so a hit runs none (decision 510); 5: no_opt_store (decision 537); 6: no_fresh (decision 538); 7: Unstable's environment (decision 628); 8: void_open (decision 630); 9: mixed (decision 526); 10: a Method's Opt (decision 141)
+const inferCacheVersion = 12 // 4: the solve's whole state, so a hit runs none (decision 510); 5: no_opt_store (decision 537); 6: no_fresh (decision 538); 7: Unstable's environment (decision 628); 8: void_open (decision 630); 9: mixed (decision 526); 10: a Method's Opt (decision 141); 11: none, no_drop, hard_any and settling gone (decision 504); 12: every look at the disk, not only the files read (decision 633)
 
 // cachedType is a Type with its classes by Ruby name; decode builds placeholder classes that rehome resolves.
 type cachedType struct {
@@ -195,13 +195,10 @@ type inferCacheFile struct {
 	Inputs    map[string]string         `json:"inputs"`
 	Types     map[pendingKey]cachedType `json:"types"`
 	NoUnion   []pendingKey              `json:"no_union,omitempty"`
-	None      []pendingKey              `json:"none,omitempty"`
-	NoDrop    []pendingKey              `json:"no_drop,omitempty"`
 	From      map[pendingKey]string     `json:"from,omitempty"`
 	Instances []string                  `json:"instances,omitempty"`
 	Refine    map[string]*refineRecord  `json:"refine,omitempty"` // refineIvars' outcome per final-pass kind (decision 433)
 	// what else the last final pass read of the solves (decision 510): a hit is that pass, so it must see all of it
-	HardAny      []pendingKey              `json:"hard_any,omitempty"`
 	GraphForce   []pendingKey              `json:"graph_force,omitempty"`
 	NoOptStore   []pendingKey              `json:"no_opt_store,omitempty"`
 	NoFresh      []pendingKey              `json:"no_fresh,omitempty"`
@@ -212,7 +209,6 @@ type inferCacheFile struct {
 	GraphKeep    map[pendingKey]cachedType `json:"graph_keep,omitempty"`
 	GraphRepairs int                       `json:"graph_repairs,omitempty"`
 	WidenRedo    int                       `json:"widen_redo,omitempty"`
-	Settling     bool                      `json:"settling,omitempty"`
 	Resolved     bool                      `json:"resolved,omitempty"`
 	Recv         map[string]cachedType     `json:"recv,omitempty"`     // callRecv by callKey
 	Branches     map[string]string         `json:"branches,omitempty"` // branchReads
@@ -371,12 +367,12 @@ func (cf *inferCacheFile) inference() *inference {
 		}
 		return m
 	}
-	inf.none, inf.noUnion, inf.noDrop = set(cf.None), set(cf.NoUnion), set(cf.NoDrop)
-	inf.hardAny, inf.graphForce, inf.noOptStore, inf.noFresh = set(cf.HardAny), set(cf.GraphForce), set(cf.NoOptStore), set(cf.NoFresh)
+	inf.noUnion = set(cf.NoUnion)
+	inf.graphForce, inf.noOptStore, inf.noFresh = set(cf.GraphForce), set(cf.NoOptStore), set(cf.NoFresh)
 	inf.mixed, inf.mixedRepairs = set(cf.Mixed), cf.MixedRepairs
 	inf.voidOpen = set(cf.VoidOpen)
 	inf.optStoreRepairs = cf.OptRepairs
-	inf.graphRepairs, inf.settling, inf.resolved = cf.GraphRepairs, cf.Settling, cf.Resolved
+	inf.graphRepairs, inf.resolved = cf.GraphRepairs, cf.Resolved
 	if cf.GraphKeep != nil {
 		inf.graphKeep = map[pendingKey]Type{}
 		for k, ct := range cf.GraphKeep {
@@ -475,12 +471,12 @@ func writeInferCache(path string, opts *options) error {
 		slices.Sort(out)
 		return out
 	}
-	cf.None, cf.NoUnion, cf.NoDrop = keys(inf.none), keys(inf.noUnion), keys(inf.noDrop)
-	cf.HardAny, cf.GraphForce, cf.NoOptStore, cf.NoFresh = keys(inf.hardAny), keys(inf.graphForce), keys(inf.noOptStore), keys(inf.noFresh)
+	cf.NoUnion = keys(inf.noUnion)
+	cf.GraphForce, cf.NoOptStore, cf.NoFresh = keys(inf.graphForce), keys(inf.noOptStore), keys(inf.noFresh)
 	cf.Mixed, cf.MixedRepairs = keys(inf.mixed), inf.mixedRepairs
 	cf.VoidOpen = keys(inf.voidOpen)
 	cf.OptRepairs = inf.optStoreRepairs
-	cf.GraphRepairs, cf.WidenRedo, cf.Settling, cf.Resolved = inf.graphRepairs, opts.widenRedo, inf.settling, inf.resolved
+	cf.GraphRepairs, cf.WidenRedo, cf.Resolved = inf.graphRepairs, opts.widenRedo, inf.resolved
 	if inf.graphKeep != nil {
 		cf.GraphKeep = map[pendingKey]cachedType{}
 		for k, t := range inf.graphKeep {

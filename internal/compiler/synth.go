@@ -60,20 +60,15 @@ func (f *File) shiftLines(n int) {
 		return
 	}
 	f.lines = append(make([]int, n), f.lines...)
-	f.leading = shiftKeys(f.leading, n, func(cs []comment) []comment {
-		for i := range cs {
-			cs[i].line += n
-		}
-		return cs
-	})
-	f.trailing = shiftKeys(f.trailing, n, func(s string) string { return s })
-	f.typeArgs = shiftKeys(f.typeArgs, n, func(s string) string { return s })
+	f.leading = shiftKeys(f.leading, n)
+	f.trailing = shiftKeys(f.trailing, n)
+	f.typeArgs = shiftKeys(f.typeArgs, n)
 }
 
-func shiftKeys[V any](m map[int]V, n int, fix func(V) V) map[int]V {
+func shiftKeys[V any](m map[int]V, n int) map[int]V {
 	out := make(map[int]V, len(m))
 	for k, v := range m {
-		out[k+n] = fix(v)
+		out[k+n] = v
 	}
 	return out
 }

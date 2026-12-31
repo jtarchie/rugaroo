@@ -21,7 +21,7 @@ func TestPackages(t *testing.T) {
 	for name, files := range map[string][]string{
 		"015_namespaces": {"main.go"},
 		"078_backtrace":  {"main.go"},
-		"116_cuba_web":   {"rack/builder.go", "cuba/cuba.go", "rackup/server.go", "0_hooks.go", "main.go"},
+		"116_cuba_web":   {"rack/builder.go", "cuba/cuba.go", "rackup/server.go", "rackup/0_hooks.go", "main.go"},
 		"147_roda_web":   {"rack/request.go", "roda/request.go", "apppkg/main.go", "0_hooks.go", "main.go"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -137,7 +137,7 @@ func TestPackagesCoreFiles(t *testing.T) {
 	want := map[string]string{
 		"type String string": "string.go", "type Integer int": "integer.go", "type Array[": "array.go", "type Hash[": "hash.go",
 		"type Object struct": "object.go", "type Exception struct": "exception.go", "type KeyError struct": "exception.go",
-		"func NewKeyError(": "exception.go", "func (*Array[E]) rbFrom(": "go_array.go",
+		"func NewKeyError(": "exception.go", "func (*Array[E]) RbFrom(": "go_array.go",
 	}
 	for name, c := range map[string]struct {
 		src  string
@@ -244,6 +244,16 @@ func runLaid(t *testing.T, dir string, files map[string][]byte, gems ...string) 
 const shapesGem = `# frozen_string_literal: true
 
 module Shapes
+  @routes = {} #: Hash[String, untyped]
+
+  def self.on(path, &block)
+    @routes[path] = block
+  end
+
+  def self.call(path, arg)
+    @routes.fetch(path, nil)&.call(arg) || "no #{path}"
+  end
+
   module Owned
     attr_accessor :owner
   end
@@ -316,6 +326,22 @@ end
 
 Shapes::Shape.owner = Dot
 puts Shapes::Square.new(3), Drawing::Circle.new(2), Dot.new("dot")
+things = [Drawing::Circle.new(4), "word", nil] #: Array[untyped]
+puts things.map { |t| t.nil? ? "nothing" : t.to_s }
+Shapes.on("pen") { |arg| "pen #{arg}" }
+puts Shapes.call("pen", "one"), Shapes.call("ink", "two")
+
+# what the edits below would be first to use is here, since the runtime has only what the program uses
+Size = Struct.new(:width, :height)
+puts Size.new(1, 2).width
+class Blot < StandardError
+  def color = "blue"
+end
+begin
+  raise Blot, "spilled"
+rescue Blot => blot
+  puts blot.color, blot.message
+end
 puts Drawing::Pen.new.ink, Drawing::Pen.new.ink.frozen?
 p Shapes::Shape.kinds, Shapes::Shape.subclasses, Shapes::Shape.owner, Shapes::Shape.stamp
 puts Drawing::Circle.new(1).trace
@@ -333,20 +359,79 @@ p "main literal".frozen?, "main literal".dup.frozen?, "main #{Dot}".frozen?
 		"gem's string": {"blue ink", "gem stamp", "drawing"},
 		"body":         {"@radius * 3", "@radius * 3 + 1", "drawing"},
 		"main literal": {"main literal", "another literal", "."},
+		"new method":   {"    def ink =", "    def shade(by) = \"shade #{by}\"\n\n    def ink =", "."},
+		"new class":    {"class Dot < Shapes::Shape\nend\n", "class Dot < Shapes::Shape\nend\n\nclass Line < Shapes::Shape\n  def area = 1\nend\nputs Line.new(\"line\")\n", "."},
+		"new error":    {"Shapes::Shape.owner = Dot\n", "class Smudge < StandardError\n  def hint = \"wipe\"\nend\nbegin\n  raise Smudge, \"x\"\nrescue Smudge => smudge\n  puts smudge.hint, smudge.message\nend\nShapes::Shape.owner = Dot\n", "."},
+		"new struct":   {"Shapes::Shape.owner = Dot\n", "Pair = Struct.new(:left, :right)\nputs Pair.new(1, 2).left\nShapes::Shape.owner = Dot\n", "."},
+		"untyped call": {"nil? ? \"nothing\" : t.to_s }", "nil? ? \"none\" : \"a thing\" }\nputs things.map { |t| t.to_s }", "."},
+		"route":        {"\"pen #{arg}\" }", "\"pen #{arg}\" }\nShapes.on(\"ink\") { |arg| \"#{arg} ink\" }", "."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			edited := layGems(t, dir, strings.ReplaceAll(src, c.old, c.new), gems)
-			var changed []string
-			for f := range maps.Keys(edited) {
-				if !bytes.Equal(edited[f], base[f]) {
-					changed = append(changed, f)
-				}
+			changed := changedFiles(base, edited)
+			user := func(f string) bool { return filepath.Dir(f) == c.dir }
+			if c.dir == "." { // a new name or class may also reach the user's other packages
+				user = func(f string) bool { return !strings.HasPrefix(f, "internal/") && !strings.HasPrefix(f, "shapes/") }
 			}
-			slices.Sort(changed)
-			if len(changed) == 0 || len(edited) != len(base) || slices.ContainsFunc(changed, func(f string) bool { return filepath.Dir(f) != c.dir }) {
+			if len(changed) == 0 || slices.ContainsFunc(changed, func(f string) bool { return !user(f) }) {
 				t.Errorf("changed %v, want files of %s alone", changed, c.dir)
 			}
 			runLaid(t, dir, edited, "shapes")
+		})
+	}
+}
+
+// changedFiles are the files that differ between two layouts.
+func changedFiles(a, b map[string][]byte) []string {
+	all := maps.Clone(a)
+	maps.Copy(all, b)
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(all)), func(f string) bool { return bytes.Equal(a[f], b[f]) })
+}
+
+// TestPackagesEditGems: with real gems too, an edit of the app of each kind changes package main alone.
+func TestPackagesEditGems(t *testing.T) {
+	skipSlow(t)
+	requireToolchain(t)
+	file := filepath.Join("examples", "116_cuba_web", "main.rb")
+	src, err := os.ReadFile(file) //nolint:gosec // repo path
+	if err != nil {
+		t.Fatal(err)
+	}
+	lay := func(t *testing.T, src string) map[string][]byte {
+		t.Helper()
+		code, _, err := CompileWithGems(t.Context(), file, []byte(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files, err := Packages(code, "gen")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return files
+	}
+	base := lay(t, string(src))
+	if base["rack/builder.go"] == nil {
+		t.Fatalf("no package for rack in %v", slices.Sorted(maps.Keys(base)))
+	}
+	const start = "ready = Queue.new"
+	for name, c := range map[string][2]string{
+		"literal":      {"<h1>home", "<h1>hame"},
+		"new method":   {start, "#: (String) -> String\ndef wave(name) = \"wave #{name}\"\nputs wave(\"x\")\n\n" + start},
+		"new class":    {start, "class Extra\n  def hi(n) = n + 1\nend\nputs Extra.new.hi(2)\n\n" + start},
+		"new error":    {start, "class Odd < StandardError\n  def hint = \"odd\"\nend\nbegin\n  raise Odd, \"x\"\nrescue Odd => e\n  puts e.hint\nend\n\n" + start},
+		"new struct":   {start, "Pair = Struct.new(:left, :right)\nputs Pair.new(1, 2).left\n\n" + start},
+		"untyped call": {"res.html \"<p>", "res.text q.size.to_s\n    res.html \"<p>"},
+		"route":        {"  on post, \"items\"", "  on get, \"about\", :id do |id|\n    res.text \"about #{id}\"\n  end\n\n  on post, \"items\""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			edited := strings.Replace(string(src), c[0], c[1], 1)
+			if edited == string(src) {
+				t.Fatalf("no %q in the example", c[0])
+			}
+			changed := changedFiles(base, lay(t, edited))
+			if len(changed) == 0 || slices.ContainsFunc(changed, func(f string) bool { return filepath.Dir(f) != "." }) {
+				t.Errorf("changed %v, want files of package main alone", changed)
+			}
 		})
 	}
 }

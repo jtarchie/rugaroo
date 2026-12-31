@@ -52,11 +52,7 @@ func (c *Compiler) inferFromRoot(m *Method) bool {
 	}
 	r.Ret = nil
 	c.inferRet(r)
-	if m.Ret == nil {
-		return false
-	}
-	c.noteCallee(m)
-	return true
+	return m.Ret != nil
 }
 
 // slotName is the name m is called by: a def a prepended module's copy replaced has a hidden one (decision 199).
@@ -228,7 +224,6 @@ func (c *Compiler) solveDefs(root *Method, ret Type, noReturns bool) {
 	}
 	s.finish()
 	done = true
-	c.countRetWalk(root)
 }
 
 // bodies infers each override's own value. With drop, a statement that fails (it needs a value of the slot nothing has
@@ -245,7 +240,7 @@ func (s *slotSolve) bodies(drop bool) *compileError {
 			case s.root.recursed && !s.c.gemFile(m.File):
 				return err
 			case s.c.round: // as retFailed's
-				t, m.retWhy, m.roundRet = s.c.awaited(pendRound), "body fails with its parameters untyped (inference round)", true
+				t, m.retWhy = s.c.awaited(pendRound), "body fails with its parameters untyped (inference round)"
 			case s.c.gemFile(m.File):
 				t, m.retWhy = TAny{}, "body does not compile under its nil slot"
 			default:
@@ -374,8 +369,6 @@ func (c *Compiler) slotBody(m *Method, drop bool) Type {
 	m.inferring = true
 	c.retStack = append(c.retStack, m)
 	defer func() { m.inferring = was; c.retStack = c.retStack[:len(c.retStack)-1] }()
-	defer c.bufferRetUses(m)()
-	defer c.beginWalk(m)()
 	nw := len(c.Warnings)
 	defer func() { c.dropWarnings(nw) }() // emitMethod warns for real
 	var ts []Type
@@ -386,11 +379,7 @@ func (c *Compiler) slotBody(m *Method, drop bool) Type {
 	if len(ts) == 0 && m.Node.Body != nil && endsInRaise(m.Node.Body) {
 		return nil
 	}
-	ret := c.joinReturns(m, c.roundBottomReturns(m, ts), TNil{})
-	m.roundRet = c.awaitsParams(m, ret)
-	c.noteHardAny(m, ret)
-	c.countRetWalk(m)
-	return ret
+	return c.joinReturns(m, ts, TNil{})
 }
 
 // slotSuper is the value of super into e's method, r: what that body answers, not what the overrides its return was

@@ -1513,11 +1513,6 @@ func (f *fctx) genYield0(n *parser.YieldNode) expr {
 		args = n.Arguments.Arguments
 	}
 	if name := f.m.optionalBlockLocal(); name != "" {
-		if f.c.round && f.blockSig != nil { // an optional block's yield is a Proc call: record its values here
-			for i, a := range args {
-				f.probe(func() { _ = catchCompileError(func() { f.noteYield(i, a, f.genExpr(a, nil).typ) }) })
-			}
-		}
 		if v := f.visibleLocal(name); v != nil && isOpt(v.typ) {
 			return f.yieldMaybeMissing(n, v, args)
 		}
@@ -1631,7 +1626,6 @@ func (f *fctx) yieldValues(n parser.Node, args []parser.Node) expr {
 			want = nil
 		}
 		e := f.genExpr(a, want)
-		f.noteYield(i, a, e.typ)
 		codes = append(codes, f.coerce(a, e, f.blockSig.Params[i]))
 	}
 	if f.iterator && f.closures > 0 { // inside a block the method passes on (`@lock.synchronize { yield x }`): it runs during the
@@ -1650,9 +1644,6 @@ func (f *fctx) yieldValues(n parser.Node, args []parser.Node) expr {
 		return expr{x: nil, typ: TVoid{}, stmt: true}
 	}
 	if f.blockSig.Self != nil { // an escaped block: its self is rebound by instance_eval, so a lexical call is a compile error (decision 164)
-		if f.blockSig.SelfPending != "" {
-			f.noteUse(Param{Pending: f.blockSig.SelfPending}, n, f.concreteSelf(f.selfType))
-		}
 		f.errorf(n, "a block stored from &%s cannot also be called here (yield/blk.call): its self is rebound by instance_eval", f.m.BlockParam)
 	}
 	return withNode(goCall("blk", "", codes...), f.blockSig.Ret)
@@ -1677,7 +1668,6 @@ func (f *fctx) blockParam(name string, typ Type) *local {
 		info.bin = true
 	}
 	f.declBin = false
-	v.declared = true
 	return v
 }
 

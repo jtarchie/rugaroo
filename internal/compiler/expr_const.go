@@ -596,7 +596,6 @@ func (f *fctx) genGlobalRead(n *parser.GlobalVariableReadNode) expr {
 		// none is added later (rubocop's `$LOADED_FEATURES - before_us` is empty, its cache checksum reads the list;
 		// decision 444). Gem code only: user code still gets the error that names what rugaroo knows.
 		if f.lenient() {
-			f.c.loadedFeatures = true
 			return expr{x: goCall("rbLoadedFeatures", ""), typ: TClass{C: f.c.classes["Array"], Args: []Type{f.cls("String")}}}
 		}
 	case "$VERBOSE":

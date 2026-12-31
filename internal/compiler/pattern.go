@@ -497,6 +497,11 @@ func (f *fctx) patNarrow(e expr, cls *Class) expr {
 			code = e.view
 		}
 	case TUnion: // an any already
+		for _, m := range b.Members {
+			if mc := classOf(m); mc != nil && bignumAsInteger(mc, cls) {
+				cls = mc // `in Integer` on Bignum | String
+			}
+		}
 	case TClass:
 		if !b.C.isStruct() && !isAbstract(b) { // a @go_type value is not an interface: the check was static
 			return e

@@ -103,9 +103,7 @@ func (f *fctx) genArgsX(n parser.Node, m *Method, env map[string]Type, args []pa
 		nargs = len(args)
 	}
 	splatTmp, splatAt, splatElem := f.splatArgs(m, args, exprs != nil || hasRest, npos)
-	var splatNode *parser.SplatNode
 	if splatTmp != "" {
-		splatNode, _ = args[splatAt].(*parser.SplatNode)
 		args, nargs = args[:splatAt], splatAt
 	}
 	if exprs == nil && !hasRest && nargs-1 == npos && f.emptySplat(args) {
@@ -141,9 +139,6 @@ func (f *fctx) genArgsX(n parser.Node, m *Method, env map[string]Type, args []pa
 			a.x = t
 		}
 		a = f.strArgValue(an, m, p, a)
-		f.noteUse(p, an, a.typ)
-		f.noteRecUse(p, an, a.typ)
-		f.noteWideningUse(m, p, an, a.typ)
 		a = f.truncFloat(m, p, env, a)
 		unify(p.Type, a.typ, env)
 		f.bindGemUnbound(m, env, p.Type)
@@ -190,7 +185,6 @@ func (f *fctx) genArgsX(n parser.Node, m *Method, env map[string]Type, args []pa
 			continue
 		}
 		if splatTmp != "" {
-			f.noteSplatUse(p, n, splatNode, ai-splatAt, splatElem)
 			f.unifySplat(m, p, env, splatElem)
 			codes = append(codes, f.splatParam(n, m, p, env, goExpr(splatTmp), ai-splatAt, splatElem))
 			ai++
@@ -607,7 +601,6 @@ func (f *fctx) keywordArg(n parser.Node, m *Method, p Param, env map[string]Type
 	if a := kw.named[p.Name]; a != nil {
 		kw.used[p.Name] = true
 		v := f.argFor(a.Value, p, func() expr { return f.genExpr(a.Value, f.pendingWant(p, closed(p.Type, env))) })
-		f.noteUse(p, a.Value, v.typ)
 		unify(p.Type, v.typ, env)
 		return f.coerceArg(a.Value, v, p, env), true
 	}
@@ -685,7 +678,6 @@ func (f *fctx) keywordFromSplat(n parser.Node, m *Method, p Param, env map[strin
 	switch {
 	case fitsValue(val, closed(p.Type, env)) || isAny(ht):
 		unify(p.Type, val.typ, env)
-		f.noteUse(p, sp.Value, val.typ)
 		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(out)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceArgX(sp, val, p, env)}})
 	case f.lenient(): // a gem's `**command_options` of mixed values: each converted where it lands (decision 255)
 		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(out)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(sp, expr{x: goCall("any", "", goExpr(v)), typ: TAny{}}, want)}})
@@ -803,9 +795,6 @@ func (f *fctx) genRestArgs(n parser.Node, m *Method, p Param, env map[string]Typ
 				if !ok || ac.C.Name != "Array" {
 					f.errorf(an, "splat of non-array %s", a.typ)
 				}
-				f.noteUse(p, an, ac.Args[0])
-				f.noteRestPos(p, an, -1, nil)
-				f.noteAnyRest(p, an, ac.Args[0])
 				unify(p.Type, ac.Args[0], env)
 				if splats == nil {
 					splats = map[int]bool{}
@@ -819,9 +808,6 @@ func (f *fctx) genRestArgs(n parser.Node, m *Method, p Param, env map[string]Typ
 			f.pinBeforeX(mark, codes)
 		}
 		f.looseRest(an, m, p, a, args[min(ai+1, len(args)):])
-		f.noteUse(p, an, a.typ)
-		f.noteRestPos(p, an, len(codes), a.typ)
-		f.noteAnyRest(p, an, a.typ)
 		a = f.truncFloat(m, p, env, a)
 		held := holdsStrBuf(a.typ) && f.strArgSnap(an, f.strArgM, p, !isStrBuf(stripOpt(a.typ)))
 		if isStrBuf(stripOpt(a.typ)) && held {
@@ -1245,7 +1231,13 @@ func (f *fctx) selfOverload(m *Method, owner *Class, name string, recvT Type, ar
 // selfTwin is selfOverload by the call's argument count and whether it has a block: the type graph picks the same
 // definition from them (decision 579).
 func (c *Compiler) selfTwin(m *Method, owner *Class, name string, recvT Type, argc int, block bool) *entry {
-	if !owner.selfDefs {
+	defs := owner
+	if t, ok := recvT.(TClass); ok && t.C == owner && owner.containerOwned(m.Owner) { // a `class MyA < Array` is asked as the Array it holds, for a method it leaves to Array
+		if in, ok := containerInst(t); ok {
+			defs, recvT = in.C, in
+		}
+	}
+	if !defs.selfDefs {
 		return nil
 	}
 	fits := func(x *Method) bool {
@@ -1258,7 +1250,7 @@ func (c *Compiler) selfTwin(m *Method, owner *Class, name string, recvT Type, ar
 	if m.SelfType != nil && fits(m) {
 		return nil
 	}
-	for _, x := range owner.methodSet() {
+	for _, x := range defs.methodSet() {
 		if isTwinName(x.M.Name, name) && fits(x.M) {
 			return owner.lookup(x.M.Name)
 		}
@@ -1279,6 +1271,9 @@ func optShape(pattern, actual Type) bool {
 		a, ok := actual.(TClass)
 		if !ok {
 			return true
+		}
+		if a.C != p.C && a.C.hashBase { // an Array of `class MyA < Array` is no Go *Array[*Array[U]]
+			return false
 		}
 		for i := range min(len(p.Args), len(a.Args)) {
 			if !optShape(p.Args[i], a.Args[i]) {
@@ -1339,9 +1334,6 @@ func (f *fctx) restArgs(n parser.Node, args []parser.Node, params []Type) []ast.
 		if sp, ok := a.(*parser.SplatNode); ok {
 			e := f.genExpr(sp.Expression, nil)
 			t, isArr := e.typ.(TClass)
-			if isArr && t.C.RubyName == "Array" && f.blockSig != nil && len(params) == len(f.blockSig.Params) {
-				f.noteYield(last, sp, t.Args[0]) // what `yield(*xs)` passes types the block's *rest (decision 363)
-			}
 			switch {
 			case isArr && t.C.RubyName == "Array" && typeEq(t.Args[0], elem):
 				acc = spreadCall(leaf("append"), acc, selX(e.x, "s"))
@@ -1406,29 +1398,6 @@ func (f *fctx) blockArg(n parser.Node, m *Method, env map[string]Type, block par
 		f.errorf(n, "%s requires a block", m.Name)
 	}
 	return leaf("nil")
-}
-
-// noteWideningUse: a gem's untyped value into an overridden method's slot (bindata's `obj.assign(value)` on a Base) or
-// a constructor (`RawIO.new(io)` of a File where another call passes a StringIO) makes the parameter untyped (decision
-// 324).
-func (f *fctx) noteWideningUse(m *Method, p Param, an parser.Node, t Type) {
-	if _, untyped := t.(TAny); !untyped || !f.lenient() || p.Pending == "" || f.c.uses == nil || m.File == nil || !f.c.gemFile(m.File) || m.Owner == nil {
-		return
-	}
-	if f.c.env.InferUnknown && isUnknown(t) {
-		return // not known yet (an override handing its own parameter to super): no evidence either way
-	}
-	if m.Name == "initialize" || m.Owner.descendantDefines(m.Name, true) || m.Owner.includerDefines(m.Name, map[*Class]bool{}) {
-		f.c.uses[p.Pending] = append(f.c.uses[p.Pending], paramUse{typ: TAny{}, file: f.f, off: an.GetLocation().StartOffset, widen: true, why: f.useWhy(an, TAny{})})
-	}
-}
-
-// noteAnyRest: a gem's untyped value into a rest parameter: its elements are anything (bindata's
-// parse_and_append_field(*args)).
-func (f *fctx) noteAnyRest(p Param, an parser.Node, t Type) {
-	if isAny(t) && f.lenient() && p.Pending != "" && f.c.uses != nil {
-		f.c.uses[p.Pending] = append(f.c.uses[p.Pending], paramUse{typ: TAny{}, file: f.f, off: an.GetLocation().StartOffset, anyRest: true, why: f.useWhy(an, TAny{})})
-	}
 }
 
 // emptySplat checks at run time that a gem forwarder's `*args` after every positional parameter is filled is empty,
