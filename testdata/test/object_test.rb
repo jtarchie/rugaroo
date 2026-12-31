@@ -9149,3 +9149,29 @@ module ObjectTests
     end
   end
 end
+
+# `private def self.x` and `private_class_method def self.x` in a class whose included modules are not linked yet.
+module ObjectTests
+  class VisibilityOfSingletonDefTest < Minitest::Test
+    module Helper
+      def help = "help"
+    end
+
+    class Tool
+      include Helper
+
+      private_class_method def self.secret = "s"
+      def self.open = secret
+
+      def run = "run"
+      private def self.run = "class run"
+      private def self.help = "class help"
+      def call = run + help
+    end
+
+    def test_the_def_is_the_class_s_and_the_mark_the_instance_s
+      assert_equal %w[s classrun], [Tool.open, Tool.run.delete(" ")]
+      assert_equal ["class help", "runhelp"], [Tool.help, Tool.new.call]
+    end
+  end
+end

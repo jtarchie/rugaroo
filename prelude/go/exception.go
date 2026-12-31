@@ -27,7 +27,7 @@ var rbNoCause ExceptionI = &Exception{}
 
 // rbCauseOf is Exception#cause.
 func rbCauseOf(e ExceptionI) *ExceptionI {
-	if c := e._Exception().cause; c != nil && *c != rbNoCause {
+	if c := e._Exception().__cause; c != nil && *c != rbNoCause {
 		return c
 	}
 	return nil
@@ -50,7 +50,7 @@ func rbRaiseCause(e, c any) any {
 	case rbCausedBy(h, x):
 		panic(NewArgumentError(Ref(String("circular causes"))))
 	}
-	x._Exception().cause = &h
+	x._Exception().__cause = &h
 	return e
 }
 
@@ -68,8 +68,8 @@ func rbCausedBy(h, x ExceptionI) bool {
 // causes. A `cause: nil` was for the raise that said it, so this one starts afresh.
 func rbRaiseUnder(e, handled any) any {
 	if x, ok := e.(ExceptionI); ok {
-		if c := x._Exception().cause; c != nil && *c == rbNoCause {
-			x._Exception().cause = nil
+		if c := x._Exception().__cause; c != nil && *c == rbNoCause {
+			x._Exception().__cause = nil
 		}
 	}
 	return rbGiveCause(e, handled)
@@ -77,8 +77,8 @@ func rbRaiseUnder(e, handled any) any {
 
 func rbGiveCause(e, handled any) any {
 	h, ok := handled.(ExceptionI)
-	if x, isExc := e.(ExceptionI); ok && isExc && x != h && x._Exception().cause == nil && !rbCausedBy(h, x) {
-		x._Exception().cause = &h
+	if x, isExc := e.(ExceptionI); ok && isExc && x != h && x._Exception().__cause == nil && !rbCausedBy(h, x) {
+		x._Exception().__cause = &h
 	}
 	return e
 }

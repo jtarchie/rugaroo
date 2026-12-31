@@ -80,7 +80,7 @@ func rbFormat(format string, args []any) string {
 		}
 		if v == nil {
 			e := NewKeyError(Ref(String("key" + name + " not found")))
-			e.receiver, e.key, e.has_key, e.has_receiver = args[0], key, true, true
+			e.__receiver, e.__key, e.__has_key, e.__has_receiver = args[0], key, true, true
 			panic(e)
 		}
 		return rbUnbox(v)

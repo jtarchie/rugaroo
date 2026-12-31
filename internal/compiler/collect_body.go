@@ -324,8 +324,9 @@ func (c *Compiler) visibilityNames(ctx context.Context, f *File, cls *Class, n *
 		switch a := a.(type) {
 		case *parser.DefNode:
 			c.addMethod(f, cls, a, false, scope)
-			if a.Receiver != nil && cls.lookup(a.Name) == nil && !strings.HasSuffix(n.Name, "_class_method") { // `private def self.x` marks instance method x
-				c.errorf(f, n, "undefined method '%s' for class '%s'", a.Name, cls.RubyName)
+			if a.Receiver != nil && cls.Methods[a.Name] == nil && !strings.HasSuffix(n.Name, "_class_method") { // `private def self.x` marks instance method x
+				c.pendingVis = append(c.pendingVis, pendingVisibility{f: f, cls: cls, name: a.Name, kind: n.Name, at: n})
+				continue
 			}
 			names = append(names, a.Name)
 		case *parser.CallNode:
@@ -409,7 +410,8 @@ type pendingVisibility struct {
 	f    *File
 	cls  *Class
 	name string
-	kind string // private, public or protected
+	kind string      // private, public or protected
+	at   parser.Node // the call, when a method that is nowhere is an error
 }
 
 // linkVisibility applies the pending visibility calls. An inherited method's is MRI's: a method of the class's own that
@@ -419,6 +421,9 @@ func (c *Compiler) linkVisibility() {
 		if m := v.cls.Methods[v.name]; m != nil {
 			m.setVisibility(v.kind)
 			continue
+		}
+		if v.at != nil && !v.cls.isTemplate() && v.cls.lookup(v.name) == nil {
+			c.errorf(v.f, v.at, "undefined method '%s' for class '%s'", v.name, v.cls.RubyName)
 		}
 		if v.cls.isTemplate() || c.gemFile(v.f) {
 			continue
