@@ -231,7 +231,7 @@ func (f *fctx) genOr(n *parser.OrNode) expr {
 		return f.genUnionOr(n, l, u)
 	}
 	lElem := stripOpt(l.typ)
-	r, once := f.genOperandOnce(func() expr { return f.genRight(n.Left, n.Right, lElem) })
+	r, once := f.genOperandOnce(func() expr { return f.orRight(n, lElem) })
 	boolL := isClass(l.typ, "Boolean")
 	if boolL && isClass(r.e.typ, "Boolean") {
 		rc, stmts := r.e, r.stmts
@@ -308,7 +308,7 @@ func (f *fctx) genUnionOr(n *parser.OrNode, l expr, u TUnion) expr {
 		f.errorf(n, "`||` on %s, which is never nil or false, is always the left side", u)
 	}
 	lElem := unionOf(slices.DeleteFunc(slices.Clone(u.Members), isNil)...)
-	r, once := f.genOperandOnce(func() expr { return f.genRight(n.Left, n.Right, lElem) })
+	r, once := f.genOperandOnce(func() expr { return f.orRight(n, lElem) })
 	typ := lElem
 	if !r.e.noreturn {
 		typ = joinUnion(lElem, r.e.typ)
@@ -324,15 +324,42 @@ func (f *fctx) genUnionOr(n *parser.OrNode, l expr, u TUnion) expr {
 func (f *fctx) orElse(n *parser.OrNode, tmp string, typ, lElem Type, r operand, once bool) expr {
 	f.elseBlock()
 	f.indent++
-	re := f.operandAgain(r, once, func() expr { return f.genRight(n.Left, n.Right, lElem) })
-	if re.noreturn {
+	re := f.operandAgain(r, once, func() expr { return f.orRight(n, lElem) })
+	switch {
+	case re.noreturn && isIdent(re.x, ""): // a jump, already a statement
+	case re.noreturn:
 		f.exprStmt(nodeOf(re))
-	} else {
+	default:
 		f.assignTo(goExpr(tmp), f.coerceX(n, re, typ))
 	}
 	f.indent--
 	f.closeBlock()
 	return expr{x: goExpr(tmp), typ: typ}
+}
+
+// orRight is n's right side. `x || (return nil)` leaves there (rubocop-ast's static_string): the jump is its own
+// statement in the branch, and the value is the left's alone.
+func (f *fctx) orRight(n *parser.OrNode, expected Type) expr {
+	j := n.Right
+	for {
+		p, ok := j.(*parser.ParenthesesNode)
+		if !ok {
+			break
+		}
+		st, ok := p.Body.(*parser.StatementsNode)
+		if !ok || len(st.Body) != 1 {
+			break
+		}
+		j = st.Body[0]
+	}
+	switch j.(type) {
+	case *parser.ReturnNode, *parser.BreakNode, *parser.NextNode:
+		saved := f.enterBlock()
+		defer f.leaveBlock(saved)
+		f.genStmt(j, tail{})
+		return expr{x: id(""), typ: TVoid{}, stmt: true, noreturn: true}
+	}
+	return f.genRight(n.Left, n.Right, expected)
 }
 
 // genRight: the left of `l && r` / `l || r` always ran first, so a local it nil-guarded a call on is not nil here (decision 357).

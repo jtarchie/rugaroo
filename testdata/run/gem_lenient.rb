@@ -372,3 +372,5 @@ cas.on_case(CasNode.new([], true))
 cas.on_case(CasNode.new([], false))
 p cas.seen
 p cas.merged({ "a" => { 1 => 2 }, "b" => [1], "c" => 3 }, { "a" => { 3 => 4 }, "b" => [2], "c" => 4 })
+cas_a = CasNode.new([], "a")
+p cas.static([cas_a, CasNode.new([cas_a, cas_a], :begin)]), cas.static([CasNode.new([CasNode.new([], 1)], :begin), cas_a])

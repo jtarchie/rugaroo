@@ -39,4 +39,15 @@ class Casish
       end
     end
   end
+
+  # rubocop-ast's static_string: a return as a value inside a block's case arm
+  def static(parts)
+    parts.map do |part|
+      case part.cond
+      when String then part.cond
+      when :begin then static(part.whens) || (return nil)
+      else return nil
+      end
+    end.join
+  end
 end
