@@ -134,6 +134,8 @@ type strFlow struct {
 	synth     map[*parser.CallNode]bool  // calls the walk built itself (`o.x += v`'s reader and writer), which the graph never saw
 	defOwner  map[*parser.DefNode]string // each def the compiler collected, by its owner's full name (placed)
 	prepended map[string]bool            // the last name segment of every prepended module (placed)
+
+	bin *binWalk // the walk is for binary Strings (#150), nil for a mutable String's
 }
 
 // sfReflect is an instance_variable_get/set call and the ivar it names ("" when the name is not a literal).
@@ -176,18 +178,29 @@ func (c *Compiler) strFlowRun(seeds, loose []strKey) {
 
 // strFlowWalk walks the program's own files: the places a String may be in, and what flows between them.
 func (c *Compiler) strFlowWalk(loose bool) *strFlow {
-	s := &strFlow{c: c, defs: map[string][]*sfDef{}, byNode: map[*parser.DefNode]*sfDef{}, seedAt: map[strKey][]int{},
-		dyn: map[string]sfAt{}, threads: map[int]parser.Node{}, in: map[int][]int{}, parent: map[int]int{}, supers: map[string]string{}, includes: map[string][]string{},
-		ivars: map[string]int{}, writes: map[strKey]int{}, synth: map[*parser.CallNode]bool{},
-		loose: loose,
-		typed: c.inferDone && c.infer != nil, retry: !c.inferDone || c.infer == nil}
-	s.places = append(s.places, sfPlace{}) // id 0 is no place
+	s := c.newStrFlow()
+	s.loose = loose
 	var files []*File
 	for _, uf := range c.userFiles {
 		if uf.Root != nil && !uf.isPrelude() && !c.gemFile(uf) {
 			files = append(files, uf)
 		}
 	}
+	s.walk(files)
+	return s
+}
+
+func (c *Compiler) newStrFlow() *strFlow {
+	s := &strFlow{c: c, defs: map[string][]*sfDef{}, byNode: map[*parser.DefNode]*sfDef{}, seedAt: map[strKey][]int{},
+		dyn: map[string]sfAt{}, threads: map[int]parser.Node{}, in: map[int][]int{}, parent: map[int]int{}, supers: map[string]string{}, includes: map[string][]string{},
+		ivars: map[string]int{}, writes: map[strKey]int{}, synth: map[*parser.CallNode]bool{},
+		typed: c.inferDone && c.infer != nil, retry: !c.inferDone || c.infer == nil}
+	s.places = append(s.places, sfPlace{}) // id 0 is no place
+	return s
+}
+
+// walk builds the places and edges of files.
+func (s *strFlow) walk(files []*File) {
 	for _, uf := range files {
 		s.file = uf
 		s.declareIn(uf.Root, "")
@@ -205,7 +218,6 @@ func (c *Compiler) strFlowWalk(loose bool) *strFlow {
 	s.bindPending()
 	s.joinFamilies()
 	s.joinIvars()
-	return s
 }
 
 // untypedEdits are the edits of keys whose receiver a String made in the program may be, by what flows into it alone
@@ -290,6 +302,9 @@ func (s *strFlow) elemOf(i int) int {
 func (s *strFlow) unify(a, b int, depth int) {
 	a, b = s.find(a), s.find(b)
 	if a == b || depth > 3 {
+		if a != b && s.bin != nil {
+			s.bin.giveUp = true
+		}
 		return
 	}
 	ea, eb := s.places[a].elem, s.places[b].elem
@@ -644,6 +659,13 @@ func sfIsFresh(n parser.Node) bool {
 
 // eval is the places n's value may be: one arm per syntax node the analysis follows, any other's value is opaque.
 func (s *strFlow) eval(n parser.Node) []int {
+	if s.bin != nil {
+		return s.bin.eval(s, n)
+	}
+	return s.eval0(n)
+}
+
+func (s *strFlow) eval0(n parser.Node) []int {
 	if s.loose {
 		if out, ok := s.looseWrite(n); ok {
 			return out
@@ -1039,7 +1061,9 @@ func (s *strFlow) evalYield(n *parser.YieldNode) {
 // generic walks a node the analysis has no rule for: its parts are evaluated, its value is opaque.
 func (s *strFlow) generic(n parser.Node) []int {
 	for _, ch := range n.CompactChildNodes() {
-		s.eval(ch)
+		if got := s.eval(ch); s.bin != nil && !isLoop(n) { // a loop's value is not its body's
+			s.bin.lose(got)
+		}
 	}
 	return s.opaque(n)
 }
@@ -1350,6 +1374,9 @@ func (s *strFlow) callArgs(n *parser.CallNode) *sfCall {
 				s.seedAt[k] = c.args[i]
 			}
 		}
+	}
+	if s.bin != nil {
+		s.bin.callOf[n], s.bin.calls = c, append(s.bin.calls, c)
 	}
 	c.user = s.defs[n.Name]
 	if c.ctor = n.Name == "new" && n.Receiver != nil && n.Block == nil; c.ctor {
@@ -1770,6 +1797,9 @@ func (s *strFlow) owners(k string) map[string]bool {
 
 func (s *strFlow) bindArg(c *sfCall, def *sfDef, i int, splat bool) {
 	if _, kw := c.raw[i].(*parser.KeywordHashNode); kw || i >= len(def.params) && !def.rest {
+		if kw && s.bin != nil && i < len(def.params) && def.params[i] != 0 { // an options Hash
+			s.edge(s.opaque(c.raw[i]), def.params[i])
+		}
 		return
 	}
 	if !splat && i < len(def.params) && def.params[i] != 0 {
@@ -1870,6 +1900,8 @@ func (s *strFlow) libraryFeed(c *sfCall) func(int) []int {
 		}
 	case c.n.Name == "tap" || c.n.Name == "then" || c.n.Name == "yield_self":
 		return func(int) []int { return c.recv }
+	case s.bin != nil && c.n.Name != "each_with_index" && blockTakes(c.n.Block) > 1: // a Hash's key and value
+		return nil
 	case sfElemBlocks[c.n.Name] && c.n.Receiver != nil:
 		return func(i int) []int {
 			if i == 0 {
@@ -1879,6 +1911,18 @@ func (s *strFlow) libraryFeed(c *sfCall) func(int) []int {
 		}
 	}
 	return nil
+}
+
+// blockTakes is how many positional parameters a literal block names.
+func blockTakes(b parser.Node) int {
+	blk, ok := b.(*parser.BlockNode)
+	if !ok {
+		return 0
+	}
+	if ps, ok := blk.Parameters.(*parser.BlockParametersNode); ok && ps != nil && ps.Parameters != nil {
+		return len(ps.Parameters.Requireds) + len(ps.Parameters.Optionals)
+	}
+	return 0
 }
 
 func (s *strFlow) kernelCall(c *sfCall) []int {
@@ -2017,6 +2061,9 @@ func (s *strFlow) shareElems(dst []int, srcs [][]int, followedOnly bool) {
 		for _, src := range srcs {
 			for _, a := range src {
 				if k := s.places[s.find(a)].kind; followedOnly && (k == sfFresh || k == sfOpaque) {
+					if s.bin != nil {
+						s.edge(s.opaque(s.places[a].node), s.elemOf(d))
+					}
 					continue
 				}
 				s.unify(s.elemOf(a), s.elemOf(d), 0)

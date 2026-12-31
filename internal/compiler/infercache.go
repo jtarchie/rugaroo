@@ -515,7 +515,8 @@ func compileCold(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	if err != nil {
 		return nil, err
 	}
-	return opts.finish(compileFresh(ctx, preludeFS, sources, opts))
+	out, err := compileFresh(ctx, preludeFS, sources, opts)
+	return opts.finish(compileBin(ctx, preludeFS, sources, opts, out, err))
 }
 
 // uncachedDebug: a diagnostic that reports from the solves or the rounds' reasons, which a hit does not run.
@@ -552,7 +553,7 @@ func compileInferCached(ctx context.Context, preludeFS fs.FS, sources []Source, 
 		if err == nil {
 			now := time.Now()
 			_ = os.Chtimes(path, now, now) // the last use; the entry itself stays what the cold compile wrote
-			return out, nil
+			return compileBin(ctx, preludeFS, sources, opts, out, nil)
 		}
 		if opts.env.Timing {
 			fmt.Fprintf(os.Stderr, "rugaroo: infer cache: cached start failed (%v); compiling cold\n", err)
@@ -569,7 +570,7 @@ func compileInferCached(ctx context.Context, preludeFS fs.FS, sources []Source, 
 	if err == nil {
 		saveInferCache(path, opts)
 	}
-	return out, err
+	return compileBin(ctx, preludeFS, sources, opts, out, err)
 }
 
 // compileHit is the pass that made the cached program, run again from the state it ran from. Only that one pass: anything

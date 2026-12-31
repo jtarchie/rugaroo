@@ -7,10 +7,6 @@ puts nums.map { |n| break }.inspect
 # error: main.rb:3: break with a value is not supported
 nums = [1, 2] #: Array[Integer]
 nums.each { |n| break n }
--- next_with_value_in_iterator.rb --
-# error: main.rb:3: next with a value is not supported
-nums = [1, 2] #: Array[Integer]
-nums.each { |n| next n }
 -- block_to_blockless_method.rb --
 # error: main.rb:3: size does not take a block
 nums = [1, 2] #: Array[Integer]

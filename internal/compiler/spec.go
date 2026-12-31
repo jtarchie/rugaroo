@@ -3,6 +3,7 @@ package compiler
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/rugaroo-ruby/go-ruby-prism/parser"
@@ -57,7 +58,15 @@ func (c *Compiler) collectDescribe(ctx context.Context, f *File, outer *Class, n
 	}
 	cls.superRef = &constRef{node: super, file: f}
 	c.specUses = append(c.specUses, specUse{cls: cls, f: f, node: n})
-	c.collectBody(ctx, f, cls, blk.Body, []*Class{cls}, false)
+	was := c.specAt
+	c.specAt = max(was, c.loopAt(n))
+	defer func() { c.specAt = was }()
+	body, load := c.specBody(ctx, f, blk)
+	for _, s := range load {
+		c.scanAnon(ctx, f, s, []*Class{cls})
+		c.addClassStmt(f, s, []*Class{cls})
+	}
+	c.collectBody(ctx, f, cls, body, []*Class{cls}, false)
 }
 
 // specDesc is a describe/it description, which must be known at compile
@@ -70,6 +79,12 @@ func (c *Compiler) specDesc(f *File, a parser.Node, form string) string {
 		return a.Unescaped.Value
 	case *parser.ConstantReadNode, *parser.ConstantPathNode:
 		return f.text(a.GetLocation())
+	case *parser.IntegerNode: // an unrolled loop's element; MRI takes any object's to_s
+		return strconv.FormatInt(a.Value, 10)
+	case *parser.InterpolatedStringNode:
+		if s, ok := foldDesc(a); ok {
+			return s
+		}
 	}
 	c.errorf(f, a, "%s needs a literal description (a string, symbol or constant)", form)
 	return ""

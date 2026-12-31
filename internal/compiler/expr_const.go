@@ -679,6 +679,7 @@ func (f *fctx) genGlobalWrite(n *parser.GlobalVariableWriteNode) expr {
 		t := f.c.constType(k)
 		val := f.genExpr(n.Value, t)
 		f.assignTo(goExpr(k.GoName), f.coerce(n, val, t))
+		f.globalSet(k)
 		return expr{x: goExpr(k.GoName), typ: t, done: true}
 	}
 	fn := map[string]string{"$stdout": "rbSetStdout", "$stderr": "rbSetStderr"}[n.Name]
@@ -711,8 +712,12 @@ func (f *fctx) genGlobalUpdate(n parser.Node) expr {
 		cur = f.holdLeft(n, &parser.GlobalVariableReadNode{Name: n.Name}, cur, n.Value)
 		val := f.genOp(n, cur, n.BinaryOperator, n.Value)
 		f.assignTo(goExpr(k.GoName), f.coerce(n, val, t))
+		f.globalSet(k)
 		return expr{x: goExpr(k.GoName), typ: t, done: true}
 	case *parser.GlobalVariableOrWriteNode:
+		if k.guarded {
+			return f.orAssignGuarded(n, k, n.Value)
+		}
 		return f.genOrAssign(n, cur, n.Value)
 	case *parser.GlobalVariableAndWriteNode: // `$x &&= v` is `$x && ($x = v)`
 		w := &parser.GlobalVariableWriteNode{Name: n.Name, NameLoc: n.NameLoc, Value: n.Value, Location: n.Location}

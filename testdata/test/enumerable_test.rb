@@ -89,6 +89,23 @@ module EnumerableTests
       assert_equal({ "q" => 2, "r" => 1 }, zero)
     end
 
+    class TallyCounts
+      def initialize(hash) = @hash = hash
+      def to_hash = @hash
+    end
+
+    class TallyLiteral
+      def to_hash = { "a" => 1 }
+    end
+
+    # An object with only to_hash is converted, and the counts go into the Hash it gives (#323).
+    def test_tally_into_an_object_with_to_hash
+      assert_equal({ "a" => 3, "b" => 1 }, %w[a b a].tally(TallyLiteral.new))
+      counts = TallyCounts.new({ "z" => 4 })
+      %w[a z].tally(counts)
+      assert_equal({ "z" => 5, "a" => 1 }, counts.to_hash)
+    end
+
     def test_tally_into_hash
       h = { 1 => 5 }
       assert_equal({ 1 => 6, 2 => 1, 3 => 1 }, [1, 2, 3].tally(h))

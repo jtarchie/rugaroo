@@ -118,6 +118,7 @@ type fctx struct {
 	optMissing       map[string]ast.Expr      // the innermost block's optional parameters whose value may be a given nil: the test that none was given
 	instBlock        instBlock                // the literal block being passed to a `[self: instance]` one (decision 603)
 	binNext          bool                     // the next closure is a `@binary block` method's: its String params are binary (decision 352)
+	binNoted         strKey                   // the call whose binFact its twin just noted
 	binParams        bool                     // binding that closure's params
 	viewSplat        bool                     // binding a windowSafe block's params: destructuring copies out of the window (decision 386)
 	zipVal           bool                     // the iterator loop is zip's [E, U?] with U = Integer/Float: pairs open to rbOpt (decision 396)

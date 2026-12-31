@@ -267,6 +267,28 @@ module EncodingTests
       assert_equal "invalid codepoint 0xD800 in UTF-8", assert_raises(RangeError) { 0xD800.chr(Encoding::UTF_8) }.message
       assert_equal "1114112 out of char range", assert_raises(RangeError) { 0x110000.chr(Encoding::UTF_8) }.message
       assert_equal "invalid codepoint 0x110000 in UTF-32LE", assert_raises(RangeError) { 0x110000.chr("UTF-32LE") }.message
+      assert_equal "4294967296 out of char range", assert_raises(RangeError) { (2**32).chr("UTF-16LE") }.message
+    end
+
+    def test_integer_chr_multibyte
+      assert_equal "あ", 0x82A0.chr("Shift_JIS").encode("UTF-8")
+      assert_equal "あ", 0x82A0.chr("Windows-31J").encode("UTF-8", "Windows-31J")
+      assert_equal "あ", 0xA4A2.chr(Encoding::EUC_JP).encode("UTF-8")
+      assert_equal "가", 0xB0A1.chr("EUC-KR").encode("UTF-8", "EUC-KR")
+      assert_equal "啊", 0xB0A1.chr("GBK").encode("UTF-8", undef: :replace)
+      assert_equal [0x8F, 0xA2, 0xB7], 0x8FA2B7.chr("EUC-JP").bytes
+      assert_equal [0x81, 0x30, 0x81, 0x30], 0x81308130.chr("GB18030").bytes
+      # the ends of each byte range, and codes with no Unicode character
+      codes = [0x41, 0x7F, 0x80, 0xA0, 0xA1, 0xDF, 0xE0, 0xFF, 0x12C, 0x4142, 0x8141, 0x8161, 0x817F, 0x8180, 0x8EA1, 0x9FFC, 0xA0A1, 0xA140, 0xA17F,
+               0xA1A0, 0xA1FE, 0xA1FF, 0xC9A1, 0xFCFC, 0xFEFE, 0xFFFF, 0x10000, 0x8EA1A1, 0x8FA1A1, 0x8FA1FF, 0x1000000, 0x8130813A, 0xFFFFFFFF, 2**32, -1]
+      %w[Shift_JIS Windows-31J EUC-JP CP51932 EUC-KR CP949 GBK GB2312 GB18030 Big5 CP950].each do |enc|
+        got = codes.map do |n|
+          n.chr(enc).bytes.inspect
+        rescue RangeError => e
+          e.message
+        end
+        refute_equal "", "#{enc} #{got.join("|")}" # the trace holds each answer beside MRI's
+      end
     end
 
     def test_pack_u

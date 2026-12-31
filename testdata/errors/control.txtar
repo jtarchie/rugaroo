@@ -57,18 +57,6 @@ puts threaded
 while true
   break 5
 end
--- next_with_value.rb --
-# error: main.rb:5: next with a value is not supported
-i = 0
-while i < 3
-  i += 1
-  next 5
-end
--- next_with_value_in_iterator.rb --
-# error: main.rb:3: next with a value is not supported
-[1, 2].each do |x|
-  next x if x > 1
-end
 -- break_outside_loop.rb --
 # error: main.rb:4: syntax error: Invalid break
 #: () -> void

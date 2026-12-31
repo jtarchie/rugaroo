@@ -1984,6 +1984,69 @@ continued"
       assert_equal [["h", "é", "x"], "xéh"], ["héx".chars, "héx".reverse]
     end
 
+    # A binary String stays binary through a parameter, a return, an ivar and an Array when nothing else gets there (#150).
+    class BinBox
+      attr_accessor :late
+
+      def initialize(s) = @s = s
+      def size = @s.length
+      def head = @s[0].length
+      def late_size = @late.length
+    end
+
+    class BinMixedBox
+      def initialize(s) = @s = s
+      def size = @s.length
+    end
+
+    def bin_len(s) = s.length
+    def bin_first(s) = s.byteslice(0, 2)
+    def bin_made = "\u00e9".b
+    def bin_or_text(flag) = flag ? "\u00e9" : "\u00e9".b
+    def bin_rec(s, n) = n.zero? ? s.length : bin_rec(s, n - 1)
+    def bin_kw(s:) = s.length
+    def bin_push_text(list) = list.push("\u00e9")
+    def bin_join(a, b) = a + b
+    def bin_yield = yield("\u00e9".b)
+    def bin_text_len(s) = s.length
+
+    def test_binary_flavor_through_methods
+      e = "\u00e9".b
+      assert_equal [2, 2, 2], [bin_len(e), bin_first("\u00e9a".b).length, bin_made.length]
+      assert_equal [1, 2, 2], [bin_or_text(true).length, bin_rec(e, 3), bin_kw(s: e)]
+      assert_equal 4, bin_join(e, "\u00e9".b).length
+      assert_equal 2, bin_yield { |s| s.length }
+      assert_equal 1, bin_text_len("\u00e9")
+    end
+
+    def test_binary_flavor_through_ivars
+      box = BinBox.new("\u00e9a".b)
+      box.late = "\u00e9".b
+      assert_equal [3, 1, 2], [box.size, box.head, box.late_size]
+      assert_equal 1, BinMixedBox.new("\u00e9").size
+    end
+
+    def test_binary_flavor_through_arrays
+      list = ["\u00e9".b, "\u00e9a".b]
+      assert_equal [2, [2, 3]], [list[0].length, list.map { |s| s.length }]
+      mixed = ["\u00e9".b]
+      mixed << "\u00e9"
+      assert_equal 1, mixed[1].length
+      passed = ["\u00e9".b]
+      bin_push_text(passed)
+      assert_equal 1, passed[1].length
+      nested = [["\u00e9".b], ["\u00e9"]]
+      assert_equal 1, nested[1][0].length
+    end
+
+    # An alias retagged in place is text under both names.
+    def test_binary_flavor_retagged_alias
+      x = "\u00e9".b
+      y = x
+      y.force_encoding("UTF-8")
+      assert_equal [1, 1], [x.length, y.length]
+    end
+
     # A String known binary at compile time matches bytes even when they are valid UTF-8 (decision 352).
     def test_binary_flavor_regexp_matching
       s = "é".b

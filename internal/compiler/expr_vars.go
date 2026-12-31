@@ -358,22 +358,35 @@ func (f *fctx) genClassVarExpr(n parser.Node) expr {
 		if !k.inMethod {
 			return f.genOrAssign(n, expr{x: goExpr(k.GoName), typ: t}, n.Value)
 		}
-		// unset reads as nil: assign it then, as MRI's ||= does (or when it holds nil or false)
-		cond := ast.Expr(&ast.UnaryExpr{Op: token.NOT, X: constSet(k)})
-		if c := f.truthyQuiet(expr{x: goExpr(k.GoName), typ: t}); !noGo(c) {
-			cond = &ast.BinaryExpr{X: cond, Op: token.LOR, Y: &ast.UnaryExpr{Op: token.NOT, X: &ast.ParenExpr{X: c}}}
-		}
-		f.openIf(nil, cond)
-		f.indent++
-		val := f.genExpr(n.Value, t)
-		f.assignTo(goExpr(k.GoName), f.coerce(n, val, t))
-		f.classVarSet(k)
-		f.indent--
-		f.closeBlock()
-		return expr{x: goExpr(k.GoName), typ: t, done: true}
+		return f.orAssignGuarded(n, k, n.Value)
 	}
 	f.c.unsupported(f.f, n)
 	return expr{}
+}
+
+// orAssignGuarded is `x ||= v` of a variable with a set flag: unset reads as nil, so it is assigned then, as MRI's does
+// (or when it holds nil or false).
+func (f *fctx) orAssignGuarded(n parser.Node, k *Const, value parser.Node) expr {
+	t := f.c.constType(k)
+	cond := ast.Expr(&ast.UnaryExpr{Op: token.NOT, X: constSet(k)})
+	if c := f.truthyQuiet(expr{x: goExpr(k.GoName), typ: t}); !noGo(c) {
+		cond = &ast.BinaryExpr{X: cond, Op: token.LOR, Y: &ast.UnaryExpr{Op: token.NOT, X: &ast.ParenExpr{X: c}}}
+	}
+	f.openIf(nil, cond)
+	f.indent++
+	val := f.genExpr(value, t)
+	f.assignTo(goExpr(k.GoName), f.coerce(n, val, t))
+	f.assignTo(constSet(k), leaf("true"))
+	f.indent--
+	f.closeBlock()
+	return expr{x: goExpr(k.GoName), typ: t, done: true}
+}
+
+// globalSet marks a written global's set flag, when it has one.
+func (f *fctx) globalSet(k *Const) {
+	if k.guarded {
+		f.assignTo(constSet(k), leaf("true"))
+	}
 }
 
 // classVarRead reads a class variable; one first assigned in a method checks its set flag.

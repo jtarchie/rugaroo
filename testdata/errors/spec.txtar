@@ -24,12 +24,19 @@ require "minitest/autorun"
 n = "x"
 describe n do
 end
--- describe_body_local.rb --
-# error: main.rb:4: unsupported node in class body: LocalVariableWriteNode
+-- loop_over_runtime_elements.rb --
+# error: main.rb:5: `names.each` defines examples, so rugaroo must know its elements at compile time
+require "minitest/autorun"
+def names = %w[a b]
+describe "x" do
+  names.each { |n| it("runs #{n}") { _(n.size).must_equal 1 } }
+end
+-- shared_local_in_a_looped_describe.rb --
+# error: main.rb:5: a statement on a describe's local, in a describe a loop defines, is not supported
 require "minitest/autorun"
 describe "x" do
-  y = 1
-  it { y }
+  log = []
+  [1, 2].each { |i| describe("d#{i}") { log << i; it { _(log.size).must_equal 2 } } }
 end
 -- it_block_params.rb --
 # error: main.rb:4: it's block takes no parameters
