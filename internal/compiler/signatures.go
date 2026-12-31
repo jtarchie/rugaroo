@@ -1104,18 +1104,24 @@ func storedBlock(m *Method) *BlockSig {
 	return &BlockSig{Params: []Type{TAny{}}, Rest: true, Ret: TAny{}, Optional: true, Untyped: true, Src: blockSrcAt(m.File, m.Node.Parameters.Block.GetLocation().StartOffset)}
 }
 
-// endsInValue reports a def whose last expression reads a variable: redis-client's build_transaction yields its
-// transaction and then returns it, so its callers want that value, which a Go iterator has no place for.
+// endsInValue reports a def whose last expression reads a variable or is a container or String literal, in any branch of
+// an if: redis-client's build_transaction yields its transaction and then returns it, and its pipelined answers `[]` or
+// the results, so callers want that value, which a Go iterator has no place for.
 func endsInValue(d *parser.DefNode) bool {
-	if d == nil {
-		return false
-	}
-	st, ok := d.Body.(*parser.StatementsNode)
-	if !ok || len(st.Body) == 0 {
-		return false
-	}
-	switch st.Body[len(st.Body)-1].(type) {
-	case *parser.LocalVariableReadNode, *parser.InstanceVariableReadNode:
+	return d != nil && tailIsValue(d.Body)
+}
+
+func tailIsValue(n parser.Node) bool {
+	switch n := n.(type) {
+	case *parser.StatementsNode:
+		return n != nil && len(n.Body) > 0 && tailIsValue(n.Body[len(n.Body)-1])
+	case *parser.IfNode:
+		return tailIsValue(n.Statements) || tailIsValue(n.Subsequent)
+	case *parser.UnlessNode:
+		return tailIsValue(n.Statements) || tailIsValue(n.ElseClause)
+	case *parser.ElseNode:
+		return n != nil && tailIsValue(n.Statements)
+	case *parser.LocalVariableReadNode, *parser.InstanceVariableReadNode, *parser.ArrayNode, *parser.HashNode, *parser.StringNode, *parser.InterpolatedStringNode:
 		return true
 	}
 	return false
