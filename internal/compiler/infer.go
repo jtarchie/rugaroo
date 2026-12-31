@@ -81,6 +81,8 @@ type solveState struct {
 	GraphKeep    typeMap[pendingKey] // parameters a final pass widened (widenRedo), kept over the next solve
 	ModIvars     typeMap[string]     // a gem module's ivars by "Module@name", as the graph types every write to them (decision 640)
 	ClassVars    typeMap[string]     // a gem's open class variables by RubyName, as the graph types every store into them (decision 641)
+	DeadWriters  map[pendingKey]bool // a gem's attr writers' parameters no call, typed, dynamic or by a computed send, reached (decision 644)
+	NamedIvars   typeMap[string]     // a gem's ivar read by name, by "Class@name", as the graph types its holders' writes (decision 643)
 	RecvAt       typeMap[string]     // a cache hit's only: the receiver types the cold final pass found, by callKey, as its nodes are another process's
 }
 
@@ -278,6 +280,8 @@ func (c *Compiler) resolvePending(m *Method, prm *Param, pp pendingParam) {
 		if isNil(prm.Type) && c.pruneGems && c.gemFile(m.File) { // a gem's adapters and dynamic calls pass it what no typed call did
 			prm.Type = TAny{}
 		}
+	case how == pendGem && m.attrWriter && c.infer != nil && c.infer.DeadWriters[pp.key]:
+		prm.Type, prm.UncalledWriter = TAny{}, true // until discovery gives it its ivar's type (decision 644)
 	case how != pendNone: // learned from this round's calls, or only a dynamic call can reach it (decision 169)
 		prm.Type = c.awaited(how)
 	case m.attrWriter, m.Owner != nil && m.Owner.isTemplate(): // a template's body is never compiled: its instances' are (decision 308)

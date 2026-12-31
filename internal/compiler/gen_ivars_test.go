@@ -430,3 +430,83 @@ end
 		}
 	}
 }
+
+// TestIncluderIvarTyped: a module's read of its includers' ivar, and a base's of its subclasses', have the type stored (decision 643).
+func TestIncluderIvarTyped(t *testing.T) {
+	t.Parallel()
+	gem := `class Tree
+  def label = "tree"
+end
+
+module Walk
+  def walk = @tree.label
+  def both = @both
+end
+
+class Base
+  def tree_label(tree = @tree) = tree.label
+end
+
+class One < Base
+  include Walk
+
+  def initialize
+    @tree = Tree.new
+    @both = 1
+  end
+end
+
+class Two < Base
+  include Walk
+
+  def initialize
+    @tree = Tree.new
+    @both = "b"
+  end
+end
+`
+	out, err := compileGemApp(t, map[string]string{"walk.rb": gem}, "require \"walk\"\np One.new.walk, One.new.both, One.new.tree_label, Two.new.walk, Two.new.both, Two.new.tree_label\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ := strings.Cut(out, "func Walk_Walk")
+	body, _, _ = strings.Cut(body, "\n}\n")
+	if !strings.Contains(body, `rbIvarGet(self, Symbol("@tree"))`) || !strings.Contains(body, "Tree_Label(") {
+		t.Errorf("Walk_Walk does not call Tree#label directly:\n%s", body)
+	}
+	if _, sig, ok := strings.Cut(out, "func Base_TreeLabel("); !ok || strings.Contains(strings.SplitN(sig, "\n", 2)[0], "tree any") {
+		t.Errorf("Base_TreeLabel's tree is untyped")
+	}
+}
+
+// TestGemDeadWriterTyped: a gem's attr writer nothing reaches does not untype its ivar; one a dynamic call or a computed
+// send may reach does (decision 644).
+func TestGemDeadWriterTyped(t *testing.T) {
+	t.Parallel()
+	gem := "class Req\nend\n\nclass App\n  attr_accessor :request\n\n  def call\n    @request = Req.new\n    self\n  end\nend\n"
+	for name, c := range map[string]struct {
+		reach string // the gem's code that reaches request=
+		app   string
+		typed bool
+	}{
+		"nothing": {"", "p App.new.call.request.nil?\n", true},
+		"dynamic": {"def poke(obj, v) = obj.request = v\n", "xs = [App.new, nil] #: Array[untyped]\npoke(xs.first, 1)\np App.new.call.request.nil?\n", false},
+		"stored":  {"SETTERS = %w[request].map { |n| \"#{n}=\" }\ndef set(obj, name, v) = obj.send(name, v)\n", "xs = [App.new, nil] #: Array[untyped]\nset(xs.first, SETTERS.sample, 1)\np App.new.call.request.nil?\n", false},
+		"forward": {"class Fwd\n  def initialize(to) = @to = to\n  def method_missing(name, *args) = @to.__send__(name, *args)\nend\n", "xs = [App.new, nil] #: Array[untyped]\nFwd.new(xs.first).request = 1\np App.new.call.request.nil?\n", false},
+		"other":   {"class Fwd\n  def initialize(to) = @to = to\n  def method_missing(name, *args) = @to.__send__(name, *args)\nend\n", "xs = [App.new, nil] #: Array[untyped]\nFwd.new(xs.first).call(*ARGV)\np App.new.call.request.nil?\n", true},
+		"send":    {"def set(obj, name, v) = obj.send(\"#{name}=\", v)\n", "xs = [App.new, nil] #: Array[untyped]\nset(xs.first, ARGV.first || \"request\", 1)\np App.new.call.request.nil?\n", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			out, err := compileGemApp(t, map[string]string{"app.rb": gem + c.reach}, "require \"app\"\n"+c.app)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, body, _ := strings.Cut(out, "type App struct {")
+			body, _, _ = strings.Cut(body, "\n}")
+			if typed := !strings.Contains(strings.Join(strings.Fields(body), " "), "request any"); typed != c.typed {
+				t.Errorf("@request typed: %v, want %v:\n%s", typed, c.typed, body)
+			}
+		})
+	}
+}

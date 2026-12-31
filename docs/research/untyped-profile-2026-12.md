@@ -62,4 +62,13 @@ hold 66% of the rest: `add_text(tree)` and `update_tree(element)`, both always a
 Calls run favour a hot loop; the aim is typed code. So `scripts/untyped-profile` now ranks by the call sites that saw one
 type, over every program (`--by calls` is the old order). What leads then is a cause the first table missed: a module
 or base class that reads an ivar only its includer or subclass sets, which is read by name and untyped (decisions 324,
-330): 198 of the seven programs' static sites (Sinatra 71, Sidekiq 63, kramdown 44, Faraday 18, Roda 2).
+330). The report labels 198 static sites so, but that count is too high: it says the same of a field an
+`attr_accessor` left untyped (Sinatra's `@request`, 71 sites; Faraday's `@options`). The true ones are about 110:
+Sidekiq 63, kramdown 44.
+
+Decision 643 types them where every holder's field agrees: kramdown's sites went from 744 to 683. Sidekiq's stay, as its
+`@config` really is one of two classes.
+
+Decision 644 is the `attr_accessor` cause: Sinatra 1618 -> 1545 sites, Faraday 714 -> 708. A field typed for the first
+time runs code that was only ever dynamic before: it exposed a `&block` of nil passed on as a block, so each rule needs
+the examples' output checked against MRI and not only the count.

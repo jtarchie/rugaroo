@@ -136,3 +136,47 @@ class CvarPlugin
 end
 CvarGem::Plugins.register(:mine, CvarPlugin.new)
 p CvarGem::Plugins.run(:mine), CvarGem::Never.none?(:x), CvarGem::Never.at(:x)
+
+require "namedivar_gem"
+
+# an ivar only an includer or a subclass assigns has the type they store (decision 643)
+eager = NamedIvarGem::Eager.new.add("x").add("y")
+p eager.names, eager.label, eager.mark
+eager.share << "shared"
+p eager.seen
+eager.swap(NamedIvarGem::Special.new("swapped"))
+p eager.names, eager.label
+late = NamedIvarGem::Late.new
+p late.label, late.share, late.mark
+begin
+  late.names
+rescue NoMethodError => e
+  p e.class
+end
+p late.start.add("z").names, late.label, late.mark, NamedIvarGem::Bare.new.label
+
+require "attrwriter_gem"
+
+# an attr writer nothing reaches leaves its ivar the type of its other writes (decision 644)
+app = AttrWriterGem::App.new
+p app.request, app.never, app.lazy.path
+p app.call("/a").path, app.request.path, app.dynamic, app.sent, app.called
+app.called = 3.5
+objs = [app, nil] #: Array[untyped]
+AttrWriterGem.poke(objs.first, "poked")
+AttrWriterGem.set(objs.first, ARGV.first || "sent", [1])
+p app.dynamic, app.sent, app.called
+
+# `&block` with a nil passes no block
+blocks = [nil, proc { |x| x + 1 }, :to_s] #: Array[untyped]
+blocks.each { |b| p MaybeBlockGem.make(b).got }
+builder = MaybeBlockGem::Builder.new
+blocks.each { |b| p MaybeBlockGem.run(builder, b) }
+
+# writes that share no type (decision 645)
+hand = HandWriter.new
+p hand.call.state
+hand.state = 3.5
+p hand.state
+hand.state = "s"
+p hand.state, hand.call.state

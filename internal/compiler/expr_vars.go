@@ -84,6 +84,7 @@ func (f *fctx) genIvarWrite1(n *parser.InstanceVariableWriteNode) expr {
 	if ann == nil {
 		f.joinIvar(iv, val, n.Value)
 	}
+	f.widenGemIvar(n, iv, val)
 	if !fitsValue(val, iv.Type) && (!f.lenient() || !isAny(val.typ)) { // a gem's `@v = T.let(v, T.untyped)` converts where it lands (decision 225)
 		f.errorf(n, "cannot assign %s to %s, which is %s%s", val.typ, n.Name, iv.Type, noJoinReason(iv, val.typ))
 	}
@@ -94,6 +95,21 @@ func (f *fctx) genIvarWrite1(n *parser.InstanceVariableWriteNode) expr {
 	f.storing--
 	f.markIvar(iv)
 	return f.ivarWritten(n, iv, val, code)
+}
+
+// widenGemIvar makes a gem's ivar hold one more write's type, as a user's (joinIvar), else untyped: a Symbol the gem
+// stores and the Float the program's `obj.x = 3.5` does (decision 645).
+func (f *fctx) widenGemIvar(n parser.Node, iv *Ivar, val expr) {
+	if !f.discover || !f.lenient() || fitsValue(val, iv.Type) || isAny(val.typ) || isVoid(val.typ) {
+		return
+	}
+	t := val.typ
+	if j, ok := join(iv.Type, t); ok && !isAny(j) {
+		iv.Type = j
+		return
+	}
+	f.c.noteIvar(iv, f.posOf(n), "two writes disagree: this write stores "+typeString(t)+" in an ivar declared "+typeString(iv.Type)+" (decision 645)", untypedRoot{})
+	iv.Type = TAny{}
 }
 
 // untypedParamOver: an untyped gem param's class is unknown, so the ivar can't keep its placeholder's (net-ftp @sock, decision 458).
@@ -199,7 +215,8 @@ func (f *fctx) uncalledWriter(n *parser.InstanceVariableWriteNode) bool {
 	if f.m == nil || !f.m.attrWriter || len(f.m.Params) != 1 || !f.m.Params[0].UncalledWriter {
 		return false
 	}
-	if _, ok := n.Value.(*parser.LocalVariableReadNode); !ok || !f.m.Params[0].NilWriter && f.c.writerReachable(f.m.Name) {
+	known := f.lenient() || f.m.Params[0].NilWriter // a gem's is marked only when the solve saw nothing reach it (decision 644)
+	if _, ok := n.Value.(*parser.LocalVariableReadNode); !ok || !known && f.c.writerReachable(f.m.Name) {
 		return false
 	}
 	if iv := f.c.findIvar(f.owner, n.Name); iv != nil && f.m.valueGen && f.m.Params[0].NilWriter {
@@ -241,7 +258,7 @@ func (f *fctx) genIvarRead(n *parser.InstanceVariableReadNode) expr {
 		return expr{x: goExpr(v.goName), typ: v.typ}
 	}
 	if f.includerIvar(n.Name) || !f.discover && f.descendantIvar(n.Name) {
-		return expr{x: goCall("rbIvarGet", "", goExpr(f.selfCode), goCall("Symbol", "", strLit(n.Name))), typ: TAny{}}
+		return f.namedIvarRead(n, n.Name, goCall("rbIvarGet", "", goExpr(f.selfCode), goCall("Symbol", "", strLit(n.Name))))
 	}
 	if f.readsUnassigned(n.Name) {
 		return expr{x: leaf("nil"), typ: TNil{}}
@@ -843,6 +860,12 @@ func (f *fctx) nilableOnUntyped(iv *Ivar, assigned Type) {
 // sendCall is a send-family call by a computed name: `obj.send(name, v)`, which may reach any writer.
 var sendCall = regexp.MustCompile(`\b(?:send|public_send|__send__)\s*\(?\s*[^:\s)]`)
 
+// assignTo matches a call of attr writer name in Ruby text: `x.attr = v`, `x.attr ||= v`.
+func assignTo(name string) *regexp.Regexp {
+	attr := regexp.QuoteMeta(strings.TrimSuffix(name, "="))
+	return regexp.MustCompile(`\.\s*` + attr + `\s*(?:\|\||&&|\*\*|<<|>>|[-+*/%|&^])?=(?:[^=~>]|$)`)
+}
+
 // writerReachable: an untyped receiver's `obj.x = v` (or `x ||=`, `x +=`), a `:x=` Symbol or a send by a computed
 // name may reach writer name in a program file, so a writer no typed call types stays untyped (decision 445).
 func (c *Compiler) writerReachable(name string) bool {
@@ -852,8 +875,7 @@ func (c *Compiler) writerReachable(name string) bool {
 	if c.writerReach == nil {
 		c.writerReach = map[string]bool{}
 	}
-	attr := regexp.QuoteMeta(strings.TrimSuffix(name, "="))
-	assign := regexp.MustCompile(`\.\s*` + attr + `\s*(?:\|\||&&|\*\*|<<|>>|[-+*/%|&^])?=(?:[^=~>]|$)`)
+	assign := assignTo(name)
 	r := c.symbolLiterals()[name]
 	for _, f := range c.allCode() {
 		if r {
