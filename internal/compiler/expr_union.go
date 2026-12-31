@@ -96,7 +96,6 @@ func (f *fctx) nilClassArm(n parser.Node, recv expr, name string, args []parser.
 		f.varDecl(out, f.c.goType(t), nil)
 	}
 	arm := func(r expr) {
-		f.indent++
 		e := f.genMethodCall(n, r, name, args, block)
 		switch {
 		case void:
@@ -107,12 +106,11 @@ func (f *fctx) nilClassArm(n parser.Node, recv expr, name string, args []parser.
 		default:
 			f.assignTo(goExpr(out), f.coerce(n, e, t))
 		}
-		f.indent--
 	}
 	f.openIf(nil, optIsNil(goExpr(rt), recv.typ))
-	arm(nilRecv)
+	f.arm(func() { arm(nilRecv) })
 	f.elseBlock()
-	arm(valRecv)
+	f.arm(func() { arm(valRecv) })
 	f.closeBlock()
 	if void {
 		return expr{x: nil, typ: TVoid{}, stmt: true}, true

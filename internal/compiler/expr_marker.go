@@ -52,15 +52,8 @@ func (f *fctx) markerCall(n parser.Node, recv expr, name string, args []parser.N
 	}
 	out := f.newTmp()
 	f.varDecl(out, f.c.goType(t), nil)
-	f.openIf(nil, goCall("bool", "", goExpr(rv)))
-	f.indent++
-	f.assignTo(goExpr(out), f.coerce(n, arm("TrueClass"), t))
-	f.indent--
-	f.elseBlock()
-	f.indent++
-	f.assignTo(goExpr(out), f.coerce(n, arm("FalseClass"), t))
-	f.indent--
-	f.closeBlock()
+	f.ifElseInto(out, nil, goCall("bool", "", goExpr(rv)),
+		func() ast.Expr { return f.coerce(n, arm("TrueClass"), t) }, func() ast.Expr { return f.coerce(n, arm("FalseClass"), t) })
 	return expr{x: goExpr(out), typ: t}, true
 }
 
