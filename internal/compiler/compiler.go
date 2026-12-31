@@ -167,6 +167,9 @@ type Compiler struct {
 	constChain            []string                                // constants whose types are being inferred, for a cycle's message
 	classIDs              map[*Class]int                          // index in classList: the class's ID in the generated tables
 	specClasses           int                                     // describes declared, for their classes' Go names
+	specAt                int                                     // where the outermost loop being unrolled into describes and examples starts, -1 outside one
+	specLoops             map[parser.Node]int                     // the statements unrolled from a loop, with its start
+	specHolders           int                                     // the hidden modules of describe locals so far (#162)
 	anonClasses           map[*parser.CallNode]*Class             // each literal's class
 	packed                map[*parser.YieldNode]*parser.YieldNode // packedYield's
 	packsYields           bool                                    // some each packs its yields (enumpack.go)
@@ -1257,7 +1260,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	}
 	tick("parser")
 
-	c = &Compiler{classes: map[string]*Class{}, topDefs: map[string]*Method{}, consts: map[string]*Const{}, anonClasses: map[*parser.CallNode]*Class{}, regexpVars: map[string]string{}, warned: map[string]bool{},
+	c = &Compiler{specAt: -1, classes: map[string]*Class{}, topDefs: map[string]*Method{}, consts: map[string]*Const{}, anonClasses: map[*parser.CallNode]*Class{}, regexpVars: map[string]string{}, warned: map[string]bool{},
 		preludeFS: preludeFS, parser: p, loaded: map[string]bool{}, selfTyped: map[*Class]bool{}, labels: map[string]string{}, erbSnippets: map[*parser.CallNode]*File{}, sigs: map[string]*rbs.ClassDecl{},
 		dynState:     dynState{dynEvery: dynEvery, dynSeen: map[string]bool{}, respondSeen: map[string]bool{}, markers: map[string]bool{}, dynGo: map[string]string{}, dynWrapped: map[*Class][]dynWrapped{}, dynOut: map[string]bool{}, respondOut: map[string]bool{}, fwdOut: map[*Class]bool{}},
 		marshalState: marshalState{marshalSeen: map[string]Type{}, marshalGo: map[string]bool{}},

@@ -95,3 +95,72 @@ describe "class in before" do
     _(SpecReopened.new.extra).must_equal 2
   end
 end
+
+class SpecWeird
+  attr_reader :n
+
+  def initialize(n) = @n = n
+  def ==(other) = n == other.n
+end
+
+# A describe's locals are one variable each, shared by its hooks, examples and nested describes (#162).
+describe "locals of a describe" do
+  a = b = nil
+  log = []
+  log << :start
+  count = 1
+  before do
+    a = SpecWeird.new(0)
+    b = SpecWeird.new(10)
+    count += 1
+  end
+
+  it("compares") { _(a == b).must_equal false }
+
+  it "counts across examples" do
+    was = count
+    count += 1
+    _(count).must_equal was + 1
+    _(count).must_be :>, 2
+  end
+
+  it("keeps an inner block's own") { [7].each { |count| _(count).must_equal 7 } }
+
+  describe "nested" do
+    a = SpecWeird.new(5)
+    extra = 2
+    log << :nested
+    let(:sum) { b.n + extra }
+
+    it("reads the outer one") { _([a.n, sum]).must_equal [0, 12] }
+    it("ran where it is written") { _(log).must_equal %i[start nested end] }
+  end
+
+  log << :end
+end
+
+# A loop over elements known at compile time defines one example or describe per element (#162).
+%w[b B].each { |f| describe("letter #{f}") { it("runs #{f}") { _(f.size).must_equal 1 } } }
+
+describe "loops that define examples" do
+  order = []
+  [1, 2].each do |i|
+    order << i
+    order << (i * 10)
+    it("ran in order #{i}") { _(order).must_equal [1, 10, 2, 20, 0] }
+  end
+  order << 0
+  words = %w[x y]
+  words.each { |w| it("word #{w}") { _(words).must_include w } }
+  %i[upcase downcase].each { |m| it("sends #{m}") { _("aB".public_send(m).size).must_equal 2 } }
+  2.times { |i| it("times #{i}") { _(i).must_be :<, 2 } }
+  1.upto(2) { |i| describe("up to #{i}") { it("doubles") { _(i * 2).must_equal i + i } } }
+  { "a" => 1, "b" => 2 }.each { |k, v| it("#{k} is #{v}") { _(k.ord - 96).must_equal v } }
+  [[1, 2], [3, 6]].each { |x, y| it("doubles #{x}") { _(x * 2).must_equal y } }
+  (1...3).each { |q| it("range #{q}") { _(q).must_be :<, 3 } }
+  [[1, 2], [3]].each { |list| it { _(list.sum).must_equal 3 } }
+  %w[p q].each_with_index do |z, i|
+    doubled = z * 2
+    [1, 2].each { |j| it("nested #{z}#{i}#{j}") { _((doubled * j).size).must_equal 2 * j } }
+  end
+end
