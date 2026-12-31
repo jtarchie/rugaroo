@@ -44,6 +44,7 @@ func (c *Compiler) emitDynamic(reached, selected func(string) bool) bool {
 	if c.dynLazy == nil {
 		c.noteRuntimeFallbacks()
 		c.noteForwardNames()
+		c.noteDynViewed()
 		if c.dynAll {
 			for _, name := range c.allMethodNames(!c.dynAllStrict) {
 				c.noteDyn(name)
@@ -547,7 +548,12 @@ func (c *Compiler) emitDynName(name string) { //nolint:cyclop // the dispatcher'
 	hidden := len(c.privateIn(name)) > 0
 	own, shared := c.dynWrappers(name)
 	var genPublic, genPrivate bool
+	var views []dynWrapper
 	own = slices.DeleteFunc(own, func(w dynWrapper) bool {
+		if c.anyViewed(w, name) {
+			views = append(views, w)
+			return true
+		}
 		if seqNames[name] != "" && w.cls.Name == "Array" || hashViewNames[name] != "" && w.cls.Name == "Hash" {
 			return true // the view answers it (rbViewCall / rbHashViewCall), once for every element type
 		}
@@ -570,22 +576,26 @@ func (c *Compiler) emitDynName(name string) { //nolint:cyclop // the dispatcher'
 		return true
 	})
 	gen := fmt.Sprintf("_DynGen%d", c.dynGenRound)
-	recv, args, ok, r, v, s := id("recv"), id("args"), id("ok"), id("r"), id("v"), id("s")
+	recv, args, ok, r, v := id("recv"), id("args"), id("ok"), id("r"), id("v")
 	notCall := &ast.BinaryExpr{X: id("how"), Op: token.NEQ, Y: id("rbCall")}
 	asserted := func(typ string) ast.Stmt { return define(xs(r, ok), &ast.TypeAssertExpr{X: recv, Type: typeX(typ)}) }
 	found := func(call ast.Expr) ast.Stmt { return ifThen(define(xs(v, ok), call), ok, retX(v)) }
 	// the arms go first: their class IDs are exact, and a class they serve may still embed its parent's DynX, promoted by Go with the parent as self
 	body := dynArms(shared)
-	body = append(body, ifThen(asserted("interface{ Dyn"+gn+"(...any) any }"), ok, retX(spreadCall(selX(r, "Dyn"+gn), args))))
-	if fn := seqNames[name]; fn != "" {
-		body = append(body, ifThen(define(xs(s, ok), &ast.TypeAssertExpr{X: recv, Type: id("rbView")}), ok, found(goCall(fn, "", strLit(name), s, args))))
+	pubIface, genIface := "interface{ Dyn"+gn+"(...any) any }", "interface{ "+gen+"(string, []any) (any, bool) }"
+	genArm := func() ast.Stmt { return found(methodCall(r, gen, strLit(name), args)) }
+	// a class's own wrapper first, but not when the views took every one of them
+	hasOwn := slices.ContainsFunc(own, func(w dynWrapper) bool { return !w.private })
+	if hasOwn || len(views) == 0 {
+		body = append(body, ifThen(asserted(pubIface), ok, retX(spreadCall(selX(r, "Dyn"+gn), args))))
 	}
-	if fn := hashViewNames[name]; fn != "" {
-		body = append(body, ifThen(define(xs(s, ok), &ast.TypeAssertExpr{X: recv, Type: id("rbHashView")}), ok, found(goCall(fn, "", strLit(name), s, args))))
+	var genCase ast.Stmt
+	if genPublic && hashViewNames[name] == "" && len(views) > 0 {
+		genCase, genPublic = caseOf(typesX(genIface), genArm()), false
 	}
-	genIface := "interface{ " + gen + "(string, []any) (any, bool) }"
-	if genPublic {
-		body = append(body, ifThen(asserted(genIface), ok, found(methodCall(r, gen, strLit(name), args))))
+	body = append(body, c.viewArms(name, views, hasOwn, genCase)...)
+	if genPublic { // after a Hash's view, which may leave a name to the case of the subclass that embeds it
+		body = append(body, ifThen(asserted(genIface), ok, genArm()))
 	}
 	if procCallNames[name] { // Proc#call's aliases, as the typed path (genProcCall) has them
 		body = append(body, ifThen(define(xs(r, ok), goCall("rbDyn_procCall", "", recv, args)), ok, retX(r)))
@@ -627,6 +637,11 @@ func (c *Compiler) emitDynName(name string) { //nolint:cyclop // the dispatcher'
 		body = append(body, ifThen(nil, goCall("rbHas_Private"+gn, "", recv), panicX(goCall("rbPrivateMethod", "", strLit(name), recv))))
 	}
 	c.decl(funcOf("", "rbDyn"+gn, "", "how int, recv any, args ...any", "any", append(body, dynTail(name)...)...), false, "")
+	c.emitOwnWrappers(name, own, shared)
+}
+
+// emitOwnWrappers emits the wrappers each class of own keeps, and records what a shared arm answers for its members.
+func (c *Compiler) emitOwnWrappers(name string, own []dynWrapper, shared []*dynArm) {
 	for _, w := range own {
 		c.emitDynWrapper(w.cls, w.e, name, w.private, w.body)
 	}
@@ -639,6 +654,48 @@ func (c *Compiler) emitDynName(name string) { //nolint:cyclop // the dispatcher'
 			c.dynWrapped[w.cls] = append(c.dynWrapped[w.cls], d)
 		}
 	}
+}
+
+// viewArms are a dispatcher's arms for what answers through a view: an Array or Hash (rbView, rbHashView), and the
+// Ranges and Enumerators of views; gen, when not nil, is the case of the other generic classes' wrappers.
+func (c *Compiler) viewArms(name string, views []dynWrapper, hasOwn bool, gen ast.Stmt) []ast.Stmt {
+	recv, args, ok, r, v, s := id("recv"), id("args"), id("ok"), id("r"), id("v"), id("s")
+	found := func(call ast.Expr) ast.Stmt { return ifThen(define(xs(v, ok), call), ok, retX(v)) }
+	type arm struct{ iface, fn string }
+	var containers []arm
+	if fn := seqNames[name]; fn != "" {
+		containers = append(containers, arm{"rbView", fn})
+	}
+	if fn := hashViewNames[name]; fn != "" {
+		containers = append(containers, arm{"rbHashView", fn})
+	}
+	var body, cases []ast.Stmt // cases of one switch over the receiver, for a name that needs one
+	for _, a := range containers {
+		// Go looks a run of interface cases up at once; alone, an assertion is as fast, but behind another it would make a Range pay for both
+		if len(views) > 0 && (len(containers) > 1 || hasOwn) {
+			cases = append(cases, caseOf(typesX(a.iface), found(goCall(a.fn, "", strLit(name), r, args))))
+			continue
+		}
+		body = append(body, ifThen(define(xs(s, ok), &ast.TypeAssertExpr{X: recv, Type: id(a.iface)}), ok, found(goCall(a.fn, "", strLit(name), s, args))))
+	}
+	if len(views) > 0 {
+		typed, view := c.anyViewCases(views, name)
+		if len(containers) > 1 {
+			cases = append(cases, typed...)
+		} else {
+			cases = append(typed, cases...)
+		}
+		cases = append(cases, view)
+		if gen != nil {
+			cases = append(cases, gen)
+		}
+		body = append(body, typeSwitch("r", recv, append(cases, caseOf(nil))...))
+	}
+	if len(views) < len(anyViewClasses) && c.emitAnyTwin(name) { // a class whose own wrapper would grow has no view above
+		twin := &ast.IndexExpr{X: id(anyTwinFn(name)), Index: id("any")}
+		body = append(body, ifThen(define(xs(r, ok), &ast.TypeAssertExpr{X: recv, Type: id("rbSeqViewer")}), ok, found(goCall("rbAnyTwinArm", "", r, twin, args, recv))))
+	}
+	return body
 }
 
 // procCallNames are Proc#call and its aliases: a dispatcher of one of them also calls a Proc held untyped.
