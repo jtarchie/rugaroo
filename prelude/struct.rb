@@ -26,6 +26,21 @@ class Struct < Object
   #: () -> nil
   def self.__rec_leave = %x{ rbRecLeave() }
 
+  # inspect of obj, a struct that may hold itself: again when obj is already being inspected (seen, an rbSeen), as MRI's
+  # rb_exec_recursive, else what the block makes with seen passed down.
+  #: (untyped, String, untyped) { (untyped) -> String } -> String
+  def self.__inspect_rec(obj, again, seen) = %x{
+    s := rbSeenOf(seen)
+    if !s.enter(obj, nil) {
+      return again
+    }
+    defer s.leave(obj, nil)
+    return blk(s)
+  }
+
+  #: (untyped, untyped) -> String
+  def self.__inspect_in(x, seen) = %x{ return rbInspectIn(x, rbSeenOf(seen)) }
+
   # hash of a struct that reaches itself is one constant for the whole call, as MRI's rb_exec_recursive_outer.
   #: (untyped) { () -> Integer } -> Integer
   def self.__hash_rec(obj) = %x{ return rbRecHash(obj, func() Integer { return blk() }) }

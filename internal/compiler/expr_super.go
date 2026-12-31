@@ -375,20 +375,22 @@ func (f *fctx) genContainerSuper(n parser.Node, e *entry, args *parser.Arguments
 		targs = f.c.containerTargs(f.owner, st.Args)
 	}
 	codes, restIdx := f.genArgs(n, e.M, env, f.superArgs(n, args, forwarding), nil)
-	if e.M.Block != nil { // Thread#initialize's block (decisions 223, 239)
-		blk := f.superBlock(n, e.M, env)
+	withBlock := func(m *Method) []ast.Expr { // the block goes before a rest parameter's values
+		at := len(codes)
 		if restIdx >= 0 {
-			codes = slices.Insert(codes, restIdx, blk)
-		} else {
-			codes = append(codes, blk)
+			at = restIdx
 		}
+		return slices.Insert(slices.Clone(codes), at, f.superBlock(n, m, env))
+	}
+	if e.M.Block != nil { // Thread#initialize's block (decisions 223, 239)
+		codes = withBlock(e.M)
 	}
 	call := ast.Expr(callOf(ast.NewIdent(freeFuncName(e.M)+targs), append([]ast.Expr{embeddedSuper(f.owner, goExpr(f.selfCode))}, codes...)...))
 	if f.c.isDirectMethod(e.M) { // a non-generic base's own Go method: no free func exists
 		call = callOf(&ast.SelectorExpr{X: embeddedSuper(f.owner, goExpr(f.selfCode)), Sel: ast.NewIdent(e.M.GoName)}, codes...)
 	}
 	if tw := f.superBlockForm(n, e); tw != nil { // `super(other)` in a merge! given a block passes it on: the parent's block form when there is one (decision 603)
-		with := callOf(ast.NewIdent(freeFuncName(tw.M)+targs), append(append([]ast.Expr{embeddedSuper(f.owner, goExpr(f.selfCode))}, codes...), f.superBlock(n, tw.M, env))...)
+		with := callOf(ast.NewIdent(freeFuncName(tw.M)+targs), append([]ast.Expr{embeddedSuper(f.owner, goExpr(f.selfCode))}, withBlock(tw.M)...)...)
 		base := TClass{C: f.owner.embedder().Super}
 		for _, p := range base.C.TypeParams {
 			base.Args = append(base.Args, env[p])
@@ -401,6 +403,9 @@ func (f *fctx) genContainerSuper(n parser.Node, e *entry, args *parser.Arguments
 		t := f.c.goType(f.selfType)
 		return expr{x: callOf(lineLit("() "+t, exprS(call), retX(goExpr(f.selfCode)))), typ: f.selfType}
 	}
+	if st, ok := f.selfType.(TClass); ok && mergesHeld(st.C, e) {
+		return f.heldMerge(n, st, goExpr(f.selfCode), expr{x: call, typ: subst(e.M.Ret, env)})
+	}
 	return expr{x: call, typ: subst(e.M.Ret, env)}
 }
 
@@ -409,7 +414,7 @@ func (f *fctx) genContainerSuper(n parser.Node, e *entry, args *parser.Arguments
 func (f *fctx) superBlockForm(n parser.Node, e *entry) *entry {
 	switch s := n.(type) {
 	case *parser.SuperNode:
-		if s.Block != nil {
+		if ba, ok := s.Block.(*parser.BlockArgumentNode); s.Block != nil && (!ok || !f.isBlockParam(ba.Expression)) { // `super(other, &blk)` passes the method's own on
 			return nil
 		}
 	case *parser.ForwardingSuperNode:

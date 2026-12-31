@@ -1420,4 +1420,37 @@ module MethodTests
       assert_equal [[2, 1, 1], 3, 2], [outer { |q| q }, Hook.new { |a, b, c| [a, b, c] }.arity, Hook.make { |a, b| [a, b] }.arity]
     end
   end
+
+  # define_method given a proc by `&m` or as its second argument, and through the class's name (decision 638)
+  class DefineMethodProcTest < Minitest::Test
+    class Doubled
+      TWICE = proc { |a| a * 2 }
+      m = ->(a, b = 2) { return a if b == 9; [a, b, self.class] }
+      define_method(:x, &m)
+      define_method(:w, m)
+      define_method(:twice, &TWICE)
+      define_method(:lit, &proc { |a| a + size })
+      def size = 3
+
+      private
+
+      define_method(:hid, &m)
+      public
+      def seen = hid(1, 9)
+    end
+
+    def test_it
+      d = Doubled.new
+      assert_equal [[4, 2, Doubled], 1, 8, 4, 1], [d.x(4), d.w(1, 9), d.twice(4), d.lit(1), d.seen]
+      refute d.respond_to?(:hid)
+      assert_equal 8, Outside.new.x(4)
+      assert_equal 5, Outside.new.q
+    end
+  end
 end
+
+class MethodTestsOutside; end
+method_tests_m = proc { |a| a * 2 }
+MethodTestsOutside.define_method(:x, &method_tests_m)
+MethodTestsOutside.define_method(:q) { 5 }
+MethodTests::Outside = MethodTestsOutside

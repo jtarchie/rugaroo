@@ -259,4 +259,30 @@ module FileTests
       File.delete(path) if path
     end
   end
+
+  # File.write with an offset, a mode or a permission (decision 638)
+  class FileWriteOptionsTest < Minitest::Test
+    def refused
+      yield
+      nil
+    rescue SystemCallError => e
+      e.class
+    end
+
+    def test_write
+      path = File.join(Dir.tmpdir.to_s, "rugaroo_write_#{Process.pid}")
+      File.write(path, "abc")
+      assert_equal [2, "abcde"], [File.write(path, "de", mode: "a"), File.read(path)]
+      assert_equal [2, "aZZde"], [File.write(path, "ZZ", 1), File.read(path)]
+      assert_equal [1, "QZZde"], [IO.write(path, "Q", 0), File.read(path)]
+      assert_equal [1, "QZZd!"], [File.binwrite(path, "!", 4), File.read(path)]
+      assert_equal [3, "new"], [File.write(path, "new", nil), File.read(path)]
+      assert_equal [2, "nxy"], [File.write(path, "xy", 1, mode: "r+"), File.read(path)]
+      assert_equal [2, "12"], [File.write(path, 12, perm: 0o600), File.read(path)]
+      assert_equal "not opened for writing", assert_raises(IOError) { File.write(path, "x", mode: "r") }.message
+      assert_equal [Errno::EINVAL, Errno::EEXIST], [refused { File.write(path, "x", -1) }, refused { File.write(path, "x", mode: "wx") }]
+    ensure
+      File.delete(path) if path
+    end
+  end
 end

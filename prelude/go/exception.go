@@ -228,9 +228,17 @@ func rbErrnoOf(e any) *Integer {
 func rbRaiseValue(x any, msg any) ExceptionI {
 	switch v := rbUnbox(x).(type) {
 	case ExceptionI:
+		if msg != nil {
+			return Exception_Exception(v, Ref(rbToS(msg)))
+		}
 		return v
 	case String:
-		return NewRuntimeError(Ref(v))
+		if msg == nil {
+			return NewRuntimeError(Ref(v))
+		}
+	}
+	if rbDescOf(x) == nil {
+		return NewTypeError(Ref(String("exception class/object expected")))
 	}
 	var args []any
 	if msg != nil {

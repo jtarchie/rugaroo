@@ -30,7 +30,9 @@ func (c *Compiler) collectBody(ctx context.Context, f *File, cls *Class, body pa
 	for len(queue) > 0 {
 		n := queue[0]
 		queue = queue[1:]
-		n = c.firstWrite(f, cls, n, scope)
+		if n = c.firstWrite(f, cls, n, scope); n == nil {
+			continue
+		}
 		c.keepGoing(func() {
 			switch n := n.(type) {
 			case *parser.DefNode:
@@ -91,8 +93,17 @@ func (c *Compiler) collectBody(ctx context.Context, f *File, cls *Class, body pa
 					c.classBodyNode(ctx, f, n, scope, loadTime) // `raise "x" if OS.mac?`: a run-time condition around load-time code
 					return
 				}
+				if loadTime && !c.folds(f, n, scope) && c.collectCondConsts(ctx, f, n, scope, locals) {
+					return
+				}
 				// spliced in place, so the branch shares the body's visibility and sees the constants before it
 				queue = append(slices.Clip(c.classBodyBranch(f, n, scope)), queue...)
+			case *parser.CaseNode:
+				if loadTime && c.collectCondConsts(ctx, f, n, scope, locals) {
+					return
+				}
+				c.classBodyIvar(f, cls, n, scope)
+				c.classBodyNode(ctx, f, n, scope, loadTime)
 			default:
 				c.declareBeginConsts(f, n, scope, loadTime)
 				c.classBodyIvar(f, cls, n, scope)
@@ -104,15 +115,13 @@ func (c *Compiler) collectBody(ctx context.Context, f *File, cls *Class, body pa
 }
 
 // firstWrite is a class body's `X ||= v` or `@@x ||= v` as `X = v` when nothing has assigned it yet: the closed world
-// knows (Mustermann's `@@uri ||= URI::RFC2396_Parser.new`; decision 603).
+// knows (nil when X already holds a value: constOrWrite) (Mustermann's `@@uri ||= URI::RFC2396_Parser.new`; decision 603).
 func (c *Compiler) firstWrite(f *File, cls *Class, n parser.Node, scope []*Class) parser.Node {
 	switch n := n.(type) {
 	case *parser.CallNode:
 		return c.constSetWrite(f, n)
 	case *parser.ConstantOrWriteNode:
-		if name := qualify(scope, n.Name); c.consts[name] == nil && c.classes[name] == nil {
-			return &parser.ConstantWriteNode{Location: n.Location, Name: n.Name, NameLoc: n.NameLoc, Value: n.Value, OperatorLoc: n.OperatorLoc}
-		}
+		return c.constOrWrite(f, n, scope)
 	case *parser.ClassVariableOrWriteNode:
 		if !slices.ContainsFunc(c.superChain(cls), func(k *Class) bool { return k.cvars[n.Name] != nil }) {
 			return &parser.ClassVariableWriteNode{Location: n.Location, Name: n.Name, NameLoc: n.NameLoc, Value: n.Value, OperatorLoc: n.OperatorLoc}

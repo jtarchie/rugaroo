@@ -280,6 +280,9 @@ func (f *fctx) procBlock(n parser.Node, ba *parser.BlockArgumentNode, nparams in
 	if kind, _, typed := methodFn(pt); f.lenient() && !isNil(pt) && (f.heldAsAny(pt) || kind == "Method" && !typed) { // `&nil` passes no block
 		return f.heldProcBlock(ba, kind)
 	}
+	if isClass(pt, "Hash") {
+		return f.hashBlock(ba, nparams)
+	}
 	ft, ok := pt.(TFunc)
 	if kind, mf, typed := methodFn(pt); kind == "Method" {
 		if !typed {
@@ -317,6 +320,23 @@ func (f *fctx) procBlock(n parser.Node, ba *parser.BlockArgumentNode, nparams in
 		Parameters: &parser.BlockParametersNode{Location: loc, Parameters: &parser.ParametersNode{Location: loc, Requireds: ps}},
 		Body:       &parser.StatementsNode{Location: loc, Body: []parser.Node{call}},
 	}
+}
+
+// hashBlock is `xs.map(&h)` as `xs.map { |x| h[x] }`: Hash#to_proc, a lambda of one argument (decision 638).
+func (f *fctx) hashBlock(ba *parser.BlockArgumentNode, nparams int) *parser.BlockNode {
+	if nparams > 1 {
+		f.errorf(ba, "wrong number of arguments (given %d, expected 1): &%s is a Hash, looked up by one key", nparams, f.f.text(ba.Expression.GetLocation()))
+	}
+	loc, x := ba.Location, "x_0"
+	e := f.genExpr(ba.Expression, nil)
+	h := f.newTmp()
+	f.define(goExpr(h), f.materialize(e)) // once, before the call, as MRI converts it
+	f.discardStmt(goIdentOr(h))
+	call := &parser.CallNode{Location: loc, Receiver: &exprNode{Node: ba.Expression, e: expr{x: goExpr(h), typ: e.typ}}, Name: "[]",
+		Arguments: &parser.ArgumentsNode{Location: loc, Arguments: []parser.Node{&parser.LocalVariableReadNode{Location: loc, Name: x}}}}
+	return &parser.BlockNode{Location: loc, Locals: []string{x},
+		Parameters: &parser.BlockParametersNode{Location: loc, Parameters: &parser.ParametersNode{Location: loc, Requireds: []parser.Node{&parser.RequiredParameterNode{Location: loc, Name: x}}}},
+		Body:       &parser.StatementsNode{Location: loc, Body: []parser.Node{call}}}
 }
 
 // procBlockCount is how many of the nparams values given to the block ba, of type pt over ft, it passes on.

@@ -252,6 +252,23 @@ module RegexpExtendedTests
       assert_equal false, /a/u == /a/
     end
 
+    def test_g_holds_each_match_to_the_last
+      assert_equal "__a b", "  a b".gsub(/\G /, "_")
+      assert_equal %w[1 1 2], "112a3".scan(/\G\d/)
+      assert_equal [%w[1 1], ["2", nil]], "112a3".scan(/\G(\d)(\d)?/)
+      assert_equal ["", "", "b"], "aab".split(/\Ga/)
+      assert_equal "<a><a><>b<a><>", "aaba".gsub(/\Ga?/) { |m| "<#{m}>" }
+      assert_equal "ee b", "éé b".gsub(/\Gé/, "e")
+      assert_equal ["ab ", "ab"], "ab ab".scan(/\G\b\w+ ?/)
+      assert_equal "-\nb", "a\nb".gsub(/\G^./, "-")
+      part = "a"
+      assert_equal %w[a a], "aaba".scan(/\G#{part}/)
+      assert_equal %w[a a], "aaba".scan(Regexp.new("\\Ga"))
+      s = +"aaba"
+      s.gsub!(/\Ga/, "c")
+      assert_equal "ccba", s
+    end
+
     def test_linebreak_and_match_position
       assert_equal(["x", "y", "z"], "x\r\ny\nz".split(/\R/))
       m = "ab cd".match(/\G\s/, 2)

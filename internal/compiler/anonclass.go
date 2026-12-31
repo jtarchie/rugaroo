@@ -277,15 +277,108 @@ func outerLocal(body parser.Node) string {
 	return found
 }
 
+// dmBlock is the literal block a define_method call takes and its other arguments: its own `{ }`, or that of the proc or
+// lambda its `&m` or second argument names, where m is a local or constant the same body assigned once, to the literal,
+// above the call (decision 638); nil for any other.
+func dmBlock(f *File, n *parser.CallNode) (*parser.BlockNode, []parser.Node) {
+	args := callArgs(n)
+	if blk, ok := n.Block.(*parser.BlockNode); ok {
+		return blk, args
+	}
+	var held parser.Node
+	if ba, ok := n.Block.(*parser.BlockArgumentNode); ok {
+		held = ba.Expression
+	} else if n.Block == nil && len(args) == 2 {
+		held, args = args[1], args[:1]
+	}
+	if blk := literalBlock(held); blk != nil { // `define_method(:x, &-> { })`
+		return blk, args
+	}
+	var name string
+	switch h := held.(type) {
+	case *parser.LocalVariableReadNode:
+		name = h.Name
+	case *parser.ConstantReadNode:
+		name = h.Name
+	default:
+		return nil, args
+	}
+	return literalBlock(assignedOnceAbove(f, n, name)), args
+}
+
+// literalBlock is the block of `proc { }`, `lambda { }`, `Proc.new { }` or `-> { }`, nil for anything else.
+func literalBlock(n parser.Node) *parser.BlockNode {
+	switch n := n.(type) {
+	case *parser.LambdaNode:
+		return &parser.BlockNode{Location: n.Location, Locals: n.Locals, Parameters: n.Parameters, Body: n.Body, OpeningLoc: n.OpeningLoc, ClosingLoc: n.ClosingLoc}
+	case *parser.CallNode:
+		b, ok := n.Block.(*parser.BlockNode)
+		if ok && len(callArgs(n)) == 0 && (n.Receiver == nil && (n.Name == "proc" || n.Name == "lambda") || n.Name == "new" && isTopConst(n.Receiver, "Proc")) {
+			return b
+		}
+	}
+	return nil
+}
+
+// assignedOnceAbove is the value the statements holding the call at assign to the local or constant name, as one of them
+// above it and nowhere else above it; nil otherwise. A later write changes nothing: the method is defined by then.
+func assignedOnceAbove(f *File, at *parser.CallNode, name string) parser.Node {
+	var value parser.Node
+	writes := 0
+	anyNode(f.Root, func(x parser.Node) bool {
+		st, ok := x.(*parser.StatementsNode)
+		if !ok || st == nil {
+			return false
+		}
+		i := slices.Index(st.Body, parser.Node(at))
+		if i < 0 {
+			return false
+		}
+		for _, s := range st.Body[:i] {
+			switch w := s.(type) {
+			case *parser.LocalVariableWriteNode:
+				if w.Name == name {
+					value = w.Value
+				}
+			case *parser.ConstantWriteNode:
+				if w.Name == name {
+					value = w.Value
+				}
+			}
+			walkNode(s, func(x parser.Node) (bool, bool) {
+				if w, ok := x.(*parser.ConstantWriteNode); ok && w.Name == name {
+					writes++
+				} else if n, _, write := localUse(x); write && n == name {
+					writes++
+				}
+				return false, !opensScope(x)
+			})
+		}
+		return true
+	})
+	if writes != 1 {
+		return nil
+	}
+	return value
+}
+
 // anonDefineMethod: a literal name and block are known at compile time, so the call is a def and a no-op (decisions 198, 259, 540); cls nil is the top level, which MRI makes a public Object method.
 func (c *Compiler) anonDefineMethod(ctx context.Context, f *File, cls *Class, n *parser.CallNode, vis *visibility, scope []*Class) bool {
 	user := c.anonRun == nil
-	if n.Name != "define_method" || n.Receiver != nil || user && (c.dmSites[n] || f.isPrelude() || c.gemFile(f)) { // a per-run Class.new defines the same site once per class
+	if user && cls == nil && n.Name == "define_method" && n.Receiver != nil { // `Foo.define_method(:x) { }` at the top level, on the program's own class: public, in the top level's scope
+		r, _ := n.Receiver.(*parser.ConstantReadNode)
+		if r == nil || c.classes[r.Name] == nil || c.classes[r.Name].File == nil || c.classes[r.Name].File.isPrelude() || c.gemFile(c.classes[r.Name].File) {
+			return false
+		}
+		cls = c.classes[r.Name]
+	} else if n.Receiver != nil {
 		return false
 	}
-	blk, ok := n.Block.(*parser.BlockNode)
-	args := callArgs(n)
-	if !ok || len(args) != 1 {
+	if n.Name != "define_method" || user && (c.dmSites[n] || f.isPrelude() || c.gemFile(f)) { // a per-run Class.new defines the same site once per class
+		return false
+	}
+	blk, args := dmBlock(f, n)
+	if blk == nil || len(args) != 1 {
 		return false
 	}
 	name, ok := symbolName(args[0])

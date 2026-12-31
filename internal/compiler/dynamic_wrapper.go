@@ -443,6 +443,9 @@ func (c *Compiler) dynWrapperBodyOrWarn(cls *Class, e *entry, name string) (body
 				}
 				c.strDynRefuse(e.M, "it is called on an untyped receiver")
 			}
+			if heldMaker(TClass{C: cls}, name) != nil { // `MyHash[...]` where its ivars need initialize (heldMade): refused where the program calls it, nothing to say where it only calls some other `[]`
+				return
+			}
 			c.warn(nil, nil, "%s#%s cannot be called dynamically: %s", cls.RubyName, name, ce.Error())
 			body = ""
 		}

@@ -149,6 +149,9 @@ func (f *fctx) noteRuntimeRegexp(n *parser.CallNode) {
 // callSugar rewrites a call into the form rugaroo compiles (decision 241): `ENV.fetch(k, d)` is `ENV[k] || d` (an ENV
 // value is a String, so this is fetch's answer whatever d is), and renamedCall's.
 func (f *fctx) callSugar(n *parser.CallNode, expected Type) (expr, bool) {
+	if e, ok := f.envFetchBlock(n, expected); ok {
+		return e, true
+	}
 	if r, ok := n.Receiver.(*parser.ConstantReadNode); ok && r.Name == "ENV" && n.Name == "fetch" && len(callArgs(n)) == 2 && n.Block == nil {
 		key, def := callArgs(n)[0], callArgs(n)[1]
 		if !isLiteral(def) { // MRI evaluates the default (after the key) even when the key exists
@@ -178,6 +181,12 @@ func (f *fctx) callSugar(n *parser.CallNode, expected Type) (expr, bool) {
 	if c := f.pairFold(n); c != nil {
 		return f.genCall(c, expected), true
 	}
+	if f.writesWithOpts(n) {
+		c := *n
+		name := "File"
+		c.Receiver, c.Name = &parser.ConstantPathNode{Location: n.Receiver.GetLocation(), Name: &name}, "__write_opts"
+		return f.genCall(&c, expected), true
+	}
 	if to := renamedCall(n); to != "" {
 		c := *n
 		c.Name = to
@@ -189,6 +198,36 @@ func (f *fctx) callSugar(n *parser.CallNode, expected Type) (expr, bool) {
 		return f.genCall(&c, expected), true
 	}
 	return expr{}, false
+}
+
+// envFetchBlock is `ENV.fetch(k) { v }` as `ENV.key?(k) ? ENV.fetch(k) : ENV.__missing(k) { v }`: __missing only yields,
+// so the block's value keeps its own type beside the variable's String.
+func (f *fctx) envFetchBlock(n *parser.CallNode, expected Type) (expr, bool) {
+	args := callArgs(n)
+	if !isTopConst(n.Receiver, "ENV") || n.Name != "fetch" || n.Block == nil || len(args) == 0 || len(args) > 2 || isSplat(args[0]) {
+		return expr{}, false
+	}
+	if len(args) == 2 && !isLiteral(args[1]) {
+		f.errorf(n, "ENV.fetch with a default and a block: Ruby takes the block's value; drop the default")
+	}
+	key := args[0]
+	if !isLiteral(key) { // once
+		ke := f.genExpr(key, nil)
+		if pinnableX(ke.x) && !ke.lit && !isVoid(ke.typ) {
+			t := f.newTmp()
+			f.define(goExpr(t), nodeOf(ke))
+			ke.x, ke.view = ast.NewIdent(t), nil
+		}
+		key = &exprNode{Node: key, e: ke}
+	}
+	call := func(name string, blk parser.Node) parser.Node {
+		return &parser.CallNode{Location: n.Location, Receiver: n.Receiver, Name: name, Arguments: &parser.ArgumentsNode{Location: n.Location, Arguments: []parser.Node{key}}, Block: blk}
+	}
+	arm := func(x parser.Node) *parser.StatementsNode {
+		return &parser.StatementsNode{Location: n.Location, Body: []parser.Node{x}}
+	}
+	return f.genExpr(&parser.IfNode{Location: n.Location, Predicate: call("key?", nil), Statements: arm(call("fetch", nil)),
+		Subsequent: &parser.ElseNode{Location: n.Location, Statements: arm(call("__missing", n.Block))}}, expected), true
 }
 
 // kernelSpawn is a receiverless spawn that self's class does not define itself.
@@ -213,8 +252,11 @@ func (f *fctx) injectSymbol(n *parser.CallNode) *parser.CallNode {
 		f.probe(func() { recv = f.genExpr(n.Receiver, nil) })
 		recvT = recv.typ
 	}
-	if sym, ok := args[len(args)-1].(*parser.SymbolNode); ok && isAny(recvT) && f.lenient() && n.Name != "sum" {
-		return foldBySymbol(n, args, sym) // a gem's `body.map(&:bytesize).reduce(0, :+)` on an untyped body (decision 603)
+	if sym, ok := args[len(args)-1].(*parser.SymbolNode); ok && isAny(recvT) && (f.lenient() || !f.c.ownDef(n.Name)) && n.Name != "sum" {
+		if len(args) == 2 && isLiteral(args[0]) { // `x.reduce(0, :+)` over Floats: the sum is no Integer
+			args = []parser.Node{&exprNode{Node: args[0], e: withNode(f.coerceToAny(f.genExpr(args[0], nil)), TAny{})}, sym}
+		}
+		return foldBySymbol(n, args, sym) // a gem's `body.map(&:bytesize).reduce(0, :+)` on an untyped body (decision 603), and the program's own (decision 638)
 	}
 	e := f.resolve(recvT, n.Name)
 	if e == nil || e.M.Owner == nil { // a program's own top-level `def sum(xs)` (or inject, reduce): its call, not Enumerable's
@@ -313,6 +355,20 @@ func (f *fctx) sumPlus(n *parser.CallNode, args []parser.Node) *parser.CallNode 
 	c.Name = "inject"
 	c.Block = &parser.BlockArgumentNode{Location: n.Location, Expression: &parser.SymbolNode{Location: n.Location, Unescaped: parser.RubyString{Value: "+"}}}
 	return &c
+}
+
+// writesWithOpts is `File.write(path, s, 3)` or `IO.binwrite(path, s, mode: "a")`: more than File.write's own two
+// arguments, so the program's plain writes stay one Go call (decision 638).
+func (f *fctx) writesWithOpts(n *parser.CallNode) bool {
+	if n.Name != "write" && n.Name != "binwrite" || len(callArgs(n)) < 3 || slices.ContainsFunc(callArgs(n), isSplat) {
+		return false
+	}
+	switch n.Receiver.(type) {
+	case *parser.ConstantReadNode, *parser.ConstantPathNode:
+		cls := f.classRef(n.Receiver)
+		return cls != nil && (cls.RubyName == "File" || cls.RubyName == "IO") && cls.lookup("open") != nil
+	}
+	return false
 }
 
 // renamedCall is the prelude name a call goes to (decision 241): Thread.fork is MRI's alias of Thread.start (defined as

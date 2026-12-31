@@ -98,6 +98,16 @@ rescue => e
   s << "!"
   p e.message, t
 end
+-- strbuf_held_exception_class_msg.rb --
+# error: pass a copy (`.dup`)
+s = +"msg"
+k = ArgumentError
+begin
+  raise k, s
+rescue => e
+  s << "!"
+  p e.message
+end
 -- strbuf_annotated_sig.rb --
 # warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 # @rbs buf: String

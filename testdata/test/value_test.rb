@@ -412,4 +412,78 @@ module ValueTests
       assert_equal [1, nil], Pair[1].to_a
     end
   end
+
+  # A Struct or Data that holds itself, directly or through an Array, a Hash or a plain object (decision 638)
+  class RecursiveInspectTest < Minitest::Test
+    Loop = Struct.new(:a, :b)
+    Frozen = Data.define(:items)
+    Kw = Struct.new(:k, keyword_init: true)
+
+    class Holder
+      attr_accessor :v
+    end
+
+    Shout = Struct.new(:v) do
+      def inspect = "O!"
+    end
+
+    class Child < Loop
+      def inspect = "C(#{b})"
+    end
+
+    def test_struct
+      s = Loop.new(1, nil)
+      s.a = [s, s]
+      s.b = Loop.new(s, 2)
+      n = "struct ValueTests::RecursiveInspectTest::Loop"
+      want = "#<#{n} a=[#<#{n}:...>, #<#{n}:...>], b=#<#{n} a=#<#{n}:...>, b=2>>"
+      assert_equal [want, want], [s.inspect, s.to_s]
+      a = [1] #: Array[untyped]
+      a << Loop.new(a, 3)
+      assert_equal "[1, #<#{n} a=[...], b=3>]", a.inspect
+      assert_equal "#<#{n} a=1, b=1>", Loop.new(1, 1).inspect
+    end
+
+    def test_data_and_keywords
+      xs = [] #: Array[untyped]
+      d = Frozen.new(items: xs)
+      xs << d
+      n = "data ValueTests::RecursiveInspectTest::Frozen"
+      assert_equal "#<#{n} items=[#<#{n}:...>]>", d.inspect
+      k = Kw.new(k: 1)
+      k.k = { a: k }
+      n = "struct ValueTests::RecursiveInspectTest::Kw"
+      assert_equal "#<#{n} k={a: #<#{n}:...>}>", k.inspect
+    end
+
+    def test_through_an_object
+      h = Holder.new
+      s = Loop.new(h, 0)
+      h.v = s
+      assert_equal 1, s.inspect.scan(/:\.\.\.>/).size
+    end
+
+    def test_own_inspect
+      o = Shout.new(1)
+      o.v = o
+      assert_equal ["O!", "[O!]"], [o.inspect, [o].inspect]
+      assert_equal "#<struct ValueTests::RecursiveInspectTest::Shout v=O!>", o.to_s
+      assert_includes Loop.new([Child.new(1, 2)], Child.new(3, 4)).inspect, "a=[C(2)], b=C(4)"
+    end
+  end
+
+  class UnnamedClassNameTest < Minitest::Test
+    Late = Class.new
+
+    def test_name
+      k = Struct.new(:a)
+      assert_nil k.name
+      assert_nil Data.define(:a).name
+      assert_nil Class.new(StandardError).name
+      assert_nil Module.new.name
+      assert_nil k.new(1).class.name
+      assert_equal "#<Class:", k.to_s[0, 8]
+      assert_equal "ValueTests::UnnamedClassNameTest::Late", Late.name
+    end
+  end
 end

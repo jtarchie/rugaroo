@@ -447,7 +447,7 @@ var storeNames = map[string]bool{"<<": true, "push": true, "append": true, "unsh
 // genMethodCall dispatches a call on an already-generated receiver.
 func (f *fctx) genMethodCall(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
 	block = f.c.spreadBlock(f.yieldRecv(recv.typ), name, args, block)
-	name = f.c.sizeOf(f.f, recv.typ, n, name)
+	name = f.c.calledName(f.f, recv.typ, n, name)
 	if e, ok := f.pValue(n, recv, name, args, block); ok {
 		return e
 	}
@@ -1071,6 +1071,9 @@ func (f *fctx) genCallValue(n *parser.CallNode, expected Type) expr {
 	f.noteZipChain(n)
 	if r := f.loopRescue(n); r != nil {
 		return f.lift(r, expected, func(t tail) { f.genStmt(r, t) })
+	}
+	if f.valuedLoop(n) {
+		return f.lift(n, expected, func(t tail) { f.genStmt(n, t) })
 	}
 	if expected != nil && !isAny(expected) { // `puts xs.sum { }`: an untyped slot says nothing about the call's type parameters (decision 348)
 		saved, savedNode := f.retHint, f.retHintNode
