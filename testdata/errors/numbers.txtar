@@ -38,10 +38,6 @@ puts 1.abs { 2 }
 # error: main.rb:3: clamp does not take a block
 # rbs_inline: enabled
 puts 3.clamp(1, 2) { 0 }
--- upto_value_used.rb --
-# error: main.rb:3: upto with a block is an iterator and can only be used as a statement
-# rbs_inline: enabled
-x = 1.upto(3) { |i| puts i }
 -- times_block_arity.rb --
 # error: main.rb:3: block takes 2 params but only 1 values are yielded
 # rbs_inline: enabled

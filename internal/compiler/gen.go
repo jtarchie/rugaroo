@@ -1061,6 +1061,7 @@ func (f *fctx) absentReturn(s parser.Node) bool {
 }
 
 func (f *fctx) genReturn(n *parser.ReturnNode) {
+	defer f.orderOperands(n)()
 	if f.closures > 0 && f.closures == f.lambdaClosure {
 		f.closureValue(n, n.Arguments) // a lambda's return leaves only the lambda
 		return
@@ -1181,6 +1182,7 @@ func symbolBlock(ba *parser.BlockArgumentNode, name string, count int) *parser.B
 // genCallStmt is a call in statement position: an iterator with a block
 // (literal, `&:name` or `&proc`) becomes a loop.
 func (f *fctx) genCallStmt(n *parser.CallNode, t tail) {
+	defer f.orderOperands(n)()
 	if f.c.dmStores[n] && f.c.smSites[n] != nil { // before a form reads its block or `singleton_class`, no value here (decision 626)
 		n = f.c.smSites[n]
 	}

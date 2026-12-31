@@ -445,4 +445,41 @@ module EnumerableTests
       assert_equal [2], [1, 2, 3].lazy.filter_map { |x| x.even? && x }.to_a
     end
   end
+
+  # An empty each a subclass fills in (decision 149).
+  class EmptyBag
+    include Enumerable
+    def each; end
+  end
+
+  class FilledBag < EmptyBag
+    def each
+      yield 2
+      yield 1
+    end
+  end
+
+  class EmptyEachTest < Minitest::Test
+    def test_a_subclass_with_elements
+      assert_equal [2, 1], FilledBag.new.to_a
+      assert_equal [1, 2], FilledBag.new.sort
+      assert_equal [3, 2], FilledBag.new.map { |x| x + 1 }
+      assert_equal 2, FilledBag.new.first
+      assert_empty EmptyBag.new.to_a
+    end
+  end
+
+  class TallyIntoTest < Minitest::Test
+    def tally_onto(counts) = [:a, :b, :a].tally(counts)
+
+    def test_the_hash_given_and_the_elements_differ_in_type
+      assert_equal({ 1 => 4, "a" => 1 }, [1, "a", 1].tally({ 1 => 2 }))
+      counts = { "x" => 1 }
+      [1, 2, 1].tally(counts)
+      assert_equal({ "x" => 1, 1 => 2, 2 => 1 }, counts)
+      assert_equal({ 1 => 2 }, [1, 1].tally({}))
+      assert_equal({ a: 3, b: 1 }, tally_onto({ a: 1 }))
+      assert_equal({ 1 => 3, 2 => 1 }, (1..2).tally({ 1 => 2 }))
+    end
+  end
 end

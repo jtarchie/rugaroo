@@ -686,6 +686,7 @@ func (f *fctx) genGlobalUpdate(n parser.Node) expr {
 	cur := expr{x: goExpr(k.GoName), typ: t}
 	switch n := n.(type) {
 	case *parser.GlobalVariableOperatorWriteNode:
+		cur = f.holdLeft(n, &parser.GlobalVariableReadNode{Name: n.Name}, cur, n.Value)
 		val := f.genOp(n, cur, n.BinaryOperator, n.Value)
 		f.assignTo(goExpr(k.GoName), f.coerceX(n, val, t))
 		return expr{x: goExpr(k.GoName), typ: t, done: true}

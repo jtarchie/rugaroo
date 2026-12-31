@@ -221,6 +221,10 @@ func (f *fctx) genExpr(n parser.Node, expected Type) expr {
 }
 
 func (f *fctx) genExpr0(n parser.Node, expected Type) expr {
+	switch n.(type) {
+	case *parser.CallNode, *parser.ArrayNode, *parser.HashNode, *parser.KeywordHashNode, *parser.RangeNode, *parser.YieldNode, *parser.SuperNode:
+		defer f.orderOperands(n)()
+	}
 	if e, ok := f.genLiteral(n); ok {
 		return e
 	}
@@ -300,6 +304,7 @@ func (f *fctx) genLocalOpWrite(n *parser.LocalVariableOperatorWriteNode) expr {
 		}
 	}
 	cur := f.genExpr(&parser.LocalVariableReadNode{Name: n.Name, Location: n.Location}, nil)
+	cur = f.holdLeft(n, &parser.LocalVariableReadNode{Name: n.Name}, cur, n.Value)
 	val := f.genOp(n, cur, n.BinaryOperator, n.Value)
 	if fresh {
 		val = f.strFreshWrap(n, val)

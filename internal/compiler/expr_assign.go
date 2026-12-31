@@ -185,8 +185,10 @@ func (f *fctx) genOpWrite(n parser.Node) expr {
 
 // genOpAssignAttr: `recv.x += v` is recv.x=(recv.x + v), and its value is the new one, not the writer's result.
 func (f *fctx) genOpAssignAttr(n *parser.CallOperatorWriteNode) expr {
+	defer f.orderOperands(n)()
 	recv := f.attrRecv(n, n.Receiver, n.IsSAFE_NAVIGATION(), n.ReadName)
-	val := f.strFreshWrap(n, f.genOp(n, f.genMethodCall(n, recv, n.ReadName, nil, nil), n.BinaryOperator, n.Value))
+	cur := f.holdLeft(n, attrRead(n.Receiver, n.ReadName), f.genMethodCall(n, recv, n.ReadName, nil, nil), n.Value)
+	val := f.strFreshWrap(n, f.genOp(n, cur, n.BinaryOperator, n.Value))
 	val.x = f.pinX(val.x)
 	if f.nilGuarded[n] && isOpt(recv.typ) { // the reader's guard already raised on nil: the writer's receiver is not nil
 		recv = withDeref(recv.x, recv.typ, expr{typ: stripOpt(recv.typ)})
@@ -205,6 +207,7 @@ func (f *fctx) readGuarded(n parser.Node, recv expr) expr {
 
 // genOrAssignAttr: Ruby's `recv.x || recv.x = v`, so the writer runs only when the reader is nil/false.
 func (f *fctx) genOrAssignAttr(n *parser.CallOrWriteNode) expr {
+	defer f.orderOperands(n)()
 	recv := f.attrRecv(n, n.Receiver, n.IsSAFE_NAVIGATION(), n.ReadName)
 	cur := f.genMethodCall(n, recv, n.ReadName, nil, nil)
 	if !isAny(cur.typ) && !isOpt(cur.typ) && !isClass(cur.typ, "Boolean") {
@@ -273,6 +276,7 @@ func (f *fctx) genAndAssign(n parser.Node, cur expr, value parser.Node, write fu
 
 // genAndAssignAttr: Ruby's `recv.x && recv.x = v`, with recv evaluated once.
 func (f *fctx) genAndAssignAttr(n *parser.CallAndWriteNode) expr {
+	defer f.orderOperands(n)()
 	recv := f.attrRecv(n, n.Receiver, n.IsSAFE_NAVIGATION(), n.ReadName)
 	cur := f.genMethodCall(n, recv, n.ReadName, nil, nil)
 	if f.nilGuarded[n] && isOpt(recv.typ) { // as in genOpAssignAttr
@@ -286,6 +290,7 @@ func (f *fctx) genAndAssignAttr(n *parser.CallAndWriteNode) expr {
 // genIndexAndWrite: `h[k] &&= v` is `h[k] && h[k] = v`, with h and k evaluated once.
 func (f *fctx) genIndexAndWrite(n *parser.IndexAndWriteNode) expr {
 	f.noteIndexWrite(n.Receiver, n.Arguments, n.Value)
+	defer f.orderOperands(n)()
 	recv, as := f.indexOperands(n, n.Receiver, n.Arguments, n.Block, n.IsSAFE_NAVIGATION())
 	cur := f.genMethodCall(n, recv, "[]", as, nil)
 	tmp := f.newTmp()
@@ -320,6 +325,7 @@ func (f *fctx) indexOperands(n, rn parser.Node, args *parser.ArgumentsNode, bloc
 // genIndexOrWrite: `h[k] ||= v` is `h[k] || h[k] = v`, with h and k evaluated once.
 func (f *fctx) genIndexOrWrite(n *parser.IndexOrWriteNode) expr {
 	f.noteIndexWrite(n.Receiver, n.Arguments, n.Value)
+	defer f.orderOperands(n)()
 	recv, as := f.indexOperands(n, n.Receiver, n.Arguments, n.Block, n.IsSAFE_NAVIGATION())
 	cur := f.genMethodCall(n, recv, "[]", as, nil)
 	if !isAny(cur.typ) && !isOpt(cur.typ) && !isClass(cur.typ, "Boolean") {
@@ -339,9 +345,11 @@ func (f *fctx) genIndexOrWrite(n *parser.IndexOrWriteNode) expr {
 // genIndexOpWrite: `a[i] += v` is `a[i] = a[i] + v`, with a and i evaluated once; its value is the new one.
 func (f *fctx) genIndexOpWrite(n *parser.IndexOperatorWriteNode) expr {
 	f.noteIndexWrite(n.Receiver, n.Arguments, nil)
+	defer f.orderOperands(n)()
 	recv, as := f.indexOperands(n, n.Receiver, n.Arguments, n.Block, n.IsSAFE_NAVIGATION())
 	unfused := func() expr {
-		val := f.genOp(n, f.genMethodCall(n, recv, "[]", as, nil), n.BinaryOperator, n.Value)
+		cur := f.holdLeft(n, attrRead(n.Receiver, "[]"), f.genMethodCall(n, recv, "[]", as, nil), n.Value)
+		val := f.genOp(n, cur, n.BinaryOperator, n.Value)
 		val.x = f.pinX(val.x)
 		f.emitExprStmt(n, f.genMethodCall(n, f.readGuarded(n, recv), "[]=", append(slices.Clone(as), &exprNode{Node: n.Value, e: val}), nil))
 		return expr{x: val.x, typ: val.typ, lit: val.lit, done: true}
@@ -376,6 +384,7 @@ func (f *fctx) callWriter(n parser.Node, recv expr, name string, val expr) {
 // genMultiWrite renders `a, b = x, y`, `a, b = tuple`, and with splat or
 // nested targets `a, *rest, z = arr` and `a, (b, c) = x`.
 func (f *fctx) genMultiWrite(n *parser.MultiWriteNode) expr {
+	defer f.orderOperands(n)()
 	if arr, ok := n.Value.(*parser.ArrayNode); ok && n.Rest == nil && len(n.Rights) == 0 && len(arr.Elements) == len(n.Lefts) && !slices.ContainsFunc(arr.Elements, isSplat) {
 		for i, v := range f.multiLiteral(arr, n.Lefts) {
 			f.noteTargetWhy(arr.Elements[i], v)

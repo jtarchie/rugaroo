@@ -649,9 +649,13 @@ func (c *Compiler) includeFromEach() {
 			each := cls.Methods["each"]
 			c.resolveMethod(each)
 			if neverYields(each) { // nothing is ever an element: nil types them, unobservably (decision 149)
+				var elem Type = TNil{}
+				if overriddenEach(cls) { // a subclass's each fills the empty one's slot with elements of its own
+					elem = TAny{}
+				}
 				inc.Args = make([]Type, len(inc.Mod.TypeParams))
 				for i := range inc.Args {
-					inc.Args[i] = TNil{}
+					inc.Args[i] = elem
 				}
 				each.Block = &BlockSig{Params: slices.Clone(inc.Args), Ret: TVoid{}}
 				resetMsets(cls)
@@ -667,6 +671,14 @@ func (c *Compiler) includeFromEach() {
 			resetMsets(cls)
 		}
 	}
+}
+
+// overriddenEach: a class below k has an each that is not empty too.
+func overriddenEach(k *Class) bool {
+	return slices.ContainsFunc(k.Subclasses, func(s *Class) bool {
+		m := s.Methods["each"]
+		return m != nil && !neverYields(m) || overriddenEach(s)
+	})
 }
 
 // resetMsets drops method sets built while an include held placeholder args.
