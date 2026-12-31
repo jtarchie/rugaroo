@@ -336,7 +336,7 @@ func (c *Compiler) protectedArm(name string) []ast.Stmt {
 		refused = append([]ast.Stmt{ifThen(define(xs(id("r"), id("ok")), &ast.TypeAssertExpr{X: id("recv"), Type: dynIface("DynMethodMissing")}), id("ok"),
 			retX(spreadCall(selX(id("r"), "DynMethodMissing"), spreadCall(id("append"), &ast.CompositeLit{Type: typeX("[]any"), Elts: xs(goCall("Symbol", "", strLit(name)))}, id("args")))))}, refused...)
 	}
-	refuse := &ast.SwitchStmt{Tag: methodCall(id("o"), "_ClassID"), Body: &ast.BlockStmt{List: []ast.Stmt{caseOf(ids, refused...)}}}
+	refuse := &ast.SwitchStmt{Tag: methodCall(id("o"), "_ClassID"), Body: &ast.BlockStmt{List: []ast.Stmt{caseOf(ids, refused...), caseOf(nil)}}}
 	return []ast.Stmt{ifThen(nil, &ast.BinaryExpr{X: id("how"), Op: token.EQL, Y: id("rbProtCall")},
 		assign(xs(id("how")), id("rbCall")),
 		ifThen(define(xs(id("o"), id("ok")), &ast.TypeAssertExpr{X: id("recv"), Type: typeX("interface{ _ClassID() int }")}), id("ok"), refuse))}

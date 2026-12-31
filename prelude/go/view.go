@@ -1411,7 +1411,7 @@ func rbViewArgs(args []any, op bool) []any {
 	if op {
 		rbArity(len(args), 1, 1)
 	}
-	var out []any
+	out := make([]any, 0, len(args))
 	for _, a := range args {
 		out = append(out, rbViewArg(a, "Array")...)
 	}
@@ -1508,7 +1508,7 @@ func rbViewRows(name string, s rbView, args []any) (any, bool) {
 
 func rbViewValuesAt(xs []any, s rbView, args []any) any {
 	n := Integer(len(xs))
-	var out []any
+	out := make([]any, 0, len(args))
 	for _, a := range args {
 		sp, ok := rbRangeSpan(a, n)
 		if !ok {
