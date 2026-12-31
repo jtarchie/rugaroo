@@ -126,7 +126,7 @@ func (f *fctx) looseDynEdit(n *parser.CallNode) bool {
 }
 
 // noteStrEdit notes an edit by the program's own code of a receiver held untyped while Strings are values: were it one,
-// the call would raise NoMethodError, so untypedEdits asks whether a String reaches it (decision 640).
+// the call would raise NoMethodError, so untypedEdits asks whether a String reaches it (decision 642).
 func (f *fctx) noteStrEdit(n parser.Node, name string) {
 	c, ok := n.(*parser.CallNode)
 	if !ok || c.Receiver == nil || c.Block != nil || f.c.strLooseOn || f.pass != 2 || f.lenient() || f.f == nil || f.f.isPrelude() || !isEditName(name) {

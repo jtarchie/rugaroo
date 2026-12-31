@@ -987,7 +987,7 @@ func twinName(k *Class) string {
 	return snake(k.RubyName)
 }
 
-// lookupOwners: the containers whose `_dyn` twins look an untyped value up among typed ones (decision 640).
+// lookupOwners: the containers whose `_dyn` twins look an untyped value up among typed ones (decision 642).
 var lookupOwners = map[string]bool{"Hash": true, "Set": true, "Array": true}
 
 // classOverload is `__<name>_<class>` for the first argument's class (secondArgOverload adds the second's).

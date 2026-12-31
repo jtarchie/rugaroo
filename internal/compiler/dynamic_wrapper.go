@@ -1019,7 +1019,7 @@ var hashKeyMiss = map[string]string{"[]": "nil", "key?": "Boolean(false)", "incl
 	"member?": "Boolean(false)", "delete": "nil", "dig": "nil"}
 
 // patternTwins compile a String into a Regexp at run time, which keeps the whole translator (a thousand lines): a
-// dispatcher has them only where the program's own code calls the name on an untyped value (decision 640).
+// dispatcher has them only where the program's own code calls the name on an untyped value (decision 642).
 var patternTwins = map[string]bool{"__match_string": true, "__match_q_string": true}
 
 // setMiss is hashKeyMiss for a Set asked about a value that cannot be one of its elements.

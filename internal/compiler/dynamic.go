@@ -310,7 +310,7 @@ func (c *Compiler) protectedIn(name string) []*Class {
 }
 
 // protectedFrom reports that a call of name written in from's body is refused by a class whose own method of the name is
-// protected: none of those methods is from's or an ancestor's (decision 640).
+// protected: none of those methods is from's or an ancestor's (decision 642).
 func (c *Compiler) protectedFrom(name string, from *Class) bool {
 	in := c.protectedIn(name)
 	return len(in) > 0 && !slices.ContainsFunc(in, func(k *Class) bool { return from != nil && from.isSubclassOf(k.lookup(name).M.Owner) })

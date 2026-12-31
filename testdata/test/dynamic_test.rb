@@ -4152,7 +4152,7 @@ module DynamicTests
   end
 
   # Library methods an untyped receiver answers through no wrapper of their own: generic ones, and forms chosen by the
-  # argument's class or count (decision 640)
+  # argument's class or count (decision 642)
   class UntypedFormsTest < Minitest::Test
     Pair = Struct.new(:x, :y)
 

@@ -1380,7 +1380,7 @@ func (f *fctx) untypedTwinArg(e *entry, recvT Type, args []parser.Node, block pa
 // runTimeTwin is a program's core call whose first argument is untyped (`s.sub(pat, "")`, pat a Regexp or a String): the
 // argument's class picks between the method and its twins by class where the call stands, so the receiver stays typed and
 // the result keeps its type. Twins that answer another type are left out: the call's type cannot depend on the run
-// (`xs[u]` is an element, so a Range there raises; decision 640). count is e's twin by how many arguments there are.
+// (`xs[u]` is an element, so a Range there raises; decision 642). count is e's twin by how many arguments there are.
 func (f *fctx) runTimeTwin(n parser.Node, e, count *entry, recv expr, args []parser.Node, block parser.Node) (expr, bool) {
 	m := e.M
 	rc, ok := recv.typ.(TClass)

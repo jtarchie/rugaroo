@@ -209,7 +209,7 @@ func (c *Compiler) strFlowWalk(loose bool) *strFlow {
 }
 
 // untypedEdits are the edits of keys whose receiver a String made in the program may be, by what flows into it alone
-// (decision 640): an untyped `xs << x` that only an Array reaches is none.
+// (decision 642): an untyped `xs << x` that only an Array reaches is none.
 func (c *Compiler) untypedEdits(keys []strKey) []strKey {
 	if len(keys) == 0 {
 		return nil

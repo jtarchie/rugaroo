@@ -163,7 +163,7 @@ class Array < Object
     nil
   end
 
-  # An untyped value is compared as it is, of whatever class (decision 640).
+  # An untyped value is compared as it is, of whatever class (decision 642).
   #: (untyped) -> Integer?
   def __index_dyn(v)
     each_with_index { |x, i| return i if x == v }

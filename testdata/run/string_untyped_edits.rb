@@ -1,4 +1,4 @@
-# In-place String edits through an untyped receiver change the String itself, for every name that holds it (decision 640).
+# In-place String edits through an untyped receiver change the String itself, for every name that holds it (decision 642).
 
 #: (untyped) -> untyped
 def u(x) = x

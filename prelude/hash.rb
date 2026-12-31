@@ -359,7 +359,7 @@ class Hash < Object
   #: (K) -> bool
   def include?(k) = key?(k)
 
-  # The lookups of an untyped key where K is a type (decision 640): a value that is no K is no key.
+  # The lookups of an untyped key where K is a type (decision 642): a value that is no K is no key.
   #: (untyped) -> bool
   def __key_q_dyn(k) = %x{
     x, ok := rbKeyConv[K](k)

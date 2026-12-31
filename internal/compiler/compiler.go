@@ -598,7 +598,7 @@ type options struct {
 	strCopy       []strKey                 // seeds the analysis refused: each goes into a gem as a copy, with a warning
 	strLoose      []strKey                 // seeds whose Strings the typed analysis refused: held untyped (decision 619)
 	strSites      map[strKey]bool          // and where their Strings are made, found by every pass; the value is a frozen literal's
-	strEdits      []strKey                 // out: the untyped receivers whose edit a String of the program may reach (decision 640)
+	strEdits      []strKey                 // out: the untyped receivers whose edit a String of the program may reach (decision 642)
 	strSoft       int                      // strSoftOn: the compile notes them; strSoftOff: their retry was refused, and they pass a copy, with a warning
 }
 
@@ -726,7 +726,7 @@ func compileLoose(ctx context.Context, preludeFS fs.FS, sources []Source, opts *
 
 // compileUntypedEdits compiles a program that edits a String through an untyped receiver again with the Strings that
 // reach it held untyped and mutable (compileLoose): as they were, each edit raised NoMethodError. When that fails, out,
-// the program as it compiled, is kept (decision 640).
+// the program as it compiled, is kept (decision 642).
 func compileUntypedEdits(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options, out []byte) []byte {
 	if len(opts.strEdits) == 0 || opts.skipTests || opts.boot != nil || len(opts.strLoose) > 0 {
 		return out
