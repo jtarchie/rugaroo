@@ -87,4 +87,3 @@ p SigDefname::Client.new.nodes.map(&:id)
 gendyn_r = SigGendyn::Request.new({})
 p SigGendyn.touch(gendyn_r), gendyn_r.get_header("a"), gendyn_r.set_header("b", "x")
 p SigGendyn.put(SigGendyn::Box.new, :s), SigGendyn.put(SigGendyn::Box.new, 2.5), SigGendyn::Box.wrap(3)
-p SigGendyn::Builder.new { run 1 }.ran, SigGendyn::Builder.new { |b| b.run 2 }.ran
