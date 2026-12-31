@@ -1,0 +1,6 @@
+module SigInitself
+  class Resp
+    attr_accessor status: Integer
+    def initialize: (?Integer status) ?{ (self) -> void } -> void
+  end
+end

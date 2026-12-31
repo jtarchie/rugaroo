@@ -1428,12 +1428,25 @@ func (f *fctx) splitBlockForward(n *parser.CallNode, t tail) bool {
 	f.elseBlock()
 	f.indent++
 	f.splittingForward = true
-	f.genStmt(n, tail{})
+	if f.iteratesUnion(n) {
+		f.genStmt(n, tail{})
+		f.emptyTail(n, t) // a gem iterator call's value: nil (decision 233)
+	} else {
+		f.genStmt(n, t) // `config.redis(&block)` on a Capsule | Config answers what the block does (decision 648)
+	}
 	f.splittingForward = false
-	f.emptyTail(n, t) // a gem iterator call's value: nil (decision 233)
 	f.indent--
 	f.closeBlock()
 	return true
+}
+
+// iteratesUnion reports a call on a union with a member whose method is an iterator, which has no value.
+func (f *fctx) iteratesUnion(n *parser.CallNode) bool {
+	u, ok := stripOpt(f.probeType(n.Receiver, nil)).(TUnion)
+	return ok && slices.ContainsFunc(u.Members, func(m Type) bool {
+		e := f.resolve(m, n.Name)
+		return e != nil && !isNil(m) && e.M.Iterator
+	})
 }
 
 // genUnionIterCall is genIterCall on a union (decision 150): a type switch

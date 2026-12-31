@@ -1036,6 +1036,9 @@ func (f *fctx) classOverload(m *Method, owner *Class, recvT Type, name string, a
 	if o, ok := a.typ.(TOpt); ok && !nilEqualOps[m.Name] && (f.lenient() || f.nilTwin(args[0], m, o)) { // a gem's T? is its T, nil raising where used (decisions 172, 393); `==` answers false (decision 404)
 		a.typ = o.Elem
 	}
+	if _, union := a.typ.(TUnion); union && f.lenient() && !lookupOwners[m.Owner.RubyName] { // a gem's String | Regexp separator (decision 648)
+		a.typ = TAny{}
+	}
 	if isAny(a.typ) && !isUnknown(a.typ) { // `Time.at(json["at"])`: a twin that asks the value's class at run time (decision 610)
 		tw := owner.lookup(name + "dyn")
 		if tw == nil || tw.M.Owner != m.Owner && !tw.M.Owner.IsModule { // a subclass's own `[]` answers for itself

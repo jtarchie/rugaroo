@@ -1,0 +1,9 @@
+module SigIface
+  class G
+    interface _App
+      def call: (Hash[String, untyped] env) -> [Integer, String]
+    end
+    def initialize: (_App app) -> void
+    def call: (Hash[String, untyped] env) -> [Integer, String]
+  end
+end

@@ -200,7 +200,8 @@ func (c *Compiler) resolveMethod(m *Method) {
 		}
 	}
 	c.nilCmpSig(m)
-	if m.sig == nil && m.sigText == "" {
+	unsigned := m.sig == nil && m.sigText == ""
+	if unsigned {
 		// unannotated override inherits the parent's signature
 		if !typesInclude(m) && c.inheritSignature(m) {
 			return
@@ -237,9 +238,7 @@ func (c *Compiler) resolveMethod(m *Method) {
 		m.Params = append(m.Params, prm)
 	}
 	m.Params = append(m.Params, rest...)
-	if m.sig.Block != nil {
-		m.Block = c.resolveBlockSig(m, sc)
-	}
+	passed := c.resolveBlock(m, sc, unsigned)
 	m.Ret = c.resolveType(m.sig.Return, sc)
 	m.retUnion = c.retUnionOf(m, sc)
 	_, m.noReturn = m.sig.Return.(rbs.Bot)
@@ -260,13 +259,80 @@ func (c *Compiler) resolveMethod(m *Method) {
 		m.inferRet = true
 		m.Ret = nil
 	}
+	c.finishBlock(m, passed)
+	c.openIfRead(m)
+	c.bindParamNames(m)
+}
+
+// resolveBlock types m's block: its signature's, or for a def without one what its super passes on, which it reports.
+func (c *Compiler) resolveBlock(m *Method, sc typeScope, unsigned bool) bool {
+	switch {
+	case m.sig.Block != nil:
+		m.Block = c.resolveBlockSig(m, sc)
+		initializeBlockSelf(m)
+	case unsigned && m.Block == nil:
+		m.Block = c.superPassedBlock(m)
+		return m.Block != nil
+	}
+	return false
+}
+
+// finishBlock decides how m takes its block: a gem's kept one untyped, and an iterator's as a range loop. One m only
+// passes up (superPassedBlock) is a closure, as its parent takes it.
+func (c *Compiler) finishBlock(m *Method, passed bool) {
+	if m.Block != nil && m.Block.Self == nil && !m.Block.Untyped && c.gemFile(m.File) && keepsBlock(m) {
+		m.Block = storedBlock(m) // a gem's signature leaves out the self a kept block runs with
+	}
 	c.typeStoredBlock(m.Block)
-	if m.Block != nil {
+	if m.Block != nil && !passed {
 		c.escapeEvaledBlock(m)
 		m.Iterator = c.isIterator(m, m.Block)
 	}
-	c.openIfRead(m)
-	c.bindParamNames(m)
+}
+
+// initializeBlockSelf types the `self` an initialize's block takes as the class that defines it: `new` passes the block
+// before a subclass's own type is known to it (rack's `Response#initialize: (...) ?{ (self) -> void } -> void`).
+func initializeBlockSelf(m *Method) {
+	if m.Name != "initialize" || m.Owner == nil || m.Owner.IsModule || len(m.Owner.TypeParams) > 0 {
+		return
+	}
+	m.Block.Params = substAll(m.Block.Params, map[string]Type{"Self": TClass{C: m.Owner}})
+}
+
+// superPassedBlock is the block an unannotated def that takes none passes on all the same: `super` hands the caller's
+// to the parent (`def initialize(*) = super` under `def initialize(status = 200) = yield(self)`). Nil when its parent
+// takes none, or is an iterator, which no closure reaches.
+func (c *Compiler) superPassedBlock(m *Method) *BlockSig {
+	if m.Kind != kindDef || m.Node == nil || m.Node.Body == nil || m.Node.Parameters != nil && m.Node.Parameters.Block != nil || m.File == nil || m.File.isPrelude() || !passesBlockUp(m.Node.Body) {
+		return nil
+	}
+	e := c.sigParent(m)
+	if e == nil || e.M == m || e.M.File == nil || e.M.File.isPrelude() {
+		return nil
+	}
+	c.resolveMethod(e.M)
+	if e.M.Block == nil || e.M.Iterator || e.M.generic() {
+		return nil
+	}
+	b := *e.M.Block
+	b.Params, b.Ret = substAll(b.Params, e.Env), subst(b.Ret, e.Env)
+	if b.Self != nil {
+		b.Self = subst(b.Self, e.Env)
+	}
+	return &b
+}
+
+// passesBlockUp reports a super with no block of its own.
+func passesBlockUp(body parser.Node) bool {
+	return anyNode(body, func(x parser.Node) bool {
+		switch x := x.(type) {
+		case *parser.ForwardingSuperNode:
+			return x.Block == nil
+		case *parser.SuperNode:
+			return x.Block == nil
+		}
+		return false
+	})
 }
 
 // hintOr is ret, or the sidecar's hint when ret is untyped: a hint is a floor (`Array[untyped]` over a recursive walk's untyped).
@@ -1003,7 +1069,39 @@ func (c *Compiler) isIterator(m *Method, bs *BlockSig) bool {
 		x := m.Node.Body.(*parser.StatementsNode).Body[0].(*parser.XStringNode)
 		return strings.Contains(x.Unescaped.Value, "func(yield ")
 	}
-	return m.Kind != kindDef || !containsRescueClause(m.Node.Body)
+	return m.Kind != kindDef || !containsRescueClause(m.Node.Body) && (!c.gemFile(m.File) || !keepsBlock(m))
+}
+
+// keepsBlock reports a def that uses its &block as a value (`HOOKS << block`), not only by calling it or passing it on:
+// a Go iterator has no block to keep (decision 648).
+func keepsBlock(m *Method) bool {
+	if m.Node == nil || m.Node.Body == nil || m.Node.Parameters == nil || m.Node.Parameters.Block == nil {
+		return false
+	}
+	blk := amperParam(m.Node.Parameters).Name // m.BlockParam is bound later
+	if blk == nil {
+		return false
+	}
+	passed := map[parser.Node]bool{}
+	return anyNode(m.Node.Body, func(n parser.Node) bool {
+		switch n := n.(type) {
+		case *parser.CallNode:
+			if n.Name == "call" || n.Name == "nil?" {
+				passed[n.Receiver] = true
+			}
+		case *parser.BlockArgumentNode:
+			passed[n.Expression] = true
+		case *parser.LocalVariableReadNode:
+			return n.Name == *blk && !passed[n]
+		}
+		return false
+	})
+}
+
+// storedBlock is the &block of a def that keeps it, as an unannotated def's is: any arguments, optional, typed from the
+// calls of the Proc it becomes (decisions 183, 307).
+func storedBlock(m *Method) *BlockSig {
+	return &BlockSig{Params: []Type{TAny{}}, Rest: true, Ret: TAny{}, Optional: true, Untyped: true, Src: blockSrcAt(m.File, m.Node.Parameters.Block.GetLocation().StartOffset)}
 }
 
 // endsInValue reports a def whose last expression reads a variable: redis-client's build_transaction yields its

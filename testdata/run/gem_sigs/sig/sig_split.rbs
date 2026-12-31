@@ -1,0 +1,6 @@
+module SigSplit
+  class G
+    SEPS: Hash[String, String | Regexp]
+    def cut: (String s, String? sep) -> Array[String]
+  end
+end

@@ -578,6 +578,9 @@ func (f *fctx) condX(n parser.Node) (ast.Expr, []narrowInfo) {
 			return c, nw
 		}
 	case *parser.LocalVariableReadNode:
+		if f.requiredBlock(n) {
+			return ast.NewIdent("true"), nil // `HOOKS << block if block` of a block the signature requires (decision 648)
+		}
 		v := f.readLocal(n)
 		if isOpt(v.typ) && !isAny(v.typ.(TOpt).Elem) {
 			return optTruthy(goExpr(v.goName), v.typ), []narrowInfo{{local: v, typ: v.typ.(TOpt).Elem}}
@@ -855,4 +858,9 @@ func (f *fctx) elseIf(body *stmtList) {
 		}
 	}
 	f.buf.add(&stmtList{items: body.items[1:]})
+}
+
+// requiredBlock reports a read of the method's own block that its signature says is always given.
+func (f *fctx) requiredBlock(n parser.Node) bool {
+	return f.isBlockParam(n) && f.m.Block != nil && !f.m.Block.Optional && !f.m.Iterator
 }

@@ -265,17 +265,14 @@ func (c *Compiler) addDef(f *File, cls *Class, n *parser.DefNode, private bool, 
 	if m.sig == nil && m.sigText == "" && !f.isPrelude() {
 		// A `.rbs` signature fills a method with no inline `#:` (decision 160);
 		// overloads compile once, merged, and each call picks its arm (decision 12).
-		sd := c.sigMethod(cls, n.Name)
-		if sd != nil && c.gemFile(f) && !slices.ContainsFunc(sd.Overloads, func(o *rbs.MethodType) bool { return sigFitsDef(o, n.Parameters) }) {
-			sd = nil // a stale shipped sig (prism 1.9.0's `Source.for: (String) -> Source` for a 3-param def): infer, as without one (decision 427)
-		}
+		sd := c.fittingSig(f, cls, n)
 		if sd != nil && len(sd.Overloads) == 1 {
 			m.sig = sd.Overloads[0]
 			if sd.Advisory {
 				c.inferAdvisoryParams(m, n)
 				m.advisoryRet = untypedHint(m.sig.Return)
 			}
-		} else if merged := mergeArms(sd); merged != nil {
+		} else if merged := mergeArms(sd); merged != nil && (!c.gemFile(f) || sigFitsDef(merged, n.Parameters)) {
 			m.sig, m.arms = merged, sd.Overloads
 		}
 	}
@@ -717,10 +714,23 @@ func (c *Compiler) aliasNew(ctx context.Context, d singletonMisc, m *Class, n *p
 // singletonAttrs are the attr calls singletonAlias takes onto a class's singleton.
 var singletonAttrs = map[string]bool{"attr_reader": true, "attr_writer": true, "attr_accessor": true}
 
+// fittingSig is the sig files' declaration of a def, nil when a gem's fits none of its parameters: a stale shipped sig
+// (prism 1.9.0's `Source.for: (String) -> Source` for a 3-param def) is inferred, as without one (decision 427).
+func (c *Compiler) fittingSig(f *File, cls *Class, n *parser.DefNode) *rbs.MethodDecl {
+	sd := c.sigMethod(cls, n.Name)
+	if sd == nil || !c.gemFile(f) || slices.ContainsFunc(sd.Overloads, func(o *rbs.MethodType) bool { return sigFitsDef(o, n.Parameters) }) {
+		return sd
+	}
+	if c.env.GemWarnings {
+		c.warn(f, n, "the signature of %s does not fit its parameters and is ignored", n.Name)
+	}
+	return nil
+}
+
 // sigFitsDef reports a sig arm the def can bind: as many positional params, a rest on both sides or neither, and each
 // keyword one the def names (prism's `lex_compat: (String, ?command_line: String, ...)` is `def lex_compat(source, **options)`).
 func sigFitsDef(o *rbs.MethodType, ps *parser.ParametersNode) bool {
-	n, rest := 0, false
+	n, rest, kwrest := 0, false, false
 	var kws []string
 	for _, p := range o.Params {
 		switch p.Kind {
@@ -730,11 +740,15 @@ func sigFitsDef(o *rbs.MethodType, ps *parser.ParametersNode) bool {
 			rest = true
 		case rbs.ParamKeyword:
 			kws = append(kws, p.Name)
-		case rbs.ParamKwRest: // binds whatever the def's **rest takes
+		case rbs.ParamKwRest:
+			kwrest = true
 		}
 	}
 	if ps == nil {
-		return n == 0 && !rest && len(kws) == 0
+		return n == 0 && !rest && len(kws) == 0 && !kwrest
+	}
+	if _, ok := ps.KeywordRest.(*parser.KeywordRestParameterNode); ok != kwrest || len(kws) != len(ps.Keywords) {
+		return false // rack's `BodyProxy#method_missing: (Symbol, *untyped, **untyped)` for a def with no ** (decision 648)
 	}
 	for _, kw := range kws {
 		if !slices.ContainsFunc(ps.Keywords, func(k parser.Node) bool {

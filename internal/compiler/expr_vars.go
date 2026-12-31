@@ -169,7 +169,21 @@ func (f *fctx) widenNilReset(reset bool, iv *Ivar) {
 		return
 	}
 	if !isOpt(iv.Type) && !isAny(iv.Type) && !isNil(iv.Type) {
-		iv.Type = TOpt{Elem: iv.Type}
+		was := iv.Type
+		iv.Type = TOpt{Elem: was}
+		f.c.widenAttrs(iv, was)
+	}
+}
+
+// widenAttrs gives a gem's declared accessors of iv its type once a nil widened it from was: `attr_accessor size:
+// Integer` over an initialize that sets `@size = nil` (decision 648).
+func (c *Compiler) widenAttrs(iv *Ivar, was Type) {
+	name := strings.TrimPrefix(iv.Name, "@")
+	if m := iv.Owner.Methods[name]; m != nil && m.Kind == kindAttrReader && m.Ret != nil && typeEq(m.Ret, was) {
+		m.Ret = iv.Type
+	}
+	if m := iv.Owner.Methods[name+"="]; m != nil && m.Kind == kindAttrWriter && len(m.Params) == 1 && typeEq(m.Params[0].Type, was) {
+		m.Params[0].Type = iv.Type
 	}
 }
 

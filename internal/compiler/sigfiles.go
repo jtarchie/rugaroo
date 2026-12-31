@@ -132,6 +132,7 @@ func (c *Compiler) loadSigFile(path string, shipped, advisory bool) error {
 	for _, decl := range f.Decls {
 		if shipped {
 			c.eraseGemGenerics(path, decl)
+			eraseGemProcs(decl)
 		}
 		for _, md := range decl.Methods {
 			md.Advisory = advisory
@@ -189,7 +190,16 @@ func (c *Compiler) sigMethod(cls *Class, name string) *rbs.MethodDecl {
 // eraseGemGenerics drops a shipped sig's type params where rugaroo cannot keep them: a class whose superclass is a core
 // @go_type (only decision 165's Hash subclass is generic, over V alone). A struct class keeps them: decisions 308-312.
 func (c *Compiler) eraseGemGenerics(path string, d *rbs.ClassDecl) {
-	if d.IsModule || len(d.TypeParams) == 0 {
+	if d.IsModule {
+		return
+	}
+	if sn, ok := d.Super.(rbs.Name); ok && len(d.TypeParams) == 0 && len(sn.Args) > 0 {
+		if sup := c.classes[strings.TrimPrefix(sn.Name, "::")]; sup != nil && sup.GoType != "" {
+			sn.Args = nil // `class Headers < Hash[String, String]`: the Go class is generic over its values, which inference finds (decisions 165, 648)
+			d.Super = sn
+		}
+	}
+	if len(d.TypeParams) == 0 {
 		return
 	}
 	if sn, ok := d.Super.(rbs.Name); !ok || c.classes[strings.TrimPrefix(sn.Name, "::")] == nil || c.classes[strings.TrimPrefix(sn.Name, "::")].GoType == "" {
@@ -231,6 +241,46 @@ func (c *Compiler) eraseGemGenerics(path string, d *rbs.ClassDecl) {
 			inc.Args[i] = eraseVars(a, vars)
 		}
 	}
+}
+
+// eraseGemProcs leaves to inference a shipped sig's field of a Proc type, and makes a parameter of one untyped,
+// unless it says each argument's type (`^(Integer) -> void`): each
+// Proc's Go func type is its own, so one declared `^(untyped) -> untyped` cannot hold the gem's own &block (decision 648).
+func eraseGemProcs(d *rbs.ClassDecl) {
+	d.Attrs = slices.DeleteFunc(d.Attrs, func(a *rbs.AttrDecl) bool { return holdsProc(a.Type) })
+	d.Ivars = slices.DeleteFunc(d.Ivars, func(k *rbs.ConstDecl) bool { return holdsProc(k.Type) })
+	for _, m := range d.Methods {
+		for _, o := range m.Overloads {
+			for i := range o.Params {
+				if holdsProc(o.Params[i].Type) && !typedProc(o.Params[i].Type) {
+					o.Params[i].Type = rbs.Untyped{}
+				}
+			}
+		}
+	}
+}
+
+// holdsProc reports a Proc type, alone, optional or in a union. One that says its self (`[self: instance]`) is kept: only
+// the signature knows it.
+func holdsProc(t rbs.Type) bool {
+	if o, ok := t.(rbs.Optional); ok {
+		return holdsProc(o.Elem)
+	}
+	if u, ok := t.(rbs.Union); ok {
+		return slices.ContainsFunc(u.Elems, holdsProc)
+	}
+	p, ok := t.(rbs.Proc)
+	return ok && p.Self == nil
+}
+
+// typedProc reports a Proc type that takes arguments and leaves none, nor its answer, untyped.
+func typedProc(t rbs.Type) bool {
+	p, ok := t.(rbs.Proc)
+	if !ok || len(p.Params) == 0 || p.Rest {
+		return false
+	}
+	untyped := func(t rbs.Type) bool { _, ok := t.(rbs.Untyped); return ok }
+	return !untyped(p.Ret) && !slices.ContainsFunc(p.Params, untyped)
 }
 
 // eraseVars is t with each type variable in vars read as untyped.
@@ -303,6 +353,38 @@ func (c *Compiler) sigTypeParams(cls *Class) []string {
 	return nil
 }
 
+// constLiteral is the class of a literal constant's value, "" for any other value.
+func constLiteral(v parser.Node) string {
+	if call, ok := v.(*parser.CallNode); ok && call.Name == "freeze" && call.Arguments == nil {
+		v = call.Receiver
+	}
+	switch v.(type) {
+	case *parser.RegularExpressionNode, *parser.InterpolatedRegularExpressionNode:
+		return "Regexp"
+	case *parser.ArrayNode:
+		return "Array"
+	case *parser.HashNode:
+		return "Hash"
+	case *parser.InterpolatedStringNode:
+		return "String"
+	}
+	if lit := literalRBS(v); lit != "bool" {
+		return lit
+	}
+	return ""
+}
+
+// contradicts reports a sig type that names another core class than lit, the class of the literal it types: rack's
+// `DEFAULT_SEP: String` is a Regexp, and typed so its value would not be stored (decision 648).
+func contradicts(t rbs.Type, lit string) bool {
+	n, ok := t.(rbs.Name)
+	if !ok {
+		return false
+	}
+	name := strings.TrimPrefix(n.Name, "::")
+	return name != lit && slices.Contains([]string{"String", "Symbol", "Integer", "Float", "Regexp", "Array", "Hash"}, name)
+}
+
 // sigConst is the sig file's type for constant k (`NAME: T` in its class), or nil.
 func (c *Compiler) sigConst(k *Const) rbs.Type {
 	if k.File == nil || k.File.isPrelude() {
@@ -315,6 +397,16 @@ func (c *Compiler) sigConst(k *Const) rbs.Type {
 	if d := c.sigs[owner]; d != nil {
 		for _, cd := range d.Consts {
 			if cd.Name == name {
+				switch k.Value.(type) {
+				case *parser.ConstantReadNode, *parser.ConstantPathNode:
+					if c.gemFile(k.File) {
+						return nil // another constant's value has that constant's type
+					}
+				}
+				if lit := constLiteral(k.Value); lit != "" && c.gemFile(k.File) && contradicts(cd.Type, lit) {
+					c.warn(k.File, k.Value, "the signature types %s as %s, but it is a %s; the signature is ignored", k.RubyName, cd.Type, lit)
+					return nil
+				}
 				return cd.Type
 			}
 		}

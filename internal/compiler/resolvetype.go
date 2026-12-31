@@ -52,16 +52,7 @@ func (c *Compiler) resolveType(t rbs.Type, sc typeScope) Type {
 		}
 		return TVar{Name: "Self"}
 	case rbs.Instance: // the defining class here; a class method's call on a subclass narrows its result to that class (instanceResult, decision 404)
-		if sc.class == nil {
-			c.errorAt(sc.srcPos, "`instance` type outside a class")
-		}
-		if sc.class.instanceParam {
-			return TVar{Name: instanceTP}
-		}
-		if sc.class.metaOf != nil {
-			return TClass{C: sc.class.metaOf}
-		}
-		return TClass{C: sc.class}
+		return c.instanceType(sc)
 	case rbs.Void, rbs.Bot:
 		return TVoid{}
 	case rbs.Nil:
@@ -212,6 +203,9 @@ func (c *Compiler) resolveNameType(t rbs.Name, sc typeScope) Type { //nolint:cyc
 	if cls == nil {
 		c.errorAt(sc.srcPos, "unknown type %s", t.Name)
 	}
+	if cls.RubyName == "Proc" && c.gemFile(sc.File) {
+		return TAny{} // a gem's bare `Proc` names no signature, and a compiled one is a Go func, not the prelude's Proc (decisions 196, 648)
+	}
 	if len(t.Args) == 0 && (cls.RubyName == "Method" || cls.RubyName == "UnboundMethod") {
 		return TClass{C: cls, Args: []Type{TAny{}}} // RBS's Method has no signature: called through dyn (decision 141)
 	}
@@ -341,4 +335,22 @@ func (c *Compiler) resolveSigAlias(qualified string, at rbs.Type, sc typeScope) 
 	c.resolvingAliases = append(c.resolvingAliases, qualified)
 	defer func() { c.resolvingAliases = c.resolvingAliases[:len(c.resolvingAliases)-1] }()
 	return c.resolveType(at, sc)
+}
+
+// instanceType is `instance` in sc's class: in a class method, the class whose method it is.
+func (c *Compiler) instanceType(sc typeScope) Type {
+	if sc.class == nil {
+		c.errorAt(sc.srcPos, "`instance` type outside a class")
+	}
+	if sc.class.instanceParam {
+		return TVar{Name: instanceTP}
+	}
+	inst := sc.class
+	if inst.metaOf != nil {
+		inst = inst.metaOf
+	}
+	if n := len(inst.TypeParams); n > 0 && c.gemFile(sc.File) {
+		return TClass{C: inst, Args: slices.Repeat([]Type{TAny{}}, n)} // rack's `class Headers < Hash`, `def self.[]: (*untyped) -> instance` (decision 648)
+	}
+	return TClass{C: inst}
 }

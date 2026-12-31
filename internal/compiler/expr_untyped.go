@@ -72,7 +72,7 @@ func (f *fctx) gemDynShortcut(n parser.Node, recv expr, name string, args []pars
 // (liquid's `token.scan(ContentOfVariable)`), anything else's scan (a StringScanner's) as before (decision 331).
 func (f *fctx) dynStringScan(n parser.Node, recv expr, args []parser.Node) expr {
 	r, res, sv := f.newTmp(), f.newTmp(), f.newTmp()
-	f.define(goExpr(r), f.coerce(n, recv, TAny{}))
+	f.varDecl(r, "any", f.coerce(n, recv, TAny{})) // declared: a String's own scan by an untyped pattern comes here too
 	f.varDecl(res, "any", nil)
 	f.ifElseInto(res, define(xs(id(sv), id("ok")), assertX(id(r), "String")), leaf("ok"), func() ast.Expr {
 		return f.coerce(n, f.genMethodCall(n, expr{x: goExpr(sv), typ: f.cls("String")}, "__scan_any", args, nil), TAny{})

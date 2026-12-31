@@ -1,0 +1,6 @@
+module SigStore
+  module G
+    def self.on_boot: () { () -> void } -> void
+    def self.boot: () -> untyped
+  end
+end
