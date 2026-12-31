@@ -1,4 +1,4 @@
-# An iterator whose block, a closure for a method that uses its value, returns from it (decision 641).
+# An iterator whose block, a closure for a method that uses its value, returns from it (decision 637).
 module Iterretish
 class Walk
   def initialize(xs) = @xs = xs

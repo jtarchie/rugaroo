@@ -1483,7 +1483,7 @@ module EnumeratorTests
     end
   end
 
-  # Enumerator.produce, Enumerator::Chain and sizes without an end (decision 641).
+  # Enumerator.produce, Enumerator::Chain and sizes without an end (decision 637).
   class MadeEnumeratorsTest < Minitest::Test
     Node = Struct.new(:name, :up)
 

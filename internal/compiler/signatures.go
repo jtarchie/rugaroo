@@ -590,7 +590,7 @@ func (c *Compiler) joinReturns(m *Method, ts []Type, ret Type) Type {
 		if !ok && m.Owner != nil && m.Owner.GoType != "" && (mentionsVar(ret) || mentionsVar(t)) { // a reopened core container's `r.nil? ? :none : r`: an element type variable has no union slot, so untyped (decision 568); a user generic class keeps the annotate error
 			j, ok = TAny{}, true
 		}
-		if k := m.Owner; !ok && k != nil && !k.IsModule && !k.universal && len(k.TypeParams) == 0 { // `return to_enum(:each) unless block_given?` and self: self's class has a union slot, Self none (decision 641)
+		if k := m.Owner; !ok && k != nil && !k.IsModule && !k.universal && len(k.TypeParams) == 0 { // `return to_enum(:each) unless block_given?` and self: self's class has a union slot, Self none (decision 637)
 			env := map[string]Type{"Self": TClass{C: k}}
 			if j, ok = join(subst(ret, env), subst(t, env)); ok && isAny(j) {
 				ok = false

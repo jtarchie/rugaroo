@@ -21,7 +21,7 @@ import (
 var preludeLibs = map[string]string{
 	"json":                     "prelude/json.rb",
 	"__errno_process":          "prelude/errno_process.rb",
-	"__enumerator_chain":       "prelude/enumerator_chain.rb",   // no require: the program calls chain or adds to an Enumerator (decision 641)
+	"__enumerator_chain":       "prelude/enumerator_chain.rb",   // no require: the program calls chain or adds to an Enumerator (decision 637)
 	"__enumerator_product":     "prelude/enumerator_product.rb", // no require: the program names Enumerator::Product or calls Enumerator.product (decision 578)
 	"__weakkeymap":             "prelude/weakkeymap.rb",         // no require: the program names ObjectSpace::WeakKeyMap (decision 578)
 	"__reflection":             "prelude/reflection.rb",         // no require: a private_methods/protected_methods call (requireScan.visit, decision 416)

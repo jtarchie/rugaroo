@@ -46,7 +46,7 @@ func pastEnd(xs ast.Expr, i int) ast.Expr {
 }
 
 // optionalGiven emits a block parameter's default where the binding knows whether a value was given: `|a, b = 3|` over
-// [1, nil] keeps the nil (decision 641).
+// [1, nil] keeps the nil (decision 637).
 func (f *fctx) optionalGiven(n parser.Node) bool {
 	i, isIf := n.(*parser.IfNode)
 	name, ok := f.f.optDefaults[i]
@@ -70,7 +70,7 @@ func (f *fctx) optionalGiven(n parser.Node) bool {
 }
 
 // lowerProcOptionals gives each proc or lambda literal with an optional parameter one rest and MRI's split of it
-// (lowerProcArgs), so its calls may leave the argument out and pass nil for it (decision 641). A proc keeps its typed
+// (lowerProcArgs), so its calls may leave the argument out and pass nil for it (decision 637). A proc keeps its typed
 // parameters where that cannot tell: one held by a local whose every use is a call with literal values.
 func (f *File) lowerProcOptionals() {
 	keep := map[parser.Node]bool{}

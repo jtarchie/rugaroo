@@ -7026,7 +7026,7 @@ module ControlTests
   end
 
   class ControlBlockReturnTest < Minitest::Test
-    # an iterator's closure block returns from the iteration (decision 641)
+    # an iterator's closure block returns from the iteration (decision 637)
     def test_return_from_an_iterators_block
       log = [] #: Array[Symbol]
       seen = [] #: Array[Integer]

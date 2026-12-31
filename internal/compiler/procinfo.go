@@ -378,7 +378,7 @@ func parametersAs(n *parser.CallNode) (lambda, ok bool) {
 }
 
 // asksOwnBlock reports a def of the program or a gem that asks its own &blk what literal made it, or hands it to one that
-// does: their calls pass that along (informedBlock), since a Go func does not say (decision 641).
+// does: their calls pass that along (informedBlock), since a Go func does not say (decision 637).
 func (c *Compiler) asksOwnBlock(m *Method) bool {
 	if c.blockAskers == nil {
 		c.blockAskers = c.findBlockAskers()

@@ -594,7 +594,7 @@ module Enumerable
   end
 
   # chain: self's elements, then each other's. A program that calls chain by name loads the lazy Enumerator::Chain
-  # instead (prelude/enumerator_chain.rb, decision 641); this one serves a call by a computed name.
+  # instead (prelude/enumerator_chain.rb, decision 637); this one serves a call by a computed name.
   #: (*Array[E]) -> Enumerator[E]
   def chain(*others) = (to_a + others.flatten(1)).each
 

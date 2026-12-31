@@ -1,6 +1,6 @@
 # rbs_inline: enabled
 
-# Loaded when a file names Enumerator::Chain, calls chain or adds to an Enumerator (chainMention, decision 641).
+# Loaded when a file names Enumerator::Chain, calls chain or adds to an Enumerator (chainMention, decision 637).
 class Enumerator
   # `e + xs` and `xs.chain(ys)`: one sequence after another.
   # @rbs generic E

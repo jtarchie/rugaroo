@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// The fields a date's text may give, as MRI's Date._parse and Date._strptime name them (decision 641).
+// The fields a date's text may give, as MRI's Date._parse and Date._strptime name them (decision 637).
 const (
 	rbFYear = iota
 	rbFMon

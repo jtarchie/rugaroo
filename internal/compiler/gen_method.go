@@ -478,7 +478,7 @@ func (f *fctx) openRangeFunc(m *Method) {
 	if m.Node != nil && containsNestedYield(m.Node.Body, false) {
 		f.emitStmtNote(&ast.DeferStmt{Call: goCall("rbIterBreakRecover", "")}, "a yield inside a block stops the iteration by panicking (decision 226)")
 	}
-	if m.closureRet { // the range function is the call a block's return ends (decision 641)
+	if m.closureRet { // the range function is the call a block's return ends (decision 637)
 		f.returnUnwind(m, false)
 	}
 }

@@ -301,7 +301,7 @@ func rbProcBlockTake() any {
 	return &blk.(*rbBlockArg).fn
 }
 
-// rbBlockInfo is what a literal block's source says of it, which its Go func does not (decision 641).
+// rbBlockInfo is what a literal block's source says of it, which its Go func does not (decision 637).
 type rbBlockInfo struct {
 	lambda bool
 	arity  int

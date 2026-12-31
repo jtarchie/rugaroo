@@ -511,7 +511,7 @@ class Array < Object
     out
   end
 
-  # Without a block, an Enumerator that builds each Array as it is asked for, its size counted (decision 641).
+  # Without a block, an Enumerator that builds each Array as it is asked for, its size counted (decision 637).
   #: (Integer) -> Enumerator[Array[E]]
   def combination(k) = %x{
     return rbArrayEnum(self, "combination", &k, func() *Integer { return rbChoose(len(self.s), int(k)) }, func(yield func(*Array[E]) bool) {
@@ -1002,7 +1002,7 @@ class Array < Object
   #: () -> E?
   def last = self[-1]
 
-  # A lambda's own check of how many arguments it was given; most is -1 with a rest (decision 641).
+  # A lambda's own check of how many arguments it was given; most is -1 with a rest (decision 637).
   #: (Integer, Integer) -> void
   def __check_count(least, most)
     return if size >= least && (most.negative? || size <= most)

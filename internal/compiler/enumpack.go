@@ -8,7 +8,7 @@ import (
 
 // An Enumerable whose each yields several values (`yield key, value`) has one element per yield, the values together:
 // MRI packs them for to_a, first, select and the rest. Its each hands its block one tuple, so Enumerable's element is a
-// type of its own (decision 641), and a block's `|k, v|` takes it apart. A block with one parameter reads the whole tuple
+// type of its own (decision 637), and a block's `|k, v|` takes it apart. A block with one parameter reads the whole tuple
 // except where MRI passes the values on as they come (multiYieldNames, each itself): there `|k|` is the first.
 
 // severalYields reports each as an unannotated def whose every yield passes the same number of values, two to four.

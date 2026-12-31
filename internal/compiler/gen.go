@@ -1288,7 +1288,7 @@ func (c *Compiler) unwindsReturn(m *Method) bool {
 	return !m.Iterator && (m.closureRet || c.pruneGems && m.Node != nil && c.gemFile(m.File) && blockReturns(m.Node.Body, false))
 }
 
-// userBlockReturn: a user method, or a gem's iterator, whose own token unwindsReturn does not foresee (decisions 541, 641).
+// userBlockReturn: a user method, or a gem's iterator, whose own token unwindsReturn does not foresee (decisions 541, 637).
 func (f *fctx) userBlockReturn() bool {
 	return f.m != nil && f.m.Node != nil && (f.m.Iterator || !f.lenient()) && f.m.File != nil && !f.m.File.isPrelude()
 }

@@ -9,7 +9,7 @@ var endlessPass = map[string]bool{
 }
 
 // sizeOf is `n.size` where the source says n may never end (`xs.cycle`, `loop`, `1..`, Enumerator.produce): its size is
-// then Float::INFINITY, which size's Integer cannot hold, so the call goes to a twin that answers untyped (decision 641).
+// then Float::INFINITY, which size's Integer cannot hold, so the call goes to a twin that answers untyped (decision 637).
 // Any other size keeps its type.
 func (c *Compiler) sizeOf(f *File, recv Type, n parser.Node, name string) string {
 	call, ok := n.(*parser.CallNode)

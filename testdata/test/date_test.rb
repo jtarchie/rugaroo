@@ -342,7 +342,7 @@ module DateTests
 end
 
 module DateTests
-  # Free-form dates and formats that give only some of the fields (decision 641).
+  # Free-form dates and formats that give only some of the fields (decision 637).
   class PartialDateTest < Minitest::Test
     def shown
       yield.to_s
