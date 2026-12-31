@@ -1529,6 +1529,8 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 	if rc, ok := recv.(TClass); ok && rc.C.hashBase { // `St.new([1]) | [2]` is an St
 		if e := rc.C.lookup(n.Name); e != nil && mergesHeld(rc.C, e) {
 			return rc
+		} else if e != nil && answersSelf(rc.C, e) {
+			return optOf(rc)
 		}
 	}
 	if unnamedClass(recv, n.Name) {

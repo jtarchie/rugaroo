@@ -409,6 +409,30 @@ module CoreSubclassTests
     end
   end
 
+  # A mutator that answers the receiver, or nil, answers the object itself.
+  class BangSelfTest < Minitest::Test
+    class Tags < Set; end
+    class Counts < Hash; end
+    class List < Array; end
+
+    def test_self_or_nil
+      s = Tags.new([1, 2, 3])
+      assert_same s, s.filter! { |x| x > 1 }
+      assert_same s, s.reject! { |x| x > 2 }
+      assert_same s, s.add?(9)
+      assert_same s, s.delete?(9)
+      assert_equal [nil, nil], [s.add?(2), s.select! { |_x| true }]
+      h = Counts.new
+      h[:a] = 1
+      assert_nil(h.reject! { |_k, _v| false })
+      assert_same h, h.select! { |_k, _v| false }
+      a = List.new
+      a << 1 << 1
+      assert_same a, a.uniq!
+      assert_nil a.uniq!
+    end
+  end
+
   # `super(...)` in initialize of a Set, Hash or Range subclass gives the core class its contents.
   class ContainerSuperTest < Minitest::Test
     class Given < Set

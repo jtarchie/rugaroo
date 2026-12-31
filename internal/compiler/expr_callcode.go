@@ -156,6 +156,9 @@ func (f *fctx) callEntry(n parser.Node, e *entry, recv expr, args []parser.Node,
 		recv.x, recv.view = goExpr(r), nil
 		return f.heldMerge(n, rc, goExpr(r), f.callEntryAny(n, e, recv, args, block))
 	}
+	if r, ok := f.heldSelf(n, e, recv, args, block); ok {
+		return r
+	}
 	if rc, ok := recv.typ.(TClass); ok && !f.lenient() && rc.C.hashBase && rc.C.metaOf == nil && e.Owner == rc.C.embedder().Super && e.Owner.RubyName == "Set" && (e.M.Name == "classify" || e.M.Name == "divide") {
 		f.errorf(n, "%s of a %s is not supported: each group is a %s in Ruby and would be a plain Set here; call it on a copy, `Set.new(...)` (decision 632)", e.M.Name, rc.C.RubyName, rc.C.RubyName)
 	}
@@ -185,6 +188,36 @@ var heldMerges = map[string]map[string]bool{
 // mergesHeld reports e as one of heldMerges, called on a subclass k: MRI answers an object of k.
 func mergesHeld(k *Class, e *entry) bool {
 	return k != nil && k.hashBase && k.metaOf == nil && k.embedder().Super != nil && e.Owner == k.embedder().Super && heldMerges[e.Owner.RubyName][e.M.Name]
+}
+
+// selfOrNil: core methods that answer the receiver when they changed it, else nil.
+var selfOrNil = setOf("select!", "filter!", "reject!", "compact!", "uniq!", "flatten!", "add?", "delete?")
+
+// answersSelf reports e as one of selfOrNil, called on a subclass k: what it answers is the object, not the container k embeds.
+func answersSelf(k *Class, e *entry) bool {
+	name := strings.TrimSuffix(strings.TrimPrefix(e.M.Name, "__"), "_block")
+	return k != nil && k.hashBase && k.metaOf == nil && k.embedder().Super != nil && e.Owner == k.embedder().Super && isOpt(e.M.Ret) && selfOrNil[name]
+}
+
+// heldSelf is such a call's value: recv, or nil where the core method answered nil.
+func (f *fctx) heldSelf(n parser.Node, e *entry, recv expr, args []parser.Node, block parser.Node) (expr, bool) {
+	rc, ok := recv.typ.(TClass)
+	if !ok || !answersSelf(rc.C, e) {
+		return expr{}, false
+	}
+	self := f.newTmp()
+	f.define(goExpr(self), f.materialize(recv))
+	recv.x, recv.view = goExpr(self), nil
+	made := f.callEntryAny(n, e, recv, args, block)
+	r, out, t := f.newTmp(), f.newTmp(), optOf(recv.typ)
+	f.define(goExpr(r), xOf(made))
+	f.varDecl(out, f.c.goType(t), nil)
+	f.openIf(nil, optNotNil(goExpr(r), made.typ))
+	f.indent++
+	f.assignTo(goExpr(out), f.coerce(n, recv, t))
+	f.indent--
+	f.closeBlock()
+	return expr{x: goExpr(out), typ: t}, true
 }
 
 // heldMerge is a dup of recv, an object of a Hash subclass, holding the Hash its merge or compact made.
