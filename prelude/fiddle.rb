@@ -558,7 +558,11 @@ module Fiddle
   def self.__set_f(addr, t, v) = %x{ rbFiddleSetFloat(addr, t, v) }
 
   #: (Integer) -> String
-  def self.__cstring(addr) = %x{ rbFiddleCString(addr) }
+  def self.__cstring(addr) = %x{ rbFiddleCString(addr, math.MaxInt64) }
+
+  # The String at addr, which ends at its NUL or after limit bytes.
+  #: (Integer, Integer) -> String
+  def self.__cstring_in(addr, limit) = %x{ rbFiddleCString(addr, limit) }
 
   #: (Integer, Array[Integer], Integer) -> untyped
   def self.__prepare(addr, args, ret) = %x{ rbFiddlePrepare(addr, args, ret) }
