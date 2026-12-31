@@ -1668,7 +1668,6 @@ func (f *fctx) blockParam(name string, typ Type) *local {
 		info.bin = true
 	}
 	f.declBin = false
-	v.declared = true
 	return v
 }
 

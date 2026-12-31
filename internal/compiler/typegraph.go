@@ -63,7 +63,6 @@ type typeGraph struct {
 	gemKey         map[pendingKey]bool                                // parameters of gem methods
 	nar            map[string]Type                                    // what a nil check or an is_a? holds for a local or ivar at this point of the walk
 	unset          map[*Method]map[*parser.LocalVariableReadNode]bool // unsetReads, per method
-	main           []*Method                                          // the top-level bodies, evaluated as methods with no owner
 	kills          []tgKill                                           // narrowings a write ended since the method's walk began, innermost construct last
 	loops          []map[string]Type                                  // what was known at each enclosing loop or block body's start
 	seen           *tgRecord                                          // RUGAROO_CODEGEN_CHECK only
@@ -206,7 +205,6 @@ func (c *Compiler) solveTypeGraph() (*typeGraph, time.Duration, int) {
 		mm := &Method{Name: fmt.Sprintf("<main %d>", i), Kind: kindDef, Node: &parser.DefNode{Location: loc, Body: &parser.StatementsNode{Location: loc, Body: b.stmts}}}
 		mm.File = b.f
 		g.methods = append(g.methods, mm)
-		g.main = append(g.main, mm)
 		g.enqueue(mm)
 	}
 	start := time.Now()

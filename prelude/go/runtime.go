@@ -712,15 +712,6 @@ func rbOptPairFrom[A, B comparable](t Tuple2[*A, *B]) Tuple2[rbOpt[A], rbOpt[B]]
 	return Tuple2[rbOpt[A], rbOpt[B]]{rbOptFromPtr(t.F0), rbOptFromPtr(t.F1)}
 }
 
-// rbFlat collapses a generic E? instantiated with E = T? (a **T) to T?:
-// Ruby has one nil.
-func rbFlat[T any](p **T) *T {
-	if p == nil {
-		return nil
-	}
-	return *p
-}
-
 // OptOf converts untyped to T?; want names T for rbAs's TypeError.
 func OptOf[T any](a any, want string) *T {
 	if a == nil {

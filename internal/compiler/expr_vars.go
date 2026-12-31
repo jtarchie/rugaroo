@@ -550,7 +550,7 @@ func (f *fctx) readsUnassigned(name string) bool {
 
 // narrowIvar reads iv as non-nil from here on in this scope (decision 148).
 func (f *fctx) narrowIvar(iv *Ivar) {
-	v := &local{name: ivarNarrowKey(iv.Name), goName: goRender(f.ivarCode(iv)), typ: iv.Type, declared: true}
+	v := &local{name: ivarNarrowKey(iv.Name), goName: goRender(f.ivarCode(iv)), typ: iv.Type}
 	f.applyNarrow([]narrowInfo{{local: v, typ: stripOpt(iv.Type)}})
 }
 
@@ -563,7 +563,7 @@ func (f *fctx) ivarLocal(n *parser.InstanceVariableReadNode) *local {
 		return nil // genIvarExpr's nil
 	}
 	iv := f.ivar(n, n.Name, nil)
-	return &local{name: ivarNarrowKey(n.Name), goName: goRender(f.ivarCode(iv)), typ: iv.Type, declared: true}
+	return &local{name: ivarNarrowKey(n.Name), goName: goRender(f.ivarCode(iv)), typ: iv.Type}
 }
 
 // afterCall forgets narrowed ivars once a call through self ran a method
@@ -716,7 +716,7 @@ func (f *fctx) attrLocal(n parser.Node) *local {
 		return nil
 	}
 	x := f.genExpr(call, nil)
-	return &local{name: attrNarrowKey(call.Name), goName: x.src(), typ: x.typ, declared: true}
+	return &local{name: attrNarrowKey(call.Name), goName: x.src(), typ: x.typ}
 }
 
 // narrowString reads a String? local that was just assigned a String as String for the rest of its branch.

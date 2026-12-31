@@ -106,21 +106,20 @@ type fctx struct {
 	nextTail         tail // the innermost closure's result, for `next`
 	begins           int  // nesting depth of rescue wrappers
 	retVar           string
-	wrap             *wrapFrame  // the innermost begin wrapper
-	retryFlag        string      // set by `retry` in the rescue clauses being generated
-	declBin          bool        // declareAssign's value is a binary String: declareLocal leaves the local's bin state to it
-	armBlock         armBlock    // the literal block being passed to a method with overloads (decision 612)
-	inBranch         int         // the gem branches around this code that raise if it does not compile (genBranch)
-	armParams        []Type      // armBlock's types, while that block's parameters are bound
-	instBlock        instBlock   // the literal block being passed to a `[self: instance]` one (decision 603)
-	binNext          bool        // the next closure is a `@binary block` method's: its String params are binary (decision 352)
-	binParams        bool        // binding that closure's params
-	viewSplat        bool        // binding a windowSafe block's params: destructuring copies out of the window (decision 386)
-	zipVal           bool        // the iterator loop is zip's [E, U?] with U = Integer/Float: pairs open to rbOpt (decision 396)
-	bodyStmts        parser.Node // the statements of the method or block body being generated (noteBinStmt)
-	noOwnSend        bool        // generating ownSendOrName's by-name arm: Kernel#send, not a class's own
-	retryDepth       int         // f.closures where retryFlag was set: a block's retry can't reach it
-	hasNamedRet      bool
+	wrap             *wrapFrame               // the innermost begin wrapper
+	retryFlag        string                   // set by `retry` in the rescue clauses being generated
+	declBin          bool                     // declareAssign's value is a binary String: declareLocal leaves the local's bin state to it
+	armBlock         armBlock                 // the literal block being passed to a method with overloads (decision 612)
+	inBranch         int                      // the gem branches around this code that raise if it does not compile (genBranch)
+	armParams        []Type                   // armBlock's types, while that block's parameters are bound
+	instBlock        instBlock                // the literal block being passed to a `[self: instance]` one (decision 603)
+	binNext          bool                     // the next closure is a `@binary block` method's: its String params are binary (decision 352)
+	binParams        bool                     // binding that closure's params
+	viewSplat        bool                     // binding a windowSafe block's params: destructuring copies out of the window (decision 386)
+	zipVal           bool                     // the iterator loop is zip's [E, U?] with U = Integer/Float: pairs open to rbOpt (decision 396)
+	bodyStmts        parser.Node              // the statements of the method or block body being generated (noteBinStmt)
+	noOwnSend        bool                     // generating ownSendOrName's by-name arm: Kernel#send, not a class's own
+	retryDepth       int                      // f.closures where retryFlag was set: a block's retry can't reach it
 	branchLenient    bool                     // a gem method's retry: an if/else branch that does not compile raises if reached (decision 251)
 	retTok           string                   // a gem method whose block returns: the per-call token its rbReturn panics carry (decision 247)
 	flagRet          *flagRet                 // the call whose block's returns set its flag (decision 541)
@@ -193,7 +192,6 @@ type localInfo struct {
 	declPass  int    // the generation pass that last saw its first assignment
 	hoist     bool
 	reads     int
-	writes    int
 	typ       Type
 	annotated bool
 	appended  bool      // a user String local appended to in place (decision 382)
@@ -285,9 +283,8 @@ type local struct {
 	name     string
 	goName   string
 	typ      Type
-	base     *local   // non-nil for a narrowed view of another local
-	view     ast.Expr // see expr.view
-	declared bool
+	base     *local     // non-nil for a narrowed view of another local
+	view     ast.Expr   // see expr.view
 	info     *localInfo // the Ruby local this binds; nil when not tracked
 	assigned bool       // a view narrowAssign made: a Go var a later write of its class updates in place (decision 283)
 }
@@ -560,7 +557,7 @@ func (f *fctx) sameScopeLocal(name string) *local {
 		return nil
 	}
 	info.hoist = true
-	return &local{name: name, goName: goLocalName(f.localKey(name).name), typ: info.typ, declared: true, info: info}
+	return &local{name: name, goName: goLocalName(f.localKey(name).name), typ: info.typ, info: info}
 }
 
 func (f *fctx) leaveBlock(saved string) {

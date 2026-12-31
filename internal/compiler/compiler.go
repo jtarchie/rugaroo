@@ -129,7 +129,6 @@ type Compiler struct {
 	autoloaded            map[string]bool            // boot-resolved autoload files: loaded where their autoload registers (decision 175)
 	lazyAutoloads         map[string]bool            // autoload files boot registered and never loaded (decision 444)
 	droppedLazy           map[string]bool            // of those, the ones that did not compile (options.droppedLazy)
-	constNamed            map[string]bool            // names the kept files read as constants (neededAutoloads)
 	flagTwin              bool                       // emitting a top-level def's returned-flag twin (decision 541)
 	flagTwins             []*Method                  // the defs whose twins calls asked for, in order
 	flagTwinSeen          map[*Method]bool           // flagTwins as a set
@@ -372,7 +371,6 @@ type refineState struct {
 	ivarNotes           map[*Ivar]ivarNote          // RUGAROO_UNTYPED_REPORT: why each untyped ivar is (noteIvar)
 	ivarDeclWhy         string                      // RUGAROO_UNTYPED_REPORT: the rule declaring ivars just now, for declareIvar's note
 	refineDrops         map[*Ivar]Type              // RUGAROO_UNTYPED_REPORT: the element typing refineIvars tried for an open ivar and dropped
-	loadedFeatures      bool                        // some gem code reads $LOADED_FEATURES: emit rbLoadedFeatures
 	localSeeds          map[*Method]localSeed       // decision 444
 	nilDefer            *nilDeferral                // the nil sites the ivar typings refineIvars kept are checked at (decision 440)
 	noNilDefer          bool                        // options.noNilDefer

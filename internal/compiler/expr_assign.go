@@ -123,7 +123,6 @@ func (f *fctx) genOrAssignLocal(n *parser.LocalVariableOrWriteNode) expr {
 	}
 	e := f.genOrAssign(n, expr{x: goExpr(v.goName), typ: v.typ}, n.Value)
 	if info := f.localInfo(n.Name); info != nil {
-		info.writes++
 		if !isAncestorBlock(info.declBlock, f.block) {
 			info.hoist = true
 		}
