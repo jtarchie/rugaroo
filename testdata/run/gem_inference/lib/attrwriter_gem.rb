@@ -46,3 +46,17 @@ module MaybeBlockGem
   def self.make(block) = Builder.new(&block)
   def self.run(builder, block) = builder.run(&block)
 end
+
+# a hand-written writer and the gem's own write disagree on the type (decision 644)
+class HandWriter
+  attr_reader :state
+
+  def state=(value)
+    @state = value
+  end
+
+  def call
+    @state = :called
+    self
+  end
+end

@@ -84,6 +84,9 @@ func (f *fctx) genIvarWrite1(n *parser.InstanceVariableWriteNode) expr {
 	if ann == nil {
 		f.joinIvar(iv, val, n.Value)
 	}
+	if f.discover && f.lenient() && !fitsValue(val, iv.Type) && !isAny(val.typ) && !isVoid(val.typ) {
+		f.widenGemIvar(n, iv, val.typ)
+	}
 	if !fitsValue(val, iv.Type) && (!f.lenient() || !isAny(val.typ)) { // a gem's `@v = T.let(v, T.untyped)` converts where it lands (decision 225)
 		f.errorf(n, "cannot assign %s to %s, which is %s%s", val.typ, n.Name, iv.Type, noJoinReason(iv, val.typ))
 	}
@@ -94,6 +97,17 @@ func (f *fctx) genIvarWrite1(n *parser.InstanceVariableWriteNode) expr {
 	f.storing--
 	f.markIvar(iv)
 	return f.ivarWritten(n, iv, val, code)
+}
+
+// widenGemIvar makes a gem's ivar hold one more write's type, as a user's (joinIvar), else untyped: a Symbol the gem
+// stores and the Float the program's `obj.x = 3.5` does (decision 644).
+func (f *fctx) widenGemIvar(n parser.Node, iv *Ivar, t Type) {
+	if j, ok := join(iv.Type, t); ok && !isAny(j) {
+		iv.Type = j
+		return
+	}
+	f.c.noteIvar(iv, f.posOf(n), "two writes disagree: this write stores "+typeString(t)+" in an ivar declared "+typeString(iv.Type)+" (decision 644)", untypedRoot{})
+	iv.Type = TAny{}
 }
 
 // untypedParamOver: an untyped gem param's class is unknown, so the ivar can't keep its placeholder's (net-ftp @sock, decision 458).

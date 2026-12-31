@@ -161,7 +161,7 @@ require "attrwriter_gem"
 app = AttrWriterGem::App.new
 p app.request, app.never, app.lazy.path
 p app.call("/a").path, app.request.path, app.dynamic, app.sent, app.called
-app.called = :d
+app.called = 3.5
 objs = [app, nil] #: Array[untyped]
 AttrWriterGem.poke(objs.first, "poked")
 AttrWriterGem.set(objs.first, ARGV.first || "sent", [1])
@@ -172,3 +172,11 @@ blocks = [nil, proc { |x| x + 1 }, :to_s] #: Array[untyped]
 blocks.each { |b| p MaybeBlockGem.make(b).got }
 builder = MaybeBlockGem::Builder.new
 blocks.each { |b| p MaybeBlockGem.run(builder, b) }
+
+# writes that share no type (decision 644)
+hand = HandWriter.new
+p hand.call.state
+hand.state = 3.5
+p hand.state
+hand.state = "s"
+p hand.state, hand.call.state
