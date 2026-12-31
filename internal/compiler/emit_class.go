@@ -30,10 +30,11 @@ func (c *Compiler) emitFlagOf(recv string) {
 }
 
 // emitGoFlag is a goFlagged class's _FrozenFlag, and its copy: a plain struct copy, when the class says no other way and
-// its struct holds nothing that must not be copied.
+// its struct holds nothing that must not be copied. A lock can sit inside a helper type (ConditionVariable's rbCondVar), so
+// a class with a dup of its own is left to it.
 func (c *Compiler) emitGoFlag(cls *Class, recv string) {
 	c.emitFlagOf(recv)
-	if len(cls.Subclasses) > 0 || cls.lookup("_dup") != nil || strings.Contains(cls.GoType, "sync.") || strings.Contains(cls.GoType, "atomic.") {
+	if len(cls.Subclasses) > 0 || cls.lookup("_dup") != nil || cls.Methods["dup"] != nil || strings.Contains(cls.GoType, "sync.") || strings.Contains(cls.GoType, "atomic.") {
 		return
 	}
 	dup := ast.NewIdent("dup")
