@@ -1127,8 +1127,24 @@ func (c *Compiler) dynBlocklessEnum(f *fctx, e *entry, recv expr) {
 		return
 	}
 	tw := cls.lookup("__" + overloadBase(m.Name) + "_enum")
-	if tw == nil || tw.M.Block != nil || tw.M.generic() || len(tw.M.Params) != 0 || len(cls.TypeParams) > 0 && growsTypeParams(cls, tw) {
-		return // a twin answering a bigger generic (each_with_index's Enumerator[[E, Integer]]) is a Go instantiation cycle
+	if tw == nil || tw.M.Block != nil || tw.M.generic() {
+		return
+	}
+	req, most := arity(tw.M)
+	if len(tw.M.Params) != 0 || len(cls.TypeParams) > 0 && growsTypeParams(cls, tw) {
+		// a twin answering a bigger generic (each_with_index's Enumerator[[E, Integer]]) is a Go instantiation cycle: on a
+		// Range or Enumerator one copy answers, over the `[any]` view (decision 302)
+		if !c.anyViewed(dynWrapper{cls: cls, e: e}, m.Name) || !c.emitAnyTwin(m.Name) {
+			return
+		}
+		n := binX(argsLen, token.LEQ, intLit(strconv.Itoa(most)))
+		if req == most {
+			n = binX(argsLen, token.EQL, intLit(strconv.Itoa(req)))
+		}
+		f.openIf(nil, binX(binX(leaf("blk_"), token.EQL, leaf("nil")), token.LAND, n))
+		f.emitStmtIn("\t", retX(c.anyTwinCall(m.Name, leaf("self"), leaf("args"), leaf("self"))))
+		f.closeBlock()
+		return
 	}
 	f.openIf(nil, &ast.BinaryExpr{X: &ast.BinaryExpr{X: leaf("blk_"), Op: token.EQL, Y: leaf("nil")}, Op: token.LAND, Y: &ast.BinaryExpr{X: argsLen, Op: token.EQL, Y: intLit("0")}})
 	f.indent++

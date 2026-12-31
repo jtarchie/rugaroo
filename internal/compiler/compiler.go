@@ -205,26 +205,31 @@ type dynState struct {
 	dynAllStrict  bool                // ... from user code: prelude-only names too (gem code narrows, decision 235)
 	respondNames  []string            // names asked about with respond_to? at run time
 	respondSeen   map[string]bool
-	markers       map[string]bool         // rbHas<marker> helpers emitted
-	classOf       bool                    // `.class` on a value only known at run time: emit rbClassOf
-	dynGo         map[string]string       // Go name → the Ruby name its dispatchers serve
-	dynWrapped    map[*Class][]dynWrapped // wrappers emitted, per class, for _Call
-	sendOn        map[string][]*Class     // per Go suffix, the struct classes a computed send/respond_to? on a receiver of known class may hold (decision 316)
-	blockAnswers  map[string]bool         // blockAnswerers' memo (decision 624)
-	ampDefs       map[string]bool         // user defs that forward a named &block to a callee using its value (decision 595)
-	dynBlockNames map[string]bool         // names a gem calls with a block on an untyped receiver: their block-taking methods get Dyn wrappers (decision 243)
-	dynBlockAll   bool                    // a gem sends a block to a computed name: every block-taking method gets a block wrapper (decision 243)
-	dynEvery      bool                    // emit every noted dispatcher and forwarder up front: computed send is reachable, or a lazy pass came up short
-	respondEvery  bool                    // emit every noted rbResponds up front: a computed respond_to? on an untyped value is reachable (decision 319); dispatchers stay lazy
-	dynLazy       map[string]bool         // names noted before any dispatcher went out: emitted only when reached (emitDynamic)
-	dynOut        map[string]bool         // dispatchers emitted
-	dynGen        map[*Class][]dynGenCase // a generic class's wrappers of this emitDynamic batch, emitted as one switch (decision 209)
-	dynGenRound   int                     // batches whose generic wrappers are out: names the next _DynGen method
-	respondOut    map[string]bool         // respond_to? checks emitted
-	fwdOut        map[*Class]bool         // forwarders emitted
-	callable      map[string]bool         // what the _Call tables switch over, once kept code asks for _Call (callableNames)
-	dynEach       bool                    // a gem file calls each with a block on an untyped receiver: emit rbEachAny (decision 176)
-	dynEachV      bool                    // ... forwarding a block whose value each reads: emit rbEachAnyV (decision 418)
+	markers       map[string]bool            // rbHas<marker> helpers emitted
+	classOf       bool                       // `.class` on a value only known at run time: emit rbClassOf
+	dynGo         map[string]string          // Go name → the Ruby name its dispatchers serve
+	dynWrapped    map[*Class][]dynWrapped    // wrappers emitted, per class, for _Call
+	sendOn        map[string][]*Class        // per Go suffix, the struct classes a computed send/respond_to? on a receiver of known class may hold (decision 316)
+	blockAnswers  map[string]bool            // blockAnswerers' memo (decision 624)
+	ampDefs       map[string]bool            // user defs that forward a named &block to a callee using its value (decision 595)
+	dynBlockNames map[string]bool            // names a gem calls with a block on an untyped receiver: their block-taking methods get Dyn wrappers (decision 243)
+	dynBlockAll   bool                       // a gem sends a block to a computed name: every block-taking method gets a block wrapper (decision 243)
+	dynEvery      bool                       // emit every noted dispatcher and forwarder up front: computed send is reachable, or a lazy pass came up short
+	respondEvery  bool                       // emit every noted rbResponds up front: a computed respond_to? on an untyped value is reachable (decision 319); dispatchers stay lazy
+	dynLazy       map[string]bool            // names noted before any dispatcher went out: emitted only when reached (emitDynamic)
+	dynOut        map[string]bool            // dispatchers emitted
+	dynGen        map[*Class][]dynGenCase    // a generic class's wrappers of this emitDynamic batch, emitted as one switch (decision 209)
+	anyViewElems  map[string]map[string]bool // per class of anyViewClasses, the Go element types the program's values have
+	anyViewOut    map[*Class]bool            // classes whose _AnyView is out
+	anyTwinOut    map[string]bool            // names asked of emitAnyTwin, true when it is out
+	anyViewTVar   bool                       // the program's own generic code makes a Range of its type parameter
+	seqViewOut    bool                       // _SeqView is out
+	dynGenRound   int                        // batches whose generic wrappers are out: names the next _DynGen method
+	respondOut    map[string]bool            // respond_to? checks emitted
+	fwdOut        map[*Class]bool            // forwarders emitted
+	callable      map[string]bool            // what the _Call tables switch over, once kept code asks for _Call (callableNames)
+	dynEach       bool                       // a gem file calls each with a block on an untyped receiver: emit rbEachAny (decision 176)
+	dynEachV      bool                       // ... forwarding a block whose value each reads: emit rbEachAnyV (decision 418)
 
 	sendIn         map[string][]string       // per hash suffix, the names a computed send on an untyped receiver may hold (decision 509)
 	sendNames      *sendNames                // the name sets, solved once per type-graph solve (sendNameSites)

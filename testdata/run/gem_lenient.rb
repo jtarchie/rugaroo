@@ -28,6 +28,7 @@ require "prepish"
 require "shapish"
 require "walkish"
 require "treeish"
+require "seqviewish"
 require "fwdblk"
 require "redish"
 require "nodish"
@@ -351,3 +352,7 @@ p jobish.multi { |box| box.add("mine") }
 p jobish.reload([21, "x"].first), jobish.tagged, jobish.starts
 p jobish.bucket([25, "x"].first), jobish.missing([%w[a b c], 1].first, [[1, nil, 3], 1].first)
 p jobish.batches([[1, 2, 3], 1].first), jobish.nonce
+# blocks sent to an untyped Range or Enumerator, of the program's element types and of what each_slice makes (decision 302)
+viewed = [1..3, "a".."c", [3, 1].each, [3, 1, 2].each.each_slice(2), [3, 1, 2].each_with_index.each_cons(2)] #: Array[untyped]
+viewed.each { |x| Seqviewish.seen(x).each { |row| p row } }
+p Seqviewish.grown([1, 2, 3]), viewed.map { |x| Seqviewish.returned(x) }

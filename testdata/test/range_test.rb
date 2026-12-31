@@ -168,4 +168,80 @@ module RangeTests
       assert_equal "min argument must be less than or equal to max argument", e.message
     end
   end
+
+  # A Range only the run knows (decision 302).
+  class UntypedRangeTest < Minitest::Test
+    # Numbered in order.
+    class Step
+      include Comparable
+      attr_reader :n
+
+      def initialize(n)
+        @n = n
+      end
+
+      def <=>(other) = n <=> other.n
+      def succ = Step.new(n + 1)
+      def inspect = "<#{n}>"
+    end
+
+    # The block's value, untyped to the compiler with no annotation.
+    def held
+      Thread.current[:range] = yield
+      Thread.current[:range]
+    end
+
+    def ask(x, name, *args, &blk) = x.public_send(name, *args, &blk)
+
+    def answers(x, names, *args)
+      names.map do |m|
+        x.public_send(m, *args)
+      rescue StandardError => e
+        "#{e.class}: #{e.message}"
+      end
+    end
+
+    def test_whole_answers
+      whole = %i[to_a entries first last min max minmax count sort uniq]
+      assert_equal [[1, 2, 3], [1, 2, 3], 1, 3, 1, 3, [1, 3], 3, [1, 2, 3], [1, 2, 3]], answers(held { 1..3 }, whole)
+      assert_equal [["a", "b"], ["a", "b"], "a", "b", "a", "b", ["a", "b"], 2, ["a", "b"], ["a", "b"]], answers(held { "a".."b" }, whole)
+      no = "TypeError: can't iterate from Float"
+      assert_equal [no, no, 1.0, 2.5, 1.0, 2.5, [1.0, 2.5], no, no, no], answers(held { 1.0..2.5 }, whole)
+      assert_equal "[[<1>, <2>], [<1>, <2>], <1>, <2>, <1>, <2>, [<1>, <2>], 2, [<1>, <2>], [<1>, <2>]]", answers(held { Step.new(1)..Step.new(2) }, whole).inspect
+      assert_equal [6, 5050, 0], [held { 1..3 }.sum, held { 1..100 }.sum, held { 3..1 }.sum]
+    end
+
+    def test_endless_ranges_stop
+      x = held { (1..) }
+      assert_equal [[1, 2], [1, 2]], answers(x, %i[first take], 2)
+      assert_equal [[1, 2], [3, 4]], x.each_slice(2).first(2)
+      assert_equal 5, ask(x, :find) { |v| v > 4 }
+      assert_equal ["RangeError: cannot convert endless range to an array", "RangeError: cannot get the last element of endless range"], answers(x, %i[to_a last])
+    end
+
+    # A Range only generic code makes.
+    # @rbs generic T
+    class Span
+      #: (T, T) -> void
+      def initialize(a, b)
+        @a = a #: T
+        @b = b #: T
+      end
+
+      #: () -> Range[T]
+      def range = @a..@b
+    end
+
+    def test_a_range_generic_code_makes
+      span = Span.new(Step.new(1), Step.new(3)) #: Span[Step]
+      assert_equal "[<1>, <2>, <3>]", held { span.range }.to_a.inspect
+      assert_equal "[[<1>, <2>], [<3>]]", held { span.range }.each_slice(2).to_a.inspect
+    end
+
+    def test_blocks
+      x = held { Step.new(1)..Step.new(3) }
+      assert_equal "[<2>, <3>]", ask(x, :select) { |s| s.n > 1 ? s : nil }.inspect
+      assert_equal "[[<1>, <2>], [<3>]]", x.each_slice(2).to_a.inspect
+    end
+  end
 end
