@@ -73,8 +73,6 @@ type sfPlace struct {
 
 type sfEdge struct {
 	from, to int
-	file     *File
-	node     parser.Node
 }
 
 type sfDef struct {
@@ -251,9 +249,9 @@ func (s *strFlow) unify(a, b int, depth int) {
 }
 
 // edge records that the values of from may be held by to; their containers' elements are then the same places.
-func (s *strFlow) edge(from []int, to int, n parser.Node) {
+func (s *strFlow) edge(from []int, to int) {
 	for _, o := range from {
-		s.edges = append(s.edges, sfEdge{from: o, to: to, file: s.file, node: n})
+		s.edges = append(s.edges, sfEdge{from: o, to: to})
 		s.in[to] = append(s.in[to], o)
 		if k := s.places[s.find(o)].kind; k != sfOpaque {
 			s.unify(s.elemOf(o), s.elemOf(to), 0)
@@ -482,7 +480,7 @@ func (s *strFlow) params(ps *parser.ParametersNode, def *sfDef) []int {
 		case *parser.OptionalParameterNode:
 			id := add(p.Name, p, i, "")
 			out = append(out, id)
-			s.edge(s.eval(p.Value), id, p.Value)
+			s.edge(s.eval(p.Value), id)
 		default: // a destructured parameter: its parts come from somewhere the walk does not follow
 			out = append(out, 0)
 		}
@@ -494,11 +492,11 @@ func (s *strFlow) params(ps *parser.ParametersNode, def *sfDef) []int {
 		walkNode(p, func(x parser.Node) (bool, bool) {
 			switch x := x.(type) {
 			case *parser.RequiredParameterNode:
-				s.edge(s.opaque(x), add(x.Name, x, -1, ""), x)
+				s.edge(s.opaque(x), add(x.Name, x, -1, ""))
 			case *parser.RestParameterNode:
 				if x.Name != nil {
 					id := add(*x.Name, x, -1, "")
-					s.edge(s.opaque(x), s.elemOf(id), x)
+					s.edge(s.opaque(x), s.elemOf(id))
 				}
 			}
 			return false, true
@@ -520,15 +518,15 @@ func (s *strFlow) params(ps *parser.ParametersNode, def *sfDef) []int {
 			if def != nil {
 				def.kws[s.places[id].name] = id
 			} else {
-				s.edge(s.opaque(p), id, p)
+				s.edge(s.opaque(p), id)
 			}
 		case *parser.OptionalKeywordParameterNode:
 			id := add(strings.TrimSuffix(p.Name, ":"), p, -1, strings.TrimSuffix(p.Name, ":"))
-			s.edge(s.eval(p.Value), id, p.Value)
+			s.edge(s.eval(p.Value), id)
 			if def != nil {
 				def.kws[s.places[id].name] = id
 			} else {
-				s.edge(s.opaque(p), id, p)
+				s.edge(s.opaque(p), id)
 			}
 		}
 	}
@@ -570,14 +568,14 @@ func (s *strFlow) blockParams(b parser.Node, feed func(i int) []int) ([]int, []i
 			if from == nil {
 				from = s.opaque(s.places[id].node)
 			}
-			s.edge(from, id, s.places[id].node)
+			s.edge(from, id)
 		}
 	} else if ps != nil { // numbered parameters or `it`: not followed
 		sc := s.scopes[len(s.scopes)-1]
 		for _, name := range []string{"it", "_1", "_2"} {
 			id := s.place(sfPlace{kind: sfLocal, name: name, node: b, param: -1})
 			sc.vars[name] = id
-			s.edge(s.opaque(b), id, b)
+			s.edge(s.opaque(b), id)
 		}
 	}
 	if body == nil {
@@ -677,7 +675,7 @@ func (s *strFlow) evalDef(n *parser.DefNode) {
 	s.push(def)
 	s.params(n.Parameters, def)
 	if n.Body != nil {
-		s.edge(s.eval(n.Body), def.ret, n.Body)
+		s.edge(s.eval(n.Body), def.ret)
 	}
 	s.pop()
 	def.done = true
@@ -695,21 +693,21 @@ func (s *strFlow) evalLocal(n parser.Node) []int {
 		}
 	case *parser.LocalVariableWriteNode:
 		id = s.local(n.Name, n.Depth)
-		s.edge(s.eval(n.Value), id, n.Value)
+		s.edge(s.eval(n.Value), id)
 		s.writes[strKeyOf(s.file, n)] = id
 		s.seedAt[strKeyOf(s.file, n)] = []int{id} // `s = s + x` appended by decision 382 is keyed by its write
 	case *parser.LocalVariableOrWriteNode:
 		id = s.local(n.Name, n.Depth)
-		s.edge(s.eval(n.Value), id, n.Value)
+		s.edge(s.eval(n.Value), id)
 	case *parser.LocalVariableAndWriteNode:
 		id = s.local(n.Name, n.Depth)
-		s.edge(s.eval(n.Value), id, n.Value)
+		s.edge(s.eval(n.Value), id)
 	case *parser.LocalVariableOperatorWriteNode: // `s += x` rebinds to a new String
 		id = s.local(n.Name, n.Depth)
 		s.eval(n.Value)
 		f := s.freshAt(n)
 		s.seedAt[strKeyOf(s.file, n)] = []int{id} // after freshAt, which keys the operator's new String: `s += x` appended by decision 382 is keyed by its write
-		s.edge(f, id, n)
+		s.edge(f, id)
 	case *parser.LocalVariableTargetNode:
 		id = s.local(n.Name, n.Depth)
 	}
@@ -763,7 +761,7 @@ func (s *strFlow) static(name string, n, value parser.Node) []int {
 		s.statics[name] = id
 	}
 	if value != nil {
-		s.edge(s.eval(value), id, value)
+		s.edge(s.eval(value), id)
 	}
 	s.seedAt[strKeyOf(s.file, n)] = []int{id}
 	return []int{id}
@@ -778,18 +776,18 @@ func (s *strFlow) evalIvar(n parser.Node) []int {
 		s.seedAt[strKeyOf(s.file, n)] = []int{id}
 	case *parser.InstanceVariableWriteNode:
 		id = s.ivarPlace(n.Name, n)
-		s.edge(s.eval(n.Value), id, n.Value)
+		s.edge(s.eval(n.Value), id)
 	case *parser.InstanceVariableOrWriteNode:
 		id = s.ivarPlace(n.Name, n)
-		s.edge(s.eval(n.Value), id, n.Value)
+		s.edge(s.eval(n.Value), id)
 	case *parser.InstanceVariableAndWriteNode:
 		id = s.ivarPlace(n.Name, n)
-		s.edge(s.eval(n.Value), id, n.Value)
+		s.edge(s.eval(n.Value), id)
 	case *parser.InstanceVariableOperatorWriteNode: // `@s += x` rebinds to a new String; `@s <<= x` appends to the one it holds
 		id = s.ivarPlace(n.Name, n)
 		s.eval(n.Value)
 		if n.BinaryOperator != "<<" {
-			s.edge(s.freshAt(n), id, n)
+			s.edge(s.freshAt(n), id)
 		}
 	case *parser.InstanceVariableTargetNode:
 		id = s.ivarPlace(n.Name, n)
@@ -848,8 +846,8 @@ func (s *strFlow) joinIvars() {
 			}
 			pa, pb := s.ivars[a], s.ivars[b]
 			s.file = s.places[pa].file
-			s.edge([]int{pa}, pb, s.places[pa].node)
-			s.edge([]int{pb}, pa, s.places[pb].node)
+			s.edge([]int{pa}, pb)
+			s.edge([]int{pb}, pa)
 		}
 	}
 }
@@ -874,7 +872,7 @@ func (s *strFlow) array(n *parser.ArrayNode) []int {
 	for _, e := range n.Elements {
 		sp, ok := e.(*parser.SplatNode)
 		if !ok {
-			s.edge(s.eval(e), s.elemOf(a), e)
+			s.edge(s.eval(e), s.elemOf(a))
 			continue
 		}
 		for _, o := range s.eval(sp.Expression) {
@@ -938,7 +936,7 @@ func (s *strFlow) evalBegin(n *parser.BeginNode) []int {
 			s.eval(x)
 		}
 		if r.Reference != nil {
-			s.edge(s.opaque(r.Reference), s.eval(r.Reference)[0], r.Reference)
+			s.edge(s.opaque(r.Reference), s.eval(r.Reference)[0])
 		}
 		out = append(out, s.stmts(r.Statements)...)
 	}
@@ -957,11 +955,11 @@ func (s *strFlow) evalReturn(n *parser.ReturnNode) []int {
 		return s.generic(n)
 	}
 	if args := n.Arguments.Arguments; len(args) == 1 {
-		s.edge(s.eval(args[0]), def.ret, args[0])
+		s.edge(s.eval(args[0]), def.ret)
 		return nil
 	}
 	for _, a := range n.Arguments.Arguments { // `return a, b` is an Array
-		s.edge(s.eval(a), s.elemOf(def.ret), a)
+		s.edge(s.eval(a), s.elemOf(def.ret))
 	}
 	return nil
 }
@@ -980,7 +978,7 @@ func (s *strFlow) evalYield(n *parser.YieldNode) {
 		for len(def.yields) <= i {
 			def.yields = append(def.yields, s.place(sfPlace{kind: sfAnon, name: "what " + def.node.Name + " yields", node: n}))
 		}
-		s.edge(o, def.yields[i], a)
+		s.edge(o, def.yields[i])
 	}
 }
 
@@ -997,7 +995,7 @@ func (s *strFlow) hash(n parser.Node, elems []parser.Node) []int {
 	for _, e := range elems {
 		if a, ok := e.(*parser.AssocNode); ok {
 			s.eval(a.Key)
-			s.edge(s.eval(a.Value), s.elemOf(h), a.Value)
+			s.edge(s.eval(a.Value), s.elemOf(h))
 			continue
 		}
 		s.generic(e)
@@ -1023,7 +1021,7 @@ func (s *strFlow) multi(n *parser.MultiWriteNode) []int {
 		}
 		for i, t := range n.Lefts {
 			if id := target(t); id != 0 {
-				s.edge(origins[i], id, arr.Elements[i])
+				s.edge(origins[i], id)
 			}
 		}
 		return nil
@@ -1034,7 +1032,7 @@ func (s *strFlow) multi(n *parser.MultiWriteNode) []int {
 	for _, t := range all {
 		if id := target(t); id != 0 {
 			for _, src := range o {
-				s.edges = append(s.edges, sfEdge{from: s.elemOf(src), to: id, file: s.file, node: n.Value})
+				s.edges = append(s.edges, sfEdge{from: s.elemOf(src), to: id})
 				s.unify(s.elemOf(s.elemOf(src)), s.elemOf(id), 0)
 			}
 		}
@@ -1302,7 +1300,7 @@ func (s *strFlow) bindPending() {
 			}
 			if !c.libOn && !s.userOnly(c) {
 				c.libOn, changed = true, true
-				s.edge(c.lib, c.value, c.n)
+				s.edge(c.lib, c.value)
 			}
 		}
 	}
@@ -1319,10 +1317,10 @@ func (s *strFlow) joinFamilies() {
 				s.file = a.file
 				for j := range min(len(a.params), len(b.params)) {
 					if a.params[j] != 0 && b.params[j] != 0 {
-						s.edge([]int{a.params[j]}, b.params[j], a.node)
+						s.edge([]int{a.params[j]}, b.params[j])
 					}
 				}
-				s.edge([]int{a.ret}, b.ret, a.node)
+				s.edge([]int{a.ret}, b.ret)
 			}
 		}
 	}
@@ -1463,15 +1461,15 @@ func (s *strFlow) bindLate(c *sfCall, def *sfDef) {
 	}
 	for name, o := range c.kw {
 		if id := def.kws[name]; id != 0 {
-			s.edge(o, id, c.n)
+			s.edge(o, id)
 		}
 	}
 	for i, id := range c.blk {
 		if id != 0 && i < len(def.yields) {
-			s.edge([]int{def.yields[i]}, id, c.n)
+			s.edge([]int{def.yields[i]}, id)
 		}
 	}
-	s.edge([]int{def.ret}, c.value, c.n)
+	s.edge([]int{def.ret}, c.value)
 }
 
 // bindUser joins each argument to the parameter of every user method the call may run.
@@ -1512,16 +1510,16 @@ func (s *strFlow) bindEarly() {
 		}
 		for name, o := range e.c.kw {
 			if id := e.def.kws[name]; id != 0 {
-				s.edge(o, id, e.c.n)
+				s.edge(o, id)
 			}
 		}
 		for i, id := range e.c.blk {
 			switch {
 			case id == 0:
 			case i < len(e.def.yields):
-				s.edge([]int{e.def.yields[i]}, id, e.c.n)
+				s.edge([]int{e.def.yields[i]}, id)
 			default: // it yields nothing there: not followed
-				s.edge(s.opaque(e.c.n), id, e.c.n)
+				s.edge(s.opaque(e.c.n), id)
 			}
 		}
 	}
@@ -1665,12 +1663,12 @@ func (s *strFlow) bindArg(c *sfCall, def *sfDef, i int, splat bool) {
 		return
 	}
 	if !splat && i < len(def.params) && def.params[i] != 0 {
-		s.edge(c.args[i], def.params[i], c.raw[i])
+		s.edge(c.args[i], def.params[i])
 		return
 	}
 	for _, p := range def.params { // the walk does not match a splat's arguments to parameters
 		if p != 0 {
-			s.edge(s.opaque(c.raw[i]), p, c.raw[i])
+			s.edge(s.opaque(c.raw[i]), p)
 		}
 	}
 }
@@ -1679,7 +1677,7 @@ func (s *strFlow) bindKwargs(c *sfCall) {
 	for name, o := range c.kw {
 		for _, def := range c.user {
 			if id := def.kws[name]; id != 0 {
-				s.edge(o, id, c.n)
+				s.edge(o, id)
 			}
 		}
 	}
@@ -1706,7 +1704,7 @@ func (s *strFlow) callBlock(c *sfCall) ([]int, bool) {
 	case "map", "collect", "flat_map":
 		if c.n.Receiver != nil && !c.known {
 			a := s.place(sfPlace{kind: sfAnon, name: "the Array of " + s.text(c.n), node: c.n})
-			s.edge(val, s.elemOf(a), blk)
+			s.edge(val, s.elemOf(a))
 			return []int{a}, true
 		}
 	case "then", "yield_self":
@@ -1800,7 +1798,7 @@ func (s *strFlow) newStrings(c *sfCall) ([]int, bool) {
 	n := c.n
 	if at := sfSymbolFresh(n); at != nil && (n.Name == "map" || n.Name == "collect") {
 		f := s.freshAt(n)
-		s.edge(s.opaque(at), s.elemOf(f[0]), n)
+		s.edge(s.opaque(at), s.elemOf(f[0]))
 		return f, true
 	}
 	if n.Name == "to_s" && s.recvNoString(c) {
@@ -1889,7 +1887,7 @@ func (s *strFlow) noteAppend(c *sfCall) {
 func (s *strFlow) store(c *sfCall, from int) {
 	for _, r := range c.recv {
 		for i := max(from, 0); i < len(c.args); i++ {
-			s.edge(c.args[i], s.elemOf(r), c.raw[i])
+			s.edge(c.args[i], s.elemOf(r))
 		}
 	}
 }

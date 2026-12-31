@@ -213,7 +213,7 @@ func (f *fctx) descendantCall(n parser.Node, cls *Class, recv expr, name string,
 // join of every definition a descendant has, its own or an included module's. nil when one of them is untyped or not
 // known yet, when they do not join, or when a descendant could answer through method_missing.
 func (f *fctx) descendantRet(cls *Class, name string) Type {
-	if !f.c.env.InferUnknown || !f.lenient() || !cls.isStruct() || cls.RubyName == "Module" || cls.RubyName == "Class" {
+	if !f.lenient() || !cls.isStruct() || cls.RubyName == "Module" || cls.RubyName == "Class" {
 		return nil
 	}
 	var out Type

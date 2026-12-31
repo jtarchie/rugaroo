@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"go/ast"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -86,7 +87,7 @@ func (h heldCheck) held(n parser.Node) bool {
 		}
 		return h.held(x.Block)
 	}
-	return !flowNil(n) && h.heldIn(n, nil)
+	return !reflect.ValueOf(n).IsNil() && h.heldIn(n, nil)
 }
 
 // heldIn is held of n's children; the test of a condition, where it is the name alone, only looks at it.

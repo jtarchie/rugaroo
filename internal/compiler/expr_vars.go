@@ -205,22 +205,14 @@ func (f *fctx) uncalledWriter(n *parser.InstanceVariableWriteNode) bool {
 	return true
 }
 
-// awaitedWriterParam: a round's attr writer write of a still-awaited param is bottom, so `l.x += n` callers can type it (decision 394).
+// awaitedWriterParam: a solving pass's attr writer write of a still-awaited param is bottom, so `l.x += n` callers can type it (decision 394).
 func (f *fctx) awaitedWriterParam(n *parser.InstanceVariableWriteNode, val expr) bool {
 	if !f.c.round || f.m == nil || !f.m.attrWriter || len(f.m.Params) != 1 || !isAny(val.typ) {
 		return false
 	}
 	p := f.m.Params[0]
-	// a program's writer nothing calls keeps the drop: the final compile types it from the ivar's other writes (decision 445)
-	uncalled := f.c.infer != nil && f.c.infer.none[p.Pending] && !f.c.gemFile(f.m.File) && !f.c.writerReachable(f.m.Name)
-	if _, ok := n.Value.(*parser.LocalVariableReadNode); !ok || p.Pending == "" || !isAny(p.Type) || f.c.infer != nil && f.c.infer.noDrop[p.Pending] && !uncalled {
-		return false
-	}
-	if f.c.roundDrops == nil {
-		f.c.roundDrops = map[pendingKey]bool{}
-	}
-	f.c.roundDrops[p.Pending] = true
-	return true
+	_, ok := n.Value.(*parser.LocalVariableReadNode)
+	return ok && p.Pending != "" && isAny(p.Type)
 }
 
 // provisionalIvarValue is bottom until converged (decision 383): a round's provisional value neither declares an ivar
@@ -558,7 +550,7 @@ func (f *fctx) readsUnassigned(name string) bool {
 
 // narrowIvar reads iv as non-nil from here on in this scope (decision 148).
 func (f *fctx) narrowIvar(iv *Ivar) {
-	v := &local{name: ivarNarrowKey(iv.Name), goName: goRender(f.ivarCode(iv)), typ: iv.Type, declared: true}
+	v := &local{name: ivarNarrowKey(iv.Name), goName: goRender(f.ivarCode(iv)), typ: iv.Type}
 	f.applyNarrow([]narrowInfo{{local: v, typ: stripOpt(iv.Type)}})
 }
 
@@ -571,7 +563,7 @@ func (f *fctx) ivarLocal(n *parser.InstanceVariableReadNode) *local {
 		return nil // genIvarExpr's nil
 	}
 	iv := f.ivar(n, n.Name, nil)
-	return &local{name: ivarNarrowKey(n.Name), goName: goRender(f.ivarCode(iv)), typ: iv.Type, declared: true}
+	return &local{name: ivarNarrowKey(n.Name), goName: goRender(f.ivarCode(iv)), typ: iv.Type}
 }
 
 // afterCall forgets narrowed ivars once a call through self ran a method
@@ -724,7 +716,7 @@ func (f *fctx) attrLocal(n parser.Node) *local {
 		return nil
 	}
 	x := f.genExpr(call, nil)
-	return &local{name: attrNarrowKey(call.Name), goName: x.src(), typ: x.typ, declared: true}
+	return &local{name: attrNarrowKey(call.Name), goName: x.src(), typ: x.typ}
 }
 
 // narrowString reads a String? local that was just assigned a String as String for the rest of its branch.

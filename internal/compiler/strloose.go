@@ -329,13 +329,13 @@ func (s *strFlow) looseWrite(n parser.Node) ([]int, bool) {
 		}
 		v := val()
 		for _, p := range r {
-			s.edge(v, s.elemOf(p), n)
+			s.edge(v, s.elemOf(p))
 		}
 		return append(s.elems(r), v...)
 	}
 	static := func(name string, v []int) []int {
 		id := s.static(name, n, nil)
-		s.edge(v, id[0], n)
+		s.edge(v, id[0])
 		return id
 	}
 	fresh := func(value parser.Node) []int {

@@ -156,7 +156,7 @@ func (f *fctx) recEmptyIvarWrite(n *parser.InstanceVariableWriteNode) (expr, boo
 // was created by this call and nothing else holds it.
 func (f *fctx) recEmptyLit(w *parser.InstanceVariableWriteNode) (parser.Node, string) {
 	n, ok := w.Value.(*parser.CallNode)
-	if !ok || !f.c.env.InferUnknown || !f.lenient() || f.m == nil || f.m.Node == nil || n.Block != nil || n.Name != "[]" {
+	if !ok || !f.lenient() || f.m == nil || f.m.Node == nil || n.Block != nil || n.Name != "[]" {
 		return nil, ""
 	}
 	r, ok := n.Receiver.(*parser.LocalVariableReadNode)
@@ -196,7 +196,7 @@ func (f *fctx) recEmptyLit(w *parser.InstanceVariableWriteNode) (parser.Node, st
 // recOfLocal is the shape of local name in the def being compiled: the join of its parameter's and of each
 // assignment's, when all have one and the body only reads it as a record.
 func (f *fctx) recOfLocal(name string) recShape {
-	if f.m == nil || f.m.Node == nil || !f.c.env.InferUnknown {
+	if f.m == nil || f.m.Node == nil {
 		return nil
 	}
 	if s, ok := f.recLocals[name]; ok {
@@ -306,7 +306,7 @@ func recMerge(a, b recShape) recShape {
 
 // recRead is the type of `h[:key]` or `h.fetch(:key)` at n when h has a shape with that field; nil otherwise.
 func (f *fctx) recRead(n *parser.CallNode) Type {
-	if !f.c.env.InferUnknown || !f.lenient() || n.Receiver == nil || n.Block != nil || n.Name != "[]" && n.Name != "fetch" {
+	if !f.lenient() || n.Receiver == nil || n.Block != nil || n.Name != "[]" && n.Name != "fetch" {
 		return nil
 	}
 	args := callArgs(n)
@@ -330,7 +330,7 @@ func (f *fctx) recRead(n *parser.CallNode) Type {
 // recAbsent is `h[:key]` of a key no source of h's shape has: nil, after a check that the Hash indeed lacks it
 // (a caller the rounds did not see would otherwise have its value dropped without a word).
 func (f *fctx) recAbsent(n *parser.CallNode) (expr, bool) {
-	if !f.c.env.InferUnknown || !f.lenient() || n.Block != nil || n.Name != "[]" {
+	if !f.lenient() || n.Block != nil || n.Name != "[]" {
 		return expr{}, false
 	}
 	r, ok := n.Receiver.(*parser.LocalVariableReadNode)
@@ -357,29 +357,9 @@ func (f *fctx) recAbsent(n *parser.CallNode) (expr, bool) {
 	return expr{x: ast.NewIdent("nil"), typ: TNil{}}, true
 }
 
-// noteRecUse records what argument an gives parameter p's shape: its fields when it is a record, a mark that the
-// parameter was passed one, and the flag that turns the shape off when the argument is no record and its own use
-// was not recorded (a value not known yet).
-func (f *fctx) noteRecUse(p Param, an parser.Node, t Type) {
-	if !f.c.env.InferUnknown || p.Pending == "" || f.c.uses == nil || an == nil || p.Rest || p.Keyword {
-		return
-	}
-	s := f.recOfNode(an)
-	if s == nil {
-		if holdsUnknown(t) {
-			f.noteUse(Param{Pending: recBadKey(p.Pending)}, an, f.cls("Boolean"))
-		}
-		return
-	}
-	f.noteUse(Param{Pending: recMarkKey(p.Pending)}, an, f.cls("Boolean"))
-	for k, fld := range s {
-		f.noteUse(Param{Pending: recKey(p.Pending, k)}, an, fld.typ)
-	}
-}
-
 // paramShape is the shape the rounds gave the parameter of key k; nil when they gave none.
 func (c *Compiler) paramShape(k pendingKey) recShape {
-	if k == "" || c.infer == nil || !c.env.InferUnknown {
+	if k == "" || c.infer == nil {
 		return nil
 	}
 	if s, ok := c.recMemo[k]; ok {

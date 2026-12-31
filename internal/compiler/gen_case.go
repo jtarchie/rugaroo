@@ -573,7 +573,6 @@ func (f *fctx) genWhenArm(wn *parser.WhenNode, t tail) {
 	}
 	err := f.tryClean(func() { f.genStmts(wn.Statements, t) })
 	if err != nil {
-		f.c.taintRetWalk(f.m)
 		f.exprStmt(goCall("panic", "", goCall("NewNotImplementedError", "", goCall("Ref", "", goCall("String", "", strLit("rugaroo: a when arm does not compile: "+err.Error()))))))
 	}
 }

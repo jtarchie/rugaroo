@@ -292,7 +292,7 @@ func (f *fctx) applyNarrow(ns []narrowInfo) {
 		if node == nil {
 			node = derefOptX(goIdentOr(nw.local.goName), nw.local.typ)
 		}
-		f.scope.vars[nw.local.name] = &local{name: nw.local.name, goName: goRender(node), node: node, typ: nw.typ, base: base, view: nw.view, declared: true, assigned: nw.assigned}
+		f.scope.vars[nw.local.name] = &local{name: nw.local.name, goName: goRender(node), node: node, typ: nw.typ, base: base, view: nw.view, assigned: nw.assigned}
 	}
 }
 

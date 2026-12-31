@@ -299,12 +299,12 @@ func (f *File) attachSig(sig *parser.CallNode, target parser.Node) {
 	switch t := target.(type) {
 	case *parser.DefNode:
 		f.sorbetBlockAlias(s, t)
-		f.leading[ln] = append(f.leading[ln], comment{line: ln, text: ": " + s.methodType(t)})
+		f.leading[ln] = append(f.leading[ln], comment{text: ": " + s.methodType(t)})
 		return
 	case *parser.CallNode:
 		if d := wrappedDef(t); d != nil { // `private def x`
 			f.sorbetBlockAlias(s, d)
-			f.leading[ln] = append(f.leading[ln], comment{line: ln, text: ": " + s.methodType(d)})
+			f.leading[ln] = append(f.leading[ln], comment{text: ": " + s.methodType(d)})
 			return
 		}
 		switch t.Name {

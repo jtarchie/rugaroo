@@ -213,18 +213,6 @@ func rbBigToF(x Bignum) Float {
 	return Float(f)
 }
 
-// rbBigFromFloat is Float#to_i (and floor, ceil, round, truncate after rounding) past 64 bits.
-func rbBigFromFloat(f Float) Bignum {
-	if math.IsNaN(float64(f)) || math.IsInf(float64(f), 0) {
-		panic(NewFloatDomainError(Ref(rbFloatToS(float64(f)))))
-	}
-	if f >= -(1<<63) && f < 1<<63 {
-		return Bignum{i: Integer(f)}
-	}
-	b, _ := big.NewFloat(float64(f)).Int(nil)
-	return rbBigOf(b)
-}
-
 // rbBigAny is x as the Bignum an untyped value holds: an Integer or a Bignum.
 func rbBigAny(v any) (Bignum, bool) {
 	switch v := v.(type) {

@@ -454,7 +454,6 @@ func overridesInstance(m *Method) bool {
 // inferRet: a dry run joins the body's returns; provisional until ivar discovery finishes (discoverIvars clears it).
 func (c *Compiler) inferRet(m *Method) {
 	if !m.inferRet || m.Ret != nil {
-		c.noteCallee(m)
 		return
 	}
 	if c.inferFromRoot(m) {
@@ -471,7 +470,6 @@ func (c *Compiler) inferRet(m *Method) {
 			m.Ret, m.retWhy = self, ""
 			return
 		}
-		c.taintRetWalks(m)
 		return
 	}
 	if m.inferring {
@@ -482,8 +480,6 @@ func (c *Compiler) inferRet(m *Method) {
 	m.recursed = false
 	c.retStack = append(c.retStack, m)
 	defer func() { m.inferring = false; c.retStack = c.retStack[:len(c.retStack)-1] }()
-	defer c.bufferRetUses(m)()
-	defer c.beginWalk(m)()
 	if c.inheritsRet(m) {
 		c.inferRet(m.inherited)
 		m.Ret = m.inherited.Ret
@@ -521,7 +517,6 @@ func (c *Compiler) inferRet(m *Method) {
 	ret = c.joinBody(m, ts, ret)
 	if m.Ret != nil {
 		m.keepOwnRet(ts, ret)
-		c.countRetWalk(m)
 		return
 	}
 	if isAny(ret) && m.retWhy == "" {
@@ -536,9 +531,6 @@ func (c *Compiler) inferRet(m *Method) {
 	ret = hintOr(m, ret)
 	ret = c.tentativeRet(m, ret)
 	m.Ret = ret
-	m.roundRet = c.awaitsParams(m, ret)
-	c.noteHardAny(m, ret)
-	c.countRetWalk(m)
 }
 
 // walkReturns generates f's method in a dry run, its output unused, for the types it returns.
@@ -617,94 +609,12 @@ func (c *Compiler) retFailed(m *Method, nw int, err *compileError) {
 	case m.voidRet != nil:
 		c.dropWarnings(nw)
 		c.widenVoid(m)
-	case c.round: // a body its still-untyped parameters break returns untyped this round, so its callers still record what they pass
+	case c.round: // a body its still-untyped parameters break returns untyped in the solving pass
 		c.dropWarnings(nw)
-		m.Ret, m.retWhy, m.roundRet = c.awaited(pendRound), "body fails with its parameters untyped (inference round)", true
+		m.Ret, m.retWhy = c.awaited(pendRound), "body fails with its parameters untyped (inference round)"
 	default:
 		panic(*err)
 	}
-}
-
-// countRetWalk: a walk that passed counts unless it recursed, was tainted, or its body is poisoned (whose emission is a stub that records nothing).
-func (c *Compiler) countRetWalk(m *Method) {
-	if c.retWalked != nil && !m.recursed && !c.retTainted[m] && m.poison == "" {
-		c.retWalked[m] = true
-	}
-}
-
-// bufferRetUses: a failed walk's partial uses would outlive the emission that replaces it (decision 491).
-func (c *Compiler) bufferRetUses(m *Method) func() {
-	if c.retWalked == nil {
-		return func() {}
-	}
-	outer, buf := c.uses, map[pendingKey][]paramUse{}
-	c.uses = buf
-	if c.walks != nil {
-		c.walks.bufs[m] = buf
-	}
-	return func() {
-		c.uses = outer
-		if c.retWalked[m] {
-			for k, us := range buf {
-				c.retUses[k] = append(c.retUses[k], us...)
-			}
-		}
-	}
-}
-
-// taintRetWalk marks m's return walk, when one is under way, as one whose uses collectUses records again by emission.
-func (c *Compiler) taintRetWalk(m *Method) {
-	if c.retWalked == nil || m == nil || len(c.retStack) == 0 || c.retStack[len(c.retStack)-1] != m {
-		return
-	}
-	if c.retTainted == nil {
-		c.retTainted = map[*Method]bool{}
-	}
-	c.retTainted[m] = true
-}
-
-// taintRetWalks marks the return walks under way from m's up: they read m's return while it was the recursion's
-// provisional untyped, so the uses they record are not what a walk with every return known records.
-func (c *Compiler) taintRetWalks(m *Method) {
-	if c.retWalked == nil {
-		return
-	}
-	if c.retTainted == nil {
-		c.retTainted = map[*Method]bool{}
-	}
-	for i := len(c.retStack) - 1; i >= 0; i-- {
-		c.retTainted[c.retStack[i]] = true
-		if c.retStack[i] == m {
-			break
-		}
-	}
-}
-
-// roundBottomReturns leaves a round's untyped returns out of m's join when a typed one remains and m has a parameter not
-// typed from use: `def meld(a, b) = a.nil? ? b : a` returns b's Node, so `@root = meld(@root, n)` types @root and through it
-// a, where the untyped `a` would poison both for good (decision 383; 307's lift does this for a branch's value). The final
-// compile joins every return as before. A parameter still untyped when the rounds converge never justified the drop
-// (liquid's `slice_collection(collection, ...)`, whose `[]` would type every caller's segment): updateInference stops it.
-func (c *Compiler) roundBottomReturns(m *Method, ts []Type) []Type {
-	if !c.round || c.plainRounds() || !slices.ContainsFunc(ts, func(t Type) bool { return !holdsAny(t) }) || !slices.ContainsFunc(ts, holdsAny) {
-		return ts
-	}
-	var keys []pendingKey
-	for _, p := range m.Params {
-		if p.Pending != "" && isAny(p.Type) && (c.infer == nil || !c.infer.noDrop[p.Pending]) {
-			keys = append(keys, p.Pending)
-		}
-	}
-	if len(keys) == 0 {
-		return ts
-	}
-	if c.roundDrops == nil {
-		c.roundDrops = map[pendingKey]bool{}
-	}
-	for _, k := range keys {
-		c.roundDrops[k] = true
-	}
-	return slices.DeleteFunc(slices.Clone(ts), holdsAny)
 }
 
 // inferRecursive: as spinel does, a recursive call's unknown value drops out of the first join, then the join is iterated to a fixpoint (decision 355).
@@ -1436,14 +1346,6 @@ func (c *Compiler) varUnion(u rbs.Union, sc typeScope, params []string) Type {
 		return nil
 	}
 	return TUnion{Members: ms}
-}
-
-// awaitsParams reports, in a round, an untyped return that a still-untyped parameter typed from use may explain (decision 358).
-func (c *Compiler) awaitsParams(m *Method, ret Type) bool {
-	// a parameter an earlier round left untyped is not awaited again: its value would flip the local back and forth
-	return c.round && !c.plainRounds() && isAny(ret) && slices.ContainsFunc(m.Params, func(p Param) bool {
-		return p.Pending != "" && isAny(p.Type) && (c.infer == nil || !c.infer.none[p.Pending])
-	})
 }
 
 // protoOptShape reports a program's to_s or inspect that takes only optional parameters (the ast gem's
