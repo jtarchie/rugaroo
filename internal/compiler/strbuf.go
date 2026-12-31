@@ -70,6 +70,15 @@ func (f *fctx) strFreshWrap(n parser.Node, e expr) expr {
 	if e, ok := f.looseStr(n, e); ok {
 		return e
 	}
+	if f.lenient() && isClass(stripOpt(e.typ), "String") && f.c.ownStrLeaves(f.f, n) { // an edit's statement is emitted already: e's flags stay
+		if isOpt(e.typ) {
+			e.x = goCall("rbStrShare", "", f.coerce(n, e, TAny{}))
+		} else {
+			e.x = goCall("any", "", goCall("rbStrBuf", "", xOf(e)))
+		}
+		e.typ = TAny{}
+		return e
+	}
 	if f.gemFreshStr(n, e) {
 		return expr{x: goCall("any", "", goCall("rbStrBuf", "", xOf(e))), typ: TAny{}}
 	}
@@ -174,7 +183,7 @@ func (f *fctx) gemFreshStr(n parser.Node, e expr) bool {
 
 // gemFreshSite is gemFreshStr's syntax, which the type graph asks too: both must call the same sites untyped.
 func (c *Compiler) gemFreshSite(file *File, n parser.Node) bool {
-	return file != nil && c.gemFile(file) && freshSite(n)
+	return file != nil && c.gemFile(file) && freshSite(n) && !c.ownStrsOf(file).sites[strKeyOf(file, n)]
 }
 
 // freshSite is a new String made to be changed.
