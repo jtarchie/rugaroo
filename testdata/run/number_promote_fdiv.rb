@@ -33,3 +33,41 @@ begin
 rescue ZeroDivisionError => e
   puts e.message
 end
+
+# An untyped Integer past 64 bits stays itself after is_a?, in and when (decisions 372, 632).
+# @rbs v: untyped
+def promoted_kinds(v)
+  p v + 1 if v.is_a?(Integer)
+  return unless v.is_a?(Integer)
+
+  p v * 2
+  case v
+  in Integer | Float => n then p n + 1
+  end
+  case { k: v }
+  in { k: Integer => m } then p m - 1
+  end
+  p v if Integer === v && v.even?
+  case v
+  when Integer then p v + 3
+  end
+end
+promoted_kinds(2**70)
+promoted_kinds(6)
+promoted_kinds("s")
+
+# Bignum | String, typed from use.
+def promoted_union(v)
+  if v.is_a?(Integer)
+    p v + 1
+  elsif v.is_a?(String)
+    p v.upcase
+  end
+  case v
+  in Integer => n then p n * 2
+  in String => s then p s
+  end
+end
+promoted_union(2**70)
+promoted_union("a")
+promoted_union(3)

@@ -2489,7 +2489,7 @@ func (g *typeGraph) looseStrFact(m *Method, cur, t Type) bool {
 // heldFact: an untyped value found to be a core class the program subclasses may be the subclass, so it stays untyped (decision 632).
 func (g *typeGraph) heldFact(m *Method, cur, t Type) bool {
 	tc := classOf(t)
-	return m.File != nil && !m.File.isPrelude() && tc != nil && cur != nil && (isAny(stripOpt(cur)) || isAbstract(stripOpt(cur))) && !isUnknown(cur) && len(heldSubs(tc)) > 0
+	return m.File != nil && !m.File.isPrelude() && tc != nil && cur != nil && (isAny(stripOpt(cur)) || isAbstract(stripOpt(cur))) && !isUnknown(cur) && g.c.manyGoTypes(tc)
 }
 
 // isANever is `x.is_a?(C)` on a variable whose known class or union of classes holds nothing that can be a C (decision 404).
@@ -2524,7 +2524,7 @@ func isAFacts(cur, t Type) (pos, neg Type) {
 		switch {
 		case isNil(mem):
 			out = append(out, mem)
-		case mc != nil && mc.isSubclassOf(tc):
+		case mc != nil && (mc.isSubclassOf(tc) || bignumAsInteger(mc, tc)):
 			in = append(in, mem)
 		case mc != nil && tc.isSubclassOf(mc):
 			in = append(in, t)
