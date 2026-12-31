@@ -426,6 +426,8 @@ type refineState struct {
 	localSeeds          map[*Method]localSeed       // decision 444
 	nilDefer            *nilDeferral                // the nil sites the ivar typings refineIvars kept are checked at (decision 440)
 	noNilDefer          bool                        // options.noNilDefer
+	noFloatWiden        bool                        // options.NoFloatWiden
+	floatWidened        *bool                       // options.floatWidened
 	nilDeferUsed        *bool                       // options.nilDeferred: a typing kept by decision 440
 }
 
@@ -551,13 +553,14 @@ type Source struct {
 // passState is what one pass decides for the next besides opts.infer: with solveState, all a final pass depends on that is
 // not an input. The inference cache stores the struct whole, so a field added here is kept with no more code (decision 634).
 type passState struct {
-	InferDone   bool
-	DynEvery    bool                // the pass emitted every dispatcher (errPruneIncomplete's fallback)
-	NoNilDefer  bool                // decision 440 off: the recompile after a nil error its dry runs did not see
-	Generic     map[pendingKey]bool // RUGAROO_INFER_GENERIC: the parameters the final pass types with a type parameter (decision 503)
-	Instances   []string            // generic instances to create before link, by instKey (decision 308)
-	WidenRedo   int                 // final passes rerun by noteWidenPending
-	DroppedLazy map[string]bool     // lazy autoload files that did not compile: left out (collectLazy)
+	InferDone    bool
+	DynEvery     bool                // the pass emitted every dispatcher (errPruneIncomplete's fallback)
+	NoNilDefer   bool                // decision 440 off: the recompile after a nil error its dry runs did not see
+	NoFloatWiden bool                // decision 650 off: the recompile after an error its typings may have made
+	Generic      map[pendingKey]bool // RUGAROO_INFER_GENERIC: the parameters the final pass types with a type parameter (decision 503)
+	Instances    []string            // generic instances to create before link, by instKey (decision 308)
+	WidenRedo    int                 // final passes rerun by noteWidenPending
+	DroppedLazy  map[string]bool     // lazy autoload files that did not compile: left out (collectLazy)
 }
 
 type options struct {
@@ -565,6 +568,7 @@ type options struct {
 	final         *passState    // out: the state the pass that made the program ran from; nil when the inference cache cannot store it
 	dynEvery      bool          // out: that pass emitted every dispatcher
 	files         *fileCache    // parsed source files, for the compile's next rounds and passes (decision 479)
+	floatWidened  bool          // out: the last compile typed a container Float | Integer (decision 650)
 	nilDeferred   bool          // out: the last compile kept a typing decision 440's run-time checks allowed
 	purego        bool          // Fiddle's default backend whatever RUGAROO_CGO says: PreludeWhole type-checks without cgo (decision 426)
 	skipTests     bool          // a test_ method that fails to compile becomes a skip (SkippedTest) instead of an error
@@ -875,7 +879,27 @@ func (o *options) strReset() {
 	o.warnings, o.skipped, o.goFuncs, o.refineIn, o.refineOut = nil, nil, nil, nil, nil
 }
 
+// compileFreshOnce compiles once. A suite where the typings of decision 650 may have made a test a skip is compiled
+// without them too, and the program with fewer skips is kept.
 func compileFreshOnce(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
+	out, err := compileRestarted(ctx, preludeFS, sources, opts)
+	if err != nil || !opts.skipTests || !opts.floatWidened || opts.NoFloatWiden || len(opts.skipped) == 0 {
+		return out, err
+	}
+	warnings, skipped, goFuncs := opts.warnings, opts.skipped, opts.goFuncs
+	opts.NoFloatWiden = true
+	opts.strReset()
+	plain, perr := compileRestarted(ctx, preludeFS, sources, opts)
+	if perr == nil && len(opts.skipped) < len(skipped) {
+		return plain, nil
+	}
+	opts.NoFloatWiden = false
+	opts.warnings, opts.skipped, opts.goFuncs = warnings, skipped, goFuncs
+	return out, nil
+}
+
+// compileRestarted compiles until no compile asks for another.
+func compileRestarted(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
 	for range maxInstanceRestarts {
 		opts.round, opts.InferDone = false, false
 		out, err := compileOnce(ctx, preludeFS, sources, opts)
@@ -885,6 +909,15 @@ func compileFreshOnce(ctx context.Context, preludeFS fs.FS, sources []Source, op
 				opts.DroppedLazy = map[string]bool{}
 			}
 			opts.DroppedLazy[drop.path] = true
+			continue
+		}
+		var ce compileError
+		if opts.floatWidened && !opts.NoFloatWiden && errors.As(err, &ce) { // maybe a typing of decision 650: compile as before it
+			if opts.env.Timing {
+				fmt.Fprintf(os.Stderr, "rugaroo: compiling again without Float | Integer containers (decision 650): %v\n", err)
+			}
+			opts.NoFloatWiden = true
+			opts.strReset()
 			continue
 		}
 		if !errors.Is(err, errNeedInstances) {
@@ -1317,6 +1350,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.binNodes = opts.binMarked
 	c.strLoose, c.strLooseOn = opts.strLoose, len(opts.strLoose) > 0
 	c.genCount, c.genLimit = opts.genCount, opts.genLimit
+	c.noFloatWiden, c.floatWidened = opts.NoFloatWiden, &opts.floatWidened
 	c.noNilDefer, c.nilDeferUsed, opts.nilDeferred = opts.NoNilDefer, &opts.nilDeferred, false
 	c.loadPreludeGo()
 	c.srcCache, c.disk = opts.fileCache(), opts.disk
@@ -1423,6 +1457,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 		return nil, c.roundPass(opts, tick)
 	}
 	c.refineIvars()
+	c.widenFloatIvars()
 	tick("refine")
 	c.markFreezables()
 	c.markIvarBits() // ivars are final; inference below sees defined?(@x)'s String?

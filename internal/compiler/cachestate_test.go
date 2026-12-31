@@ -28,6 +28,7 @@ var notCached = map[string]string{
 	"options.files":         "the parsed inputs",
 	"options.round":         "off in a final pass",
 	"options.graphCheck":    "off in a final pass",
+	"options.floatWidened":  "out",
 	"options.nilDeferred":   "out",
 	"options.purego":        "in the entry's name",
 	"options.skipTests":     "in the entry's name",

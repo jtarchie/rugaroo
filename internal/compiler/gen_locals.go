@@ -133,6 +133,9 @@ func (f *fctx) noteLoopWrite(key string, t Type) {
 func (f *fctx) assignLocal(n parser.Node, name string, val expr, annotated Type) expr {
 	val = notKnownYet(val) // it widens nothing this round
 	val = f.gemVoidValue(val)
+	if annotated == nil && f.wideRefined[f.localKey(name)] {
+		val = f.wideValue(n, name, val)
+	}
 	existing := f.visibleLocal(name)
 	if existing == nil {
 		existing = f.sameScopeLocal(name)
