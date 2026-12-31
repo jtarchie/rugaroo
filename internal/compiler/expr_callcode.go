@@ -884,7 +884,7 @@ func (f *fctx) eachValue(m *Method, recv expr) expr {
 			case "each_entry", "reverse_each", "each_slice", "each_cons":
 				return recv
 			}
-			return expr{x: goCall("rbEnumResult", "", selX(x, "res"), selX(x, "recv")), typ: TAny{}}
+			return expr{x: goCall("rbEachValue", "", selX(x, "res"), selX(x, "recv")), typ: TAny{}}
 		case "Enumerator::Lazy":
 			return expr{x: goCall("rbLazyResult", "", selX(x, "src"), selX(x, "meth")), typ: TAny{}}
 		}
@@ -1121,6 +1121,12 @@ func isClassValue(t Type) bool {
 // blocklessReturn converts a call's untyped result to the gem sig's `U | String` without the members only the
 // absent block could bind (decision 321): `popen_read(cmd)` is a String where `popen_read(cmd) { |io| ... }` is not.
 func (f *fctx) blocklessReturn(n parser.Node, m *Method, block parser.Node, env map[string]Type, out expr) expr {
+	if t, ok := f.c.guardedEnum(m, out.typ); ok && block == nil {
+		if isOpt(out.typ) {
+			return withNode(derefOpt(f.materialize(out), out.typ), t)
+		}
+		return withNode(rbAsCall(f.c.goType(t), f.materialize(out), t.String()), t)
+	}
 	if m.retUnion == nil || !isAny(out.typ) || block != nil || m.Block == nil {
 		return out
 	}
@@ -1301,8 +1307,8 @@ func (f *fctx) untypedTwinArg(e *entry, recvT Type, args []parser.Node, block pa
 	prefix := "__" + overloadBase(m.Name) + "_"
 	twin := slices.ContainsFunc(rc.C.methodSet(), func(x entry) bool {
 		rest := strings.TrimPrefix(x.M.Name, prefix)
-		// `__tcp_enum` is the block-less form, not a by-class twin (net-ftp's `Socket.tcp(host, port)`, decision 416)
-		return rest != x.M.Name && rest != "" && rest[0] != '_' && rest != "enum" && (rest[0] < '0' || rest[0] > '9') && len(x.M.Params) == len(m.Params)
+		// `__tcp_enum` is the block-less form (net-ftp's `Socket.tcp(host, port)`, decision 416) and `__delete_block` the one with a block, not by-class twins
+		return rest != x.M.Name && rest != "" && rest[0] != '_' && rest != "enum" && (rest[0] < '0' || rest[0] > '9') && x.M.Block == nil && len(x.M.Params) == len(m.Params)
 	})
 	if !twin || rc.C.lookup(prefix+"dyn") != nil { // `__at_dyn` asks the class itself (decision 610)
 		return false

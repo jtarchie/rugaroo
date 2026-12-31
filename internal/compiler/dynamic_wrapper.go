@@ -369,6 +369,11 @@ func (c *Compiler) shareableClass(w dynWrapper, name string) bool {
 	if dynPinned[name] && !c.moduleCmp(w.e.M) {
 		return false
 	}
+	if cls == c.classes["TrueClass"] || cls == c.classes["FalseClass"] { // true and false answer these IDs, and Boolean's own method (frozen?) is theirs, not the Object's this class resolves
+		if e := c.classes["Boolean"].lookup(name); e != nil && e.Owner == c.classes["Boolean"] {
+			return false
+		}
+	}
 	if len(cls.TypeParams) > 0 {
 		return w.e.Owner.universal && !mentionsIdent(w.body, cls.TypeParams)
 	}
@@ -664,7 +669,7 @@ func (c *Compiler) dynArityOverloads(f *fctx, e *entry, recv expr, env map[strin
 			continue
 		}
 		c.resolveMethod(tw)
-		if slices.ContainsFunc(tw.Params, func(p Param) bool { return p.Rest || p.Default != nil }) {
+		if tw.Name == "__gsub_1" || slices.ContainsFunc(tw.Params, func(p Param) bool { return p.Rest || p.Default != nil }) { // gsub's would keep Enumerator and the run-time Regexp compiler in every program with an untyped gsub
 			continue
 		}
 		envT := maps.Clone(env) // the overload's owner params (Enumerable's E) in the class's terms

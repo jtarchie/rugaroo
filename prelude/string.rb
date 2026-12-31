@@ -6,13 +6,19 @@
 
 # @go_type string
 class String < Object
-  # A String as it is, else nil (rugaroo has no implicit to_str conversion to try).
-  #: (untyped) -> String?
+  # A String (or a subclass's object) itself, else what an object's to_str gives, else nil (untyped return as
+  # Array.try_convert's, decision 244: a subclass's object is no Go String).
+  # @dynamic
+  #: (untyped) -> untyped
   def self.try_convert(obj) = %x{
-    if v, ok := rbUnbox(obj).(String); ok {
-      return &v
+    if _, ok := rbUnbox(obj).(String); ok {
+      return obj
     }
-    return nil
+    s, ok := rbCheckStr(obj)
+    if !ok {
+      return nil
+    }
+    return s
   }
 
   # What slice!(range) leaves (decision 233): self without the part self[range] is.
@@ -402,6 +408,12 @@ class String < Object
     }
     return out
   }
+
+  #: () -> Enumerator[Integer]
+  def __each_byte_enum = %x{ return rbEnumOf(self.EachByte(), any(self), "each_byte", rbSizeOf(Integer(len(self))), nil) }
+
+  #: () -> Enumerator[Integer]
+  def __each_codepoint_enum = %x{ return rbEnumOf(self.EachCodepoint(), any(self), "each_codepoint", rbSizeOf(Integer(rbStrLen(string(self)))), nil) }
 
   #: () -> Enumerator[String]
   def __each_char_enum = %x{ return rbEnumOf(self.EachChar(), any(self), "each_char", rbSizeOf(Integer(rbStrLen(string(self)))), nil) }

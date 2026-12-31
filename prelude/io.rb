@@ -569,7 +569,7 @@ class IO < Object
   #: () -> String?
   def getc = %x{
     self.rbFrozenGuard()
-    return rbGetc(*self.rbReader(), self.enc.utf())
+    return rbGetc(*self.rbReader(), self.enc.chars())
   }
 
   # io/console: one character, without raw mode (line-buffered on a terminal).
@@ -585,7 +585,7 @@ class IO < Object
   #: () -> String
   def readchar = %x{
     self.rbFrozenGuard()
-    return *rbEOF(rbGetc(*self.rbReader(), self.enc.utf()))
+    return *rbEOF(rbGetc(*self.rbReader(), self.enc.chars()))
   }
 
   #: () -> Integer
@@ -1065,7 +1065,7 @@ class ARGFClass < Object
   #: () -> String?
   def getc = %x{
     for self.argfNext() {
-      if c := rbGetc(self.r, !self.bin); c != nil {
+      if c := rbGetc(self.r, self.argfChar()); c != nil {
         return c
       }
       if !self.argfSpent() {

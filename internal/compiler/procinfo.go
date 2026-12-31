@@ -196,6 +196,9 @@ func (f *fctx) genProcInfo(n *parser.CallNode) (expr, bool) {
 	if n.Receiver == nil || n.Arguments != nil || n.Block != nil || n.Name != "lambda?" && n.Name != "arity" && n.Name != "parameters" {
 		return expr{}, false
 	}
+	if n.Name == "lambda?" {
+		return f.genLambdaQ(n)
+	}
 	lambda, params, ok := procLiteralParams(n.Receiver)
 	if !ok {
 		return expr{}, false
@@ -234,4 +237,102 @@ func (f *fctx) procInfo(n parser.Node, name string, lambda bool, ps []procParam)
 func asBlockParams(n parser.Node) *parser.BlockParametersNode {
 	bp, _ := n.(*parser.BlockParametersNode)
 	return bp
+}
+
+// genLambdaQ is `lambda?` where the source tells which literal the Proc is: a Go func does not carry it, and answers true
+// (procCall). A literal goes unbuilt.
+func (f *fctx) genLambdaQ(n *parser.CallNode) (expr, bool) {
+	yes, ok := f.lambdaKind(n.Receiver)
+	if !ok {
+		return expr{}, false
+	}
+	_, local := n.Receiver.(*parser.LocalVariableReadNode)
+	if _, _, lit := procLiteralParams(n.Receiver); !lit && !local {
+		f.discard(f.genExpr(n.Receiver, nil))
+	}
+	return expr{x: goExpr(strconv.FormatBool(yes)), typ: f.cls("Boolean"), lit: true}, true
+}
+
+// lambdaKind is whether the Proc n answers is a lambda, where its source says.
+func (f *fctx) lambdaKind(n parser.Node) (lambda, ok bool) {
+	if n == nil {
+		return false, false
+	}
+	switch n.(type) {
+	case *parser.ConstantReadNode, *parser.ConstantPathNode:
+		if _, k := f.c.lookupConst(f.f, n, f.lex); k != nil && k.first == nil && len(k.rewrites) == 0 {
+			return literalKind(k.Value, nil)
+		}
+		return false, false
+	}
+	src := f.f
+	if src.procLocals == nil {
+		src.procLocals = map[parser.Node]bool{}
+		for { // a local that holds another one takes another round
+			seen := len(src.procLocals)
+			for _, want := range []bool{false, true} {
+				for read := range localsHolding(src.Root, func(v parser.Node) bool {
+					kind, known := literalKind(v, src.procLocals)
+					return known && kind == want
+				}) {
+					src.procLocals[read] = want
+				}
+			}
+			if len(src.procLocals) == seen {
+				break
+			}
+		}
+	}
+	return literalKind(n, src.procLocals)
+}
+
+// literalKind is lambdaKind given the reads of locals known to hold a Proc of one kind.
+func literalKind(n parser.Node, locals map[parser.Node]bool) (lambda, ok bool) {
+	if lambda, _, lit := procLiteralParams(n); lit {
+		return lambda, true
+	}
+	switch n := n.(type) {
+	case *parser.SymbolNode:
+		return true, true
+	case *parser.LocalVariableReadNode:
+		lambda, ok = locals[n]
+		return lambda, ok
+	case *parser.ParenthesesNode:
+		if body, isBody := n.Body.(*parser.StatementsNode); isBody && len(body.Body) == 1 {
+			return literalKind(body.Body[0], locals)
+		}
+	case *parser.CallNode:
+		if b, made := n.Block.(*parser.BlockArgumentNode); made && n.Arguments == nil && (n.Receiver == nil && n.Name == "proc" || n.Name == "new" && isTopConst(n.Receiver, "Proc")) {
+			return literalKind(b.Expression, locals) // the very Proc
+		}
+		switch n.Name {
+		case "<<": // a composition is what its first called Proc is
+			if args := callArgs(n); len(args) == 1 {
+				return literalKind(args[0], locals)
+			}
+		case ">>", "curry", "freeze", "dup", "clone", "itself", "to_proc": // the receiver's kind
+			if n.Receiver != nil && n.Block == nil {
+				return literalKind(n.Receiver, locals)
+			}
+		}
+	}
+	return false, false
+}
+
+// lambdaGuess is `lambda?` where no literal is in sight (genLambdaQ): a Go func does not say what made it. A method's own
+// &block is a block at nearly every call, so not a lambda; any other Proc is taken for one, as it checks its arguments
+// like one (decision 47).
+func (f *fctx) lambdaGuess(n parser.Node) expr {
+	own := false
+	if call, ok := n.(*parser.CallNode); ok && f.m != nil && f.m.Node != nil {
+		read, _ := call.Receiver.(*parser.LocalVariableReadNode)
+		own = readsOwnBlock(f.m.Node, call.Receiver) && !anyNode(f.m.Node.Body, func(x parser.Node) bool {
+			name, _, write := localUse(x)
+			return write && name == read.Name
+		})
+	}
+	if !f.f.isPrelude() && !f.lenient() {
+		f.c.warn(f.f, n, "lambda? cannot see which literal made this Proc: it answers %t (decision 47)", !own)
+	}
+	return expr{x: goExpr(strconv.FormatBool(!own)), typ: f.cls("Boolean"), lit: true}
 }

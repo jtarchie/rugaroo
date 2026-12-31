@@ -467,7 +467,7 @@ func (f *fctx) rbNumCallOf(n parser.Node, m *Method, boxed []ast.Expr) expr {
 }
 
 // clampMixed is `x.clamp(1..3.5)`: a number and a Range whose ends are not all of its class, compared as rbNums; the answer
-// may be an end, so it is untyped (decision 637).
+// may be an end, so it is untyped (decision 635).
 func (f *fctx) clampMixed(n parser.Node, recv expr, m *Method, args []parser.Node, block parser.Node) (expr, bool) {
 	if m.Name != "clamp" || m.Owner != f.c.classes["Comparable"] || !isNumeric(recv.typ) || len(args) != 1 || block != nil || isSplat(args[0]) {
 		return expr{}, false

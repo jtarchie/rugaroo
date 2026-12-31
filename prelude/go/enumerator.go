@@ -84,11 +84,14 @@ func rbEnumOf[E comparable](seq func(func(E) bool), recv any, meth string, size 
 	return e
 }
 
-// rbEnumNew is Enumerator.new: the block runs on each iteration, feeding a Yielder; a consumer that stops early unwinds it (rbSeq's rbStop). The block is void, so any statement may end it (decision 140), and StopIteration#result is nil.
-func rbEnumNew[E comparable](size *Integer, blk func(*Enumerator_Yielder[E])) *Enumerator[E] {
+// rbEnumNew is Enumerator.new: the block runs on each iteration, feeding a Yielder; a consumer that stops early unwinds it (rbSeq's rbStop). Its value is the iteration's: what each { } and StopIteration#result answer (decision 140).
+func rbEnumNew[E comparable](size *Integer, blk func(*Enumerator_Yielder[E]) any) *Enumerator[E] {
 	e := &Enumerator[E]{meth: "each"}
 	e.recv = rbEnumGenerator{}
-	e.seq = rbSeq(func(f func(E)) { blk(&Enumerator_Yielder[E]{fn: f}) })
+	e.seq = rbSeq(func(f func(E)) {
+		r := blk(&Enumerator_Yielder[E]{fn: f})
+		e.res = &r
+	})
 	if size != nil {
 		n := *size
 		e.size = func() *Integer { return &n }
@@ -111,6 +114,19 @@ func rbEnumResult(res *any, recv any) any {
 		return nil
 	}
 	return recv
+}
+
+// rbReplaced marks an iteration whose value is made of its block's values, which an Enumerator kept apart from its call
+// does not collect (a blockless gsub's `each { }`).
+type rbReplaced struct{}
+
+// rbEachValue is what an Enumerator's `each { }` answers.
+func rbEachValue(res *any, recv any) any {
+	v := rbEnumResult(res, recv)
+	if _, ok := v.(rbReplaced); ok {
+		panic(NewNotImplementedError(Ref(String("rugaroo: the String a kept gsub Enumerator's each answers; give the block to gsub"))))
+	}
+	return v
 }
 
 func rbEnumInspect(recv any, meth string) String {
@@ -154,6 +170,19 @@ func rbZipPairVal[E, U comparable](xs []E, ys []U, i int) Tuple2[E, rbOpt[U]] {
 // rbSizeOf is a fixed size, for the enumerators that know theirs up front.
 func rbSizeOf(n Integer) func() *Integer {
 	return func() *Integer { return &n }
+}
+
+// rbToEnumSize is the size a to_enum's block answers.
+func rbToEnumSize(blk *func() any) func() *Integer {
+	return func() *Integer {
+		switch n := rbUnbox((*blk)()).(type) {
+		case nil:
+			return nil
+		case Integer:
+			return Ref(n)
+		}
+		panic(NewNotImplementedError(Ref(String("an Enumerator's size is an Integer or nil here"))))
+	}
 }
 
 // rbCountSize is MRI's enum_size: the receiver's own size, else nil, never a count by iterating (which may not end).
@@ -308,6 +337,42 @@ func rbSlicesView[E comparable](seq func(func(E) bool), n int) func(func(*Array[
 		}
 		if len(cur.s) > 0 {
 			yield(cur)
+		}
+	}
+}
+
+// rbWithObject pairs each element with memo.
+func rbWithObject[E, A comparable](seq func(func(E) bool), memo A) func(func(Tuple2[E, A]) bool) {
+	return func(yield func(Tuple2[E, A]) bool) {
+		for x := range seq {
+			if !yield(Tuple2[E, A]{x, memo}) {
+				return
+			}
+		}
+	}
+}
+
+// rbReverseSeq is seq from its last element, read whole when it runs.
+func rbReverseSeq[E comparable](seq func(func(E) bool)) func(func(E) bool) {
+	return func(yield func(E) bool) {
+		for _, x := range slices.Backward(slices.Collect(iter.Seq[E](seq))) {
+			if !yield(x) {
+				return
+			}
+		}
+	}
+}
+
+// rbCycleSeq is seq's elements over and over, n times or without end.
+func rbCycleSeq[E comparable](seq func(func(E) bool), n *Integer) func(func(E) bool) {
+	return func(yield func(E) bool) {
+		all := slices.Collect(iter.Seq[E](seq))
+		for i := Integer(0); len(all) > 0 && (n == nil || i < *n); i++ {
+			for _, x := range all {
+				if !yield(x) {
+					return
+				}
+			}
 		}
 	}
 }

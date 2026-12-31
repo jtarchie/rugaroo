@@ -8,10 +8,10 @@ class Enumerator < Object
   include Enumerable #[E]
 
   # The element type is what the block feeds `y` (the compiler probes it, decision 140) or the assignment's annotation.
-  #: [X] () { (Enumerator::Yielder[X]) -> void } -> Enumerator[X]
+  #: [X] () { (Enumerator::Yielder[X]) -> untyped } -> Enumerator[X]
   def self.new = %x{ return rbEnumNew[X](nil, blk) }
 
-  #: [X] (Integer?) { (Enumerator::Yielder[X]) -> void } -> Enumerator[X]
+  #: [X] (Integer?) { (Enumerator::Yielder[X]) -> untyped } -> Enumerator[X]
   def self.__new_1(size) = %x{ return rbEnumNew[X](rbOptToPtr(size), blk) }
 
   # false is as falsy as nil in a generic U?, which `if v` only checks for nil.
@@ -89,6 +89,11 @@ class Enumerator < Object
   #: [A] (A) { (E, A) -> void } -> A
   def with_object(memo, &block) = each_with_object(memo, &block)
 
+  #: [A] (A) -> Enumerator[[E, A]]
+  def __with_object_enum(memo) = %x{
+    return rbEnumOf(rbWithObject(self.seq, memo), any(self), "with_object("+string(rbInspect(memo))+")", self.size, memo)
+  }
+
   #: (?Integer) -> Enumerator[[E, Integer]]
   def __with_index_enum(offset = 0) = %x{
     meth := "with_index"
@@ -118,9 +123,6 @@ class Enumerator < Object
 
   #: () -> Enumerator[untyped]
   def _to_any = %x{ return rbEnumAny(self) }
-
-  #: () -> String
-  def to_s = inspect
 
   # @rbs generic E
   # @go_type struct { fn func(E) }
@@ -217,9 +219,6 @@ class Enumerator < Object
 
     #: () -> String
     def inspect = "#<Enumerator: #{__shown.empty? ? to_a.inspect : __shown}:map>"
-
-    #: () -> String
-    def to_s = inspect
   end
 
   # Blockless filter_map: its with_index keeps the block's truthy results, as MRI's does (decision 496).
@@ -261,9 +260,6 @@ class Enumerator < Object
 
     #: () -> String
     def inspect = "#<Enumerator: #{to_a.inspect}:filter_map>"
-
-    #: () -> String
-    def to_s = inspect
   end
 
   # A blockless call whose block would change the receiver or shape the result (Array#keep_if, Hash#select, find):
@@ -292,9 +288,6 @@ class Enumerator < Object
 
     #: () -> String
     def inspect = %x{ return "#<Enumerator: " + rbInspect(self.recv) + ":" + String(self.name) + ">" }
-
-    #: () -> String
-    def to_s = inspect
   end
 
   # @rbs generic E
@@ -362,9 +355,6 @@ class Enumerator < Object
 
     #: () -> String
     def inspect = "#<Enumerator: #{__shown.empty? ? to_a.inspect : __shown}:#{__name}>"
-
-    #: () -> String
-    def to_s = inspect
 
     #: () -> String
     def __name = %x{ String(self.name) }
@@ -650,9 +640,6 @@ class Enumerator
       }
       return "#<Enumerator::Lazy: " + rbInspect(self.src) + ":" + String(self.meth) + ">"
     }
-
-    #: () -> String
-    def to_s = inspect
 
     #: () -> Lazy[untyped]
     def _to_any = %x{ return rbLazy(rbSeqAny(self.seq), self.src, self.meth) }

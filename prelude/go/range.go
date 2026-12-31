@@ -9,6 +9,27 @@ import (
 	"strings"
 )
 
+// rbLitFrozen is the frozen state of a class whose literals are frozen, Range and Regexp: frozen from the start, but for
+// what dup or Regexp.new makes. An instance of a subclass, which no literal is, starts unfrozen (emitDup).
+type rbLitFrozen uint8
+
+const (
+	rbLiteral rbLitFrozen = iota
+	rbThawed
+	rbFroze
+)
+
+// _Dup is Object#dup's copy, never frozen (rbDup).
+func (r *Range[E]) _Dup() any {
+	c := *r
+	c.fz = rbThawed
+	return &c
+}
+
+func (r *Range[E]) rbFrozen() bool { return r.fz != rbThawed }
+
+func (r *Range[E]) rbSetFrozen() { r.fz = rbFroze }
+
 type Range_Any interface{ _ToAny() *Range[any] }
 
 // rbFrom converts another instantiation's Range (a gem's `i..(i + n)` of untyped bounds) to this one, bound by bound.
@@ -33,7 +54,7 @@ func (*Range[E]) rbFrom(v any) (*Range[E], bool) {
 }
 
 // rbIndexRange is a Range used as an index (`a[1..2.5]`, `s[r] = x`): each end read as NUM2LONG reads a number, so a
-// Float is cut, a String raises and a nil end is none (decision 637).
+// Float is cut, a String raises and a nil end is none (decision 635).
 func rbIndexRange(r Range_Any) *Range[Integer] {
 	if x, ok := r.(*Range[Integer]); ok {
 		return x
@@ -295,7 +316,7 @@ func rbStrSucc(s string) string {
 
 func rbRangeCover[E comparable](r *Range[E], v E) bool {
 	if a, ok := any(r).(*Range[any]); ok {
-		return rbRangeCoverAny(a, any(v))
+		return rbRangeCoverValue(a, any(v))
 	}
 	if !r.beginless && rbCmp(r.b, v) > 0 {
 		return false
@@ -313,11 +334,11 @@ func rbRangeCoverNum[E comparable](r *Range[E], v any) bool {
 	case nil, String, Symbol, Boolean:
 		return false
 	}
-	return rbRangeCoverAny(&Range[any]{b: any(r.b), e: any(r.e), excl: r.excl, endless: r.endless, beginless: r.beginless}, v) // not _ToAny, which would put every `when 1..5` on the heap
+	return rbRangeCoverValue(&Range[any]{b: any(r.b), e: any(r.e), excl: r.excl, endless: r.endless, beginless: r.beginless}, v) // not _ToAny, which would put every `when 1..5` on the heap
 }
 
-// rbRangeCoverAny is rbRangeCover where only the run knows the classes: a value with no order beside an end is not covered.
-func rbRangeCoverAny(a *Range[any], v any) bool {
+// rbRangeCoverValue is rbRangeCover where only the run knows the classes: a value with no order beside an end is not covered.
+func rbRangeCoverValue(a *Range[any], v any) bool {
 	if !a.beginless {
 		if c := rbCmpNil(a.b, v); !c.ok || c.v > 0 {
 			return false
@@ -377,6 +398,51 @@ func rbRangeCoverRange[E comparable](r, o *Range[E]) bool {
 		return false
 	}
 	return rbCmp(r.e, any(oe-1).(E)) >= 0
+}
+
+// rbRangeCoverAny is rbRangeCoverRange for ranges whose elements only the run knows: bounds that do not compare
+// ("a".."b" in 1..5) are not covered, as in MRI.
+func rbRangeCoverAny(r, o *Range[any]) bool {
+	for _, x := range rbRangeEnds(r) {
+		for _, y := range rbRangeEnds(o) {
+			if !rbComparable(x, y) {
+				return false
+			}
+		}
+	}
+	return rbRangeCoverRange(r, o)
+}
+
+// rbRangeShape reports whether two ranges have the same kinds of ends.
+func rbRangeShape[E comparable](a, b *Range[E]) bool {
+	return a.excl == b.excl && a.endless == b.endless && a.beginless == b.beginless && a.inf == b.inf
+}
+
+// rbRangeEnds are the bounds r has.
+func rbRangeEnds(r *Range[any]) []any {
+	var out []any
+	if !r.beginless {
+		out = append(out, r.b)
+	}
+	if !r.endless {
+		out = append(out, r.e)
+	}
+	return out
+}
+
+// rbComparable reports whether a <=> b answers.
+func rbComparable(a, b any) bool {
+	a, b = rbUnbox(a), rbUnbox(b)
+	if c, ok := a.(interface{ DynOp_cmp(...any) any }); ok {
+		return c.DynOp_cmp(b) != nil
+	}
+	return rbIdentical(a, b)
+}
+
+// rbRangeOf is the literal b..e of bounds only the run knows: a nil one is no bound, as in MRI (decision 496).
+// A mutable String stays itself, as an edit to it shows in the Range.
+func rbRangeOf(b, e any, excl bool) *Range[any] {
+	return &Range[any]{b: b, e: e, excl: excl, beginless: b == nil, endless: e == nil}
 }
 
 // rbRangeIntSum is the sum of b..e (b <= e), a RangeError where MRI's is a Bignum (decision 35).

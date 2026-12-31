@@ -3,7 +3,7 @@
 # Iteration needs Integer or String (MRI's succ); other E only compare.
 
 # @rbs generic E
-# @go_type struct { b E; e E; excl bool; endless bool; beginless bool; inf bool }
+# @go_type struct { b E; e E; excl bool; endless bool; beginless bool; inf bool; fz rbLitFrozen }
 class Range < Object
   # Range.new(b, e, exclude_end = false), as the literal b..e (b...e) is; a nil end is not taken here (ponytail: Range[E?]).
   #: [X] (X, X, ?bool) -> Range[X]
@@ -227,13 +227,13 @@ class Range < Object
   #: (E) -> bool
   def member?(v) = %x{ Boolean(rbRangeInclude(self, v)) }
 
-  # A number whose class only the run knows: 1.5 is in 1..4 (decision 610).
+  # A number or a Range whose class only the run knows: 1.5 and 2.0..3.0 are in 1..4 (decision 610).
   #: (untyped) -> bool
   def __cover_q_dyn(v) = %x{
     if o, ok := rbUnbox(v).(Range_Any); ok {
-      return Boolean(rbRangeCoverRange(self._ToAny(), o._ToAny()))
+      return Boolean(rbRangeCoverAny(self._ToAny(), o._ToAny()))
     }
-    return Range_Op_eqq[E](self, v)
+    return Range_Op_eqq(self, v)
   }
 
   #: (untyped) -> bool
@@ -411,27 +411,35 @@ class Range < Object
       }
       return false
     }
-    return Boolean(o.excl == self.excl && o.endless == self.endless && o.beginless == self.beginless && o.inf == self.inf && bool(rbEq(o.b, self.b)) && bool(rbEq(o.e, self.e)))
+    return Boolean(rbRangeShape(self, o) && (self.beginless || bool(rbEq(o.b, self.b))) && (self.endless || bool(rbEq(o.e, self.e))))
   }
 
   #: (untyped) -> bool
   def eql?(other) = %x{
     o, ok := other.(*Range[E])
-    return Boolean(ok && o.excl == self.excl && o.endless == self.endless && o.beginless == self.beginless && o.inf == self.inf && rbKeyEql(o.b, self.b) && rbKeyEql(o.e, self.e))
+    if !ok {
+      if a, ok := other.(Range_Any); ok {
+        return Range_EqlQ(self._ToAny(), a._ToAny())
+      }
+      return false
+    }
+    return Boolean(rbRangeShape(self, o) && (self.beginless || rbKeyEql(o.b, self.b)) && (self.endless || rbKeyEql(o.e, self.e)))
   }
 
   #: () -> Integer
   def hash = %x{
-    h := rbHash(self.b)*31 + rbHash(self.e)
+    h := Integer(0)
+    if !self.beginless {
+      h = rbHash(self.b) * 31
+    }
+    if !self.endless {
+      h += rbHash(self.e)
+    }
     if self.excl {
       h++
     }
     return h
   }
-
-  # Immediate-like: literal ranges are frozen in MRI.
-  #: () -> bool
-  def frozen? = true
 
   # [start, length] within size n; nil when start is out of bounds, as MRI.
   #: (Integer) -> [Integer, Integer]?

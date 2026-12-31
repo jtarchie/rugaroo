@@ -27,7 +27,7 @@ func (o *options) settleBoot(ctx context.Context) error {
 	gem := func(path string) bool {
 		return slices.ContainsFunc(gems, func(d string) bool { return within(d, realPath(path)) })
 	}
-	us, err := o.boot.FindUnstable(ctx, func(a, b string) []string { return unstableDefs(ctx, a, b) }, gem)
+	us, err := o.boot.FindUnstable(ctx, func(a, b string) []string { return unstableDefs(ctx, a, b) }, gem, func(reads []boot.EnvRead) bool { return onlyConditions(ctx, o.disk, reads) })
 	if err != nil {
 		return fmt.Errorf("boot: %w", err)
 	}
@@ -53,6 +53,99 @@ func (o *options) unmaskBoot() {
 
 func maskedBoot(ctx context.Context, m *boot.Manifest, us []boot.Unstable) *boot.Manifest {
 	return m.Mask(us, func(src string, drop []boot.Unstable) string { return dropDefs(ctx, src, drop) })
+}
+
+// onlyConditions reports that every one of reads, of one variable, asks no more than whether it is set: the program can
+// have its value nowhere. A line that names ENV in any other way is not one.
+func onlyConditions(ctx context.Context, d *disk, reads []boot.EnvRead) bool {
+	p, err := sharedParser()
+	if err != nil {
+		return false
+	}
+	files := map[string]*File{}
+	for _, r := range reads {
+		f := files[r.File]
+		if f == nil {
+			src, rerr := d.readFile(r.File)
+			if rerr != nil {
+				return false
+			}
+			f, err = parseFile(ctx, p, r.File, src, originSource)
+			if err != nil || f.Root == nil {
+				return false
+			}
+			files[r.File] = f
+		}
+		asks, envs := setQuestions(f, r.Name), 0
+		if anyNode(f.Root, func(n parser.Node) bool {
+			if !isTopConst(n, "ENV") || f.line(n.GetLocation().StartOffset) != r.Line {
+				return false
+			}
+			envs++
+			return !asks[n.GetLocation().StartOffset]
+		}) || envs == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// setQuestions are the offsets of f's ENV constants whose read of name goes into a condition and no further: `ENV["X"]`,
+// `ENV.fetch("X", nil)` or false, and `ENV.key?("X")`, alone or under `!`, `&&` and `||`.
+func setQuestions(f *File, name string) map[int]bool {
+	out := map[int]bool{}
+	var cond func(n parser.Node)
+	cond = func(n parser.Node) {
+		switch n := n.(type) {
+		case *parser.ParenthesesNode:
+			if body, ok := n.Body.(*parser.StatementsNode); ok && len(body.Body) == 1 {
+				cond(body.Body[0])
+			}
+		case *parser.AndNode:
+			cond(n.Left)
+			cond(n.Right)
+		case *parser.OrNode:
+			cond(n.Left)
+			cond(n.Right)
+		case *parser.CallNode:
+			args := callArgs(n)
+			if n.Name == "!" && n.Receiver != nil && len(args) == 0 {
+				cond(n.Receiver)
+				return
+			}
+			if n.Receiver == nil || n.Block != nil || !isTopConst(n.Receiver, "ENV") || len(args) == 0 {
+				return
+			}
+			if key, ok := args[0].(*parser.StringNode); !ok || key.Unescaped.Value != name {
+				return
+			}
+			switch n.Name {
+			case "[]", "key?", "has_key?", "include?", "member?":
+			case "fetch":
+				if len(args) != 2 {
+					return
+				}
+				switch args[1].(type) {
+				case *parser.NilNode, *parser.FalseNode:
+				default:
+					return
+				}
+			default:
+				return
+			}
+			out[n.Receiver.GetLocation().StartOffset] = true
+		}
+	}
+	walkNode(f.Root, func(n parser.Node) (bool, bool) {
+		switch n := n.(type) {
+		case *parser.IfNode:
+			cond(n.Predicate)
+		case *parser.UnlessNode:
+			cond(n.Predicate)
+		}
+		return false, true
+	})
+	return out
 }
 
 // evalDefs are an eval's source and the defs in it, outermost only; nil when it does not parse.
@@ -303,6 +396,8 @@ func (c *Compiler) warnUnset(us []boot.Unstable) {
 		switch u.Kind {
 		case boot.UnstableFixed:
 			c.addWarning(nil, fmt.Sprintf("%s: the gems do not load with another value of %s: what they make of it as they load may stay as on the build machine (decision 628)", u.Env[0].Loc, u.Env[0]))
+		case boot.UnstableSwitch:
+			c.addWarning(nil, fmt.Sprintf("%s: %s decides what code the gems evaluate as they load: compiled as on the build machine (decision 628)", u.Env[0].Loc, u.Env[0]))
 		case boot.UnstableClass:
 			c.addWarning(nil, u.Name+": which class it names depends on the environment, and stays as on the build machine (decision 628)")
 		}

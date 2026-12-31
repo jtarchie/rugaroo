@@ -116,7 +116,7 @@ func fileState(data []byte, err error) string {
 }
 
 func statState(path string) string {
-	info, err := os.Stat(path)
+	info, err := os.Stat(path) //nolint:gosec,nolintlint // a path the compile looks at; gosec flags it or not by what else the package holds
 	switch {
 	case err != nil:
 		return ""

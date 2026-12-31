@@ -464,7 +464,9 @@ module RugarooBoot
           end
           call = nil
         else
-          record_block_eval(tp.path, tp.lineno, call[1]) if call && call[0] == "class_eval" && call[3] == ::Thread.current
+          if call && call[3] == ::Thread.current && (call[0] == "class_eval" || call[0] == "instance_eval" && Module === call[1])
+            record_block_eval(tp.path, tp.lineno, call[1], call[0])
+          end
           call = nil
         end
       end
@@ -529,12 +531,12 @@ module RugarooBoot
     end
 
     # `klass.class_eval do def x ... end end` on a module the caller computed: the block's location, compiled into
-    # that module as its body (decision 204).
-    def record_block_eval(path, line, recv)
+    # that module as its body (decision 204). `Klass.instance_eval { def x ... end }`: its defs are klass's own methods.
+    def record_block_eval(path, line, recv, kind)
       named = safe_name(recv)
       return unless path && named
 
-      @evals << { "file" => path, "line" => line, "source" => nil, "kind" => "class_eval_block", "self" => named,
+      @evals << { "file" => path, "line" => line, "source" => nil, "kind" => "#{kind}_block", "self" => named, "seq" => next_seq,
                   "caller" => "#{path}:#{line}" }
     end
 

@@ -1017,9 +1017,9 @@ func (f *fctx) bindNarrowed(n parser.Node, names blockParams, params, arm []Type
 // withNextTail runs gen(t) with t as the tail a bare `next` returns through.
 func (f *fctx) withNextTail(t tail, gen func(tail)) {
 	saved := f.nextTail
+	defer func() { f.nextTail = saved }() // when gen panics too: an arm that does not compile is caught, and the enclosing block goes on
 	f.nextTail = t
 	gen(t)
-	f.nextTail = saved
 }
 
 // iterClassTwin is an iterator call's twin for its one argument's class, as other calls take: (1.0..2.0).step(0.5) is __step_float (decision 299).
@@ -1080,6 +1080,9 @@ func (f *fctx) coreEachWanted(m *Method, t tail) bool {
 // A T? receiver is guarded first: `&.` skips the loop on nil, `.` raises.
 func (f *fctx) genIterCall(n *parser.CallNode, t tail) bool {
 	n = f.zipEachBlock(n, t)
+	if f.withIndexChain(n) != nil { // `s.gsub(re).with_index { }` is a String, not the loop its Enumerator's with_index is
+		return false
+	}
 	if cls := f.classRef(n.Receiver); cls != nil && cls.meta == nil {
 		return false
 	}

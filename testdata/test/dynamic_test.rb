@@ -4026,4 +4026,113 @@ module DynamicTests
       assert_match(/FzAny/, frozen_error { x.w = 2 })
     end
   end
+
+  class BoolOwnTest < Minitest::Test
+    # true and false held untyped answer Boolean's own methods, not Object's
+    def test_frozen
+      vals = [true, false, nil, 1, :a, "s".dup, [1]] #: Array[untyped]
+      assert_equal [true, true, true, true, true, false, false], vals.map { |v| v.frozen? }
+    end
+
+    # an exception given as another's message is asked for its to_s
+    def test_raise_exception_as_message
+      begin
+        begin
+          raise IndexError, "low"
+        rescue IndexError => e
+          raise ArgumentError, e
+        end
+      rescue ArgumentError => e
+        assert_equal ["low", IndexError], [e.message, e.cause.class]
+      end
+    end
+
+    # Object#<=> is 0 for the same or an equal object, nil and true too, so max and sort of them run
+    def test_equal_without_own_cmp
+      nils = [nil, nil] #: Array[untyped]
+      assert_equal [nil, nil, [nil, nil]], [nils.max, nils.min, nils.sort]
+      o = Object.new
+      objs = [o, o] #: Array[untyped]
+      assert_same o, objs.max
+      mixed = [nil, 1] #: Array[untyped]
+      assert_equal "comparison of NilClass with 1 failed", assert_raises(ArgumentError) { mixed.max }.message
+    end
+
+    class ArrBag
+      include Enumerable
+
+      #: () { (Integer) -> void } -> void
+      def each
+        yield 1
+        yield 2
+      end
+    end
+
+    class ArrOwn
+      #: () -> Array[Integer]
+      def to_a = [3, 4]
+    end
+
+    class ArrAry
+      #: () -> Array[Integer]
+      def to_ary = [5]
+    end
+
+    # Kernel#Array asks to_ary, then to_a
+    def test_kernel_array
+      vals = [ArrBag.new, ArrOwn.new, ArrAry.new, { a: 1 }, 1..3, nil, "s", [6]] #: Array[untyped]
+      assert_equal [[1, 2], [3, 4], [5], [[:a, 1]], [1, 2, 3], [], ["s"], [6]], vals.map { |v| Array(v) }
+      assert_equal [[:a, 1]], Array({ a: 1 })
+    end
+  end
+
+  # What a wrapper of a generic class cannot hold: an Enumerator, a pair, an Array of the elements.
+  class UntypedEnumTest < Minitest::Test
+    class Step
+      include Comparable
+      attr_reader :n #: Integer
+      #: (Integer) -> void
+      def initialize(n)
+        @n = n
+      end
+      #: (Step) -> Integer
+      def <=>(other) = n <=> other.n
+      def succ = Step.new(n + 1)
+      def inspect = "<#{n}>"
+    end
+
+    def test_chain
+      [1..2, [1, 2], [1, 2].each, Set[1, 2]].each do |xs|
+        assert_equal [1, 2, "a"], dynamic_ident(xs).chain(["a"]).to_a
+      end
+      assert_equal [[:a, 1], 1], dynamic_ident({a: 1}).chain([1]).to_a
+    end
+
+    def test_minmax
+      [1..3, [3, 1, 2], [3, 1].each, Set[1, 3]].each { |xs| assert_equal [1, 3], dynamic_ident(xs).minmax }
+      assert_equal [[:a, 1], [:b, 2]], dynamic_ident({b: 2, a: 1}).minmax
+    end
+
+    def test_blockless
+      [1..2, [1, 2], [1, 2].each, Set[1, 2]].each do |xs|
+        x = dynamic_ident(xs)
+        assert_equal [1, 2], x.each.to_a
+        assert_equal 1, x.each.next
+        assert_equal [1, 2], x.map.to_a
+        assert_equal [[1, 0], [2, 1]], x.each_with_index.to_a
+        assert_equal [[1, 2]], x.each_slice(2).to_a
+        assert_equal [[1, 2]], x.each_cons(2).to_a
+      end
+      h = dynamic_ident({a: 1})
+      assert_equal [[:a, 1]], h.each.to_a
+      assert_equal [[[:a, 1], 0]], h.each_with_index.to_a
+      assert_equal [], h.each_cons(2).to_a
+    end
+
+    def test_a_range_of_a_user_class
+      x = dynamic_ident(Step.new(1)..Step.new(2))
+      assert_equal "[<1>, <2>]", x.each.to_a.inspect
+      assert_equal "[<1>, <2>, 1]", x.chain([1]).to_a.inspect
+    end
+  end
 end

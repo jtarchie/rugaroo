@@ -269,6 +269,42 @@ class Set < Object
   #: () -> Set[E]
   def flatten = Set.new(to_a)
 
+  # A Set of plain elements has nothing to flatten; one that holds a Set does, whatever else it holds.
+  #: () -> Set[E]?
+  def flatten!
+    return nil unless any? { |x| x.is_a?(Set) }
+
+    __frozen_guard
+    flat = __flat
+    clear
+    __merge_any(flat)
+  end
+
+  #: () -> Array[untyped]
+  def __flat
+    out = [] #: Array[untyped]
+    each do |x|
+      if x.is_a?(Set)
+        out.concat(x.__flat)
+      else
+        out << x
+      end
+    end
+    out
+  end
+
+  # Finds each element again under the hash it has now.
+  #: () -> self
+  def reset
+    __frozen_guard
+    __settled("reset during iteration")
+    __rehash
+    self
+  end
+
+  #: () -> void
+  def __rehash = %x{ Hash_Rehash(self.h) }
+
   # @self Set[Set[U]]
   # @rbs [U] () -> Set[U]
   def __flatten_nested

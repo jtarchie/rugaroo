@@ -5,6 +5,7 @@ import (
 	goparser "go/parser"
 	"go/token"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/rugaroo-ruby/go-ruby-prism/parser"
@@ -241,7 +242,8 @@ func (f *fctx) genExpr0(n parser.Node, expected Type) expr {
 	case *parser.LocalVariableOperatorWriteNode:
 		return f.genLocalOpWrite(n)
 	case *parser.InstanceVariableReadNode, *parser.InstanceVariableWriteNode, *parser.InstanceVariableOperatorWriteNode,
-		*parser.ClassVariableReadNode, *parser.ClassVariableWriteNode, *parser.ClassVariableOperatorWriteNode, *parser.ClassVariableOrWriteNode:
+		*parser.ClassVariableReadNode, *parser.ClassVariableWriteNode, *parser.ClassVariableOperatorWriteNode, *parser.ClassVariableOrWriteNode,
+		*parser.ClassVariableAndWriteNode:
 		return f.genIvarExpr(n)
 	case *parser.CallNode:
 		e := f.genCallValue(n, expected)
@@ -564,6 +566,11 @@ func (f *fctx) genRange(n *parser.RangeNode, expected Type) expr {
 		f.errorf(n, "cannot type this Range: an endpoint has no value")
 	}
 	t := TClass{C: f.c.classes["Range"], Args: []Type{elem}}
+	if isAny(elem) && !inf && n.Left != nil && n.Right != nil && slices.ContainsFunc(types, func(t Type) bool { return isAny(t) || isOpt(t) }) {
+		l := f.coerce(n.Left, f.genExpr(n.Left, elem), elem)
+		r := f.coerce(n.Right, f.genExpr(n.Right, elem), elem)
+		return expr{x: callOf(id("rbRangeOf"), l, r, id(strconv.FormatBool(n.IsEXCLUDE_END()))), typ: t}
+	}
 	kv := func(k string, v ast.Expr) ast.Expr { return &ast.KeyValueExpr{Key: id(k), Value: v} }
 	var elts []ast.Expr
 	if n.Left != nil {

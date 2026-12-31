@@ -49,7 +49,7 @@ func readsInt(m *Method, t Type) bool {
 }
 
 // takesIndexRange reports a core parameter that reads a Range as positions (`xs[1..2.5]`): MRI cuts each end as it cuts an
-// Integer argument, where Range's own methods, clamp and rand compute with the ends as they are (decision 637).
+// Integer argument, where Range's own methods, clamp and rand compute with the ends as they are (decision 635).
 func takesIndexRange(m *Method, t Type) bool {
 	if m == nil || m.File == nil || !m.File.isPrelude() || m.Owner == nil || !floatTruncators[m.Owner.RubyName] && m.Owner.RubyName != "Integer" {
 		return false
@@ -656,7 +656,11 @@ func (f *fctx) keywordFromSplat(n parser.Node, m *Method, p Param, env map[strin
 	if kw.splatTmp == "" {
 		h := f.genExpr(sp.Value, nil)
 		ht, ok := stripOpt(h.typ).(TClass)
-		if hashAny := ok && ht.C.RubyName == "Hash" && !isOpt(h.typ) && isAny(ht.Args[0]); f.lenient() && (isAny(h.typ) || hashAny) {
+		in, sub := containerInst(ht)
+		if sub = ok && sub && in.C.RubyName == "Hash" && !isOpt(h.typ); sub { // `**my_hash` of a `class MyH < Hash`: its keys are untyped
+			h, ht = expr{x: embeddedSuper(ht.C, h.x), typ: in}, in
+		}
+		if hashAny := ok && ht.C.RubyName == "Hash" && !isOpt(h.typ) && isAny(ht.Args[0]); sub || f.lenient() && (isAny(h.typ) || hashAny) {
 			// a gem's `Action.new(range, enforcer, **attributes)` of an untyped Hash (parser's TreeRewriter#combine): its
 			// keys are checked to be Symbols when it runs, as MRI checks them (decision 444)
 			want := TClass{C: f.c.classes["Hash"], Args: []Type{f.cls("Symbol"), TAny{}}}
@@ -1380,7 +1384,9 @@ func lastSplat(args []parser.Node) (*parser.SplatNode, bool) {
 func (f *fctx) blockArg(n parser.Node, m *Method, env map[string]Type, block parser.Node) ast.Expr {
 	switch {
 	case block != nil:
-		f.inferYielder(n, m, env, block)
+		if f.inferYielder(n, m, env, block) {
+			f.valuedYielder(n, m, env, block)
+		}
 		if f.lenient() { // a gem's `@h ||= Hash.new { |h, k| ... }` into an untyped ivar: nothing binds K, V
 			bindUntyped(m, env, m.Block.Params...) // only what the block is passed: its result (map's U) is inferred from the body
 		}

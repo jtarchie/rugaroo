@@ -47,7 +47,7 @@ class Hash < Object
   #: () { (K, V) -> bool } -> Hash[K, V]
   def select
     out = __like
-    each { |k, v| out[k] = v if yield(k, v) }
+    __each_kept { |k, v| out[k] = v if yield(k, v) }
     out
   end
 
@@ -56,7 +56,7 @@ class Hash < Object
   #: () { (K, V) -> bool } -> Hash[K, V]
   def reject
     out = __like
-    each { |k, v| out[k] = v unless yield(k, v) }
+    __each_kept { |k, v| out[k] = v unless yield(k, v) }
     out
   end
 
@@ -87,7 +87,7 @@ class Hash < Object
   def transform_values
     out = {} #: Hash[K, U]
     out.compare_by_identity if compare_by_identity?
-    each { |k, v| out[k] = yield(v) }
+    __each_kept { |k, v| out[k] = yield(v) }
     out
   end
 end

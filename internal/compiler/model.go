@@ -523,6 +523,21 @@ func (c *Class) ancestors() []*Class {
 	return out
 }
 
+// nextEntry is what `super` in e's body reaches on an instance of c: the method of that name of the next ancestor that
+// has one, or nil.
+func (c *Class) nextEntry(e *entry) *entry {
+	past := false
+	for _, k := range c.ancestors() {
+		if past {
+			if n := k.lookup(e.M.Name); n != nil && n.Owner == k {
+				return n
+			}
+		}
+		past = past || k == e.Owner
+	}
+	return nil
+}
+
 // structChain is c and its superclasses up to (excluding) Object, nearest first; mixins are not included.
 func (c *Class) structChain() []*Class {
 	var out []*Class

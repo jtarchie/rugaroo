@@ -97,9 +97,9 @@ const tgMaxEvals = 40 // a method re-evaluated this often widens its slots to un
 // where no call reached it (the final compile then treats it as the rounds' uncalled parameter).
 func (c *Compiler) fillFromGraph(inf *inference) {
 	g, took, steps := c.solveTypeGraph()
-	inf.callRecv, inf.recvKey, inf.recvAt, inf.recvUsed, inf.recvMiss, inf.recvBad = c.callRecv, c.recvKey, nil, nil, nil, false // the final pass looks these up afresh
-	if inf.types == nil {
-		inf.types = map[pendingKey]Type{}
+	inf.callRecv, inf.recvKey, inf.RecvAt, inf.recvUsed, inf.recvMiss, inf.recvBad = c.callRecv, c.recvKey, nil, nil, nil, false // the final pass looks these up afresh
+	if inf.Types == nil {
+		inf.Types = map[pendingKey]Type{}
 	}
 	typed, untyped := 0, 0
 	inf.fresh, inf.mixable = nil, nil
@@ -113,7 +113,7 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 			if isAny(t) && m.File != nil && !m.File.isPrelude() && !c.gemFile(m.File) {
 				untyped++ // user code: left for the compiler, which warns that no call types it (decision 146)
 				g.noteWhy(inf, p.Pending)
-				delete(inf.types, p.Pending) // a demoted solve's earlier type must not stand (decision 538)
+				delete(inf.Types, p.Pending) // a demoted solve's earlier type must not stand (decision 538)
 				continue
 			}
 			g.noteMixable(inf, p.Pending, t)
@@ -124,15 +124,15 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 				typed++
 			}
 			if n := g.nodes[paramSlot(p.Pending)]; n != nil && n.from != "" {
-				if inf.from == nil {
-					inf.from = map[pendingKey]string{}
+				if inf.From == nil {
+					inf.From = map[pendingKey]string{}
 				}
-				inf.from[p.Pending] = n.from
+				inf.From[p.Pending] = n.from
 			}
 			if holdsUnion(t) && m.File != nil && !c.gemFile(m.File) {
 				inf.graphUnions = true
 			}
-			inf.types[p.Pending] = t
+			inf.Types[p.Pending] = t
 		}
 	}
 	if len(g.fresh) > 0 {
@@ -143,7 +143,7 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 	g.dump(inf)
 	for k, n := range g.nodes { // a stored block's self, from where it ran
 		if key, ok := strings.CutPrefix(k, "s:"); ok && n.t != nil && complete(n.t) && !holdsAny(n.t) {
-			inf.types[pendingKey(key)] = n.t
+			inf.Types[pendingKey(key)] = n.t
 		}
 	}
 	blocks := g.fillBlocks(inf)
@@ -213,7 +213,7 @@ func (c *Compiler) solveTypeGraph() (*typeGraph, time.Duration, int) {
 	start := time.Now()
 	steps := 0
 	if c.infer != nil {
-		for k := range c.infer.graphForce {
+		for k := range c.infer.GraphForce {
 			g.node(paramSlot(k)).t = TAny{}
 			g.whyAny[paramSlot(k)] = "its method did not compile with it typed"
 		}
@@ -361,7 +361,7 @@ func nonLitSlot(k pendingKey) string { return "n:" + string(k) }
 
 // litParam: the f: union for a parameter only Array literals reach, where the p: join went untyped (decision 538).
 func (g *typeGraph) litParam(k pendingKey, s Type, read bool) Type {
-	if s == nil || isAny(s) || g.c.infer != nil && (g.c.infer.noUnion[k] || g.c.infer.noFresh[k]) {
+	if s == nil || isAny(s) || g.c.infer != nil && (g.c.infer.NoUnion[k] || g.c.infer.NoFresh[k]) {
 		return nil
 	}
 	f := g.peek(litSlot(k), read)
@@ -468,7 +468,7 @@ func (g *typeGraph) param(k pendingKey, read bool) Type {
 	}
 	if g.resolved && s != nil {
 		s = g.widenedByUses(k, s, read)
-		if g.c.infer != nil && g.c.infer.mixed[k] {
+		if g.c.infer != nil && g.c.infer.Mixed[k] {
 			s = g.widenedByMixed(k, s, read)
 		}
 		if isAny(s) {
@@ -985,6 +985,9 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 	case *parser.ClassVariableOrWriteNode:
 		g.flow("cv:"+n.Name, g.eval(m, n.Value))
 		return g.read("cv:" + n.Name)
+	case *parser.ClassVariableAndWriteNode:
+		g.flow("cv:"+n.Name, g.eval(m, n.Value))
+		return g.read("cv:" + n.Name)
 	case *parser.ClassVariableReadNode:
 		return g.read("cv:" + n.Name)
 	case *parser.InstanceVariableAndWriteNode:
@@ -995,11 +998,11 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 		}
 		return v
 	case *parser.CallOperatorWriteNode:
-		return g.attrUpdate(m, n.Receiver, n.ReadName, n.WriteName, n.BinaryOperator, n.Value)
+		return g.attrUpdate(m, n.Receiver, n.IsSAFE_NAVIGATION(), n.ReadName, n.WriteName, n.BinaryOperator, n.Value)
 	case *parser.CallOrWriteNode:
-		return g.attrUpdate(m, n.Receiver, n.ReadName, n.WriteName, "", n.Value)
+		return g.attrUpdate(m, n.Receiver, n.IsSAFE_NAVIGATION(), n.ReadName, n.WriteName, "", n.Value)
 	case *parser.CallAndWriteNode:
-		return g.attrUpdate(m, n.Receiver, n.ReadName, n.WriteName, "", n.Value)
+		return g.attrUpdate(m, n.Receiver, n.IsSAFE_NAVIGATION(), n.ReadName, n.WriteName, "", n.Value)
 	case *parser.IndexOperatorWriteNode:
 		return g.indexUpdate(m, n.Receiver, n.Arguments, n.BinaryOperator, n.Value)
 	case *parser.IndexOrWriteNode:
@@ -2108,17 +2111,30 @@ func (g *typeGraph) superNew(m *Method, n parser.Node, args []Type) Type {
 }
 
 // attrUpdate is `recv.name op= value`: a read, the operator, a write.
-func (g *typeGraph) attrUpdate(m *Method, recvN parser.Node, read, write, op string, val parser.Node) Type {
+func (g *typeGraph) attrUpdate(m *Method, recvN parser.Node, safe bool, read, write, op string, val parser.Node) Type {
 	var recv Type
 	if recvN != nil {
 		recv = g.eval(m, recvN)
 	} else {
 		recv = g.self(m)
 	}
+	if safe { // `a&.b += v` runs on what is not nil, and answers nil otherwise (genSafeWrite)
+		if isNil(recv) {
+			return TNil{}
+		}
+		if inner := splitNil(recv); inner != nil {
+			recv = inner
+		} else {
+			safe = false
+		}
+	}
 	loc := val.GetLocation()
 	cur := g.send(m, &parser.CallNode{Location: loc, Name: read}, recv, nil)
 	res := g.combine(m, loc, cur, op, g.eval(m, val))
 	g.send(m, &parser.CallNode{Location: loc, Name: write}, recv, []Type{res})
+	if safe && res != nil && !isAny(res) {
+		return optOf(res)
+	}
 	return res
 }
 
@@ -3776,12 +3792,12 @@ func (g *typeGraph) fillLambdas(inf *inference) {
 			if !complete(at) || mentionsVar(at) || isNil(at) || holdsVoid(at) || holdsFunc(at) {
 				at = t
 			}
-			inf.types[src.arg(i)] = at
+			inf.Types[src.arg(i)] = at
 		}
 		for other, ks := range g.lambdaArgc { // a call through any alias counts for each literal
 			if g.lamRoot(other) == g.lamRoot(src) {
 				for k := range ks {
-					inf.types[src.argc(k)] = TNil{}
+					inf.Types[src.argc(k)] = TNil{}
 				}
 			}
 		}
@@ -3814,7 +3830,7 @@ func (g *typeGraph) fillBlocks(inf *inference) int {
 				}
 			}
 			seen[k] = t
-			inf.types[k] = t
+			inf.Types[k] = t
 			blocks++
 		}
 	}
@@ -3893,13 +3909,13 @@ func selfSlot(k pendingKey) string { return "s:" + string(k) }
 // noOptStore reports a parameter slot whose container's elements are narrowed to what its callers pass (decision 537).
 func (g *typeGraph) noOptStore(k string) bool {
 	key, ok := strings.CutPrefix(k, "p:")
-	return ok && g.c.infer != nil && g.c.infer.noOptStore[pendingKey(key)]
+	return ok && g.c.infer != nil && g.c.infer.NoOptStore[pendingKey(key)]
 }
 
 // noUnion reports a parameter slot whose union broke its method's body (decision 150).
 func (g *typeGraph) noUnion(k string) bool {
 	key, ok := strings.CutPrefix(k, "p:")
-	return ok && g.c.infer != nil && g.c.infer.noUnion[pendingKey(key)]
+	return ok && g.c.infer != nil && g.c.infer.NoUnion[pendingKey(key)]
 }
 
 // checkUnionBodies tries the body of each user method with a union-typed parameter under the graph's types, and
@@ -4196,23 +4212,37 @@ func (g *typeGraph) fillShapes(inf *inference) {
 				continue
 			}
 			if a.bad || g.c.strGem[p.Pending] { // or a key's value is a mutable String, held untyped (decision 618)
-				inf.types[recBadKey(p.Pending)] = g.cls("Boolean")
+				inf.Types[recBadKey(p.Pending)] = g.cls("Boolean")
 				continue
 			}
-			inf.types[recMarkKey(p.Pending)] = g.cls("Boolean")
+			inf.Types[recMarkKey(p.Pending)] = g.cls("Boolean")
 			inf.graphShapes = true
 			for name, t := range a.fields {
 				t = eraseUnknown(t)
 				if t == nil || !complete(t) || mentionsVar(t) || holdsVoid(t) || holdsFunc(t) {
 					t = TAny{}
 				}
-				inf.types[recKey(p.Pending, name)] = t
+				inf.Types[recKey(p.Pending, name)] = t
 				if a.seen[name] < a.calls {
-					inf.types[recOptKey(p.Pending, name)] = g.cls("Boolean")
+					inf.Types[recOptKey(p.Pending, name)] = g.cls("Boolean")
 				}
 			}
 		}
 	}
+}
+
+// splitNil is the rest of a nilable type or a union holding nil; nil for any other type.
+func splitNil(t Type) Type {
+	switch t := t.(type) {
+	case TOpt:
+		return t.Elem
+	case TUnion:
+		if slices.ContainsFunc(t.Members, isNil) {
+			return unionOf(slices.DeleteFunc(slices.Clone(t.Members), isNil)...)
+		}
+	case TAny, TClass, TFunc, TNil, TStrBuf, TTuple, TVar, TVoid: // no part that is nil
+	}
+	return nil
 }
 
 // safeNav is `x&.y` as genSafeNav types it: on a nilable receiver (or a union holding nil) the call on the rest, made
@@ -4224,18 +4254,11 @@ func (g *typeGraph) safeNav(m *Method, n *parser.CallNode, recv Type, args []Typ
 	if _, sym := n.Block.(*parser.BlockArgumentNode); sym || n.Name == "freeze" || n.Name == "clone" {
 		g.noteRecv(m, n, recv) // markFreezers asks
 	}
-	var inner Type
-	switch r := recv.(type) {
-	case TOpt:
-		inner = r.Elem
-	case TUnion:
-		if !slices.ContainsFunc(r.Members, isNil) {
-			return nil, false
-		}
-		inner = unionOf(slices.DeleteFunc(slices.Clone(r.Members), isNil)...)
-	case TNil:
+	if isNil(recv) {
 		return TNil{}, true
-	default:
+	}
+	inner := splitNil(recv)
+	if inner == nil {
 		return nil, false
 	}
 	t := g.send(m, n, inner, args)
@@ -4280,7 +4303,7 @@ func (c *Compiler) paramResult(inf *inference, k pendingKey, pt Type) Type {
 	if !complete(t) || mentionsVar(t) || isNil(t) || holdsVoid(t) || holdsFunc(t) {
 		t = TAny{}
 	}
-	if w, ok := inf.graphKeep[k]; ok {
+	if w, ok := inf.GraphKeep[k]; ok {
 		t = w
 	}
 	return t
@@ -4527,13 +4550,13 @@ func (g *typeGraph) runaway(steps int) string {
 // is generated: seconds on a program whose compile takes minutes (the flow trace too).
 func (g *typeGraph) dump(inf *inference) {
 	if path := os.Getenv("RUGAROO_TYPEGRAPH_DUMP"); path != "" {
-		lines := make([]string, 0, len(g.nodes)+len(inf.types))
+		lines := make([]string, 0, len(g.nodes)+len(inf.Types))
 		for k, n := range g.nodes {
 			if n.t != nil {
 				lines = append(lines, k+"\t"+tgString(n.t))
 			}
 		}
-		for k, t := range inf.types {
+		for k, t := range inf.Types {
 			lines = append(lines, "P:"+string(k)+"\t"+tgString(t))
 		}
 		slices.Sort(lines)
@@ -4558,7 +4581,7 @@ func (g *typeGraph) check(inf *inference) {
 	var bad []string
 	for site, a := range g.uses {
 		at, k, _ := strings.Cut(site, "\t")
-		if pt := inf.types[pendingKey(k)]; pt != nil && narrowerThan(pt, a) {
+		if pt := inf.Types[pendingKey(k)]; pt != nil && narrowerThan(pt, a) {
 			bad = append(bad, fmt.Sprintf("rugaroo: typegraph check: %s passes %s to %s typed %s", at, tgString(a), k, tgString(pt)))
 		}
 	}
