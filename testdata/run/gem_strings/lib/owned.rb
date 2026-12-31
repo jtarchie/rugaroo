@@ -1,4 +1,4 @@
-# A new String one local holds alone while it changes is typed; where it leaves the local it is shared again (decision 643).
+# A new String one local holds alone while it changes is typed; where it leaves the local it is shared again (decision 647).
 module Owned
   Log = []
 

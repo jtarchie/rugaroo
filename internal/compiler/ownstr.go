@@ -7,7 +7,7 @@ import (
 	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
-// ownStrs are a gem file's new Strings that only one local ever holds while they change (decision 643). Such a String
+// ownStrs are a gem file's new Strings that only one local ever holds while they change (decision 647). Such a String
 // is typed: an edit rebinds the local, which nothing can tell from MRI's edit in place. It becomes a mutable String held
 // untyped (decision 618) where it leaves the local, after which nothing reads or edits it there.
 type ownStrs struct {
@@ -252,7 +252,7 @@ func (p *ownProof) sets(n parser.Node) bool {
 	return false
 }
 
-func (p *ownProof) walk(n parser.Node, stack []parser.Node) { //nolint:cyclop // one case per node kind that names a local or repeats its body
+func (p *ownProof) walk(n parser.Node, stack []parser.Node) {
 	if n == nil || opensScope(n) || p.bad {
 		return
 	}
@@ -537,7 +537,7 @@ func (p *ownProof) onlyRead(c *parser.CallNode, i int) bool {
 var strEdits = setOf("[]=", "slice!")
 
 // strRead is n with its receiver read as text, when that is a variable held untyped that a test found to be a String and
-// n's method neither keeps, answers nor changes it: on a mutable String's text it answers the same (decision 643). The
+// n's method neither keeps, answers nor changes it: on a mutable String's text it answers the same (decision 647). The
 // variable itself stays untyped, as an edit of it must reach every holder (decision 618).
 func (f *fctx) strRead(n *parser.CallNode) *parser.CallNode {
 	if n.Receiver == nil || n.IsSAFE_NAVIGATION() || !ownReads[n.Name] || strEdits[n.Name] || n.Block == nil && discardBlocks[n.Name] {

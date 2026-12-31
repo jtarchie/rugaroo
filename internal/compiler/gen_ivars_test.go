@@ -510,3 +510,37 @@ func TestGemDeadWriterTyped(t *testing.T) {
 		})
 	}
 }
+
+// A gem's new String stays typed while one local holds it, and is held untyped where something else may hold it too; a value tested for String is read directly (decision 647).
+func TestGemOwnStringTyped(t *testing.T) {
+	t.Parallel()
+	gem := `module Owned
+  LOG = []
+
+  def self.alone(words)
+    out = +""
+    words.each { |w| out << w }
+    out.length
+  end
+
+  def self.held
+    log = +""
+    LOG << log
+    log << "x"
+    log.length
+  end
+
+  def self.tested(x) = x.is_a?(String) ? x.length : 0
+end
+`
+	app := "require \"owned\"\np Owned.alone(%w[a b]), Owned.held, Owned.tested(+\"ab\"), Owned.tested(1)\n"
+	out, err := compileGemApp(t, map[string]string{"owned.rb": gem}, app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"words *Array[String]) Integer", "Owned_Meta_Held(self *Owned_Meta) any", "Owned_Meta_Tested(self *Owned_Meta, x any) Integer"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("want %q in the generated Go", want)
+		}
+	}
+}

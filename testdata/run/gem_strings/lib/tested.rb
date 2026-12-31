@@ -1,4 +1,4 @@
-# A gem's untyped value found to be a String is read as one, and still changed in place (decision 643).
+# A gem's untyped value found to be a String is read as one, and still changed in place (decision 647).
 module Tested
   def self.look(x)
     case x
