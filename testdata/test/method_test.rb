@@ -534,6 +534,18 @@ module MethodTests
   # decision 546: a proc literal's call splats a lone Array across its parameters
   # A proc is not strict: a lone Array spreads over several names, extra values go, missing ones are nil.
   class ProcLooseTest < Minitest::Test
+    def bare(idx) = [proc { 7 }, lambda { 8 }, 3][idx]
+    def run_with(callee, *args) = callee.call(*args)
+
+    def test_no_parameters
+      f = proc { 7 }
+      assert_equal [7, 7, 7, 7], [f.call(1, 2), f.call([1, 2]), f.call, f.yield(1)]
+      assert_equal 8, f.call(3) + 1
+      assert_equal [7, 7, 8], [run_with(bare(0), 1, 2), run_with(bare(0)), run_with(bare(1))]
+      e = assert_raises(ArgumentError) { run_with(bare(1), 1) }
+      assert_equal "wrong number of arguments (given 1, expected 0)", e.message
+    end
+
     class Spreads
       def to_ary = [1, 2]
     end

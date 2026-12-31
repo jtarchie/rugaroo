@@ -71,7 +71,7 @@ func (f *fctx) genLambda(n, block, params parser.Node, expected Type) expr {
 	}
 	ft.Lits = f.noteProcLit(n, ft)
 	lit := goCall("Ref", "", code)
-	if isProcCall(n) && len(ft.Params) > 0 && !untypedRest(ft.Params, ft.Rest) {
+	if isProcCall(n) && !untypedRest(ft.Params, ft.Rest) {
 		lit = goCall("rbProcLit", "", lit) // marked where lambdas have this Go type too (emitProcTables)
 	}
 	return expr{x: lit, typ: ft}
@@ -736,6 +736,9 @@ func (f *fctx) procCallLoose(n parser.Node, recv expr, t TFunc, args []parser.No
 	uneven := len(args) != len(t.Params) || slices.ContainsFunc(args, isSplat)
 	if f.lenient() && !t.Rest && uneven {
 		return f.procInvokeLoose(recv, t, args), true
+	}
+	if len(t.Params) == 0 && len(args) > 0 && t.Lits&kindProc != 0 { // `proc { 7 }.call(1)`: it has no Src to know its literal by, so its value tells
+		return f.genDynCall(n, recv, "call", args), true
 	}
 	if l, _ := f.procLit(t); l.mixed && len(t.Params) > 0 && (uneven || len(args) == 1 && len(t.Params) > 1) {
 		return f.genDynCall(n, recv, "call", args), true
