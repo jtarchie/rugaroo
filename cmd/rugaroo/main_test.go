@@ -517,3 +517,9 @@ func TestCompilerTinyGo(t *testing.T) {
 		t.Errorf("tinygo build: stdout %q, %v; want \"hi a false\\n\", exit 3", out, err)
 	}
 }
+
+func TestBuildGOGC(t *testing.T) {
+	if small, huge := buildGOGC(14<<20), buildGOGC(90<<20); small != "400" || huge != "100" {
+		t.Errorf("GOGC %s for 14 MB, %s for 90 MB; want 400 and 100", small, huge)
+	}
+}
