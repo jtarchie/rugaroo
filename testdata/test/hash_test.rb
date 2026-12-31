@@ -3070,4 +3070,38 @@ module HashTests
       assert_equal "FrozenError: can't modify frozen Hash: {b: 2}", hash_raised { h.shift }
     end
   end
+
+  class AddDuringBlockTest < Minitest::Test
+    def test_what_iterates_a_copy
+      h = {a: 1, b: 2}
+      assert_equal({a: 1, b: 2}, h.select { |k, _v| h[:"#{k}1"] = 1; true })
+      assert_equal({a1: 1, b1: 1}, h.reject { |k, _v| h[:c] = 3; k.size == 1 })
+      assert_equal({a: 2, b: 3, a1: 2, b1: 2, c: 4}, h.transform_values { |v| h[:d] = 4; v + 1 })
+      assert_equal %i[a b a1 b1 c d], h.keys
+    end
+
+    def test_what_iterates_the_hash
+      h = {a: 1, b: 2}
+      adds = "RuntimeError: can't add a new key into hash during iteration"
+      assert_equal adds, hash_raised { h.each { h[:z] = 1 } }
+      assert_equal adds, hash_raised { h.transform_values! { |v| h[:z] = 1; v } }
+      assert_equal adds, hash_raised { h.select { h.each { h[:z] = 1 }; true } }
+      assert_equal({a: 1, b: 2}, h)
+      h[:z] = 3
+      assert_equal 3, h.size
+    end
+
+    def test_deleting_in_the_block
+      h = {a: 1, b: 2, c: 3}
+      assert_equal({a: 1, c: 3}, h.select { |k, _v| h.delete(:b); k != :b })
+      assert_equal({a: 1, c: 3}, h)
+    end
+
+    def test_by_identity
+      h = {}.compare_by_identity #: Hash[Symbol, Integer]
+      h[:a] = 1
+      assert_equal 1, h.select { h[:b] = 2; true }.size
+      assert_equal 2, h.size
+    end
+  end
 end

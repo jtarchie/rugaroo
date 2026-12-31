@@ -78,6 +78,21 @@ class Hash < Object
     }
   }
 
+  # select, reject and transform_values, which MRI runs over a copy: the block may add keys, and sees none of them.
+  # ponytail: it sees a value it changed or a pair it deleted further on, which MRI's copy keeps.
+  #: () { (K, V) -> void } -> void
+  def __each_kept = %x{
+    return func(yield func(K, V) bool) {
+      self.iter += rbHashEach + 1
+      defer func() { self.iter -= rbHashEach + 1 }()
+      for i, n := int(self.head), len(self.ents); i < n; i++ {
+        if !rbGone(self.gone, i) && !yield(self.ents[i].k, self.ents[i].v) {
+          return
+        }
+      }
+    }
+  }
+
   # MRI's each_pair is each: an arity-1 block gets the [k, v] pair.
   alias each_pair each
 
@@ -209,7 +224,7 @@ class Hash < Object
         }
       }
     }
-    if self.iter > 0 {
+    if self.iter&rbHashEach != 0 {
       panic(NewRuntimeError(Ref[String]("can't add a new key into hash during iteration")))
     }
     // a new key; tombstones are left to delete, so []= never compacts and the ninth entry builds slots
@@ -390,7 +405,7 @@ class Hash < Object
   #: () { (K, V) -> bool } -> Hash[K, V]
   def select
     out = {} #: Hash[K, V]
-    each { |k, v| out[k] = v if yield(k, v) }
+    __each_kept { |k, v| out[k] = v if yield(k, v) }
     out
   end
 
@@ -421,14 +436,14 @@ class Hash < Object
   #: () { (K, V) -> bool } -> Hash[K, V]
   def reject
     out = {} #: Hash[K, V]
-    each { |k, v| out[k] = v unless yield(k, v) }
+    __each_kept { |k, v| out[k] = v unless yield(k, v) }
     out
   end
 
   #: [U] () { (V) -> U } -> Hash[K, U]
   def transform_values
     out = {} #: Hash[K, U]
-    each { |k, v| out[k] = yield(v) }
+    __each_kept { |k, v| out[k] = yield(v) }
     out
   end
 
@@ -436,7 +451,7 @@ class Hash < Object
   #: () { (V) -> V } -> self
   def transform_values!
     __check_frozen
-    keys.each { |k| self[k] = yield(fetch(k)) }
+    each { |k, v| self[k] = yield(v) }
     self
   end
 
