@@ -418,6 +418,87 @@ class Hash < Object
     end
   end
 
+  #: (Integer) { ([K, V], Integer) -> boolish } -> Hash[K, V]?
+  def __select_bang_with_index(off)
+    i = off - 1
+    select! do |k, v|
+      i += 1
+      yield([k, v], i)
+    end
+  end
+
+  #: (Integer) { ([K, V], Integer) -> boolish } -> Hash[K, V]?
+  def __filter_bang_with_index(off)
+    i = off - 1
+    filter! do |k, v|
+      i += 1
+      yield([k, v], i)
+    end
+  end
+
+  #: (Integer) { ([K, V], Integer) -> boolish } -> Hash[K, V]?
+  def __reject_bang_with_index(off)
+    i = off - 1
+    reject! do |k, v|
+      i += 1
+      yield([k, v], i)
+    end
+  end
+
+  #: (Integer) { ([K, V], Integer) -> boolish } -> self
+  def __keep_if_with_index(off)
+    i = off - 1
+    keep_if do |k, v|
+      i += 1
+      yield([k, v], i)
+    end
+  end
+
+  #: (Integer) { ([K, V], Integer) -> boolish } -> self
+  def __delete_if_with_index(off)
+    i = off - 1
+    delete_if do |k, v|
+      i += 1
+      yield([k, v], i)
+    end
+  end
+
+  #: [U] (Integer) { (V, Integer) -> U } -> Hash[K, U]
+  def __transform_values_with_index(off)
+    i = off - 1
+    transform_values do |x|
+      i += 1
+      yield(x, i)
+    end
+  end
+
+  #: (Integer) { (V, Integer) -> V } -> self
+  def __transform_values_bang_with_index(off)
+    i = off - 1
+    transform_values! do |x|
+      i += 1
+      yield(x, i)
+    end
+  end
+
+  #: [U] (Integer) { (K, Integer) -> U } -> Hash[U, V]
+  def __transform_keys_with_index(off)
+    i = off - 1
+    transform_keys do |x|
+      i += 1
+      yield(x, i)
+    end
+  end
+
+  #: (Integer) { (K, Integer) -> K } -> self
+  def __transform_keys_bang_with_index(off)
+    i = off - 1
+    transform_keys! do |x|
+      i += 1
+      yield(x, i)
+    end
+  end
+
   #: () { (K, V) -> bool } -> Hash[K, V]
   def reject
     out = {} #: Hash[K, V]

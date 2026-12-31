@@ -1301,6 +1301,9 @@ func (g *typeGraph) call0(m *Method, n *parser.CallNode) Type {
 		g.last = "a block's value"
 		return TAny{}
 	}
+	if t, ok := g.pendingChain(m, n); ok {
+		return t
+	}
 	var recv Type
 	if n.Receiver != nil {
 		recv = g.eval(m, n.Receiver)
@@ -1321,6 +1324,23 @@ func (g *typeGraph) call0(m *Method, n *parser.CallNode) Type {
 	}
 	g.noteRecv(m, n, recv)
 	return g.matchSet(m, n, g.send(m, n, recv, args))
+}
+
+// pendingChain is `xs.map!.with_index { }`, whose Enumerator::Pending has no with_index: the one call withIndexChain makes of it.
+func (g *typeGraph) pendingChain(m *Method, n *parser.CallNode) (Type, bool) {
+	call, inner := indexedChain(n)
+	if call == nil {
+		return nil, false
+	}
+	rc, ok := stripOpt(g.eval(m, inner.Receiver)).(TClass)
+	if !ok {
+		return nil, false
+	}
+	pend, ok := rc.C.lookup("__"+overloadBase(inner.Name)+"_enum"), rc.C.lookup(call.Name) != nil
+	if !ok || pend == nil || !isClass(pend.M.Ret, "Enumerator::Pending") {
+		return nil, false
+	}
+	return g.send(m, call, rc, []Type{g.eval(m, callArgs(call)[0])}), true
 }
 
 // noteRecv records the receiver classes decision 509's name walk and decision 583's ivar marks resolve n to, by node

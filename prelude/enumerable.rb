@@ -518,6 +518,50 @@ module Enumerable
     end
   end
 
+  #: (Integer) { (E, Integer) -> boolish } -> E?
+  def __find_with_index(off)
+    i = off - 1
+    find do |x|
+      i += 1
+      yield(x, i)
+    end
+  end
+
+  #: (Integer) { (E, Integer) -> boolish } -> E?
+  def __detect_with_index(off)
+    i = off - 1
+    detect do |x|
+      i += 1
+      yield(x, i)
+    end
+  end
+
+  #: (Integer) { (E, Integer) -> boolish } -> Array[E]
+  def __take_while_with_index(off)
+    i = off - 1
+    out = [] #: Array[E]
+    each do |x| # not take_while: Lazy's own answers a Lazy
+      i += 1
+      break unless yield(x, i)
+
+      out << x
+    end
+    out
+  end
+
+  #: (Integer) { (E, Integer) -> boolish } -> Array[E]
+  def __drop_while_with_index(off)
+    i = off - 1
+    out = [] #: Array[E]
+    dropping = true
+    each do |x|
+      i += 1
+      dropping = false if dropping && !yield(x, i)
+      out << x unless dropping
+    end
+    out
+  end
+
   #: (Integer) { (E, Integer) -> boolish } -> [Array[E], Array[E]]
   def __partition_with_index(off)
     i = off - 1

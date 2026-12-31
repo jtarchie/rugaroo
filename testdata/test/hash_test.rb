@@ -3095,3 +3095,23 @@ module HashTests
     end
   end
 end
+
+module HashTests
+  class EditWithIndexTest < Minitest::Test
+    def test_edits
+      h = { "a" => 1, "b" => 2 }
+      values = h.transform_values.with_index(1) { |v, i| "#{v}#{i}" }
+      keys = h.transform_keys.with_index { |_k, i| i }
+      assert_equal [{ "a" => "11", "b" => "22" }, { 0 => 1, 1 => 2 }], [values, keys]
+      h.transform_values!.with_index { |v, i| v * i }
+      assert_equal({ "a" => 0, "b" => 2 }, h)
+      h.transform_keys!.with_index { |k, i| "#{k}#{i}" }
+      assert_equal({ "a0" => 0, "b1" => 2 }, h)
+      h.select!.with_index { |(_k, _v), i| i.zero? }
+      assert_equal({ "a0" => 0 }, h)
+      assert_nil(h.reject!.with_index { |(_k, _v), _i| false })
+      h.delete_if.with_index { |(k, _v), i| k == "a0" && i.zero? }
+      assert_empty h
+    end
+  end
+end
