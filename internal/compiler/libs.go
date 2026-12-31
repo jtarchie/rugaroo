@@ -503,7 +503,7 @@ func (f *fctx) genRuntimeRequire(n *parser.CallNode) expr {
 	if !ok && len(args) == 1 && (n.Name == "require" || inGem) { // a computed name: checked against the compiled files at run time
 		a := f.genExpr(args[0], f.cls("String"))
 		if !typeEq(a.typ, f.cls("String")) {
-			a.x = &ast.TypeAssertExpr{X: goCall("rbMust", "", xOf(a), strLit("String")), Type: ast.NewIdent("String")}
+			a.x = rbAsCall("String", f.coerceX(args[0], a, TAny{}), "String")
 		}
 		f.c.needRequireTable = true
 		if dir != "" {
@@ -572,5 +572,7 @@ func (c *Compiler) emitRequireTable() {
 		ifThen(nil, goCall("strings.HasPrefix", "", name, &ast.BinaryExpr{X: id("rbLibDir"), Op: token.ADD, Y: strLit("/")}), retX(id("false"))),
 		&ast.SwitchStmt{Tag: trimmed, Body: &ast.BlockStmt{List: []ast.Stmt{&ast.CaseClause{List: quoted(slices.Sorted(maps.Keys(names))), Colon: multiLine, Body: []ast.Stmt{retX(id("false"))}}}}},
 		&ast.SwitchStmt{Init: define(xs(first, id("_"), id("_")), goCall("strings.Cut", "", trimmed, strLit("/"))), Tag: first, Body: &ast.BlockStmt{List: []ast.Stmt{caseOf(quoted(slices.Sorted(maps.Keys(mriLibs))), retX(id("false")))}}},
-		panicX(goCall("NewLoadError", "", goCall("Ref", "", goCall("String", "", &ast.BinaryExpr{X: strLit("cannot load such file -- "), Op: token.ADD, Y: name}))))), false, "")
+		define(xs(id("e")), goCall("NewLoadError", "", goCall("Ref", "", goCall("String", "", &ast.BinaryExpr{X: strLit("cannot load such file -- "), Op: token.ADD, Y: name})))),
+		assign(xs(selX(id("e"), "path")), goCall("Ref", "", id("name"))),
+		panicX(id("e"))), false, "")
 }

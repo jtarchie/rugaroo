@@ -3,3 +3,4 @@ module Globbish
   ALL = [] #: Array[String]
 end
 require "globbish/versions"
+require "globbish/loader"
