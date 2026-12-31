@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -100,6 +101,11 @@ func (r *runner) needed(ctx context.Context, g *group) []Case {
 	}
 	return others
 }
+
+var digits = regexp.MustCompile(`\d+`)
+
+// shape is the program with its numbers left out.
+func (g *group) shape() string { return digits.ReplaceAllString(g.Program, "0") }
 
 // note is what a reader must know about the program shown.
 func (g *group) note(verbose bool) string {

@@ -6,6 +6,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"os/exec"
@@ -135,7 +136,7 @@ type session struct {
 	cases    int
 	kinds    map[Kind]int
 	reasons  map[string]int
-	groups   map[string][]*group // the smallest few cases of each kind and method, the first with the count of all
+	groups   map[string][]*group // the smallest few cases of each kind and method; the counts add up to all of them
 }
 
 // each runs do for 0, 1, ... on o.jobs goroutines until it answers false.
@@ -260,17 +261,16 @@ func (s *session) add(number int, cases []Case, results []Result) {
 	}
 }
 
-// keep adds g to the few smallest of its kind: one for a method, more for a language area, which is many things.
+// kept is how many cases of one kind and method are worth making small: the smallest may turn out to show another
+// method's bug (shrinkMethod), and a language area is many things.
+const kept = 5
+
 func keep(gs []*group, g *group) []*group {
-	most := 1
-	if language[g.Key] != nil {
-		most = 5
-	}
 	gs = append(gs, g)
 	slices.SortStableFunc(gs, func(a, b *group) int {
 		return cmp.Or(cmp.Compare(len(a.Decl)+len(a.Body), len(b.Decl)+len(b.Body)), cmp.Compare(a.number, b.number), strings.Compare(a.Body, b.Body))
 	})
-	for len(gs) > most {
+	for len(gs) > kept {
 		last := len(gs) - 1
 		gs[0].count += gs[last].count
 		gs = gs[:last]
@@ -298,42 +298,64 @@ func (s *session) stale(ctx context.Context) []string {
 
 // shrinkAll makes every group's program small, the bugs first, and joins those that turn out to be the same.
 func (s *session) shrinkAll(ctx context.Context) []*group {
-	groups := make([]*group, 0, len(s.groups))
-	for _, gs := range s.groups {
-		groups = append(groups, gs...)
-	}
-	order := func(a, b *group) int {
-		if a.Kind != b.Kind {
-			return rank(a.Kind) - rank(b.Kind)
-		}
-		return strings.Compare(a.Key+a.Program, b.Key+b.Program)
-	}
-	slices.SortFunc(groups, order)
-	ctx, cancel := context.WithTimeout(ctx, s.shrinking)
+	lists := slices.Collect(maps.Values(s.groups))
+	slices.SortFunc(lists, func(a, b []*group) int { return a[0].compare(b[0]) })
+	small, cancel := context.WithTimeout(ctx, s.shrinking)
 	defer cancel()
 	s.each(func(i int) bool {
-		if i >= len(groups) || ctx.Err() != nil {
+		if i >= len(lists) || ctx.Err() != nil {
 			return false
 		}
-		if !groups[i].Kind.bug() && !s.verbose {
-			return true
-		}
-		small := *groups[i]
-		s.shrink(ctx, &small)
-		s.trim()
-		if ctx.Err() == nil {
-			*groups[i] = small
+		if lists[i][0].Kind.bug() || s.verbose {
+			lists[i] = s.shrinkMethod(small, lists[i])
+		} else {
+			lists[i] = upTo(lists[i], 0)
 		}
 		return true
 	})
-	slices.SortFunc(groups, order)
-	return slices.CompactFunc(groups, func(a, b *group) bool { // the same program in the end: one bug, met through two methods
-		if a.Kind != b.Kind || a.Program != b.Program || a.Program == "" {
+	groups := slices.Concat(lists...)
+	slices.SortFunc(groups, (*group).compare)
+	return slices.CompactFunc(groups, func(a, b *group) bool { // the same program in the end, but for its numbers: one bug, met twice
+		if a.Kind != b.Kind || a.shape() != b.shape() || a.Program == "" {
 			return false
 		}
 		a.count += b.count
 		return true
 	})
+}
+
+// shrinkMethod makes the cases of one method small until one still calls it: `clone` alone may be what the first one
+// shows. Every case of a language area counts.
+func (s *session) shrinkMethod(ctx context.Context, gs []*group) []*group {
+	for i, g := range gs {
+		method := strings.Fields(g.Key)[0]
+		smaller := *g
+		s.shrink(ctx, &smaller)
+		s.trim()
+		if ctx.Err() == nil {
+			*g = smaller
+		}
+		if language[g.Key] == nil && (ctx.Err() != nil || strings.Fields(g.Key)[0] == method) {
+			return upTo(gs, i)
+		}
+	}
+	return gs
+}
+
+// upTo leaves out the cases after i, which stands for them.
+func upTo(gs []*group, i int) []*group {
+	for _, g := range gs[i+1:] {
+		gs[i].count += g.count
+	}
+	if i > 0 { // the first was counted for every case not kept
+		gs[i].count += gs[0].count - 1
+		gs[0].count = 1
+	}
+	return gs[:i+1]
+}
+
+func (g *group) compare(h *group) int {
+	return cmp.Or(rank(g.Kind)-rank(h.Kind), strings.Compare(g.Key, h.Key), strings.Compare(g.shape(), h.shape()), strings.Compare(g.Program, h.Program))
 }
 
 func rank(k Kind) int {
