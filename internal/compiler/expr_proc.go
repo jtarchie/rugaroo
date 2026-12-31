@@ -629,7 +629,9 @@ func (f *fctx) procInvoke(n parser.Node, recv expr, t TFunc, args []parser.Node)
 		if t.Src != "" && f.c.round && isAny(want) {
 			want = nil
 		}
+		mark := f.buf.Len()
 		e := f.genExpr(a, want)
+		f.pinBeforeX(mark, codes[:i]) // `k[i += 1, i += 1]`: each argument is read at its turn
 		switch {
 		case t.Src.storedBlock(): // each argument by position, and the count (typeStoredBlock)
 			f.noteUse(Param{Pending: t.Src.arg(i)}, a, e.typ)

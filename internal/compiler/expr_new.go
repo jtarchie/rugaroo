@@ -83,6 +83,13 @@ func (f *fctx) newInit(n parser.Node, cls *Class, given int) *entry {
 	return nil
 }
 
+// refuseProcSubclass: a Proc is a Go func, which a struct cannot be, so is_a?(Proc) and call would miss it (decision 632).
+func (f *fctx) refuseProcSubclass(n parser.Node, cls *Class) {
+	if proc := f.c.classes["Proc"]; cls != proc && cls.isSubclassOf(proc) {
+		f.errorf(n, "%s.new is not supported: a subclass of Proc has no Go func to call", cls.RubyName)
+	}
+}
+
 func (f *fctx) genNew(n parser.Node, cls *Class, args []parser.Node, exprs []expr, expected Type, block parser.Node) expr {
 	if err, bad := f.c.badClasses[cls]; bad {
 		panic(err)
@@ -94,6 +101,7 @@ func (f *fctx) genNew(n parser.Node, cls *Class, args []parser.Node, exprs []exp
 			}
 		}
 	}
+	f.refuseProcSubclass(n, cls)
 	if a, ok := f.sysErrorArgs(n, cls, args, exprs, block); ok {
 		args = a
 	}
@@ -110,6 +118,9 @@ func (f *fctx) genNew(n parser.Node, cls *Class, args []parser.Node, exprs []exp
 			return f.genExpr(&parser.CallNode{Location: n.GetLocation(), Receiver: &parser.ConstantReadNode{Name: cls.RubyName, Location: n.GetLocation()}, Name: "__kw_new", Arguments: &parser.ArgumentsNode{Location: n.GetLocation(), Arguments: args}}, expected)
 		}
 		args = f.keywordMembers(n, vr, args)
+	}
+	if cls.coreBuilt() && len(exprs) == 0 {
+		return f.genCoreBuilt(n, cls, args, block)
 	}
 	init := f.newInit(n, cls, len(args)+len(exprs))
 	if cls.isTemplate() {
@@ -429,6 +440,9 @@ func (f *fctx) genGoTypeNew(n parser.Node, cls *Class, args []parser.Node, exprs
 		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(tmp), superField(sup))}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, built, TClass{C: sup})}})
 		return expr{x: goExpr(tmp), typ: TClass{C: cls}}
 	}
+	if f.buildsMutableBase(cls, init, args, exprs, block) {
+		return f.genCoreBuilt(n, cls, args, block)
+	}
 	if len(args) > 0 || len(exprs) > 0 {
 		f.errorf(n, "%s.new with arguments is not supported", cls.Name)
 	}
@@ -438,6 +452,41 @@ func (f *fctx) genGoTypeNew(n parser.Node, cls *Class, args []parser.Node, exprs
 		targs = "[" + f.c.goTypes(t.Args) + "]"
 	}
 	return expr{x: goCall(cls.ctorName()+targs, ""), typ: t}
+}
+
+// coreBuilt: a class of a String or StringIO family without an initialize of its own, whose core class's new builds what the object embeds (decision 632).
+func (cls *Class) coreBuilt() bool {
+	init := cls.lookup("initialize")
+	return cls.valueFamily() && (init == nil || cls.containerOwned(init.Owner))
+}
+
+// genCoreBuilt is the new of a subclass whose embedded core value the core class's own new builds.
+func (f *fctx) genCoreBuilt(n parser.Node, cls *Class, args []parser.Node, block parser.Node) expr {
+	tmp := f.newTmp()
+	f.define(goExpr(tmp), callOf(goExpr(cls.ctorName())))
+	f.emitStmt(f.moveBase(n, cls, goExpr(tmp), args, block))
+	return expr{x: goExpr(tmp), typ: TClass{C: cls}, ctor: cls.family}
+}
+
+// buildsMutableBase reports a subclass without its own initialize of a base held by pointer (StringIO, Time, Regexp, an
+// Enumerator with its block), whose zero Go value is no usable object: the base's own new builds it (decision 632).
+func (f *fctx) buildsMutableBase(cls *Class, init *entry, args []parser.Node, exprs []expr, block parser.Node) bool {
+	sup := cls.Super
+	if !cls.hashBase || cls.family || len(exprs) > 0 || !sup.mutable() || sup.meta == nil || sup.meta.lookup("new") == nil || init != nil && init.Owner != sup {
+		return false
+	}
+	return len(sup.TypeParams) == 0 || len(cls.TypeParams) == 0 && len(args) > 0 && block == nil
+}
+
+// moveBase puts what the core class's own new answers into self, an object of cls, which embeds it.
+func (f *fctx) moveBase(n parser.Node, cls *Class, self ast.Expr, args []parser.Node, block parser.Node) ast.Stmt {
+	base := cls.embedder().Super
+	built := f.genMethodCall(n, expr{x: goExpr(classVar(base)), typ: TClass{C: base.meta}, classObj: true}, "new", args, block)
+	x := f.coerceX(n, built, TClass{C: base, Args: anyTypes(len(base.TypeParams))})
+	if base.mutable() {
+		return &ast.ExprStmt{X: goCall("rbMoveInto", "", embeddedSuper(cls, self), x)}
+	}
+	return &ast.AssignStmt{Lhs: []ast.Expr{embeddedSuper(cls, self)}, Tok: token.ASSIGN, Rhs: []ast.Expr{x}}
 }
 
 // inheritedSelfNew is a gem class method's `new(...)` on self where a subclass defines its own initialize

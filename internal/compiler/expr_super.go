@@ -438,12 +438,15 @@ func (f *fctx) superValueInit(n parser.Node, args *parser.ArgumentsNode, forward
 		built := f.genMethodCall(n, base, "new", sa, nil)
 		return expr{x: goExpr(f.selfCode + "." + superField(o.Super) + " = *" + goRender(f.coerce(n, built, rt))), typ: TVoid{}, stmt: true}, true
 	}
-	if f.m.Name != "initialize" || o == nil || !o.hashBase || o.family || o.Super.mutable() || o.Super.meta == nil {
+	if f.m.Name != "initialize" || o == nil || !o.hashBase {
 		return expr{}, false
 	}
-	base := expr{x: goExpr(classVar(o.Super)), typ: TClass{C: o.Super.meta}, classObj: true}
-	built := f.genMethodCall(n, base, "new", f.superArgs(n, args, forwarding), nil)
-	return expr{x: goExpr(f.selfCode + "." + superField(o.Super) + " = " + goRender(f.coerce(n, built, TClass{C: o.Super}))), typ: TVoid{}, stmt: true}, true
+	base := o.embedder().Super
+	if base.meta == nil || len(base.TypeParams) > 0 || o.family && !o.valueFamily() || base.mutable() && (base.meta.lookup("new") == nil || base.lookup("initialize") != nil) {
+		return expr{}, false
+	}
+	f.emitStmt(f.moveBase(n, o, goExpr(f.selfCode), f.superArgs(n, args, forwarding), nil))
+	return expr{typ: TVoid{}, done: true}, true
 }
 
 // superCountOverload is decision 568: a super whose argument count its target cannot take goes to the receiver

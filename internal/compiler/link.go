@@ -21,6 +21,7 @@ func (c *Compiler) linkSupers() {
 	}
 	c.checkCycles()
 	c.markFamilies()
+	c.markHeldGo()
 }
 
 // markFamilies makes a user or gem subclass of a container (Hash, Array, Set) that has subclasses of its own, and those
@@ -30,7 +31,7 @@ func (c *Compiler) linkSupers() {
 func (c *Compiler) markFamilies() {
 	var family []*Class
 	for _, cls := range c.classList {
-		if cls.File != nil && !cls.File.isPrelude() && cls.copiesContainer() && (len(cls.Subclasses) > 0 || cls.Super.hashBase) {
+		if cls.File != nil && !cls.File.isPrelude() && (cls.copiesContainer() || cls.hashBase) && (len(cls.Subclasses) > 0 || cls.Super.hashBase) {
 			family = append(family, cls)
 		}
 	}

@@ -205,6 +205,15 @@ func rbFlattenInto(out *Array[any], xs []any, depth int) {
 	rbFlattenWalk(out, xs, depth, path)
 }
 
+// rbFlattens: x is an Array, or an object with a to_ary, so flatten! has something to do.
+func rbFlattens(x any) bool {
+	if _, ok := x.(Array_Any); ok || rbPlainKind(x) {
+		return ok
+	}
+	_, ok := rbCheckAry(x)
+	return ok
+}
+
 func rbFlattenWalk(out *Array[any], xs []any, depth int, path map[*Array[any]]struct{}) {
 	for _, x := range xs {
 		if a, ok := x.(Array_Any); ok && depth != 0 {
@@ -220,6 +229,12 @@ func rbFlattenWalk(out *Array[any], xs []any, depth int, path map[*Array[any]]st
 				delete(path, inner)
 			}
 			continue
+		}
+		if depth != 0 && !rbPlainKind(x) {
+			if a, ok := rbCheckAry(x); ok { // an object's to_ary is spliced in too
+				rbFlattenWalk(out, []any{a}, depth, path)
+				continue
+			}
 		}
 		out.s = append(out.s, x)
 	}

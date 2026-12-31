@@ -63,6 +63,46 @@ func (idx *rbKeyIndex[K]) find(k K) (key K, h uint64, byValue bool) {
 	return k, h, true
 }
 
+// rbIdentKey is k as a compare_by_identity key: k itself, out of a box. One MRI knows by its object and rugaroo by its
+// value alone (a String, a tuple, an Integer or Float too big for an immediate) raises: its content would match an equal
+// key that is another object (decision 444).
+func rbIdentKey[K comparable](k K) K {
+	v := any(k)
+	if p, ok := rbKeyUnbox(v); ok {
+		v = p
+		if a, ok := any(&k).(*any); ok {
+			*a = p
+		}
+	}
+	same := true
+	switch x := v.(type) {
+	case nil, Boolean, Symbol:
+	case Integer:
+		same = x >= -1<<62 && x < 1<<62
+	case Float: // MRI's flonum: 0.0, or an exponent within 2**-256..2**256
+		b := math.Float64bits(float64(x))
+		same = b == 0 || b != 0x3000000000000000 && (b>>60&7 == 3 || b>>60&7 == 4)
+	case String:
+		same = false
+	default:
+		_, value := v.(interface{ rbPlain() bool })
+		same = !value
+	}
+	if !same {
+		panic(NewNotImplementedError(Ref(String("rugaroo: compare_by_identity cannot hold a " + rbClassName(v) + " key: it is a value here, with no identity of its own"))))
+	}
+	return k
+}
+
+// rbIdentKeyType refuses a Hash whose every key would raise in rbIdentKey.
+func rbIdentKeyType[K comparable]() {
+	var k K
+	switch any(k).(type) {
+	case String, *String:
+		rbIdentKey(any(String("")))
+	}
+}
+
 // rbStrPEq: two String? keys (K is *String) are eql? when both are nil or their Strings are equal.
 func rbStrPEq[K comparable](a, b K) bool {
 	pa, pb := any(&a).(**String), any(&b).(**String)

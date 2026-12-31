@@ -62,6 +62,8 @@ type Compiler struct {
 	topConstNames         []string        // constants declared at top level: Object's table
 	ivarsDiscovered       bool            // discoverIvars has run: a gem body that fails now is poisoned for good (decision 220)
 	keepNames             []string        // method names the gem pruner keeps though no call names them (decision 230)
+	heldGo                map[string]bool // Go types of core classes the program subclasses, once linked (markHeldGo)
+	anyTested             map[string]bool // generic core classes the program's own code tests a value against (testsAny)
 	modIsA                map[*Class]bool // modules an untyped value's is_a? tests at run time (decision 228)
 	symLits               map[string]bool // symbol literals in gem and user files (symbolLiterals)
 	warned                map[string]bool
@@ -1356,7 +1358,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 		}
 	}
 	api, roots := c.libraryAPI()
-	formatted, ferr := formatGo(c.gout, lazy, c.emitNext, c.labels, c.noPrune, c.env, c.ffiStubPreamble()+c.cPreamble, roots)
+	formatted, ferr := formatGo(c.gout, lazy, c.emitNext, c.labels, c.noPrune, c.env, c.ffiStubPreamble()+c.cPreamble, roots, c.anyTested)
 	formatted = api.append(formatted)
 	tick("format")
 	opts.warnings = c.shownWarnings() // the tail's bodies warn too

@@ -1029,6 +1029,16 @@ func (f *fctx) iterClassTwin(n *parser.CallNode, e *entry, recvT Type) *entry {
 	return nil
 }
 
+// iterTuple is the tuple a statement iterates (genTupleIterCall): not `[A.new, B.new].map(&:close)`, whose receiver would run twice.
+func (f *fctx) iterTuple(n *parser.CallNode, recvT Type, t tail) (TTuple, bool) {
+	tt, ok := recvT.(TTuple)
+	if !ok || t.kind != tailNone {
+		return tt, false
+	}
+	e := f.resolveIter(n, arrayOfAny(f.c))
+	return tt, e != nil && e.M.Iterator
+}
+
 // genTupleIterCall is `[1.0, 42].each { }`: it iterates a copy of the fields as an Array of their union (decision 366).
 func (f *fctx) genTupleIterCall(n *parser.CallNode, tt TTuple, t tail) bool {
 	et := joinAllUnion(tt.Elems)
@@ -1078,7 +1088,7 @@ func (f *fctx) genIterCall(n *parser.CallNode, t tail) bool {
 		}
 		return f.genUnionIterCall(n, u, t)
 	}
-	if tt, ok := recvT.(TTuple); ok && t.kind == tailNone && f.c.classes["Array"].lookup(n.Name) != nil {
+	if tt, ok := f.iterTuple(n, recvT, t); ok {
 		return f.genTupleIterCall(n, tt, t)
 	}
 	opt, isOptRecv := recvT.(TOpt)
