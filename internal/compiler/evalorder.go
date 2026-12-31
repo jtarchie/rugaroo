@@ -199,6 +199,7 @@ type callGraph struct {
 	writers map[string][]string // a variable to the defs that assign it
 	stirs   map[string]bool     // the defs that may change something
 	writes  map[string]map[string]bool
+	kwargs  map[string][][]string // a name to its defs' keyword parameters, in their order
 	pairs   map[parser.Node][]opPair
 	held    map[parser.Node]bool // holdLeft's
 }
@@ -208,7 +209,7 @@ func (c *Compiler) defGraph() *callGraph {
 		return g
 	}
 	g := &callGraph{files: len(c.files), defs: map[string]bool{}, attrs: map[string]bool{}, callers: map[string][]string{}, writers: map[string][]string{},
-		writes: map[string]map[string]bool{}, pairs: map[parser.Node][]opPair{}, held: map[parser.Node]bool{}}
+		writes: map[string]map[string]bool{}, kwargs: map[string][][]string{}, pairs: map[parser.Node][]opPair{}, held: map[parser.Node]bool{}}
 	bodies := map[string][]*opFacts{}
 	add := func(name string, body parser.Node) {
 		o := c.factsOf(body)
@@ -233,6 +234,7 @@ func (c *Compiler) defGraph() *callGraph {
 			switch n := n.(type) {
 			case *parser.DefNode:
 				add(n.Name, n.Body)
+				g.noteKeywords(n)
 			case *parser.BlockNode:
 				add("call", n.Body) // a block or lambda some `call` or `yield` may run
 			case *parser.LambdaNode:
@@ -253,6 +255,44 @@ func (c *Compiler) defGraph() *callGraph {
 	return g
 }
 
+// noteKeywords notes the order n declares its keyword parameters in, which is Go's order for their arguments.
+func (g *callGraph) noteKeywords(n *parser.DefNode) {
+	if n.Parameters == nil {
+		return
+	}
+	var ks []string
+	for _, k := range n.Parameters.Keywords {
+		switch k := k.(type) {
+		case *parser.RequiredKeywordParameterNode:
+			ks = append(ks, k.Name)
+		case *parser.OptionalKeywordParameterNode:
+			ks = append(ks, k.Name)
+		}
+	}
+	if len(ks) == 0 {
+		return
+	}
+	name := calledAs(n.Name)
+	g.kwargs[name] = append(g.kwargs[name], ks)
+}
+
+// swapped reports that a def called name takes keyword b's argument ahead of a's, which the call gives first: `**rest`
+// takes a key no parameter names, after the others.
+func (g *callGraph) swapped(name, a, b string) bool {
+	return slices.ContainsFunc(g.kwargs[name], func(ks []string) bool {
+		i, j := slices.Index(ks, a), slices.Index(ks, b)
+		return j >= 0 && (i < 0 || j < i)
+	})
+}
+
+// calledAs is the name a call gives the def called name.
+func calledAs(name string) string {
+	if name == "initialize" {
+		return "new"
+	}
+	return name
+}
+
 // noteMacro notes the methods a class macro defines.
 func (g *callGraph) noteMacro(n *parser.CallNode, add func(string, parser.Node)) {
 	switch n.Name {
@@ -267,10 +307,15 @@ func (g *callGraph) noteMacro(n *parser.CallNode, add func(string, parser.Node))
 		if n.Arguments == nil {
 			return
 		}
+		var names []string
 		for _, a := range n.Arguments.Arguments {
 			if s, ok := a.(*parser.SymbolNode); ok {
 				g.attrs[s.Unescaped.Value] = true
+				names = append(names, s.Unescaped.Value)
 			}
+		}
+		if n.Receiver != nil && len(names) > 1 { // Struct.new(:a, :b), Data.define(:a, :b): keywords of their `new`
+			g.kwargs["new"] = append(g.kwargs["new"], names)
 		}
 	}
 }
@@ -427,6 +472,7 @@ type orderedOp struct {
 	set    func(parser.Node) // nil: a multiple assignment's value or target, which codegen writes as statements in order
 	splat  bool              // under a `*`, whose Array may be built by statements
 	placed bool              // an argument or element, which pinExprs reads ahead when a later one emits statements
+	kw     string            // the keyword it is given for
 }
 
 // operandList collects a node's operands in the order Ruby evaluates them, an Array or Hash literal's own elements in
@@ -444,7 +490,13 @@ func (l *operandList) add(p *parser.Node) {
 		l.placed(x.Elements)
 	case *parser.AssocNode:
 		l.add(&x.Key)
+		from := len(*l)
 		l.add(&x.Value)
+		if k, ok := x.Key.(*parser.SymbolNode); ok {
+			for i := from; i < len(*l); i++ {
+				(*l)[i].kw = k.Unescaped.Value
+			}
+		}
 	case *parser.AssocSplatNode:
 		l.add(&x.Value)
 	case *parser.SplatNode:
@@ -560,7 +612,9 @@ func (l *operandList) targets(x *parser.MultiWriteNode) {
 type opPair struct {
 	i, j   int
 	rebind bool        // may assign what i's Go reads in place
-	hoist  parser.Node // else one of the two may change what the other reads: i must be read ahead when this one emits statements
+	swap   bool        // else one of the two may change what the other reads, and both are keyword arguments the method takes the other way round
+	hoist  parser.Node // else as swap: i must be read ahead when this one emits statements
+	placed bool        // pinExprs reads i ahead then, for a call that generates its arguments the usual way
 }
 
 // opPairs is the pairs of n's operands whose order shows, the last operand's first.
@@ -568,6 +622,15 @@ func (f *fctx) opPairs(n parser.Node, ops []orderedOp) []opPair {
 	g := f.c.defGraph()
 	if out, ok := g.pairs[n]; ok {
 		return out
+	}
+	callee := ""
+	switch n := n.(type) {
+	case *parser.CallNode:
+		callee = n.Name
+	case *parser.SuperNode:
+		if f.m != nil {
+			callee = calledAs(f.m.Name)
+		}
 	}
 	facts := make([]*opFacts, len(ops))
 	for i, op := range ops {
@@ -587,9 +650,8 @@ func (f *fctx) opPairs(n parser.Node, ops []orderedOp) []opPair {
 			p := opPair{i: i, j: j, rebind: f.mayRebind(g, l, e) || ops[j].set == nil && len(e.writes) > 0}
 			if !p.rebind && (e.state && g.effect(l) || (l.state || f.runsBlock(g, e) && len(l.reads) > 0) && g.effect(e)) {
 				p.hoist = ops[j].node
-				if !ops[j].splat && ops[j].set != nil && (ops[i].placed || !l.hoists) { // pinExprs reads i ahead, or nothing does
-					p.hoist = nil
-				}
+				p.placed = !ops[j].splat && ops[j].set != nil && ops[i].placed
+				p.swap = ops[i].kw != "" && ops[j].kw != "" && ops[i].kw != ops[j].kw && g.swapped(callee, ops[i].kw, ops[j].kw)
 				out = append(out, p)
 			} else if p.rebind {
 				out = append(out, p)
@@ -601,25 +663,34 @@ func (f *fctx) opPairs(n parser.Node, ops []orderedOp) []opPair {
 }
 
 // pinned is the operands of n to read into temporaries, by index. A local's key counts the blocks before it (localKey),
-// so whether an operand with a block goes ahead must not depend on types, which the passes know differently.
-func (f *fctx) pinned(n parser.Node, ops []orderedOp) []int {
-	var out []int
-	ahead, maybe := map[int]bool{}, map[int]bool{}
+// so whether an operand with a block goes ahead must not depend on types, which the passes know differently. An index in
+// loose is an argument that pinExprs would hold too, had the call it is given to generated its arguments the usual way.
+func (f *fctx) pinned(n parser.Node, ops []orderedOp, inferring bool) (out []int, loose map[int]bool) {
+	ahead, maybe, loose := map[int]bool{}, map[int]bool{}, map[int]bool{}
 	for _, p := range f.opPairs(n, ops) {
-		static := p.rebind || p.hoist != nil && (ops[p.j].set == nil || ops[p.j].splat)
-		if maybe[p.j] || p.hoist != nil || static {
+		hoist := p.hoist != nil && !p.placed
+		static := p.rebind || p.swap || hoist && (ops[p.j].set == nil || ops[p.j].splat)
+		if maybe[p.j] || hoist || static {
 			maybe[p.i] = true
 		}
-		if ahead[p.i] {
+		if ahead[p.i] && !loose[p.i] {
 			continue
 		}
-		if static || ahead[p.j] || maybe[p.i] && hasBlock(ops[p.i].node) || p.hoist != nil && f.emits(p.hoist) {
+		block := hasBlock(ops[p.i].node)
+		switch {
+		case static || ahead[p.j] && !loose[p.j] || maybe[p.i] && block:
+			if !ahead[p.i] {
+				out = append(out, p.i)
+			}
 			ahead[p.i] = true
+			delete(loose, p.i)
+		case !ahead[p.i] && !inferring && p.hoist != nil && (!p.placed || !block) && (ahead[p.j] || f.emits(p.hoist)):
+			ahead[p.i], loose[p.i] = true, p.placed
 			out = append(out, p.i)
 		}
 	}
 	slices.Reverse(out)
-	return out
+	return out, loose
 }
 
 func hasBlock(n parser.Node) bool {
@@ -657,8 +728,16 @@ func (f *fctx) orderOperands(n parser.Node) func() {
 	}
 	inferring := f.discover || f.pass == 1 || f.c.round
 	var undo []func()
-	for _, i := range f.pinned(n, ops) {
+	is, loose := f.pinned(n, ops, inferring)
+	left := false // to pinExprs, and so are the loose ones after it: read ahead alone, they would run before it
+	for k, i := range is {
 		op := ops[i]
+		if loose[i] && !slices.ContainsFunc(is[k+1:], func(j int) bool { return !loose[j] }) {
+			if t := f.probeType(op.node, nil); left || holdsAny(t) && !isAny(t) { // what the parameter takes may type a container of untyped
+				left = true
+				continue
+			}
+		}
 		if _, ok := op.node.(*exprNode); ok { // read already, for the form n came from
 			continue
 		}
