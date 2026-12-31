@@ -423,6 +423,9 @@ func receiverEnv(e *entry, recv expr) map[string]Type {
 	if e.Owner != nil && e.Owner.IsModule && e.Entry != nil && !e.Entry.IsModule && !slices.Contains(e.Entry.ancestors(), e.Owner) {
 		env["Self"] = TClass{C: e.Entry} // a subclass's include bound at the superclass whose <=> answers it (stubImplementer)
 	}
+	if k := cmpDefiner(e, recv.typ); k != nil {
+		env["Self"] = TClass{C: k}
+	}
 	if rc := classOf(recv.typ); rc != nil && rc.hashBase && !rc.copiesContainer() && e.Owner != nil && e.Owner.IsModule && e.Entry == rc.embedder().Super && !typeEq(e.M.Ret, TVar{Name: "Self"}) {
 		env["Self"] = TClass{C: e.Entry} // `MyString.new("a") < "b"`: String's Comparable, on the String it embeds (decision 632)
 	}
@@ -430,6 +433,24 @@ func receiverEnv(e *entry, recv expr) map[string]Type {
 		env[instanceTP] = t
 	}
 	return env
+}
+
+// cmpDefiner is the superclass whose own `<=>` takes that superclass, when a Comparable method is called on a subclass's
+// object: Go has the one Op_cmp(BaseI), so Comparable's Self is the superclass there.
+func cmpDefiner(e *entry, recv Type) *Class {
+	rc := classOf(recv)
+	if e.Owner == nil || e.Owner.RubyName != "Comparable" || rc == nil || rc.IsModule || !rc.isStruct() || len(rc.TypeParams) > 0 {
+		return nil
+	}
+	cmp := rc.lookup("<=>")
+	if cmp == nil || cmp.Owner == rc || cmp.Owner.IsModule || cmp.Owner.universal || !cmp.Owner.isStruct() || len(cmp.M.Params) != 1 {
+		return nil
+	}
+	p := cmp.M.Params[0].Type
+	if k, ok := p.(TClass); ok && k.C == cmp.Owner || typeEq(p, TVar{Name: "Self"}) {
+		return cmp.Owner
+	}
+	return nil
 }
 
 // exactInstance is what `instance` is in an extended module's method called on a class object: its class, where the method found is the one that runs.
