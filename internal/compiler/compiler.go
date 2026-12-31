@@ -18,10 +18,12 @@ import (
 	"regexp"
 	"runtime"
 	"runtime/debug"
+	"runtime/pprof"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -2183,14 +2185,34 @@ func (c *Compiler) noteRespond(name string) {
 
 // phaseTimer reports each phase's duration to stderr when RUGAROO_TIMING is set: where a compile spends its time, natively or as wasm.
 func phaseTimer(timing bool) func(string) {
-	if !timing {
+	heap := os.Getenv("RUGAROO_HEAPPROFILE")
+	if !timing && heap == "" {
 		return func(string) {}
 	}
 	last := time.Now()
 	return func(name string) {
 		now := time.Now()
 		fmt.Fprintf(os.Stderr, "rugaroo: %-8s %6dms\n", name, now.Sub(last).Milliseconds())
-		last = now
+		if heap != "" {
+			heapProfile(heap, name)
+		}
+		last = time.Now()
+	}
+}
+
+var heapProfiles atomic.Int32
+
+// heapProfile is RUGAROO_HEAPPROFILE: what is live as a phase ends, in prefix.NNN-phase.pprof (go tool pprof -inuse_space).
+func heapProfile(prefix, phase string) {
+	runtime.GC()
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	path := fmt.Sprintf("%s.%03d-%s.pprof", prefix, heapProfiles.Add(1), strings.ReplaceAll(phase, " ", "-"))
+	fmt.Fprintf(os.Stderr, "rugaroo: %-8s %6dMB live, %s\n", phase, m.HeapAlloc>>20, path)
+	f, err := os.Create(path) //nolint:gosec // a path the developer named
+	if err == nil {
+		_ = pprof.Lookup("heap").WriteTo(f, 0)
+		_ = f.Close()
 	}
 }
 

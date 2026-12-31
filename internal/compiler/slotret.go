@@ -66,10 +66,13 @@ func slotName(m *Method) string {
 }
 
 // slotDefs are the definitions a call to m on a value of its class or module can run, m's own first.
-func (c *Compiler) slotDefs(m *Method) []*Method {
+func (c *Compiler) slotDefs(m *Method) []*Method { return slotDefsIn(m, c.inheritors(m.Owner)) }
+
+// slotDefsIn is slotDefs given the inheritors of m's class.
+func slotDefsIn(m *Method, inheritors []*Class) []*Method {
 	out := []*Method{m}
 	name := slotName(m)
-	for _, k := range c.inheritors(m.Owner) {
+	for _, k := range inheritors {
 		if e := k.lookup(name); e != nil && !k.isTemplate() && !slices.Contains(out, e.M) {
 			out = append(out, e.M)
 		}

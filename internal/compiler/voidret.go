@@ -218,12 +218,14 @@ type readWalk struct {
 	def   *parser.DefNode
 
 	runnable map[mixedKey][]*Method // callable's answers
+	slots    map[*Method][]*Method  // each method's slotDefs
+	below    map[*Class][]*Class    // each class's inheritors
 	syms     map[string]bool        // the Symbols spelled as values, any of which a block operand may be
 	blocks   []readCtx              // what becomes of the results of the operands no name walk bounds
 }
 
 func (c *Compiler) newReadWalk(typed bool) *readWalk {
-	w := &readWalk{c: c, typed: typed, defs: map[string][]*Method{}, runnable: map[mixedKey][]*Method{}, syms: map[string]bool{}}
+	w := &readWalk{c: c, typed: typed, defs: map[string][]*Method{}, runnable: map[mixedKey][]*Method{}, slots: map[*Method][]*Method{}, below: map[*Class][]*Class{}, syms: map[string]bool{}}
 	for _, m := range c.userMethods() {
 		w.defs[defName(m)] = append(w.defs[defName(m)], m)
 	}
@@ -365,7 +367,7 @@ func (w *readWalk) callable(k *Class, name string) []*Method {
 	if ok {
 		return ms
 	}
-	for _, sub := range w.c.inheritors(k) {
+	for _, sub := range w.inheritors(k) {
 		if e := sub.lookup(name); e != nil && !slices.Contains(ms, e.M) {
 			ms = append(ms, e.M)
 		}
@@ -376,7 +378,25 @@ func (w *readWalk) callable(k *Class, name string) []*Method {
 
 // inSlot reports that d is m or a definition below it.
 func (w *readWalk) inSlot(m, d *Method) bool {
-	return m == d || m.Owner != nil && d.Owner != nil && slices.Contains(w.c.slotDefs(m), d)
+	if m == d || m.Owner == nil || d.Owner == nil {
+		return m == d
+	}
+	defs, ok := w.slots[m]
+	if !ok {
+		defs = slotDefsIn(m, w.inheritors(m.Owner))
+		w.slots[m] = defs
+	}
+	return slices.Contains(defs, d)
+}
+
+// inheritors is the compiler's, asked once per class: every call of the program asks it, and each answer walks every class.
+func (w *readWalk) inheritors(k *Class) []*Class {
+	ks, ok := w.below[k]
+	if !ok {
+		ks = w.c.inheritors(k)
+		w.below[k] = ks
+	}
+	return ks
 }
 
 // receivers are the classes of the receiver of s's call; false when the graph does not know them all.
