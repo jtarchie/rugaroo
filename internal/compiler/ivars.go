@@ -300,10 +300,10 @@ func computedIvarSet(n parser.Node) (string, string, bool) {
 	}
 	lit, ok1 := str.Parts[0].(*parser.StringNode)
 	emb, ok2 := str.Parts[1].(*parser.EmbeddedStatementsNode)
-	if !ok1 || !ok2 || emb.Statements == nil || len(emb.Statements.Body) != 1 || !strings.HasPrefix(lit.Unescaped.Value, "@") {
+	if !ok1 || !ok2 || !strings.HasPrefix(lit.Unescaped.Value, "@") {
 		return "", "", false
 	}
-	rd, ok := emb.Statements.Body[0].(*parser.LocalVariableReadNode)
+	rd, ok := soleStmt(emb.Statements).(*parser.LocalVariableReadNode)
 	if !ok || rd.Depth != 0 {
 		return "", "", false
 	}

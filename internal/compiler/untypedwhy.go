@@ -46,8 +46,8 @@ func (f *fctx) untypedWhy(n parser.Node, depth int) why {
 	case nil, *parser.SelfNode:
 		return why{text: "self", root: untypedRoot{kind: "self", name: f.scopeName()}}
 	case *parser.ParenthesesNode:
-		if b, ok := n.Body.(*parser.StatementsNode); ok && len(b.Body) == 1 {
-			return f.untypedWhy(b.Body[0], depth+1)
+		if b := soleStmt(n.Body); b != nil {
+			return f.untypedWhy(b, depth+1)
 		}
 	case *parser.LocalVariableReadNode:
 		if why, ok := f.anyOrigin[f.localKey(n.Name)]; ok {

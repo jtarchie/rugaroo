@@ -396,11 +396,11 @@ func ivarNameEdits(site *dmSite, e boot.MethodInfo, taken []textEdit) (edits []t
 			}
 			lit, ok1 := str.Parts[0].(*parser.StringNode)
 			emb, ok2 := str.Parts[1].(*parser.EmbeddedStatementsNode)
-			if !ok1 || !ok2 || lit.Unescaped.Value != "@" || emb.Statements == nil || len(emb.Statements.Body) != 1 {
+			if !ok1 || !ok2 || lit.Unescaped.Value != "@" {
 				return false, true
 			}
-			expr := emb.Statements.Body[0]
-			if site.file.text(expr.GetLocation()) != site.file.text(name.GetLocation()) || !ofCaptures(expr, captured) ||
+			expr := soleStmt(emb.Statements)
+			if expr == nil || site.file.text(expr.GetLocation()) != site.file.text(name.GetLocation()) || !ofCaptures(expr, captured) ||
 				slices.ContainsFunc(taken, func(t textEdit) bool { return locInside(t.loc, str.Location) }) {
 				return false, true
 			}
@@ -1164,12 +1164,8 @@ func staticDefineLoop(f *File, call *parser.CallNode, owner []string) []boot.Met
 		return nil
 	}
 	params := blockParamNames(blk)
-	st, ok := blk.Body.(*parser.StatementsNode)
-	if len(params) != 1 || !ok || len(st.Body) != 1 {
-		return nil
-	}
-	dm, ok := st.Body[0].(*parser.CallNode)
-	if !ok || !isDefineMethodCall(dm) || dm.Receiver != nil || len(callArgs(dm)) != 1 {
+	dm, ok := soleStmt(blk.Body).(*parser.CallNode)
+	if !ok || len(params) != 1 || !isDefineMethodCall(dm) || dm.Receiver != nil || len(callArgs(dm)) != 1 {
 		return nil
 	}
 	if lv, ok := callArgs(dm)[0].(*parser.LocalVariableReadNode); !ok || lv.Name != params[0] {

@@ -193,10 +193,8 @@ func (r *reach) dump() {
 func (r *reach) index() {
 	note := func(name string, owner *Class, n *parser.DefNode, file *File, scope []*Class) {
 		var body parser.Node = n
-		if st, ok := n.Body.(*parser.StatementsNode); ok && len(st.Body) == 1 {
-			if x, ok := st.Body[0].(*parser.XStringNode); ok {
-				body = x
-			}
+		if x, ok := soleStmt(n.Body).(*parser.XStringNode); ok {
+			body = x
 		}
 		r.defs = append(r.defs, &reachDef{name: name, owner: owner, body: body, file: file, scope: scope})
 		g := goMethodName(name)
@@ -430,7 +428,7 @@ func (r *reach) walk(n parser.Node, skipDefs bool) {
 
 // bodyCall makes the class whose body calls n on itself live: `register :webrick, WEBrick`, its own class method, or `NONE = new(max: 0)` (decision 624).
 func (r *reach) bodyCall(n *parser.CallNode) {
-	if len(r.scope) == 0 || n.Receiver != nil && !isSelfNode(n.Receiver) {
+	if len(r.scope) == 0 || n.Receiver != nil && !isSelf(n.Receiver) {
 		return
 	}
 	cls := r.scope[len(r.scope)-1]
@@ -635,8 +633,7 @@ func (r *reach) reflectedConst(full string) bool {
 // effectFree reports whether evaluating n can do nothing but build a value.
 func effectFree(n parser.Node) bool {
 	switch n := n.(type) {
-	case *parser.LambdaNode, *parser.StringNode, *parser.SymbolNode, *parser.IntegerNode, *parser.FloatNode,
-		*parser.RegularExpressionNode, *parser.NilNode, *parser.TrueNode, *parser.FalseNode:
+	case *parser.LambdaNode, *parser.RegularExpressionNode:
 		return true
 	case *parser.CallNode:
 		if n.Name == "freeze" && n.Arguments == nil && n.Block == nil {
@@ -651,15 +648,12 @@ func effectFree(n parser.Node) bool {
 			if !ok {
 				return false
 			}
-			if es.Statements == nil || len(es.Statements.Body) != 1 {
-				return true
-			}
-			switch es.Statements.Body[0].(type) {
+			switch soleStmt(es.Statements).(type) {
 			case *parser.ConstantReadNode, *parser.ConstantPathNode:
 				return false
 			}
 			return true
 		})
 	}
-	return false
+	return isLiteral(n)
 }

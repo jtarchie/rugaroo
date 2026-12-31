@@ -260,33 +260,27 @@ func (c *Compiler) includerRoot(mod *Class, name string) *entry {
 	if !c.notModules(mod, name) || len(mod.TypeParams) > 0 && (!mod.instanceParam || len(mod.TypeParams) != 1) {
 		return nil
 	}
-	if len(c.classList) != c.rootN {
-		c.rootMemo, c.rootN = map[includerKey]*entry{}, len(c.classList)
-	}
-	key := includerKey{mod, name}
-	if e, ok := c.rootMemo[key]; ok {
-		return e
-	}
-	var root *entry
-	for _, k := range c.classList {
-		if k.IsModule || k.universal || !k.isSubclassOf(mod) {
-			continue
+	return c.rootMemo.get(c, includerKey{mod, name}, func() *entry {
+		var root *entry
+		for _, k := range c.classList {
+			if k.IsModule || k.universal || !k.isSubclassOf(mod) {
+				continue
+			}
+			r := classRoot(k, name)
+			if r == nil {
+				r = siblingModuleRoot(k, name)
+			}
+			if r == nil || root != nil && r.M != root.M {
+				root = nil
+				break
+			}
+			root = r
 		}
-		r := classRoot(k, name)
-		if r == nil {
-			r = siblingModuleRoot(k, name)
-		}
-		if r == nil || root != nil && r.M != root.M {
+		if root != nil && (!root.Owner.isStruct() && !root.Owner.IsModule || len(root.Owner.TypeParams) > 0) {
 			root = nil
-			break
 		}
-		root = r
-	}
-	if root != nil && (!root.Owner.isStruct() && !root.Owner.IsModule || len(root.Owner.TypeParams) > 0) {
-		root = nil
-	}
-	c.rootMemo[key] = root
-	return root
+		return root
+	})
 }
 
 // notModules reports a name module mod calls on self but does not answer, nor do its method_missing, a top-level def
@@ -301,6 +295,11 @@ func (c *Compiler) notModules(mod *Class, name string) bool {
 type includerKey struct {
 	mod  *Class
 	name string
+}
+
+type sendKey struct {
+	owner *Class
+	m     *Method
 }
 
 // classRoot is name's definition in the topmost class of k's superclass chain that defines it, below any module or
@@ -350,46 +349,35 @@ func (c *Compiler) plainMethod(m *Method) bool {
 }
 
 // sendArms lists the classes below owner whose own resolution of m is not owner's body: the dispatcher's cases.
-// classesBelow is the classes (no module, none universal) that are owner or inherit from or include it, kept while the
-// class list is the same length: dispatchableWhy and sendArms ask per method, and walking every class's ancestry
+// classesBelow is the classes (no module, none universal) that are owner or inherit from or include it, kept while no
+// class is added: dispatchableWhy and sendArms ask per method, and walking every class's ancestry
 // each time was 3% of rubocop's compile.
 func (c *Compiler) classesBelow(owner *Class) map[*Class]bool {
-	if len(c.classList) != c.belowN {
-		c.below, c.belowN = map[*Class]map[*Class]bool{}, len(c.classList)
-	}
-	if set, ok := c.below[owner]; ok {
-		return set
-	}
-	set := map[*Class]bool{}
-	for _, k := range c.classList {
-		if !k.IsModule && !k.universal && k.isSubclassOf(owner) {
-			set[k] = true
+	return c.below.get(c, owner, func() map[*Class]bool {
+		set := map[*Class]bool{}
+		for _, k := range c.classList {
+			if !k.IsModule && !k.universal && k.isSubclassOf(owner) {
+				set[k] = true
+			}
 		}
-	}
-	c.below[owner] = set
-	return set
+		return set
+	})
 }
 
 func (c *Compiler) sendArms(owner *Class, m *Method) []*Class {
-	if len(c.classList) != c.sendArmsN { // memoized per call site's (owner, m): brew asked 62 CPU-s of it (decision 240)
-		c.sendArmsMemo, c.sendArmsN = map[[2]any][]*Class{}, len(c.classList)
-	}
-	key := [2]any{owner, m}
-	if out, ok := c.sendArmsMemo[key]; ok {
+	return c.sendArmsMemo.get(c, sendKey{owner, m}, func() []*Class { // per call site: brew asked 62 CPU-s of it (decision 240)
+		var out []*Class
+		below := c.classesBelow(owner)
+		for _, k := range c.sortedClasses() {
+			if k == owner || !below[k] {
+				continue
+			}
+			if impl := k.lookup(m.Name); impl != nil && impl.M != m {
+				out = append(out, k)
+			}
+		}
 		return out
-	}
-	var out []*Class
-	defer func() { c.sendArmsMemo[key] = out }()
-	below := c.classesBelow(owner)
-	for _, k := range c.sortedClasses() {
-		if k == owner || !below[k] {
-			continue
-		}
-		if impl := k.lookup(m.Name); impl != nil && impl.M != m {
-			out = append(out, k)
-		}
-	}
-	return out
+	})
 }
 
 // sendCall renders a dispatchable call: the free func when nothing overrides m below the receiver's static class,
@@ -398,15 +386,15 @@ func (c *Compiler) sendCall(e *entry, recv ast.Expr, args []ast.Expr) ast.Expr {
 	owner := e.Owner
 	if !owner.IsModule || owner.universal {
 		if len(c.sendArms(owner, e.M)) == 0 {
-			return freeCallN(freeFuncName(e.M), "", recv, args)
+			return freeCall(freeFuncName(e.M), "", recv, args)
 		}
-		return freeCallN(c.registerSend(e), "", recv, args)
+		return freeCall(c.registerSend(e), "", recv, args)
 	}
 	targs := c.moduleCallArgs(e)
 	if len(c.sendArms(owner, e.M)) == 0 {
-		return freeCallN(freeFuncName(e.M), moduleSelfArgs(owner, targs), recv, args) // the module body with the constraint as Self (decision 208)
+		return freeCall(freeFuncName(e.M), moduleSelfArgs(owner, targs), recv, args) // the module body with the constraint as Self (decision 208)
 	}
-	return freeCallN(c.registerSend(e), bracket(targs), recv, args)
+	return freeCall(c.registerSend(e), bracket(targs), recv, args)
 }
 
 // registerSend notes a dispatcher for emitSends and names it.

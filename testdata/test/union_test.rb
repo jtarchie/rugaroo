@@ -173,6 +173,20 @@ module UnionTests
       assert_equal 5, union_width("hello")
     end
 
+    #: (Array[Integer] | Hash[Symbol, Integer]) -> Array[untyped]
+    def slices(list)
+      seen = []
+      size = [2, 3]
+      out = list.each_slice(size.shift) { |s| seen << s.size }
+      [out.class, seen, size]
+    end
+
+    # the argument of a loop used as a value runs once
+    def test_loop_argument
+      assert_equal [Array, [2, 1], [3]], slices([1, 2, 3])
+      assert_equal [Hash, [1], [3]], slices({ a: 1 })
+    end
+
     def test_union_result
       a = union_pick(true)
       b = union_pick(false)

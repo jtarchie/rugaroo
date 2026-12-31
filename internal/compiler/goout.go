@@ -41,14 +41,13 @@ type nodeUnit struct {
 	note           string
 	head           *ast.FuncDecl
 	list           []ast.Stmt
-	lines          int
 }
 
 // text is the unit as the text path writes it, ending in a newline.
 func (n *nodeUnit) text() string {
 	switch {
 	case n.head != nil:
-		return funcText(n.head, methodBody{list: n.list, lines: n.lines})
+		return funcText(n.head, methodBody{list: n.list})
 	case n.tight:
 		return tightText(n.decl, n.oneLine)
 	}
@@ -57,7 +56,7 @@ func (n *nodeUnit) text() string {
 
 func (n *nodeUnit) budget() int {
 	if n.head != nil {
-		return n.lines
+		return lineBudget(n.list)
 	}
 	return 16 + 4*declSize(n.decl)
 }

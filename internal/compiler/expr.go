@@ -358,7 +358,7 @@ func (f *fctx) genLocalWrite(n *parser.LocalVariableWriteNode) expr {
 		if t == nil {
 			t = TAny{}
 		}
-		val = withNode(f.coerceX(n, val, t), t)
+		val = withNode(f.coerce(n, val, t), t)
 	}
 	e := f.assignLocal(n, n.Name, val, ann)
 	if info := f.localInfo(n.Name); seed != nil && info != nil { // what later writes put in it may widen it (decision 193)
@@ -395,7 +395,7 @@ func (f *fctx) localWriteValue(n *parser.LocalVariableWriteNode, ann, exp Type) 
 		val = f.genExpr(n.Value, exp)
 	}
 	if _, fill := f.filledArray(n.Value); fill && exp != nil && !typeEq(val.typ, exp) && !isAny(exp) { // a fresh Array.new(n, 0) as the Array[untyped] its writes need (decision 414)
-		val = withNode(f.coerceX(n, val, exp), exp)
+		val = withNode(f.coerce(n, val, exp), exp)
 	}
 	return val
 }
@@ -510,7 +510,7 @@ func (f *fctx) genRescueModifier(n *parser.RescueModifierNode, expected Type) ex
 	if r.noreturn {
 		f.exprStmt(nodeOf(r))
 	} else {
-		f.assignTo(goExpr(tmp), f.coerceX(n, r, typ))
+		f.assignTo(goExpr(tmp), f.coerce(n, r, typ))
 	}
 	f.indent -= 2
 	f.closeBlock()
@@ -520,7 +520,7 @@ func (f *fctx) genRescueModifier(n *parser.RescueModifierNode, expected Type) ex
 		f.emitExprStmt(n, e)
 		f.assignTo(goExpr(tmp), leaf("nil"))
 	} else {
-		f.assignTo(goExpr(tmp), f.coerceX(n, e, typ))
+		f.assignTo(goExpr(tmp), f.coerce(n, e, typ))
 	}
 	f.leaveBlock(saved)
 	f.indent--
@@ -563,14 +563,14 @@ func (f *fctx) genRange(n *parser.RangeNode, expected Type) expr {
 	}
 	t := TClass{C: f.c.classes["Range"], Args: []Type{elem}}
 	if isAny(elem) && !inf && n.Left != nil && n.Right != nil && slices.ContainsFunc(types, func(t Type) bool { return isAny(t) || isOpt(t) }) {
-		l := f.coerceX(n.Left, f.genExpr(n.Left, elem), elem)
-		r := f.coerceX(n.Right, f.genExpr(n.Right, elem), elem)
+		l := f.coerce(n.Left, f.genExpr(n.Left, elem), elem)
+		r := f.coerce(n.Right, f.genExpr(n.Right, elem), elem)
 		return expr{x: callOf(id("rbRangeOf"), l, r, id(strconv.FormatBool(n.IsEXCLUDE_END()))), typ: t}
 	}
 	kv := func(k string, v ast.Expr) ast.Expr { return &ast.KeyValueExpr{Key: id(k), Value: v} }
 	var elts []ast.Expr
 	if n.Left != nil {
-		elts = append(elts, kv("b", f.coerceX(n.Left, f.genExpr(n.Left, elem), elem)))
+		elts = append(elts, kv("b", f.coerce(n.Left, f.genExpr(n.Left, elem), elem)))
 	} else {
 		elts = append(elts, kv("beginless", id("true")))
 	}
@@ -580,7 +580,7 @@ func (f *fctx) genRange(n *parser.RangeNode, expected Type) expr {
 	case optEnd:
 		return f.endlessWhenNil(n, elts, elem, t)
 	case n.Right != nil:
-		elts = append(elts, kv("e", f.coerceX(n.Right, f.genExpr(n.Right, elem), elem)))
+		elts = append(elts, kv("e", f.coerce(n.Right, f.genExpr(n.Right, elem), elem)))
 	default:
 		elts = append(elts, kv("endless", id("true")))
 	}
@@ -641,29 +641,16 @@ func (f *fctx) endlessWhenNil(n *parser.RangeNode, elts []ast.Expr, elem Type, t
 	if isOpt(e.typ) {
 		val = withDeref(goExpr(tmp), e.typ, expr{typ: stripOpt(e.typ)})
 	}
-	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(r), "e")}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n.Right, val, elem)}})
+	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(r), "e")}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerce(n.Right, val, elem)}})
 	f.elseBlock()
 	f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(r), "endless")}, Tok: token.ASSIGN, Rhs: []ast.Expr{leaf("true")}})
 	f.closeBlock()
 	return expr{x: goExpr(r), typ: t}
 }
 
-// mentionsSelf reports whether t holds the Self type variable.
+// mentionsSelf reports whether t holds the Self type variable; no union does (resolveType refuses it).
 func mentionsSelf(t Type) bool {
-	switch t := t.(type) {
-	case TStrBuf:
-		return false // a leaf, as nil is (decision 543, §10.6)
-	case TVar:
-		return t.Name == "Self"
-	case TOpt:
-		return mentionsSelf(t.Elem)
-	case TClass:
-		return slices.ContainsFunc(t.Args, mentionsSelf)
-	case TTuple:
-		return slices.ContainsFunc(t.Elems, mentionsSelf)
-	case TAny, TFunc, TNil, TUnion, TVoid:
-	}
-	return false
+	return typeHolds(t, inProcs, func(t Type) bool { v, ok := t.(TVar); return ok && v.Name == "Self" })
 }
 
 // probing reports a dry-run generation (probe), whose output is discarded.

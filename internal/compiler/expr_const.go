@@ -3,7 +3,6 @@ package compiler
 import (
 	"go/ast"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/rugaroo-ruby/go-ruby-prism/parser"
@@ -22,8 +21,8 @@ func (f *fctx) insideClass(cls *Class) bool {
 func (f *fctx) definedKind(v parser.Node) string {
 	switch v := v.(type) {
 	case *parser.ParenthesesNode:
-		if st, ok := v.Body.(*parser.StatementsNode); ok && len(st.Body) == 1 {
-			return f.definedKind(st.Body[0])
+		if st := soleStmt(v.Body); st != nil {
+			return f.definedKind(st)
 		}
 		return "expression"
 	case *parser.LocalVariableReadNode:
@@ -584,12 +583,10 @@ func (f *fctx) genGlobalRead(n *parser.GlobalVariableReadNode) expr {
 		return expr{x: f.lastMatchVar(n), typ: TOpt{Elem: f.cls("MatchData")}}
 	case "$LOAD_PATH", "$:", "$-I": // fixed when boot ran (decision 301): the compiled program has no load path of its own
 		if f.c.bootLoadPath != nil {
-			elems := make([]string, len(f.c.bootLoadPath))
-			for i, d := range f.c.bootLoadPath {
+			for _, d := range f.c.bootLoadPath {
 				f.c.strLits[d] = true
-				elems[i] = strconv.Quote(d)
 			}
-			return expr{x: arrayLit("String", elems), typ: TClass{C: f.c.classes["Array"], Args: []Type{f.cls("String")}}}
+			return expr{x: namesLit("String", f.c.bootLoadPath), typ: TClass{C: f.c.classes["Array"], Args: []Type{f.cls("String")}}}
 		}
 	case "$LOADED_FEATURES", `$"`:
 		// the files compiled into the program, the same list wherever it is read: every require ran at compile time, so
@@ -626,7 +623,7 @@ func (f *fctx) genGlobalWrite(n *parser.GlobalVariableWriteNode) expr {
 		// a statement, then the global's value: the assignment may be a block's or method's value
 		want := TOpt{Elem: f.cls(t)}
 		e := f.genExpr(n.Value, want)
-		f.assignTo(goExpr(v), f.coerceX(n.Value, e, want))
+		f.assignTo(goExpr(v), f.coerce(n.Value, e, want))
 		return expr{x: goExpr(v), typ: want}
 	}
 	if n.Name == "$." { // MRI's lineno setter: an Integer, a Float truncated, else to_int (decision 425)
@@ -649,13 +646,13 @@ func (f *fctx) genGlobalWrite(n *parser.GlobalVariableWriteNode) expr {
 	if n.Name == "$~" || n.Name == "$LAST_MATCH_INFO" { // the frame's last match, set as a MatchData or nil (decision 364)
 		want := TOpt{Elem: f.cls("MatchData")}
 		v := f.lastMatchVar(n)
-		f.assignTo(v, f.coerceX(n.Value, f.genExpr(n.Value, want), want))
+		f.assignTo(v, f.coerce(n.Value, f.genExpr(n.Value, want), want))
 		return expr{x: v, typ: want, done: true}
 	}
 	if k := f.c.globals[n.Name]; k != nil {
 		t := f.c.constType(k)
 		val := f.genExpr(n.Value, t)
-		f.assignTo(goExpr(k.GoName), f.coerceX(n, val, t))
+		f.assignTo(goExpr(k.GoName), f.coerce(n, val, t))
 		return expr{x: goExpr(k.GoName), typ: t, done: true}
 	}
 	fn := map[string]string{"$stdout": "rbSetStdout", "$stderr": "rbSetStderr"}[n.Name]
@@ -663,7 +660,7 @@ func (f *fctx) genGlobalWrite(n *parser.GlobalVariableWriteNode) expr {
 		f.errorf(n, "global variable %s cannot be assigned; only $stdout and $stderr can (docs/design.md decision 109)", n.Name)
 	}
 	v := f.genExpr(n.Value, nil)
-	return expr{x: callOf(goExpr(fn), f.coerceX(n.Value, v, TAny{})), typ: TAny{}, stmt: true}
+	return expr{x: callOf(goExpr(fn), f.coerce(n.Value, v, TAny{})), typ: TAny{}, stmt: true}
 }
 
 // genGlobalUpdate is `$x op= v`, `$x ||= v` and `$x &&= v` on the program's own global (decision 361).
@@ -687,7 +684,7 @@ func (f *fctx) genGlobalUpdate(n parser.Node) expr {
 	case *parser.GlobalVariableOperatorWriteNode:
 		cur = f.holdLeft(n, &parser.GlobalVariableReadNode{Name: n.Name}, cur, n.Value)
 		val := f.genOp(n, cur, n.BinaryOperator, n.Value)
-		f.assignTo(goExpr(k.GoName), f.coerceX(n, val, t))
+		f.assignTo(goExpr(k.GoName), f.coerce(n, val, t))
 		return expr{x: goExpr(k.GoName), typ: t, done: true}
 	case *parser.GlobalVariableOrWriteNode:
 		return f.genOrAssign(n, cur, n.Value)

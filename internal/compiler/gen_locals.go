@@ -181,7 +181,7 @@ func (f *fctx) assignLocal(n parser.Node, name string, val expr, annotated Type)
 	if f.pass < 2 && info != nil && !info.annotated && !isOpt(val.typ) && !isOpt(info.typ) {
 		target = info.typ // the join so far: `x = B.new; x = C.new` makes x their common superclass, decided by pass 2; a T? into a T local stays an error (decision 20)
 	}
-	f.assignTo(goExpr(existing.goName), f.coerceX(n, val, target))
+	f.assignTo(goExpr(existing.goName), f.coerce(n, val, target))
 	if narrowed {
 		f.unnarrow(name)
 		if isOpt(existing.typ) && typeEq(stripOpt(existing.typ), val.typ) { // a T? local given a T stays narrowed
@@ -227,8 +227,8 @@ func (f *fctx) reassignView(n parser.Node, name string, info *localInfo, view *l
 	if info != nil {
 		f.noteReassign(n, name, info, view.base, val)
 	}
-	f.assignTo(goExpr(view.goName), f.coerceX(n, val, view.typ))
-	f.assignTo(goExpr(view.base.goName), f.coerceX(n, expr{x: goExpr(view.goName), typ: view.typ}, view.base.typ))
+	f.assignTo(goExpr(view.goName), f.coerce(n, val, view.typ))
+	f.assignTo(goExpr(view.base.goName), f.coerce(n, expr{x: goExpr(view.goName), typ: view.typ}, view.base.typ))
 	f.discardStmt(goIdentOr(view.base.goName)) // later reads may all go through the view
 	return expr{x: goExpr(view.goName), typ: view.typ, stmt: true, done: true}, true
 }

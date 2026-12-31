@@ -535,6 +535,29 @@ func (c *Class) structChain() []*Class {
 	return out
 }
 
+// soleStmt is the one statement body holds, nil when it holds none or several, or a rescue.
+func soleStmt(body parser.Node) parser.Node {
+	if st, ok := body.(*parser.StatementsNode); ok && st != nil && len(st.Body) == 1 {
+		return st.Body[0]
+	}
+	return nil
+}
+
+// unparen is n out of its parentheses, however many: `((x))` is x, `(a; b)` itself.
+func unparen(n parser.Node) parser.Node {
+	for {
+		p, ok := n.(*parser.ParenthesesNode)
+		if !ok {
+			return n
+		}
+		in := soleStmt(p.Body)
+		if in == nil {
+			return n
+		}
+		n = in
+	}
+}
+
 func callArgs(n *parser.CallNode) []parser.Node {
 	if n.Arguments == nil {
 		return nil

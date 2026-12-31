@@ -29,11 +29,7 @@ func parenWrite(n parser.Node) *parser.LocalVariableWriteNode {
 	if !ok {
 		return nil
 	}
-	st, ok := pn.Body.(*parser.StatementsNode)
-	if !ok || len(st.Body) != 1 {
-		return nil
-	}
-	w, _ := st.Body[0].(*parser.LocalVariableWriteNode)
+	w, _ := soleStmt(pn.Body).(*parser.LocalVariableWriteNode)
 	return w
 }
 
@@ -231,16 +227,16 @@ func (f *fctx) ternaryAppend(n *parser.CallNode) (expr, bool) {
 	if !ok {
 		return expr{}, false
 	}
-	st, ok := pn.Body.(*parser.StatementsNode)
-	if !ok || len(st.Body) != 1 {
-		return expr{}, false
-	}
-	ifn, ok := st.Body[0].(*parser.IfNode)
-	if !ok || ifn.Statements == nil || len(ifn.Statements.Body) != 1 {
+	ifn, ok := soleStmt(pn.Body).(*parser.IfNode)
+	if !ok {
 		return expr{}, false
 	}
 	els, ok := ifn.Subsequent.(*parser.ElseNode)
-	if !ok || els.Statements == nil || len(els.Statements.Body) != 1 {
+	if !ok {
+		return expr{}, false
+	}
+	yes, no := soleStmt(ifn.Statements), soleStmt(els.Statements)
+	if yes == nil || no == nil {
 		return expr{}, false
 	}
 	push := func(recv parser.Node) *parser.StatementsNode {
@@ -249,9 +245,9 @@ func (f *fctx) ternaryAppend(n *parser.CallNode) (expr, bool) {
 		return &parser.StatementsNode{Location: recv.GetLocation(), Body: []parser.Node{&c}}
 	}
 	e := *els
-	e.Statements = push(els.Statements.Body[0])
+	e.Statements = push(no)
 	split := *ifn
-	split.Statements = push(ifn.Statements.Body[0])
+	split.Statements = push(yes)
 	split.Subsequent = &e
 	return f.genExpr(&split, nil), true
 }
@@ -283,7 +279,7 @@ func (f *fctx) safeStringBang(n *parser.CallNode, lv parser.Node, write func(exp
 	if e.stmt && !e.done || isVoid(e.typ) {
 		f.exprStmt(nodeOf(e))
 	} else { // a done edit's code is the String it left (net-ftp's `result&.concat(data)`, decision 416)
-		f.assignTo(goExpr(res), f.coerceX(n, e, TAny{}))
+		f.assignTo(goExpr(res), f.coerce(n, e, TAny{}))
 	}
 	f.leaveBlock(saved)
 	f.indent--
@@ -361,7 +357,7 @@ func (f *fctx) stringBangOn(n *parser.CallNode, lv parser.Node, write func(expr)
 	f.define(goExpr(before), cur())
 	next := f.genExpr(&parser.CallNode{Location: n.Location, Receiver: &exprNode{Node: lv, e: expr{x: goExpr(before), typ: str}},
 		Name: plain, MessageLoc: n.MessageLoc, Arguments: n.Arguments, Block: n.Block}, str) // `gsub!(re) { }` keeps its block
-	f.define(goExpr(after), f.coerceX(n, next, str))
+	f.define(goExpr(after), f.coerce(n, next, str))
 	write(expr{x: goExpr(after), typ: str})
 	return withNode(goCall("rbStrChanged", "", goIdentOr(before), goIdentOr(after)), TOpt{Elem: str}), true
 }
@@ -407,9 +403,9 @@ func (f *fctx) untypedStringEdit(n *parser.CallNode, lv parser.Node, onString fu
 	case ok && r.noreturn:
 		f.exprStmt(nodeOf(r))
 	case ok:
-		f.assignTo(goExpr(res), f.coerceX(n, r, TAny{}))
+		f.assignTo(goExpr(res), f.coerce(n, r, TAny{}))
 	default:
-		f.exprStmt(goCall("panic", "", goCall("rbNoMethod", "", strLit(n.Name), goExpr(sv), leaf("false"))))
+		f.exprStmt(noMethod(n.Name, goExpr(sv)))
 	}
 	f.leaveBlock(saved)
 	f.indent--
@@ -420,7 +416,7 @@ func (f *fctx) untypedStringEdit(n *parser.CallNode, lv parser.Node, onString fu
 	f.noStrIndexSet = true
 	var e expr
 	if n.Block != nil && !f.lenient() { // user code calls no block on an untyped receiver
-		e = expr{x: goCall("panic", "", goCall("rbNoMethod", "", strLit(n.Name), xOf(x), leaf("false"))), typ: TVoid{}, stmt: true}
+		e = expr{x: noMethod(n.Name, xOf(x)), typ: TVoid{}, stmt: true}
 	} else {
 		e = f.genExpr(n, nil)
 	}
@@ -428,7 +424,7 @@ func (f *fctx) untypedStringEdit(n *parser.CallNode, lv parser.Node, onString fu
 	if e.stmt || isVoid(e.typ) {
 		f.exprStmt(nodeOf(e))
 	} else {
-		f.assignTo(goExpr(res), f.coerceX(n, e, TAny{}))
+		f.assignTo(goExpr(res), f.coerce(n, e, TAny{}))
 	}
 	f.leaveBlock(saved)
 	f.indent--
@@ -449,13 +445,13 @@ func (f *fctx) sharedStringEdit(n *parser.CallNode, x expr, res string) {
 	args := callArgs(n)
 	if strAppendNames[n.Name] {
 		for _, a := range args {
-			f.exprStmt(goCall(sb+".app", "", goCall("rbAppendArg", "", f.coerceX(a, f.genExpr(a, nil), TAny{}))))
+			f.exprStmt(goCall(sb+".app", "", goCall("rbAppendArg", "", f.coerce(a, f.genExpr(a, nil), TAny{}))))
 		}
 		f.assignTo(goExpr(res), id(sb))
 	} else {
 		f.define(goExpr(sv), goCall(sb+".str", ""))
 		f.emitStmt(assign([]ast.Expr{id("_")}, id(sv)))
-		write := func(e expr) { f.exprStmt(goCall(sb+".replace", "", f.coerceX(n, e, str))) }
+		write := func(e expr) { f.exprStmt(goCall(sb+".replace", "", f.coerce(n, e, str))) }
 		cur := &exprNode{Node: n.Receiver, e: expr{x: goExpr(sv), typ: str}}
 		var r expr
 		ok := false
@@ -468,7 +464,7 @@ func (f *fctx) sharedStringEdit(n *parser.CallNode, x expr, res string) {
 		})
 		switch {
 		case err != nil || !ok:
-			f.exprStmt(goCall("panic", "", goCall("rbNoMethod", "", strLit(n.Name), id(sb), leaf("false"))))
+			f.exprStmt(noMethod(n.Name, id(sb)))
 		case r.noreturn:
 			f.exprStmt(nodeOf(r))
 		case n.Name == "replace" || n.Name == "clear":
@@ -480,7 +476,7 @@ func (f *fctx) sharedStringEdit(n *parser.CallNode, x expr, res string) {
 			f.indent--
 			f.closeBlock()
 		default:
-			f.assignTo(goExpr(res), f.coerceX(n, r, TAny{}))
+			f.assignTo(goExpr(res), f.coerce(n, r, TAny{}))
 		}
 	}
 	f.leaveBlock(saved)
@@ -529,10 +525,10 @@ func (f *fctx) stringIndexSet(n *parser.CallNode, args []parser.Node, cur ast.Ex
 	}
 	val := f.genExpr(args[len(args)-1], str)
 	if !typeEq(val.typ, str) { // `h[k] = obj` of an untyped h that is a Hash at run time: a String only if it is one
-		val = withNode(f.coerceX(args[len(args)-1], val, TAny{}), TAny{})
+		val = withNode(f.coerce(args[len(args)-1], val, TAny{}), TAny{})
 	}
 	vt, s0 := f.newTmp(), f.newTmp()
-	f.define(goExpr(vt), goCall("String", "", f.coerceX(args[len(args)-1], val, str)))
+	f.define(goExpr(vt), goCall("String", "", f.coerce(args[len(args)-1], val, str)))
 	f.define(goExpr(s0), goCall("String", "", cur))
 	write(f.genMethodCall(n, expr{x: goExpr(s0), typ: str}, helper, append(idx, &exprNode{e: expr{x: goExpr(vt), typ: str}}), nil))
 	return expr{x: goExpr(vt), typ: str}, true
@@ -651,7 +647,7 @@ func (f *fctx) stringBangTarget(n parser.Node, recv parser.Node) (parser.Node, f
 				typ = TAny{}
 			}
 			iv := f.ivar(t, t.Name, typ)
-			f.assignTo(f.ivarCode(iv), f.coerceSiteX("ivar "+iv.Name, n, e, iv.Type))
+			f.assignTo(f.ivarCode(iv), f.coerceSite("ivar "+iv.Name, n, e, iv.Type))
 			f.markIvar(iv)
 		}, true
 	case *parser.CallNode:
@@ -749,21 +745,12 @@ func (f *fctx) attrTarget(t *parser.CallNode) bool {
 	return e != nil && e.M.Owner != nil
 }
 
-// anyClassHasAccessor is whether some class has both `name` and `name=`. Memoized per name; classList only grows (a metaclass is made on demand, metaclass.go), so a new length drops the memo. The scan per call was 26% of a large gem compile's CPU.
+// anyClassHasAccessor is whether some class has both `name` and `name=`. The scan per call was 26% of a large gem compile's CPU.
 func (c *Compiler) anyClassHasAccessor(name string) bool {
-	if len(c.classList) != c.accessorAnyN {
-		c.accessorAny, c.accessorAnyN = nil, len(c.classList)
-	}
-	if v, ok := c.accessorAny[name]; ok {
-		return v
-	}
-	setter := name + "="
-	v := slices.ContainsFunc(c.classList, func(k *Class) bool { return k.lookup(setter) != nil && k.lookup(name) != nil })
-	if c.accessorAny == nil {
-		c.accessorAny = map[string]bool{}
-	}
-	c.accessorAny[name] = v
-	return v
+	return c.accessorAny.get(c, name, func() bool {
+		setter := name + "="
+		return slices.ContainsFunc(c.classList, func(k *Class) bool { return k.lookup(setter) != nil && k.lookup(name) != nil })
+	})
 }
 
 // freshAppend is a gem's `' ' * indent << "<" << tag << ">"`: appends onto a String nothing else holds (an operator's
@@ -795,7 +782,7 @@ func (f *fctx) freshAppend(n *parser.CallNode) (expr, bool) {
 		if !isClass(stripOpt(f.probeType(r, nil)), "String") {
 			return expr{}, false
 		}
-		acc = withNode(f.coerceX(r, f.genExpr(r, nil), str), str)
+		acc = withNode(f.coerce(r, f.genExpr(r, nil), str), str)
 	default:
 		return expr{}, false
 	}
@@ -805,7 +792,7 @@ func (f *fctx) freshAppend(n *parser.CallNode) (expr, bool) {
 		return expr{}, false
 	}
 	a := f.genExpr(arg, str)
-	return expr{x: methodCall(leaf("String"), "Op_plus", xOf(acc), f.coerceX(arg, a, str)), typ: str}, true
+	return expr{x: methodCall(leaf("String"), "Op_plus", xOf(acc), f.coerce(arg, a, str)), typ: str}, true
 }
 
 // freshString: call returns a String no other reference holds, as MRI's do: `x.to_s` on a non-String, `s.dup`, `+s`,
@@ -833,10 +820,6 @@ func readsIvar(m *Method) bool {
 	if m.Node == nil {
 		return true
 	}
-	st, ok := m.Node.Body.(*parser.StatementsNode)
-	if !ok || len(st.Body) != 1 || m.Node.Parameters != nil {
-		return false
-	}
-	_, ok = st.Body[0].(*parser.InstanceVariableReadNode)
-	return ok
+	_, ok := soleStmt(m.Node.Body).(*parser.InstanceVariableReadNode)
+	return ok && m.Node.Parameters == nil
 }

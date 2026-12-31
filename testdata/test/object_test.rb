@@ -130,10 +130,19 @@ end
 
 class NilClass
   def object_tests_kind = :nil
+  #: (Integer) -> Integer
+  def object_tests_plus(n) = n
 end
 
 class Integer
   def object_tests_kind = :int
+  #: (Integer) -> Integer
+  def object_tests_plus(n) = self + n
+end
+
+class TrueClass
+  #: (Integer) -> Integer
+  def object_tests_sign(n) = n
 end
 
 # Reopened TrueClass/FalseClass/NilClass answer for true, false and nil, ahead of Object's (decision 241).
@@ -172,6 +181,8 @@ class Object
 end
 
 class FalseClass
+  #: (Integer) -> Integer
+  def object_tests_sign(n) = -n
   def object_test_present? = false
 end
 
@@ -5717,6 +5728,18 @@ module ObjectTests
       none = [1].find { |v| v > 5 }
       one = [1].find { |v| v > 0 }
       assert_equal [:nil, :int], [none.object_tests_kind, one.object_tests_kind]
+    end
+
+    #: (Integer?) -> Array[Integer]
+    def nil_or_int_plus(n) = [n.object_tests_plus(arg = 5), arg]
+
+    #: (bool) -> Array[Integer]
+    def flag_sign(flag) = [flag.object_tests_sign(arg = 5), arg]
+
+    # an argument that writes a local, on a receiver whose class picks the method when it runs
+    def test_reopened_nil_and_true_argument_writes
+      assert_equal [[5, 5], [8, 5]], [nil_or_int_plus(nil), nil_or_int_plus(3)]
+      assert_equal [[5, 5], [-5, 5]], [flag_sign(true), flag_sign(false)]
     end
 
     def test_unannotated_protocol_hooks

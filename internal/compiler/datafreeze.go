@@ -16,13 +16,7 @@ var ivarWriters = []string{"instance_variable_set", "remove_instance_variable", 
 // writes a variable, or some file names a call that does (decision 627). Only then does Data carry the frozen flag its
 // generated initialize sets, which each such write checks: every other program's Data costs nothing.
 func (c *Compiler) dataFreeze() bool {
-	if c.dataFreezeMemo == 0 {
-		c.dataFreezeMemo = 1
-		if c.writesData() {
-			c.dataFreezeMemo = 2
-		}
-	}
-	return c.dataFreezeMemo == 2
+	return c.dataFreezeMemo.get(c.writesData)
 }
 
 func (c *Compiler) writesData() bool {

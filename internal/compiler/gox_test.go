@@ -8,7 +8,7 @@ import (
 
 func TestGox(t *testing.T) {
 	t.Parallel()
-	x := freeCall("Array_Op_idx", "[Integer]", "xs", "i")
+	x := freeCall("Array_Op_idx", "[Integer]", leaf("xs"), leaves("i"))
 	if got := goRender(x); got != "Array_Op_idx[Integer](xs, i)" {
 		t.Fatalf("render: %s", got)
 	}
@@ -16,7 +16,7 @@ func TestGox(t *testing.T) {
 	if got := goRender(y); !ok || got != "rbArrAt[Integer](xs, i)" {
 		t.Fatalf("renamed: %v %s", ok, got)
 	}
-	if _, ok := renamed(freeCall("Array_Op_idx", "", "xs", ""), "Array_Op_idx", "rbArrAt"); ok {
+	if _, ok := renamed(freeCall("Array_Op_idx", "", leaf("xs"), nil), "Array_Op_idx", "rbArrAt"); ok {
 		t.Fatal("renamed a call without type arguments")
 	}
 	if id, ok := callee(goCall("rbFlatNil", "", x)); !ok || id.Name != "rbFlatNil" {

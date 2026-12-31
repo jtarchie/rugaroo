@@ -9,7 +9,7 @@ import (
 )
 
 // countedLoopHead: Go does not inline a loop body past its budget into an iterator, so each element of times/upto/downto/(a..b).each was an indirect closure call (decision 387).
-func (f *fctx) countedLoopHead(n *parser.CallNode, e *entry, recv expr, codes []string, names blockParams, goParams []string) (ast.Stmt, []ast.Stmt) {
+func (f *fctx) countedLoopHead(n *parser.CallNode, e *entry, recv expr, codes []ast.Expr, names blockParams, goParams []string) (ast.Stmt, []ast.Stmt) {
 	m := e.M
 	if m.Owner == nil || m.File == nil || !m.File.isPrelude() || len(goParams) > 1 {
 		return nil, nil
@@ -34,7 +34,7 @@ func (f *fctx) countedLoopHead(n *parser.CallNode, e *entry, recv expr, codes []
 			return nil, nil
 		}
 		from, to := f.newTmp(), f.newTmp()
-		f.emitStmt(&ast.DeclStmt{Decl: &ast.GenDecl{Tok: token.VAR, Specs: []ast.Spec{&ast.ValueSpec{Names: []*ast.Ident{ast.NewIdent(from), ast.NewIdent(to)}, Type: ast.NewIdent("Integer"), Values: []ast.Expr{xOf(recv), goExpr(codes[0])}}}}})
+		f.emitStmt(&ast.DeclStmt{Decl: &ast.GenDecl{Tok: token.VAR, Specs: []ast.Spec{&ast.ValueSpec{Names: []*ast.Ident{ast.NewIdent(from), ast.NewIdent(to)}, Type: ast.NewIdent("Integer"), Values: []ast.Expr{xOf(recv), codes[0]}}}}})
 		if m.Name == "upto" { // gp >= from: past MaxInt gp++ wraps below it
 			return countedFor(gp, goExpr(from), binX(binX(goExpr(gp), token.LEQ, goExpr(to)), token.LAND, binX(goExpr(gp), token.GEQ, goExpr(from))), token.INC), nil
 		}
@@ -78,20 +78,8 @@ func rangeElem(t Type) Type {
 
 // rangeLiteral is n as a Range literal, through parentheses.
 func rangeLiteral(n parser.Node) *parser.RangeNode {
-	for {
-		switch x := n.(type) {
-		case *parser.RangeNode:
-			return x
-		case *parser.ParenthesesNode:
-			s, ok := x.Body.(*parser.StatementsNode)
-			if !ok || len(s.Body) != 1 {
-				return nil
-			}
-			n = s.Body[0]
-		default:
-			return nil
-		}
-	}
+	r, _ := unparen(n).(*parser.RangeNode)
+	return r
 }
 
 // integerNode: n's value is an Integer (a range's end that the counted loop can compare against).

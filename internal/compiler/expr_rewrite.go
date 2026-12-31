@@ -145,7 +145,7 @@ func (f *fctx) noteRuntimeRegexp(n *parser.CallNode) {
 func (f *fctx) callSugar(n *parser.CallNode, expected Type) (expr, bool) {
 	if r, ok := n.Receiver.(*parser.ConstantReadNode); ok && r.Name == "ENV" && n.Name == "fetch" && len(callArgs(n)) == 2 && n.Block == nil {
 		key, def := callArgs(n)[0], callArgs(n)[1]
-		if !sideEffectFree(def) { // MRI evaluates the default (after the key) even when the key exists
+		if !isLiteral(def) { // MRI evaluates the default (after the key) even when the key exists
 			ke := f.genExpr(key, nil)
 			if pinnableX(ke.x) && !ke.lit && !isVoid(ke.typ) {
 				t := f.newTmp()
@@ -369,7 +369,7 @@ func (f *fctx) genIndexSplat(n *parser.CallNode) (expr, bool) {
 	for _, k := range arities {
 		f.caseClause(intLit(strconv.Itoa(k)))
 		f.indent++
-		f.assignTo(goExpr(out), f.coerceX(n, f.genExpr(arm(k), nil), t))
+		f.assignTo(goExpr(out), f.coerce(n, f.genExpr(arm(k), nil), t))
 		f.indent--
 	}
 	f.caseClause(nil)
@@ -435,8 +435,8 @@ func (f *fctx) symbolToProc(n *parser.CallNode, expected Type) (expr, bool) {
 // isRegexpConst is `Regexp` or `::Regexp` (Homebrew's `::Regexp.last_match(1)`).
 func isRegexpConst(n parser.Node) bool { return isTopConst(n, "Regexp") }
 
-// sideEffectFree is true for a literal node: evaluating it or not is unobservable.
-func sideEffectFree(n parser.Node) bool {
+// isLiteral reports a String, Symbol, Integer, Float, nil, true or false literal: evaluating it or not is unobservable, and it means the same in any scope.
+func isLiteral(n parser.Node) bool {
 	switch n.(type) {
 	case *parser.StringNode, *parser.SymbolNode, *parser.IntegerNode, *parser.FloatNode, *parser.NilNode, *parser.TrueNode, *parser.FalseNode:
 		return true
@@ -521,11 +521,7 @@ func (f *fctx) genScanMatches(n *parser.CallNode, expected Type) (expr, bool) {
 	if !ok || n.Name != "map" && n.Name != "collect" || len(callArgs(n)) != 0 || b.Parameters != nil {
 		return expr{}, false
 	}
-	st, ok := b.Body.(*parser.StatementsNode)
-	if !ok || len(st.Body) != 1 {
-		return expr{}, false
-	}
-	last, ok := st.Body[0].(*parser.CallNode)
+	last, ok := soleStmt(b.Body).(*parser.CallNode)
 	if !ok || last.Name != "last_match" || len(callArgs(last)) != 0 || !isTopConst(last.Receiver, "Regexp") {
 		return expr{}, false
 	}
@@ -647,7 +643,7 @@ func (f *fctx) withIndexChain(n *parser.CallNode) *parser.CallNode {
 		// sidekiq's `procs.select.with_index { }` on an untyped list: the Array's own chain; another receiver raises TypeError
 		list := TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}
 		in, out := *inner, *n
-		in.Receiver = &exprNode{Node: inner.Receiver, e: expr{x: f.coerceX(inner.Receiver, f.genExpr(inner.Receiver, nil), list), typ: list}}
+		in.Receiver = &exprNode{Node: inner.Receiver, e: expr{x: f.coerce(inner.Receiver, f.genExpr(inner.Receiver, nil), list), typ: list}}
 		out.Receiver = &in
 		return &out
 	}
@@ -696,7 +692,7 @@ func (f *fctx) fetchOtherDefault(n *parser.CallNode, expected Type) (expr, bool)
 	switch args[1].(type) {
 	case *parser.LocalVariableReadNode, *parser.InstanceVariableReadNode: // reading it or not is unobservable
 	default:
-		if !sideEffectFree(args[1]) {
+		if !isLiteral(args[1]) {
 			return expr{}, false
 		}
 	}

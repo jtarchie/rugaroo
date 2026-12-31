@@ -120,7 +120,7 @@ func (f *fctx) genClassLiteral(n *parser.CallNode, expected Type) (expr, bool) {
 func (f *fctx) genRunClass(n *parser.CallNode, site *runSite) expr {
 	arg := callArgs(n)[0]
 	sup, res := f.newTmp(), f.newTmp()
-	f.define(goExpr(sup), goCall("any", "", f.coerceX(arg, f.genExpr(arg, nil), TAny{})))
+	f.define(goExpr(sup), goCall("any", "", f.coerce(arg, f.genExpr(arg, nil), TAny{})))
 	f.varDecl(res, "any", nil)
 	for _, cls := range site.classes {
 		if site.refused == cls.Super.RubyName {

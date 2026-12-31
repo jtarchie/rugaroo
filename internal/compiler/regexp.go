@@ -173,10 +173,10 @@ func (f *fctx) literalGroups(n parser.Node) (int, bool) {
 // embeddedConstGroups is the group count of a `#{CONST}` part whose constant is a Regexp literal, read in file's scope.
 func (f *fctx) embeddedConstGroups(file *File, p parser.Node) (int, bool) {
 	e, ok := p.(*parser.EmbeddedStatementsNode)
-	if !ok || e.Statements == nil || len(e.Statements.Body) != 1 {
+	if !ok {
 		return 0, false
 	}
-	n := e.Statements.Body[0]
+	n := soleStmt(e.Statements)
 	if _, isConst := n.(*parser.ConstantReadNode); !isConst && !isConstPath(n) {
 		return 0, false
 	}
@@ -317,19 +317,20 @@ func (f *fctx) genRegexp(n parser.Node) expr {
 			probe.WriteString(raw)
 			srcParts = append(srcParts, strLit(raw))
 		case *parser.EmbeddedStatementsNode:
-			if p.Statements == nil || len(p.Statements.Body) != 1 {
+			in := soleStmt(p.Statements)
+			if in == nil {
 				f.errorf(p, "interpolation must contain a single expression")
 			}
-			e := f.genExpr(p.Statements.Body[0], nil)
+			e := f.genExpr(in, nil)
 			if isNil(e.typ) && !parenNil(e.x) { // a call that only answers nil runs as a statement (interpParts): the values before it are read first
 				f.pinRegexpParts(srcParts)
 				e = f.voidAsNil(e)
 			}
-			if c, ok := p.Statements.Body[0].(*parser.CallNode); !f.f.isPrelude() && (ok && c.Name == "source" || isAny(e.typ) || isClass(e.typ, "Regexp")) {
+			if c, ok := in.(*parser.CallNode); !f.f.isPrelude() && (ok && c.Name == "source" || isAny(e.typ) || isClass(e.typ, "Regexp")) {
 				alt = true // another pattern's text may hold what RE2 rejects (decision 242)
 			}
 			probe.WriteString("i") // under /x too: stripping a letter leaves it
-			srcParts = append(srcParts, goCall("string", "", f.toS(p.Statements.Body[0], e)))
+			srcParts = append(srcParts, goCall("string", "", f.toS(in, e)))
 		default:
 			f.c.unsupported(f.f, p)
 		}

@@ -890,7 +890,7 @@ func (f *fctx) userSetbyte(n *parser.CallNode) (expr, bool) {
 	codes := [2]string{}
 	for j, a := range args { // MRI evaluates both before it checks the index
 		codes[j] = f.newTmp()
-		f.define(goExpr(codes[j]), goCall("Integer", "", f.coerceX(a, f.genExpr(a, intT), intT)))
+		f.define(goExpr(codes[j]), goCall("Integer", "", f.coerce(a, f.genExpr(a, intT), intT)))
 	}
 	_, write, _ := f.stringBangTarget(n, n.Receiver)
 	write(expr{x: goCall("rbStrSetbyte", "", buf, xOf(f.genExpr(n.Receiver, nil)), goExpr(codes[0]), goExpr(codes[1])), typ: str})

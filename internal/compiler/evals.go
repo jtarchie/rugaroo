@@ -225,7 +225,7 @@ func (f *fctx) genRunEval(n *parser.CallNode, units []evalUnit) expr {
 				f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(res)}, Tok: token.ASSIGN, Rhs: []ast.Expr{ast.NewIdent("nil")}})
 			}
 		} else {
-			f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(res)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, expr{x: callOf(&ast.ParenExpr{X: codes[i]}), typ: types[i]}, t)}})
+			f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(res)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerce(n, expr{x: callOf(&ast.ParenExpr{X: codes[i]}), typ: types[i]}, t)}})
 		}
 	}
 	f.caseClause(nil)
@@ -445,7 +445,7 @@ func (c *Compiler) unitNodes(sf *File) []parser.Node {
 func (f *fctx) genEvalSwitch(n *parser.CallNode, units []evalUnit) expr {
 	src := f.genExpr(firstArg(callArgs(n)), f.cls("String"))
 	tmp := f.newTmp()
-	f.openSwitch(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(tmp)}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("string", "", f.coerceX(n, src, f.cls("String")))}}, goIdentOr(tmp))
+	f.openSwitch(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(tmp)}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("string", "", f.coerce(n, src, f.cls("String")))}}, goIdentOr(tmp))
 	for _, u := range units {
 		f.caseClause(strLit(u.src))
 		f.indent++

@@ -184,11 +184,7 @@ func (f *fctx) genKernelCall(n *parser.CallNode, expected Type) (expr, bool) {
 	}
 	if args := callArgs(n); isTopConst(n.Receiver, "Kernel") && n.Name == "methods" && len(args) == 1 && n.Block == nil {
 		if _, no := args[0].(*parser.FalseNode); no { // `Kernel.methods(false)` (rubocop's KERNEL_METHODS): its module functions, MRI's list in MRI's order (decision 444)
-			elems := make([]string, len(kernelMethodsMRI))
-			for i, name := range kernelMethodsMRI {
-				elems[i] = "Symbol(" + strconv.Quote(name) + ")"
-			}
-			return expr{x: arrayLit("Symbol", elems), typ: TClass{C: f.c.classes["Array"], Args: []Type{f.cls("Symbol")}}}, true
+			return expr{x: namesLit("Symbol", kernelMethodsMRI), typ: TClass{C: f.c.classes["Array"], Args: []Type{f.cls("Symbol")}}}, true
 		}
 	}
 	runtimeRequire := n.Name == "require" && f.c.methodRequiresRuntime && !f.f.isPrelude() // `Kernel.require path` (decision ***)
@@ -230,7 +226,7 @@ func (f *fctx) genCall(n *parser.CallNode, expected Type) expr {
 	e := f.genCall0(n, expected)
 	if t := f.recRead(n); t != nil && !typeEq(e.typ, t) && (isAny(stripOpt(e.typ)) || e.nilable) {
 		// a record's field (infer_record.go): the untyped value read, converted to what every source put there
-		return withNode(f.coerceX(n, e, t), t)
+		return withNode(f.coerce(n, e, t), t)
 	}
 	return e
 }
@@ -363,7 +359,7 @@ func (f *fctx) genSafeNav(n *parser.CallNode) expr {
 	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(rt)}, Tok: token.DEFINE, Rhs: []ast.Expr{headInit(recv.x)}}, optNotNil(goExpr(rt), recv.typ))
 	f.indent++
 	e := f.operandAgain(probe, once, call)
-	f.assignTo(goExpr(tmp), f.coerceX(n, e, resT))
+	f.assignTo(goExpr(tmp), f.coerce(n, e, resT))
 	f.indent--
 	f.closeBlock()
 	return expr{x: goExpr(tmp), typ: resT}
@@ -511,19 +507,18 @@ func (f *fctx) gemCallValue(n parser.Node, recv expr, name string, args []parser
 		// an untyped receiver that is an Array when it runs: the same nil (decision 444)
 		r, a := f.newTmp(), f.newTmp()
 		f.define(goExpr(r), nodeOf(recv))
-		f.define(goExpr(a), f.coerceX(args[0], f.genExpr(args[0], nil), TAny{}))
+		f.define(goExpr(a), f.coerce(args[0], f.genExpr(args[0], nil), TAny{}))
 		rest := f.genMethodCall1(n, expr{x: goExpr(r), typ: TAny{}}, name, []parser.Node{&exprNode{Node: args[0], e: expr{x: goExpr(a), typ: TAny{}}}}, nil)
 		test := define([]ast.Expr{id("x"), id("ok")}, assertX(goCall("rbUnbox", "", goExpr(r)), "Array_Any"))
 		arr := retX(goCall("rbArrayCmpTryAny", "", methodCall(id("x"), "_ToAny"), goExpr(a)))
-		code := lineLit("() any", ifThen(test, id("ok"), arr), retX(f.coerceX(n, rest, TAny{})))
+		code := lineLit("() any", ifThen(test, id("ok"), arr), retX(f.coerce(n, rest, TAny{})))
 		return expr{x: callOf(code), typ: TAny{}}, true
 	}
 	if _, lit := block.(*parser.BlockNode); lit && name == "flat_map" && len(args) == 0 && f.lenient() && !f.heldAsAny(recv.typ) {
 		// a gem block that answers an Array or one value, known when it runs (rubocop-ast's MlhsNode#assignments answers a
 		// node or a nested list): the twin appends what is no Array, as MRI does (decision 444)
 		var typed expr
-		var err *compileError
-		f.probe(func() { err = catchCompileError(func() { typed = f.genMethodCall1(n, recv, name, args, block) }) })
+		err := f.probeErr(func() { typed = f.genMethodCall1(n, recv, name, args, block) })
 		if tc, ok := typed.typ.(TClass); err != nil || ok && len(tc.Args) == 1 && isAny(tc.Args[0]) {
 			if f.resolve(recv.typ, "__flat_map_untyped") != nil {
 				return f.genMethodCall1(n, recv, "__flat_map_untyped", args, block), true
@@ -545,9 +540,9 @@ func (f *fctx) moduleLabelCall(n parser.Node, recv expr, name string, args []par
 	if !isMod || f.c.programTakes(name, len(args)) {
 		return expr{}, false
 	}
-	call := []ast.Expr{f.coerceX(n, recv, TAny{})}
+	call := []ast.Expr{f.coerce(n, recv, TAny{})}
 	for _, a := range args {
-		call = append(call, f.coerceX(a, f.genExpr(a, nil), TAny{}))
+		call = append(call, f.coerce(a, f.genExpr(a, nil), TAny{}))
 	}
 	fn := map[string]string{"deprecate_constant": "rbDeprecateConstant", "set_temporary_name": "rbSetTemporaryName"}[name]
 	return expr{x: goCall(fn, "", call...), typ: TAny{}}, true
@@ -571,7 +566,7 @@ func (f *fctx) getobjCall(n parser.Node, recv expr) expr {
 		cls = f.owner
 	}
 	if dt := f.c.delegateType(cls); dt != nil && isAny(x.typ) {
-		return withNode(f.coerceX(n, x, dt), dt)
+		return withNode(f.coerce(n, x, dt), dt)
 	}
 	return x
 }
@@ -741,7 +736,7 @@ func (f *fctx) viewCall(n parser.Node, recv expr, name string, args []parser.Nod
 	}
 	raw := expr{x: callOf(goExpr(rbDynFn(name)), codes...), typ: TAny{}}
 	// The raw result stays the view: `x << 1 << 2` sends both to the value.
-	return expr{x: f.coerceX(n, raw, typed.typ), typ: typed.typ, view: raw.x}, true
+	return expr{x: f.coerce(n, raw, typed.typ), typ: typed.typ, view: raw.x}, true
 }
 
 // genIntrinsic compiles the methods the transpiler answers itself:
@@ -836,12 +831,8 @@ func (f *fctx) dispatch(n parser.Node, recv expr, name string, args []parser.Nod
 		if isNil(recv.typ) && name == "methods" && len(args) == 0 && block == nil {
 			// `nil.methods` (rubocop's NIL_METHODS, which its cops compare method names against): MRI's list in MRI's
 			// order; rugaroo's NilClass defines other names (decision 444)
-			elems := make([]string, len(nilMethodsMRI))
-			for i, m := range nilMethodsMRI {
-				elems[i] = "Symbol(" + strconv.Quote(m) + ")"
-			}
 			f.discard(recv)
-			return expr{x: arrayLit("Symbol", elems), typ: TClass{C: f.c.classes["Array"], Args: []Type{f.cls("Symbol")}}}
+			return expr{x: namesLit("Symbol", nilMethodsMRI), typ: TClass{C: f.c.classes["Array"], Args: []Type{f.cls("Symbol")}}}
 		}
 		return f.universalCall(n, recv, name, args, block)
 	case TVoid: // a void call's value is nil, as in Ruby: run it, then call on nil (`log(x).nil?`)
@@ -892,7 +883,7 @@ func (f *fctx) classCall(n parser.Node, t TClass, recv expr, name string, args [
 	if f.lenient() && e.Owner != nil && e.Owner.universal && e.M.File != nil && e.M.File.isPrelude() && t.C.isStruct() && !t.C.universal && t.C.descendantDefines(name, false) {
 		// Kernel's `then` on an AbstractEventFuture whose Event and Future define their own (concurrent-ruby's
 		// `.future.then(*args, &task)`): the object's method, found at run time as MRI does (decision 253)
-		anyRecv := withNode(f.coerceX(n, recv, TAny{}), TAny{})
+		anyRecv := withNode(f.coerce(n, recv, TAny{}), TAny{})
 		if block != nil {
 			return f.universalBlockCall(n, anyRecv, name, args, block)
 		}
@@ -925,7 +916,7 @@ func (f *fctx) undefinedCall(n parser.Node, t TClass, recv expr, name string, ar
 	if classObj := t.C.RubyName == "Module" || t.C.RubyName == "Class"; f.lenient() && block != nil && (classObj || t.C.isStruct() && t.C.descendantDefines(name, false)) {
 		// with a block too (rubocop-ast's `child.visit_all_descendants(&block)` on a child narrowed to ::AST::Node,
 		// whose RuboCop subclass includes the method's module; decision 444), or some module's own (Roda's `plugin.configure(self, *args, &block)`)
-		return f.universalBlockCall(n, withNode(f.coerceX(n, recv, TAny{}), TAny{}), name, args, block)
+		return f.universalBlockCall(n, withNode(f.coerce(n, recv, TAny{}), TAny{}), name, args, block)
 	}
 	if f.strAppendRefused(n, t, name) {
 		return recv
@@ -989,7 +980,7 @@ func (f *fctx) abstractCall(n parser.Node, t TClass, recv expr, name string, arg
 			ret = optOf(f.cls("Integer")) // nil for an incomparable number (a Complex), unlike Comparable's own
 		}
 		if !isVoid(ret) && !mentionsVar(ret) {
-			d = withNode(f.coerceX(n, d, ret), ret)
+			d = withNode(f.coerce(n, d, ret), ret)
 		}
 	}
 	return d
@@ -1343,7 +1334,7 @@ func (f *fctx) includerRootCall(n parser.Node, recv expr, name string, args []pa
 	if f.owner.instanceParam && name == "new" {
 		// ponytail: the constructor is found by name at run time (each extender's takes its own arguments); a static call needs `New` in the constraint
 		x := f.universalCall(n, recv, name, args, block)
-		return expr{x: &ast.TypeAssertExpr{X: goCall("any", "", f.coerceX(n, x, TAny{})), Type: goExpr(instanceTP)}, typ: TVar{Name: instanceTP}}, true
+		return expr{x: &ast.TypeAssertExpr{X: goCall("any", "", f.coerce(n, x, TAny{})), Type: goExpr(instanceTP)}, typ: TVar{Name: instanceTP}}, true
 	}
 	if !f.owner.IsModule || block != nil {
 		return expr{}, false
@@ -1401,7 +1392,7 @@ func (f *fctx) includerRootCall(n parser.Node, recv expr, name string, args []pa
 	if r, ok := f.selfInstance(e, x); ok {
 		return r, true
 	}
-	return withNode(f.coerceX(n, x, TAny{}), TAny{}), true
+	return withNode(f.coerce(n, x, TAny{}), TAny{}), true
 }
 
 // atConstraint rewrites the one call of the generic free func fn in code to instantiate it at cons: `fn[...](` becomes

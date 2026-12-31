@@ -18,8 +18,8 @@ func abstractStub(m *Method) bool {
 		return false
 	}
 	body := m.Node.Body
-	if st, ok := body.(*parser.StatementsNode); ok && st != nil && len(st.Body) == 1 {
-		body = st.Body[0]
+	if st := soleStmt(body); st != nil {
+		body = st
 	}
 	c, ok := body.(*parser.CallNode)
 	if !ok || c.Name != "raise" || c.Receiver != nil || len(callArgs(c)) != 1 {

@@ -78,7 +78,7 @@ func onlyConditions(ctx context.Context, d *disk, reads []boot.EnvRead) bool {
 		}
 		asks, envs := setQuestions(f, r.Name), 0
 		if anyNode(f.Root, func(n parser.Node) bool {
-			if !isTopConstNamed(n, "ENV") || f.line(n.GetLocation().StartOffset) != r.Line {
+			if !isTopConst(n, "ENV") || f.line(n.GetLocation().StartOffset) != r.Line {
 				return false
 			}
 			envs++
@@ -113,7 +113,7 @@ func setQuestions(f *File, name string) map[int]bool {
 				cond(n.Receiver)
 				return
 			}
-			if n.Receiver == nil || n.Block != nil || !isTopConstNamed(n.Receiver, "ENV") || len(args) == 0 {
+			if n.Receiver == nil || n.Block != nil || !isTopConst(n.Receiver, "ENV") || len(args) == 0 {
 				return
 			}
 			if key, ok := args[0].(*parser.StringNode); !ok || key.Unescaped.Value != name {
@@ -497,7 +497,7 @@ func (c *Compiler) storeUnstable(ctx context.Context, site *dmSite, stores []dmS
 // constSetWrite is a module body's `const_set(:NAME, value)`, whose value boot found unstable, as the `NAME = value` it is.
 func (c *Compiler) constSetWrite(f *File, n *parser.CallNode) parser.Node {
 	args := callArgs(n)
-	if n.Name != "const_set" || n.Receiver != nil && !isSelfNode(n.Receiver) || len(args) != 2 || !c.unstableConsts[c.callLoc(f, n)] {
+	if n.Name != "const_set" || n.Receiver != nil && !isSelf(n.Receiver) || len(args) != 2 || !c.unstableConsts[c.callLoc(f, n)] {
 		return n
 	}
 	name, ok := symbolName(args[0])
@@ -578,7 +578,7 @@ func (c *Compiler) readsEnv(f *File, n parser.Node) bool {
 	if !c.gemFile(f) || c.bootBranches == nil {
 		return false
 	}
-	return c.bootBranches[f.branchKey(n.GetLocation().StartOffset)].Env || pred != nil && anyNode(pred, func(x parser.Node) bool { return isTopConstNamed(x, "ENV") })
+	return c.bootBranches[f.branchKey(n.GetLocation().StartOffset)].Env || pred != nil && anyNode(pred, func(x parser.Node) bool { return isTopConst(x, "ENV") })
 }
 
 // runsByEnv reports a load-time if or unless the program decides by its own environment. One that declares or loads code

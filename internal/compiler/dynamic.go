@@ -295,23 +295,18 @@ func blocklessTwin(cls *Class, name string) *entry {
 
 // privateIn lists the concrete classes on which name is a private method.
 func (c *Compiler) privateIn(name string) []*Class {
-	if len(c.classList) != c.privateInN { // asked per dynamic name, twice: 5 CPU-s of brew's gen unmemoized
-		c.privateInMemo, c.privateInN = map[string][]*Class{}, len(c.classList)
-	}
-	if out, ok := c.privateInMemo[name]; ok {
+	return c.privateInMemo.get(c, name, func() []*Class { // asked per dynamic name, twice: 5 CPU-s of brew's gen unmemoized
+		var out []*Class
+		for _, cls := range c.classList {
+			if cls.IsModule || cls.universal {
+				continue
+			}
+			if e := cls.lookup(name); e != nil && e.M.Private {
+				out = append(out, cls)
+			}
+		}
 		return out
-	}
-	var out []*Class
-	defer func() { c.privateInMemo[name] = out }()
-	for _, cls := range c.classList {
-		if cls.IsModule || cls.universal {
-			continue
-		}
-		if e := cls.lookup(name); e != nil && e.M.Private {
-			out = append(out, cls)
-		}
-	}
-	return out
+	})
 }
 
 // growsTypeParams reports whether a generic class's method mentions its
@@ -385,9 +380,7 @@ func mentionsIdent(code string, idents []string) bool {
 }
 
 func mentionsVar(t Type) bool {
-	var vars []string
-	freeVars(t, &vars)
-	return len(vars) > 0
+	return typeHolds(t, inUnions|inProcs, func(t Type) bool { _, ok := t.(TVar); return ok })
 }
 
 // dynGoName is the Go name of name's dispatcher. Dispatchers are package-level, so a capital or digit that decision 3 merges (`foo_bar`/`fooBar`) collides across classes too

@@ -532,8 +532,8 @@ func readsOnlyIvar(m *Method, name string) bool {
 		return false
 	}
 	body := m.Node.Body
-	if st, ok := body.(*parser.StatementsNode); ok && len(st.Body) == 1 {
-		body = st.Body[0]
+	if st := soleStmt(body); st != nil {
+		body = st
 	}
 	r, ok := body.(*parser.InstanceVariableReadNode)
 	return ok && r.Name == name

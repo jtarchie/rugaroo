@@ -638,7 +638,7 @@ func (f *fctx) adapterReturn(m *Method, res expr, ret Type) {
 	case f.c.unreadResult(m, res.typ, ret):
 		f.unreadReturn(res, ret)
 	case !isVoid(ret):
-		f.returnStmt(f.coerceX(&parser.NilNode{}, res, ret))
+		f.returnStmt(f.coerce(&parser.NilNode{}, res, ret))
 	case !noGo(res.x):
 		f.exprStmt(nodeOf(res))
 	}
@@ -987,7 +987,7 @@ func (c *Compiler) dynAdapterBody(cls *Class, e entry, s slot) methodBody {
 	for _, p := range sm.Params {
 		if p.Rest {
 			f.emitStmt(&ast.RangeStmt{Key: ast.NewIdent("_"), Value: ast.NewIdent("x"), Tok: token.DEFINE, X: ast.NewIdent("rest_"), Body: &ast.BlockStmt{}})
-			f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("args_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("append", "", ast.NewIdent("args_"), f.coerceX(nil, expr{x: ast.NewIdent("x"), typ: subst(p.Type, env)}, TAny{}))}})
+			f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("args_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("append", "", ast.NewIdent("args_"), f.coerce(nil, expr{x: ast.NewIdent("x"), typ: subst(p.Type, env)}, TAny{}))}})
 			f.closeBlock()
 		}
 	}
@@ -1015,7 +1015,7 @@ func (c *Compiler) dynAdapterBody(cls *Class, e entry, s slot) methodBody {
 	if isVoid(ret) {
 		f.exprStmt(call)
 	} else {
-		f.returnStmt(f.coerceX(nil, expr{x: call, typ: TAny{}}, ret))
+		f.returnStmt(f.coerce(nil, expr{x: call, typ: TAny{}}, ret))
 	}
 	return bodyOf(f)
 }

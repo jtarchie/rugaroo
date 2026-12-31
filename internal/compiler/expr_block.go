@@ -257,7 +257,7 @@ func (f *fctx) blockArrayOf(n parser.Node, parts []expr) expr {
 	for i, p := range parts {
 		codes[i] = f.coerce(n, p, et)
 	}
-	return expr{x: arrayLitX(f.c.goType(et), codes), typ: TClass{C: f.c.classes["Array"], Args: []Type{et}}}
+	return expr{x: arrayLit(f.c.goType(et), codes), typ: TClass{C: f.c.classes["Array"], Args: []Type{et}}}
 }
 
 // bindTupleParams destructures one yielded tuple across several block params.
@@ -497,7 +497,7 @@ func (f *fctx) plainBlockParam(n parser.Node, name string, t Type, destructure *
 	p := f.newTmp()
 	*destructure = append(*destructure, func() {
 		v := f.blockParam(name, TAny{})
-		f.varDecl(v.goName, "any", f.coerceX(n, expr{x: goExpr(p), typ: t}, TAny{}))
+		f.varDecl(v.goName, "any", f.coerce(n, expr{x: goExpr(p), typ: t}, TAny{}))
 	})
 	return p
 }
@@ -620,7 +620,7 @@ func (f *fctx) bindTupleUnionParams(n parser.Node, names blockParams, tts []TTup
 			f.discardStmt(goIdentOr(t))
 			for i, v := range vars {
 				if v.goName != "_" && i < len(tt.Elems) {
-					f.assignTo(goExpr(v.goName), f.coerceX(n, expr{x: selX(goExpr(t), "F"+strconv.Itoa(i)), typ: tt.Elems[i]}, types[i]))
+					f.assignTo(goExpr(v.goName), f.coerce(n, expr{x: selX(goExpr(t), "F"+strconv.Itoa(i)), typ: tt.Elems[i]}, types[i]))
 				}
 			}
 			f.indent--
@@ -1046,7 +1046,7 @@ func (f *fctx) genTupleIterCall(n *parser.CallNode, tt TTuple, t tail) bool {
 	}
 	at := TClass{C: f.c.classes["Array"], Args: []Type{et}}
 	pinned := *n
-	pinned.Receiver = &exprNode{Node: n.Receiver, e: expr{x: arrayLitX(f.c.goType(et), parts), typ: at}}
+	pinned.Receiver = &exprNode{Node: n.Receiver, e: expr{x: arrayLit(f.c.goType(et), parts), typ: at}}
 	return f.genIterCall(&pinned, t)
 }
 
@@ -1170,7 +1170,7 @@ func (f *fctx) genBrokenIterLoop(n *parser.CallNode, e *entry, recv expr, t tail
 	f.genIterLoop(n, e, recv)
 	f.iterBroke = nil
 	if ended {
-		f.assignTo(goExpr(res), f.coerceX(n, f.eachValue(e.M, recv), TAny{}))
+		f.assignTo(goExpr(res), f.coerce(n, f.eachValue(e.M, recv), TAny{}))
 	}
 	if bt.used {
 		f.label(bt.label)
@@ -1315,7 +1315,7 @@ func (f *fctx) genUnionIterCall(n *parser.CallNode, u TUnion, t tail) bool {
 		switch {
 		case isNil(m):
 			f.warn(n, "%s called on %s, which may be nil (raises NoMethodError on nil)", n.Name, u)
-			f.exprStmt(goCall("panic", "", goCall("rbNoMethod", "", strLit(n.Name), leaf("nil"), leaf("false"))))
+			f.exprStmt(noMethod(n.Name, leaf("nil")))
 		case entries[i] != nil:
 			f.genIterLoop(n, entries[i], expr{x: goExpr(sw), typ: m})
 		case f.lenient() && isTuple(m) && f.resolve(arrayOfAny(f.c), n.Name) != nil && f.resolve(arrayOfAny(f.c), n.Name).M.Iterator:
@@ -1325,7 +1325,7 @@ func (f *fctx) genUnionIterCall(n *parser.CallNode, u TUnion, t tail) bool {
 			obj := f.genMethodCall(n, expr{x: goExpr(sw), typ: m}, "__getobj__", nil, nil)
 			f.genStmt(&parser.CallNode{Location: n.Location, Receiver: &exprNode{Node: n, e: obj}, Name: n.Name, Arguments: n.Arguments, Block: n.Block}, tail{})
 		case f.lenient() && f.resolve(m, n.Name) == nil: // a gem's member without the method: NoMethodError if taken, as MRI's
-			f.exprStmt(goCall("panic", "", goCall("rbNoMethod", "", strLit(n.Name), goExpr(sw), leaf("false"))))
+			f.exprStmt(noMethod(n.Name, goExpr(sw)))
 		default:
 			f.emitExprStmt(n, f.genMethodCall(n, expr{x: goExpr(sw), typ: m}, n.Name, callArgs(n), n.Block))
 		}
@@ -1359,7 +1359,7 @@ func (f *fctx) genForLoop(n *parser.ForNode, t tail) {
 	recv := f.looseRange(f.genExpr(n.Collection, nil), "each", 0)
 	env := receiverEnv(e, recv)
 	yields := substAll(e.M.Block.Params, env)
-	call := f.callCode(e, recv, nil, env)
+	call := f.callX(e, recv, nil, env)
 	tmps := make([]string, len(yields))
 	for i := range tmps {
 		tmps[i] = f.newTmp()
@@ -1438,7 +1438,7 @@ func (f *fctx) genIterLoop(n *parser.CallNode, e *entry, recv expr) {
 	env := receiverEnv(e, recv)
 	codes, _ := f.genArgs(n, m, env, args, nil)
 	yields := substAll(m.Block.Params, env)
-	call := f.callCode(e, recv, codes, env)
+	call := f.callX(e, recv, codes, env)
 	zipVal := false
 	if len(m.Block.Params) == 1 { // zip's `{ ([E, U?]) -> void }`: generic Go yields Tuple2[E, *U] (decision 396)
 		if p, ok := m.Block.Params[0].(TTuple); ok && len(p.Elems) == 2 && !isOpt(p.Elems[0]) && boxedValOpt(p.Elems[1], env) {
@@ -1530,7 +1530,7 @@ func (f *fctx) genBlockCall(n *parser.CallNode) (expr, bool) {
 			if v := f.visibleLocal(name); v != nil && isOpt(v.typ) && f.m.Block != nil && f.m.Block.Untyped {
 				// an unannotated def's block: missing, `blk.call` is MRI's NoMethodError on nil; past the check it is present
 				f.openIf(nil, &ast.BinaryExpr{X: goExpr(v.goName), Op: token.EQL, Y: leaf("nil")})
-				f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("rbNoMethod", "", strLit("call"), leaf("nil"), leaf("false")))})
+				f.emitStmtIn("\t", &ast.ExprStmt{X: noMethod("call", leaf("nil"))})
 				f.closeBlock()
 				f.push()
 				defer f.pop()

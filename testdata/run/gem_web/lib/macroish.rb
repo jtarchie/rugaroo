@@ -113,3 +113,36 @@ module Macroish
 end
 Macroish::Plain = Macroish::Template.subclass { @data }
 Macroish::Upper = Macroish::Template.subclass(mime_type: 'text/x') { @data.upcase }
+
+module Macroish
+  # A Float argument of a class macro, and one an inherited hook gives the class it makes.
+  class Scaled
+    class Part
+      class << self
+        attr_accessor :weight
+      end
+    end
+
+    def self.factor(by = nil)
+      @factor = by if by
+      @factor
+    end
+
+    def self.by(factor, &block)
+      Class.new(self) do
+        factor(factor)
+        define_method(:scale, &block)
+      end
+    end
+
+    def self.inherited(subclass)
+      super
+      part = Class.new(self::Part)
+      part.weight = 1.5
+      subclass.const_set(:Part, part)
+    end
+  end
+
+  Half = Scaled.by(0.5) { |n| n * 2 }
+  class Whole < Scaled; end
+end

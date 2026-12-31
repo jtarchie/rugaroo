@@ -132,7 +132,7 @@ func (f *fctx) procSplatInvoke(recv expr, t TFunc, a parser.Node) expr {
 	}
 	e := f.genExpr(a, nil)
 	ary := f.newTmp()
-	f.define(goExpr(ary), goCall("rbToAry", "", f.coerceX(a, e, TAny{})))
+	f.define(goExpr(ary), goCall("rbToAry", "", f.coerce(a, e, TAny{})))
 	codes := make([]ast.Expr, 0, len(t.Params))
 	for i := range lead {
 		el := flatOpt(expr{x: goCall("rbSplatAt", "", goExpr(ary), intLit(strconv.Itoa(i))), typ: TOpt{Elem: TAny{}}})
@@ -328,7 +328,7 @@ func (f *fctx) heldProcBlock(ba *parser.BlockArgumentNode, kind string) *parser.
 	if kind != "Method" && !f.isLocalRead(ba.Expression) {
 		// read once, before the call, as MRI converts `&expr` once
 		tmp := f.newTmp()
-		f.define(goExpr(tmp), f.coerceX(ba, f.genExpr(ba.Expression, nil), TAny{}))
+		f.define(goExpr(tmp), f.coerce(ba, f.genExpr(ba.Expression, nil), TAny{}))
 		f.discardStmt(goIdentOr(tmp))
 		held := &exprNode{Node: ba.Expression, e: expr{x: goExpr(tmp), typ: TAny{}}}
 		call.Receiver = held
@@ -489,7 +489,7 @@ func (f *fctx) evalProcArg(n *parser.CallNode, b *parser.BlockArgumentNode, recv
 	p := f.genExpr(target, nil)
 	if isAny(p.typ) && f.lenient() {
 		ft := TFunc{Params: []Type{TAny{}}, Rest: true, Ret: TAny{}, Proc: true}
-		p = withNode(f.coerceX(b, p, ft), ft)
+		p = withNode(f.coerce(b, p, ft), ft)
 	}
 	if o, isOpt := p.typ.(TOpt); isOpt { // instance_eval(&nil) raises, as MRI does
 		if ft, ok := o.Elem.(TFunc); ok && ft.Proc {
@@ -516,8 +516,8 @@ func (f *fctx) evalProcArg(n *parser.CallNode, b *parser.BlockArgumentNode, recv
 		tmp := f.newTmp()
 		f.define(goExpr(tmp), nodeOf(recv))
 		// ponytail: MRI runs the block with self nil, failing at its first call; this raises before it runs
-		f.emitTree(ifThen(nil, binX(goExpr(tmp), token.EQL, leaf("nil")), panicX(goCall("rbNoMethod", "", strLit(n.Name), leaf("nil"), leaf("false")))))
-		self = withNode(f.coerceX(n, withDeref(goExpr(tmp), o, expr{typ: o.Elem}), pt.Self), pt.Self)
+		f.emitTree(ifThen(nil, binX(goExpr(tmp), token.EQL, leaf("nil")), exprS(noMethod(n.Name, leaf("nil")))))
+		self = withNode(f.coerce(n, withDeref(goExpr(tmp), o, expr{typ: o.Elem}), pt.Self), pt.Self)
 	}
 	if passRecv { // MRI's instance_eval yields the receiver too: `configure { |c| c.time_zone "UTC" }`
 		tmp := f.newTmp()
@@ -693,7 +693,7 @@ func (f *fctx) procParameters(recv expr, t TFunc) expr {
 		if t.Rest && i == len(t.Params)-1 {
 			kind = "rest"
 		}
-		items = append(items, arrayLitX("Symbol", []ast.Expr{callOf(id("Symbol"), strLit(kind)), callOf(id("Symbol"), strLit("p"+strconv.Itoa(i+1)))}))
+		items = append(items, arrayLit("Symbol", []ast.Expr{callOf(id("Symbol"), strLit(kind)), callOf(id("Symbol"), strLit("p"+strconv.Itoa(i+1)))}))
 	}
 	sym := f.cls("Symbol")
 	inner := TClass{C: f.c.classes["Array"], Args: []Type{sym}}
@@ -794,7 +794,7 @@ func (f *fctx) procCompose(n parser.Node, recv expr, t TFunc, name string, args 
 	}
 	inner := ast.Expr(callFirst(&ast.ParenExpr{X: &ast.StarExpr{X: ast.NewIdent("first")}}, as...))
 	if !typeEq(secondT.Params[0], firstT.Ret) {
-		inner = f.coerceX(n, expr{x: inner, typ: firstT.Ret}, secondT.Params[0])
+		inner = f.coerce(n, expr{x: inner, typ: firstT.Ret}, secondT.Params[0])
 	}
 	body := ast.Stmt(retX(callOf(&ast.ParenExpr{X: &ast.StarExpr{X: ast.NewIdent("second")}}, inner)))
 	if isVoid(secondT.Ret) {
@@ -837,7 +837,7 @@ func (f *fctx) procInvokeLoose(recv expr, t TFunc, args []parser.Node) expr {
 		if sp, ok := a.(*parser.SplatNode); ok {
 			e := f.genExpr(sp.Expression, nil)
 			tmp := f.newTmp()
-			f.define(goExpr(tmp), goCall("rbSplatObj", "", f.coerceX(sp, e, TAny{}))) // an object's own to_a spreads (`yield(*pair)`, a Node; decision 444)
+			f.define(goExpr(tmp), goCall("rbSplatObj", "", f.coerce(sp, e, TAny{}))) // an object's own to_a spreads (`yield(*pair)`, a Node; decision 444)
 			spread = tmp
 			continue
 		}

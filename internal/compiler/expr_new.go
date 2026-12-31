@@ -139,7 +139,7 @@ func (f *fctx) genNew(n parser.Node, cls *Class, args []parser.Node, exprs []exp
 		}
 		env["Self"] = TClass{C: cls}
 		var restIdx int
-		codes, restIdx = f.genArgsX(n, init.M, env, args, exprs)
+		codes, restIdx = f.genArgs(n, init.M, env, args, exprs)
 		if init.M.Block != nil {
 			blkCode := goExpr("nil")
 			switch {
@@ -370,7 +370,7 @@ func (f *fctx) containerCallX(e *entry, recv expr, args []ast.Expr, env map[stri
 	if rc, ok := f.instanceClass(recv.typ); ok && rc.C.hashBase && m.Owner == rc.C.embedder().Super {
 		// an inherited Hash (or Array) method runs on the embedded Hash[any, V] (Array[E])
 		targs := f.c.containerTargs(rc.C, rc.Args)
-		call := func(base ast.Expr) ast.Expr { return freeCallN(freeFuncName(m), targs, base, args) }
+		call := func(base ast.Expr) ast.Expr { return freeCall(freeFuncName(m), targs, base, args) }
 		if f.c.isDirectMethod(m) { // a non-generic base's own Go method (Thread#name, Time#-): no free func exists
 			call = func(base ast.Expr) ast.Expr { return methodCall(base, m.GoName, args...) }
 		}
@@ -437,7 +437,7 @@ func (f *fctx) genGoTypeNew(n parser.Node, cls *Class, args []parser.Node, exprs
 		tmp := f.newTmp()
 		f.define(goExpr(tmp), callOf(goExpr(cls.ctorName())))
 		built := f.genMethodCall(n, expr{x: goExpr(classVar(sup)), typ: TClass{C: sup.meta}, classObj: true}, "new", args, block)
-		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(tmp), superField(sup))}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, built, TClass{C: sup})}})
+		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(tmp), superField(sup))}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerce(n, built, TClass{C: sup})}})
 		return expr{x: goExpr(tmp), typ: TClass{C: cls}}
 	}
 	if f.buildsMutableBase(cls, init, args, exprs, block) {
@@ -482,7 +482,7 @@ func (f *fctx) buildsMutableBase(cls *Class, init *entry, args []parser.Node, ex
 func (f *fctx) moveBase(n parser.Node, cls *Class, self ast.Expr, args []parser.Node, block parser.Node) ast.Stmt {
 	base := cls.embedder().Super
 	built := f.genMethodCall(n, expr{x: goExpr(classVar(base)), typ: TClass{C: base.meta}, classObj: true}, "new", args, block)
-	x := f.coerceX(n, built, TClass{C: base, Args: anyTypes(len(base.TypeParams))})
+	x := f.coerce(n, built, TClass{C: base, Args: anyTypes(len(base.TypeParams))})
 	if base.mutable() {
 		return &ast.ExprStmt{X: goCall("rbMoveInto", "", embeddedSuper(cls, self), x)}
 	}
@@ -497,7 +497,7 @@ func (f *fctx) inheritedSelfNew(n *parser.CallNode) (expr, bool) {
 		!f.owner.metaOf.isStruct() || !f.owner.metaOf.descendantDefines("initialize", true) {
 		return expr{}, false
 	}
-	self := withNode(f.coerceX(n, expr{x: goExpr(f.selfCode), typ: f.selfType}, TAny{}), TAny{})
+	self := withNode(f.coerce(n, expr{x: goExpr(f.selfCode), typ: f.selfType}, TAny{}), TAny{})
 	if n.Block != nil {
 		return f.universalBlockCall(n, self, "new", callArgs(n), n.Block), true
 	}

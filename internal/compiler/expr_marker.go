@@ -52,15 +52,8 @@ func (f *fctx) markerCall(n parser.Node, recv expr, name string, args []parser.N
 	}
 	out := f.newTmp()
 	f.varDecl(out, f.c.goType(t), nil)
-	f.openIf(nil, goCall("bool", "", goExpr(rv)))
-	f.indent++
-	f.assignTo(goExpr(out), f.coerceX(n, arm("TrueClass"), t))
-	f.indent--
-	f.elseBlock()
-	f.indent++
-	f.assignTo(goExpr(out), f.coerceX(n, arm("FalseClass"), t))
-	f.indent--
-	f.closeBlock()
+	f.ifElseInto(out, nil, goCall("bool", "", goExpr(rv)),
+		func() ast.Expr { return f.coerce(n, arm("TrueClass"), t) }, func() ast.Expr { return f.coerce(n, arm("FalseClass"), t) })
 	return expr{x: goExpr(out), typ: t}, true
 }
 
@@ -90,14 +83,14 @@ func (f *fctx) mixedArrayOp(n parser.Node, recv expr, name string, args []parser
 		return expr{}, false
 	}
 	if isAny(at) {
-		r := f.noteConvX(n, rbAsCall(f.c.goType(j), f.coerce(n, recv, TAny{}), j.String()))
+		r := f.noteConv(n, rbAsCall(f.c.goType(j), f.coerce(n, recv, TAny{}), j.String()))
 		return f.genMethodCall(n, expr{x: r, typ: j}, name, args, nil), true
 	}
 	r := f.coerce(n, recv, TAny{})
 	r = f.pinX(r)
-	r = f.noteConvX(n, rbAsCall(f.c.goType(j), r, j.String()))
+	r = f.noteConv(n, rbAsCall(f.c.goType(j), r, j.String()))
 	arg := f.genExpr(args[0], nil)
-	ac := f.noteConvX(n, rbAsCall(f.c.goType(j), f.coerce(args[0], arg, TAny{}), j.String()))
+	ac := f.noteConv(n, rbAsCall(f.c.goType(j), f.coerce(args[0], arg, TAny{}), j.String()))
 	return f.genMethodCall(n, expr{x: r, typ: j}, name, []parser.Node{&exprNode{e: expr{x: ac, typ: j}}}, nil), true
 }
 

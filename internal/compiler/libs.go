@@ -503,7 +503,7 @@ func (f *fctx) genRuntimeRequire(n *parser.CallNode) expr {
 	if !ok && len(args) == 1 && (n.Name == "require" || inGem) { // a computed name: checked against the compiled files at run time
 		a := f.genExpr(args[0], f.cls("String"))
 		if !typeEq(a.typ, f.cls("String")) {
-			a.x = rbAsCall("String", f.coerceX(args[0], a, TAny{}), "String")
+			a.x = rbAsCall("String", f.coerce(args[0], a, TAny{}), "String")
 		}
 		f.c.needRequireTable = true
 		if dir != "" {

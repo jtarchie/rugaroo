@@ -123,7 +123,7 @@ func blockArrayNew(v parser.Node) *parser.CallNode {
 		return nil
 	}
 	args := callArgs(c)
-	if !isArrayConst(c.Receiver) || len(args) != 1 {
+	if !isTopConst(c.Receiver, "Array") || len(args) != 1 {
 		return nil
 	}
 	if _, s := args[0].(*parser.SplatNode); s {
@@ -136,17 +136,6 @@ func blockArrayNew(v parser.Node) *parser.CallNode {
 func (f *fctx) blockNewTable(n *parser.LocalVariableWriteNode, ann, exp Type) bool {
 	bn := blockArrayNew(n.Value)
 	return ann == nil && exp == nil && bn != nil && !f.lenient() && f.rowWritten(n.Name) && f.freshRowsBlock(bn)
-}
-
-// isArrayConst reports `Array` or `::Array`.
-func isArrayConst(n parser.Node) bool {
-	switch r := n.(type) {
-	case *parser.ConstantReadNode:
-		return r.Name == "Array"
-	case *parser.ConstantPathNode:
-		return r.Parent == nil && r.Name != nil && *r.Name == "Array"
-	}
-	return false
 }
 
 // freshRowsBlock reports a block whose value is a new Array each time (a literal, `Array.new(...)`, `[...] * n`) or a
@@ -176,7 +165,7 @@ func (f *fctx) freshRowsBlock(c *parser.CallNode) bool {
 		return f.arrayLitLocal(v.Name)
 	case *parser.CallNode:
 		if v.Name == "new" {
-			return isArrayConst(v.Receiver)
+			return isTopConst(v.Receiver, "Array")
 		}
 		_, lit := v.Receiver.(*parser.ArrayNode)
 		return v.Name == "*" && lit
@@ -629,16 +618,9 @@ func (f *fctx) noteElem(open *bool, elems *[]Type, args ...parser.Node) {
 }
 
 // noteConv records a conversion site for analyze.
-func (f *fctx) noteConvX(n parser.Node, x ast.Expr) ast.Expr {
-	if n != nil {
-		f.noteConv(n, goRender(x))
-	}
-	return x
-}
-
-func (f *fctx) noteConv(n parser.Node, code string) string {
+func (f *fctx) noteConv(n parser.Node, x ast.Expr) ast.Expr {
 	if n == nil { // an adapter's own conversion (procArityAdapter): no source site to record
-		return code
+		return x
 	}
 	if f.pass == 1 && f.convs != nil {
 		f.convs[n.GetLocation().StartOffset] = true
@@ -646,10 +628,10 @@ func (f *fctx) noteConv(n parser.Node, code string) string {
 	if f.pass == 2 && f.c.convs != nil && (f.storing > 0 || !f.lenient()) {
 		// keyed by what it converts to as well: the untyped baseline's rbAs[*Hash[any, any]] at a site is not the typing's
 		// rbAs[*Hash[Symbol, Boolean]] there, which can fail on the Hash's contents (decision 444)
-		target, _, _ := strings.Cut(code, "(")
+		target, _, _ := strings.Cut(goRender(x), "(")
 		f.c.convs[fmt.Sprintf("%s:%d:%s", f.f.Name, n.GetLocation().StartOffset, target)] = true
 	}
-	return code
+	return x
 }
 
 // selfCallingProc is `x = lambda { ... x ... }` (or proc, or ->): a literal block reading the local it is assigned to.
