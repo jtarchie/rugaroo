@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -29,14 +30,14 @@ func (c *Compiler) loadSigs(sources []Source) {
 		seen[dir] = true
 		c.loadSigDir(dir, false)
 	}
-	c.loadGemSigs()
-	c.loadBundledCollection(c.loadRBSCollections(sources, seen))
-	for _, lib := range c.gemDirs { // a gem's own sig/ beside its lib/ (decision 306), after the vendored ones it may need patching by
-		if dir := filepath.Join(filepath.Dir(lib), "sig"); filepath.Base(lib) == "lib" && !seen[dir] {
-			seen[dir] = true
-			c.loadSigDir(dir, true)
+	c.loadGemSigSources(sources, seen, func() {
+		for _, lib := range c.gemDirs { // a gem's own sig/ beside its lib/ (decision 306), after the vendored ones it may need patching by
+			if dir := filepath.Join(filepath.Dir(lib), "sig"); filepath.Base(lib) == "lib" && !seen[dir] {
+				seen[dir] = true
+				c.loadSigDir(dir, true)
+			}
 		}
-	}
+	})
 	for _, path := range slices.Sorted(maps.Keys(c.parsed)) { // a foo.rbs beside foo.rb, as roundhouse and spinel write them: hints, so last, any other sig wins (decision 404)
 		if side := strings.TrimSuffix(path, ".rb") + ".rbs"; side != path {
 			_ = c.loadSigFile(side, true, true) // a hint it cannot read is no hint (a source named with a NUL byte has no sidecar)
@@ -47,12 +48,15 @@ func (c *Compiler) loadSigs(sources []Source) {
 // loadGemSigs parses the vendored gem signatures embedded in the compiler's
 // gemSigs FS (decision 160). They are keyed by class name like a user's, so a
 // program that carries a class of the same qualified name gets its types.
-func (c *Compiler) loadGemSigs() {
+func (c *Compiler) loadGemSigs(want func(gem string) bool) {
 	if c.gemSigs == nil {
 		return
 	}
 	paths, _ := fs.Glob(c.gemSigs, "sig/gems/*/*.rbs") // the pattern is constant
 	for _, p := range paths {
+		if !want(path.Base(path.Dir(p))) {
+			continue
+		}
 		data, err := fs.ReadFile(c.gemSigs, p)
 		if err != nil {
 			c.errorf(nil, nil, "%s: %v", p, err)

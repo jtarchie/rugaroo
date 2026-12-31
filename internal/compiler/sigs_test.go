@@ -36,7 +36,7 @@ func TestSigsMergeUserWins(t *testing.T) {
 		"sig/gems/g/foo.rbs": {Data: []byte("class Foo\n  def a: () -> Symbol\n  def g: () -> Float\n  attr_reader x: Symbol\n  attr_reader y: Symbol\nend\n")},
 	}}
 	c.loadSigDir(dir, false)
-	c.loadGemSigs()
+	c.loadGemSigs(func(string) bool { return true })
 	for name, want := range map[string]string{"a": "Integer", "b": "String", "g": "Float"} {
 		if got := sigReturn(t, c, name); got != want {
 			t.Errorf("Foo#%s returns %q, want %q", name, got, want)

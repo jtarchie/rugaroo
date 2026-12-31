@@ -133,6 +133,7 @@ type Compiler struct {
 	loadPath              []string                   // -I directories (decision 131)
 	gemDirs               []string                   // installed gems' lib dirs, searched after loadPath: their files are gem code (decision 173)
 	sigs                  map[string]*rbs.ClassDecl  // .rbs signatures by qualified class name (decision 160)
+	oracle                map[string]*rbs.ClassDecl  // RUGAROO_SIG_ORACLE: the gems' signatures, set aside
 	gemSigs               fs.FS                      // vendored gem `.rbs` signatures (decision 160), or nil
 	autoloaded            map[string]bool            // boot-resolved autoload files: loaded where their autoload registers (decision 175)
 	lazyAutoloads         map[string]bool            // autoload files boot registered and never loaded (decision 444)
@@ -1499,7 +1500,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	opts.binNodes = c.binFlow()
 	opts.warnings = c.shownWarnings() // the tail's bodies warn too
 	if c.env.UntypedReport != "" {
-		opts.whyReport = c.untypedReport()
+		opts.whyReport = c.untypedReport() + c.sigOracle()
 	}
 	c.codegen.report(formatted, ferr)
 	c.typeAgree(formatted)

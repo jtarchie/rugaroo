@@ -28,6 +28,7 @@ type envConfig struct {
 	UntypedWhy    bool   // RUGAROO_UNTYPED_WHY: each dynamic-call warning names where its untyped receiver came from
 	CodegenCheck  bool   // RUGAROO_CODEGEN_CHECK: each conversion the final pass emits at an argument, return or ivar store, by cost (codegencheck.go)
 	UntypedReport string // RUGAROO_UNTYPED_REPORT: the roots of untyped receivers ranked by dynamic-call sites, to stderr (1) or a file (untypedreport.go)
+	SigOracle     string // RUGAROO_SIG_ORACLE: compile gems without signatures and report what each one says beside what was inferred (sigoracle.go)
 	IntOverflow   string // RUGAROO_INT_OVERFLOW: raise (default), wrap or promote; the CLI's --int-overflow sets it (decision 372)
 	RegexpCompile string // RUGAROO_REGEXP_COMPILE: lazy (default) or eager; the CLI's --regexp-compile sets it (decision 471)
 	NilCheck      string // RUGAROO_NIL_CHECK: compile (default) or runtime; the CLI's --nil-check sets it (decision 393)
@@ -72,6 +73,7 @@ func loadEnv() envConfig {
 		UntypedWhy:    set("RUGAROO_UNTYPED_WHY"),
 		CodegenCheck:  set("RUGAROO_CODEGEN_CHECK"),
 		UntypedReport: os.Getenv("RUGAROO_UNTYPED_REPORT"),
+		SigOracle:     os.Getenv("RUGAROO_SIG_ORACLE"),
 		IntOverflow:   os.Getenv("RUGAROO_INT_OVERFLOW"),
 		RegexpCompile: os.Getenv("RUGAROO_REGEXP_COMPILE"),
 		NilCheck:      os.Getenv("RUGAROO_NIL_CHECK"),
