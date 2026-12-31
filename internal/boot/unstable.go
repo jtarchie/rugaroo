@@ -254,6 +254,7 @@ var envSwitches = map[string]bool{"": true, "0": true, "1": true, "true": true, 
 func (m *Manifest) bootChanged(ctx context.Context, changes *[]envChange) (again *Manifest, fixed []Unstable) {
 	all := *changes
 	start := time.Now()
+	patient := false
 	for {
 		env := []string{checkEnv, "RUGAROO_BOOT_HOST=1"}
 		var spec strings.Builder
@@ -263,7 +264,12 @@ func (m *Manifest) bootChanged(ctx context.Context, changes *[]envChange) (again
 		if spec.Len() > 0 {
 			env = append(env, "RUGAROO_BOOT_ENV="+spec.String())
 		}
-		got, err := m.againSoon(ctx, env)
+		got, err := m.againSoon(ctx, env, changedGrace+4*m.took)
+		if errors.Is(err, context.DeadlineExceeded) && !patient { // a busy machine, or a server started: which one, a longer wait tells
+			patient = true
+			got, err = m.againSoon(ctx, env, 6*(changedGrace+4*m.took))
+			start = time.Now()
+		}
 		if err == nil {
 			again = got
 			break
@@ -312,9 +318,9 @@ func withoutCulprits(changes []envChange, err error) []envChange {
 
 var changedGrace = 10 * time.Second // a variable so tests can shrink it
 
-// againSoon is again for at most a few times what the first boot took: another environment may start a server.
-func (m *Manifest) againSoon(ctx context.Context, env []string) (*Manifest, error) {
-	ctx, cancel := context.WithTimeout(ctx, changedGrace+4*m.took)
+// againSoon is again for at most limit, a few times what the first boot took: another environment may start a server.
+func (m *Manifest) againSoon(ctx context.Context, env []string, limit time.Duration) (*Manifest, error) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	return m.again(ctx, env...)
 }

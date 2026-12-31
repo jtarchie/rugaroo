@@ -4357,4 +4357,22 @@ module DynamicTests
       assert_equal "private method 'hidden'", refused { a.send(:same, a.hidden) }
     end
   end
+
+  class GenericBox
+    #: [T] (T) -> T
+    def put(v) = v
+
+    #: [T] (T, Array[T]) -> Array[T]
+    def add(v, xs) = xs + [v]
+  end
+
+  # a method with type parameters of its own, on a receiver only the run knows (decision 653)
+  class GenericMethodTest < Minitest::Test
+    def test_generic_method_on_untyped
+      box = [GenericBox.new, "s"].first #: untyped
+      assert_equal 3, box.put(3)
+      assert_equal "x", box.put("x")
+      assert_equal [2, 1], box.add(1, [2])
+    end
+  end
 end

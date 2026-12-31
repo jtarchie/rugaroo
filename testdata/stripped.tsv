@@ -41,7 +41,6 @@ test/json		Array[Array[Integer] | Integer] where Array[Integer] | Integer is exp
 test/number		possibly-nil Integer? where Integer is expected; check it first (`if x`, `x ||= ...`, `return unless x`) in `o.v`
 test/object		def_delegators: the type of @cards must be declared to delegate to it (`# @rbs @cards: T`, or `@cards = ... #: T` in initialize)
 test/pattern	test_static_arms	deconstruct must return an Array, not Integer
-test/ractor	test_args_are_copied	undefined method << for tuple [Integer, Array[Integer]]
 test/rxjson	test_untyped_integer_subject_raises	Integer where String is expected
 test/rxjson	test_untyped_nil_and_symbol_subjects	nil where String is expected
 test/rxjson	test_untyped_receivers_and_arguments	Integer where String is expected

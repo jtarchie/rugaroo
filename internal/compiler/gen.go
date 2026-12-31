@@ -124,7 +124,7 @@ type fctx struct {
 	encOff           bool                     // inside a call encCall already settled
 	binParams        bool                     // binding that closure's params
 	viewSplat        bool                     // binding a windowSafe block's params: destructuring copies out of the window (decision 386)
-	zipVal           bool                     // the iterator loop is zip's [E, U?] with U = Integer/Float: pairs open to rbOpt (decision 396)
+	zipOpen          string                   // the iterator loop is zip's [E, U?]: Val when its pairs open to rbOpt (decision 396), Flat to a leaf's *C (decision 360)
 	bodyStmts        parser.Node              // the statements of the method or block body being generated (noteBinStmt)
 	noOwnSend        bool                     // generating ownSendOrName's by-name arm: Kernel#send, not a class's own
 	retryDepth       int                      // f.closures where retryFlag was set: a block's retry can't reach it

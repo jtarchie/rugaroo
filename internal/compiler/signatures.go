@@ -213,6 +213,9 @@ func (c *Compiler) resolveMethod(m *Method) {
 		if err != nil {
 			c.errorf(f, m.Node, "%v", err)
 		}
+		if unsigned {
+			c.instanceBlocks(m, sig)
+		}
 		m.sig = sig
 	}
 	sc := typeScope{class: m.Owner, lex: m.Scope, methodTPs: m.sig.TypeParams, srcPos: srcPos{f, m.Line}}
@@ -282,6 +285,9 @@ func (c *Compiler) resolveBlock(m *Method, sc typeScope, unsigned bool) bool {
 func (c *Compiler) finishBlock(m *Method, passed bool) {
 	if m.Block != nil && m.Block.Self == nil && !m.Block.Untyped && c.gemFile(m.File) && keepsBlock(m) {
 		m.Block = storedBlock(m) // a gem's signature leaves out the self a kept block runs with
+	}
+	if m.Block != nil && m.Block.Self == nil && m.Block.Untyped && !passed && c.gemFile(m.File) {
+		m.Block.Self = c.evaledSelf(m, map[*Method]bool{})
 	}
 	c.typeStoredBlock(m.Block)
 	if m.Block != nil && !passed {

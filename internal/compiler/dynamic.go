@@ -255,7 +255,7 @@ func (c *Compiler) emitCallTables() {
 }
 
 // dynEntry is the method a dynamic call of name reaches on cls, if it can
-// be called without a block and without type arguments, and whether it is
+// be called without a block, and whether it is
 // private (the dispatchers call method_missing and respond_to_missing?
 // whatever their visibility).
 func (c *Compiler) dynEntry(cls *Class, name string) (*entry, bool) {
@@ -268,7 +268,10 @@ func (c *Compiler) dynEntry(cls *Class, name string) (*entry, bool) {
 			e = b
 		}
 	}
-	if e == nil || e.M.generic() && (e.M.Block == nil || !c.dynBlockable(name, e.M)) || e.M.Block != nil && !c.dynBlockable(name, e.M) {
+	if e == nil || e.M.Block != nil && !c.dynBlockable(name, e.M) {
+		return nil, false
+	}
+	if e.M.generic() && e.M.Block == nil && (e.M.File == nil || e.M.File.isPrelude()) { // a core method's has a form for untyped arguments of its own
 		return nil, false
 	}
 	if len(cls.TypeParams) > 0 && growsTypeParams(cls, e) {

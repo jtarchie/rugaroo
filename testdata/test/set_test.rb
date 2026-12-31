@@ -412,4 +412,36 @@ module SetTests
       assert_equal true, s.include?(1.0)
     end
   end
+
+  class Word < String; end
+
+  # A String subclass's object is eql? to a String of the same text (decision 646).
+  class SetWordTest < Minitest::Test
+    #: (untyped) -> untyped
+    def words(x) = x
+
+    #: (untyped) -> untyped
+    def strings(x) = x
+
+    def test_word_and_string
+      r = Set[Word.new("ab")]
+      assert_equal "[Set[], Set[], Set[]]", [r.difference(Set["ab"]), r - Set["ab"], Set["ab"] - r].inspect
+      assert_equal [1, true, false], [(r & Set["ab"]).size, r.intersect?(Set["ab"]), r.disjoint?(Set["ab"])]
+      assert_equal [true, true, false], [r.include?("ab"), r == Set["ab"], r.include?("b")]
+      assert_equal [true, true, true], [r.subset?(Set["ab"]), Set["ab"].superset?(r), Set["ab"].include?(Word.new("ab"))]
+      assert_equal "[Set[], Set[]]", [words(r) - Set["ab"], strings(Set["ab"]) - r].inspect
+      q = r.dup
+      q.delete("ab")
+      assert_empty q
+      assert_empty r.dup.subtract(["ab"])
+    end
+
+    def test_hash_key
+      h = { Word.new("k") => 1 }
+      assert_equal [1, true, nil], [h["k"], h.key?("k"), h["j"]]
+      assert_equal 2, { "k" => 2 }[Word.new("k")]
+      h.delete("k")
+      assert_empty h
+    end
+  end
 end

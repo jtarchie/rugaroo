@@ -524,7 +524,7 @@ class Set < Object
 
   #: (untyped) -> Array[E]
   def __eql_elems(o) = %x{
-    xs, _, _ := rbSetElems[E](o)
+    xs, _, _ := rbSetElems(self, o)
     return xs
   }
 
@@ -534,7 +534,7 @@ class Set < Object
     if _, ok := rbUnbox(o).(Set_Any); !ok {
       panic(NewArgumentError(Ref(String("value must be a set"))))
     }
-    xs, n, _ := rbSetElems[E](o)
+    xs, n, _ := rbSetElems(self, o)
     both := Integer(0)
     for _, x := range xs.s {
       if Set_IncludeQ(self, x) {

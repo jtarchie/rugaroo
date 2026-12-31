@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -146,6 +147,23 @@ func TestFindUnstableEnvHang(t *testing.T) {
 	}
 	if got := m.envChanges(func(string) bool { return false }, nil); len(got) != 1 || got[0].Name != "FAKE_KEY" {
 		t.Errorf("a variable only the program reads, and that is not set, would be changed: %d", len(got))
+	}
+}
+
+// A boot that a busy machine makes slow is given more time, so that its variables are not taken for ones the load phase
+// needs as they are.
+func TestFindUnstableEnvSlow(t *testing.T) {
+	needRuby(t)
+	defer func(d time.Duration) { changedGrace = d }(changedGrace)
+	changedGrace = time.Second
+	t.Setenv("FAKE_KEY", "build-time-fake")
+	once := strconv.Quote(filepath.Join(t.TempDir(), "once"))
+	m, us := findEnv(t, envMacro+"  key = ENV['FAKE_KEY']\n  if ENV['FAKE_SLOW'] && !File.exist?("+once+")\n    File.write("+once+", '')\n    sleep 600\n  end\n  set :key, key\nend\n")
+	if got := fixedNames(us); len(got) > 0 {
+		t.Errorf("fixed: %q", got)
+	}
+	if got := marked(m, us); got["key"] != "FAKE_KEY" {
+		t.Errorf("found %v", got)
 	}
 }
 
