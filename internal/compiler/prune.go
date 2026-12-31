@@ -1033,6 +1033,10 @@ func (p *pruner) visit(x ast.Node) bool {
 				p.pending[cc] = names // visited once every name is kept
 				continue
 			}
+			if name := p.anyViewClass(cc.List); name != "" {
+				p.pending[cc] = []string{name}
+				continue
+			}
 			if len(cc.List) == 1 && p.undeclaredType(cc.List[0]) {
 				p.pending[cc] = []string{""} // a lib's type the program never loaded (decision 155): the case is dead, never kept
 				continue
@@ -1391,6 +1395,22 @@ func (p *pruner) slimInterfaces(f *ast.File) {
 			it.Methods.List = slim
 		}
 	}
+}
+
+// anyViewClass is X for a `case X_Any:` while nothing kept names X: that interface is `_ToAny() *X[any]`, which only an X has.
+func (p *pruner) anyViewClass(list []ast.Expr) string {
+	if len(list) != 1 {
+		return ""
+	}
+	id, ok := list[0].(*ast.Ident)
+	if !ok {
+		return ""
+	}
+	name, ok := strings.CutSuffix(id.Name, "_Any")
+	if !ok || !p.isInterface(id) || len(p.byName[name]) == 0 || p.names[name] {
+		return ""
+	}
+	return name
 }
 
 // isInterface reports whether type expression e is an interface: a literal, or a declared interface type.

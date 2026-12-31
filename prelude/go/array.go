@@ -5,6 +5,7 @@ package prelude
 
 import (
 	"fmt"
+	"iter"
 	"math/big"
 	"slices"
 	"strconv"
@@ -431,11 +432,11 @@ func rbSplatAny(x any) []any {
 	case Range_Any: // `Array(1..3)`
 		return Range_ToA(v._ToAny()).s
 	case Enumerator_Any:
-		return v._ToAny().ToA().s
+		return slices.Collect(iter.Seq[any](v._ToAny().seq)) // its field: naming ToA here would keep every class's
 	case *Time:
-		return v.ToA().s
+		return rbTimeArray(v).s
 	case *MatchData:
-		return rbAnySlice(v.ToA())
+		return rbAnySlice(&Array[*String]{s: v.groups})
 	}
 	return []any{x}
 }
