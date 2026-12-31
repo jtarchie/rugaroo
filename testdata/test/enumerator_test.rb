@@ -1511,7 +1511,9 @@ module EnumeratorTests
       assert_equal Enumerator::Chain, c.class
       assert_equal "#<Enumerator::Chain: [#<Enumerator: [1, 2]:each>, [3]]>", c.inspect
       assert_equal [1, 2, 3], ([1].each + [2].each + [3]).to_a
-      assert_equal [1, 2, 3, 4, 5], [1, 2].chain([3], 4..5).to_a
+      assert_equal [1, 2, 3, 4, 5], [1, 2].chain([3], [4, 5]).to_a
+      assert_equal [1, 2, 3, 4], [1, 2].chain(3..4).to_a
+      assert_equal [1, 2, 3, 4], (1..2).chain([3].each).chain([4]).to_a
       assert_equal [1, 2, 3, 4, 5], ([1, 2].each + (3..)).first(5)
     end
 

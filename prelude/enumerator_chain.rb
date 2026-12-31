@@ -57,13 +57,20 @@ class Enumerator
 end
 
 module Enumerable
-  # chain: self's elements, then each other's, read as they are asked for.
-  #: (*(Array[E] | Range[E] | Enumerator[E] | Enumerator::Chain[E])) -> Enumerator::Chain[E]
+  # chain: self's elements, then each other's, read as they are asked for. Several arguments are Arrays; one may also be
+  # a Range or an Enumerator.
+  #: (*Array[E]) -> Enumerator::Chain[E]
   def chain(*others) = %x{
     parts := []rbChainPart[E]{{self.Each(), rbCountSize(any(self)), any(self)}}
     for _, o := range rest_ {
-      parts = append(parts, rbChainPart[E]{rbChainArg[E](o), rbCountSize(o), o})
+      parts = append(parts, rbChainPart[E]{Array_Each(o), rbCountSize(o), o})
     }
     return &Enumerator_Chain[E]{parts: parts}
   }
+
+  #: (Range[E]) -> Enumerator::Chain[E]
+  def __chain_range(other) = %x{ return rbChainOf(self.Each(), any(self), other.Each(), any(other)) }
+
+  #: (Enumerator[E]) -> Enumerator::Chain[E]
+  def __chain_enumerator(other) = %x{ return rbChainOf(self.Each(), any(self), other.seq, any(other)) }
 end

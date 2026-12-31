@@ -144,23 +144,6 @@ func rbChainOf[E comparable](a func(func(E) bool), shownA any, b func(func(E) bo
 	return &Enumerator_Chain[E]{parts: []rbChainPart[E]{{a, rbCountSize(shownA), shownA}, {b, rbCountSize(shownB), shownB}}}
 }
 
-// rbChainArg is the elements of one of chain's arguments.
-func rbChainArg[E comparable](v any) func(func(E) bool) {
-	switch x := v.(type) {
-	case *Range[E]:
-		return x.Each()
-	case *Enumerator[E]:
-		return x.seq
-	case *Enumerator_Chain[E]:
-		return x.Each()
-	}
-	xs, ok := rbConv[*Array[E]](v)
-	if !ok {
-		panic(rbConvError(v, "Array"))
-	}
-	return Array_Each(xs)
-}
-
 func rbChainSeq[E comparable](parts []rbChainPart[E]) func(func(E) bool) {
 	return func(yield func(E) bool) {
 		for _, p := range parts {
