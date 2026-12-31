@@ -3070,4 +3070,28 @@ module HashTests
       assert_equal "FrozenError: can't modify frozen Hash: {b: 2}", hash_raised { h.shift }
     end
   end
+
+  # A class with == and hash but the default eql? (rubocop's Severity): its hash counts inside an Array's or a Struct's,
+  # and it is still a key by identity.
+  class HashOnly
+    attr_reader :n
+
+    def initialize(n)
+      @n = n
+    end
+
+    def ==(other) = other.is_a?(HashOnly) && n == other.n
+    def hash = n.hash
+  end
+  Holder = Struct.new(:key, :value)
+
+  class HashWithoutEqlTest < Minitest::Test
+    def test_hash_without_eql
+      a = HashOnly.new(1)
+      b = HashOnly.new(1)
+      assert_equal [true, true, true], [[a].hash == [b].hash, [a, 1].hash == [b, 1].hash, Holder.new(a, 1).hash == Holder.new(b, 1).hash]
+      assert_equal [2, nil, 1, 2], [[a, b].uniq.size, { a => 1 }[b], { a => 1 }[a], [[a], [b]].uniq.size]
+      assert_equal [2, 0, 1, false, true], [[a, b].tally.size, ([a] & [b]).size, ([a] - [b]).size, [a].eql?([b]), [a] == [b]]
+    end
+  end
 end

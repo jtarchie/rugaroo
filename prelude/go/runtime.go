@@ -1251,6 +1251,9 @@ func rbKeyHash(k any) uint64 {
 	if h, ok := rbValueKey(k); ok {
 		return h
 	}
+	if v, ok := k.(interface{ Hash() Integer }); ok { // hash without eql?: a key by identity, but its hash is in an Array's of it
+		return uint64(v.Hash())
+	}
 	return rbHashComparable(k)
 }
 
