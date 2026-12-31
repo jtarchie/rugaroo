@@ -7004,7 +7004,43 @@ module ControlTests
     end
   end
 
+  class IteratorReturns
+    def initialize(xs) = @xs = xs
+
+    def expand
+      r = @xs.map { |x| yield x }
+      r.size
+    end
+
+    def each_until(stop, log)
+      expand do |x|
+        return if x == stop
+        next if x == 2
+
+        yield x
+      end
+      log << :end
+    ensure
+      log << :ensure
+    end
+  end
+
   class ControlBlockReturnTest < Minitest::Test
+    # an iterator's closure block returns from the iteration (decision 637)
+    def test_return_from_an_iterators_block
+      log = [] #: Array[Symbol]
+      seen = [] #: Array[Integer]
+      IteratorReturns.new([1, 2, 3, 4]).each_until(4, log) { |x| seen << x }
+      IteratorReturns.new([1, 2, 3, 4]).each_until(9, log) { |x| seen << x }
+      IteratorReturns.new([1, 2, 3, 4]).each_until(4, log) { |x| break if x == 3 }
+      IteratorReturns.new([5, 6]).each_until(6, log) do |x|
+        IteratorReturns.new([x, 7]).each_until(7, log) { |y| seen << y }
+      end
+      assert_equal [1, 3, 1, 3, 4, 5], seen
+      assert_equal %i[ensure end ensure ensure ensure ensure], log
+      assert_raises(ArgumentError) { IteratorReturns.new([1]).each_until(4, log) { raise ArgumentError, "x" } }
+    end
+
     def test_return_after_its_method_returned_raises_local_jump_error
       k = BlockKeeper.new
       assert_nil k.arm
@@ -7228,6 +7264,35 @@ module ControlTests
       assert_equal "missing keyword: :n", e.message
       e = assert_raises(ArgumentError) { CONTROL_KW_HASH.fetch(:b).call(1, k: 2, q: 3) }
       assert_equal "unknown keyword: :q", e.message
+    end
+  end
+
+  # two clauses bind the same name and only one reads it
+  class RescueUnusedTest < Minitest::Test
+    def test_second_unused
+      out = []
+      begin
+        raise "a"
+      rescue ArgumentError => e
+        out << "argument"
+      rescue => e
+        out << e.message
+      end
+      begin
+        raise "b"
+      rescue => e
+        out << "failed"
+      end
+      begin
+        raise "c"
+      rescue => e
+        [1].each { |e| out << e.to_s }
+      end
+      begin
+        raise "d"
+      rescue => e
+      end
+      assert_equal %w[a failed 1], out
     end
   end
 
@@ -7924,6 +7989,80 @@ module ControlTests
       b.noisy(log) { 1 }
       assert_raises(KeyError) { b.noisy(log) { raise KeyError, "k" } }
       assert_equal %w[NilClass KeyError], log
+    end
+  end
+end
+
+# An exception class's own @cause and @message are its own: MRI keeps the exception's elsewhere (decision 103).
+module ControlTests
+  class OwnExceptionIvarsTest < Minitest::Test
+    class Located < StandardError
+      attr_reader :cause, :node
+
+      def initialize(cause:, node:)
+        super()
+        @cause = cause
+        @node = node
+      end
+
+      def message = "at #{@node}: #{@cause.message}"
+    end
+
+    class Numbered < StandardError
+      #: (Integer) -> void
+      def initialize(n)
+        super("odd")
+        @cause = n
+        @message = :sym
+      end
+
+      def mine = [@cause, @message]
+    end
+
+    class NoSuper < StandardError
+      #: (String) -> void
+      def initialize(text)
+        @message = text
+      end
+    end
+
+    def test_a_cause_of_its_own
+      e = assert_raises(Located) do
+        raise KeyError, "inner"
+      rescue KeyError => k
+        raise Located.new(cause: k, node: 7)
+      end
+      assert_equal ["at 7: inner", KeyError, 7], [e.message, e.cause.class, e.node]
+    end
+
+    def test_ivars_of_other_types
+      e = assert_raises(Numbered) do
+        raise "first"
+      rescue RuntimeError
+        raise Numbered.new(3)
+      end
+      assert_equal [[3, :sym], "first", "odd"], [e.mine, e.cause&.message, e.message]
+    end
+
+    class Missing < KeyError
+      #: (Symbol) -> void
+      def initialize(name)
+        super("missing")
+        @key = name
+        @receiver = 5
+      end
+
+      def mine = [@key, @receiver]
+    end
+
+    def test_a_key_error_of_its_own
+      e = Missing.new(:a)
+      assert_equal [[:a, 5], "missing"], [e.mine, e.message]
+      assert_raises(ArgumentError) { e.key }
+    end
+
+    def test_message_without_super_is_the_class
+      assert_equal "ControlTests::OwnExceptionIvarsTest::NoSuper", NoSuper.new("text").message
     end
   end
 end

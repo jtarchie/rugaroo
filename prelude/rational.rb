@@ -383,4 +383,17 @@ module Kernel
   def Rational(n, d = 1) = %x{
     return rbRational(n, d)
   }
+
+  # exception: false answers nil where Rational would raise
+  #: (untyped, ?untyped, ?exception: untyped) -> Rational?
+  def __Rational_kw(n, d = 1, exception: true)
+    raise ArgumentError, "expected true or false as exception: #{exception.inspect}" unless exception == true || exception == false
+    return Rational(n, d) if exception
+
+    begin
+      Rational(n, d)
+    rescue ArgumentError, TypeError, RangeError, ZeroDivisionError
+      nil
+    end
+  end
 end

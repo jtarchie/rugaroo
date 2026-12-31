@@ -125,19 +125,19 @@ class Complex < Object
 
   #: () -> Integer
   def to_i = %x{
-    rbComplexReal(self)
+    rbComplexReal(self, "Integer")
     return rbAs[Integer](rbNumTo(self.re, 0), "Integer")
   }
 
   #: () -> Float
   def to_f = %x{
-    rbComplexReal(self)
+    rbComplexReal(self, "Float")
     return Float(rbNumFloat(self.re))
   }
 
   #: () -> Rational
   def to_r = %x{
-    rbComplexReal(self)
+    rbComplexReal(self, "Rational")
     return rbNumTo(self.re, 1).(*Rational)
   }
 
@@ -284,6 +284,19 @@ module Kernel
 
   #: (untyped, ?untyped) -> Complex
   def Complex(re, im = 0) = %x{ return rbComplexMake(re, im) }
+
+  # exception: false answers nil where Complex would raise
+  #: (untyped, ?untyped, ?exception: untyped) -> Complex?
+  def __Complex_kw(re, im = 0, exception: true)
+    raise ArgumentError, "expected true or false as exception: #{exception.inspect}" unless exception == true || exception == false
+    return Complex(re, im) if exception
+
+    begin
+      Complex(re, im)
+    rescue ArgumentError, TypeError
+      nil
+    end
+  end
 end
 
 class String

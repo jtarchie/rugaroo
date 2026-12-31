@@ -233,6 +233,7 @@ func (f *fctx) genCall(n *parser.CallNode, expected Type) expr {
 
 func (f *fctx) genCall0(n *parser.CallNode, expected Type) expr {
 	defer f.afterCall(n) // after the arguments, which still read narrowed ivars
+	n = f.indexNew(n)
 	if e, ok := f.strCall(&n); ok {
 		return e
 	}
@@ -445,6 +446,8 @@ var storeNames = map[string]bool{"<<": true, "push": true, "append": true, "unsh
 
 // genMethodCall dispatches a call on an already-generated receiver.
 func (f *fctx) genMethodCall(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
+	block = f.c.spreadBlock(f.yieldRecv(recv.typ), name, args, block)
+	name = f.c.sizeOf(f.f, recv.typ, n, name)
 	if e, ok := f.pValue(n, recv, name, args, block); ok {
 		return e
 	}
@@ -581,6 +584,29 @@ func (f *fctx) getobjCall(n parser.Node, recv expr) expr {
 	return x
 }
 
+// valueNewArgs is `klass.new(a: 1)` on a held Struct/Data class: keywords by member, as genNew's, or the twin that maps
+// a splat at run time (decision 549).
+func (f *fctx) valueNewArgs(n parser.Node, recv expr, args []parser.Node) (string, []parser.Node) {
+	meta := f.metaOfType(recv.typ)
+	if meta == nil || len(meta.metaOf.Subclasses) > 0 {
+		return "new", args
+	}
+	if vr := meta.metaOf.valueRoot(); vr != nil && generatedInit(meta.metaOf) {
+		if kwHasSplat(args) && !f.inValueGen() {
+			return "__kw_new", args
+		}
+		return "new", f.keywordMembers(n, vr, args)
+	}
+	kw, splat, ok := dataKeywords(meta.metaOf, args)
+	switch {
+	case splat:
+		return "__pos_new", args
+	case ok:
+		return "new", kw
+	}
+	return "new", args
+}
+
 func (f *fctx) genMethodCall1(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
 	if _, ok := recv.typ.(TVoid); ok { // a void call's value is nil, as in Ruby: run it, then call on nil (decision 119)
 		recv = f.voidAsNil(recv)
@@ -600,13 +626,8 @@ func (f *fctx) genMethodCall1(n parser.Node, recv expr, name string, args []pars
 	if f.readsCoreVoid(n, recv, name, block) { // whichever override runs answers its own value
 		return f.genDynCall(n, recv, name, args)
 	}
-	if meta := f.metaOfType(recv.typ); name == "new" && meta != nil && len(meta.metaOf.Subclasses) == 0 {
-		if vr := meta.metaOf.valueRoot(); vr != nil && generatedInit(meta.metaOf) { // `klass.new(a: 1)` on a held Struct/Data class: keywords by member, as genNew's
-			if kwHasSplat(args) && !f.inValueGen() { // mapped at run time (decision 549)
-				return f.genMethodCall(n, recv, "__kw_new", args, block)
-			}
-			args = f.keywordMembers(n, vr, args)
-		}
+	if name == "new" {
+		name, args = f.valueNewArgs(n, recv, args)
 	}
 	if e, ok := f.classObjCall(n, recv, name, args, block); ok {
 		return e
@@ -869,6 +890,7 @@ func (f *fctx) partlyLoaded(c *Class, block parser.Node) bool {
 
 // classCall dispatches on a class-typed receiver.
 func (f *fctx) classCall(n parser.Node, t TClass, recv expr, name string, args []parser.Node, block parser.Node) expr {
+	args = f.yielderArgs(n, t, name, args)
 	f.noteYielderFeed(recv, name, args)
 	if t.C.RubyName == "String" || t.C.RubyName == "Symbol" {
 		if list := affixList(name, args); list != nil && block == nil {

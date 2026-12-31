@@ -3983,3 +3983,35 @@ module ArrayTests
     end
   end
 end
+
+module ArrayTests
+  # `a[1..2] = v` widens the element type as `a << v` does.
+  class SliceAssignWidenTest < Minitest::Test
+    def test_range
+      a = [1, 2, 3, 4]
+      a[1..2] = ["x", :y]
+      b = [1, 2, 3]
+      b[1..] = "s"
+      c = [1, 2, 3]
+      r = 0..1
+      c[r] = nil
+      assert_equal [[1, "x", :y, 4], [1, "s"], [nil, 3]], [a, b, c]
+      d = [1, 2, 3]
+      assert_equal [4, "z"], (d[0..1] = [4, "z"])
+      assert_equal [4, "z", 3], d
+    end
+
+    def test_start_and_length
+      a = [1, 2, 3]
+      n = 1
+      a[n, 1] = [1.5, nil]
+      b = %w[a b c]
+      b[0, 2] = :q
+      c = [1, 2, 3]
+      c[0, 2] = [7, 8, 9]
+      d = []
+      d[0, 0] = [1, "a"]
+      assert_equal [[1, 1.5, nil, 3], [:q, "c"], 27, [1, "a"]], [a, b, c.sum, d]
+    end
+  end
+end

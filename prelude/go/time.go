@@ -582,22 +582,44 @@ func rbTimeParseOr(s string, layouts []string, msg string) *Time {
 	panic(NewArgumentError(Ref(String(msg))))
 }
 
-// rbTimeStrptime is Time.strptime over Date's strptime engine (rbDateStrptimeAll, every MRI directive): local time
-// unless the format read a zone, UTC mode for Z/UTC/GMT, a fixed offset otherwise; an epoch is local time too.
+// rbTimeStrptime is Time.strptime over Date's strptime (rbStrptimeFrags, every MRI directive): local time unless the format
+// read a zone, UTC mode for Z/UTC/GMT, a fixed offset otherwise; an epoch is local time too. What is larger than the
+// largest field given is now's.
 func rbTimeStrptime(s, format string) *Time {
-	f, ok := rbDateStrptimeAll(s, format)
+	f, ok := rbStrptimeFrags(s, format)
 	if !ok {
 		panic(NewArgumentError(Ref(String("invalid date or strptime format - '" + s + "' '" + format + "'"))))
 	}
-	switch z := strings.ToUpper(f.zone); {
-	case f.epoch:
-		return &Time{t: time.Date(f.y, time.Month(f.m), f.d, f.h, f.mi, f.s, f.ns, time.UTC).In(time.Local)}
-	case z == "":
-		return &Time{t: time.Date(f.y, time.Month(f.m), f.d, f.h, f.mi, f.s, f.ns, time.Local)}
-	case z == "Z" || z == "UTC" || z == "GMT":
-		return &Time{t: time.Date(f.y, time.Month(f.m), f.d, f.h, f.mi, f.s, f.ns, time.UTC), utc: true}
+	if f.has[rbFSeconds] {
+		return &Time{t: time.Unix(int64(f.v[rbFSeconds]), int64(f.v[rbFNs]))}
 	}
-	return &Time{t: time.Date(f.y, time.Month(f.m), f.d, f.h, f.mi, f.s, f.ns, time.FixedZone("", f.of))}
+	loc, utc := time.Local, false
+	switch z := strings.ToUpper(f.zone); {
+	case z == "":
+	case z == "Z" || z == "UTC" || z == "GMT":
+		loc, utc = time.UTC, true
+	default:
+		loc = time.FixedZone("", f.v[rbFOffset])
+	}
+	now := time.Now().In(loc)
+	if f.has[rbFCwyear] || f.has[rbFCweek] || f.has[rbFCwday] || f.has[rbFWnum0] || f.has[rbFWnum1] || f.has[rbFYday] {
+		f.fill(rbFYear, now.Year())
+		if day := rbDateOfFrags(f); !f.all(rbFMon, rbFMday) {
+			t := rbJDTime(day.jd)
+			f.set(rbFYear, t.Year())
+			f.set(rbFMon, int(t.Month()))
+			f.set(rbFMday, t.Day())
+		}
+	}
+	for _, d := range [][2]int{{rbFYear, now.Year()}, {rbFMon, int(now.Month())}, {rbFMday, now.Day()}, {rbFHour, now.Hour()}, {rbFMin, now.Minute()}} {
+		if f.has[d[0]] {
+			break
+		}
+		f.set(d[0], d[1])
+	}
+	f.fill(rbFMon, 1)
+	f.fill(rbFMday, 1)
+	return &Time{t: time.Date(f.v[rbFYear], time.Month(f.v[rbFMon]), f.v[rbFMday], f.v[rbFHour], f.v[rbFMin], f.v[rbFSec], f.v[rbFNs], loc), utc: utc}
 }
 
 // rbSystemLocal is Go's own Local, which loads lazily from $TZ: restored after ENV.delete("TZ") unset it, it reads the system zone, as MRI.

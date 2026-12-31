@@ -13,17 +13,26 @@ const procArgs = "__rugaroo_args"
 // procArgsWhole is procArgs for `|a = 1, *b|`, the one such list over which MRI spreads no lone Array.
 const procArgsWhole = "__rugaroo_args1"
 
+// lambdaArgs is procArgs for a lambda, over which a lone Array never spreads.
+const lambdaArgs = "__rugaroo_largs"
+
 // lowerProcArgs gives a block whose parameters mix optionals, a rest and trailing names (`|a, b = 5, *c, d|`) the
 // single rest procArgs and a prologue that splits it MRI's way (decision 367): leading names, then optionals while
 // values remain past the trailing names, then the rest, then the trailing names, nil past the end. It reports whether it
 // lowered b, keeping the original list for Proc#parameters.
 func (f *File) lowerProcArgs(b *parser.BlockNode) bool {
 	bp, ok := b.Parameters.(*parser.BlockParametersNode)
-	if !ok || bp.Parameters == nil {
+	if !ok || bp.Parameters == nil || len(bp.Parameters.Posts) == 0 && (len(bp.Parameters.Optionals) == 0 || bp.Parameters.Rest == nil) {
 		return false
 	}
+	return f.lowerArgList(b, false)
+}
+
+// lowerArgList is lowerProcArgs for any list of plain names, a lambda's too, which checks how many it was given.
+func (f *File) lowerArgList(b *parser.BlockNode, lambda bool) bool {
+	bp := b.Parameters.(*parser.BlockParametersNode) //nolint:forcetypeassert // the callers looked at its Parameters
 	ps := bp.Parameters
-	if len(ps.Posts) == 0 && (len(ps.Optionals) == 0 || ps.Rest == nil) || len(ps.Keywords) > 0 || ps.KeywordRest != nil || ps.Block != nil {
+	if len(ps.Keywords) > 0 || ps.KeywordRest != nil || ps.Block != nil {
 		return false
 	}
 	simple := func(nodes []parser.Node) bool {
@@ -42,6 +51,9 @@ func (f *File) lowerProcArgs(b *parser.BlockNode) bool {
 	if len(ps.Requireds)+len(ps.Posts) == 0 && len(ps.Optionals) == 1 {
 		held = procArgsWhole
 	}
+	if lambda {
+		held = lambdaArgs
+	}
 	args := func() parser.Node { return &parser.LocalVariableReadNode{Location: loc, Name: held} }
 	num := func(i int) parser.Node { // no source text: genInteger takes Value
 		return &parser.IntegerNode{Location: parser.Location{StartOffset: loc.StartOffset}, Value: int64(i)}
@@ -59,6 +71,13 @@ func (f *File) lowerProcArgs(b *parser.BlockNode) bool {
 	pre, opt, post := len(ps.Requireds), len(ps.Optionals), len(ps.Posts)
 	shape := func() []parser.Node { return []parser.Node{num(pre), num(opt), num(post)} }
 	var pro []parser.Node
+	if lambda {
+		most := pre + opt + post
+		if isRest {
+			most = -1
+		}
+		pro = append(pro, call(args(), "__check_count", num(pre+post), num(most)))
+	}
 	for i, r := range ps.Requireds {
 		pro = append(pro, write(r.(*parser.RequiredParameterNode).Name, call(args(), "[]", num(i)))) //nolint:forcetypeassert // simple
 	}

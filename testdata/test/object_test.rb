@@ -9024,3 +9024,154 @@ module ObjectTests
     end
   end
 end
+
+module ObjectTests
+  # A visibility call takes the names a declaration returns, and an inherited method's name.
+  class VisibilityFormsTest < Minitest::Test
+    class Vault
+      private attr_reader :pin, :key
+      private attr_accessor :code
+      protected attr_reader :level
+      private def one = 1
+      private(*%i[one])
+      private %i[one]
+      private(*attr_reader(:last), :one)
+      private alias_method :uno, :one
+      private define_method(:two) { 2 }
+
+      def initialize
+        @pin = 1
+        @key = 2
+        @code = 3
+        @level = 4
+        @last = 5
+        @open = 6
+        @rank = 7
+      end
+
+      def all = [pin, key, code, level, last, one, uno, two]
+      def set(v) = (self.code = v; code)
+      def above?(other) = level > other.level || rank > other.rank
+
+      private
+
+      public attr_reader :open
+      public def out = "out"
+      def three = 3
+      public :three
+
+      protected
+
+      attr_reader :rank
+    end
+
+    def test_attrs_and_defs
+      v = Vault.new
+      assert_equal [1, 2, 3, 4, 5, 1, 1, 2], v.all
+      assert_equal [9, 6, "out", 3, false], [v.set(9), v.open, v.out, v.three, v.above?(Vault.new)]
+      assert_equal %i[code code= key last one pin two uno], Vault.private_instance_methods(false).sort - [:initialize]
+      assert_equal %i[level rank], Vault.protected_instance_methods(false).sort
+      assert_equal [false, false, true], [v.respond_to?(:pin), v.respond_to?(:rank), v.respond_to?(:open)]
+      assert_equal 1, v.send(:pin)
+    end
+
+    module Tools
+      module_function def go = 1
+
+      private attr_reader :hidden
+      def use = (@hidden = 4; hidden)
+    end
+
+    class Tooled
+      include Tools
+    end
+
+    class Maker
+      private_class_method def self.a = 1
+      def self.b = 2
+      def self.c = 3
+      private_class_method %i[b c]
+      def self.all = [a, b, c]
+
+      class << self
+        private attr_accessor :conf
+        private def e = 5
+        def f = (self.conf = 3; conf.to_i + e)
+      end
+    end
+
+    def test_modules_and_class_methods
+      assert_equal [1, 4, [1, 2, 3], 8], [Tools.go, Tooled.new.use, Maker.all, Maker.f]
+      assert_equal [false, false, false, false], %i[a b conf e].map { |m| Maker.respond_to?(m) }
+    end
+
+    class Base
+      attr_reader :at
+
+      def initialize = @at = 3
+      def secret = 1
+      def two(a, b = 2) = "#{a}#{b}#{who}"
+      def who = "base"
+      def each = yield(3)
+      def self.make = 1
+      private def hidden = "hidden"
+    end
+
+    module Mixed
+      def mix = "mix"
+    end
+
+    class Child < Base
+      include Mixed
+      private :secret, :at, :mix, :each
+      protected :two
+      public :hidden
+      private_class_method :make
+      def all = [secret, at, two(1), mix, hidden]
+      def who = "child"
+      def sum = (n = 0; each { |x| n += x }; n)
+      def self.made = make
+    end
+
+    Pair = Struct.new(:a, :b) do
+      private :a=
+      def set(v) = (self.a = v; self)
+    end
+
+    def test_inherited
+      c = Child.new
+      assert_equal [1, 3, "12child", "mix", "hidden"], c.all
+      assert_equal [3, 1, "hidden", 1, "32base"], [c.sum, Child.made, c.hidden, Base.new.secret, Base.new.two(3)]
+      assert_equal [false, false, true, true], [c.respond_to?(:secret), c.respond_to?(:at), c.respond_to?(:hidden), Base.new.respond_to?(:secret)]
+      assert_equal [false, true], [Child.respond_to?(:make), Base.respond_to?(:make)]
+      assert_equal [4, 2], Pair.new(1, 2).set(4).to_a
+      refute Pair.new(1, 2).respond_to?(:a=)
+    end
+  end
+end
+
+# `private def self.x` and `private_class_method def self.x` in a class whose included modules are not linked yet.
+module ObjectTests
+  class VisibilityOfSingletonDefTest < Minitest::Test
+    module Helper
+      def help = "help"
+    end
+
+    class Tool
+      include Helper
+
+      private_class_method def self.secret = "s"
+      def self.open = secret
+
+      def run = "run"
+      private def self.run = "class run"
+      private def self.help = "class help"
+      def call = run + help
+    end
+
+    def test_the_def_is_the_class_s_and_the_mark_the_instance_s
+      assert_equal %w[s classrun], [Tool.open, Tool.run.delete(" ")]
+      assert_equal ["class help", "runhelp"], [Tool.help, Tool.new.call]
+    end
+  end
+end

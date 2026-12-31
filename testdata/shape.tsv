@@ -38,7 +38,7 @@ example	lines	dyn_calls	every_name
 036_ranges	6684	0	0
 037_time	5241	0	0
 038_rational	6242	0	0
-039_date	7003	0	0
+039_date	7765	0	0
 040_complex_math	5298	0	0
 041_set	6595	0	0
 042_queues	5895	0	0
@@ -93,7 +93,7 @@ example	lines	dyn_calls	every_name
 091_socket	6664	0	0
 092_generators	9373	1	0
 093_pattern_matching	8281	7	0
-094_datetime	6706	0	0
+094_datetime	7315	0	0
 095_open_uri	25735	4	0
 096_encoding	6748	0	0
 097_marshal	14138	2	0
@@ -121,7 +121,7 @@ example	lines	dyn_calls	every_name
 119_sorbet_sigs	5619	0	0
 120_pairing_heap	6244	0	0
 121_fiddle	27005	9	0
-122_sqlite3	40392	34	1
+122_sqlite3	41109	35	1
 123_kramdown	122459	1009	0
 124_liquid	129328	560	2
 125_binary_strings	9960	0	0

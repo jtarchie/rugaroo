@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/rugaroo-ruby/go-ruby-prism/parser"
@@ -509,6 +510,125 @@ func blockKwInit(call *parser.CallNode) bool {
 		}
 	}
 	return false
+}
+
+// dataKeywords are the arguments of a `new` by position on a Data class whose own initialize takes keywords, by member
+// name, as MRI's Data.new passes them; false when args need no change. splat: only __pos_new can name them, at run time.
+func dataKeywords(cls *Class, args []parser.Node) (kw []parser.Node, splat, ok bool) {
+	vr := cls.valueRoot()
+	if vr == nil || vr.value.kind != valueData || len(args) == 0 || generatedInit(cls) || !defTakesNames(cls.lookup("initialize").M.Node) {
+		return nil, false, false
+	}
+	if _, named := args[len(args)-1].(*parser.KeywordHashNode); named {
+		return nil, false, false
+	}
+	if slices.ContainsFunc(args, isSplat) {
+		return nil, true, true
+	}
+	hash := &parser.KeywordHashNode{Location: args[0].GetLocation()}
+	for i, a := range args {
+		if i >= len(vr.value.members) {
+			return nil, false, false
+		}
+		loc := a.GetLocation()
+		hash.Elements = append(hash.Elements, &parser.AssocNode{Location: loc, Key: &parser.SymbolNode{Location: loc, Unescaped: parser.RubyString{Value: vr.value.members[i]}}, Value: a})
+	}
+	return []parser.Node{hash}, false, true
+}
+
+// memberArity is how many arguments a Data's new takes by position, as MRI words it.
+func memberArity(vr *Class) string {
+	if len(vr.value.members) == 0 {
+		return "0"
+	}
+	return "0.." + strconv.Itoa(len(vr.value.members))
+}
+
+// addPositionalNews gives each Data class with its own keyword initialize the twin a `new(*args)` calls (dataKeywords).
+func (c *Compiler) addPositionalNews(ctx context.Context) {
+	for _, cls := range slices.Clone(c.classList) {
+		vr, init := cls.valueRoot(), cls.Methods["initialize"]
+		if vr == nil || vr.value.kind != valueData || init == nil || init.valueGen || init.File == nil || !defTakesNames(init.Node) {
+			continue
+		}
+		var b strings.Builder
+		b.WriteString("#: (*untyped) -> instance\ndef self.__pos_new(*__a)\n  case __a.size\n")
+		args := []string{}
+		for i := 0; i <= len(vr.value.members); i++ {
+			if err := keywordMismatch(init.Node, vr.value.members[:i]); err != "" {
+				fmt.Fprintf(&b, "  when %d then raise ArgumentError, %q\n", i, err)
+			} else {
+				fmt.Fprintf(&b, "  when %d then new(%s)\n", i, strings.Join(args, ", "))
+			}
+			if i < len(vr.value.members) {
+				args = append(args, fmt.Sprintf("%s: __a.fetch(%d)", vr.value.members[i], i))
+			}
+		}
+		fmt.Fprintf(&b, "  else raise ArgumentError, \"wrong number of arguments (given #{__a.size}, expected %s)\"\n  end\nend\n", memberArity(vr))
+		sf, def := c.synthDef(ctx, init.File, init.Node, cls.RubyName+".new", b.String(), synthOpt{Origin: originSource, Pin: true})
+		cls.singletonDefs = append(cls.singletonDefs, singletonDef{node: def, file: sf})
+	}
+}
+
+// keywordMismatch is MRI's error for calling d with the keywords names, "" when they fit.
+func keywordMismatch(d *parser.DefNode, names []string) string {
+	var missing, known, unknown []string
+	for _, k := range d.Parameters.Keywords {
+		switch k := k.(type) {
+		case *parser.RequiredKeywordParameterNode:
+			known = append(known, k.Name)
+			if !slices.Contains(names, k.Name) {
+				missing = append(missing, k.Name)
+			}
+		case *parser.OptionalKeywordParameterNode:
+			known = append(known, k.Name)
+		}
+	}
+	for _, m := range names {
+		if d.Parameters.KeywordRest == nil && !slices.Contains(known, m) {
+			unknown = append(unknown, m)
+		}
+	}
+	what, bad := "missing", missing
+	if len(missing) == 0 {
+		what, bad = "unknown", unknown
+	}
+	switch len(bad) {
+	case 0:
+		return ""
+	case 1:
+		return what + " keyword: :" + bad[0]
+	}
+	return what + " keywords: :" + strings.Join(bad, ", :")
+}
+
+// defTakesNames is defTakesKeywords or a `**rest`.
+func defTakesNames(d *parser.DefNode) bool {
+	if d == nil || d.Parameters == nil {
+		return false
+	}
+	_, rest := d.Parameters.KeywordRest.(*parser.KeywordRestParameterNode)
+	return rest || defTakesKeywords(d)
+}
+
+// valueIndexNew reads `Point[1, 2]` on a Struct or Data class as `Point.new(1, 2)`: MRI's [] is new under another name.
+func valueIndexNew(cls *Class, n *parser.CallNode) (*parser.CallNode, bool) {
+	if n.Name != "[]" || cls.valueRoot() == nil || cls.meta != nil && cls.meta.lookup("[]") != nil {
+		return n, false
+	}
+	call := *n
+	call.Name = "new"
+	return &call, true
+}
+
+// indexNew is valueIndexNew on a constant's class.
+func (f *fctx) indexNew(n *parser.CallNode) *parser.CallNode {
+	if n.Name == "[]" && isConstNode(n.Receiver) {
+		if cls := f.classRef(n.Receiver); cls != nil {
+			n, _ = valueIndexNew(cls, n)
+		}
+	}
+	return n
 }
 
 func defTakesKeywords(d *parser.DefNode) bool {

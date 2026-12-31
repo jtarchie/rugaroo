@@ -300,3 +300,54 @@ func rbProcBlockTake() any {
 	}
 	return &blk.(*rbBlockArg).fn
 }
+
+// rbBlockInfo is what a literal block's source says of it, which its Go func does not (decision 637).
+type rbBlockInfo struct {
+	lambda bool
+	arity  int
+	params [][2]string
+}
+
+// rbBlockInfos holds, by goroutine, the block info a call is passing until the method called takes it.
+var rbBlockInfos sync.Map
+
+// rbBlockInfoPass is blk, evaluated last among a call's arguments, with its info left for the method.
+func rbBlockInfoPass[F any](blk F, info *rbBlockInfo) F {
+	rbBlockInfos.Store(rbGoID(), info)
+	return blk
+}
+
+// rbBlockInfoTake is the info of the block the running method was called with, nil when the call did not know.
+func rbBlockInfoTake() *rbBlockInfo {
+	info, ok := rbBlockInfos.LoadAndDelete(rbGoID())
+	if !ok {
+		return nil
+	}
+	return info.(*rbBlockInfo)
+}
+
+// rbNoBlockInfo is a block of any arguments: one an untyped call passed.
+var rbNoBlockInfo = &rbBlockInfo{arity: -1, params: [][2]string{{"rest"}}}
+
+func (i *rbBlockInfo) known() *rbBlockInfo {
+	if i == nil {
+		return rbNoBlockInfo
+	}
+	return i
+}
+
+func (i *rbBlockInfo) isLambda() Boolean { return Boolean(i.known().lambda) }
+
+func (i *rbBlockInfo) arityOf() Integer { return Integer(i.known().arity) }
+
+func (i *rbBlockInfo) parameters() *Array[*Array[Symbol]] {
+	out := &Array[*Array[Symbol]]{}
+	for _, p := range i.known().params {
+		row := &Array[Symbol]{s: []Symbol{Symbol(p[0])}}
+		if p[1] != "" {
+			row.s = append(row.s, Symbol(p[1]))
+		}
+		out.s = append(out.s, row)
+	}
+	return out
+}

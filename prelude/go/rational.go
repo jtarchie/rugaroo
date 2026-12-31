@@ -161,8 +161,24 @@ func rbRationalOf(x any) *Rational {
 		return rbStrToR(string(v))
 	case nil:
 		panic(NewTypeError(Ref(String("can't convert nil into Rational"))))
+	case *BigDecimal:
+		return v.ToR()
+	case *Complex:
+		return v.ToR()
+	case *Time:
+		return v.ToR()
 	}
-	panic(NewTypeError(Ref(String("can't convert " + rbClassName(x) + " into Rational"))))
+	v := rbUnbox(x)
+	if got, ok := rbObjToR(v); ok {
+		if r, ok := got.(*Rational); ok {
+			return r
+		}
+		panic(rbConvGives(v, "Rational", "to_r", got))
+	}
+	if i, ok := rbCheckInt(v); ok {
+		return rbRat(int64(i), 1)
+	}
+	panic(NewTypeError(Ref(String("can't convert " + rbConvName(v) + " into Rational"))))
 }
 
 // rbRational is Kernel#Rational(n, d): n over d, each converted as rbRationalOf.

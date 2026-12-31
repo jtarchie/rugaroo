@@ -542,3 +542,98 @@ module EnumerableTests
     end
   end
 end
+
+module EnumerableTests
+  # each answers an Enumerator without a block and self with one.
+  class EachSelfTest < Minitest::Test
+    class Bag
+      include Enumerable
+      def initialize(*xs) = @xs = xs
+
+      def each
+        return to_enum(:each) unless block_given?
+
+        @xs.each { |x| yield x }
+        self
+      end
+
+      def each_times(n)
+        if block_given?
+          @xs.each { |x| yield x * n }
+          self
+        else
+          to_enum(__method__, n)
+        end
+      end
+
+      def size = @xs.size
+    end
+
+    class SubBag < Bag
+      def tag = "sub"
+    end
+
+    def test_each_self
+      b = Bag.new(3, 1, 2)
+      seen = []
+      r = b.each { |x| seen << x }
+      assert_same b, r
+      assert_equal [3, [3, 1, 2]], [r.size, seen]
+      assert_equal [[1, 2, 3], [3, 1, 2], 3, [6, 2, 4]], [b.sort, b.each.to_a, b.each.next, b.map { |x| x * 2 }]
+      assert_equal [[3, 0], [1, 1], [2, 2]], b.each.with_index.to_a
+      assert_equal [6, 2, 4], b.each_times(2).to_a
+      assert_equal "sub", SubBag.new(1).each { |x| seen << x }.tag
+    end
+  end
+
+  # An each that yields several values: Enumerable's element is all of them, and `|x|` the first where MRI passes them on.
+  class EachValuesTest < Minitest::Test
+    class Pairs
+      include Enumerable
+
+      def each
+        yield 1, "a"
+        yield 3, "b"
+      end
+
+      def firsts = map { |x| x }
+    end
+
+    class Table
+      include Enumerable
+      def initialize(h) = @h = h
+
+      def each
+        return to_enum(:each) unless block_given?
+
+        @h.each { |k, v| yield k, v }
+        self
+      end
+    end
+
+    def test_elements
+      q = Pairs.new
+      assert_equal [[1, "a"], [3, "b"]], q.to_a
+      assert_equal [[1, "a"], [[3, "b"]], { 1 => "a", 3 => "b" }, 2], [q.first, q.select { |a, _| a > 1 }, q.to_h, q.count]
+      assert_equal [[3, "b"], [1, "a"]], q.sort_by { |a, _| -a }
+      assert_equal [["1a", "3b"], true], [q.map { |a, b| "#{a}#{b}" }, q.include?([3, "b"])]
+      assert_equal [[[1, "a"], 0], [[3, "b"], 1]], q.each_with_index.to_a
+      assert_equal %w[a b], q.each_with_object([]) { |(_, b), acc| acc << b }
+      t = Table.new({ x: 1, y: 2 })
+      assert_equal [[[:x, 1], [:y, 2]], [:y, 2], [[:x, 1], [:y, 2]]], [t.each.to_a, t.max_by { |_, v| v }, t.sort_by { |_, v| v }]
+    end
+
+    def test_one_parameter
+      q = Pairs.new
+      seen = []
+      q.each { |x| seen << x }
+      q.each { seen << it }
+      assert_equal [1, 3, 1, 3], seen
+      assert_equal [[1, 3], [2, 6], true, 1], [q.firsts, q.map { |x| x * 2 }, q.any? { |x| x == 3 }, q.count { |x| x == 3 }]
+      all = []
+      q.each { |*x| all << x }
+      assert_equal [[1, "a"], [3, "b"]], all
+      assert_equal [[3, "b"]], q.select { |x| x[0] == 3 }
+    end
+  end
+end

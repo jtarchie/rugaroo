@@ -327,8 +327,16 @@ func (c *Compiler) unaskedConvs() *strings.Replacer {
 	if !c.programDefines("to_ary") {
 		out = append(out, " := rbCheckAry(v)", " := rbNoAry()", " := rbCheckAry(x)", " := rbNoAry()")
 	}
+	for _, name := range numConvs {
+		if !c.programDefines(name) {
+			out = append(out, " := rbObj"+goMethodName(name)+"(", " := rbNoObj(")
+		}
+	}
 	return strings.NewReplacer(out...)
 }
+
+// numConvs are what Integer(), Float(), Rational(), Complex() and format ask of an object (prelude/go/numconv.go).
+var numConvs = []string{"to_int", "to_i", "to_f", "to_r", "to_c"}
 
 // markHeldGo records the core classes whose Go value a subclass in the program embeds, and has the prelude's helpers read those too.
 func (c *Compiler) markHeldGo() {

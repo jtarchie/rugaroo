@@ -3037,3 +3037,98 @@ module NumberTests
   end
 
 end
+
+module NumberTests
+  # Integer(), Float(), Rational(), Complex() and format ask an object for its number.
+  class ConvertObjectTest < Minitest::Test
+    class Count
+      def to_int = 2
+    end
+
+    class OnlyI
+      def to_i = 5
+    end
+
+    class BadInt
+      def to_int = "x"
+      def to_i = 7
+    end
+
+    class Text
+      def to_str = "42"
+    end
+
+    class Real
+      def to_f = 1.5
+    end
+
+    class Part
+      def to_r = 3r / 4
+    end
+
+    class Pair
+      def to_c = Complex(1, 2)
+    end
+
+    class Plain
+    end
+
+    class Answers
+      def method_missing(name, *args) = name == :to_int ? 9 : super
+      def respond_to_missing?(name, priv = false) = name == :to_int || super
+    end
+
+    def objects = [Count.new, OnlyI.new, BadInt.new, Text.new, Real.new, Part.new, Pair.new, Plain.new, Answers.new, nil, true, "12", 2.9, 7r / 2, Complex(3, 0), Complex(3, 1), :a, "0x1f", " 8 ", Time.at(5)]
+
+    # What the block answers for each object, or the error it raises.
+    def each_answer
+      objects.map do |x|
+        yield x
+      rescue StandardError => e
+        "#{e.class}: #{e.message}"
+      end
+    end
+
+    def test_integer
+      got = each_answer { |x| Integer(x) }
+      assert_equal [2, 5, 7, 42], got.first(4)
+      assert_equal [9, "TypeError: can't convert nil into Integer", "TypeError: can't convert true into Integer", 12, 2, 3, 3, "RangeError: can't convert 3+1i into Integer"], got[8, 8]
+      assert_equal [31, 8, 5], got.last(3)
+      assert_equal [2, 5, 7, 42, nil, nil, nil, nil, 9, nil], objects.first(10).map { |x| Integer(x, exception: false) }
+      assert_equal [66, nil, nil], [Integer(Text.new, 16), Integer(Complex(3, 1), exception: false), Integer(Float::NAN, exception: false)]
+    end
+
+    def test_float
+      got = each_answer { |x| Float(x) }
+      assert_equal ["TypeError: can't convert NumberTests::ConvertObjectTest::Count into Float", 1.5], [got[0], got[4]]
+      assert_equal [12.0, 2.9, 3.5, 3.0, "RangeError: can't convert 3+1i into Float"], got[11, 5]
+      assert_equal [nil, 1.5, 3.5, nil], [Float(Count.new, exception: false), Float(Real.new, exception: false), Float(7r / 2, exception: false), Float(Complex(3, 1), exception: false)]
+    end
+
+    def test_rational_and_complex
+      got = each_answer { |x| Rational(x) }
+      assert_equal [2r, 3r / 4, 9r], [got[0], got[5], got[8]]
+      assert_equal "TypeError: can't convert NumberTests::ConvertObjectTest::OnlyI into Rational", got[1]
+      assert_equal [nil, nil, nil, nil, 1r / 3], ["1/3x", "1/0", nil, Plain.new, "1/3"].map { |x| Rational(x, exception: false) }
+      assert_equal [nil, 1r / 2], [Rational(1, nil, exception: false), Rational(Count.new, 4, exception: false)]
+      assert_equal [Complex(1, 2), "TypeError: can't convert true into Complex"], [Complex(Pair.new), each_answer { |x| Complex(x) }[10]]
+      assert_equal [nil, nil, nil, Complex(1, 2)], ["x", nil, Plain.new, "1+2i"].map { |x| Complex(x, exception: false) }
+    end
+
+    def test_format
+      got = each_answer { |x| format("%d", x) }
+      assert_equal %w[2 5 7 42], got.first(4)
+      assert_equal %w[9 12 2 3 3], [got[8], *got[11, 4]]
+      assert_equal [" 1", "4", "2a"], [format("%*d", Count.new, 1), format("%c", Text.new), format("%x", Text.new)]
+      assert_equal ["1.500000", "3.50"], [format("%f", Real.new), format("%.2f", 7r / 2)]
+    end
+
+    def test_format_rational
+      got = [1r / 3, -1r / 3, 1r / 8, 5r / 2, 7r, -5r / 2].map { |r| format("%.2f|%f|%8.3f|%-9.1f|%+.1f|%08.2f|%.0f|% .1f|%e|%d", r, r, r, r, r, r, r, r, r, r) }
+      assert_equal "0.33|0.333333|   0.333|0.3      |+0.3|00000.33|0| 0.3|3.333333e-01|0", got[0]
+      assert_equal "0.13|0.125000|   0.125|0.1      |+0.1|00000.13|0| 0.1|1.250000e-01|0", got[2]
+      assert_equal "-2.50|-2.500000|  -2.500|-2.5     |-2.5|-0002.50|-3|-2.5|-2.500000e+00|-2", got[5]
+      assert_equal "0.33333333333333333333333333333333333333", format("%.38f", 1r / 3)
+    end
+  end
+end

@@ -18,7 +18,7 @@ func rbNumArg(a any) any {
 	case Integer, Float, *Rational:
 		return a
 	}
-	name := rbClassName(a)
+	name := rbConvName(a)
 	if a == nil {
 		name = "nil"
 	}
@@ -154,9 +154,9 @@ func rbComplexPolar(r, theta any) *Complex {
 }
 
 // rbComplexReal raises MRI's RangeError when a conversion would drop a non-exact-zero imaginary part.
-func rbComplexReal(c *Complex) {
+func rbComplexReal(c *Complex, want string) {
 	if !rbNumExactZero(c.im) {
-		panic(NewRangeError(Ref(String("can't convert " + rbComplexFmt(c, rbToS) + " into " + "Integer"))))
+		panic(NewRangeError(Ref(String("can't convert " + rbComplexFmt(c, rbToS) + " into " + want))))
 	}
 }
 
@@ -272,6 +272,17 @@ func rbComplexMake(re, im any) *Complex {
 	}
 	if s, ok := rbUnbox(im).(String); ok {
 		im = rbStrToC(string(s), true)
+	}
+	switch re.(type) {
+	case nil, Integer, Float, *Rational, *Complex: // their own to_c is this
+	default:
+		if got, ok := rbObjToC(re); ok {
+			c, ok := got.(*Complex)
+			if !ok {
+				panic(rbConvGives(re, "Complex", "to_c", got))
+			}
+			re = c
+		}
 	}
 	if c, ok := re.(*Complex); ok {
 		if i, ok := im.(Integer); ok && i == 0 {

@@ -1074,7 +1074,13 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 		}
 		return nil
 	case *parser.YieldNode:
-		if n.Arguments != nil {
+		if m.packsYield {
+			t := TTuple{}
+			for _, a := range n.Arguments.Arguments {
+				t.Elems = append(t.Elems, g.eval(m, a))
+			}
+			g.flow(yieldSlot(m, 0), t)
+		} else if n.Arguments != nil {
 			for i, a := range n.Arguments.Arguments {
 				g.flow(yieldSlot(m, i), g.eval(m, a))
 			}
@@ -1477,6 +1483,11 @@ func (g *typeGraph) send(m *Method, n *parser.CallNode, recv Type, args []Type) 
 }
 
 func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type) Type {
+	n = g.c.spreadIter(recv, n)
+	if name := g.c.sizeOf(m.File, recv, n, n.Name); name != n.Name {
+		call := *n
+		call.Name, n = name, &call
+	}
 	t := g.callOn0(m, n, recv, args)
 	if !g.resolved && t != nil && holdsUntyped(t) && holdsUnknown(recv) { // `{}.sort_by { }.to_h` before anything is stored: not known yet, not untyped for good
 		return tgUnknown
@@ -1513,6 +1524,16 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 	}
 	if ca := callArgs(n); (n.Name == "send" || n.Name == "public_send" || n.Name == "__send__") && len(ca) > 0 && len(args) == len(ca) {
 		return g.sendByName(m, n, rc, ca, args)
+	}
+	if ix, ok := valueIndexNew(rc.C.metaOf, n); ok {
+		return g.callOn(m, ix, recv, args)
+	}
+	if rc.C.metaOf != nil && n.Name == "new" {
+		if _, splat, _ := dataKeywords(rc.C.metaOf, callArgs(n)); splat {
+			twin := *n
+			twin.Name = "__pos_new"
+			return g.callOn(m, &twin, recv, args)
+		}
 	}
 	ownNew := false
 	if e := rc.C.lookup("new"); e != nil && e.Owner != nil && e.Owner.metaOf != nil && e.M.File != nil && e.M.File.isPrelude() { // the core class's own `def self.new` (Hash, OptionParser) // a class with its own `def self.new` (OptionParser): a call like any other
@@ -3893,6 +3914,14 @@ var containerMutators = map[string]bool{"push": true, "<<": true, "append": true
 func (g *typeGraph) widen(m *Method, n *parser.CallNode, rc TClass, callee *Method, args []Type) {
 	env := map[string]Type{}
 	bindArgs(callee.Params, args, env)
+	if strings.HasPrefix(callee.Name, "__idxset") && rc.C.RubyName == "Array" && len(args) > 0 { // `a[1..2] = v` splices v
+		for _, t := range spliced(args[len(args)-1]) {
+			if len(rc.C.TypeParams) == 1 && t != nil && !isUnknown(t) {
+				g.fill(m, n, TClass{C: rc.C, Args: []Type{tgUnknown}}, envOf(rc.C, []Type{t}))
+			}
+		}
+		return
+	}
 	targs := make([]Type, len(rc.C.TypeParams))
 	bound := false
 	for i, tp := range rc.C.TypeParams {
@@ -3905,6 +3934,17 @@ func (g *typeGraph) widen(m *Method, n *parser.CallNode, rc TClass, callee *Meth
 	if bound {
 		g.fill(m, n, TClass{C: rc.C, Args: slices.Repeat([]Type{tgUnknown}, len(targs))}, envOf(rc.C, targs))
 	}
+}
+
+// spliced is what an Array assignment to a range puts in: an Array's elements, else the value.
+func spliced(v Type) []Type {
+	if t, ok := v.(TTuple); ok {
+		return t.Elems
+	}
+	if t, ok := v.(TClass); ok && t.C.RubyName == "Array" && len(t.Args) == 1 {
+		return t.Args
+	}
+	return []Type{v}
 }
 
 func envOf(cls *Class, args []Type) map[string]Type {
@@ -4120,6 +4160,11 @@ func (g *typeGraph) construct(m *Method, inst *Class, n *parser.CallNode, args [
 	}
 	if e.M.File.isPrelude() {
 		g.preludePending[e.M] = true
+	}
+	if kw, _, ok := dataKeywords(inst, callArgs(n)); ok && kw != nil {
+		call := *n
+		call.Arguments = &parser.ArgumentsNode{Location: n.Location, Arguments: kw}
+		n, args = &call, []Type{nil}
 	}
 	if slices.ContainsFunc(callArgs(n), isSplat) {
 		g.untypeParams(e.M)

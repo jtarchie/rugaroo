@@ -413,6 +413,7 @@ func (c *Compiler) emitBody(m *Method, namedRet bool) methodBody {
 	f.openReturns(m, namedRet)
 	params := c.paramLocals(m)
 	prologue := func() {
+		f.takeBlockInfo(m)
 		for i, p := range m.Params {
 			if p.Out { // copied in, and back out however the method returns, so a raise keeps the appends as in MRI
 				f.define(goExpr(goLocalName(p.Name)), &ast.StarExpr{X: selX(goExpr(outParamName(m.Params, i)), "s")})
@@ -446,15 +447,7 @@ func (c *Compiler) emitBody(m *Method, namedRet bool) methodBody {
 			f.discardStmt(goIdentOr(optBlockGo))
 		}
 		if m.Iterator {
-			ps := make([]string, len(m.Block.Params))
-			for i, p := range m.Block.Params {
-				ps[i] = c.goType(p)
-			}
-			f.returnStmt(funcLit("(yield func(" + strings.Join(ps, ", ") + ") bool)"))
-			f.indent++
-			if m.Node != nil && containsNestedYield(m.Node.Body, false) {
-				f.emitStmtNote(&ast.DeferStmt{Call: goCall("rbIterBreakRecover", "")}, "a yield inside a block stops the iteration by panicking (decision 226)")
-			}
+			f.openRangeFunc(m)
 		}
 	}
 	t := tail{kind: tailReturn, typ: m.Ret}
@@ -472,6 +465,22 @@ func (c *Compiler) emitBody(m *Method, namedRet bool) methodBody {
 		mb.list = tidyBody(mb.list, m.Params)
 	}
 	return mb
+}
+
+// openRangeFunc opens the range function that is an iterator's body.
+func (f *fctx) openRangeFunc(m *Method) {
+	ps := make([]string, len(m.Block.Params))
+	for i, p := range m.Block.Params {
+		ps[i] = f.c.goType(p)
+	}
+	f.returnStmt(funcLit("(yield func(" + strings.Join(ps, ", ") + ") bool)"))
+	f.indent++
+	if m.Node != nil && containsNestedYield(m.Node.Body, false) {
+		f.emitStmtNote(&ast.DeferStmt{Call: goCall("rbIterBreakRecover", "")}, "a yield inside a block stops the iteration by panicking (decision 226)")
+	}
+	if m.closureRet { // the range function is the call a block's return ends (decision 637)
+		f.returnUnwind(m, false)
+	}
 }
 
 // bodyOf is f's statements as a tree, and as text, rendered only for a probe or a statement still written as text.

@@ -285,75 +285,189 @@ func (c *Compiler) removeMethod(cls *Class, name string, undef bool) {
 	}
 }
 
-// collectVisibilityCall handles private/public/protected, module_function,
-// private_class_method and undef_method/remove_method in a class body.
-func (c *Compiler) collectVisibilityCall(f *File, cls *Class, n *parser.CallNode, args []parser.Node, vis *visibility, scope []*Class) {
-	defArg := func() *parser.DefNode { // `private def x ... end`
-		if len(args) != 1 {
-			return nil
-		}
-		d, _ := args[0].(*parser.DefNode)
-		return d
+// collectVisibilityCall handles private/public/protected in a class body.
+func (c *Compiler) collectVisibilityCall(ctx context.Context, f *File, cls *Class, n *parser.CallNode, args []parser.Node, vis *visibility, scope []*Class) {
+	if len(args) == 0 {
+		*vis = visibility{private: n.Name == "private", protected: n.Name == "protected"}
+		return
 	}
-	named := func(name string) *Method {
-		m := cls.Methods[name]
-		if m == nil && !f.isPrelude() {
-			// ponytail: `private :m` of an inherited or included method is ignored (it only restricts callers); copy it with the new visibility via linkAliases if a program depends on the NoMethodError
-			return &Method{}
+	for _, name := range c.visibilityNames(ctx, f, cls, n, args, scope) {
+		if m := cls.Methods[name]; m != nil {
+			m.setVisibility(n.Name)
+			continue
 		}
-		if m == nil {
+		if f.isPrelude() {
 			c.errorf(f, n, "undefined method '%s' for class '%s'", name, cls.RubyName)
 		}
-		return m
+		c.pendingVis = append(c.pendingVis, pendingVisibility{f: f, cls: cls, name: name, kind: n.Name}) // an ancestor's, perhaps, or one a later step makes
+	}
+}
+
+func (m *Method) setVisibility(kind string) {
+	m.Private, m.Protected = kind == "private", kind == "protected"
+}
+
+// visibilityNames are the methods a visibility call names: symbols, an Array of them, and the declarations that return
+// their names (`private def x`, `private attr_reader :x`), which it collects.
+func (c *Compiler) visibilityNames(ctx context.Context, f *File, cls *Class, n *parser.CallNode, args []parser.Node, scope []*Class) []string {
+	var names []string
+	for _, a := range flatNames(c.splatConstSymbols(f, args, scope)) {
+		switch a := a.(type) {
+		case *parser.DefNode:
+			c.addMethod(f, cls, a, false, scope)
+			if a.Receiver != nil && cls.Methods[a.Name] == nil && !strings.HasSuffix(n.Name, "_class_method") { // `private def self.x` marks instance method x
+				c.pendingVis = append(c.pendingVis, pendingVisibility{f: f, cls: cls, name: a.Name, kind: n.Name, at: n})
+				continue
+			}
+			names = append(names, a.Name)
+		case *parser.CallNode:
+			made := declaredNames(a)
+			if made == nil {
+				c.errorf(f, a, "unsupported %s form", n.Name)
+			}
+			if !c.collectClassCall(ctx, f, cls, a, &visibility{}, scope) {
+				c.classBodyCall(f, a, scope, false)
+			}
+			names = append(names, made...)
+		default:
+			names = append(names, c.symbolArgs(f, n, []parser.Node{a})...)
+		}
+	}
+	return names
+}
+
+// flatNames opens a visibility call's one Array argument, and each splatted literal.
+func flatNames(args []parser.Node) []parser.Node {
+	var out []parser.Node
+	for _, a := range args {
+		if sp, ok := a.(*parser.SplatNode); ok {
+			if arr, ok := sp.Expression.(*parser.ArrayNode); ok {
+				out = append(out, arr.Elements...)
+				continue
+			}
+			if call, ok := sp.Expression.(*parser.CallNode); ok && declaredNames(call) != nil { // `private(*attr_reader(:x))`
+				out = append(out, call)
+				continue
+			}
+		}
+		if arr, ok := a.(*parser.ArrayNode); ok && len(args) == 1 {
+			return arr.Elements
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+// declaredNames are the names of the methods a class-body call defines and returns, nil for a call that does not.
+func declaredNames(n *parser.CallNode) []string {
+	if n.Receiver != nil {
+		return nil
+	}
+	var syms []string
+	for _, a := range callArgs(n) {
+		s, ok := symbolName(a)
+		if !ok {
+			break
+		}
+		syms = append(syms, s)
+	}
+	if len(syms) == 0 {
+		return nil
 	}
 	switch n.Name {
-	case "private":
-		switch d := defArg(); {
-		case len(args) == 0:
-			*vis = visibility{private: true}
-		case d != nil:
-			c.addMethod(f, cls, d, true, scope)
-		default:
-			for _, name := range c.symbolArgs(f, n, args) {
-				named(name).Private = true
+	case "attr", "attr_reader", "attr_writer", "attr_accessor":
+		var out []string
+		for _, s := range syms {
+			if attrKindOf(n.Name).reads() {
+				out = append(out, s)
+			}
+			if attrKindOf(n.Name).writes() {
+				out = append(out, s+"=")
 			}
 		}
-	case "public":
-		if len(args) == 0 {
-			*vis = visibility{}
+		return out
+	case "alias_method", "define_method":
+		return syms[:1]
+	case "def_delegator", "def_instance_delegator":
+		return syms[len(syms)-1:]
+	case "def_delegators", "def_instance_delegators":
+		return syms[1:]
+	}
+	return nil
+}
+
+// pendingVisibility is `private :x` of a method the class body does not define above it.
+type pendingVisibility struct {
+	f    *File
+	cls  *Class
+	name string
+	kind string      // private, public or protected
+	at   parser.Node // the call, when a method that is nowhere is an error
+}
+
+// linkVisibility applies the pending visibility calls. An inherited method's is MRI's: a method of the class's own that
+// calls super, with the new visibility. ponytail: not a core method's or a gem's call, which only restrict callers.
+func (c *Compiler) linkVisibility() {
+	for _, v := range c.pendingVis {
+		if m := v.cls.Methods[v.name]; m != nil {
+			m.setVisibility(v.kind)
+			continue
 		}
-		for _, name := range c.symbolArgs(f, n, args) {
-			m := named(name)
-			m.Private, m.Protected = false, false
+		if v.at != nil && !v.cls.isTemplate() && v.cls.lookup(v.name) == nil {
+			c.errorf(v.f, v.at, "undefined method '%s' for class '%s'", v.name, v.cls.RubyName)
 		}
-	case "protected":
-		switch d := defArg(); {
-		case len(args) == 0:
-			*vis = visibility{protected: true}
-		case d != nil:
-			c.addMethod(f, cls, d, false, scope)
-			if d.Receiver != nil && cls.lookup(d.Name) == nil { // `protected def self.x` marks instance method x, as MRI's protected(:x) does
-				c.errorf(f, n, "undefined method '%s' for class '%s'", d.Name, cls.RubyName)
+		if v.cls.isTemplate() || c.gemFile(v.f) {
+			continue
+		}
+		var e *entry
+		for i := len(v.cls.Includes) - 1; e == nil && i >= 0; i-- {
+			if mod := v.cls.Includes[i].Mod; mod != nil {
+				e = mod.lookup(v.name)
 			}
-			named(d.Name).Protected = true
-		default:
-			for _, name := range c.symbolArgs(f, n, args) {
-				named(name).Protected = true
-			}
+		}
+		if e == nil && v.cls.Super != nil {
+			e = v.cls.Super.lookup(v.name)
+		}
+		if e == nil || e.M.File == nil || e.M.File.isPrelude() || len(e.Owner.TypeParams) > 0 || e.M.Private == (v.kind == "private") && e.M.Protected == (v.kind == "protected") {
+			continue
+		}
+		if e.M.Kind == kindDef && !containsSuper(e.M.Node.Body) && anyNode(e.M.Node.Body, isYield) { // a super cannot pass an iterator's yield on: a copy, as an alias's
+			c.copyAlias(v.cls, e.M, v.name).Owner = v.cls
+		} else {
+			c.addDef(e.M.File, v.cls, superDef(e.M), false, e.M.Scope)
+		}
+		own := v.cls.Methods[v.name]
+		own.setVisibility(v.kind)
+		own.inheritedVis = true
+		for _, cls := range c.classList {
+			cls.msetCache, cls.msetIndex = nil, nil
 		}
 	}
 }
 
+func isYield(n parser.Node) bool { _, ok := n.(*parser.YieldNode); return ok }
+
+// superDef is a def with m's parameters whose body is `super`.
+func superDef(m *Method) *parser.DefNode {
+	var def parser.DefNode
+	switch {
+	case m.Node != nil:
+		def = *m.Node
+	default: // an attr_*'s
+		loc := parser.Location{StartOffset: m.File.lines[m.Line-1]}
+		def = parser.DefNode{Location: loc, Name: m.Name, NameLoc: loc, DefKeywordLoc: loc}
+		if m.Kind == kindAttrWriter {
+			def.Parameters = &parser.ParametersNode{Location: loc, Requireds: []parser.Node{&parser.RequiredParameterNode{Location: loc, Name: "v"}}}
+			def.Locals = []string{"v"}
+		}
+	}
+	def.Body = &parser.StatementsNode{Location: def.Location, Body: []parser.Node{&parser.ForwardingSuperNode{Location: def.Location}}}
+	return &def
+}
+
 // collectMethodTableCall handles module_function, private_class_method and
 // undef_method/remove_method: calls that copy, hide or drop methods.
-func (c *Compiler) collectMethodTableCall(f *File, cls *Class, n *parser.CallNode, args []parser.Node, vis *visibility, scope []*Class) {
-	named := func(name string) *Method {
-		m := cls.Methods[name]
-		if m == nil {
-			c.errorf(f, n, "undefined method '%s' for class '%s'", name, cls.RubyName)
-		}
-		return m
-	}
+func (c *Compiler) collectMethodTableCall(ctx context.Context, f *File, cls *Class, n *parser.CallNode, args []parser.Node, vis *visibility, scope []*Class) {
 	switch n.Name {
 	case "module_function":
 		if !cls.IsModule {
@@ -362,8 +476,11 @@ func (c *Compiler) collectMethodTableCall(f *File, cls *Class, n *parser.CallNod
 		if len(args) == 0 {
 			*vis = visibility{moduleFunction: true}
 		}
-		for _, name := range c.symbolArgs(f, n, args) {
-			m := named(name)
+		for _, name := range c.visibilityNames(ctx, f, cls, n, args, scope) {
+			m := cls.Methods[name]
+			if m == nil {
+				c.errorf(f, n, "undefined method '%s' for class '%s'", name, cls.RubyName)
+			}
 			if m.Node == nil {
 				c.errorf(f, n, "module_function needs a def, not %s", name)
 			}
@@ -371,30 +488,13 @@ func (c *Compiler) collectMethodTableCall(f *File, cls *Class, n *parser.CallNod
 			cls.singletonDefs = append(cls.singletonDefs, singletonDef{node: m.Node, scope: scope, file: f})
 		}
 	case "private_class_method", "public_class_method":
-		names := []string{}
-		var d *parser.DefNode // `private_class_method def self.x ... end`
-		if len(args) == 1 {
-			d, _ = args[0].(*parser.DefNode)
-		}
-		if d != nil && d.Receiver != nil {
-			c.addMethod(f, cls, d, false, scope)
-			names = append(names, d.Name)
-		} else {
-			names = c.symbolArgs(f, n, args)
-		}
-		for _, name := range names {
-			if name == "new" {
-				cls.privateNew = n.Name == "private_class_method"
-				continue
-			}
-			found := false
-			for i := range cls.singletonDefs {
-				if cls.singletonDefs[i].node.Name == name {
-					cls.singletonDefs[i].private, found = n.Name == "private_class_method", true
+		kind := strings.TrimSuffix(n.Name, "_class_method")
+		for _, name := range c.visibilityNames(ctx, f, cls, n, args, scope) {
+			if !cls.setSingletonVisibility(name, kind) {
+				if f.isPrelude() {
+					c.errorf(f, n, "undefined method '%s' for class '%s'", name, cls.RubyName)
 				}
-			}
-			if !found && f.isPrelude() { // an inherited or extended method's visibility: ignored, as collectVisibilityCall does
-				c.errorf(f, n, "undefined method '%s' for class '%s'", name, cls.RubyName)
+				cls.singletonMisc = append(cls.singletonMisc, singletonMisc{vis: &pendingVisibility{f: f, name: name, kind: kind}, scope: scope, file: f, after: len(cls.singletonDefs)})
 			}
 		}
 	case "undef_method", "remove_method":
@@ -405,6 +505,20 @@ func (c *Compiler) collectMethodTableCall(f *File, cls *Class, n *parser.CallNod
 			c.removeMethod(cls, name, n.Name == "undef_method")
 		}
 	}
+}
+
+// setSingletonVisibility marks cls's own class method name, or `new`; false when cls has none yet.
+func (cls *Class) setSingletonVisibility(name, kind string) bool {
+	found := name == "new"
+	if found {
+		cls.privateNew = kind == "private"
+	}
+	for i := range cls.singletonDefs {
+		if cls.singletonDefs[i].node.Name == name {
+			cls.singletonDefs[i].private, found = kind == "private", true
+		}
+	}
+	return found
 }
 
 // symbolArgs are a visibility call's method names (`private :a, "b"`).
@@ -532,6 +646,11 @@ func (c *Compiler) collectClassCall(ctx context.Context, f *File, cls *Class, n 
 	switch n.Name {
 	case "attr", "attr_reader", "attr_writer", "attr_accessor":
 		c.addAttrs(f, cls, n, args, vis.private, scope)
+		if vis.protected {
+			for _, name := range declaredNames(n) {
+				cls.Methods[name].Protected = true
+			}
+		}
 	case "autoload", "ruby2_keywords", "deprecate_constant":
 		// No-ops: autoload's file is loaded at compile time (the boot
 		// snapshot, decision 161, supplies what it resolved); ruby2_keywords
@@ -543,9 +662,9 @@ func (c *Compiler) collectClassCall(ctx context.Context, f *File, cls *Class, n 
 	case "include", "extend", "prepend", "mixes_in_class_methods":
 		c.collectMixinCall(ctx, f, cls, n, args, scope)
 	case "private", "public", "protected":
-		c.collectVisibilityCall(f, cls, n, args, vis, scope)
+		c.collectVisibilityCall(ctx, f, cls, n, args, vis, scope)
 	case "module_function", "private_class_method", "public_class_method", "undef_method", "remove_method":
-		c.collectMethodTableCall(f, cls, n, args, vis, scope)
+		c.collectMethodTableCall(ctx, f, cls, n, args, vis, scope)
 	case "private_constant", "public_constant":
 		// a private constant reads only lexically: any `M::X` path is MRI's NameError, a compile error here (lookupConst)
 		if c.privateConsts == nil {
@@ -759,12 +878,33 @@ func (c *Compiler) folds(f *File, n parser.Node, scope []*Class) bool {
 	return ok
 }
 
-// singletonVisibility is `public :a, :b` / `private :a` inside `class << self`: it sets the named class methods'.
-func (c *Compiler) singletonVisibility(f *File, cls *Class, s *parser.CallNode) {
-	for _, name := range c.symbolArgs(f, s, callArgs(s)) {
-		for i := range cls.singletonDefs {
-			if cls.singletonDefs[i].node.Name == name {
-				cls.singletonDefs[i].private = s.Name == "private"
+// singletonVisibility is `public :a, :b` / `private :a` / `private def x` inside `class << self`: it sets the named class
+// methods'. ponytail: a protected class method is public, as in collectSingletonCall.
+func (c *Compiler) singletonVisibility(f *File, cls *Class, s *parser.CallNode, scope []*Class) {
+	kind := s.Name
+	if kind == "protected" {
+		kind = "public"
+	}
+	for _, a := range flatNames(callArgs(s)) {
+		var names []string
+		switch a := a.(type) {
+		case *parser.DefNode:
+			if a.Receiver != nil {
+				c.errorf(f, a, "a def with a receiver inside `class << self` is not supported")
+			}
+			cls.singletonDefs = append(cls.singletonDefs, singletonDef{node: a, private: kind == "private", scope: scope, file: f})
+			continue
+		case *parser.CallNode:
+			if names = declaredNames(a); names == nil || a.Name == "define_method" {
+				c.errorf(f, a, "unsupported %s form", s.Name)
+			}
+			c.collectSingletonCall(f, cls, a, false, scope)
+		default:
+			names = c.symbolArgs(f, s, []parser.Node{a})
+		}
+		for _, name := range names {
+			if !cls.setSingletonVisibility(name, kind) {
+				cls.singletonMisc = append(cls.singletonMisc, singletonMisc{vis: &pendingVisibility{f: f, name: name, kind: kind}, scope: scope, file: f, after: len(cls.singletonDefs)})
 			}
 		}
 	}
@@ -792,8 +932,8 @@ func (c *Compiler) collectSingletonCall(f *File, cls *Class, s *parser.CallNode,
 		private = true
 	case slices.Contains([]string{"public", "protected"}, s.Name) && s.Receiver == nil && s.Arguments == nil: // ponytail: a protected class method is public; add a protected flag if a caller outside the class must raise
 		private = false
-	case slices.Contains([]string{"public", "private", "protected"}, s.Name) && s.Receiver == nil: // `public :a, :b`: of an extended module's method, ignored as collectVisibilityCall does
-		c.singletonVisibility(f, cls, s)
+	case slices.Contains([]string{"public", "private", "protected"}, s.Name) && s.Receiver == nil: // `public :a, :b`
+		c.singletonVisibility(f, cls, s, scope)
 	case s.Receiver == nil && slices.Contains([]string{"attr", "attr_reader", "attr_writer", "attr_accessor", "alias_method"}, s.Name):
 		cls.singletonMisc = append(cls.singletonMisc, singletonMisc{node: s, private: private, scope: scope, file: f, after: len(cls.singletonDefs)})
 	case (s.Name == "require" || s.Name == "require_relative") && s.Receiver == nil && c.methodRequiresRuntime: // the traced entry loaded it (decision 197)

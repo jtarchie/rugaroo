@@ -1344,3 +1344,80 @@ module MethodTests
     end
   end
 end
+
+module MethodTests
+  # A default is for an argument that was not given: a nil that was stays nil.
+  class OptionalBlockParamTest < Minitest::Test
+    def yield_array = yield([1, nil])
+    def yield_two = yield(1, nil)
+    def yield_one = yield(1)
+
+    def test_proc_and_lambda
+      pr = proc { |a, b = 3| [a, b] }
+      assert_equal [[1, nil], [1, nil], [1, 3], [1, 3], [1, 2]], [pr.call(1, nil), pr.call([1, nil]), pr.call(1), pr.call([1]), pr.(1, 2, 3)]
+      la = ->(a, b = 3) { [a, b] }
+      assert_equal [[1, nil], [1, 3], [[1, 2], 3]], [la.call(1, nil), la.call(1), la.call([1, 2])]
+      e = assert_raises(ArgumentError) { la.call }
+      assert_equal "wrong number of arguments (given 0, expected 1..2)", e.message
+      lb = lambda { |a, b = (a + 1), *c, d| [a, b, c, d] }
+      assert_equal [[1, 2, [], 5], [1, 2, [3], 4]], [lb.call(1, 5), lb.call(1, 2, 3, 4)]
+      e = assert_raises(ArgumentError) { lb.call(1) }
+      assert_equal "wrong number of arguments (given 1, expected 2+)", e.message
+      assert_equal [3, 6], [->(a, b = 2) { a + b }.curry[1], ->(a, b = 2) { a + b }.curry(2)[1][5]]
+      typed = proc { |a, b = 3| a + b }
+      assert_equal [4, 7], [typed.call(1), typed.call(2, 5)]
+    end
+
+    def test_blocks
+      assert_equal [[1, nil], [2, 5], [3, 3]], [[1, nil], [2, 5], [3]].map { |a, b = 3| [a, b] }
+      assert_equal [[1, 2], [3, 9]], [[1, 2], [3]].map { |a, b = 9| [a, b] }
+      seen = []
+      { a: nil }.each { |k, v = 9| seen << [k, v] }
+      assert_equal [[:a, nil]], seen
+      assert_equal [[1, nil], [1, nil], [1, 3]], [yield_array { |a, b = 3| [a, b] }, yield_two { |a, b = 3| [a, b] }, yield_one { |a, b = 3| [a, b] }]
+    end
+
+    def test_parameters
+      assert_equal [[[:opt, :a], [:opt, :b]], [[:req, :a], [:opt, :b]]], [proc { |a, b = 3| a || b }.parameters, ->(a, b = 1) { a || b }.parameters]
+      assert_equal [[:req, :a], [:opt, :b], [:rest, :c], [:req, :d]], ->(a, b = 1, *c, d) { [a, b, c, d] }.parameters
+      assert_equal [[:opt, :a], [:keyreq, :r], [:key, :k], [:keyrest, :o]], proc { |a, k: 1, r:, **o| [a, k, r, o] }.parameters
+      assert_equal [[:req, :x]], proc { |x| x }.parameters(lambda: true)
+    end
+  end
+
+  # What a method asks of its own &blk is the literal's its caller wrote.
+  class OwnBlockInfoTest < Minitest::Test
+    class Hook
+      attr_reader :arity
+      def initialize(&block) = @arity = block.arity
+      def self.make(&b) = new(&b)
+    end
+
+    def lam?(&blk) = blk.lambda?
+    def arity(&blk) = blk.arity
+    def maybe(&blk) = blk ? blk.arity : nil
+    def params(&blk) = blk.parameters
+    def outer(&blk) = [arity { |a, b| [a, b] }, arity(&blk), blk.arity]
+    def by_arity(&blk) = blk.arity == 1 ? blk.call(5) : blk.call(5, 6)
+
+    def test_block
+      assert_equal [1, 2, -1, 1, 0], [arity { |x| x }, arity { |x, y| [x, y] }, arity { |*x| x }, arity { |x, y = 1| [x, y] }, arity { 1 }]
+      assert_equal [2, 1, 1, nil], [arity { _1 + _2 }, arity { it }, maybe { |a| a }, maybe]
+      assert_equal [[:opt, :x], [:opt, :y], [:rest, :z]], params { |x, y = 1, *z| [x, y, z] }
+      assert_equal [10, 30], [by_arity { |x| x * 2 }, by_arity { |x, y| x * y }]
+    end
+
+    def test_passed_procs
+      l = ->(x, y = 1) { [x, y] }
+      pr = proc { |x, y| [x, y] }
+      assert_equal [-2, true, [[:req, :x], [:opt, :y]]], [arity(&l), lam?(&l), params(&l)]
+      assert_equal [2, false], [arity(&pr), lam?(&pr)]
+      assert_equal [false, true, true], [lam? { 1 }, lam?(&-> { 1 }), lam?(&:upcase)]
+      assert_equal [-2, [[:req], [:rest]]], [arity(&:upcase), params(&:upcase)]
+    end
+
+    def test_handed_on
+      assert_equal [[2, 1, 1], 3, 2], [outer { |q| q }, Hook.new { |a, b, c| [a, b, c] }.arity, Hook.make { |a, b| [a, b] }.arity]
+    end
+  end
+end

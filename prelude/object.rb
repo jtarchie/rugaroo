@@ -57,6 +57,14 @@ module Kernel
     end
   end
 
+  #: () -> Enumerator[untyped]
+  def __loop_enum = %x{
+    return rbEnumOf(func(yield func(any) bool) {
+      for yield(nil) {
+      }
+    }, any(self), "loop", nil, nil)
+  }
+
   # @rbs [X] () { (self) -> X } -> self
   def tap
     yield(self)

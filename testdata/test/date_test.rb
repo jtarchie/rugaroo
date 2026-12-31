@@ -2,6 +2,7 @@
 
 require "minitest/autorun"
 require "date"
+require "time"
 
 # DateTime (decision 133); expected values are MRI's.
 module DateTests
@@ -336,6 +337,95 @@ module DateTests
       yield.to_s
     rescue Date::Error => e
       e.message
+    end
+  end
+end
+
+module DateTests
+  # Free-form dates and formats that give only some of the fields (decision 637).
+  class PartialDateTest < Minitest::Test
+    def shown
+      yield.to_s
+    rescue Date::Error => e
+      e.message
+    end
+
+    def test_parse_shapes
+      assert_equal "2001-02-03", shown { Date.parse("03-02-2001") }
+      assert_equal "2001-02-03", shown { Date.parse("3.2.2001") }
+      assert_equal "2001-02-03", shown { Date.parse("2001.02.03") }
+      assert_equal "2001-02-03", shown { Date.parse("2001 Feb 3") }
+      assert_equal "2001-02-01", shown { Date.parse("Feb-2001") }
+      assert_equal "2001-02-03", shown { Date.parse("February 3 2001") }
+      assert_equal "2001-02-03", shown { Date.parse("3-Feb-2001") }
+      assert_equal "2001-02-03", shown { Date.parse("Feb-3-2001") }
+      assert_equal "2024-03-01", shown { Date.parse("5th of March 2024") }
+      assert_equal "1999-03-01", shown { Date.parse("March '99") }
+      assert_equal "2019-04-30", shown { Date.parse("H31.04.30") }
+      assert_equal "2024-03-05", shown { Date.parse("2024-W10-2") }
+      assert_equal "2024-03-05", shown { Date.parse("2024-065") }
+      assert_equal "2024-03-05", shown { Date.parse("2024065") }
+      assert_equal "2024-03-05", shown { Date.parse("202403051020") }
+      assert_equal "2024-03-05", shown { Date.parse("24/03/05") }
+      assert_equal "1999-01-02", shown { Date.parse("99-1-2") }
+      assert_equal "2068-01-02", shown { Date.parse("68-1-2") }
+      assert_equal "0099-01-02", shown { Date.parse("0099-01-02") }
+      assert_equal "2000-08-28", shown { Date.parse("Sat Aug 28 02:55:00 2000") }
+      assert_equal "1999-08-28", shown { Date.parse("Sat Aug 28 02:55:09 +09:00 1999") }
+      assert_equal "2024-03-05", shown { Date.parse("x 2024-03-05 y") }
+      assert_equal "invalid date", shown { Date.parse("2024-02-30") }
+      assert_equal "invalid date", shown { Date.parse("foo") }
+      assert_equal "invalid date", shown { Date.parse("") }
+    end
+
+    def test_parse_fills_in_today
+      year = Date.today.year
+      assert_equal Date.new(year, 3, 5), Date.parse("Mar 5")
+      assert_equal Date.new(year, 12, 25), Date.parse("12/25")
+      assert_equal Date.new(year, 2, 1), Date.parse("February")
+      assert_equal 1, Date.parse("Monday").wday
+      assert_equal 15, Date.parse("15th").day
+      assert_equal Date.today, DateTime.parse("10:20:30").to_date
+    end
+
+    def test_datetime_parse
+      assert_equal "2024-03-05T10:20:30+09:00", DateTime.parse("Tue Mar 5 10:20:30 +0900 2024").to_s
+      assert_equal "2024-03-05T15:00:00+00:00", DateTime.parse("2024-03-05 3pm").to_s
+      assert_equal "2024-03-05T10:20:30-05:00", DateTime.parse("2024-03-05 10:20:30 EST").to_s
+      assert_equal "2024-03-05T10:20:30-04:00", DateTime.parse("2024-03-05 10:20:30 Eastern Daylight Time").to_s
+      assert_equal "2024-03-05T10:20:30+00:00", DateTime.parse("20240305T102030Z").to_s
+    end
+
+    def test_strptime_fills_in_today
+      year = Date.today.year
+      assert_equal Date.new(year, 12, 6), Date.strptime("12/06", "%m/%d")
+      assert_equal 6, Date.strptime("06", "%d").day
+      assert_equal Date.new(year, 1, 1) + 64, Date.strptime("065", "%j")
+      assert_equal Date.new(2024, 1, 1), Date.strptime("2024", "%Y")
+      assert_equal Date.new(2024, 5, 1), Date.strptime("2024 5", "%Y %m")
+      assert_equal 2, Date.strptime("Tue", "%a").wday
+    end
+
+    def test_strptime_weeks_and_epoch
+      assert_equal "2024-03-11", Date.strptime("2024 10 1", "%Y %U %w").to_s
+      assert_equal "2024-03-04", Date.strptime("2024 10 1", "%Y %W %u").to_s
+      assert_equal "2024-03-05", Date.strptime("2024-W10-2", "%G-W%V-%u").to_s
+      assert_equal "2024-03-04", Date.strptime("2024-W10", "%G-W%V").to_s
+      assert_equal "2024-01-01", Date.strptime("20 24", "%C %y").to_s
+      assert_equal "2023-11-14", Date.strptime("1700000000", "%s").to_s
+      assert_equal "2024-03-05", Date.strptime("20240305", "%Y%m%d").to_s
+      assert_equal "2024-03-05", Date.strptime("2024-03-05 left over", "%F").to_s
+      assert_equal "invalid date", shown { Date.strptime("13", "%m") }
+      assert_equal "invalid date", shown { Date.strptime("2024 54", "%Y %U") }
+      assert_equal "2024-03-05T10:20:00+09:00", DateTime.strptime("2024-03-05 10:20 +0900", "%F %R %z").to_s
+    end
+
+    def test_time_strptime
+      now = Time.now
+      noon = Time.strptime("12:00", "%H:%M")
+      assert_equal [now.year, now.month, 12, 0], [noon.year, noon.month, noon.hour, noon.min]
+      assert_equal [now.year, 12, 6, 0], [Time.strptime("12/06", "%m/%d")].flat_map { |t| [t.year, t.month, t.day, t.hour] }
+      assert_equal 65, Time.strptime("2024 065", "%Y %j").yday
     end
   end
 end

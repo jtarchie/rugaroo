@@ -2132,7 +2132,7 @@ func (w rbFrozenWrite) err() *FrozenError {
 		}
 	}
 	err := NewFrozenError(Ref("can't modify frozen " + name + ": " + rbInspect(w.obj)))
-	err.receiver, err.has_receiver = w.obj, true // a call of __SetReceiver here would keep NameError's in every program
+	err.__receiver, err.__has_receiver = w.obj, true // a call of __SetReceiver here would keep NameError's in every program
 	return err
 }
 

@@ -18,6 +18,7 @@ import (
 type blockParam struct {
 	Name string
 	Rest bool
+	Opt  bool         // `b = d`, which optionalBlockParams made a plain name
 	Sub  []blockParam // non-nil: a destructuring tuple of plain names
 }
 
@@ -84,6 +85,9 @@ func (f *fctx) blockParamList(b parser.Node) blockParams {
 			default:
 				f.errorf(r, "unsupported block parameter form")
 			}
+		}
+		for i := len(names) - f.f.movedOpts[p]; i < len(names); i++ {
+			names[i].Opt = true
 		}
 		switch r := ps.Rest.(type) {
 		case nil:
@@ -262,7 +266,7 @@ func (f *fctx) blockArrayOf(n parser.Node, parts []expr) expr {
 
 // bindTupleParams destructures one yielded tuple across several block params.
 func (f *fctx) bindTupleParams(n parser.Node, names blockParams, tt TTuple) ([]string, func()) {
-	if len(names) != len(tt.Elems) && f.lenient() { // a gem's proc: extra fields dropped, missing params nil (decision 233)
+	if len(names) != len(tt.Elems) && f.lenient() || len(names) > len(tt.Elems) && names[len(tt.Elems)].Opt { // a gem's proc: extra fields dropped, missing params nil (decision 233)
 		return f.bindLenientTuple(n, names, tt)
 	}
 	if len(names) != len(tt.Elems) {
@@ -287,6 +291,7 @@ func (f *fctx) bindTupleParams(n parser.Node, names blockParams, tt TTuple) ([]s
 				})
 				continue
 			}
+			f.noteOptional(nm, tt.Elems[i], ast.NewIdent("false"))
 			v := f.blockParam(nm.Name, tt.Elems[i])
 			vars = append(vars, v)
 			if v.goName == "_" { // `|_, (token, _)|`: Go's `_ := x` declares nothing and does not compile
@@ -318,6 +323,7 @@ func (f *fctx) bindLenientTuple(n parser.Node, names blockParams, tt TTuple) ([]
 		for i, nm := range names {
 			e := expr{x: leaf("nil"), typ: TNil{}}
 			if i < len(tt.Elems) {
+				f.noteOptional(nm, tt.Elems[i], ast.NewIdent("false"))
 				e = expr{x: selX(goExpr(p), "F"+strconv.Itoa(i)), typ: tt.Elems[i]}
 			}
 			f.bindBlockParam(nm.Name, e)
@@ -345,6 +351,9 @@ func fixedWidth(n parser.Node) int {
 	if !ok {
 		return 0
 	}
+	if c.Name == "produce" && isTopConst(c.Receiver, "Enumerator") {
+		return producedWidth(c)
+	}
 	if fixedPassNames[c.Name] && len(callArgs(c)) == 0 {
 		if r, ok := c.Receiver.(*parser.CallNode); ok && r.Block == nil && fixedWidthNames[r.Name] {
 			c = r
@@ -359,6 +368,41 @@ func fixedWidth(n parser.Node) int {
 		}
 	}
 	return 0
+}
+
+// producedWidth is the length of every Array `Enumerator.produce([0, 1]) { |a, b| [b, a + b] }` makes: its first
+// value's, where the block ends in a literal of that length too.
+func producedWidth(c *parser.CallNode) int {
+	args := callArgs(c)
+	b, ok := c.Block.(*parser.BlockNode)
+	if !ok || len(args) == 0 {
+		return 0
+	}
+	body, ok := b.Body.(*parser.StatementsNode)
+	if !ok || len(body.Body) == 0 {
+		return 0
+	}
+	w := literalWidth(args[0])
+	leaves := false
+	walkNode(body, func(n parser.Node) (bool, bool) {
+		if _, ok := n.(*parser.NextNode); ok {
+			leaves = true
+		}
+		return false, true
+	})
+	if leaves || w != literalWidth(body.Body[len(body.Body)-1]) {
+		return 0
+	}
+	return w
+}
+
+// literalWidth is an Array literal's length, 0 for anything else.
+func literalWidth(n parser.Node) int {
+	a, ok := n.(*parser.ArrayNode)
+	if !ok || slices.ContainsFunc(a.Elements, isSplat) {
+		return 0
+	}
+	return len(a.Elements)
 }
 
 // bindFixedSplat splats a yielded Array known to hold at least len(names) elements: each param is its element, not
@@ -390,6 +434,7 @@ func (f *fctx) bindArraySplat(n parser.Node, names blockParams, elem Type, untyp
 			f.define(goExpr(a), goCall("rbToAry", "", goExpr(p)))
 		}
 		for i, nm := range names {
+			f.noteOptional(nm, elem, pastEnd(selX(goExpr(a), "s"), i))
 			e := genericOpt(expr{x: callOf(goExpr(splat), goExpr(a), intLit(strconv.Itoa(i))), typ: TOpt{Elem: elem}})
 			if nm.Sub != nil { // `|(k, v), i|`
 				st, code := e.typ, reparsed(e)
@@ -442,7 +487,7 @@ func (f *fctx) bindBlockParams(n parser.Node, names blockParams, yields []Type) 
 	}
 	var extra blockParams // a gem block's params past what is yielded: nil, as a proc's are (decision 241)
 	if len(names) > len(yields) {
-		if !f.lenient() || names[len(yields):].hasTuple() {
+		if !f.lenient() && !names[len(yields)].Opt || names[len(yields):].hasTuple() {
 			f.errorf(n, "block takes %d params but only %d values are yielded", len(names), len(yields))
 		}
 		extra = names[len(yields):]
@@ -470,6 +515,7 @@ func (f *fctx) bindBlockParams(n parser.Node, names blockParams, yields []Type) 
 				pro()
 			})
 		case i < len(names):
+			f.noteYielded(n, names[i], yields[i])
 			goParams = append(goParams, f.plainBlockParam(n, names[i].Name, yields[i], &destructure))
 		default:
 			goParams = append(goParams, "_")
@@ -989,6 +1035,7 @@ func (f *fctx) bindFromRest(n parser.Node, names blockParams, et Type) ([]string
 			f.assignTo(goExpr(rp), goCall("rbAutoSplat", "", goExpr(rp))) // a proc of two or more params splats a lone Array, as MRI's (decision 302)
 		}
 		for i, nm := range names {
+			f.noteOptional(nm, et, pastEnd(goExpr(rp), i))
 			f.bindBlockParam(nm.Name, f.armParam(n, expr{x: goCall("rbArgAt", "", goExpr(rp), intLit(strconv.Itoa(i))), typ: et}, i, arm))
 		}
 		if len(names) == 0 {
@@ -1448,6 +1495,7 @@ func (f *fctx) kernelLoopValue(n *parser.CallNode, t tail) *tail {
 
 // genIterLoop emits the range loop of iterator entry e on recv.
 func (f *fctx) genIterLoop(n *parser.CallNode, e *entry, recv expr) {
+	n = f.c.spreadIter(f.yieldRecv(recv.typ), n)
 	recv = f.looseRange(recv, n.Name, len(callArgs(n)))
 	e, recv, args := f.numericIterArgs(e, recv, callArgs(n))
 	m := e.M
@@ -1512,6 +1560,9 @@ func (f *fctx) genIterLoop(n *parser.CallNode, e *entry, recv expr) {
 
 // genYield compiles `yield`: a direct call of the block, or a Proc call when the method's block is optional.
 func (f *fctx) genYield(n *parser.YieldNode) expr {
+	if f.m != nil && f.m.packsYield {
+		n = f.c.packedYield(n)
+	}
 	if f.stopParam != "" {
 		return f.stopAfterYield(n, f.genYield0(n))
 	}

@@ -511,6 +511,42 @@ class Array < Object
     out
   end
 
+  # Without a block, an Enumerator that builds each Array as it is asked for, its size counted (decision 637).
+  #: (Integer) -> Enumerator[Array[E]]
+  def combination(k) = %x{
+    return rbArrayEnum(self, "combination", &k, func() *Integer { return rbChoose(len(self.s), int(k)) }, func(yield func(*Array[E]) bool) {
+      rbEachCombination(slices.Clone(self.s), int(k), yield)
+    })
+  }
+
+  #: () -> Enumerator[Array[E]]
+  def permutation = %x{
+    return rbArrayEnum(self, "permutation", nil, func() *Integer { return rbArrange(len(self.s), len(self.s)) }, func(yield func(*Array[E]) bool) {
+      rbEachPermutation(slices.Clone(self.s), len(self.s), yield)
+    })
+  }
+
+  #: (Integer) -> Enumerator[Array[E]]
+  def __permutation_1(k) = %x{
+    return rbArrayEnum(self, "permutation", &k, func() *Integer { return rbArrange(len(self.s), int(k)) }, func(yield func(*Array[E]) bool) {
+      rbEachPermutation(slices.Clone(self.s), int(k), yield)
+    })
+  }
+
+  #: (Integer) -> Enumerator[Array[E]]
+  def repeated_combination(k) = %x{
+    return rbArrayEnum(self, "repeated_combination", &k, func() *Integer { return rbRepeatedSize(len(self.s), int(k), true) }, func(yield func(*Array[E]) bool) {
+      rbEachRepeated(slices.Clone(self.s), int(k), true, yield)
+    })
+  }
+
+  #: (Integer) -> Enumerator[Array[E]]
+  def repeated_permutation(k) = %x{
+    return rbArrayEnum(self, "repeated_permutation", &k, func() *Integer { return rbRepeatedSize(len(self.s), int(k), false) }, func(yield func(*Array[E]) bool) {
+      rbEachRepeated(slices.Clone(self.s), int(k), false, yield)
+    })
+  }
+
   # combination, permutation, repeated_combination and repeated_permutation with a block (decision 581): each one a
   # fresh Array, streamed from a copy of self as MRI's (so a break stops it and memory is the one being built); self.
   #: (Integer) { (Array[E]) -> void } -> self
@@ -965,6 +1001,15 @@ class Array < Object
 
   #: () -> E?
   def last = self[-1]
+
+  # A lambda's own check of how many arguments it was given; most is -1 with a rest (decision 637).
+  #: (Integer, Integer) -> void
+  def __check_count(least, most)
+    return if size >= least && (most.negative? || size <= most)
+
+    want = most.negative? ? "#{least}+" : least == most ? least.to_s : "#{least}..#{most}"
+    raise ArgumentError, "wrong number of arguments (given #{size}, expected #{want})"
+  end
 
   # MRI's split of a proc's arguments (decision 367): how many optionals take a value once the leading and trailing
   # names have theirs, the rest, and trailing name i.

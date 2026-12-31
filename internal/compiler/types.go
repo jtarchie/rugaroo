@@ -36,7 +36,10 @@ type (
 	// TOpt is `T?`.
 	TOpt struct{ Elem Type }
 	// TTuple is `[A, B]`.
-	TTuple struct{ Elems []Type }
+	TTuple struct {
+		Elems []Type
+		Vals  bool // the values of one `y.yield a, b` (spreadBlock); no part of the type's identity
+	}
 	// TVar is a type variable: a class/module type param, a method type
 	// param, or Self.
 	TVar struct{ Name string }
@@ -222,7 +225,7 @@ func mapParts(t Type, fn func(Type) Type) Type {
 			return TClass{C: x.C, Args: each(x.Args)}
 		}
 	case TTuple:
-		return TTuple{Elems: each(x.Elems)}
+		return TTuple{Elems: each(x.Elems), Vals: x.Vals}
 	case TFunc:
 		x.Params, x.Ret, x.Self = each(x.Params), fn(x.Ret), fn(x.Self)
 		return x
@@ -611,7 +614,7 @@ func joinTuples(a, b Type) (Type, bool) {
 		}
 		out[i] = j
 	}
-	return TTuple{Elems: out}, true
+	return TTuple{Elems: out, Vals: ta.Vals && tb.Vals}, true
 }
 
 func isUnion(t Type) bool { _, ok := t.(TUnion); return ok }

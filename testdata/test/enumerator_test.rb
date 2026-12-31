@@ -1448,3 +1448,116 @@ module EnumeratorTests
     end
   end
 end
+
+module EnumeratorTests
+  # `y.yield a, b` feeds one element of both values.
+  class YielderValuesTest < Minitest::Test
+    def pairs
+      Enumerator.new do |y|
+        y.yield 1, 2
+        y.yield 3, 4
+      end
+    end
+
+    def test_pairs
+      e = Enumerator.new do |y|
+        y.yield "a", 1
+        y.yield "b", 2
+      end
+      assert_equal [[["a", 1], ["b", 2]], ["a", 1], ["a1", "b2"]], [e.to_a, e.next, e.map { |a, b| "#{a}#{b}" }]
+      seen = []
+      e.each { |x| seen << x }
+      assert_equal [%w[a b], [["b", 2]]], [seen, e.select { |x| x[1] == 2 }]
+      g = pairs
+      assert_equal [{ 1 => 2, 3 => 4 }, [2, 12]], [g.to_h, g.lazy.map { |a, b| a * b }.to_a]
+    end
+
+    def test_mixed_counts
+      e = Enumerator.new do |y|
+        y.yield 1
+        y.yield 1, "a"
+        y.yield
+        y << 2
+      end
+      assert_equal [1, [1, "a"], nil, 2], e.to_a
+    end
+  end
+
+  # Enumerator.produce, Enumerator::Chain and sizes without an end (decision 637).
+  class MadeEnumeratorsTest < Minitest::Test
+    Node = Struct.new(:name, :up)
+
+    def test_produce
+      assert_equal [1, 2, 4, 8], Enumerator.produce(1) { |x| x * 2 }.take(4)
+      assert_equal [0, 1, 1, 2, 3], Enumerator.produce([0, 1]) { |a, b| [b, a + b] }.take(5).map(&:first)
+      assert_equal %w[a b c], Enumerator.produce("a", &:succ).take(3)
+      assert_equal [3, 3], Enumerator.produce { 3 }.first(2)
+      assert_equal 3, Enumerator.produce(1, size: 3) { |x| x + 1 }.size
+      leaf = Node.new("leaf", Node.new("mid", Node.new("root", nil)))
+      assert_equal %w[leaf mid root], Enumerator.produce(leaf) { |n| n.up || raise(StopIteration) }.map(&:name)
+    end
+
+    def test_produce_stops_and_raises
+      e = Enumerator.produce(10) { |x| x > 11 ? raise(StopIteration) : x + 1 }
+      assert_equal [10, 11, 12], e.to_a
+      assert_equal [10, 11], [e.next, e.next]
+      assert_raises(ArgumentError) { Enumerator.produce(1) { |_| raise ArgumentError, "no" }.to_a }
+    end
+
+    def test_chain
+      c = [1, 2].each + [3]
+      assert_equal [1, 2, 3], c.to_a
+      assert_equal 3, c.size
+      assert_equal Enumerator::Chain, c.class
+      assert_equal "#<Enumerator::Chain: [#<Enumerator: [1, 2]:each>, [3]]>", c.inspect
+      assert_equal [1, 2, 3], ([1].each + [2].each + [3]).to_a
+      assert_equal [1, 2, 3, 4, 5], [1, 2].chain([3], [4, 5]).to_a
+      assert_equal [1, 2, 3, 4], [1, 2].chain(3..4).to_a
+      assert_equal [1, 2, 3, 4], (1..2).chain([3].each).chain([4]).to_a
+      assert_equal [1, 2, 3, 4, 5], ([1, 2].each + (3..)).first(5)
+    end
+
+    def test_endless_sizes
+      assert_equal Float::INFINITY, [1, 2].cycle.size
+      assert_equal 6, [1, 2].cycle(3).size
+      assert_equal 0, [1].first(0).cycle.size
+      c = [1, 2].cycle
+      assert_equal Float::INFINITY, c.size
+      assert_equal Float::INFINITY, loop.size
+      assert_equal Float::INFINITY, 1.step.size
+      assert_equal 4, 1.step(10, 3).size
+      assert_equal Float::INFINITY, (1..).size
+      assert_equal Float::INFINITY, (1..Float::INFINITY).each_slice(2).size
+      assert_equal Float::INFINITY, Enumerator.new(Float::INFINITY) { |y| y << 1 }.size
+      assert_equal Float::INFINITY, Enumerator.produce(1, &:succ).size
+      assert_equal 10, (1..10).size
+    end
+
+    def test_combinations_are_enumerators
+      e = [1, 2, 3].combination(2)
+      assert_equal "#<Enumerator: [1, 2, 3]:combination(2)>", e.inspect
+      assert_equal 3, e.size
+      assert_equal [[1, 2], [1, 3], [2, 3]], e.to_a
+      assert_equal [1, 2], e.next
+      assert_equal [3, 4, 5], [1, 2, 3].combination(2).map { |a, b| a + b }
+      assert_equal 30, (1..60).to_a.combination(30).first&.size
+      assert_equal [6, 6, 0, 1], [[1, 2, 3].permutation.size, [1, 2, 3].permutation(2).size, [1, 2, 3].combination(5).size, [1, 2, 3].combination(0).size]
+      assert_equal [8, 4], [[1, 2].repeated_permutation(3).size, [1, 2].repeated_combination(3).size]
+      assert_equal [[1, 2, 0], [1, 3, 1], [2, 3, 2]], [1, 2, 3].combination(2).with_index.map { |(a, b), i| [a, b, i] }
+    end
+
+    def test_slices_are_enumerators
+      seen = []
+      e = [1, 2, 4, 5, 7].chunk_while { |a, b| seen << a; b == a + 1 }
+      assert_equal Enumerator, e.class
+      assert_nil e.size
+      assert_equal [], seen
+      assert_equal [[1, 2], [4, 5], [7]], e.to_a
+      assert_equal [[1, 2], [4], [6], [7]], [1, 2, 4, 6, 7].slice_after(&:even?).to_a
+      assert_equal [[1], [2], [4], [6, 7]], [1, 2, 4, 6, 7].slice_before(&:even?).to_a
+      assert_equal [[1], [2, 3]], [1, 2, 3].slice_when { |a, _| a == 1 }.to_a
+      assert_equal [[false, [1]], [true, [2, 4]]], [1, 2, 4].chunk(&:even?).to_a
+      assert_equal [[:a, [:a]], [:b, [:b]], [:_alone, [:_alone]]], [:a, :_separator, :b, :_alone].chunk { |x| x }.to_a
+    end
+  end
+end

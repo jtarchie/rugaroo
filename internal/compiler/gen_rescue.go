@@ -444,7 +444,11 @@ func (f *fctx) bindRescue(n parser.Node, name string, bind Type, body *parser.St
 		v := &local{name: name, goName: goLocalName(name), typ: bind, info: info}
 		f.scope.vars[name] = v
 		f.define(goExpr(v.goName), nodeOf(val))
-		f.noteUnused(v)
+		if f.pass == 2 && !readsShared(body, name) { // info.reads also counts the other clauses that bind this name
+			f.discardStmt(goIdentOr(v.goName))
+		} else {
+			f.noteUnused(v)
+		}
 		return
 	}
 	outer := &local{name: name, goName: goLocalName(name), typ: info.typ, info: info}
@@ -452,6 +456,21 @@ func (f *fctx) bindRescue(n parser.Node, name string, bind Type, body *parser.St
 	if isOpt(outer.typ) {
 		f.applyNarrow([]narrowInfo{{local: outer, typ: stripOpt(outer.typ)}})
 	}
+}
+
+// readsShared reports a read of the enclosing scope's local name in body, leaving out blocks with a name of their own.
+func readsShared(body *parser.StatementsNode, name string) bool {
+	return body != nil && walkNode(body, func(x parser.Node) (hit, descend bool) {
+		switch x := x.(type) {
+		case *parser.BlockNode:
+			return false, !slices.Contains(x.Locals, name)
+		case *parser.LambdaNode:
+			return false, !slices.Contains(x.Locals, name)
+		case *parser.LocalVariableReadNode:
+			return x.Name == name, true
+		}
+		return false, !opensScope(x)
+	})
 }
 
 // holdsException reports a local that is nil or an exception so far, or untyped: one a rescue clause's exception fits.

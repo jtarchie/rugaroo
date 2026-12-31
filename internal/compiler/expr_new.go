@@ -120,11 +120,12 @@ func (f *fctx) genNew(n parser.Node, cls *Class, args []parser.Node, exprs []exp
 	case cls.GoType != "":
 		return f.genGoTypeNew(n, cls, args, exprs, expected, block)
 	}
-	if vr := cls.valueRoot(); vr != nil && exprs == nil && generatedInit(cls) {
-		if kwHasSplat(args) && !f.inValueGen() { // a ** splat is mapped at run time (decision 549)
-			return f.genExpr(&parser.CallNode{Location: n.GetLocation(), Receiver: &parser.ConstantReadNode{Name: cls.RubyName, Location: n.GetLocation()}, Name: "__kw_new", Arguments: &parser.ArgumentsNode{Location: n.GetLocation(), Arguments: args}}, expected)
+	if exprs == nil {
+		e, own, twin := f.memberNew(n, cls, args, expected)
+		if twin {
+			return e
 		}
-		args = f.keywordMembers(n, vr, args)
+		args = own
 	}
 	if cls.coreBuilt() && len(exprs) == 0 {
 		return f.genCoreBuilt(n, cls, args, block)
@@ -153,6 +154,9 @@ func (f *fctx) genNew(n parser.Node, cls *Class, args []parser.Node, exprs []exp
 			case block != nil:
 				f.inferYielder(n, init.M, env, block)
 				blkCode = f.genClosure(n, block, init.M.Block, env)
+				if f.c.asksOwnBlock(init.M) {
+					blkCode = f.informedBlock(block, blkCode)
+				}
 			case !init.M.Block.Optional:
 				f.errorf(n, "%s.new requires a block", cls.RubyName)
 			}
@@ -166,6 +170,37 @@ func (f *fctx) genNew(n parser.Node, cls *Class, args []parser.Node, exprs []exp
 		f.errorf(n, "%s.new takes no arguments", cls.Name)
 	}
 	return expr{x: callOf(goExpr(cls.ctorName()), codes...), typ: TClass{C: cls}, ctor: true}
+}
+
+// memberNew maps the arguments of a Struct's or Data's `new`: keywords to the generated initialize's positions, and
+// positions to the names a Data class's own keyword initialize takes. twin: a splat, which a generated class method maps
+// at run time (`**h` __kw_new, decision 549; `*a` __pos_new).
+func (f *fctx) memberNew(n parser.Node, cls *Class, args []parser.Node, expected Type) (e expr, own []parser.Node, twin bool) {
+	vr := cls.valueRoot()
+	if vr == nil {
+		return expr{}, args, false
+	}
+	call := func(name string) (expr, []parser.Node, bool) {
+		loc := n.GetLocation()
+		return f.genExpr(&parser.CallNode{Location: loc, Receiver: &parser.ConstantReadNode{Name: cls.RubyName, Location: loc}, Name: name, Arguments: &parser.ArgumentsNode{Location: loc, Arguments: args}}, expected), nil, true
+	}
+	if generatedInit(cls) {
+		if kwHasSplat(args) && !f.inValueGen() {
+			return call("__kw_new")
+		}
+		return expr{}, f.keywordMembers(n, vr, args), false
+	}
+	kw, splat, ok := dataKeywords(cls, args)
+	if splat {
+		return call("__pos_new")
+	}
+	if ok {
+		return expr{}, kw, false
+	}
+	if vr.value.kind == valueData && !kwHasSplat(args) && len(args) > max(len(vr.value.members), 1) {
+		f.errorf(n, "%s.new: wrong number of arguments (given %d, expected %s)", cls.RubyName, len(args), memberArity(vr))
+	}
+	return expr{}, args, false
 }
 
 // goTypeNewType is the type a blockless `X.new` of a @go_type class builds: the expected one, X itself, an untyped

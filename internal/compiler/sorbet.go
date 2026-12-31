@@ -111,7 +111,7 @@ func (f *File) lowerBlockParams(n *parser.BlockNode) {
 	if f.lowerProcArgs(n) {
 		return
 	}
-	if k := optionalBlockParams(n); k > 0 {
+	if k := optionalBlockParams(n, f.noteOptional); k > 0 {
 		if f.movedOpts == nil {
 			f.movedOpts = map[*parser.BlockParametersNode]int{}
 		}
@@ -753,8 +753,9 @@ func (f *File) sorbetStruct(n *parser.ClassNode, immutable bool) {
 }
 
 // optionalBlockParams turns `|a, b = d|` into `|a, b|` with `b = d if b.nil?` first in the body: a proc's missing
-// argument is nil, so this is Ruby's default except when nil is passed explicitly (decision 172).
-func optionalBlockParams(b *parser.BlockNode) int {
+// argument is nil, so this is Ruby's default except when nil is passed explicitly (decision 172), which note's Ifs are
+// asked about where the block is bound (optionalGiven).
+func optionalBlockParams(b *parser.BlockNode, note func(n *parser.IfNode, name string)) int {
 	bp, ok := b.Parameters.(*parser.BlockParametersNode)
 	if !ok || bp.Parameters == nil || len(bp.Parameters.Optionals) == 0 || len(bp.Parameters.Posts) > 0 {
 		return 0
@@ -771,15 +772,17 @@ func optionalBlockParams(b *parser.BlockNode) int {
 		}
 		read := &parser.LocalVariableReadNode{Location: op.NameLoc, Name: op.Name}
 		write := &parser.LocalVariableWriteNode{Location: op.Location, Name: op.Name, NameLoc: op.NameLoc, Value: op.Value, OperatorLoc: op.OperatorLoc}
-		defaults = append(defaults, &parser.IfNode{Location: op.Location,
+		missing := &parser.IfNode{Location: op.Location,
 			Predicate:  &parser.CallNode{Location: op.NameLoc, Receiver: read, Name: "nil?"},
-			Statements: &parser.StatementsNode{Location: op.Location, Body: []parser.Node{write}}})
+			Statements: &parser.StatementsNode{Location: op.Location, Body: []parser.Node{write}}}
+		note(missing, op.Name)
+		defaults = append(defaults, missing)
 	}
 	moved := len(bp.Parameters.Optionals)
 	bp.Parameters.Optionals = nil
 	switch body := b.Body.(type) {
 	case nil:
-		b.Body = &parser.StatementsNode{Location: b.Location, Body: defaults}
+		b.Body = &parser.StatementsNode{Location: b.Location, Body: append(defaults, &parser.NilNode{Location: b.Location})}
 	case *parser.StatementsNode:
 		body.Body = append(defaults, body.Body...)
 	case *parser.BeginNode:
