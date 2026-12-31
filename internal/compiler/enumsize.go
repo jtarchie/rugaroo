@@ -8,6 +8,15 @@ var endlessPass = map[string]bool{
 	"each_with_object": true, "with_object": true, "to_enum": true,
 }
 
+// calledName is the method a call goes to, where another of the same receiver answers it: an endless size's twin
+// (sizeOf), and `Errno::ENOENT.exception("m")`, MRI's other name for an exception class's new (decision 638).
+func (c *Compiler) calledName(f *File, recv Type, n parser.Node, name string) string {
+	if tc, ok := recv.(TClass); ok && name == "exception" && tc.C.metaOf != nil && !tc.C.metaOf.IsModule && tc.C.metaOf.isSubclassOf(c.classes["Exception"]) && tc.C.lookup(name) == nil {
+		return "new"
+	}
+	return c.sizeOf(f, recv, n, name)
+}
+
 // sizeOf is `n.size` where the source says n may never end (`xs.cycle`, `loop`, `1..`, Enumerator.produce): its size is
 // then Float::INFINITY, which size's Integer cannot hold, so the call goes to a twin that answers untyped (decision 637).
 // Any other size keeps its type.

@@ -7991,4 +7991,116 @@ module ControlTests
       assert_equal %w[NilClass KeyError], log
     end
   end
+
+  # `loop { break v }` as a value (decision 638)
+  class LoopValueTest < Minitest::Test
+    #: (Integer) -> Integer
+    def first_over(n)
+      i = 0
+      loop do
+        i += 1
+        break i * 2 if i > n
+      end
+    end
+
+    #: (Integer) -> Integer?
+    def maybe(n)
+      i = 0
+      loop do
+        i += 1
+        break if i > 10
+        break i if i * i > n
+      end
+    end
+
+    def early(n)
+      loop do
+        return "ret" if n > 5
+        n += 1
+        break "brk" if n == 3
+      end
+    end
+
+    def test_a_methods_value
+      assert_equal [8, 5, nil], [first_over(3), maybe(20), maybe(1000)]
+      assert_equal ["brk", "ret"], [early(1), early(9)]
+    end
+
+    def test_an_expression
+      i = 0
+      v = loop { break [1, 2] }
+      assert_equal 2, v.size
+      assert_equal [1, "a"], loop { break 1, "a" }
+      assert_equal [5, 7], [1, 2].map { |x| loop { i += x; break i if i > 4 } }
+      assert_equal "v: 3", "v: #{loop { break 3 }}"
+      assert_nil loop { break }
+      assert_equal 9, Kernel.loop { break 9 }
+    end
+
+    def test_nested
+      log = [] #: Array[String]
+      q = loop do
+        [1, 2, 3].each { |x| break if x == 2 }
+        break "out"
+      ensure
+        log << "ens"
+      end
+      assert_equal ["out", ["ens"]], [q, log]
+      e = [1, 2].each
+      got = [] #: Array[Integer]
+      assert_equal [[1, 2], [1, 2]], [loop { got << e.next }, got]
+      assert_equal 2, loop { break e.size; e.next }
+    end
+  end
+
+  # `raise k, msg` with the class in a local or a parameter, and SomeError.exception (decision 638)
+  class HeldExceptionClassTest < Minitest::Test
+    class Mine < StandardError
+      def initialize(a, b = 2) = super("mine #{a} #{b}")
+    end
+
+    class Own < StandardError
+      def self.exception(m) = new("own #{m}")
+    end
+
+    #: (untyped, untyped) -> untyped
+    def raised(k, m)
+      raise k, m
+    rescue Exception => e
+      [e.class, e.message]
+    end
+
+    #: (Class) -> untyped
+    def alone(k)
+      raise k
+    rescue Exception => e
+      [e.class, e.message]
+    end
+
+    def test_with_a_message
+      assert_equal [[ArgumentError, "s"], [Mine, "mine 1 2"]], [raised(ArgumentError, "s"), raised(Mine, 1)]
+      assert_equal [Errno::ENOENT, "No such file or directory - f"], raised(Errno::ENOENT, "f")
+      assert_equal [ArgumentError, "new"], raised(ArgumentError.new("old"), "new")
+      assert_equal [[TypeError, "exception class/object expected"]] * 3, [raised(5, "x"), raised("s", "x"), raised(String, "x")]
+    end
+
+    def test_alone
+      assert_equal [[TypeError, "TypeError"], [IOError, "IOError"]], [alone(TypeError), alone(IOError)]
+      assert_equal [TypeError, "exception class/object expected"], alone(String)
+      assert_equal ArgumentError, alone(Mine).first
+    end
+
+    def test_a_local
+      k = KeyError
+      e = assert_raises(KeyError) { raise k, "loc" }
+      assert_equal "loc", e.message
+    end
+
+    def test_exception
+      assert_equal "No such file or directory - msg", Errno::ENOENT.exception("msg").message
+      assert_equal ["mine 1 3", "own x", "ArgumentError"], [Mine.exception(1, 3), Own.exception("x"), ArgumentError.exception].map(&:message)
+      e = IOError.exception("a")
+      assert_equal ["a", "b", true], [e.message, e.exception("b").message, e.exception.equal?(e)]
+    end
+  end
 end

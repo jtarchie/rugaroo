@@ -66,8 +66,7 @@ module LoadStatementsTests
   end
 
   unless ENV["RUGAROO_TEST_UNSET"]
-    picked = 3
-    PICKED = picked + 1 #: Integer
+    PICKED = 4
   end
 
   OUTER = 1

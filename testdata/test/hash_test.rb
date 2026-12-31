@@ -3303,4 +3303,22 @@ module HashTests
       assert_equal({ 3 => 3, 4 => 4, 10 => 1, 20 => 2 }, after { |h| h.transform_keys! { |k| k == 3 ? raise("stop") : k * 10 } })
     end
   end
+
+  # `xs.map(&hash)`: Hash#to_proc looks each element up (decision 638)
+  class HashBlockArgTest < Minitest::Test
+    def one = yield(1)
+    def on_two(&b) = [2].map(&b)
+
+    def test_it
+      h = { 1 => "a", 2 => "b" }
+      xs = [1, 2, 3]
+      ys = xs.map(&h)
+      assert_equal [["a", "b", nil], "A"], [ys, ys.first&.upcase]
+      tens = Hash.new { |_, k| k * 10 } #: Hash[Integer, Integer]
+      assert_equal [[10, 20, 30], 60], [xs.map(&tens), xs.sum(&tens)]
+      assert_equal [[1], [3, 2, 1]], [xs.select(&{ 1 => true }), xs.sort_by(&{ 1 => 3, 2 => 2, 3 => 1 })]
+      assert_equal [:pair], { 1 => 2 }.map(&{ [1, 2] => :pair })
+      assert_equal ["a", ["b"]], [one(&h), on_two(&h)]
+    end
+  end
 end

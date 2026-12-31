@@ -68,10 +68,6 @@ class Dyn
   name = :x
   define_method(name) { 1 }
 end
--- define_method_proc_arg.rb --
-# error: main.rb:3: define_method is not supported
-body = proc { 1 }
-define_method(:x, &body)
 -- define_method_captures_local.rb --
 # error: main.rb:3: define_method x uses the enclosing local v
 v = 1
@@ -1700,3 +1696,18 @@ X = ENV["RUGAROO_TEST_UNSET"]
 class A
   X ||= 1
 end
+-- define_method_of_a_block_parameter.rb --
+# error: define_method is not supported
+class A
+  def self.mk(n, &m) = define_method(n, &m)
+  mk(:x) { 42 }
+end
+p A.new.x
+-- define_method_of_a_proc_assigned_twice.rb --
+# error: define_method is not supported
+class A
+  m = proc { 1 }
+  m = proc { 2 } if ARGV.empty?
+  define_method(:x, &m)
+end
+p A.new.x

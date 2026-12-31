@@ -39,11 +39,8 @@ func (f *fctx) genRaise(n *parser.CallNode) expr {
 			break
 		}
 		switch {
-		case cls == nil && f.dynRaise() && f.raiseObject(args[0]) == nil: // `raise klass, msg` with klass held untyped (decision 233; the prelude's Thread#raise)
-			f.c.noteDyn("new")
-			k := f.genExpr(args[0], nil)
-			msg := f.genExpr(args[1], f.cls("String"))
-			val = expr{x: goCall("rbRaiseValue", "", f.coerce(args[0], k, TAny{}), f.coerce(args[1], msg, TAny{})), typ: TClass{C: exc}}
+		case cls == nil && (f.dynRaise() || f.raisesHeldClass(f.probeType(args[0], nil))) && f.raiseObject(args[0]) == nil: // `raise klass, msg` with klass held untyped (decision 233; the prelude's Thread#raise)
+			val = f.raiseHeld(args[0], args[1])
 		case cls == nil:
 			// `raise err, msg[, backtrace]`: Exception#exception(msg), a copy of err with msg (decision 241)
 			e := f.raiseObject(args[0])
@@ -208,7 +205,7 @@ func (f *fctx) raiseOne(n, arg parser.Node, exc *Class) expr {
 	if isNil(a.typ) && f.pass < 2 { // `e = nil; ...; e = err`: pass 1 reads the local before its later writes widen it (decision 241)
 		return expr{x: leaf("nil"), typ: TClass{C: exc}}
 	}
-	if (isAny(a.typ) || isUnion(a.typ)) && f.dynRaise() { // an untyped (or mixed) class, message or exception, decided at run time (decision 233)
+	if (isAny(a.typ) || isUnion(a.typ)) && f.dynRaise() || !isAny(a.typ) && f.raisesHeldClass(a.typ) { // user code's untyped x may be a String the program goes on changing: MRI raises that object // an untyped (or mixed) class, message or exception, decided at run time (decision 233)
 		f.c.noteDyn("new")
 		return expr{x: goCall("rbRaiseValue", "", f.coerce(arg, a, TAny{}), leaf("nil")), typ: TClass{C: exc}}
 	}
@@ -219,6 +216,27 @@ func (f *fctx) raiseOne(n, arg parser.Node, exc *Class) expr {
 // dynRaise: an untyped class or message is raised as decided at run time, in gem code (decision 233) and the
 // prelude's Thread#raise (decision 257).
 func (f *fctx) dynRaise() bool { return f.lenient() || f.f.isPrelude() }
+
+// raiseHeld is `raise k, msg` of a class (or an exception) only the run knows.
+func (f *fctx) raiseHeld(cls, message parser.Node) expr {
+	f.c.noteDyn("new")
+	k := f.genExpr(cls, nil)
+	msg := f.genExpr(message, f.cls("String"))
+	if f.looseOn() && !f.dynRaise() && f.pass == 2 && isAny(msg.typ) && !isCopy(message) { // as `raise ArgumentError, s` says of an s the program appends to
+		f.strErrorf(message, "raise k, message: the message may be a String appended to through an alias (decision 543), which Ruby's exception would share; pass a copy (`.dup`)")
+	}
+	return expr{x: goCall("rbRaiseValue", "", f.coerce(cls, k, TAny{}), f.coerce(message, msg, TAny{})), typ: TClass{C: f.c.classes["Exception"]}}
+}
+
+// raisesHeldClass is `raise k` or `raise k, msg` with k's class known only when it runs: a class object in a local, a
+// parameter or an untyped value (decision 638); an untyped k that holds no exception is MRI's TypeError there.
+func (f *fctx) raisesHeldClass(t Type) bool {
+	if isAny(t) {
+		return true
+	}
+	cls := classOf(t)
+	return cls != nil && (cls == f.c.classes["Class"] || cls.metaOf != nil && !cls.metaOf.IsModule)
+}
 
 // gemBareRaise reports whether some gem file has a receiverless `raise` with no arguments: only then do gem rescue
 // clauses record $! for it (decision 331).

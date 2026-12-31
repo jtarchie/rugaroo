@@ -181,6 +181,12 @@ func (f *fctx) callSugar(n *parser.CallNode, expected Type) (expr, bool) {
 	if c := f.pairFold(n); c != nil {
 		return f.genCall(c, expected), true
 	}
+	if f.writesWithOpts(n) {
+		c := *n
+		name := "File"
+		c.Receiver, c.Name = &parser.ConstantPathNode{Location: n.Receiver.GetLocation(), Name: &name}, "__write_opts"
+		return f.genCall(&c, expected), true
+	}
 	if to := renamedCall(n); to != "" {
 		c := *n
 		c.Name = to
@@ -349,6 +355,20 @@ func (f *fctx) sumPlus(n *parser.CallNode, args []parser.Node) *parser.CallNode 
 	c.Name = "inject"
 	c.Block = &parser.BlockArgumentNode{Location: n.Location, Expression: &parser.SymbolNode{Location: n.Location, Unescaped: parser.RubyString{Value: "+"}}}
 	return &c
+}
+
+// writesWithOpts is `File.write(path, s, 3)` or `IO.binwrite(path, s, mode: "a")`: more than File.write's own two
+// arguments, so the program's plain writes stay one Go call (decision 638).
+func (f *fctx) writesWithOpts(n *parser.CallNode) bool {
+	if n.Name != "write" && n.Name != "binwrite" || len(callArgs(n)) < 3 || slices.ContainsFunc(callArgs(n), isSplat) {
+		return false
+	}
+	switch n.Receiver.(type) {
+	case *parser.ConstantReadNode, *parser.ConstantPathNode:
+		cls := f.classRef(n.Receiver)
+		return cls != nil && (cls.RubyName == "File" || cls.RubyName == "IO") && cls.lookup("open") != nil
+	}
+	return false
 }
 
 // renamedCall is the prelude name a call goes to (decision 241): Thread.fork is MRI's alias of Thread.start (defined as
