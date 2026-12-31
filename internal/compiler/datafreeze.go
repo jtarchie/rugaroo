@@ -105,7 +105,7 @@ func (f *fctx) writesFrozen() bool {
 func (f *fctx) checkFrozen(n parser.Node, val expr, iv *Ivar) (expr, ast.Expr) {
 	self, to := goExpr(f.selfCode), f.ivarCode(iv)
 	data := f.writesFrozen()
-	if !data && (f.discover || iv.scratch || f.m != nil && f.m.valueGen || f.f != nil && f.f.isPrelude() ||
+	if !data && (f.discover || iv.scratch || f.m != nil && f.m.valueGen || f.f != nil && f.f.isPrelude() && !f.owner.frozenWrites ||
 		f.c.frozenCheck(f.owner, self) == nil || f.beforeFreeze(n)) {
 		return val, to
 	}

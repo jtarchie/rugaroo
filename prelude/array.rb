@@ -276,12 +276,16 @@ class Array < Object
 
   #: (Integer, Integer) -> Array[E]?
   def __slice_bang_2(start, count) # prism 2's serialize.rb pops each node's child list with `stack.slice!(-n, n)`
+    __check_frozen
     out = __idx_2(start, count)
     return nil unless out
 
     __cut(start < 0 ? start + size : start, count)
     out
   end
+
+  #: () -> void
+  def __check_frozen = %x{ self.rbCheckFrozen() }
 
   #: (Integer, Integer) -> void
   def __cut(start, count) = %x{
@@ -544,7 +548,11 @@ class Array < Object
   #: () { (E, E) -> Integer } -> self
   def __sort_bang_block = %x{
     self.rbCheckFrozen()
-    rbSortStable(self.s, func(a, b E) int { return int(blk(a, b)) })
+    rbSortStable(self.s, func(a, b E) int {
+      n := int(blk(a, b))
+      self.rbFrozenGuard(NewFrozenError(Ref(String("array frozen during sort"))))
+      return n
+    })
     return self
   }
 
@@ -558,6 +566,7 @@ class Array < Object
     }
     cmp := rbCmpFunc[K]()
     rbSortStable(idx, func(a, b int) int { return -int(cmp(keys[b], keys[a])) })
+    self.rbFrozenGuard()
     out := &Array[E]{s: make([]E, len(self.s))}
     for i, j := range idx {
       out.s[i] = self.s[j]
@@ -583,7 +592,9 @@ class Array < Object
   def map! = %x{
     self.rbCheckFrozen()
     for i, x := range self.s {
-      self.s[i] = blk(x)
+      y := blk(x)
+      self.rbFrozenGuard()
+      self.s[i] = y
     }
     return self
   }
@@ -596,7 +607,9 @@ class Array < Object
     self.rbCheckFrozen()
     out := self.s[:0]
     for _, x := range self.s {
-      if bool(blk(x)) {
+      keep := bool(blk(x))
+      self.rbFrozenGuard()
+      if keep {
         out = append(out, x)
       }
     }
@@ -610,7 +623,9 @@ class Array < Object
     self.rbCheckFrozen()
     out := self.s[:0]
     for _, x := range self.s {
-      if !bool(blk(x)) {
+      drop := bool(blk(x))
+      self.rbFrozenGuard()
+      if !drop {
         out = append(out, x)
       }
     }
@@ -919,6 +934,10 @@ class Array < Object
     return out
   }
 
+  # What Kernel#clone copies with.
+  #: () -> untyped
+  def _dup = dup
+
   # uniq with a block: the first element for each block value, by eql?/hash.
   #: [K] () { (E) -> K } -> Array[E]
   def __uniq_block
@@ -1011,13 +1030,13 @@ class Array < Object
 
   #: (Integer) -> E?
   def delete_at(i) = %x{
-    self.rbCheckFrozen()
     if i < 0 {
       i += Integer(len(self.s))
     }
     if i < 0 || int(i) >= len(self.s) {
-      return nil
+      return nil // MRI: no FrozenError when nothing is removed
     }
+    self.rbCheckFrozen()
     x := self.s[i]
     self.s = append(self.s[:i], self.s[i+1:]...)
     return &x

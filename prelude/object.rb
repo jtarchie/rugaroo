@@ -75,7 +75,7 @@ module Kernel
   #: (?freeze: bool?) -> self
   def clone(freeze: nil)
     c = __clone_copy(freeze)
-    c.freeze if freeze || (freeze.nil? && frozen?)
+    c.freeze if (freeze || (freeze.nil? && frozen?)) && !c.equal?(self) # a class rugaroo cannot copy answers itself
     c
   end
 

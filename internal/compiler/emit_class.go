@@ -12,6 +12,35 @@ import (
 	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
+// emitObjectType is the struct of Object.new (or BasicObject.new), with the frozen flag when some call may freeze one.
+func (c *Compiler) emitObjectType(cls *Class, pad ast.Expr) {
+	fields := []*ast.Field{field("_", pad)}
+	flagged := c.objectFlagged(cls)
+	if flagged {
+		fields = append(fields, field(frozenField, ast.NewIdent("bool")))
+	}
+	c.decl(typeDecl(cls.Name, "", structOf(fields...)), true, "")
+	if flagged {
+		c.emitFlagOf(cls.Name)
+	}
+}
+
+func (c *Compiler) emitFlagOf(recv string) {
+	c.decl(c.funcOf("(self *"+recv+")", "_FrozenFlag", "", "", "*bool", retX(addr(selX(ast.NewIdent("self"), frozenField)))), true, "")
+}
+
+// emitGoFlag is a goFlagged class's _FrozenFlag, and its copy: a plain struct copy, when the class says no other way and
+// its struct holds nothing that must not be copied. A lock can sit inside a helper type (ConditionVariable's rbCondVar), so
+// a class with a dup of its own is left to it.
+func (c *Compiler) emitGoFlag(cls *Class, recv string) {
+	c.emitFlagOf(recv)
+	if len(cls.Subclasses) > 0 || cls.lookup("_dup") != nil || cls.Methods["dup"] != nil || strings.Contains(cls.GoType, "sync.") || strings.Contains(cls.GoType, "atomic.") {
+		return
+	}
+	dup := ast.NewIdent("dup")
+	c.decl(c.funcOf("(self *"+recv+")", "_Dup", "", "", "any", define(xs(dup), &ast.StarExpr{X: ast.NewIdent("self")}), unfrozen(dup), retX(addr(dup))), false, "")
+}
+
 func (c *Compiler) emitClassType(cls *Class) {
 	switch {
 	case cls.universal:
@@ -20,7 +49,7 @@ func (c *Compiler) emitClassType(cls *Class) {
 			if c.weakRefs() {
 				pad = &ast.StarExpr{X: ast.NewIdent("byte")} // a WeakRef's referent must not be tiny-allocated (weakRefs)
 			}
-			c.decl(typeDecl(cls.Name, "", structOf(field("_", pad))), true, "")
+			c.emitObjectType(cls, pad)
 		}
 	case cls.IsModule:
 		c.emitModuleInterface(cls)
@@ -40,6 +69,10 @@ func (c *Compiler) emitClassType(cls *Class) {
 			}
 			goType = structOf(fields...)
 		}
+		flagged := c.goFlagged(cls)
+		if flagged {
+			goType = structOf(append(slices.Clone(goType.(*ast.StructType).Fields.List), field(frozenField, ast.NewIdent("bool")))...)
+		}
 		c.decl(typeDecl(cls.Name, tp, goType), true, "")
 		inst, instText, decl := goExpr(cls.Name), cls.Name, ""
 		if tps := strings.Join(cls.TypeParams, ", "); tps != "" {
@@ -47,6 +80,9 @@ func (c *Compiler) emitClassType(cls *Class) {
 		}
 		if cls.hashBase && len(cls.IvarList) > 0 {
 			c.decl(c.funcOf("(self *"+instText+")", "_"+cls.Name, "", "", "*"+instText, retX(ast.NewIdent("self"))), true, "")
+		}
+		if flagged {
+			c.emitGoFlag(cls, instText)
 		}
 		if cls.copiesContainer() {
 			c.emitDup(cls)

@@ -218,6 +218,9 @@ func preludeClassAnns(f *File, cls *Class, ann map[string][]string) {
 	if _, ok := ann["hidden"]; ok {
 		cls.hidden = true
 	}
+	if _, ok := ann["frozen_writes"]; ok {
+		cls.frozenWrites = true
+	}
 	if v := ann["shown_as"]; len(v) > 0 {
 		cls.shownAs = v[0]
 	}
@@ -325,7 +328,7 @@ var helperMethodNames = map[string]bool{
 	"Append": true, "At": true, "Call": true, "ClassID": true, "ClassObj": true, "ClassOf": true, "Consts": true, "Copy": true,
 	"DefAny": true, "DelegateObj": true, "Delete": true, "Desc": true, "Drop": true, "Clone": true, "Dup": true, "EqAny": true, "FromAny": true,
 	"Get": true, "Has": true, "IvarDel": true, "Ivars": true, "IvarSet": true, "KeysAny": true, "Len": true, "Make": true,
-	"PairsAny": true, "Resize": true, "Set": true, "Store": true, "Sub": true, "ToAny": true, "Tuple": true, "Widened": true,
+	"PairsAny": true, "Resize": true, "Set": true, "ShiftAny": true, "Store": true, "Sub": true, "ToAny": true, "Tuple": true, "Widened": true,
 }
 
 // nameGo keeps user classes and constants off every other package-level Go

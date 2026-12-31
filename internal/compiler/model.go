@@ -75,6 +75,7 @@ type Class struct {
 	specChild         bool              // a nested describe's class: MRI undefines the test methods it inherits
 	describe          bool              // a describe block's class: in MRI a block, so a class statement in it is not nested in it
 	specTests         int               // its it/specify count, for MRI's test_0001_ names
+	frozenWrites      bool              // `# @frozen_writes` on a prelude class: MRI's is written in Ruby too, so a write of its ivars asks the flag as user code's does (decision 221)
 	hidden            bool              // `# @hidden` on a prelude module MRI lacks: left out of ancestors (decision 139)
 	shownAs           string            // `# @shown_as Enumerator` on a prelude stand-in class: its values answer class, is_a? and instance_of? as that class (decision 576)
 	ivarBits          bool              // its objects record which ivars were assigned (decision 153)

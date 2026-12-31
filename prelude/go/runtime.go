@@ -2198,13 +2198,29 @@ func rbIvarAssignOpt[T any](dst **T, v any, name string) {
 // rbDup is Object#dup: a struct object's generated _Dup copy; anything else (Integer, Symbol, nil, true) is itself.
 func rbDup[T any](x T) T {
 	if d, ok := any(x).(interface{ _Dup() any }); ok {
-		return d._Dup().(T)
+		if c, ok := d._Dup().(T); ok { // not a subclass that only has its Go struct parent's: itself
+			return c
+		}
 	}
 	return x
 }
 
-// rbClone is Object#clone's copy: a struct object's generated _Clone (its initialize_clone), else rbDup's.
+// rbClone is Object#clone's copy: a struct object's generated _Clone (its initialize_clone), a String's own bytes, else
+// rbDup's. A value that is always frozen refuses `freeze: false`.
 func rbClone[T any](x T, freeze *Boolean) T {
+	switch v := any(x).(type) {
+	case String:
+		c := rbStrClone(v)
+		if freeze != nil && bool(*freeze) || freeze == nil && rbStrFrozen(string(v), false) {
+			rbStrFrozen(string(c), true)
+		}
+		return any(c).(T)
+	case nil, Integer, Float, Boolean, Symbol:
+		if freeze != nil && !bool(*freeze) {
+			panic(NewArgumentError(Ref("can't unfreeze " + String(rbClassName(v)))))
+		}
+		return x
+	}
 	if d, ok := any(x).(interface{ _Clone(*Boolean) any }); ok {
 		return d._Clone(freeze).(T)
 	}

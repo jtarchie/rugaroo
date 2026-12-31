@@ -52,6 +52,7 @@ class Exception < Object
   def exception(msg = nil)
     return self if msg.nil? || equal?(msg)
 
+    __frozen_guard # MRI's copy is a clone, frozen too
     e = dup
     if msg.is_a?(String)
       e.__set_message(msg)
@@ -151,6 +152,7 @@ class Exception < Object
 
   #: (Array[String]?) -> Array[String]?
   def set_backtrace(bt)
+    __frozen_guard
     @__bt = bt
     bt
   end

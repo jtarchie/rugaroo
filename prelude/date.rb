@@ -250,9 +250,6 @@ class Date < Object
   #: () -> Integer
   def hash = %x{ rbDateHash(self._Date()) }
 
-  #: () -> bool
-  def frozen? = true
-
   # nil, not a literal default, so a Date-typed DateTime gets DateTime's: literal defaults are filled in at the call site (decision 8).
   #: () -> String
   def __strftime_default = "%F"

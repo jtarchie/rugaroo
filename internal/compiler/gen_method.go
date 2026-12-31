@@ -252,7 +252,7 @@ func (c *Compiler) emitAttrWriter(cls *Class, m *Method) {
 	var check []ast.Stmt
 	if c.isData(cls) && c.dataFreeze() {
 		check = []ast.Stmt{exprS(goCall("rbFrozenCheck", "", ast.NewIdent("self")))}
-	} else if raise := c.frozenCheck(cls, leaf("self")); raise != nil && !m.File.isPrelude() {
+	} else if raise := c.frozenCheck(cls, leaf("self")); raise != nil && (!m.File.isPrelude() || cls.frozenWrites) {
 		check = []ast.Stmt{raise}
 	}
 	writer := func(oneLine bool, body ...ast.Stmt) {
@@ -402,8 +402,8 @@ func topTypeParamDecl(m *Method) string {
 func (c *Compiler) emitBody(m *Method, namedRet bool) methodBody {
 	if m.Kind == kindPrimitive {
 		x := m.Node.Body.(*parser.StatementsNode).Body[0].(*parser.XStringNode)
-		body := c.readsHeld(strings.TrimSpace(x.Unescaped.Value))
-		if !isVoid(m.Ret) && !m.Iterator && !strings.Contains(body, "\n") && !strings.HasPrefix(body, "return ") {
+		body := c.goGuards(m.Owner, c.readsHeld(strings.TrimSpace(x.Unescaped.Value)))
+		if !isVoid(m.Ret) && !m.Iterator && !strings.Contains(body, "\n") && !strings.HasPrefix(body, "return ") && !strings.HasPrefix(body, "panic(") {
 			body = "return " + body
 		}
 		return methodBody{text: fmt.Sprintf("//line %s:%d\n\t%s\n", m.File.Name, m.File.line(x.Location.StartOffset), strings.ReplaceAll(body, "\n", "\n\t"))}

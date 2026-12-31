@@ -859,7 +859,13 @@ func (f *fctx) dynContainerCall(n parser.Node, recv expr, name string, args []pa
 		}
 		f.indent--
 	}
-	if onHash {
+	switch {
+	case onHash && name == "shift" && len(args) == 0: // it changes the Hash: on _ToAny's copy the receiver kept its pair
+		f.caseClause(goExpr("interface{ _ShiftAny() any }"))
+		f.indent++
+		f.assignTo(goExpr(tmp), methodCall(goExpr(r), "_ShiftAny"))
+		f.indent--
+	case onHash:
 		branch(ast.NewIdent("Hash_Any"), expr{x: methodCall(goExpr(r), "_ToAny"), typ: TClass{C: hash, Args: []Type{TAny{}, TAny{}}}})
 	}
 	if onArr {

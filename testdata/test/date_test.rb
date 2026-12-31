@@ -269,3 +269,37 @@ module DateTests
     end
   end
 end
+
+module DateTests
+  class FrozenTimeTest < Minitest::Test
+    def frozen_message
+      yield
+      "nothing raised"
+    rescue StandardError => e
+      "#{e.class}: #{e.message}"
+    end
+
+    def test_utc_and_localtime
+      t = Time.at(0, in: "+09:00").freeze
+      msg = "FrozenError: can't modify frozen Time: 1970-01-01 09:00:00 +0900"
+      assert_equal [msg] * 3, [frozen_message { t.utc }, frozen_message { t.gmtime }, frozen_message { t.localtime("+01:00") }]
+      assert_equal "1970-01-01 09:00:00 +0900", t.to_s
+      u = Time.at(0).utc.freeze
+      assert_equal [u, true], [u.utc, u.frozen?] # nothing to change
+    end
+
+    def test_a_copy_is_another_time
+      t = Time.at(0, in: "+09:00")
+      t.dup.utc
+      t.clone.utc
+      assert_equal "1970-01-01 09:00:00 +0900", t.to_s
+    end
+
+    def test_a_date_is_frozen_when_asked
+      d = Date.new(2024, 1, 2)
+      refute d.frozen?
+      assert d.freeze.frozen?
+      refute d.dup.frozen?
+    end
+  end
+end

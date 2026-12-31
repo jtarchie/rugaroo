@@ -20,6 +20,16 @@ class StringScanner < Object
   #: () -> bool
   def fixed_anchor? = %x{ Boolean(self.fixed) }
 
+  # A copy has its own place in the string.
+  #: () -> StringScanner
+  def dup = %x{
+    return &StringScanner{str: self.str, pos: self.pos, last: self.last, mbeg: self.mbeg, mend: self.mend, groups: self.groups, names: self.names, fixed: self.fixed}
+  }
+
+  # What Kernel#clone copies with.
+  #: () -> untyped
+  def _dup = dup
+
   #: () -> String
   def string = %x{ String(self.str) }
 

@@ -110,6 +110,13 @@ module IdentityTests
       assert([s.dup, s | [b], s & [a], s - [b]].all?(&:compare_by_identity?))
     end
 
+    def test_the_smaller_side_orders_an_intersection
+      assert_equal [4, 3], (Set[1, 2, 3, 4] & Set[4, 3, 9]).to_a
+      assert_equal [4, 3], (Set[4, 3, 9] & Set[1, 2, 3, 4]).to_a
+      i = Set[3, 1].compare_by_identity
+      assert_equal [3, 1], (i & Set[1, 2, 3].compare_by_identity).to_a
+    end
+
     def test_seen
       s = Seen.new
       a = [1]

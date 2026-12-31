@@ -3012,3 +3012,112 @@ module StdlibTests
     end
   end
 end
+
+def stdlib_raised
+  yield
+  "nothing raised"
+rescue StandardError => e
+  "#{e.class}: #{e.message.sub(/ ?0x\h+.*/m, "")}"
+end
+
+module StdlibTests
+  # Decision 221: library objects refuse a change once frozen.
+  class FrozenLibraryTest < Minitest::Test
+    class FrozenTag
+      attr_accessor :name
+
+      def initialize(name)
+        @name = name
+      end
+    end
+
+    def test_ostruct
+      o = OpenStruct.new(a: 1).freeze
+      table = "FrozenError: can't modify frozen Hash: {a: 1}"
+      whole = "FrozenError: can't modify frozen OpenStruct: #<OpenStruct a=1>"
+      assert_equal [table, table, table], [stdlib_raised { o.a = 2 }, stdlib_raised { o[:a] = 2 }, stdlib_raised { o["a"] = 2 }]
+      assert_equal [whole, whole], [stdlib_raised { o[:b] = 2 }, stdlib_raised { o.delete_field(:a) }]
+      assert_equal [1, true], [o.a, o.frozen?]
+      d = o.dup
+      d.a = 5
+      assert_equal [1, 5], [o.a, d.a]
+      p1 = OpenStruct.new(a: 1)
+      p2 = p1.clone
+      p2.a = 3
+      assert_equal [1, 3], [p1.a, p2.a]
+    end
+
+    def test_stringio
+      io = StringIO.new("ab\ncd")
+      io.freeze
+      got = [
+        stdlib_raised { io.write("x") }, stdlib_raised { io << "x" }, stdlib_raised { io.puts("x") }, stdlib_raised { io.read },
+        stdlib_raised { io.gets }, stdlib_raised { io.rewind }, stdlib_raised { io.pos }, stdlib_raised { io.truncate(0) },
+        stdlib_raised { io.string }, stdlib_raised { io.close }
+      ]
+      assert_equal ["FrozenError: can't modify frozen StringIO: #<StringIO:"], got.uniq
+      assert io.frozen?
+    end
+
+    def test_file
+      Dir.mktmpdir do |dir|
+        f = File.open(File.join(dir, "a"), "w+")
+        f.freeze
+        got = [stdlib_raised { f.write("x") }, stdlib_raised { f << "x" }, stdlib_raised { f.read }, stdlib_raised { f.sync = true }, stdlib_raised { f.rewind }]
+        assert_equal ["FrozenError: can't modify frozen File: #<File:/a>"], got.map { |m| m.sub(dir, "") }.uniq
+        f.close
+        assert_equal [true, 0], [f.closed?, File.size(f.path)]
+      end
+    end
+
+    def test_uri_and_logger
+      u = URI.parse("http://a.com/b").freeze
+      msg = "FrozenError: can't modify frozen URI::HTTP: #<URI::HTTP http://a.com/b>"
+      got = [stdlib_raised { u.host = "b.com" }, stdlib_raised { u.path = "/c" }, stdlib_raised { u.query = "q" }, stdlib_raised { u.port = 1 }, stdlib_raised { u.scheme = "https" }]
+      assert_equal [msg], got.uniq
+      l = Logger.new($stderr)
+      l.freeze
+      assert_equal ["FrozenError: can't modify frozen Logger: #<Logger:"] * 2, [stdlib_raised { l.level = 1 }, stdlib_raised { l.progname = "x" }]
+    end
+
+    def test_delegator
+      a = [1]
+      d = SimpleDelegator.new(a)
+      e = d.dup
+      e << 2
+      assert_equal [[1], [1, 2]], [a, e.__getobj__]
+      d.freeze
+      assert_equal "FrozenError: can't modify frozen SimpleDelegator: [1]", stdlib_raised { d.__setobj__([2]) }
+      assert_equal "FrozenError: can't modify frozen Array: [1]", stdlib_raised { d << 3 }
+      assert a.frozen?
+      tag = FrozenTag.new("x")
+      SimpleDelegator.new(tag).freeze
+      assert_match(/can't modify frozen StdlibTests::FrozenLibraryTest::FrozenTag/, stdlib_raised { tag.name = "y" })
+    end
+
+    def test_string_scanner_and_random_copies
+      s = StringScanner.new("abc")
+      t = s.dup
+      s.getch
+      assert_equal [1, 0], [s.pos, t.pos]
+      r = Random.new(3)
+      q = r.dup
+      assert_equal r.rand(1000), q.rand(1000)
+      assert_equal [true, false], [r.freeze.frozen?, r.dup.frozen?]
+    end
+
+    def test_threads_queues_and_env
+      t = Thread.new { 1 }
+      t.join
+      t.freeze
+      locals = "FrozenError: can't modify frozen thread locals"
+      assert_equal [locals, locals], [stdlib_raised { t[:a] = 1 }, stdlib_raised { t.thread_variable_set(:a, 1) }]
+      assert_equal "TypeError: allocator undefined for Thread", stdlib_raised { t.dup }
+      assert_equal "ThreadError: can't move to the frozen thread group", stdlib_raised { ThreadGroup.new.freeze.add(Thread.current) }
+      assert_equal "TypeError: cannot freeze #<Thread::Queue:", stdlib_raised { Queue.new.freeze }
+      assert_equal "TypeError: cannot freeze #<Thread::SizedQueue:", stdlib_raised { SizedQueue.new(1).freeze }
+      assert_equal "TypeError: cannot freeze ENV", stdlib_raised { ENV.freeze }
+      assert_equal "TypeError: Cannot clone ENV, use ENV.to_h to get a copy of ENV as a hash", stdlib_raised { ENV.clone }
+    end
+  end
+end

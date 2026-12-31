@@ -107,11 +107,16 @@ class Set < Object
     out
   end
 
+  # The smaller side's order wins, as in set.rb.
   #: (Set[E] | Array[E]) -> Set[E]
   def &(o)
     out = Set.new #: Set[E]
     out.compare_by_identity if compare_by_identity?
-    o.each { |x| out << x if include?(x) }
+    if o.is_a?(Set) && o.size > size
+      each { |x| out << x if o.include?(x) }
+    else
+      o.each { |x| out << x if include?(x) }
+    end
     out
   end
 end

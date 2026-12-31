@@ -8802,3 +8802,42 @@ module ObjectTests
     end
   end
 end
+
+module ObjectTests
+  class FrozenCoreObjectTest < Minitest::Test
+    class Conf
+      @limit = 1
+      class << self
+        attr_accessor :limit
+      end
+    end
+
+    def frozen_message
+      yield
+      "nothing raised"
+    rescue StandardError => e
+      "#{e.class}: #{e.message}"
+    end
+
+    def test_a_plain_object
+      o = Object.new
+      p1 = Object.new.freeze
+      assert_equal [false, true, true, false], [o.frozen?, p1.frozen?, p1.clone.frozen?, p1.dup.frozen?]
+    end
+
+    def test_a_class
+      Conf.freeze
+      e = assert_raises(FrozenError) { Conf.instance_variable_set(:@limit, 2) }
+      assert_equal "can't modify frozen Class: ObjectTests::FrozenCoreObjectTest::Conf", e.message
+      assert_same Conf, e.receiver
+      assert_equal 1, Conf.limit
+    end
+
+    def test_an_exception
+      e = RuntimeError.new("a").freeze
+      msg = "FrozenError: can't modify frozen RuntimeError: #<RuntimeError: a>"
+      assert_equal [msg, msg], [frozen_message { e.set_backtrace(["x"]) }, frozen_message { e.exception("b") }]
+      assert_equal "RuntimeError: a", frozen_message { raise e }
+    end
+  end
+end
