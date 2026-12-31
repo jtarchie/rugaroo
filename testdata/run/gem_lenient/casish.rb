@@ -85,3 +85,36 @@ class Causes
   def stars(match) = match[0].scan("*").count
   def largest(list) = list.map { |s| s.scan(/(\d+)\$/).map { |(d)| d.to_i }.max }.max
 end
+
+# rubocop's SpaceCorrector extends SurroundingSpace, whose methods call what only an includer or extender defines.
+module Extish
+  module Space
+    private
+
+    def side(range:, side:, newlines: false)
+      return range + 1 if side == :right || newlines
+
+      range * source.size
+    end
+  end
+
+  class Corrector
+    extend Space
+
+    class << self
+      attr_reader :source
+
+      def remove(source, at)
+        @source = source
+        [side(range: at, side: :right), side(range: at, side: :left)]
+      end
+    end
+  end
+
+  class Cop
+    include Space
+
+    def source = "x"
+    def go(at) = side(range: at, side: :left)
+  end
+end

@@ -380,3 +380,4 @@ causes.guard(:b) { Integer("x") }
 causes.each { |e, cop| p e&.message, cop }
 p causes.elements([Causes::Tree.new([1, nil, 2]), 1].first), causes.elements([nil, 1].first), causes.elements([{ a: 1 }, 1].first)
 p causes.stars("a*b**".match(/.*/)), causes.largest(["%s", "%d"]), causes.largest(["%1$s %3$s"])
+p Extish::Corrector.remove("abc", 2), Extish::Cop.new.go(3)
