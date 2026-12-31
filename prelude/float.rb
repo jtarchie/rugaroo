@@ -70,6 +70,7 @@ class Float < Object
   #: (Float) -> Float
   def /(other) = %x{ self / other }
 
+  # A negative base with a fractional exponent is a Complex in MRI, which a Float cannot hold: a RangeError, not NaN.
   #: (Float) -> Float
   def **(other) = %x{ Float(rbFloatPow(float64(self), float64(other))) }
 
@@ -370,7 +371,12 @@ class Float
 
   # Truncated, so the result takes self's sign, as MRI's flo_remainder.
   #: (Float) -> Float
-  def remainder(other) = %x{ Float(math.Mod(float64(self), float64(other))) }
+  def remainder(other) = %x{
+    if other == 0 {
+      panic(NewZeroDivisionError(Ref[String]("divided by 0")))
+    }
+    return Float(math.Mod(float64(self), float64(other)))
+  }
 
   #: (Float) -> Float
   def quo(other) = self / other

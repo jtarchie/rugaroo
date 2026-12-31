@@ -3131,4 +3131,13 @@ module NumberTests
       assert_equal "0.33333333333333333333333333333333333333", format("%.38f", 1r / 3)
     end
   end
+
+  class ZeroRemainderTest < Minitest::Test
+    def test_remainder_of_zero
+      [0, 0.0].each { |z| assert_raises(ZeroDivisionError) { 1.5.remainder(z) } }
+      assert_raises(ZeroDivisionError) { 5.remainder(0.0) }
+      assert_equal [1.5, -0.5], [5.5.remainder(2), -2.5.remainder(2)]
+      assert_raises(ZeroDivisionError) { 5 % 0.0 }
+    end
+  end
 end
