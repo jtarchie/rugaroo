@@ -159,3 +159,7 @@ p h.size
 # error: main.rb:3: compare_by_identity on Set[String] is not supported: a String is a value here, so two equal ones cannot be told apart; key by an object, a Symbol or an Integer
 s = Set.new(["a"])
 s.compare_by_identity
+-- pair_expected.rb --
+# error: main.rb:3: Integer where [Symbol, Integer] is expected
+h = { a: 1 } #: Hash[Symbol, Integer]
+p h.chain([1]).to_a

@@ -175,6 +175,9 @@ func (f *fctx) coerceToTuple(n parser.Node, e expr, to TTuple) ast.Expr {
 		}
 		return &ast.CompositeLit{Type: f.c.goTypeX(to), Elts: codes}
 	}
+	if _, ok := e.typ.(TClass); ok && e.lit { // `{a: 1}.chain([1])`: a number is no pair
+		f.errorf(n, "%s where %s is expected", e.typ, to)
+	}
 	return nodeOf(e)
 }
 

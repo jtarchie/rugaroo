@@ -218,7 +218,6 @@ type dynState struct {
 	anyViewOut    map[*Class]bool            // classes whose _AnyView is out
 	anyTwinOut    map[string]bool            // names asked of emitAnyTwin, true when it is out
 	anyViewTVar   bool                       // the program's own generic code makes a Range of its type parameter
-	seqViewOut    bool                       // _SeqView is out
 	dynGenRound   int                        // batches whose generic wrappers are out: names the next _DynGen method
 	respondOut    map[string]bool            // respond_to? checks emitted
 	fwdOut        map[*Class]bool            // forwarders emitted

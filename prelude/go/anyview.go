@@ -12,6 +12,16 @@ func rbRangeView[E comparable](r *Range[E]) any { return r._ToAny() }
 // type (each_slice's, of Arrays).
 type rbSeqViewer interface{ _SeqView() *Enumerator[any] }
 
+func (self *Range[E]) _SeqView() *Enumerator[any] { return rbRangeSeq(self) }
+
+func (self *Enumerator[E]) _SeqView() *Enumerator[any] { return rbEnumeratorSeq(self) }
+
+// rbRangeSeqViewer is a Range alone.
+type rbRangeSeqViewer interface {
+	Range_Any
+	rbSeqViewer
+}
+
 func rbEnumeratorView[E comparable](e *Enumerator[E]) any { return rbEnumeratorSeq(e) }
 
 func rbRangeSeq[E comparable](r *Range[E]) *Enumerator[any] {
