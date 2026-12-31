@@ -847,6 +847,7 @@ class Array < Object
       start = 0 if start < 0
       count = len || n - start
     end
+    self[start, 0] = [] if count.zero? && start > n # an empty span past the end grows it too
     i = start
     while i < start + count
       self[i] = yield(i)

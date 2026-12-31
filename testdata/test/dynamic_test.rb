@@ -4200,6 +4200,7 @@ module DynamicTests
       assert_equal [2, 3, 7, 8, 9], a.concat([7], [8, 9])
       assert_equal [2, 0, 0, 8, 9], a.fill(0, 1..2)
       assert_equal [[1, 2], [1, 9, 9]], [u([1, 2]).fill(9, 5, -1), u([1, 2]).fill(9, 1, 2)]
+      assert_equal [[1, "x", nil], [1, "x", nil], [1]], [u([1, "x"]).fill(9, 3, 0), u([1, "x"]).fill(9, 3..1), u([1]).fill(9, 4)]
       assert_equal [[1, 2], [3, 4]], [1, 3].zip(u([2, 4]))
       assert_equal [[1, 2], [1, 4]], [1].product(u([2, 4]))
     end
