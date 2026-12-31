@@ -88,6 +88,7 @@ func (f *fctx) analyze(fresh func(), run func(int)) {
 	if f.openArgs == nil {
 		f.openArgs = map[int]localKey{} // before the snapshot: every run below shares it
 	}
+	f.nilReads, f.laterTyped = map[localKey]bool{}, nil
 	saved := *f
 	nRet := 0
 	if f.retTypes != nil {
@@ -108,6 +109,17 @@ func (f *fctx) analyze(fresh func(), run func(int)) {
 		w := f.paramWiden
 		restore()
 		f.paramWiden, saved.paramWiden = w, w
+		f.convs = map[int]bool{}
+		fresh()
+		orig = catchCompileError(func() { run(1) })
+	}
+	for range 8 { // `prev = cur; cur = i` in a loop: cur read as nil before its write, so prev was typed as only ever nil
+		later := f.nilReadTypes()
+		if later == nil {
+			break
+		}
+		restore()
+		f.laterTyped, saved.laterTyped = later, later
 		f.convs = map[int]bool{}
 		fresh()
 		orig = catchCompileError(func() { run(1) })
@@ -492,4 +504,31 @@ func (f *fctx) noteLocalSeed(order []localKey, ok bool, kept map[localKey]bool) 
 		}
 		f.c.localSeeds[m] = localSeed{order: slices.Clone(order), kept: kept}
 	}
+}
+
+// nilReadTypes is what the locals this pass read as nil hold in the end, or nil when no local depends on it: one that is
+// still only ever nil took such a read's value, or nothing new came since the last time.
+func (f *fctx) nilReadTypes() map[localKey]Type {
+	later, news := maps.Clone(f.laterTyped), false
+	for k := range f.nilReads {
+		info := f.locals[k]
+		if info == nil || info.typ == nil || isNil(info.typ) || isVoid(info.typ) {
+			continue
+		}
+		if t := optOf(info.typ); later[k] == nil || !typeEq(later[k], t) {
+			if later == nil {
+				later = map[localKey]Type{}
+			}
+			later[k], news = t, true
+		}
+	}
+	if !news {
+		return nil
+	}
+	for _, info := range f.locals {
+		if info.typ != nil && isNil(info.typ) {
+			return later
+		}
+	}
+	return nil
 }
