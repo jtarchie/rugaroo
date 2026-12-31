@@ -1,0 +1,13 @@
+class SigVoids
+  def self.each: (?Integer? ubound) { (Integer) -> void } -> void
+  def self.instance: () -> SigVoids
+  def each: (?Integer? ubound, ?Gen generator) { (Integer) -> void } -> void
+  def save: (Integer) -> void
+  def total: (Integer) -> untyped
+  def run: (Integer) -> void
+  def twice: () { (Integer) -> void } -> void
+  class Gen
+    def upper=: (Integer? n) -> void
+    def each: () { (Integer) -> void } -> void
+  end
+end

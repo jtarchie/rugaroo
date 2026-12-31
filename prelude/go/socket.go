@@ -241,10 +241,11 @@ func rbSockDialTCP(host string, port int, local *String, localPort *Integer, tim
 // rbSockResolveWithin is Socket.tcp's resolv_timeout:, raising when host is not resolved in secs; any other failure is
 // left for the dial to report. ponytail: the dial looks the name up again.
 func rbSockResolveWithin(host string, port int, secs float64) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(secs*float64(time.Second)))
+	deadline := time.Now().Add(time.Duration(secs * float64(time.Second)))
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
 	_, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-	if err != nil && ctx.Err() != nil {
+	if err != nil && !time.Now().Before(deadline) { // by the clock: on a busy machine ctx's timer fires late
 		panic(NewIO_TimeoutError(Ref(String("user specified timeout for " + net.JoinHostPort(host, strconv.Itoa(port))))))
 	}
 }

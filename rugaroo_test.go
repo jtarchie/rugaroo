@@ -407,13 +407,13 @@ func TestGemDefineMethodWithoutBoot(t *testing.T) {
 	}
 }
 
-// TestPrimeVendoredSig: prime's shipped sig types each `-> void`, but its value is `break last_value` (7, or nil with
-// no prime) and a generator without a block; sig/gems/prime corrects it (decision 419), so the value MRI gives comes out.
-func TestPrimeVendoredSig(t *testing.T) {
+// TestPrimeShippedSig: prime's shipped sig types each `-> void`, but its value is `break last_value` (7, or nil with
+// no prime) and a generator without a block: what the code answers comes out, whatever the sig says (decision 630).
+func TestPrimeShippedSig(t *testing.T) {
 	requireToolchain(t)
 	t.Parallel()
 	slot(t)
-	src := []byte("require \"prime\"\np Prime.each(10) { |x| x }, Prime.each(1) { :v }, Prime.instance.each(7).to_a\n")
+	src := []byte("require \"prime\"\np Prime.each(10) { |x| x }, Prime.each(1) { :v }, Prime.instance.each(7).to_a, Prime.each(5).to_a\n")
 	code, _, _, err := CompileTestsSkippingWithGems(t.Context(), []File{{Name: "prime_sig_test.rb", Src: src}}, nil, ".")
 	if err != nil {
 		t.Fatalf("rugaroo: %v", err)
@@ -426,7 +426,7 @@ func TestPrimeVendoredSig(t *testing.T) {
 	}
 	stablePreludeLines(t, filepath.Join(gen, "main.go"), true)
 	out, _, exit, _ := runIO(t, ".", progIO{}, goBuild(t, gen, "-l"))
-	if want := "7\nnil\n[2, 3, 5, 7]\n"; out != want || exit != 0 {
+	if want := "7\nnil\n[2, 3, 5, 7]\n[2, 3, 5]\n"; out != want || exit != 0 {
 		t.Errorf("got (exit %d):\n%s\nwant:\n%s", exit, out, want)
 	}
 }

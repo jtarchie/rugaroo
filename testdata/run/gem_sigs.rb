@@ -17,6 +17,7 @@ require "sig_initself"
 require "sig_dynfwd"
 require "sig_defname"
 require "sig_gendyn"
+require "sig_voids"
 
 # const
 p SigConst::G.split("a& b"), SigConst::G::LIST
@@ -87,3 +88,14 @@ p SigDefname::Client.new.nodes.map(&:id)
 gendyn_r = SigGendyn::Request.new({})
 p SigGendyn.touch(gendyn_r), gendyn_r.get_header("a"), gendyn_r.set_header("b", "x")
 p SigGendyn.put(SigGendyn::Box.new, :s), SigGendyn.put(SigGendyn::Box.new, 2.5), SigGendyn::Box.wrap(3)
+
+# voids: what a `void` method answers, where the program or the gem reads it (decision 630)
+voids = SigVoids.new
+p voids.save(4), voids.run(4), voids.twice { |x| x + 5 }, voids.total(2)
+p SigVoids.each(3) { |x| x * 10 }, voids.each(3) { |x| x * 10 }, voids.each(3).class
+voids_any = [SigVoids.new, 1].first #: untyped
+p voids_any.save(4), voids_any.run(4)
+voids_seen = []
+voids.each(2) { |x| voids_seen << x }
+voids.twice { |x| voids_seen << x }
+p voids_seen
