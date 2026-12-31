@@ -2527,6 +2527,11 @@ func (g *typeGraph) runEqq(m *Method, cond parser.Node, t, subj Type) {
 		return
 	}
 	switch k := t.(type) {
+	case TUnion:
+		for _, u := range k.Members {
+			g.runEqq(m, cond, u, subj)
+		}
+		return
 	case TFunc:
 	case TClass:
 		if e := k.C.lookup("==="); e == nil || e.M.File == nil || e.M.File.isPrelude() {

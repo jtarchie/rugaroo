@@ -328,19 +328,7 @@ func (f *fctx) caseEqq(cond parser.Node, subj expr) ast.Expr {
 		return x
 	}
 	if sp, ok := cond.(*parser.SplatNode); ok { // `when *LIST`: any element's === matches
-		e := f.genExpr(sp.Expression, nil)
-		if isAny(e.typ) && f.lenient() { // a gem's `when *quotes` of an untyped keyword
-			arr := TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}
-			e = withNode(f.coerce(cond, e, arr), arr)
-		}
-		at, ok := e.typ.(TClass)
-		if !ok || at.C.RubyName != "Array" {
-			f.errorf(cond, "when *%s needs an Array", f.f.text(sp.Expression.GetLocation()))
-		}
-		list := f.materialize(e)
-		x := f.newTmp()
-		eqq := f.caseEqq(&exprNode{Node: sp, e: expr{x: goExpr(x), typ: at.Args[0]}}, subj)
-		return methodCall(id("slices"), "ContainsFunc", selX(list, "s"), lineLit("("+x+" "+f.c.goType(at.Args[0])+") bool", retX(eqq)))
+		return f.caseSplat(sp, subj)
 	}
 	arg := []parser.Node{&exprNode{Node: cond, e: subj}}
 	if cls := f.classRef(cond); cls != nil {
@@ -366,18 +354,75 @@ func (f *fctx) caseEqq(cond parser.Node, subj expr) ast.Expr {
 			return test
 		}
 	}
-	if !isAny(condT) && (c == nil || c.lookup("===") == nil) {
+	u, union := stripOpt(condT).(TUnion)
+	if union && !slices.ContainsFunc(u.Members, runsEqq) { // `when x` of an Integer or a String: ==, as each of them has it
+		union = false
+	}
+	if union || isAny(stripOpt(condT)) || isOpt(condT) && runsEqq(stripOpt(condT)) {
+		e := withNode(f.coerce(cond, f.genExpr(cond, nil), TAny{}), TAny{})
+		return callOf(ast.NewIdent("rbTruthy"), f.genDynCall(cond, e, "===", arg).x)
+	}
+	if c == nil || c.lookup("===") == nil {
 		if f.condEquals(c, subj.typ) {
 			return f.truthy(cond, f.genMethodCall(cond, f.genExpr(cond, nil), "==", arg, nil))
 		}
 		return callOf(leaf("bool"), f.genMethodCall(cond, subj, "==", []parser.Node{cond}, nil).x)
 	}
 	e := f.genExpr(cond, nil)
-	if isAny(condT) || isOpt(condT) {
-		e = withNode(f.coerce(cond, e, TAny{}), TAny{})
-		return callOf(ast.NewIdent("rbTruthy"), f.genDynCall(cond, e, "===", arg).x)
+	if el := rangeElem(condT); el != nil && typeEq(el, subj.typ) && c.lookup("===").M.File.isPrelude() && c.lookup("cover?").M.File.isPrelude() { // the same test on the value as it is: === takes it untyped, which boxes it
+		return f.truthy(cond, f.genMethodCall(cond, e, "cover?", arg, nil))
 	}
 	return f.truthy(cond, f.genMethodCall(cond, e, "===", arg, nil)) // a program's own === may answer any value
+}
+
+// runsEqq reports a condition's type whose `===` is not its `==`: a Proc, or a class with one of its own (a Regexp, a
+// Range, a class object, the program's own).
+func runsEqq(t Type) bool {
+	if fn, ok := t.(TFunc); ok {
+		return fn.Proc
+	}
+	c := classOf(t)
+	return isAny(t) || c != nil && c.lookup("===") != nil
+}
+
+// caseSplat is `when *LIST`: any element's === matches. A literal of mixed types tests each by its own type.
+func (f *fctx) caseSplat(sp *parser.SplatNode, subj expr) ast.Expr {
+	e := f.genExpr(sp.Expression, nil)
+	if tt, ok := e.typ.(TTuple); ok {
+		list := f.materialize(e)
+		conds := make([]ast.Expr, len(tt.Elems))
+		for i, t := range tt.Elems {
+			conds[i] = f.caseEqq(&exprNode{Node: sp, e: expr{x: selX(list, "F"+strconv.Itoa(i)), typ: t}}, subj)
+		}
+		return &ast.ParenExpr{X: opChain(conds, token.LOR)}
+	}
+	if isAny(e.typ) { // an untyped `*quotes`: an Array's elements, nothing for nil, another value itself
+		e = expr{x: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: id("Array"), Index: leaf("any")}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: id("s"), Value: goCall("rbSplatObj", "", xOf(e))}}}}, typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
+	} else if !isClass(e.typ, "Array") {
+		e = f.splatToArray(sp, sp, e)
+	}
+	at, ok := e.typ.(TClass)
+	if !ok || at.C.RubyName != "Array" {
+		f.errorf(sp, "when *%s needs an Array", f.f.text(sp.Expression.GetLocation()))
+	}
+	list := f.materialize(e)
+	x := f.newTmp()
+	var eqq ast.Expr
+	f.indent++
+	saved := f.enterBlock()
+	body := f.capture(func() { eqq = f.caseEqq(&exprNode{Node: sp, e: expr{x: goExpr(x), typ: at.Args[0]}}, subj) })
+	f.leaveBlock(saved)
+	f.indent--
+	sig := "(" + x + " " + f.c.goType(at.Args[0]) + ") bool"
+	test := ast.Expr(lineLit(sig, retX(eqq)))
+	if body.Len() > 0 { // a test that needs statements: they run per element
+		test = goExpr(f.newTmp())
+		f.define(test, funcLit(sig))
+		f.buf.add(body)
+		f.emitStmtIn("\t", retX(eqq))
+		f.closeBlock()
+	}
+	return methodCall(id("slices"), "ContainsFunc", selX(list, "s"), test)
 }
 
 // ownEqq is the `===` a program's class or module defines on itself, which then decides `when K`, not is_a?.
