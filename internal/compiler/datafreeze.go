@@ -43,7 +43,7 @@ func (c *Compiler) writesData() bool {
 	if !some {
 		return false
 	}
-	for _, uf := range c.userFiles {
+	for _, uf := range c.allCode() {
 		for _, name := range ivarWriters {
 			if bytes.Contains(uf.Src, []byte(name)) {
 				return true

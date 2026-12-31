@@ -467,6 +467,9 @@ func unifyClass(p TClass, actual Type, env map[string]Type) bool {
 	}
 	if a.C != p.C {
 		// Allow a subclass to match its ancestor's pattern.
+		if in, ok := containerInst(a); ok && in.C == p.C {
+			return unifyAll(p.Args, in.Args, env)
+		}
 		return a.C.isSubclassOf(p.C)
 	}
 	return unifyAll(p.Args, a.Args, env)

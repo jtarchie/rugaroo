@@ -1,4 +1,4 @@
-# ruby/spec under rugaroo: what does not pass, by directory (decision 631). Written by `go run ./cmd/rubyspec -record core library language` in the morning job's container; `flaky` is written by hand and kept.
+# ruby/spec under rugaroo: what does not pass, by directory (decision 631). Written by `go run ./cmd/rubyspec -record language core library` in the morning job's container; `flaky` is written by hand and kept.
 # specs 0816047460cc5c4ca23d09794b48e8638a7047cc
 
 == core/argf 139
@@ -1802,14 +1802,12 @@ skip	Enumerator::Lazy#flat_map::when the returned lazy enumerator is evaluated b
 skip	Enumerator::Lazy#force#passes given arguments to receiver.each
 skip	Enumerator::Lazy#grep#requires an argument
 skip	Enumerator::Lazy#grep#sets #size to nil
-fail	Enumerator::Lazy#grep#sets $~ in the block
 fail	Enumerator::Lazy#grep#sets $~ in the next block with each
 fail	Enumerator::Lazy#grep#sets $~ in the next block with map
 skip	Enumerator::Lazy#grep::on a nested Lazy#sets #size to nil
 skip	Enumerator::Lazy#grep::on a nested Lazy::when the returned lazy enumerator is evaluated by Enumerable#first#stops after specified times when given a block
 skip	Enumerator::Lazy#grep_v#requires an argument
 skip	Enumerator::Lazy#grep_v#sets #size to nil
-fail	Enumerator::Lazy#grep_v#sets $~ in the block
 fail	Enumerator::Lazy#grep_v#sets $~ in the next block with each
 fail	Enumerator::Lazy#grep_v#sets $~ in the next block with map
 skip	Enumerator::Lazy#grep_v::on a nested Lazy#sets #size to nil
@@ -2188,7 +2186,7 @@ skip	rescuing Interrupt#raises an Interrupt when sent a signal SIGINT
 
 == core/false 13
 skip	FalseClass#&#returns false
-skip	FalseClass#.allocate raises a TypeError
+fail	FalseClass#.allocate raises a TypeError
 fail	FalseClass#^#is an alias of FalseClass#|
 fail	FalseClass#inspect#is an alias of FalseClass#to_s
 skip	FalseClass#singleton_method#raises regardless of whether FalseClass defines the method
@@ -4516,9 +4514,6 @@ skip	Kernel#open::when given an object that responds to to_open#passes the retur
 skip	Kernel#open::when given an object that responds to to_open#returns the value from #to_open
 skip	Kernel#p#does not flush if receiver is not a TTY or a File
 fail	Kernel#p#flushes output if receiver is a File
-fail	Kernel#p#returns an Array of the arguments if multiple arguments are given
-fail	Kernel#p#returns the argument if a single argument is given
-fail	Kernel#p#returns the argument if called splatting a single-element Array
 skip	Kernel#pp#lazily loads the 'pp' library and delegates the call to that library
 skip	Kernel#printf#calls #to_str to convert the format object to a String
 skip	Kernel#printf#writes to stdout when a string is the first argument
@@ -5362,7 +5357,7 @@ skip	MatchData#regexp#returns a Regexp for the result of gsub(String)
 skip	MatchData#regexp#returns a Regexp object
 skip	MatchData#regexp#returns the pattern used in the match
 skip	MatchData#regexp#returns the same Regexp used to match
-error	MatchData#string#returns a frozen copy of the matched string for gsub!(String)
+fail	MatchData#string#returns a frozen copy of the matched string for gsub!(String)
 skip	MatchData#to_a#returns instances of String when given a String subclass
 error	MatchData#to_s#returns an instance of String when given a String subclass
 skip	MatchData#values_at#fails when passed arguments of unsupported types
@@ -5540,7 +5535,6 @@ error	Method#clone#copies instance variables
 skip	Method#clone#copies the finalizer
 fail	Method#clone#preserves frozen status
 fail	Method#clone#returns a copy of self
-skip	Method#curry#returns a curried proc
 skip	Method#curry::with optional arity argument#raises ArgumentError when the method requires less arguments than the given arity
 skip	Method#curry::with optional arity argument#raises ArgumentError when the method requires more arguments than the given arity
 skip	Method#curry::with optional arity argument#returns a curried proc when given correct arity
@@ -6489,7 +6483,7 @@ skip	Mutex#synchronize#does not block the caller if not locked
 skip	Mutex#unlock#raises ThreadError unless thread owns Mutex
 
 == core/nil 27
-skip	NilClass#.allocate raises a TypeError
+fail	NilClass#.allocate raises a TypeError
 skip	NilClass#^#is an alias of NilClass#|
 skip	NilClass#singleton_method#raises regardless of whether NilClass defines the method
 
@@ -6880,32 +6874,32 @@ error	Proc#clone#copies instance variables
 skip	Proc#clone#copies the finalizer
 skip	Proc#clone#copies the singleton class
 fail	Proc#clone#returns a copy of self
-fail	Proc#curry with arity argument#accepts an optional Integer argument for the arity
-error	Proc#curry with arity argument#calls the curried proc with the arguments if _arity_ arguments have been given
-error	Proc#curry with arity argument#can be passed more than _arity_ arguments if created from a proc
-error	Proc#curry with arity argument#can be specified multiple times on the same Proc
+skip	Proc#curry with arity argument#accepts an optional Integer argument for the arity
+skip	Proc#curry with arity argument#calls the curried proc with the arguments if _arity_ arguments have been given
+skip	Proc#curry with arity argument#can be passed more than _arity_ arguments if created from a proc
+skip	Proc#curry with arity argument#can be specified multiple times on the same Proc
 skip	Proc#curry with arity argument#raises an ArgumentError if called on a lambda that requires fewer than _arity_ arguments
-fail	Proc#curry with arity argument#raises an ArgumentError if called on a lambda that requires more than _arity_ arguments
-fail	Proc#curry with arity argument#raises an ArgumentError if passed more than _arity_ arguments when created from a lambda
-error	Proc#curry with arity argument#retains the lambda-ness of the Proc on which its called
-error	Proc#curry with arity argument#returns Procs with arities of -1 regardless of the value of _arity_
+skip	Proc#curry with arity argument#raises an ArgumentError if called on a lambda that requires more than _arity_ arguments
+skip	Proc#curry with arity argument#raises an ArgumentError if passed more than _arity_ arguments when created from a lambda
+skip	Proc#curry with arity argument#retains the lambda-ness of the Proc on which its called
+skip	Proc#curry with arity argument#returns Procs with arities of -1 regardless of the value of _arity_
 skip	Proc#curry with arity argument#returns a Proc if called on a lambda that requires fewer than _arity_ arguments but may take more
-error	Proc#curry with arity argument#returns a Proc that consumes the remainder of the arguments when fewer than _arity_ arguments are given
-error	Proc#curry with arity argument#returns a Proc when called on a lambda
-error	Proc#curry with arity argument#returns a Proc when called on a proc
-error	Proc#curry#calls the curried proc with the arguments if sufficient arguments have been given
-error	Proc#curry#can be called multiple times on the same Proc
-error	Proc#curry#can be passed superfluous arguments if created from a proc
-error	Proc#curry#combines arguments and calculates incoming arity accurately for successively currying
+skip	Proc#curry with arity argument#returns a Proc that consumes the remainder of the arguments when fewer than _arity_ arguments are given
+skip	Proc#curry with arity argument#returns a Proc when called on a lambda
+skip	Proc#curry with arity argument#returns a Proc when called on a proc
+skip	Proc#curry#calls the curried proc with the arguments if sufficient arguments have been given
+skip	Proc#curry#can be called multiple times on the same Proc
+skip	Proc#curry#can be passed superfluous arguments if created from a proc
+skip	Proc#curry#combines arguments and calculates incoming arity accurately for successively currying
 skip	Proc#curry#produces Procs that can be passed as the block for instance_exec
-fail	Proc#curry#produces Procs that raise ArgumentError for #binding
-error	Proc#curry#produces Procs that return [[:rest]] for #parameters
-error	Proc#curry#produces Procs that return nil for #source_location
-fail	Proc#curry#raises an ArgumentError if passed superfluous arguments when created from a lambda
-error	Proc#curry#returns Procs with arities of -1
-error	Proc#curry#returns a Proc that consumes the remainder of the arguments unless sufficient arguments have been given
-error	Proc#curry#returns a Proc when called on a lambda
-error	Proc#curry#returns a Proc when called on a proc
+skip	Proc#curry#produces Procs that raise ArgumentError for #binding
+skip	Proc#curry#produces Procs that return [[:rest]] for #parameters
+skip	Proc#curry#produces Procs that return nil for #source_location
+skip	Proc#curry#raises an ArgumentError if passed superfluous arguments when created from a lambda
+skip	Proc#curry#returns Procs with arities of -1
+skip	Proc#curry#returns a Proc that consumes the remainder of the arguments unless sufficient arguments have been given
+skip	Proc#curry#returns a Proc when called on a lambda
+skip	Proc#curry#returns a Proc when called on a proc
 error	Proc#dup#copies instance variables
 skip	Proc#dup#copies the finalizer
 skip	Proc#dup#does not copy the singleton class
@@ -6913,8 +6907,8 @@ fail	Proc#dup#resets frozen status
 fail	Proc#dup#returns a copy of self
 skip	Proc#eql?#is an alias of Proc#==
 fail	Proc#inspect#is an alias of Proc#to_s
-error	Proc#lambda?#is preserved when a Proc is curried
-error	Proc#lambda?#is preserved when a curried Proc is called without enough arguments
+fail	Proc#lambda?#is preserved when a Proc is curried
+fail	Proc#lambda?#is preserved when a curried Proc is called without enough arguments
 fail	Proc#lambda?#is preserved when passing a Proc with & to Proc.new
 fail	Proc#lambda?#is preserved when passing a Proc with & to the proc keyword
 fail	Proc#lambda?#is preserved when the Proc was passed using &
@@ -7999,13 +7993,9 @@ fail	String#[] with Range::string_slice_range#returns a String in the same encod
 skip	String#[] with Range::string_slice_range#works with Range subclasses
 skip	String#[] with Range::string_slice_range#works with endless ranges
 fail	String#[] with Regexp, group::string_slice_regexp_group#raises an IndexError when given the empty String as a group name
-error	String#[] with Regexp, group::string_slice_regexp_group#sets $~ to MatchData when there is a match and nil when there's none
 error	String#[] with Regexp, index::string_slice_regexp_index#calls to_int on the given index
 fail	String#[] with Regexp, index::string_slice_regexp_index#returns a String in the same encoding as self
-error	String#[] with Regexp, index::string_slice_regexp_index#returns nil if the given capture group was not matched but still sets $~
-error	String#[] with Regexp, index::string_slice_regexp_index#sets $~ to MatchData when there is a match and nil when there's none
 fail	String#[] with Regexp::string_slice_regexp#returns a String in the same encoding as self
-error	String#[] with Regexp::string_slice_regexp#sets $~ to MatchData when there is a match and nil when there's none
 skip	String#[] with String::string_slice_string#doesn't call to_str on its argument
 skip	String#[] with String::string_slice_string#returns a String instance when given a subclass instance
 skip	String#[] with Symbol::string_slice_symbol#raises TypeError
@@ -8055,7 +8045,6 @@ skip	String#byteindex::raises on type errors#raises a TypeError if passed a Symb
 skip	String#byteindex::raises on type errors#raises a TypeError if passed a boolean
 skip	String#byteindex::raises on type errors#raises a TypeError if passed an Integer
 skip	String#byteindex::raises on type errors#raises a TypeError if passed nil
-error	String#byteindex::with global variables#sets $~ to MatchData of match and nil when there's none
 fail	String#byteindex::with multibyte codepoints#raises an Encoding::CompatibilityError if the encodings are incompatible
 fail	String#byterindex with Regexp#raises a TypeError when given offset is nil
 skip	String#byterindex with Regexp#supports \G which matches at the given start offset
@@ -8070,7 +8059,6 @@ skip	String#byterindex with object::raises on type errors#raises a TypeError if 
 skip	String#byterindex with object::raises on type errors#raises a TypeError if passed a boolean
 skip	String#byterindex with object::raises on type errors#raises a TypeError if passed an Integer
 skip	String#byterindex with object::raises on type errors#raises a TypeError if passed nil
-error	String#byterindex with object::with global variables#sets $~ to MatchData of match and nil when there's none
 fail	String#byterindex with object::with multibyte codepoints#raises an Encoding::CompatibilityError if the encodings are incompatible
 fail	String#byterindex with object::with multibyte codepoints#raises an IndexError when byte offset lands in the middle of a multibyte character
 skip	String#bytes#returns bytes as Integers
@@ -8388,14 +8376,11 @@ fail	String#gsub with pattern and Hash#uses the hash's value set from default_pr
 fail	String#gsub with pattern and block#raises an ArgumentError if encoding is not valid
 fail	String#gsub with pattern and block#raises an Encoding::CompatibilityError if the encodings are not compatible
 fail	String#gsub with pattern and block#replaces the incompatible part properly even if the encodings are not compatible
-fail	String#gsub with pattern and block#restores $~ after leaving the block
-fail	String#gsub with pattern and block#sets $~ to MatchData of last match and nil when there's none for access from outside
 fail	String#gsub with pattern and block#uses the compatible encoding if they are compatible
 fail	String#gsub with pattern and replacement#handles a pattern in a superset encoding
 skip	String#gsub with pattern and replacement#ignores a block if supplied
 skip	String#gsub with pattern and replacement#raises a TypeError when pattern can't be converted to a string
 skip	String#gsub with pattern and replacement#raises a TypeError when replacement can't be converted to a string
-error	String#gsub with pattern and replacement#sets $~ to MatchData of last match and nil when there's none
 fail	String#gsub with pattern and replacement#supports \G which matches at the beginning of the remaining (non-matched) string
 skip	String#gsub with pattern and without replacement and block#returns an enumerator
 skip	String#gsub with pattern and without replacement and block::returned Enumerator::size#should return nil
@@ -8420,7 +8405,6 @@ skip	String#gsub! with pattern and without replacement and block#returns an enum
 skip	String#gsub! with pattern and without replacement and block::returned Enumerator::size#should return nil
 skip	String#include? with String#raises a TypeError if other can't be converted to string
 fail	String#include? with String#raises an Encoding::CompatibilityError if the encodings are incompatible
-fail	String#index with Regexp#always clear $~
 fail	String#index with Regexp#raises an Encoding::CompatibilityError if the encodings are incompatible
 skip	String#index with String#behaves the same as String#index(char) for one-character strings
 fail	String#index with String#raises an Encoding::CompatibilityError if the encodings are incompatible
@@ -8494,7 +8478,6 @@ fail	String#partition with String#handles a pattern in a superset encoding
 skip	String#partition with String#raises an error if not convertible to string
 skip	String#partition with String#returns String instances when called on a subclass
 fail	String#partition with String#returns before- and after- parts in the same encoding as self
-fail	String#partition with String#sets global vars if regexp used
 skip	String#partition with String#takes precedence over a given block
 skip	String#prepend#converts the given argument to a String using to_str
 skip	String#prepend#prepends the given argument to self and returns self
@@ -8516,7 +8499,6 @@ fail	String#reverse#returns a String in the same encoding as self
 fail	String#reverse#works with a broken string
 fail	String#rindex with Regexp#raises a TypeError when given offset is nil
 fail	String#rindex with Regexp#raises an Encoding::CompatibilityError if the encodings are incompatible
-error	String#rindex with Regexp#sets $~ to MatchData of match and nil when there's none
 skip	String#rindex with Regexp#supports \G which matches at the given start offset
 skip	String#rindex with Regexp#tries to convert start_offset to an integer via to_int
 skip	String#rindex with String#behaves the same as String#rindex(?char) for one-character strings
@@ -8532,7 +8514,6 @@ skip	String#rjust with length, padding#raises a TypeError when length can't be c
 skip	String#rjust with length, padding#raises a TypeError when padstr can't be converted
 fail	String#rjust with length, padding::with width#returns a String in the same encoding as the original
 fail	String#rjust with length, padding::with width, pattern#raises an Encoding::CompatibilityError if the encodings are incompatible
-error	String#rpartition with String#affects $~
 fail	String#rpartition with String#handles a pattern in a subset encoding
 fail	String#rpartition with String#handles a pattern in a superset encoding
 skip	String#rpartition with String#raises an error if not convertible to string
@@ -8545,7 +8526,7 @@ fail	String#rstrip#returns a String in the same encoding as self
 skip	String#rstrip::when given character selectors arguments#raises a TypeError when an argument can't be converted to a string
 fail	String#rstrip::when given character selectors arguments#raises an Encoding::CompatibilityError when the encodings are incompatible
 fail	String#rstrip::when given character selectors arguments#returns a String in the same encoding as self
-fail	String#scan with pattern and block#restores $~ after leaving the block
+error	String#scan with pattern and block#restores $~ after leaving the block
 skip	String#scan with pattern and block#sets $~ for access from the block
 skip	String#scan with pattern and block#sets $~ to MatchData of last match and nil when there's none for access from outside
 skip	String#scan#does not raise any errors when passed a multi-byte string
@@ -8590,7 +8571,6 @@ skip	String#slice! with Regexp, index#returns String instances
 skip	String#slice! with Regexp, index#returns nil if there is no capture for idx
 skip	String#slice! with Regexp, index#returns nil if there was no match
 skip	String#slice! with Regexp, index#returns the encoding aware capture for the given index
-error	String#slice! with Regexp, index#sets $~ to MatchData when there is a match and nil when there's none
 skip	String#slice! with String#doesn't call to_str on its argument
 skip	String#slice! with String#raises a FrozenError if self is frozen
 skip	String#slice! with String#returns a subclass instance when given a subclass instance
@@ -8635,7 +8615,6 @@ fail	String#start_with?#checks that we are not matching part of a character
 fail	String#start_with?#checks we are matching only part of a character
 skip	String#start_with?#ignores arguments not convertible to string
 skip	String#start_with?#returns true only if any beginning match
-fail	String#start_with?#sets Regexp.last_match if it returns true
 skip	String#start_with?#uses only the needed arguments
 skip	String#strip!#modifies self in place and returns self
 skip	String#strip!#raises a FrozenError on a frozen instance that is modified
@@ -8652,7 +8631,6 @@ fail	String#sub with pattern and Hash#uses the hash's default value for missing 
 fail	String#sub with pattern and Hash#uses the hash's value set from default_proc for missing keys
 fail	String#sub with pattern and block#converts the block's return value to a string using to_s
 skip	String#sub with pattern and block#doesn't raise a RuntimeError if the string is modified while substituting
-fail	String#sub with pattern and block#sets $~ to MatchData of last match and nil when there's none for access from outside
 skip	String#sub with pattern and without replacement and block#raises a ArgumentError
 fail	String#sub with pattern, replacement#handles a pattern in a superset encoding
 skip	String#sub with pattern, replacement#ignores a block if supplied
@@ -8660,7 +8638,6 @@ skip	String#sub with pattern, replacement#raises a TypeError when pattern can't 
 skip	String#sub with pattern, replacement#raises a TypeError when pattern is a Symbol
 skip	String#sub with pattern, replacement#raises a TypeError when pattern is an Array
 skip	String#sub with pattern, replacement#raises a TypeError when replacement can't be converted to a string
-error	String#sub with pattern, replacement#sets $~ to MatchData of match and nil when there's none
 error	String#sub! with pattern and Hash#coerces the hash values with #to_s
 skip	String#sub! with pattern and Hash#ignores non-String keys
 skip	String#sub! with pattern and Hash#returns self with the first occurrence of pattern replaced with the value of the corresponding hash key
@@ -8936,13 +8913,10 @@ skip	Symbol#<=>#returns nil if other is a String
 skip	Symbol#<=>#returns nil if other is an Integer
 skip	Symbol#<=>#returns nil if other is an object
 skip	Symbol#===#is an alias of Symbol#==
-fail	Symbol#=~::symbol_match#sets the last match pseudo-variables
 skip	Symbol#[]::with a Range slice::with Float values#converts the first value to an Integer
 skip	Symbol#[]::with a Range slice::with Float values#converts the last value to an Integer
 skip	Symbol#[]::with a Range subclass slice#returns a slice
 error	Symbol#[]::with a Regex slice::with a capture index#converts the index to an Integer
-error	Symbol#[]::with a Regex slice::with a capture index#sets $~ to the MatchData if there is a match
-error	Symbol#[]::with a Regex slice::without a capture index#sets $~ to the MatchData if there is a match
 skip	Symbol#[]::with a nil index#raises a TypeError
 skip	Symbol#[]::with an Integer index and length::and a length that cannot be converted into an Integer#raises a TypeError when given an Array
 skip	Symbol#[]::with an Integer index and length::and a length that cannot be converted into an Integer#raises a TypeError when given an Hash
@@ -9539,7 +9513,7 @@ skip	Time.utc::time_params_microseconds#ignores fractional seconds if a passed f
 skip	Time.utc::time_params_microseconds#ignores fractional seconds if a passed whole number of microseconds
 fail	Time.utc::time_params_microseconds#raises an ArgumentError for out of range microsecond
 
-== core/tracepoint 67
+== core/tracepoint 76
 error	TracePoint#binding#return the generated binding object from event
 error	TracePoint#callee_id#returns the called name of the method being called
 error	TracePoint#defined_class#returns class or module of the method being called
@@ -9584,17 +9558,26 @@ error	TracePoint#enabled?#returns false when current status of the trace is disa
 skip	TracePoint#enabled?#returns true when current status of the trace is enable
 error	TracePoint#eval_script#is the evald source code
 error	TracePoint#event#returns the type of event
+error	TracePoint#inspect#returns a String showing the event and thread for :thread_begin event
+error	TracePoint#inspect#returns a String showing the event and thread for :thread_end event
+skip	TracePoint#inspect#returns a String showing the event, method, path and line for a :c_call event
+error	TracePoint#inspect#returns a String showing the event, method, path and line for a :call event
+error	TracePoint#inspect#returns a String showing the event, method, path and line for a :return event
+error	TracePoint#inspect#returns a String showing the event, path and line
+error	TracePoint#inspect#returns a String showing the event, path and line for a :class event
+error	TracePoint#inspect#returns a string containing a human-readable TracePoint status
+error	TracePoint#inspect#shows only whether it's enabled when outside the TracePoint handler
 error	TracePoint#lineno#raises RuntimeError if accessed from outside
-skip	TracePoint#lineno#returns the line number of the event
+error	TracePoint#lineno#returns the line number of the event
 error	TracePoint#method_id#returns the name at the definition of the method being called
 error	TracePoint#parameters#returns the parameters of block
 error	TracePoint#parameters#returns the parameters of lambda block
-skip	TracePoint#path#equals "(eval at __FILE__:__LINE__)" inside an eval for :end event
-skip	TracePoint#path#returns the path of the file being run
+error	TracePoint#path#equals "(eval at __FILE__:__LINE__)" inside an eval for :end event
+error	TracePoint#path#returns the path of the file being run
 skip	TracePoint#raised_exception#returns value from exception raised on the :raise event
 skip	TracePoint#raised_exception#returns value from exception rescued on the :rescue event
 error	TracePoint#return_value#returns value from :return event
-skip	TracePoint#self#return the class object from a class event
+error	TracePoint#self#return the class object from a class event
 error	TracePoint#self#return the trace object from event
 error	TracePoint.allow_reentry#allows the reentrance in a given block
 fail	TracePoint.allow_reentry#raises RuntimeError when not called inside a TracePoint
@@ -9606,12 +9589,11 @@ fail	TracePoint.new#raises a Argument error when the given argument doesn't matc
 fail	TracePoint.new#raises a TypeError when the given object is not a string/symbol
 error	TracePoint.new#returns a new TracePoint object, not enabled by default
 skip	TracePoint.trace#activates the trace automatically
-skip	TracePoint.trace#clears $! when invoking the trace block
-fatal	core/tracepoint/inspect_spec.rb
+error	TracePoint.trace#clears $! when invoking the trace block
 
 == core/true 13
 skip	TrueClass#&#returns false if other is nil or false, otherwise true
-skip	TrueClass#.allocate raises a TypeError
+fail	TrueClass#.allocate raises a TypeError
 skip	TrueClass#^#returns true if other is nil or false, otherwise false
 fail	TrueClass#inspect#is an alias of TrueClass#to_s
 skip	TrueClass#singleton_method#raises regardless of whether TrueClass defines the method
@@ -10420,8 +10402,6 @@ skip	Multiple assignment::with a single splatted RHS value#raises a TypeError if
 skip	Multiple assignment::with a single splatted RHS value#raises a TypeError if #to_a does not return an Array with a single LHS
 skip	Multiple assignment::with a single splatted RHS value#returns an Array when the splatted object is an Array subclass
 skip	Multiple assignment::with a single splatted RHS value#wraps the Object in an Array if #to_a returns nil
-skip	Multiple assignments#assigns multiple targets when assignment with a nested #[]=
-skip	Multiple assignments#assigns multiple targets when assignment with a nested accessor
 skip	Multiple assignments#assigns multiple targets when assignment with a nested compounded constant
 skip	Multiple assignments#assigns multiple targets when assignment with compounded constant
 fail	Multiple assignments::evaluation order#evaluates expressions left to right when assignment with a #[]=
@@ -10433,10 +10413,8 @@ skip	Multiple assignments::evaluation order#evaluates expressions left to right 
 fail	Multiple assignments::evaluation order#evaluates expressions left to right when assignment with an accessor
 skip	Multiple assignments::evaluation order#evaluates expressions left to right when assignment with compounded constant
 skip	Multiple assignments::evaluation order#evaluates expressions left to right when assignment with deeply nested compounded constants
-error	Multiple assignments::when assignment with method call and receiver is self#assigns values correctly when assignment with a nested #[]=
 skip	Multiple assignments::when assignment with method call and receiver is self#assigns values correctly when assignment with a nested compounded constant
 skip	Multiple assignments::when assignment with method call and receiver is self#assigns values correctly when assignment with compounded constant
-error	Multiple assignments::when assignment with method call and receiver is self#evaluates expressions right to left when assignment with a nested accessor
 skip	Numbered parameters#assigns nil to not passed parameters
 skip	Numbered parameters#can not be used in both outer and nested blocks at the same time
 skip	Numbered parameters#cannot be accessed using eval()
@@ -10628,9 +10606,6 @@ skip	Safe navigator#allows ||= operator
 skip	Safe navigator#does not call the operator method lazily with an assignment operator
 skip	Safe navigator#requires a method name to be provided
 skip	Safe navigator::when context is false#calls the method
-error	Safe navigator::when context is nil#always returns nil
-error	Safe navigator::when context is nil#can be chained
-skip	Safe navigator::when context is nil#doesn't evaluate arguments
 skip	Safe navigator::when context is truthy#calls the method
 skip	Source files::encoded in UTF-16 BE with a BOM#are invalid because they contain an invalid UTF-8 sequence before the encoding comment
 skip	Source files::encoded in UTF-16 BE without a BOM#are parsed as empty because they contain a NUL byte before the encoding comment
@@ -10639,7 +10614,7 @@ skip	Source files::encoded in UTF-16 LE without a BOM#are parsed as empty becaus
 skip	Source files::encoded in UTF-8 with a BOM#can be parsed
 skip	Source files::encoded in UTF-8 without a BOM#can be parsed
 skip	The $SAFE variable#$SAFE is a regular global variable
-skip	The '&&' statement#evaluates the full set of chained conditions during assignment
+fail	The '&&' statement#evaluates the full set of chained conditions during assignment
 skip	The '&&' statement#evaluates to the first condition not to be true
 skip	The '&&' statement#treats empty expressions as nil
 skip	The 'and' statement#evaluates to the first condition not to be true
@@ -10799,8 +10774,6 @@ skip	The defined? keyword for an expression::with logical connectives#returns ni
 skip	The defined? keyword for an expression::with logical connectives#returns nil for an expression with 'not' and an unset class variable
 skip	The defined? keyword for an expression::with logical connectives#returns nil for an expression with 'not' and an unset instance variable
 fail	The defined? keyword for an expression::||=#returns 'assignment' for assigning a fully qualified constant with '||='
-skip	The defined? keyword for literals::for a literal Array#returns nil if all elements are not defined
-skip	The defined? keyword for literals::for a literal Array#returns nil if one element is not defined
 error	The defined? keyword for super::for a method taking arguments#returns 'super' from a #define_method when a superclass method exists
 error	The defined? keyword for super::for a method taking arguments#returns 'super' from a block in a #define_method when a superclass method exists
 error	The defined? keyword for super::for a method taking arguments#returns 'super' from a block when a superclass method exists
@@ -10943,7 +10916,6 @@ error	The next statement::in an until loop::when passed an argument#causes ensur
 skip	The or operator#has a lower precedence than 'break' in 'break true or false'
 skip	The or operator#has a lower precedence than 'next' in 'next true or false'
 skip	The or operator#has a lower precedence than 'return' in 'return true or false'
-skip	The or operator#is evaluated after variables are assigned
 skip	The predefined global constant::ARGV#contains Strings encoded in locale Encoding
 skip	The predefined global constant::STDERR#has the encodings set by #set_encoding
 skip	The predefined global constant::STDIN#has the encodings set by #set_encoding

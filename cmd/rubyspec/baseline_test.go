@@ -74,6 +74,27 @@ func TestBaselineCheck(t *testing.T) {
 	}
 }
 
+// A file that did not compile when recorded hid its examples: running them for the first time is no regression, but a loss beside them is.
+func TestCompareFreedFile(t *testing.T) {
+	was := &recorded{total: 3, known: []example{{"core/a/x_spec.rb", "fatal"}, {"A#wrong", "fail"}}}
+	freed := []example{{"A#wrong", "fail"}, {"X#one", "error"}, {"X#two", "skip"}}
+	for _, c := range []struct {
+		name string
+		now  *recorded
+		bad  int
+	}{
+		{"its examples", &recorded{total: 5, known: freed}, 0},
+		{"more than it can hold", &recorded{total: 5, known: append([]example{{"A#passed", "fail"}}, freed...)}, 3},
+		{"another file stops compiling", &recorded{total: 6, known: append([]example{{"core/a/y_spec.rb", "fatal"}}, freed...)}, 3},
+		{"still does not compile", &recorded{total: 5, known: append([]example{{"core/a/x_spec.rb", "fatal"}}, freed...)}, 2},
+	} {
+		regressed, _ := compare(was, c.now)
+		if len(regressed) != c.bad {
+			t.Errorf("%s: %d regressed, want %d: %v", c.name, len(regressed), c.bad, regressed)
+		}
+	}
+}
+
 func TestBaselineRecord(t *testing.T) {
 	b := parsed(t)
 	b.record([]*result{ran("core/a", "A#x#test_0001_races = 0.00 s = E", "A#x#test_0002_new = 0.00 s = F", "A#x#test_0003_ok = 0.00 s = .")})

@@ -137,8 +137,8 @@ func runTargets(targets []target, jobs int, run func(target) *result, verbose bo
 	sem := make(chan struct{}, jobs)
 	var wg sync.WaitGroup
 	for i, t := range targets {
+		sem <- struct{}{} // before the goroutine, so targets start in the order given: a long one named first does not end up running alone
 		wg.Go(func() {
-			sem <- struct{}{}
 			defer func() { <-sem }()
 			defer func() {
 				if p := recover(); p != nil {

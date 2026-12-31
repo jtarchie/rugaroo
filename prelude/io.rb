@@ -569,7 +569,7 @@ class IO < Object
   #: () -> String?
   def getc = %x{
     self.rbFrozenGuard()
-    return rbGetc(*self.rbReader())
+    return rbGetc(*self.rbReader(), self.enc.utf())
   }
 
   # io/console: one character, without raw mode (line-buffered on a terminal).
@@ -585,7 +585,7 @@ class IO < Object
   #: () -> String
   def readchar = %x{
     self.rbFrozenGuard()
-    return *rbEOF(rbGetc(*self.rbReader()))
+    return *rbEOF(rbGetc(*self.rbReader(), self.enc.utf()))
   }
 
   #: () -> Integer
@@ -600,9 +600,12 @@ class IO < Object
     rbUngetc(self.rbReader(), string(s))
   }
 
-  # An Integer is a codepoint of the read encoding (UTF-8), as MRI's rb_enc_uint_chr.
+  # An Integer is a codepoint of the read encoding, as MRI's rb_enc_uint_chr: UTF-8, or else a byte.
   #: (Integer) -> nil
-  def __ungetc_integer(c) = ungetc(c.chr(Encoding::UTF_8))
+  def __ungetc_integer(c) = ungetc(__utf8? ? c.chr(Encoding::UTF_8) : c.chr)
+
+  #: () -> bool
+  def __utf8? = %x{ Boolean(self.enc.utf()) }
 
   #: () { (String) -> void } -> void
   def each_char
@@ -1062,7 +1065,7 @@ class ARGFClass < Object
   #: () -> String?
   def getc = %x{
     for self.argfNext() {
-      if c := rbGetc(self.r); c != nil {
+      if c := rbGetc(self.r, !self.bin); c != nil {
         return c
       }
       if !self.argfSpent() {

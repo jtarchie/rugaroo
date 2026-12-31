@@ -727,10 +727,7 @@ func (c *Compiler) unreadResult(m *Method, from, ret Type) bool {
 func (c *Compiler) resultRead(name string) bool {
 	if c.readResults == nil {
 		c.readResults = map[string]int{}
-		for _, f := range c.files {
-			if f.isPrelude() || f.Root == nil {
-				continue
-			}
+		for _, f := range c.allCode() {
 			callsUsed(f.Root, c.readResults)
 			walkNode(f.Root, func(x parser.Node) (bool, bool) {
 				switch x := x.(type) {

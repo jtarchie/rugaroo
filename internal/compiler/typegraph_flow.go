@@ -93,19 +93,8 @@ func flowChildren(n parser.Node) []parser.Node {
 }
 
 func flowWriteName(n parser.Node) (string, bool) {
-	switch x := n.(type) {
-	case *parser.LocalVariableWriteNode:
-		return x.Name, true
-	case *parser.LocalVariableOperatorWriteNode:
-		return x.Name, true
-	case *parser.LocalVariableOrWriteNode:
-		return x.Name, true
-	case *parser.LocalVariableAndWriteNode:
-		return x.Name, true
-	case *parser.LocalVariableTargetNode:
-		return x.Name, true
-	}
-	return "", false
+	name := writtenLocal(n)
+	return name, name != ""
 }
 
 func flowBlockLocals(n parser.Node) ([]string, bool) {

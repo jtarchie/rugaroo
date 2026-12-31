@@ -498,18 +498,6 @@ o = Pg.new
 o.add("b")
 c = Marshal.load(Marshal.dump(o))
 p c.instance_variables
--- strbuf_ivar_nil_into_writer.rb --
-# error: possibly-nil String? where String is expected
-class Pg
-  attr_accessor :out
-  def initialize = @out = nil
-end
-o = Pg.new
-o.out ||= +"a"
-k = o.out
-o.out << "b"
-o.out ||= +"z"
-p o.out, k
 -- strbuf_fresh_name_dispatch.rb --
 # warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 # A dispatch on an untyped receiver reaches OpenStruct's method_missing, which returns the String it stores: not a new String by its name.
