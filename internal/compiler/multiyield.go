@@ -40,7 +40,7 @@ func lowerMultiYield(root parser.Node) {
 	})
 	var pairs map[parser.Node]bool
 	if enums {
-		pairs = pairLocals(root, defs)
+		pairs = localsHolding(root, func(v parser.Node) bool { return isEnumPairs(v, defs) })
 	}
 	for _, n := range calls {
 		if pairs[n.Receiver] && (multiYieldNames[n.Name] || n.Name == "each") && n.Arguments == nil {
@@ -78,9 +78,9 @@ func pairBlock(n *parser.CallNode) {
 	}
 }
 
-// pairLocals are the reads of locals every write of which stores an Enumerator of two values (enumPairs), each with
-// the scope it lives in: a block sees its method's locals, and a parameter of that name is a write of something else.
-func pairLocals(root parser.Node, defs map[string]bool) map[parser.Node]bool {
+// localsHolding are the reads of locals every write of which stores a value is accepts: each local with the scope it
+// lives in, as a block sees its method's locals, and a parameter of that name is a write of something else.
+func localsHolding(root parser.Node, is func(value parser.Node) bool) map[parser.Node]bool {
 	type local struct {
 		scope *parser.Node
 		name  string
@@ -107,7 +107,7 @@ func pairLocals(root parser.Node, defs map[string]bool) map[parser.Node]bool {
 			} else {
 				w, plain := n.(*parser.LocalVariableWriteNode)
 				was, seen := holds[l]
-				holds[l] = plain && isEnumPairs(w.Value, defs) && (was || !seen)
+				holds[l] = plain && is(w.Value) && (was || !seen)
 			}
 		}
 		switch n := n.(type) {

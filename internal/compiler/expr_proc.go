@@ -663,7 +663,7 @@ func (f *fctx) procCall(n parser.Node, recv expr, t TFunc, name string, args []p
 		return expr{x: intLit(strconv.Itoa(arity)), typ: f.cls("Integer"), lit: true}
 	case "lambda?":
 		f.discard(recv)
-		return expr{x: leaf("true"), typ: f.cls("Boolean"), lit: true}
+		return f.lambdaGuess(n)
 	case "parameters":
 		return f.procParameters(recv, t)
 	case "to_proc":

@@ -1159,4 +1159,31 @@ module MethodTests
       assert_equal [4, 3], untyped(->(x, y) { [y, x] }).call(*a)
     end
   end
+
+  # lambda? where the source shows the literal: in a local, an alias of it, a constant, a composition.
+  class LambdaQTest < Minitest::Test
+    KEPT = proc { |x| x }
+    MADE = ->(x) { x }
+
+    def own_block(&block) = block.lambda?
+
+    def test_kept
+      a = proc { |x| x }
+      b = Proc.new { 1 }
+      c = lambda { |x| x }
+      d = ->(x) { x }
+      y = a
+      assert_equal [false, false, true, true, false], [a.lambda?, b.lambda?, c.lambda?, d.lambda?, y.lambda?]
+      assert_equal [false, true], [KEPT.lambda?, MADE.lambda?]
+      assert_equal [1, 1, 1, 1, 1], [a.call(1), b.call, c.call(1), d.call(1), y.call(1)]
+      assert_equal [false, true, true, false], [(a >> c).lambda?, (c >> a).lambda?, (a << c).lambda?, (c << a).lambda?]
+      assert_equal [false, true], [proc(&a).lambda?, proc(&c).lambda?]
+      assert_equal [false, true], [a.dup.lambda?, c.clone.lambda?]
+      assert_equal [false], [1].map { a.lambda? }
+    end
+
+    def test_own_block
+      refute own_block { |x| x }
+    end
+  end
 end
