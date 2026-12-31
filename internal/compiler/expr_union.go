@@ -146,6 +146,11 @@ func (f *fctx) unionCall(n parser.Node, recv expr, u TUnion, name string, args [
 		return f.genMethodCall(n, expr{x: recv.x, typ: TAny{}}, name, args, block)
 	}
 	args = f.pinArgs(args, len(args))
+	if call, ok := n.(*parser.CallNode); ok && call.Block != nil && call.Arguments != nil && slices.ContainsFunc(args, func(a parser.Node) bool { _, pinned := a.(*exprNode); return pinned }) {
+		c := *call // a block's loop reads its arguments from the call
+		c.Arguments = &parser.ArgumentsNode{Location: call.Arguments.Location, Arguments: args}
+		n = &c
+	}
 	nilRaises := ""
 	if slices.ContainsFunc(u.Members, raises) {
 		nilRaises = name
