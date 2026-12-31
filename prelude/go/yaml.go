@@ -445,7 +445,7 @@ func (l *rbYAMLLoader) scalar(s string) any {
 		if s == "." || s == "+." || s == "-." {
 			return String(s)
 		}
-		t := strings.NewReplacer(",", "", "_", "").Replace(s)
+		t := rbYAMLBareNum.Replace(s)
 		t = strings.Replace(strings.Replace(t, ".e", "e", 1), ".E", "E", 1)
 		t = strings.TrimSuffix(t, ".")
 		f, _ := strconv.ParseFloat(t, 64) // ErrRange saturates to +-Inf, as MRI
@@ -455,6 +455,9 @@ func (l *rbYAMLLoader) scalar(s string) any {
 	}
 	return String(s)
 }
+
+// rbYAMLBareNum drops the separators YAML 1.1 lets a number have.
+var rbYAMLBareNum = strings.NewReplacer(",", "", "_", "")
 
 // rbYAMLPow60 is ScalarScanner's 60 ** (e - 2).abs, which weighs a two-part value as hours:minutes.
 func rbYAMLPow60(e int) int {
@@ -471,7 +474,7 @@ func rbYAMLPow60(e int) int {
 
 // scalarInt is ScalarScanner#parse_int: Integer(s.delete(",_")), 0-prefixed octal included.
 func (l *rbYAMLLoader) scalarInt(s string) Integer {
-	t := strings.NewReplacer(",", "", "_", "").Replace(s)
+	t := rbYAMLBareNum.Replace(s)
 	digits := strings.TrimLeft(t, "+-")
 	if len(digits) > 1 && digits[0] == '0' && digits[1] >= '0' && digits[1] <= '9' {
 		t = t[:len(t)-len(digits)] + "0o" + digits[1:]

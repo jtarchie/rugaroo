@@ -10,9 +10,11 @@ import (
 	"strings"
 )
 
+var rbFormEscaper = strings.NewReplacer("%2A", "*", "~", "%7E")
+
 // rbFormEscape is URI.encode_www_form_component: url.QueryEscape, except that * stays and ~ is encoded.
 func rbFormEscape(s string) string {
-	return strings.NewReplacer("%2A", "*", "~", "%7E").Replace(url.QueryEscape(s))
+	return rbFormEscaper.Replace(url.QueryEscape(s))
 }
 
 // rbURIEscape is URI::RFC2396_Parser#escape: every byte outside RFC 2396's unreserved and reserved sets is %XX.

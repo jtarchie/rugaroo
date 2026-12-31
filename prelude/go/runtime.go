@@ -193,7 +193,7 @@ func rbSioMode(mode any) (canRead, canWrite, appendMode, truncate bool) {
 		return canRead, canWrite, int(m)&os.O_APPEND != 0, int(m)&os.O_TRUNC != 0
 	case String:
 		access, _, _ := strings.Cut(string(m), ":")
-		access = strings.NewReplacer("b", "", "t", "").Replace(access)
+		access = rbBareMode(access)
 		switch access {
 		case "r":
 			return true, false, false, false
