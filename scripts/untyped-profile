@@ -1,0 +1,120 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# What the untyped receivers of real runs held: builds each program with RUGAROO_DYN_COUNT=types, runs it, and joins
+# the types each dynamic call site saw to its root in RUGAROO_UNTYPED_REPORT (docs/research/untyped-profile-2026-12.md).
+#
+#   scripts/untyped-profile examples/124_liquid/main.rb benchmarks/kramdown.rb
+#   scripts/untyped-profile --keep DIR --top 40 ...   # DIR/<program>/{report,hits}.txt; a second run rereads them
+#
+# A site is "one" when every receiver had one Go type, "nil+one" when it was that or nil, "many" otherwise. "one" is
+# where an inference rule may be missing: it is evidence from one run, never proof, so a type is not taken from here.
+
+require "etc"
+require "fileutils"
+require "open3"
+require "optparse"
+require "tmpdir"
+
+ROOT = File.expand_path("..", __dir__)
+Site = Struct.new(:prog, :name, :calls, :types, :root, :why) do
+  def verdict
+    seen = types.keys - ["nil"]
+    return "many" if seen.size > 1
+
+    types.key?("nil") ? "nil+one" : "one"
+  end
+end
+
+opts = { jobs: [Etc.nprocessors / 3, 1].max, top: 20 }
+OptionParser.new do |o|
+  o.banner = "usage: scripts/untyped-profile [--bin RUGAROO] [--keep DIR] [--top N] [-j N] FILE..."
+  o.on("--bin PATH", "a built rugaroo CLI (default: go build ./cmd/rugaroo)") { |b| opts[:bin] = File.expand_path(b) }
+  o.on("--keep DIR", "keep the reports and hits there, and reuse the ones it has") { |d| opts[:keep] = File.expand_path(d) }
+  o.on("--top N", Integer, "how many roots to list (default 20)") { |n| opts[:top] = n }
+  o.on("-j N", Integer, "programs at a time (default a third of the CPUs)") { |n| opts[:jobs] = n }
+end.parse!
+abort "untyped-profile: no program given" if ARGV.empty?
+
+# short names a file as the report does: relative to the repository, or from its gem's directory.
+def short(text) = text.gsub("#{ROOT}/", "").gsub(%r{/[^\s:]*/gems/}, "")
+
+def ruby_type(type) = type.gsub("interface {}", "any").gsub("main.", "").sub(/\A<nil>\z/, "nil").delete_prefix("*")
+
+def measure(bin, file, dir)
+  report, hits, prog = %w[report.txt hits.txt prog].map { |f| File.join(dir, f) }
+  return if File.size?(hits)
+
+  FileUtils.mkdir_p(dir)
+  flags = File.binread(file).match?(/^# trace: /) ? ["-trace"] : []
+  env = { "RUGAROO_DYN_COUNT" => "types", "RUGAROO_UNTYPED_REPORT" => report, "RUGAROO_NO_OUTPUT_CACHE" => "1" }
+  out, status = Open3.capture2e(env, bin, "build", *flags, "-o", prog, file, chdir: ROOT)
+  return "does not build: #{out.lines.last}" unless status.success?
+
+  out, status = Open3.capture2e({ "RUGAROO_DYN_HITS" => hits }, prog, chdir: ROOT)
+  FileUtils.rm_f(prog)
+  "exits #{status.exitstatus}: #{out.lines.last}" unless status.success?
+end
+
+def sites(prog, dir)
+  roots = {}
+  root = why = nil
+  File.foreach(File.join(dir, "report.txt"), chomp: true) do |line|
+    case line
+    when /\A *\d+\. \d+ sites: (.*)/ then root = Regexp.last_match(1)
+    when /\A +why: (.*)/ then why = Regexp.last_match(1)
+    when /\A +sites: (.*)/ then Regexp.last_match(1).split("; ").each { |s| roots[s] = [root, why] }
+    end
+  end
+  File.foreach(File.join(dir, "hits.txt"), chomp: true).map do |line|
+    head, *types = line.split("\t")
+    _, count, name = head.split(" ", 3)
+    name = short(name)
+    seen = types.to_h { |t| t.rpartition("=").then { |type, _, n| [ruby_type(type), n.to_i] } }
+    Site.new(prog, name, count.to_i, seen, *roots.fetch(name.sub(/ argc=.*/, ""), ["(not in the report)", ""]))
+  end
+end
+
+def percent(part, all) = format("%.1f%%", 100.0 * part / [all, 1].max)
+
+def run(files, opts, work)
+  bin = opts[:bin] || File.join(work, "rugaroo").tap { |b| system("go", "build", "-o", b, "./cmd/rugaroo", chdir: ROOT, exception: true) }
+  queue = files.each_with_object(Queue.new) { |f, q| q << f }.close
+  all = []
+  Array.new(opts[:jobs]) do
+    Thread.new do
+      while (file = queue.pop)
+        prog = file.delete_prefix("#{ROOT}/").delete_suffix("/main.rb").delete_suffix(".rb")
+        dir = File.join(opts[:keep] || work, prog.tr("/", "_"))
+        problem = measure(bin, File.expand_path(file), dir)
+        warn "#{prog}: #{problem}" if problem
+        all << sites(prog, dir) if File.size?(File.join(dir, "hits.txt"))
+      end
+    end
+  end.each(&:join)
+  all
+end
+
+all = Dir.mktmpdir { |work| run(ARGV, opts, work) }.sort_by { |s| s.first.prog }
+puts format("%-28s %8s %12s %8s %8s %8s", "program", "sites", "executions", "one", "nil+one", "many")
+all.each do |list|
+  total = list.sum(&:calls)
+  by = list.group_by(&:verdict).transform_values { |v| percent(v.sum(&:calls), total) }
+  puts format("%-28s %8d %12d %8s %8s %8s", list.first.prog, list.size, total, *%w[one nil+one many].map { |v| by[v] || "-" })
+end
+
+# A program's share, not its count, ranks a root: one hot loop would otherwise hide every other program.
+totals = all.to_h { |l| [l.first.prog, l.sum(&:calls)] }
+share = ->(s) { s.calls.fdiv(totals[s.prog]) }
+puts "", "roots by share of their program's dynamic calls (sites that saw one type first)"
+ranked = all.flatten.group_by { |s| [s.prog, s.root] }.sort_by { |_, v| [-v.sum(&share), v.first.name] }
+ranked.first(opts[:top]).each_with_index do |((prog, root), list), i|
+  one = list.reject { |s| s.verdict == "many" }
+  total = list.sum(&:calls)
+  puts format("%3d. %5.1f%%  %s: %s", i + 1, 100 * list.sum(&share), prog, root)
+  puts "      why: #{list.first.why}"
+  puts "      one type at #{one.size} of #{list.size} sites, #{percent(one.sum(&:calls), total)} of #{total} executions"
+  list.max_by(4, &:calls).each do |s|
+    puts "      #{s.calls} #{s.name}: #{s.types.sort_by { |_, n| -n }.first(4).map { |t, n| "#{t} #{n}" }.join(", ")}"
+  end
+end
