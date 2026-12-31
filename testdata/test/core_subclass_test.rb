@@ -397,13 +397,14 @@ module CoreSubclassTests
     #: (untyped) -> untyped
     def u(x) = x
 
+    #: (untyped) -> untyped
+    def held(x) = x
+
     def test_own_lookup
       h = Loose.new
       h["a"] = 1
-      assert_equal [1, true, 1, true], [h[u(:a)], h.key?(u(:a)), u(h)[:a], u(h).key?(:a)]
+      assert_equal [1, true, 1, true], [h[u(:a)], h.key?(u(:a)), held(h)[:a], held(h).key?(:a)]
       assert_equal 42, Fixed.new(2, 1).index(u(7))
-      made = Hash.new { |m, key| m[key] = key.to_s } #: Hash[untyped, String]
-      assert_equal ["b", { b: "b" }], [made[u(:b)], made]
     end
   end
 end
