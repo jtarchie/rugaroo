@@ -434,21 +434,13 @@ func (f *fctx) enumRest(n parser.Node, p Param, args []parser.Node, own bool) ([
 // does (decision 414). A core method's is one too, as is any on an untyped receiver in user code (decision 644). Any other
 // method keeps to_enum's ordinary dispatch.
 func (f *fctx) genRecvToEnum(n *parser.CallNode, expected Type) (expr, bool) {
-	args := callArgs(n)
-	if n.Name != "to_enum" && n.Name != "enum_for" || n.Receiver == nil || isSelf(n.Receiver) || n.Block != nil {
+	name, args, ok := toEnumOf(n)
+	if !ok || name == "to_enum" || name == "enum_for" {
 		return expr{}, false
 	}
-	name := "each"
-	if len(args) > 0 {
-		sym, ok := args[0].(*parser.SymbolNode)
-		if !ok || sym.Unescaped.Value == "to_enum" || sym.Unescaped.Value == "enum_for" {
-			return expr{}, false
-		}
-		name = sym.Unescaped.Value
-	}
 	call := &parser.CallNode{Location: n.Location, Receiver: n.Receiver, Name: name, MessageLoc: n.MessageLoc}
-	if len(args) > 1 {
-		call.Arguments = &parser.ArgumentsNode{Location: n.Arguments.Location, Arguments: args[1:]}
+	if len(args) > 0 {
+		call.Arguments = &parser.ArgumentsNode{Location: n.Arguments.Location, Arguments: args}
 	}
 	var recv Type
 	if f.probeErr(func() { recv = f.genExpr(n.Receiver, nil).typ }) != nil {
@@ -461,20 +453,49 @@ func (f *fctx) genRecvToEnum(n *parser.CallNode, expected Type) (expr, bool) {
 	if !ok {
 		return expr{}, false
 	}
+	if x, ok := f.coreToEnum(n, call, recv, expected); ok {
+		return x, true
+	}
+	if e := rc.C.lookup(name); n.Arguments == nil || e == nil || e.M.Node == nil || e.M.Node.Body == nil || !enumsItself(e.M) {
+		return expr{}, false
+	}
+	return f.genExpr(call, expected), true
+}
+
+// toEnumOf is the method an `x.to_enum(:m, args)` names (bare: each), and its arguments.
+func toEnumOf(n *parser.CallNode) (name string, args []parser.Node, ok bool) {
+	if n.Name != "to_enum" && n.Name != "enum_for" || n.Receiver == nil || isSelf(n.Receiver) || n.Block != nil {
+		return "", nil, false
+	}
+	args = callArgs(n)
+	if len(args) == 0 {
+		return "each", nil, true
+	}
+	sym, ok := args[0].(*parser.SymbolNode)
+	if !ok {
+		return "", nil, false
+	}
+	return sym.Unescaped.Value, args[1:], true
+}
+
+// coreToEnum is to_enum in user code on a value whose class has none of its own: call, a core method without its block,
+// or, where the class has no `each`, an Enumerator that raises when it runs.
+func (f *fctx) coreToEnum(n, call *parser.CallNode, recv, expected Type) (expr, bool) {
+	rc, ok := recv.(TClass)
+	if !ok || f.lenient() || rc.C.lookup(n.Name) != nil {
+		return expr{}, false
+	}
 	e := rc.C.lookup(call.Name)
-	if _, held := recv.(TClass); held && rc.C.lookup(n.Name) == nil && !f.lenient() && f.coreIterator(e) {
+	if f.coreIterator(e) {
 		var t Type
 		if f.probeErr(func() { t = f.genExpr(call, nil).typ }) == nil && isEnumClass(classOf(t)) {
 			return f.genExpr(call, expected), true
 		}
 	}
-	if e == nil && len(args) == 0 && !f.lenient() && !rc.C.IsModule && !rc.C.universal && !isOpt(recv) && rc.C.lookup(n.Name) == nil && rc.C.lookup("method_missing") == nil && !rc.C.descendantDefines("each", true) {
-		return expr{x: goCall("rbEachlessEnum", "", f.coerceToAny(f.genExpr(n.Receiver, nil))), typ: TClass{C: f.c.classes["Enumerator"], Args: []Type{TAny{}}}}, true
-	}
-	if len(args) == 0 || e == nil || e.M.Node == nil || e.M.Node.Body == nil || !enumsItself(e.M) {
+	if e != nil || n.Arguments != nil || rc.C.IsModule || rc.C.universal || rc.C.lookup("method_missing") != nil || rc.C.descendantDefines("each", true) {
 		return expr{}, false
 	}
-	return f.genExpr(call, expected), true
+	return expr{x: goCall("rbEachlessEnum", "", f.coerceToAny(f.genExpr(n.Receiver, nil))), typ: TClass{C: f.c.classes["Enumerator"], Args: []Type{TAny{}}}}, true
 }
 
 // coreIterator reports e as a core method that must have a block.
@@ -548,17 +569,9 @@ func (f *fctx) yieldingClasses(name string) []*Class {
 // arguments run now, as MRI's to_enum evaluates them, and the Enumerator is `Enumerator.new { |y| x.m(args) { |e| y << e } }`
 // (several values: `y << [a, b]`, as MRI's Enumerator packs them). Each run calls m again.
 func (f *fctx) genUserToEnum(n *parser.CallNode, expected Type) (expr, bool) {
-	if n.Name != "to_enum" && n.Name != "enum_for" || n.Receiver == nil || isSelf(n.Receiver) || n.Block != nil || n.MessageLoc == nil {
+	name, args, ok := toEnumOf(n)
+	if !ok || n.MessageLoc == nil {
 		return expr{}, false
-	}
-	args := callArgs(n)
-	name := "each"
-	if len(args) > 0 {
-		sym, ok := args[0].(*parser.SymbolNode)
-		if !ok {
-			return expr{}, false
-		}
-		name, args = sym.Unescaped.Value, args[1:]
 	}
 	var recv Type
 	if f.probeErr(func() { recv = f.genExpr(n.Receiver, nil).typ }) != nil {
@@ -621,15 +634,20 @@ func (f *fctx) genUserToEnum(n *parser.CallNode, expected Type) (expr, bool) {
 			Parameters: &parser.BlockParametersNode{Location: outerLoc, Parameters: &parser.ParametersNode{Location: outerLoc,
 				Requireds: []parser.Node{&parser.RequiredParameterNode{Location: outerLoc, Name: yv}}}},
 			Body: &parser.StatementsNode{Location: outerLoc, Body: []parser.Node{inner}}}}
-	made := f.genExpr(outer, expected)
-	if c := classOf(made.typ); !f.lenient() && !isOpt(made.typ) && c != nil && c.RubyName == "Enumerator" { // what inspect names
-		shown := []ast.Expr{xOf(made), f.coerceToAny(r), strLit(name)}
-		for _, a := range as {
-			shown = append(shown, f.coerceToAny(a.(*exprNode).e)) //nolint:forcetypeassert // made above
-		}
-		made.x = goCall("rbEnumNamed", "", shown...)
+	return f.enumNamed(f.genExpr(outer, expected), r, name, as), true
+}
+
+// enumNamed makes user code's Enumerator of a to_enum show its receiver, method and arguments, as inspect does.
+func (f *fctx) enumNamed(made, r expr, name string, as []parser.Node) expr {
+	if c := classOf(made.typ); f.lenient() || isOpt(made.typ) || c == nil || c.RubyName != "Enumerator" {
+		return made
 	}
-	return made, true
+	shown := []ast.Expr{xOf(made), f.coerceToAny(r), strLit(name)}
+	for _, a := range as {
+		shown = append(shown, f.coerceToAny(a.(*exprNode).e)) //nolint:forcetypeassert // genUserToEnum's
+	}
+	made.x = goCall("rbEnumNamed", "", shown...)
+	return made
 }
 
 // enumsItself reports m's body answering an Enumerator of m itself without a block (`return to_enum(:each) unless block_given?`).
