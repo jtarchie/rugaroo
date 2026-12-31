@@ -1611,3 +1611,83 @@ module InferTests
     end
   end
 end
+
+# A local that takes another's value before that one is given its own (#309): typed by what the other holds later.
+module InferTests
+  class NilThenGivenTest < Minitest::Test
+    #: (Array[Integer]) -> Array[Integer?]
+    def infer_last_two(xs)
+      prev = nil
+      cur = nil
+      xs.each do |i|
+        prev = cur
+        cur = i
+      end
+      [prev, cur]
+    end
+
+    def infer_steps(xs)
+      prev = nil
+      cur = nil
+      out = [] #: Array[Integer]
+      xs.each do |i|
+        out << (prev + 1) if prev
+        prev = cur
+        cur = i
+      end
+      out
+    end
+
+    def infer_three(xs)
+      a = nil
+      b = nil
+      c = nil
+      i = 0
+      while i < xs.size
+        a = b
+        b = c
+        c = xs[i]
+        i += 1
+      end
+      "#{a}-#{b}-#{c}"
+    end
+
+    def infer_pick(flag)
+      x = nil
+      y = nil
+      2.times do |i|
+        x = flag ? y : nil
+        y = i
+      end
+      x
+    end
+
+    def test_loops
+      assert_equal [2, 3], infer_last_two([1, 2, 3])
+      assert_equal [2, 3], infer_steps([1, 2, 3, 4])
+      assert_equal "x-y-z", infer_three(%w[x y z])
+      assert_equal 0, infer_pick(true)
+      assert_nil infer_pick(false)
+    end
+
+    def test_chained
+      a = nil
+      b = nil
+      a = b = 5
+      assert_equal [5, 5, 6], [a, b, a + 1]
+    end
+
+    def test_swapped
+      h, k = nil, nil
+      2.times { |i| h, k = k, i }
+      assert_equal [0, 1], [h, k]
+      d = nil
+      e = nil
+      2.times do |i|
+        d = (e)
+        e = i.to_s
+      end
+      assert_equal "0", d&.upcase
+    end
+  end
+end

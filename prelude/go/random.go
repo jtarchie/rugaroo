@@ -150,9 +150,6 @@ var (
 func rbSrand(seed Integer) Integer {
 	_ = rbRandSeededMark // names the marker, so a program that can reach srand keeps every draw on the shared generator
 	old := rbDefaultRandom.seed
-	if seed == 0 {
-		seed = rbNewSeed()
-	}
 	rbDefaultRandom = rbNewRandom(seed)
 	return old
 }

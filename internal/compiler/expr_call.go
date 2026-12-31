@@ -319,6 +319,11 @@ func (f *fctx) genCall0(n *parser.CallNode, expected Type) expr {
 }
 
 func (f *fctx) genSafeNav(n *parser.CallNode) expr {
+	return f.genSafeNavWith(n, func(inner expr) expr { return f.genMethodCall(n, inner, n.Name, callArgs(n), n.Block) })
+}
+
+// genSafeNavWith is genSafeNav, call making the call on the rest of the receiver.
+func (f *fctx) genSafeNavWith(n *parser.CallNode, call func(expr) expr) expr {
 	recv := f.genExpr(n.Receiver, nil)
 	if isNil(recv.typ) || isClass(recv.typ, "NilClass") { // always nil: MRI runs neither the arguments nor the block
 		f.discard(f.valueOf(recv))
@@ -330,7 +335,7 @@ func (f *fctx) genSafeNav(n *parser.CallNode) expr {
 		}
 		return expr{x: leaf("nil"), typ: TNil{}, lit: true}
 	}
-	return f.safeOn(n, recv, func(inner expr) expr { return f.genMethodCall(n, inner, n.Name, callArgs(n), n.Block) })
+	return f.safeOn(n, recv, call)
 }
 
 // safeOn is `recv&.` then what on answers for the rest of recv, nil when recv is nil.
@@ -1073,14 +1078,26 @@ func (f *fctx) genCallValue(n *parser.CallNode, expected Type) expr {
 		defer func() { f.retHint, f.retHintNode = saved, savedNode }()
 	}
 	args := callArgs(n)
-	if !n.IsATTRIBUTE_WRITE() || len(args) == 0 || n.IsSAFE_NAVIGATION() {
+	if !n.IsATTRIBUTE_WRITE() || len(args) == 0 {
 		return f.genCall(n, expected)
 	}
+	if n.IsSAFE_NAVIGATION() { // the value again, or nil when the receiver is
+		return f.genSafeNavWith(n, func(inner expr) expr {
+			return f.assignedValue(n, args, func(args []parser.Node) expr { return f.genMethodCall(n, inner, n.Name, args, nil) })
+		})
+	}
+	return f.assignedValue(n, args, func(args []parser.Node) expr {
+		c, a := *n, *n.Arguments
+		a.Arguments = args
+		c.Arguments = &a
+		return f.genCall(&c, expected)
+	})
+}
+
+// assignedValue is the value of the attribute write that write renders over args: its last argument's.
+func (f *fctx) assignedValue(n parser.Node, args []parser.Node, write func([]parser.Node) expr) expr {
 	var val expr
-	c, a := *n, *n.Arguments
-	a.Arguments = append(append([]parser.Node{}, args[:len(args)-1]...), &assignedArg{Node: args[len(args)-1], out: &val})
-	c.Arguments = &a
-	e := f.genCall(&c, expected)
+	e := write(append(append([]parser.Node{}, args[:len(args)-1]...), &assignedArg{Node: args[len(args)-1], out: &val}))
 	if val.typ == nil {
 		return e // the setter never generated the value as an expression
 	}

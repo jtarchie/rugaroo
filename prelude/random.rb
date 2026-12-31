@@ -34,8 +34,11 @@ class Random < Object
   def self.__rand_0 = %x{ Float(rbRandFloat()) }
 
   # Kernel#srand on the class: returns the previous seed.
-  #: (?Integer) -> Integer
-  def self.srand(seed = 0) = %x{ rbSrand(seed) }
+  #: (Integer) -> Integer
+  def self.srand(seed) = %x{ rbSrand(seed) }
+
+  #: () -> Integer
+  def self.__srand_0 = %x{ rbSrand(rbNewSeed()) }
 
   #: () -> Integer
   def seed = %x{ self.seed }
@@ -125,8 +128,11 @@ module Kernel
   }
 
   # Returns the previous seed, as MRI.
-  #: (?Integer) -> Integer
-  def srand(seed = 0) = %x{ rbSrand(seed) }
+  #: (Integer) -> Integer
+  def srand(seed) = %x{ rbSrand(seed) }
+
+  #: () -> Integer
+  def __srand_0 = %x{ rbSrand(rbNewSeed()) }
 end
 
 class Array

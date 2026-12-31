@@ -80,6 +80,8 @@ type fctx struct {
 	dropFailing      bool                 // a recursive method's first inference pass: a statement that fails drops out of the return join (decision 355)
 	locals           map[localKey]*localInfo
 	refined          map[localKey]Type        // `x = []`/`{}` typed by what is put in it (analyze)
+	nilReads         map[localKey]bool        // locals the first pass read while they held only nil (#309)
+	laterTyped       map[localKey]Type        // and what they were given further on: a loop's next turn reads that
 	openArgs         map[int]localKey         // an open literal passed as a memo (`each_with_object({})`): its offset -> the block param it binds (decision 344)
 	convs            map[int]bool             // pass 1's rbAs/OptOf conversion sites, by offset
 	nilDefer         *nilDeferral             // the nil sites the local typings analyze kept are checked at (decision 440)

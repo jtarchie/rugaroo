@@ -87,6 +87,9 @@ type splitter struct {
 	lines   [][]int                    // the //line comments
 	ids     *classIDs                  // the class IDs; nil for one package
 	below   map[string]bool            // every local name in the stable packages
+
+	named map[ast.Node][]*decl          // deps' answers while the packages are chosen; nil when what they leave out may change
+	sets  map[*decl][]*ast.KeyValueExpr // the lists of each descriptor package main sets
 }
 
 // Split lays src out under the module path. The result maps a file's path in the module to its text; go.mod is the caller's.
@@ -104,6 +107,15 @@ func Split(src []byte, module string, core map[string]string) (map[string][]byte
 	return whole, fmt.Errorf("%w: %w", ErrSinglePackage, err)
 }
 
+// SplitPackages is Split for a caller that has another use for a program that cannot be split: the error alone says why.
+func SplitPackages(src []byte, module string, core map[string]string) (map[string][]byte, error) {
+	out, err := split(src, module, core, false, nil)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrSinglePackage, err)
+	}
+	return out, nil
+}
+
 // Library lays out src, compiled as a library, for other Go code to import: the generated packages under internal/ and, over
 // them, packages with each public class and method in plain Go types.
 func Library(src []byte, module string, core map[string]string) (map[string][]byte, error) {
@@ -118,7 +130,7 @@ func split(src []byte, module string, core map[string]string, single bool, a *ap
 	s := &splitter{api: a, src: src, core: core, module: module, fset: token.NewFileSet(), of: map[types.Object]*decl{}, merged: map[string]string{}, from: map[string]string{},
 		names: map[types.Object]string{}, member: map[string]string{}, locals: map[string]bool{}, idents: map[string]string{}, uses: map[*ast.Ident]bool{}, meth: map[types.Object]method{},
 		lists: map[*ast.KeyValueExpr]bool{}, wide: map[*ast.Ident]bool{}, anon: map[string]string{},
-		drop: map[ast.Node]token.Pos{}, lifted: map[ast.Node]*lift{}, partial: map[*ast.CompositeLit]bool{}, below: map[string]bool{}}
+		drop: map[ast.Node]token.Pos{}, lifted: map[ast.Node]*lift{}, partial: map[*ast.CompositeLit]bool{}, below: map[string]bool{}, sets: map[*decl][]*ast.KeyValueExpr{}}
 	f, err := parser.ParseFile(s.fset, "main.go", src, parser.ParseComments|parser.SkipObjectResolution)
 	if err != nil {
 		return nil, fmt.Errorf("layout: %w", err)
@@ -335,7 +347,7 @@ func (s *splitter) own() {
 			metas[n] = true
 		}
 	}
-	prelude, user := map[string]bool{}, map[string]bool{}
+	prelude, user, own := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, d := range s.decls {
 		if !d.ownLine {
 			continue
@@ -348,9 +360,12 @@ func (s *splitter) own() {
 			case !isPrelude(d.file) && (metas[c] || c == n && d.isType()):
 				c = strings.TrimSuffix(strings.TrimSuffix(c, "_Self"), "_Meta")
 				user[c] = true
-				if s.from[c] == "" || c == n {
+				// its own declaration says best where it is; of the files it only names, one that says its gem: an
+				// autoloaded file (rack's lint.rb) has no path
+				if s.from[c] == "" || c == n || !own[c] && gemOf(s.from[c]) == "" && gemOf(d.file) != "" {
 					s.from[c] = d.file
 				}
+				own[c] = own[c] || c == n
 			}
 		}
 	}
@@ -422,6 +437,27 @@ func (s *splitter) deps(n ast.Node, f func(*decl)) {
 	if n == nil {
 		return
 	}
+	if s.named != nil {
+		ds, ok := s.named[n]
+		if !ok {
+			seen := map[*decl]bool{}
+			s.eachDep(n, func(d *decl) {
+				if !seen[d] {
+					seen[d], ds = true, append(ds, d)
+				}
+			})
+			s.named[n] = ds
+		}
+		for _, d := range ds {
+			f(d)
+		}
+		return
+	}
+	s.eachDep(n, f)
+}
+
+// eachDep is deps, once for each time n names one.
+func (s *splitter) eachDep(n ast.Node, f func(*decl)) {
 	ast.Inspect(n, func(n ast.Node) bool {
 		if s.drop[n] != token.NoPos || s.lifted[n] != nil {
 			return false
@@ -500,6 +536,8 @@ func (s *splitter) mergedUnit(u string) string {
 // dispatchers over every class, to the runtime unless a type of theirs is a user's. Namespaces that need each other share a
 // package, and one that needs package main is part of it.
 func (s *splitter) assign() error {
+	s.named = map[ast.Node][]*decl{}
+	defer func() { s.named = nil }()
 	for {
 		for _, d := range s.decls {
 			if d.recv == nil {
@@ -515,7 +553,12 @@ func (s *splitter) assign() error {
 			}
 		}
 		if !s.mergeCycles() {
-			return s.hooks()
+			s.order()
+			s.numberIDs()
+			s.raiseDispatchers()
+			g := s.reach()
+			s.named = nil // a hook leaves parts of a body out
+			return s.hooks(g)
 		}
 	}
 }
@@ -696,11 +739,7 @@ func (s *splitter) reach() map[string]map[string]bool {
 // hooks moves up the body of each function that names a package its own may not import: the runtime's few switches over every
 // class (rbClassOf, rbUnbox), which the closed world only knows at the top. A body goes no higher than it must, so that only
 // what names the user's code is package main's.
-func (s *splitter) hooks() error {
-	s.order()
-	s.numberIDs()
-	s.raiseDispatchers()
-	g := s.reach()
+func (s *splitter) hooks(g map[string]map[string]bool) error {
 	seen := map[string]bool{}
 	name := func(h string) string {
 		for seen[h] {

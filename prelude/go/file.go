@@ -18,6 +18,9 @@ import (
 	"time"
 )
 
+// rbUTF8BOM is the byte order mark some programs start a UTF-8 file with.
+const rbUTF8BOM = "\xEF\xBB\xBF"
+
 // rbHome is `~` and `~name`: HOME (which must be absolute) or the passwd entry when HOME is unset, as MRI's rb_default_home_dir.
 func rbHome(name string) string {
 	if name != "" {

@@ -572,6 +572,9 @@ func (c *Compiler) emitStructClass(cls *Class) {
 	}
 	c.decl(typeDecl(cls.ifaceName(), "", ifaceOf(ms...)), false, "")
 	c.emitSelfAccessor(cls)
+	if ec := c.errnoClass(cls); ec != nil && ec != cls { // rbErrnoOf knows the core's classes alone
+		c.decl(c.funcOf("(*"+cls.Name+")", "rbErrnoClass", "", "", "any", retX(callOf(&ast.ParenExpr{X: &ast.StarExpr{X: goExpr(ec.Name)}}, leaf("nil")))), true, "")
+	}
 	if t := cls.template; t != nil { // the family marker an untyped is_a?/case/rescue asserts (decision 308)
 		c.decl(c.funcOf("(*"+cls.Name+")", "_"+t.anyName(), "", "", ""), true, "")
 	}

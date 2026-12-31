@@ -28,7 +28,14 @@ func CompileWithBoot(ctx context.Context, preludeFS, gemSigs fs.FS, sources []So
 	if len(sources) == 0 {
 		return nil, nil, errors.New("no Ruby files to compile")
 	}
-	aug, autoloaded, m, err := bootSources(ctx, sources, append(slices.Clip(loadPath), gemDirs...))
+	return compileBooted(ctx, preludeFS, gemSigs, sources, gemDirs, loadPath, boot.Capture)
+}
+
+// captureFunc boots a program by its first file.
+type captureFunc func(ctx context.Context, entry string, loadPath ...string) (*boot.Manifest, error)
+
+func compileBooted(ctx context.Context, preludeFS, gemSigs fs.FS, sources []Source, gemDirs, loadPath []string, capture captureFunc) ([]byte, []string, error) {
+	aug, autoloaded, m, err := bootSources(ctx, sources, append(slices.Clip(loadPath), gemDirs...), capture)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -40,6 +47,21 @@ func CompileWithBoot(ctx context.Context, preludeFS, gemSigs fs.FS, sources []So
 // CompileWithGemDirs compiles with the installed gems MRI finds for requires only a gem answers (decision 173), and never starts Ruby without such a require.
 // gemDirs are directories the program carries as libraries (`-gem dir`, decision 406): gem code, searched before the installed gems.
 func CompileWithGemDirs(ctx context.Context, preludeFS, gemSigs fs.FS, sources []Source, gemDirs []string, loadPath ...string) ([]byte, []string, error) {
+	return compileWithGems(ctx, preludeFS, gemSigs, sources, gemDirs, loadPath, boot.Capture)
+}
+
+// CompileTestsWithGemDirs is CompileWithGemDirs for the files of a test suite: boot requires every one and runs no test (decision 636).
+func CompileTestsWithGemDirs(ctx context.Context, preludeFS, gemSigs fs.FS, sources []Source, gemDirs []string, loadPath ...string) ([]byte, []string, error) {
+	files := make([]string, len(sources))
+	for i, s := range sources {
+		files[i] = sourceName(s)
+	}
+	return compileWithGems(ctx, preludeFS, gemSigs, sources, gemDirs, loadPath, func(ctx context.Context, _ string, loadPath ...string) (*boot.Manifest, error) {
+		return boot.CaptureLoad(ctx, files, loadPath...)
+	})
+}
+
+func compileWithGems(ctx context.Context, preludeFS, gemSigs fs.FS, sources []Source, gemDirs, loadPath []string, capture captureFunc) ([]byte, []string, error) {
 	if len(sources) == 0 {
 		return nil, nil, errors.New("no Ruby files to compile")
 	}
@@ -59,7 +81,7 @@ func CompileWithGemDirs(ctx context.Context, preludeFS, gemSigs fs.FS, sources [
 	if err != nil {
 		return nil, nil, err
 	}
-	return CompileWithBoot(ctx, preludeFS, gemSigs, sources, all, loadPath...)
+	return compileBooted(ctx, preludeFS, gemSigs, sources, all, loadPath, capture)
 }
 
 // carriedGemDirs is gemDirs plus the installed gems' lib dirs found, less a gem the prelude is (base64, sqlite3) that came
@@ -99,13 +121,13 @@ func CompileTestsSkippingWithGems(ctx context.Context, preludeFS, gemSigs fs.FS,
 
 // bootSources runs boot on sources[0] and appends the files its resolved
 // autoloads loaded, in first-seen order, that are not already sources, with each one's constant by real path.
-func bootSources(ctx context.Context, sources []Source, loadPath []string) ([]Source, map[string][]string, *boot.Manifest, error) {
+func bootSources(ctx context.Context, sources []Source, loadPath []string, capture captureFunc) ([]Source, map[string][]string, *boot.Manifest, error) {
 	entry := sourceName(sources[0])
 	_, statErr := os.Stat(entry)
 	if statErr != nil {
 		return sources, nil, nil, nil // no file on disk (the playground): nothing to boot
 	}
-	m, err := boot.Capture(ctx, entry, loadPath...)
+	m, err := capture(ctx, entry, loadPath...)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("boot: %w", err)
 	}
@@ -307,7 +329,7 @@ func compileTraced(ctx context.Context, preludeFS, gemSigs fs.FS, sources []Sour
 		return nil, nil, errors.New("a traced compile needs an entry file and a main file")
 	}
 	tick := phaseTimer(loadEnv().Timing)
-	aug, autoloaded, m, err := bootSources(ctx, sources, gemDirs)
+	aug, autoloaded, m, err := bootSources(ctx, sources, gemDirs, boot.Capture)
 	if err != nil {
 		return nil, nil, err
 	}

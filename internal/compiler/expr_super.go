@@ -132,6 +132,7 @@ func (f *fctx) genSuper(n parser.Node, args *parser.ArgumentsNode, forwarding bo
 			}
 		}
 	}
+	sargs = f.sysSuperArgs(n, e, sargs)
 	env := map[string]Type{}
 	for k, v := range e.Env {
 		env[k] = v
@@ -147,6 +148,16 @@ func (f *fctx) genSuper(n parser.Node, args *parser.ArgumentsNode, forwarding bo
 		}
 	}
 	return f.slotSuper(n, e.M, withNode(f.superModuleCall(e, codes), subst(e.M.Ret, env)))
+}
+
+// sysSuperArgs is what an Errno subclass's own initialize passes to super: MRI's text goes first there (decision 370).
+func (f *fctx) sysSuperArgs(n parser.Node, e *entry, args []parser.Node) []parser.Node {
+	if f.m.Name == "initialize" && e.M.File.isPrelude() && !f.f.isPrelude() && len(args) <= 2 {
+		if ec := f.c.errnoClass(f.owner); ec != nil {
+			return f.sysMessageArgs(n, ec, args)
+		}
+	}
+	return args
 }
 
 // heldModuleSuper is `super` into a method the container has from a module (Array's Enumerable#first): a call on the

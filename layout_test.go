@@ -436,6 +436,60 @@ func TestPackagesEditGems(t *testing.T) {
 	}
 }
 
+// TestPackagesTestSuite: in what `rugaroo test` builds, a gem that is handed the program's own class (Rack::MockRequest.new(Shop), in a file
+// the gem autoloads) still names nothing of the program's, so an edit of a test or of the app leaves the gems' packages alone (decision 636).
+func TestPackagesTestSuite(t *testing.T) {
+	requireToolchain(t)
+	t.Setenv("RUGAROO_STABLE_GEMS", "1")
+	dir := t.TempDir()
+	const src = `require "minitest/autorun"
+require "cuba"
+require "rack/mock"
+
+class Shop < Cuba
+end
+Shop.define do
+  on(get, root) { res.write "home" }
+end
+
+class ShopTest < Minitest::Test
+  def test_home = assert_equal("home", Rack::MockRequest.new(Shop).get("/").body)
+  def test_lint = assert_equal("home", Rack::MockRequest.new(Rack::Lint.new(Shop)).get("/").body)
+end
+`
+	file := filepath.Join(dir, "shop_test.rb")
+	lay := func(src string) map[string][]byte {
+		t.Helper()
+		err := os.WriteFile(file, []byte(src), 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, _, err := CompileTests(t.Context(), []File{{Name: file, Src: []byte(src)}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files, err := Packages(code, "gen")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return files
+	}
+	base := lay(src)
+	if n := len(base["rack/mock_request.go"]); n == 0 {
+		t.Fatalf("Rack::MockRequest is not in rack's package: %v", slices.Sorted(maps.Keys(base)))
+	}
+	for name, c := range map[string][2]string{
+		"test":      {"  def test_home", "  def test_more = refute_nil(Shop)\n  def test_home"},
+		"assertion": {`assert_equal("home", Rack::MockRequest.new(Shop)`, `assert_equal("house", Rack::MockRequest.new(Shop)`},
+		"route":     {`res.write "home"`, `res.write "the shop"`},
+	} {
+		changed := changedFiles(base, lay(strings.Replace(src, c[0], c[1], 1)))
+		if len(changed) == 0 || slices.ContainsFunc(changed, func(f string) bool { return filepath.Dir(f) != "." }) {
+			t.Errorf("%s: changed %v, want files of package main alone", name, changed)
+		}
+	}
+}
+
 // TestPackagesSubclasses: Class#subclasses keeps the order the classes were defined in when they are in several packages.
 func TestPackagesSubclasses(t *testing.T) {
 	requireToolchain(t)

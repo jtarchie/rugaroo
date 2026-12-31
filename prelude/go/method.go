@@ -13,6 +13,7 @@ type rbParamInfo struct{ kind, name string }
 // rbMethodInfo is what the compiler knows of a Method's target at the call site (decision 141).
 type rbMethodInfo struct {
 	name   string
+	of     string // "(orig)" for a user's alias, which inspect shows after the name
 	key    string // owner and name: equal methods share it
 	owner  ModuleI
 	params []rbParamInfo
@@ -160,7 +161,7 @@ func rbMethodInspect(kind string, recv any, info *rbMethodInfo) String {
 		}
 		b.WriteString("#")
 	}
-	b.WriteString(info.name + "(" + rbParamsText(info.params) + ")" + info.loc + ">")
+	b.WriteString(info.name + info.of + "(" + rbParamsText(info.params) + ")" + info.loc + ">")
 	return String(b.String())
 }
 

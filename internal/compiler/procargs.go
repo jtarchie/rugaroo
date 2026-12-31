@@ -95,8 +95,12 @@ func (f *File) lowerArgList(b *parser.BlockNode, lambda bool) bool {
 	if isRest && rest.Name != nil {
 		pro = append(pro, write(*rest.Name, call(args(), "__brest", shape()...)))
 	}
+	last := "__bpost"
+	if ps.Rest == nil { // what is past the names is dropped, not a splat's
+		last = "__bnext"
+	}
 	for l, p := range ps.Posts {
-		pro = append(pro, write(p.(*parser.RequiredParameterNode).Name, call(args(), "__bpost", append([]parser.Node{num(l)}, shape()...)...))) //nolint:forcetypeassert // simple
+		pro = append(pro, write(p.(*parser.RequiredParameterNode).Name, call(args(), last, append([]parser.Node{num(l)}, shape()...)...))) //nolint:forcetypeassert // simple
 	}
 	orig := *bp
 	if f.procArgsOrig == nil {
