@@ -3177,4 +3177,17 @@ module NumberTests
       assert_raises(ArgumentError) { u(2.5).round(half: :odd) }
     end
   end
+
+  # sum of an untyped Array compensates Floats as a typed one's does.
+  class UntypedSumTest < Minitest::Test
+    #: (untyped) -> untyped
+    def u(x) = x
+
+    def test_floats
+      assert_equal [1.7, 0.6, 8.3], [u([0.1, 1.5, 0.1]).sum, u([0.1, 0.2, 0.3]).sum(0.0), u([3, 0.1, 0.1, 5, 0.1]).sum]
+      assert_equal [1.2, 1.0], [u([0.1, 1r, 0.1]).sum, u([0.1] * 10).sum]
+      assert_equal [Float::INFINITY, 3, 0], [u([0.1, Float::INFINITY, 0.1]).sum, u([1, 2]).sum, u([]).sum]
+      assert_equal "ab", u(%w[a b]).sum("")
+    end
+  end
 end
