@@ -444,7 +444,7 @@ class String < Object
   def __each_line_enum = %x{ return rbEnumOf(Array_Each(self.__LinesNl(false)), any(self), "each_line", nil, nil) }
 
   #: (?String?, ?chomp: bool) -> Enumerator[String]
-  def __each_line_1(sep = $/, chomp: false) = lines(sep, chomp: chomp).__each_line_of(self)
+  def __each_line_1(sep = $/, chomp: false) = lines(sep, chomp: chomp).__linewise(self)
 
   #: (?String?, ?chomp: bool) -> Enumerator[String]
   def __each_line_2(sep = $/, chomp: false) = __each_line_1(sep, chomp: chomp)

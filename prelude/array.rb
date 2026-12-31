@@ -261,7 +261,7 @@ class Array < Object
 
   # The Enumerator of s.each_line whose lines self is.
   #: (String) -> Enumerator[E]
-  def __each_line_of(s) = %x{ return rbEnumOf(Array_Each(self), any(s), "each_line", nil, nil) }
+  def __linewise(s) = %x{ return rbEnumOf(Array_Each(self), any(s), "each_line", nil, nil) }
 
   #: (Integer) -> E?
   def slice(i) = self[i]
@@ -830,7 +830,7 @@ class Array < Object
 
   # `xs.map!.with_index(off) { |x, i| }` and its siblings, rewritten to these (withIndexChain).
   #: (Integer) { (E, Integer) -> E } -> self
-  def __map_bang_with_index(off)
+  def __indexed_map_bang(off)
     i = off - 1
     map! do |x|
       i += 1
@@ -839,7 +839,7 @@ class Array < Object
   end
 
   #: (Integer) { (E, Integer) -> E } -> self
-  def __collect_bang_with_index(off)
+  def __indexed_collect_bang(off)
     i = off - 1
     collect! do |x|
       i += 1
@@ -848,7 +848,7 @@ class Array < Object
   end
 
   #: (Integer) { (E, Integer) -> boolish } -> Array[E]?
-  def __select_bang_with_index(off)
+  def __indexed_select_bang(off)
     i = off - 1
     select! do |x|
       i += 1
@@ -857,7 +857,7 @@ class Array < Object
   end
 
   #: (Integer) { (E, Integer) -> boolish } -> Array[E]?
-  def __filter_bang_with_index(off)
+  def __indexed_filter_bang(off)
     i = off - 1
     filter! do |x|
       i += 1
@@ -866,7 +866,7 @@ class Array < Object
   end
 
   #: (Integer) { (E, Integer) -> boolish } -> Array[E]?
-  def __reject_bang_with_index(off)
+  def __indexed_reject_bang(off)
     i = off - 1
     reject! do |x|
       i += 1
@@ -875,7 +875,7 @@ class Array < Object
   end
 
   #: (Integer) { (E, Integer) -> boolish } -> self
-  def __keep_if_with_index(off)
+  def __indexed_keep_if(off)
     i = off - 1
     keep_if do |x|
       i += 1
@@ -884,7 +884,7 @@ class Array < Object
   end
 
   #: (Integer) { (E, Integer) -> boolish } -> self
-  def __delete_if_with_index(off)
+  def __indexed_delete_if(off)
     i = off - 1
     delete_if do |x|
       i += 1

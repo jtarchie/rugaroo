@@ -255,7 +255,7 @@ func foldedPair(recv Type) (TTuple, bool) {
 	if !ok {
 		return TTuple{}, false
 	}
-	e := rc.C.lookup("__inject_same")
+	e := rc.C.lookup("__fold_same")
 	if e == nil || len(rc.C.TypeParams) != len(rc.Args) {
 		return TTuple{}, false
 	}
@@ -279,12 +279,13 @@ func (f *fctx) pairFold(n *parser.CallNode) *parser.CallNode {
 		return nil
 	}
 	same := *n
-	same.Name = "__inject_same"
+	same.Name = "__fold_same"
 	var got expr
-	if err := f.attempt(func() { f.probe(func() { got = f.genExpr(&same, nil) }) }); err == nil && typeEq(got.typ, pair) {
+	err := f.attempt(func() { f.probe(func() { got = f.genExpr(&same, nil) }) })
+	if err == nil && typeEq(got.typ, pair) {
 		return nil
 	}
-	same.Name = "__inject_pairs"
+	same.Name = "__fold_pairs"
 	return &same
 }
 
@@ -675,7 +676,7 @@ var withIndexEdits = map[string]bool{"map!": true, "collect!": true, "select!": 
 	"delete_if": true, "transform_values": true, "transform_values!": true, "transform_keys": true, "transform_keys!": true}
 
 // indexedChain is n when it reads `xs.sort_by.with_index(off) { }` or `.each_with_index { }`, as the one call of xs that says
-// the same, `xs.__sort_by_with_index(off) { }`, and the blockless call inside it.
+// the same, `xs.__indexed_sort_by(off) { }`, and the blockless call inside it. Not `__sort_by_...`: a `sort` call's overload scan would match it.
 func indexedChain(n *parser.CallNode) (call, inner *parser.CallNode) {
 	inner, ok := n.Receiver.(*parser.CallNode)
 	if !ok || n.Name != "with_index" && n.Name != "each_with_index" || !withIndexChains[inner.Name] && !withIndexEdits[inner.Name] ||
@@ -693,7 +694,7 @@ func indexedChain(n *parser.CallNode) (call, inner *parser.CallNode) {
 	if len(args) == 1 {
 		off = args[0]
 	}
-	return &parser.CallNode{Location: n.Location, Receiver: inner.Receiver, Name: "__" + overloadBase(inner.Name) + "_with_index", Block: n.Block,
+	return &parser.CallNode{Location: n.Location, Receiver: inner.Receiver, Name: "__indexed_" + overloadBase(inner.Name), Block: n.Block,
 		Arguments: &parser.ArgumentsNode{Location: n.Location, Arguments: []parser.Node{off}}}, inner
 }
 

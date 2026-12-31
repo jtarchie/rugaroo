@@ -483,7 +483,7 @@ module Enumerable
   # `xs.sort_by.with_index(off) { |x, i| }` and its siblings, rewritten to these (withIndexChain, #145): the block
   # runs once per element in order, as MRI's enumerator feeds it, with the element's index.
   #: [K] (Integer) { (E, Integer) -> K } -> Array[E]
-  def __sort_by_with_index(off)
+  def __indexed_sort_by(off)
     i = off - 1
     sort_by do |x|
       i += 1
@@ -492,7 +492,7 @@ module Enumerable
   end
 
   #: [K] (Integer) { (E, Integer) -> K } -> E?
-  def __min_by_with_index(off)
+  def __indexed_min_by(off)
     i = off - 1
     min_by do |x|
       i += 1
@@ -501,7 +501,7 @@ module Enumerable
   end
 
   #: [K] (Integer) { (E, Integer) -> K } -> E?
-  def __max_by_with_index(off)
+  def __indexed_max_by(off)
     i = off - 1
     max_by do |x|
       i += 1
@@ -510,7 +510,7 @@ module Enumerable
   end
 
   #: [K] (Integer) { (E, Integer) -> K } -> Hash[K, Array[E]]
-  def __group_by_with_index(off)
+  def __indexed_group_by(off)
     i = off - 1
     group_by do |x|
       i += 1
@@ -519,7 +519,7 @@ module Enumerable
   end
 
   #: (Integer) { (E, Integer) -> boolish } -> E?
-  def __find_with_index(off)
+  def __indexed_find(off)
     i = off - 1
     find do |x|
       i += 1
@@ -528,7 +528,7 @@ module Enumerable
   end
 
   #: (Integer) { (E, Integer) -> boolish } -> E?
-  def __detect_with_index(off)
+  def __indexed_detect(off)
     i = off - 1
     detect do |x|
       i += 1
@@ -537,7 +537,7 @@ module Enumerable
   end
 
   #: (Integer) { (E, Integer) -> boolish } -> Array[E]
-  def __take_while_with_index(off)
+  def __indexed_take_while(off)
     i = off - 1
     out = [] #: Array[E]
     each do |x| # not take_while: Lazy's own answers a Lazy
@@ -550,7 +550,7 @@ module Enumerable
   end
 
   #: (Integer) { (E, Integer) -> boolish } -> Array[E]
-  def __drop_while_with_index(off)
+  def __indexed_drop_while(off)
     i = off - 1
     out = [] #: Array[E]
     dropping = true
@@ -563,7 +563,7 @@ module Enumerable
   end
 
   #: (Integer) { (E, Integer) -> boolish } -> [Array[E], Array[E]]
-  def __partition_with_index(off)
+  def __indexed_partition(off)
     i = off - 1
     partition do |x|
       i += 1
@@ -776,13 +776,13 @@ module Enumerable
 
   alias __reduce_0 __inject_0
 
-  # inject over pairs whose block answers something else than a pair (pairFold): __inject_same asks what the block
+  # inject over pairs whose block answers something else than a pair (pairFold): __fold_same asks what the block
   # answers for typed pairs, and is never called.
   #: [A] () { (E, E) -> A } -> A
-  def __inject_same = raise
+  def __fold_same = raise
 
   #: () { (untyped, E) -> untyped } -> untyped
-  def __inject_pairs = %x{
+  def __fold_pairs = %x{
     var acc any
     first := true
     for x := range self.Each() {
