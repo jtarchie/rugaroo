@@ -22,7 +22,13 @@ func (c *Compiler) refineIvars() {
 		for _, cls := range c.classList {
 			for _, name := range slices.Sorted(maps.Keys(cls.Ivars)) {
 				iv := cls.Ivars[name]
-				if t := refineContainer(iv.Type, iv.open, iv.elems, iv.Owner != nil && c.gemFile(iv.Owner.File)); t != nil && typed[iv] == nil {
+				if t := refineContainer(iv.Type, iv.open, iv.elems, iv.Owner != nil && c.gemFile(iv.Owner.File)); typed[iv] == nil {
+					if t == nil {
+						t = c.openIvarType(iv)
+					}
+					if t == nil {
+						continue
+					}
 					cands = append(cands, iv)
 					typed[iv], orig[iv] = t, iv.Type
 					iv.Type = t
@@ -43,6 +49,7 @@ func (c *Compiler) refineIvars() {
 	kind, sig := c.refineKind(), refineCands(cands, typed, orig)
 	if r := c.refineIn[kind]; r != nil && slices.Equal(r.Cands, sig) && len(r.Accepted) == len(cands) && (r.NilSites == nil || !c.noNilDefer) { // a hit: the same candidates from the same state (decision 433)
 		c.replayRefine(r, cands, typed, orig)
+		c.noteOpenTyped(cands, r.Accepted)
 		c.refineOut[kind] = r
 		return
 	}
@@ -84,6 +91,7 @@ func (c *Compiler) refineIvars() {
 		accepted[i] = typeEq(iv.Type, typed[iv])
 	}
 	c.noteRefineDrops(cands, typed, accepted)
+	c.noteOpenTyped(cands, accepted)
 	if c.refineOut == nil {
 		return
 	}

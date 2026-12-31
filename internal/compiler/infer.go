@@ -82,6 +82,7 @@ type solveState struct {
 	ModIvars     typeMap[string]     // a gem module's ivars by "Module@name", as the graph types every write to them (decision 640)
 	ClassVars    typeMap[string]     // a gem's open class variables by RubyName, as the graph types every store into them (decision 641)
 	DeadWriters  map[pendingKey]bool // a gem's attr writers' parameters no call, typed, dynamic or by a computed send, reached (decision 644)
+	OpenIvars    typeMap[string]     // a gem's lists filled through their readers, by "Class@name", as the graph types every store (decision 656)
 	NamedIvars   typeMap[string]     // a gem's ivar read by name, by "Class@name", as the graph types its holders' writes (decision 643)
 	OverrideRets typeMap[string]     // what the unannotated overrides of a gem's inferred method answer, by its walkKey (decision 650)
 	RecvAt       typeMap[string]     // a cache hit's only: the receiver types the cold final pass found, by callKey, as its nodes are another process's

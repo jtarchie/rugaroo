@@ -427,6 +427,9 @@ type refineState struct {
 	localSeeds          map[*Method]localSeed       // decision 444
 	nilDefer            *nilDeferral                // the nil sites the ivar typings refineIvars kept are checked at (decision 440)
 	noNilDefer          bool                        // options.noNilDefer
+	keptOpen            map[string]bool             // options.KeptOpen
+	openTyped           map[string]Type             // the ivars openIvarType typed, by Class@name
+	openVetoed          *[]string                   // options.openVetoed
 	noFloatWiden        bool                        // options.NoFloatWiden
 	floatWidened        *bool                       // options.floatWidened
 	nilDeferUsed        *bool                       // options.nilDeferred: a typing kept by decision 440
@@ -558,6 +561,7 @@ type passState struct {
 	DynEvery     bool                // the pass emitted every dispatcher (errPruneIncomplete's fallback)
 	NoNilDefer   bool                // decision 440 off: the recompile after a nil error its dry runs did not see
 	NoFloatWiden bool                // decision 652 off: the recompile after an error its typings may have made
+	KeptOpen     map[string]bool     // ivars whose element type decision 656 found and code generation could not keep: untyped
 	Generic      map[pendingKey]bool // RUGAROO_INFER_GENERIC: the parameters the final pass types with a type parameter (decision 503)
 	Instances    []string            // generic instances to create before link, by instKey (decision 308)
 	WidenRedo    int                 // final passes rerun by noteWidenPending
@@ -569,6 +573,7 @@ type options struct {
 	final         *passState    // out: the state the pass that made the program ran from; nil when the inference cache cannot store it
 	dynEvery      bool          // out: that pass emitted every dispatcher
 	files         *fileCache    // parsed source files, for the compile's next rounds and passes (decision 479)
+	openVetoed    []string      // out: the ivars the last compile would leave out of KeptOpen wrongly (decision 656)
 	floatWidened  bool          // out: the last compile typed a container Float | Integer (decision 652)
 	nilDeferred   bool          // out: the last compile kept a typing decision 440's run-time checks allowed
 	purego        bool          // Fiddle's default backend whatever RUGAROO_CGO says: PreludeWhole type-checks without cgo (decision 426)
@@ -902,7 +907,7 @@ func compileFreshOnce(ctx context.Context, preludeFS fs.FS, sources []Source, op
 // compileRestarted compiles until no compile asks for another.
 func compileRestarted(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
 	for range maxInstanceRestarts {
-		opts.round, opts.InferDone = false, false
+		opts.round, opts.InferDone, opts.openVetoed = false, false, nil
 		out, err := compileOnce(ctx, preludeFS, sources, opts)
 		var drop lazyDrop
 		if errors.As(err, &drop) && !opts.DroppedLazy[drop.path] { // compile again without it
@@ -919,6 +924,9 @@ func compileRestarted(ctx context.Context, preludeFS fs.FS, sources []Source, op
 			}
 			opts.NoFloatWiden = true
 			opts.strReset()
+			continue
+		}
+		if err == nil && opts.keepOpen() {
 			continue
 		}
 		if !errors.Is(err, errNeedInstances) {
@@ -1351,6 +1359,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.binNodes = opts.binMarked
 	c.strLoose, c.strLooseOn = opts.strLoose, len(opts.strLoose) > 0
 	c.genCount, c.genLimit = opts.genCount, opts.genLimit
+	c.keptOpen, c.openVetoed = opts.KeptOpen, &opts.openVetoed
 	c.noFloatWiden, c.floatWidened = opts.NoFloatWiden, &opts.floatWidened
 	c.noNilDefer, c.nilDeferUsed, opts.nilDeferred = opts.NoNilDefer, &opts.nilDeferred, false
 	c.loadPreludeGo()

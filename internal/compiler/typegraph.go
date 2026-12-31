@@ -69,6 +69,7 @@ type typeGraph struct {
 	gemKey         map[pendingKey]bool                                // parameters of gem methods
 	nar            map[string]Type                                    // what a nil check or an is_a? holds for a local or ivar at this point of the walk
 	unset          map[*Method]map[*parser.LocalVariableReadNode]bool // unsetReads, per method
+	readRecv       map[*parser.CallNode]Type                          // the receiver of each call without arguments, as last evaluated (fillReader)
 	kills          []tgKill                                           // narrowings a write ended since the method's walk began, innermost construct last
 	loops          []map[string]Type                                  // what was known at each enclosing loop or block body's start
 	seen           *tgRecord                                          // RUGAROO_CODEGEN_CHECK only
@@ -151,6 +152,7 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 	}
 	inf.ModIvars = g.modIvars()
 	inf.ClassVars = g.classVars()
+	inf.OpenIvars = g.openIvars()
 	inf.NamedIvars = g.namedIvars()
 	inf.DeadWriters = g.deadWriters()
 	inf.OverrideRets = g.overrideRets()
@@ -1419,6 +1421,12 @@ func (g *typeGraph) pendingChain(m *Method, n *parser.CallNode) (Type, bool) {
 // noteRecv records the receiver classes decision 509's name walk and decision 583's ivar marks resolve n to, by node
 // and by callKey (a file parsed again in the next pass has new nodes at the same places).
 func (g *typeGraph) noteRecv(m *Method, n *parser.CallNode, recv Type) {
+	if n.Arguments == nil && n.Block == nil {
+		if g.readRecv == nil {
+			g.readRecv = map[*parser.CallNode]Type{}
+		}
+		g.readRecv[n] = recv
+	}
 	if !g.resolved || recv == nil {
 		return
 	}
@@ -1479,6 +1487,9 @@ func (g *typeGraph) send(m *Method, n *parser.CallNode, recv Type, args []Type) 
 	}
 	if o, ok := recv.(TOpt); ok {
 		recv = o.Elem
+	}
+	if t := g.fieldCopy(recv, n, args); t != nil {
+		args = []Type{t}
 	}
 	switch r := recv.(type) {
 	case TStrBuf:
@@ -3159,6 +3170,11 @@ func positional(n *parser.CallNode, args []Type) []Type {
 
 // intrinsic is what the codegen answers for a name with no method entry (raise, is_a?, class, ...); false for any other name.
 func intrinsic(g *typeGraph, m *Method, n *parser.CallNode, recv Type) (Type, bool) {
+	if x := marshalCopy(n); x != nil { // a deep copy is what it copies
+		if t := g.eval(m, x); t == nil || !isAny(t) {
+			return t, true
+		}
+	}
 	if t := g.universalRet(m, n); t != nil { // the same whatever the receiver is
 		return t, true
 	}
@@ -3317,6 +3333,8 @@ func (g *typeGraph) fill(m *Method, n *parser.CallNode, rc TClass, env map[strin
 		if m.Owner != nil {
 			g.flow(ivarSlot(g.ivarOwner(m), r.Name), t)
 		}
+	case *parser.CallNode:
+		g.fillReader(r, t)
 	case *parser.ClassVariableReadNode:
 		if g.c.openClassVar(m.Owner, m.Scope, r.Name) != nil {
 			g.flow(g.cvarSlot(m, r.Name), TClass{C: rc.C, Args: g.cvarElems(args)})
