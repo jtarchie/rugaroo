@@ -3894,6 +3894,14 @@ var containerMutators = map[string]bool{"push": true, "<<": true, "append": true
 func (g *typeGraph) widen(m *Method, n *parser.CallNode, rc TClass, callee *Method, args []Type) {
 	env := map[string]Type{}
 	bindArgs(callee.Params, args, env)
+	if strings.HasPrefix(callee.Name, "__idxset") && rc.C.RubyName == "Array" && len(args) > 0 { // `a[1..2] = v` splices v
+		for _, t := range spliced(args[len(args)-1]) {
+			if len(rc.C.TypeParams) == 1 && t != nil && !isUnknown(t) {
+				g.fill(m, n, TClass{C: rc.C, Args: []Type{tgUnknown}}, envOf(rc.C, []Type{t}))
+			}
+		}
+		return
+	}
 	targs := make([]Type, len(rc.C.TypeParams))
 	bound := false
 	for i, tp := range rc.C.TypeParams {
@@ -3906,6 +3914,19 @@ func (g *typeGraph) widen(m *Method, n *parser.CallNode, rc TClass, callee *Meth
 	if bound {
 		g.fill(m, n, TClass{C: rc.C, Args: slices.Repeat([]Type{tgUnknown}, len(targs))}, envOf(rc.C, targs))
 	}
+}
+
+// spliced is what an Array assignment to a range puts in: an Array's elements, else the value.
+func spliced(v Type) []Type {
+	switch t := v.(type) {
+	case TTuple:
+		return t.Elems
+	case TClass:
+		if t.C.RubyName == "Array" && len(t.Args) == 1 {
+			return t.Args
+		}
+	}
+	return []Type{v}
 }
 
 func envOf(cls *Class, args []Type) map[string]Type {
