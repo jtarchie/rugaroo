@@ -341,17 +341,10 @@ func (c *Compiler) bridgeShape(m *Method) *Method {
 // shapedBridge is the body of a bridge with bridgeShape's own signature: a call of t with the arguments super passed,
 // t's defaults filled as at any call, or MRI's ArgumentError when t does not take that many.
 func (c *Compiler) shapedBridge(cls *Class, shape *Method, t entry) methodBody {
-	f := c.newFctx(shape.File, cls, nil)
-	f.lex = shape.Scope
-	f.locals = map[localKey]*localInfo{}
-	f.scope = &scope{vars: map[string]*local{}}
-	f.pass = 2
-	f.indent = 1
+	f := c.bodyFctx(shape.File, cls, shape.Scope)
 	n := len(shape.Params)
 	if req, maxArgs := arity(t.M); n < req || maxArgs >= 0 && n > maxArgs {
-		f.exprStmt(goCall("rbArity", "", intLit(strconv.Itoa(n)), intLit(strconv.Itoa(req)), intLit(strconv.Itoa(maxArgs))))
-		f.emitStmtIn("\t", panicX(strLit("unreachable")))
-		return bodyOf(f)
+		return f.arityMiss(intLit(strconv.Itoa(n)), req, maxArgs)
 	}
 	args := make([]parser.Node, n)
 	for i := range args {
@@ -401,8 +394,8 @@ func (c *Compiler) restBridge(cls *Class, m *Method, t entry, ret string) ([]ast
 		}
 		args = append(args, a)
 	}
-	n := intLit(strconv.Itoa(len(t.M.Params)))
-	arity := &ast.ExprStmt{X: goCall("rbArity", "", goCall("len", "", ast.NewIdent("rest_")), n, n)}
+	n := len(t.M.Params)
+	arity := exprS(arityCheck(goCall("len", "", ast.NewIdent("rest_")), n, n))
 	call := freeCallN(freeFuncName(t.M), c.forwardTypeArgs(t, cls), ast.NewIdent("self"), args)
 	_, tret := c.sig(t.M, tenv)
 	switch ret {

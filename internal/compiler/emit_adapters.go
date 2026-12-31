@@ -617,15 +617,42 @@ func (c *Compiler) kwAdapterBody(f *fctx, cls *Class, e entry, s slot) methodBod
 	env := c.slotEnv(s)
 	recv := expr{x: ast.NewIdent("self"), typ: TClass{C: cls}}
 	res := f.callEntry(&parser.NilNode{}, &e, recv, kwAdapterArgs(s.e.M, env), nil)
-	ret := subst(s.e.M.Ret, env)
+	f.adapterReturn(e.M, res, subst(s.e.M.Ret, env))
+	return bodyOf(f)
+}
+
+// bodyFctx is the context of a body the compiler writes itself, in cls: a slot's adapter or a super bridge.
+func (c *Compiler) bodyFctx(file *File, cls *Class, lex []*Class) *fctx {
+	f := c.newFctx(file, cls, nil)
+	f.lex = lex
+	f.locals = map[localKey]*localInfo{}
+	f.scope = &scope{vars: map[string]*local{}}
+	f.pass = 2
+	f.indent = 1
+	return f
+}
+
+// adapterReturn answers a slot's ret with res, what its override m gave.
+func (f *fctx) adapterReturn(m *Method, res expr, ret Type) {
 	switch {
-	case c.unreadResult(e.M, res.typ, ret):
+	case f.c.unreadResult(m, res.typ, ret):
 		f.unreadReturn(res, ret)
 	case !isVoid(ret):
 		f.returnStmt(f.coerceX(&parser.NilNode{}, res, ret))
 	case !noGo(res.x):
 		f.exprStmt(nodeOf(res))
 	}
+}
+
+// arityCheck raises MRI's ArgumentError unless given is a count from req to maxArgs.
+func arityCheck(given ast.Expr, req, maxArgs int) ast.Expr {
+	return goCall("rbArity", "", given, intLit(strconv.Itoa(req)), intLit(strconv.Itoa(maxArgs)))
+}
+
+// arityMiss ends a body with that ArgumentError, given being no count the callee takes.
+func (f *fctx) arityMiss(given ast.Expr, req, maxArgs int) methodBody {
+	f.exprStmt(arityCheck(given, req, maxArgs))
+	f.emitStmtIn("\t", panicX(strLit("unreachable")))
 	return bodyOf(f)
 }
 
@@ -643,8 +670,7 @@ func (c *Compiler) adapterBody(cls *Class, e entry, s slot) methodBody {
 			given = -1 // the counts agree, the types do not: MRI's TypeError would come from the body; say what rugaroo knows
 		}
 		if given >= 0 {
-			itoa := func(n int) ast.Expr { return intLit(strconv.Itoa(n)) }
-			return nodesBody(exprS(goCall("rbArity", "", itoa(given), itoa(req), itoa(maxArgs))), panicX(strLit("unreachable")))
+			return nodesBody(exprS(arityCheck(intLit(strconv.Itoa(given)), req, maxArgs)), panicX(strLit("unreachable")))
 		}
 		return nodesBody(panicX(goCall("NewTypeError", "", goCall("Ref", "", goCall("String", "", strLit(fmt.Sprintf("%s: %s overrides %s with another signature", cls.RubyName, e.M, s.e.M)))))))
 	}
@@ -652,12 +678,7 @@ func (c *Compiler) adapterBody(cls *Class, e entry, s slot) methodBody {
 	if e.M.File != nil {
 		file = e.M.File
 	}
-	f := c.newFctx(file, cls, nil)
-	f.lex = e.M.Scope
-	f.locals = map[localKey]*localInfo{}
-	f.scope = &scope{vars: map[string]*local{}}
-	f.pass = 2
-	f.indent = 1
+	f := c.bodyFctx(file, cls, e.M.Scope)
 	f.adapter = true
 	if restSlot(e.M, s.e.M) {
 		return c.restAdapterBody(f, cls, e, s)
@@ -671,12 +692,10 @@ func (c *Compiler) adapterBody(cls *Class, e entry, s slot) methodBody {
 	n := len(s.e.M.Params)
 	if req, maxArgs := arity(e.M); n < req || maxArgs >= 0 && n > maxArgs {
 		if fewerParams(e.M, s.e.M) { // `def lambda?` over a matcher's `lambda?(node = self, **defaults, &block)`: what the call passed decides (rubocop-ast)
-			f.exprStmt(goCall("rbArity", "", ast.NewIdent("rbArgc"), intLit(strconv.Itoa(req)), intLit(strconv.Itoa(maxArgs))))
+			f.exprStmt(arityCheck(ast.NewIdent("rbArgc"), req, maxArgs))
 			n = maxArgs
 		} else {
-			f.exprStmt(goCall("rbArity", "", intLit(strconv.Itoa(n)), intLit(strconv.Itoa(req)), intLit(strconv.Itoa(maxArgs))))
-			f.emitStmtIn("\t", panicX(strLit("unreachable")))
-			return bodyOf(f)
+			return f.arityMiss(intLit(strconv.Itoa(n)), req, maxArgs)
 		}
 	}
 	recv := expr{x: ast.NewIdent("self"), typ: TClass{C: cls}}
@@ -700,18 +719,13 @@ func (c *Compiler) adapterBody(cls *Class, e entry, s slot) methodBody {
 	res := f.callEntry(&parser.NilNode{}, &e, recv, args, nil)
 	f.argcPass = ""
 	ret := subst(s.e.M.Ret, env)
-	switch {
-	case !isVoid(ret) && c.gemFile(e.M.File) && isAny(res.typ) && !isAny(ret):
+	if !isVoid(ret) && c.gemFile(e.M.File) && isAny(res.typ) && !isAny(ret) {
 		// a gem override's untyped value under a typed slot: what fits, else the slot's zero (its last statement is
 		// often an ivar assignment the caller ignores: rubocop's Ext::RegexpNode#assign_properties(*) sets @parsed_tree
 		// where Parser's answers the location); a typed mismatch is checkAdaptable's error instead
 		f.returnStmt(callOf(&ast.IndexExpr{X: ast.NewIdent("rbAsOrZero"), Index: goExpr(c.goType(ret))}, xOf(res)))
-	case c.unreadResult(e.M, res.typ, ret):
-		f.unreadReturn(res, ret)
-	case !isVoid(ret):
-		f.returnStmt(f.coerceX(&parser.NilNode{}, res, ret))
-	case !noGo(res.x):
-		f.exprStmt(nodeOf(res))
+	} else {
+		f.adapterReturn(e.M, res, ret)
 	}
 	return bodyOf(f)
 }
@@ -791,22 +805,14 @@ func (c *Compiler) restAdapterBody(f *fctx, cls *Class, e entry, s slot) methodB
 		}
 		f.openIf(nil, &ast.BinaryExpr{X: goCall("len", "", ast.NewIdent("rest_")), Op: token.EQL, Y: intLit(strconv.Itoa(k))})
 		f.indent++
-		res := f.callEntry(&parser.NilNode{}, &e, recv, args, nil)
-		switch {
-		case !isVoid(ret):
-			f.returnStmt(f.coerceX(&parser.NilNode{}, res, ret))
-		case !noGo(res.x):
-			f.exprStmt(nodeOf(res))
-			f.bareReturn()
-		default:
+		f.adapterReturn(e.M, f.callEntry(&parser.NilNode{}, &e, recv, args, nil), ret)
+		if isVoid(ret) {
 			f.bareReturn()
 		}
 		f.indent--
 		f.closeBlock()
 	}
-	f.exprStmt(goCall("rbArity", "", goCall("len", "", ast.NewIdent("rest_")), intLit(strconv.Itoa(req)), intLit(strconv.Itoa(maxArgs))))
-	f.emitStmtIn("\t", panicX(strLit("unreachable")))
-	return bodyOf(f)
+	return f.arityMiss(goCall("len", "", ast.NewIdent("rest_")), req, maxArgs)
 }
 
 // seqAdapterSig renders the iter.Seq adapter a closure override of an
@@ -958,9 +964,7 @@ func (c *Compiler) ignoredBlockValue(m *Method, elem string, env map[string]Type
 // dynAdapterBody is a dynamic slot's body (decision 249): its arguments boxed, its block an rbBlockArg, the override
 // called through the dispatcher, the result converted to the slot's return type (TypeError when it is not one).
 func (c *Compiler) dynAdapterBody(cls *Class, e entry, s slot) methodBody {
-	f := c.newFctx(cls.File, cls, nil)
-	f.pass = 2
-	f.indent = 1
+	f := c.bodyFctx(cls.File, cls, nil)
 	env := c.slotEnv(s)
 	sm := s.e.M
 	var vals []ast.Expr
