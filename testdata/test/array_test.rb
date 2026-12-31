@@ -4126,6 +4126,36 @@ module ArrayTests
   end
 
   # An Integer stored among Floats stays an Integer (decision 652).
+  # `reduce(0)` whose block answers a Float: the accumulator is the 0 or a Float
+  class ArrayFoldFromIntegerTest < Minitest::Test
+    class Cart
+      attr_reader :total
+
+      def initialize(prices)
+        @total = prices.reduce(0) { |sum, x| sum + x }
+      end
+
+      def with_tax = total * 1.5
+    end
+
+    def test_float_results
+      floats = [1.5, 2.5]
+      assert_equal [4.0, 8.0, 3.75], [floats.reduce(0) { |a, x| a + x }, floats.inject(0) { |a, x| a + (x * 2) }, floats.inject(1) { |a, x| a * x }]
+      assert_equal [4.0, 1.5, 1.5], [floats.reduce(0, :+), [1.5].reduce(0, &:+), [1, 2].reduce(0) { |a, x| a + (x / 2.0) }]
+      assert_equal "0", [1.5].select { |x| x > 2 }.reduce(0) { |a, x| a + x }.inspect
+      assert_equal "3", [3, 4].reduce(0) { |a, x| x > 3 ? a : a + x }.inspect
+    end
+
+    def test_uses
+      cart = Cart.new([1.5, 2.5])
+      assert_equal [4.0, 6.0], [cart.total, cart.with_tax]
+      sum = [1.5].reduce(0) { |a, v| a + v }
+      sum += 1
+      assert_equal [2.5, 2, 2.0, true], [sum, sum.floor, Math.sqrt(sum + 1.5), sum > 2]
+      assert_equal 7.25, ([[1.5, 2.5], [3.5]].reduce(0) { |a, r| a + r.reduce(1) { |b, x| b * x } })
+    end
+  end
+
   class ArrayIntegerAmongFloatsTest < Minitest::Test
     def id(a) = a
 
