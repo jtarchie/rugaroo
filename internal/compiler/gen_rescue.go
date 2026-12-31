@@ -342,7 +342,7 @@ func (f *fctx) genRescueClause(rc *parser.RescueNode, t tail) {
 			continue
 		}
 		if cls == nil && !isConstNode(ex) || cls != nil && ownEqq(cls) != nil { // `rescue @errmatch => e`: any Module's ===, asked at run time (decision 624), as is a class's own ===
-			matcher := expr{x: goCall("rbRescueModule", "", f.coerceX(ex, f.genExpr(ex, nil), TAny{})), typ: TAny{}}
+			matcher := expr{x: goCall("rbRescueModule", "", f.coerce(ex, f.genExpr(ex, nil), TAny{})), typ: TAny{}}
 			raised := []parser.Node{&exprNode{Node: ex, e: expr{x: leaf("any(r_)"), typ: TAny{}}}}
 			conds = append(conds, callOf(ast.NewIdent("rbTruthy"), f.genDynCall(ex, matcher, "===", raised).x))
 			classes = append(classes, f.c.classes["Exception"])
@@ -429,7 +429,7 @@ func (f *fctx) bindRescue(n parser.Node, name string, bind Type, body *parser.St
 		return
 	}
 	outer := &local{name: name, goName: goLocalName(name), typ: info.typ, info: info}
-	f.assignTo(goExpr(outer.goName), f.coerceX(n, val, outer.typ))
+	f.assignTo(goExpr(outer.goName), f.coerce(n, val, outer.typ))
 	if isOpt(outer.typ) {
 		f.applyNarrow([]narrowInfo{{local: outer, typ: stripOpt(outer.typ)}})
 	}

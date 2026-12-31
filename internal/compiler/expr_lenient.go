@@ -199,7 +199,7 @@ func (f *fctx) lookupMissed(n parser.Node, miss missMode, recv expr, kt Type, ke
 		f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("NewTypeError", "", goCall("Ref", "", goCall("String", "", strLit(fmt.Sprintf("rugaroo: a non-%s key reached a default proc taking %s (%s:%d, decision 314)",
 			kt, kt, f.f.Name, f.f.line(n.GetLocation().StartOffset)))))))})
 		f.closeBlock()
-		f.assignTo(res.x, f.coerceX(n, f.genMethodCall(n, recv, "default", nil, nil), res.typ))
+		f.assignTo(res.x, f.coerce(n, f.genMethodCall(n, recv, "default", nil, nil), res.typ))
 	case missBlock: // the block again, its param untyped: MRI yields the key
 		f.assignTo(res.x, callOf(&ast.ParenExpr{X: f.genClosure(n, block, &BlockSig{Params: []Type{TAny{}}, Ret: res.typ}, nil)}, goExpr(key)))
 	case missKeyError:
@@ -211,7 +211,7 @@ func (f *fctx) lookupMissed(n parser.Node, miss missMode, recv expr, kt Type, ke
 				&exprNode{Node: n, e: expr{x: goExpr(key), typ: TAny{}}}}}}
 		f.exprStmt(goCall("panic", "", xOf(f.genExpr(ke, nil))))
 	case missArg:
-		f.assignTo(res.x, f.coerceX(args[1], f.genExpr(args[1], res.typ), res.typ))
+		f.assignTo(res.x, f.coerce(args[1], f.genExpr(args[1], res.typ), res.typ))
 	case missFalse:
 		if rc, ok := recv.typ.(TClass); ok && rc.C.RubyName == "Array" { // `elem == obj` each: an object with its own == may equal an element (patchelf's `[SHT_SYMTAB, SHT_DYNSYM].include?(shdr.sh_type)` of a bindata Uint32)
 			f.assignTo(res.x, goCall("rbScanEq", "", f.materialize(recv), goExpr(key)))
@@ -242,14 +242,14 @@ func (f *fctx) lenientClass(n parser.Node, e expr, to TClass) (ast.Expr, bool) {
 		return nil, false
 	}
 	if ec, ok := e.typ.(TClass); ok && converts(to) && ec.C == to.C && f.c.goType(e.typ) != f.c.goType(to) {
-		return f.noteConvX(n, rbAsCall(f.c.goType(to), xOf(e), to.String())), true
+		return f.noteConv(n, rbAsCall(f.c.goType(to), xOf(e), to.String())), true
 	}
 	if ec, ok := e.typ.(TClass); ok && ec.C == to.C && f.c.goType(e.typ) == f.c.goType(to) {
 		return xOf(e), true // Array[untyped] where its sig says Array[A | B]: the same Go type, unions being untyped (decision 241)
 	}
 	if tv, ok := e.typ.(TVar); ok && tv.Name == "Self" && to.C.isStruct() && !to.C.universal && f.owner != nil &&
 		!f.owner.isSubclassOf(to.C) && !slices.Contains(f.owner.ancestors(), to.C) {
-		return f.noteConvX(n, rbAsCall(f.c.goType(to), goCall("any", "", xOf(e)), to.String())), true
+		return f.noteConv(n, rbAsCall(f.c.goType(to), goCall("any", "", xOf(e)), to.String())), true
 	}
 	if o, ok := e.typ.(TOpt); ok {
 		if code, ok := f.lenientOpt(n, e, o, to); ok {
@@ -265,7 +265,7 @@ func (f *fctx) lenientClass(n parser.Node, e expr, to TClass) (ast.Expr, bool) {
 		if isNil(e.typ) {
 			return id("nil"), true
 		}
-		return f.noteConvX(n, rbAsCall(f.c.goType(to), goCall("any", "", xOf(e)), to.String())), true
+		return f.noteConv(n, rbAsCall(f.c.goType(to), goCall("any", "", xOf(e)), to.String())), true
 	}
 	return nil, false
 }
@@ -280,7 +280,7 @@ func (f *fctx) lenientOpt(n parser.Node, e expr, o TOpt, to TClass) (ast.Expr, b
 	}
 	if oc, ok := o.Elem.(TClass); ok && leafOpt(o) && oc.C != to.C && to.C.isStruct() && to.C.isSubclassOf(oc.C) && len(to.C.TypeParams) == 0 {
 		// a superclass's nil-able interface narrowed to a subclass (prism 2's `x = stack.pop #: StatementsNode` of a Node?, decision 513): asserted where it lands
-		return f.noteConvX(n, rbAsCall(f.c.goType(to), goCall("any", "", e.x), to.String())), true
+		return f.noteConv(n, rbAsCall(f.c.goType(to), goCall("any", "", e.x), to.String())), true
 	}
 	if f.c.goType(e.typ) != "*"+f.c.goType(o.Elem) {
 		return nil, false

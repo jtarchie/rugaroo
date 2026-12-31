@@ -254,10 +254,7 @@ func (c *Compiler) ivarAskClasses(t Type, out []*Class) ([]*Class, bool) {
 }
 
 // ivarPath reaches iv's field through its owner's accessor: a parent's embedded struct or a module's ivar struct alike.
-func ivarPath(recv ast.Expr, iv *Ivar) ast.Expr { return ivarPathX(recv, iv) }
-
-// ivarPathX is ivarPath on the receiver's node.
-func ivarPathX(recv ast.Expr, iv *Ivar) ast.Expr {
+func ivarPath(recv ast.Expr, iv *Ivar) ast.Expr {
 	if iv.scratch {
 		return leaf(scratchIvar(iv.Name))
 	}

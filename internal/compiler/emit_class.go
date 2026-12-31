@@ -351,14 +351,14 @@ func (c *Compiler) shapedBridge(cls *Class, shape *Method, t entry) methodBody {
 		args[i] = &exprNode{Node: shape.Node, e: expr{x: ast.NewIdent(goParamName(shape.Params, i)), typ: TAny{}}}
 	}
 	env := c.forwarderEnv(cls, t)
-	codes, restIdx := f.genArgsX(shape.Node, t.M, env, args, nil)
+	codes, restIdx := f.genArgs(shape.Node, t.M, env, args, nil)
 	if t.M.Block != nil { // super passes none
 		if restIdx < 0 {
 			restIdx = len(codes)
 		}
 		codes = slices.Insert(codes, restIdx, ast.Expr(ast.NewIdent("nil")))
 	}
-	res := expr{x: freeCallN(freeFuncName(t.M), c.forwardTypeArgs(t, cls), ast.NewIdent("self"), codes), typ: subst(t.M.Ret, env)}
+	res := expr{x: freeCall(freeFuncName(t.M), c.forwardTypeArgs(t, cls), ast.NewIdent("self"), codes), typ: subst(t.M.Ret, env)}
 	ret := subst(shape.Ret, env)
 	switch {
 	case isVoid(ret):
@@ -396,7 +396,7 @@ func (c *Compiler) restBridge(cls *Class, m *Method, t entry, ret string) ([]ast
 	}
 	n := len(t.M.Params)
 	arity := exprS(arityCheck(goCall("len", "", ast.NewIdent("rest_")), n, n))
-	call := freeCallN(freeFuncName(t.M), c.forwardTypeArgs(t, cls), ast.NewIdent("self"), args)
+	call := freeCall(freeFuncName(t.M), c.forwardTypeArgs(t, cls), ast.NewIdent("self"), args)
 	_, tret := c.sig(t.M, tenv)
 	switch ret {
 	case "":
@@ -426,7 +426,7 @@ func (c *Compiler) reshapedBridge(cls *Class, m *Method, t entry, ret string) ([
 		}
 		args = append(args, goZero(c.goType(subst(p.Type, tenv))))
 	}
-	call := freeCallN(freeFuncName(t.M), c.forwardTypeArgs(t, cls), ast.NewIdent("self"), args)
+	call := freeCall(freeFuncName(t.M), c.forwardTypeArgs(t, cls), ast.NewIdent("self"), args)
 	_, tret := c.sig(t.M, tenv)
 	switch ret {
 	case "":

@@ -369,7 +369,7 @@ func (f *fctx) genIndexSplat(n *parser.CallNode) (expr, bool) {
 	for _, k := range arities {
 		f.caseClause(intLit(strconv.Itoa(k)))
 		f.indent++
-		f.assignTo(goExpr(out), f.coerceX(n, f.genExpr(arm(k), nil), t))
+		f.assignTo(goExpr(out), f.coerce(n, f.genExpr(arm(k), nil), t))
 		f.indent--
 	}
 	f.caseClause(nil)
@@ -647,7 +647,7 @@ func (f *fctx) withIndexChain(n *parser.CallNode) *parser.CallNode {
 		// sidekiq's `procs.select.with_index { }` on an untyped list: the Array's own chain; another receiver raises TypeError
 		list := TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}
 		in, out := *inner, *n
-		in.Receiver = &exprNode{Node: inner.Receiver, e: expr{x: f.coerceX(inner.Receiver, f.genExpr(inner.Receiver, nil), list), typ: list}}
+		in.Receiver = &exprNode{Node: inner.Receiver, e: expr{x: f.coerce(inner.Receiver, f.genExpr(inner.Receiver, nil), list), typ: list}}
 		out.Receiver = &in
 		return &out
 	}

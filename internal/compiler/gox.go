@@ -45,13 +45,8 @@ func goCall(name, targs string, args ...ast.Expr) *ast.CallExpr {
 	return newCall(fun, args)
 }
 
-// freeCall is name[targs](recv, args), args the rendered argument list.
-func freeCall(name, targs, recv, args string) *ast.CallExpr {
-	return freeCallN(name, targs, leaf(recv), argLeaves(args))
-}
-
-// freeCallN is freeCall with the receiver and each argument a node.
-func freeCallN(name, targs string, recv ast.Expr, args []ast.Expr) *ast.CallExpr {
+// freeCall is name[targs](recv, args...).
+func freeCall(name, targs string, recv ast.Expr, args []ast.Expr) *ast.CallExpr {
 	var buf [4]ast.Expr // goCall copies the list, so a short one needs no allocation
 	return goCall(name, targs, append(append(buf[:0], recv), args...)...)
 }

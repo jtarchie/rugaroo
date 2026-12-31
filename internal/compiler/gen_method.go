@@ -57,7 +57,7 @@ func (f *fctx) genBody(body parser.Node, params []*local, t tail, prologue func(
 			if w := f.paramWiden[p.name]; w != nil { // its widened copy, which the body reads and writes (decision 241)
 				v := f.scope.vars[p.name]
 				goName := p.goName + "W_"
-				f.varDecl(goName, f.c.goType(w), f.coerceX(body, expr{x: goExpr(p.goName), typ: p.typ}, w))
+				f.varDecl(goName, f.c.goType(w), f.coerce(body, expr{x: goExpr(p.goName), typ: p.typ}, w))
 				f.discardStmt(goIdentOr(goName))
 				v.goName, v.typ = goName, w
 				if v.info != nil {
@@ -241,7 +241,7 @@ func (c *Compiler) emitMethod0(m *Method) {
 // emitAttrWriter is `attr_writer :x`'s method. A frozen object's raises first (decisions 221, 627).
 func (c *Compiler) emitAttrWriter(cls *Class, m *Method) {
 	iv := c.findIvar(cls, m.Attr)
-	path := ivarPathX(leaf("self"), iv)
+	path := ivarPath(leaf("self"), iv)
 	set := func(v ast.Expr) ast.Stmt {
 		return &ast.AssignStmt{Lhs: []ast.Expr{path}, Tok: token.ASSIGN, Rhs: []ast.Expr{v}}
 	}
@@ -284,11 +284,11 @@ func (c *Compiler) emitMethod1(m *Method) {
 		iv := c.findIvar(cls, m.Attr)
 		if m.Ret != nil && c.goType(m.Ret) != c.goType(iv.Type) { // a gem reader typed apart from its inherited ivar (`Exception` over @cause's `Exception?`)
 			f := c.newFctx(m.File, cls, m)
-			code := f.coerce(nil, expr{x: ivarPathX(leaf("self"), iv), typ: iv.Type}, m.Ret)
+			code := f.coerce(nil, expr{x: ivarPath(leaf("self"), iv), typ: iv.Type}, m.Ret)
 			c.decl(funcOf("(self "+c.recvType(cls)+")", m.GoName, "", "", c.goType(m.Ret), retX(code)), true, "")
 			return
 		}
-		c.decl(funcOf("(self "+c.recvType(cls)+")", m.GoName, "", "", c.goType(iv.Type), retX(ivarPathX(leaf("self"), iv))), true, "") // a module's ivar too (decision 291)
+		c.decl(funcOf("(self "+c.recvType(cls)+")", m.GoName, "", "", c.goType(iv.Type), retX(ivarPath(leaf("self"), iv))), true, "") // a module's ivar too (decision 291)
 		return
 	}
 	if m.Kind == kindAttrWriter {
@@ -534,7 +534,7 @@ func (f *fctx) fillDefault(missing ast.Expr, p Param) {
 	var code ast.Expr
 	err := f.try(func() { code = f.coerce(p.Default, d, p.Type) })
 	if err != nil && f.lenient() { // a gem instance's `priority = elem` where Elem is not Priority (decision 312): checked when the default runs, as MRI's value would be wherever used
-		code = f.noteConvX(p.Default, rbAsCall(f.c.goType(p.Type), goCall("any", "", xOf(d)), p.Type.String()))
+		code = f.noteConv(p.Default, rbAsCall(f.c.goType(p.Type), goCall("any", "", xOf(d)), p.Type.String()))
 	} else if err != nil {
 		panic(*err)
 	}

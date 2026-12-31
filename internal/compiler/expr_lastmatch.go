@@ -28,7 +28,7 @@ func (f *fctx) subBlockLastMatch(n parser.Node, recv expr, name string, args []p
 	r := f.newTmp()
 	f.define(goExpr(r), nodeOf(recv))
 	pat := f.newTmp()
-	f.define(goExpr(pat), goCall("rbPattern", "", f.coerceX(args[0], f.genExpr(args[0], nil), TAny{})))
+	f.define(goExpr(pat), goCall("rbPattern", "", f.coerce(args[0], f.genExpr(args[0], nil), TAny{})))
 	sig, suffix := e.M.Block, ""
 	if str { // a String replacement needs no to_s through an untyped value (decision 489)
 		s := *sig
@@ -98,7 +98,7 @@ func (f *fctx) scanBlockLastMatch(n parser.Node, recv expr, name string, args []
 	ms := f.newTmp()
 	f.define(goExpr(ms), nodeOf(matches))
 	f.genStmt(&parser.CallNode{Location: loc, Receiver: &exprNode{Node: &parser.NilNode{Location: loc}, e: expr{x: goExpr(ms), typ: matches.typ}}, Name: "each", Block: blk}, tail{})
-	all := f.coerceX(n, expr{x: goExpr(ms), typ: matches.typ}, TClass{C: f.c.classes["Array"], Args: []Type{f.cls("MatchData")}}) // untyped from an untyped receiver
+	all := f.coerce(n, expr{x: goExpr(ms), typ: matches.typ}, TClass{C: f.c.classes["Array"], Args: []Type{f.cls("MatchData")}}) // untyped from an untyped receiver
 	f.exprStmt(goCall("rbLMScanned", "", addr(goExpr(f.lastMatch)), all))
 	return expr{x: goExpr(r), typ: recv.typ}, true
 }
@@ -261,7 +261,7 @@ func (f *fctx) textLastMatch(n parser.Node, recv expr, name string, args []parse
 		return f.keepsLastMatch(n, recv, name, args, block, loose), true
 	}
 	if from == lmEqq && rx {
-		return expr{x: goCall("Boolean", "", goCall("rbLMEqq", "", addr(goExpr(f.lastMatch)), xOf(recv), f.coerceX(args[0], f.genExpr(args[0], nil), TAny{}))), typ: f.cls("Boolean")}, true
+		return expr{x: goCall("Boolean", "", goCall("rbLMEqq", "", addr(goExpr(f.lastMatch)), xOf(recv), f.coerce(args[0], f.genExpr(args[0], nil), TAny{}))), typ: f.cls("Boolean")}, true
 	}
 	return f.callThenLastMatch(n, recv, name, args, block, f.lastMatchSetter(n, recv, name, from, args, pt, anyText)), true
 }
@@ -334,8 +334,8 @@ func (f *fctx) pathnameLastMatch(n parser.Node, recv expr, name string, args []p
 	args = f.pinArgs(args, len(args))
 	e := f.lastMatchKept(n, func() expr { return f.genMethodCall(n, recv, name, args, nil) })
 	path := f.genMethodCall(n, recv, "to_s", nil, nil)
-	e.x = goCall("rbLMCall", "", addr(goExpr(f.lastMatch)), strLit(name), f.coerceX(n, path, TAny{}),
-		&ast.CompositeLit{Type: &ast.ArrayType{Elt: id("any")}, Elts: []ast.Expr{f.coerceX(args[0], f.genExpr(args[0], nil), TAny{})}}, xOf(e))
+	e.x = goCall("rbLMCall", "", addr(goExpr(f.lastMatch)), strLit(name), f.coerce(n, path, TAny{}),
+		&ast.CompositeLit{Type: &ast.ArrayType{Elt: id("any")}, Elts: []ast.Expr{f.coerce(args[0], f.genExpr(args[0], nil), TAny{})}}, xOf(e))
 	return e
 }
 
@@ -387,7 +387,7 @@ func (f *fctx) lastMatchSetter(n parser.Node, recv expr, name string, from lastM
 		}
 		xs := make([]ast.Expr, len(use))
 		for i, a := range use {
-			xs[i] = f.coerceX(a, f.genExpr(a, nil), TAny{})
+			xs[i] = f.coerce(a, f.genExpr(a, nil), TAny{})
 		}
 		vals = &ast.CompositeLit{Type: &ast.ArrayType{Elt: id("any")}, Elts: xs}
 	}
@@ -396,7 +396,7 @@ func (f *fctx) lastMatchSetter(n parser.Node, recv expr, name string, from lastM
 		plain = name
 	}
 	return func(v ast.Expr) ast.Expr {
-		return goCall("rbLMCall", "", lm, strLit(plain), f.coerceX(n, recv, TAny{}), vals, v)
+		return goCall("rbLMCall", "", lm, strLit(plain), f.coerce(n, recv, TAny{}), vals, v)
 	}
 }
 
@@ -411,7 +411,7 @@ func (f *fctx) keepsLastMatch(n parser.Node, recv expr, name string, args []pars
 	case typeEq(m.typ, TOpt{Elem: md}):
 		m = expr{x: goCall("rbMatchKeep", "", lm, xOf(m)), typ: m.typ, bin: m.bin, binDeps: m.binDeps}
 	case loose && !isVoid(m.typ) && !m.noreturn:
-		m.x, m.view = goCall("rbLMCall", "", lm, strLit(name), f.coerceX(n, recv, TAny{}), goExpr("[]any{nil}"), f.materialize(m)), nil
+		m.x, m.view = goCall("rbLMCall", "", lm, strLit(name), f.coerce(n, recv, TAny{}), goExpr("[]any{nil}"), f.materialize(m)), nil
 	default:
 		return m
 	}
@@ -452,8 +452,8 @@ func (f *fctx) testsLastMatch(n parser.Node, recv expr, name string, args []pars
 		if e.noreturn || e.x == nil {
 			return e, true
 		}
-		pat := f.coerceX(args[0], f.genExpr(args[0], nil), TAny{})
-		e.x, e.lit, e.view = goCall("rbLMTests", "", addr(goExpr(f.lastMatch)), strLit(name), f.coerceX(n, recv, TAny{}), pat, f.materialize(e)), false, nil
+		pat := f.coerce(args[0], f.genExpr(args[0], nil), TAny{})
+		e.x, e.lit, e.view = goCall("rbLMTests", "", addr(goExpr(f.lastMatch)), strLit(name), f.coerce(n, recv, TAny{}), pat, f.materialize(e)), false, nil
 		return e, true
 	}
 	return f.genMethodCall(n, recv, name, nil, eqqBlock(n.GetLocation(), args[0], "last_match_x_")), true
@@ -502,7 +502,7 @@ func (f *fctx) stepsLastMatch(n parser.Node, recv expr, name string, args []pars
 	recv.lit = false
 	args = f.pinArgs(args, len(args))
 	st := goExpr(f.newTmp())
-	lm, on, pat := addr(goExpr(f.lastMatch)), f.coerceX(n, recv, TAny{}), f.coerceX(args[0], f.genExpr(args[0], nil), TAny{})
+	lm, on, pat := addr(goExpr(f.lastMatch)), f.coerce(n, recv, TAny{}), f.coerce(args[0], f.genExpr(args[0], nil), TAny{})
 	if strings.HasPrefix(name, "grep") {
 		f.define(st, goCall("rbLMGrep", "", lm, pat, on, id(strconv.FormatBool(name == "grep_v"))))
 	} else {
@@ -545,14 +545,14 @@ func (f *fctx) caseLastMatch(cond parser.Node, subj expr) (ast.Expr, bool) {
 	if !f.mayBeRegexp(t) {
 		return nil, false
 	}
-	lm, x := addr(goExpr(f.lastMatch)), f.coerceX(cond, subj, TAny{})
+	lm, x := addr(goExpr(f.lastMatch)), f.coerce(cond, subj, TAny{})
 	if isClass(t, "Regexp") {
 		return goCall("rbLMEqq", "", lm, xOf(f.genExpr(cond, nil)), x), true
 	}
 	if held, ok := cond.(*exprNode); !pureNode(cond) && (!ok || !isSimpleX(held.e.x)) { // a splat's element is already a name, inside its own closure
 		cond = f.pinArgs([]parser.Node{cond}, 1)[0]
 	}
-	test := goCall("rbLMTest", "", lm, f.coerceX(cond, f.genExpr(cond, nil), TAny{}), x)
+	test := goCall("rbLMTest", "", lm, f.coerce(cond, f.genExpr(cond, nil), TAny{}), x)
 	var eqq ast.Expr
 	f.lastMatchKept(cond, func() expr {
 		eqq = f.caseEqq(cond, subj)
@@ -608,7 +608,7 @@ func (f *fctx) genMatchSet(n *parser.CallNode) (expr, bool) {
 		return expr{x: goCall("rbMatchKeep", "", &ast.UnaryExpr{Op: token.AND, X: goExpr(f.lastMatch)}, xOf(m)), typ: m.typ}, true
 	}
 	if isAny(m.typ) { // `str =~ pattern` of an untyped pattern in gem code: a Regexp's match, or nil
-		m = withNode(f.coerceX(n, m, TOpt{Elem: f.cls("MatchData")}), TOpt{Elem: f.cls("MatchData")})
+		m = withNode(f.coerce(n, m, TOpt{Elem: f.cls("MatchData")}), TOpt{Elem: f.cls("MatchData")})
 	}
 	set := "rbMatchSet"
 	if bin { // a binary subject's =~ is a byte index (decision 352)

@@ -756,7 +756,7 @@ func (f *fctx) patDeconstruct(pm *patMatch, p parser.Node, subj expr, needArray 
 		case TTuple:
 			s = expr{x: methodCall(xOf(s), "_ToAny"), typ: arrT}
 		case TAny:
-			s = withNode(f.coerceX(p, s, arrT), arrT)
+			s = withNode(f.coerce(p, s, arrT), arrT)
 		default:
 			f.errorf(p, "deconstruct must return an Array, not %s", s.typ)
 		}
@@ -819,7 +819,7 @@ func (f *fctx) patShape(pm *patMatch, p parser.Node, subj expr, method string, t
 	case TAny, TFunc, TVar, TVoid:
 	}
 	// at run time: whatever the value's class answers
-	anyS := withNode(f.coerceX(p, subj, TAny{}), TAny{})
+	anyS := withNode(f.coerce(p, subj, TAny{}), TAny{})
 	anyS.x = f.pinX(anyS.x)
 	sym := &parser.SymbolNode{Location: p.GetLocation(), Unescaped: parser.RubyString{Value: method}}
 	resp := f.genDynRespondTo(p, anyS, []parser.Node{sym})
@@ -956,7 +956,7 @@ func (f *fctx) patHash(pm *patMatch, p *parser.HashPatternNode, subj expr, then 
 				if pm.single {
 					pm.usesKey, pm.keyFail = true, true
 					f.assignTo(goExpr(pm.keyHit), leaf("true"))
-					f.assignTo(goExpr(pm.key), f.coerceX(k.node, symExpr(k.name), TAny{}))
+					f.assignTo(goExpr(pm.key), f.coerce(k.node, symExpr(k.name), TAny{}))
 					f.assignTo(goExpr(pm.matchee), h.matchee())
 				}
 				return binX(strLit("key not found: "), token.ADD, f.patInspect(k.node, symExpr(k.name)))
@@ -982,12 +982,8 @@ func (f *fctx) patDeconstructKeys(pm *patMatch, p parser.Node, subj expr, names 
 		if allKeys {
 			return expr{x: leaf("nil"), typ: TNil{}}
 		}
-		elems := make([]string, len(names))
-		for i, n := range names {
-			elems[i] = "Symbol(" + strconv.Quote(n) + ")"
-		}
 		at := TClass{C: f.c.classes["Array"], Args: []Type{symT}}
-		return expr{x: arrayLit(f.c.goType(symT), elems), typ: at}
+		return expr{x: namesLit("Symbol", names), typ: at}
 	}
 	hashAny := TClass{C: f.c.classes["Hash"], Args: []Type{TAny{}, TAny{}}}
 	f.patShape(pm, p, subj, "deconstruct_keys", func(s expr) {
@@ -1016,7 +1012,7 @@ func (f *fctx) patDeconstructKeys(pm *patMatch, p parser.Node, subj expr, names 
 				f.errorf(p, "a hash pattern's keys are Symbols, so it never matches %s", s.typ)
 			}
 		case TAny:
-			s = withNode(f.coerceX(p, s, hashAny), hashAny)
+			s = withNode(f.coerce(p, s, hashAny), hashAny)
 		default:
 			f.errorf(p, "deconstruct_keys must return a Hash, not %s", s.typ)
 		}

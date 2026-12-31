@@ -669,7 +669,7 @@ func (f *fctx) strBufEqual(n *parser.CallNode, recv expr, a parser.Node) expr {
 	if holdsStrBuf(x.typ) {
 		f.strErrorf(n, "equal? of a mutable String and %s is not supported yet (decision 543)", x.typ)
 	}
-	return expr{x: goCall("rbNever", "", xOf(recv), f.coerceX(a, x, TAny{})), typ: f.cls("Boolean")}
+	return expr{x: goCall("rbNever", "", xOf(recv), f.coerce(a, x, TAny{})), typ: f.cls("Boolean")}
 }
 
 // strLate snapshots the receiver after the arguments ran: an argument may append to it, and MRI's method sees that.
@@ -875,7 +875,7 @@ func (f *fctx) strIdentity(n *parser.CallNode) (expr, bool) {
 		f.strErrorf(n, "equal? of %s and a mutable String is not supported yet (decision 543)", r.typ)
 	}
 	x := f.genExpr(args[0], nil)
-	return expr{x: goCall("rbNever", "", xOf(x), f.coerceX(n.Receiver, r, TAny{})), typ: f.cls("Boolean")}, true
+	return expr{x: goCall("rbNever", "", xOf(x), f.coerce(n.Receiver, r, TAny{})), typ: f.cls("Boolean")}, true
 }
 
 // strTypeArgs refuses a mutable String where generic code would hash or keep it: only an Array's element or a Hash's value is followed (decision 543, §2.6).
@@ -1219,7 +1219,7 @@ func (f *fctx) looseCopy(n parser.Node, e expr) expr {
 	if !f.looseOn() || f.lenient() || !isAny(e.typ) || !isCopy(n) {
 		return e
 	}
-	return withNode(f.coerceX(n, e, f.cls("String")), f.cls("String"))
+	return withNode(f.coerce(n, e, f.cls("String")), f.cls("String"))
 }
 
 // looseArg refuses the same of a core method the walk does not prove a reader: StringIO.new, Kernel#String.

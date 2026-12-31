@@ -274,7 +274,7 @@ func (f *fctx) looseMessage(n *parser.CallNode, recv expr) (expr, bool) {
 	if helper == "" || !ok || !f.c.keepsToS(f.f, n) || !tc.C.isSubclassOf(f.c.classes["Exception"]) {
 		return expr{}, false
 	}
-	return expr{x: goCall(helper, "", f.coerceX(n, recv, TAny{})), typ: TAny{}}, true
+	return expr{x: goCall(helper, "", f.coerce(n, recv, TAny{})), typ: TAny{}}, true
 }
 
 // looseText is a user's to_s or inspect answer as its text now.
@@ -428,9 +428,9 @@ func (f *fctx) looseHeld(n parser.Node, e expr) expr {
 		return e
 	}
 	if isOpt(e.typ) { // a nilable container's conversion is the one from untyped
-		e = expr{x: f.coerceToAnyX(e), typ: TAny{}}
+		e = expr{x: f.coerceToAny(e), typ: TAny{}}
 	}
-	return withNode(f.coerceX(n, e, t), t)
+	return withNode(f.coerce(n, e, t), t)
 }
 
 // lateArg is codes[at], a mutable String in a temporary until every argument has run; code reads its text.

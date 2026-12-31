@@ -629,16 +629,9 @@ func (f *fctx) noteElem(open *bool, elems *[]Type, args ...parser.Node) {
 }
 
 // noteConv records a conversion site for analyze.
-func (f *fctx) noteConvX(n parser.Node, x ast.Expr) ast.Expr {
-	if n != nil {
-		f.noteConv(n, goRender(x))
-	}
-	return x
-}
-
-func (f *fctx) noteConv(n parser.Node, code string) string {
+func (f *fctx) noteConv(n parser.Node, x ast.Expr) ast.Expr {
 	if n == nil { // an adapter's own conversion (procArityAdapter): no source site to record
-		return code
+		return x
 	}
 	if f.pass == 1 && f.convs != nil {
 		f.convs[n.GetLocation().StartOffset] = true
@@ -646,10 +639,10 @@ func (f *fctx) noteConv(n parser.Node, code string) string {
 	if f.pass == 2 && f.c.convs != nil && (f.storing > 0 || !f.lenient()) {
 		// keyed by what it converts to as well: the untyped baseline's rbAs[*Hash[any, any]] at a site is not the typing's
 		// rbAs[*Hash[Symbol, Boolean]] there, which can fail on the Hash's contents (decision 444)
-		target, _, _ := strings.Cut(code, "(")
+		target, _, _ := strings.Cut(goRender(x), "(")
 		f.c.convs[fmt.Sprintf("%s:%d:%s", f.f.Name, n.GetLocation().StartOffset, target)] = true
 	}
-	return code
+	return x
 }
 
 // selfCallingProc is `x = lambda { ... x ... }` (or proc, or ->): a literal block reading the local it is assigned to.

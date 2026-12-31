@@ -106,14 +106,14 @@ func (f *fctx) zipEachBlock(n *parser.CallNode, t tail) *parser.CallNode {
 }
 
 // zipLoopHead is `__zip_block`/`__zip_each` as an index loop, with the copies their prelude bodies take.
-func (f *fctx) zipLoopHead(m *Method, recv expr, codes []string, gp string) (ast.Stmt, []ast.Stmt) {
+func (f *fctx) zipLoopHead(m *Method, recv expr, codes []ast.Expr, gp string) (ast.Stmt, []ast.Stmt) {
 	if m.Owner != f.c.classes["Array"] || m.Name != "__zip_block" && m.Name != "__zip_each" || len(codes) != 1 {
 		return nil, nil
 	}
 	each := m.Name == "__zip_each"
 	xa, ya, ys, i := f.newTmp(), f.newTmp(), f.newTmp(), f.newTmp()
-	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(xa), goExpr(ya)}, Tok: token.DEFINE, Rhs: []ast.Expr{xOf(recv), goExpr(codes[0])}}) // both evaluated before zip reads either, as in MRI
-	cur := ast.Expr(selX(goExpr(xa), "s"))                                                                                                // the Array's own: MRI reads self at each step
+	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{goExpr(xa), goExpr(ya)}, Tok: token.DEFINE, Rhs: []ast.Expr{xOf(recv), codes[0]}}) // both evaluated before zip reads either, as in MRI
+	cur := ast.Expr(selX(goExpr(xa), "s"))                                                                                        // the Array's own: MRI reads self at each step
 	if each {
 		cur = goExpr(f.newTmp())
 		f.define(cur, methodCall(ast.NewIdent("slices"), "Clone", selX(goExpr(xa), "s")))

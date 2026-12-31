@@ -50,7 +50,7 @@ func (f *fctx) userCoerce(n parser.Node, recv expr, e *entry, args []parser.Node
 		if isUnknown(x.typ) || !coerceOp(name, false) || len(e.M.Params) > 0 && isAny(e.M.Params[0].Type) {
 			return expr{}, nodes, false
 		}
-		return f.genDynCall(n, withNode(f.coerceX(n, recv, TAny{}), TAny{}), name, nodes), nil, true
+		return f.genDynCall(n, withNode(f.coerce(n, recv, TAny{}), TAny{}), name, nodes), nil, true
 	}
 	ac := classOf(x.typ)
 	if _, ok := x.typ.(TClass); !ok || ac == nil || ac.IsModule || numLevel(ac) >= 0 {
@@ -180,7 +180,7 @@ func (f *fctx) genNumArgs(m *Method, self map[string]Type, args []parser.Node) (
 // plainAny is x, a nilable untyped value (what zip's block gets) made a plain untyped one, which holds the nil itself (decision 629).
 func (f *fctx) plainAny(n parser.Node, x expr) expr {
 	if o, ok := x.typ.(TOpt); ok && isAny(o.Elem) && !isUnknown(o.Elem) {
-		return withNode(f.coerceX(n, x, TAny{}), TAny{})
+		return withNode(f.coerce(n, x, TAny{}), TAny{})
 	}
 	return x
 }
@@ -414,12 +414,12 @@ func (f *fctx) numericAny(n parser.Node, recv expr, e *entry, args []parser.Node
 	if name == "pow" && len(args) == 1 {
 		name = "**" // Float has no pow for the wrapper to hand a Float to
 	}
-	r := f.genDynCall(n, withNode(f.coerceX(n, recv, TAny{}), TAny{}), name, nodes)
+	r := f.genDynCall(n, withNode(f.coerce(n, recv, TAny{}), TAny{}), name, nodes)
 	if untyped {
 		return r, nil, true
 	}
 	t := subst(e.M.Ret, map[string]Type{"Self": recv.typ})
-	return withNode(f.coerceX(n, r, t), t), nil, true
+	return withNode(f.coerce(n, r, t), t), nil, true
 }
 
 // gemIntCmp is gem code's `i < x` with an untyped or union x.

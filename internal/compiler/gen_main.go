@@ -366,7 +366,7 @@ func (f *fctx) genBodyConst(n *parser.ConstantWriteNode, t tail) {
 	k := f.c.consts[qualify(f.lex, n.Name)]
 	typ := f.c.constType(k)
 	f.lineOf(n)
-	f.assignTo(goExpr(k.GoName), f.coerceX(n.Value, f.genExpr(n.Value, typ), typ))
+	f.assignTo(goExpr(k.GoName), f.coerce(n.Value, f.genExpr(n.Value, typ), typ))
 	if g := cmp.Or(k.first, k); g.guarded {
 		f.assignTo(constSet(g), leaf("true"))
 	}

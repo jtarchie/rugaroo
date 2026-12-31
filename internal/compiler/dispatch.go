@@ -398,15 +398,15 @@ func (c *Compiler) sendCall(e *entry, recv ast.Expr, args []ast.Expr) ast.Expr {
 	owner := e.Owner
 	if !owner.IsModule || owner.universal {
 		if len(c.sendArms(owner, e.M)) == 0 {
-			return freeCallN(freeFuncName(e.M), "", recv, args)
+			return freeCall(freeFuncName(e.M), "", recv, args)
 		}
-		return freeCallN(c.registerSend(e), "", recv, args)
+		return freeCall(c.registerSend(e), "", recv, args)
 	}
 	targs := c.moduleCallArgs(e)
 	if len(c.sendArms(owner, e.M)) == 0 {
-		return freeCallN(freeFuncName(e.M), moduleSelfArgs(owner, targs), recv, args) // the module body with the constraint as Self (decision 208)
+		return freeCall(freeFuncName(e.M), moduleSelfArgs(owner, targs), recv, args) // the module body with the constraint as Self (decision 208)
 	}
-	return freeCallN(c.registerSend(e), bracket(targs), recv, args)
+	return freeCall(c.registerSend(e), bracket(targs), recv, args)
 }
 
 // registerSend notes a dispatcher for emitSends and names it.

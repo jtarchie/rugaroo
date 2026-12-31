@@ -60,13 +60,7 @@ func (f *fctx) argcOr(argc string) string {
 // genArgs generates and coerces call arguments against m's parameters,
 // binding type variables in env. exprs, if non-nil, are pre-generated.
 // genArgs also returns where *rest's codes start (-1 if none), so a block arg can splice in before them, not after.
-func (f *fctx) genArgs(n parser.Node, m *Method, env map[string]Type, args []parser.Node, exprs []expr) ([]string, int) {
-	xs, restIdx := f.genArgsX(n, m, env, args, exprs)
-	return renderAll(xs), restIdx
-}
-
-// genArgsX is genArgs with each argument a node.
-func (f *fctx) genArgsX(n parser.Node, m *Method, env map[string]Type, args []parser.Node, exprs []expr) ([]ast.Expr, int) { //nolint:cyclop,gocognit // Ruby's argument binding
+func (f *fctx) genArgs(n parser.Node, m *Method, env map[string]Type, args []parser.Node, exprs []expr) ([]ast.Expr, int) { //nolint:cyclop,gocognit // Ruby's argument binding
 	var codes []ast.Expr
 	if len(m.Params) > 0 {
 		codes = make([]ast.Expr, 0, len(m.Params))
@@ -127,7 +121,7 @@ func (f *fctx) genArgsX(n parser.Node, m *Method, env map[string]Type, args []pa
 		an, a := f.argAt(n, p, env, args, exprs, i, codes)
 		if call, ok := an.(*parser.CallNode); ok && f.looseLit && call.Name == "merge" && isClass(a.typ, "Hash") {
 			t := TClass{C: f.c.classes["Hash"], Args: []Type{TAny{}, TAny{}}}
-			a = withNode(f.coerceX(an, a, t), t)
+			a = withNode(f.coerce(an, a, t), t)
 		}
 		f.looseLit = loose
 		f.gemTakesStr(an, m, p, a)
@@ -146,7 +140,7 @@ func (f *fctx) genArgsX(n parser.Node, m *Method, env map[string]Type, args []pa
 		f.nilArg = nilCall{m: call.m, recv: call.recv, param: p.Type}
 		defer func() { f.nilArg = prev }()
 		defer f.strArgHeld(m, p, a)()
-		code := f.coerceArgX(an, a, p, env)
+		code := f.coerceArg(an, a, p, env)
 		if held {
 			late = append(late, lateArg{at: len(codes), code: code})
 			code = leaf("nil") // nothing for pinBeforeX to copy
@@ -282,7 +276,7 @@ func (f *fctx) splatOverRest(m *Method, args []parser.Node) []parser.Node {
 	a := f.genExpr(sp.Expression, nil)
 	tc, ok := a.typ.(TClass)
 	if !ok || tc.C.RubyName != "Array" || len(tc.Args) != 1 {
-		a = expr{x: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: leaf("any")}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: goCall("rbSplatObj", "", f.coerceX(sp, a, TAny{}))}}}}, typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
+		a = expr{x: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: leaf("any")}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: goCall("rbSplatObj", "", f.coerce(sp, a, TAny{}))}}}}, typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
 		tc = a.typ.(TClass) //nolint:forcetypeassert // built just above
 	}
 	tmp := f.newTmp()
@@ -648,7 +642,7 @@ func (f *fctx) keywordFromSplat(n parser.Node, m *Method, p Param, env map[strin
 			// a gem's `Action.new(range, enforcer, **attributes)` of an untyped Hash (parser's TreeRewriter#combine): its
 			// keys are checked to be Symbols when it runs, as MRI checks them (decision 444)
 			want := TClass{C: f.c.classes["Hash"], Args: []Type{f.cls("Symbol"), TAny{}}}
-			h = expr{x: callOf(&ast.IndexExpr{X: leaf("rbAs"), Index: f.c.goTypeX(want)}, f.coerceX(sp, h, TAny{}), strLit(want.String())), typ: want}
+			h = expr{x: callOf(&ast.IndexExpr{X: leaf("rbAs"), Index: f.c.goTypeX(want)}, f.coerce(sp, h, TAny{}), strLit(want.String())), typ: want}
 			ht, ok = want, true
 		}
 		if !ok || ht.C.RubyName != "Hash" || isOpt(h.typ) || !isClass(ht.Args[0], "Symbol") {
@@ -678,9 +672,9 @@ func (f *fctx) keywordFromSplat(n parser.Node, m *Method, p Param, env map[strin
 	switch {
 	case fitsValue(val, closed(p.Type, env)) || isAny(ht):
 		unify(p.Type, val.typ, env)
-		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(out)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceArgX(sp, val, p, env)}})
+		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(out)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceArg(sp, val, p, env)}})
 	case f.lenient(): // a gem's `**command_options` of mixed values: each converted where it lands (decision 255)
-		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(out)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(sp, expr{x: goCall("any", "", goExpr(v)), typ: TAny{}}, want)}})
+		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(out)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerce(sp, expr{x: goCall("any", "", goExpr(v)), typ: TAny{}}, want)}})
 	default: // `{ name: "a" }` holds Strings: an :age in it is a typed boundary's TypeError (decision 20)
 		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{leaf("_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(v)}})
 		f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("NewTypeError", "", goCall("Ref", "", goCall("String", "", strLit(fmt.Sprintf("rugaroo: **%s holds %s values; keyword %s takes %s", f.f.text(sp.Value.GetLocation()), ht, p.Name, want))))))})
@@ -691,7 +685,7 @@ func (f *fctx) keywordFromSplat(n parser.Node, m *Method, p Param, env map[strin
 		kw.given = got // the callee runs it when the bit is clear
 	case p.Default != nil:
 		f.indent++
-		f.assignTo(goExpr(out), f.coerceArgX(n, f.defaultExpr(m, p, env), p, env))
+		f.assignTo(goExpr(out), f.coerceArg(n, f.defaultExpr(m, p, env), p, env))
 		f.indent--
 	default:
 		f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("rbKwMissing", "", strLit(p.Name))})
@@ -1408,7 +1402,7 @@ func (f *fctx) emptySplat(args []parser.Node) bool {
 		return false
 	}
 	a := f.genExpr(sp.Expression, nil)
-	f.exprStmt(goCall("rbSplatArity", "", goCall("len", "", selX(callOf(&ast.IndexExpr{X: leaf("rbAs"), Index: &ast.StarExpr{X: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: leaf("any")}}}, f.coerceX(sp, a, TAny{}), strLit("Array")), "s")), intLit("0"), intLit("0"), strLit("")))
+	f.exprStmt(goCall("rbSplatArity", "", goCall("len", "", selX(callOf(&ast.IndexExpr{X: leaf("rbAs"), Index: &ast.StarExpr{X: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: leaf("any")}}}, f.coerce(sp, a, TAny{}), strLit("Array")), "s")), intLit("0"), intLit("0"), strLit("")))
 	return true
 }
 

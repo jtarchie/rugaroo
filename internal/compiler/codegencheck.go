@@ -42,18 +42,13 @@ func (f *fctx) argLabel(p Param) string {
 }
 
 func (f *fctx) coerceSite(site string, n parser.Node, e expr, to Type) ast.Expr {
-	return f.coerceSiteX(site, n, e, to)
-}
-
-// coerceSiteX is coerceSite as a node.
-func (f *fctx) coerceSiteX(site string, n parser.Node, e expr, to Type) ast.Expr {
 	if f.c.codegen == nil {
-		return f.coerceX(n, e, to)
+		return f.coerce(n, e, to)
 	}
 	saved := f.convSite
 	f.convSite = site
 	defer func() { f.convSite = saved }()
-	return f.coerceX(n, e, to)
+	return f.coerce(n, e, to)
 }
 
 // noteCodegen: only the final pass's code is the program.

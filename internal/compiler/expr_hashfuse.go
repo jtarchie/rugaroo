@@ -96,11 +96,11 @@ func (f *fctx) genFusedSlot(n parser.Node, recv expr, ht TClass, key expr, op st
 	res, slot := f.newTmp(), f.newTmp()
 	f.varDecl(res, f.c.goType(v), nil)
 	// K and V spelled out: Go cannot infer K from a String key and a Hash[untyped, V] (rubocop's `names[name] += 1`)
-	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(slot)}, Tok: token.DEFINE, Rhs: []ast.Expr{callOf(&ast.IndexListExpr{X: ast.NewIdent("rbHashSlot"), Indices: []ast.Expr{f.c.goTypeX(ht.Args[0]), f.c.goTypeX(v)}}, xOf(recv), f.coerceX(n, key, ht.Args[0]))}}, &ast.BinaryExpr{X: goExpr(slot), Op: token.NEQ, Y: leaf("nil")})
+	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(slot)}, Tok: token.DEFINE, Rhs: []ast.Expr{callOf(&ast.IndexListExpr{X: ast.NewIdent("rbHashSlot"), Indices: []ast.Expr{f.c.goTypeX(ht.Args[0]), f.c.goTypeX(v)}}, xOf(recv), f.coerce(n, key, ht.Args[0]))}}, &ast.BinaryExpr{X: goExpr(slot), Op: token.NEQ, Y: leaf("nil")})
 	f.indent++
 	saved := f.enterBlock()
 	val := f.genOp(n, expr{x: &ast.ParenExpr{X: &ast.StarExpr{X: goExpr(slot)}}, typ: v}, op, value)
-	f.assignTo(goExpr(res), f.coerceX(n, val, v))
+	f.assignTo(goExpr(res), f.coerce(n, val, v))
 	f.exprStmt(methodCall(xOf(recv), "rbCheckFrozen"))
 	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{&ast.StarExpr{X: goExpr(slot)}}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(res)}})
 	f.leaveBlock(saved)
@@ -109,7 +109,7 @@ func (f *fctx) genFusedSlot(n parser.Node, recv expr, ht TClass, key expr, op st
 	f.indent++
 	saved = f.enterBlock()
 	m := miss()
-	f.assignTo(goExpr(res), f.coerceX(n, m, v))
+	f.assignTo(goExpr(res), f.coerce(n, m, v))
 	f.leaveBlock(saved)
 	f.indent--
 	f.closeBlock()
@@ -133,7 +133,7 @@ func (f *fctx) genFusedElem(n parser.Node, recv expr, elem Type, idx expr, op st
 	f.indent++
 	saved := f.enterBlock()
 	val := f.genOp(n, expr{x: &ast.IndexExpr{X: selX(xOf(recv), "s"), Index: i}, typ: elem}, op, value)
-	f.assignTo(goExpr(res), f.coerceX(n, val, elem))
+	f.assignTo(goExpr(res), f.coerce(n, val, elem))
 	f.exprStmt(methodCall(xOf(recv), "rbCheckFrozen"))
 	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{&ast.IndexExpr{X: selX(xOf(recv), "s"), Index: i}}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(res)}})
 	f.leaveBlock(saved)
@@ -142,7 +142,7 @@ func (f *fctx) genFusedElem(n parser.Node, recv expr, elem Type, idx expr, op st
 	f.indent++
 	saved = f.enterBlock()
 	m := miss()
-	f.assignTo(goExpr(res), f.coerceX(n, m, elem))
+	f.assignTo(goExpr(res), f.coerce(n, m, elem))
 	f.leaveBlock(saved)
 	f.indent--
 	f.closeBlock()

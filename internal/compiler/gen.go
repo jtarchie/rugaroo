@@ -665,7 +665,7 @@ func (f *fctx) applyTail(n parser.Node, e expr, t tail) {
 		if f.predicateResult(n, e, t) {
 			return
 		}
-		f.assignTo(goExpr(t.target), f.coerceX(n, e, t.typ))
+		f.assignTo(goExpr(t.target), f.coerce(n, e, t.typ))
 	}
 }
 
@@ -1020,7 +1020,7 @@ func (f *fctx) genSelfBind(n *parser.CallNode) {
 		return
 	}
 	tmp := f.newTmp()
-	f.define(goExpr(tmp), f.coerceX(n, expr{x: goCall("any", "", goExpr(f.selfCode)), typ: TAny{}}, t))
+	f.define(goExpr(tmp), f.coerce(n, expr{x: goCall("any", "", goExpr(f.selfCode)), typ: TAny{}}, t))
 	f.selfType, f.selfCode, f.owner = t, tmp, to.C // its ivars are self's (ArchRequirement's `@arch`)
 }
 
@@ -1080,7 +1080,7 @@ func (f *fctx) genReturn(n *parser.ReturnNode) {
 		switch {
 		case f.ret != nil && !isVoid(f.ret):
 			v = f.newTmp() // typed, so an untyped constant (`return false`) is boxed as the method's Boolean, not Go's bool
-			f.varDecl(v, f.c.goType(f.ret), f.coerceSiteX("ret", n, e, f.ret))
+			f.varDecl(v, f.c.goType(f.ret), f.coerceSite("ret", n, e, f.ret))
 		case n.Arguments != nil:
 			f.emitExprStmt(n, e)
 		}
@@ -1118,11 +1118,11 @@ func (f *fctx) genReturn(n *parser.ReturnNode) {
 		e = expr{x: leaf("nil"), typ: TNil{}}
 	}
 	if f.begins > 0 {
-		f.assignTo(goExpr(f.retVar), f.coerceSiteX("ret", n, e, f.ret))
+		f.assignTo(goExpr(f.retVar), f.coerceSite("ret", n, e, f.ret))
 		f.leaveWrapper(jumpReturn)
 		return
 	}
-	f.returnStmt(f.coerceSiteX("ret", n, e, f.ret))
+	f.returnStmt(f.coerceSite("ret", n, e, f.ret))
 }
 
 // rewrite returns n's desugared form, building it once so every pass (probe and emit) sees the same nodes.

@@ -17,9 +17,9 @@ func (f *fctx) optCall(n parser.Node, recv expr, name string, args []parser.Node
 	case "nil?":
 		return expr{x: goCall("Boolean", "", optIsNil(recv.x, recv.typ)), typ: f.cls("Boolean")}
 	case "to_s":
-		return expr{x: goCall("rbToS", "", f.c.optAnyX(xOf(recv), recv.typ)), typ: f.cls("String")}
+		return expr{x: goCall("rbToS", "", f.c.optAny(xOf(recv), recv.typ)), typ: f.cls("String")}
 	case "inspect":
-		return expr{x: goCall("rbInspect", "", f.c.optAnyX(xOf(recv), recv.typ)), typ: f.cls("String")}
+		return expr{x: goCall("rbInspect", "", f.c.optAny(xOf(recv), recv.typ)), typ: f.cls("String")}
 	case "to_json":
 		return expr{x: goCall("rbToJson", "", append([]ast.Expr{f.c.optAny(recv.x, recv.typ)}, f.jsonArgs(args)...)...), typ: f.cls("String")}
 	case "==", "equal?":
@@ -38,9 +38,9 @@ func (f *fctx) optCall(n parser.Node, recv expr, name string, args []parser.Node
 		}
 		arg := f.coerce(args[0], a, TAny{})
 		if name == "equal?" {
-			return expr{x: goCall("Boolean", "", goCall("rbIdentical", "", f.c.optAnyX(xOf(recv), recv.typ), arg)), typ: f.cls("Boolean")}
+			return expr{x: goCall("Boolean", "", goCall("rbIdentical", "", f.c.optAny(xOf(recv), recv.typ), arg)), typ: f.cls("Boolean")}
 		}
-		return expr{x: callOf(&ast.IndexExpr{X: ast.NewIdent("rbEq"), Index: leaf("any")}, f.c.optAnyX(xOf(recv), recv.typ), arg), typ: f.cls("Boolean")}
+		return expr{x: callOf(&ast.IndexExpr{X: ast.NewIdent("rbEq"), Index: leaf("any")}, f.c.optAny(xOf(recv), recv.typ), arg), typ: f.cls("Boolean")}
 	case "!":
 		if isClass(recv.typ.(TOpt).Elem, "Boolean") {
 			return expr{x: goCall("Boolean", "", &ast.UnaryExpr{Op: token.NOT, X: optTruthy(recv.x, recv.typ)}), typ: f.cls("Boolean")}
@@ -103,9 +103,9 @@ func (f *fctx) nilClassArm(n parser.Node, recv expr, name string, args []parser.
 			f.emitExprStmt(n, e)
 		case isClass(stripOpt(e.typ), "NilClass"):
 			f.emitExprStmt(n, e)
-			f.assignTo(goExpr(out), f.coerceX(n, expr{x: leaf("nil"), typ: TNil{}}, t))
+			f.assignTo(goExpr(out), f.coerce(n, expr{x: leaf("nil"), typ: TNil{}}, t))
 		default:
-			f.assignTo(goExpr(out), f.coerceX(n, e, t))
+			f.assignTo(goExpr(out), f.coerce(n, e, t))
 		}
 		f.indent--
 	}
@@ -270,7 +270,7 @@ func (f *fctx) unionSwitch(n parser.Node, subj ast.Expr, u TUnion, arm func(m Ty
 		case tmp != "" && !e.noreturn && (noGo(e.x) || isVoid(e.typ) && !isNil(e.typ)): // a void arm where another is untyped: run, and nil
 			f.emitExprStmt(n, e)
 		case tmp != "" && !e.noreturn:
-			f.assignTo(goExpr(tmp), f.coerceX(n, e, res))
+			f.assignTo(goExpr(tmp), f.coerce(n, e, res))
 		default:
 			f.emitExprStmt(n, e)
 		}
@@ -471,7 +471,7 @@ func (f *fctx) nilFreeze(n parser.Node, recv expr, name string) expr {
 		f.openIf(nil, optNotNil(rt, recv.typ))
 		f.indent++
 		e := f.genMethodCall(n, inner, name, nil, nil)
-		f.assignTo(goExpr(out), f.coerceX(n, e, recv.typ))
+		f.assignTo(goExpr(out), f.coerce(n, e, recv.typ))
 		f.indent--
 		f.closeBlock()
 		return expr{x: goExpr(out), typ: recv.typ}
@@ -512,7 +512,7 @@ func (f *fctx) nilClassCall(n parser.Node, recv expr, name string, args []parser
 	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(rt)}, Tok: token.DEFINE, Rhs: []ast.Expr{headInit(recv.x)}}, optNotNil(goExpr(rt), recv.typ))
 	f.indent++
 	e := f.operandAgain(probe, once, call)
-	f.assignTo(goExpr(tmp), f.coerceX(n, e, t))
+	f.assignTo(goExpr(tmp), f.coerce(n, e, t))
 	f.indent--
 	if zero != nil {
 		f.elseBlock()
@@ -548,7 +548,7 @@ func (f *fctx) varToUnion(n parser.Node, e expr, t TVar, to TUnion) ast.Expr {
 	if unionHasVar(to, t.Name) {
 		return callOf(leaf("any"), e.x)
 	}
-	return f.noteConvX(n, goCall(f.c.unionFn(to), "", goCall("any", "", xOf(e))))
+	return f.noteConv(n, goCall(f.c.unionFn(to), "", goCall("any", "", xOf(e))))
 }
 
 // plainOptEq: an Integer?, Float?, Symbol? or String? (decision 399) against a value of its own class, whose == (the prelude's) is Go's.
