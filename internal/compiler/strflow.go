@@ -2151,7 +2151,9 @@ func (s *strFlow) libraryCall(c *sfCall) []int {
 			s.in[f[0]] = append(s.in[f[0]], c.recv...)
 		}
 		s.shareElems(f, [][]int{c.recv}, false)
-		s.shareElems(f, c.args, true)
+		if s.bin == nil || n.Name != "-" && n.Name != "&" { // whose elements are all the receiver's
+			s.shareElems(f, c.args, true)
+		}
 		return f
 	}
 	return s.opaque(n)

@@ -780,6 +780,33 @@ module EncodingTests
 
     def self.size_of(s) = s.length
 
+    # Where both encodings are known, every way to compare or look one up answers as MRI.
+    def test_comparisons_of_binary_and_text
+      b = "é".b
+      t = "é"
+      assert_equal [true, false, true, false], [b <= t, b >= t, b < t, b > t]
+      a = [b, "x"]
+      assert_equal [nil, 0, 0], [a.index(t), a.index(b), a.count(t)]
+      assert_equal [false, true, false], [a.any?(t), a.none?(t), a.include?(t)]
+      assert_equal [2, 0, false], [(a - [t]).size, (a & [t]).size, a.intersect?([t])]
+      h = { b => 1, "x" => 2 }
+      assert_equal [nil, 1, 2], h.values_at(t, b, "x")
+      assert_equal [0, 7, 2], [h.slice(t).size, h.fetch(t, 7), h.except(t).size]
+      v = { 1 => b }
+      assert_equal [nil, 1, false], [v.key(t), v.key(b), v.value?(t)]
+    end
+
+    def test_string_new_is_binary
+      assert_equal Encoding::BINARY, String.new.encoding
+      q = String.new
+      q << 200
+      assert_equal [[200], 1, Encoding::BINARY], [q.bytes, q.length, q.encoding]
+      text = String.new
+      text << "é"
+      assert_equal 1, text.length
+      assert_equal Encoding::UTF_8, text.encoding
+    end
+
     def test_method_called_with_two_encodings
       b = "é".b
       sjis = "あ".encode("Shift_JIS")

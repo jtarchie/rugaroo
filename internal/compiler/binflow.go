@@ -74,14 +74,17 @@ func (f *fctx) noteBinFact(n parser.Node, m *Method, args []parser.Node, recv, o
 	if !ok || !f.binNoting() {
 		return
 	}
-	f.noteRecv(n, recv.typ)
-	noteClass(f.c.binNote.out, strKeyOf(f.f, n), out.typ)
+	if !symbolBlockCallNode(n) {
+		f.noteRecv(n, recv.typ)
+		noteClass(f.c.binNote.out, strKeyOf(f.f, n), out.typ)
+	}
 	if call.Name == "unpack" && isClass(recv.typ, "String") && call.Block == nil { // every String it makes is binary, or ASCII
 		f.noteFact(n, encNote{fact: binElems, enc: encBinary})
 		return
 	}
 	str := isClass(stripOpt(recv.typ), "String")
 	core := str && m.File != nil && m.File.isPrelude()
+	f.c.binNote.made = f.c.binNote.made || core && call.Name == "encoding" // of a String.new, which is binary
 	if !isClass(stripOpt(out.typ), "String") {
 		if core && encParts[call.Name] && call.Block == nil {
 			f.noteFact(n, encNote{fact: binElems})
@@ -220,18 +223,21 @@ func compileBin(ctx context.Context, preludeFS fs.FS, sources []Source, opts *op
 	if opts.env.Timing {
 		fmt.Fprintf(os.Stderr, "rugaroo: binary Strings: %d expressions, compiling again\n", len(nodes))
 	}
-	opts.binMarked, opts.encMarked = nodes, opts.encPlan
+	asks := opts.encAsks
+	opts.binMarked, opts.encMarked, opts.encAsksIn = nodes, opts.encPlan, asks
 	again, err := compileWith(ctx, preludeFS, sources, opts, opts.dynEvery)
-	opts.binMarked, opts.encMarked = nil, encPlan{}
+	opts.binMarked, opts.encMarked, opts.encAsksIn = nil, encPlan{}, nil
 	if err != nil { // the first program stands, reading them as text
 		if opts.env.Timing {
 			fmt.Fprintf(os.Stderr, "rugaroo: binary Strings: %v\n", err)
 		}
 		opts.warnings, opts.skipped, opts.goFuncs = warnings, skipped, goFuncs
+		clear(asks.asked)
+		opts.warnings = append(opts.warnings, asks.left()...)
 		opts.warnings = append(opts.warnings, fmt.Sprintf("the program did not compile with its Strings read in their encodings (%v): those not in UTF-8 read as text where a variable, a method or a container holds them (decision 653)", err))
 		return out, nil
 	}
-	for _, w := range flow { // the first compile's walk found them
+	for _, w := range slices.Concat(flow, asks.left()) { // the first compile's walk found them
 		if !slices.Contains(opts.warnings, w) {
 			opts.warnings = append(opts.warnings, w)
 		}
@@ -254,9 +260,10 @@ type binWalk struct {
 	supers  map[string]bool // methods whose body calls super
 	unbound map[*sfDef]bool // methods given arguments the walk does not follow
 	giveUp  bool
-	stored  []int    // what a `new` no initialize of the program's takes was given: a Struct's
-	loose   []int    // block and lambda parameters fed by nothing the walk follows
-	members []int    // and what reads one back
+	stored  []int // what a `new` no initialize of the program's takes was given: a Struct's
+	loose   []int // block and lambda parameters fed by nothing the walk follows
+	members []int // and what reads one back
+	sites   []encSite
 	maybe   []sfEdge // where a String may go that the walk does not follow, for binWarn
 	plan    encPlan
 	copied  map[*sfDef]map[string]*sfDef
@@ -314,12 +321,17 @@ func (c *Compiler) binFlow() map[strKey]encMark {
 		x, y := out[p[0]], out[p[1]]
 		fresh = fresh || x.enc != "" && y.enc != "" && x.enc != y.enc
 	}
-	s.binWarn(encs)
-	s.mixedWarn(encs)
+	r := s.encReach(encs)
+	s.binWarn(r)
 	s.encLostWarn(encs)
+	asks := s.encAsksOf(r)
 	if !fresh {
+		for _, w := range asks.left() {
+			c.addWarning(c.mainFile, w)
+		}
 		return nil
 	}
+	c.encAsks = asks
 	return out
 }
 
@@ -411,13 +423,14 @@ var binContainerOps = setOf("[]", "first", "last", "pop", "shift", "fetch", "del
 	"all?", "none?", "each", "each_with_index", "each_index", "each_key", "each_value", "each_pair", "map", "collect", "select", "filter", "reject", "find", "detect", "sum", "reverse_each",
 	"flat_map", "sort_by", "min_by", "max_by", "partition", "group_by", "find_index", "index", "take_while", "drop_while", "take", "drop", "uniq", "compact", "to_a", "reverse",
 	"sort", "values", "keys", "key?", "has_key?", "include?", "member?", "join", "inspect", "to_s", "dup", "freeze", "frozen?", "nil?", "is_a?", "==", "!=", "clear", "delete", "values_at", "invert", "key", "*",
-	"<<", "push", "append", "unshift", "prepend", "[]=", "store", "insert", "+", "each_with_object", "tap", "itself", "class", "hash", "pack")
+	"<<", "push", "append", "unshift", "prepend", "[]=", "store", "insert", "+", "each_with_object", "tap", "itself", "class", "hash", "pack",
+	"-", "&", "|", "difference", "union", "intersection", "intersect?", "rindex", "one?", "grep", "grep_v", "<=>", "eql?", "value?", "has_value?", "assoc", "rassoc", "tally", "slice", "except")
 
 // binStores are those whose arguments become elements, which the walk follows.
 var binStores = setOf("<<", "push", "append", "unshift", "prepend", "[]=", "store", "insert", "+")
 
 // binReaders only look at their arguments.
-var binReaders = setOf("p", "pp", "puts", "print", "==", "!=", "include?", "member?", "raise")
+var binReaders = setOf("p", "pp", "puts", "print", "==", "!=", "include?", "member?", "raise", "eql?", "<=>", "<", "<=", ">", ">=", "-", "&", "difference", "intersection", "intersect?", "index", "rindex", "count", "key?", "has_key?", "value?", "has_value?")
 
 // eval notes the places of every node's value, and what binSolve must know that the walk's edges do not say.
 func (b *binWalk) eval(s *strFlow, n parser.Node) []int {
@@ -435,11 +448,21 @@ func (b *binWalk) eval(s *strFlow, n parser.Node) []int {
 	case *parser.InstanceVariableOperatorWriteNode:
 		b.opWrite(s, n, n.BinaryOperator, n.Value, out)
 	case *parser.IndexOperatorWriteNode:
-		b.lose(b.of(s, n.Receiver))
+		b.indexWrite(s, n, n.Receiver, n.Arguments)
 	case *parser.IndexOrWriteNode:
-		b.lose(b.of(s, n.Receiver))
+		b.indexWrite(s, n, n.Receiver, n.Arguments)
 	case *parser.IndexAndWriteNode:
-		b.lose(b.of(s, n.Receiver))
+		b.indexWrite(s, n, n.Receiver, n.Arguments)
+	case *parser.MatchPredicateNode:
+		b.pattern(s, n, n.Value, n.Pattern)
+	case *parser.MatchRequiredNode:
+		b.pattern(s, n, n.Value, n.Pattern)
+	case *parser.CaseMatchNode:
+		for _, c := range n.Conditions {
+			if in, ok := c.(*parser.InNode); ok {
+				b.pattern(s, in.Pattern, n.Predicate, in.Pattern)
+			}
+		}
 	case *parser.YieldNode:
 		if n.Arguments != nil {
 			for _, a := range n.Arguments.Arguments {
@@ -448,6 +471,15 @@ func (b *binWalk) eval(s *strFlow, n parser.Node) []int {
 		}
 	case *parser.HashNode:
 		b.splatHash(n.Elements, out)
+		var keys []int
+		for _, e := range n.Elements {
+			if a, ok := e.(*parser.AssocNode); ok {
+				keys = append(keys, b.of(s, a.Key)...)
+			}
+		}
+		if len(n.Elements) > 1 {
+			b.site(s, encSite{n: n, op: "{}", mine: keys, alone: true})
+		}
 	case *parser.KeywordHashNode:
 		b.splatHash(n.Elements, out)
 	case *parser.CallNode:
@@ -471,6 +503,11 @@ func (b *binWalk) eval(s *strFlow, n parser.Node) []int {
 			if w, ok := c.(*parser.WhenNode); ok && n.Predicate != nil {
 				for _, x := range w.Conditions {
 					b.pairs = append(b.pairs, [2]strKey{b.key(s, n.Predicate), b.key(s, x)})
+					cond := x
+					if sp, ok := x.(*parser.SplatNode); ok {
+						cond = sp.Expression
+					}
+					b.site(s, encSite{n: x, op: "when", mine: b.of(s, n.Predicate), its: b.of(s, cond)})
 				}
 			}
 		}
@@ -506,6 +543,14 @@ func (b *binWalk) of(s *strFlow, n parser.Node) []int {
 func (b *binWalk) lose(places []int) {
 	for _, p := range places {
 		b.lost[p] = true
+	}
+}
+
+// indexWrite is `h[k] op= v`.
+func (b *binWalk) indexWrite(s *strFlow, n, recv parser.Node, args *parser.ArgumentsNode) {
+	b.lose(b.of(s, recv))
+	if args != nil && len(args.Arguments) == 1 {
+		b.site(s, encSite{n: n, op: "[]", mine: b.of(s, recv), its: b.of(s, args.Arguments[0]), hash: true})
 	}
 }
 
@@ -547,6 +592,9 @@ func (b *binWalk) call(s *strFlow, n *parser.CallNode, out []int) []int {
 	c := b.callOf[n]
 	note := s.c.binNote.facts[strKeyOf(s.file, n)]
 	fact := note.fact
+	if symbolArg(n.Block) != "" && n.Name != "map" && n.Name != "collect" { // it is of the method the block names
+		fact = 0
+	}
 	if c == nil {
 		if args := callArgs(n); fact != 0 && n.Name == "new" && len(args) == 1 && isTopConst(n.Receiver, "String") { // a copy, in its encoding
 			return b.maker(s, n, b.of(s, args[0]), "")
@@ -556,7 +604,8 @@ func (b *binWalk) call(s *strFlow, n *parser.CallNode, out []int) []int {
 		}
 		return out
 	}
-	if len(c.recv) > 0 && s.recvIs(c, "Hash", "Array") {
+	blockToo := elemBySymbol[n.Name] && symbolArg(n.Block) != "" && s.c.binNote.recv[strKeyOf(s.file, n)] == "-" // `xs.min_by(&:size)`: the block's call has the place of this one
+	if len(c.recv) > 0 && (blockToo || s.recvIs(c, "Hash", "Array")) {
 		out = b.parts(s, c, out)
 	}
 	if k := s.c.binNote.recv[strKeyOf(s.file, n)]; n.Receiver != nil && len(c.raw) == 0 && len(c.user) == 0 && b.symbols[n.Name] && (k == "" || s.programClass(k)) { // a Struct's member
@@ -658,16 +707,46 @@ func (b *binWalk) parts(s *strFlow, c *sfCall, out []int) []int {
 	case !hash && n.Name == "*", n.Name == "values_at", len(c.raw) == 1 && !hash && arrayHeads[n.Name]:
 		return list(s.elems(c.recv))
 	}
-	for _, o := range out {
-		if s.places[s.find(o)].kind != sfOpaque {
+	if packsASCII(n) || s.plainOut(c) && (!elemBySymbol[n.Name] || symbolArg(n.Block) == "") { // with a symbol block, the class may be of what the block answers
+		return out
+	}
+	from := slices.Concat(s.elems(c.recv), keys)
+	if len(from) == 0 || !slices.ContainsFunc(out, func(o int) bool { return s.places[s.find(o)].kind == sfOpaque }) {
+		return out
+	}
+	held := s.place(sfPlace{kind: sfAnon, name: "what " + s.text(n) + " holds", node: n}) // a container a name of it shares, as an opaque value is not
+	nested := symbolArg(n.Block) != "" && (n.Name == "partition" || n.Name == "group_by") // Arrays of the elements
+	for _, o := range append(slices.Clone(out), held) {
+		if o != held && s.places[s.find(o)].kind != sfOpaque {
 			continue
 		}
-		for _, x := range slices.Concat(s.elems(c.recv), keys) { // it, or what it holds, or what that holds
-			b.maybe = append(b.maybe, sfEdge{from: x, to: o}, sfEdge{from: x, to: s.elemOf(o)}, sfEdge{from: x, to: s.elemOf(s.elemOf(o))})
+		for _, x := range from { // it, or what it holds, or what that holds
+			b.maybe = append(b.maybe, sfEdge{from: x, to: s.elemOf(s.elemOf(o))})
+			if !nested {
+				b.maybe = append(b.maybe, sfEdge{from: x, to: s.elemOf(o)})
+			}
+			if !nested && o != held {
+				b.maybe = append(b.maybe, sfEdge{from: x, to: o})
+			}
+		}
+		for _, x := range keys {
+			b.maybe = append(b.maybe, sfEdge{from: x, to: s.keyOf(o)})
 		}
 	}
-	return out
+	return append(slices.Clone(out), held)
 }
+
+// plainOut: c answers a number, a Symbol or the like.
+func (s *strFlow) plainOut(c *sfCall) bool {
+	switch s.c.binNote.out[strKeyOf(c.file, c.n)] {
+	case "Integer", "Float", "Symbol", "TrueClass", "FalseClass", "NilClass", "Regexp", "Range":
+		return true
+	}
+	return false
+}
+
+// elemBySymbol are the methods that answer elements of the receiver, chosen by a `&:name` block.
+var elemBySymbol = setOf("min_by", "max_by", "minmax_by", "find", "detect", "select", "filter", "reject", "sort_by", "uniq", "take_while", "drop_while", "partition", "group_by")
 
 // hashLists are the Hash methods that answer an Array of pairs, arrayHeads the Array ones that take how many elements to answer.
 var (
@@ -947,6 +1026,7 @@ func (s *strFlow) binSolve(enc string) map[int]bool {
 		pl := s.places[p]
 		bare := pl.kind == sfOpaque || pl.kind == sfFresh
 		switch {
+		case bare && asciiMade(pl.node) && s.c.encodings().names[strings.ToUpper(enc)].ascii && !text[p]: // the same in any encoding
 		case text[p], unseen(p), bare && !made[p] && !asNeeded[p], !bare && len(from[p]) == 0:
 			no[p] = true
 		case pl.kind == sfElem || len(held[p]) > 0:
@@ -974,6 +1054,14 @@ func (s *strFlow) binSolve(enc string) map[int]bool {
 		}
 	}
 	return yes
+}
+
+// asciiMade: n makes a String of ASCII alone out of a literal: "x", +"x".
+func asciiMade(n parser.Node) bool {
+	if c, ok := n.(*parser.CallNode); ok && (c.Name == "+@" || c.Name == "-@" || c.Name == "dup") && c.Receiver != nil {
+		n = c.Receiver
+	}
+	return asciiLit(n)
 }
 
 // binEdits gives every name of a String changed in place what the change brings.
@@ -1118,7 +1206,7 @@ func (c *Compiler) binOutsideCalls() (map[string]bool, map[string]bool) {
 }
 
 // maybeTo is where each place's String may go, the flows the solve does not follow included.
-func (s *strFlow) maybeTo() map[int][]int {
+func (s *strFlow) maybeTo(all bool) map[int][]int {
 	to := map[int][]int{}
 	for _, e := range slices.Concat(s.edges, s.bin.maybe) {
 		to[s.find(e.from)] = append(to[s.find(e.from)], s.find(e.to))
@@ -1151,9 +1239,12 @@ func (s *strFlow) maybeTo() map[int][]int {
 	}
 	str := s.c.classes["String"]
 	for p, need := range s.bin.need { // a new String made by a method that is warned of itself ends the search
-		if call, ok := s.places[p].node.(*parser.CallNode); !ok || str.lookup("__bin_"+overloadBase(call.Name)) == nil {
+		if call, ok := s.places[p].node.(*parser.CallNode); all || !ok || str.lookup("__bin_"+overloadBase(call.Name)) == nil {
 			for _, q := range need {
 				to[s.find(q)] = append(to[s.find(q)], s.find(p))
+				if e := s.places[s.find(q)].elem; all && e != 0 { // an element of it
+					to[s.find(e)] = append(to[s.find(e)], s.find(p))
+				}
 			}
 		}
 	}
@@ -1165,22 +1256,37 @@ func (s *strFlow) maybeTo() map[int][]int {
 }
 
 // maybeIn is an encoding other than UTF-8 that a String at each place may be in.
-func (s *strFlow) maybeIn(encs map[int]string) map[int]string {
-	to := s.maybeTo()
+func (s *strFlow) maybeIn(r *encReach) map[int]string {
+	encs, to := r.encs, s.maybeTo(false)
 	at := map[int]string{}
 	var todo []int
 	for _, p := range slices.Sorted(maps.Keys(encs)) {
-		if (encMark{enc: encs[p]}).foreign() {
+		if (encMark{enc: encs[p]}).foreign() && r.at[s.find(p)][encs[p]] { // else it can only be ASCII
 			at[p] = encs[p]
 			todo = append(todo, p)
+		}
+	}
+	retagged := map[int]bool{} // force_encoding of a name of it: it is what that says, not what it was made in
+	for _, e := range s.bin.edits {
+		if e.text || e.enc != "" {
+			r.sources(e.recv, retagged)
+		}
+	}
+	for _, p := range slices.Sorted(maps.Keys(s.bin.made)) { // made so, and lost since: a name of it is appended to
+		if enc := s.bin.made[p]; !retagged[s.find(p)] && at[s.find(p)] == "" && (encMark{enc: enc}).foreign() && r.at[s.find(p)][enc] {
+			at[s.find(p)] = enc
+			todo = append(todo, s.find(p))
 		}
 	}
 	for _, e := range s.bin.edits { // force_encoding: every other name of the String
 		if !(encMark{enc: e.enc}).foreign() {
 			continue
 		}
-		for _, r := range e.recv {
-			for _, q := range to[s.find(r)] {
+		for _, name := range e.recv {
+			if !r.at[s.find(name)][e.enc] {
+				continue
+			}
+			for _, q := range to[s.find(name)] {
 				if at[q] == "" {
 					at[q] = e.enc
 					todo = append(todo, q)
@@ -1203,12 +1309,17 @@ func (s *strFlow) maybeIn(encs map[int]string) map[int]string {
 
 // binWarn warns where a String that some path gives another encoding is read as UTF-8 text, as another path does not
 // or the walk does not follow it there: a character count, an index.
-func (s *strFlow) binWarn(encs map[int]string) {
-	at := s.maybeIn(encs)
+func (s *strFlow) binWarn(r *encReach) {
+	encs, at := r.encs, s.maybeIn(r)
 	str := s.c.classes["String"]
 	for _, c := range s.bin.calls {
 		if name := symbolArg(c.n.Block); name != "" && len(c.user) == 0 { // `xs.map(&:length)`
 			places := s.bin.vals[s.bin.keyIn(c, c.n.Block)]
+			if i := slices.IndexFunc(places, func(p int) bool {
+				return at[s.find(p)] != "" && at[s.find(p)] != encBinary && encs[s.find(p)] != at[s.find(p)]
+			}); i >= 0 && !encSafe[name] {
+				s.c.warn(c.file, c.n, "`%s` holds a String in %s at times and one in another encoding at others: `%s` reads it as UTF-8 (decision 653); convert it with encode(\"UTF-8\") where it is made", s.text(c.n.Receiver), at[s.find(places[i])], name)
+			}
 			if i := slices.IndexFunc(places, func(p int) bool { return at[s.find(p)] == encBinary && encs[s.find(p)] == "" }); i >= 0 && str.lookup("__bin_"+overloadBase(name)) != nil {
 				s.c.warn(c.file, c.n, "`%s` holds a binary String at times and text at others: `%s` reads it as text, so a character past ASCII counts as one where Ruby counts its bytes (decision 352)", s.text(c.n.Receiver), name)
 			}
@@ -1293,35 +1404,6 @@ func (s *strFlow) printWarn(c *sfCall, encs, at map[int]string) {
 		}
 	}
 }
-
-// mixedWarn warns where Strings of two encodings in one container are compared with each other: equal bytes are one String
-// here, and two in Ruby.
-func (s *strFlow) mixedWarn(encs map[int]string) {
-	from := map[int]map[string]bool{}
-	for _, e := range s.edges {
-		if enc := encs[s.find(e.from)]; enc != "" {
-			z := s.find(e.to)
-			if from[z] == nil {
-				from[z] = map[string]bool{}
-			}
-			from[z][enc] = true
-		}
-	}
-	for _, c := range s.bin.calls {
-		if !encGroups[c.n.Name] || c.n.Block != nil {
-			continue
-		}
-		for _, r := range c.recv {
-			if e := s.places[s.find(r)].elem; e != 0 && len(from[s.find(e)]) > 1 {
-				s.c.warn(c.file, c.n, "%s holds Strings of two encodings: %s takes two of the same bytes for one, where Ruby does only when they are ASCII (decision 653)", s.places[r].name, c.n.Name)
-				break
-			}
-		}
-	}
-}
-
-// encGroups are the Array methods that ask whether two of its elements are one.
-var encGroups = setOf("uniq", "tally", "uniq!", "include?", "member?", "index", "find_index", "count", "delete", "to_set", "group_by", "-", "&", "|")
 
 // encLostWarn warns of a String made in another encoding than UTF-8 or binary that goes where its encoding is not
 // followed: it reads as UTF-8 there.

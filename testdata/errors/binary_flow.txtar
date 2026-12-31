@@ -25,7 +25,7 @@ puts s.reverse.bytesize
 a = ["é".b, "é"]
 p a.map(&:length)
 -- mixed_uniq.rb --
-# warning: uniq takes two of the same bytes for one, where Ruby does only when they are ASCII (decision 653)
+# warning: `["é".b, "é"].uniq` may compare a String in ASCII-8BIT with one in UTF-8: `uniq` takes two of the same bytes for one, where Ruby does only when they are ASCII (decision 653)
 p ["é".b, "é"].uniq.size
 -- struct_member.rb --
 # warning: `S.new("é".b).s` holds a binary String at times and text at others: `length` reads it as text
@@ -44,3 +44,72 @@ p "あa".encode("Shift_JIS").upcase
 #: () -> untyped
 def word = "héllo"
 p word.b
+-- hash_store.rb --
+# warning: `h["é"] = 2` may compare a String in ASCII-8BIT with one in UTF-8
+# warning: `h["é".b]` may compare a String in ASCII-8BIT with one in UTF-8
+# warning: `h.store("ü", 3)` may compare
+h = { "é".b => 1 }
+h["é"] = 2
+p h["é".b]
+h.store("ü", 3)
+-- hash_made.rb --
+# warning: `{ "é".b => 1, "é" => 2 }` may compare
+# warning: `[["é".b, 1], ["é", 2]].to_h` may compare
+# warning: `["é".b, "é"].group_by(&:itself)` may compare
+# warning: `a.merge({ "é" => 2 })` may compare
+a = { "é".b => 1, "é" => 2 }
+p [["é".b, 1], ["é", 2]].to_h.size
+p ["é".b, "é"].group_by(&:itself).size
+p a.merge({ "é" => 2 }).size
+-- set_add.rb --
+# warning: `s << "é"` may compare
+# warning: `s.include?("é")` may compare
+require "set"
+s = Set.new(["é".b])
+s << "é"
+p s.include?("é")
+-- pushed.rb --
+# warning: `a.index("é")` may compare
+a = ["é".b]
+a << "é"
+p a.index("é")
+-- uncertain_eq.rb --
+# warning: `v == "é"` may compare
+# warning: `when` takes two of the same bytes for one
+v = ARGV.empty? ? "é".b : "é"
+p v == "é"
+case v
+when "é" then p 1
+end
+-- pattern.rb --
+# warning: `in` takes two of the same bytes for one
+case "é".b
+in "é" then p 1
+else p 2
+end
+-- struct_eq.rb --
+# warning: `S.new("é".b) == S.new("é")` may compare
+S = Struct.new(:s)
+p S.new("é".b) == S.new("é")
+-- lost_by_an_append.rb --
+# warning: `s` holds a binary String at times and text at others: `length` reads it as text
+def len(s) = s.length
+q = String.new
+q << "é"
+p len(q), len("é".b)
+-- string_new_encoding.rb --
+# warning: `q` is binary in Ruby until text is appended to it
+q = String.new
+p q.encoding
+q << "é"
+-- grouped_in_a_local.rb --
+# warning: `x[2].index("é")` may compare
+# warning: `y.last.index("é")` may compare
+# warning: `z.include?("é")` may compare
+a = ["é".b, "é"]
+x = a.group_by(&:bytesize)
+p x[2].index("é")
+y = a.partition(&:empty?)
+p y.last.index("é")
+z = a.minmax_by(&:bytesize)
+p z.include?("é")

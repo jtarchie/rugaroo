@@ -99,6 +99,7 @@ type Compiler struct {
 	userFiles             []*File                           // in load order
 	binNote               binNote                           // what this compile's calls say of binary Strings (#150)
 	binNodes              map[strKey]encMark                // options.binMarked: the encodings of expressions' Strings
+	encAsks               *encAsks                          // out of binFlow, and options.encAsksIn
 	encPlan               encPlan                           // out: the method copies binFlow chose; in: those to make
 	encTab                *encTable                         // the prelude's encodings, once asked for
 	strMut                *strMutable                       // the mutable Strings this compile's alias analysis chose, or nil (decision 543)
@@ -577,6 +578,8 @@ type options struct {
 	skipped       []SkippedTest // what skipTests skipped
 	warnings      []string
 	encPlan       encPlan  // out: the method copies binNodes goes with
+	encAsks       *encAsks // out: the comparisons of two encodings, which the pass after it may settle
+	encAsksIn     *encAsks // encAsks, for that pass
 	encMarked     encPlan  // encPlan, for the pass that makes them
 	flowWarnings  []string // out: those of the walk binNodes came from, which the pass after it does not make
 	loadPath      []string // -I directories, which a user `require` searches first
@@ -1352,7 +1355,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.noPrune = opts.noPrune
 	c.methodRequiresRuntime = opts.mainLast
 	c.env = compileEnv(opts)
-	c.binNodes, c.encPlan = opts.binMarked, opts.encMarked
+	c.binNodes, c.encPlan, c.encAsks = opts.binMarked, opts.encMarked, opts.encAsksIn
 	c.strLoose, c.strLooseOn = opts.strLoose, len(opts.strLoose) > 0
 	c.genCount, c.genLimit = opts.genCount, opts.genLimit
 	c.noFloatWiden, c.floatWidened = opts.NoFloatWiden, &opts.floatWidened
@@ -1504,7 +1507,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	tick("format")
 	shown := len(c.Warnings)
 	opts.binNodes = c.binFlow()
-	opts.encPlan = c.encPlan
+	opts.encPlan, opts.encAsks = c.encPlan, c.encAsks
 	opts.flowWarnings = slices.Clone(c.Warnings[shown:])
 	opts.warnings = c.shownWarnings() // the tail's bodies warn too
 	if c.env.UntypedReport != "" {

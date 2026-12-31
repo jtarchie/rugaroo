@@ -988,3 +988,12 @@ class String
     return rbEncShown(rbEncInspect(string(*s), string(enc)))
   }
 end
+
+class String
+  # `<`, `<=`, `>` and `>=` across encodings.
+  #: (String, String, bool, Integer) -> bool
+  def self.__enc_lt(a, b, compat, order) = __enc_cmp(a, b, compat, order) < 0
+
+  #: (String, String, bool, Integer) -> bool
+  def self.__enc_gt(a, b, compat, order) = __enc_cmp(a, b, compat, order) > 0
+end

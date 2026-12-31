@@ -116,11 +116,16 @@ func (f *fctx) encMarkOf(n parser.Node) encMark {
 	if f.c.binNodes == nil {
 		return encMark{}
 	}
+	return f.c.binNodes[f.encKeyOf(n)]
+}
+
+// encKeyOf names n as the walk of encodings does: with the method copy it is compiled in.
+func (f *fctx) encKeyOf(n parser.Node) strKey {
 	k := strKeyOf(f.f, n)
 	if f.m != nil {
 		k.copy = f.m.encCopy
 	}
-	return f.c.binNodes[k]
+	return k
 }
 
 // withEnc is e, a String, in the encoding enc.
@@ -225,7 +230,7 @@ var encCompares = setOf("==", "!=", "eql?", "===", "<=>", "casecmp", "casecmp?")
 // encCompare is a comparison of two Strings, or Arrays of them, whose encodings are both known and differ: equal bytes are
 // then equal only when they are ASCII.
 func (f *fctx) encCompare(n parser.Node, recv expr, name string, args []parser.Node) (expr, bool) {
-	if !encCompares[name] || len(args) != 1 || isSplat(args[0]) {
+	if order := encOrders[name] && name != "between?" && name != "clamp"; !encCompares[name] && !order || len(args) != 1 || isSplat(args[0]) {
 		return expr{}, false
 	}
 	rn := recvNode(n, name)
@@ -235,6 +240,7 @@ func (f *fctx) encCompare(n parser.Node, recv expr, name string, args []parser.N
 		if mine == "" || its == "" || mine == its || !typeEq(f.probeType(args[0], nil), recv.typ) || !isClass(rt.(TClass).Args[0], "String") { //nolint:forcetypeassert // an Array
 			return expr{}, false
 		}
+		f.noteAsked(n, rn, args[0])
 		other := f.encStringCall(n, "__enc_others", args[0], f.boolNode(f.encCompat(mine, its)))
 		return f.genMethodCall1(n, recv, name, []parser.Node{plainNode(other)}, nil), true
 	}
@@ -254,6 +260,7 @@ func (f *fctx) encCompare(n parser.Node, recv expr, name string, args []parser.N
 	pair := []parser.Node{plainNode(recv), plainNode(f.genExpr(args[0], nil)), f.boolNode(compat)}
 	switch name {
 	case "==", "===", "eql?", "!=":
+		f.noteAsked(n, rn, args[0])
 		e := f.encStringCall(n, "__enc_eq", pair...)
 		if name == "!=" {
 			e.x = &ast.UnaryExpr{Op: token.NOT, X: xOf(e)}
@@ -263,12 +270,18 @@ func (f *fctx) encCompare(n parser.Node, recv expr, name string, args []parser.N
 	if isOpt(recv.typ) || isOpt(arg.typ) {
 		return expr{}, false
 	}
-	if name == "<=>" {
+	f.noteAsked(n, rn, args[0])
+	if name == "<=>" || encOrders[name] {
 		order := "1"
 		if f.encOrder(mine) < f.encOrder(its) {
 			order = "-1"
 		}
-		return f.encStringCall(n, "__enc_cmp", append(pair, &exprNode{e: expr{x: goCall("Integer", "", leaf(order)), typ: f.cls("Integer")}})...), true
+		twin := map[string]string{"<=>": "__enc_cmp", "<": "__enc_lt", ">=": "__enc_lt", ">": "__enc_gt", "<=": "__enc_gt"}[name]
+		e := f.encStringCall(n, twin, append(pair, &exprNode{e: expr{x: goCall("Integer", "", leaf(order)), typ: f.cls("Integer")}})...)
+		if name == "<=" || name == ">=" {
+			e.x = &ast.UnaryExpr{Op: token.NOT, X: xOf(e)}
+		}
+		return e, true
 	}
 	return f.encStringCall(n, map[string]string{"casecmp": "__enc_casecmp", "casecmp?": "__enc_casecmp_q"}[name], pair...), true
 }
@@ -296,31 +309,67 @@ func (f *fctx) encKey(n parser.Node) string {
 
 // encLookups look one String up among a container's.
 var encLookups = map[string]map[string]bool{
-	"Array": setOf("include?", "member?", "index", "find_index", "rindex", "count", "delete"),
-	"Hash":  setOf("[]", "key?", "has_key?", "include?", "member?", "delete", "dig"),
+	"Array": setOf("include?", "member?", "index", "find_index", "rindex", "count", "delete", "any?", "none?", "one?", "all?"),
+	"Hash":  setOf("[]", "key?", "has_key?", "include?", "member?", "delete", "dig", "key", "value?", "has_value?", "values_at", "slice", "except"),
 }
 
-// encLookup looks a String up among Strings of another encoding, where only an ASCII one can be found.
+// encSetOps are the Array methods whose answer holds none of the argument's elements.
+var encSetOps = setOf("-", "&", "difference", "intersection", "intersect?")
+
+// encLookup looks Strings up among Strings of another encoding, where only an ASCII one can be found.
 func (f *fctx) encLookup(n parser.Node, recv expr, name string, args []parser.Node) (expr, bool) {
 	rc, ok := recv.typ.(TClass)
-	if !ok || f.c.binNodes == nil || len(args) != 1 || !encLookups[rc.C.RubyName][name] {
+	if !ok || f.c.binNodes == nil || len(args) == 0 {
 		return expr{}, false
 	}
 	rn := recvNode(n, name)
+	kind := rc.C.RubyName
 	mine := f.encElem(rn)
-	if rc.C.RubyName == "Hash" {
+	if kind == "Hash" && !encValueAsks[name] {
 		mine = f.encKey(rn)
 	}
-	if mine == "" || asciiLit(args[0]) {
+	switch many := encKeysAsks[name] || name == "fetch" && len(args) == 2; {
+	case mine == "":
+		return expr{}, false
+	case kind == "Array" && encSetOps[name] && len(args) == 1:
+		its := f.encElem(args[0])
+		if its == "" || its == mine || !typeEq(f.probeType(args[0], nil), recv.typ) || !isClass(rc.Args[0], "String") {
+			return expr{}, false
+		}
+		f.noteAsked(n)
+		other := f.encStringCall(n, "__enc_others", args[0], f.boolNode(f.encCompat(mine, its)))
+		return f.genMethodCall1(n, recv, name, []parser.Node{plainNode(other)}, nil), true
+	case !encLookups[kind][name] && (kind != "Hash" || name != "fetch"), len(args) != 1 && !many, name == "fetch" && !many: // a fetch without a default names the key it did not find
 		return expr{}, false
 	}
-	arg := f.probeEnc(args[0])
-	its := f.encSure(args[0], arg)
-	if its == "" || its == mine || !isClass(arg.typ, "String") {
+	asked := args
+	if name == "fetch" {
+		asked = args[:1]
+	}
+	out := slices.Clone(args)
+	found := false
+	for i, a := range asked {
+		if asciiLit(a) {
+			continue
+		}
+		if isSplat(a) {
+			return expr{}, false
+		}
+		arg := f.probeEnc(a)
+		its := f.encSure(a, arg)
+		if its == "" || !isClass(arg.typ, "String") {
+			return expr{}, false
+		}
+		if its != mine {
+			found = true
+			out[i] = plainNode(f.genMethodCall1(&exprNode{Node: n}, f.genExpr(a, nil), "__enc_other", []parser.Node{f.boolNode(f.encCompat(mine, its))}, nil))
+		}
+	}
+	if !found {
 		return expr{}, false
 	}
-	other := f.genMethodCall1(&exprNode{Node: n}, f.genExpr(args[0], nil), "__enc_other", []parser.Node{f.boolNode(f.encCompat(mine, its))}, nil)
-	return f.genMethodCall1(n, recv, name, []parser.Node{plainNode(other)}, nil), true
+	f.noteAsked(n)
+	return f.genMethodCall1(n, recv, name, out, nil), true
 }
 
 // encShown is p, pp and inspect of what holds a String of a known encoding: MRI shows its bytes past ASCII as escapes.
@@ -573,6 +622,7 @@ func (f *fctx) binByte(recv, a parser.Node, name string) (ast.Expr, bool) {
 		if f.c.binNote.ints == nil {
 			f.c.binNote.ints = map[strKey]bool{}
 		}
+		f.c.binNote.made = true // the String may be a String.new, which is binary
 		f.c.binNote.ints[strKeyOf(f.f, recv)], f.c.binNote.ints[strKeyOf(f.f, a)] = false, true
 	}
 	if f.encMarkOf(recv).enc != encBinary {

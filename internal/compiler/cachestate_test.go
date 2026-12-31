@@ -65,6 +65,8 @@ var notCached = map[string]string{
 	"options.binNodes":      "out: a hit's own pass finds them again",
 	"options.flowWarnings":  "as binNodes",
 	"options.encPlan":       "as binNodes",
+	"options.encAsks":       "as binNodes",
+	"options.encAsksIn":     "as binMarked",
 	"options.encMarked":     "as binMarked",
 	"options.binMarked":     "set for the pass after either (compileBin)",
 	"options.strSeeds":      "an entry is written only as strStart leaves it (strPlain)",
