@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	_ "github.com/rugaroo-ruby/rugaroo" // the test builds rugaroo with a command go test does not see: a changed compiler or prelude must not answer (cached)
 )
 
 // TestSeed is the short run of the deep lane (#328): the same programs every time, so what fails here is a silent
