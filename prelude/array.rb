@@ -498,7 +498,7 @@ class Array < Object
     if _, same := v.(*Array[E]); same || !ok {
       return rbAs[*Array[E]](v, "Array")
     }
-    return rbEqlElems[E](a._ToAny().s)
+    return rbEqlElems(a._ToAny().s, slices.Values(self.s))
   }
 
   # pack with a literal format and no U directive: MRI's BINARY String (decision 365).

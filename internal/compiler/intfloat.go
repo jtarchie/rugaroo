@@ -733,10 +733,25 @@ func (c *Compiler) widenFloatIvars() {
 // intForFloatKey reports an Integer looked up among the Float keys of a Hash or the Floats of a Set: `Set[1.0]` does not
 // include 1, whose hash is another.
 func (f *fctx) intForFloatKey(m *Method, recvT Type, args []parser.Node, arg Type) bool {
-	if len(args) != 1 || len(m.Params) != 1 || !isClass(arg, "Integer") || m.Owner == nil || m.Owner.RubyName != "Hash" && m.Owner.RubyName != "Set" {
+	if len(args) != 1 || len(m.Params) != 1 || !isClass(arg, "Integer") && !isKindOf(arg, "String") || m.Owner == nil || m.Owner.RubyName != "Hash" && m.Owner.RubyName != "Set" {
 		return false
 	}
-	return isClass(stripOpt(subst(m.Params[0].Type, receiverEnv(f.resolve(recvT, m.Name), expr{typ: recvT}))), "Float")
+	key := stripOpt(subst(m.Params[0].Type, receiverEnv(f.resolve(recvT, m.Name), expr{typ: recvT})))
+	if isClass(arg, "Integer") {
+		return isClass(key, "Float")
+	}
+	return isKindOf(key, "String") && classOf(key) != classOf(arg) // `h["k"]` of a Hash whose keys are a String subclass's objects, eql? to it
+}
+
+// isKindOf reports a class that is, or inherits from, core class name.
+func isKindOf(t Type, name string) bool {
+	c, ok := t.(TClass)
+	for k := c.C; ok && k != nil; k = k.Super {
+		if k.RubyName == name {
+			return true
+		}
+	}
+	return false
 }
 
 // floatKeyReads are the Hash reads that take their keys as K.
