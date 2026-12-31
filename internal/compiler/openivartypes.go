@@ -1,8 +1,6 @@
 package compiler
 
 import (
-	"fmt"
-	"os"
 	"slices"
 	"strings"
 
@@ -50,9 +48,6 @@ func (g *typeGraph) fillReader(r *parser.CallNode, t TClass) {
 	}
 	recv := stripOpt(g.readRecv[r])
 	t.Args = g.cvarElems(t.Args)
-	if os.Getenv("RUGAROO_OPEN_DEBUG") == "2" && r.Name == "children" {
-		fmt.Fprintln(os.Stderr, "FILL", g.cur.File.Name, g.cur.File.shownLine(r.GetLocation().StartOffset), recv, t, g.resolved)
-	}
 	if rc, ok := recv.(TClass); ok {
 		if iv := g.openIvarOf(rc.C, r.Name); iv != nil {
 			g.flow(ivarSlot(iv.Owner, iv.Name), t)
@@ -87,10 +82,7 @@ func (g *typeGraph) openIvars() typeMap[string] {
 			}
 			slot := ivarSlot(cls, iv.Name)
 			t := stripOpt(g.read(slot))
-			if os.Getenv("RUGAROO_OPEN_DEBUG") != "" {
-				fmt.Fprintln(os.Stderr, "open", cls.RubyName+iv.Name, t)
-			}
-			if t == nil || !converts2(t) || holdsAny(t) || holdsUnknown(t) || !complete(t) || g.read("sw:"+slot) != nil {
+			if t == nil || !holdsParts(t) || holdsAny(t) || holdsUnknown(t) || !complete(t) || g.read("sw:"+slot) != nil {
 				continue
 			}
 			if byName == nil {
@@ -108,7 +100,8 @@ func (g *typeGraph) openIvars() typeMap[string] {
 	return out
 }
 
-func converts2(t Type) bool {
+// holdsParts reports a container type.
+func holdsParts(t Type) bool {
 	c, ok := t.(TClass)
 	return ok && len(c.Args) > 0
 }
@@ -136,9 +129,6 @@ func (c *Compiler) openIvarType(iv *Ivar) Type {
 // name must show through the other. The program is compiled again with those ivars untyped.
 func (f *fctx) vetoOpenIvar(n parser.Node, e expr, to Type) {
 	c := f.c
-	if os.Getenv("RUGAROO_OPEN_DEBUG") == "3" && to != nil && e.typ != nil && converts2(stripOpt(e.typ)) {
-		fmt.Fprintln(os.Stderr, "COERCE", len(c.openTyped), f.pass, f.probeDepth, f.discover, c.round, c.inDryRun, e.typ, to)
-	}
 	if len(c.openTyped) == 0 || f.pass != 2 || f.probeDepth > 0 || f.discover || c.round || c.inDryRun || to == nil || isVoid(to) || isVoid(e.typ) || isNil(e.typ) {
 		return
 	}
@@ -161,14 +151,31 @@ func (f *fctx) vetoOpenIvar(n parser.Node, e expr, to Type) {
 		if oc, ok := other.(TClass); !isAny(other) && (!ok || oc.C != t.(TClass).C) { //nolint:forcetypeassert // openIvars keeps only containers
 			continue
 		}
-		if os.Getenv("RUGAROO_OPEN_DEBUG") != "" {
-			line := 0
-			if n != nil {
-				line = f.f.shownLine(n.GetLocation().StartOffset)
-			}
-			fmt.Fprintf(os.Stderr, "veto %s %s:%d %s -> %s site=%s\n", iv, f.f.Name, line, e.typ, to, f.convSite)
-		}
 		if !slices.Contains(*c.openVetoed, iv) {
+			*c.openVetoed = append(*c.openVetoed, iv)
+		}
+	}
+}
+
+// vetoOpenPoison notes the typed ivars a method that does not compile reads, itself or through a reader: with one typed, an
+// edit in place may store what it does not hold (`n.kids.map! { |k| k.name }`).
+func (f *fctx) vetoOpenPoison() {
+	c := f.c
+	if len(c.openTyped) == 0 || !c.ivarsDiscovered || f.m.Node == nil || f.m.Node.Body == nil {
+		return
+	}
+	read := map[string]bool{}
+	walkNode(f.m.Node.Body, func(x parser.Node) (bool, bool) {
+		switch x := x.(type) {
+		case *parser.CallNode:
+			read["@"+x.Name] = true
+		case *parser.InstanceVariableReadNode:
+			read[x.Name] = true
+		}
+		return false, true
+	})
+	for iv := range c.openTyped {
+		if _, name, _ := strings.Cut(iv, "@"); read["@"+name] && !slices.Contains(*c.openVetoed, iv) {
 			*c.openVetoed = append(*c.openVetoed, iv)
 		}
 	}
