@@ -74,6 +74,9 @@ func (c *Compiler) dynBlockArg(f *fctx, m *Method, env map[string]Type) parser.N
 	case isAny(ret):
 		sig += " any"
 		body = retX(call)
+	case isClass(ret, "Boolean") && m.File != nil && m.File.isPrelude(): // `x.count { nil }`: a condition, so any value will do
+		sig += " Boolean"
+		body = retX(goCall("rbBlockCond", "", call))
 	default:
 		sig += " " + c.goType(ret)
 		body = retX(callOf(&ast.IndexExpr{X: id("rbAs"), Index: typeX(c.goType(ret))}, call, strLit(ret.String())))
@@ -198,6 +201,11 @@ func (c *Compiler) dynIterCall(f *fctx, e *entry, recv expr, env map[string]Type
 			return
 		}
 		f.returnStmt(goCall("any", "", leaf("self")))
+		return
+	}
+	if e.M.Name == "cycle" && e.M.File.isPrelude() { // nil once the last turn is over
+		f.assignTo(leaf("_"), ast.NewIdent("last_"))
+		f.returnStmt(leaf("nil"))
 		return
 	}
 	f.returnStmt(ast.NewIdent("last_"))

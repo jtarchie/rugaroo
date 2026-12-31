@@ -886,7 +886,11 @@ func (f *fctx) eachValue(m *Method, recv expr) expr {
 	}
 	if tc, ok := recv.typ.(TClass); ok {
 		switch x := xOf(recv); tc.C.RubyName {
-		case "Enumerator": // the iteration's own value, as StopIteration#result
+		case "Enumerator": // the iteration's own value, as StopIteration#result; Enumerable's others answer the Enumerator
+			switch m.Name {
+			case "each_entry", "reverse_each", "each_slice", "each_cons":
+				return recv
+			}
 			return expr{x: goCall("rbEnumResult", "", selX(x, "res"), selX(x, "recv")), typ: TAny{}}
 		case "Enumerator::Lazy":
 			return expr{x: goCall("rbLazyResult", "", selX(x, "src"), selX(x, "meth")), typ: TAny{}}

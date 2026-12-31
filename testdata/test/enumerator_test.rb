@@ -1230,4 +1230,79 @@ module EnumeratorTests
       assert_equal "TypeError: can't copy execution context", frozen_message { e.dup }
     end
   end
+
+  # An Enumerator only the run knows: its wrappers are compiled for the program's own element types, and once for the rest
+  # (what each_slice of one answers here); decision 302.
+  class UntypedEnumeratorTest < Minitest::Test
+    #: (untyped) -> untyped
+    def untyped(x) = x
+
+    def ask(x, name, *args, &blk) = x.public_send(name, *args, &blk)
+
+    def answers(x, names, *args)
+      names.map do |m|
+        x.public_send(m, *args)
+      rescue StandardError => e
+        e.class
+      end
+    end
+
+    # what each block saw and what the call answered, the receiver as :self
+    def seen(x, names, *args)
+      names.map do |m|
+        got = []
+        out = x.public_send(m, *args) { |a| got << a; got.size.even? }
+        [m, got, out.equal?(x) ? :self : out]
+      end
+    end
+
+    WHOLE = %i[to_a entries first count sort min max uniq sum inspect].freeze
+    COUNTED = %i[first take drop max min].freeze
+    BLOCKS = %i[count detect find drop_while select filter find_all find_index none? one? any? all? reject take_while].freeze
+
+    def test_slices_without_a_block
+      [1..5, [1, 2, 3, 4, 5].each].each do |r|
+        x = untyped(r)
+        slices = x.each_slice(2)
+        assert_equal [[1, 2], [3, 4], [5]], slices.to_a
+        assert_equal [[1, 2], [2, 3], [3, 4], [4, 5]], x.each_cons(2).to_a
+        assert_equal [3, [1, 2], [[3, 4], [5]]], [slices.count, slices.first, slices.drop(1)]
+        assert_equal [[1, 0], [2, 1]], x.each_with_index.to_a.first(2)
+        assert_equal [1, 2, 3, 4, 5, 1, 2], x.cycle.first(7)
+        assert_equal 10, x.cycle(2).count
+      end
+    end
+
+    def test_whole_answers
+      [[3, 1, 2].each, %w[b a c].each, [0.1, 0.2, 0.3].each, [1, nil].each, [[2, 1], [1, 2]].each, %w[x y].each_with_index].each do |e|
+        plain = e.to_a
+        x = untyped(e)
+        assert_equal plain, x.to_a
+        assert_equal [plain.first, plain.size, plain], answers(x, %i[first count entries])
+        assert_equal [plain.first(1), plain.first(1), plain.drop(1)], answers(x, %i[first take drop], 1)
+      end
+    end
+
+    def test_slices_answer_as_arrays
+      x = untyped([3, 1, 2, 4].each).each_slice(2)
+      assert_equal [[[3, 1], [2, 4]], [[3, 1], [2, 4]], [3, 1], 2, [[2, 4], [3, 1]], [2, 4], [3, 1], [[3, 1], [2, 4]], TypeError, "#<Enumerator: #<Enumerator: [3, 1, 2, 4]:each>:each_slice(2)>"], answers(x, WHOLE)
+      assert_equal [[[3, 1]], [[3, 1]], [[2, 4]], [[3, 1]], [[2, 4]]], answers(x, COUNTED, 1)
+      assert_equal [TypeError] * 5, answers(x, COUNTED, "a")
+      y = untyped([1, 2].each).each_with_index.each_slice(1)
+      assert_equal [[[1, 0]], [[2, 1]]], y.to_a
+    end
+
+    def test_blocks
+      a = [1, 2, 3]
+      [a.each, a.each_slice(1), (1..3).each_cons(1)].each do |e|
+        plain = e.to_a
+        assert_equal seen(plain, BLOCKS), seen(untyped(e), BLOCKS)
+      end
+    end
+
+    def test_a_condition_takes_any_value
+      x = untyped([1, 2, 3].each)
+      assert_equal [[3, 1, [], 0], [0, nil, [1, 2, 3], nil]], [1, nil].map { |v| %i[count find drop_while find_index].map { |m| ask(x, m) { v } } }
+    end
+  end
 end
