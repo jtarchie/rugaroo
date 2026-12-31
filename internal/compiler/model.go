@@ -212,7 +212,6 @@ type Method struct {
 	declared     bool        // a `#:` or Sorbet sig typed it: its param types are the author's, not guessed (decision 241)
 	retWhy       string      // RUGAROO_UNTYPED_WHY: why inferRet left the return untyped
 	retRoot      untypedRoot // RUGAROO_UNTYPED_REPORT: the root of the untyped value the body returns, when it has one
-	roundRet     bool        // untyped only this inference round, its parameters typed from use not known yet: no local widens to it (decision 358)
 	retUnion     Type        // a gem sig's `U | String` return, untyped as declared (decision 172): a call that leaves U unbound gets String (decision 321)
 	sig          *rbs.MethodType
 	arms         []*rbs.MethodType // a `.rbs` sig's overloads; sig is their merge, the call site picks one (decision 12)
@@ -283,8 +282,8 @@ type Param struct {
 	// Want is T for a `T | untyped` parameter (Type is untyped): typed
 	// arguments are checked against T, untyped ones pass as they are.
 	Want Type
-	// Pending keys a parameter typed from use (decision 146): its
-	// arguments are recorded under it during inference rounds.
+	// Pending keys a parameter typed from use (decision 146): the
+	// type graph's solve is recorded under it.
 	Pending pendingKey
 	// Out: a String parameter the method appends to, passed as *String: copied in, and back out on return (decision 405).
 	Out bool

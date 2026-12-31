@@ -40,7 +40,7 @@ func TestLoadEnv(t *testing.T) {
 	for name := range values {
 		t.Setenv(name, "")
 	}
-	if got := loadEnv(); got != (envConfig{InferUnknown: true, GraphOnly: true}) { // the type graph, always (decision 504)
+	if got := loadEnv(); got != (envConfig{}) {
 		t.Fatalf("empty environment: %+v", got)
 	}
 	for name, field := range flags {

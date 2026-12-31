@@ -205,22 +205,14 @@ func (f *fctx) uncalledWriter(n *parser.InstanceVariableWriteNode) bool {
 	return true
 }
 
-// awaitedWriterParam: a round's attr writer write of a still-awaited param is bottom, so `l.x += n` callers can type it (decision 394).
+// awaitedWriterParam: a solving pass's attr writer write of a still-awaited param is bottom, so `l.x += n` callers can type it (decision 394).
 func (f *fctx) awaitedWriterParam(n *parser.InstanceVariableWriteNode, val expr) bool {
 	if !f.c.round || f.m == nil || !f.m.attrWriter || len(f.m.Params) != 1 || !isAny(val.typ) {
 		return false
 	}
 	p := f.m.Params[0]
-	// a program's writer nothing calls keeps the drop: the final compile types it from the ivar's other writes (decision 445)
-	uncalled := f.c.infer != nil && f.c.infer.none[p.Pending] && !f.c.gemFile(f.m.File) && !f.c.writerReachable(f.m.Name)
-	if _, ok := n.Value.(*parser.LocalVariableReadNode); !ok || p.Pending == "" || !isAny(p.Type) || f.c.infer != nil && f.c.infer.noDrop[p.Pending] && !uncalled {
-		return false
-	}
-	if f.c.roundDrops == nil {
-		f.c.roundDrops = map[pendingKey]bool{}
-	}
-	f.c.roundDrops[p.Pending] = true
-	return true
+	_, ok := n.Value.(*parser.LocalVariableReadNode)
+	return ok && p.Pending != "" && isAny(p.Type)
 }
 
 // provisionalIvarValue is bottom until converged (decision 383): a round's provisional value neither declares an ivar

@@ -30,7 +30,6 @@ type fctx struct {
 	aliasSrc         map[localKey]*parser.CallNode // a gem local holding an Array slot's String, which its bang edits write back (decision 331)
 	noStrIndexSet    bool                          // generating an untyped local's `[]=` as other receivers take it (genStringBang's fallback)
 	noFuse           *parser.CallNode              // the `h[k] = (h[k] || d) op v` whose miss arm is generating unfused (genFusedIndexAssign)
-	superTarget      *Method                       // a gem super call's target while its arguments generate: they type none of its parameters
 	nilRecv          Type                          // the receiver of the call whose arguments genArgs is about to generate (decision 393)
 	nilArg           nilCall                       // the call whose argument is being coerced: a nil one raises MRI's error for it (decision 393)
 	probeDepth       int                           // inside probe: output is discarded
@@ -135,7 +134,6 @@ type fctx struct {
 	yielderElems     map[parser.Node]Type     // inferYielder's answer from pass 1, reused in pass 2 (whose locals already hold the bound Yielder[X])
 	recLocals        map[string]recShape      // recOfLocal's answers, this def
 	mwProvisional    bool                     // destructuring a round's provisional value: its targets are as provisional (decision 466)
-	typedUse         map[pendingKey]bool      // from-use parameters this body passed a real type, this round (decision 466)
 	paramWiden       map[string]Type          // a gem method's params reassigned what their type does not hold: their widened type (decision 241)
 	anyOrigin        map[localKey]why         // RUGAROO_UNTYPED_WHY: where an untyped local's value came from (untypedWhy)
 	blockWhy         why                      // RUGAROO_UNTYPED_WHY: the root of the call whose block params are being bound (blockParam)
@@ -822,9 +820,6 @@ func (f *fctx) genStmtPastFailure(s parser.Node, last bool, t tail) bool {
 		// an inference round reads calls, and ivar discovery assignments, past a statement it cannot compile (decisions 146, 191)
 		err := f.try(func() { f.genStmt(s, tail{}) })
 		f.c.debugInfer(err)
-		if err != nil {
-			f.c.taintRetWalk(f.m) // emission may stop where this walk read on: its uses are not emission's
-		}
 		if err != nil && f.discover {
 			f.discoverNested(s)
 		}

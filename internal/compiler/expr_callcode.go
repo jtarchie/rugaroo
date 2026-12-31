@@ -241,7 +241,6 @@ func (f *fctx) selfInstance(e *entry, x expr) (expr, bool) {
 }
 
 func (f *fctx) callEntryAny(n parser.Node, e *entry, recv expr, args []parser.Node, block parser.Node) expr {
-	f.c.noteCallee(e.M)
 	if f.lenient() && block == nil && len(args) > 0 && f.unionArm == 0 && !slices.ContainsFunc(args, f.readsUnionLocal) { // a union argument: unionArgCall first
 		// gem code: arguments the static signature cannot take (a splat, a computed keyword) are matched per call at run time, as MRI does
 		if f.probing() { // output is discarded: no dry run needed
@@ -690,7 +689,6 @@ func (f *fctx) callMethod0(n parser.Node, e *entry, recv expr, args []parser.Nod
 	} else if f.c.selfVarReturns(e, recv.typ) {
 		out.x, out.assert = assertX(goCall("any", "", out.x), "Self"), true
 	}
-	out.provisional = f.c.provisional(m, out.typ) || isAny(out.typ) && f.typedThisCall(m)
 	if armT != nil {
 		return f.narrowToArm(n, flatOpt(out), subst(armT, env))
 	}
@@ -1366,11 +1364,6 @@ func (f *fctx) gemCallForm(n parser.Node, e *entry, recv expr, args []parser.Nod
 
 func isASCII(s string) bool {
 	return !strings.ContainsFunc(s, func(r rune) bool { return r >= utf8.RuneSelf })
-}
-
-// provisional reports a round's untyped result of m, untyped only until its parameters are typed (decision 358).
-func (c *Compiler) provisional(m *Method, t Type) bool {
-	return c.round && m.roundRet && isAny(t) && !c.plainRounds()
 }
 
 // leafSelf is a generic body's Self value (self, a `self`-typed parameter) where leaf class cls's *C is wanted: one

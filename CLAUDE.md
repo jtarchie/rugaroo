@@ -35,7 +35,7 @@ RUGAROO_PRUNE_DEBUG=1 go test -run TestBootAutoload .  # gem programs: why each 
 RUGAROO_DISPATCH_DEBUG=1 go run ./cmd/rugaroo build x.rb   # why a Kernel/Object name keeps a Go method instead of a type-switch dispatcher (decisions 212-213); =all for every owner
 RUGAROO_GEM_WARNINGS=1 go run ./cmd/rugaroo gen ...       # also print gem files' warnings (skipped statements, nil constants: decision 205)
 RUGAROO_ARM_DEBUG=1 go run ./cmd/rugaroo gen ...          # why an untyped receiver's block call has no arm for a class (it raises NoMethodError there; decision 444)
-RUGAROO_TIMING=1 go run ./cmd/rugaroo gen ...             # per-phase wall time on stderr; a round is ivars, r-refine, r-rets, r-uses, r-update
+RUGAROO_TIMING=1 go run ./cmd/rugaroo gen ...             # per-phase wall time on stderr, for each pass; the pass that solves the type graph ends in `graph`, the final one in refine, infer, emit, format
 RUGAROO_NO_FILE_REUSE=1 go run ./cmd/rugaroo gen ...      # parse every source and gem file again in each pass (A/B for decision 479)
 RUGAROO_NO_OUTPUT_CACHE=1 go run ./cmd/rugaroo gen ...    # compile even when `os.UserCacheDir()/rugaroo/out/` holds this program's Go (decision 510; RUGAROO_NO_INFER_CACHE=1 turns off both caches)
 RUGAROO_INFER_GENERIC=1 go run ./cmd/rugaroo run x.rb      # a program that fails because a parameter's calls disagree is compiled again with type parameters (decision 503; off by default)

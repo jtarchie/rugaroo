@@ -181,15 +181,12 @@ type Compiler struct {
 	fiddleTwins           map[*parser.DefNode]fiddleTwin    // an extern's typed twin, by the extern's def (decision 442)
 
 	// parameter types from use (decision 146)
-	infer       *inference
-	round       bool                      // an inference round: pending parameters are untyped, their arguments recorded
-	inferDone   bool                      // the rounds ran: a parameter still untyped is an error
-	noPrune     bool                      // formatGo keeps every declaration
-	cPreamble   string                    // the C above `import "C"` under --cgo (decision 426)
-	env         envConfig                 // the RUGAROO_* environment, read when this compile started
-	uses        map[pendingKey][]paramUse // this round's arguments, by parameter key
-	pendingSeen map[pendingKey]bool       // this round's untyped parameter keys
-	roundDrops  map[pendingKey]bool       // this round's untyped parameters whose method's untyped returns were dropped (decision 383)
+	infer     *inference
+	round     bool      // the solving pass: pending parameters are untyped until the type graph types them (decision 504)
+	inferDone bool      // the solve ran: a parameter still untyped is an error
+	noPrune   bool      // formatGo keeps every declaration
+	cPreamble string    // the C above `import "C"` under --cgo (decision 426)
+	env       envConfig // the RUGAROO_* environment, read when this compile started
 }
 
 // dynState: dispatchers, wrappers and forwarders for calls on untyped values (dynamic*.go, dispatch.go).
@@ -355,7 +352,6 @@ type pathCache struct {
 // tableState: what emitTables reads (see tableInputs) and the tables' bookkeeping.
 type refineState struct {
 	refineIn, refineOut map[string]*refineRecord    // decision 433: the cache's records and this compile's
-	roundRefine         map[string]*refineRecord    // options.roundRefine (decision 444)
 	inDryRun            bool                        // inside dryRunIvarUsers
 	dryTry              bool                        // inside a refineIvars try (not its untyped baseline)
 	baseFailed          map[*Method]bool            // gem methods that fail in refineIvars' untyped baseline: their failure vetoes nothing
@@ -367,13 +363,8 @@ type refineState struct {
 	heldMemo            map[string]bool             // paramHeld's answers
 	pendingMethods      map[pendingKey]*Method      // pendingMethod's index
 	widenAt             map[pendingKey]string       // RUGAROO_TIMING: the call that widened each
-	retWalked           map[*Method]bool            // a round's methods whose return walk recorded their uses, so collectUses does not emit them (decision 491)
-	retUses             map[pendingKey][]paramUse   // the round's uses: those of the return walks that counted, then collectUses' emissions
 	retStack            []*Method                   // the methods whose returns are being inferred, innermost last
-	walks               *walkLog                    // a round's return walks: what each read (incremental.go)
 	generic             map[pendingKey]bool         // decision 503's candidates (options.generic)
-	retTainted          map[*Method]bool            // return walks whose uses do not count: one read a recursion's provisional return or past a failure
-	rs                  *roundStats                 // this inference round's counters, under RUGAROO_TIMING or RUGAROO_ROUND_DUMP
 	typesFixed          bool                        // the pass stands: what formatGo still emits (dispatchers) may widen no parameter, as nothing runs again (decision 624)
 	widenChain          bool                        // this pass runs again if it widens a parameter, so it may widen in place (decision 480)
 	pendingParams       map[pendingKey]*Param       // each inferred parameter by its key, built on first use
@@ -516,7 +507,6 @@ type options struct {
 	infer         *inference
 	generic       map[pendingKey]bool // RUGAROO_INFER_GENERIC: the parameters the final pass types with a type parameter (decision 503)
 	round         bool
-	graphOnly     bool // this round only solves the type graph (RUGAROO_TYPEGRAPH=only)
 	graphCheck    bool // and this one tries the bodies of user methods the graph gave a union parameter
 	inferDone     bool
 	seed          *Inference               // types from an earlier compile of these sources, updated by this one
@@ -544,7 +534,6 @@ type options struct {
 	post          func([]byte) []byte      // runs on the compiled Go before the output cache keeps it (the traced compile's gocheck)
 	refineIn      map[string]*refineRecord // refineIvars' records from the cache, by refineKind (decision 433)
 	refineOut     map[string]*refineRecord // out: this compile's, for the cache
-	roundRefine   map[string]*refineRecord // the previous inference round's candidates and kept typings, tried first by the next (decision 444)
 	widenRedo     int                      // final passes rerun by noteWidenPending
 	whyReport     string                   // RUGAROO_UNTYPED_REPORT: the last compile's report (emitUntypedReport)
 	droppedLazy   map[string]bool          // lazy autoload files that did not compile: left out (collectLazy)
@@ -829,24 +818,22 @@ var errGraphRepair = errors.New("graph repaired")
 
 const maxGraphRepairs = 6
 
-type compileFn func(context.Context, fs.FS, []Source, *options, bool) ([]byte, error)
-
-// graphPass links the program and types its parameters from the graph, in place of the rounds.
-func graphPass(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options, compile compileFn) error {
+// graphPass links the program and types its parameters with the type graph (decision 504): one solve and its repairs.
+func graphPass(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) error {
 	for i := range maxGraphRepairs {
-		err := graphSolve(ctx, preludeFS, sources, opts, compile)
+		err := graphSolve(ctx, preludeFS, sources, opts)
 		if err == nil && i == 0 && opts.infer.graphShapes { // ivar discovery ran before the record shapes existed: once more with them
 			opts.infer.graphShapes = false
-			err = graphSolve(ctx, preludeFS, sources, opts, compile)
+			err = graphSolve(ctx, preludeFS, sources, opts)
 		}
 		if err != nil || !opts.infer.graphUnions {
 			return err
 		}
 		// a user parameter the graph typed as a union: its methods' bodies are tried once under the graph's types, and
-		// a union that breaks one is joined without unions in the next solve, as the rounds do (decision 150)
+		// a union that breaks one is joined without unions in the next solve (decision 150)
 		opts.infer.graphUnions, opts.graphCheck = false, true
 		demoted := len(opts.infer.noUnion)
-		_ = graphSolve(ctx, preludeFS, sources, opts, compile)
+		_ = graphSolve(ctx, preludeFS, sources, opts)
 		opts.graphCheck = false
 		if len(opts.infer.noUnion) == demoted {
 			return nil
@@ -855,16 +842,16 @@ func graphPass(ctx context.Context, preludeFS fs.FS, sources []Source, opts *opt
 	return nil
 }
 
-func graphSolve(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options, compile compileFn) error {
+func graphSolve(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) error {
 	inferDone := opts.inferDone
-	opts.round, opts.graphOnly, opts.inferDone = true, true, false
-	_, err := compile(ctx, preludeFS, sources, opts, false)
+	opts.round, opts.inferDone = true, false
+	_, err := compileWith(ctx, preludeFS, sources, opts, false)
 	for i := 0; errors.Is(err, errNeedInstances) && i < maxInstanceRestarts; i++ {
 		opts.instRestarts++
-		_, err = compile(ctx, preludeFS, sources, opts, false)
+		_, err = compileWith(ctx, preludeFS, sources, opts, false)
 	}
-	opts.round, opts.graphOnly, opts.inferDone = false, false, inferDone
-	opts.infer.settling, opts.infer.resolved = true, true
+	opts.round, opts.inferDone = false, inferDone
+	opts.infer.resolved = true
 	if errors.Is(err, errInferRound) {
 		return nil
 	}
@@ -918,7 +905,7 @@ func (c *Compiler) optStoreRepair(opts *options) bool {
 			delete(c.optStorePending, k)
 		}
 	}
-	if len(c.optStorePending) == 0 || !c.env.GraphOnly || opts.infer == nil || opts.infer.optStoreRepairs >= maxGraphRepairs {
+	if len(c.optStorePending) == 0 || opts.infer == nil || opts.infer.optStoreRepairs >= maxGraphRepairs {
 		return false
 	}
 	if opts.infer.noOptStore == nil {
@@ -934,10 +921,10 @@ func (c *Compiler) optStoreRepair(opts *options) bool {
 	return true
 }
 
-// graphRepair notes the typed parameters of each gem method that did not compile, the feedback the rounds take from
+// graphRepair notes the typed parameters of each gem method that did not compile, the solve's feedback from
 // code generation; true when the graph has to be solved again without them.
 func (c *Compiler) graphRepair(opts *options) bool {
-	if !c.env.GraphOnly || opts.infer == nil || opts.infer.graphRepairs >= maxGraphRepairs {
+	if opts.infer == nil || opts.infer.graphRepairs >= maxGraphRepairs {
 		return false
 	}
 	added := 0
@@ -980,12 +967,10 @@ func (c *Compiler) widenRedo(opts *options) bool {
 	for k, t := range c.widenPending {
 		opts.infer.amendWhy(k, fmt.Sprintf("the final pass passed it a value that does not fit %s, the rounds' type: %s now (decision 444)", typeString(opts.infer.types[k]), typeString(t)))
 		opts.infer.types[k] = t
-		if c.env.GraphOnly {
-			if opts.infer.graphKeep == nil {
-				opts.infer.graphKeep = map[pendingKey]Type{}
-			}
-			opts.infer.graphKeep[k] = t
+		if opts.infer.graphKeep == nil {
+			opts.infer.graphKeep = map[pendingKey]Type{}
 		}
+		opts.infer.graphKeep[k] = t
 	}
 	if opts.env.Timing {
 		fmt.Fprintf(os.Stderr, "rugaroo: final pass again: %d parameters widened to an untyped container\n", len(c.widenPending))
@@ -1005,7 +990,7 @@ func compileRepaired(ctx context.Context, preludeFS fs.FS, sources []Source, opt
 		for errors.Is(err, errWidenRedo) || errors.Is(err, errGraphRepair) {
 			opts.skipped = nil
 			if errors.Is(err, errGraphRepair) {
-				gerr := graphPass(ctx, preludeFS, sources, opts, compileWith)
+				gerr := graphPass(ctx, preludeFS, sources, opts)
 				if gerr != nil {
 					return nil, gerr
 				}
@@ -1024,7 +1009,7 @@ func compileRepaired(ctx context.Context, preludeFS fs.FS, sources []Source, opt
 			first = was
 		}
 		opts.skipped = nil
-		gerr := graphPass(ctx, preludeFS, sources, opts, compileWith)
+		gerr := graphPass(ctx, preludeFS, sources, opts)
 		if gerr != nil {
 			if first != nil {
 				return nil, first
@@ -1049,7 +1034,7 @@ func compileOnce(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 		if opts.seed != nil {
 			defer func() { opts.seed.inf = opts.infer }()
 		}
-		roundErr := inferRounds(ctx, preludeFS, sources, opts)
+		roundErr := graphPass(ctx, preludeFS, sources, opts)
 		opts.inferDone = true
 		out, err = compileWith(ctx, preludeFS, sources, opts, false)
 		out, err = retryGeneric(ctx, preludeFS, sources, opts, compileWith, out, err)
@@ -1151,11 +1136,6 @@ func (c *Compiler) roundPass(opts *options, tick func(string)) error {
 	return errInferRound
 }
 
-// inferRounds types the program's parameters with the type graph (decision 504): one solve, its repairs, no rounds.
-func inferRounds(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) error {
-	return graphPass(ctx, preludeFS, sources, opts, compileWith)
-}
-
 // panicToError is compileWith's recover: compileError and needInfer are the compiler's own control flow; any other panic is a compiler bug, returned as an internalError so a CLI or server reports it instead of dying with a Go trace.
 func panicToError(r any, sources []Source, mainLast, errStack bool) error {
 	var err error
@@ -1212,7 +1192,6 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 		tableState:   tableState{procTypes: map[string]bool{}, procFuncs: map[string]TFunc{}, procShapes: map[string]string{}, argBoxes: map[string]bool{}, boxes: map[string]bool{}, unions: map[string]TUnion{}, unionsOut: map[string]bool{}, strLits: map[string]bool{}, pkgVars: map[string]bool{}}}
 	c.loadPath, c.gemDirs, c.pruneGems = opts.loadPath, opts.gemDirs, opts.pruneGems
 	c.refineIn, c.refineOut = opts.refineMaps()
-	c.roundRefine = opts.roundRefines()
 	c.gemSigs = opts.gemSigs
 	c.infer, c.round, c.inferDone = opts.infer, opts.round, opts.inferDone
 	c.generic = opts.generic

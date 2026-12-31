@@ -58,7 +58,7 @@ func (f *fctx) genLambda(n, block, params parser.Node, expected Type) expr {
 	}
 	env := map[string]Type{}
 	var code ast.Expr
-	if src != "" && f.c.round { // its still-untyped parameters may break the body this round: its calls must still record what they pass
+	if src != "" && f.c.round { // its still-untyped parameters may break the body in the solving pass
 		if f.attempt(func() { code = f.genClosure(n, block, sig, env) }) != nil {
 			return expr{x: leaf("nil"), typ: TFunc{Params: sig.Params, Ret: TAny{}, Proc: true, Src: src, Rest: sig.Rest}}
 		}
@@ -135,12 +135,10 @@ func (f *fctx) procSplatInvoke(recv expr, t TFunc, a parser.Node) expr {
 	f.define(goExpr(ary), goCall("rbToAry", "", f.coerceX(a, e, TAny{})))
 	codes := make([]ast.Expr, 0, len(t.Params))
 	for i := range lead {
-		f.noteUse(Param{Pending: t.Src.arg(i)}, a, TAny{})
 		el := flatOpt(expr{x: goCall("rbSplatAt", "", goExpr(ary), intLit(strconv.Itoa(i))), typ: TOpt{Elem: TAny{}}})
 		codes = append(codes, f.coerce(a, el, t.Params[i]))
 	}
 	if t.Rest {
-		f.noteUse(Param{Pending: t.Src.arg(lead)}, a, TAny{})
 		return expr{x: spreadCall(derefCode(recv.x), append(codes, selX(callOf(id("rbMidSplat"), id(ary), intLit(strconv.Itoa(lead)), intLit("0")), "s"))...), typ: t.Ret}
 	}
 	return expr{x: callOf(derefCode(recv.x), codes...), typ: t.Ret}
@@ -512,9 +510,6 @@ func (f *fctx) evalProcArg(n *parser.CallNode, b *parser.BlockArgumentNode, recv
 		f.errorf(b, "%s on a Proc that does not escape cannot rebind self (decision 164)", n.Name)
 	}
 	args, passRecv := f.evalProcArgs(n, pt, args, exec)
-	if pt.SelfPending != "" {
-		f.noteUse(Param{Pending: pt.SelfPending}, n, f.concreteSelf(recv.typ))
-	}
 	codes := make([]ast.Expr, 0, len(args)+2)
 	self := recv
 	if o, ok := recv.typ.(TOpt); ok && !isOpt(pt.Self) { // `@livecheck.instance_eval(&block)` of a Livecheck?: the object itself
@@ -722,9 +717,6 @@ func (f *fctx) procInvoke(n parser.Node, recv expr, t TFunc, args []parser.Node)
 		for i, a := range args[:last] {
 			codes[i] = f.coerce(a, f.genExpr(a, t.Params[i]), t.Params[i])
 		}
-		if t.Src.storedBlock() {
-			f.noteUse(Param{Pending: t.Src.argc(maxStoredBlockArgs + 1)}, n, TNil{}) // a splat: any count
-		}
 		spread, ok := f.anySpread(args[last:])
 		if !ok {
 			spread = &ast.CompositeLit{Type: &ast.ArrayType{Elt: id("any")}, Elts: f.anyArgsX(args[last:])}
@@ -750,21 +742,9 @@ func (f *fctx) procInvoke(n parser.Node, recv expr, t TFunc, args []parser.Node)
 		mark := f.buf.Len()
 		e := f.genExpr(a, want)
 		f.pinBeforeX(mark, codes[:i]) // `k[i += 1, i += 1]`: each argument is read at its turn
-		switch {
-		case t.Src.storedBlock(): // each argument by position, and the count (typeStoredBlock)
-			f.noteUse(Param{Pending: t.Src.arg(i)}, a, e.typ)
-		case t.Src != "":
-			f.noteUse(Param{Pending: t.Src.arg(pi)}, a, e.typ)
-		}
 		codes[i] = f.coerce(a, e, t.Params[pi])
 	}
-	if t.Src.storedBlock() {
-		f.noteUse(Param{Pending: t.Src.argc(min(len(args), maxStoredBlockArgs+1))}, n, TNil{})
-	}
 	if t.Self != nil { // an escaped block: its self is rebound by instance_eval, so Proc#call is a compile error (decision 164)
-		if t.SelfPending != "" {
-			f.noteUse(Param{Pending: t.SelfPending}, n, f.concreteSelf(f.selfType))
-		}
 		f.errorf(n, "a Proc whose self is rebound by instance_eval cannot be called with call/./[]: it takes no lexical self (decision 164)")
 	}
 	return expr{x: callOf(derefCode(recv.x), codes...), typ: t.Ret}

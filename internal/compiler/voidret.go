@@ -775,8 +775,8 @@ func (c *Compiler) widenVoid(root *Method) {
 }
 
 // joinVoid is joinReturns for such a def.
-func (c *Compiler) joinVoid(m *Method, ts []Type, ret Type) Type {
-	for i, t := range c.roundBottomReturns(m, ts) {
+func joinVoid(ts []Type, ret Type) Type {
+	for i, t := range ts {
 		if isVoid(t) {
 			t = TNil{}
 		}
@@ -843,7 +843,7 @@ func (c *Compiler) openIfRead(m *Method) {
 // joinBody is the type of m's body, whose returns are ts.
 func (c *Compiler) joinBody(m *Method, ts []Type, ret Type) Type {
 	if m.voidRet != nil {
-		return c.joinVoid(m, ts, ret)
+		return joinVoid(ts, ret)
 	}
-	return c.joinReturns(m, c.roundBottomReturns(m, ts), ret)
+	return c.joinReturns(m, ts, ret)
 }

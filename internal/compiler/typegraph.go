@@ -488,6 +488,19 @@ func (g *typeGraph) param(k pendingKey, read bool) Type {
 	}
 	return g.join(s, d)
 }
+
+// walkKey names m across compiles, where its *Method does not last.
+func walkKey(m *Method) string {
+	if m.Node == nil || m.File == nil {
+		return ""
+	}
+	owner := ""
+	if m.Owner != nil {
+		owner = m.Owner.Name
+	}
+	return m.File.posKey(m.Node.Location.StartOffset) + owner + "#" + m.Name
+}
+
 func retSlot(m *Method) string { return "r:" + walkKey(m) }
 
 func (g *typeGraph) localSlot(m *Method, name string) string {
