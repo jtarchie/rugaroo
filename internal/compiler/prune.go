@@ -33,7 +33,7 @@ type pruneMethod struct {
 	fwd  bool // a generic type's forwarder to its free func: kept only when a kept interface declares it (decision 86)
 }
 
-// pruner keeps what main reaches like a linker would; top-level names match by scope and methods by name alone, which only over-keeps (decision 49), and a method nothing selects survives only as a stub for an interface literal's run-time assertion, since named interfaces drop it instead (decision 89).
+// pruner keeps what main reaches like a linker would; top-level names match by scope and methods by name and argument count, which only over-keeps (decision 49), and a method nothing selects survives only as a stub for an interface literal's run-time assertion, since named interfaces drop it instead (decision 89).
 type pruner struct {
 	byName        map[string][]ast.Node     // funcs, type specs and value specs by declared name
 	constBlock    map[ast.Node]*ast.GenDecl // an iota block stays whole: its specs repeat the one before
@@ -42,6 +42,11 @@ type pruner struct {
 	kept          map[ast.Node]bool
 	names         map[string]bool            // identifiers used by kept code
 	methodNames   map[string]bool            // selectors used by kept code, and methods the standard library calls
+	callArgs      map[string]uint64          // the argument counts kept code calls each of methodNames with, a bit each (callable)
+	argsOf        map[*ast.SelectorExpr]int  // a called selector's argument count, from its call to visitSelector
+	stdField      map[string]bool            // kept structs' field names: true while each field of the name holds a concrete std type or a value without methods
+	fieldCalls    map[string][]selection     // what kept code selects on a field, by the field's name, until settleFields counts it
+	declaredBy    map[string][]string        // the kept named interfaces declaring a method, for sharedName
 	scoped        map[string]map[string]bool // method expressions in kept code, by type: `String.Upcase(s)` selects Upcase on String alone, `FooI.Bar(x)` on FooI and its implementers (decision 122)
 	ifaceName     map[*ast.InterfaceType]string
 	recvMethods   map[string]map[string]bool // method names by receiver type, for the `_Foo` markers that say which named interfaces a type implements
@@ -82,14 +87,17 @@ type pruner struct {
 	typeParams    map[string]bool                         // type parameter names any declaration binds
 }
 
-// newPruner drops what main cannot reach, like the linker, so a program compiles only the prelude it uses; a method matches by name on every type, which only over-keeps. Declarations arrive in batches (add, then run): the dynamic dispatchers are emitted only for what the first batch reaches.
+// newPruner drops what main cannot reach, like the linker, so a program compiles only the prelude it uses; a method matches by name and argument count on every type, which only over-keeps. Declarations arrive in batches (add, then run): the dynamic dispatchers are emitted only for what the first batch reaches.
 func newPruner(lazy map[string]bool) *pruner {
-	p := &pruner{lazy: lazy, deferred: map[ast.Stmt]string{}, descFields: map[*ast.KeyValueExpr]string{}, byName: map[string][]ast.Node{}, constBlock: map[ast.Node]*ast.GenDecl{}, kept: map[ast.Node]bool{}, names: map[string]bool{}, methodNames: map[string]bool{}, declared: map[string]bool{}, asserted: map[string]bool{}, named: map[*ast.InterfaceType]bool{}, stubs: map[*ast.FuncDecl]bool{}, pending: map[*ast.CaseClause][]string{}, written: newShapeSet(), made: newShapeSet(), funcFields: map[string][]*ast.FuncType{}, methodsByName: map[string][]*ast.FuncDecl{}, parsedShapes: map[string]*ast.FuncType{}, addrOf: map[*ast.FuncDecl]map[string]bool{}, settled: map[argKey]bool{}, tparamOwner: map[*ast.Field]*ast.FuncDecl{}, typeSwitchOf: map[*ast.AssignStmt]*ast.TypeSwitchStmt{}, strLits: map[string]bool{}, typeParams: map[string]bool{}, parked: map[*ast.Field]parkedField{}, why: map[ast.Node]ast.Node{}, scoped: map[string]map[string]bool{}, ifaceName: map[*ast.InterfaceType]string{}, recvMethods: map[string]map[string]bool{}, recvIfaces: map[string][]string{}, ifaceAnc: map[string][]string{}, scopedBy: map[string][]string{}}
+	p := &pruner{lazy: lazy, callArgs: map[string]uint64{}, argsOf: map[*ast.SelectorExpr]int{}, stdField: map[string]bool{}, fieldCalls: map[string][]selection{}, declaredBy: map[string][]string{}, deferred: map[ast.Stmt]string{}, descFields: map[*ast.KeyValueExpr]string{}, byName: map[string][]ast.Node{}, constBlock: map[ast.Node]*ast.GenDecl{}, kept: map[ast.Node]bool{}, names: map[string]bool{}, methodNames: map[string]bool{}, declared: map[string]bool{}, asserted: map[string]bool{}, named: map[*ast.InterfaceType]bool{}, stubs: map[*ast.FuncDecl]bool{}, pending: map[*ast.CaseClause][]string{}, written: newShapeSet(), made: newShapeSet(), funcFields: map[string][]*ast.FuncType{}, methodsByName: map[string][]*ast.FuncDecl{}, parsedShapes: map[string]*ast.FuncType{}, addrOf: map[*ast.FuncDecl]map[string]bool{}, settled: map[argKey]bool{}, tparamOwner: map[*ast.Field]*ast.FuncDecl{}, typeSwitchOf: map[*ast.AssignStmt]*ast.TypeSwitchStmt{}, strLits: map[string]bool{}, typeParams: map[string]bool{}, parked: map[*ast.Field]parkedField{}, why: map[ast.Node]ast.Node{}, scoped: map[string]map[string]bool{}, ifaceName: map[*ast.InterfaceType]string{}, recvMethods: map[string]map[string]bool{}, recvIfaces: map[string][]string{}, ifaceAnc: map[string][]string{}, scopedBy: map[string][]string{}}
 	for n := range stdMethodNames {
-		p.methodNames[n] = true
+		p.selectName(n)
 	}
 	return p
 }
+
+// selectName selects a method by name alone: a caller outside the program has it.
+func (p *pruner) selectName(n string) { p.methodNames[n], p.callArgs[n] = true, ^uint64(0) }
 
 // add indexes a batch; a root, or a declaration an earlier batch already named, is kept.
 func (p *pruner) add(decls []ast.Decl) {
@@ -825,7 +833,7 @@ func (p *pruner) run() {
 			}
 		}
 		for m, pf := range p.parked {
-			if name := pf.name; p.methodNames[name] || p.mustDeclare(name) || p.ifaceSelected(pf.iface, name) {
+			if name := pf.name; p.fieldCallable(m) || p.mustDeclare(name) || p.ifaceSelected(pf.iface, name) {
 				delete(p.parked, m)
 				p.queue = append(p.queue, m)
 			}
@@ -844,7 +852,7 @@ func (p *pruner) run() {
 			name := m.decl.Name.Name
 			// a selector matches unscoped, and Ruby's names (size, first, ...) are on every class: a generic
 			// type's forwarder taken on such a match would instantiate its free func for every type argument
-			selected := (p.methodNames[name] || p.scopedOn(m.recv, name)) && (!m.fwd || p.declared[name])
+			selected := (p.callable(name, m.decl.Type) || p.scopedOn(m.recv, name)) && (!m.fwd || p.declared[name])
 			switch {
 			case selected && p.stubs[m.decl]:
 				delete(p.stubs, m.decl)
@@ -860,7 +868,7 @@ func (p *pruner) run() {
 				p.queue = append(p.queue, m.decl.Recv, m.decl.Type)
 			}
 		}
-		if len(p.queue) == 0 {
+		if len(p.queue) == 0 && !p.settleFields() {
 			break
 		}
 	}
@@ -1044,31 +1052,44 @@ func (p *pruner) visit(x ast.Node) bool {
 				p.keep(d)
 			}
 		}
+	case *ast.CallExpr:
+		p.noteCall(x)
+	case *ast.StructType:
+		p.noteFields(x)
 	case *ast.SelectorExpr:
 		return p.visitSelector(x)
 	case *ast.CompositeLit:
 		return p.visitLit(x)
 	case *ast.InterfaceType:
-		for _, m := range x.Methods.List {
-			for _, mn := range m.Names {
-				p.declared[mn.Name] = true
-				if !p.named[x] {
-					p.asserted[mn.Name] = true
-				}
-			}
-		}
-		if p.named[x] {
-			for _, m := range x.Methods.List {
-				if len(m.Names) > 0 && !p.methodNames[m.Names[0].Name] && !p.mustDeclare(m.Names[0].Name) && !p.ifaceSelected(p.ifaceName[x], m.Names[0].Name) {
-					p.parked[m] = parkedField{p.ifaceName[x], m.Names[0].Name}
-					continue
-				}
-				ast.Inspect(m, p.visit)
-			}
-			return false
-		}
+		return p.visitInterface(x)
 	}
 	return true
+}
+
+// visitInterface notes the methods x declares; a named interface's wait in parked until selected. It reports true for a
+// literal, which visit then walks.
+func (p *pruner) visitInterface(x *ast.InterfaceType) bool {
+	for _, m := range x.Methods.List {
+		for _, mn := range m.Names {
+			p.declared[mn.Name] = true
+			if p.named[x] {
+				p.declaredBy[mn.Name] = append(p.declaredBy[mn.Name], p.ifaceName[x])
+			} else {
+				p.asserted[mn.Name] = true
+			}
+		}
+	}
+	if !p.named[x] {
+		return true
+	}
+	for _, m := range x.Methods.List {
+		if len(m.Names) > 0 && !p.fieldCallable(m) && !p.mustDeclare(m.Names[0].Name) && !p.ifaceSelected(p.ifaceName[x], m.Names[0].Name) {
+			p.parked[m] = parkedField{p.ifaceName[x], m.Names[0].Name}
+			continue
+		}
+		ast.Inspect(m, p.visit)
+	}
+	return false
 }
 
 // visitFunc visits a method without its name, which is no top-level one; it reports true for a func, which visit then walks.
@@ -1162,7 +1183,7 @@ func (p *pruner) releaseDesc() {
 // visitSelector records what a selector selects: nothing for a std package's member (Obj == nil: not a local such as
 // `net`, as format.go's import scan tells them apart; os.Interrupt is not class Interrupt, time.Sleep selects no
 // class's Sleep), the method on one type for a method expression (`String.Upcase(s)`; the Ident keeps the type), else
-// the name on every class. The name itself is a method or a field, so only what it is selected on is visited:
+// the name on every class, for the methods that take as many arguments (selectMethod). The name itself is a method or a field, so only what it is selected on is visited:
 // `m.Range(f)` on a sync.Map is not class Range.
 func (p *pruner) visitSelector(x *ast.SelectorExpr) bool {
 	if id, ok := x.X.(*ast.Ident); ok && id.Obj == nil && stdImports[id.Name] != "" && len(p.byName[id.Name]) == 0 {
@@ -1171,7 +1192,7 @@ func (p *pruner) visitSelector(x *ast.SelectorExpr) bool {
 	if t := p.methodExprType(x.X); t != "" {
 		p.scope(t, x.Sel.Name)
 	} else {
-		p.methodNames[x.Sel.Name] = true
+		p.selectMethod(x)
 	}
 	ast.Inspect(x.X, p.visit)
 	return false
@@ -1315,9 +1336,9 @@ func (p *pruner) ifaceSelected(iface, name string) bool {
 	return false
 }
 
-// mustDeclare reports whether every kept type has to keep a method of this name even when nothing calls it: an interface literal asserts it at run time, or it is a `_` marker (`_Foo()` decides `rescue`/`is_a?` matches through FooI).
+// mustDeclare reports whether every kept type has to keep a method of this name even when nothing calls it: an interface literal asserts it at run time, it is a `_` marker (`_Foo()` decides `rescue`/`is_a?` matches through FooI), or a named interface without a marker declares it (sharedName).
 func (p *pruner) mustDeclare(name string) bool {
-	return p.asserted[name] || (p.declared[name] && p.identity(name))
+	return p.asserted[name] || p.declared[name] && p.identity(name) || p.sharedName(name)
 }
 
 // identity: `_X()` on a kept interface, X a declared type, is what makes a value of XI an X (decision 89); other `_` methods (`_ClassOf`, `__Sleep0`) are accessors, kept only when selected.
@@ -1360,7 +1381,7 @@ func (p *pruner) slimInterfaces(f *ast.File) {
 			}
 			iface := s.(*ast.TypeSpec).Name.Name
 			slim := slices.DeleteFunc(slices.Clone(it.Methods.List), func(m *ast.Field) bool {
-				return len(m.Names) > 0 && !p.methodNames[m.Names[0].Name] && !p.mustDeclare(m.Names[0].Name) && !p.ifaceSelected(iface, m.Names[0].Name)
+				return len(m.Names) > 0 && !p.fieldCallable(m) && !p.mustDeclare(m.Names[0].Name) && !p.ifaceSelected(iface, m.Names[0].Name)
 			})
 			if len(slim) == 0 && len(it.Methods.List) > 0 && tested[iface] {
 				// emptied, it would match every value in a type switch (rbClassOf's `case Method_Any:`); a method no type

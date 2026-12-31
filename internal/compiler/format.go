@@ -143,7 +143,8 @@ func formatGo(units *goOut, lazy map[string]bool, next func(reached, selected fu
 	if !noPrune && !env.NoPrune {
 		p = newPruner(lazy)
 		for _, n := range roots { // what a library's callers may name: a func, a type or a method
-			p.names[n], p.methodNames[n] = true, true
+			p.names[n] = true
+			p.selectName(n)
 		}
 		for cls := range anyTested {
 			p.scope(cls, "_ToAny")
