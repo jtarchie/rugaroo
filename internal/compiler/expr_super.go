@@ -359,6 +359,13 @@ func (f *fctx) genContainerSuper(n parser.Node, e *entry, args *parser.Arguments
 	if f.owner == nil || !f.owner.hashBase || e.Owner != f.owner.embedder().Super {
 		f.errorf(n, "super into a primitive class method is not supported")
 	}
+	if e.Owner.RubyName == "Set" && (e.M.Name == "inspect" || e.M.Name == "to_s") { // `#<St: {1}>`: the embedded Set does not know its class (addSetNames)
+		named := *e
+		named.M = e.Owner.lookup("__inspect_as").M
+		e = &named
+		name := f.genExpr(&parser.CallNode{Location: n.GetLocation(), Name: "to_s", Receiver: &parser.CallNode{Location: n.GetLocation(), Name: "class", Receiver: &parser.SelfNode{Location: n.GetLocation()}}}, nil)
+		args, forwarding = &parser.ArgumentsNode{Location: n.GetLocation(), Arguments: []parser.Node{&exprNode{Node: n, e: name}}}, false
+	}
 	env := map[string]Type{}
 	for k, v := range e.Env {
 		env[k] = v
@@ -435,7 +442,7 @@ func (f *fctx) superBlockForm(n parser.Node, e *entry) *entry {
 // superValueInit is `super(path)` in initialize of a Pathname (String) subclass: the embedded base is Base.new(path).
 func (f *fctx) superValueInit(n parser.Node, args *parser.ArgumentsNode, forwarding bool) (expr, bool) {
 	o := f.owner
-	if f.m.Name == "initialize" && o != nil && o.hashBase && o.Super.RubyName == "Range" && o.Super.meta != nil && args != nil && len(args.Arguments) >= 2 {
+	if f.m.Name == "initialize" && o != nil && o.hashBase && o.Super.RubyName == "Range" && o.Super.meta != nil && len(f.superArgs(n, args, forwarding)) >= 2 {
 		// `super(first, last)` in a Range subclass (rubocop's DirectiveRange): the embedded Range is Range.new's, its
 		// bounds untyped as the subclass holds them (decision 444)
 		rt := TClass{C: o.Super, Args: []Type{TAny{}}}
@@ -453,10 +460,32 @@ func (f *fctx) superValueInit(n parser.Node, args *parser.ArgumentsNode, forward
 		return expr{}, false
 	}
 	base := o.embedder().Super
+	if e, ok := f.superContainerInit(n, f.superArgs(n, args, forwarding)); ok {
+		return e, true
+	}
 	if base.meta == nil || len(base.TypeParams) > 0 || o.family && !o.valueFamily() || base.mutable() && (base.meta.lookup("new") == nil || base.lookup("initialize") != nil) {
 		return expr{}, false
 	}
 	f.emitStmt(f.moveBase(n, o, goExpr(f.selfCode), f.superArgs(n, args, forwarding), nil))
+	return expr{typ: TVoid{}, done: true}, true
+}
+
+// superContainerInit is `super(items)`, `super(0)` or `super() { |h, k| ... }` in initialize of a Set or Hash subclass:
+// what the core class's own new builds from them moves into self (decision 632). With nothing passed there is nothing to do.
+func (f *fctx) superContainerInit(n parser.Node, args []parser.Node) (expr, bool) {
+	block := f.superNewBlock(n)
+	st, ok := f.selfType.(TClass)
+	if !ok { // a family's self is a type variable, its container untyped
+		st = TClass{C: f.owner}
+	}
+	if base := f.owner.embedder().Super; base.RubyName != "Set" && base.RubyName != "Hash" || len(args) == 0 && block == nil {
+		return expr{}, false
+	}
+	inner, ok := containerInst(st)
+	if !ok {
+		return expr{}, false
+	}
+	f.fillContainer(n, f.owner, goExpr(f.selfCode), inner, args, block)
 	return expr{typ: TVoid{}, done: true}, true
 }
 

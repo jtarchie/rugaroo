@@ -38,9 +38,10 @@ func (k valueKind) superName() string {
 
 // valueSpec is what a Struct.new / Data.define class declared.
 type valueSpec struct {
-	members []string // in order
-	kind    valueKind
-	kwInit  bool // Struct.new(..., keyword_init: true): new takes keywords only
+	members  []string // in order
+	kind     valueKind
+	kwInit   bool // Struct.new(..., keyword_init: true): new takes keywords only
+	inferred bool // a Struct whose members take their types from its `new` calls and writers (decision 358)
 }
 
 // classLiteralRecv is the class constant a receiver names without running
@@ -255,7 +256,7 @@ func (c *Compiler) collectValueClassAs(ctx context.Context, f *File, n *parser.C
 	}
 	// ponytail: a base's own each (Faraday::Options' yields name and value) does not answer Enumerable's one-element each, so such a class has no Enumerable
 	baseEach := slices.ContainsFunc(bases, func(b *Class) bool { return b.Methods["each"] != nil })
-	cls.value = &valueSpec{members: members, kind: kind, kwInit: kwInit == "true"}
+	cls.value = &valueSpec{members: members, kind: kind, kwInit: kwInit == "true", inferred: inferred}
 	label := "internal error: generated " + kind.String() + " does not parse"
 	sf := c.synthFile(ctx, f, n, label, valueClassSource(kind, full, members, types, kwInit, inferred, blockKwInit(call), baseEach), synthOpt{Origin: f.synthOrigin(), Pad: line - 1, Pin: true, NoPath: true})
 	sf.valueGen = true
@@ -458,9 +459,9 @@ func valueClassSource(kind valueKind, full string, members []string, types []rbs
 		pub("length", fmt.Sprintf("  #: () -> Integer\n  def length = %d\n", len(members)))
 		// each and each_pair answer self (untyped, so an override may answer anything), and blockless an Enumerator (decision 12's __name_enum)
 		pub("each", "  #: () { (untyped) -> void } -> untyped\n  def each\n    __to_a.each { |__x| yield __x }\n    self\n  end\n")
-		fmt.Fprintf(&b, "  #: () -> Enumerator[untyped]\n  def __each_enum = __to_a.each\n")
-		pub("each_pair", "  #: () { (Symbol, untyped) -> void } -> untyped\n  def each_pair\n    __to_h.each { |__k, __x| yield __k, __x }\n    self\n  end\n")
-		fmt.Fprintf(&b, "  #: () -> Enumerator[[Symbol, untyped]]\n  def __each_pair_enum = __to_h.each\n")
+		fmt.Fprintf(&b, "  #: () -> Enumerator[untyped]\n  def __each_enum = ::Struct.__enum_of(__to_a, self, \"each\")\n")
+		pub("each_pair", "  #: () { ([Symbol, untyped]) -> void } -> untyped\n  def each_pair\n    __to_h.each { |__kv| yield __kv }\n    self\n  end\n")
+		fmt.Fprintf(&b, "  #: () -> Enumerator[[Symbol, untyped]]\n  def __each_pair_enum = ::Struct.__enum_of(__to_h.to_a, self, \"each_pair\")\n")
 		// [] and []= take a member's index, Symbol or String, with MRI's errors
 		gets, sets := make([]string, 0, len(members)+1), make([]string, 0, len(members)+1)
 		for _, m := range members {
@@ -475,9 +476,10 @@ func valueClassSource(kind valueKind, full string, members []string, types []rbs
 		fmt.Fprintf(&b, "  #: (Integer | Symbol | String, untyped) -> untyped\n  def []=(__k, __v)\n    raise FrozenError, \"can't modify frozen #{self.class}: #{inspect}\" if __frozen_flag?\n    __name = __k.to_s\n    if __k.is_a?(Integer)\n%s      __name = __members.fetch(__i).to_s\n    end\n    case __name\n%s    else raise NameError, \"no member '#{__k}' in struct\"\n    end\n    __v\n  end\n", index, strings.Join(sets, ""))
 		extra := pub
 		extra("values_at", "  #: (*Integer) -> Array[untyped]\n  def values_at(*__is) = __is.map { |__i| self[__i] }\n")
-		extra("dig", "  # @dynamic\n  #: (Integer | Symbol | String, *untyped) -> untyped\n  def dig(__k, *__rest)\n    __v = self[__k]\n    return __v if __rest.empty? || __v.nil?\n    return __v.dig(__rest.fetch(0)) if __rest.size == 1\n    __v.dig(__rest.fetch(0), __rest.fetch(1))\n  end\n") // ponytail: no splat into a dynamic call, so dig goes 3 deep; build the call per depth when deeper is needed
+		extra("dig", fmt.Sprintf("  # @dynamic\n  #: (Integer | Symbol | String, *untyped) -> untyped\n  def dig(__k, *__rest)\n    return nil unless __k.is_a?(Integer) ? __k.between?(-%d, %d) : __members.include?(__k.to_sym)\n    __v = self[__k]\n    return __v if __rest.empty? || __v.nil?\n    return __v.dig(__rest.fetch(0)) if __rest.size == 1\n    __v.dig(__rest.fetch(0), __rest.fetch(1))\n  end\n", len(members), len(members)-1)) // ponytail: no splat into a dynamic call, so dig goes 3 deep; build the call per depth when deeper is needed
 		extra("select", "  #: () { (untyped) -> bool } -> Array[untyped]\n  def select(&__blk) = __to_a.select(&__blk)\n")
 		extra("filter", "  #: () { (untyped) -> bool } -> Array[untyped]\n  def filter(&__blk) = __to_a.select(&__blk)\n")
+		b.WriteString(selectEnumsSource(members))
 	} else {
 		pub("deconstruct", fmt.Sprintf("  #: () -> Array[untyped]\n  def deconstruct = [%s]\n", strings.Join(reads, ", ")))
 		// `with(k: v)` compiles to this: a copy of the receiver's class
@@ -615,6 +617,55 @@ func valueIndexNew(cls *Class, n *parser.CallNode) (*parser.CallNode, bool) {
 	call := *n
 	call.Name = "new"
 	return &call, true
+}
+
+// selectEnumsSource is a Struct's `select` and `filter` with no block, which name the Struct as MRI's do.
+func selectEnumsSource(members []string) string {
+	var b strings.Builder
+	for _, name := range []string{"select", "filter"} {
+		if !namesEach(members) && !slices.Contains(members, name) {
+			fmt.Fprintf(&b, "  #: () -> Enumerator::Select[untyped]\n  def __%s_enum = Enumerator::Select.__of(__to_a, false, %q, __inspect)\n", name, name)
+		}
+	}
+	return b.String()
+}
+
+// structIndexWriter reads `pt[0] = v`, `pt[:x] = v` and `pt["x"] = v` on a Struct whose members take their types from
+// its uses as `pt.x = v`, so v types the member as the writer's would (decision 358); "" for any other call.
+func structIndexWriter(recv Type, name string, args []parser.Node) string {
+	tc, ok := recv.(TClass)
+	if !ok || name != "[]=" || len(args) != 2 {
+		return ""
+	}
+	vr := tc.C.valueRoot()
+	if vr == nil || !vr.value.inferred {
+		return ""
+	}
+	if e := tc.C.lookup(name); e == nil || !e.M.valueGen {
+		return ""
+	}
+	member := ""
+	switch k := args[0].(type) {
+	case *parser.IntegerNode:
+		i, size := k.Value, int64(len(vr.value.members))
+		if i < 0 {
+			i += size
+		}
+		if i >= 0 && i < size {
+			member = vr.value.members[i]
+		}
+	case *parser.SymbolNode:
+		member = k.Unescaped.Value
+	case *parser.StringNode:
+		member = k.Unescaped.Value
+	}
+	if !slices.Contains(vr.value.members, member) {
+		return ""
+	}
+	if e := tc.C.lookup(member + "="); e == nil || !e.M.valueGen { // a def of the block's own is not what []= runs
+		return ""
+	}
+	return member + "="
 }
 
 // indexNew is valueIndexNew on a constant's class.

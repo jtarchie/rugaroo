@@ -229,6 +229,11 @@ func (x *StrBuf) freeze() *StrBuf { x.frozen = true; return x }
 // rbStrBuf is a new mutable String holding a copy of s.
 func rbStrBuf(s String) *StrBuf { return &StrBuf{b: []byte(s)} }
 
+// rbStrBufClone is `s.clone` of a plain String as a mutable one.
+func rbStrBufClone(s String) *StrBuf {
+	return &StrBuf{b: []byte(s), frozen: rbStrOwnFrozen(s)}
+}
+
 // setbyte is String#setbyte in place.
 func (x *StrBuf) setbyte(args ...any) any {
 	rbArity(len(args), 2, 2)

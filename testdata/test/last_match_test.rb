@@ -321,4 +321,20 @@ module LastMatchTests
       assert_equal ["expression", "assignment"], [defined?($2 || 1), defined?(_x = $2)]
     end
   end
+
+  class PastTheEndTest < Minitest::Test
+    def test_match_past_the_end
+      assert_equal ["", ""], ["".match(/\z/, 10).to_s, "ab".match(/\z/, 3).to_s]
+      assert_nil "ab".match(/b/, 9)
+      assert_equal [false, true, nil], ["ab".match?(/\z/, 3), "ab".match?(/\z/, 2), "ab".index(/\z/, 3)]
+      assert_equal "", :ab.match(/\z/, 3).to_s
+    end
+
+    def test_scan_by_a_string
+      assert_equal [["x", "x"], ["."], ["", ""]], ["axbx".scan("x"), "a.b".scan("."), "a".scan("")]
+      seen = [] #: Array[untyped]
+      assert_equal "axbx", "axbx".scan("x") { |m| seen << m }
+      assert_equal ["x", "x"], seen
+    end
+  end
 end

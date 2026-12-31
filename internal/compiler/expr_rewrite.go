@@ -28,6 +28,69 @@ func lastMatchRewrite(n *parser.CallNode) parser.Node {
 		Arguments: &parser.ArgumentsNode{Location: n.Location, Arguments: []parser.Node{gv, callArgs(n)[0]}}}
 }
 
+// mixedLit is mixedLitRewrite's node, the same one each time.
+func (c *Compiler) mixedLit(n *parser.CallNode) parser.Node {
+	if n.Name != "[]" {
+		return nil
+	}
+	if _, ok := n.Receiver.(*parser.ConstantReadNode); !ok {
+		return nil
+	}
+	return c.rewrite(n, func() parser.Node { return c.mixedLitRewrite(n) })
+}
+
+// mixedLitRewrite is `Set[1.5, 2]` as Set.new([1.5, 2]) (and Set[nil]) and `Array[1, nil]` as [1, nil]: an Array literal types its
+// elements together, so one that holds several kinds keeps each as written, where `*X` binds X from the first argument
+// and converts or refuses the rest. nil when the arguments are literals of one kind, or for any other call. The type
+// graph types the call through it too.
+func (c *Compiler) mixedLitRewrite(n *parser.CallNode) parser.Node {
+	k, ok := n.Receiver.(*parser.ConstantReadNode)
+	if !ok || n.Name != "[]" || n.Block != nil || k.Name != "Set" && k.Name != "Array" {
+		return nil
+	}
+	args := callArgs(n)
+	_, isNil := firstArg(args).(*parser.NilNode)
+	oneNil := isNil && len(args) == 1 && k.Name == "Set" // nil alone is no element type
+	if !oneNil && (len(args) < 2 || litKind(args[0]) != "" && !slices.ContainsFunc(args, func(a parser.Node) bool { return litKind(a) != litKind(args[0]) })) {
+		return nil
+	}
+	if _, kw := args[len(args)-1].(*parser.KeywordHashNode); kw {
+		return nil
+	}
+	if e := c.classes[k.Name].meta.lookup("[]"); e == nil || e.M.File == nil || !e.M.File.isPrelude() || c.userNames(k.Name) {
+		return nil
+	}
+	lit := &parser.ArrayNode{Location: n.Arguments.Location, Elements: args}
+	if k.Name == "Array" {
+		return lit
+	}
+	return &parser.CallNode{Location: n.Location, Receiver: n.Receiver, Name: "new", Arguments: &parser.ArgumentsNode{Location: n.Arguments.Location, Arguments: []parser.Node{lit}}}
+}
+
+// userNames reports a class or module of the program's own whose name ends in name, which the bare constant may mean.
+func (c *Compiler) userNames(name string) bool {
+	return c.accessorAny.get(c, name+" (a class)", func() bool {
+		return slices.ContainsFunc(c.classList, func(k *Class) bool {
+			return strings.HasSuffix(k.RubyName, "::"+name) && k.File != nil && !k.File.isPrelude()
+		})
+	})
+}
+
+// litKind names the class of a scalar literal, "" for any other expression.
+func litKind(n parser.Node) string {
+	switch n.(type) {
+	case *parser.IntegerNode:
+		return "Integer"
+	case *parser.FloatNode:
+		return "Float"
+	case *parser.StringNode, *parser.InterpolatedStringNode:
+		return "String"
+	case *parser.SymbolNode, *parser.InterpolatedSymbolNode:
+		return "Symbol"
+	}
+	return ""
+}
+
 // unsentLastMatch is `Regexp.send(:last_match, ...)` (or public_send, __send__) as the plain call it names, so it reads the frame's $~ too; n otherwise.
 func unsentLastMatch(n *parser.CallNode) *parser.CallNode {
 	args := callArgs(n)
@@ -49,6 +112,9 @@ func unsentLastMatch(n *parser.CallNode) *parser.CallNode {
 // frozen proc literal at its expected type (decision 226).
 func (f *fctx) genCallRewrite(n *parser.CallNode, expected Type) (expr, bool) {
 	if rw := lastMatchRewrite(n); rw != nil {
+		return f.genExpr(rw, expected), true
+	}
+	if rw := f.c.mixedLit(n); rw != nil {
 		return f.genExpr(rw, expected), true
 	}
 	if r, ok := n.Receiver.(*parser.CallNode); ok && r.Name == "singleton_class" && r.Arguments == nil && n.Block == nil &&

@@ -271,6 +271,8 @@ func (c *Compiler) resolvePending(m *Method, prm *Param, pp pendingParam) {
 	prm.Pending = pp.key
 	t, how := c.pendingType(pp.key, m.File)
 	switch {
+	case how == pendTyped && isNil(t) && m.attrWriter && c.userFile(m.File):
+		prm.Type, prm.UncalledWriter, prm.NilWriter = TAny{}, true, true
 	case how == pendTyped:
 		prm.Type = t
 		if isNil(prm.Type) && c.pruneGems && c.gemFile(m.File) { // a gem's adapters and dynamic calls pass it what no typed call did

@@ -1678,11 +1678,10 @@ class Counted < Hash
   def n = @n
 end
 p Counted[1 => 2].n
--- hash_family_new_with_a_block.rb --
-# error: Fam2.new with a block is not supported
-class Fam < Hash; end
-class Fam2 < Fam; end
-p Fam2.new { |_, k| k + 1 }[1]
+-- set_subclass_classify.rb --
+# error: main.rb:3: classify of a St is not supported
+class St < Set; end
+p St.new([1, 2]).classify { |x| x.odd? }
 -- constant_under_a_condition_from_a_local.rb --
 # error: constant TOP is assigned under a condition from a local: give it a type
 unless ENV["RUGAROO_TEST_UNSET"]

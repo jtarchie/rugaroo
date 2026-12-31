@@ -3131,4 +3131,28 @@ module NumberTests
       assert_equal "0.33333333333333333333333333333333333333", format("%.38f", 1r / 3)
     end
   end
+
+  class ZeroRemainderTest < Minitest::Test
+    def test_remainder_of_zero
+      [0, 0.0].each { |z| assert_raises(ZeroDivisionError) { 1.5.remainder(z) } }
+      assert_raises(ZeroDivisionError) { 5.remainder(0.0) }
+      assert_equal [1.5, -0.5], [5.5.remainder(2), -2.5.remainder(2)]
+      assert_raises(ZeroDivisionError) { 5 % 0.0 }
+    end
+  end
+
+  class UntypedRadixTest < Minitest::Test
+    #: (untyped) -> untyped
+    def loose(x) = x
+
+    #: () -> Integer?
+    def maybe = 10
+
+    def test_to_s_keeps_its_argument
+      assert_equal ["a", "1010", "10"], [loose(10).to_s(16), loose(10).to_s(2), loose(10).to_s]
+      assert_equal "a", maybe.to_s(16)
+      assert_raises(ArgumentError) { loose("a").to_s(16) }
+      assert_raises(ArgumentError) { loose(nil).to_s(16) }
+    end
+  end
 end

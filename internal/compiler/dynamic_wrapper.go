@@ -961,6 +961,9 @@ func (c *Compiler) emitHashKeyMiss(f *fctx, m *Method, env map[string]Type, req 
 		miss = "rbElem(Opt(Hash_Default[" + c.goType(env["K"]) + ", " + c.goType(env["V"]) + "](self)))"
 	}
 	f.openIf(&ast.ExprStmt{X: leaf("_, ok := rbConv[" + c.goType(t) + "](" + c.dynArg0() + ")")}, &ast.UnaryExpr{Op: token.NOT, X: leaf("ok")})
+	if m.Name == "delete" { // a miss on a frozen Hash still raises
+		f.exprStmt(goCall("self.rbCheckFrozen", ""))
+	}
 	f.emitStmtIn("\t", &ast.ReturnStmt{Results: []ast.Expr{goExpr(miss)}})
 	f.closeBlock()
 }

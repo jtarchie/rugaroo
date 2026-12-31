@@ -37,6 +37,14 @@ type rbHashView interface {
 	rbCheckFrozen()
 }
 
+// rbAnyKey is a typed key as an untyped Hash or Set holds it: a tuple is an Array there, which an Array found equal to it must hash as.
+func rbAnyKey(k any) any {
+	if t, ok := k.(interface{ _Tuple() *Array[any] }); ok {
+		return t._Tuple()
+	}
+	return rbUnbox(k)
+}
+
 // rbTupleArray is a tuple value as the Array untyped code sees (decision 22): a mixed literal (`[left, right, :name]`)
 // is a Go tuple, and one held in a union reaches a dispatcher unconverted. An Array is a view already: not ok.
 func rbTupleArray(recv any) (*Array[any], bool) {

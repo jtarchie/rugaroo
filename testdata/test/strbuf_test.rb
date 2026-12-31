@@ -630,4 +630,43 @@ module StrbufTests
       assert_equal %w[ab ab], [o.out, k]
     end
   end
+
+  # clone keeps a String frozen; dup and clone(freeze: false) do not.
+  class CloneFrozenTest < Minitest::Test
+    class Holder
+      def initialize(s) = @s = s
+      def copy = @s.clone
+    end
+
+    def test_clone_of_a_frozen_string
+      s = [1].join.freeze
+      r = s.clone
+      assert_predicate r, :frozen?
+      assert_raises(FrozenError) { r << "x" }
+      assert_raises(FrozenError) { r.chomp! }
+      assert_equal ["1", "1"], [s, r]
+      c = Holder.new([2].join.freeze).copy
+      assert_raises(FrozenError) { c << "x" }
+    end
+
+    def test_unfrozen_copies
+      s = [1].join.freeze
+      a = s.dup
+      b = s.clone(freeze: false)
+      a << "x"
+      b << "y"
+      assert_equal ["1", "1x", "1y"], [s, a, b]
+      u = [1].join.clone
+      u << "z"
+      assert_equal "1z", u
+      f = [1].join.clone(freeze: true)
+      assert_raises(FrozenError) { f << "z" }
+    end
+
+    def test_replace_alone_builds
+      r = [1].join
+      r.replace("c")
+      assert_equal "c", r
+    end
+  end
 end

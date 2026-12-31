@@ -38,6 +38,10 @@ class Struct < Object
     return blk(s)
   }
 
+  # A generated struct's blockless each and each_pair: what they yield, and the struct that inspect names and a block given later answers.
+  #: [X] (Array[X], untyped, String) -> Enumerator[X]
+  def self.__enum_of(items, obj, name) = %x{ return rbEnumOf(Array_Each(items), obj, string(name), func() *Integer { n := Integer(len(items.s)); return &n }, nil) }
+
   #: (untyped, untyped) -> String
   def self.__inspect_in(x, seen) = %x{ return rbInspectIn(x, rbSeenOf(seen)) }
 

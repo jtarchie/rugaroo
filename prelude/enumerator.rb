@@ -237,7 +237,7 @@ class Enumerator < Object
     def to_a = %x{ self.items }
 
     #: () -> Map[untyped]
-    def _to_any = %x{ return &Enumerator_Map[any]{items: self.items._ToAny()} }
+    def _to_any = %x{ return &Enumerator_Map[any]{items: self.items._ToAny(), shown: self.shown} }
 
     #: () -> String
     def inspect = "#<Enumerator: #{__shown.empty? ? to_a.inspect : __shown}:map>"
@@ -246,10 +246,17 @@ class Enumerator < Object
   # Blockless filter_map: its with_index keeps the block's truthy results, as MRI's does (decision 496).
   # @rbs generic E
   # @shown_as Enumerator
-  # @go_type struct { items *Array[E] }
+  # @go_type struct { items *Array[E]; shown string }
   class FilterMap < Object
     #: [X] (Array[X]) -> FilterMap[X]
     def self.new(items) = %x{ return &Enumerator_FilterMap[X]{items: items} }
+
+    # An Enumerable's blockless filter_map: the elements, and the receiver's inspect (as Map.__of).
+    #: [X] (Array[X], String) -> FilterMap[X]
+    def self.__of(items, shown) = %x{ return &Enumerator_FilterMap[X]{items: items, shown: string(shown)} }
+
+    #: () -> String
+    def __shown = %x{ return String(self.shown) }
 
     #: [U] (?Integer) { (E, Integer) -> U? } -> Array[U]
     def with_index(offset = 0)
@@ -278,10 +285,10 @@ class Enumerator < Object
     def to_a = %x{ self.items }
 
     #: () -> FilterMap[untyped]
-    def _to_any = %x{ return &Enumerator_FilterMap[any]{items: self.items._ToAny()} }
+    def _to_any = %x{ return &Enumerator_FilterMap[any]{items: self.items._ToAny(), shown: self.shown} }
 
     #: () -> String
-    def inspect = "#<Enumerator: #{to_a.inspect}:filter_map>"
+    def inspect = "#<Enumerator: #{__shown.empty? ? to_a.inspect : __shown}:filter_map>"
   end
 
   # A blockless call whose block would change the receiver or shape the result (Array#keep_if, Hash#select, find):
