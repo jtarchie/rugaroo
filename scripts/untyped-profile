@@ -26,10 +26,11 @@ Site = Struct.new(:prog, :name, :calls, :types, :root, :why) do
   end
 end
 
-opts = { jobs: [Etc.nprocessors / 3, 1].max, top: 20 }
+opts = { jobs: [Etc.nprocessors / 3, 1].max, top: 20, by: "sites" }
 OptionParser.new do |o|
-  o.banner = "usage: scripts/untyped-profile [--bin RUGAROO] [--keep DIR] [--top N] [-j N] FILE..."
+  o.banner = "usage: scripts/untyped-profile [--bin RUGAROO] [--by sites|calls] [--keep DIR] [--top N] [-j N] FILE..."
   o.on("--bin PATH", "a built rugaroo CLI (default: go build ./cmd/rugaroo)") { |b| opts[:bin] = File.expand_path(b) }
+  o.on("--by WHAT", %w[sites calls], "rank roots by one-type call sites (default) or by a program's share of calls run") { |w| opts[:by] = w }
   o.on("--keep DIR", "keep the reports and hits there, and reuse the ones it has") { |d| opts[:keep] = File.expand_path(d) }
   o.on("--top N", Integer, "how many roots to list (default 20)") { |n| opts[:top] = n }
   o.on("-j N", Integer, "programs at a time (default a third of the CPUs)") { |n| opts[:jobs] = n }
@@ -103,15 +104,20 @@ all.each do |list|
   puts format("%-28s %8d %12d %8s %8s %8s", list.first.prog, list.size, total, *%w[one nil+one many].map { |v| by[v] || "-" })
 end
 
-# A program's share, not its count, ranks a root: one hot loop would otherwise hide every other program.
+# By sites, a root is ranked by the code a rule would type, over every program it is in: a site that saw one type is one
+# to win. By calls, a program's share ranks it, not its count: one hot loop would otherwise hide every other program.
 totals = all.to_h { |l| [l.first.prog, l.sum(&:calls)] }
 share = ->(s) { s.calls.fdiv(totals[s.prog]) }
-puts "", "roots by share of their program's dynamic calls (sites that saw one type first)"
-ranked = all.flatten.group_by { |s| [s.prog, s.root] }.sort_by { |_, v| [-v.sum(&share), v.first.name] }
-ranked.first(opts[:top]).each_with_index do |((prog, root), list), i|
-  one = list.reject { |s| s.verdict == "many" }
+one_type = ->(list) { list.reject { |s| s.verdict == "many" } }
+rank = opts[:by] == "sites" ? ->(list) { one_type[list].size } : ->(list) { list.sum(&share) }
+puts "", "roots by #{opts[:by] == "sites" ? "call sites that saw one type" : "share of their program's dynamic calls"}"
+ranked = all.flatten.group_by { |s| opts[:by] == "sites" ? s.root : [s.prog, s.root] }.values.sort_by { |v| [-rank[v], v.first.name] }
+ranked.first(opts[:top]).each_with_index do |list, i|
+  one = one_type[list]
   total = list.sum(&:calls)
-  puts format("%3d. %5.1f%%  %s: %s", i + 1, 100 * list.sum(&share), prog, root)
+  progs = list.group_by(&:prog).map { |prog, l| "#{prog} #{l.size}" }
+  puts format("%3d. %s  %s", i + 1, opts[:by] == "sites" ? format("%4d", one.size) : format("%5.1f%%", 100 * rank[list]), list.first.root)
+  puts "      in: #{progs.join(", ")}"
   puts "      why: #{list.first.why}"
   puts "      one type at #{one.size} of #{list.size} sites, #{percent(one.sum(&:calls), total)} of #{total} executions"
   list.max_by(4, &:calls).each do |s|

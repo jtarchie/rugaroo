@@ -56,3 +56,10 @@ Decision 641 types a gem's `@@x = {}` from what its methods store. kramdown's dy
 Go, not only speed: a typed receiver is a direct call the Go compiler checks, and its result types what comes after it.
 Run time did not change here, as a dynamic call that finds its class in the switch is cheap. Two parameters now
 hold 66% of the rest: `add_text(tree)` and `update_tree(element)`, both always a `Kramdown::Element`.
+
+## Rank by sites, not calls
+
+Calls run favour a hot loop; the aim is typed code. So `scripts/untyped-profile` now ranks by the call sites that saw one
+type, over every program (`--by calls` is the old order). What leads then is a cause the first table missed: a module
+or base class that reads an ivar only its includer or subclass sets, which is read by name and untyped (decisions 324,
+330): 198 of the seven programs' static sites (Sinatra 71, Sidekiq 63, kramdown 44, Faraday 18, Roda 2).
