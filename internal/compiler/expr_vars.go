@@ -116,6 +116,9 @@ func (f *fctx) joinIvar(iv *Ivar, val expr, value parser.Node) {
 		iv.Type = t
 		return
 	}
+	if f.m != nil && f.m.valueGen && f.m.attrWriter && (isNil(val.typ) || isOpt(val.typ)) { // `pt.x = nil`: a member typed from its uses may be nil (decision 358)
+		iv.Type = optOf(iv.Type)
+	}
 	if fitsValue(val, iv.Type) {
 		return
 	}
@@ -196,8 +199,11 @@ func (f *fctx) uncalledWriter(n *parser.InstanceVariableWriteNode) bool {
 	if f.m == nil || !f.m.attrWriter || len(f.m.Params) != 1 || !f.m.Params[0].UncalledWriter {
 		return false
 	}
-	if _, ok := n.Value.(*parser.LocalVariableReadNode); !ok || f.c.writerReachable(f.m.Name) {
+	if _, ok := n.Value.(*parser.LocalVariableReadNode); !ok || !f.m.Params[0].NilWriter && f.c.writerReachable(f.m.Name) {
 		return false
+	}
+	if iv := f.c.findIvar(f.owner, n.Name); iv != nil && f.m.valueGen && f.m.Params[0].NilWriter {
+		iv.Type = optOf(iv.Type)
 	}
 	if f.c.uncalledWriters == nil {
 		f.c.uncalledWriters = map[*Method]ivarKey{}
@@ -378,8 +384,10 @@ func (f *fctx) classVar(n parser.Node, name string) *Const {
 	return nil
 }
 
-func (f *fctx) lookupClassVar(name string) *Const {
-	cls := f.owner
+func (f *fctx) lookupClassVar(name string) *Const { return f.c.classVarFrom(f.owner, f.lex, name) }
+
+// classVarFrom is @@name as cls's code, written inside lex, reads it.
+func (c *Compiler) classVarFrom(cls *Class, lex []*Class, name string) *Const {
 	if cls != nil && cls.metaOf != nil {
 		cls = cls.metaOf
 	}
@@ -393,8 +401,8 @@ func (f *fctx) lookupClassVar(name string) *Const {
 	}
 	// Ruby looks @@x up from the lexical class: a module's method copied into its includer or prepender reads the
 	// module's (decision 241)
-	if len(f.lex) > 0 {
-		for _, a := range f.lex[len(f.lex)-1].ancestors() {
+	if len(lex) > 0 {
+		for _, a := range lex[len(lex)-1].ancestors() {
 			if k := a.cvars[name]; k != nil {
 				return k
 			}

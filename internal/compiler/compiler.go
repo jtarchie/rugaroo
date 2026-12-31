@@ -36,6 +36,7 @@ type Compiler struct {
 	orderGraph *callGraph // what each def assigns and calls, for operands' order (evalorder.go)
 	// grouped state; fields are promoted, so c.name still works
 	accessorAny classMemo[string, bool] // anyClassHasAccessor's
+	userFreezes lazyBool                // keepsFrozen's: a user's file names freeze or freezes its literals
 	disk        *disk                   // every look at the file system, recorded for the caches' manifest (decisions 430, 633)
 	dynState
 	memoState
@@ -83,6 +84,7 @@ type Compiler struct {
 	needRequireTable      bool                         // a require of a computed name: rbRequireComputed checks it against the compiled files (decision 246)
 	programFile           *File                        // the file $0 names: the main file, or a traced compile's -main (decisions 241, 288)
 	constList             []*Const
+	openCvars             map[string]*Const // openClassVars, once asked
 	globals               map[string]*Const // a program's own $globals, by name (decision 361)
 	hooks                 []classHook       // main.rb's inherited/included/extended sites
 	topDefList            []*Method

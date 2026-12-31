@@ -176,8 +176,16 @@ func (f *fctx) coerceToTuple(n parser.Node, e expr, to TTuple) ast.Expr {
 		}
 		return &ast.CompositeLit{Type: f.c.goTypeX(to), Elts: codes}
 	}
-	if _, ok := e.typ.(TClass); ok && e.lit || isNil(e.typ) && f.pass == 2 && !f.lenient() { // `{a: 1}.chain([1])`: a number is no pair, nor is nil
-		f.errorf(n, "%s where %s is expected", e.typ, to)
+	switch from := e.typ.(type) {
+	case TClass, TNil: // `{a: 1}.count(:a)`: a Symbol is no pair
+		if e.lit || !f.lenient() && !f.nilAsZero() {
+			f.errorf(n, "%s where %s is expected", e.typ, to)
+		}
+	case TTuple:
+		if !f.lenient() && len(from.Elems) != len(to.Elems) {
+			f.errorf(n, "%s where %s is expected", e.typ, to)
+		}
+	case TAny, TFunc, TOpt, TStrBuf, TUnion, TVar, TVoid:
 	}
 	return nodeOf(e)
 }
@@ -215,7 +223,7 @@ func (f *fctx) coerceToVar(n parser.Node, e expr, to TVar) ast.Expr {
 	}
 	if _, void := e.typ.(TVoid); !void && to.Name != "Self" && f.c.goType(to) == to.Name && !isNilIdent(e.x) { // a concrete value (a gem's untyped one too) for a type parameter in scope (Hash's V): checked at run time, decision 20
 		from := f.c.goType(e.typ)
-		if from == "any" && f.lenient() {
+		if from == "any" && (f.lenient() || isAny(e.typ)) {
 			return f.noteConv(n, rbAsCall(to.Name, nodeOf(e), to.Name))
 		}
 		if from != "any" && from != to.Name && from != "" {
@@ -721,6 +729,9 @@ func (f *fctx) coerceToOpt(n parser.Node, e expr, to TOpt) ast.Expr {
 		}
 		return leaf("nil")
 	case isOpt(e.typ):
+		if f.pass != 1 && !f.lenient() && !isNilIdent(e.x) && coreApart(classOf(stripOpt(e.typ)), classOf(to.Elem)) {
+			f.errorf(n, "%s where %s is expected", e.typ, to) // `c ||= b`, a Float? for a String?: Go's types differ
+		}
 		if valOpt(to) && !valOpt(e.typ) { // ponytail: a *T box of another class where Integer?/Float? is wanted
 			return goCall("rbOptFromPtr", "", nodeOf(e))
 		}
@@ -970,6 +981,13 @@ func (c *Compiler) typedContainer(t TClass) bool {
 		return slices.ContainsFunc(t.Args, func(a Type) bool { return !isAny(a) })
 	}
 	return false
+}
+
+// coreApart reports two core classes, numbers too, of which neither is the other's superclass: no value of one is one of
+// the other, and Go has no conversion.
+func coreApart(a, b *Class) bool {
+	core := func(k *Class) bool { return k != nil && k.GoType != "" && !k.IsModule && !k.universal }
+	return a != b && core(a) && core(b) && !a.isSubclassOf(b) && !b.isSubclassOf(a)
 }
 
 // otherCoreClass reports two unrelated core value classes (Integer and Range), neither a module nor a number.

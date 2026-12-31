@@ -86,6 +86,9 @@ func fitsValue(e expr, to Type) bool {
 // with := or used as a receiver would otherwise become int/string/bool.
 func (f *fctx) materialize(e expr) ast.Expr {
 	if e.lit {
+		if valOpt(e.typ) && isNilIdent(e.x) { // a struct, which nil does not convert to
+			return emptyLit(f.c.goType(e.typ))
+		}
 		return callOf(f.c.goTypeX(e.typ), xOf(e))
 	}
 	return xOf(e)

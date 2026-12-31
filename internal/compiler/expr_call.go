@@ -429,6 +429,8 @@ func coreEach(m *Method) bool {
 		name = "%"
 	case strings.HasPrefix(name, "__step_"):
 		name = "step"
+	case strings.HasSuffix(name, "_view"): // `__each_cons_view` (decision 386)
+		name = strings.TrimSuffix(strings.TrimPrefix(name, "__"), "_view")
 	}
 	return (eachReturnsSelf[name] || coreReturnsSelf[name]) && m.File != nil && m.File.isPrelude() && isVoid(m.Ret)
 }
@@ -448,6 +450,9 @@ var storeNames = map[string]bool{"<<": true, "push": true, "append": true, "unsh
 func (f *fctx) genMethodCall(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
 	block = f.c.spreadBlock(f.yieldRecv(recv.typ), name, args, block)
 	name = f.c.calledName(f.f, recv.typ, n, name)
+	if w := structIndexWriter(recv.typ, name, args); w != "" {
+		name, args = w, args[1:]
+	}
 	if e, ok := f.pValue(n, recv, name, args, block); ok {
 		return e
 	}
@@ -921,6 +926,11 @@ func (f *fctx) classCall(n parser.Node, t TClass, recv expr, name string, args [
 		}
 		return f.genDynCall(n, anyRecv, name, args)
 	}
+	if ba, ok := block.(*parser.BlockArgumentNode); ok && f.lenient() && e.M.Block == nil && !dynEnumNames[name] && e.M.File != nil && e.M.File.isPrelude() && f.isBlockParam(ba.Expression) {
+		// a gem forwards the &block it may not have been given to a core method that takes none (Sequel's
+		// `dataset.first(*args, &block)`): the dispatcher drops it (decision 640); dynEnumBlock's arms are typed calls that come back here
+		return f.universalBlockCall(n, withNode(f.coerce(n, recv, TAny{}), TAny{}), name, args, block)
+	}
 	if x, ok := f.untypedCmpOp(n, t, recv, e, args, block); ok {
 		return x
 	}
@@ -1105,8 +1115,8 @@ func (f *fctx) assignedValue(n parser.Node, args []parser.Node, write func([]par
 		return e // the setter never generated the value as an expression
 	}
 	f.emitExprStmt(n, e)
-	if isNilIdent(val.x) { // `x = (h.default = nil)`: nil whatever the setter takes, and Go's nil has no type of its own
-		return expr{x: val.x, typ: TNil{}, done: true}
+	if isNil(val.typ) {
+		return expr{x: leaf("nil"), typ: TNil{}, lit: true}
 	}
 	if val.lit {
 		val.x = callOf(f.c.goTypeX(val.typ), xOf(val))

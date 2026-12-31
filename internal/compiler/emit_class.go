@@ -48,6 +48,8 @@ func (c *Compiler) emitCopyState(cls *Class) {
 		c.emitDup(cls)
 	case cls.hashBase && strings.Contains(cls.Super.GoType, "rbLitFrozen"):
 		c.emitLitFrozen(cls)
+	case cls.holdsString():
+		c.emitStrState(cls)
 	}
 }
 

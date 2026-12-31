@@ -508,6 +508,18 @@ func (c *Compiler) universalType(name string, argc int) Type {
 	return nil
 }
 
+// universalText is to_s or inspect of a value of unknown type.
+func (f *fctx) universalText(n parser.Node, recv expr, name string, args []parser.Node) expr {
+	if len(args) > 0 { // `x.to_s(16)`: an Integer's radix, or a class's own parameter
+		return f.genDynCall(n, recv, name, args)
+	}
+	fn := map[string]string{"to_s": "rbToS", "inspect": "rbInspect"}[name]
+	if f.c.keepsToS(f.f, n) {
+		return expr{x: goCall(fn+"Kept", "", f.coerce(n, recv, TAny{})), typ: TAny{}}
+	}
+	return expr{x: goCall(fn, "", xOf(recv)), typ: f.c.universalType(name, 0)}
+}
+
 // universalCall handles Kernel-level methods on values of unknown type.
 func (f *fctx) universalCall(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr { //nolint:cyclop // one case per form of call
 	if block != nil {
@@ -523,16 +535,8 @@ func (f *fctx) universalCall(n parser.Node, recv expr, name string, args []parse
 		return f.genDynCall(n, recv, name, args)
 	}
 	switch name {
-	case "to_s":
-		if f.c.keepsToS(f.f, n) {
-			return expr{x: goCall("rbToSKept", "", f.coerce(n, recv, TAny{})), typ: TAny{}}
-		}
-		return expr{x: goCall("rbToS", "", xOf(recv)), typ: f.c.universalType(name, 0)}
-	case "inspect":
-		if f.c.keepsToS(f.f, n) {
-			return expr{x: goCall("rbInspectKept", "", f.coerce(n, recv, TAny{})), typ: TAny{}}
-		}
-		return expr{x: goCall("rbInspect", "", xOf(recv)), typ: f.c.universalType(name, 0)}
+	case "to_s", "inspect":
+		return f.universalText(n, recv, name, args)
 	case "to_json":
 		return expr{x: goCall("rbToJson", "", append([]ast.Expr{xOf(recv)}, f.jsonArgs(args)...)...), typ: f.cls("String")}
 	case "nil?":

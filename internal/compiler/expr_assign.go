@@ -122,8 +122,13 @@ func (f *fctx) genOrAssignLocal(n *parser.LocalVariableOrWriteNode) expr {
 	if isNil(v.typ) { // only ever nil so far (`x = nil; x ||= v`): an assignment, which widens x to T?
 		return f.assignLocal(n, n.Name, f.genExpr(n.Value, nil), nil)
 	}
+	mark := f.buf.Len()
 	e := f.genOrAssign(n, expr{x: goExpr(v.goName), typ: v.typ}, n.Value)
+	f.noteNilFlow(n.Name, n.Value)
 	if info := f.localInfo(n.Name); info != nil {
+		if f.buf.Len() == mark && info.reads > 0 {
+			info.reads-- // never nil or false: no Go reads it here
+		}
 		if !isAncestorBlock(info.declBlock, f.block) {
 			info.hoist = true
 		}
@@ -131,7 +136,7 @@ func (f *fctx) genOrAssignLocal(n *parser.LocalVariableOrWriteNode) expr {
 	if isOpt(v.typ) && !isOpt(e.typ) && (!f.lenient() || !f.mayBeNil(n.Value)) {
 		f.applyNarrow([]narrowInfo{{local: v, typ: e.typ}}) // non-nil from here on
 	}
-	if nw, ok := f.narrowUnion(v, func(m Type) bool { return !isNil(m) }); ok && !isNil(e.typ) {
+	if nw, ok := f.narrowUnion(v, func(m Type) bool { return !isNil(m) }); ok && !isNil(e.typ) && !f.mayBeNil(n.Value) {
 		f.applyNarrow([]narrowInfo{nw}) // a union's nil is gone from here on (decision 150)
 		return expr{x: nw.code, typ: nw.typ, done: true}
 	}
@@ -146,7 +151,8 @@ func (f *fctx) mayBeNil(n parser.Node) bool {
 	if catchCompileError(func() { t = f.probeType(n, nil) }) != nil || t == nil {
 		return true
 	}
-	return isAny(t) || isOpt(t) || isNil(t) || isVoid(t)
+	u, isU := t.(TUnion)
+	return isAny(t) || isOpt(t) || isNil(t) || isVoid(t) || isU && slices.ContainsFunc(u.Members, isNil)
 }
 
 func (f *fctx) genOrAssignIvar(n *parser.InstanceVariableOrWriteNode) expr {
@@ -459,6 +465,9 @@ func (f *fctx) genMultiWrite(n *parser.MultiWriteNode) expr {
 	if arr, ok := n.Value.(*parser.ArrayNode); ok && n.Rest == nil && len(n.Rights) == 0 && len(arr.Elements) == len(n.Lefts) && !slices.ContainsFunc(arr.Elements, isSplat) {
 		for i, v := range f.multiLiteral(arr, n.Lefts) {
 			f.noteTargetWhy(arr.Elements[i], v)
+			if lv, ok := n.Lefts[i].(*parser.LocalVariableTargetNode); ok {
+				f.noteNilFlow(lv.Name, arr.Elements[i])
+			}
 			f.assignTarget(n.Lefts[i], v)
 		}
 		f.targetWhy = why{}
@@ -794,7 +803,7 @@ func (f *fctx) assignTarget(target parser.Node, v expr) {
 		f.assignTo(to, code)
 		f.markIvar(iv)
 	case *parser.MultiTargetNode:
-		if isNil(v.typ) { // `(a, b), c = nil`: no value to hold, as in genMultiWrite
+		if isNil(v.typ) { // `(a, b), c = nil, 1`: no value to hold
 			f.destructureInto(t, v, t.Lefts, t.Rest, t.Rights)
 			return
 		}
@@ -870,11 +879,14 @@ func (f *fctx) multiLiteral(arr *parser.ArrayNode, lefts []parser.Node) []expr {
 		e := f.genExpr(el, f.targetType(lefts[i]))
 		if isNil(e.typ) {
 			t := f.targetType(lefts[i])
+			e = f.valueOf(e)
+			if !e.noreturn { // a nil local's own slot may hold another type than the target's
+				e.x, e.view = leaf("nil"), nil
+			}
 			if t == nil || !isOpt(t) && !isAny(t) { // a nil its target's type has no room for: the target's own write says so, or widens
-				vals = append(vals, f.valueOf(e))
+				vals = append(vals, e)
 				continue
 			}
-			e = f.valueOf(e)
 			e.typ = t
 		}
 		tmp := f.newTmp()

@@ -24,6 +24,7 @@ type envConfig struct {
 	ArmDebug      bool   // RUGAROO_ARM_DEBUG: print why an arm of an untyped receiver's block call does not compile
 	GopoisonDump  string // RUGAROO_GOPOISON_DUMP: path prefix for the Go before rejected gem methods become stubs
 	DynCount      bool   // RUGAROO_DYN_COUNT: each dynamic call site counts its executions; the binary writes them to $RUGAROO_DYN_HITS at exit (dynhits.go)
+	DynTypes      bool   // RUGAROO_DYN_COUNT=types: and the Go type of every receiver each site saw
 	UntypedWhy    bool   // RUGAROO_UNTYPED_WHY: each dynamic-call warning names where its untyped receiver came from
 	CodegenCheck  bool   // RUGAROO_CODEGEN_CHECK: each conversion the final pass emits at an argument, return or ivar store, by cost (codegencheck.go)
 	UntypedReport string // RUGAROO_UNTYPED_REPORT: the roots of untyped receivers ranked by dynamic-call sites, to stderr (1) or a file (untypedreport.go)
@@ -67,6 +68,7 @@ func loadEnv() envConfig {
 		ArmDebug:      os.Getenv("RUGAROO_ARM_DEBUG") != "",
 		GopoisonDump:  os.Getenv("RUGAROO_GOPOISON_DUMP"),
 		DynCount:      set("RUGAROO_DYN_COUNT"),
+		DynTypes:      os.Getenv("RUGAROO_DYN_COUNT") == "types",
 		UntypedWhy:    set("RUGAROO_UNTYPED_WHY"),
 		CodegenCheck:  set("RUGAROO_CODEGEN_CHECK"),
 		UntypedReport: os.Getenv("RUGAROO_UNTYPED_REPORT"),

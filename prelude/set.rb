@@ -420,7 +420,10 @@ class Set < Object
   def intersection(o) = self & o
 
   #: (Set[E] | Array[E]) -> Set[E]
-  def -(o) = Set.new(to_a.reject { |x| o.include?(x) })
+  def -(o)
+    drop = o.is_a?(Array) ? Set.new(o) : o # an Array's include? asks ==, and a Set eql? and hash
+    Set.new(to_a.reject { |x| drop.include?(x) })
+  end
 
   #: (Set[E] | Array[E]) -> Set[E]
   def difference(o) = self - o
@@ -428,6 +431,16 @@ class Set < Object
   # Self-only elements in self's order, then the argument's own.
   #: (Set[E] | Array[E]) -> Set[E]
   def ^(o) = (self | o) - (self & o)
+
+  # A subclass's, which MRI's set/subclass_compatible starts from the argument.
+  #: (Set[E] | Array[E]) -> Set[E]
+  def __xor_sub(o)
+    out = Set.new #: Set[E]
+    given = o.is_a?(Array) ? Set.new(o) : o
+    given.each { |x| out << x unless include?(x) }
+    each { |x| out << x unless given.include?(x) }
+    out
+  end
 
   #: (Set[E]) -> bool
   def subset?(o) = size <= o.size && all? { |x| o.include?(x) }
@@ -473,7 +486,7 @@ class Set < Object
   def >(o) = proper_superset?(o)
 
   #: (Set[E] | Array[E]) -> bool
-  def disjoint?(o) = none? { |x| o.include?(x) }
+  def disjoint?(o) = o.is_a?(Array) ? o.none? { |x| include?(x) } : none? { |x| o.include?(x) } # an Array's include? asks ==
 
   #: (Set[E] | Array[E]) -> bool
   def intersect?(o) = !disjoint?(o)
@@ -502,6 +515,10 @@ class Set < Object
     return h
   }
 
+  # A subclass's inspect names it.
+  #: (String) -> String
+  def __inspect_as(name) = "#<#{name}: {#{to_a.map(&:inspect).join(", ")}}>"
+
   #: () -> String
   def inspect = "Set[#{to_a.map(&:inspect).join(", ")}]"
 
@@ -515,7 +532,7 @@ class Set < Object
     }
     out := NewSet[any]()
     for k := range Hash_EachKey(self.h) {
-      Set_Add(out, rbUnbox(k))
+      Set_Add(out, rbAnyKey(k))
     }
     return out
   }

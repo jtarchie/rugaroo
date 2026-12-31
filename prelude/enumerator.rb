@@ -251,6 +251,7 @@ class Enumerator < Object
     #: [X] (Array[X]) -> FilterMap[X]
     def self.new(items) = %x{ return &Enumerator_FilterMap[X]{items: items} }
 
+    # An Enumerable's blockless filter_map: the elements, and the receiver's inspect (as Map.__of).
     #: [X] (Array[X], String) -> FilterMap[X]
     def self.__of(items, shown) = %x{ return &Enumerator_FilterMap[X]{items: items, shown: string(shown)} }
 

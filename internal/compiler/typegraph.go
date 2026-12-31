@@ -23,6 +23,7 @@ type tgNode struct {
 	readers map[*Method]bool
 	order   []*Method // readers in the order they first read: a map's order would make the work list, and so the solve, differ run to run
 	evals   int
+	differ  bool // its flows are not all one type, nil aside
 }
 
 type typeGraph struct {
@@ -109,7 +110,7 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 			if p.Pending == "" || pt == nil {
 				continue
 			}
-			t := c.paramResult(inf, p.Pending, pt)
+			t := c.paramResult(inf, m, p.Pending, pt)
 			if isAny(t) && m.File != nil && !m.File.isPrelude() && !c.gemFile(m.File) {
 				untyped++ // user code: left for the compiler, which warns that no call types it (decision 146)
 				g.noteWhy(inf, p.Pending)
@@ -146,6 +147,8 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 			inf.Types[pendingKey(key)] = n.t
 		}
 	}
+	inf.ModIvars = g.modIvars()
+	inf.ClassVars = g.classVars()
 	blocks := g.fillBlocks(inf)
 	if g.seen != nil {
 		g.seen.slots = map[string]Type{}
@@ -313,6 +316,7 @@ func (g *typeGraph) flow(k string, t Type) {
 			return // demoted (decision 150): a use with no common class is left out, its call reports the mismatch
 		}
 	}
+	n.differ = n.differ || n.t != nil && !isNil(n.t) && !isNil(t) && !typeEq(stripOpt(n.t), stripOpt(t))
 	var nt Type
 	switch {
 	case n.t == nil:
@@ -996,16 +1000,16 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 		return g.cls("Integer")
 	case *parser.ClassVariableWriteNode:
 		v := g.eval(m, n.Value)
-		g.flow("cv:"+n.Name, v)
+		g.flow(g.cvarSlot(m, n.Name), v)
 		return v
 	case *parser.ClassVariableOrWriteNode:
-		g.flow("cv:"+n.Name, g.eval(m, n.Value))
-		return g.read("cv:" + n.Name)
+		g.flow(g.cvarSlot(m, n.Name), g.eval(m, n.Value))
+		return g.read(g.cvarSlot(m, n.Name))
 	case *parser.ClassVariableAndWriteNode:
-		g.flow("cv:"+n.Name, g.eval(m, n.Value))
-		return g.read("cv:" + n.Name)
+		g.flow(g.cvarSlot(m, n.Name), g.eval(m, n.Value))
+		return g.read(g.cvarSlot(m, n.Name))
 	case *parser.ClassVariableReadNode:
-		return g.read("cv:" + n.Name)
+		return g.read(g.cvarSlot(m, n.Name))
 	case *parser.InstanceVariableAndWriteNode:
 		v := g.eval(m, n.Value)
 		if m.Owner != nil {
@@ -1526,16 +1530,34 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 	if k := heldMaker(recv, n.Name); k != nil { // `MyTime.at(0)` is a MyTime
 		return TClass{C: k}
 	}
+	if rc, ok := recv.(TClass); ok && rc.C.hashBase { // `St.new([1]) | [2]` is an St
+		if e := rc.C.lookup(n.Name); e != nil && mergesHeld(rc.C, e) {
+			return rc
+		} else if e != nil && answersSelf(rc.C, e) {
+			return optOf(rc)
+		}
+	}
 	if unnamedClass(recv, n.Name) {
 		return TOpt{Elem: TClass{C: g.c.classes["String"]}}
 	}
 	if rc, ok := recv.(TClass); ok && n.Name == "new" && rc.C.metaOf != nil { // `Sub.new` through a base's own `self.new` is a Sub
 		if tc, ok := stripOpt(t).(TClass); ok && tc.C != rc.C.metaOf && rc.C.metaOf.isSubclassOf(tc.C) {
 			g.construct(m, rc.C.metaOf, n, args)
-			return TClass{C: rc.C.metaOf}
+			t = TClass{C: rc.C.metaOf}
 		}
+		return hashBaseArgs(t)
 	}
 	return t
+}
+
+// hashBaseArgs is a new Hash or Array subclass with the arguments it leaves out untyped, as goTypeNewType builds it.
+func hashBaseArgs(t Type) Type {
+	tc, ok := t.(TClass)
+	if !ok || !tc.C.hashBase || len(tc.Args) >= len(tc.C.TypeParams) {
+		return t
+	}
+	tc.Args = slices.Concat(tc.Args, slices.Repeat([]Type{TAny{}}, len(tc.C.TypeParams)-len(tc.Args)))
+	return tc
 }
 
 func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Type) Type { //nolint:gocognit,cyclop // the receiver kinds in the order the compiler tries them
@@ -1561,6 +1583,12 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 	}
 	if ix, ok := valueIndexNew(rc.C.metaOf, n); ok {
 		return g.callOn(m, ix, recv, args)
+	}
+	if w := structIndexWriter(rc, n.Name, callArgs(n)); w != "" && len(args) == 2 {
+		twin, targs := *n, *n.Arguments
+		targs.Arguments = targs.Arguments[1:]
+		twin.Name, twin.Arguments = w, &targs
+		return g.callOn(m, &twin, recv, args[1:])
 	}
 	if rc.C.metaOf != nil && n.Name == "new" {
 		if _, splat, _ := dataKeywords(rc.C.metaOf, callArgs(n)); splat {
@@ -1724,6 +1752,9 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 		return t // `xs.each_with_index` without a block: an Enumerator of what the block would take
 	}
 	if n.Block != nil && coreEach(e.M) && !slices.Contains(rc.C.ancestors(), g.c.classes["Enumerator"]) {
+		if b, ok := n.Block.(*parser.BlockNode); ok && b.Body != nil && blockBreaks(b.Body) && !isUnknown(recv) && !isAny(recv) {
+			return optOf(recv)
+		}
 		return recv // its value is its receiver (decision 365)
 	}
 	ret := e.M.Ret
@@ -3000,7 +3031,9 @@ func (g *typeGraph) rewriteOf(n *parser.CallNode) parser.Node {
 		if g.rewrites == nil {
 			g.rewrites = map[*parser.CallNode]parser.Node{}
 		}
-		rw = lastMatchRewrite(n)
+		if rw = lastMatchRewrite(n); rw == nil {
+			rw = g.c.mixedLit(n)
+		}
 		g.rewrites[n] = rw
 	}
 	return rw
@@ -3226,6 +3259,10 @@ func (g *typeGraph) fill(m *Method, n *parser.CallNode, rc TClass, env map[strin
 	case *parser.InstanceVariableReadNode:
 		if m.Owner != nil {
 			g.flow(ivarSlot(g.ivarOwner(m), r.Name), t)
+		}
+	case *parser.ClassVariableReadNode:
+		if g.c.openClassVar(m.Owner, m.Scope, r.Name) != nil {
+			g.flow(g.cvarSlot(m, r.Name), TClass{C: rc.C, Args: g.cvarElems(args)})
 		}
 	}
 }
@@ -4395,7 +4432,10 @@ func (g *typeGraph) sendReaches(k *Class, cm *Method, args []Type, optionalOnly 
 // paramResult is the type a parameter's graph type pt becomes for code generation: untyped where Go has no type for
 // it, a gem's container of untyped values untyped as the rounds left it (decisions 361, 447), a final pass's widening
 // kept.
-func (c *Compiler) paramResult(inf *inference, k pendingKey, pt Type) Type {
+func (c *Compiler) paramResult(inf *inference, m *Method, k pendingKey, pt Type) Type {
+	if m.attrWriter && isNil(pt) && c.userFile(m.File) { // `pt.x = nil` is its only call: resolvePending waits for the ivar's type (decision 358)
+		return pt
+	}
 	t := eraseUnknown(pt)
 	if !complete(t) || mentionsVar(t) || isNil(t) || holdsVoid(t) || holdsFunc(t) {
 		t = TAny{}

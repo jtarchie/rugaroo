@@ -294,6 +294,7 @@ type Param struct {
 	// UncalledWriter: an unannotated attr writer's parameter no call types; it takes its ivar's type from the ivar's
 	// other writes once discovery ran (decision 445).
 	UncalledWriter bool
+	NilWriter      bool // and every call passes it nil: a Struct member typed from its uses may then be nil (decision 358)
 }
 
 // BlockSig is the block a method takes.
@@ -447,8 +448,9 @@ func (c *Class) methodSet() []entry {
 	}
 	if c.Super != nil {
 		for _, e := range c.Super.methodSet() {
-			if e.M.Name == "dup" && (c.copiesContainer() || heldAs(c, c.Super)) { // Hash#dup makes a Hash; a subclass's copy is of its own class, as Object#dup's (decision 606)
-				if o := c.objectDup(); o != nil {
+			if e.M.Name == "dup" && (c.copiesContainer() || heldAs(c, c.Super)) || // Hash#dup makes a Hash; a subclass's copy is of its own class, as Object#dup's (decision 606)
+				(e.M.Name == "freeze" || e.M.Name == "frozen?") && c.holdsString() {
+				if o := c.objects(e.M.Name); o != nil {
 					e = *o
 				}
 			}
@@ -479,11 +481,16 @@ func (c *Class) markedContainer() bool {
 	return !c.family && c.copiesContainer() && c.File != nil && !c.File.isPrelude() && (len(c.TypeParams) > 0 || len(c.Subclasses) > 0)
 }
 
-// objectDup is Object#dup.
-func (c *Class) objectDup() *entry {
+// holdsString is a program's direct subclass of String, whose object, not the String it holds, is frozen and copied (emitStrState).
+func (c *Class) holdsString() bool {
+	return !c.family && c.Super != nil && c.Super.RubyName == "String" && heldAs(c, c.Super)
+}
+
+// objects is Object's own method of that name.
+func (c *Class) objects(name string) *entry {
 	for k := c.Super; k != nil; k = k.Super {
 		if k.universal {
-			return k.lookup("dup")
+			return k.lookup(name)
 		}
 	}
 	return nil

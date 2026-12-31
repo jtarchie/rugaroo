@@ -231,4 +231,81 @@ module SetTests
       assert_nil Set[1].flatten!
     end
   end
+
+  class SetLiteralTest < Minitest::Test
+    def test_mixed_members_keep_their_class
+      assert_equal "Set[1.5, 2]", Set[1.5, 2].inspect
+      assert_equal "Set[nil, 0]", Set[nil, 0].inspect
+      assert_equal "Set[1, \"a\"]", Set[1, "a"].inspect
+      assert Set[1].freeze.clone.frozen?
+    end
+  end
+
+  class SetAgainstArrayTest < Minitest::Test
+    class Card
+      include Comparable
+      attr_reader :n #: Integer
+
+      #: (Integer) -> void
+      def initialize(n)
+        @n = n
+      end
+
+      def <=>(other) = other.is_a?(Card) ? n <=> other.n : nil
+    end
+
+    # A Set asks eql? and hash of an Array's elements too, never ==.
+    def test_an_equal_object_is_another_member
+      s = Set[Card.new(0)]
+      o = [Card.new(0)]
+      assert_equal [1, 1, 0, 2], [s.difference(o).size, (s - o).size, (s & o).size, (s ^ o).size]
+      assert_equal [false, true], [s.intersect?(o), s.disjoint?(o)]
+      assert_equal [[1], [], true], [(Set[1, 2] - [2, 3]).to_a, (Set["a"] - ["a"]).to_a, Set[1].intersect?([1])]
+    end
+
+    #: () -> Set[untyped]
+    def loose = Set[[:a, -1]]
+
+    #: () -> Hash[untyped, untyped]
+    def loose_hash = { [:a, -1] => 1 }
+
+    # A pair a typed literal holds as a Go tuple is an Array once the Set or Hash is untyped.
+    def test_a_pair_is_found_again
+      s = loose
+      s.merge([[:a, -1]])
+      assert_equal [1, true, 1], [s.size, s.include?([:a, -1]), loose_hash[[:a, -1]]]
+    end
+
+    def test_a_set_of_nil
+      s = Set[nil]
+      assert_equal [[nil], [nil, 0]], [(s - Set[0]).to_a, (s | Set[0]).to_a]
+      refute s.subset?(Set[0])
+    end
+  end
+
+  # an Array of two is a Go struct where its type is known, and an Array where it is untyped: one key either way
+  class PairKeyTest < Minitest::Test
+    #: () -> (Set[Array[untyped]] | Array[Integer])
+    def pair_union = Set[[:a, 10], [:d, 5]]
+
+    #: () -> Set[Array[untyped]]
+    def pair_set = Set[[:a, 10], [:d, 5]]
+
+    #: () -> Hash[Array[untyped], Integer]
+    def pair_hash = { [:a, 10] => 1 }
+
+    def test_a_set_of_pairs_is_equal
+      same = Set[[:a, 10], [:d, 5]]
+      assert_equal [true, true, false], [pair_union == same, same == pair_union, pair_union != same]
+      assert_equal [true, true, true], [pair_set == same, same == pair_set, pair_set.eql?(same)]
+      assert_equal [true, 1], [pair_set.hash == same.hash, { pair_set => 1 }[same]]
+      assert_equal 1, [pair_set, same].uniq.size
+    end
+
+    def test_a_hash_keyed_by_pairs_is_equal
+      same = { [:a, 10] => 1 }
+      assert_equal [true, true, true], [pair_hash == same, same == pair_hash, pair_hash.eql?(same)]
+      assert_equal 3, { [[1], 2] => 3 }[[[1], 2]]
+    end
+  end
 end

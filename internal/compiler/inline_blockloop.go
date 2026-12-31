@@ -96,8 +96,12 @@ func (b *blockInliner) rewriteStmt(s ast.Stmt) []ast.Stmt {
 		return nil
 	}
 	if es, ok := s.(*ast.ExprStmt); ok { // the call was the whole statement: Go rejects a bare value
-		if id, ok := es.X.(*ast.Ident); ok {
-			s = &ast.AssignStmt{Lhs: []ast.Expr{&ast.Ident{NamePos: id.NamePos, Name: "_"}}, TokPos: id.NamePos, Tok: token.ASSIGN, Rhs: []ast.Expr{id}}
+		conv := false // sumLoop's Float(...)
+		if c, ok := es.X.(*ast.CallExpr); ok {
+			conv = b.isType(c.Fun)
+		}
+		if _, ok := es.X.(*ast.Ident); ok || conv {
+			s = &ast.AssignStmt{Lhs: []ast.Expr{&ast.Ident{NamePos: es.X.Pos(), Name: "_"}}, TokPos: es.X.Pos(), Tok: token.ASSIGN, Rhs: []ast.Expr{es.X}}
 		}
 	}
 	return append(pre, s)

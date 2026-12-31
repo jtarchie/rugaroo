@@ -1310,8 +1310,8 @@ func rbValueKey(k any) (uint64, bool) {
 	if v, ok := k.(rbEqlHashAny); ok {
 		return uint64(v.Hash()), true
 	}
-	if t, ok := k.(interface{ _ToAny() *Array[any] }); ok { // a tuple beside an Array of the same elements is the same key
-		return uint64(Array_Hash(t._ToAny())), true
+	if t, ok := k.(interface{ _Tuple() *Array[any] }); ok { // `[[1], 2]`: the Array it is in Ruby
+		return rbValueKey(t._Tuple())
 	}
 	return 0, false
 }
@@ -1342,8 +1342,8 @@ func rbKeyEql(a, b any) bool {
 	if e, ok := a.(rbEqlHashAny); ok {
 		return rbTruthy(e.EqlQ(b))
 	}
-	if t, ok := a.(interface{ _ToAny() *Array[any] }); ok {
-		return bool(Array_EqlQ(t._ToAny(), b))
+	if t, ok := a.(interface{ _Tuple() *Array[any] }); ok {
+		return rbKeyEql(t._Tuple(), b)
 	}
 	return false
 }
@@ -1621,6 +1621,15 @@ func rbStrFrozen(s string, freeze bool) bool {
 		}
 	}
 	return false
+}
+
+// rbStrOwnFrozen is whether freeze marked s, whose bytes are not a literal's: those count as frozen whether they are or not.
+func rbStrOwnFrozen(s String) bool {
+	if unsafe.StringData(string(s)) == nil {
+		return false
+	}
+	_, lit := rbFrozenLits[rbStrID{unsafe.StringData(string(s)), len(s)}]
+	return !lit && rbStrFrozen(string(s), false)
 }
 
 // rbFrozenConvert turns each shard's pending entries into weak ones, a shard's batch at a time: weak.Make runs
