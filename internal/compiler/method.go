@@ -658,16 +658,12 @@ func (f *fctx) methodInfo(n parser.Node, e *entry) ast.Expr {
 	if owner == nil {
 		owner = f.c.classes["Object"]
 	}
-	ownerCode, key, single := goExpr(classVar(owner)), owner.RubyName+"#", false
+	owner = aliasOwner(m, owner)
+	ownerCode, single := goExpr(classVar(owner)), false
 	if owner.metaOf != nil {
-		ownerCode, key, single = &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: ast.NewIdent("rbSingletonClass"), Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("of"), Value: goExpr(classVar(owner.metaOf))}}}}, owner.metaOf.RubyName+".", true
+		ownerCode, single = &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: ast.NewIdent("rbSingletonClass"), Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("of"), Value: goExpr(classVar(owner.metaOf))}}}}, true
 	} else if owner.meta == nil {
 		f.errorf(n, "%s has no class object to be %s's owner", owner.RubyName, m.Name)
-	}
-	if m.Node != nil && m.File != nil && (m.Kind == kindDef || m.Kind == kindPrimitive) { // an alias shares its def, and MRI's == compares the def (Matrix.method(:I) == method(:identity), decision 414)
-		key += "@" + m.File.Name + ":" + strconv.Itoa(m.Node.Location.StartOffset)
-	} else {
-		key += m.Name
 	}
 	params, arity := methodParams(m, len(overloads(m)) > 0)
 	ps := make([]ast.Expr, len(params))
@@ -679,7 +675,11 @@ func (f *fctx) methodInfo(n parser.Node, e *entry) ast.Expr {
 		loc = " " + m.File.Name + ":" + strconv.Itoa(m.Line)
 	}
 	kv := func(k string, v ast.Expr) ast.Expr { return &ast.KeyValueExpr{Key: ast.NewIdent(k), Value: v} }
-	return addr(&ast.CompositeLit{Type: ast.NewIdent("rbMethodInfo"), Elts: xs(kv("name", strLit(m.Name)), kv("key", strLit(key)), kv("owner", ownerCode),
+	name := xs(kv("name", strLit(m.Name)))
+	if loc != "" && m.aliasOf != "" {
+		name = append(name, kv("of", strLit("("+m.aliasOf+")")))
+	}
+	return addr(&ast.CompositeLit{Type: ast.NewIdent("rbMethodInfo"), Elts: append(name, kv("key", strLit(f.c.methodKey(m, owner))), kv("owner", ownerCode),
 		kv("params", &ast.CompositeLit{Type: &ast.ArrayType{Elt: ast.NewIdent("rbParamInfo")}, Elts: ps}), kv("arity", intLit(strconv.Itoa(arity))), kv("loc", strLit(loc)),
 		kv("single", ast.NewIdent(strconv.FormatBool(single))), kv("known", leaf("true")))})
 }
