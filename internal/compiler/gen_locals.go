@@ -178,7 +178,10 @@ func (f *fctx) assignLocal(n parser.Node, name string, val expr, annotated Type)
 		f.noteReassign(n, name, info, existing, val)
 	}
 	target := existing.typ
-	if f.pass < 2 && info != nil && !info.annotated && !isOpt(val.typ) && !isOpt(info.typ) {
+	if isNil(target) && f.pass == 2 && !isNil(val.typ) && !isVoid(val.typ) { // its reads are the literal nil (genLocalRead)
+		f.errorf(n, "%s is typed as only ever nil and is given %s here; annotate its first assignment (`#: T?`)", name, val.typ)
+	}
+	if f.pass < 2 && info != nil && !info.annotated && (!isOpt(val.typ) && !isOpt(info.typ) || isNil(target)) {
 		target = info.typ // the join so far: `x = B.new; x = C.new` makes x their common superclass, decided by pass 2; a T? into a T local stays an error (decision 20)
 	}
 	f.assignTo(goExpr(existing.goName), f.coerce(n, val, target))
@@ -412,6 +415,9 @@ func writesContainerLit(n parser.Node) bool {
 
 // narrowSet: a maybe-unset local is T? only for the paths that skip its assignments, so after one it is non-nil.
 func (f *fctx) narrowSet(v *local, val expr) expr {
+	if info := v.owner(); f.pass == 1 && isNil(v.typ) && info != nil && info.typ != nil { // `a = b = 5` of a b that was nil: a takes b's type so far
+		return expr{x: goExpr(v.goName), typ: info.typ, stmt: true, done: true}
+	}
 	if !f.unset[f.localKey(v.name)] || !isOpt(v.typ) || isOpt(val.typ) || isVoid(val.typ) || isAny(val.typ) {
 		return expr{x: goExpr(v.goName), typ: v.typ, stmt: true, done: true}
 	}
