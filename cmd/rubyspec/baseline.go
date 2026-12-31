@@ -32,7 +32,7 @@ type baseline map[string]*recorded
 // flaky is an outcome only a person writes: the example is left out of the comparison, and -record keeps the line.
 const flaky = "flaky"
 
-const baselineHead = "# ruby/spec under rugaroo: what does not pass, by directory (decision 631). Written by `go run ./cmd/rubyspec -record core library language` in the morning job's container; `flaky` is written by hand and kept.\n# specs "
+const baselineHead = "# ruby/spec under rugaroo: what does not pass, by directory (decision 631). Written by `go run ./cmd/rubyspec -record language core library` in the morning job's container; `flaky` is written by hand and kept.\n# specs "
 
 // baselinePath is this platform's recording: platform guards decide which examples exist, so another platform's says nothing here.
 func baselinePath() string {
@@ -165,7 +165,7 @@ func (r *result) recorded() *recorded {
 	return out
 }
 
-// compare answers what does not pass now and did, and what passes now and did not. Two examples can share a name, so names are counted.
+// compare answers what does not pass now and did, and what passes now and did not. Two examples can share a name, so names are counted. A file that did not compile when recorded and does now adds examples no recording names: while the directory grew by at least as many as are unlisted, those are its, not regressions.
 func compare(was, now *recorded) (regressed, passing []example) {
 	left := map[string]int{}
 	ignore := map[string]bool{}
@@ -187,6 +187,10 @@ func compare(was, now *recorded) (regressed, passing []example) {
 			left[e.key]--
 			passing = append(passing, e)
 		}
+	}
+	fatal := func(e example) bool { return e.outcome == "fatal" }
+	if slices.ContainsFunc(passing, fatal) && !slices.ContainsFunc(regressed, fatal) && len(regressed) <= now.total-was.total {
+		regressed = nil
 	}
 	return regressed, passing
 }

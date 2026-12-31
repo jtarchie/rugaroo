@@ -76,7 +76,7 @@ go run ./cmd/rugaroo build -work -gcflags=-e examples/NN_x/main.rb  # keep main.
 scripts/rubyspec-coverage --missing   # ruby/spec core method files the prelude names, per class (#49; clones ruby/spec to the cache)
 go run ./cmd/rubyspec -reasons 20 core/integer   # run ruby/spec directories under rugaroo (decision 127); `core` runs each core/* dir, -v lists every skip; the pinned checkout lives in `os.UserCacheDir()/rugaroo-rubyspec`
 go run ./cmd/rubyspec library/matrix              # a library spec's gems come from the repo Gemfile (-gems dir; decision 409): add the gem there before measuring it
-go run ./cmd/rubyspec -record core library language   # rewrite testdata/rubyspec/<goos>-<goarch>.txt, the examples that do not pass; without -record a run is compared with it and exits 1 on a regression (decision 631; ~25 min, only linux-amd64 is recorded)
+go run ./cmd/rubyspec -record language core library   # rewrite testdata/rubyspec/<goos>-<goarch>.txt, the examples that do not pass; without -record a run is compared with it and exits 1 on a regression (decision 631; ~25 min, only linux-amd64 is recorded)
 bundle exec tyda path/to/file.rb        # inferred RBS for unannotated Ruby (dev aid, see below); --diagnostics for JSON Lines
 bundle exec scripts/prelude-untyped-audit [--summary]   # the prelude's untyped signatures beside rbs core/stdlib's, with a verdict (#106)
 ```
