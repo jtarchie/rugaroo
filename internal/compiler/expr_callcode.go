@@ -1893,16 +1893,8 @@ func flatLeafOpt(x ast.Expr, decl Type, env map[string]Type) ast.Expr {
 			}
 			return goCall("rbZipVal"+t.C.RubyName, "", x) // ponytail: Lazy[[E, U?]] keeps the *U box
 		}
-		if p, ok := t.Args[0].(TTuple); ok && len(p.Elems) == 3 && t.C.RubyName == "Array" {
-			switch u, v := zipOpener(p.Elems[1], env), zipOpener(p.Elems[2], env); {
-			case u == "rbOptFromPtr" && v == u:
-				return goCall("rbZip2ValArray", "", x)
-			case u != "rbSame" || v != "rbSame":
-				return callOf(id("rbZip2As"), x, id(u), id(v))
-			}
-		}
-		if p, ok := t.Args[0].(TTuple); ok && len(p.Elems) == 2 && t.C.RubyName == "Array" && zipOpener(p.Elems[1], env) == "rbFlatNil" {
-			return callOf(id("rbZipAs"), x, id("rbFlatNil"))
+		if p, ok := t.Args[0].(TTuple); ok && t.C.RubyName == "Array" {
+			return openZip(x, p, env)
 		}
 	}
 	if t, ok := decl.(TTuple); ok && len(t.Elems) == 2 { // minmax's [E?, E?] ponytail: other tuple and container shapes keep the boxes
@@ -1912,6 +1904,24 @@ func flatLeafOpt(x ast.Expr, decl Type, env map[string]Type) ast.Expr {
 		}
 		if boxedValOpt(t.Elems[0], env) && boxedValOpt(t.Elems[1], env) {
 			return goCall("rbOptPairFrom", "", x)
+		}
+	}
+	return x
+}
+
+// openZip is zip's Array of [E, U?] or [E, U?, V?] with each U? and V? opened to what it is once U and V are known.
+func openZip(x ast.Expr, p TTuple, env map[string]Type) ast.Expr {
+	switch len(p.Elems) {
+	case 2:
+		if zipOpener(p.Elems[1], env) == "rbFlatNil" {
+			return callOf(id("rbZipAs"), x, id("rbFlatNil"))
+		}
+	case 3:
+		switch u, v := zipOpener(p.Elems[1], env), zipOpener(p.Elems[2], env); {
+		case u == "rbOptFromPtr" && v == u:
+			return goCall("rbZip2ValArray", "", x)
+		case u != "rbSame" || v != "rbSame":
+			return callOf(id("rbZip2As"), x, id(u), id(v))
 		}
 	}
 	return x

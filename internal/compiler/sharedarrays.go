@@ -97,7 +97,7 @@ func (c *Compiler) findSharedArrays() {
 func (s *sharedArrays) edge(p sharedPlace, e sharedEdge) { s.in[p] = append(s.in[p], e) }
 
 // walk records what flows into each place below n, a node of scope inside method def.
-func (s *sharedArrays) walk(file *File, n, scope parser.Node, def string) { //nolint:cyclop,gocognit // one case per node kind
+func (s *sharedArrays) walk(file *File, n, scope parser.Node, def string) { //nolint:cyclop // one case per node kind
 	if n == nil {
 		return
 	}
@@ -194,30 +194,7 @@ func argPlace(name, i string) string { return name + "#" + i }
 
 // call records a call's own effects: its block's parameters, an element stored in its receiver, and the receiver it changes.
 func (s *sharedArrays) call(file *File, scope parser.Node, v *parser.CallNode, at func(parser.Node) sharedEdge) {
-	if b, ok := v.Block.(*parser.BlockNode); ok {
-		if bp, ok := b.Parameters.(*parser.BlockParametersNode); ok {
-			src := "yield:" + v.Name
-			if v.Receiver == nil && (v.Name == "lambda" || v.Name == "proc") || v.Name == "new" && isTopConst(v.Receiver, "Proc") {
-				src = "arg:call"
-			}
-			var elem *sharedEdge
-			if v.Receiver != nil {
-				e := at(v.Receiver)
-				if v.Name != "tap" && v.Name != "then" && v.Name != "yield_self" {
-					e.up = 1
-				}
-				elem = &e
-			}
-			s.params(file, scope, bp.Parameters, src, elem)
-			if as := callArgs(v); (v.Name == "each_with_object" || v.Name == "inject" || v.Name == "reduce") && len(as) > 0 && bp.Parameters != nil {
-				for _, p := range bp.Parameters.Requireds { // the memo, whichever of the two it is
-					if r, ok := p.(*parser.RequiredParameterNode); ok {
-						s.edge(sharedPlace{scope, r.Name}, at(as[0]))
-					}
-				}
-			}
-		}
-	}
+	s.callBlock(file, scope, v, at)
 	if v.Receiver == nil {
 		return
 	}
@@ -252,6 +229,38 @@ func (s *sharedArrays) call(file *File, scope parser.Node, v *parser.CallNode, a
 		e := at(v.Receiver)
 		e.own = true
 		s.seeds = append(s.seeds, e)
+	}
+}
+
+// callBlock records what a call passes its literal block's parameters.
+func (s *sharedArrays) callBlock(file *File, scope parser.Node, v *parser.CallNode, at func(parser.Node) sharedEdge) {
+	b, ok := v.Block.(*parser.BlockNode)
+	if !ok {
+		return
+	}
+	bp, ok := b.Parameters.(*parser.BlockParametersNode)
+	if !ok {
+		return
+	}
+	src := "yield:" + v.Name
+	if v.Receiver == nil && (v.Name == "lambda" || v.Name == "proc") || v.Name == "new" && isTopConst(v.Receiver, "Proc") {
+		src = "arg:call"
+	}
+	var elem *sharedEdge
+	if v.Receiver != nil {
+		e := at(v.Receiver)
+		if v.Name != "tap" && v.Name != "then" && v.Name != "yield_self" {
+			e.up = 1
+		}
+		elem = &e
+	}
+	s.params(file, scope, bp.Parameters, src, elem)
+	if as := callArgs(v); (v.Name == "each_with_object" || v.Name == "inject" || v.Name == "reduce") && len(as) > 0 && bp.Parameters != nil {
+		for _, p := range bp.Parameters.Requireds { // the memo, whichever of the two it is
+			if r, ok := p.(*parser.RequiredParameterNode); ok {
+				s.edge(sharedPlace{scope, r.Name}, at(as[0]))
+			}
+		}
 	}
 }
 
@@ -483,12 +492,12 @@ func (s *sharedArrays) mark(e sharedEdge, depth int) { //nolint:cyclop,gocognit 
 	case *parser.AndNode:
 		sub(v.Right, depth)
 	case *parser.CallNode:
-		s.markCall(e, v, depth, sub)
+		s.markCall(v, depth, sub)
 	}
 }
 
 // markCall is mark for a call's answer.
-func (s *sharedArrays) markCall(e sharedEdge, v *parser.CallNode, depth int, sub func(parser.Node, int)) {
+func (s *sharedArrays) markCall(v *parser.CallNode, depth int, sub func(parser.Node, int)) {
 	if s.defs[v.Name] {
 		s.markPlace(sharedPlace{name: "ret:" + v.Name}, depth, false)
 	}

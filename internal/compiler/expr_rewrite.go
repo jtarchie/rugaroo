@@ -135,13 +135,6 @@ func (f *fctx) genCallRewrite(n *parser.CallNode, expected Type) (expr, bool) {
 	if e, ok := f.genericParameters(n); ok {
 		return e, true
 	}
-	if f.arrayOfToA(n) {
-		return f.genCall0(f.c.rewrite(n, func() parser.Node {
-			x := callArgs(n)[0]
-			toA := &parser.CallNode{Location: n.Location, Receiver: x, Name: "to_a"}
-			return &parser.CallNode{Location: n.Location, Receiver: n.Receiver, Name: n.Name, Arguments: &parser.ArgumentsNode{Location: n.Location, Arguments: []parser.Node{toA}}}
-		}).(*parser.CallNode), expected), true
-	}
 	if e, ok := f.genFoldOrLower(n, expected); ok {
 		return e, true
 	}
@@ -959,20 +952,25 @@ func (f *fctx) fetchOtherDefault(n *parser.CallNode, expected Type) (expr, bool)
 	return f.genExpr(&parser.IfNode{Location: loc, Predicate: call("key?"), Statements: stmts(call("fetch")), Subsequent: &parser.ElseNode{Location: loc, Statements: stmts(args[1])}}, expected), true
 }
 
-// arrayOfToA reports `Array(x)` of an x whose class is known here and answers to_a: MRI's Kernel#Array asks for it once
-// x has no to_ary (decision 444). An untyped x is rbSplatObj's.
-func (f *fctx) arrayOfToA(n *parser.CallNode) bool {
+// arrayOfToA is `Array(x)` as `Array(x.to_a)` for an x whose class is known here and answers to_a: MRI's Kernel#Array asks
+// for it once x has no to_ary (decision 444). An untyped x is rbSplatObj's. Any other call is n.
+func (f *fctx) arrayOfToA(n *parser.CallNode) *parser.CallNode {
 	args := callArgs(n)
 	if n.Name != "Array" || n.Block != nil || len(args) != 1 || n.Receiver != nil && !isTopConst(n.Receiver, "Kernel") || f.c.ownDef("Array") {
-		return false
+		return n
 	}
 	if _, kw := args[0].(*parser.KeywordHashNode); kw || isSplat(args[0]) {
-		return false
+		return n
 	}
 	t, ok := f.ownType(args[0]).(TClass)
 	if !ok || t.C.RubyName == "Array" || t.C.RubyName == "Hash" || t.C.lookup("to_ary") != nil {
-		return false
+		return n
 	}
-	e := t.C.lookup("to_a")
-	return e != nil && len(e.M.Params) == 0
+	if e := t.C.lookup("to_a"); e == nil || len(e.M.Params) > 0 {
+		return n
+	}
+	return f.c.rewrite(n, func() parser.Node {
+		toA := &parser.CallNode{Location: n.Location, Receiver: args[0], Name: "to_a"}
+		return &parser.CallNode{Location: n.Location, Receiver: n.Receiver, Name: n.Name, Arguments: &parser.ArgumentsNode{Location: n.Location, Arguments: []parser.Node{toA}}}
+	}).(*parser.CallNode)
 }
