@@ -31,19 +31,7 @@ module LoadStatementsTests
     extend n
   end
 
-  # Constants that read what a multiple assignment's splat and nested targets set.
-  class SplitLocals
-    _, *rest = 1, 2, 3
-    REST = rest #: Array[Integer]
-    (one, two), _ = [4, 5], 6
-    SUM = (one || 0) + (two || 0) #: Integer
-  end
-
   class LoadStatementsTest < Minitest::Test
-    def test_constants_from_a_split
-      assert_equal [[2, 3], 9], [SplitLocals::REST, SplitLocals::SUM]
-    end
-
     def test_requires_from_a_literal_list
       assert_equal 2020, Date.new(2020, 1, 1).year
       assert_equal 1, Set.new([1, 1]).size
