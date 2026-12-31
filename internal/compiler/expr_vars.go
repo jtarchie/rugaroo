@@ -116,6 +116,9 @@ func (f *fctx) joinIvar(iv *Ivar, val expr, value parser.Node) {
 		iv.Type = t
 		return
 	}
+	if f.m != nil && f.m.valueGen && f.m.attrWriter && (isNil(val.typ) || isOpt(val.typ)) { // `pt.x = nil`: a member typed from its uses may be nil (decision 358)
+		iv.Type = optOf(iv.Type)
+	}
 	if fitsValue(val, iv.Type) {
 		return
 	}
@@ -196,8 +199,11 @@ func (f *fctx) uncalledWriter(n *parser.InstanceVariableWriteNode) bool {
 	if f.m == nil || !f.m.attrWriter || len(f.m.Params) != 1 || !f.m.Params[0].UncalledWriter {
 		return false
 	}
-	if _, ok := n.Value.(*parser.LocalVariableReadNode); !ok || f.c.writerReachable(f.m.Name) {
+	if _, ok := n.Value.(*parser.LocalVariableReadNode); !ok || !f.m.Params[0].NilWriter && f.c.writerReachable(f.m.Name) {
 		return false
+	}
+	if iv := f.c.findIvar(f.owner, n.Name); iv != nil && f.m.valueGen && f.m.Params[0].NilWriter {
+		iv.Type = optOf(iv.Type)
 	}
 	if f.c.uncalledWriters == nil {
 		f.c.uncalledWriters = map[*Method]ivarKey{}

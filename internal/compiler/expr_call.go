@@ -448,6 +448,9 @@ var storeNames = map[string]bool{"<<": true, "push": true, "append": true, "unsh
 func (f *fctx) genMethodCall(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
 	block = f.c.spreadBlock(f.yieldRecv(recv.typ), name, args, block)
 	name = f.c.calledName(f.f, recv.typ, n, name)
+	if w := structIndexWriter(recv.typ, name, args); w != "" {
+		name, args = w, args[1:]
+	}
 	if e, ok := f.pValue(n, recv, name, args, block); ok {
 		return e
 	}

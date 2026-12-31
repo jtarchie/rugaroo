@@ -109,7 +109,7 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 			if p.Pending == "" || pt == nil {
 				continue
 			}
-			t := c.paramResult(inf, p.Pending, pt)
+			t := c.paramResult(inf, m, p.Pending, pt)
 			if isAny(t) && m.File != nil && !m.File.isPrelude() && !c.gemFile(m.File) {
 				untyped++ // user code: left for the compiler, which warns that no call types it (decision 146)
 				g.noteWhy(inf, p.Pending)
@@ -1526,6 +1526,11 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 	if k := heldMaker(recv, n.Name); k != nil { // `MyTime.at(0)` is a MyTime
 		return TClass{C: k}
 	}
+	if rc, ok := recv.(TClass); ok && rc.C.hashBase { // `St.new([1]) | [2]` is an St
+		if e := rc.C.lookup(n.Name); e != nil && mergesHeld(rc.C, e) {
+			return rc
+		}
+	}
 	if unnamedClass(recv, n.Name) {
 		return TOpt{Elem: TClass{C: g.c.classes["String"]}}
 	}
@@ -1561,6 +1566,12 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 	}
 	if ix, ok := valueIndexNew(rc.C.metaOf, n); ok {
 		return g.callOn(m, ix, recv, args)
+	}
+	if w := structIndexWriter(rc, n.Name, callArgs(n)); w != "" && len(args) == 2 {
+		twin, targs := *n, *n.Arguments
+		targs.Arguments = targs.Arguments[1:]
+		twin.Name, twin.Arguments = w, &targs
+		return g.callOn(m, &twin, recv, args[1:])
 	}
 	if rc.C.metaOf != nil && n.Name == "new" {
 		if _, splat, _ := dataKeywords(rc.C.metaOf, callArgs(n)); splat {
@@ -3000,7 +3011,9 @@ func (g *typeGraph) rewriteOf(n *parser.CallNode) parser.Node {
 		if g.rewrites == nil {
 			g.rewrites = map[*parser.CallNode]parser.Node{}
 		}
-		rw = lastMatchRewrite(n)
+		if rw = lastMatchRewrite(n); rw == nil {
+			rw = g.c.mixedLit(n)
+		}
 		g.rewrites[n] = rw
 	}
 	return rw
@@ -4395,7 +4408,10 @@ func (g *typeGraph) sendReaches(k *Class, cm *Method, args []Type, optionalOnly 
 // paramResult is the type a parameter's graph type pt becomes for code generation: untyped where Go has no type for
 // it, a gem's container of untyped values untyped as the rounds left it (decisions 361, 447), a final pass's widening
 // kept.
-func (c *Compiler) paramResult(inf *inference, k pendingKey, pt Type) Type {
+func (c *Compiler) paramResult(inf *inference, m *Method, k pendingKey, pt Type) Type {
+	if m.attrWriter && isNil(pt) && c.userFile(m.File) { // `pt.x = nil` is its only call: resolvePending waits for the ivar's type (decision 358)
+		return pt
+	}
 	t := eraseUnknown(pt)
 	if !complete(t) || mentionsVar(t) || isNil(t) || holdsVoid(t) || holdsFunc(t) {
 		t = TAny{}
