@@ -17,5 +17,4 @@ TestStripped/test/method test_top_level_overload
 TestStripped/test/generic_class
 # What a .rbs sidecar gives a gem's or a shim's methods (a block's self, a parameter's type; decisions 404, 603).
 TestStripped/run/gem_web
-TestStripped/run/gem_block_self
 TestStripped/run/require_shims
