@@ -156,13 +156,11 @@ func singletonDefsOf(n parser.Node, m string) []*parser.CallNode {
 func singletonOf(n parser.Node, m string) bool {
 	switch n := n.(type) {
 	case *parser.ParenthesesNode:
-		st, ok := n.Body.(*parser.StatementsNode)
-		return ok && len(st.Body) == 1 && singletonOf(st.Body[0], m)
+		return singletonOf(soleStmt(n.Body), m)
 	case *parser.CallNode:
 		return n.Name == "singleton_class" && isLocalRead(n.Receiver, m)
 	case *parser.SingletonClassNode:
-		st, ok := n.Body.(*parser.StatementsNode)
-		return ok && len(st.Body) == 1 && isSelfNode(st.Body[0]) && isLocalRead(n.Expression, m)
+		return isSelfNode(soleStmt(n.Body)) && isLocalRead(n.Expression, m)
 	}
 	return false
 }

@@ -177,11 +177,7 @@ func slotLiteral(def *parser.DefNode, f *File) bool {
 	if def.Parameters != nil {
 		return false
 	}
-	st, ok := def.Body.(*parser.StatementsNode)
-	if !ok || len(st.Body) != 1 {
-		return false
-	}
-	switch n := st.Body[0].(type) {
+	switch n := soleStmt(def.Body).(type) {
 	case *parser.SymbolNode, *parser.IntegerNode, *parser.TrueNode, *parser.FalseNode, *parser.NilNode:
 		return true
 	case *parser.CallNode:

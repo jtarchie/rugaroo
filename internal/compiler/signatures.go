@@ -1242,11 +1242,7 @@ func onlyLiteral(d *parser.DefNode) bool {
 	if onlyNil(d) {
 		return true
 	}
-	st, ok := d.Body.(*parser.StatementsNode)
-	if !ok || len(st.Body) != 1 {
-		return false
-	}
-	switch st.Body[0].(type) {
+	switch soleStmt(d.Body).(type) {
 	case *parser.IntegerNode, *parser.FloatNode, *parser.TrueNode, *parser.FalseNode, *parser.SymbolNode, *parser.StringNode:
 		return true
 	}
@@ -1255,11 +1251,7 @@ func onlyLiteral(d *parser.DefNode) bool {
 
 // literalType is the type of a placeholder def's one literal (onlyLiteral): TNil for nil or an empty body.
 func (c *Compiler) literalType(d *parser.DefNode) Type {
-	st, ok := d.Body.(*parser.StatementsNode)
-	if !ok || len(st.Body) != 1 {
-		return TNil{}
-	}
-	switch st.Body[0].(type) {
+	switch soleStmt(d.Body).(type) {
 	case *parser.IntegerNode:
 		return TClass{C: c.classes["Integer"]}
 	case *parser.FloatNode:
@@ -1279,11 +1271,7 @@ func onlyNil(d *parser.DefNode) bool {
 	if d == nil || d.Body == nil {
 		return d != nil
 	}
-	st, ok := d.Body.(*parser.StatementsNode)
-	if !ok || len(st.Body) != 1 {
-		return false
-	}
-	_, isNil := st.Body[0].(*parser.NilNode)
+	_, isNil := soleStmt(d.Body).(*parser.NilNode)
 	return isNil
 }
 
@@ -1292,11 +1280,7 @@ func onlyRaises(d *parser.DefNode) bool {
 	if d == nil || d.Body == nil {
 		return false
 	}
-	st, ok := d.Body.(*parser.StatementsNode)
-	if !ok || len(st.Body) != 1 {
-		return false
-	}
-	call, ok := st.Body[0].(*parser.CallNode)
+	call, ok := soleStmt(d.Body).(*parser.CallNode)
 	return ok && call.Receiver == nil && (call.Name == "raise" || call.Name == "fail")
 }
 

@@ -75,11 +75,10 @@ func (c *Compiler) singletonInChain(cls *Class, name string) *singletonDef {
 // macroClassNew is the `Class.new(K, &block)` or `Class.new(K) do ... end` that is all of def's body, and whether the
 // body goes on to instantiate it. nil when def is no macro.
 func macroClassNew(def *parser.DefNode) (call *parser.CallNode, inst bool) {
-	body, ok := def.Body.(*parser.StatementsNode)
-	if !ok || len(body.Body) != 1 || def.Parameters == nil || def.Parameters.Block == nil || amperParam(def.Parameters).Name == nil {
+	n := soleStmt(def.Body)
+	if n == nil || def.Parameters == nil || def.Parameters.Block == nil || amperParam(def.Parameters).Name == nil {
 		return nil, false
 	}
-	n := body.Body[0]
 	if out, ok := n.(*parser.CallNode); ok && out.Name == "new" && out.Arguments == nil && out.Block == nil {
 		if in, ok := out.Receiver.(*parser.CallNode); ok {
 			n, inst = in, true
@@ -412,10 +411,10 @@ func (c *Compiler) mixinMacro(f *File, cls *Class, n *parser.CallNode) ([]parser
 func guardedCall(st parser.Node) (*parser.CallNode, parser.Node) {
 	var test parser.Node
 	if i, ok := st.(*parser.IfNode); ok {
-		if i.Subsequent != nil || i.Statements == nil || len(i.Statements.Body) != 1 {
+		st, test = soleStmt(i.Statements), i.Predicate
+		if i.Subsequent != nil || st == nil {
 			return nil, nil
 		}
-		st, test = i.Statements.Body[0], i.Predicate
 	}
 	call, _ := st.(*parser.CallNode)
 	return call, test

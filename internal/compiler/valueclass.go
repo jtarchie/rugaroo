@@ -50,8 +50,8 @@ func classLiteralRecv(n parser.Node) *parser.ConstantReadNode {
 	case *parser.ConstantReadNode:
 		return x
 	case *parser.ParenthesesNode:
-		if st, ok := x.Body.(*parser.StatementsNode); ok && len(st.Body) == 1 {
-			return classLiteralRecv(st.Body[0])
+		if st := soleStmt(x.Body); st != nil {
+			return classLiteralRecv(st)
 		}
 	case *parser.CallNode:
 		arr, ok := x.Receiver.(*parser.ArrayNode)

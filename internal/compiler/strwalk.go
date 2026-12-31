@@ -140,11 +140,9 @@ func strParamIndex(m *Method, name string) int {
 
 func (c *Compiler) strWalk(m *Method, p string) strVerdict {
 	body := m.Node.Body
-	if st, ok := body.(*parser.StatementsNode); ok && len(st.Body) == 1 {
-		switch st.Body[0].(type) {
-		case *parser.XStringNode, *parser.InterpolatedXStringNode:
-			return strVerdict{strUseGo, "%x{} body"}
-		}
+	switch soleStmt(body).(type) {
+	case *parser.XStringNode, *parser.InterpolatedXStringNode:
+		return strVerdict{strUseGo, "%x{} body"}
 	}
 	if anyNode(body, func(x parser.Node) bool {
 		switch x.(type) {
@@ -198,8 +196,8 @@ func (w *strWalker) is(n parser.Node) bool {
 	case *parser.SelfNode:
 		return w.p == strSelf
 	case *parser.ParenthesesNode:
-		if st, ok := x.Body.(*parser.StatementsNode); ok && len(st.Body) == 1 {
-			return w.is(st.Body[0])
+		if st := soleStmt(x.Body); st != nil {
+			return w.is(st)
 		}
 	case *parser.CallNode: // `p.to_s` of a String is p itself, as gem code spells an untyped parameter it reads
 		if (x.Name == "to_s" || x.Name == "to_str" || x.Name == "itself") && x.Receiver != nil && x.Arguments == nil && x.Block == nil && !w.rest {

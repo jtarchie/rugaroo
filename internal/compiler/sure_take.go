@@ -34,18 +34,7 @@ func (c *Compiler) markSureTake(pred parser.Node, truthy bool, body parser.Node)
 
 // nonEmptyLocal is the local x that pred's being truthy (or falsy) proves not empty.
 func nonEmptyLocal(pred parser.Node, truthy bool) (*parser.LocalVariableReadNode, bool) {
-	for {
-		p, ok := pred.(*parser.ParenthesesNode)
-		if !ok {
-			break
-		}
-		st, ok := p.Body.(*parser.StatementsNode)
-		if !ok || len(st.Body) != 1 {
-			return nil, false
-		}
-		pred = st.Body[0]
-	}
-	call, ok := pred.(*parser.CallNode)
+	call, ok := unparen(pred).(*parser.CallNode)
 	if !ok || call.Arguments != nil || call.Block != nil {
 		return nil, false
 	}

@@ -36,8 +36,7 @@ func (f *fctx) fusePure(n parser.Node) bool {
 		*parser.FalseNode, *parser.LocalVariableReadNode, *parser.InstanceVariableReadNode, *parser.ConstantReadNode:
 		return true
 	case *parser.ParenthesesNode:
-		s, ok := n.Body.(*parser.StatementsNode)
-		return ok && len(s.Body) == 1 && f.fusePure(s.Body[0])
+		return f.fusePure(soleStmt(n.Body))
 	case *parser.CallNode:
 		args := callArgs(n)
 		if n.Name == "[]" {
@@ -149,11 +148,7 @@ func (f *fctx) genFusedIndexAssign(n *parser.CallNode) (expr, bool) {
 	if !ok {
 		return expr{}, false
 	}
-	body, ok := paren.Body.(*parser.StatementsNode)
-	if !ok || len(body.Body) != 1 {
-		return expr{}, false
-	}
-	or, ok := body.Body[0].(*parser.OrNode)
+	or, ok := soleStmt(paren.Body).(*parser.OrNode)
 	if !ok {
 		return expr{}, false
 	}

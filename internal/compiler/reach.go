@@ -193,10 +193,8 @@ func (r *reach) dump() {
 func (r *reach) index() {
 	note := func(name string, owner *Class, n *parser.DefNode, file *File, scope []*Class) {
 		var body parser.Node = n
-		if st, ok := n.Body.(*parser.StatementsNode); ok && len(st.Body) == 1 {
-			if x, ok := st.Body[0].(*parser.XStringNode); ok {
-				body = x
-			}
+		if x, ok := soleStmt(n.Body).(*parser.XStringNode); ok {
+			body = x
 		}
 		r.defs = append(r.defs, &reachDef{name: name, owner: owner, body: body, file: file, scope: scope})
 		g := goMethodName(name)
@@ -651,10 +649,7 @@ func effectFree(n parser.Node) bool {
 			if !ok {
 				return false
 			}
-			if es.Statements == nil || len(es.Statements.Body) != 1 {
-				return true
-			}
-			switch es.Statements.Body[0].(type) {
+			switch soleStmt(es.Statements).(type) {
 			case *parser.ConstantReadNode, *parser.ConstantPathNode:
 				return false
 			}

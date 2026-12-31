@@ -163,12 +163,12 @@ func (f *fctx) genInArms(n parser.Node, subj expr, subjLocal *local, arms []pars
 func splitGuard(p parser.Node) (parser.Node, parser.Node, bool) {
 	switch g := p.(type) {
 	case *parser.IfNode:
-		if g.Statements != nil && len(g.Statements.Body) == 1 {
-			return g.Statements.Body[0], g.Predicate, false
+		if in := soleStmt(g.Statements); in != nil {
+			return in, g.Predicate, false
 		}
 	case *parser.UnlessNode:
-		if g.Statements != nil && len(g.Statements.Body) == 1 {
-			return g.Statements.Body[0], g.Predicate, true
+		if in := soleStmt(g.Statements); in != nil {
+			return in, g.Predicate, true
 		}
 	}
 	return p, nil, false

@@ -2347,8 +2347,8 @@ func (g *typeGraph) facts(m *Method, pred parser.Node) (pos, neg map[string]Type
 	}
 	switch p := pred.(type) {
 	case *parser.ParenthesesNode:
-		if st, ok := p.Body.(*parser.StatementsNode); ok && len(st.Body) == 1 {
-			return g.facts(m, st.Body[0])
+		if st := soleStmt(p.Body); st != nil {
+			return g.facts(m, st)
 		}
 	case *parser.LocalVariableReadNode, *parser.InstanceVariableReadNode:
 		if o, ok := g.eval(m, p).(TOpt); ok {

@@ -228,12 +228,12 @@ func readSig(sig *parser.CallNode) sigChain {
 	if !ok {
 		sorbetFail(sig, "sig takes a block")
 	}
-	body, ok := blk.Body.(*parser.StatementsNode)
-	if !ok || len(body.Body) != 1 {
+	body := soleStmt(blk.Body)
+	if body == nil {
 		sorbetFail(sig, "sig's block must be one params/returns chain")
 	}
 	var s sigChain
-	for n := body.Body[0]; n != nil; {
+	for n := body; n != nil; {
 		c, ok := n.(*parser.CallNode)
 		if !ok {
 			sorbetFail(n, "unsupported sig expression")
@@ -611,11 +611,11 @@ func blockExpr(c *parser.CallNode) parser.Node {
 	if !ok {
 		sorbetFail(c, "T.type_alias takes a block")
 	}
-	body, ok := blk.Body.(*parser.StatementsNode)
-	if !ok || len(body.Body) != 1 {
+	body := soleStmt(blk.Body)
+	if body == nil {
 		sorbetFail(c, "T.type_alias's block must be one type")
 	}
-	return body.Body[0]
+	return body
 }
 
 // typeMemberFixed is a `type_member { { fixed: T } }`'s T (or `upper: T`'s), else untyped.
@@ -624,11 +624,7 @@ func typeMemberFixed(c *parser.CallNode) string {
 	if !ok {
 		return "untyped"
 	}
-	body, ok := blk.Body.(*parser.StatementsNode)
-	if !ok || len(body.Body) != 1 {
-		return "untyped"
-	}
-	h, ok := body.Body[0].(*parser.HashNode)
+	h, ok := soleStmt(blk.Body).(*parser.HashNode)
 	if !ok {
 		return "untyped"
 	}

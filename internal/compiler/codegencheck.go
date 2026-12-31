@@ -131,17 +131,7 @@ func (f *fctx) graphSide(tgSeen *tgRecord, n parser.Node, site string) string {
 		}
 		return typeString(t)
 	}
-	for {
-		p, ok := n.(*parser.ParenthesesNode)
-		if !ok {
-			break
-		}
-		st, ok := p.Body.(*parser.StatementsNode)
-		if !ok || len(st.Body) != 1 {
-			break
-		}
-		n = st.Body[0]
-	}
+	n = unparen(n)
 	slot := func(k string) string { return ts(tgSeen.slots[k]) }
 	origin, ov := fmt.Sprintf("%T", n), "-"
 	switch v := n.(type) {

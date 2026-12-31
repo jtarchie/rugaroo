@@ -76,8 +76,8 @@ func (c *Compiler) foldCond(f *File, n parser.Node, scope []*Class) (value, ok b
 	case *parser.FalseNode, *parser.NilNode:
 		return false, true
 	case *parser.ParenthesesNode:
-		if s, isStmts := n.Body.(*parser.StatementsNode); isStmts && len(s.Body) == 1 {
-			return c.foldCond(f, s.Body[0], scope)
+		if s := soleStmt(n.Body); s != nil {
+			return c.foldCond(f, s, scope)
 		}
 	case *parser.AndNode:
 		l, ok := c.foldCond(f, n.Left, scope)
@@ -224,8 +224,8 @@ func (c *Compiler) hasClassMethod(cls *Class, name string) bool {
 func (c *Compiler) absentGuard(f *File, pred parser.Node, scope []*Class) bool {
 	switch p := pred.(type) {
 	case *parser.ParenthesesNode:
-		if s, ok := p.Body.(*parser.StatementsNode); ok && len(s.Body) == 1 {
-			return c.absentGuard(f, s.Body[0], scope)
+		if s := soleStmt(p.Body); s != nil {
+			return c.absentGuard(f, s, scope)
 		}
 	case *parser.AndNode:
 		return c.absentGuard(f, p.Left, scope)
@@ -341,10 +341,11 @@ func staticPath(f *File, n parser.Node) (string, bool) {
 			case *parser.StringNode:
 				b.WriteString(p.Unescaped.Value)
 			case *parser.EmbeddedStatementsNode:
-				if p.Statements == nil || len(p.Statements.Body) != 1 {
+				in := soleStmt(p.Statements)
+				if in == nil {
 					return "", false
 				}
-				v, ok := staticPath(f, p.Statements.Body[0])
+				v, ok := staticPath(f, in)
 				if !ok {
 					return "", false
 				}

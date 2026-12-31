@@ -21,11 +21,9 @@ func onlyInterpolated(body parser.Node, name string) bool {
 			}
 			return
 		case *parser.EmbeddedStatementsNode:
-			if x.Statements != nil && len(x.Statements.Body) == 1 {
-				if r, isRead := x.Statements.Body[0].(*parser.LocalVariableReadNode); isRead {
-					walk(r, true)
-					return
-				}
+			if r, isRead := soleStmt(x.Statements).(*parser.LocalVariableReadNode); isRead {
+				walk(r, true)
+				return
 			}
 		case *parser.CallNode: // `method.to_s` (liquid's Strainer.invokable?): what every object answers
 			if r, isRead := x.Receiver.(*parser.LocalVariableReadNode); isRead && universalConversions[x.Name] && x.Block == nil {

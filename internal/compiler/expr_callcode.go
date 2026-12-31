@@ -1166,8 +1166,8 @@ func (f *fctx) foldIntPow(n parser.Node, pow bool) (*big.Int, bool) {
 		v, ok := new(big.Int).SetString(strings.ReplaceAll(f.f.text(n.Location), "_", ""), 0)
 		return v, ok
 	case *parser.ParenthesesNode:
-		if st, ok := n.Body.(*parser.StatementsNode); ok && len(st.Body) == 1 {
-			return f.foldIntPow(st.Body[0], pow)
+		if st := soleStmt(n.Body); st != nil {
+			return f.foldIntPow(st, pow)
 		}
 	case *parser.CallNode:
 		if n.Receiver == nil || n.Block != nil {

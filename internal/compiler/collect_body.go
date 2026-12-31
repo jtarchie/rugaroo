@@ -236,11 +236,7 @@ func undefLoop(n parser.Node) bool {
 	if !ok {
 		return false
 	}
-	st, ok := b.Body.(*parser.StatementsNode)
-	if !ok || len(st.Body) != 1 {
-		return false
-	}
-	inner, ok := st.Body[0].(*parser.CallNode)
+	inner, ok := soleStmt(b.Body).(*parser.CallNode)
 	return ok && inner.Receiver == nil && (inner.Name == "undef_method" || inner.Name == "remove_method")
 }
 
@@ -645,12 +641,7 @@ func (c *Compiler) collectAutoloadLoop(ctx context.Context, f *File, n *parser.C
 
 // extendOnly is the `extend M, ...` call a method body consists of, alone or under one if/unless, or nil.
 func extendOnly(body parser.Node) *parser.CallNode {
-	st, ok := body.(*parser.StatementsNode)
-	if !ok || len(st.Body) != 1 {
-		return nil
-	}
-	n := st.Body[0]
-	switch x := n.(type) {
+	switch x := soleStmt(body).(type) {
 	case *parser.IfNode:
 		if x.Subsequent != nil || x.Statements == nil {
 			return nil
@@ -889,12 +880,8 @@ func staticAutoloadLoop(call *parser.CallNode) []string {
 		return nil
 	}
 	params := blockParamNames(blk)
-	st, ok := blk.Body.(*parser.StatementsNode)
-	if len(params) != 1 || !ok || len(st.Body) != 1 {
-		return nil
-	}
-	al, ok := st.Body[0].(*parser.CallNode)
-	if !ok || al.Name != "autoload" || al.Receiver != nil || len(callArgs(al)) != 2 {
+	al, ok := soleStmt(blk.Body).(*parser.CallNode)
+	if !ok || len(params) != 1 || al.Name != "autoload" || al.Receiver != nil || len(callArgs(al)) != 2 {
 		return nil
 	}
 	if lv, ok := callArgs(al)[0].(*parser.LocalVariableReadNode); !ok || lv.Name != params[0] {

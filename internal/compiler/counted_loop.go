@@ -78,20 +78,8 @@ func rangeElem(t Type) Type {
 
 // rangeLiteral is n as a Range literal, through parentheses.
 func rangeLiteral(n parser.Node) *parser.RangeNode {
-	for {
-		switch x := n.(type) {
-		case *parser.RangeNode:
-			return x
-		case *parser.ParenthesesNode:
-			s, ok := x.Body.(*parser.StatementsNode)
-			if !ok || len(s.Body) != 1 {
-				return nil
-			}
-			n = s.Body[0]
-		default:
-			return nil
-		}
-	}
+	r, _ := unparen(n).(*parser.RangeNode)
+	return r
 }
 
 // integerNode: n's value is an Integer (a range's end that the counted loop can compare against).

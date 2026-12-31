@@ -21,8 +21,8 @@ func (f *fctx) insideClass(cls *Class) bool {
 func (f *fctx) definedKind(v parser.Node) string {
 	switch v := v.(type) {
 	case *parser.ParenthesesNode:
-		if st, ok := v.Body.(*parser.StatementsNode); ok && len(st.Body) == 1 {
-			return f.definedKind(st.Body[0])
+		if st := soleStmt(v.Body); st != nil {
+			return f.definedKind(st)
 		}
 		return "expression"
 	case *parser.LocalVariableReadNode:

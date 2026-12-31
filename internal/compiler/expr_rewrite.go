@@ -521,11 +521,7 @@ func (f *fctx) genScanMatches(n *parser.CallNode, expected Type) (expr, bool) {
 	if !ok || n.Name != "map" && n.Name != "collect" || len(callArgs(n)) != 0 || b.Parameters != nil {
 		return expr{}, false
 	}
-	st, ok := b.Body.(*parser.StatementsNode)
-	if !ok || len(st.Body) != 1 {
-		return expr{}, false
-	}
-	last, ok := st.Body[0].(*parser.CallNode)
+	last, ok := soleStmt(b.Body).(*parser.CallNode)
 	if !ok || last.Name != "last_match" || len(callArgs(last)) != 0 || !isTopConst(last.Receiver, "Regexp") {
 		return expr{}, false
 	}

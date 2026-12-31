@@ -707,9 +707,7 @@ func delegatorHook(d *parser.DefNode) string {
 	var call *parser.CallNode
 	switch b := d.Body.(type) {
 	case *parser.StatementsNode:
-		if len(b.Body) == 1 {
-			call, _ = b.Body[0].(*parser.CallNode)
-		}
+		call, _ = soleStmt(b).(*parser.CallNode)
 	case *parser.CallNode:
 		call = b
 	}
@@ -730,8 +728,8 @@ func delegatorHook(d *parser.DefNode) string {
 // singletonSelf is `(class << self; self; end)` or `singleton_class`: the class's singleton class.
 func singletonSelf(n parser.Node) bool {
 	if p, ok := n.(*parser.ParenthesesNode); ok {
-		if st, ok := p.Body.(*parser.StatementsNode); ok && len(st.Body) == 1 {
-			n = st.Body[0]
+		if st := soleStmt(p.Body); st != nil {
+			n = st
 		}
 	}
 	switch x := n.(type) {
@@ -739,12 +737,7 @@ func singletonSelf(n parser.Node) bool {
 		return x.Name == "singleton_class" && (x.Receiver == nil || isSelf(x.Receiver)) && x.Arguments == nil
 	case *parser.SingletonClassNode:
 		_, self := x.Expression.(*parser.SelfNode)
-		st, ok := x.Body.(*parser.StatementsNode)
-		if !self || !ok || len(st.Body) != 1 {
-			return false
-		}
-		_, ret := st.Body[0].(*parser.SelfNode)
-		return ret
+		return self && isSelf(soleStmt(x.Body))
 	}
 	return false
 }

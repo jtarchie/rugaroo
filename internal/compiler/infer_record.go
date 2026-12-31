@@ -88,8 +88,8 @@ func recordOnly(body parser.Node, name string) bool {
 func (f *fctx) recOfNode(n parser.Node) recShape {
 	switch n := n.(type) {
 	case *parser.ParenthesesNode:
-		if st, ok := n.Body.(*parser.StatementsNode); ok && len(st.Body) == 1 {
-			return f.recOfNode(st.Body[0])
+		if st := soleStmt(n.Body); st != nil {
+			return f.recOfNode(st)
 		}
 	case *parser.HashNode:
 		return f.recOfLiteral(n.Elements)

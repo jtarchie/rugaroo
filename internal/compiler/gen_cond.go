@@ -419,8 +419,8 @@ func (f *fctx) elseNarrowing(n parser.Node) []narrowInfo {
 	}
 	switch n := n.(type) {
 	case *parser.ParenthesesNode:
-		if st, ok := n.Body.(*parser.StatementsNode); ok && len(st.Body) == 1 {
-			return f.elseNarrowing(st.Body[0])
+		if st := soleStmt(n.Body); st != nil {
+			return f.elseNarrowing(st)
 		}
 	case *parser.OrNode:
 		left := f.elseNarrowing(n.Left)
@@ -517,8 +517,8 @@ func (f *fctx) condX(n parser.Node) (ast.Expr, []narrowInfo) {
 	n = f.classEqqAsIsA(n)
 	switch n := n.(type) {
 	case *parser.ParenthesesNode:
-		if st, ok := n.Body.(*parser.StatementsNode); ok && len(st.Body) == 1 {
-			c, nw := f.condX(st.Body[0])
+		if st := soleStmt(n.Body); st != nil {
+			c, nw := f.condX(st)
 			return &ast.ParenExpr{X: c}, nw
 		}
 	case *parser.AndNode:

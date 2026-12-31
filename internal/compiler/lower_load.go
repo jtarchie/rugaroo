@@ -100,11 +100,7 @@ func parenConstWrite(n parser.Node) *parser.ConstantWriteNode {
 	if !ok {
 		return nil
 	}
-	st, ok := p.Body.(*parser.StatementsNode)
-	if !ok || st == nil || len(st.Body) != 1 {
-		return nil
-	}
-	w, _ := st.Body[0].(*parser.ConstantWriteNode)
+	w, _ := soleStmt(p.Body).(*parser.ConstantWriteNode)
 	return w
 }
 
@@ -121,12 +117,8 @@ func eachRequire(call *parser.CallNode) []parser.Node {
 		return nil
 	}
 	p, ok := bp.Parameters.Requireds[0].(*parser.RequiredParameterNode)
-	st, isStmts := blk.Body.(*parser.StatementsNode)
-	if !ok || !isStmts || st == nil || len(st.Body) != 1 {
-		return nil
-	}
-	req, ok := st.Body[0].(*parser.CallNode)
-	if !ok || req.Receiver != nil || req.Block != nil || req.Name != "require" && req.Name != "require_relative" || len(callArgs(req)) != 1 {
+	req, isCall := soleStmt(blk.Body).(*parser.CallNode)
+	if !ok || !isCall || req.Receiver != nil || req.Block != nil || req.Name != "require" && req.Name != "require_relative" || len(callArgs(req)) != 1 {
 		return nil
 	}
 	out := make([]parser.Node, 0, len(names.Elements))
@@ -164,7 +156,7 @@ func textWith(n parser.Node, name, val string) (string, bool) {
 		case *parser.StringNode:
 			b.WriteString(part.Unescaped.Value)
 		case *parser.EmbeddedStatementsNode:
-			if part.Statements == nil || len(part.Statements.Body) != 1 || !isLocalRead(part.Statements.Body[0], name) {
+			if !isLocalRead(soleStmt(part.Statements), name) {
 				return "", false
 			}
 			b.WriteString(val)

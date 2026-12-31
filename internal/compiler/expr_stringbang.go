@@ -29,11 +29,7 @@ func parenWrite(n parser.Node) *parser.LocalVariableWriteNode {
 	if !ok {
 		return nil
 	}
-	st, ok := pn.Body.(*parser.StatementsNode)
-	if !ok || len(st.Body) != 1 {
-		return nil
-	}
-	w, _ := st.Body[0].(*parser.LocalVariableWriteNode)
+	w, _ := soleStmt(pn.Body).(*parser.LocalVariableWriteNode)
 	return w
 }
 
@@ -228,16 +224,16 @@ func (f *fctx) ternaryAppend(n *parser.CallNode) (expr, bool) {
 	if !ok {
 		return expr{}, false
 	}
-	st, ok := pn.Body.(*parser.StatementsNode)
-	if !ok || len(st.Body) != 1 {
-		return expr{}, false
-	}
-	ifn, ok := st.Body[0].(*parser.IfNode)
-	if !ok || ifn.Statements == nil || len(ifn.Statements.Body) != 1 {
+	ifn, ok := soleStmt(pn.Body).(*parser.IfNode)
+	if !ok {
 		return expr{}, false
 	}
 	els, ok := ifn.Subsequent.(*parser.ElseNode)
-	if !ok || els.Statements == nil || len(els.Statements.Body) != 1 {
+	if !ok {
+		return expr{}, false
+	}
+	yes, no := soleStmt(ifn.Statements), soleStmt(els.Statements)
+	if yes == nil || no == nil {
 		return expr{}, false
 	}
 	push := func(recv parser.Node) *parser.StatementsNode {
@@ -246,9 +242,9 @@ func (f *fctx) ternaryAppend(n *parser.CallNode) (expr, bool) {
 		return &parser.StatementsNode{Location: recv.GetLocation(), Body: []parser.Node{&c}}
 	}
 	e := *els
-	e.Statements = push(els.Statements.Body[0])
+	e.Statements = push(no)
 	split := *ifn
-	split.Statements = push(ifn.Statements.Body[0])
+	split.Statements = push(yes)
 	split.Subsequent = &e
 	return f.genExpr(&split, nil), true
 }
@@ -816,10 +812,6 @@ func readsIvar(m *Method) bool {
 	if m.Node == nil {
 		return true
 	}
-	st, ok := m.Node.Body.(*parser.StatementsNode)
-	if !ok || len(st.Body) != 1 || m.Node.Parameters != nil {
-		return false
-	}
-	_, ok = st.Body[0].(*parser.InstanceVariableReadNode)
-	return ok
+	_, ok := soleStmt(m.Node.Body).(*parser.InstanceVariableReadNode)
+	return ok && m.Node.Parameters == nil
 }
