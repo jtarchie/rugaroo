@@ -88,7 +88,7 @@ func (f *fctx) analyze(fresh func(), run func(int)) {
 	if f.openArgs == nil {
 		f.openArgs = map[int]localKey{} // before the snapshot: every run below shares it
 	}
-	f.nilReads, f.laterTyped = map[localKey]bool{}, nil
+	f.nilReads, f.nilFlows, f.laterTyped = map[localKey]bool{}, nil, nil
 	saved := *f
 	nRet := 0
 	if f.retTypes != nil {
@@ -530,5 +530,26 @@ func (f *fctx) nilReadTypes() map[localKey]Type {
 			return later
 		}
 	}
+	for _, fl := range f.nilFlows { // `b = a; a = i` in a loop, b a String elsewhere: b holds an Integer too
+		if from, to := later[fl[0]], f.locals[fl[1]]; from != nil && to != nil && to.typ != nil && !to.annotated && !isVoid(to.typ) && !fits(from, optOf(to.typ)) {
+			return later
+		}
+	}
 	return nil
+}
+
+// noteNilFlow records that value, stored in the local name, reads locals that hold only nil so far, where the read may
+// see a later write: in a loop's next turn, or in a multiple assignment that also writes the local it reads.
+func (f *fctx) noteNilFlow(name string, value parser.Node) {
+	if f.pass != 1 || f.nilReads == nil || value == nil {
+		return
+	}
+	walkNode(value, func(n parser.Node) (bool, bool) {
+		if r, ok := n.(*parser.LocalVariableReadNode); ok {
+			if k := f.localKey(r.Name); f.nilReads[k] {
+				f.nilFlows = append(f.nilFlows, [2]localKey{k, f.localKey(name)})
+			}
+		}
+		return false, !opensScope(n)
+	})
 }

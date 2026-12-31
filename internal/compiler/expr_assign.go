@@ -459,6 +459,9 @@ func (f *fctx) genMultiWrite(n *parser.MultiWriteNode) expr {
 	if arr, ok := n.Value.(*parser.ArrayNode); ok && n.Rest == nil && len(n.Rights) == 0 && len(arr.Elements) == len(n.Lefts) && !slices.ContainsFunc(arr.Elements, isSplat) {
 		for i, v := range f.multiLiteral(arr, n.Lefts) {
 			f.noteTargetWhy(arr.Elements[i], v)
+			if lv, ok := n.Lefts[i].(*parser.LocalVariableTargetNode); ok {
+				f.noteNilFlow(lv.Name, arr.Elements[i])
+			}
 			f.assignTarget(n.Lefts[i], v)
 		}
 		f.targetWhy = why{}
@@ -794,6 +797,10 @@ func (f *fctx) assignTarget(target parser.Node, v expr) {
 		f.assignTo(to, code)
 		f.markIvar(iv)
 	case *parser.MultiTargetNode:
+		if isNil(v.typ) { // `(a, b), c = nil, 1`: no value to hold
+			f.destructureInto(t, v, t.Lefts, t.Rest, t.Rights)
+			return
+		}
 		if c, ok := stripOpt(v.typ).(TClass); ok && isOpt(v.typ) && c.C.RubyName != "Array" && c.C.lookup("to_ary") == nil {
 			// `(a, b) = x` of an Integer?: x (nil or not) is the first target alone, as a one-element Array (decision 364)
 			gt := f.c.goType(v.typ)
@@ -866,11 +873,14 @@ func (f *fctx) multiLiteral(arr *parser.ArrayNode, lefts []parser.Node) []expr {
 		e := f.genExpr(el, f.targetType(lefts[i]))
 		if isNil(e.typ) {
 			t := f.targetType(lefts[i])
+			e = f.valueOf(e)
+			if !e.noreturn { // a nil local's own slot may hold another type than the target's
+				e.x, e.view = leaf("nil"), nil
+			}
 			if t == nil || !isOpt(t) && !isAny(t) { // a nil its target's type has no room for: the target's own write says so, or widens
-				vals = append(vals, f.valueOf(e))
+				vals = append(vals, e)
 				continue
 			}
-			e = f.valueOf(e)
 			e.typ = t
 		}
 		tmp := f.newTmp()

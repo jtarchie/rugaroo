@@ -222,3 +222,10 @@ def ctl_big(x)
   x if x > 5
 end
 p ctl_big(7)
+-- nil_swapped_into_a_string.rb --
+# error: String is expected
+a = nil
+b = ""
+i = 0
+b, a = a, i
+p a, b

@@ -8336,4 +8336,37 @@ module ControlTests
       assert_empty nilable_to_h(nil)
     end
   end
+
+  class NilAssignmentTest < Minitest::Test
+    NilSlot = Struct.new(:x)
+
+    def test_a_nested_target_of_nil
+      (a, b), c = nil, [3, 4]
+      assert_nil a
+      assert_nil b
+      assert_equal [3, 4], c
+      (*d, f), g = nil
+      assert_empty d
+      assert_nil f
+      assert_nil g
+    end
+
+    def test_a_chained_nil
+      b = 0
+      c = nil
+      d = nil
+      3.times do |i|
+        b = d = c
+        d = i.to_s
+      end
+      assert_nil b
+      assert_equal "2", d
+    end
+
+    def test_the_value_of_a_nil_member_write
+      s = NilSlot.new(nil)
+      x = (s[0] = nil)
+      assert_nil x
+    end
+  end
 end
