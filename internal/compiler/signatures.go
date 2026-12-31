@@ -551,7 +551,7 @@ func (c *Compiler) inferRet(m *Method) {
 	if c.inheritsRet(m) {
 		c.inferRet(m.inherited)
 		m.Ret = m.inherited.Ret
-		if m.Kind != kindDef || !c.gemFile(m.File) || !namesStruct(m.Ret) {
+		if m.Kind != kindDef || !c.gemFile(m.File) || !namesStruct(m.Ret) && !m.inherited.openedRet {
 			return
 		}
 	}
@@ -584,7 +584,7 @@ func (c *Compiler) inferRet(m *Method) {
 	}
 	ret = c.joinBody(m, ts, ret)
 	if m.Ret != nil {
-		m.keepOwnRet(ts, ret)
+		m.keepOwnRet(ts, ret, m.inherited != nil && m.inherited.openedRet)
 		return
 	}
 	if isAny(ret) && m.retWhy == "" {
@@ -595,6 +595,9 @@ func (c *Compiler) inferRet(m *Method) {
 	}
 	if c.solveSlot(m, ret, len(ts) == 0) {
 		return
+	}
+	if m.openedRet = c.openRet(m, ret); m.openedRet {
+		ret, m.retWhy = TAny{}, "an override answers another class than "+typeString(ret)
 	}
 	ret = hintOr(m, ret)
 	ret = c.tentativeRet(m, ret)
@@ -613,10 +616,19 @@ func (c *Compiler) walkReturns(f *fctx, drop bool, ts *[]Type) {
 	f.genBody(f.m.Node.Body, c.paramLocals(f.m), tail{kind: tailReturn, types: ts}, nil)
 }
 
+// openRet reports a gem method returning the class ret whose overrides, as the type graph has them, answer another.
+func (c *Compiler) openRet(m *Method, ret Type) bool {
+	if m == nil || c.infer == nil || !namesStruct(ret) {
+		return false
+	}
+	t, ok := c.infer.OverrideRets[walkKey(m)]
+	return ok && (isAny(t) || !fits(stripOpt(c.rehome(t)), stripOpt(ret)))
+}
+
 // keepOwnRet: a gem override of an inferred class return answers that class unless its body is known not to: Sequel's
 // Function#* returns a Function where NumericMethods' returns a NumericExpression.
-func (m *Method) keepOwnRet(ts []Type, ret Type) {
-	if !slices.ContainsFunc(ts, holdsAny) && !fits(ret, m.Ret) {
+func (m *Method) keepOwnRet(ts []Type, ret Type, open bool) {
+	if !slices.ContainsFunc(ts, holdsAny) && (open && isAny(m.Ret) && namesStruct(ret) || !fits(ret, m.Ret)) {
 		m.Ret, m.retWhy = ret, "own return: does not fit the inherited "+typeString(m.Ret)
 	}
 }

@@ -19,6 +19,7 @@ require "autoish/lazy_name"
 require "outish"
 require "unitish"
 require "pipeish"
+require "ovr"
 require "metaish"
 require "rexish"
 require "registryish_sub"
@@ -402,3 +403,8 @@ pipe_client = Pipeish::Client.new
 pipe_client.pipelined { |c| c << "alone" }
 pipe_ran = pipe_client.pipelined { |c| c << "get" }
 p pipe_ran, pipe_client.pipelined { |_c| nil }
+
+# a gem's override answering another class than the method it overrides, called through the parent (decision 650)
+p Ovr.make(:rx).params("bc"), Ovr.make(:eq).params("a"), Ovr.make(:eq).params("z")
+ovr_m = Ovr.make(:rx).match("bd")
+p ovr_m && ovr_m[0], Ovr.make(:fwd).params("cd")

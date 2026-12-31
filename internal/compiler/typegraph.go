@@ -153,6 +153,7 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 	inf.ClassVars = g.classVars()
 	inf.NamedIvars = g.namedIvars()
 	inf.DeadWriters = g.deadWriters()
+	inf.OverrideRets = g.overrideRets()
 	blocks := g.fillBlocks(inf)
 	if g.seen != nil {
 		g.seen.slots = map[string]Type{}
@@ -2146,6 +2147,43 @@ func (g *typeGraph) overriders(cls *Class, name string, from *Class) []*Method {
 type mixedKey struct {
 	mod  *Class
 	name string
+}
+
+// overrideRets are the types the unannotated overrides of each gem's inferred method answer, untyped where they have no
+// join: mustermann's Pattern#match makes a SimpleMatch, and RegexpBased's answers Regexp#match's MatchData (decision 650).
+func (g *typeGraph) overrideRets() typeMap[string] {
+	var out typeMap[string]
+	for _, k := range g.c.classList {
+		if k.IsModule || !g.c.gemFile(k.File) || len(k.Subclasses) == 0 {
+			continue
+		}
+		for _, m := range k.MethodList {
+			if m.Kind != kindDef || !m.inferRet || m.Node == nil || !g.c.gemFile(m.File) {
+				continue
+			}
+			var ret Type
+			for _, o := range overriders(k, m.Name, k, nil) {
+				t := eraseUnknown(g.read(retSlot(o)))
+				if !o.inferRet || t == nil || isNil(t) || !complete(t) {
+					continue
+				}
+				if ret == nil {
+					ret = t
+				} else if j, ok := join(ret, t); ok {
+					ret = j
+				} else {
+					ret = TAny{}
+				}
+			}
+			if ret != nil {
+				if out == nil {
+					out = typeMap[string]{}
+				}
+				out[walkKey(m)] = ret
+			}
+		}
+	}
+	return out
 }
 
 // overriders are the definitions of name in cls's subclasses, other than from's.
