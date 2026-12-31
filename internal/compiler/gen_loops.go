@@ -531,24 +531,16 @@ func (f *fctx) genBreakCatch(c *parser.CallNode, b *parser.BlockNode, t tail) {
 }
 
 // blockBreaks reports a valueless `break` that leaves this block: not one inside a nested loop, block or definition.
-func blockBreaks(n parser.Node) bool {
-	return walkNode(n, func(x parser.Node) (bool, bool) {
-		switch x := x.(type) {
-		case *parser.BreakNode:
-			return x.Arguments == nil, false
-		case *parser.WhileNode, *parser.UntilNode, *parser.ForNode, *parser.BlockNode, *parser.LambdaNode:
-			return false, false
-		}
-		return false, !opensScope(x)
-	})
-}
+func blockBreaks(n parser.Node) bool { return breaksOut(n, false) }
 
 // blockBreaksValue is blockBreaks for a `break value`.
-func blockBreaksValue(n parser.Node) bool {
+func blockBreaksValue(n parser.Node) bool { return breaksOut(n, true) }
+
+func breaksOut(n parser.Node, value bool) bool {
 	return walkNode(n, func(x parser.Node) (bool, bool) {
 		switch x := x.(type) {
 		case *parser.BreakNode:
-			return x.Arguments != nil, false
+			return (x.Arguments != nil) == value, false
 		case *parser.WhileNode, *parser.UntilNode, *parser.ForNode, *parser.BlockNode, *parser.LambdaNode:
 			return false, false
 		}
