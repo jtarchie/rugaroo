@@ -52,6 +52,7 @@ func show(t Type) string {
 }
 
 func TestTypeEq(t *testing.T) {
+	t.Parallel()
 	w := newTypeWorld()
 	I, S := cl(w.integer), cl(w.str)
 	cases := []struct {
@@ -102,6 +103,7 @@ func TestTypeEq(t *testing.T) {
 }
 
 func TestFits(t *testing.T) {
+	t.Parallel()
 	w := newTypeWorld()
 	I, S := cl(w.integer), cl(w.str)
 	cases := []struct {
@@ -137,6 +139,7 @@ func TestFits(t *testing.T) {
 }
 
 func TestJoin(t *testing.T) {
+	t.Parallel()
 	w := newTypeWorld()
 	I, S := cl(w.integer), cl(w.str)
 	B, D, O := cl(w.base), cl(w.derived), cl(w.other)
@@ -217,6 +220,7 @@ func TestJoin(t *testing.T) {
 
 // unionOf normalizes (decision 150): equal inputs in any order give one union.
 func TestUnionOf(t *testing.T) {
+	t.Parallel()
 	w := newTypeWorld()
 	I, S, F := cl(w.integer), cl(w.str), cl(w.float)
 	B, D := cl(w.base), cl(w.derived)
@@ -250,6 +254,7 @@ func TestUnionOf(t *testing.T) {
 
 // Branch order must not change a local's type.
 func TestJoinCommutes(t *testing.T) {
+	t.Parallel()
 	w := newTypeWorld()
 	ts := []Type{
 		TNil{}, TAny{}, TVoid{}, cl(w.integer), cl(w.float), cl(w.str), opt(cl(w.str)), cl(w.base), cl(w.derived), cl(w.other),
@@ -269,6 +274,7 @@ func TestJoinCommutes(t *testing.T) {
 }
 
 func TestStripOpt(t *testing.T) {
+	t.Parallel()
 	w := newTypeWorld()
 	S := cl(w.str)
 	cases := []struct {
@@ -292,6 +298,7 @@ func TestStripOpt(t *testing.T) {
 }
 
 func TestSubst(t *testing.T) {
+	t.Parallel()
 	w := newTypeWorld()
 	I, S := cl(w.integer), cl(w.str)
 	env := map[string]Type{"E": I, "K": S, "Self": cl(w.base)}
@@ -324,6 +331,7 @@ func TestSubst(t *testing.T) {
 }
 
 func TestSubstDoesNotMutate(t *testing.T) {
+	t.Parallel()
 	w := newTypeWorld()
 	in := cl(w.array, tv("E"))
 	_ = subst(in, map[string]Type{"E": cl(w.integer)})
@@ -333,6 +341,7 @@ func TestSubstDoesNotMutate(t *testing.T) {
 }
 
 func TestUnify(t *testing.T) {
+	t.Parallel()
 	w := newTypeWorld()
 	I, S := cl(w.integer), cl(w.str)
 	cases := []struct {
@@ -400,6 +409,7 @@ func TestUnify(t *testing.T) {
 
 // unify then subst reproduces the actual type.
 func TestUnifySubstRoundTrip(t *testing.T) {
+	t.Parallel()
 	w := newTypeWorld()
 	I, S := cl(w.integer), cl(w.str)
 	pattern := cl(w.hash, tv("K"), cl(w.array, tup(tv("K"), opt(tv("V")))))
@@ -414,6 +424,7 @@ func TestUnifySubstRoundTrip(t *testing.T) {
 }
 
 func TestFreeVars(t *testing.T) {
+	t.Parallel()
 	w := newTypeWorld()
 	I := cl(w.integer)
 	cases := []struct {
@@ -449,6 +460,7 @@ func TestFreeVars(t *testing.T) {
 
 // String() is what diagnostics and rbAs's runtime TypeErrors print, in RBS syntax.
 func TestTypeString(t *testing.T) {
+	t.Parallel()
 	w := newTypeWorld()
 	I, S := cl(w.integer), cl(w.str)
 	cases := []struct {
@@ -479,6 +491,7 @@ func TestTypeString(t *testing.T) {
 }
 
 func TestTypePredicates(t *testing.T) {
+	t.Parallel()
 	w := newTypeWorld()
 	S := cl(w.str)
 	for _, c := range []struct {
@@ -513,6 +526,7 @@ func TestTypePredicates(t *testing.T) {
 }
 
 func TestEndsCall(t *testing.T) {
+	t.Parallel()
 	for c, want := range map[string]bool{
 		"(f(x))":           true,
 		"(*File).Close(f)": true,

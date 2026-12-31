@@ -17,4 +17,13 @@ class Limits
   def self.describe = "bytes=#{BYTES} params=#{PARAMS}"
 end
 
+# A multiple assignment's splat and nested targets are such locals too.
+class Release
+  _, *rest = 3, 4, 1
+  REST = rest #: Array[Integer]
+  (year, month), _ = [2026, 12], "final"
+  STAMP = (year || 0) * 100 + (month || 0) #: Integer
+end
+
 puts Limits.describe
+p Release::REST, Release::STAMP

@@ -100,7 +100,7 @@ func (f *fctx) arrayLitLocal(name string) bool {
 	}
 	writes, other := 0, f.isParam(name)
 	walkNode(body, func(x parser.Node) (bool, bool) {
-		if !assignsLocalHere(x, name) {
+		if writtenLocal(x) != name {
 			return false, !opensScope(x)
 		}
 		if w, ok := x.(*parser.LocalVariableWriteNode); ok && isArrayNode(w.Value) {
@@ -692,14 +692,10 @@ func (f *fctx) noteAliasSrc(n *parser.LocalVariableWriteNode) {
 	}
 	writes := 0
 	anyNode(f.m.Node, func(x parser.Node) bool {
-		switch w := x.(type) {
-		case *parser.LocalVariableWriteNode:
-			if w.Name == n.Name {
+		if writtenLocal(x) == n.Name {
+			writes++
+			if _, plain := x.(*parser.LocalVariableWriteNode); !plain {
 				writes++
-			}
-		case *parser.LocalVariableTargetNode, *parser.LocalVariableOperatorWriteNode, *parser.LocalVariableOrWriteNode:
-			if name, _, _ := localVarRef(w); name == n.Name {
-				writes += 2
 			}
 		}
 		return false

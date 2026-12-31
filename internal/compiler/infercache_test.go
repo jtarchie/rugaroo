@@ -108,6 +108,7 @@ func TestRefineReplay(t *testing.T) {
 
 // TestInferCacheBranches: a boot branch is keyed by which arms ran, not how often (cuba's net/protocol.rb ran its else once, then twice), and an unread one not at all (decision 510).
 func TestInferCacheBranches(t *testing.T) {
+	t.Parallel()
 	read := boot.BranchInfo{Loc: boot.Loc{File: "/x.rb", Line: 2}, Col: 3, Kind: "if", Then: 1}
 	other := boot.BranchInfo{Loc: boot.Loc{File: "/x.rb", Line: 9}, Col: 1, Kind: "if", Else: 1}
 	c := &Compiler{}
@@ -196,6 +197,7 @@ func TestOutputCache(t *testing.T) {
 
 // TestEvictLRU: past the cap the least recently used entries go, the one just written stays, and a dead writer's temp file is swept (decision 510).
 func TestEvictLRU(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	now := time.Now()
 	put := func(name string, age time.Duration) string {

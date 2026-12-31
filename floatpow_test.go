@@ -98,6 +98,7 @@ func TestFloatPowFastPaths(t *testing.T) {
 		t.Skip("powCheck calls the runtime's own functions, which only the single file's package main can")
 	}
 	t.Parallel()
+	slot(t)
 	gen := transpile(t, "float_pow.rb", []byte("puts ARGV.size.to_f ** 0.5\n"))
 	err := os.WriteFile(filepath.Join(gen, "powcheck.go"), []byte(powCheck), 0o600)
 	if err != nil {

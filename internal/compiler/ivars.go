@@ -327,20 +327,13 @@ func requiredIndex(m *Method, name string) int {
 func literalLocals(body parser.Node) map[string]string {
 	out, writes := map[string]string{}, map[string]int{}
 	anyNode(body, func(n parser.Node) bool {
-		switch w := n.(type) {
-		case *parser.LocalVariableWriteNode:
+		if w, plain := n.(*parser.LocalVariableWriteNode); plain {
 			writes[w.Name]++
 			if lit := literalName(w.Value); lit != "" {
 				out[w.Name] = lit
 			}
-		case *parser.LocalVariableOperatorWriteNode:
-			writes[w.Name] += 2
-		case *parser.LocalVariableOrWriteNode:
-			writes[w.Name] += 2
-		case *parser.LocalVariableAndWriteNode:
-			writes[w.Name] += 2
-		case *parser.LocalVariableTargetNode:
-			writes[w.Name] += 2
+		} else if name := writtenLocal(n); name != "" {
+			writes[name] += 2
 		}
 		return false
 	})
@@ -384,7 +377,7 @@ func (c *Compiler) literalSelfArgs(name string, param int) ([]string, bool) {
 // usesIvarOf reports whether mod's methods name an ivar p holds: its constraint then requires p's accessor.
 func (c *Compiler) usesIvarOf(mod, p *Class) bool {
 	for _, m := range mod.MethodList {
-		if m.Node != nil && anyNode(m.Node, func(n parser.Node) bool { name, _ := ivarNodeName(n); return name != "" && p.Ivars[name] != nil }) {
+		if m.Node != nil && anyNode(m.Node, func(n parser.Node) bool { name, _ := ivarUse(n); return name != "" && p.Ivars[name] != nil }) {
 			return true
 		}
 	}

@@ -65,7 +65,7 @@ func (f *fctx) strInvariant(name string, v *local, pred parser.Node, body *parse
 		if opensScope(n) {
 			return false, false
 		}
-		if assignsLocalHere(n, name) {
+		if writtenLocal(n) == name {
 			return true, false
 		}
 		switch c := n.(type) {

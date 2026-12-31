@@ -12,6 +12,14 @@ Ractor.new { [1, 2].each { |v| total += v } }
 # error: main.rb:3: allocator undefined for Proc: a Proc cannot be passed to a Ractor
 f = ->(x) { x } #: ^(Integer) -> Integer
 Ractor.new(f) { |g| g.call(1) }
+-- global_operator_write.rb --
+# error: main.rb:3: can not access global variables $hits from non-main Ractors (Ractor::IsolationError)
+$hits = 0
+Ractor.new { $hits += 1 }
+-- global_or_write.rb --
+# error: main.rb:3: can not access global variables $hits from non-main Ractors (Ractor::IsolationError)
+$hits = 0
+Ractor.new { $hits ||= 1 }
 -- no_block.rb --
 # error: main.rb:2: Ractor.new needs a literal block
 Ractor.new

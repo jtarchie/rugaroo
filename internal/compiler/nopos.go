@@ -119,6 +119,11 @@ type cloner struct {
 	parsed map[string]ast.Expr // a text leaf's expression, nil when it is not one
 }
 
+// copyExpr is a deep copy of a shared tree, for a pass to place, resolve or edit in place.
+func copyExpr(x ast.Expr) ast.Expr {
+	return (&cloner{}).x(x)
+}
+
 // dup is a copy of x, or x itself in a tree the walker owns.
 func dup[T any](own bool, x *T) *T {
 	if own {
@@ -248,7 +253,7 @@ func (c *cloner) funcType(t *ast.FuncType) *ast.FuncType {
 
 // leafOf is a leaf's cached parse: copied, then placed in the owned tree.
 func (c *cloner) leafOf(x ast.Expr) ast.Expr {
-	return c.x((&cloner{}).x(x))
+	return c.x(copyExpr(x))
 }
 
 func (c *cloner) x(x ast.Expr) ast.Expr {

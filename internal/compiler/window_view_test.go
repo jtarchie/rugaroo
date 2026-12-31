@@ -7,6 +7,7 @@ import (
 
 // windowBlockSafe is what decides decision 386's reuse; the minitest suite passes either way, so this pins which blocks get it.
 func TestWindowBlockSafe(t *testing.T) {
+	t.Parallel()
 	p, err := sharedParser()
 	if err != nil {
 		t.Fatal(err)

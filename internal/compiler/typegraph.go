@@ -1588,24 +1588,7 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 			env = senv
 		}
 	}
-	for i, p := range e.M.Params {
-		if p.Type == nil || p.Keyword || p.KwRest {
-			continue
-		}
-		last := i
-		if p.Rest { // `push(*items)`: each remaining argument is one of them
-			last = len(args) - 1
-		}
-		for j := i; j <= last && j < len(args); j++ {
-			if args[j] != nil && complete(args[j]) && !holdsUnknown(args[j]) {
-				pt := p.Type
-				if o, ok := pt.(TOpt); ok && !isOpt(args[j]) && !isNil(args[j]) { // `(?V?)` given a V
-					pt = o.Elem
-				}
-				unify(pt, args[j], env)
-			}
-		}
-	}
+	bindArgs(e.M.Params, args, env)
 	if open {
 		g.fill(m, n, rc, env)
 	} else if containerMutators[n.Name] {
@@ -3840,20 +3823,14 @@ func positionalFor(callee *Method, n *parser.CallNode, args []Type) []Type {
 	return args
 }
 
-// containerMutators store into their receiver: what they are given widens what a variable holding it holds.
-var containerMutators = map[string]bool{"push": true, "<<": true, "append": true, "unshift": true, "prepend": true,
-	"insert": true, "[]=": true, "store": true, "add": true, "concat": true, "merge!": true, "update": true}
-
-// widen is a store into a typed container a local or ivar holds: the arguments' own binding of the container's type
-// variables flows into the variable, so a second push of another type widens it as the compiler's open containers do.
-func (g *typeGraph) widen(m *Method, n *parser.CallNode, rc TClass, callee *Method, args []Type) {
-	env := map[string]Type{}
-	for i, p := range callee.Params {
+// bindArgs binds in env the type variables of params to what each known argument at its position holds.
+func bindArgs(params []Param, args []Type, env map[string]Type) {
+	for i, p := range params {
 		if p.Type == nil || p.Keyword || p.KwRest {
 			continue
 		}
 		last := i
-		if p.Rest {
+		if p.Rest { // `push(*items)`: each remaining argument is one of them
 			last = len(args) - 1
 		}
 		for j := i; j <= last && j < len(args); j++ {
@@ -3866,6 +3843,17 @@ func (g *typeGraph) widen(m *Method, n *parser.CallNode, rc TClass, callee *Meth
 			}
 		}
 	}
+}
+
+// containerMutators store into their receiver: what they are given widens what a variable holding it holds.
+var containerMutators = map[string]bool{"push": true, "<<": true, "append": true, "unshift": true, "prepend": true,
+	"insert": true, "[]=": true, "store": true, "add": true, "concat": true, "merge!": true, "update": true}
+
+// widen is a store into a typed container a local or ivar holds: the arguments' own binding of the container's type
+// variables flows into the variable, so a second push of another type widens it as the compiler's open containers do.
+func (g *typeGraph) widen(m *Method, n *parser.CallNode, rc TClass, callee *Method, args []Type) {
+	env := map[string]Type{}
+	bindArgs(callee.Params, args, env)
 	targs := make([]Type, len(rc.C.TypeParams))
 	bound := false
 	for i, tp := range rc.C.TypeParams {

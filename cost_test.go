@@ -32,7 +32,17 @@ func TestMain(m *testing.M) {
 			panic(err)
 		}
 		boot.Gemfile = gemfile // compile the gem versions mriGems runs (decision 481)
-		os.Exit(m.Run())
+		openSlots()
+		if deepLane {
+			shuffleTests()
+		}
+		code := m.Run()
+		closeSlots()
+		if memo := compileMemo(); memo != nil {
+			memo.Evict(compileMemoBytes)
+			fmt.Fprintf(os.Stderr, "compiles: %d, %d more answered by the compile memo (decision 633)\n", memo.Misses.Load(), memo.Hits.Load())
+		}
+		os.Exit(code)
 	}
 	tool := strings.TrimSuffix(filepath.Base(os.Args[1]), ".exe")
 	cmd := exec.Command(os.Args[1], os.Args[2:]...) //nolint:gosec,noctx // go build's own tool invocation

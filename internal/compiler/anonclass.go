@@ -191,7 +191,7 @@ func (c *Compiler) declareAnon(ctx context.Context, f *File, call *parser.CallNo
 
 // declaresConst reports a statement that makes a constant.
 func declaresConst(n parser.Node) bool {
-	switch n.(type) {
+	switch n.(type) { // ponytail: not every form writesConst knows; no program shows the difference
 	case *parser.ConstantWriteNode, *parser.ConstantOrWriteNode, *parser.ConstantPathWriteNode, *parser.ClassNode, *parser.ModuleNode:
 		return true
 	}
@@ -248,26 +248,6 @@ func (c *Compiler) declareAnonRun(f *File, call *parser.CallNode, cls *Class, ru
 // anonBodyName is a per-run Class.new block's statements as a singleton method (decision 259); not a Ruby identifier
 // a program can call by accident.
 const anonBodyName = "rugaroo_class_body"
-
-// localUse is the local n itself reads or writes and how many blocks out it lives; "" when n is neither. A target is a
-// write from a multiple assignment, a for, a rescue, a pattern or a regexp's named group.
-func localUse(n parser.Node) (name string, depth uint32, write bool) {
-	switch n := n.(type) {
-	case *parser.LocalVariableReadNode:
-		return n.Name, n.Depth, false
-	case *parser.LocalVariableWriteNode:
-		return n.Name, n.Depth, true
-	case *parser.LocalVariableOperatorWriteNode:
-		return n.Name, n.Depth, true
-	case *parser.LocalVariableOrWriteNode:
-		return n.Name, n.Depth, true
-	case *parser.LocalVariableAndWriteNode:
-		return n.Name, n.Depth, true
-	case *parser.LocalVariableTargetNode:
-		return n.Name, n.Depth, true
-	}
-	return "", 0, false
-}
 
 // outerLocal is the first local body reads or writes from outside its block: any such use (`v ||= 1`, `v, w = ...`) diverges once it becomes a def.
 func outerLocal(body parser.Node) string {

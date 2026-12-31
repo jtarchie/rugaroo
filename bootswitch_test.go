@@ -48,7 +48,8 @@ func TestBootEnvSwitch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want, _, _ := strings.Cut(rubyOutput(t, dir, "app.rb", src, progIO{}, nil).Stdout, rest)
+		ruby, _ := rubyOutput(t, dir, "app.rb", src, progIO{}, nil)
+		want, _, _ := strings.Cut(ruby.Stdout, rest)
 		r := binOutput(t, dir, progIO{}, goBuild(t, gen, "-l"), nil)
 		got, kept, _ := strings.Cut(r.Stdout, rest)
 		if want == "" || got != want {

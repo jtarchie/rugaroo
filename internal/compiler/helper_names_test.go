@@ -35,6 +35,7 @@ func helperNamesIn(t *testing.T, dir string, found map[string]bool) {
 
 // TestHelperMethodNames checks helperMethodNames lists every fixed `_X(` helper the compiler and prelude/go declare.
 func TestHelperMethodNames(t *testing.T) {
+	t.Parallel()
 	found := map[string]bool{}
 	helperNamesIn(t, ".", found)
 	helperNamesIn(t, "../../prelude/go", found)

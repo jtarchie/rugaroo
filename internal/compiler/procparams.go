@@ -65,19 +65,12 @@ func lowerProcFrame(body parser.Node) {
 	writes := map[string][]*parser.LocalVariableWriteNode{}
 	other := map[string]bool{} // `pr ||= ...`, `pr += ...`, `a, pr = ...`: another value the calls might reach
 	frameNodes(body, func(n, _ parser.Node, depth int) {
-		switch w := n.(type) {
-		case *parser.LocalVariableWriteNode:
+		if w, plain := n.(*parser.LocalVariableWriteNode); plain {
 			if int(w.Depth) == depth {
 				writes[w.Name] = append(writes[w.Name], w)
 			}
-		case *parser.LocalVariableOrWriteNode:
-			other[w.Name] = true
-		case *parser.LocalVariableAndWriteNode:
-			other[w.Name] = true
-		case *parser.LocalVariableOperatorWriteNode:
-			other[w.Name] = true
-		case *parser.LocalVariableTargetNode:
-			other[w.Name] = true
+		} else if name := writtenLocal(n); name != "" {
+			other[name] = true
 		}
 	})
 	for name, ws := range writes {

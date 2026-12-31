@@ -46,6 +46,7 @@ var notCached = map[string]string{
 	"options.unstable":      "in the manifest",
 	"options.branchReads":   "in the manifest",
 	"options.inputs":        "in the manifest",
+	"options.disk":          "in the manifest (decision 633)",
 	"options.skipped":       "out",
 	"options.warnings":      "out",
 	"options.goFuncs":       "out",
@@ -95,7 +96,7 @@ func TestCacheState(t *testing.T) {
 	var fn TFunc
 	fill(t, reflect.ValueOf(&fn).Elem(), "TFunc")
 	f.Solve.Types["fn"] = fn
-	data, err := json.Marshal(f)
+	data, err := json.Marshal(f) //nolint:musttag // as writeInferCache does
 	if err != nil {
 		t.Fatal(err)
 	}

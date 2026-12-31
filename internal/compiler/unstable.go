@@ -3,7 +3,6 @@ package compiler
 import (
 	"context"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 
@@ -28,7 +27,7 @@ func (o *options) settleBoot(ctx context.Context) error {
 	gem := func(path string) bool {
 		return slices.ContainsFunc(gems, func(d string) bool { return within(d, realPath(path)) })
 	}
-	us, err := o.boot.FindUnstable(ctx, func(a, b string) []string { return unstableDefs(ctx, a, b) }, gem, func(reads []boot.EnvRead) bool { return onlyConditions(ctx, reads) })
+	us, err := o.boot.FindUnstable(ctx, func(a, b string) []string { return unstableDefs(ctx, a, b) }, gem, func(reads []boot.EnvRead) bool { return onlyConditions(ctx, o.disk, reads) })
 	if err != nil {
 		return fmt.Errorf("boot: %w", err)
 	}
@@ -58,7 +57,7 @@ func maskedBoot(ctx context.Context, m *boot.Manifest, us []boot.Unstable) *boot
 
 // onlyConditions reports that every one of reads, of one variable, asks no more than whether it is set: the program can
 // have its value nowhere. A line that names ENV in any other way is not one.
-func onlyConditions(ctx context.Context, reads []boot.EnvRead) bool {
+func onlyConditions(ctx context.Context, d *disk, reads []boot.EnvRead) bool {
 	p, err := sharedParser()
 	if err != nil {
 		return false
@@ -67,7 +66,7 @@ func onlyConditions(ctx context.Context, reads []boot.EnvRead) bool {
 	for _, r := range reads {
 		f := files[r.File]
 		if f == nil {
-			src, rerr := os.ReadFile(r.File)
+			src, rerr := d.readFile(r.File)
 			if rerr != nil {
 				return false
 			}

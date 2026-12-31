@@ -9,6 +9,7 @@ import (
 )
 
 func TestOpTemplate(t *testing.T) {
+	t.Parallel()
 	for body, ok := range map[string]bool{
 		"self & other":                      true,
 		"self != other":                     true,

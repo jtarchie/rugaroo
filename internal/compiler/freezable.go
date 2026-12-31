@@ -626,20 +626,12 @@ func (f *fctx) onlyFrozenArrays(name string) bool {
 	}
 	some := false
 	other := walkNode(body, func(n parser.Node) (hit, descend bool) {
-		switch n := n.(type) {
-		case *parser.LocalVariableWriteNode:
-			if n.Name == name {
-				some = true
-				return !frozenArrayLit(n.Value), true
-			}
-		case *parser.LocalVariableTargetNode:
-			return n.Name == name, true
-		case *parser.LocalVariableOperatorWriteNode:
-			return n.Name == name, true
-		case *parser.LocalVariableOrWriteNode:
-			return n.Name == name, true
-		case *parser.LocalVariableAndWriteNode:
-			return n.Name == name, true
+		if w, plain := n.(*parser.LocalVariableWriteNode); plain && w.Name == name {
+			some = true
+			return !frozenArrayLit(w.Value), true
+		}
+		if writtenLocal(n) == name {
+			return true, false
 		}
 		return false, !opensScope(n)
 	})

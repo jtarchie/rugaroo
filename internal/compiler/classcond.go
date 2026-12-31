@@ -3,8 +3,6 @@ package compiler
 import (
 	"context"
 	"fmt"
-	"io/fs"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -254,11 +252,8 @@ func (c *Compiler) loadAutoload(ctx context.Context, f *File, n *parser.CallNode
 		if filepath.Ext(p) != ".rb" {
 			p += ".rb"
 		}
-		info, err := os.Stat(p) //nolint:gosec,nolintlint // a path the program names
-		if err == nil && !info.IsDir() {
+		if c.disk.isFile(p) {
 			target = p
-		} else {
-			c.noteInput(p, nil, fs.ErrNotExist)
 		}
 	}
 	if target == "" {
@@ -276,7 +271,7 @@ func (c *Compiler) loadAutoload(ctx context.Context, f *File, n *parser.CallNode
 	if c.lazyAutoloads[c.real(target)] {
 		return // one the program never loaded: it comes after the files it did, in the order MRI loaded them (decision 444)
 	}
-	src, err := c.readInput(target) // a gem file boot loaded
+	src, err := c.disk.readFile(target)
 	if err != nil {
 		c.errorf(f, n, "cannot load such file -- %s", strings.TrimSuffix(target, ".rb"))
 	}

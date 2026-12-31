@@ -25,6 +25,7 @@ func compileRuby(src string, f rubyRegexFlags) (*rxRegexp, error) {
 }
 
 func TestRegexpFlags(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name         string
 		f            rubyRegexFlags
@@ -49,6 +50,7 @@ func TestRegexpFlags(t *testing.T) {
 }
 
 func TestTranslateRegexp(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ in, want string }{
 		{`abc`, `abc`},
 		{`\h`, `[0-9a-fA-F]`},
@@ -96,6 +98,7 @@ func TestTranslateRegexp(t *testing.T) {
 
 // Expectations are MRI 4.0's `!!(re =~ s)`.
 func TestRegexpMatchesMRI(t *testing.T) {
+	t.Parallel()
 	m := rubyRegexFlags{multiline: true}
 	i := rubyRegexFlags{ignoreCase: true}
 	cases := []struct {
@@ -183,6 +186,7 @@ func TestRegexpMatchesMRI(t *testing.T) {
 // Where Onigmo's ^ and \b agree with RE2's (ASCII, no final newline), the
 // backtracker must find RE2's match, captures included.
 func TestBacktrackMatchesRE2(t *testing.T) {
+	t.Parallel()
 	pats := []string{`(?m)^(a+)(b*?)$`, `(?m)\b(\w+)\b`, `(?m)(a|ab)(c|bcd)(d*)`, `(?mi)^x(?:(y)|z)*`, `(?m)(?P<n>\d+)?-\B`, `(?ms)a.*?b|$`}
 	subjects := []string{"", "aab", "abcd", "xyzY", "foo bar", "12-x", "-", "a\nb", "b\naab"}
 	for _, p := range pats {
@@ -199,6 +203,7 @@ func TestBacktrackMatchesRE2(t *testing.T) {
 
 // Decision 242: what RE2 rejects and regexp2 matches as Onigmo does compiles, on the rxAlt engine.
 func TestRegexpAlt(t *testing.T) {
+	t.Parallel()
 	for _, src := range []string{`a(?=b)`, `a(?!b)`, `(?<=a)b`, `(?<!a)b`, `(a)\1`, `(?<x>a)\k<x>`, `(?<x>a)\k'x'`, `(?>a)`, `(?x) a b`, `b\Z`} {
 		re, err := compileRuby(src, rubyRegexFlags{})
 		if err != nil || re.alt == nil {
@@ -209,6 +214,7 @@ func TestRegexpAlt(t *testing.T) {
 
 // A timeout is the RxTimeout panic (a Regexp::TimeoutError), not a short result; MRI memoizes and never times out, so no MRI comparison.
 func TestRegexpAltTimeout(t *testing.T) {
+	t.Parallel()
 	saved := rxMatchTimeout
 	t.Cleanup(func() { rxMatchTimeout = saved })
 	rxMatchTimeout = 20 * time.Millisecond
@@ -239,6 +245,7 @@ func TestRegexpAltTimeout(t *testing.T) {
 
 // Decision 24: constructs neither engine matches as Onigmo does are rejected at transpile time.
 func TestRegexpRejected(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, src, errSub string }{
 		{"Z_in_class", `[\Z]`, `\Z inside a character class`},
 		{"H_in_class", `[\H]`, `\H inside a character class`},

@@ -710,10 +710,11 @@ func (c *Compiler) ownsBlock(call *parser.CallNode, sub string) bool {
 		return false
 	}
 	return !anyNode(blk.Body, func(n parser.Node) bool {
-		switch n := n.(type) {
-		case *parser.LocalVariableReadNode:
-			return n.Name != sub
-		case *parser.LocalVariableWriteNode, *parser.ConstantReadNode, *parser.ConstantPathNode, *parser.BlockNode:
+		if name, _, write := localUse(n); name != "" {
+			return write || name != sub
+		}
+		switch n.(type) {
+		case *parser.ConstantReadNode, *parser.ConstantPathNode, *parser.BlockNode:
 			return true
 		}
 		return false

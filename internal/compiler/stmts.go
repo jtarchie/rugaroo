@@ -463,32 +463,39 @@ func nlFields(fl *ast.FieldList) int {
 	return n
 }
 
+// heldStmts are the statements in s's own block, an if's else left out.
+func heldStmts(s ast.Stmt) []ast.Stmt {
+	switch s := s.(type) {
+	case *ast.IfStmt:
+		return s.Body.List
+	case *ast.BlockStmt:
+		return s.List
+	case *ast.SwitchStmt:
+		return s.Body.List
+	case *ast.TypeSwitchStmt:
+		return s.Body.List
+	case *ast.ForStmt:
+		return s.Body.List
+	case *ast.RangeStmt:
+		return s.Body.List
+	case *ast.CaseClause:
+		return s.Body
+	}
+	return nil
+}
+
 // nlNested is the newlines in goRenderNested(s).
 func nlNested(s ast.Stmt) int {
 	n := nlStmt(s)
-	var list []ast.Stmt
 	switch s := s.(type) {
 	case *ast.IfStmt:
-		list = s.Body.List
 		if s.Else != nil {
 			n += nlNested(s.Else)
 		}
-	case *ast.BlockStmt:
-		list = s.List
-	case *ast.SwitchStmt:
-		list = s.Body.List
-	case *ast.TypeSwitchStmt:
-		list = s.Body.List
-	case *ast.ForStmt:
-		list = s.Body.List
-	case *ast.RangeStmt:
-		list = s.Body.List
-	case *ast.CaseClause:
-		list = s.Body
 	case *ast.LabeledStmt:
 		return n + nlNested(s.Stmt)
 	}
-	for _, st := range list {
+	for _, st := range heldStmts(s) {
 		n += nlNested(st)
 	}
 	return n
@@ -630,29 +637,15 @@ func dirBlock(s ast.Stmt, multi bool) bool {
 	if dirStmt(s, multi) {
 		return true
 	}
-	var list []ast.Stmt
 	switch s := s.(type) {
 	case *ast.IfStmt:
-		list = s.Body.List
 		if s.Else != nil && dirBlock(s.Else, false) {
 			return true
 		}
-	case *ast.BlockStmt:
-		list = s.List
-	case *ast.SwitchStmt:
-		list = s.Body.List
-	case *ast.TypeSwitchStmt:
-		list = s.Body.List
-	case *ast.ForStmt:
-		list = s.Body.List
-	case *ast.RangeStmt:
-		list = s.Body.List
-	case *ast.CaseClause:
-		list = s.Body
 	case *ast.LabeledStmt:
 		return dirBlock(s.Stmt, multi)
 	}
-	for _, b := range list {
+	for _, b := range heldStmts(s) {
 		if dirBlock(b, multi) {
 			return true
 		}

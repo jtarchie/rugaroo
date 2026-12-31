@@ -605,261 +605,78 @@ module FFI
       __pai(off, a, -6, 8)
     end
 
-    #: (Integer) -> Integer
-    def get_int8(off) = __gi(off, 2)
+    # the sized integers are C's under this target's sizes, as TYPES maps them (decision 275)
+    alias get_int8 get_char
+    alias put_int8 put_char
+    alias read_int8 read_char
+    alias write_int8 write_char
+    alias read_array_of_int8 read_array_of_char
+    alias get_array_of_int8 get_array_of_char
+    alias write_array_of_int8 write_array_of_char
+    alias put_array_of_int8 put_array_of_char
 
-    #: (Integer, Integer) -> void
-    def put_int8(off, v)
-      __pi(off, 2, v)
-    end
+    alias get_uint8 get_uchar
+    alias put_uint8 put_uchar
+    alias read_uint8 read_uchar
+    alias write_uint8 write_uchar
+    alias read_array_of_uint8 read_array_of_uchar
+    alias get_array_of_uint8 get_array_of_uchar
+    alias write_array_of_uint8 write_array_of_uchar
+    alias put_array_of_uint8 put_array_of_uchar
 
-    #: () -> Integer
-    def read_int8 = __gi(0, 2)
+    alias get_int16 get_short
+    alias put_int16 put_short
+    alias read_int16 read_short
+    alias write_int16 write_short
+    alias read_array_of_int16 read_array_of_short
+    alias get_array_of_int16 get_array_of_short
+    alias write_array_of_int16 write_array_of_short
+    alias put_array_of_int16 put_array_of_short
 
-    #: (Integer) -> void
-    def write_int8(v)
-      __pi(0, 2, v)
-    end
+    alias get_uint16 get_ushort
+    alias put_uint16 put_ushort
+    alias read_uint16 read_ushort
+    alias write_uint16 write_ushort
+    alias read_array_of_uint16 read_array_of_ushort
+    alias get_array_of_uint16 get_array_of_ushort
+    alias write_array_of_uint16 write_array_of_ushort
+    alias put_array_of_uint16 put_array_of_ushort
 
-    #: (Integer) -> Array[Integer]
-    def read_array_of_int8(n) = __gai(0, n, 2, 1)
+    alias get_int32 get_int
+    alias put_int32 put_int
+    alias read_int32 read_int
+    alias write_int32 write_int
+    alias read_array_of_int32 read_array_of_int
+    alias get_array_of_int32 get_array_of_int
+    alias write_array_of_int32 write_array_of_int
+    alias put_array_of_int32 put_array_of_int
 
-    #: (Integer, Integer) -> Array[Integer]
-    def get_array_of_int8(off, n) = __gai(off, n, 2, 1)
+    alias get_uint32 get_uint
+    alias put_uint32 put_uint
+    alias read_uint32 read_uint
+    alias write_uint32 write_uint
+    alias read_array_of_uint32 read_array_of_uint
+    alias get_array_of_uint32 get_array_of_uint
+    alias write_array_of_uint32 write_array_of_uint
+    alias put_array_of_uint32 put_array_of_uint
 
-    #: (Array[Integer]) -> void
-    def write_array_of_int8(a)
-      __pai(0, a, 2, 1)
-    end
+    alias get_int64 get_long
+    alias put_int64 put_long
+    alias read_int64 read_long
+    alias write_int64 write_long
+    alias read_array_of_int64 read_array_of_long
+    alias get_array_of_int64 get_array_of_long
+    alias write_array_of_int64 write_array_of_long
+    alias put_array_of_int64 put_array_of_long
 
-    #: (Integer, Array[Integer]) -> void
-    def put_array_of_int8(off, a)
-      __pai(off, a, 2, 1)
-    end
-
-    #: (Integer) -> Integer
-    def get_uint8(off) = __gi(off, -2)
-
-    #: (Integer, Integer) -> void
-    def put_uint8(off, v)
-      __pi(off, -2, v)
-    end
-
-    #: () -> Integer
-    def read_uint8 = __gi(0, -2)
-
-    #: (Integer) -> void
-    def write_uint8(v)
-      __pi(0, -2, v)
-    end
-
-    #: (Integer) -> Array[Integer]
-    def read_array_of_uint8(n) = __gai(0, n, -2, 1)
-
-    #: (Integer, Integer) -> Array[Integer]
-    def get_array_of_uint8(off, n) = __gai(off, n, -2, 1)
-
-    #: (Array[Integer]) -> void
-    def write_array_of_uint8(a)
-      __pai(0, a, -2, 1)
-    end
-
-    #: (Integer, Array[Integer]) -> void
-    def put_array_of_uint8(off, a)
-      __pai(off, a, -2, 1)
-    end
-
-    #: (Integer) -> Integer
-    def get_int16(off) = __gi(off, 3)
-
-    #: (Integer, Integer) -> void
-    def put_int16(off, v)
-      __pi(off, 3, v)
-    end
-
-    #: () -> Integer
-    def read_int16 = __gi(0, 3)
-
-    #: (Integer) -> void
-    def write_int16(v)
-      __pi(0, 3, v)
-    end
-
-    #: (Integer) -> Array[Integer]
-    def read_array_of_int16(n) = __gai(0, n, 3, 2)
-
-    #: (Integer, Integer) -> Array[Integer]
-    def get_array_of_int16(off, n) = __gai(off, n, 3, 2)
-
-    #: (Array[Integer]) -> void
-    def write_array_of_int16(a)
-      __pai(0, a, 3, 2)
-    end
-
-    #: (Integer, Array[Integer]) -> void
-    def put_array_of_int16(off, a)
-      __pai(off, a, 3, 2)
-    end
-
-    #: (Integer) -> Integer
-    def get_uint16(off) = __gi(off, -3)
-
-    #: (Integer, Integer) -> void
-    def put_uint16(off, v)
-      __pi(off, -3, v)
-    end
-
-    #: () -> Integer
-    def read_uint16 = __gi(0, -3)
-
-    #: (Integer) -> void
-    def write_uint16(v)
-      __pi(0, -3, v)
-    end
-
-    #: (Integer) -> Array[Integer]
-    def read_array_of_uint16(n) = __gai(0, n, -3, 2)
-
-    #: (Integer, Integer) -> Array[Integer]
-    def get_array_of_uint16(off, n) = __gai(off, n, -3, 2)
-
-    #: (Array[Integer]) -> void
-    def write_array_of_uint16(a)
-      __pai(0, a, -3, 2)
-    end
-
-    #: (Integer, Array[Integer]) -> void
-    def put_array_of_uint16(off, a)
-      __pai(off, a, -3, 2)
-    end
-
-    #: (Integer) -> Integer
-    def get_int32(off) = __gi(off, 4)
-
-    #: (Integer, Integer) -> void
-    def put_int32(off, v)
-      __pi(off, 4, v)
-    end
-
-    #: () -> Integer
-    def read_int32 = __gi(0, 4)
-
-    #: (Integer) -> void
-    def write_int32(v)
-      __pi(0, 4, v)
-    end
-
-    #: (Integer) -> Array[Integer]
-    def read_array_of_int32(n) = __gai(0, n, 4, 4)
-
-    #: (Integer, Integer) -> Array[Integer]
-    def get_array_of_int32(off, n) = __gai(off, n, 4, 4)
-
-    #: (Array[Integer]) -> void
-    def write_array_of_int32(a)
-      __pai(0, a, 4, 4)
-    end
-
-    #: (Integer, Array[Integer]) -> void
-    def put_array_of_int32(off, a)
-      __pai(off, a, 4, 4)
-    end
-
-    #: (Integer) -> Integer
-    def get_uint32(off) = __gi(off, -4)
-
-    #: (Integer, Integer) -> void
-    def put_uint32(off, v)
-      __pi(off, -4, v)
-    end
-
-    #: () -> Integer
-    def read_uint32 = __gi(0, -4)
-
-    #: (Integer) -> void
-    def write_uint32(v)
-      __pi(0, -4, v)
-    end
-
-    #: (Integer) -> Array[Integer]
-    def read_array_of_uint32(n) = __gai(0, n, -4, 4)
-
-    #: (Integer, Integer) -> Array[Integer]
-    def get_array_of_uint32(off, n) = __gai(off, n, -4, 4)
-
-    #: (Array[Integer]) -> void
-    def write_array_of_uint32(a)
-      __pai(0, a, -4, 4)
-    end
-
-    #: (Integer, Array[Integer]) -> void
-    def put_array_of_uint32(off, a)
-      __pai(off, a, -4, 4)
-    end
-
-    #: (Integer) -> Integer
-    def get_int64(off) = __gi(off, 5)
-
-    #: (Integer, Integer) -> void
-    def put_int64(off, v)
-      __pi(off, 5, v)
-    end
-
-    #: () -> Integer
-    def read_int64 = __gi(0, 5)
-
-    #: (Integer) -> void
-    def write_int64(v)
-      __pi(0, 5, v)
-    end
-
-    #: (Integer) -> Array[Integer]
-    def read_array_of_int64(n) = __gai(0, n, 5, 8)
-
-    #: (Integer, Integer) -> Array[Integer]
-    def get_array_of_int64(off, n) = __gai(off, n, 5, 8)
-
-    #: (Array[Integer]) -> void
-    def write_array_of_int64(a)
-      __pai(0, a, 5, 8)
-    end
-
-    #: (Integer, Array[Integer]) -> void
-    def put_array_of_int64(off, a)
-      __pai(off, a, 5, 8)
-    end
-
-    #: (Integer) -> Integer
-    def get_uint64(off) = __gi(off, -5)
-
-    #: (Integer, Integer) -> void
-    def put_uint64(off, v)
-      __pi(off, -5, v)
-    end
-
-    #: () -> Integer
-    def read_uint64 = __gi(0, -5)
-
-    #: (Integer) -> void
-    def write_uint64(v)
-      __pi(0, -5, v)
-    end
-
-    #: (Integer) -> Array[Integer]
-    def read_array_of_uint64(n) = __gai(0, n, -5, 8)
-
-    #: (Integer, Integer) -> Array[Integer]
-    def get_array_of_uint64(off, n) = __gai(off, n, -5, 8)
-
-    #: (Array[Integer]) -> void
-    def write_array_of_uint64(a)
-      __pai(0, a, -5, 8)
-    end
-
-    #: (Integer, Array[Integer]) -> void
-    def put_array_of_uint64(off, a)
-      __pai(off, a, -5, 8)
-    end
+    alias get_uint64 get_ulong
+    alias put_uint64 put_ulong
+    alias read_uint64 read_ulong
+    alias write_uint64 write_ulong
+    alias read_array_of_uint64 read_array_of_ulong
+    alias get_array_of_uint64 get_array_of_ulong
+    alias write_array_of_uint64 write_array_of_ulong
+    alias put_array_of_uint64 put_array_of_ulong
 
     #: (Integer) -> Float
     def get_float(off) = __gf(off, 7)

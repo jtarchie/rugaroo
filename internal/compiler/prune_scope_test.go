@@ -61,6 +61,7 @@ func keptDecls(p *pruner) (kept, deadCases []string) {
 // TestPruneScope: an identifier keeps a top-level declaration only where Go's scoping makes it that declaration
 // (decision 49).
 func TestPruneScope(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		src        []string // batches
 		keep, drop string

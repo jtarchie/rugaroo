@@ -53,6 +53,7 @@ puts a.size, b.size, c.size
 func TestGenericInstancesDeterministic(t *testing.T) {
 	skipSlow(t)
 	t.Parallel()
+	slot(t)
 	var first []byte
 	for i := range 30 {
 		out, _, err := Compile(context.Background(), "main.rb", []byte(genericDetProgram))

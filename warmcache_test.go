@@ -76,6 +76,7 @@ func TestWarmCache(t *testing.T) {
 			for i, f := range files {
 				t.Run(f, func(t *testing.T) {
 					t.Parallel()
+					slot(t)
 					got := compileCached(t.Context(), f)
 					if pass == "no cache" {
 						want[i] = got

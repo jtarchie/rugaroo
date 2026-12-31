@@ -1713,13 +1713,8 @@ func (p *pruner) sweep(f *ast.File) {
 			return true
 		})
 		ast.Inspect(d, func(n ast.Node) bool { // after every switch is slimmed: one left with only `default` becomes its body
-			switch n := n.(type) {
-			case *ast.BlockStmt:
-				n.List = inlineDefaultOnly(n.List)
-			case *ast.CaseClause:
-				n.Body = inlineDefaultOnly(n.Body)
-			case *ast.CommClause:
-				n.Body = inlineDefaultOnly(n.Body)
+			if list := goStmts(n); list != nil {
+				*list = inlineDefaultOnly(*list)
 			}
 			return true
 		})

@@ -237,17 +237,10 @@ func (f *fctx) writesKey(n parser.Node, key string) bool {
 		name = "@" + attr
 	}
 	return anyNode(n, func(x parser.Node) bool {
+		if use, write := ivarUse(x); write {
+			return use == name
+		}
 		switch x := x.(type) {
-		case *parser.InstanceVariableWriteNode:
-			return x.Name == name
-		case *parser.InstanceVariableOperatorWriteNode:
-			return x.Name == name
-		case *parser.InstanceVariableOrWriteNode:
-			return x.Name == name
-		case *parser.InstanceVariableAndWriteNode:
-			return x.Name == name
-		case *parser.InstanceVariableTargetNode:
-			return x.Name == name
 		case *parser.YieldNode, *parser.SuperNode, *parser.ForwardingSuperNode:
 			return true
 		case *parser.CallNode:
@@ -538,24 +531,16 @@ func (f *fctx) genBreakCatch(c *parser.CallNode, b *parser.BlockNode, t tail) {
 }
 
 // blockBreaks reports a valueless `break` that leaves this block: not one inside a nested loop, block or definition.
-func blockBreaks(n parser.Node) bool {
-	return walkNode(n, func(x parser.Node) (bool, bool) {
-		switch x := x.(type) {
-		case *parser.BreakNode:
-			return x.Arguments == nil, false
-		case *parser.WhileNode, *parser.UntilNode, *parser.ForNode, *parser.BlockNode, *parser.LambdaNode:
-			return false, false
-		}
-		return false, !opensScope(x)
-	})
-}
+func blockBreaks(n parser.Node) bool { return breaksOut(n, false) }
 
 // blockBreaksValue is blockBreaks for a `break value`.
-func blockBreaksValue(n parser.Node) bool {
+func blockBreaksValue(n parser.Node) bool { return breaksOut(n, true) }
+
+func breaksOut(n parser.Node, value bool) bool {
 	return walkNode(n, func(x parser.Node) (bool, bool) {
 		switch x := x.(type) {
 		case *parser.BreakNode:
-			return x.Arguments != nil, false
+			return (x.Arguments != nil) == value, false
 		case *parser.WhileNode, *parser.UntilNode, *parser.ForNode, *parser.BlockNode, *parser.LambdaNode:
 			return false, false
 		}

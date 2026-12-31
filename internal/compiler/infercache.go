@@ -34,7 +34,7 @@ var inferCacheOn atomic.Bool
 // SetInferCache turns the inference cache on for this process; the CLI does, tests do not, so the oracle stays cold.
 func SetInferCache(on bool) { inferCacheOn.Store(on) }
 
-const inferCacheVersion = 12 // 4: the solve's whole state, so a hit runs none (decision 510); 5: no_opt_store (decision 537); 6: no_fresh (decision 538); 7: Unstable's environment (decision 628); 8: void_open (decision 630); 9: mixed (decision 526); 10: a Method's Opt (decision 141); 11: none, no_drop, hard_any and settling gone (decision 504); 12: solveState and passState whole (decision 634)
+const inferCacheVersion = 13 // 4: the solve's whole state, so a hit runs none (decision 510); 5: no_opt_store (decision 537); 6: no_fresh (decision 538); 7: Unstable's environment (decision 628); 8: void_open (decision 630); 9: mixed (decision 526); 10: a Method's Opt (decision 141); 11: none, no_drop, hard_any and settling gone (decision 504); 12: every look at the disk, not only the files read (decision 633); 13: solveState and passState whole (decision 634)
 
 // cachedType is a Type with its classes by Ruby name; decode builds placeholder classes that rehome resolves.
 type cachedType struct {
@@ -276,7 +276,11 @@ func inferCachePath(sources []Source, opts *options) string {
 	h := sha256.New()
 	_, _ = fmt.Fprintf(h, "%s\n%d\n", id, inferCacheVersion)
 	for _, s := range sources { // the path too: the same text in another directory requires other files
-		_, _ = fmt.Fprintf(h, "src %q %q %x\n", sourceName(s), realPath(sourceName(s)), sha256.Sum256(s.Src))
+		_, _ = fmt.Fprintf(h, "src %q %q\n", sourceName(s), realPath(sourceName(s)))
+		disk, err := os.ReadFile(s.Path)
+		if err != nil || !bytes.Equal(disk, s.Src) { // no input the manifest can check: the playground's text (decision 633)
+			_, _ = fmt.Fprintf(h, "text %x\n", sha256.Sum256(s.Src))
+		}
 	}
 	for _, d := range slices.Concat(opts.loadPath, opts.gemDirs) { // a relative one names another directory from elsewhere
 		_, _ = fmt.Fprintf(h, "dir %q\n", realPath(d))
@@ -320,77 +324,26 @@ func bootHash(opts *options, m *boot.Manifest) string {
 
 var bootNoise = regexp.MustCompile(`0x[0-9a-f]{8,}|rugaroo-(?:boot|trace)-[0-9]+`)
 
-// hashFile is the hash of a file's text, or of a directory's names; "" when there is none.
-func hashFile(path string) string {
-	data, err := os.ReadFile(path) //nolint:gosec // a file the compile read
-	if err != nil {
-		ents, derr := os.ReadDir(path)
-		if derr != nil {
-			return ""
-		}
-		data = []byte("dir")
-		for _, e := range ents {
-			data = fmt.Appendf(data, "\n%q %v", e.Name(), e.IsDir())
-		}
-	}
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
-}
-
-// noteInput records a file the compile tried to read, for the cache's manifest.
-func (c *Compiler) noteInput(path string, data []byte, err error) {
-	hash := ""
-	if err == nil {
-		sum := sha256.Sum256(data)
-		hash = hex.EncodeToString(sum[:])
-	}
-	c.noteInputHash(path, hash)
-}
-
-// noteInputDir records a directory whose names the compile reads: a file added to it later changes the program.
-func (c *Compiler) noteInputDir(dir string) {
-	if inferCacheOn.Load() {
-		c.noteInputHash(dir, hashFile(dir))
-	}
-}
-
-func (c *Compiler) noteInputHash(path, hash string) {
-	if c.inputs == nil {
-		c.inputs = map[string]string{}
-	}
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		abs = path
-	}
-	c.inputs[abs] = hash
-}
-
-// readInput reads a file the program is made of, and notes the text it got.
-func (c *Compiler) readInput(path string) ([]byte, error) {
-	data, err := os.ReadFile(path) //nolint:gosec // the program or its boot names it
-	c.noteInput(path, data, err)
-	return data, err //nolint:wrapcheck // the *PathError names the file
-}
-
-// cacheInputs is every on-disk file the compile read, by its absolute path: one no readInput saw is hashed as it is on disk now.
+// cacheInputs is every look the compile took at the disk, and each source's own file.
 func (c *Compiler) cacheInputs() map[string]string {
-	if !inferCacheOn.Load() {
+	if c.disk == nil {
 		return nil
 	}
-	out := maps.Clone(c.inputs)
-	if out == nil {
-		out = map[string]string{}
-	}
+	out := c.disk.seen()
 	for _, f := range c.files {
 		if f.isPrelude() {
 			continue
 		}
-		p := f.path
-		if p == "" {
-			p = f.Name
+		p := f.Name
+		if f.path != "" {
+			abs, err := filepath.Abs(f.path) // a source named by a relative path is an input too
+			if err != nil {
+				abs = f.path
+			}
+			p = abs
 		}
 		if _, ok := out[p]; !ok && filepath.IsAbs(p) {
-			out[p] = hashFile(p)
+			out[p] = diskState(p)
 		}
 	}
 	return out
@@ -402,7 +355,7 @@ func readInferCache(path string) *inferCacheFile {
 		return nil
 	}
 	var cf inferCacheFile
-	if json.Unmarshal(data, &cf) != nil || cf.Version != inferCacheVersion {
+	if json.Unmarshal(data, &cf) != nil || cf.Version != inferCacheVersion { //nolint:musttag // a field is stored by its Go name, so that none needs a tag to be
 		return nil
 	}
 	return &cf
@@ -434,7 +387,7 @@ func (cf *manifest) changed(ctx context.Context, opts *options) []string {
 			}
 		}
 	}) {
-		if hashFile(p) != cf.Inputs[p] {
+		if diskState(p) != cf.Inputs[p] {
 			out = append(out, p)
 		}
 	}
@@ -475,7 +428,8 @@ func (inf *inference) recvFound() (typeMap[string], error) {
 	}
 	out := typeMap[string]{}
 	for k, t := range inf.recvUsed {
-		if _, err := encodeType(t); err != nil {
+		_, err := encodeType(t)
+		if err != nil {
 			t = TAny{}
 		}
 		out[k] = t
@@ -510,7 +464,7 @@ func writeInferCache(path string, opts *options) error {
 		return err
 	}
 	cf.Solve.RecvAt = recv
-	data, err := json.Marshal(cf)
+	data, err := json.Marshal(cf) //nolint:musttag // as in readInferCache
 	if err != nil {
 		return fmt.Errorf("infer cache: %w", err)
 	}
@@ -524,35 +478,46 @@ func writeInferCache(path string, opts *options) error {
 
 // compile answers from the output cache when every input is as the stored compile saw it (decisions 430, 510).
 func compile(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
-	if !inferCacheOn.Load() || opts.seed != nil || opts.infer != nil || uncachedDebug() {
-		err := opts.settleBoot(ctx)
-		if err != nil {
-			return nil, err
-		}
-		return opts.finish(compileFresh(ctx, preludeFS, sources, opts))
+	memo := outputMemo(ctx)
+	if !inferCacheOn.Load() && memo == nil || opts.seed != nil || opts.infer != nil || uncachedDebug() {
+		return compileCold(ctx, preludeFS, sources, opts)
 	}
 	opts.env = loadEnv()
+	opts.disk = &disk{}
 	path := inferCachePath(sources, opts)
 	outPath := ""
 	if !opts.env.NoOutputCache && !opts.env.diagnostic() {
-		outPath = outputCachePath(path, opts)
+		outPath = outputCachePath(path, sources, opts)
 	}
-	if out, ok := readOutputCache(ctx, outPath, opts); ok {
+	if memo != nil {
+		return memo.compile(ctx, preludeFS, sources, opts, outPath)
+	}
+	if out, ok, err := readOutputCache(ctx, outPath, opts); ok {
 		if opts.env.Timing {
 			fmt.Fprintf(os.Stderr, "rugaroo: output cache: hit, %d inputs\n", len(opts.inputs))
 		}
-		return out, nil
+		return out, err
 	}
 	out, err := opts.finish(compileInferCached(ctx, preludeFS, sources, opts, path))
 	if err == nil {
 		saveOutputCache(outPath, out, opts)
+		evictLRU(filepath.Dir(outPath), opts.env.cacheMax(), outPath)
 	}
 	return out, err
 }
 
+// compileCold compiles with no cache, neither read nor written.
+func compileCold(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
+	err := opts.settleBoot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return opts.finish(compileFresh(ctx, preludeFS, sources, opts))
+}
+
 // uncachedDebug: a diagnostic that reports from the solves or the rounds' reasons, which a hit does not run.
 func uncachedDebug() bool {
-	for _, v := range []string{"RUGAROO_UNTYPED_REPORT", "RUGAROO_TYPEGRAPH_STOP", "RUGAROO_TYPEGRAPH_DUMP", "RUGAROO_TYPEGRAPH_SHOW", "RUGAROO_TYPEGRAPH_CHECK", "RUGAROO_CODEGEN_CHECK", "RUGAROO_FLOW_LOCALS_MEASURE"} {
+	for _, v := range []string{"RUGAROO_UNTYPED_REPORT", "RUGAROO_TYPEGRAPH_STOP", "RUGAROO_TYPEGRAPH_DUMP", "RUGAROO_TYPEGRAPH_SHOW", "RUGAROO_TYPEGRAPH_CHECK", "RUGAROO_CODEGEN_CHECK", "RUGAROO_FLOW_LOCALS_MEASURE", "RUGAROO_STRBUF_WHY", "RUGAROO_STRBUF_REPORT"} {
 		if os.Getenv(v) != "" {
 			return true
 		}
@@ -640,7 +605,7 @@ func (cf *manifest) sameInputs(now map[string]string) error {
 	return nil
 }
 
-const outputCacheVersion = 3 // 2: Unstable's environment (decision 628); 3: directories and source paths (decision 634)
+const outputCacheVersion = 3 // 2: Unstable's environment (decision 628); 3: every look at the disk (decision 633)
 
 // outputCacheHeader is the first line of an output cache entry; the formatted Go follows it.
 type outputCacheHeader struct {
@@ -648,18 +613,26 @@ type outputCacheHeader struct {
 	Version  int           `json:"version"`
 	Warnings []string      `json:"warnings,omitempty"`
 	Skipped  []SkippedTest `json:"skipped,omitempty"`
+	Error    string        `json:"error,omitempty"` // the program does not compile: only an OutputMemo stores one
+	Gzip     bool          `json:"gzip,omitempty"`  // the Go is compressed: an OutputMemo's, which hold hundreds of programs per compiler
 }
 
-// outputCachePath adds to the inference cache's key what changes the Go but not the types: all RUGAROO_* but timing, gocheck's toolchain.
-func outputCachePath(inferPath string, opts *options) string {
+// outputCachePath adds to the inference cache's key what changes the Go but not the types: source text, all RUGAROO_* but timing, gocheck's toolchain.
+func outputCachePath(inferPath string, sources []Source, opts *options) string {
 	if inferPath == "" {
 		return ""
 	}
 	h := sha256.New()
 	_, _ = fmt.Fprintf(h, "%s\n%d\n", filepath.Base(inferPath), outputCacheVersion)
+	wd, _ := os.Getwd()
+	_, _ = fmt.Fprintf(h, "wd %s\n", wd) // -I and gem directories may be relative
+	for _, s := range sources {
+		sum := sha256.Sum256(s.Src)
+		_, _ = fmt.Fprintf(h, "src %s %q %x\n", s.Name, sourceName(s), sum) // the path too: the same main.rb in two directories requires each one's own lib.rb (decision 633)
+	}
 	env := opts.env
 	env.Timing, env.NoWasmCache, env.NoOutputCache, env.CacheMaxMB = false, false, false, ""
-	_, _ = fmt.Fprintf(h, "%#v\n", env)
+	_, _ = fmt.Fprintf(h, "%#v\n%v\n", env, opts.pruneGems)
 	if opts.post != nil {
 		_, _ = fmt.Fprintf(h, "go %s\n", goToolchain())
 	}
@@ -675,41 +648,61 @@ var goToolchain = sync.OnceValue(func() string {
 	return string(out)
 })
 
-func readOutputCache(ctx context.Context, path string, opts *options) ([]byte, bool) {
+// readOutputCache is the stored answer, the Go or the program's compile error; ok is false when there is none that stands.
+func readOutputCache(ctx context.Context, path string, opts *options) (code []byte, ok bool, err error) {
 	if path == "" {
-		return nil, false
+		return nil, false, nil
 	}
-	data, err := os.ReadFile(path) //nolint:gosec // under the user cache dir
-	if err != nil {
-		return nil, false
+	data, rerr := os.ReadFile(path) //nolint:gosec // under the user cache dir
+	if rerr != nil {
+		return nil, false, nil //nolint:nilerr // no entry: the caller compiles
 	}
-	head, code, ok := bytes.Cut(data, []byte("\n"))
+	head, code, cut := bytes.Cut(data, []byte("\n"))
 	var hd outputCacheHeader
-	if !ok || json.Unmarshal(head, &hd) != nil || hd.Version != outputCacheVersion {
-		return nil, false
+	if !cut || json.Unmarshal(head, &hd) != nil || hd.Version != outputCacheVersion {
+		return nil, false, nil //nolint:nilerr // a header that does not parse is no entry
+	}
+	if hd.Gzip {
+		code, rerr = gunzip(code)
+		if rerr != nil {
+			return nil, false, nil //nolint:nilerr // a damaged entry is none
+		}
 	}
 	if changed := hd.changed(ctx, opts); len(changed) > 0 {
 		if opts.env.Timing {
 			fmt.Fprintf(os.Stderr, "rugaroo: output cache: %d of %d inputs changed (%s ...)\n", len(changed), len(hd.Inputs), changed[0])
 		}
-		return nil, false
+		return nil, false, nil
 	}
 	opts.warnings, opts.skipped, opts.inputs, opts.branchReads = hd.Warnings, hd.Skipped, hd.Inputs, hd.Branches
 	now := time.Now()
 	_ = os.Chtimes(path, now, now) // the mtime is the last use, which evictLRU keeps longest
-	return code, true
+	if hd.Error != "" {
+		return nil, true, compileError{msg: hd.Error}
+	}
+	return code, true, nil
 }
 
 func saveOutputCache(path string, out []byte, opts *options) {
+	storeOutput(path, out, nil, false, opts)
+}
+
+func storeOutput(path string, out []byte, failed error, zip bool, opts *options) {
 	if path == "" || opts.inputs == nil {
 		return
 	}
-	head, err := json.Marshal(outputCacheHeader{manifest: opts.manifest(), Version: outputCacheVersion, Warnings: opts.warnings, Skipped: opts.skipped})
+	hd := outputCacheHeader{manifest: opts.manifest(), Version: outputCacheVersion, Warnings: opts.warnings, Skipped: opts.skipped, Gzip: zip}
+	if failed != nil {
+		hd.Error, out = failed.Error(), nil
+	}
+	if zip {
+		out = gzipped(out)
+	}
+	head, err := json.Marshal(hd)
 	if err != nil {
 		return
 	}
 	writeAtomic(path, slices.Concat(head, []byte("\n"), out))
-	evictLRU(filepath.Dir(path), opts.env.cacheMax(), path)
 }
 
 const defaultCacheMax = 2 << 30
