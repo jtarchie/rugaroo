@@ -594,9 +594,9 @@ func rbTimeStrptime(s, format string) *Time {
 		return &Time{t: time.Unix(int64(f.v[rbFSeconds]), int64(f.v[rbFNs]))}
 	}
 	loc, utc := time.Local, false
-	switch z := strings.ToUpper(f.zone); {
-	case z == "":
-	case z == "Z" || z == "UTC" || z == "GMT":
+	switch strings.ToUpper(f.zone) {
+	case "":
+	case "Z", "UTC", "GMT":
 		loc, utc = time.UTC, true
 	default:
 		loc = time.FixedZone("", f.v[rbFOffset])

@@ -57,6 +57,7 @@ module FileUtilsTests
         modes << (File.stat(File.join(d, "g")).mode & 0o777)
         FileUtils.ln(File.join(d, "g"), File.join(d, "h"))
         FileUtils.chown(nil, Process.gid, File.join(d, "g"))
+        File.utime(Time.at(1), Time.at(1), f) # two writes in one tick of Linux's clock have one time
         same = [FileUtils.identical?(File.join(d, "g"), File.join(d, "h")), FileUtils.compare_file(f, File.join(d, "g")),
                 FileUtils.uptodate?(File.join(d, "g"), [f])]
         File.write(File.join(d, "g"), "y")
