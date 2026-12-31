@@ -179,13 +179,28 @@ func (self *ARGFClass) argfSeek(none string, off int64, whence int) {
 	self.r.Reset(self.f)
 }
 
-// rbGetc is IO#getc: one UTF-8 character, or nil at end of file.
-func rbGetc(r *bufio.Reader) *String {
-	c, _, err := r.ReadRune()
+// rbGetc is IO#getc: one character, or nil at end of file. A byte that starts no UTF-8 character is one of its own, and
+// a character the file ends in the middle of is what there is of it, as in MRI. Any other encoding is read a byte at a time.
+func rbGetc(r *bufio.Reader, utf bool) *String {
+	b, err := r.Peek(1)
 	if err != nil {
 		return nil
 	}
-	s := String(string(c))
+	n := 1
+	if utf && b[0] >= utf8.RuneSelf {
+		for n < utf8.UTFMax && !utf8.FullRune(b) { // no byte more than the character needs: a pipe may have no more yet
+			next, err := r.Peek(n + 1)
+			if err != nil {
+				break
+			}
+			b, n = next, n+1
+		}
+		if utf8.FullRune(b) {
+			_, n = utf8.DecodeRune(b)
+		}
+	}
+	s := String(b[:n])
+	_, _ = r.Discard(n)
 	return &s
 }
 
