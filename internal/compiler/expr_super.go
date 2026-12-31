@@ -401,6 +401,9 @@ func (f *fctx) genContainerSuper(n parser.Node, e *entry, args *parser.Arguments
 		t := f.c.goType(f.selfType)
 		return expr{x: callOf(lineLit("() "+t, exprS(call), retX(goExpr(f.selfCode)))), typ: f.selfType}
 	}
+	if st, ok := f.selfType.(TClass); ok && mergesHeld(st.C, e) {
+		return f.heldMerge(n, st, goExpr(f.selfCode), expr{x: call, typ: subst(e.M.Ret, env)})
+	}
 	return expr{x: call, typ: subst(e.M.Ret, env)}
 }
 
@@ -409,7 +412,7 @@ func (f *fctx) genContainerSuper(n parser.Node, e *entry, args *parser.Arguments
 func (f *fctx) superBlockForm(n parser.Node, e *entry) *entry {
 	switch s := n.(type) {
 	case *parser.SuperNode:
-		if s.Block != nil {
+		if ba, ok := s.Block.(*parser.BlockArgumentNode); s.Block != nil && (!ok || !f.isBlockParam(ba.Expression)) { // `super(other, &blk)` passes the method's own on
 			return nil
 		}
 	case *parser.ForwardingSuperNode:

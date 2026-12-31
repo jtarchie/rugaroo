@@ -145,7 +145,35 @@ func (f *fctx) callEntry(n parser.Node, e *entry, recv expr, args []parser.Node,
 			return f.genNew(n, sub, args, nil, nil, block)
 		}
 	}
+	if rc, ok := recv.typ.(TClass); ok && mergesHeld(rc.C, e) {
+		r := f.newTmp()
+		f.define(goExpr(r), f.materialize(recv))
+		recv.x, recv.view = goExpr(r), nil
+		return f.heldMerge(n, rc, goExpr(r), f.callEntryAny(n, e, recv, args, block))
+	}
 	return f.instanceResult(e, recv, f.callEntryAny(n, e, recv, args, block))
+}
+
+// mergesHeld reports e as Hash's own merge or compact, called on a subclass k of Hash: MRI answers a dup of k's object, changed.
+func mergesHeld(k *Class, e *entry) bool {
+	return k != nil && k.hashBase && k.metaOf == nil && k.embedder().Super != nil && k.embedder().Super.RubyName == "Hash" && e.Owner == k.embedder().Super &&
+		(e.M.Name == "merge" || e.M.Name == "compact" || e.M.Name == "__merge_0" || e.M.Name == "__merge_block")
+}
+
+// heldMerge is a dup of recv, an object of a Hash subclass, holding the Hash its merge or compact made.
+func (f *fctx) heldMerge(n parser.Node, rc TClass, recv ast.Expr, made expr) expr {
+	inner, ok := containerInst(rc)
+	if !ok {
+		return made
+	}
+	o, v := f.newTmp(), f.newTmp()
+	f.define(goExpr(v), f.coerce(n, made, inner))
+	if rc.C.family { // an interface, which leaves _Dup out
+		recv = &ast.TypeAssertExpr{X: goCall("any", "", recv), Type: goExpr("interface{ _Dup() any }")}
+	}
+	f.define(goExpr(o), &ast.TypeAssertExpr{X: methodCall(recv, "_Dup"), Type: f.c.goTypeX(rc)})
+	f.exprStmt(goCall("rbMoveInto", "", embeddedSuper(rc.C, goExpr(o)), goExpr(v)))
+	return expr{x: goExpr(o), typ: rc}
 }
 
 // checkIdentityKeys refuses compare_by_identity on a Hash or Set of Strings or tuples, Go values that cannot tell one
@@ -164,6 +192,7 @@ func (f *fctx) checkIdentityKeys(n parser.Node, recv expr) {
 // heldMakers are the core class methods other than new that MRI answers with an object of the class they are called on.
 var heldMakers = map[string]map[string]bool{
 	"Array":    {"[]": true},
+	"Hash":     {"[]": true},
 	"Set":      {"[]": true},
 	"Regexp":   {"compile": true},
 	"StringIO": {"open": true, "__open_enum": true},
@@ -174,7 +203,7 @@ var heldMakers = map[string]map[string]bool{
 // heldMaker is the program's subclass of a core class that `recv.name(...)` makes an object of (`MyTime.at(0)`), where the core method itself answers the core class; nil otherwise.
 func heldMaker(recv Type, name string) *Class {
 	rc, ok := recv.(TClass)
-	if !ok || rc.C.metaOf == nil || !rc.C.metaOf.hashBase || len(rc.C.metaOf.TypeParams) > 0 {
+	if !ok || rc.C.metaOf == nil || !rc.C.metaOf.hashBase || len(rc.C.metaOf.TypeParams) > 0 && rc.C.metaOf.embedder().Super.RubyName != "Hash" {
 		return nil
 	}
 	k := rc.C.metaOf
@@ -191,11 +220,16 @@ func heldMaker(recv Type, name string) *Class {
 // heldMade is a new object of k holding the core value made for it; as in MRI, k's initialize does not run.
 func (f *fctx) heldMade(n parser.Node, k *Class, made expr) expr {
 	base := k.embedder().Super
+	for _, iv := range k.IvarList {
+		if t := iv.Type; t != nil && !isAny(t) && !isOpt(t) && !isNil(t) && !unionFalsy(t) {
+			f.errorf(n, "%s of a %s is not supported where the class has %s, a %s: Ruby makes the object without running initialize, so it is nil; use %s.new, or give %s the type %s?", base.RubyName, k.RubyName, iv.Name, t, k.RubyName, iv.Name, t)
+		}
+	}
 	o, v := f.newTmp(), f.newTmp()
 	f.define(goExpr(v), f.coerce(n, made, TClass{C: base, Args: anyTypes(len(base.TypeParams))}))
-	f.define(goExpr(o), addr(&ast.CompositeLit{Type: id(k.Name)}))
+	f.define(goExpr(o), addr(&ast.CompositeLit{Type: goExpr(k.Name + anyArgs(len(k.TypeParams)))}))
 	f.exprStmt(goCall("rbMoveInto", "", embeddedSuper(k, goExpr(o)), goExpr(v)))
-	return expr{x: goExpr(o), typ: TClass{C: k}}
+	return expr{x: goExpr(o), typ: TClass{C: k, Args: anyTypes(len(k.TypeParams))}}
 }
 
 // instanceResult: `-> instance` is the receiver's class at the call, for a superclass's class method or an extended module's (decision 404).

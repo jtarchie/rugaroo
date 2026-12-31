@@ -327,6 +327,9 @@ func (c *Compiler) checkAdaptable(own, s slot) {
 		c.errorAt(m.srcPos, "%s: %s overrides %s: %s, but %s; give it the parent's signature or another name",
 			m, c.sigText(own), sm, c.sigText(s), why)
 	}
+	if cls := own.in; cls != nil && !cls.family && cls.containerOwned(s.e.Owner) && m.Block != nil && m.Ret != nil && keepsSubclass(subst(m.Ret, c.slotEnv(own)), subst(sm.Ret, c.slotEnv(s))) {
+		return // `def merge(o, &blk) = super` answers the subclass: nothing calls it through the container, whose methods are plain funcs
+	}
 	if (m.Block != nil || sm.Block != nil) && !c.sameIterator(own, s) && !ignoresSlotBlock(m, sm) {
 		fail("a block-taking override must keep the signature")
 	}

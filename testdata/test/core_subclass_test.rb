@@ -301,4 +301,68 @@ module CoreSubclassTests
       assert_equal "unknown keyword: :z", assert_raises(ArgumentError) { one(**opts) }.message
     end
   end
+
+  # Hash[] on a subclass, and what copies one, answer the subclass
+  class KeptHashTest < Minitest::Test
+    class Opts < Hash
+      def hi = "hi #{size}"
+    end
+
+    class Tagged < Hash
+      attr_accessor :tag
+
+      def merge(other) = super
+    end
+
+    class Resolving < Hash
+      def merge(other, &blk) = super(other, &blk)
+    end
+
+    class Par < Hash
+      def [](k) = super(k.to_s)
+    end
+
+    class Chi < Par
+      def z = 1
+    end
+
+    def test_brackets
+      o = Opts["a" => 1]
+      assert_equal [Opts, "hi 1", 1], [o.class, o.hi, o["a"]]
+      assert_equal [Opts, Opts], [Opts["k", 2].class, Opts[[["x", 1]]].class]
+      assert_equal Hash, Hash["a" => 1].class
+      assert_equal [Chi, 1], [Chi["a" => 1].class, Chi["a" => 1].z]
+    end
+
+    def test_merge
+      o = Opts["a" => 1]
+      m = o.merge({ "b" => 2 })
+      assert_equal [Opts, "hi 2", "hi 1"], [m.class, m.hi, o.hi]
+      assert_equal [Opts, Opts], [o.merge.class, o.compact.class]
+      r = o.merge({ "a" => 5 }) { |_, a, b| a + b }
+      assert_equal [Opts, 6], [r.class, r["a"]]
+      assert_equal [Hash, Hash], [o.select { true }.class, o.to_h.class]
+      c = Chi["a" => 1].merge({ "b" => 2 })
+      assert_equal [Chi, 2], [c.class, c[:b]]
+    end
+
+    def test_merge_through_super
+      t = Tagged.new
+      t[1] = 2
+      t.tag = "t"
+      m = t.freeze.merge({ 3 => 4 })
+      assert_equal [Tagged, "t", 2, false], [m.class, m.tag, m.size, m.frozen?]
+      r = Resolving.new
+      r[1] = 1
+      m = r.merge({ 1 => 5 }) { |_, a, b| a + b }
+      assert_equal [Resolving, 6], [m.class, m[1]]
+    end
+
+    def test_new_with_a_default
+      o = Opts.new { |h, k| h[k] = k * 2 }
+      assert_equal "bb", o["b"]
+      assert_equal "qq", o.merge({ "z" => "y" })["q"]
+      assert_equal [5, Opts], [Opts.new(5)[1], Opts.new(5).class]
+    end
+  end
 end

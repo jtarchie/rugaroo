@@ -1672,3 +1672,31 @@ go
 require "hookclassish"
 class Sub < Hookclassish::Base; end
 p Sub::Failure.level
+-- hash_subclass_brackets_without_initialize.rb --
+# error: Hash of a Counted is not supported where the class has @n, a Integer
+class Counted < Hash
+  def initialize
+    super
+    @n = 3
+  end
+  def n = @n
+end
+p Counted[1 => 2].n
+-- hash_family_new_with_a_block.rb --
+# error: Fam2.new with a block is not supported
+class Fam < Hash; end
+class Fam2 < Fam; end
+p Fam2.new { |_, k| k + 1 }[1]
+-- constant_under_a_condition_from_a_local.rb --
+# error: constant TOP is assigned under a condition from a local: give it a type
+unless ENV["RUGAROO_TEST_UNSET"]
+  t = 3
+  TOP = t + 1
+end
+p TOP
+-- constant_or_write_of_an_outer_one.rb --
+# error: X ||= ...: X, assigned at main.rb:2, may be nil or false
+X = ENV["RUGAROO_TEST_UNSET"]
+class A
+  X ||= 1
+end
