@@ -496,11 +496,43 @@ func rbZip2ValArray[E, U, V comparable](a *Array[Tuple3[E, *U, *V]]) *Array[Tupl
 	return &Array[Tuple3[E, rbOpt[U], rbOpt[V]]]{s: out}
 }
 
+// rbZipAs opens zip's Array[[E, U?]] where U? holds nil itself: open is rbFlatNil.
+func rbZipAs[E, U, A comparable](a *Array[Tuple2[E, *U]], open func(*U) A) *Array[Tuple2[E, A]] {
+	out := make([]Tuple2[E, A], len(a.s))
+	for i, t := range a.s {
+		out[i] = Tuple2[E, A]{t.F0, open(t.F1)}
+	}
+	return &Array[Tuple2[E, A]]{s: out}
+}
+
+// rbZip2As is rbZip2ValArray where U? and V? are not both rbOpts: each is opened by its own rbOptFromPtr, rbFlatNil or rbSame.
+func rbZip2As[E, U, V, A, B comparable](a *Array[Tuple3[E, *U, *V]], openU func(*U) A, openV func(*V) B) *Array[Tuple3[E, A, B]] {
+	out := make([]Tuple3[E, A, B], len(a.s))
+	for i, t := range a.s {
+		out[i] = Tuple3[E, A, B]{t.F0, openU(t.F1), openV(t.F2)}
+	}
+	return &Array[Tuple3[E, A, B]]{s: out}
+}
+
+func rbSame[T any](x T) T { return x }
+
 // rbZipValSeq is rbZipValArray for zip's block forms.
 func rbZipValSeq[E, U comparable](seq func(func(Tuple2[E, *U]) bool)) func(func(Tuple2[E, rbOpt[U]]) bool) {
 	return func(yield func(Tuple2[E, rbOpt[U]]) bool) {
 		seq(func(t Tuple2[E, *U]) bool { return yield(Tuple2[E, rbOpt[U]]{t.F0, rbOptFromPtr(t.F1)}) })
 	}
+}
+
+// rbZipFlatSeq is rbZipValSeq where U? holds nil itself, a leaf's *C (decision 360).
+func rbZipFlatSeq[E, U comparable](seq func(func(Tuple2[E, *U]) bool)) func(func(Tuple2[E, U]) bool) {
+	return func(yield func(Tuple2[E, U]) bool) {
+		seq(func(t Tuple2[E, *U]) bool { return yield(Tuple2[E, U]{t.F0, rbFlatNil(t.F1)}) })
+	}
+}
+
+// rbZipPairFlat is rbZipPair for such a U.
+func rbZipPairFlat[E, U comparable](xs []E, ys []U, i int) Tuple2[E, U] {
+	return Tuple2[E, U]{xs[i], rbFlatNil(rbZipPair(xs, ys, i).F1)}
 }
 
 // rbZipViewEnumVal is Array#__zip_view_enum with U = Integer or Float (decision 396).
