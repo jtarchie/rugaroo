@@ -144,12 +144,7 @@ func (o *opFacts) walk(n parser.Node, bare bool) {
 		below = bare
 	case *parser.CallNode:
 		o.call(x)
-		if t := o.templates[x]; t != nil && t.Root != nil {
-			for _, st := range t.Root.Statements.Body {
-				o.walk(st, false)
-			}
-			o.hoists = true
-		}
+		o.template(x)
 		below = bare && arithmetic[x.Name]
 		if below && x.Arguments != nil {
 			for _, a := range x.Arguments.Arguments {
@@ -183,6 +178,18 @@ func (o *opFacts) walk(n parser.Node, bare bool) {
 	for _, ch := range n.CompactChildNodes() {
 		o.walk(ch, below)
 	}
+}
+
+// template adds what an ERB's template does at x, its `result` call.
+func (o *opFacts) template(x *parser.CallNode) {
+	t := o.templates[x]
+	if t == nil || t.Root == nil {
+		return
+	}
+	for _, st := range t.Root.Statements.Body {
+		o.walk(st, false)
+	}
+	o.hoists = true
 }
 
 // attr is `x.name op= v`: the reader and the writer, whose ivar is @name when it is an attr_accessor's.
