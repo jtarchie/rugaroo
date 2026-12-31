@@ -1678,6 +1678,9 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 	if t, ok := g.c.iterEnumType(e.M, recv, len(positional(n, args)), n.Block != nil, env); ok && !mentionsVar(t) && !holdsUnknown(t) {
 		return t // `xs.each_with_index` without a block: an Enumerator of what the block would take
 	}
+	if n.Block != nil && coreEach(e.M) && !slices.Contains(rc.C.ancestors(), g.c.classes["Enumerator"]) {
+		return recv // its value is its receiver (decision 365)
+	}
 	ret := e.M.Ret
 	if at, _, ok := g.arm(e.M, callArgs(n), positional(n, args)); ok {
 		ret = at

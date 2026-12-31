@@ -291,4 +291,19 @@ module VoidTests
       assert_nil Dir.each_child(__dir__) { |x| x }
     end
   end
+
+  # A parameter that takes an each's value holds the receiver, whatever else it is given.
+  class EachAsArgumentTest < Minitest::Test
+    def void_kind(x) = x.class.name
+    def void_walk(xs) = xs.each { |x| x }
+
+    def test_the_receiver_beside_a_string
+      assert_equal "String", void_kind("a")
+      assert_equal "Dir", void_kind(Dir.new(".").each { |x| x })
+      assert_equal "Array", void_kind([1].each { |x| x })
+      assert_equal "Integer", void_kind(1.upto(2) { |x| x })
+      assert_equal "Hash", void_kind({ a: 1 }.each_pair { |k, v| [k, v] })
+      assert_equal [1, 2], void_walk([1, 2])
+    end
+  end
 end
