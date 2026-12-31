@@ -729,6 +729,9 @@ func (f *fctx) coerceToOpt(n parser.Node, e expr, to TOpt) ast.Expr {
 		}
 		return leaf("nil")
 	case isOpt(e.typ):
+		if f.pass != 1 && !f.lenient() && !isNilIdent(e.x) && coreApart(classOf(stripOpt(e.typ)), classOf(to.Elem)) {
+			f.errorf(n, "%s where %s is expected", e.typ, to) // `c ||= b`, a Float? for a String?: Go's types differ
+		}
 		if valOpt(to) && !valOpt(e.typ) { // ponytail: a *T box of another class where Integer?/Float? is wanted
 			return goCall("rbOptFromPtr", "", nodeOf(e))
 		}
@@ -978,6 +981,13 @@ func (c *Compiler) typedContainer(t TClass) bool {
 		return slices.ContainsFunc(t.Args, func(a Type) bool { return !isAny(a) })
 	}
 	return false
+}
+
+// coreApart reports two core classes, numbers too, of which neither is the other's superclass: no value of one is one of
+// the other, and Go has no conversion.
+func coreApart(a, b *Class) bool {
+	core := func(k *Class) bool { return k != nil && k.GoType != "" && !k.IsModule && !k.universal }
+	return a != b && core(a) && core(b) && !a.isSubclassOf(b) && !b.isSubclassOf(a)
 }
 
 // otherCoreClass reports two unrelated core value classes (Integer and Range), neither a module nor a number.

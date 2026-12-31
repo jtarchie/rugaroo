@@ -384,8 +384,10 @@ func (f *fctx) classVar(n parser.Node, name string) *Const {
 	return nil
 }
 
-func (f *fctx) lookupClassVar(name string) *Const {
-	cls := f.owner
+func (f *fctx) lookupClassVar(name string) *Const { return f.c.classVarFrom(f.owner, f.lex, name) }
+
+// classVarFrom is @@name as cls's code, written inside lex, reads it.
+func (c *Compiler) classVarFrom(cls *Class, lex []*Class, name string) *Const {
 	if cls != nil && cls.metaOf != nil {
 		cls = cls.metaOf
 	}
@@ -399,8 +401,8 @@ func (f *fctx) lookupClassVar(name string) *Const {
 	}
 	// Ruby looks @@x up from the lexical class: a module's method copied into its includer or prepender reads the
 	// module's (decision 241)
-	if len(f.lex) > 0 {
-		for _, a := range f.lex[len(f.lex)-1].ancestors() {
+	if len(lex) > 0 {
+		for _, a := range lex[len(lex)-1].ancestors() {
 			if k := a.cvars[name]; k != nil {
 				return k
 			}

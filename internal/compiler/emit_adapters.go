@@ -163,6 +163,7 @@ func (c *Compiler) emitForwarders(cls *Class) {
 	c.out.WriteString("\n")
 	c.emitEqAdapter(cls, recv)
 	c.emitCmpAdapter(cls, recv)
+	c.emitCmpAny(cls, recv)
 }
 
 // emitProtoOpt is `ToS() String` (or Inspect) for the runtime over a to_s whose parameters are all optional: the
@@ -199,6 +200,78 @@ func (c *Compiler) emitCmpAdapter(cls *Class, recv string) {
 	c.decl(c.funcOf("(self "+recv+")", "Op_cmp", "", arg+" "+c.goType(c.cmpIncluder(cls)), "Integer",
 		ifThen(define(xs(r), call), selX(r, "ok"), retX(selX(r, "v"))),
 		panicX(goCall("rbCmpErr", "", id("self"), id(arg)))), false, "")
+}
+
+// emitCmpAny gives Comparable#== the class's own `<=>` for an object of another class, which MRI calls too: the call,
+// where its parameter takes the object, else the NoMethodError of a body that starts by asking the other for a method no
+// other class has (`n <=> other.n`). A body that looks at the other first (`return unless other.is_a?(Card)`) gets
+// neither: such a `<=>` answers nil, so the two are not equal (decision 501).
+func (c *Compiler) emitCmpAny(cls *Class, recv string) {
+	eq, e := cls.lookup("=="), cls.lookup("<=>")
+	if !cls.isStruct() || cls.metaOf != nil || eq == nil || eq.M.Owner != c.classes["Comparable"] || e == nil || e.M.File == nil || e.M.File.isPrelude() ||
+		e.M.Node == nil || e.M.Private || e.M.generic() || len(e.M.Params) != 1 || e.M.Ret == nil {
+		return
+	}
+	o := id("o")
+	var body []ast.Stmt
+	r := ast.Expr(methodCall(id("self"), e.M.GoName, o))
+	switch {
+	case isAny(e.M.Params[0].Type) && isClass(e.M.Ret, "Integer"):
+		body = []ast.Stmt{retX(binX(r, token.EQL, intLit("0")))}
+	case isAny(e.M.Params[0].Type) && isOpt(e.M.Ret) && isClass(stripOpt(e.M.Ret), "Integer"):
+		body = []ast.Stmt{define(xs(id("r")), r), retX(goCall("Boolean", "", binX(selX(id("r"), "ok"), token.LAND, binX(selX(id("r"), "v"), token.EQL, intLit("0")))))}
+	case isAny(e.M.Params[0].Type) && isAny(e.M.Ret):
+		body = []ast.Stmt{retX(goCall("rbEq", "[any]", r, goCall("Integer", "", intLit("0"))))}
+	default:
+		name := c.firstAsked(e.M)
+		if name == "" || slices.ContainsFunc(c.classList, func(k *Class) bool {
+			return !slices.Contains(k.ancestors(), cls) && !slices.Contains(cls.ancestors(), k) && (k.lookup(name) != nil || k.File != nil && !k.File.isPrelude() && k.lookup("method_missing") != nil && !k.lookup("method_missing").Owner.universal)
+		}) {
+			return
+		}
+		body = []ast.Stmt{panicX(goCall("rbNoMethod", "", strLit(name), o, id("false")))}
+	}
+	c.decl(c.funcOf("(self "+recv+")", "_CmpAny", "", "o any", "Boolean", body...), false, "")
+}
+
+// firstAsked is the method m's body calls on its parameter before it can do anything else with it, "" when it may.
+func (c *Compiler) firstAsked(m *Method) string {
+	param := m.Params[0].Name
+	name, stop := "", false
+	var walk func(n parser.Node)
+	walk = func(n parser.Node) {
+		if n == nil || name != "" || stop {
+			return
+		}
+		switch x := n.(type) {
+		case *parser.StatementsNode, *parser.ParenthesesNode, *parser.ArrayNode, *parser.ReturnNode, *parser.ArgumentsNode, *parser.LocalVariableWriteNode,
+			*parser.SelfNode, *parser.InstanceVariableReadNode, *parser.ConstantReadNode, *parser.IntegerNode, *parser.StringNode, *parser.SymbolNode, *parser.NilNode:
+			for _, ch := range n.CompactChildNodes() {
+				walk(ch)
+			}
+		case *parser.CallNode:
+			if r, ok := x.Receiver.(*parser.LocalVariableReadNode); ok && r.Name == param {
+				if !x.IsSAFE_NAVIGATION() && !c.universalHas(x.Name) {
+					name = x.Name
+				}
+				stop = true
+				return
+			}
+			if x.Receiver != nil {
+				walk(x.Receiver)
+			}
+			if x.IsSAFE_NAVIGATION() || x.Block != nil {
+				stop = true
+			}
+			if x.Arguments != nil {
+				walk(x.Arguments)
+			}
+		default: // the parameter itself, or a branch
+			stop = true
+		}
+	}
+	walk(m.Node.Body)
+	return name
 }
 
 // cmpIncluder is the type the Op_cmp adapter takes for cls: the topmost superclass that has Comparable (whose Self
