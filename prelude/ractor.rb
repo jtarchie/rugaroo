@@ -19,9 +19,9 @@ class Ractor < Object
   class RemoteError < Error
     #: (Ractor, Exception) -> void
     def initialize(ractor, cause)
-      @message = "thrown by remote Ractor."
+      @__message = "thrown by remote Ractor."
       @ractor = ractor
-      @cause = cause
+      @__cause = cause
     end
 
     #: () -> Ractor
