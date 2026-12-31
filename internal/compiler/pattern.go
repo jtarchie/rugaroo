@@ -490,6 +490,9 @@ func (f *fctx) patNarrow(e expr, cls *Class) expr {
 		if cls.RubyName == "String" && f.looseOn() { // it may be a mutable String (decision 619)
 			return e
 		}
+		if f.keepsHeld(cls) { // it may be the program's subclass (decision 632)
+			return e
+		}
 		if e.view != nil {
 			code = e.view
 		}

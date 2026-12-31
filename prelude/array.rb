@@ -1066,16 +1066,11 @@ class Array < Object
   def join(sep = $, || "") = %x{
     parts := make([]string, len(self.s))
     for i, x := range self.s {
-      // ponytail: a self-containing array overflows here, MRI raises ArgumentError; add a visited set.
       if s, ok := any(x).(String); ok { // MRI takes a String as is, without to_s; rbToS(x) would box it
         parts[i] = string(s)
         continue
       }
-      if a, ok := any(x).(Array_Any); ok {
-        parts[i] = string(Array_Join(a._ToAny(), sep))
-        continue
-      }
-      parts[i] = string(rbToS(x))
+      parts[i] = rbJoinPart(any(x), string(sep), self, nil)
     }
     if len(parts) == 1 { // Join would return the element itself
       return rbStrClone(String(parts[0]))
@@ -1322,7 +1317,7 @@ class Array < Object
   def flatten!(depth = -1) = %x{
     self.rbCheckFrozen()
     a, ok := any(self).(*Array[any])
-    if !ok || !slices.ContainsFunc(a.s, func(x any) bool { _, isArr := x.(Array_Any); return isArr }) {
+    if !ok || !slices.ContainsFunc(a.s, rbFlattens) {
       return nil
     }
     out := &Array[any]{}

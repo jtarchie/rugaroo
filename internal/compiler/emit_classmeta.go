@@ -99,6 +99,9 @@ func fullAncestors(k *Class) []*Class {
 				walk(m)
 			}
 		}
+		if k.numericOf != nil { // Numeric, an Object with hidden defaults to Go (decision 632)
+			walk(k.numericOf)
+		}
 		if k.Super != nil && !k.IsModule {
 			walk(k.Super)
 		}
@@ -239,7 +242,7 @@ func (c *Compiler) emitClassMeta() {
 		names = append(names, strLit(cls.displayName()))
 		var ids []ast.Expr
 		for _, k := range c.classList {
-			if !k.universal && cls.isSubclassOf(k) {
+			if !k.universal && (cls.isSubclassOf(k) || numericUser(cls, k)) {
 				ids = append(ids, itoa(c.classID(k)))
 			}
 		}

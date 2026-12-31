@@ -6325,6 +6325,16 @@ module ControlTests
   end
 
   class ProcParamsTest < Minitest::Test
+    # `k[i += 1, i += 1]`: each argument is read at its turn
+    def test_arguments_are_read_in_order
+      i = 0
+      k = proc { |a, b| [a, b] }
+      assert_equal [1, 2], k[i += 1, i += 1]
+      assert_equal [3, 4], k.call(i += 1, i += 1)
+      l = ->(a, b, c) { [a, b, c] }
+      assert_equal [5, 5, 6], l.(i += 1, i, i += 1)
+    end
+
     #: (^(Integer) -> void) -> Integer
     def run_times(pr) = 3.times(&pr)
 

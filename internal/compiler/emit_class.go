@@ -781,7 +781,7 @@ func superPath(cls, k *Class) string {
 
 // emptyContainer is the fields of a new cls that build a family's empty container: a zero Hash has no table.
 func (c *Compiler) emptyContainer(cls *Class) []ast.Expr {
-	if !cls.family {
+	if !cls.family || cls.valueFamily() {
 		return nil
 	}
 	return []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent(superField(cls.Super)), Value: containerLit(cls, func(top *Class) ast.Expr {

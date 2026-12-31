@@ -975,6 +975,14 @@ func undeclaredKeywordTwin(m *Method, owner *Class, name string, kh *parser.Keyw
 	return nil
 }
 
+// twinName is class k as an overload's name spells it: a subclass of a core class takes the core class's (`time - MyTime.now`, decision 632).
+func twinName(k *Class) string {
+	if (k.hashBase || k.family) && k.File != nil && !k.File.isPrelude() {
+		k = k.embedder().Super
+	}
+	return snake(k.RubyName)
+}
+
 // classOverload is `__<name>_<class>` for the first argument's class (secondArgOverload adds the second's).
 func (f *fctx) classOverload(m *Method, owner *Class, name string, args []parser.Node) *entry {
 	if !(len(args) >= 1 && !isSplat(args[0]) && classTwins(m.Name) && !optOn(owner, m) && slices.ContainsFunc(owner.methodSet(), func(x entry) bool { return isTwinName(x.M.Name, name) })) {
@@ -989,10 +997,10 @@ func (f *fctx) classOverload(m *Method, owner *Class, name string, args []parser
 		return owner.lookup(name + "dyn")
 	}
 	if c, ok := a.typ.(TClass); ok {
-		if r := f.secondArgOverload(owner, name+snake(c.C.RubyName), args); r != nil {
+		if r := f.secondArgOverload(owner, name+twinName(c.C), args); r != nil {
 			return r
 		}
-		if r := owner.lookup(name + snake(c.C.RubyName)); r != nil && len(args) >= requiredArgs(r.M) && (len(args) <= len(r.M.Params) || slices.ContainsFunc(r.M.Params, func(p Param) bool { return p.Rest })) {
+		if r := owner.lookup(name + twinName(c.C)); r != nil && len(args) >= requiredArgs(r.M) && (len(args) <= len(r.M.Params) || slices.ContainsFunc(r.M.Params, func(p Param) bool { return p.Rest })) {
 			return r
 		}
 	}
@@ -1010,7 +1018,7 @@ func (f *fctx) classBlockOverload(m *Method, owner *Class, name string, args []p
 	var a expr
 	f.probe(func() { a = f.genExpr(args[0], nil) })
 	if c, ok := a.typ.(TClass); ok {
-		return owner.lookup(name + snake(c.C.RubyName) + "_block")
+		return owner.lookup(name + twinName(c.C) + "_block")
 	}
 	return nil
 }
@@ -1023,7 +1031,7 @@ func (f *fctx) secondArgOverload(owner *Class, prefix string, args []parser.Node
 	var b expr
 	f.probe(func() { b = f.genExpr(args[1], nil) })
 	if c, ok := b.typ.(TClass); ok {
-		return owner.lookup(prefix + "_" + snake(c.C.RubyName))
+		return owner.lookup(prefix + "_" + twinName(c.C))
 	}
 	return nil
 }
@@ -1036,7 +1044,7 @@ func (f *fctx) enumClassOverload(owner *Class, name string, args []parser.Node) 
 	var a expr
 	f.probe(func() { a = f.genExpr(args[0], nil) })
 	if c, ok := a.typ.(TClass); ok {
-		return owner.lookup(name + "enum_" + snake(c.C.RubyName))
+		return owner.lookup(name + "enum_" + twinName(c.C))
 	}
 	return nil
 }

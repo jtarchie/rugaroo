@@ -402,7 +402,7 @@ func topTypeParamDecl(m *Method) string {
 func (c *Compiler) emitBody(m *Method, namedRet bool) methodBody {
 	if m.Kind == kindPrimitive {
 		x := m.Node.Body.(*parser.StatementsNode).Body[0].(*parser.XStringNode)
-		body := c.goGuards(m.Owner, strings.TrimSpace(x.Unescaped.Value))
+		body := c.goGuards(m.Owner, c.readsHeld(strings.TrimSpace(x.Unescaped.Value)))
 		if !isVoid(m.Ret) && !m.Iterator && !strings.Contains(body, "\n") && !strings.HasPrefix(body, "return ") && !strings.HasPrefix(body, "panic(") {
 			body = "return " + body
 		}

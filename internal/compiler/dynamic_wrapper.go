@@ -783,6 +783,9 @@ func (c *Compiler) dynClassTest(t TClass) ast.Expr {
 	if len(t.Args) > 0 {
 		return callOf(&ast.IndexExpr{X: ast.NewIdent("rbConv"), Index: c.goTypeX(t)}, goExpr(c.dynArg0()))
 	}
+	if len(c.heldTypes(t.C)) > 0 { // the program's own String is one too, by the String it embeds (decision 632)
+		return callOf(&ast.IndexExpr{X: ast.NewIdent("rbHeldAs"), Index: c.goTypeX(t)}, goExpr(c.dynArg0()))
+	}
 	return &ast.TypeAssertExpr{X: goExpr(c.dynArg0()), Type: c.goTypeX(t)}
 }
 
