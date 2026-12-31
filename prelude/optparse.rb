@@ -125,6 +125,7 @@ class OptionParser < Object
   #: (String) -> String
   def banner=(text)
     %x{
+    self.rbFrozenGuard()
     b := string(text)
     self.banner = &b
     return text
@@ -137,6 +138,7 @@ class OptionParser < Object
   #: (String) -> String
   def program_name=(name)
     %x{
+    self.rbFrozenGuard()
     self.prog = string(name)
     return name
     }
@@ -154,6 +156,7 @@ class OptionParser < Object
   #: (String) -> String
   def version=(v)
     %x{
+    self.rbFrozenGuard()
     self.version = string(v)
     return v
     }
@@ -165,6 +168,7 @@ class OptionParser < Object
   #: (Integer) -> Integer
   def summary_width=(w)
     %x{
+    self.rbFrozenGuard()
     self.width = int(w)
     return w
     }

@@ -129,7 +129,73 @@ func (f *fctx) callEntry(n parser.Node, e *entry, recv expr, args []parser.Node,
 			defer func() { f.instBlock, f.armBlock = saved, savedArm }()
 		}
 	}
+	if e.M.Name == "compare_by_identity" && e.M.File != nil && e.M.File.isPrelude() && !f.f.isPrelude() {
+		f.checkIdentityKeys(n, recv)
+	}
+	if sub := heldMaker(recv.typ, e.M.Name); sub != nil {
+		base := sub.embedder().Super
+		switch init := sub.lookup("initialize"); {
+		case e.M.Name == "open" && block != nil: // the core class's own open would yield, and close, its own object
+			f.errorf(n, "%s.open with a block is not supported for a subclass of %s: use %s.new and close it in an ensure", sub.RubyName, base.RubyName, sub.RubyName)
+		case base.RubyName != "Thread":
+			return f.heldMade(n, sub, f.callEntryAny(n, e, recv, args, block))
+		case init != nil && init.Owner == sub:
+			f.errorf(n, "%s.%s is not supported where %s defines initialize, which it does not run: use %s.new", sub.RubyName, e.M.Name, sub.RubyName, sub.RubyName)
+		default: // a running thread writes its result into the object it was started on
+			return f.genNew(n, sub, args, nil, nil, block)
+		}
+	}
 	return f.instanceResult(e, recv, f.callEntryAny(n, e, recv, args, block))
+}
+
+// checkIdentityKeys refuses compare_by_identity on a Hash or Set of Strings or tuples, Go values that cannot tell one
+// object from an equal one; a key only the run knows raises there (rbIdentKey, decision 444).
+func (f *fctx) checkIdentityKeys(n parser.Node, recv expr) {
+	rc, ok := stripOpt(recv.typ).(TClass)
+	if !ok || len(rc.Args) == 0 {
+		return
+	}
+	key := stripOpt(rc.Args[0])
+	if _, tuple := key.(TTuple); tuple || isClass(key, "String") {
+		panic(compileError{pos: srcPos{f.f, f.f.shownLine(n.GetLocation().StartOffset)}, proof: true, msg: fmt.Sprintf("compare_by_identity on %s is not supported: a %s is a value here, so two equal ones cannot be told apart; key by an object, a Symbol or an Integer", rc, key)})
+	}
+}
+
+// heldMakers are the core class methods other than new that MRI answers with an object of the class they are called on.
+var heldMakers = map[string]map[string]bool{
+	"Array":    {"[]": true},
+	"Set":      {"[]": true},
+	"Regexp":   {"compile": true},
+	"StringIO": {"open": true, "__open_enum": true},
+	"Thread":   {"start": true, "fork": true},
+	"Time":     setOf(strings.Fields("at now utc gm local mktime parse iso8601 xmlschema httpdate rfc2822 rfc822 strptime")...),
+}
+
+// heldMaker is the program's subclass of a core class that `recv.name(...)` makes an object of (`MyTime.at(0)`), where the core method itself answers the core class; nil otherwise.
+func heldMaker(recv Type, name string) *Class {
+	rc, ok := recv.(TClass)
+	if !ok || rc.C.metaOf == nil || !rc.C.metaOf.hashBase || len(rc.C.metaOf.TypeParams) > 0 {
+		return nil
+	}
+	k := rc.C.metaOf
+	if i := strings.LastIndexByte(name, '_'); strings.HasPrefix(name, "__") && i > 2 { // `__at_float`, an overload of at (decision 12)
+		name = name[2:i]
+	}
+	e := rc.C.lookup(name)
+	if e == nil || e.Owner == nil || e.Owner.metaOf != k.embedder().Super || !heldMakers[e.Owner.metaOf.RubyName][name] {
+		return nil
+	}
+	return k
+}
+
+// heldMade is a new object of k holding the core value made for it; as in MRI, k's initialize does not run.
+func (f *fctx) heldMade(n parser.Node, k *Class, made expr) expr {
+	base := k.embedder().Super
+	o, v := f.newTmp(), f.newTmp()
+	f.define(goExpr(v), f.coerceX(n, made, TClass{C: base, Args: anyTypes(len(base.TypeParams))}))
+	f.define(goExpr(o), addr(&ast.CompositeLit{Type: id(k.Name)}))
+	f.exprStmt(goCall("rbMoveInto", "", embeddedSuper(k, goExpr(o)), goExpr(v)))
+	return expr{x: goExpr(o), typ: TClass{C: k}}
 }
 
 // instanceResult: `-> instance` is the receiver's class at the call, for a superclass's class method or an extended module's (decision 404).
@@ -309,6 +375,9 @@ func receiverEnv(e *entry, recv expr) map[string]Type {
 	env["Self"] = recv.typ
 	if e.Owner != nil && e.Owner.IsModule && e.Entry != nil && !e.Entry.IsModule && !slices.Contains(e.Entry.ancestors(), e.Owner) {
 		env["Self"] = TClass{C: e.Entry} // a subclass's include bound at the superclass whose <=> answers it (stubImplementer)
+	}
+	if rc := classOf(recv.typ); rc != nil && rc.hashBase && !rc.copiesContainer() && e.Owner != nil && e.Owner.IsModule && e.Entry == rc.embedder().Super && !typeEq(e.M.Ret, TVar{Name: "Self"}) {
+		env["Self"] = TClass{C: e.Entry} // `MyString.new("a") < "b"`: String's Comparable, on the String it embeds (decision 632)
 	}
 	if t := exactInstance(e, recv); t != nil {
 		env[instanceTP] = t

@@ -12,6 +12,34 @@ import (
 	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
+// emitObjectType is the struct of Object.new (or BasicObject.new), with the frozen flag when some call may freeze one.
+func (c *Compiler) emitObjectType(cls *Class, pad ast.Expr) {
+	fields := []*ast.Field{field("_", pad)}
+	flagged := c.objectFlagged(cls)
+	if flagged {
+		fields = append(fields, field(frozenField, ast.NewIdent("bool")))
+	}
+	c.decl(typeDecl(cls.Name, "", structOf(fields...)), true, "")
+	if flagged {
+		c.emitFlagOf(cls.Name)
+	}
+}
+
+func (c *Compiler) emitFlagOf(recv string) {
+	c.decl(c.funcOf("(self *"+recv+")", "_FrozenFlag", "", "", "*bool", retX(addr(selX(ast.NewIdent("self"), frozenField)))), true, "")
+}
+
+// emitGoFlag is a goFlagged class's _FrozenFlag, and its copy: a plain struct copy, when the class says no other way and
+// its struct holds nothing that must not be copied.
+func (c *Compiler) emitGoFlag(cls *Class, recv string) {
+	c.emitFlagOf(recv)
+	if len(cls.Subclasses) > 0 || cls.lookup("_dup") != nil || strings.Contains(cls.GoType, "sync.") || strings.Contains(cls.GoType, "atomic.") {
+		return
+	}
+	dup := ast.NewIdent("dup")
+	c.decl(c.funcOf("(self *"+recv+")", "_Dup", "", "", "any", define(xs(dup), &ast.StarExpr{X: ast.NewIdent("self")}), unfrozen(dup), retX(addr(dup))), false, "")
+}
+
 func (c *Compiler) emitClassType(cls *Class) {
 	switch {
 	case cls.universal:
@@ -20,7 +48,7 @@ func (c *Compiler) emitClassType(cls *Class) {
 			if c.weakRefs() {
 				pad = &ast.StarExpr{X: ast.NewIdent("byte")} // a WeakRef's referent must not be tiny-allocated (weakRefs)
 			}
-			c.decl(typeDecl(cls.Name, "", structOf(field("_", pad))), true, "")
+			c.emitObjectType(cls, pad)
 		}
 	case cls.IsModule:
 		c.emitModuleInterface(cls)
@@ -40,6 +68,10 @@ func (c *Compiler) emitClassType(cls *Class) {
 			}
 			goType = structOf(fields...)
 		}
+		flagged := c.goFlagged(cls)
+		if flagged {
+			goType = structOf(append(slices.Clone(goType.(*ast.StructType).Fields.List), field(frozenField, ast.NewIdent("bool")))...)
+		}
 		c.decl(typeDecl(cls.Name, tp, goType), true, "")
 		inst, instText, decl := goExpr(cls.Name), cls.Name, ""
 		if tps := strings.Join(cls.TypeParams, ", "); tps != "" {
@@ -47,6 +79,9 @@ func (c *Compiler) emitClassType(cls *Class) {
 		}
 		if cls.hashBase && len(cls.IvarList) > 0 {
 			c.decl(c.funcOf("(self *"+instText+")", "_"+cls.Name, "", "", "*"+instText, retX(ast.NewIdent("self"))), true, "")
+		}
+		if flagged {
+			c.emitGoFlag(cls, instText)
 		}
 		if cls.copiesContainer() {
 			c.emitDup(cls)
@@ -584,7 +619,7 @@ func (c *Compiler) rootFields(cls *Class) []*ast.Field {
 		out = append(out, field("", goExpr(embeddedType(cls.Super))))
 	case cls.Super != nil && !cls.Super.universal:
 		out = append(out, field("", ast.NewIdent(superField(cls.Super))))
-	case (c.objFreeze() || cls == c.classes["Data"] && c.dataFreeze()) && len(cls.TypeParams) == 0:
+	case c.carriesFrozen(cls):
 		out = append(out, field(frozenField, ast.NewIdent("bool"))) // Kernel#freeze's flag, on the root: every subclass embeds it (decision 221)
 	case len(cls.IvarList) == 0: // zero-size allocations may share an address, merging distinct instances' identity
 		out = append(out, field("_", ast.NewIdent("byte")))
@@ -746,7 +781,7 @@ func superPath(cls, k *Class) string {
 
 // emptyContainer is the fields of a new cls that build a family's empty container: a zero Hash has no table.
 func (c *Compiler) emptyContainer(cls *Class) []ast.Expr {
-	if !cls.family {
+	if !cls.family || cls.valueFamily() {
 		return nil
 	}
 	return []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent(superField(cls.Super)), Value: containerLit(cls, func(top *Class) ast.Expr {

@@ -1,0 +1,230 @@
+# frozen_string_literal: true
+
+require "minitest/autorun"
+require "set"
+require "stringio"
+require "time"
+
+# Decision 632: a program's subclass of a core class is a core value to every type test, and keeps its class.
+module CoreSubclassTests
+  class Str < String
+    def own = "own #{size}"
+  end
+
+  class Loud < String
+    def +(other) = "loud"
+    def size = 99
+  end
+
+  class Ary < Array
+    def own = size
+  end
+
+  class Hsh < Hash; end
+  class St < Set; end
+
+  class Io < StringIO
+    attr_reader :closes
+
+    def close
+      @closes = (@closes || 0) + 1
+      super
+    end
+  end
+
+  class Tm < Time
+    def own = year
+  end
+
+  class Rx < Regexp; end
+  class Err < ArgumentError; end
+  Pt = Struct.new(:x)
+  class Pt3 < Pt; end
+
+  class Money < Numeric
+    def initialize(cents)
+      @cents = cents
+    end
+
+    def cents = @cents
+  end
+
+  class Up < String
+    def shout = upcase + tail
+    def tail = "!"
+  end
+
+  class Upper < Up
+    def tail = "?"
+  end
+
+  def self.value(i)
+    [Str.new("ab"), Ary.new, Hsh.new, St.new, Io.new(+"io"), Tm.at(0), Rx.new("a"), Err.new("e"), Pt3.new(1), Money.new(5),
+     "ab", [1], 7, :sym, nil][i]
+  end
+
+  def self.kind(x)
+    case x
+    when String then "string #{x.size}"
+    when Array then "array #{x.size}"
+    when Hash then "hash #{x.size}"
+    when Set then "set #{x.size}"
+    when StringIO then "io #{x.string}"
+    when Time then "time #{x.to_i}"
+    when Regexp then "regexp #{x.source}"
+    when Exception then "error #{x.message}"
+    when Struct then "struct"
+    when Numeric then "number"
+    else "other"
+    end
+  end
+
+  def self.pattern(x)
+    case x
+    in String => s then "string #{s.size}"
+    in Array => a then "array #{a.size}"
+    in Hash then "hash"
+    in StringIO | Time then "io or time"
+    in Numeric then "number"
+    else "other"
+    end
+  end
+
+  class CoreSubclassTest < Minitest::Test
+    CORES = [String, Array, Hash, Set, StringIO, Time, Regexp, Exception, Struct, Numeric].freeze
+
+    def test_case_when_core_class
+      got = (0..14).map { |i| CoreSubclassTests.kind(CoreSubclassTests.value(i)) }
+      assert_equal ["string 2", "array 0", "hash 0", "set 0", "io io", "time 0", "regexp a", "error e", "struct", "number",
+                    "string 2", "array 1", "number", "other", "other"], got
+    end
+
+    def test_pattern_core_class
+      got = [0, 1, 2, 4, 5, 9, 10, 11, 12, 13].map { |i| CoreSubclassTests.pattern(CoreSubclassTests.value(i)) }
+      assert_equal ["string 2", "array 0", "hash", "io or time", "io or time", "number", "string 2", "array 1", "number", "other"], got
+    end
+
+    def test_is_a_and_eqq
+      10.times do |i|
+        x = CoreSubclassTests.value(i)
+        core = CORES.fetch(i)
+        assert_equal [core], CORES.select { |k| x.is_a?(k) }
+        assert_equal [core], CORES.select { |k| k === x }
+        refute x.instance_of?(core)
+      end
+      x = CoreSubclassTests.value(0)
+      assert x.is_a?(String) && x.kind_of?(String) && !x.instance_of?(String) && x.instance_of?(Str)
+      x = CoreSubclassTests.value(4)
+      assert x.is_a?(StringIO) && !x.instance_of?(StringIO)
+      x = CoreSubclassTests.value(9)
+      assert x.is_a?(Numeric) && !x.is_a?(Integer)
+      assert_includes Money.ancestors, Numeric
+    end
+
+    def test_known_type
+      x = Str.new("a")
+      assert(case x when String then true else false end)
+      assert x.is_a?(String)
+      u = [x, 1].first
+      assert_equal "own 1", (u.is_a?(String) ? u.own : "no") if u.is_a?(Str)
+      assert_equal 5, Money.new(5).then { |m| m.is_a?(Numeric) ? m.cents : 0 }
+    end
+
+    def test_enumerable_tests
+      xs = [CoreSubclassTests.value(0), "s", 1, CoreSubclassTests.value(1)]
+      assert_equal [Str, String], xs.grep(String).map(&:class)
+      assert_equal 1, xs.grep(Array).size
+      assert [Str.new("a"), "b"].all?(String)
+      refute xs.all?(String)
+      assert xs.any?(Array)
+      assert_equal 2, xs.count { |v| v.is_a?(String) }
+      strings, rest = xs.partition { |v| v.is_a?(String) }
+      assert_equal [2, 2], [strings.size, rest.size]
+    end
+
+    def test_narrowed_value_is_the_object
+      x = CoreSubclassTests.value(1)
+      if x.is_a?(Array)
+        x << 1
+        x.push(2)
+      end
+      assert_equal [1, 2], x.to_a
+      assert_equal Ary, x.class
+      h = CoreSubclassTests.value(2)
+      h[:a] = 1 if h.is_a?(Hash)
+      assert_equal [Hsh, 1], [h.class, h.size]
+      io = CoreSubclassTests.value(4)
+      case io
+      when StringIO
+        same = io
+        io.write("XY")
+      end
+      assert_same io, same
+      assert_equal "XY", io.string
+    end
+
+    def test_core_methods_take_one
+      m = Str.new("b")
+      assert_equal "ab", "a" + m
+      assert_equal "b!", m + "!"
+      assert_equal "a/b", File.join("a", m)
+      assert_equal ["a", "c"], "abc".split(m)
+      assert_equal 12, Integer(Str.new("12"))
+      assert_equal "b-1", "%s-%d" % [m, 1]
+      assert m < "c"
+      assert m.between?("a", "c")
+      assert_match(/b/, m)
+      assert(/b/ === m)
+      assert_equal 0, (/b/ =~ m)
+      assert_equal 5.0, Time.at(5) - Tm.at(0)
+      assert Rx.new("a") == /a/ && /a/ == Rx.new("a")
+      assert_equal "x", "a".sub(Rx.new("a"), "x")
+    end
+
+    def test_equality_and_keys
+      m = Str.new("q")
+      assert m == "q" && "q" == m && m.eql?("q") && "q".eql?(m)
+      h = { "q" => 1 }
+      h[m] = 2
+      assert_equal 1, h.size
+      ys = [Str.new("q"), "r"]
+      assert ys.include?("q") && ys.include?(Str.new("r"))
+      assert_equal 2, (ys + ["q"]).uniq.size
+    end
+
+    def test_mixed_list_keeps_each_class
+      xs = [Loud.new("a"), "a"]
+      assert_equal [99, 1], xs.map(&:size)
+      assert_equal ["loud", "a!"], xs.map { |x| x + "!" }
+      assert_equal [Loud, String], xs.map(&:class)
+      a, b = StringIO.new, Io.new
+      [a, b].map(&:close)
+      assert_equal 1, b.closes
+      assert a.closed? && b.closed?
+      [b].each(&:close)
+      assert_equal 2, b.closes
+    end
+
+    def test_makers_answer_the_subclass
+      assert_equal [Tm, Tm, Tm, Tm], [Tm.at(0), Tm.now, Tm.utc(2020), Tm.parse("2020-01-02")].map(&:class)
+      assert_equal 2020, Tm.utc(2020).own
+      assert_equal [Ary, 2], [Ary[1, 2].class, Ary[1, 2].own]
+      assert_equal St, St[1].class
+      assert_equal Io, Io.open("a").class
+      assert_equal Rx, Rx.compile("a").class
+      assert_equal [Str, Str, Tm], [Str.new("a").dup, Str.new("a").clone, Tm.at(0).dup].map(&:class)
+    end
+
+    def test_nested_subclass_overrides
+      assert_equal ["A!", "A?"], [Up.new("a"), Upper.new("a")].map(&:shout)
+      assert Upper.new("a").is_a?(String)
+    end
+
+    def test_rescue_by_core_class
+      raise Err, "m"
+    rescue ArgumentError => e
+      assert_equal [Err, "m"], [e.class, e.message]
+      assert e.is_a?(StandardError)
+    end
+  end
+end

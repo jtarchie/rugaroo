@@ -4,6 +4,7 @@
 # compiled to the same call on __getobj__: dynamic for SimpleDelegator,
 # whose object is untyped, typed for DelegateClass(Foo), a class the
 # compiler generates per Foo.
+# @frozen_writes
 class Delegator < Object
   # MRI's: a subclass keeps the object through its own __setobj__.
   #: (untyped) -> void
@@ -16,6 +17,23 @@ class Delegator < Object
 
   #: (untyped) -> untyped
   def __setobj__(_obj) = raise(NotImplementedError, "need to define `__setobj__'")
+
+  # The object it stands for is frozen too, as MRI's.
+  #: () -> self
+  def freeze
+    __freeze_obj(__getobj__)
+    super
+  end
+
+  # Not a dynamic call: every program that loads Tempfile keeps Delegator.
+  #: (untyped) -> void
+  def __freeze_obj(obj) = %x{
+    if s, ok := obj.(String); ok {
+      rbStrFrozen(string(s), true)
+      return
+    }
+    Kernel_Freeze[any](obj)
+  }
 
   # @dynamic
   #: (untyped) -> bool
@@ -33,11 +51,29 @@ class Delegator < Object
   def __eql(a, b) = %x{ rbEql(a, b) }
 end
 
+# @frozen_writes
 class SimpleDelegator < Delegator
   #: (untyped) -> void
   def initialize(obj)
     @delegate_sd_obj = obj
   end
+
+  # MRI's copy stands for a copy of the object.
+  #: (SimpleDelegator) -> void
+  def initialize_dup(other)
+    @delegate_sd_obj = __dup_obj(other.__getobj__)
+  end
+
+  #: (SimpleDelegator, ?freeze: bool?) -> void
+  def initialize_clone(other, freeze: nil)
+    @delegate_sd_obj = __clone_obj(other.__getobj__, freeze)
+  end
+
+  #: (untyped) -> untyped
+  def __dup_obj(obj) = %x{ rbDup(obj) }
+
+  #: (untyped, bool?) -> untyped
+  def __clone_obj(obj, freeze) = %x{ Kernel_Clone[any](obj, freeze) }
 
   #: () -> untyped
   def __getobj__ = @delegate_sd_obj

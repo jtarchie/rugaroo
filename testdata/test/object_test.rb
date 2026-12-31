@@ -8405,6 +8405,337 @@ module ObjectTests
     def initialize = @x = 1
   end
 
+  class FzShape
+    attr_accessor :name
+
+    def initialize(name) = @name = name
+  end
+
+  class FzSquare < FzShape
+    attr_accessor :side
+
+    def initialize(side)
+      super("sq")
+      @side = side
+    end
+
+    def grow = @side += 1
+
+    def swap
+      @side, @name = 3, "z"
+    end
+
+    def clear = @side &&= 7
+
+    def label = @label ||= "#{name} #{side}"
+  end
+
+  class FzMoney
+    include Comparable
+    attr_reader :cents, :currency
+
+    def initialize(cents, currency)
+      @cents = cents
+      @currency = currency
+      freeze
+    end
+
+    def <=>(other) = cents <=> other.cents
+
+    def add(more) = FzMoney.new(@cents + more, @currency)
+
+    def spoil = @cents = 9
+
+    def label = @label ||= "#{cents} #{currency}"
+  end
+
+  class FzLate
+    def initialize(x)
+      @x = x
+      freeze
+      @y = x
+    end
+  end
+
+  # its helper freezes, so the write its value stands in comes after the freeze
+  class FzHelper
+    def initialize(x)
+      @x = seal(x)
+    end
+
+    def seal(x)
+      freeze
+      x
+    end
+  end
+
+  class FzEarlyBase
+    def initialize = @base = 1
+  end
+
+  class FzEarlySub < FzEarlyBase
+    def initialize
+      freeze
+      super
+    end
+  end
+
+  class FzLoop
+    attr_reader :n
+
+    def initialize
+      2.times do |i|
+        @n = i
+        freeze if i == 0
+      end
+    end
+  end
+
+  class FzWhile
+    def initialize
+      i = 0
+      while i < 2
+        @n = i
+        freeze
+        i += 1
+      end
+    end
+  end
+
+  class FzReset
+    def initialize = @n = 1
+
+    def reset = initialize
+  end
+
+  class FzLazy
+    def initialize
+      @run = -> { @n = 1 }
+    end
+
+    def run = @run.call
+  end
+
+  class FzTree
+    attr_accessor :items, :child
+
+    def initialize(items, child)
+      @items = items
+      @child = child
+    end
+
+    def freeze
+      @items.freeze
+      @child&.freeze
+      super
+    end
+  end
+
+  class FzNode
+    attr_accessor :v
+
+    def initialize(v) = @v = v
+  end
+
+  class FzConf
+    class << self
+      attr_accessor :level
+    end
+    @level = 1
+
+    def self.up = @level += 1
+  end
+
+  module FzMemo
+    def memo = @memo ||= 5
+  end
+
+  class FzWithMemo
+    include FzMemo
+  end
+
+  class FzOtherMemo
+    include FzMemo
+  end
+
+  class FzError < StandardError
+    attr_accessor :code
+  end
+
+  class FzList < Array
+    attr_accessor :tag
+  end
+
+  FZ_MIXED = [1, "x"].freeze
+
+  FzPair = Struct.new(:a, :b) do
+    def bump = self.a += 1
+  end
+
+  FzSealed = Struct.new(:a) do
+    def initialize(a)
+      super
+      freeze
+    end
+
+    def bump = self.a += 1
+  end
+
+  module FzNamed
+    attr_accessor :label
+
+    def rename(label) = self.label = label
+  end
+
+  class FzTagged
+    include FzNamed
+
+    def initialize = @label = "a"
+  end
+
+  class FzRegistry
+    extend FzNamed
+  end
+
+  # A write of a frozen plain object's instance variable raises, wherever it stands (decision 221).
+  class FrozenIvarTest < Minitest::Test
+    def frozen(name)
+      yield
+      raise "#{name}: no error"
+    rescue FrozenError => e
+      assert_match(/\Acan't modify frozen ObjectTests::#{name}: #<ObjectTests::#{name}[ :]/, e.message)
+      e
+    end
+
+    def test_every_write
+      s = FzSquare.new(2).freeze
+      frozen("FzSquare") { s.side = 1 }
+      frozen("FzSquare") { s.name = "x" }
+      frozen("FzSquare") { s.side += 1 }
+      frozen("FzSquare") { s.grow }
+      frozen("FzSquare") { s.swap }
+      frozen("FzSquare") { s.clear }
+      frozen("FzSquare") { s.label }
+      frozen("FzSquare") { s.instance_variable_set(:@side, 4) }
+      frozen("FzSquare") { s.remove_instance_variable(:@side) }
+      e = frozen("FzSquare") { s.side = 1 }
+      assert_same s, e.receiver
+      assert_equal ["sq", 2, true], [s.name, s.side, s.frozen?]
+      open = FzSquare.new(2)
+      open.swap
+      assert_equal ["z", 4, "z 4", false], [open.name, open.grow, open.label, open.frozen?]
+    end
+
+    def test_message
+      e = frozen("FzMoney") { FzMoney.new(5, "USD").spoil }
+      assert_match(/FzMoney:0x\h+ @cents=5, @currency="USD">\z/, e.message)
+    end
+
+    def test_value_object
+      m = FzMoney.new(5, "USD")
+      frozen("FzMoney") { m.label }
+      assert_predicate m, :frozen?
+      assert_equal 8, m.add(3).cents
+      assert_operator m, :<, m.add(1)
+    end
+
+    def test_initialize
+      e = frozen("FzLate") { FzLate.new(1) }
+      assert_match(/ @x=1>\z/, e.message)
+      e = frozen("FzHelper") { FzHelper.new(1) }
+      assert_match(/FzHelper:0x\h+>\z/, e.message)
+      frozen("FzEarlySub") { FzEarlySub.new }
+      frozen("FzLoop") { FzLoop.new }
+      frozen("FzWhile") { FzWhile.new }
+      frozen("FzReset") { FzReset.new.freeze.reset }
+      lazy = FzLazy.new.freeze
+      raised = begin
+        lazy.run
+        false
+      rescue FrozenError
+        true
+      end
+      assert raised
+    end
+
+    def test_copies
+      s = FzSquare.new(2).freeze
+      d = s.dup
+      d.side = 10
+      u = s.clone(freeze: false)
+      u.side = 5
+      assert_equal [2, 10, 5, false, false], [s.side, d.side, u.side, d.frozen?, u.frozen?]
+      c = s.clone
+      frozen("FzSquare") { c.side = 1 }
+      f = FzShape.new("q").clone(freeze: true)
+      frozen("FzShape") { f.name = "r" }
+      assert_predicate c, :frozen?
+    end
+
+    def test_own_freeze
+      t = FzTree.new([1], FzTree.new([2], nil)).freeze
+      frozen("FzTree") { t.items = [] }
+      frozen("FzTree") { t.child.items = [] }
+      assert_raises(FrozenError) { t.items << 1 }
+    end
+
+    def test_each_freeze
+      nodes = [FzNode.new(1), FzNode.new(2)]
+      nodes.each(&:freeze)
+      frozen("FzNode") { nodes[0].v = 3 }
+      assert nodes.all?(&:frozen?)
+    end
+
+    def test_class_object
+      assert_equal 2, FzConf.up
+      FzConf.freeze
+      e = assert_raises(FrozenError) { FzConf.up }
+      assert_equal "can't modify frozen Class: ObjectTests::FzConf", e.message
+      assert_raises(FrozenError) { FzConf.level = 3 }
+      assert_equal [2, true], [FzConf.level, FzConf.frozen?]
+    end
+
+    def test_module_and_core_parents
+      frozen("FzWithMemo") { FzWithMemo.new.freeze.memo }
+      assert_equal 5, FzOtherMemo.new.memo
+      tagged = FzTagged.new
+      tagged.rename("b")
+      tagged.freeze
+      frozen("FzTagged") { tagged.label = "c" }
+      frozen("FzTagged") { tagged.rename("c") }
+      assert_equal "b", tagged.label
+      err = FzError.new("boom").freeze
+      frozen("FzError") { err.code = 1 }
+      list = FzList.new.freeze
+      e = assert_raises(FrozenError) { list.tag = 1 }
+      assert_equal "can't modify frozen ObjectTests::FzList: []", e.message
+    end
+
+    def test_literals
+      a = [2, "b"].freeze
+      open = [2, "b"]
+      assert_equal [true, true, true, false], [a.frozen?, [2, "b"].freeze.frozen?, FZ_MIXED.frozen?, open.frozen?]
+    end
+
+    def test_struct
+      pair = FzPair.new(1, 2).freeze
+      assert_raises(FrozenError) { pair.a = 3 }
+      assert_raises(FrozenError) { pair[:b] = 3 }
+      e = assert_raises(FrozenError) { pair.bump }
+      assert_equal "can't modify frozen ObjectTests::FzPair: #<struct ObjectTests::FzPair a=1, b=2>", e.message
+      assert_equal 2, FzPair.new(1, 2).bump
+      assert_raises(FrozenError) { FzSealed.new(1).bump }
+    end
+
+    def test_extended_class
+      FzRegistry.rename("x")
+      FzRegistry.freeze
+      e = assert_raises(FrozenError) { FzRegistry.rename("y") }
+      assert_equal "can't modify frozen Class: ObjectTests::FzRegistry", e.message
+      assert_equal "x", FzRegistry.label
+    end
+  end
+
   class FrozenWriteTest < Minitest::Test
     def frozen_error
       yield
@@ -8468,6 +8799,45 @@ module ObjectTests
       refute_predicate copy, :frozen?
       copy.instance_variable_set(:@x, 4)
       assert_equal [1, 4], [o.x, copy.x]
+    end
+  end
+end
+
+module ObjectTests
+  class FrozenCoreObjectTest < Minitest::Test
+    class Conf
+      @limit = 1
+      class << self
+        attr_accessor :limit
+      end
+    end
+
+    def frozen_message
+      yield
+      "nothing raised"
+    rescue StandardError => e
+      "#{e.class}: #{e.message}"
+    end
+
+    def test_a_plain_object
+      o = Object.new
+      p1 = Object.new.freeze
+      assert_equal [false, true, true, false], [o.frozen?, p1.frozen?, p1.clone.frozen?, p1.dup.frozen?]
+    end
+
+    def test_a_class
+      Conf.freeze
+      e = assert_raises(FrozenError) { Conf.instance_variable_set(:@limit, 2) }
+      assert_equal "can't modify frozen Class: ObjectTests::FrozenCoreObjectTest::Conf", e.message
+      assert_same Conf, e.receiver
+      assert_equal 1, Conf.limit
+    end
+
+    def test_an_exception
+      e = RuntimeError.new("a").freeze
+      msg = "FrozenError: can't modify frozen RuntimeError: #<RuntimeError: a>"
+      assert_equal [msg, msg], [frozen_message { e.set_backtrace(["x"]) }, frozen_message { e.exception("b") }]
+      assert_equal "RuntimeError: a", frozen_message { raise e }
     end
   end
 end

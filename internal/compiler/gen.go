@@ -63,8 +63,8 @@ type fctx struct {
 	missingCalls     int      // receiverless calls compiled to self's method_missing, so far: a DSL block that needs them is rebound (blockArg)
 	ret              Type
 	iterator         bool
-	lastMatch        string // the Go variable of the frame's last match, when the body reads $~ or $1..$9 (decision 171)
-	inMatchSet       bool   // generating genMatchSet's own match call
+	lastMatch        string      // the Go variable of the frame's last match, when the body reads $~ or $1..$9 (decision 171)
+	lastMatchDone    parser.Node // the call being generated whose $~ is already seen to (lastMatchCall, genMatchSet)
 	blockSig         *BlockSig
 	buf              *stmtList
 	indent           int
@@ -127,6 +127,7 @@ type fctx struct {
 	flagRet          *flagRet                 // the call whose block's returns set its flag (decision 541)
 	unreadCall       parser.Node              // the call genCallStmt is generating whose value nothing takes
 	stmtCall         parser.Node              // the call genCallStmt is generating as a statement
+	unread           parser.Node              // the call being generated whose value nothing reads (decision 38)
 	stopParam        string                   // a returned-flag twin's flag parameter
 	blockCalls       []blockCall              // the calls whose literal blocks enclose the current position, innermost last (decision 541)
 	rescues          int                      // nesting depth of rescue clause bodies, where `raise` sets the new exception's cause (r_)
@@ -1216,7 +1217,11 @@ func (f *fctx) genCallStmt(n *parser.CallNode, t tail) {
 	}
 	savedStmt := f.stmtCall
 	f.stmtCall = n
-	defer func() { f.stmtCall = savedStmt }()
+	savedUnread := f.unread
+	if f.unreadTail(t) {
+		f.unread = n
+	}
+	defer func() { f.stmtCall, f.unread = savedStmt, savedUnread }()
 	var e expr
 	if t.kind == tailNone || t.kind == tailReturn && t.typ != nil && isVoid(t.typ) {
 		saved := f.unreadCall

@@ -24,6 +24,9 @@ var preludeLibs = map[string]string{
 	"__enumerator_product":     "prelude/enumerator_product.rb", // no require: the program names Enumerator::Product or calls Enumerator.product (decision 578)
 	"__weakkeymap":             "prelude/weakkeymap.rb",         // no require: the program names ObjectSpace::WeakKeyMap (decision 578)
 	"__reflection":             "prelude/reflection.rb",         // no require: a private_methods/protected_methods call (requireScan.visit, decision 416)
+	"__hash_identity":          "prelude/hash_identity.rb",      // no require: a compare_by_identity call (requireScan.visit, decision 444)
+	"__implicit_conv":          "prelude/implicit_conv.rb",      // no require: a def of to_ary (requireScan.visit, decision 420)
+	"__stringio_conv":          "prelude/stringio_conv.rb",      // __implicit_conv and stringio together (loadLibs)
 	"__bignum":                 "prelude/bignum.rb",             // no require: --int-overflow=promote (decision 372) // no require of its own: named by Errno::ESRCH/EPERM (requireScan.visit)
 	"stringio":                 "prelude/stringio.rb",
 	"fileutils":                "prelude/fileutils.rb",
@@ -317,6 +320,28 @@ func (sc *requireScan) lib(name string) {
 	}
 }
 
+// namedCoreLib is the core prelude file a method's name asks for, called or defined.
+func namedCoreLib(n parser.Node) string {
+	switch n := n.(type) {
+	case *parser.CallNode:
+		switch n.Name {
+		case "private_methods", "protected_methods":
+			return "__reflection" // decision 416
+		case "compare_by_identity":
+			return "__hash_identity" // decision 444
+		}
+	case *parser.SymbolNode: // `h.send(:compare_by_identity)`
+		if n.Unescaped.Value == "compare_by_identity" {
+			return "__hash_identity"
+		}
+	case *parser.DefNode:
+		if n.Name == "to_ary" {
+			return "__implicit_conv" // decision 420
+		}
+	}
+	return ""
+}
+
 func (sc *requireScan) visit(f *File, n parser.Node) {
 	if n == nil {
 		return
@@ -350,8 +375,8 @@ func (sc *requireScan) visit(f *File, n parser.Node) {
 	if lib := mentionedCoreLib(n); lib != "" {
 		sc.lib(lib) // decision 578
 	}
-	if call, ok := n.(*parser.CallNode); ok && (call.Name == "private_methods" || call.Name == "protected_methods") {
-		sc.lib("__reflection") // decision 416
+	if lib := namedCoreLib(n); lib != "" {
+		sc.lib(lib)
 	}
 	if _, ok := n.(*parser.DefNode); ok { // a method body: a computed require there is reached only at run time
 		prev := sc.top
@@ -460,6 +485,9 @@ func (c *Compiler) loadLibs(ctx context.Context, libs []string, all bool) {
 		} else if file := vendoredLibs[strings.TrimSuffix(lib, ".rb")]; file != "" {
 			c.loadVendored(ctx, file)
 		}
+	}
+	if c.loaded[preludeLibs["__implicit_conv"]] && c.loaded[preludeLibs["stringio"]] {
+		c.loadPrelude(ctx, preludeLibs["__stringio_conv"])
 	}
 }
 

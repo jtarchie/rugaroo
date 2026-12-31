@@ -55,7 +55,11 @@ func (f *fctx) genCase(n *parser.CaseNode, t tail) {
 			f.discardStmt(goIdentOr(tmp))
 		}
 		isCls := func(c parser.Node) bool { k := f.classRef(c); return k != nil && ownEqq(k) == nil }
-		f.genStmt(caseAsMatchIf(n, subjNode, !isClass(st, "String"), isCls, f.whenRegexp), t)
+		var other *exprNode // of a subject that may not be a String: that one's test, which is no match
+		if !isClass(st, "String") {
+			other = &exprNode{Node: n.Predicate, e: expr{x: goCall("Boolean", "", goCall("rbLMOther", "", addr(goExpr(f.lastMatch)), f.coerceX(n.Predicate, held, TAny{}))), typ: f.cls("Boolean")}}
+		}
+		f.genStmt(caseAsMatchIf(n, subjNode, other, f.caseMayBeSymbol(st), isCls, f.whenRegexp, f.whenList), t)
 		return
 	}
 	if f.genIntCase(n, t, held) {
@@ -226,9 +230,38 @@ func (f *fctx) whenRegexp(cond parser.Node) bool {
 	return false
 }
 
+// caseMayBeSymbol: a subject of type t may be a Symbol, which a Regexp matches by its name.
+func (f *fctx) caseMayBeSymbol(t Type) bool {
+	if u, ok := t.(TUnion); ok {
+		return slices.ContainsFunc(u.Members, f.caseMayBeSymbol)
+	}
+	return isClass(t, "Symbol") || isAny(t) && !f.lenient()
+}
+
+// whenList is the values a `when *n` tests in turn: a tuple's elements, or one Array (elems is false); nil for neither.
+func (f *fctx) whenList(n parser.Node) (list []parser.Node, elems bool) {
+	switch t := f.probeType(n, nil).(type) {
+	case TTuple:
+		for i := range t.Elems {
+			list = append(list, &parser.CallNode{Location: n.GetLocation(), Receiver: n, Name: "at", Arguments: &parser.ArgumentsNode{Location: n.GetLocation(), Arguments: []parser.Node{&exprNode{Node: n, e: expr{x: goCall("Integer", "", intLit(strconv.Itoa(i))), typ: f.cls("Integer")}}}}})
+		}
+		return list, true
+	case TClass:
+		if t.C.RubyName == "Array" {
+			return []parser.Node{n}, false
+		}
+	case TAny:
+		arr := TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}
+		return []parser.Node{&exprNode{Node: n, e: withNode(f.coerceX(n, f.genExpr(n, nil), arr), arr)}}, false
+	default:
+	}
+	return nil, false
+}
+
 // caseAsMatchIf is `case s when /re/ ... when X ... else ... end` as `if re =~ s ... elsif X === s ... else ... end`,
-// the regexp tests through =~ so the matching arm reads its own $~.
-func caseAsMatchIf(n *parser.CaseNode, subj parser.Node, untyped bool, isCls, isRx func(parser.Node) bool) parser.Node {
+// the regexp tests through =~ so the matching arm reads its own $~. A subject that may not be a String (other is not nil)
+// is tested `String === s` first, which narrows it for the arm, or, where it may be a Symbol, by `re === s`.
+func caseAsMatchIf(n *parser.CaseNode, subj parser.Node, other *exprNode, symbol bool, isCls, isRx func(parser.Node) bool, list func(parser.Node) ([]parser.Node, bool)) parser.Node {
 	var tail parser.Node
 	if n.ElseClause != nil {
 		tail = n.ElseClause
@@ -237,26 +270,7 @@ func caseAsMatchIf(n *parser.CaseNode, subj parser.Node, untyped bool, isCls, is
 		w := n.Conditions[i].(*parser.WhenNode) //nolint:forcetypeassert // a case's conditions are whens
 		var pred parser.Node
 		for _, cond := range w.Conditions {
-			loc := cond.GetLocation()
-			call := func(recv parser.Node, name string) parser.Node {
-				return &parser.CallNode{Location: loc, Receiver: recv, Name: name, Arguments: &parser.ArgumentsNode{Location: loc, Arguments: []parser.Node{subj}}}
-			}
-			test := call(cond, "===")
-			if isCls(cond) { // `when Array`: is_a?, which narrows the subject for its arm
-				test = &parser.CallNode{Location: loc, Receiver: subj, Name: "is_a?", Arguments: &parser.ArgumentsNode{Location: loc, Arguments: []parser.Node{cond}}}
-			}
-			switch c := cond.(type) {
-			case *parser.SplatNode: // ponytail: `when *list` as list.include?(s), == per element where MRI's is ===
-				test = call(c.Expression, "include?")
-			default:
-				if !isRx(cond) {
-					break
-				}
-				test = call(cond, "=~")
-				if untyped { // Regexp#=== is false for a non-String, where =~ raises
-					test = &parser.AndNode{Location: loc, Left: call(&parser.ConstantReadNode{Location: loc, Name: "String"}, "==="), Right: test}
-				}
-			}
+			test := caseMatchTest(cond, subj, other, symbol, isCls, isRx, list)
 			if pred == nil {
 				pred = test
 			} else {
@@ -268,10 +282,51 @@ func caseAsMatchIf(n *parser.CaseNode, subj parser.Node, untyped bool, isCls, is
 	return tail
 }
 
+// caseMatchTest is one `when` condition of caseAsMatchIf.
+func caseMatchTest(cond, subj parser.Node, other *exprNode, symbol bool, isCls, isRx func(parser.Node) bool, list func(parser.Node) ([]parser.Node, bool)) parser.Node {
+	loc := cond.GetLocation()
+	call := func(recv parser.Node, name string) parser.Node {
+		return &parser.CallNode{Location: loc, Receiver: recv, Name: name, Arguments: &parser.ArgumentsNode{Location: loc, Arguments: []parser.Node{subj}}}
+	}
+	if sp, ok := cond.(*parser.SplatNode); ok {
+		xs, elems := list(sp.Expression)
+		if elems {
+			var pred parser.Node
+			for _, x := range xs {
+				if test := call(x, "==="); pred == nil {
+					pred = test
+				} else {
+					pred = &parser.OrNode{Location: loc, Left: pred, Right: test}
+				}
+			}
+			return pred
+		}
+		if len(xs) == 0 {
+			return call(sp.Expression, "include?")
+		}
+		x := "when_x_"
+		each := &parser.LocalVariableReadNode{Location: loc, Name: x}
+		return &parser.CallNode{Location: loc, Receiver: xs[0], Name: "any?", Block: paramBlock(loc, x, call(each, "==="))}
+	}
+	switch {
+	case isCls(cond): // `when Array`: is_a?, which narrows the subject for its arm
+		return &parser.CallNode{Location: loc, Receiver: subj, Name: "is_a?", Arguments: &parser.ArgumentsNode{Location: loc, Arguments: []parser.Node{cond}}}
+	case !isRx(cond), other != nil && symbol:
+		return call(cond, "===")
+	case other != nil: // Regexp#=== is false for a non-String, where =~ raises
+		isStr := call(&parser.ConstantReadNode{Location: loc, Name: "String"}, "===")
+		return &parser.AndNode{Location: loc, Left: &parser.AndNode{Location: loc, Left: other, Right: isStr}, Right: call(cond, "=~")}
+	}
+	return call(cond, "=~")
+}
+
 // caseEqq renders a `when`'s `cond === subj` as a Go bool: is_a? for a
 // class, the condition's own === when its class defines one (at run time
 // when it is untyped or T?), else ==, Object#==='s default.
 func (f *fctx) caseEqq(cond parser.Node, subj expr) ast.Expr {
+	if x, ok := f.caseLastMatch(cond, subj); ok {
+		return x
+	}
 	if sp, ok := cond.(*parser.SplatNode); ok { // `when *LIST`: any element's === matches
 		e := f.genExpr(sp.Expression, nil)
 		if isAny(e.typ) && f.lenient() { // a gem's `when *quotes` of an untyped keyword
@@ -458,6 +513,7 @@ func (f *fctx) genTypeCase(n *parser.CaseNode, t tail) {
 		if toAny {
 			armName, view = callOf(selX(id(name), "_ToAny")), id(name) // converted where read, like is_a? narrowing
 		}
+		armName = f.heldArm(armName, armType, arm.exact || toAny || len(wn.Conditions) != 1)
 		if subjLocal != nil && (len(wn.Conditions) == 1 || arm.exact) {
 			f.narrowArm(narrowInfo{local: subjLocal, typ: armType, code: armName, view: view}, shared)
 		}
@@ -550,7 +606,10 @@ func (f *fctx) typeCaseArm(wn *parser.WhenNode, subjT Type, isUnion bool, remain
 		case *parser.ConstantReadNode, *parser.ConstantPathNode:
 			cls := f.classRef(c)
 			if isUnion {
-				if ms := takeMembers(remaining, func(m Type) bool { mc := classOf(m); return mc != nil && f.c.shownClass(mc).isSubclassOf(cls) }); len(ms) > 0 {
+				if ms := takeMembers(remaining, func(m Type) bool {
+					mc := classOf(m)
+					return mc != nil && (f.c.shownClass(mc).isSubclassOf(cls) || numericUser(mc, cls))
+				}); len(ms) > 0 {
 					for _, m := range ms {
 						arm.cases = append(arm.cases, f.c.goType(m))
 					}
@@ -629,7 +688,7 @@ func (f *fctx) genCaseDefault(n *parser.CaseNode, t tail, subjT Type, subjLocal 
 		f.openIf(nil, goCall("rbKindOf", "", numSubj, intLit(strconv.Itoa(f.c.classID(f.c.classes["Numeric"])))))
 		inner := f.enterBlock()
 		f.indent++
-		if subjLocal != nil {
+		if subjLocal != nil && !f.keepsHeld(f.c.classes["Numeric"]) {
 			f.applyNarrow([]narrowInfo{{local: subjLocal, typ: f.cls("Numeric"), code: numSubj}})
 		}
 		f.genStmts(numArm.Statements, t)
@@ -668,9 +727,22 @@ func (f *fctx) numericWhen(wn *parser.WhenNode, subj Type) *Class {
 	return nil
 }
 
+// heldArm is a prelude `when String`'s value read out of a subclass of the program's (decision 632); other code's arm stays
+// untyped (keepsHeld).
+func (f *fctx) heldArm(name ast.Expr, t Type, asIs bool) ast.Expr {
+	if cls := classOf(t); cls != nil && !asIs && len(f.c.heldTypes(cls)) > 0 {
+		return rbAsCall(f.c.goType(t), name, cls.RubyName)
+	}
+	return name
+}
+
 // whenClass is the type-switch case for `when cls`: the Go types it lists,
 // the arm's type, and whether _ToAny() gives the arm that type.
 func (f *fctx) whenClass(cls *Class) ([]string, Type, bool) {
+	f.testsAny(cls)
+	if f.keepsHeld(cls) && !f.c.isNumericMod(cls) { // the arm keeps the value untyped: it may be the program's subclass (decision 632)
+		return append([]string{f.c.isAGoType(cls)}, f.c.heldTypes(cls)...), TAny{}, false
+	}
 	switch {
 	case cls.markedContainer(): // the arm keeps the object untyped: _ToAny() would be the Hash it embeds (decision 606)
 		return []string{cls.anyName()}, TAny{}, false
@@ -693,7 +765,10 @@ func (f *fctx) whenClass(cls *Class) ([]string, Type, bool) {
 				goTypes = append(goTypes, f.c.goType(TClass{C: k}))
 			}
 		}
+		if len(cls.numericUsers) > 0 {
+			return append(goTypes, f.c.heldTypes(cls)...), TAny{}, false
+		}
 		return goTypes, TClass{C: cls}, false
 	}
-	return []string{f.c.goType(TClass{C: cls})}, TClass{C: cls}, false
+	return append([]string{f.c.goType(TClass{C: cls})}, f.c.heldTypes(cls)...), TClass{C: cls}, false
 }

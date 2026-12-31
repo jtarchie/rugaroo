@@ -1524,6 +1524,12 @@ class Tip < Nest
 end
 
 p Wrap.new(Wrap.new(Tip.new)).walk
+-- core_subclass_held.rb --
+# warning: main.rb:5: upcase here is String's own: MyS's is not called on one held as a String (decision 614)
+class MyS < String
+  def upcase = "mine"
+end
+p (["s"] + [MyS.new("x")]).map(&:upcase)
 -- curry_wrong_count.rb --
 # error: main.rb:3: curry(2) on a Proc of 3 parameters: wrong number of arguments (given 2, expected 3)
 add = ->(a, b, c) { a + b + c }
@@ -1569,3 +1575,17 @@ class Wheel < Part
 end
 
 Wheel.new
+-- proc_subclass.rb --
+# error: main.rb:5: Handler.new is not supported: a subclass of Proc has no Go func to call
+# is_a?(Proc) and call missed it (decision 632)
+class Handler < Proc; end
+
+p Handler.new { 7 }.is_a?(Proc)
+-- subclass_open_block.rb --
+# error: main.rb:7: Log.open with a block is not supported for a subclass of StringIO: use Log.new and close it in an ensure
+# the block's io would be a plain StringIO (decision 632)
+require "stringio"
+
+class Log < StringIO; end
+
+Log.open("a") { |io| p io.class }

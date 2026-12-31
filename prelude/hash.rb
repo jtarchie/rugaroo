@@ -307,11 +307,13 @@ class Hash < Object
     return self
   }
 
-  # Keys match by Go ==: object identity for a class's objects. A String, Float or tuple key is a Go value with no
-  # identity of its own and still matches by content (decision 444). ponytail: a copy (dup, select) starts by-value again.
+  # A program that calls it gets prelude/hash_identity.rb's (decision 444); this one is what a computed send finds.
   #: () -> self
   def compare_by_identity = %x{
     self.rbCheckFrozen()
+    if self.iter > 0 {
+      panic(NewRuntimeError(Ref[String]("compare_by_identity during iteration")))
+    }
     self.idx.plain, self.idx.ident, self.idx.str = true, true, false
     clear(self.idx.byHash)
     return self
@@ -1005,6 +1007,9 @@ class Hash < Object
 
   #: (Hash[K, V]) -> self
   def replace(other)
+    __check_frozen
+    raise "can't replace hash during iteration" if __iterating?
+
     pairs = other.to_a
     clear
     pairs.each { |k, v| self[k] = v }
@@ -1036,6 +1041,9 @@ class Hash < Object
 
   #: () -> void
   def __check_frozen = %x{ self.rbCheckFrozen() }
+
+  #: () -> bool
+  def __iterating? = %x{ Boolean(self.iter > 0) }
 
   #: () -> self
   def to_hash = self

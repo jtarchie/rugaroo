@@ -570,7 +570,7 @@ func joinClasses(a, b Type) (Type, bool) {
 		return TClass{C: classOf(a), Args: []Type{TAny{}}}, true
 	}
 	// Subclass / superclass: pick the ancestor.
-	// Not a family class and its container: a slot of the container's type holds the embedded one, without its class (decision 614).
+	// Not a subclass of a core class and that class: a slot of the core type holds the embedded value, without its class (decisions 614, 632).
 	if ca, cb := classOf(a), classOf(b); ca != nil && cb != nil && ca != cb && !heldAs(ca, cb) && !heldAs(cb, ca) {
 		if ca.isSubclassOf(cb) {
 			return b, true
@@ -597,8 +597,11 @@ func joinClasses(a, b Type) (Type, bool) {
 	return nil, false
 }
 
-// heldAs reports a family class and the core container it embeds.
-func heldAs(k, container *Class) bool { return k.family && container.GoType != "" }
+// heldAs reports a program's subclass of a core class with a Go type of its own (String, Array, StringIO) and a class it
+// embeds: a slot typed as that class holds the embedded value, which has lost the subclass.
+func heldAs(k, base *Class) bool {
+	return base.GoType != "" && (k.family || k.hashBase) && k.File != nil && !k.File.isPrelude() && k.isSubclassOf(base)
+}
 
 // joinTuples: a re-pushed popped `[node?, :close]` and `[node, :open]` are one `[Node?, Symbol]`, not two unions members of one Go type (decision 384).
 func joinTuples(a, b Type) (Type, bool) {
@@ -821,7 +824,7 @@ func unionOf(ts ...Type) Type {
 func absorbs(o, m Type) bool {
 	oc, ok1 := o.(TClass)
 	mc, ok2 := m.(TClass)
-	return ok1 && ok2 && len(oc.Args) == 0 && len(mc.Args) == 0 && oc.C != mc.C && mc.C.isSubclassOf(oc.C)
+	return ok1 && ok2 && len(oc.Args) == 0 && len(mc.Args) == 0 && oc.C != mc.C && mc.C.isSubclassOf(oc.C) && !heldAs(mc.C, oc.C)
 }
 
 func composeEnv(inner, outer map[string]Type) map[string]Type {

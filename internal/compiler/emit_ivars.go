@@ -189,10 +189,17 @@ func (c *Compiler) emitDup(cls *Class) {
 		switch {
 		case cls.family:
 			held = containerLit(cls, func(top *Class) ast.Expr {
+				if e := top.Super.lookup("dup"); !top.Super.mutable() { // a String copies as a Go value (decision 632)
+					return base
+				} else if e.Owner != top.Super { // a StringIO or Time has only Object's dup, a copy of its fields
+					return &ast.StarExpr{X: base}
+				}
 				return &ast.StarExpr{X: callOf(goExpr(freeFuncName(top.Super.lookup("dup").M)+c.containerTargs(cls, nil)), base)}
 			}, own)
 		case cls.Super.hashBase:
 			held = &ast.StarExpr{X: rbAsCall("*"+cls.Super.Name, methodCall(base, "_Dup"), cls.Super.RubyName)}
+		case c.isDirectMethod(cls.Super.lookup("dup").M): // Time, Random: a Go method, not a free func
+			held = &ast.StarExpr{X: methodCall(base, "Dup")}
 		default:
 			args := make([]Type, len(cls.TypeParams))
 			for i, p := range cls.TypeParams {
@@ -207,10 +214,10 @@ func (c *Compiler) emitDup(cls *Class) {
 	if c.carriesFrozen(cls.root()) && !cls.isSubclassOf(c.classes["Data"]) { // a dup of a frozen object is not frozen; a Data's always is
 		body = append(body, &ast.AssignStmt{Lhs: []ast.Expr{selX(dup, frozenField)}, Tok: token.ASSIGN, Rhs: []ast.Expr{ast.NewIdent("false")}})
 	}
-	if e := cls.lookup("initialize_dup"); e != nil && e.M.File != nil && !e.M.File.isPrelude() {
+	if e := cls.lookup("initialize_dup"); e != nil && e.M.File != nil {
 		// ponytail: its super reaches Kernel's no-op, not the class's initialize_copy as MRI's Object#initialize_dup would
 		body = append(body, c.copyHookCall(cls, e, false)...)
-	} else if e := cls.lookup("initialize_copy"); e != nil && e.M.File != nil && !e.M.File.isPrelude() {
+	} else if e := cls.lookup("initialize_copy"); e != nil && e.M.File != nil {
 		body = append(body, c.copyHookCall(cls, e, false)...) // private: no forwarder
 	}
 	c.decl(c.funcOf("(self *"+recv+")", "_Dup", "", "", "any", append(body, retX(&ast.UnaryExpr{Op: token.AND, X: dup}))...), false, "")
@@ -271,7 +278,7 @@ func (c *Compiler) copyHookCall(cls *Class, e *entry, withFreeze bool) []ast.Stm
 // emitClone is Object#clone for a struct class whose own initialize_clone or initialize_dup makes _Dup the wrong copy: a shallow copy, then initialize_clone (else initialize_copy), never initialize_dup (decision 554).
 func (c *Compiler) emitClone(cls *Class) {
 	user := func(n string) *entry {
-		if e := cls.lookup(n); e != nil && e.M.File != nil && !e.M.File.isPrelude() {
+		if e := cls.lookup(n); e != nil && e.M.File != nil {
 			return e
 		}
 		return nil
@@ -281,7 +288,7 @@ func (c *Compiler) emitClone(cls *Class) {
 	}
 	dup := ast.NewIdent("dup")
 	body := []ast.Stmt{&ast.AssignStmt{Lhs: []ast.Expr{dup}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.StarExpr{X: ast.NewIdent("self")}}}}
-	if c.objFreeze() {
+	if c.carriesFrozen(cls.root()) {
 		body = append(body, &notedStmt{Stmt: &ast.AssignStmt{Lhs: []ast.Expr{selX(dup, frozenField)}, Tok: token.ASSIGN, Rhs: []ast.Expr{ast.NewIdent("false")}}, note: "// the frozen state is applied after the hook"})
 	}
 	if e := user("initialize_clone"); e != nil {

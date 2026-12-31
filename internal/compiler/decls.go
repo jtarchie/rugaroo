@@ -73,6 +73,9 @@ func (c *Compiler) emitProgram() {
 		if !intEqGo {
 			code = strings.Replace(code, "const rbIntEqGo = true", "const rbIntEqGo = false", 1) // a program's own Integer#== (decision 387)
 		}
+		if c.namesReceiver() {
+			code = strings.Replace(code, frozenErrRaise, "panic(rbFrozenWrite{p})", 1)
+		}
 		c.w("%s\n\n", strings.TrimSpace(code))
 		c.flushGo()
 	}

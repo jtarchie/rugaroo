@@ -3,8 +3,10 @@ package compiler
 import (
 	"go/ast"
 	"go/token"
+	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
@@ -101,7 +103,7 @@ func (f *fctx) unionIsA(n parser.Node, recv expr, u TUnion, cls *Class) ast.Expr
 			mc = f.c.classes["Array"]
 		}
 		switch {
-		case mc != nil && mc.isSubclassOf(cls):
+		case memberIsA(mc, cls):
 			tests = append(tests, f.c.goType(m))
 			continue
 		case mc != nil && !cls.IsModule && cls.isSubclassOf(mc):
@@ -201,11 +203,134 @@ func (f *fctx) anyIsA(recv expr, cls *Class) ast.Expr {
 		code := f.pinX(recv.x)
 		return &ast.ParenExpr{X: &ast.BinaryExpr{X: callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: leaf("Integer")}, code), Op: token.LOR, Y: callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: ast.NewIdent("Bignum")}, code)}}
 	}
+	f.testsAny(cls)
+	tests := append([]string{f.c.isAGoType(cls)}, f.c.heldTypes(cls)...)
 	if f.c.hasSharedStrs() && f.c.classes["String"].isSubclassOf(cls) { // a mutable String is a String (decision 618)
-		code := f.pinX(recv.x)
-		return &ast.ParenExpr{X: &ast.BinaryExpr{X: callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: goExpr(f.c.isAGoType(cls))}, code), Op: token.LOR, Y: callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: goExpr("*StrBuf")}, code)}}
+		tests = append(tests, "*StrBuf")
 	}
-	return callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: goExpr(f.c.isAGoType(cls))}, recv.x)
+	if len(tests) == 1 {
+		return callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: goExpr(tests[0])}, recv.x)
+	}
+	code := f.pinX(recv.x)
+	parts := make([]ast.Expr, len(tests))
+	for i, g := range tests {
+		parts[i] = callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: goExpr(g)}, code)
+	}
+	return &ast.ParenExpr{X: opChain(parts, token.LOR)}
+}
+
+// testsAny records that the program tests a value against generic core class cls's _Any interface, so the pruner keeps
+// the method that answers it: dropped, `when Array` matched no Array and is_a?(Array) matched everything.
+func (f *fctx) testsAny(cls *Class) {
+	if len(cls.TypeParams) == 0 || cls.GoType == "" || cls.File == nil || !cls.File.isPrelude() || f.f == nil || f.f.isPrelude() {
+		return
+	}
+	if f.c.anyTested == nil {
+		f.c.anyTested = map[string]bool{}
+	}
+	f.c.anyTested[cls.Name] = true
+}
+
+// heldSubs are the program's subclasses of core class cls, which embed its Go value (decision 202): no cls to Go, so a
+// test for cls lists them, and a value found to be a cls keeps its own type, not cls's (decision 632).
+func heldSubs(cls *Class) []*Class {
+	out := slices.Clone(cls.numericUsers)
+	for _, k := range cls.Subclasses { // one with subclasses is a family, whose interface covers those too
+		if heldAs(k, cls) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// numericUser: k is the program's `class X < Numeric`, or below one, and num is Numeric.
+func numericUser(k, num *Class) bool {
+	return slices.ContainsFunc(num.numericUsers, k.isSubclassOf)
+}
+
+// memberIsA: a value of class mc, a union's member, is a cls.
+func memberIsA(mc, cls *Class) bool {
+	return mc != nil && (mc.isSubclassOf(cls) || numericUser(mc, cls))
+}
+
+// keepsHeld: a value of a type only the run knows, found to be a cls, stays untyped, as it may be the program's subclass,
+// whose class and own methods cls's Go type would lose. The prelude's own code wants only the core value.
+func (f *fctx) keepsHeld(cls *Class) bool {
+	return f.f != nil && !f.f.isPrelude() && len(heldSubs(cls)) > 0
+}
+
+// heldTypes are the Go types a test for cls lists beside cls's own; none for a generic cls, whose _Any interface they
+// answer through the value they embed.
+func (c *Compiler) heldTypes(cls *Class) []string {
+	if len(cls.TypeParams) > 0 {
+		return nil
+	}
+	subs := heldSubs(cls)
+	out := make([]string, len(subs))
+	for i, k := range subs {
+		out[i] = c.isAGoType(k)
+	}
+	return out
+}
+
+// coreAssert is a prelude Go body's read of an untyped argument as a core value: `o, ok := rbUnbox(other).(String)`.
+var coreAssert = regexp.MustCompile(`(ok :?= )(rbUnbox\([a-z_]+(?:\[\d\])?\)|other)\.\((\*?[A-Z]\w*)\)`)
+
+// readsHeld is a prelude Go body whose reads of a core value also take the program's subclasses of it, by the value they
+// embed (`"q".eql?(MyString.new("q"))`; decision 632). A program without one keeps the body as it is.
+func (c *Compiler) readsHeld(body string) string {
+	if len(c.heldGo) == 0 || !strings.Contains(body, "rbUnbox(") && !strings.Contains(body, "other.(") {
+		return body
+	}
+	body = coreAssert.ReplaceAllStringFunc(body, func(s string) string {
+		m := coreAssert.FindStringSubmatch(s)
+		if !c.heldGo[m[3]] {
+			return s
+		}
+		return m[1] + "rbHeldAs[" + m[3] + "](" + m[2] + ")"
+	})
+	if c.heldGo["String"] { // Regexp#=== and what a match reads, a String or a Symbol
+		body = strings.Replace(body, "switch rbUnbox(other).(type) {\n    case String, Symbol:", "if _, ok := rbHeldAs[String](other); ok { return Boolean(rbMatches(self, string(rbAs[String](other, \"String\")))) }; switch rbUnbox(other).(type) {\n    case String, Symbol:", 1)
+		body = strings.Replace(body, "switch s := rbUnbox(v).(type) { // a String? held untyped", "if s, ok := rbHeldAs[String](rbUnbox(v)); ok { return string(s), true }; switch s := rbUnbox(v).(type) { // a String? held untyped", 1)
+	}
+	return body
+}
+
+// unaskedConvs takes out of the prelude's Go the asking for to_str and to_ary that no object of the program can answer, so
+// a program without them pays nothing for it (decision 420).
+func (c *Compiler) unaskedConvs() *strings.Replacer {
+	if c.programDefines("method_missing") {
+		return strings.NewReplacer()
+	}
+	out := []string{`got = rbMissingConv(v, "to_str")`, "got = nil", `got = rbMissingConv(v, "to_ary")`, "got = nil"}
+	if !c.programDefines("to_str") && !c.programDefines("to_path") {
+		out = append(out, " := rbImplicitConv[String](v)", " := rbNoStr()")
+	}
+	if !c.programDefines("to_str") {
+		out = append(out, " := rbCheckStr(v)", " := rbNoStr()")
+	}
+	if !c.programDefines("to_ary") {
+		out = append(out, " := rbCheckAry(v)", " := rbNoAry()", " := rbCheckAry(x)", " := rbNoAry()")
+	}
+	return strings.NewReplacer(out...)
+}
+
+// markHeldGo records the core classes whose Go value a subclass in the program embeds, and has the prelude's helpers read those too.
+func (c *Compiler) markHeldGo() {
+	c.heldGo = map[string]bool{}
+	for _, cls := range c.classList {
+		if cls.metaOf == nil && len(cls.TypeParams) == 0 && cls.GoType != "" && len(heldSubs(cls)) > 0 {
+			c.heldGo[c.goType(TClass{C: cls})] = true
+		}
+	}
+	unasked := c.unaskedConvs()
+	for i := range c.verbatim {
+		c.verbatim[i].code = c.readsHeld(c.verbatim[i].code)
+		c.verbatim[i].code = unasked.Replace(c.verbatim[i].code)
+		if c.loaded[preludeLibs["__hash_identity"]] {
+			c.verbatim[i].code = strings.Replace(c.verbatim[i].code, "\tif idx.plain || idx.str {\n", "\tif idx.ident { return rbIdentKey(k), 0, false }; if idx.plain || idx.str {\n", 1) // rbKeyIndex#find (decision 444)
+		}
+	}
 }
 
 // markerIsAX is is_a? for TrueClass, FalseClass and NilClass, which have no instances of their own: the Boolean or nil value decides.
@@ -300,6 +425,9 @@ func anyTypes(n int) []Type {
 // numericIsA is is_a?(Numeric) on a value whose class only the run time knows (untyped, a module type,
 // a type variable): the class ancestry table answers, as for Module#=== (decision 142).
 func (f *fctx) numericIsA(recv expr, cls *Class) (ast.Expr, bool) {
+	if tc := classOf(recv.typ); tc != nil && numericUser(tc, cls) {
+		return leaf("true"), true
+	}
 	if !f.c.isNumericMod(cls) || !f.numericAtRunTime(recv.typ) {
 		return nil, false
 	}
@@ -399,14 +527,11 @@ func (f *fctx) narrowIsA(call *parser.CallNode, v *local) (ast.Expr, []narrowInf
 		// (rubocop-ast's `tokens.is_a?(Proc)` on prism's deferred-token lambda; decision 496)
 		return cond, nil
 	}
-	if nw, ok := f.narrowUnion(v, func(m Type) bool { mc := classOf(m); return mc != nil && mc.isSubclassOf(cls) }); ok {
+	if nw, ok := f.narrowUnion(v, func(m Type) bool { return memberIsA(classOf(m), cls) }); ok {
 		return cond, []narrowInfo{nw} // the members that are a cls (decision 150)
 	}
-	if f.c.isNumericMod(cls) && !isOpt(v.typ) && f.numericAtRunTime(base) {
-		if _, tv := base.(TVar); tv {
-			code = callOf(leaf("any"), code) // a Go type parameter is not an interface: a later type assertion on it would not compile
-		}
-		return cond, []narrowInfo{{local: v, typ: TClass{C: cls}, code: code}}
+	if nw, ok := f.narrowHeld(v, base, code, cls); ok {
+		return cond, nw
 	}
 	if bt, ok := base.(TClass); cls.IsModule || ok && bt.C.isSubclassOf(cls) {
 		// the class part is static: all the check can rule out is nil
@@ -436,6 +561,29 @@ func (f *fctx) narrowIsA(call *parser.CallNode, v *local) (ast.Expr, []narrowInf
 		return cond, []narrowInfo{{local: v, typ: typ, code: rbAsCall("String", code, "String")}}
 	}
 	return cond, []narrowInfo{{local: v, typ: typ, code: assertX(code, f.c.goType(typ))}}
+}
+
+// narrowHeld is narrowIsA for a value only the run knows and Numeric, or a core class the program subclasses: that one stays what it is, or,
+// in the prelude's own code, is the core value read out of it (decision 632).
+func (f *fctx) narrowHeld(v *local, base Type, code ast.Expr, cls *Class) ([]narrowInfo, bool) {
+	_, tv := base.(TVar)
+	if tv {
+		code = callOf(leaf("any"), code) // a Go type parameter is not an interface: a later type assertion on it would not compile
+	}
+	switch {
+	case f.c.isNumericMod(cls) && !isOpt(v.typ) && f.numericAtRunTime(base) && !f.keepsHeld(cls):
+		return []narrowInfo{{local: v, typ: TClass{C: cls}, code: code}}, true
+	case !tv && !isAny(base) && !isAbstract(base):
+		return nil, false
+	case tv && f.keepsHeld(cls):
+		return []narrowInfo{{local: v, typ: TAny{}, code: code}}, true
+	case f.keepsHeld(cls):
+		return nil, true
+	case !tv && len(f.c.heldTypes(cls)) > 0:
+		t := TClass{C: cls}
+		return []narrowInfo{{local: v, typ: t, code: rbAsCall(f.c.goType(t), code, cls.RubyName)}}, true
+	}
+	return nil, false
 }
 
 // moduleCmp is `C < D` (<=, >, >=) on a class or module object: an ancestry test (rbModuleCmp), compiled where the

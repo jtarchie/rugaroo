@@ -33,16 +33,36 @@ class Enumerator < Object
 
   # Raises StopIteration at the end, with the iteration's result.
   #: () -> E
-  def next = %x{ return self.ext.next(self.seq, func() any { return rbEnumResult(self.res, self.recv) }) }
+  def next = %x{
+    self.rbFrozenGuard()
+    return self.ext.next(self.seq, func() any { return rbEnumResult(self.res, self.recv) })
+  }
 
   #: () -> E
-  def peek = %x{ return self.ext.peek(self.seq, func() any { return rbEnumResult(self.res, self.recv) }) }
+  def peek = %x{
+    self.rbFrozenGuard()
+    return self.ext.peek(self.seq, func() any { return rbEnumResult(self.res, self.recv) })
+  }
 
   #: () -> self
   def rewind = %x{
+    self.rbFrozenGuard()
     self.ext.rewind()
     return self
   }
+
+  # A copy has its own place, and one already asked for its next has none to copy.
+  #: () -> Enumerator[E]
+  def dup = %x{
+    if self.ext.started {
+      panic(NewTypeError(Ref(String("can't copy execution context"))))
+    }
+    return &Enumerator[E]{seq: self.seq, recv: self.recv, meth: self.meth, size: self.size, res: self.res}
+  }
+
+  # What Kernel#clone copies with.
+  #: () -> untyped
+  def _dup = dup
 
   # nil when it cannot be known without iterating, as MRI.
   #: () -> Integer?
@@ -168,13 +188,20 @@ class Enumerator < Object
     }
 
     #: () -> E
-    def next = %x{ return self.ext.next(Array_Each(self.items), func() any { return self.items }) }
+    def next = %x{
+      self.rbFrozenGuard()
+      return self.ext.next(Array_Each(self.items), func() any { return self.items })
+    }
 
     #: () -> E
-    def peek = %x{ return self.ext.peek(Array_Each(self.items), func() any { return self.items }) }
+    def peek = %x{
+      self.rbFrozenGuard()
+      return self.ext.peek(Array_Each(self.items), func() any { return self.items })
+    }
 
     #: () -> self
     def rewind = %x{
+      self.rbFrozenGuard()
       self.ext.rewind()
       return self
     }
@@ -306,13 +333,20 @@ class Enumerator < Object
     }
 
     #: () -> E
-    def next = %x{ return self.ext.next(Array_Each(self.items), func() any { return self.items }) }
+    def next = %x{
+      self.rbFrozenGuard()
+      return self.ext.next(Array_Each(self.items), func() any { return self.items })
+    }
 
     #: () -> E
-    def peek = %x{ return self.ext.peek(Array_Each(self.items), func() any { return self.items }) }
+    def peek = %x{
+      self.rbFrozenGuard()
+      return self.ext.peek(Array_Each(self.items), func() any { return self.items })
+    }
 
     #: () -> self
     def rewind = %x{
+      self.rbFrozenGuard()
       self.ext.rewind()
       return self
     }
@@ -636,13 +670,20 @@ class Enumerator
     def each = %x{ return func(yield func(E) bool) { rbArithSeq(self)(yield) } }
 
     #: () -> E
-    def next = %x{ return self.ext.next(rbArithSeq(self), func() any { return self }) }
+    def next = %x{
+      self.rbFrozenGuard()
+      return self.ext.next(rbArithSeq(self), func() any { return self })
+    }
 
     #: () -> E
-    def peek = %x{ return self.ext.peek(rbArithSeq(self), func() any { return self }) }
+    def peek = %x{
+      self.rbFrozenGuard()
+      return self.ext.peek(rbArithSeq(self), func() any { return self })
+    }
 
     #: () -> self
     def rewind = %x{
+      self.rbFrozenGuard()
       self.ext.rewind()
       return self
     }

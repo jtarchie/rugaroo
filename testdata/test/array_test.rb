@@ -3832,3 +3832,46 @@ module ArrayTests
     end
   end
 end
+
+def array_raised
+  yield
+  "nothing raised"
+rescue StandardError => e
+  "#{e.class}: #{e.message}"
+end
+
+module ArrayTests
+  class FrozenArrayTest < Minitest::Test
+    FROZEN = "FrozenError: can't modify frozen Array: [3, 1, 2]"
+
+    def test_clone_is_a_copy
+      a = [3, 1, 2]
+      b = a.clone
+      b << 4
+      assert_equal [[3, 1, 2], [3, 1, 2, 4]], [a, b]
+      a.freeze
+      assert_equal [true, false, false], [a.clone.frozen?, a.clone(freeze: false).frozen?, a.dup.frozen?]
+      assert_equal FROZEN, array_raised { a.clone << 1 }
+      assert_equal [3, 1, 2, 1], a.clone(freeze: false) << 1
+    end
+
+    def test_what_removes_nothing
+      a = [3, 1, 2].freeze
+      assert_nil a.delete_at(99)
+      assert_nil a.delete(99)
+      assert_equal FROZEN, array_raised { a.slice!(9, 1) }
+      assert_equal FROZEN, array_raised { a.delete_at(0) }
+    end
+
+    def test_frozen_by_its_own_block
+      a = [3, 1, 2]
+      got = array_raised { a.map! { |x| a.freeze; x * 2 } }
+      b = [3, 1, 2]
+      got2 = array_raised { b.sort_by! { |x| b.freeze; x } }
+      c = [3, 1, 2]
+      got3 = array_raised { c.sort! { |x, y| c.freeze; x <=> y } }
+      assert_equal [FROZEN, FROZEN, "FrozenError: array frozen during sort"], [got, got2, got3]
+      assert_equal [[3, 1, 2]] * 2, [a, b]
+    end
+  end
+end

@@ -558,6 +558,9 @@ class File < Object
     for i, p := range flat.s {
       str, ok := rbUnbox(p).(String)
       if !ok {
+        str, ok = rbPathText(p)
+      }
+      if !ok {
         panic(NewTypeError(Ref(String("no implicit conversion of " + rbClassName(p) + " into String"))))
       }
       s := string(str)
@@ -627,6 +630,7 @@ class File < Object
 
   #: (untyped, ?untyped) -> File
   def set_encoding(ext, intern = nil) = %x{
+    self.rbFrozenGuard()
     e := rbSetEncoding(ext, intern)
     e.bin, e.raw, e.unread, e.restart = self.enc.bin, self.enc.raw, self.enc.unread, self.enc.restart
     same := e.ext == self.enc.ext && e.intern == self.enc.intern // keep the transcoder and what it has read ahead
@@ -641,6 +645,7 @@ class File < Object
   # Binary from here on: no conversion either way, external encoding ASCII-8BIT.
   #: () -> File
   def binmode = %x{
+    self.rbFrozenGuard()
     self.rbOpen()
     self.enc = rbIOEnc{ext: "ASCII-8BIT", bin: true, raw: self.enc.raw, unread: self.enc.unread}
     if self.r != nil {
@@ -652,21 +657,32 @@ class File < Object
 
   #: () -> bool
   def binmode? = %x{
+    self.rbFrozenGuard()
     self.rbOpen()
     return Boolean(self.enc.bin)
   }
 
   #: () -> String
-  def __ext = %x{ String(self.enc.ext) }
+  def __ext = %x{
+    self.rbFrozenGuard()
+    return String(self.enc.ext)
+  }
 
   #: () -> String
-  def __int = %x{ String(self.enc.intern) }
+  def __int = %x{
+    self.rbFrozenGuard()
+    return String(self.enc.intern)
+  }
 
   #: () -> bool
-  def __readable? = %x{ Boolean(self.r != nil) }
+  def __readable? = %x{
+    self.rbFrozenGuard()
+    return Boolean(self.r != nil)
+  }
 
   #: (untyped) -> Integer
   def write(x) = %x{
+    self.rbFrozenGuard()
     self.rbOpen()
     s := string(rbToS(x))
     if s == "" { // MRI checks writability only when there is something to write
@@ -689,6 +705,7 @@ class File < Object
   # @binary
   #: (Integer, Integer) -> String
   def pread(length, offset) = %x{
+    self.rbFrozenGuard()
     self.rbReadable()
     if length < 0 {
       panic(NewArgumentError(Ref[String]("negative string size (or size too big)")))
@@ -716,6 +733,7 @@ class File < Object
   # pwrite(data, offset): data's bytes at offset, the position left alone; the count written.
   #: (untyped, Integer) -> Integer
   def pwrite(data, offset) = %x{
+    self.rbFrozenGuard()
     self.rbOpen()
     if self.w == nil {
       panic(NewIOError(Ref[String]("not opened for writing")))
@@ -734,6 +752,7 @@ class File < Object
   # @binary
   #: (Integer) -> String
   def sysread(length) = %x{
+    self.rbFrozenGuard()
     self.rbReadable()
     if length < 0 {
       panic(NewArgumentError(Ref(String(fmt.Sprintf("negative length %d given", length)))))
@@ -762,6 +781,7 @@ class File < Object
   # syswrite(data): data's bytes straight to the file, after what write buffered; the count written.
   #: (untyped) -> Integer
   def syswrite(data) = %x{
+    self.rbFrozenGuard()
     self.rbOpen()
     if self.w == nil {
       panic(NewIOError(Ref[String]("not opened for writing")))
@@ -780,6 +800,7 @@ class File < Object
 
   #: () -> bool
   def sync = %x{
+    self.rbFrozenGuard()
     self.rbOpen()
     return Boolean(self.sync)
   }
@@ -787,6 +808,7 @@ class File < Object
   #: (bool) -> bool
   def sync=(on)
     %x{
+    self.rbFrozenGuard()
     self.rbOpen()
     self.sync = bool(on)
     if self.sync && self.w != nil {
@@ -804,6 +826,7 @@ class File < Object
 
   #: () -> String?
   def gets = %x{
+    self.rbFrozenGuard()
     self.rbReadable()
     line, err := self.r.ReadString('\\n')
     if line == "" && err != nil {
@@ -818,6 +841,7 @@ class File < Object
   # The count of lines gets has read (each_line and readline too); rewind sets it back to 0.
   #: () -> Integer
   def lineno = %x{
+    self.rbFrozenGuard()
     self.rbReadable()
     return Integer(self.lineno)
   }
@@ -825,6 +849,7 @@ class File < Object
   #: (Integer) -> Integer
   def lineno=(n)
     %x{
+    self.rbFrozenGuard()
     self.rbReadable()
     self.lineno = rbCInt(n)
     return n
@@ -833,6 +858,7 @@ class File < Object
 
   #: () -> String
   def read = %x{
+    self.rbFrozenGuard()
     self.rbReadable()
     return rbReadRest(self.r, self.f)
   }
@@ -841,6 +867,7 @@ class File < Object
   # @binary
   #: (Integer?) -> String?
   def __read_1(length) = %x{
+    self.rbFrozenGuard()
     self.rbReadable()
     if !length.ok {
       s := rbReadRest(self.r, self.f)
@@ -865,6 +892,7 @@ class File < Object
   # gets(sep), gets(limit), gets(sep, limit) (decision 181): "" is paragraph mode, nil the rest of the file
   #: (String | Integer | nil) -> String?
   def __gets_1(arg) = %x{
+    self.rbFrozenGuard()
     switch v := rbUnbox(arg).(type) {
     case Integer:
       return rbGetsFrom(self.r, Ref(String("\\n")), int(v), &self.lineno)
@@ -877,6 +905,7 @@ class File < Object
   # foreach's line: sep/limit as gets takes them, given untyped; chomp drops the separator
   #: (untyped, untyped, bool, ?String) -> String?
   def __gets_any(a, b, chomp, name = "foreach") = %x{
+    self.rbFrozenGuard()
     sep, limit := Ref(String("\\n")), -1
     if n, ok := rbUnbox(a).(Integer); ok && b == nil {
       limit = int(n)
@@ -927,7 +956,10 @@ class File < Object
   }
 
   #: (String?, Integer) -> String?
-  def __gets_2(sep, limit) = %x{ return rbGetsFrom(self.r, sep, int(limit), &self.lineno) }
+  def __gets_2(sep, limit) = %x{
+    self.rbFrozenGuard()
+    return rbGetsFrom(self.r, sep, int(limit), &self.lineno)
+  }
 
   #: () -> Integer
   def fileno = %x{
@@ -939,6 +971,7 @@ class File < Object
 
   #: () -> File::Stat
   def stat = %x{
+    self.rbFrozenGuard()
     if self.f == nil {
       panic(NewIOError(Ref[String]("closed stream")))
     }
@@ -951,6 +984,7 @@ class File < Object
 
   #: () -> bool
   def eof? = %x{
+    self.rbFrozenGuard()
     self.rbReadable()
     _, err := self.r.Peek(1)
     return Boolean(err != nil)
@@ -958,30 +992,35 @@ class File < Object
 
   #: () -> String?
   def getc = %x{
+    self.rbFrozenGuard()
     self.rbReadable()
     return rbGetc(self.r)
   }
 
   #: () -> Integer?
   def getbyte = %x{
+    self.rbFrozenGuard()
     self.rbReadable()
     return rbOptFromPtr(rbGetbyte(self.r))
   }
 
   #: () -> String
   def readchar = %x{
+    self.rbFrozenGuard()
     self.rbReadable()
     return *rbEOF(rbGetc(self.r))
   }
 
   #: () -> Integer
   def readbyte = %x{
+    self.rbFrozenGuard()
     self.rbReadable()
     return *rbEOF(rbGetbyte(self.r))
   }
 
   #: (String) -> nil
   def ungetc(s) = %x{
+    self.rbFrozenGuard()
     self.rbReadable()
     rbUngetc(&self.r, string(s))
   }
@@ -1006,6 +1045,7 @@ class File < Object
 
   #: () -> Integer
   def pos = %x{
+    self.rbFrozenGuard()
     off, err := self.f.Seek(0, io.SeekCurrent)
     if err != nil {
       panic(rbSysErr(err, "rb_io_tell", self.path))
@@ -1025,6 +1065,7 @@ class File < Object
   # fcntl(2) with an integer argument (Fcntl::F_SETFD, Fcntl::FD_CLOEXEC); its result, as MRI's.
   #: (Integer, ?Integer) -> Integer
   def fcntl(cmd, arg = 0) = %x{
+    self.rbFrozenGuard()
     if self.f == nil {
       panic(NewIOError(Ref[String]("closed stream")))
     }
@@ -1038,6 +1079,7 @@ class File < Object
   # LOCK_SH, LOCK_EX or LOCK_UN, with LOCK_NB not to wait: 0, or false when LOCK_NB finds it held.
   #: (Integer) -> untyped
   def flock(op) = %x{
+    self.rbFrozenGuard()
     if self.w != nil {
       _ = self.w.Flush()
     }
@@ -1052,6 +1094,7 @@ class File < Object
 
   #: (Integer, ?Integer) -> Integer
   def seek(offset, whence = 0) = %x{
+    self.rbFrozenGuard()
     if self.w != nil {
       _ = self.w.Flush()
     }
@@ -1089,6 +1132,7 @@ class File < Object
 
   #: () -> File
   def flush = %x{
+    self.rbFrozenGuard()
     self.rbOpen()
     if self.w != nil {
       _ = self.w.Flush()
@@ -1098,9 +1142,14 @@ class File < Object
 
   #: () -> self
   def dup = %x{
+    self.rbFrozenGuard()
     self.rbOpen()
-    return rbDup(self)
+    return self
   }
+
+  # What Kernel#clone copies with.
+  #: () -> untyped
+  def _dup = dup
 
   #: () -> nil
   def close = %x{
@@ -1125,7 +1174,10 @@ class File < Object
   end
 
   #: () -> Integer
-  def __reopen_flags = %x{ return Integer(self.oflag &^ syscall.O_EXCL) }
+  def __reopen_flags = %x{
+    self.rbFrozenGuard()
+    return Integer(self.oflag &^ syscall.O_EXCL)
+  }
 
   #: (File) -> self
   def __take(nf) = %x{
@@ -1143,6 +1195,7 @@ class File < Object
 
   #: (File) -> self
   def __reopen_file(o) = %x{
+    self.rbFrozenGuard()
     if self.f == nil || o.f == nil {
       panic(NewIOError(Ref[String]("closed stream")))
     }
@@ -1451,17 +1504,22 @@ class Dir < Object
   # ponytail: sorted, as Dir.children; MRI walks readdir order.
   #: () { (String) -> void } -> void
   def each
+    __frozen_guard
     Dir.entries(path).each { |e| yield e }
   end
 
   #: () -> Array[String]
-  def children = Dir.children(path)
+  def children
+    __frozen_guard
+    Dir.children(path)
+  end
 
   #: () -> Array[String]
   def entries = Dir.entries(path)
 
   #: () { (String) -> void } -> void
   def each_child
+    __frozen_guard
     Dir.children(path).each { |e| yield e }
   end
 
@@ -1469,7 +1527,10 @@ class Dir < Object
   def to_path = path
 
   #: () -> nil
-  def close = nil
+  def close
+    __frozen_guard
+    nil
+  end
 
   #: () -> String
   def inspect = "#<Dir:#{path}>"

@@ -171,13 +171,31 @@ func (c *Compiler) valueSubclassArms(u TUnion) []ast.Stmt {
 	var out []ast.Stmt
 	for _, m := range u.Members {
 		mc, ok := m.(TClass)
-		if !ok || mc.C.isStruct() || mc.C.IsModule || c.goType(m) != mc.C.Name {
+		if !ok || mc.C.isStruct() || mc.C.IsModule || len(mc.C.TypeParams) > 0 {
 			continue
 		}
 		for _, k := range c.classList {
-			if k.Super == mc.C && k.metaOf == nil && !slices.ContainsFunc(u.Members, func(x Type) bool { xc, ok := x.(TClass); return ok && xc.C == k }) { // a member itself is matched exactly: a second arm would be a duplicate case
-				out = append(out, caseOf(typesX("*"+k.Name), retX(selX(id("v"), superField(mc.C)))))
+			if k.Super == mc.C && k.metaOf == nil && (k.hashBase || k.family) && !slices.ContainsFunc(u.Members, func(x Type) bool { xc, ok := x.(TClass); return ok && xc.C == k }) { // a member itself is matched exactly: a second arm would be a duplicate case
+				out = append(out, caseOf(typesX(c.isAGoType(k)), retX(embeddedSuper(k, id("v")))))
 			}
+		}
+	}
+	return out
+}
+
+// heldArms are rbMBox's cases for a core class with subclasses in the program: a String slot given one holds the String it embeds (decision 632).
+func (c *Compiler) heldArms() []ast.Stmt {
+	var out []ast.Stmt
+	for _, cls := range c.classList {
+		if cls.metaOf != nil || cls.IsModule || len(cls.TypeParams) > 0 {
+			continue
+		}
+		var arms []ast.Stmt
+		for _, k := range heldSubs(cls) {
+			arms = append(arms, caseOf(typesX(c.isAGoType(k)), assign(xs(&ast.StarExpr{X: id("d")}), embeddedSuper(k, id("s"))), retX(id("true"))))
+		}
+		if len(arms) > 0 {
+			out = append(out, caseOf(typesX("*"+c.goType(TClass{C: cls})), typeSwitch("s", id("v"), arms...), retX(id("false"))))
 		}
 	}
 	return out
@@ -247,6 +265,7 @@ func (c *Compiler) emitBoxes() {
 		x := id("x")
 		arms = append(arms, caseOf(typesX("*"+bx), define(xs(x), goCall("rbMAs", "["+bx[1:]+"]", v)), assign(xs(&ast.StarExpr{X: d}), addr(x))))
 	}
+	arms = append(arms, c.heldArms()...)
 	arms = append(arms, caseOf(typesX("rbOptMSet"), exprS(methodCall(d, "rbMSet", v))), caseOf(nil, retX(id("false"))))
 	c.decl(c.funcOf("", "rbMBox", "", "dst, v any", "bool", typeSwitch("d", id("dst"), arms...), retX(id("true"))), false, "")
 }

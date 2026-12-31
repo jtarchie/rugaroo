@@ -24,6 +24,7 @@ class IPAddr < Object
 
   #: (untyped) -> IPAddr
   def mask(prefixlen) = %x{
+    self.rbFrozenGuard() // MRI changes a clone, frozen too
     bits, exc := rbIPAddrMaskSpec(self.addr, prefixlen)
     if exc != nil {
       panic(exc)
@@ -48,6 +49,7 @@ class IPAddr < Object
 
   #: () -> IPAddr
   def succ = %x{
+    self.rbFrozenGuard()
     next, overflow, ok := rbIPAddrSucc(self.addr)
     if !ok {
       panic(NewIPAddr_InvalidAddressError(Ref(String("invalid address: " + overflow))))

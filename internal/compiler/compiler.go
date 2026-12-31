@@ -63,6 +63,8 @@ type Compiler struct {
 	topConstNames         []string        // constants declared at top level: Object's table
 	ivarsDiscovered       bool            // discoverIvars has run: a gem body that fails now is poisoned for good (decision 220)
 	keepNames             []string        // method names the gem pruner keeps though no call names them (decision 230)
+	heldGo                map[string]bool // Go types of core classes the program subclasses, once linked (markHeldGo)
+	anyTested             map[string]bool // generic core classes the program's own code tests a value against (testsAny)
 	modIsA                map[*Class]bool // modules an untyped value's is_a? tests at run time (decision 228)
 	symLits               map[string]bool // symbol literals in gem and user files (symbolLiterals)
 	warned                map[string]bool
@@ -246,7 +248,12 @@ type memoState struct {
 	privateInMemo       map[string][]*Class // memo of privateIn, valid while classList has privateInN classes
 	privateInN          int
 	dataFreezeMemo      int                           // dataFreeze: 0 unasked, 1 no, 2 yes
-	objFreezeMemo       int                           // objFreeze: 0 unasked, 1 no, 2 yes
+	freezeNameMemo      int                           // namesFreeze: 0 unasked, 1 no, 2 yes
+	freezableMemo       *freezable                    // freezables' answer
+	wholePrelude        bool                          // compiling for prelude/go's stubs and TestPreludeWhole: every class carries what some program needs
+	moduleHosts         map[*Class][]*Class           // runsOn, per module
+	initCalled          int                           // callsInitialize: 0 unasked, 1 no, 2 yes
+	freshMemo           map[*Method]map[int]bool      // freshWrites, per initialize
 	recMemo             map[pendingKey]recShape       // paramShape's answers, this compile
 	ivarNodes           map[parser.Node][]parser.Node // eachIvarName's nodes by body, this compile
 	srcCache            *fileCache                    // the compile's parsed source files, kept across its passes (decision 479)
@@ -278,6 +285,8 @@ type bootFacts struct {
 	dmDefined        map[*parser.CallNode]bool             // the define_method calls boot's methods became defs from
 	valueCalls       map[string]int                        // names of calls whose value is used, 2 with a block (callValueUsed)
 	slotReads        map[string]int                        // overrideRead's calls
+	heldAsBase       map[*Class]bool                       // the core subclasses a value of became its core value (heldasbase.go)
+	baseCalls        []baseCall                            // calls on a core class a subclass overrides
 	nameReads        map[string]bool                       // nameRead's names
 	voidMaybe        map[pendingKey][]*Method              // the void methods decideVoids asks the graph about (decision 630)
 	readResults      map[string]int                        // resultRead's calls, over every file but the prelude
@@ -1244,6 +1253,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.loadPrelude(ctx, "prelude.rb")
 	c.loadIntOverflow(ctx)
 	c.loadLibs(ctx, libs, opts.allLibs || c.env.AllLibs)
+	c.wholePrelude = opts.allLibs
 	c.loadSigs(sources)
 	tick("prelude")
 	c.evalSites = c.classEvalSites(opts.boot)
@@ -1319,6 +1329,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	}
 	c.refineIvars()
 	tick("refine")
+	c.markFreezables()
 	c.markIvarBits() // ivars are final; inference below sees defined?(@x)'s String?
 	c.markValueClasses()
 	if opts.skipTests {
@@ -1330,6 +1341,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.goFuncs = map[string]goFunc{}
 	c.codegen = newCodegenCheck(c.env)
 	c.emitProgram()
+	c.warnBaseCalls()
 	c.strReport()
 	c.strCheckReport()
 	opts.goFuncs = c.goFuncs
@@ -1349,7 +1361,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 		}
 	}
 	api, roots := c.libraryAPI()
-	formatted, ferr := formatGo(c.gout, lazy, c.emitNext, c.labels, c.noPrune, c.env, c.ffiStubPreamble()+c.cPreamble, roots)
+	formatted, ferr := formatGo(c.gout, lazy, c.emitNext, c.labels, c.noPrune, c.env, c.ffiStubPreamble()+c.cPreamble, roots, c.anyTested)
 	formatted = api.append(formatted)
 	tick("format")
 	opts.warnings = c.shownWarnings() // the tail's bodies warn too

@@ -361,7 +361,6 @@ func rbViewCall(name string, s rbView, args []any) (any, bool) { //nolint:cyclop
 		return rbViewFrom(s, out), true
 	case "delete":
 		rbArity(len(args), 1, 1)
-		s.rbCheckFrozen()
 		var found any
 		var xs []any
 		hit := false
@@ -378,7 +377,6 @@ func rbViewCall(name string, s rbView, args []any) (any, bool) { //nolint:cyclop
 		return found, true
 	case "delete_at":
 		rbArity(len(args), 1, 1)
-		s.rbCheckFrozen()
 		xs := rbViewElems(s)
 		i := int(rbAs[Integer](args[0], "Integer"))
 		if i < 0 {

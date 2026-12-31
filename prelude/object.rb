@@ -75,7 +75,7 @@ module Kernel
   #: (?freeze: bool?) -> self
   def clone(freeze: nil)
     c = __clone_copy(freeze)
-    c.freeze if freeze || (freeze.nil? && frozen?)
+    c.freeze if (freeze || (freeze.nil? && frozen?)) && !c.equal?(self) # a class rugaroo cannot copy answers itself
     c
   end
 
@@ -119,8 +119,7 @@ module Kernel
     return Boolean(rbIsFrozen(any(self)))
   }
 
-  # ponytail: an ivar write does not check the flag, so a frozen object's setters still run (MRI raises FrozenError);
-  # check it in the struct's ivar assignment once a program needs the error.
+  # Each write of an instance variable of a class this may reach checks the flag (decision 221).
   #: () -> self
   def freeze = %x{
     if p := rbObjFrozenFlag(any(self)); p != nil {
@@ -212,11 +211,18 @@ module Kernel
     nil
   end
 
-  # MRI returns its argument(s); rugaroo's p is a statement-only nil.
+  # `p x` as a statement. Where its value is read the compiler answers the argument(s), as MRI does (decision 38).
   #: (*untyped) -> nil
   def p(*args)
     args.each { |a| __write(a.inspect + "\n") }
     nil
+  end
+
+  # p(*xs) and p(k: v) whose value is read: only the run knows how many it prints.
+  #: (*untyped) -> untyped
+  def __printed(*args)
+    args.each { |a| __write(a.inspect + "\n") }
+    args.size > 1 ? args : args[0]
   end
 
   # `p bin`: a binary String's inspect (decision 352).

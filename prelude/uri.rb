@@ -11,6 +11,7 @@ module URI
   class InvalidComponentError < Error; end
   class BadURIError < Error; end
 
+  # @frozen_writes
   class Generic < Object
     include URI
 

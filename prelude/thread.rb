@@ -2,6 +2,12 @@
 
 # @go_type struct { done chan struct{}; err any; val any; aborting atomic.Bool; quiet atomic.Bool; name atomic.Pointer[String]; loc rbCallerFrames; locals sync.Map; fiddleErrno atomic.Int64; tvars sync.Map; group atomic.Pointer[ThreadGroup]; catches []any; pid int; errinfo atomic.Pointer[any]; prio atomic.Int64 }
 class Thread < Object
+  #: () -> self
+  def dup = raise(TypeError, "allocator undefined for Thread")
+
+  #: (?freeze: bool?) -> self
+  def clone(freeze: nil) = dup
+
   # The block's value is kept for #value, untyped: Thread is not generic.
   #: () { () -> untyped } -> Thread
   def self.new = %x{ return rbThreadRun(func() any { return blk() }) }
@@ -134,6 +140,7 @@ class Thread < Object
   #: (untyped, untyped) -> untyped
   def []=(key, val)
     %x{
+    self.rbFrozenGuard(NewFrozenError(Ref(String("can't modify frozen thread locals"))))
     if val == nil {
       self.locals.Delete(rbThreadKey(key))
     } else {
@@ -161,6 +168,7 @@ class Thread < Object
 
   #: (untyped, untyped) -> untyped
   def thread_variable_set(key, val) = %x{
+    self.rbFrozenGuard(NewFrozenError(Ref(String("can't modify frozen thread locals"))))
     if val == nil {
       self.tvars.Delete(rbThreadKey(key))
     } else {
@@ -289,10 +297,18 @@ class ThreadGroup < Object
   def self.new = %x{ return &ThreadGroup{} }
 
   #: () -> ThreadGroup
+  def dup = ThreadGroup.new
+
+  # What Kernel#clone copies with.
+  #: () -> untyped
+  def _dup = dup
+
+  #: () -> ThreadGroup
   def self.__default = %x{ return rbThreadGroupDefault }
 
   #: (Thread) -> self
   def add(thread) = %x{
+    self.rbFrozenGuard(NewThreadError(Ref(String("can't move to the frozen thread group"))))
     rbThreadGroupAdd(self, thread)
     return self
   }

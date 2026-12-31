@@ -406,13 +406,6 @@ class Pathname < Object
 
   #: (Pathname | String) -> Pathname
   def /(other) = self + other
-
-  # A Pathname is an immutable value already.
-  #: () -> Pathname
-  def freeze = self
-
-  #: () -> bool
-  def frozen? = true
 end
 
 module Kernel

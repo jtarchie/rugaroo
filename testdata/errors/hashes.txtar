@@ -148,3 +148,14 @@ puts f(b: 2)
 # error: main.rb:3: wrong number of arguments (given 1, expected 2): &kv is a lambda, which takes a yielded Array as one argument
 kv = ->(k, v) { v == 1 }
 p({ a: 1 }.any?(&kv))
+-- identity_string_key.rb --
+# error: main.rb:4: compare_by_identity on Hash[String, Integer] is not supported: a String is a value here, so two equal ones cannot be told apart; key by an object, a Symbol or an Integer
+# it matched by content, one entry where MRI has two (decision 444)
+h = { "a" => 1 }
+h.compare_by_identity
+h["a"] = 2
+p h.size
+-- identity_string_set.rb --
+# error: main.rb:3: compare_by_identity on Set[String] is not supported: a String is a value here, so two equal ones cannot be told apart; key by an object, a Symbol or an Integer
+s = Set.new(["a"])
+s.compare_by_identity

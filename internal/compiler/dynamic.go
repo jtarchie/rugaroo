@@ -25,6 +25,12 @@ func (c *Compiler) noteRuntimeFallbacks() {
 	c.noteDyn("<=>") // rbCmp falls back to DynOp_cmp, and which instantiations see untyped values is unknown here
 	c.noteDyn("+")   // rbViewSum's fallback for elements that are not numbers
 	c.noteDyn("===") // the views' grep/count/include-pattern fallbacks
+	// rbCheckStr and rbCheckAry ask an object for its text or its Array (join, puts, flatten)
+	for _, name := range []string{"to_str", "to_ary", "method_missing", "respond_to_missing?"} {
+		if c.programDefines(name) {
+			c.noteDyn(name)
+		}
+	}
 	if c.programDefines("to_path") {
 		c.noteDyn("to_path") // rbImplicitConv's path object where a String is wanted, as expr_coerce's static rule
 	}

@@ -7,6 +7,12 @@
 class BigDecimal < Object
   include Numeric
 
+  #: () -> bool
+  def frozen? = true
+
+  #: () -> BigDecimal
+  def clone = self
+
   VERSION = "4.0.1" #: String
 
   ROUND_MODE = 256 #: Integer

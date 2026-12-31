@@ -238,12 +238,18 @@ class IO < Object
   # What is there to read now, up to maxlen bytes; IO::EAGAINWaitReadable when nothing is, EOFError at the end.
   # @binary
   #: (Integer) -> String
-  def read_nonblock(maxlen) = %x{ return rbReadNonblock(self, int(maxlen), true) }
+  def read_nonblock(maxlen) = %x{
+    self.rbFrozenGuard()
+    return rbReadNonblock(self, int(maxlen), true)
+  }
 
   # Up to maxlen bytes, blocking only until some are there; EOFError at the end.
   # @binary
   #: (Integer) -> String
-  def readpartial(maxlen) = %x{ return rbReadNonblock(self, int(maxlen), false) }
+  def readpartial(maxlen) = %x{
+    self.rbFrozenGuard()
+    return rbReadNonblock(self, int(maxlen), false)
+  }
 
   # The readers with something to read (or at their end) once one has, as MRI's [readers, writers, errors];
   # nil when timeout seconds pass first. Writers count as always writable.
@@ -344,6 +350,7 @@ class IO < Object
 
   #: (untyped) -> Integer
   def write(x) = %x{
+    self.rbFrozenGuard()
     s := string(rbToS(x))
     if self.conv != nil {
       s = self.conv(s)
@@ -377,6 +384,7 @@ class IO < Object
 
   #: () -> IO
   def flush = %x{
+    self.rbFrozenGuard()
     self.rbOpen()
     switch {
     case self.own && self.w != nil:
@@ -405,6 +413,7 @@ class IO < Object
   # STDERR is always sync, as in MRI; STDOUT until `sync = true` only flushes per write on a terminal.
   #: () -> bool
   def sync = %x{
+    self.rbFrozenGuard()
     self.rbOpen()
     if self.own {
       return Boolean(self.sync)
@@ -415,6 +424,7 @@ class IO < Object
   #: (bool) -> bool
   def sync=(on)
     %x{
+    self.rbFrozenGuard()
     self.rbOpen()
     switch {
     case self.own:
@@ -434,12 +444,14 @@ class IO < Object
 
   #: () -> bool
   def tty? = %x{
+    self.rbFrozenGuard()
     self.rbOpen()
     return Boolean(rbIsTTY(self.rbOSFile()))
   }
 
   #: () -> Integer?
   def pid = %x{
+    self.rbFrozenGuard()
     self.rbOpen()
     if self.cmd == nil {
       return rbOpt[Integer]{}
@@ -455,20 +467,37 @@ class IO < Object
   def closed? = %x{ Boolean(self.closed) }
 
   #: () -> self
-  def dup = %x{ return rbIODup(self) }
+  def dup = %x{
+    self.rbFrozenGuard()
+    return rbIODup(self)
+  }
+
+  # What Kernel#clone copies with.
+  #: () -> untyped
+  def _dup = dup
 
   # decision 592: dup2 onto this stream's descriptor
   #: (untyped, ?String?) -> self
-  def reopen(other, mode = nil) = %x{ return rbIOReopen(self, other, mode) }
+  def reopen(other, mode = nil) = %x{
+    self.rbFrozenGuard()
+    return rbIOReopen(self, other, mode)
+  }
 
   #: () -> nil
-  def close_read = %x{ self.rbCloseHalf(true) }
+  def close_read = %x{
+    self.rbFrozenGuard()
+    self.rbCloseHalf(true)
+  }
 
   #: () -> nil
-  def close_write = %x{ self.rbCloseHalf(false) }
+  def close_write = %x{
+    self.rbFrozenGuard()
+    self.rbCloseHalf(false)
+  }
 
   #: () -> String?
   def gets = %x{
+    self.rbFrozenGuard()
     line, err := (*self.rbReader()).ReadString('\\n')
     if line == "" && err != nil {
       return nil
@@ -481,6 +510,7 @@ class IO < Object
 
   #: () -> Integer
   def lineno = %x{
+    self.rbFrozenGuard()
     _ = self.rbReader()
     return Integer(self.lineno)
   }
@@ -488,6 +518,7 @@ class IO < Object
   #: (Integer) -> Integer
   def lineno=(n)
     %x{
+    self.rbFrozenGuard()
     _ = self.rbReader()
     self.lineno = rbCInt(n)
     return n
@@ -496,6 +527,7 @@ class IO < Object
 
   #: () -> String
   def read = %x{
+    self.rbFrozenGuard()
     b, _ := io.ReadAll(*self.rbReader())
     return String(b)
   }
@@ -504,6 +536,7 @@ class IO < Object
   # @binary
   #: (Integer?) -> String?
   def __read_1(length) = %x{
+    self.rbFrozenGuard()
     r := *self.rbReader()
     if !length.ok {
       b, _ := io.ReadAll(r)
@@ -528,28 +561,44 @@ class IO < Object
 
   #: () -> bool
   def eof? = %x{
+    self.rbFrozenGuard()
     _, err := (*self.rbReader()).Peek(1)
     return Boolean(err != nil)
   }
 
   #: () -> String?
-  def getc = %x{ return rbGetc(*self.rbReader()) }
+  def getc = %x{
+    self.rbFrozenGuard()
+    return rbGetc(*self.rbReader())
+  }
 
   # io/console: one character, without raw mode (line-buffered on a terminal).
   #: () -> String?
   def getch = getc
 
   #: () -> Integer?
-  def getbyte = %x{ return rbOptFromPtr(rbGetbyte(*self.rbReader())) }
+  def getbyte = %x{
+    self.rbFrozenGuard()
+    return rbOptFromPtr(rbGetbyte(*self.rbReader()))
+  }
 
   #: () -> String
-  def readchar = %x{ return *rbEOF(rbGetc(*self.rbReader())) }
+  def readchar = %x{
+    self.rbFrozenGuard()
+    return *rbEOF(rbGetc(*self.rbReader()))
+  }
 
   #: () -> Integer
-  def readbyte = %x{ return *rbEOF(rbGetbyte(*self.rbReader())) }
+  def readbyte = %x{
+    self.rbFrozenGuard()
+    return *rbEOF(rbGetbyte(*self.rbReader()))
+  }
 
   #: (String) -> nil
-  def ungetc(s) = %x{ rbUngetc(self.rbReader(), string(s)) }
+  def ungetc(s) = %x{
+    self.rbFrozenGuard()
+    rbUngetc(self.rbReader(), string(s))
+  }
 
   # An Integer is a codepoint of the read encoding (UTF-8), as MRI's rb_enc_uint_chr.
   #: (Integer) -> nil
@@ -600,6 +649,7 @@ class IO < Object
   # Writes convert to the new external encoding; a pipe's reads convert as a File's, $stdin's do not (decision 136). The conversion is a func field so programs that never call this carry no transcoder.
   #: (untyped, ?untyped) -> IO
   def set_encoding(ext, intern = nil) = %x{
+    self.rbFrozenGuard()
     e := rbSetEncoding(ext, intern)
     e.bin = self.enc.bin
     if self.own {
@@ -622,6 +672,7 @@ class IO < Object
 
   #: () -> IO
   def binmode = %x{
+    self.rbFrozenGuard()
     self.rbOpen()
     self.enc = rbIOEnc{ext: "ASCII-8BIT", bin: true, raw: self.enc.raw, unread: self.enc.unread}
     if self.own && self.r != nil {
@@ -636,18 +687,28 @@ class IO < Object
 
   #: () -> bool
   def binmode? = %x{
+    self.rbFrozenGuard()
     self.rbOpen()
     return Boolean(self.enc.bin)
   }
 
   #: () -> String
-  def __ext = %x{ String(self.enc.ext) }
+  def __ext = %x{
+    self.rbFrozenGuard()
+    return String(self.enc.ext)
+  }
 
   #: () -> String
-  def __int = %x{ String(self.enc.intern) }
+  def __int = %x{
+    self.rbFrozenGuard()
+    return String(self.enc.intern)
+  }
 
   #: () -> bool
-  def __readable? = %x{ Boolean(self.own && self.r != nil || !self.own && self.fd == 0) }
+  def __readable? = %x{
+    self.rbFrozenGuard()
+    return Boolean(self.own && self.r != nil || !self.own && self.fd == 0)
+  }
 end
 
 STDIN = IO.__new(0) #: IO
@@ -752,6 +813,12 @@ class ENVClass < Object
 
   #: () -> self
   def dup = raise(TypeError, "Cannot dup ENV, use ENV.to_h to get a copy of ENV as a hash")
+
+  #: (?freeze: bool?) -> self
+  def clone(freeze: nil) = raise(TypeError, "Cannot clone ENV, use ENV.to_h to get a copy of ENV as a hash")
+
+  #: () -> self
+  def freeze = raise(TypeError, "cannot freeze ENV")
 
   #: () { ([String, String]) -> void } -> void
   def each_pair

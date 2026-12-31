@@ -1558,6 +1558,26 @@ func rbFrozenConvert() {
 	}
 }
 
+// rbNilCmp is nil <=> b: only nil compares with nil.
+func rbNilCmp(b any) any {
+	if rbUnbox(b) == nil {
+		return Integer(0)
+	}
+	return nil
+}
+
+// rbHeldAs is a as core type T: a itself, or the T a subclass of it embeds (rbMBox's generated cases).
+func rbHeldAs[T any](a any) (T, bool) {
+	if v, ok := a.(T); ok {
+		return v, true
+	}
+	var v T
+	return v, a != nil && rbTryBox(&v, a)
+}
+
+// rbMoveInto is `*dst = *src` for a base value its class just built and nothing else holds, into the subclass object that embeds it.
+func rbMoveInto[T any](dst, src *T) { *dst = *src }
+
 func rbIsA[I any](r any) bool {
 	_, ok := r.(I)
 	return ok
@@ -1615,6 +1635,8 @@ func rbWrapPanic(r any) any {
 		return NewRegexpError(Ref(String(e)))
 	case RxTimeout:
 		return NewRegexp_TimeoutError(Ref(String(e)))
+	case rbFrozenWrite:
+		return rbCaptureBacktrace(e.err())
 	}
 	if err, ok := r.(runtime.Error); ok {
 		msg := err.Error()
@@ -2011,6 +2033,30 @@ func rbFrozenErr(p any) {
 	panic(NewFrozenError(Ref("can't modify frozen " + String(rbClassName(p)) + ": " + rbInspect(p))))
 }
 
+// rbFrozenWrite is what a write of a frozen obj's instance variable panics, as rbIntOverflowed is: a value keeps a
+// setter small enough to inline, and rbWrapPanic makes it the FrozenError (decision 221).
+type rbFrozenWrite struct{ obj any }
+
+func (w rbFrozenWrite) err() *FrozenError {
+	name := String(rbClassName(w.obj))
+	if d := rbDescOf(w.obj); d != nil { // a class object's own name is its class's, as MRI words it
+		name = "Class"
+		if d.descKind == "module" {
+			name = "Module"
+		}
+	}
+	err := NewFrozenError(Ref("can't modify frozen " + name + ": " + rbInspect(w.obj)))
+	err.receiver, err.has_receiver = w.obj, true // a call of __SetReceiver here would keep NameError's in every program
+	return err
+}
+
+// rbFrozenWriteCheck is the check of a write whose class does not say where self's flag is (a module's method).
+func rbFrozenWriteCheck(p any) {
+	if fl := rbObjFrozenFlag(p); fl != nil && *fl || fl == nil && rbIsFrozen(p) {
+		panic(rbFrozenWrite{p})
+	}
+}
+
 // rbIvarNames is Kernel#instance_variables: the ivars inspect would list (one not assigned yet reads as nil and is left out).
 func rbIvarNames(a any) *Array[Symbol] {
 	out := &Array[Symbol]{}
@@ -2166,13 +2212,29 @@ func rbIvarAssignOpt[T any](dst **T, v any, name string) {
 // rbDup is Object#dup: a struct object's generated _Dup copy; anything else (Integer, Symbol, nil, true) is itself.
 func rbDup[T any](x T) T {
 	if d, ok := any(x).(interface{ _Dup() any }); ok {
-		return d._Dup().(T)
+		if c, ok := d._Dup().(T); ok { // not a subclass that only has its Go struct parent's: itself
+			return c
+		}
 	}
 	return x
 }
 
-// rbClone is Object#clone's copy: a struct object's generated _Clone (its initialize_clone), else rbDup's.
+// rbClone is Object#clone's copy: a struct object's generated _Clone (its initialize_clone), a String's own bytes, else
+// rbDup's. A value that is always frozen refuses `freeze: false`.
 func rbClone[T any](x T, freeze *Boolean) T {
+	switch v := any(x).(type) {
+	case String:
+		c := rbStrClone(v)
+		if freeze != nil && bool(*freeze) || freeze == nil && rbStrFrozen(string(v), false) {
+			rbStrFrozen(string(c), true)
+		}
+		return any(c).(T)
+	case nil, Integer, Float, Boolean, Symbol:
+		if freeze != nil && !bool(*freeze) {
+			panic(NewArgumentError(Ref("can't unfreeze " + String(rbClassName(v)))))
+		}
+		return x
+	}
 	if d, ok := any(x).(interface{ _Clone(*Boolean) any }); ok {
 		return d._Clone(freeze).(T)
 	}

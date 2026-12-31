@@ -11,6 +11,13 @@ class Mutex < Object
   #: () -> Mutex
   def self.new = %x{ return &Mutex{} }
 
+  #: () -> Mutex
+  def dup = Mutex.new
+
+  # What Kernel#clone copies with.
+  #: () -> untyped
+  def _dup = dup
+
   #: () -> self
   def lock = %x{
     id := rbGoID()
@@ -114,6 +121,19 @@ end
 # @rbs generic E
 # @go_type struct { q *rbQueue[E] }
 class Queue < Object
+  #: () -> self
+  def freeze = %x{
+    panic(NewTypeError(Ref(String(fmt.Sprintf("cannot freeze \#<Thread::Queue:%p>", self)))))
+  }
+
+  #: () -> self
+  def dup = %x{
+    panic(NewNoMethodError(Ref(String("undefined method 'initialize_copy' for an instance of Thread::Queue"))))
+  }
+
+  #: (?freeze: bool?) -> self
+  def clone(freeze: nil) = dup
+
   # @rbs [X] (Array[X]) -> Queue[X]
   def self.new(items) = %x{
     q := &Queue[X]{q: newRbQueue[X](0)}
@@ -209,6 +229,19 @@ end
 # @rbs generic E
 # @go_type struct { q *rbBounded[E] }
 class SizedQueue < Object
+  #: () -> self
+  def freeze = %x{
+    panic(NewTypeError(Ref(String(fmt.Sprintf("cannot freeze \#<Thread::SizedQueue:%p>", self)))))
+  }
+
+  #: () -> self
+  def dup = %x{
+    panic(NewNoMethodError(Ref(String("undefined method 'initialize_copy' for an instance of Thread::SizedQueue"))))
+  }
+
+  #: (?freeze: bool?) -> self
+  def clone(freeze: nil) = dup
+
   #: [X] (Integer) -> SizedQueue[X]
   def self.new(max) = %x{
     if max <= 0 {

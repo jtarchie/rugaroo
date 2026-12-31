@@ -88,6 +88,7 @@ class Set < Object
 
   #: (E) -> self
   def add(x) = %x{
+    self.rbFrozenGuard()
     Hash_Op_idxSet(self.h, x, true)
     return self
   }
@@ -97,6 +98,8 @@ class Set < Object
 
   #: () -> self
   def compare_by_identity = %x{
+    self.rbFrozenGuard()
+    Set___Settled(self, "compare_by_identity during iteration")
     Hash_CompareByIdentity(self.h)
     return self
   }
@@ -106,6 +109,7 @@ class Set < Object
 
   #: (E) -> Set[E]?
   def add?(x)
+    __frozen_guard
     return nil if include?(x)
 
     add(x)
@@ -113,12 +117,14 @@ class Set < Object
 
   #: (E) -> self
   def delete(x) = %x{
+    self.rbFrozenGuard()
     Hash_Delete(self.h, x)
     return self
   }
 
   #: (E) -> Set[E]?
   def delete?(x)
+    __frozen_guard
     return nil unless include?(x)
 
     delete(x)
@@ -147,6 +153,7 @@ class Set < Object
 
   #: () -> self
   def clear = %x{
+    self.rbFrozenGuard()
     Hash_Clear(self.h)
     return self
   }
@@ -157,14 +164,29 @@ class Set < Object
   #: () -> Set[E]
   def dup = Set.new(to_a)
 
+  # What Kernel#clone copies with.
+  #: () -> untyped
+  def _dup = dup
+
+  # MRI refuses a change of the whole Set while something iterates it.
+  #: (String) -> void
+  def __settled(msg) = %x{
+    if self.h.iter > 0 {
+      panic(NewRuntimeError(Ref(msg)))
+    }
+  }
+
   #: () -> Set[E]
   def to_set = self
 
   #: () { (E) -> E } -> self
   def map!
-    old = to_a
+    __frozen_guard
+    out = [] #: Array[E]
+    each { |x| out << yield(x) }
+    __settled("cannot replace set during iteration")
     clear
-    old.each { |x| add(yield(x)) }
+    out.each { |x| add(x) }
     self
   end
 
@@ -173,8 +195,9 @@ class Set < Object
 
   #: () { (E) -> bool } -> Set[E]?
   def select!
+    __frozen_guard
     n = size
-    to_a.each { |x| delete(x) unless yield(x) }
+    each { |x| delete(x) unless yield(x) }
     size == n ? nil : self
   end
 
@@ -183,37 +206,44 @@ class Set < Object
 
   #: () { (E) -> bool } -> Set[E]?
   def reject!
+    __frozen_guard
     n = size
-    to_a.each { |x| delete(x) if yield(x) }
+    each { |x| delete(x) if yield(x) }
     size == n ? nil : self
   end
 
   #: () { (E) -> bool } -> self
   def delete_if
-    to_a.each { |x| delete(x) if yield(x) }
+    __frozen_guard
+    each { |x| delete(x) if yield(x) }
     self
   end
 
   #: () { (E) -> bool } -> self
   def keep_if
-    to_a.each { |x| delete(x) unless yield(x) }
+    __frozen_guard
+    each { |x| delete(x) unless yield(x) }
     self
   end
 
   #: (Set[E]) -> self
   def subtract(xs)
+    __frozen_guard
     xs.each { |x| delete(x) }
     self
   end
 
   #: (Array[E]) -> self
   def __subtract_array(xs)
+    __frozen_guard
     xs.each { |x| delete(x) }
     self
   end
 
   #: (Set[E]) -> self
   def replace(xs)
+    __frozen_guard
+    __settled("cannot replace set during iteration")
     items = xs.to_a
     clear
     items.each { |x| add(x) }
@@ -222,6 +252,8 @@ class Set < Object
 
   #: (Array[E]) -> self
   def __replace_array(xs)
+    __frozen_guard
+    __settled("cannot replace set during iteration")
     clear
     xs.each { |x| add(x) }
     self
@@ -255,27 +287,38 @@ class Set < Object
   # one Set stays typed (decision 12: a union naming E blocks dynamic dispatch, growsTypeParams; liquid merges into an untyped Set, decision 331); other counts and classes are twins by count/class, and only __merge_any reaches rbEnumElems (it pulls Range#to_a), so programs that never merge many stay small
   #: (Set[E]) -> self
   def merge(xs)
+    __frozen_guard
+    __settled("cannot add to set during iteration")
     xs.each { |x| add(x) }
     self
   end
 
   #: (Array[E]) -> self
   def __merge_array(xs)
+    __frozen_guard
+    __settled("cannot add to set during iteration")
     xs.each { |x| add(x) }
     self
   end
 
   #: (Range[E]) -> self
   def __merge_range(xs)
+    __frozen_guard
+    __settled("cannot add to set during iteration")
     xs.each { |x| add(x) }
     self
   end
 
   #: () -> self
-  def __merge_0 = self
+  def __merge_0
+    __frozen_guard
+    self
+  end
 
   #: (untyped) -> self
   def __merge_any(en) = %x{
+    self.rbFrozenGuard()
+    Set___Settled(self, "cannot add to set during iteration")
     elems, ok := rbEnumElems(any(en))
     if !ok {
       panic(NewArgumentError(Ref(String("value must be enumerable"))))

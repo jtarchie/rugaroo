@@ -12,6 +12,14 @@ class Random < Object
   #: () -> Random
   def self.__default = %x{ return rbDefaultRandom }
 
+  # A copy goes on from the same place by itself.
+  #: () -> Random
+  def dup = %x{ return &Random{mt: rbMT{s: self.mt.s, i: self.mt.i}, seed: self.seed} }
+
+  # What Kernel#clone copies with.
+  #: () -> untyped
+  def _dup = dup
+
   #: () -> Integer
   def self.new_seed = %x{ rbNewSeed() }
 
