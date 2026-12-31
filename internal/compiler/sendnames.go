@@ -192,6 +192,23 @@ func (s *sendNames) keepSlots() map[string]*nameSet {
 
 func (s *sendNames) files() []*File { return s.c.codeFiles() }
 
+// programCode is the program's own code and its gems': the sources, ERB templates, and the strings a trace saw evaluated.
+// A question about what the program may do (freeze, send, write) walks these, not userFiles alone.
+func (c *Compiler) programCode() []*File {
+	return slices.DeleteFunc(c.codeFiles(), func(f *File) bool { return f == nil || f.isPrelude() || f.Root == nil })
+}
+
+// allCode is programCode and the strings gems class_eval, whose calls the type graph does not walk.
+func (c *Compiler) allCode() []*File {
+	out := c.programCode()
+	for _, e := range c.gemEvalFiles {
+		if e.file.Root != nil {
+			out = append(out, e.file)
+		}
+	}
+	return out
+}
+
 // codeFiles is every file of Ruby the compile holds: sources, ERB templates and evaluated strings.
 func (c *Compiler) codeFiles() []*File {
 	out := slices.Clone(c.files)

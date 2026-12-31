@@ -502,7 +502,7 @@ func forwardsBlockToValue(body parser.Node, blk string) bool {
 func (c *Compiler) callValueUsed(name string, withBlock bool) bool {
 	if c.valueCalls == nil {
 		c.valueCalls = map[string]int{}
-		for _, f := range c.userFiles {
+		for _, f := range c.programCode() {
 			if !c.gemFile(f) {
 				callsUsed(f.Root, c.valueCalls)
 			}

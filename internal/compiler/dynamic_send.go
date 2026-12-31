@@ -161,10 +161,7 @@ func (c *Compiler) symbolLiterals() map[string]bool {
 	}
 	c.symLits = map[string]bool{}
 	word := regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*[?!=]?|[<>=!~+\-*/%^&|\[\]]+@?`)
-	for _, f := range c.files {
-		if f.isPrelude() {
-			continue
-		}
+	for _, f := range c.allCode() {
 		for _, m := range symbolLiteral.FindAllSubmatch(f.Src, -1) {
 			for _, w := range word.FindAll(append(m[1], m[2]...), -1) { // `:name`, `&:name` or `%i[a b]` (one group is empty)
 				c.symLits[string(w)] = true

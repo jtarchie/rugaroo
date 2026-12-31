@@ -841,11 +841,11 @@ func (c *Compiler) writerReachable(name string) bool {
 	attr := regexp.QuoteMeta(strings.TrimSuffix(name, "="))
 	assign := regexp.MustCompile(`\.\s*` + attr + `\s*(?:\|\||&&|\*\*|<<|>>|[-+*/%|&^])?=(?:[^=~>]|$)`)
 	r := c.symbolLiterals()[name]
-	for _, f := range c.files {
+	for _, f := range c.allCode() {
 		if r {
 			break
 		}
-		r = !f.isPrelude() && (assign.Match(f.Src) || sendCall.Match(f.Src))
+		r = assign.Match(f.Src) || sendCall.Match(f.Src)
 	}
 	c.writerReach[name] = r
 	return r
