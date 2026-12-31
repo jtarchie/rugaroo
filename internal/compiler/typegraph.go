@@ -148,6 +148,7 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 		}
 	}
 	inf.ModIvars = g.modIvars()
+	inf.ClassVars = g.classVars()
 	blocks := g.fillBlocks(inf)
 	if g.seen != nil {
 		g.seen.slots = map[string]Type{}
@@ -999,16 +1000,16 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 		return g.cls("Integer")
 	case *parser.ClassVariableWriteNode:
 		v := g.eval(m, n.Value)
-		g.flow("cv:"+n.Name, v)
+		g.flow(g.cvarSlot(m, n.Name), v)
 		return v
 	case *parser.ClassVariableOrWriteNode:
-		g.flow("cv:"+n.Name, g.eval(m, n.Value))
-		return g.read("cv:" + n.Name)
+		g.flow(g.cvarSlot(m, n.Name), g.eval(m, n.Value))
+		return g.read(g.cvarSlot(m, n.Name))
 	case *parser.ClassVariableAndWriteNode:
-		g.flow("cv:"+n.Name, g.eval(m, n.Value))
-		return g.read("cv:" + n.Name)
+		g.flow(g.cvarSlot(m, n.Name), g.eval(m, n.Value))
+		return g.read(g.cvarSlot(m, n.Name))
 	case *parser.ClassVariableReadNode:
-		return g.read("cv:" + n.Name)
+		return g.read(g.cvarSlot(m, n.Name))
 	case *parser.InstanceVariableAndWriteNode:
 		v := g.eval(m, n.Value)
 		if m.Owner != nil {
@@ -3204,6 +3205,10 @@ func (g *typeGraph) fill(m *Method, n *parser.CallNode, rc TClass, env map[strin
 	case *parser.InstanceVariableReadNode:
 		if m.Owner != nil {
 			g.flow(ivarSlot(g.ivarOwner(m), r.Name), t)
+		}
+	case *parser.ClassVariableReadNode:
+		if g.c.openClassVar(m.Owner, m.Scope, r.Name) != nil {
+			g.flow(g.cvarSlot(m, r.Name), TClass{C: rc.C, Args: g.cvarElems(args)})
 		}
 	}
 }

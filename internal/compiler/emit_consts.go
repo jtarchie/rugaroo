@@ -75,6 +75,10 @@ func (c *Compiler) constType(k *Const) (typ Type) {
 		k.Type = c.resolveType(t, typeScope{lex: k.Scope, srcPos: srcPos{k.File, k.Line}})
 		return k.Type
 	}
+	if t := c.classVarType(k); t != nil {
+		k.Type = t
+		return t
+	}
 	if k.inBody && c.gemFile(k.File) {
 		k.Type = TAny{} // gem code: untyped rather than typed outside its body's unit
 		return k.Type

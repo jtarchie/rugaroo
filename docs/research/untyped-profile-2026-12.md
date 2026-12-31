@@ -43,8 +43,16 @@ The last two causes are read from the flow trace and the gem's source; no rule w
 
 ## The first rule from it
 
-Decision 638 types a gem module's ivars from the solve. Roda's dynamic calls went from 363 to 283, Faraday's from 630
+Decision 640 types a gem module's ivars from the solve. Roda's dynamic calls went from 363 to 283, Faraday's from 630
 to 621. Sidekiq's barely moved, although its share of the cause was 21%: redis-client's `@config` is untyped where it
 arrives, not where it is stored. So a cause's share is a ceiling, and the flow trace (`RUGAROO_TYPEGRAPH_SHOW`) is the
 next step before a rule. The trace also found a gap the ranking did not name: a `class X < Hash` had no type arguments
 in the graph.
+
+## The second rule
+
+Decision 641 types a gem's `@@x = {}` from what its methods store. kramdown's dynamic calls went from about 908,000 to
+671,848 (-26%), the whole share the ranking gave `@parsers`. The aim is better typed
+Go, not only speed: a typed receiver is a direct call the Go compiler checks, and its result types what comes after it.
+Run time did not change here, as a dynamic call that finds its class in the switch is cheap. Two parameters now
+hold 66% of the rest: `add_text(tree)` and `update_tree(element)`, both always a `Kramdown::Element`.

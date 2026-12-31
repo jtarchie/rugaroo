@@ -108,3 +108,31 @@ rescue NoMethodError => e
 end
 p ModIvarGem::Other.new.retag(5).tag, ModIvarGem::Other.new.retag([1]).tag, ModIvarGem::Plain.new.tag
 p ModIvarGem.rename(ModIvarGem::Plain.new, 7).named
+
+require "cvar_gem"
+
+# a gem's registry in a class variable has the type its methods store (decision 641)
+CvarGem::Registry.define(:one, 1)
+CvarGem::Registry.define(:two, 2)
+begin
+  CvarGem::Registry.define(:two, 3)
+rescue ArgumentError => e
+  puts e.message
+end
+two = CvarGem::Registry.entry(:two)
+p two.name, two.size, CvarGem::Registry.entry(:three), CvarGem::Special.grow(:one)
+p CvarGem::Registry.names, CvarGem::Registry.logged
+CvarGem::Registry.reset
+CvarGem::Registry.define(:four, 4)
+p CvarGem::Registry.logged
+CvarGem::Mixed.put(:a, 1)
+CvarGem::Mixed.put("b", "two")
+p CvarGem::Mixed.get(:a), CvarGem::Mixed.get("b"), CvarGem::Mixed.get("a")
+CvarGem::Leaky.add(1)
+CvarGem::Leaky.items << "text"
+p CvarGem::Leaky.items, CvarGem::Leaky.add(:sym)
+class CvarPlugin
+  def call_it = "ran"
+end
+CvarGem::Plugins.register(:mine, CvarPlugin.new)
+p CvarGem::Plugins.run(:mine), CvarGem::Never.none?(:x), CvarGem::Never.at(:x)

@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# A gem module's instance variables, typed from every write to them (decision 638).
+# A gem module's instance variables, typed from every write to them (decision 640).
 module ModIvarGem
   class Headers < Hash
     def []=(key, value)

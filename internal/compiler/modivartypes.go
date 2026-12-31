@@ -7,7 +7,7 @@ import (
 )
 
 // A gem module's ivar is laid out before any body is generated, so discovery cannot type it; the solve before the final
-// pass has seen its writes, and its type is used there (decision 638).
+// pass has seen its writes, and its type is used there (decision 640).
 
 // modIvars is each gem module ivar's type where the graph typed every write to it, in the module and in what includes it.
 func (g *typeGraph) modIvars() typeMap[string] {
