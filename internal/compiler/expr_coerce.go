@@ -703,6 +703,9 @@ func structValued(t Type) bool {
 
 // coerceToOpt is e as a T?: nil, a T? as it is, untyped converted, else T boxed (a leaf's *C is its C?, decision 360).
 func (f *fctx) coerceToOpt(n parser.Node, e expr, to TOpt) ast.Expr {
+	if from, ok := e.typ.(TOpt); ok && valOpt(from) && valOpt(to) && isClass(from.Elem, "Integer") && isClass(to.Elem, "Float") {
+		return goCall("rbOptFloat", "", nodeOf(e)) // as an Integer where a Float is wanted
+	}
 	switch {
 	case isNil(e.typ):
 		if valOpt(to) {

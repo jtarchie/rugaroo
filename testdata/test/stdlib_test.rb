@@ -21,6 +21,7 @@ require "stringio"
 require "strscan"
 require "tempfile"
 require "time"
+require "timeout"
 require "tmpdir"
 require "uri"
 require "rubygems"
@@ -3118,6 +3119,27 @@ module StdlibTests
       assert_equal "TypeError: cannot freeze #<Thread::SizedQueue:", stdlib_raised { SizedQueue.new(1).freeze }
       assert_equal "TypeError: cannot freeze ENV", stdlib_raised { ENV.freeze }
       assert_equal "TypeError: Cannot clone ENV, use ENV.to_h to get a copy of ENV as a hash", stdlib_raised { ENV.clone }
+    end
+  end
+end
+
+module StdlibTests
+  class TimeoutLimitTest < Minitest::Test
+    def limited(sec) = Timeout.timeout(sec) { sec }
+
+    def test_no_limit
+      assert_equal [2, 2, 2, 3], [Timeout.timeout(0) { 2 }, Timeout.timeout(0.0) { 2 }, Timeout.timeout(nil) { 2 }, Timeout.timeout(0, ArgumentError) { 3 }]
+      assert_equal [0, nil, 5], [limited(0), limited(nil), limited(5)]
+    end
+
+    def test_negative
+      e = assert_raises(ArgumentError) { Timeout.timeout(-1) { 2 } }
+      assert_equal "Timeout sec must be a non-negative number", e.message
+    end
+
+    def test_expires
+      assert_equal "execution expired", assert_raises(Timeout::Error) { Timeout.timeout(0.02) { sleep 1 } }.message
+      assert_equal "slow", assert_raises(ArgumentError) { Timeout.timeout(0.02, ArgumentError, "slow") { sleep 1 } }.message
     end
   end
 end

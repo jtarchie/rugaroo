@@ -646,6 +646,9 @@ type rbOpt[T any] struct {
 // rbSome is a T where T? is wanted.
 func rbSome[T any](v T) rbOpt[T] { return rbOpt[T]{v, true} }
 
+// rbOptFloat is an Integer? where a Float? is wanted.
+func rbOptFloat(o rbOpt[Integer]) rbOpt[Float] { return rbOpt[Float]{Float(o.v), o.ok} }
+
 // rbOptFromPtr copies generic code's *T (Array#[]'s pointer into its storage) into a T?: the copy decision 396 is for.
 func rbOptFromPtr[T any](p *T) rbOpt[T] {
 	if p == nil {
