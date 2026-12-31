@@ -638,7 +638,11 @@ func (f *fctx) keywordFromSplat(n parser.Node, m *Method, p Param, env map[strin
 	if kw.splatTmp == "" {
 		h := f.genExpr(sp.Value, nil)
 		ht, ok := stripOpt(h.typ).(TClass)
-		if hashAny := ok && ht.C.RubyName == "Hash" && !isOpt(h.typ) && isAny(ht.Args[0]); f.lenient() && (isAny(h.typ) || hashAny) {
+		in, sub := containerInst(ht)
+		if sub = ok && sub && in.C.RubyName == "Hash" && !isOpt(h.typ); sub { // `**my_hash` of a `class MyH < Hash`: its keys are untyped
+			h, ht = expr{x: embeddedSuper(ht.C, h.x), typ: in}, in
+		}
+		if hashAny := ok && ht.C.RubyName == "Hash" && !isOpt(h.typ) && isAny(ht.Args[0]); sub || f.lenient() && (isAny(h.typ) || hashAny) {
 			// a gem's `Action.new(range, enforcer, **attributes)` of an untyped Hash (parser's TreeRewriter#combine): its
 			// keys are checked to be Symbols when it runs, as MRI checks them (decision 444)
 			want := TClass{C: f.c.classes["Hash"], Args: []Type{f.cls("Symbol"), TAny{}}}
