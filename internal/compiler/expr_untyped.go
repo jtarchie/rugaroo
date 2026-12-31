@@ -747,6 +747,12 @@ func (f *fctx) genDynCall(n parser.Node, recv expr, name string, args []parser.N
 	}
 	if !unk {
 		f.c.noteDyn(name)
+		if f.f != nil && !f.f.isPrelude() && !f.c.gemFile(f.f) {
+			if f.c.dynByUser == nil {
+				f.c.dynByUser = map[string]bool{}
+			}
+			f.c.dynByUser[name] = true
+		}
 		f.noteStrEdit(n, name)
 	}
 	if !unk && (f.m == nil || !f.m.quietDynamic) && !f.patQuiet && !f.c.isNumericMod(classOf(recv.typ)) { // a Numeric's class is chosen at run time by design (decision 142)

@@ -1001,10 +1001,14 @@ func (f *fctx) classOverload(m *Method, owner *Class, recvT Type, name string, a
 		a.typ = o.Elem
 	}
 	if isAny(a.typ) && !isUnknown(a.typ) { // `Time.at(json["at"])`: a twin that asks the value's class at run time (decision 610)
-		if lookupOwners[owner.RubyName] && (len(args) != 1 || len(m.Params) == 0 || isAny(subst(m.Params[0].Type, f.resolve(recvT, m.Name).Env))) {
+		tw := owner.lookup(name + "dyn")
+		if tw == nil || tw.M.Owner != m.Owner && !tw.M.Owner.IsModule { // a subclass's own `[]` answers for itself
+			return nil
+		}
+		if lookupOwners[m.Owner.RubyName] && (len(args) != 1 || len(m.Params) == 0 || isAny(subst(m.Params[0].Type, receiverEnv(f.resolve(recvT, m.Name), expr{typ: recvT})))) {
 			return nil // an untyped key needs no question asked
 		}
-		return owner.lookup(name + "dyn")
+		return tw
 	}
 	if c, ok := a.typ.(TClass); ok {
 		if r := f.secondArgOverload(owner, name+twinName(c.C), args); r != nil {

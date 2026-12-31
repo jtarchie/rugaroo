@@ -382,4 +382,28 @@ module CoreSubclassTests
       assert_raises(KeyError) { h.fetch_values("B") }
     end
   end
+
+  # a subclass's own lookup answers an untyped key, not the core class's form for one
+  class OwnLookupTest < Minitest::Test
+    class Loose < Hash
+      def [](key) = super(key.to_s)
+      def key?(key) = super(key.to_s)
+    end
+
+    class Fixed < Array
+      def index(_x) = 42
+    end
+
+    #: (untyped) -> untyped
+    def u(x) = x
+
+    def test_own_lookup
+      h = Loose.new
+      h["a"] = 1
+      assert_equal [1, true, 1, true], [h[u(:a)], h.key?(u(:a)), u(h)[:a], u(h).key?(:a)]
+      assert_equal 42, Fixed.new(2, 1).index(u(7))
+      made = Hash.new { |m, key| m[key] = key.to_s } #: Hash[untyped, String]
+      assert_equal ["b", { b: "b" }], [made[u(:b)], made]
+    end
+  end
 end

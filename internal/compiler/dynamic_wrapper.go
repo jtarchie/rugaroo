@@ -743,6 +743,9 @@ func (c *Compiler) dynClassOverloads(f *fctx, e *entry, recv expr, req, opt int)
 		if !strings.HasPrefix(tw.Name, prefix) || strings.HasPrefix(tw.Name, prefix+"q_") || tw.generic() || tw.Block != nil || len(tw.Params) != len(m.Params) && !short { // `__match_q_2` is match?'s, not match's
 			continue
 		}
+		if patternTwins[tw.Name] && !c.dynByUser[m.Name] {
+			continue
+		}
 		c.resolveMethod(tw)
 		env := composeEnv(x.Env, nil)
 		cls.containerEnv(env) // a Set subclass's E is untyped
@@ -906,7 +909,7 @@ func (c *Compiler) dynNumericTwins(f *fctx, cls *Class, e *entry, recv expr) {
 			continue
 		}
 		tw := cls.lookup("__" + overloadBase(m.Name) + "_" + snake(k.RubyName))
-		if tw == nil || tw.M.generic() || tw.M.Block != nil || len(tw.M.Params) != 1 {
+		if tw == nil || tw.M.generic() || tw.M.Block != nil || len(tw.M.Params) != 1 || patternTwins[tw.M.Name] && !c.dynByUser[m.Name] {
 			continue
 		}
 		if !open {
@@ -1014,6 +1017,10 @@ func (c *Compiler) ownCoerce() bool {
 // hashKeyMiss is what a Hash lookup answers on a dynamic call whose key cannot be one of its keys.
 var hashKeyMiss = map[string]string{"[]": "nil", "key?": "Boolean(false)", "include?": "Boolean(false)", "has_key?": "Boolean(false)",
 	"member?": "Boolean(false)", "delete": "nil", "dig": "nil"}
+
+// patternTwins compile a String into a Regexp at run time, which keeps the whole translator (a thousand lines): a
+// dispatcher has them only where the program's own code calls the name on an untyped value (decision 640).
+var patternTwins = map[string]bool{"__match_string": true, "__match_q_string": true}
 
 // setMiss is hashKeyMiss for a Set asked about a value that cannot be one of its elements.
 var setMiss = map[string]string{"include?": "Boolean(false)", "member?": "Boolean(false)", "===": "Boolean(false)", "delete": "self", "delete?": "nil"}

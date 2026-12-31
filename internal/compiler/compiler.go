@@ -199,6 +199,7 @@ type Compiler struct {
 // dynState: dispatchers, wrappers and forwarders for calls on untyped values (dynamic*.go, dispatch.go).
 type dynState struct {
 	dynNames      []string        // method names called on untyped values
+	dynByUser     map[string]bool // those of them the program's own files call, not a gem's or the prelude's
 	blocklessTwin map[string]bool // gem method names with a synthesized `__name_enum` (decision 418)
 	usesLineNo    bool            // the program reads $. (decision 425)
 	aliasKeys     map[string]bool // names a dynamic method(:name) keys by def, for aliases (emitAliasKeys, decision 418)

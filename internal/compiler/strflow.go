@@ -221,6 +221,11 @@ func (c *Compiler) untypedEdits(keys []strKey) []strKey {
 		for _, e := range s.edges {
 			from[s.find(e.to)] = append(from[s.find(e.to)], s.find(e.from))
 		}
+		for to, recvs := range s.in { // `x.dup` is a String when x is
+			for _, r := range recvs {
+				from[s.find(to)] = append(from[s.find(to)], s.find(r))
+			}
+		}
 		for _, k := range keys {
 			if s.reachesString(from, s.seedAt[k]) {
 				out = append(out, k)
