@@ -139,7 +139,7 @@ p CvarGem::Plugins.run(:mine), CvarGem::Never.none?(:x), CvarGem::Never.at(:x)
 
 require "namedivar_gem"
 
-# an ivar only an includer or a subclass assigns has the type they store (decision 642)
+# an ivar only an includer or a subclass assigns has the type they store (decision 643)
 eager = NamedIvarGem::Eager.new.add("x").add("y")
 p eager.names, eager.label, eager.mark
 eager.share << "shared"
@@ -157,7 +157,7 @@ p late.start.add("z").names, late.label, late.mark, NamedIvarGem::Bare.new.label
 
 require "attrwriter_gem"
 
-# an attr writer nothing reaches leaves its ivar the type of its other writes (decision 643)
+# an attr writer nothing reaches leaves its ivar the type of its other writes (decision 644)
 app = AttrWriterGem::App.new
 p app.request, app.never, app.lazy.path
 p app.call("/a").path, app.request.path, app.dynamic, app.sent, app.called
@@ -173,7 +173,7 @@ blocks.each { |b| p MaybeBlockGem.make(b).got }
 builder = MaybeBlockGem::Builder.new
 blocks.each { |b| p MaybeBlockGem.run(builder, b) }
 
-# writes that share no type (decision 644)
+# writes that share no type (decision 645)
 hand = HandWriter.new
 p hand.call.state
 hand.state = 3.5

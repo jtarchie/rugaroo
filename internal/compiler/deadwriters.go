@@ -10,7 +10,7 @@ import (
 
 // deadWriters are the gems' attr writers nothing in the program reaches: no typed call, no `x.attr = v` on an untyped x,
 // no send that may name one and no `:attr=` Symbol. `attr_accessor :request` makes a `request=` most gems never call,
-// whose untyped parameter otherwise left @request untyped whatever the gem's own writes store (decision 643).
+// whose untyped parameter otherwise left @request untyped whatever the gem's own writes store (decision 644).
 func (g *typeGraph) deadWriters() map[pendingKey]bool {
 	if !g.c.pruneGems {
 		return nil

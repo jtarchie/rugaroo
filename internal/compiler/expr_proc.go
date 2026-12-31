@@ -359,7 +359,7 @@ func (f *fctx) procBlockCount(n parser.Node, ba *parser.BlockArgumentNode, pt Ty
 }
 
 // maybeNoBlock is a gem's `&v` of an untyped v given to a method whose block is optional: v held, read once, and its
-// Go, which is nil when the call passes no block (faraday's `builder_class.new(&block)` with `block = nil`; decision 643).
+// Go, which is nil when the call passes no block (faraday's `builder_class.new(&block)` with `block = nil`; decision 644).
 func (f *fctx) maybeNoBlock(b *parser.BlockArgumentNode, sig *BlockSig) (*parser.BlockArgumentNode, ast.Expr) {
 	if !f.lenient() || !sig.Optional && !sig.Untyped {
 		return b, nil

@@ -431,7 +431,7 @@ end
 	}
 }
 
-// TestIncluderIvarTyped: a module's read of its includers' ivar, and a base's of its subclasses', have the type stored (decision 642).
+// TestIncluderIvarTyped: a module's read of its includers' ivar, and a base's of its subclasses', have the type stored (decision 643).
 func TestIncluderIvarTyped(t *testing.T) {
 	t.Parallel()
 	gem := `class Tree
@@ -480,7 +480,7 @@ end
 }
 
 // TestGemDeadWriterTyped: a gem's attr writer nothing reaches does not untype its ivar; one a dynamic call or a computed
-// send may reach does (decision 643).
+// send may reach does (decision 644).
 func TestGemDeadWriterTyped(t *testing.T) {
 	t.Parallel()
 	gem := "class Req\nend\n\nclass App\n  attr_accessor :request\n\n  def call\n    @request = Req.new\n    self\n  end\nend\n"

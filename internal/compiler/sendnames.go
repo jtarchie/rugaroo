@@ -2103,7 +2103,7 @@ func (c *Compiler) recvClasses(t Type, out []*Class) ([]*Class, bool) {
 
 // scalarSend is what a send of any name may call on a String, Symbol, number or nil, as the settled graph types the
 // receiver: the methods the program and its gems gave those classes, and the top-level defs. False for any other
-// receiver (sinatra's `def method_missing(*args) = to_str.send(*args)`; decision 643).
+// receiver (sinatra's `def method_missing(*args) = to_str.send(*args)`; decision 644).
 func (s *sendNames) scalarSend(n parser.Node) ([]*snDef, bool) {
 	call, ok := n.(*parser.CallNode)
 	if !ok {

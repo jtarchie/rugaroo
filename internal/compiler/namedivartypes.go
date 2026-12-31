@@ -8,7 +8,7 @@ import (
 )
 
 // A gem module reading an ivar its includer's class assigns, or a class one only its subclasses have, reads it by name
-// (decisions 324, 330). The solve has typed the holders' writes, so the value read has the type they share (decision 642).
+// (decisions 324, 330). The solve has typed the holders' writes, so the value read has the type they share (decision 643).
 
 // ivarHolders are the classes whose field a by-name read of cls's ivar name finds: those that have it and are cls's.
 func (c *Compiler) ivarHolders(cls *Class, name string) []*Class {

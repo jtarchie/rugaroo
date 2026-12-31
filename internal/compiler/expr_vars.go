@@ -98,7 +98,7 @@ func (f *fctx) genIvarWrite1(n *parser.InstanceVariableWriteNode) expr {
 }
 
 // widenGemIvar makes a gem's ivar hold one more write's type, as a user's (joinIvar), else untyped: a Symbol the gem
-// stores and the Float the program's `obj.x = 3.5` does (decision 644).
+// stores and the Float the program's `obj.x = 3.5` does (decision 645).
 func (f *fctx) widenGemIvar(n parser.Node, iv *Ivar, val expr) {
 	if !f.discover || !f.lenient() || fitsValue(val, iv.Type) || isAny(val.typ) || isVoid(val.typ) {
 		return
@@ -108,7 +108,7 @@ func (f *fctx) widenGemIvar(n parser.Node, iv *Ivar, val expr) {
 		iv.Type = j
 		return
 	}
-	f.c.noteIvar(iv, f.posOf(n), "two writes disagree: this write stores "+typeString(t)+" in an ivar declared "+typeString(iv.Type)+" (decision 644)", untypedRoot{})
+	f.c.noteIvar(iv, f.posOf(n), "two writes disagree: this write stores "+typeString(t)+" in an ivar declared "+typeString(iv.Type)+" (decision 645)", untypedRoot{})
 	iv.Type = TAny{}
 }
 
@@ -215,7 +215,7 @@ func (f *fctx) uncalledWriter(n *parser.InstanceVariableWriteNode) bool {
 	if f.m == nil || !f.m.attrWriter || len(f.m.Params) != 1 || !f.m.Params[0].UncalledWriter {
 		return false
 	}
-	known := f.lenient() || f.m.Params[0].NilWriter // a gem's is marked only when the solve saw nothing reach it (decision 643)
+	known := f.lenient() || f.m.Params[0].NilWriter // a gem's is marked only when the solve saw nothing reach it (decision 644)
 	if _, ok := n.Value.(*parser.LocalVariableReadNode); !ok || !known && f.c.writerReachable(f.m.Name) {
 		return false
 	}

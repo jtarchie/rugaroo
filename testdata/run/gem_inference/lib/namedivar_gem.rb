@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# ivars read where no class of the reader's own assigns them: an includer's or a subclass's (decision 642)
+# ivars read where no class of the reader's own assigns them: an includer's or a subclass's (decision 643)
 module NamedIvarGem
   class Node
     attr_reader :kids, :name

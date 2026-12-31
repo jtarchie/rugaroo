@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# attr writers nothing calls, and ones only a dynamic call, a send or the program reaches (decision 643)
+# attr writers nothing calls, and ones only a dynamic call, a send or the program reaches (decision 644)
 module AttrWriterGem
   class Req
     attr_reader :path
@@ -47,7 +47,7 @@ module MaybeBlockGem
   def self.run(builder, block) = builder.run(&block)
 end
 
-# a hand-written writer and the gem's own write disagree on the type (decision 644)
+# a hand-written writer and the gem's own write disagree on the type (decision 645)
 class HandWriter
   attr_reader :state
 
