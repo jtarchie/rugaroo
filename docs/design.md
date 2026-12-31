@@ -692,6 +692,7 @@ usercode.go           UserCode: the part of Compile's output that came from the 
 cmd/rugaroo/            CLI: rugaroo build|run|gen|test|stubs|web, like go build|run|test
                       (test.go: the minitest runner; web.go + web.html: the playground server)
 cmd/rugaroo-wasm/       the compiler built for a browser (js/wasm), for the static playground (decision 102)
+cmd/difftest/         writes Ruby programs and compares rugaroo with MRI on them (decision 642)
 cmd/rubyspec/         runs ruby/spec directories under rugaroo; mock.go + mspec.rb adapt mspec (decision 127)
 internal/compiler/    Ruby → Go: declarations, types, codegen. expr.go and model.go are split by topic
                       into expr_*.go / model-topic files (see the directory); compiler.go has the pipeline
@@ -712,6 +713,7 @@ scripts/              dev tools: benchmark, census (what generated Go spends fun
 examples/NN_*/main.rb  one feature per program; runs on MRI unchanged
 testdata/run/*.rb     what output itself shows (puts/print, exit, crashes, stdin): print-and-compare
 testdata/test/*_test.rb  behaviour checks, one minitest file per area: MRI must pass, rugaroo must match
+testdata/difftest/*.rb  programs cmd/difftest found; known/ holds the differences that are meant
 testdata/errors/*.txtar  compile-error and warning cases
 testdata/{multi,boot,traced}/, mt_trace.rb  multi-file, gem-boot and trace-oracle fixtures
 rugaroo_test.go         the integration suite (below); cost_test.go (compile cost), fuzz_test.go
