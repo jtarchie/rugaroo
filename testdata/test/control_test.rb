@@ -8266,4 +8266,74 @@ module ControlTests
       assert_equal [7, 8], [a[0], s.x]
     end
   end
+
+  class BrokenIteratorValueTest < Minitest::Test
+    #: (Array[Integer]) -> Array[Integer]?
+    def broken_past_one(xs)
+      xs.each do |x|
+        begin
+          break if x > 1
+        ensure
+          @ran = x
+        end
+      end
+    end
+
+    #: (Array[Integer]) -> Array[Integer]?
+    def broken_for(xs)
+      for x in xs
+        break if x > 1
+      end
+    end
+
+    def test_a_bare_break_makes_the_call_nil
+      x = [1, 2, 3].each { break }
+      assert_nil x
+      n = 3.times { break }
+      assert_nil n
+      u = 1.upto(4) { |i| break if i > 2 }
+      assert_nil u
+      s = 1.step(4, 2) { break }
+      assert_nil s
+      w = [1].each_with_index { |_v, _i| break }
+      assert_nil w
+      h = { a: 1 }.each { break }
+      assert_nil h
+      r = (1..3).each { break }
+      assert_nil r
+      assert_equal "none", [1, 2].each { |i| break if i > 1 } || "none"
+    end
+
+    def test_a_loop_that_runs_out_answers_its_receiver
+      x = [1, 2, 3].each { |v| break if v > 3 }
+      assert_equal [1, 2, 3], x
+      y = [1, 2].each { |v| [v].each { break } }
+      assert_equal [1, 2], y
+    end
+
+    def test_as_a_method_s_value
+      assert_nil broken_past_one([1, 2])
+      assert_equal [0], broken_past_one([0])
+      assert_nil broken_for([1, 2])
+      assert_equal [0], broken_for([0])
+    end
+  end
+
+  class NilableIteratorTest < Minitest::Test
+    #: (Range[Integer]?) -> Range[Integer]?
+    def nilable_each(r) = r&.each { |x| x }
+
+    #: (Hash[Symbol, Integer]?) -> Hash[Integer, Symbol]
+    def nilable_to_h(h) = h.to_h { |k, x| [x, k] }
+
+    def test_safe_navigation_each_answers_the_receiver
+      assert_equal 1..3, nilable_each(1..3)
+      assert_nil nilable_each(nil)
+    end
+
+    def test_to_h_runs_its_block
+      assert_equal({ 1 => :a }, nilable_to_h({ a: 1 }))
+      assert_empty nilable_to_h(nil)
+    end
+  end
 end

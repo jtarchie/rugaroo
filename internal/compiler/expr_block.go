@@ -1159,22 +1159,16 @@ func (f *fctx) genIterCall(n *parser.CallNode, t tail) bool {
 	}
 	e = f.iterTwin(n, e, recvT, probed)
 	// a gem's `xs.each(&blk)` as a value is xs, as MRI's each returns its receiver (decision 172)
-	selfValue := t.kind != tailNone && (eachReturnsSelf[n.Name] || coreEach(e.M)) && !isOptRecv && (f.lenient() || f.coreEachWanted(e.M, t))
+	selfValue := t.kind != tailNone && (eachReturnsSelf[n.Name] || coreEach(e.M)) && (f.lenient() || f.coreEachWanted(e.M, t))
 	if !selfValue && t.kind != tailNone && t.typ != nil && !isVoid(t.typ) && (!isAny(t.typ) || n.Name != "loop" || !kernelRecv(n)) && !f.lenient() && !f.valuedLoop(n) { // loopRescue's begin: a loop that ends without StopIteration was broken out of, nil
 		f.errorf(n, "the value of an iterator call (%s) cannot be used", n.Name) // gem code: nil, a broken-out loop's (decision 233)
 	}
-	var recv expr
-	if n.Receiver == nil {
-		recv = expr{x: goExpr(f.selfCode), typ: f.selfType, classObj: f.selfClassObj}
-	} else {
-		recv = f.genExpr(n.Receiver, nil)
-	}
-	if selfValue {
-		f.genSelfValueIter(n, e, recv, t)
-		return true
-	}
+	recv := f.iterRecv(n)
 	safe := isOptRecv && n.IsSAFE_NAVIGATION()
 	switch {
+	case safe && selfValue:
+		f.genSafeSelfIter(n, e, recv, opt, t)
+		return true
 	case safe:
 		rt := f.newTmp()
 		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(rt)}, Tok: token.DEFINE, Rhs: []ast.Expr{headInit(recv.x)}}, optNotNil(goExpr(rt), opt))
@@ -1183,8 +1177,19 @@ func (f *fctx) genIterCall(n *parser.CallNode, t tail) bool {
 	case isOptRecv:
 		recv = f.nilGuard(n, recv, n.Name)
 	}
-	f.genIterCallLoop(n, e, recv, t, safe)
+	if selfValue {
+		f.genSelfValueIter(n, e, recv, t)
+	} else {
+		f.genIterCallLoop(n, e, recv, t, safe)
+	}
 	return true
+}
+
+func (f *fctx) iterRecv(n *parser.CallNode) expr {
+	if n.Receiver == nil {
+		return expr{x: goExpr(f.selfCode), typ: f.selfType, classObj: f.selfClassObj}
+	}
+	return f.genExpr(n.Receiver, nil)
 }
 
 // genIterCallLoop emits genIterCall's loop and its value; safe closes the `&.` guard opened around it.
@@ -1245,12 +1250,13 @@ func (f *fctx) genValuedLoop(n *parser.CallNode, e *entry, recv expr, t tail) {
 	}
 }
 
-// genSelfValueIter is an iterator call whose value is its receiver, as MRI's each returns it (decision 172).
+// genSelfValueIter is an iterator call whose value is its receiver, as MRI's each returns it (decision 172), or nil when
+// its block breaks.
 func (f *fctx) genSelfValueIter(n *parser.CallNode, e *entry, recv expr, t tail) {
 	tmp := f.newTmp()
 	f.varDecl(tmp, f.c.goType(recv.typ), nodeOf(recv)) // typed: a literal receiver (`4.times`) is an Integer, not Go's int
 	recv.x = goExpr(tmp)
-	if b, ok := n.Block.(*parser.BlockNode); f.lenient() && (f.iterBreakValue || ok && b.Body != nil && t.kind != tailNone && blockBreaksValue(b.Body)) {
+	if f.iterBreakValue || t.kind != tailNone && f.breaksNil(n) {
 		f.iterBreakValue = false
 		f.genBrokenIterLoop(n, e, recv, t, true)
 		return
@@ -1259,23 +1265,65 @@ func (f *fctx) genSelfValueIter(n *parser.CallNode, e *entry, recv expr, t tail)
 	f.applyTail(n, f.eachValue(e.M, recv), t)
 }
 
-// genBrokenIterLoop is a gem's `r.times do ... break ... end` as a value (prime's miller_rabin_test): the receiver when
+// breaksNil reports that n's block has a break that ends the call: a valueless one, or any in gem code (a program's own
+// `break v` is an error).
+func (f *fctx) breaksNil(n *parser.CallNode) bool {
+	b, ok := n.Block.(*parser.BlockNode)
+	return ok && b.Body != nil && (blockBreaks(b.Body) || f.lenient() && blockBreaksValue(b.Body))
+}
+
+// genSafeSelfIter is `xs&.each { }` as a value: xs, or nil when it is nil or the block breaks.
+func (f *fctx) genSafeSelfIter(n *parser.CallNode, e *entry, recv expr, opt TOpt, t tail) {
+	rt := f.newTmp()
+	f.define(goExpr(rt), f.materialize(recv))
+	inner := withDeref(goExpr(rt), opt, expr{typ: opt.Elem})
+	res, bt, typ := f.brokenResult(f.eachValue(e.M, inner).typ)
+	f.openIf(nil, optNotNil(goExpr(rt), opt))
+	f.indent++
+	f.iterBroke = bt
+	f.genIterLoop(n, e, inner)
+	f.iterBroke = nil
+	f.assignTo(goExpr(res), f.coerce(n, f.eachValue(e.M, inner), typ))
+	f.indent--
+	f.closeBlock()
+	if bt.used {
+		f.label(bt.label)
+	}
+	f.applyTail(n, expr{x: goExpr(res), typ: typ}, t)
+}
+
+// brokenResult declares the value of a loop over a receiver of type t that may be nil instead: untyped in gem code, whose
+// break may carry any value. It stands above the loop: the goto may not jump over a declaration.
+func (f *fctx) brokenResult(t Type) (string, *brokeTarget, Type) {
+	if f.lenient() || isAny(t) || isNil(t) {
+		t = TAny{}
+	} else {
+		t = optOf(t)
+	}
+	res := f.newTmp()
+	f.varDecl(res, f.c.goType(t), nil)
+	return res, &brokeTarget{label: "broke" + res, res: res}, t
+}
+
+// genBrokenIterLoop is `r.times do ... break ... end` as a value (prime's miller_rabin_test): the receiver when
 // the loop runs to its end, nil when a break leaves it, as MRI's; the break is a goto past the receiver's assignment.
 // A gem's own iterator (ended false) has no receiver value: it is nil at its end (decision 475).
 func (f *fctx) genBrokenIterLoop(n *parser.CallNode, e *entry, recv expr, t tail, ended bool) {
-	res := f.newTmp()
-	f.varDecl(res, "any", nil) // above the loop: the goto may not jump over a declaration
-	bt := &brokeTarget{label: "broke" + res, res: res}
+	var vt Type = TAny{}
+	if ended {
+		vt = f.eachValue(e.M, recv).typ
+	}
+	res, bt, typ := f.brokenResult(vt)
 	f.iterBroke = bt
 	f.genIterLoop(n, e, recv)
 	f.iterBroke = nil
 	if ended {
-		f.assignTo(goExpr(res), f.coerce(n, f.eachValue(e.M, recv), TAny{}))
+		f.assignTo(goExpr(res), f.coerce(n, f.eachValue(e.M, recv), typ))
 	}
 	if bt.used {
 		f.label(bt.label)
 	}
-	f.applyTail(n, expr{x: goExpr(res), typ: TAny{}}, t)
+	f.applyTail(n, expr{x: goExpr(res), typ: typ}, t)
 }
 
 // iterTwin is the twin an iterator call takes: literal options (CSV.foreach(path, headers: true), decision 117), its
@@ -1456,7 +1504,19 @@ func (f *fctx) genForLoop(n *parser.ForNode, t tail) {
 	if e == nil || !e.M.Iterator {
 		f.errorf(n.Collection, "for needs a collection whose each is an iterator (Array, Range, Hash, Set, ...), not %s", recvT)
 	}
-	recv := f.looseRange(f.genExpr(n.Collection, nil), "each", 0)
+	coll := f.genExpr(n.Collection, nil)
+	var val expr // the loop's value in a program's own code: the collection, nil when a break leaves it
+	var res string
+	var bt *brokeTarget
+	valued := !f.lenient() && f.coreEachWanted(e.M, t)
+	if valued {
+		coll.x = f.held(coll)
+		val = expr{x: coll.x, typ: coll.typ}
+		if n.Statements != nil && blockBreaks(n.Statements) {
+			res, bt, val.typ = f.brokenResult(coll.typ)
+		}
+	}
+	recv := f.looseRange(coll, "each", 0)
 	env := receiverEnv(e, recv)
 	yields := substAll(e.M.Block.Params, env)
 	call := f.callX(e, recv, nil, env)
@@ -1465,6 +1525,7 @@ func (f *fctx) genForLoop(n *parser.ForNode, t tail) {
 		tmps[i] = f.newTmp()
 	}
 	f.pushLoop(loopIter)
+	f.loops[len(f.loops)-1].broke = bt
 	saved := f.enterBlock()
 	if len(tmps) == 0 {
 		f.openRange(call)
@@ -1506,7 +1567,18 @@ func (f *fctx) genForLoop(n *parser.ForNode, t tail) {
 	f.leaveBlock(saved)
 	f.closeBlock()
 	f.popLoop()
-	f.emptyTail(n, t)
+	if !valued {
+		f.emptyTail(n, t)
+		return
+	}
+	if bt != nil {
+		f.assignTo(goExpr(res), f.coerce(n, expr{x: val.x, typ: coll.typ}, val.typ))
+		val.x = goExpr(res)
+		if bt.used {
+			f.label(bt.label)
+		}
+	}
+	f.applyTail(n, val, t)
 }
 
 // iterEmptyTail is an iterator call's value when the loop ends: nil, unless a valued loop's assignment already started it so.

@@ -913,8 +913,20 @@ func (f *fctx) coreEachValue(n parser.Node, m *Method, recv expr, block parser.N
 		return expr{}, false
 	}
 	f.define(goExpr(tmp), f.materialize(recv))
+	val := f.eachValue(m, expr{x: goExpr(tmp), typ: recv.typ})
+	if !f.breaksNil(&pinned) {
+		f.genIterCall(&pinned, tail{})
+		return val, true
+	}
+	res, bt, typ := f.brokenResult(val.typ) // nil when the block breaks
+	f.iterBroke = bt
 	f.genIterCall(&pinned, tail{})
-	return f.eachValue(m, expr{x: goExpr(tmp), typ: recv.typ}), true
+	f.iterBroke = nil
+	f.assignTo(goExpr(res), f.coerce(n, val, typ))
+	if bt.used {
+		f.label(bt.label)
+	}
+	return expr{x: goExpr(res), typ: typ}, true
 }
 
 // eachValue is what the core each-like iterator m answers once it ran on recv, a temp: recv, but an Enumerator's source

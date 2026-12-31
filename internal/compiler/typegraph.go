@@ -1724,6 +1724,9 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 		return t // `xs.each_with_index` without a block: an Enumerator of what the block would take
 	}
 	if n.Block != nil && coreEach(e.M) && !slices.Contains(rc.C.ancestors(), g.c.classes["Enumerator"]) {
+		if b, ok := n.Block.(*parser.BlockNode); ok && b.Body != nil && blockBreaks(b.Body) && !isUnknown(recv) && !isAny(recv) {
+			return optOf(recv)
+		}
 		return recv // its value is its receiver (decision 365)
 	}
 	ret := e.M.Ret
