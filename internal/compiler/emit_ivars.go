@@ -324,16 +324,20 @@ func (c *Compiler) ivarOrder(cls *Class) []*Ivar {
 			if n == nil {
 				return
 			}
+			if mw, ok := n.(*parser.MultiWriteNode); ok { // its value runs before its targets are set
+				walk(mw.Value)
+			}
 			for _, ch := range n.CompactChildNodes() {
 				walk(ch)
 			}
-			switch n := n.(type) {
-			case *parser.InstanceVariableWriteNode:
-				add(c.findIvar(cls, n.Name))
-			case *parser.InstanceVariableOrWriteNode:
-				add(c.findIvar(cls, n.Name))
+			switch n.(type) {
+			case *parser.InstanceVariableAndWriteNode: // sets nothing that was not set before
 			case *parser.SuperNode, *parser.ForwardingSuperNode:
 				fromInit(e.Owner.Super)
+			default:
+				if name, write := ivarUse(n); write {
+					add(c.findIvar(cls, name))
+				}
 			}
 		}
 		walk(e.M.Node.Body)

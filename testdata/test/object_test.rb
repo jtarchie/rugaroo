@@ -4504,7 +4504,21 @@ module ObjectTests
     end
   end
 
+  # Its ivars are first set by multiple assignments, whose value runs first.
+  class IvarOrder
+    #: (Array[Integer]) -> void
+    def initialize(xs)
+      @y, @x = (@v = 1), 2
+      *@rest, @last = xs
+      @z = 3
+    end
+  end
+
   class ObjectRubySpecIvarTest < Minitest::Test
+    def test_instance_variables_order
+      assert_equal %i[@v @y @x @rest @last @z], IvarOrder.new([1, 2]).instance_variables
+    end
+
     def test_instance_variables
       pt = IvarPt.new(3)
       assert_equal [[:@x, :@tags, :@label], 3, [], nil], [pt.instance_variables, pt.instance_variable_get(:@x), pt.instance_variable_get("@tags"), pt.instance_variable_get(:@nope)]

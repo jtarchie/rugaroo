@@ -63,7 +63,7 @@ func rebindWrites(body parser.Node, params []*local, gem bool) (map[parser.Node]
 	a.index(body, nil, nil)
 	var out map[parser.Node]bool
 	for _, w := range a.cands {
-		name := *localNamePtr(w)
+		name := writtenLocal(w)
 		if a.writes[scopedName{a.scope[w], name}] < 2 && (a.scope[w] != nil || !a.params[name]) { // nothing before it to rebind
 			continue
 		}
@@ -93,10 +93,10 @@ func (a *rebindScan) index(n, parent, scope parser.Node) {
 	a.parent[n] = parent
 	a.order[n] = len(a.order)
 	a.scope[n] = scope
-	if p := localNamePtr(n); p != nil {
-		a.names[*p] = true
-		if _, read := n.(*parser.LocalVariableReadNode); !read {
-			a.writes[scopedName{scope, *p}]++
+	if name, _, write := localUse(n); name != "" {
+		a.names[name] = true
+		if write {
+			a.writes[scopedName{scope, name}]++
 		}
 	}
 	switch x := n.(type) {
@@ -173,8 +173,8 @@ func mentionsLocal(n parser.Node, name string) bool {
 				return false, false
 			}
 		}
-		p := localNamePtr(x)
-		return p != nil && *p == name, true
+		use, _, _ := localUse(x)
+		return use == name, true
 	})
 }
 
@@ -219,7 +219,7 @@ func (a *rebindScan) deadAfter(stmts []parser.Node, name string) liveness {
 
 // safe: no read after w can see an older value (after its construct, across a loop's back edge, in rescue/ensure, in an earlier closure).
 func (a *rebindScan) safe(w parser.Node) bool {
-	name := *localNamePtr(w)
+	name := writtenLocal(w)
 	scope := a.scope[w]
 	root := parser.Node(nil)
 	for n := w; n != nil; n = a.parent[n] {
@@ -393,9 +393,9 @@ func (a *rebindScan) closureMentions(scope, root parser.Node) map[string]int {
 				shadow = append(slices.Clip(shadow), b.Locals...)
 			}
 		}
-		if p := localNamePtr(x); p != nil && closure >= 0 && !slices.Contains(shadow, *p) {
-			if was, seen := out[*p]; !seen || closure < was {
-				out[*p] = closure
+		if name, _, _ := localUse(x); name != "" && closure >= 0 && !slices.Contains(shadow, name) {
+			if was, seen := out[name]; !seen || closure < was {
+				out[name] = closure
 			}
 		}
 		for _, ch := range x.CompactChildNodes() {

@@ -601,10 +601,11 @@ func ivarLeaf(m *Method) bool {
 		return false
 	}
 	return !anyNode(m.Node.Body, func(x parser.Node) bool {
+		if _, write := ivarUse(x); write {
+			return true
+		}
 		switch x := x.(type) {
-		case *parser.InstanceVariableWriteNode, *parser.InstanceVariableOperatorWriteNode, *parser.InstanceVariableOrWriteNode,
-			*parser.InstanceVariableAndWriteNode, *parser.InstanceVariableTargetNode, *parser.YieldNode, *parser.SuperNode,
-			*parser.ForwardingSuperNode, *parser.BlockArgumentNode, *parser.XStringNode:
+		case *parser.YieldNode, *parser.SuperNode, *parser.ForwardingSuperNode, *parser.BlockArgumentNode, *parser.XStringNode:
 			return true
 		case *parser.CallNode:
 			return x.Receiver == nil || isSelf(x.Receiver) || strings.Contains(x.Name, "instance_variable") || x.Name == "send" || x.Name == "__send__" || x.Name == "call" || x.Name == "public_send" || strings.HasSuffix(x.Name, "eval")

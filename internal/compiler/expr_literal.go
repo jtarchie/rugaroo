@@ -327,7 +327,7 @@ func (f *fctx) callVisible(n parser.Node) bool {
 // localKept: earlier reads a local of this scope that neither later nor any block assigns, so later's statements cannot change it.
 func (f *fctx) localKept(earlier, later parser.Node) bool {
 	lv, ok := earlier.(*parser.LocalVariableReadNode)
-	return ok && !f.callVisible(lv) && !anyNode(later, func(x parser.Node) bool { return assignsLocalHere(x, lv.Name) })
+	return ok && !f.callVisible(lv) && !anyNode(later, func(x parser.Node) bool { return writtenLocal(x) == lv.Name })
 }
 
 // appendsInPlace: later appends to (or setbytes) the local or ivar that earlier reads.

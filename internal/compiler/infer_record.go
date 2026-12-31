@@ -57,6 +57,9 @@ func recordOnly(body parser.Node, name string) bool {
 		return ok && r.Name == name
 	}
 	bad := walkNode(body, func(x parser.Node) (bool, bool) {
+		if _, plain := x.(*parser.LocalVariableWriteNode); !plain && writtenLocal(x) == name {
+			return true, true
+		}
 		switch x := x.(type) {
 		case *parser.LocalVariableReadNode:
 			if x.Name == name {
@@ -69,14 +72,6 @@ func recordOnly(body parser.Node, name string) bool {
 			if args := callArgs(x); x.Name == "merge" && len(args) == 1 && isRead(args[0]) {
 				good++
 			}
-		case *parser.LocalVariableOperatorWriteNode:
-			return x.Name == name, true
-		case *parser.LocalVariableOrWriteNode:
-			return x.Name == name, true
-		case *parser.LocalVariableAndWriteNode:
-			return x.Name == name, true
-		case *parser.LocalVariableTargetNode:
-			return x.Name == name, true
 		case *parser.RequiredParameterNode:
 			return x.Name == name, true
 		case *parser.OptionalParameterNode:

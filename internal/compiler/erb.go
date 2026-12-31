@@ -114,7 +114,7 @@ func erbLocalNames(root parser.Node) map[string]bool {
 			names[x.Name] = true
 		case *parser.LocalVariableReadNode: // a read declares nothing
 		default:
-			if name, _, ok := localVarRef(n); ok {
+			if name := writtenLocal(n); name != "" {
 				names[name] = true
 			}
 		}

@@ -1634,3 +1634,10 @@ def go
   word
 end
 go
+-- gem_hook_class_local.rb --
+# gem: ../run/gem_lenient
+# load_path: ../run/gem_lenient
+# error: define_method block assigns the captured local level (decision 198)
+require "hookclassish"
+class Sub < Hookclassish::Base; end
+p Sub::Failure.level

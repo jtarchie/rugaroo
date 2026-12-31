@@ -687,25 +687,6 @@ func isTypeVar(t Type) bool {
 	return ok && v.Name != "Self"
 }
 
-// localVarRef is the name and scope depth of a node that reads or writes a local.
-func localVarRef(n parser.Node) (name string, depth uint32, ok bool) {
-	switch w := n.(type) {
-	case *parser.LocalVariableReadNode:
-		return w.Name, w.Depth, true
-	case *parser.LocalVariableWriteNode:
-		return w.Name, w.Depth, true
-	case *parser.LocalVariableTargetNode:
-		return w.Name, w.Depth, true
-	case *parser.LocalVariableAndWriteNode:
-		return w.Name, w.Depth, true
-	case *parser.LocalVariableOrWriteNode:
-		return w.Name, w.Depth, true
-	case *parser.LocalVariableOperatorWriteNode:
-		return w.Name, w.Depth, true
-	}
-	return "", 0, false
-}
-
 // genParens is `(x)`, `()` (nil) and `(a; b)` (a begin's statements, decision 364).
 func (f *fctx) genParens(n *parser.ParenthesesNode, expected Type) expr {
 	st, ok := n.Body.(*parser.StatementsNode)

@@ -93,7 +93,7 @@ func (c *Compiler) collectBootEval(ctx context.Context, e boot.EvalInfo) {
 		}
 		sf.path, sf.pinLine = f.path, ln
 		before := len(c.constList)
-		c.collectBody(ctx, sf, target, sf.Root.Statements, c.lexicalOf(target), true)
+		c.collectBody(ctx, sf, target, sf.Root.Statements, c.nestingOf(target), true)
 		for _, k := range c.constList[before:] {
 			c.addMainStmt(f, &constInit{k: k})
 		}
@@ -123,14 +123,14 @@ func (c *Compiler) collectBootEval(ctx context.Context, e boot.EvalInfo) {
 		if c.gemFile(f) {
 			c.gemEvalFiles = append(c.gemEvalFiles, gemEvalFile{file: sf, target: target})
 		}
-		c.collectBody(ctx, sf, target, sf.Root.Statements, c.lexicalOf(target), true)
+		c.collectBody(ctx, sf, target, sf.Root.Statements, c.nestingOf(target), true)
 		c.markEvalClasses(f, ln, sf)
 	case e.Kind == "instance_eval" && target != nil:
 		c.noteEvalUnit(site, e.Source, sf)
 		for _, st := range sf.Root.Statements.Body {
 			switch n := st.(type) {
 			case *parser.DefNode: // an instance_eval'd def is the module's singleton method
-				target.singletonDefs = append(target.singletonDefs, singletonDef{node: n, scope: c.lexicalOf(target), file: sf, booted: max(e.Seq, 1)})
+				target.singletonDefs = append(target.singletonDefs, singletonDef{node: n, scope: c.nestingOf(target), file: sf, booted: max(e.Seq, 1)})
 			case *parser.ClassNode:
 				c.collectClass(ctx, sf, n, nil)
 			case *parser.ModuleNode:
@@ -245,18 +245,6 @@ func (f *fctx) inFile(sf *File, gen func() ast.Expr) ast.Expr {
 	return gen()
 }
 
-// lexicalOf is the lexical scope code written inside cls's body sees: each enclosing namespace, then cls.
-func (c *Compiler) lexicalOf(cls *Class) []*Class {
-	var out []*Class
-	parts := strings.Split(cls.RubyName, "::")
-	for i := range parts {
-		if k := c.classes[strings.Join(parts[:i+1], "::")]; k != nil {
-			out = append(out, k)
-		}
-	}
-	return out
-}
-
 // evalUnitsAt is what an instance_eval call site ran at boot, when it defined classes there.
 func (f *fctx) evalUnitsAt(n *parser.CallNode) []evalUnit {
 	if n.Name != "instance_eval" && n.Name != "class_eval" && n.Name != "module_eval" || !f.isEvalSite(n) {
@@ -320,7 +308,7 @@ func (c *Compiler) collectBlockEval(ctx context.Context, f *File, ln int, e boot
 		c.blockEvalSites = map[*parser.CallNode]bool{}
 	}
 	c.blockEvalSites[call] = true
-	c.collectBody(ctx, f, target, body, c.lexicalOf(target), true)
+	c.collectBody(ctx, f, target, body, c.nestingOf(target), true)
 }
 
 // seedsFromLocals is a block of instance variable writes at least one of which reads an enclosing local (ruby-macho's

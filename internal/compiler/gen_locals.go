@@ -293,7 +293,7 @@ func blockWritesLocal(body parser.Node, name string, param bool) bool {
 			case *parser.BlockNode, *parser.LambdaNode, *parser.DefNode:
 				return false, false
 			}
-			if at := x.GetLocation().StartOffset; assignsLocalHere(x, name) && (first < 0 || at < first) {
+			if at := x.GetLocation().StartOffset; writtenLocal(x) == name && (first < 0 || at < first) {
 				first = at
 			}
 			return false, true
@@ -318,50 +318,16 @@ func (f *fctx) isParam(name string) bool {
 	return f.m != nil && (name == f.m.BlockParam || slices.ContainsFunc(f.m.Params, func(p Param) bool { return p.Name == name }))
 }
 
-// assignsLocalHere reports whether node x itself assigns local name.
-func assignsLocalHere(x parser.Node, name string) bool {
-	switch x := x.(type) {
-	case *parser.LocalVariableWriteNode:
-		return x.Name == name
-	case *parser.LocalVariableOperatorWriteNode:
-		return x.Name == name
-	case *parser.LocalVariableOrWriteNode:
-		return x.Name == name
-	case *parser.LocalVariableAndWriteNode:
-		return x.Name == name
-	case *parser.LocalVariableTargetNode:
-		return x.Name == name
-	}
-	return false
-}
-
 // writtenInBlock reports an assignment to local name inside a block or lambda of n.
 func writtenInBlock(n parser.Node, name string, inBlock bool) bool {
-	switch x := n.(type) {
+	switch n.(type) {
 	case nil, *parser.DefNode:
 		return false
 	case *parser.BlockNode, *parser.LambdaNode:
 		inBlock = true
-	case *parser.LocalVariableWriteNode:
-		if inBlock && x.Name == name {
-			return true
-		}
-	case *parser.LocalVariableOperatorWriteNode:
-		if inBlock && x.Name == name {
-			return true
-		}
-	case *parser.LocalVariableOrWriteNode:
-		if inBlock && x.Name == name {
-			return true
-		}
-	case *parser.LocalVariableAndWriteNode:
-		if inBlock && x.Name == name {
-			return true
-		}
-	case *parser.LocalVariableTargetNode:
-		if inBlock && x.Name == name {
-			return true
-		}
+	}
+	if inBlock && writtenLocal(n) == name {
+		return true
 	}
 	for _, ch := range n.CompactChildNodes() {
 		if writtenInBlock(ch, name, inBlock) {
@@ -567,25 +533,6 @@ func renameReassignedParams(b *parser.BlockNode, params []string) {
 	}
 }
 
-// localNamePtr covers a local's read and all five write forms so capturesLocal and renameLocal cannot disagree.
-func localNamePtr(n parser.Node) *string {
-	switch x := n.(type) {
-	case *parser.LocalVariableReadNode:
-		return &x.Name
-	case *parser.LocalVariableWriteNode:
-		return &x.Name
-	case *parser.LocalVariableTargetNode:
-		return &x.Name
-	case *parser.LocalVariableOperatorWriteNode:
-		return &x.Name
-	case *parser.LocalVariableOrWriteNode:
-		return &x.Name
-	case *parser.LocalVariableAndWriteNode:
-		return &x.Name
-	}
-	return nil
-}
-
 // capturesLocal reports a block or lambda inside n that reads or writes the local name.
 func capturesLocal(n parser.Node, name string) bool {
 	found := false
@@ -598,8 +545,8 @@ func capturesLocal(n parser.Node, name string) bool {
 		case *parser.BlockNode, *parser.LambdaNode:
 			inBlock = true
 		}
-		if p := localNamePtr(n); p != nil {
-			found = inBlock && *p == name
+		if use, _, _ := localUse(n); use != "" {
+			found = inBlock && use == name
 		}
 		for _, ch := range n.CompactChildNodes() {
 			walk(ch, inBlock)
@@ -624,7 +571,7 @@ func renameLocal(n parser.Node, old, fresh string) {
 				return false, false
 			}
 		}
-		if p := localNamePtr(x); p != nil && *p == old {
+		if p, _, _ := localRef(x); p != nil && *p == old {
 			*p = fresh
 		}
 		return false, true

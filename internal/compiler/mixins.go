@@ -530,10 +530,10 @@ func usesInstance(mod *Class, makers map[string]bool) bool {
 			continue
 		}
 		if walkNode(m.Node.Body, func(n parser.Node) (bool, bool) {
-			switch n := n.(type) {
-			case *parser.InstanceVariableReadNode, *parser.InstanceVariableWriteNode, *parser.InstanceVariableOrWriteNode, *parser.InstanceVariableOperatorWriteNode, *parser.InstanceVariableAndWriteNode, *parser.InstanceVariableTargetNode:
+			if ivar, _ := ivarUse(n); ivar != "" {
 				return true, false
-			case *parser.CallNode:
+			}
+			if n, ok := n.(*parser.CallNode); ok {
 				_, self := n.Receiver.(*parser.SelfNode)
 				uses = uses || makers[n.Name] && (n.Receiver == nil || self)
 			}

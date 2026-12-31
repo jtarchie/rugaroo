@@ -230,7 +230,7 @@ func (f *fctx) proveIvarSetbyte(name string) string {
 	}
 	p := &appendProof{f: f, name: name, root: st, frozen: frozenLiteralComment.Match(f.f.Src), ivar: true, strict: true}
 	for _, s := range st.Body {
-		if !anyNode(s, func(x parser.Node) bool { return ivarNamed(x) == name }) {
+		if !anyNode(s, func(x parser.Node) bool { use, _ := ivarUse(x); return use == name }) {
 			continue
 		}
 		if w, ok := s.(*parser.InstanceVariableWriteNode); !ok || w.Name != name || !p.fresh(w.Value) {
@@ -240,25 +240,6 @@ func (f *fctx) proveIvarSetbyte(name string) string {
 	}
 	p.walk(st, nil)
 	return p.verdict()
-}
-
-// ivarNamed is the ivar a read or write node names, or "".
-func ivarNamed(n parser.Node) string {
-	switch t := n.(type) {
-	case *parser.InstanceVariableReadNode:
-		return t.Name
-	case *parser.InstanceVariableWriteNode:
-		return t.Name
-	case *parser.InstanceVariableOrWriteNode:
-		return t.Name
-	case *parser.InstanceVariableAndWriteNode:
-		return t.Name
-	case *parser.InstanceVariableOperatorWriteNode:
-		return t.Name
-	case *parser.InstanceVariableTargetNode:
-		return t.Name
-	}
-	return ""
 }
 
 func (p *appendProof) line(n parser.Node) int { return p.f.f.line(n.GetLocation().StartOffset) }
@@ -336,7 +317,7 @@ func (p *appendProof) walkIvar(n parser.Node, stack []parser.Node) {
 		}
 	case *parser.InstanceVariableOrWriteNode, *parser.InstanceVariableAndWriteNode, *parser.InstanceVariableOperatorWriteNode,
 		*parser.InstanceVariableTargetNode:
-		if ivarNamed(n) == p.name {
+		if writtenVar(n) == p.name {
 			p.fail(n, "`%s` is assigned a String that something else may hold", p.name)
 		}
 	case *parser.SelfNode:

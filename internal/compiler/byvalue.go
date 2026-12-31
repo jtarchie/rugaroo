@@ -195,9 +195,7 @@ func (c *Compiler) valueFieldSize(t Type) (size, align int) {
 func ivarWrite(n parser.Node) parser.Node {
 	var hit parser.Node
 	walkNode(n, func(x parser.Node) (bool, bool) {
-		switch x.(type) {
-		case *parser.InstanceVariableWriteNode, *parser.InstanceVariableOperatorWriteNode, *parser.InstanceVariableOrWriteNode,
-			*parser.InstanceVariableAndWriteNode, *parser.InstanceVariableTargetNode:
+		if _, write := ivarUse(x); write {
 			hit = x
 			return true, false
 		}

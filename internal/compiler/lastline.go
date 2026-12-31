@@ -108,17 +108,11 @@ func usesLastLine(n parser.Node) bool {
 	if n == nil || reflect.ValueOf(n).IsNil() || opensFrame(n) {
 		return false
 	}
-	switch x := n.(type) {
-	case *parser.GlobalVariableReadNode:
-		return lastLineNames[x.Name]
-	case *parser.GlobalVariableWriteNode:
-		if lastLineNames[x.Name] {
-			return true
-		}
-	case *parser.CallNode:
-		if lastLineCall(x) {
-			return true
-		}
+	if name, _ := globalUse(n); lastLineNames[name] {
+		return true
+	}
+	if x, ok := n.(*parser.CallNode); ok && lastLineCall(x) {
+		return true
 	}
 	found := false
 	forNodeChildren(reflect.ValueOf(n), func(child reflect.Value) {
@@ -140,27 +134,36 @@ func lastLineCall(c *parser.CallNode) bool {
 	return false
 }
 
+// lastLineVar is n, a read or write of $_, as one of its frame's local.
+func lastLineVar(n parser.Node, depth uint32) parser.Node {
+	switch x := n.(type) {
+	case *parser.GlobalVariableWriteNode:
+		return &parser.LocalVariableWriteNode{Location: x.Location, Name: lastLineLocal, NameLoc: x.NameLoc, Value: x.Value, OperatorLoc: x.OperatorLoc, Depth: depth}
+	case *parser.GlobalVariableOperatorWriteNode:
+		return &parser.LocalVariableOperatorWriteNode{Location: x.Location, Name: lastLineLocal, NameLoc: x.NameLoc, BinaryOperatorLoc: x.BinaryOperatorLoc, Value: x.Value, BinaryOperator: x.BinaryOperator, Depth: depth}
+	case *parser.GlobalVariableOrWriteNode:
+		return &parser.LocalVariableOrWriteNode{Location: x.Location, Name: lastLineLocal, NameLoc: x.NameLoc, OperatorLoc: x.OperatorLoc, Value: x.Value, Depth: depth}
+	case *parser.GlobalVariableAndWriteNode:
+		return &parser.LocalVariableAndWriteNode{Location: x.Location, Name: lastLineLocal, NameLoc: x.NameLoc, OperatorLoc: x.OperatorLoc, Value: x.Value, Depth: depth}
+	case *parser.GlobalVariableTargetNode:
+		return &parser.LocalVariableTargetNode{Location: x.Location, Name: lastLineLocal, Depth: depth}
+	}
+	return &parser.LocalVariableReadNode{Location: n.GetLocation(), Name: lastLineLocal, Depth: depth}
+}
+
 // walkLastLine stops at nested frames; depth counts blocks up to the frame, as a local read's Depth does.
 func walkLastLine(slot reflect.Value, depth uint32, prints map[*parser.CallNode]bool) {
 	n, _ := slot.Interface().(parser.Node)
 	if n == nil || reflect.ValueOf(n).IsNil() || opensFrame(n) {
 		return
 	}
+	if name, _ := globalUse(n); lastLineNames[name] {
+		n = lastLineVar(n, depth)
+		slot.Set(reflect.ValueOf(n))
+	}
 	switch x := n.(type) {
 	case *parser.BlockNode, *parser.LambdaNode:
 		forNodeChildren(reflect.ValueOf(n), func(child reflect.Value) { walkLastLine(child, depth+1, prints) })
-		return
-	case *parser.GlobalVariableReadNode:
-		if lastLineNames[x.Name] {
-			slot.Set(reflect.ValueOf(parser.Node(&parser.LocalVariableReadNode{Location: x.Location, Name: lastLineLocal, Depth: depth})))
-		}
-		return
-	case *parser.GlobalVariableWriteNode:
-		if lastLineNames[x.Name] {
-			w := &parser.LocalVariableWriteNode{Location: x.Location, Name: lastLineLocal, NameLoc: x.NameLoc, Value: x.Value, OperatorLoc: x.OperatorLoc, Depth: depth}
-			slot.Set(reflect.ValueOf(parser.Node(w)))
-			walkLastLine(reflect.ValueOf(&w.Value).Elem(), depth, prints)
-		}
 		return
 	case *parser.CallNode:
 		forNodeChildren(reflect.ValueOf(n), func(child reflect.Value) { walkLastLine(child, depth, prints) })

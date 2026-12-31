@@ -853,7 +853,7 @@ func (c *Compiler) collectConstClassEval(ctx context.Context, f *File, n *parser
 		c.blockEvalSites = map[*parser.CallNode]bool{}
 	}
 	c.blockEvalSites[n] = true
-	c.collectBody(ctx, f, cls, body, c.lexicalOf(cls), true)
+	c.collectBody(ctx, f, cls, body, c.nestingOf(cls), true)
 	return true
 }
 
@@ -863,7 +863,7 @@ func (c *Compiler) collectConstClassEval(ctx context.Context, f *File, n *parser
 // (MRI would find the caller's; decision 565).
 func (c *Compiler) classEvalConstsAgree(body parser.Node, cls *Class, scope []*Class) bool {
 	var inner []*Class
-	for _, k := range c.lexicalOf(cls) {
+	for _, k := range c.nestingOf(cls) {
 		if !slices.Contains(scope, k) {
 			inner = append(inner, k)
 		}
@@ -874,11 +874,12 @@ func (c *Compiler) classEvalConstsAgree(body parser.Node, cls *Class, scope []*C
 		if n == nil || !ok {
 			return
 		}
+		if writesConst(n) {
+			ok = false
+			return
+		}
 		switch n := n.(type) {
-		case *parser.ConstantWriteNode, *parser.ConstantOrWriteNode, *parser.ConstantAndWriteNode,
-			*parser.ConstantOperatorWriteNode, *parser.ConstantPathWriteNode, *parser.ConstantPathOrWriteNode,
-			*parser.ConstantPathAndWriteNode, *parser.ConstantPathOperatorWriteNode, *parser.ConstantTargetNode,
-			*parser.ConstantPathTargetNode, *parser.ClassNode, *parser.ModuleNode:
+		case *parser.ClassNode, *parser.ModuleNode:
 			ok = false
 			return
 		case *parser.ConstantReadNode:
