@@ -747,6 +747,7 @@ func (f *fctx) genDynCall(n parser.Node, recv expr, name string, args []parser.N
 	}
 	if !unk {
 		f.c.noteDyn(name)
+		f.noteStrEdit(n, name)
 	}
 	if !unk && (f.m == nil || !f.m.quietDynamic) && !f.patQuiet && !f.c.isNumericMod(classOf(recv.typ)) { // a Numeric's class is chosen at run time by design (decision 142)
 		f.noteDynSite(n, n, recv.typ, fmt.Sprintf("dynamic call: %s on %s", name, recv.typ))

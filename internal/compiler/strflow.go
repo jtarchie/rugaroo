@@ -161,10 +161,25 @@ func (c *Compiler) strFlowRun(seeds, loose []strKey) {
 		c.strSeen, c.strCollecting = nil, false // its seeded appends are refused again, in dry runs: nothing to note
 		return
 	}
+	s := c.strFlowWalk(len(loose) > 0)
+	if len(loose) > 0 {
+		s.looseSites(loose)
+	}
+	if c.round || len(seeds) == 0 {
+		return
+	}
+	c.strMut = s.solve(seeds)
+	if c.env.StrbufCheck != "" && c.strMut != nil {
+		c.strCheck = &strCheckState{wrapped: map[strKey]bool{}, cuts: map[string]int{}}
+	}
+}
+
+// strFlowWalk walks the program's own files: the places a String may be in, and what flows between them.
+func (c *Compiler) strFlowWalk(loose bool) *strFlow {
 	s := &strFlow{c: c, defs: map[string][]*sfDef{}, byNode: map[*parser.DefNode]*sfDef{}, seedAt: map[strKey][]int{},
 		dyn: map[string]sfAt{}, threads: map[int]parser.Node{}, in: map[int][]int{}, parent: map[int]int{}, supers: map[string]string{}, includes: map[string][]string{},
 		ivars: map[string]int{}, writes: map[strKey]int{}, synth: map[*parser.CallNode]bool{},
-		loose: len(loose) > 0,
+		loose: loose,
 		typed: c.inferDone && c.infer != nil, retry: !c.inferDone || c.infer == nil}
 	s.places = append(s.places, sfPlace{}) // id 0 is no place
 	var files []*File
@@ -190,16 +205,50 @@ func (c *Compiler) strFlowRun(seeds, loose []strKey) {
 	s.bindPending()
 	s.joinFamilies()
 	s.joinIvars()
-	if len(loose) > 0 {
-		s.looseSites(loose)
+	return s
+}
+
+// untypedEdits are the edits of keys whose receiver a String made in the program may be, by what flows into it alone
+// (decision 640): an untyped `xs << x` that only an Array reaches is none.
+func (c *Compiler) untypedEdits(keys []strKey) []strKey {
+	if len(keys) == 0 {
+		return nil
 	}
-	if c.round || len(seeds) == 0 {
-		return
+	var out []strKey
+	if catchCompileError(func() {
+		s := c.strFlowWalk(true)
+		from := map[int][]int{}
+		for _, e := range s.edges {
+			from[s.find(e.to)] = append(from[s.find(e.to)], s.find(e.from))
+		}
+		for _, k := range keys {
+			if s.reachesString(from, s.seedAt[k]) {
+				out = append(out, k)
+			}
+		}
+	}) != nil {
+		return nil
 	}
-	c.strMut = s.solve(seeds)
-	if c.env.StrbufCheck != "" && c.strMut != nil {
-		c.strCheck = &strCheckState{wrapped: map[strKey]bool{}, cuts: map[string]int{}}
+	return out
+}
+
+// reachesString: a String made in the program, no frozen literal, flows into one of places along from.
+func (s *strFlow) reachesString(from map[int][]int, places []int) bool {
+	seen := map[int]bool{}
+	todo := slices.Clone(places)
+	for len(todo) > 0 {
+		p := s.find(todo[len(todo)-1])
+		todo = todo[:len(todo)-1]
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		if pl := s.places[p]; pl.kind == sfFresh && !pl.frozen && (pl.class == "String" || pl.node != nil && freshSite(pl.node)) {
+			return true
+		}
+		todo = append(todo, from[p]...)
 	}
+	return false
 }
 
 func (s *strFlow) place(p sfPlace) int {

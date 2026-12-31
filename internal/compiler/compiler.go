@@ -108,6 +108,7 @@ type Compiler struct {
 	strLooseOn            bool                              // options.strLoose has some
 	strSoft               int                               // options.strSoft
 	strSeen               *[]strKey                         // options.strSeen
+	strEdits              []strKey                          // receivers held untyped that the program's own code edits as a String
 	strCollecting         bool                              // options.strCollecting
 	sharedStrs            lazyBool                          // hasSharedStrs
 	strDoomed             *compileError                     // the first refused append a collecting compile noted: what it reports, whatever follows
@@ -595,6 +596,7 @@ type options struct {
 	strCopy       []strKey                 // seeds the analysis refused: each goes into a gem as a copy, with a warning
 	strLoose      []strKey                 // seeds whose Strings the typed analysis refused: held untyped (decision 619)
 	strSites      map[strKey]bool          // and where their Strings are made, found by every pass; the value is a frozen literal's
+	strEdits      []strKey                 // out: the untyped receivers whose edit a String of the program may reach (decision 640)
 	strSoft       int                      // strSoftOn: the compile notes them; strSoftOff: their retry was refused, and they pass a copy, with a warning
 }
 
@@ -638,6 +640,9 @@ func compileFresh(ctx context.Context, preludeFS fs.FS, sources []Source, opts *
 		return compileForcedLoose(ctx, preludeFS, sources, opts)
 	}
 	out, err := compileSeeded(ctx, preludeFS, sources, opts)
+	if err == nil {
+		return compileUntypedEdits(ctx, preludeFS, sources, opts, out), nil
+	}
 	out, err = compileLoose(ctx, preludeFS, sources, opts, out, err)
 	if err != nil && len(opts.strGem) > 0 {
 		if opts.env.Timing {
@@ -715,6 +720,36 @@ func compileLoose(ctx context.Context, preludeFS fs.FS, sources []Source, opts *
 	}
 	opts.strLoose, opts.strSites = nil, map[strKey]bool{}
 	return nil, first
+}
+
+// compileUntypedEdits compiles a program that edits a String through an untyped receiver again with the Strings that
+// reach it held untyped and mutable (compileLoose): as they were, each edit raised NoMethodError. When that fails, out,
+// the program as it compiled, is kept (decision 640).
+func compileUntypedEdits(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options, out []byte) []byte {
+	if len(opts.strEdits) == 0 || opts.skipTests || opts.boot != nil || len(opts.strLoose) > 0 {
+		return out
+	}
+	saved := *opts
+	seen, done := opts.noteRefused()
+	opts.strLoose = slices.Clone(opts.strEdits)
+	for range 8 {
+		again, err := compileAgain(ctx, preludeFS, sources, opts, true)
+		if err == nil {
+			done()
+			return again
+		}
+		var ce compileError
+		errors.As(err, &ce)
+		if opts.env.Timing {
+			fmt.Fprintf(os.Stderr, "rugaroo: mutable Strings: %d held untyped for an untyped edit: %v\n", len(opts.strLoose), err)
+		}
+		if !addStrKeys(&opts.strLoose, slices.Concat(*seen, []strKey{ce.seed}, ce.drop)) {
+			break
+		}
+	}
+	saved.strSites = map[strKey]bool{}
+	*opts = saved
+	return out
 }
 
 // compileForcedLoose is RUGAROO_STRBUF_LOOSE: compileLoose for every program, from every String its code changes.
@@ -1390,6 +1425,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.strReport()
 	c.strCheckReport()
 	opts.goFuncs = c.goFuncs
+	opts.strEdits = c.untypedEdits(c.strEdits)
 	if len(c.kept) > 0 {
 		c.errorf(nil, nil, "%d errors:\n%s", len(c.kept), strings.Join(c.kept, "\n"))
 	}

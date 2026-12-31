@@ -125,6 +125,18 @@ func (f *fctx) looseDynEdit(n *parser.CallNode) bool {
 	return f.looseOn() && !f.lenient() && n.Block == nil && isEditName(n.Name) && isAny(stripOpt(f.probeType(n.Receiver, nil)))
 }
 
+// noteStrEdit notes an edit by the program's own code of a receiver held untyped while Strings are values: were it one,
+// the call would raise NoMethodError, so untypedEdits asks whether a String reaches it (decision 640).
+func (f *fctx) noteStrEdit(n parser.Node, name string) {
+	c, ok := n.(*parser.CallNode)
+	if !ok || c.Receiver == nil || c.Block != nil || f.c.strLooseOn || f.pass != 2 || f.lenient() || f.f == nil || f.f.isPrelude() || !isEditName(name) {
+		return
+	}
+	if k := strKeyOf(f.f, c.Receiver); !slices.Contains(f.c.strEdits, k) {
+		f.c.strEdits = append(f.c.strEdits, k)
+	}
+}
+
 // looseStr is a String the typed analysis could not share, made here: a *StrBuf held untyped, as a gem's (decision 619).
 func (f *fctx) looseStr(n parser.Node, e expr) (expr, bool) {
 	if !f.c.strLooseOn || f.f == nil || !isClass(e.typ, "String") && !isAny(e.typ) {
