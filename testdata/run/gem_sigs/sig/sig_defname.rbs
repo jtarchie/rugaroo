@@ -1,0 +1,10 @@
+module SigDefname
+  class Base
+    def self.default_options: (Hash[Symbol, untyped] options) -> Symbol
+    def self.default_reaction: (Symbol reaction) -> Symbol
+    def default_options: () -> Hash[Symbol, untyped]
+  end
+  module Common
+    attr_reader nodes: Array[self]
+  end
+end

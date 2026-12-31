@@ -14,6 +14,8 @@ require "sig_split"
 require "sig_pats"
 require "sig_hdr"
 require "sig_initself"
+require "sig_dynfwd"
+require "sig_defname"
 
 # const
 p SigConst::G.split("a& b"), SigConst::G::LIST
@@ -71,3 +73,11 @@ p hdr_r.headers["X"], hdr_r.headers, SigHdr::Resp::DEFAULT
 
 # initself
 p SigInitself::App.new.go, SigInitself::Resp.new(1) { |r| r.status = 7 }.status, SigInitself::Sub.new(1) { |r| r.status = 7 }.status
+
+# dynfwd
+p SigDynfwd.redis { |c| c.ping }
+p SigDynfwd.redis { |c| c.ping.size }
+
+# defname
+p SigDefname::Token.new.default_options, SigDefname::Token.new.default_reaction
+p SigDefname::Client.new.nodes.map(&:id)

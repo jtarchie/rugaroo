@@ -492,7 +492,14 @@ func (f *fctx) genCallForm(n *parser.CallNode, expected Type) (expr, bool) {
 	if rec := f.c.smSites[n]; rec != nil { // a run-time singleton method or extend: recorded on the object (decision 324)
 		return f.genExpr(rec, expected), true
 	}
-	if n.Receiver != nil && f.c.dmSites[n] || f.isEvalSite(n) || f.c.blockEvalSites[n] { // boot made their methods defs (decisions 198, 204)
+	if n.Receiver != nil && f.c.dmSites[n] { // boot made their methods defs (decision 198)
+		args := callArgs(n)
+		if n.Name == "send" || n.Name == "__send__" || n.Name == "public_send" { // `singleton_class.send(:define_method, name)`
+			args = args[1:]
+		}
+		return f.definedName(n, args, expected), true
+	}
+	if f.isEvalSite(n) || f.c.blockEvalSites[n] { // so are these (decision 204)
 		return expr{x: leaf("nil"), typ: TNil{}, lit: true}, true
 	}
 	for _, form := range []func() (expr, bool){

@@ -115,7 +115,7 @@ example	lines	dyn_calls	every_name
 113_class_and_module_attrs	3101	0	0
 114_class_body_locals	3126	0	0
 115_rack_server	75012	45	1
-116_cuba_web	101935	128	1
+116_cuba_web	101515	117	1
 117_rbs_overloads	3379	0	0
 118_autoload	3698	0	0
 119_sorbet_sigs	5619	0	0
@@ -143,9 +143,9 @@ example	lines	dyn_calls	every_name
 141_grapheme_clusters	4792	0	0
 142_io_buffer	15067	0	0
 143_enumerator_product	8329	3	0
-144_redis_client	55870	154	0
-145_sinatra_web	346089	1775	2
-146_sidekiq	191436	1008	1
-147_roda_web	225602	667	2
+144_redis_client	58011	152	0
+145_sinatra_web	355118	1644	2
+146_sidekiq	197937	803	1
+147_roda_web	230988	599	2
 148_hash_family	5206	0	0
 149_faraday	200934	835	1

@@ -88,14 +88,14 @@ func (f *fctx) genKernelIntrinsic(n *parser.CallNode, expected Type) (expr, bool
 		return f.genRunAllocate(n), true
 	case "alias_method":
 		if f.c.dmSites[n] {
-			return expr{x: leaf("nil"), typ: TNil{}, lit: true}, true // boot made its alias (decision 330)
+			return f.definedName(n, callArgs(n), expected), true // boot made its alias (decision 330)
 		}
 		return f.genSelfAlias(n, expected)
 	case "private", "public", "protected":
 		return f.genVisibility(n, expected)
 	case "define_method", "define_singleton_method":
-		if f.c.dmSites[n] {
-			return expr{x: leaf("nil"), typ: TNil{}, lit: true}, true // boot made its methods defs (decision 198)
+		if f.c.dmSites[n] { // boot made its methods defs (decision 198)
+			return f.definedName(n, callArgs(n), expected), true
 		}
 		if rec := f.c.smSites[n]; rec != nil {
 			return f.genExpr(rec, expected), true
@@ -113,6 +113,19 @@ func (f *fctx) genKernelIntrinsic(n *parser.CallNode, expected Type) (expr, bool
 		f.errorf(n, "%s is not supported", n.Name)
 	}
 	return expr{}, false
+}
+
+// definedName is the value of a define_method or alias_method boot already ran: the method's name, where a Symbol is wanted (a signature's
+// `-> Symbol`; decision 651), else nil.
+func (f *fctx) definedName(n *parser.CallNode, args []parser.Node, expected Type) expr {
+	k := classOf(expected)
+	if k == nil || k.RubyName != "Symbol" || len(args) == 0 || isSplat(args[0]) {
+		return expr{x: leaf("nil"), typ: TNil{}, lit: true}
+	}
+	if _, ok := args[0].(*parser.SymbolNode); ok {
+		return f.genExpr(args[0], expected)
+	}
+	return f.genExpr(&parser.CallNode{Location: n.Location, Receiver: args[0], Name: "to_sym"}, expected)
 }
 
 // genSelfAlias is a gem's `alias_method :x, :x`, which only quiets MRI's redefinition warning: its name.

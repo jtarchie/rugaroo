@@ -30,9 +30,10 @@ var Prelude embed.FS
 // GemSigs holds vendored `.rbs` signatures for the gems rugaroo compiles
 // (decision 160), under sig/gems/<gem>/. A gem program (one that requires a
 // gem, so its load phase runs under MRI at compile time, decision 161) reads
-// them to type the gem's otherwise-unannotated classes.
+// them to type the gem's otherwise-unannotated classes. sig/collection.zip is ruby/gem_rbs_collection's, for the gems
+// rugaroo has none for (decision 651; scripts/vendor-rbs-collection writes it).
 //
-//go:embed sig/gems/*/*.rbs
+//go:embed sig/gems/*/*.rbs sig/collection.zip
 var GemSigs embed.FS
 
 // GoVersion is the go directive for the module generated code builds in. 1.27 is the first Go whose Unicode tables are
