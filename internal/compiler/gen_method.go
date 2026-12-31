@@ -468,9 +468,6 @@ func (c *Compiler) emitBody(m *Method, namedRet bool) methodBody {
 		f.indent--
 		f.closeBlock()
 	}
-	if c.env.ASTCheck {
-		c.astCheck(f, m, f.buf.String())
-	}
 	mb := bodyOf(f)
 	if mb.list != nil {
 		mb.list = tidyBody(mb.list, m.Params)
@@ -492,7 +489,7 @@ func bodyOf(f *fctx) methodBody {
 		return mb
 	}
 	list, err := f.buf.root().toAST()
-	if err != nil { // RUGAROO_AST_CHECK names the text statement
+	if err != nil { // a statement is still text
 		return mb
 	}
 	for len(list) > 0 {
