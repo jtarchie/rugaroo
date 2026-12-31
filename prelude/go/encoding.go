@@ -646,6 +646,8 @@ type rbIOEnc struct {
 	ext, intern string
 	bin, bomOut bool
 	raw         *bufio.Reader
+	src         io.Reader                             // what the reader takes from: the transcoder, or the file (nil: the file)
+	ahead       func(cur *bufio.Reader) int           // how many of the file's bytes the transcoder and its reader hold unread
 	unread      func(cur *bufio.Reader) *bufio.Reader // the transcoder's read-ahead back in front of raw, in the source encoding
 	restart     func() *bufio.Reader                  // a fresh transcoder over raw, after a seek
 	char        func(b []byte) int                    // rbMBChar of a multibyte encoding other than UTF-8, else nil
@@ -809,7 +811,7 @@ func rbFileModeEnc(access, spec string, bin bool) func(*File) {
 				f.enc.ext = rbSkipBOM(f.r, f.enc.ext)
 			}
 			f.enc.setChar()
-			f.r = f.enc.readerFor(f.r)
+			f.r = f.enc.readerFor(f.r, f.f)
 		}
 		f.conv = f.enc.writeConv
 	}
@@ -844,24 +846,30 @@ func rbSkipBOM(r *bufio.Reader, ext string) string {
 }
 
 // readerFor wraps the file's own reader (r, or what is under r's transcoder), so a second set_encoding does not convert twice; what that transcoder read ahead (through r) goes back in front, as MRI keeps it.
-func (e *rbIOEnc) readerFor(r *bufio.Reader) *bufio.Reader {
+func (e *rbIOEnc) readerFor(r *bufio.Reader, f io.Reader) *bufio.Reader {
 	e.raw = r // no transcoder: the file's own reader, or what ungetc made of it
 	if e.unread != nil {
 		e.raw = e.unread(r)
 	}
-	e.unread, e.restart = nil, nil
+	e.src, e.ahead, e.unread, e.restart = f, nil, nil, nil
 	if e.intern == "" || e.ext == "" || e.ext == e.intern {
 		return e.raw
 	}
 	t := &rbTranscodeReader{src: e.raw, from: e.ext, to: e.intern}
-	e.unread = func(cur *bufio.Reader) *bufio.Reader {
+	back := func(cur *bufio.Reader) string {
 		ahead, _ := cur.Peek(cur.Buffered())
-		back := rbTranscode(string(ahead)+string(t.out), t.to, t.from, rbEncOpts{})
-		return bufio.NewReader(io.MultiReader(strings.NewReader(back), bytes.NewReader(t.pend), t.src))
+		return rbTranscode(string(ahead)+string(t.out), t.to, t.from, rbEncOpts{}) + string(t.pend)
+	}
+	raw := e.raw
+	e.src = t
+	e.ahead = func(cur *bufio.Reader) int { return len(back(cur)) + raw.Buffered() }
+	e.unread = func(cur *bufio.Reader) *bufio.Reader {
+		rest, _ := raw.Peek(raw.Buffered())
+		return rbAhead(back(cur)+string(rest), f)
 	}
 	e.restart = func() *bufio.Reader {
 		e.unread = nil
-		return e.readerFor(e.raw)
+		return e.readerFor(e.raw, f)
 	}
 	return bufio.NewReader(t)
 }

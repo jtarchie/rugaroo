@@ -656,11 +656,11 @@ class IO < Object
     e := rbSetEncoding(ext, intern)
     e.bin = self.enc.bin
     if self.own {
-      e.raw, e.unread, e.restart = self.enc.raw, self.enc.unread, self.enc.restart
+      e.raw, e.src, e.unread, e.restart = self.enc.raw, self.enc.src, self.enc.unread, self.enc.restart
       same := e.ext == self.enc.ext && e.intern == self.enc.intern // keep the transcoder and what it has read ahead
       self.enc = e
       if self.r != nil && !same {
-        self.r = self.enc.readerFor(self.r)
+        self.r = self.enc.readerFor(self.r, self.rf)
       }
     } else {
       self.enc = e
@@ -679,7 +679,7 @@ class IO < Object
     self.rbOpen()
     self.enc = rbIOEnc{ext: "ASCII-8BIT", bin: true, raw: self.enc.raw, unread: self.enc.unread}
     if self.own && self.r != nil {
-      self.r = self.enc.readerFor(self.r)
+      self.r = self.enc.readerFor(self.r, self.rf)
     }
     self.conv = nil
     if !self.own && self.fd == 1 && self.via == nil {

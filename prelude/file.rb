@@ -632,11 +632,11 @@ class File < Object
   def set_encoding(ext, intern = nil) = %x{
     self.rbFrozenGuard()
     e := rbSetEncoding(ext, intern)
-    e.bin, e.raw, e.unread, e.restart = self.enc.bin, self.enc.raw, self.enc.unread, self.enc.restart
+    e.bin, e.raw, e.src, e.unread, e.restart = self.enc.bin, self.enc.raw, self.enc.src, self.enc.unread, self.enc.restart
     same := e.ext == self.enc.ext && e.intern == self.enc.intern // keep the transcoder and what it has read ahead
     self.enc = e
     if self.r != nil && !same {
-      self.r = self.enc.readerFor(self.r)
+      self.r = self.enc.readerFor(self.r, self.f)
     }
     self.conv = self.enc.writeConv
     return self
@@ -649,7 +649,7 @@ class File < Object
     self.rbOpen()
     self.enc = rbIOEnc{ext: "ASCII-8BIT", bin: true, raw: self.enc.raw, unread: self.enc.unread}
     if self.r != nil {
-      self.r = self.enc.readerFor(self.r)
+      self.r = self.enc.readerFor(self.r, self.f)
     }
     self.conv = nil
     return self
@@ -691,6 +691,7 @@ class File < Object
     if self.w == nil {
       panic(NewIOError(Ref[String]("not opened for writing")))
     }
+    self.rbUnread()
     if self.conv != nil {
       s = self.conv(s)
     }
@@ -716,9 +717,6 @@ class File < Object
     if offset < 0 {
       panic(rbSysErr(syscall.EINVAL, "pread", self.path))
     }
-    if self.w != nil {
-      _ = self.w.Flush()
-    }
     buf := make([]byte, length)
     n, err := self.f.ReadAt(buf, int64(offset))
     if n == 0 {
@@ -738,6 +736,7 @@ class File < Object
     if self.w == nil {
       panic(NewIOError(Ref[String]("not opened for writing")))
     }
+    self.rbUnread()
     _ = self.w.Flush()
     s := string(rbToS(data))
     n, err := self.f.WriteAt([]byte(s), int64(offset))
@@ -759,9 +758,6 @@ class File < Object
     }
     if length == 0 {
       return ""
-    }
-    if self.w != nil {
-      _ = self.w.Flush()
     }
     buf := make([]byte, length)
     if k := self.r.Buffered(); k > 0 { // MRI's read(n) leaves nothing buffered, rugaroo's may: those bytes come first
@@ -786,6 +782,7 @@ class File < Object
     if self.w == nil {
       panic(NewIOError(Ref[String]("not opened for writing")))
     }
+    self.rbUnread()
     _ = self.w.Flush()
     n, err := self.f.WriteString(string(rbToS(data)))
     if err != nil {
@@ -893,6 +890,7 @@ class File < Object
   #: (String | Integer | nil) -> String?
   def __gets_1(arg) = %x{
     self.rbFrozenGuard()
+    self.rbReadable()
     switch v := rbUnbox(arg).(type) {
     case Integer:
       return rbGetsFrom(self.r, Ref(String("\\n")), int(v), &self.lineno)
@@ -906,6 +904,7 @@ class File < Object
   #: (untyped, untyped, bool, ?String) -> String?
   def __gets_any(a, b, chomp, name = "foreach") = %x{
     self.rbFrozenGuard()
+    self.rbReadable()
     sep, limit := Ref(String("\\n")), -1
     if n, ok := rbUnbox(a).(Integer); ok && b == nil {
       limit = int(n)
@@ -958,6 +957,7 @@ class File < Object
   #: (String?, Integer) -> String?
   def __gets_2(sep, limit) = %x{
     self.rbFrozenGuard()
+    self.rbReadable()
     return rbGetsFrom(self.r, sep, int(limit), &self.lineno)
   }
 
@@ -1022,7 +1022,7 @@ class File < Object
   def ungetc(s) = %x{
     self.rbFrozenGuard()
     self.rbReadable()
-    rbUngetc(&self.r, string(s))
+    self.rbUngetc(string(s))
   }
 
   # An Integer is a codepoint of the read encoding, as MRI's rb_enc_uint_chr: UTF-8, or else a byte.
@@ -1049,15 +1049,17 @@ class File < Object
   #: () -> Integer
   def pos = %x{
     self.rbFrozenGuard()
+    self.rbOpen()
+    if self.w != nil {
+      _ = self.w.Flush()
+    }
+    self.rbUnread()
     off, err := self.f.Seek(0, io.SeekCurrent)
     if err != nil {
       panic(rbSysErr(err, "rb_io_tell", self.path))
     }
     if self.r != nil {
-      off -= int64(self.r.Buffered())
-    }
-    if self.w != nil {
-      off += int64(self.w.Buffered())
+      off -= int64(self.rbAheadLen()) // 0 unless the file cannot seek
     }
     return Integer(off)
   }
@@ -1098,25 +1100,15 @@ class File < Object
   #: (Integer, ?Integer) -> Integer
   def seek(offset, whence = 0) = %x{
     self.rbFrozenGuard()
+    self.rbOpen()
     if self.w != nil {
       _ = self.w.Flush()
     }
     if whence == 1 && self.r != nil {
-      offset -= Integer(self.r.Buffered())
+      offset -= Integer(self.rbAheadLen())
     }
-    if _, err := self.f.Seek(int64(offset), int(whence)); err != nil {
+    if err := self.rbSeekTo(int64(offset), int(whence)); err != nil {
       panic(rbSysErr(err, "rb_io_seek", self.path))
-    }
-    if self.enc.raw != nil { // the file's own reader under any transcoder
-      self.enc.raw.Reset(self.f)
-    }
-    switch {
-    case self.enc.restart != nil: // what the transcoder read ahead is stale
-      self.r = self.enc.restart()
-    case self.enc.raw != nil:
-      self.r = self.enc.raw
-    case self.r != nil:
-      self.r.Reset(self.f)
     }
     return 0
   }
@@ -1139,6 +1131,7 @@ class File < Object
     self.rbOpen()
     if self.w != nil {
       _ = self.w.Flush()
+      self.rbUnread()
     }
     return self
   }
