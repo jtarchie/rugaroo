@@ -404,7 +404,10 @@ class Set < Object
   def intersection(o) = self & o
 
   #: (Set[E] | Array[E]) -> Set[E]
-  def -(o) = Set.new(to_a.reject { |x| o.include?(x) })
+  def -(o)
+    drop = o.is_a?(Array) ? Set.new(o) : o # an Array's include? asks ==, and a Set eql? and hash
+    Set.new(to_a.reject { |x| drop.include?(x) })
+  end
 
   #: (Set[E] | Array[E]) -> Set[E]
   def difference(o) = self - o
@@ -417,8 +420,9 @@ class Set < Object
   #: (Set[E] | Array[E]) -> Set[E]
   def __xor_sub(o)
     out = Set.new #: Set[E]
-    o.each { |x| out << x unless include?(x) }
-    each { |x| out << x unless o.include?(x) }
+    given = o.is_a?(Array) ? Set.new(o) : o
+    given.each { |x| out << x unless include?(x) }
+    each { |x| out << x unless given.include?(x) }
     out
   end
 
@@ -466,7 +470,7 @@ class Set < Object
   def >(o) = proper_superset?(o)
 
   #: (Set[E] | Array[E]) -> bool
-  def disjoint?(o) = none? { |x| o.include?(x) }
+  def disjoint?(o) = o.is_a?(Array) ? o.none? { |x| include?(x) } : none? { |x| o.include?(x) } # an Array's include? asks ==
 
   #: (Set[E] | Array[E]) -> bool
   def intersect?(o) = !disjoint?(o)
@@ -512,7 +516,7 @@ class Set < Object
     }
     out := NewSet[any]()
     for k := range Hash_EachKey(self.h) {
-      Set_Add(out, rbUnbox(k))
+      Set_Add(out, rbAnyKey(k))
     }
     return out
   }

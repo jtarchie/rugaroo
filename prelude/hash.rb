@@ -1165,7 +1165,7 @@ class Hash < Object
         continue
       }
       k, v := self.ents[i].k, self.ents[i].v
-      Hash_Op_idxSet(out, rbUnbox(k), rbElem(v))
+      Hash_Op_idxSet(out, rbAnyKey(k), rbElem(v))
     }
     return out
   }

@@ -240,4 +240,46 @@ module SetTests
       assert Set[1].freeze.clone.frozen?
     end
   end
+
+  class SetAgainstArrayTest < Minitest::Test
+    class Card
+      include Comparable
+      attr_reader :n #: Integer
+
+      #: (Integer) -> void
+      def initialize(n)
+        @n = n
+      end
+
+      def <=>(other) = other.is_a?(Card) ? n <=> other.n : nil
+    end
+
+    # A Set asks eql? and hash of an Array's elements too, never ==.
+    def test_an_equal_object_is_another_member
+      s = Set[Card.new(0)]
+      o = [Card.new(0)]
+      assert_equal [1, 1, 0, 2], [s.difference(o).size, (s - o).size, (s & o).size, (s ^ o).size]
+      assert_equal [false, true], [s.intersect?(o), s.disjoint?(o)]
+      assert_equal [[1], [], true], [(Set[1, 2] - [2, 3]).to_a, (Set["a"] - ["a"]).to_a, Set[1].intersect?([1])]
+    end
+
+    #: () -> Set[untyped]
+    def loose = Set[[:a, -1]]
+
+    #: () -> Hash[untyped, untyped]
+    def loose_hash = { [:a, -1] => 1 }
+
+    # A pair a typed literal holds as a Go tuple is an Array once the Set or Hash is untyped.
+    def test_a_pair_is_found_again
+      s = loose
+      s.merge([[:a, -1]])
+      assert_equal [1, true, 1], [s.size, s.include?([:a, -1]), loose_hash[[:a, -1]]]
+    end
+
+    def test_a_set_of_nil
+      s = Set[nil]
+      assert_equal [[nil], [nil, 0]], [(s - Set[0]).to_a, (s | Set[0]).to_a]
+      refute s.subset?(Set[0])
+    end
+  end
 end

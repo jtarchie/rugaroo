@@ -39,7 +39,7 @@ func (c *Compiler) mixedLit(n *parser.CallNode) parser.Node {
 	return c.rewrite(n, func() parser.Node { return c.mixedLitRewrite(n) })
 }
 
-// mixedLitRewrite is `Set[1.5, 2]` as Set.new([1.5, 2]) and `Array[1, nil]` as [1, nil]: an Array literal types its
+// mixedLitRewrite is `Set[1.5, 2]` as Set.new([1.5, 2]) (and Set[nil]) and `Array[1, nil]` as [1, nil]: an Array literal types its
 // elements together, so one that holds several kinds keeps each as written, where `*X` binds X from the first argument
 // and converts or refuses the rest. nil when the arguments are literals of one kind, or for any other call. The type
 // graph types the call through it too.
@@ -49,7 +49,9 @@ func (c *Compiler) mixedLitRewrite(n *parser.CallNode) parser.Node {
 		return nil
 	}
 	args := callArgs(n)
-	if len(args) < 2 || litKind(args[0]) != "" && !slices.ContainsFunc(args, func(a parser.Node) bool { return litKind(a) != litKind(args[0]) }) {
+	_, isNil := firstArg(args).(*parser.NilNode)
+	oneNil := isNil && len(args) == 1 && k.Name == "Set" // nil alone is no element type
+	if !oneNil && (len(args) < 2 || litKind(args[0]) != "" && !slices.ContainsFunc(args, func(a parser.Node) bool { return litKind(a) != litKind(args[0]) })) {
 		return nil
 	}
 	if _, kw := args[len(args)-1].(*parser.KeywordHashNode); kw {
