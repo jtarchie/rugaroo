@@ -49,17 +49,39 @@ func (f *fctx) genOrAssignTo(n parser.Node, cur expr, iv *Ivar, value parser.Nod
 		}
 		f.assignTo(to, f.coerceX(value, v, want))
 		for _, w := range written {
-			w(expr{x: cur.x, typ: want})
+			w(f.justSet(expr{x: cur.x, typ: want}, v))
 		}
 	}
 	f.leaveBlock(saved)
 	f.indent--
 	f.closeBlock()
-	if isOpt(cur.typ) && !isAny(elem) && !isOpt(v.typ) && !isNil(v.typ) {
-		return withDeref(cur.x, cur.typ, expr{typ: elem, done: true})
+	if v.noreturn && !isOpt(cur.typ) {
+		return expr{x: cur.x, typ: cur.typ, done: true}
 	}
-	if u, ok := cur.typ.(TUnion); ok && !v.noreturn && !isOpt(v.typ) && !isNil(v.typ) && !unionFalsy(v.typ) && slices.ContainsFunc(u.Members, isNil) {
-		// set or already truthy: its nil member is gone (decision 241)
+	return f.settled(cur, v) // set or already truthy: its nil member is gone (decision 241)
+}
+
+// justSet is cur right after `cur = v`, for the writer: v's own member of a union, which a parameter typed by its calls may be.
+func (f *fctx) justSet(cur, v expr) expr {
+	if u, ok := cur.typ.(TUnion); ok {
+		if _, ok := v.typ.(TClass); ok && !isAny(v.typ) && !isNil(v.typ) && slices.ContainsFunc(u.Members, func(m Type) bool { return typeEq(m, v.typ) }) {
+			return expr{x: &ast.TypeAssertExpr{X: xOf(cur), Type: f.c.goTypeX(v.typ)}, typ: v.typ, done: true}
+		}
+	}
+	return f.settled(cur, v)
+}
+
+// settled is cur after `cur ||= v`: without its nil when v is never nil.
+func (f *fctx) settled(cur, v expr) expr {
+	if isOpt(cur.typ) && !isAny(stripOpt(cur.typ)) && !isOpt(v.typ) && !isNil(v.typ) {
+		return withDeref(cur.x, cur.typ, expr{typ: stripOpt(cur.typ), done: true})
+	}
+	return f.unionSet(cur, v)
+}
+
+// unionSet is cur once v is stored in it: a union without its nil member when v is never nil.
+func (f *fctx) unionSet(cur, v expr) expr {
+	if u, ok := cur.typ.(TUnion); ok && !isOpt(v.typ) && !isNil(v.typ) && !unionFalsy(v.typ) && slices.ContainsFunc(u.Members, isNil) {
 		rest := unionOf(slices.DeleteFunc(slices.Clone(u.Members), isNil)...)
 		if isUnion(rest) {
 			return expr{x: cur.x, typ: rest, done: true}
@@ -69,6 +91,18 @@ func (f *fctx) genOrAssignTo(n parser.Node, cur expr, iv *Ivar, value parser.Nod
 		}
 	}
 	return expr{x: cur.x, typ: cur.typ, done: true}
+}
+
+// writeNilRead is `recv.x ||= v` (or `recv[k] ||= v`) whose reader answers only nil: the read runs, then the write always does.
+func (f *fctx) writeNilRead(n parser.Node, cur expr, value parser.Node, write func(expr)) expr {
+	f.emitExprStmt(n, cur)
+	v := f.valueOf(f.genExpr(value, nil))
+	if v.noreturn {
+		return v
+	}
+	v.x = f.pinX(v.x)
+	write(v)
+	return expr{x: v.x, typ: v.typ, lit: v.lit, done: true}
 }
 
 func (f *fctx) genOrAssignLocal(n *parser.LocalVariableOrWriteNode) expr {
@@ -219,15 +253,19 @@ func (f *fctx) genOrAssignAttr(n *parser.CallOrWriteNode) expr {
 	defer f.orderOperands(n)()
 	recv := f.attrRecv(n, n.Receiver, n.IsSAFE_NAVIGATION(), n.ReadName)
 	cur := f.genMethodCall(n, recv, n.ReadName, nil, nil)
-	if !isAny(cur.typ) && !isOpt(cur.typ) && !isClass(cur.typ, "Boolean") {
-		return cur // never nil or false: the writer never runs
-	}
 	if f.nilGuarded[n] && isOpt(recv.typ) { // as in genOpAssignAttr
 		recv = withDeref(recv.x, recv.typ, expr{typ: stripOpt(recv.typ)})
 	}
+	write := func(v expr) { f.callWriter(n, recv, n.WriteName, v) }
+	switch {
+	case isNil(cur.typ) || isVoid(cur.typ):
+		return f.writeNilRead(n, cur, n.Value, write)
+	case f.truthyQuiet(cur) == nil:
+		return cur // never nil or false: the writer never runs
+	}
 	tmp := f.newTmp()
 	f.define(goExpr(tmp), nodeOf(cur))
-	return f.genOrAssign(n, expr{x: goExpr(tmp), typ: cur.typ}, n.Value, func(v expr) { f.callWriter(n, recv, n.WriteName, v) })
+	return f.genOrAssign(n, expr{x: goExpr(tmp), typ: cur.typ}, n.Value, write)
 }
 
 // noGo reports x writes no Go: nil, or an empty leaf.
@@ -242,9 +280,15 @@ func isNilIdent(x ast.Expr) bool {
 	return ok && id.Name == "nil"
 }
 
-// genAndAssign is `t &&= v` on the reader's value cur, held in a temporary: the writer runs with v only when cur is
-// truthy, and the value is cur's temporary after.
-func (f *fctx) genAndAssign(n parser.Node, cur expr, value parser.Node, write func(expr)) expr {
+// genAndAssign is `t &&= v` on the reader's value: the writer runs with v only when it is truthy, and the value is the
+// temporary that holds it.
+func (f *fctx) genAndAssign(n parser.Node, read expr, value parser.Node, write func(expr)) expr {
+	if isNil(read.typ) || isVoid(read.typ) { // never truthy: only the read runs
+		f.emitExprStmt(n, read)
+		return expr{x: leaf("nil"), typ: TNil{}, lit: true, done: true}
+	}
+	cur := expr{x: goExpr(f.newTmp()), typ: read.typ}
+	f.define(cur.x, nodeOf(read))
 	elem := stripOpt(cur.typ)
 	var cond ast.Expr
 	switch {
@@ -269,11 +313,7 @@ func (f *fctx) genAndAssign(n parser.Node, cur expr, value parser.Node, write fu
 		f.exprStmt(nodeOf(v))
 	} else {
 		f.assignTo(cur.x, f.coerceX(value, v, cur.typ))
-		if isOpt(cur.typ) && !isAny(elem) && !isOpt(v.typ) && !isNil(v.typ) {
-			write(withDeref(cur.x, cur.typ, expr{typ: elem})) // just assigned: not nil
-		} else {
-			write(cur)
-		}
+		write(f.justSet(cur, v))
 	}
 	f.leaveBlock(saved)
 	if !noGo(cond) {
@@ -291,9 +331,7 @@ func (f *fctx) genAndAssignAttr(n *parser.CallAndWriteNode) expr {
 	if f.nilGuarded[n] && isOpt(recv.typ) { // as in genOpAssignAttr
 		recv = withDeref(recv.x, recv.typ, expr{typ: stripOpt(recv.typ)})
 	}
-	tmp := f.newTmp()
-	f.define(goExpr(tmp), nodeOf(cur))
-	return f.genAndAssign(n, expr{x: goExpr(tmp), typ: cur.typ}, n.Value, func(v expr) { f.callWriter(n, recv, n.WriteName, v) })
+	return f.genAndAssign(n, cur, n.Value, func(v expr) { f.callWriter(n, recv, n.WriteName, v) })
 }
 
 // genIndexAndWrite: `h[k] &&= v` is `h[k] && h[k] = v`, with h and k evaluated once.
@@ -302,9 +340,7 @@ func (f *fctx) genIndexAndWrite(n *parser.IndexAndWriteNode) expr {
 	defer f.orderOperands(n)()
 	recv, as := f.indexOperands(n, n.Receiver, n.Arguments, n.Block, n.IsSAFE_NAVIGATION())
 	cur := f.genMethodCall(n, recv, "[]", as, nil)
-	tmp := f.newTmp()
-	f.define(goExpr(tmp), nodeOf(cur))
-	return f.genAndAssign(n, expr{x: goExpr(tmp), typ: cur.typ}, n.Value, func(v expr) {
+	return f.genAndAssign(n, cur, n.Value, func(v expr) {
 		f.emitExprStmt(n, f.genMethodCall(n, recv, "[]=", append(slices.Clone(as), &exprNode{Node: n.Value, e: v}), nil))
 	})
 }
@@ -337,18 +373,22 @@ func (f *fctx) genIndexOrWrite(n *parser.IndexOrWriteNode) expr {
 	defer f.orderOperands(n)()
 	recv, as := f.indexOperands(n, n.Receiver, n.Arguments, n.Block, n.IsSAFE_NAVIGATION())
 	cur := f.genMethodCall(n, recv, "[]", as, nil)
-	if !isAny(cur.typ) && !isOpt(cur.typ) && !isClass(cur.typ, "Boolean") {
-		return cur // never nil or false: the writer never runs
-	}
-	tmp := f.newTmp()
-	f.define(goExpr(tmp), nodeOf(cur))
 	recv = f.readGuarded(n, recv)
-	return f.genOrAssign(n, expr{x: goExpr(tmp), typ: cur.typ}, n.Value, func(v expr) {
+	write := func(v expr) {
 		if isOpt(v.typ) && !isAny(stripOpt(v.typ)) {
 			v = withDeref(v.x, v.typ, expr{typ: stripOpt(v.typ)}) // just assigned: not nil
 		}
 		f.emitExprStmt(n, f.genMethodCall(n, recv, "[]=", append(slices.Clone(as), &exprNode{Node: n.Value, e: v}), nil))
-	})
+	}
+	switch {
+	case isNil(cur.typ) || isVoid(cur.typ):
+		return f.writeNilRead(n, cur, n.Value, write)
+	case f.truthyQuiet(cur) == nil:
+		return cur // never nil or false: the writer never runs
+	}
+	tmp := f.newTmp()
+	f.define(goExpr(tmp), nodeOf(cur))
+	return f.genOrAssign(n, expr{x: goExpr(tmp), typ: cur.typ}, n.Value, write)
 }
 
 // genIndexOpWrite: `a[i] += v` is `a[i] = a[i] + v`, with a and i evaluated once; its value is the new one.
