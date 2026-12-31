@@ -244,6 +244,10 @@ func (c *Compiler) defGraph() *callGraph {
 		})
 	}
 	g.callers["initialize"] = append(g.callers["initialize"], "new")
+	for name, callers := range g.callers { // one entry a def, not one a call: writersOf walks them for every variable
+		slices.Sort(callers)
+		g.callers[name] = slices.Compact(callers)
+	}
 	g.stirs = g.stirring(bodies)
 	c.orderGraph = g
 	return g

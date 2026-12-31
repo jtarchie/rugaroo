@@ -327,6 +327,9 @@ func (c *Compiler) overrideYieldShape(m *Method) (int, bool, *Method, bool) {
 		// so passed the posted block one of its two values (decision 257)
 		return 0, false, nil, false
 	}
+	if k := m.Owner; !k.IsModule && len(k.Subclasses) == 0 && len(k.TypeParams) == 0 && !k.isTemplate() { // nothing is below it, as with most of rubocop's cops
+		return 0, false, nil, false
+	}
 	for _, cls := range c.classList {
 		o := cls.Methods[m.Name]
 		if cls == m.Owner || o == nil || o == m || o.Node == nil || !cls.isSubclassOf(m.Owner) || !sameParamShape(o, m) {
