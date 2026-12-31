@@ -1616,6 +1616,12 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 			benv = openEnv(rc.C, e, maps.Clone(env))
 		}
 		bt := g.block(m, b, e.M.Block, benv)
+		if isFold(n) && bt != nil && !holdsUnknown(bt) {
+			if pair, ok := foldedPair(recv); ok && !holdsUnknown(pair) && !typeEq(bt, pair) { // pairFold: the accumulator is untyped
+				g.block(m, b, &BlockSig{Params: []Type{TAny{}, e.M.Block.Params[1]}, Ret: TAny{}}, benv)
+				return TAny{}
+			}
+		}
 		if e.M.Block.Ret != nil && bt != nil {
 			unify(e.M.Block.Ret, bt, env)
 		}

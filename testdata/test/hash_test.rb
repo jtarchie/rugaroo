@@ -3071,3 +3071,27 @@ module HashTests
     end
   end
 end
+
+module HashTests
+  # inject with no initial value over pairs: the accumulator is whatever the block answers.
+  class FoldPairsTest < Minitest::Test
+    def folded(hash) = hash.reduce { |a, b| a + b }
+
+    def test_fold
+      h = { a: 1, b: 2 }
+      assert_equal [:a, 1, :b, 2], folded(h)
+      assert_equal [:a, 1, :b, 2], h.inject(:+)
+      assert_equal [[:a, 1], [:b, 2]], h.inject { |a, b| [a, b] }
+      assert_equal "[:a, 1][:b, 2]", h.reduce { |a, b| a.to_s + b.to_s }
+      assert_equal [:b, 2], h.reduce { |a, b| a.last > b.last ? a : b }
+      assert_equal [:a, 3], h.reduce { |(a, x), (_b, y)| [a, x + y] }
+      assert_equal [:a, 1], { a: 1 }.reduce { |_a, _b| 9 }
+      assert_nil({}.reduce { |a, _b| a })
+    end
+
+    def test_array_of_pairs
+      assert_equal [1, "a", 3, "b"], [[1, "a"], [3, "b"]].reduce { |a, b| a + b }
+      assert_equal [[:a, 1], 0, [:b, 2], 1], { a: 1, b: 2 }.each_with_index.reduce { |a, b| a + b }
+    end
+  end
+end

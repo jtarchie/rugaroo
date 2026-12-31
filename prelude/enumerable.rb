@@ -732,6 +732,25 @@ module Enumerable
 
   alias __reduce_0 __inject_0
 
+  # inject over pairs whose block answers something else than a pair (pairFold): __inject_same asks what the block
+  # answers for typed pairs, and is never called.
+  #: [A] () { (E, E) -> A } -> A
+  def __inject_same = raise
+
+  #: () { (untyped, E) -> untyped } -> untyped
+  def __inject_pairs = %x{
+    var acc any
+    first := true
+    for x := range self.Each() {
+      if first {
+        acc, first = any(x), false
+        continue
+      }
+      acc = blk(acc, x)
+    }
+    return acc
+  }
+
   #: [A] (A) { (E, A) -> void } -> A
   def each_with_object(memo)
     each { |x| yield(x, memo) }

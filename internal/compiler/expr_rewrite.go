@@ -169,6 +169,9 @@ func (f *fctx) callSugar(n *parser.CallNode, expected Type) (expr, bool) {
 	if c := f.injectSymbol(n); c != nil {
 		return f.genCall(c, expected), true
 	}
+	if c := f.pairFold(n); c != nil {
+		return f.genCall(c, expected), true
+	}
 	if to := renamedCall(n); to != "" {
 		c := *n
 		c.Name = to
@@ -239,6 +242,50 @@ func foldBySymbol(n *parser.CallNode, args []parser.Node, sym *parser.SymbolNode
 		c.Arguments = &parser.ArgumentsNode{Location: n.Arguments.Location, Arguments: args[:1]}
 	}
 	return &c
+}
+
+// isFold is `xs.inject { }` or `reduce` with no initial value.
+func isFold(n *parser.CallNode) bool {
+	return (n.Name == "inject" || n.Name == "reduce") && n.Receiver != nil && n.Block != nil && len(callArgs(n)) == 0
+}
+
+// foldedPair is the pair Enumerable's inject takes one by one from a receiver of type recv: a Hash's, an Array of pairs'.
+func foldedPair(recv Type) (TTuple, bool) {
+	rc, ok := recv.(TClass)
+	if !ok {
+		return TTuple{}, false
+	}
+	e := rc.C.lookup("__inject_same")
+	if e == nil || len(rc.C.TypeParams) != len(rc.Args) {
+		return TTuple{}, false
+	}
+	env := map[string]Type{}
+	for i, tp := range rc.C.TypeParams {
+		env[tp] = rc.Args[i]
+	}
+	el := subst(e.M.Block.Params[0], e.Env) // Enumerable's E in terms of the class's own parameters
+	t, ok := subst(el, env).(TTuple)
+	return t, ok
+}
+
+// pairFold is `{ a: 1, b: 2 }.reduce { |a, b| a + b }`, a fold of pairs whose block answers no pair of their types: the
+// accumulator is untyped, the Array MRI has there.
+func (f *fctx) pairFold(n *parser.CallNode) *parser.CallNode {
+	if !isFold(n) {
+		return nil
+	}
+	pair, ok := foldedPair(f.probeType(n.Receiver, nil))
+	if !ok {
+		return nil
+	}
+	same := *n
+	same.Name = "__inject_same"
+	var got expr
+	if err := f.attempt(func() { f.probe(func() { got = f.genExpr(&same, nil) }) }); err == nil && typeEq(got.typ, pair) {
+		return nil
+	}
+	same.Name = "__inject_pairs"
+	return &same
 }
 
 // sumOwners are the classes whose sum sumPlus may rewrite.
