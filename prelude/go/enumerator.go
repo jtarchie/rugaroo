@@ -106,6 +106,114 @@ func (g rbEnumGenerator) Inspect() String {
 	return String(fmt.Sprintf("#<Enumerator::Generator:%p>", &g))
 }
 
+// rbEnumMade is an Enumerator over what a method makes of its receiver (chunk_while): MRI's is one over a Generator.
+func rbEnumMade[E comparable](seq func(func(E) bool)) *Enumerator[E] {
+	return &Enumerator[E]{seq: seq, recv: rbEnumGenerator{}, meth: "each"}
+}
+
+// rbSliceSeq is seq's elements in runs, a new one started between two that cut is true for.
+func rbSliceSeq[E comparable](seq func(func(E) bool), cut func(E, E) bool) func(func(*Array[E]) bool) {
+	return func(yield func(*Array[E]) bool) {
+		var cur *Array[E]
+		var prev E
+		for x := range seq {
+			if cur != nil && !cut(prev, x) {
+				cur.s = append(cur.s, x)
+			} else {
+				if cur != nil && !yield(cur) {
+					return
+				}
+				cur = &Array[E]{s: []E{x}}
+			}
+			prev = x
+		}
+		if cur != nil {
+			yield(cur)
+		}
+	}
+}
+
+// rbChainPart is one sequence of an Enumerator::Chain: its elements, its size, and what inspect shows.
+type rbChainPart[E comparable] struct {
+	seq   func(func(E) bool)
+	size  func() *Integer
+	shown any
+}
+
+func rbChainOf[E comparable](a func(func(E) bool), shownA any, b func(func(E) bool), shownB any) *Enumerator_Chain[E] {
+	return &Enumerator_Chain[E]{parts: []rbChainPart[E]{{a, rbCountSize(shownA), shownA}, {b, rbCountSize(shownB), shownB}}}
+}
+
+// rbChainArg is the elements of one of chain's arguments.
+func rbChainArg[E comparable](v any) func(func(E) bool) {
+	switch x := v.(type) {
+	case *Range[E]:
+		return x.Each()
+	case *Enumerator[E]:
+		return x.seq
+	case *Enumerator_Chain[E]:
+		return x.Each()
+	}
+	xs, ok := rbConv[*Array[E]](v)
+	if !ok {
+		panic(rbConvError(v, "Array"))
+	}
+	return Array_Each(xs)
+}
+
+func rbChainSeq[E comparable](parts []rbChainPart[E]) func(func(E) bool) {
+	return func(yield func(E) bool) {
+		for _, p := range parts {
+			for x := range p.seq {
+				if !yield(x) {
+					return
+				}
+			}
+		}
+	}
+}
+
+func (c *Enumerator_Chain[E]) rbSize() *Integer {
+	total := Integer(0)
+	for _, p := range c.parts {
+		n := p.size()
+		if n == nil {
+			return nil
+		}
+		total += *n
+	}
+	return &total
+}
+
+// rbEnumProducer stands for MRI's Enumerator::Producer in inspect.
+type rbEnumProducer struct{}
+
+func (g rbEnumProducer) Inspect() String {
+	return String(fmt.Sprintf("#<Enumerator::Producer:%p>", &g))
+}
+
+// rbProduce is Enumerator.produce: first, then what step makes of each value, until it raises StopIteration.
+func rbProduce[E comparable](first func() E, step func(E) E, size any) *Enumerator[E] {
+	next := func(f func() E) (x E, ok bool) {
+		defer func() {
+			if r := recover(); r != nil {
+				if _, stop := r.(StopIterationI); !stop {
+					panic(r)
+				}
+			}
+		}()
+		return f(), true
+	}
+	e := &Enumerator[E]{recv: rbEnumProducer{}, meth: "each", seq: func(yield func(E) bool) {
+		x, ok := next(first)
+		for ok && yield(x) {
+			x, ok = next(func() E { return step(x) })
+		}
+	}}
+	e.size = rbEnumSizeArg(size)
+	return e
+}
+
 func rbEnumResult(res *any, recv any) any {
 	if res != nil {
 		return *res
@@ -179,10 +287,14 @@ func rbEnumSizeArg(size any) func() *Integer {
 		return nil
 	case Integer:
 		return rbSizeOf(n)
+	case Float: // Infinity: no size, which __size_endless shows as that
+		if math.IsInf(float64(n), 1) {
+			return nil
+		}
 	case *func() any:
 		return rbToEnumSize(n)
 	}
-	panic(NewNotImplementedError(Ref(String("an Enumerator's size is an Integer, nil or a Proc here"))))
+	panic(NewNotImplementedError(Ref(String("an Enumerator's size is an Integer, Float::INFINITY, nil or a Proc here"))))
 }
 
 // rbToEnumSize is the size a to_enum's block answers.
@@ -391,6 +503,10 @@ func rbCycleSeq[E comparable](seq func(func(E) bool), n *Integer) func(func(E) b
 }
 
 type Enumerator_Any interface{ _ToAny() *Enumerator[any] }
+
+type Enumerator_Chain_Any interface {
+	_ToAny() *Enumerator_Chain[any]
+}
 
 type Enumerator_Yielder_Any interface {
 	_ToAny() *Enumerator_Yielder[any]

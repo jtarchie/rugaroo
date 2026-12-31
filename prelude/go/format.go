@@ -250,7 +250,8 @@ func rbFormatSpec(flags string, width int, hasWidth bool, prec int, hasPrec bool
 // rbFormatOne formats v for one directive; spec is its flags, width and precision.
 func rbFormatOne(spec string, verb byte, v any) string {
 	if verb == 'f' {
-		if r, ok := v.(*Rational); ok {
+		switch r := v.(type) { // a case, not an assertion: the pruner drops it where the program has no Rational
+		case *Rational:
 			return rbFormatRat(spec, r)
 		}
 	}

@@ -271,6 +271,16 @@ class Range < Object
     return rbRangeIntCount(b, e)
   }
 
+  # size of a range without an end.
+  #: () -> untyped
+  def __size_endless = __endless_ints? ? Float::INFINITY : size
+
+  #: () -> bool
+  def __endless_ints? = %x{
+    _, _, open, ok := rbRangeInts(self)
+    return Boolean(ok && open)
+  }
+
   #: () -> Integer
   def count = %x{
     if b, e, open, ok := rbRangeInts(self); ok && !open {

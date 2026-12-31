@@ -74,7 +74,7 @@ ruby/spec numbers: `go run ./cmd/rubyspec core` on 2026-12-15 (commit 8f3bdda4, 
 | `Set` | stable | 87 of 105 (83%) | 71 | Core, as in MRI 4.0. |
 | `Struct`, `Data` | stable | 134 of 163 (82%) | 95 |  |
 | `Enumerable` | stable | 251 of 347 (72%) | 189 | Every sort is stable: `sort`, `sort!`, `sort_by`, `sort_by!`, and `min`/`max`/`min_by`/`max_by` with a count keep equal elements in their original order. MRI's sort is unstable and its tie order depends on the platform's `qsort_r`, so tied elements can come out in another order than MRI's ([decision 594](decisions/594.md)). |
-| `Enumerator`, `Enumerator::Lazy`, arithmetic sequences | stable | 110 of 154 (71%) | 192 | `next`/`peek`, `Enumerator.new` generators. |
+| `Enumerator`, `Enumerator::Lazy`, arithmetic sequences | stable | 110 of 154 (71%) | 192 | `next`/`peek`, `Enumerator.new` and `Enumerator.produce` generators, `e1 + e2` and `chain` (`Enumerator::Chain`, [decision 641](decisions/641.md)). |
 | `Comparable` | stable | 17 of 20 (85%) | 34 | |
 | `Regexp`, `MatchData` | stable | 304 of 381 (80%) | 59 | Ruby syntax translated to Go's regexp engines. `Regexp.timeout=` and `Regexp.new(src, timeout:)` bound only backtracking patterns (backreferences, lookaround); the rest run in linear time and never time out ([decision 590](decisions/590.md)). |
 | `Time` | stable | 430 of 527 (82%) | 125 |  |
@@ -99,7 +99,7 @@ ruby/spec numbers: `go run ./cmd/rubyspec core` on 2026-12-15 (commit 8f3bdda4, 
 | `Binding`, `TracePoint`, refinements | not supported | 0 of 59 (0%) | 103 | Need an interpreter at run time. |
 | `IO::Buffer` | experimental | 160 of 165 (97%) | 20 | Bytes in memory shared by a buffer and its slices ([142](../examples/142_io_buffer/main.rb), [decision 577](decisions/577.md)): `map` reads the file once, so writes to a SHARED mapping do not reach the file, and a String given to `for` with a block is not changed by the buffer's writes. |
 | `ObjectSpace::WeakKeyMap`, `Enumerator::Product` | stable | 54 of 60 (90%) | 11 | Loaded when a file names them ([decision 578](decisions/578.md)). |
-| `ObjectSpace::WeakMap`, `Enumerator::Chain` | not supported | 9 of 32 (28%) | 9 | Not written yet, except an `ObjectSpace::WeakMap` that holds its values strongly; `WeakRef` (`require "weakref"`) covers weak references. |
+| `ObjectSpace::WeakMap` | not supported | 9 of 32 (28%) | 9 | Not written yet, except an `ObjectSpace::WeakMap` that holds its values strongly; `WeakRef` (`require "weakref"`) covers weak references. |
 
 `Integer` is 64-bit: overflow raises `RangeError` unless the program opts into
 `--int-overflow=wrap` (stable) or `promote` (Bignum, experimental;

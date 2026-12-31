@@ -1468,6 +1468,10 @@ func (g *typeGraph) send(m *Method, n *parser.CallNode, recv Type, args []Type) 
 
 func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type) Type {
 	n = g.c.spreadIter(recv, n)
+	if name := g.c.sizeOf(m.File, recv, n, n.Name); name != n.Name {
+		call := *n
+		call.Name, n = name, &call
+	}
 	t := g.callOn0(m, n, recv, args)
 	if !g.resolved && t != nil && holdsUntyped(t) && holdsUnknown(recv) { // `{}.sort_by { }.to_h` before anything is stored: not known yet, not untyped for good
 		return tgUnknown

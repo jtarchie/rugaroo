@@ -511,6 +511,42 @@ class Array < Object
     out
   end
 
+  # Without a block, an Enumerator that builds each Array as it is asked for, its size counted (decision 641).
+  #: (Integer) -> Enumerator[Array[E]]
+  def combination(k) = %x{
+    return rbArrayEnum(self, "combination", &k, func() *Integer { return rbChoose(len(self.s), int(k)) }, func(yield func(*Array[E]) bool) {
+      rbEachCombination(slices.Clone(self.s), int(k), yield)
+    })
+  }
+
+  #: () -> Enumerator[Array[E]]
+  def permutation = %x{
+    return rbArrayEnum(self, "permutation", nil, func() *Integer { return rbArrange(len(self.s), len(self.s)) }, func(yield func(*Array[E]) bool) {
+      rbEachPermutation(slices.Clone(self.s), len(self.s), yield)
+    })
+  }
+
+  #: (Integer) -> Enumerator[Array[E]]
+  def __permutation_1(k) = %x{
+    return rbArrayEnum(self, "permutation", &k, func() *Integer { return rbArrange(len(self.s), int(k)) }, func(yield func(*Array[E]) bool) {
+      rbEachPermutation(slices.Clone(self.s), int(k), yield)
+    })
+  }
+
+  #: (Integer) -> Enumerator[Array[E]]
+  def repeated_combination(k) = %x{
+    return rbArrayEnum(self, "repeated_combination", &k, func() *Integer { return rbRepeatedSize(len(self.s), int(k), true) }, func(yield func(*Array[E]) bool) {
+      rbEachRepeated(slices.Clone(self.s), int(k), true, yield)
+    })
+  }
+
+  #: (Integer) -> Enumerator[Array[E]]
+  def repeated_permutation(k) = %x{
+    return rbArrayEnum(self, "repeated_permutation", &k, func() *Integer { return rbRepeatedSize(len(self.s), int(k), false) }, func(yield func(*Array[E]) bool) {
+      rbEachRepeated(slices.Clone(self.s), int(k), false, yield)
+    })
+  }
+
   # combination, permutation, repeated_combination and repeated_permutation with a block (decision 581): each one a
   # fresh Array, streamed from a copy of self as MRI's (so a break stops it and memory is the one being built); self.
   #: (Integer) { (Array[E]) -> void } -> self

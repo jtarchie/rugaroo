@@ -593,8 +593,8 @@ module Enumerable
     end
   end
 
-  # chain: self's elements, then each other's (ponytail: an eager Array's Enumerator; MRI's Enumerator::Chain is lazy,
-  # which only an infinite or side-effecting source can tell).
+  # chain: self's elements, then each other's. A program that calls chain by name loads the lazy Enumerator::Chain
+  # instead (prelude/enumerator_chain.rb, decision 641); this one serves a call by a computed name.
   #: (*Array[E]) -> Enumerator[E]
   def chain(*others) = (to_a + others.flatten(1)).each
 
@@ -1083,57 +1083,16 @@ module Enumerable
     return out
   }
 
-  #: () { (E, E) -> bool } -> Array[Array[E]]
-  def chunk_while = %x{
-    out := &Array[*Array[E]]{}
-    var cur *Array[E]
-    var prev E
-    for x := range self.Each() {
-      if cur != nil && bool(blk(prev, x)) {
-        cur.s = append(cur.s, x)
-      } else {
-        cur = &Array[E]{s: []E{x}}
-        out.s = append(out.s, cur)
-      }
-      prev = x
-    }
-    return out
-  }
+  # chunk_while, slice_when, slice_before, slice_after and chunk answer an Enumerator that asks the block as it goes, as MRI's.
+  #: () { (E, E) -> bool } -> Enumerator[Array[E]]
+  def chunk_while = %x{ return rbEnumMade(rbSliceSeq(self.Each(), func(a, b E) bool { return !bool(blk(a, b)) })) }
 
-  #: () { (E, E) -> bool } -> Array[Array[E]]
-  def slice_when = %x{
-    out := &Array[*Array[E]]{}
-    var cur *Array[E]
-    var prev E
-    for x := range self.Each() {
-      if cur != nil && !bool(blk(prev, x)) {
-        cur.s = append(cur.s, x)
-      } else {
-        cur = &Array[E]{s: []E{x}}
-        out.s = append(out.s, cur)
-      }
-      prev = x
-    }
-    return out
-  }
+  #: () { (E, E) -> bool } -> Enumerator[Array[E]]
+  def slice_when = %x{ return rbEnumMade(rbSliceSeq(self.Each(), func(a, b E) bool { return bool(blk(a, b)) })) }
 
   alias find_all select
 
   alias filter select
-
-  # Eager: an Array of every combination, not an Enumerator.
-  #: (Integer) -> Array[Array[E]]
-  def combination(k) = %x{ return rbCombinations(slices.Collect(self.Each()), int(k)) }
-
-  # Eager, in MRI's order.
-  #: (Integer) -> Array[Array[E]]
-  def __permutation_1(k) = %x{ return rbPermutations(slices.Collect(self.Each()), int(k)) }
-
-  #: () -> Array[Array[E]]
-  def permutation = %x{
-    all := slices.Collect(self.Each())
-    return rbPermutations(all, len(all))
-  }
 
   # Array's values_at (Hash has its own): a Go instantiation cycle forbids
   # an Array[E] method building an Array[E?], so it lives here.
@@ -1207,8 +1166,8 @@ module Enumerable
     all.each { |x| yield x } while true
   end
 
-  # Blockless: its size is MRI's (the count times n, 0 when empty or n <= 0). ponytail: endless (n nil) is nil, where
-  # MRI's is Float::INFINITY, which Enumerator#size's Integer? cannot hold.
+  # Blockless: its size is MRI's (the count times n, 0 when empty or n <= 0); endless (n nil) is nil, which
+  # Enumerator#__size_endless shows as Infinity.
   #: (?Integer?) -> Enumerator[E]
   def __cycle_enum(n = nil)
     count = to_a.size
@@ -1236,77 +1195,91 @@ module Enumerable
     return e
   }
 
-  #: () { (E) -> bool } -> Array[Array[E]]
+  #: () { (E) -> bool } -> Enumerator[Array[E]]
   def slice_before = %x{
-    out := &Array[*Array[E]]{}
-    var cur *Array[E]
-    for x := range self.Each() {
-      if cur == nil || bool(blk(x)) {
-        cur = &Array[E]{}
-        out.s = append(out.s, cur)
+    return rbEnumMade(func(yield func(*Array[E]) bool) {
+      var cur *Array[E]
+      for x := range self.Each() {
+        if bool(blk(x)) && cur != nil {
+          if !yield(cur) {
+            return
+          }
+          cur = nil
+        }
+        if cur == nil {
+          cur = &Array[E]{}
+        }
+        cur.s = append(cur.s, x)
       }
-      cur.s = append(cur.s, x)
-    }
-    return out
+      if cur != nil {
+        yield(cur)
+      }
+    })
   }
 
-  #: () { (E) -> bool } -> Array[Array[E]]
+  #: () { (E) -> bool } -> Enumerator[Array[E]]
   def slice_after = %x{
-    out := &Array[*Array[E]]{}
-    var cur *Array[E]
-    for x := range self.Each() {
-      if cur == nil {
-        cur = &Array[E]{}
-        out.s = append(out.s, cur)
+    return rbEnumMade(func(yield func(*Array[E]) bool) {
+      var cur *Array[E]
+      for x := range self.Each() {
+        if cur == nil {
+          cur = &Array[E]{}
+        }
+        cur.s = append(cur.s, x)
+        if bool(blk(x)) {
+          if !yield(cur) {
+            return
+          }
+          cur = nil
+        }
       }
-      cur.s = append(cur.s, x)
-      if bool(blk(x)) {
-        cur = nil
+      if cur != nil {
+        yield(cur)
       }
-    }
-    return out
+    })
   }
 
   # Consecutive runs by key; a nil key drops the element, as in MRI.
-  #: [K] () { (E) -> K? } -> Array[[K, Array[E]]]
+  #: [K] () { (E) -> K? } -> Enumerator[[K, Array[E]]]
   def chunk = %x{
-    out := &Array[Tuple2[K, *Array[E]]]{}
-    var cur *Array[E]
-    var last K
-    for x := range self.Each() {
-      k := blk(x)
-      alone := false
-      if k != nil {
-        if s, ok := any(*k).(Symbol); ok && strings.HasPrefix(string(s), "_") {
-          switch s {
-          case "_separator":
-            k = nil
-          case "_alone":
-            alone = true
-          default:
-            panic(NewRuntimeError(Ref(String("symbols beginning with an underscore are reserved"))))
+    return rbEnumMade(func(yield func(Tuple2[K, *Array[E]]) bool) {
+      var cur *Array[E]
+      var last K
+      flush := func() bool {
+        out := cur
+        cur = nil
+        return out == nil || yield(Tuple2[K, *Array[E]]{last, out})
+      }
+      for x := range self.Each() {
+        k := blk(x)
+        alone := false
+        if k != nil {
+          if s, ok := any(*k).(Symbol); ok && strings.HasPrefix(string(s), "_") {
+            switch s {
+            case "_separator":
+              k = nil
+            case "_alone":
+              alone = true
+            default:
+              panic(NewRuntimeError(Ref(String("symbols beginning with an underscore are reserved"))))
+            }
+          }
+        }
+        if k != nil && !alone && cur != nil && bool(rbEq(last, *k)) {
+          cur.s = append(cur.s, x)
+          continue
+        }
+        if !flush() {
+          return
+        }
+        if k != nil {
+          cur, last = &Array[E]{s: []E{x}}, *k
+          if alone && !flush() {
+            return
           }
         }
       }
-      switch {
-      case k == nil:
-        cur = nil
-      case alone:
-        out.s = append(out.s, Tuple2[K, *Array[E]]{*k, &Array[E]{s: []E{x}}})
-        cur = nil
-      case cur != nil && bool(rbEq(last, *k)):
-        cur.s = append(cur.s, x)
-      default:
-        cur, last = &Array[E]{s: []E{x}}, *k
-        out.s = append(out.s, Tuple2[K, *Array[E]]{*k, cur})
-      }
-    }
-    return out
+      flush()
+    })
   }
-
-  #: (Integer) -> Array[Array[E]]
-  def repeated_combination(k) = %x{ return rbRepeated(slices.Collect(self.Each()), int(k), true) }
-
-  #: (Integer) -> Array[Array[E]]
-  def repeated_permutation(k) = %x{ return rbRepeated(slices.Collect(self.Each()), int(k), false) }
 end

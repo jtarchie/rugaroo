@@ -455,8 +455,13 @@ class Integer < Object
     }
   }
 
-  #: (Integer, ?Integer) -> Enumerator::ArithmeticSequence[Integer]
-  def __step_enum(limit, by = 1) = %x{ return rbArithNum(self, limit, by, by != 1) }
+  #: (?Integer?, ?Integer) -> Enumerator::ArithmeticSequence[Integer]
+  def __step_enum(limit = nil, by = 1) = %x{
+    if !limit.ok {
+      return rbArithNumKw(self, limit, limit, by, by != 1)
+    }
+    return rbArithNum(self, limit.v, by, by != 1)
+  }
 
   # `n.step(by: 3, to: 10)`: the keyword form; no bound loops until the block breaks.
   #: (?Integer?, ?by: Integer, ?to: Integer?) { (Integer) -> void } -> void

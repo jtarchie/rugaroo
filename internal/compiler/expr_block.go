@@ -351,6 +351,9 @@ func fixedWidth(n parser.Node) int {
 	if !ok {
 		return 0
 	}
+	if c.Name == "produce" && isTopConst(c.Receiver, "Enumerator") {
+		return producedWidth(c)
+	}
 	if fixedPassNames[c.Name] && len(callArgs(c)) == 0 {
 		if r, ok := c.Receiver.(*parser.CallNode); ok && r.Block == nil && fixedWidthNames[r.Name] {
 			c = r
@@ -365,6 +368,41 @@ func fixedWidth(n parser.Node) int {
 		}
 	}
 	return 0
+}
+
+// producedWidth is the length of every Array `Enumerator.produce([0, 1]) { |a, b| [b, a + b] }` makes: its first
+// value's, where the block ends in a literal of that length too.
+func producedWidth(c *parser.CallNode) int {
+	args := callArgs(c)
+	b, ok := c.Block.(*parser.BlockNode)
+	if !ok || len(args) == 0 {
+		return 0
+	}
+	body, ok := b.Body.(*parser.StatementsNode)
+	if !ok || len(body.Body) == 0 {
+		return 0
+	}
+	w := literalWidth(args[0])
+	leaves := false
+	walkNode(body, func(n parser.Node) (bool, bool) {
+		if _, ok := n.(*parser.NextNode); ok {
+			leaves = true
+		}
+		return false, true
+	})
+	if leaves || w != literalWidth(body.Body[len(body.Body)-1]) {
+		return 0
+	}
+	return w
+}
+
+// literalWidth is an Array literal's length, 0 for anything else.
+func literalWidth(n parser.Node) int {
+	a, ok := n.(*parser.ArrayNode)
+	if !ok || slices.ContainsFunc(a.Elements, isSplat) {
+		return 0
+	}
+	return len(a.Elements)
 }
 
 // bindFixedSplat splats a yielded Array known to hold at least len(names) elements: each param is its element, not

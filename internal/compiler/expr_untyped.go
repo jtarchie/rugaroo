@@ -872,7 +872,11 @@ func (f *fctx) enumWithoutBlock(n parser.Node, m *Method) bool {
 // takesElems reports whether cls's name, an included module's, takes containers of cls's own element type.
 func takesElems(cls *Class, name string) bool {
 	e := cls.lookup(name)
-	return e != nil && e.Owner.IsModule && slices.ContainsFunc(e.M.Params, func(p Param) bool { _, cont := p.Type.(TClass); return cont && mentionsVar(p.Type) })
+	return e != nil && e.Owner.IsModule && slices.ContainsFunc(e.M.Params, func(p Param) bool {
+		_, cont := p.Type.(TClass)
+		_, several := p.Type.(TUnion)
+		return (cont || several) && mentionsVar(p.Type)
+	})
 }
 
 // anySpread is args as one []any when any of them is a splat: each splat's elements (an Array's own, else rbSplatAny's

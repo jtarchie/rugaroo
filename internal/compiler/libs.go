@@ -21,6 +21,7 @@ import (
 var preludeLibs = map[string]string{
 	"json":                     "prelude/json.rb",
 	"__errno_process":          "prelude/errno_process.rb",
+	"__enumerator_chain":       "prelude/enumerator_chain.rb",   // no require: the program calls chain or adds to an Enumerator (decision 641)
 	"__enumerator_product":     "prelude/enumerator_product.rb", // no require: the program names Enumerator::Product or calls Enumerator.product (decision 578)
 	"__weakkeymap":             "prelude/weakkeymap.rb",         // no require: the program names ObjectSpace::WeakKeyMap (decision 578)
 	"__reflection":             "prelude/reflection.rb",         // no require: a private_methods/protected_methods call (requireScan.visit, decision 416)
@@ -372,7 +373,7 @@ func (sc *requireScan) visit(f *File, n parser.Node) {
 	if call, ok := n.(*parser.CallNode); ok && unlinksPath(call) {
 		sc.lib("__errno_process") // unlink(2) of a directory is EPERM on macOS (decision 339)
 	}
-	if lib := mentionedCoreLib(n); lib != "" {
+	if lib := mentionedCoreLib(f, n); lib != "" {
 		sc.lib(lib) // decision 578
 	}
 	if lib := namedCoreLib(n); lib != "" {
@@ -393,8 +394,8 @@ func (sc *requireScan) visit(f *File, n parser.Node) {
 }
 
 // mentionedCoreLib is the on-mention core library n names (decision 578): `Enumerator::Product`, `Enumerator.product`,
-// `ObjectSpace::WeakKeyMap`; "" for anything else.
-func mentionedCoreLib(n parser.Node) string {
+// `ObjectSpace::WeakKeyMap`, an Enumerator's chain or +; "" for anything else.
+func mentionedCoreLib(f *File, n parser.Node) string {
 	switch n := n.(type) {
 	case *parser.ConstantPathNode:
 		if n.Name != nil {
@@ -404,11 +405,14 @@ func mentionedCoreLib(n parser.Node) string {
 		if n.Name == "product" && constName(n.Receiver) == "Enumerator" {
 			return "__enumerator_product"
 		}
+		if f.chainMention(n) {
+			return "__enumerator_chain"
+		}
 	}
 	return ""
 }
 
-var onMentionLibs = map[string]string{"Enumerator::Product": "__enumerator_product", "ObjectSpace::WeakKeyMap": "__weakkeymap"}
+var onMentionLibs = map[string]string{"Enumerator::Chain": "__enumerator_chain", "Enumerator::Product": "__enumerator_product", "ObjectSpace::WeakKeyMap": "__weakkeymap"}
 
 // require handles one require/require_relative call: a lib name is recorded; a file is read, parsed and walked.
 func (sc *requireScan) require(f *File, call *parser.CallNode, top bool) {
