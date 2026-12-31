@@ -1,5 +1,5 @@
-# Vendored RBS for kramdown 2.5 (docs/design.md decisions 160, 333): the gem ships none, and untyped elements made
-# every `el.children`, `el.type` and `el.attr` a dynamic call. Only what holds for every caller under MRI.
+# What gem_rbs_collection's kramdown signatures (sig/collection.zip) leave out or get wrong (decisions 160, 333, 653).
+# Only what holds for every caller under MRI.
 module Kramdown
   class Element
     @type: Symbol
@@ -7,15 +7,9 @@ module Kramdown
     @attr: Hash[String, untyped]?
     @options: Hash[Symbol, untyped]?
     @children: Array[Kramdown::Element] # update_tree's `map! { ... }.flatten!` is one step (decision 482)
-    attr_accessor type: Symbol
-    attr_accessor value: untyped
-    attr_accessor children: Array[Kramdown::Element]
+    # the community's say Hash[String, String]; an ordered list's `start` is an Integer (decision 653)
     def initialize: (Symbol type, ?untyped value, ?Hash[String, untyped]? attr, ?Hash[Symbol, untyped]? options) -> void
     def attr: () -> Hash[String, untyped]
-    def options: () -> Hash[Symbol, untyped]
-    def self.category: (Kramdown::Element el) -> Symbol?
-    def block?: () -> bool
-    def span?: () -> bool
   end
 
   # The option definitions `define` adds (name.to_sym => Definition) and the defaults built from them (decision 394):
