@@ -72,7 +72,12 @@ class Float < Object
 
   # A negative base with a fractional exponent is a Complex in MRI, which a Float cannot hold: a RangeError, not NaN.
   #: (Float) -> Float
-  def **(other) = %x{ Float(rbFloatPow(float64(self), float64(other))) }
+  def **(other) = %x{
+    if self < 0 && float64(other) != math.Trunc(float64(other)) { // a NaN exponent too
+      panic(NewRangeError(Ref(rbInspect(self) + " ** " + rbInspect(other) + " is a Complex (Float#** cannot return one)")))
+    }
+    return Float(rbFloatPow(float64(self), float64(other)))
+  }
 
   # MRI's Numeric#+@: the number itself (matrix's `+a`)
   #: () -> Float

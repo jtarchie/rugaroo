@@ -14,6 +14,12 @@ import (
 
 func (f *fctx) optCall(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
 	switch name {
+	case "to_s", "inspect":
+		if len(args) > 0 { // `n.to_s(2)`: the value's own, where nil's takes none
+			return f.genMethodCall(n, f.nilGuard(n, recv, name), name, args, block)
+		}
+	}
+	switch name {
 	case "nil?":
 		return expr{x: goCall("Boolean", "", optIsNil(recv.x, recv.typ)), typ: f.cls("Boolean")}
 	case "to_s":

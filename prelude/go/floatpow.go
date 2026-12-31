@@ -12,9 +12,6 @@ func rbFloatPow(x, y float64) float64 {
 		return x * x
 	case x == 0 || y == 0 || x == 1 || x == -1 || math.IsNaN(x) || math.IsNaN(y) || math.IsInf(x, 0) || math.IsInf(y, 0),
 		x < 0 && y != math.Trunc(y):
-		if x < 0 && y != math.Trunc(y) { // a NaN y too
-			panic(NewRangeError(Ref(rbInspect(Float(x)) + " ** " + rbInspect(Float(y)) + " is a Complex (Float#** cannot return one)")))
-		}
 		return math.Pow(x, y)
 	case y >= -64 && y <= 64 && y == math.Trunc(y):
 		if r, ok := rbPowInt(x, int(y)); ok {

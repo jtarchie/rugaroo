@@ -3140,4 +3140,19 @@ module NumberTests
       assert_raises(ZeroDivisionError) { 5 % 0.0 }
     end
   end
+
+  class UntypedRadixTest < Minitest::Test
+    #: (untyped) -> untyped
+    def loose(x) = x
+
+    #: () -> Integer?
+    def maybe = 10
+
+    def test_to_s_keeps_its_argument
+      assert_equal ["a", "1010", "10"], [loose(10).to_s(16), loose(10).to_s(2), loose(10).to_s]
+      assert_equal "a", maybe.to_s(16)
+      assert_raises(ArgumentError) { loose("a").to_s(16) }
+      assert_raises(ArgumentError) { loose(nil).to_s(16) }
+    end
+  end
 end
