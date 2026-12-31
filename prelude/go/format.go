@@ -72,10 +72,11 @@ func rbFormat(format string, args []any) string {
 		}
 		key := Symbol(name[1 : len(name)-1])
 		v := h._Lookup(key)
-		if v == rbNoKey {
-			v = h._ValueAt(key) // the Hash's default, unless that is nil
-		} else if v == nil {
+		switch v {
+		case nil:
 			return nil
+		case rbNoKey:
+			v = h._ValueAt(key) // the Hash's default, unless that is nil
 		}
 		if v == nil {
 			e := NewKeyError(Ref(String("key" + name + " not found")))

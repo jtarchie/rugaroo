@@ -619,7 +619,10 @@ class Array < Object
   #: () { (E) -> E } -> self
   def map! = %x{
     self.rbCheckFrozen()
-    for i := 0; i < len(self.s); i++ { // the length read again: the block may change the receiver
+    for i := 0; ; i++ { // the length read again: the block may change the receiver
+      if i >= len(self.s) {
+        break
+      }
       y := blk(self.s[i])
       self.rbFrozenGuard()
       rbArrayStore(self, i, y)
