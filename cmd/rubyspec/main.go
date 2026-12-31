@@ -53,6 +53,8 @@ func main() {
 	flag.DurationVar(&opts.timeout, "timeout", 3*time.Second, "a test that prints nothing for this long is skipped as hung")
 	flag.BoolVar(&opts.keep, "work", false, "keep each program's module (main.go) and print its path")
 	flag.StringVar(&opts.gems, "gems", ".", "directory whose Gemfile (else its installed gems) answers the specs' requires of gems (library/matrix needs matrix in it)")
+	basePath := flag.String("baseline", baselinePath(), "what each directory's examples are compared with: anything it does not list and that does not pass is a regression, exit status 1; a directory it lacks is not compared")
+	record := flag.Bool("record", false, "write this run's outcomes to the baseline instead of comparing")
 	printRoot := flag.Bool("print-root", false, "print the pinned checkout (fetching it if absent) and exit; scripts/rubyspec-coverage uses it")
 	flag.Parse()
 	if os.Getenv("RUGAROO_INT_OVERFLOW") == "" { // ruby/spec's bignum_value needs a Bignum: measure in the promote lane (decision 572)
@@ -86,12 +88,36 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1) //nolint:gocritic // stop() is called by hand
 	}
-	results := runTargets(targets, *jobs, func(t target) *result { return runIsolating(ctx, p, root, t, opts) }, opts.verbose)
+	known, err := readBaseline(*basePath)
+	if err != nil {
+		stop()
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	runOne := func(t target) *result { return runIsolating(ctx, p, root, t, opts) }
+	results := runTargets(targets, *jobs, runOne, opts.verbose)
 	report(results, *reasons)
-	code := exitCode(results)
-	if ctx.Err() != nil {
+	code := 0
+	switch {
+	case ctx.Err() != nil:
 		fmt.Fprintln(os.Stderr, "rubyspec: interrupted")
 		code = 130
+	case *record:
+		known.record(results)
+		err = saveBaseline(*basePath, known)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			code = 1
+		}
+	default:
+		byName := map[string]target{}
+		for _, t := range targets {
+			byName[t.name] = t
+		}
+		again := func(r *result) *result { return runTargets([]target{byName[r.name]}, 1, runOne, false)[0] }
+		if known.check(results, again, os.Stdout) {
+			code = 1
+		}
 	}
 	stop()
 	os.Exit(code)
@@ -265,6 +291,7 @@ type result struct {
 	why                          []string  // each skipped example's rugaroo reason, from the run
 	excluded                     []string  // why each test a crash or hang took out did
 	output                       string    // the run's report, for -v
+	examples                     []example // each example's outcome, for the baseline
 	took                         time.Duration
 	compiles, builds             int           // rounds of each, for -v
 	compileTime, buildTime       time.Duration // their totals
@@ -319,6 +346,7 @@ func (r *result) merge(o *result) {
 	r.why = append(r.why, o.why...)
 	r.excluded = append(r.excluded, o.excluded...)
 	r.output += o.output
+	r.examples = append(r.examples, o.examples...)
 	r.took += o.took
 	r.compiles, r.builds = r.compiles+o.compiles, r.builds+o.builds
 	r.compileTime, r.buildTime = r.compileTime+o.compileTime, r.buildTime+o.buildTime
@@ -372,12 +400,16 @@ func (r *result) attempt(build func() (string, func(), error), run func(bin stri
 
 // runAll runs the program until it finishes, excluding each test that crashes or hangs it (a crash ends the whole run) by name, which needs no rebuild. Still crashing after maxCrashes*3 exclusions is a crash with no site, which runTarget reports as FATAL: it is not a finished run.
 func (r *result) runAll(run func(excluded []string) *crashSite) *crashSite {
-	var excluded []string
+	var excluded, crashed []string
 	for range maxCrashes * 3 {
 		crash := run(excluded)
 		if crash == nil || crash.test == "" {
+			for _, name := range crashed { // the last run left them out
+				r.examples = append(r.examples, example{exampleKey(name), "crash"})
+			}
 			return crash
 		}
+		crashed = append(crashed, crash.test)
 		excluded = append(excluded, regexp.QuoteMeta(crash.test))
 		r.unsupported = append(r.unsupported, skipped{crash.test, crash.reason})
 		r.excluded = append(r.excluded, crash.reason)
@@ -478,19 +510,16 @@ func (r *result) run(parent context.Context, root, bin string, timeout time.Dura
 	for _, m := range rbSkip.FindAllStringSubmatch(r.output, -1) {
 		r.why = append(r.why, m[1])
 	}
-	for _, line := range strings.Split(r.output, "\n") {
-		m := testLine.FindStringSubmatch(line)
-		if m == nil {
-			continue
-		}
-		switch m[1] {
-		case ".":
+	r.examples = examplesOf(r.output)
+	for _, e := range r.examples {
+		switch e.outcome {
+		case "pass":
 			r.pass++
-		case "F":
+		case "fail":
 			r.fail++
-		case "E":
+		case "error":
 			r.errored++
-		case "S":
+		case "skip":
 			r.skipped++
 		}
 	}

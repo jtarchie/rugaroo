@@ -41,6 +41,50 @@ func rbHome(name string) string {
 	return h
 }
 
+// rbGetcwd is getcwd(3): the working directory's real path, or ENOENT when it was deleted. os.Getwd answers $PWD, which
+// may be a symlink's name.
+func rbGetcwd() (string, error) {
+	p, err := syscall.Getwd()
+	if err != nil && !errors.Is(err, fs.ErrNotExist) { // a path past PATH_MAX: os.Getwd climbs to the root
+		if p, err = os.Getwd(); err == nil {
+			p, err = filepath.EvalSymlinks(p)
+		}
+	}
+	if err != nil || runtime.GOOS == "linux" {
+		return p, err
+	}
+	// macOS still answers a deleted directory's old path, where another directory may stand by now.
+	at, err := os.Stat(p)
+	dot, derr := os.Stat(".")
+	if errors.Is(err, fs.ErrNotExist) || err == nil && derr == nil && !os.SameFile(at, dot) {
+		return "", syscall.ENOENT
+	}
+	return p, nil
+}
+
+// rbGetwd is Dir.pwd, asked for each time: Dir.chdir, a C function or another process's rename or rmdir can change it.
+func rbGetwd() string {
+	p, err := rbGetcwd()
+	switch {
+	case err == nil:
+		return p
+	case errors.Is(err, fs.ErrPermission):
+		panic(NewErrno_EACCES(Ref(String("Permission denied - getcwd"))))
+	case errors.Is(err, fs.ErrNotExist):
+		panic(NewErrno_ENOENT(Ref(String("No such file or directory - getcwd"))))
+	}
+	panic(rbSysErr(err, "getcwd", "."))
+}
+
+// rbAbs is filepath.Abs from rbGetcwd's working directory.
+func rbAbs(p string) (string, error) {
+	if filepath.IsAbs(p) {
+		return filepath.Clean(p), nil
+	}
+	wd, err := rbGetcwd()
+	return filepath.Join(wd, p), err
+}
+
 // rbExpandPath is File.expand_path without a base: `~` expanded, `.`/`..` and repeated `/` folded. A leading run of `/` stays (POSIX leaves `//` implementation-defined) until a `..` climbs past it, as in MRI.
 func rbExpandPath(p string) string {
 	if strings.IndexByte(p, 0) >= 0 {
@@ -51,11 +95,7 @@ func rbExpandPath(p string) string {
 		name, rest, _ := strings.Cut(p[1:], "/")
 		p = rbHome(name) + "/" + rest
 	case !strings.HasPrefix(p, "/"):
-		wd, err := os.Getwd()
-		if err != nil {
-			panic(rbSysErr(err, "rb_file_expand_path", p))
-		}
-		p = wd + "/" + p
+		p = rbGetwd() + "/" + p
 	}
 	rest := strings.TrimLeft(p, "/")
 	lead := p[:len(p)-len(rest)]
@@ -396,7 +436,7 @@ func rbGlobStep(p, shown string, isDir bool, rest []string, flags int, out *[]st
 // rbSourceDir is Kernel#__dir__: the source file's absolute directory, resolved against the working directory as MRI
 // does at load. Each source file calls it once, at its first `__dir__`, and keeps the answer (decision 472).
 func rbSourceDir(name string) String {
-	p, err := filepath.Abs(name)
+	p, err := rbAbs(name)
 	if err != nil {
 		return String(filepath.Dir(name))
 	}

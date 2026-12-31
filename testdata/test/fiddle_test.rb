@@ -183,6 +183,15 @@ module FiddleTests
       assert_equal 0b1011001, seven_fn.call(1, 0, 1, 1, 0, 0, 1)
     end
 
+    # C's chdir moves the process as Dir.chdir does.
+    def test_chdir
+      old = Dir.pwd
+      chdir = Fiddle::Function.new(libc["chdir"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_INT)
+      assert_equal [0, "/usr", "/usr/x"], [chdir.call("/usr"), Dir.pwd, File.expand_path("x")]
+    ensure
+      Dir.chdir(old) if old
+    end
+
     def test_handle_errors
       missing = begin
         libc["rugaroo_no_such_symbol"]

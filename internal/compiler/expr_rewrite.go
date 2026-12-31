@@ -659,6 +659,8 @@ func (f *fctx) withIndexChain(n *parser.CallNode) *parser.CallNode {
 		Arguments: &parser.ArgumentsNode{Location: n.Location, Arguments: []parser.Node{off}}}
 }
 
+const slicePatternVar = "slice_pattern_x_"
+
 // slicePattern is `xs.slice_before(pat)` / `slice_after(pat)` as the block form `{ |x| pat === x }` (#145), for a pat
 // that reads the same each time (a literal, a local, a constant): no `__slice_*` twin, whose name a `slice` call's
 // overload scan would also match.
@@ -673,12 +675,7 @@ func slicePattern(n *parser.CallNode) *parser.CallNode {
 	default:
 		return nil
 	}
-	loc := n.Location
-	x := "slice_pattern_x_"
-	body := &parser.CallNode{Location: loc, Receiver: pat, Name: "===", Arguments: &parser.ArgumentsNode{Location: loc, Arguments: []parser.Node{&parser.LocalVariableReadNode{Location: loc, Name: x}}}}
-	blk := &parser.BlockNode{Location: loc, Locals: []string{x},
-		Parameters: &parser.BlockParametersNode{Location: loc, Parameters: &parser.ParametersNode{Location: loc, Requireds: []parser.Node{&parser.RequiredParameterNode{Location: loc, Name: x}}}},
-		Body:       &parser.StatementsNode{Location: loc, Body: []parser.Node{body}}}
+	blk := eqqBlock(n.Location, pat, slicePatternVar)
 	c := *n
 	c.Arguments, c.Block = nil, blk
 	return &c

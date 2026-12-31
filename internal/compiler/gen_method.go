@@ -49,6 +49,7 @@ func (f *fctx) genBody(body parser.Node, params []*local, t tail, prologue func(
 		for _, p := range params {
 			f.scope.vars[p.name] = &local{name: p.name, goName: p.goName, typ: p.typ, declared: true, info: f.locals[localKey{methodScope, p.name}]}
 		}
+		f.declareLastMatch(body)
 		if prologue != nil {
 			prologue()
 		}
@@ -63,12 +64,6 @@ func (f *fctx) genBody(body parser.Node, params []*local, t tail, prologue func(
 					v.info.typ = w
 				}
 			}
-		}
-		f.lastMatch = ""
-		if readsLastMatch(body) {
-			f.lastMatch = "rbLM_"
-			f.varDecl("rbLM_", f.c.goType(TOpt{Elem: f.cls("MatchData")}), nil)
-			f.assignTo(leaf("_"), ast.NewIdent("rbLM_")) // the read may sit in a gem statement that was skipped (decision 205)
 		}
 		f.hoistLocals(methodScope)
 		if f.owner != nil && f.m != nil && f.m.Node != nil && body == f.m.Node.Body {

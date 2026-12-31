@@ -437,6 +437,12 @@ var storeNames = map[string]bool{"<<": true, "push": true, "append": true, "unsh
 
 // genMethodCall dispatches a call on an already-generated receiver.
 func (f *fctx) genMethodCall(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
+	if e, ok := f.pValue(n, recv, name, args, block); ok {
+		return e
+	}
+	if e, ok := f.lastMatchCall(n, recv, name, args, block); ok {
+		return e
+	}
 	e := f.genMethodCall0(n, recv, name, args, block)
 	if isUnknown(recv.typ) && isAny(e.typ) && f.c.unknownNow() {
 		// whatever a value not known yet answers untyped is not known yet either: `@lexer.class.lex_en_start` while
@@ -452,6 +458,7 @@ func (f *fctx) genMethodCall0(n parser.Node, recv expr, name string, args []pars
 		// forwards what it lacks (method_missing, a Delegator) forwards this too
 		name = "=="
 	}
+	f.noteBaseCall(n, recv.typ, name)
 	f.strContainerCall(n, recv, name)
 	if isStrBuf(recv.typ) && f.strOn() { // a call that is not written as one (`s += x`, a `when`): a read of the snapshot
 		if strBufDeny[name] || strAppendFamily[name] || strSelfReturns[name] || block != nil || strRecvKept[fmt.Sprintf("%s/%d", name, len(args))] != "" || strRecvKept[name] != "" {

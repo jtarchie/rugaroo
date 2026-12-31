@@ -12,6 +12,8 @@ feature is in one of three tiers ([decision 373](decisions/373.md)):
 "Proof" links point at the programs that hold each line to MRI's output. The
 ruby/spec numbers come from a dated `go run ./cmd/rubyspec` run (see
 [the README](../README.md#performance-and-conformance) for the totals).
+On linux-amd64 a run is also compared with the examples recorded as not passing
+(`testdata/rubyspec`), and a new one there fails it ([decision 631](decisions/631.md)).
 
 ## Language — stable
 

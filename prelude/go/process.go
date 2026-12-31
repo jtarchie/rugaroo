@@ -467,7 +467,7 @@ func rbSpawnCmdSeed(args []any, opts *Hash[Symbol, any], seed map[int]*os.File) 
 		redirs = append(redirs, rbRedir{fds: rbSpawnFds(k), v: v})
 	}
 	closers = rbSpawnRedirect(c, redirs, closers, seed)
-	if env != nil || clean {
+	if env != nil || clean || c.Dir != "" { // chdir: too, since os/exec sets the child's PWD when c.Env is nil
 		base := os.Environ()
 		if clean {
 			base = nil
@@ -491,7 +491,7 @@ func rbSpawnCmdSeed(args []any, opts *Hash[Symbol, any], seed map[int]*os.File) 
 			}
 			vars[k] = string(rbToS(v))
 		}
-		c.Env = nil
+		c.Env = []string{}
 		for _, k := range order {
 			if v, ok := vars[k]; ok {
 				c.Env = append(c.Env, k+"="+v)

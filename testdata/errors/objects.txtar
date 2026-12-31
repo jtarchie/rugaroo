@@ -1524,6 +1524,14 @@ class Tip < Nest
 end
 
 p Wrap.new(Wrap.new(Tip.new)).walk
+-- core_subclass_held.rb --
+# warning: main.rb:7: close here is StringIO's own: MyIO's is not called on one held as a StringIO (decision 614)
+require "stringio"
+class MyIO < StringIO
+  def close = "mine"
+end
+MyIO.new.close
+p [StringIO.new, MyIO.new].map(&:close)
 -- curry_wrong_count.rb --
 # error: main.rb:3: curry(2) on a Proc of 3 parameters: wrong number of arguments (given 2, expected 3)
 add = ->(a, b, c) { a + b + c }
