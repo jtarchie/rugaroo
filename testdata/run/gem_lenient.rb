@@ -28,6 +28,7 @@ require "prepish"
 require "shapish"
 require "walkish"
 require "treeish"
+require "casish"
 require "seqviewish"
 require "fwdblk"
 require "redish"
@@ -360,3 +361,14 @@ p Seqviewish.grown([1, 2, 3]), viewed.map { |x| Seqviewish.returned(x) }
 # a local rebound by &&= is no longer the Array's String (decision 331)
 lasttok = Lasttokish.new("a ,b ")
 p lasttok.trim("zz,yy ".split(",").last), lasttok.list
+# a case's arms by what an untyped receiver holds (decision 428)
+CasNode = Struct.new(:whens, :cond) do
+  def lit? = !cond.nil?
+end
+cas = Casish.new
+lits = CasNode.new([CasNode.new([], true), CasNode.new([], :b)], nil)
+cas.on_case(CasNode.new([lits, CasNode.new([CasNode.new([], nil)], nil)], nil))
+cas.on_case(CasNode.new([], true))
+cas.on_case(CasNode.new([], false))
+p cas.seen
+p cas.merged({ "a" => { 1 => 2 }, "b" => [1], "c" => 3 }, { "a" => { 3 => 4 }, "b" => [2], "c" => 4 })

@@ -205,6 +205,9 @@ func (f *fctx) heldBlockParam(lv parser.Node) string {
 func (f *fctx) heldParamAppend(n *parser.CallNode, lv parser.Node, it string, write func(expr)) (expr, bool) {
 	msg := fmt.Sprintf("rugaroo: %s:%d appends to a block parameter of %s, whose String the receiver still holds (an Array element, say), and Strings are values in rugaroo (decision 405)",
 		f.f.Name, f.f.line(n.Location.StartOffset), it)
+	if f.containerLocal(lv) {
+		return expr{}, false
+	}
 	t := stripOpt(f.probeType(lv, nil))
 	if u, ok := t.(TUnion); !isAny(t) && !mayHoldStr(t) || ok && !slices.ContainsFunc(u.Members, func(m Type) bool { return isClass(m, "String") }) {
 		return f.stringBangOn(n, lv, write) // `v << nil` on a v narrowed to an Array: no String edit
@@ -289,8 +292,22 @@ func (f *fctx) safeStringBang(n *parser.CallNode, lv parser.Node, write func(exp
 	return expr{x: goExpr(res), typ: TAny{}}, true
 }
 
+// containerLocal: lv reads a local that a `when Array` or `when Hash` arm narrowed. No edit of it is a String's, and Go
+// rejects asking whether the arm's variable holds one.
+func (f *fctx) containerLocal(lv parser.Node) bool {
+	r, ok := lv.(*parser.LocalVariableReadNode)
+	if !ok {
+		return false
+	}
+	v := f.scope.lookup(r.Name)
+	return v != nil && v.contains
+}
+
 // stringBangOn is genStringBang on the local lv, whose String write rebinds.
 func (f *fctx) stringBangOn(n *parser.CallNode, lv parser.Node, write func(expr)) (expr, bool) {
+	if f.containerLocal(lv) {
+		return expr{}, false
+	}
 	t := f.probeType(lv, nil)
 	str := f.cls("String")
 	if _, local := lv.(*parser.LocalVariableReadNode); isAny(t) && !f.noStrIndexSet {

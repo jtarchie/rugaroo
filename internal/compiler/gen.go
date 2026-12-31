@@ -287,6 +287,7 @@ type local struct {
 	view     ast.Expr   // see expr.view
 	info     *localInfo // the Ruby local this binds; nil when not tracked
 	assigned bool       // a view narrowAssign made: a Go var a later write of its class updates in place (decision 283)
+	contains bool       // a type switch's Array or Hash arm, whose Go variable is the class's interface: never a String
 }
 
 // owner is the Ruby local v binds, looking through narrowed views.

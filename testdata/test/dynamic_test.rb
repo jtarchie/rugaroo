@@ -4019,5 +4019,18 @@ module DynamicTests
       vals = [true, false, nil, 1, :a, "s".dup, [1]] #: Array[untyped]
       assert_equal [true, true, true, true, true, false, false], vals.map { |v| v.frozen? }
     end
+
+    # an exception given as another's message is asked for its to_s
+    def test_raise_exception_as_message
+      begin
+        begin
+          raise IndexError, "low"
+        rescue IndexError => e
+          raise ArgumentError, e
+        end
+      rescue ArgumentError => e
+        assert_equal ["low", IndexError], [e.message, e.cause.class]
+      end
+    end
   end
 end

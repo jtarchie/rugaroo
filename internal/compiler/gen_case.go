@@ -436,6 +436,11 @@ func (f *fctx) narrowArm(nw narrowInfo, shared bool) {
 	f.applyNarrow([]narrowInfo{nw})
 }
 
+// containerArm: every Go type of a type switch's arm is Array's or Hash's.
+func containerArm(cases []string) bool {
+	return !slices.ContainsFunc(cases, func(c string) bool { return c != "Array_Any" && c != "Hash_Any" })
+}
+
 // sharedStrCase adds a mutable String to an untyped subject's String arm (decision 618).
 func (f *fctx) sharedStrCase(subj Type, cases []string, listed map[string]bool) ([]string, bool) {
 	if !isAny(subj) || !f.c.hasSharedStrs() || !slices.Contains(cases, "String") {
@@ -515,7 +520,7 @@ func (f *fctx) genTypeCase(n *parser.CaseNode, t tail) {
 		}
 		armName = f.heldArm(armName, armType, arm.exact || toAny || len(wn.Conditions) != 1)
 		if subjLocal != nil && (len(wn.Conditions) == 1 || arm.exact) {
-			f.narrowArm(narrowInfo{local: subjLocal, typ: armType, code: armName, view: view}, shared)
+			f.narrowArm(narrowInfo{local: subjLocal, typ: armType, code: armName, view: view, contains: containerArm(cases)}, shared)
 		}
 		f.genWhenArm(wn, t)
 		f.indent--

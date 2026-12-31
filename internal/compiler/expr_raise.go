@@ -59,6 +59,9 @@ func (f *fctx) genRaise(n *parser.CallNode) expr {
 				f.errorf(args[0], "%s is not an exception class", cls.RubyName)
 			}
 			msg := f.genExpr(args[1], f.cls("String"))
+			if init := cls.lookup("initialize"); init != nil && init.M.File.isPrelude() && classOf(msg.typ) != nil && classOf(msg.typ).isSubclassOf(exc) {
+				msg = f.genMethodCall(args[1], msg, "to_s", nil, nil) // `raise LoadError, e`: message asks the exception held as its message for to_s
+			}
 			val = f.genNew(n, cls, nil, []expr{f.looseCopy(args[1], msg)}, nil, nil)
 		}
 		if len(args) == 3 { // `raise C, msg, backtrace`
