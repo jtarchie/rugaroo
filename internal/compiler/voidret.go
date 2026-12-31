@@ -95,13 +95,10 @@ func (c *Compiler) decideVoids(inf *inference) bool {
 	}
 	w := c.newReadWalk(true)
 	w.run()
-	read, byUser := w.readMethods(false), w.readMethods(true)
+	read := w.readMethods()
 	opened := false
 	for k, ms := range c.voidMaybe {
 		inf.VoidOpen[k] = slices.ContainsFunc(ms, func(m *Method) bool {
-			if c.gemFile(m.File) && !c.userOverrides(m) { // a gem's calls of its own mean what its signature says, and so may one on an untyped receiver
-				return byUser[m]
-			}
 			return read[m]
 		})
 		opened = opened || inf.VoidOpen[k]
@@ -112,11 +109,33 @@ func (c *Compiler) decideVoids(inf *inference) bool {
 // openVoid leaves m's return to its bodies, and to the block's value where a body may end in it.
 func (c *Compiler) openVoid(m *Method) {
 	m.voidRet, m.Ret, m.inferRet, m.Iterator = m.Ret, nil, true, false
-	if m.Block != nil && isVoid(m.Block.Ret) && (m.Name != "each" || yieldValueUsed(m.Node.Body, true, c.ampBlockDefs(), c.blockAnswerers())) {
+	if m.Block != nil && isVoid(m.Block.Ret) && (m.Name != "each" || forwardsBlock(m) || yieldValueUsed(m.Node.Body, true, c.ampBlockDefs(), c.blockAnswerers())) {
 		b := *m.Block // a core method's may be shared
 		b.Ret = TAny{}
+		b.Optional = b.Optional || forwardsBlock(m) || asksForBlock(m) // whatever the signature says, the body takes a call without one
 		m.Block = &b
 	}
+}
+
+// forwardsBlock reports a def that hands its &block on, to a method that may use its value (prime's `generator.each(&block)`).
+func forwardsBlock(m *Method) bool {
+	name := blockName(m)
+	return name != "" && anyNode(m.Node.Body, func(n parser.Node) bool {
+		ba, ok := n.(*parser.BlockArgumentNode)
+		if !ok {
+			return false
+		}
+		lr, ok := ba.Expression.(*parser.LocalVariableReadNode)
+		return ok && lr.Name == name
+	})
+}
+
+// asksForBlock reports a def that asks `block_given?`.
+func asksForBlock(m *Method) bool {
+	return anyNode(m.Node.Body, func(n parser.Node) bool {
+		cn, ok := n.(*parser.CallNode)
+		return ok && cn.Receiver == nil && cn.Name == "block_given?"
+	})
 }
 
 // answersNil is a body with nothing to answer: empty, or ending in nil.
@@ -133,11 +152,6 @@ func answersNil(body parser.Node) bool {
 		r, ok := n.(*parser.ReturnNode)
 		return ok && r.Arguments != nil
 	})
-}
-
-// userOverrides reports a definition of the program's below m.
-func (c *Compiler) userOverrides(m *Method) bool {
-	return m.Owner != nil && slices.ContainsFunc(c.slotDefs(m)[1:], func(d *Method) bool { return d.File != nil && c.userFile(d.File) })
 }
 
 // defName is the name m is called by.
@@ -221,11 +235,12 @@ type readWalk struct {
 	slots    map[*Method][]*Method  // each method's slotDefs
 	below    map[*Class][]*Class    // each class's inheritors
 	syms     map[string]bool        // the Symbols spelled as values, any of which a block operand may be
+	walked   map[*parser.DefNode]bool
 	blocks   []readCtx              // what becomes of the results of the operands no name walk bounds
 }
 
 func (c *Compiler) newReadWalk(typed bool) *readWalk {
-	w := &readWalk{c: c, typed: typed, defs: map[string][]*Method{}, runnable: map[mixedKey][]*Method{}, slots: map[*Method][]*Method{}, below: map[*Class][]*Class{}, syms: map[string]bool{}}
+	w := &readWalk{c: c, typed: typed, defs: map[string][]*Method{}, runnable: map[mixedKey][]*Method{}, slots: map[*Method][]*Method{}, below: map[*Class][]*Class{}, syms: map[string]bool{}, walked: map[*parser.DefNode]bool{}}
 	for _, m := range c.userMethods() {
 		w.defs[defName(m)] = append(w.defs[defName(m)], m)
 	}
@@ -245,7 +260,7 @@ func (w *readWalk) run() {
 		}
 	}
 	for _, m := range w.c.userMethods() {
-		if m.Node != nil && m.File != nil && m.File.Root == nil { // one parsed apart from its file (a class_eval of source)
+		if m.Node != nil && m.File != nil && !w.walked[m.Node] { // one parsed apart from its file (a class_eval of source), or that no file has (a delegator)
 			w.file = m.File
 			w.walk(m.Node, ctxUnread)
 		}
@@ -259,16 +274,12 @@ func (w *readWalk) run() {
 	}
 }
 
-// follow calls visit for each site whose value is read (with user, by the program's own files), a def's answer being read
-// once visit says that def is.
-func (w *readWalk) follow(user bool, visit func(s readSite) []*parser.DefNode) {
+// follow calls visit for each site whose value is read, a def's answer being read once visit says that def is.
+func (w *readWalk) follow(visit func(s readSite) []*parser.DefNode) {
 	tails := map[*parser.DefNode][]readSite{}
 	var work []readSite
 	for _, s := range w.sites {
 		if s.ctx.read {
-			if user && (s.file == nil || !w.c.userFile(s.file)) {
-				continue
-			}
 			work = append(work, s)
 		} else {
 			tails[s.ctx.tail] = append(tails[s.ctx.tail], s)
@@ -287,7 +298,7 @@ func (w *readWalk) follow(user bool, visit func(s readSite) []*parser.DefNode) {
 // readNames are the names of the calls whose value is read.
 func (w *readWalk) readNames() map[string]bool {
 	reads := map[string]bool{}
-	w.follow(false, func(s readSite) []*parser.DefNode {
+	w.follow(func(s readSite) []*parser.DefNode {
 		if reads[s.name] {
 			return nil
 		}
@@ -309,14 +320,14 @@ func (w *readWalk) readNames() map[string]bool {
 }
 
 // readMethods are the methods a call whose value is read may run, with each definition a call to one of them may run instead.
-func (w *readWalk) readMethods(user bool) map[*Method]bool {
+func (w *readWalk) readMethods() map[*Method]bool {
 	reads := map[*Method]bool{}
-	w.follow(user, func(s readSite) []*parser.DefNode {
+	w.follow(func(s readSite) []*parser.DefNode {
 		var out []*parser.DefNode
 		name, block := strings.CutPrefix(s.name, withBlock)
 		visit := func(ms []*Method) {
 			for _, m := range ms {
-				if !reads[m] && (block || !m.Iterator) && w.runs(m, s) && (!user || w.sure(s)) {
+				if !reads[m] && (block || !m.Iterator) && w.runs(m, s) {
 					reads[m] = true
 					out = append(out, m.Node)
 				}
@@ -349,18 +360,6 @@ func (w *readWalk) runs(m *Method, s readSite) bool {
 	return slices.ContainsFunc(classes, func(k *Class) bool {
 		return slices.ContainsFunc(w.callable(k, defName(m)), func(d *Method) bool { return w.inSlot(m, d) })
 	})
-}
-
-// sure reports that s names the class whose method it runs.
-func (w *readWalk) sure(s readSite) bool {
-	if s.sup != nil || s.call != nil && s.call.Receiver == nil {
-		return true
-	}
-	if s.call == nil {
-		return false
-	}
-	_, known := w.receivers(s)
-	return known
 }
 
 // callable are the definitions a call to name on a k can run.
@@ -483,6 +482,7 @@ func (w *readWalk) walk(n parser.Node, ctx readCtx) { //nolint:cyclop,gocyclo //
 	case *parser.ProgramNode, *parser.ParenthesesNode, *parser.ElseNode, *parser.EmbeddedStatementsNode, *parser.RescueModifierNode:
 		w.children(n, ctx)
 	case *parser.DefNode:
+		w.walked[n] = true
 		outer := w.def
 		w.def = n
 		if n.Parameters != nil {
