@@ -17,6 +17,7 @@ require "autoish_user"
 require "autoish/lazy_width"
 require "autoish/lazy_name"
 require "outish"
+require "nilish"
 require "unitish"
 require "pipeish"
 require "ovr"
@@ -408,3 +409,11 @@ p pipe_ran, pipe_client.pipelined { |_c| nil }
 p Ovr.make(:rx).params("bc"), Ovr.make(:eq).params("a"), Ovr.make(:eq).params("z")
 ovr_m = Ovr.make(:rx).match("bd")
 p ovr_m && ovr_m[0], Ovr.make(:fwd).params("cd")
+
+# a gem's `if x.nil?` on an object of its own class that holds an untyped nil
+nil_pools = [Nilish::Pool.new(4), nil, 1]
+[0, 1].each do |i|
+  v = nil_pools[i] #: untyped
+  p Nilish.kind(v), (Nilish.via(v) rescue $!.message)
+end
+p Nilish.via(Nilish::Pool.new(5)), Nilish.kind(Nilish::Pool.new(6))
