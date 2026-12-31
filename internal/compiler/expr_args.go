@@ -162,7 +162,16 @@ func (f *fctx) genArgs(n parser.Node, m *Method, env map[string]Type, args []par
 		}
 		codes = append(codes, code)
 	}
+	restAhead := exprs == nil && hasRest && f.restRunsLate(m, args, nargs-npost, kw)
+	var ahead []ast.Expr
 	for _, p := range m.Params {
+		if restAhead && (p.Post || p.Keyword) { // Go's parameter list has *rest last, Ruby's arguments do not (decision 98)
+			mark := f.buf.Len()
+			r := m.Params[slices.IndexFunc(m.Params, func(q Param) bool { return q.Rest })]
+			ahead = f.heldRest(f.genRestArgs(n, m, r, env, args, nil, ai, max(nargs-npost, ai)))
+			f.pinBeforeX(mark, codes)
+			restAhead, ai = false, max(nargs-npost, ai)
+		}
 		if p.Post {
 			i := nargs - npost + posts
 			if i < ai {
@@ -181,6 +190,11 @@ func (f *fctx) genArgs(n parser.Node, m *Method, env map[string]Type, args []par
 		}
 		if p.Rest {
 			restIdx = len(codes)
+			if ahead != nil {
+				codes = append(codes, ahead...)
+				ai = nargs
+				continue
+			}
 			mark := f.buf.Len()
 			rest := f.genRestArgs(n, m, p, env, args, exprs, ai, max(nargs-npost, ai))
 			f.pinBeforeX(mark, codes)
