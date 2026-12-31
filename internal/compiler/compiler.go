@@ -576,6 +576,7 @@ type options struct {
 	files         *fileCache    // parsed source files, for the compile's next rounds and passes (decision 479)
 	floatWidened  bool          // out: the last compile typed a container Float | Integer (decision 650)
 	sharedUsed    bool          // out: the last compile built a mixed literal as an Array (decision 654)
+	keepTypings   bool          // a compile that may fail (compileUntypedEdits): it never gives up decisions 650 and 654 to succeed
 	nilDeferred   bool          // out: the last compile kept a typing decision 440's run-time checks allowed
 	purego        bool          // Fiddle's default backend whatever RUGAROO_CGO says: PreludeWhole type-checks without cgo (decision 426)
 	skipTests     bool          // a test_ method that fails to compile becomes a skip (SkippedTest) instead of an error
@@ -756,11 +757,12 @@ func compileUntypedEdits(ctx context.Context, preludeFS fs.FS, sources []Source,
 	}
 	saved := *opts
 	seen, done := opts.noteRefused()
-	opts.strLoose = slices.Clone(opts.strEdits)
+	opts.strLoose, opts.keepTypings = slices.Clone(opts.strEdits), true
 	for range 8 {
 		again, err := compileAgain(ctx, preludeFS, sources, opts, true)
 		if err == nil {
 			done()
+			opts.keepTypings = false
 			return again
 		}
 		var ce compileError
@@ -907,6 +909,7 @@ func compileFreshOnce(ctx context.Context, preludeFS fs.FS, sources []Source, op
 
 // compileRestarted compiles until no compile asks for another.
 func compileRestarted(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
+	var shared error // what stopped the compile before the one with tuples, which says more than that one's error
 	for range maxInstanceRestarts {
 		opts.round, opts.InferDone = false, false
 		out, err := compileOnce(ctx, preludeFS, sources, opts)
@@ -919,7 +922,7 @@ func compileRestarted(ctx context.Context, preludeFS fs.FS, sources []Source, op
 			continue
 		}
 		var ce compileError
-		if opts.floatWidened && !opts.NoFloatWiden && errors.As(err, &ce) { // maybe a typing of decision 650: compile as before it
+		if opts.floatWidened && !opts.NoFloatWiden && !opts.keepTypings && errors.As(err, &ce) { // maybe a typing of decision 650: compile as before it
 			if opts.env.Timing {
 				fmt.Fprintf(os.Stderr, "rugaroo: compiling again without Float | Integer containers (decision 650): %v\n", err)
 			}
@@ -927,13 +930,16 @@ func compileRestarted(ctx context.Context, preludeFS fs.FS, sources []Source, op
 			opts.strReset()
 			continue
 		}
-		if opts.sharedUsed && !opts.NoSharedArrays && errors.As(err, &ce) {
+		if opts.sharedUsed && !opts.NoSharedArrays && !opts.keepTypings && errors.As(err, &ce) {
 			if opts.env.Timing {
 				fmt.Fprintf(os.Stderr, "rugaroo: compiling again with every mixed literal a tuple (decision 654): %v\n", err)
 			}
-			opts.NoSharedArrays = true
+			opts.NoSharedArrays, shared = true, err
 			opts.strReset()
 			continue
+		}
+		if shared != nil && errors.As(err, &ce) {
+			return nil, shared
 		}
 		if !errors.Is(err, errNeedInstances) {
 			if opts.instRestarts > 0 && opts.env.Timing {
