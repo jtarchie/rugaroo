@@ -9,6 +9,7 @@ import (
 
 // MRI has one @v: a module reading what the includer's superclass assigns in any write form must read it by name (decision 324).
 func TestIncluderClassWritesAnyForm(t *testing.T) {
+	t.Parallel()
 	for name, write := range map[string]string{
 		"plain":  "@v = 5",
 		"or":     "@v ||= 5",
@@ -35,6 +36,7 @@ func TestIncluderClassWritesAnyForm(t *testing.T) {
 
 // A cache Hash keyed by untyped positions keeps its Integer values typed, so `cache[k] || compute` is an Integer (decision 533).
 func TestUntypedKeyHashIvarTyped(t *testing.T) {
+	t.Parallel()
 	gem := "class Buf\n  def initialize\n    @cache = {}\n  end\n\n  #: (untyped) -> untyped\n  def line(pos)\n    index(pos) + 1\n  end\n\n  def index(pos)\n    @cache[pos] || begin\n      i = pos.to_s.size - 1\n      @cache[pos] = i\n      i\n    end\n  end\nend\n"
 	out, err := compileGemApp(t, map[string]string{"buf.rb": gem}, "require \"buf\"\nb = Buf.new\nputs b.line(10)\nputs b.line(\"ab\")\n")
 	if err != nil {
@@ -49,6 +51,7 @@ func TestUntypedKeyHashIvarTyped(t *testing.T) {
 
 // Values read back out of storage (kramdown's env save/restore) leave @tree to its typed writes; an untyped return (liquid's Cycle @name) still declares untyped (decision 392).
 func TestStoredIvarTyped(t *testing.T) {
+	t.Parallel()
 	gem := `class Node
   attr_reader :name, :kids
   def initialize(name)
@@ -123,6 +126,7 @@ end
 
 // Counters `reset` sets and attr writers bump are Integer; a storage value initialize stores stays nilable (decision 394).
 func TestWriterIvarTyped(t *testing.T) {
+	t.Parallel()
 	gem := `class Limits
   attr_accessor :length, :score
   attr_reader :cur
@@ -178,6 +182,7 @@ end
 // An unannotated attr writer nothing calls takes its ivar's type from the ivar's other writes (decision 445, #152);
 // one a computed send may reach keeps today's untyped ivar.
 func TestUncalledWriterIvarTyped(t *testing.T) {
+	t.Parallel()
 	src := `class Cell
   attr_accessor :value
   def initialize = @value = nil
@@ -211,6 +216,7 @@ p render_one(c.get)
 
 // The type graph gives `a, b = nil` targets nil, a rest the Array and nested targets their parts, as destructureInto assigns them (decision 244): untyped or nothing left these parameters `any`.
 func TestTypeGraphMultiWrite(t *testing.T) {
+	t.Parallel()
 	gem, err := os.ReadFile("../../testdata/run/gem_lenient/restish.rb")
 	if err != nil {
 		t.Fatal(err)
@@ -229,6 +235,7 @@ func TestTypeGraphMultiWrite(t *testing.T) {
 
 // The type graph's work list has one order: src's readers re-queued in a map's order let `both` see one call widened and not the other in one run of five, a pair that untyped show's parameter.
 func TestTypeGraphOneOrder(t *testing.T) {
+	t.Parallel()
 	gem := `class Fmt
   def run = show(both)
 
@@ -267,6 +274,7 @@ end
 
 // Sibling subclasses of a base that never names an ivar own one field each: a shared slot let the untyped one untype the other's calls (decision 511).
 func TestTypeGraphIvarOwner(t *testing.T) {
+	t.Parallel()
 	src, err := os.ReadFile("../../testdata/run/gem_lenient/ivarownish.rb")
 	if err != nil {
 		t.Fatal(err)
@@ -281,6 +289,7 @@ func TestTypeGraphIvarOwner(t *testing.T) {
 }
 
 func TestTypeGraphIvarWriteValue(t *testing.T) {
+	t.Parallel()
 	src, err := os.ReadFile("../../testdata/run/gem_lenient/lineish.rb")
 	if err != nil {
 		t.Fatal(err)
@@ -299,6 +308,7 @@ func TestTypeGraphIvarWriteValue(t *testing.T) {
 
 // A call on an untyped value that code generation answers inline whatever the value holds (to_s, nil?, ==, is_a?, hash) has that type in the graph, and types the parameters it reaches (decision 516).
 func TestTypeGraphUniversalRet(t *testing.T) {
+	t.Parallel()
 	gem := `class Univ
   def initialize(v)
     @v = v
@@ -326,6 +336,7 @@ end
 
 // A pair literal whose element is not known yet is not an Array the pair it becomes joins into untyped (decision 523).
 func TestTypeGraphTransientPair(t *testing.T) {
+	t.Parallel()
 	src, err := os.ReadFile("../../testdata/run/gem_lenient/yieldvalish.rb")
 	if err != nil {
 		t.Fatal(err)
@@ -347,6 +358,7 @@ func TestTypeGraphTransientPair(t *testing.T) {
 // not-known-yet block parameters, not untyped ones; a Hash's sort_by splits its pairs and to_h rebuilds the Hash;
 // an is_a? on a union leaves the other members in its false branch (decisions 524, 525).
 func TestTypeGraphOpenContainer(t *testing.T) {
+	t.Parallel()
 	src, err := os.ReadFile("../../testdata/run/gem_lenient/badgeish.rb")
 	if err != nil {
 		t.Fatal(err)

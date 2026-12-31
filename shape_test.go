@@ -144,6 +144,7 @@ func writeShapes(t *testing.T) {
 
 func TestShape(t *testing.T) {
 	t.Parallel()
+	slot(t)
 	got := shapeOf([]byte("package main\nfunc rbSendByName(recv any) any {\n\treturn rbDynFoo(how, recv)\n}\nfunc rbDynFoo(how int) any {\n\trbDynBar(rbCall, x)\n\treturn rbDynOp_plus(rbFCall, x)\n}\n"))
 	want := shape{lines: 8, dyn: 2, every: 1}
 	if got != want {

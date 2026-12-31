@@ -3,6 +3,7 @@ package compiler
 import "testing"
 
 func TestNarrowKeys(t *testing.T) {
+	t.Parallel()
 	if got := ivarNarrowKey("@x"); got != "ivar:@x" {
 		t.Errorf("ivarNarrowKey = %q", got)
 	}

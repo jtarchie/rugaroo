@@ -112,8 +112,7 @@ func appendNew[T any](old, add []T, key func(T) string) []T {
 
 // loadSigFile parses one .rbs file into the sigs; a missing one is no error.
 func (c *Compiler) loadSigFile(path string, shipped, advisory bool) error {
-	data, rerr := os.ReadFile(path) //nolint:gosec // the program's own sig file
-	c.noteInput(path, data, rerr)
+	data, rerr := c.disk.readFile(path)
 	if errors.Is(rerr, fs.ErrNotExist) {
 		return nil
 	}
@@ -144,7 +143,7 @@ func (c *Compiler) loadSigFile(path string, shipped, advisory bool) error {
 
 // loadSigDir reads a gem's shipped sig dir leniently, as its code is (decision 306); `_` dirs are skipped as RBS does.
 func (c *Compiler) loadSigDir(dir string, shipped bool) {
-	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+	err := c.disk.walkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -475,7 +474,7 @@ func (c *Compiler) loadRBSCollections(sources []Source, seen map[string]bool) {
 			continue
 		}
 		seen[root] = true
-		gems, err := os.ReadDir(root)
+		gems, err := c.disk.readDir(root)
 		if err != nil {
 			continue // no collection there
 		}
@@ -483,7 +482,7 @@ func (c *Compiler) loadRBSCollections(sources []Source, seen map[string]bool) {
 			if !g.IsDir() || strings.HasPrefix(g.Name(), ".") || strings.HasPrefix(g.Name(), "_") {
 				continue
 			}
-			versions, verr := os.ReadDir(filepath.Join(root, g.Name()))
+			versions, verr := c.disk.readDir(filepath.Join(root, g.Name()))
 			if verr != nil {
 				continue
 			}

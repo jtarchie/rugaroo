@@ -8,6 +8,7 @@ import (
 
 // TestKeptFuncMade: rbIsProc's cases are the *func types kept code makes, not every func shape it writes (decision 431).
 func TestKeptFuncMade(t *testing.T) {
+	t.Parallel()
 	src := `package main
 
 func Ref[T any](v T) *T { return &v }

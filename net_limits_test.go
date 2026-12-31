@@ -68,6 +68,7 @@ get /: 200 len=0
 func TestNetLimits(t *testing.T) {
 	requireToolchain(t)
 	t.Parallel()
+	slot(t)
 	gen := transpile(t, "net_limits.rb", []byte(netLimitsProgram))
 	path := filepath.Join(gen, "main.go")
 	code, err := os.ReadFile(path) //nolint:gosec // under t.TempDir()

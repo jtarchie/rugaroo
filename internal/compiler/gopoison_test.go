@@ -13,6 +13,7 @@ import (
 
 // A rejected func becomes a raise in the Go text, and an import only stubbed bodies used is dropped, one other code still uses is kept (decision 303).
 func TestStubGoFuncs(t *testing.T) {
+	t.Parallel()
 	code := []byte(`package main
 
 import (

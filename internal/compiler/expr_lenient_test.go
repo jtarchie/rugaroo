@@ -3,6 +3,7 @@ package compiler
 import "testing"
 
 func TestLookupMissMode(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		recv, name string
 		nargs      int

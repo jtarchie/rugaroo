@@ -23,6 +23,7 @@ func TestFuzzDiff(t *testing.T) {
 	for area, gen := range gens {
 		t.Run(area, func(t *testing.T) {
 			t.Parallel()
+			slot(t)
 			cases := corpusCases(t, area)
 			if os.Getenv("RUGAROO_FUZZ_DIFF") != "" {
 				seed, n := envInt("RUGAROO_FUZZ_SEED", 1), envInt("RUGAROO_FUZZ_N", 20000)

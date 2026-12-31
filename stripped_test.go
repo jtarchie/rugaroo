@@ -63,6 +63,7 @@ func TestStripped(t *testing.T) {
 			}
 			t.Run(kind.name+"/"+name, func(t *testing.T) {
 				t.Parallel()
+				slot(t)
 				if !touched.in(t, rb) && os.Getenv("RUGAROO_RUN_SKIPPED") == "" {
 					t.Skip("no annotations: " + kind.suite + name + " runs the same source")
 				}
@@ -432,6 +433,7 @@ func strippedKnown() (map[string]map[string]bool, error) {
 
 func TestStripAnnotations(t *testing.T) {
 	t.Parallel()
+	slot(t)
 	in := `# frozen_string_literal: true
 # rbs_inline: enabled
 # int_overflow: promote

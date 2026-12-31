@@ -16,6 +16,8 @@ import (
 func TestPackages(t *testing.T) {
 	skipSlow(t)
 	requireToolchain(t)
+	t.Parallel()
+	slot(t)
 	for name, files := range map[string][]string{
 		"015_namespaces": {"main.go"},
 		"078_backtrace":  {"main.go"},
@@ -130,6 +132,8 @@ func goSignatures(t *testing.T, file string) []string {
 // TestPackagesCoreFiles: a core class's type and what the compiler writes for it are in the file named for its prelude file,
 // and a prelude/go file's Go file holds only its own helpers (#301).
 func TestPackagesCoreFiles(t *testing.T) {
+	t.Parallel()
+	slot(t)
 	want := map[string]string{
 		"type String string": "string.go", "type Integer int": "integer.go", "type Array[": "array.go", "type Hash[": "hash.go",
 		"type Object struct": "object.go", "type Exception struct": "exception.go", "type KeyError struct": "exception.go",
@@ -292,6 +296,8 @@ end
 // program prints what MRI prints (#304).
 func TestPackagesEdit(t *testing.T) {
 	requireToolchain(t)
+	t.Parallel()
+	slot(t)
 	const src = `# frozen_string_literal: true
 
 require "shapes"
@@ -433,6 +439,8 @@ func TestPackagesEditGems(t *testing.T) {
 // TestPackagesSubclasses: Class#subclasses keeps the order the classes were defined in when they are in several packages.
 func TestPackagesSubclasses(t *testing.T) {
 	requireToolchain(t)
+	t.Parallel()
+	slot(t)
 	const src = `require "shapes"
 
 module Early

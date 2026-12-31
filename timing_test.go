@@ -39,6 +39,7 @@ func timed(kind, name string, d time.Duration, fields ...any) {
 
 func TestStableLines(t *testing.T) {
 	t.Parallel()
+	slot(t)
 	in := "//line prelude/a.rb:40\nx\ny\n//line prelude/b.rb:7\nz\n//line prelude/a.rb:90\nw\n//line main.rb:3\nq\n"
 	want := "//line prelude/a.rb:1\nx\ny\n//line prelude/b.rb:1\nz\n//line prelude/a.rb:3\nw\n//line main.rb:3\nq\n"
 	if got := string(stableLines([]byte(in), false)); got != want {

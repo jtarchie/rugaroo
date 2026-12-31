@@ -21,6 +21,7 @@ func firstBlock(n parser.Node) *parser.BlockNode {
 
 // A closure made before a block param's reassignment that writes it by any write form captures it: renameReassignedParams must not rename (the closure and the later reads share one variable).
 func TestRenameReassignedParamsCapture(t *testing.T) {
+	t.Parallel()
 	p, err := sharedParser()
 	if err != nil {
 		t.Fatal(err)

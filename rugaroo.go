@@ -171,6 +171,14 @@ type Inference = compiler.Inference
 // NewInference is an empty Inference for CompileTestsSkipping.
 func NewInference() *Inference { return compiler.NewInference() }
 
+// OutputMemo answers a test suite's compiles of programs nothing changed for (decision 633).
+type OutputMemo = compiler.OutputMemo
+
+// WithOutputMemo is ctx for compiles that m may answer.
+func WithOutputMemo(ctx context.Context, m *OutputMemo) context.Context {
+	return compiler.WithOutputMemo(ctx, m)
+}
+
 // SetInferCache turns on the on-disk inference cache (decision 430) for this process.
 func SetInferCache(on bool) { compiler.SetInferCache(on) }
 

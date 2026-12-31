@@ -21,6 +21,7 @@ func compileSrc(t *testing.T, src string) (errText string, warnings []string) {
 
 // A warning prints once however many passes, probes and retries compile the line (it bypassed the dedupe).
 func TestWarningsAreDeduped(t *testing.T) {
+	t.Parallel()
 	src := `def f(xs) #: (Array[Float]) -> Integer
   n = 0
   xs.each do |x|
@@ -51,6 +52,7 @@ puts f([1.0])
 
 // A gem method named only by a string literal send/respond_to?/method is reached as a symbol literal's is (#101).
 func TestGemMethodNamedByStringLiteralIsKept(t *testing.T) {
+	t.Parallel()
 	_, err := exec.LookPath("ruby")
 	if err != nil {
 		t.Skip("boot needs ruby")
@@ -92,6 +94,7 @@ func TestGemMethodNamedByStringLiteralIsKept(t *testing.T) {
 
 // Regexp.new of a literal RE2 rejects needs the alternate engine, however Regexp is spelled (::Regexp too).
 func TestRegexpNewNotesAlternateEngine(t *testing.T) {
+	t.Parallel()
 	for name, src := range map[string]string{
 		"plain":    "puts Regexp.new(\"(?<=a)b\").match?(\"ab\")\n",
 		"rooted":   "puts ::Regexp.new(\"(?<=a)b\").match?(\"ab\")\n",
@@ -118,6 +121,7 @@ func TestRegexpNewNotesAlternateEngine(t *testing.T) {
 
 // Several unknown keywords: the diagnostic names the first in source order, every time (it ranged over a map).
 func TestUnknownKeywordIsFirstInSourceOrder(t *testing.T) {
+	t.Parallel()
 	progs := map[string]string{
 		"data_new":   "Coord = Data.define(:lat) #: [Float]\nCoord.new(lat: 1.0, zz3: 1, aa2: 2, mm1: 3)\n",
 		"struct_new": "Pt = Struct.new(:x) #: [Integer]\nPt.new(x: 1, zz3: 1, aa2: 2, mm1: 3)\n",

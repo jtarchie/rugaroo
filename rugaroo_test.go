@@ -154,6 +154,7 @@ func TestExamples(t *testing.T) {
 			dir := filepath.Dir(rb)
 			t.Run(filepath.Base(dir), func(t *testing.T) {
 				t.Parallel()
+				slot(t)
 				testExample(t, dir, filepath.Join(mod, filepath.Base(dir)))
 			})
 		}
@@ -277,6 +278,7 @@ func TestRun(t *testing.T) {
 	for _, rb := range files {
 		t.Run(strings.TrimSuffix(filepath.Base(rb), ".rb"), func(t *testing.T) {
 			t.Parallel()
+			slot(t)
 			src, err := os.ReadFile(rb) //nolint:gosec // testdata path
 			if err != nil {
 				t.Fatal(err)
@@ -309,6 +311,7 @@ func TestMinitest(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			slot(t)
 			src, err := os.ReadFile(rb) //nolint:gosec // testdata path
 			if err != nil {
 				t.Fatal(err)
@@ -334,6 +337,7 @@ func TestMulti(t *testing.T) {
 	for _, dir := range dirs {
 		t.Run(filepath.Base(dir), func(t *testing.T) {
 			t.Parallel()
+			slot(t)
 			paths := mustGlob(t, filepath.Join(dir, "*.rb"))
 			files := make([]File, 0, len(paths))
 			for _, p := range paths {
@@ -376,6 +380,7 @@ func TestMulti(t *testing.T) {
 func TestGemAutoloadWithoutBoot(t *testing.T) {
 	requireToolchain(t)
 	t.Parallel()
+	slot(t)
 	src := []byte("require \"matrix\"\np Matrix[[1, 2], [3, 4]].lup.solve(Vector[1, 2])\n")
 	code, _, _, err := CompileTestsSkippingWithGems(t.Context(), []File{{Name: "lup_test.rb", Src: src}}, nil, ".")
 	if err != nil {
@@ -391,6 +396,7 @@ func TestGemAutoloadWithoutBoot(t *testing.T) {
 func TestGemDefineMethodWithoutBoot(t *testing.T) {
 	requireToolchain(t)
 	t.Parallel()
+	slot(t)
 	src := []byte("require \"net/ftp\"\nsock = Net::FTP::BufferedSocket.new(STDOUT)\np sock.respond_to?(:shutdown)\n")
 	code, _, _, err := CompileTestsSkippingWithGems(t.Context(), []File{{Name: "dm_test.rb", Src: src}}, nil, ".")
 	if err != nil {
@@ -406,6 +412,7 @@ func TestGemDefineMethodWithoutBoot(t *testing.T) {
 func TestPrimeVendoredSig(t *testing.T) {
 	requireToolchain(t)
 	t.Parallel()
+	slot(t)
 	src := []byte("require \"prime\"\np Prime.each(10) { |x| x }, Prime.each(1) { :v }, Prime.instance.each(7).to_a\n")
 	code, _, _, err := CompileTestsSkippingWithGems(t.Context(), []File{{Name: "prime_sig_test.rb", Src: src}}, nil, ".")
 	if err != nil {
@@ -480,6 +487,7 @@ func TestBootAutoload(t *testing.T) {
 func TestTracedEntry(t *testing.T) {
 	requireToolchain(t)
 	t.Parallel()
+	slot(t)
 	dir := filepath.Join("testdata", "traced")
 	entry := filepath.Join(dir, "entry.rb")
 	src, err := os.ReadFile(entry) //nolint:gosec // testdata path
@@ -510,6 +518,7 @@ func TestTracedEntry(t *testing.T) {
 func TestTraceEval(t *testing.T) {
 	requireToolchain(t)
 	t.Parallel()
+	slot(t)
 	dir := filepath.Join("testdata", "traced_eval")
 	main := filepath.Join(dir, "main.rb")
 	src, err := os.ReadFile(main) //nolint:gosec // testdata path
@@ -534,6 +543,7 @@ func TestTraceEval(t *testing.T) {
 func TestTraceRacc(t *testing.T) {
 	requireToolchain(t)
 	t.Parallel()
+	slot(t)
 	dir := filepath.Join("testdata", "traced_racc")
 	main := filepath.Join(dir, "main.rb")
 	src, err := os.ReadFile(main) //nolint:gosec // testdata path
@@ -558,6 +568,7 @@ func TestTraceRacc(t *testing.T) {
 func TestTraceDeterministic(t *testing.T) {
 	requireToolchain(t)
 	t.Parallel()
+	slot(t)
 	dir := filepath.Join("testdata", "traced_det")
 	main := filepath.Join(dir, "main.rb")
 	src, err := os.ReadFile(main) //nolint:gosec // testdata path
@@ -686,6 +697,7 @@ func laneSkipsFor(t *testing.T, names ...string) (skip bool, methods []string) {
 func TestTraceOracle(t *testing.T) {
 	requireToolchain(t)
 	t.Parallel()
+	slot(t)
 	dir := t.TempDir()
 	src := []byte(`require "minitest/autorun"
 
@@ -699,7 +711,7 @@ end
 	}
 	bin := goBuild(t, transpile(t, "pid_test.rb", src), "-l")
 	pio := progIO{trace: true}
-	want := rubyOutput(t, dir, "pid_test.rb", src, pio, []string{"--seed", "1"})
+	want, _ := rubyOutput(t, dir, "pid_test.rb", src, pio, []string{"--seed", "1"})
 	got := binOutput(t, dir, pio, bin, []string{"--seed", "1"})
 	if want.Code != 0 || got.Code != 0 {
 		t.Fatalf("both runs should pass: ruby %d, go %d\n%s%s", want.Code, got.Code, want.Stdout, got.Stdout)
@@ -717,6 +729,7 @@ end
 // assertions with literal operators keep no run-time lookup by method name.
 func TestTypedAssertionsStayStatic(t *testing.T) {
 	t.Parallel()
+	slot(t)
 	src := []byte(`require "minitest/autorun"
 
 class T < Minitest::Test
@@ -745,6 +758,7 @@ end
 // TestSendNamesBounded: a bounded name set needs no every-name switch (decision 509).
 func TestSendNamesBounded(t *testing.T) {
 	t.Parallel()
+	slot(t)
 	src := []byte(`class Probe
   def x = 1
   def y = 2
@@ -784,6 +798,7 @@ p each_name(Probe.new), pass(Probe.new, :z, 4), answers(Probe.new)
 // a const_set whose name is a pattern writes only the constants that match it.
 func TestSendNamesBoundedRules(t *testing.T) {
 	t.Parallel()
+	slot(t)
 	for _, src := range []string{`class Probe
   def x = 1
   def y = 2
@@ -863,6 +878,7 @@ p APIS.map { |m| ident(Probe.new).public_send(m) }
 // broken helper fails here instead of through some example's go build.
 func TestPreludeGo(t *testing.T) {
 	t.Parallel()
+	slot(t)
 	src, err := preludeWhole()
 	if err != nil {
 		t.Fatal(err)
@@ -923,6 +939,7 @@ func exportData(t *testing.T, f *ast.File) func(path string) (io.ReadCloser, err
 // instantiation cycle or an ill-typed method out of programs. A type check, as building it takes 6.8 GB.
 func TestPreludeWhole(t *testing.T) {
 	t.Parallel()
+	slot(t)
 	src, err := preludeWhole()
 	if err != nil {
 		t.Fatal(err)
@@ -952,6 +969,7 @@ func TestErrors(t *testing.T) {
 		for _, f := range ar.Files {
 			t.Run(area+"/"+strings.TrimSuffix(f.Name, ".rb"), func(t *testing.T) {
 				t.Parallel()
+				slot(t)
 				skipIfMarked(t, f.Data)
 				wantErrs, wantWarns := directives(f.Data, "error"), directives(f.Data, "warning")
 				if len(wantErrs)+len(wantWarns) == 0 {
@@ -1035,18 +1053,23 @@ func testExample(t *testing.T, dir, gen string) {
 }
 
 // compileSafe is Compile with an internal compiler panic turned into an
-// error, so one bad case fails its test instead of the whole binary.
+// error, so one bad case fails its test instead of the whole binary. It always compiles.
 func compileSafe(src []byte) (code []byte, warnings []string, err error) {
-	return compileSafeWith("main.rb", src, Compile)
+	return compileSafeIn(context.Background(), "main.rb", src, Compile)
 }
 
+// compileSafeWith is compileSafe with another compile function, answered from compileMemo when nothing the compile looks at changed.
 func compileSafeWith(name string, src []byte, compile func(context.Context, string, []byte, ...string) ([]byte, []string, error)) (code []byte, warnings []string, err error) {
+	return compileSafeIn(memoContext(context.Background()), name, src, compile)
+}
+
+func compileSafeIn(ctx context.Context, name string, src []byte, compile func(context.Context, string, []byte, ...string) ([]byte, []string, error)) (code []byte, warnings []string, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("compiler panic: %v\n%s", r, debug.Stack())
 		}
 	}()
-	return compile(context.Background(), name, src, loadPath(filepath.Dir(name), src)...)
+	return compile(ctx, name, src, loadPath(filepath.Dir(name), src)...)
 }
 
 // onLoadPath reports whether `require name` finds a file on src's `# load_path:`.
@@ -1339,9 +1362,15 @@ func sameAsRubyWith(t *testing.T, dir, file, gen, gcflags string, extra []string
 		}
 		pio.stdin += in
 	}
+	matchStderr := slices.Contains(directives(src, "stderr"), "match")
 	mt := bytes.Contains(src, []byte(`require "minitest`))
 	pio.trace = mt
-	want := rubyOutput(t, dir, file, src, pio, args)
+	want, store := rubyOutput(t, dir, file, src, pio, args)
+	defer func() {
+		if !t.Failed() {
+			store()
+		}
+	}()
 	if extra != nil && want.Code != 0 {
 		t.Fatalf("MRI fails %s, so the test itself is wrong:\n%s%s", file, want.Stdout, want.Stderr)
 	}
@@ -1362,13 +1391,23 @@ func sameAsRubyWith(t *testing.T, dir, file, gen, gcflags string, extra []string
 	if mt {
 		want.Stdout, got.Stdout = mtTimings(want.Stdout), mtTimings(got.Stdout)
 	}
+	if want.cached && !want.agrees(got, matchStderr) { // MRI has the last word, not what it once said on this machine
+		fresh, again := mriAgain(t, dir, file, src, pio, args)
+		if mt {
+			fresh.Stdout = mtTimings(fresh.Stdout)
+		}
+		if !fresh.agrees(want, matchStderr) {
+			t.Log("MRI no longer prints what its cache held")
+			want, store = fresh, again
+		}
+	}
 	if want.Stdout != got.Stdout {
 		t.Errorf("stdout differs\n--- ruby ---\n%s\n--- go ---\n%s", want.Stdout, got.Stdout)
 	}
 	if want.Code != got.Code {
 		t.Errorf("exit code: ruby %d, go %d; go stderr:\n%s", want.Code, got.Code, got.Stderr)
 	}
-	if slices.Contains(directives(src, "stderr"), "match") && want.Stderr != got.Stderr {
+	if matchStderr && want.Stderr != got.Stderr {
 		t.Errorf("stderr differs\n--- ruby ---\n%s\n--- go ---\n%s", want.Stderr, got.Stderr)
 	}
 	if d := traceDiff(want.Trace, got.Trace); d != "" {
@@ -1439,6 +1478,12 @@ type mriResult struct {
 	Stdout, Stderr string
 	Trace          string // the assertion trace (decision 105), when asked for
 	Code           int
+	cached         bool
+}
+
+// agrees reports whether other is what a passing test may print where MRI printed r.
+func (r mriResult) agrees(other mriResult, stderr bool) bool {
+	return r.Stdout == other.Stdout && r.Code == other.Code && (!stderr || r.Stderr == other.Stderr) && traceDiff(r.Trace, other.Trace) == ""
 }
 
 // mriCached holds output as []byte (base64 in JSON): a string field would turn non-UTF-8 bytes into U+FFFD.
@@ -1456,9 +1501,14 @@ var gemfileLock = sync.OnceValue(func() string {
 	return hex.EncodeToString(sum[:])
 })
 
-// mriCacheable is whether a run's output is MRI's own: not a signalled run (-1), nor one that could not load a library, which is the machine's state (decision 88's cache replays what it stores forever).
+// machineState is what MRI prints for a machine without the library, the network or the memory just now.
+var machineState = regexp.MustCompile(`(?i)temporary failure in name resolution|EAI_AGAIN|network is unreachable|no route to host|too many open files|cannot allocate memory`)
+
+// mriCacheable is whether a run's output is MRI's own: not a run that was killed or timed out (-1), printed nothing at all, or could not
+// load a library or reach the network, which is the machine's state (decision 88's cache replays what it stores forever).
 func mriCacheable(r mriResult) bool {
-	return r.Code >= 0 && !strings.Contains(r.Stderr, "LoadError") && !strings.Contains(r.Stderr, "cannot load such file")
+	return r.Code >= 0 && r.Stdout+r.Stderr+r.Trace != "" && !strings.Contains(r.Stderr, "LoadError") && !strings.Contains(r.Stderr, "cannot load such file") &&
+		!machineState.MatchString(r.Stdout) && !machineState.MatchString(r.Stderr) && !machineState.MatchString(r.Trace)
 }
 
 // writeCacheFile stores data at path atomically: a concurrent reader (parallel subtests, another `go test`) sees the old file or the whole new one, never a torn write.
@@ -1527,6 +1577,7 @@ func mriGems(dir string) []string {
 func TestGemLookupUsesLock(t *testing.T) {
 	requireToolchain(t)
 	t.Parallel()
+	slot(t)
 	lock, err := os.ReadFile("Gemfile.lock")
 	if err != nil {
 		t.Fatal(err)
@@ -1545,15 +1596,26 @@ func TestGemLookupUsesLock(t *testing.T) {
 	}
 }
 
-// rubyOutput is `ruby file`'s result, cached by source (which holds the args/env/stdin directives), Ruby, TZ, Gemfile.lock and checkout (RUGAROO_NO_MRI_CACHE=1 skips the cache).
-func rubyOutput(t *testing.T, dir, file string, src []byte, pio progIO, args []string) mriResult {
+// rubyOutput is `ruby file`'s result, cached by source (which holds the args/env/stdin directives), Ruby, TZ, Gemfile.lock and checkout
+// (RUGAROO_NO_MRI_CACHE=1 skips the cache). store keeps a new result: call it once the program agreed, so a run something went wrong in is never replayed.
+func rubyOutput(t *testing.T, dir, file string, src []byte, pio progIO, args []string) (r mriResult, store func()) {
 	t.Helper()
+	return mriRun(t, dir, mriSources(t, dir, file, src), pio, mriArgs(src, file, args), false)
+}
+
+// mriAgain is rubyOutput without a look at the cache.
+func mriAgain(t *testing.T, dir, file string, src []byte, pio progIO, args []string) (r mriResult, store func()) {
+	t.Helper()
+	return mriRun(t, dir, mriSources(t, dir, file, src), pio, mriArgs(src, file, args), true)
+}
+
+func mriArgs(src []byte, file string, args []string) []string {
 	dirs := directives(src, "load_path")
 	flags := make([]string, 0, 2*len(dirs))
 	for _, d := range dirs { // ruby runs in dir, so as written
 		flags = append(flags, "-I", d)
 	}
-	return mriRun(t, dir, mriSources(t, dir, file, src), pio, slices.Concat(flags, []string{file}, args))
+	return slices.Concat(flags, []string{file}, args)
 }
 
 // mriSources is what MRI's run of file reads: an example's or a load-path file's whole directory, else the file alone.
@@ -1651,8 +1713,8 @@ func exampleSources(t *testing.T, dir string) []byte {
 	return out
 }
 
-// mriRun runs `ruby rubyArgs...` in dir, cached by src (every source it reads), Ruby's version, TZ, the checkout and the arguments past the first.
-func mriRun(t *testing.T, dir string, src []byte, pio progIO, rubyArgs []string) mriResult {
+// mriRun runs `ruby rubyArgs...` in dir, cached by src (every source it reads), Ruby's version, TZ, the checkout and the arguments past the first; again runs it whatever the cache has.
+func mriRun(t *testing.T, dir string, src []byte, pio progIO, rubyArgs []string, again bool) (r mriResult, store func()) {
 	t.Helper()
 	wd, _ := os.Getwd() // the checkout: output holding __dir__ or a testdata path differs per worktree
 	_, gemsSrc := mriGemsPreload()
@@ -1673,29 +1735,28 @@ func mriRun(t *testing.T, dir string, src []byte, pio progIO, rubyArgs []string)
 	sum := sha256.Sum256(slices.Concat([]byte(key), src))
 	cacheDir, err := os.UserCacheDir()
 	cached := filepath.Join(cacheDir, "rugaroo-test", "mri", hex.EncodeToString(sum[:]))
-	if err == nil && os.Getenv("RUGAROO_NO_MRI_CACHE") == "" {
+	if err == nil && !again && os.Getenv("RUGAROO_NO_MRI_CACHE") == "" {
 		data, rerr := os.ReadFile(cached) //nolint:gosec // our cache path
 		var c mriCached
 		if rerr == nil && json.Unmarshal(data, &c) == nil {
 			timed("mri", t.Name(), 0, "hit")
-			return mriResult{Stdout: string(c.Stdout), Stderr: string(c.Stderr), Trace: string(c.Trace), Code: c.Code}
+			return mriResult{Stdout: string(c.Stdout), Stderr: string(c.Stderr), Trace: string(c.Trace), Code: c.Code, cached: true}, func() {}
 		}
 	}
-	var r mriResult
 	start := time.Now()
 	r.Stdout, r.Stderr, r.Code, _ = runIO(t, dir, pio, "ruby", rubyArgs...)
 	timed("mri", t.Name(), time.Since(start), "miss")
 	if pio.trace {
 		r.Trace = readTrace(t, tracePath)
 	}
-	if err == nil && mriCacheable(r) {
-		data, err := json.Marshal(mriCached{Stdout: []byte(r.Stdout), Stderr: []byte(r.Stderr), Trace: []byte(r.Trace), Code: r.Code})
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = writeCacheFile(cached, data) // a cache that cannot be written only costs the next run a rerun
+	if err != nil || !mriCacheable(r) {
+		return r, func() {}
 	}
-	return r
+	data, merr := json.Marshal(mriCached{Stdout: []byte(r.Stdout), Stderr: []byte(r.Stderr), Trace: []byte(r.Trace), Code: r.Code})
+	if merr != nil {
+		t.Fatal(merr)
+	}
+	return r, func() { _ = writeCacheFile(cached, data) } // a cache that cannot be written only costs the next run a rerun
 }
 
 var requireLine = regexp.MustCompile(`(?m)^require "([^"]+)"`)
@@ -1755,6 +1816,8 @@ func bundledGem(dir, gem string) bool {
 }
 
 func TestCompileTestsSkipping(t *testing.T) {
+	t.Parallel()
+	slot(t)
 	src := `require "minitest/autorun"
 
 describe "s" do
@@ -1791,6 +1854,8 @@ end
 // TestCompileTestsSkippingStrSeeds: a test whose shared String the alias analysis refuses stays a skip, and the
 // other tests still get their mutable Strings (the suite drops the refused seeds and compiles again).
 func TestCompileTestsSkippingStrSeeds(t *testing.T) {
+	t.Parallel()
+	slot(t)
 	src := `require "minitest/autorun"
 
 describe "s" do
@@ -1819,6 +1884,8 @@ end
 }
 
 func TestGoModMatchesRepo(t *testing.T) {
+	t.Parallel()
+	slot(t)
 	data, err := os.ReadFile("go.mod")
 	if err != nil {
 		t.Fatal(err)
@@ -1841,13 +1908,18 @@ func TestGoModMatchesRepo(t *testing.T) {
 }
 
 func TestMRICacheable(t *testing.T) {
+	t.Parallel()
+	slot(t)
 	for _, tc := range []struct {
 		r    mriResult
 		want bool
 	}{
-		{mriResult{Code: 0}, true},
+		{mriResult{Code: 0, Stdout: "x"}, true},
+		{mriResult{Code: 0}, false},
 		{mriResult{Code: 1, Stderr: "boom (RuntimeError)"}, true}, // MRI's own failure is part of the oracle
-		{mriResult{Code: -1}, false},
+		{mriResult{Code: -1, Stdout: "x"}, false},
+		{mriResult{Code: 0, Stdout: "1 runs", Trace: "getaddrinfo: Temporary failure in name resolution"}, false},
+		{mriResult{Code: 0, Stdout: "getaddrinfo: nodename nor servname provided, or not known"}, true}, // a name nobody has: the same tomorrow
 		{mriResult{Code: 1, Stderr: "x.rb:1:in 'require': cannot load such file -- rack (LoadError)"}, false},
 		{mriResult{Code: 1, Stderr: "LoadError"}, false},
 	} {
@@ -1858,6 +1930,8 @@ func TestMRICacheable(t *testing.T) {
 }
 
 func TestWriteCacheFile(t *testing.T) {
+	t.Parallel()
+	slot(t)
 	dir := filepath.Join(t.TempDir(), "sub") // writeCacheFile makes it
 	path := filepath.Join(dir, "k")
 	for _, body := range []string{"one", "two longer"} {
@@ -1882,6 +1956,8 @@ func TestWriteCacheFile(t *testing.T) {
 
 // A call no `.rbs` overload arm fits is a compile error naming the arms (decision 12).
 func TestRBSOverloadNoArm(t *testing.T) {
+	t.Parallel()
+	slot(t)
 	dir := t.TempDir()
 	err := os.MkdirAll(filepath.Join(dir, "sig"), 0o750)
 	if err != nil {
@@ -1901,6 +1977,8 @@ func TestRBSOverloadNoArm(t *testing.T) {
 
 // A `.rbs` instance variable's type resolves in its class's nesting, as the class's own defs do (decision 160).
 func TestRBSIvarNestedType(t *testing.T) {
+	t.Parallel()
+	slot(t)
 	dir := t.TempDir()
 	err := os.MkdirAll(filepath.Join(dir, "sig"), 0o750)
 	if err != nil {
@@ -1919,6 +1997,8 @@ func TestRBSIvarNestedType(t *testing.T) {
 
 // TestNilLinksTyped checks decision 307's typing, which minitest cannot see, compiles with no dynamic call.
 func TestNilLinksTyped(t *testing.T) {
+	t.Parallel()
+	slot(t)
 	src := []byte(`module Merge
   def merge_all(first)
     acc = first
@@ -1991,6 +2071,7 @@ p h.pop
 func TestUnionSwitchMiss(t *testing.T) {
 	requireToolchain(t)
 	t.Parallel()
+	slot(t)
 	gen := transpile(t, "union_miss.rb", []byte(`class Mark
 end
 
@@ -2015,6 +2096,8 @@ show(ys)
 // parameter it types, a class body's unannotated `@levar = 1`, and counters bumped through their attr writers
 // (`l.score += n`, decision 394) compile with no dynamic call.
 func TestIvarCyclesTyped(t *testing.T) {
+	t.Parallel()
+	slot(t)
 	src, err := os.ReadFile(filepath.Join("testdata", "test", "infer_test.rb"))
 	if err != nil {
 		t.Fatal(err)
@@ -2043,6 +2126,7 @@ p h.peek, acc.total, pg.show, IvCycLevar.get, l.length, l.score
 // TestTupleStackTyped checks decision 384: Arrays used as stacks of tuples (array_test.rb ArrayTupleStackTest) compile with no dynamic call.
 func TestTupleStackTyped(t *testing.T) {
 	t.Parallel()
+	slot(t)
 	src := []byte(`class Node
   attr_reader :name, :kids
 
@@ -2124,6 +2208,7 @@ p pr.path
 // TestSureTake: a shift/pop an emptiness check guards is lowered to the element at the site, typing the Array it fills; a call before it, redo, or a program's own Array#shift keep E? (decision 391).
 func TestSureTake(t *testing.T) {
 	t.Parallel()
+	slot(t)
 	take := regexp.MustCompile(`t\d+_ := \w+\.s\[(0|len\(\w+\.s\)-1)\]`)
 	for _, c := range []struct {
 		name, src string
@@ -2147,6 +2232,7 @@ func TestSureTake(t *testing.T) {
 // TestInlinePush: a one-element push or << statement appends at the site, unless the program defines its own (decision 391).
 func TestInlinePush(t *testing.T) {
 	t.Parallel()
+	slot(t)
 	for src, want := range map[string]bool{
 		"a = [1]\na << 2\na.push(3)\np a\n": true,
 		"class Array\n  #: (E) -> self\n  def <<(x) = self\n\n  #: (*E) -> self\n  def push(*x) = self\nend\na = [1]\na << 2\na.push(3)\np a\n": false,
@@ -2165,6 +2251,7 @@ func TestInlinePush(t *testing.T) {
 func TestIntOverflowValuePanic(t *testing.T) {
 	requireToolchain(t)
 	t.Parallel()
+	slot(t)
 	src := "# int_overflow: raise\ndef add(a, b) = a + b\ndef neg(a) = -a\n\ndef check\n  yield\nrescue RangeError => e\n  puts \"#{e.class}: #{e.message} #{(e.backtrace || [])[0]}\"\nend\n\n" +
 		"big = 4611686018427387904\ncheck { add(big, big) }\ncheck { add(-big, -big - 1) }\ncheck { neg(-big - big) }\ncheck { (-big - big) / -1 }\n" +
 		"def mul(a, b) = a * b\ncheck { mul(big, 2) }\ncheck { mul(-big - big, -1) }\ncheck { mul(-1, -big - big) }\nputs mul(-big, 2)\nputs mul(1099511627776, 1048576)\ncheck { mul(4294967296, 2147483648) }\n" +
@@ -2233,6 +2320,7 @@ func TestRegexpCompileMode(t *testing.T) { //nolint:paralleltest // sets RUGAROO
 // TestStructWriterFrozenConst: the writer's frozen check folds away only when nothing can freeze (decision 400).
 func TestStructWriterFrozenConst(t *testing.T) {
 	t.Parallel()
+	slot(t)
 	for src, want := range map[string]bool{
 		"P = Struct.new(:x) #: [Integer]\np = P.new(1)\np.x = 2\np p\n":           false,
 		"P = Struct.new(:x) #: [Integer]\np = P.new(1)\np.freeze\np.x = 2\np p\n": true,
@@ -2250,6 +2338,7 @@ func TestStructWriterFrozenConst(t *testing.T) {
 // TestSpinelBenchmarksTyped guards spinel's unmodified benchmarks against falling back to dynamic calls (decisions 355-357).
 func TestSpinelBenchmarksTyped(t *testing.T) {
 	t.Parallel()
+	slot(t)
 	for _, name := range []string{"binary_trees", "splay"} {
 		path := filepath.Join("benchmarks", name+".rb")
 		src, err := fs.ReadFile(os.DirFS("benchmarks"), name+".rb")
@@ -2271,6 +2360,7 @@ func TestPairingHeapGemTyped(t *testing.T) {
 	skipSlow(t)
 	requireToolchain(t)
 	t.Parallel()
+	slot(t)
 	src, err := os.ReadFile(filepath.Join("benchmarks", "pairing_heap.rb"))
 	if err != nil {
 		t.Fatal(err)
@@ -2289,6 +2379,7 @@ func TestPairingHeapGemTyped(t *testing.T) {
 func TestVendoredGemsMRI(t *testing.T) {
 	requireToolchain(t)
 	t.Parallel()
+	slot(t)
 	gems, err := filepath.Glob(filepath.Join("gems", "*", "lib"))
 	if err != nil {
 		t.Fatal(err)
@@ -2317,6 +2408,7 @@ func TestVendoredGemsMRI(t *testing.T) {
 // split or move that leaves whitespace drift would otherwise pass every gate.
 func TestGofmt(t *testing.T) {
 	t.Parallel()
+	slot(t)
 
 	out, err := exec.CommandContext(t.Context(), "git", "ls-files", "*.go").Output()
 	if err != nil {
@@ -2349,6 +2441,7 @@ func TestGofmt(t *testing.T) {
 // TestGoModNoReplace keeps go.mod installable: `go install .../cmd/rugaroo@latest` is refused for a module whose go.mod has a replace directive.
 func TestGoModNoReplace(t *testing.T) {
 	t.Parallel()
+	slot(t)
 
 	mod, err := os.ReadFile("go.mod")
 	if err != nil {
@@ -2384,6 +2477,8 @@ func walkFiles(t *testing.T, fsys fs.FS, dir string, keep func(path string) bool
 
 // TestVendoredMirror checks vendored/ against the gems/*/lib submodules in both directions (decision 328): a file kept after its gem dropped it is stale.
 func TestVendoredMirror(t *testing.T) {
+	t.Parallel()
+	slot(t)
 	gems, err := filepath.Glob(filepath.Join("gems", "*", "lib"))
 	if err != nil {
 		t.Fatal(err)
@@ -2421,6 +2516,8 @@ func TestVendoredMirror(t *testing.T) {
 
 // TestVendoredEmbedded: the //go:embed patterns stop at a depth, so a deeper gem file would silently not ship from the module proxy.
 func TestVendoredEmbedded(t *testing.T) {
+	t.Parallel()
+	slot(t)
 	onDisk := walkFiles(t, os.DirFS("."), "vendored", func(string) bool { return true })
 	embedded := walkFiles(t, Prelude, "vendored", func(string) bool { return true })
 	if len(onDisk) == 0 || len(embedded) == 0 {
@@ -2443,6 +2540,8 @@ var claudeLast = regexp.MustCompile(`\(last: (\d+)\)`)
 // TestDesignIndex keeps docs/design.md's generated index (scripts/design-index also checks docs/decisions/ is
 // numbered 1..N) and CLAUDE.md's "(last: N)" in step.
 func TestDesignIndex(t *testing.T) {
+	t.Parallel()
+	slot(t)
 	out, err := exec.CommandContext(t.Context(), "ruby", "scripts/design-index", "--check").CombinedOutput()
 	if err != nil {
 		t.Errorf("scripts/design-index --check: %v (exit 1 = stale index: run scripts/design-index)\n%s", err, out)
@@ -2480,6 +2579,7 @@ func TestGemCorpus(t *testing.T) {
 	skipSlow(t)
 	requireToolchain(t)
 	t.Parallel()
+	slot(t)
 	gemDir, err := exec.CommandContext(t.Context(), "ruby", "-e", `print Gem::Specification.find_by_name("kramdown").gem_dir`).Output()
 	if err != nil {
 		t.Skip("kramdown is not installed")
@@ -2538,6 +2638,8 @@ func TestGemCorpus(t *testing.T) {
 
 // TestStrBufSelfReturns keeps internal/compiler/strbuf_selfreturns.go (MRI's kept-receiver and kept-argument table) in step with its script.
 func TestStrBufSelfReturns(t *testing.T) {
+	t.Parallel()
+	slot(t)
 	out, err := exec.CommandContext(t.Context(), "ruby", "scripts/gen-strbuf-selfreturns", "--check").CombinedOutput()
 	if err != nil {
 		t.Errorf("scripts/gen-strbuf-selfreturns --check: %v (stale table: run scripts/gen-strbuf-selfreturns)\n%s", err, out)

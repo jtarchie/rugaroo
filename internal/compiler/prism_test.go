@@ -20,6 +20,7 @@ import (
 
 // TestPrismWasm: prismwasm.go, the compiler's go-ruby-prism, vendored/prism, prismVersion and prelude/prism.rb are one prism release (decisions 427, 513, 514).
 func TestPrismWasm(t *testing.T) {
+	t.Parallel()
 	src, err := os.ReadFile("../../prelude/go/prismwasm.go")
 	if err != nil {
 		t.Fatal(err)

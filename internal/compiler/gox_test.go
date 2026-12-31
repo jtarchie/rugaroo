@@ -7,6 +7,7 @@ import (
 )
 
 func TestGox(t *testing.T) {
+	t.Parallel()
 	x := freeCall("Array_Op_idx", "[Integer]", "xs", "i")
 	if got := goRender(x); got != "Array_Op_idx[Integer](xs, i)" {
 		t.Fatalf("render: %s", got)
@@ -41,6 +42,7 @@ func TestGox(t *testing.T) {
 }
 
 func TestGoRenderStmt(t *testing.T) {
+	t.Parallel()
 	x := goCall("f", "", leaf("a"))
 	for want, s := range map[string]ast.Stmt{
 		"v := f(a)":        &ast.AssignStmt{Lhs: []ast.Expr{goIdentOr("v")}, Tok: token.DEFINE, Rhs: []ast.Expr{x}},

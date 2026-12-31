@@ -123,6 +123,7 @@ func firstDiff(a, b string) string {
 
 // Node units must print and resolve as their text would: the pruner reads Doc, Pos, End and Ident.Obj (stage 7c, decision 587).
 func TestGoOutNodeUnits(t *testing.T) {
+	t.Parallel()
 	build := func(asText bool) (*token.FileSet, *ast.File, *goOut) {
 		var o goOut
 		nodes := []*nodeUnit{
