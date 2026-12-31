@@ -479,11 +479,6 @@ func bodyOf(f *fctx) methodBody {
 	root := f.buf.root()
 	// a last statement that emitted no Go (a trailing nil): its directive alone reads as a blank line to the whitespace linter
 	mb := methodBody{src: root, trim: root.endsDirective()}
-	n := root.newlines()
-	if mb.trim {
-		n--
-	}
-	mb.lines = 2*n + 8
 	if f.probing() {
 		return mb
 	}

@@ -230,5 +230,5 @@ func (t *textConv) line(pos token.Pos) int { return t.file.PositionFor(pos, fals
 
 // textBody is a body written as text with its nodes.
 func textBody(text string) methodBody {
-	return methodBody{list: textStmts(text), text: text, lines: 2*strings.Count(text, "\n") + 8}
+	return methodBody{list: textStmts(text), text: text}
 }

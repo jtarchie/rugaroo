@@ -67,7 +67,7 @@ func (c *Compiler) emitMain() {
 		}
 		list = list[:len(list)-1]
 	}
-	mb := methodBody{text: text, src: src, lines: 2*(strings.Count(text, "\n")+src.newlines()) + 8}
+	mb := methodBody{text: text, src: src}
 	if !failed {
 		mb.list = list
 	}
