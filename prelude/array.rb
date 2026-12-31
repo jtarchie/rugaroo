@@ -498,7 +498,7 @@ class Array < Object
     if _, same := v.(*Array[E]); same || !ok {
       return rbAs[*Array[E]](v, "Array")
     }
-    return rbEqlElems[E](a._ToAny().s)
+    return rbEqlElems(a._ToAny().s, slices.Values(self.s))
   }
 
   # pack with a literal format and no U directive: MRI's BINARY String (decision 365).
@@ -1516,12 +1516,19 @@ class Array < Object
     return &p
   }
 
-  # flatten in place: self when anything was spliced, else nil (typed elements are never Arrays here).
+  # flatten in place: self when anything was spliced, else nil. Elements typed as Arrays cannot become what is in them:
+  # the compiler gives such a receiver untyped elements (flattenRecv), and where it could not only empty ones go.
   #: (?Integer) -> Array[E]?
   def flatten!(depth = -1) = %x{
     self.rbCheckFrozen()
+    if depth == 0 {
+      return nil
+    }
     a, ok := any(self).(*Array[any])
-    if !ok || !slices.ContainsFunc(a.s, rbFlattens) {
+    if !ok {
+      return rbFlattenTyped(self)
+    }
+    if !slices.ContainsFunc(a.s, rbFlattens) {
       return nil
     }
     out := &Array[any]{}

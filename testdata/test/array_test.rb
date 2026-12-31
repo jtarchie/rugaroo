@@ -4249,4 +4249,164 @@ module ArrayTests
       assert_equal "[2, 3.5]", [x, x + 1.5].inspect
     end
   end
+
+  class PairBox
+    attr_reader :v, :own
+
+    def initialize(v)
+      @v = v
+      @own = [1, "x"]
+    end
+
+    def change = @v[0] = 8
+    def set(r) = r[0] = "z"
+    def change_own = set(@own)
+  end
+  PairStruct = Struct.new(:v)
+
+  # What a method does to the mixed Array it is given is done to the caller's Array (decision 655).
+  class PairChangedElsewhereTest < Minitest::Test
+    def set(r) = (r[1] = [])
+    def push(r) = r.push(9)
+    def outer(r) = push(r)
+    def many(r, *rest, k: nil)
+      r << 1
+      rest.each { |q| q << 2 }
+      k << 3 if k
+    end
+
+    #: (Array[Integer | String]) -> void
+    def typed(r)
+      r << "x"
+    end
+
+    def bang(r) = r.map! { |x| x.to_s }
+    def swap(r) = r.reverse!
+    def cut(r) = r.shift
+    def fill(r) = r.fill(5)
+
+    def same(r) = r
+
+    def test_parameters
+      o = [[], [0]]
+      r = o.dup
+      assert_equal [], set(r)
+      assert_equal "[[[], []], [[], [0]]]", [r, o].inspect
+      a = [1, "x"]
+      outer(a)
+      push(same(a))
+      assert_equal [1, "x", 9, 9], a
+      b = [1, "y"]
+      c = [2, "z"]
+      d = [3, "w"]
+      many(b, c, k: d)
+      assert_equal [[1, "y", 1], [2, "z", 2], [3, "w", 3]], [b, c, d]
+      e = [1]
+      typed(e)
+      assert_equal [1, "x"], e
+    end
+
+    def test_mutators
+      a = [1, "x"]
+      bang(a)
+      assert_equal ["1", "x"], a
+      b = [1, "x"]
+      swap(b)
+      cut(b)
+      assert_equal [1], b
+      c = [1, "x"]
+      fill(c)
+      assert_equal [5, 5], c
+    end
+
+    def test_other_holders
+      a = [1, "x"]
+      box = PairBox.new(a)
+      box.change
+      box.change_own
+      assert_equal [[8, "x"], [8, "x"], ["z", "x"]], [a, box.v, box.own]
+      s = PairStruct.new([1, "x"])
+      push(s.v)
+      assert_equal [1, "x", 9], s.v
+      h = { a: [1, "x"], b: [2, "y"] }
+      h.each_value { |v| push(v) }
+      h[:a] << 0
+      assert_equal "{a: [1, \"x\", 9, 0], b: [2, \"y\", 9]}", h.inspect
+      rows = [[1, "a"], [2, "b"]]
+      rows.each { |r| push(r) }
+      assert_equal [[1, "a", 9], [2, "b", 9]], rows
+      l = ->(r) { r[0] = 4 }
+      b = [1, "x"]
+      l.call(b)
+      c = b
+      c << 7
+      assert_equal [4, "x", 7], b
+    end
+  end
+
+  # flatten! of an Array typed as holding Arrays (decision 655).
+  class NestedInPlaceTest < Minitest::Test
+    def flat(x) = x.flatten!
+
+    def test_empty_arrays
+      a = [[]]
+      assert_equal "[[], []]", [a.flatten!, a].inspect
+      d = [[], []] #: Array[Array[Integer]]
+      assert_equal "[[], []]", [d.flatten!, d].inspect
+    end
+
+    def test_local
+      b = [[1], [2, 3]]
+      b.flatten!
+      assert_equal "[1, 2, 3]", b.inspect
+      c = [[[1]], [2]]
+      assert_equal "[[1], 2]", c.flatten!(1).inspect
+    end
+
+    def test_literal
+      assert_equal "[[nil], [1, 2], nil, nil]", [[[nil]].flatten!, [[1, [2]]].flatten!, [1, 2].flatten!, [].flatten!].inspect
+      x = [nil, [3]]
+      x.flatten!
+      assert_equal "[nil, 3]", x.inspect
+    end
+
+    def test_depth_zero
+      e = [[1, 2], [3]]
+      assert_nil e.flatten!(0)
+      assert_equal "[[1, 2], [3]]", e.inspect
+    end
+
+    def test_argument
+      g = [[1], [2]]
+      flat(g)
+      assert_equal "[1, 2]", g.inspect
+    end
+  end
+
+  class ToAPair
+    def to_a = [7, 8]
+  end
+
+  class KernelArrayTest < Minitest::Test
+    #: (untyped) -> untyped
+    def u(x) = x
+
+    def listed(x) = Array(x)
+
+    def test_typed
+      assert_equal [[1, 2, 3], %w[a b], [1, 2]], [Array(1..3), Array("a".."b"), Array((1..2).each)]
+      assert_equal [[2, 4], [3], [["ab", "a"]]], [Array((1..2).lazy.map { |x| x * 2 }), Array([3].map), [Array("ab".match(/(a)b/))]]
+      t = Time.at(0).utc
+      assert_equal [t.to_a, t.to_a, 10], [Array(t), [*t], t.to_a.size]
+      assert_equal [[7, 8], [], [5], [[:a, 1]]], [Array(ToAPair.new), Array(nil), Array(5), Array({ a: 1 })]
+      assert_equal [[1, 2], ["a"]], [listed(1..2), listed("a")]
+      assert_equal [1, 2], Kernel.Array(1..2)
+      assert_raises(RangeError) { Array(1..) }
+    end
+
+    def test_untyped
+      assert_equal [[1, 2, 3], [1], [7, 8], []], [Array(u(1..3)), Array(u([1].each)), Array(u(ToAPair.new)), Array(u(nil))]
+      assert_equal %w[b b], Array(u("b".match(/(b)/)))
+    end
+  end
 end

@@ -1642,11 +1642,18 @@ func (f *fctx) genIterLoop(n *parser.CallNode, e *entry, recv expr) {
 	codes, _ := f.genArgs(n, m, env, args, nil)
 	yields := substAll(m.Block.Params, env)
 	call := f.callX(e, recv, codes, env)
-	zipVal := false
+	zipOpen := ""
 	if len(m.Block.Params) == 1 { // zip's `{ ([E, U?]) -> void }`: generic Go yields Tuple2[E, *U] (decision 396)
-		if p, ok := m.Block.Params[0].(TTuple); ok && len(p.Elems) == 2 && !isOpt(p.Elems[0]) && boxedValOpt(p.Elems[1], env) {
-			call = callOf(ast.NewIdent("rbZipValSeq"), call)
-			zipVal = true
+		if p, ok := m.Block.Params[0].(TTuple); ok && len(p.Elems) == 2 && !isOpt(p.Elems[0]) {
+			switch zipOpener(p.Elems[1], env) {
+			case "rbOptFromPtr":
+				zipOpen = "Val"
+			case "rbFlatNil":
+				zipOpen = "Flat"
+			}
+			if zipOpen != "" {
+				call = callOf(ast.NewIdent("rbZip"+zipOpen+"Seq"), call)
+			}
 		}
 	}
 	blk, ok := n.Block.(*parser.BlockNode)
@@ -1669,9 +1676,9 @@ func (f *fctx) genIterLoop(n *parser.CallNode, e *entry, recv expr) {
 			allBlank = false
 		}
 	}
-	f.zipVal = zipVal
+	f.zipOpen = zipOpen
 	head, pre := f.countedLoopHead(n, e, recv, codes, names, goParams) // its temps go above the label pushLoop places
-	f.zipVal = false
+	f.zipOpen = ""
 	f.pushLoop(loopIter)
 	f.loops[len(f.loops)-1].value, f.iterValue = f.iterValue, nil
 	f.loops[len(f.loops)-1].broke, f.iterBroke = f.iterBroke, nil

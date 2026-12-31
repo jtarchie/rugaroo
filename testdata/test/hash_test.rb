@@ -3497,4 +3497,56 @@ module HashTests
       assert_equal [nil, false, nil, 2], [h[1], h.key?(1), h.delete(1), h[1.0]]
     end
   end
+
+  class HeldTables
+    def initialize
+      @h = { a: 1 }
+      @s = Set[1]
+    end
+
+    #: (Hash[Symbol, untyped]) -> void
+    def store(r)
+      r[:q] = 1.5
+    end
+
+    #: (Set[untyped]) -> void
+    def merge(r)
+      r.merge(["k"])
+    end
+
+    def go
+      store(@h)
+      merge(@s)
+      [@h, @s]
+    end
+  end
+
+  # A method whose parameter is wider than the caller's Hash or Set changes the caller's own (decision 655).
+  class HashChangedElsewhereTest < Minitest::Test
+    #: (Hash[Symbol, untyped]) -> void
+    def store(r)
+      r[:q] = "s"
+    end
+
+    #: (Set[untyped]) -> void
+    def add(r)
+      r << nil
+    end
+
+    def test_locals
+      h = { a: 1 }
+      store(h)
+      assert_equal "{a: 1, q: \"s\"}", h.inspect
+      s = Set[1]
+      add(s)
+      assert_equal "Set[1, nil]", s.inspect
+      kept = { a: 1 }
+      store(kept.dup)
+      assert_equal "{a: 1}", kept.inspect
+    end
+
+    def test_ivars
+      assert_equal "[{a: 1, q: 1.5}, Set[1, \"k\"]]", HeldTables.new.go.inspect
+    end
+  end
 end
