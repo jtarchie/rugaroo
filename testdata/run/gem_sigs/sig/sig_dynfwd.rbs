@@ -1,0 +1,7 @@
+module SigDynfwd
+  class Config
+    def redis: [T] () { (Conn) -> T } -> T
+  end
+  def self.default_configuration: () -> Config
+  def self.redis: [T] () { (Conn conn) -> T } -> T
+end

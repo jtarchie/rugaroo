@@ -12,7 +12,7 @@ import (
 
 // Go converts an Integer literal to a Float silently, and decision 20 lets it where a Float is expected. Where that Float
 // is only what a container's own values made of its type variable (`[1.5].push(1)`), MRI stores the Integer: the
-// container takes the type that holds both, or the store warns (decision 650).
+// container takes the type that holds both, or the store warns (decision 652).
 
 // floatStores are the core mutators that store what they are given, by receiver class.
 var floatStores = map[string]map[string]bool{
@@ -386,7 +386,7 @@ func (f *fctx) storeWider(n, recv parser.Node, w Type) {
 		if f.floatDeclared(recv) {
 			return
 		}
-		f.warn(n, "an Integer is stored as a Float here, where Ruby keeps the Integer: the container holds Floats (write it as a Float, 1.0 for 1, or annotate the container; decision 650)")
+		f.warn(n, "an Integer is stored as a Float here, where Ruby keeps the Integer: the container holds Floats (write it as a Float, 1.0 for 1, or annotate the container; decision 652)")
 	}
 }
 
@@ -561,7 +561,7 @@ func untypedFloats(t Type) Type {
 	return t
 }
 
-// wideLocal is what a write of a local typed Float | Integer by its stores (decision 650) expects, exp for any other.
+// wideLocal is what a write of a local typed Float | Integer by its stores (decision 652) expects, exp for any other.
 func (f *fctx) wideLocal(n *parser.LocalVariableWriteNode, ann, exp Type) Type {
 	r := f.refined[f.localKey(n.Name)]
 	if ann != nil || r == nil || exp != nil || !f.wideRefined[f.localKey(n.Name)] {
@@ -743,7 +743,7 @@ func keyArgs(name string) int {
 func (f *fctx) mixedFetch(n parser.Node, m *Method, recv expr, args []parser.Node, block parser.Node) (expr, bool) {
 	rc, ok := recv.typ.(TClass)
 	if ok && floatKeyReads[m.Name] && rc.C.RubyName == "Hash" && len(rc.Args) == 2 && isClass(rc.Args[0], "Float") && !f.lenient() && !f.f.isPrelude() && slices.ContainsFunc(args[:min(len(args), keyArgs(m.Name))], func(a parser.Node) bool { return isClass(f.ownType(a), "Integer") }) {
-		f.warn(n, "an Integer key is looked up as a Float here, where Ruby finds no Float key for it: 1 is not 1.0 (decision 650)")
+		f.warn(n, "an Integer key is looked up as a Float here, where Ruby finds no Float key for it: 1 is not 1.0 (decision 652)")
 	}
 	if m.Name != "fetch" || !ok || n == f.retHintNode && isClass(stripOpt(f.retHint), "Float") || slices.ContainsFunc(args, isSplat) || len(args) != 1 && (len(args) != 2 || block != nil) {
 		return expr{}, false
@@ -758,7 +758,7 @@ func (f *fctx) mixedFetch(n parser.Node, m *Method, recv expr, args []parser.Nod
 		return expr{}, false
 	}
 	if f.c.noFloatWiden {
-		f.warn(n, "fetch answers its Integer default as a Float here, where Ruby keeps the Integer: the container holds Floats (write it as a Float, 1.0 for 1; decision 650)")
+		f.warn(n, "fetch answers its Integer default as a Float here, where Ruby keeps the Integer: the container holds Floats (write it as a Float, 1.0 for 1; decision 652)")
 		return expr{}, false
 	}
 	name := "__or_fetch"

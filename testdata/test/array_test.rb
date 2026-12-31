@@ -4125,7 +4125,7 @@ module ArrayTests
     def norm = Math.sqrt(@grid.map { |x| x * x }.sum)
   end
 
-  # An Integer stored among Floats stays an Integer (decision 650).
+  # An Integer stored among Floats stays an Integer (decision 652).
   class ArrayIntegerAmongFloatsTest < Minitest::Test
     def id(a) = a
 

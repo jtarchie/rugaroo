@@ -1331,6 +1331,9 @@ func (f *fctx) dynBlockValue(n parser.Node, block parser.Node) (ast.Expr, bool) 
 		if sym, ok := b.Expression.(*parser.SymbolNode); ok { // `emit :tSYMBOL, &:to_sym` on a method only subclasses define (rubocop-ast's rex lexer)
 			return blockArgLit(goExpr(f.symbolProcAny(sym.Unescaped.Value))), true
 		}
+		if bs := f.selflessBlock(b.Expression); bs != nil {
+			return f.typedBlockArg(n, leaf("blk"), TFunc{Params: bs.Params, Ret: bs.Ret}), true
+		}
 		e := f.genExpr(b.Expression, nil)
 		if isAny(e.typ) { // `public_send(key, *args, &block)` of a Proc or nil held untyped (Homebrew's cask artifact stanzas)
 			return callOf(id("rbBlockArgAny"), xOf(e)), true
@@ -1410,6 +1413,15 @@ func argAts(n int) []ast.Expr {
 // blockArgLit is rbBlockArg{fn: fn}.
 func blockArgLit(fn ast.Expr) ast.Expr {
 	return &ast.CompositeLit{Type: id("rbBlockArg"), Elts: []ast.Expr{&ast.KeyValueExpr{Key: id("fn"), Value: fn}}}
+}
+
+// selflessBlock is the block of a gem's generic method when n reads it (`def self.redis: [T] () { (Conn) -> T } -> T`):
+// its Go type is the signature's, with no self for a caller to give, as reading it for its value would add (decision 651).
+func (f *fctx) selflessBlock(n parser.Node) *BlockSig {
+	if !f.lenient() || !f.isBlockParam(n) || !f.m.generic() || f.blockSig == nil || f.blockSig.Self != nil || f.blockSig.Rest || f.blockSig.Optional {
+		return nil
+	}
+	return f.blockSig
 }
 
 // typedBlockArg is a method's own typed `&block` passed on to a dynamic call: its values asserted in, a bound block's

@@ -39,6 +39,14 @@ func (g *typeGraph) modIvars() typeMap[string] {
 	return out
 }
 
+// solveGems asks for the solve in a program with gem code, though it has no untyped parameter to ask for it: the types of
+// a gem's module variables, class variables and overridden returns come from nowhere else (decision 651).
+func (c *Compiler) solveGems() {
+	if c.pruneGems && !c.round && !c.inferDone && c.infer == nil && slices.ContainsFunc(c.files, c.gemFile) {
+		panic(needInfer{})
+	}
+}
+
 // untypedModIvar reports whether iv has no type but what a solve gives it: an annotation's stands.
 func (c *Compiler) untypedModIvar(mod *Class, iv *Ivar) bool {
 	return !iv.scratch && (isAny(iv.Type) || c.infer != nil && c.infer.ModIvars[mod.Name+iv.Name] != nil)

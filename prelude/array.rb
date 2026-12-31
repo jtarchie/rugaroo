@@ -353,7 +353,7 @@ class Array < Object
   #: (Integer) { (Integer) -> E } -> E
   def __fetch_block(i) = i < size && i >= -size ? fetch(i) : yield(i)
 
-  # fetch where the default is an Integer and the elements are Floats: the answer is either (decision 650).
+  # fetch where the default is an Integer and the elements are Floats: the answer is either (decision 652).
   #: (Integer, untyped) -> untyped
   def __or_fetch(i, d) = i < size && i >= -size ? fetch(i) : d
 

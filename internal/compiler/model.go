@@ -172,7 +172,7 @@ type Ivar struct {
 	open    bool      // first assigned an unannotated `[]`/`{}` (refineIvars)
 	elems   [2][]Type // what the class's methods put in it
 	scratch bool      // a value-included gem module's: a local of each method (declareGemModuleIvars)
-	wide    Type      // the container type its stores of Integers among Floats need (decision 650)
+	wide    Type      // the container type its stores of Integers among Floats need (decision 652)
 	joins   bool      // a user ivar declared by its first write, unannotated: later writes join in (joinIvar)
 	unset   bool      // some path through an initialize that runs for its owner leaves it unassigned (decision 585)
 }
@@ -235,6 +235,7 @@ type Method struct {
 	inherited    *Method // signature source for unannotated overrides
 	bootMade     bool    // a define_method boot ran made it (decision 198)
 	retTentative bool    // inheritSignature left Ret to inferRet: the inherited return stands only if the body's returns fit it (decision 564)
+	openedRet    bool    // untyped, as an override answers another class than its body does (openRet)
 	ownRet       bool    // retTentative, and the body's returns did not fit: relinkOverrides gives it its own Go name
 	inheritedRet Type    // that inherited return
 	slotOwn      Type    // of a nil slot's definitions (decision 625): what this body answers, where Ret is also its overrides'

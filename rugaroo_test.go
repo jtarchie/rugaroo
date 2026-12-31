@@ -1815,7 +1815,7 @@ func bundledGem(dir, gem string) bool {
 	return err == nil && strings.Contains(string(data), `gem "`+gem+`"`)
 }
 
-// TestSkippingFloatRetry: a test that only decision 650's typing kept from compiling is not a skip; one with an error of
+// TestSkippingFloatRetry: a test that only decision 652's typing kept from compiling is not a skip; one with an error of
 // its own still is.
 func TestSkippingFloatRetry(t *testing.T) {
 	t.Parallel()

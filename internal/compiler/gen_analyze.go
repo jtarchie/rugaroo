@@ -144,7 +144,7 @@ func (f *fctx) analyze(fresh func(), run func(int)) {
 	}
 	before := f.convs
 	wide := map[localKey]bool{}
-	refined, plain := map[localKey]Type{}, map[localKey]Type{} // plain: without decision 650's Float | Integer
+	refined, plain := map[localKey]Type{}, map[localKey]Type{} // plain: without decision 652's Float | Integer
 	var order []localKey
 	for range 8 {
 		add := f.emptyRefinements()
@@ -365,7 +365,7 @@ func rewiden(t Type, elems [2][]Type) Type {
 	return TClass{C: c.C, Args: args}
 }
 
-// notePlain sorts local k's refinement t: into wide when decision 650 asks for it, else into plain.
+// notePlain sorts local k's refinement t: into wide when decision 652 asks for it, else into plain.
 func (f *fctx) notePlain(k localKey, t Type, wide map[localKey]bool, plain map[localKey]Type) {
 	if li := f.locals[k]; li != nil && li.wide != nil && typeEq(t, li.localWide()) {
 		wide[k] = true
@@ -374,7 +374,7 @@ func (f *fctx) notePlain(k localKey, t Type, wide map[localKey]bool, plain map[l
 	plain[k] = t
 }
 
-// searchWide finds the locals of order that can take Float | Integer (decision 650) beside the others' plain types; one
+// searchWide finds the locals of order that can take Float | Integer (decision 652) beside the others' plain types; one
 // that cannot is tried as a container of untyped values, which holds both too. False when there is none, or no typing
 // with one compiles.
 func (f *fctx) searchWide(widened map[localKey]bool, order []localKey, refined, plain map[localKey]Type, try func(map[localKey]Type) bool) bool {

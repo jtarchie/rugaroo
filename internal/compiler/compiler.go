@@ -556,7 +556,7 @@ type passState struct {
 	InferDone    bool
 	DynEvery     bool                // the pass emitted every dispatcher (errPruneIncomplete's fallback)
 	NoNilDefer   bool                // decision 440 off: the recompile after a nil error its dry runs did not see
-	NoFloatWiden bool                // decision 650 off: the recompile after an error its typings may have made
+	NoFloatWiden bool                // decision 652 off: the recompile after an error its typings may have made
 	Generic      map[pendingKey]bool // RUGAROO_INFER_GENERIC: the parameters the final pass types with a type parameter (decision 503)
 	Instances    []string            // generic instances to create before link, by instKey (decision 308)
 	WidenRedo    int                 // final passes rerun by noteWidenPending
@@ -568,7 +568,7 @@ type options struct {
 	final         *passState    // out: the state the pass that made the program ran from; nil when the inference cache cannot store it
 	dynEvery      bool          // out: that pass emitted every dispatcher
 	files         *fileCache    // parsed source files, for the compile's next rounds and passes (decision 479)
-	floatWidened  bool          // out: the last compile typed a container Float | Integer (decision 650)
+	floatWidened  bool          // out: the last compile typed a container Float | Integer (decision 652)
 	nilDeferred   bool          // out: the last compile kept a typing decision 440's run-time checks allowed
 	purego        bool          // Fiddle's default backend whatever RUGAROO_CGO says: PreludeWhole type-checks without cgo (decision 426)
 	skipTests     bool          // a test_ method that fails to compile becomes a skip (SkippedTest) instead of an error
@@ -879,7 +879,7 @@ func (o *options) strReset() {
 	o.warnings, o.skipped, o.goFuncs, o.refineIn, o.refineOut = nil, nil, nil, nil, nil
 }
 
-// compileFreshOnce compiles once. A suite where the typings of decision 650 may have made a test a skip is compiled
+// compileFreshOnce compiles once. A suite where the typings of decision 652 may have made a test a skip is compiled
 // without them too, and the program with fewer skips is kept.
 func compileFreshOnce(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
 	out, err := compileRestarted(ctx, preludeFS, sources, opts)
@@ -912,9 +912,9 @@ func compileRestarted(ctx context.Context, preludeFS fs.FS, sources []Source, op
 			continue
 		}
 		var ce compileError
-		if opts.floatWidened && !opts.NoFloatWiden && errors.As(err, &ce) { // maybe a typing of decision 650: compile as before it
+		if opts.floatWidened && !opts.NoFloatWiden && errors.As(err, &ce) { // maybe a typing of decision 652: compile as before it
 			if opts.env.Timing {
-				fmt.Fprintf(os.Stderr, "rugaroo: compiling again without Float | Integer containers (decision 650): %v\n", err)
+				fmt.Fprintf(os.Stderr, "rugaroo: compiling again without Float | Integer containers (decision 652): %v\n", err)
 			}
 			opts.NoFloatWiden = true
 			opts.strReset()
@@ -1449,6 +1449,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	for _, cls := range c.classList {
 		cls.shapeFixed = true
 	}
+	c.solveGems()
 	c.discoverIvars()
 	c.strRaiseIvarErr()
 	tick("ivars")

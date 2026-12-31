@@ -367,7 +367,7 @@ module SetTests
     def go = @s.add(1)
   end
 
-  # An Integer stored among Floats stays an Integer (decision 650).
+  # An Integer stored among Floats stays an Integer (decision 652).
   class SetIntegerAmongFloatsTest < Minitest::Test
     def add_one(s) = s.add(1)
 

@@ -3443,7 +3443,7 @@ module HashTests
     end
   end
 
-  # An Integer stored among Floats stays an Integer (decision 650).
+  # An Integer stored among Floats stays an Integer (decision 652).
   class HashIntegerAmongFloatsTest < Minitest::Test
     def id(x) = x
 

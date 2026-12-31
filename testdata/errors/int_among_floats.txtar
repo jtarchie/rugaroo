@@ -1,4 +1,4 @@
-An Integer stored in a container of Floats that cannot take both warns; one the program annotated does not (decision 650).
+An Integer stored in a container of Floats that cannot take both warns; one the program annotated does not (decision 652).
 
 -- constant.rb --
 # warning: main.rb:4: an Integer is stored as a Float here, where Ruby keeps the Integer: the container holds Floats
