@@ -51,6 +51,8 @@ type (
 		Self        Type       // non-nil: a Proc (or block) that escaped, taking `self` as a leading Go param (decision 164)
 		Curry       curryAt    // set on a Proc that curry made
 		Opt         optArgs    // a Method's F, or its to_proc: whether the method takes more arguments than Params (decision 141)
+		Lits        procKind   // which literals the value may be from: a proc, a lambda, or (joined) either
+		Shared      bool       // joined from several literals: Src is one of them
 		SelfPending pendingKey // the inference key Self's type is recorded under (decision 164)
 	}
 	// optArgs says a method takes optional, rest or keyword arguments past the required ones.
@@ -512,7 +514,7 @@ func join(a, b Type) (Type, bool) {
 	case isNil(b):
 		return optOf(a), true
 	case typeEq(a, b):
-		return a, true
+		return joinProcs(a, b), true
 	case isAny(a) || isAny(b):
 		return TAny{}, true
 	case isOpt(a) || isOpt(b):
@@ -536,6 +538,18 @@ func join(a, b Type) (Type, bool) {
 		return unionOf(a, b), true // Integer | Float: each arithmetic call switches on the member (decision 150; was untyped, decision 12)
 	}
 	return joinClasses(a, b)
+}
+
+// joinProcs is a, which b equals, as the type of a value that may be either's Proc literal.
+func joinProcs(a, b Type) Type {
+	fa, ok1 := a.(TFunc)
+	fb, ok2 := b.(TFunc)
+	if !ok1 || !ok2 || fa.Src == fb.Src && fa.Lits == fb.Lits {
+		return a
+	}
+	fa.Lits |= fb.Lits
+	fa.Shared = true
+	return fa
 }
 
 // joinClasses is join for two different non-nil, typed values: their

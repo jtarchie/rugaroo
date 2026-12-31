@@ -219,6 +219,12 @@ func (s *rbSummer) result() any {
 	return s.exact
 }
 
+// rbNumRange is a Range of numbers of any class as clamp's rbNum body takes it.
+func rbNumRange(r Range_Any) *Range[rbNum] {
+	a := r._ToAny()
+	return &Range[rbNum]{b: rbNum{a.b}, e: rbNum{a.e}, excl: a.excl, endless: a.endless || a.inf, beginless: a.beginless}
+}
+
 // rbNumCmp orders two Complex parts in the tower; NaN compares to nothing.
 func rbNumCmp(a, b any) *Integer {
 	level := max(rbNumLevel(a), rbNumLevel(b))

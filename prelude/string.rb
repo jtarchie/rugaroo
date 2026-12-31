@@ -455,6 +455,12 @@ class String < Object
   #: () -> Enumerator[String]
   def __each_line_enum = %x{ return rbEnumOf(Array_Each(self.__LinesNl(false)), any(self), "each_line", nil, nil) }
 
+  #: (?String?, ?chomp: bool) -> Enumerator[String]
+  def __each_line_1(sep = $/, chomp: false) = lines(sep, chomp: chomp).__linewise(self)
+
+  #: (?String?, ?chomp: bool) -> Enumerator[String]
+  def __each_line_2(sep = $/, chomp: false) = __each_line_1(sep, chomp: chomp)
+
   #: () { (String) -> void } -> void
   def each_char = %x{
     return func(yield func(String) bool) {

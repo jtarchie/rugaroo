@@ -261,7 +261,7 @@ func (q *rbPrettyPrint) ppCycle(v any) {
 	case Set_Any:
 		q.text(map[bool]string{true: "Set[]", false: "Set[...]"}[int(x._ToAny().h.live) == 0])
 	case rbPPValueClass:
-		q.text("#<" + string(x.__PpKind()) + " " + rbClassName(v) + ":...>")
+		q.text(rbPPValueHead(v, x) + ":...>")
 	default:
 		s := strings.TrimSuffix(string(rbObjToS(v)), ">")
 		q.group(1, s, ">", func() {
@@ -372,7 +372,7 @@ func (q *rbPrettyPrint) ppHash(h *Hash[any, any]) {
 // ppValueClass is Struct#pretty_print / Data#pretty_print.
 func (q *rbPrettyPrint) ppValueClass(v any, x rbPPValueClass) {
 	members, values := x.__PpMembers().s, x.__PpValues().s
-	q.group(1, "#<"+string(x.__PpKind())+" "+rbClassName(v), ">", func() {
+	q.group(1, rbPPValueHead(v, x), ">", func() {
 		q.seplist(len(members), func() { q.text(",") }, func(i int) {
 			q.breakable(" ")
 			q.text(string(members[i]) + "=")
@@ -382,6 +382,18 @@ func (q *rbPrettyPrint) ppValueClass(v any, x rbPPValueClass) {
 			})
 		})
 	})
+}
+
+// rbPPValueHead is `#<struct Point`; MRI's pp leaves an anonymous Struct's name out but not the space before it.
+func rbPPValueHead(v any, x rbPPValueClass) string {
+	head, name := "#<"+string(x.__PpKind())+" ", rbClassName(v)
+	switch {
+	case !strings.HasPrefix(name, "#<"):
+		return head + name
+	case x.__PpKind() == "data":
+		return "#<data"
+	}
+	return head
 }
 
 // ppObject is pp_object: the address group with the ivars sorted by name.

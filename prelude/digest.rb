@@ -52,6 +52,9 @@ module Digest
 
     #: (untyped) -> bool
     def ==(other) = %x{
+      if s, ok := other.(String); ok { // its hex text
+        return Boolean(string(s) == hex.EncodeToString(rbDigestSum(self.algo, self.buf)))
+      }
       o, ok := other.(*Digest_Base)
       return Boolean(ok && bytes.Equal(rbDigestSum(self.algo, self.buf), rbDigestSum(o.algo, o.buf)))
     }

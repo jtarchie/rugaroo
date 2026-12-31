@@ -171,4 +171,99 @@ module YamlTests
       File.delete(path) if path && File.exist?(path)
     end
   end
+
+  # safe_dump and safe_load refuse the same classes, symbols and aliases as Psych's.
+  class SafeTest < Minitest::Test
+    Row = Struct.new(:id)
+    class Plain; end
+    class Names < Array; end
+
+    #: () { () -> untyped } -> String
+    def refusal
+      "no refusal: #{yield.inspect}"
+    rescue Psych::Exception => e
+      "#{e.class}: #{e.message}"
+    end
+
+    #: (String) -> String
+    def dump_refusal(name) = "Psych::DisallowedClass: Tried to dump unspecified class: #{name}"
+
+    #: (String) -> String
+    def load_refusal(name) = "Psych::DisallowedClass: Tried to load unspecified class: #{name}"
+
+    def test_dump_core
+      assert_equal "---\na:\n- 1\n- 2.5\n-\n- true\n- x\n", YAML.safe_dump({ "a" => [1, 2.5, nil, true, "x"] })
+    end
+
+    def test_dump_symbols
+      assert_equal dump_refusal("Symbol(:a)"), refusal { YAML.safe_dump({ a: 1 }) }
+      assert_equal dump_refusal("Symbol(:b)"), refusal { YAML.safe_dump({ "a" => [:b] }) }
+      assert_equal dump_refusal("Symbol(:c)"), refusal { YAML.safe_dump({ a: :c }, permitted_symbols: %i[a b]) }
+      assert_equal "---\n:a: :b\n", YAML.safe_dump({ a: :b }, permitted_symbols: %i[a b])
+      assert_equal "---\n:a: :b\n", YAML.safe_dump({ a: :b }, permitted_classes: [Symbol])
+      assert_equal "---\na:\n  b: 1\n", YAML.safe_dump({ a: { b: 1 } }, stringify_names: true)
+      assert_equal dump_refusal("Symbol(:b)"), refusal { YAML.safe_dump({ a: :b }, stringify_names: true) }
+    end
+
+    def test_dump_classes
+      day = Date.new(2020, 1, 2)
+      assert_equal dump_refusal("Date"), refusal { YAML.safe_dump([day]) }
+      assert_equal "---\n- 2020-01-02\n", YAML.safe_dump([day], permitted_classes: [Date])
+      assert_equal dump_refusal("Time"), refusal { YAML.safe_dump(Time.utc(2020), permitted_classes: [Date]) }
+      assert_equal dump_refusal("YamlTests::SafeTest::Row"), refusal { YAML.safe_dump(Row.new(1)) }
+      assert_equal dump_refusal("YamlTests::SafeTest::Plain"), refusal { YAML.safe_dump({ "a" => Plain.new }) }
+      assert_equal dump_refusal("YamlTests::SafeTest::Names"), refusal { YAML.safe_dump(Names.new) }
+      assert_equal dump_refusal("Range"), refusal { YAML.safe_dump(1..2) }
+    end
+
+    def test_dump_aliases
+      list = [1, 2]
+      twice = [list, list]
+      assert_equal "Psych::BadAlias: Tried to dump an aliased object", refusal { YAML.safe_dump(twice) }
+      assert_equal "---\n- &1\n  - 1\n  - 2\n- *1\n", YAML.safe_dump(twice, aliases: true)
+      assert_equal "---\nx: &1\n- 1\n- 2\nz: *1\n", YAML.dump({ "x" => list, "z" => list })
+      assert_equal "Psych::AliasesNotEnabled", refusal { YAML.load(YAML.dump(twice)) }[/\A[\w:]+[a-z]/]
+      back = YAML.unsafe_load(YAML.dump(twice))
+      assert_same back[0], back[1]
+      word = "w"
+      assert_equal "---\n- w\n- w\n", YAML.safe_dump([word, word])
+      loop_list = [] #: Array[untyped]
+      loop_list << loop_list
+      assert_equal "--- &1\n- *1\n", YAML.dump(loop_list)
+      assert_equal "Psych::BadAlias: Tried to dump an aliased object", refusal { YAML.safe_dump(loop_list) }
+    end
+
+    def test_dump_to_io
+      io = StringIO.new
+      YAML.safe_dump({ a: 1 }, io, permitted_symbols: [:a])
+      assert_equal dump_refusal("Symbol(:b)"), refusal { YAML.safe_dump({ b: 1 }, io) }
+      assert_equal "---\n:a: 1\n", io.string
+    end
+
+    def test_load_tags
+      {
+        "!ruby/object:Foo {a: 1}" => "Foo", "!ruby/object {}" => "Object", "!ruby/struct {a: 1}" => "Struct", "!ruby/struct:Foo {a: 1}" => "Foo",
+        "!ruby/class String" => "String", "!ruby/module Kernel" => "Kernel", "!ruby/exception {message: x}" => "Exception", "!ruby/exception:Foo {message: x}" => "Foo",
+        "!ruby/hash:Foo {a: 1}" => "Foo", "!map:Foo {a: 1}" => "Foo", "!ruby/array:Foo [1]" => "Foo", "!seq:Foo [1]" => "Foo", "!ruby/string:Foo x" => "Foo", "!str:Foo x" => "Foo",
+        "!set {a: }" => "Psych::Set", "!!set {a: }" => "Psych::Set", "!omap {a: 1}" => "Psych::Omap", "!ruby/range 1..2" => "Range", "!ruby/regexp /a/" => "Regexp",
+        "!ruby/object:Rational {numerator: 1, denominator: 2}" => "Rational", "!ruby/object:BigDecimal 1" => "BigDecimal", "!ruby/marshalable:Foo {a: 1}" => "Foo",
+        "!ruby/hash-with-ivars:Foo {}" => "Foo", "!ruby/sym a" => "Symbol", "!ruby/object:Foo 2020-01-02" => "Date"
+      }.each { |src, name| assert_equal load_refusal(name), refusal { YAML.safe_load("--- #{src}") }, src }
+    end
+
+    def test_load_tags_of_core_values
+      {
+        "!omap\n- a: 1\n- b: 2" => { "a" => 1, "b" => 2 }, "!ruby/object:Hash {a: 1}" => { "a" => 1 }, "!ruby/hash {a: 1}" => { "a" => 1 }, "!foo {a: 1}" => { "a" => 1 },
+        "!ruby/string {str: x}" => "x", "!str 1" => "1", "!float 1" => 1.0, "!ruby/object:Foo x" => "x", "!ruby/marshalable:Foo [1]" => [1],
+        "!ruby/hash-with-ivars {elements: {a: 1}, ivars: {}}" => { "a" => 1 }, "!!int '3'" => 3
+      }.each { |src, value| assert_equal [value], [YAML.safe_load("--- #{src}")], src }
+    end
+
+    def test_load_symbols
+      assert_equal load_refusal("Symbol"), refusal { YAML.safe_load(":a") }
+      assert_equal load_refusal("Symbol"), refusal { YAML.load("- :a\n- :b", permitted_symbols: [:a]) }
+      assert_equal load_refusal("Symbol"), refusal { YAML.safe_load(":a", permitted_symbols: [:a]) }
+      assert_equal :a, YAML.safe_load(":a", permitted_classes: ["Symbol"], permitted_symbols: [:a])
+    end
+  end
 end

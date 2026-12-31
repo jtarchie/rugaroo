@@ -86,6 +86,9 @@ func (c *Compiler) emitProgram() {
 	if c.pruneGems { // stubRejected's stubs raise it, and they are written after the prune (decision 324)
 		c.decl(varDeclOf("_", nil, id("NewNotImplementedError")), true, "")
 	}
+	if num := c.classes["Numeric"]; num != nil && len(num.numericUsers) > 0 || c.noPrune || c.env.NoPrune { // a range may end at the program's own Numeric: without one, the pruner drops the case that names this
+		c.decl(typeDecl("OwnNumericI", "", dynIface("DynOp_cmp")), true, "")
+	}
 	based := map[*Class]bool{}
 	for _, cls := range c.classList {
 		if sup := cls.Super; cls.hashBase && !sup.family && sup.RubyName != "Hash" && !based[sup] {
@@ -152,7 +155,9 @@ func (c *Compiler) emitNext(reached, selected func(string) bool, kept keptCode) 
 	c.out.Reset()
 	c.nodeOut, c.nodes = true, nil
 	defer func() { c.nodeOut, c.nodes = false, nil }()
-	c.keptView = kept
+	if c.keptView = kept; c.dynEvery { // the last try: the tables name every Proc type and literal, as their own code may be what keeps one (`[proc { |a, b| }, proc { |a, *b| }].each { |q| q.call(1, 2) }`)
+		c.keptView = nil
+	}
 	for _, cls := range c.sortedClasses() {
 		if !c.fwdOut[cls] && (c.dynEvery || reached(cls.Name)) {
 			c.fwdOut[cls] = true

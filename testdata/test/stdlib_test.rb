@@ -21,6 +21,7 @@ require "stringio"
 require "strscan"
 require "tempfile"
 require "time"
+require "timeout"
 require "tmpdir"
 require "uri"
 require "rubygems"
@@ -28,6 +29,7 @@ require "fiddle"
 require "fcntl"
 require "cgi"
 require "webrick"
+require "weakref"
 require "zlib"
 
 # Returns nil on MRI; void to rugaroo.
@@ -3143,6 +3145,103 @@ module StdlibTests
       assert_match(/\A#<Thread::Mutex:0x/, Mutex.new.inspect)
       assert_equal Mutex, Thread::Mutex
       assert_equal "Thread::Queue", Jobs.superclass.inspect
+    end
+  end
+end
+
+module StdlibTests
+  class TimeoutLimitTest < Minitest::Test
+    def limited(sec) = Timeout.timeout(sec) { sec }
+
+    def test_no_limit
+      assert_equal [2, 2, 2, 3], [Timeout.timeout(0) { 2 }, Timeout.timeout(0.0) { 2 }, Timeout.timeout(nil) { 2 }, Timeout.timeout(0, ArgumentError) { 3 }]
+      assert_equal [0, nil, 5], [limited(0), limited(nil), limited(5)]
+    end
+
+    def test_negative
+      e = assert_raises(ArgumentError) { Timeout.timeout(-1) { 2 } }
+      assert_equal "Timeout sec must be a non-negative number", e.message
+    end
+
+    def test_expires
+      assert_equal "execution expired", assert_raises(Timeout::Error) { Timeout.timeout(0.02) { sleep 1 } }.message
+      assert_equal "slow", assert_raises(ArgumentError) { Timeout.timeout(0.02, ArgumentError, "slow") { sleep 1 } }.message
+    end
+  end
+end
+
+module StdlibTests
+  class DigestTextTest < Minitest::Test
+    def test_equals_its_hex_text
+      d = Digest::SHA256.new.update("a")
+      hex = Digest::SHA256.hexdigest("a")
+      assert_equal [true, false, false, false, true, false], [d == hex, d == hex.upcase, d == "x", d.nil?, d == Digest::SHA256.new.update("a"), d != hex]
+    end
+  end
+
+  class WeakRefTextTest < Minitest::Test
+    def test_answers_as_its_referent
+      r = WeakRef.new("abc")
+      assert_equal ["abc", '"abc"', "abc!", true, false], [r.to_s, r.inspect, "#{r}!", r == "abc", r == "x"]
+    end
+  end
+end
+
+# Pathname's lexical methods over every pair of path shapes, as MRI's; the trace compares the rows.
+module PathnameLexicalTests
+  class PathnameLexicalTest < Minitest::Test
+    PATHS = ["", ".", "..", "/", "//", "a", "a/", "/a", "a/b", "/a/b", "../a", "../..", "a/..", "a/../b", "./a", "a/.", "a//b", "/..", "/../a", "a/b/../..", ".a", "a/./b", "..a", "/a/", "a/b/", "../", "./", "a.rb", "a/b.tar.gz", "/.", "///a//b//"].freeze
+
+    def test_plus_and_join
+      assert_equal %w[b . ../b /b a/b], [Pathname("a") + "../b", Pathname("a") + "..", Pathname("..") + "b", Pathname("a") + "/b", Pathname("a") / "./b"].map(&:to_s)
+      assert_equal %w[a /c/d x], [Pathname("a").join, Pathname("a").join("b", "/c", "d"), Pathname("a").join("..", Pathname("x"))].map(&:to_s)
+      rows = PATHS.flat_map { |a| PATHS.map { |b| [a, b, (Pathname(a) + b).to_s, Pathname(a).join(b, "c").to_s, Pathname(a).join("x", b).to_s, Pathname(a) <=> Pathname(b)] } }
+      assert_equal 961, rows.size
+      refute_empty rows
+    end
+
+    def test_relative_path_from
+      assert_equal "../a", Pathname("/a").relative_path_from("/b").to_s
+      assert_equal 'different prefix: "" and "/b"', assert_raises(ArgumentError) { Pathname("a").relative_path_from("/b") }.message
+      assert_equal 'base_directory has ..: "../b"', assert_raises(ArgumentError) { Pathname("a").relative_path_from("../b") }.message
+      rows = PATHS.flat_map do |a|
+        PATHS.map do |b|
+          Pathname(a).relative_path_from(Pathname(b)).to_s
+        rescue ArgumentError => e
+          e.message
+        end
+      end
+      refute_empty rows
+    end
+
+    def test_one_path
+      assert_equal %w[. .. .], [Pathname("a").parent, Pathname(".").parent, Pathname("a/..").cleanpath].map(&:to_s)
+      rows = PATHS.map do |a|
+        q = Pathname(a)
+        [a, q.cleanpath.to_s, q.cleanpath(true).to_s, q.parent.to_s, q.each_filename.to_a, q.descend.map(&:to_s), q.ascend.map(&:to_s), q.sub_ext(".x").to_s, q.extname]
+      end
+      refute_empty rows
+    end
+
+    def test_arguments
+      [nil, 5, :a].each { |x| assert_equal "Pathname.new requires a String, #to_path or #to_str", assert_raises(TypeError) { Pathname.new(x) }.message }
+      assert_equal "path name contains null byte", assert_raises(ArgumentError) { Pathname.new("a\0b") }.message
+      assert_equal "Ab", Pathname("ab").sub(/a/, &:upcase).to_s
+    end
+
+    def test_children
+      Dir.mktmpdir do |dir|
+        Dir.chdir(dir) do
+          Dir.mkdir("s")
+          File.write("s/a", "")
+          assert_equal %w[s], Pathname(".").children.map(&:to_s)
+          assert_equal %w[s/a], Pathname("s").children.map(&:to_s)
+          assert_equal %w[s/../s/a], Pathname("s/../s").each_child.map(&:to_s)
+          assert_equal %w[a], Pathname("s").children(false).map(&:to_s)
+          refute_predicate Pathname("s"), :mountpoint?
+          refute_predicate Pathname("none"), :mountpoint?
+        end
+      end
     end
   end
 end

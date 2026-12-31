@@ -53,6 +53,41 @@ func (*Range[E]) rbFrom(v any) (*Range[E], bool) {
 	return out, true
 }
 
+// rbIndexRange is a Range used as an index (`a[1..2.5]`, `s[r] = x`): each end read as NUM2LONG reads a number, so a
+// Float is cut, a String raises and a nil end is none (decision 635).
+func rbIndexRange(r Range_Any) *Range[Integer] {
+	if x, ok := r.(*Range[Integer]); ok {
+		return x
+	}
+	a := r._ToAny()
+	out := &Range[Integer]{excl: a.excl, endless: a.endless || a.e == nil, beginless: a.beginless || a.b == nil}
+	if !out.beginless {
+		out.b = rbIndexEnd(a.b)
+	}
+	if !out.endless {
+		out.e = rbIndexEnd(a.e)
+	}
+	return out
+}
+
+func rbIndexEnd(v any) Integer {
+	switch v := v.(type) {
+	case Float:
+		return rbNum2Long(v)
+	case *Rational:
+		return v.ToI()
+	}
+	return rbAs[Integer](v, rbCount)
+}
+
+// rbIndexRangeOf is rbIndexRange of an untyped argument that may be no Range.
+func rbIndexRangeOf(v any) (*Range[Integer], bool) {
+	if r, ok := rbUnbox(v).(Range_Any); ok {
+		return rbIndexRange(r), true
+	}
+	return nil, false
+}
+
 // rbSuccAny is succ for a class whose override narrows succ's result type, so its Go name differs (decision 8): DateTime.
 type rbSuccAny interface{ rbSuccAny() any }
 
@@ -61,13 +96,13 @@ func rbRangeEach[E comparable](r *Range[E], yield func(E) bool) {
 	rbRangeNoBegin(r)
 	switch b := any(r.b).(type) {
 	case Integer:
-		e, _ := any(r.e).(Integer)
-		for i := b; r.endless || i < e || (!r.excl && i == e); i++ {
+		first, last, open, _ := rbRangeInts(r)
+		for i := first; open || i <= last; i++ {
 			if !yield(any(i).(E)) {
 				return
 			}
 			if i == math.MaxInt { // i++ would wrap; MRI goes on into a Bignum only for an endless range
-				if r.endless {
+				if open {
 					rbIntOverflow(i, "+", 1)
 				}
 				return
@@ -84,7 +119,8 @@ func rbRangeEach[E comparable](r *Range[E], yield func(E) bool) {
 			}
 		}
 	case String:
-		rbStrUpto(string(b), string(any(r.e).(String)), r.excl, r.endless, func(s string) bool { return yield(any(String(s)).(E)) })
+		e, ok := rbUnbox(any(r.e)).(String)
+		rbStrUpto(string(b), string(e), r.excl, r.endless || !ok, func(s string) bool { return yield(any(String(s)).(E)) })
 	default:
 		succ := func(x E) E { return any(x).(interface{ Succ() E }).Succ() }
 		if _, ok := any(r.b).(interface{ Succ() E }); !ok {
@@ -99,6 +135,93 @@ func rbRangeEach[E comparable](r *Range[E], yield func(E) bool) {
 			}
 		}
 	}
+}
+
+// rbRangeEnds is a Range literal whose ends may be nil or of any class: nil is no end, and two without an order make no range.
+func rbRangeEnds[E comparable](r *Range[E]) *Range[E] {
+	b, e := rbUnbox(any(r.b)), rbUnbox(any(r.e))
+	r.beginless, r.endless = b == nil, e == nil
+	if b != nil && e != nil && !rbCmpNil(b, e).ok {
+		panic(NewArgumentError(Ref(String("bad value for range"))))
+	}
+	return r
+}
+
+// rbRangeInts is the Integers of a range that starts at one (ok): first to last, none when last is below first, and no
+// last when open. The end may be any number: `1..3.5` ends at 3, `1...3.0` at 2, `1..Float::INFINITY` never.
+func rbRangeInts[E comparable](r *Range[E]) (first, last Integer, open, ok bool) {
+	if first, ok = any(r.b).(Integer); !ok {
+		first, ok = rbUnbox(any(r.b)).(Integer)
+	}
+	if !ok || r.beginless {
+		return 0, -1, false, false
+	}
+	if r.endless {
+		return first, 0, true, true
+	}
+	if e, isInt := any(r.e).(Integer); isInt && !r.excl {
+		return first, e, false, true
+	}
+	last, open, some := rbLastInt(any(r.e), r.excl)
+	if !some {
+		return 0, -1, false, true
+	}
+	return first, last, open, true
+}
+
+// rbLastInt is the last Integer up to e, any number (below it when excl): open when every Integer is, !some when none is.
+func rbLastInt(e any, excl bool) (last Integer, open, some bool) {
+	e = rbUnbox(e)
+	switch e := e.(type) {
+	case nil: // an untyped end that turned out nil
+		return 0, true, true
+	case Integer:
+		if excl {
+			return e - 1, false, e != math.MinInt
+		}
+		return e, false, true
+	case Float:
+		f := math.Floor(float64(e))
+		if f >= 1<<63 {
+			return 0, true, true
+		}
+		if excl && f == float64(e) {
+			return Integer(f) - 1, false, f > -1<<63
+		}
+		return Integer(f), false, f >= -1<<63
+	case *Rational: // single-type cases: a program without the class keeps none of it
+		return rbLastBelow(e, excl)
+	case *BigDecimal:
+		return rbLastBelow(e, excl)
+	case Bignum:
+		return rbLastBelow(e, excl)
+	case OwnNumericI:
+		return rbLastBelow(e, excl)
+	}
+	return 0, false, false
+}
+
+// rbLastBelow is rbLastInt for an end that only its <=> can place: a Rational, a BigDecimal, a Numeric of the program's.
+func rbLastBelow(e any, excl bool) (last Integer, open, some bool) {
+	below := func(i Integer) bool {
+		c := rbCmp(any(i), e)
+		return c < 0 || c == 0 && !excl
+	}
+	if below(math.MaxInt) {
+		return 0, true, true
+	}
+	lo, hi := Integer(math.MinInt), Integer(math.MaxInt)
+	if !below(lo) {
+		return 0, false, false
+	}
+	for uint64(hi)-uint64(lo) > 1 { // below(lo), not below(hi)
+		if mid := lo + Integer((uint64(hi)-uint64(lo))/2); below(mid) {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	return lo, false, true
 }
 
 // rbStrUpto is MRI's rb_str_upto_each, minus its all-digits numeric mode.
@@ -192,6 +315,9 @@ func rbStrSucc(s string) string {
 }
 
 func rbRangeCover[E comparable](r *Range[E], v E) bool {
+	if a, ok := any(r).(*Range[any]); ok {
+		return rbRangeCoverValue(a, any(v))
+	}
 	if !r.beginless && rbCmp(r.b, v) > 0 {
 		return false
 	}
@@ -204,17 +330,36 @@ func rbRangeCover[E comparable](r *Range[E], v E) bool {
 
 // rbRangeCoverNum is rbRangeCover for a number of the class the range's ends are not: 1.5 in 1..2 (decision 610).
 func rbRangeCoverNum[E comparable](r *Range[E], v any) bool {
-	switch v := v.(type) {
-	case Float:
-		if ir, ok := any(r).(*Range[Integer]); ok {
-			return rbRangeCover(&Range[Float]{b: Float(ir.b), e: Float(ir.e), excl: ir.excl, endless: ir.endless, beginless: ir.beginless}, v)
-		}
-	case Integer:
-		if fr, ok := any(r).(*Range[Float]); ok {
-			return rbRangeCover(fr, Float(v))
+	switch v.(type) {
+	case nil, String, Symbol, Boolean:
+		return false
+	}
+	return rbRangeCoverValue(&Range[any]{b: any(r.b), e: any(r.e), excl: r.excl, endless: r.endless, beginless: r.beginless}, v) // not _ToAny, which would put every `when 1..5` on the heap
+}
+
+// rbRangeCoverValue is rbRangeCover where only the run knows the classes: a value with no order beside an end is not covered.
+func rbRangeCoverValue(a *Range[any], v any) bool {
+	if !a.beginless {
+		if c := rbCmpNil(a.b, v); !c.ok || c.v > 0 {
+			return false
 		}
 	}
-	return false
+	if a.endless {
+		return true
+	}
+	c := rbCmpNil(v, a.e)
+	return c.ok && (c.v < 0 || c.v == 0 && !a.excl)
+}
+
+// rbCmpEnds is rbCmp for two ranges' ends, greater where they have no order, as MRI's r_less has it.
+func rbCmpEnds[E comparable](a, b E) Integer {
+	if _, ok := any((*E)(nil)).(*any); !ok {
+		return rbCmp(a, b)
+	}
+	if c := rbCmpNil(any(a), any(b)); c.ok {
+		return c.v
+	}
+	return math.MaxInt
 }
 
 // rbRangeCoverRange is Range#cover?(range), MRI's r_cover_range_p: o is empty-free, starts inside r and ends no later,
@@ -224,7 +369,7 @@ func rbRangeCoverRange[E comparable](r, o *Range[E]) bool {
 		return false
 	}
 	if !o.beginless && !o.endless {
-		if c := rbCmp(o.b, o.e); c > 0 || c == 0 && o.excl {
+		if c := rbCmpEnds(o.b, o.e); c > 0 || c == 0 && o.excl {
 			return false
 		}
 	}
@@ -237,7 +382,7 @@ func rbRangeCoverRange[E comparable](r, o *Range[E]) bool {
 	case r.endless:
 		return true // nil <=> x is nil, which r_less counts as greater
 	default:
-		cmpEnd = int(rbCmp(r.e, o.e))
+		cmpEnd = int(rbCmpEnds(r.e, o.e))
 	}
 	switch {
 	case r.excl == o.excl:
@@ -249,18 +394,17 @@ func rbRangeCoverRange[E comparable](r, o *Range[E]) bool {
 	}
 	_, bok := any(o.b).(Integer)
 	oe, eok := any(o.e).(Integer)
-	re, rok := any(r.e).(Integer)
-	if !eok || !bok || o.beginless || !rok { // o.max raises TypeError, which MRI rescues to false
+	if !eok || !bok || o.beginless { // o.max raises TypeError, which MRI rescues to false
 		return false
 	}
-	return re >= oe-1
+	return rbCmp(r.e, any(oe-1).(E)) >= 0
 }
 
 // rbRangeCoverAny is rbRangeCoverRange for ranges whose elements only the run knows: bounds that do not compare
 // ("a".."b" in 1..5) are not covered, as in MRI.
 func rbRangeCoverAny(r, o *Range[any]) bool {
-	for _, x := range rbRangeEnds(r) {
-		for _, y := range rbRangeEnds(o) {
+	for _, x := range rbRangeBounds(r) {
+		for _, y := range rbRangeBounds(o) {
 			if !rbComparable(x, y) {
 				return false
 			}
@@ -274,8 +418,8 @@ func rbRangeShape[E comparable](a, b *Range[E]) bool {
 	return a.excl == b.excl && a.endless == b.endless && a.beginless == b.beginless && a.inf == b.inf
 }
 
-// rbRangeEnds are the bounds r has.
-func rbRangeEnds(r *Range[any]) []any {
+// rbRangeBounds are the bounds r has.
+func rbRangeBounds(r *Range[any]) []any {
 	var out []any
 	if !r.beginless {
 		out = append(out, r.b)
@@ -293,12 +437,6 @@ func rbComparable(a, b any) bool {
 		return c.DynOp_cmp(b) != nil
 	}
 	return rbIdentical(a, b)
-}
-
-// rbRangeOf is the literal b..e of bounds only the run knows: a nil one is no bound, as in MRI (decision 496).
-// A mutable String stays itself, as an edit to it shows in the Range.
-func rbRangeOf(b, e any, excl bool) *Range[any] {
-	return &Range[any]{b: b, e: e, excl: excl, beginless: b == nil, endless: e == nil}
 }
 
 // rbRangeIntSum is the sum of b..e (b <= e), a RangeError where MRI's is a Bignum (decision 35).
@@ -360,13 +498,7 @@ func rbRangeInclude[E comparable](r *Range[E], v E) bool {
 }
 
 // rbRangeIntCount is the number of integers in b..e; one past MaxInt is MRI's Bignum, so a RangeError (decision 35).
-func rbRangeIntCount(b, e Integer, excl bool) Integer {
-	if excl {
-		if e == math.MinInt {
-			return 0
-		}
-		e--
-	}
+func rbRangeIntCount(b, e Integer) Integer {
 	if e < b {
 		return 0
 	}
@@ -410,7 +542,7 @@ func rbRangeOverlap[E comparable](a, b *Range[E]) bool {
 		if x.beginless || y.endless {
 			return true
 		}
-		c := rbCmp(x.b, y.e)
+		c := rbCmpEnds(x.b, y.e)
 		return c < 0 || c == 0 && !y.excl
 	}
 	return before(a, b) && before(b, a)
@@ -479,13 +611,10 @@ func rbRangeBsearch[E comparable](r *Range[E], judge func(E) (smaller, hit, sat 
 			}
 		}
 	}
-	hi := any(r.e).(Integer)
-	if r.excl {
-		if hi == math.MinInt {
-			return nil
-		}
-		hi--
+	if _, ok := rbUnbox(any(r.e)).(Integer); !ok {
+		panic(NewTypeError(Ref(String("can't do binary search for " + rbClassName(r.b)))))
 	}
+	lo, hi, _, _ := rbRangeInts(r)
 	return rbBsearchInt(lo, hi, judge)
 }
 

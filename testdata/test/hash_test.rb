@@ -3187,3 +3187,47 @@ module HashTests
     end
   end
 end
+
+module HashTests
+  # inject with no initial value over pairs: the accumulator is whatever the block answers.
+  class FoldPairsTest < Minitest::Test
+    def folded(hash) = hash.reduce { |a, b| a + b }
+
+    def test_fold
+      h = { a: 1, b: 2 }
+      assert_equal [:a, 1, :b, 2], folded(h)
+      assert_equal [:a, 1, :b, 2], h.inject(:+)
+      assert_equal [[:a, 1], [:b, 2]], h.inject { |a, b| [a, b] }
+      assert_equal "[:a, 1][:b, 2]", h.reduce { |a, b| a.to_s + b.to_s }
+      assert_equal [:b, 2], h.reduce { |a, b| a.last > b.last ? a : b }
+      assert_equal [:a, 3], h.reduce { |(a, x), (_b, y)| [a, x + y] }
+      assert_equal [:a, 1], { a: 1 }.reduce { |_a, _b| 9 }
+      assert_nil({}.reduce { |a, _b| a })
+    end
+
+    def test_array_of_pairs
+      assert_equal [1, "a", 3, "b"], [[1, "a"], [3, "b"]].reduce { |a, b| a + b }
+      assert_equal [[:a, 1], 0, [:b, 2], 1], { a: 1, b: 2 }.each_with_index.reduce { |a, b| a + b }
+    end
+  end
+end
+
+module HashTests
+  class EditWithIndexTest < Minitest::Test
+    def test_edits
+      h = { "a" => 1, "b" => 2 }
+      values = h.transform_values.with_index(1) { |v, i| "#{v}#{i}" }
+      keys = h.transform_keys.with_index { |_k, i| i }
+      assert_equal [{ "a" => "11", "b" => "22" }, { 0 => 1, 1 => 2 }], [values, keys]
+      h.transform_values!.with_index { |v, i| v * i }
+      assert_equal({ "a" => 0, "b" => 2 }, h)
+      h.transform_keys!.with_index { |k, i| "#{k}#{i}" }
+      assert_equal({ "a0" => 0, "b1" => 2 }, h)
+      h.select!.with_index { |(_k, _v), i| i.zero? }
+      assert_equal({ "a0" => 0 }, h)
+      assert_nil(h.reject!.with_index { |(_k, _v), _i| false })
+      h.delete_if.with_index { |(k, _v), i| k == "a0" && i.zero? }
+      assert_empty h
+    end
+  end
+end

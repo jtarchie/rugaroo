@@ -196,35 +196,57 @@ func rbYAMLText(n ast.Node) string {
 	return n.GetToken().Value
 }
 
-// tagged follows ToRuby's deserialize for the tags core values carry; any other ruby/ tag names a class, which a restricted load refuses and unsafe_load cannot build.
+// tagged is ToRuby on a tagged node, by the node's kind. A tag that names a class asks permit for it, as Psych's class
+// loader does, before the value is read; one a core value cannot answer raises then: rugaroo builds no object by name.
 func (l *rbYAMLLoader) tagged(n *ast.TagNode) any {
-	tag := n.Start.Value
+	tag := strings.TrimSuffix(strings.TrimPrefix(n.Start.Value, "!<"), ">")
+	if t, ok := strings.CutPrefix(tag, "tag:yaml.org,2002:"); ok {
+		tag = "!!" + t
+	}
+	val := n.Value
+	a, anchored := val.(*ast.AnchorNode)
+	if anchored {
+		val = a.Value
+	}
+	var v any
+	switch val := val.(type) {
+	case *ast.MappingNode:
+		v = l.taggedMap(tag, val.Values)
+	case *ast.MappingValueNode:
+		v = l.taggedMap(tag, []*ast.MappingValueNode{val})
+	case *ast.SequenceNode:
+		v = l.taggedSeq(tag, val)
+	default:
+		v = l.taggedText(tag, rbYAMLText(val))
+	}
+	if anchored {
+		l.anchors[a.Name.GetToken().Value] = v
+	}
+	return v
+}
+
+// taggedText is ToRuby#deserialize of a tagged scalar.
+func (l *rbYAMLLoader) taggedText(tag, text string) any {
 	switch tag {
-	case "!!str", "!str", "!ruby/string", "tag:yaml.org,2002:str":
-		return String(rbYAMLText(n.Value))
-	case "!!float", "tag:yaml.org,2002:float":
-		s := rbYAMLText(n.Value)
-		if v, ok := l.scalar(s).(Float); ok {
+	case "!!str":
+		return String(text)
+	case "!!float", "!float":
+		if v, ok := l.scalar(text).(Float); ok {
 			return v
 		}
-		f, err := strconv.ParseFloat(strings.ReplaceAll(s, "_", ""), 64)
+		f, err := strconv.ParseFloat(strings.ReplaceAll(text, "_", ""), 64)
 		if err != nil {
-			panic(NewArgumentError(Ref(String("invalid value for Float(): " + strconv.Quote(s)))))
+			panic(NewArgumentError(Ref(String("invalid value for Float(): " + strconv.Quote(text)))))
 		}
 		return Float(f)
-	case "!!binary", "!binary", "tag:yaml.org,2002:binary":
-		b, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(rbYAMLText(n.Value)), ""))
+	case "!!binary", "!binary":
+		b, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(text), ""))
 		if err != nil {
 			panic(NewArgumentError(Ref(String("invalid base64"))))
 		}
 		return String(b)
-	case "!ruby/symbol", "!ruby/sym":
-		return l.symbol(rbYAMLText(n.Value))
-	case "!!map", "!!seq", "!ruby/hash", "!ruby/array", "tag:yaml.org,2002:map", "tag:yaml.org,2002:seq":
-		return l.node(n.Value)
-	case "!ruby/regexp": // `!ruby/regexp /\Afoo/i` (rubocop's default.yml), as Psych's ToRuby: the text between the slashes, then the option letters
+	case "!ruby/regexp": // `!ruby/regexp /\Afoo/i` (rubocop's default.yml): the text between the slashes, then the option letters
 		l.permit("Regexp")
-		text := rbYAMLText(n.Value)
 		end := strings.LastIndexByte(text, '/')
 		if !strings.HasPrefix(text, "/") || end < 1 {
 			return rbRegexpFromValue(String(text), nil)
@@ -235,29 +257,129 @@ func (l *rbYAMLLoader) tagged(n *ast.TagNode) any {
 			}
 			return -1
 		}, text[end+1:])))
-	case "!!set":
-		l.permit("Psych::Set")
-		return l.node(n.Value)
+	case "!ruby/class", "!ruby/module":
+		return l.unbuilt(tag, text)
+	case "!ruby/range":
+		return l.unbuilt(tag, "Range")
+	case "!ruby/object:BigDecimal", "!ruby/object:DateTime", "!ruby/object:Complex", "!ruby/object:Rational":
+		return l.unbuilt(tag, strings.TrimPrefix(tag, "!ruby/object:"))
+	case "!ruby/encoding":
+		return l.unbuilt(tag, "")
 	}
-	if name, ok := strings.CutPrefix(tag, "!ruby/"); ok {
-		if _, cls, ok := strings.Cut(name, ":"); ok {
-			name = cls
-		} else if name != "" {
-			name = strings.ToUpper(name[:1]) + name[1:] // !ruby/regexp, !ruby/range: the class Psych's loader asks for
+	if strings.HasPrefix(tag, "!ruby/sym") {
+		return l.symbol(text)
+	}
+	if class, ok := rbYAMLTagClass(tag, "!str", "!ruby/string"); ok {
+		if class != "" && class != "String" {
+			return l.unbuilt(tag, class)
 		}
-		l.permit(name)
-		panic(NewNotImplementedError(Ref(String("YAML tag " + tag + " is not supported (no runtime reflection)"))))
+		l.permit(class)
+		return String(text)
 	}
-	switch n.Value.(type) {
-	case *ast.MappingNode, *ast.MappingValueNode, *ast.SequenceNode, *ast.AnchorNode, *ast.AliasNode, *ast.TagNode:
-		return l.node(n.Value)
+	return l.scalar(text) // !!int, !!null, !!bool, a local tag: Psych tokenizes the text, quoted or not
+}
+
+func (l *rbYAMLLoader) taggedSeq(tag string, n *ast.SequenceNode) any {
+	if tag == "!omap" || tag == "!!omap" { // a Psych::Omap, a Hash
+		var pairs []*ast.MappingValueNode
+		for _, e := range n.Values {
+			switch e := e.(type) {
+			case *ast.MappingNode:
+				pairs = append(pairs, e.Values...)
+			case *ast.MappingValueNode:
+				pairs = append(pairs, e)
+			}
+		}
+		return l.mapping(pairs)
 	}
-	return l.scalar(rbYAMLText(n.Value)) // !!int, !!null, !!bool, a local tag: Psych tokenizes the text, quoted or not
+	if class, ok := rbYAMLTagClass(tag, "!seq", "!ruby/array"); ok && class != "" {
+		if class != "Array" {
+			return l.unbuilt(tag, class)
+		}
+		l.permit(class)
+	}
+	return l.node(n)
+}
+
+// taggedMap is ToRuby#visit_Psych_Nodes_Mapping of a tagged mapping.
+func (l *rbYAMLLoader) taggedMap(tag string, pairs []*ast.MappingValueNode) any {
+	switch tag {
+	case "!set", "!!set":
+		l.permit("Psych::Set")
+		return l.mapping(pairs)
+	case "!omap", "!!omap":
+		l.permit("Psych::Omap")
+		return l.mapping(pairs)
+	case "!ruby/object:Hash":
+		return l.mapping(pairs)
+	case "!ruby/range":
+		return l.unbuilt(tag, "Range")
+	}
+	if class, ok := rbYAMLTagClass(tag, "!map", "!ruby/hash"); ok && class != "" {
+		if class != "Hash" {
+			return l.unbuilt(tag, class)
+		}
+		l.permit(class)
+		return l.mapping(pairs)
+	}
+	if class, ok := rbYAMLTagClass(tag, "!str", "!!str", "!ruby/string"); ok {
+		if class != "" {
+			return l.unbuilt(tag, class)
+		}
+		return l.entry(pairs, "str")
+	}
+	if class, ok := rbYAMLTagClass(tag, "!ruby/hash-with-ivars"); ok {
+		if class != "" {
+			return l.unbuilt(tag, class)
+		}
+		if h := l.entry(pairs, "elements"); h != nil {
+			return h
+		}
+		return l.mapping(nil)
+	}
+	for _, k := range [...]struct{ tag, class string }{{"!ruby/object", "Object"}, {"!ruby/struct", "Struct"}, {"!ruby/data", "Data"}, {"!ruby/data-with-ivars", "Data"}, {"!ruby/exception", "Exception"}, {"!ruby/array", ""}, {"!ruby/marshalable", ""}} {
+		if class, ok := rbYAMLTagClass(tag, k.tag); ok && class+k.class != "" {
+			if class == "" {
+				class = k.class
+			}
+			return l.unbuilt(tag, class)
+		}
+	}
+	return l.mapping(pairs)
+}
+
+// entry is the last value a mapping holds under the plain key name, nil without one; every pair is read, as Psych does.
+func (l *rbYAMLLoader) entry(pairs []*ast.MappingValueNode, name string) (out any) {
+	for _, p := range pairs {
+		if k, v := l.node(p.Key), l.node(p.Value); k == any(String(name)) {
+			out = v
+		}
+	}
+	return out
+}
+
+// rbYAMLTagClass is the class a tag `prefix:Class` names, "" where it names none; ok is false for another tag.
+func rbYAMLTagClass(tag string, prefixes ...string) (class string, ok bool) {
+	for _, p := range prefixes {
+		if tag == p {
+			return "", true
+		}
+		if class, ok := strings.CutPrefix(tag, p+":"); ok {
+			return class, true
+		}
+	}
+	return "", false
+}
+
+// unbuilt refuses a value of class: DisallowedClass where it is not permitted, else NotImplementedError.
+func (l *rbYAMLLoader) unbuilt(tag, class string) any {
+	l.permit(class)
+	panic(NewNotImplementedError(Ref(String("YAML tag " + tag + " is not supported (no runtime reflection)"))))
 }
 
 // permit is ClassLoader::Restricted#find.
 func (l *rbYAMLLoader) permit(class string) {
-	if l.classes != nil && !l.classes[class] {
+	if class != "" && l.classes != nil && !l.classes[class] {
 		panic(NewPsych_DisallowedClass(String("load"), String(class)))
 	}
 }
@@ -537,15 +659,17 @@ func (l *rbYAMLLoader) time(s string) (*Time, bool) {
 
 // rbYAMLDump is Psych.dump. go-yaml's encoder takes only string map keys and quotes by YAML 1.2, so this small emitter writes block style
 // and quotes whatever ScalarScanner would read back as another value (decision 376).
-func rbYAMLDump(o any) String {
+func rbYAMLDump(o, opts any) String {
 	var b strings.Builder
+	d := rbYAMLDumper{stringify: rbTruthy(rbYAMLOpt(opts, "stringify_names")), ids: map[any]int{}, written: map[any]bool{}}
 	v := rbYAMLUnbox(o)
+	d.number(v, map[any]bool{})
 	if rbYAMLBlock(v) {
-		b.WriteString("---\n")
-		rbYAMLEmit(&b, v, 0, false)
+		b.WriteString("---" + d.anchor(v) + "\n")
+		d.emit(&b, v, 0, false)
 	} else {
 		b.WriteString("---")
-		t := rbYAMLScalar(v, 2, false) // a literal block's lines sit at 2, as libyaml's, so a "---" line in the text stays text
+		t := d.scalar(v, 2, false) // a literal block's lines sit at 2, as libyaml's, so a "---" line in the text stays text
 		if strings.HasPrefix(t, "|2") {
 			t = strconv.Quote(string(v.(String))) // go-yaml reads a top-level |2 as indent 1, libyaml as 2: both read a quoted one alike
 		}
@@ -555,6 +679,138 @@ func rbYAMLDump(o any) String {
 		b.WriteString("\n")
 	}
 	return String(b.String())
+}
+
+// rbYAMLDumper is one dump: an object it meets again is written once under an anchor, then as its alias, as Psych does.
+type rbYAMLDumper struct {
+	stringify bool
+	ids       map[any]int // the anchor of each object met more than once
+	written   map[any]bool
+}
+
+// rbYAMLRegistered: v is what Psych's visitor registers, so what a second meeting writes as an alias.
+func rbYAMLRegistered(v any) bool {
+	switch v.(type) {
+	case rbYAMLCore, *Date, *Time:
+		return true
+	}
+	return false
+}
+
+// number gives each object under v that is met again an id, counted at the second meeting.
+func (d *rbYAMLDumper) number(v any, seen map[any]bool) {
+	if !rbYAMLRegistered(v) {
+		return
+	}
+	if seen[v] {
+		if d.ids[v] == 0 {
+			d.ids[v] = len(d.ids) + 1
+		}
+		return
+	}
+	seen[v] = true
+	if c, ok := v.(rbYAMLCore); ok {
+		c.rbYAMLEach(func(k, e any) {
+			d.number(rbYAMLUnbox(k), seen)
+			d.number(rbYAMLUnbox(e), seen)
+		})
+	}
+}
+
+// anchor is " &n" for the first writing of an object met again, else "".
+func (d *rbYAMLDumper) anchor(v any) string {
+	if len(d.ids) == 0 || !rbYAMLRegistered(v) || d.ids[v] == 0 {
+		return ""
+	}
+	d.written[v] = true
+	return " &" + strconv.Itoa(d.ids[v])
+}
+
+// alias is "*n" for an object already written.
+func (d *rbYAMLDumper) alias(v any) (string, bool) {
+	if len(d.ids) == 0 || !rbYAMLRegistered(v) || !d.written[v] {
+		return "", false
+	}
+	return "*" + strconv.Itoa(d.ids[v]), true
+}
+
+// key is k as the dump writes it: stringify_names makes a Symbol a String.
+func (d *rbYAMLDumper) key(k any) any {
+	k = rbYAMLUnbox(k)
+	if s, ok := k.(Symbol); ok && d.stringify {
+		return String(s)
+	}
+	return k
+}
+
+// rbYAMLOpt is opts[name], nil without one: a Hash whose keys are Symbols, whatever its type.
+func rbYAMLOpt(opts any, name Symbol) (out any) {
+	if h, ok := rbYAMLUnbox(opts).(rbYAMLCore); ok && h.rbYAMLIsHash() {
+		h.rbYAMLEach(func(k, v any) {
+			if rbUnbox(k) == any(name) {
+				out = v
+			}
+		})
+	}
+	return out
+}
+
+// rbYAMLOptSet is Array(opts[name]) as a set of what each element's name is.
+func rbYAMLOptSet(opts any, name Symbol, add func(any)) {
+	switch v := rbYAMLUnbox(rbYAMLOpt(opts, name)).(type) {
+	case nil:
+	case rbYAMLCore:
+		v.rbYAMLEach(func(_, e any) { add(rbUnbox(e)) })
+	default:
+		add(v)
+	}
+}
+
+// rbYAMLCheckDump is Psych's RestrictedYAMLTree, before anything is written: raises for a class or a Symbol that is not
+// permitted, and for an object met twice without aliases: true.
+func rbYAMLCheckDump(o, opts any) {
+	classes := map[string]bool{"TrueClass": true, "FalseClass": true, "NilClass": true, "Integer": true, "Float": true, "String": true, "Array": true, "Hash": true}
+	symbols := map[Symbol]bool{}
+	rbYAMLOptSet(opts, "permitted_classes", func(c any) { classes[string(rbToS(c))] = true })
+	rbYAMLOptSet(opts, "permitted_symbols", func(s any) {
+		if s, ok := s.(Symbol); ok {
+			symbols[s] = true
+		}
+	})
+	aliases := rbTruthy(rbYAMLOpt(opts, "aliases"))
+	keys := rbYAMLDumper{stringify: rbTruthy(rbYAMLOpt(opts, "stringify_names"))}
+	seen := map[any]bool{}
+	var check func(v any)
+	check = func(v any) {
+		v = rbYAMLUnbox(v)
+		if rbYAMLRegistered(v) {
+			if seen[v] {
+				if !aliases {
+					panic(NewPsych_BadAlias(Ref(String("Tried to dump an aliased object"))))
+				}
+				return
+			}
+			seen[v] = true
+		}
+		if s, ok := v.(Symbol); ok {
+			if !classes["Symbol"] && !symbols[s] {
+				panic(NewPsych_DisallowedClass(String("dump"), "Symbol("+rbInspect(s)+")"))
+			}
+			return
+		}
+		if name := rbClassName(v); !classes[name] {
+			panic(NewPsych_DisallowedClass(String("dump"), String(name)))
+		}
+		if c, ok := v.(rbYAMLCore); ok {
+			c.rbYAMLEach(func(k, e any) {
+				if c.rbYAMLIsHash() {
+					check(keys.key(k))
+				}
+				check(e)
+			})
+		}
+	}
+	check(o)
 }
 
 // rbYAMLBlock: a non-empty Array or Hash, written one entry per line.
@@ -590,8 +846,8 @@ func (self *Hash[K, V]) rbYAMLEach(f func(k, v any)) {
 	}
 }
 
-// rbYAMLEmit writes block collection c at indent; inline: the first line continues a "- " already written.
-func rbYAMLEmit(b *strings.Builder, c any, indent int, inline bool) {
+// emit writes block collection c at indent; inline: the first line continues a "- " already written.
+func (d *rbYAMLDumper) emit(b *strings.Builder, c any, indent int, inline bool) {
 	col := c.(rbYAMLCore)
 	pad := strings.Repeat(" ", indent)
 	first := true
@@ -602,16 +858,24 @@ func rbYAMLEmit(b *strings.Builder, c any, indent int, inline bool) {
 		first = false
 		v = rbYAMLUnbox(v)
 		if col.rbYAMLIsHash() {
-			b.WriteString(rbYAMLKey(rbYAMLUnbox(k)) + ":")
+			key := d.mapKey(k)
+			if key[0] == '*' {
+				key += " " // `*1:` would be an anchor's name
+			}
+			b.WriteString(key + ":")
+			alias, again := d.alias(v)
 			switch {
-			case rbYAMLBlock(v) && v.(rbYAMLCore).rbYAMLIsHash():
-				b.WriteString("\n")
-				rbYAMLEmit(b, v, indent+2, false)
+			case again:
+				b.WriteString(" " + alias + "\n")
 			case rbYAMLBlock(v):
-				b.WriteString("\n")
-				rbYAMLEmit(b, v, indent, false) // Psych's sequences under a key are not indented
+				b.WriteString(d.anchor(v) + "\n")
+				in := indent
+				if v.(rbYAMLCore).rbYAMLIsHash() { // Psych's sequences under a key are not indented
+					in += 2
+				}
+				d.emit(b, v, in, false)
 			default:
-				if t := rbYAMLScalar(v, indent+2, false); t != "" {
+				if t := d.scalar(v, indent+2, false); t != "" {
 					b.WriteString(" " + t)
 				}
 				b.WriteString("\n")
@@ -619,39 +883,41 @@ func rbYAMLEmit(b *strings.Builder, c any, indent int, inline bool) {
 			return
 		}
 		b.WriteString("-")
-		if rbYAMLBlock(v) {
+		if _, again := d.alias(v); !again && rbYAMLBlock(v) {
+			if a := d.anchor(v); a != "" {
+				b.WriteString(a + "\n")
+				d.emit(b, v, indent+2, false)
+				return
+			}
 			b.WriteString(" ")
-			rbYAMLEmit(b, v, indent+2, true)
+			d.emit(b, v, indent+2, true)
 			return
 		}
-		if t := rbYAMLScalar(v, indent+2, false); t != "" {
+		if t := d.scalar(v, indent+2, false); t != "" {
 			b.WriteString(" " + t)
 		}
 		b.WriteString("\n")
 	})
 }
 
-// rbYAMLKey is a mapping key: a scalar, or a collection in flow style.
-func rbYAMLKey(k any) string {
-	if k == nil {
+// mapKey is a mapping key: a scalar, or a collection in flow style.
+func (d *rbYAMLDumper) mapKey(k any) string {
+	if k = d.key(k); k == nil {
 		return "~"
 	}
-	if c, ok := k.(rbYAMLCore); ok {
-		return rbYAMLFlow(c)
-	}
-	return rbYAMLScalar(k, 0, true)
+	return d.scalar(k, 0, true)
 }
 
-func rbYAMLFlow(c rbYAMLCore) string {
+func (d *rbYAMLDumper) flow(c rbYAMLCore) string {
 	var parts []string
 	c.rbYAMLEach(func(k, v any) {
 		v = rbYAMLUnbox(v)
-		t := rbYAMLScalar(v, 0, true) // a collection is its flow form
+		t := d.scalar(v, 0, true) // a collection is its flow form
 		if v == nil {
 			t = "~"
 		}
 		if c.rbYAMLIsHash() {
-			t = rbYAMLKey(rbYAMLUnbox(k)) + ": " + t
+			t = d.mapKey(k) + ": " + t
 		}
 		parts = append(parts, t)
 	})
@@ -661,13 +927,24 @@ func rbYAMLFlow(c rbYAMLCore) string {
 	return "[" + strings.Join(parts, ", ") + "]"
 }
 
+// scalar is rbYAMLScalar, under its anchor or as its alias where v is met more than once.
+func (d *rbYAMLDumper) scalar(v any, indent int, flow bool) string {
+	v = rbYAMLUnbox(v)
+	if a, again := d.alias(v); again {
+		return a
+	}
+	a := strings.TrimPrefix(d.anchor(v)+" ", " ")
+	if c, ok := v.(rbYAMLCore); ok {
+		return a + d.flow(c)
+	}
+	return a + rbYAMLScalar(v, indent, flow)
+}
+
 // rbYAMLScalar is v's text on one line ("" for nil), or a literal block whose lines sit at indent.
 func rbYAMLScalar(v any, indent int, flow bool) string {
 	switch x := rbUnbox(v).(type) {
 	case nil:
 		return ""
-	case rbYAMLCore:
-		return rbYAMLFlow(x) // empty: [] or {}
 	case String:
 		return rbYAMLString(string(x), indent, flow)
 	case Symbol:

@@ -305,3 +305,37 @@ module DateTests
     end
   end
 end
+
+module DateTests
+  # A day of the year, a day of a week, and the mail format; the trace compares every row.
+  class DateFormsTest < Minitest::Test
+    FORMS = %w[2024-061 2024-W10-3 2024-W10 2024061 2024W103 2024W10 2024-366 2023-366 2024-000 2024-W53-1 2020-W53-7
+               2024-W00-1 2024-W10-8 2024-W10-0 2024-W10-3x 2024-061x 2024-1234 2024-06 20240301 2024-061T10:00 2024061T10].freeze
+
+    def test_forms
+      rows = FORMS.map { |s| [s, shown { Date.parse(s) }, shown { Date.iso8601(s) }] }
+      assert_equal 21, rows.size
+      refute_empty rows
+      assert_equal ["2024-061", "2024-03-01", "2024-03-01"], rows[0]
+      assert_equal rows, rows.dup
+    end
+
+    def test_date_time
+      assert_equal "2024-03-01T10:11:12+00:00", DateTime.iso8601("2024-061T10:11:12").to_s
+      assert_equal "2024-03-06T10:11:12+02:00", DateTime.iso8601("2024-W10-3T10:11:12+02:00").to_s
+    end
+
+    def test_mail
+      assert_equal "2001-02-03", Date.rfc822("Sat, 3 Feb 2001 00:00:00 +0000").to_s
+      assert_equal "2001-02-03", Date.rfc2822("Sat, 3 Feb 2001 23:00:00 -0500").to_s
+      assert_equal "2001-02-03", Date.xmlschema("2001-02-03").to_s
+      assert_equal "invalid date", shown { Date.rfc822("x") }
+    end
+
+    def shown
+      yield.to_s
+    rescue Date::Error => e
+      e.message
+    end
+  end
+end

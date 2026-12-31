@@ -494,10 +494,10 @@ class Integer < Object
   def __times_enum = %x{ return rbEnumOf(self.Times(), any(self), "times", rbSizeOf(max(self, 0)), nil) }
 
   #: (Integer) -> Enumerator[Integer]
-  def __upto_enum(limit) = %x{ return rbEnumOf(self.Upto(limit), any(self), "upto("+string(rbInspect(limit))+")", func() *Integer { n := rbRangeIntCount(self, limit, false); return &n }, nil) }
+  def __upto_enum(limit) = %x{ return rbEnumOf(self.Upto(limit), any(self), "upto("+string(rbInspect(limit))+")", func() *Integer { n := rbRangeIntCount(self, limit); return &n }, nil) }
 
   #: (Integer) -> Enumerator[Integer]
-  def __downto_enum(limit) = %x{ return rbEnumOf(self.Downto(limit), any(self), "downto("+string(rbInspect(limit))+")", func() *Integer { n := rbRangeIntCount(limit, self, false); return &n }, nil) }
+  def __downto_enum(limit) = %x{ return rbEnumOf(self.Downto(limit), any(self), "downto("+string(rbInspect(limit))+")", func() *Integer { n := rbRangeIntCount(limit, self); return &n }, nil) }
 
   #: (Integer) -> Integer
   def &(other) = %x{ self & other }
