@@ -902,7 +902,7 @@ func (f *fctx) procInvokeLoose(recv expr, t TFunc, args []parser.Node) expr {
 			f.assignTo(goExpr(all), goCall("rbAutoSplat", "", goExpr(all)))
 		}
 	}
-	if !f.lenient() { // a splat's count is known when it runs
+	if !f.lenient() && !f.isProcSrc(t) { // a lambda's: a splat's count is known when it runs
 		count := intLit(strconv.Itoa(len(t.Params)))
 		f.exprStmt(goCall("rbArity", "", goCall("len", "", goExpr(all)), count, count))
 	}

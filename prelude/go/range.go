@@ -439,12 +439,6 @@ func rbComparable(a, b any) bool {
 	return rbIdentical(a, b)
 }
 
-// rbRangeOf is the literal b..e of bounds only the run knows: a nil one is no bound, as in MRI (decision 496).
-// A mutable String stays itself, as an edit to it shows in the Range.
-func rbRangeOf(b, e any, excl bool) *Range[any] {
-	return &Range[any]{b: b, e: e, excl: excl, beginless: b == nil, endless: e == nil}
-}
-
 // rbRangeIntSum is the sum of b..e (b <= e), a RangeError where MRI's is a Bignum (decision 35).
 func rbRangeIntSum(b, e Integer) Integer {
 	if b > -1<<30 && b < 1<<30 && e > -1<<30 && e < 1<<30 { // (e-b+1)*(b+e) fits
