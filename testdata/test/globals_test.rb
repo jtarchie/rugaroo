@@ -9,6 +9,18 @@ $globals_left, $globals_right = 1, "r"
 $globals_first = nil #: Integer?
 $globals_rest = nil #: Array[Integer]?
 
+$globals_or ||= {}
+$globals_or[:a] = 1 #: untyped
+$globals_or ||= { b: 2 }
+$globals_or_count ||= 5
+$globals_or_count += 1
+$globals_or_count ||= 9
+$globals_or_zero ||= 0
+$globals_or_flag ||= false
+$globals_or_flag ||= true
+def globals_or_late = $globals_or_late ||= 8
+$globals_or_late = 2
+
 def globals_bump(n)
   $globals_count += n
   $globals_names << "b#{n}"
@@ -48,6 +60,14 @@ module GlobalsTests
       $globals_flag = true
       $globals_flag &&= $globals_count > 9
       assert_equal false, $globals_flag
+    end
+
+    # `||=` as a global's first write assigns it: unset reads as nil (#293).
+    def test_or_write_is_the_first_write
+      assert_equal [6, 0, true], [$globals_or_count, $globals_or_zero, $globals_or_flag]
+      assert_equal 1, $globals_or[:a]
+      assert_nil $globals_or[:b]
+      assert_equal 2, globals_or_late
     end
 
     def test_only_nil_local

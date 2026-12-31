@@ -578,8 +578,10 @@ func rbIntChr(n int, enc any) String {
 	}
 	single := e == "ASCII-8BIT" || e == "ISO-8859-1" || e == "US-ASCII" || rbIsSingleByte[e]
 	switch {
-	case n < 0 || single && n > 0xFFFFFFFF || e == "UTF-8" && n > unicode.MaxRune:
+	case n < 0 || n > 0xFFFFFFFF || e == "UTF-8" && n > unicode.MaxRune && n < 0xFFFFFFFE: // MRI keeps the last two for bytes that are no character
 		panic(NewRangeError(Ref(String(strconv.Itoa(n) + " out of char range"))))
+	case !single && !rbEncUnicode(e):
+		return rbMBChr(n, e)
 	case single && n > 0xFF, e == "US-ASCII" && n > 0x7F, !single && (n > unicode.MaxRune || n >= 0xD800 && n < 0xE000):
 		// a single-byte encoding names a code past 0xFF as an invalid codepoint since MRI 4.0.10
 		panic(NewRangeError(Ref(String(fmt.Sprintf("invalid codepoint 0x%X in %s", n, e)))))
@@ -588,6 +590,32 @@ func rbIntChr(n int, enc any) String {
 	}
 	out, _ := rbEncode1(nil, e, rune(n))
 	return String(out)
+}
+
+// rbMBChr is rbIntChr in a multibyte encoding with its own codes: n's bytes, high first, when they are one character by the encoding's structure (mapped to Unicode or not, as MRI).
+func rbMBChr(n int, enc string) String {
+	most := 0xFFFF
+	switch enc {
+	case "EUC-JP", "CP51932":
+		most = 0xFFFFFF
+	case "GB18030":
+		most = 0xFFFFFFFF
+	}
+	if n > most {
+		panic(NewRangeError(Ref(String(strconv.Itoa(n) + " out of char range"))))
+	}
+	b := binary.BigEndian.AppendUint32(nil, uint32(n)) //nolint:gosec // at most 0xFFFFFFFF, checked above
+	for len(b) > 1 && b[0] == 0 {
+		b = b[1:]
+	}
+	switch {
+	case rbMBChar(enc, b) == len(b):
+	case len(b) == 1 && b[0] >= 0xA1 && b[0] <= 0xDF && (enc == "Shift_JIS" || enc == "Windows-31J"): // half-width katakana
+	case n == 0x80 && (enc == "CP949" || enc == "GBK"):
+	default:
+		panic(NewRangeError(Ref(String(fmt.Sprintf("invalid codepoint 0x%X in %s", n, enc)))))
+	}
+	return String(b)
 }
 
 // rbTranscodeReader converts as it reads, so bad input raises at the read that meets it, as in MRI.

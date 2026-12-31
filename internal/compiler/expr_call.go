@@ -1346,12 +1346,51 @@ func (f *fctx) classObjCall(n parser.Node, recv expr, name string, args []parser
 		f.discardStmt(nodeOf(recv))
 		return f.genNew(n, meta.metaOf, nil, nil, nil, block), true
 	}
+	if meta := f.metaOfType(recv.typ); name == "new" && meta != nil && meta.metaOf.family && len(meta.metaOf.Subclasses) > 0 {
+		return f.familyNew(n, recv, meta.metaOf, args, block), true
+	}
 	if meta := f.metaOfType(recv.typ); name == "new" && meta != nil && !recv.classObj && selfClassRecv(n) && len(meta.metaOf.Subclasses) == 0 && meta.metaOf.Super == f.c.classes["String"] {
 		// `self.class.new(text)` in a leaf String subclass (rainbow's Presenter#wrap_with_sgr) is its own constructor, not String's (decision 444)
 		f.discardStmt(nodeOf(recv))
 		return f.genNew(n, meta.metaOf, args, nil, nil, block), true
 	}
 	return f.genAllocate(n, recv, name, args, block)
+}
+
+// familyNew is `new` on a class object of a container family, as in a class method the family's classes inherit (#293): the
+// constructor of the class it is at run time, one arm per class. A container's own `new` would build a plain one.
+func (f *fctx) familyNew(n parser.Node, recv expr, cls *Class, args []parser.Node, block parser.Node) expr {
+	self, out := f.newTmp(), f.newTmp()
+	f.define(goExpr(self), goCall("any", "", xOf(recv)))
+	args = f.pinArgs(args, len(args))
+	typ := TClass{C: cls}
+	f.varDecl(out, f.c.goType(typ), nil)
+	var arms func(k *Class)
+	build := func(k *Class) {
+		f.assignTo(goExpr(out), f.coerce(n, f.genNew(n, k, args, nil, nil, block), typ))
+	}
+	open := 0
+	arms = func(k *Class) {
+		for _, sub := range k.Subclasses {
+			if sub.meta == nil {
+				continue
+			}
+			ok := f.newTmp()
+			f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("_"), goExpr(ok)}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.TypeAssertExpr{X: goExpr(self), Type: &ast.StarExpr{X: goExpr(sub.meta.Name)}}}}, goExpr(ok))
+			f.arm(func() { build(sub) })
+			f.elseBlock()
+			f.indent++
+			open++
+			arms(sub)
+		}
+	}
+	arms(cls)
+	build(cls)
+	for ; open > 0; open-- {
+		f.indent--
+		f.closeBlock()
+	}
+	return expr{x: goExpr(out), typ: typ}
 }
 
 // genAllocate is Class#allocate on a struct class: the object without initialize, as Marshal.load makes one (net-ftp's

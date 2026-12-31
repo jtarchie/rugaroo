@@ -253,6 +253,9 @@ func (f *fctx) callSugar(n *parser.CallNode, expected Type) (expr, bool) {
 		c.Receiver, c.Name = &parser.ConstantPathNode{Location: n.Receiver.GetLocation(), Name: &name}, "__write_opts"
 		return f.genCall(&c, expected), true
 	}
+	if c := f.chrEncode(n); c != nil {
+		return f.genCall(c, expected), true
+	}
 	if to := renamedCall(n); to != "" {
 		c := *n
 		c.Name = to
@@ -264,6 +267,34 @@ func (f *fctx) callSugar(n *parser.CallNode, expected Type) (expr, bool) {
 		return f.genCall(&c, expected), true
 	}
 	return expr{}, false
+}
+
+// chrEncode is `n.chr(enc).encode(to)` as `n.chr(enc).encode(to, enc)`: the character's encoding is on the page, where a
+// String carries none (decision 136). nil for any other call.
+func (f *fctx) chrEncode(n *parser.CallNode) *parser.CallNode {
+	r, ok := n.Receiver.(*parser.CallNode)
+	if !ok || n.Name != "encode" || r.Name != "chr" || r.Receiver == nil || len(callArgs(r)) != 1 || len(callArgs(n)) == 0 || f.f.isPrelude() || f.c.programDefines("chr") {
+		return nil
+	}
+	args := callArgs(n)
+	if len(args) > 1 {
+		if _, kw := args[1].(*parser.KeywordHashNode); !kw {
+			return nil // it names its source
+		}
+	}
+	switch args[0].(type) {
+	case *parser.KeywordHashNode, *parser.SplatNode:
+		return nil
+	}
+	enc := callArgs(r)[0]
+	switch enc.(type) {
+	case *parser.StringNode, *parser.ConstantPathNode, *parser.LocalVariableReadNode: // reading it twice is reading it once
+	default:
+		return nil
+	}
+	c := *n
+	c.Arguments = &parser.ArgumentsNode{Location: n.Arguments.Location, Arguments: slices.Concat(args[:1], []parser.Node{enc}, args[1:])}
+	return &c
 }
 
 // envFetchBlock is `ENV.fetch(k) { v }` as `ENV.key?(k) ? ENV.fetch(k) : ENV.__missing(k) { v }`: __missing only yields,

@@ -830,3 +830,56 @@ func (f *fctx) holdLeft(n, left parser.Node, e expr, right parser.Node) expr {
 func attrRead(recv parser.Node, name string) parser.Node {
 	return &parser.CallNode{Receiver: recv, Name: name}
 }
+
+// restRunsLate reports that an argument of m's *rest, which is args up to end, and one given after it (to a parameter
+// after the rest, or by keyword) show the order they run in: Go's parameter list has the rest last.
+func (f *fctx) restRunsLate(m *Method, args []parser.Node, end int, kw *kwArgs) bool {
+	if f.f.isPrelude() || len(args) == 0 || end >= len(args) && len(kw.all) == 0 {
+		return false
+	}
+	from := 0 // the first argument the rest may take
+	for _, p := range m.Params {
+		if !p.Rest && !p.Post && !p.Keyword {
+			from++
+		}
+	}
+	if from >= end {
+		return false
+	}
+	g := f.c.defGraph()
+	var later []*opFacts
+	for _, n := range slices.Concat(args[end:], kw.all) {
+		later = append(later, f.c.factsOf(n))
+	}
+	for _, n := range args[from:end] {
+		e := f.c.factsOf(n)
+		if sp, ok := n.(*parser.SplatNode); ok {
+			_, lit := sp.Expression.(*parser.ArrayNode)
+			e.state = e.state || !lit // the elements it copies at its turn
+		}
+		for _, l := range later {
+			if f.mayRebind(g, l, e) || e.state && g.effect(l) || (l.state || f.runsBlock(g, e) && len(l.reads) > 0) && g.effect(e) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// heldRest is the codes of a *rest's arguments, evaluated now; a spread (`xs...`) is held as its slice.
+func (f *fctx) heldRest(codes []ast.Expr) []ast.Expr {
+	out := make([]ast.Expr, 0, len(codes)) // not nil: a rest that took nothing is done too
+	for _, c := range codes {
+		if text, spread := strings.CutSuffix(goRender(c), "..."); spread {
+			t := f.newTmp()
+			f.define(goExpr(t), goExpr(text))
+			c = leaf(t + "...")
+		} else if pinnableX(c) {
+			t := f.newTmp()
+			f.define(goExpr(t), c)
+			c = goExpr(t)
+		}
+		out = append(out, c)
+	}
+	return out
+}

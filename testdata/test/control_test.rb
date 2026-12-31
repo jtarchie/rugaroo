@@ -2496,6 +2496,42 @@ module ControlTests
       assert_equal [2, 4], nv_xs.map { |x| next x * 2 }
       assert_equal [1], nv_xs.select { |n| next false if n > 1; true }
     end
+
+    def next_twice
+      yield 1
+      yield 2
+    end
+
+    # where nothing uses the value, it is evaluated and dropped (#294)
+    def test_next_with_a_value_nothing_uses
+      out = [] #: Array[Integer]
+      nums = [1, 2, 3] #: Array[Integer]
+      got = nums.each do |x|
+        next out.push(x * 10) if x > 1
+
+        out << x
+      end
+      assert_equal [[1, 20, 30], nums], [out, got]
+      i = 0
+      while i < 4
+        i += 1
+        next i if i == 2
+        next out.push(-i), 5 if i == 3
+
+        out << i
+      end
+      until i == 0
+        next i -= 1
+      end
+      assert_equal [[1, 20, 30, 1, -3, 4], 0], [out, i]
+      seen = [] #: Array[Integer]
+      nums.each { |n| next n }
+      next_twice { |z| next z if z == 1; seen << z }
+      1.upto(3) { |u| next nil if u == 2; seen << u }
+      { a: 1 }.each { |_k, v| next v if v == 1; seen << 9 }
+      nums.each_with_index { |a, j| next a + j if j == 0; seen << j }
+      assert_equal [2, 1, 3, 1, 2], seen
+    end
   end
 
   class ControlConditionalsTest < Minitest::Test
@@ -8237,6 +8273,23 @@ module ControlTests
 
     #: (Integer, k: Integer, ?j: Integer) -> Array[Integer]
     def keyed(a, k:, j: 0) = [a, k, j]
+
+    def gather(*r, **k) = [r, k]
+    def around(a, b = 5, *r, c, k: 0, **o) = [a, b, r, c, k, o]
+
+    def test_rest_arguments_run_before_what_follows
+      assert_equal [[1], { a: 2 }], gather(e(1, 1), a: e(2, 2))
+      assert_equal [1, 2], seen
+      assert_equal [[1, 2], { a: 3, b: 4 }], gather(e(1, 1), *[e(2, 2)], a: e(3, 3), **{ b: e(4, 4) })
+      assert_equal [1, 2, 3, 4], seen
+      assert_equal [[], { a: 1, b: 3, c: 2 }], gather(a: e(1, 1), **{ b: 0, c: e(2, 2) }, b: e(3, 3))
+      assert_equal [1, 2, 3], seen
+      assert_equal [1, 2, [3], 4, 5, { z: 6 }], around(e(1, 1), e(2, 2), e(3, 3), e(4, 4), k: e(5, 5), z: e(6, 6))
+      assert_equal [1, 2, 3, 4, 5, 6], seen
+      xs = [1, 2]
+      assert_equal [[1, 2], { a: 3 }], gather(*xs, a: xs.push(3).size)
+      assert_equal [[0, 1, 2, 3], { a: 4 }], gather(0, *xs, a: xs.push(4).size)
+    end
 
     def test_keyword_arguments_run_as_written
       assert_equal [1, 6, 5], keyed(e(1, 1), j: e(2, 5), k: e(3, 6))

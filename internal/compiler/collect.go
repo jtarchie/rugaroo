@@ -50,6 +50,10 @@ func (c *Compiler) collect(ctx context.Context, f *File) {
 			}
 		}
 		c.keepGoing(func() {
+			if copies, ok := c.topSpecLoop(ctx, f, n); ok {
+				queue = append(copies, queue...)
+				return
+			}
 			switch n := n.(type) {
 			case *parser.IfNode, *parser.UnlessNode, *parser.CaseNode:
 				queue = c.collectTopCond(ctx, f, n, queue)
@@ -83,12 +87,7 @@ func (c *Compiler) collect(ctx context.Context, f *File) {
 				c.scanAnon(ctx, f, n.Value, nil)
 				c.addConstAt(f, n, c.declName(f, n.Target, nil), n.Value, nil)
 			case *parser.PreExecutionNode: // BEGIN runs before the rest of its file, in the top-level scope
-				if c.beginStmts == nil {
-					c.beginStmts = map[*File][]parser.Node{}
-				}
-				if n.Statements != nil {
-					c.beginStmts[f] = append(c.beginStmts[f], n.Statements.Body...)
-				}
+				c.addBegin(f, n)
 			case *parser.XStringNode:
 				if !f.isPrelude() {
 					c.errorf(f, n, "top-level %%x{} is only allowed in the prelude")
@@ -103,5 +102,15 @@ func (c *Compiler) collect(ctx context.Context, f *File) {
 				c.addMainStmt(f, n)
 			}
 		})
+	}
+}
+
+// addBegin records what a file's `BEGIN { }` runs.
+func (c *Compiler) addBegin(f *File, n *parser.PreExecutionNode) {
+	if c.beginStmts == nil {
+		c.beginStmts = map[*File][]parser.Node{}
+	}
+	if n.Statements != nil {
+		c.beginStmts[f] = append(c.beginStmts[f], n.Statements.Body...)
 	}
 }
