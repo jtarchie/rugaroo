@@ -1495,6 +1495,9 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 	if k := heldMaker(recv, n.Name); k != nil { // `MyTime.at(0)` is a MyTime
 		return TClass{C: k}
 	}
+	if unnamedClass(recv, n.Name) {
+		return TOpt{Elem: TClass{C: g.c.classes["String"]}}
+	}
 	if rc, ok := recv.(TClass); ok && n.Name == "new" && rc.C.metaOf != nil { // `Sub.new` through a base's own `self.new` is a Sub
 		if tc, ok := stripOpt(t).(TClass); ok && tc.C != rc.C.metaOf && rc.C.metaOf.isSubclassOf(tc.C) {
 			g.construct(m, rc.C.metaOf, n, args)

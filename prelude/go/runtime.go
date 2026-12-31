@@ -650,6 +650,14 @@ func rbArg(args []any, i int) any {
 // Ref boxes a value into T? (represented as *T).
 func Ref[T any](v T) *T { return &v }
 
+// rbOwnName is Module#name of a class no constant names: nil, unless its text is a name (set_temporary_name's, a subclass's).
+func rbOwnName(s String) *String {
+	if strings.HasPrefix(string(s), "#<") {
+		return nil
+	}
+	return &s
+}
+
 // rbSplatElem is element i of a splat into positional parameters, or the zero value past its end (decision 184).
 func rbSplatElem[E comparable](a *Array[E], i int) E {
 	if i < len(a.s) {

@@ -57,6 +57,28 @@ func (c *Compiler) emitContainerRec(cls *Class, recv string) {
 	}
 }
 
+// emitStructRec has a Struct or Data class whose members may lead back to it pass on, in a container's inspect, what is
+// being inspected (`s.a = [s]`): its generated inspect with the set, or the program's own inspect without (decision 638).
+func (c *Compiler) emitStructRec(cls *Class, recv string) {
+	rec, e := cls.lookup("__inspect_rec"), cls.lookup("inspect")
+	if rec == nil || e == nil || rec.Owner.value == nil || e.M.Private {
+		return
+	}
+	body := ast.Expr(goCall(freeFuncName(rec.M), c.forwardTypeArgs(*rec, cls), id("self"), id("seen")))
+	made := false
+	if e.Owner == rec.Owner && e.M.Node != nil {
+		call, ok := soleStmt(e.M.Node.Body).(*parser.CallNode)
+		made = ok && call.Name == "__inspect"
+	}
+	if !made {
+		if ps, ret := c.sig(e.M, c.forwarderEnv(cls, *e)); ps != "" || ret != "String" {
+			return
+		}
+		body = methodCall(id("self"), e.M.GoName)
+	}
+	c.decl(c.funcOf("(self "+recv+")", "_InspectRec", "", "seen any", "String", retX(body)), true, "")
+}
+
 // emitForwarders emits, for a concrete class, a Go method per inherited or
 // included public non-generic method so the class satisfies its interface.
 func (c *Compiler) emitForwarders(cls *Class) {
@@ -80,6 +102,7 @@ func (c *Compiler) emitForwarders(cls *Class) {
 		c.declTight(c.funcOf("(self "+recv+")", m.GoName, "", ps, ret, st), true)
 	}
 	c.emitContainerRec(cls, recv)
+	c.emitStructRec(cls, recv)
 	c.emitBridges(cls, recv)
 	for _, e := range c.publicEntries(cls) {
 		if c.emitProtoOpt(cls, e, recv) {
@@ -327,7 +350,7 @@ func (c *Compiler) checkAdaptable(own, s slot) {
 		c.errorAt(m.srcPos, "%s: %s overrides %s: %s, but %s; give it the parent's signature or another name",
 			m, c.sigText(own), sm, c.sigText(s), why)
 	}
-	if cls := own.in; cls != nil && !cls.family && cls.containerOwned(s.e.Owner) && m.Block != nil && m.Ret != nil && keepsSubclass(subst(m.Ret, c.slotEnv(own)), subst(sm.Ret, c.slotEnv(s))) {
+	if cls := own.in; cls != nil && !cls.family && mergesHeld(cls, &s.e) && m.Block != nil && m.Ret != nil && keepsSubclass(subst(m.Ret, c.slotEnv(own)), subst(sm.Ret, c.slotEnv(s))) {
 		return // `def merge(o, &blk) = super` answers the subclass: nothing calls it through the container, whose methods are plain funcs
 	}
 	if (m.Block != nil || sm.Block != nil) && !c.sameIterator(own, s) && !ignoresSlotBlock(m, sm) {

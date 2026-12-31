@@ -151,7 +151,21 @@ func (f *fctx) callEntry(n parser.Node, e *entry, recv expr, args []parser.Node,
 		recv.x, recv.view = goExpr(r), nil
 		return f.heldMerge(n, rc, goExpr(r), f.callEntryAny(n, e, recv, args, block))
 	}
+	if unnamedClass(recv.typ, e.M.Name) {
+		return expr{x: goCall("rbOwnName", "", nodeOf(f.callEntryAny(n, e, recv, args, block))), typ: TOpt{Elem: TClass{C: f.c.classes["String"]}}}
+	}
 	return f.instanceResult(e, recv, f.callEntryAny(n, e, recv, args, block))
+}
+
+// unnamedClass reports `k.name` on the class object of a Class.new, Struct.new, ... that no constant names: nil in MRI,
+// unless set_temporary_name gave it one or k holds a subclass that has one (decision 638).
+func unnamedClass(recv Type, name string) bool {
+	rc, ok := recv.(TClass)
+	if !ok || name != "name" || rc.C.metaOf == nil || !strings.HasPrefix(rc.C.metaOf.Display, "#<") {
+		return false
+	}
+	e := rc.C.lookup(name)
+	return e != nil && e.M.Kind == kindSynth
 }
 
 // mergesHeld reports e as Hash's own merge or compact, called on a subclass k of Hash: MRI answers a dup of k's object, changed.

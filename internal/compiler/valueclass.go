@@ -435,7 +435,17 @@ func valueClassSource(kind valueKind, full string, members []string, types []rbs
 		b.WriteString("  #: () -> ::String\n  def __named = __class_name.start_with?(\"#<\") ? \"\" : \" \" + __class_name\n")
 		named = "#{__named}"
 	}
-	fmt.Fprintf(&b, "  #: () -> ::String\n  def __inspect = \"#<%s%s%s>\"\n", kind, named, fields) // the class's own name: MRI does not call an overridden `name`
+	if slices.ContainsFunc(types, func(t rbs.Type) bool { return !scalarMember(t) }) { // it may hold itself: the objects being inspected are passed down, as an Array's inspect does (emitStructRec)
+		for i, m := range members {
+			if !scalarMember(types[i]) {
+				insp[i] = m + "=#{::Struct.__inspect_in(@" + m + ", __seen)}"
+			}
+		}
+		fmt.Fprintf(&b, "  #: (untyped) -> ::String\n  def __inspect_rec(__seen) = ::Struct.__inspect_rec(self, \"#<%s #{__class_name}:...>\", __seen) { |__seen| \"#<%s%s %s>\" }\n", kind, kind, named, strings.Join(insp, ", "))
+		b.WriteString("  #: () -> ::String\n  def __inspect = __inspect_rec(nil)\n")
+	} else {
+		fmt.Fprintf(&b, "  #: () -> ::String\n  def __inspect = \"#<%s%s%s>\"\n", kind, named, fields) // the class's own name: MRI does not call an overridden `name`
+	}
 	pub("inspect", "  #: () -> ::String\n  def inspect = __inspect\n")
 	pub("to_s", "  #: () -> ::String\n  def to_s = __inspect\n") // MRI's to_s is inspect's C function, not a call of the method
 	// pp's Struct/Data layout (decision 113): the kind and the values, in members order
