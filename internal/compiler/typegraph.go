@@ -769,6 +769,10 @@ func (g *typeGraph) eval(m *Method, n parser.Node) Type {
 			t = TAny{} // a mutable String the typed analysis refused (decision 619)
 		}
 	}
+	if isClass(stripOpt(t), "String") && g.c.ownStrLeaves(m.File, n) {
+		g.last = "a gem's new String, shared with whoever holds it"
+		t = TAny{}
+	}
 	if g.c.strLooseOn && m.File != nil && !m.File.isPrelude() && !g.c.gemFile(m.File) && makesHeld(n) {
 		t, _ = looseHeldType(t)
 	}

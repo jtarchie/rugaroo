@@ -88,7 +88,7 @@ var hashViewNames = viewHelpers(map[string][]string{
 		"has_value?", "key", "replace", "<", "<=", ">", ">="},
 	"rbHashViewBlockCall": {"each", "each_pair", "each_entry", "each_key", "each_value", "each_with_index", "each_slice",
 		"each_cons", "cycle", "select", "filter", "reject", "select!", "filter!", "keep_if", "reject!", "delete_if", "count",
-		"find", "detect", "inject", "reduce", "each_with_object", "transform_values!"},
+		"find", "detect", "inject", "reduce", "each_with_object", "transform_values!", "transform_keys!"},
 	"rbHashViewPredicate": {"all?", "any?", "none?", "one?"},
 })
 
@@ -597,7 +597,11 @@ func (c *Compiler) emitDynCall(f *fctx, e *entry, recv expr, env map[string]Type
 	}
 	if m.Name == "<=>" && len(m.Params) == 1 && req == 1 {
 		if t, ok := subst(m.Params[0].Type, env).(TClass); ok { // MRI's <=> answers nil for an incomparable argument
-			f.openIf(&ast.ExprStmt{X: leaf("_, ok := rbConv[" + c.goType(t) + "](" + c.dynArg0() + ")")}, &ast.UnaryExpr{Op: token.NOT, X: leaf("ok")})
+			conv := "rbConv"
+			if len(t.Args) == 0 && len(c.heldTypes(t.C)) > 0 { // a subclass's object compares by the String it embeds (decision 632)
+				conv = "rbHeldAs"
+			}
+			f.openIf(&ast.ExprStmt{X: leaf("_, ok := " + conv + "[" + c.goType(t) + "](" + c.dynArg0() + ")")}, &ast.UnaryExpr{Op: token.NOT, X: leaf("ok")})
 			f.emitStmtIn("\t", &ast.ReturnStmt{Results: []ast.Expr{leaf("nil")}})
 			f.closeBlock()
 		}

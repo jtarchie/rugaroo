@@ -468,6 +468,32 @@ class Array < Object
   #: (Array[E]) -> Array[E]
   def difference(other) = self - other
 
+  # An untyped Array may hold other classes, which equal no E (decision 646).
+  #: (untyped) -> Array[E]
+  def __minus_dyn(other) = self - __eql_elems(other)
+
+  #: (untyped) -> Array[E]
+  def __difference_dyn(other) = self - __eql_elems(other)
+
+  #: (untyped) -> Array[E]
+  def __bitand_dyn(other) = self & __eql_elems(other)
+
+  #: (untyped) -> Array[E]
+  def __intersection_dyn(other) = self & __eql_elems(other)
+
+  #: (untyped) -> bool
+  def __intersect_q_dyn(other) = intersect?(__eql_elems(other))
+
+  #: (untyped) -> Array[E]
+  def __eql_elems(other) = %x{
+    v := rbUnbox(other)
+    a, ok := v.(Array_Any)
+    if _, same := v.(*Array[E]); same || !ok {
+      return rbAs[*Array[E]](v, "Array")
+    }
+    return rbEqlElems[E](a._ToAny().s)
+  }
+
   # pack with a literal format and no U directive: MRI's BINARY String (decision 365).
   # @binary
   #: (String) -> String
@@ -1010,11 +1036,15 @@ class Array < Object
   #: () -> Enumerator::Pending[E]
   def __bsearch_enum = Enumerator::Pending.new(self, "bsearch", self, false)
 
-  #: () -> Enumerator::Pending[E]
-  def __take_while_enum = Enumerator::Pending.new(self, "take_while", self, false)
+  # first(1) by a name no program reopens.
+  #: () -> Array[E]
+  def __head = %x{ return &Array[E]{s: slices.Clone(self.s[:min(1, len(self.s))])} }
 
   #: () -> Enumerator::Pending[E]
-  def __drop_while_enum = Enumerator::Pending.new(self, "drop_while", self, false)
+  def __take_while_enum = Enumerator::Pending.new(self, "take_while", __head, false) # to_a's block answers nil, which ends it
+
+  #: () -> Enumerator::Pending[E]
+  def __drop_while_enum = Enumerator::Pending.new(self, "drop_while", __head, false)
 
   # MRI's Array#first(-1) message; Enumerable#first raises it.
   #: () -> String

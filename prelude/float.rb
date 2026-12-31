@@ -374,13 +374,20 @@ class Float
     (self / other).floor
   end
 
-  # Truncated, so the result takes self's sign, as MRI's flo_remainder.
+  # MRI's num_remainder: x % y, less y where their signs differ; math.Mod rounds otherwise (0.1.remainder(-0.5)).
   #: (Float) -> Float
   def remainder(other) = %x{
     if other == 0 {
       panic(NewZeroDivisionError(Ref[String]("divided by 0")))
     }
-    return Float(math.Mod(float64(self), float64(other)))
+    z := self.Op_mod(other)
+    switch {
+    case z == 0 || !(self < 0 && other > 0) && !(self > 0 && other < 0):
+      return z
+    case math.IsInf(float64(other), 0):
+      return self
+    }
+    return z - other
   }
 
   #: (Float) -> Float

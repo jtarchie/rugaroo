@@ -75,14 +75,8 @@ func (c *Compiler) strParamUse(m *Method, p string) strVerdict {
 
 // strFamilyUse is the worst answer among m and every method that may run in its place: an override in a subclass, or any method of the name when m's owner is a module.
 func (c *Compiler) strFamilyUse(m *Method, idx int) strVerdict {
-	if c.strByName == nil {
-		c.strByName = map[string][]*Method{}
-		for _, o := range c.allMethods() {
-			c.strByName[o.Name] = append(c.strByName[o.Name], o)
-		}
-	}
 	worst := c.strParamUse(m, strParamName(m, idx))
-	for _, o := range c.strByName[m.Name] {
+	for _, o := range c.strNamed(m.Name) {
 		if o == m || o.Owner == nil || m.Owner == nil || worst.use == strUseKeeps {
 			continue
 		}
@@ -98,6 +92,28 @@ func (c *Compiler) strFamilyUse(m *Method, idx int) strVerdict {
 		}
 	}
 	return worst
+}
+
+// strNamed are the program's methods of that name.
+func (c *Compiler) strNamed(name string) []*Method {
+	if c.strByName == nil {
+		c.strByName = map[string][]*Method{}
+		for _, o := range c.allMethods() {
+			c.strByName[o.Name] = append(c.strByName[o.Name], o)
+		}
+	}
+	return c.strByName[name]
+}
+
+// strNameReads: some method has that name, each that does only reads its idx-th parameter, and no gem's or program's
+// method_missing may answer it.
+func (c *Compiler) strNameReads(name string, idx int) bool {
+	missing := func(m *Method) bool { return m.File != nil && !m.File.isPrelude() }
+	ms := c.strNamed(name)
+	return len(ms) > 0 && !slices.ContainsFunc(c.strNamed("method_missing"), missing) && !slices.ContainsFunc(ms, func(m *Method) bool {
+		p := strParamName(m, idx)
+		return p == "" || c.strParamUse(m, p).use != strUseRead
+	})
 }
 
 // strParamName is m's idx-th positional parameter (-1 is self), or "" where it has none or collects several.

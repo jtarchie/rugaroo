@@ -266,6 +266,7 @@ type narrowInfo struct {
 	view     ast.Expr // see expr.view
 	assigned bool     // see local.assigned
 	contains bool     // see local.contains
+	isStr    bool     // see local.isStr
 }
 
 // applyNarrow shadows narrowed locals in the current scope.
@@ -279,7 +280,7 @@ func (f *fctx) applyNarrow(ns []narrowInfo) {
 		if node == nil {
 			node = derefOpt(goIdentOr(nw.local.goName), nw.local.typ)
 		}
-		f.scope.vars[nw.local.name] = &local{name: nw.local.name, goName: goRender(node), node: node, typ: nw.typ, base: base, view: nw.view, assigned: nw.assigned, contains: nw.contains}
+		f.scope.vars[nw.local.name] = &local{name: nw.local.name, goName: goRender(node), node: node, typ: nw.typ, base: base, view: nw.view, assigned: nw.assigned, contains: nw.contains, isStr: nw.isStr}
 	}
 }
 

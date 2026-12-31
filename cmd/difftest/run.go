@@ -58,6 +58,7 @@ type runner struct {
 	ruby    string
 	cache   string        // GOCACHE for the generated programs; "" keeps the caller's
 	limit   int64         // its size limit in bytes
+	lock    *os.File      // held while this run uses the cache
 	timeout time.Duration // for one run of a program; a compile gets ten times that
 	mu      sync.RWMutex  // held for writing while the cache is emptied
 }

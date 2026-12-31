@@ -473,6 +473,7 @@ func (f *fctx) condEquals(c *Class, subj Type) bool {
 // in the arm reaches it, and other user code reads its text (decision 618).
 func (f *fctx) narrowArm(nw narrowInfo, shared bool) {
 	if shared && (f.lenient() || f.looseOn()) { // user code may keep it too (decision 619)
+		f.applyNarrow([]narrowInfo{{local: nw.local, typ: TAny{}, code: nw.code, isStr: true}})
 		return
 	}
 	if shared {
@@ -660,7 +661,7 @@ func (f *fctx) typeCaseArm(wn *parser.WhenNode, subjT Type, isUnion bool, remain
 			if isUnion {
 				if ms := takeMembers(remaining, func(m Type) bool {
 					mc := classOf(m)
-					return mc != nil && (f.c.shownClass(mc).isSubclassOf(cls) || numericUser(mc, cls))
+					return mc != nil && (f.c.shownClass(mc).isSubclassOf(cls) || f.c.answersAs(mc, cls) || numericUser(mc, cls))
 				}); len(ms) > 0 {
 					for _, m := range ms {
 						arm.cases = append(arm.cases, f.c.goType(m))
@@ -707,6 +708,11 @@ func (f *fctx) runTimeIncluders(subjT Type, mod *Class) []string {
 		if !k.IsModule && !k.universal && k.metaOf == nil && slices.Contains(k.allAncestors(), mod) {
 			goTypes, _, _ := f.whenClass(k)
 			out = append(out, goTypes...)
+		}
+	}
+	for _, k := range f.c.standIns(mod) {
+		if !slices.Contains(out, k) {
+			out = append(out, k)
 		}
 	}
 	return out
@@ -793,7 +799,7 @@ func (f *fctx) heldArm(name ast.Expr, t Type, asIs bool) ast.Expr {
 func (f *fctx) whenClass(cls *Class) ([]string, Type, bool) {
 	f.testsAny(cls)
 	if f.keepsHeld(cls) && !f.c.isNumericMod(cls) && !f.c.wideInteger(cls) { // the arm keeps the value untyped: it may be the program's subclass (decision 632)
-		return append([]string{f.c.isAGoType(cls)}, f.c.heldTypes(cls)...), TAny{}, false
+		return slices.Concat([]string{f.c.isAGoType(cls)}, f.c.heldTypes(cls), f.c.standIns(cls)), TAny{}, false
 	}
 	switch {
 	case cls.markedContainer(): // the arm keeps the object untyped: _ToAny() would be the Hash it embeds (decision 606)

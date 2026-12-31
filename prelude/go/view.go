@@ -638,14 +638,20 @@ func rbHashViewCall(name string, s rbHashView, args []any) (any, bool) { //nolin
 		return s, true
 	case "flatten":
 		rbArity(len(args), 0, 1)
+		depth := Integer(1)
+		if len(args) == 1 {
+			depth = rbAs[Integer](args[0], "Integer")
+		}
 		out := &Array[any]{}
 		for _, k := range rbHashViewKeys(s) {
+			if depth == 0 {
+				out.s = append(out.s, &Array[any]{s: []any{rbElem(k), rbElem(s._Get(k))}})
+				continue
+			}
 			out.s = append(out.s, rbElem(k), rbElem(s._Get(k)))
 		}
-		if len(args) == 1 {
-			if depth := rbAs[Integer](args[0], "Integer"); depth > 1 {
-				return Array_Flatten(out, depth-1), true
-			}
+		if depth < 0 || depth > 1 {
+			return Array_Flatten(out, max(depth-1, -1)), true
 		}
 		return out, true
 	case "value?", "has_value?":
@@ -1229,6 +1235,35 @@ func rbHashViewBlockCall(name string, s rbHashView, args []any) (any, bool) { //
 		s.rbCheckFrozen()
 		for _, k := range rbHashViewKeys(s) {
 			s._Store(k, rbViewYield(b, s._Get(k)))
+		}
+		return s, true
+	case "transform_keys!": // as Hash#transform_keys! and __transform_keys_bang_1; the Hash of names first, then the block
+		rbArity(len(args), 0, 1)
+		var names rbHashView
+		if len(args) == 1 {
+			names = rbHashViewArg(args[0])
+		} else if b == nil {
+			return nil, false
+		}
+		s.rbCheckFrozen()
+		seen := s._Make().(rbHashView)
+		keys := rbHashViewKeys(s)
+		vals := make([]any, len(keys))
+		for i, k := range keys {
+			vals[i] = s._Get(k)
+		}
+		for i, k := range keys {
+			nk := k
+			if names != nil && bool(names._Has(k)) {
+				nk = rbUnbox(names._Get(k))
+			} else if b != nil {
+				nk = rbUnbox(rbViewYield(b, k))
+			}
+			if !seen._Has(k) {
+				s._Delete(k)
+			}
+			s._Store(nk, vals[i])
+			seen._Store(nk, vals[i])
 		}
 		return s, true
 	default:

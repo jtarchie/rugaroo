@@ -60,7 +60,7 @@ func readCases(path string) ([][]Case, error) {
 //	# when: a regular expression the case's own text must match
 //	# why: a decision or issue number, and the reason
 //
-// A difference is known only if that replacement explains all of it.
+// A difference is known only if that replacement, made at one or more of the places it fits, explains all of it.
 type known struct {
 	file, rug, why string
 	ruby, when     *regexp.Regexp
@@ -96,5 +96,25 @@ func readKnown(dir string) ([]*known, error) {
 }
 
 func (k *known) explains(r Result) bool {
-	return k.when.MatchString(r.Decl+"\n"+r.Body) && k.ruby.MatchString(r.Ruby) && k.ruby.ReplaceAllString(r.Ruby, k.rug) == r.Rug
+	return r.Ruby != r.Rug && k.when.MatchString(r.Decl+"\n"+r.Body) && k.turns(r.Ruby, r.Rug, k.ruby.FindAllStringSubmatchIndex(r.Ruby, -1), 0)
+}
+
+// turns reports whether replacing some of places, the matches in ruby from at on, makes rug of it: Ruby may print a nil
+// of its own beside the one that is known.
+func (k *known) turns(ruby, rug string, places [][]int, at int) bool {
+	if len(places) == 0 {
+		return ruby[at:] == rug
+	}
+	m := places[0]
+	before := ruby[at:m[0]]
+	if !strings.HasPrefix(rug, before) {
+		return false
+	}
+	rest := rug[len(before):]
+	instead := string(k.ruby.ExpandString(nil, k.rug, ruby, m))
+	if strings.HasPrefix(rest, instead) && k.turns(ruby, rest[len(instead):], places[1:], m[1]) {
+		return true
+	}
+	as := ruby[m[0]:m[1]]
+	return strings.HasPrefix(rest, as) && k.turns(ruby, rest[len(as):], places[1:], m[1])
 }

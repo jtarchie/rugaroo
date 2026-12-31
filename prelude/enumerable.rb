@@ -583,6 +583,22 @@ module Enumerable
   #: () -> Enumerator::Select[E]
   def __reject_enum = Enumerator::Select.__of(to_a, true, "reject", inspect)
 
+  # Blockless forms that answer size, to_a and inspect only (Enumerator::Pending), as Array's own.
+  #: () -> Enumerator::Pending[E]
+  def __collect_enum = __pending("collect", true)
+
+  #: () -> Enumerator::Pending[E]
+  def __flat_map_enum = __pending("flat_map", true)
+
+  #: () -> Enumerator::Pending[E]
+  def __collect_concat_enum = __pending("collect_concat", true)
+
+  #: (String, bool) -> Enumerator::Pending[E]
+  def __pending(name, sized) = %x{
+    size := rbCountSize(any(self))
+    return &Enumerator_Pending[E]{recv: any(self), name: string(name), items: func() *Array[E] { return self.ToA() }, sized: bool(sized) && size != nil && size() != nil}
+  }
+
   # zip with a block: each pair yielded, nil returned (#145); other is read once, before the first.
   #: [U] (Array[U]) { ([E, U?]) -> void } -> void
   def __zip_block(other)
@@ -875,11 +891,17 @@ module Enumerable
   def __max_1_block(n) = sort { |a, b| yield b, a }.take(n)
 
   #: (Integer) -> Array[E]
-  def __min_1(n) = sort.take(n)
+  def __min_1(n)
+    none = [] #: Array[E]
+    n.zero? ? none : sort.take(n)
+  end
 
   # Descending and stable, not sort.reverse: equal elements keep their order, as in every sort here (decision 594).
   #: (Integer) -> Array[E]
-  def __max_1(n) = __sort_desc.take(n)
+  def __max_1(n)
+    none = [] #: Array[E]
+    n.zero? ? none : __sort_desc.take(n)
+  end
 
   #: [K] (Integer) { (E) -> K } -> Array[E]
   def __min_by_1(n) = sort_by { |x| yield x }.take(n)

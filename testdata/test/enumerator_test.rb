@@ -1560,4 +1560,99 @@ module EnumeratorTests
       assert_equal [[:a, [:a]], [:b, [:b]], [:_alone, [:_alone]]], [:a, :_separator, :b, :_alone].chunk { |x| x }.to_a
     end
   end
+
+  # Blockless iterators and to_enum on typed and untyped receivers (decision 646).
+  class BlocklessTest < Minitest::Test
+    Pt = Struct.new(:x, :y)
+
+    class Bag
+      include Enumerable #[Integer]
+
+      #: () { (Integer) -> void } -> void
+      def each
+        yield 1
+        yield 2
+      end
+
+      #: (Integer) { (Integer) -> void } -> void
+      def walk(n)
+        n.times { |i| yield i }
+      end
+
+      def inspect = "Bag"
+    end
+
+    #: (untyped) -> untyped
+    def u(x) = x
+
+    def test_typed
+      assert_equal [[1], [[1, 2]], [1, 2]], [Set[1].flat_map.to_a, { 1 => 2 }.collect.to_a, Bag.new.collect_concat.to_a]
+      assert_equal "#<Enumerator: Bag:flat_map>", Bag.new.flat_map.inspect
+      assert_equal [1, nil], [{ 1 => 2 }.collect.size, Bag.new.collect.size]
+      assert_equal [[1], [1]], [[1, 2].take_while.to_a, [1, 2].drop_while.to_a]
+    end
+
+    def test_untyped
+      assert_equal [[1], [[1, 2]], [1, 2], [1, 2]], [u([1]).collect.to_a, u({ 1 => 2 }).flat_map.to_a, u(Pt.new(1, 2)).collect_concat.to_a, u(1..2).flat_map.to_a]
+    end
+
+    def test_to_enum_typed
+      assert_equal "#<Enumerator: [1]:each>", [1].to_enum.inspect
+      assert_equal "#<Enumerator: Bag:walk(2)>", Bag.new.to_enum(:walk, 2).inspect
+      assert_equal [[1, 2], [[1, 2]], [0, 1, 2]], [Pt.new(1, 2).to_enum.to_a, { 1 => 2 }.enum_for.to_a, 3.to_enum(:times).to_a]
+      assert_equal "#<Enumerator: 1.5:each>", 1.5.to_enum.inspect
+      assert_raises(NoMethodError) { "ab".to_enum.to_a }
+    end
+
+    def test_to_enum_untyped
+      assert_equal [[1, 2], [0, 1, 2], [1, 2]], [u(Bag.new).to_enum.to_a, u(Bag.new).to_enum(:walk, 3).to_a, u([1, 2]).to_enum(:map).to_a]
+      assert_equal [["a", "b"], 1, "#<Enumerator: :a:each>"], [u("ab").to_enum(:each_char).to_a, u(Bag.new).to_enum.next, u(:a).to_enum.inspect]
+      assert_raises(NoMethodError) { u(5).enum_for.next }
+    end
+  end
+
+  # A blockless iterator's value is an Enumerator to every test, held untyped too (decision 646).
+  class BlocklessClassTest < Minitest::Test
+    #: (untyped) -> untyped
+    def u(x) = x
+
+    #: (untyped) -> String
+    def kind(x)
+      case x
+      when Hash then "Hash"
+      when Enumerable then "Enumerable"
+      else "other"
+      end
+    end
+
+    def test_kinds
+      all = [[1].flat_map, [1].map, [1].select, { 1 => 2 }.select, (1..2).flat_map, (1..2).collect, [1].filter_map, [1].each]
+      assert_equal ["Enumerable"], all.map { |e| kind(e) }.uniq
+      assert_equal [true], all.map { |e| e.is_a?(Enumerator) && Enumerable === e }.uniq
+      assert_equal [false, "other"], [u(5).is_a?(Enumerator), kind(5)]
+    end
+
+    def test_inspect_shows_the_count_given
+      assert_equal "#<Enumerator: [1, 2]:each_cons(1.5)>", [1, 2].each_cons(1.5).inspect
+      assert_equal "#<Enumerator: 1..3:each_slice(2.5)>", (1..3).each_slice(u(2.5)).inspect
+      assert_equal "#<Enumerator: [1, 2]:each_slice(1.5)>", u([1, 2]).each_slice(1.5).inspect
+      assert_equal "#<Enumerator: [1, 2]:permutation(1.5)>", [1, 2].permutation(1.5).inspect
+      assert_equal [[1], [2]], [1, 2].each_cons(1.5).to_a
+      assert_raises(ArgumentError) { [1].each_slice(-2.5) }
+    end
+
+    def test_core_subclasses
+      assert_equal [true, true, true], [u([1].lazy).is_a?(Enumerator), [1].lazy.is_a?(Enumerator), u(1.step(5)).is_a?(Enumerator)]
+      assert_equal [true, true, false], [u(SizedQueue.new(1)).is_a?(Queue), u(Queue.new).is_a?(Queue), u(Queue.new).is_a?(SizedQueue)]
+    end
+
+    def test_narrowed
+      e = u([1, 2].each)
+      got = case e
+            when Enumerator then e.with_index.to_a
+            end
+      assert_equal [[1, 0], [2, 1]], got
+      assert_equal 1, e.next if e.is_a?(Enumerator)
+    end
+  end
 end

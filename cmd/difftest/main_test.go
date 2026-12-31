@@ -122,6 +122,30 @@ func TestKnownDifferences(t *testing.T) {
 	}
 }
 
+// TestKnownBesideOwnNil: a known difference is found beside a nil both print, and covers nothing else.
+func TestKnownBesideOwnNil(t *testing.T) {
+	t.Parallel()
+	list, err := readKnown("../../testdata/difftest/known")
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(list, func(k *known) bool { return k.file == "gaps_are_zero.rb" })
+	for _, c := range []struct {
+		ruby, rug string
+		want      bool
+	}{
+		{"[]\n[nil]\n", "[]\n[0]\n", true},
+		{"nil\n[nil, 3]\n[nil]\n", "nil\n[0, 3]\n[nil]\n", true},
+		{"nil\n[nil, 3]\n", "nil\n[0, 4]\n", false},
+		{"[nil]\n", "[nil]\n", false},
+	} {
+		got := list[i].explains(Result{Case: Case{Body: "x = (r[(1..4)] = [])"}, Ruby: c.ruby, Rug: c.rug})
+		if got != c.want {
+			t.Errorf("%q, %q: %v", c.ruby, c.rug, got)
+		}
+	}
+}
+
 // TestPrograms runs testdata/difftest, small programs difftest found that once differed, under the real compiler.
 func TestPrograms(t *testing.T) {
 	t.Parallel()
@@ -143,5 +167,20 @@ func TestPrograms(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestTwoRunsHaveTwoCaches(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "go-build")
+	a, b := &runner{cache: dir}, &runner{cache: dir}
+	for _, r := range []*runner{a, b} {
+		err := r.takeCache()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = r.lock.Close() })
+	}
+	if a.cache != dir || b.cache != dir+"-2" {
+		t.Errorf("caches %s and %s", a.cache, b.cache)
 	}
 }

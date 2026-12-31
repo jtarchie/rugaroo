@@ -70,6 +70,15 @@ func (f *fctx) strFreshWrap(n parser.Node, e expr) expr {
 	if e, ok := f.looseStr(n, e); ok {
 		return e
 	}
+	if f.lenient() && isClass(stripOpt(e.typ), "String") && f.c.ownStrLeaves(f.f, n) { // an edit's statement is emitted already: e's flags stay
+		if isOpt(e.typ) {
+			e.x = goCall("rbStrShare", "", f.coerce(n, e, TAny{}))
+		} else {
+			e.x = goCall("any", "", goCall("rbStrBuf", "", xOf(e)))
+		}
+		e.typ = TAny{}
+		return e
+	}
 	if f.gemFreshStr(n, e) {
 		return expr{x: goCall("any", "", goCall("rbStrBuf", "", xOf(e))), typ: TAny{}}
 	}
@@ -174,7 +183,7 @@ func (f *fctx) gemFreshStr(n parser.Node, e expr) bool {
 
 // gemFreshSite is gemFreshStr's syntax, which the type graph asks too: both must call the same sites untyped.
 func (c *Compiler) gemFreshSite(file *File, n parser.Node) bool {
-	return file != nil && c.gemFile(file) && freshSite(n)
+	return file != nil && c.gemFile(file) && freshSite(n) && !c.ownStrsOf(file).sites[strKeyOf(file, n)]
 }
 
 // freshSite is a new String made to be changed.
@@ -1220,10 +1229,35 @@ func (f *fctx) looseKept(n *parser.CallNode) {
 	if n.Block != nil || n.Name == "[]=" || strArgKept[strShape(n)] == "" && !strArgReturned[n.Name] {
 		return
 	}
+	if n.Receiver != nil {
+		if t := f.probeType(n.Receiver, nil); f.neverString(t) && (n.Name == "clamp" || isNumber(t)) {
+			return // `5.downto(u)`, `card.clamp(u, v)`: a String there raises, so none is kept
+		}
+	}
 	for _, a := range callArgs(n) {
 		if isAny(stripOpt(f.probeType(a, nil))) {
 			f.strErrorf(a, "a String appended to through an alias (decision 543) reaches `%s`, which keeps or returns it in MRI; pass a copy (`.dup`)", n.Name)
 		}
+	}
+}
+
+// isNumber reports an Integer, a Float, or either.
+func isNumber(t Type) bool {
+	if u, ok := stripOpt(t).(TUnion); ok {
+		return !slices.ContainsFunc(u.Members, func(m Type) bool { return !isNumber(m) })
+	}
+	return isClass(stripOpt(t), "Integer") || isClass(stripOpt(t), "Float")
+}
+
+// neverString reports a type no String has.
+func (f *fctx) neverString(t Type) bool {
+	switch t := stripOpt(t).(type) {
+	case TClass:
+		return t.C != nil && !t.C.universal && !t.C.IsModule && t.C.RubyName != "String" && !t.C.hashBase
+	case TUnion:
+		return !slices.ContainsFunc(t.Members, func(m Type) bool { return !f.neverString(m) })
+	default:
+		return false
 	}
 }
 
