@@ -4013,6 +4013,11 @@ module ArrayTests
       d[0, 0] = [1, "a"]
       assert_equal [[1, 1.5, nil, 3], [:q, "c"], 27, [1, "a"]], [a, b, c.sum, d]
     end
+
+    def test_fill_of_an_empty_span_past_the_end
+      a = [1, nil] #: Array[Integer?]
+      assert_equal [[1, nil, nil], [1, nil, nil], [1, nil], [1, nil]], [a.dup.fill(9, 3, 0), a.dup.fill(9, 3..1), a.dup.fill(9, 4), a.dup.fill(9, 3, -1)]
+    end
   end
 
   # clone keeps frozen, and a mutator that changes nothing still checks it.

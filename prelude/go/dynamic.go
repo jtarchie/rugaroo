@@ -12,8 +12,9 @@ import (
 // (public methods only), without one or through send (private methods
 // too), or as a bare name (NameError when missing).
 const (
-	rbCall = iota
-	rbFCall
+	rbCall     = iota
+	rbProtCall // with a receiver, where a protected method of the name does not answer either
+	rbFCall    // from here on private methods do
 	rbVCall
 )
 
@@ -102,6 +103,18 @@ func rbConv[T any](v any) (T, bool) {
 		return tup._FromAny(v)
 	}
 	return zero, false
+}
+
+// rbKeyConv is rbConv for a Hash's key or a Set's element, which match by eql?: 1 is no key of a Hash of Floats.
+func rbKeyConv[K any](v any) (K, bool) {
+	var zero K
+	if _, isInt := rbUnbox(v).(Integer); isInt {
+		switch any(zero).(type) {
+		case Float, *Float:
+			return zero, false
+		}
+	}
+	return rbConv[K](v)
 }
 
 // rbOptFrom converts an untyped value to a scalar's T? where generic code has only the pointer type: a converted
@@ -202,6 +215,10 @@ func rbNoMethodArgs(name string, recv any, args *Array[any]) any {
 }
 
 // rbPrivateMethod is MRI's error for a private method called with a receiver.
+func rbProtectedMethod(name string, recv any) any {
+	return NewNoMethodError(Ref(String("protected method '" + name + "' called for " + rbDescribe(recv))))
+}
+
 func rbPrivateMethod(name string, recv any) any {
 	return NewNoMethodError(Ref(String("private method '" + name + "' called for " + rbDescribe(recv))))
 }

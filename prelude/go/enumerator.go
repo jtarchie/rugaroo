@@ -221,6 +221,9 @@ func rbEachValue(res *any, recv any) any {
 }
 
 func rbEnumInspect(recv any, meth string) String {
+	if meth == "" { // a view: what it is of
+		return rbInspect(recv)
+	}
 	return "#<Enumerator: " + rbInspect(recv) + ":" + String(meth) + ">"
 }
 

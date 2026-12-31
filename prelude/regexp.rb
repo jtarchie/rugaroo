@@ -576,6 +576,13 @@ class String
   #: (Regexp) -> MatchData?
   def match(re) = re.match(self)
 
+  # A String is a pattern's source, compiled by each call as MRI does.
+  #: (String) -> MatchData?
+  def __match_string(src) = Regexp.new(src).match(self)
+
+  #: (String) -> bool
+  def __match_q_string(src) = Regexp.new(src).match?(self)
+
   #: (Regexp, Integer) -> MatchData?
   def __match_2(re, pos) = re.match(self, pos)
 
@@ -690,6 +697,10 @@ class String
 
   # scan where the pattern is known only at run time (a gem's untyped receiver, decision 331): each match, or each
   # match's groups when the pattern has them, as MRI decides. A String is matched as it is (rubocop's `@source.scan('*')`).
+  # Each occurrence of the String itself, a new one each time.
+  #: (String) -> Array[String]
+  def __scan_string(str) = %x{ return &Array[String]{s: slices.Repeat([]String{str}, strings.Count(string(self), string(str)))} }
+
   #: (untyped) -> untyped
   def __scan_any(pat)
     re = __pattern(pat)
@@ -788,6 +799,12 @@ class Symbol
 
   #: (Regexp) -> MatchData?
   def match(re) = re.match(name)
+
+  #: (String) -> MatchData?
+  def __match_string(src) = Regexp.new(src).match(name)
+
+  #: (String) -> bool
+  def __match_q_string(src) = Regexp.new(src).match?(name)
 
   #: [U] (Regexp) { (MatchData) -> U } -> U?
   def __match_block(re)

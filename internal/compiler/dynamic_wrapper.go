@@ -65,10 +65,11 @@ var seqNames = viewHelpers(map[string][]string{
 		"take_while", "drop_while", "bsearch", "bsearch_index", "filter_map"},
 	"rbViewPredicate": {"all?", "any?", "none?", "one?"},
 	"rbViewSum":       {"sum"},
-	"rbViewCore": {"length", "size", "empty?", "frozen?", "to_a", "entries", "deconstruct", "itself", "dup", "clear", "[]",
+	"rbViewCore": {"length", "size", "empty?", "frozen?", "to_a", "to_ary", "entries", "deconstruct", "itself", "dup", "clear", "[]",
 		"slice", "at", "fetch", "fetch_values", "dig", "last", "[]=", "<<", "push", "append", "unshift", "prepend", "pop",
 		"shift", "shuffle", "shuffle!", "sample"},
 	"rbViewGrep": {"grep", "grep_v"},
+	"rbViewRows": {"zip", "product", "values_at"},
 })
 
 func viewHelpers(by map[string][]string) map[string]string {
@@ -417,7 +418,7 @@ func dynArms(arms []*dynArm) []ast.Stmt {
 		}
 		body := arm(a)
 		if a.private {
-			body = []ast.Stmt{ifThen(nil, &ast.BinaryExpr{X: id("how"), Op: token.NEQ, Y: id("rbCall")}, body...)}
+			body = []ast.Stmt{ifThen(nil, &ast.BinaryExpr{X: id("how"), Op: token.GTR, Y: id("rbProtCall")}, body...)}
 		}
 		clauses = append(clauses, caseOf(ids, body...))
 	}
@@ -647,7 +648,7 @@ func (c *Compiler) emitDynCall(f *fctx, e *entry, recv expr, env map[string]Type
 }
 
 // dynArityOverloads routes an argument count the method does not take to its decision-12 `__<name>_<count>`, as a typed call does.
-func (c *Compiler) dynArityOverloads(f *fctx, e *entry, recv expr, env map[string]Type, req, maxArgs int) {
+func (c *Compiler) dynArityOverloads(f *fctx, e *entry, recv expr, env map[string]Type, req, maxArgs int) { //nolint:cyclop // one case per form of call
 	m, cls := e.M, classOf(recv.typ)
 	prefix := "__" + overloadBase(m.Name) + "_"
 	if strings.HasPrefix(m.Name, "__") && strings.HasSuffix(m.Name, "_0") {
@@ -690,6 +691,14 @@ func (c *Compiler) dynArityOverloads(f *fctx, e *entry, recv expr, env map[strin
 			f.openIf(nil, &ast.BinaryExpr{X: argsLen, Op: token.EQL, Y: intLit(strconv.Itoa(n))})
 		}
 		f.indent++
+		if whole := cls.lookup(prefix + "int"); whole != nil && n == 1 && len(whole.M.Params) == 1 { // `x.round(d)` is an Integer for d <= 0 (literalTwin)
+			t := TClass{C: c.classes["Integer"]}
+			f.openIf(nil, &ast.BinaryExpr{X: c.dynArgOf(tw, t, t, 0), Op: token.LEQ, Y: intLit("0")})
+			f.indent++
+			f.emitDynReturn(f.callEntry(&parser.NilNode{}, whole, recv, nodes, nil))
+			f.indent--
+			f.closeBlock()
+		}
 		f.emitDynReturn(f.callEntry(&parser.NilNode{}, cls.lookup(tw.Name), recv, nodes, nil))
 		f.indent--
 		f.closeBlock()
@@ -732,6 +741,9 @@ func (c *Compiler) dynClassOverloads(f *fctx, e *entry, recv expr, req, opt int)
 		// optional: `s.byteslice(a...b)` is `__byteslice_range`, byteslice's (Integer, ?Integer) aside (decision 496)
 		short := len(tw.Params) < len(m.Params) && len(tw.Params) >= max(req, 1)
 		if !strings.HasPrefix(tw.Name, prefix) || strings.HasPrefix(tw.Name, prefix+"q_") || tw.generic() || tw.Block != nil || len(tw.Params) != len(m.Params) && !short { // `__match_q_2` is match?'s, not match's
+			continue
+		}
+		if patternTwins[tw.Name] && !c.dynByUser[m.Name] {
 			continue
 		}
 		c.resolveMethod(tw)
@@ -897,7 +909,7 @@ func (c *Compiler) dynNumericTwins(f *fctx, cls *Class, e *entry, recv expr) {
 			continue
 		}
 		tw := cls.lookup("__" + overloadBase(m.Name) + "_" + snake(k.RubyName))
-		if tw == nil || tw.M.generic() || tw.M.Block != nil || len(tw.M.Params) != 1 {
+		if tw == nil || tw.M.generic() || tw.M.Block != nil || len(tw.M.Params) != 1 || patternTwins[tw.M.Name] && !c.dynByUser[m.Name] {
 			continue
 		}
 		if !open {
@@ -947,22 +959,29 @@ func (c *Compiler) dynNumericTower(f *fctx, cls *Class, e *entry, env map[string
 	f.closeBlock()
 }
 
-// emitHashKeyMiss: a dynamic Hash lookup whose key cannot be one of its keys misses (bindata's `choices[nil]`).
+// emitHashKeyMiss: a dynamic Hash lookup whose key cannot be one of its keys misses (bindata's `choices[nil]`), as a
+// Set's does.
 func (c *Compiler) emitHashKeyMiss(f *fctx, m *Method, env map[string]Type, req int) {
 	miss, ok := hashKeyMiss[m.Name]
-	if !ok || m.Owner != c.classes["Hash"] || req < 1 {
+	if m.Owner == c.classes["Set"] {
+		miss, ok = setMiss[m.Name]
+	} else if m.Owner != c.classes["Hash"] {
+		return
+	}
+	if !ok || req < 1 || m.Name == "[]" { // __idx_dyn asks itself: a default proc is no plain miss
 		return
 	}
 	t := subst(m.Params[0].Type, env)
 	if isAny(t) {
 		return
 	}
-	if m.Name == "[]" {
-		miss = "rbElem(Opt(Hash_Default[" + c.goType(env["K"]) + ", " + c.goType(env["V"]) + "](self)))"
-	}
-	f.openIf(&ast.ExprStmt{X: leaf("_, ok := rbConv[" + c.goType(t) + "](" + c.dynArg0() + ")")}, &ast.UnaryExpr{Op: token.NOT, X: leaf("ok")})
-	if m.Name == "delete" { // a miss on a frozen Hash still raises
-		f.exprStmt(goCall("self.rbCheckFrozen", ""))
+	f.openIf(&ast.ExprStmt{X: leaf("_, ok := rbKeyConv[" + c.goType(t) + "](" + c.dynArg0() + ")")}, &ast.UnaryExpr{Op: token.NOT, X: leaf("ok")})
+	if strings.HasPrefix(m.Name, "delete") { // a frozen one refuses even what would change nothing
+		if m.Owner.RubyName == "Hash" {
+			f.emitStmtIn("\t", exprS(methodCall(leaf("self"), "rbCheckFrozen")))
+		} else if raise := c.frozenCheck(m.Owner, leaf("self")); raise != nil {
+			f.emitTreeIn("\t", raise)
+		}
 	}
 	f.emitStmtIn("\t", &ast.ReturnStmt{Results: []ast.Expr{goExpr(miss)}})
 	f.closeBlock()
@@ -998,6 +1017,13 @@ func (c *Compiler) ownCoerce() bool {
 // hashKeyMiss is what a Hash lookup answers on a dynamic call whose key cannot be one of its keys.
 var hashKeyMiss = map[string]string{"[]": "nil", "key?": "Boolean(false)", "include?": "Boolean(false)", "has_key?": "Boolean(false)",
 	"member?": "Boolean(false)", "delete": "nil", "dig": "nil"}
+
+// patternTwins compile a String into a Regexp at run time, which keeps the whole translator (a thousand lines): a
+// dispatcher has them only where the program's own code calls the name on an untyped value (decision 642).
+var patternTwins = map[string]bool{"__match_string": true, "__match_q_string": true}
+
+// setMiss is hashKeyMiss for a Set asked about a value that cannot be one of its elements.
+var setMiss = map[string]string{"include?": "Boolean(false)", "member?": "Boolean(false)", "===": "Boolean(false)", "delete": "self", "delete?": "nil"}
 
 // dynArg converts argument i to type t. Past the first it is read through
 // rbArg: gosec's G602 tracks the argument count of each call site, and a
@@ -1039,6 +1065,9 @@ func (c *Compiler) dynArgOf(m *Method, decl, t Type, i int) ast.Expr {
 func dynTwin(e *entry, req, opt int, other bool) *entry {
 	if req != 1 || opt != 0 || other || strings.HasPrefix(e.M.Name, "__") || e.M.Owner == nil {
 		return e
+	}
+	if e.M.Owner.RubyName == "Hash" && hashKeyMiss[e.M.Name] != "" && e.M.Name != "[]" || e.M.Owner.RubyName == "Set" && setMiss[e.M.Name] != "" {
+		return e // emitHashKeyMiss answered
 	}
 	if tw := e.M.Owner.lookup("__" + overloadBase(e.M.Name) + "_dyn"); tw != nil && tw.M.Owner == e.M.Owner && len(tw.M.Params) == 1 {
 		return &entry{M: tw.M, Owner: e.Owner, Env: e.Env, Entry: e.Entry}

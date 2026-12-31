@@ -813,3 +813,9 @@ class Integer
   #: (untyped) -> String
   def __chr_1(enc) = %x{ return rbIntChr(int(self), enc) }
 end
+
+class Symbol
+  # An ASCII name is US-ASCII, as MRI interns it.
+  #: () -> Encoding
+  def encoding = name.ascii_only? ? Encoding::US_ASCII : name.encoding
+end

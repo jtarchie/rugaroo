@@ -76,6 +76,8 @@ func (f *fctx) argcOr(argc string) string {
 // binding type variables in env. exprs, if non-nil, are pre-generated.
 // genArgs also returns where *rest's codes start (-1 if none), so a block arg can splice in before them, not after.
 func (f *fctx) genArgs(n parser.Node, m *Method, env map[string]Type, args []parser.Node, exprs []expr) ([]ast.Expr, int) { //nolint:cyclop,gocognit // Ruby's argument binding
+	defer func(implicit bool) { f.implicitCall = implicit }(f.implicitCall)
+	f.implicitCall = false // `o.send(:m, x.priv)`: only m is called as send calls it
 	var codes []ast.Expr
 	if len(m.Params) > 0 {
 		codes = make([]ast.Expr, 0, len(m.Params))
@@ -150,7 +152,7 @@ func (f *fctx) genArgs(n parser.Node, m *Method, env map[string]Type, args []par
 		a = f.strArgValue(an, m, p, a)
 		a = f.truncFloat(m, p, env, a)
 		unify(p.Type, a.typ, env)
-		f.bindGemUnbound(m, env, p.Type)
+		f.bindGemUnbound(m, env, p.Type, a.typ)
 		if _, bare := p.Type.(TVar); (holdsAny(a.typ) || isTuple(a.typ)) && !bare { // `[].product(x)` with x untyped, `xs.zip([1, "a"])`: an Array of anything
 			bindUntyped(m, env, p.Type)
 		}
@@ -236,7 +238,7 @@ func (f *fctx) unifySplat(m *Method, p Param, env map[string]Type, elem Type) {
 		return
 	}
 	unify(p.Type, elem, env)
-	f.bindGemUnbound(m, env, p.Type)
+	f.bindGemUnbound(m, env, p.Type, elem)
 }
 
 // truncFloat is a Float argument where a core method takes an Integer: MRI's NUM2LONG truncates it (decision 181). A
@@ -925,7 +927,7 @@ func (f *fctx) overload0(e *entry, recvT Type, args []parser.Node) *entry {
 	if r := owner.lookup(name + "same"); r != nil && len(args) >= 2 && f.sameArgs(r.M, args) {
 		return r // `assert_equal 3, h[:a]`: both sides one static type
 	}
-	if r := f.classOverload(m, owner, name, args); r != nil {
+	if r := f.classOverload(m, owner, recvT, name, args); r != nil {
 		return r
 	}
 	rest := slices.ContainsFunc(m.Params, func(p Param) bool { return p.Rest })
@@ -988,8 +990,11 @@ func twinName(k *Class) string {
 	return snake(k.RubyName)
 }
 
+// lookupOwners: the containers whose `_dyn` twins look an untyped value up among typed ones (decision 642).
+var lookupOwners = map[string]bool{"Hash": true, "Set": true, "Array": true}
+
 // classOverload is `__<name>_<class>` for the first argument's class (secondArgOverload adds the second's).
-func (f *fctx) classOverload(m *Method, owner *Class, name string, args []parser.Node) *entry {
+func (f *fctx) classOverload(m *Method, owner *Class, recvT Type, name string, args []parser.Node) *entry {
 	if !(len(args) >= 1 && !isSplat(args[0]) && classTwins(m.Name) && !optOn(owner, m) && slices.ContainsFunc(owner.methodSet(), func(x entry) bool { return isTwinName(x.M.Name, name) })) {
 		return nil
 	}
@@ -999,7 +1004,14 @@ func (f *fctx) classOverload(m *Method, owner *Class, name string, args []parser
 		a.typ = o.Elem
 	}
 	if isAny(a.typ) && !isUnknown(a.typ) { // `Time.at(json["at"])`: a twin that asks the value's class at run time (decision 610)
-		return owner.lookup(name + "dyn")
+		tw := owner.lookup(name + "dyn")
+		if tw == nil || tw.M.Owner != m.Owner && !tw.M.Owner.IsModule { // a subclass's own `[]` answers for itself
+			return nil
+		}
+		if lookupOwners[m.Owner.RubyName] && (len(args) != 1 || len(m.Params) == 0 || isAny(subst(m.Params[0].Type, receiverEnv(f.resolve(recvT, m.Name), expr{typ: recvT})))) {
+			return nil // an untyped key needs no question asked
+		}
+		return tw
 	}
 	if c, ok := a.typ.(TClass); ok {
 		if r := f.secondArgOverload(owner, name+twinName(c.C), args); r != nil {

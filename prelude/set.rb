@@ -142,6 +142,22 @@ class Set < Object
   #: (E) -> bool
   def ===(x) = include?(x)
 
+  #: (untyped) -> bool
+  def __include_q_dyn(x) = %x{ Hash___KeyQDyn(self.h, x) }
+
+  #: (untyped) -> Set[E]
+  def __delete_dyn(x) = %x{
+    self.rbFrozenGuard()
+    Hash___DeleteDyn(self.h, x)
+    return self
+  }
+
+  #: (untyped) -> bool
+  def __member_q_dyn(x) = __include_q_dyn(x)
+
+  #: (untyped) -> bool
+  def __eqq_dyn(x) = __include_q_dyn(x)
+
   #: () -> Integer
   def size = %x{ Hash_Size(self.h) }
 

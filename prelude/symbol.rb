@@ -89,6 +89,13 @@ class Symbol < Object
   #: (Symbol) -> bool
   def casecmp?(other) = name.casecmp?(other.name)
 
+  # A String is no Symbol: nil, as MRI answers.
+  #: (String) -> Integer?
+  def __casecmp_string(_other) = nil
+
+  #: (String) -> bool?
+  def __casecmp_q_string(_other) = nil
+
   # The same Symbol (parser's `pair.type.eql?(:pair)` on an untyped node type; decision 444).
   #: (untyped) -> bool
   def eql?(other) = %x{
@@ -101,6 +108,12 @@ class Symbol < Object
 
   #: (String) -> bool
   def end_with?(suffix) = name.end_with?(suffix)
+
+  #: () -> bool
+  def __start_with_q_0 = false
+
+  #: () -> bool
+  def __end_with_q_0 = false
 
   #: (String, String) -> bool
   def __start_with_q_2(a, b) = name.start_with?(a) || name.start_with?(b)
@@ -137,6 +150,21 @@ class Symbol < Object
 
   #: (Range[Integer]) -> String?
   def __idx_range(r) = name[r]
+
+  #: (Integer) -> String?
+  def slice(i) = name[i]
+
+  #: (Integer, Integer) -> String?
+  def __slice_2(start, count) = name[start, count]
+
+  #: (Range[Integer]) -> String?
+  def __slice_range(r) = name[r]
+
+  #: (String) -> String?
+  def __slice_string(str) = name.__idx_string(str)
+
+  #: (Regexp, ?untyped) -> String?
+  def __slice_regexp(re, n = 0) = name.__idx_regexp(re, n)
 end
 
 class String

@@ -383,6 +383,31 @@ module CoreSubclassTests
     end
   end
 
+  # a subclass's own lookup answers an untyped key, not the core class's form for one
+  class OwnLookupTest < Minitest::Test
+    class Loose < Hash
+      def [](key) = super(key.to_s)
+      def key?(key) = super(key.to_s)
+    end
+
+    class Fixed < Array
+      def index(_x) = 42
+    end
+
+    #: (untyped) -> untyped
+    def u(x) = x
+
+    #: (untyped) -> untyped
+    def held(x) = x
+
+    def test_own_lookup
+      h = Loose.new
+      h["a"] = 1
+      assert_equal [1, true, 1, true], [h[u(:a)], h.key?(u(:a)), held(h)[:a], held(h).key?(:a)]
+      assert_equal 42, Fixed.new(2, 1).index(u(7))
+    end
+  end
+
   # A Set subclass names itself, and what makes a new Set from it makes one of its class.
   class SetSubclassTest < Minitest::Test
     class Tags < Set; end
