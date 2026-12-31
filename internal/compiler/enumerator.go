@@ -185,24 +185,47 @@ func (f *fctx) genToEnum(n *parser.CallNode) (expr, bool) {
 	elem := f.c.goType(et)
 	as = append(as, f.enumBlock(m, elem))
 	as = append(as, rest...)
-	call := ast.Expr(callSpread(&ast.SelectorExpr{X: goExpr(f.selfCode), Sel: ast.NewIdent(m.GoName)}, as, spread))
-	if m.Owner != nil && (m.Owner.IsModule || f.lenient()) && !f.c.isDirectMethod(m) { // the free func: a module's constraint, or a gem class's pruned interface, may not name it (elftools' each_symbol)
+	var call ast.Expr
+	switch self := (expr{x: goExpr(f.selfCode), typ: f.selfType}); {
+	case m.Owner != nil && (m.Owner.IsModule || f.lenient()) && !f.c.isDirectMethod(m): // the free func: a module's constraint, or a gem class's pruned interface, may not name it (elftools' each_symbol)
 		targs := "[Self]"
 		if f.c.plainSelf(m) {
 			targs = ""
 		}
-		call = callSpread(ast.NewIdent(freeFuncName(m)+targs), append([]ast.Expr{goExpr(f.selfCode)}, as...), spread)
+		call = callSpread(ast.NewIdent(freeFuncName(m)+targs), append([]ast.Expr{self.x}, as...), spread)
+	default: // as any call of its own: a top-level def is a plain Go func, a private or singleton method a free one
+		call = f.callX(&entry{M: m, Owner: m.Owner}, self, as, map[string]Type{})
+		if c, ok := call.(*ast.CallExpr); ok && spread {
+			c.Ellipsis = 1
+		}
 	}
-	code := goCall("rbEnumOf", "", goCall("rbSeq", "", seqLit("(y func("+elem+"))", call)), callOf(id("any"), goExpr(f.selfCode)), strLit(name), id("nil"), id("nil"))
+	code := goCall("rbEnumOf", "", goCall("rbSeq", "", seqLit("(y func("+elem+"))", call)), callOf(id("any"), goExpr(f.selfCode)), strLit(name), f.enumSize(n), id("nil"))
 	return expr{x: code, typ: typ}, true
+}
+
+// sizeBlock is to_enum's `{ n }`, which answers the Enumerator's size: one that names no parameter.
+func sizeBlock(b parser.Node) bool {
+	n, ok := b.(*parser.BlockNode)
+	return ok && n.Parameters == nil && n.Body != nil
+}
+
+// enumSize is the size of n's Enumerator, asked when size is: its block's value, nil without one.
+func (f *fctx) enumSize(n *parser.CallNode) ast.Expr {
+	if n.Block == nil {
+		return id("nil")
+	}
+	blk := *n
+	blk.Name, blk.Receiver, blk.Arguments = "proc", nil, nil
+	t := TFunc{Ret: TAny{}, Proc: true}
+	return goCall("rbToEnumSize", "", f.coerce(n, f.genExpr(&blk, t), t))
 }
 
 // selfEnumType is the Enumerator a method's own `to_enum`/`enum_for` (bare, or naming the method) answers, by its
 // block's values: the test and the type of genToEnum, which the type graph asks too (decision 579). m is the
 // enclosing method, of owner, written in file.
 func (c *Compiler) selfEnumType(m *Method, owner *Class, file *File, n *parser.CallNode) (TClass, bool) {
-	if n.Name != "to_enum" && n.Name != "enum_for" || n.Receiver != nil && !isSelf(n.Receiver) || n.Block != nil ||
-		!enumerable(m) || !inInterface(m) && (!c.pruneGems || !c.gemFile(file)) {
+	if n.Name != "to_enum" && n.Name != "enum_for" || n.Receiver != nil && !isSelf(n.Receiver) || n.Block != nil && !sizeBlock(n.Block) ||
+		!enumerable(m) || m.Owner == nil && m.generic() || m.Owner != nil && !inInterface(m) && (m.generic() || !staticPrivate(m) || m.Name == "initialize") && (!c.pruneGems || !c.gemFile(file)) {
 		return TClass{}, false
 	}
 	if args := callArgs(n); len(args) > 0 {
@@ -215,6 +238,24 @@ func (c *Compiler) selfEnumType(m *Method, owner *Class, file *File, n *parser.C
 		et = TTuple{Elems: m.Block.Params}
 	}
 	return TClass{C: c.classes["Enumerator"], Args: []Type{et}}, true
+}
+
+// guardedEnum is the Enumerator a call of m without a block answers when m starts with `return to_enum(...) unless
+// block_given?` and its type, ret, holds what the rest of its body answers as well (`n.times { yield }`: an Integer).
+func (c *Compiler) guardedEnum(m *Method, ret Type) (Type, bool) {
+	u, union := ret.(TUnion)
+	if !union && !isOpt(ret) || m.Block == nil || m.Node == nil || m.Owner != nil && m.Owner.descendantDefines(m.Name, true) {
+		return nil, false
+	}
+	n, ok := blockGuard(m.Node, true).(*parser.CallNode)
+	if !ok {
+		return nil, false
+	}
+	t, ok := c.selfEnumType(m, m.Owner, m.File, n)
+	if !ok || !union && !typeEq(stripOpt(ret), t) || union && !slices.ContainsFunc(u.Members, func(x Type) bool { return typeEq(x, t) }) {
+		return nil, false
+	}
+	return t, true
 }
 
 // namesMethod reports name being m or another name for it on owner (matrix's `alias_method :map, :collect`, `index`'s
@@ -267,7 +308,12 @@ func (f *fctx) enumArgs(n parser.Node, m *Method, args []parser.Node) (as, rest 
 			as = append(as, intLit("-1"))
 		}
 	}
-	for i, p := range m.Params {
+	keywords := 0
+	for at, p := range m.Params {
+		i := at - keywords
+		if p.Keyword {
+			keywords++
+		}
 		switch {
 		case p.Keyword && !p.KwRest && !bare:
 			switch v := kw[p.Name]; {
@@ -281,7 +327,7 @@ func (f *fctx) enumArgs(n parser.Node, m *Method, args []parser.Node) (as, rest 
 		case p.KwRest && !bare:
 			return nil, nil, false, false
 		case p.Rest:
-			if i != len(m.Params)-1 || p.Keyword {
+			if at != len(m.Params)-1 || p.Keyword {
 				return nil, nil, false, false
 			}
 			r, spread, ok := f.enumRest(n, p, args[min(i, len(args)):], len(args) == 0)

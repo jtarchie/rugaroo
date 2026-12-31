@@ -2,6 +2,50 @@
 
 require "minitest/autorun"
 
+def enumerator_each_n(n)
+  return to_enum(:enumerator_each_n, n) unless block_given?
+
+  i = 0
+  while i < n
+    yield i
+    i += 1
+  end
+end
+
+def enumerator_pairs
+  return enum_for(:enumerator_pairs) unless block_given?
+
+  yield 1, 2
+  yield 3, 4
+end
+
+def enumerator_times(n)
+  return to_enum(__method__, n) { n } unless block_given?
+
+  n.times { |i| yield i }
+end
+
+def enumerator_opts(a, b = 2, k: 3)
+  return to_enum(:enumerator_opts, a, b, k: k) unless block_given?
+
+  yield a
+  yield b
+  yield k
+end
+
+def enumerator_rest(*xs)
+  return to_enum(:enumerator_rest, *xs) unless block_given?
+
+  xs.each { |x| yield x }
+  :done
+end
+
+def enumerator_words(s, &blk)
+  return to_enum(:enumerator_words, s) unless blk
+
+  s.split.each(&blk)
+end
+
 # Enumerator, external iteration, Enumerator::Lazy and ArithmeticSequence (decision 140), against MRI.
 module EnumeratorTests
   class Basket
@@ -1340,6 +1384,67 @@ module EnumeratorTests
       h = { a: 1 }
       assert_equal [1, 1, 1], [h.each.size, h.each_key.size, h.each_value.size]
       assert_equal [3, 2, 1], [(1..3).each.size, "\u00e9".each_byte.size, "\u00e9".each_codepoint.size]
+    end
+  end
+
+  # A method that answers an Enumerator of itself without a block: a top-level def, a private and a singleton method.
+  class ToEnumSelfTest < Minitest::Test
+    class Bag
+      def initialize(a) = @a = a
+
+      def all = each_kept.to_a
+
+      def each
+        return to_enum(:each) unless block_given?
+
+        @a.each { |x| yield x }
+      end
+
+      def self.each_key_of(n)
+        return to_enum(:each_key_of, n) unless block_given?
+
+        n.times { |i| yield i.to_s }
+      end
+
+      def self.each_form(a, b = 2, *r, k: 3)
+        return to_enum(__method__, a, b, *r, k: k) unless block_given?
+
+        yield [a, b, r, k]
+      end
+
+      private
+
+      def each_kept
+        return to_enum(:each_kept) unless block_given?
+
+        @a.each { |x| yield x if x > 1 }
+      end
+    end
+
+    def test_top_level
+      seen = [] #: Array[Integer]
+      enumerator_each_n(3) { |x| seen << x }
+      assert_equal [[0, 1, 2], [0, 1, 2]], [seen, enumerator_each_n(3).to_a]
+      assert_equal [0, 2, 4], enumerator_each_n(3).map { |x| x * 2 }
+      assert_equal [[1, 2], [3, 4]], enumerator_pairs.to_a
+      assert_equal [[1, 2, 3], [1, 5, 9]], [enumerator_opts(1).to_a, enumerator_opts(1, 5, k: 9).to_a]
+      assert_equal [1, 2], enumerator_rest(1, 2).to_a
+      assert_equal %w[A B], enumerator_words("a b").map(&:upcase)
+    end
+
+    # Without a block the call is the Enumerator, whatever the rest of the body answers (here n).
+    def test_blockless_call
+      e = enumerator_times(3)
+      assert_equal [0, 1, 3], [e.next, e.next, e.size]
+      assert_equal 4, enumerator_times(4) {}
+      assert_equal 1, Bag.new([1, 2]).each.next
+    end
+
+    def test_methods
+      assert_equal [2, 3], Bag.new([1, 2, 3]).all
+      assert_equal %w[0 1], Bag.each_key_of(2).to_a
+      assert_equal [[1, 2, [], 3]], Bag.each_form(1).to_a
+      assert_equal [[1, 5, [6], 7]], Bag.each_form(1, 5, 6, k: 7).to_a
     end
   end
 end

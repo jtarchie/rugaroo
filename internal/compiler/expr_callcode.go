@@ -1121,6 +1121,12 @@ func isClassValue(t Type) bool {
 // blocklessReturn converts a call's untyped result to the gem sig's `U | String` without the members only the
 // absent block could bind (decision 321): `popen_read(cmd)` is a String where `popen_read(cmd) { |io| ... }` is not.
 func (f *fctx) blocklessReturn(n parser.Node, m *Method, block parser.Node, env map[string]Type, out expr) expr {
+	if t, ok := f.c.guardedEnum(m, out.typ); ok && block == nil {
+		if isOpt(out.typ) {
+			return withNode(derefOpt(f.materialize(out), out.typ), t)
+		}
+		return withNode(rbAsCall(f.c.goType(t), f.materialize(out), t.String()), t)
+	}
 	if m.retUnion == nil || !isAny(out.typ) || block != nil || m.Block == nil {
 		return out
 	}

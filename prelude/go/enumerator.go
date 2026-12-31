@@ -172,6 +172,19 @@ func rbSizeOf(n Integer) func() *Integer {
 	return func() *Integer { return &n }
 }
 
+// rbToEnumSize is the size a to_enum's block answers.
+func rbToEnumSize(blk *func() any) func() *Integer {
+	return func() *Integer {
+		switch n := rbUnbox((*blk)()).(type) {
+		case nil:
+			return nil
+		case Integer:
+			return Ref(n)
+		}
+		panic(NewNotImplementedError(Ref(String("an Enumerator's size is an Integer or nil here"))))
+	}
+}
+
 // rbCountSize is MRI's enum_size: the receiver's own size, else nil, never a count by iterating (which may not end).
 func rbCountSize(recv any) func() *Integer {
 	return func() *Integer { // ponytail: a user class's own `size` is not consulted (MRI calls it); emit rbSize for classes defining size

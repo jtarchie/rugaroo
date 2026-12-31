@@ -250,14 +250,11 @@ func procKind(n parser.Node, locals map[parser.Node]bool) (lambda, ok bool) {
 func (f *fctx) lambdaGuess(n parser.Node) expr {
 	own := false
 	if call, ok := n.(*parser.CallNode); ok && f.m != nil && f.m.Node != nil {
-		if ps := f.m.Node.Parameters; ps != nil {
-			b, _ := ps.Block.(*parser.BlockParameterNode)
-			read, _ := call.Receiver.(*parser.LocalVariableReadNode)
-			own = b != nil && read != nil && derefName(b.Name, "") == read.Name && !anyNode(f.m.Node.Body, func(x parser.Node) bool {
-				name, _, write := localUse(x)
-				return write && name == read.Name
-			})
-		}
+		read, _ := call.Receiver.(*parser.LocalVariableReadNode)
+		own = readsOwnBlock(f.m.Node, call.Receiver) && !anyNode(f.m.Node.Body, func(x parser.Node) bool {
+			name, _, write := localUse(x)
+			return write && name == read.Name
+		})
 	}
 	if !f.f.isPrelude() && !f.lenient() {
 		f.c.warn(f.f, n, "lambda? cannot see which literal made this Proc: it answers %t (decision 47)", !own)
