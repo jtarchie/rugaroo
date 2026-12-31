@@ -1672,3 +1672,23 @@ go
 require "hookclassish"
 class Sub < Hookclassish::Base; end
 p Sub::Failure.level
+-- private_singleton_def_names_nothing.rb --
+module Helper
+  def help = "help"
+end
+class Tool
+  include Helper
+  private def self.nothing = 1 # `private` looks for an instance method, as in MRI
+end
+# error: main.rb:6: undefined method 'nothing' for class 'Tool'
+-- private_singleton_def_marks_instance_method.rb --
+module Helper
+  def help = "help"
+end
+class Tool
+  include Helper
+  def run = "run"
+  private def self.run = "class run"
+end
+Tool.new.run
+# error: main.rb:9: private method run called on Tool
