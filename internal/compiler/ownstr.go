@@ -356,9 +356,9 @@ func (p *ownProof) write(w *parser.LocalVariableWriteNode, stack []parser.Node) 
 var ownNew = setOf("[]", "+", "*", "upcase", "downcase", "strip", "lstrip", "rstrip", "chomp", "chop", "reverse", "center",
 	"ljust", "rjust", "tr", "delete", "squeeze", "sub", "gsub")
 
-// stringIs: name on a String is the core's own method.
-func (p *ownProof) stringIs(name string) bool {
-	e := p.c.classes["String"].lookup(name)
+// coreString: name on a String is the core's own method.
+func (c *Compiler) coreString(name string) bool {
+	e := c.classes["String"].lookup(name)
 	return e == nil || e.M == nil || e.M.File == nil || e.M.File.isPrelude()
 }
 
@@ -385,7 +385,7 @@ func (p *ownProof) receiver(c *parser.CallNode, up []parser.Node) {
 	args := callArgs(c)
 	argc, edit := ownEdits[c.Name]
 	switch {
-	case c.IsSAFE_NAVIGATION() || !p.stringIs(c.Name) || slices.ContainsFunc(args, isSplat):
+	case c.IsSAFE_NAVIGATION() || !p.c.coreString(c.Name) || slices.ContainsFunc(args, isSplat):
 		p.bad = true
 	case c.Name == "force_encoding" && len(args) == 1: // answers the String, which carries no tag (decision 439)
 		p.bad = p.bad || p.fate(c, up) != ownDropped
@@ -531,4 +531,29 @@ func (p *ownProof) argument(n parser.Node, an *parser.ArgumentsNode, up []parser
 // onlyRead: every method c may call only reads its argument i (decision 543's walk).
 func (p *ownProof) onlyRead(c *parser.CallNode, i int) bool {
 	return !strings.HasSuffix(c.Name, "=") && !ownNoFamily[c.Name] && !slices.ContainsFunc(callArgs(c), isSplat) && p.c.strNameReads(c.Name, i)
+}
+
+// strEdits are the ownReads that change their receiver.
+var strEdits = setOf("[]=", "slice!")
+
+// strRead is n with its receiver read as text, when that is a variable held untyped that a test found to be a String and
+// n's method neither keeps, answers nor changes it: on a mutable String's text it answers the same (decision 643). The
+// variable itself stays untyped, as an edit of it must reach every holder (decision 618).
+func (f *fctx) strRead(n *parser.CallNode) *parser.CallNode {
+	if n.Receiver == nil || n.IsSAFE_NAVIGATION() || !ownReads[n.Name] || strEdits[n.Name] || n.Block == nil && discardBlocks[n.Name] {
+		return n
+	}
+	var v *local
+	switch r := n.Receiver.(type) {
+	case *parser.LocalVariableReadNode:
+		v = f.scope.lookup(r.Name)
+	case *parser.InstanceVariableReadNode:
+		v = f.scope.lookup(ivarNarrowKey(r.Name)) // ivarLocal would declare it
+	}
+	if v == nil || !v.isStr || !f.c.coreString(n.Name) {
+		return n
+	}
+	cp := *n
+	cp.Receiver = &exprNode{Node: n.Receiver, e: expr{x: rbAsCall("String", goIdentOr(v.goName), "String"), typ: f.cls("String")}}
+	return &cp
 }
