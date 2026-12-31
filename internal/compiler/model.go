@@ -234,6 +234,7 @@ type Method struct {
 	inherited    *Method // signature source for unannotated overrides
 	bootMade     bool    // a define_method boot ran made it (decision 198)
 	retTentative bool    // inheritSignature left Ret to inferRet: the inherited return stands only if the body's returns fit it (decision 564)
+	openedRet    bool    // untyped, as an override answers another class than its body does (openRet)
 	ownRet       bool    // retTentative, and the body's returns did not fit: relinkOverrides gives it its own Go name
 	inheritedRet Type    // that inherited return
 	slotOwn      Type    // of a nil slot's definitions (decision 625): what this body answers, where Ret is also its overrides'
