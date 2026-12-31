@@ -472,22 +472,62 @@ func (c *Compiler) userGlobals() {
 			default:
 				return false
 			}
-			if builtinGlobals[name] || englishGlobals[name] != "" || englishMatchRefs[name] != "" || c.globals[name] != nil {
+			if !c.newGlobal(name) {
 				return false
 			}
-			k := &Const{RubyName: name, GoName: "rbGv_" + globalGoName(name), Value: value, srcPos: srcPos{f, f.line(n.GetLocation().StartOffset)}, inMethod: true}
-			k.ann = f.trailingAnnotation(n)
-			if k.ann == "" && !isPlainLiteral(value) {
+			ann := f.trailingAnnotation(n)
+			if ann == "" && !isPlainLiteral(value) {
 				c.errorf(f, n, "global variable %s is first assigned here: annotate it (`%s = v #: T`)", name, name)
 			}
-			if c.globals == nil {
-				c.globals = map[string]*Const{}
-			}
-			c.globals[name] = k
-			c.constList = append(c.constList, k)
+			c.declareGlobal(f, n, name, value, ann)
 			return false
 		})
 	}
+	for _, f := range c.files { // `$a, $b = 1, 2`, where no write of its own names the type (decision 638)
+		if f.isPrelude() || f.Root == nil {
+			continue
+		}
+		anyNode(f.Root, func(n parser.Node) bool {
+			if mw, ok := n.(*parser.MultiWriteNode); ok {
+				c.multiGlobals(f, mw)
+			}
+			return false
+		})
+	}
+}
+
+// newGlobal reports name as a global of the program's own that nothing declared yet.
+func (c *Compiler) newGlobal(name string) bool {
+	return !builtinGlobals[name] && englishGlobals[name] == "" && englishMatchRefs[name] == "" && c.globals[name] == nil
+}
+
+func (c *Compiler) declareGlobal(f *File, n parser.Node, name string, value parser.Node, ann string) {
+	if c.globals == nil {
+		c.globals = map[string]*Const{}
+	}
+	k := &Const{RubyName: name, GoName: "rbGv_" + globalGoName(name), Value: value, ann: ann, srcPos: srcPos{f, f.line(n.GetLocation().StartOffset)}, inMethod: true}
+	c.globals[name] = k
+	c.constList = append(c.constList, k)
+}
+
+// multiGlobals declares the globals first assigned by mw: each typed by the literal in its place on the right.
+func (c *Compiler) multiGlobals(f *File, mw *parser.MultiWriteNode) {
+	var vals []parser.Node
+	if arr, ok := mw.Value.(*parser.ArrayNode); ok && mw.Rest == nil && len(arr.Elements) == len(mw.Lefts) {
+		vals = arr.Elements
+	}
+	anyNode(mw, func(n parser.Node) bool {
+		t, ok := n.(*parser.GlobalVariableTargetNode)
+		if !ok || !c.newGlobal(t.Name) {
+			return false
+		}
+		i := slices.Index(mw.Lefts, n)
+		if i < 0 || vals == nil || !isPlainLiteral(vals[i]) {
+			c.errorf(f, n, "global variable %s is first assigned here, in a multiple assignment: give it a type before (`%s = nil #: T?`)", t.Name, t.Name)
+		}
+		c.declareGlobal(f, n, t.Name, vals[i], "")
+		return false
+	})
 }
 
 // globalGoName spells a global's name as Go: `$-w`'s dash and the like as their hex code, letters, digits and _ as is.

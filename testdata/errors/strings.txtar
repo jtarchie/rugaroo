@@ -359,3 +359,8 @@ V.into(s)
 -- loaded_features_computed.rb --
 # error: main.rb:2: $LOADED_FEATURES takes File.expand_path("file.rb", __dir__) only
 $LOADED_FEATURES << "x.rb"
+-- global_first_assigned_in_a_multiple_assignment.rb --
+# error: main.rb:3: global variable $left is first assigned here, in a multiple assignment: give it a type before
+def pair = [1, 2]
+$left, $right = pair
+p $left

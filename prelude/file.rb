@@ -309,6 +309,19 @@ class File < Object
     return Integer(len(s))
   }
 
+  # write and binwrite given an offset or keywords (renamedCall; decision 638): an offset alone keeps the rest of the file.
+  #: (String, untyped, ?Integer?, ?mode: (String | Integer | nil), ?perm: Integer?, **untyped) -> Integer
+  def self.__write_opts(path, data, offset = nil, mode: nil, perm: nil, **opts)
+    mode = File::WRONLY | File::CREAT if mode.nil? && !offset.nil?
+    f = File.new(path, mode || "w", perm, **opts)
+    begin
+      f.seek(offset) unless offset.nil?
+      f.write(data)
+    ensure
+      f.close
+    end
+  end
+
   # @binary
   #: (String) -> String
   def self.binread(path) = read(path)

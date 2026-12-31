@@ -1281,6 +1281,11 @@ func (g *typeGraph) call(m *Method, n *parser.CallNode) Type {
 		delete(g.blockSeen, b)
 	}
 	t := g.pRet(m, n, g.call0(m, n))
+	if hasBlock && n.Name == "loop" && kernelRecv(n) && isVoid(t) {
+		if v := g.breakValues(m, b.Body); v != nil {
+			t = v
+		}
+	}
 	if g.c.gemFreshSite(m.File, n) && isClass(t, "String") { // a mutable String, held untyped (decision 618)
 		g.last = "a gem's new String, shared with whoever holds it"
 		t = TAny{}
@@ -1295,6 +1300,32 @@ func (g *typeGraph) call(m *Method, n *parser.CallNode) Type {
 		g.blockUntyped(m, b)
 	}
 	return t
+}
+
+// breakValues is the join of what the breaks out of a `loop do ... end` with this body pass, nil when none passes a value.
+func (g *typeGraph) breakValues(m *Method, body parser.Node) Type {
+	if body == nil || !blockBreaksValue(body) {
+		return nil
+	}
+	var ts []Type
+	if blockBreaks(body) {
+		ts = append(ts, TNil{})
+	}
+	walkNode(body, func(x parser.Node) (bool, bool) {
+		switch x := x.(type) {
+		case *parser.BreakNode:
+			if x.Arguments != nil && len(x.Arguments.Arguments) == 1 {
+				ts = append(ts, g.eval(m, x.Arguments.Arguments[0]))
+			} else if x.Arguments != nil {
+				ts = append(ts, TClass{C: g.c.classes["Array"], Args: []Type{TAny{}}})
+			}
+			return false, false
+		case *parser.WhileNode, *parser.UntilNode, *parser.ForNode, *parser.BlockNode, *parser.LambdaNode:
+			return false, false
+		}
+		return false, !opensScope(x)
+	})
+	return g.joinAll(ts)
 }
 
 // blockName is the name of m's `&block` parameter, "" when it has none.
@@ -1488,7 +1519,7 @@ func (g *typeGraph) send(m *Method, n *parser.CallNode, recv Type, args []Type) 
 
 func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type) Type {
 	n = g.c.spreadIter(recv, n)
-	if name := g.c.sizeOf(m.File, recv, n, n.Name); name != n.Name {
+	if name := g.c.calledName(m.File, recv, n, n.Name); name != n.Name {
 		call := *n
 		call.Name, n = name, &call
 	}
@@ -1498,6 +1529,9 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 	}
 	if k := heldMaker(recv, n.Name); k != nil { // `MyTime.at(0)` is a MyTime
 		return TClass{C: k}
+	}
+	if unnamedClass(recv, n.Name) {
+		return TOpt{Elem: TClass{C: g.c.classes["String"]}}
 	}
 	if rc, ok := recv.(TClass); ok && n.Name == "new" && rc.C.metaOf != nil { // `Sub.new` through a base's own `self.new` is a Sub
 		if tc, ok := stripOpt(t).(TClass); ok && tc.C != rc.C.metaOf && rc.C.metaOf.isSubclassOf(tc.C) {
@@ -2285,6 +2319,8 @@ func (g *typeGraph) target(m *Method, t parser.Node, et Type) {
 			g.flow(ivarSlot(g.ivarOwner(m), lw.Name), et)
 			g.assigned(lw.Name, nil, nil)
 		}
+	case *parser.GlobalVariableTargetNode:
+		g.flow("g:"+lw.Name, et)
 	case *parser.MultiTargetNode:
 		g.destructure(m, et, nil, lw.Lefts, lw.Rest, lw.Rights)
 	}

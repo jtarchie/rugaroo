@@ -1160,7 +1160,7 @@ func (f *fctx) genIterCall(n *parser.CallNode, t tail) bool {
 	e = f.iterTwin(n, e, recvT, probed)
 	// a gem's `xs.each(&blk)` as a value is xs, as MRI's each returns its receiver (decision 172)
 	selfValue := t.kind != tailNone && (eachReturnsSelf[n.Name] || coreEach(e.M)) && !isOptRecv && (f.lenient() || f.coreEachWanted(e.M, t))
-	if !selfValue && t.kind != tailNone && t.typ != nil && !isVoid(t.typ) && (!isAny(t.typ) || n.Name != "loop" || !kernelRecv(n)) && !f.lenient() { // loopRescue's begin: a loop that ends without StopIteration was broken out of, nil
+	if !selfValue && t.kind != tailNone && t.typ != nil && !isVoid(t.typ) && (!isAny(t.typ) || n.Name != "loop" || !kernelRecv(n)) && !f.lenient() && !f.valuedLoop(n) { // loopRescue's begin: a loop that ends without StopIteration was broken out of, nil
 		f.errorf(n, "the value of an iterator call (%s) cannot be used", n.Name) // gem code: nil, a broken-out loop's (decision 233)
 	}
 	var recv expr
@@ -1201,11 +1201,48 @@ func (f *fctx) genIterCallLoop(n *parser.CallNode, e *entry, recv expr, t tail, 
 		closeSafe()
 		return
 	}
+	if t.kind != tailNone && f.valuedLoop(n) {
+		f.genValuedLoop(n, e, recv, t)
+		return
+	}
 	valued := f.kernelLoopValue(n, t)
 	f.iterValue = valued
 	f.genIterLoop(n, e, recv)
 	closeSafe()
 	f.iterEmptyTail(n, t, valued)
+}
+
+// valuedLoop is a `loop do ... break v ... end` whose value the program's own code may read: only a break ends the loop
+// (loopRescue has the StopIteration one), so the value is the breaks' (decision 638).
+func (f *fctx) valuedLoop(n *parser.CallNode) bool {
+	b, ok := n.Block.(*parser.BlockNode)
+	if !ok || n.Name != "loop" || !kernelRecv(n) || f.lenient() || b.Body == nil || !blockBreaks(b.Body) && !blockBreaksValue(b.Body) {
+		return false
+	}
+	recvT := f.selfType
+	if n.Receiver != nil { // Kernel.loop
+		f.probe(func() { recvT = f.genExpr(n.Receiver, nil).typ })
+	}
+	e := f.resolve(recvT, "loop")
+	return e != nil && e.M.File.isPrelude()
+}
+
+func (f *fctx) genValuedLoop(n *parser.CallNode, e *entry, recv expr, t tail) {
+	b, _ := n.Block.(*parser.BlockNode)
+	if blockBreaks(b.Body) { // a valueless break is nil: the value starts so
+		if t.kind == tailReturn { // and a method's is what follows the loop
+			f.iterValue = &t
+			f.genIterLoop(n, e, recv)
+			f.emptyTail(n, t)
+			return
+		}
+		f.emptyTail(n, t)
+	}
+	f.iterValue = &t
+	f.genIterLoop(n, e, recv)
+	if t.kind == tailReturn && t.typ != nil && !isVoid(t.typ) { // Go does not see that the range over loop never ends
+		f.emitStmt(exprS(goCall("panic", "", strLit("unreachable"))))
+	}
 }
 
 // genSelfValueIter is an iterator call whose value is its receiver, as MRI's each returns it (decision 172).

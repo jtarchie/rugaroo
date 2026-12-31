@@ -284,6 +284,14 @@ const dynEachHead = `	if o, ok := rbDelegateObj(recv); ok { // a Delegator's eac
 		for x := range r._ToAny().seq {
 			yield(x)
 		}
+	case Range_Any:
+		for x := range Range_Each(r._ToAny()) {
+			yield(x)
+		}
+	case Set_Any:
+		for x := range Set_Each(r._ToAny()) {
+			yield(x)
+		}
 	}
 `
 
@@ -302,6 +310,9 @@ var dynEachFuncs = []struct{ name, params, ret, body string }{
 	}
 	if a, ok := recv.(Array_Any); ok {
 		return a._ToAny()
+	}
+	if r, ok := recv.(Range_Any); ok && r._ToAny().endless {
+		panic(NewRangeError(Ref(String("cannot convert endless range to an array"))))
 	}
 	out := &Array[any]{}
 	rbEachAny(recv, 1, func(xs ...any) { out.s = append(out.s, xs[0]) })

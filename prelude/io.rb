@@ -778,6 +778,10 @@ class ENVClass < Object
     raise KeyError.__for("key not found: #{name.inspect}", self, name)
   end
 
+  # `ENV.fetch(k) { v }` asks key? first, then calls this (envFetchBlock).
+  #: [U] (String) { (String) -> U } -> U
+  def __missing(name) = yield(name)
+
   #: (String) -> bool
   def key?(name) = !self[name].nil?
 

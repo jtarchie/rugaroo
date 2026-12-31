@@ -272,7 +272,7 @@ func (f *fctx) blockAdapter(n parser.Node, sig *BlockSig, env map[string]Type, p
 // adapterRet is sig's result for an adapter; `x.tap(&block)`'s X is bound by nothing at a forwarded block, so untyped (when untypedVar).
 func (f *fctx) adapterRet(sig *BlockSig, env map[string]Type, untypedVar bool) Type {
 	ret := subst(sig.Ret, env)
-	if tv, ok := ret.(TVar); ok && tv.Name != "Self" && untypedVar {
+	if tv, ok := ret.(TVar); ok && tv.Name != "Self" && untypedVar && (env[tv.Name] == nil || f.owner == nil || !slices.Contains(f.owner.TypeParams, tv.Name)) { // a Hash subclass's own V stays V
 		return TAny{}
 	}
 	return ret
@@ -286,6 +286,9 @@ func (f *fctx) adapterFunc(params []string, call ast.Expr, ret, blkRet Type) ast
 		return lineLit(head, exprS(call))
 	case isVoid(blkRet):
 		return lineLit(head+" "+f.c.goType(ret), exprS(call), retX(goZero(f.c.goType(ret))))
+	}
+	if tv, ok := ret.(TVar); ok && isAny(blkRet) {
+		return lineLit(head+" "+f.c.goType(ret), retX(rbAsCall(f.c.goType(ret), call, tv.Name)))
 	}
 	return lineLit(head+" "+f.c.goType(ret), retX(f.coerce(nil, expr{x: call, typ: blkRet}, ret)))
 }

@@ -131,6 +131,9 @@ func (f *fctx) genNew(n parser.Node, cls *Class, args []parser.Node, exprs []exp
 		return f.genCoreBuilt(n, cls, args, block)
 	}
 	init := f.newInit(n, cls, len(args)+len(exprs))
+	if block != nil && init == nil && cls.family && cls.embedder().Super.RubyName == "Hash" {
+		f.errorf(n, "%s.new with a block is not supported: a class of a Hash family drops its default", cls.Name)
+	}
 	if cls.isTemplate() {
 		if inst := f.newInstance(n, cls, init, args, exprs, expected); inst != nil {
 			return f.genNew(n, inst, args, exprs, expected, block)
@@ -481,6 +484,19 @@ func (f *fctx) genGoTypeNew(n parser.Node, cls *Class, args []parser.Node, exprs
 		built := f.genMethodCall(n, expr{x: goExpr(classVar(sup)), typ: TClass{C: sup.meta}, classObj: true}, "new", args, block)
 		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(tmp), superField(sup))}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerce(n, built, TClass{C: sup})}})
 		return expr{x: goExpr(tmp), typ: TClass{C: cls}}
+	}
+	if sup := cls.Super; cls.hashBase && !cls.family && sup.RubyName == "Hash" && len(exprs) == 0 && (len(args) > 0 || block != nil) { // `Opts.new(0)`, `Opts.new { |h, k| ... }`: Hash's own new builds the embedded one, default and all
+		if t := f.goTypeNewType(n, cls, expected); allAny(t.Args) {
+			tmp := f.newTmp()
+			f.define(goExpr(tmp), callOf(goExpr(cls.ctorName()+anyArgs(len(t.Args)))))
+			name, base := "Hash", TClass{C: sup, Args: anyTypes(len(sup.TypeParams))}
+			call := &parser.CallNode{Location: n.GetLocation(), Receiver: &parser.ConstantPathNode{Location: n.GetLocation(), Name: &name}, Name: "new", Arguments: &parser.ArgumentsNode{Location: n.GetLocation(), Arguments: args}, Block: block}
+			f.exprStmt(goCall("rbMoveInto", "", embeddedSuper(cls, goExpr(tmp)), f.coerce(n, f.genExpr(call, base), base)))
+			return expr{x: goExpr(tmp), typ: t}
+		}
+	}
+	if block != nil && cls.copiesContainer() {
+		f.errorf(n, "%s.new with a block is not supported", cls.Name)
 	}
 	if f.buildsMutableBase(cls, init, args, exprs, block) {
 		return f.genCoreBuilt(n, cls, args, block)
