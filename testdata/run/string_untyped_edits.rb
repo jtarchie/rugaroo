@@ -34,3 +34,7 @@ begin
 rescue => e
   p e.class
 end
+
+# a number's method given an untyped argument keeps no String, so the edits above still run (decision 644)
+5.downto(u(4)) { |v| p v }
+p 7.clamp(u(1), u(3))

@@ -4074,4 +4074,25 @@ module ArrayTests
       assert_raises(TypeError) { e - u(1) }
     end
   end
+
+  # An untyped index that is a Range at run time assigns the range (decision 644).
+  class ArrayUntypedRangeTest < Minitest::Test
+    #: (untyped) -> untyped
+    def u(x) = x
+
+    def test_assignment
+      b = [1, 2, 3, 4]
+      got = (b[u(1..2)] = u([9]))
+      assert_equal [[9], [1, 9, 4]], [got, b]
+      b[u(0..1)] = [7]
+      b[u(-1)] = u(5)
+      assert_equal [7, 5], b
+      assert_raises(RangeError) { b[u(-9..1)] = 5 }
+      assert_raises(TypeError) { b[u("x")] = 5 }
+    end
+
+    def test_none_of_the_largest
+      assert_equal [[], []], [[nil, 1.5].max(0), [nil, 1.5].min(0)]
+    end
+  end
 end

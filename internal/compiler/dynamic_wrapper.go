@@ -88,7 +88,7 @@ var hashViewNames = viewHelpers(map[string][]string{
 		"has_value?", "key", "replace", "<", "<=", ">", ">="},
 	"rbHashViewBlockCall": {"each", "each_pair", "each_entry", "each_key", "each_value", "each_with_index", "each_slice",
 		"each_cons", "cycle", "select", "filter", "reject", "select!", "filter!", "keep_if", "reject!", "delete_if", "count",
-		"find", "detect", "inject", "reduce", "each_with_object", "transform_values!"},
+		"find", "detect", "inject", "reduce", "each_with_object", "transform_values!", "transform_keys!"},
 	"rbHashViewPredicate": {"all?", "any?", "none?", "one?"},
 })
 

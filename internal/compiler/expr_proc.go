@@ -234,12 +234,20 @@ func (f *fctx) toProcClosure(n parser.Node, b *parser.BlockArgumentNode, sig *Bl
 	return code, true
 }
 
+// isHashValue reports a Hash or an object of a subclass of it, whose to_proc the compiler writes (genHashProc).
+func isHashValue(t TClass) bool {
+	if in, ok := containerInst(t); ok {
+		t = in
+	}
+	return t.C.RubyName == "Hash"
+}
+
 // toProcBlockArg is `&obj` of an object whose class defines to_proc: obj.to_proc is
 // converted once, and `&tmp` of that Proc stands for the block; conv is the Go that
 // sets tmp, left to the caller to place where the block argument is evaluated.
 func (f *fctx) toProcBlockArg(b *parser.BlockArgumentNode) (nb *parser.BlockArgumentNode, tmp, conv string, ok bool) {
 	tc, ok := f.probeType(b.Expression, nil).(TClass)
-	if !ok || tc.C.RubyName == yielderClass || tc.C.lookup("to_proc") == nil {
+	if !ok || tc.C.RubyName == yielderClass || tc.C.lookup("to_proc") == nil && !isHashValue(tc) {
 		return nil, "", "", false
 	}
 	e := f.genExpr(&parser.CallNode{Location: b.Location, Receiver: b.Expression, Name: "to_proc"}, nil)

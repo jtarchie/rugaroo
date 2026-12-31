@@ -3165,4 +3165,16 @@ module NumberTests
       assert_equal "-0.0", -0.0.remainder(1).inspect
     end
   end
+
+  # round(half:) on an untyped number (decision 644).
+  class UntypedRoundTest < Minitest::Test
+    #: (untyped) -> untyped
+    def u(x) = x
+
+    def test_half
+      assert_equal [2, 2, 20], [u(2.5).round(half: :even), u(2.5).round(half: :down), u(25).round(-1, half: :even)]
+      assert_equal [2.2, 3, 3], [u(2.25).round(1, half: :down), u(2.5).round(half: nil), u(3).round(half: :up)]
+      assert_raises(ArgumentError) { u(2.5).round(half: :odd) }
+    end
+  end
 end

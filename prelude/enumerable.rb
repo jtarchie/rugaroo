@@ -909,11 +909,17 @@ module Enumerable
   def __max_1_block(n) = sort { |a, b| yield b, a }.take(n)
 
   #: (Integer) -> Array[E]
-  def __min_1(n) = sort.take(n)
+  def __min_1(n)
+    none = [] #: Array[E]
+    n.zero? ? none : sort.take(n)
+  end
 
   # Descending and stable, not sort.reverse: equal elements keep their order, as in every sort here (decision 594).
   #: (Integer) -> Array[E]
-  def __max_1(n) = __sort_desc.take(n)
+  def __max_1(n)
+    none = [] #: Array[E]
+    n.zero? ? none : __sort_desc.take(n)
+  end
 
   #: [K] (Integer) { (E) -> K } -> Array[E]
   def __min_by_1(n) = sort_by { |x| yield x }.take(n)

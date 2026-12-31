@@ -3386,4 +3386,37 @@ module HashTests
       assert_equal [1, 2, 3], u.flatten(-1)
     end
   end
+
+  # Hash#to_proc, typed and untyped, and transform_keys! by a Hash on an untyped one (decision 644).
+  class HashProcTest < Minitest::Test
+    class Kept < Hash; end
+
+    #: (untyped) -> untyped
+    def u(x) = x
+
+    def test_to_proc
+      h = { 1 => 2 }
+      look = h.to_proc
+      h[5] = 6
+      assert_equal [2, nil, 6, true], [look.call(1), look.call(3), look.(5), look.lambda?]
+      assert_equal [2, nil], [1, 3].map(&h)
+      assert_equal 2, Kept[{ 1 => 2 }].to_proc.call(1)
+    end
+
+    def test_to_proc_untyped
+      h = u({ 1 => 2 })
+      look = h.to_proc
+      h[5] = 6
+      assert_equal [2, nil, 6], [look.call(1), look.call("a"), look.call(5)]
+      assert_equal 2, u(Kept[{ 1 => 2 }]).to_proc.call(1)
+    end
+
+    def test_transform_keys_in_place
+      h = u({ 1 => 2, 2 => 3 })
+      h.transform_keys!({ 1 => 2 })
+      assert_equal "{2 => 3}", h.inspect
+      assert_equal "{3 => 2}", u({ 1 => 2 }).transform_keys!({ 1 => 3 }).inspect
+      assert_raises(FrozenError) { u({ 1 => 2 }.freeze).transform_keys!({ 1 => 3 }) }
+    end
+  end
 end

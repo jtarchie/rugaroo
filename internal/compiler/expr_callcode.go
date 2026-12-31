@@ -734,6 +734,9 @@ func (f *fctx) callMethod0(n parser.Node, e *entry, recv expr, args []parser.Nod
 		return r
 	}
 	o := f.callTwin(n, e, recv, args, block)
+	if r, ok := f.runTimeHash(n, e, recv, args, block); ok {
+		return r
+	}
 	if r, ok := f.runTimeTwin(n, e, o, recv, args, block); ok {
 		return r
 	}
@@ -1456,6 +1459,44 @@ func (f *fctx) untypedTwinArg(e *entry, recvT Type, args []parser.Node, block pa
 	return isAny(a.typ)
 }
 
+// runTimeHash is a program's `s.gsub(pat, by)` where by is untyped: a Hash maps each match, any other value is the
+// replacement (decision 644).
+func (f *fctx) runTimeHash(n parser.Node, e *entry, recv expr, args []parser.Node, block parser.Node) (expr, bool) {
+	m := e.M
+	if m.Name != "sub" && m.Name != "gsub" || len(args) != 2 || block != nil || !isClass(recv.typ, "String") || m.File == nil || !m.File.isPrelude() ||
+		f.f == nil || f.f.isPrelude() || f.lenient() || slices.ContainsFunc(args, isSplat) {
+		return expr{}, false
+	}
+	by := e.Owner.lookup("__" + m.Name + "_regexp_hash")
+	var with expr
+	f.probe(func() { with = f.genExpr(args[1], nil) })
+	if by == nil || with.typ == nil || !isAny(with.typ) || isUnknown(with.typ) || isNilIdent(with.x) {
+		return expr{}, false
+	}
+	pin := func(v expr) expr {
+		t := expr{x: goExpr(f.newTmp()), typ: v.typ}
+		f.define(t.x, f.materialize(v))
+		return t
+	}
+	self := pin(recv)
+	pat := pin(f.genExpr(args[0], nil))
+	with = pin(f.genExpr(args[1], nil))
+	res := expr{x: goExpr(f.newTmp()), typ: recv.typ}
+	f.varDecl(goRender(res.x), f.c.goType(recv.typ), nil)
+	call := func(to *entry, first, second expr) func() {
+		return func() {
+			as := []parser.Node{&exprNode{Node: args[0], e: first}, &exprNode{Node: args[1], e: second}}
+			f.assignTo(res.x, f.coerce(n, f.callMethod(n, to, self, as, nil), recv.typ))
+		}
+	}
+	f.openIf(nil, goCall("rbHashArg", "", xOf(with)))
+	f.arm(call(by, expr{x: goCall("rbPattern", "", f.coerce(args[0], pat, TAny{})), typ: f.cls("Regexp")}, with))
+	f.elseBlock()
+	f.arm(func() { call(e, pat, expr{x: f.coerce(args[1], with, recv.typ), typ: recv.typ})() })
+	f.closeBlock()
+	return res, true
+}
+
 // runTimeTwin is a program's core call whose first argument is untyped (`s.sub(pat, "")`, pat a Regexp or a String): the
 // argument's class picks between the method and its twins by class where the call stands, so the receiver stays typed and
 // the result keeps its type. Twins that answer another type are left out: the call's type cannot depend on the run
@@ -1499,6 +1540,9 @@ func (f *fctx) runTimeTwin(n parser.Node, e, count *entry, recv expr, args []par
 	}
 	env := f.callEnv(n, own, recv)
 	ret := subst(own.M.Ret, env)
+	if m.Name == "[]=" { // the assignment's value is what was assigned, not the twin's answer
+		ret = TAny{}
+	}
 	res, x := f.newTmp(), f.newTmp()
 	f.varDecl(res, f.c.goType(ret), nil)
 	f.openTypeSwitch(x, goCall("rbUnbox", "", xOf(nodes[0].(*exprNode).e))) //nolint:forcetypeassert // made above
@@ -1545,7 +1589,7 @@ func (f *fctx) sameResultTwins(rc TClass, e *entry, prefix string, argc int) []*
 			continue
 		}
 		f.c.resolveMethod(tw)
-		if argc < requiredArgs(tw) || argc > len(tw.Params) || tw.Params[0].Rest || !typeEq(tw.Ret, e.M.Ret) {
+		if argc < requiredArgs(tw) || argc > len(tw.Params) || tw.Params[0].Rest || !typeEq(tw.Ret, e.M.Ret) && e.M.Name != "[]=" {
 			continue
 		}
 		t, ok := tw.Params[0].Type.(TClass)
