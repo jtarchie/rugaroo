@@ -13,6 +13,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/rugaroo-ruby/go-ruby-prism/parser"
+
+	"github.com/rugaroo-ruby/rugaroo/internal/rbs"
 )
 
 // closed returns subst(t, env) if it has no unbound method type vars.
@@ -598,7 +600,7 @@ func (f *fctx) gemIterValue(n parser.Node, m *Method, recv expr, block parser.No
 	call.Receiver = &exprNode{Node: cn.Receiver, e: recv}
 	if ba, ok := call.Block.(*parser.BlockArgumentNode); ok && !f.isBlockParam(ba.Expression) { // `&:freeze`, as genCallStmt lowers it
 		if sym, ok := ba.Expression.(*parser.SymbolNode); ok {
-			call.Block = symbolBlock(ba, sym.Unescaped.Value)
+			call.Block = symbolBlock(ba, sym.Unescaped.Value, len(m.Block.Params))
 		}
 	}
 	f.iterAsValue = true
@@ -871,7 +873,26 @@ func (f *fctx) coreEachValue(n parser.Node, m *Method, recv expr, block parser.N
 	}
 	f.define(goExpr(tmp), f.materialize(recv))
 	f.genIterCall(&pinned, tail{})
-	return expr{x: goExpr(tmp), typ: recv.typ}, true
+	return f.eachValue(m, expr{x: goExpr(tmp), typ: recv.typ}), true
+}
+
+// eachValue is what the core each-like iterator m answers once it ran on recv, a temp: recv, but an Enumerator's source
+// (`xs.each_char.each { }` is xs), or nil where the signature says nil (Pathname#each_line).
+func (f *fctx) eachValue(m *Method, recv expr) expr {
+	if m.sig != nil {
+		if _, null := m.sig.Return.(rbs.Nil); null {
+			return expr{x: leaf("nil"), typ: TNil{}, lit: true}
+		}
+	}
+	if tc, ok := recv.typ.(TClass); ok {
+		switch x := xOf(recv); tc.C.RubyName {
+		case "Enumerator": // the iteration's own value, as StopIteration#result
+			return expr{x: goCall("rbEnumResult", "", selX(x, "res"), selX(x, "recv")), typ: TAny{}}
+		case "Enumerator::Lazy":
+			return expr{x: goCall("rbLazyResult", "", selX(x, "src"), selX(x, "meth")), typ: TAny{}}
+		}
+	}
+	return recv
 }
 
 // nilSelf is recv as an Object free func's `self any`: nil itself, not a typed nil pointer (decision 362).

@@ -800,9 +800,9 @@ class ENVClass < Object
   #: () -> Array[String]
   def keys = to_h.keys
 
-  #: () { (String, String) -> void } -> void
+  #: () { ([String, String]) -> void } -> void
   def each
-    to_h.each { |k, v| yield k, v }
+    to_h.each { |kv| yield kv }
   end
 
   #: () -> String
@@ -820,9 +820,9 @@ class ENVClass < Object
   #: () -> self
   def freeze = raise(TypeError, "cannot freeze ENV")
 
-  #: () { (String, String) -> void } -> void
+  #: () { ([String, String]) -> void } -> void
   def each_pair
-    to_h.each { |k, v| yield k, v }
+    to_h.each { |kv| yield kv }
   end
 
   #: () { (String) -> void } -> void
@@ -883,19 +883,20 @@ class ENVClass < Object
   #: (*String) -> Hash[String, String]
   def except(*names) = to_h.except(*names)
 
-  #: [U] () { (String, String) -> U } -> Array[U]
+  # Each value of ENV is a pair, as Hash's (decision 58); select, reject and delete_if yield (name, value).
+  #: [U] () { ([String, String]) -> U } -> Array[U]
   def map
     out = [] #: Array[U]
-    to_h.each { |k, v| out << yield(k, v) }
+    to_h.each { |kv| out << yield(kv) }
     out
   end
 
-  #: [U] () { (String, String) -> U? } -> Array[U]
+  #: [U] () { ([String, String]) -> U? } -> Array[U]
   def filter_map
     out = [] #: Array[U]
-    to_h.each do |k, v|
-      x = yield(k, v)
-      out << x if x
+    to_h.each do |kv|
+      x = yield(kv)
+      out << x if x && Enumerator.__truthy?(x)
     end
     out
   end
@@ -921,9 +922,9 @@ class ENVClass < Object
     out
   end
 
-  #: () { (String, String) -> bool } -> bool
+  #: () { ([String, String]) -> bool } -> bool
   def any?
-    to_h.each { |k, v| return true if yield(k, v) }
+    to_h.each { |kv| return true if yield(kv) }
     false
   end
 

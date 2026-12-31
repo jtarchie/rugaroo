@@ -137,7 +137,19 @@ func methodSig(m *Method, self Type, pt func(Param) Type, ret Type) TFunc {
 	if ret == nil {
 		ret = TVoid{}
 	}
-	return TFunc{Params: ps, Ret: ret, Proc: true}
+	var opt optArgs
+	switch more := slices.ContainsFunc(m.Params, func(p Param) bool { return p.Rest || p.KwRest || p.Default != nil }); {
+	case (more || len(overloads(m)) > 0) && cStyleParams(m):
+		opt = optC
+	case more:
+		opt = optRuby
+	}
+	return TFunc{Params: ps, Ret: ret, Proc: true, Opt: opt}
+}
+
+// optProc is `m.to_proc` for a Method of F that takes more arguments than F names: F's parameters, then any others.
+func optProc(ft TFunc) TFunc {
+	return TFunc{Params: append(slices.Clone(ft.Params), TAny{}), Rest: true, Ret: ft.Ret, Proc: true, Opt: ft.Opt}
 }
 
 // methodDyn is a receiver whose `method(:name)` is found when it runs, a Method[untyped]: an untyped, nil or abstract
@@ -164,10 +176,13 @@ func (c *Compiler) methodValueType(kind string, ft TFunc, name string) (t Type, 
 		if len(ft.Params) == 0 {
 			return nil, true
 		}
-		return TClass{C: c.classes["Method"], Args: []Type{TFunc{Params: ft.Params[1:], Ret: ft.Ret, Proc: true}}}, true
+		return TClass{C: c.classes["Method"], Args: []Type{TFunc{Params: ft.Params[1:], Ret: ft.Ret, Proc: true, Opt: ft.Opt}}}, true
 	case "Method#call", "Method#[]", "Method#===", "UnboundMethod#bind_call":
 		return ft.Ret, true
 	case "Method#to_proc":
+		if ft.Opt != 0 {
+			return optProc(ft), true
+		}
 		return ft, true
 	case "Method#curry":
 		if len(ft.Params) == 0 {
@@ -372,6 +387,9 @@ func (f *fctx) genBoundMethod(n parser.Node, recv expr, name string, public bool
 		return expr{x: code, typ: t}
 	}
 	ft := f.methodFnType(n, fe, f.callEnv(n, fe, recv), nil)
+	if fe != e { // F is the shortest overload's
+		ft.Opt = optC
+	}
 	r := f.methodRecv(recv)
 	fn := f.funcClosure(n, ft.Params, ft.Ret, func(args []parser.Node) expr {
 		if needsBlock(fe.M) {
@@ -766,6 +784,10 @@ func (f *fctx) methodValueCall(n parser.Node, recv expr, t TClass, name string, 
 		return expr{}, false
 	}
 	op := kind + "#" + name
+	if typed && block == nil && (op == "Method#>>" || op == "Method#<<") { // as its to_proc composes
+		p, _ := f.methodValueCall(n, recv, t, "to_proc", nil, nil)
+		return f.procCompose(n, p, p.typ.(TFunc), name, args), true //nolint:forcetypeassert // to_proc's
+	}
 	if _, known := f.c.methodValueType(kind, ft, name); !known {
 		return expr{}, false
 	}
@@ -787,13 +809,14 @@ func (f *fctx) methodValueCall(n parser.Node, recv expr, t TClass, name string, 
 		}
 		return expr{}, false
 	}
-	for _, a := range args {
-		if _, ok := a.(*parser.SplatNode); ok {
-			f.errorf(a, "a splat argument to %s is not supported", op)
-		}
+	if slices.ContainsFunc(args, isSplat) && op != "Method#call" && op != "Method#[]" {
+		f.errorf(n, "a splat argument to %s is not supported", op)
 	}
 	switch op {
 	case "Method#to_proc":
+		if ft.Opt != 0 {
+			return f.methodOptProc(recv, ft), true
+		}
 		return expr{x: fieldOf(recv.x, "fn"), typ: f.c.methodValue(kind, ft, name)}, true
 	case "Method#curry":
 		return f.methodCurry(n, recv, ft, args), true
@@ -807,12 +830,37 @@ func (f *fctx) methodValueCall(n parser.Node, recv expr, t TClass, name string, 
 	return f.methodCallTyped(n, recv, kind, ft, args), true
 }
 
+// methodOptProc is optProc's Proc: F's own arguments call the typed closure, more go through dyn.
+func (f *fctx) methodOptProc(recv expr, ft TFunc) expr {
+	m := f.methodRecv(recv).x
+	t := optProc(ft)
+	n := len(ft.Params)
+	ps, typed, untyped := make([]string, n, n+1), make([]ast.Expr, n), make([]ast.Expr, n)
+	for i, p := range ft.Params {
+		a := "a" + strconv.Itoa(i)
+		ps[i], typed[i], untyped[i] = a+" "+f.c.goType(p), ast.NewIdent(a), f.coerceX(nil, expr{x: ast.NewIdent(a), typ: p}, TAny{})
+	}
+	direct := callOf(&ast.ParenExpr{X: &ast.StarExpr{X: selX(m, "fn")}}, typed...)
+	list := ast.Expr(&ast.CompositeLit{Type: &ast.ArrayType{Elt: leaf("any")}, Elts: untyped})
+	dyn := goCall("rbMethodCallDyn", "", selX(m, "dyn"), selX(m, "recv"), selX(m, "info"), spreadCall(leaf("append"), list, ast.NewIdent("rest_")))
+	none := &ast.BinaryExpr{X: goCall("len", "", ast.NewIdent("rest_")), Op: token.EQL, Y: intLit("0")}
+	head := "(" + strings.Join(append(ps, "rest_ ...any"), ", ") + ")"
+	var lit *ast.FuncLit
+	if isVoid(ft.Ret) {
+		lit = lineLit(head, ifThen(nil, none, exprS(direct), &ast.ReturnStmt{}), exprS(dyn))
+	} else {
+		lit = lineLit(head+" "+f.c.goType(ft.Ret), ifThen(nil, none, retX(direct)), retX(f.coerceX(nil, expr{x: dyn, typ: TAny{}}, ft.Ret)))
+	}
+	return expr{x: goCall("Ref", "", lit), typ: t}
+}
+
 // methodCallTyped calls F's closure: with F's arguments, typed; with more (optional or rest parameters), through dyn.
 func (f *fctx) methodCallTyped(n parser.Node, recv expr, kind string, ft TFunc, args []parser.Node) expr {
-	if len(args) < len(ft.Params) {
+	splat := slices.ContainsFunc(args, isSplat)
+	if len(args) < len(ft.Params) && !splat {
 		f.errorf(n, "wrong number of arguments (given %d, expected %d)", len(args), len(ft.Params))
 	}
-	if len(args) == len(ft.Params) {
+	if len(args) == len(ft.Params) && !splat {
 		codes := make([]ast.Expr, len(args))
 		for i, a := range args {
 			codes[i] = f.coerce(a, f.genExpr(a, ft.Params[i]), ft.Params[i])
@@ -834,9 +882,13 @@ func (f *fctx) methodCallTyped(n parser.Node, recv expr, kind string, ft TFunc, 
 		o = f.coerce(n, expr{x: o, typ: ft.Params[0]}, TAny{})
 		args = args[1:]
 	}
-	call := expr{x: goCall("rbMethodCallDyn", "", selX(xOf(m), "dyn"), o, selX(xOf(m), "info"), &ast.CompositeLit{Type: &ast.ArrayType{Elt: leaf("any")}, Elts: f.anyArgsX(args)}), typ: TAny{}}
+	list, spread := f.anySpread(args)
+	if !spread {
+		list = &ast.CompositeLit{Type: &ast.ArrayType{Elt: leaf("any")}, Elts: f.anyArgsX(args)}
+	}
+	call := expr{x: goCall("rbMethodCallDyn", "", selX(xOf(m), "dyn"), o, selX(xOf(m), "info"), list), typ: TAny{}}
 	if isVoid(ft.Ret) {
-		return expr{x: goExpr("_ = " + call.src()), typ: TVoid{}, stmt: true}
+		return expr{x: call.x, typ: ft.Ret}
 	}
 	return withNode(f.coerceX(n, call, ft.Ret), ft.Ret)
 }
@@ -941,6 +993,20 @@ func (f *fctx) methodRefArity(ba *parser.BlockArgumentNode, params []Type, rest 
 		}
 	}
 	return len(e.M.Params)
+}
+
+// blockValues is how many values a block of sig's parameters gives `&expr`: below zero for a Proc or Method held in a
+// value that a `(*untyped)` block runs, whose count only the run knows.
+func (f *fctx) blockValues(n parser.Node, ba *parser.BlockArgumentNode, params []Type, rest bool) int {
+	if c, ok := n.(*parser.CallNode); ok && len(params) == 1 && multiYieldCall(c) {
+		if tt, ok := params[0].(TTuple); ok {
+			return len(tt.Elems)
+		}
+	}
+	if c, ok := ba.Expression.(*parser.CallNode); untypedRest(params, rest) && (!ok || c.Name != "method") {
+		return -1
+	}
+	return f.methodRefArity(ba, params, rest)
 }
 
 // blockArity is how many values the method n calls yields to its block, or -1 when n's target is unknown.

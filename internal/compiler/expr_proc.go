@@ -235,60 +235,30 @@ func (f *fctx) toProcBlockArg(b *parser.BlockArgumentNode) (nb *parser.BlockArgu
 }
 
 // blockArgBlock is the block `&expr` stands for: a Method taken by name, a Method value or a Proc.
-func (f *fctx) blockArgBlock(b *parser.BlockArgumentNode, nparams int) *parser.BlockNode {
+func (f *fctx) blockArgBlock(n parser.Node, b *parser.BlockArgumentNode, nparams int) *parser.BlockNode {
 	if mb := f.methodRefBlock(b, nparams); mb != nil {
 		return mb
 	}
-	if pb := f.procBlock(b); pb != nil {
+	if sym, ok := b.Expression.(*parser.SymbolNode); ok && nparams > 0 {
+		return symbolBlock(b, sym.Unescaped.Value, nparams)
+	}
+	if pb := f.procBlock(n, b, nparams); pb != nil {
 		return pb
 	}
 	f.errorf(b, "only &:symbol, a Proc, a Method and a method's own &block are supported as block arguments")
 	return nil
 }
 
-// procBlock desugars `&f` for a Proc f to `{ |x_0, ...| f.call(x_0, ...) }`, or nil when f is not a Proc.
-func (f *fctx) procBlock(ba *parser.BlockArgumentNode) *parser.BlockNode {
+// procBlock desugars `&f` for a Proc or Method f, as call n's block, to `{ |x_0, ...| f.call(x_0, ...) }`, or nil when
+// f is neither. nparams is how many values the block is given, below zero when that is not known: a Method, a lambda
+// and a `*rest` take every one, a proc what it names.
+func (f *fctx) procBlock(n parser.Node, ba *parser.BlockArgumentNode, nparams int) *parser.BlockNode {
 	pt := f.probeType(ba.Expression, nil)
 	if tc, ok := pt.(TClass); ok && tc.C.RubyName == yielderClass {
 		return yielderBlock(ba)
 	}
 	if kind, _, typed := methodFn(pt); f.lenient() && !isNil(pt) && (f.heldAsAny(pt) || kind == "Method" && !typed) { // `&nil` passes no block
-		// a gem's untyped callable as a block (rubocop's `aligned_with_any_line_range?(ranges, range, &predicate)`, where
-		// predicate is one of two Method objects): `{ |*xs| predicate.call(*xs) }`, called when it runs (decision 444)
-		loc := ba.Location
-		xs := "xs_"
-		call := &parser.CallNode{Location: loc, Receiver: ba.Expression, Name: "call", Arguments: &parser.ArgumentsNode{Location: loc,
-			Arguments: []parser.Node{&parser.SplatNode{Location: loc, Expression: &parser.LocalVariableReadNode{Location: loc, Name: xs}}}}}
-		var body parser.Node = call
-		if kind != "Method" && !f.isLocalRead(ba.Expression) {
-			// read once, before the call, as MRI converts `&expr` once
-			tmp := f.newTmp()
-			f.define(goExpr(tmp), f.coerceX(ba, f.genExpr(ba.Expression, nil), TAny{}))
-			f.discardStmt(goIdentOr(tmp))
-			held := &exprNode{Node: ba.Expression, e: expr{x: goExpr(tmp), typ: TAny{}}}
-			call.Receiver = held
-			ba = &parser.BlockArgumentNode{Location: ba.Location, Expression: held}
-		}
-		if names, ok := f.c.boundedSendNames(f.f, ba.Expression); kind != "Method" && (!ok || len(names) > 0) { // it may be a Symbol when it runs, unless the walk shows it never holds a name (decision 509; rubocop's `sort_by!(&order)`, :itself or a lambda): `x.__send__(sym, *rest)`
-			read := func() parser.Node { return &parser.LocalVariableReadNode{Location: loc, Name: xs} }
-			mk := func(recv parser.Node, name string, args ...parser.Node) *parser.CallNode {
-				c := &parser.CallNode{Location: loc, Receiver: recv, Name: name}
-				if len(args) > 0 {
-					c.Arguments = &parser.ArgumentsNode{Location: loc, Arguments: args}
-				}
-				return c
-			}
-			rest := &parser.SplatNode{Location: loc, Expression: mk(read(), "drop", &parser.IntegerNode{Location: parser.Location{StartOffset: loc.StartOffset}, Value: 1})}
-			body = &parser.IfNode{Location: loc, Predicate: mk(ba.Expression, "is_a?", &parser.ConstantReadNode{Location: loc, Name: "Symbol"}),
-				Statements: &parser.StatementsNode{Location: loc, Body: []parser.Node{mk(mk(read(), "first"), "__send__", ba.Expression, rest)}},
-				Subsequent: &parser.ElseNode{Location: loc, Statements: &parser.StatementsNode{Location: loc, Body: []parser.Node{call}}}}
-		}
-		return &parser.BlockNode{
-			Location:   loc,
-			Locals:     []string{xs},
-			Parameters: &parser.BlockParametersNode{Location: loc, Parameters: &parser.ParametersNode{Location: loc, Rest: &parser.RestParameterNode{Location: loc, Name: &xs}}},
-			Body:       &parser.StatementsNode{Location: loc, Body: []parser.Node{body}},
-		}
+		return f.heldProcBlock(ba, kind)
 	}
 	ft, ok := pt.(TFunc)
 	if kind, mf, typed := methodFn(pt); kind == "Method" {
@@ -300,10 +270,21 @@ func (f *fctx) procBlock(ba *parser.BlockArgumentNode) *parser.BlockNode {
 	if !ok || !ft.Proc {
 		return nil
 	}
+	if nparams < 0 && ft.Opt != 0 && isMethod(pt) {
+		return splatBlock(ba)
+	}
+	count := f.procBlockCount(n, ba, pt, ft, nparams)
 	loc := ba.Location
+	if x, call := ba.Expression.(*parser.CallNode); call && !procLiteral(x) { // `&make`: run once, before the call, as MRI converts it
+		e := f.genExpr(x, nil)
+		tmp := f.newTmp()
+		f.define(goExpr(tmp), nodeOf(e))
+		f.discardStmt(goIdentOr(tmp))
+		ba = &parser.BlockArgumentNode{Location: loc, Expression: &exprNode{Node: x, e: expr{x: goExpr(tmp), typ: e.typ}}}
+	}
 	var ps, args []parser.Node
 	var locals []string
-	for i := range ft.Params {
+	for i := range count {
 		name := "x_" + strconv.Itoa(i)
 		locals = append(locals, name)
 		ps = append(ps, &parser.RequiredParameterNode{Location: loc, Name: name})
@@ -316,6 +297,140 @@ func (f *fctx) procBlock(ba *parser.BlockArgumentNode) *parser.BlockNode {
 		Parameters: &parser.BlockParametersNode{Location: loc, Parameters: &parser.ParametersNode{Location: loc, Requireds: ps}},
 		Body:       &parser.StatementsNode{Location: loc, Body: []parser.Node{call}},
 	}
+}
+
+// procBlockCount is how many of the nparams values given to the block ba, of type pt over ft, it passes on.
+func (f *fctx) procBlockCount(n parser.Node, ba *parser.BlockArgumentNode, pt Type, ft TFunc, nparams int) int {
+	count := len(ft.Params)
+	lead := count
+	if ft.Rest {
+		lead--
+	}
+	lambda := nparams >= 0 && !f.lenient() && f.lambdaValue(ba.Expression, pt)
+	switch {
+	case lambda && nparams < lead && !f.hashSplatsLambda(n, pt):
+		f.errorf(ba, "wrong number of arguments (given %d, expected %d): &%s is a lambda, which takes a yielded Array as one argument", nparams, lead, f.f.text(ba.Expression.GetLocation()))
+	case lambda && nparams > lead && !ft.Rest && !isMethod(pt):
+		f.errorf(ba, "wrong number of arguments (given %d, expected %d): &%s is a lambda", nparams, lead, f.f.text(ba.Expression.GetLocation()))
+	case nparams > count && isMethod(pt), ft.Rest && nparams >= lead && (lambda || lead == 0 || nparams > 1):
+		count = nparams
+	}
+	return count
+}
+
+// heldProcBlock is procBlock for a gem's callable the types do not know, of kind "Method" or "".
+func (f *fctx) heldProcBlock(ba *parser.BlockArgumentNode, kind string) *parser.BlockNode {
+	// a gem's untyped callable as a block (rubocop's `aligned_with_any_line_range?(ranges, range, &predicate)`, where
+	// predicate is one of two Method objects): `{ |*xs| predicate.call(*xs) }`, called when it runs (decision 444)
+	loc := ba.Location
+	xs := "xs_"
+	call := &parser.CallNode{Location: loc, Receiver: ba.Expression, Name: "call", Arguments: &parser.ArgumentsNode{Location: loc,
+		Arguments: []parser.Node{&parser.SplatNode{Location: loc, Expression: &parser.LocalVariableReadNode{Location: loc, Name: xs}}}}}
+	var body parser.Node = call
+	if kind != "Method" && !f.isLocalRead(ba.Expression) {
+		// read once, before the call, as MRI converts `&expr` once
+		tmp := f.newTmp()
+		f.define(goExpr(tmp), f.coerceX(ba, f.genExpr(ba.Expression, nil), TAny{}))
+		f.discardStmt(goIdentOr(tmp))
+		held := &exprNode{Node: ba.Expression, e: expr{x: goExpr(tmp), typ: TAny{}}}
+		call.Receiver = held
+		ba = &parser.BlockArgumentNode{Location: ba.Location, Expression: held}
+	}
+	if names, ok := f.c.boundedSendNames(f.f, ba.Expression); kind != "Method" && (!ok || len(names) > 0) { // it may be a Symbol when it runs, unless the walk shows it never holds a name (decision 509; rubocop's `sort_by!(&order)`, :itself or a lambda): `x.__send__(sym, *rest)`
+		read := func() parser.Node { return &parser.LocalVariableReadNode{Location: loc, Name: xs} }
+		mk := func(recv parser.Node, name string, args ...parser.Node) *parser.CallNode {
+			c := &parser.CallNode{Location: loc, Receiver: recv, Name: name}
+			if len(args) > 0 {
+				c.Arguments = &parser.ArgumentsNode{Location: loc, Arguments: args}
+			}
+			return c
+		}
+		rest := &parser.SplatNode{Location: loc, Expression: mk(read(), "drop", &parser.IntegerNode{Location: parser.Location{StartOffset: loc.StartOffset}, Value: 1})}
+		body = &parser.IfNode{Location: loc, Predicate: mk(ba.Expression, "is_a?", &parser.ConstantReadNode{Location: loc, Name: "Symbol"}),
+			Statements: &parser.StatementsNode{Location: loc, Body: []parser.Node{mk(mk(read(), "first"), "__send__", ba.Expression, rest)}},
+			Subsequent: &parser.ElseNode{Location: loc, Statements: &parser.StatementsNode{Location: loc, Body: []parser.Node{call}}}}
+	}
+	return &parser.BlockNode{
+		Location:   loc,
+		Locals:     []string{xs},
+		Parameters: &parser.BlockParametersNode{Location: loc, Parameters: &parser.ParametersNode{Location: loc, Rest: &parser.RestParameterNode{Location: loc, Name: &xs}}},
+		Body:       &parser.StatementsNode{Location: loc, Body: []parser.Node{body}},
+	}
+}
+
+// splatBlock is `{ |*xs| m.call(*xs) }` for a Method m that may take any count.
+func splatBlock(ba *parser.BlockArgumentNode) *parser.BlockNode {
+	loc, xs := ba.Location, "xs_"
+	call := &parser.CallNode{Location: loc, Receiver: ba.Expression, Name: "call", Arguments: &parser.ArgumentsNode{Location: loc,
+		Arguments: []parser.Node{&parser.SplatNode{Location: loc, Expression: &parser.LocalVariableReadNode{Location: loc, Name: xs}}}}}
+	return &parser.BlockNode{
+		Location:   loc,
+		Locals:     []string{xs},
+		Parameters: &parser.BlockParametersNode{Location: loc, Parameters: &parser.ParametersNode{Location: loc, Rest: &parser.RestParameterNode{Location: loc, Name: &xs}}},
+		Body:       &parser.StatementsNode{Location: loc, Body: []parser.Node{call}},
+	}
+}
+
+// isMethod reports a Method value.
+func isMethod(t Type) bool {
+	kind, _, _ := methodFn(t)
+	return kind == "Method"
+}
+
+// lambdaValue reports that x, of type t, is a lambda for certain, which takes its block's values one for one where a
+// proc splats a lone Array: a Method, its to_proc, a lambda literal, or a local that is only ever one of those.
+func (f *fctx) lambdaValue(x parser.Node, t Type) bool {
+	if isMethod(t) {
+		return true
+	}
+	switch v := x.(type) {
+	case *parser.LambdaNode:
+		return true
+	case *parser.CallNode:
+		if v.Name == "to_proc" && v.Receiver != nil && v.Arguments == nil {
+			return isMethod(f.probeType(v.Receiver, nil))
+		}
+		_, bound := methodObjName(v.Name)
+		return procLiteral(v) && v.Name == "lambda" || bound && len(callArgs(v)) == 1 && literalName(callArgs(v)[0]) != ""
+	case *parser.LocalVariableReadNode:
+		var body parser.Node = f.f.Root
+		if f.m != nil && f.m.Node != nil {
+			body = f.m.Node.Body
+		}
+		if f.isParam(v.Name) || body == nil {
+			return false
+		}
+		writes := 0
+		other := anyNode(body, func(n parser.Node) bool {
+			if !assignsLocalHere(n, v.Name) {
+				return false
+			}
+			w, ok := n.(*parser.LocalVariableWriteNode)
+			writes++
+			if !ok {
+				return true
+			}
+			if _, again := w.Value.(*parser.LocalVariableReadNode); again {
+				return true
+			}
+			return !f.lambdaValue(w.Value, nil)
+		})
+		return writes > 0 && !other
+	}
+	return false
+}
+
+// hashSplatsLambda: MRI's Hash#map gives a lambda or Method of two parameters the key and the value, and Hash#find a
+// lambda, where every other method raises ArgumentError.
+func (f *fctx) hashSplatsLambda(n parser.Node, t Type) bool {
+	c, ok := n.(*parser.CallNode)
+	if !ok || c.Receiver == nil {
+		return false
+	}
+	if c.Name != "map" && c.Name != "collect" && (isMethod(t) || c.Name != "find" && c.Name != "detect") {
+		return false
+	}
+	return isClass(f.probeType(c.Receiver, nil), "Hash")
 }
 
 // genInstanceEval compiles instance_eval/class_eval/module_eval (and the
@@ -547,6 +662,9 @@ func (f *fctx) procCall(n parser.Node, recv expr, t TFunc, name string, args []p
 		if t.Rest {
 			arity = -arity // MRI: ->(a, *b) is -2
 		}
+		if t.Opt == optC { // `"x".method(:center).to_proc`
+			arity = -1
+		}
 		return expr{x: intLit(strconv.Itoa(arity)), typ: f.cls("Integer"), lit: true}
 	case "lambda?":
 		f.discard(recv)
@@ -663,6 +781,11 @@ func (f *fctx) procCompose(n parser.Node, recv expr, t TFunc, name string, args 
 	pin := []expr{recv} // the receiver runs first, whichever side of the pair it ends up on (decision 98)
 	f.pinExprs(mark, pin)
 	recv = pin[0]
+	if mt, ok := g.typ.(TClass); ok && isMethod(mt) {
+		if _, _, typed := methodFn(mt); typed {
+			g, _ = f.methodValueCall(n, g, mt, "to_proc", nil, nil)
+		}
+	}
 	gt, ok := g.typ.(TFunc)
 	if !ok || !gt.Proc {
 		f.errorf(n, "%s takes a Proc, got %s", name, g.typ)
@@ -671,17 +794,28 @@ func (f *fctx) procCompose(n parser.Node, recv expr, t TFunc, name string, args 
 	if name == "<<" {
 		firstT, secondT = gt, t
 	}
-	if len(secondT.Params) != 1 || !typeEq(secondT.Params[0], firstT.Ret) {
+	if len(secondT.Params) != 1 && (!secondT.Rest || len(secondT.Params) != 2) || !typeEq(secondT.Params[0], firstT.Ret) && !isAny(secondT.Params[0]) || isVoid(firstT.Ret) {
 		f.errorf(n, "cannot compose %s with %s", firstT, secondT)
 	}
-	out := TFunc{Params: firstT.Params, Ret: secondT.Ret, Proc: true}
+	out := TFunc{Params: firstT.Params, Ret: secondT.Ret, Proc: true, Rest: firstT.Rest}
 	ps := make([]string, 0, len(firstT.Params))
 	as := make([]ast.Expr, 0, len(firstT.Params))
 	for i, p := range firstT.Params {
-		ps = append(ps, "a"+strconv.Itoa(i)+" "+f.c.goType(p))
+		variadic := ""
+		if firstT.Rest && i == len(firstT.Params)-1 {
+			variadic = "..."
+		}
+		ps = append(ps, "a"+strconv.Itoa(i)+" "+variadic+f.c.goType(p))
 		as = append(as, id("a"+strconv.Itoa(i)))
 	}
-	inner := ast.Expr(callOf(&ast.ParenExpr{X: &ast.StarExpr{X: ast.NewIdent("first")}}, as...))
+	callFirst := callOf
+	if firstT.Rest {
+		callFirst = spreadCall
+	}
+	inner := ast.Expr(callFirst(&ast.ParenExpr{X: &ast.StarExpr{X: ast.NewIdent("first")}}, as...))
+	if !typeEq(secondT.Params[0], firstT.Ret) {
+		inner = f.coerceX(n, expr{x: inner, typ: firstT.Ret}, secondT.Params[0])
+	}
 	body := ast.Stmt(retX(callOf(&ast.ParenExpr{X: &ast.StarExpr{X: ast.NewIdent("second")}}, inner)))
 	if isVoid(secondT.Ret) {
 		body = exprS(callOf(&ast.ParenExpr{X: &ast.StarExpr{X: ast.NewIdent("second")}}, inner))

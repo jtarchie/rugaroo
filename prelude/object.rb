@@ -189,8 +189,11 @@ module Kernel
   def __exit_status_ok? = %x{ return Boolean(rbExitStatusNow.Load() == 0) }
 
   # Handlers run LIFO after main, exit or an uncaught exception (rbTopRecover).
-  #: () { () -> void } -> void
-  def at_exit = %x{ rbAtExitPush(blk) }
+  #: () { () -> void } -> ^() -> void
+  def at_exit = %x{
+    rbAtExitPush(blk)
+    return Ref(blk)
+  }
 
   #: (*untyped) -> nil
   def puts(*args)

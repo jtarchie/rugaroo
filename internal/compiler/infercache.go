@@ -34,7 +34,7 @@ var inferCacheOn atomic.Bool
 // SetInferCache turns the inference cache on for this process; the CLI does, tests do not, so the oracle stays cold.
 func SetInferCache(on bool) { inferCacheOn.Store(on) }
 
-const inferCacheVersion = 9 // 4: the solve's whole state, so a hit runs none (decision 510); 5: no_opt_store (decision 537); 6: no_fresh (decision 538); 7: Unstable's environment (decision 628); 8: void_open (decision 630); 9: mixed (decision 526)
+const inferCacheVersion = 10 // 4: the solve's whole state, so a hit runs none (decision 510); 5: no_opt_store (decision 537); 6: no_fresh (decision 538); 7: Unstable's environment (decision 628); 8: void_open (decision 630); 9: mixed (decision 526); 10: a Method's Opt (decision 141)
 
 // cachedType is a Type with its classes by Ruby name; decode builds placeholder classes that rehome resolves.
 type cachedType struct {
@@ -51,6 +51,7 @@ type cachedType struct {
 	SP   string       `json:"sp,omitempty"`
 	CN   int          `json:"cn,omitempty"`
 	CA   int          `json:"ca,omitempty"`
+	O    optArgs      `json:"o,omitempty"`
 }
 
 var errUncachedType = errors.New("type kind the inference cache does not store")
@@ -132,7 +133,7 @@ func encodeType(t Type) (cachedType, error) {
 		if err != nil {
 			return cachedType{}, err
 		}
-		return cachedType{K: "func", A: ps, R: r, S: s, P: t.Proc, Rest: t.Rest, Src: string(t.Src), SP: string(t.SelfPending), CN: t.Curry.N, CA: t.Curry.At}, nil
+		return cachedType{K: "func", A: ps, R: r, S: s, P: t.Proc, Rest: t.Rest, Src: string(t.Src), SP: string(t.SelfPending), CN: t.Curry.N, CA: t.Curry.At, O: t.Opt}, nil
 	case TVar:
 		return cachedType{K: "var", N: t.Name}, nil
 	case TAny:
@@ -176,7 +177,7 @@ func decodeType(c *cachedType) Type {
 	case "union":
 		return TUnion{Members: decodeTypes(c.A)}
 	case "func":
-		return TFunc{Params: decodeTypes(c.A), Ret: decodeType(c.R), Self: decodeType(c.S), Proc: c.P, Rest: c.Rest, Src: lambdaSrc(c.Src), SelfPending: pendingKey(c.SP), Curry: curryAt{c.CN, c.CA}}
+		return TFunc{Params: decodeTypes(c.A), Ret: decodeType(c.R), Self: decodeType(c.S), Proc: c.P, Rest: c.Rest, Src: lambdaSrc(c.Src), SelfPending: pendingKey(c.SP), Curry: curryAt{c.CN, c.CA}, Opt: c.O}
 	case "var":
 		return TVar{Name: c.N}
 	case "nil":

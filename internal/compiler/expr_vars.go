@@ -281,6 +281,7 @@ func (f *fctx) genIvarExpr(n parser.Node) expr {
 		if v := f.scope.lookup(ivarNarrowKey(n.Name)); v != nil { // narrowed: @x is non-nil here (decision 148)
 			cur = expr{x: goExpr(v.goName), typ: v.typ}
 		}
+		cur = f.holdLeft(n, &parser.InstanceVariableReadNode{Name: n.Name}, cur, n.Value)
 		val := f.genOp(n, cur, n.BinaryOperator, n.Value)
 		if n.BinaryOperator != "<<" {
 			val = f.strFreshWrap(n, val) // `@s += x` is a new String: the analysis's fresh site when @s is mutable
@@ -329,7 +330,7 @@ func (f *fctx) genClassVarExpr(n parser.Node) expr {
 	case *parser.ClassVariableOperatorWriteNode:
 		k := f.classVar(n, n.Name)
 		t := f.c.constType(k)
-		val := f.genOp(n, f.classVarRead(k, n.Name), n.BinaryOperator, n.Value)
+		val := f.genOp(n, f.holdLeft(n, &parser.ClassVariableReadNode{Name: n.Name}, f.classVarRead(k, n.Name), n.Value), n.BinaryOperator, n.Value)
 		f.assignTo(goExpr(k.GoName), f.coerceX(n, val, t))
 		return expr{x: goExpr(k.GoName), typ: t, done: true}
 	case *parser.ClassVariableOrWriteNode:

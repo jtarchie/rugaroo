@@ -55,6 +55,7 @@ p g.dyn_responds(g, :joined), g.dyn_responds(g, :nope), g.dyn_responds(Demo::Gem
 p g.json_kids('{"kids":[{"name":"x","age":5},{"name":"y","age":2}]}')
 p g.json_find('{"sigs":[{"h":{"kid":"a"}},{"h":{"kid":"b"},"v":1}]}'), g.json_find("{}")
 p g.json_big('{"a":1,"b":2}')
+p g.json_shapes('{"a":1,"b":2}')
 p g.tab_for("x").kind, g.tab_for("")
 p g.synced
 p g.remaining(3), g.remaining(0.5)

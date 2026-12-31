@@ -152,7 +152,7 @@ func (f *fctx) dynBlockArgCall(n parser.Node, recv expr, name string, args []par
 		return f.genDynCall(n, recv, name, append(slices.Clone(args), &exprNode{e: expr{x: v, typ: TAny{}}, blockArg: true})), true
 	}
 	if ba.Expression != nil {
-		if pb := f.procBlock(ba); pb != nil { // `&order`, a callable or a Symbol decided when it runs (decision 444)
+		if pb := f.procBlock(n, ba, -1); pb != nil { // `&order`, a callable or a Symbol decided when it runs (decision 444)
 			if ps, ok := pb.Parameters.(*parser.BlockParametersNode); ok && ps.Parameters != nil && ps.Parameters.Rest != nil && len(pb.Locals) == 1 {
 				// a dynamic block takes named parameters: `{ |x| xs = [x]; ... }`, the one value an iterator yields
 				loc, x, xs := pb.Location, "x1_", pb.Locals[0]

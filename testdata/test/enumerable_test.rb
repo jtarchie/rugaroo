@@ -359,3 +359,127 @@ module EnumerableTests
     end
   end
 end
+
+module EnumerableTests
+  # What each block shape is given by a Hash, ENV, a Struct's pairs, a user's Enumerable of pairs and each_with_index (decision 58).
+  class YieldShapeTest < Minitest::Test
+    class Pairs
+      include Enumerable #[[Symbol, Integer]]
+
+      def each
+        yield [:a, 1]
+        yield [:b, 2]
+        self
+      end
+    end
+
+    Point = Struct.new(:x, :y)
+
+    def pair_test(x) = x.is_a?(Array)
+    def one_arg(*a) = a.size == 1
+
+    def test_hash_predicates_yield_the_pair
+      h = { a: 1, b: 2 }
+      assert_equal [true, true, false, false, 2],
+                   [h.any? { |x| x.is_a?(Array) }, h.all? { |x| x.size == 2 }, h.none? { |x| x.is_a?(Array) }, h.one? { |x| x.is_a?(Array) }, h.count { |x| x.is_a?(Array) }]
+      assert_equal [true, true, false, 2], [h.any? { it.is_a?(Array) }, h.all? { _1.is_a?(Array) }, h.none? { _1.is_a?(Array) }, h.count { it.size == 2 }]
+      assert_equal [true, false, false, 1], [h.any? { |_k, v| v == 2 }, h.all? { |_k, v| v == 2 }, h.none? { |_k, v| v == 2 }, h.count { _2 == 2 }]
+      assert_equal [true, true, 2], [h.any? { |*a| a.size == 1 }, h.all? { |*a| a.size == 1 }, h.count { |*a| a == [[:a, 1]] || a == [[:b, 2]] }]
+      assert_equal [false, 1], [h.any?(&:empty?), h.count { |k,| k == :a }]
+    end
+
+    def test_hash_filters_yield_key_and_value
+      h = { a: 1, b: 2 }
+      assert_equal [{ a: 1 }, { b: 2 }, { a: 1 }], [h.select { |x| x == :a }, h.reject { |x| x == :a }, h.filter { |k, v| k == :a && v == 1 }]
+      assert_equal [[:a, 1], [[[:a, 1]], [[:b, 2]]], [[[:a, 1]], [[:b, 2]]]],
+                   [h.find { |x| x.is_a?(Array) }, h.partition { |x| x.first == :a }, h.map { |*a| a }]
+    end
+
+    def test_block_arguments
+      h = { a: 1, b: 2 }
+      pair = ->(x) { x.is_a?(Array) }
+      kv = ->(k, v) { k == :a && v == 1 }
+      m = method(:pair_test)
+      r = method(:one_arg)
+      assert_equal [true, 2, true, true], [h.any?(&pair), h.count(&pair), h.all?(&m), h.all?(&r)]
+      assert_equal [{ a: 1 }, { b: 2 }, [true, false]], [h.select(&kv), h.reject(&kv), h.map(&kv)]
+      assert_equal [[true, true], [true, true], [:a, :b]], [h.map(&m), h.map(&r), h.map(&:first)]
+    end
+
+    def test_other_receivers
+      s = Pairs.new
+      assert_equal [true, 2, [[:a, 1], [:b, 2]], [1, 2]], [s.any? { |x| x.is_a?(Array) }, s.count { it.size == 2 }, s.map { |x| x }, s.map { |_, v| v }]
+      assert_equal [[[:x, 5], [:y, 6]], [5, 6]], [Point.new(5, 6).each_pair.map { |x| x }, Point.new(5, 6).each_pair.map { |_n, v| v }]
+      ENV["RUGAROO_SHAPE"] = "1"
+      assert_equal [true, true, true, true],
+                   [ENV.any? { |x| x == ["RUGAROO_SHAPE", "1"] }, ENV.any? { |k, v| k == "RUGAROO_SHAPE" && v == "1" },
+                    ENV.map { |x| x == ["RUGAROO_SHAPE", "1"] }.any?, ENV.select { |x| x == "RUGAROO_SHAPE" } == { "RUGAROO_SHAPE" => "1" }]
+      seen = [] # only this test's own entry: a failure prints its operands, and ENV holds secrets
+      ENV.each { |x| seen << x if x == ["RUGAROO_SHAPE", "1"] }
+      assert_equal [["RUGAROO_SHAPE", "1"]], seen
+    ensure
+      ENV.delete("RUGAROO_SHAPE")
+    end
+
+    # each_with_index yields two values: map and the predicates hand them on, the rest pack them.
+    def test_each_with_index_yields_two_values
+      xs = %w[a b]
+      assert_equal [%w[a b], [["a", 0], ["b", 1]], [["a", 0], ["b", 1]], [0, 1]],
+                   [xs.each_with_index.map { |x| x }, xs.each_with_index.map { |x, i| [x, i] }, xs.each_with_index.map { |*a| a }, xs.each_with_index.map { _2 }]
+      assert_equal [true, 2, 1, %w[a b]],
+                   [xs.each_with_index.all? { |x| x.is_a?(String) }, xs.each_with_index.count { it.is_a?(String) }, xs.each_with_index.find_index { |x| x == "b" }, xs.each.with_index(1).map { |x| x }]
+      assert_equal [[["a", 0]], [["b", 1], ["a", 0]]], [xs.each_with_index.select { |x| x.last == 0 }, xs.each_with_index.sort_by { |x| -x.last }]
+      assert_equal ["a", "b"], xs.each_with_index.map(&:center)
+    end
+
+    def test_each_on_a_blockless_iterator_answers_the_receiver
+      xs = [1, 2, 3]
+      got = []
+      r = xs.each_slice(2).each { |s| got << s }
+      assert_equal [[[1, 2], [3]], [1, 2, 3]], [got, r]
+    end
+
+    def test_filter_map_drops_false
+      assert_equal [[1, 3], [2]], [[1, 2, 3].filter_map { |x| x.odd? && x }, { a: 1, b: 2 }.filter_map { |_k, v| v > 1 && v }]
+      assert_equal [3], [1, 2, 3].filter_map.with_index { |x, i| i == 2 && x }
+      assert_equal [2], [1, 2, 3].lazy.filter_map { |x| x.even? && x }.to_a
+    end
+  end
+
+  # An empty each a subclass fills in (decision 149).
+  class EmptyBag
+    include Enumerable
+    def each; end
+  end
+
+  class FilledBag < EmptyBag
+    def each
+      yield 2
+      yield 1
+    end
+  end
+
+  class EmptyEachTest < Minitest::Test
+    def test_a_subclass_with_elements
+      assert_equal [2, 1], FilledBag.new.to_a
+      assert_equal [1, 2], FilledBag.new.sort
+      assert_equal [3, 2], FilledBag.new.map { |x| x + 1 }
+      assert_equal 2, FilledBag.new.first
+      assert_empty EmptyBag.new.to_a
+    end
+  end
+
+  class TallyIntoTest < Minitest::Test
+    def tally_onto(counts) = [:a, :b, :a].tally(counts)
+
+    def test_the_hash_given_and_the_elements_differ_in_type
+      assert_equal({ 1 => 4, "a" => 1 }, [1, "a", 1].tally({ 1 => 2 }))
+      counts = { "x" => 1 }
+      [1, 2, 1].tally(counts)
+      assert_equal({ "x" => 1, 1 => 2, 2 => 1 }, counts)
+      assert_equal({ 1 => 2 }, [1, 1].tally({}))
+      assert_equal({ a: 3, b: 1 }, tally_onto({ a: 1 }))
+      assert_equal({ 1 => 3, 2 => 1 }, (1..2).tally({ 1 => 2 }))
+    end
+  end
+end

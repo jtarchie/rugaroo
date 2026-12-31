@@ -133,6 +133,7 @@ func parseFile(ctx context.Context, p *parser.Parser, name string, src []byte, o
 		f.lastLinePrints = lowerLastLine(f.Root)
 		lowerProcParams(f.Root)
 		lowerProcKeywords(f.Root)
+		lowerMultiYield(f.Root)
 	}
 	f.indexComments(res.Comments)
 	if origin != originPrelude {

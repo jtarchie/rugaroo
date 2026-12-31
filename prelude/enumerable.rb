@@ -743,14 +743,15 @@ module Enumerable
 
   # Keeps the block's truthy results.
   #: [U] () { (E) -> U? } -> Array[U]
-  def filter_map
-    out = [] #: Array[U]
-    each do |x|
-      v = yield(x)
-      out << v if v
-    end
-    out
-  end
+  def filter_map = %x{
+    out := &Array[U]{}
+    for x := range self.Each() {
+      if v := blk(x); rbTruthyRef(v) {
+        out.s = append(out.s, *v)
+      }
+    }
+    return out
+  }
 
   #: () { (E) -> bool } -> [Array[E], Array[E]]
   def partition

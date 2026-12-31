@@ -144,6 +144,10 @@ puts f(**h)
 #: (b: Integer) -> Integer
 def f(b: 1) = b
 puts f(b: 2)
+-- lambda_of_two_given_a_pair.rb --
+# error: main.rb:3: wrong number of arguments (given 1, expected 2): &kv is a lambda, which takes a yielded Array as one argument
+kv = ->(k, v) { v == 1 }
+p({ a: 1 }.any?(&kv))
 -- identity_string_key.rb --
 # error: main.rb:4: compare_by_identity on Hash[String, Integer] is not supported: a String is a value here, so two equal ones cannot be told apart; key by an object, a Symbol or an Integer
 # it matched by content, one entry where MRI has two (decision 444)

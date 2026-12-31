@@ -226,6 +226,7 @@ func (f *fctx) genCall(n *parser.CallNode, expected Type) expr {
 	if e, ok := f.recAbsent(n); ok {
 		return e
 	}
+	defer f.orderOperands(n)()
 	e := f.genCall0(n, expected)
 	if t := f.recRead(n); t != nil && !typeEq(e.typ, t) && (isAny(stripOpt(e.typ)) || e.nilable) {
 		// a record's field (infer_record.go): the untyped value read, converted to what every source put there
@@ -309,6 +310,7 @@ func (f *fctx) genCall0(n *parser.CallNode, expected Type) expr {
 		return recv
 	}
 	f.noteElems(n)
+	n = f.tallyInto(n, recv.typ)
 	f.widenIvarElem(n)
 	if e, ok := f.genInstanceEval(n, recv); ok {
 		return e

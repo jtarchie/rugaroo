@@ -780,7 +780,7 @@ func (f *fctx) genClosure(n parser.Node, block parser.Node, sig *BlockSig, env m
 			if code, ok := f.objectBlockArg(n, b, sig, env, self); ok {
 				return code
 			}
-			return f.genClosure(n, f.blockArgBlock(b, f.methodRefArity(b, params, sig.Rest)), sig, env)
+			return f.genClosure(n, f.blockArgBlock(n, b, f.blockValues(n, b, params, sig.Rest)), sig, env)
 		}
 		if untypedRest(params, sig.Rest) && self == nil { // `super(&:<=)` into a gem's untyped &block
 			return goExpr(f.symbolProcAny(sym.Unescaped.Value))
@@ -1161,7 +1161,7 @@ func (f *fctx) genSelfValueIter(n *parser.CallNode, e *entry, recv expr, t tail)
 		return
 	}
 	f.genIterLoop(n, e, recv)
-	f.applyTail(n, recv, t)
+	f.applyTail(n, f.eachValue(e.M, recv), t)
 }
 
 // genBrokenIterLoop is a gem's `r.times do ... break ... end` as a value (prime's miller_rabin_test): the receiver when
@@ -1175,7 +1175,7 @@ func (f *fctx) genBrokenIterLoop(n *parser.CallNode, e *entry, recv expr, t tail
 	f.genIterLoop(n, e, recv)
 	f.iterBroke = nil
 	if ended {
-		f.assignTo(goExpr(res), f.coerceX(n, recv, TAny{}))
+		f.assignTo(goExpr(res), f.coerceX(n, f.eachValue(e.M, recv), TAny{}))
 	}
 	if bt.used {
 		f.label(bt.label)
@@ -1454,7 +1454,7 @@ func (f *fctx) genIterLoop(n *parser.CallNode, e *entry, recv expr) {
 	blk, ok := n.Block.(*parser.BlockNode)
 	if ba, isArg := n.Block.(*parser.BlockArgumentNode); isArg && !f.isBlockParam(ba.Expression) {
 		// `2.times(&pr)` for a Proc value that is not the method's own &block: `{ |x| pr.call(x) }`, as genClosure does
-		blk, ok = f.blockArgBlock(ba, len(yields)), true
+		blk, ok = f.blockArgBlock(n, ba, f.blockValues(n, ba, yields, false)), true
 	}
 	if !ok {
 		f.forwardIter(n, call, yields)

@@ -50,8 +50,11 @@ type (
 		Rest        bool       // the last param is a `*rest`'s element type; the Go func is variadic (decision 152)
 		Self        Type       // non-nil: a Proc (or block) that escaped, taking `self` as a leading Go param (decision 164)
 		Curry       curryAt    // set on a Proc that curry made
+		Opt         optArgs    // a Method's F, or its to_proc: whether the method takes more arguments than Params (decision 141)
 		SelfPending pendingKey // the inference key Self's type is recorded under (decision 164)
 	}
+	// optArgs says a method takes optional, rest or keyword arguments past the required ones.
+	optArgs int8
 	// TAny is `untyped`. Unknown marks one that is not known yet in an inference round (docs/research/inference-2026-11.md):
 	// the same `any` in Go, but below every type in join, where untyped is above them all.
 	TAny struct{ Unknown bool }
@@ -66,6 +69,11 @@ type (
 	TUnion struct{ Members []Type }
 	// TStrBuf is a String appended to through an alias: Go's *StrBuf, shared by pointer (decision 543).
 	TStrBuf struct{}
+)
+
+const (
+	optRuby optArgs = iota + 1 // a method written in Ruby: its arity counts the required ones
+	optC                       // a core method, which stands for a C one: its arity is -1
 )
 
 func (t TClass) String() string {
@@ -371,7 +379,7 @@ func subst(t Type, env map[string]Type) Type {
 		for i, p := range t.Params {
 			ps[i] = subst(p, env)
 		}
-		return TFunc{Params: ps, Ret: subst(t.Ret, env), Proc: t.Proc, Rest: t.Rest, Self: subst(t.Self, env), SelfPending: t.SelfPending, Src: t.Src, Curry: t.Curry}
+		return TFunc{Params: ps, Ret: subst(t.Ret, env), Proc: t.Proc, Rest: t.Rest, Self: subst(t.Self, env), SelfPending: t.SelfPending, Src: t.Src, Curry: t.Curry, Opt: t.Opt}
 	case TUnion:
 		ms := make([]Type, len(t.Members))
 		for i, m := range t.Members {

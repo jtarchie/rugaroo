@@ -7215,4 +7215,119 @@ module ControlTests
       assert_equal %w[yes yes string nil], [CaseYes.new, 1, "a", nil].map { |v| case_literals(v) }
     end
   end
+
+  # Operands run left to right, whatever a later one assigns or calls (decision 98).
+  class EvalOrderTest < Minitest::Test
+    class OrderBox
+      attr_accessor :v, :kids
+
+      def initialize(v)
+        @v = v
+        @kids = []
+      end
+
+      def bump(n) = @v += n
+      def twice = yield(@v, bump(1), @v)
+      def list = [@v, bump(1), @v]
+      def sum = @v + bump(10)
+      def pairs = { @v => bump(1), last: @v }
+      def range = @v..bump(3)
+      def sent = [@v, send(:bump, 5), @v]
+      def in_block = [@v, [1, 2].sum { |x| @v += x }, @v]
+      def yielded = [@v, yield, @v]
+      def splats = [*@kids, @v, *@kids.push(@v), bump(1)]
+      def keywords(a: 1, b: 2) = [a, b, @v]
+      def with_keywords = keywords(a: @v, b: bump(4))
+      def op_call = @v += bump(5)
+      def op_write = @v += (@v = 7)
+
+      def returned
+        return @v, bump(1), @v
+      end
+    end
+
+    def order_pair(a, b) = [a, b]
+
+    def test_a_local_assigned_by_a_later_operand
+      i = 1
+      assert_equal 3, i + (i += 1)
+      assert_equal 53, i * 2 + (i += 5) * i
+      assert_equal [7, 8, 8], [i, i += 1, i]
+      assert_equal [false, true, -1], [i == (i += 1), i < (i += 1), i <=> (i += 1)]
+      assert_equal [11, 12], order_pair(i, i += 1)
+      assert_equal 13, i.clamp(i += 1, i += 1)
+      assert_equal 14..16, i..(i += 2)
+      assert_equal 1, -i + (i += 1)
+      assert_equal "171818", i.to_s + (i += 1).to_s + i.to_s
+      assert_equal({ a: [18, 19] }, { a: [i, i += 1] })
+      assert_equal "19 20", format("%d %d", i, i += 1)
+      s = "a"
+      assert_equal "ab", s + (s = "b")
+      assert_equal "bbcbc", s + (s += "c") + s
+      f = 1.5
+      assert_in_delta 4.0, f + (f = 2.5)
+      w = [1, 2]
+      assert_equal [1, 9, 9], w.first(1) + (w = [9]) + w
+    end
+
+    def test_a_local_a_block_assigns
+      i = 1
+      inc = -> { i += 1 }
+      assert_equal 3, i + inc.call
+      assert_equal [2, 3, 3], [i, inc.call, i]
+      assert_equal [3, 4], order_pair(i, inc.call)
+      c = 0
+      assert_equal [3, 10], [3, 4].map { |q| c + (c += q) }
+    end
+
+    def test_an_ivar_a_call_assigns
+      b = OrderBox.new(1)
+      assert_equal 12, b.sum
+      assert_equal [11, 12, 12], b.list
+      assert_equal({ 12 => 13, last: 13 }, b.pairs)
+      assert_equal 13..16, b.range
+      assert_equal [16, 21, 21], b.sent
+      assert_equal [21, 46, 24], b.in_block
+      assert_equal [24, 0, 0], b.yielded { b.v = 0 }
+      assert_equal [0, 0, 1], b.splats
+      assert_equal [1, 5, 5], b.with_keywords
+      assert_equal [5, 6, 6], b.returned
+      assert_equal [6, 7, 7], b.twice { |x, y, z| [x, y, z] }
+      assert_equal 19, b.op_call
+      assert_equal 26, b.op_write
+      assert_equal 23, b.v - (b.v = 3)
+    end
+
+    def test_an_object_a_later_operand_changes
+      h = {}
+      assert_equal 5, h.size + (h[:a] ||= 5)
+      assert_equal 8, h.size + (h[:b] = 7)
+      assert_equal 7, h.size + (h.delete(:a) || 0)
+      xs = [1]
+      assert_equal 3, xs.size + xs.push(1).size
+      assert_equal 4, xs.push(1).size + (xs.empty? ? 0 : xs.shift)
+      s = +"a"
+      assert_equal %w[ab ab], [s, s << "b"]
+      assert_equal 5, s.size + (s << "c").size
+    end
+
+    def test_op_assign_and_index
+      y = 1
+      y += (y = 10)
+      assert_equal 11, y
+      a = [1, 2, 3]
+      j = 0
+      a[j] = (j += 1)
+      assert_equal [1, 2, 3], a
+      j = 0
+      a[j] += (j += 1)
+      assert_equal [2, 2, 3], a
+      a[j], j = 9, 0
+      assert_equal [2, 9, 3], a
+      a[j], a[j += 1] = a[j], a[0]
+      assert_equal [9, 2, 3], a
+      a[0], a[2] = a[2], a[0]
+      assert_equal [3, 2, 9], a
+    end
+  end
 end

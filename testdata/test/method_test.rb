@@ -975,3 +975,87 @@ module MethodTests
     end
   end
 end
+
+module MethodTests
+  # A Method given as a block takes every value yielded, its optional and rest parameters too (decision 141).
+  class MethodBlockTest < Minitest::Test
+    def setup = @log = []
+
+    def rest(*a) = @log << a
+    def opt(a, b = 7) = @log << [a, b]
+    def kw(a, k: 5) = @log << [a, k]
+    def req(a) = @log << a
+
+    def test_each
+      [3, 4].each(&method(:rest))
+      m = method(:opt)
+      [3, 4].each(&m)
+      k = method(:kw)
+      [3].each(&k)
+      q = method(:req)
+      [9].each(&q)
+      assert_equal [[3], [4], [3, 7], [4, 7], [3, 5], 9], @log
+    end
+
+    def test_puts_as_a_block
+      m = method(:puts)
+      out, = capture_io { [3, 4].each(&m) }
+      assert_equal "3\n4\n", out
+    end
+
+    def test_two_values
+      m = method(:opt)
+      r = method(:rest)
+      %w[a b].each_with_index(&m)
+      %w[a].each_with_index(&r)
+      %w[a b].each_with_index.map(&m)
+      { a: 1 }.each(&r)
+      assert_equal [["a", 0], ["b", 1], ["a", 0], ["a", 0], ["b", 1], [[:a, 1]]], @log
+    end
+
+    def test_to_proc_and_map
+      m = method(:opt)
+      pr = m.to_proc
+      pr.call(1)
+      pr.call(1, 2)
+      [5].map(&pr)
+      m.unbind.bind(self).call(6, 8)
+      assert_equal [[1, 7], [1, 2], [5, 7], [6, 8]], @log
+      assert_equal [-2, -1, -1], [pr.arity, method(:rest).to_proc.arity, "ab".method(:center).to_proc.arity]
+    end
+
+    def test_compose
+      size = ->(a) { a.size }
+      add = ->(x) { x + 1 }
+      assert_equal [1, 2], [(method(:rest) >> size).call(3), (method(:opt) << add).call(3).size]
+      assert_equal [[3], [4, 7]], @log
+      assert_equal 3, (add >> method(:opt)).call(4).size
+    end
+
+    def test_match
+      m = /(\d)/.method(:match)
+      assert_equal ["1", nil, true], [m.call("a1")[1], m.call("zz"), /x/.method(:match?).call("x")]
+      assert_equal ["1", nil, "3"], %w[a1 b c3].map(&m).map { |r| r && r[1] }
+      q = "a1".method(:match)
+      assert_equal "1", q.call(/\d/)[0]
+    end
+
+    def make_block
+      @log << :make
+      ->(x) { @log << x }
+    end
+
+    def test_a_block_expression_runs_once
+      [1].map(&make_block)
+      [2].each(&make_block)
+      assert_equal [:make, 1, :make, 2], @log
+    end
+
+    def test_splat_call
+      m = method(:opt)
+      m.call(*[1, 2])
+      m[*[4]]
+      assert_equal [[1, 2], [4, 7]], @log
+    end
+  end
+end

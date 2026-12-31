@@ -33,6 +33,7 @@ import (
 
 // Compiler holds the whole program: the prelude and the user files, one closed world.
 type Compiler struct {
+	orderGraph *callGraph // what each def assigns and calls, for operands' order (evalorder.go)
 	// grouped state; fields are promoted, so c.name still works
 	accessorAny  map[string]bool   // anyClassHasAccessor's memo, valid for len(classList) == accessorAnyN
 	inputs       map[string]string // every file read from disk beyond the sources, by path -> content hash ("" absent): the inference cache's manifest (decision 430)

@@ -2,7 +2,7 @@
 
 # GC.start is runtime.GC(); core, as MRI's (Benchmark.bmbm and WeakRef tests call it).
 module GC
-  #: () -> void
+  #: () -> nil
   def self.start = %x{ runtime.GC() }
 end
 

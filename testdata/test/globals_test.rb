@@ -115,3 +115,36 @@ module GlobalsTests
     end
   end
 end
+
+module GlobalsTests
+  # A send in a frame that keeps $_ still has its own value (decision 459).
+  class SentInLastLineFrameTest < Minitest::Test
+    def test_a_literal_name
+      $_ = "line"
+      x = "a".send(:upcase)
+      y = "b".public_send("center", 5, "-")
+      z = [3, 1].__send__(:sort).first
+      assert_equal ["A", "--b--", 1, "line"], [x, y, z, $_]
+    end
+
+    def test_a_literal_gets
+      io = StringIO.new("q\nr\n")
+      a = io.send(:gets)
+      assert_equal ["q\n", "q\n"], [a, $_]
+      io.send(:readline)
+      assert_equal "r\n", $_
+    end
+
+    def sent(m, io)
+      $_ = "old"
+      v = io.send(m)
+      w = [1].map { io.send(m) }
+      [v, w, $_]
+    end
+
+    def test_a_computed_name
+      assert_equal ["a\nb\n", [""], "old"], sent(:read, StringIO.new("a\nb\n"))
+      assert_equal ["a\n", ["b\n"], "b\n"], sent(:gets, StringIO.new("a\nb\n"))
+    end
+  end
+end

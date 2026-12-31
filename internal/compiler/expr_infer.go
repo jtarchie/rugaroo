@@ -12,7 +12,7 @@ import (
 // widenSeed is an unannotated `x = [1, 2]`'s element type, for later writes to widen (decision 193): in pass 1 the
 // local is Array[untyped] (Array[Array[untyped]] for a literal of Arrays whose rows are written, decision 551) so any write is evidence; in pass 2 it is what the evidence joined to. nil otherwise.
 func (f *fctx) widenSeed(n *parser.LocalVariableWriteNode, ann Type, exp *Type) Type {
-	if hn, ok := n.Value.(*parser.HashNode); ok && (f.lenient() || f.localCalled(n.Name, "[]=", "store")) { // user code too: a Hash literal its later writes widen (decision 366)
+	if hn, ok := n.Value.(*parser.HashNode); ok && (f.lenient() || f.localStored(n.Name)) { // user code too: a Hash literal its later writes widen (decision 366)
 		return f.widenHashSeed(n, hn, ann, exp)
 	}
 	if fill, ok := f.filledArray(n.Value); ok && ann == nil && *exp == nil {
@@ -504,6 +504,72 @@ func (f *fctx) noteIndexWrite(recv parser.Node, args *parser.ArgumentsNode, valu
 	if value != nil {
 		f.noteElem(open, &elems[1], value)
 	}
+}
+
+// localStored reports that the scope stores into the local Hash name.
+func (f *fctx) localStored(name string) bool {
+	return f.localCalled(name, "[]=", "store") || f.localTallied(name)
+}
+
+// localTallied reports an `xs.tally(name)` in the scope being compiled, which stores into the local.
+func (f *fctx) localTallied(name string) bool {
+	var body parser.Node = f.f.Root
+	if f.m != nil && f.m.Node != nil {
+		body = f.m.Node.Body
+	}
+	return walkNode(body, func(x parser.Node) (bool, bool) {
+		c, ok := x.(*parser.CallNode)
+		if !ok {
+			return false, !opensScope(x)
+		}
+		if c.Name != "tally" || len(callArgs(c)) != 1 {
+			return false, true
+		}
+		h, ok := callArgs(c)[0].(*parser.LocalVariableReadNode)
+		return ok && h.Name == name, true
+	})
+}
+
+// tallyInto is `xs.tally(h)` on a receiver of type rt, which stores each element of xs in h: evidence for a local's Hash
+// literal, as `h[x] = 1` is, and a literal argument takes xs's elements as keys beside its own.
+func (f *fctx) tallyInto(n *parser.CallNode, rt Type) *parser.CallNode {
+	args := callArgs(n)
+	if n.Name != "tally" || len(args) != 1 || n.Block != nil {
+		return n
+	}
+	if tt, ok := rt.(TTuple); ok && len(tt.Elems) > 0 { // `[1, "a"]`
+		rt = TClass{C: f.c.classes["Array"], Args: []Type{joinAllUnion(tt.Elems)}}
+	}
+	rc, ok := rt.(TClass)
+	if !ok {
+		return n
+	}
+	e := rc.C.lookup("tally")
+	if e == nil || e.M.File == nil || !e.M.File.isPrelude() {
+		return n
+	}
+	elem := subst(e.Env["E"], envOf(rc.C, rc.Args))
+	if elem == nil || mentionsVar(elem) {
+		return n
+	}
+	integer := TClass{C: f.c.classes["Integer"]}
+	switch h := args[0].(type) {
+	case *parser.LocalVariableReadNode:
+		if info := f.localInfo(h.Name); f.pass == 1 && info != nil && info.open && info.seeded && isClass(stripOpt(info.typ), "Hash") {
+			info.elems[0] = append(info.elems[0], elem)
+			info.elems[1] = append(info.elems[1], integer)
+		}
+	case *parser.HashNode:
+		ht, ok := f.probeType(h, nil).(TClass)
+		if !ok || len(h.Elements) == 0 || len(ht.Args) != 2 || typeEq(ht.Args[0], elem) || isAny(ht.Args[0]) {
+			return n
+		}
+		wide := TClass{C: ht.C, Args: []Type{joinUnion(ht.Args[0], elem), ht.Args[1]}}
+		c := *n
+		c.Arguments = &parser.ArgumentsNode{Location: h.Location, Arguments: []parser.Node{&exprNode{Node: h, e: f.genExpr(h, wide)}}}
+		return &c
+	}
+	return n
 }
 
 // memoParam is the index of the block param an open literal argument binds: `each_with_object({}) { |x, acc| }` and
