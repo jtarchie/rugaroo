@@ -217,6 +217,9 @@ func specLocal(n parser.Node) (string, uint32, bool) {
 	return "", 0, false
 }
 
+// noScope is a depth no local is at; one block in, it is that block's own.
+const noScope = ^uint32(0)
+
 // rewriteLocals is a copy of n in which use replaces each use of a local of the scope depth levels out.
 func rewriteLocals(n parser.Node, depth uint32, use func(parser.Node) parser.Node) parser.Node {
 	if n == nil {
@@ -404,7 +407,7 @@ func (c *Compiler) specIteration(ctx context.Context, f *File, loop *parser.Call
 				Value: rewriteLocals(row[i], 0, func(n parser.Node) parser.Node { return n })})
 		}
 	}
-	body := rewriteLocals(&parser.BlockNode{Location: blk.Location, Body: blk.Body}, ^uint32(0), func(n parser.Node) parser.Node {
+	body := rewriteLocals(&parser.BlockNode{Location: blk.Location, Body: blk.Body}, noScope, func(n parser.Node) parser.Node {
 		name, _, _ := specLocal(n)
 		if lit := at[name]; lit != nil {
 			return lit

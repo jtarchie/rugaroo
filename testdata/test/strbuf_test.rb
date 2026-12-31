@@ -630,4 +630,65 @@ module StrbufTests
       assert_equal %w[ab ab], [o.out, k]
     end
   end
+
+  class ShiftWriter
+    attr_accessor :s
+
+    def initialize = @s = +"x"
+
+    def go(v)
+      self.s <<= v
+      @s <<= "!"
+      self
+    end
+  end
+
+  # `x <<= v` is `x = x << v`: the String every name holds is appended to (#163).
+  class ShiftWriteTest < Minitest::Test
+    def test_local_and_its_alias
+      s = +"a"
+      u = s
+      u <<= "b"
+      assert_equal %w[ab ab], [s, u]
+      t = +"m"
+      [1, 2].each { |i| t <<= i.to_s }
+      assert_equal "m12", t
+    end
+
+    def test_ivar_and_attribute
+      w = ShiftWriter.new
+      held = w.s
+      w.go("y")
+      w.s <<= "z"
+      assert_equal ["xy!z", "xy!z"], [held, w.s]
+    end
+
+    def test_element
+      h = { a: +"p" }
+      z = h[:a]
+      h[:a] <<= "r"
+      list = [+"a", +"b"]
+      first = list[0]
+      list[0] <<= "z"
+      assert_equal "pr", z
+      assert_equal "pr", h[:a]
+      assert_equal %w[az b], list
+      assert_equal "az", first
+      bits = { n: 1 }
+      by = 3
+      bits[:n] <<= by
+      assert_equal({ n: 8 }, bits)
+    end
+
+    def test_other_receivers
+      a = [1]
+      b = a
+      a <<= 2
+      n = 1
+      n <<= 3
+      k = 2
+      n <<= k
+      assert_equal [[1, 2], 32], [b, n]
+    end
+  end
 end

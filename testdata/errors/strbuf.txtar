@@ -442,15 +442,6 @@ class Pg
 end
 Pg.new.add("a")
 p Pg.log
--- strbuf_attr_op_shl.rb --
-# error: main.rb:7: undefined method << for String: Strings are immutable in rugaroo
-class Pg
-  attr_accessor :out
-  def initialize = @out = +"a"
-end
-o = Pg.new
-o.out <<= "b"
-p o.out
 -- strbuf_ivar_reader_dynamic.rb --
 # warning: whose uses rugaroo cannot type, so calls on it are dynamic (decision 619)
 class Pg

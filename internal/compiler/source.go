@@ -137,6 +137,9 @@ func parseCode(ctx context.Context, p *parser.Parser, name string, src []byte, o
 		lowerEmbeddedVars(f.Root)
 		lowerLoadStatements(f.Root)
 		lowerFreshBangs(f.Root)
+		if bytes.Contains(src, []byte("<<=")) {
+			lowerShiftWrites(f.Root)
+		}
 		if mainSelf {
 			f.unsetMainIvars = lowerMainIvars(f.Root)
 		}
