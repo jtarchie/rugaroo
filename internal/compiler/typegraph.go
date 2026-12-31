@@ -3924,6 +3924,9 @@ func (g *typeGraph) userCoerce(m *Method, n *parser.CallNode, rc TClass, args []
 // numericMix is the compiler's numericMix: Integer and Float operands give a Float (div an Integer), an Integer or Float
 // with a union of them gives that union.
 func (g *typeGraph) numericMix(rc TClass, name string, args []Type) (Type, bool) {
+	if name == "clamp" && len(args) == 1 && args[0] != nil && isNumeric(rc) && clampMixes(args[0], rc) {
+		return TAny{}, true
+	}
 	if !mixedArith[name] || len(args) != 1 || args[0] == nil || !isNumeric(rc) {
 		return nil, false
 	}

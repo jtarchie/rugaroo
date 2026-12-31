@@ -1352,6 +1352,23 @@ func rbCmpFailed(a, b any) Integer {
 	panic(rbCmpErr(a, b))
 }
 
+// rbCmpNil is an untyped a <=> b, nil where MRI's is; rbCmpFailed keeps its own copy, which every program carries.
+func rbCmpNil(a, b any) rbOpt[Integer] {
+	if x, ok := a.(Integer); ok {
+		if y, ok := b.(Integer); ok {
+			return rbSome(x.Op_cmp(y))
+		}
+	}
+	if c, ok := a.(interface{ DynOp_cmp(...any) any }); ok {
+		r, ok := rbUnbox(c.DynOp_cmp(b)).(Integer)
+		return rbOpt[Integer]{r, ok}
+	}
+	if rbDescOf(a) != nil {
+		return rbModuleSpaceship(a, b)
+	}
+	return rbOpt[Integer]{}
+}
+
 // rbCmpErr is MRI's rb_cmperr, raised where <=> answered nil: it
 // inspects immediates and Floats and names the class of anything else.
 func rbCmpErr(a, b any) *ArgumentError {

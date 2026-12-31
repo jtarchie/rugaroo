@@ -282,6 +282,9 @@ func (f *fctx) numericMix(n parser.Node, recv expr, e *entry, args []parser.Node
 	}
 	args = f.untypedOrder(recv, e, args, block)
 	m := e.M
+	if x, ok := f.clampMixed(n, recv, m, args, block); ok {
+		return x
+	}
 	if _, kw := lastArg(args).(*parser.KeywordHashNode); kw || !isNumeric(recv.typ) || block != nil || len(args) == 0 || len(args) != len(m.Params) { // `k: v` goes to the method's keyword twin
 		return f.callEntry(n, e, recv, args, block)
 	}
@@ -449,6 +452,10 @@ func (f *fctx) rbNumCall(n parser.Node, m *Method, recv ast.Expr, args []ast.Exp
 	for _, a := range append([]ast.Expr{recv}, args...) {
 		boxed = append(boxed, &ast.CompositeLit{Type: id("rbNum"), Elts: []ast.Expr{a}})
 	}
+	return f.rbNumCallOf(n, m, boxed)
+}
+
+func (f *fctx) rbNumCallOf(n parser.Node, m *Method, boxed []ast.Expr) expr {
 	code := ast.Expr(callOf(&ast.IndexExpr{X: goExpr(freeFuncName(m)), Index: ast.NewIdent("rbNum")}, boxed...))
 	if v, ok := m.Ret.(TVar); ok && v.Name == "Self" {
 		return expr{x: selX(code, "v"), typ: TAny{}}
@@ -457,6 +464,27 @@ func (f *fctx) rbNumCall(n parser.Node, m *Method, recv ast.Expr, args []ast.Exp
 		f.errorf(n, "%s with an Integer and a Float is not supported", m.Name)
 	}
 	return expr{x: code, typ: m.Ret}
+}
+
+// clampMixed is `x.clamp(1..3.5)`: a number and a Range whose ends are not all of its class, compared as rbNums; the answer
+// may be an end, so it is untyped (decision 637).
+func (f *fctx) clampMixed(n parser.Node, recv expr, m *Method, args []parser.Node, block parser.Node) (expr, bool) {
+	if m.Name != "clamp" || m.Owner != f.c.classes["Comparable"] || !isNumeric(recv.typ) || len(args) != 1 || block != nil || isSplat(args[0]) {
+		return expr{}, false
+	}
+	tw := m.Owner.lookup("__clamp_1").M
+	f.c.resolveMethod(tw)
+	if !clampMixes(f.probeType(args[0], nil), recv.typ) {
+		return expr{}, false
+	}
+	r := f.genExpr(args[0], nil)
+	return f.rbNumCallOf(n, tw, []ast.Expr{&ast.CompositeLit{Type: id("rbNum"), Elts: []ast.Expr{f.coerce(n, recv, TAny{})}}, goCall("rbNumRange", "", xOf(r))}), true
+}
+
+// clampMixes reports an argument of a number's clamp that is a Range of anything but the number's own class.
+func clampMixes(arg, num Type) bool {
+	el := rangeElem(arg)
+	return el != nil && !typeEq(el, num)
 }
 
 // isFloatInfinity is the constant Float::INFINITY.

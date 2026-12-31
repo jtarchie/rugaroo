@@ -343,16 +343,14 @@ module Comparable
     hi_less = r.__endless?
     raise ArgumentError, "cannot clamp with an exclusive range" if r.exclude_end? && !hi_less
 
-    lo = r.begin
-    hi = r.end
-    raise ArgumentError, "min argument must be less than or equal to max argument" if !lo_less && !hi_less && (lo <=> hi) > 0
+    raise ArgumentError, "min argument must be less than or equal to max argument" if !lo_less && !hi_less && (r.begin <=> r.end) > 0
 
     unless lo_less
-      c = self <=> lo
+      c = self <=> r.begin
       return self if c.zero?
-      return lo if c.negative?
+      return r.begin if c.negative?
     end
-    return hi if !hi_less && (self <=> hi) > 0
+    return r.end if !hi_less && (self <=> r.end) > 0
 
     self
   end

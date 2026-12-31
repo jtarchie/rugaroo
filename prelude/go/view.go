@@ -1550,32 +1550,18 @@ func rbViewGrep(name string, s rbView, args []any) (any, bool) {
 	return rbViewFrom(s, out), true
 }
 
-// rbRangeSlice is __slice on an Integer Range held untyped, of either instantiation (an end may be nil: Range[Integer?]).
+// rbRangeSlice is __slice on a Range held untyped, of any instantiation.
 func rbRangeSlice(a any, n Integer) (*Tuple2[Integer, Integer], bool) {
-	switch r := a.(type) {
-	case *Range[Integer]:
+	if r, ok := rbIndexRangeOf(a); ok {
 		return Range___Slice[Integer](r, n), true
-	case *Range[rbOpt[Integer]]:
-		return Range___Slice[rbOpt[Integer]](r, n), true
-	case *Range[any]: // a gem's `lines[0...(tok.line - 1)]` with an untyped bound (rubocop's FrozenStringLiteral; decision 444)
-		if x, ok := (*Range[Integer])(nil).rbFrom(r); ok {
-			return Range___Slice[Integer](x, n), true
-		}
 	}
 	return nil, false
 }
 
 // rbRangeSpan is __span, as rbRangeSlice.
 func rbRangeSpan(a any, n Integer) (*Tuple2[Integer, Integer], bool) {
-	switch r := a.(type) {
-	case *Range[Integer]:
+	if r, ok := rbIndexRangeOf(a); ok {
 		return Range___Span[Integer](r, n), true
-	case *Range[rbOpt[Integer]]:
-		return Range___Span[rbOpt[Integer]](r, n), true
-	case *Range[any]: // a gem's `lines[0...(tok.line - 1)]` with an untyped bound (rubocop's FrozenStringLiteral; decision 444)
-		if x, ok := (*Range[Integer])(nil).rbFrom(r); ok {
-			return Range___Span[Integer](x, n), true
-		}
 	}
 	return nil, false
 }

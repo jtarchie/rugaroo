@@ -86,6 +86,9 @@ func (c *Compiler) emitProgram() {
 	if c.pruneGems { // stubRejected's stubs raise it, and they are written after the prune (decision 324)
 		c.decl(varDeclOf("_", nil, id("NewNotImplementedError")), true, "")
 	}
+	if num := c.classes["Numeric"]; num != nil && len(num.numericUsers) > 0 || c.noPrune || c.env.NoPrune { // a range may end at the program's own Numeric: without one, the pruner drops the case that names this
+		c.decl(typeDecl("OwnNumericI", "", dynIface("DynOp_cmp")), true, "")
+	}
 	based := map[*Class]bool{}
 	for _, cls := range c.classList {
 		if sup := cls.Super; cls.hashBase && !sup.family && sup.RubyName != "Hash" && !based[sup] {

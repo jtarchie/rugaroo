@@ -169,8 +169,12 @@ class SystemCallError < StandardError
   # is genNew's (sysErrorArgs).
   #: (String?, untyped) -> SystemCallError
   def self.__new_2(message, arg) = %x{
-    n, _ := rbUnbox(arg).(Integer)
     e := NewSystemCallError(nil)
+    if arg = rbUnbox(arg); arg == nil {
+      e.message = Ref("unknown error - " + rbDerefOrNil(message))
+      return e
+    }
+    n := rbIndexEnd(arg)
     e.__errno = rbSome(n)
     e.message = Ref(String(rbStrerror(int(n)) + " - " + string(rbDerefOrNil(message))))
     return e

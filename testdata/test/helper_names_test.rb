@@ -106,6 +106,7 @@ module HelperNamesTests
         def hi = "hi"
       end
       assert_equal "can't change permanent name", assert_raises(RuntimeError) { Held.set_temporary_name("fake<y>") }.message
+      assert_equal "no implicit conversion of Integer into String", assert_raises(TypeError) { mod.set_temporary_name([5, "a"][0]) }.message
       assert_equal "empty class/module name", assert_raises(ArgumentError) { mod.set_temporary_name("") }.message
       assert_raises(ArgumentError) { mod.set_temporary_name("Foo::Bar") }
     end

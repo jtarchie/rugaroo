@@ -6130,6 +6130,8 @@ module ControlTests
       assert_equal ["Invalid argument - x", "Invalid argument"], [Errno::EINVAL.new("x").message, Errno::EINVAL.new.message]
       assert_equal [42, -1, "Operation not permitted - message"],
                    [SystemCallError.new("message", 42).errno, SystemCallError.new("message", -1).errno, SystemCallError.new("message", 1).message]
+      assert_equal ["unknown error - message", nil], [SystemCallError.new("message", nil).message, SystemCallError.new("message", nil).errno]
+      assert_equal "no implicit conversion of String into Integer", assert_raises(TypeError) { SystemCallError.new("message", "x") }.message
       assert_equal 42, SystemCallError.new("message", 42).dup.errno
       exc = Errno::EINVAL.new("custom message", "location")
       assert_equal [Errno::EINVAL, "Invalid argument @ location - custom message"], [exc.class, exc.message]
