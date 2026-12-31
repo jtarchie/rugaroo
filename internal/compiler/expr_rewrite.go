@@ -496,6 +496,9 @@ func (f *fctx) genFoldOrLower(n *parser.CallNode, expected Type) (expr, bool) {
 	if e, ok := f.genFreezeData(n); ok {
 		return e, true
 	}
+	if e, ok := f.genLitFrozen(n); ok {
+		return e, true
+	}
 	if f.frozenFlagConst(n) {
 		return expr{x: goCall("Boolean", "", leaf("false")), typ: f.cls("Boolean")}, true
 	}
@@ -505,7 +508,7 @@ func (f *fctx) genFoldOrLower(n *parser.CallNode, expected Type) (expr, bool) {
 // frozenFlagConst: a Go constant when nothing can freeze (rbObjFrozenFlag is nil), so Go's inliner skips the writer's raise (decision 400).
 func (f *fctx) frozenFlagConst(n *parser.CallNode) bool {
 	return n.Name == "__frozen_flag?" && n.Receiver == nil && n.Arguments == nil && n.Block == nil && f.m != nil &&
-		!f.c.objFreeze() && slices.Contains(f.m.Owner.allAncestors(), f.c.classes["Struct"])
+		!f.c.freezables().has(f.m.Owner) && slices.Contains(f.m.Owner.allAncestors(), f.c.classes["Struct"])
 }
 
 // genScanMatches is `str.to_enum(:scan, re).map { Regexp.last_match }`, Ruby's idiom for every match's MatchData

@@ -245,7 +245,11 @@ type memoState struct {
 	privateInMemo       map[string][]*Class // memo of privateIn, valid while classList has privateInN classes
 	privateInN          int
 	dataFreezeMemo      int                           // dataFreeze: 0 unasked, 1 no, 2 yes
-	objFreezeMemo       int                           // objFreeze: 0 unasked, 1 no, 2 yes
+	freezeNameMemo      int                           // namesFreeze: 0 unasked, 1 no, 2 yes
+	freezableMemo       *freezable                    // freezables' answer
+	moduleHosts         map[*Class][]*Class           // runsOn, per module
+	initCalled          int                           // callsInitialize: 0 unasked, 1 no, 2 yes
+	freshMemo           map[*Method]map[int]bool      // freshWrites, per initialize
 	recMemo             map[pendingKey]recShape       // paramShape's answers, this compile
 	ivarNodes           map[parser.Node][]parser.Node // eachIvarName's nodes by body, this compile
 	srcCache            *fileCache                    // the compile's parsed source files, kept across its passes (decision 479)
@@ -1320,6 +1324,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	}
 	c.refineIvars()
 	tick("refine")
+	c.markFreezables()
 	c.markIvarBits() // ivars are final; inference below sees defined?(@x)'s String?
 	c.markValueClasses()
 	if opts.skipTests {

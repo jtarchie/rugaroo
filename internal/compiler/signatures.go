@@ -938,6 +938,10 @@ func (c *Compiler) hookClassFor(owner *Class, t Type) Type {
 // inheritRet gives m its parent's return, or leaves a def's to inferRet: the inherited return stands only if the
 // body's returns fit it (decision 564).
 func (c *Compiler) inheritRet(m *Method, e *entry) {
+	if m.Name == "initialize" && e.M.valueGen { // a Struct's own `super; freeze`: new answers the object, whatever this one's last value is
+		m.Ret, m.inferRet = TVoid{}, false
+		return
+	}
 	r := subst(e.M.Ret, e.Env)
 	if c.looseShown(m) { // a String would be a copy of the mutable String its body may answer
 		m.Ret = TAny{}

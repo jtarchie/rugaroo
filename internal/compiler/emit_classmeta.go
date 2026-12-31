@@ -455,24 +455,27 @@ func (c *Compiler) noteArgBoxes(args []Type) {
 // frozenField is the root struct's Kernel#freeze flag: lowercase with a trailing `_`, never an ivar's Go name.
 const frozenField = "frozen_"
 
-// objFreeze reports whether user or gem code names freeze at all: only then does a struct class carry the flag, so a
-// program that never freezes its objects pays no byte per object for it (decision 221).
-func (c *Compiler) objFreeze() bool {
-	if c.objFreezeMemo == 0 {
-		c.objFreezeMemo = 1
-		for _, uf := range c.userFiles {
-			if bytes.Contains(uf.Src, []byte("freeze")) { // ponytail: a textual scan; a call-site index would also skip comments
-				c.objFreezeMemo = 2
+// namesFreeze reports whether user or gem code names freeze, or make_shareable, at all: a program that does not freezes nothing.
+func (c *Compiler) namesFreeze() bool {
+	if c.freezeNameMemo == 0 {
+		c.freezeNameMemo = 1
+		files := slices.Clone(c.userFiles)
+		for _, e := range c.gemEvalFiles {
+			files = append(files, e.file)
+		}
+		for _, uf := range files {
+			if bytes.Contains(uf.Src, []byte("freeze")) || bytes.Contains(uf.Src, []byte("make_shareable")) { // a quick no: freezables looks at the calls
+				c.freezeNameMemo = 2
 				break
 			}
 		}
 	}
-	return c.objFreezeMemo == 2
+	return c.freezeNameMemo == 2
 }
 
-// carriesFrozen reports whether cls is a root struct class holding the freeze flag (rootFields).
+// carriesFrozen reports whether cls is a root struct class holding the freeze flag (rootFields): a call of the program may freeze an instance of it or of a subclass (decision 221).
 func (c *Compiler) carriesFrozen(cls *Class) bool {
-	return (c.objFreeze() || cls == c.classes["Data"] && c.dataFreeze()) && cls.isStruct() && !cls.universal && !cls.IsModule && !cls.byValue && !cls.hashBase &&
+	return (c.freezables().has(cls) || cls == c.classes["Data"] && c.dataFreeze()) && cls.isStruct() && !cls.universal && !cls.IsModule && !cls.byValue && !cls.hashBase &&
 		(cls.Super == nil || cls.Super.universal) && len(cls.TypeParams) == 0
 }
 
@@ -480,7 +483,7 @@ func (c *Compiler) carriesFrozen(cls *Class) bool {
 // declares and every subclass gets by embedding it, or nil for anything else, which Kernel#freeze leaves as it is.
 func (c *Compiler) emitFrozenFlag() {
 	var body []ast.Stmt
-	if c.objFreeze() || c.dataFreeze() {
+	if c.freezables().all || len(c.freezables().set) > 0 || c.dataFreeze() {
 		v, ok := id("v"), id("ok")
 		body = append(body, ifThen(define(xs(v, ok), &ast.TypeAssertExpr{X: id("a"), Type: goExpr("interface{ _FrozenFlag() *bool }")}), ok, retX(methodCall(v, "_FrozenFlag"))))
 	}

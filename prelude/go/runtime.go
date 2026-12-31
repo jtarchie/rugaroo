@@ -1601,6 +1601,8 @@ func rbWrapPanic(r any) any {
 		return NewRegexpError(Ref(String(e)))
 	case RxTimeout:
 		return NewRegexp_TimeoutError(Ref(String(e)))
+	case rbFrozenWrite:
+		return rbCaptureBacktrace(e.err())
 	}
 	if err, ok := r.(runtime.Error); ok {
 		msg := err.Error()
@@ -1995,6 +1997,30 @@ func rbFrozenCheck(p any) {
 
 func rbFrozenErr(p any) {
 	panic(NewFrozenError(Ref("can't modify frozen " + String(rbClassName(p)) + ": " + rbInspect(p))))
+}
+
+// rbFrozenWrite is what a write of a frozen obj's instance variable panics, as rbIntOverflowed is: a value keeps a
+// setter small enough to inline, and rbWrapPanic makes it the FrozenError (decision 221).
+type rbFrozenWrite struct{ obj any }
+
+func (w rbFrozenWrite) err() *FrozenError {
+	name := String(rbClassName(w.obj))
+	if d := rbDescOf(w.obj); d != nil { // a class object's own name is its class's, as MRI words it
+		name = "Class"
+		if d.descKind == "module" {
+			name = "Module"
+		}
+	}
+	err := NewFrozenError(Ref("can't modify frozen " + name + ": " + rbInspect(w.obj)))
+	err.receiver, err.has_receiver = w.obj, true // a call of __SetReceiver here would keep NameError's in every program
+	return err
+}
+
+// rbFrozenWriteCheck is the check of a write whose class does not say where self's flag is (a module's method).
+func rbFrozenWriteCheck(p any) {
+	if fl := rbObjFrozenFlag(p); fl != nil && *fl || fl == nil && rbIsFrozen(p) {
+		panic(rbFrozenWrite{p})
+	}
 }
 
 // rbIvarNames is Kernel#instance_variables: the ivars inspect would list (one not assigned yet reads as nil and is left out).

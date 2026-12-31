@@ -86,10 +86,10 @@ func (f *fctx) genIvarWrite1(n *parser.InstanceVariableWriteNode) expr {
 	if !fitsValue(val, iv.Type) && (!f.lenient() || !isAny(val.typ)) { // a gem's `@v = T.let(v, T.untyped)` converts where it lands (decision 225)
 		f.errorf(n, "cannot assign %s to %s, which is %s%s", val.typ, n.Name, iv.Type, noJoinReason(iv, val.typ))
 	}
-	val = f.checkFrozen(val)
+	val, to := f.checkFrozen(n, val, iv)
 	code := f.ivarCode(iv)
 	f.storing++
-	f.assignTo(code, f.coerceSiteX("ivar "+iv.Name, n, val, iv.Type))
+	f.assignTo(to, f.coerceSiteX("ivar "+iv.Name, n, val, iv.Type))
 	f.storing--
 	f.markIvar(iv)
 	return f.ivarWritten(n, iv, val, code)
@@ -288,8 +288,8 @@ func (f *fctx) genIvarExpr(n parser.Node) expr {
 		f.noteLoopWrite(ivarNarrowKey(n.Name), val.typ)
 		f.unnarrow(ivarNarrowKey(n.Name))
 		f.joinIvar(iv, val, nil) // the stored value is the operator's result, never a literal
-		val = f.checkFrozen(val)
-		f.assignTo(code, f.coerceSiteX("ivar "+iv.Name, n, val, iv.Type))
+		val, to := f.checkFrozen(n, val, iv)
+		f.assignTo(to, f.coerceSiteX("ivar "+iv.Name, n, val, iv.Type))
 		f.markIvar(iv)
 		if isOpt(iv.Type) && !isAny(stripOpt(iv.Type)) && !isOpt(val.typ) && !isNil(val.typ) && !isAny(val.typ) {
 			f.narrowIvar(iv)

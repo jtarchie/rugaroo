@@ -100,18 +100,32 @@ func (f *fctx) writesFrozen() bool {
 	return false
 }
 
-// checkFrozen raises MRI's FrozenError before the write of val to an ivar of a frozen Data; val runs first, as in Ruby.
-func (f *fctx) checkFrozen(val expr) expr {
-	if !f.writesFrozen() {
-		return val
+// checkFrozen raises MRI's FrozenError before the write n of val to iv of a frozen self; val runs first, as in Ruby. It
+// answers the value and where to store it.
+func (f *fctx) checkFrozen(n parser.Node, val expr, iv *Ivar) (expr, ast.Expr) {
+	self, to := goExpr(f.selfCode), f.ivarCode(iv)
+	data := f.writesFrozen()
+	if !data && (f.discover || iv.scratch || f.m != nil && f.m.valueGen || f.f != nil && f.f.isPrelude() ||
+		f.c.frozenCheck(f.owner, self) == nil || f.beforeFreeze(n)) {
+		return val, to
 	}
 	if !val.lit && !isSimpleX(val.x) && !isNil(val.typ) && !isVoid(val.typ) {
 		tmp := f.newTmp()
 		f.define(goExpr(tmp), nodeOf(val))
 		val.x = goExpr(tmp)
 	}
-	f.exprStmt(goCall("rbFrozenCheck", "", goExpr(f.selfCode)))
-	return val
+	switch {
+	case data:
+		f.exprStmt(goCall("rbFrozenCheck", "", self))
+	case f.m != nil && !f.c.isDirectMethod(f.m) && !iv.Owner.IsModule && f.c.flagged(iv.Owner): // self is generic or an interface: one call reaches both fields
+		obj := goExpr(f.newTmp())
+		f.define(obj, methodCall(self, "_"+iv.Owner.Name))
+		f.emitTree(frozenRaise(obj, self))
+		to = selX(obj, goFieldName(iv.Name))
+	default:
+		f.emitTree(f.c.frozenCheck(f.owner, self))
+	}
+	return val, to
 }
 
 // genFreezeData is the end of a Data's generated initialize: the frozen flag, where some write checks it.

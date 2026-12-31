@@ -238,7 +238,7 @@ func (c *Compiler) emitMethod0(m *Method) {
 	c.emitMethod1(m)
 }
 
-// emitAttrWriter is `attr_writer :x`'s method. A Data's raises first (decision 627).
+// emitAttrWriter is `attr_writer :x`'s method. A frozen object's raises first (decisions 221, 627).
 func (c *Compiler) emitAttrWriter(cls *Class, m *Method) {
 	iv := c.findIvar(cls, m.Attr)
 	path := ivarPathX(leaf("self"), iv)
@@ -252,6 +252,8 @@ func (c *Compiler) emitAttrWriter(cls *Class, m *Method) {
 	var check []ast.Stmt
 	if c.isData(cls) && c.dataFreeze() {
 		check = []ast.Stmt{exprS(goCall("rbFrozenCheck", "", ast.NewIdent("self")))}
+	} else if raise := c.frozenCheck(cls, leaf("self")); raise != nil && !m.File.isPrelude() {
+		check = []ast.Stmt{raise}
 	}
 	writer := func(oneLine bool, body ...ast.Stmt) {
 		c.decl(funcOf("(self *"+cls.Name+")", m.GoName, "", "v "+c.goType(m.Params[0].Type), "", append(append(check, body...), mark...)...), oneLine && check == nil, "")

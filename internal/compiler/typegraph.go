@@ -4257,6 +4257,9 @@ func (g *typeGraph) safeNav(m *Method, n *parser.CallNode, recv Type, args []Typ
 	if n.Receiver == nil || !n.IsSAFE_NAVIGATION() {
 		return nil, false
 	}
+	if _, sym := n.Block.(*parser.BlockArgumentNode); sym || n.Name == "freeze" || n.Name == "clone" {
+		g.noteRecv(m, n, recv) // markFreezers asks
+	}
 	var inner Type
 	switch r := recv.(type) {
 	case TOpt:
