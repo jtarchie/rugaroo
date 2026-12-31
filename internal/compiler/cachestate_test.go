@@ -101,7 +101,7 @@ func TestCacheState(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got inferCacheFile
-	err = json.Unmarshal(data, &got)
+	err = json.Unmarshal(data, &got) //nolint:musttag // as readInferCache does
 	if err != nil {
 		t.Fatal(err)
 	}
