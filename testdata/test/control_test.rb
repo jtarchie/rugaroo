@@ -7054,6 +7054,35 @@ module ControlTests
     end
   end
 
+  # two clauses bind the same name and only one reads it
+  class RescueUnusedTest < Minitest::Test
+    def test_second_unused
+      out = []
+      begin
+        raise "a"
+      rescue ArgumentError => e
+        out << "argument"
+      rescue => e
+        out << e.message
+      end
+      begin
+        raise "b"
+      rescue => e
+        out << "failed"
+      end
+      begin
+        raise "c"
+      rescue => e
+        [1].each { |e| out << e.to_s }
+      end
+      begin
+        raise "d"
+      rescue => e
+      end
+      assert_equal %w[a failed 1], out
+    end
+  end
+
   # `rescue` of a value: its ===, asked when an exception arrives (decision 624).
   class RescueValueTest < Minitest::Test
     #: (untyped) { () -> untyped } -> untyped
