@@ -430,7 +430,7 @@ type refineState struct {
 	floatWidened        *bool                       // options.floatWidened
 	noSharedArrays      bool                        // options.NoSharedArrays
 	sharedUsed          *bool                       // options.sharedUsed
-	sharedLits          map[litKey]bool             // the mixed literals built as Arrays (decision 655)
+	sharedLits          map[litKey]bool             // the mixed literals built as Arrays (decision 656)
 	sharedChanged       map[sharedPlace]bool        // the parameters whose Array, Hash or Set the program changes
 	setMerged           map[sharedPlace]bool        // the ones it calls merge on, which changes a Set
 	nilDeferUsed        *bool                       // options.nilDeferred: a typing kept by decision 440
@@ -562,7 +562,7 @@ type passState struct {
 	DynEvery       bool                // the pass emitted every dispatcher (errPruneIncomplete's fallback)
 	NoNilDefer     bool                // decision 440 off: the recompile after a nil error its dry runs did not see
 	NoFloatWiden   bool                // decision 652 off: the recompile after an error its typings may have made
-	NoSharedArrays bool                // decision 655 off: the recompile after an error its Arrays may have made
+	NoSharedArrays bool                // decision 656 off: the recompile after an error its Arrays may have made
 	Generic        map[pendingKey]bool // RUGAROO_INFER_GENERIC: the parameters the final pass types with a type parameter (decision 503)
 	Instances      []string            // generic instances to create before link, by instKey (decision 308)
 	WidenRedo      int                 // final passes rerun by noteWidenPending
@@ -575,8 +575,8 @@ type options struct {
 	dynEvery      bool          // out: that pass emitted every dispatcher
 	files         *fileCache    // parsed source files, for the compile's next rounds and passes (decision 479)
 	floatWidened  bool          // out: the last compile typed a container Float | Integer (decision 652)
-	sharedUsed    bool          // out: the last compile built a mixed literal as an Array (decision 655)
-	keepTypings   bool          // a compile that may fail (compileUntypedEdits): it never gives up decisions 652 and 655 to succeed
+	sharedUsed    bool          // out: the last compile built a mixed literal as an Array (decision 656)
+	keepTypings   bool          // a compile that may fail (compileUntypedEdits): it never gives up decisions 652 and 656 to succeed
 	nilDeferred   bool          // out: the last compile kept a typing decision 440's run-time checks allowed
 	purego        bool          // Fiddle's default backend whatever RUGAROO_CGO says: PreludeWhole type-checks without cgo (decision 426)
 	skipTests     bool          // a test_ method that fails to compile becomes a skip (SkippedTest) instead of an error
@@ -932,7 +932,7 @@ func compileRestarted(ctx context.Context, preludeFS fs.FS, sources []Source, op
 		}
 		if opts.sharedUsed && !opts.NoSharedArrays && !opts.keepTypings && errors.As(err, &ce) {
 			if opts.env.Timing {
-				fmt.Fprintf(os.Stderr, "rugaroo: compiling again with every mixed literal a tuple (decision 655): %v\n", err)
+				fmt.Fprintf(os.Stderr, "rugaroo: compiling again with every mixed literal a tuple (decision 656): %v\n", err)
 			}
 			opts.NoSharedArrays, shared = true, err
 			opts.strReset()

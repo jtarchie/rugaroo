@@ -3521,7 +3521,7 @@ module HashTests
     end
   end
 
-  # A method whose parameter is wider than the caller's Hash or Set changes the caller's own (decision 655).
+  # A method whose parameter is wider than the caller's Hash or Set changes the caller's own (decision 656).
   class HashChangedElsewhereTest < Minitest::Test
     #: (Hash[Symbol, untyped]) -> void
     def store(r)

@@ -4277,7 +4277,7 @@ module ArrayTests
   end
   PairStruct = Struct.new(:v)
 
-  # What a method does to the mixed Array it is given is done to the caller's Array (decision 655).
+  # What a method does to the mixed Array it is given is done to the caller's Array (decision 656).
   class PairChangedElsewhereTest < Minitest::Test
     def set(r) = (r[1] = [])
     def push(r) = r.push(9)
@@ -4357,7 +4357,7 @@ module ArrayTests
     end
   end
 
-  # flatten! of an Array typed as holding Arrays (decision 655).
+  # flatten! of an Array typed as holding Arrays (decision 656).
   class NestedInPlaceTest < Minitest::Test
     def flat(x) = x.flatten!
 

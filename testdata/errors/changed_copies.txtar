@@ -1,4 +1,4 @@
-A method that changes the container it is given, but gets a converted copy of one that cannot take its type (decision 655).
+A method that changes the container it is given, but gets a converted copy of one that cannot take its type (decision 656).
 
 -- annotated_tuple.rb --
 # warning: main.rb:4: main#w changes the Array it is given, but gets a copy of this tuple [Integer, String], so the change is lost here

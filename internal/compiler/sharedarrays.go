@@ -8,7 +8,7 @@ import (
 	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
-// Decision 655: a mixed literal is a tuple, a value, so whatever takes it as an Array gets a copy (decision 22). Where
+// Decision 656: a mixed literal is a tuple, a value, so whatever takes it as an Array gets a copy (decision 22). Where
 // the program changes that Array the change is lost. This pass walks back from every call in user code that changes an
 // Array to the literals it can change, through locals, parameters, instance variables, constants, returns and elements;
 // those literals are Arrays from the start. Methods are matched by name: a literal found too many is still the Array Ruby has.
@@ -571,7 +571,7 @@ func (f *fctx) sharedArg(n parser.Node, m *Method, p Param, a expr) {
 		return
 	}
 	if isTuple(a.typ) {
-		f.warn(n, "%s changes the Array it is given, but gets a copy of this tuple %s, so the change is lost here (annotate the variable, `#: Array[untyped]`; decision 655)", m, a.typ)
+		f.warn(n, "%s changes the Array it is given, but gets a copy of this tuple %s, so the change is lost here (annotate the variable, `#: Array[untyped]`; decision 656)", m, a.typ)
 		return
 	}
 	want, ok := stripOpt(p.Type).(TClass)
@@ -583,7 +583,7 @@ func (f *fctx) sharedArg(n parser.Node, m *Method, p Param, a expr) {
 		return
 	}
 	if f.c.noFloatWiden || !f.holdAs(n, want) {
-		f.warn(n, "%s changes the %s it is given, but gets a copy of this %s converted to %s, so the change is lost here (annotate the variable, `#: %s`; decision 655)", m, want.C.RubyName, have, want, want)
+		f.warn(n, "%s changes the %s it is given, but gets a copy of this %s converted to %s, so the change is lost here (annotate the variable, `#: %s`; decision 656)", m, want.C.RubyName, have, want, want)
 	}
 }
 
@@ -615,7 +615,7 @@ func (f *fctx) holdAs(n parser.Node, w Type) bool {
 }
 
 // flattenRecv: `xs.flatten!` puts what the Arrays in xs hold in their place, so xs holds anything: a literal is built so,
-// and a variable is asked to (decision 655).
+// and a variable is asked to (decision 656).
 func (f *fctx) flattenRecv(n *parser.CallNode) (expr, bool) {
 	if n.Name != "flatten!" || f.lenient() || f.c.noFloatWiden || f.f == nil || f.f.isPrelude() {
 		return expr{}, false
