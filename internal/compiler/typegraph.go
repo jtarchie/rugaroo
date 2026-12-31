@@ -4333,6 +4333,10 @@ func (g *typeGraph) peek(k string, read bool) Type {
 // untyped where such a use is of another class, which no conversion fits.
 func (g *typeGraph) widenedByUses(k pendingKey, s Type, read bool) Type {
 	sc, typed := stripOpt(s).(TClass)
+	if w := g.peek(weakSlot(k), read); w != nil && !isNil(s) && holdsFunc(w) && !holdsFunc(s) && !holdsAny(s) {
+		g.whyAny[paramSlot(k)] = "a call passes a Proc, another a " + tgString(s)
+		return TAny{}
+	}
 	// A gem's own call counts as the program's does: the slot keeps a type the call passed before its parts were
 	// known to be untyped, so the typed join alone would be narrower than what that call passes now.
 	for _, slot := range []string{"u:" + string(k), weakSlot(k)} {

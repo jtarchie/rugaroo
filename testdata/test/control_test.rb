@@ -7497,3 +7497,41 @@ module CaseTests
     end
   end
 end
+
+module ControlTests
+  # A subject that is always nil, a nil in a multiple assignment, and a parameter one call gives a Proc and another a value.
+  class NilSubjectTest < Minitest::Test
+    def nothing = nil
+    def held(pat, size) = [pat, size].size
+    def called(callback) = callback.respond_to?(:call) ? callback.call(4) : callback
+    def matches?(pat) = pat === 2
+    def keyed(pat: 1) = [pat].size
+
+    def test_case_nil
+      a = case nil when nil then "nil" end
+      b = case nil when Integer then 1 when nil, String then 2 else 3 end
+      c = case nothing when String then 1 else 2 end
+      d = case (nil) when NilClass then 4 end
+      assert_equal ["nil", 2, 2, 4], [a, b, c, d]
+    end
+
+    def test_nil_in_multiple_assignment
+      x = "s"
+      x, y = nil, 6
+      assert_equal [nil, 6], [x, y]
+      x = "s"
+      x, y = nothing, 7
+      assert_equal [nil, 7], [x, y]
+      $, , y = nil, 3
+      $; , $, = nil, nil
+      assert_equal [nil, nil, 3], [$;, $,, y]
+    end
+
+    def test_proc_or_value_parameter
+      assert_equal [2, 2], [held(->(x) { x > 1 }, 2), held(2, 2)]
+      assert_equal [5, 2, "s"], [called(->(x) { x + 1 }), called(2), called("s")]
+      assert_equal [true, true, false], [matches?(->(x) { x > 1 }), matches?(1..3), matches?(5)]
+      assert_equal [1, 1], [keyed(pat: ->(x) { x }), keyed(pat: 3)]
+    end
+  end
+end

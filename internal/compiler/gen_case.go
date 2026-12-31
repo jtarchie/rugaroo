@@ -39,7 +39,7 @@ func (f *fctx) genCase(n *parser.CaseNode, t tail) {
 	tmp := f.newTmp()
 	if isNil(subj.typ) { // `case nil`: Go has no `x := nil`
 		f.varDecl(tmp, "any", nil)
-		f.emitExprStmt(n.Predicate, subj)
+		f.valueOf(subj)
 	} else {
 		f.define(goExpr(tmp), f.materialize(subj))
 	}
@@ -499,6 +499,9 @@ func (f *fctx) genTypeCase(n *parser.CaseNode, t tail) {
 		subjLocal = f.attrLocal(n.Predicate) // an ivar or attribute reader narrows like a local (decision 148)
 	}
 	code := f.coerce(n.Predicate, subj, TAny{})
+	if isNil(subj.typ) { // `case nil`, or a call that answers nothing else, which coerce ran
+		code = callOf(leaf("any"), leaf("nil"))
+	}
 	// a Go type switch needs an interface operand: box a @go_type value (Integer, String)
 	if cls, ok := subj.typ.(TClass); !isOpt(subj.typ) && f.c.goType(subj.typ) != "any" && (!ok || !cls.C.isStruct() || cls.C.metaOf != nil) { // a class object may be its concrete *X_Meta
 		code = callOf(leaf("any"), code)

@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"cmp"
 	"go/ast"
 	"go/token"
 	"slices"
@@ -763,6 +764,7 @@ func (f *fctx) assignTarget(target parser.Node, v expr) {
 		f.storageWrite = f.destructuring
 		iv := f.ivar(t, t.Name, v.typ)
 		f.storageWrite = false
+		f.widenNilReset(isNil(v.typ), iv)
 		v, to := f.checkFrozen(t, v, iv)
 		f.storing++ // a destructured store's conversion vetoes the ivar's typing as a plain one does (rubocop's `@options, paths = Options.new.parse(args)`; decision 444)
 		code := f.coerceSite("ivar "+iv.Name, t, v, iv.Type)
@@ -803,8 +805,8 @@ func (f *fctx) assignTarget(target parser.Node, v expr) {
 		if short, ok := englishGlobals[name]; ok {
 			name = short
 		}
-		if g, typ := map[string]string{"$VERBOSE": "rbVerbose", "$/": "rbRS", "$;": "rbFS", "$,": "rbOFS", "$\\": "rbORS"}[name], map[string]string{"$VERBOSE": "Boolean", "$/": "String", "$;": "String", "$,": "String", "$\\": "String"}[name]; g != "" { // `@sep, $/ = $/, " "`: as genGlobalWrite
-			f.assignTo(goExpr(g), f.coerce(t, v, TOpt{Elem: f.cls(typ)}))
+		if g, ok := runtimeGlobals[name]; ok { // `@sep, $/ = $/, " "`: as genGlobalWrite
+			f.assignTo(goExpr(g.goName), f.coerce(t, v, TOpt{Elem: f.cls(g.class)}))
 			return
 		}
 		if k := f.c.globals[name]; k != nil {
@@ -842,10 +844,11 @@ func (f *fctx) multiLiteral(arr *parser.ArrayNode, lefts []parser.Node) []expr {
 		e := f.genExpr(el, f.targetType(lefts[i]))
 		if isNil(e.typ) {
 			t := f.targetType(lefts[i])
-			if t == nil {
+			if t == nil || !isOpt(t) && !isAny(t) { // a nil its target's type has no room for: the target's own write says so, or widens
 				vals = append(vals, f.valueOf(e))
 				continue
 			}
+			e = f.valueOf(e)
 			e.typ = t
 		}
 		tmp := f.newTmp()
@@ -858,6 +861,11 @@ func (f *fctx) multiLiteral(arr *parser.ArrayNode, lefts []parser.Node) []expr {
 		vals = append(vals, expr{x: goExpr(tmp), typ: e.typ})
 	}
 	return vals
+}
+
+// runtimeGlobals are the special globals a program may set: the Go variable and the class of each, all nilable.
+var runtimeGlobals = map[string]struct{ goName, class string }{
+	"$VERBOSE": {"rbVerbose", "Boolean"}, "$/": {"rbRS", "String"}, "$;": {"rbFS", "String"}, "$,": {"rbOFS", "String"}, "$\\": {"rbORS", "String"},
 }
 
 // targetType is the current type of an assignment target, if it has one.
@@ -875,7 +883,13 @@ func (f *fctx) targetType(n parser.Node) Type {
 			return iv.Type
 		}
 	case *parser.GlobalVariableTargetNode:
-		return TOpt{Elem: f.cls("Boolean")} // $VERBOSE, the one assignable there
+		name := cmp.Or(englishGlobals[t.Name], t.Name)
+		if g, ok := runtimeGlobals[name]; ok {
+			return TOpt{Elem: f.cls(g.class)}
+		}
+		if k := f.c.globals[name]; k != nil {
+			return f.c.constType(k)
+		}
 	}
 	return nil
 }
