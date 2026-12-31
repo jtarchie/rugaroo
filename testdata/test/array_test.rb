@@ -4313,4 +4313,70 @@ module ArrayTests
       assert_equal [4, "x", 7], b
     end
   end
+
+  # flatten! of an Array typed as holding Arrays (decision 654).
+  class NestedInPlaceTest < Minitest::Test
+    def flat(x) = x.flatten!
+
+    def test_empty_arrays
+      a = [[]]
+      assert_equal "[[], []]", [a.flatten!, a].inspect
+      d = [[], []] #: Array[Array[Integer]]
+      assert_equal "[[], []]", [d.flatten!, d].inspect
+    end
+
+    def test_local
+      b = [[1], [2, 3]]
+      b.flatten!
+      assert_equal "[1, 2, 3]", b.inspect
+      c = [[[1]], [2]]
+      assert_equal "[[1], 2]", c.flatten!(1).inspect
+    end
+
+    def test_literal
+      assert_equal "[[nil], [1, 2], nil, nil]", [[[nil]].flatten!, [[1, [2]]].flatten!, [1, 2].flatten!, [].flatten!].inspect
+      x = [nil, [3]]
+      x.flatten!
+      assert_equal "[nil, 3]", x.inspect
+    end
+
+    def test_depth_zero
+      e = [[1, 2], [3]]
+      assert_nil e.flatten!(0)
+      assert_equal "[[1, 2], [3]]", e.inspect
+    end
+
+    def test_argument
+      g = [[1], [2]]
+      flat(g)
+      assert_equal "[1, 2]", g.inspect
+    end
+  end
+
+  class ToAPair
+    def to_a = [7, 8]
+  end
+
+  class KernelArrayTest < Minitest::Test
+    #: (untyped) -> untyped
+    def u(x) = x
+
+    def listed(x) = Array(x)
+
+    def test_typed
+      assert_equal [[1, 2, 3], %w[a b], [1, 2]], [Array(1..3), Array("a".."b"), Array((1..2).each)]
+      assert_equal [[2, 4], [3], [["ab", "a"]]], [Array((1..2).lazy.map { |x| x * 2 }), Array([3].map), [Array("ab".match(/(a)b/))]]
+      t = Time.at(0).utc
+      assert_equal [t.to_a, t.to_a, 10], [Array(t), [*t], t.to_a.size]
+      assert_equal [[7, 8], [], [5], [[:a, 1]]], [Array(ToAPair.new), Array(nil), Array(5), Array({ a: 1 })]
+      assert_equal [[1, 2], ["a"]], [listed(1..2), listed("a")]
+      assert_equal [1, 2], Kernel.Array(1..2)
+      assert_raises(RangeError) { Array(1..) }
+    end
+
+    def test_untyped
+      assert_equal [[1, 2, 3], [1], [7, 8], []], [Array(u(1..3)), Array(u([1].each)), Array(u(ToAPair.new)), Array(u(nil))]
+      assert_equal %w[b b], Array(u("b".match(/(b)/)))
+    end
+  end
 end

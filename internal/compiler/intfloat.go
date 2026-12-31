@@ -328,6 +328,9 @@ func (f *fctx) freshAs(n parser.Node, e expr, t Type) expr {
 
 // storeReceiver is n's receiver, with the type an Integer that n stores among Floats needs.
 func (f *fctx) storeReceiver(n *parser.CallNode, expected Type) expr {
+	if recv, ok := f.flattenRecv(n); ok {
+		return recv
+	}
 	if recv, ok := f.freshReceiver(n, expected); ok {
 		return recv
 	}

@@ -604,3 +604,33 @@ func (f *fctx) holdAs(n parser.Node, w Type) bool {
 	}
 	return f.widenHolder(n, w)
 }
+
+// flattenRecv: `xs.flatten!` puts what the Arrays in xs hold in their place, so xs holds anything: a literal is built so,
+// and a variable is asked to (decision 654).
+func (f *fctx) flattenRecv(n *parser.CallNode) (expr, bool) {
+	if n.Name != "flatten!" || f.lenient() || f.c.noFloatWiden || f.f == nil || f.f.isPrelude() {
+		return expr{}, false
+	}
+	t, ok := stripOpt(f.ownType(n.Receiver)).(TClass)
+	if !ok || t.C.RubyName != "Array" || !isTuple(stripOpt(t.Args[0])) && !isClass(stripOpt(t.Args[0]), "Array") {
+		return expr{}, false
+	}
+	w := TClass{C: t.C, Args: []Type{TAny{}}}
+	f.c.noteFloatWiden()
+	if f.freshContainer(n.Receiver) {
+		return f.genFresh(n.Receiver, w), true
+	}
+	f.holdAs(n.Receiver, w)
+	return expr{}, false
+}
+
+// flattenWiden is flattenRecv in the type graph: the variable takes the type, a parameter's too.
+func (g *typeGraph) flattenWiden(m *Method, n *parser.CallNode, rc TClass) (TClass, bool) {
+	if n.Name != "flatten!" || rc.C.RubyName != "Array" || !isTuple(stripOpt(rc.Args[0])) && !isClass(stripOpt(rc.Args[0]), "Array") || g.c.noFloatWiden || !g.userCode(m) {
+		return TClass{}, false
+	}
+	w := TClass{C: rc.C, Args: []Type{TAny{}}}
+	g.c.noteFloatWiden()
+	g.widenHolder(m, n.Receiver, w)
+	return w, true
+}

@@ -250,6 +250,24 @@ func rbFlattens(x any) bool {
 	return ok
 }
 
+// rbFlattenTyped is flatten! of an Array whose element type is one class: only empty Arrays can go in place.
+func rbFlattenTyped[E comparable](a *Array[E]) **Array[E] {
+	if len(a.s) == 0 {
+		return nil
+	}
+	for _, x := range a.s {
+		in, ok := any(x).(Array_Any)
+		if !ok {
+			return nil
+		}
+		if len(in._ToAny().s) > 0 {
+			panic(NewNotImplementedError(Ref(String("rugaroo: flatten! of an Array typed as holding Arrays; annotate it Array[untyped]"))))
+		}
+	}
+	a.s = nil
+	return &a
+}
+
 func rbFlattenWalk(out *Array[any], xs []any, depth int, path map[*Array[any]]struct{}) {
 	for _, x := range xs {
 		x = rbUnbox(x) // an Array? of an Array[E?]

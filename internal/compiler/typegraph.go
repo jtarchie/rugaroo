@@ -1697,6 +1697,9 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 	if n.Name == "clamp" && n.Block == nil && numLevel(rc.C) >= 0 && slices.ContainsFunc(args, func(t Type) bool { return numLevel(classOf(t)) >= 0 && classOf(t) != rc.C }) {
 		return TAny{} // a bound of another number class is answered itself (numericTower)
 	}
+	if w, ok := g.flattenWiden(m, n, rc); ok {
+		recv, rc = w, w
+	}
 	if w, ok := g.floatWiden(m, n, rc, args, e); ok {
 		if n.Name == "fetch" {
 			return w.Args[len(w.Args)-1]
