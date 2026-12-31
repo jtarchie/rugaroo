@@ -17,8 +17,8 @@ anything after the file is passed to the program. Tiers are as in
 
 ## Build flags
 
-For `run`, `build` and `gen`; `test` takes `-I`, `-int-overflow`, `-regexp-compile`, `-nil-check`, `-union-check`, `-cgo`, `-compiler`, `-race`,
-`-gcflags`, `-debug` and `-work`.
+For `run`, `build` and `gen`. `test` takes them too, before or after the paths and minitest's own flags, except the ones a row gives to
+other commands and `-trace`, `-trace-also`, `-rubyopt` and `-main`.
 
 | Flag | Tier | What it does |
 |---|---|---|
@@ -26,7 +26,7 @@ For `run`, `build` and `gen`; `test` takes `-I`, `-int-overflow`, `-regexp-compi
 | `-out dir` | experimental | `gen` only: write a module of packages to this directory. Files an earlier `gen` wrote there are replaced; yours stay. |
 | `-module path` | experimental | With `-out`: the module's path, such as `example.com/shop` (default: the directory's name). |
 | `-lib` | experimental | With `-out`: a library for Go code to import instead of a program. |
-| `-packages` | experimental | `build` and `run`: build the packages `gen -out` writes instead of one file. |
+| `-packages` | experimental | `build`, `run` and `test`: build the packages `gen -out` writes instead of one file. `test` does unless you say `-packages=false` ([see below](#rugaroo-test)). |
 | `-I dir` | stable | A directory `require` searches for your own files, as `ruby -I`. Repeatable. |
 | `-gem dir` | experimental | A directory of library code the program carries (a framework's runtime, a vendored gem), compiled as an installed gem is: only what the program reaches, leniently, its `sig/` beside a `lib/` read. `-I` is for your own code, compiled whole and strictly. Repeatable ([decision 406](decisions/406.md)). |
 | `-int-overflow mode` | stable (`raise`, `wrap`), experimental (`promote`) | What an Integer result past 64 bits does: `raise` a `RangeError` (the default), `wrap` around as two's complement, or `promote` to a Bignum as MRI does. A `# int_overflow: mode` line in a file does the same for the arithmetic written in that file, whatever the flag says (decision 381). |
@@ -65,6 +65,17 @@ Test files are found as minitest finds them (`test_*.rb`, `*_test.rb`,
 program, as a Ruby test run loads them into one process. minitest's own flags
 pass through: `-v`, `-s seed` (`--seed`), `-n pattern` (`--name`), `-e
 pattern` (`--exclude`), `-S kinds` (`--skip`), `--show-skips`.
+
+As with Ruby's `minitest`, `test`, `lib` and the current directory are searched by `require`. Gems the tests
+require are found through the current directory's `Gemfile`, or `BUNDLE_GEMFILE`. To find what a gem defines,
+rugaroo loads the test files once under MRI while it compiles: what they do as they load happens then too,
+but no test runs.
+
+The program is built as several Go packages, so an edited test does not build the core library and the gems
+again, and Go does not inline, which halves its work. A test that computes for a long time runs up to twice as
+slow for it: `-packages=false` builds one optimized file instead, as `rugaroo build` does, and so do
+`-pgo`, `-profile-out` and `-compiler tinygo`. Any `-gcflags` of your own turns inlining back on
+([decision 638](decisions/638.md)).
 
 ## `rugaroo web`
 
@@ -110,7 +121,7 @@ For the compiler:
 | `RUGAROO_CODEGEN_CHECK=1` | Print each conversion the generated program makes where a value is passed to a parameter, returned, or stored in an instance variable, one line per place (file:line, the kind, what it binds, the value's type and the wanted type), then a count by kind. `copy` is the costly kind: a whole Array or Hash rebuilt as another element type on every call, where two parts of the compiler typed the same value differently. `box`, `assert` and `opt` are cheap. Each line also says where the value came from and what the type graph made of it, and `agree` lines (with a summary) compare each instance variable's and inferred return's type with the graph's. |
 | `RUGAROO_INFER_GENERIC=1` | Experimental. When a program fails to compile because one method is called with values of different classes (`id(1)` and `id("a")`), compile it again with that parameter typed per call, as a Go type parameter ([decision 503](decisions/503.md)). A program that compiles without it is unchanged. |
 | `RUGAROO_NO_INFER_CACHE=1` | Do not use the inference cache (nor the output cache, which sits on it). By default `gen`, `build` and `run` keep the parameter types they inferred in the user cache directory (`rugaroo/infer/`), so the next compile of an unchanged program skips inference; any changed input file compiles from scratch. The output is the same either way. |
-| `RUGAROO_NO_OUTPUT_CACHE=1` | Do not use the output cache. By default `gen`, `build` and `run` keep the generated Go and its warnings in the user cache directory (`rugaroo/out/`), and a compile whose compiler, source files, options, `RUGAROO_*` settings and boot or trace results are all unchanged returns it without compiling (a `-trace` run still runs the trace first). A debugging setting that prints from inside the compile (`RUGAROO_INFER_DEBUG`, `RUGAROO_PRUNE_DEBUG`, ...) always compiles. The output is the same either way. |
+| `RUGAROO_NO_OUTPUT_CACHE=1` | Do not use the output cache. By default `gen`, `build`, `run` and `test` keep the generated Go and its warnings in the user cache directory (`rugaroo/out/`; `test` also the packages it splits that Go into, `rugaroo/pkg/`), and a compile whose compiler, source files, options, `RUGAROO_*` settings and boot or trace results are all unchanged returns it without compiling (a `-trace` run still runs the trace first). A debugging setting that prints from inside the compile (`RUGAROO_INFER_DEBUG`, `RUGAROO_PRUNE_DEBUG`, ...) always compiles. The output is the same either way. |
 | `RUGAROO_CACHE_MAX_MB=N` | The output cache's size cap in megabytes (default 2048). Each write removes the least recently used entries past it (a hit counts as a use); the inference cache (`rugaroo/infer/`) is capped at a quarter of it. |
 
 The repository's [CLAUDE.md](../CLAUDE.md) lists the variables for working on

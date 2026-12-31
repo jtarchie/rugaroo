@@ -2,13 +2,17 @@
 package rugaroo
 
 import (
+	"bytes"
 	"context"
 	"embed"
+	"encoding/gob"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/rugaroo-ruby/rugaroo/internal/boot"
 	"github.com/rugaroo-ruby/rugaroo/internal/compiler"
 	"github.com/rugaroo-ruby/rugaroo/internal/layout"
 )
@@ -147,6 +151,22 @@ func CompileFiles(ctx context.Context, files []File, loadPath ...string) ([]byte
 	return out, warnings, nil
 }
 
+// CompileTests is CompileFiles for `rugaroo test`: with the gems the files require, as CompileWithGemDirs finds a program's (decision 638).
+func CompileTests(ctx context.Context, files []File, gemDirs []string, loadPath ...string) ([]byte, []string, error) {
+	srcs := make([]compiler.Source, len(files))
+	for i, f := range files {
+		srcs[i] = compiler.Source{Name: f.Name, Src: f.Src}
+	}
+	out, warnings, err := compiler.CompileTestsWithGemDirs(ctx, Prelude, GemSigs, srcs, gemDirs, loadPath...)
+	if err != nil {
+		return nil, warnings, fmt.Errorf("rugaroo: %w", err)
+	}
+	return out, warnings, nil
+}
+
+// SetGemfile names the Gemfile gems are looked up through when BUNDLE_GEMFILE is unset and the program's own directory has none.
+func SetGemfile(path string) { boot.Gemfile = path }
+
 // CompileTestsSkippingWithGems is CompileTestsSkipping for a suite that requires installed gems: a require only a gem
 // answers is looked up under MRI from dir (its Gemfile, when it has one), as CompileWithGems does for a program.
 func CompileTestsSkippingWithGems(ctx context.Context, files []File, seed *Inference, dir string) ([]byte, []string, []SkippedTest, error) {
@@ -218,6 +238,37 @@ func Packages(code []byte, module string) (map[string][]byte, error) {
 func WritePackages(dir, module string, code []byte) (string, error) {
 	files, err := Packages(code, module)
 	return writePackages(dir, module, files, err)
+}
+
+// WriteTestPackages is WritePackages for `rugaroo test`, whose unchanged suite must not be laid out again: the files of one text are
+// kept in the user cache directory (decision 638). It reports false, with nothing written, for a program that cannot be split.
+func WriteTestPackages(dir, module string, code []byte) (bool, error) {
+	stored, err := compiler.StoredText("packages "+module, code, func() ([]byte, error) {
+		var files map[string][]byte // nil: one package
+		core, err := layout.CoreFiles(Prelude)
+		if err == nil {
+			files, err = layout.SplitPackages(code, module, core)
+		}
+		if err != nil && !errors.Is(err, layout.ErrSinglePackage) {
+			return nil, fmt.Errorf("rugaroo: %w", err)
+		}
+		var b bytes.Buffer
+		err = gob.NewEncoder(&b).Encode(files)
+		return b.Bytes(), err
+	})
+	if err != nil {
+		return false, err //nolint:wrapcheck // already "rugaroo: "-prefixed
+	}
+	var files map[string][]byte
+	err = gob.NewDecoder(bytes.NewReader(stored)).Decode(&files)
+	if err != nil {
+		return false, fmt.Errorf("rugaroo: the stored packages: %w", err)
+	}
+	if len(files) == 0 {
+		return false, nil
+	}
+	_, err = writePackages(dir, module, files, nil)
+	return true, err
 }
 
 // WriteLibrary is WritePackages for code compiled with RUGAROO_LIBRARY set: a module other Go code imports, its public

@@ -25,7 +25,7 @@ import (
 const usage = `usage: rugaroo build [-o prog] [-I dir]... [-gem dir]... [-main file | -trace [-trace-also args]... [-rubyopt opt]...] [-int-overflow raise|wrap|promote] [-regexp-compile lazy|eager] [-cgo] [-compiler gc|tinygo] [-race] [-gcflags flags] [-debug] [-pgo profile] [-profile-out file] [-work] main.rb [traced args...]
        rugaroo run [-I dir]... [-gem dir]... [-main file | -trace [-rubyopt opt]...] [-int-overflow raise|wrap|promote] [-regexp-compile lazy|eager] [-cgo] [-compiler gc|tinygo] [-race] [-gcflags flags] [-debug] [-pgo profile] [-profile-out file] [-work] main.rb [args...]
        rugaroo gen [-out dir [-module path] [-lib]] [-I dir]... [-gem dir]... [-main file | -trace [-rubyopt opt]...] [-int-overflow raise|wrap|promote] [-regexp-compile lazy|eager] [-cgo] [-compiler gc|tinygo] main.rb [traced args...] > main.go
-       rugaroo test [-I dir]... [-int-overflow raise|wrap|promote] [-regexp-compile lazy|eager] [-cgo] [-compiler gc|tinygo] [-race] [-gcflags flags] [-debug] [-pgo profile] [-profile-out file] [-work] [paths...] [minitest flags: -v, -s seed, -n pattern, -e pattern, -S kinds, --show-skips]
+       rugaroo test [-I dir]... [-gem dir]... [-packages=false] [-int-overflow raise|wrap|promote] [-regexp-compile lazy|eager] [-cgo] [-compiler gc|tinygo] [-race] [-gcflags flags] [-debug] [-pgo profile] [-profile-out file] [-work] [paths...] [minitest flags: -v, -s seed, -n pattern, -e pattern, -S kinds, --show-skips]
        rugaroo web [-addr 127.0.0.1:8080]
        rugaroo web -static dir -assets https://host/path/`
 
@@ -67,17 +67,8 @@ func main() {
 			return os.Setenv("RUGAROO_LIBRARY", "1")
 		})
 	} else {
-		fs.BoolVar(&opts.packages, "packages", false, "build the program as the packages gen -out writes instead of one file (decision 597)")
+		packagesFlag(fs, &opts, false)
 	}
-	fs.BoolVar(&opts.race, "race", false, "build with the race detector")
-	fs.StringVar(&opts.gcflags, "gcflags", "", "passed to go build (e.g. -e for every error)")
-	fs.BoolVar(&opts.debug, "debug", false, "keep Go's debug info (DWARF), for a debugger on the generated Go (decision 437)")
-	fs.Func("pgo", "a CPU profile (pprof) of this program, passed to go build -pgo for profile-guided optimization", func(p string) (err error) {
-		opts.pgo, err = pgoPath(p)
-		return err
-	})
-	fs.StringVar(&opts.profile, "profile-out", "", "the binary records a CPU profile of its run and writes it to this file when it exits, for a later -pgo build")
-	fs.BoolVar(&opts.work, "work", false, "keep the temp module (main.go, go.mod) and print its path")
 	fs.StringVar(&opts.main, "main", "", "the file is a traced entry (the requires MRI loaded) and this is the program it runs (decisions 197, 288)")
 	fs.BoolVar(&opts.trace, "trace", false, "run the program once under MRI with its args (it EXECUTES) and compile what it loaded (decision 296)")
 	fs.Func("trace-also", "another `args` list to trace, space-separated: its loads join the compile, for one binary that serves several commands (repeatable)", func(a string) error {
@@ -88,32 +79,7 @@ func main() {
 		opts.rubyOpts = append(opts.rubyOpts, o)
 		return nil
 	})
-	fs.Func("int-overflow", "what an Integer result past 64 bits does: `raise` (RangeError, the default), wrap or promote (to a Bignum; decision 372)", func(m string) error {
-		return os.Setenv("RUGAROO_INT_OVERFLOW", m) // read per compile, as the other RUGAROO_* settings
-	})
-	fs.Func("regexp-compile", "when a Regexp literal compiles its pattern: `lazy`, at its first use (the default), or eager, when the program starts (decision 471)", func(m string) error {
-		return os.Setenv("RUGAROO_REGEXP_COMPILE", m)
-	})
-	fs.Func("nil-check", "a possibly-nil value where a value is expected: a `compile` error (the default), or a runtime check that raises on nil as MRI does (decision 393)", func(m string) error {
-		return os.Setenv("RUGAROO_NIL_CHECK", m)
-	})
-	fs.Func("union-check", "a call on a union value where a member lacks the method, or an argument member the method cannot take: a `compile` error (the default), or runtime, where that member raises NoMethodError or TypeError as MRI does (decision 542)", func(m string) error {
-		return os.Setenv("RUGAROO_UNION_CHECK", m)
-	})
-	fs.BoolFunc("cgo", "Fiddle and FFI call C through cgo instead of purego, which is then not linked (needs a C compiler; decision 426)", func(string) error {
-		return os.Setenv("RUGAROO_CGO", "1")
-	})
-	fs.Func("compiler", "the Go compiler that builds the output: `gc` (the default) or tinygo, experimental (needs tinygo on PATH; decision 443)", func(c string) error {
-		return os.Setenv("RUGAROO_COMPILER", c)
-	})
-	fs.Func("I", "a directory `require` searches for your own files, as `ruby -I` (repeatable)", func(dir string) error {
-		opts.loadPath = append(opts.loadPath, dir)
-		return nil
-	})
-	fs.Func("gem", "a directory of library code the program carries, compiled as an installed gem is: only what the program reaches, leniently (repeatable; decision 406)", func(dir string) error {
-		opts.gemDirs = append(opts.gemDirs, dir)
-		return nil
-	})
+	registerBuildFlags(fs, &opts)
 	_ = fs.Parse(os.Args[2:]) // ExitOnError
 	if fs.NArg() < 1 || cmd != "run" && fs.NArg() != 1 && !opts.trace {
 		fs.Usage()
@@ -142,6 +108,50 @@ func main() {
 	}
 	stop()
 	os.Exit(code)
+}
+
+// packagesFlag is -packages, of the commands that build.
+func packagesFlag(fs *flag.FlagSet, opts *buildOpts, on bool) {
+	fs.BoolVar(&opts.packages, "packages", on, "build the program as the packages gen -out writes instead of one file (decision 597)")
+}
+
+// registerBuildFlags defines the flags build, run, gen and test share.
+func registerBuildFlags(fs *flag.FlagSet, opts *buildOpts) {
+	fs.BoolVar(&opts.race, "race", false, "build with the race detector")
+	fs.StringVar(&opts.gcflags, "gcflags", "", "passed to go build (e.g. -e for every error)")
+	fs.BoolVar(&opts.debug, "debug", false, "keep Go's debug info (DWARF), for a debugger on the generated Go (decision 437)")
+	fs.Func("pgo", "a CPU profile (pprof) of this program, passed to go build -pgo for profile-guided optimization", func(p string) (err error) {
+		opts.pgo, err = pgoPath(p)
+		return err
+	})
+	fs.StringVar(&opts.profile, "profile-out", "", "the binary records a CPU profile of its run and writes it to this file when it exits, for a later -pgo build")
+	fs.BoolVar(&opts.work, "work", false, "keep the temp module (main.go, go.mod) and print its path")
+	fs.Func("int-overflow", "what an Integer result past 64 bits does: `raise` (RangeError, the default), wrap or promote (to a Bignum; decision 372)", func(m string) error {
+		return os.Setenv("RUGAROO_INT_OVERFLOW", m) // read per compile, as the other RUGAROO_* settings
+	})
+	fs.Func("regexp-compile", "when a Regexp literal compiles its pattern: `lazy`, at its first use (the default), or eager, when the program starts (decision 471)", func(m string) error {
+		return os.Setenv("RUGAROO_REGEXP_COMPILE", m)
+	})
+	fs.Func("nil-check", "a possibly-nil value where a value is expected: a `compile` error (the default), or a runtime check that raises on nil as MRI does (decision 393)", func(m string) error {
+		return os.Setenv("RUGAROO_NIL_CHECK", m)
+	})
+	fs.Func("union-check", "a call on a union value where a member lacks the method, or an argument member the method cannot take: a `compile` error (the default), or runtime, where that member raises NoMethodError or TypeError as MRI does (decision 542)", func(m string) error {
+		return os.Setenv("RUGAROO_UNION_CHECK", m)
+	})
+	fs.BoolFunc("cgo", "Fiddle and FFI call C through cgo instead of purego, which is then not linked (needs a C compiler; decision 426)", func(string) error {
+		return os.Setenv("RUGAROO_CGO", "1")
+	})
+	fs.Func("compiler", "the Go compiler that builds the output: `gc` (the default) or tinygo, experimental (needs tinygo on PATH; decision 443)", func(c string) error {
+		return os.Setenv("RUGAROO_COMPILER", c)
+	})
+	fs.Func("I", "a directory `require` searches for your own files, as `ruby -I` (repeatable)", func(dir string) error {
+		opts.loadPath = append(opts.loadPath, dir)
+		return nil
+	})
+	fs.Func("gem", "a directory of library code the program carries, compiled as an installed gem is: only what the program reaches, leniently (repeatable; decision 406)", func(dir string) error {
+		opts.gemDirs = append(opts.gemDirs, dir)
+		return nil
+	})
 }
 
 // notifyContext is cancelled by the first SIGINT/SIGTERM, with the signal as its cause. Installed before the compile and the go build, so the deferred cleanup of the temp module always runs; the handler stays for the process's life.
@@ -280,6 +290,7 @@ type buildOpts struct {
 	module   string // gen -module
 	lib      bool   // gen -lib: a library, not a program
 	packages bool   // -packages: build the module gen -out writes
+	suite    bool   // `rugaroo test`: a program built again and again, its tests changing (decision 638)
 	race     bool
 	gcflags  string
 	debug    bool   // -debug: keep DWARF (decision 437)
@@ -422,7 +433,7 @@ func compileFiles(ctx context.Context, files []string, bin string, opts buildOpt
 		srcs = append(srcs, rugaroo.File{Name: f, Src: src})
 	}
 	code, warnings, err := abandonable(ctx, func() ([]byte, []string, error) {
-		return rugaroo.CompileFiles(ctx, srcs, opts.loadPath...)
+		return rugaroo.CompileTests(ctx, srcs, opts.gemDirs, opts.loadPath...)
 	})
 	return buildModule(ctx, code, warnings, err, bin, opts, diag)
 }
@@ -439,20 +450,23 @@ func buildModule(ctx context.Context, code []byte, warnings []string, err error,
 	if err != nil {
 		return "", fmt.Errorf("temp module: %w", err)
 	}
-	if opts.packages {
+	if opts.packages && opts.suite {
+		opts.packages, err = rugaroo.WriteTestPackages(dir, "gen", code)
+	} else if opts.packages {
 		var why string
 		why, err = rugaroo.WritePackages(dir, "gen", code)
 		if why != "" {
 			_, _ = fmt.Fprintln(diag, "warning:", why+"; built as one package")
 		}
-	} else {
+	}
+	if err == nil && !opts.packages {
 		err = rugaroo.WriteModule(dir)
 		if err == nil {
 			err = os.WriteFile(filepath.Join(dir, "main.go"), code, 0o600)
 		}
 	}
 	if err == nil && opts.profile != "" {
-		err = os.WriteFile(filepath.Join(dir, "a_profile.go"), profileGo(opts.profile), 0o600)
+		err = writeProfileGo(dir, opts.profile)
 	}
 	if err != nil {
 		return dir, fmt.Errorf("temp module: %w", err)
@@ -517,15 +531,26 @@ func checkCompiler(opts buildOpts) error {
 func buildFlags(opts buildOpts) []string {
 	var args []string
 	gc := opts.gcflags
+	if opts.packages && opts.suite && gc == "" { // most of a suite's time is its build, and not inlining halves the Go compiler's (decision 638)
+		gc = "-l"
+	}
+	plain := gc == "" || strings.HasPrefix(gc, "-") // no package pattern
+	all := ""                                       // go build gives plain flags to the package it is asked for alone
+	if opts.packages {
+		all = "gen/...="
+	}
 	if !opts.debug {
 		args = append(args, "-ldflags=-w")
-		if gc == "" || strings.HasPrefix(gc, "-") {
+		if plain {
 			gc = strings.TrimSpace("-dwarf=false " + gc)
 		} else {
-			args = append(args, "-gcflags=-dwarf=false")
+			args = append(args, "-gcflags="+all+"-dwarf=false")
 		}
 	}
 	if gc != "" {
+		if plain {
+			gc = all + gc
+		}
 		args = append(args, "-gcflags="+gc)
 	}
 	if opts.pgo != "" {
@@ -545,6 +570,17 @@ func pgoPath(p string) (string, error) {
 		return "", err //nolint:wrapcheck // the *PathError names the path
 	}
 	return abs, f.Close() //nolint:wrapcheck // a close of a file only opened
+}
+
+// writeProfileGo adds the profiler to the package the runtime is in: main, or internal/rt, whose names are exported.
+func writeProfileGo(dir, path string) error {
+	text, rt := string(profileGo(path)), filepath.Join(dir, "internal", "rt")
+	_, err := os.Stat(rt)
+	if err == nil {
+		dir = rt
+		text = strings.NewReplacer("package main", "package rt", "rbProfileStop", "RbProfileStop").Replace(text)
+	}
+	return os.WriteFile(filepath.Join(dir, "a_profile.go"), []byte(text), 0o600) //nolint:wrapcheck // the *PathError names the file
 }
 
 // profileGo is the temp module's second file under -profile-out: CPU profiling from the package's first variable
