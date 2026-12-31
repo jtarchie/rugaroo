@@ -293,8 +293,11 @@ func (w *readWalk) readNames() map[string]bool {
 		}
 		reads[s.name] = true
 		var out []*parser.DefNode
-		for name, ms := range w.defs {
-			if name == strings.TrimPrefix(s.name, withBlock) || s.name == anyName {
+		for _, m := range w.defs[strings.TrimPrefix(s.name, withBlock)] {
+			out = append(out, m.Node)
+		}
+		if s.name == anyName {
+			for _, ms := range w.defs {
 				for _, m := range ms {
 					out = append(out, m.Node)
 				}

@@ -96,9 +96,18 @@ type nval struct {
 const snTopClass = "⊤"
 
 type ncls struct {
-	parent string
+	name   string
+	parent *ncls // nil for a representative
 	n      nameSet
 	hash   bool // a Hash literal's values: a two-parameter block binds them second
+}
+
+// snSlot is what one variable may hold.
+type snSlot struct {
+	nameSet
+	key     string
+	cls     string // its element class
+	nonName bool
 }
 
 type snDef struct {
@@ -124,7 +133,7 @@ func newSnDef(n *parser.DefNode, key string) *snDef {
 
 type sendNames struct {
 	c           *Compiler
-	slots       map[string]*nameSet
+	slots       map[string]*snSlot
 	cls         map[string]*ncls
 	changed     bool
 	defs        map[string][]*snDef
@@ -141,9 +150,10 @@ type sendNames struct {
 	coreRet     map[string]bool // some core library method of this name may return a String or Symbol (its declared return)
 	nodeMethods map[*parser.DefNode][]*Method
 	reached     map[snCall]snTargets // targets' answers, the same in every pass
-	written     map[string]bool      // constants and globals some write fills
-	poison      map[string]bool      // String texts edited in place through a receiver the walk cannot name
-	mutParam    map[string]bool      // "name:i": that def edits its i-th parameter in place, which the caller sees (decision 405)
+	params      map[*parser.RequiredParameterNode]*snSlot
+	written     map[string]bool // constants and globals some write fills
+	poison      map[string]bool // String texts edited in place through a receiver the walk cannot name
+	mutParam    map[string]bool // "name:i": that def edits its i-th parameter in place, which the caller sees (decision 405)
 	from        map[string]string
 	sites       map[string]nameSet
 	sitePos     map[string]string
@@ -175,9 +185,9 @@ func (c *Compiler) sendNameSites() *sendNames {
 	if c.sendNames != nil {
 		return c.sendNames
 	}
-	s := &sendNames{c: c, cls: map[string]*ncls{snTopClass: {parent: snTopClass, n: snTop("an element the walk does not follow")}},
+	s := &sendNames{c: c, cls: map[string]*ncls{snTopClass: {name: snTopClass, n: snTop("an element the walk does not follow")}},
 		defs: map[string][]*snDef{}, byNode: map[*parser.DefNode]*snDef{}, live: map[*parser.DefNode]bool{}, nonName: map[string]bool{}, attrR: map[string]bool{}, attrW: map[string]bool{}, opaque: map[string]bool{},
-		topNames: map[string]bool{}, constPats: map[namePat]bool{}, aliasNames: map[string]bool{}, coreHas: map[string]bool{}, coreRet: map[string]bool{}, nodeMethods: map[*parser.DefNode][]*Method{}, reached: map[snCall]snTargets{}, written: map[string]bool{}, poison: map[string]bool{}, mutParam: map[string]bool{}, from: map[string]string{}, respondLits: map[string]bool{}, printed: map[string]bool{}}
+		topNames: map[string]bool{}, constPats: map[namePat]bool{}, aliasNames: map[string]bool{}, coreHas: map[string]bool{}, coreRet: map[string]bool{}, nodeMethods: map[*parser.DefNode][]*Method{}, reached: map[snCall]snTargets{}, params: map[*parser.RequiredParameterNode]*snSlot{}, written: map[string]bool{}, poison: map[string]bool{}, mutParam: map[string]bool{}, from: map[string]string{}, respondLits: map[string]bool{}, printed: map[string]bool{}}
 	c.sendNames = s
 	s.index()
 	for pass := 0; ; pass++ {
@@ -199,9 +209,9 @@ func (c *Compiler) sendNameSites() *sendNames {
 	return s
 }
 
-func (s *sendNames) keepSlots() map[string]*nameSet {
+func (s *sendNames) keepSlots() map[string]*snSlot {
 	if s.slots == nil {
-		return map[string]*nameSet{}
+		return map[string]*snSlot{}
 	}
 	return s.slots
 }
@@ -447,30 +457,23 @@ func (s *sendNames) aliasEdges() {
 
 // find is the class k's representative.
 func (s *sendNames) find(k string) *ncls {
-	k = s.root(k)
 	c := s.cls[k]
 	if c == nil {
-		c = &ncls{parent: k}
+		c = &ncls{name: k}
 		s.cls[k] = c
 	}
-	return c
+	return c.root()
 }
 
-// root names k's representative, and points what it passed on the way straight at it: the defs of one name (rubocop's
+// root is c's representative; it points what it passed on the way straight at it, as the defs of one name (rubocop's
 // hundreds of `on_send`) join into chains as long as their number.
-func (s *sendNames) root(k string) string {
-	c := s.cls[k]
-	if c == nil || c.parent == k {
-		return k
+func (c *ncls) root() *ncls {
+	r := c
+	for r.parent != nil {
+		r = r.parent
 	}
-	r := c.parent
-	for p := s.cls[r]; p.parent != r; p = s.cls[r] {
-		r = p.parent
-	}
-	for c.parent != r {
-		next := s.cls[c.parent]
-		c.parent = r
-		c = next
+	for c != r {
+		c, c.parent = c.parent, r
 	}
 	return r
 }
@@ -479,15 +482,14 @@ func (s *sendNames) unify(a, b string) {
 	if a == "" || b == "" {
 		return
 	}
-	ra, rb := s.root(a), s.root(b)
-	if ra == rb {
+	ca, cb := s.find(a), s.find(b)
+	if ca == cb {
 		return
 	}
-	ca, cb := s.find(ra), s.find(rb)
-	if rb == snTopClass { // the top class stays the representative
-		ra, ca, cb = rb, cb, ca
+	if cb.name == snTopClass { // the top class stays the representative
+		ca, cb = cb, ca
 	}
-	cb.parent = ra
+	cb.parent = ca
 	if ca.n.add(cb.n) || cb.hash && !ca.hash {
 		s.changed = true
 	}
@@ -498,7 +500,7 @@ func (s *sendNames) store(cls string, v nameSet) {
 	if cls == "" {
 		return
 	}
-	if s.find(s.root(cls)).n.add(v) {
+	if s.find(cls).n.add(v) {
 		s.changed = true
 	}
 }
@@ -508,7 +510,7 @@ func (s *sendNames) elems(v nval) nameSet {
 	if v.e == "" {
 		return snTop("an element of a value the walk does not follow")
 	}
-	return snJoin(s.find(s.root(v.e)).n, snOther)
+	return snJoin(s.find(v.e).n, snOther)
 }
 
 // join is a value that is one of vs: a container stays the one it is, so what is stored through the value reaches it.
@@ -528,22 +530,28 @@ func (s *sendNames) join(vs ...nval) nval {
 func (s *sendNames) slotCls(k string) string { return "s:" + k }
 
 // flow joins v into slot k.
-func (s *sendNames) flow(k string, v nval) {
-	if s.nonName[k] { // a parameter the compiled program types as no String or Symbol converts what it is passed, or raises
-		v.n = snOther
-	}
+func (s *sendNames) flow(k string, v nval) { s.flowTo(s.slot(k), v) }
+
+func (s *sendNames) slot(k string) *snSlot {
 	sl := s.slots[k]
 	if sl == nil {
-		sl = &nameSet{}
+		sl = &snSlot{key: k, cls: s.slotCls(k), nonName: s.nonName[k]}
 		s.slots[k] = sl
 	}
+	return sl
+}
+
+func (s *sendNames) flowTo(sl *snSlot, v nval) {
+	if sl.nonName { // a parameter the compiled program types as no String or Symbol converts what it is passed, or raises
+		v.n = snOther
+	}
 	if v.n.top && !sl.top && v.n.why != "" && strings.Count(v.n.why, " <- ") < 6 {
-		v.n.why = k + " <- " + v.n.why
+		v.n.why = sl.key + " <- " + v.n.why
 	}
 	if sl.add(v.n) {
 		s.changed = true
 	}
-	s.unify(s.slotCls(k), v.e)
+	s.unify(sl.cls, v.e)
 }
 
 func (s *sendNames) read(k string) nval {
@@ -551,7 +559,7 @@ func (s *sendNames) read(k string) nval {
 	if sl == nil {
 		return nval{e: s.slotCls(k)}
 	}
-	return nval{n: *sl, e: s.slotCls(k)}
+	return nval{n: sl.nameSet, e: sl.cls}
 }
 
 // escape: v is stored where the walk does not follow, so its elements may be anything.
@@ -966,7 +974,7 @@ func (s *sendNames) argsValue(a *parser.ArgumentsNode) nval {
 
 func (s *sendNames) hash(n parser.Node, els []parser.Node) nval {
 	k := s.key(s.file, n)
-	c := s.find(s.root(k))
+	c := s.find(k)
 	if !c.hash {
 		c.hash, s.changed = true, true
 	}
@@ -1033,8 +1041,8 @@ func (s *sendNames) interp(n parser.Node, parts []parser.Node, kind uint8) nameS
 func (s *sendNames) ivar(name string) nval {
 	v := s.read("i:" + name)
 	if w := s.slots["i:*"]; w != nil { // a computed instance_variable_set may have written any ivar
-		v.n = snJoin(v.n, *w)
-		s.unify(v.e, s.slotCls("i:*"))
+		v.n = snJoin(v.n, w.nameSet)
+		s.unify(v.e, w.cls)
 	}
 	return v
 }
@@ -1415,7 +1423,12 @@ func (s *sendNames) flowArgs(defs []*snDef, args []parser.Node, vals []nval) { /
 		bind := func(param parser.Node, v nval) {
 			switch param := param.(type) {
 			case *parser.RequiredParameterNode:
-				s.flow(slot(param.Name), v)
+				sl := s.params[param]
+				if sl == nil {
+					sl = s.slot(slot(param.Name))
+					s.params[param] = sl
+				}
+				s.flowTo(sl, v)
 			case *parser.OptionalParameterNode:
 				s.flow(slot(param.Name), v)
 			default:
@@ -2311,7 +2324,7 @@ func (s *sendNames) bindBlock(b *parser.BlockNode, recv nval, name string, defs 
 			continue
 		}
 		el := s.elems(recv)
-		hash := s.find(s.root(recv.e)).hash
+		hash := s.find(recv.e).hash
 		switch {
 		case name == "inject" || name == "reduce":
 			if i == 1 {
