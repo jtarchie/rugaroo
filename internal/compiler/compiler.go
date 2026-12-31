@@ -279,6 +279,8 @@ type bootFacts struct {
 	slotReads        map[string]int                        // overrideRead's calls
 	heldAsBase       map[*Class]bool                       // the core subclasses a value of became its core value (heldasbase.go)
 	baseCalls        []baseCall                            // calls on a core class a subclass overrides
+	nameReads        map[string]bool                       // nameRead's names
+	voidMaybe        map[pendingKey][]*Method              // the void methods decideVoids asks the graph about (decision 630)
 	readResults      map[string]int                        // resultRead's calls, over every file but the prelude
 	bootState        []boot.ClassStateInfo                 // every class-level ivar boot left
 	dmCells          map[int]string                        // the constant each variable define_method blocks share became (decision 611)
@@ -349,6 +351,7 @@ type refineState struct {
 	inDryRun            bool                        // inside dryRunIvarUsers
 	dryTry              bool                        // inside a refineIvars try (not its untyped baseline)
 	baseFailed          map[*Method]bool            // gem methods that fail in refineIvars' untyped baseline: their failure vetoes nothing
+	mixedPending        map[pendingKey]bool         // widenUserContainer's parameters (mixedRepair)
 	widenPending        map[pendingKey]Type         // noteWidenPending's parameters (decision 444)
 	aliasErrs           []compileError              // container copies a callee may write to or keep (decision 526): errors once the pass stands
 	optStorePending     map[pendingKey]compileError // such copies only T? element stores made (decision 537): narrowed in the next solve, else the error
@@ -396,6 +399,7 @@ type tableState struct {
 	procShapes          map[string]string   // per procTypes entry: its funcShape, once (keptProcs)
 	keptView            keptCode            // the pruner's view of the kept program (emitNext sets it)
 	procSplat           map[lambdaSrc]bool  // proc literals that split a lone Array argument of call across their parameters (decision 546)
+	procCurried         map[string]bool     // the procTypes entries a curried Proc has: a dynamic call passes several arguments on
 	procMinArity        map[string]int      // per procTypes entry: the fewest arguments a gem lambda of that Go type takes (decision 416)
 	argBoxes            map[string]bool     // T? boxes of generic type arguments, which generic code may hold
 	// concrete T? Go types (*T) rendered anywhere, for rbUnbox; the value
@@ -416,6 +420,7 @@ type compileError struct {
 	msg     string   // without the location
 	untyped bool     // a parameter inference left untyped (decision 146): a failed round's own error explains it better
 	proof   bool     // an in-place String edit the alias proof refused (decisions 382, 395, 405): no untyped retry may hide it
+	copied  bool     // a container a callee may change would reach it as a copy (decision 526)
 	nilVeto bool     // decision 20's T? where T is expected (decision 440)
 	seed    strKey   // a proof error's receiver, which the mutable-String retry starts from (decision 543)
 	drop    []strKey // the seeds whose alias class the mutable-String analysis refused: dropRefusedSeeds retries without them
@@ -860,6 +865,9 @@ func graphSolve(ctx context.Context, preludeFS fs.FS, sources []Source, opts *op
 
 // redo is why the final pass has to run again, nil when it stands.
 func (c *Compiler) redo(opts *options) error {
+	if c.mixedRepair(opts) {
+		return errGraphRepair
+	}
 	if c.widenRedo(opts) {
 		return errWidenRedo
 	}
@@ -870,12 +878,28 @@ func (c *Compiler) redo(opts *options) error {
 		return errGraphRepair
 	}
 	if len(c.aliasErrs) > 0 { // only a pass that stands: a widened parameter may take the copy away (decision 526)
-		return c.aliasErrs[0]
+		err := c.aliasErrs[0]
+		err.copied = true
+		return err
 	}
 	if len(c.optStorePending) > 0 { // no repair left to narrow them in: decision 526's error, never the copy
 		return c.optStorePending[slices.Min(slices.Collect(maps.Keys(c.optStorePending)))]
 	}
 	return nil
+}
+
+// mixedRepair has the next solve widen the parameters a call passes a container their type cannot hold, so what they reach is
+// typed from it too (decision 526); true when it must run.
+func (c *Compiler) mixedRepair(opts *options) bool {
+	if len(c.mixedPending) == 0 || opts.infer == nil {
+		return false
+	}
+	opts.infer.widenMixed(slices.Collect(maps.Keys(c.mixedPending)))
+	opts.infer.mixedRepairs++
+	if c.env.Timing {
+		fmt.Fprintf(os.Stderr, "rugaroo: typegraph repair (decision 526) %d: %d parameters widened\n", opts.infer.mixedRepairs, len(c.mixedPending))
+	}
+	return true
 }
 
 // optStoreRepair narrows the held parameters (decision 537) in the next solve; true when it must run.
@@ -964,37 +988,51 @@ func (c *Compiler) widenRedo(opts *options) bool {
 	return true
 }
 
+// compileRepaired is the final pass, run again after each solve it asks for.
+func compileRepaired(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options, dynEvery bool) ([]byte, error) {
+	dynEvery = dynEvery || opts.testEager
+	out, err := compileWith(ctx, preludeFS, sources, opts, dynEvery)
+	var first error // before the last mixedRetry, a guess: its own errors say nothing about the program but a copied container
+	for {
+		for errors.Is(err, errWidenRedo) || errors.Is(err, errGraphRepair) {
+			opts.skipped = nil
+			if errors.Is(err, errGraphRepair) {
+				gerr := graphPass(ctx, preludeFS, sources, opts, compileWith)
+				if gerr != nil {
+					return nil, gerr
+				}
+			}
+			out, err = compileWith(ctx, preludeFS, sources, opts, dynEvery)
+		}
+		if !mixedRetry(opts, err, false) && !demoteFresh(opts, err) {
+			var ce compileError
+			if first != nil && errors.As(err, &ce) && !ce.copied {
+				err = first
+			}
+			was := err
+			if !mixedRetry(opts, err, true) {
+				return out, err
+			}
+			first = was
+		}
+		opts.skipped = nil
+		gerr := graphPass(ctx, preludeFS, sources, opts, compileWith)
+		if gerr != nil {
+			if first != nil {
+				return nil, first
+			}
+			return nil, gerr
+		}
+		out, err = compileWith(ctx, preludeFS, sources, opts, dynEvery)
+	}
+}
+
 func compileOnce(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
 	opts.env = loadEnv()
 	if opts.seed != nil {
 		opts.infer = opts.seed.inf
 	}
-	final := compileWith
-	compileWith := func(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options, dynEvery bool) ([]byte, error) {
-		dynEvery = dynEvery || opts.testEager
-		out, err := final(ctx, preludeFS, sources, opts, dynEvery)
-		for {
-			for errors.Is(err, errWidenRedo) || errors.Is(err, errGraphRepair) {
-				opts.skipped = nil
-				if errors.Is(err, errGraphRepair) {
-					gerr := graphPass(ctx, preludeFS, sources, opts, final)
-					if gerr != nil {
-						return nil, gerr
-					}
-				}
-				out, err = final(ctx, preludeFS, sources, opts, dynEvery)
-			}
-			if !demoteFresh(opts, err) {
-				return out, err
-			}
-			opts.skipped = nil
-			gerr := graphPass(ctx, preludeFS, sources, opts, final)
-			if gerr != nil {
-				return nil, gerr
-			}
-			out, err = final(ctx, preludeFS, sources, opts, dynEvery)
-		}
-	}
+	compileWith := compileRepaired
 	out, err := compileWith(ctx, preludeFS, sources, opts, false)
 	if errors.Is(err, errNeedInfer) {
 		if opts.infer == nil {
@@ -1026,6 +1064,42 @@ func compileOnce(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 		opts.noNilDefer = false
 	}
 	return out, err
+}
+
+// mixedRetry: a final pass failed, and a call passes a parameter a container its type cannot hold: it is widened as mixedRepair
+// does (decision 526). First those whose literal argument did not compile; all of them only when
+// nothing else is left to try: the error may be in a body typed from
+// the parameter (`@h[k] = v`).
+func mixedRetry(opts *options, err error, all bool) bool {
+	var ce compileError
+	if opts.infer == nil || !errors.As(err, &ce) || opts.nilDeferred && !opts.noNilDefer && ce.nilVeto {
+		return false
+	}
+	if all {
+		return opts.infer.widenMixed(opts.infer.mixable)
+	}
+	unfit := slices.DeleteFunc(opts.infer.unfit, func(k pendingKey) bool { return !slices.Contains(opts.infer.mixable, k) })
+	opts.infer.unfit = nil
+	return opts.infer.widenMixed(unfit)
+}
+
+// widenMixed has the next solves widen ks; false when they already do. A union that broke a body under the narrower types is
+// tried again (decision 150).
+func (inf *inference) widenMixed(ks []pendingKey) bool {
+	added := false
+	for _, k := range ks {
+		if inf.mixed[k] {
+			continue
+		}
+		if inf.mixed == nil {
+			inf.mixed = map[pendingKey]bool{}
+		}
+		inf.mixed[k], added = true, true
+	}
+	if added {
+		inf.noUnion = nil
+	}
+	return added
 }
 
 // demoteFresh: a literal element union that fails the final pass falls back to the p: join, once (decision 538).
@@ -1060,6 +1134,9 @@ func (c *Compiler) roundPass(opts *options, tick func(string)) error {
 	}
 	c.fillFromGraph(opts.infer)
 	tick("graph")
+	if c.decideVoids(opts.infer) {
+		return errNeedInstances
+	}
 	if c.instMissing { // the graph named a generic instance this compile lacks: the pass runs again with it
 		return errNeedInstances
 	}

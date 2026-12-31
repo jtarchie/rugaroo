@@ -204,6 +204,9 @@ func formatGo(units *goOut, lazy map[string]bool, next func(reached, selected fu
 		delete(used, "C")
 	}
 	imp.WriteString("\nimport (\n")
+	if !used["unsafe"] && hasLinkname(f) {
+		imp.WriteString("\t_ \"unsafe\"\n")
+	}
 	for _, p := range slices.Sorted(maps.Keys(used)) {
 		if alias := stdImportAlias[p]; alias != "" { // a package whose name clashes with another's (math/rand/v2 beside crypto/rand)
 			imp.WriteString("\t" + alias + " " + strconv.Quote(p) + "\n")
@@ -396,6 +399,13 @@ func cgoImport(f *ast.File, preamble string) string {
 		b.WriteString("// " + strings.TrimRight(line, "\n") + "\n")
 	}
 	return b.String() + "import \"C\"\n"
+}
+
+// hasLinkname reports a go:linkname directive in f, which Go allows only in a file that imports unsafe.
+func hasLinkname(f *ast.File) bool {
+	return slices.ContainsFunc(f.Comments, func(cg *ast.CommentGroup) bool {
+		return slices.ContainsFunc(cg.List, func(c *ast.Comment) bool { return strings.HasPrefix(c.Text, "//go:linkname ") })
+	})
 }
 
 // usedStdImports is the import path of every std package a selector in nodes names (`strings.Join`: an Ident with no

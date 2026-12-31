@@ -506,12 +506,14 @@ type rbDateFields struct {
 	epoch                     bool   // from %s/%Q: the fields are UTC
 }
 
+// rbStrptimeComposites spells out the composite directives; "%%" maps to itself so an escaped "%%T" is not expanded as %T.
+var rbStrptimeComposites = strings.NewReplacer("%F", "%Y-%m-%d", "%D", "%m/%d/%y", "%x", "%m/%d/%y", "%T", "%H:%M:%S", "%X", "%H:%M:%S",
+	"%R", "%H:%M", "%r", "%I:%M:%S %p", "%c", "%a %b %e %H:%M:%S %Y", "%+", "%a %b %e %H:%M:%S %Z %Y", "%%", "%%")
+
 // rbDateStrptimeAll is MRI's strptime over the date directives above plus
 // %H %k %I %l %M %S %L %N %p %P %z %Z %s %Q %a %A and the composites %T %R %X %r %c %x.
 func rbDateStrptimeAll(s, format string) (rbDateFields, bool) {
-	// "%%" maps to itself so an escaped "%%T" is not expanded as %T.
-	format = strings.NewReplacer("%F", "%Y-%m-%d", "%D", "%m/%d/%y", "%x", "%m/%d/%y", "%T", "%H:%M:%S", "%X", "%H:%M:%S",
-		"%R", "%H:%M", "%r", "%I:%M:%S %p", "%c", "%a %b %e %H:%M:%S %Y", "%+", "%a %b %e %H:%M:%S %Z %Y", "%%", "%%").Replace(format)
+	format = rbStrptimeComposites.Replace(format)
 	f := rbDateFields{y: -4712, m: 1, d: 1}
 	yday, pm, ampm, epoch, hasEpoch := 0, false, false, 0, false
 	num := func(max int) (int, bool) {

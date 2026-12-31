@@ -321,6 +321,16 @@ func (f *fctx) genCall0(n *parser.CallNode, expected Type) expr {
 
 func (f *fctx) genSafeNav(n *parser.CallNode) expr {
 	recv := f.genExpr(n.Receiver, nil)
+	if isNil(recv.typ) || isClass(recv.typ, "NilClass") { // always nil: MRI runs neither the arguments nor the block
+		f.discard(f.valueOf(recv))
+		if n.Arguments != nil {
+			f.useDefinedLocals(n.Arguments)
+		}
+		if n.Block != nil {
+			f.useDefinedLocals(n.Block)
+		}
+		return expr{x: leaf("nil"), typ: TNil{}, lit: true}
+	}
 	u, nilUnion := recv.typ.(TUnion)
 	nilUnion = nilUnion && slices.ContainsFunc(u.Members, isNil)
 	if !isOpt(recv.typ) && !isAny(recv.typ) && !nilUnion {
@@ -470,6 +480,7 @@ func (f *fctx) genMethodCall0(n parser.Node, recv expr, name string, args []pars
 	if k := f.valueAnnRecv(recv); k != nil && slices.Contains(valueOps, name) {
 		f.errorf(n, "%s on %s, a # @value class: its copies have no identity and cannot be changed (decision 441)", name, k.RubyName)
 	}
+	f.untypedCurry(n, recv, name)
 	if e, ok := f.lenientLookup(n, recv, name, args, block); ok {
 		return e
 	}
@@ -578,6 +589,9 @@ func (f *fctx) genMethodCall1(n parser.Node, recv expr, name string, args []pars
 	}
 	if e, ok := f.lenientMember(n, recv, name, args); ok {
 		return e
+	}
+	if f.readsCoreVoid(n, recv, name, block) { // whichever override runs answers its own value
+		return f.genDynCall(n, recv, name, args)
 	}
 	if meta := f.metaOfType(recv.typ); name == "new" && meta != nil && len(meta.metaOf.Subclasses) == 0 {
 		if vr := meta.metaOf.valueRoot(); vr != nil && generatedInit(meta.metaOf) { // `klass.new(a: 1)` on a held Struct/Data class: keywords by member, as genNew's

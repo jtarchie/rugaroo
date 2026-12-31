@@ -1532,3 +1532,48 @@ class MyIO < StringIO
 end
 MyIO.new.close
 p [StringIO.new, MyIO.new].map(&:close)
+-- curry_wrong_count.rb --
+# error: main.rb:3: curry(2) on a Proc of 3 parameters: wrong number of arguments (given 2, expected 3)
+add = ->(a, b, c) { a + b + c }
+add.curry(2)
+-- curry_too_many_arguments.rb --
+# error: main.rb:3: wrong number of arguments (given 4, expected 3) for a curried Proc
+add = ->(a, b, c) { a + b + c }
+p add.curry[1, 2][3, 4]
+-- curry_computed_count.rb --
+# error: main.rb:4: curry needs its number of arguments as a literal
+add = ->(a, b, c) { a + b + c }
+n = 3
+p add.curry(n)[1][2][3]
+-- curry_splat.rb --
+# error: main.rb:4: a splat argument to a curried Proc is not supported
+add = ->(a, b) { a + b }
+xs = [1, 2]
+p add.curry.call(*xs)
+-- curry_own_block.rb --
+# error: main.rb:2: curry on a method's own &block is not supported
+def wrap(&blk) = blk.curry
+p wrap { |a, b| a + b }[1][2]
+-- curry_untyped.rb --
+# error: main.rb:2: curry on an untyped receiver is not supported
+def curried(f) = f.curry
+p curried(->(a, b) { a + b })[1][2]
+-- curry_optional_parameter.rb --
+# error: main.rb:2: unsupported block parameter form
+add = ->(a, b = 2) { a + b }
+p add.curry[1]
+-- initialize_value.rb --
+# error: main.rb:9: the value of Part#initialize cannot be used: its signature says it answers nothing (`-> void`)
+# it reached go build, as "(no value) used as value" (decision 630)
+class Part
+  def initialize = @size = 1
+end
+
+class Wheel < Part
+  def initialize
+    size = super
+    p size
+  end
+end
+
+Wheel.new

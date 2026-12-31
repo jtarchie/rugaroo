@@ -31,15 +31,8 @@ func (f *fctx) hoistLocals(scope int) {
 		if li.scope != scope || !li.hoist || li.noHoist || li.typ == nil {
 			continue
 		}
-		switch {
-		case !isNil(li.typ):
-			f.varDecl(goLocalName(li.name), f.c.goType(li.typ), nil)
-		case f.lenient(): // a gem's local only ever nil is untyped (decision 183), and its assignments expect a declaration (decision 244)
-			f.varDecl(goLocalName(li.name), "any", nil)
-		default:
-			continue
-		}
-		if f.lenient() && goLocalName(li.name) != "_" { // a gem arm that does not compile (decision 244) may have been its only reader
+		f.varDecl(goLocalName(li.name), f.c.goType(li.typ), nil)           // one only ever nil is an any: its assignments expect a declaration (decision 244)
+		if (f.lenient() || isNil(li.typ)) && goLocalName(li.name) != "_" { // a gem arm that does not compile (decision 244) may have been its only reader; a nil one is read as nil itself
 			f.discardStmt(goIdentOr(goLocalName(li.name)))
 		}
 	}
@@ -93,7 +86,8 @@ func (f *fctx) declareLocal(name string, typ Type) *local {
 func (f *fctx) noteUnused(v *local) {
 	info := v.owner()
 	// `|_, v|`: Go's blank needs no use. A gem's read may sit in a branch that raises instead (decision 252): used too.
-	if f.pass == 2 && info != nil && (info.reads == 0 || f.lenient()) && v.goName != "_" {
+	// A local only ever nil is read as the literal nil (genLocalRead), so nothing else may name it.
+	if f.pass == 2 && info != nil && (info.reads == 0 || f.lenient() || isNil(v.typ)) && v.goName != "_" {
 		f.discardStmt(goIdentOr(v.goName))
 	}
 }
@@ -491,6 +485,7 @@ func (f *fctx) declareAssign(n parser.Node, name string, typ Type, val expr, ann
 		val = expr{x: leaf("nil"), typ: TNil{}}
 		v.typ, info.typ = TAny{}, TAny{}
 	}
+	f.checkVoidUse(n, val)
 	code := f.coerce(n, val, v.typ)
 	if val.lit && typeEq(val.typ, v.typ) {
 		code = callOf(f.c.goTypeX(v.typ), code)

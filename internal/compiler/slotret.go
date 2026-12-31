@@ -173,12 +173,21 @@ type slotSolve struct {
 // solveSlot types root, whose own body answers ret, and every unannotated override of it when that is a nil slot, and
 // reports whether it was. noReturns: nothing the body returns was found, as when it only raises.
 func (c *Compiler) solveSlot(root *Method, ret Type, noReturns bool) bool {
+	if root.voidRet != nil {
+		return c.solveVoid(root, ret, noReturns)
+	}
 	if !isNil(ret) || !c.slotOpens(root) {
 		return false
 	}
+	c.solveDefs(root, ret, noReturns)
+	return true
+}
+
+// solveDefs types the slot of root, whose own body answers ret.
+func (c *Compiler) solveDefs(root *Method, ret Type, noReturns bool) {
 	s := &slotSolve{c: c, root: root, name: slotName(root), own: map[*Method]Type{}}
 	if !noReturns || root.Node.Body == nil || !endsInRaise(root.Node.Body) {
-		s.own[root] = TNil{}
+		s.own[root] = ret
 	}
 	var others []*Method
 	for _, m := range c.slotDefs(root) {
@@ -189,7 +198,7 @@ func (c *Compiler) solveSlot(root *Method, ret Type, noReturns bool) bool {
 		}
 	}
 	slices.SortStableFunc(s.defs, func(a, b *Method) int { return cmp.Compare(slotDepth(a), slotDepth(b)) }) // a super's target first
-	root.slotOwn = TNil{}
+	root.slotOwn = ret
 	for _, m := range s.defs {
 		m.solving = true
 		if m != root {
@@ -220,7 +229,6 @@ func (c *Compiler) solveSlot(root *Method, ret Type, noReturns bool) bool {
 	s.finish()
 	done = true
 	c.countRetWalk(root)
-	return true
 }
 
 // bodies infers each override's own value. With drop, a statement that fails (it needs a value of the slot nothing has
@@ -348,8 +356,14 @@ func (s *slotSolve) finish() {
 		}
 		rets[i] = t
 	}
+	if s.root.voidRet != nil && !slices.ContainsFunc(rets, func(t Type) bool { return !isNil(t) }) { // nothing to answer after all
+		for _, m := range s.defs {
+			m.Ret, m.slotOwn, m.ownRet = TNil{}, nil, s.root.inherited != nil
+		}
+		return
+	}
 	for i, m := range s.defs {
-		m.Ret, m.ownRet = rets[i], !uniform
+		m.Ret, m.ownRet = rets[i], !uniform || s.root.voidRet != nil && s.root.inherited != nil // over a core method's void slot, which none of them fit
 	}
 }
 

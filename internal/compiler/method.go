@@ -157,7 +157,7 @@ func methodFnOf(e *entry) (fe *entry, twins bool) {
 }
 
 // methodValueType is what a typed Method or UnboundMethod answers from F alone: its result for a call, F as a Proc,
-// a Method of F without its receiver for a bind. known is a name F answers at all; curry's type needs its argument.
+// a Method of F without its receiver for a bind, a Proc per parameter for curry. known is a name F answers at all.
 func (c *Compiler) methodValueType(kind string, ft TFunc, name string) (t Type, known bool) {
 	switch kind + "#" + name {
 	case "UnboundMethod#bind":
@@ -170,7 +170,10 @@ func (c *Compiler) methodValueType(kind string, ft TFunc, name string) (t Type, 
 	case "Method#to_proc":
 		return ft, true
 	case "Method#curry":
-		return nil, true
+		if len(ft.Params) == 0 {
+			return ft, true
+		}
+		return curryType(ft, len(ft.Params)), true
 	}
 	return nil, false
 }
@@ -865,47 +868,6 @@ func (f *fctx) unboundBind(n parser.Node, recv expr, ft TFunc, args []parser.Nod
 	fn := goCall("Ref", "", lineLit("("+strings.Join(ps, ", ")+")"+retS, body))
 	code := addr(&ast.CompositeLit{Type: goExpr(strings.TrimPrefix(f.c.goType(mt), "*")), Elts: xs(kv("fn", fn), kv("dyn", selX(xOf(u), "dyn")), kv("recv", f.coerce(n, obj, TAny{})), kv("info", selX(xOf(u), "info")))})
 	return expr{x: code, typ: mt}
-}
-
-// methodCurry is Method#curry: a Proc per parameter, the last calling F.
-func (f *fctx) methodCurry(n parser.Node, recv expr, ft TFunc, args []parser.Node) expr {
-	if len(args) > 1 {
-		f.errorf(n, "wrong number of arguments (given %d, expected 0..1)", len(args))
-	}
-	if len(args) == 1 {
-		if lit, ok := args[0].(*parser.IntegerNode); !ok || f.f.text(lit.Location) != strconv.Itoa(len(ft.Params)) {
-			f.errorf(n, "curry takes the method's own arity, %d, as a literal (decision 141)", len(ft.Params))
-		}
-	}
-	if len(ft.Params) <= 1 {
-		return expr{x: fieldOf(recv.x, "fn"), typ: ft}
-	}
-	m := f.methodRecv(recv)
-	names := make([]string, len(ft.Params))
-	for i := range names {
-		names[i] = fmt.Sprintf("a%d", i)
-	}
-	types := make([]TFunc, len(ft.Params)) // types[i] takes parameter i
-	ret := ft.Ret
-	for i := len(ft.Params) - 1; i >= 0; i-- {
-		types[i] = TFunc{Params: []Type{ft.Params[i]}, Ret: ret, Proc: true}
-		ret = types[i]
-	}
-	call := callOf(&ast.ParenExpr{X: &ast.StarExpr{X: selX(m.x, "fn")}}, goExprs(names)...)
-	body := exprS(call)
-	if !isVoid(ft.Ret) {
-		body = retX(call)
-	}
-	var code ast.Expr
-	for i := len(ft.Params) - 1; i >= 0; i-- {
-		retS := ""
-		if !isVoid(types[i].Ret) {
-			retS = " " + f.c.goType(types[i].Ret)
-		}
-		code = goCall("Ref", "", lineLit("("+names[i]+" "+f.c.goType(ft.Params[i])+")"+retS, body))
-		body = retX(code)
-	}
-	return expr{x: code, typ: types[0]}
 }
 
 // methodRefBlock desugars `&method(:name)` to a block of the yielded arity, so the target's optional parameters take what is yielded.

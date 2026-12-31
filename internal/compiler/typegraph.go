@@ -101,7 +101,7 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 		inf.types = map[pendingKey]Type{}
 	}
 	typed, untyped := 0, 0
-	inf.fresh = nil
+	inf.fresh, inf.mixable = nil, nil
 	for _, m := range g.pendingMethods() {
 		for _, p := range m.Params {
 			pt := g.param(p.Pending, false)
@@ -115,6 +115,7 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 				delete(inf.types, p.Pending) // a demoted solve's earlier type must not stand (decision 538)
 				continue
 			}
+			g.noteMixable(inf, p.Pending, t)
 			if isAny(t) {
 				untyped++
 				g.noteWhy(inf, p.Pending)
@@ -355,6 +356,7 @@ func (g *typeGraph) settle(k pendingKey, t Type) {
 
 func paramSlot(k pendingKey) string  { return "p:" + string(k) }
 func dynSlot(k pendingKey) string    { return "d:" + string(k) }
+func mixedSlot(k pendingKey) string  { return "x:" + string(k) }
 func weakSlot(k pendingKey) string   { return "w:" + string(k) }
 func litSlot(k pendingKey) string    { return "f:" + string(k) }
 func nonLitSlot(k pendingKey) string { return "n:" + string(k) }
@@ -468,6 +470,9 @@ func (g *typeGraph) param(k pendingKey, read bool) Type {
 	}
 	if g.resolved && s != nil {
 		s = g.widenedByUses(k, s, read)
+		if g.c.infer != nil && g.c.infer.mixed[k] {
+			s = g.widenedByMixed(k, s, read)
+		}
 		if isAny(s) {
 			return s
 		}
@@ -676,7 +681,7 @@ var tgUnknown = TAny{Unknown: true} // an empty literal's element: whatever is s
 // tgJoin is join with containers joined part by part, so `[]` and an Array of Foo are an Array of Foo.
 func (g *typeGraph) join(a, b Type) Type {
 	if fa, ok := a.(TFunc); ok { // `block || :<=.to_proc`: the block a call site gave keeps its identity
-		if fb, ok := b.(TFunc); ok && (fa.Src == "") != (fb.Src == "") {
+		if fb, ok := b.(TFunc); ok && (fa.Src == "") != (fb.Src == "") && fa.Curry == fb.Curry {
 			if fa.Src == "" {
 				return fb
 			}
@@ -687,8 +692,8 @@ func (g *typeGraph) join(a, b Type) Type {
 		return j
 	}
 	if fa, ok := a.(TFunc); ok && fa.Src != "" && g.solving {
-		if fb, ok := b.(TFunc); ok && fb.Src != "" { // two lambdas one slot holds are one function type (the compiler's procAlias)
-			return TFunc{Proc: true, Src: g.alias(fa.Src, fb.Src), Ret: TAny{}}
+		if fb, ok := b.(TFunc); ok && fb.Src != "" && fa.Curry == fb.Curry { // two lambdas one slot holds are one function type (the compiler's procAlias)
+			return TFunc{Proc: true, Src: g.alias(fa.Src, fb.Src), Ret: TAny{}, Curry: fa.Curry}
 		}
 	}
 	ca, ok1 := a.(TClass)
@@ -1444,6 +1449,12 @@ func (g *typeGraph) send(m *Method, n *parser.CallNode, recv Type, args []Type) 
 		}
 		return g.gapOf("call on untyped " + g.rootOf(m, n.Receiver))
 	case TFunc:
+		if t, ok := g.callCurry(r, n.Name, args, g.curryLiteral(m, n), slices.ContainsFunc(callArgs(n), isSplat)); ok {
+			return t
+		}
+		if r.Curry.on() { // a call the compiler refuses
+			return g.gapOf("a curried Proc's " + n.Name)
+		}
 		if t, ok := g.callLambda(r, n.Name, args, slices.ContainsFunc(callArgs(n), isSplat)); ok {
 			return t
 		}
@@ -1562,6 +1573,10 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 			ts = append(ts, g.invoke(m, o, args, n))
 		}
 		return g.joinAll(ts)
+	}
+	if n.Block == nil && g.c.overCoreVoid(rc.C, e.M, n.Name) {
+		g.last = "an override answers a value where the core method declares none"
+		return TAny{}
 	}
 	if t, ok := g.attrCall(e, args); ok {
 		return t
@@ -3687,6 +3702,11 @@ func (g *typeGraph) callLambda(f TFunc, name string, args []Type, splat bool) (T
 		g.lambdaArgc[f.Src] = map[int]bool{}
 	}
 	g.lambdaArgc[f.Src][len(args)] = true
+	return g.lambdaResult(f)
+}
+
+// lambdaResult is what a call of the lambda f names answers.
+func (g *typeGraph) lambdaResult(f TFunc) (Type, bool) {
 	t := g.read(g.lambdaRet(f.Src))
 	if t == nil {
 		if g.resolved {
@@ -4246,6 +4266,8 @@ func (g *typeGraph) safeNav(m *Method, n *parser.CallNode, recv Type, args []Typ
 			return nil, false
 		}
 		inner = unionOf(slices.DeleteFunc(slices.Clone(r.Members), isNil)...)
+	case TNil:
+		return TNil{}, true
 	default:
 		return nil, false
 	}
@@ -4389,6 +4411,61 @@ func (g *typeGraph) widenedByUses(k pendingKey, s Type, read bool) Type {
 	return s
 }
 
+// widenedByMixed is s, the type of a program parameter a final pass found too narrow (mixedRepair), with the containers its calls
+// pass that hold untyped (mixedSlot): `f({ a: "x" })` and `f({ a: "x", b: 1 })` make it Hash[Symbol, untyped], alone or as a
+// member of a union. Only a parameter the final pass asks for: the graph has untyped parts where code generation knows better.
+func (g *typeGraph) widenedByMixed(k pendingKey, s Type, read bool) Type {
+	w := g.peek(mixedSlot(k), read)
+	if w == nil {
+		return s
+	}
+	var mixed []Type
+	switch t := stripOpt(w).(type) {
+	case TUnion:
+		mixed = t.Members
+	default:
+		mixed = []Type{t}
+	}
+	for _, t := range mixed {
+		if tc, ok := t.(TClass); ok {
+			s = g.widenContainer(s, tc)
+		}
+	}
+	return s
+}
+
+// noteMixable notes a parameter of type t that widenedByMixed would widen.
+func (g *typeGraph) noteMixable(inf *inference, k pendingKey, t Type) {
+	if !isAny(t) && !typeEq(g.widenedByMixed(k, t, false), t) {
+		inf.mixable = append(inf.mixable, k)
+	}
+}
+
+// widenContainer is s with its container of w's class joined with w part by part.
+func (g *typeGraph) widenContainer(s Type, w TClass) Type {
+	switch s := s.(type) {
+	case TOpt:
+		return optOf(g.widenContainer(s.Elem, w))
+	case TUnion:
+		ms := make([]Type, len(s.Members))
+		for i, m := range s.Members {
+			ms[i] = g.widenContainer(m, w)
+		}
+		return unionOf(ms...)
+	case TClass:
+		if s.C != w.C || len(s.Args) != len(w.Args) {
+			return s
+		}
+		args := slices.Clone(s.Args)
+		for i, a := range w.Args {
+			args[i] = eraseUnknown(g.partJoin(args[i], a))
+		}
+		return TClass{C: s.C, Args: args}
+	case TAny, TFunc, TNil, TStrBuf, TTuple, TVar, TVoid:
+	}
+	return s
+}
+
 // flowParam is one argument a for parameter p of callee: a static call's into the parameter's join (or beside it when
 // it holds untyped), a dynamic call's into the uses that only widen.
 func (g *typeGraph) flowParam(callee *Method, p Param, a Type, dyn bool) {
@@ -4414,6 +4491,7 @@ func (g *typeGraph) flowParam(callee *Method, p Param, a Type, dyn bool) {
 	case p.Pending == "":
 	case !dyn && a != nil && holdsAny(a) && !g.c.strLooseOn && (!isAny(a) || callee.File != nil && !g.c.gemFile(callee.File)):
 		g.flow(weakSlot(p.Pending), a) // a use holding untyped is left out of the join (joinUses); a gem's wholly untyped one untypes
+		g.flowMixed(callee, p, a)
 		if g.gemKey[p.Pending] && g.cur != nil && (g.cur.File == nil || !g.c.gemFile(g.cur.File)) {
 			g.flow("u:"+string(p.Pending), a) // from the program's own code, where the final pass widens nothing (noteWidenPending)
 		}
@@ -4425,6 +4503,17 @@ func (g *typeGraph) flowParam(callee *Method, p Param, a Type, dyn bool) {
 	case a != nil && (g.resolved || !isAny(a)): // an untyped value counts once everything settled
 		g.flow(dynSlot(p.Pending), a)
 	}
+}
+
+// flowMixed keeps a container holding untyped, left out of program parameter p's join, for widenedByMixed.
+func (g *typeGraph) flowMixed(callee *Method, p Param, a Type) {
+	if !g.userCode(callee) || isAny(a) {
+		return
+	}
+	if tt, ok := stripOpt(a).(TTuple); ok { // two pairs of unlike shapes would join as untyped
+		a = TClass{C: g.c.classes["Array"], Args: []Type{tgKnown(g.partJoinAll(tt.Elems))}}
+	}
+	g.flow(mixedSlot(p.Pending), a)
 }
 
 // flowStatic is a static call's argument into p:, and into f: too when it is an Array literal (decision 538).

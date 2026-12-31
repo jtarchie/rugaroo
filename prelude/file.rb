@@ -69,7 +69,7 @@ class File < Object
     }
     access, spec, _ := strings.Cut(string(mode), ":")
     bin := strings.ContainsRune(access, 'b')
-    access = strings.NewReplacer("b", "", "t", "").Replace(access)
+    access = rbBareMode(access)
     excl := strings.HasPrefix(access, "w") && strings.HasSuffix(access, "x") // "wx": O_EXCL, only with w
     if excl {
       access = strings.TrimSuffix(access, "x")
@@ -392,12 +392,18 @@ class File < Object
 
   #: (String) -> String
   def self.realpath(path) = %x{
-    p, err := filepath.Abs(string(path))
-    if err == nil {
-      p, err = filepath.EvalSymlinks(p)
+    p, err := "", error(syscall.ENOENT)
+    if path != "" {
+      p, err = filepath.EvalSymlinks(string(path)) // before any Clean: "link/.." is the parent of link's target
+    }
+    if errors.Is(err, syscall.ENOTDIR) { // MRI takes "file/" and "file/.."
+      p, err = filepath.EvalSymlinks(filepath.Clean(string(path)))
     }
     if err != nil {
       panic(rbSysErr(err, "rb_check_realpath_internal", string(path)))
+    }
+    if !filepath.IsAbs(p) {
+      p = filepath.Join(rbGetwd(), p)
     }
     return String(p)
   }
@@ -1512,11 +1518,7 @@ class Dir < Object
 
   #: () -> String
   def self.pwd = %x{
-    d, err := os.Getwd()
-    if err != nil {
-      panic(rbSysErr(err, "rb_dir_getwd", "."))
-    }
-    return String(d)
+    return String(rbGetwd())
   }
 
   # ponytail: sorted, where MRI's children/entries come in readdir order; sort both sides to compare.
@@ -1573,25 +1575,25 @@ class Dir < Object
   #: [T] (String) { (String) -> T } -> T
   def self.chdir(path)
     old = pwd
-    __chdir(path)
+    __chdir(path, "dir_chdir0")
     begin
       yield path
     ensure
-      __chdir(old)
+      __chdir(old, "dir_chdir0")
     end
   end
 
   # Blockless Dir.chdir (decision 12's `__<name>_enum` stands for "no block").
   #: (String) -> Integer
   def self.__chdir_enum(path)
-    __chdir(path)
+    __chdir(path, "chdir_path")
     0
   end
 
-  #: (String) -> void
-  def self.__chdir(path) = %x{
+  #: (String, String) -> void
+  def self.__chdir(path, where) = %x{
     if err := os.Chdir(string(path)); err != nil {
-      panic(rbSysErr(err, "dir_s_chdir", string(path)))
+      panic(rbSysErr(err, string(where), string(path)))
     }
   }
 

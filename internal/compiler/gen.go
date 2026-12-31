@@ -124,6 +124,7 @@ type fctx struct {
 	branchLenient    bool                     // a gem method's retry: an if/else branch that does not compile raises if reached (decision 251)
 	retTok           string                   // a gem method whose block returns: the per-call token its rbReturn panics carry (decision 247)
 	flagRet          *flagRet                 // the call whose block's returns set its flag (decision 541)
+	unreadCall       parser.Node              // the call genCallStmt is generating whose value nothing takes
 	stmtCall         parser.Node              // the call genCallStmt is generating as a statement
 	unread           parser.Node              // the call being generated whose value nothing reads (decision 38)
 	stopParam        string                   // a returned-flag twin's flag parameter
@@ -401,7 +402,12 @@ func (f *fctx) assignTo(lhs ast.Expr, rhs ast.Expr) {
 	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{lhs}, Tok: token.ASSIGN, Rhs: []ast.Expr{rhs}})
 }
 
-func (f *fctx) discardStmt(x ast.Expr) { f.assignTo(leaf("_"), x) }
+// discardStmt is `_ = x`; nil itself has nothing to use, and Go rejects `_ = nil`.
+func (f *fctx) discardStmt(x ast.Expr) {
+	if !isNilIdent(x) {
+		f.assignTo(leaf("_"), x)
+	}
+}
 
 func (f *fctx) exprStmt(x ast.Expr) { f.emitStmt(&ast.ExprStmt{X: x}) }
 
@@ -1197,6 +1203,9 @@ func (f *fctx) genCallStmt(n *parser.CallNode, t tail) {
 	defer func() { f.stmtCall, f.unread = savedStmt, savedUnread }()
 	var e expr
 	if t.kind == tailNone || t.kind == tailReturn && t.typ != nil && isVoid(t.typ) {
+		saved := f.unreadCall
+		f.unreadCall = n
+		defer func() { f.unreadCall = saved }()
 		e = f.genCall(n, t.typ) // value unused: a setter needs no temp for it
 	} else {
 		e = f.genExpr(n, t.want())

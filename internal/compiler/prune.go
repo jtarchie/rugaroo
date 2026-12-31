@@ -33,7 +33,7 @@ type pruneMethod struct {
 	fwd  bool // a generic type's forwarder to its free func: kept only when a kept interface declares it (decision 86)
 }
 
-// pruner keeps what main reaches like a linker would; names match unscoped, which only over-keeps (decision 49), and a method nothing selects survives only as a stub for an interface literal's run-time assertion, since named interfaces drop it instead (decision 89).
+// pruner keeps what main reaches like a linker would; top-level names match by scope and methods by name alone, which only over-keeps (decision 49), and a method nothing selects survives only as a stub for an interface literal's run-time assertion, since named interfaces drop it instead (decision 89).
 type pruner struct {
 	byName        map[string][]ast.Node     // funcs, type specs and value specs by declared name
 	constBlock    map[ast.Node]*ast.GenDecl // an iota block stays whole: its specs repeat the one before
@@ -82,7 +82,7 @@ type pruner struct {
 	typeParams    map[string]bool                         // type parameter names any declaration binds
 }
 
-// newPruner drops what main cannot reach, like the linker, so a program compiles only the prelude it uses; names match unscoped, which only over-keeps. Declarations arrive in batches (add, then run): the dynamic dispatchers are emitted only for what the first batch reaches.
+// newPruner drops what main cannot reach, like the linker, so a program compiles only the prelude it uses; a method matches by name on every type, which only over-keeps. Declarations arrive in batches (add, then run): the dynamic dispatchers are emitted only for what the first batch reaches.
 func newPruner(lazy map[string]bool) *pruner {
 	p := &pruner{lazy: lazy, deferred: map[ast.Stmt]string{}, descFields: map[*ast.KeyValueExpr]string{}, byName: map[string][]ast.Node{}, constBlock: map[ast.Node]*ast.GenDecl{}, kept: map[ast.Node]bool{}, names: map[string]bool{}, methodNames: map[string]bool{}, declared: map[string]bool{}, asserted: map[string]bool{}, named: map[*ast.InterfaceType]bool{}, stubs: map[*ast.FuncDecl]bool{}, pending: map[*ast.CaseClause][]string{}, written: newShapeSet(), made: newShapeSet(), funcFields: map[string][]*ast.FuncType{}, methodsByName: map[string][]*ast.FuncDecl{}, parsedShapes: map[string]*ast.FuncType{}, addrOf: map[*ast.FuncDecl]map[string]bool{}, settled: map[argKey]bool{}, tparamOwner: map[*ast.Field]*ast.FuncDecl{}, typeSwitchOf: map[*ast.AssignStmt]*ast.TypeSwitchStmt{}, strLits: map[string]bool{}, typeParams: map[string]bool{}, parked: map[*ast.Field]parkedField{}, why: map[ast.Node]ast.Node{}, scoped: map[string]map[string]bool{}, ifaceName: map[*ast.InterfaceType]string{}, recvMethods: map[string]map[string]bool{}, recvIfaces: map[string][]string{}, ifaceAnc: map[string][]string{}, scopedBy: map[string][]string{}}
 	for n := range stdMethodNames {
@@ -1035,8 +1035,10 @@ func (p *pruner) visit(x ast.Node) bool {
 	case *ast.SwitchStmt:
 		p.visitSwitch(x)
 		return false
+	case *ast.FuncDecl:
+		return p.visitFunc(x)
 	case *ast.Ident:
-		if !p.names[x.Name] {
+		if !p.names[x.Name] && !p.local(x) {
 			p.names[x.Name] = true
 			for _, d := range p.byName[x.Name] {
 				p.keep(d)
@@ -1045,7 +1047,7 @@ func (p *pruner) visit(x ast.Node) bool {
 	case *ast.SelectorExpr:
 		return p.visitSelector(x)
 	case *ast.CompositeLit:
-		return p.visitDesc(x)
+		return p.visitLit(x)
 	case *ast.InterfaceType:
 		for _, m := range x.Methods.List {
 			for _, mn := range m.Names {
@@ -1069,31 +1071,82 @@ func (p *pruner) visit(x ast.Node) bool {
 	return true
 }
 
+// visitFunc visits a method without its name, which is no top-level one; it reports true for a func, which visit then walks.
+func (p *pruner) visitFunc(x *ast.FuncDecl) bool {
+	if x.Recv == nil {
+		return true
+	}
+	ast.Inspect(x.Recv, p.visit)
+	ast.Inspect(x.Type, p.visit)
+	if x.Body != nil {
+		ast.Inspect(x.Body, p.visit)
+	}
+	return false
+}
+
 // classDescType is the prelude's descriptor struct (prelude/go/module.go), one literal per class object.
 const classDescType = "rbClassDesc"
 
-// visitDesc visits a class descriptor's literal field by field: one no kept code selects waits in descFields, so a
-// method table or a subclass list keeps what it names only in a program that reads it, as its own method did. It
-// reports true for any other literal, which visit then walks.
-func (p *pruner) visitDesc(x *ast.CompositeLit) bool {
-	if id, ok := x.Type.(*ast.Ident); !ok || id.Name != classDescType {
+// visitLit visits a struct literal's values: its keys are fields, not top-level names. A class descriptor's field no
+// kept code selects waits in descFields, so a method table or a subclass list keeps what it names only in a program
+// that reads it, as its own method did. It reports true for any other literal, which visit then walks: a map's or an
+// array's keys are expressions, and so may be those of a type the syntax does not tell (a std package's, an elided one).
+func (p *pruner) visitLit(x *ast.CompositeLit) bool {
+	if !p.isStruct(x.Type) {
 		return true
 	}
 	ast.Inspect(x.Type, p.visit)
-	p.descLits = append(p.descLits, x)
+	id, ok := x.Type.(*ast.Ident)
+	desc := ok && id.Name == classDescType
+	if desc {
+		p.descLits = append(p.descLits, x)
+	}
 	for _, e := range x.Elts {
 		kv, ok := e.(*ast.KeyValueExpr)
 		if !ok {
 			ast.Inspect(e, p.visit)
 			continue
 		}
-		if key, ok := kv.Key.(*ast.Ident); ok && !p.methodNames[key.Name] {
+		if key, ok := kv.Key.(*ast.Ident); ok && desc && !p.methodNames[key.Name] {
 			p.descFields[kv] = key.Name
 			continue
 		}
 		ast.Inspect(kv.Value, p.visit)
 	}
 	return false
+}
+
+// isStruct reports whether type expression e is a struct: a literal, or a declared type whose underlying type is one.
+func (p *pruner) isStruct(e ast.Expr) bool {
+	switch x := e.(type) {
+	case *ast.StructType:
+		return true
+	case *ast.IndexExpr:
+		return p.isStruct(x.X)
+	case *ast.IndexListExpr:
+		return p.isStruct(x.X)
+	case *ast.Ident:
+		if x.Obj != nil {
+			ts, ok := x.Obj.Decl.(*ast.TypeSpec) // a local type may shadow a top-level one
+			return ok && p.isStruct(ts.Type)
+		}
+		for _, d := range p.byName[x.Name] {
+			if ts, ok := d.(*ast.TypeSpec); ok {
+				return p.isStruct(ts.Type)
+			}
+		}
+	}
+	return false
+}
+
+// local reports whether the parser resolved id to a declaration that is not a top-level one: a variable, a parameter,
+// a type parameter, a field, a label. An unresolved name is another batch's, a predeclared one or a package.
+func (p *pruner) local(id *ast.Ident) bool {
+	if id.Obj == nil {
+		return false
+	}
+	d, ok := id.Obj.Decl.(ast.Node)
+	return ok && !slices.Contains(p.byName[id.Name], d)
 }
 
 // releaseDesc queues the descriptor fields kept code has selected since they were parked.
@@ -1109,7 +1162,8 @@ func (p *pruner) releaseDesc() {
 // visitSelector records what a selector selects: nothing for a std package's member (Obj == nil: not a local such as
 // `net`, as format.go's import scan tells them apart; os.Interrupt is not class Interrupt, time.Sleep selects no
 // class's Sleep), the method on one type for a method expression (`String.Upcase(s)`; the Ident keeps the type), else
-// the name on every class.
+// the name on every class. The name itself is a method or a field, so only what it is selected on is visited:
+// `m.Range(f)` on a sync.Map is not class Range.
 func (p *pruner) visitSelector(x *ast.SelectorExpr) bool {
 	if id, ok := x.X.(*ast.Ident); ok && id.Obj == nil && stdImports[id.Name] != "" && len(p.byName[id.Name]) == 0 {
 		return false
@@ -1122,10 +1176,11 @@ func (p *pruner) visitSelector(x *ast.SelectorExpr) bool {
 			p.scoped[t][x.Sel.Name] = true
 			p.scopedBy[x.Sel.Name] = append(p.scopedBy[x.Sel.Name], t)
 		}
-		return true
+	} else {
+		p.methodNames[x.Sel.Name] = true
 	}
-	p.methodNames[x.Sel.Name] = true
-	return true
+	ast.Inspect(x.X, p.visit)
+	return false
 }
 
 // methodExprType is the declared type a method expression selects on (`String` in `String.Upcase(s)`, `Regexp` in `(*Regexp).Match(r)`), or "".
@@ -1136,7 +1191,7 @@ func (p *pruner) methodExprType(x ast.Expr) string {
 		}
 	}
 	id, ok := x.(*ast.Ident)
-	if !ok || id.Obj != nil && id.Obj.Kind != ast.Typ { // resolved to a local or a func, not a type
+	if !ok || p.local(id) || id.Obj != nil && id.Obj.Kind != ast.Typ { // a variable, a type parameter or a func
 		return ""
 	}
 	for _, d := range p.byName[id.Name] {
@@ -1575,15 +1630,17 @@ func unkeyCases(sw *ast.SwitchStmt) {
 	})
 }
 
-// caseTypeNames lists the declared names a type-switch case's types use that kept code has not named yet.
+// caseTypeNames lists the declared names a type-switch case's types use that kept code has not named yet; a std
+// package's type (`case *os.File:`) and a type parameter are not a declaration of the same name.
 func (p *pruner) caseTypeNames(types ...ast.Expr) []string {
 	var out []string
 	for _, e := range types {
 		ast.Inspect(e, func(n ast.Node) bool {
-			if id, ok := n.(*ast.Ident); ok && len(p.byName[id.Name]) > 0 && !p.names[id.Name] && !slices.Contains(out, id.Name) {
+			if id, ok := n.(*ast.Ident); ok && len(p.byName[id.Name]) > 0 && !p.names[id.Name] && !p.local(id) && !slices.Contains(out, id.Name) {
 				out = append(out, id.Name)
 			}
-			return true
+			_, std := n.(*ast.SelectorExpr)
+			return !std
 		})
 	}
 	return out
