@@ -286,6 +286,8 @@ module DateTests
       assert_equal "1970-01-01 09:00:00 +0900", t.to_s
       u = Time.at(0).utc.freeze
       assert_equal [u, true], [u.utc, u.frozen?] # nothing to change
+      l = Time.at(0).freeze
+      assert_same l, l.localtime
     end
 
     def test_a_copy_is_another_time

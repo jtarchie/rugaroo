@@ -219,6 +219,9 @@ class Time < Object
   #: (?untyped) -> Time
   def localtime(off = nil) = %x{
     loc, utc := rbTimeZoneArg(off, time.Local)
+    if utc && bool(self.utc) || !utc && !bool(self.utc) && loc == time.Local && self.t.Location() == time.Local {
+      return self // there already: a frozen Time may ask, but not for the same offset by number, as in MRI
+    }
     self.rbFrozenGuard()
     self.t, self.utc = self.t.In(loc), utc
     return self

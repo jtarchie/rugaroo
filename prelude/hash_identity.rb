@@ -6,10 +6,10 @@
 class Hash < Object
   #: () -> self
   def compare_by_identity = %x{
-    self.rbCheckFrozen()
-    if self.idx.ident {
+    if self.idx.ident { // nothing to change: a frozen Hash may ask, as in MRI
       return self
     }
+    self.rbCheckFrozen()
     if self.iter > 0 {
       panic(NewRuntimeError(Ref[String]("compare_by_identity during iteration")))
     }
@@ -77,7 +77,8 @@ class Hash < Object
 
   #: (*K) -> Hash[K, V]
   def except(*ks)
-    out = dup
+    out = __like
+    each { |k, v| out[k] = v }
     ks.each { |k| out.delete(k) }
     out
   end
@@ -105,6 +106,17 @@ class Set < Object
     out = dup
     o.each { |x| out.delete(x) }
     out
+  end
+
+  #: [U] () { (E) -> U } -> Hash[U, Set[E]]
+  def classify
+    h = {} #: Hash[U, Set[E]]
+    each do |x|
+      s = (h[yield(x)] ||= Set.new)
+      s.compare_by_identity if compare_by_identity?
+      s << x
+    end
+    h
   end
 
   # The smaller side's order wins, as in set.rb.
