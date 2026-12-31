@@ -168,7 +168,7 @@ func (f *fctx) universalBlockCall(n parser.Node, recv expr, name string, args []
 		return e
 	}
 	name = f.untypedEnumName(recv, name, args)
-	if (f.lenient() || f.symbolFold(name, block)) && f.heldAsAny(recv.typ) && dynEnumNames[name] {
+	if f.foldsUntyped(name, block) && f.heldAsAny(recv.typ) {
 		return f.dynEnumBlock(n, withNode(f.coerce(n, recv, TAny{}), TAny{}), name, args, block)
 	}
 	if b, ok := block.(*parser.BlockNode); ok && f.lenient() {
@@ -185,6 +185,11 @@ func (f *fctx) universalBlockCall(n parser.Node, recv expr, name string, args []
 	f.untypedParamBlockError(n)
 	f.errorf(n, "blocks on untyped receivers are not supported%s", f.untypedRecvNote(n))
 	return expr{}
+}
+
+// foldsUntyped reports a call dynEnumBlock takes: any of its names in a gem, `reduce(:+)` in the program's own code.
+func (f *fctx) foldsUntyped(name string, block parser.Node) bool {
+	return dynEnumNames[name] && (f.lenient() || f.symbolFold(name, block))
 }
 
 // symbolFold is `x.reduce(:+)` (injectSymbol) in the program's own code: the Symbol names the operator, so no block is untyped.

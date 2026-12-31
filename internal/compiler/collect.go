@@ -15,6 +15,22 @@ func (c *Compiler) noteProcBlocks(found bool) {
 	}
 }
 
+// collectTopCond takes a top-level condition: one known at compile time keeps one branch, put ahead of the queue
+// (decision 167), one that assigns constants places them (condConsts), any other is a statement of main.
+func (c *Compiler) collectTopCond(ctx context.Context, f *File, n parser.Node, queue []parser.Node) []parser.Node {
+	if _, isCase := n.(*parser.CaseNode); !isCase {
+		if branch, ok := c.topBranch(f, n); ok {
+			return append(slices.Clip(branch), queue...)
+		}
+	}
+	if m, ok := c.condConsts(f, n, nil); ok {
+		return c.placeTopCondConsts(ctx, f, m, queue)
+	}
+	c.scanAnon(ctx, f, n, nil)
+	c.addMainStmt(f, n)
+	return queue
+}
+
 // collect declares the classes, modules, methods and constants of f's top-level statements (the first pass over a file).
 func (c *Compiler) collect(ctx context.Context, f *File) {
 	if c.gemFile(f) {
@@ -25,34 +41,18 @@ func (c *Compiler) collect(ctx context.Context, f *File) {
 	for len(queue) > 0 {
 		n := queue[0]
 		queue = queue[1:]
-		if w, ok := n.(*parser.LocalVariableWriteNode); ok {
+		switch w := n.(type) {
+		case *parser.LocalVariableWriteNode:
 			locals[w.Name] = true
-		}
-		if w, ok := n.(*parser.ConstantOrWriteNode); ok && !f.isPrelude() {
+		case *parser.ConstantOrWriteNode:
 			if n = c.constOrWrite(f, w, nil); n == nil {
 				continue
 			}
 		}
 		c.keepGoing(func() {
 			switch n := n.(type) {
-			case *parser.IfNode, *parser.UnlessNode: // a condition known at compile time keeps one branch (decision 167)
-				if branch, ok := c.topBranch(f, n); ok {
-					queue = append(slices.Clip(branch), queue...)
-					return
-				}
-				if m, ok := c.condConsts(f, n, nil); ok {
-					queue = c.placeTopCondConsts(ctx, f, m, queue)
-					return
-				}
-				c.scanAnon(ctx, f, n, nil)
-				c.addMainStmt(f, n)
-			case *parser.CaseNode:
-				if m, ok := c.condConsts(f, n, nil); ok {
-					queue = c.placeTopCondConsts(ctx, f, m, queue)
-					return
-				}
-				c.scanAnon(ctx, f, n, nil)
-				c.addMainStmt(f, n)
+			case *parser.IfNode, *parser.UnlessNode, *parser.CaseNode:
+				queue = c.collectTopCond(ctx, f, n, queue)
 			case *parser.ClassNode:
 				c.collectClass(ctx, f, n, nil)
 			case *parser.ModuleNode:

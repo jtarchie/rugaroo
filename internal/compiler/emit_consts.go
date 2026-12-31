@@ -39,6 +39,19 @@ func (c *Compiler) probeTopLocals(f *fctx, k *Const) {
 	}
 }
 
+// checkBodyConst asks for a type of a constant whose value needs the locals of the statements around it.
+func (c *Compiler) checkBodyConst(k *Const) {
+	name := k.RubyName[strings.LastIndex(k.RubyName, ":")+1:]
+	switch {
+	case k.inArm:
+		if anyNode(k.Value, func(n parser.Node) bool { _, ok := n.(*parser.LocalVariableReadNode); return ok }) {
+			c.errorf(k.File, k.Value, "constant %s is assigned under a condition from a local: give it a type (`#: T`, or `%s: T` in a .rbs file)", k.RubyName, name)
+		}
+	case k.inBody:
+		c.errorf(k.File, k.Value, "constant %s is assigned inside its class body's statements (a local it reads, a begin or a block): give it a type (`#: T`, or `%s: T` in a .rbs file)", k.RubyName, name)
+	}
+}
+
 // constType is the type of constant k: its `#: T` annotation, or else the
 // type of its initializer.
 func (c *Compiler) constType(k *Const) (typ Type) {
@@ -79,13 +92,7 @@ func (c *Compiler) constType(k *Const) (typ Type) {
 		k.Type = TAny{} // gem code: untyped rather than typed outside its body's unit
 		return k.Type
 	}
-	readsLocals := func(n parser.Node) bool { _, ok := n.(*parser.LocalVariableReadNode); return ok }
-	if k.inArm && anyNode(k.Value, readsLocals) {
-		c.errorf(k.File, k.Value, "constant %s is assigned under a condition from a local: give it a type (`#: T`, or `%s: T` in a .rbs file)", k.RubyName, k.RubyName[strings.LastIndex(k.RubyName, ":")+1:])
-	}
-	if k.inBody && !k.inArm {
-		c.errorf(k.File, k.Value, "constant %s is assigned inside its class body's statements (a local it reads, a begin or a block): give it a type (`#: T`, or `%s: T` in a .rbs file)", k.RubyName, k.RubyName[strings.LastIndex(k.RubyName, ":")+1:])
-	}
+	c.checkBodyConst(k)
 	if k.resolving && c.gemFile(k.File) {
 		return TAny{} // gem code: a constant whose inferred type loops back to itself is untyped (decision 172)
 	}

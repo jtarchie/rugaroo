@@ -339,6 +339,14 @@ func widerResult(from, to Type) bool {
 	return ok && converts(tc) && widerInstance(from, tc)
 }
 
+// keptCopy is a Hash subclass's `def merge(o, &blk) = super`, which answers the subclass: nothing calls it through the
+// container, whose methods are plain funcs, so its block needs no adapter.
+func (c *Compiler) keptCopy(own, s slot) bool {
+	cls, m := own.in, own.e.M
+	return cls != nil && !cls.family && mergesHeld(cls, &s.e) && m.Block != nil && m.Ret != nil &&
+		keepsSubclass(subst(m.Ret, c.slotEnv(own)), subst(s.e.M.Ret, c.slotEnv(s)))
+}
+
 // checkAdaptable rejects an override whose class cannot answer slot s of an
 // ancestor's interface through an adapter.
 func (c *Compiler) checkAdaptable(own, s slot) {
@@ -350,8 +358,8 @@ func (c *Compiler) checkAdaptable(own, s slot) {
 		c.errorAt(m.srcPos, "%s: %s overrides %s: %s, but %s; give it the parent's signature or another name",
 			m, c.sigText(own), sm, c.sigText(s), why)
 	}
-	if cls := own.in; cls != nil && !cls.family && mergesHeld(cls, &s.e) && m.Block != nil && m.Ret != nil && keepsSubclass(subst(m.Ret, c.slotEnv(own)), subst(sm.Ret, c.slotEnv(s))) {
-		return // `def merge(o, &blk) = super` answers the subclass: nothing calls it through the container, whose methods are plain funcs
+	if c.keptCopy(own, s) {
+		return
 	}
 	if (m.Block != nil || sm.Block != nil) && !c.sameIterator(own, s) && !ignoresSlotBlock(m, sm) {
 		fail("a block-taking override must keep the signature")
