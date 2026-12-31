@@ -65,7 +65,7 @@ func (f *fctx) definedKind(v parser.Node) string {
 		}
 		return ""
 	case *parser.GlobalVariableReadNode: // MRI's builtins always are; rugaroo rejects assigning any other (decision 109), so it never is
-		if slices.Contains(mriGlobals, v.Name) {
+		if slices.Contains(mriGlobals, v.Name) || englishGlobals[v.Name] != "" || englishMatchRefs[v.Name] != "" { // English's are defined whatever they hold
 			return "global-variable"
 		}
 		return ""
@@ -95,6 +95,8 @@ func (f *fctx) definedOther(v parser.Node) string {
 		*parser.ConstantOperatorWriteNode, *parser.ConstantOrWriteNode, *parser.IndexOperatorWriteNode,
 		*parser.CallOperatorWriteNode, *parser.CallOrWriteNode, *parser.IndexOrWriteNode, *parser.CallAndWriteNode, *parser.IndexAndWriteNode:
 		return "assignment"
+	case *parser.NumberedReferenceReadNode, *parser.BackReferenceReadNode: // when the match has the group: definedMatchRefs
+		return "global-variable"
 	case *parser.NilNode:
 		if f.f.unsetMainIvars[v] { // an unwritten main ivar inside a larger defined? (decision 362)
 			return ""
@@ -116,6 +118,24 @@ func (f *fctx) definedOther(v parser.Node) string {
 		return f.definedAssocs(v.Elements)
 	}
 	return "expression"
+}
+
+// definedMatchRefs is the `$1`, `$&` and their like defined?(n)'s answer hangs on: nil when the last match has no such
+// group, which only the run knows.
+func definedMatchRefs(n parser.Node) (refs []parser.Node) {
+	walkNode(n, func(c parser.Node) (bool, bool) {
+		switch c := c.(type) {
+		case *parser.NumberedReferenceReadNode, *parser.BackReferenceReadNode:
+			refs = append(refs, c)
+		case *parser.CallNode, *parser.ArgumentsNode, *parser.BlockArgumentNode, *parser.ArrayNode, *parser.SplatNode,
+			*parser.HashNode, *parser.KeywordHashNode, *parser.AssocNode, *parser.AssocSplatNode, *parser.ParenthesesNode:
+			return false, true
+		case *parser.StatementsNode:
+			return false, len(c.Body) == 1
+		}
+		return false, false
+	})
+	return refs
 }
 
 // definedAssocs is "expression", or "" when a key or value (or a ** operand) is not defined.
