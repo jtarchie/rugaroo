@@ -542,6 +542,7 @@ func (c *Compiler) dynWrapperBody(cls *Class, e *entry) string {
 
 // emitDynCall emits a call to e from an `args ...any` list: MRI's arity check, each argument converted (TypeError), then the typed call, one arm per count of optional arguments; mix adds the numeric coercion arms, which name the receiver `self`.
 func (c *Compiler) emitDynCall(f *fctx, e *entry, recv expr, env map[string]Type, mix bool) {
+	e = printedOf(e)
 	m := e.M
 	if m.postCount() > 0 {
 		if c.emitDynPostCall(f, e, recv, env) {
@@ -718,7 +719,7 @@ func (c *Compiler) dynClassOverloads(f *fctx, e *entry, recv expr, req, opt int)
 		// a twin shorter than the method stands for the counts it takes, where the method's own extra parameters are
 		// optional: `s.byteslice(a...b)` is `__byteslice_range`, byteslice's (Integer, ?Integer) aside (decision 496)
 		short := len(tw.Params) < len(m.Params) && len(tw.Params) >= max(req, 1)
-		if !strings.HasPrefix(tw.Name, prefix) || tw.generic() || tw.Block != nil || len(tw.Params) != len(m.Params) && !short {
+		if !strings.HasPrefix(tw.Name, prefix) || strings.HasPrefix(tw.Name, prefix+"q_") || tw.generic() || tw.Block != nil || len(tw.Params) != len(m.Params) && !short { // `__match_q_2` is match?'s, not match's
 			continue
 		}
 		c.resolveMethod(tw)
@@ -1075,7 +1076,7 @@ func (c *Compiler) dynWideClassOverloads(f *fctx, e *entry, recv expr, req, maxA
 	prefix := "__" + overloadBase(m.Name) + "_"
 	for _, x := range cls.methodSet() {
 		tw := x.M
-		if !strings.HasPrefix(tw.Name, prefix) || tw.generic() || tw.Block != nil || len(tw.Params) == len(m.Params) || tw.hasKeywords() {
+		if !strings.HasPrefix(tw.Name, prefix) || strings.HasPrefix(tw.Name, prefix+"q_") || tw.generic() || tw.Block != nil || len(tw.Params) == len(m.Params) || tw.hasKeywords() {
 			continue
 		}
 		c.resolveMethod(tw)

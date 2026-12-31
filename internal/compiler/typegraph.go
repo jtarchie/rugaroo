@@ -1291,7 +1291,7 @@ func (g *typeGraph) call(m *Method, n *parser.CallNode) Type {
 	if hasBlock {
 		delete(g.blockSeen, b)
 	}
-	t := g.call0(m, n)
+	t := g.pRet(m, n, g.call0(m, n))
 	if g.c.gemFreshSite(m.File, n) && isClass(t, "String") { // a mutable String, held untyped (decision 618)
 		g.last = "a gem's new String, shared with whoever holds it"
 		t = TAny{}
@@ -1395,7 +1395,7 @@ func (g *typeGraph) matchSet(m *Method, n *parser.CallNode, t Type) Type {
 		if g.lastMatchIn == nil {
 			g.lastMatchIn = map[*Method]bool{}
 		}
-		keeps = readsLastMatch(m.Node.Body)
+		keeps = defReadsLastMatch(m.Node)
 		g.lastMatchIn[m] = keeps
 	}
 	if keeps {

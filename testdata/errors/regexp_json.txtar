@@ -105,3 +105,10 @@ p CSV.parse("a\n1", converters: :date)
 require "csv"
 want = true
 p CSV.parse("a\n1", headers: want)
+-- gsub_enumerator_last_match.rb --
+# warning: gsub without a block answers an Enumerator, which does not set $~ (decision 171)
+#: (untyped) -> void
+def each_match(s)
+  p s.gsub(/b/).to_a, $~
+end
+each_match("abab")
