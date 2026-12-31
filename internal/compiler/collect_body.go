@@ -680,16 +680,17 @@ func extendOnly(body parser.Node) *parser.CallNode {
 // bodyLocalNames are the locals a class body assigns at its own level.
 func bodyLocalNames(stmts []parser.Node) map[string]bool {
 	out := map[string]bool{}
-	note := func(n parser.Node) {
+	note := func(n parser.Node) bool {
 		if name := writtenLocal(n); name != "" {
 			out[name] = true
 		}
+		return false
 	}
 	for _, n := range stmts {
 		note(n)
-		if mw, ok := n.(*parser.MultiWriteNode); ok { // ponytail: not its splat or nested targets
-			for _, t := range mw.Lefts {
-				note(t)
+		if mw, ok := n.(*parser.MultiWriteNode); ok { // `a, (b, *c) = v`
+			for _, t := range slices.Concat(mw.Lefts, []parser.Node{mw.Rest}, mw.Rights) {
+				anyNode(t, note)
 			}
 		}
 	}
