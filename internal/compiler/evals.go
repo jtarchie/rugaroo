@@ -69,7 +69,7 @@ func (c *Compiler) collectBootEval(ctx context.Context, e boot.EvalInfo) {
 		c.collectRunEval(ctx, f, ln, e)
 		return
 	}
-	if e.Kind == "class_eval_block" {
+	if strings.HasSuffix(e.Kind, "eval_block") {
 		c.collectBlockEval(ctx, f, ln, e)
 		return
 	}
@@ -284,22 +284,17 @@ func (f *fctx) isEvalSite(n *parser.CallNode) bool {
 // on; the call is a no-op (decision 204). A block evaluated on several modules is each one's body.
 func (c *Compiler) collectBlockEval(ctx context.Context, f *File, ln int, e boot.EvalInfo) {
 	target := c.classes[e.Self]
-	var call *parser.CallNode
-	anyNode(f.Root, func(n parser.Node) bool {
-		if x, ok := n.(*parser.CallNode); ok && (x.Name == "class_eval" || x.Name == "module_eval") {
-			if b, ok := x.Block.(*parser.BlockNode); ok && f.line(b.Location.StartOffset) == ln && x.Arguments == nil {
-				call = x
-				return true
-			}
-		}
-		return false
-	})
+	inst := e.Kind == "instance_eval_block"
+	call := blockEvalAt(f, ln, inst)
 	if call == nil || target == nil {
 		return
 	}
 	body, ok := call.Block.(*parser.BlockNode).Body.(*parser.StatementsNode)
 	if !ok {
 		return
+	}
+	if inst && !onlyDefs(body) {
+		return // a DSL block run on a class: where it stands
 	}
 	if seedsFromLocals(body) {
 		return // `subclass.class_eval { @x = x_local }` in a hook: run where it stands (genIvarsEval), not as the class's body
@@ -308,7 +303,38 @@ func (c *Compiler) collectBlockEval(ctx context.Context, f *File, ln int, e boot
 		c.blockEvalSites = map[*parser.CallNode]bool{}
 	}
 	c.blockEvalSites[call] = true
+	if inst { // regexp_parser's `Subexpression.instance_eval { def terminal?; false end }`: singleton methods of the class
+		for _, st := range body.Body {
+			target.singletonDefs = append(target.singletonDefs, singletonDef{node: st.(*parser.DefNode), scope: c.nestingOf(target), file: f, booted: max(e.Seq, 1)})
+		}
+		return
+	}
 	c.collectBody(ctx, f, target, body, c.nestingOf(target), true)
+}
+
+// blockEvalAt is the class_eval (or, for inst, instance_eval) call of f whose block opens on line ln, or nil.
+func blockEvalAt(f *File, ln int, inst bool) *parser.CallNode {
+	var call *parser.CallNode
+	anyNode(f.Root, func(n parser.Node) bool {
+		x, ok := n.(*parser.CallNode)
+		if !ok || x.Arguments != nil || inst != (x.Name == "instance_eval") || !inst && x.Name != "class_eval" && x.Name != "module_eval" {
+			return false
+		}
+		if b, ok := x.Block.(*parser.BlockNode); ok && f.line(b.Location.StartOffset) == ln {
+			call = x
+			return true
+		}
+		return false
+	})
+	return call
+}
+
+// onlyDefs reports whether body is nothing but defs without a receiver.
+func onlyDefs(body *parser.StatementsNode) bool {
+	return !slices.ContainsFunc(body.Body, func(st parser.Node) bool {
+		d, ok := st.(*parser.DefNode)
+		return !ok || d.Receiver != nil
+	})
 }
 
 // seedsFromLocals is a block of instance variable writes at least one of which reads an enclosing local (ruby-macho's

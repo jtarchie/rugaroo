@@ -118,3 +118,33 @@ module Extish
     def go(at) = side(range: at, side: :left)
   end
 end
+
+# regexp_parser's `Subexpression.instance_eval { def terminal?; false end }`: the defs are the class's own methods.
+module Evalish
+  module ClassMethods; end
+
+  module Shared
+    def self.included(base) = base.extend(ClassMethods)
+  end
+
+  class Leaf
+    include Shared
+    attr_reader :kids
+
+    def initialize(kids = []) = @kids = kids
+  end
+
+  class Branch < Leaf; end
+
+  Shared.class_eval       { def end?; self.class.end? end }
+  ClassMethods.class_eval { def end?; true end }
+  Branch.instance_eval    { def end?; false end }
+  Branch.instance_eval do
+    def made(kids) = new(kids)
+  end
+
+  def self.walk(node, &blk)
+    blk.call(node)
+    node.kids.each { |k| walk(k, &blk) } unless node.end?
+  end
+end
