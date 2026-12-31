@@ -3614,4 +3614,21 @@ module StringTests
       assert_equal %w[a b], [e.next, e.next]
     end
   end
+
+  # sub and gsub whose replacement is a Hash only at run time (decision 646).
+  class StringUntypedHashTest < Minitest::Test
+    #: (untyped) -> untyped
+    def u(x) = x
+
+    def test_replacement
+      s = "hello"
+      by = u({ "l" => "L" })
+      assert_equal %w[heLLo heLlo heLLo heLLo], [s.gsub(/l/, by), s.sub(/l/, by), s.gsub("l", by), s.gsub(u(/l/), by)]
+      assert_equal %w[heLLo ho], [s.gsub(/l/, u("L")), s.gsub(/[el]/, u({}))]
+      assert_raises(TypeError) { s.gsub(/l/, u(1)) }
+      x = +"hello"
+      x.gsub!(/l/, by)
+      assert_equal "heLLo", x
+    end
+  end
 end

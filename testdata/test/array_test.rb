@@ -3812,6 +3812,22 @@ module ArrayTests
     end
   end
 
+  class NilElementsTest < Minitest::Test
+    #: () -> Array[nil]
+    def nils = [nil]
+
+    #: () -> Set[nil]
+    def nil_set = Set[nil]
+
+    def test_take_any_class
+      xs = nils
+      xs << 1
+      assert_equal [nil, 1], xs
+      assert_equal [[nil, 0], [nil, 1.5]], [nils + [0], nils.concat([1.5])]
+      assert_equal Set[nil, 0], nil_set + [0]
+    end
+  end
+
   class NilableRowsTest < Minitest::Test
     #: (Array[String], Integer) -> Array[Array[String]?]
     def rows(lines, count) = lines.map { |s| s.empty? ? nil : s.split(":", 3)[0, count] }
@@ -4051,6 +4067,48 @@ module ArrayTests
       assert_equal [[1, 1], [1, "a"]], [1].product([1, "a"])
       [1].sum { |_x| 2.5 }
       assert_equal [1, nil], Array[1, nil]
+    end
+  end
+
+  # The operators given an Array of another element type compare with eql? (decision 646).
+  class ArrayOtherElementsTest < Minitest::Test
+    #: (untyped) -> untyped
+    def u(x) = x
+
+    def test_typed_argument
+      e = [1, 2, 3]
+      f = [1.5, 2.0]
+      assert_equal [[2, 3], [2], [1, 2], [3]], [e - ["a", 1], e & [1.0, 2], e.difference([:a, 3]), e.intersection([nil, 3])]
+      assert_equal [f, [], [1.5], false], [f - [2], f & [2], f - [2.0], f.intersect?([2])]
+      assert_equal [[1], [nil]], [[1, nil] - [nil, "a"], [1, nil] & [nil, 2]]
+      assert_equal [[2, "b"]], [[1, "a"], [2, "b"]] - [[1, "a"]]
+    end
+
+    def test_untyped_argument
+      e = [1, 2, 3]
+      assert_equal [[1, 3], [2], true, false], [e - u(["a", 2]), e & u(["a", 2]), e.intersect?(u([nil, 2])), e.intersect?(u([2.0]))]
+      assert_raises(TypeError) { e - u(1) }
+    end
+  end
+
+  # An untyped index that is a Range at run time assigns the range (decision 646).
+  class ArrayUntypedRangeTest < Minitest::Test
+    #: (untyped) -> untyped
+    def u(x) = x
+
+    def test_assignment
+      b = [1, 2, 3, 4]
+      got = (b[u(1..2)] = u([9]))
+      assert_equal [[9], [1, 9, 4]], [got, b]
+      b[u(0..1)] = [7]
+      b[u(-1)] = u(5)
+      assert_equal [7, 5], b
+      assert_raises(RangeError) { b[u(-9..1)] = 5 }
+      assert_raises(TypeError) { b[u("x")] = 5 }
+    end
+
+    def test_none_of_the_largest
+      assert_equal [[], []], [[nil, 1.5].max(0), [nil, 1.5].min(0)]
     end
   end
 end

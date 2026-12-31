@@ -533,4 +533,53 @@ module CoreSubclassTests
       assert_equal [5, 6, 7], Span.new(5, 7).to_a
     end
   end
+
+  # An untyped receiver, or one of its own class, answers what the typed call does.
+  class UntypedSubclassTest < Minitest::Test
+    class St < Set; end
+    class St2 < St; end
+
+    class Loud < Set
+      def |(_other) = Loud[9]
+    end
+
+    class Str < String; end
+
+    class Rows < Array
+      def zip(_other) = 8
+    end
+
+    #: (untyped) -> untyped
+    def loose(x) = x
+
+    def test_an_overridden_row_method
+      assert_equal [8, [[1, 2]]], [loose(Rows.new).zip([1]), loose([1]).zip([2])]
+    end
+
+    def test_set_operators_keep_the_subclass
+      r = loose(St[1, 2])
+      assert_equal "#<#{St}: {2}>", (r - Set[1]).inspect
+      got = [r.difference([1]), r | [3], r + [3], r.union([3]), r & [1], r.intersection(Set[1]), r ^ [1, 9]]
+      assert_equal [[2], [1, 2, 3], [1, 2, 3], [1, 2, 3], [1], [1], [9, 2]], got.map(&:to_a)
+      assert_equal [St], got.map(&:class).uniq
+      assert_equal [St2, Set], [loose(St2[1]) - [1], loose(Set[1]) - [1]].map(&:class)
+      assert_equal [9], (loose(Loud[1]) | [2]).to_a
+    end
+
+    def test_clamp_answers_the_object_or_a_bound
+      s = Str.new("c")
+      assert_equal %w[b c d], [s.clamp("a", "b"), s.clamp("a", "d"), s.clamp("d", "e")].map(&:to_s)
+      assert_equal [String, Str, String], [s.clamp(loose("a"), loose("b")), s.clamp("a", "d"), s.clamp("d".."e")].map(&:class)
+      assert_equal "d", s.clamp(Str.new("d"), Str.new("e")).to_s
+      u = loose(s)
+      assert_equal [String, Str, Str], [u.clamp("a", "b"), u.clamp("a", "d"), u.clamp(Str.new("d"), "e")].map(&:class)
+      assert_raises(ArgumentError) { s.clamp("z", "a") }
+    end
+
+    def test_untyped_strings_of_a_subclass_compare
+      assert_equal %w[a aa b], [loose(Str.new("b")), loose(Str.new("a")), loose("aa")].sort.map(&:to_s)
+      assert_equal 1, loose(Str.new("b")) <=> loose(Str.new("a"))
+      assert loose(Str.new("b")) < loose(Str.new("c"))
+    end
+  end
 end

@@ -1220,10 +1220,35 @@ func (f *fctx) looseKept(n *parser.CallNode) {
 	if n.Block != nil || n.Name == "[]=" || strArgKept[strShape(n)] == "" && !strArgReturned[n.Name] {
 		return
 	}
+	if n.Receiver != nil {
+		if t := f.probeType(n.Receiver, nil); f.neverString(t) && (n.Name == "clamp" || isNumber(t)) {
+			return // `5.downto(u)`, `card.clamp(u, v)`: a String there raises, so none is kept
+		}
+	}
 	for _, a := range callArgs(n) {
 		if isAny(stripOpt(f.probeType(a, nil))) {
 			f.strErrorf(a, "a String appended to through an alias (decision 543) reaches `%s`, which keeps or returns it in MRI; pass a copy (`.dup`)", n.Name)
 		}
+	}
+}
+
+// isNumber reports an Integer, a Float, or either.
+func isNumber(t Type) bool {
+	if u, ok := stripOpt(t).(TUnion); ok {
+		return !slices.ContainsFunc(u.Members, func(m Type) bool { return !isNumber(m) })
+	}
+	return isClass(stripOpt(t), "Integer") || isClass(stripOpt(t), "Float")
+}
+
+// neverString reports a type no String has.
+func (f *fctx) neverString(t Type) bool {
+	switch t := stripOpt(t).(type) {
+	case TClass:
+		return t.C != nil && !t.C.universal && !t.C.IsModule && t.C.RubyName != "String" && !t.C.hashBase
+	case TUnion:
+		return !slices.ContainsFunc(t.Members, func(m Type) bool { return !f.neverString(m) })
+	default:
+		return false
 	}
 }
 

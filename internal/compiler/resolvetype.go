@@ -230,6 +230,9 @@ func (c *Compiler) resolveNameType(t rbs.Name, sc typeScope) Type { //nolint:cyc
 	args := make([]Type, len(t.Args))
 	for i, a := range t.Args {
 		args[i] = c.resolveType(a, sc)
+		if isNil(args[i]) && cls.File != nil && cls.File.isPrelude() && sc.File != nil && !sc.File.isPrelude() {
+			args[i] = TAny{} // an Array[nil] is Go's *Array[any], and `<< 1` is no error to Ruby: the literal's own type (decision 646)
+		}
 	}
 	return c.classType(cls, args, sc.srcPos)
 }

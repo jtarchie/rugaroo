@@ -746,6 +746,9 @@ func (f *fctx) genDynCall(n parser.Node, recv expr, name string, args []parser.N
 		return e
 	}
 	name, args = f.dynTwin(name, args)
+	if e, ok := f.dynHashProc(n, recv); ok && !unk {
+		return e
+	}
 	if e, ok := f.dynContainerCall(n, recv, name, args); ok && !unk {
 		return e
 	}
@@ -834,6 +837,65 @@ func (f *fctx) jsonArgs(args []parser.Node) []ast.Expr {
 	return []ast.Expr{leaf("(" + a.src() + ").s...")}
 }
 
+// dynHashProc is an untyped `x.to_proc` in user code, where x may be a Hash (decision 646).
+func (f *fctx) dynHashProc(n parser.Node, recv expr) (expr, bool) {
+	call, ok := n.(*parser.CallNode)
+	if !ok || call.Name != "to_proc" || call.Arguments != nil || f.inDynContainer || f.lenient() || f.f == nil || f.f.isPrelude() || f.c.programDefines("to_proc") {
+		return expr{}, false
+	}
+	f.inDynContainer = true
+	defer func() { f.inDynContainer = false }()
+	tmp, r := f.newTmp(), f.newTmp()
+	f.varDecl(tmp, "any", nil)
+	f.openTypeSwitch(r, goCall("rbUnbox", "", f.coerce(n, recv, TAny{})))
+	f.caseClause(ast.NewIdent("Hash_Any"))
+	f.arm(func() {
+		f.assignTo(goExpr(tmp), f.coerce(n, f.hashProc(call, expr{x: goExpr(r), typ: TAny{}}, TFunc{Params: []Type{TAny{}}, Ret: TAny{}, Proc: true}), TAny{}))
+	})
+	f.caseClause(nil)
+	f.arm(func() {
+		f.assignTo(goExpr(tmp), nodeOf(f.genDynCall(n, expr{x: goExpr(r), typ: TAny{}}, "to_proc", nil)))
+	})
+	f.closeBlock()
+	return expr{x: goExpr(tmp), typ: TAny{}}, true
+}
+
+// hashProc is Hash#to_proc: a lambda typed ft that looks its argument up in h, a local or temporary.
+func (f *fctx) hashProc(call *parser.CallNode, h expr, ft TFunc) expr {
+	k, loc := "__to_proc_k", call.Location
+	if call.MessageLoc != nil {
+		loc = *call.MessageLoc
+	}
+	look := &parser.CallNode{Location: loc, Receiver: &exprNode{Node: call.Receiver, e: h}, Name: "[]", MessageLoc: &loc,
+		Arguments: &parser.ArgumentsNode{Location: loc, Arguments: []parser.Node{&parser.LocalVariableReadNode{Location: loc, Name: k}}}}
+	return f.genExpr(&parser.LambdaNode{Location: loc, Locals: []string{k}, Body: &parser.StatementsNode{Location: loc, Body: []parser.Node{look}},
+		Parameters: &parser.BlockParametersNode{Location: loc, Parameters: &parser.ParametersNode{Location: loc,
+			Requireds: []parser.Node{&parser.RequiredParameterNode{Location: loc, Name: k}}}}}, ft)
+}
+
+// genHashProc is `h.to_proc` on a typed Hash or a subclass of it.
+func (f *fctx) genHashProc(n *parser.CallNode) (expr, bool) {
+	if n.Name != "to_proc" || n.Receiver == nil || n.Arguments != nil || n.Block != nil {
+		return expr{}, false
+	}
+	t, ok := f.probeType(n.Receiver, nil).(TClass)
+	if !ok || t.C.lookup("to_proc") != nil {
+		return expr{}, false
+	}
+	args := t.Args
+	if in, sub := containerInst(t); sub {
+		t, args = in, in.Args
+	}
+	if t.C.RubyName != "Hash" || len(args) != 2 {
+		return expr{}, false
+	}
+	h := f.newTmp()
+	recv := f.genExpr(n.Receiver, nil)
+	f.define(goExpr(h), xOf(recv))
+	recv.x = goExpr(h)
+	return f.hashProc(n, recv, TFunc{Params: []Type{args[0]}, Ret: optOf(args[1]), Proc: true}), true
+}
+
 // dynContainerCall is an untyped `x.keys`, `x.values`, `x.to_a`: a Hash or Array method decision 207 gives no Dyn
 // wrapper, since its result grows the class's type (Array[K]). On the [untyped] instantiation it grows nothing, so the
 // receiver is switched on (Hash_Any, Array_Any) and the method called there; anything else goes to the dispatcher
@@ -864,11 +926,14 @@ func (f *fctx) dynContainerCall(n parser.Node, recv expr, name string, args []pa
 		views = slices.DeleteFunc([]*Class{f.c.classes["Range"], f.c.classes["Enumerator"], f.c.classes["Set"]}, func(cls *Class) bool { return !grows(cls) })
 	}
 	onHash, onArr := grows(hash), grows(arr)
-	var own []*Class
+	var own, held []*Class
 	if user {
-		own = f.dynEnumOwners(n, name)
+		own, held = f.dynEnumOwners(n, name), f.dynHeldOwners(name)
 	}
-	if !onHash && !onArr && len(views)+len(own) == 0 || slices.ContainsFunc(args, func(a parser.Node) bool { _, sp := a.(*parser.SplatNode); return sp }) {
+	if user && name == "round" && len(args) > 0 && isKwHash(args[len(args)-1]) { // `half:` is a twin's keyword, which the wrappers do not take
+		held = append(held, f.c.classes["Integer"], f.c.classes["Float"])
+	}
+	if !onHash && !onArr && len(views)+len(own)+len(held) == 0 || slices.ContainsFunc(args, func(a parser.Node) bool { _, sp := a.(*parser.SplatNode); return sp }) {
 		return expr{}, false
 	}
 	f.inDynContainer = true // the [untyped] method may itself call name dynamically (an arithmetic mix): plain dispatch there
@@ -891,6 +956,10 @@ func (f *fctx) dynContainerCall(n parser.Node, recv expr, name string, args []pa
 		if err == nil { // else the dispatcher answers, or says what is wrong
 			arms = append(arms, arm{head, on})
 		}
+	}
+	for _, cls := range held { // before the container each one is
+		t := TClass{C: cls, Args: anyTypes(len(cls.TypeParams))}
+		branch(f.c.goTypeX(t), expr{x: goExpr(r), typ: t})
 	}
 	shift := onHash && name == "shift" && len(args) == 0 // it changes the Hash: on _ToAny's copy the receiver kept its pair
 	if onHash && name != "shift" {
@@ -956,6 +1025,28 @@ func (f *fctx) dynEnumOwners(n parser.Node, name string) []*Class {
 			continue
 		}
 		if e, _ := f.c.dynEntry(cls, name); e == nil {
+			out = append(out, cls)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b *Class) int { return len(b.allAncestors()) - len(a.allAncestors()) })
+	return out
+}
+
+// dynHeldOwners are the program's subclasses of a core class whose name answers an object of the subclass, or is the
+// subclass's own method, where the core class's view would answer with the core one: `St[1] | [2]` is a St.
+func (f *fctx) dynHeldOwners(name string) []*Class {
+	var out []*Class
+	for _, cls := range f.c.classList {
+		if !cls.hashBase || cls.metaOf != nil || cls.File == nil || cls.File.isPrelude() || cls.embedder().Super == nil {
+			continue
+		}
+		e, base := cls.lookup(name), cls.embedder().Super
+		if e == nil {
+			continue
+		}
+		own := (base.RubyName == "Set" || base.RubyName == "Array" && seqNames[name] == "rbViewRows") && e.Owner != base && !e.Owner.IsModule
+		clamp := name == "clamp" && e.Owner == f.c.classes["Comparable"] && !cls.copiesContainer()
+		if own || clamp || base.RubyName == "Set" && mergesHeld(cls, e) {
 			out = append(out, cls)
 		}
 	}

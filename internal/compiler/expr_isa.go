@@ -178,7 +178,7 @@ func (f *fctx) isA(n parser.Node, recv expr, cls *Class) ast.Expr {
 		return goExpr(strconv.FormatBool(f.c.classes["String"].isSubclassOf(cls)))
 	case TClass:
 		switch {
-		case t.C.isSubclassOf(cls):
+		case t.C.isSubclassOf(cls) || f.c.answersAs(t.C, cls):
 			return leaf("true")
 		case cls.isStruct() && t.C.isStruct() && cls.isSubclassOf(t.C):
 			return callOf(&ast.IndexExpr{X: ast.NewIdent("rbIsA"), Index: f.c.goTypeX(TClass{C: cls})}, recv.x)
@@ -205,6 +205,9 @@ func (f *fctx) anyIsA(recv expr, cls *Class) ast.Expr {
 	}
 	f.testsAny(cls)
 	tests := append([]string{f.c.isAGoType(cls)}, f.c.heldTypes(cls)...)
+	if f.keepsHeld(cls) {
+		tests = append(tests, f.c.standIns(cls)...)
+	}
 	if f.c.hasSharedStrs() && f.c.classes["String"].isSubclassOf(cls) { // a mutable String is a String (decision 618)
 		tests = append(tests, "*StrBuf")
 	}
@@ -229,6 +232,11 @@ func (f *fctx) testsAny(cls *Class) {
 		f.c.anyTested = map[string]bool{}
 	}
 	f.c.anyTested[cls.Name] = true
+	for _, k := range f.c.classList {
+		if goParents[k.Name] == cls.Name {
+			f.c.anyTested[k.Name] = true
+		}
+	}
 }
 
 // heldSubs are the program's subclasses of core class cls, which embed its Go value (decision 202): no cls to Go, so a
@@ -261,7 +269,33 @@ func bignumAsInteger(mc, cls *Class) bool {
 // keepsHeld: a value of a type only the run knows, found to be a cls, stays untyped, as it may be the program's subclass,
 // whose class and own methods cls's Go type would lose. The prelude's own code wants only the core value.
 func (f *fctx) keepsHeld(cls *Class) bool {
-	return f.f != nil && !f.f.isPrelude() && f.c.manyGoTypes(cls)
+	return f.f != nil && !f.f.isPrelude() && (f.c.manyGoTypes(cls) || !f.lenient() && !cls.IsModule && len(f.c.standIns(cls)) > 0)
+}
+
+// goParents are the core classes whose MRI superclass is a Go type of its own here, which a @go_type class cannot extend.
+var goParents = map[string]string{"Enumerator_Lazy": "Enumerator", "Enumerator_Chain": "Enumerator", "Enumerator_ArithmeticSequence": "Enumerator", "SizedQueue": "Queue"}
+
+// answersAs reports k, a core class that is no cls to Go, whose values are one to Ruby.
+func (c *Compiler) answersAs(k, cls *Class) bool {
+	if k.shownAs != "" {
+		return c.shownClass(k).isSubclassOf(cls)
+	}
+	return goParents[k.Name] != "" && cls.Name == goParents[k.Name]
+}
+
+// standIns are the Go types whose values answer as a cls without being one (`# @shown_as`, decision 576): a blockless
+// `xs.map` is an Enumerator and an Enumerable.
+func (c *Compiler) standIns(cls *Class) []string {
+	if cls.universal {
+		return nil
+	}
+	var out []string
+	for _, k := range c.classList {
+		if len(k.TypeParams) > 0 && c.answersAs(k, cls) {
+			out = append(out, k.anyName())
+		}
+	}
+	return out
 }
 
 // manyGoTypes: a value that is a cls may have a Go type other than cls's: the program's subclass, or a Bignum for Integer (decision 372).
