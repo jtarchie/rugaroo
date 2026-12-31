@@ -3,6 +3,8 @@
 // Package prelude is concatenated verbatim into the output (loadPreludeGo). `go vet -tags rugaroo_prelude ./prelude/go` type-checks it against generated stubs for the types generated code declares (0_stubs.go, decision 154).
 package prelude
 
+import "iter"
+
 type Set_Any interface{ _ToAny() *Set[any] }
 
 func NewSet[E comparable]() *Set[E] { return &Set[E]{h: NewHash[E, Boolean]()} }
@@ -47,11 +49,11 @@ func rbEnumElems(xs any) (*Array[any], bool) {
 	return nil, false
 }
 
-// rbEqlElems are the untyped values an E may equal by eql?, in order.
-func rbEqlElems[E comparable](xs []any) *Array[E] {
+// rbEqlElems are the untyped values an E may equal by eql?, in order, as Es: own are the ones they are compared with.
+func rbEqlElems[E comparable](xs []any, own iter.Seq[E]) *Array[E] {
 	out := &Array[E]{}
 	for _, x := range xs {
-		if e, ok := rbKeyConv[E](x); ok {
+		if e, ok := rbKeyOf(x, own); ok {
 			out.s = append(out.s, e)
 		}
 	}
@@ -59,18 +61,18 @@ func rbEqlElems[E comparable](xs []any) *Array[E] {
 }
 
 // rbSetElems is a Set operator's untyped argument: its elements that an E may equal, how many it has, and whether it is a Set.
-func rbSetElems[E comparable](v any) (*Array[E], Integer, bool) {
+func rbSetElems[E comparable](self *Set[E], v any) (*Array[E], Integer, bool) {
 	v = rbUnbox(v)
 	if s, ok := v.(*Set[E]); ok {
 		return Set_ToA(s), Set_Size(s), true
 	}
 	if s, ok := v.(Set_Any); ok {
 		xs := Set_ToA(s._ToAny()).s
-		return rbEqlElems[E](xs), Integer(len(xs)), true
+		return rbEqlElems(xs, self.Each()), Integer(len(xs)), true
 	}
 	xs, ok := rbEnumElems(v)
 	if !ok {
 		panic(NewArgumentError(Ref(String("value must be enumerable"))))
 	}
-	return rbEqlElems[E](xs.s), Integer(len(xs.s)), false
+	return rbEqlElems(xs.s, self.Each()), Integer(len(xs.s)), false
 }

@@ -198,7 +198,9 @@ func (f *fctx) genArray(n *parser.ArrayNode, expected Type) expr {
 		// [Integer, String] with nothing expected is a tuple (a sort key, a
 		// multiple-return); anywhere untyped is expected it is an Array.
 		if isAny(elemT) && expected == nil && len(elems) > 0 {
-			if t, ok := f.tupleLiteral(n, elems); ok {
+			if t, ok := f.sharedLiteral(n, elems); ok { // something changes it as an Array (decision 656)
+				elemT = t
+			} else if t, ok := f.tupleLiteral(n, elems); ok {
 				return t
 			}
 		}

@@ -143,6 +143,7 @@ func (f *fctx) genArgs(n parser.Node, m *Method, env map[string]Type, args []par
 		f.looseLit = loose
 		f.gemTakesStr(an, m, p, a)
 		f.looseArg(an, m, p, a)
+		f.sharedArg(an, m, p, a)
 		held := f.looseLate(m, p, a, args[min(i+1, len(args)):])
 		if held {
 			t := goExpr(f.newTmp())
@@ -1365,12 +1366,40 @@ func (c *Compiler) selfTwin(m *Method, owner *Class, name string, recvT Type, ar
 	if m.SelfType != nil && fits(m) {
 		return nil
 	}
+	if name == "__flatten_" && defs.RubyName == "Array" && argc <= 1 && !block && flattensMixed(recvT) {
+		return owner.lookup("__flatten_mixed")
+	}
 	for _, x := range defs.methodSet() {
 		if isTwinName(x.M.Name, name) && fits(x.M) {
 			return owner.lookup(x.M.Name)
 		}
 	}
 	return nil
+}
+
+// flattensMixed: the Array t holds Arrays that no `@self` form of flatten takes: a tuple of three or more
+// (`xs.zip(ys, zs)`), one that may be nil or is one of several types, one inside an Array, or Arrays four deep. Its
+// flatten is an Array[untyped] (decision 92).
+func flattensMixed(t Type) bool {
+	depth := 0
+	for {
+		c, ok := t.(TClass)
+		if !ok || c.C.RubyName != "Array" || len(c.Args) != 1 {
+			break
+		}
+		t = c.Args[0]
+		depth++
+	}
+	switch t := t.(type) {
+	case TTuple:
+		return depth > 1 || len(t.Elems) != 2
+	case TOpt:
+		return isTuple(t.Elem)
+	case TUnion:
+		return slices.ContainsFunc(t.Members, func(m Type) bool { return isTuple(m) || isClass(m, "Array") })
+	case TAny, TClass, TFunc, TNil, TStrBuf, TVar, TVoid: // no Array of its own
+	}
+	return depth > 3
 }
 
 // optShape reports whether actual is optional wherever pattern is: unify lets `U?` take a plain `Integer`, but an

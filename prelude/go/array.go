@@ -5,6 +5,7 @@ package prelude
 
 import (
 	"fmt"
+	"iter"
 	"math/big"
 	"slices"
 	"strconv"
@@ -250,6 +251,24 @@ func rbFlattens(x any) bool {
 	return ok
 }
 
+// rbFlattenTyped is flatten! of an Array whose element type is one class: only empty Arrays can go in place.
+func rbFlattenTyped[E comparable](a *Array[E]) **Array[E] {
+	if len(a.s) == 0 {
+		return nil
+	}
+	for _, x := range a.s {
+		in, ok := any(x).(Array_Any)
+		if !ok {
+			return nil
+		}
+		if len(in._ToAny().s) > 0 {
+			panic(NewNotImplementedError(Ref(String("rugaroo: flatten! of an Array typed as holding Arrays; annotate it Array[untyped]"))))
+		}
+	}
+	a.s = nil
+	return &a
+}
+
 func rbFlattenWalk(out *Array[any], xs []any, depth int, path map[*Array[any]]struct{}) {
 	for _, x := range xs {
 		x = rbUnbox(x) // an Array? of an Array[E?]
@@ -391,7 +410,7 @@ func rbAnySlice[E comparable](a *Array[E]) []any {
 }
 
 // rbSplatAny is `*x` of an untyped x into a call (decision 227): an Array's elements, nil none, a Hash its pairs, anything
-// else itself, as MRI's splat (to_a) does. ponytail: a user class's to_a is not called.
+// else of the core that has a to_a what it answers, and the rest itself, as MRI's splat does; a user class's to_a is rbSplatObj's.
 func rbSplatAny(x any) []any {
 	if o, ok := rbDelegateObj(x); ok { // `*lazy_languages`: a Delegator spreads its object (Homebrew's LazyObject)
 		x = o
@@ -410,6 +429,14 @@ func rbSplatAny(x any) []any {
 		return out
 	case Set_Any: // `each_node(*OPERATOR_KEYWORDS)`, a frozen Set constant (decision 444)
 		return Set_ToA(v._ToAny()).s
+	case Range_Any: // `Array(1..3)`
+		return Range_ToA(v._ToAny()).s
+	case Enumerator_Any:
+		return slices.Collect(iter.Seq[any](v._ToAny().seq)) // its field: naming ToA here would keep every class's
+	case *Time:
+		return rbTimeArray(v).s
+	case *MatchData:
+		return rbAnySlice(&Array[*String]{s: v.groups})
 	}
 	return []any{x}
 }
@@ -470,11 +497,43 @@ func rbZip2ValArray[E, U, V comparable](a *Array[Tuple3[E, *U, *V]]) *Array[Tupl
 	return &Array[Tuple3[E, rbOpt[U], rbOpt[V]]]{s: out}
 }
 
+// rbZipAs opens zip's Array[[E, U?]] where U? holds nil itself: open is rbFlatNil.
+func rbZipAs[E, U, A comparable](a *Array[Tuple2[E, *U]], open func(*U) A) *Array[Tuple2[E, A]] {
+	out := make([]Tuple2[E, A], len(a.s))
+	for i, t := range a.s {
+		out[i] = Tuple2[E, A]{t.F0, open(t.F1)}
+	}
+	return &Array[Tuple2[E, A]]{s: out}
+}
+
+// rbZip2As is rbZip2ValArray where U? and V? are not both rbOpts: each is opened by its own rbOptFromPtr, rbFlatNil or rbSame.
+func rbZip2As[E, U, V, A, B comparable](a *Array[Tuple3[E, *U, *V]], openU func(*U) A, openV func(*V) B) *Array[Tuple3[E, A, B]] {
+	out := make([]Tuple3[E, A, B], len(a.s))
+	for i, t := range a.s {
+		out[i] = Tuple3[E, A, B]{t.F0, openU(t.F1), openV(t.F2)}
+	}
+	return &Array[Tuple3[E, A, B]]{s: out}
+}
+
+func rbSame[T any](x T) T { return x }
+
 // rbZipValSeq is rbZipValArray for zip's block forms.
 func rbZipValSeq[E, U comparable](seq func(func(Tuple2[E, *U]) bool)) func(func(Tuple2[E, rbOpt[U]]) bool) {
 	return func(yield func(Tuple2[E, rbOpt[U]]) bool) {
 		seq(func(t Tuple2[E, *U]) bool { return yield(Tuple2[E, rbOpt[U]]{t.F0, rbOptFromPtr(t.F1)}) })
 	}
+}
+
+// rbZipFlatSeq is rbZipValSeq where U? holds nil itself, a leaf's *C (decision 360).
+func rbZipFlatSeq[E, U comparable](seq func(func(Tuple2[E, *U]) bool)) func(func(Tuple2[E, U]) bool) {
+	return func(yield func(Tuple2[E, U]) bool) {
+		seq(func(t Tuple2[E, *U]) bool { return yield(Tuple2[E, U]{t.F0, rbFlatNil(t.F1)}) })
+	}
+}
+
+// rbZipPairFlat is rbZipPair for such a U.
+func rbZipPairFlat[E, U comparable](xs []E, ys []U, i int) Tuple2[E, U] {
+	return Tuple2[E, U]{xs[i], rbFlatNil(rbZipPair(xs, ys, i).F1)}
 }
 
 // rbZipViewEnumVal is Array#__zip_view_enum with U = Integer or Float (decision 396).

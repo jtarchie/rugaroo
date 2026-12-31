@@ -379,7 +379,7 @@ class Hash < Object
   # The lookups of an untyped key where K is a type (decision 642): a value that is no K is no key.
   #: (untyped) -> bool
   def __key_q_dyn(k) = %x{
-    x, ok := rbKeyConv[K](k)
+    x, ok := rbKeyOf(k, Hash_EachKey(self))
     return Boolean(ok) && Hash_KeyQ(self, x)
   }
 
@@ -395,7 +395,7 @@ class Hash < Object
   # A default proc would be called with, and may store, a key that is no K: rbAs raises there.
   #: (untyped) -> V?
   def __idx_dyn(k) = %x{
-    x, ok := rbKeyConv[K](k)
+    x, ok := rbKeyOf(k, Hash_EachKey(self))
     if !ok {
       if self.defProc == nil {
         return Hash_Default(self)
@@ -410,7 +410,7 @@ class Hash < Object
 
   #: (untyped) -> V?
   def __delete_dyn(k) = %x{
-    x, ok := rbKeyConv[K](k)
+    x, ok := rbKeyOf(k, Hash_EachKey(self))
     if !ok {
       self.rbCheckFrozen()
       return nil

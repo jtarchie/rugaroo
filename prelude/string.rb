@@ -1281,13 +1281,13 @@ class String < Object
     end
     return if (self <=> last) > 0
 
-    s = self
+    s = self # between two ASCII characters it is every one of them
     while true
       yield s
       break if s == last
 
-      s = s.succ
-      break if s.size > last.size || s.empty?
+      s = bytesize == 1 && last.bytesize == 1 ? (s.ord + 1).chr : s.succ
+      break if s.bytesize > last.bytesize || s.empty?
     end
   end
 

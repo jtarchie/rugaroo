@@ -545,6 +545,9 @@ func (f *fctx) strBufBang(n *parser.CallNode, recv expr, args []parser.Node) (ex
 		}
 		return f.stringIndexSet(n, args, cur(), write)
 	}
+	asks := f.bangAsks(n, args)
+	n = f.bangArgs(n)
+	args = callArgs(n)
 	plain := *n
 	plain.Name = strBangPlain(n.Name)
 	nv := f.strLate(&plain, expr{x: goExpr(r), typ: TStrBuf{}}, args)
@@ -553,6 +556,9 @@ func (f *fctx) strBufBang(n *parser.CallNode, recv expr, args []parser.Node) (ex
 	}
 	if kind == "self" {
 		return expr{x: methodCall(goExpr(r), "replace", xOf(nv)), typ: TStrBuf{}}, true
+	}
+	if asks != "" {
+		return expr{x: methodCall(goExpr(r), "bang"+asks, xOf(nv), f.coerce(n, f.genExpr(args[0], nil), TAny{})), typ: TOpt{Elem: TStrBuf{}}}, true
 	}
 	return expr{x: methodCall(goExpr(r), "bang", xOf(nv)), typ: TOpt{Elem: TStrBuf{}}}, true
 }
@@ -601,6 +607,9 @@ func (f *fctx) strAppArg(n *parser.CallNode, a parser.Node) ast.Expr {
 	if isSplat(a) {
 		f.strErrorf(a, "a splat argument to String#%s is not supported", n.Name)
 	}
+	if x, ok := f.binByte(n.Receiver, a, n.Name); ok {
+		return x
+	}
 	x := f.genExpr(a, nil)
 	str := f.cls("String")
 	switch {
@@ -625,6 +634,9 @@ func (f *fctx) strBufAppend(n *parser.CallNode, recv expr, args []parser.Node) (
 	case "<<", "replace":
 		if len(args) != 1 {
 			f.strErrorf(n, "wrong number of arguments for String#%s", n.Name)
+		}
+		if x, ok := f.binByte(n.Receiver, args[0], n.Name); ok {
+			return expr{x: methodCall(xOf(recv), "app", x), typ: TStrBuf{}}, true
 		}
 		if n.Name == "<<" && isClass(f.probeType(args[0], nil), "Integer") {
 			return expr{x: methodCall(xOf(recv), "appInt", xOf(f.genExpr(args[0], nil))), typ: TStrBuf{}}, true

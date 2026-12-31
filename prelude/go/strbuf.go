@@ -215,6 +215,35 @@ func (x *StrBuf) bang(t String) *StrBuf {
 	return x.replace(t)
 }
 
+// bangSubbed is bang for sub! and gsub!, bangTred for tr! and tr_s! (rbStrSubbed).
+func (x *StrBuf) bangSubbed(t String, pat any) *StrBuf {
+	if rbStrSubbed(x.str(), t, pat) == nil {
+		return x.bang(t)
+	}
+	return x.replace(t)
+}
+
+func (x *StrBuf) bangTred(t String, from any) *StrBuf {
+	if rbStrTred(x.str(), t, from) == nil {
+		return x.bang(t)
+	}
+	return x.replace(t)
+}
+
+func (x *StrBuf) editSubbed(v any, args []any) any {
+	if t, ok := rbUnbox(v).(String); ok && len(args) > 0 && rbStrSubbed(x.str(), t, args[0]) != nil {
+		return x.replace(t)
+	}
+	return x.edit(true, v)
+}
+
+func (x *StrBuf) editTred(v any, args []any) any {
+	if t, ok := rbUnbox(v).(String); ok && len(args) > 0 && rbStrTred(x.str(), t, args[0]) != nil {
+		return x.replace(t)
+	}
+	return x.edit(true, v)
+}
+
 // clear drops the buffer where truncating it would let an append write over a snapshot's bytes.
 func (x *StrBuf) clear() *StrBuf {
 	if x.frozen {

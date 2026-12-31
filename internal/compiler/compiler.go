@@ -98,7 +98,10 @@ type Compiler struct {
 	mainFile              *File                             // the first user file: $0, and the generated header
 	userFiles             []*File                           // in load order
 	binNote               binNote                           // what this compile's calls say of binary Strings (#150)
-	binNodes              map[strKey]bool                   // options.binMarked: the expressions to read as bytes
+	binNodes              map[strKey]encMark                // options.binMarked: the encodings of expressions' Strings
+	encAsks               *encAsks                          // out of binFlow, and options.encAsksIn
+	encPlan               encPlan                           // out: the method copies binFlow chose; in: those to make
+	encTab                *encTable                         // the prelude's encodings, once asked for
 	strMut                *strMutable                       // the mutable Strings this compile's alias analysis chose, or nil (decision 543)
 	strCheck              *strCheckState                    // RUGAROO_STRBUF_CHECK: what the emitting pass did with them
 	strLitBufs            map[strKey]string                 // a frozen literal built as a *StrBuf: its package variable
@@ -428,6 +431,11 @@ type refineState struct {
 	noNilDefer          bool                        // options.noNilDefer
 	noFloatWiden        bool                        // options.NoFloatWiden
 	floatWidened        *bool                       // options.floatWidened
+	noSharedArrays      bool                        // options.NoSharedArrays
+	sharedUsed          *bool                       // options.sharedUsed
+	sharedLits          map[litKey]bool             // the mixed literals built as Arrays (decision 656)
+	sharedChanged       map[sharedPlace]bool        // the parameters whose Array, Hash or Set the program changes
+	setMerged           map[sharedPlace]bool        // the ones it calls merge on, which changes a Set
 	nilDeferUsed        *bool                       // options.nilDeferred: a typing kept by decision 440
 }
 
@@ -553,14 +561,15 @@ type Source struct {
 // passState is what one pass decides for the next besides opts.infer: with solveState, all a final pass depends on that is
 // not an input. The inference cache stores the struct whole, so a field added here is kept with no more code (decision 634).
 type passState struct {
-	InferDone    bool
-	DynEvery     bool                // the pass emitted every dispatcher (errPruneIncomplete's fallback)
-	NoNilDefer   bool                // decision 440 off: the recompile after a nil error its dry runs did not see
-	NoFloatWiden bool                // decision 652 off: the recompile after an error its typings may have made
-	Generic      map[pendingKey]bool // RUGAROO_INFER_GENERIC: the parameters the final pass types with a type parameter (decision 503)
-	Instances    []string            // generic instances to create before link, by instKey (decision 308)
-	WidenRedo    int                 // final passes rerun by noteWidenPending
-	DroppedLazy  map[string]bool     // lazy autoload files that did not compile: left out (collectLazy)
+	InferDone      bool
+	DynEvery       bool                // the pass emitted every dispatcher (errPruneIncomplete's fallback)
+	NoNilDefer     bool                // decision 440 off: the recompile after a nil error its dry runs did not see
+	NoFloatWiden   bool                // decision 652 off: the recompile after an error its typings may have made
+	NoSharedArrays bool                // decision 656 off: the recompile after an error its Arrays may have made
+	Generic        map[pendingKey]bool // RUGAROO_INFER_GENERIC: the parameters the final pass types with a type parameter (decision 503)
+	Instances      []string            // generic instances to create before link, by instKey (decision 308)
+	WidenRedo      int                 // final passes rerun by noteWidenPending
+	DroppedLazy    map[string]bool     // lazy autoload files that did not compile: left out (collectLazy)
 }
 
 type options struct {
@@ -569,11 +578,18 @@ type options struct {
 	dynEvery      bool          // out: that pass emitted every dispatcher
 	files         *fileCache    // parsed source files, for the compile's next rounds and passes (decision 479)
 	floatWidened  bool          // out: the last compile typed a container Float | Integer (decision 652)
+	sharedUsed    bool          // out: the last compile built a mixed literal as an Array (decision 656)
+	keepTypings   bool          // a compile that may fail (compileUntypedEdits): it never gives up decisions 652 and 656 to succeed
 	nilDeferred   bool          // out: the last compile kept a typing decision 440's run-time checks allowed
 	purego        bool          // Fiddle's default backend whatever RUGAROO_CGO says: PreludeWhole type-checks without cgo (decision 426)
 	skipTests     bool          // a test_ method that fails to compile becomes a skip (SkippedTest) instead of an error
 	skipped       []SkippedTest // what skipTests skipped
 	warnings      []string
+	encPlan       encPlan  // out: the method copies binNodes goes with
+	encAsks       *encAsks // out: the comparisons of two encodings, which the pass after it may settle
+	encAsksIn     *encAsks // encAsks, for that pass
+	encMarked     encPlan  // encPlan, for the pass that makes them
+	flowWarnings  []string // out: those of the walk binNodes came from, which the pass after it does not make
 	loadPath      []string // -I directories, which a user `require` searches first
 	gemDirs       []string // gem lib dirs, searched after loadPath (decision 173)
 	infer         *inference
@@ -604,8 +620,8 @@ type options struct {
 	refineIn      map[string]*refineRecord // refineIvars' records from the cache, by refineKind (decision 433)
 	refineOut     map[string]*refineRecord // out: this compile's, for the cache
 	whyReport     string                   // RUGAROO_UNTYPED_REPORT: the last compile's report (emitUntypedReport)
-	binNodes      map[strKey]bool          // out: the expressions a pass read as text that are only ever binary Strings (decision 352)
-	binMarked     map[strKey]bool          // binNodes, for the pass that reads them as bytes
+	binNodes      map[strKey]encMark       // out: the expressions whose Strings are only ever of one encoding, when a pass did not read them so (decisions 352, 657)
+	binMarked     map[strKey]encMark       // binNodes, for the pass that reads them so
 	strSeeds      []strKey                 // receivers whose append an earlier compile refused: the alias analysis starts from them (decision 543)
 	strSeen       *[]strKey                // non-nil: the compile notes every receiver whose append it refuses, in any pass
 	strCollecting bool                     // a refused append on a receiver not in strSeeds is noted and the compile goes on to find the others
@@ -749,11 +765,12 @@ func compileUntypedEdits(ctx context.Context, preludeFS fs.FS, sources []Source,
 	}
 	saved := *opts
 	seen, done := opts.noteRefused()
-	opts.strLoose = slices.Clone(opts.strEdits)
+	opts.strLoose, opts.keepTypings = slices.Clone(opts.strEdits), true
 	for range 8 {
 		again, err := compileAgain(ctx, preludeFS, sources, opts, true)
 		if err == nil {
 			done()
+			opts.keepTypings = false
 			return again
 		}
 		var ce compileError
@@ -900,6 +917,7 @@ func compileFreshOnce(ctx context.Context, preludeFS fs.FS, sources []Source, op
 
 // compileRestarted compiles until no compile asks for another.
 func compileRestarted(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
+	var shared error // what stopped the compile before the one with tuples, which says more than that one's error
 	for range maxInstanceRestarts {
 		opts.round, opts.InferDone = false, false
 		out, err := compileOnce(ctx, preludeFS, sources, opts)
@@ -912,13 +930,24 @@ func compileRestarted(ctx context.Context, preludeFS fs.FS, sources []Source, op
 			continue
 		}
 		var ce compileError
-		if opts.floatWidened && !opts.NoFloatWiden && errors.As(err, &ce) { // maybe a typing of decision 652: compile as before it
+		if opts.floatWidened && !opts.NoFloatWiden && !opts.keepTypings && errors.As(err, &ce) { // maybe a typing of decision 652: compile as before it
 			if opts.env.Timing {
 				fmt.Fprintf(os.Stderr, "rugaroo: compiling again without Float | Integer containers (decision 652): %v\n", err)
 			}
 			opts.NoFloatWiden = true
 			opts.strReset()
 			continue
+		}
+		if opts.sharedUsed && !opts.NoSharedArrays && !opts.keepTypings && errors.As(err, &ce) {
+			if opts.env.Timing {
+				fmt.Fprintf(os.Stderr, "rugaroo: compiling again with every mixed literal a tuple (decision 656): %v\n", err)
+			}
+			opts.NoSharedArrays, shared = true, err
+			opts.strReset()
+			continue
+		}
+		if shared != nil && errors.As(err, &ce) {
+			return nil, shared
 		}
 		if !errors.Is(err, errNeedInstances) {
 			if opts.instRestarts > 0 && opts.env.Timing {
@@ -1347,10 +1376,11 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.noPrune = opts.noPrune
 	c.methodRequiresRuntime = opts.mainLast
 	c.env = compileEnv(opts)
-	c.binNodes = opts.binMarked
+	c.binNodes, c.encPlan, c.encAsks = opts.binMarked, opts.encMarked, opts.encAsksIn
 	c.strLoose, c.strLooseOn = opts.strLoose, len(opts.strLoose) > 0
 	c.genCount, c.genLimit = opts.genCount, opts.genLimit
 	c.noFloatWiden, c.floatWidened = opts.NoFloatWiden, &opts.floatWidened
+	c.noSharedArrays, c.sharedUsed = opts.NoSharedArrays, &opts.sharedUsed
 	c.noNilDefer, c.nilDeferUsed, opts.nilDeferred = opts.NoNilDefer, &opts.nilDeferred, false
 	c.loadPreludeGo()
 	c.srcCache, c.disk = opts.fileCache(), opts.disk
@@ -1424,6 +1454,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	if c.pruneGems { // set by opts, or by a bundled gem's use (decision 427)
 		c.pruneGemMethods()
 	}
+	c.findSharedArrays()
 	c.mainFile = c.userFiles[0]
 	c.programFile = c.mainFile
 	if opts.mainLast { // a traced compile's -main is the program `ruby` ran: its $0 (decision 197)
@@ -1468,6 +1499,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	}
 	c.inferReturns()
 	c.relinkOverrides()
+	c.addEncCopies()
 	tick("infer")
 	c.goFuncs = map[string]goFunc{}
 	c.codegen = newCodegenCheck(c.env)
@@ -1496,7 +1528,10 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	formatted, ferr := formatGo(c.gout, lazy, c.emitNext, c.labels, c.noPrune, c.env, c.ffiStubPreamble()+c.cPreamble, roots, c.anyTested)
 	formatted = api.append(formatted)
 	tick("format")
+	shown := len(c.Warnings)
 	opts.binNodes = c.binFlow()
+	opts.encPlan, opts.encAsks = c.encPlan, c.encAsks
+	opts.flowWarnings = slices.Clone(c.Warnings[shown:])
 	opts.warnings = c.shownWarnings() // the tail's bodies warn too
 	if c.env.UntypedReport != "" {
 		opts.whyReport = c.untypedReport()

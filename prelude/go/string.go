@@ -743,6 +743,35 @@ func rbStrChanged(before, after String) *String {
 	return &after
 }
 
+// rbStrSubbed is rbStrChanged for sub! and gsub!, whose match may be its own replacement: only then is it asked for again.
+func rbStrSubbed(before, after String, pat any) *String {
+	if before != after {
+		return &after
+	}
+	switch p := rbUnbox(pat).(type) {
+	case String:
+		if strings.Contains(string(before), string(p)) {
+			return &after
+		}
+	case *Regexp:
+		if len(rbFindAll(p, string(before), 1)) > 0 {
+			return &after
+		}
+	}
+	return nil
+}
+
+// rbStrTred is rbStrSubbed for tr! and tr_s!.
+func rbStrTred(before, after String, from any) *String {
+	if before != after {
+		return &after
+	}
+	if p, ok := rbUnbox(from).(String); ok && p != "" && strings.ContainsFunc(string(before), rbCharSet(string(p))) {
+		return &after
+	}
+	return nil
+}
+
 // rbMustStr is a String? where `<<` needs a String: nil raises MRI's TypeError.
 func rbMustStr(p *String) String {
 	if p == nil {

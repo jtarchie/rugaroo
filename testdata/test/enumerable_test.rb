@@ -701,4 +701,37 @@ module EnumerableTests
       assert_raises(NoMethodError) { walked(no_array) }
     end
   end
+
+  class ZipPt
+    attr_reader :x
+
+    def initialize(x) = @x = x
+  end
+
+  # zip's U? is Go's *U in generic code and something else once U is an Integer, a Float or a class (decisions 360, 396).
+  class ZipMixedTest < Minitest::Test
+    def ints(r) = r.zip([0], [])
+    def left(r) = r.zip([1], ["b"])
+    def right(r) = r.zip(["b"], [1.5])
+    def neither(r) = r.zip([:a], ["b"])
+    def points(r) = r.zip([ZipPt.new(4)])
+    def point_and_int(r) = r.zip([ZipPt.new(4)], [3])
+
+    def test_last_value
+      xs = [1, 2]
+      assert_equal "[[1, 0, nil], [2, nil, nil]]", ints(xs).inspect
+      assert_equal [[[1, 1, "b"], [2, nil, nil]], [[1, "b", 1.5], [2, nil, nil]]], [left(xs), right(xs)]
+      assert_equal [[1, :a, "b"], [2, nil, nil]], neither(xs)
+    end
+
+    def test_class_elements
+      xs = [1, 2]
+      assert_equal [[1, 4], [2, nil]], (points(xs).map { |n, pt| [n, pt&.x] })
+      assert_equal [[1, 4, 3], [2, nil, nil]], (point_and_int(xs).map { |n, pt, i| [n, pt&.x, i] })
+      seen = []
+      xs.zip([ZipPt.new(5)]) { |n, pt| seen << [n, pt&.x] }
+      xs.zip([ZipPt.new(6)]).each { |n, pt| seen << [n, pt&.x] }
+      assert_equal [[1, 5], [2, nil], [1, 6], [2, nil]], seen
+    end
+  end
 end
