@@ -7883,3 +7883,47 @@ module ControlTests
     end
   end
 end
+
+# An ensure that only puts values back is left alone by $!'s tracking; one that calls a method is not (decision 103).
+module ControlTests
+  class QuietEnsureTest < Minitest::Test
+    class Box
+      attr_reader :env
+
+      #: () -> void
+      def initialize = @env = { "a" => 1 } #: Hash[String, Integer]
+
+      def with(n)
+        old = env["a"]
+        env["a"] = n
+        yield
+      ensure
+        env["a"] = old || 0
+      end
+
+      def noisy(log)
+        yield
+      ensure
+        note(log)
+      end
+
+      def note(log) = log << $!.class.to_s
+    end
+
+    def test_values_put_back
+      b = Box.new
+      e = assert_raises(RuntimeError) { b.with(5) { raise "x" } }
+      assert_equal ["x", nil, 1], [e.message, e.cause, b.env["a"]]
+      seen = catch(:done) { b.with(7) { throw :done, b.env["a"] } }
+      assert_equal [7, 1], [seen, b.env["a"]]
+    end
+
+    def test_a_call_sees_the_exception
+      b = Box.new
+      log = [] #: Array[String]
+      b.noisy(log) { 1 }
+      assert_raises(KeyError) { b.noisy(log) { raise KeyError, "k" } }
+      assert_equal %w[NilClass KeyError], log
+    end
+  end
+end

@@ -245,7 +245,7 @@ func (f *fctx) genWrapper(n *parser.BeginNode, inner tail, w *wrapFrame) {
 			// hold it, and re-raise only if the ensure body falls through.
 			pending := ""
 			switch {
-			case f.errinfoOn(): // the pending exception is $! here, and the cause of what the clause raises (decision 103)
+			case f.errinfoOn() && !f.quietEnsure(n.EnsureClause.Statements): // the pending exception is $! here, and the cause of what the clause raises (decision 103)
 				p := f.newTmp()
 				f.define(goExpr(p), goCall("recover", ""))
 				f.openIf(nil, &ast.BinaryExpr{X: goExpr(p), Op: token.NEQ, Y: leaf("nil")})
@@ -540,4 +540,46 @@ func (f *fctx) caught() ast.Expr {
 		return goCall("rbCaughtUnder", "", goCall("rbWrapPanic", "", leaf("r_")))
 	}
 	return goCall("rbWrapPanic", "", leaf("r_"))
+}
+
+// quietEnsure is whether an ensure clause only puts values back (`@x = old`, `env[KEY] = path`): it can neither ask for $! nor run
+// a method that does, so what passes through is left alone. Recovering a throw and panicking again at each such clause cost a cuba
+// request 11% (decision 103).
+func (f *fctx) quietEnsure(body *parser.StatementsNode) bool {
+	return body != nil && !anyNode(body, func(n parser.Node) bool { return !f.quietNode(n) })
+}
+
+func (f *fctx) quietNode(n parser.Node) bool {
+	switch n := n.(type) {
+	case *parser.StatementsNode, *parser.ArgumentsNode, *parser.MultiWriteNode, *parser.LocalVariableReadNode, *parser.LocalVariableWriteNode,
+		*parser.LocalVariableTargetNode, *parser.InstanceVariableReadNode, *parser.InstanceVariableWriteNode, *parser.InstanceVariableTargetNode,
+		*parser.ConstantReadNode, *parser.ConstantPathNode, *parser.StringNode, *parser.SymbolNode, *parser.IntegerNode, *parser.NilNode,
+		*parser.TrueNode, *parser.FalseNode, *parser.SelfNode, *parser.ArrayNode:
+		return true
+	case *parser.IndexTargetNode:
+		return n.Block == nil && f.coreIndexed(n.Receiver)
+	case *parser.CallNode:
+		if n.Block != nil {
+			return false
+		}
+		if n.Name == "[]=" || n.Name == "[]" {
+			return n.Receiver != nil && f.coreIndexed(n.Receiver)
+		}
+		if n.Receiver != nil || n.Arguments != nil || f.owner == nil {
+			return false
+		}
+		e := f.owner.lookup(n.Name)
+		return e != nil && e.M.Kind == kindAttrReader
+	}
+	return false
+}
+
+// coreIndexed is whether n is a Hash or an Array itself, whose []= runs nobody else's code.
+func (f *fctx) coreIndexed(n parser.Node) bool {
+	if !f.quietNode(n) {
+		return false
+	}
+	var t Type
+	f.probe(func() { t = f.genExpr(n, nil).typ })
+	return isClass(t, "Hash") || isClass(t, "Array")
 }
