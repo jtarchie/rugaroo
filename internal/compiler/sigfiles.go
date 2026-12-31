@@ -30,7 +30,7 @@ func (c *Compiler) loadSigs(sources []Source) {
 		c.loadSigDir(dir, false)
 	}
 	c.loadGemSigs()
-	c.loadRBSCollections(sources, seen)
+	c.loadBundledCollection(c.loadRBSCollections(sources, seen))
 	for _, lib := range c.gemDirs { // a gem's own sig/ beside its lib/ (decision 306), after the vendored ones it may need patching by
 		if dir := filepath.Join(filepath.Dir(lib), "sig"); filepath.Base(lib) == "lib" && !seen[dir] {
 			seen[dir] = true
@@ -119,12 +119,18 @@ func (c *Compiler) loadSigFile(path string, shipped, advisory bool) error {
 	if rerr != nil {
 		return fmt.Errorf("read %s: %w", path, rerr)
 	}
-	f, perr := rbs.ParseFile(string(data))
+	c.addSigSource(path, string(data), shipped, advisory)
+	return nil
+}
+
+// addSigSource parses the text of the .rbs file path names into the sigs.
+func (c *Compiler) addSigSource(path, src string, shipped, advisory bool) {
+	f, perr := rbs.ParseFile(src)
 	if perr != nil && shipped {
 		if c.env.GemWarnings {
 			c.addWarning(nil, fmt.Sprintf("%s: skipped, rugaroo cannot read it: %v (decision 306)", path, perr))
 		}
-		return nil
+		return
 	}
 	if perr != nil {
 		c.errorf(nil, nil, "%s: %v", path, perr)
@@ -139,7 +145,6 @@ func (c *Compiler) loadSigFile(path string, shipped, advisory bool) error {
 		}
 		c.addSig(decl)
 	}
-	return nil
 }
 
 // loadSigDir reads a gem's shipped sig dir leniently, as its code is (decision 306); `_` dirs are skipped as RBS does.
@@ -190,7 +195,9 @@ func (c *Compiler) sigMethod(cls *Class, name string) *rbs.MethodDecl {
 // eraseGemGenerics drops a shipped sig's type params where rugaroo cannot keep them: a class whose superclass is a core
 // @go_type (only decision 165's Hash subclass is generic, over V alone). A struct class keeps them: decisions 308-312.
 func (c *Compiler) eraseGemGenerics(path string, d *rbs.ClassDecl) {
-	if d.IsModule {
+	if d.IsModule { // `attr_reader nodes: Array[self]`: the field lives in the module's own Go struct, which has no Self (decision 651)
+		d.Attrs = slices.DeleteFunc(d.Attrs, func(a *rbs.AttrDecl) bool { return saysSelf(a.Type) })
+		d.Ivars = slices.DeleteFunc(d.Ivars, func(k *rbs.ConstDecl) bool { return saysSelf(k.Type) })
 		return
 	}
 	if sn, ok := d.Super.(rbs.Name); ok && len(d.TypeParams) == 0 && len(sn.Args) > 0 {
@@ -241,6 +248,20 @@ func (c *Compiler) eraseGemGenerics(path string, d *rbs.ClassDecl) {
 			inc.Args[i] = eraseVars(a, vars)
 		}
 	}
+}
+
+// saysSelf reports a type with `self` or `instance` in it.
+func saysSelf(t rbs.Type) bool {
+	if n, ok := t.(rbs.Name); ok {
+		return slices.ContainsFunc(n.Args, saysSelf)
+	}
+	if o, ok := t.(rbs.Optional); ok {
+		return saysSelf(o.Elem)
+	}
+	if u, ok := t.(rbs.Union); ok {
+		return slices.ContainsFunc(u.Elems, saysSelf)
+	}
+	return t == rbs.Type(rbs.Self{}) || t == rbs.Type(rbs.Instance{})
 }
 
 // eraseGemProcs leaves to inference a shipped sig's field of a Proc type, and makes a parameter of one untyped,
@@ -551,9 +572,10 @@ func (c *Compiler) inferAdvisoryParams(m *Method, n *parser.DefNode) {
 }
 
 // loadRBSCollections reads `rbs collection install`'s directory: `.gem_rbs_collection` beside the program, or the one
-// RUGAROO_RBS_COLLECTION names, one version per gem (the highest present; the install pins it to Gemfile.lock). Its
+// RUGAROO_RBS_COLLECTION names, and answers the gems found there. One version per gem (the highest present; the install pins it to Gemfile.lock). Its
 // sigs come after a program's own sig/ and the vendored sig/gems, before a gem's shipped sig/ (decision 457).
-func (c *Compiler) loadRBSCollections(sources []Source, seen map[string]bool) {
+func (c *Compiler) loadRBSCollections(sources []Source, seen map[string]bool) map[string]bool {
+	installed := map[string]bool{}
 	var roots []string
 	if c.env.RBSCollection != "" {
 		roots = append(roots, c.env.RBSCollection)
@@ -589,8 +611,10 @@ func (c *Compiler) loadRBSCollections(sources []Source, seen map[string]bool) {
 			}
 			slices.SortFunc(names, compareVersions)
 			c.loadSigDir(filepath.Join(root, g.Name(), names[len(names)-1]), true)
+			installed[g.Name()] = true
 		}
 	}
+	return installed
 }
 
 // compareVersions orders "2.2" before "2.10" by numeric segments.

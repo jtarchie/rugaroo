@@ -1415,6 +1415,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	for _, cls := range c.classList {
 		cls.shapeFixed = true
 	}
+	c.solveGems()
 	c.discoverIvars()
 	c.strRaiseIvarErr()
 	tick("ivars")
