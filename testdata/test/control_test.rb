@@ -7330,4 +7330,41 @@ module ControlTests
       assert_equal [3, 2, 9], a
     end
   end
+
+  # Decision 357: exit and abort end a guard as raise does; Integer parameters take only a value known not to be nil.
+  class ExitGuardTest < Minitest::Test
+    #: (String) -> Integer?
+    def lookup(s) = s == "a" ? 1 : nil
+
+    #: (Integer) -> Integer
+    def twice(n) = n * 2
+
+    def by_exit(s)
+      x = lookup(s)
+      exit(3) if x.nil?
+      twice(x)
+    end
+
+    def by_kernel(s)
+      x = lookup(s)
+      Kernel.exit(4) unless x
+      twice(x)
+    end
+
+    def by_abort(s)
+      x = lookup(s)
+      abort if x.nil?
+      twice(x)
+    end
+
+    def test_found
+      assert_equal [2, 2, 2], [by_exit("a"), by_kernel("a"), by_abort("a")]
+    end
+
+    def test_missing
+      assert_equal 3, assert_raises(SystemExit) { by_exit("b") }.status
+      assert_equal 4, assert_raises(SystemExit) { by_kernel("b") }.status
+      assert_equal 1, assert_raises(SystemExit) { by_abort("b") }.status
+    end
+  end
 end
