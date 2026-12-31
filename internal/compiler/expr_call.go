@@ -429,6 +429,8 @@ func coreEach(m *Method) bool {
 		name = "%"
 	case strings.HasPrefix(name, "__step_"):
 		name = "step"
+	case strings.HasSuffix(name, "_view"): // `__each_cons_view` (decision 386)
+		name = strings.TrimSuffix(strings.TrimPrefix(name, "__"), "_view")
 	}
 	return (eachReturnsSelf[name] || coreReturnsSelf[name]) && m.File != nil && m.File.isPrelude() && isVoid(m.Ret)
 }

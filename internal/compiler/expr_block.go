@@ -1122,6 +1122,11 @@ func (f *fctx) coreEachWanted(m *Method, t tail) bool {
 	return t.kind == tailReturn && f.m != nil && f.c.callValueUsed(f.m.Name, false)
 }
 
+// selfIterWanted: a gem's each-like call as a value is its receiver, a user's where coreEachWanted says so.
+func (f *fctx) selfIterWanted(m *Method, t tail, optRecv bool) bool {
+	return !optRecv && f.lenient() || f.coreEachWanted(m, t)
+}
+
 // genIterCall emits `for ... range recv.Each(...) { body }` for iterator
 // methods called with a block. Returns false if the call is not one.
 // A T? receiver is guarded first: `&.` skips the loop on nil, `.` raises.
@@ -1159,7 +1164,7 @@ func (f *fctx) genIterCall(n *parser.CallNode, t tail) bool {
 	}
 	e = f.iterTwin(n, e, recvT, probed)
 	// a gem's `xs.each(&blk)` as a value is xs, as MRI's each returns its receiver (decision 172)
-	selfValue := t.kind != tailNone && (eachReturnsSelf[n.Name] || coreEach(e.M)) && !isOptRecv && (f.lenient() || f.coreEachWanted(e.M, t))
+	selfValue := t.kind != tailNone && (eachReturnsSelf[n.Name] || coreEach(e.M)) && f.selfIterWanted(e.M, t, isOptRecv)
 	if !selfValue && t.kind != tailNone && t.typ != nil && !isVoid(t.typ) && (!isAny(t.typ) || n.Name != "loop" || !kernelRecv(n)) && !f.lenient() && !f.valuedLoop(n) { // loopRescue's begin: a loop that ends without StopIteration was broken out of, nil
 		f.errorf(n, "the value of an iterator call (%s) cannot be used", n.Name) // gem code: nil, a broken-out loop's (decision 233)
 	}
@@ -1170,7 +1175,7 @@ func (f *fctx) genIterCall(n *parser.CallNode, t tail) bool {
 		recv = f.genExpr(n.Receiver, nil)
 	}
 	if selfValue {
-		f.genSelfValueIter(n, e, recv, t)
+		f.genOptSelfIter(n, e, recv, t)
 		return true
 	}
 	safe := isOptRecv && n.IsSAFE_NAVIGATION()
@@ -1243,6 +1248,27 @@ func (f *fctx) genValuedLoop(n *parser.CallNode, e *entry, recv expr, t tail) {
 	if t.kind == tailReturn && t.typ != nil && !isVoid(t.typ) { // Go does not see that the range over loop never ends
 		f.emitStmt(exprS(goCall("panic", "", strLit("unreachable"))))
 	}
+}
+
+// genOptSelfIter is genSelfValueIter on a receiver that may be nil: `r&.each { }` is r, nil or not, and `r.each { }` raises on nil.
+func (f *fctx) genOptSelfIter(n *parser.CallNode, e *entry, recv expr, t tail) {
+	opt, ok := recv.typ.(TOpt)
+	if !ok {
+		f.genSelfValueIter(n, e, recv, t)
+		return
+	}
+	if !n.IsSAFE_NAVIGATION() {
+		f.genSelfValueIter(n, e, f.nilGuard(n, recv, n.Name), t)
+		return
+	}
+	r := f.newTmp()
+	f.define(goExpr(r), nodeOf(recv))
+	f.openIf(nil, optNotNil(goExpr(r), opt))
+	f.indent++
+	f.genIterLoop(n, e, withDeref(goExpr(r), opt, expr{typ: opt.Elem}))
+	f.indent--
+	f.closeBlock()
+	f.applyTail(n, expr{x: goExpr(r), typ: opt}, t)
 }
 
 // genSelfValueIter is an iterator call whose value is its receiver, as MRI's each returns it (decision 172).
