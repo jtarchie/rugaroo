@@ -65,10 +65,11 @@ var seqNames = viewHelpers(map[string][]string{
 		"take_while", "drop_while", "bsearch", "bsearch_index", "filter_map"},
 	"rbViewPredicate": {"all?", "any?", "none?", "one?"},
 	"rbViewSum":       {"sum"},
-	"rbViewCore": {"length", "size", "empty?", "frozen?", "to_a", "entries", "deconstruct", "itself", "dup", "clear", "[]",
+	"rbViewCore": {"length", "size", "empty?", "frozen?", "to_a", "to_ary", "entries", "deconstruct", "itself", "dup", "clear", "[]",
 		"slice", "at", "fetch", "fetch_values", "dig", "last", "[]=", "<<", "push", "append", "unshift", "prepend", "pop",
 		"shift", "shuffle", "shuffle!", "sample"},
 	"rbViewGrep": {"grep", "grep_v"},
+	"rbViewRows": {"zip", "product", "values_at"},
 })
 
 func viewHelpers(by map[string][]string) map[string]string {
@@ -690,6 +691,14 @@ func (c *Compiler) dynArityOverloads(f *fctx, e *entry, recv expr, env map[strin
 			f.openIf(nil, &ast.BinaryExpr{X: argsLen, Op: token.EQL, Y: intLit(strconv.Itoa(n))})
 		}
 		f.indent++
+		if whole := cls.lookup(prefix + "int"); whole != nil && n == 1 && len(whole.M.Params) == 1 { // `x.round(d)` is an Integer for d <= 0 (literalTwin)
+			t := TClass{C: c.classes["Integer"]}
+			f.openIf(nil, &ast.BinaryExpr{X: c.dynArgOf(tw, t, t, 0), Op: token.LEQ, Y: intLit("0")})
+			f.indent++
+			f.emitDynReturn(f.callEntry(&parser.NilNode{}, whole, recv, nodes, nil))
+			f.indent--
+			f.closeBlock()
+		}
 		f.emitDynReturn(f.callEntry(&parser.NilNode{}, cls.lookup(tw.Name), recv, nodes, nil))
 		f.indent--
 		f.closeBlock()
@@ -947,10 +956,16 @@ func (c *Compiler) dynNumericTower(f *fctx, cls *Class, e *entry, env map[string
 	f.closeBlock()
 }
 
-// emitHashKeyMiss: a dynamic Hash lookup whose key cannot be one of its keys misses (bindata's `choices[nil]`).
+// emitHashKeyMiss: a dynamic Hash lookup whose key cannot be one of its keys misses (bindata's `choices[nil]`), as a
+// Set's does.
 func (c *Compiler) emitHashKeyMiss(f *fctx, m *Method, env map[string]Type, req int) {
 	miss, ok := hashKeyMiss[m.Name]
-	if !ok || m.Owner != c.classes["Hash"] || req < 1 {
+	if m.Owner == c.classes["Set"] {
+		miss, ok = setMiss[m.Name]
+	} else if m.Owner != c.classes["Hash"] {
+		return
+	}
+	if !ok || req < 1 {
 		return
 	}
 	t := subst(m.Params[0].Type, env)
@@ -995,6 +1010,9 @@ func (c *Compiler) ownCoerce() bool {
 // hashKeyMiss is what a Hash lookup answers on a dynamic call whose key cannot be one of its keys.
 var hashKeyMiss = map[string]string{"[]": "nil", "key?": "Boolean(false)", "include?": "Boolean(false)", "has_key?": "Boolean(false)",
 	"member?": "Boolean(false)", "delete": "nil", "dig": "nil"}
+
+// setMiss is hashKeyMiss for a Set asked about a value that cannot be one of its elements.
+var setMiss = map[string]string{"include?": "Boolean(false)", "member?": "Boolean(false)", "===": "Boolean(false)", "delete": "self", "delete?": "nil"}
 
 // dynArg converts argument i to type t. Past the first it is read through
 // rbArg: gosec's G602 tracks the argument count of each call site, and a

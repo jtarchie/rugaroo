@@ -266,7 +266,10 @@ func rbViewCall(name string, s rbView, args []any) (any, bool) { //nolint:cyclop
 		}
 		return Integer(n), true
 	case "max", "min":
-		rbArity(len(args), 0, 0)
+		if len(args) > 0 && args[0] != nil {
+			return rbViewMost(s, b, args, name == "max"), true
+		}
+		rbArity(len(args), 0, 1)
 		var best, raw any
 		for i, x := range rbViewElems(s) {
 			if i == 0 {
@@ -312,8 +315,7 @@ func rbViewCall(name string, s rbView, args []any) (any, bool) { //nolint:cyclop
 		rbArity(len(args), 1, 1)
 		return rbViewFromWide(s, append(rbViewElems(s), rbViewArg(args[0], "Array")...)), true
 	case "-", "difference":
-		rbArity(len(args), 1, 1)
-		drop := rbNewKeySet(rbViewArg(args[0], "Array"))
+		drop := rbNewKeySet(rbViewArgs(args, name == "-"))
 		var xs []any
 		for _, x := range rbViewElems(s) {
 			if !drop.has(rbUnbox(x)) {
@@ -322,22 +324,20 @@ func rbViewCall(name string, s rbView, args []any) (any, bool) { //nolint:cyclop
 		}
 		return rbViewFrom(s, xs), true
 	case "&", "intersection", "intersect?":
-		rbArity(len(args), 1, 1)
-		keep := rbNewKeySet(rbViewArg(args[0], "Array"))
-		var xs []any
-		for _, x := range rbViewElems(s) {
-			if keep.has(rbUnbox(x)) {
-				xs = append(xs, x)
-			}
+		if name != "intersection" {
+			rbArity(len(args), 1, 1)
 		}
-		xs = rbViewUniq(xs)
+		xs := rbViewUniq(rbViewElems(s))
+		for _, a := range args {
+			keep := rbNewKeySet(rbViewArg(a, "Array"))
+			xs = slices.DeleteFunc(xs, func(x any) bool { return !keep.has(rbUnbox(x)) })
+		}
 		if name == "intersect?" {
 			return Boolean(len(xs) > 0), true
 		}
 		return rbViewFrom(s, xs), true
 	case "|", "union":
-		rbArity(len(args), 1, 1)
-		return rbViewFrom(s, rbViewUniq(append(rbViewElems(s), rbViewArg(args[0], "Array")...))), true
+		return rbViewFromWide(s, rbViewUniq(append(rbViewElems(s), rbViewArgs(args, name == "|")...))), true
 	case "*":
 		rbArity(len(args), 1, 1)
 		if sep, ok := rbUnbox(args[0]).(String); ok {
@@ -389,9 +389,8 @@ func rbViewCall(name string, s rbView, args []any) (any, bool) { //nolint:cyclop
 		rbViewReplace(s, append(xs[:i:i], xs[i+1:]...))
 		return rbElem(x), true
 	case "concat":
-		rbArity(len(args), 1, 1)
 		s.rbCheckFrozen()
-		for _, x := range rbViewArg(args[0], "Array") {
+		for _, x := range rbViewArgs(args, false) {
 			s._Append(x)
 		}
 		return s, true
@@ -405,8 +404,12 @@ func rbViewCall(name string, s rbView, args []any) (any, bool) { //nolint:cyclop
 		n := int(s._Len())
 		from, to := 0, n
 		if len(args) > 1 { // fill(v, start, len = to the end): past the end the Array grows, nil between
-			if _, isRange := rbUnbox(args[1]).(Integer); !isRange && rbUnbox(args[1]) != nil {
-				return nil, false // a Range: the typed twin's
+			if sp, isRange := rbRangeSpan(args[1], Integer(n)); isRange {
+				rbArity(len(args), 1, 2)
+				if sp == nil {
+					panic(NewRangeError(Ref(rbInspect(args[1]) + " out of range")))
+				}
+				args = []any{args[0], sp.F0, sp.F1}
 			}
 			if st, ok := rbUnbox(args[1]).(Integer); ok {
 				if from = int(st); from < 0 {
@@ -1264,7 +1267,7 @@ func rbViewCore(name string, s rbView, args []any) (any, bool) { //nolint:cyclop
 	case "frozen?":
 		rbArity(len(args), 0, 0)
 		return Boolean(s.rbFrozen()), true
-	case "to_a", "entries", "deconstruct", "itself":
+	case "to_a", "to_ary", "entries", "deconstruct", "itself":
 		rbArity(len(args), 0, 0)
 		return s, true
 	case "dup":
@@ -1345,8 +1348,11 @@ func rbViewCore(name string, s rbView, args []any) (any, bool) { //nolint:cyclop
 		rbViewReplace(s, append(xs, rbViewElems(s)...))
 		return s, true
 	case "pop", "shift":
-		rbArity(len(args), 0, 0)
+		rbArity(len(args), 0, 1)
 		s.rbCheckFrozen()
+		if len(args) == 1 {
+			return rbViewCut(s, rbAs[Integer](args[0], "Integer"), name == "pop"), true
+		}
 		if n == 0 {
 			return nil, true
 		}
@@ -1393,6 +1399,128 @@ func rbViewCore(name string, s rbView, args []any) (any, bool) { //nolint:cyclop
 		return rbViewFrom(s, out), true
 	}
 	return nil, false
+}
+
+// rbViewArgs is the elements of every Array in args, in order; op is an operator, which takes one.
+func rbViewArgs(args []any, op bool) []any {
+	if op {
+		rbArity(len(args), 1, 1)
+	}
+	var out []any
+	for _, a := range args {
+		out = append(out, rbViewArg(a, "Array")...)
+	}
+	return out
+}
+
+// rbViewMost is max(n) or min(n): the n first of the sorted elements, from the largest for max.
+func rbViewMost(s rbView, b *rbBlockArg, args []any, most bool) any {
+	rbArity(len(args), 0, 1)
+	n := int(rbAs[Integer](args[0], "Integer"))
+	if n < 0 {
+		panic(NewArgumentError(Ref(String(fmt.Sprintf("negative size (%d)", n)))))
+	}
+	xs := rbViewSortedBy(s, b)
+	if most {
+		slices.Reverse(xs)
+	}
+	return rbViewFrom(s, xs[:min(n, len(xs))])
+}
+
+// rbViewCut takes n elements off the end or the front (pop(n), shift(n)) and answers them.
+func rbViewCut(s rbView, k Integer, end bool) any {
+	if k < 0 {
+		panic(NewArgumentError(Ref(String("negative array size"))))
+	}
+	n := s._Len()
+	k = min(k, n)
+	if end {
+		out := s._Sub(n-k, n)
+		s._Resize(n - k)
+		return out
+	}
+	out := s._Sub(0, k)
+	s._Drop(k)
+	return out
+}
+
+// rbViewRows answers what makes Arrays of the elements: zip and product, for any number of Arrays, and values_at.
+func rbViewRows(name string, s rbView, args []any) (any, bool) {
+	b, args := rbPopBlock(args)
+	if b != nil {
+		return nil, false
+	}
+	xs := rbViewElems(s)
+	for i, x := range xs {
+		xs[i] = rbElem(x)
+	}
+	if name == "values_at" {
+		return rbViewValuesAt(xs, s, args), true
+	}
+	lists := make([][]any, len(args))
+	for i, a := range args {
+		if name == "product" {
+			lists[i] = rbViewArg(a, "Array")
+		} else if en, ok := rbEnumElems(rbUnbox(a)); ok {
+			lists[i] = en.s
+		} else {
+			panic(NewTypeError(Ref(String("wrong argument type " + rbClassName(a) + " (must respond to :each)"))))
+		}
+		lists[i] = slices.Clone(lists[i])
+		for j, x := range lists[i] {
+			lists[i][j] = rbElem(x)
+		}
+	}
+	rows := make([][]any, len(xs))
+	for i, x := range xs {
+		rows[i] = []any{x}
+	}
+	for _, l := range lists {
+		if name == "zip" {
+			for i := range rows {
+				var x any
+				if i < len(l) {
+					x = l[i]
+				}
+				rows[i] = append(rows[i], x)
+			}
+			continue
+		}
+		next := make([][]any, 0, len(rows)*len(l))
+		for _, row := range rows {
+			for _, x := range l {
+				next = append(next, append(slices.Clone(row), x))
+			}
+		}
+		rows = next
+	}
+	out := &Array[any]{s: make([]any, len(rows))}
+	for i, row := range rows {
+		out.s[i] = &Array[any]{s: row}
+	}
+	return out, true
+}
+
+func rbViewValuesAt(xs []any, s rbView, args []any) any {
+	n := Integer(len(xs))
+	var out []any
+	for _, a := range args {
+		sp, ok := rbRangeSpan(a, n)
+		if !ok {
+			out = append(out, rbViewAt(s, rbAs[Integer](a, "Integer")))
+			continue
+		}
+		if sp == nil {
+			panic(NewRangeError(Ref(rbInspect(a) + " out of range")))
+		}
+		for i := sp.F0; i < sp.F0+sp.F1; i++ {
+			out = append(out, rbViewAt(s, i))
+		}
+	}
+	if slices.Contains(out, nil) { // past the end: no typed Array holds a nil
+		return &Array[any]{s: out}
+	}
+	return rbViewFrom(s, out)
 }
 
 // rbViewNorm is index i counted from the end when negative.

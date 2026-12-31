@@ -701,6 +701,8 @@ func dynTail(name string) []ast.Stmt {
 	recv, arg := id("recv"), &ast.IndexExpr{X: id("args"), Index: intLit("0")}
 	arity := exprS(goCall("rbArity", "", goCall("len", "", id("args")), intLit("1"), intLit("1")))
 	switch name {
+	case "<=>": // Kernel#<=>: 0 for an equal object, else nil
+		return []ast.Stmt{arity, ifThen(nil, goCall("rbEq", "[any]", recv, arg), retX(goCall("Integer", "", intLit("0")))), retX(id("nil"))}
 	case "===":
 		// Kernel#===: == unless its class defines one.
 		// ponytail: a class object held untyped gets ==, not Module#=== (is_a?);

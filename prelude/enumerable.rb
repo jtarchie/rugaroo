@@ -808,7 +808,7 @@ module Enumerable
   }
 
   #: () -> Enumerator::FilterMap[E]
-  def __filter_map_enum = Enumerator::FilterMap.new(to_a)
+  def __filter_map_enum = Enumerator::FilterMap.__of(to_a, inspect)
 
   # Keeps the block's truthy results.
   #: [U] () { (E) -> U? } -> Array[U]

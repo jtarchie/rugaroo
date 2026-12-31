@@ -1167,6 +1167,12 @@ class Hash < Object
   #: (K) -> [K, V]?
   def assoc(k) = key?(k) ? [k, fetch(k)] : nil
 
+  #: (untyped) -> [K, V]?
+  def rassoc(value)
+    each { |k, v| return [k, v] if v == value }
+    nil
+  end
+
   #: (Hash[K, V]) -> self
   def replace(other)
     __check_frozen

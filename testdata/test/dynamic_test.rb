@@ -4150,4 +4150,93 @@ module DynamicTests
       assert_equal 6, u(Set[5, 1]).inject(:+)
     end
   end
+
+  # Library methods an untyped receiver answers through no wrapper of their own: generic ones, and forms chosen by the
+  # argument's class or count (decision 640)
+  class UntypedFormsTest < Minitest::Test
+    Pair = Struct.new(:x, :y)
+
+    class Bag
+      include Enumerable #[Integer]
+
+      #: () { (Integer) -> void } -> void
+      def each
+        yield 3
+        yield 1
+      end
+    end
+
+    #: (untyped) -> untyped
+    def u(x) = x
+
+    def test_set
+      s = u(Set[3, 1, 2])
+      assert_equal [Set[3, 1, 2, 9], Set[3, 1, 2, 9]], [s | [1, 9], s.union(Set[9])]
+      assert_equal [Set[1], Set[1, 2], Set[9, 3, 2]], [s & [1, 9], s.intersection(Set[1, 2]), s ^ [1, 9]]
+      assert_equal [Set[3, 2], Set[3]], [s - [1], s.difference([1, 2])]
+      assert_equal [true, false, true], [s.intersect?([1]), s.disjoint?(Set[1]), s.disjoint?([8])]
+      assert_equal [[3, "a"], [1, nil], [2, nil]], s.zip(["a"])
+      assert_equal [false, false, nil], [s.include?("x"), s === :x, s.delete?("x")]
+      assert_equal Set[3, 1, 2], s.delete("x")
+    end
+
+    def test_array_counts
+      a = u([3, 1, 2])
+      assert_equal [[3, 1, 2, 4, 5], [3, 1, 2]], [a.union([4], [5, 1]), a.union]
+      assert_equal [[3, 1, 2, "x"], [3], [1]], [a | ["x"], a.difference([1], [2]), a.intersection([1, 2], [1])]
+      assert_equal [[3, 2], [1, 2], []], [a.max(2), a.min(2), a.max(0)]
+      assert_equal [[1, 2], [3, nil], [2, nil]], [a.values_at(1..2), a.values_at(0, 9), a.values_at(2..3)]
+      assert_equal [[3], [1], [2]], a.zip
+      assert_equal [[3, 4, 7], [1, 5, nil], [2, nil, nil]], a.zip([4, 5], [7])
+      assert_equal [[3, 4, "a"], [3, 5, "a"], [1, 4, "a"], [1, 5, "a"], [2, 4, "a"], [2, 5, "a"]], a.product([4, 5], ["a"])
+      assert_equal [[3], []], [a.product.first, a.product([])]
+      assert_equal [3, 1, 2], a.to_ary
+    end
+
+    def test_array_changes
+      a = u([1, 2, 3, 4, 5])
+      assert_equal [[4, 5], [1]], [a.pop(2), a.shift(1)]
+      assert_equal [2, 3], a
+      assert_equal [2, 3, 7, 8, 9], a.concat([7], [8, 9])
+      assert_equal [2, 0, 0, 8, 9], a.fill(0, 1..2)
+    end
+
+    def test_struct_and_enumerable
+      assert_equal [[4, 7], [2, 8]], u(Pair.new(4, 2)).zip([7, 8])
+      assert_equal [[3, 7], [1, nil]], u(Bag.new).zip([7])
+      assert_equal [4, 6], [u(Bag.new).inject(:+), u(Pair.new(4, 2)).reduce(:+)]
+      assert_equal [[1, 7], [2, 8]], u((1..2)).zip([7, 8])
+      assert_equal [:a, 1, :b, 2], u({a: 1, b: 2}).inject(:+)
+      assert_equal [:b, 2], u({a: 1, b: 2}).rassoc(2)
+    end
+
+    def test_kernel_compare
+      h = u({a: 1})
+      assert_equal [0, nil, 0], [h <=> {a: 1}, h <=> 3, u((1..2)) <=> (1..2)]
+    end
+
+    def test_radix_and_rounding
+      assert_equal %w[1100 c 12], [u(12).to_s(2), u(12).to_s(16), u(12).to_s]
+      x = u(127.75)
+      assert_equal [128, 130, 127.8, 127, 120, 130, 120], [x.round(0), x.round(-1), x.round(1), x.floor(0), x.floor(-1), x.ceil(-1), x.truncate(-1)]
+      assert_kind_of Integer, x.round(0)
+      assert_equal [511, 4], [x.numerator, x.denominator]
+      assert_in_delta 498.83, u(12).pow(2.5), 0.01
+    end
+
+    def test_patterns
+      s = u("abc abc")
+      assert_equal ["a", true, false, %w[b b]], [s.match("b").pre_match, s.match?("b"), s.match?("z"), s.scan("b")]
+      assert_equal [false, false], [s.start_with?, s.end_with?]
+      y = u(:abc)
+      assert_equal ["b", "ab", "bc", "c", nil], [y.slice(1), y.slice(0, 2), y.slice(1..), y.slice(/c/), y.slice("z")]
+      assert_equal [nil, nil, true], [y.casecmp("abc"), y.casecmp?("abc"), y.match?("b")]
+      assert_equal Encoding::US_ASCII, y.encoding
+    end
+
+    def test_enumerator_names
+      assert_equal "#<Enumerator: 1..6:select>", u((1..6)).select.inspect
+      assert_equal "#<Enumerator: Set[1]:filter_map>", u(Set[1]).filter_map.inspect
+    end
+  end
 end
