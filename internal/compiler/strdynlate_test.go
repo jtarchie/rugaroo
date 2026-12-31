@@ -50,6 +50,7 @@ func TestStrDynLateEagerKept(t *testing.T) {
 
 // A deferred refusal whose marker survives pruning is raised; one pruned away is not.
 func TestStrDynLateCheck(t *testing.T) {
+	t.Parallel()
 	c := &Compiler{}
 	kept := c.strDynLateBody(compileError{msg: "kept"})
 	c.strDynLateBody(compileError{msg: "pruned"})

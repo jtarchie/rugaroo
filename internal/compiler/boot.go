@@ -37,12 +37,8 @@ func CompileWithBoot(ctx context.Context, preludeFS, gemSigs fs.FS, sources []So
 	return out, opts.warnings, err
 }
 
-// CompileWithGems compiles with the installed gems MRI finds for requires only a gem answers (decision 173); without such a require it never starts Ruby.
-func CompileWithGems(ctx context.Context, preludeFS, gemSigs fs.FS, sources []Source, loadPath ...string) ([]byte, []string, error) {
-	return CompileWithGemDirs(ctx, preludeFS, gemSigs, sources, nil, loadPath...)
-}
-
-// CompileWithGemDirs is CompileWithGems with directories the program carries as libraries (`-gem dir`, decision 406): gem code, searched before the installed gems.
+// CompileWithGemDirs compiles with the installed gems MRI finds for requires only a gem answers (decision 173), and never starts Ruby without such a require.
+// gemDirs are directories the program carries as libraries (`-gem dir`, decision 406): gem code, searched before the installed gems.
 func CompileWithGemDirs(ctx context.Context, preludeFS, gemSigs fs.FS, sources []Source, gemDirs []string, loadPath ...string) ([]byte, []string, error) {
 	if len(sources) == 0 {
 		return nil, nil, errors.New("no Ruby files to compile")
@@ -212,7 +208,6 @@ func (c *Compiler) neededAutoloads(ctx context.Context, consts map[string][]stri
 	// named: every kept file's constants; optNamed: those a file outside the bundled gem names, which alone load an optional
 	// autoload (prism's Translation needs the parser gem: lex_compat.rb's or ripper's mention is not enough)
 	named, optNamed := map[string]bool{}, map[string]bool{}
-	c.constNamed = map[string]bool{}
 	note := func(f *File) { c.noteNamedConsts(f, named, optNamed) }
 	for path, f := range c.parsed {
 		if _, ok := consts[path]; !ok {
@@ -257,10 +252,8 @@ func (c *Compiler) noteNamedConsts(f *File, named, optNamed map[string]bool) {
 		switch n := n.(type) {
 		case *parser.ConstantReadNode:
 			mark(n.Name)
-			c.constNamed[n.Name] = true
 		case *parser.ConstantPathNode:
 			mark(*n.Name)
-			c.constNamed[*n.Name] = true
 		case *parser.StringNode: // a constant's name as a String, for const_get (rubocop's formatter table: '[p]rogress' => 'ProgressFormatter'; decision 444)
 			if v := n.Unescaped.Value; v != "" && v[0] >= 'A' && v[0] <= 'Z' && isIdentMethod(v) {
 				mark(v)

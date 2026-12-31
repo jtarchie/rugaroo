@@ -204,7 +204,7 @@ func (f *fctx) rebindFuncLocal(name string, existing *local, val expr, annotated
 	if !f.lenient() || f.pass != 2 || annotated != nil || existing.base != nil || isNil(val.typ) || isAny(val.typ) || isNilIdent(val.x) || isFuncOrOptFunc(val.typ) || !isFuncOrOptFunc(existing.typ) {
 		return expr{}, false
 	}
-	v := &local{name: name, goName: f.newTmp(), typ: val.typ, declared: true, info: existing.info}
+	v := &local{name: name, goName: f.newTmp(), typ: val.typ, info: existing.info}
 	f.scope.vars[name] = v
 	f.define(goExpr(v.goName), nodeOf(val))
 	f.discardStmt(goIdentOr(v.goName))
@@ -377,7 +377,6 @@ func (f *fctx) widenParam(name string, info *localInfo, existing *local, val exp
 
 // noteReassign records another assignment of a local: where it happens and the join of what it holds.
 func (f *fctx) noteReassign(n parser.Node, name string, info *localInfo, existing *local, val expr) {
-	info.writes++
 	info.noteBin(f.pass, val)
 	if !isAncestorBlock(info.declBlock, f.block) {
 		info.hoist = true
@@ -456,7 +455,6 @@ func (f *fctx) declareAssign(n parser.Node, name string, typ Type, val expr, ann
 	if val.lit && typeEq(val.typ, v.typ) {
 		code = callOf(f.c.goTypeX(v.typ), code)
 	}
-	v.declared = true
 	if v.typ == nil {
 		f.errorf(n, "internal: local %s has no type (its value: %s)", name, goRender(code))
 	}
@@ -473,9 +471,6 @@ func (f *fctx) declareAssign(n parser.Node, name string, typ Type, val expr, ann
 		f.discardStmt(code)
 	default:
 		f.define(goExpr(v.goName), code)
-	}
-	if f.pass < 2 {
-		info.writes++
 	}
 	f.noteUnused(v)
 	return f.narrowSet(v, val)

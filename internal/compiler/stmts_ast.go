@@ -4,12 +4,9 @@ import (
 	"bytes"
 	"fmt"
 	"go/ast"
-	"go/format"
 	"go/printer"
 	"go/token"
-	"os"
 	"strings"
-	"time"
 )
 
 // toAST leaves comment-only items (//line) out: the printer switch places them by position.
@@ -240,72 +237,6 @@ func fillOpen(n ast.Node, body *ast.BlockStmt) ast.Node {
 	return n
 }
 
-// astCheck (RUGAROO_AST_CHECK=1): both sides reparsed without comments, so only a different tree differs.
-func (c *Compiler) astCheck(f *fctx, m *Method, text string) {
-	if !c.env.ASTCheck || f.probing() {
-		return
-	}
-	name := m.String()
-	list, err := f.buf.root().toAST()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "astcheck %s: %v\n", name, err)
-		return
-	}
-	start := time.Now()
-	got, err := printBody(list, 2*strings.Count(text, "\n")+8)
-	if d := time.Since(start); d > 200*time.Millisecond {
-		fmt.Fprintf(os.Stderr, "astcheck %s: slow %v for %d lines\n", name, d, strings.Count(text, "\n"))
-	}
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "astcheck %s: %v\n", name, err)
-		return
-	}
-	want, err := gofmtBody(text)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "astcheck %s: the text does not parse: %v\n", name, err)
-		return
-	}
-	g, ferr := format.Source([]byte(got))
-	if ferr == nil { // text leaves (`a + b` held whole) only normalize on a parse, as the file's gofmt does
-		got = string(g)
-	}
-	if got == want {
-		fmt.Fprintf(os.Stderr, "astcheck %s: ok\n", name)
-		return
-	}
-	if os.Getenv("RUGAROO_AST_CHECK") == "all" {
-		for _, s := range list {
-			ast.Inspect(s, func(n ast.Node) bool {
-				if e, ok := n.(*ast.EmptyStmt); ok {
-					fmt.Fprintf(os.Stderr, "EMPTY %+v\n", *e)
-				}
-				if b, ok := n.(*ast.BlockStmt); ok {
-					for _, x := range b.List {
-						fmt.Fprintf(os.Stderr, "  %T", x)
-					}
-					fmt.Fprintln(os.Stderr)
-				}
-				_, cm := n.(*commentStmt)
-				return !cm
-			})
-		}
-		fmt.Fprintf(os.Stderr, "astcheck %s:\n--- got\n%s--- want\n%s", name, got, want)
-	}
-	gl, wl := strings.Split(got, "\n"), strings.Split(want, "\n")
-	for i := range min(len(gl), len(wl)) {
-		if gl[i] != wl[i] {
-			fmt.Fprintf(os.Stderr, "astcheck %s: differs at line %d\n  got:  %q\n  want: %q\n", name, i+1, gl[i], wl[i])
-			return
-		}
-	}
-	fmt.Fprintf(os.Stderr, "astcheck %s: differs in length %d vs %d\n", name, len(gl), len(wl))
-}
-
-// printBody prints a body's statements, placed, as gofmt formats a function holding them.
-func printBody(list []ast.Stmt, lines int) (string, error) {
-	return printFunc(&ast.FuncDecl{Name: leaf("_"), Type: &ast.FuncType{Params: &ast.FieldList{}}}, list, lines)
-}
-
 // printFunc prints head with body list as package p's one declaration, //line comments placed at column 1.
 func printFunc(head *ast.FuncDecl, list []ast.Stmt, lines int) (string, error) {
 	fset := token.NewFileSet()
@@ -332,9 +263,3 @@ func (p *placer) funcDecl(head *ast.FuncDecl, list []ast.Stmt) *ast.FuncDecl {
 
 // gofmtConfig is the printer configuration gofmt uses.
 var gofmtConfig = printer.Config{Mode: printer.UseSpaces | printer.TabIndent, Tabwidth: 8}
-
-// gofmtBody is the text codegen wrote, as gofmt formats a function holding it.
-func gofmtBody(text string) (string, error) {
-	out, err := format.Source([]byte("package p\n\nfunc _() {\n" + text + "}\n"))
-	return string(out), err
-}

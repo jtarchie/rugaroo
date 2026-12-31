@@ -31,6 +31,7 @@ func preludeGoImports(t *testing.T, fsys fs.FS) []string {
 
 // Every import of every prelude/go file resolves through stdImports to that path, with no name claimed for two paths (decision 154).
 func TestPreludeImportsResolve(t *testing.T) {
+	t.Parallel()
 	fsys := os.DirFS("../..")
 	(&Compiler{preludeFS: fsys}).loadPreludeGo()
 	imports := preludeGoImports(t, fsys)
@@ -46,6 +47,7 @@ func TestPreludeImportsResolve(t *testing.T) {
 
 // The merge covers every file's imports, not only the first file's, and a hand entry wins a name clash.
 func TestMergeStdImports(t *testing.T) {
+	t.Parallel()
 	table := map[string]string{"rand": "crypto/rand"}
 	bad := mergeStdImports(table, []string{"slices", "net/netip", "syscall", "math/rand"})
 	for base, want := range map[string]string{"slices": "slices", "netip": "net/netip", "syscall": "syscall", "rand": "crypto/rand"} {

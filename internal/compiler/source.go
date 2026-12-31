@@ -80,7 +80,6 @@ func (f *File) synthOrigin() Origin {
 }
 
 type comment struct {
-	line int
 	text string // without leading `#`
 }
 
@@ -217,7 +216,7 @@ func (f *File) indexComments(cs []parser.Comment) {
 			continue
 		}
 		text := strings.TrimPrefix(f.text(c.Location), "#")
-		block = append(block, comment{line: ln, text: text})
+		block = append(block, comment{text: text})
 		next := ln + 1
 		if isComment[next] {
 			continue

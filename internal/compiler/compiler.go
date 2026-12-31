@@ -35,8 +35,8 @@ import (
 type Compiler struct {
 	orderGraph *callGraph // what each def assigns and calls, for operands' order (evalorder.go)
 	// grouped state; fields are promoted, so c.name still works
-	accessorAny  map[string]bool   // anyClassHasAccessor's memo, valid for len(classList) == accessorAnyN
-	inputs       map[string]string // every file read from disk beyond the sources, by path -> content hash ("" absent): the inference cache's manifest (decision 430)
+	accessorAny  map[string]bool // anyClassHasAccessor's memo, valid for len(classList) == accessorAnyN
+	disk         *disk           // every look at the file system, recorded for the caches' manifest (decisions 430, 633)
 	accessorAnyN int
 	dynState
 	memoState
@@ -129,7 +129,6 @@ type Compiler struct {
 	autoloaded            map[string]bool            // boot-resolved autoload files: loaded where their autoload registers (decision 175)
 	lazyAutoloads         map[string]bool            // autoload files boot registered and never loaded (decision 444)
 	droppedLazy           map[string]bool            // of those, the ones that did not compile (options.droppedLazy)
-	constNamed            map[string]bool            // names the kept files read as constants (neededAutoloads)
 	flagTwin              bool                       // emitting a top-level def's returned-flag twin (decision 541)
 	flagTwins             []*Method                  // the defs whose twins calls asked for, in order
 	flagTwinSeen          map[*Method]bool           // flagTwins as a set
@@ -181,15 +180,12 @@ type Compiler struct {
 	fiddleTwins           map[*parser.DefNode]fiddleTwin    // an extern's typed twin, by the extern's def (decision 442)
 
 	// parameter types from use (decision 146)
-	infer       *inference
-	round       bool                      // an inference round: pending parameters are untyped, their arguments recorded
-	inferDone   bool                      // the rounds ran: a parameter still untyped is an error
-	noPrune     bool                      // formatGo keeps every declaration
-	cPreamble   string                    // the C above `import "C"` under --cgo (decision 426)
-	env         envConfig                 // the RUGAROO_* environment, read when this compile started
-	uses        map[pendingKey][]paramUse // this round's arguments, by parameter key
-	pendingSeen map[pendingKey]bool       // this round's untyped parameter keys
-	roundDrops  map[pendingKey]bool       // this round's untyped parameters whose method's untyped returns were dropped (decision 383)
+	infer     *inference
+	round     bool      // the solving pass: pending parameters are untyped until the type graph types them (decision 504)
+	inferDone bool      // the solve ran: a parameter still untyped is an error
+	noPrune   bool      // formatGo keeps every declaration
+	cPreamble string    // the C above `import "C"` under --cgo (decision 426)
+	env       envConfig // the RUGAROO_* environment, read when this compile started
 }
 
 // dynState: dispatchers, wrappers and forwarders for calls on untyped values (dynamic*.go, dispatch.go).
@@ -360,7 +356,6 @@ type pathCache struct {
 // tableState: what emitTables reads (see tableInputs) and the tables' bookkeeping.
 type refineState struct {
 	refineIn, refineOut map[string]*refineRecord    // decision 433: the cache's records and this compile's
-	roundRefine         map[string]*refineRecord    // options.roundRefine (decision 444)
 	inDryRun            bool                        // inside dryRunIvarUsers
 	dryTry              bool                        // inside a refineIvars try (not its untyped baseline)
 	baseFailed          map[*Method]bool            // gem methods that fail in refineIvars' untyped baseline: their failure vetoes nothing
@@ -372,13 +367,8 @@ type refineState struct {
 	heldMemo            map[string]bool             // paramHeld's answers
 	pendingMethods      map[pendingKey]*Method      // pendingMethod's index
 	widenAt             map[pendingKey]string       // RUGAROO_TIMING: the call that widened each
-	retWalked           map[*Method]bool            // a round's methods whose return walk recorded their uses, so collectUses does not emit them (decision 491)
-	retUses             map[pendingKey][]paramUse   // the round's uses: those of the return walks that counted, then collectUses' emissions
 	retStack            []*Method                   // the methods whose returns are being inferred, innermost last
-	walks               *walkLog                    // a round's return walks: what each read (incremental.go)
 	generic             map[pendingKey]bool         // decision 503's candidates (options.generic)
-	retTainted          map[*Method]bool            // return walks whose uses do not count: one read a recursion's provisional return or past a failure
-	rs                  *roundStats                 // this inference round's counters, under RUGAROO_TIMING or RUGAROO_ROUND_DUMP
 	typesFixed          bool                        // the pass stands: what formatGo still emits (dispatchers) may widen no parameter, as nothing runs again (decision 624)
 	widenChain          bool                        // this pass runs again if it widens a parameter, so it may widen in place (decision 480)
 	pendingParams       map[pendingKey]*Param       // each inferred parameter by its key, built on first use
@@ -386,7 +376,6 @@ type refineState struct {
 	ivarNotes           map[*Ivar]ivarNote          // RUGAROO_UNTYPED_REPORT: why each untyped ivar is (noteIvar)
 	ivarDeclWhy         string                      // RUGAROO_UNTYPED_REPORT: the rule declaring ivars just now, for declareIvar's note
 	refineDrops         map[*Ivar]Type              // RUGAROO_UNTYPED_REPORT: the element typing refineIvars tried for an open ivar and dropped
-	loadedFeatures      bool                        // some gem code reads $LOADED_FEATURES: emit rbLoadedFeatures
 	localSeeds          map[*Method]localSeed       // decision 444
 	nilDefer            *nilDeferral                // the nil sites the ivar typings refineIvars kept are checked at (decision 440)
 	noNilDefer          bool                        // options.noNilDefer
@@ -521,7 +510,6 @@ type options struct {
 	infer         *inference
 	generic       map[pendingKey]bool // RUGAROO_INFER_GENERIC: the parameters the final pass types with a type parameter (decision 503)
 	round         bool
-	graphOnly     bool // this round only solves the type graph (RUGAROO_TYPEGRAPH=only)
 	graphCheck    bool // and this one tries the bodies of user methods the graph gave a union parameter
 	inferDone     bool
 	seed          *Inference               // types from an earlier compile of these sources, updated by this one
@@ -543,13 +531,13 @@ type options struct {
 	instances     []string                 // generic instances to create before link, by instKey (decision 308)
 	instAt        map[string]srcPos        // where each was first named
 	instRestarts  int                      // compiles and rounds rerun for a missing instance (RUGAROO_TIMING)
-	inputs        map[string]string        // out: the final compile's input files and their hashes (decision 430)
+	disk          *disk                    // what every pass of this compile looked at, when a cache is on
+	inputs        map[string]string        // out: disk's record and the sources' files, as diskState has them (decisions 430, 633)
 	cacheHit      bool                     // opts.infer is a cold compile's finished inference: no solve runs (decision 510)
 	branchReads   map[string]string        // out: each boot branch any pass asked about, and what it ran (branchRan): the caches' key, as MRI's counts vary
 	post          func([]byte) []byte      // runs on the compiled Go before the output cache keeps it (the traced compile's gocheck)
 	refineIn      map[string]*refineRecord // refineIvars' records from the cache, by refineKind (decision 433)
 	refineOut     map[string]*refineRecord // out: this compile's, for the cache
-	roundRefine   map[string]*refineRecord // the previous inference round's candidates and kept typings, tried first by the next (decision 444)
 	widenRedo     int                      // final passes rerun by noteWidenPending
 	whyReport     string                   // RUGAROO_UNTYPED_REPORT: the last compile's report (emitUntypedReport)
 	droppedLazy   map[string]bool          // lazy autoload files that did not compile: left out (collectLazy)
@@ -834,24 +822,22 @@ var errGraphRepair = errors.New("graph repaired")
 
 const maxGraphRepairs = 6
 
-type compileFn func(context.Context, fs.FS, []Source, *options, bool) ([]byte, error)
-
-// graphPass links the program and types its parameters from the graph, in place of the rounds.
-func graphPass(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options, compile compileFn) error {
+// graphPass links the program and types its parameters with the type graph (decision 504): one solve and its repairs.
+func graphPass(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) error {
 	for i := range maxGraphRepairs {
-		err := graphSolve(ctx, preludeFS, sources, opts, compile)
+		err := graphSolve(ctx, preludeFS, sources, opts)
 		if err == nil && i == 0 && opts.infer.graphShapes { // ivar discovery ran before the record shapes existed: once more with them
 			opts.infer.graphShapes = false
-			err = graphSolve(ctx, preludeFS, sources, opts, compile)
+			err = graphSolve(ctx, preludeFS, sources, opts)
 		}
 		if err != nil || !opts.infer.graphUnions {
 			return err
 		}
 		// a user parameter the graph typed as a union: its methods' bodies are tried once under the graph's types, and
-		// a union that breaks one is joined without unions in the next solve, as the rounds do (decision 150)
+		// a union that breaks one is joined without unions in the next solve (decision 150)
 		opts.infer.graphUnions, opts.graphCheck = false, true
 		demoted := len(opts.infer.noUnion)
-		_ = graphSolve(ctx, preludeFS, sources, opts, compile)
+		_ = graphSolve(ctx, preludeFS, sources, opts)
 		opts.graphCheck = false
 		if len(opts.infer.noUnion) == demoted {
 			return nil
@@ -860,16 +846,16 @@ func graphPass(ctx context.Context, preludeFS fs.FS, sources []Source, opts *opt
 	return nil
 }
 
-func graphSolve(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options, compile compileFn) error {
+func graphSolve(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) error {
 	inferDone := opts.inferDone
-	opts.round, opts.graphOnly, opts.inferDone = true, true, false
-	_, err := compile(ctx, preludeFS, sources, opts, false)
+	opts.round, opts.inferDone = true, false
+	_, err := compileWith(ctx, preludeFS, sources, opts, false)
 	for i := 0; errors.Is(err, errNeedInstances) && i < maxInstanceRestarts; i++ {
 		opts.instRestarts++
-		_, err = compile(ctx, preludeFS, sources, opts, false)
+		_, err = compileWith(ctx, preludeFS, sources, opts, false)
 	}
-	opts.round, opts.graphOnly, opts.inferDone = false, false, inferDone
-	opts.infer.settling, opts.infer.resolved = true, true
+	opts.round, opts.inferDone = false, inferDone
+	opts.infer.resolved = true
 	if errors.Is(err, errInferRound) {
 		return nil
 	}
@@ -923,7 +909,7 @@ func (c *Compiler) optStoreRepair(opts *options) bool {
 			delete(c.optStorePending, k)
 		}
 	}
-	if len(c.optStorePending) == 0 || !c.env.GraphOnly || opts.infer == nil || opts.infer.optStoreRepairs >= maxGraphRepairs {
+	if len(c.optStorePending) == 0 || opts.infer == nil || opts.infer.optStoreRepairs >= maxGraphRepairs {
 		return false
 	}
 	if opts.infer.noOptStore == nil {
@@ -939,10 +925,10 @@ func (c *Compiler) optStoreRepair(opts *options) bool {
 	return true
 }
 
-// graphRepair notes the typed parameters of each gem method that did not compile, the feedback the rounds take from
+// graphRepair notes the typed parameters of each gem method that did not compile, the solve's feedback from
 // code generation; true when the graph has to be solved again without them.
 func (c *Compiler) graphRepair(opts *options) bool {
-	if !c.env.GraphOnly || opts.infer == nil || opts.infer.graphRepairs >= maxGraphRepairs {
+	if opts.infer == nil || opts.infer.graphRepairs >= maxGraphRepairs {
 		return false
 	}
 	added := 0
@@ -985,12 +971,10 @@ func (c *Compiler) widenRedo(opts *options) bool {
 	for k, t := range c.widenPending {
 		opts.infer.amendWhy(k, fmt.Sprintf("the final pass passed it a value that does not fit %s, the rounds' type: %s now (decision 444)", typeString(opts.infer.types[k]), typeString(t)))
 		opts.infer.types[k] = t
-		if c.env.GraphOnly {
-			if opts.infer.graphKeep == nil {
-				opts.infer.graphKeep = map[pendingKey]Type{}
-			}
-			opts.infer.graphKeep[k] = t
+		if opts.infer.graphKeep == nil {
+			opts.infer.graphKeep = map[pendingKey]Type{}
 		}
+		opts.infer.graphKeep[k] = t
 	}
 	if opts.env.Timing {
 		fmt.Fprintf(os.Stderr, "rugaroo: final pass again: %d parameters widened to an untyped container\n", len(c.widenPending))
@@ -1010,7 +994,7 @@ func compileRepaired(ctx context.Context, preludeFS fs.FS, sources []Source, opt
 		for errors.Is(err, errWidenRedo) || errors.Is(err, errGraphRepair) {
 			opts.skipped = nil
 			if errors.Is(err, errGraphRepair) {
-				gerr := graphPass(ctx, preludeFS, sources, opts, compileWith)
+				gerr := graphPass(ctx, preludeFS, sources, opts)
 				if gerr != nil {
 					return nil, gerr
 				}
@@ -1029,7 +1013,7 @@ func compileRepaired(ctx context.Context, preludeFS fs.FS, sources []Source, opt
 			first = was
 		}
 		opts.skipped = nil
-		gerr := graphPass(ctx, preludeFS, sources, opts, compileWith)
+		gerr := graphPass(ctx, preludeFS, sources, opts)
 		if gerr != nil {
 			if first != nil {
 				return nil, first
@@ -1054,7 +1038,7 @@ func compileOnce(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 		if opts.seed != nil {
 			defer func() { opts.seed.inf = opts.infer }()
 		}
-		roundErr := inferRounds(ctx, preludeFS, sources, opts)
+		roundErr := graphPass(ctx, preludeFS, sources, opts)
 		opts.inferDone = true
 		out, err = compileWith(ctx, preludeFS, sources, opts, false)
 		out, err = retryGeneric(ctx, preludeFS, sources, opts, compileWith, out, err)
@@ -1156,11 +1140,6 @@ func (c *Compiler) roundPass(opts *options, tick func(string)) error {
 	return errInferRound
 }
 
-// inferRounds types the program's parameters with the type graph (decision 504): one solve, its repairs, no rounds.
-func inferRounds(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) error {
-	return graphPass(ctx, preludeFS, sources, opts, compileWith)
-}
-
 // panicToError is compileWith's recover: compileError and needInfer are the compiler's own control flow; any other panic is a compiler bug, returned as an internalError so a CLI or server reports it instead of dying with a Go trace.
 func panicToError(r any, sources []Source, mainLast, errStack bool) error {
 	var err error
@@ -1217,7 +1196,6 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 		tableState:   tableState{procTypes: map[string]bool{}, procFuncs: map[string]TFunc{}, procShapes: map[string]string{}, argBoxes: map[string]bool{}, boxes: map[string]bool{}, unions: map[string]TUnion{}, unionsOut: map[string]bool{}, strLits: map[string]bool{}, pkgVars: map[string]bool{}}}
 	c.loadPath, c.gemDirs, c.pruneGems = opts.loadPath, opts.gemDirs, opts.pruneGems
 	c.refineIn, c.refineOut = opts.refineMaps()
-	c.roundRefine = opts.roundRefines()
 	c.gemSigs = opts.gemSigs
 	c.infer, c.round, c.inferDone = opts.infer, opts.round, opts.inferDone
 	c.generic = opts.generic
@@ -1229,7 +1207,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.genCount, c.genLimit = opts.genCount, opts.genLimit
 	c.noNilDefer, c.nilDeferUsed, opts.nilDeferred = opts.noNilDefer, &opts.nilDeferred, false
 	c.loadPreludeGo()
-	c.srcCache = opts.fileCache()
+	c.srcCache, c.disk = opts.fileCache(), opts.disk
 	c.noteBootLoaded(opts.boot)
 	libs, parsed, perr := c.scanRequires(ctx, sources)
 	if perr != nil {
@@ -1819,16 +1797,11 @@ func (c *Compiler) findRequireUncached(required string) string {
 	} else if bundledGems[first] && preludeLibs[required] == "" && c.preludeFS != nil { // prism and prism/x, not the prism/prism backend
 		dirs = append(slices.Clip(dirs), c.useBundled(first))
 	}
-	return resolveOnPath(dirs, name, func(p string) {
-		abs, err := filepath.Abs(p)
-		if err == nil {
-			c.noteInput(abs, nil, fs.ErrNotExist)
-		}
-	})
+	return c.disk.resolveOnPath(dirs, name)
 }
 
-// resolveOnPath is the file name (already `.rb`-suffixed, OS separators) names in dirs: an absolute name as itself, as MRI loads it, else its first match that stays inside its dir; miss sees each absent candidate, as one created later shadows the match (decision 510).
-func resolveOnPath(dirs []string, name string, miss func(string)) string {
+// resolveOnPath is the file name (already `.rb`-suffixed, OS separators) names in dirs: an absolute name as itself, as MRI loads it, else its first match that stays inside its dir. The absent candidates before it are recorded too, as one created later shadows the match (decision 510).
+func (d *disk) resolveOnPath(dirs []string, name string) string {
 	if filepath.IsAbs(name) {
 		dirs = []string{""}
 	}
@@ -1837,11 +1810,9 @@ func resolveOnPath(dirs []string, name string, miss func(string)) string {
 		if dir != "" && !within(dir, target) { // `../x` climbs out of -I and the gem dirs
 			continue
 		}
-		info, err := os.Stat(target) //nolint:gosec,nolintlint // a require path the program names, kept within -I and the gem dirs; gosec flags it or not by what else the package holds
-		if err == nil && !info.IsDir() {
+		if d.isFile(target) {
 			return target
 		}
-		miss(target)
 	}
 	return ""
 }
@@ -1928,7 +1899,7 @@ func (c *Compiler) loadNestedRequires(ctx context.Context, uf *File) {
 		}
 		c.nestedRequired[target] = true
 		if !c.loaded[target] {
-			src, err := os.ReadFile(target) //nolint:gosec,nolintlint // a file boot loaded, found on the load path
+			src, err := c.disk.readFile(target)
 			if err != nil {
 				panic(compileError{msg: err.Error()})
 			}
@@ -1997,7 +1968,7 @@ func (c *Compiler) loadComputedRequires(ctx context.Context, uf *File) {
 			if !c.underPrefix(path, site.prefix) {
 				continue
 			}
-			src, err := os.ReadFile(path) //nolint:gosec,nolintlint // a file boot loaded, in a gem's lib directory
+			src, err := c.disk.readFile(path)
 			if err != nil {
 				panic(compileError{msg: err.Error()})
 			}
@@ -2085,7 +2056,7 @@ func (c *Compiler) real(name string) string {
 	if c.realPaths == nil {
 		c.realPaths = map[string]string{}
 	}
-	r := realPath(name)
+	r := c.disk.realPath(name)
 	c.realPaths[name] = r
 	return r
 }
@@ -2174,7 +2145,7 @@ func phaseTimer(timing bool) func(string) {
 
 // readUser reads a user file to compile.
 func (c *Compiler) readUser(target string) ([]byte, error) {
-	data, err := os.ReadFile(target) //nolint:gosec // the user's program names it
+	data, err := c.disk.readFile(target)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", target, err)
 	}

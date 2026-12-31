@@ -71,7 +71,8 @@ func TestBootEnv(t *testing.T) {
 	const rest = "-- not computed at start\n"
 	for _, env := range [][]string{unset, run, {"FAKE_KEY=", "FAKE_COUNT=3", "FAKE_MODE=test"}} {
 		pio := progIO{env: env}
-		want, _, _ := strings.Cut(rubyOutput(t, dir, "app.rb", src, pio, nil).Stdout, rest)
+		mri, _ := rubyOutput(t, dir, "app.rb", src, pio, nil)
+		want, _, _ := strings.Cut(mri.Stdout, rest)
 		r := binOutput(t, dir, pio, bin, nil)
 		got, kept, _ := strings.Cut(r.Stdout, rest)
 		if want == "" || got != want {

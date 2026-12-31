@@ -10,6 +10,7 @@ import (
 )
 
 func TestSpecializeSelf(t *testing.T) {
+	t.Parallel()
 	src := `package main
 
 type Array[E comparable] struct{ s []E }
@@ -61,6 +62,7 @@ func main() {
 }
 
 func TestSpecializeIndexLoop(t *testing.T) {
+	t.Parallel()
 	const head = "package main\n\ntype Array[E comparable] struct{ s []E }\n\n"
 	const fold = "func Enumerable_Fold[Self Enumerable_Self[Self, E], E comparable](self Self, blk func(E)) {\n\tfor x := range self.Each() {\n\t\tblk(x)\n\t}\n}\n\nfunc main() { Enumerable_Fold[*Array[int], int](nil, nil) }\n"
 	for each, want := range map[string]string{

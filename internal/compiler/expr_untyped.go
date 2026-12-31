@@ -149,7 +149,7 @@ func (f *fctx) dynBlockArgCall(n parser.Node, recv expr, name string, args []par
 			f.c.dynBlockNames = map[string]bool{}
 		}
 		f.c.dynBlockNames[name] = true
-		return f.genDynCall(n, recv, name, append(slices.Clone(args), &exprNode{e: expr{x: v, typ: TAny{}}, blockArg: true})), true
+		return f.genDynCall(n, recv, name, append(slices.Clone(args), &exprNode{e: expr{x: v, typ: TAny{}}})), true
 	}
 	if ba.Expression != nil {
 		if pb := f.procBlock(n, ba, -1); pb != nil { // `&order`, a callable or a Symbol decided when it runs (decision 444)
@@ -264,7 +264,7 @@ func (f *fctx) forwardedEnum(n parser.Node, recv expr, name string, args []parse
 		return expr{}, false
 	}
 	dispatch := func() expr {
-		return f.genDynCall(n, recv, name, append(slices.Clone(args), &exprNode{e: expr{x: v, typ: TAny{}}, blockArg: true}))
+		return f.genDynCall(n, recv, name, append(slices.Clone(args), &exprNode{e: expr{x: v, typ: TAny{}}}))
 	}
 	iter := func(cls string) bool { e := f.c.classes[cls].lookup(name); return e != nil && e.M.Iterator }
 	if iter("Hash") || iter("Array") {
@@ -757,7 +757,6 @@ func (f *fctx) genDynCall(n parser.Node, recv expr, name string, args []parser.N
 	}
 	if !unk {
 		f.c.noteDyn(name)
-		f.noteDynUses(name, args)
 	}
 	if !unk && (f.m == nil || !f.m.quietDynamic) && !f.patQuiet && !f.c.isNumericMod(classOf(recv.typ)) { // a Numeric's class is chosen at run time by design (decision 142)
 		f.noteDynSite(n, n, recv.typ, fmt.Sprintf("dynamic call: %s on %s", name, recv.typ))
@@ -1035,7 +1034,6 @@ func (f *fctx) genSend(n parser.Node, recv expr, name string, args []parser.Node
 	fn := "rbSendByName"
 	if on := f.sendOnClasses(recv.typ); on != nil { // decision 316: only what the receiver's classes and their subclasses answer
 		fn = "rbSendOn_" + f.c.noteSendOn(on)
-		f.noteSendUses(on, args[0], args[1:])
 		if f.m == nil || !f.m.quietDynamic {
 			f.noteDynSite(n, nil, recv.typ, fmt.Sprintf("dynamic call: %s with a computed name", name))
 			f.warn(n, "dynamic call: %s with a computed name", name)
@@ -1449,59 +1447,6 @@ func (f *fctx) everyNameWhy(n parser.Node, recv expr) string {
 	return " [why: " + f.untypedWhy(call.Receiver, 0).text + "]"
 }
 
-// noteSendUses: `send("convert_#{x}", el)` on known classes reaches only their matching methods, so its args type those params like a plain call (decision 353).
-// In user code, a wholly computed name (`send(command.downcase.to_sym, argument)`, net-ftp's fixture server) may reach
-// any of their methods taking that many arguments; its args then type only parameters with a default, whose literal
-// (`param = :default`) is the weakest evidence of their type (decision 423).
-func (f *fctx) noteSendUses(on []*Class, name parser.Node, args []parser.Node) {
-	if f.c.uses == nil || slices.ContainsFunc(args, func(a parser.Node) bool {
-		switch a.(type) {
-		case *parser.SplatNode, *parser.KeywordHashNode, *parser.BlockArgumentNode, *parser.ForwardingArgumentsNode:
-			return true
-		}
-		return false
-	}) {
-		return
-	}
-	pre, suf, ok := namePattern(name)
-	optionalOnly := !ok                                  // decision 423
-	if optionalOnly && (len(args) == 0 || f.lenient()) { // gem code: its dynamic calls type what they reach (decision 331); a gem class's many defaults widened by every computed send broke kramdown's converter
-		return
-	}
-	var types []Type
-	seen := map[*Method]bool{}
-	var walk func(k *Class)
-	walk = func(k *Class) {
-		for _, e := range k.methodSet() {
-			m := e.M
-			if seen[m] || len(m.Name) < len(pre)+len(suf) || !strings.HasPrefix(m.Name, pre) || !strings.HasSuffix(m.Name, suf) {
-				continue
-			}
-			seen[m] = true
-			if len(args) > len(m.Params) || slices.ContainsFunc(m.Params[:len(args)], func(p Param) bool { return p.Rest || p.Keyword || p.KwRest }) {
-				continue
-			}
-			if types == nil {
-				types = make([]Type, len(args))
-				for i, a := range args {
-					types[i] = f.probeType(a, nil)
-				}
-			}
-			for i, a := range args {
-				if types[i] != nil && (!optionalOnly || m.Params[i].Default != nil) {
-					f.noteUse(m.Params[i], a, types[i])
-				}
-			}
-		}
-		for _, sub := range k.Subclasses {
-			walk(sub)
-		}
-	}
-	for _, k := range on {
-		walk(k)
-	}
-}
-
 // sendSwitch compiles a pattern-named send on known classes to a Go switch of direct typed calls, one per matching method that compiles (decision 354).
 func (f *fctx) sendSwitch(n parser.Node, recv expr, on []*Class, args []parser.Node) (expr, bool) {
 	rest := args[1:]
@@ -1551,9 +1496,6 @@ func (f *fctx) sendSwitch(n parser.Node, recv expr, on []*Class, args []parser.N
 	}
 	if complete && f.definesMethodMissing(on) {
 		complete = false
-	}
-	if !complete {
-		f.noteSendUses(on, args[0], rest) // the default's names still take the call's types (decision 353)
 	}
 	if res == nil {
 		res = TNil{}
@@ -1655,60 +1597,6 @@ func namePattern(n parser.Node) (pre, suf string, ok bool) {
 		suf = s.Unescaped.Value
 	}
 	return pre, suf, pre+suf != ""
-}
-
-// noteDynUses records, during an inference round, a gem's dynamic call's arguments as uses of each gem method of that
-// name the call may reach: liquid's `context.handle_error(e, line)` on an untyped context passes the StandardError a
-// rescue caught, where the one typed call passes a MemoryError (decision 331). An untyped argument adds nothing.
-func (f *fctx) noteDynUses(name string, args []parser.Node) {
-	if f.c.uses == nil || !f.lenient() {
-		return
-	}
-	if si := slices.IndexFunc(args, isSplat); si >= 0 {
-		f.noteDynSplat(name, args[si], si)
-		return
-	}
-	if k := len(args) - 1; k >= 0 {
-		if en, ok := args[k].(*exprNode); ok && en.blockArg { // the block goes to the method's &block, not a parameter (rubocop-ast's `emit ss.matched, &:to_sym`)
-			args = args[:k]
-		}
-	}
-	types := make([]Type, len(args)) // each argument typed once, not once per method of the name (it was a quarter of rubocop's transpile)
-	typed := make([]bool, len(args))
-	typeOf := func(i int) Type {
-		if !typed[i] {
-			types[i], typed[i] = f.probeType(args[i], nil), true
-		}
-		return types[i]
-	}
-	for _, m := range f.c.gemMethodsNamed(name) {
-		rest := slices.IndexFunc(m.Params, func(p Param) bool { return p.Rest && !p.Keyword && !p.KwRest })
-		if len(args) > len(m.Params) && rest < 0 {
-			continue
-		}
-		if m.postCount() != 0 { // `def evaluate_to(*args, block)`: the last arguments are the post parameters'
-			f.noteDynPostUses(m, args, typeOf)
-			continue
-		}
-		for i, a := range args {
-			// a trailing `*args` takes every argument from its place on (rubocop-ast's `ProcessedSource#[](*args)`, an
-			// Integer from its typed callers and a Range from an untyped one; decision 444)
-			p := m.Params[min(i, len(m.Params)-1)]
-			if rest >= 0 && i >= rest {
-				if rest != len(m.Params)-1 {
-					break
-				}
-				p = m.Params[rest]
-			}
-			if p.Pending == "" || p.Rest && rest < 0 || p.Keyword {
-				break
-			}
-			if _, kw := a.(*parser.KeywordHashNode); kw {
-				break
-			}
-			f.noteDynUse(p, a, typeOf(i), i-rest, rest >= 0 && i >= rest)
-		}
-	}
 }
 
 // redeclareBlockLocals forgets where this pass declared the locals of block and of the blocks inside it: a block

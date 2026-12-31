@@ -22,6 +22,7 @@ func sigReturn(t *testing.T, c *Compiler, name string) string {
 
 // A reopened class keeps every sig; the user's declaration beats a vendored gem's for the same method.
 func TestSigsMergeUserWins(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	write := func(name, src string) {
 		err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o600) //nolint:gosec // a path under t.TempDir()
@@ -55,6 +56,7 @@ func TestSigsMergeUserWins(t *testing.T) {
 
 // A gem's shipped sig/ loads after the vendored sigs, leniently, its aliases followed (decision 306); generics erased only over a core @go_type (decision 312).
 func TestSigsShipped(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for name, src := range map[string]string{
 		"sig/foo.rbs":           "class Foo[E]\n  def a: () -> E\n  def n: () -> Integer\n  def g: () -> Integer\n  def h: (E) -> Array[E]?\n  alias b a\n  alias m n\n  alias c m\nend\n",
@@ -94,6 +96,7 @@ func TestSigsShipped(t *testing.T) {
 
 // `A & B` resolves to one operand: a class over a module, a module over an RBS interface (decision 315).
 func TestResolveIntersection(t *testing.T) {
+	t.Parallel()
 	c := &Compiler{classes: map[string]*Class{"Node": {RubyName: "Node"}, "Comparable": {RubyName: "Comparable", IsModule: true}}}
 	for in, want := range map[string]string{"Node & _Node": "Node", "_Node & Node": "Node", "Comparable & Node": "Node", "Comparable & _Each": "Comparable"} {
 		ty, err := rbs.ParseType(in)
@@ -110,6 +113,7 @@ func TestResolveIntersection(t *testing.T) {
 // An `rbs collection install` directory beside the program types a gem's methods, the highest version of each gem,
 // after the vendored sig/gems and before the gem's own sig/ (decision 457, #105).
 func TestRBSCollection(t *testing.T) {
+	t.Parallel()
 	_, err := exec.LookPath("ruby")
 	if err != nil {
 		t.Skip("boot needs ruby")

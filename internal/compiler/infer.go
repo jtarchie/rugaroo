@@ -14,13 +14,12 @@ import (
 
 // Parameter types from use (decision 146). A def parameter with no
 // annotation takes the join of what the program passes it. A compile that
-// meets one first aborts (errNeedInfer); compile then runs rounds in which
-// such parameters are untyped and every user body is dry-run to record the
-// arguments' types, each round typing what the last one learned, until
-// nothing changes. The final compile uses the types; a parameter no call
-// types keeps the missing-annotation error, and a call whose argument does
-// not join the earlier ones (in source order) fails at that call, as a
-// mismatch does against an annotation.
+// meets one first aborts (errNeedInfer); a solving pass (Compiler.round) then
+// links the program, discovers its ivars and types such parameters with the
+// type graph (typegraph.go, decision 504). The final compile uses the types; a
+// parameter no call types keeps the missing-annotation error, and a call whose
+// argument does not join the earlier ones (in source order) fails at that
+// call, as a mismatch does against an annotation.
 
 var (
 	errNeedInfer  = errors.New("parameter types to infer")
@@ -29,7 +28,7 @@ var (
 
 // Inference carries parameter types from use from one compile to the next
 // of nearly the same sources (cmd/rubyspec recompiles after each cut): a
-// compile starts from them, and runs no rounds while they still cover every
+// compile starts from them, and runs no solve while they still cover every
 // untyped parameter.
 type Inference struct{ inf *inference }
 
@@ -39,8 +38,8 @@ func NewInference() *Inference { return &Inference{} }
 // needInfer is the panic that aborts a compile meeting an untyped parameter before inference ran.
 type needInfer struct{}
 
-// inference is what the rounds learned: each parameter key's type, from
-// the last round's compile (rehome moves it into the next one's classes).
+// inference is what the solving passes learned: each parameter key's type, from
+// the last one's compile (rehome moves it into the next one's classes).
 type inference struct {
 	types    map[pendingKey]Type
 	callRecv map[*parser.CallNode]Type // the settled graph's receiver types, for the compile that follows (decision 509)
@@ -53,25 +52,15 @@ type inference struct {
 	noUnion  map[pendingKey]bool       // parameters whose union type broke their method's body: joined without unions from then on (decision 150)
 	fresh    map[pendingKey]bool       // parameters the last solve gave an Array literals' element union (decision 538)
 	noFresh  map[pendingKey]bool       // and those a failed final pass demoted: their p: join from then on
-	none     map[pendingKey]bool       // pending in the last round and typed by no call: a seeded compile reports them without rounds
-	noDrop   map[pendingKey]bool       // still untyped when rounds converged with its method's untyped returns dropped: no longer dropped (decision 383)
 	from     map[pendingKey]string     // the first call each type came from, file:line, for a mismatch's message
-	hardAny  map[pendingKey]bool       // a method (by its first pending parameter) that returned untyped with every parameter typed: its result is never provisional again (decision 466)
 	why      map[pendingKey]string     // RUGAROO_UNTYPED_REPORT: the rule that decided each key in the last round, and the uses it read (noteWhy)
-	changed  bool
-	// resolved: the rounds reached their fixed point with not-known-yet values (RUGAROO_INFER_UNKNOWN); what is still
-	// not known is untyped from here on, and the rounds go on so a typed parameter such a value reaches is untyped too
+	// resolved: a solve is done, so what is still not known is untyped from here on
 	resolved bool
-	// settling: the step between. The rounds first run with types only (an untyped result is dropped: it may be a
-	// value whose type arrives a round later), then, at that fixed point, with untyped results kept while values
-	// may still be not known yet (a parameter that really is untyped now makes its calls dynamic, and those calls'
-	// arguments type what only they reach: liquid's Tag#render(context)), and last resolved
-	settling bool
 	// procAlias: lambda literals one slot holds (`@xfrm = flag ? @plain : @skip`), each mapped to the first of them in
-	// source order. During the not-known-yet rounds they share that one's parameter keys, so every call types them
+	// source order. In a solving pass they share that one's parameter keys, so every call types them
 	// alike and the slot holds one Go func type, not a union of two that only a dynamic call can call
 	procAlias    map[lambdaSrc]lambdaSrc
-	graphForce   map[pendingKey]bool // RUGAROO_TYPEGRAPH=only: parameters a failed method made untyped (graphRepair)
+	graphForce   map[pendingKey]bool // parameters a failed method made untyped (graphRepair)
 	graphRepairs int
 	// noOptStore: parameters whose container elements stay what callers pass under --nil-check=runtime (decision 537)
 	noOptStore      map[pendingKey]bool
@@ -92,15 +81,15 @@ func (c *Compiler) awaited(how pendingOutcome) TAny {
 	return TAny{Unknown: how == pendRound && c.unknownNow()}
 }
 
-// notKnownYet marks a value of a not-known-yet type provisional: it widens and declares nothing this round.
+// notKnownYet marks a value of a not-known-yet type provisional: it widens and declares nothing in this pass.
 func notKnownYet(val expr) expr {
 	val.provisional = val.provisional || isUnknown(val.typ)
 	return val
 }
 
-// procSrc is the lambda whose parameter keys src's lambda reads and its calls write, in a not-known-yet round.
+// procSrc is the lambda whose parameter keys src's lambda reads and its calls write, in a solving pass.
 func (c *Compiler) procSrc(src lambdaSrc) lambdaSrc {
-	if c.infer == nil || !c.round || !c.env.InferUnknown {
+	if c.infer == nil || !c.round {
 		return src
 	}
 	for {
@@ -120,7 +109,7 @@ func (f *fctx) aliasProcs(a, b Type) {
 	fa, ok1 := stripOpt(a).(TFunc)
 	fb, ok2 := stripOpt(b).(TFunc)
 	c := f.c
-	if !ok1 || !ok2 || c.infer == nil || !c.round || !c.env.InferUnknown || len(fa.Params) != len(fb.Params) || fa.Rest != fb.Rest {
+	if !ok1 || !ok2 || c.infer == nil || !c.round || len(fa.Params) != len(fb.Params) || fa.Rest != fb.Rest {
 		return
 	}
 	if fa.Src == "" || fb.Src == "" || fa.Src.storedBlock() || fb.Src.storedBlock() {
@@ -136,37 +125,20 @@ func (f *fctx) aliasProcs(a, b Type) {
 	if c.infer.procAlias == nil {
 		c.infer.procAlias = map[lambdaSrc]lambdaSrc{}
 	}
-	c.infer.procAlias[y], c.infer.changed = x, true
+	c.infer.procAlias[y] = x
 }
 
-// plainRounds: the not-known-yet rounds need none of the per-shape exemptions of decisions 358, 383 and 466 (gate 1 of
-// docs/research/inference-2026-11.md).
-func (c *Compiler) plainRounds() bool {
-	return c.env.InferUnknown
-}
-
-// unknownNow reports a round in which a value no call has typed is "not known yet" instead of untyped.
+// unknownNow reports a solving pass, in which a value no call has typed is "not known yet" instead of untyped.
 // So is ivar discovery's walk over the classes, in any compile: a method read there before the class that declares its
 // ivars has been walked answers "not known yet", not an untyped value that would declare the reader's ivars untyped.
 func (c *Compiler) unknownNow() bool {
-	return c.env.InferUnknown && (c.discovering || c.round && (c.infer == nil || !c.infer.resolved))
+	return c.discovering || c.round && (c.infer == nil || !c.infer.resolved)
 }
 
 // pendingParam is a parameter whose type comes from use: its key across compiles, and its name for messages.
 type pendingParam struct {
 	key  pendingKey
 	name string
-}
-
-// paramUse is one argument passed to a pending parameter.
-type paramUse struct {
-	typ     Type
-	file    *File
-	off     int
-	anyRest bool   // a gem's untyped value into a rest parameter: its elements are anything (decision 253)
-	widen   bool   // a gem's untyped value into an overridden method: the parameter is untyped (decision 324)
-	dyn     bool   // a gem's dynamic call by this name, which may reach another class's method of that name (decision 331)
-	why     string // RUGAROO_UNTYPED_REPORT: the root of an untyped argument (untypedWhy)
 }
 
 // pendingKey names, stably across compiles, a parameter typed from use (decisions 146, 277): the key of its
@@ -203,9 +175,9 @@ func (s lambdaSrc) argc(n int) pendingKey { return pendingKey(string(s) + "n" + 
 // typeStoredBlock types an unannotated def's &block from the calls of the Proc it became (`@order = block`, then
 // `@order[a, b]`): when every call passed the same count, the block takes those parameters, each the join of what
 // was passed there (untyped where nothing typed it), in place of decision 183's `(*untyped)`. Its result stays
-// untyped. In a round, or with no calls, it stays variadic.
+// untyped. With no calls, it stays variadic.
 func (c *Compiler) typeStoredBlock(b *BlockSig) {
-	if b == nil || b.Src == "" || c.infer == nil || c.round && !c.env.InferUnknown {
+	if b == nil || b.Src == "" || c.infer == nil {
 		return
 	}
 	n := -1
@@ -253,17 +225,16 @@ func (f *File) posKey(off int) string {
 type pendingOutcome int
 
 const (
-	pendTyped pendingOutcome = iota // the last round's type
-	pendRound                       // untyped: this round's calls will teach it
+	pendTyped pendingOutcome = iota // the solve's type
+	pendRound                       // untyped: the solve under way will type it
 	pendGem                         // a gem's, no typed call reached it (decision 169): only a dynamic call can
-	pendNone                        // the rounds ran and no call typed it: the caller reports or defaults it
+	pendNone                        // the solve ran and no call typed it: the caller reports or defaults it
 )
 
 // pendingType is the one state machine every inferred-from-use key goes through (parameter, yield, lambda
-// argument, escaped self): the last round's type if any; else untyped during a round; else the abort that runs
-// the rounds; else, once they ran, a gem's untyped or the caller's own say. The type is set only for pendTyped.
+// argument, escaped self): the solve's type if any; else untyped during a solving pass; else the abort that runs
+// the solve; else, once it ran, a gem's untyped or the caller's own say. The type is set only for pendTyped.
 func (c *Compiler) pendingType(key pendingKey, file *File) (Type, pendingOutcome) {
-	c.noteRead(key)
 	if c.infer != nil {
 		if t, ok := c.infer.types[key]; ok {
 			return c.rehome(t), pendTyped
@@ -272,7 +243,7 @@ func (c *Compiler) pendingType(key pendingKey, file *File) (Type, pendingOutcome
 	switch {
 	case c.round:
 		return nil, pendRound
-	case !c.inferDone && (c.infer == nil || !c.infer.none[key]):
+	case !c.inferDone:
 		panic(needInfer{})
 	case c.pruneGems && c.gemFile(file):
 		return nil, pendGem
@@ -287,7 +258,6 @@ func (c *Compiler) resolvePending(m *Method, prm *Param, pp pendingParam) {
 		return
 	}
 	prm.Pending = pp.key
-	c.notePending(pp.key)
 	t, how := c.pendingType(pp.key, m.File)
 	switch {
 	case how == pendTyped:
@@ -737,7 +707,6 @@ func (f *fctx) lambdaParams(n parser.Node, names blockParams, body parser.Node) 
 	src := f.c.procSrc(lambdaSrcAt(f.f, n.GetLocation().StartOffset))
 	ps := make([]Type, len(names))
 	for i := range ps {
-		f.c.notePending(src.arg(i))
 		t, how := f.c.pendingType(src.arg(i), f.f)
 		switch {
 		case how == pendTyped:
@@ -866,96 +835,6 @@ func (c *Compiler) rehome(t Type) Type {
 	return t
 }
 
-// notePending records, during a round, a parameter key waiting on its uses.
-func (c *Compiler) notePending(key pendingKey) {
-	if c.round {
-		if c.pendingSeen == nil {
-			c.pendingSeen = map[pendingKey]bool{}
-		}
-		c.pendingSeen[key] = true
-	}
-}
-
-// noteYield records what a yield passes to a block parameter typed from the yields.
-func (f *fctx) noteYield(i int, n parser.Node, t Type) {
-	if i < len(f.blockSig.Pending) && f.blockSig.Pending[i] != "" {
-		f.noteUse(Param{Pending: f.blockSig.Pending[i]}, n, t)
-	}
-}
-
-// noteUse records an argument for a pending parameter, during a round.
-func (f *fctx) noteUse(p Param, n parser.Node, t Type) {
-	if p.Pending == "" || f.c.uses == nil || n == nil {
-		return
-	}
-	if f.superTarget != nil && slices.ContainsFunc(f.superTarget.Params, func(q Param) bool { return q.Pending == p.Pending }) {
-		return
-	}
-	if f.c.env.InferUnknown && holdsUnknown(t) {
-		return // not known yet: it neither types the parameter nor untypes it
-	}
-	if f.c.env.InferUnknown {
-		t = f.concreteSelf(t) // `Strings.new(self)` in a method generic over Self passes its class (parser's LexerStrings#initialize(lexer))
-	}
-	if en, ok := n.(*exprNode); ok && en.use != nil { // one use per source argument, not a member per arm: the param would flip between them (decision 150)
-		t = en.use
-	}
-	f.c.uses[p.Pending] = append(f.c.uses[p.Pending], paramUse{typ: t, file: f.f, off: n.GetLocation().StartOffset, why: f.useWhy(n, t)})
-	if f.c.round && realType(t) {
-		if f.typedUse == nil {
-			f.typedUse = map[pendingKey]bool{}
-		}
-		f.typedUse[p.Pending] = true
-	}
-}
-
-// typedThisCall reports a round's call of m that passes a real type to each of m's parameters still untyped from
-// use: the next round types them from this call, so m's untyped result now says nothing yet (decision 466). Not
-// once m has returned untyped with its parameters typed: the caller would flip between the two every round.
-func (f *fctx) typedThisCall(m *Method) bool {
-	if !f.c.round || f.c.infer == nil || len(f.typedUse) == 0 || f.c.plainRounds() {
-		return false
-	}
-	waits := false
-	for _, p := range m.Params {
-		if p.Pending == "" || !isAny(p.Type) {
-			continue
-		}
-		if !f.typedUse[p.Pending] {
-			return false
-		}
-		waits = true
-	}
-	return waits && !f.c.infer.hardAny[firstPending(m)]
-}
-
-// firstPending is m's first parameter typed from use, its key in inference.hardAny.
-func firstPending(m *Method) pendingKey {
-	for _, p := range m.Params {
-		if p.Pending != "" {
-			return p.Pending
-		}
-	}
-	var none pendingKey
-	return none
-}
-
-// noteHardAny records a round's untyped return of m with every from-use parameter typed (decision 466).
-func (c *Compiler) noteHardAny(m *Method, ret Type) {
-	if !c.round || c.infer == nil || !isAny(ret) {
-		return
-	}
-	var zero pendingKey
-	k := firstPending(m)
-	if k == zero || slices.ContainsFunc(m.Params, func(p Param) bool { return p.Pending != "" && isAny(p.Type) }) {
-		return
-	}
-	if c.infer.hardAny == nil {
-		c.infer.hardAny = map[pendingKey]bool{}
-	}
-	c.infer.hardAny[k] = true
-}
-
 // pendingWant is the expected type for an argument: none for a pending parameter in a round, so the argument types itself.
 func (f *fctx) pendingWant(p Param, t Type) Type {
 	if p.Pending != "" && f.c.round && isAny(p.Type) {
@@ -1029,9 +908,6 @@ func (c *Compiler) userMethods() []*Method {
 	}
 	return out
 }
-
-// realType is a use's type that says something: not nil, void, Ruby nil or untyped.
-func realType(t Type) bool { return t != nil && !isVoid(t) && !isNil(t) && !isAny(stripOpt(t)) }
 
 // coercePending is coerceArg's check for a parameter typed from use: a
 // mismatch names the call its type came from.

@@ -27,6 +27,7 @@ func TestNonCompilePanicIsInternalError(t *testing.T) {
 
 // A compile error is not an internal error, so the fuzzers keep tolerating it.
 func TestCompileErrorIsNotInternal(t *testing.T) {
+	t.Parallel()
 	_, _, err := CompileWithWarnings(context.Background(), os.DirFS("../.."), "main.rb", []byte("def f(\n"))
 	if err == nil || errors.Is(err, ErrInternal) {
 		t.Fatalf("err = %v, want a plain compile error", err)

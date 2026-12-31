@@ -27,14 +27,14 @@ import (
 	"github.com/rugaroo-ruby/rugaroo/internal/boot"
 )
 
-// Decision 430: the rounds' result is kept on disk so an unchanged program compiles in one pass; any changed input compiles cold, as rounds started from a stale seed can end elsewhere.
+// Decision 430: the solve's result is kept on disk so an unchanged program compiles in one pass; any changed input compiles cold, as a solve started from a stale seed can end elsewhere.
 
 var inferCacheOn atomic.Bool
 
 // SetInferCache turns the inference cache on for this process; the CLI does, tests do not, so the oracle stays cold.
 func SetInferCache(on bool) { inferCacheOn.Store(on) }
 
-const inferCacheVersion = 10 // 4: the solve's whole state, so a hit runs none (decision 510); 5: no_opt_store (decision 537); 6: no_fresh (decision 538); 7: Unstable's environment (decision 628); 8: void_open (decision 630); 9: mixed (decision 526); 10: a Method's Opt (decision 141)
+const inferCacheVersion = 12 // 4: the solve's whole state, so a hit runs none (decision 510); 5: no_opt_store (decision 537); 6: no_fresh (decision 538); 7: Unstable's environment (decision 628); 8: void_open (decision 630); 9: mixed (decision 526); 10: a Method's Opt (decision 141); 11: none, no_drop, hard_any and settling gone (decision 504); 12: every look at the disk, not only the files read (decision 633)
 
 // cachedType is a Type with its classes by Ruby name; decode builds placeholder classes that rehome resolves.
 type cachedType struct {
@@ -195,13 +195,10 @@ type inferCacheFile struct {
 	Inputs    map[string]string         `json:"inputs"`
 	Types     map[pendingKey]cachedType `json:"types"`
 	NoUnion   []pendingKey              `json:"no_union,omitempty"`
-	None      []pendingKey              `json:"none,omitempty"`
-	NoDrop    []pendingKey              `json:"no_drop,omitempty"`
 	From      map[pendingKey]string     `json:"from,omitempty"`
 	Instances []string                  `json:"instances,omitempty"`
 	Refine    map[string]*refineRecord  `json:"refine,omitempty"` // refineIvars' outcome per final-pass kind (decision 433)
 	// what else the last final pass read of the solves (decision 510): a hit is that pass, so it must see all of it
-	HardAny      []pendingKey              `json:"hard_any,omitempty"`
 	GraphForce   []pendingKey              `json:"graph_force,omitempty"`
 	NoOptStore   []pendingKey              `json:"no_opt_store,omitempty"`
 	NoFresh      []pendingKey              `json:"no_fresh,omitempty"`
@@ -212,7 +209,6 @@ type inferCacheFile struct {
 	GraphKeep    map[pendingKey]cachedType `json:"graph_keep,omitempty"`
 	GraphRepairs int                       `json:"graph_repairs,omitempty"`
 	WidenRedo    int                       `json:"widen_redo,omitempty"`
-	Settling     bool                      `json:"settling,omitempty"`
 	Resolved     bool                      `json:"resolved,omitempty"`
 	Recv         map[string]cachedType     `json:"recv,omitempty"`     // callRecv by callKey
 	Branches     map[string]string         `json:"branches,omitempty"` // branchReads
@@ -249,6 +245,10 @@ func inferCachePath(sources []Source, opts *options) string {
 	_, _ = fmt.Fprintf(h, "%s\n%d\n", id, inferCacheVersion)
 	for _, s := range sources {
 		_, _ = fmt.Fprintf(h, "src %s\n", s.Name) // by name: a traced entry's path is its content hash, which a changed file list moves
+		disk, err := os.ReadFile(s.Path)
+		if err != nil || !bytes.Equal(disk, s.Src) { // no input the manifest can check: the playground's text (decision 633)
+			_, _ = fmt.Fprintf(h, "text %x\n", sha256.Sum256(s.Src))
+		}
 	}
 	env := opts.env // what changes the output, not the diagnostics
 	env.NoWasmCache, env.InferDebug, env.Timing, env.ErrStack, env.GemWarnings, env.PruneDebug, env.PruneWhy, env.UntypedWhy = false, false, false, false, false, false, false, false
@@ -289,37 +289,12 @@ func bootHash(opts *options, m *boot.Manifest) string {
 
 var bootNoise = regexp.MustCompile(`0x[0-9a-f]{8,}|rugaroo-(?:boot|trace)-[0-9]+`)
 
-func hashFile(path string) string {
-	data, err := os.ReadFile(path) //nolint:gosec // a file the compile read
-	if err != nil {
-		return ""
-	}
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
-}
-
-// noteInput records a file the compile tried to read, for the cache's manifest.
-func (c *Compiler) noteInput(path string, data []byte, err error) {
-	if c.inputs == nil {
-		c.inputs = map[string]string{}
-	}
-	if err != nil {
-		c.inputs[path] = ""
-		return
-	}
-	sum := sha256.Sum256(data)
-	c.inputs[path] = hex.EncodeToString(sum[:])
-}
-
-// cacheInputs is every on-disk file the compile read, by its posKey path, hashed as it is on disk now.
+// cacheInputs is every look the compile took at the disk, and each source's own file.
 func (c *Compiler) cacheInputs() map[string]string {
-	if !inferCacheOn.Load() {
+	if c.disk == nil {
 		return nil
 	}
-	out := map[string]string{}
-	for p, h := range c.inputs {
-		out[p] = h
-	}
+	out := c.disk.seen()
 	for _, f := range c.files {
 		if f.isPrelude() {
 			continue
@@ -328,8 +303,8 @@ func (c *Compiler) cacheInputs() map[string]string {
 		if p == "" {
 			p = f.Name
 		}
-		if filepath.IsAbs(p) {
-			out[p] = hashFile(p)
+		if _, ok := out[p]; !ok && filepath.IsAbs(p) {
+			out[p] = diskState(p)
 		}
 	}
 	return out
@@ -373,7 +348,7 @@ func (cf *inferCacheFile) changed(ctx context.Context, opts *options) []string {
 			}
 		}
 	}) {
-		if hashFile(p) != cf.Inputs[p] {
+		if diskState(p) != cf.Inputs[p] {
 			out = append(out, p)
 		}
 	}
@@ -392,12 +367,12 @@ func (cf *inferCacheFile) inference() *inference {
 		}
 		return m
 	}
-	inf.none, inf.noUnion, inf.noDrop = set(cf.None), set(cf.NoUnion), set(cf.NoDrop)
-	inf.hardAny, inf.graphForce, inf.noOptStore, inf.noFresh = set(cf.HardAny), set(cf.GraphForce), set(cf.NoOptStore), set(cf.NoFresh)
+	inf.noUnion = set(cf.NoUnion)
+	inf.graphForce, inf.noOptStore, inf.noFresh = set(cf.GraphForce), set(cf.NoOptStore), set(cf.NoFresh)
 	inf.mixed, inf.mixedRepairs = set(cf.Mixed), cf.MixedRepairs
 	inf.voidOpen = set(cf.VoidOpen)
 	inf.optStoreRepairs = cf.OptRepairs
-	inf.graphRepairs, inf.settling, inf.resolved = cf.GraphRepairs, cf.Settling, cf.Resolved
+	inf.graphRepairs, inf.resolved = cf.GraphRepairs, cf.Resolved
 	if cf.GraphKeep != nil {
 		inf.graphKeep = map[pendingKey]Type{}
 		for k, ct := range cf.GraphKeep {
@@ -496,12 +471,12 @@ func writeInferCache(path string, opts *options) error {
 		slices.Sort(out)
 		return out
 	}
-	cf.None, cf.NoUnion, cf.NoDrop = keys(inf.none), keys(inf.noUnion), keys(inf.noDrop)
-	cf.HardAny, cf.GraphForce, cf.NoOptStore, cf.NoFresh = keys(inf.hardAny), keys(inf.graphForce), keys(inf.noOptStore), keys(inf.noFresh)
+	cf.NoUnion = keys(inf.noUnion)
+	cf.GraphForce, cf.NoOptStore, cf.NoFresh = keys(inf.graphForce), keys(inf.noOptStore), keys(inf.noFresh)
 	cf.Mixed, cf.MixedRepairs = keys(inf.mixed), inf.mixedRepairs
 	cf.VoidOpen = keys(inf.voidOpen)
 	cf.OptRepairs = inf.optStoreRepairs
-	cf.GraphRepairs, cf.WidenRedo, cf.Settling, cf.Resolved = inf.graphRepairs, opts.widenRedo, inf.settling, inf.resolved
+	cf.GraphRepairs, cf.WidenRedo, cf.Resolved = inf.graphRepairs, opts.widenRedo, inf.resolved
 	if inf.graphKeep != nil {
 		cf.GraphKeep = map[pendingKey]cachedType{}
 		for k, t := range inf.graphKeep {
@@ -528,35 +503,46 @@ func writeInferCache(path string, opts *options) error {
 
 // compile answers from the output cache when every input is as the stored compile saw it (decisions 430, 510).
 func compile(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
-	if !inferCacheOn.Load() || opts.seed != nil || opts.infer != nil || uncachedDebug() {
-		err := opts.settleBoot(ctx)
-		if err != nil {
-			return nil, err
-		}
-		return opts.finish(compileFresh(ctx, preludeFS, sources, opts))
+	memo := outputMemo(ctx)
+	if !inferCacheOn.Load() && memo == nil || opts.seed != nil || opts.infer != nil || uncachedDebug() {
+		return compileCold(ctx, preludeFS, sources, opts)
 	}
 	opts.env = loadEnv()
+	opts.disk = &disk{}
 	path := inferCachePath(sources, opts)
 	outPath := ""
 	if !opts.env.NoOutputCache && !opts.env.diagnostic() {
 		outPath = outputCachePath(path, sources, opts)
 	}
-	if out, ok := readOutputCache(ctx, outPath, opts); ok {
+	if memo != nil {
+		return memo.compile(ctx, preludeFS, sources, opts, outPath)
+	}
+	if out, ok, err := readOutputCache(ctx, outPath, opts); ok {
 		if opts.env.Timing {
 			fmt.Fprintf(os.Stderr, "rugaroo: output cache: hit, %d inputs\n", len(opts.inputs))
 		}
-		return out, nil
+		return out, err
 	}
 	out, err := opts.finish(compileInferCached(ctx, preludeFS, sources, opts, path))
 	if err == nil {
 		saveOutputCache(outPath, out, opts)
+		evictLRU(filepath.Dir(outPath), opts.env.cacheMax(), outPath)
 	}
 	return out, err
 }
 
+// compileCold compiles with no cache, neither read nor written.
+func compileCold(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
+	err := opts.settleBoot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return opts.finish(compileFresh(ctx, preludeFS, sources, opts))
+}
+
 // uncachedDebug: a diagnostic that reports from the solves or the rounds' reasons, which a hit does not run.
 func uncachedDebug() bool {
-	for _, v := range []string{"RUGAROO_UNTYPED_REPORT", "RUGAROO_TYPEGRAPH_STOP", "RUGAROO_TYPEGRAPH_DUMP", "RUGAROO_TYPEGRAPH_SHOW", "RUGAROO_TYPEGRAPH_CHECK", "RUGAROO_CODEGEN_CHECK", "RUGAROO_FLOW_LOCALS_MEASURE"} {
+	for _, v := range []string{"RUGAROO_UNTYPED_REPORT", "RUGAROO_TYPEGRAPH_STOP", "RUGAROO_TYPEGRAPH_DUMP", "RUGAROO_TYPEGRAPH_SHOW", "RUGAROO_TYPEGRAPH_CHECK", "RUGAROO_CODEGEN_CHECK", "RUGAROO_FLOW_LOCALS_MEASURE", "RUGAROO_STRBUF_WHY", "RUGAROO_STRBUF_REPORT"} {
 		if os.Getenv(v) != "" {
 			return true
 		}
@@ -629,7 +615,7 @@ func (cf *inferCacheFile) sameInputs(now map[string]string) error {
 	return nil
 }
 
-const outputCacheVersion = 2 // 2: Unstable's environment (decision 628)
+const outputCacheVersion = 3 // 2: Unstable's environment (decision 628); 3: every look at the disk (decision 633)
 
 // outputCacheHeader is the first line of an output cache entry; the formatted Go follows it.
 type outputCacheHeader struct {
@@ -640,6 +626,8 @@ type outputCacheHeader struct {
 	Unstable []boot.Unstable   `json:"unstable,omitempty"`
 	Warnings []string          `json:"warnings,omitempty"`
 	Skipped  []SkippedTest     `json:"skipped,omitempty"`
+	Error    string            `json:"error,omitempty"` // the program does not compile: only an OutputMemo stores one
+	Gzip     bool              `json:"gzip,omitempty"`  // the Go is compressed: an OutputMemo's, which hold hundreds of programs per compiler
 }
 
 // outputCachePath adds to the inference cache's key what changes the Go but not the types: source text, all RUGAROO_* but timing, gocheck's toolchain.
@@ -649,9 +637,11 @@ func outputCachePath(inferPath string, sources []Source, opts *options) string {
 	}
 	h := sha256.New()
 	_, _ = fmt.Fprintf(h, "%s\n%d\n", filepath.Base(inferPath), outputCacheVersion)
+	wd, _ := os.Getwd()
+	_, _ = fmt.Fprintf(h, "wd %s\n", wd) // -I and gem directories may be relative
 	for _, s := range sources {
 		sum := sha256.Sum256(s.Src)
-		_, _ = fmt.Fprintf(h, "src %s %x\n", s.Name, sum)
+		_, _ = fmt.Fprintf(h, "src %s %q %x\n", s.Name, sourceName(s), sum) // the path too: the same main.rb in two directories requires each one's own lib.rb (decision 633)
 	}
 	env := opts.env
 	env.Timing, env.NoWasmCache, env.NoOutputCache, env.CacheMaxMB = false, false, false, ""
@@ -671,42 +661,62 @@ var goToolchain = sync.OnceValue(func() string {
 	return string(out)
 })
 
-func readOutputCache(ctx context.Context, path string, opts *options) ([]byte, bool) {
+// readOutputCache is the stored answer, the Go or the program's compile error; ok is false when there is none that stands.
+func readOutputCache(ctx context.Context, path string, opts *options) (code []byte, ok bool, err error) {
 	if path == "" {
-		return nil, false
+		return nil, false, nil
 	}
-	data, err := os.ReadFile(path) //nolint:gosec // under the user cache dir
-	if err != nil {
-		return nil, false
+	data, rerr := os.ReadFile(path) //nolint:gosec // under the user cache dir
+	if rerr != nil {
+		return nil, false, nil //nolint:nilerr // no entry: the caller compiles
 	}
-	head, code, ok := bytes.Cut(data, []byte("\n"))
+	head, code, cut := bytes.Cut(data, []byte("\n"))
 	var hd outputCacheHeader
-	if !ok || json.Unmarshal(head, &hd) != nil || hd.Version != outputCacheVersion {
-		return nil, false
+	if !cut || json.Unmarshal(head, &hd) != nil || hd.Version != outputCacheVersion {
+		return nil, false, nil //nolint:nilerr // a header that does not parse is no entry
+	}
+	if hd.Gzip {
+		code, rerr = gunzip(code)
+		if rerr != nil {
+			return nil, false, nil //nolint:nilerr // a damaged entry is none
+		}
 	}
 	cf := inferCacheFile{Boot: hd.Boot, Inputs: hd.Inputs, Branches: hd.Branches, Unstable: hd.Unstable}
 	if changed := cf.changed(ctx, opts); len(changed) > 0 {
 		if opts.env.Timing {
 			fmt.Fprintf(os.Stderr, "rugaroo: output cache: %d of %d inputs changed (%s ...)\n", len(changed), len(hd.Inputs), changed[0])
 		}
-		return nil, false
+		return nil, false, nil
 	}
 	opts.warnings, opts.skipped, opts.inputs, opts.branchReads = hd.Warnings, hd.Skipped, hd.Inputs, hd.Branches
 	now := time.Now()
 	_ = os.Chtimes(path, now, now) // the mtime is the last use, which evictLRU keeps longest
-	return code, true
+	if hd.Error != "" {
+		return nil, true, compileError{msg: hd.Error}
+	}
+	return code, true, nil
 }
 
 func saveOutputCache(path string, out []byte, opts *options) {
+	storeOutput(path, out, nil, false, opts)
+}
+
+func storeOutput(path string, out []byte, failed error, zip bool, opts *options) {
 	if path == "" || opts.inputs == nil {
 		return
 	}
-	head, err := json.Marshal(outputCacheHeader{Version: outputCacheVersion, Boot: bootHash(opts, opts.boot), Unstable: opts.unstable, Inputs: opts.inputs, Branches: opts.branchReads, Warnings: opts.warnings, Skipped: opts.skipped})
+	hd := outputCacheHeader{Version: outputCacheVersion, Boot: bootHash(opts, opts.boot), Unstable: opts.unstable, Inputs: opts.inputs, Branches: opts.branchReads, Warnings: opts.warnings, Skipped: opts.skipped, Gzip: zip}
+	if failed != nil {
+		hd.Error, out = failed.Error(), nil
+	}
+	if zip {
+		out = gzipped(out)
+	}
+	head, err := json.Marshal(hd)
 	if err != nil {
 		return
 	}
 	writeAtomic(path, slices.Concat(head, []byte("\n"), out))
-	evictLRU(filepath.Dir(path), opts.env.cacheMax(), path)
 }
 
 const defaultCacheMax = 2 << 30

@@ -24,7 +24,7 @@ To do (not started; each needs its own measurement before and after):
 - [ ] L6 relative `//line` paths for `-I`, `-gem` and traced files in test programs, so worktrees share the 17 programs that now embed the checkout path (419 s builds + 490 s lint per worktree)
 - [ ] L4 overlap the examples' lint pass with the compile tail (kramdown, liquid, roundhouse), or order the examples biggest-compile first; expected ≤ 60-100 s
 - [ ] The b2 case (an edit to a helper the big programs keep, ~40 min): bounded by program size (decision 235) and compiler speed (docs/research/compile-time-2026-11.md); nothing harness-side left to try beyond L3/L4
-- [ ] `TestStringLitsKept` flakes under full-suite load (6 of 10 runs here, 30/30 alone): pre-existing, find the shared state in internal/compiler's parallel tests
+- [ ] `TestStringLitsKept` flakes under full-suite load (6 of 10 runs here, 30/30 alone): not seen again by 2026-12-30 in a dozen runs of the package, five of them shuffled and one under `-race` with the tests parallel (decision 633); the cause was never found
 - [ ] First full run after the merge is cold once (every example's bytes changed, ~38 min measured); nothing to do, just expected
 
 ## How to reproduce

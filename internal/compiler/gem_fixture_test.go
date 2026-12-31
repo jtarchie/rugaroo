@@ -41,6 +41,7 @@ func compileGemApp(t *testing.T, gem map[string]string, app string) (string, err
 
 // `position < b` on an untyped position with an Integer b calls the Integer fast path, which falls back to the dispatcher (decision 535).
 func TestUntypedIntOpFastPath(t *testing.T) {
+	t.Parallel()
 	gem := "class Bs\n  #: (untyped, Array[Integer]) -> untyped\n  def find(position, begins)\n    begins.bsearch_index { |b| position < b }\n  end\nend\n"
 	out, err := compileGemApp(t, map[string]string{"bs.rb": gem}, "require \"bs\"\np Bs.new.find(5, [0, 3, 7])\n")
 	if err != nil {
@@ -55,6 +56,7 @@ func TestUntypedIntOpFastPath(t *testing.T) {
 
 // A gem's each_char on an untyped receiver walks a String in a typed arm: the block's char is a String, so bytesize and times are static calls (decision 534).
 func TestUntypedEachCharStringArm(t *testing.T) {
+	t.Parallel()
 	gem := "class Oc\n  #: (untyped) -> untyped\n  def build(source)\n    cache = []\n    offset = 0\n    source.each_char do |char|\n      char.bytesize.times { cache << offset }\n      offset += 1\n    end\n    cache\n  end\nend\n"
 	out, err := compileGemApp(t, map[string]string{"oc.rb": gem}, "require \"oc\"\np Oc.new.build(\"h\\u00e9\")\n")
 	if err != nil {

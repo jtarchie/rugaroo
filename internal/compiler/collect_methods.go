@@ -331,7 +331,7 @@ func (c *Compiler) addBlocklessTwin(f *File, cls *Class, n *parser.DefNode, m *M
 		ps.Block = nil
 		tw.Parameters = &ps
 	}
-	t := &Method{Name: name, GoName: methodGoName(m.File, name), Owner: cls, Node: &tw, srcPos: m.srcPos, Private: m.Private, Scope: m.Scope, blocklessOf: m}
+	t := &Method{Name: name, GoName: methodGoName(m.File, name), Owner: cls, Node: &tw, srcPos: m.srcPos, Private: m.Private, Scope: m.Scope}
 	cls.MethodList = append(cls.MethodList, t)
 	cls.Methods[name] = t
 	if c.blocklessTwin == nil {

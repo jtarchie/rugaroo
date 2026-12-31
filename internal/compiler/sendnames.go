@@ -104,7 +104,6 @@ type ncls struct {
 type snDef struct {
 	name, key string
 	node      *parser.DefNode
-	file      *File
 }
 
 type sendNames struct {
@@ -294,7 +293,7 @@ func (s *sendNames) index() { //nolint:gocognit,cyclop // one pass per kind of n
 		walkNode(f.Root, func(n parser.Node) (bool, bool) {
 			switch n := n.(type) {
 			case *parser.DefNode:
-				d := &snDef{name: n.Name, key: s.key(f, n), node: n, file: f}
+				d := &snDef{name: n.Name, key: s.key(f, n), node: n}
 				s.defs[n.Name] = append(s.defs[n.Name], d)
 				s.byNode[n] = d
 				s.allDefs = append(s.allDefs, d)
@@ -460,12 +459,9 @@ func (s *sendNames) unify(a, b string) {
 	}
 	ca, cb := s.find(ra), s.find(rb)
 	if rb == snTopClass { // the top class stays the representative
-		ra, rb, ca, cb = rb, ra, cb, ca
+		ra, ca, cb = rb, cb, ca
 	}
 	cb.parent = ra
-	if t := os.Getenv("SNSLOT"); t != "" && ra == snTopClass && strings.Contains(a+" "+b+" "+rb, t) {
-		fmt.Fprintf(os.Stderr, "snslot unify %s %s -> top at %s\n", a, b, s.ctx)
-	}
 	if ca.n.add(cb.n) || cb.hash && !ca.hash {
 		s.changed = true
 	}
@@ -478,9 +474,6 @@ func (s *sendNames) store(cls string, v nameSet) {
 	}
 	if s.find(s.root(cls)).n.add(v) {
 		s.changed = true
-		if t := os.Getenv("SNSLOT"); t != "" && v.top && strings.Contains(s.root(cls)+" "+cls, t) {
-			fmt.Fprintf(os.Stderr, "snslot store %s (%s) <- %s at %s\n", cls, s.root(cls), v.why, s.ctx)
-		}
 	}
 }
 
@@ -1184,7 +1177,7 @@ func (s *sendNames) def(n *parser.DefNode) {
 		return
 	}
 	ctx, cur, lam, blocks, pre := s.ctx, s.cur, s.lambda, s.blocks, s.prelude
-	d := &snDef{name: n.Name, key: s.key(s.file, n), node: n, file: s.file}
+	d := &snDef{name: n.Name, key: s.key(s.file, n), node: n}
 	s.ctx, s.cur, s.lambda, s.blocks = d.key, d, 0, nil
 	if s.prelude || s.topNames[n.Name] || s.topNames["initialize:"+s.file.Name+":"+strconv.Itoa(n.Location.StartOffset)] || s.allTop != "" {
 		why := "a parameter of " + n.Name + ", which Ruby or the runtime may call with anything"
@@ -1973,10 +1966,6 @@ func (s *sendNames) coreResult(name string) nameSet {
 // settled graph's receiver classes when it typed the receiver, else by name.
 func (s *sendNames) targets(n parser.Node, name string) ([]*snDef, bool) {
 	if call, ok := n.(*parser.CallNode); ok {
-		if os.Getenv("SNTRACE") == name {
-			t, ok := s.recv(call)
-			fmt.Fprintf(os.Stderr, "sntrace %s:%d %v %v\n", s.file.Name, s.file.line(call.Location.StartOffset), t, ok)
-		}
 		if t, ok := s.recv(call); ok {
 			if ks, ok := s.c.recvClasses(t, nil); ok {
 				return s.lookupIn(ks, name)

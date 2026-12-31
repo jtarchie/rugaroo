@@ -8,6 +8,7 @@ import (
 // A spec copy's //line directives used to print inside main, so a backtrace named the prelude line for the caller.
 func TestLineDirectivesStayInTheirFunction(t *testing.T) {
 	t.Parallel()
+	slot(t)
 	out, _, err := Compile(t.Context(), "main.rb", []byte("p [1, 2].tally\n"))
 	if err != nil {
 		t.Fatal(err)

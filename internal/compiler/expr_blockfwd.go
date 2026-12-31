@@ -13,16 +13,6 @@ import (
 	"github.com/rugaroo-ruby/rugaroo/internal/rbs"
 )
 
-// concreteSelf is the class an escaped block's self is bound to at t: a
-// struct method's `self` is the generic Self, but its class is what
-// instance_eval/call/yield actually bind (decision 164).
-func (f *fctx) concreteSelf(t Type) Type {
-	if v, ok := t.(TVar); ok && v.Name == "Self" && f.owner != nil {
-		return TClass{C: f.owner}
-	}
-	return t
-}
-
 // blockSelf resolves the self type an escaped block carries as its leading Go
 // param, from inference (decision 164): instance_eval records the receiver,
 // Proc#call and yield the lexical self. It marks the block escaped.
@@ -33,7 +23,6 @@ func (f *fctx) blockSelf(n parser.Node) Type {
 	}
 	if b.SelfPending == "" {
 		b.SelfPending = selfKey(f.m)
-		f.c.notePending(b.SelfPending)
 	}
 	t, how := f.c.pendingType(b.SelfPending, f.f)
 	switch how {
@@ -148,7 +137,6 @@ func (f *fctx) forwardIter(n parser.Node, call ast.Expr, yields []Type) {
 // forwardClosure passes the method's own block on to a closure-taking
 // method: `list.map(&block)`.
 func (f *fctx) forwardClosure(n parser.Node, sig *BlockSig, env map[string]Type) ast.Expr {
-	f.noteForwardedBlock(n, sig, env)
 	code := f.forwardClosureCode(n, sig, env)
 	if !isIdent(code, "blk") && f.m != nil && f.m.Block != nil && (f.m.Block.Optional || f.m.Block.Untyped) {
 		return callOf(ast.NewIdent("rbIfBlk"), &ast.BinaryExpr{X: leaf("blk"), Op: token.NEQ, Y: leaf("nil")}, code) // an adapter over a missing block is no block (bindata's `write(io, &block)`)
@@ -362,29 +350,6 @@ func (f *fctx) procArityAdapter(sig *BlockSig, env map[string]Type) ast.Expr {
 	return f.blockAdapter(nil, sig, env, params, args, subst(sig.Ret, env))
 }
 
-// noteForwardedBlock records what a method's own unannotated &block is given when the method passes it on to one that
-// yields (kramdown's `parse_raw_html(el, &block)` handing it to `handle_html_start_tag(line, &block)`, which yields an
-// Element and two Booleans): each value the callee's block takes is a use of the stored block's parameter there, as a
-// call of the Proc is (typeStoredBlock, decision 307), so the block literal a caller writes is typed (decision 500).
-func (f *fctx) noteForwardedBlock(n parser.Node, sig *BlockSig, env map[string]Type) {
-	b := f.blockSig
-	if b == nil || !b.Src.storedBlock() || sig == nil || sig.Self != nil {
-		return
-	}
-	if sig.Rest || len(sig.Params) == 0 || len(sig.Params) > maxStoredBlockArgs {
-		f.noteUse(Param{Pending: b.Src.argc(maxStoredBlockArgs + 1)}, n, TNil{}) // any count: the block stays variadic
-		return
-	}
-	for i, p := range sig.Params {
-		t := subst(p, env)
-		if mentionsVar(t) {
-			t = TAny{}
-		}
-		f.noteUse(Param{Pending: b.Src.arg(i)}, n, t)
-	}
-	f.noteUse(Param{Pending: b.Src.argc(len(sig.Params))}, n, TNil{})
-}
-
 // evalsOwnBlock reports whether m's body passes its own named &block straight to instance_eval, class_eval or
 // another selfEvals call (decision 164): that block escapes, with the receiver as its self.
 func evalsOwnBlock(m *Method) bool {
@@ -435,7 +400,6 @@ func (c *Compiler) escapeEvaledBlock(m *Method) {
 		return // no receiver type: blockSelf reports it
 	}
 	b.SelfPending = key
-	c.notePending(key)
 }
 
 // untypedForward: the method's own &block is decision 183's untyped one (decision 556).

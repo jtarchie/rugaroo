@@ -17,6 +17,7 @@ func compileOne(t *testing.T, src string) string {
 
 // Every tuple arity is emitted and the pruner keeps what kept code names (decision 432).
 func TestTuplesByPruner(t *testing.T) {
+	t.Parallel()
 	out := compileOne(t, "# rbs_inline: enabled\n\n#: () -> [Integer, String]\ndef pair = [1, \"a\"]\n\np pair\n")
 	if !strings.Contains(out, "type Tuple2[") {
 		t.Error("Tuple2 missing")
@@ -28,6 +29,7 @@ func TestTuplesByPruner(t *testing.T) {
 
 // A union helper is emitted once kept code names it, in whatever round that is (decision 432).
 func TestUnionsByReach(t *testing.T) {
+	t.Parallel()
 	live := compileOne(t, "# rbs_inline: enabled\n\n#: (untyped) -> (Integer | String)\ndef pick(v) = v\n\np pick(gets ? 1 : \"a\")\n")
 	if !strings.Contains(live, "func rbUnion_") {
 		t.Error("a kept conversion into a union has no helper")
@@ -40,6 +42,7 @@ func TestUnionsByReach(t *testing.T) {
 
 // rbStringLits lists the literals kept code spells, not those only a pruned body rendered (decision 432).
 func TestStringLitsKept(t *testing.T) {
+	t.Parallel()
 	out := compileOne(t, "def never = \"zq_dead_lit\"\ns = \"zq_live_lit\"\np s.frozen?\n")
 	i := strings.Index(out, "var rbStringLits = [...]string{")
 	if i < 0 {
@@ -56,6 +59,7 @@ func TestStringLitsKept(t *testing.T) {
 
 // Dispatchers go out in name order, not in the order bodies noted them (decision 432).
 func TestDispatchersInNameOrder(t *testing.T) {
+	t.Parallel()
 	src := "# rbs_inline: enabled\n\nclass Pt\n  def zz_m = 1\n  def aa_m = 2\nend\n\n#: (untyped) -> untyped\ndef dispatch_both(v) = [v.zz_m, v.aa_m]\n\np dispatch_both(Pt.new)\n"
 	out := compileOne(t, src)
 	a, z := strings.Index(out, "func rbDynAaM("), strings.Index(out, "func rbDynZzM(")
@@ -66,6 +70,7 @@ func TestDispatchersInNameOrder(t *testing.T) {
 
 // The regexp2 engine is kept when kept code names it; pattern vars are named by pattern (decision 432).
 func TestRxAltByPruner(t *testing.T) {
+	t.Parallel()
 	plain := compileOne(t, "p(\"ab\" =~ /b/)\n")
 	if strings.Contains(plain, "rxAltReady") {
 		t.Error("engine kept for an RE2 pattern")
