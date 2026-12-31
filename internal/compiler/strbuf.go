@@ -327,16 +327,9 @@ func (c *Compiler) hasSharedStrs() bool {
 	if len(c.strGem) > 0 || c.strLooseOn {
 		return true
 	}
-	if c.sharedStrs == 0 {
-		c.sharedStrs = -1
-		for _, uf := range c.userFiles {
-			if c.gemFile(uf) && gemFreshText.Match(uf.Src) {
-				c.sharedStrs = 1
-				break
-			}
-		}
-	}
-	return c.sharedStrs > 0
+	return c.sharedStrs.get(func() bool {
+		return slices.ContainsFunc(c.userFiles, func(uf *File) bool { return c.gemFile(uf) && gemFreshText.Match(uf.Src) })
+	})
 }
 
 func firstLine(s string) string {

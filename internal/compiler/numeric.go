@@ -479,13 +479,11 @@ func lastArg(args []parser.Node) parser.Node {
 
 // userDefinesCoerce reports a non-prelude class defining coerce itself (memoized, as ownCoerce).
 func (c *Compiler) userDefinesCoerce() bool {
-	if c.coerceUser == nil {
-		v := slices.ContainsFunc(c.classList, func(k *Class) bool {
+	return c.coerceUser.get(func() bool {
+		return slices.ContainsFunc(c.classList, func(k *Class) bool {
 			return k.File != nil && !k.File.isPrelude() && k.Methods["coerce"] != nil
 		})
-		c.coerceUser = &v
-	}
-	return *c.coerceUser
+	})
 }
 
 // coerceOp is an operator a number sends through its argument's coerce (decision 545); ceildiv only where withDiv.

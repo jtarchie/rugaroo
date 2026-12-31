@@ -728,21 +728,12 @@ func (f *fctx) attrTarget(t *parser.CallNode) bool {
 	return e != nil && e.M.Owner != nil
 }
 
-// anyClassHasAccessor is whether some class has both `name` and `name=`. Memoized per name; classList only grows (a metaclass is made on demand, metaclass.go), so a new length drops the memo. The scan per call was 26% of a large gem compile's CPU.
+// anyClassHasAccessor is whether some class has both `name` and `name=`. The scan per call was 26% of a large gem compile's CPU.
 func (c *Compiler) anyClassHasAccessor(name string) bool {
-	if len(c.classList) != c.accessorAnyN {
-		c.accessorAny, c.accessorAnyN = nil, len(c.classList)
-	}
-	if v, ok := c.accessorAny[name]; ok {
-		return v
-	}
-	setter := name + "="
-	v := slices.ContainsFunc(c.classList, func(k *Class) bool { return k.lookup(setter) != nil && k.lookup(name) != nil })
-	if c.accessorAny == nil {
-		c.accessorAny = map[string]bool{}
-	}
-	c.accessorAny[name] = v
-	return v
+	return c.accessorAny.get(c, name, func() bool {
+		setter := name + "="
+		return slices.ContainsFunc(c.classList, func(k *Class) bool { return k.lookup(setter) != nil && k.lookup(name) != nil })
+	})
 }
 
 // freshAppend is a gem's `' ' * indent << "<" << tag << ">"`: appends onto a String nothing else holds (an operator's

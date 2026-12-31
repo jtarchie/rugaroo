@@ -35,9 +35,8 @@ import (
 type Compiler struct {
 	orderGraph *callGraph // what each def assigns and calls, for operands' order (evalorder.go)
 	// grouped state; fields are promoted, so c.name still works
-	accessorAny  map[string]bool // anyClassHasAccessor's memo, valid for len(classList) == accessorAnyN
-	disk         *disk           // every look at the file system, recorded for the caches' manifest (decisions 430, 633)
-	accessorAnyN int
+	accessorAny classMemo[string, bool] // anyClassHasAccessor's
+	disk        *disk                   // every look at the file system, recorded for the caches' manifest (decisions 430, 633)
 	dynState
 	memoState
 	bootFacts
@@ -108,7 +107,7 @@ type Compiler struct {
 	strSoft               int                               // options.strSoft
 	strSeen               *[]strKey                         // options.strSeen
 	strCollecting         bool                              // options.strCollecting
-	sharedStrs            int                               // hasSharedStrs: 0 not asked, 1 yes, -1 no
+	sharedStrs            lazyBool                          // hasSharedStrs
 	strDoomed             *compileError                     // the first refused append a collecting compile noted: what it reports, whatever follows
 	strDynLate            []compileError                    // code D refusals an eager pass deferred to its pruned output (strDynLateBody)
 	loadCode              map[*File]*stmtList               // a required file's top level, generated, for the loadFile that splices it
@@ -236,38 +235,63 @@ type dynState struct {
 	respondFwdOpen bool                      // a typed respond_to? with an unbounded name reaches a respond_to_missing?: the forwarder needs every name
 }
 
+// classMemo keeps answers that hold until a class is added: classList only grows (a metaclass is made on demand, metaclass.go).
+type classMemo[K comparable, V any] struct {
+	answers map[K]V
+	classes int
+}
+
+func (m *classMemo[K, V]) get(c *Compiler, k K, ask func() V) V {
+	if m.answers == nil || len(c.classList) != m.classes {
+		m.answers, m.classes = map[K]V{}, len(c.classList)
+	}
+	v, ok := m.answers[k]
+	if !ok {
+		v = ask()
+		m.answers[k] = v
+	}
+	return v
+}
+
+// lazyBool is a question about the program, asked once.
+type lazyBool struct{ asked, yes bool }
+
+func (l *lazyBool) get(ask func() bool) bool {
+	if !l.asked {
+		l.asked = true // before asking: a question that comes back to itself reads no
+		l.yes = ask()
+	}
+	return l.yes
+}
+
 // memoState: memos and re-entrancy flags of the analysis helpers.
 type memoState struct {
-	universalNames      map[string]bool     // memo of universalHas
-	dispatchMemo        map[*Method]bool    // memo of dispatchable
-	sendArmsMemo        map[[2]any][]*Class // memo of sendArms, valid while classList has sendArmsN classes
-	sendArmsN           int
-	below               map[*Class]map[*Class]bool // classesBelow's answers, valid while classList has belowN classes
-	belowN              int
-	rootMemo            map[includerKey]*entry // includerRoot's answers, valid while classList has rootN classes
-	rootN               int
-	privateInMemo       map[string][]*Class // memo of privateIn, valid while classList has privateInN classes
-	privateInN          int
-	dataFreezeMemo      int                           // dataFreeze: 0 unasked, 1 no, 2 yes
-	freezeNameMemo      int                           // namesFreeze: 0 unasked, 1 no, 2 yes
-	freezableMemo       *freezable                    // freezables' answer
-	wholePrelude        bool                          // compiling for prelude/go's stubs and TestPreludeWhole: every class carries what some program needs
-	moduleHosts         map[*Class][]*Class           // runsOn, per module
-	initCalled          int                           // callsInitialize: 0 unasked, 1 no, 2 yes
-	freshMemo           map[*Method]map[int]bool      // freshWrites, per initialize
-	recMemo             map[pendingKey]recShape       // paramShape's answers, this compile
-	ivarNodes           map[parser.Node][]parser.Node // eachIvarName's nodes by body, this compile
-	srcCache            *fileCache                    // the compile's parsed source files, kept across its passes (decision 479)
-	filesUsed           []fileKey                     // those this pass took or put
-	blockWrites         map[blockWriteKey]bool        // blockWritesLocal's answers, this compile: a pure walk of a body, asked per call in it
-	rebindCache         map[parser.Node]rebindResult  // rebindWrites per body, this compile (decision 507)
-	discovering         bool                          // discoverIvars is walking the classes (unknownNow)
-	pendingSigs         int                           // signatures rendered while their return was still being inferred: memos taken across one are provisional
-	goCalledNames       map[string]bool               // memo of goCalled
-	renderingConstraint bool                          // constraintNamesSelf is rendering a module interface
-	coerceOwned         *bool                         // memo of ownCoerce
-	coerceUser          *bool                         // memo of userDefinesCoerce
-	bareRaise           int                           // gemBareRaise's memo: 0 unknown, 1 no, 2 yes
+	universalNames      map[string]bool                    // memo of universalHas
+	dispatchMemo        map[*Method]bool                   // memo of dispatchable
+	sendArmsMemo        classMemo[sendKey, []*Class]       // sendArms'
+	below               classMemo[*Class, map[*Class]bool] // classesBelow's
+	rootMemo            classMemo[includerKey, *entry]     // includerRoot's
+	privateInMemo       classMemo[string, []*Class]        // privateIn's
+	dataFreezeMemo      lazyBool                           // dataFreeze
+	freezeNameMemo      lazyBool                           // namesFreeze
+	freezableMemo       *freezable                         // freezables' answer
+	wholePrelude        bool                               // compiling for prelude/go's stubs and TestPreludeWhole: every class carries what some program needs
+	moduleHosts         map[*Class][]*Class                // runsOn, per module
+	initCalled          lazyBool                           // callsInitialize
+	freshMemo           map[*Method]map[int]bool           // freshWrites, per initialize
+	recMemo             map[pendingKey]recShape            // paramShape's answers, this compile
+	ivarNodes           map[parser.Node][]parser.Node      // eachIvarName's nodes by body, this compile
+	srcCache            *fileCache                         // the compile's parsed source files, kept across its passes (decision 479)
+	filesUsed           []fileKey                          // those this pass took or put
+	blockWrites         map[blockWriteKey]bool             // blockWritesLocal's answers, this compile: a pure walk of a body, asked per call in it
+	rebindCache         map[parser.Node]rebindResult       // rebindWrites per body, this compile (decision 507)
+	discovering         bool                               // discoverIvars is walking the classes (unknownNow)
+	pendingSigs         int                                // signatures rendered while their return was still being inferred: memos taken across one are provisional
+	goCalledNames       map[string]bool                    // memo of goCalled
+	renderingConstraint bool                               // constraintNamesSelf is rendering a module interface
+	coerceOwned         lazyBool                           // ownCoerce
+	coerceUser          lazyBool                           // userDefinesCoerce
+	bareRaise           lazyBool                           // gemBareRaise
 }
 
 // branchKey is where an if/unless/case starts: its line and the column on it (boot.BranchInfo's Loc and Col).

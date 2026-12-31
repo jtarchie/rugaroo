@@ -3,6 +3,7 @@ package compiler
 import (
 	"go/ast"
 	"go/token"
+	"slices"
 
 	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
@@ -142,17 +143,15 @@ func bareRaiseOutside(n parser.Node, inRescue bool) bool {
 }
 
 func (c *Compiler) gemBareRaise() bool {
-	if c.bareRaise == 0 {
-		c.bareRaise = 1
-		for _, f := range c.programCode() {
-			if c.gemFile(f) && anyNode(f.Root, func(n parser.Node) bool {
+	return c.bareRaise.get(func() bool {
+		return slices.ContainsFunc(c.programCode(), func(f *File) bool {
+			if !c.gemFile(f) {
+				return bareRaiseOutside(f.Root, false)
+			}
+			return anyNode(f.Root, func(n parser.Node) bool {
 				call, ok := n.(*parser.CallNode)
 				return ok && call.Name == "raise" && call.Receiver == nil && call.Arguments == nil
-			}) || !c.gemFile(f) && bareRaiseOutside(f.Root, false) {
-				c.bareRaise = 2
-				break
-			}
-		}
-	}
-	return c.bareRaise == 2
+			})
+		})
+	})
 }

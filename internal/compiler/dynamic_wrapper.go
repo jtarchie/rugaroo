@@ -942,13 +942,11 @@ func (c *Compiler) emitFetchDefault(f *fctx, m *Method, env map[string]Type) {
 // ownCoerce reports a non-prelude class defining coerce or method_missing: only its objects can answer an Integer
 // operator's coerce call (decision 324), so other programs keep no coerce dispatcher.
 func (c *Compiler) ownCoerce() bool {
-	if c.coerceOwned == nil {
-		v := slices.ContainsFunc(c.classList, func(k *Class) bool {
+	return c.coerceOwned.get(func() bool {
+		return slices.ContainsFunc(c.classList, func(k *Class) bool {
 			return k.File != nil && !k.File.isPrelude() && (k.Methods["coerce"] != nil || k.Methods["method_missing"] != nil)
 		})
-		c.coerceOwned = &v
-	}
-	return *c.coerceOwned
+	})
 }
 
 // hashKeyMiss is what a Hash lookup answers on a dynamic call whose key cannot be one of its keys.
