@@ -2540,6 +2540,19 @@ module ArrayTests
       assert_equal [1, 2, 3, 4, 5, 6, 7], a
     end
 
+    def test_flatten_rows
+      rows = [1, 2].zip([3, 4], %w[a b])
+      assert_equal [1, 3, "a", 2, 4, "b"], rows.flatten
+      assert_equal "1,3,a,2,4,b", rows.flatten.map(&:to_s).join(",")
+      assert_equal [1, "a", :b, nil], [[1, "a", :b], nil].flatten
+      assert_equal [1, "a", nil], [[1, "a"], nil].flatten
+      assert_equal [1, 2, "x", :b], [[1, [2, "x"], :b]].flatten
+      assert_equal [1, [2, "x"], :b], [[1, [2, "x"], :b]].flatten(1)
+      assert_equal [:a, 1, :a], { a: 1 }.map { |k, v| [k, v, k] }.flatten
+      assert_equal [1, 2, 3, "a"], [[[1, 2]], [[3, "a"]]].flatten
+      assert_equal [[1, 1], [1, 2]], [[[[1]]]].flatten.zip([1]) + [[[[[1, 2]]]]].flatten.each_slice(2).to_a
+    end
+
     def test_flatten_pairs
       assert_equal [:a, 1, :b, 2], [[:a, 1], [:b, 2]].flatten
     end

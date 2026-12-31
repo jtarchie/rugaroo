@@ -1564,6 +1564,14 @@ class Array < Object
     return out
   }
 
+  # Arrays the forms here do not take (the compiler's flattensMixed): `xs.zip(ys, zs).flatten`.
+  #: (?Integer) -> Array[untyped]
+  def __flatten_mixed(depth = -1) = %x{
+    out := &Array[any]{}
+    rbFlattenInto(out, self._ToAny().s, int(depth))
+    return out
+  }
+
   # @self Array[Array[Array[U]]]
   # @rbs [U] () -> Array[U]
   def __flatten_nested3 = %x{
