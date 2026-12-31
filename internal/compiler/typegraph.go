@@ -2830,7 +2830,14 @@ func (g *typeGraph) methodObj(m *Method, n *parser.CallNode) Type {
 	if twins {
 		return anyMethod("Method")
 	}
-	return g.methodOf("Method", fe, rc, nil)
+	mt := g.methodOf("Method", fe, rc, nil)
+	if tc, ok := mt.(TClass); ok && fe != e { // F is the shortest overload's
+		if ft, ok := tc.Args[0].(TFunc); ok {
+			ft.Opt = optC
+			tc.Args[0] = ft
+		}
+	}
+	return mt
 }
 
 // byShape is a call typed from how it is written, before its receiver is looked at: a Method value, and what code

@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/token"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/rugaroo-ruby/go-ruby-prism/parser"
@@ -1153,15 +1154,26 @@ func (f *fctx) capture(gen func()) *stmtList {
 	return l
 }
 
-// symbolBlock desugars `&:name` to `{ |x_| x_.name }`.
-func symbolBlock(ba *parser.BlockArgumentNode, name string) *parser.BlockNode {
+// symbolBlock desugars `&:name` to `{ |x_| x_.name }`, with a parameter for each of the count values the block is given.
+func symbolBlock(ba *parser.BlockArgumentNode, name string, count int) *parser.BlockNode {
 	loc := ba.Location
-	x := &parser.RequiredParameterNode{Location: loc, Name: "x_"}
 	call := &parser.CallNode{Location: loc, Receiver: &parser.LocalVariableReadNode{Location: loc, Name: "x_"}, Name: name}
+	locals := []string{"x_"}
+	ps := []parser.Node{&parser.RequiredParameterNode{Location: loc, Name: "x_"}}
+	var args []parser.Node // the other values are the call's arguments: `each_with_index(&:center)` is x.center(i)
+	for i := 1; i < count; i++ {
+		y := "y" + strconv.Itoa(i) + "_"
+		locals = append(locals, y)
+		ps = append(ps, &parser.RequiredParameterNode{Location: loc, Name: y})
+		args = append(args, &parser.LocalVariableReadNode{Location: loc, Name: y})
+	}
+	if len(args) > 0 {
+		call.Arguments = &parser.ArgumentsNode{Location: loc, Arguments: args}
+	}
 	return &parser.BlockNode{
 		Location:   loc,
-		Locals:     []string{"x_"},
-		Parameters: &parser.BlockParametersNode{Location: loc, Parameters: &parser.ParametersNode{Location: loc, Requireds: []parser.Node{x}}},
+		Locals:     locals,
+		Parameters: &parser.BlockParametersNode{Location: loc, Parameters: &parser.ParametersNode{Location: loc, Requireds: ps}},
 		Body:       &parser.StatementsNode{Location: loc, Body: []parser.Node{call}},
 	}
 }
@@ -1174,14 +1186,21 @@ func (f *fctx) genCallStmt(n *parser.CallNode, t tail) {
 	}
 	if ba, ok := n.Block.(*parser.BlockArgumentNode); ok && !f.isBlockParam(ba.Expression) {
 		c := *n
+		outer := f.buf
+		f.buf = &stmtList{} // what `&make` runs first, dropped when n is no iterator: genCall then converts it itself
 		if sym, ok := ba.Expression.(*parser.SymbolNode); ok {
-			c.Block = symbolBlock(ba, sym.Unescaped.Value) // `workers.each(&:join)`
+			c.Block = symbolBlock(ba, sym.Unescaped.Value, f.blockArity(n)) // `workers.each(&:join)`
 		} else if mb := f.methodRefBlock(ba, f.blockArity(n)); mb != nil {
 			c.Block = mb // `xs.each(&method(:show))`
-		} else if pb := f.procBlock(ba); pb != nil {
+		} else if pb := f.procBlock(n, ba, f.blockArity(n)); pb != nil {
 			c.Block = pb // `xs.each(&printer)`
 		}
-		if c.Block != n.Block && f.genIterCall(&c, t) {
+		isIter := c.Block != n.Block && f.genIterCall(&c, t)
+		if isIter {
+			outer.insert(outer.Len(), f.buf)
+		}
+		f.buf = outer
+		if isIter {
 			return
 		}
 	}

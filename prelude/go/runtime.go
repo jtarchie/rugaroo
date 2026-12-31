@@ -1125,6 +1125,20 @@ func rbTruthy(a any) bool {
 // rbTruthyOpt tests a Boolean?: false is as falsy as nil.
 func rbTruthyOpt(p *Boolean) bool { return p != nil && bool(*p) }
 
+// rbTruthyRef tests a generic T? as Ruby does: a false in it is as falsy as nil (filter_map's `{ |x| x.odd? && x }`).
+func rbTruthyRef[T any](p *T) bool {
+	if p == nil {
+		return false
+	}
+	switch v := any(p).(type) { // the pointer, so nothing is boxed
+	case *Boolean:
+		return bool(*v)
+	case *any:
+		return rbTruthy(*v)
+	}
+	return true
+}
+
 // rbOptEq is T? == T for a T whose == is Go's (plainOptEq): nil is never equal.
 func rbOptEq[T comparable](p *T, v T) bool { return p != nil && *p == v }
 

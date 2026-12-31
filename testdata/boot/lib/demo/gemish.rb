@@ -167,6 +167,17 @@ module Demo
 
     def json_find(json) = JSON.parse(json)["sigs"]&.find { |s| s.dig("h", "kid") == "b" }
 
+    # Each block shape over an untyped Hash: any?, all?, none? and count yield the pair, select and reject (k, v) (decision 58).
+    def json_shapes(json)
+      h = JSON.parse(json)
+      pair = ->(x) { x.is_a?(Array) }
+      kv = ->(k, v) { v.is_a?(Integer) && k.is_a?(String) }
+      [h.any? { |x| x.is_a?(Array) }, h.all? { |x| x.size == 2 }, h.none? { it.is_a?(String) }, h.count { |*a| a.size == 1 },
+       h.any? { |_k, v| v == 2 }, h.count { _2 > 1 }, h.find { |x| x.is_a?(Array) }, h.map { |x| x.class }, h.select { |x| x == "a" },
+       h.reject { |k, v| v == 1 }, h.any?(&pair), h.count(&pair), h.all?(&:first), h.select(&kv), h.filter_map { |_k, v| v > 1 },
+       h.partition { |x| x.first == "a" }, h.each_with_index.map { |x| x }, h.each_with_index.count { |x| x.last == 1 }]
+    end
+
     def json_big(json) = JSON.parse(json).select { |_, v| v > 1 }
 
     # A sig narrower than the value (a parent class, nil, another union): Ruby checks none of it (decision 225).

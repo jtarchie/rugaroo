@@ -529,7 +529,7 @@ func (f *fctx) gemIterValue(n parser.Node, m *Method, recv expr, block parser.No
 	call.Receiver = &exprNode{Node: cn.Receiver, e: recv}
 	if ba, ok := call.Block.(*parser.BlockArgumentNode); ok && !f.isBlockParam(ba.Expression) { // `&:freeze`, as genCallStmt lowers it
 		if sym, ok := ba.Expression.(*parser.SymbolNode); ok {
-			call.Block = symbolBlock(ba, sym.Unescaped.Value)
+			call.Block = symbolBlock(ba, sym.Unescaped.Value, len(m.Block.Params))
 		}
 	}
 	f.iterAsValue = true

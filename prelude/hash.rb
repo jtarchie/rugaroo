@@ -626,30 +626,8 @@ class Hash < Object
 
   alias filter! select!
 
-  #: () { (K, V) -> bool } -> Integer
-  def __count_block
-    n = 0
-    each { |k, v| n += 1 if yield(k, v) }
-    n
-  end
-
-  #: () { (K, V) -> bool } -> bool
-  def any?
-    each { |k, v| return true if yield(k, v) }
-    false
-  end
-
-  #: () { (K, V) -> bool } -> bool
-  def all?
-    each { |k, v| return false unless yield(k, v) }
-    true
-  end
-
-  #: () { (K, V) -> bool } -> bool
-  def none?
-    each { |k, v| return false if yield(k, v) }
-    true
-  end
+  # any?, all?, none? and count are Enumerable's: MRI yields them the pair, so `|x|` is `[k, v]` (decision 58); select,
+  # reject and to_h yield (k, v).
 
   #: () -> [K, V]?
   def __first_pair

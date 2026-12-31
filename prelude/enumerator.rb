@@ -14,6 +14,10 @@ class Enumerator < Object
   #: [X] (Integer?) { (Enumerator::Yielder[X]) -> void } -> Enumerator[X]
   def self.__new_1(size) = %x{ return rbEnumNew[X](rbOptToPtr(size), blk) }
 
+  # false is as falsy as nil in a generic U?, which `if v` only checks for nil.
+  #: [T] (T) -> bool
+  def self.__truthy?(v) = %x{ Boolean(rbTruthy(any(v))) }
+
   #: () { (E) -> void } -> void
   def each = %x{ return func(yield func(E) bool) { self.seq(yield) } }
 
@@ -204,7 +208,7 @@ class Enumerator < Object
       out = [] #: Array[U]
       to_a.each_with_index do |x, i|
         v = yield(x, i + offset)
-        out << v if v
+        out << v if v && Enumerator.__truthy?(v)
       end
       out
     end
@@ -214,7 +218,7 @@ class Enumerator < Object
       out = [] #: Array[U]
       to_a.each_with_index do |x, i|
         v = yield(x, i)
-        out << v if v
+        out << v if v && Enumerator.__truthy?(v)
       end
       out
     end
@@ -394,7 +398,7 @@ class Enumerator
     def filter_map = %x{
       return rbLazy(func(yield func(U) bool) {
         for x := range self.seq {
-          if v := blk(x); v != nil && !yield(*v) {
+          if v := blk(x); rbTruthyRef(v) && !yield(*v) {
             return
           }
         }

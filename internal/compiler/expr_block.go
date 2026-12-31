@@ -780,7 +780,7 @@ func (f *fctx) genClosure(n parser.Node, block parser.Node, sig *BlockSig, env m
 			if code, ok := f.objectBlockArg(n, b, sig, env, self); ok {
 				return code
 			}
-			return f.genClosure(n, f.blockArgBlock(b, f.methodRefArity(b, params, sig.Rest)), sig, env)
+			return f.genClosure(n, f.blockArgBlock(n, b, f.blockValues(n, b, params, sig.Rest)), sig, env)
 		}
 		if untypedRest(params, sig.Rest) && self == nil { // `super(&:<=)` into a gem's untyped &block
 			return goExpr(f.symbolProcAny(sym.Unescaped.Value))
@@ -1444,7 +1444,7 @@ func (f *fctx) genIterLoop(n *parser.CallNode, e *entry, recv expr) {
 	blk, ok := n.Block.(*parser.BlockNode)
 	if ba, isArg := n.Block.(*parser.BlockArgumentNode); isArg && !f.isBlockParam(ba.Expression) {
 		// `2.times(&pr)` for a Proc value that is not the method's own &block: `{ |x| pr.call(x) }`, as genClosure does
-		blk, ok = f.blockArgBlock(ba, len(yields)), true
+		blk, ok = f.blockArgBlock(n, ba, f.blockValues(n, ba, yields, false)), true
 	}
 	if !ok {
 		f.forwardIter(n, call, yields)

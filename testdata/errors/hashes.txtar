@@ -144,3 +144,7 @@ puts f(**h)
 #: (b: Integer) -> Integer
 def f(b: 1) = b
 puts f(b: 2)
+-- lambda_of_two_given_a_pair.rb --
+# error: main.rb:3: wrong number of arguments (given 1, expected 2): &kv is a lambda, which takes a yielded Array as one argument
+kv = ->(k, v) { v == 1 }
+p({ a: 1 }.any?(&kv))
