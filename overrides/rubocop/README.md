@@ -41,7 +41,7 @@ literal past 64 bits is one `Lint/Syntax` offense (decision 372).
 - `bench path...`: median of 5 interleaved runs, MRI vs compiled.
 
 ```sh
-./build                                          # ~5 min transpile, then the Go build (~3 min, 18-24 GB)
+./build                                          # ~2 min transpile, then the Go build (~1.5 min, 23 GB)
 W=${TMPDIR:-/tmp}/rugaroo-rubocop
 cp ../../prelude/array.rb $W/array.rb; cp ../../examples/005_word_count/main.rb $W/word_count.rb
 ./check a.rb array.rb word_count.rb
