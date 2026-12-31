@@ -77,8 +77,24 @@ func (c *Compiler) slotDefs(m *Method) []*Method {
 	return out
 }
 
-// inheritors are cls and the classes and modules that have it as an ancestor.
+// inheritors are cls and the classes and modules that have it as an ancestor. The answer is kept once link has fixed the
+// classes, as long as none is added: codegen asks for every method (8% of a Sinatra suite's compile).
 func (c *Compiler) inheritors(cls *Class) []*Class {
+	if !cls.shapeFixed {
+		return c.findInheritors(cls)
+	}
+	if c.inheritedAt != len(c.classList) {
+		c.inherited, c.inheritedAt = map[*Class][]*Class{}, len(c.classList)
+	}
+	out, ok := c.inherited[cls]
+	if !ok {
+		out = c.findInheritors(cls)
+		c.inherited[cls] = out
+	}
+	return slices.Clip(out)
+}
+
+func (c *Compiler) findInheritors(cls *Class) []*Class {
 	out := []*Class{cls}
 	for _, k := range c.classList {
 		if k != cls && k.isSubclassOf(cls) {
