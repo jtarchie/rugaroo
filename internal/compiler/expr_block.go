@@ -1151,7 +1151,7 @@ func (f *fctx) genSelfValueIter(n *parser.CallNode, e *entry, recv expr, t tail)
 		return
 	}
 	f.genIterLoop(n, e, recv)
-	f.applyTail(n, recv, t)
+	f.applyTail(n, f.eachValue(e.M, recv), t)
 }
 
 // genBrokenIterLoop is a gem's `r.times do ... break ... end` as a value (prime's miller_rabin_test): the receiver when
@@ -1165,7 +1165,7 @@ func (f *fctx) genBrokenIterLoop(n *parser.CallNode, e *entry, recv expr, t tail
 	f.genIterLoop(n, e, recv)
 	f.iterBroke = nil
 	if ended {
-		f.assignTo(goExpr(res), f.coerceX(n, recv, TAny{}))
+		f.assignTo(goExpr(res), f.coerceX(n, f.eachValue(e.M, recv), TAny{}))
 	}
 	if bt.used {
 		f.label(bt.label)

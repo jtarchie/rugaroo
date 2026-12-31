@@ -3,6 +3,8 @@
 require "logger"
 require "stringio"
 require "minitest/autorun"
+require "date"
+require "pathname"
 
 # Methods annotated to answer nothing, whose bodies or overrides answer a value the program reads (decision 630)
 module VoidTests
@@ -249,6 +251,44 @@ module VoidTests
       out = [] #: Array[Integer]
       [Quiet.new, QuietChild.new].each { |q| q.go(out) }
       assert_equal [[1, 2], 1], [out, @ready]
+    end
+  end
+end
+
+module VoidTests
+  # What core methods declared void or nil answer when a program reads it (decisions 365, 630).
+  class CoreValueTest < Minitest::Test
+    def register = at_exit {}
+
+    def test_at_exit_answers_its_proc
+      ran = 0
+      r = at_exit { ran += 1 }
+      r.call
+      assert_equal [Proc, 0, 1], [r.class, r.arity, ran]
+      assert register.is_a?(Proc)
+    end
+
+    def test_iterators_answer_their_receiver
+      xs = [1, 2, 3]
+      assert_equal [xs, xs, xs, 1, 3, "a"],
+                   [xs.each_slice(2) { |x| x }, xs.each_cons(2) { |x| x }, xs.each_entry { |x| x }, 1.upto(3) { |i| i }, 3.downto(1) { |i| i }, "a".upto("c") { |s| s }]
+      assert_equal ["ab", "ab"], ["ab".each_codepoint { |c| c }, "ab".each_grapheme_cluster { |c| c }]
+      d = Date.new(2020, 1, 1)
+      assert_equal d, d.upto(d + 1) { |x| x }
+    end
+
+    def test_an_enumerator_answers_its_source
+      xs = [1, 2]
+      e = xs.each
+      assert_equal [xs, xs, xs, xs], [e.each { |x| x }, e.with_index { |x, _i| x }, e.each_with_index { |x, _i| x }, xs.each_slice(2).each { |x| x }]
+      assert_equal [xs, nil], [xs.lazy.each { |x| x }, xs.lazy.map { |x| x + 1 }.each { |x| x }]
+    end
+
+    def test_nil_answers
+      assert_nil GC.start
+      assert_nil Pathname.new("/a/b").ascend { |x| x }
+      assert_nil Pathname.new(__FILE__).each_line { |x| x }
+      assert_nil Dir.each_child(__dir__) { |x| x }
     end
   end
 end

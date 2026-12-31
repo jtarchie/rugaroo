@@ -445,7 +445,8 @@ var eachReturnsSelf = map[string]bool{"each": true, "each_with_index": true, "ea
 
 // coreReturnsSelf are iterators whose value is their receiver only as the prelude's: `step`, `upto`, `each_slice`, and Range#% with a block
 // (decision 559). A gem's own `step` keeps its value, so these stay out of the name-only eachReturnsSelf.
-var coreReturnsSelf = map[string]bool{"step": true, "%": true, "each_slice": true, "each_cons": true, "each_entry": true, "upto": true, "downto": true}
+var coreReturnsSelf = map[string]bool{"step": true, "%": true, "each_slice": true, "each_cons": true, "each_entry": true, "upto": true, "downto": true,
+	"with_index": true, "each_codepoint": true, "each_grapheme_cluster": true, "each_child": true, "ascend": true}
 
 // enumName is the method a to_enum names: a Symbol literal, or `__method__` for m itself (patchelf's
 // `to_enum(__method__, offset)`); "" otherwise.

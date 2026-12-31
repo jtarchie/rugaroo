@@ -193,6 +193,10 @@ func (c *Compiler) dynIterCall(f *fctx, e *entry, recv expr, env map[string]Type
 	f.closeBlock()
 	if (eachReturnsSelf[e.M.Name] || coreEach(e.M)) && e.M.File.isPrelude() { // a core each-like iterator answers its receiver (`n.times do ... end && rest`, rubocop-ast's generated matchers; decision 444)
 		f.assignTo(leaf("_"), ast.NewIdent("last_"))
+		if v := f.eachValue(e.M, expr{x: leaf("self"), typ: f.selfType}); isAny(v.typ) || isNil(v.typ) {
+			f.returnStmt(nodeOf(v)) // an Enumerator's source, or nil
+			return
+		}
 		f.returnStmt(goCall("any", "", leaf("self")))
 		return
 	}

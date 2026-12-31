@@ -1566,7 +1566,7 @@ class Dir < Object
   end
 
   # ponytail: sorted, like children.
-  #: (String) { (String) -> void } -> void
+  #: (String) { (String) -> void } -> nil
   def self.each_child(path)
     children(path).each { |c| yield c }
   end

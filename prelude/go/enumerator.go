@@ -351,6 +351,14 @@ type Enumerator_Lazy_Any interface {
 	_ToAny() *Enumerator_Lazy[any]
 }
 
+// rbLazyResult is what a Lazy's `each { }` answers: xs for `xs.lazy`, nil past a step.
+func rbLazyResult(src any, meth string) any {
+	if meth != "" {
+		return nil
+	}
+	return src
+}
+
 // rbLazy is one step of a lazy chain; src and meth are what inspect shows.
 func rbLazy[E comparable](seq func(func(E) bool), src any, meth string) *Enumerator_Lazy[E] {
 	return &Enumerator_Lazy[E]{seq: seq, src: src, meth: meth}
