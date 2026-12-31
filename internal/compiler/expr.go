@@ -642,9 +642,9 @@ func (f *fctx) endlessWhenNil(n *parser.RangeNode, elts []ast.Expr, elem Type, t
 	return expr{x: goExpr(r), typ: t}
 }
 
-// mentionsSelf reports whether t holds the Self type variable, outside unions and Procs.
+// mentionsSelf reports whether t holds the Self type variable; no union does (resolveType refuses it).
 func mentionsSelf(t Type) bool {
-	return typeHolds(t, 0, func(t Type) bool { v, ok := t.(TVar); return ok && v.Name == "Self" })
+	return typeHolds(t, inProcs, func(t Type) bool { v, ok := t.(TVar); return ok && v.Name == "Self" })
 }
 
 // probing reports a dry-run generation (probe), whose output is discarded.
