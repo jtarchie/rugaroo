@@ -464,16 +464,11 @@ const frozenField = "frozen_"
 
 // namesFreeze reports whether user or gem code names freeze, or make_shareable, at all: a program that does not freezes nothing.
 func (c *Compiler) namesFreeze() bool {
-	if c.freezeNameMemo == 0 {
-		c.freezeNameMemo = 1
-		for _, uf := range c.allCode() {
-			if bytes.Contains(uf.Src, []byte("freeze")) || bytes.Contains(uf.Src, []byte("make_shareable")) { // a quick no: freezables looks at the calls
-				c.freezeNameMemo = 2
-				break
-			}
-		}
-	}
-	return c.freezeNameMemo == 2
+	return c.freezeNameMemo.get(func() bool {
+		return slices.ContainsFunc(c.allCode(), func(uf *File) bool { // a quick no: freezables looks at the calls
+			return bytes.Contains(uf.Src, []byte("freeze")) || bytes.Contains(uf.Src, []byte("make_shareable"))
+		})
+	})
 }
 
 // carriesFrozen reports whether cls is a root struct class holding the freeze flag (rootFields): a call of the program may freeze an instance of it or of a subclass (decision 221).

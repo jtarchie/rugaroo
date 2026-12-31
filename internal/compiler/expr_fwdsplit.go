@@ -123,7 +123,7 @@ func (f *fctx) genSplatSwitch(n *parser.CallNode) (expr, bool) {
 	for _, k := range arities {
 		f.caseClause(intLit(strconv.Itoa(k)))
 		f.indent++
-		f.assignTo(goExpr(out), f.coerceX(n, f.genExpr(arm(k), nil), t))
+		f.assignTo(goExpr(out), f.coerce(n, f.genExpr(arm(k), nil), t))
 		f.indent--
 	}
 	f.caseClause(nil)
@@ -161,12 +161,12 @@ func (f *fctx) genNilBlockSplit(n *parser.CallNode) (expr, bool) {
 	f.varDecl(out, f.c.goType(t), nil)
 	f.openIf(nil, &ast.BinaryExpr{X: leaf("blk"), Op: token.EQL, Y: leaf("nil")})
 	f.indent++
-	f.assignTo(goExpr(out), f.coerceX(n, f.genExpr(&without, nil), t))
+	f.assignTo(goExpr(out), f.coerce(n, f.genExpr(&without, nil), t))
 	f.indent--
 	f.elseBlock()
 	f.indent++
 	f.fwdSplit = true
-	f.assignTo(goExpr(out), f.coerceX(n, f.genExpr(n, nil), t))
+	f.assignTo(goExpr(out), f.coerce(n, f.genExpr(n, nil), t))
 	f.fwdSplit = false
 	f.indent--
 	f.closeBlock()

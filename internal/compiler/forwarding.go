@@ -159,14 +159,12 @@ func (c *Compiler) forwardingTarget(m *Method, call parser.Node) *Method {
 // isPlainLiteral is a default that needs no scope to evaluate.
 func isPlainLiteral(n parser.Node) bool {
 	switch n := n.(type) {
-	case *parser.NilNode, *parser.TrueNode, *parser.FalseNode, *parser.IntegerNode, *parser.FloatNode, *parser.SymbolNode, *parser.StringNode:
-		return true
 	case *parser.ArrayNode:
 		return len(n.Elements) == 0
 	case *parser.HashNode:
 		return len(n.Elements) == 0
 	}
-	return false
+	return isLiteral(n)
 }
 
 // forwardingOther is the target of `recv.g(...)` on another receiver, from

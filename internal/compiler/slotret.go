@@ -398,6 +398,6 @@ func (f *fctx) slotSuper(n parser.Node, m *Method, r expr) expr {
 	if m.Ret == nil { // still being solved
 		return withNode(r.x, own)
 	}
-	boxed := expr{x: f.pinX(f.coerceX(n, r, TAny{})), typ: TAny{}}
-	return withNode(f.coerceX(n, boxed, own), own)
+	boxed := expr{x: f.pinX(f.coerce(n, r, TAny{})), typ: TAny{}}
+	return withNode(f.coerce(n, boxed, own), own)
 }

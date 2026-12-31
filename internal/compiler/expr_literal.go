@@ -115,7 +115,7 @@ func (f *fctx) genLiteral(n parser.Node) (expr, bool) {
 		return expr{x: goCall("rbRat", "", intLit(strconv.FormatInt(n.Numerator, 10)), intLit(strconv.FormatInt(n.Denominator, 10))), typ: f.cls("Rational")}, true
 	case *parser.ImaginaryNode:
 		im := f.genExpr(n.Numeric, nil)
-		return expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: ast.NewIdent("Complex"), Elts: []ast.Expr{goCall("Integer", "", intLit("0")), f.coerceX(n, im, TAny{})}}}}, typ: f.cls("Complex")}, true
+		return expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: ast.NewIdent("Complex"), Elts: []ast.Expr{goCall("Integer", "", intLit("0")), f.coerce(n, im, TAny{})}}}}, typ: f.cls("Complex")}, true
 	case *parser.TrueNode:
 		return expr{x: leaf("true"), typ: f.cls("Boolean"), lit: true}, true
 	case *parser.FalseNode:
@@ -310,7 +310,7 @@ func pureRead(n parser.Node) bool {
 		*parser.ClassVariableReadNode, *parser.ConstantReadNode, *parser.SelfNode:
 		return true
 	}
-	return sideEffectFree(n)
+	return isLiteral(n)
 }
 
 // callVisible: n reads memory a call can change; only a block or lambda can assign a local of the current scope.

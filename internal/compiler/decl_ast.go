@@ -11,11 +11,10 @@ import (
 
 // methodBody is a method's statements as a tree, and its text: what a %x{} Go body or a body with a statement still written as text prints.
 type methodBody struct {
-	list  []ast.Stmt
-	text  string
-	lines int
-	src   *stmtList // the rest of the text, rendered when read (source)
-	trim  bool      // src's last line, a //line directive, is left out
+	list []ast.Stmt
+	text string
+	src  *stmtList // the rest of the text, rendered when read (source)
+	trim bool      // src's last line, a //line directive, is left out
 }
 
 // prepend puts a statement first in the body, as text and as a node.
@@ -24,7 +23,6 @@ func (b methodBody) prepend(text string, st ast.Stmt) methodBody {
 	if b.list != nil {
 		b.list = append([]ast.Stmt{st}, b.list...)
 	}
-	b.lines += 2
 	return b
 }
 
@@ -57,7 +55,7 @@ func (c *Compiler) funcDecl(fd *ast.FuncDecl, b methodBody) {
 // funcTight is funcDecl with no blank line after it.
 func (c *Compiler) funcTight(fd *ast.FuncDecl, b methodBody) {
 	if c.nodeOut && b.list != nil {
-		c.nodeUnit(&nodeUnit{head: fd, list: b.list, lines: b.lines})
+		c.nodeUnit(&nodeUnit{head: fd, list: b.list})
 		return
 	}
 	c.out.WriteString(funcText(fd, b))
@@ -73,7 +71,7 @@ func funcText(fd *ast.FuncDecl, b methodBody) string {
 		}
 		return buf.String() + " {\n" + b.source() + "}\n"
 	}
-	out, err := printFunc(fd, b.list, b.lines)
+	out, err := printFunc(fd, b.list)
 	if err != nil {
 		panic(fmt.Sprintf("rugaroo: printing %s: %v", fd.Name.Name, err))
 	}
@@ -99,7 +97,7 @@ func tightText(d ast.Decl, oneLine bool) string {
 
 // nodesBody is a body built whole as nodes.
 func nodesBody(list ...ast.Stmt) methodBody {
-	return methodBody{list: list, lines: 4*stmtsSize(list) + 8}
+	return methodBody{list: list}
 }
 
 // typeDecl is the declaration type name[tparams] typ; tparams is "[T comparable]" or "".
@@ -317,7 +315,7 @@ func declSize(d ast.Decl) int {
 	switch d := d.(type) {
 	case *ast.FuncDecl:
 		if d.Body != nil {
-			return stmtsSize(d.Body.List)
+			return lineCount(d.Body)
 		}
 	case *ast.GenDecl:
 		n := 0
@@ -325,7 +323,7 @@ func declSize(d ast.Decl) int {
 			n++
 			if vs, ok := s.(*ast.ValueSpec); ok {
 				for _, v := range vs.Values {
-					n += exprSize(v)
+					n += lineCount(v)
 				}
 			}
 			if ts, ok := s.(*ast.TypeSpec); ok {
@@ -342,39 +340,40 @@ func declSize(d ast.Decl) int {
 	return 0
 }
 
-func stmtsSize(list []ast.Stmt) int {
+// lineBudget is at least the lines the placer gives a body: a statement's own and its closing brace's, and the header's.
+func lineBudget(list []ast.Stmt) int { return 2*lineCount(&ast.BlockStmt{List: list}) + 8 }
+
+// lineCount counts what may start a line in x: each block's statements and brace, listed values, and lines within a text leaf.
+func lineCount(x ast.Node) int {
 	n := 0
-	for _, s := range list {
-		n++
-		switch s := s.(type) {
-		case *notedStmt:
-			n += stmtsSize([]ast.Stmt{s.Stmt})
-		case *leadStmt:
-			n += len(s.lead) + stmtsSize([]ast.Stmt{s.Stmt})
+	ast.Inspect(x, func(nd ast.Node) bool {
+		switch nd := nd.(type) {
 		case *ast.BlockStmt:
-			n += stmtsSize(s.List)
-		case *ast.IfStmt:
-			n += stmtsSize(s.Body.List)
-			if s.Else != nil {
-				n += stmtsSize([]ast.Stmt{s.Else})
-			}
-		case *ast.ForStmt:
-			n += stmtsSize(s.Body.List)
-		case *ast.RangeStmt:
-			n += stmtsSize(s.Body.List)
-		case *ast.SwitchStmt:
-			n += stmtsSize(s.Body.List)
-		case *ast.TypeSwitchStmt:
-			n += stmtsSize(s.Body.List)
+			n += len(nd.List) + 1
 		case *ast.CaseClause:
-			n += stmtsSize(s.Body) + len(s.List)
+			n += len(nd.List) + len(nd.Body)
 		case *ast.LabeledStmt:
-			n += stmtsSize([]ast.Stmt{s.Stmt})
-		case *commentStmt:
-		default:
-			n += exprSize(s)
+			n++
+		case *ast.CompositeLit:
+			n += len(nd.Elts) + 1
+		case *ast.Ident:
+			n += strings.Count(nd.Name, "\n") // a closure still written as text
+		case *ast.FuncType: // on its header's line
+			return false
+		case *commentStmt: // this and the next three are the tree's own nodes, which Inspect cannot walk
+			return false
+		case *notedStmt:
+			n += lineCount(nd.Stmt)
+			return false
+		case *leadStmt:
+			n += len(nd.lead) + lineCount(nd.Stmt)
+			return false
+		case *closureExpr:
+			n += lineCount(nd.FuncLit)
+			return false
 		}
-	}
+		return true
+	})
 	return n
 }
 
@@ -468,22 +467,6 @@ func blockLit(sig string, body ...ast.Stmt) *ast.FuncLit {
 		panic("rugaroo: blockLit: not a signature: " + sig)
 	}
 	return &ast.FuncLit{Type: ft, Body: &ast.BlockStmt{Lbrace: builtBlock, List: body}}
-}
-
-// exprSize is the lines x's literals can span: func literal bodies and composite elements.
-func exprSize(x ast.Node) int {
-	n := 0
-	ast.Inspect(x, func(nd ast.Node) bool {
-		switch nd := nd.(type) {
-		case *ast.FuncLit:
-			n += stmtsSize(nd.Body.List) + 1
-			return false // its statements may be custom nodes Inspect cannot walk
-		case *ast.CompositeLit:
-			n += len(nd.Elts) + 1
-		}
-		return true
-	})
-	return n
 }
 
 // funcHead builds a signature from its parts, each type a copy of typeNode's: a lookup per parameter, not a parse per signature.

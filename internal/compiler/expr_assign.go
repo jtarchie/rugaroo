@@ -47,7 +47,7 @@ func (f *fctx) genOrAssignTo(n parser.Node, cur expr, iv *Ivar, value parser.Nod
 		if iv != nil { // only the write asks whether self is frozen
 			v, to = f.checkFrozen(n, v, iv)
 		}
-		f.assignTo(to, f.coerceX(value, v, want))
+		f.assignTo(to, f.coerce(value, v, want))
 		for _, w := range written {
 			w(f.justSet(expr{x: cur.x, typ: want}, v))
 		}
@@ -181,7 +181,7 @@ func (f *fctx) genOrAssignIvar(n *parser.InstanceVariableOrWriteNode) expr {
 		f.indent++
 		saved := f.enterBlock()
 		v, to := f.checkFrozen(n, f.genExpr(n.Value, iv.Type), iv)
-		f.assignTo(to, f.coerceSiteX("ivar "+iv.Name, n.Value, v, iv.Type))
+		f.assignTo(to, f.coerceSite("ivar "+iv.Name, n.Value, v, iv.Type))
 		f.leaveBlock(saved)
 		f.indent--
 		f.closeBlock()
@@ -311,7 +311,7 @@ func (f *fctx) genAndAssign(n parser.Node, read expr, value parser.Node, write f
 	if v.noreturn {
 		f.exprStmt(nodeOf(v))
 	} else {
-		f.assignTo(cur.x, f.coerceX(value, v, cur.typ))
+		f.assignTo(cur.x, f.coerce(value, v, cur.typ))
 		write(f.justSet(cur, v))
 	}
 	f.leaveBlock(saved)
@@ -493,7 +493,7 @@ func (f *fctx) destructureOpt(n parser.Node, v expr, t TOpt, lefts []parser.Node
 	f.openIf(nil, &ast.BinaryExpr{X: xOf(v), Op: token.NEQ, Y: leaf("nil")})
 	for i := range min(lead, len(tt.Elems)) {
 		et := tt.Elems[i]
-		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(vars[i])}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, expr{x: selX(xOf(v), "F"+strconv.Itoa(i)), typ: et}, optOf(et))}})
+		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(vars[i])}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerce(n, expr{x: selX(xOf(v), "F"+strconv.Itoa(i)), typ: et}, optOf(et))}})
 	}
 	f.closeBlock()
 	for i, l := range lefts {
@@ -539,7 +539,7 @@ func (f *fctx) destructureTuple(n parser.Node, v expr, t TTuple, lefts []parser.
 		for i, mt := range midTs {
 			parts[i] = f.coerce(n, expr{x: selX(xOf(v), "F"+strconv.Itoa(lead+i)), typ: mt}, et)
 		}
-		f.assignTarget(restT, expr{x: arrayLitX(f.c.goType(et), parts), typ: TClass{C: f.c.classes["Array"], Args: []Type{et}}})
+		f.assignTarget(restT, expr{x: arrayLit(f.c.goType(et), parts), typ: TClass{C: f.c.classes["Array"], Args: []Type{et}}})
 	}
 	for j, r := range rights {
 		f.assignTarget(r, expr{x: selX(xOf(v), "F"+strconv.Itoa(m-trail+j)), typ: t.Elems[m-trail+j]})
@@ -650,7 +650,7 @@ func isInterfaceObj(t Type) bool {
 // untyped (decision 444).
 func (f *fctx) destructureUnionOrSplit(n parser.Node, v expr, u TUnion, lefts []parser.Node, rest parser.Node, rights []parser.Node, trail int) {
 	if (trail > 0 || rest != nil && !isBareRest(rest)) && f.lenient() {
-		f.destructureInto(n, f.toAry(withNode(f.coerceX(n, v, TAny{}), TAny{})), lefts, rest, rights)
+		f.destructureInto(n, f.toAry(withNode(f.coerce(n, v, TAny{}), TAny{})), lefts, rest, rights)
 		return
 	}
 	f.destructureUnion(n, v, u, lefts, rest, trail)
@@ -716,7 +716,7 @@ func (f *fctx) destructureUnion(n parser.Node, v expr, u TUnion, lefts []parser.
 		f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{leaf("_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(sw)}})
 		for i := range lefts {
 			if e := field(m, i, sw); !isNil(e.typ) {
-				f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(vars[i])}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, e, ts[i])}})
+				f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{goExpr(vars[i])}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerce(n, e, ts[i])}})
 			}
 		}
 	}
@@ -804,15 +804,15 @@ func (f *fctx) assignTarget(target parser.Node, v expr) {
 			name = short
 		}
 		if g, typ := map[string]string{"$VERBOSE": "rbVerbose", "$/": "rbRS", "$;": "rbFS", "$,": "rbOFS", "$\\": "rbORS"}[name], map[string]string{"$VERBOSE": "Boolean", "$/": "String", "$;": "String", "$,": "String", "$\\": "String"}[name]; g != "" { // `@sep, $/ = $/, " "`: as genGlobalWrite
-			f.assignTo(goExpr(g), f.coerceX(t, v, TOpt{Elem: f.cls(typ)}))
+			f.assignTo(goExpr(g), f.coerce(t, v, TOpt{Elem: f.cls(typ)}))
 			return
 		}
 		if k := f.c.globals[name]; k != nil {
-			f.assignTo(goExpr(k.GoName), f.coerceX(t, v, f.c.constType(k)))
+			f.assignTo(goExpr(k.GoName), f.coerce(t, v, f.c.constType(k)))
 			return
 		}
 		if fn := map[string]string{"$stdout": "rbSetStdout", "$stderr": "rbSetStderr"}[name]; fn != "" { // `$stderr, old = out, $stderr`
-			f.exprStmt(callOf(goExpr(fn), f.coerceX(t, v, TAny{})))
+			f.exprStmt(callOf(goExpr(fn), f.coerce(t, v, TAny{})))
 			return
 		}
 		f.errorf(target, "global variable %s cannot be assigned in a multiple assignment", t.Name)

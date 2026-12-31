@@ -95,9 +95,9 @@ func (f *fctx) genLiteralFormat(n *parser.CallNode) (expr, bool) {
 		v := f.genExpr(a, nil)
 		tmp := f.newTmp()
 		if f.fmtScalar(t) { // typed: an untyped Go constant would default to string or int
-			f.varDecl(tmp, f.c.goType(t), f.coerceX(a, v, t))
+			f.varDecl(tmp, f.c.goType(t), f.coerce(a, v, t))
 		} else {
-			f.varDecl(tmp, "any", f.coerceX(a, v, TAny{}))
+			f.varDecl(tmp, "any", f.coerce(a, v, TAny{}))
 		}
 		vals[i] = tmp
 	}

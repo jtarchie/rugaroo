@@ -92,7 +92,7 @@ func (f *fctx) armParam(n parser.Node, e expr, i int, params []Type) expr {
 		return e
 	}
 	if isOpt(params[i]) {
-		return expr{x: f.coerceX(n, e, params[i]), typ: params[i]}
+		return expr{x: f.coerce(n, e, params[i]), typ: params[i]}
 	}
 	return expr{x: callOf(&ast.IndexExpr{X: leaf("rbAs"), Index: f.c.goTypeX(params[i])}, xOf(e), strLit(params[i].String())), typ: params[i]}
 }
@@ -141,10 +141,10 @@ func (f *fctx) narrowToArm(n parser.Node, out expr, ret Type) expr {
 	case isUnion(out.typ) || isAny(out.typ):
 		switch r := ret.(type) {
 		case TOpt:
-			return expr{x: f.c.optOfX(r.Elem, xOf(out)), typ: ret}
+			return expr{x: f.c.optOf(r.Elem, xOf(out)), typ: ret}
 		default:
 			return expr{x: &ast.TypeAssertExpr{X: xOf(out), Type: goExpr(f.c.goType(ret))}, typ: ret, assert: true}
 		}
 	}
-	return withNode(f.coerceX(n, out, ret), ret)
+	return withNode(f.coerce(n, out, ret), ret)
 }

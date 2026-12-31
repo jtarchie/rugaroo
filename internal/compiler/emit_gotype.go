@@ -259,26 +259,17 @@ func (c *Compiler) separateFreeFuncs() {
 	}
 }
 
-// staticCallCode renders a non-virtual call of m on recv (private calls,
+// staticCall is a non-virtual call of m on recv (private calls,
 // super). Attr accessors have no free func: they are plain methods on the
 // owner's struct, reached through the `_Owner()` every struct constraint has.
-func staticCallCode(m *Method, targs string, recv string, args ast.Expr) ast.Expr {
-	var argXs []ast.Expr
-	if args != nil {
-		argXs = []ast.Expr{args}
-	}
-	return staticCallX(m, targs, leaf(recv), argXs)
-}
-
-// staticCallX is staticCallCode as a node: the free func's call, else a leaf.
-func staticCallX(m *Method, targs string, recvX ast.Expr, argXs []ast.Expr) ast.Expr {
+func staticCall(m *Method, targs string, recvX ast.Expr, argXs []ast.Expr) ast.Expr {
 	if m.Kind == kindAttrReader || m.Kind == kindAttrWriter {
 		return methodCall(methodCall(recvX, "_"+m.Owner.Name), m.GoName, argXs...)
 	}
 	if m.Kind == kindSynth { // a metaclass's name/to_s/inspect: Go methods on *M_Meta, no free func (decision 398)
 		return methodCall(recvX, m.GoName, argXs...)
 	}
-	return freeCallN(freeFuncName(m), targs, recvX, argXs)
+	return freeCall(freeFuncName(m), targs, recvX, argXs)
 }
 
 // isDirectMethod reports whether m is emitted as a plain Go method on its
@@ -407,9 +398,7 @@ func ifaceObj(k *Class) bool {
 }
 
 // derefOpt is a T? value's T: the box opened, or a leaf's *C as it is (decision 360).
-func derefOpt(code ast.Expr, t Type) ast.Expr { return derefOptX(code, t) }
-
-func derefOptX(x ast.Expr, t Type) ast.Expr {
+func derefOpt(x ast.Expr, t Type) ast.Expr {
 	if leafOpt(t) {
 		return x
 	}
@@ -421,7 +410,7 @@ func derefOptX(x ast.Expr, t Type) ast.Expr {
 
 // withDeref is e holding code's optional value dereferenced, as its node.
 func withDeref(code ast.Expr, t Type, e expr) expr {
-	x := derefOptX(code, t)
+	x := derefOpt(code, t)
 	e.x = x
 	return e
 }
@@ -469,12 +458,7 @@ func boxedValOpt(decl Type, env map[string]Type) bool {
 }
 
 // optOf converts untyped code to elem? (OptOf), a leaf's straight to its *C (decision 360).
-func (c *Compiler) optOf(elem Type, code ast.Expr) ast.Expr {
-	return c.optOfX(elem, code)
-}
-
-// optOfX is optOf around x.
-func (c *Compiler) optOfX(elem Type, x ast.Expr) ast.Expr {
+func (c *Compiler) optOf(elem Type, x ast.Expr) ast.Expr {
 	name := strLit(elem.String())
 	if nilObj(elem) {
 		return goCall("rbOptNil", "["+c.goType(elem)+"]", x, name)
@@ -489,10 +473,7 @@ func (c *Compiler) optOfX(elem Type, x ast.Expr) ast.Expr {
 }
 
 // optAny boxes a T? value as untyped (Opt), a leaf's *C as rbPtrAny does (decision 360).
-func (c *Compiler) optAny(code ast.Expr, t Type) ast.Expr { return c.optAnyX(code, t) }
-
-// optAnyX is optAny around x.
-func (c *Compiler) optAnyX(x ast.Expr, t Type) ast.Expr {
+func (c *Compiler) optAny(x ast.Expr, t Type) ast.Expr {
 	if leafOpt(t) && leafRecv(t.(TOpt).Elem) {
 		return goCall("rbPtrAny", "["+t.(TOpt).Elem.(TClass).C.Name+"]", x)
 	}

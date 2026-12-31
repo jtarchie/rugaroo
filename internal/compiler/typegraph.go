@@ -2347,8 +2347,8 @@ func (g *typeGraph) facts(m *Method, pred parser.Node) (pos, neg map[string]Type
 	}
 	switch p := pred.(type) {
 	case *parser.ParenthesesNode:
-		if st, ok := p.Body.(*parser.StatementsNode); ok && len(st.Body) == 1 {
-			return g.facts(m, st.Body[0])
+		if st := soleStmt(p.Body); st != nil {
+			return g.facts(m, st)
 		}
 	case *parser.LocalVariableReadNode, *parser.InstanceVariableReadNode:
 		if o, ok := g.eval(m, p).(TOpt); ok {
@@ -3012,22 +3012,13 @@ func tgKnown(t Type) Type {
 
 // complete reports a type with no nil part anywhere, which unify and String may then read.
 func complete(t Type) bool {
-	switch t := t.(type) {
-	case TStrBuf:
-		panic(strBufUnhandled("complete"))
-	case nil:
-		return false
-	case TClass:
-		return len(t.Args) == len(t.C.TypeParams) && !slices.ContainsFunc(t.Args, func(a Type) bool { return !complete(a) })
-	case TOpt:
-		return complete(t.Elem)
-	case TUnion:
-		return !slices.ContainsFunc(t.Members, func(a Type) bool { return !complete(a) })
-	case TTuple:
-		return !slices.ContainsFunc(t.Elems, func(a Type) bool { return !complete(a) })
-	case TAny, TFunc, TNil, TVar, TVoid:
-	}
-	return true
+	return !typeHolds(t, inUnions, func(t Type) bool {
+		if isStrBuf(t) {
+			panic(strBufUnhandled("complete"))
+		}
+		c, ok := t.(TClass)
+		return t == nil || ok && len(c.Args) != len(c.C.TypeParams)
+	})
 }
 
 func tgString(t Type) string {
@@ -3312,26 +3303,15 @@ func (g *typeGraph) attrWriters() map[string][]*Method {
 	return g.writers
 }
 
-// holdsVoid reports a type with a void part, which Go has no type for.
+// holdsVoid reports a type with a void part, which Go has no type for; a Proc's result may be void.
 func holdsVoid(t Type) bool {
-	switch t := t.(type) {
-	case TStrBuf:
-		panic(strBufUnhandled("holdsVoid"))
-	case TVoid:
-		return true
-	case TOpt:
-		return holdsVoid(t.Elem)
-	case TClass:
-		return slices.ContainsFunc(t.Args, holdsVoid)
-	case TTuple:
-		return slices.ContainsFunc(t.Elems, holdsVoid)
-	case TUnion:
-		return slices.ContainsFunc(t.Members, holdsVoid)
-	case TFunc:
-		return slices.ContainsFunc(t.Params, holdsVoid)
-	case TAny, TNil, TVar:
-	}
-	return false
+	return typeHolds(t, inUnions|inProcParams, func(t Type) bool {
+		if isStrBuf(t) {
+			panic(strBufUnhandled("holdsVoid"))
+		}
+		_, ok := t.(TVoid)
+		return ok
+	})
 }
 
 // sendByName is `send(name, args)` on a known class: a literal name is that call, a name with a literal prefix or
@@ -3377,22 +3357,12 @@ func (g *typeGraph) sendByName(m *Method, n *parser.CallNode, rc TClass, ca []pa
 
 // holdsUntyped reports whether t is or contains untyped other than not known yet.
 func holdsUntyped(t Type) bool {
-	switch t := t.(type) {
-	case TStrBuf:
-		panic(strBufUnhandled("holdsUntyped"))
-	case TAny:
-		return !t.Unknown
-	case TOpt:
-		return holdsUntyped(t.Elem)
-	case TClass:
-		return slices.ContainsFunc(t.Args, holdsUntyped)
-	case TTuple:
-		return slices.ContainsFunc(t.Elems, holdsUntyped)
-	case TUnion:
-		return slices.ContainsFunc(t.Members, holdsUntyped)
-	case TFunc, TNil, TVar, TVoid:
-	}
-	return false
+	return typeHolds(t, inUnions, func(t Type) bool {
+		if isStrBuf(t) {
+			panic(strBufUnhandled("holdsUntyped"))
+		}
+		return isAny(t) && !isUnknown(t)
+	})
 }
 
 func eraseUnknownIf(resolved bool, t Type) Type {
@@ -3462,30 +3432,20 @@ func (g *typeGraph) blockUntyped(m *Method, b *parser.BlockNode) {
 // untypeVars replaces each type variable left in t by untyped.
 func untypeVars(t Type) Type { return untypeVarsTo(t, TAny{}) }
 
-// untypeVarsTo replaces each type variable left in t by to.
+// untypeVarsTo replaces each type variable left in t by to, outside unions and Procs.
 func untypeVarsTo(t, to Type) Type {
-	switch x := t.(type) {
+	switch t.(type) {
 	case TStrBuf:
 		panic(strBufUnhandled("untypeVarsTo"))
 	case TVar:
 		return to
-	case TOpt:
-		return optOf(untypeVarsTo(x.Elem, to))
-	case TClass:
-		args := make([]Type, len(x.Args))
-		for i, a := range x.Args {
-			args[i] = untypeVarsTo(a, to)
-		}
-		x.Args = args
-		return x
-	case TTuple:
-		es := make([]Type, len(x.Elems))
-		for i, e := range x.Elems {
-			es[i] = untypeVarsTo(e, to)
-		}
-		x.Elems = es
-		return x
-	case TAny, TFunc, TNil, TUnion, TVoid:
+	case TFunc, TUnion:
+		return t
+	case TAny, TClass, TNil, TOpt, TTuple, TVoid:
+	}
+	t = mapParts(t, func(p Type) Type { return untypeVarsTo(p, to) })
+	if o, ok := t.(TOpt); ok {
+		return optOf(o.Elem)
 	}
 	return t
 }
@@ -3671,22 +3631,13 @@ func (g *typeGraph) lambdaResult(f TFunc) (Type, bool) {
 
 // holdsFunc reports a type with a lambda part: the graph's lambda types name a source, not a Go signature.
 func holdsFunc(t Type) bool {
-	switch t := t.(type) {
-	case TStrBuf:
-		panic(strBufUnhandled("holdsFunc"))
-	case TFunc:
-		return true
-	case TOpt:
-		return holdsFunc(t.Elem)
-	case TClass:
-		return slices.ContainsFunc(t.Args, holdsFunc)
-	case TTuple:
-		return slices.ContainsFunc(t.Elems, holdsFunc)
-	case TUnion:
-		return slices.ContainsFunc(t.Members, holdsFunc)
-	case TAny, TNil, TVar, TVoid:
-	}
-	return false
+	return typeHolds(t, inUnions, func(t Type) bool {
+		if isStrBuf(t) {
+			panic(strBufUnhandled("holdsFunc"))
+		}
+		_, ok := t.(TFunc)
+		return ok
+	})
 }
 
 // tupleOf is the compiler's rule for a mixed literal (decision 22): two or three elements, not all of one type, none
@@ -4400,27 +4351,7 @@ func (g *typeGraph) noteMixable(inf *inference, k pendingKey, t Type) {
 
 // widenContainer is s with its container of w's class joined with w part by part.
 func (g *typeGraph) widenContainer(s Type, w TClass) Type {
-	switch s := s.(type) {
-	case TOpt:
-		return optOf(g.widenContainer(s.Elem, w))
-	case TUnion:
-		ms := make([]Type, len(s.Members))
-		for i, m := range s.Members {
-			ms[i] = g.widenContainer(m, w)
-		}
-		return unionOf(ms...)
-	case TClass:
-		if s.C != w.C || len(s.Args) != len(w.Args) {
-			return s
-		}
-		args := slices.Clone(s.Args)
-		for i, a := range w.Args {
-			args[i] = eraseUnknown(g.partJoin(args[i], a))
-		}
-		return TClass{C: s.C, Args: args}
-	case TAny, TFunc, TNil, TStrBuf, TTuple, TVar, TVoid:
-	}
-	return s
+	return widenArgs(s, w, func(own, a Type) Type { return eraseUnknown(g.partJoin(own, a)) })
 }
 
 // flowParam is one argument a for parameter p of callee: a static call's into the parameter's join (or beside it when

@@ -86,7 +86,7 @@ func yielderBlock(ba *parser.BlockArgumentNode) *parser.BlockNode {
 }
 
 // iterEnum is a blockless call of a prelude iterator with no `__<name>_enum` (`(1..3).each`): an Enumerator over its sequence (a user's each without a block is MRI's LocalJumpError).
-func (f *fctx) iterEnum(n parser.Node, e *entry, recv expr, codes []string, env map[string]Type) (expr, bool) {
+func (f *fctx) iterEnum(n parser.Node, e *entry, recv expr, codes []ast.Expr, env map[string]Type) (expr, bool) {
 	m := e.M
 	if _, ok := f.c.iterEnumType(m, recv.typ, len(codes), false, env); !ok {
 		return expr{}, false
@@ -95,17 +95,18 @@ func (f *fctx) iterEnum(n parser.Node, e *entry, recv expr, codes []string, env 
 	et, _ := f.c.iterEnumType(m, recv.typ, len(codes), false, env)
 	params := substAll(m.Block.Params, env)
 	ps := []string{"r_ " + f.c.goType(recv.typ)}
-	names := make([]string, len(codes))
+	names := make([]ast.Expr, len(codes))
 	inspected := []ast.Expr{}
 	for i := range codes {
-		names[i] = "a" + strconv.Itoa(i) + "_"
-		ps = append(ps, names[i]+" "+f.c.goType(subst(m.Params[i].Type, env)))
+		name := "a" + strconv.Itoa(i) + "_"
+		names[i] = id(name)
+		ps = append(ps, name+" "+f.c.goType(subst(m.Params[i].Type, env)))
 		if i > 0 {
 			inspected = append(inspected, strLit(", "))
 		}
-		inspected = append(inspected, callOf(id("string"), callOf(id("rbInspect"), id(names[i]))))
+		inspected = append(inspected, callOf(id("string"), callOf(id("rbInspect"), names[i])))
 	}
-	seq := f.callCode(e, expr{x: ast.NewIdent("r_"), typ: recv.typ}, names, env)
+	seq := f.callX(e, expr{x: ast.NewIdent("r_"), typ: recv.typ}, names, env)
 	if len(params) == 2 {
 		seq = callOf(ast.NewIdent("rbPairSeq"), seq)
 	}
@@ -114,7 +115,7 @@ func (f *fctx) iterEnum(n parser.Node, e *entry, recv expr, codes []string, env 
 		meth = &ast.BinaryExpr{X: &ast.BinaryExpr{X: &ast.BinaryExpr{X: meth, Op: token.ADD, Y: strLit("(")}, Op: token.ADD, Y: opChain(inspected, token.ADD)}, Op: token.ADD, Y: strLit(")")}
 	}
 	fn := lineLit("("+strings.Join(ps, ", ")+") "+f.c.goType(et), retX(goCall("rbEnumOf", "", seq, callOf(id("any"), id("r_")), meth, id("nil"), id("nil"))))
-	return expr{x: callOf(fn, append([]ast.Expr{f.materialize(recv)}, goExprs(codes)...)...), typ: et}, true
+	return expr{x: callOf(fn, append([]ast.Expr{f.materialize(recv)}, codes...)...), typ: et}, true
 }
 
 // iterEnumType is the Enumerator a blockless call of the prelude iterator m answers (iterEnum): of what its block
@@ -337,7 +338,7 @@ func (f *fctx) genRecvToEnum(n *parser.CallNode, expected Type) (expr, bool) {
 		call.Arguments = &parser.ArgumentsNode{Location: n.Arguments.Location, Arguments: args[1:]}
 	}
 	var recv Type
-	if catchCompileError(func() { f.probe(func() { recv = f.genExpr(n.Receiver, nil).typ }) }) != nil {
+	if f.probeErr(func() { recv = f.genExpr(n.Receiver, nil).typ }) != nil {
 		return expr{}, false
 	}
 	rc, ok := stripOpt(recv).(TClass)
@@ -368,7 +369,7 @@ func (f *fctx) genUserToEnum(n *parser.CallNode, expected Type) (expr, bool) {
 		name, args = sym.Unescaped.Value, args[1:]
 	}
 	var recv Type
-	if catchCompileError(func() { f.probe(func() { recv = f.genExpr(n.Receiver, nil).typ }) }) != nil {
+	if f.probeErr(func() { recv = f.genExpr(n.Receiver, nil).typ }) != nil {
 		return expr{}, false
 	}
 	rc, ok := recv.(TClass)

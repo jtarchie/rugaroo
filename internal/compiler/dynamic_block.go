@@ -146,7 +146,7 @@ func (c *Compiler) dynBlockTwin(f *fctx, e *entry, recv expr, env map[string]Typ
 		nodes[i] = &exprNode{e: expr{x: c.dynArgOf(tw.M, p.Type, pt, i), typ: pt}}
 	}
 	res := f.callEntry(&parser.NilNode{}, tw, recv, nodes, blk)
-	f.returnStmt(f.coerceX(&parser.NilNode{}, res, TAny{}))
+	f.returnStmt(f.coerce(&parser.NilNode{}, res, TAny{}))
 	f.indent--
 	f.closeBlock()
 }
@@ -182,7 +182,7 @@ func (c *Compiler) dynIterCall(f *fctx, e *entry, recv expr, env map[string]Type
 	for i := range vars {
 		vars[i] = fmt.Sprintf("y%d_", i)
 	}
-	call := f.callCode(e, recv, codes, env)
+	call := f.callX(e, recv, codes, env)
 	f.varDecl("last_", "any", nil)
 	f.openIf(nil, &ast.BinaryExpr{X: leaf("blk_"), Op: token.EQL, Y: leaf("nil")})
 	if len(vars) == 1 && e.M.File.isPrelude() && !mentionsVar(subst(e.M.Block.Params[0], env)) { // a prelude iterator without a block answers an Enumerator, as iterEnum's typed call does; not over a type variable, whose Enumerator would instantiate itself (Homebrew's `each_strongly_connected_component.to_a` on a TSort includer held untyped)

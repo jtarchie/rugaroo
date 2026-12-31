@@ -150,83 +150,93 @@ func isUnknown(t Type) bool { a, ok := t.(TAny); return ok && a.Unknown }
 
 // eraseUnknown is t with every not-known-yet part plain untyped.
 func eraseUnknown(t Type) Type {
-	if t == nil || !holdsUnknown(t) {
+	switch {
+	case isAny(t):
+		return TAny{}
+	case !holdsUnknown(t):
 		return t
 	}
-	switch x := t.(type) {
-	case TStrBuf:
-		return t
-	case TAny:
-		return TAny{}
+	return mapParts(t, eraseUnknown)
+}
+
+// typeParts names the parts of a type typeHolds enters only when asked.
+type typeParts uint8
+
+const (
+	inUnions     typeParts = 1 << iota // a union's members
+	inProcParams                       // a Proc's parameters
+	inProcRet                          // its result
+	inProcSelf                         // its self
+	inProcs      = inProcParams | inProcRet | inProcSelf
+)
+
+// typeHolds reports whether hit answers true for t or a part of it: T?'s type, type arguments, a tuple's fields, and
+// the parts `in` names.
+func typeHolds(t Type, in typeParts, hit func(Type) bool) bool {
+	if hit(t) {
+		return true
+	}
+	switch t := t.(type) {
 	case TOpt:
-		return TOpt{Elem: eraseUnknown(x.Elem)}
+		return typeHolds(t.Elem, in, hit)
 	case TClass:
-		args := make([]Type, len(x.Args))
-		for i, a := range x.Args {
-			args[i] = eraseUnknown(a)
-		}
-		x.Args = args
-		return x
+		return anyHolds(t.Args, in, hit)
 	case TTuple:
-		es := make([]Type, len(x.Elems))
-		for i, e := range x.Elems {
-			es[i] = eraseUnknown(e)
+		return anyHolds(t.Elems, in, hit)
+	case TUnion:
+		return in&inUnions != 0 && anyHolds(t.Members, in, hit)
+	case TFunc:
+		return in&inProcParams != 0 && anyHolds(t.Params, in, hit) ||
+			in&inProcRet != 0 && typeHolds(t.Ret, in, hit) ||
+			in&inProcSelf != 0 && typeHolds(t.Self, in, hit)
+	case TAny, TNil, TStrBuf, TVar, TVoid: // no parts
+	}
+	return false
+}
+
+func anyHolds(ts []Type, in typeParts, hit func(Type) bool) bool {
+	for _, t := range ts {
+		if typeHolds(t, in, hit) {
+			return true
 		}
-		x.Elems = es
+	}
+	return false
+}
+
+// mapParts is t with fn's answer in place of each of its parts, Procs' and unions' too; t itself when it has none.
+func mapParts(t Type, fn func(Type) Type) Type {
+	each := func(ts []Type) []Type {
+		out := make([]Type, len(ts))
+		for i, t := range ts {
+			out[i] = fn(t)
+		}
+		return out
+	}
+	switch x := t.(type) {
+	case TOpt:
+		return TOpt{Elem: fn(x.Elem)}
+	case TClass:
+		if len(x.Args) > 0 {
+			return TClass{C: x.C, Args: each(x.Args)}
+		}
+	case TTuple:
+		return TTuple{Elems: each(x.Elems)}
+	case TFunc:
+		x.Params, x.Ret, x.Self = each(x.Params), fn(x.Ret), fn(x.Self)
 		return x
 	case TUnion:
-		ms := make([]Type, len(x.Members))
-		for i, m := range x.Members {
-			ms[i] = eraseUnknown(m)
-		}
-		x.Members = ms
-		return x
-	case TFunc, TNil, TVar, TVoid: // holdsUnknown is false for them
+		return unionOf(each(x.Members)...)
+	case TAny, TNil, TStrBuf, TVar, TVoid: // no parts
 	}
 	return t
 }
 
-// holdsUnknown reports whether t is or contains a not-known-yet type.
-func holdsUnknown(t Type) bool {
-	switch t := t.(type) {
-	case TStrBuf:
-		return false
-	case TAny:
-		return t.Unknown
-	case TOpt:
-		return holdsUnknown(t.Elem)
-	case TClass:
-		return slices.ContainsFunc(t.Args, holdsUnknown)
-	case TTuple:
-		return slices.ContainsFunc(t.Elems, holdsUnknown)
-	case TUnion:
-		return slices.ContainsFunc(t.Members, holdsUnknown)
-	case TFunc, TNil, TVar, TVoid: // a proc's parameters are not what it is
-	}
-	return false
-}
+// holdsUnknown reports whether t is or contains a not-known-yet type; a Proc's parameters are not what it is.
+func holdsUnknown(t Type) bool { return typeHolds(t, inUnions, isUnknown) }
 
 // holdsAny reports whether t is or contains untyped.
-func holdsAny(t Type) bool {
-	switch t := t.(type) {
-	case TStrBuf:
-		return false
-	case TAny:
-		return true
-	case TOpt:
-		return holdsAny(t.Elem)
-	case TClass:
-		return slices.ContainsFunc(t.Args, holdsAny)
-	case TTuple:
-		return slices.ContainsFunc(t.Elems, holdsAny)
-	case TFunc:
-		return slices.ContainsFunc(t.Params, holdsAny) || holdsAny(t.Ret) || holdsAny(t.Self)
-	case TUnion:
-		return slices.ContainsFunc(t.Members, holdsAny)
-	case TNil, TVar, TVoid: // leaves with nothing untyped inside
-	}
-	return false
-}
+func holdsAny(t Type) bool { return typeHolds(t, inUnions|inProcs, isAny) }
+
 func isOpt(t Type) bool { _, ok := t.(TOpt); return ok }
 func isNil(t Type) bool { _, ok := t.(TNil); return ok }
 
@@ -348,47 +358,13 @@ func subst(t Type, env map[string]Type) Type {
 	if len(env) == 0 {
 		return t
 	}
-	switch t := t.(type) {
-	case TStrBuf:
-		return t
-	case TVar:
-		if r, ok := env[t.Name]; ok {
+	if v, ok := t.(TVar); ok {
+		if r, ok := env[v.Name]; ok {
 			return r
 		}
 		return t
-	case TClass:
-		if len(t.Args) == 0 {
-			return t
-		}
-		args := make([]Type, len(t.Args))
-		for i, a := range t.Args {
-			args[i] = subst(a, env)
-		}
-		return TClass{C: t.C, Args: args}
-	case TOpt:
-		return TOpt{Elem: subst(t.Elem, env)} // E? with E = A | B is a box (*any) in the generic Go code; flatOpt opens it at the call
-
-	case TTuple:
-		elems := make([]Type, len(t.Elems))
-		for i, e := range t.Elems {
-			elems[i] = subst(e, env)
-		}
-		return TTuple{Elems: elems}
-	case TFunc:
-		ps := make([]Type, len(t.Params))
-		for i, p := range t.Params {
-			ps[i] = subst(p, env)
-		}
-		return TFunc{Params: ps, Ret: subst(t.Ret, env), Proc: t.Proc, Rest: t.Rest, Self: subst(t.Self, env), SelfPending: t.SelfPending, Src: t.Src, Curry: t.Curry, Opt: t.Opt}
-	case TUnion:
-		ms := make([]Type, len(t.Members))
-		for i, m := range t.Members {
-			ms[i] = subst(m, env)
-		}
-		return unionOf(ms...)
-	case TAny, TNil, TVoid: // no type variables inside
 	}
-	return t
+	return mapParts(t, func(p Type) Type { return subst(p, env) }) // E? with E = A | B stays a box (*any), as in the generic Go code; flatOpt opens it at the call
 }
 
 // unify binds type variables in pattern so that it matches actual.
@@ -888,22 +864,5 @@ func recoverGraph(r any) bool {
 
 func isStrBuf(t Type) bool { _, ok := t.(TStrBuf); return ok }
 
-// holdsStrBuf: t is, or holds in a type argument, optional or tuple, a mutable String.
-func holdsStrBuf(t Type) bool {
-	switch t := t.(type) {
-	case TStrBuf:
-		return true
-	case TClass:
-		return slices.ContainsFunc(t.Args, holdsStrBuf)
-	case TOpt:
-		return holdsStrBuf(t.Elem)
-	case TTuple:
-		return slices.ContainsFunc(t.Elems, holdsStrBuf)
-	case TUnion:
-		return slices.ContainsFunc(t.Members, holdsStrBuf)
-	case TFunc:
-		return slices.ContainsFunc(t.Params, holdsStrBuf) || t.Ret != nil && holdsStrBuf(t.Ret)
-	case TVar, TAny, TNil, TVoid:
-	}
-	return false
-}
+// holdsStrBuf: t is, or holds in a type argument, optional, tuple, union or a Proc's signature, a mutable String.
+func holdsStrBuf(t Type) bool { return typeHolds(t, inUnions|inProcParams|inProcRet, isStrBuf) }

@@ -71,7 +71,7 @@ func (f *fctx) tupleArray(n parser.Node, recv expr, tt TTuple) expr {
 	for i, t := range tt.Elems {
 		parts[i] = f.coerce(n, expr{x: selX(code, "F"+strconv.Itoa(i)), typ: t}, et)
 	}
-	return expr{x: arrayLitX(f.c.goType(et), parts), typ: TClass{C: f.c.classes["Array"], Args: []Type{et}}}
+	return expr{x: arrayLit(f.c.goType(et), parts), typ: TClass{C: f.c.classes["Array"], Args: []Type{et}}}
 }
 
 // tupleMutators are Array methods that change the receiver: on a tuple they would change a copy of its fields, so only
@@ -120,7 +120,7 @@ func (f *fctx) tupleCall(n parser.Node, recv expr, name string, args []parser.No
 	case "<=>":
 		if oneArg {
 			a := f.genExpr(args[0], recv.typ)
-			return expr{x: methodCall(xOf(recv), "Op_cmp", f.coerceX(args[0], a, recv.typ)), typ: f.cls("Integer")}
+			return expr{x: methodCall(xOf(recv), "Op_cmp", f.coerce(args[0], a, recv.typ)), typ: f.cls("Integer")}
 		}
 	case "==":
 		if oneArg {

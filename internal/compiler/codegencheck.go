@@ -42,18 +42,13 @@ func (f *fctx) argLabel(p Param) string {
 }
 
 func (f *fctx) coerceSite(site string, n parser.Node, e expr, to Type) ast.Expr {
-	return f.coerceSiteX(site, n, e, to)
-}
-
-// coerceSiteX is coerceSite as a node.
-func (f *fctx) coerceSiteX(site string, n parser.Node, e expr, to Type) ast.Expr {
 	if f.c.codegen == nil {
-		return f.coerceX(n, e, to)
+		return f.coerce(n, e, to)
 	}
 	saved := f.convSite
 	f.convSite = site
 	defer func() { f.convSite = saved }()
-	return f.coerceX(n, e, to)
+	return f.coerce(n, e, to)
 }
 
 // noteCodegen: only the final pass's code is the program.
@@ -136,17 +131,7 @@ func (f *fctx) graphSide(tgSeen *tgRecord, n parser.Node, site string) string {
 		}
 		return typeString(t)
 	}
-	for {
-		p, ok := n.(*parser.ParenthesesNode)
-		if !ok {
-			break
-		}
-		st, ok := p.Body.(*parser.StatementsNode)
-		if !ok || len(st.Body) != 1 {
-			break
-		}
-		n = st.Body[0]
-	}
+	n = unparen(n)
 	slot := func(k string) string { return ts(tgSeen.slots[k]) }
 	origin, ov := fmt.Sprintf("%T", n), "-"
 	switch v := n.(type) {

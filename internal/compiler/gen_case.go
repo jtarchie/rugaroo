@@ -57,7 +57,7 @@ func (f *fctx) genCase(n *parser.CaseNode, t tail) {
 		isCls := func(c parser.Node) bool { k := f.classRef(c); return k != nil && ownEqq(k) == nil }
 		var other *exprNode // of a subject that may not be a String: that one's test, which is no match
 		if !isClass(st, "String") {
-			other = &exprNode{Node: n.Predicate, e: expr{x: goCall("Boolean", "", goCall("rbLMOther", "", addr(goExpr(f.lastMatch)), f.coerceX(n.Predicate, held, TAny{}))), typ: f.cls("Boolean")}}
+			other = &exprNode{Node: n.Predicate, e: expr{x: goCall("Boolean", "", goCall("rbLMOther", "", addr(goExpr(f.lastMatch)), f.coerce(n.Predicate, held, TAny{}))), typ: f.cls("Boolean")}}
 		}
 		f.genStmt(caseAsMatchIf(n, subjNode, other, f.caseMayBeSymbol(st), isCls, f.whenRegexp, f.whenList), t)
 		return
@@ -252,7 +252,7 @@ func (f *fctx) whenList(n parser.Node) (list []parser.Node, elems bool) {
 		}
 	case TAny:
 		arr := TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}
-		return []parser.Node{&exprNode{Node: n, e: withNode(f.coerceX(n, f.genExpr(n, nil), arr), arr)}}, false
+		return []parser.Node{&exprNode{Node: n, e: withNode(f.coerce(n, f.genExpr(n, nil), arr), arr)}}, false
 	default:
 	}
 	return nil, false
@@ -331,7 +331,7 @@ func (f *fctx) caseEqq(cond parser.Node, subj expr) ast.Expr {
 		e := f.genExpr(sp.Expression, nil)
 		if isAny(e.typ) && f.lenient() { // a gem's `when *quotes` of an untyped keyword
 			arr := TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}
-			e = withNode(f.coerceX(cond, e, arr), arr)
+			e = withNode(f.coerce(cond, e, arr), arr)
 		}
 		at, ok := e.typ.(TClass)
 		if !ok || at.C.RubyName != "Array" {
@@ -374,7 +374,7 @@ func (f *fctx) caseEqq(cond parser.Node, subj expr) ast.Expr {
 	}
 	e := f.genExpr(cond, nil)
 	if isAny(condT) || isOpt(condT) {
-		e = withNode(f.coerceX(cond, e, TAny{}), TAny{})
+		e = withNode(f.coerce(cond, e, TAny{}), TAny{})
 		return callOf(ast.NewIdent("rbTruthy"), f.genDynCall(cond, e, "===", arg).x)
 	}
 	return f.truthy(cond, f.genMethodCall(cond, e, "===", arg, nil)) // a program's own === may answer any value
@@ -555,7 +555,7 @@ func (f *fctx) genBranch(n parser.Node, t tail) *compileError {
 	if err != nil {
 		miss := goCall("panic", "", goCall("NewNotImplementedError", "", goCall("Ref", "", goCall("String", "", strLit("rugaroo: a branch does not compile: "+err.Error())))))
 		if t.kind == tailAssign && t.typ != nil && !isVoid(t.typ) { // were every branch a bare panic, the assignment's use would be dead code to go vet
-			f.assignTo(goExpr(t.target), f.coerceX(n, expr{x: miss, typ: TVoid{}, noreturn: true}, t.typ))
+			f.assignTo(goExpr(t.target), f.coerce(n, expr{x: miss, typ: TVoid{}, noreturn: true}, t.typ))
 			return err
 		}
 		f.exprStmt(miss)

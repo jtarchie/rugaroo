@@ -238,9 +238,9 @@ func fillOpen(n ast.Node, body *ast.BlockStmt) ast.Node {
 }
 
 // printFunc prints head with body list as package p's one declaration, //line comments placed at column 1.
-func printFunc(head *ast.FuncDecl, list []ast.Stmt, lines int) (string, error) {
+func printFunc(head *ast.FuncDecl, list []ast.Stmt) (string, error) {
 	fset := token.NewFileSet()
-	p := newPlacer(fset, lines)
+	p := newPlacer(fset, lineBudget(list))
 	pkg := p.next()
 	file := &ast.File{Package: pkg, Name: &ast.Ident{Name: "p", NamePos: pkg}, Decls: []ast.Decl{p.funcDecl(head, list)}, Comments: p.comments}
 	var b bytes.Buffer

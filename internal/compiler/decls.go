@@ -318,13 +318,13 @@ func (c *Compiler) emitStringLits() {
 // emitLoadedFeatures emits rbLoadedFeatures, gem code's `$LOADED_FEATURES` (decision 444): the source files compiled
 // into the program, in load order, a new Array per read. The pruner drops it when nothing reads the global.
 func (c *Compiler) emitLoadedFeatures() {
-	var elems []string
+	var paths []string
 	for _, f := range c.files {
 		if !f.isPrelude() && f.path != "" && !f.synth {
-			elems = append(elems, strconv.Quote(f.path))
+			paths = append(paths, f.path)
 		}
 	}
-	c.decl(c.funcOf("", "rbLoadedFeatures", "", "", "*Array[String]", retX(arrayLit("String", elems))), false, "")
+	c.decl(c.funcOf("", "rbLoadedFeatures", "", "", "*Array[String]", retX(namesLit("String", paths))), false, "")
 }
 
 // emitSplatObj emits rbSplatObj, `*x` of an untyped x (decision 444): a gem or user object with its own to_a spreads

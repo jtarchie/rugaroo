@@ -171,13 +171,8 @@ func keywordName(k parser.Node) string {
 // keywordDefaultsSafe: each optional keyword's default is a literal, so a call that omits it can carry a copy.
 func keywordDefaultsSafe(ps *parser.ParametersNode) bool {
 	for _, k := range ps.Keywords {
-		if o, ok := k.(*parser.OptionalKeywordParameterNode); ok {
-			switch o.Value.(type) {
-			case *parser.IntegerNode, *parser.FloatNode, *parser.StringNode, *parser.SymbolNode, *parser.NilNode,
-				*parser.TrueNode, *parser.FalseNode:
-			default:
-				return false
-			}
+		if o, ok := k.(*parser.OptionalKeywordParameterNode); ok && !isLiteral(o.Value) {
+			return false
 		}
 	}
 	return true

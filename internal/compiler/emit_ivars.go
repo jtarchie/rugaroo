@@ -18,7 +18,7 @@ func (c *Compiler) emitIvarList(cls *Class) {
 	self := ast.NewIdent("self")
 	var ivs []ast.Expr
 	for _, iv := range c.ivarOrder(cls) {
-		field := ivarPathX(self, iv)
+		field := ivarPath(self, iv)
 		val := field
 		opt := isAny(iv.Type)
 		var isNil ast.Expr = ast.NewIdent("false")
@@ -77,7 +77,7 @@ func (c *Compiler) emitIvarList(cls *Class) {
 	// Kernel#instance_variable_set: the closed world knows every ivar's type, so a write converts to it
 	var arms []ast.Stmt
 	for _, iv := range c.ivarOrder(cls) {
-		field := &ast.UnaryExpr{Op: token.AND, X: ivarPathX(self, iv)}
+		field := &ast.UnaryExpr{Op: token.AND, X: ivarPath(self, iv)}
 		v, name := ast.NewIdent("v"), strLit(cls.ivarListName(iv)) // a member's is one instance_variable_set cannot spell, but Marshal.load does
 		o, ok := iv.Type.(TOpt)
 		var call ast.Expr
@@ -109,7 +109,7 @@ func (c *Compiler) emitIvarDel(cls *Class) {
 	for _, iv := range c.ivarOrder(cls) {
 		if field, mask := ivarBit("self", iv); field != "" && iv.Owner.ivarAsked && !cls.isMember(iv.Name) { // a bit kept for decision 585 alone: no remove_instance_variable reaches it
 			arms = append(arms, &ast.CaseClause{List: []ast.Expr{strLit(iv.Name)}, Body: []ast.Stmt{
-				&ast.ExprStmt{X: goCall("rbIvarClear", "", &ast.UnaryExpr{Op: token.AND, X: ivarPathX(ast.NewIdent("self"), iv)})},
+				&ast.ExprStmt{X: goCall("rbIvarClear", "", &ast.UnaryExpr{Op: token.AND, X: ivarPath(ast.NewIdent("self"), iv)})},
 				ivarBitStmt("AndUint64", field, "^uint64("+mask+")"),
 			}})
 		}
@@ -125,7 +125,7 @@ func (c *Compiler) emitIvarDel(cls *Class) {
 func (c *Compiler) emitCopy(cls *Class) {
 	self, dup, seen := ast.NewIdent("self"), ast.NewIdent("dup"), ast.NewIdent("seen")
 	copyIvar := func(to ast.Expr, iv *Ivar) ast.Stmt {
-		return &ast.AssignStmt{Lhs: []ast.Expr{ivarPathX(to, iv)}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("rbCopyAs", "", ivarPathX(self, iv), seen)}}
+		return &ast.AssignStmt{Lhs: []ast.Expr{ivarPath(to, iv)}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("rbCopyAs", "", ivarPath(self, iv), seen)}}
 	}
 	if cls.byValue { // a value has no identity to keep: its fields are copied into the copy Go already made
 		ivs := c.ivarOrder(cls)

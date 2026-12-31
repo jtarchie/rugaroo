@@ -327,16 +327,9 @@ func (c *Compiler) hasSharedStrs() bool {
 	if len(c.strGem) > 0 || c.strLooseOn {
 		return true
 	}
-	if c.sharedStrs == 0 {
-		c.sharedStrs = -1
-		for _, uf := range c.userFiles {
-			if c.gemFile(uf) && gemFreshText.Match(uf.Src) {
-				c.sharedStrs = 1
-				break
-			}
-		}
-	}
-	return c.sharedStrs > 0
+	return c.sharedStrs.get(func() bool {
+		return slices.ContainsFunc(c.userFiles, func(uf *File) bool { return c.gemFile(uf) && gemFreshText.Match(uf.Src) })
+	})
 }
 
 func firstLine(s string) string {
@@ -669,7 +662,7 @@ func (f *fctx) strBufEqual(n *parser.CallNode, recv expr, a parser.Node) expr {
 	if holdsStrBuf(x.typ) {
 		f.strErrorf(n, "equal? of a mutable String and %s is not supported yet (decision 543)", x.typ)
 	}
-	return expr{x: goCall("rbNever", "", xOf(recv), f.coerceX(a, x, TAny{})), typ: f.cls("Boolean")}
+	return expr{x: goCall("rbNever", "", xOf(recv), f.coerce(a, x, TAny{})), typ: f.cls("Boolean")}
 }
 
 // strLate snapshots the receiver after the arguments ran: an argument may append to it, and MRI's method sees that.
@@ -875,7 +868,7 @@ func (f *fctx) strIdentity(n *parser.CallNode) (expr, bool) {
 		f.strErrorf(n, "equal? of %s and a mutable String is not supported yet (decision 543)", r.typ)
 	}
 	x := f.genExpr(args[0], nil)
-	return expr{x: goCall("rbNever", "", xOf(x), f.coerceX(n.Receiver, r, TAny{})), typ: f.cls("Boolean")}, true
+	return expr{x: goCall("rbNever", "", xOf(x), f.coerce(n.Receiver, r, TAny{})), typ: f.cls("Boolean")}, true
 }
 
 // strTypeArgs refuses a mutable String where generic code would hash or keep it: only an Array's element or a Hash's value is followed (decision 543, §2.6).
@@ -1219,7 +1212,7 @@ func (f *fctx) looseCopy(n parser.Node, e expr) expr {
 	if !f.looseOn() || f.lenient() || !isAny(e.typ) || !isCopy(n) {
 		return e
 	}
-	return withNode(f.coerceX(n, e, f.cls("String")), f.cls("String"))
+	return withNode(f.coerce(n, e, f.cls("String")), f.cls("String"))
 }
 
 // looseArg refuses the same of a core method the walk does not prove a reader: StringIO.new, Kernel#String.
@@ -1272,31 +1265,19 @@ func (c *Compiler) strRaiseIvarErr() {
 	}
 }
 
-// strPlain is t with each mutable String read as a plain one: the type graph never holds the flavor (§2.3), and an ivar's discovered type would bring it in.
+// strPlain is t with each mutable String read as a plain one, outside unions and Procs: the type graph never holds the flavor (§2.3), and an ivar's discovered type would bring it in.
 func (c *Compiler) strPlain(t Type) Type {
 	if c.strMut == nil || !holdsStrBuf(t) {
 		return t
 	}
-	switch t := t.(type) {
+	switch t.(type) {
 	case TStrBuf:
 		return TClass{C: c.classes["String"]}
-	case TClass:
-		args := make([]Type, len(t.Args))
-		for i, a := range t.Args {
-			args[i] = c.strPlain(a)
-		}
-		return TClass{C: t.C, Args: args}
-	case TOpt:
-		return TOpt{Elem: c.strPlain(t.Elem)}
-	case TTuple:
-		elems := make([]Type, len(t.Elems))
-		for i, e := range t.Elems {
-			elems[i] = c.strPlain(e)
-		}
-		return TTuple{Elems: elems}
-	case TAny, TFunc, TNil, TUnion, TVar, TVoid:
+	case TFunc, TUnion:
+		return t
+	case TAny, TClass, TNil, TOpt, TTuple, TVar, TVoid:
 	}
-	return t
+	return mapParts(t, c.strPlain)
 }
 
 // nilAnswers is a method String takes from Kernel or Object that nil answers too: a nil-able mutable receiver's call

@@ -35,9 +35,8 @@ import (
 type Compiler struct {
 	orderGraph *callGraph // what each def assigns and calls, for operands' order (evalorder.go)
 	// grouped state; fields are promoted, so c.name still works
-	accessorAny  map[string]bool // anyClassHasAccessor's memo, valid for len(classList) == accessorAnyN
-	disk         *disk           // every look at the file system, recorded for the caches' manifest (decisions 430, 633)
-	accessorAnyN int
+	accessorAny classMemo[string, bool] // anyClassHasAccessor's
+	disk        *disk                   // every look at the file system, recorded for the caches' manifest (decisions 430, 633)
 	dynState
 	memoState
 	bootFacts
@@ -108,7 +107,7 @@ type Compiler struct {
 	strSoft               int                               // options.strSoft
 	strSeen               *[]strKey                         // options.strSeen
 	strCollecting         bool                              // options.strCollecting
-	sharedStrs            int                               // hasSharedStrs: 0 not asked, 1 yes, -1 no
+	sharedStrs            lazyBool                          // hasSharedStrs
 	strDoomed             *compileError                     // the first refused append a collecting compile noted: what it reports, whatever follows
 	strDynLate            []compileError                    // code D refusals an eager pass deferred to its pruned output (strDynLateBody)
 	loadCode              map[*File]*stmtList               // a required file's top level, generated, for the loadFile that splices it
@@ -236,38 +235,63 @@ type dynState struct {
 	respondFwdOpen bool                      // a typed respond_to? with an unbounded name reaches a respond_to_missing?: the forwarder needs every name
 }
 
+// classMemo keeps answers that hold until a class is added: classList only grows (a metaclass is made on demand, metaclass.go).
+type classMemo[K comparable, V any] struct {
+	answers map[K]V
+	classes int
+}
+
+func (m *classMemo[K, V]) get(c *Compiler, k K, ask func() V) V {
+	if m.answers == nil || len(c.classList) != m.classes {
+		m.answers, m.classes = map[K]V{}, len(c.classList)
+	}
+	v, ok := m.answers[k]
+	if !ok {
+		v = ask()
+		m.answers[k] = v
+	}
+	return v
+}
+
+// lazyBool is a question about the program, asked once.
+type lazyBool struct{ asked, yes bool }
+
+func (l *lazyBool) get(ask func() bool) bool {
+	if !l.asked {
+		l.asked = true // before asking: a question that comes back to itself reads no
+		l.yes = ask()
+	}
+	return l.yes
+}
+
 // memoState: memos and re-entrancy flags of the analysis helpers.
 type memoState struct {
-	universalNames      map[string]bool     // memo of universalHas
-	dispatchMemo        map[*Method]bool    // memo of dispatchable
-	sendArmsMemo        map[[2]any][]*Class // memo of sendArms, valid while classList has sendArmsN classes
-	sendArmsN           int
-	below               map[*Class]map[*Class]bool // classesBelow's answers, valid while classList has belowN classes
-	belowN              int
-	rootMemo            map[includerKey]*entry // includerRoot's answers, valid while classList has rootN classes
-	rootN               int
-	privateInMemo       map[string][]*Class // memo of privateIn, valid while classList has privateInN classes
-	privateInN          int
-	dataFreezeMemo      int                           // dataFreeze: 0 unasked, 1 no, 2 yes
-	freezeNameMemo      int                           // namesFreeze: 0 unasked, 1 no, 2 yes
-	freezableMemo       *freezable                    // freezables' answer
-	wholePrelude        bool                          // compiling for prelude/go's stubs and TestPreludeWhole: every class carries what some program needs
-	moduleHosts         map[*Class][]*Class           // runsOn, per module
-	initCalled          int                           // callsInitialize: 0 unasked, 1 no, 2 yes
-	freshMemo           map[*Method]map[int]bool      // freshWrites, per initialize
-	recMemo             map[pendingKey]recShape       // paramShape's answers, this compile
-	ivarNodes           map[parser.Node][]parser.Node // eachIvarName's nodes by body, this compile
-	srcCache            *fileCache                    // the compile's parsed source files, kept across its passes (decision 479)
-	filesUsed           []fileKey                     // those this pass took or put
-	blockWrites         map[blockWriteKey]bool        // blockWritesLocal's answers, this compile: a pure walk of a body, asked per call in it
-	rebindCache         map[parser.Node]rebindResult  // rebindWrites per body, this compile (decision 507)
-	discovering         bool                          // discoverIvars is walking the classes (unknownNow)
-	pendingSigs         int                           // signatures rendered while their return was still being inferred: memos taken across one are provisional
-	goCalledNames       map[string]bool               // memo of goCalled
-	renderingConstraint bool                          // constraintNamesSelf is rendering a module interface
-	coerceOwned         *bool                         // memo of ownCoerce
-	coerceUser          *bool                         // memo of userDefinesCoerce
-	bareRaise           int                           // gemBareRaise's memo: 0 unknown, 1 no, 2 yes
+	universalNames      map[string]bool                    // memo of universalHas
+	dispatchMemo        map[*Method]bool                   // memo of dispatchable
+	sendArmsMemo        classMemo[sendKey, []*Class]       // sendArms'
+	below               classMemo[*Class, map[*Class]bool] // classesBelow's
+	rootMemo            classMemo[includerKey, *entry]     // includerRoot's
+	privateInMemo       classMemo[string, []*Class]        // privateIn's
+	dataFreezeMemo      lazyBool                           // dataFreeze
+	freezeNameMemo      lazyBool                           // namesFreeze
+	freezableMemo       *freezable                         // freezables' answer
+	wholePrelude        bool                               // compiling for prelude/go's stubs and TestPreludeWhole: every class carries what some program needs
+	moduleHosts         map[*Class][]*Class                // runsOn, per module
+	initCalled          lazyBool                           // callsInitialize
+	freshMemo           map[*Method]map[int]bool           // freshWrites, per initialize
+	recMemo             map[pendingKey]recShape            // paramShape's answers, this compile
+	ivarNodes           map[parser.Node][]parser.Node      // eachIvarName's nodes by body, this compile
+	srcCache            *fileCache                         // the compile's parsed source files, kept across its passes (decision 479)
+	filesUsed           []fileKey                          // those this pass took or put
+	blockWrites         map[blockWriteKey]bool             // blockWritesLocal's answers, this compile: a pure walk of a body, asked per call in it
+	rebindCache         map[parser.Node]rebindResult       // rebindWrites per body, this compile (decision 507)
+	discovering         bool                               // discoverIvars is walking the classes (unknownNow)
+	pendingSigs         int                                // signatures rendered while their return was still being inferred: memos taken across one are provisional
+	goCalledNames       map[string]bool                    // memo of goCalled
+	renderingConstraint bool                               // constraintNamesSelf is rendering a module interface
+	coerceOwned         lazyBool                           // ownCoerce
+	coerceUser          lazyBool                           // userDefinesCoerce
+	bareRaise           lazyBool                           // gemBareRaise
 }
 
 // branchKey is where an if/unless/case starts: its line and the column on it (boot.BranchInfo's Loc and Col).
@@ -611,16 +635,16 @@ func compileLoose(ctx context.Context, preludeFS fs.FS, sources []Source, opts *
 	if first == nil || opts.skipTests || len(opts.strSeeds) == 0 {
 		return out, first
 	}
-	seen, err := []strKey{}, first
-	opts.strSeen = &seen
-	defer func() { opts.strSeen, opts.strCollecting, opts.strDoomed = nil, false, false }()
+	err := first
+	seen, done := opts.noteRefused()
+	defer done()
 	for range 8 {
 		var ce compileError
 		if !errors.As(err, &ce) {
 			break
 		}
 		move := ce.drop
-		for _, k := range seen { // each edit of a String the loose ones turned untyped
+		for _, k := range *seen { // each edit of a String the loose ones turned untyped
 			if !slices.Contains(opts.strLoose, k) && !slices.Contains(move, k) {
 				move = append(move, k)
 			}
@@ -639,10 +663,7 @@ func compileLoose(ctx context.Context, preludeFS fs.FS, sources []Source, opts *
 		if opts.env.Timing {
 			fmt.Fprintf(os.Stderr, "rugaroo: mutable Strings: %d held untyped (%v), compiling again\n", len(opts.strLoose), err)
 		}
-		seen = seen[:0]
-		opts.strCollecting, opts.strDoomed = true, false
-		opts.strReset()
-		out, err = compileFreshOnce(ctx, preludeFS, sources, opts)
+		out, err = compileAgain(ctx, preludeFS, sources, opts, true)
 		if err == nil {
 			return out, nil
 		}
@@ -656,28 +677,14 @@ func compileLoose(ctx context.Context, preludeFS fs.FS, sources []Source, opts *
 
 // compileForcedLoose is RUGAROO_STRBUF_LOOSE: compileLoose for every program, from every String its code changes.
 func compileForcedLoose(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) (out []byte, err error) {
-	seen := []strKey{}
-	opts.strSeen = &seen
-	defer func() { opts.strSeen, opts.strCollecting, opts.strDoomed = nil, false, false }()
+	seen, done := opts.noteRefused()
+	defer done()
 	opts.strLoose = []strKey{{}} // no String's key: the mode is on before any edit is found
 	for range 40 {
-		seen = seen[:0]
-		opts.strCollecting, opts.strDoomed = true, false
-		opts.strReset()
-		out, err = compileFreshOnce(ctx, preludeFS, sources, opts)
-		move := slices.Clone(seen)
+		out, err = compileAgain(ctx, preludeFS, sources, opts, true)
 		var ce compileError
-		if errors.As(err, &ce) {
-			move = append(move, ce.seed)
-			move = append(move, ce.drop...)
-		}
-		n := len(opts.strLoose)
-		for _, k := range move {
-			if k.file != "" && !slices.Contains(opts.strLoose, k) {
-				opts.strLoose = append(opts.strLoose, k)
-			}
-		}
-		if len(opts.strLoose) == n {
+		errors.As(err, &ce)
+		if !addStrKeys(&opts.strLoose, slices.Concat(*seen, []strKey{ce.seed}, ce.drop)) {
 			break
 		}
 	}
@@ -686,9 +693,8 @@ func compileForcedLoose(ctx context.Context, preludeFS fs.FS, sources []Source, 
 
 // compileSeeded compiles once; on a refused append, again with the alias analysis seeded and every other refusal noted (decision 543, §2.1).
 func compileSeeded(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) (out []byte, err error) {
-	var seen []strKey
-	opts.strSeen = &seen
-	defer func() { opts.strSeen, opts.strCollecting, opts.strDoomed = nil, false, false }()
+	seen, done := opts.noteRefused()
+	defer done()
 	out, err = compileFreshOnce(ctx, preludeFS, sources, opts)
 	if err == nil && opts.skipTests { // a suite that compiled with skips keeps that program when the seeded one fails
 		first, warnings, skipped, goFuncs := out, opts.warnings, opts.skipped, opts.goFuncs
@@ -705,36 +711,28 @@ func compileSeeded(ctx context.Context, preludeFS fs.FS, sources []Source, opts 
 		var ce compileError
 		refused := errors.As(err, &ce) && ce.proof && ce.seed.file != ""
 		// StrbufAll's stress lane, or a test suite whose refused appends became skips (cmd/rubyspec): seeded again too
-		all := err == nil && (loadEnv().StrbufAll || opts.skipTests) && slices.ContainsFunc(seen, func(k strKey) bool { return !slices.Contains(opts.strSeeds, k) })
+		all := err == nil && (loadEnv().StrbufAll || opts.skipTests) && slices.ContainsFunc(*seen, func(k strKey) bool { return !slices.Contains(opts.strSeeds, k) })
 		if !refused && !opts.strDoomed && !all {
 			break
 		}
-		added := false
-		for _, k := range append(seen, ce.seed) {
-			if k.file != "" && !slices.Contains(opts.strSeeds, k) {
-				opts.strSeeds, added = append(opts.strSeeds, k), true
-			}
-		}
+		added := addStrKeys(&opts.strSeeds, append(*seen, ce.seed))
 		if !added && !opts.strDoomed { // a collecting compile's verdict comes from a plain compile, never its own
 			break
 		}
 		if opts.env.Timing {
 			fmt.Fprintf(os.Stderr, "rugaroo: mutable Strings: compiling again from %d refused appends\n", len(opts.strSeeds))
 		}
-		seen = seen[:0]
-		opts.strCollecting, opts.strDoomed = attempt == 0, false
-		opts.strReset()
-		out, err = compileFreshOnce(ctx, preludeFS, sources, opts)
+		out, err = compileAgain(ctx, preludeFS, sources, opts, attempt == 0)
 	}
 	if opts.skipTests || len(opts.strGem) > 0 {
-		out, err = dropRefusedSeeds(ctx, preludeFS, sources, opts, &seen, out, err)
+		out, err = dropRefusedSeeds(ctx, preludeFS, sources, opts, out, err)
 	}
 	return out, err
 }
 
 // dropRefusedSeeds drops the seeds the analysis refused and compiles again: one refusal skips only its tests in a suite, and
 // copies only its own Strings into a gem (decision 618).
-func dropRefusedSeeds(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options, seen *[]strKey, out []byte, err error) ([]byte, error) {
+func dropRefusedSeeds(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options, out []byte, err error) ([]byte, error) {
 	for range 30 {
 		var ce compileError
 		if err == nil || !errors.As(err, &ce) || len(ce.drop) == 0 {
@@ -748,12 +746,34 @@ func dropRefusedSeeds(ctx context.Context, preludeFS fs.FS, sources []Source, op
 		if opts.env.Timing {
 			fmt.Fprintf(os.Stderr, "rugaroo: mutable Strings: %d seeds refused (%v), compiling again from %d\n", len(ce.drop), err, len(opts.strSeeds))
 		}
-		*seen = (*seen)[:0]
-		opts.strCollecting, opts.strDoomed = false, false
-		opts.strReset()
-		out, err = compileFreshOnce(ctx, preludeFS, sources, opts)
+		out, err = compileAgain(ctx, preludeFS, sources, opts, false)
 	}
 	return out, err
+}
+
+// noteRefused has the compiles until done note every receiver whose append they refuse in seen.
+func (o *options) noteRefused() (seen *[]strKey, done func()) {
+	o.strSeen = &[]strKey{}
+	return o.strSeen, func() { o.strSeen, o.strCollecting, o.strDoomed = nil, false, false }
+}
+
+// compileAgain is a mutable-String retry: a compile with nothing left of the last one. collecting: it goes on past a refused append.
+func compileAgain(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options, collecting bool) ([]byte, error) {
+	*opts.strSeen = (*opts.strSeen)[:0]
+	opts.strCollecting, opts.strDoomed = collecting, false
+	opts.strReset()
+	return compileFreshOnce(ctx, preludeFS, sources, opts)
+}
+
+// addStrKeys adds the keys of ks that name a place and are not in list yet, and reports whether there were any.
+func addStrKeys(list *[]strKey, ks []strKey) bool {
+	n := len(*list)
+	for _, k := range ks {
+		if k.file != "" && !slices.Contains(*list, k) {
+			*list = append(*list, k)
+		}
+	}
+	return len(*list) > n
 }
 
 // strReset drops what a failed compile left in opts before the mutable-String retry.

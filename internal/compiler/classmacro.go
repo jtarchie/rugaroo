@@ -75,11 +75,10 @@ func (c *Compiler) singletonInChain(cls *Class, name string) *singletonDef {
 // macroClassNew is the `Class.new(K, &block)` or `Class.new(K) do ... end` that is all of def's body, and whether the
 // body goes on to instantiate it. nil when def is no macro.
 func macroClassNew(def *parser.DefNode) (call *parser.CallNode, inst bool) {
-	body, ok := def.Body.(*parser.StatementsNode)
-	if !ok || len(body.Body) != 1 || def.Parameters == nil || def.Parameters.Block == nil || amperParam(def.Parameters).Name == nil {
+	n := soleStmt(def.Body)
+	if n == nil || def.Parameters == nil || def.Parameters.Block == nil || amperParam(def.Parameters).Name == nil {
 		return nil, false
 	}
-	n := body.Body[0]
 	if out, ok := n.(*parser.CallNode); ok && out.Name == "new" && out.Arguments == nil && out.Block == nil {
 		if in, ok := out.Receiver.(*parser.CallNode); ok {
 			n, inst = in, true
@@ -293,10 +292,10 @@ func (m *macroCall) substitute(st parser.Node, edits *[]textEdit) bool { //nolin
 // fixedArg is an argument that means the same inside the class the macro makes: a literal or a constant.
 func fixedArg(n parser.Node) bool {
 	switch n.(type) {
-	case *parser.SymbolNode, *parser.StringNode, *parser.IntegerNode, *parser.ConstantReadNode, *parser.ConstantPathNode, *parser.NilNode, *parser.TrueNode, *parser.FalseNode:
+	case *parser.ConstantReadNode, *parser.ConstantPathNode:
 		return true
 	}
-	return false
+	return isLiteral(n)
 }
 
 // collectClassMacro collects the class statement a class-body call of a macro on self stands for.
@@ -374,8 +373,8 @@ func (c *Compiler) mixinMacro(f *File, cls *Class, n *parser.CallNode) ([]parser
 		switch call.Name {
 		case "class_eval", "module_eval", "class_exec", "module_exec":
 			ba, isArg := call.Block.(*parser.BlockArgumentNode)
-			if !isArg || len(args) > 0 || blk == nil || blk.Name == nil || !readsOnly(ba.Expression, *blk.Name) ||
-				test != nil && !isBlockGiven(test) && !readsOnly(test, *blk.Name) {
+			if !isArg || len(args) > 0 || blk == nil || blk.Name == nil || !isLocalRead(ba.Expression, *blk.Name) ||
+				test != nil && !isBlockGiven(test) && !isLocalRead(test, *blk.Name) {
 				return nil, false
 			}
 			switch b := n.Block.(type) {
@@ -395,7 +394,7 @@ func (c *Compiler) mixinMacro(f *File, cls *Class, n *parser.CallNode) ([]parser
 				return nil, false
 			}
 			sp, isSplat := args[0].(*parser.SplatNode)
-			if !isSplat || !readsOnly(sp.Expression, *rest.Name) || test != nil && !asksAny(test, *rest.Name) {
+			if !isSplat || !isLocalRead(sp.Expression, *rest.Name) || test != nil && !asksAny(test, *rest.Name) {
 				return nil, false
 			}
 			if len(callArgs(n)) > 0 {
@@ -412,18 +411,13 @@ func (c *Compiler) mixinMacro(f *File, cls *Class, n *parser.CallNode) ([]parser
 func guardedCall(st parser.Node) (*parser.CallNode, parser.Node) {
 	var test parser.Node
 	if i, ok := st.(*parser.IfNode); ok {
-		if i.Subsequent != nil || i.Statements == nil || len(i.Statements.Body) != 1 {
+		st, test = soleStmt(i.Statements), i.Predicate
+		if i.Subsequent != nil || st == nil {
 			return nil, nil
 		}
-		st, test = i.Statements.Body[0], i.Predicate
 	}
 	call, _ := st.(*parser.CallNode)
 	return call, test
-}
-
-func readsOnly(n parser.Node, name string) bool {
-	r, ok := n.(*parser.LocalVariableReadNode)
-	return ok && r.Name == name
 }
 
 func isBlockGiven(n parser.Node) bool {
@@ -434,7 +428,7 @@ func isBlockGiven(n parser.Node) bool {
 // asksAny is `name.any?`.
 func asksAny(n parser.Node, name string) bool {
 	call, ok := n.(*parser.CallNode)
-	return ok && call.Name == "any?" && call.Block == nil && len(callArgs(call)) == 0 && readsOnly(call.Receiver, name)
+	return ok && call.Name == "any?" && call.Block == nil && len(callArgs(call)) == 0 && isLocalRead(call.Receiver, name)
 }
 
 func macroClassName(n *parser.CallNode) string {
@@ -522,7 +516,7 @@ func (c *Compiler) expandInherited(ctx context.Context, f *File, n *parser.Class
 
 // hookSuper is the class k is built from for a subclass of sup.
 func (c *Compiler) hookSuper(m *inheritedMacro, k *hookClass, sup *Class) *Class {
-	if p, ok := k.sup.(*parser.ConstantPathNode); ok && isSelfNode(p.Parent) {
+	if p, ok := k.sup.(*parser.ConstantPathNode); ok && isSelf(p.Parent) {
 		for _, anc := range c.superChain(sup) {
 			if own := c.classes[anc.RubyName+"::"+*p.Name]; own != nil {
 				return own
@@ -689,10 +683,10 @@ func (c *Compiler) hookValue(m *inheritedMacro, n parser.Node) bool {
 			return k == nil
 		case *parser.CallNode:
 			return x.Receiver == nil || x.Block != nil
-		case *parser.SymbolNode, *parser.StringNode, *parser.IntegerNode, *parser.NilNode, *parser.TrueNode, *parser.FalseNode, *parser.ArgumentsNode:
+		case *parser.ArgumentsNode:
 			return false
 		}
-		return true
+		return !isLiteral(x)
 	})
 }
 
@@ -729,13 +723,8 @@ func passesSelf(body parser.Node) bool {
 	return anyNode(body, func(n parser.Node) bool {
 		call, ok := n.(*parser.CallNode)
 		if !ok {
-			return slices.ContainsFunc(n.CompactChildNodes(), isSelfNode)
+			return slices.ContainsFunc(n.CompactChildNodes(), isSelf)
 		}
-		return slices.ContainsFunc(callArgs(call), isSelfNode)
+		return slices.ContainsFunc(callArgs(call), isSelf)
 	})
-}
-
-func isSelfNode(n parser.Node) bool {
-	_, ok := n.(*parser.SelfNode)
-	return ok
 }

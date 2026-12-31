@@ -81,6 +81,7 @@ rescue ArgumentError => e
 end
 puts Macroish::Plain.new("hi").render, Macroish::Upper.new("hi").render, Macroish::Plain.mime
 p Macroish::Plain.superclass
+p Macroish::Half.factor, Macroish::Half.new.scale(4), Macroish::Whole::Part.weight
 
 # Mustermann's and Tilt's odds and ends
 p Oddish::Node.count, Oddish::Node::KINDS[:root].name

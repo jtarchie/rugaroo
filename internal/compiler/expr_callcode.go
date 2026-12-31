@@ -192,7 +192,7 @@ func heldMaker(recv Type, name string) *Class {
 func (f *fctx) heldMade(n parser.Node, k *Class, made expr) expr {
 	base := k.embedder().Super
 	o, v := f.newTmp(), f.newTmp()
-	f.define(goExpr(v), f.coerceX(n, made, TClass{C: base, Args: anyTypes(len(base.TypeParams))}))
+	f.define(goExpr(v), f.coerce(n, made, TClass{C: base, Args: anyTypes(len(base.TypeParams))}))
 	f.define(goExpr(o), addr(&ast.CompositeLit{Type: id(k.Name)}))
 	f.exprStmt(goCall("rbMoveInto", "", embeddedSuper(k, goExpr(o)), goExpr(v)))
 	return expr{x: goExpr(o), typ: TClass{C: k}}
@@ -630,10 +630,10 @@ func (f *fctx) callMethod0(n parser.Node, e *entry, recv expr, args []parser.Nod
 		defer func() { f.armBlock = saved }()
 	}
 	f.nilRecv = recv.typ
-	codes, restIdx := f.genArgsX(n, m, env, args, nil)
-	f.outArgsX(n, m, args, codes)
+	codes, restIdx := f.genArgs(n, m, env, args, nil)
+	f.outArgs(n, m, args, codes)
 	if m.Block != nil && m.Iterator && block == nil && !m.Block.Optional {
-		if r, ok := f.iterEnum(n, e, recv, renderAll(codes), env); ok {
+		if r, ok := f.iterEnum(n, e, recv, codes, env); ok {
 			return r
 		}
 	}
@@ -676,7 +676,7 @@ func (f *fctx) callMethod0(n parser.Node, e *entry, recv expr, args []parser.Nod
 		if t := f.constGetType(recv, args); t != nil {
 			if isOpt(t) {
 				// the constant table holds T? as T or nil (see Opt)
-				out.x = f.coerceX(n, expr{x: out.x, typ: TAny{}}, t)
+				out.x = f.coerce(n, expr{x: out.x, typ: TAny{}}, t)
 			} else {
 				out.x, out.assert = assertX(out.x, f.c.goType(t)), true
 			}
@@ -798,12 +798,7 @@ func (f *fctx) newBySubclass(m *Method, recv expr, args []ast.Expr, env map[stri
 	return callOf(blockLit("() "+ret, body...)), true
 }
 
-// callCode renders the call for entry e.
-func (f *fctx) callCode(e *entry, recv expr, args []string, env map[string]Type) ast.Expr {
-	return f.callX(e, recv, leaves(args...), env)
-}
-
-// callX is callCode as a node: a free func's call is a call node, other forms are leaves for now.
+// callX is the call of entry e on recv.
 func (f *fctx) callX(e *entry, recv expr, args []ast.Expr, env map[string]Type) ast.Expr {
 	m := e.M
 	recv.x = f.materialize(recv)
@@ -847,7 +842,7 @@ func (f *fctx) callX(e *entry, recv expr, args []ast.Expr, env map[string]Type) 
 		}
 		return methodCall(nodeOf(recv), m.GoName, args...)
 	}
-	return staticCallX(m, f.typeArgs(m, recv.typ, env), nodeOf(selfRecv), args)
+	return staticCall(m, f.typeArgs(m, recv.typ, env), nodeOf(selfRecv), args)
 }
 
 // coreEachValue is a core each-like iterator's value in value position (`f(xs.each { })`, `xs.send(:each) { }`): its
@@ -915,9 +910,9 @@ func (f *fctx) wrapperSelfCall(e *entry, args []ast.Expr) (ast.Expr, bool) {
 	}
 	switch {
 	case targ != "" && f.c.plainSelf(m):
-		return freeCallN(freeFuncName(m), "", leaf("self"), args), true
+		return freeCall(freeFuncName(m), "", leaf("self"), args), true
 	case targ != "":
-		return freeCallN(freeFuncName(m), "["+targ+"]", leaf("self"), args), true
+		return freeCall(freeFuncName(m), "["+targ+"]", leaf("self"), args), true
 	}
 	return nil, false
 }
@@ -1135,7 +1130,7 @@ func (f *fctx) blocklessReturn(n parser.Node, m *Method, block parser.Node, env 
 	if isAny(t) || mentionsVar(t) {
 		return out
 	}
-	return withNode(f.coerceX(n, out, t), t)
+	return withNode(f.coerce(n, out, t), t)
 }
 
 // dropVars removes from a union return type (retUnion) the method type variables in vars, those only a block the
@@ -1171,8 +1166,8 @@ func (f *fctx) foldIntPow(n parser.Node, pow bool) (*big.Int, bool) {
 		v, ok := new(big.Int).SetString(strings.ReplaceAll(f.f.text(n.Location), "_", ""), 0)
 		return v, ok
 	case *parser.ParenthesesNode:
-		if st, ok := n.Body.(*parser.StatementsNode); ok && len(st.Body) == 1 {
-			return f.foldIntPow(st.Body[0], pow)
+		if st := soleStmt(n.Body); st != nil {
+			return f.foldIntPow(st, pow)
 		}
 	case *parser.CallNode:
 		if n.Receiver == nil || n.Block != nil {
@@ -1290,7 +1285,7 @@ func (f *fctx) gemIntegerCall(n parser.Node, e *entry, recv expr, args []parser.
 	}
 	if e.M.Name == "<<" && len(args) == 1 && !isSplat(args[0]) {
 		a := f.genExpr(args[0], f.cls("Integer"))
-		return expr{x: goCall("rbIntShlWrap", "", f.coerceX(n, recv, f.cls("Integer")), f.coerceX(args[0], a, f.cls("Integer"))), typ: f.cls("Integer")}, true
+		return expr{x: goCall("rbIntShlWrap", "", f.coerce(n, recv, f.cls("Integer")), f.coerce(args[0], a, f.cls("Integer"))), typ: f.cls("Integer")}, true
 	}
 	return expr{}, false
 }
@@ -1341,12 +1336,12 @@ func (f *fctx) nilKeyLookup(n parser.Node, e *entry, recv expr, args []parser.No
 	res := f.newTmp()
 	if miss == "false" {
 		f.define(goExpr(res), goCall("Boolean", "", leaf("false")))
-		f.emitTree(ifThen(nil, optNotNil(goExpr(k), a.typ), &ast.AssignStmt{Lhs: []ast.Expr{goExpr(res)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, hit, f.cls("Boolean"))}}))
+		f.emitTree(ifThen(nil, optNotNil(goExpr(k), a.typ), &ast.AssignStmt{Lhs: []ast.Expr{goExpr(res)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerce(n, hit, f.cls("Boolean"))}}))
 		return expr{x: goExpr(res), typ: f.cls("Boolean")}, true
 	}
 	t := optOf(hit.typ)
 	f.varDecl(res, f.c.goType(t), nil)
-	f.emitTree(ifThen(nil, optNotNil(goExpr(k), a.typ), &ast.AssignStmt{Lhs: []ast.Expr{goExpr(res)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerceX(n, hit, t)}}))
+	f.emitTree(ifThen(nil, optNotNil(goExpr(k), a.typ), &ast.AssignStmt{Lhs: []ast.Expr{goExpr(res)}, Tok: token.ASSIGN, Rhs: []ast.Expr{f.coerce(n, hit, t)}}))
 	return expr{x: goExpr(res), typ: t}, true
 }
 
@@ -1361,7 +1356,7 @@ func (f *fctx) gemCallForm(n parser.Node, e *entry, recv expr, args []parser.Nod
 		return r, true
 	}
 	if f.untypedTwinArg(e, recv.typ, args, block) {
-		return f.genDynCall(n, withNode(f.coerceX(n, recv, TAny{}), TAny{}), e.M.Name, args), true
+		return f.genDynCall(n, withNode(f.coerce(n, recv, TAny{}), TAny{}), e.M.Name, args), true
 	}
 	return expr{}, false
 }
@@ -1395,7 +1390,7 @@ func (f *fctx) directCall(e *entry, selfRecv, recv expr, args []ast.Expr, env ma
 		if !recv.classObj { // a class object behind its interface: the constraint is asserted, as decision 234 does
 			self = &ast.TypeAssertExpr{X: callOf(leaf("any"), self), Type: &ast.IndexExpr{X: goExpr(e.Owner.selfName()), Index: ast.NewIdent("any" + comma(strings.Join(f.c.moduleCallArgs(bound), ", ")))}}
 		}
-		return freeCallN(freeFuncName(e.M), moduleSelfArgs(e.Owner, f.c.moduleCallArgs(bound)), self, args), true
+		return freeCall(freeFuncName(e.M), moduleSelfArgs(e.Owner, f.c.moduleCallArgs(bound)), self, args), true
 	}
 	listed := args
 	if len(args) == 1 && noGo(args[0]) { // an empty argument list's text was no argument
@@ -1408,7 +1403,7 @@ func (f *fctx) directCall(e *entry, selfRecv, recv expr, args []ast.Expr, env ma
 		return x, true
 	}
 	if exactMetaCall(recv, e.M) {
-		return staticCallX(e.M, f.typeArgs(e.M, recv.typ, env), nodeOf(selfRecv), args), true
+		return staticCall(e.M, f.typeArgs(e.M, recv.typ, env), nodeOf(selfRecv), args), true
 	}
 	return nil, false
 }

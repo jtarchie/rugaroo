@@ -47,14 +47,14 @@ func (f *fctx) genSplatArray(n *parser.ArrayNode, elemT, hint Type) expr {
 				// `[f, parent, *siblings]`: Formula elements into an Array[Formula?] convert one by one, as a lone element would
 				x := f.newTmp()
 				f.emitStmt(&ast.RangeStmt{Key: leaf("_"), Value: goExpr(x), Tok: token.DEFINE, X: selX(&ast.ParenExpr{X: xOf(parts[i])}, "s"), Body: &ast.BlockStmt{}})
-				f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(out), "s")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("append", "", selX(goExpr(out), "s"), f.coerceX(el, expr{x: goExpr(x), typ: pt}, elemT))}})
+				f.emitStmtIn("\t", &ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(out), "s")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("append", "", selX(goExpr(out), "s"), f.coerce(el, expr{x: goExpr(x), typ: pt}, elemT))}})
 				f.closeBlock()
 				continue
 			}
-			f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(out), "s")}, Tok: token.ASSIGN, Rhs: []ast.Expr{spreadCall(leaf("append"), selX(goExpr(out), "s"), selX(&ast.ParenExpr{X: f.coerceX(el, parts[i], at)}, "s"))}})
+			f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(out), "s")}, Tok: token.ASSIGN, Rhs: []ast.Expr{spreadCall(leaf("append"), selX(goExpr(out), "s"), selX(&ast.ParenExpr{X: f.coerce(el, parts[i], at)}, "s"))}})
 			continue
 		}
-		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(out), "s")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("append", "", selX(goExpr(out), "s"), f.coerceX(el, parts[i], elemT))}})
+		f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(out), "s")}, Tok: token.ASSIGN, Rhs: []ast.Expr{goCall("append", "", selX(goExpr(out), "s"), f.coerce(el, parts[i], elemT))}})
 	}
 	return expr{x: goExpr(out), typ: at}
 }
@@ -67,14 +67,14 @@ func (f *fctx) splatToArray(el parser.Node, sp *parser.SplatNode, e expr) expr {
 	}
 	spread := func(v expr) expr {
 		if c, ok := v.typ.(TClass); ok && f.c.isDelegator(c.C) { // its object's to_a, at run time (Homebrew's LazyObject)
-			return expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: leaf("any")}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: goCall("rbSplatObj", "", f.coerceX(sp, v, TAny{}))}}}}}, typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
+			return expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: leaf("any")}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: goCall("rbSplatObj", "", f.coerce(sp, v, TAny{}))}}}}}, typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
 		}
 		if c, ok := v.typ.(TClass); ok && c.C.lookup("to_a") == nil {
 			return expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: f.c.goTypeX(v.typ)}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: &ast.CompositeLit{Type: &ast.ArrayType{Elt: f.c.goTypeX(v.typ)}, Elts: []ast.Expr{xOf(v)}}}}}}}, typ: TClass{C: f.c.classes["Array"], Args: []Type{v.typ}}}
 		}
 		a := f.genMethodCall(el, v, "to_a", nil, nil)
 		if !isClass(a.typ, "Array") && f.lenient() && !isVoid(a.typ) { // a gem to_a that answers an Array or a tuple (a union): spread at run time
-			return expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: leaf("any")}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: goCall("rbSplatAny", "", f.coerceX(sp, a, TAny{}))}}}}}, typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
+			return expr{x: &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: leaf("any")}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: goCall("rbSplatAny", "", f.coerce(sp, a, TAny{}))}}}}}, typ: TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}}
 		}
 		if !isClass(a.typ, "Array") {
 			f.errorf(el, "*%s inside an array literal: %s#to_a is %s, not an Array", f.f.text(sp.Expression.GetLocation()), v.typ, a.typ)
@@ -114,7 +114,7 @@ func (f *fctx) splatToArray(el parser.Node, sp *parser.SplatNode, e expr) expr {
 			f.caseClause(goIdentOr(f.c.goType(m)))
 			f.indent++
 			a := member(m, sw)
-			f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(out), "s")}, Tok: token.ASSIGN, Rhs: []ast.Expr{spreadCall(leaf("append"), selX(goExpr(out), "s"), selX(&ast.ParenExpr{X: f.coerceX(el, a, at)}, "s"))}})
+			f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{selX(goExpr(out), "s")}, Tok: token.ASSIGN, Rhs: []ast.Expr{spreadCall(leaf("append"), selX(goExpr(out), "s"), selX(&ast.ParenExpr{X: f.coerce(el, a, at)}, "s"))}})
 			f.indent--
 		}
 		if slices.ContainsFunc(u.Members, isNil) {
@@ -208,7 +208,7 @@ func (f *fctx) genArray(n *parser.ArrayNode, expected Type) expr {
 		codes[i] = f.coerce(n.Elements[i], e, elemT)
 	}
 	t := TClass{C: f.c.classes["Array"], Args: []Type{elemT}}
-	return expr{x: &ast.ParenExpr{X: arrayLitX(f.c.goType(elemT), codes)}, typ: t}
+	return expr{x: &ast.ParenExpr{X: arrayLit(f.c.goType(elemT), codes)}, typ: t}
 }
 
 // genOperand is genExpr for one of several operands. A call that only answers nil has no Go value and runs as a
@@ -321,7 +321,7 @@ func (f *fctx) genHash(n parser.Node, elements []parser.Node, expected Type) exp
 			f.pinExprs(mark, done)
 			if f.lenient() && isAny(h.typ) { // a gem's `new(**formula_hash)` of an untyped Hash: converted where it lands (decision 249)
 				anyHash := TClass{C: f.c.classes["Hash"], Args: []Type{TAny{}, TAny{}}}
-				h = withNode(f.coerceX(sp, h, anyHash), anyHash)
+				h = withNode(f.coerce(sp, h, anyHash), anyHash)
 			}
 			if ot, isO := h.typ.(TOpt); isO && f.lenient() && isClass(ot.Elem, "Hash") { // `**nil` passes no keywords
 				tmp := f.newTmp()
@@ -406,16 +406,23 @@ func joinOrAny(ts []Type) Type {
 }
 
 // arrayLit is a Go *Array literal of elems; Array is a struct holding its slice (decision 96).
-func arrayLit(elemGo string, elems []string) ast.Expr {
-	return arrayLitX(elemGo, goExprs(elems))
-}
-
-// arrayLitX is arrayLit with each element a node.
-func arrayLitX(elemGo string, elems []ast.Expr) ast.Expr {
+func arrayLit(elemGo string, elems []ast.Expr) ast.Expr {
 	if len(elems) == 0 {
 		return &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: goExpr(elemGo)}, Elts: []ast.Expr{}}}
 	}
 	return &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: &ast.IndexExpr{X: ast.NewIdent("Array"), Index: goExpr(elemGo)}, Elts: []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("s"), Value: &ast.CompositeLit{Type: &ast.ArrayType{Elt: goExpr(elemGo)}, Elts: elems}}}}}
+}
+
+// namesLit is an Array[String] or Array[Symbol] (elem) literal of names.
+func namesLit(elem string, names []string) ast.Expr {
+	elems := make([]ast.Expr, len(names))
+	for i, n := range names {
+		elems[i] = strLit(n)
+		if elem == "Symbol" {
+			elems[i] = callOf(id("Symbol"), elems[i])
+		}
+	}
+	return arrayLit(elem, elems)
 }
 
 // nilSlotLiteral is an Array literal of two or more elements, at least one a literal nil and every other one an

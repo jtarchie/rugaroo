@@ -468,10 +468,9 @@ func subclassesOf(k *Class) []*Class {
 
 // callsInitialize: some code runs initialize on an object already made (`def reset = initialize`, `send(:initialize)`).
 func (c *Compiler) callsInitialize() bool {
-	if c.initCalled == 0 {
-		c.initCalled = 1
-		for _, uf := range c.allCode() {
-			if anyNode(uf.Root, func(n parser.Node) bool {
+	return c.initCalled.get(func() bool {
+		return slices.ContainsFunc(c.allCode(), func(uf *File) bool {
+			return anyNode(uf.Root, func(n parser.Node) bool {
 				switch n := n.(type) {
 				case *parser.CallNode:
 					return n.Name == "initialize"
@@ -481,13 +480,9 @@ func (c *Compiler) callsInitialize() bool {
 					return n.Unescaped.Value == "initialize"
 				}
 				return false
-			}) {
-				c.initCalled = 2
-				break
-			}
-		}
-	}
-	return c.initCalled == 2
+			})
+		})
+	})
 }
 
 // quietCalls are the receiverless core calls that neither freeze self nor keep it.

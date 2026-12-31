@@ -3,6 +3,7 @@ package compiler
 import (
 	"go/ast"
 	"go/token"
+	"slices"
 
 	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
@@ -46,7 +47,7 @@ func (f *fctx) genRaise(n *parser.CallNode) expr {
 			f.c.noteDyn("new")
 			k := f.genExpr(args[0], nil)
 			msg := f.genExpr(args[1], f.cls("String"))
-			val = expr{x: goCall("rbRaiseValue", "", f.coerceX(args[0], k, TAny{}), f.coerceX(args[1], msg, TAny{})), typ: TClass{C: exc}}
+			val = expr{x: goCall("rbRaiseValue", "", f.coerce(args[0], k, TAny{}), f.coerce(args[1], msg, TAny{})), typ: TClass{C: exc}}
 		case cls == nil:
 			// `raise err, msg[, backtrace]`: Exception#exception(msg), a copy of err with msg (decision 241)
 			e := f.raiseObject(args[0])
@@ -109,7 +110,7 @@ func (f *fctx) raiseOne(n, arg parser.Node, exc *Class) expr {
 	}
 	if (isAny(a.typ) || isUnion(a.typ)) && f.dynRaise() { // an untyped (or mixed) class, message or exception, decided at run time (decision 233)
 		f.c.noteDyn("new")
-		return expr{x: goCall("rbRaiseValue", "", f.coerceX(arg, a, TAny{}), leaf("nil")), typ: TClass{C: exc}}
+		return expr{x: goCall("rbRaiseValue", "", f.coerce(arg, a, TAny{}), leaf("nil")), typ: TClass{C: exc}}
 	}
 	f.errorf(arg, "raise needs an exception class, a String, or an exception object (got %s)", a.typ)
 	return expr{}
@@ -142,17 +143,15 @@ func bareRaiseOutside(n parser.Node, inRescue bool) bool {
 }
 
 func (c *Compiler) gemBareRaise() bool {
-	if c.bareRaise == 0 {
-		c.bareRaise = 1
-		for _, f := range c.programCode() {
-			if c.gemFile(f) && anyNode(f.Root, func(n parser.Node) bool {
+	return c.bareRaise.get(func() bool {
+		return slices.ContainsFunc(c.programCode(), func(f *File) bool {
+			if !c.gemFile(f) {
+				return bareRaiseOutside(f.Root, false)
+			}
+			return anyNode(f.Root, func(n parser.Node) bool {
 				call, ok := n.(*parser.CallNode)
 				return ok && call.Name == "raise" && call.Receiver == nil && call.Arguments == nil
-			}) || !c.gemFile(f) && bareRaiseOutside(f.Root, false) {
-				c.bareRaise = 2
-				break
-			}
-		}
-	}
-	return c.bareRaise == 2
+			})
+		})
+	})
 }

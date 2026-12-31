@@ -159,7 +159,7 @@ func (f *fctx) genFlagReturn(n *parser.ReturnNode) bool {
 	switch {
 	case f.ret != nil && !isVoid(f.ret):
 		fl.hasVal = true
-		f.assignTo(goExpr(fl.val), f.coerceSiteX("ret", n, e, f.ret))
+		f.assignTo(goExpr(fl.val), f.coerceSite("ret", n, e, f.ret))
 	case n.Arguments != nil:
 		f.emitExprStmt(n, e)
 	}

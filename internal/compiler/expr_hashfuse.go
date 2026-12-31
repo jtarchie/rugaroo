@@ -36,8 +36,7 @@ func (f *fctx) fusePure(n parser.Node) bool {
 		*parser.FalseNode, *parser.LocalVariableReadNode, *parser.InstanceVariableReadNode, *parser.ConstantReadNode:
 		return true
 	case *parser.ParenthesesNode:
-		s, ok := n.Body.(*parser.StatementsNode)
-		return ok && len(s.Body) == 1 && f.fusePure(s.Body[0])
+		return f.fusePure(soleStmt(n.Body))
 	case *parser.CallNode:
 		args := callArgs(n)
 		if n.Name == "[]" {
@@ -96,25 +95,9 @@ func (f *fctx) genFusedSlot(n parser.Node, recv expr, ht TClass, key expr, op st
 	res, slot := f.newTmp(), f.newTmp()
 	f.varDecl(res, f.c.goType(v), nil)
 	// K and V spelled out: Go cannot infer K from a String key and a Hash[untyped, V] (rubocop's `names[name] += 1`)
-	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(slot)}, Tok: token.DEFINE, Rhs: []ast.Expr{callOf(&ast.IndexListExpr{X: ast.NewIdent("rbHashSlot"), Indices: []ast.Expr{f.c.goTypeX(ht.Args[0]), f.c.goTypeX(v)}}, xOf(recv), f.coerceX(n, key, ht.Args[0]))}}, &ast.BinaryExpr{X: goExpr(slot), Op: token.NEQ, Y: leaf("nil")})
-	f.indent++
-	saved := f.enterBlock()
-	val := f.genOp(n, expr{x: &ast.ParenExpr{X: &ast.StarExpr{X: goExpr(slot)}}, typ: v}, op, value)
-	f.assignTo(goExpr(res), f.coerceX(n, val, v))
-	f.exprStmt(methodCall(xOf(recv), "rbCheckFrozen"))
-	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{&ast.StarExpr{X: goExpr(slot)}}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(res)}})
-	f.leaveBlock(saved)
-	f.indent--
-	f.elseBlock()
-	f.indent++
-	saved = f.enterBlock()
-	m := miss()
-	f.assignTo(goExpr(res), f.coerceX(n, m, v))
-	f.leaveBlock(saved)
-	f.indent--
-	f.closeBlock()
-	f.discardStmt(goIdentOr(res)) // a statement's value is unused: wastedassign would flag the miss arm's store
-	return expr{x: goExpr(res), typ: v, done: true}
+	f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{goIdentOr(slot)}, Tok: token.DEFINE, Rhs: []ast.Expr{callOf(&ast.IndexListExpr{X: ast.NewIdent("rbHashSlot"), Indices: []ast.Expr{f.c.goTypeX(ht.Args[0]), f.c.goTypeX(v)}}, xOf(recv), f.coerce(n, key, ht.Args[0]))}}, &ast.BinaryExpr{X: goExpr(slot), Op: token.NEQ, Y: leaf("nil")})
+	at := &ast.StarExpr{X: goExpr(slot)}
+	return f.fuseArms(n, recv, res, &ast.ParenExpr{X: at}, at, v, op, value, miss)
 }
 
 // genFusedElem is `a[i] op= v` of an Array of Integers or Floats at an Integer index within it: one bounds test, then
@@ -130,24 +113,22 @@ func (f *fctx) genFusedElem(n parser.Node, recv expr, elem Type, idx expr, op st
 	} else {
 		f.openIf(&ast.AssignStmt{Lhs: []ast.Expr{i}, Tok: token.DEFINE, Rhs: []ast.Expr{headInit(idx.x)}}, &ast.BinaryExpr{X: goCall("uint64", "", i), Op: token.LSS, Y: goCall("uint64", "", goCall("len", "", selX(xOf(recv), "s")))})
 	}
-	f.indent++
-	saved := f.enterBlock()
-	val := f.genOp(n, expr{x: &ast.IndexExpr{X: selX(xOf(recv), "s"), Index: i}, typ: elem}, op, value)
-	f.assignTo(goExpr(res), f.coerceX(n, val, elem))
-	f.exprStmt(methodCall(xOf(recv), "rbCheckFrozen"))
-	f.emitStmt(&ast.AssignStmt{Lhs: []ast.Expr{&ast.IndexExpr{X: selX(xOf(recv), "s"), Index: i}}, Tok: token.ASSIGN, Rhs: []ast.Expr{goExpr(res)}})
-	f.leaveBlock(saved)
-	f.indent--
+	at := &ast.IndexExpr{X: selX(xOf(recv), "s"), Index: i}
+	return f.fuseArms(n, recv, res, at, at, elem, op, value, miss)
+}
+
+// fuseArms writes the if a fused op= opened: with the element there, `res = read op value` stored back at `at`; else miss.
+func (f *fctx) fuseArms(n parser.Node, recv expr, res string, read, at ast.Expr, typ Type, op string, value parser.Node, miss func() expr) expr {
+	f.arm(func() {
+		f.assignTo(goExpr(res), f.coerce(n, f.genOp(n, expr{x: read, typ: typ}, op, value), typ))
+		f.exprStmt(methodCall(xOf(recv), "rbCheckFrozen"))
+		f.assignTo(at, goExpr(res))
+	})
 	f.elseBlock()
-	f.indent++
-	saved = f.enterBlock()
-	m := miss()
-	f.assignTo(goExpr(res), f.coerceX(n, m, elem))
-	f.leaveBlock(saved)
-	f.indent--
+	f.arm(func() { f.assignTo(goExpr(res), f.coerce(n, miss(), typ)) })
 	f.closeBlock()
 	f.discardStmt(goIdentOr(res)) // a statement's value is unused: wastedassign would flag the miss arm's store
-	return expr{x: goExpr(res), typ: elem, done: true}
+	return expr{x: goExpr(res), typ: typ, done: true}
 }
 
 // genFusedIndexAssign: k must be pure because Ruby evaluates it twice, here once.
@@ -167,11 +148,7 @@ func (f *fctx) genFusedIndexAssign(n *parser.CallNode) (expr, bool) {
 	if !ok {
 		return expr{}, false
 	}
-	body, ok := paren.Body.(*parser.StatementsNode)
-	if !ok || len(body.Body) != 1 {
-		return expr{}, false
-	}
-	or, ok := body.Body[0].(*parser.OrNode)
+	or, ok := soleStmt(paren.Body).(*parser.OrNode)
 	if !ok {
 		return expr{}, false
 	}

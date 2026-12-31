@@ -279,10 +279,8 @@ func (c *Compiler) addDef(f *File, cls *Class, n *parser.DefNode, private bool, 
 			m.sig, m.arms = merged, sd.Overloads
 		}
 	}
-	if body, ok := n.Body.(*parser.StatementsNode); ok && f.goBodies() && len(body.Body) == 1 {
-		if _, ok := body.Body[0].(*parser.XStringNode); ok {
-			m.Kind = kindPrimitive
-		}
+	if _, ok := soleStmt(n.Body).(*parser.XStringNode); ok && f.goBodies() {
+		m.Kind = kindPrimitive
 	}
 	if cls == nil {
 		m.GoName = goFuncName(n.Name)
@@ -347,13 +345,13 @@ func blocklessGuard(n *parser.DefNode) parser.Node {
 		return nil
 	}
 	u, ok := body.Body[0].(*parser.UnlessNode)
-	if !ok || u.ElseClause != nil || u.Statements == nil || len(u.Statements.Body) != 1 {
+	if !ok || u.ElseClause != nil {
 		return nil
 	}
 	if p, ok := u.Predicate.(*parser.CallNode); !ok || p.Name != "block_given?" || p.Receiver != nil || p.Arguments != nil {
 		return nil
 	}
-	r, ok := u.Statements.Body[0].(*parser.ReturnNode)
+	r, ok := soleStmt(u.Statements).(*parser.ReturnNode)
 	if !ok || r.Arguments == nil || len(r.Arguments.Arguments) != 1 {
 		return nil
 	}

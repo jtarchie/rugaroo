@@ -54,6 +54,25 @@ module OverrideTests
     def hook = 3
   end
 
+  # overrides answering a Proc of their own class
+  class Maker
+    def maker = nil
+    def made = maker&.call(1)&.label.inspect
+    def label = "base"
+  end
+
+  class LeftMaker < Maker
+    #: () -> ^(Integer) -> self
+    def maker = ->(_n) { self }
+    def label = "left"
+  end
+
+  class RightMaker < Maker
+    #: () -> ^(Integer) -> self
+    def maker = ->(_n) { self }
+    def label = "right"
+  end
+
   module Extended
     def plug = nil
     def ident = plug || "anon"
@@ -467,6 +486,11 @@ module OverrideTests
 
     def test_hooks_nobody_reads
       assert_equal [[], [1, 2]], [Hooks.new.run, HooksSub.new.run]
+    end
+
+    def test_procs_answering_self
+      assert_equal ["nil", '"left"', '"right"'], [Maker.new, LeftMaker.new, RightMaker.new].map(&:made)
+      assert_equal "left", LeftMaker.new.maker.call(2).label
     end
 
     def test_by_name

@@ -97,7 +97,7 @@ func (f *fctx) genSuper(n parser.Node, args *parser.ArgumentsNode, forwarding bo
 	if e == nil && f.m.superBridge {
 		// the target depends on the includer: its bridge calls it (superBridges)
 		env := map[string]Type{"Self": f.selfType}
-		codes, _ := f.genArgsX(n, f.c.bridgeShape(f.m), env, f.superArgs(n, args, forwarding), nil)
+		codes, _ := f.genArgs(n, f.c.bridgeShape(f.m), env, f.superArgs(n, args, forwarding), nil)
 		ret := subst(f.m.Ret, env)
 		if f.m.Ret == nil && f.m.inferring { // while the method's own return is still being inferred, the super value is untyped (bindata's `v, p, q = super(...)`)
 			ret = TAny{}
@@ -137,7 +137,7 @@ func (f *fctx) genSuper(n parser.Node, args *parser.ArgumentsNode, forwarding bo
 		env[k] = v
 	}
 	env["Self"] = f.selfType
-	codes, restIdx := f.genArgsX(n, e.M, env, sargs, nil)
+	codes, restIdx := f.genArgs(n, e.M, env, sargs, nil)
 	if e.M.Block != nil {
 		blk := f.superBlock(n, e.M, env)
 		if restIdx >= 0 {
@@ -279,9 +279,9 @@ func (f *fctx) superBlock(n parser.Node, m *Method, env map[string]Type) ast.Exp
 func (f *fctx) superModuleCall(e *entry, codes []ast.Expr) ast.Expr {
 	o := f.owner
 	if mentionsVar(e.M.Ret) && !isSelfVar(e.M.Ret) || !f.c.needsIfaceSelf(o, e.Owner) {
-		return staticCallX(e.M, "", goIdentOr(f.selfCode), codes)
+		return staticCall(e.M, "", goIdentOr(f.selfCode), codes)
 	}
-	x := staticCallX(e.M, "["+ifaceSelf(o, e)+"]", goIdentOr(f.selfCode), codes)
+	x := staticCall(e.M, "["+ifaceSelf(o, e)+"]", goIdentOr(f.selfCode), codes)
 	if isSelfVar(e.M.Ret) {
 		x = goCall("rbAs", "[Self]", x, strLit("self")) // a call, so it stands as a statement too
 	}
@@ -363,7 +363,7 @@ func (f *fctx) genContainerSuper(n parser.Node, e *entry, args *parser.Arguments
 		}
 		targs = f.c.containerTargs(f.owner, st.Args)
 	}
-	codes, restIdx := f.genArgsX(n, e.M, env, f.superArgs(n, args, forwarding), nil)
+	codes, restIdx := f.genArgs(n, e.M, env, f.superArgs(n, args, forwarding), nil)
 	if e.M.Block != nil { // Thread#initialize's block (decisions 223, 239)
 		blk := f.superBlock(n, e.M, env)
 		if restIdx >= 0 {
@@ -427,7 +427,7 @@ func (f *fctx) superValueInit(n parser.Node, args *parser.ArgumentsNode, forward
 		sa := f.superArgs(n, args, forwarding)
 		for i, a := range sa {
 			if i < 2 {
-				sa[i] = &exprNode{Node: a, e: withNode(f.coerceX(a, f.genExpr(a, nil), TAny{}), TAny{})}
+				sa[i] = &exprNode{Node: a, e: withNode(f.coerce(a, f.genExpr(a, nil), TAny{}), TAny{})}
 			}
 		}
 		built := f.genMethodCall(n, base, "new", sa, nil)

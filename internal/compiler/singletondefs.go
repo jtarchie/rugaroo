@@ -170,8 +170,8 @@ func returnDefault(n parser.Node) (*parser.ReturnNode, parser.Node) {
 		return nil, nil
 	}
 	if paren, ok := n.(*parser.ParenthesesNode); ok {
-		if st, ok := paren.Body.(*parser.StatementsNode); ok && len(st.Body) == 1 {
-			n = st.Body[0]
+		if st := soleStmt(paren.Body); st != nil {
+			n = st
 		}
 	}
 	if ret, ok := n.(*parser.ReturnNode); ok {

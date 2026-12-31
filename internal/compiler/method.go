@@ -288,7 +288,7 @@ func (f *fctx) funcClosure(n parser.Node, params []Type, ret Type, call func(arg
 	case res.noreturn:
 		f.exprStmt(nodeOf(res))
 	default:
-		f.returnStmt(f.coerceX(n, res, ret))
+		f.returnStmt(f.coerce(n, res, ret))
 	}
 	body := b.String()
 	f.closures--
@@ -368,7 +368,7 @@ func (f *fctx) genBoundMethod(n parser.Node, recv expr, name string, public bool
 	self := srcIs(recv.x, f.selfCode)
 	if !self && methodDyn(recv.typ, f.lenient()) {
 		// a gem's union (`pattern.method(:convert)` after `respond_to?(:convert)`) is untyped here too (decision 244)
-		return f.genDynMethod(n, withNode(f.coerceX(n, recv, TAny{}), TAny{}), name, public)
+		return f.genDynMethod(n, withNode(f.coerce(n, recv, TAny{}), TAny{}), name, public)
 	}
 	e := f.resolve(recv.typ, name)
 	if e == nil {
@@ -542,9 +542,9 @@ func (f *fctx) genUnboundMethod(n parser.Node, recv expr, name string, public bo
 				if restIdx < 0 {
 					restIdx = len(codes)
 				}
-				codes = slices.Insert(codes, restIdx, "nil")
+				codes = slices.Insert(codes, restIdx, ast.Expr(leaf("nil")))
 			}
-			return withNode(staticCallX(m, "", nodeOf(r), leaves(codes...)), ft.Ret)
+			return withNode(staticCall(m, "", nodeOf(r), codes), ft.Ret)
 		}
 		saved := f.implicitCall
 		f.implicitCall = !public
@@ -838,7 +838,7 @@ func (f *fctx) methodOptProc(recv expr, ft TFunc) expr {
 	ps, typed, untyped := make([]string, n, n+1), make([]ast.Expr, n), make([]ast.Expr, n)
 	for i, p := range ft.Params {
 		a := "a" + strconv.Itoa(i)
-		ps[i], typed[i], untyped[i] = a+" "+f.c.goType(p), ast.NewIdent(a), f.coerceX(nil, expr{x: ast.NewIdent(a), typ: p}, TAny{})
+		ps[i], typed[i], untyped[i] = a+" "+f.c.goType(p), ast.NewIdent(a), f.coerce(nil, expr{x: ast.NewIdent(a), typ: p}, TAny{})
 	}
 	direct := callOf(&ast.ParenExpr{X: &ast.StarExpr{X: selX(m, "fn")}}, typed...)
 	list := ast.Expr(&ast.CompositeLit{Type: &ast.ArrayType{Elt: leaf("any")}, Elts: untyped})
@@ -849,7 +849,7 @@ func (f *fctx) methodOptProc(recv expr, ft TFunc) expr {
 	if isVoid(ft.Ret) {
 		lit = lineLit(head, ifThen(nil, none, exprS(direct), &ast.ReturnStmt{}), exprS(dyn))
 	} else {
-		lit = lineLit(head+" "+f.c.goType(ft.Ret), ifThen(nil, none, retX(direct)), retX(f.coerceX(nil, expr{x: dyn, typ: TAny{}}, ft.Ret)))
+		lit = lineLit(head+" "+f.c.goType(ft.Ret), ifThen(nil, none, retX(direct)), retX(f.coerce(nil, expr{x: dyn, typ: TAny{}}, ft.Ret)))
 	}
 	return expr{x: goCall("Ref", "", lit), typ: t}
 }
@@ -890,7 +890,7 @@ func (f *fctx) methodCallTyped(n parser.Node, recv expr, kind string, ft TFunc, 
 	if isVoid(ft.Ret) {
 		return expr{x: call.x, typ: ft.Ret}
 	}
-	return withNode(f.coerceX(n, call, ft.Ret), ft.Ret)
+	return withNode(f.coerce(n, call, ft.Ret), ft.Ret)
 }
 
 // unboundBind is UnboundMethod#bind on a typed one: a Method over F's other parameters, the receiver checked at compile time.
@@ -900,7 +900,7 @@ func (f *fctx) unboundBind(n parser.Node, recv expr, ft TFunc, args []parser.Nod
 	}
 	u := f.methodRecv(recv)
 	a := f.genExpr(args[0], ft.Params[0])
-	obj := withNode(f.coerceX(args[0], a, ft.Params[0]), ft.Params[0])
+	obj := withNode(f.coerce(args[0], a, ft.Params[0]), ft.Params[0])
 	obj.lit = a.lit && sameSrc(obj.x, a.x)
 	obj = f.methodRecv(obj)
 	rest := ft.Params[1:]
