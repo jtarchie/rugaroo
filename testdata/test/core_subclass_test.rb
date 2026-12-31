@@ -215,6 +215,42 @@ module CoreSubclassTests
       assert_equal [Str, Str, Tm], [Str.new("a").dup, Str.new("a").clone, Tm.at(0).dup].map(&:class)
     end
 
+    def test_an_array_subclass_beside_typed_arrays
+      a = Ary.new
+      a << 1 << 2
+      assert_equal [[1, 2, 3], [0, 1, 2], [5], [1, 5, 2]], [a + [3], [0] + a, [1, 5] - a, [1, 5] | a]
+      assert_equal [[1, 1], [2, 2]], a.zip([1, 2])
+      assert_equal [0, 1, 2], [0].concat(a)
+      s = Ary.new
+      s << "a" << "b"
+      assert_equal [%w[z a b], %w[a b c], "ab"], [["z"] + s, s + ["c"], s.join]
+    end
+
+    def test_an_array_subclass_of_rows
+      a = Ary.new
+      a << [1, 2] << [3, 4]
+      assert_equal [[[1, 3], [2, 4]], { 1 => 2, 3 => 4 }, [1, 2]], [a.transpose, a.to_h, a.assoc(1)]
+      b = Ary.new
+      b << 5 << 6
+      assert_equal [[5, 5], [6, 6]], [b, b].transpose
+    end
+
+    def test_a_hash_subclass_beside_typed_hashes
+      h = Hsh.new
+      h[:a] = 1
+      assert_equal [{ b: 2, a: 1 }, { a: 1, b: 2 }, { a: 1, z: 1 }], [{ b: 2 }.merge(h), h.merge({ b: 2 }), { **h, z: 1 }]
+      assert_operator({ a: 1 }, :<=, h)
+    end
+
+    def test_try_convert_answers_the_object
+      a = Ary.new
+      h = Hsh.new
+      l = [1]
+      assert_same a, Array.try_convert(a)
+      assert_same h, Hash.try_convert(h)
+      assert_same l, Array.try_convert(l)
+    end
+
     def test_nested_subclass_overrides
       assert_equal ["A!", "A?"], [Up.new("a"), Upper.new("a")].map(&:shout)
       assert Upper.new("a").is_a?(String)

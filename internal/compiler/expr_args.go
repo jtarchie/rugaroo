@@ -1245,7 +1245,13 @@ func (f *fctx) selfOverload(m *Method, owner *Class, name string, recvT Type, ar
 // selfTwin is selfOverload by the call's argument count and whether it has a block: the type graph picks the same
 // definition from them (decision 579).
 func (c *Compiler) selfTwin(m *Method, owner *Class, name string, recvT Type, argc int, block bool) *entry {
-	if !owner.selfDefs {
+	defs := owner
+	if t, ok := recvT.(TClass); ok && t.C == owner && owner.containerOwned(m.Owner) { // a `class MyA < Array` is asked as the Array it holds, for a method it leaves to Array
+		if in, ok := containerInst(t); ok {
+			defs, recvT = in.C, in
+		}
+	}
+	if !defs.selfDefs {
 		return nil
 	}
 	fits := func(x *Method) bool {
@@ -1258,7 +1264,7 @@ func (c *Compiler) selfTwin(m *Method, owner *Class, name string, recvT Type, ar
 	if m.SelfType != nil && fits(m) {
 		return nil
 	}
-	for _, x := range owner.methodSet() {
+	for _, x := range defs.methodSet() {
 		if isTwinName(x.M.Name, name) && fits(x.M) {
 			return owner.lookup(x.M.Name)
 		}
@@ -1279,6 +1285,9 @@ func optShape(pattern, actual Type) bool {
 		a, ok := actual.(TClass)
 		if !ok {
 			return true
+		}
+		if a.C != p.C && a.C.hashBase { // an Array of `class MyA < Array` is no Go *Array[*Array[U]]
+			return false
 		}
 		for i := range min(len(p.Args), len(a.Args)) {
 			if !optShape(p.Args[i], a.Args[i]) {

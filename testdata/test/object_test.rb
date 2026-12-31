@@ -8839,5 +8839,24 @@ module ObjectTests
       assert_equal [msg, msg], [frozen_message { e.set_backtrace(["x"]) }, frozen_message { e.exception("b") }]
       assert_equal "RuntimeError: a", frozen_message { raise e }
     end
+
+    #: (Integer) -> untyped
+    def class_counting(from)
+      Class.new do
+        n = from
+        n += 1
+        [10].each { |x| n, @last = n + x, x }
+        n ||= 0
+        @total = n
+        class << self
+          attr_reader :total, :last
+        end
+      end
+    end
+
+    def test_class_new_block_writes_its_own_locals
+      k = class_counting(1)
+      assert_equal [12, 10], [k.total, k.last]
+    end
   end
 end

@@ -7,6 +7,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -15,13 +16,12 @@ import (
 // takes the entries of its own package only and the rest are added when the program starts, so a package's text does not
 // change with the packages above it (#304).
 
-// subclassLists finds the lists of subclasses in the descriptors of gem and user classes: a parent's names its children, which
-// their packages import it for. deps leaves them out, and raiseLists moves those that name a package above to package main. The
-// prelude's descriptors are in package main already when they name a class above them (lift).
+// subclassLists finds the lists of subclasses in the classes' descriptors: a parent's names its children, which their packages
+// import it for. deps leaves them out, and raiseLists moves those that name a package above to package main.
 func (s *splitter) subclassLists() {
 	for _, d := range s.decls {
 		lit := varLit(d)
-		if lit == nil || d.owner == "" {
+		if lit == nil {
 			continue
 		}
 		if t, ok := lit.Type.(*ast.Ident); !ok || t.Name != "rbClassDesc" {
@@ -70,12 +70,35 @@ func (s *splitter) raiseLists() {
 			if _, list := s.lists[kv]; !ok || !list {
 				continue
 			}
-			s.deps(kv.Value, func(x *decl) {
-				if x.unit != d.unit && !g[d.unit][x.unit] {
-					s.lists[kv] = true
-				}
-			})
+			above := func(n ast.Node) bool {
+				return s.firstAbove(n, func(u string) bool { return u == d.unit || d.unit != rtUnit && g[d.unit][u] }) != nil
+			}
+			if !above(kv.Value) {
+				continue
+			}
+			s.lists[kv] = true
+			if l, ok := kv.Value.(*ast.CompositeLit); ok && s.stable(d.unit) { // its text keeps what is not above it, whatever is
+				s.keepBelow(l, above)
+			}
 		}
+	}
+}
+
+// keepBelow drops the elements of a raised list that name a package above, when some do not.
+func (s *splitter) keepBelow(l *ast.CompositeLit, above func(ast.Node) bool) {
+	drops := map[ast.Node]token.Pos{}
+	for i, e := range l.Elts {
+		if above(e) {
+			to := l.Rbrace
+			if i+1 < len(l.Elts) {
+				to = l.Elts[i+1].Pos()
+			}
+			drops[e] = to
+		}
+	}
+	if len(drops) < len(l.Elts) {
+		s.partial[l] = true
+		maps.Copy(s.drop, drops)
 	}
 }
 
@@ -105,8 +128,9 @@ func (s *splitter) cut(d *decl, kv *ast.KeyValueExpr) edit {
 }
 
 // writeLists writes package main's init that sets the raised lists.
-func (s *splitter) writeLists(f *outFile) {
+func (s *splitter) writeLists(hooks *hookFiles) {
 	var b bytes.Buffer
+	imports := map[string]bool{}
 	for _, d := range s.decls {
 		lit := varLit(d)
 		if lit == nil {
@@ -118,11 +142,13 @@ func (s *splitter) writeLists(f *outFile) {
 				continue
 			}
 			key := kv.Key.(*ast.Ident).Name
-			fmt.Fprintf(&b, "\t%s.%s = %s\n", s.qualified(d.objs[0], mainUnit, f.imports), cmp.Or(s.member[key], key),
-				s.text(s.off(kv.Value.Pos()), s.off(kv.Value.End()), d, mainUnit, f.imports))
+			fmt.Fprintf(&b, "\t%s.%s = %s\n", s.qualified(d.objs[0], mainUnit, imports), cmp.Or(s.member[key], key),
+				s.text(s.off(kv.Value.Pos()), s.off(kv.Value.End()), d, mainUnit, imports))
 		}
 	}
 	if b.Len() > 0 {
+		f := hooks.of(mainUnit)
+		maps.Copy(f.imports, imports)
 		f.body.WriteString("\n// The subclasses of classes in the packages below, newest first over the whole program.\nfunc init() {\n" + b.String() + "}\n")
 	}
 }
@@ -134,6 +160,11 @@ func (s *splitter) gemUnits() map[string]bool {
 		u := s.unitOf(c)
 		was, seen := gems[u]
 		gems[u] = s.gemClass(c) && (was || !seen)
+	}
+	for _, d := range s.decls { // a gem of functions alone
+		if _, seen := gems[d.unit]; !seen && d.unit == s.mergedUnit(gemOf(d.file)) {
+			gems[d.unit] = true
+		}
 	}
 	gems[mainUnit] = false
 	return gems
@@ -375,8 +406,8 @@ var %[4]s = [...]string{%[5]s}
 			continue
 		}
 		f := get(s.dir(u) + "0_literals.go")
-		s.importUnit(rtUnit, f.imports)
-		fmt.Fprintf(&f.body, "\nvar _ = %s.%s([]string{%s})\n", s.idents[rtUnit], add, lines(lits))
+		s.importUnit(rtUnit, u, f.imports)
+		fmt.Fprintf(&f.body, "\nvar _ = %s.%s([]string{%s})\n", s.alias(rtUnit, u), add, lines(lits))
 	}
 }
 

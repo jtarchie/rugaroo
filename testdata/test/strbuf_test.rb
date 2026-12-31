@@ -612,4 +612,22 @@ module StrbufTests
       assert_equal "abbc", v.squeeze!("a-z", "^b", "^d")
     end
   end
+
+  # `||=` through an attribute writer whose variable starts nil keeps the object it was given.
+  class SbNilWriter
+    attr_accessor :out
+
+    def initialize = @out = nil
+  end
+
+  class NilWriterTest < Minitest::Test
+    def test_or_assign_keeps_the_object
+      o = SbNilWriter.new
+      o.out ||= +"a"
+      k = o.out
+      o.out << "b"
+      o.out ||= +"z"
+      assert_equal %w[ab ab], [o.out, k]
+    end
+  end
 end

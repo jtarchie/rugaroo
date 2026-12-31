@@ -28,11 +28,11 @@ class Array < Object
     a
   end
 
-  # An Array's elements as an untyped Array, else nil.
+  # An Array (or a subclass's object) itself, else nil.
   #: (untyped) -> untyped
   def self.__try_array(obj) = %x{
-    if a, ok := rbUnbox(obj).(Array_Any); ok {
-      return a._ToAny()
+    if _, ok := rbUnbox(obj).(Array_Any); ok {
+      return obj // itself: a subclass's object, or one the caller changes
     }
     return nil
   }

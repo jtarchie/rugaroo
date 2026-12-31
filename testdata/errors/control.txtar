@@ -112,6 +112,13 @@ n = 0
 while b && n < 2
   n += 1
 end
+-- own_abort_is_no_exit.rb --
+# warning: main.rb:6: + called on possibly-nil Integer (raises NoMethodError on nil)
+def abort(msg) = puts(msg)
+x = 5 #: Integer?
+x = nil if ARGV.empty?
+abort("none") if x.nil?
+puts x + 1
 -- narrowing_dropped_by_reassign.rb --
 # warning: main.rb:5: + called on possibly-nil Integer (raises NoMethodError on nil)
 x = 5 #: Integer?

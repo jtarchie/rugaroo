@@ -314,6 +314,19 @@ func (f *fctx) unnarrow(name string) {
 	}
 }
 
+// quits reports a branch that never falls out of its end: one that terminates, or ends in Kernel's exit or abort, after
+// which Go still wants a return (terminates is about that).
+func (c *Compiler) quits(st *parser.StatementsNode) bool {
+	if terminates(st) {
+		return true
+	}
+	if st == nil || len(st.Body) == 0 {
+		return false
+	}
+	n, ok := st.Body[len(st.Body)-1].(*parser.CallNode)
+	return ok && kernelRecv(n) && (n.Name == "exit" || n.Name == "abort") && !c.userDefines(n.Name)
+}
+
 // guardNarrowing is what an early-exit guard proves about the statements
 // after it: `return x unless cond` narrows like `if cond`, and
 // `return if x.nil?` narrows x to non-nil.
@@ -321,11 +334,11 @@ func (f *fctx) guardNarrowing(s parser.Node) []narrowInfo {
 	var ns []narrowInfo
 	switch s := s.(type) {
 	case *parser.UnlessNode:
-		if s.ElseClause == nil && terminates(s.Statements) {
+		if s.ElseClause == nil && f.c.quits(s.Statements) {
 			f.probe(func() { _, ns = f.condX(s.Predicate) })
 		}
 	case *parser.IfNode:
-		if s.Subsequent != nil || !terminates(s.Statements) {
+		if s.Subsequent != nil || !f.c.quits(s.Statements) {
 			return nil
 		}
 		call, ok := s.Predicate.(*parser.CallNode)

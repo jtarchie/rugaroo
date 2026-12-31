@@ -548,7 +548,7 @@ func (f *fctx) coerceClassX(n parser.Node, e expr, to TClass) ast.Expr {
 	}
 	if ec, ok := e.typ.(TClass); ok && ec.C.hashBase && ec.C.embedder().Super == to.C { // a @go_type subclass where its base is wanted: the embedded base
 		f.noteHeldAsBase(ec.C)
-		if f.lenient() && slices.ContainsFunc(to.Args, func(a Type) bool { return !isAny(a) }) { // Array[any] inside, Array[String] wanted (Homebrew's NamedArgs < Array with a fixed Elem): converted at run time
+		if in, ok := containerInst(ec); ok && f.c.goType(in) != f.c.goType(to) { // Array[any] inside, Array[String] wanted (`["a"] + my_array`, Homebrew's NamedArgs < Array with a fixed Elem): converted at run time
 			return callOf(&ast.IndexExpr{X: leaf("rbAs"), Index: f.c.goTypeX(to)}, goCall("any", "", embeddedSuper(ec.C, e.x)), strLit(to.String()))
 		}
 		return embeddedSuper(ec.C, e.x)

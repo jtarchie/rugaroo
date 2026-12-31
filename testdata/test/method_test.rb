@@ -1058,4 +1058,62 @@ module MethodTests
       assert_equal [[1, 2], [4, 7]], @log
     end
   end
+
+  # Decision 414: a yield last in the block of a core method that takes its block's value is a used value.
+  class YieldInValueBlockTest < Minitest::Test
+    def bump!(h)
+      h.transform_values! { |v| yield v }
+    end
+
+    def rename!(h)
+      h.transform_keys! { |k| yield k }
+    end
+
+    def cut(xs)
+      xs.slice_before { |v| yield v }
+    end
+
+    def cut_after(xs)
+      xs.slice_after { |v| yield v }.to_a
+    end
+
+    def runs(xs)
+      xs.chunk { |v| yield v }.to_a
+    end
+
+    def matching(xs, pat)
+      xs.grep(pat) { |v| yield v }
+    end
+
+    def others(xs, pat)
+      xs.grep_v(pat) { |v| yield v }
+    end
+
+    def ends(xs)
+      xs.minmax { |a, b| yield a, b }
+    end
+
+    def numbered(xs)
+      xs.map.with_index(1) { |v, i| yield v, i }
+    end
+
+    def numbered_each(xs)
+      xs.each.with_index(1) { |v, i| yield v, i }
+    end
+
+    def test_values
+      assert_equal({ a: 2 }, bump!({ a: 1 }) { |v| v + 1 })
+      assert_equal({ aa: 1 }, rename!({ a: 1 }) { |k| :"#{k}#{k}" })
+      assert_equal [[1], [2, 3]], cut([1, 2, 3]) { |v| v == 2 }.to_a
+      assert_equal [[1, 2], [3]], cut_after([1, 2, 3]) { |v| v == 2 }
+      assert_equal [[false, [1]], [true, [2]]], runs([1, 2]) { |v| v == 2 }
+      assert_equal %w[az], matching(%w[a b], /a/) { |v| v + "z" }
+      assert_equal %w[bz], others(%w[a b], /a/) { |v| v + "z" }
+      assert_equal [3, 1], ends([1, 2, 3]) { |a, b| b <=> a }
+      assert_equal [5, 12], numbered([5, 6]) { |v, i| v * i }
+      seen = []
+      numbered_each([5, 6]) { |v, i| seen << (v * i) }
+      assert_equal [5, 12], seen
+    end
+  end
 end

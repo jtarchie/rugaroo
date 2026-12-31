@@ -23,6 +23,8 @@ type opFacts struct {
 	index  map[string]bool // the locals x of an x[...]
 	state  bool            // reads more than constants and the scope's own locals
 	hoists bool            // has a form codegen writes as statements
+
+	templates map[*parser.CallNode]*File // an ERB's `result` runs its template there
 }
 
 // arithmetic are the operators codegen writes as Go's own, or runs once their operands are done.
@@ -44,8 +46,8 @@ var quietCore = setOf("size", "length", "count", "empty?", "any?", "all?", "none
 var coreChanges = setOf("<<", "[]=", "push", "append", "pop", "shift", "unshift", "prepend", "insert", "concat", "delete", "delete_at", "delete_if", "clear",
 	"replace", "store", "update", "add", "write", "print", "puts", "next", "gets", "read")
 
-func factsOf(n parser.Node) *opFacts {
-	o := &opFacts{reads: map[string]bool{}, bare: map[string]bool{}, writes: map[string]bool{}, calls: map[string]bool{}}
+func (c *Compiler) factsOf(n parser.Node) *opFacts {
+	o := &opFacts{templates: c.erbSnippets, reads: map[string]bool{}, bare: map[string]bool{}, writes: map[string]bool{}, calls: map[string]bool{}}
 	o.walk(n, true)
 	return o
 }
@@ -142,6 +144,7 @@ func (o *opFacts) walk(n parser.Node, bare bool) {
 		below = bare
 	case *parser.CallNode:
 		o.call(x)
+		o.template(x)
 		below = bare && arithmetic[x.Name]
 		if below && x.Arguments != nil {
 			for _, a := range x.Arguments.Arguments {
@@ -175,6 +178,18 @@ func (o *opFacts) walk(n parser.Node, bare bool) {
 	for _, ch := range n.CompactChildNodes() {
 		o.walk(ch, below)
 	}
+}
+
+// template adds what an ERB's template does at x, its `result` call.
+func (o *opFacts) template(x *parser.CallNode) {
+	t := o.templates[x]
+	if t == nil || t.Root == nil {
+		return
+	}
+	for _, st := range t.Root.Statements.Body {
+		o.walk(st, false)
+	}
+	o.hoists = true
 }
 
 // attr is `x.name op= v`: the reader and the writer, whose ivar is @name when it is an attr_accessor's.
@@ -243,7 +258,7 @@ func (c *Compiler) defGraph() *callGraph {
 		writes: map[string]map[string]bool{}, pairs: map[parser.Node][]opPair{}, held: map[parser.Node]bool{}}
 	bodies := map[string][]*opFacts{}
 	add := func(name string, body parser.Node) {
-		o := factsOf(body)
+		o := c.factsOf(body)
 		if name != "call" {
 			g.defs[name] = true
 		}
@@ -599,7 +614,7 @@ func (f *fctx) opPairs(n parser.Node, ops []orderedOp) []opPair {
 	}
 	facts := make([]*opFacts, len(ops))
 	for i, op := range ops {
-		facts[i] = factsOf(op.node)
+		facts[i] = f.c.factsOf(op.node)
 	}
 	var out []opPair
 	for i := len(ops) - 2; i >= 0; i-- {
@@ -749,7 +764,7 @@ func (f *fctx) holdLeft(n, left parser.Node, e expr, right parser.Node) expr {
 	g := f.c.defGraph()
 	hold, ok := g.held[n]
 	if !ok {
-		l, r := factsOf(left), factsOf(right)
+		l, r := f.c.factsOf(left), f.c.factsOf(right)
 		if f.mayRebind(g, r, l) || r.hoists && l.state && g.effect(r) {
 			hold = true
 		}

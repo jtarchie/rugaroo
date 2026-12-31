@@ -641,5 +641,64 @@ module EncodingTests
       assert_equal :finished, ec.primitive_convert(more, dst)
       assert_equal [97, 0, 66, 48], dst.bytes
     end
+
+    #: (IO | File) -> Array[Array[Integer]]
+    def char_bytes(io)
+      out = [] #: Array[Array[Integer]]
+      io.each_char { |c| out << c.bytes }
+      out
+    end
+
+    def test_getc_keeps_bytes_that_are_not_utf8
+      Dir.mktmpdir do |dir|
+        path = File.join(dir, "raw.bin")
+        { "\xFFab" => [[255], [97], [98]], # each bad byte alone
+          "\xC3\xA9\xA9" => [[195, 169], [169]],
+          "\xE3\x81x" => [[227], [129], [120]],
+          "\xE3\xE3\x81\x82" => [[227], [227, 129, 130]],
+          "\xED\xA0\x80" => [[237], [160], [128]],
+          "\xF0\x9F\x98" => [[240, 159, 152]] }.each do |s, want| # the file ends inside a character
+          File.binwrite(path, s)
+          assert_equal want, File.open(path) { |f| char_bytes(f) }
+          assert_equal want, File.open(path) { |f| [].tap { |a| a << f.readchar.bytes until f.eof? } }
+          assert_equal want, File.open(path, "rb:UTF-8") { |f| char_bytes(f) }
+          alone = s.bytes.map { |b| [b] }
+          assert_equal alone, File.open(path, "rb") { |f| char_bytes(f) }
+          assert_equal alone, File.open(path, "r:ISO-8859-1") { |f| char_bytes(f) }
+          assert_equal alone, File.open(path) { |f| char_bytes(f.binmode) }
+        end
+      end
+    end
+
+    def test_ungetc_of_raw_bytes
+      Dir.mktmpdir do |dir|
+        path = File.join(dir, "raw.bin")
+        File.binwrite(path, "\xFFa\xE3\x81\x82")
+        File.open(path) do |f|
+          f.ungetc(f.readchar)
+          assert_equal [255], f.readchar.bytes
+          f.ungetc(233)
+          assert_equal "é", f.readchar
+          f.binmode
+          f.ungetc("xy")
+          f.binmode # what ungetc put back stays
+          assert_equal %w[x y a], [f.readchar, f.readchar, f.readchar]
+          f.ungetc(200)
+          assert_equal [[200], [227], [129], [130]], char_bytes(f)
+        end
+      end
+    end
+
+    def test_pipe_getc_of_raw_bytes
+      r, w = IO.pipe
+      w << "é\xFFa\xC3"
+      w.flush
+      assert_equal [[195, 169], [255], [97]], [r.readchar.bytes, r.readchar.bytes, r.readchar.bytes]
+      w << "\xA9"
+      w.close
+      assert_equal "é", r.getc
+      assert_nil r.getc
+      r.close
+    end
   end
 end

@@ -59,7 +59,7 @@ func (c *Compiler) markFreezers(z *freezable) bool {
 	}
 	live := c.liveDefs()
 	var sites []freezeSite
-	for _, uf := range c.userFiles {
+	for _, uf := range c.programCode() {
 		w := &freezeWalk{c: c, f: uf, live: live, spelled: map[parser.Node]bool{}, sameSelf: map[*parser.BlockNode]bool{}}
 		if !w.walk(uf.Root, false) {
 			return false
@@ -352,7 +352,7 @@ const frozenErrRaise = `panic(NewFrozenError(Ref("can't modify frozen " + String
 
 // namesReceiver: some code may ask a FrozenError for the object that was frozen.
 func (c *Compiler) namesReceiver() bool {
-	return slices.ContainsFunc(c.userFiles, func(uf *File) bool { return bytes.Contains(uf.Src, []byte("receiver")) })
+	return slices.ContainsFunc(c.allCode(), func(uf *File) bool { return bytes.Contains(uf.Src, []byte("receiver")) })
 }
 
 // flagged: owner's root carries the frozen flag.
@@ -470,7 +470,7 @@ func subclassesOf(k *Class) []*Class {
 func (c *Compiler) callsInitialize() bool {
 	if c.initCalled == 0 {
 		c.initCalled = 1
-		for _, uf := range c.userFiles {
+		for _, uf := range c.allCode() {
 			if anyNode(uf.Root, func(n parser.Node) bool {
 				switch n := n.(type) {
 				case *parser.CallNode:

@@ -149,7 +149,7 @@ func (c *Compiler) markIvarAskers() bool {
 	var calls []*parser.CallNode
 	var files []*File
 	inBlock := false // a block's self may be another object (instance_eval, instance_exec, a DSL): its graph self is the method's
-	for _, uf := range c.userFiles {
+	for _, uf := range c.programCode() {
 		anyNode(uf.Root, func(n parser.Node) bool {
 			switch n := n.(type) {
 			case *parser.CallNode:

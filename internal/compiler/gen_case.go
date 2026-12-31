@@ -740,7 +740,7 @@ func (f *fctx) heldArm(name ast.Expr, t Type, asIs bool) ast.Expr {
 // the arm's type, and whether _ToAny() gives the arm that type.
 func (f *fctx) whenClass(cls *Class) ([]string, Type, bool) {
 	f.testsAny(cls)
-	if f.keepsHeld(cls) && !f.c.isNumericMod(cls) { // the arm keeps the value untyped: it may be the program's subclass (decision 632)
+	if f.keepsHeld(cls) && !f.c.isNumericMod(cls) && !f.c.wideInteger(cls) { // the arm keeps the value untyped: it may be the program's subclass (decision 632)
 		return append([]string{f.c.isAGoType(cls)}, f.c.heldTypes(cls)...), TAny{}, false
 	}
 	switch {
@@ -756,7 +756,7 @@ func (f *fctx) whenClass(cls *Class) ([]string, Type, bool) {
 		return []string{cls.anyName()}, TClass{C: cls, Args: args}, true
 	case cls.universal: // nil is an Object too, but a nil interface misses `case any:`
 		return []string{f.c.goType(TClass{C: cls}), "nil"}, TClass{C: cls}, false
-	case cls.Name == "Integer" && f.c.classes["Bignum"] != nil: // a Bignum is an Integer to Ruby (decision 372); the arm keeps the value untyped
+	case f.c.wideInteger(cls): // a Bignum is an Integer to Ruby (decision 372); the arm keeps the value untyped
 		return []string{"Integer", "Bignum"}, TAny{}, false
 	case f.c.isNumericMod(cls): // its includers are the prelude's number classes, each a Go type of its own
 		var goTypes []string
