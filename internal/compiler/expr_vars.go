@@ -689,6 +689,15 @@ func (f *fctx) genLocalRead(n *parser.LocalVariableReadNode) expr {
 		return expr{x: leaf("nil"), typ: TNil{}, lit: true}
 	}
 	v := f.readLocal(n)
+	if f.pass == 1 && v.base == nil && isNil(v.typ) {
+		key := f.localKey(n.Name)
+		if t := f.laterTyped[key]; t != nil {
+			return expr{x: goExpr(v.goName), typ: t}
+		}
+		if f.nilReads != nil {
+			f.nilReads[key] = true
+		}
+	}
 	if f.pass == 2 && v.base == nil && isNil(v.typ) { // a local only ever nil: nil itself, whatever reads it (#309)
 		return expr{x: leaf("nil"), typ: TNil{}, lit: true}
 	}

@@ -294,20 +294,49 @@ func runRuby(ctx context.Context, args, env []string, stdout func(context.Cancel
 // loadPaths as `-I` directories, and returns the boot manifest. This executes
 // the program's load phase (decision 262).
 func Capture(ctx context.Context, entry string, loadPaths ...string) (*Manifest, error) {
+	return captureTwice(ctx, bootRun{gemfile: filepath.Dir(entry), entry: entry, args: []string{"--", entry}}, loadPaths) // "--": an entry named -x.rb is a file, not an option
+}
+
+// CaptureLoad is Capture for a test suite: files are required in order, as Ruby's `minitest` command does, and the run ends
+// there. Its at_exit blocks do not run, so neither do the tests: a failing one must not fail the compile, nor what a test
+// does happen at a compile (decision 636).
+func CaptureLoad(ctx context.Context, files []string, loadPaths ...string) (*Manifest, error) {
+	r := bootRun{gemfile: filepath.Dir(files[0]), entry: files[0]}
+	for _, f := range files {
+		abs, err := filepath.Abs(f)
+		if err != nil {
+			return nil, fmt.Errorf("boot: %w", err)
+		}
+		r.args = append(r.args, "-r", abs)
+	}
+	r.args = append(r.args, "-e", `RugarooBoot.dump(ENV["RUGAROO_BOOT_OUT"]); exit!(0)`)
+	return captureTwice(ctx, r, loadPaths)
+}
+
+// bootRun is what one boot runs: ruby's arguments after the hook and -I, the file errors name, and the directory whose
+// Gemfile applies.
+type bootRun struct {
+	gemfile, entry string
+	args           []string
+}
+
+// captureTwice captures r and leaves in the manifest how to do it again.
+func captureTwice(ctx context.Context, r bootRun, loadPaths []string) (*Manifest, error) {
 	start := time.Now()
-	m, err := capture(ctx, nil, entry, loadPaths...)
+	m, err := capture(ctx, nil, r, loadPaths)
 	if err != nil {
 		return nil, err
 	}
 	m.took = time.Since(start)
 	m.again = func(ctx context.Context, env ...string) (*Manifest, error) {
-		return capture(ctx, env, entry, loadPaths...)
+		return capture(ctx, env, r, loadPaths)
 	}
 	return m, nil
 }
 
 // capture is Capture with extra environment for the hook.
-func capture(ctx context.Context, extra []string, entry string, loadPaths ...string) (*Manifest, error) {
+func capture(ctx context.Context, extra []string, r bootRun, loadPaths []string) (*Manifest, error) {
+	entry := r.entry
 	dir, err := os.MkdirTemp("", "rugaroo-boot-")
 	if err != nil {
 		return nil, fmt.Errorf("boot: %w", err)
@@ -325,7 +354,7 @@ func capture(ctx context.Context, extra []string, entry string, loadPaths ...str
 	out := filepath.Join(dir, "manifest.json")
 	env := append(append(os.Environ(), "RUGAROO_BOOT_OUT="+out), extra...)
 	var args []string
-	if g := fallbackGemfile(filepath.Dir(entry)); g != "" { // the versions FindGems found; before the hook, which then records nothing of Bundler's own load
+	if g := fallbackGemfile(r.gemfile); g != "" { // the versions FindGems found; before the hook, which then records nothing of Bundler's own load
 		args = append(args, "-rbundler/setup")
 		env = append(env, "BUNDLE_GEMFILE="+g)
 	}
@@ -333,7 +362,7 @@ func capture(ctx context.Context, extra []string, entry string, loadPaths ...str
 	for _, lp := range loadPaths {
 		args = append(args, "-I", lp)
 	}
-	args = append(args, "--", entry) // "--": an entry named -x.rb is a file, not an option
+	args = append(args, r.args...)
 	stderr, err := runRuby(ctx, args, env, nil)
 	var read []string
 	if err != nil {

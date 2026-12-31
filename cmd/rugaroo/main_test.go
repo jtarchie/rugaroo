@@ -439,6 +439,8 @@ func TestProfileOutThenPGO(t *testing.T) {
 		{"./prof"},
 		{"build", "-pgo", "cpu.pprof", "-o", "opt", "main.rb"},
 		{"./opt"},
+		{"build", "-packages", "-profile-out", "packages.pprof", "-o", "packages", "main.rb"}, // the profiler is in internal/rt there
+		{"./packages"},
 	} {
 		name, args := cli, step
 		if strings.HasPrefix(step[0], "./") {
@@ -454,9 +456,11 @@ func TestProfileOutThenPGO(t *testing.T) {
 			t.Errorf("%v printed %q, MRI %q", step, out, want)
 		}
 	}
-	fi, err := os.Stat(filepath.Join(dir, "cpu.pprof"))
-	if err != nil || fi.Size() == 0 {
-		t.Errorf("no profile written: %v", err)
+	for _, name := range []string{"cpu.pprof", "packages.pprof"} {
+		fi, err := os.Stat(filepath.Join(dir, name))
+		if err != nil || fi.Size() == 0 {
+			t.Errorf("no %s written: %v", name, err)
+		}
 	}
 	opts, _, err := testBuildFlags([]string{"-profile-out", "p.out", "--pgo=" + filepath.Join(dir, "cpu.pprof"), "-v"})
 	if err != nil || opts.profile != "p.out" || opts.pgo != filepath.Join(dir, "cpu.pprof") {
@@ -511,5 +515,11 @@ func TestCompilerTinyGo(t *testing.T) {
 	var exit *exec.ExitError
 	if string(out) != "hi a false\n" || !errors.As(err, &exit) || exit.ExitCode() != 3 {
 		t.Errorf("tinygo build: stdout %q, %v; want \"hi a false\\n\", exit 3", out, err)
+	}
+}
+
+func TestBuildGOGC(t *testing.T) {
+	if small, huge := buildGOGC(14<<20), buildGOGC(90<<20); small != "400" || huge != "100" {
+		t.Errorf("GOGC %s for 14 MB, %s for 90 MB; want 400 and 100", small, huge)
 	}
 }

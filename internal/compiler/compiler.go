@@ -313,6 +313,8 @@ type bootFacts struct {
 	dmDefined        map[*parser.CallNode]bool             // the define_method calls boot's methods became defs from
 	valueCalls       map[string]int                        // names of calls whose value is used, 2 with a block (callValueUsed)
 	slotReads        map[string]int                        // overrideRead's calls
+	inherited        map[*Class][]*Class                   // inheritors' answers
+	inheritedAt      int                                   // classList's length when inherited was filled
 	heldAsBase       map[*Class]bool                       // the core subclasses a value of became its core value (heldasbase.go)
 	baseCalls        []baseCall                            // calls on a core class a subclass overrides
 	nameReads        map[string]bool                       // nameRead's names
