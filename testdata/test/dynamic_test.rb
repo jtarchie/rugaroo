@@ -4216,6 +4216,45 @@ module DynamicTests
       assert_equal [FrozenError, FrozenError, FrozenError], raised
     end
 
+    # a typed receiver whose argument only the run knows takes the method for that argument's class
+    def test_string_calls_by_the_arguments_class
+      s = "hello"
+      assert_equal %w[ll ll el e], [s[u(/l+/)], s[u("ll")], s[u(1..2)], s[u(1)]]
+      assert_equal [2, 2, 3], [s.index(u(/l/)), s.index(u("l")), s.rindex(u(/l/))]
+      assert_equal %w[heLlo heLLo heLLo], [s.sub(u(/l/), "L"), s.gsub(u(/l/), "L"), s.gsub(u("l"), "L")]
+      assert_equal [%w[l l], %w[l l]], [s.scan(u(/l/)), s.scan(u("l"))]
+      assert_equal [["he", "", "o"], %w[he lo], ["hello"]], [s.split(u(/l/)), s.split(u("l"), 2), s.split(u(nil))]
+      assert_equal [%w[he l lo], %w[hel l o]], [s.partition(u(/l/)), s.rpartition(u(/l/))]
+      assert_equal [true, true, true, false], [s.start_with?(u(/h/)), s.match?(u("h")), s.match?(u(/h/)), s.match?(u("x"))]
+      assert_equal ["el", "el"], [s.slice(u(1..2)), s.byteslice(u(1..2))]
+      raised = begin
+        s.sub(u(3), "")
+      rescue TypeError => e
+        e.class
+      end
+      assert_equal TypeError, raised
+    end
+
+    def test_an_untyped_value_no_container_can_hold
+      h = { a: 1 }
+      f = { 1.0 => 2 }
+      assert_equal [1, nil, nil], [h[u(:a)], h[u("a")], h[u(nil)]]
+      assert_equal [false, false, false, false, true], [h.key?(u("a")), h.include?(u(3)), h.member?(u(3)), h.value?(u("a")), h.value?(u(1))]
+      assert_nil h.delete(u("a"))
+      assert_equal [nil, 2, false], [f[u(1)], f[u(1.0)], f.key?(u(1))] # keys match by eql?
+      assert_equal [nil, false, false], [u(f)[1], u(f).key?(1), u(Set[1.0]).include?(1)]
+      h.default = 7
+      assert_equal 7, h[u("a")]
+      s = Set[1, 2]
+      assert_equal [false, false, true], [s.include?(u("a")), s === u("a"), s.include?(u(2))]
+      assert_equal Set[1, 2], s.delete(u("a"))
+      assert_equal Set[1, 2, 5], s.merge(u([5]))
+      assert_equal Set[2, 5], s.subtract(u([1]))
+      xs = [1, 2]
+      assert_equal [nil, 1, 1], [xs.index(u("a")), xs.index(u(2)), xs.find_index(u(2.0))]
+      assert_equal [nil, 2, [1]], [xs.delete(u("a")), xs.delete(u(2.0)), xs]
+    end
+
     # a pair rugaroo keeps as a tuple is the same element and key as an Array of its values
     def test_a_pair_is_its_array
       a = [] #: Array[untyped]

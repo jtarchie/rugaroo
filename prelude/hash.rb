@@ -359,6 +359,61 @@ class Hash < Object
   #: (K) -> bool
   def include?(k) = key?(k)
 
+  # The lookups of an untyped key where K is a type (decision 640): a value that is no K is no key.
+  #: (untyped) -> bool
+  def __key_q_dyn(k) = %x{
+    x, ok := rbKeyConv[K](k)
+    return Boolean(ok) && Hash_KeyQ(self, x)
+  }
+
+  #: (untyped) -> bool
+  def __has_key_q_dyn(k) = __key_q_dyn(k)
+
+  #: (untyped) -> bool
+  def __include_q_dyn(k) = __key_q_dyn(k)
+
+  #: (untyped) -> bool
+  def __member_q_dyn(k) = __key_q_dyn(k)
+
+  # A default proc would be called with, and may store, a key that is no K: rbAs raises there.
+  #: (untyped) -> V?
+  def __idx_dyn(k) = %x{
+    x, ok := rbKeyConv[K](k)
+    if !ok {
+      if self.defProc == nil {
+        return Hash_Default(self)
+      }
+      x = rbAs[K](k, "the Hash's key")
+    }
+    if v, ok := rbHashLookup(self, x); ok {
+      return &v
+    }
+    return nil
+  }
+
+  #: (untyped) -> V?
+  def __delete_dyn(k) = %x{
+    x, ok := rbKeyConv[K](k)
+    if !ok {
+      self.rbCheckFrozen()
+      return nil
+    }
+    return Hash_Delete(self, x)
+  }
+
+  #: (untyped) -> bool
+  def __value_q_dyn(v) = %x{
+    for i := int(self.head); i < len(self.ents); i++ {
+      if !rbGone(self.gone, i) && bool(rbEq(any(self.ents[i].v), v)) {
+        return true
+      }
+    }
+    return false
+  }
+
+  #: (untyped) -> bool
+  def __has_value_q_dyn(v) = __value_q_dyn(v)
+
   # Subset: every pair of self is in other, values by == (MRI's Hash#<=; rubocop's `@options > { cache: 'false' }`).
   #: (Hash[untyped, untyped]) -> bool
   def <=(other)

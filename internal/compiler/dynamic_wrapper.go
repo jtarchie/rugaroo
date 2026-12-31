@@ -965,17 +965,14 @@ func (c *Compiler) emitHashKeyMiss(f *fctx, m *Method, env map[string]Type, req 
 	} else if m.Owner != c.classes["Hash"] {
 		return
 	}
-	if !ok || req < 1 {
+	if !ok || req < 1 || m.Name == "[]" { // __idx_dyn asks itself: a default proc is no plain miss
 		return
 	}
 	t := subst(m.Params[0].Type, env)
 	if isAny(t) {
 		return
 	}
-	if m.Name == "[]" {
-		miss = "rbElem(Opt(Hash_Default[" + c.goType(env["K"]) + ", " + c.goType(env["V"]) + "](self)))"
-	}
-	f.openIf(&ast.ExprStmt{X: leaf("_, ok := rbConv[" + c.goType(t) + "](" + c.dynArg0() + ")")}, &ast.UnaryExpr{Op: token.NOT, X: leaf("ok")})
+	f.openIf(&ast.ExprStmt{X: leaf("_, ok := rbKeyConv[" + c.goType(t) + "](" + c.dynArg0() + ")")}, &ast.UnaryExpr{Op: token.NOT, X: leaf("ok")})
 	if strings.HasPrefix(m.Name, "delete") { // a frozen one refuses even what would change nothing
 		if m.Owner.RubyName == "Hash" {
 			f.emitStmtIn("\t", exprS(methodCall(leaf("self"), "rbCheckFrozen")))
@@ -1061,6 +1058,9 @@ func (c *Compiler) dynArgOf(m *Method, decl, t Type, i int) ast.Expr {
 func dynTwin(e *entry, req, opt int, other bool) *entry {
 	if req != 1 || opt != 0 || other || strings.HasPrefix(e.M.Name, "__") || e.M.Owner == nil {
 		return e
+	}
+	if e.M.Owner.RubyName == "Hash" && hashKeyMiss[e.M.Name] != "" && e.M.Name != "[]" || e.M.Owner.RubyName == "Set" && setMiss[e.M.Name] != "" {
+		return e // emitHashKeyMiss answered
 	}
 	if tw := e.M.Owner.lookup("__" + overloadBase(e.M.Name) + "_dyn"); tw != nil && tw.M.Owner == e.M.Owner && len(tw.M.Params) == 1 {
 		return &entry{M: tw.M, Owner: e.Owner, Env: e.Env, Entry: e.Entry}

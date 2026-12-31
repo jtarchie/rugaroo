@@ -104,6 +104,18 @@ func rbConv[T any](v any) (T, bool) {
 	return zero, false
 }
 
+// rbKeyConv is rbConv for a Hash's key or a Set's element, which match by eql?: 1 is no key of a Hash of Floats.
+func rbKeyConv[K any](v any) (K, bool) {
+	var zero K
+	if _, isInt := rbUnbox(v).(Integer); isInt {
+		switch any(zero).(type) {
+		case Float, *Float:
+			return zero, false
+		}
+	}
+	return rbConv[K](v)
+}
+
 // rbOptFrom converts an untyped value to a scalar's T? where generic code has only the pointer type: a converted
 // collection's String? values (Homebrew's `ruby_source_checksum: Hash[Symbol, String?]` from JSON data).
 func rbOptFrom[T any](zero T, v any) (T, bool) {

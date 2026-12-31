@@ -922,7 +922,7 @@ func (f *fctx) overload0(e *entry, recvT Type, args []parser.Node) *entry {
 	if r := owner.lookup(name + "same"); r != nil && len(args) >= 2 && f.sameArgs(r.M, args) {
 		return r // `assert_equal 3, h[:a]`: both sides one static type
 	}
-	if r := f.classOverload(m, owner, name, args); r != nil {
+	if r := f.classOverload(m, owner, recvT, name, args); r != nil {
 		return r
 	}
 	rest := slices.ContainsFunc(m.Params, func(p Param) bool { return p.Rest })
@@ -985,8 +985,11 @@ func twinName(k *Class) string {
 	return snake(k.RubyName)
 }
 
+// lookupOwners: the containers whose `_dyn` twins look an untyped value up among typed ones (decision 640).
+var lookupOwners = map[string]bool{"Hash": true, "Set": true, "Array": true}
+
 // classOverload is `__<name>_<class>` for the first argument's class (secondArgOverload adds the second's).
-func (f *fctx) classOverload(m *Method, owner *Class, name string, args []parser.Node) *entry {
+func (f *fctx) classOverload(m *Method, owner *Class, recvT Type, name string, args []parser.Node) *entry {
 	if !(len(args) >= 1 && !isSplat(args[0]) && classTwins(m.Name) && !optOn(owner, m) && slices.ContainsFunc(owner.methodSet(), func(x entry) bool { return isTwinName(x.M.Name, name) })) {
 		return nil
 	}
@@ -996,6 +999,9 @@ func (f *fctx) classOverload(m *Method, owner *Class, name string, args []parser
 		a.typ = o.Elem
 	}
 	if isAny(a.typ) && !isUnknown(a.typ) { // `Time.at(json["at"])`: a twin that asks the value's class at run time (decision 610)
+		if lookupOwners[owner.RubyName] && (len(args) != 1 || len(m.Params) == 0 || isAny(subst(m.Params[0].Type, f.resolve(recvT, m.Name).Env))) {
+			return nil // an untyped key needs no question asked
+		}
 		return owner.lookup(name + "dyn")
 	}
 	if c, ok := a.typ.(TClass); ok {
