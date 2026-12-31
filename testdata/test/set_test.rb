@@ -418,7 +418,10 @@ module SetTests
   # A String subclass's object is eql? to a String of the same text (decision 646).
   class SetWordTest < Minitest::Test
     #: (untyped) -> untyped
-    def u(x) = x
+    def words(x) = x
+
+    #: (untyped) -> untyped
+    def strings(x) = x
 
     def test_word_and_string
       r = Set[Word.new("ab")]
@@ -426,7 +429,7 @@ module SetTests
       assert_equal [1, true, false], [(r & Set["ab"]).size, r.intersect?(Set["ab"]), r.disjoint?(Set["ab"])]
       assert_equal [true, true, false], [r.include?("ab"), r == Set["ab"], r.include?("b")]
       assert_equal [true, true, true], [r.subset?(Set["ab"]), Set["ab"].superset?(r), Set["ab"].include?(Word.new("ab"))]
-      assert_equal "[Set[], Set[]]", [u(r) - Set["ab"], u(Set["ab"]) - r].inspect
+      assert_equal "[Set[], Set[]]", [words(r) - Set["ab"], strings(Set["ab"]) - r].inspect
       q = r.dup
       q.delete("ab")
       assert_empty q
