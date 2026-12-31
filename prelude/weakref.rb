@@ -38,8 +38,15 @@ class WeakRef < Object
     }
   end
 
+  # What a Delegator answers for the referent; RefError once it is gone.
   #: () -> String
-  def inspect = "#<WeakRef: #{weakref_alive? ? __getobj__.inspect : "(dead)"}>"
+  def to_s = __getobj__.to_s
+
+  #: () -> String
+  def inspect = __getobj__.inspect
+
+  #: (untyped) -> bool
+  def ==(other) = equal?(other) || __getobj__ == other
 
   # The untyped view a class switch asks for (rbClassOf): the fields do not depend on T.
   #: () -> WeakRef[untyped]

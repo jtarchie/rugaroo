@@ -14,7 +14,7 @@ import (
 // block runs, so the block runner writes the frame's last match first (decision 241); a String block anywhere skips the untyped to_s (decision 489).
 func (f *fctx) subBlockLastMatch(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) (expr, bool) {
 	b, ok := block.(*parser.BlockNode)
-	indexed := name == "__gsub_with_index" && len(args) == 2
+	indexed := name == "__indexed_gsub" && len(args) == 2
 	if !ok || !indexed && (name != "sub" && name != "gsub" || len(args) != 1) || !isClass(recv.typ, "String") {
 		return expr{}, false
 	}

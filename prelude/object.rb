@@ -290,8 +290,14 @@ class Object < BasicObject
 end
 
 module Comparable
+  # Object#<=> under a comparison: the object itself is equal, and nothing else compares.
   #: (self) -> Integer
-  def <=>(other) = raise(NotImplementedError)
+  def <=>(other) = %x{
+    if rbIdentical(self, other) {
+      return 0
+    }
+    panic(rbCmpErr(self, other))
+  }
 
   # MRI's Comparable#==: the same object, or `<=>` answering 0 (nil is not equal). An includer's own == wins, as in
   # MRI; without this, a gem class with only <=> (parser's Source::Range) compared by identity, and rubocop's
@@ -343,16 +349,14 @@ module Comparable
     hi_less = r.__endless?
     raise ArgumentError, "cannot clamp with an exclusive range" if r.exclude_end? && !hi_less
 
-    lo = r.begin
-    hi = r.end
-    raise ArgumentError, "min argument must be less than or equal to max argument" if !lo_less && !hi_less && (lo <=> hi) > 0
+    raise ArgumentError, "min argument must be less than or equal to max argument" if !lo_less && !hi_less && (r.begin <=> r.end) > 0
 
     unless lo_less
-      c = self <=> lo
+      c = self <=> r.begin
       return self if c.zero?
-      return lo if c.negative?
+      return r.begin if c.negative?
     end
-    return hi if !hi_less && (self <=> hi) > 0
+    return r.end if !hi_less && (self <=> r.end) > 0
 
     self
   end

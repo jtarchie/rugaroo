@@ -6130,6 +6130,8 @@ module ControlTests
       assert_equal ["Invalid argument - x", "Invalid argument"], [Errno::EINVAL.new("x").message, Errno::EINVAL.new.message]
       assert_equal [42, -1, "Operation not permitted - message"],
                    [SystemCallError.new("message", 42).errno, SystemCallError.new("message", -1).errno, SystemCallError.new("message", 1).message]
+      assert_equal ["unknown error - message", nil], [SystemCallError.new("message", nil).message, SystemCallError.new("message", nil).errno]
+      assert_equal "no implicit conversion of String into Integer", assert_raises(TypeError) { SystemCallError.new("message", "x") }.message
       assert_equal 42, SystemCallError.new("message", 42).dup.errno
       exc = Errno::EINVAL.new("custom message", "location")
       assert_equal [Errno::EINVAL, "Invalid argument @ location - custom message"], [exc.class, exc.message]
@@ -7465,6 +7467,171 @@ module ControlTests
       assert_equal [5, nil], Conf.set(5)
       assert_equal 6, Conf.new.next
       assert_equal [7, nil], Conf.set(7)
+    end
+  end
+end
+
+module CaseTests
+  # `when pat` and `in ^pat` run pat's own ===, whatever static type pat has.
+  class WhenPatternTest < Minitest::Test
+    class Sized
+      def initialize(size) = @size = size
+      def ===(other) = other.to_s.size == @size
+    end
+
+    MIXED = [Integer, /^a/, "zz", 2.0..3.0, ->(x) { x == :q }].freeze
+
+    #: (untyped, untyped) -> bool
+    def hit(value, pat)
+      case value
+      when pat then true
+      else false
+      end
+    end
+
+    #: (untyped, untyped) -> bool
+    def pinned(value, pat)
+      case value
+      in ^pat then true
+      else false
+      end
+    end
+
+    #: (untyped, untyped) -> untyped
+    def pinned_inside(value, pat)
+      case value
+      in [^pat, x] then x
+      in { k: ^pat } then :k
+      else :none
+      end
+    end
+
+    def text_hit(value, pat)
+      case value
+      when pat then true
+      else false
+      end
+    end
+
+    def any_of(value, *pats)
+      case value
+      when *pats then true
+      else false
+      end
+    end
+
+    #: (untyped, untyped) -> Integer
+    def splat_one(value, pats) = case value when *pats then 1 else 0 end
+
+    #: (String, (Regexp | String)?) -> bool
+    def maybe(value, pat) = case value when pat then true else false end
+
+    #: (Integer, Array[Integer]?) -> bool
+    def maybe_list(value, pats) = case value when *pats then true else false end
+
+    def captured(value, *pats)
+      case value
+      when *pats then $~ ? $1 : "no match data"
+      else "else"
+      end
+    end
+
+    def test_when_a_variable
+      assert hit("cat", /a/)
+      refute hit("dog", /a/)
+      assert hit("dog", "dog")
+      assert hit("ab", Sized.new(2))
+      refute hit("abc", Sized.new(2))
+      assert hit(3, 1..5)
+      assert hit(3, Integer)
+      assert hit(3, Set[3])
+      assert hit(3, ->(x) { x > 2 })
+      refute hit(1, ->(x) { x > 2 })
+      assert hit(nil, nil)
+    end
+
+    def test_when_a_union
+      assert text_hit("cat", /a/)
+      refute text_hit("dog", /a/)
+      assert text_hit("dog", "dog")
+    end
+
+    def test_each_pattern
+      pats = [Integer, /a/, "b", "cat", String, 1..2, nil, :cat, Set["cat"], ->(x) { x == "cat" }, Comparable]
+      assert_equal [0, 1, 0, 1, 1, 0, 0, 0, 1, 1, 1], pats.map { |q| case "cat" when q then 1 else 0 end }
+      pairs = [1, "a", 2.0, nil].zip([Integer, "a", 1.5..2.5, NilClass])
+      assert_equal [1, 1, 1, 1], pairs.map { |a, b| case a when b then 1 else 0 end }
+    end
+
+    def test_pin
+      assert pinned("cat", /a/)
+      assert pinned(3, 1..4)
+      assert pinned(3, Integer)
+      assert pinned([1, 2], [1, 2])
+      refute pinned(3, "x")
+      assert_equal 1, pinned_inside(["cat", 1], /a/)
+      assert_equal :k, pinned_inside({ k: 3 }, Integer)
+      assert_equal :none, pinned_inside({ k: 3 }, String)
+    end
+
+    def test_splat
+      assert any_of("cat", /a/, "x")
+      assert any_of("cat", "x", String)
+      refute any_of(3, 1..2, 4)
+      assert any_of(3, 1..5, "x")
+      assert_equal [1, 1, 1, 1, 1, 0, 0], [1, "abc", "zz", 2.5, :q, "no", [1]].map { |v| case v when *MIXED then 1 else 0 end }
+      assert_equal %w[12 else], [captured("a12", /(\d+)/, "x"), captured("y", /(\d+)/, "x")]
+      assert_equal "no match data", captured("x", /(\d+)/, "x")
+    end
+
+    def test_splat_of_no_array
+      assert_equal [1, 1, 0, 1, 1, 1], [splat_one(1, 1), splat_one(1, [1]), splat_one(1, nil), splat_one(1, 1..3), splat_one(1, Set[1]), splat_one("a", "a")]
+      refute maybe_list(1, nil)
+      assert maybe_list(1, [1])
+    end
+
+    def test_optional
+      assert maybe("cat", /a/)
+      refute maybe("cat", nil)
+      assert maybe("cat", "cat")
+    end
+  end
+end
+
+module ControlTests
+  # A subject that is always nil, a nil in a multiple assignment, and a parameter one call gives a Proc and another a value.
+  class NilSubjectTest < Minitest::Test
+    def nothing = nil
+    def held(pat, size) = [pat, size].size
+    def called(callback) = callback.respond_to?(:call) ? callback.call(4) : callback
+    def matches?(pat) = pat === 2
+    def keyed(pat: 1) = [pat].size
+
+    def test_case_nil
+      a = case nil when nil then "nil" end
+      b = case nil when Integer then 1 when nil, String then 2 else 3 end
+      c = case nothing when String then 1 else 2 end
+      d = case (nil) when NilClass then 4 end
+      assert_equal ["nil", 2, 2, 4], [a, b, c, d]
+    end
+
+    def test_nil_in_multiple_assignment
+      x = "s"
+      x, y = nil, 6
+      assert_equal [nil, 6], [x, y]
+      x = "s"
+      x, y = nothing, 7
+      assert_equal [nil, 7], [x, y]
+      $, , y = nil, 3
+      $; , $, = nil, nil
+      assert_equal [nil, nil, 3], [$;, $,, y]
+    end
+
+    def test_proc_or_value_parameter
+      assert_equal [2, 2], [held(->(x) { x > 1 }, 2), held(2, 2)]
+      assert_equal [5, 2, "s"], [called(->(x) { x + 1 }), called(2), called("s")]
+      assert_equal [true, true, false], [matches?(->(x) { x > 1 }), matches?(1..3), matches?(5)]
+      assert_equal [1, 1], [keyed(pat: ->(x) { x }), keyed(pat: 3)]
     end
   end
 end

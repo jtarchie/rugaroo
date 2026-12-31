@@ -259,13 +259,27 @@ class Array < Object
     return Ref(out)
   }
 
-  #: (Range[Integer]) -> Array[E]?
-  def slice(r) = self[r]
+  # The Enumerator of s.each_line whose lines self is.
+  #: (String) -> Enumerator[E]
+  def __linewise(s) = %x{ return rbEnumOf(Array_Each(self), any(s), "each_line", nil, nil) }
 
-  # The Range form of MRI's slice!: removes and returns self[r] (kramdown's `@warnings.slice!(0...n)`).
-  # ponytail: slice!(i) is not here; add it as an overload when a program needs it.
+  #: (Integer) -> E?
+  def slice(i) = self[i]
+
   #: (Range[Integer]) -> Array[E]?
-  def slice!(r)
+  def __slice_range(r) = __idx_range(r)
+
+  #: (Integer, Integer) -> Array[E]?
+  def __slice_2(start, count) = __idx_2(start, count)
+
+  # Removes what it answers.
+  #: (Integer) -> E?
+  def slice!(i) = delete_at(i)
+
+  # kramdown's `@warnings.slice!(0...n)`.
+  #: (Range[Integer]) -> Array[E]?
+  def __slice_bang_range(r)
+    __check_frozen
     s = r.__slice(size)
     return nil unless s
 
@@ -825,6 +839,70 @@ class Array < Object
 
   #: () -> Enumerator::Select[E]
   def __reject_enum = Enumerator::Select.new(self, true, "reject")
+
+  # `xs.map!.with_index(off) { |x, i| }` and its siblings, rewritten to these (withIndexChain).
+  #: (Integer) { (E, Integer) -> E } -> self
+  def __indexed_map_bang(off)
+    i = off - 1
+    map! do |x|
+      i += 1
+      yield(x, i)
+    end
+  end
+
+  #: (Integer) { (E, Integer) -> E } -> self
+  def __indexed_collect_bang(off)
+    i = off - 1
+    collect! do |x|
+      i += 1
+      yield(x, i)
+    end
+  end
+
+  #: (Integer) { (E, Integer) -> boolish } -> Array[E]?
+  def __indexed_select_bang(off)
+    i = off - 1
+    select! do |x|
+      i += 1
+      yield(x, i)
+    end
+  end
+
+  #: (Integer) { (E, Integer) -> boolish } -> Array[E]?
+  def __indexed_filter_bang(off)
+    i = off - 1
+    filter! do |x|
+      i += 1
+      yield(x, i)
+    end
+  end
+
+  #: (Integer) { (E, Integer) -> boolish } -> Array[E]?
+  def __indexed_reject_bang(off)
+    i = off - 1
+    reject! do |x|
+      i += 1
+      yield(x, i)
+    end
+  end
+
+  #: (Integer) { (E, Integer) -> boolish } -> self
+  def __indexed_keep_if(off)
+    i = off - 1
+    keep_if do |x|
+      i += 1
+      yield(x, i)
+    end
+  end
+
+  #: (Integer) { (E, Integer) -> boolish } -> self
+  def __indexed_delete_if(off)
+    i = off - 1
+    delete_if do |x|
+      i += 1
+      yield(x, i)
+    end
+  end
 
   # Blockless forms whose block changes self or shapes the result (decision 12's `__<name>_enum`): an Enumerator that
   # answers size, to_a and inspect (Enumerator::Pending).

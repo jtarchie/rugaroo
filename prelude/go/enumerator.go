@@ -205,11 +205,11 @@ func (s *Set[E]) rbSize() *Integer { return Ref(Integer(int(s.h.live))) }
 
 // rbSize is MRI's Range#size where it is a number: nil for a non-Integer begin, and for an endless range (Infinity).
 func (r *Range[E]) rbSize() *Integer {
-	b, ok := any(r.b).(Integer)
-	if !ok || r.beginless || r.endless {
+	b, e, open, ok := rbRangeInts(r)
+	if !ok || open {
 		return nil
 	}
-	return Ref(rbRangeIntCount(b, any(r.e).(Integer), r.excl))
+	return Ref(rbRangeIntCount(b, e))
 }
 
 func (e *Enumerator[E]) rbSize() *Integer {
@@ -567,22 +567,7 @@ func rbArithSeq[E comparable](a *Enumerator_ArithmeticSequence[E]) func(func(E) 
 		}
 		switch b := any(a.b).(type) {
 		case Integer:
-			by := any(a.by).(Integer)
-			e, _ := any(a.e).(Integer)
-			for i := b; ; i += by {
-				if !a.endless && (by > 0 && (i > e || a.excl && i == e) || by < 0 && (i < e || a.excl && i == e)) {
-					return
-				}
-				if !yield(any(i).(E)) {
-					return
-				}
-				if by > 0 && i > math.MaxInt-by || by < 0 && i < math.MinInt-by { // i += by would wrap: past e, or a Bignum for an endless sequence (decision 35)
-					if a.endless {
-						rbIntOverflow(i, "+", by)
-					}
-					return
-				}
-			}
+			rbArithInts(a, b)(yield)
 		case Float:
 			by := rbNumFloat(any(a.by))
 			if a.endless {
@@ -598,10 +583,54 @@ func rbArithSeq[E comparable](a *Enumerator_ArithmeticSequence[E]) func(func(E) 
 	}
 }
 
-// rbArithAll is a finite sequence's elements, for last.
+// rbArithInts is the sequence from an Integer by an Integer step, up to whatever number ends it.
+func rbArithInts[E comparable](a *Enumerator_ArithmeticSequence[E], b Integer) func(func(E) bool) {
+	return func(yield func(E) bool) {
+		by := any(a.by).(Integer)
+		e, open, some := rbArithEnd(a, by)
+		if !some {
+			return
+		}
+		for i := b; open || by > 0 && i <= e || by < 0 && i >= e; i += by {
+			if !yield(any(i).(E)) {
+				return
+			}
+			if by > 0 && i > math.MaxInt-by || by < 0 && i < math.MinInt-by { // i += by would wrap: past e, or a Bignum for an endless sequence (decision 35)
+				if open {
+					rbIntOverflow(i, "+", by)
+				}
+				return
+			}
+		}
+	}
+}
+
+// rbArithEnd is the last Integer an Integer sequence may reach: its end rounded towards where it started (rbLastInt).
+func rbArithEnd[E comparable](a *Enumerator_ArithmeticSequence[E], by Integer) (e Integer, open, some bool) {
+	if a.endless {
+		return 0, true, true
+	}
+	if by > 0 {
+		return rbLastInt(any(a.e), a.excl)
+	}
+	e, open, some = rbLastInt(any(a.e), !a.excl) // counting down: one above the last Integer that is too low
+	switch {
+	case !some:
+		return math.MinInt, false, true
+	case open, e == math.MaxInt:
+		return 0, any(a.e) == nil, any(a.e) == nil
+	}
+	return e + 1, false, true
+}
+
+// rbArithAll is a finite sequence's elements, for last. An Integer start and step give Integers up to a Float end too, as
+// MRI's last counts them (each gives Floats).
 func rbArithAll[E comparable](a *Enumerator_ArithmeticSequence[E]) []E {
 	if a.endless {
 		panic(NewRangeError(Ref(String("cannot get the last element of endless arithmetic sequence"))))
+	}
+	if b, ok := any(a.b).(Integer); ok && a.numeric {
+		return slices.Collect(iter.Seq[E](rbArithInts(a, b)))
 	}
 	return slices.Collect(iter.Seq[E](rbArithSeq(a)))
 }
@@ -626,15 +655,14 @@ func (a *Enumerator_ArithmeticSequence[E]) rbSize() *Integer {
 	if a.rng != nil {
 		rbRangeNoBegin(a.rng)
 	}
-	e, ok := any(a.e).(Integer)
-	if !ok { // (1..5.0), an untyped E: Floats, counted
-		n := Integer(0)
-		for range rbArithSeq(a) {
-			n++
-		}
-		return &n
-	}
 	by := any(a.by).(Integer)
+	e, open, some := rbArithEnd(a, by)
+	if open {
+		return nil
+	}
+	if !some {
+		return Ref(Integer(0))
+	}
 	span, step := uint64(e)-uint64(b), uint64(by) // unsigned: e-b may pass MaxInt
 	if by < 0 {
 		span, step = uint64(b)-uint64(e), -step
@@ -645,11 +673,8 @@ func (a *Enumerator_ArithmeticSequence[E]) rbSize() *Integer {
 		return Ref(Integer(0))
 	}
 	n := span / step
-	wrapped := false
-	if !a.excl || span%step != 0 {
-		n++
-		wrapped = n == 0 // 2**64 elements
-	}
+	n++
+	wrapped := n == 0               // 2**64 elements
 	if wrapped || n > math.MaxInt { // MRI's Bignum
 		rbIntOverflow(b, "step", e)
 	}

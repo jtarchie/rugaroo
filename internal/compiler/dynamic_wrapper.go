@@ -739,7 +739,7 @@ func (c *Compiler) dynClassOverloads(f *fctx, e *entry, recv expr, req, opt int)
 			f.openIf(nil, &ast.BinaryExpr{X: argsLen, Op: token.GTR, Y: intLit("0")})
 			f.indent++
 		}
-		f.openIf(&ast.ExprStmt{X: leaf("x, ok := " + goRender(c.dynClassTest(t)))}, leaf("ok"))
+		f.openIf(&ast.ExprStmt{X: leaf("x, ok := " + goRender(c.dynClassTest(tw, t)))}, leaf("ok"))
 		f.indent++
 		nodes := []parser.Node{&exprNode{e: expr{x: ast.NewIdent("x"), typ: t}}}
 		for i := 1; i < len(tw.Params); i++ {
@@ -784,7 +784,10 @@ func (c *Compiler) dynArg0() string {
 
 // dynClassTest is the Go test that args[0] is a t, for an overload picked by class: a generic instantiation converts
 // (a gem's Range of untyped bounds is String#slice's Range[Integer]: ruby-macho's LCStr, decision 325).
-func (c *Compiler) dynClassTest(t TClass) ast.Expr {
+func (c *Compiler) dynClassTest(m *Method, t TClass) ast.Expr {
+	if takesIndexRange(m, t) {
+		return callOf(leaf("rbIndexRangeOf"), goExpr(c.dynArg0()))
+	}
 	if len(t.Args) > 0 {
 		return callOf(&ast.IndexExpr{X: ast.NewIdent("rbConv"), Index: c.goTypeX(t)}, goExpr(c.dynArg0()))
 	}
@@ -1100,8 +1103,15 @@ func (c *Compiler) dynWideClassOverloads(f *fctx, e *entry, recv expr, req, maxA
 			continue
 		}
 		te := cls.lookup(tw.Name)
+		if tw.Name == "__clamp_1" && tw.Owner == c.classes["Comparable"] && numLevel(cls) >= 0 { // `x.clamp(1..3.5)`, as clampMixed
+			f.openIf(nil, &ast.BinaryExpr{X: argsLen, Op: token.EQL, Y: intLit("1")})
+			ret := f.rbNumCallOf(nil, tw, []ast.Expr{&ast.CompositeLit{Type: id("rbNum"), Elts: []ast.Expr{leaf("self")}}, goCall("rbNumRange", "", leaf("r"))})
+			f.emitTreeIn("\t", ifThen(&ast.AssignStmt{Lhs: []ast.Expr{leaf("r"), leaf("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.TypeAssertExpr{X: goExpr(c.dynArg0()), Type: ast.NewIdent("Range_Any")}}}, leaf("ok"), &ast.ReturnStmt{Results: []ast.Expr{ret.x}}))
+			f.closeBlock()
+			continue
+		}
 		f.openIf(nil, &ast.BinaryExpr{X: &ast.BinaryExpr{X: argsLen, Op: token.GEQ, Y: intLit(strconv.Itoa(treq))}, Op: token.LAND, Y: &ast.BinaryExpr{X: argsLen, Op: token.LEQ, Y: intLit(strconv.Itoa(tmax))}})
-		f.emitStmtIn("\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("x"), leaf("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{c.dynClassTest(t)}}, Cond: leaf("ok"), Body: &ast.BlockStmt{}})
+		f.emitStmtIn("\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("x"), leaf("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{c.dynClassTest(tw, t)}}, Cond: leaf("ok"), Body: &ast.BlockStmt{}})
 		f.indent += 2
 		for k := treq; k <= tmax; k++ { // one `if` per count: gocritic rejects a one-case switch
 			nodes := []parser.Node{&exprNode{e: expr{x: ast.NewIdent("x"), typ: t}}}

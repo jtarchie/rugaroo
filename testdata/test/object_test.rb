@@ -9005,3 +9005,22 @@ module ObjectTests
     end
   end
 end
+
+module ObjectTests
+  # Comparable with no <=> of the class's own compares the object with itself only.
+  class NoSpaceshipTest < Minitest::Test
+    class Bare
+      include Comparable
+    end
+
+    def test_compare
+      a = Bare.new
+      b = Bare.new
+      e = assert_raises(ArgumentError) { a < b }
+      assert_equal "comparison of ObjectTests::NoSpaceshipTest::Bare with", e.message[/\A.* with/]
+      assert_raises(ArgumentError) { a >= b }
+      assert_raises(ArgumentError) { a.between?(b, b) }
+      assert_equal [false, true, true], [a < a, a <= a, a.between?(a, a)] # rubocop:disable Lint/BinaryOperatorWithIdenticalOperands
+    end
+  end
+end

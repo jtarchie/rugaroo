@@ -268,3 +268,125 @@ module RangeTests
     end
   end
 end
+
+module RangeTests
+  # A range from an Integer to a number of another class: the Integers up to it, however the end is written (decision 635).
+  class MixedEndRangeTest < Minitest::Test
+    ENDS = { whole: 3, float: 3.5, exact: 3.0, rational: Rational(7, 2), low: -2.5, inf: Float::INFINITY, none: nil, text: "x" }.freeze #: Hash[Symbol, untyped]
+
+    def seen(range)
+      out = [] #: Array[untyped]
+      range.each { |x| out << x }
+      out
+    end
+
+    def test_each_literal
+      sum = 0
+      (1..3.5).each { |i| sum += i }
+      for i in 1..2.5 do sum += i * 100 end
+      assert_equal 306, sum
+      assert_equal [1, 2, 3], (1..3.5).to_a
+      assert_equal [1, 2], (1...3.0).to_a
+      assert_equal [1, 2, 3], (1..Rational(7, 2)).to_a
+    end
+
+    def test_each_end_known_at_run_time
+      %i[whole float exact rational].each do |k|
+        r = 1..ENDS[k]
+        x = 1...ENDS[k]
+        last = k == :whole || k == :exact ? 2 : 3
+        assert_equal [1, 2, 3], seen(r)
+        assert_equal (1..last).to_a, seen(x)
+        assert_equal [1, 2, 3], r.to_a
+        assert_equal [3, 2, 1], r.reverse_each.to_a
+        assert_equal [2, 4, 6], r.map { |v| v * 2 }
+        assert_equal [2, 3], r.select { |v| v > 1 }
+        assert_equal [3, 3, last, last], [r.size, r.count, x.size, x.count]
+        assert_equal [6, 6, 12], [r.sum, r.reduce(:+), r.sum { |v| v * 2 }]
+        assert_equal [[1, 2], [2, 3], [2, 3]], [r.first(2), r.last(2), r.max(2).reverse]
+        assert_equal [[1, 0], [2, 1], [3, 2]], r.each_with_index.to_a
+        assert_equal [2, 3], r.lazy.map { |v| v + 1 }.first(2)
+      end
+      assert_empty seen(1..ENDS[:low])
+      assert_equal [0, []], [(1..ENDS[:low]).size, (1..ENDS[:low]).to_a]
+    end
+
+    def test_step
+      assert_equal [1.0, 3.0], (1..ENDS[:float]).step(2).to_a
+      assert_equal [3, 2], [(1..ENDS[:float]).step(2).last, (1..ENDS[:float]).step(2).size]
+      assert_equal [3, 5], (1..5.5).step(2).last(2)
+      assert_equal 3, (1...5.0).step(2).last
+      r = 1..ENDS[:rational]
+      assert_equal [[1, 3], 3, 2], [r.step(2).to_a, r.step(2).last, (r % 2).size]
+      assert_equal [5, 4, 3, 2], (5..Rational(3, 2)).step(-1).to_a
+      assert_equal [5, 4, 3], (5...Rational(2)).step(-1).to_a
+      got = [] #: Array[untyped]
+      r.step(2) { |v| got << v }
+      assert_equal [1, 3], got
+    end
+
+    def test_ends_checked_where_made
+      assert_equal [1, 2], (1..ENDS[:inf]).first(2)
+      assert_equal [1, 2], (1..ENDS[:none]).first(2)
+      assert_equal "1..", (1..ENDS[:none]).inspect
+      assert_includes ENDS[:none]..3, -9
+      assert_equal %w[x y], (ENDS[:text]..).first(2)
+      e = assert_raises(ArgumentError) { 1..ENDS[:text] }
+      assert_equal "bad value for range", e.message
+    end
+
+    def test_cover
+      r = 1..ENDS[:float]
+      assert_equal [true, true, false, false, false, true], [r === 3, r === 3.4, r === 3.6, r === "a", r === nil, r === Rational(5, 2)]
+      assert_equal [true, false, false], [r.cover?(ENDS[:exact]), r.cover?(ENDS[:text]), r.cover?(ENDS[:none])]
+      ranges = [1..3, 1..3.5, 1..2.5, 1...3.5, 1...4, "a".."c", 0.5..2.0, 1..Rational(7, 2), 1.., ..2.5] #: Array[untyped]
+      got = ranges.map { |a| ranges.map { |b| a.cover?(b) ? 1 : 0 }.join }
+      assert_equal %w[1010100000 1111100100 0010000000 1011000000 1111100100 0000010000 0000001000 1111100100 1111100110 0010001001], got
+      assert_equal 6, ranges.count { |a| a.overlap?(3..5) }
+    end
+
+    def test_index
+      a = [10, 11, 12, 13, 14]
+      s = "abcde"
+      assert_equal [[11, 12, 13], [11, 12]], [a[1..3.5], a[1...3.5]]
+      assert_equal %w[bcd bc abc bcde], [s[1.9..3.5], s[1...3.5], s[..2.5], s.slice(1.5..)]
+      r = 1..ENDS[:float]
+      assert_equal [[11, 12, 13], "bcd", "bcd", "bcd"], [a[r], s[r], s.b[r], s.byteslice(r)]
+      assert_equal [11, 12, 13], a[1..ENDS[:rational]]
+      assert_equal [11, 12, 13, 14], a[1..ENDS[:none]]
+      assert_equal [10, 0, 0, 0, 14], a.dup.fill(0, 1..3.5)
+      b = a.dup
+      b[1..3.5] = [0]
+      assert_equal [10, 0, 14], b
+      assert_equal [[11, 12, 13], [10, 14]], [(b = a.dup).slice!(1..3.5), b]
+      e = assert_raises(TypeError) { a[ENDS[:text]..ENDS[:text]] }
+      assert_equal "no implicit conversion of String into Integer", e.message
+    end
+
+    class Feet < Numeric
+      attr_reader :size #: Integer
+
+      #: (Integer) -> void
+      def initialize(size) = @size = size
+
+      #: (untyped) -> Integer?
+      def <=>(other) = size <=> (other.is_a?(Feet) ? other.size : other)
+
+      #: (untyped) -> untyped
+      def coerce(other) = [Feet.new(other), self]
+    end
+
+    def test_own_numeric
+      assert_equal [[1, 2, 3], [1, 2]], [(1..Feet.new(3)).to_a, (1...Feet.new(3)).map { |x| x }]
+      assert_empty (1..Feet.new(0)).to_a
+    end
+
+    def test_clamp
+      assert_equal [1, 3.5, 2, 3.5, 3, 5], [0.clamp(1..3.5), 9.clamp(1..3.5), 2.clamp(1..3.5), 9.clamp(..3.5), 9.5.clamp(1..3), 5.clamp(1..Float::INFINITY)]
+      n = [9, "a"][0] #: untyped
+      assert_equal [3.5, 3, Rational(7, 2)], [n.clamp(1..ENDS[:float]), n.clamp(1..3), n.clamp(1..ENDS[:rational])]
+      e = assert_raises(ArgumentError) { 5.clamp(1...3.5) }
+      assert_equal "cannot clamp with an exclusive range", e.message
+    end
+  end
+end

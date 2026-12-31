@@ -5,7 +5,6 @@ import (
 	goparser "go/parser"
 	"go/token"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/rugaroo-ruby/go-ruby-prism/parser"
@@ -550,6 +549,9 @@ func (f *fctx) genRange(n *parser.RangeNode, expected Type) expr {
 			types = append(types, f.genExpr(p, want).typ)
 		}
 	})
+	if isClass(want, "Integer") && !isFloatInfinity(n.Right) && slices.ContainsFunc(types, f.mayNotBeInteger) {
+		want = nil // `xs[1..2.5]`: an index reads the ends as they are (rbIndexRange), anything else refuses the Range by its type
+	}
 	optEnd := f.nilableRangeEnd(n, want, types)
 	elem := want
 	inf := len(types) == 2 && isClass(types[0], "Integer") && isFloatInfinity(n.Right) && (want == nil || isClass(want, "Integer"))
@@ -563,11 +565,6 @@ func (f *fctx) genRange(n *parser.RangeNode, expected Type) expr {
 		f.errorf(n, "cannot type this Range: an endpoint has no value")
 	}
 	t := TClass{C: f.c.classes["Range"], Args: []Type{elem}}
-	if isAny(elem) && !inf && n.Left != nil && n.Right != nil && slices.ContainsFunc(types, func(t Type) bool { return isAny(t) || isOpt(t) }) {
-		l := f.coerce(n.Left, f.genExpr(n.Left, elem), elem)
-		r := f.coerce(n.Right, f.genExpr(n.Right, elem), elem)
-		return expr{x: callOf(id("rbRangeOf"), l, r, id(strconv.FormatBool(n.IsEXCLUDE_END()))), typ: t}
-	}
 	kv := func(k string, v ast.Expr) ast.Expr { return &ast.KeyValueExpr{Key: id(k), Value: v} }
 	var elts []ast.Expr
 	if n.Left != nil {
@@ -585,7 +582,16 @@ func (f *fctx) genRange(n *parser.RangeNode, expected Type) expr {
 	default:
 		elts = append(elts, kv("endless", id("true")))
 	}
-	return expr{x: f.rangeLit(t, elts, n.IsEXCLUDE_END()), typ: t}
+	x := f.rangeLit(t, elts, n.IsEXCLUDE_END())
+	if holdsNil(elem) && slices.ContainsFunc(types, holdsNil) {
+		x = goCall("rbRangeEnds", "", x)
+	}
+	return expr{x: x, typ: t}
+}
+
+// mayNotBeInteger: a range's end of type t is another number, or only the run knows what it is.
+func (f *fctx) mayNotBeInteger(t Type) bool {
+	return isAny(t) && !f.lenient() || !isClass(t, "Integer") && numLevel(classOf(t)) >= 0
 }
 
 // rangeLit is (&Range[E]{elts}), with excl last.

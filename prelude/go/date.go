@@ -338,6 +338,11 @@ var rbDateISO = regexp.MustCompile(`^\s*(-?\d{4,})-?(\d{2})-?(\d{2})`)
 var rbDateSlash = regexp.MustCompile(`^\s*(-?\d+)/(\d{1,2})/(\d{1,2})`)
 var rbDateWords = regexp.MustCompile(`(?i)^\s*(?:[a-z]+,?\s+)??(?:(\d{1,2})\s+([a-z]{3,})\.?|([a-z]{3,})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?)\s+(-?\d+)`)
 
+var rbDateOrdinal = regexp.MustCompile(`^\s*(\d{4})(-?)(\d{3})`)
+var rbDateWeek = regexp.MustCompile(`(?i)^\s*(\d{4})-?w(\d{2})(-?\d)?`)
+var rbDateISOTime = regexp.MustCompile(`^T\d{2}:?\d{2}`)
+var rbDateMonth = regexp.MustCompile(`^\s*(\d{4}-\d{2})\s*$`)
+
 func rbMonthByName(s string) int {
 	s = strings.ToLower(s)
 	for m := time.January; m <= time.December; m++ {
@@ -349,14 +354,14 @@ func rbMonthByName(s string) int {
 	return 0
 }
 
-// rbDateParse covers Date.parse's common shapes: ISO (2024-03-05, 20240305), 2024/3/5, "Mar 5, 2024" and "5 March 2024".
+// rbDateParse covers Date.parse's common shapes: ISO (2024-03-05, 20240305, 2024-065, 2024-W10-2), 2024/3/5, "Mar 5, 2024" and "5 March 2024".
 func rbDateParse(s string) (y, m, d int, ok bool) {
-	y, m, d, _, ok = rbDateParseRest(s)
+	y, m, d, _, ok = rbDateParseRest(s, false)
 	return y, m, d, ok
 }
 
 // rbDateParseRest is rbDateParse plus the text after the date.
-func rbDateParseRest(s string) (y, m, d int, rest string, ok bool) {
+func rbDateParseRest(s string, iso bool) (y, m, d int, rest string, ok bool) {
 	if g := rbDateISO.FindStringSubmatch(s); g != nil {
 		return rbAtoi(g[1]), rbAtoi(g[2]), rbAtoi(g[3]), s[len(g[0]):], true
 	}
@@ -371,7 +376,58 @@ func rbDateParseRest(s string) (y, m, d int, rest string, ok bool) {
 		}
 		return rbAtoi(g[5]), m, d, s[len(g[0]):], m != 0
 	}
+	if t, n, _, ok := rbDateByDay(s, iso); ok {
+		return t.Year(), int(t.Month()), t.Day(), s[n:], true
+	}
 	return 0, 0, 0, "", false
+}
+
+// rbDateByDay reads ISO 8601's other two dates at the start of s, the day of a year (2024-061) and of a week (2024-W10-3,
+// with no day its Monday): the date, the bytes read, and whether a week's day was missing. A time may follow in iso8601
+// only; parse wants the word to end.
+func rbDateByDay(s string, iso bool) (t time.Time, n int, noDay, ok bool) {
+	ends := func(n int) bool {
+		if n == len(s) || iso && rbDateISOTime.MatchString(s[n:]) {
+			return true
+		}
+		c := s[n]
+		return c != '_' && (c < '0' || c > '9') && (c|32 < 'a' || c|32 > 'z')
+	}
+	if g := rbDateOrdinal.FindStringSubmatch(s); g != nil {
+		y, n := rbAtoi(g[1]), len(g[0])
+		t = time.Date(y, 1, rbAtoi(g[3]), 0, 0, 0, 0, time.UTC)
+		return t, n, false, t.Year() == y && (ends(n) || g[2] == "" && !iso && s[n] > '9')
+	}
+	g := rbDateWeek.FindStringSubmatch(s)
+	if g == nil {
+		return t, 0, false, false
+	}
+	y, w, n, day := rbAtoi(g[1]), rbAtoi(g[2]), len(g[0]), g[3]
+	if !ends(n) && day != "" {
+		n, day = n-len(day), ""
+	}
+	t = time.Date(y, 1, 4, 0, 0, 0, 0, time.UTC) // always in week 1
+	t = t.AddDate(0, 0, (w-1)*7-(int(t.Weekday())+6)%7)
+	if ty, tw := t.ISOWeek(); ty != y || tw != w || !ends(n) {
+		return t, 0, false, false
+	}
+	if day == "" {
+		return t, n, true, true
+	}
+	d := rbAtoi(strings.TrimPrefix(day, "-"))
+	return t.AddDate(0, 0, d-1), n, false, d >= 1 && d <= 7
+}
+
+// rbDateISO8601 is Date.iso8601: parse's dates, but a month may lack its day and a week may not.
+func rbDateISO8601(s string) rbDateParts {
+	if g := rbDateMonth.FindStringSubmatch(s); g != nil {
+		s = g[1] + "-01"
+	}
+	y, m, d, _, ok := rbDateParseRest(s, true)
+	if _, _, noDay, _ := rbDateByDay(s, true); noDay || !ok {
+		panic(rbDateInvalid())
+	}
+	return rbDateCivil(y, m, d)
 }
 
 var rbDateTimeRest = regexp.MustCompile(`(?i)^(?:T|\s+(?:at\s+)?)(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,](\d+))?)?\s*(?:([ap])\.?m\.?)?\s*(z\b|[a-z]{2,4}\b|(?:gmt|utc)?[-+]\d{1,2}(?::?\d{2}(?::?\d{2})?)?)?`)
@@ -387,8 +443,8 @@ func rbDateFracNs(digits string) int {
 }
 
 // rbDateTimeParse is DateTime.parse: rbDateParse's date, then an optional time of day (12- or 24-hour) and zone.
-func rbDateTimeParse(s string) rbDateParts {
-	y, m, d, rest, ok := rbDateParseRest(s)
+func rbDateTimeParse(s string, iso bool) rbDateParts {
+	y, m, d, rest, ok := rbDateParseRest(s, iso)
 	if !ok {
 		panic(rbDateInvalid())
 	}
@@ -443,6 +499,9 @@ func rbDateTimeISO8601(s string) rbDateParts {
 		if p, ok := rbDateTimeMatch(re, s); ok {
 			return p
 		}
+	}
+	if _, _, noDay, ok := rbDateByDay(s, true); ok && !noDay {
+		return rbDateTimeParse(s, true)
 	}
 	panic(rbDateInvalid())
 }

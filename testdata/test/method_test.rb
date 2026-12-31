@@ -532,6 +532,99 @@ module MethodTests
   end
 
   # decision 546: a proc literal's call splats a lone Array across its parameters
+  # A proc is not strict: a lone Array spreads over several names, extra values go, missing ones are nil.
+  class ProcLooseTest < Minitest::Test
+    def bare(idx) = [proc { 7 }, lambda { 8 }, 3][idx]
+    def run_with(callee, *args) = callee.call(*args)
+
+    def test_no_parameters
+      f = proc { 7 }
+      assert_equal [7, 7, 7, 7], [f.call(1, 2), f.call([1, 2]), f.call, f.yield(1)]
+      assert_equal 8, f.call(3) + 1
+      assert_equal [7, 7, 8], [run_with(bare(0), 1, 2), run_with(bare(0)), run_with(bare(1))]
+      e = assert_raises(ArgumentError) { run_with(bare(1), 1) }
+      assert_equal "wrong number of arguments (given 1, expected 0)", e.message
+    end
+
+    class Spreads
+      def to_ary = [1, 2]
+    end
+
+    class Holder
+      def initialize(&blk) = @blk = blk
+      def go = @blk.call([1, 5, 6])
+    end
+
+    def yielded = yield([1, 5, 6])
+    def called(&blk) = blk.call([1, 5, 6])
+    def passed(*xs, &blk) = blk.call(*xs)
+    def mapped(&) = [[1, 2], [3, 4]].map(&)
+
+    def test_optionals_and_rest
+      q = proc { |a, b = 2, *c| [a, b, c] }
+      assert_equal [[1, 5, [6]]] * 5, [q.call([1, 5, 6]), q.call([1, 5, 6]), q[[1, 5, 6]], q.yield([1, 5, 6]), q === [1, 5, 6]]
+      assert_equal [[1, 2, []], [nil, 2, []], [7, 2, []], [1, 2, [3]]], [q.call([1]), q.call([]), q.call(7), q.call(1, 2, 3)]
+      assert_equal [[1, 2], 3], proc { |*a, b| [a, b] }.call([1, 2, 3])
+      assert_equal [1, [2, 3], 4], proc { |a, *b, c| [a, b, c] }.call([1, 2, 3, 4])
+      assert_equal [1, 2, 3], proc { |(a, b), c| [a, b, c] }.call([[1, 2], 3])
+    end
+
+    def test_whole
+      assert_equal [[1, 2], []], proc { |a = 5, *b| [a, b] }.call([1, 2])
+      assert_equal [[1, 5, 6], []], yielded { |a = 5, *b| [a, b] }
+      assert_equal [[1, 5, 6]], proc { |*a| a }.call([1, 5, 6])
+    end
+
+    def test_counts
+      q = proc { |a, b| [a, b] }
+      assert_equal [[1, nil], [1, 2], [1, 2], [1, nil], [7, 8]], [q.call(1), q.call(1, 2, 3), q.call(*[1, 2, 3]), q.call(*[1]), q.call(*[[7, 8]])]
+      assert_equal 1, proc { |a| a }.call(1, 2)
+    end
+
+    def test_blocks
+      assert_equal [1, 5, [6]], called { |a, b = 2, *c| [a, b, c] }
+      assert_equal [1, [5, 6]], called { |a, *c| [a, c] }
+      assert_equal [[1, 5], 6], called { |*a, b| [a, b] }
+      assert_equal [1, 5], called { |a, b| [a, b] }
+      assert_equal [1, 5, 6], called { |a| a }
+      assert_equal [1, 5, [6]], yielded { |a, b = 2, *c| [a, b, c] }
+      assert_equal [1, [2]], passed([1, 2]) { |a, *b| [a, b] }
+      assert_equal [[1, 2, []], [3, 4, []]], mapped { |a, b = 9, *c| [a, b, c] }
+      assert_equal [1, [5, 6]], Holder.new { |a, *b| [a, b] }.go
+    end
+
+    def test_untyped
+      qs = [proc { |a, b = 2, *c| [a, b, c] }, proc { |a, b| [a, b] }, proc { |a, b, *c| [a, b, c] }, proc { |a| a }]
+      assert_equal [[1, 5, [6]], [1, 5], [1, 5, [6]], [1, 5, 6]], qs.map { |q| q.call([1, 5, 6]) }
+      assert_equal [[1, 2, []], [1, 2], [1, 2, []], 1], qs.map { |q| q.call(1, 2) }
+      assert_equal [[nil, 2, []], [nil, nil], [nil, nil, []], nil], qs.map { |q| q.call(*[]) }
+    end
+
+    # A lambda beside a proc stays strict, in one variable, one Array or one method's result.
+    def test_proc_or_lambda
+      qs = [proc { |a, *b| [a, b] }, ->(a, *b) { [a, b] }]
+      assert_equal [[1, [2]], [[1, 2], []]], qs.map { |q| q.call([1, 2]) }
+      assert_equal [1, 2], either(true).call([1, 2])
+      assert_equal [1, nil], either(true).call(1)
+      assert_equal [1, 2], either(false).call(1, 2)
+      assert_raises(ArgumentError) { either(false).call([1, 2]) }
+    end
+
+    def either(loose) = loose ? proc { |a, b| [a, b] } : ->(a, b) { [a, b] }
+
+    def test_to_ary
+      assert_equal [1, 2], proc { |a, b| [a, b] }.call(Spreads.new)
+      assert_equal [1, 2, []], proc { |a, b = 5, *c| [a, b, c] }.call(Spreads.new)
+    end
+
+    def test_held_literal
+      q = proc { |a, b = 2, *c| [a, b, c] }
+      l = lambda { |a, b| [a, b] }
+      assert_equal [false, -2, [%i[opt a], %i[opt b], %i[rest c]]], [q.lambda?, q.arity, q.parameters]
+      assert_equal [true, 2, [%i[req a], %i[req b]]], [l.lambda?, l.arity, l.parameters]
+    end
+  end
+
   class ProcCallSplatTest < Minitest::Test
     def test_proc_call_splats_a_lone_array
       pr = proc { |a, *d| [a, d] }

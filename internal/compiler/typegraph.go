@@ -57,6 +57,9 @@ type typeGraph struct {
 	lambdas        map[lambdaSrc]int          // lambda literals seen: how many parameters each takes
 	lambdaArgc     map[lambdaSrc]map[int]bool
 	lamAlias       map[lambdaSrc]lambdaSrc
+	lamSlots       map[lambdaSrc]int                                  // per root: the most parameters one of its lambdas has
+	looseLams      map[lambdaSrc]bool                                 // roots of lambdas that hold a proc: a call may pass fewer arguments
+	lamSplats      map[lambdaSrc]bool                                 // roots of aliased lambdas, one of which splits a lone Array (decision 546)
 	lamIn          map[lambdaSrc]*Method                              // the method each lambda literal is written in
 	preludePending map[*Method]bool                                   // core methods with parameters typed from use that a call reached
 	recs           map[pendingKey]*recAcc                             // options-Hash shapes the calls of each parameter pass
@@ -170,7 +173,7 @@ func (g *typeGraph) openStrParams() {
 
 func (c *Compiler) solveTypeGraph() (*typeGraph, time.Duration, int) {
 	c.callRecv, c.recvKey, c.sendNames = map[*parser.CallNode]Type{}, map[string]Type{}, nil // a solve after a repair retypes receivers: the name sets follow it
-	g := &typeGraph{c: c, nodes: map[string]*tgNode{}, queued: map[*Method]bool{}, evals: map[*Method]int{}, gaps: map[string]int{}, whyAny: map[string]string{}, bodies: map[string]*Method{}, callWhy: map[*parser.CallNode]string{}, inInit: map[string]bool{}, blockSeen: map[*parser.BlockNode]bool{}, lambdas: map[lambdaSrc]int{}, lambdaArgc: map[lambdaSrc]map[int]bool{}, lamAlias: map[lambdaSrc]lambdaSrc{}, lamIn: map[lambdaSrc]*Method{}, preludePending: map[*Method]bool{}, recs: map[pendingKey]*recAcc{}, gemKey: map[pendingKey]bool{}, fresh: map[pendingKey]bool{}}
+	g := &typeGraph{c: c, nodes: map[string]*tgNode{}, queued: map[*Method]bool{}, evals: map[*Method]int{}, gaps: map[string]int{}, whyAny: map[string]string{}, bodies: map[string]*Method{}, callWhy: map[*parser.CallNode]string{}, inInit: map[string]bool{}, blockSeen: map[*parser.BlockNode]bool{}, lambdas: map[lambdaSrc]int{}, lamSlots: map[lambdaSrc]int{}, lambdaArgc: map[lambdaSrc]map[int]bool{}, lamAlias: map[lambdaSrc]lambdaSrc{}, lamIn: map[lambdaSrc]*Method{}, preludePending: map[*Method]bool{}, recs: map[pendingKey]*recAcc{}, gemKey: map[pendingKey]bool{}, fresh: map[pendingKey]bool{}}
 	if c.env.CodegenCheck {
 		g.seen = &tgRecord{vals: map[parser.Node]Type{}, callee: map[*parser.CallNode]*Method{}}
 	}
@@ -1301,6 +1304,9 @@ func (g *typeGraph) call0(m *Method, n *parser.CallNode) Type {
 		g.last = "a block's value"
 		return TAny{}
 	}
+	if t, ok := g.pendingChain(m, n); ok {
+		return t
+	}
 	var recv Type
 	if n.Receiver != nil {
 		recv = g.eval(m, n.Receiver)
@@ -1321,6 +1327,23 @@ func (g *typeGraph) call0(m *Method, n *parser.CallNode) Type {
 	}
 	g.noteRecv(m, n, recv)
 	return g.matchSet(m, n, g.send(m, n, recv, args))
+}
+
+// pendingChain is `xs.map!.with_index { }`, whose Enumerator::Pending has no with_index: the one call withIndexChain makes of it.
+func (g *typeGraph) pendingChain(m *Method, n *parser.CallNode) (Type, bool) {
+	call, inner := indexedChain(n)
+	if call == nil {
+		return nil, false
+	}
+	rc, ok := stripOpt(g.eval(m, inner.Receiver)).(TClass)
+	if !ok {
+		return nil, false
+	}
+	pend, ok := rc.C.lookup("__"+overloadBase(inner.Name)+"_enum"), rc.C.lookup(call.Name) != nil
+	if !ok || pend == nil || !isClass(pend.M.Ret, "Enumerator::Pending") {
+		return nil, false
+	}
+	return g.send(m, call, rc, []Type{g.eval(m, callArgs(call)[0])}), true
 }
 
 // noteRecv records the receiver classes decision 509's name walk and decision 583's ivar marks resolve n to, by node
@@ -1616,6 +1639,12 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 			benv = openEnv(rc.C, e, maps.Clone(env))
 		}
 		bt := g.block(m, b, e.M.Block, benv)
+		if isFold(n) && bt != nil && !holdsUnknown(bt) {
+			if pair, ok := foldedPair(recv); ok && !holdsUnknown(pair) && !typeEq(bt, pair) { // pairFold: the accumulator is untyped
+				g.block(m, b, &BlockSig{Params: []Type{TAny{}, e.M.Block.Params[1]}, Ret: TAny{}}, benv)
+				return TAny{}
+			}
+		}
 		if e.M.Block.Ret != nil && bt != nil {
 			unify(e.M.Block.Ret, bt, env)
 		}
@@ -2543,6 +2572,11 @@ func (g *typeGraph) runEqq(m *Method, cond parser.Node, t, subj Type) {
 		return
 	}
 	switch k := t.(type) {
+	case TUnion:
+		for _, u := range k.Members {
+			g.runEqq(m, cond, u, subj)
+		}
+		return
 	case TFunc:
 	case TClass:
 		if e := k.C.lookup("==="); e == nil || e.M.File == nil || e.M.File.isPrelude() {
@@ -3509,6 +3543,16 @@ func (g *typeGraph) alias(a, b lambdaSrc) lambdaSrc {
 		x, y = y, x
 	}
 	g.lamAlias[y] = x
+	if g.looseLams[y] {
+		g.looseLams[x] = true
+	}
+	g.lamSlots[x] = max(g.lamSlots[x], g.lamSlots[y])
+	if g.c.procSplat[x] || g.c.procSplat[y] || g.lamSplats[x] || g.lamSplats[y] { // a call of either may split its lone Array
+		if g.lamSplats == nil {
+			g.lamSplats = map[lambdaSrc]bool{}
+		}
+		g.lamSplats[x] = true
+	}
 	for i := range 8 {
 		if n := g.nodes["la:"+string(y)+strconv.Itoa(i)]; n != nil && n.t != nil {
 			g.flow("la:"+string(x)+strconv.Itoa(i), n.t)
@@ -3556,10 +3600,17 @@ func (g *typeGraph) lambda(m *Method, n parser.Node, params *parser.ParametersNo
 			g.flow(g.localSlot(m, rp.Name), t)
 		}
 	}
+	if isProcCall(n) {
+		if g.looseLams == nil {
+			g.looseLams = map[lambdaSrc]bool{}
+		}
+		g.looseLams[g.lamRoot(src)] = true
+	}
 	if procSplats(n, params) {
 		g.c.noteProcSplat(src)
 	}
 	g.lambdas[src] = max(g.lambdas[src], np)
+	g.lamSlots[g.lamRoot(src)] = max(g.lamSlots[g.lamRoot(src)], np)
 	g.lamIn[src] = m
 	old, mark := g.nar, len(g.kills)
 	g.nar = nil
@@ -3575,8 +3626,8 @@ func (g *typeGraph) lambda(m *Method, n parser.Node, params *parser.ParametersNo
 // flowLambdaArgs flows a call's arguments into the literal's parameter slots; a splatting literal's lone argument is
 // split across its parameters, so every slot is untyped (decision 546).
 func (g *typeGraph) flowLambdaArgs(f TFunc, args []Type) {
-	if len(args) == 1 && (g.c.procSplat[f.Src] || g.c.procSplat[g.lamRoot(f.Src)]) {
-		for i := range g.lambdas[f.Src] {
+	if root := g.lamRoot(f.Src); len(args) == 1 && (g.c.procSplat[f.Src] || g.c.procSplat[root] || g.lamSplats[root]) {
+		for i := range g.lamSlots[root] {
 			g.flow(g.lambdaArg(f.Src, i), TAny{})
 		}
 		return
@@ -3620,6 +3671,11 @@ func (g *typeGraph) callLambda(f TFunc, name string, args []Type, splat bool) (T
 		return t, true
 	}
 	g.flowLambdaArgs(f, args)
+	if g.looseLams[g.lamRoot(f.Src)] { // a proc binds nil to a missing argument
+		for i := len(args); i < g.lamSlots[g.lamRoot(f.Src)]; i++ {
+			g.flow(g.lambdaArg(f.Src, i), TNil{})
+		}
+	}
 	if f.Src.storedBlock() { // a stored block: as many parameters as its calls pass
 		g.lambdas[f.Src] = max(g.lambdas[f.Src], len(args))
 	}
@@ -3940,6 +3996,9 @@ func (g *typeGraph) userCoerce(m *Method, n *parser.CallNode, rc TClass, args []
 // numericMix is the compiler's numericMix: Integer and Float operands give a Float (div an Integer), an Integer or Float
 // with a union of them gives that union.
 func (g *typeGraph) numericMix(rc TClass, name string, args []Type) (Type, bool) {
+	if name == "clamp" && len(args) == 1 && args[0] != nil && isNumeric(rc) && clampMixes(args[0], rc) {
+		return TAny{}, true
+	}
 	if !mixedArith[name] || len(args) != 1 || args[0] == nil || !isNumeric(rc) {
 		return nil, false
 	}
@@ -4323,6 +4382,10 @@ func (g *typeGraph) peek(k string, read bool) Type {
 // untyped where such a use is of another class, which no conversion fits.
 func (g *typeGraph) widenedByUses(k pendingKey, s Type, read bool) Type {
 	sc, typed := stripOpt(s).(TClass)
+	if w := g.peek(weakSlot(k), read); w != nil && !isNil(s) && holdsFunc(w) && !holdsFunc(s) && !holdsAny(s) {
+		g.whyAny[paramSlot(k)] = "a call passes a Proc, another a " + tgString(s)
+		return TAny{}
+	}
 	// A gem's own call counts as the program's does: the slot keeps a type the call passed before its parts were
 	// known to be untyped, so the typed join alone would be narrower than what that call passes now.
 	for _, slot := range []string{"u:" + string(k), weakSlot(k)} {

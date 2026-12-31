@@ -335,7 +335,10 @@ func rbSetTemporaryName(mod, name any) any {
 	if !ok {
 		panic(rbNoMethod("set_temporary_name", mod, false))
 	}
-	s, _ := rbUnbox(name).(String)
+	var s String
+	if name != nil {
+		s = rbAs[String](name, "String")
+	}
 	switch {
 	case !rbUnnamed(m):
 		panic(NewRuntimeError(Ref(String("can't change permanent name"))))

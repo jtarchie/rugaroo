@@ -126,6 +126,8 @@ func fill(t *testing.T, v reflect.Value, name string) {
 			f.SetBool(true)
 		case f.CanInt():
 			f.SetInt(1)
+		case f.CanUint():
+			f.SetUint(1)
 		case f.Kind() == reflect.String:
 			f.SetString("k")
 		case f.Kind() == reflect.Struct:

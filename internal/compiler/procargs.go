@@ -10,6 +10,9 @@ import (
 // procArgs is the rest a block with a complex parameter list is lowered to (lowerProcArgs).
 const procArgs = "__rugaroo_args"
 
+// procArgsWhole is procArgs for `|a = 1, *b|`, the one such list over which MRI spreads no lone Array.
+const procArgsWhole = "__rugaroo_args1"
+
 // lowerProcArgs gives a block whose parameters mix optionals, a rest and trailing names (`|a, b = 5, *c, d|`) the
 // single rest procArgs and a prologue that splits it MRI's way (decision 367): leading names, then optionals while
 // values remain past the trailing names, then the rest, then the trailing names, nil past the end. It reports whether it
@@ -35,8 +38,11 @@ func (f *File) lowerProcArgs(b *parser.BlockNode) bool {
 	if !simple(ps.Requireds) || !simple(ps.Posts) || ps.Rest != nil && !isRest {
 		return false
 	}
-	loc := b.Location
-	args := func() parser.Node { return &parser.LocalVariableReadNode{Location: loc, Name: procArgs} }
+	loc, held := b.Location, procArgs
+	if len(ps.Requireds)+len(ps.Posts) == 0 && len(ps.Optionals) == 1 {
+		held = procArgsWhole
+	}
+	args := func() parser.Node { return &parser.LocalVariableReadNode{Location: loc, Name: held} }
 	num := func(i int) parser.Node { // no source text: genInteger takes Value
 		return &parser.IntegerNode{Location: parser.Location{StartOffset: loc.StartOffset}, Value: int64(i)}
 	}
@@ -78,10 +84,10 @@ func (f *File) lowerProcArgs(b *parser.BlockNode) bool {
 		f.procArgsOrig = map[*parser.BlockParametersNode]*parser.BlockParametersNode{}
 	}
 	nbp := &parser.BlockParametersNode{Location: bp.Location, Parameters: &parser.ParametersNode{Location: ps.Location,
-		Rest: &parser.RestParameterNode{Location: ps.Location, Name: new(procArgs)}}}
+		Rest: &parser.RestParameterNode{Location: ps.Location, Name: new(held)}}}
 	f.procArgsOrig[nbp] = &orig
 	b.Parameters = nbp
-	b.Locals = append(b.Locals, procArgs)
+	b.Locals = append(b.Locals, held)
 	switch body := b.Body.(type) {
 	case nil:
 		b.Body = &parser.StatementsNode{Location: loc, Body: pro}

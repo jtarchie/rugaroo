@@ -3893,3 +3893,50 @@ module ArrayTests
     end
   end
 end
+
+module ArrayTests
+  # slice and slice! by index, by start and count, and by Range.
+  class SliceFormsTest < Minitest::Test
+    def test_slice
+      a = [1, nil, 3, 4]
+      assert_equal [nil, 4, 1], [a.slice(1), a.slice(-1), a.slice(0).to_i]
+      assert_equal [[nil, 3], [3, 4], [], nil, nil], [a.slice(1, 2), a.slice(-2, 9), a.slice(4, 1), a.slice(5, 1), a.slice(0, -1)]
+      assert_equal [[nil, 3], [3, 4], nil], [a.slice(1..2), a.slice(2..), a.slice(5..)]
+    end
+
+    def test_slice_bang
+      a = [1, 2, 3, 4, 5, 6]
+      assert_equal [2, nil, 6], [a.slice!(1), a.slice!(9), a.slice!(-1)]
+      assert_equal [1, 3, 4, 5], a
+      assert_equal [[3, 4], nil, []], [a.slice!(1, 2), a.slice!(7, 1), a.slice!(0, 0)]
+      assert_equal [[5], nil], [a.slice!(1..), a.slice!(4..5)]
+      assert_equal [1], a
+      frozen = [1, 2].freeze
+      assert_raises(FrozenError) { frozen.slice!(0) }
+      assert_raises(FrozenError) { frozen.slice!(9..) }
+    end
+  end
+
+  # `xs.map!.with_index { }`: the method runs with the block and an index.
+  class EditWithIndexTest < Minitest::Test
+    def labels(list) = list.map!.with_index(1) { |x, i| "#{i}#{x}" }
+
+    def test_edits
+      a = %w[a b c]
+      assert_equal %w[1a 2b 3c], labels(a)
+      assert_equal %w[1a 2b 3c], a
+      assert_equal ["", "2b", "3c3c"], a.collect!.each_with_index { |x, i| x * i }
+      assert_equal %w[2b 3c3c], a.select!.with_index { |_x, i| i.positive? }
+      assert_nil(a.reject!.with_index { |_x, _i| false })
+      assert_equal %w[2b], a.keep_if.with_index(5) { |_x, i| i == 5 }
+      assert_equal [], a.delete_if.with_index { |_x, i| i.zero? }
+      assert_equal [], a
+    end
+
+    def test_searches
+      assert_equal [7, 8, nil], [[6, 7].find.with_index { |_x, i| i == 1 }, [6, 8].detect.with_index(1) { |_x, i| i == 2 }, [6].find.with_index { |_x, i| i == 3 }]
+      assert_equal [[6], [7, 8]], [[6, 7, 8].take_while.with_index { |_x, i| i < 1 }, [6, 7, 8].drop_while.with_index { |_x, i| i < 1 }]
+      assert_equal 3, (1..5).find.with_index { |_x, i| i == 2 } # rubocop:disable Lint/AmbiguousBlockAssociation
+    end
+  end
+end

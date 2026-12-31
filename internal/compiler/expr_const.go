@@ -619,12 +619,12 @@ func (f *fctx) genGlobalWrite(n *parser.GlobalVariableWriteNode) expr {
 		alias.Name = short
 		return f.genGlobalWrite(&alias)
 	}
-	if v, t := map[string]string{"$VERBOSE": "rbVerbose", "$/": "rbRS", "$;": "rbFS", "$,": "rbOFS", "$\\": "rbORS"}[n.Name], map[string]string{"$VERBOSE": "Boolean", "$/": "String", "$;": "String", "$,": "String", "$\\": "String"}[n.Name]; v != "" {
+	if g, ok := runtimeGlobals[n.Name]; ok {
 		// a statement, then the global's value: the assignment may be a block's or method's value
-		want := TOpt{Elem: f.cls(t)}
+		want := TOpt{Elem: f.cls(g.class)}
 		e := f.genExpr(n.Value, want)
-		f.assignTo(goExpr(v), f.coerce(n.Value, e, want))
-		return expr{x: goExpr(v), typ: want}
+		f.assignTo(goExpr(g.goName), f.coerce(n.Value, e, want))
+		return expr{x: goExpr(g.goName), typ: want}
 	}
 	if n.Name == "$." { // MRI's lineno setter: an Integer, a Float truncated, else to_int (decision 425)
 		f.c.usesLineNo = true

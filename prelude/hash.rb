@@ -426,7 +426,7 @@ class Hash < Object
 
   # `h.select.with_index(off) { |(k, v), i| }` (withIndexChain, #155): a Hash, as MRI's.
   #: (Integer) { ([K, V], Integer) -> boolish } -> Hash[K, V]
-  def __select_with_index(off)
+  def __indexed_select(off)
     i = off - 1
     select do |k, v|
       i += 1
@@ -435,14 +435,95 @@ class Hash < Object
   end
 
   #: (Integer) { ([K, V], Integer) -> boolish } -> Hash[K, V]
-  def __filter_with_index(off) = __select_with_index(off) { |kv, i| yield(kv, i) }
+  def __indexed_filter(off) = __indexed_select(off) { |kv, i| yield(kv, i) }
 
   #: (Integer) { ([K, V], Integer) -> boolish } -> Hash[K, V]
-  def __reject_with_index(off)
+  def __indexed_reject(off)
     i = off - 1
     reject do |k, v|
       i += 1
       yield([k, v], i)
+    end
+  end
+
+  #: (Integer) { ([K, V], Integer) -> boolish } -> Hash[K, V]?
+  def __indexed_select_bang(off)
+    i = off - 1
+    select! do |k, v|
+      i += 1
+      yield([k, v], i)
+    end
+  end
+
+  #: (Integer) { ([K, V], Integer) -> boolish } -> Hash[K, V]?
+  def __indexed_filter_bang(off)
+    i = off - 1
+    filter! do |k, v|
+      i += 1
+      yield([k, v], i)
+    end
+  end
+
+  #: (Integer) { ([K, V], Integer) -> boolish } -> Hash[K, V]?
+  def __indexed_reject_bang(off)
+    i = off - 1
+    reject! do |k, v|
+      i += 1
+      yield([k, v], i)
+    end
+  end
+
+  #: (Integer) { ([K, V], Integer) -> boolish } -> self
+  def __indexed_keep_if(off)
+    i = off - 1
+    keep_if do |k, v|
+      i += 1
+      yield([k, v], i)
+    end
+  end
+
+  #: (Integer) { ([K, V], Integer) -> boolish } -> self
+  def __indexed_delete_if(off)
+    i = off - 1
+    delete_if do |k, v|
+      i += 1
+      yield([k, v], i)
+    end
+  end
+
+  #: [U] (Integer) { (V, Integer) -> U } -> Hash[K, U]
+  def __indexed_transform_values(off)
+    i = off - 1
+    transform_values do |x|
+      i += 1
+      yield(x, i)
+    end
+  end
+
+  #: (Integer) { (V, Integer) -> V } -> self
+  def __indexed_transform_values_bang(off)
+    i = off - 1
+    transform_values! do |x|
+      i += 1
+      yield(x, i)
+    end
+  end
+
+  #: [U] (Integer) { (K, Integer) -> U } -> Hash[U, V]
+  def __indexed_transform_keys(off)
+    i = off - 1
+    transform_keys do |x|
+      i += 1
+      yield(x, i)
+    end
+  end
+
+  #: (Integer) { (K, Integer) -> K } -> self
+  def __indexed_transform_keys_bang(off)
+    i = off - 1
+    transform_keys! do |x|
+      i += 1
+      yield(x, i)
     end
   end
 
