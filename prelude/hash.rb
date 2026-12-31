@@ -272,6 +272,7 @@ class Hash < Object
   # delete with a block: the block's value for a missing key.
   #: (K) { (K) -> V? } -> V?
   def __delete_block(k)
+    __check_frozen
     return yield(k) unless key?(k)
 
     v = fetch(k)
@@ -297,6 +298,15 @@ class Hash < Object
 
   #: () -> Hash[K, V]
   def __merge_0 = __dup_copy
+
+  #: (Hash[K, V], Hash[K, V]) -> Hash[K, V]
+  def __merge_2(a, b) = merge(a).update(b)
+
+  #: (Hash[K, V], Hash[K, V], Hash[K, V]) -> Hash[K, V]
+  def __merge_3(a, b, c) = merge(a).update(b).update(c)
+
+  #: (Hash[K, V], Hash[K, V]) { (K, V, V) -> V } -> Hash[K, V]
+  def __merge_2_block(a, b, &blk) = __merge_block(a, &blk).__update_block(b, &blk)
 
   # A new, unfrozen Hash with the same entries and default.
   #: () -> Hash[K, V]
@@ -686,6 +696,24 @@ class Hash < Object
 
   #: () -> self
   def __merge_bang_0 = __update_0
+
+  #: (Hash[K, V], Hash[K, V]) -> self
+  def __update_2(a, b) = update(a).update(b)
+
+  #: (Hash[K, V], Hash[K, V], Hash[K, V]) -> self
+  def __update_3(a, b, c) = update(a).update(b).update(c)
+
+  #: (Hash[K, V], Hash[K, V]) -> self
+  def __merge_bang_2(a, b) = update(a).update(b)
+
+  #: (Hash[K, V], Hash[K, V], Hash[K, V]) -> self
+  def __merge_bang_3(a, b, c) = update(a).update(b).update(c)
+
+  #: (Hash[K, V], Hash[K, V]) { (K, V, V) -> V } -> self
+  def __update_2_block(a, b, &blk) = __update_block(a, &blk).__update_block(b, &blk)
+
+  #: (Hash[K, V], Hash[K, V]) { (K, V, V) -> V } -> self
+  def __merge_bang_2_block(a, b, &blk) = __update_block(a, &blk).__update_block(b, &blk)
 
   # Finds each pair again under the hash its key has now; of two keys that became equal, the first and the last value.
   #: () -> self

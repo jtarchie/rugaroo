@@ -231,4 +231,13 @@ module SetTests
       assert_nil Set[1].flatten!
     end
   end
+
+  class SetLiteralTest < Minitest::Test
+    def test_mixed_members_keep_their_class
+      assert_equal "Set[1.5, 2]", Set[1.5, 2].inspect
+      assert_equal "Set[nil, 0]", Set[nil, 0].inspect
+      assert_equal "Set[1, \"a\"]", Set[1, "a"].inspect
+      assert Set[1].freeze.clone.frozen?
+    end
+  end
 end

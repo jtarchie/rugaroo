@@ -703,6 +703,8 @@ func (f *fctx) genParens(n *parser.ParenthesesNode, expected Type) expr {
 		f.errorf(n, "parenthesised statement lists are not supported")
 	}
 	e := f.genExpr(st.Body[0], expected)
-	e.x = &ast.ParenExpr{X: xOf(e)}
+	if !isNilIdent(e.x) { // `x = (h.default = nil)`: Go has no parenthesized nil to assign
+		e.x = &ast.ParenExpr{X: xOf(e)}
+	}
 	return e
 }
