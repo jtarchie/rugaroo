@@ -281,7 +281,7 @@ func (c *Compiler) emitClone(cls *Class) {
 	}
 	dup := ast.NewIdent("dup")
 	body := []ast.Stmt{&ast.AssignStmt{Lhs: []ast.Expr{dup}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.StarExpr{X: ast.NewIdent("self")}}}}
-	if c.objFreeze() {
+	if c.carriesFrozen(cls.root()) {
 		body = append(body, &notedStmt{Stmt: &ast.AssignStmt{Lhs: []ast.Expr{selX(dup, frozenField)}, Tok: token.ASSIGN, Rhs: []ast.Expr{ast.NewIdent("false")}}, note: "// the frozen state is applied after the hook"})
 	}
 	if e := user("initialize_clone"); e != nil {

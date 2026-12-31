@@ -3973,4 +3973,43 @@ module DynamicTests
       assert_equal [[1]], [[1], 2].select(&list)
     end
   end
+
+  class FzAny
+    attr_accessor :w
+
+    def initialize(w) = @w = w
+  end
+
+  # A freeze through an untyped value may reach any class (decision 221).
+  class FrozenUntypedTest < Minitest::Test
+    def frozen_error
+      yield
+      "no error"
+    rescue FrozenError => e
+      e.message
+    end
+
+    def test_untyped_receiver
+      x = FzAny.new(1)
+      any = [3, x].last #: untyped
+      any.freeze
+      assert_match(/\Acan't modify frozen DynamicTests::FzAny: #<DynamicTests::FzAny:0x\h+ @w=1>\z/, frozen_error { x.w = 2 })
+      assert_predicate x, :frozen?
+    end
+
+    def test_send
+      x = FzAny.new(1)
+      x.send(:freeze)
+      assert_match(/FzAny/, frozen_error { x.w = 2 })
+      y = FzAny.new(1)
+      y.w = 3
+      assert_equal [3, false], [y.w, y.frozen?]
+    end
+
+    def test_make_shareable
+      x = FzAny.new(1)
+      Ractor.make_shareable([x])
+      assert_match(/FzAny/, frozen_error { x.w = 2 })
+    end
+  end
 end

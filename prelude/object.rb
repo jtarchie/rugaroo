@@ -119,8 +119,7 @@ module Kernel
     return Boolean(rbIsFrozen(any(self)))
   }
 
-  # ponytail: an ivar write does not check the flag, so a frozen object's setters still run (MRI raises FrozenError);
-  # check it in the struct's ivar assignment once a program needs the error.
+  # Each write of an instance variable of a class this may reach checks the flag (decision 221).
   #: () -> self
   def freeze = %x{
     if p := rbObjFrozenFlag(any(self)); p != nil {
