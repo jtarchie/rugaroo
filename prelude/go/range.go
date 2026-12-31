@@ -403,8 +403,8 @@ func rbRangeCoverRange[E comparable](r, o *Range[E]) bool {
 // rbRangeCoverAny is rbRangeCoverRange for ranges whose elements only the run knows: bounds that do not compare
 // ("a".."b" in 1..5) are not covered, as in MRI.
 func rbRangeCoverAny(r, o *Range[any]) bool {
-	for _, x := range rbRangeEnds(r) {
-		for _, y := range rbRangeEnds(o) {
+	for _, x := range rbRangeBounds(r) {
+		for _, y := range rbRangeBounds(o) {
 			if !rbComparable(x, y) {
 				return false
 			}
@@ -418,8 +418,8 @@ func rbRangeShape[E comparable](a, b *Range[E]) bool {
 	return a.excl == b.excl && a.endless == b.endless && a.beginless == b.beginless && a.inf == b.inf
 }
 
-// rbRangeEnds are the bounds r has.
-func rbRangeEnds(r *Range[any]) []any {
+// rbRangeBounds are the bounds r has.
+func rbRangeBounds(r *Range[any]) []any {
 	var out []any
 	if !r.beginless {
 		out = append(out, r.b)
