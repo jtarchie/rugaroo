@@ -20,6 +20,8 @@ type Class struct {
 	IsModule       bool
 	GoType         string    // `@go_type` underlying Go type; "" for struct classes
 	family         bool      // a container subclass laid out as a struct class: it, or its superclass, is one with subclasses (decision 614)
+	numericUsers   []*Class  // Numeric's: the program's `class X < Numeric`, Objects to Go (decisions 365, 637)
+	numericOf      *Class    // Numeric, of such a class
 	hashBase       bool      // a user class extending Hash or Array: embeds a Hash[any, V] or an Array[E] (decisions 165, 202)
 	constSingleton bool      // the hidden class of `X = K.new` with `def X.m`: live whenever the program is (no code names it)
 	escapes        bool      // made by a class macro (decision 604): its body runs where the macro is called, whoever names it
@@ -443,7 +445,7 @@ func (c *Class) methodSet() []entry {
 	}
 	if c.Super != nil {
 		for _, e := range c.Super.methodSet() {
-			if e.M.Name == "dup" && c.copiesContainer() { // Hash#dup makes a Hash; a subclass's copy is of its own class, as Object#dup's (decision 606)
+			if e.M.Name == "dup" && (c.copiesContainer() || heldAs(c, c.Super)) { // Hash#dup makes a Hash; a subclass's copy is of its own class, as Object#dup's (decision 606)
 				if o := c.objectDup(); o != nil {
 					e = *o
 				}
@@ -696,6 +698,10 @@ func (m *Method) String() string {
 	return fmt.Sprintf("%s#%s", owner, m.Name)
 }
 
+// valueFamily is a family over a core class with no type parameters (String, StringIO): no container to build empty, its
+// own new builds the value.
+func (cls *Class) valueFamily() bool { return cls.family && len(cls.embedder().Super.TypeParams) == 0 }
+
 // embedder is the class whose struct holds the container: a family's topmost class, else cls itself.
 func (cls *Class) embedder() *Class {
 	for cls.family && cls.Super != nil && cls.Super.family {
@@ -772,7 +778,11 @@ func anyArgs(n int) string {
 func embeddedSuper(cls *Class, recv ast.Expr) ast.Expr {
 	if cls.family { // recv may be an interface: the accessor every struct class has gives the struct that embeds it
 		top := cls.embedder()
-		return &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: selX(methodCall(recv, "_"+top.Name), superField(top.Super))}}
+		held := selX(methodCall(recv, "_"+top.Name), superField(top.Super))
+		if !top.Super.mutable() {
+			return held
+		}
+		return &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: held}}
 	}
 	if cls.Super.mutable() {
 		return &ast.ParenExpr{X: &ast.UnaryExpr{Op: token.AND, X: selX(recv, superField(cls.Super))}}

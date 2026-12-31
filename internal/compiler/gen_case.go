@@ -458,6 +458,7 @@ func (f *fctx) genTypeCase(n *parser.CaseNode, t tail) {
 		if toAny {
 			armName, view = callOf(selX(id(name), "_ToAny")), id(name) // converted where read, like is_a? narrowing
 		}
+		armName = f.heldArm(armName, armType, arm.exact || toAny || len(wn.Conditions) != 1)
 		if subjLocal != nil && (len(wn.Conditions) == 1 || arm.exact) {
 			f.narrowArm(narrowInfo{local: subjLocal, typ: armType, code: armName, view: view}, shared)
 		}
@@ -550,7 +551,10 @@ func (f *fctx) typeCaseArm(wn *parser.WhenNode, subjT Type, isUnion bool, remain
 		case *parser.ConstantReadNode, *parser.ConstantPathNode:
 			cls := f.classRef(c)
 			if isUnion {
-				if ms := takeMembers(remaining, func(m Type) bool { mc := classOf(m); return mc != nil && f.c.shownClass(mc).isSubclassOf(cls) }); len(ms) > 0 {
+				if ms := takeMembers(remaining, func(m Type) bool {
+					mc := classOf(m)
+					return mc != nil && (f.c.shownClass(mc).isSubclassOf(cls) || numericUser(mc, cls))
+				}); len(ms) > 0 {
 					for _, m := range ms {
 						arm.cases = append(arm.cases, f.c.goType(m))
 					}
@@ -629,7 +633,7 @@ func (f *fctx) genCaseDefault(n *parser.CaseNode, t tail, subjT Type, subjLocal 
 		f.openIf(nil, goCall("rbKindOf", "", numSubj, intLit(strconv.Itoa(f.c.classID(f.c.classes["Numeric"])))))
 		inner := f.enterBlock()
 		f.indent++
-		if subjLocal != nil {
+		if subjLocal != nil && !f.keepsHeld(f.c.classes["Numeric"]) {
 			f.applyNarrow([]narrowInfo{{local: subjLocal, typ: f.cls("Numeric"), code: numSubj}})
 		}
 		f.genStmts(numArm.Statements, t)
@@ -668,9 +672,22 @@ func (f *fctx) numericWhen(wn *parser.WhenNode, subj Type) *Class {
 	return nil
 }
 
+// heldArm is a prelude `when String`'s value read out of a subclass of the program's (decision 637); other code's arm stays
+// untyped (keepsHeld).
+func (f *fctx) heldArm(name ast.Expr, t Type, asIs bool) ast.Expr {
+	if cls := classOf(t); cls != nil && !asIs && len(f.c.heldTypes(cls)) > 0 {
+		return rbAsCall(f.c.goType(t), name, cls.RubyName)
+	}
+	return name
+}
+
 // whenClass is the type-switch case for `when cls`: the Go types it lists,
 // the arm's type, and whether _ToAny() gives the arm that type.
 func (f *fctx) whenClass(cls *Class) ([]string, Type, bool) {
+	f.testsAny(cls)
+	if f.keepsHeld(cls) && !f.c.isNumericMod(cls) { // the arm keeps the value untyped: it may be the program's subclass (decision 637)
+		return append([]string{f.c.isAGoType(cls)}, f.c.heldTypes(cls)...), TAny{}, false
+	}
 	switch {
 	case cls.markedContainer(): // the arm keeps the object untyped: _ToAny() would be the Hash it embeds (decision 606)
 		return []string{cls.anyName()}, TAny{}, false
@@ -693,7 +710,10 @@ func (f *fctx) whenClass(cls *Class) ([]string, Type, bool) {
 				goTypes = append(goTypes, f.c.goType(TClass{C: k}))
 			}
 		}
+		if len(cls.numericUsers) > 0 {
+			return append(goTypes, f.c.heldTypes(cls)...), TAny{}, false
+		}
 		return goTypes, TClass{C: cls}, false
 	}
-	return []string{f.c.goType(TClass{C: cls})}, TClass{C: cls}, false
+	return append([]string{f.c.goType(TClass{C: cls})}, f.c.heldTypes(cls)...), TClass{C: cls}, false
 }

@@ -161,6 +161,10 @@ func (c *Compiler) superclassOf(cls *Class) *Class {
 			if cls.File != nil && cls.File.isPrelude() {
 				c.errorAt(cls.srcPos, "subclassing Numeric is not supported in the prelude (decision 142)")
 			}
+			if !slices.Contains(sup.numericUsers, cls) {
+				sup.numericUsers = append(sup.numericUsers, cls)
+				cls.numericOf = sup
+			}
 			sup = c.classes["Object"]
 			if nd := c.classes["NumericDefaults"]; nd != nil && !slices.ContainsFunc(cls.Includes, func(i Include) bool { return i.Mod == nd }) { // MRI's Numeric defaults, hidden (decision 550)
 				ref := constRef{file: cls.File, node: &parser.ConstantReadNode{Name: "NumericDefaults"}}

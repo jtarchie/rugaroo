@@ -1472,6 +1472,9 @@ func (g *typeGraph) callOn(m *Method, n *parser.CallNode, recv Type, args []Type
 	if !g.resolved && t != nil && holdsUntyped(t) && holdsUnknown(recv) { // `{}.sort_by { }.to_h` before anything is stored: not known yet, not untyped for good
 		return tgUnknown
 	}
+	if k := heldMaker(recv, n.Name); k != nil { // `MyTime.at(0)` is a MyTime
+		return TClass{C: k}
+	}
 	if rc, ok := recv.(TClass); ok && n.Name == "new" && rc.C.metaOf != nil { // `Sub.new` through a base's own `self.new` is a Sub
 		if tc, ok := stripOpt(t).(TClass); ok && tc.C != rc.C.metaOf && rc.C.metaOf.isSubclassOf(tc.C) {
 			g.construct(m, rc.C.metaOf, n, args)
@@ -2454,7 +2457,7 @@ func (g *typeGraph) isAFact(m *Method, recv parser.Node, k string, t Type) (pos,
 	if isUnknown(cur) && !g.resolved {
 		return map[string]Type{k: tgUnknown}, nil
 	}
-	if g.looseStrFact(m, cur, t) {
+	if g.looseStrFact(m, cur, t) || g.heldFact(m, cur, t) {
 		return nil, nil
 	}
 	p, n := isAFacts(cur, t)
@@ -2467,6 +2470,12 @@ func (g *typeGraph) isAFact(m *Method, recv parser.Node, k string, t Type) (pos,
 // looseStrFact: an untyped value found to be a String may be a mutable one, so it stays untyped (decision 619).
 func (g *typeGraph) looseStrFact(m *Method, cur, t Type) bool {
 	return g.c.strLooseOn && m.File != nil && !m.File.isPrelude() && cur != nil && isAny(stripOpt(cur)) && !isUnknown(cur) && isClass(t, "String")
+}
+
+// heldFact: an untyped value found to be a core class the program subclasses may be the subclass, so it stays untyped (decision 637).
+func (g *typeGraph) heldFact(m *Method, cur, t Type) bool {
+	tc := classOf(t)
+	return m.File != nil && !m.File.isPrelude() && tc != nil && cur != nil && (isAny(stripOpt(cur)) || isAbstract(stripOpt(cur))) && !isUnknown(cur) && len(heldSubs(tc)) > 0
 }
 
 // isANever is `x.is_a?(C)` on a variable whose known class or union of classes holds nothing that can be a C (decision 404).
@@ -2633,7 +2642,7 @@ func (g *typeGraph) whenFacts(m *Method, subject parser.Node, w *parser.WhenNode
 	if k == "" || len(w.Conditions) != 1 {
 		return nil
 	}
-	if t := g.instanceOf(m, w.Conditions[0]); t != nil && ownEqq(classOf(t)) == nil && !g.looseStrFact(m, g.eval(m, subject), t) {
+	if t := g.instanceOf(m, w.Conditions[0]); t != nil && ownEqq(classOf(t)) == nil && !g.looseStrFact(m, g.eval(m, subject), t) && !g.heldFact(m, g.eval(m, subject), t) {
 		return map[string]Type{k: t}
 	}
 	return nil
@@ -3297,7 +3306,7 @@ func twinFor(cls *Class, e *entry, n *parser.CallNode, args []Type) *entry {
 			}
 		}
 		if c, ok := stripOpt(args[0]).(TClass); ok {
-			if r := cls.lookup(base + snake(c.C.RubyName)); r != nil && argc >= requiredArgs(r.M) && argc <= len(r.M.Params) {
+			if r := cls.lookup(base + twinName(c.C)); r != nil && argc >= requiredArgs(r.M) && argc <= len(r.M.Params) {
 				return r
 			}
 		}

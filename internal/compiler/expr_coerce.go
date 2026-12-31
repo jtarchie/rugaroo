@@ -400,6 +400,12 @@ func (f *fctx) unionToValueBaseX(e expr, u TUnion, to TClass) (ast.Expr, bool) {
 		return nil, false
 	}
 	gt := f.c.goType(to)
+	as := func(x ast.Expr) ast.Expr { // a member's Hash[any, any] where a type parameter's Hash[any, V] is wanted is converted
+		if len(to.Args) > 0 {
+			return rbAsCall(gt, x, to.String())
+		}
+		return x
+	}
 	var cases []ast.Stmt
 	for _, m := range u.Members {
 		mc, ok := m.(TClass)
@@ -409,9 +415,13 @@ func (f *fctx) unionToValueBaseX(e expr, u TUnion, to TClass) (ast.Expr, bool) {
 		if mc.C.Super != to.C {
 			return nil, false
 		}
-		cases = append(cases, caseOf(xs(typeX(f.c.goType(m))), retX(embeddedSuper(mc.C, ast.NewIdent("v_")))))
+		cases = append(cases, caseOf(xs(typeX(f.c.goType(m))), retX(as(embeddedSuper(mc.C, ast.NewIdent("v_"))))))
 	}
-	cases = append(cases, caseOf(nil, retX(assertX(id("v_"), gt))))
+	rest := assertX(id("v_"), gt)
+	if len(to.Args) > 0 {
+		rest = as(id("v_"))
+	}
+	cases = append(cases, caseOf(nil, retX(rest)))
 	return callOf(blockLit("() "+gt, typeSwitch("v_", xOf(e), cases...))), true
 }
 

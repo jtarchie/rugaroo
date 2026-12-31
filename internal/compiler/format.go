@@ -130,7 +130,7 @@ func merge(f, t *ast.File) {
 }
 
 // formatGo prunes src to what main reaches (noPrune or RUGAROO_NO_PRUNE=1 keeps everything), adds the std imports it refers to, and gofmts it. src is the program without its forwarders, dispatchers and tables: next emits those in batches for what the pruned program so far reaches (most are never reached), until it returns nil.
-func formatGo(units *goOut, lazy map[string]bool, next func(reached, selected func(string) bool, kept keptCode) ([]goUnit, error), labels map[string]string, noPrune bool, env envConfig, preamble string, roots []string) ([]byte, error) {
+func formatGo(units *goOut, lazy map[string]bool, next func(reached, selected func(string) bool, kept keptCode) ([]goUnit, error), labels map[string]string, noPrune bool, env envConfig, preamble string, roots []string, anyTested map[string]bool) ([]byte, error) {
 	fset := token.NewFileSet()
 	f, err := units.file(fset)
 	if err != nil {
@@ -144,6 +144,10 @@ func formatGo(units *goOut, lazy map[string]bool, next func(reached, selected fu
 		p = newPruner(lazy)
 		for _, n := range roots { // what a library's callers may name: a func, a type or a method
 			p.names[n], p.methodNames[n] = true, true
+		}
+		for cls := range anyTested {
+			p.scope(cls, "_ToAny")
+			p.scope(cls+"_Any", "_ToAny")
 		}
 		p.add(f.Decls)
 		p.run()

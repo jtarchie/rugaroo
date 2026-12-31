@@ -1169,18 +1169,23 @@ func (p *pruner) visitSelector(x *ast.SelectorExpr) bool {
 		return false
 	}
 	if t := p.methodExprType(x.X); t != "" {
-		if p.scoped[t] == nil {
-			p.scoped[t] = map[string]bool{}
-		}
-		if !p.scoped[t][x.Sel.Name] {
-			p.scoped[t][x.Sel.Name] = true
-			p.scopedBy[x.Sel.Name] = append(p.scopedBy[x.Sel.Name], t)
-		}
+		p.scope(t, x.Sel.Name)
 	} else {
 		p.methodNames[x.Sel.Name] = true
 	}
 	ast.Inspect(x.X, p.visit)
 	return false
+}
+
+// scope records method name as selected on type t alone.
+func (p *pruner) scope(t, name string) {
+	if p.scoped[t] == nil {
+		p.scoped[t] = map[string]bool{}
+	}
+	if !p.scoped[t][name] {
+		p.scoped[t][name] = true
+		p.scopedBy[name] = append(p.scopedBy[name], t)
+	}
 }
 
 // methodExprType is the declared type a method expression selects on (`String` in `String.Upcase(s)`, `Regexp` in `(*Regexp).Match(r)`), or "".

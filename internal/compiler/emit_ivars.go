@@ -189,6 +189,11 @@ func (c *Compiler) emitDup(cls *Class) {
 		switch {
 		case cls.family:
 			held = containerLit(cls, func(top *Class) ast.Expr {
+				if e := top.Super.lookup("dup"); !top.Super.mutable() { // a String copies as a Go value (decision 637)
+					return base
+				} else if e.Owner != top.Super { // a StringIO or Time has only Object's dup, a copy of its fields
+					return &ast.StarExpr{X: base}
+				}
 				return &ast.StarExpr{X: callOf(goExpr(freeFuncName(top.Super.lookup("dup").M)+c.containerTargs(cls, nil)), base)}
 			}, own)
 		case cls.Super.hashBase:
