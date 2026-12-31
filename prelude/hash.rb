@@ -269,6 +269,16 @@ class Hash < Object
   #: (K) { (K) -> V } -> V
   def __fetch_block(k) = key?(k) ? fetch(k) : yield(k)
 
+  # delete with a block: the block's value for a missing key.
+  #: (K) { (K) -> V? } -> V?
+  def __delete_block(k)
+    return yield(k) unless key?(k)
+
+    v = fetch(k)
+    delete(k)
+    v
+  end
+
   #: (K, V?) -> V?
   def __fetch_opt(k, fallback) = %x{
     if v, ok := self.rbGet(k); ok {
@@ -284,6 +294,9 @@ class Hash < Object
     other.each { |k, v| out[k] = v }
     out
   end
+
+  #: () -> Hash[K, V]
+  def __merge_0 = __dup_copy
 
   # A new, unfrozen Hash with the same entries and default.
   #: () -> Hash[K, V]
@@ -549,6 +562,10 @@ class Hash < Object
   #: (*K) -> Array[V]
   def fetch_values(*ks) = ks.map { |k| fetch(k) }
 
+  # fetch_values with a block: its value for each missing key.
+  #: (*K) { (K) -> V } -> Array[V]
+  def __fetch_values_block(*ks) = ks.map { |k| key?(k) ? fetch(k) : yield(k) }
+
   #: (*K) -> Hash[K, V]
   def slice(*ks) = %x{
     out := NewHash[K, V]()
@@ -579,6 +596,33 @@ class Hash < Object
 
   #: (Hash[K, V]) -> self
   def merge!(other) = update(other)
+
+  #: () -> self
+  def __update_0
+    __check_frozen
+    self
+  end
+
+  #: () -> self
+  def __merge_bang_0 = __update_0
+
+  # Finds each pair again under the hash its key has now; of two keys that became equal, the first and the last value.
+  #: () -> self
+  def rehash = %x{
+    self.rbCheckFrozen()
+    if self.iter&rbHashEach != 0 {
+      panic(NewRuntimeError(Ref[String]("rehash during iteration")))
+    }
+    was := make([]rbHashEnt[K, V], 0, self.live)
+    for k, v := range rbHashPairs(self) {
+      was = append(was, rbHashEnt[K, V]{k, v})
+    }
+    rbHashClear(self)
+    for _, e := range was {
+      Hash_Op_idxSet(self, e.k, e.v)
+    }
+    return self
+  }
 
   # merge!/update with a block, which resolves a key both hashes hold.
   #: (Hash[K, V]) { (K, V, V) -> V } -> self

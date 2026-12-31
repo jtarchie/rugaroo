@@ -3874,4 +3874,22 @@ module ArrayTests
       assert_equal [[3, 1, 2]] * 2, [a, b]
     end
   end
+
+  class InPlaceTest < Minitest::Test
+    def test_rotate
+      a = [1, 2, 3]
+      assert_same a, a.rotate!
+      assert_equal [2, 3, 1], a
+      assert_equal [1, 2, 3], a.rotate!(-1)
+      assert_equal [], [].rotate!
+      assert_raises(FrozenError) { [1].freeze.rotate! }
+    end
+
+    def test_concat_of_nothing
+      a = [1]
+      assert_same a, a.concat
+      assert_equal [1], a
+      assert_raises(FrozenError) { [1].freeze.concat }
+    end
+  end
 end
