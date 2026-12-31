@@ -9,6 +9,7 @@ import (
 	"maps"
 	"math/big"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -1389,7 +1390,7 @@ func (f *fctx) runTimeTwin(n parser.Node, e, count *entry, recv expr, args []par
 	}
 	prefix, own := "__"+overloadBase(m.Name)+"_", e
 	if count != nil {
-		if count.M.Name != prefix+fmt.Sprint(len(args)) {
+		if count.M.Name != prefix+strconv.Itoa(len(args)) {
 			return expr{}, false
 		}
 		own = count

@@ -376,7 +376,7 @@ var dynEnumNames = map[string]bool{
 // dynEnumBlock is a gem's `x.select { }` on an untyped x (decision 224): a Hash takes Hash[untyped, untyped]'s method,
 // anything else Array[untyped]'s over its elements (an Array's own, else what its each yields, rbEnumAny). Each branch
 // compiles on its own; one that cannot (a Hash-only name on the Array side) raises NoMethodError if taken.
-func (f *fctx) dynEnumBlock(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
+func (f *fctx) dynEnumBlock(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr { //nolint:cyclop,gocognit // one case per form of call
 	f.c.dynEach = true
 	hashT := TClass{C: f.c.classes["Hash"], Args: []Type{TAny{}, TAny{}}}
 	arrT := TClass{C: f.c.classes["Array"], Args: []Type{TAny{}}}
@@ -509,7 +509,7 @@ func (c *Compiler) universalType(name string, argc int) Type {
 }
 
 // universalCall handles Kernel-level methods on values of unknown type.
-func (f *fctx) universalCall(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
+func (f *fctx) universalCall(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr { //nolint:cyclop // one case per form of call
 	if block != nil {
 		return f.universalBlockCall(n, recv, name, args, block)
 	}
@@ -757,20 +757,9 @@ func (f *fctx) genDynCall(n parser.Node, recv expr, name string, args []parser.N
 			f.warn(n, "dynamic call: %s on %s", name, recv.typ)
 		}
 	}
-	how := "rbCall"
-	call, _ := n.(*parser.CallNode)
-	switch {
-	case call != nil && call.IsVARIABLE_CALL():
-		how = "rbVCall"
-	case f.implicitCall || call != nil && (call.Receiver == nil || isSelf(call.Receiver)):
-		how = "rbFCall"
-	case call != nil && hookNames[name] && isClassObjHook(call.Receiver): // the runtime calls a hook, private or not (ruby-macho's `private def inherited`)
-		how = "rbFCall"
-	case f.c.protectedFrom(name, f.owner):
-		how = "rbProtCall"
-	}
+	how := f.dynHow(n, name)
 	defer func(implicit bool) { f.implicitCall = implicit }(f.implicitCall)
-	f.implicitCall = false // the arguments' own calls are not the send's
+	f.implicitCall = false       // the arguments' own calls are not the send's
 	recvAny := func() ast.Expr { // after the arguments, as before the counter
 		rc := leafOr(f.coerce(n, recv, TAny{}))
 		if unk {
@@ -798,6 +787,22 @@ func (f *fctx) genDynCall(n parser.Node, recv expr, name string, args []parser.N
 	return withNode(goCall(rbDynFn(name), "", append([]ast.Expr{leaf(how), recvAny()}, argCodes...)...), TAny{Unknown: unk})
 }
 
+// dynHow is the kind of dynamic call n is, for the dispatcher: which of private and protected methods answer it.
+func (f *fctx) dynHow(n parser.Node, name string) string {
+	call, _ := n.(*parser.CallNode)
+	switch {
+	case call != nil && call.IsVARIABLE_CALL():
+		return "rbVCall"
+	case f.implicitCall || call != nil && (call.Receiver == nil || isSelf(call.Receiver)):
+		return "rbFCall"
+	case call != nil && hookNames[name] && isClassObjHook(call.Receiver): // the runtime calls a hook, private or not (ruby-macho's `private def inherited`)
+		return "rbFCall"
+	case f.c.protectedFrom(name, f.owner):
+		return "rbProtCall"
+	}
+	return "rbCall"
+}
+
 // jsonArgs is anyArgs for to_json, plus its `to_json(*a)` idiom: a lone
 // splat of an Array passes the elements on.
 func (f *fctx) jsonArgs(args []parser.Node) []ast.Expr {
@@ -823,7 +828,7 @@ func (f *fctx) jsonArgs(args []parser.Node) []ast.Expr {
 // wrapper, since its result grows the class's type (Array[K]). On the [untyped] instantiation it grows nothing, so the
 // receiver is switched on (Hash_Any, Array_Any) and the method called there; anything else goes to the dispatcher
 // (decision 232).
-func (f *fctx) dynContainerCall(n parser.Node, recv expr, name string, args []parser.Node) (expr, bool) {
+func (f *fctx) dynContainerCall(n parser.Node, recv expr, name string, args []parser.Node) (expr, bool) { //nolint:cyclop,gocognit // one case per form of call
 	if f.inDynContainer {
 		return expr{}, false
 	}
@@ -837,7 +842,7 @@ func (f *fctx) dynContainerCall(n parser.Node, recv expr, name string, args []pa
 		case user && cls == arr && seqNames[name] == "rbViewRows": // the view's, for any number of Arrays
 			return false
 		case e.M.Block == nil:
-			return !e.M.generic() && (growsTypeParams(cls, e) || user && takesElems(cls, name)) && !(user && name != "shift" && changesSelf(e.M)) ||
+			return !e.M.generic() && (growsTypeParams(cls, e) || user && takesElems(cls, name)) && (!user || name == "shift" || !changesSelf(e.M)) ||
 				user && e.M.generic() && name != "to_h" && !changesSelf(e.M) && !e.M.hasKeywords()
 		}
 		return user && f.enumWithoutBlock(n, e.M)

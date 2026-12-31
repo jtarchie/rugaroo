@@ -648,7 +648,7 @@ func (c *Compiler) emitDynCall(f *fctx, e *entry, recv expr, env map[string]Type
 }
 
 // dynArityOverloads routes an argument count the method does not take to its decision-12 `__<name>_<count>`, as a typed call does.
-func (c *Compiler) dynArityOverloads(f *fctx, e *entry, recv expr, env map[string]Type, req, maxArgs int) {
+func (c *Compiler) dynArityOverloads(f *fctx, e *entry, recv expr, env map[string]Type, req, maxArgs int) { //nolint:cyclop // one case per form of call
 	m, cls := e.M, classOf(recv.typ)
 	prefix := "__" + overloadBase(m.Name) + "_"
 	if strings.HasPrefix(m.Name, "__") && strings.HasSuffix(m.Name, "_0") {
