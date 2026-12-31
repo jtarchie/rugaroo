@@ -346,3 +346,20 @@ module ValueTests
     end
   end
 end
+
+module ValueTests
+  # A Struct or Data class no constant names prints none; a subclass prints its own.
+  class AnonymousValueTest < Minitest::Test
+    class Named < Struct.new(:a); end
+
+    def test_inspect
+      point = Struct.new(:a, :b)
+      assert_equal "#<struct a=1, b=2>", point.new(1, 2).inspect
+      assert_equal "#<struct a=1, b=nil>", point.new(1).to_s
+      assert_equal "#<struct a=1>", Struct.new(:a, keyword_init: true).new(a: 1).inspect
+      assert_equal "#<data q=1>", Data.define(:q).new(1).inspect
+      assert_equal "#<struct ValueTests::AnonymousValueTest::Named a=1>", Named.new(1).inspect
+      assert_equal "#<Class:", point.to_s[0, 8]
+    end
+  end
+end

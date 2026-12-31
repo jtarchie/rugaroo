@@ -112,13 +112,16 @@ func (c *Compiler) scanAnonClass(ctx context.Context, f *File, call *parser.Call
 	}
 }
 
+// anonPrefix starts the Go name of a class no constant names.
+const anonPrefix = "RbAnon"
+
 // anonName names a literal's hidden class by its file and offset, not by a counter: decision 146's rounds carry a
 // parameter's type from one compile to the next by class name, and a counter renumbers every later literal when an
 // earlier one is added or dropped (ruby/spec core/kernel: `extended(o)` typed singleton(RbAnon18) met RbAnon17).
 func (c *Compiler) anonName(f *File, call *parser.CallNode) string {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(f.Name))
-	base := fmt.Sprintf("RbAnon%08x_%d", h.Sum32(), call.Location.StartOffset)
+	base := fmt.Sprintf(anonPrefix+"%08x_%d", h.Sum32(), call.Location.StartOffset)
 	name := base
 	for i := 2; c.classes[name] != nil; i++ { // one literal seen in two parses of its file
 		name = fmt.Sprintf("%s_%d", base, i)
