@@ -565,6 +565,35 @@ func (f *fctx) leaveBlock(saved string) {
 	f.block = saved
 }
 
+// arm writes the body of the branch or case just opened, a Go scope of its own.
+func (f *fctx) arm(body func()) {
+	f.indent++
+	saved := f.enterBlock()
+	body()
+	f.leaveBlock(saved)
+	f.indent--
+}
+
+// ifElseInto is an if whose two arms each store a value in the temp res.
+func (f *fctx) ifElseInto(res string, init ast.Stmt, cond ast.Expr, then, els func() ast.Expr) {
+	f.openIf(init, cond)
+	f.arm(func() { f.assignTo(goExpr(res), then()) })
+	f.elseBlock()
+	f.arm(func() { f.assignTo(goExpr(res), els()) })
+	f.closeBlock()
+}
+
+// noMethod raises NoMethodError for name on recv, a Go value.
+func noMethod(name string, recv ast.Expr) *ast.CallExpr {
+	return goCall("panic", "", goCall("rbNoMethod", "", strLit(name), recv, leaf("false")))
+}
+
+// probeErr is why gen does not compile, nil when it does; it writes nothing.
+func (f *fctx) probeErr(gen func()) (err *compileError) {
+	f.probe(func() { err = catchCompileError(gen) })
+	return err
+}
+
 func isAncestorBlock(decl, use string) bool {
 	return use == decl || strings.HasPrefix(use, decl+".")
 }
@@ -1238,7 +1267,7 @@ func (f *fctx) cannotRespond(pred parser.Node) bool {
 		return false
 	}
 	var recv expr
-	if catchCompileError(func() { f.probe(func() { recv = f.genExpr(call.Receiver, nil) }) }) != nil {
+	if f.probeErr(func() { recv = f.genExpr(call.Receiver, nil) }) != nil {
 		return false
 	}
 	rc, ok := recv.typ.(TClass)

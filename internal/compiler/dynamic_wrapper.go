@@ -889,7 +889,7 @@ func (c *Compiler) dynNumericTower(f *fctx, cls *Class, e *entry, env map[string
 		f.emitStmtIn("\t", &ast.IfStmt{Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("x"), ast.NewIdent("y"), leaf("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("rbNumCoerce", "", leaf("self"), &ast.IndexExpr{X: leaf("args"), Index: intLit("0")})}}, Cond: leaf("ok"), Body: &ast.BlockStmt{}})
 		// x's own wrapper, not the rbDyn dispatcher, which a pinned wrapper (DynOp_cmp) would keep in every program
 		f.emitTreeIn("\t\t", ifThen(&ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("r"), leaf("ok")}, Tok: token.DEFINE, Rhs: []ast.Expr{&ast.TypeAssertExpr{X: ast.NewIdent("x"), Type: dynIface(gn)}}}, leaf("ok"), &ast.ReturnStmt{Results: []ast.Expr{methodCall(ast.NewIdent("r"), gn, ast.NewIdent("y"))}}))
-		f.emitStmtIn("\t\t", &ast.ExprStmt{X: goCall("panic", "", goCall("rbNoMethod", "", strLit(m.Name), ast.NewIdent("x"), leaf("false")))})
+		f.emitStmtIn("\t\t", &ast.ExprStmt{X: noMethod(m.Name, ast.NewIdent("x"))})
 		f.closeBlock()
 	}
 	if c.ownCoerce() { // an object's coerce (bindata's primitives answer it through method_missing), as MRI's

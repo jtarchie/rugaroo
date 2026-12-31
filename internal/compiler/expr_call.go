@@ -518,8 +518,7 @@ func (f *fctx) gemCallValue(n parser.Node, recv expr, name string, args []parser
 		// a gem block that answers an Array or one value, known when it runs (rubocop-ast's MlhsNode#assignments answers a
 		// node or a nested list): the twin appends what is no Array, as MRI does (decision 444)
 		var typed expr
-		var err *compileError
-		f.probe(func() { err = catchCompileError(func() { typed = f.genMethodCall1(n, recv, name, args, block) }) })
+		err := f.probeErr(func() { typed = f.genMethodCall1(n, recv, name, args, block) })
 		if tc, ok := typed.typ.(TClass); err != nil || ok && len(tc.Args) == 1 && isAny(tc.Args[0]) {
 			if f.resolve(recv.typ, "__flat_map_untyped") != nil {
 				return f.genMethodCall1(n, recv, "__flat_map_untyped", args, block), true

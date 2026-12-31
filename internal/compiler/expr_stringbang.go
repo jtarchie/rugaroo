@@ -392,7 +392,7 @@ func (f *fctx) untypedStringEdit(n *parser.CallNode, lv parser.Node, onString fu
 	case ok:
 		f.assignTo(goExpr(res), f.coerce(n, r, TAny{}))
 	default:
-		f.exprStmt(goCall("panic", "", goCall("rbNoMethod", "", strLit(n.Name), goExpr(sv), leaf("false"))))
+		f.exprStmt(noMethod(n.Name, goExpr(sv)))
 	}
 	f.leaveBlock(saved)
 	f.indent--
@@ -403,7 +403,7 @@ func (f *fctx) untypedStringEdit(n *parser.CallNode, lv parser.Node, onString fu
 	f.noStrIndexSet = true
 	var e expr
 	if n.Block != nil && !f.lenient() { // user code calls no block on an untyped receiver
-		e = expr{x: goCall("panic", "", goCall("rbNoMethod", "", strLit(n.Name), xOf(x), leaf("false"))), typ: TVoid{}, stmt: true}
+		e = expr{x: noMethod(n.Name, xOf(x)), typ: TVoid{}, stmt: true}
 	} else {
 		e = f.genExpr(n, nil)
 	}
@@ -451,7 +451,7 @@ func (f *fctx) sharedStringEdit(n *parser.CallNode, x expr, res string) {
 		})
 		switch {
 		case err != nil || !ok:
-			f.exprStmt(goCall("panic", "", goCall("rbNoMethod", "", strLit(n.Name), id(sb), leaf("false"))))
+			f.exprStmt(noMethod(n.Name, id(sb)))
 		case r.noreturn:
 			f.exprStmt(nodeOf(r))
 		case n.Name == "replace" || n.Name == "clear":

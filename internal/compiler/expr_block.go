@@ -1315,7 +1315,7 @@ func (f *fctx) genUnionIterCall(n *parser.CallNode, u TUnion, t tail) bool {
 		switch {
 		case isNil(m):
 			f.warn(n, "%s called on %s, which may be nil (raises NoMethodError on nil)", n.Name, u)
-			f.exprStmt(goCall("panic", "", goCall("rbNoMethod", "", strLit(n.Name), leaf("nil"), leaf("false"))))
+			f.exprStmt(noMethod(n.Name, leaf("nil")))
 		case entries[i] != nil:
 			f.genIterLoop(n, entries[i], expr{x: goExpr(sw), typ: m})
 		case f.lenient() && isTuple(m) && f.resolve(arrayOfAny(f.c), n.Name) != nil && f.resolve(arrayOfAny(f.c), n.Name).M.Iterator:
@@ -1325,7 +1325,7 @@ func (f *fctx) genUnionIterCall(n *parser.CallNode, u TUnion, t tail) bool {
 			obj := f.genMethodCall(n, expr{x: goExpr(sw), typ: m}, "__getobj__", nil, nil)
 			f.genStmt(&parser.CallNode{Location: n.Location, Receiver: &exprNode{Node: n, e: obj}, Name: n.Name, Arguments: n.Arguments, Block: n.Block}, tail{})
 		case f.lenient() && f.resolve(m, n.Name) == nil: // a gem's member without the method: NoMethodError if taken, as MRI's
-			f.exprStmt(goCall("panic", "", goCall("rbNoMethod", "", strLit(n.Name), goExpr(sw), leaf("false"))))
+			f.exprStmt(noMethod(n.Name, goExpr(sw)))
 		default:
 			f.emitExprStmt(n, f.genMethodCall(n, expr{x: goExpr(sw), typ: m}, n.Name, callArgs(n), n.Block))
 		}
@@ -1530,7 +1530,7 @@ func (f *fctx) genBlockCall(n *parser.CallNode) (expr, bool) {
 			if v := f.visibleLocal(name); v != nil && isOpt(v.typ) && f.m.Block != nil && f.m.Block.Untyped {
 				// an unannotated def's block: missing, `blk.call` is MRI's NoMethodError on nil; past the check it is present
 				f.openIf(nil, &ast.BinaryExpr{X: goExpr(v.goName), Op: token.EQL, Y: leaf("nil")})
-				f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("rbNoMethod", "", strLit("call"), leaf("nil"), leaf("false")))})
+				f.emitStmtIn("\t", &ast.ExprStmt{X: noMethod("call", leaf("nil"))})
 				f.closeBlock()
 				f.push()
 				defer f.pop()

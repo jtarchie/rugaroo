@@ -154,7 +154,7 @@ func (f *fctx) unionCall(n parser.Node, recv expr, u TUnion, name string, args [
 	}
 	return f.unionSwitch(n, recv.x, u, func(m Type, code string) (expr, bool) {
 		if raises(m) {
-			f.exprStmt(goCall("panic", "", goCall("rbNoMethod", "", strLit(name), leaf("nil"), leaf("false"))))
+			f.exprStmt(noMethod(name, leaf("nil")))
 			return expr{}, false
 		}
 		if isNil(m) && nilOwn { // the program's own NilClass method (decision 186)
@@ -262,20 +262,16 @@ func (f *fctx) unionSwitch(n parser.Node, subj ast.Expr, u TUnion, arm func(m Ty
 			f.emitStmtIn("\t", &ast.ExprStmt{X: goExpr(stmt)})
 			continue
 		}
-		saved := f.enterBlock()
-		f.indent++
-		e, ok := arm(m, code(m))
-		switch {
-		case !ok:
-		case tmp != "" && !e.noreturn && (noGo(e.x) || isVoid(e.typ) && !isNil(e.typ)): // a void arm where another is untyped: run, and nil
-			f.emitExprStmt(n, e)
-		case tmp != "" && !e.noreturn:
-			f.assignTo(goExpr(tmp), f.coerce(n, e, res))
-		default:
-			f.emitExprStmt(n, e)
-		}
-		f.indent--
-		f.leaveBlock(saved)
+		f.arm(func() {
+			e, ok := arm(m, code(m))
+			switch {
+			case !ok:
+			case tmp == "" || e.noreturn || noGo(e.x) || isVoid(e.typ) && !isNil(e.typ): // a void arm where another is untyped: run, and nil
+				f.emitExprStmt(n, e)
+			default:
+				f.assignTo(goExpr(tmp), f.coerce(n, e, res))
+			}
+		})
 	}
 	f.unionDefault(sw, u, nilRaises)
 	f.switches--
@@ -448,7 +444,7 @@ func (f *fctx) nilGuard(n parser.Node, recv expr, name string) expr {
 	f.nilGuarded[n] = true
 	code := f.pinX(recv.x)
 	f.openIf(nil, optIsNil(code, recv.typ))
-	f.emitStmtIn("\t", &ast.ExprStmt{X: goCall("panic", "", goCall("rbNoMethod", "", strLit(name), leaf("nil"), leaf("false")))})
+	f.emitStmtIn("\t", &ast.ExprStmt{X: noMethod(name, leaf("nil"))})
 	f.closeBlock()
 	return withDeref(code, recv.typ, expr{typ: elem, bin: recv.bin, binDeps: recv.binDeps})
 }

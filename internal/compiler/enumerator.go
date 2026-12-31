@@ -338,7 +338,7 @@ func (f *fctx) genRecvToEnum(n *parser.CallNode, expected Type) (expr, bool) {
 		call.Arguments = &parser.ArgumentsNode{Location: n.Arguments.Location, Arguments: args[1:]}
 	}
 	var recv Type
-	if catchCompileError(func() { f.probe(func() { recv = f.genExpr(n.Receiver, nil).typ }) }) != nil {
+	if f.probeErr(func() { recv = f.genExpr(n.Receiver, nil).typ }) != nil {
 		return expr{}, false
 	}
 	rc, ok := stripOpt(recv).(TClass)
@@ -369,7 +369,7 @@ func (f *fctx) genUserToEnum(n *parser.CallNode, expected Type) (expr, bool) {
 		name, args = sym.Unescaped.Value, args[1:]
 	}
 	var recv Type
-	if catchCompileError(func() { f.probe(func() { recv = f.genExpr(n.Receiver, nil).typ }) }) != nil {
+	if f.probeErr(func() { recv = f.genExpr(n.Receiver, nil).typ }) != nil {
 		return expr{}, false
 	}
 	rc, ok := recv.(TClass)

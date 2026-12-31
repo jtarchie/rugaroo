@@ -96,7 +96,7 @@ func (c *Compiler) constType(k *Const) (typ Type) {
 	}
 	var e expr
 	if c.gemFile(k.File) {
-		err := catchCompileError(func() { f.probe(func() { e = f.genExpr(k.Value, nil) }) })
+		err := f.probeErr(func() { e = f.genExpr(k.Value, nil) })
 		if err != nil {
 			c.constChain = c.constChain[:len(c.constChain)-1]
 			k.resolving, k.poison, k.Type = false, err.Error(), TAny{}
@@ -161,7 +161,7 @@ func (c *Compiler) constElemFits(f *fctx, n parser.Node, elem Type) bool {
 		return true
 	}
 	var v expr
-	if catchCompileError(func() { f.probe(func() { v = f.genExpr(n, nil) }) }) != nil {
+	if f.probeErr(func() { v = f.genExpr(n, nil) }) != nil {
 		if call, ok := n.(*parser.CallNode); ok && call.Name == "to_s" { // whatever the local is
 			v.typ = f.cls("String")
 		} else if ok && call.Name == "to_sym" {
