@@ -224,6 +224,7 @@ func rbDirname(path string) string {
 func rbExtname(path string) string {
 	b := rbTrimSlash(path)
 	b = b[strings.LastIndexByte(b, '/')+1:]
+	b = strings.TrimLeft(b, ".")
 	i := strings.LastIndexByte(b, '.')
 	if i <= 0 || strings.TrimLeft(b, ".") == "" {
 		return ""
