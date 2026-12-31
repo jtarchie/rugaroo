@@ -365,4 +365,21 @@ module CoreSubclassTests
       assert_equal [5, Opts], [Opts.new(5)[1], Opts.new(5).class]
     end
   end
+
+  # `super(*keys, &block)`: the block goes ahead of the rest in the Go call (decision 638)
+  class FetchValuesSuperTest < Minitest::Test
+    class Low < Hash
+      def fetch_values(*keys, &block)
+        super(*keys.map { |k| k.to_s.downcase }, &block)
+      end
+    end
+
+    def test_it
+      h = Low.new
+      h["a"] = 1
+      assert_equal [1], h.fetch_values("A")
+      assert_equal [1, 10], h.fetch_values("A", "B") { |k| k.size * 10 }
+      assert_raises(KeyError) { h.fetch_values("B") }
+    end
+  end
 end
