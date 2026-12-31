@@ -271,12 +271,12 @@ func rbComparable(a, b any) bool {
 	if c, ok := a.(interface{ DynOp_cmp(...any) any }); ok {
 		return c.DynOp_cmp(b) != nil
 	}
-	return bool(rbEq[any](a, b))
+	return rbIdentical(a, b)
 }
 
 // rbRangeOf is the literal b..e of bounds only the run knows: a nil one is no bound, as in MRI (decision 496).
+// A mutable String stays itself, as an edit to it shows in the Range.
 func rbRangeOf(b, e any, excl bool) *Range[any] {
-	b, e = rbUnbox(b), rbUnbox(e)
 	return &Range[any]{b: b, e: e, excl: excl, beginless: b == nil, endless: e == nil}
 }
 

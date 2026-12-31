@@ -122,8 +122,8 @@ example	lines	dyn_calls	every_name
 120_pairing_heap	6244	0	0
 121_fiddle	27005	9	0
 122_sqlite3	40392	34	1
-123_kramdown	119951	968	0
-124_liquid	127626	549	2
+123_kramdown	122459	1009	0
+124_liquid	129328	560	2
 125_binary_strings	9960	0	0
 126_bignum	9043	0	0
 127_ffi	35155	18	0

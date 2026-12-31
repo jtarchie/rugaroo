@@ -1366,7 +1366,7 @@ func rbCmpFailed(a, b any) Integer {
 		if r := rbModuleSpaceship(a, b); r.ok {
 			return r.v
 		}
-	} else if rbEq[any](a, b) { // Object#<=>, nil's and true's too: 0 for the same or an equal object
+	} else if rbIdentical(a, b) { // Object#<=>, nil's and true's too: 0 for the same object (not rbEq, which would keep every ==)
 		return 0
 	}
 	panic(rbCmpErr(a, b))
