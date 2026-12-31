@@ -229,3 +229,11 @@ b = ""
 i = 0
 b, a = a, i
 p a, b
+-- or_write_of_another_optional.rb --
+# error: Float? where String? is expected
+#: (Float?, String?) -> void
+def ctl_or(b, c)
+  c ||= b
+  p c
+end
+ctl_or(1.5, nil)

@@ -8363,6 +8363,22 @@ module ControlTests
       assert_equal "2", d
     end
 
+    def test_an_or_write_of_a_nil_local
+      a = nil
+      b = ""
+      c = nil
+      i = 0
+      a ||= c
+      if !a
+        a = i
+        c, a = b, b
+      end
+      assert_equal ["", ""], [a, c]
+      d = "kept"
+      d ||= b
+      assert_empty b
+    end
+
     def test_the_value_of_a_nil_member_write
       s = NilSlot.new(nil)
       x = (s[0] = nil)

@@ -122,8 +122,13 @@ func (f *fctx) genOrAssignLocal(n *parser.LocalVariableOrWriteNode) expr {
 	if isNil(v.typ) { // only ever nil so far (`x = nil; x ||= v`): an assignment, which widens x to T?
 		return f.assignLocal(n, n.Name, f.genExpr(n.Value, nil), nil)
 	}
+	mark := f.buf.Len()
 	e := f.genOrAssign(n, expr{x: goExpr(v.goName), typ: v.typ}, n.Value)
+	f.noteNilFlow(n.Name, n.Value)
 	if info := f.localInfo(n.Name); info != nil {
+		if f.buf.Len() == mark && info.reads > 0 {
+			info.reads-- // never nil or false: no Go reads it here
+		}
 		if !isAncestorBlock(info.declBlock, f.block) {
 			info.hoist = true
 		}
@@ -131,7 +136,7 @@ func (f *fctx) genOrAssignLocal(n *parser.LocalVariableOrWriteNode) expr {
 	if isOpt(v.typ) && !isOpt(e.typ) && (!f.lenient() || !f.mayBeNil(n.Value)) {
 		f.applyNarrow([]narrowInfo{{local: v, typ: e.typ}}) // non-nil from here on
 	}
-	if nw, ok := f.narrowUnion(v, func(m Type) bool { return !isNil(m) }); ok && !isNil(e.typ) {
+	if nw, ok := f.narrowUnion(v, func(m Type) bool { return !isNil(m) }); ok && !isNil(e.typ) && !f.mayBeNil(n.Value) {
 		f.applyNarrow([]narrowInfo{nw}) // a union's nil is gone from here on (decision 150)
 		return expr{x: nw.code, typ: nw.typ, done: true}
 	}
@@ -146,7 +151,8 @@ func (f *fctx) mayBeNil(n parser.Node) bool {
 	if catchCompileError(func() { t = f.probeType(n, nil) }) != nil || t == nil {
 		return true
 	}
-	return isAny(t) || isOpt(t) || isNil(t) || isVoid(t)
+	u, isU := t.(TUnion)
+	return isAny(t) || isOpt(t) || isNil(t) || isVoid(t) || isU && slices.ContainsFunc(u.Members, isNil)
 }
 
 func (f *fctx) genOrAssignIvar(n *parser.InstanceVariableOrWriteNode) expr {

@@ -538,6 +538,12 @@ func (f *fctx) nilReadTypes() map[localKey]Type {
 	return nil
 }
 
+func (f *fctx) noteLoopNilFlow(n *parser.LocalVariableWriteNode) {
+	if len(f.loops) > 0 || f.closures > 0 {
+		f.noteNilFlow(n.Name, n.Value)
+	}
+}
+
 // noteNilFlow records that value, stored in the local name, reads locals that hold only nil so far, where the read may
 // see a later write: in a loop's next turn, or in a multiple assignment that also writes the local it reads.
 func (f *fctx) noteNilFlow(name string, value parser.Node) {
