@@ -9,7 +9,7 @@ import (
 )
 
 // evaledSelf is the self a gem method's &block runs with, when all the method does with it is run it on one object
-// (decision 653): `instance_eval(&block)` on self, now or later through an instance variable (`@blk = blk`), or passing
+// (decision 654): `instance_eval(&block)` on self, now or later through an instance variable (`@blk = blk`), or passing
 // it to `new` or to another method of self that does. It is nil when a use says otherwise, or none says.
 func (c *Compiler) evaledSelf(m *Method, seen map[*Method]bool) Type {
 	name := blockName(m)

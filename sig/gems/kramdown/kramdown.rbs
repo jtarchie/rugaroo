@@ -1,4 +1,4 @@
-# What gem_rbs_collection's kramdown signatures (sig/collection.zip) leave out or get wrong (decisions 160, 333, 652).
+# What gem_rbs_collection's kramdown signatures (sig/collection.zip) leave out or get wrong (decisions 160, 333, 653).
 # Only what holds for every caller under MRI.
 module Kramdown
   class Element
@@ -7,7 +7,7 @@ module Kramdown
     @attr: Hash[String, untyped]?
     @options: Hash[Symbol, untyped]?
     @children: Array[Kramdown::Element] # update_tree's `map! { ... }.flatten!` is one step (decision 482)
-    # the community's say Hash[String, String]; an ordered list's `start` is an Integer (decision 652)
+    # the community's say Hash[String, String]; an ordered list's `start` is an Integer (decision 653)
     def initialize: (Symbol type, ?untyped value, ?Hash[String, untyped]? attr, ?Hash[Symbol, untyped]? options) -> void
     def attr: () -> Hash[String, untyped]
   end

@@ -1,6 +1,6 @@
 # gem: gem_evalself
 # load_path: gem_evalself
-# A gem without signatures that runs a block on itself: the block's self is inferred (decision 653).
+# A gem without signatures that runs a block on itself: the block's self is inferred (decision 654).
 require "evalself"
 p Evalself::Plain.new.build { run 3 }
 p Evalself::Builder.new { |b| b.run 2 }.ran

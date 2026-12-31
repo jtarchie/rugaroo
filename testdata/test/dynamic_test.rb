@@ -4366,7 +4366,7 @@ module DynamicTests
     def add(v, xs) = xs + [v]
   end
 
-  # a method with type parameters of its own, on a receiver only the run knows (decision 652)
+  # a method with type parameters of its own, on a receiver only the run knows (decision 653)
   class GenericMethodTest < Minitest::Test
     def test_generic_method_on_untyped
       box = [GenericBox.new, "s"].first #: untyped

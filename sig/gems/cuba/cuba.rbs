@@ -1,4 +1,4 @@
-# What inference cannot find in cuba (decisions 160, 653): `settings` holds a class under each key, so
+# What inference cannot find in cuba (decisions 160, 654): `settings` holds a class under each key, so
 # `settings[:req].new(env)` says nothing about what it makes.
 class Cuba
   attr_reader env: Hash[String, untyped]

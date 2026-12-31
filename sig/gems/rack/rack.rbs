@@ -1,5 +1,5 @@
 # What gem_rbs_collection's rack signatures (sig/collection.zip) leave out or say less precisely: private members, which
-# they do not cover, and set_header, generic there (decisions 160, 652).
+# they do not cover, and set_header, generic there (decisions 160, 653).
 module Rack
   class Builder
     @use: Array[untyped]
