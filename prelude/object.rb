@@ -317,6 +317,9 @@ module Comparable
     }
     o, ok := any(other).(Self)
     if !ok {
+      if c, ok := any(self).(interface{ _CmpAny(any) Boolean }); ok { // its <=> given another class's object
+        return c._CmpAny(other)
+      }
       return false
     }
     if c, ok := any(self).(interface{ cmpNil(Self) rbOpt[Integer] }); ok { // a <=> that may answer nil: not equal

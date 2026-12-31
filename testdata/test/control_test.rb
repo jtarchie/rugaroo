@@ -8177,4 +8177,212 @@ module ControlTests
       assert_equal "ControlTests::OwnExceptionIvarsTest::NoSuper", NoSuper.new("text").message
     end
   end
+
+  # each operand notes its number: the order MRI runs them in (decision 98)
+  class OperandOrderTest < Minitest::Test
+    class Keyed
+      attr_reader :got #: Array[Integer]
+
+      #: (a: Integer, b: Integer, ?c: Integer) -> void
+      def initialize(a:, b:, c: 3)
+        @got = [a, b, c]
+      end
+
+      #: (Integer, ?b: Integer, **Integer) -> Array[untyped]
+      def rest(a, b: 1, **o) = [a, b, o]
+    end
+    OrderPoint = Struct.new(:x)
+    OrderData = Data.define(:a, :b)
+
+    #: () -> void
+    def setup
+      @seen = [] #: Array[Integer]
+    end
+
+    #: [T] (Integer, T) -> T
+    def e(n, x)
+      @seen << n
+      x
+    end
+
+    #: () -> Array[Integer]
+    def seen
+      s = @seen
+      @seen = []
+      s
+    end
+
+    #: (Integer, k: Integer, ?j: Integer) -> Array[Integer]
+    def keyed(a, k:, j: 0) = [a, k, j]
+
+    def test_keyword_arguments_run_as_written
+      assert_equal [1, 6, 5], keyed(e(1, 1), j: e(2, 5), k: e(3, 6))
+      assert_equal [1, 2, 3], seen
+      assert_equal [2, 3, 1], Keyed.new(c: e(1, 1), a: e(2, 2), b: e(3, 3)).got
+      assert_equal [1, 2, 3], seen
+      assert_equal [1, 3, { z: 2, y: 4 }], Keyed.new(a: 1, b: 2).rest(e(0, 1), z: e(1, 2), b: e(2, 3), y: e(3, 4))
+      assert_equal [0, 1, 2, 3], seen
+      d = OrderData.new(b: e(1, 1), a: e(2, 2))
+      assert_equal [2, 1, 1, 2], [d.a, d.b, *seen]
+    end
+
+    def order_loose(x, k: 0, j: 0) = x + k - j
+
+    def test_an_untyped_call_runs_before_a_later_argument
+      got = order_loose(order_loose(e(1, 1)), k: e(4, 1).clamp(1, 2), j: "#{e(7, 3)}#{e(8, 2)}".size)
+      assert_equal [0, 1, 4, 7, 8], [got, *seen]
+    end
+
+    def test_an_index_write_runs_before_a_value_that_needs_statements
+      a = [1, 2, 3]
+      e(3, a)[e(4, 0)] = "#{e(1, 1)}#{e(2, 3)}".size
+      assert_equal [3, 4, 1, 2], seen
+      e(3, a)[e(4, 0)] += "#{e(1, 1)}#{e(2, 3)}".size
+      assert_equal [3, 4, 1, 2], seen
+      assert_equal [4, 2, 3], a
+      h = { 1 => 2 }
+      e(3, h)[e(4, 0)] = "#{e(1, 1)}#{e(2, 3)}".size
+      assert_equal [3, 4, 1, 2], seen
+      s = OrderPoint.new(1)
+      e(3, s).x = "#{e(1, 1)}#{e(2, 3)}".size
+      assert_equal [3, 1, 2], seen
+      assert_equal 2, s.x
+    end
+
+    def test_a_receiver_runs_before_an_argument_that_needs_statements
+      assert_equal 8, [e(1, 3), e(2, 3)].sum + "#{e(3, 2)}#{e(4, 2)}".size
+      assert_equal [1, 2, 3, 4], seen
+      assert_equal " a", e(1, "a").rjust("#{e(3, 2)}#{e(4, 2)}".size)
+      assert_equal [1, 3, 4], seen
+      assert_equal 5, e(1, 5).clamp(e(2, 3), "#{e(3, 2)}#{e(4, 2)}".size + 5)
+      assert_equal [1, 2, 3, 4], seen
+    end
+
+    def test_multiple_assignment_runs_targets_then_values
+      a = [0, 0]
+      s = OrderPoint.new(1)
+      e(1, a)[e(2, 0)], e(3, s).x = e(4, 7), e(5, 8)
+      assert_equal [1, 2, 3, 4, 5], seen
+      assert_equal [7, 8], [a[0], s.x]
+    end
+  end
+
+  class BrokenIteratorValueTest < Minitest::Test
+    #: (Array[Integer]) -> Array[Integer]?
+    def broken_past_one(xs)
+      xs.each do |x|
+        begin
+          break if x > 1
+        ensure
+          @ran = x
+        end
+      end
+    end
+
+    #: (Array[Integer]) -> Array[Integer]?
+    def broken_for(xs)
+      for x in xs
+        break if x > 1
+      end
+    end
+
+    def test_a_bare_break_makes_the_call_nil
+      x = [1, 2, 3].each { break }
+      assert_nil x
+      n = 3.times { break }
+      assert_nil n
+      u = 1.upto(4) { |i| break if i > 2 }
+      assert_nil u
+      s = 1.step(4, 2) { break }
+      assert_nil s
+      w = [1].each_with_index { |_v, _i| break }
+      assert_nil w
+      h = { a: 1 }.each { break }
+      assert_nil h
+      r = (1..3).each { break }
+      assert_nil r
+      assert_equal "none", [1, 2].each { |i| break if i > 1 } || "none"
+    end
+
+    def test_a_loop_that_runs_out_answers_its_receiver
+      x = [1, 2, 3].each { |v| break if v > 3 }
+      assert_equal [1, 2, 3], x
+      y = [1, 2].each { |v| [v].each { break } }
+      assert_equal [1, 2], y
+    end
+
+    def test_as_a_method_s_value
+      assert_nil broken_past_one([1, 2])
+      assert_equal [0], broken_past_one([0])
+      assert_nil broken_for([1, 2])
+      assert_equal [0], broken_for([0])
+    end
+  end
+
+  class NilableIteratorTest < Minitest::Test
+    #: (Range[Integer]?) -> Range[Integer]?
+    def nilable_each(r) = r&.each { |x| x }
+
+    #: (Hash[Symbol, Integer]?) -> Hash[Integer, Symbol]
+    def nilable_to_h(h) = h.to_h { |k, x| [x, k] }
+
+    def test_safe_navigation_each_answers_the_receiver
+      assert_equal 1..3, nilable_each(1..3)
+      assert_nil nilable_each(nil)
+    end
+
+    def test_to_h_runs_its_block
+      assert_equal({ 1 => :a }, nilable_to_h({ a: 1 }))
+      assert_empty nilable_to_h(nil)
+    end
+  end
+
+  class NilAssignmentTest < Minitest::Test
+    NilSlot = Struct.new(:x)
+
+    def test_a_nested_target_of_nil
+      (a, b), c = nil, [3, 4]
+      assert_nil a
+      assert_nil b
+      assert_equal [3, 4], c
+      (*d, f), g = nil
+      assert_empty d
+      assert_nil f
+      assert_nil g
+    end
+
+    def test_a_chained_nil
+      b = 0
+      c = nil
+      d = nil
+      3.times do |i|
+        b = d = c
+        d = i.to_s
+      end
+      assert_nil b
+      assert_equal "2", d
+    end
+
+    def test_an_or_write_of_a_nil_local
+      a = nil
+      b = ""
+      c = nil
+      i = 0
+      a ||= c
+      if !a
+        a = i
+        c, a = b, b
+      end
+      assert_equal ["", ""], [a, c]
+      d = "kept"
+      d ||= b
+      assert_empty b
+    end
+
+    def test_the_value_of_a_nil_member_write
+      s = NilSlot.new(nil)
+      x = (s[0] = nil)
+      assert_nil x
+    end
+  end
 end

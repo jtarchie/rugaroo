@@ -47,11 +47,11 @@ func (f *fctx) optCall(n parser.Node, recv expr, name string, args []parser.Node
 		}
 		return expr{x: goCall("Boolean", "", optIsNil(recv.x, recv.typ)), typ: f.cls("Boolean")}
 	case "to_i", "to_f", "to_a", "to_h", "=~":
-		if e, ok := f.nilClassCall(n, recv, name, args); ok {
+		if e, ok := f.nilClassCall(n, recv, name, args, block); ok {
 			return e
 		}
 	case "!~": // Kernel#!~ is !(x =~ y), so nil !~ y is true (kramdown's `@src.pre_match[-1, 1] !~ /\s/` at the start)
-		if e, ok := f.nilClassCall(n, recv, "=~", args); ok {
+		if e, ok := f.nilClassCall(n, recv, "=~", args, nil); ok {
 			return expr{x: goCall("Boolean", "", &ast.UnaryExpr{Op: token.NOT, X: &ast.ParenExpr{X: optTruthy(e.x, e.typ)}}), typ: f.cls("Boolean")}
 		}
 	case "freeze", "frozen?", "dup", "clone": // nil's own: frozen already, its dup/clone itself (Homebrew's Resource#freeze, Downloadable#initialize_dup)
@@ -480,13 +480,13 @@ func (f *fctx) nilFreeze(n parser.Node, recv expr, name string) expr {
 }
 
 // nilClassCall: nil answers to_i/=~/... itself (0, nil), not NoMethodError, when T's method's type can hold that answer.
-func (f *fctx) nilClassCall(n parser.Node, recv expr, name string, args []parser.Node) (expr, bool) {
+func (f *fctx) nilClassCall(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) (expr, bool) {
 	if (name == "=~") != (len(args) == 1) || len(args) > 1 {
 		return expr{}, false
 	}
 	rt := f.newTmp()
 	inner := withDeref(goExpr(rt), recv.typ, expr{typ: recv.typ.(TOpt).Elem})
-	call := func() expr { return f.genMethodCall(n, inner, name, args, nil) }
+	call := func() expr { return f.genMethodCall(n, inner, name, args, block) }
 	probe, once := f.genOperandOnce(call)
 	t := probe.e.typ
 	var zero ast.Expr // "" is Go's zero value

@@ -1110,6 +1110,9 @@ func (f *fctx) assignedValue(n parser.Node, args []parser.Node, write func([]par
 		return e // the setter never generated the value as an expression
 	}
 	f.emitExprStmt(n, e)
+	if isNil(val.typ) {
+		return expr{x: leaf("nil"), typ: TNil{}, lit: true}
+	}
 	if val.lit {
 		val.x = callOf(f.c.goTypeX(val.typ), xOf(val))
 	}

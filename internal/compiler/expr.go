@@ -360,6 +360,7 @@ func (f *fctx) genLocalWrite(n *parser.LocalVariableWriteNode) expr {
 		}
 		val = withNode(f.coerce(n, val, t), t)
 	}
+	f.noteLoopNilFlow(n)
 	e := f.assignLocal(n, n.Name, val, ann)
 	if info := f.localInfo(n.Name); seed != nil && info != nil { // what later writes put in it may widen it (decision 193)
 		info.open, info.seeded = true, true
@@ -374,6 +375,15 @@ func (f *fctx) genLocalWrite(n *parser.LocalVariableWriteNode) expr {
 	}
 	if info := f.localInfo(n.Name); empty && f.pass == 1 && info != nil {
 		info.open = true
+	}
+	return f.chainedNil(ann, val, e)
+}
+
+// chainedNil is e, the value of a local write, or nil itself when what it wrote is (`b = d = c`, c only ever nil),
+// whatever else the local holds.
+func (f *fctx) chainedNil(ann Type, val, e expr) expr {
+	if ann == nil && isNil(val.typ) && !isNil(e.typ) && !val.noreturn && !f.lenient() {
+		return expr{x: leaf("nil"), typ: TNil{}, done: true}
 	}
 	return e
 }

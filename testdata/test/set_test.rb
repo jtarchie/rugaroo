@@ -231,4 +231,30 @@ module SetTests
       assert_nil Set[1].flatten!
     end
   end
+
+  # an Array of two is a Go struct where its type is known, and an Array where it is untyped: one key either way
+  class PairKeyTest < Minitest::Test
+    #: () -> (Set[Array[untyped]] | Array[Integer])
+    def pair_union = Set[[:a, 10], [:d, 5]]
+
+    #: () -> Set[Array[untyped]]
+    def pair_set = Set[[:a, 10], [:d, 5]]
+
+    #: () -> Hash[Array[untyped], Integer]
+    def pair_hash = { [:a, 10] => 1 }
+
+    def test_a_set_of_pairs_is_equal
+      same = Set[[:a, 10], [:d, 5]]
+      assert_equal [true, true, false], [pair_union == same, same == pair_union, pair_union != same]
+      assert_equal [true, true, true], [pair_set == same, same == pair_set, pair_set.eql?(same)]
+      assert_equal [true, 1], [pair_set.hash == same.hash, { pair_set => 1 }[same]]
+      assert_equal 1, [pair_set, same].uniq.size
+    end
+
+    def test_a_hash_keyed_by_pairs_is_equal
+      same = { [:a, 10] => 1 }
+      assert_equal [true, true, true], [pair_hash == same, same == pair_hash, pair_hash.eql?(same)]
+      assert_equal 3, { [[1], 2] => 3 }[[[1], 2]]
+    end
+  end
 end
