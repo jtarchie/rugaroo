@@ -254,9 +254,16 @@ func (g *typeGraph) fieldCopy(recv Type, n *parser.CallNode, args []Type) Type {
 	}
 	name := strings.TrimSuffix(n.Name, "=")
 	var iv *Ivar
-	if rc, ok := recv.(TClass); ok {
-		iv = g.openIvarOf(rc.C, name)
-	} else if isAny(recv) {
+	recvs := []Type{recv}
+	if u, ok := recv.(TUnion); ok {
+		recvs = u.Members
+	}
+	for _, r := range recvs {
+		if rc, ok := r.(TClass); ok && iv == nil {
+			iv = g.openIvarOf(rc.C, name)
+		}
+	}
+	if iv == nil && isAny(recv) {
 		for _, cls := range g.c.classList {
 			if x := g.openIvarOf(cls, name); x != nil && iv != nil && x != iv {
 				return nil // whose field it is, is not known
