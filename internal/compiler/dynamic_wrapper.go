@@ -418,7 +418,7 @@ func dynArms(arms []*dynArm) []ast.Stmt {
 		}
 		body := arm(a)
 		if a.private {
-			body = []ast.Stmt{ifThen(nil, &ast.BinaryExpr{X: id("how"), Op: token.NEQ, Y: id("rbCall")}, body...)}
+			body = []ast.Stmt{ifThen(nil, &ast.BinaryExpr{X: id("how"), Op: token.GTR, Y: id("rbProtCall")}, body...)}
 		}
 		clauses = append(clauses, caseOf(ids, body...))
 	}

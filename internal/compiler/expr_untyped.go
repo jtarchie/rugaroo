@@ -766,7 +766,11 @@ func (f *fctx) genDynCall(n parser.Node, recv expr, name string, args []parser.N
 		how = "rbFCall"
 	case call != nil && hookNames[name] && isClassObjHook(call.Receiver): // the runtime calls a hook, private or not (ruby-macho's `private def inherited`)
 		how = "rbFCall"
+	case f.c.protectedFrom(name, f.owner):
+		how = "rbProtCall"
 	}
+	defer func(implicit bool) { f.implicitCall = implicit }(f.implicitCall)
+	f.implicitCall = false // the arguments' own calls are not the send's
 	recvAny := func() ast.Expr { // after the arguments, as before the counter
 		rc := leafOr(f.coerce(n, recv, TAny{}))
 		if unk {
@@ -1097,9 +1101,7 @@ func (f *fctx) unsplatName(args []parser.Node) []parser.Node {
 func (f *fctx) genSend(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) expr {
 	args = f.unsplatName(args)
 	if lit := literalName(args[0]); lit != "" {
-		if name != "public_send" {
-			f.implicitCall = true
-		}
+		f.implicitCall = name != "public_send" // `x.__send__(:public_send, :m)` calls m as public_send does
 		e := f.genMethodCall(n, recv, lit, args[1:], block)
 		f.implicitCall = false
 		return e
@@ -1144,7 +1146,7 @@ func (f *fctx) genSend(n parser.Node, recv expr, name string, args []parser.Node
 	}
 	how := "rbFCall"
 	if name == "public_send" {
-		how = "rbCall"
+		how = "rbProtCall" // wherever it stands
 	}
 	if _, ok := args[0].(*parser.SplatNode); ok && f.lenient() { // `send(*args, &block)`: the name is the first element
 		spread, ok := f.anySpread(args)

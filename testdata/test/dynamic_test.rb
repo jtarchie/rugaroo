@@ -4303,4 +4303,57 @@ module DynamicTests
       assert_equal "#<Enumerator: Set[1]:filter_map>", u(Set[1]).filter_map.inspect
     end
   end
+
+  # protected and private methods called on a value whose class only the run knows
+  class UntypedVisibilityTest < Minitest::Test
+    class Guarded
+      def compare(other) = other.shielded
+      def reach(other) = other.hidden
+      def same(x) = x
+      protected def shielded = 2
+      private def hidden = 1
+    end
+
+    class Child < Guarded
+      def through(other) = other.shielded
+    end
+
+    class Open
+      def shielded = 8
+    end
+
+    class Answering
+      def method_missing(name, *) = "missing #{name}"
+      def respond_to_missing?(*) = true
+      protected def shielded = 1
+    end
+
+    #: (untyped) -> untyped
+    def u(x) = x
+
+    #: () { () -> untyped } -> untyped
+    def refused
+      yield
+    rescue NoMethodError => e
+      e.message[/\A\w+ method '\w+'/]
+    end
+
+    def test_protected
+      a = u(Guarded.new)
+      assert_equal "protected method 'shielded'", refused { a.shielded }
+      assert_equal "protected method 'shielded'", refused { a.public_send(:shielded) }
+      name = %w[shielded hidden].first.to_s
+      assert_equal "protected method 'shielded'", refused { a.public_send(name) }
+      assert_equal [2, 2, 2, 8], [a.compare(a), a.send(:shielded), Child.new.through(a), u(Open.new).shielded]
+      assert_equal "missing shielded", u(Answering.new).shielded
+    end
+
+    def test_private_through_send
+      a = u(Guarded.new)
+      assert_equal 1, a.send(:hidden)
+      assert_equal "private method 'hidden'", refused { a.reach(a) }
+      assert_equal "private method 'hidden'", refused { a.__send__(:public_send, :hidden) }
+      assert_equal "private method 'hidden'", refused { a.send(:same, a.hidden) }
+    end
+  end
 end

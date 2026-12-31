@@ -293,6 +293,55 @@ func blocklessTwin(cls *Class, name string) *entry {
 	return nil
 }
 
+// protectedIn lists the concrete classes on which name is a protected method.
+func (c *Compiler) protectedIn(name string) []*Class {
+	return c.protectedInMemo.get(c, name, func() []*Class {
+		var out []*Class
+		for _, cls := range c.classList {
+			if cls.IsModule || cls.universal || cls.metaOf != nil {
+				continue
+			}
+			if e := cls.lookup(name); e != nil && e.M.Protected && !e.M.Private {
+				out = append(out, cls)
+			}
+		}
+		return out
+	})
+}
+
+// protectedFrom reports that a call of name written in from's body is refused by a class whose own method of the name is
+// protected: none of those methods is from's or an ancestor's (decision 640).
+func (c *Compiler) protectedFrom(name string, from *Class) bool {
+	in := c.protectedIn(name)
+	return len(in) > 0 && !slices.ContainsFunc(in, func(k *Class) bool { return from != nil && from.isSubclassOf(k.lookup(name).M.Owner) })
+}
+
+// protectedArm is a dispatcher's first arm where some class's method of the name is protected: a call from outside is
+// refused there, as an ordinary one everywhere else.
+func (c *Compiler) protectedArm(name string) []ast.Stmt {
+	in := c.protectedIn(name)
+	if len(in) == 0 {
+		return nil
+	}
+	ids := make([]ast.Expr, len(in))
+	for i, k := range in {
+		ids[i] = intLit(strconv.Itoa(c.classID(k)))
+	}
+	refused := []ast.Stmt{panicX(goCall("rbProtectedMethod", "", strLit(name), id("recv")))}
+	if slices.ContainsFunc(in, func(k *Class) bool {
+		mm := k.lookup("method_missing")
+		return mm != nil && mm.M.File != nil && !mm.M.File.isPrelude()
+	}) {
+		c.noteDyn("method_missing")
+		refused = append([]ast.Stmt{ifThen(define(xs(id("r"), id("ok")), &ast.TypeAssertExpr{X: id("recv"), Type: dynIface("DynMethodMissing")}), id("ok"),
+			retX(spreadCall(selX(id("r"), "DynMethodMissing"), spreadCall(id("append"), &ast.CompositeLit{Type: typeX("[]any"), Elts: xs(goCall("Symbol", "", strLit(name)))}, id("args")))))}, refused...)
+	}
+	refuse := &ast.SwitchStmt{Tag: methodCall(id("o"), "_ClassID"), Body: &ast.BlockStmt{List: []ast.Stmt{caseOf(ids, refused...)}}}
+	return []ast.Stmt{ifThen(nil, &ast.BinaryExpr{X: id("how"), Op: token.EQL, Y: id("rbProtCall")},
+		assign(xs(id("how")), id("rbCall")),
+		ifThen(define(xs(id("o"), id("ok")), &ast.TypeAssertExpr{X: id("recv"), Type: typeX("interface{ _ClassID() int }")}), id("ok"), refuse))}
+}
+
 // privateIn lists the concrete classes on which name is a private method.
 func (c *Compiler) privateIn(name string) []*Class {
 	return c.privateInMemo.get(c, name, func() []*Class { // asked per dynamic name, twice: 5 CPU-s of brew's gen unmemoized
@@ -520,7 +569,7 @@ func (c *Compiler) privateKernelArms(name, kernel string) []ast.Stmt {
 		return nil
 	}
 	recv, ok := id("recv"), id("ok")
-	notCall := &ast.BinaryExpr{X: id("how"), Op: token.NEQ, Y: id("rbCall")}
+	notCall := &ast.BinaryExpr{X: id("how"), Op: token.GTR, Y: id("rbProtCall")}
 	var out []ast.Stmt
 	_, conv := nilConversions[name]
 	_, op := nilOps[name]
@@ -570,11 +619,11 @@ func (c *Compiler) emitDynName(name string) { //nolint:cyclop // the dispatcher'
 	})
 	gen := fmt.Sprintf("_DynGen%d", c.dynGenRound)
 	recv, args, ok, r, v := id("recv"), id("args"), id("ok"), id("r"), id("v")
-	notCall := &ast.BinaryExpr{X: id("how"), Op: token.NEQ, Y: id("rbCall")}
+	notCall := &ast.BinaryExpr{X: id("how"), Op: token.GTR, Y: id("rbProtCall")}
 	asserted := func(typ string) ast.Stmt { return define(xs(r, ok), &ast.TypeAssertExpr{X: recv, Type: typeX(typ)}) }
 	found := func(call ast.Expr) ast.Stmt { return ifThen(define(xs(v, ok), call), ok, retX(v)) }
 	// the arms go first: their class IDs are exact, and a class they serve may still embed its parent's DynX, promoted by Go with the parent as self
-	body := dynArms(shared)
+	body := append(c.protectedArm(name), dynArms(shared)...)
 	pubIface, genIface := "interface{ Dyn"+gn+"(...any) any }", "interface{ "+gen+"(string, []any) (any, bool) }"
 	genArm := func() ast.Stmt { return found(methodCall(r, gen, strLit(name), args)) }
 	// a class's own wrapper first, but not when the views took every one of them

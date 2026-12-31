@@ -280,6 +280,7 @@ type memoState struct {
 	below               classMemo[*Class, map[*Class]bool] // classesBelow's
 	rootMemo            classMemo[includerKey, *entry]     // includerRoot's
 	privateInMemo       classMemo[string, []*Class]        // privateIn's
+	protectedInMemo     classMemo[string, []*Class]        // protectedIn's
 	baseOverrides       classMemo[mixedKey, bool]          // overriddenBelow's
 	dataFreezeMemo      lazyBool                           // dataFreeze
 	freezeNameMemo      lazyBool                           // namesFreeze

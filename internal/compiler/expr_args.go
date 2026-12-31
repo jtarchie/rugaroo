@@ -76,6 +76,8 @@ func (f *fctx) argcOr(argc string) string {
 // binding type variables in env. exprs, if non-nil, are pre-generated.
 // genArgs also returns where *rest's codes start (-1 if none), so a block arg can splice in before them, not after.
 func (f *fctx) genArgs(n parser.Node, m *Method, env map[string]Type, args []parser.Node, exprs []expr) ([]ast.Expr, int) { //nolint:cyclop,gocognit // Ruby's argument binding
+	defer func(implicit bool) { f.implicitCall = implicit }(f.implicitCall)
+	f.implicitCall = false // `o.send(:m, x.priv)`: only m is called as send calls it
 	var codes []ast.Expr
 	if len(m.Params) > 0 {
 		codes = make([]ast.Expr, 0, len(m.Params))
