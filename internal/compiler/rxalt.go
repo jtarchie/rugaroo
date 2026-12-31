@@ -4,6 +4,7 @@ package compiler
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,7 +33,31 @@ func rxAlt2New(pattern string, d time.Duration, fixed bool) (rxAlt, error) {
 		return nil, fmt.Errorf("regexp2: %w", err)
 	}
 	re.MatchTimeout = d
-	return rxAlt2{re, new(atomic.Pointer[rxRunes]), pattern, fixed, new(atomic.Pointer[regexp2.Regexp])}, nil
+	alt := rxAlt2{re, new(atomic.Pointer[rxRunes]), pattern, fixed, new(atomic.Pointer[regexp2.Regexp])}
+	if strings.Contains(pattern, `\G`) { // only ever leading: the translator refuses it elsewhere
+		body, err := regexp.Compile(strings.Replace(pattern, `\G`, `\A`, 1))
+		if err == nil {
+			return rxLed{alt, rxNew(body)}, nil
+		}
+	}
+	return alt, nil
+}
+
+// rxLed is a pattern led by \G: one match from a text's start is RE2's with \A there, and the matches of a scan or gsub,
+// each held to the end of the last, are the engine's (decision 638).
+type rxLed struct {
+	rxAlt2
+	body *rxRegexp
+}
+
+func (a rxLed) findAll(s string, from, n int) ([][]int, error) {
+	if n != 1 || from != 0 {
+		return a.rxAlt2.findAll(s, from, n)
+	}
+	if loc := a.body.FindStringSubmatchIndex(s); loc != nil {
+		return [][]int{loc}, nil
+	}
+	return nil, nil
 }
 
 // rxAltCaret spells Onigmo's ^ (a line start, but not the end after a final newline, which regexp2's (?m)^ also is) outside classes.
