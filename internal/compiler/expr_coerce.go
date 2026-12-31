@@ -717,6 +717,13 @@ func structValued(t Type) bool {
 	return false
 }
 
+// pairApart reports a pair and a value of a class: `h.inject(nil) { |a, b| [a, b] }`.
+func pairApart(a, b Type) bool {
+	_, x := a.(TTuple)
+	_, y := b.(TTuple)
+	return x != y && classOf(a) != classOf(b)
+}
+
 // coerceToOpt is e as a T?: nil, a T? as it is, untyped converted, else T boxed (a leaf's *C is its C?, decision 360).
 func (f *fctx) coerceToOpt(n parser.Node, e expr, to TOpt) ast.Expr {
 	if from, ok := e.typ.(TOpt); ok && valOpt(from) && valOpt(to) && isClass(from.Elem, "Integer") && isClass(to.Elem, "Float") {
@@ -729,11 +736,7 @@ func (f *fctx) coerceToOpt(n parser.Node, e expr, to TOpt) ast.Expr {
 		}
 		return leaf("nil")
 	case isOpt(e.typ):
-		_, fromPair := stripOpt(e.typ).(TTuple)
-		if _, pair := to.Elem.(TTuple); fromPair != pair && classOf(stripOpt(e.typ)) != classOf(to.Elem) && f.pass != 1 && !f.lenient() && !isNilIdent(e.x) {
-			f.errorf(n, "%s where %s is expected", e.typ, to) // `h.inject(nil) { |a, b| [a, b] }`: an Array? for a pair?
-		}
-		if f.pass != 1 && !f.lenient() && !isNilIdent(e.x) && coreApart(classOf(stripOpt(e.typ)), classOf(to.Elem)) {
+		if f.pass != 1 && !f.lenient() && !isNilIdent(e.x) && (pairApart(stripOpt(e.typ), to.Elem) || coreApart(classOf(stripOpt(e.typ)), classOf(to.Elem))) {
 			f.errorf(n, "%s where %s is expected", e.typ, to) // `c ||= b`, a Float? for a String?: Go's types differ
 		}
 		if valOpt(to) && !valOpt(e.typ) { // ponytail: a *T box of another class where Integer?/Float? is wanted

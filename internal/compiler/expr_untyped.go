@@ -853,7 +853,9 @@ func (f *fctx) dynHashProc(n parser.Node, recv expr) (expr, bool) {
 		f.assignTo(goExpr(tmp), f.coerce(n, f.hashProc(call, expr{x: goExpr(r), typ: TAny{}}, TFunc{Params: []Type{TAny{}}, Ret: TAny{}, Proc: true}), TAny{}))
 	})
 	f.caseClause(nil)
-	f.arm(func() { f.assignTo(goExpr(tmp), nodeOf(f.genDynCall(n, expr{x: goExpr(r), typ: TAny{}}, "to_proc", nil))) })
+	f.arm(func() {
+		f.assignTo(goExpr(tmp), nodeOf(f.genDynCall(n, expr{x: goExpr(r), typ: TAny{}}, "to_proc", nil)))
+	})
 	f.closeBlock()
 	return expr{x: goExpr(tmp), typ: TAny{}}, true
 }
