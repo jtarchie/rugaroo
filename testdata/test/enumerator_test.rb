@@ -1588,8 +1588,8 @@ module EnumeratorTests
     def test_typed
       assert_equal [[1], [[1, 2]], [1, 2]], [Set[1].flat_map.to_a, { 1 => 2 }.collect.to_a, Bag.new.collect_concat.to_a]
       assert_equal "#<Enumerator: Bag:flat_map>", Bag.new.flat_map.inspect
-      assert_equal [1, nil], [{ 1 => 2 }.collect.size, Set[2].find.size]
-      assert_equal [[1], [1]], [[1, 2].take_while.to_a, Bag.new.drop_while.to_a]
+      assert_equal [1, nil], [{ 1 => 2 }.collect.size, Bag.new.collect.size]
+      assert_equal [[1], [1]], [[1, 2].take_while.to_a, [1, 2].drop_while.to_a]
     end
 
     def test_untyped

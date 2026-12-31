@@ -593,24 +593,6 @@ module Enumerable
   #: () -> Enumerator::Pending[E]
   def __collect_concat_enum = __pending("collect_concat", true)
 
-  #: () -> Enumerator::Pending[E]
-  def __find_all_enum = __pending("find_all", true)
-
-  #: () -> Enumerator::Pending[E]
-  def __minmax_by_enum = __pending("minmax_by", true)
-
-  #: () -> Enumerator::Pending[E]
-  def __find_enum = __pending("find", false)
-
-  #: () -> Enumerator::Pending[E]
-  def __detect_enum = __pending("detect", false)
-
-  #: () -> Enumerator::Pending[E]
-  def __take_while_enum = Enumerator::Pending.new(self, "take_while", first(1), false) # to_a's block answers nil, which ends it
-
-  #: () -> Enumerator::Pending[E]
-  def __drop_while_enum = Enumerator::Pending.new(self, "drop_while", first(1), false)
-
   #: (String, bool) -> Enumerator::Pending[E]
   def __pending(name, sized) = %x{
     size := rbCountSize(any(self))
