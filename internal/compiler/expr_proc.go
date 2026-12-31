@@ -358,6 +358,24 @@ func (f *fctx) procBlockCount(n parser.Node, ba *parser.BlockArgumentNode, pt Ty
 	return count
 }
 
+// maybeNoBlock is a gem's `&v` of an untyped v given to a method whose block is optional: v held, read once, and its
+// Go, which is nil when the call passes no block (faraday's `builder_class.new(&block)` with `block = nil`; decision 644).
+func (f *fctx) maybeNoBlock(b *parser.BlockArgumentNode, sig *BlockSig) (*parser.BlockArgumentNode, ast.Expr) {
+	if !f.lenient() || !sig.Optional && !sig.Untyped {
+		return b, nil
+	}
+	if pt := f.probeType(b.Expression, nil); isNil(pt) || !isAny(pt) {
+		return b, nil
+	}
+	e := f.genExpr(b.Expression, nil)
+	if f.isLocalRead(b.Expression) {
+		return b, xOf(e)
+	}
+	tmp := f.newTmp()
+	f.define(goExpr(tmp), f.coerce(b, e, TAny{}))
+	return &parser.BlockArgumentNode{Location: b.Location, Expression: &exprNode{Node: b.Expression, e: expr{x: goExpr(tmp), typ: TAny{}}}}, goExpr(tmp)
+}
+
 // heldProcBlock is procBlock for a gem's callable the types do not know, of kind "Method" or "".
 func (f *fctx) heldProcBlock(ba *parser.BlockArgumentNode, kind string) *parser.BlockNode {
 	// a gem's untyped callable as a block (rubocop's `aligned_with_any_line_range?(ranges, range, &predicate)`, where
