@@ -151,3 +151,72 @@ func (u *blockUses) scan(body parser.Node) {
 		return false
 	})
 }
+
+// instanceBlocks signs the blocks a gem's class method turns into instance methods (`define_method(name, &block)`,
+// itself or in a class method it hands them to) as Sinatra's `get` has them: any values, an instance as self (decision 655).
+func (c *Compiler) instanceBlocks(m *Method, sig *rbs.MethodType) {
+	if m.Node == nil || m.Node.Parameters == nil || m.Owner == nil || m.Owner.metaOf == nil || !c.gemFile(m.File) {
+		return
+	}
+	block := rbs.Block{Params: []rbs.Param{{Type: rbs.Untyped{}, Kind: rbs.ParamRest}}, Return: rbs.Untyped{}, Optional: true, Self: rbs.Instance{}}
+	if name := blockName(m); name != "" && c.becomesMethod(m, name, map[string]bool{}) {
+		sig.Block = &block
+	}
+	for i, p := range m.Node.Parameters.Requireds { // first in the signature too, which names none of them
+		r, ok := p.(*parser.RequiredParameterNode)
+		if ok && i < len(sig.Params) && c.becomesMethod(m, r.Name, map[string]bool{}) {
+			sig.Params[i].Type = rbs.Optional{Elem: rbs.Proc{Params: []rbs.Type{rbs.Untyped{}}, Ret: rbs.Untyped{}, Self: rbs.Instance{}, Rest: true}}
+			delete(m.pendingIdx, i)
+		}
+	}
+}
+
+// becomesMethod reports that class method m makes an instance method of its parameter name.
+func (c *Compiler) becomesMethod(m *Method, name string, seen map[string]bool) bool {
+	key := m.GoName + " " + m.Name + " " + name
+	if seen[key] || m.Node == nil || m.Node.Body == nil || m.Owner.metaOf == nil || !c.gemFile(m.File) {
+		return false
+	}
+	seen[key] = true
+	is := func(n parser.Node) bool {
+		lr, ok := n.(*parser.LocalVariableReadNode)
+		return ok && lr.Name == name
+	}
+	found := false
+	walkNode(m.Node.Body, func(n parser.Node) (bool, bool) {
+		call, ok := n.(*parser.CallNode)
+		if !ok {
+			return false, true
+		}
+		if selfEvals[call.Name] {
+			return false, false // another self defines it
+		}
+		if call.Receiver != nil && !isSelf(call.Receiver) {
+			return false, true
+		}
+		ba, _ := call.Block.(*parser.BlockArgumentNode)
+		asBlock := ba != nil && is(ba.Expression)
+		if call.Name == "define_method" || call.Name == "__rugaroo_unbound_block" { // the second is generate_method's define_method, instance_method and remove_method as one
+			found = found || asBlock
+			return found, true
+		}
+		e := m.Owner.lookup(call.Name)
+		if e == nil || e.M.Node == nil || e.M.Node.Parameters == nil || e.M.Owner == nil {
+			return false, true
+		}
+		if asBlock {
+			if to := blockName(e.M); to != "" {
+				found = found || c.becomesMethod(e.M, to, seen)
+			}
+		}
+		for i, a := range callArgs(call) {
+			if is(a) && i < len(e.M.Node.Parameters.Requireds) {
+				if p, ok := e.M.Node.Parameters.Requireds[i].(*parser.RequiredParameterNode); ok {
+					found = found || c.becomesMethod(e.M, p.Name, seen)
+				}
+			}
+		}
+		return found, true
+	})
+	return found
+}
