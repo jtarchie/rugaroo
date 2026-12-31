@@ -599,6 +599,7 @@ func kernelModuleFunction(m *Method, recv Type) bool {
 // callMethod is callMethod0 with binary Strings (decision 352): a `@binary` method's String result is binary.
 func (f *fctx) callMethod(n parser.Node, e *entry, recv expr, args []parser.Node, block parser.Node) expr {
 	f.binNoted = strKey{}
+	e = f.encCopyFor(n, e)
 	out := f.callMethod0(n, e, recv, args, block)
 	f.noteForceEncoding(e.M, recv, args)
 	f.noteBinFact(n, e.M, args, recv, out)
@@ -607,6 +608,9 @@ func (f *fctx) callMethod(n parser.Node, e *entry, recv expr, args []parser.Node
 		if b == 2 {
 			out.binDeps = recv.binDeps
 		}
+	}
+	if isClass(stripOpt(out.typ), "String") && !out.bin {
+		out = f.encResult(n, e.M, recv, args, block, out)
 	}
 	if recv.bin && e.M.Name == "+" && isClass(out.typ, "String") && len(args) == 1 { // bin + bin, or + ASCII text: binary, as MRI
 		var a expr
@@ -621,7 +625,7 @@ func (f *fctx) callMethod(n parser.Node, e *entry, recv expr, args []parser.Node
 // noteForceEncoding: `s.force_encoding(enc)` of anything but a literal BINARY may make the binary String it was read
 // from text (MRI changes it in place), so those locals are text in every read (decision 352).
 func (f *fctx) noteForceEncoding(m *Method, recv expr, args []parser.Node) {
-	if m.Name != "force_encoding" || !recv.bin || f.pass >= 2 || len(args) == 1 && binaryEncodingArg(f.f, args[0]) {
+	if m.Name != "force_encoding" || !recv.bin || f.pass >= 2 || len(args) == 1 && f.encArg(args[0]) == encBinary {
 		return
 	}
 	todo := slices.Clone(recv.binDeps) // and what those were read from: `y = x; y.force_encoding("UTF-8")` retags x's String too
@@ -1893,8 +1897,8 @@ func flatLeafOpt(x ast.Expr, decl Type, env map[string]Type) ast.Expr {
 			}
 			return goCall("rbZipVal"+t.C.RubyName, "", x) // ponytail: Lazy[[E, U?]] keeps the *U box
 		}
-		if p, ok := t.Args[0].(TTuple); ok && len(p.Elems) == 3 && t.C.RubyName == "Array" && boxedValOpt(p.Elems[1], env) && boxedValOpt(p.Elems[2], env) {
-			return goCall("rbZip2ValArray", "", x) // ponytail: one of U, V an Integer/Float and the other not keeps the boxes
+		if p, ok := t.Args[0].(TTuple); ok && t.C.RubyName == "Array" {
+			return openZip(x, p, env)
 		}
 	}
 	if t, ok := decl.(TTuple); ok && len(t.Elems) == 2 { // minmax's [E?, E?] ponytail: other tuple and container shapes keep the boxes
@@ -1907,6 +1911,35 @@ func flatLeafOpt(x ast.Expr, decl Type, env map[string]Type) ast.Expr {
 		}
 	}
 	return x
+}
+
+// openZip is zip's Array of [E, U?] or [E, U?, V?] with each U? and V? opened to what it is once U and V are known.
+func openZip(x ast.Expr, p TTuple, env map[string]Type) ast.Expr {
+	switch len(p.Elems) {
+	case 2:
+		if zipOpener(p.Elems[1], env) == "rbFlatNil" {
+			return callOf(id("rbZipAs"), x, id("rbFlatNil"))
+		}
+	case 3:
+		switch u, v := zipOpener(p.Elems[1], env), zipOpener(p.Elems[2], env); {
+		case u == "rbOptFromPtr" && v == u:
+			return goCall("rbZip2ValArray", "", x)
+		case u != "rbSame" || v != "rbSame":
+			return callOf(id("rbZip2As"), x, id(u), id(v))
+		}
+	}
+	return x
+}
+
+// zipOpener is the helper that turns a generic V? (Go's *V) into what V? is once V is known.
+func zipOpener(decl Type, env map[string]Type) string {
+	switch {
+	case boxedValOpt(decl, env):
+		return "rbOptFromPtr"
+	case boxedLeafOpt(decl, env) != nil:
+		return "rbFlatNil"
+	}
+	return "rbSame"
 }
 
 // firstStringArg is the value of a call's first argument when it is a String literal.

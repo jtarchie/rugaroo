@@ -1,6 +1,8 @@
 package compiler
 
 import (
+	"fmt"
+	"os"
 	"slices"
 	"strings"
 
@@ -8,7 +10,7 @@ import (
 )
 
 // A list a gem's class starts empty and leaves to other classes to fill (`tree.children << Element.new(...)`) says nothing
-// inside its class. The solve sees every store through the reader, so its element type is used there (decision 656).
+// inside its class. The solve sees every store through the reader, so its element type is used there (decision 658).
 
 // openIvarOf is the gem ivar that a call of reader name on a cls answers, where its elements are not known; else nil.
 func (g *typeGraph) openIvarOf(cls *Class, name string) *Ivar {
@@ -151,9 +153,23 @@ func (f *fctx) vetoOpenIvar(n parser.Node, e expr, to Type) {
 		if oc, ok := other.(TClass); !isAny(other) && (!ok || oc.C != t.(TClass).C) { //nolint:forcetypeassert // openIvars keeps only containers
 			continue
 		}
-		if !slices.Contains(*c.openVetoed, iv) {
-			*c.openVetoed = append(*c.openVetoed, iv)
+		f.vetoOpen(iv, n, e.typ.String()+" converted to "+to.String())
+	}
+}
+
+// vetoOpen leaves iv untyped in the next compile.
+func (f *fctx) vetoOpen(iv string, n parser.Node, why string) {
+	c := f.c
+	if slices.Contains(*c.openVetoed, iv) {
+		return
+	}
+	*c.openVetoed = append(*c.openVetoed, iv)
+	if c.env.Timing {
+		pos := srcPos{File: f.f}
+		if n != nil {
+			pos.Line = f.f.line(n.GetLocation().StartOffset)
 		}
+		fmt.Fprintf(os.Stderr, "rugaroo: compiling again with %s untyped (decision 658): %s: %s\n", iv, pos, why)
 	}
 }
 
@@ -175,8 +191,8 @@ func (f *fctx) vetoOpenPoison() {
 		return false, true
 	})
 	for iv := range c.openTyped {
-		if _, name, _ := strings.Cut(iv, "@"); read["@"+name] && !slices.Contains(*c.openVetoed, iv) {
-			*c.openVetoed = append(*c.openVetoed, iv)
+		if _, name, _ := strings.Cut(iv, "@"); read["@"+name] {
+			f.vetoOpen(iv, f.m.Node, f.m.String()+" does not compile")
 		}
 	}
 }
@@ -206,6 +222,7 @@ func (c *Compiler) noteOpenTyped(cands []*Ivar, accepted []bool) {
 				c.openTyped = map[string]Type{}
 			}
 			c.openTyped[k] = iv.Type
+			*c.openUsed = append(*c.openUsed, k)
 		}
 	}
 }
@@ -227,6 +244,22 @@ func marshalCopy(n *parser.CallNode) parser.Node {
 		return arg(d, "dump")
 	}
 	return nil
+}
+
+// deepCopy is a gem's `Marshal.load(Marshal.dump(x))` of a container: x's type, as the graph has it. No one else holds
+// the copy, so taking its parts to that type shares nothing.
+func (f *fctx) deepCopy(n *parser.CallNode) (expr, bool) {
+	x := marshalCopy(n)
+	if x == nil || !f.lenient() || f.copying == n {
+		return expr{}, false
+	}
+	t := f.probeType(x, nil)
+	if t == nil || !holdsParts(t) || holdsAny(t) || holdsStrBuf(t) || holdsFunc(t) {
+		return expr{}, false
+	}
+	defer func(old *parser.CallNode) { f.copying = old }(f.copying)
+	f.copying = n
+	return expr{x: rbAsCall(f.c.goType(t), xOf(f.genExpr(n, nil)), t.String()), typ: t}, true
 }
 
 // copiesField reports `a.x = b.x`, a deep copy of b.x or some of its elements: a field given what the same field holds elsewhere.
@@ -254,7 +287,7 @@ var keepsElements = setOf("reject", "select", "filter", "dup", "clone", "compact
 	"take", "drop", "take_while", "drop_while")
 
 // fieldCopy is the type of the value n copies from an untyped object's field into the same one of recv: the field's own
-// type, as the write says nothing new of it. nil where n is no such call on a list decision 656 types.
+// type, as the write says nothing new of it. nil where n is no such call on a list decision 658 types.
 func (g *typeGraph) fieldCopy(recv Type, n *parser.CallNode, args []Type) Type {
 	if len(args) != 1 || args[0] == nil || !isAny(args[0]) || !copiesField(n) {
 		return nil

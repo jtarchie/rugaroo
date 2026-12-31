@@ -43,7 +43,10 @@ func (f *fctx) genCase(n *parser.CaseNode, t tail) {
 	} else {
 		f.define(goExpr(tmp), f.materialize(subj))
 	}
-	held := expr{x: goExpr(tmp), typ: subj.typ, bin: subj.bin, binDeps: subj.binDeps} // a binary String stays binary (decision 352)
+	held := expr{x: goExpr(tmp), typ: subj.typ, bin: subj.bin, binDeps: subj.binDeps, enc: subj.enc} // a binary String stays binary (decision 352)
+	if subj.bin && f.encSure(n.Predicate, subj) != "" {
+		held.binDeps = nil // each `when` need not ask again
+	}
 	st := stripOpt(subj.typ)
 	u, isUnion := st.(TUnion)
 	_, localSubj := n.Predicate.(*parser.LocalVariableReadNode)

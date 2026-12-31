@@ -769,8 +769,14 @@ func (f *fctx) genLocalRead(n *parser.LocalVariableReadNode) expr {
 	if v.node != nil {
 		out.x = v.node
 	}
-	if info := v.owner(); binCarrier(v.typ) && info.isBin(nil) {
-		out.bin, out.binDeps = true, []*localInfo{info}
+	if info := v.owner(); binCarrier(v.typ) && info != nil {
+		if enc, ok := info.encBetween(n.Location.StartOffset); ok && n.Location.Length > 0 {
+			out = out.withEnc(enc)
+		} else if before := n.Location.StartOffset < info.encAt && n.Location.Length > 0; before && info.wasBin || !before && info.isBin(nil) {
+			out.bin, out.binDeps = true, []*localInfo{info}
+		} else if !before && isClass(stripOpt(v.typ), "String") {
+			out.enc = info.enc
+		}
 	}
 	return out
 }

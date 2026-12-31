@@ -243,6 +243,8 @@ var diskReaders = map[string]string{
 	"bundled.go:extractBundled":          "writes the binary's own files; the compile reads them through disk",
 	"env.go:loadEnv":                     "in the key",
 	"env.go:diagnostic":                  "turns the cache off",
+	"sigoracle.go:loadGemSigSources":     "only with RUGAROO_SIG_ORACLE, which turns the cache off",
+	"sigoracle.go:tellOracle":            "only with RUGAROO_SIG_ORACLE, which turns the cache off",
 	"infercache.go:uncachedDebug":        "turns the cache off",
 	"infercache.go:inferCachePath":       "the key itself",
 	"infercache.go:binaryID":             "the key itself",

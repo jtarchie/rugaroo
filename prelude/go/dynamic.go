@@ -5,6 +5,7 @@ package prelude
 
 import (
 	"fmt"
+	"iter"
 	"strconv"
 )
 
@@ -115,6 +116,31 @@ func rbKeyConv[K any](v any) (K, bool) {
 		}
 	}
 	return rbConv[K](v)
+}
+
+// rbKeyOf is the K of own that v, a Hash's key or a Set's element of another class, may equal by eql?: v converted, or the
+// one that is eql? to it (a String and a String subclass's object). A plain value on either side is never that, nor are two
+// Strings of the same class, so those misses are no search.
+func rbKeyOf[K any](v any, own iter.Seq[K]) (K, bool) {
+	k, ok := rbKeyConv[K](v)
+	if ok || rbPlainValue(v) || rbPlainValue(any(k)) {
+		return k, ok
+	}
+	for x := range own {
+		if rbKeyEql(any(x), v) {
+			return x, true
+		}
+	}
+	return k, false
+}
+
+// rbPlainValue reports a value eql? to none of another class.
+func rbPlainValue(v any) bool {
+	switch rbUnbox(v).(type) {
+	case nil, Integer, Float, Symbol, Boolean:
+		return true
+	}
+	return false
 }
 
 // rbOptFrom converts an untyped value to a scalar's T? where generic code has only the pointer type: a converted

@@ -1026,7 +1026,8 @@ func rbViewPredicate(name string, s rbView, args []any) (any, bool) {
 	return Boolean(name != "any?" && (name != "one?" || hits == 1)), true
 }
 
-// rbViewSum is sum(init = 0) with an optional block: Integer and Float add natively, anything else through +.
+// rbViewSum is sum(init = 0) with an optional block: Integers add natively, Floats with rbSummer's compensation, anything
+// else through +.
 func rbViewSum(_ string, s rbView, args []any) (any, bool) {
 	b, args := rbPopBlock(args)
 	rbArity(len(args), 0, 1)
@@ -1034,6 +1035,7 @@ func rbViewSum(_ string, s rbView, args []any) (any, bool) {
 	if len(args) == 1 {
 		acc = args[0]
 	}
+	var fs rbSummer // the Float sum acc is, once there is one
 	for _, x := range rbViewElems(s) {
 		v := rbElem(x)
 		if b != nil {
@@ -1046,19 +1048,31 @@ func rbViewSum(_ string, s rbView, args []any) (any, bool) {
 				continue
 			}
 			if f, ok := v.(Float); ok {
-				acc = Float(a) + f
+				fs = rbSummer{f: float64(a), floating: true}
+				fs.addFloat(float64(f))
+				acc = fs.result()
 				continue
 			}
 		case Float:
+			if !fs.floating {
+				fs = rbSummer{f: float64(a), floating: true}
+			}
 			switch n := v.(type) {
 			case Float:
-				acc = a + n
+				fs.addFloat(float64(n))
+				acc = fs.result()
 				continue
 			case Integer:
-				acc = a + Float(n)
+				fs.addFloat(float64(n))
+				acc = fs.result()
+				continue
+			case *Rational:
+				fs.add(n)
+				acc = fs.result()
 				continue
 			}
 		}
+		fs = rbSummer{}
 		acc = rbDynOp_plus(rbCall, acc, v)
 	}
 	return acc, true

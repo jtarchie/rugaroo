@@ -34,7 +34,7 @@ var inferCacheOn atomic.Bool
 // SetInferCache turns the inference cache on for this process; the CLI does, tests do not, so the oracle stays cold.
 func SetInferCache(on bool) { inferCacheOn.Store(on) }
 
-const inferCacheVersion = 18 // 4: the solve's whole state, so a hit runs none (decision 510); 5: no_opt_store (decision 537); 6: no_fresh (decision 538); 7: Unstable's environment (decision 628); 8: void_open (decision 630); 9: mixed (decision 526); 10: a Method's Opt (decision 141); 11: none, no_drop, hard_any and settling gone (decision 504); 12: every look at the disk, not only the files read (decision 633); 13: solveState and passState whole (decision 634); 16: a TTuple's Vals (decision 637); 17: String locals and tested Strings of gem code (decision 647); 18: no_float_widen (decision 652)
+const inferCacheVersion = 19 // 4: the solve's whole state, so a hit runs none (decision 510); 5: no_opt_store (decision 537); 6: no_fresh (decision 538); 7: Unstable's environment (decision 628); 8: void_open (decision 630); 9: mixed (decision 526); 10: a Method's Opt (decision 141); 11: none, no_drop, hard_any and settling gone (decision 504); 12: every look at the disk, not only the files read (decision 633); 13: solveState and passState whole (decision 634); 16: a TTuple's Vals (decision 637); 17: String locals and tested Strings of gem code (decision 647); 18: no_float_widen (decision 652); 19: no_shared_arrays (decision 656)
 
 // cachedType is a Type with its classes by Ruby name; decode builds placeholder classes that rehome resolves.
 type cachedType struct {
@@ -521,7 +521,7 @@ func compileCold(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 
 // uncachedDebug: a diagnostic that reports from the solves or the rounds' reasons, which a hit does not run.
 func uncachedDebug() bool {
-	for _, v := range []string{"RUGAROO_UNTYPED_REPORT", "RUGAROO_TYPEGRAPH_STOP", "RUGAROO_TYPEGRAPH_DUMP", "RUGAROO_TYPEGRAPH_SHOW", "RUGAROO_TYPEGRAPH_CHECK", "RUGAROO_CODEGEN_CHECK", "RUGAROO_FLOW_LOCALS_MEASURE", "RUGAROO_STRBUF_WHY", "RUGAROO_STRBUF_REPORT"} {
+	for _, v := range []string{"RUGAROO_UNTYPED_REPORT", "RUGAROO_SIG_ORACLE", "RUGAROO_TYPEGRAPH_STOP", "RUGAROO_TYPEGRAPH_DUMP", "RUGAROO_TYPEGRAPH_SHOW", "RUGAROO_TYPEGRAPH_CHECK", "RUGAROO_CODEGEN_CHECK", "RUGAROO_FLOW_LOCALS_MEASURE", "RUGAROO_STRBUF_WHY", "RUGAROO_STRBUF_REPORT"} {
 		if os.Getenv(v) != "" {
 			return true
 		}

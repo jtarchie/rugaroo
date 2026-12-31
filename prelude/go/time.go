@@ -825,3 +825,16 @@ func rbTimeParseNew(s string, precision *Integer, in any) *Time {
 	}
 	return &Time{t: time.Date(year, time.Month(mon), day, hour, mi, sec, ns, loc), utc: utc}
 }
+
+// rbTimeArray is Time#to_a.
+func rbTimeArray(t *Time) *Array[any] {
+	g := t.t
+	var zone any
+	if z := t.Zone(); z != nil {
+		zone = *z
+	}
+	return &Array[any]{s: []any{
+		Integer(g.Second()), Integer(g.Minute()), Integer(g.Hour()), Integer(g.Day()), Integer(g.Month()), Integer(g.Year()),
+		Integer(g.Weekday()), Integer(g.YearDay()), Boolean(g.IsDST()), zone,
+	}}
+}

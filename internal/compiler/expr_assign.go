@@ -264,7 +264,7 @@ func (f *fctx) genOpAssignAttr(n *parser.CallOperatorWriteNode) expr {
 // readGuarded is recv for the write of an `h[k] ||= v` whose read n guarded: that guard already raised on nil.
 func (f *fctx) readGuarded(n parser.Node, recv expr) expr {
 	if f.nilGuarded[n] && isOpt(recv.typ) {
-		return withDeref(recv.x, recv.typ, expr{typ: stripOpt(recv.typ), bin: recv.bin, binDeps: recv.binDeps})
+		return withDeref(recv.x, recv.typ, expr{typ: stripOpt(recv.typ), bin: recv.bin, binDeps: recv.binDeps, enc: recv.enc})
 	}
 	return recv
 }

@@ -353,12 +353,18 @@ func (f *fctx) stringBangOn(n *parser.CallNode, lv parser.Node, write func(expr)
 	if f.c.classes["String"].lookup(plain) == nil {
 		return expr{}, false
 	}
+	asks := f.bangAsks(n, args)
+	n = f.bangArgs(n)
 	before, after := f.newTmp(), f.newTmp()
 	f.define(goExpr(before), cur())
 	next := f.genExpr(&parser.CallNode{Location: n.Location, Receiver: &exprNode{Node: lv, e: expr{x: goExpr(before), typ: str}},
 		Name: plain, MessageLoc: n.MessageLoc, Arguments: n.Arguments, Block: n.Block}, str) // `gsub!(re) { }` keeps its block
 	f.define(goExpr(after), f.coerce(n, next, str))
 	write(expr{x: goExpr(after), typ: str})
+	if asks != "" {
+		pat := f.coerce(n, f.genExpr(callArgs(n)[0], nil), TAny{})
+		return withNode(goCall("rbStr"+asks, "", goIdentOr(before), goIdentOr(after), pat), TOpt{Elem: str}), true
+	}
 	return withNode(goCall("rbStrChanged", "", goIdentOr(before), goIdentOr(after)), TOpt{Elem: str}), true
 }
 
