@@ -651,7 +651,13 @@ func (f *fctx) freshMixed(n parser.Node, e expr, to Type) expr {
 
 // mixedIvarValue is freshMixed for the value of an unannotated ivar's write.
 func (f *fctx) mixedIvarValue(n *parser.InstanceVariableWriteNode, written expr, ann, exp Type) expr {
-	if ann != nil || exp == nil {
+	if ann != nil {
+		return written
+	}
+	if iv := f.c.findIvar(f.owner, n.Name); iv != nil && iv.held != nil && typeEq(stripOpt(iv.Type), iv.held) && classOf(written.typ) == classOf(iv.held) && !typeEq(written.typ, iv.held) && !isOpt(written.typ) && f.freshContainer(n.Value) {
+		return f.freshAs(n, written, iv.held)
+	}
+	if exp == nil {
 		return written
 	}
 	return f.freshMixed(n.Value, written, exp)
@@ -670,10 +676,13 @@ func (c *Compiler) widenFloatIvars() {
 		for _, cls := range c.classList {
 			for _, name := range slices.Sorted(maps.Keys(cls.Ivars)) {
 				iv := cls.Ivars[name]
-				if iv.wide == nil || iv.Type == nil {
+				if iv.wide == nil && iv.held == nil || iv.Type == nil {
 					continue
 				}
 				t := takesInt(iv.Type, iv.wide)
+				if iv.held != nil {
+					t = iv.held
+				}
 				if typeEq(t, iv.Type) {
 					continue
 				}

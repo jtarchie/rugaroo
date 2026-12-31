@@ -843,6 +843,9 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 			return TClass{C: g.c.classes["Array"], Args: []Type{tgUnknown}}
 		}
 		if tt, ok := tupleOf(n, ts); ok {
+			if g.c.sharedArray(m.File, n) {
+				return TClass{C: g.c.classes["Array"], Args: []Type{joinAllUnion(ts)}}
+			}
 			return tt
 		}
 		if slices.ContainsFunc(ts, func(t Type) bool { return t == nil || isUnknown(t) }) {

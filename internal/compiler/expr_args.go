@@ -143,6 +143,7 @@ func (f *fctx) genArgs(n parser.Node, m *Method, env map[string]Type, args []par
 		f.looseLit = loose
 		f.gemTakesStr(an, m, p, a)
 		f.looseArg(an, m, p, a)
+		f.sharedArg(an, m, p, a)
 		held := f.looseLate(m, p, a, args[min(i+1, len(args)):])
 		if held {
 			t := goExpr(f.newTmp())
