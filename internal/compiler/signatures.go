@@ -213,6 +213,9 @@ func (c *Compiler) resolveMethod(m *Method) {
 		if err != nil {
 			c.errorf(f, m.Node, "%v", err)
 		}
+		if unsigned {
+			c.instanceBlocks(m, sig)
+		}
 		m.sig = sig
 	}
 	sc := typeScope{class: m.Owner, lex: m.Scope, methodTPs: m.sig.TypeParams, srcPos: srcPos{f, m.Line}}

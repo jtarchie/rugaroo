@@ -144,7 +144,7 @@ example	lines	dyn_calls	every_name
 142_io_buffer	15067	0	0
 143_enumerator_product	8329	3	0
 144_redis_client	58011	152	0
-145_sinatra_web	355459	1638	2
+145_sinatra_web	355311	1605	2
 146_sidekiq	197937	803	1
 147_roda_web	231146	595	2
 148_hash_family	5206	0	0

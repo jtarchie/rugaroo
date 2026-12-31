@@ -19,3 +19,13 @@ end
 p app.call
 p Evalself::Kept.new { |x| x }.plain
 p Evalself::D.build { go }, Evalself::D.build { |d| d.go + 1 }
+
+# a class method's block that becomes an instance method (decision 655)
+require "routes"
+class Shop < Routes
+  def shout(text) = "#{text.upcase}!"
+  before { log "seen" }
+  get("/") { shout("home") }
+  get("/num") { |n| log "n"; n + 1 }
+end
+p Shop.new.call("GET /"), Shop.new.call("GET /num", 4)
