@@ -1,0 +1,46 @@
+An Integer stored in a container of Floats that cannot take both warns; one the program annotated does not (decision 652).
+
+-- constant.rb --
+# warning: main.rb:4: an Integer is stored as a Float here, where Ruby keeps the Integer: the container holds Floats
+# rbs_inline: enabled
+RATES = [1.5]
+RATES << 1
+p RATES
+-- struct_member.rb --
+# warning: main.rb:5: an Integer is stored as a Float here
+# rbs_inline: enabled
+Box = Struct.new(:v)
+b = Box.new([1.5])
+b.v << 1
+p b
+-- reader_from_outside.rb --
+# warning: main.rb:8: an Integer is stored as a Float here
+# rbs_inline: enabled
+class Log
+  attr_reader :v
+  def initialize = @v = [1.5]
+end
+l = Log.new
+l.v << 7
+p l.v
+-- typing_does_not_compile.rb --
+# warning: main.rb:6: an Integer is stored as a Float here
+# rbs_inline: enabled
+#: (Array[Float]) -> Array[Float]
+def keep(xs) = xs
+a = Array.new(1, 1.5)
+a << 1
+p keep(a)
+-- float_key.rb --
+# warning: main.rb:4: an Integer key is looked up as a Float here
+# rbs_inline: enabled
+h = { 1.0 => 2 }
+p h.fetch(1, 5)
+-- fetch_without_the_typing.rb --
+# warning: main.rb:6: fetch answers its Integer default as a Float here, where Ruby keeps the Integer
+# rbs_inline: enabled
+#: (Array[Float]) -> Array[Float]
+def keep(xs) = xs
+def mixed = [1.5].push(1)
+p [1.5].fetch(9, 0)
+p keep(mixed)

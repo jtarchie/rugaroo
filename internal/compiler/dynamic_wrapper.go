@@ -631,7 +631,7 @@ func (c *Compiler) emitDynCall(f *fctx, e *entry, recv expr, env map[string]Type
 			c.dynIterCall(f, e, recv, env, nodes)
 			return
 		}
-		f.emitDynReturn(f.callEntry(&parser.NilNode{}, e, recv, nodes, blk))
+		f.emitDynReturn(enumGiven(m, f.callEntry(&parser.NilNode{}, e, recv, nodes, blk), len(nodes)))
 	}
 	if opt == 0 {
 		call(req, rest != nil)
@@ -707,6 +707,17 @@ func (c *Compiler) dynArityOverloads(f *fctx, e *entry, recv expr, env map[strin
 		f.indent--
 		f.closeBlock()
 	}
+}
+
+// enumGiven is made, the Enumerator of a blockless iterator called with one untyped count, showing the Float it was
+// given, as enumAsGiven does where the receiver is typed (decision 646).
+func enumGiven(m *Method, made expr, nargs int) expr {
+	if c := classOf(made.typ); nargs != 1 || len(m.Params) == 0 || isOpt(made.typ) || c == nil || c.RubyName != "Enumerator" ||
+		!strings.HasSuffix(m.Name, "_enum") && !chooserTwins[m.Name] || !isClass(stripOpt(m.Params[0].Type), "Integer") {
+		return made
+	}
+	made.x = goCall("rbEnumGiven", "", xOf(made), leaf("args[0]"))
+	return made
 }
 
 // emitDynReturn ends a Dyn wrapper arm with res boxed as untyped; a void call runs, then returns nil unless it never returns.

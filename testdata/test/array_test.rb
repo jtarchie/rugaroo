@@ -4111,4 +4111,112 @@ module ArrayTests
       assert_equal [[], []], [[nil, 1.5].max(0), [nil, 1.5].min(0)]
     end
   end
+
+  class FloatRows
+    def initialize
+      @a = [1.5]
+      @grid = Array.new(3, 0.0)
+    end
+
+    def push(x) = @a.push(x)
+    def one = @a.push(1)
+    def reset(i) = @grid[i] = 0
+    def scale(k) = @grid.map! { |x| x * k }
+    def norm = Math.sqrt(@grid.map { |x| x * x }.sum)
+  end
+
+  # An Integer stored among Floats stays an Integer (decision 652).
+  class ArrayIntegerAmongFloatsTest < Minitest::Test
+    def id(a) = a
+
+    def total(a) = a.sum
+
+    def test_fresh_receivers
+      assert_equal "[[1.5, 1], [1.5, 1], [2, 1.5], [3, 1.5], [1.5, 3]]", [[1.5].push(1), [1.5] << 1, [1.5].unshift(2), [1.5].insert(0, 3), [1.5].concat([3])].inspect
+      assert_equal "[1.5, 1.5, 3]", ([1.5] * 2).push(3).inspect
+      assert_equal "[1.5, 2.5, 4]", [1.5].push(2.5).push(4).inspect
+    end
+
+    def test_locals
+      a = [1.5]
+      a.replace([0])
+      assert_equal "[0]", a.inspect
+      b = Array.new(2, 0.0)
+      b[0] = 1
+      assert_equal "[1, 0.0]", b.inspect
+      assert_equal "[1, 0.0, 3]", b.push(3).inspect
+      c = Array.new(2, 1.5)
+      assert_equal "[0, 0]", c.fill(0).inspect
+      d = [1.5, 2.5]
+      d.map! { 1 }
+      assert_equal "[1, 1]", d.inspect
+      e = [1.5]
+      i = 4
+      e.push(i)
+      e.push(-1)
+      e.concat([7])
+      assert_equal "[1.5, 4, -1, 7]", e.inspect
+      f = [0.0] * 3
+      f[0] = 0
+      s = 0.0
+      f.each { |v| s += v * v }
+      assert_equal "[0.0, [0, 0.0, 0.0]]", [s, f].inspect
+      assert_in_delta 1.5, Math.sqrt([2.25].fetch(0, 0))
+    end
+
+    def test_other_names
+      a = [1.5]
+      b = a
+      b << 1
+      assert_equal "[1.5, 1]", a.inspect
+      c = d = [2.5]
+      c << 1
+      assert_equal "[2.5, 1]", d.inspect
+      e = [1.5].freeze
+      f = e.dup
+      f << 1
+      assert_equal "[[1.5], [1.5, 1]]", [e, f].inspect
+      g = nil
+      g = [1.5] if a
+      g << 1 if g
+      assert_equal "[1.5, 1]", g.inspect
+      q = [0.5]
+      add = -> { q << 2 }
+      add.call
+      assert_equal "[0.5, 2]", q.inspect
+    end
+
+    def test_rows
+      a = [[1.5]]
+      a[0] << 1
+      assert_equal "[[1.5, 1]]", a.inspect
+      a << [2]
+      assert_equal "[[1.5, 1], [2]]", a.inspect
+      z = [[1.5, 2.5], [3.5, 4.5]]
+      z[0][1] = 0
+      assert_equal "[[1.5, 0], [3.5, 4.5]]", z.inspect
+    end
+
+    def test_passed_on
+      a = Array.new(3, 0.0)
+      a.fill(0)
+      assert_equal "0", total(a).inspect
+      assert_equal "[1.5, 4]", id([1.5].push(4)).inspect
+    end
+
+    def test_ivars
+      r = FloatRows.new
+      r.push(2.5)
+      assert_equal "[1.5, 2.5, 1]", r.one.inspect
+      r.reset(1)
+      assert_equal "[0.0, 0, 0.0]", r.scale(2).inspect
+      assert_equal "0.0", r.norm.inspect
+    end
+
+    def test_fetch_default
+      assert_equal "[0, 0, 1.5]", [[1.5].fetch(9, 0), [1.5].fetch(9) { 0 }, [1.5].fetch(-1, 0)].inspect
+      x = [1.5].fetch(3, 2)
+      assert_equal "[2, 3.5]", [x, x + 1.5].inspect
+    end
+  end
 end

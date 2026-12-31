@@ -361,4 +361,55 @@ module SetTests
       assert_raises(ArgumentError) { s.subset?(u([1])) }
     end
   end
+
+  class FloatSet
+    def initialize = @s = Set[1.5]
+    def go = @s.add(1)
+  end
+
+  # An Integer stored among Floats stays an Integer (decision 652).
+  class SetIntegerAmongFloatsTest < Minitest::Test
+    def add_one(s) = s.add(1)
+
+    def test_locals
+      a = Set[1.5]
+      a.add(3)
+      a << 4
+      a.add(-1)
+      i = 5
+      a.add(i)
+      assert_equal "Set[1.5, 3, 4, -1, 5]", a.inspect
+      b = Set.new([1.5])
+      b.replace([0])
+      assert_equal "Set[0]", b.inspect
+      c = Set[1.5]
+      c.merge([1])
+      assert_equal "Set[1.5, 1]", c.inspect
+      d = Set[1.5]
+      assert_equal "[Set[1.5, 1], Set[1.5, 1]]", [d.add?(1), d].inspect
+      e = Set[1.5]
+      e.map! { 1 }
+      assert_equal "Set[1]", e.inspect
+    end
+
+    def test_algebra
+      s = Set[1.5]
+      assert_equal "[Set[1.5, 6], Set[1.5, 1], Set[1.5, 2], Set[1.5], Set[]]", [s | [6], s + [1], s ^ [2], s - [1], s & [1]].inspect
+      assert_equal "Set[1.5]", s.inspect
+    end
+
+    def test_ivar_and_parameter
+      assert_equal "Set[1.5, 1]", FloatSet.new.go.inspect
+      assert_equal "Set[1.5, 1]", add_one(Set[1.5]).inspect
+    end
+
+    # 1 and 1.0 are two members
+    def test_lookups
+      s = Set[1.0]
+      i = 1
+      assert_equal [false, false, false, false], [s.include?(1), s.member?(i), s === 1, s == Set[1]]
+      assert_equal "[nil, Set[1.0]]", [s.delete?(1), s.delete(1)].inspect
+      assert_equal true, s.include?(1.0)
+    end
+  end
 end

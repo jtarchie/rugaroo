@@ -269,6 +269,13 @@ class Hash < Object
   #: (K) { (K) -> V } -> V
   def __fetch_block(k) = key?(k) ? fetch(k) : yield(k)
 
+  # fetch where the default is an Integer and the values are Floats: the answer is either (decision 652).
+  #: (K, untyped) -> untyped
+  def __or_fetch(k, d) = key?(k) ? fetch(k) : d
+
+  #: (K) { (K) -> untyped } -> untyped
+  def __or_fetch_block(k) = key?(k) ? fetch(k) : yield(k)
+
   # delete with a block: the block's value for a missing key.
   #: (K) { (K) -> V? } -> V?
   def __delete_block(k)

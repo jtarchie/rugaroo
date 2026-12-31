@@ -370,6 +370,7 @@ func (f *fctx) genIndexAndWrite(n *parser.IndexAndWriteNode) expr {
 	f.noteIndexWrite(n.Receiver, n.Arguments, n.Value)
 	defer f.orderOperands(n)()
 	recv, as := f.indexOperands(n, n.Receiver, n.Arguments, n.Block)
+	f.floatIndexWrite(n, n.Receiver, recv, as, n.Value)
 	cur := f.genMethodCall(n, recv, "[]", as, nil)
 	return f.genAndAssign(n, cur, n.Value, func(v expr) {
 		f.emitExprStmt(n, f.genMethodCall(n, recv, "[]=", append(slices.Clone(as), &exprNode{Node: n.Value, e: v}), nil))
@@ -403,6 +404,7 @@ func (f *fctx) genIndexOrWrite(n *parser.IndexOrWriteNode) expr {
 	f.noteIndexWrite(n.Receiver, n.Arguments, n.Value)
 	defer f.orderOperands(n)()
 	recv, as := f.indexOperands(n, n.Receiver, n.Arguments, n.Block)
+	f.floatIndexWrite(n, n.Receiver, recv, as, n.Value)
 	cur := f.genMethodCall(n, recv, "[]", as, nil)
 	recv = f.readGuarded(n, recv)
 	write := func(v expr) {

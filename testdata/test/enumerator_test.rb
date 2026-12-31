@@ -1632,11 +1632,16 @@ module EnumeratorTests
       assert_equal [false, "other"], [u(5).is_a?(Enumerator), kind(5)]
     end
 
+    CountGiven = Struct.new(:x)
+
     def test_inspect_shows_the_count_given
       assert_equal "#<Enumerator: [1, 2]:each_cons(1.5)>", [1, 2].each_cons(1.5).inspect
       assert_equal "#<Enumerator: 1..3:each_slice(2.5)>", (1..3).each_slice(u(2.5)).inspect
       assert_equal "#<Enumerator: [1, 2]:each_slice(1.5)>", u([1, 2]).each_slice(1.5).inspect
       assert_equal "#<Enumerator: [1, 2]:permutation(1.5)>", [1, 2].permutation(1.5).inspect
+      made = u(CountGiven.new(1))
+      assert_equal ["each_cons(1.5)", "each_slice(2.5)", "cycle(2.5)", "each_cons(2)"],
+                   [made.each_cons(1.5), made.each_slice(u(2.5)), made.cycle(2.5), made.each_cons(2)].map { |e| e.inspect[/\w+\([\d.]+\)>\z/].to_s.chomp(">") }
       assert_equal [[1], [2]], [1, 2].each_cons(1.5).to_a
       assert_raises(ArgumentError) { [1].each_slice(-2.5) }
     end
