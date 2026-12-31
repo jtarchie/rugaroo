@@ -29,6 +29,8 @@ var notCached = map[string]string{
 	"options.round":         "off in a final pass",
 	"options.graphCheck":    "off in a final pass",
 	"options.floatWidened":  "out",
+	"options.sharedUsed":    "out",
+	"options.keepTypings":   "off in the program kept",
 	"options.nilDeferred":   "out",
 	"options.purego":        "in the entry's name",
 	"options.skipTests":     "in the entry's name",

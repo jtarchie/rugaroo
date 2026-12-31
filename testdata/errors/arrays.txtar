@@ -251,6 +251,3 @@ p two(1)
 #: (String) -> String
 def dbl(x) = x * 2
 p dbl(1.5)
--- flatten_nilable_arrays.rb --
-# error: flatten! of an Array whose Arrays may be nil (Array[Array[Integer]?]) is not supported
-p [nil, [3]].flatten!

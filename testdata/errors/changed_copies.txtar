@@ -1,0 +1,21 @@
+A method that changes the container it is given, but gets a converted copy of one that cannot take its type (decision 656).
+
+-- annotated_tuple.rb --
+# warning: main.rb:4: main#w changes the Array it is given, but gets a copy of this tuple [Integer, String], so the change is lost here
+# rbs_inline: enabled
+#: ([Integer, String]) -> void
+def t(pair) = w(pair)
+#: (Array[untyped]) -> void
+def w(r)
+  r << 3
+end
+t([1, "x"])
+-- annotated_hash.rb --
+# warning: main.rb:8: main#w changes the Hash it is given, but gets a copy of this Hash[Symbol, Integer] converted to Hash[Symbol, untyped]
+# rbs_inline: enabled
+#: (Hash[Symbol, untyped]) -> void
+def w(h)
+  h[:b] = "x"
+end
+a = { a: 1 } #: Hash[Symbol, Integer]
+w(a)

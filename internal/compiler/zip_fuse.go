@@ -128,9 +128,5 @@ func (f *fctx) zipLoopHead(m *Method, recv expr, codes []ast.Expr, gp string) (a
 	if gp == "_" {
 		return head, pre
 	}
-	pair := "rbZipPair"
-	if f.zipVal {
-		pair = "rbZipPairVal"
-	}
-	return head, append(pre, &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent(gp)}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall(pair, "", cur, goExpr(ys), ast.NewIdent(i))}})
+	return head, append(pre, &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent(gp)}, Tok: token.DEFINE, Rhs: []ast.Expr{goCall("rbZipPair"+f.zipOpen, "", cur, goExpr(ys), ast.NewIdent(i))}})
 }

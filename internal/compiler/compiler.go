@@ -428,6 +428,11 @@ type refineState struct {
 	noNilDefer          bool                        // options.noNilDefer
 	noFloatWiden        bool                        // options.NoFloatWiden
 	floatWidened        *bool                       // options.floatWidened
+	noSharedArrays      bool                        // options.NoSharedArrays
+	sharedUsed          *bool                       // options.sharedUsed
+	sharedLits          map[litKey]bool             // the mixed literals built as Arrays (decision 656)
+	sharedChanged       map[sharedPlace]bool        // the parameters whose Array, Hash or Set the program changes
+	setMerged           map[sharedPlace]bool        // the ones it calls merge on, which changes a Set
 	nilDeferUsed        *bool                       // options.nilDeferred: a typing kept by decision 440
 }
 
@@ -553,14 +558,15 @@ type Source struct {
 // passState is what one pass decides for the next besides opts.infer: with solveState, all a final pass depends on that is
 // not an input. The inference cache stores the struct whole, so a field added here is kept with no more code (decision 634).
 type passState struct {
-	InferDone    bool
-	DynEvery     bool                // the pass emitted every dispatcher (errPruneIncomplete's fallback)
-	NoNilDefer   bool                // decision 440 off: the recompile after a nil error its dry runs did not see
-	NoFloatWiden bool                // decision 652 off: the recompile after an error its typings may have made
-	Generic      map[pendingKey]bool // RUGAROO_INFER_GENERIC: the parameters the final pass types with a type parameter (decision 503)
-	Instances    []string            // generic instances to create before link, by instKey (decision 308)
-	WidenRedo    int                 // final passes rerun by noteWidenPending
-	DroppedLazy  map[string]bool     // lazy autoload files that did not compile: left out (collectLazy)
+	InferDone      bool
+	DynEvery       bool                // the pass emitted every dispatcher (errPruneIncomplete's fallback)
+	NoNilDefer     bool                // decision 440 off: the recompile after a nil error its dry runs did not see
+	NoFloatWiden   bool                // decision 652 off: the recompile after an error its typings may have made
+	NoSharedArrays bool                // decision 656 off: the recompile after an error its Arrays may have made
+	Generic        map[pendingKey]bool // RUGAROO_INFER_GENERIC: the parameters the final pass types with a type parameter (decision 503)
+	Instances      []string            // generic instances to create before link, by instKey (decision 308)
+	WidenRedo      int                 // final passes rerun by noteWidenPending
+	DroppedLazy    map[string]bool     // lazy autoload files that did not compile: left out (collectLazy)
 }
 
 type options struct {
@@ -569,6 +575,8 @@ type options struct {
 	dynEvery      bool          // out: that pass emitted every dispatcher
 	files         *fileCache    // parsed source files, for the compile's next rounds and passes (decision 479)
 	floatWidened  bool          // out: the last compile typed a container Float | Integer (decision 652)
+	sharedUsed    bool          // out: the last compile built a mixed literal as an Array (decision 656)
+	keepTypings   bool          // a compile that may fail (compileUntypedEdits): it never gives up decisions 652 and 656 to succeed
 	nilDeferred   bool          // out: the last compile kept a typing decision 440's run-time checks allowed
 	purego        bool          // Fiddle's default backend whatever RUGAROO_CGO says: PreludeWhole type-checks without cgo (decision 426)
 	skipTests     bool          // a test_ method that fails to compile becomes a skip (SkippedTest) instead of an error
@@ -749,11 +757,12 @@ func compileUntypedEdits(ctx context.Context, preludeFS fs.FS, sources []Source,
 	}
 	saved := *opts
 	seen, done := opts.noteRefused()
-	opts.strLoose = slices.Clone(opts.strEdits)
+	opts.strLoose, opts.keepTypings = slices.Clone(opts.strEdits), true
 	for range 8 {
 		again, err := compileAgain(ctx, preludeFS, sources, opts, true)
 		if err == nil {
 			done()
+			opts.keepTypings = false
 			return again
 		}
 		var ce compileError
@@ -900,6 +909,7 @@ func compileFreshOnce(ctx context.Context, preludeFS fs.FS, sources []Source, op
 
 // compileRestarted compiles until no compile asks for another.
 func compileRestarted(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
+	var shared error // what stopped the compile before the one with tuples, which says more than that one's error
 	for range maxInstanceRestarts {
 		opts.round, opts.InferDone = false, false
 		out, err := compileOnce(ctx, preludeFS, sources, opts)
@@ -912,13 +922,24 @@ func compileRestarted(ctx context.Context, preludeFS fs.FS, sources []Source, op
 			continue
 		}
 		var ce compileError
-		if opts.floatWidened && !opts.NoFloatWiden && errors.As(err, &ce) { // maybe a typing of decision 652: compile as before it
+		if opts.floatWidened && !opts.NoFloatWiden && !opts.keepTypings && errors.As(err, &ce) { // maybe a typing of decision 652: compile as before it
 			if opts.env.Timing {
 				fmt.Fprintf(os.Stderr, "rugaroo: compiling again without Float | Integer containers (decision 652): %v\n", err)
 			}
 			opts.NoFloatWiden = true
 			opts.strReset()
 			continue
+		}
+		if opts.sharedUsed && !opts.NoSharedArrays && !opts.keepTypings && errors.As(err, &ce) {
+			if opts.env.Timing {
+				fmt.Fprintf(os.Stderr, "rugaroo: compiling again with every mixed literal a tuple (decision 656): %v\n", err)
+			}
+			opts.NoSharedArrays, shared = true, err
+			opts.strReset()
+			continue
+		}
+		if shared != nil && errors.As(err, &ce) {
+			return nil, shared
 		}
 		if !errors.Is(err, errNeedInstances) {
 			if opts.instRestarts > 0 && opts.env.Timing {
@@ -1351,6 +1372,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.strLoose, c.strLooseOn = opts.strLoose, len(opts.strLoose) > 0
 	c.genCount, c.genLimit = opts.genCount, opts.genLimit
 	c.noFloatWiden, c.floatWidened = opts.NoFloatWiden, &opts.floatWidened
+	c.noSharedArrays, c.sharedUsed = opts.NoSharedArrays, &opts.sharedUsed
 	c.noNilDefer, c.nilDeferUsed, opts.nilDeferred = opts.NoNilDefer, &opts.nilDeferred, false
 	c.loadPreludeGo()
 	c.srcCache, c.disk = opts.fileCache(), opts.disk
@@ -1424,6 +1446,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	if c.pruneGems { // set by opts, or by a bundled gem's use (decision 427)
 		c.pruneGemMethods()
 	}
+	c.findSharedArrays()
 	c.mainFile = c.userFiles[0]
 	c.programFile = c.mainFile
 	if opts.mainLast { // a traced compile's -main is the program `ruby` ran: its $0 (decision 197)
