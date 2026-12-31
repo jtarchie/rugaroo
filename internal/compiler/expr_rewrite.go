@@ -88,8 +88,14 @@ func (f *fctx) genCallRewrite(n *parser.CallNode, expected Type) (expr, bool) {
 		return e, true
 	}
 	if procLiteral(n.Receiver) && (n.Name == "freeze" || n.Name == "itself") && n.Arguments == nil && n.Block == nil {
-		if _, fn := expected.(TFunc); fn { // `T.let(-> {}.freeze, T.proc.void)`: the lambda at the expected type; freezing a Proc changes nothing it does
-			return f.genExpr(n.Receiver, expected), true
+		if _, fn := expected.(TFunc); fn { // `T.let(-> {}.freeze, T.proc.void)`: the lambda at the expected type; freezing a Proc changes nothing it does but answer frozen?
+			lit := f.genExpr(n.Receiver, expected)
+			if n.Name == "itself" || f.lenient() {
+				return lit, true
+			}
+			frozen := *n
+			frozen.Receiver = &exprNode{Node: n.Receiver, e: lit}
+			return f.genCall(&frozen, nil), true
 		}
 	}
 	return expr{}, false
@@ -618,7 +624,7 @@ func (f *fctx) stringElements(n *parser.CallNode) bool {
 	return pt != nil && (f.heldAsAny(stripOpt(pt)) || isClass(stripOpt(pt), "String"))
 }
 
-// withIndexChains are the blockless Enumerable methods whose `.with_index { |x, i| }` feeds the block's value back.
+// withIndexChains are the blockless Enumerable methods whose `.with_index { |x, i| }` feeds the block's value back; String's gsub(pat) is one too.
 var withIndexChains = map[string]bool{"sort_by": true, "min_by": true, "max_by": true, "group_by": true, "partition": true,
 	"select": true, "filter": true, "reject": true} // these three only where the class has the twin: Hash's (#155)
 
@@ -626,7 +632,8 @@ var withIndexChains = map[string]bool{"sort_by": true, "min_by": true, "max_by":
 // the enumerator MRI builds is decided here, at compile time (#145).
 func (f *fctx) withIndexChain(n *parser.CallNode) *parser.CallNode {
 	inner, ok := n.Receiver.(*parser.CallNode)
-	if !ok || n.Name != "with_index" && n.Name != "each_with_index" || !withIndexChains[inner.Name] || inner.Block != nil || inner.Arguments != nil || inner.Receiver == nil {
+	gsub := ok && inner.Name == "gsub" && len(callArgs(inner)) == 1 && !isSplat(callArgs(inner)[0])
+	if !ok || n.Name != "with_index" && n.Name != "each_with_index" || !withIndexChains[inner.Name] && !gsub || inner.Block != nil || inner.Arguments != nil && !gsub || inner.Receiver == nil {
 		return nil
 	}
 	if _, ok := n.Block.(*parser.BlockNode); !ok {
@@ -655,7 +662,7 @@ func (f *fctx) withIndexChain(n *parser.CallNode) *parser.CallNode {
 		off = args[0]
 	}
 	return &parser.CallNode{Location: n.Location, Receiver: inner.Receiver, Name: name, Block: n.Block,
-		Arguments: &parser.ArgumentsNode{Location: n.Location, Arguments: []parser.Node{off}}}
+		Arguments: &parser.ArgumentsNode{Location: n.Location, Arguments: append(slices.Clone(callArgs(inner)), off)}}
 }
 
 const slicePatternVar = "slice_pattern_x_"

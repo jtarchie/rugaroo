@@ -340,6 +340,15 @@ func (c *Compiler) addBlocklessTwin(f *File, cls *Class, n *parser.DefNode, m *M
 
 // blocklessGuard is x in a def whose first statement is `return x unless block_given?`, x not to_enum/enum_for.
 func blocklessGuard(n *parser.DefNode) parser.Node {
+	x := blockGuard(n, false)
+	if c, ok := x.(*parser.CallNode); ok && (c.Name == "to_enum" || c.Name == "enum_for") {
+		return nil
+	}
+	return x
+}
+
+// blockGuard is x in a def whose first statement is `return x unless block_given?`: what a call without a block answers. named: `unless blk` for the def's own &blk is one too.
+func blockGuard(n *parser.DefNode, named bool) parser.Node {
 	body, ok := n.Body.(*parser.StatementsNode)
 	if !ok || len(body.Body) < 2 {
 		return nil
@@ -348,18 +357,25 @@ func blocklessGuard(n *parser.DefNode) parser.Node {
 	if !ok || u.ElseClause != nil {
 		return nil
 	}
-	if p, ok := u.Predicate.(*parser.CallNode); !ok || p.Name != "block_given?" || p.Receiver != nil || p.Arguments != nil {
+	p, ok := u.Predicate.(*parser.CallNode)
+	if given := ok && p.Name == "block_given?" && p.Receiver == nil && p.Arguments == nil; !given && (!named || !readsOwnBlock(n, u.Predicate)) {
 		return nil
 	}
 	r, ok := soleStmt(u.Statements).(*parser.ReturnNode)
 	if !ok || r.Arguments == nil || len(r.Arguments.Arguments) != 1 {
 		return nil
 	}
-	x := r.Arguments.Arguments[0]
-	if c, ok := x.(*parser.CallNode); ok && (c.Name == "to_enum" || c.Name == "enum_for") {
-		return nil
+	return r.Arguments.Arguments[0]
+}
+
+// readsOwnBlock reports x being n's own &blk.
+func readsOwnBlock(n *parser.DefNode, x parser.Node) bool {
+	read, ok := x.(*parser.LocalVariableReadNode)
+	if !ok || n.Parameters == nil {
+		return false
 	}
-	return x
+	b, _ := n.Parameters.Block.(*parser.BlockParameterNode)
+	return b != nil && derefName(b.Name, "") == read.Name
 }
 
 // attrKind is which of attr_reader / attr_writer / attr_accessor declared an accessor.

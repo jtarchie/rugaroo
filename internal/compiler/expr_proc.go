@@ -663,7 +663,7 @@ func (f *fctx) procCall(n parser.Node, recv expr, t TFunc, name string, args []p
 		return expr{x: intLit(strconv.Itoa(arity)), typ: f.cls("Integer"), lit: true}
 	case "lambda?":
 		f.discard(recv)
-		return expr{x: leaf("true"), typ: f.cls("Boolean"), lit: true}
+		return f.lambdaGuess(n)
 	case "parameters":
 		return f.procParameters(recv, t)
 	case "to_proc":
@@ -722,6 +722,9 @@ func (f *fctx) procInvoke(n parser.Node, recv expr, t TFunc, args []parser.Node)
 			spread = &ast.CompositeLit{Type: &ast.ArrayType{Elt: id("any")}, Elts: f.anyArgsX(args[last:])}
 		}
 		return expr{x: spreadCall(derefCode(recv.x), append(codes, spread)...), typ: t.Ret}
+	}
+	if !t.Rest && t.Self == nil && slices.ContainsFunc(args, isSplat) {
+		return f.procInvokeLoose(recv, t, args)
 	}
 	switch {
 	case t.Rest && len(args) < last:
@@ -848,11 +851,15 @@ func (f *fctx) procInvokeLoose(recv expr, t TFunc, args []parser.Node) expr {
 	if spread != "" {
 		f.assignTo(goExpr(all), spreadCall(leaf("append"), goExpr(all), goExpr(spread)))
 	}
+	if !f.lenient() { // a splat's count is known when it runs
+		count := intLit(strconv.Itoa(len(t.Params)))
+		f.exprStmt(goCall("rbArity", "", goCall("len", "", goExpr(all)), count, count))
+	}
 	codes := make([]ast.Expr, len(t.Params))
 	for i, p := range t.Params {
 		codes[i] = rbAsCall(f.c.goType(p), callOf(id("rbAt"), id(all), intLit(strconv.Itoa(i))), p.String())
 	}
-	if spread != "" && len(t.Params) == 1 && f.c.goType(t.Params[0]) == "any" {
+	if f.lenient() && spread != "" && len(t.Params) == 1 && f.c.goType(t.Params[0]) == "any" {
 		// a splat's count is known when it runs, and the block has one Go parameter: several values go as the Array a
 		// block of several parameters spreads (`yield(*pair)` into `|key, value|`; decision 444)
 		codes[0] = callOf(id("rbYieldOne"), id(all))

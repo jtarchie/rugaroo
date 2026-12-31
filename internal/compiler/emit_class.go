@@ -41,6 +41,16 @@ func (c *Compiler) emitGoFlag(cls *Class, recv string) {
 	c.decl(c.funcOf("(self *"+recv+")", "_Dup", "", "", "any", define(xs(dup), &ast.StarExpr{X: ast.NewIdent("self")}), unfrozen(dup), retX(addr(dup))), false, "")
 }
 
+// emitCopyState emits what a core class's subclass copies of its own: the container's _Dup, a Range's or Regexp's frozen state.
+func (c *Compiler) emitCopyState(cls *Class) {
+	switch {
+	case cls.copiesContainer():
+		c.emitDup(cls)
+	case cls.hashBase && strings.Contains(cls.Super.GoType, "rbLitFrozen"):
+		c.emitLitFrozen(cls)
+	}
+}
+
 func (c *Compiler) emitClassType(cls *Class) {
 	switch {
 	case cls.universal:
@@ -84,9 +94,7 @@ func (c *Compiler) emitClassType(cls *Class) {
 		if flagged {
 			c.emitGoFlag(cls, instText)
 		}
-		if cls.copiesContainer() {
-			c.emitDup(cls)
-		}
+		c.emitCopyState(cls)
 		if cls.markedContainer() { // what a `when H` asks: Go has no case for every H[V] (decision 606)
 			c.decl(typeDecl(cls.anyName(), "", ifaceOf(c.ifaceMethod("_"+cls.anyName(), "", ""))), true, "")
 			c.decl(c.funcOf("(*"+instText+")", "_"+cls.anyName(), "", "", ""), true, "")

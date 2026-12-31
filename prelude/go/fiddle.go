@@ -87,10 +87,10 @@ func rbFiddleRead(addr, n Integer) String {
 	return String(rbFiddleBytes(addr, n))
 }
 
-// rbFiddleCString is the NUL-terminated string at addr.
-func rbFiddleCString(addr Integer) String {
+// rbFiddleCString is the string at addr, ended by its NUL or by limit.
+func rbFiddleCString(addr, limit Integer) String {
 	n := 0
-	for *(*byte)(rbFiddleAt(addr + Integer(n))) != 0 {
+	for Integer(n) < limit && *(*byte)(rbFiddleAt(addr + Integer(n))) != 0 {
 		n++
 	}
 	return String(rbFiddleBytes(addr, Integer(n)))

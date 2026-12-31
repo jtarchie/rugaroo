@@ -281,4 +281,24 @@ module CoreSubclassTests
       assert e.is_a?(StandardError)
     end
   end
+
+  class HashSplatTest < Minitest::Test
+    class Opts < Hash; end
+
+    #: (a: untyped, ?b: untyped, **untyped) -> Array[untyped]
+    def named(a:, b: 2, **rest) = [a, b, rest]
+
+    #: (a: untyped) -> untyped
+    def one(a:) = a
+
+    def test_into_named_keywords
+      opts = Opts.new
+      opts[:a] = 1
+      assert_equal 1, one(**opts)
+      assert_equal [1, 2, {}], named(**opts)
+      opts[:z] = 3
+      assert_equal [1, 2, {z: 3}], named(**opts)
+      assert_equal "unknown keyword: :z", assert_raises(ArgumentError) { one(**opts) }.message
+    end
+  end
 end

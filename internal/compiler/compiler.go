@@ -220,7 +220,6 @@ type dynState struct {
 	anyViewOut    map[*Class]bool            // classes whose _AnyView is out
 	anyTwinOut    map[string]bool            // names asked of emitAnyTwin, true when it is out
 	anyViewTVar   bool                       // the program's own generic code makes a Range of its type parameter
-	seqViewOut    bool                       // _SeqView is out
 	dynGenRound   int                        // batches whose generic wrappers are out: names the next _DynGen method
 	respondOut    map[string]bool            // respond_to? checks emitted
 	fwdOut        map[*Class]bool            // forwarders emitted
@@ -420,6 +419,8 @@ type tableState struct {
 	procBlocks          bool                // a gem's proc or lambda literal takes `&blk` (decision 609)
 	procsOut            bool                // rbIsProc/rbDyn_procCall emitted, after every other table (emitProcTables)
 	procsAt             int                 // len(keptProcs()) then
+	strLitsOut          bool                // rbStringLits emitted, after the proc tables
+	strLitsAt           int                 // len(keptStrLits()) then
 	optConv             map[string]bool     // class T?s bound to a method type parameter: rbOptClassFrom's cases (decision 295)
 	coIncludedMemo      map[*Class][]*Class // coIncluded's answer per module (decision 497)
 	procTypes           map[string]bool     // Proc Go types rendered (*func(...)), probes and dry-runs too: rbIsProc lists those keptProcs finds in kept code (decision 431)

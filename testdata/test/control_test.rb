@@ -7398,4 +7398,73 @@ module ControlTests
       assert_equal [1, 0], ["a", nil].map { |x| (x || (next 0)).size }
     end
   end
+
+  class SafeOpAssignTest < Minitest::Test
+    class Node
+      #: Integer?
+      attr_accessor :n
+      #: String?
+      attr_accessor :s
+      #: Node?
+      attr_accessor :nx
+    end
+
+    #: (Node?, Array[String]) -> Node?
+    def seen(node, log)
+      log << "recv"
+      node
+    end
+
+    #: (Node?) -> Array[untyped]
+    def writes(node)
+      [(node&.n ||= 1), (node&.n += 2), (node&.n &&= 5), (node&.s &&= "x")]
+    end
+
+    def test_values
+      node = Node.new
+      assert_equal [1, 3, 5, nil], writes(node)
+      assert_equal 5, node.n
+      assert_equal [nil] * 4, writes(nil)
+    end
+
+    def test_nothing_runs_on_nil
+      log = [] #: Array[String]
+      seen(nil, log)&.s ||= (log << "value").join
+      assert_equal ["recv"], log
+      node = Node.new
+      seen(node, log)&.s ||= (log << "value").join("-")
+      seen(node, log)&.s ||= "never"
+      assert_equal ["recv", "recv", "value", "recv"], log
+      assert_equal "recv-recv-value", node.s
+    end
+
+    def test_a_chain
+      node = Node.new
+      node&.nx&.s ||= "a"
+      assert_nil node.nx
+      node.nx = Node.new
+      node&.nx&.s ||= "b"
+      assert_equal "b", node.nx&.s
+    end
+  end
+
+  class ClassVariableAndAssignTest < Minitest::Test
+    class Conf
+      @@on = 1
+      @@off = nil #: Integer?
+      def self.set(v)
+        @@on &&= v
+        @@off &&= v
+        [@@on, @@off]
+      end
+
+      def next = @@on &&= @@on + 1
+    end
+
+    def test_only_what_is_set
+      assert_equal [5, nil], Conf.set(5)
+      assert_equal 6, Conf.new.next
+      assert_equal [7, nil], Conf.set(7)
+    end
+  end
 end

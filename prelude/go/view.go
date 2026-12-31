@@ -789,9 +789,7 @@ func rbViewBlockCall(name string, s rbView, args []any) (any, bool) { //nolint:c
 			return rbEnumOf(slices.Values(slices.Clone(rbViewElems(s))), any(s), "each_entry", nil, nil), true
 		case "reverse_each":
 			rbArity(len(args), 0, 0)
-			xs := slices.Clone(rbViewElems(s))
-			slices.Reverse(xs)
-			return &Array[any]{s: xs}, true
+			return rbEnumOf(rbReverseSeq(slices.Values(rbViewElems(s))), any(s), "reverse_each", func() *Integer { n := s._Len(); return &n }, nil), true
 		case "filter_map": // its with_index keeps the block's truthy results (prism's `unescaped.filter_map.with_index { }`, decision 496)
 			rbArity(len(args), 0, 0)
 			return &Enumerator_FilterMap[any]{items: &Array[any]{s: slices.Clone(rbViewElems(s))}}, true

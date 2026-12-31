@@ -482,4 +482,63 @@ module EnumerableTests
       assert_equal({ 1 => 3, 2 => 1 }, (1..2).tally({ 1 => 2 }))
     end
   end
+
+  class KeptPairsTest < Minitest::Test
+    # An iterator that yields two values gives a one-parameter block the first of them, inline or kept in a local.
+    def test_first_value
+      xs = %w[a b c]
+      e = xs.each_with_index
+      assert_equal %w[a b c], e.map { |x| x }
+      assert_equal %w[a b c], e.map { it }
+      assert_equal([%w[a b c], [0, 1, 2]], [e.map { _1 }, e.map { |_, i| i }])
+      assert_equal %w[a b c], e.flat_map { |x| [x] }
+      assert_equal [1, 1], [e.count { |x| x == "a" }, e.find_index { |x| x == "b" }]
+      seen = [] #: Array[untyped]
+      e.each { |x| seen << x }
+      assert_equal %w[a b c], seen
+    end
+
+    def test_packed
+      e = %w[a b].each_with_index
+      assert_equal [["a", 0], ["b", 1]], e.to_a
+      assert_equal([["a", 0], ["b", 1]], e.select { |x| x })
+      assert_equal(["b", 1], e.find { |x| x == ["b", 1] })
+      assert_equal([["b", 1], ["a", 0]], e.sort_by { |x| -x[1] })
+      assert_equal([[["a", 0]], [["b", 1]]], e.partition { |x| x[1].zero? })
+      assert_equal ["a", 0], e.next
+      s = [1, 2, 3].each_slice(2)
+      assert_equal([[1, 2], [3]], s.map { |x| x })
+      c = [1, 2, 3].each_cons(2)
+      assert_equal([[1, 2], [2, 3]], c.map { |x| x })
+      h = { a: 1, b: 2 }.each_pair
+      assert_equal([[:a, 1], [:b, 2]], h.map { |x| x })
+      assert_equal([[:a, 1], [:b, 2]], h.with_index.map { |x| x })
+    end
+
+    def test_with_index
+      w = "ab".each_char.with_index(1)
+      assert_equal(%w[a b], w.map { |x| x })
+      assert_equal([["a", 1], ["b", 2]], w.map { |x, i| [x, i] })
+      m = [5, 6].map.with_index
+      assert_equal([5, 6], m.map { |x| x })
+    end
+
+    # A block's own `e`, or a local that also holds something else, is left alone.
+    def test_other_locals
+      e = [1, 2].each_with_index
+      assert_equal([[7, 8], 1, 2], [[7, 8]].map { |e| e } + e.map { |x| x })
+      f = [[1, 2], [3, 4]].each
+      assert_equal([[1, 2], [3, 4]], f.map { |x| x })
+    end
+
+    def test_with_object
+      memo = [] #: Array[Integer]
+      e = [1, 2].each_with_object(memo)
+      assert_equal 2, e.size
+      assert_equal([1, 2], e.map { |x| x })
+      assert_equal([1, 2], e.each { |x, m| m << x })
+      assert_equal [1, 2], memo
+      assert_equal "#<Enumerator: [1]:each_with_object(0)>", [1].each_with_object(0).inspect
+    end
+  end
 end

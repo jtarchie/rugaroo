@@ -3,7 +3,7 @@
 # Iteration needs Integer or String (MRI's succ); other E only compare.
 
 # @rbs generic E
-# @go_type struct { b E; e E; excl bool; endless bool; beginless bool; inf bool }
+# @go_type struct { b E; e E; excl bool; endless bool; beginless bool; inf bool; fz rbLitFrozen }
 class Range < Object
   # Range.new(b, e, exclude_end = false), as the literal b..e (b...e) is; a nil end is not taken here (ponytail: Range[E?]).
   #: [X] (X, X, ?bool) -> Range[X]
@@ -459,10 +459,6 @@ class Range < Object
     }
     return h
   }
-
-  # Immediate-like: literal ranges are frozen in MRI.
-  #: () -> bool
-  def frozen? = true
 
   # [start, length] within size n; nil when start is out of bounds, as MRI.
   #: (Integer) -> [Integer, Integer]?

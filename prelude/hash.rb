@@ -78,6 +78,21 @@ class Hash < Object
     }
   }
 
+  # select, reject and transform_values, which MRI runs over a copy: the block may add keys, and sees none of them.
+  # ponytail: it sees a value it changed or a pair it deleted further on, which MRI's copy keeps.
+  #: () { (K, V) -> void } -> void
+  def __each_kept = %x{
+    return func(yield func(K, V) bool) {
+      self.iter += rbHashEach + 1
+      defer func() { self.iter -= rbHashEach + 1 }()
+      for i, n := int(self.head), len(self.ents); i < n; i++ {
+        if !rbGone(self.gone, i) && !yield(self.ents[i].k, self.ents[i].v) {
+          return
+        }
+      }
+    }
+  }
+
   # MRI's each_pair is each: an arity-1 block gets the [k, v] pair.
   alias each_pair each
 
@@ -209,7 +224,7 @@ class Hash < Object
         }
       }
     }
-    if self.iter > 0 {
+    if self.iter&rbHashEach != 0 {
       panic(NewRuntimeError(Ref[String]("can't add a new key into hash during iteration")))
     }
     // a new key; tombstones are left to delete, so []= never compacts and the ninth entry builds slots
@@ -254,6 +269,16 @@ class Hash < Object
   #: (K) { (K) -> V } -> V
   def __fetch_block(k) = key?(k) ? fetch(k) : yield(k)
 
+  # delete with a block: the block's value for a missing key.
+  #: (K) { (K) -> V? } -> V?
+  def __delete_block(k)
+    return yield(k) unless key?(k)
+
+    v = fetch(k)
+    delete(k)
+    v
+  end
+
   #: (K, V?) -> V?
   def __fetch_opt(k, fallback) = %x{
     if v, ok := self.rbGet(k); ok {
@@ -269,6 +294,9 @@ class Hash < Object
     other.each { |k, v| out[k] = v }
     out
   end
+
+  #: () -> Hash[K, V]
+  def __merge_0 = __dup_copy
 
   # A new, unfrozen Hash with the same entries and default.
   #: () -> Hash[K, V]
@@ -390,7 +418,7 @@ class Hash < Object
   #: () { (K, V) -> bool } -> Hash[K, V]
   def select
     out = {} #: Hash[K, V]
-    each { |k, v| out[k] = v if yield(k, v) }
+    __each_kept { |k, v| out[k] = v if yield(k, v) }
     out
   end
 
@@ -421,14 +449,14 @@ class Hash < Object
   #: () { (K, V) -> bool } -> Hash[K, V]
   def reject
     out = {} #: Hash[K, V]
-    each { |k, v| out[k] = v unless yield(k, v) }
+    __each_kept { |k, v| out[k] = v unless yield(k, v) }
     out
   end
 
   #: [U] () { (V) -> U } -> Hash[K, U]
   def transform_values
     out = {} #: Hash[K, U]
-    each { |k, v| out[k] = yield(v) }
+    __each_kept { |k, v| out[k] = yield(v) }
     out
   end
 
@@ -436,7 +464,7 @@ class Hash < Object
   #: () { (V) -> V } -> self
   def transform_values!
     __check_frozen
-    keys.each { |k| self[k] = yield(fetch(k)) }
+    each { |k, v| self[k] = yield(v) }
     self
   end
 
@@ -534,6 +562,10 @@ class Hash < Object
   #: (*K) -> Array[V]
   def fetch_values(*ks) = ks.map { |k| fetch(k) }
 
+  # fetch_values with a block: its value for each missing key.
+  #: (*K) { (K) -> V } -> Array[V]
+  def __fetch_values_block(*ks) = ks.map { |k| key?(k) ? fetch(k) : yield(k) }
+
   #: (*K) -> Hash[K, V]
   def slice(*ks) = %x{
     out := NewHash[K, V]()
@@ -564,6 +596,33 @@ class Hash < Object
 
   #: (Hash[K, V]) -> self
   def merge!(other) = update(other)
+
+  #: () -> self
+  def __update_0
+    __check_frozen
+    self
+  end
+
+  #: () -> self
+  def __merge_bang_0 = __update_0
+
+  # Finds each pair again under the hash its key has now; of two keys that became equal, the first and the last value.
+  #: () -> self
+  def rehash = %x{
+    self.rbCheckFrozen()
+    if self.iter&rbHashEach != 0 {
+      panic(NewRuntimeError(Ref[String]("rehash during iteration")))
+    }
+    was := make([]rbHashEnt[K, V], 0, self.live)
+    for k, v := range rbHashPairs(self) {
+      was = append(was, rbHashEnt[K, V]{k, v})
+    }
+    rbHashClear(self)
+    for _, e := range was {
+      Hash_Op_idxSet(self, e.k, e.v)
+    }
+    return self
+  }
 
   # merge!/update with a block, which resolves a key both hashes hold.
   #: (Hash[K, V]) { (K, V, V) -> V } -> self

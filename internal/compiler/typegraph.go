@@ -982,6 +982,9 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 	case *parser.ClassVariableOrWriteNode:
 		g.flow("cv:"+n.Name, g.eval(m, n.Value))
 		return g.read("cv:" + n.Name)
+	case *parser.ClassVariableAndWriteNode:
+		g.flow("cv:"+n.Name, g.eval(m, n.Value))
+		return g.read("cv:" + n.Name)
 	case *parser.ClassVariableReadNode:
 		return g.read("cv:" + n.Name)
 	case *parser.InstanceVariableAndWriteNode:
@@ -992,11 +995,11 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 		}
 		return v
 	case *parser.CallOperatorWriteNode:
-		return g.attrUpdate(m, n.Receiver, n.ReadName, n.WriteName, n.BinaryOperator, n.Value)
+		return g.attrUpdate(m, n.Receiver, n.IsSAFE_NAVIGATION(), n.ReadName, n.WriteName, n.BinaryOperator, n.Value)
 	case *parser.CallOrWriteNode:
-		return g.attrUpdate(m, n.Receiver, n.ReadName, n.WriteName, "", n.Value)
+		return g.attrUpdate(m, n.Receiver, n.IsSAFE_NAVIGATION(), n.ReadName, n.WriteName, "", n.Value)
 	case *parser.CallAndWriteNode:
-		return g.attrUpdate(m, n.Receiver, n.ReadName, n.WriteName, "", n.Value)
+		return g.attrUpdate(m, n.Receiver, n.IsSAFE_NAVIGATION(), n.ReadName, n.WriteName, "", n.Value)
 	case *parser.IndexOperatorWriteNode:
 		return g.indexUpdate(m, n.Receiver, n.Arguments, n.BinaryOperator, n.Value)
 	case *parser.IndexOrWriteNode:
@@ -2079,17 +2082,30 @@ func (g *typeGraph) superNew(m *Method, n parser.Node, args []Type) Type {
 }
 
 // attrUpdate is `recv.name op= value`: a read, the operator, a write.
-func (g *typeGraph) attrUpdate(m *Method, recvN parser.Node, read, write, op string, val parser.Node) Type {
+func (g *typeGraph) attrUpdate(m *Method, recvN parser.Node, safe bool, read, write, op string, val parser.Node) Type {
 	var recv Type
 	if recvN != nil {
 		recv = g.eval(m, recvN)
 	} else {
 		recv = g.self(m)
 	}
+	if safe { // `a&.b += v` runs on what is not nil, and answers nil otherwise (genSafeWrite)
+		if isNil(recv) {
+			return TNil{}
+		}
+		if inner := splitNil(recv); inner != nil {
+			recv = inner
+		} else {
+			safe = false
+		}
+	}
 	loc := val.GetLocation()
 	cur := g.send(m, &parser.CallNode{Location: loc, Name: read}, recv, nil)
 	res := g.combine(m, loc, cur, op, g.eval(m, val))
 	g.send(m, &parser.CallNode{Location: loc, Name: write}, recv, []Type{res})
+	if safe && res != nil && !isAny(res) {
+		return optOf(res)
+	}
 	return res
 }
 
@@ -4156,6 +4172,20 @@ func (g *typeGraph) fillShapes(inf *inference) {
 	}
 }
 
+// splitNil is the rest of a nilable type or a union holding nil; nil for any other type.
+func splitNil(t Type) Type {
+	switch t := t.(type) {
+	case TOpt:
+		return t.Elem
+	case TUnion:
+		if slices.ContainsFunc(t.Members, isNil) {
+			return unionOf(slices.DeleteFunc(slices.Clone(t.Members), isNil)...)
+		}
+	case TAny, TClass, TFunc, TNil, TStrBuf, TTuple, TVar, TVoid: // no part that is nil
+	}
+	return nil
+}
+
 // safeNav is `x&.y` as genSafeNav types it: on a nilable receiver (or a union holding nil) the call on the rest, made
 // nilable (nil when that call gives nothing); on any other receiver a plain call.
 func (g *typeGraph) safeNav(m *Method, n *parser.CallNode, recv Type, args []Type) (Type, bool) {
@@ -4165,18 +4195,11 @@ func (g *typeGraph) safeNav(m *Method, n *parser.CallNode, recv Type, args []Typ
 	if _, sym := n.Block.(*parser.BlockArgumentNode); sym || n.Name == "freeze" || n.Name == "clone" {
 		g.noteRecv(m, n, recv) // markFreezers asks
 	}
-	var inner Type
-	switch r := recv.(type) {
-	case TOpt:
-		inner = r.Elem
-	case TUnion:
-		if !slices.ContainsFunc(r.Members, isNil) {
-			return nil, false
-		}
-		inner = unionOf(slices.DeleteFunc(slices.Clone(r.Members), isNil)...)
-	case TNil:
+	if isNil(recv) {
 		return TNil{}, true
-	default:
+	}
+	inner := splitNil(recv)
+	if inner == nil {
 		return nil, false
 	}
 	t := g.send(m, n, inner, args)

@@ -29,6 +29,30 @@ class StringIO < Object
   #: (?String, ?String) -> StringIO
   def self.__open_enum(s = "", mode = "r+") = new(s, mode)
 
+  # Nothing is buffered, so sync is true whatever is stored, as in MRI.
+  #: () -> bool
+  def sync = true
+
+  #: (bool) -> bool
+  def sync=(on)
+    __frozen_guard
+    on
+  end
+
+  #: () -> self
+  def flush = self
+
+  #: () -> Integer
+  def fsync = 0
+
+  # ponytail: a String carries no encoding here (decision 136), so there is nothing to set: what is read stays the bytes
+  # written, and reports UTF-8 where MRI reports ext. No external_encoding, which would have to answer it.
+  #: (untyped, ?untyped) -> self
+  def set_encoding(_ext, _intern = nil)
+    __frozen_guard
+    self
+  end
+
   #: () -> String
   def string = %x{
     self.mu.Lock(); defer self.mu.Unlock() // MRI's GVL makes each call atomic; a goroutine per Thread needs a lock per object

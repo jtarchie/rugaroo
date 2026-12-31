@@ -255,7 +255,7 @@ func (f *fctx) genIncluderIvarWrite(n *parser.InstanceVariableWriteNode) expr {
 // genIvarExpr handles @x reads and writes (and hands @@x to genClassVarExpr).
 func (f *fctx) genIvarExpr(n parser.Node) expr {
 	switch n := n.(type) {
-	case *parser.ClassVariableReadNode, *parser.ClassVariableWriteNode, *parser.ClassVariableOperatorWriteNode, *parser.ClassVariableOrWriteNode:
+	case *parser.ClassVariableReadNode, *parser.ClassVariableWriteNode, *parser.ClassVariableOperatorWriteNode, *parser.ClassVariableOrWriteNode, *parser.ClassVariableAndWriteNode:
 		return f.genClassVarExpr(n)
 	case *parser.InstanceVariableReadNode:
 		f.noMemberIvar(n, n.Name)
@@ -325,6 +325,9 @@ func (f *fctx) genClassVarExpr(n parser.Node) expr {
 		val := f.genOp(n, f.holdLeft(n, &parser.ClassVariableReadNode{Name: n.Name}, f.classVarRead(k, n.Name), n.Value), n.BinaryOperator, n.Value)
 		f.assignTo(goExpr(k.GoName), f.coerce(n, val, t))
 		return expr{x: goExpr(k.GoName), typ: t, done: true}
+	case *parser.ClassVariableAndWriteNode: // `@@x &&= v` is `@@x && (@@x = v)`
+		w := &parser.ClassVariableWriteNode{Name: n.Name, NameLoc: n.NameLoc, Value: n.Value, Location: n.Location}
+		return f.genExpr(&parser.AndNode{Left: &parser.ClassVariableReadNode{Name: n.Name, Location: n.NameLoc}, Right: w, Location: n.Location}, nil)
 	case *parser.ClassVariableOrWriteNode:
 		k := f.classVar(n, n.Name)
 		t := f.c.constType(k)

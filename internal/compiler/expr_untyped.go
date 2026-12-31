@@ -793,9 +793,22 @@ func (f *fctx) dynContainerCall(n parser.Node, recv expr, name string, args []pa
 		return expr{}, false
 	}
 	hash, arr := f.c.classes["Hash"], f.c.classes["Array"]
+	user := !f.lenient() && f.f != nil && !f.f.isPrelude()
 	grows := func(cls *Class) bool {
 		e := cls.lookup(name)
-		return e != nil && !e.M.generic() && e.M.Block == nil && growsTypeParams(cls, e)
+		switch {
+		case e == nil:
+			return false
+		case e.M.Block == nil:
+			return !e.M.generic() && (growsTypeParams(cls, e) || user && takesElems(cls, name))
+		}
+		return user && f.enumWithoutBlock(n, e.M)
+	}
+	// a Range, Enumerator or Set whose own wrapper would grow too (`minmax`'s pair, `chain`) takes its [untyped] view,
+	// in user code: a gem's many sites would each carry the arms (ponytail: there it raises NoMethodError, as before)
+	var views []*Class
+	if user {
+		views = slices.DeleteFunc([]*Class{f.c.classes["Range"], f.c.classes["Enumerator"], f.c.classes["Set"]}, func(cls *Class) bool { return !grows(cls) })
 	}
 	onHash, onArr := grows(hash), grows(arr)
 	if !onHash && !onArr || slices.ContainsFunc(args, func(a parser.Node) bool { _, sp := a.(*parser.SplatNode); return sp }) {
@@ -804,10 +817,14 @@ func (f *fctx) dynContainerCall(n parser.Node, recv expr, name string, args []pa
 	f.inDynContainer = true // the [untyped] method may itself call name dynamically (an arithmetic mix): plain dispatch there
 	defer func() { f.inDynContainer = false }()
 	tmp, r := f.newTmp(), f.newTmp()
+	anyArr := TClass{C: arr, Args: []Type{TAny{}}}
 	f.varDecl(tmp, "any", nil)
 	f.openTypeSwitch(r, goCall("rbUnbox", "", f.coerce(n, recv, TAny{})))
 	branch := func(head ast.Expr, on expr) {
 		f.caseClause(head)
+		if tc := classOf(on.typ); tc != arr && takesElems(tc, name) { // `chain`'s Arrays of elements: any object, beside the receiver's
+			on = expr{x: f.coerce(n, f.genMethodCall(n, on, "to_a", nil, nil), anyArr), typ: anyArr}
+		}
 		err := f.probeErr(func() { f.genMethodCall(n, on, name, args, nil) })
 		f.arm(func() {
 			if err != nil {
@@ -827,12 +844,35 @@ func (f *fctx) dynContainerCall(n parser.Node, recv expr, name string, args []pa
 		branch(ast.NewIdent("Hash_Any"), expr{x: methodCall(goExpr(r), "_ToAny"), typ: TClass{C: hash, Args: []Type{TAny{}, TAny{}}}})
 	}
 	if onArr {
-		branch(ast.NewIdent("Array_Any"), expr{x: methodCall(goExpr(r), "_ToAny"), typ: TClass{C: arr, Args: []Type{TAny{}}}})
+		branch(ast.NewIdent("Array_Any"), expr{x: methodCall(goExpr(r), "_ToAny"), typ: anyArr})
+	}
+	for _, cls := range views {
+		if e := cls.lookup(name); cls.Name == "Range" && e.Owner.IsModule || name == "each" && cls.Name == "Range" { // Enumerable's: over the typed Range's own steps, as an untyped one cannot step a user class
+			branch(ast.NewIdent("rbRangeSeqViewer"), expr{x: methodCall(goExpr(r), "_SeqView"), typ: TClass{C: f.c.classes["Enumerator"], Args: []Type{TAny{}}}})
+			continue
+		}
+		branch(ast.NewIdent(cls.Name+"_Any"), expr{x: methodCall(goExpr(r), "_ToAny"), typ: TClass{C: cls, Args: []Type{TAny{}}}})
 	}
 	f.caseClause(nil)
 	f.arm(func() { f.assignTo(goExpr(tmp), nodeOf(f.genDynCall(n, expr{x: goExpr(r), typ: TAny{}}, name, args))) })
 	f.closeBlock()
 	return expr{x: goExpr(tmp), typ: TAny{}}, true
+}
+
+// copyChanged are the core block methods without a ! that change their receiver: on an [untyped] copy they would change that.
+var copyChanged = setOf("delete_if", "keep_if")
+
+// enumWithoutBlock reports whether n calls m, a core method that must have a block, with none: its Enumerator (`x.each`,
+// `x.map`) or a form without one (`inject(:+)`) is a method of its own that a dispatcher's wrapper cannot hold.
+func (f *fctx) enumWithoutBlock(n parser.Node, m *Method) bool {
+	call, ok := n.(*parser.CallNode)
+	return ok && call.Block == nil && !m.Block.Optional && m.File != nil && m.File.isPrelude() && !strings.HasSuffix(m.Name, "!") && !copyChanged[m.Name]
+}
+
+// takesElems reports whether cls's name, an included module's, takes containers of cls's own element type.
+func takesElems(cls *Class, name string) bool {
+	e := cls.lookup(name)
+	return e != nil && e.Owner.IsModule && slices.ContainsFunc(e.M.Params, func(p Param) bool { _, cont := p.Type.(TClass); return cont && mentionsVar(p.Type) })
 }
 
 // anySpread is args as one []any when any of them is a splat: each splat's elements (an Array's own, else rbSplatAny's
@@ -865,7 +905,7 @@ func (f *fctx) anySpread(args []parser.Node) (ast.Expr, bool) {
 			if isAny(ac.Args[0]) || f.c.goType(ac.Args[0]) == "any" { // a union element is already Array[any] in Go
 				parts = append(parts, selX(&ast.ParenExpr{X: xOf(e)}, "s"))
 			} else {
-				parts = append(parts, selX(methodCall(&ast.ParenExpr{X: xOf(e)}, "_ToAny"), "s"))
+				parts = append(parts, selX(goCall("Array__ToAny", f.c.goType(ac.Args[0]), xOf(e)), "s")) // the free func: the method is kept only for an interface
 			}
 			continue
 		}

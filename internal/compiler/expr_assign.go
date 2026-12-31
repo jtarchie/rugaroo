@@ -225,10 +225,25 @@ func (f *fctx) genOpWrite(n parser.Node) expr {
 	return f.genOpAssignAttr(n.(*parser.CallOperatorWriteNode))
 }
 
+// genSafeWrite is `recv&.x += v` and its kin: write on a recv that is not nil, else nil without running v.
+func (f *fctx) genSafeWrite(n, recv parser.Node, write func(expr) expr) expr {
+	r := f.genExpr(recv, nil)
+	if isNil(r.typ) || isClass(r.typ, "NilClass") {
+		f.discard(f.valueOf(r))
+		return expr{x: leaf("nil"), typ: TNil{}, lit: true}
+	}
+	return f.safeOn(n, r, write)
+}
+
 // genOpAssignAttr: `recv.x += v` is recv.x=(recv.x + v), and its value is the new one, not the writer's result.
 func (f *fctx) genOpAssignAttr(n *parser.CallOperatorWriteNode) expr {
+	if n.IsSAFE_NAVIGATION() {
+		return f.genSafeWrite(n, n.Receiver, func(recv expr) expr {
+			return f.genOpAssignAttr(&parser.CallOperatorWriteNode{Location: n.Location, Receiver: &exprNode{Node: n.Receiver, e: recv}, ReadName: n.ReadName, WriteName: n.WriteName, BinaryOperator: n.BinaryOperator, Value: n.Value})
+		})
+	}
 	defer f.orderOperands(n)()
-	recv := f.attrRecv(n, n.Receiver, n.IsSAFE_NAVIGATION(), n.ReadName)
+	recv := f.attrRecv(n.Receiver, n.ReadName)
 	cur := f.holdLeft(n, attrRead(n.Receiver, n.ReadName), f.genMethodCall(n, recv, n.ReadName, nil, nil), n.Value)
 	val := f.strFreshWrap(n, f.genOp(n, cur, n.BinaryOperator, n.Value))
 	val.x = f.pinX(val.x)
@@ -249,8 +264,13 @@ func (f *fctx) readGuarded(n parser.Node, recv expr) expr {
 
 // genOrAssignAttr: Ruby's `recv.x || recv.x = v`, so the writer runs only when the reader is nil/false.
 func (f *fctx) genOrAssignAttr(n *parser.CallOrWriteNode) expr {
+	if n.IsSAFE_NAVIGATION() {
+		return f.genSafeWrite(n, n.Receiver, func(recv expr) expr {
+			return f.genOrAssignAttr(&parser.CallOrWriteNode{Location: n.Location, Receiver: &exprNode{Node: n.Receiver, e: recv}, ReadName: n.ReadName, WriteName: n.WriteName, Value: n.Value})
+		})
+	}
 	defer f.orderOperands(n)()
-	recv := f.attrRecv(n, n.Receiver, n.IsSAFE_NAVIGATION(), n.ReadName)
+	recv := f.attrRecv(n.Receiver, n.ReadName)
 	cur := f.genMethodCall(n, recv, n.ReadName, nil, nil)
 	if f.nilGuarded[n] && isOpt(recv.typ) { // as in genOpAssignAttr
 		recv = withDeref(recv.x, recv.typ, expr{typ: stripOpt(recv.typ)})
@@ -324,8 +344,13 @@ func (f *fctx) genAndAssign(n parser.Node, read expr, value parser.Node, write f
 
 // genAndAssignAttr: Ruby's `recv.x && recv.x = v`, with recv evaluated once.
 func (f *fctx) genAndAssignAttr(n *parser.CallAndWriteNode) expr {
+	if n.IsSAFE_NAVIGATION() {
+		return f.genSafeWrite(n, n.Receiver, func(recv expr) expr {
+			return f.genAndAssignAttr(&parser.CallAndWriteNode{Location: n.Location, Receiver: &exprNode{Node: n.Receiver, e: recv}, ReadName: n.ReadName, WriteName: n.WriteName, Value: n.Value})
+		})
+	}
 	defer f.orderOperands(n)()
-	recv := f.attrRecv(n, n.Receiver, n.IsSAFE_NAVIGATION(), n.ReadName)
+	recv := f.attrRecv(n.Receiver, n.ReadName)
 	cur := f.genMethodCall(n, recv, n.ReadName, nil, nil)
 	if f.nilGuarded[n] && isOpt(recv.typ) { // as in genOpAssignAttr
 		recv = withDeref(recv.x, recv.typ, expr{typ: stripOpt(recv.typ)})
@@ -337,7 +362,7 @@ func (f *fctx) genAndAssignAttr(n *parser.CallAndWriteNode) expr {
 func (f *fctx) genIndexAndWrite(n *parser.IndexAndWriteNode) expr {
 	f.noteIndexWrite(n.Receiver, n.Arguments, n.Value)
 	defer f.orderOperands(n)()
-	recv, as := f.indexOperands(n, n.Receiver, n.Arguments, n.Block, n.IsSAFE_NAVIGATION())
+	recv, as := f.indexOperands(n, n.Receiver, n.Arguments, n.Block)
 	cur := f.genMethodCall(n, recv, "[]", as, nil)
 	return f.genAndAssign(n, cur, n.Value, func(v expr) {
 		f.emitExprStmt(n, f.genMethodCall(n, recv, "[]=", append(slices.Clone(as), &exprNode{Node: n.Value, e: v}), nil))
@@ -346,11 +371,11 @@ func (f *fctx) genIndexAndWrite(n *parser.IndexAndWriteNode) expr {
 
 // indexOperands evaluates an index assignment's receiver and arguments
 // once, for both its `[]` read and its `[]=` write.
-func (f *fctx) indexOperands(n, rn parser.Node, args *parser.ArgumentsNode, block *parser.BlockArgumentNode, safe bool) (expr, []parser.Node) {
+func (f *fctx) indexOperands(n, rn parser.Node, args *parser.ArgumentsNode, block *parser.BlockArgumentNode) (expr, []parser.Node) {
 	if block != nil {
 		f.errorf(n, "a block argument in an index assignment is not supported")
 	}
-	recv := f.attrRecv(n, rn, safe, "[]")
+	recv := f.attrRecv(rn, "[]")
 	var as []parser.Node
 	if args != nil {
 		for _, a := range args.Arguments {
@@ -370,7 +395,7 @@ func (f *fctx) indexOperands(n, rn parser.Node, args *parser.ArgumentsNode, bloc
 func (f *fctx) genIndexOrWrite(n *parser.IndexOrWriteNode) expr {
 	f.noteIndexWrite(n.Receiver, n.Arguments, n.Value)
 	defer f.orderOperands(n)()
-	recv, as := f.indexOperands(n, n.Receiver, n.Arguments, n.Block, n.IsSAFE_NAVIGATION())
+	recv, as := f.indexOperands(n, n.Receiver, n.Arguments, n.Block)
 	cur := f.genMethodCall(n, recv, "[]", as, nil)
 	recv = f.readGuarded(n, recv)
 	write := func(v expr) {
@@ -394,7 +419,7 @@ func (f *fctx) genIndexOrWrite(n *parser.IndexOrWriteNode) expr {
 func (f *fctx) genIndexOpWrite(n *parser.IndexOperatorWriteNode) expr {
 	f.noteIndexWrite(n.Receiver, n.Arguments, nil)
 	defer f.orderOperands(n)()
-	recv, as := f.indexOperands(n, n.Receiver, n.Arguments, n.Block, n.IsSAFE_NAVIGATION())
+	recv, as := f.indexOperands(n, n.Receiver, n.Arguments, n.Block)
 	unfused := func() expr {
 		cur := f.holdLeft(n, attrRead(n.Receiver, "[]"), f.genMethodCall(n, recv, "[]", as, nil), n.Value)
 		val := f.genOp(n, cur, n.BinaryOperator, n.Value)
@@ -413,10 +438,7 @@ func (f *fctx) genIndexOpWrite(n *parser.IndexOperatorWriteNode) expr {
 }
 
 // attrRecv: the reader and the writer share one evaluation of the receiver.
-func (f *fctx) attrRecv(n, rn parser.Node, safe bool, name string) expr {
-	if safe {
-		f.errorf(n, "&. with an operator assignment is not supported")
-	}
+func (f *fctx) attrRecv(rn parser.Node, name string) expr {
 	if isSelf(rn) {
 		f.unnarrow(attrNarrowKey(name))
 	}

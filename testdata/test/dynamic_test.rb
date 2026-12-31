@@ -4085,4 +4085,54 @@ module DynamicTests
       assert_equal [[:a, 1]], Array({ a: 1 })
     end
   end
+
+  # What a wrapper of a generic class cannot hold: an Enumerator, a pair, an Array of the elements.
+  class UntypedEnumTest < Minitest::Test
+    class Step
+      include Comparable
+      attr_reader :n #: Integer
+      #: (Integer) -> void
+      def initialize(n)
+        @n = n
+      end
+      #: (Step) -> Integer
+      def <=>(other) = n <=> other.n
+      def succ = Step.new(n + 1)
+      def inspect = "<#{n}>"
+    end
+
+    def test_chain
+      [1..2, [1, 2], [1, 2].each, Set[1, 2]].each do |xs|
+        assert_equal [1, 2, "a"], dynamic_ident(xs).chain(["a"]).to_a
+      end
+      assert_equal [[:a, 1], 1], dynamic_ident({a: 1}).chain([1]).to_a
+    end
+
+    def test_minmax
+      [1..3, [3, 1, 2], [3, 1].each, Set[1, 3]].each { |xs| assert_equal [1, 3], dynamic_ident(xs).minmax }
+      assert_equal [[:a, 1], [:b, 2]], dynamic_ident({b: 2, a: 1}).minmax
+    end
+
+    def test_blockless
+      [1..2, [1, 2], [1, 2].each, Set[1, 2]].each do |xs|
+        x = dynamic_ident(xs)
+        assert_equal [1, 2], x.each.to_a
+        assert_equal 1, x.each.next
+        assert_equal [1, 2], x.map.to_a
+        assert_equal [[1, 0], [2, 1]], x.each_with_index.to_a
+        assert_equal [[1, 2]], x.each_slice(2).to_a
+        assert_equal [[1, 2]], x.each_cons(2).to_a
+      end
+      h = dynamic_ident({a: 1})
+      assert_equal [[:a, 1]], h.each.to_a
+      assert_equal [[[:a, 1], 0]], h.each_with_index.to_a
+      assert_equal [], h.each_cons(2).to_a
+    end
+
+    def test_a_range_of_a_user_class
+      x = dynamic_ident(Step.new(1)..Step.new(2))
+      assert_equal "[<1>, <2>]", x.each.to_a.inspect
+      assert_equal "[<1>, <2>, 1]", x.chain([1]).to_a.inspect
+    end
+  end
 end

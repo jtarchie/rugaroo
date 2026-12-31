@@ -3094,4 +3094,96 @@ module HashTests
       assert_equal [2, 0, 1, false, true], [[a, b].tally.size, ([a] & [b]).size, ([a] - [b]).size, [a].eql?([b]), [a] == [b]]
     end
   end
+
+  class AddDuringBlockTest < Minitest::Test
+    def test_what_iterates_a_copy
+      h = {a: 1, b: 2}
+      assert_equal({a: 1, b: 2}, h.select { |k, _v| h[:"#{k}1"] = 1; true })
+      assert_equal({a1: 1, b1: 1}, h.reject { |k, _v| h[:c] = 3; k.size == 1 })
+      assert_equal({a: 2, b: 3, a1: 2, b1: 2, c: 4}, h.transform_values { |v| h[:d] = 4; v + 1 })
+      assert_equal %i[a b a1 b1 c d], h.keys
+    end
+
+    def test_what_iterates_the_hash
+      h = {a: 1, b: 2}
+      adds = "RuntimeError: can't add a new key into hash during iteration"
+      assert_equal adds, hash_raised { h.each { h[:z] = 1 } }
+      assert_equal adds, hash_raised { h.transform_values! { |v| h[:z] = 1; v } }
+      assert_equal adds, hash_raised { h.select { h.each { h[:z] = 1 }; true } }
+      assert_equal({a: 1, b: 2}, h)
+      h[:z] = 3
+      assert_equal 3, h.size
+    end
+
+    def test_deleting_in_the_block
+      h = {a: 1, b: 2, c: 3}
+      assert_equal({a: 1, c: 3}, h.select { |k, _v| h.delete(:b); k != :b })
+      assert_equal({a: 1, c: 3}, h)
+    end
+
+    def test_by_identity
+      h = {}.compare_by_identity #: Hash[Symbol, Integer]
+      h[:a] = 1
+      assert_equal 1, h.select { h[:b] = 2; true }.size
+      assert_equal 2, h.size
+    end
+  end
+
+  class RehashTest < Minitest::Test
+    def test_a_changed_key
+      key = [1]
+      h = {key => 1}
+      key << 2
+      assert_same h, h.rehash
+      assert_equal 1, h[[1, 2]]
+    end
+
+    def test_keys_that_became_equal
+      a = [1]
+      b = [2]
+      h = {a => :a, b => :b}
+      b[0] = 1
+      assert_equal({[1] => :b}, h.rehash)
+    end
+
+    def test_refused
+      h = {a: 1}
+      assert_equal "RuntimeError: rehash during iteration", hash_raised { h.each { h.rehash } }
+      assert_equal "FrozenError: can't modify frozen Hash: {a: 1}", hash_raised { h.dup.freeze.rehash }
+    end
+  end
+
+  class NoArgumentsTest < Minitest::Test
+    def test_merge
+      h = {a: 1}
+      assert_same h, h.merge!
+      assert_same h, h.update
+      m = h.merge
+      m[:b] = 2
+      assert_equal [{a: 1}, {a: 1, b: 2}], [h, m]
+      assert_equal "FrozenError: can't modify frozen Hash: {a: 1}", hash_raised { h.freeze.merge! }
+    end
+
+    def test_untyped
+      h = hash_ident({a: 1})
+      assert_equal [{a: 1}] * 3, [h.rehash, h.merge!, h.merge]
+    end
+  end
+
+  class MissingKeyBlockTest < Minitest::Test
+    def test_delete
+      h = {a: 1}
+      assert_equal 3, h.delete(:abc) { |k| k.size }
+      assert_nil h.delete(:abc) { nil }
+      assert_equal 1, h.delete(:a) { 5 }
+      assert_empty h
+    end
+
+    def test_fetch_values
+      h = {a: 1}
+      assert_equal [1, 3], h.fetch_values(:a, :abc) { |k| k.size }
+      assert_equal [], h.fetch_values
+      assert_equal "KeyError: key not found: :z", hash_raised { h.fetch_values(:z) }
+    end
+  end
 end

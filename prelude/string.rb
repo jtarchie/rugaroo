@@ -409,6 +409,12 @@ class String < Object
     return out
   }
 
+  #: () -> Enumerator[Integer]
+  def __each_byte_enum = %x{ return rbEnumOf(self.EachByte(), any(self), "each_byte", rbSizeOf(Integer(len(self))), nil) }
+
+  #: () -> Enumerator[Integer]
+  def __each_codepoint_enum = %x{ return rbEnumOf(self.EachCodepoint(), any(self), "each_codepoint", rbSizeOf(Integer(rbStrLen(string(self)))), nil) }
+
   #: () -> Enumerator[String]
   def __each_char_enum = %x{ return rbEnumOf(self.EachChar(), any(self), "each_char", rbSizeOf(Integer(rbStrLen(string(self)))), nil) }
 
