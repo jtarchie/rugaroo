@@ -80,6 +80,7 @@ func (c *Compiler) addFamilySlots(ctx context.Context) {
 func (c *Compiler) link(ctx context.Context) {
 	c.checkInstanceBounds()
 	c.checkNumeric()
+	c.addPositionalNews(ctx)
 	c.buildMetas()
 	c.declareLatentIvars()
 	c.applyAliasNews(ctx)

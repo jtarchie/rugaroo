@@ -774,6 +774,13 @@ pt.with(x: 3)
 Point = Struct.new(:x, :y) #: [Integer, Integer]
 
 puts Point.new(x: 1)
+-- data_own_initialize_too_many.rb --
+# error: main.rb:6: Point.new: wrong number of arguments (given 3, expected 0..2)
+Point = Data.define(:x, :y) do
+  def initialize(x:, y: 0) = super
+end
+
+Point.new(1, 2, 3)
 -- private_attr_form.rb --
 # error: main.rb:7: private method pin called on Vault
 class Vault

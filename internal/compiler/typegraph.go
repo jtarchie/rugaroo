@@ -1498,6 +1498,16 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 	if ca := callArgs(n); (n.Name == "send" || n.Name == "public_send" || n.Name == "__send__") && len(ca) > 0 && len(args) == len(ca) {
 		return g.sendByName(m, n, rc, ca, args)
 	}
+	if ix, ok := valueIndexNew(rc.C.metaOf, n); ok {
+		return g.callOn(m, ix, recv, args)
+	}
+	if rc.C.metaOf != nil && n.Name == "new" {
+		if _, splat, _ := dataKeywords(rc.C.metaOf, callArgs(n)); splat {
+			twin := *n
+			twin.Name = "__pos_new"
+			return g.callOn(m, &twin, recv, args)
+		}
+	}
 	ownNew := false
 	if e := rc.C.lookup("new"); e != nil && e.Owner != nil && e.Owner.metaOf != nil && e.M.File != nil && e.M.File.isPrelude() { // the core class's own `def self.new` (Hash, OptionParser) // a class with its own `def self.new` (OptionParser): a call like any other
 		ownNew = true
@@ -4104,6 +4114,11 @@ func (g *typeGraph) construct(m *Method, inst *Class, n *parser.CallNode, args [
 	}
 	if e.M.File.isPrelude() {
 		g.preludePending[e.M] = true
+	}
+	if kw, _, ok := dataKeywords(inst, callArgs(n)); ok && kw != nil {
+		call := *n
+		call.Arguments = &parser.ArgumentsNode{Location: n.Location, Arguments: kw}
+		n, args = &call, []Type{nil}
 	}
 	if slices.ContainsFunc(callArgs(n), isSplat) {
 		g.untypeParams(e.M)

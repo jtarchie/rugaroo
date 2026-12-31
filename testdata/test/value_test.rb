@@ -363,3 +363,53 @@ module ValueTests
     end
   end
 end
+
+module ValueTests
+  # A Data's new passes its arguments by position to the class's own keyword initialize by member name; [] is new.
+  class DataPositionalInitializeTest < Minitest::Test
+    Point = Data.define(:x, :y) do
+      def initialize(x:, y: 0) = super(x:, y:)
+    end
+
+    class Span < Data.define(:from, :to)
+      def initialize(from:, to: from + 1)
+        super
+      end
+
+      def self.parse(text) = new(*text.split("-").map(&:to_i))
+      def size = to - from
+    end
+
+    Rest = Data.define(:a, :b) do
+      def initialize(**kw) = super(**kw)
+    end
+
+    Twice = Data.define(:v) do
+      def initialize(v:) = super(v: v * 2)
+    end
+
+    Plain = Data.define(:v, :w)
+    Pair = Struct.new(:a, :b)
+
+    def test_by_position
+      assert_equal "#<data ValueTests::DataPositionalInitializeTest::Point x=3, y=0>", Point.new(3).inspect
+      assert_equal [[3, 4], [1, 2], [7, 0], [1, 9]], [Point.new(3, 4), Point.new(x: 1, y: 2), Point[7], Point.new(1).with(y: 9)].map { |pt| [pt.x, pt.y] }
+      assert_equal [1, 6, 2], [Span.new(3).size, Span.new(3, 9).size, Span.new(from: 1).to]
+      assert_equal [2, 4], [1, 2].map { |v| Twice.new(v).v }
+      assert_equal({ a: 1, b: 2 }, Rest.new(1, 2).to_h)
+    end
+
+    def test_splat
+      assert_equal [4, 1], [Span.parse("3-7").size, Span.parse("3").size]
+      args = [1, 2, 3]
+      assert_equal "wrong number of arguments (given 3, expected 0..2)", assert_raises(ArgumentError) { Point.new(*args) }.message
+      assert_equal "missing keyword: :x", assert_raises(ArgumentError) { Point.new(*args.first(0)) }.message
+    end
+
+    def test_index
+      list = [5, 6]
+      assert_equal [[1, 2], [5, 6], [1, 3]], [Plain[1, 2], Plain[*list], Plain[v: 1, w: 3]].map(&:deconstruct)
+      assert_equal [1, nil], Pair[1].to_a
+    end
+  end
+end
