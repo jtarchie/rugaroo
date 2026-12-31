@@ -127,6 +127,9 @@ func (f *fctx) callEntry(n parser.Node, e *entry, recv expr, args []parser.Node,
 			defer func() { f.instBlock, f.armBlock = saved, savedArm }()
 		}
 	}
+	if e.M.Name == "compare_by_identity" && e.M.File != nil && e.M.File.isPrelude() && !f.f.isPrelude() {
+		f.checkIdentityKeys(n, recv)
+	}
 	if sub := heldMaker(recv.typ, e.M.Name); sub != nil {
 		base := sub.embedder().Super
 		switch init := sub.lookup("initialize"); {
@@ -141,6 +144,19 @@ func (f *fctx) callEntry(n parser.Node, e *entry, recv expr, args []parser.Node,
 		}
 	}
 	return f.instanceResult(e, recv, f.callEntryAny(n, e, recv, args, block))
+}
+
+// checkIdentityKeys refuses compare_by_identity on a Hash or Set of Strings or tuples, Go values that cannot tell one
+// object from an equal one; a key only the run knows raises there (rbIdentKey, decision 444).
+func (f *fctx) checkIdentityKeys(n parser.Node, recv expr) {
+	rc, ok := stripOpt(recv.typ).(TClass)
+	if !ok || len(rc.Args) == 0 {
+		return
+	}
+	key := stripOpt(rc.Args[0])
+	if _, tuple := key.(TTuple); tuple || isClass(key, "String") {
+		panic(compileError{pos: srcPos{f.f, f.f.shownLine(n.GetLocation().StartOffset)}, proof: true, msg: fmt.Sprintf("compare_by_identity on %s is not supported: a %s is a value here, so two equal ones cannot be told apart; key by an object, a Symbol or an Integer", rc, key)})
+	}
 }
 
 // heldMakers are the core class methods other than new that MRI answers with an object of the class they are called on.

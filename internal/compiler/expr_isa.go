@@ -306,6 +306,9 @@ func (c *Compiler) markHeldGo() {
 	}
 	for i := range c.verbatim {
 		c.verbatim[i].code = c.readsHeld(c.verbatim[i].code)
+		if c.loaded[preludeLibs["__hash_identity"]] {
+			c.verbatim[i].code = strings.Replace(c.verbatim[i].code, "\tif idx.plain || idx.str {\n", "\tif idx.ident { return rbIdentKey(k), 0, false }; if idx.plain || idx.str {\n", 1) // rbKeyIndex#find (decision 444)
+		}
 	}
 }
 

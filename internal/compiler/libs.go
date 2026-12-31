@@ -24,6 +24,7 @@ var preludeLibs = map[string]string{
 	"__enumerator_product":     "prelude/enumerator_product.rb", // no require: the program names Enumerator::Product or calls Enumerator.product (decision 578)
 	"__weakkeymap":             "prelude/weakkeymap.rb",         // no require: the program names ObjectSpace::WeakKeyMap (decision 578)
 	"__reflection":             "prelude/reflection.rb",         // no require: a private_methods/protected_methods call (requireScan.visit, decision 416)
+	"__hash_identity":          "prelude/hash_identity.rb",      // no require: a compare_by_identity call (requireScan.visit, decision 444)
 	"__bignum":                 "prelude/bignum.rb",             // no require: --int-overflow=promote (decision 372) // no require of its own: named by Errno::ESRCH/EPERM (requireScan.visit)
 	"stringio":                 "prelude/stringio.rb",
 	"fileutils":                "prelude/fileutils.rb",
@@ -317,6 +318,24 @@ func (sc *requireScan) lib(name string) {
 	}
 }
 
+// namedCoreLib is the core prelude file a method's name asks for, called or defined.
+func namedCoreLib(n parser.Node) string {
+	switch n := n.(type) {
+	case *parser.CallNode:
+		switch n.Name {
+		case "private_methods", "protected_methods":
+			return "__reflection" // decision 416
+		case "compare_by_identity":
+			return "__hash_identity" // decision 444
+		}
+	case *parser.SymbolNode: // `h.send(:compare_by_identity)`
+		if n.Unescaped.Value == "compare_by_identity" {
+			return "__hash_identity"
+		}
+	}
+	return ""
+}
+
 func (sc *requireScan) visit(f *File, n parser.Node) {
 	if n == nil {
 		return
@@ -350,8 +369,8 @@ func (sc *requireScan) visit(f *File, n parser.Node) {
 	if lib := mentionedCoreLib(n); lib != "" {
 		sc.lib(lib) // decision 578
 	}
-	if call, ok := n.(*parser.CallNode); ok && (call.Name == "private_methods" || call.Name == "protected_methods") {
-		sc.lib("__reflection") // decision 416
+	if lib := namedCoreLib(n); lib != "" {
+		sc.lib(lib)
 	}
 	if _, ok := n.(*parser.DefNode); ok { // a method body: a computed require there is reached only at run time
 		prev := sc.top

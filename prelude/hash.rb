@@ -307,8 +307,7 @@ class Hash < Object
     return self
   }
 
-  # Keys match by Go ==: object identity for a class's objects. A String, Float or tuple key is a Go value with no
-  # identity of its own and still matches by content (decision 444). ponytail: a copy (dup, select) starts by-value again.
+  # A program that calls it gets prelude/hash_identity.rb's (decision 444); this one is what a computed send finds.
   #: () -> self
   def compare_by_identity = %x{
     self.rbCheckFrozen()
