@@ -869,7 +869,7 @@ func (f *fctx) genClosure(n parser.Node, block parser.Node, sig *BlockSig, env m
 	if tv, ok := sig.Ret.(TVar); ok && ret != nil && isNil(ret) {
 		nilAcc, ret = tv.Name, nil
 	}
-	if ret == nil {
+	blockType := func() Type {
 		var types []Type
 		var lits []bool
 		f.probe(func() {
@@ -889,10 +889,22 @@ func (f *fctx) genClosure(n parser.Node, block parser.Node, sig *BlockSig, env m
 			f.closures--
 			f.leaveRubyBlock(saved, savedRuby)
 		})
-		if f.bindBlockRet(n, sig, env, f.joinAllFrom(n, types, lits), nilAcc) {
+		return f.joinAllFrom(n, types, lits)
+	}
+	if ret == nil {
+		if f.bindBlockRet(n, sig, env, blockType(), nilAcc) {
 			params = substAll(sig.Params, env) // the accumulator param is that type too
 		}
 		ret = subst(sig.Ret, env)
+	} else if tv, ok := sig.Ret.(TVar); ok && numberFold(n, ret) {
+		for range 3 { // Integer, Float, both: `floats.reduce(0) { |acc, x| acc + x }`: the accumulator is the 0 or a Float
+			wide := foldType(ret, blockType())
+			if typeEq(wide, ret) {
+				break
+			}
+			env[tv.Name], ret = wide, wide
+			params = substAll(sig.Params, env)
+		}
 	}
 	b := &stmtList{}
 	savedBuf := f.buf
@@ -1858,6 +1870,20 @@ func (f *fctx) blockParam(name string, typ Type) *local {
 	}
 	f.declBin = false
 	return v
+}
+
+// numberFold reports a fold from a number: `xs.inject(0) { |acc, x| ... }`, its accumulator typed acc.
+func numberFold(n parser.Node, acc Type) bool {
+	c, ok := n.(*parser.CallNode)
+	return ok && (c.Name == "inject" || c.Name == "reduce") && len(callArgs(c)) == 1 && isNumber(acc)
+}
+
+// foldType is the accumulator type acc joined with got, what the block answers for it, where both are numbers.
+func foldType(acc, got Type) Type {
+	if got == nil || isOpt(got) || !isNumber(got) {
+		return acc
+	}
+	return joinUnion(acc, got)
 }
 
 // bindBlockRet binds sig's return variables from got, the probed block's type; true when a nil-bound accumulator
