@@ -100,6 +100,7 @@ func (c *Compiler) link(ctx context.Context) {
 	c.applyPrepends()
 	c.copyIncluderTemplates()
 	c.linkAliases(ctx)
+	c.linkVisibility()
 	c.addFamilySlots(ctx)
 	c.separateFreeFuncs()
 	c.methodClassVars()

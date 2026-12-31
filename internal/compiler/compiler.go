@@ -165,6 +165,7 @@ type Compiler struct {
 	classIDs              map[*Class]int                    // index in classList: the class's ID in the generated tables
 	specClasses           int                               // describes declared, for their classes' Go names
 	anonClasses           map[*parser.CallNode]*Class       // each literal's class
+	pendingVis            []pendingVisibility               // `private :x` of a method not defined above it
 	inheritedAliases      []pendingAlias                    // aliases of an ancestor's method, copied once supers resolve
 	runSites              map[*parser.CallNode]*runSite     // Class.new calls whose superclass is known when they run (decision 616)
 	unnamedAnon           map[*parser.CallNode]bool         // Class.new literals no constant names: they run inherited where evaluated

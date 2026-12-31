@@ -102,6 +102,14 @@ func (c *Compiler) applySingletonDefs(cls, m *Class) {
 		if applied[i] {
 			continue
 		}
+		if d.vis != nil {
+			if own := m.Methods[d.vis.name]; own != nil {
+				own.setVisibility(d.vis.kind)
+			} else {
+				c.pendingVis = append(c.pendingVis, pendingVisibility{f: d.file, cls: m, name: d.vis.name, kind: d.vis.kind})
+			}
+			continue
+		}
 		switch n := d.node.(type) {
 		case *parser.AliasMethodNode:
 			if nn, on, ok := singletonAliasNames(n); ok {

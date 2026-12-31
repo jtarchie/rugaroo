@@ -775,9 +775,37 @@ Point = Struct.new(:x, :y) #: [Integer, Integer]
 
 puts Point.new(x: 1)
 -- private_attr_form.rb --
-# error: main.rb:3: unsupported private form
+# error: main.rb:7: private method pin called on Vault
 class Vault
   private attr_reader :pin #: Integer
+  def initialize = @pin = 1
+end
+
+Vault.new.pin
+-- protected_attr.rb --
+# error: main.rb:9: protected method pin called on Vault
+class Vault
+  def initialize = @pin = 1
+
+  protected
+
+  attr_reader :pin
+end
+Vault.new.pin
+-- private_inherited.rb --
+# error: main.rb:9: private method pin called on Vault
+class Base
+  def pin = 1
+end
+
+class Vault < Base
+  private :pin
+end
+Vault.new.pin
+-- private_unknown_form.rb --
+# error: main.rb:3: unsupported private form
+class Vault
+  private freeze
 end
 -- class_variable_read.rb --
 # warning: main.rb:4: uninitialized class variable @@count: raises NameError if this line runs
