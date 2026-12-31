@@ -836,7 +836,10 @@ func (f *fctx) userAppend(n *parser.CallNode) (expr, bool) {
 			if isSplat(a) {
 				f.errorf(a, "a splat argument to String#%s is not supported", n.Name)
 			}
-			codes[j] = f.appendArgCode(n.Name, a, f.genExpr(a, nil))
+			var ok bool
+			if codes[j], ok = f.binByte(lv, a, n.Name); !ok {
+				codes[j] = f.appendArgCode(n.Name, a, f.genExpr(a, nil))
+			}
 			if len(args) > 1 {
 				tmp := f.newTmp()
 				f.define(goExpr(tmp), goCall("String", "", codes[j]))

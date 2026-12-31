@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/rugaroo-ruby/go-ruby-prism/parser"
@@ -78,7 +79,7 @@ func (f *fctx) checkEncodingNames(n parser.Node, recv expr, name string, args []
 		if idx >= 0 && i != idx {
 			continue
 		}
-		if name == "force_encoding" {
+		if call, ok := n.(*parser.CallNode); name == "force_encoding" && (!ok || !f.retagFollowed(call, a)) {
 			f.warnTextEncoding(a)
 		}
 		s, isStr := a.(*parser.StringNode)
@@ -148,8 +149,39 @@ func (f *fctx) warnTextEncoding(a parser.Node) {
 	}
 	if k := encodingKey(enc); mriEncodingKeys[k] && !textTag[k] {
 		src := f.f.text(a.GetLocation())
-		f.warn(a, "force_encoding(%s) keeps the bytes and reads them as UTF-8: a String carries no encoding tag (decision 439); convert the text with encode(\"UTF-8\", %s)", src, src)
+		f.warn(a, "force_encoding(%s) is followed in this expression alone: what else names the String reads its bytes as UTF-8, as a String carries no encoding tag (decision 653); convert the text with encode(\"UTF-8\", %s)", src, src)
 	}
+}
+
+// warnDynEncoding warns where an untyped value, a String for all we know, is given an encoding: the walk follows Strings alone.
+func (f *fctx) warnDynEncoding(n parser.Node, name string, args []parser.Node) {
+	enc := encBinary
+	switch {
+	case name == "b" && len(args) == 0:
+		if f.c.userDefines(name) {
+			return
+		}
+	case (name == "force_encoding" || name == "encode") && len(args) > 0:
+		enc = f.encArg(args[0])
+	default:
+		return
+	}
+	if enc != "" && enc != "UTF-8" {
+		f.warn(n, "the String `%s` gives is read as UTF-8: its receiver is untyped, and an encoding is followed only in what the compiler knows to be a String (decision 653)", name)
+	}
+}
+
+// retagFollowed: the compiler knows the encoding force_encoding gives a wherever the String is read: nothing else names
+// it, or it is a local retagged by a statement of its own scope (noteBinStmt).
+func (f *fctx) retagFollowed(n *parser.CallNode, a parser.Node) bool {
+	if n.Receiver == nil || f.encArg(a) == "" {
+		return false
+	}
+	if lv, ok := n.Receiver.(*parser.LocalVariableReadNode); ok {
+		info := f.localInfo(lv.Name)
+		return info != nil && slices.ContainsFunc(info.tags, func(t encTag) bool { return t.off == n.Location.StartOffset })
+	}
+	return !heldRead(n.Receiver)
 }
 
 // linkEncodingValue links the x/text tables (decision 380) an encoding argument that is not a string literal may need:

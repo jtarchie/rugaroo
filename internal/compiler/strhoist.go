@@ -33,7 +33,7 @@ func (f *fctx) hoistStrLoop(pred parser.Node, body *parser.StatementsNode) func(
 		if v == nil || v.owner() == nil || f.strHoists[v.owner()] != nil || !f.strInvariant(r.Name, v, pred, body) {
 			return false, true
 		}
-		if f.genExpr(r, nil).bin { // its length is its bytes' (decision 352)
+		if e := f.genExpr(r, nil); e.bin || e.enc != "" && e.enc != encUTF8 { // its length is its bytes' (decision 352)
 			return false, true
 		}
 		h := &strHoist{length: f.newTmp(), lim: f.newTmp(), frames: len(f.rbFrames)}
@@ -165,7 +165,7 @@ func (f *fctx) hoistedStrCall(n *parser.CallNode) (expr, bool) {
 		for _, a := range args {
 			codes = append(codes, f.genExpr(a, intT).x)
 		}
-		f.noteFact(n, binIfRecv)
+		f.noteFact(n, encNote{fact: binIfRecv})
 		fn := map[int]string{1: "rbStrIdxA", 2: "rbStrSubA"}[len(args)]
 		return expr{x: callOf(goExpr(fn), append(codes, goExpr(h.lim), &ast.UnaryExpr{Op: token.AND, X: goExpr(dst)})...), typ: TOpt{Elem: f.cls("String")}}, true
 	}
@@ -210,7 +210,7 @@ func strCacheField(iv *Ivar) string { return goFieldName(iv.Name) + "C_" }
 // the object's cache, not a scan per call (decision 454).
 func (f *fctx) cachedIvarStrCall(n *parser.CallNode) (expr, bool) {
 	r, ok := n.Receiver.(*parser.InstanceVariableReadNode)
-	if !ok || f.c.binNodes[strKeyOf(f.f, r)] || f.lenient() || n.Block != nil || n.IsSAFE_NAVIGATION() || f.owner == nil || f.scope.lookup(ivarNarrowKey(r.Name)) != nil {
+	if !ok || f.encMarkOf(r).foreign() || f.lenient() || n.Block != nil || n.IsSAFE_NAVIGATION() || f.owner == nil || f.scope.lookup(ivarNarrowKey(r.Name)) != nil {
 		return expr{}, false
 	}
 	iv := f.c.findIvar(f.owner, r.Name)
@@ -241,7 +241,7 @@ func (f *fctx) cachedIvarStrCall(n *parser.CallNode) (expr, bool) {
 	for _, a := range args {
 		codes = append(codes, f.genExpr(a, intT).x)
 	}
-	f.noteFact(n, binIfRecv)
+	f.noteFact(n, encNote{fact: binIfRecv})
 	fn := map[int]string{1: "rbStrIdxA", 2: "rbStrSubA"}[len(args)]
 	return expr{x: callOf(goExpr(fn), append(codes, goExpr(lim), &ast.UnaryExpr{Op: token.AND, X: goExpr(dst)})...), typ: TOpt{Elem: f.cls("String")}}, true
 }

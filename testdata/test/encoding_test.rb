@@ -756,4 +756,147 @@ module EncodingTests
       r.close
     end
   end
+
+  # The encoding of a String as the compiler follows it (decision 653, #150).
+  class FollowedTest < Minitest::Test
+    def len_of(s) = s.length
+
+    def twice(s) = len_of(s) * 2
+
+    def parts(s) = [s[0].inspect, s.reverse.bytes, s.each_char.map(&:bytesize)]
+
+    def same?(a, b) = a == b
+
+    def named(s) = [__method__.to_s, s.length]
+
+    def first_key(s)
+      h = { s => 1 }
+      h.keys.first&.length
+    end
+
+    def pair(s) = [s, s]
+
+    def down(s, n) = n == 0 ? s.length : down(s, n - 1)
+
+    def self.size_of(s) = s.length
+
+    def test_method_called_with_two_encodings
+      b = "é".b
+      sjis = "あ".encode("Shift_JIS")
+      assert_equal [2, 1, 1], [len_of(b), len_of("é"), len_of(sjis)]
+      assert_equal [4, 2, 2], [twice(b), twice("é"), twice(sjis)]
+      assert_equal ["\"\\xC3\"", [169, 195], [1, 1]], parts(b)
+      assert_equal ["\"é\"", [195, 169], [2]], parts("é")
+      assert_equal [false, true, true], [same?(b, "é"), same?("é", "é"), same?(b, "é".b)]
+      assert_equal [["named", 2], ["named", 1]], [named(b), named("é")]
+      assert_equal [2, 1], [first_key(b), first_key("é")]
+      assert_equal [2, 1], [pair(b)[0].length, pair("é")[1].length]
+      assert_equal [2, 1], [down(b, 3), down("é", 3)]
+      assert_equal [2, 1], [FollowedTest.size_of(b), FollowedTest.size_of("é")]
+    end
+
+    def test_binary_against_text
+      b = "é".b
+      t = "é"
+      assert_equal [false, true, false, false], [b == t, b != t, b.eql?(t), b.hash == t.hash]
+      assert_equal(-1, b <=> t)
+      assert_nil b.casecmp("É")
+      assert_nil b.casecmp?(t)
+      assert_equal [false, false], [[b] == [t], [t].include?(b)]
+      assert_nil [t].index(b)
+      assert_nil({ t => 1 }[b])
+      assert_equal 1, { b => 1 }[b]
+      r = case b
+          when "é" then :text
+          else :other
+          end
+      assert_equal :other, r
+      assert_equal [true, true, true], ["a".b == "a", "a".b.eql?("a"), "a".b.hash == "a".hash] # ASCII is one String in both
+    end
+
+    def test_hash_keys_and_heads
+      b = "é".b
+      h = { b => 1 }
+      assert_equal [2, 2], [h.keys[0].length, h.map { |k, _| k.length }.first]
+      seen = []
+      h.each { |k, _| seen << k.length }
+      h.each_key { |k| seen << k.length }
+      assert_equal [2, 2], seen
+      assert_equal 2, h.key(1)&.length
+      g = { 1 => b }
+      assert_equal [2, 2, 2], [g.invert.keys[0].length, g.values_at(1).first&.length, g.fetch(1).length]
+      a = [b, b]
+      assert_equal [2, 2], [a.first(1).last&.length, a.map(&:length).first]
+    end
+
+    def test_new_strings_keep_binary
+      b = "é".b
+      assert_equal [2, 2, 2, 4, 3, 3], [String.new(b).length, b.dup.length, "#{b}".length, [b, b].join.length, "x#{b}".length, ("x" + b).length]
+      assert_equal Encoding::BINARY, "x#{b}".encoding
+    end
+
+    def test_retagged_more_than_once
+      x = "é".dup
+      before = x.length
+      x.force_encoding("BINARY")
+      bin = x.length
+      x.force_encoding("ISO-8859-1")
+      utf8 = x.encode("UTF-8")
+      x.force_encoding("UTF-8")
+      assert_equal [1, 2, "Ã©", 1], [before, bin, utf8, x.length]
+    end
+
+    def packed(n)
+      out = "".b
+      out << 0x92
+      out << (n & 0xff) << ((n >> 8) & 0xff)
+      out.concat(200, 201)
+      out
+    end
+
+    def test_integers_appended_to_binary
+      assert_equal [146, 255, 144, 200, 201], packed(0x90ff).bytes
+      x = "a".b
+      x << 233
+      assert_equal [97, 233], x.bytes
+      assert_raises(RangeError) { x << 300 }
+      t = "é".dup
+      t << 233
+      assert_equal [195, 169, 195, 169], t.bytes
+    end
+
+    def test_encoding_of_another_string
+      b = "é".b
+      x = "é".dup
+      x.force_encoding(b.encoding)
+      assert_equal 2, x.length
+    end
+
+    def test_multibyte_encodings
+      s = "あaい".encode("Shift_JIS")
+      assert_equal [3, 33440, [130, 160, 97, 130, 162]], [s.length, s.ord, s.bytes]
+      assert_equal ["い", "あ", "aい"], [s[-1].encode("UTF-8"), s[0].encode("UTF-8"), s[1..].encode("UTF-8")]
+      assert_equal [2, 1, 2], s.chars.map(&:bytesize)
+      n = 0
+      s.each_char { |c| n += c.bytesize }
+      assert_equal 5, n
+      assert_equal "いaあ", s.reverse.encode("UTF-8")
+      assert_equal [Encoding::Shift_JIS, true], [s.encoding, s.valid_encoding?]
+      e = "あい".encode("EUC-JP")
+      assert_equal [2, 42146, 4], [e.length, e.ord, e.bytesize]
+      l = "é".encode("ISO-8859-1")
+      assert_equal [1, 233, [233]], [l.length, l.ord, l.bytes]
+    end
+
+    def test_utf16_and_utf32
+      s = "aé😀".encode("UTF-16LE")
+      assert_equal [3, 97, 8], [s.length, s.ord, s.bytesize]
+      assert_equal [97, 233, 128512], s.codepoints
+      assert_equal "😀", s[2].encode("UTF-8")
+      w = "aé".encode("UTF-32BE")
+      assert_equal [2, [97, 233]], [w.length, w.codepoints]
+      m = "あ".encode("UTF-16") # with a byte order mark: MRI's characters are its bytes
+      assert_equal [4, 254, "あ"], [m.length, m.ord, m.encode("UTF-8")]
+    end
+  end
 end

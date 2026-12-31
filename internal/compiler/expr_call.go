@@ -233,7 +233,7 @@ func (f *fctx) genCall(n *parser.CallNode, expected Type) expr {
 
 func (f *fctx) genCall0(n *parser.CallNode, expected Type) expr {
 	defer f.afterCall(n) // after the arguments, which still read narrowed ivars
-	n = f.strRead(f.indexNew(n))
+	n = f.strRead(f.indexNew(f.encRewrite(n)))
 	if e, ok := f.strCall(&n); ok {
 		return e
 	}
@@ -348,7 +348,7 @@ func (f *fctx) safeOn(n parser.Node, recv expr, on func(expr) expr) expr {
 	rt := f.newTmp()
 	inner := expr{x: goExpr(rt), typ: recv.typ} // an untyped nil is nil too
 	if o, ok := recv.typ.(TOpt); ok {
-		inner = withDeref(goExpr(rt), o, expr{typ: o.Elem})
+		inner = withDeref(goExpr(rt), o, expr{typ: o.Elem, bin: recv.bin, binDeps: recv.binDeps, enc: recv.enc})
 	}
 	if nilUnion { // `@url&.to_s` of a String | URL | nil: a union holds nil as Go's nil, and the call sees the rest
 		inner = expr{x: goExpr(rt), typ: unionOf(slices.DeleteFunc(slices.Clone(u.Members), isNil)...)}
@@ -454,6 +454,9 @@ func (f *fctx) genMethodCall(n parser.Node, recv expr, name string, args []parse
 		name, args = w, args[1:]
 	}
 	if e, ok := f.pValue(n, recv, name, args, block); ok {
+		return e
+	}
+	if e, ok := f.encCall(n, recv, name, args, block); ok {
 		return e
 	}
 	if e, ok := f.lastMatchCall(n, recv, name, args, block); ok {

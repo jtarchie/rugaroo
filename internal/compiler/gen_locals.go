@@ -380,7 +380,7 @@ func (f *fctx) widenParam(name string, info *localInfo, existing *local, val exp
 
 // noteReassign records another assignment of a local: where it happens and the join of what it holds.
 func (f *fctx) noteReassign(n parser.Node, name string, info *localInfo, existing *local, val expr) {
-	info.noteBin(f.pass, val)
+	info.noteBin(f.pass, n, val)
 	if !isAncestorBlock(info.declBlock, f.block) {
 		info.hoist = true
 	}
@@ -434,7 +434,7 @@ func (f *fctx) declareAssign(n parser.Node, name string, typ Type, val expr, ann
 	v := f.declareLocal(name, typ)
 	f.declBin = false
 	info := v.info
-	info.noteBin(f.pass, val)
+	info.noteBin(f.pass, n, val)
 	switch {
 	case annotated != nil:
 		info.annotated = true

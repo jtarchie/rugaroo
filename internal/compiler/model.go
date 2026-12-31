@@ -252,13 +252,14 @@ type Method struct {
 	freeName     string  // its free func's name when Owner_Name is taken by a class (separateFreeFuncs)
 	valueGen     bool    // generated for Struct/Data: a pattern reads the members directly (decision 143)
 
-	calleeDefaults bool // Ruby runs defaults in the callee: Go takes rbArgc first, callers pass zero values for the rest
-	superBridge    bool // a module method whose `super` target depends on the includer (superBridges)
-	quietDynamic   bool // prelude `# @dynamic`: dynamic by design, so no dynamic-call warnings (decision 78)
-	binary         int8 // prelude `# @binary`: 1 its String result is binary, 2 when its receiver is (`@binary self`, decision 352)
-	binBlock       bool // `# @binary block`: its result and its block's String params are binary
-	specForm       bool // declared by a Minitest::Spec DSL call, not a def (decision 83)
-	noReturn       bool // RBS `bot`: a call ends its statement list, like raise (decision 91)
+	calleeDefaults bool   // Ruby runs defaults in the callee: Go takes rbArgc first, callers pass zero values for the rest
+	superBridge    bool   // a module method whose `super` target depends on the includer (superBridges)
+	quietDynamic   bool   // prelude `# @dynamic`: dynamic by design, so no dynamic-call warnings (decision 78)
+	binary         int8   // prelude `# @binary`: 1 its String result is binary, 2 when its receiver is (`@binary self`, decision 352)
+	encCopy        string // the name of the copy for callers' Strings in another encoding this is (decision 653)
+	binBlock       bool   // `# @binary block`: its result and its block's String params are binary
+	specForm       bool   // declared by a Minitest::Spec DSL call, not a def (decision 83)
+	noReturn       bool   // RBS `bot`: a call ends its statement list, like raise (decision 91)
 	selfText       string
 	SelfType       Type // prelude `# @self T`: the receiver must unify with T, binding the method's type params (decision 92)
 }
