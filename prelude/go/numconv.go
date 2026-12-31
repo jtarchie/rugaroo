@@ -59,8 +59,8 @@ func rbCheckInt(v any) (Integer, bool) {
 		return x, true
 	case Float:
 		return rbFloatToI(float64(x)), true
-	case *Rational:
-		return x.ToI(), true
+	case *Rational: // not ToI, which would keep every to_i
+		return rbBigToInt(new(big.Int).Quo(x.v.Num(), x.v.Denom())), true
 	case *BigDecimal:
 		return x.ToI(), true
 	case *Complex:
@@ -171,7 +171,11 @@ func rbFormatRat(spec string, r *Rational) string {
 		prec, _ = strconv.Atoi(digits)
 	}
 	num := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(prec)), nil)
-	num.Mul(num, new(big.Int).Abs(r.v.Num())).Lsh(num, 1).Add(num, r.v.Denom())
+	num.Mul(num, r.v.Num())
+	if num.Sign() < 0 { // not Abs: the pruner keeps methods by name, and would keep every abs
+		num.Neg(num)
+	}
+	num.Lsh(num, 1).Add(num, r.v.Denom())
 	s := num.Quo(num, new(big.Int).Lsh(r.v.Denom(), 1)).String()
 	if len(s) <= prec {
 		s = strings.Repeat("0", prec+1-len(s)) + s
