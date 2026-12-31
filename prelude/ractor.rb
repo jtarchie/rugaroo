@@ -31,6 +31,13 @@ class Ractor < Object
   # An unbounded message queue, owned by the ractor that created it: only it may receive.
   # @go_type struct { q rbPort; owner *Ractor; id int }
   class Port < Object
+    # A copy would share the lock and lose the messages; MRI refuses it, with this message.
+    #: () -> Port
+    def dup = raise(TypeError, "[bug] frozen object (Ractor::Port) allocated")
+
+    #: (?freeze: bool?) -> Port
+    def clone(freeze: nil) = dup
+
     #: () -> Port
     def self.new = %x{ return &Ractor_Port{owner: rbCurrentRactor(), id: int(rbPortIDs.Add(1))} }
 

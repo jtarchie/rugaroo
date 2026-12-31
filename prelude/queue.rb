@@ -74,6 +74,14 @@ end
 
 # @go_type struct { cv rbCondVar }
 class ConditionVariable < Object
+  #: () -> self
+  def dup = %x{
+    panic(NewNoMethodError(Ref(String("undefined method 'initialize_copy' for an instance of Thread::ConditionVariable"))))
+  }
+
+  #: (?freeze: bool?) -> self
+  def clone(freeze: nil) = dup
+
   #: () -> ConditionVariable
   def self.new = %x{ return &ConditionVariable{} }
 

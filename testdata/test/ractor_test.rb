@@ -250,4 +250,14 @@ module RactorTests
       assert a[1][:k].frozen?
     end
   end
+
+  # A copy of either would share a live lock.
+  class LockCopyTest < Minitest::Test
+    def test_a_lock_holder_is_not_copied
+      assert_raises(NoMethodError) { ConditionVariable.new.dup }
+      assert_raises(NoMethodError) { ConditionVariable.new.clone }
+      assert_raises(TypeError) { Ractor::Port.new.dup }
+      assert_raises(TypeError) { Ractor::Port.new.clone }
+    end
+  end
 end
