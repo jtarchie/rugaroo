@@ -152,7 +152,11 @@ func TestOutputMemoOther(t *testing.T) {
 	})
 	t.Run("a compile setting", func(t *testing.T) {
 		dir := memoFresh(t, memo)
-		t.Setenv("RUGAROO_INT_OVERFLOW", "wrap")
+		other := "wrap"
+		if os.Getenv("RUGAROO_INT_OVERFLOW") == other { // the suite's own mode in that lane (decision 372)
+			other = "promote"
+		}
+		t.Setenv("RUGAROO_INT_OVERFLOW", other)
 		if _, hit, _ := memoCompile(t, memo, dir); hit {
 			t.Error("another int-overflow mode was answered")
 		}
