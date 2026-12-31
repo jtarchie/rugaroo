@@ -69,6 +69,8 @@ type typeGraph struct {
 	gemKey         map[pendingKey]bool                                // parameters of gem methods
 	nar            map[string]Type                                    // what a nil check or an is_a? holds for a local or ivar at this point of the walk
 	unset          map[*Method]map[*parser.LocalVariableReadNode]bool // unsetReads, per method
+	namedSends     map[*parser.CallNode]*File                         // a gem's sends whose name is not written in the call
+	sendNames      map[*parser.CallNode]func(name string) bool        // the names nameSends bounded each of them to
 	recUses        map[recUseKey]*recUse                              // what a def does with a local that may be a record
 	readRecv       map[*parser.CallNode]Type                          // the receiver of each call without arguments, as last evaluated (fillReader)
 	kills          []tgKill                                           // narrowings a write ended since the method's walk began, innermost construct last
@@ -244,6 +246,9 @@ func (c *Compiler) solveTypeGraph() (*typeGraph, time.Duration, int) {
 		}
 	}
 	run()
+	if g.nameSends() {
+		run()
+	}
 	g.uses = checkUses()
 	g.resolved = true // what is still not known is untyped from here on, as the rounds' last phase has it
 	for _, m := range g.methods {
@@ -3569,7 +3574,12 @@ func (g *typeGraph) sendByName(m *Method, n *parser.CallNode, rc TClass, ca []pa
 		return g.callOn(m, &parser.CallNode{Location: n.Location, Name: lit, Block: n.Block}, rc, args[1:])
 	}
 	g.last = "computed send"
+	g.noteNamedSend(m, n, ca)
 	pre, suf, ok := namePattern(ca[0])
+	bounded := g.sendNames[n]
+	if ok = ok || bounded != nil; ok && bounded == nil {
+		bounded = func(name string) bool { return namePat{pre, suf}.match(name) }
+	}
 	optionalOnly := !ok // decision 423: a wholly computed name in user code types only defaulted parameters
 	if optionalOnly && (len(args) == 1 || m.File == nil || g.c.gemFile(m.File)) {
 		return TAny{}
@@ -3588,7 +3598,7 @@ func (g *typeGraph) sendByName(m *Method, n *parser.CallNode, rc TClass, ca []pa
 	walk = func(k *Class) {
 		for _, e := range k.methodSet() {
 			cm := e.M
-			if seen[cm] || len(cm.Name) < len(pre)+len(suf) || !strings.HasPrefix(cm.Name, pre) || !strings.HasSuffix(cm.Name, suf) {
+			if seen[cm] || bounded != nil && !bounded(cm.Name) {
 				continue
 			}
 			seen[cm] = true

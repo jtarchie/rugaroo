@@ -341,3 +341,47 @@ func (g *typeGraph) answersWithin(mod *Class, cm *Method) bool {
 	}
 	return false
 }
+
+// noteNamedSend notes a gem's send whose name is a value (`send(mname, el)`, `send(@dispatcher[el.type], el)`), with
+// arguments its method would take.
+func (g *typeGraph) noteNamedSend(m *Method, n *parser.CallNode, ca []parser.Node) {
+	if g.namedSends == nil {
+		g.namedSends = map[*parser.CallNode]*File{}
+	}
+	if len(ca) < 2 || m.File == nil || !g.c.gemFile(m.File) || g.namedSends[n] != nil {
+		return
+	}
+	if _, _, ok := namePattern(ca[0]); !ok {
+		g.namedSends[n] = m.File
+	}
+}
+
+// nameSends bounds the names of the noted sends once their receivers are typed (decision 509's walk), so that their
+// arguments type the methods they reach as a written name's do (decision 353). It reports whether it bounded any: the
+// methods holding them are queued again.
+func (g *typeGraph) nameSends() bool {
+	if len(g.namedSends) == 0 {
+		return false
+	}
+	saved := g.c.sendNames
+	g.c.sendNames = nil
+	defer func() { g.c.sendNames = saved }() // code generation walks again, with the whole solve's types
+	for n, f := range g.namedSends {
+		names, ok := g.c.boundedSendNames(f, callArgs(n)[0])
+		if !ok {
+			continue
+		}
+		set := setOf(names...)
+		if g.sendNames == nil {
+			g.sendNames = map[*parser.CallNode]func(string) bool{}
+		}
+		g.sendNames[n] = func(name string) bool { return set[name] }
+	}
+	if g.sendNames == nil {
+		return false
+	}
+	for _, m := range g.methods {
+		g.enqueue(m)
+	}
+	return true
+}
