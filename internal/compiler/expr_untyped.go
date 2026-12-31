@@ -865,7 +865,7 @@ func (f *fctx) anySpread(args []parser.Node) (ast.Expr, bool) {
 			if isAny(ac.Args[0]) || f.c.goType(ac.Args[0]) == "any" { // a union element is already Array[any] in Go
 				parts = append(parts, selX(&ast.ParenExpr{X: xOf(e)}, "s"))
 			} else {
-				parts = append(parts, selX(methodCall(&ast.ParenExpr{X: xOf(e)}, "_ToAny"), "s"))
+				parts = append(parts, selX(goCall("Array__ToAny", f.c.goType(ac.Args[0]), xOf(e)), "s")) // the free func: the method is kept only for an interface
 			}
 			continue
 		}

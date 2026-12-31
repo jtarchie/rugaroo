@@ -1116,4 +1116,47 @@ module MethodTests
       assert_equal [5, 12], seen
     end
   end
+
+  # A splat into a lambda with a fixed number of parameters: its count is checked when the call runs.
+  class ProcSplatTest < Minitest::Test
+    #: (untyped) -> untyped
+    def untyped(x) = x
+
+    def test_fixed_parameters
+      f = ->(a, b) { [b, a] }
+      a = [3, 4]
+      assert_equal [[4, 3], [2, 1], [4, 3], [4, 3]], [f.call(*a), f.call(*[1, 2]), f.(*a), f[*a]]
+      assert_equal [3, 9], f.call(9, *a.first(1))
+      h = { swap: f, one: ->(x) { x } }
+      assert_equal [4, 3], h[:swap].call(*a)
+      assert_equal [4, 3], h.fetch(:swap).call(*a)
+      assert_equal 1, h[:one].call(*[1])
+    end
+
+    def test_union_receivers
+      a = [3, 4]
+      g = [->(a, b) { [b, a] }, 1][0]
+      assert_equal [[4, 3], [4, 3], [4, 3]], [g.call(*a), g.(*a), g[*a]]
+      o = [->(a, b) { [b, a] }, nil][0]
+      assert_equal [4, 3], o.call(*a)
+      assert_equal [4, 3], o&.call(*a)
+    end
+
+    def test_wrong_count
+      f = ->(a, b) { [b, a] }
+      few = [1]
+      e = assert_raises(ArgumentError) { f.call(*few) }
+      assert_equal "wrong number of arguments (given 1, expected 2)", e.message
+      assert_raises(ArgumentError) { f.call(1, 2, *few) }
+    end
+
+    # The elements are Integers, the rest untyped values.
+    def test_rest
+      a = [3, 4]
+      g = ->(*r) { r }
+      assert_equal [[3, 4], [0, 3, 4], [1, 2]], [g.call(*a), g.call(0, *a), g[*[1, 2]]]
+      assert_equal [3, 4], untyped(g).call(*a)
+      assert_equal [4, 3], untyped(->(x, y) { [y, x] }).call(*a)
+    end
+  end
 end
