@@ -278,16 +278,32 @@ var rbDateZones = map[string]int{
 	"AKST": -9 * 3600, "AKDT": -8 * 3600, "HST": -10 * 3600,
 	"BST": 3600, "CET": 3600, "CEST": 2 * 3600, "EET": 2 * 3600, "EEST": 3 * 3600,
 	"IST": 5*3600 + 1800, "JST": 9 * 3600, "KST": 9 * 3600,
+	"MSK": 3 * 3600, "WET": 0, "WEST": 3600, "BRT": -3 * 3600, "AST": -4 * 3600, "NST": -3*3600 - 1800,
+	"ATLANTIC": -4 * 3600, "EASTERN": -5 * 3600, "CENTRAL": -6 * 3600, "MOUNTAIN": -7 * 3600, "PACIFIC": -8 * 3600, "ALASKAN": -9 * 3600, "HAWAIIAN": -10 * 3600,
 	"AEST": 10 * 3600, "AEDT": 11 * 3600, "NZST": 12 * 3600, "NZDT": 13 * 3600,
 }
 
 var rbDateZoneRe = regexp.MustCompile(`^(?:(?:GMT|UTC))?([-+])(\d{1,2})(?::?(\d{2})(?::?(\d{2}))?)?$`)
 
+var rbDateZoneFrac = regexp.MustCompile(`^(?:GMT|UTC)?([-+]\d{1,2})[.,](\d+)$`)
+
 // rbDateZoneOffset reads a zone: a name from rbDateZones, or ±H, ±HH, ±HHMM, ±HH:MM[:SS], optionally after GMT/UTC.
 func rbDateZoneOffset(s string) (int, bool) {
 	s = strings.ToUpper(strings.TrimSpace(s))
+	summer := 0
+	if name, ok := strings.CutSuffix(s, " STANDARD TIME"); ok {
+		s = name
+	} else if name, ok := strings.CutSuffix(s, " DAYLIGHT TIME"); ok {
+		s, summer = name, 3600
+	} else if name, ok := strings.CutSuffix(s, " DST"); ok {
+		s, summer = name, 3600
+	}
 	if off, ok := rbDateZones[s]; ok {
-		return off, true
+		return off + summer, true
+	}
+	if g := rbDateZoneFrac.FindStringSubmatch(s); g != nil { // +9.5
+		h, _ := strconv.ParseFloat(g[1]+"."+g[2], 64)
+		return int(math.Round(h * 3600)), true
 	}
 	if len(s) == 1 {
 		if off, ok := rbTimeMilitaryZones[s[0]]; ok {
@@ -335,8 +351,6 @@ func rbDateNow() rbDateParts {
 }
 
 var rbDateISO = regexp.MustCompile(`^\s*(-?\d{4,})-?(\d{2})-?(\d{2})`)
-var rbDateSlash = regexp.MustCompile(`^\s*(-?\d+)/(\d{1,2})/(\d{1,2})`)
-var rbDateWords = regexp.MustCompile(`(?i)^\s*(?:[a-z]+,?\s+)??(?:(\d{1,2})\s+([a-z]{3,})\.?|([a-z]{3,})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?)\s+(-?\d+)`)
 
 var rbDateOrdinal = regexp.MustCompile(`^\s*(\d{4})(-?)(\d{3})`)
 var rbDateWeek = regexp.MustCompile(`(?i)^\s*(\d{4})-?w(\d{2})(-?\d)?`)
@@ -354,40 +368,11 @@ func rbMonthByName(s string) int {
 	return 0
 }
 
-// rbDateParse covers Date.parse's common shapes: ISO (2024-03-05, 20240305, 2024-065, 2024-W10-2), 2024/3/5, "Mar 5, 2024" and "5 March 2024".
-func rbDateParse(s string) (y, m, d int, ok bool) {
-	y, m, d, _, ok = rbDateParseRest(s, false)
-	return y, m, d, ok
-}
-
-// rbDateParseRest is rbDateParse plus the text after the date.
-func rbDateParseRest(s string, iso bool) (y, m, d int, rest string, ok bool) {
-	if g := rbDateISO.FindStringSubmatch(s); g != nil {
-		return rbAtoi(g[1]), rbAtoi(g[2]), rbAtoi(g[3]), s[len(g[0]):], true
-	}
-	if g := rbDateSlash.FindStringSubmatch(s); g != nil {
-		return rbAtoi(g[1]), rbAtoi(g[2]), rbAtoi(g[3]), s[len(g[0]):], true
-	}
-	if g := rbDateWords.FindStringSubmatch(s); g != nil {
-		if g[1] != "" {
-			m, d = rbMonthByName(g[2]), rbAtoi(g[1])
-		} else {
-			m, d = rbMonthByName(g[3]), rbAtoi(g[4])
-		}
-		return rbAtoi(g[5]), m, d, s[len(g[0]):], m != 0
-	}
-	if t, n, _, ok := rbDateByDay(s, iso); ok {
-		return t.Year(), int(t.Month()), t.Day(), s[n:], true
-	}
-	return 0, 0, 0, "", false
-}
-
 // rbDateByDay reads ISO 8601's other two dates at the start of s, the day of a year (2024-061) and of a week (2024-W10-3,
-// with no day its Monday): the date, the bytes read, and whether a week's day was missing. A time may follow in iso8601
-// only; parse wants the word to end.
-func rbDateByDay(s string, iso bool) (t time.Time, n int, noDay, ok bool) {
+// with no day its Monday): the date, the bytes read, and whether a week's day was missing. A time may follow.
+func rbDateByDay(s string) (t time.Time, n int, noDay, ok bool) {
 	ends := func(n int) bool {
-		if n == len(s) || iso && rbDateISOTime.MatchString(s[n:]) {
+		if n == len(s) || rbDateISOTime.MatchString(s[n:]) {
 			return true
 		}
 		c := s[n]
@@ -396,7 +381,7 @@ func rbDateByDay(s string, iso bool) (t time.Time, n int, noDay, ok bool) {
 	if g := rbDateOrdinal.FindStringSubmatch(s); g != nil {
 		y, n := rbAtoi(g[1]), len(g[0])
 		t = time.Date(y, 1, rbAtoi(g[3]), 0, 0, 0, 0, time.UTC)
-		return t, n, false, t.Year() == y && (ends(n) || g[2] == "" && !iso && s[n] > '9')
+		return t, n, false, t.Year() == y && ends(n)
 	}
 	g := rbDateWeek.FindStringSubmatch(s)
 	if g == nil {
@@ -423,14 +408,15 @@ func rbDateISO8601(s string) rbDateParts {
 	if g := rbDateMonth.FindStringSubmatch(s); g != nil {
 		s = g[1] + "-01"
 	}
-	y, m, d, _, ok := rbDateParseRest(s, true)
-	if _, _, noDay, _ := rbDateByDay(s, true); noDay || !ok {
+	if g := rbDateISO.FindStringSubmatch(s); g != nil {
+		return rbDateCivil(rbAtoi(g[1]), rbAtoi(g[2]), rbAtoi(g[3]))
+	}
+	t, _, noDay, ok := rbDateByDay(s)
+	if noDay || !ok {
 		panic(rbDateInvalid())
 	}
-	return rbDateCivil(y, m, d)
+	return rbDateCivil(t.Year(), int(t.Month()), t.Day())
 }
-
-var rbDateTimeRest = regexp.MustCompile(`(?i)^(?:T|\s+(?:at\s+)?)(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,](\d+))?)?\s*(?:([ap])\.?m\.?)?\s*(z\b|[a-z]{2,4}\b|(?:gmt|utc)?[-+]\d{1,2}(?::?\d{2}(?::?\d{2})?)?)?`)
 
 // rbDateFracNs is a run of fraction digits as nanoseconds.
 func rbDateFracNs(digits string) int {
@@ -440,27 +426,6 @@ func rbDateFracNs(digits string) int {
 	digits = (digits + "000000000")[:9]
 	n, _ := strconv.Atoi(digits)
 	return n
-}
-
-// rbDateTimeParse is DateTime.parse: rbDateParse's date, then an optional time of day (12- or 24-hour) and zone.
-func rbDateTimeParse(s string, iso bool) rbDateParts {
-	y, m, d, rest, ok := rbDateParseRest(s, iso)
-	if !ok {
-		panic(rbDateInvalid())
-	}
-	g := rbDateTimeRest.FindStringSubmatch(rest)
-	if g == nil {
-		return rbDateTimeOf(y, m, d, 0, 0, 0, 0, 0)
-	}
-	h := rbAtoi(g[1])
-	switch strings.ToLower(g[5]) {
-	case "p":
-		h = h%12 + 12
-	case "a":
-		h %= 12
-	}
-	of, _ := rbDateZoneOffset(g[6])
-	return rbDateTimeOf(y, m, d, h, rbAtoi(g[2]), rbAtoi(g[3]), rbDateFracNs(g[4]), of)
 }
 
 // rbDateTimeMatch builds parts from a regexp's groups: year, month, day, hour, minute, second, fraction, zone.
@@ -500,8 +465,11 @@ func rbDateTimeISO8601(s string) rbDateParts {
 			return p
 		}
 	}
-	if _, _, noDay, ok := rbDateByDay(s, true); ok && !noDay {
-		return rbDateTimeParse(s, true)
+	if t, n, noDay, ok := rbDateByDay(s); ok && !noDay {
+		f, rest := &rbDateFrags{}, s[n:]
+		f.clock(&rest)
+		f.set(rbFJd, int(t.Unix()/86400)+rbJDEpoch)
+		return rbDateTimeOfFrags(f)
 	}
 	panic(rbDateInvalid())
 }
@@ -552,167 +520,6 @@ func rbDateTimeJISX0301(s string) rbDateParts {
 	return rbDateTimeOf(y, rbAtoi(g[3]), rbAtoi(g[4]), rbAtoi(g[5]), rbAtoi(g[6]), rbAtoi(g[7]), rbDateFracNs(g[8]), of)
 }
 
-// rbDateStrptime reads the date fields of MRI's strptime: %Y %m %d %e %y %j %b %B %h %F %D %%.
-func rbDateStrptime(s, format string) (y, m, d int, ok bool) {
-	p, ok := rbDateStrptimeAll(s, format)
-	return p.y, p.m, p.d, ok
-}
-
-// rbDateFields is what strptime read.
-type rbDateFields struct {
-	y, m, d, h, mi, s, ns, of int
-	zone                      string // the %z/%Z text as given, "" when the format had none (Time.strptime: local time)
-	epoch                     bool   // from %s/%Q: the fields are UTC
-}
-
-// rbStrptimeComposites spells out the composite directives; "%%" maps to itself so an escaped "%%T" is not expanded as %T.
-var rbStrptimeComposites = strings.NewReplacer("%F", "%Y-%m-%d", "%D", "%m/%d/%y", "%x", "%m/%d/%y", "%T", "%H:%M:%S", "%X", "%H:%M:%S",
-	"%R", "%H:%M", "%r", "%I:%M:%S %p", "%c", "%a %b %e %H:%M:%S %Y", "%+", "%a %b %e %H:%M:%S %Z %Y", "%%", "%%")
-
-// rbDateStrptimeAll is MRI's strptime over the date directives above plus
-// %H %k %I %l %M %S %L %N %p %P %z %Z %s %Q %a %A and the composites %T %R %X %r %c %x.
-func rbDateStrptimeAll(s, format string) (rbDateFields, bool) {
-	format = rbStrptimeComposites.Replace(format)
-	f := rbDateFields{y: -4712, m: 1, d: 1}
-	yday, pm, ampm, epoch, hasEpoch := 0, false, false, 0, false
-	num := func(max int) (int, bool) {
-		i := 0
-		if i < len(s) && (s[i] == '-' || s[i] == '+') && max > 2 {
-			i++
-		}
-		for i < len(s) && i < max+1 && s[i] >= '0' && s[i] <= '9' {
-			i++
-		}
-		n, err := strconv.Atoi(s[:i])
-		s = s[i:]
-		return n, err == nil
-	}
-	word := func() string {
-		j := 0
-		for j < len(s) && (s[j] >= 'a' && s[j] <= 'z' || s[j] >= 'A' && s[j] <= 'Z') {
-			j++
-		}
-		w := s[:j]
-		s = s[j:]
-		return w
-	}
-	fail := rbDateFields{}
-	for i := 0; i < len(format); i++ {
-		c := format[i]
-		if c == ' ' {
-			s = strings.TrimLeft(s, " \t\n")
-			continue
-		}
-		if c != '%' || i+1 >= len(format) {
-			if s == "" || s[0] != c {
-				return fail, false
-			}
-			s = s[1:]
-			continue
-		}
-		i++
-		for i+1 < len(format) && format[i] == ':' {
-			i++
-		}
-		var good bool
-		switch format[i] {
-		case 'Y':
-			f.y, good = num(9)
-		case 'm':
-			f.m, good = num(2)
-		case 'd', 'e':
-			s = strings.TrimLeft(s, " ")
-			f.d, good = num(2)
-		case 'y':
-			f.y, good = num(2)
-			if f.y < 69 {
-				f.y += 2000
-			} else {
-				f.y += 1900
-			}
-		case 'j':
-			yday, good = num(3)
-		case 'b', 'B', 'h':
-			f.m = rbMonthByName(word())
-			good = f.m != 0
-		case 'a', 'A':
-			good = len(word()) >= 3
-		case 'H', 'k', 'I', 'l':
-			s = strings.TrimLeft(s, " ")
-			f.h, good = num(2)
-		case 'M':
-			f.mi, good = num(2)
-		case 'S':
-			f.s, good = num(2)
-		case 'L', 'N':
-			j := 0
-			for j < len(s) && s[j] >= '0' && s[j] <= '9' {
-				j++
-			}
-			f.ns, good, s = rbDateFracNs(s[:j]), j > 0, s[j:]
-		case 'p', 'P':
-			w := strings.ToLower(strings.ReplaceAll(s[:min(len(s), 4)], ".", ""))
-			good = strings.HasPrefix(w, "am") || strings.HasPrefix(w, "pm")
-			pm, ampm = strings.HasPrefix(w, "pm"), true
-			if good && len(s) >= 4 && s[1] == '.' {
-				s = s[4:]
-			} else if good {
-				s = s[2:]
-			}
-		case 'z', 'Z':
-			j := 0
-			for j < len(s) && strings.IndexByte("+-:0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", s[j]) >= 0 {
-				j++
-			}
-			f.of, good = rbDateZoneOffset(s[:j])
-			f.zone = s[:j]
-			s = s[j:]
-		case 's', 'Q':
-			epoch, good = num(19)
-			hasEpoch = true
-			if format[i] == 's' {
-				epoch *= 1000
-			}
-		case '%':
-			good = s != "" && s[0] == '%'
-			if good {
-				s = s[1:]
-			}
-		}
-		if !good {
-			return fail, false
-		}
-	}
-	if ampm {
-		f.h %= 12
-		if pm {
-			f.h += 12
-		}
-	}
-	if hasEpoch {
-		p := rbDateAt(epoch/1000+rbJDEpoch*86400, epoch%1000*1e6, f.of)
-		t := rbJDTime(p.jd)
-		return rbDateFields{y: t.Year(), m: int(t.Month()), d: t.Day(), h: p.df / 3600, mi: p.df % 3600 / 60, s: p.df % 60, ns: p.sf, of: f.of, zone: f.zone, epoch: true}, true
-	}
-	if yday > 0 {
-		t := time.Date(f.y, 1, yday, 0, 0, 0, 0, time.UTC)
-		if t.Year() != f.y {
-			return fail, false
-		}
-		f.m, f.d = int(t.Month()), t.Day()
-	}
-	return f, true
-}
-
-// rbDateTimeStrptime is DateTime.strptime.
-func rbDateTimeStrptime(s, format string) rbDateParts {
-	f, ok := rbDateStrptimeAll(s, format)
-	if !ok {
-		panic(rbDateInvalid())
-	}
-	return rbDateTimeOf(f.y, f.m, f.d, f.h, f.mi, f.s, f.ns, f.of)
-}
-
 // rbEras are the JIS X 0301 Japanese era codes, most recent first, each with its first Gregorian day and the year it calls 1.
 var rbEras = []struct {
 	y, m, d  int
@@ -753,14 +560,17 @@ func rbJISEraYear(code string, n int) (int, bool) {
 	return 0, false
 }
 
-// rbJISX0301Parse reads a JIS X 0301 date, or falls back to rbDateParse's ISO shape.
-func rbJISX0301Parse(s string) (y, m, d int, ok bool) {
+// rbJISX0301Parse reads a JIS X 0301 date, or an ISO 8601 one.
+func rbJISX0301Parse(s string) rbDateParts {
 	g := rbJISX0301Re.FindStringSubmatch(s)
 	if g == nil {
-		return rbDateParse(s)
+		return rbDateISO8601(s)
 	}
-	y, ok = rbJISEraYear(g[1], rbAtoi(g[2]))
-	return y, rbAtoi(g[3]), rbAtoi(g[4]), ok
+	y, ok := rbJISEraYear(g[1], rbAtoi(g[2]))
+	if !ok {
+		panic(rbDateInvalid())
+	}
+	return rbDateCivil(y, rbAtoi(g[3]), rbAtoi(g[4]))
 }
 
 func (x *DateTime) rbSuccAny() any { return x.Succ_ofDateTime() }

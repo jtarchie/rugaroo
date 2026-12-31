@@ -52,13 +52,7 @@ class Date < Object
   def self.gregorian_leap?(y) = leap?(y)
 
   #: (String) -> Date
-  def self.parse(s) = %x{
-    y, m, d, ok := rbDateParse(string(s))
-    if !ok {
-      panic(rbDateInvalid())
-    }
-    return rbNewDate(rbDateCivil(y, m, d))
-  }
+  def self.parse(s) = %x{ return rbNewDate(rbDateOfFrags(rbDateParseFrags(string(s)))) }
 
   #: (String) -> Date
   def self.iso8601(s) = %x{ return rbNewDate(rbDateISO8601(string(s))) }
@@ -79,22 +73,10 @@ class Date < Object
   def self.rfc822(s) = rfc2822(s)
 
   #: (String) -> Date
-  def self.jisx0301(s) = %x{
-    y, m, d, ok := rbJISX0301Parse(string(s))
-    if !ok {
-      panic(rbDateInvalid())
-    }
-    return rbNewDate(rbDateCivil(y, m, d))
-  }
+  def self.jisx0301(s) = %x{ return rbNewDate(rbJISX0301Parse(string(s))) }
 
   #: (String, ?String) -> Date
-  def self.strptime(s, fmt = "%F") = %x{
-    y, m, d, ok := rbDateStrptime(string(s), string(fmt))
-    if !ok {
-      panic(rbDateInvalid())
-    }
-    return rbNewDate(rbDateCivil(y, m, d))
-  }
+  def self.strptime(s, fmt = "%F") = %x{ return rbNewDate(rbDateStrptime(string(s), string(fmt))) }
 
   #: () -> Integer
   def jd = @jd
@@ -333,7 +315,7 @@ class DateTime < Date
   def self.today = raise(NoMethodError, "undefined method 'today' for class DateTime")
 
   #: (String) -> DateTime
-  def self.parse(s) = %x{ return rbNewDateTime(rbDateTimeParse(string(s), false)) }
+  def self.parse(s) = %x{ return rbNewDateTime(rbDateTimeOfFrags(rbDateParseFrags(string(s)))) }
 
   #: (String) -> DateTime
   def self.iso8601(s) = %x{ return rbNewDateTime(rbDateTimeISO8601(string(s))) }
