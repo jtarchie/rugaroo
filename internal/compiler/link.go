@@ -44,6 +44,7 @@ func (c *Compiler) markFamilies() {
 // overrides (`[]` in a grandchild of Hash): a call on a value typed as the parent then reaches the override, where the
 // container's own method would be called directly.
 func (c *Compiler) addFamilySlots(ctx context.Context) {
+	c.addSetNames(ctx)
 	for _, cls := range slices.Clone(c.classList) {
 		if !cls.family || cls.embedder() == cls {
 			continue
@@ -74,6 +75,22 @@ func (c *Compiler) addFamilySlots(ctx context.Context) {
 				k.msetCache, k.msetIndex = nil, nil
 			}
 		}
+	}
+}
+
+// addSetNames gives a program's direct subclass of Set its own inspect and to_s, `def inspect = super`, which name the
+// class (`#<St: {1}>`): the Set it embeds does not know it (genContainerSuper, decision 632).
+func (c *Compiler) addSetNames(ctx context.Context) {
+	for _, cls := range slices.Clone(c.classList) {
+		if !cls.hashBase || cls.Super == nil || cls.Super.RubyName != "Set" || cls.File == nil || cls.File.isPrelude() {
+			continue
+		}
+		for _, name := range []string{"inspect", "to_s"} {
+			if e := cls.lookup(name); e != nil && e.Owner == cls.Super {
+				c.addForwarder(ctx, pendingAlias{f: cls.File, cls: cls, n: e.M.Node, newName: name}, " = super")
+			}
+		}
+		cls.msetCache, cls.msetIndex = nil, nil
 	}
 }
 

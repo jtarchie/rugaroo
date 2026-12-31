@@ -131,8 +131,8 @@ func (f *fctx) genNew(n parser.Node, cls *Class, args []parser.Node, exprs []exp
 		return f.genCoreBuilt(n, cls, args, block)
 	}
 	init := f.newInit(n, cls, len(args)+len(exprs))
-	if block != nil && init == nil && cls.family && cls.embedder().Super.RubyName == "Hash" {
-		f.errorf(n, "%s.new with a block is not supported: a class of a Hash family drops its default", cls.Name)
+	if len(exprs) == 0 && cls.family && (init == nil || cls.containerOwned(init.Owner)) && f.containerFamilyNew(cls, args, block) {
+		return f.genContainerBuilt(n, cls, args, block)
 	}
 	if cls.isTemplate() {
 		if inst := f.newInstance(n, cls, init, args, exprs, expected); inst != nil {
@@ -524,6 +524,30 @@ func (f *fctx) genCoreBuilt(n parser.Node, cls *Class, args []parser.Node, block
 	f.define(goExpr(tmp), callOf(goExpr(cls.ctorName())))
 	f.emitStmt(f.moveBase(n, cls, goExpr(tmp), args, block))
 	return expr{x: goExpr(tmp), typ: TClass{C: cls}, ctor: cls.family}
+}
+
+// containerFamilyNew: `new` with contents on a class of a Set or Hash family that has no initialize of its own.
+func (f *fctx) containerFamilyNew(cls *Class, args []parser.Node, block parser.Node) bool {
+	base := cls.embedder().Super
+	return (base.RubyName == "Set" || base.RubyName == "Hash") && (len(args) > 0 || block != nil)
+}
+
+// genContainerBuilt is that `new`: the core class's own new builds what the object embeds.
+func (f *fctx) genContainerBuilt(n parser.Node, cls *Class, args []parser.Node, block parser.Node) expr {
+	tmp := f.newTmp()
+	f.define(goExpr(tmp), callOf(goExpr(cls.ctorName())))
+	inner, _ := containerInst(TClass{C: cls})
+	f.fillContainer(n, cls, goExpr(tmp), inner, args, block)
+	return expr{x: goExpr(tmp), typ: TClass{C: cls}, ctor: true}
+}
+
+// fillContainer moves what the Set's or Hash's own new builds from args and block into self, an object of cls.
+func (f *fctx) fillContainer(n parser.Node, cls *Class, self ast.Expr, inner TClass, args []parser.Node, block parser.Node) {
+	loc := n.GetLocation()
+	recv := expr{x: goExpr(classVar(inner.C)), typ: TClass{C: inner.C.meta}, classObj: true}
+	call := &parser.CallNode{Location: loc, Name: "new", Block: block, Arguments: &parser.ArgumentsNode{Location: loc, Arguments: args},
+		Receiver: &exprNode{Node: &parser.ConstantReadNode{Location: loc, Name: inner.C.RubyName}, e: recv}}
+	f.exprStmt(goCall("rbMoveInto", "", embeddedSuper(cls, self), f.coerce(n, f.genExpr(call, inner), inner)))
 }
 
 // buildsMutableBase reports a subclass without its own initialize of a base held by pointer (StringIO, Time, Regexp, an

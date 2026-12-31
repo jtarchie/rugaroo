@@ -413,6 +413,15 @@ class Set < Object
   #: (Set[E] | Array[E]) -> Set[E]
   def ^(o) = (self | o) - (self & o)
 
+  # A subclass's, which MRI's set/subclass_compatible starts from the argument.
+  #: (Set[E] | Array[E]) -> Set[E]
+  def __xor_sub(o)
+    out = Set.new #: Set[E]
+    o.each { |x| out << x unless include?(x) }
+    each { |x| out << x unless o.include?(x) }
+    out
+  end
+
   #: (Set[E]) -> bool
   def subset?(o) = size <= o.size && all? { |x| o.include?(x) }
 
@@ -485,6 +494,10 @@ class Set < Object
     }
     return h
   }
+
+  # A subclass's inspect names it.
+  #: (String) -> String
+  def __inspect_as(name) = "#<#{name}: {#{to_a.map(&:inspect).join(", ")}}>"
 
   #: () -> String
   def inspect = "Set[#{to_a.map(&:inspect).join(", ")}]"
