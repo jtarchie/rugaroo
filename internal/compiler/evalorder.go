@@ -703,12 +703,17 @@ func hasBlock(n parser.Node) bool {
 	})
 }
 
-// emits reports that generating n writes statements ahead of its value.
+// emits reports that generating n writes statements ahead of its value. One that does not compile alone (the `binding`
+// an ERB template's `result` takes) goes by its form.
 func (f *fctx) emits(n parser.Node) bool {
 	var out bool
 	f.probe(func() {
 		mark := f.buf.Len()
-		out = catchCompileError(func() { f.genExpr(n, nil) }) != nil || f.emittedSince(mark)
+		if catchCompileError(func() { f.genExpr(n, nil) }) != nil {
+			out = f.c.factsOf(n).hoists
+			return
+		}
+		out = f.emittedSince(mark)
 	})
 	return out
 }
@@ -728,6 +733,17 @@ func (f *fctx) orderOperands(n parser.Node) func() {
 	}
 	inferring := f.discover || f.pass == 1 || f.c.round
 	var undo []func()
+	putBack := func() {
+		for _, u := range undo {
+			u()
+		}
+	}
+	done := false
+	defer func() {
+		if !done { // a compile error in a later operand unwinds: the next try generates n anew
+			putBack()
+		}
+	}()
 	is, loose := f.pinned(n, ops, inferring)
 	left := false // to pinExprs, and so are the loose ones after it: read ahead alone, they would run before it
 	for k, i := range is {
@@ -752,11 +768,8 @@ func (f *fctx) orderOperands(n parser.Node) func() {
 		op.set(&exprNode{Node: op.node, e: e})
 		undo = append(undo, func() { op.set(op.node) })
 	}
-	return func() {
-		for _, u := range undo {
-			u()
-		}
-	}
+	done = true
+	return putBack
 }
 
 // tempName is a name newTmp makes.
