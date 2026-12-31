@@ -9,6 +9,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 type Enumerator_Map_Any interface{ _ToAny() *Enumerator_Map[any] }
@@ -823,4 +824,22 @@ func (self *Enumerator_FilterMap[E]) rbDyn_keep(b *rbBlockArg, offset Integer) a
 		}
 	}
 	return out
+}
+
+// rbEachlessEnum is to_enum on a value with no each: an Enumerator all the same, which raises when it runs.
+func rbEachlessEnum(v any) *Enumerator[any] {
+	return rbEnumOf(func(func(any) bool) { panic(rbNoMethod("each", v, false)) }, v, "each", func() *Integer { return nil }, nil)
+}
+
+// rbEnumNamed makes e, a to_enum lowered to Enumerator.new, show its receiver, method and arguments.
+func rbEnumNamed[E comparable](e *Enumerator[E], recv any, meth string, args ...any) *Enumerator[E] {
+	if len(args) > 0 {
+		shown := make([]string, len(args))
+		for i, a := range args {
+			shown[i] = string(rbInspect(a))
+		}
+		meth += "(" + strings.Join(shown, ", ") + ")"
+	}
+	e.recv, e.meth = recv, meth
+	return e
 }

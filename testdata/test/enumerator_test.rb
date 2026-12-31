@@ -1560,4 +1560,54 @@ module EnumeratorTests
       assert_equal [[:a, [:a]], [:b, [:b]], [:_alone, [:_alone]]], [:a, :_separator, :b, :_alone].chunk { |x| x }.to_a
     end
   end
+
+  # Blockless iterators and to_enum on typed and untyped receivers (decision 644).
+  class BlocklessTest < Minitest::Test
+    Pt = Struct.new(:x, :y)
+
+    class Bag
+      include Enumerable #[Integer]
+
+      #: () { (Integer) -> void } -> void
+      def each
+        yield 1
+        yield 2
+      end
+
+      #: (Integer) { (Integer) -> void } -> void
+      def walk(n)
+        n.times { |i| yield i }
+      end
+
+      def inspect = "Bag"
+    end
+
+    #: (untyped) -> untyped
+    def u(x) = x
+
+    def test_typed
+      assert_equal [[1], [[1, 2]], [1, 2]], [Set[1].flat_map.to_a, { 1 => 2 }.collect.to_a, Bag.new.collect_concat.to_a]
+      assert_equal "#<Enumerator: Bag:flat_map>", Bag.new.flat_map.inspect
+      assert_equal [1, nil], [{ 1 => 2 }.collect.size, Set[2].find.size]
+      assert_equal [[1], [1]], [[1, 2].take_while.to_a, Bag.new.drop_while.to_a]
+    end
+
+    def test_untyped
+      assert_equal [[1], [[1, 2]], [1, 2], [1, 2]], [u([1]).collect.to_a, u({ 1 => 2 }).flat_map.to_a, u(Pt.new(1, 2)).collect_concat.to_a, u(1..2).flat_map.to_a]
+    end
+
+    def test_to_enum_typed
+      assert_equal "#<Enumerator: [1]:each>", [1].to_enum.inspect
+      assert_equal "#<Enumerator: Bag:walk(2)>", Bag.new.to_enum(:walk, 2).inspect
+      assert_equal [[1, 2], [[1, 2]], [0, 1, 2]], [Pt.new(1, 2).to_enum.to_a, { 1 => 2 }.enum_for.to_a, 3.to_enum(:times).to_a]
+      assert_equal "#<Enumerator: 1.5:each>", 1.5.to_enum.inspect
+      assert_raises(NoMethodError) { "ab".to_enum.to_a }
+    end
+
+    def test_to_enum_untyped
+      assert_equal [[1, 2], [0, 1, 2], [1, 2]], [u(Bag.new).to_enum.to_a, u(Bag.new).to_enum(:walk, 3).to_a, u([1, 2]).to_enum(:map).to_a]
+      assert_equal [["a", "b"], 1, "#<Enumerator: :a:each>"], [u("ab").to_enum(:each_char).to_a, u(Bag.new).to_enum.next, u(:a).to_enum.inspect]
+      assert_raises(NoMethodError) { u(5).enum_for.next }
+    end
+  end
 end

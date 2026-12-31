@@ -431,17 +431,22 @@ func (f *fctx) enumRest(n parser.Node, p Param, args []parser.Node, own bool) ([
 
 // genRecvToEnum is `x.to_enum(:each, :diagonal)` where `x.each(:diagonal)` without a block is already an Enumerator
 // (matrix's `return to_enum :each, which unless block_given?`): that call, which defers the iteration as MRI's to_enum
-// does (decision 414). Any other method keeps to_enum's ordinary dispatch.
+// does (decision 414). A core method's is one too, as is any on an untyped receiver in user code (decision 644). Any other
+// method keeps to_enum's ordinary dispatch.
 func (f *fctx) genRecvToEnum(n *parser.CallNode, expected Type) (expr, bool) {
 	args := callArgs(n)
-	if n.Name != "to_enum" && n.Name != "enum_for" || n.Receiver == nil || isSelf(n.Receiver) || n.Block != nil || len(args) == 0 {
+	if n.Name != "to_enum" && n.Name != "enum_for" || n.Receiver == nil || isSelf(n.Receiver) || n.Block != nil {
 		return expr{}, false
 	}
-	sym, ok := args[0].(*parser.SymbolNode)
-	if !ok || sym.Unescaped.Value == "to_enum" || sym.Unescaped.Value == "enum_for" {
-		return expr{}, false
+	name := "each"
+	if len(args) > 0 {
+		sym, ok := args[0].(*parser.SymbolNode)
+		if !ok || sym.Unescaped.Value == "to_enum" || sym.Unescaped.Value == "enum_for" {
+			return expr{}, false
+		}
+		name = sym.Unescaped.Value
 	}
-	call := &parser.CallNode{Location: n.Location, Receiver: n.Receiver, Name: sym.Unescaped.Value, MessageLoc: n.MessageLoc}
+	call := &parser.CallNode{Location: n.Location, Receiver: n.Receiver, Name: name, MessageLoc: n.MessageLoc}
 	if len(args) > 1 {
 		call.Arguments = &parser.ArgumentsNode{Location: n.Arguments.Location, Arguments: args[1:]}
 	}
@@ -449,15 +454,94 @@ func (f *fctx) genRecvToEnum(n *parser.CallNode, expected Type) (expr, bool) {
 	if f.probeErr(func() { recv = f.genExpr(n.Receiver, nil).typ }) != nil {
 		return expr{}, false
 	}
+	if isAny(recv) && !isUnknown(recv) && !f.lenient() && !f.f.isPrelude() && !f.c.programDefines(n.Name) {
+		return f.anyToEnum(n, call), true
+	}
 	rc, ok := stripOpt(recv).(TClass)
 	if !ok {
 		return expr{}, false
 	}
 	e := rc.C.lookup(call.Name)
-	if e == nil || e.M.Node == nil || e.M.Node.Body == nil || !enumsItself(e.M) {
+	if _, held := recv.(TClass); held && rc.C.lookup(n.Name) == nil && !f.lenient() && f.coreIterator(e) {
+		var t Type
+		if f.probeErr(func() { t = f.genExpr(call, nil).typ }) == nil && isEnumClass(classOf(t)) {
+			return f.genExpr(call, expected), true
+		}
+	}
+	if e == nil && len(args) == 0 && !f.lenient() && !rc.C.IsModule && !rc.C.universal && !isOpt(recv) && rc.C.lookup(n.Name) == nil && rc.C.lookup("method_missing") == nil && !rc.C.descendantDefines("each", true) {
+		return expr{x: goCall("rbEachlessEnum", "", f.coerceToAny(f.genExpr(n.Receiver, nil))), typ: TClass{C: f.c.classes["Enumerator"], Args: []Type{TAny{}}}}, true
+	}
+	if len(args) == 0 || e == nil || e.M.Node == nil || e.M.Node.Body == nil || !enumsItself(e.M) {
 		return expr{}, false
 	}
 	return f.genExpr(call, expected), true
+}
+
+// coreIterator reports e as a core method that must have a block.
+func (f *fctx) coreIterator(e *entry) bool {
+	return e != nil && e.M.File != nil && e.M.File.isPrelude() && e.M.Block != nil && !e.M.Block.Optional
+}
+
+// isEnumClass reports an Enumerator, or a class that prints as one (Enumerator::Map).
+func isEnumClass(k *Class) bool {
+	return k != nil && (k.RubyName == "Enumerator" || k.File != nil && k.File.isPrelude() && k.shownAs == "Enumerator")
+}
+
+// anyToEnum is to_enum on an untyped receiver: call, which has no block, answers the Enumerator; a value without `each`
+// (a String) has one that raises when it runs.
+func (f *fctx) anyToEnum(n *parser.CallNode, call *parser.CallNode) expr {
+	r, out := f.newTmp(), f.newTmp()
+	f.define(goExpr(r), f.coerce(n, f.genExpr(n.Receiver, nil), TAny{}))
+	call.Receiver = &exprNode{Node: n.Receiver, e: expr{x: goExpr(r), typ: TAny{}}}
+	f.varDecl(out, "any", nil)
+	v := f.newTmp()
+	f.openTypeSwitch(v, goCall("rbUnbox", "", goExpr(r)))
+	f.indent++
+	arm := func(head ast.Expr, x func() expr) {
+		f.indent--
+		f.caseClause(head)
+		f.indent++
+		f.assignTo(goExpr(out), f.coerce(n, x(), TAny{}))
+	}
+	for _, k := range f.yieldingClasses(call.Name) {
+		on := *n
+		on.Receiver = &exprNode{Node: n.Receiver, e: expr{x: goExpr(v), typ: TClass{C: k}}}
+		if f.probeErr(func() { f.mustUserToEnum(&on) }) == nil {
+			arm(f.c.goTypeX(TClass{C: k}), func() expr { return f.mustUserToEnum(&on) })
+		}
+	}
+	if call.Name == "each" {
+		arm(leaf("nil, Boolean, Integer, Float, String, Symbol, interface{ Op_cmp(String) Integer }"), func() expr {
+			return expr{x: goCall("any", "", goCall("rbEachlessEnum", "", goExpr(v))), typ: TAny{}}
+		})
+	}
+	arm(nil, func() expr { return f.genExpr(call, nil) })
+	f.indent--
+	f.closeBlock()
+	return expr{x: goExpr(out), typ: TAny{}}
+}
+
+func (f *fctx) mustUserToEnum(n *parser.CallNode) expr {
+	e, ok := f.genUserToEnum(n, nil)
+	if !ok {
+		f.errorf(n, "%s names no method with a block", n.Name)
+	}
+	return e
+}
+
+// yieldingClasses are the program's classes whose own name takes a block, a subclass before the class it is one of.
+func (f *fctx) yieldingClasses(name string) []*Class {
+	var out []*Class
+	for _, k := range f.c.classList {
+		if k.IsModule || k.universal || k.metaOf != nil || !k.isStruct() || len(k.TypeParams) > 0 || k.File == nil || k.File.isPrelude() || k.hashBase {
+			continue
+		}
+		if e := k.lookup(name); e != nil && e.M.Block != nil && e.M.File != nil && !e.M.File.isPrelude() {
+			out = append(out, k)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b *Class) int { return len(b.allAncestors()) - len(a.allAncestors()) })
+	return out
 }
 
 // genUserToEnum is `x.to_enum(:m, args)` (bare: :each) on a user class whose m takes a block: the receiver and
@@ -537,7 +621,15 @@ func (f *fctx) genUserToEnum(n *parser.CallNode, expected Type) (expr, bool) {
 			Parameters: &parser.BlockParametersNode{Location: outerLoc, Parameters: &parser.ParametersNode{Location: outerLoc,
 				Requireds: []parser.Node{&parser.RequiredParameterNode{Location: outerLoc, Name: yv}}}},
 			Body: &parser.StatementsNode{Location: outerLoc, Body: []parser.Node{inner}}}}
-	return f.genExpr(outer, expected), true
+	made := f.genExpr(outer, expected)
+	if c := classOf(made.typ); !f.lenient() && !isOpt(made.typ) && c != nil && c.RubyName == "Enumerator" { // what inspect names
+		shown := []ast.Expr{xOf(made), f.coerceToAny(r), strLit(name)}
+		for _, a := range as {
+			shown = append(shown, f.coerceToAny(a.(*exprNode).e)) //nolint:forcetypeassert // made above
+		}
+		made.x = goCall("rbEnumNamed", "", shown...)
+	}
+	return made, true
 }
 
 // enumsItself reports m's body answering an Enumerator of m itself without a block (`return to_enum(:each) unless block_given?`).
