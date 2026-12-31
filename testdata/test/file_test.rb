@@ -1,6 +1,8 @@
 # rbs_inline: enabled
 
 require "minitest/autorun"
+require "pathname"
+require "tempfile"
 require "tmpdir"
 
 module FileTests
@@ -283,6 +285,17 @@ module FileTests
       assert_equal [Errno::EINVAL, Errno::EEXIST], [refused { File.write(path, "x", -1) }, refused { File.write(path, "x", mode: "wx") }]
     ensure
       File.delete(path) if path
+    end
+  end
+
+  class PathnameWriteOptionsTest < Minitest::Test
+    def test_write
+      Tempfile.create("rugaroo_pathname") do |t|
+        f = Pathname.new(t.path)
+        assert_equal [5, 2], [f.write("hello"), f.write(" x", mode: "a")]
+        assert_equal [1, "Jello x"], [f.write("J", 0), f.read]
+        assert_equal [1, "JQllo x"], [f.write("Q", 1, mode: "r+"), f.read]
+      end
     end
   end
 end

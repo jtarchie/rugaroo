@@ -274,7 +274,10 @@ class Array < Object
 
   # Removes what it answers.
   #: (Integer) -> E?
-  def slice!(i) = delete_at(i)
+  def slice!(i)
+    __check_frozen
+    delete_at(i)
+  end
 
   # kramdown's `@warnings.slice!(0...n)`.
   #: (Range[Integer]) -> Array[E]?
@@ -816,6 +819,15 @@ class Array < Object
   #: (Integer?, Integer?) { (Integer) -> E } -> self
   def __fill_2_block(start, len, &blk) = __fill_by(start, len, &blk)
 
+  # Grows to n elements, as a write past the end does: with nil, or decision 7's zero.
+  #: (Integer) -> void
+  def __pad(n) = %x{
+    if int(n) > len(self.s) {
+      rbCheckPad(int(n))
+      self.s = append(self.s, make([]E, int(n)-len(self.s))...)
+    }
+  }
+
   # fill's span, as MRI clamps it: a start counted from the end, nil for 0 (or to the end), a range's ends; past the end grows the array
   #: (Integer | Range[Integer] | nil, Integer?) { (Integer) -> E } -> self
   def __fill_by(at, len)
@@ -831,6 +843,8 @@ class Array < Object
       start = 0 if start < 0
       count = len || n - start
     end
+    __check_frozen
+    __pad(start) if count == 0
     i = start
     while i < start + count
       self[i] = yield(i)
@@ -1141,6 +1155,9 @@ class Array < Object
     self.s = self.s[:0]
     return self
   }
+
+  #: (E) { (E) -> E? } -> E?
+  def __delete_block(v) = include?(v) ? delete(v) : yield(v)
 
   #: (E) -> E?
   def delete(v) = %x{

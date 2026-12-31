@@ -81,6 +81,7 @@ type fctx struct {
 	locals           map[localKey]*localInfo
 	refined          map[localKey]Type        // `x = []`/`{}` typed by what is put in it (analyze)
 	nilReads         map[localKey]bool        // locals the first pass read while they held only nil (#309)
+	nilFlows         [][2]localKey            // of those reads, the ones a loop or a multiple assignment stored: the local read, the local written
 	laterTyped       map[localKey]Type        // and what they were given further on: a loop's next turn reads that
 	openArgs         map[int]localKey         // an open literal passed as a memo (`each_with_object({})`): its offset -> the block param it binds (decision 344)
 	convs            map[int]bool             // pass 1's rbAs/OptOf conversion sites, by offset
@@ -771,7 +772,7 @@ func (f *fctx) emitExprStmt(n parser.Node, e expr) {
 		*parser.LocalVariableOperatorWriteNode, *parser.InstanceVariableOperatorWriteNode,
 		*parser.CallOperatorWriteNode, *parser.CallOrWriteNode, *parser.IndexOrWriteNode, *parser.IndexOperatorWriteNode,
 		*parser.CallAndWriteNode, *parser.IndexAndWriteNode:
-		if e.stmt || endsCall(e) && !e.assert && (e.typ == nil || !srcHasPrefix(e.x, f.c.goType(e.typ)+"(")) { // a conversion is no statement
+		if e.stmt || endsCall(e) && !e.assert && (e.typ == nil || !srcHasPrefix(e.x, f.c.goType(e.typ)+"(")) && !srcHasPrefix(e.x, "Float(") { // a conversion is no statement
 			f.exprStmt(nodeOf(e))
 			return
 		}

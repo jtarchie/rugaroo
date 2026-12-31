@@ -163,3 +163,7 @@ s.compare_by_identity
 # error: main.rb:3: Integer where [Symbol, Integer] is expected
 h = { a: 1 } #: Hash[Symbol, Integer]
 p h.chain([1]).to_a
+-- count_of_a_symbol_in_a_hash.rb --
+# error: main.rb:3: Symbol where
+r = { a: 1 }
+p r.count(:a)

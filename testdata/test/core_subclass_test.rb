@@ -382,4 +382,130 @@ module CoreSubclassTests
       assert_raises(KeyError) { h.fetch_values("B") }
     end
   end
+
+  # A Set subclass names itself, and what makes a new Set from it makes one of its class.
+  class SetSubclassTest < Minitest::Test
+    class Tags < Set; end
+    class Shouted < Tags; end
+
+    class Marked < Set
+      def inspect = "m#{super}"
+    end
+
+    def test_inspect_names_the_class
+      assert_equal "#<CoreSubclassTests::SetSubclassTest::Tags: {1}>", Tags.new([1]).inspect
+      assert_equal "#<CoreSubclassTests::SetSubclassTest::Tags: {}>", Tags[].to_s
+      assert_equal "#<CoreSubclassTests::SetSubclassTest::Shouted: {:a}>", Shouted.new([:a]).inspect
+      assert_equal "m#<CoreSubclassTests::SetSubclassTest::Marked: {1}>", Marked.new([1]).inspect
+      assert_equal "#<CoreSubclassTests::SetSubclassTest::Marked: {1}>", Marked.new([1]).to_s
+    end
+
+    def test_operators_keep_the_class
+      a = Tags.new([1, 2])
+      assert_equal [Tags] * 8, [a | [3], a + [3], a.union([3]), a & [1], a.intersection([1]), a - [1], a.difference([1]), a ^ [2, 3]].map(&:class)
+      assert_equal [[1, 2, 3], [1], [2]], [(a | [3]).to_a, (a & [1]).to_a, (a - [1]).to_a]
+      assert_equal [3, 1], (a ^ [2, 3]).to_a
+      assert_equal [1, 3], (Set[1, 2] ^ [2, 3]).to_a
+    end
+  end
+
+  # A mutator that answers the receiver, or nil, answers the object itself.
+  class BangSelfTest < Minitest::Test
+    class Tags < Set; end
+    class Counts < Hash; end
+    class List < Array; end
+
+    def test_self_or_nil
+      s = Tags.new([1, 2, 3])
+      assert_same s, s.filter! { |x| x > 1 }
+      assert_same s, s.reject! { |x| x > 2 }
+      assert_same s, s.add?(9)
+      assert_same s, s.delete?(9)
+      assert_equal [nil, nil], [s.add?(2), s.select! { |_x| true }]
+      h = Counts.new
+      h[:a] = 1
+      assert_nil(h.reject! { |_k, _v| false })
+      assert_same h, h.select! { |_k, _v| false }
+      a = List.new
+      a << 1 << 1
+      assert_same a, a.uniq!
+      assert_nil a.uniq!
+    end
+  end
+
+  # `super(...)` in initialize of a Set, Hash or Range subclass gives the core class its contents.
+  class ContainerSuperTest < Minitest::Test
+    class Given < Set
+      def initialize(items) = super
+    end
+
+    class Splat < Set
+      def initialize(*args) = super
+    end
+
+    class Mapped < Set
+      def initialize(items)
+        super(items) { |x| x + 1 }
+      end
+    end
+
+    class Filled < Set
+      def initialize(items)
+        super()
+        items.each { |x| add(x) }
+      end
+    end
+
+    class Base < Set
+      def initialize(items)
+        super(items)
+      end
+    end
+
+    class Both < Base
+      def initialize(a, b)
+        super(a + b)
+      end
+    end
+
+    class Counts < Hash
+      def initialize(start)
+        super(start)
+        self[:x] += 1
+      end
+    end
+
+    class Lists < Hash
+      def initialize
+        super { |h, k| h[k] = [] }
+      end
+    end
+
+    class Span < Range
+      def initialize(a, b) = super
+    end
+
+    class Plain < Hash; end
+    class Plainer < Plain; end
+
+    def test_new_of_a_class_two_levels_down
+      assert_equal [3, 4, 0], [Plainer.new(3)[1], Plain.new { |_h, _k| 4 }[1], Plainer.new.size]
+    end
+
+    def test_set
+      assert_equal [[1, 2], [3], [2], [4], [5, 6]], [Given.new([1, 2]).to_a, Splat.new([3]).to_a, Mapped.new([1]).to_a, Filled.new([4]).to_a, Both.new([5], [6]).to_a]
+    end
+
+    def test_hash
+      c = Counts.new(5)
+      assert_equal [6, 5], [c[:x], c[:y]]
+      l = Lists.new
+      l[:a] << 1
+      assert_equal [[1], [:a]], [l[:a], l.keys]
+    end
+
+    def test_range
+      assert_equal [5, 6, 7], Span.new(5, 7).to_a
+    end
+  end
 end

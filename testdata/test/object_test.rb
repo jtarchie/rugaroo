@@ -9174,4 +9174,86 @@ module ObjectTests
       assert_equal ["class help", "runhelp"], [Tool.help, Tool.new.call]
     end
   end
+
+  # MRI's Comparable#== calls `<=>` with any object, and rescues nothing
+  class ComparableForeignTest < Minitest::Test
+    class CmpCard
+      include Comparable
+
+      attr_reader :cmp_rank #: Integer
+
+      #: (Integer) -> void
+      def initialize(rank) = @cmp_rank = rank
+
+      def <=>(other) = cmp_rank <=> other.cmp_rank
+    end
+
+    class CmpJoker < CmpCard
+    end
+
+    class CmpGuarded
+      include Comparable
+
+      attr_reader :cmp_size #: Integer
+
+      #: (Integer) -> void
+      def initialize(size) = @cmp_size = size
+
+      def <=>(other)
+        return nil unless other.is_a?(CmpGuarded)
+
+        cmp_size <=> other.cmp_size
+      end
+    end
+
+    class CmpText
+      include Comparable
+
+      attr_reader :cmp_text #: String
+
+      #: (String) -> void
+      def initialize(text) = @cmp_text = text
+
+      #: (untyped) -> Integer?
+      def <=>(other)
+        case other
+        when CmpText then cmp_text <=> other.cmp_text
+        when String then cmp_text <=> other
+        end
+      end
+    end
+
+    #: () { () -> untyped } -> String
+    def cmp_error
+      yield
+      "none"
+    rescue NoMethodError => e
+      e.message
+    end
+
+    def test_an_object_without_the_method_raises
+      c = CmpCard.new(1)
+      assert_equal "undefined method 'cmp_rank' for nil", cmp_error { c == nil }
+      assert_equal "undefined method 'cmp_rank' for an instance of Integer", cmp_error { c == 3 }
+      assert_equal "undefined method 'cmp_rank' for nil", cmp_error { c != nil }
+      assert_equal "none", cmp_error { c == CmpCard.new(2) }
+    end
+
+    def test_a_guard_answers_false
+      g = CmpGuarded.new(1)
+      assert_equal [false, false, true], [g == nil, g == 3, g == CmpGuarded.new(1)]
+    end
+
+    def test_a_comparison_that_takes_another_class
+      t = CmpText.new("1")
+      assert_equal [true, false, false, false], [t == "1", t == "2", t == nil, "1" == t]
+    end
+
+    def test_a_subclass_compares_by_its_superclass
+      a = CmpJoker.new(1)
+      b = CmpJoker.new(2)
+      assert_equal [true, false, true, true], [a < b, a == b, a == CmpCard.new(1), a == CmpJoker.new(1)]
+      assert_equal 1, a.clamp(a, b).cmp_rank
+    end
+  end
 end

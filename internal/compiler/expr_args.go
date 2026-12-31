@@ -151,6 +151,9 @@ func (f *fctx) genArgs(n parser.Node, m *Method, env map[string]Type, args []par
 		a = f.truncFloat(m, p, env, a)
 		unify(p.Type, a.typ, env)
 		f.bindGemUnbound(m, env, p.Type)
+		if _, bare := p.Type.(TVar); (holdsAny(a.typ) || isTuple(a.typ)) && !bare { // `[].product(x)` with x untyped, `xs.zip([1, "a"])`: an Array of anything
+			bindUntyped(m, env, p.Type)
+		}
 		prev := f.nilArg
 		f.nilArg = nilCall{m: call.m, recv: call.recv, param: p.Type}
 		defer func() { f.nilArg = prev }()
@@ -1076,6 +1079,11 @@ var opBases = func() map[string]bool {
 // blockOverload is a call with a block to a method that takes none: `__name_block`, `__name_<count>_block`, or a
 // `__name_<count>` that takes the block.
 func blockOverload(owner *Class, name string, nargs int) *entry {
+	if r := owner.lookup(name + strconv.Itoa(nargs) + "_block"); r != nil && nargs > 1 {
+		if one := owner.lookup(name + "block"); one != nil && len(one.M.Params) == 1 && !one.M.Params[0].Rest {
+			return r // `h.merge(a, b) { }`, where `__merge_block` takes one
+		}
+	}
 	if r := owner.lookup(name + "block"); r != nil && (nargs == 0 || len(r.M.Params) > 0) {
 		return r // `xs.sum { |x| x.price }`; not `xs.sum(10) { }`, which is `__sum_1_block`
 	}

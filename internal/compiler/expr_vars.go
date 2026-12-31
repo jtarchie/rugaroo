@@ -84,9 +84,7 @@ func (f *fctx) genIvarWrite1(n *parser.InstanceVariableWriteNode) expr {
 	if ann == nil {
 		f.joinIvar(iv, val, n.Value)
 	}
-	if f.discover && f.lenient() && !fitsValue(val, iv.Type) && !isAny(val.typ) && !isVoid(val.typ) {
-		f.widenGemIvar(n, iv, val.typ)
-	}
+	f.widenGemIvar(n, iv, val)
 	if !fitsValue(val, iv.Type) && (!f.lenient() || !isAny(val.typ)) { // a gem's `@v = T.let(v, T.untyped)` converts where it lands (decision 225)
 		f.errorf(n, "cannot assign %s to %s, which is %s%s", val.typ, n.Name, iv.Type, noJoinReason(iv, val.typ))
 	}
@@ -101,7 +99,11 @@ func (f *fctx) genIvarWrite1(n *parser.InstanceVariableWriteNode) expr {
 
 // widenGemIvar makes a gem's ivar hold one more write's type, as a user's (joinIvar), else untyped: a Symbol the gem
 // stores and the Float the program's `obj.x = 3.5` does (decision 644).
-func (f *fctx) widenGemIvar(n parser.Node, iv *Ivar, t Type) {
+func (f *fctx) widenGemIvar(n parser.Node, iv *Ivar, val expr) {
+	if !f.discover || !f.lenient() || fitsValue(val, iv.Type) || isAny(val.typ) || isVoid(val.typ) {
+		return
+	}
+	t := val.typ
 	if j, ok := join(iv.Type, t); ok && !isAny(j) {
 		iv.Type = j
 		return
@@ -129,6 +131,9 @@ func (f *fctx) joinIvar(iv *Ivar, val expr, value parser.Node) {
 		}
 		iv.Type = t
 		return
+	}
+	if f.m != nil && f.m.valueGen && f.m.attrWriter && (isNil(val.typ) || isOpt(val.typ)) { // `pt.x = nil`: a member typed from its uses may be nil (decision 358)
+		iv.Type = optOf(iv.Type)
 	}
 	if fitsValue(val, iv.Type) {
 		return
@@ -210,8 +215,12 @@ func (f *fctx) uncalledWriter(n *parser.InstanceVariableWriteNode) bool {
 	if f.m == nil || !f.m.attrWriter || len(f.m.Params) != 1 || !f.m.Params[0].UncalledWriter {
 		return false
 	}
-	if _, ok := n.Value.(*parser.LocalVariableReadNode); !ok || !f.lenient() && f.c.writerReachable(f.m.Name) { // a gem's is marked only when the solve saw nothing reach it (decision 643)
+	known := f.lenient() || f.m.Params[0].NilWriter // a gem's is marked only when the solve saw nothing reach it (decision 643)
+	if _, ok := n.Value.(*parser.LocalVariableReadNode); !ok || !known && f.c.writerReachable(f.m.Name) {
 		return false
+	}
+	if iv := f.c.findIvar(f.owner, n.Name); iv != nil && f.m.valueGen && f.m.Params[0].NilWriter {
+		iv.Type = optOf(iv.Type)
 	}
 	if f.c.uncalledWriters == nil {
 		f.c.uncalledWriters = map[*Method]ivarKey{}

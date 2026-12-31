@@ -106,9 +106,9 @@ class Regexp < Object
 
   # match?(s, pos): whether a match starts at or after character pos.
   #: (String, Integer) -> bool
-  def __match_q_2(s, pos) = !__match_2(s, pos).nil?
+  def __match_q_2(s, pos) = pos <= s.size && !__match_2(s, pos).nil?
 
-  # The first match starting at or after character pos (negative counts from the end), with the whole String as context.
+  # The first match starting at or after character pos (negative counts from the end, one past the end is the end), with the whole String as context.
   #: (String, Integer) -> MatchData?
   def __match_2(s, pos) = %x{
     str := string(s)
@@ -121,10 +121,10 @@ class Regexp < Object
     if pos < 0 {
       pos += n
     }
-    if pos < 0 || pos > n {
+    if pos < 0 {
       return nil
     }
-    from, _ := rbCharOffset(str, int(pos))
+    from, _ := rbCharOffset(str, int(min(pos, n)))
     var loc []int
     if len(self.src) > 1 && self.src[0] == 92 && self.src[1] == 'G' { // a leading backslash-G is pos itself: the text from there, searched from its start (decision 444)
       if rbValidUTF8(str) { // so is its suffix: rbFindLoc would validate it and cache that, per call, over the whole String's index (decision 483)
@@ -684,6 +684,10 @@ class String
     return rbScanLocs(self, rbFindAll(re, string(self), -1))
   }
 
+  # A String pattern is matched as it is written.
+  #: (String) -> Array[String]
+  def __scan_string(pat) = scan(__pattern(pat))
+
   # scan where the pattern is known only at run time (a gem's untyped receiver, decision 331): each match, or each
   # match's groups when the pattern has them, as MRI decides. A String is matched as it is (rubocop's `@source.scan('*')`).
   #: (untyped) -> untyped
@@ -696,8 +700,9 @@ class String
   def __pattern(pat) = %x{ return rbPattern(pat) }
 
   # The block form: the same values, yielded; self after.
-  #: (Regexp) { (untyped) -> untyped } -> String
-  def __scan_block(re)
+  #: (Regexp | String) { (untyped) -> untyped } -> String
+  def __scan_block(pat)
+    re = __pattern(pat)
     if re.__groups?
       __scan_groups(re).each { |g| yield g }
     else
@@ -710,8 +715,9 @@ class String
   def __scan_groups(re) = %x{ return rbScanGroupLocs(self, rbFindAll(re, string(self), -1)) }
 
   # Each match's MatchData: `str.to_enum(:scan, re).map { Regexp.last_match }`, which the compiler rewrites (decision 444).
-  #: (Regexp) -> Array[MatchData]
-  def __scan_matches(re) = %x{
+  #: (Regexp | String) -> Array[MatchData]
+  def __scan_matches(pat) = %x{
+    re := rbPattern(pat)
     s := string(self)
     out := &Array[*MatchData]{}
     for _, loc := range rbFindAll(re, s, -1) {
@@ -791,6 +797,12 @@ class Symbol
 
   #: (Regexp) -> bool
   def match?(re) = re.match?(name)
+
+  #: (Regexp, Integer) -> MatchData?
+  def __match_2(re, pos) = re.match(name, pos)
+
+  #: (Regexp, Integer) -> bool
+  def __match_q_2(re, pos) = re.match?(name, pos)
 
   #: (Regexp, ?untyped) -> String?
   def __idx_regexp(re, n = 0) = name.__idx_regexp(re, n)
