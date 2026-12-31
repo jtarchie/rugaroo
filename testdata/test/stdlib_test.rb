@@ -1176,6 +1176,49 @@ module StdlibTests
       assert ok
     end
 
+    #: (String, ?in: String?) -> String
+    def time_text(s, in: nil)
+      t = Time.new(s, in:)
+      "#{t.inspect} #{t.utc_offset}"
+    rescue ArgumentError => e
+      e.message
+    end
+
+    # Every part is checked, as MRI's parser does: a month of 13 is not next January.
+    def test_time_new_from_string_ranges
+      rows = {
+        "2024-13-01 00:00:00Z" => "mon out of range", "2024-00-01 00:00:00Z" => "mon out of range",
+        "2024-01-32 00:00:00Z" => "mday out of range", "2024-01-00 00:00:00Z" => "mday out of range",
+        "2024-01-01 25:00:00Z" => "hour out of range", "2024-01-01 24:01:00Z" => "min out of range",
+        "2024-01-01 24:00:01Z" => "sec out of range", "2024-01-01 23:60:00Z" => "min out of range",
+        "2024-01-01 23:59:61Z" => "sec out of range", "2024-02-30 00:00:00 +09" => "2024-03-01 00:00:00 +0900 32400",
+        "2024-01-01 24:00:00 +09" => "2024-01-02 00:00:00 +0900 32400", "2024-01-01 00:00:00 +24:00" => "utc_offset out of range",
+        "2024-13-01 25:00:00Z" => "mon out of range"
+      }
+      rows.each { |s, want| assert_equal want, time_text(s) }
+    end
+
+    def test_time_new_from_string_shapes
+      zone = '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: '
+      rows = {
+        "2024-01-01 00:00:00 " => 'can\'t parse: "2024-01-01 00:00:00 "', " 2024-01-01 00:00:00" => 'can\'t parse: " 2024-01-01 00:00:00"',
+        "2024-01-01 00:00:00\n" => 'can\'t parse: "2024-01-01 00:00:00\n"', "2024 x " => 'can\'t parse: "2024 x "', "" => 'can\'t parse: ""',
+        "2024/01/01 00:00:00" => "can't parse at: 00:00:00", "99" => "year must be 4 or more digits: 99",
+        "2024-01" => "no time information", "2024-01-02" => "no time information", "2024-01-02 03" => "missing min part: 03",
+        "2024-01-02 03:04" => "missing sec part: 03:04", "2024-01-02 03.5" => "fraction hour is not supported: 03.",
+        "2024-01-02 03:04:05." => "subsecond expected after dot: 03:04:05.",
+        "2024-1-01 00:00:00" => "two digits mon is expected after '-': -1-01 00:00", "2024-001-01" => "two digits mon is expected after '-': -001-01",
+        "2024-01-1 00:00:00" => "two digits mday is expected after '-': -1 00:00:00", "2024-01-01 0:00:00" => "two digits hour is expected:  0:00:00",
+        "2024-01-01 00:0:00" => "two digits min is expected after ':': :0:00", "2024-01-01 00:00:000" => "two digits sec is expected after ':': :000",
+        "2024-01-01 00:00:00 x" => "#{zone}x", "2024-01-01 00:00:00 +09:60" => "#{zone}+09:60", "2024-01-01  00:00:00" => "#{zone}00:00:00"
+      }
+      rows.each { |s, want| assert_equal want, time_text(s) }
+      assert_equal ["2024-01-01 00:00:00 UTC 0", "2024-01-01 00:00:00 +0100 3600", "2024-01-01 00:00:00 UTC 0"], [time_text("2024 UTC"), time_text("2024-01-01 00:00:00 A"), time_text("2024-01-01 -00:00")]
+      assert_equal ["-2024-01-01 00:00:00 UTC 0", "2024-01-01 00:00:00 +0900 32400"], [time_text("-2024-01-01 00:00:00Z"), time_text("2024-01-01 00:00:00 +09", in: "+05:00")]
+      assert_equal ["2024-01-01 00:00:00 +0500 18000", "#{zone}x"], [time_text("2024-01-01 00:00:00", in: "+05:00"), time_text("2024-01-01 00:00:00", in: "x")]
+      assert_equal "2024-01-01 00:00:00 +090030 32430", time_text("2024-01-01 00:00:00 +09:00:30")
+    end
+
     def test_env_tz
       old = ENV["TZ"]
       got = ["JST-9", "PST8", "Europe/Paris", "America/New_York", "CST6:30", "hello-foo"].map do |tz|
