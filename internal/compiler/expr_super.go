@@ -132,6 +132,11 @@ func (f *fctx) genSuper(n parser.Node, args *parser.ArgumentsNode, forwarding bo
 			}
 		}
 	}
+	if f.m.Name == "initialize" && e.M.File.isPrelude() && !f.f.isPrelude() && len(sargs) <= 2 {
+		if ec := f.c.errnoClass(f.owner); ec != nil { // an Errno subclass's own initialize: MRI's text goes first here (decision 370)
+			sargs = f.sysMessageArgs(n, ec, sargs)
+		}
+	}
 	env := map[string]Type{}
 	for k, v := range e.Env {
 		env[k] = v

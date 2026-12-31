@@ -85,6 +85,9 @@ func (c *Compiler) emitSynth(m *Method) {
 	var body ast.Expr = goCall("String", "", strLit(cls.displayName()))
 	if m.Name == "new" {
 		body = goExpr(cls.ctorName() + "(" + c.argNames(m) + ")")
+		if ec := c.errnoClass(cls); ec != nil && c.coreInit(cls) { // `klass.new(msg)` with klass held in a value (decision 370)
+			body = goCall(cls.ctorName(), "", sysMessageCall(ec, goExpr(c.argNames(m))))
+		}
 		if cls.isPerRun {
 			body = goExpr("New" + cls.Name + "In(" + strings.TrimSuffix("self, "+c.argNames(m), ", ") + ")") // the object remembers this class object (decision 259)
 		}

@@ -1675,7 +1675,7 @@ class Dir < Object
     }
     err := os.Mkdir(string(path), fm) //nolint:gosec // MRI's mode; the umask applies
     if err != nil {
-      panic(rbSysErr(err, "rb_dir_s_mkdir", string(path)))
+      panic(rbSysErr(err, "dir_s_mkdir", string(path)))
     }
     return 0
   }

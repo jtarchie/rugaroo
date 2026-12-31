@@ -165,8 +165,9 @@ class EOFError < IOError; end
 class SystemCallError < StandardError
   # @rbs @__errno: Integer?
 
-  # `SystemCallError.new(msg, errno)`: that errno, MRI's text for it first (decision 370); `Errno::X.new(msg, location)`
-  # is genNew's (sysErrorArgs).
+  # `SystemCallError.new(msg, errno)` of a class held in a value: that errno, MRI's text for it first (decision 370).
+  # ponytail: a SystemCallError where one written out is the errno's class (genNew's sysErrorNew); picking it here would
+  # keep every Errno class in each program with a dynamic `new`.
   #: (String?, untyped) -> SystemCallError
   def self.__new_2(message, arg) = %x{
     e := NewSystemCallError(nil)

@@ -36,7 +36,7 @@ func (f *fctx) genRaise(n *parser.CallNode) expr {
 		cls := f.classRef(args[0])
 		if c, ok := args[0].(*parser.CallNode); ok && cls == nil && c.Name == "class" && c.Receiver != nil && c.Arguments == nil {
 			// `raise e.class, msg` (rack's re-raise): a copy of e with msg, as Exception#exception(msg) makes
-			val = f.genMethodCall(n, f.genExpr(c.Receiver, nil), "exception", args[1:2], nil)
+			val = f.raiseSameClass(n, f.genExpr(c.Receiver, nil), args[1])
 			if cl := classOf(val.typ); !isAny(val.typ) && (cl == nil || !cl.isSubclassOf(exc)) {
 				f.errorf(args[0], "raise %s: not an exception", val.typ)
 			}
@@ -59,7 +59,7 @@ func (f *fctx) genRaise(n *parser.CallNode) expr {
 			if !cls.isSubclassOf(exc) {
 				f.errorf(args[0], "%s is not an exception class", cls.RubyName)
 			}
-			val = f.genNew(n, cls, nil, []expr{f.looseCopy(args[1], f.raiseMessage(cls, args[1]))}, nil, nil)
+			val = f.raiseNew(n, cls, f.looseCopy(args[1], f.raiseMessage(cls, args[1])))
 		}
 		if len(args) == 3 { // `raise C, msg, backtrace`
 			tmp := f.newTmp()
@@ -71,6 +71,33 @@ func (f *fctx) genRaise(n *parser.CallNode) expr {
 		f.errorf(n, "raise with %d arguments is not supported", len(args))
 	}
 	return expr{x: goCall("panic", "", f.withCause(val.x)), typ: TVoid{}, stmt: true, noreturn: true}
+}
+
+// raiseSameClass is `raise e.class, msg`: a copy of e with msg, an Errno class's with MRI's text first.
+func (f *fctx) raiseSameClass(n parser.Node, e expr, msg parser.Node) expr {
+	cls, sce, str := classOf(e.typ), f.c.classes["SystemCallError"], f.cls("String")
+	if cls == nil || sce == nil || f.f.isPrelude() || !cls.isSubclassOf(sce) && !sce.isSubclassOf(cls) {
+		return f.genMethodCall(n, e, "exception", []parser.Node{msg}, nil)
+	}
+	tmp := f.newTmp()
+	f.define(goExpr(tmp), nodeOf(e))
+	e.x = goExpr(tmp)
+	m := f.coerce(msg, f.genExpr(msg, str), TOpt{Elem: str})
+	text := &exprNode{Node: msg, e: expr{x: &ast.StarExpr{X: callOf(ast.NewIdent("rbSysMessage"), goExpr(tmp), m)}, typ: str}}
+	return f.genMethodCall(n, e, "exception", []parser.Node{text}, nil)
+}
+
+// raiseNew is the exception `raise cls` or `raise cls, msg` builds, an Errno class's with MRI's text first (decision 370).
+func (f *fctx) raiseNew(n parser.Node, cls *Class, msg ...expr) expr {
+	if ec := f.c.errnoClass(cls); ec != nil && !f.f.isPrelude() && f.c.coreInit(cls) {
+		str := TOpt{Elem: f.cls("String")}
+		m := ast.Expr(leaf("nil"))
+		if len(msg) > 0 {
+			m = f.coerce(n, msg[0], str)
+		}
+		msg = []expr{{x: sysMessageCall(ec, m), typ: str}}
+	}
+	return f.genNew(n, cls, nil, append([]expr{}, msg...), nil, nil)
 }
 
 // raiseMessage is `raise cls, arg`'s message: for `raise LoadError, e` e's to_s, which message asks for in MRI.
@@ -98,7 +125,7 @@ func (f *fctx) raiseOne(n, arg parser.Node, exc *Class) expr {
 		if !cls.isSubclassOf(exc) {
 			f.errorf(arg, "%s is not an exception class", cls.RubyName)
 		}
-		return f.genNew(n, cls, nil, []expr{}, nil, nil)
+		return f.raiseNew(n, cls)
 	}
 	a := f.genExpr(arg, nil)
 	if isClass(a.typ, "String") {

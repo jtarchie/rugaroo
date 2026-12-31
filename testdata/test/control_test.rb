@@ -6143,6 +6143,79 @@ module ControlTests
       assert_equal "No such file or directory @ rb_sysopen - /nonexistent/control_zz", msg
     end
 
+    # decision 370: `raise Errno::X, msg` puts the system's text first, as `Errno::X.new(msg)` does
+    def test_raise_errno_message
+      opt = [1].empty? ? nil : "opt"
+      got = [
+        -> { raise Errno::ENOENT, "config.yml" }, -> { raise Errno::EPIPE }, -> { raise Errno::EACCES, "x", ["a:1"] },
+        -> { raise Errno::ENOENT, nil }, -> { fail Errno::EEXIST, opt }, -> { raise Errno::ENOENT.new("a"), "b" },
+        -> { raise Errno::EINVAL, "c", cause: nil }, -> { raise Errno::ENOENT.new("a", "loc") }
+      ].map do |f|
+        f.call.to_s
+      rescue SystemCallError => e
+        e.message
+      end
+      assert_equal ["No such file or directory - config.yml", "Broken pipe", "Permission denied - x", "No such file or directory",
+                    "File exists - opt", "b", "Invalid argument - c", "No such file or directory @ loc - a"], got
+      errs = [Errno::EPIPE, Errno::EINVAL].map { |k| k.new("held") }
+      assert_equal ["Broken pipe - held", "Invalid argument - held"], errs.map(&:message)
+      again = begin
+        raise Errno::EPIPE, "first"
+      rescue SystemCallError => e
+        begin
+          raise e.class, "second"
+        rescue SystemCallError => e2
+          e2.message
+        end
+      end
+      assert_equal "Broken pipe - second", again
+    end
+
+    class Gone < Errno::ENOENT; end
+
+    class GoneFile < Errno::ENOENT
+      def initialize(name, size)
+        @size = size
+        super("file #{name}")
+      end
+      attr_reader :size
+    end
+
+    class GoneDefault < Errno::ENOENT
+      def initialize(msg = "nothing") = super
+    end
+
+    def test_errno_subclasses
+      g = GoneFile.new("a", 3)
+      assert_equal ["No such file or directory - file a", 2, 3], [g.message, g.errno, g.size]
+      got = [-> { raise Gone, "x" }, -> { raise Gone }, -> { raise GoneDefault }, -> { raise GoneDefault, "z" }].map do |f|
+        f.call.to_s
+      rescue Errno::ENOENT => e
+        "#{e.message} #{e.errno}"
+      end
+      assert_equal ["No such file or directory - x 2", "No such file or directory 2", "No such file or directory - nothing 2",
+                    "No such file or directory - z 2"], got
+    end
+
+    def test_system_call_error_new
+      num = [:a, 2].last
+      errs = [SystemCallError.new("x"), SystemCallError.new(nil), SystemCallError.new("x", 2), SystemCallError.new(nil, 13),
+              SystemCallError.new(2), SystemCallError.new("x", 2, "loc"), SystemCallError.new(nil, nil), SystemCallError.new(num)]
+      assert_equal ["unknown error - x", "unknown error", "No such file or directory - x", "Permission denied", "No such file or directory",
+                    "No such file or directory @ loc - x", "unknown error", "No such file or directory"], errs.map(&:message)
+      assert_equal [nil, nil, 2, 13, 2, 2, nil, 2], errs.map(&:errno)
+      assert_equal [SystemCallError, SystemCallError, Errno::ENOENT, Errno::EACCES, Errno::ENOENT, Errno::ENOENT, SystemCallError, Errno::ENOENT],
+                   errs.map(&:class)
+      odd = SystemCallError.new("x", 99_999)
+      assert_equal [SystemCallError, 99_999, true], [odd.class, odd.errno, odd.message.start_with?("Unknown error")]
+      msg = begin
+        raise SystemCallError, "boom"
+      rescue SystemCallError => e
+        e.message
+      end
+      assert_equal "unknown error - boom", msg
+    end
+
     def test_signal_frozen_no_method
       s = SignalException.new(2, "name")
       assert_equal [2, "name"], [s.signo, s.message]
