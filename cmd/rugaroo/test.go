@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/rugaroo-ruby/rugaroo"
 )
 
 // testCmd is Ruby's `minitest` command: one program, one run, one report, because Ruby loads every test file into one process (decision 80).
@@ -26,7 +29,18 @@ func testCmd(ctx context.Context, argv []string) int {
 		fmt.Fprintln(os.Stderr, "rugaroo test: no test files (test_*.rb, *_test.rb, spec_*.rb, *_spec.rb)")
 		return 1
 	}
+	opts.suite = true
+	opts.loadPath = append(opts.loadPath, "test", "lib", ".") // `minitest` puts them on $LOAD_PATH
+	useGemfile()
+	if opts.profile != "" || opts.pgo != "" || os.Getenv("RUGAROO_COMPILER") == "tinygo" { // a program built to run fast, or by a compiler without Go's build cache
+		opts.packages = false
+	}
+	const stable = "RUGAROO_STABLE_GEMS" // a gem's Go that names no class of the program's is not built again with it
+	if opts.packages && os.Getenv(stable) == "" {
+		_ = os.Setenv(stable, "1")
+	}
 	dir, err := compileFiles(ctx, files, "", opts, os.Stderr)
+	_ = os.Unsetenv(stable) // the tests see the environment they would under ruby
 	defer cleanup(dir, opts)
 	if err != nil {
 		return failed(ctx, err)
@@ -34,75 +48,54 @@ func testCmd(ctx context.Context, argv []string) int {
 	return runProg(ctx, filepath.Join(dir, "prog"), flags)
 }
 
-// testBuildFlags finds rugaroo's flags anywhere: minitest's own (-v, -s N, -n /re/) never share their names.
+// useGemfile lets the suite's gems be the versions of the directory's Gemfile, as `bundle exec minitest` has them: a program's own
+// directory is where run and build look, and a suite's files are in test/.
+func useGemfile() {
+	p, err := filepath.Abs("Gemfile")
+	if err == nil && exists(p) {
+		rugaroo.SetGemfile(p)
+	}
+}
+
+// testFlagSet is what `rugaroo test` takes besides minitest's flags.
+func testFlagSet(opts *buildOpts) *flag.FlagSet {
+	fs := flag.NewFlagSet("test", flag.ContinueOnError)
+	registerBuildFlags(fs, opts)
+	packagesFlag(fs, opts, true)
+	return fs
+}
+
+// testBuildFlags takes rugaroo's flags out of argv, wherever they stand and in every form the flag package reads (-x v, --x=v), and
+// returns the rest: minitest's own never share a name with one (TestFlagsNotMinitests).
 func testBuildFlags(argv []string) (buildOpts, []string, error) {
 	var opts buildOpts
 	var rest []string
-	want := "" // the flag whose value is the next argument
-	for _, a := range argv {
+	fs := testFlagSet(&opts)
+	for len(argv) > 0 {
+		a := argv[0]
+		argv = argv[1:]
+		name, value, hasValue := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(a, "-"), "-"), "=")
+		f := fs.Lookup(name)
 		switch {
-		case want == "-gcflags":
-			opts.gcflags, want = a, ""
-		case want == "-I":
-			opts.loadPath, want = append(opts.loadPath, a), ""
-		case a == "-race":
-			opts.race = true
-		case a == "-work":
-			opts.work = true
-		case a == "-debug":
-			opts.debug = true
-		case a == "-cgo", a == "--cgo":
-			err := os.Setenv("RUGAROO_CGO", "1")
-			if err != nil {
-				return opts, nil, fmt.Errorf("rugaroo test: %w", err)
-			}
-		case want == "-compiler":
-			want = ""
-			err := os.Setenv("RUGAROO_COMPILER", a)
-			if err != nil {
-				return opts, nil, fmt.Errorf("rugaroo test: %w", err)
-			}
-		case want == "-pgo":
-			opts.pgo, want = a, ""
-		case want == "-profile-out":
-			opts.profile, want = a, ""
-		case a == "-gcflags", a == "-I", a == "-pgo", a == "-profile-out":
-			want = a
-		case strings.HasPrefix(a, "-pgo="), strings.HasPrefix(a, "--pgo="):
-			_, opts.pgo, _ = strings.Cut(a, "=")
-		case strings.HasPrefix(a, "-profile-out="), strings.HasPrefix(a, "--profile-out="):
-			_, opts.profile, _ = strings.Cut(a, "=")
-		case a == "-compiler", a == "--compiler":
-			want = "-compiler"
-		case strings.HasPrefix(a, "-compiler="), strings.HasPrefix(a, "--compiler="):
-			_, c, _ := strings.Cut(a, "=")
-			err := os.Setenv("RUGAROO_COMPILER", c)
-			if err != nil {
-				return opts, nil, fmt.Errorf("rugaroo test: %w", err)
-			}
-		case modeEnv(a) != "":
-			_, m, _ := strings.Cut(a, "=")
-			err := os.Setenv(modeEnv(a), m)
-			if err != nil {
-				return opts, nil, fmt.Errorf("rugaroo test: %w", err)
-			}
-		case strings.HasPrefix(a, "-gcflags="):
-			opts.gcflags = strings.TrimPrefix(a, "-gcflags=")
-		case strings.HasPrefix(a, "-I"): // -Idir, as ruby's, or -I=dir, as the flag package's
-			opts.loadPath = append(opts.loadPath, strings.TrimPrefix(strings.TrimPrefix(a, "-I"), "="))
-		default:
+		case strings.HasPrefix(a, "-I") && a != "-I" && !strings.HasPrefix(a, "-I="): // -Idir, as ruby's
+			f, value, hasValue = fs.Lookup("I"), a[2:], true
+		case !strings.HasPrefix(a, "-") || f == nil:
 			rest = append(rest, a)
+			continue
 		}
-	}
-	if want != "" {
-		return opts, nil, fmt.Errorf("rugaroo test: %s needs a value", want)
-	}
-	if opts.pgo != "" {
-		p, err := pgoPath(opts.pgo)
+		if b, ok := f.Value.(interface{ IsBoolFlag() bool }); !hasValue && ok && b.IsBoolFlag() {
+			value, hasValue = "true", true
+		}
+		if !hasValue {
+			if len(argv) == 0 {
+				return opts, nil, fmt.Errorf("rugaroo test: -%s needs a value", f.Name)
+			}
+			value, argv = argv[0], argv[1:]
+		}
+		err := f.Value.Set(value)
 		if err != nil {
-			return opts, nil, fmt.Errorf("rugaroo test: -pgo: %w", err)
+			return opts, nil, fmt.Errorf("rugaroo test: -%s: %w", f.Name, err)
 		}
-		opts.pgo = p
 	}
 	return opts, rest, checkCompiler(opts)
 }
@@ -150,7 +143,7 @@ func expandTestArgs(args []string) ([]string, []string, error) {
 
 // expandTestPath is a file as given, or a directory's test files, recursively and sorted (Ruby's Dir[] sorts).
 func expandTestPath(p string) ([]string, error) {
-	info, err := os.Stat(p) //nolint:gosec // the user's own paths
+	info, err := os.Stat(p)
 	if err != nil {
 		return nil, err //nolint:wrapcheck // *PathError names the path
 	}
@@ -173,7 +166,7 @@ func expandTestPath(p string) ([]string, error) {
 		}
 		return nil
 	}
-	err = filepath.WalkDir(p, walk) //nolint:gosec // the user's own paths
+	err = filepath.WalkDir(p, walk)
 	if err != nil {
 		return nil, fmt.Errorf("rugaroo test: %w", err)
 	}
@@ -182,15 +175,6 @@ func expandTestPath(p string) ([]string, error) {
 }
 
 func exists(p string) bool {
-	_, err := os.Stat(p) //nolint:gosec // the user's own paths
+	_, err := os.Stat(p)
 	return err == nil
-}
-
-// modeEnv is the RUGAROO_* variable a `-flag=mode` argument sets (decisions 372, 393, S1), or "".
-func modeEnv(arg string) string {
-	name, _, ok := strings.Cut(strings.TrimLeft(arg, "-"), "=")
-	if !ok || !strings.HasPrefix(arg, "-") {
-		return ""
-	}
-	return map[string]string{"int-overflow": "RUGAROO_INT_OVERFLOW", "regexp-compile": "RUGAROO_REGEXP_COMPILE", "nil-check": "RUGAROO_NIL_CHECK", "union-check": "RUGAROO_UNION_CHECK"}[name]
 }

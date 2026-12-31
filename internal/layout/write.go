@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 type edit struct {
@@ -119,13 +120,19 @@ func (s *splitter) write() (map[string][]byte, error) {
 	if split {
 		s.frameNames(get)
 	}
+	names := slices.Sorted(maps.Keys(files))
+	srcs, errs := make([][]byte, len(names)), make([]error, len(names))
+	var wg sync.WaitGroup
+	for i, name := range names {
+		wg.Go(func() { srcs[i], errs[i] = s.finish(name, files[name], split) })
+	}
+	wg.Wait()
 	res := map[string][]byte{}
-	for _, name := range slices.Sorted(maps.Keys(files)) {
-		src, err := s.finish(name, files[name], split)
-		if err != nil {
-			return nil, err
+	for i, name := range names {
+		if errs[i] != nil {
+			return nil, errs[i]
 		}
-		res[name] = src
+		res[name] = srcs[i]
 	}
 	return res, nil
 }

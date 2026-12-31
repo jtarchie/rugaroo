@@ -247,6 +247,7 @@ var diskReaders = map[string]string{
 	"infercache.go:readInferCache":       "the cache",
 	"infercache.go:readOutputCache":      "the cache",
 	"infercache.go:evictLRU":             "the cache",
+	"storedtext.go:StoredText":           "a cache of its own, of what the compiler makes from a text alone",
 	"compiler.go:realPath":               "recorded by disk.realPath, its caller during a compile",
 	"gopoison.go:stdImporter":            "the standard library's export data; the key has the go command's version and GOROOT",
 	"compiler.go:unsupported":            "debugging: a Go stack; turns the output cache off",

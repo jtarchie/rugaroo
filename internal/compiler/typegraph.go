@@ -295,6 +295,7 @@ func (g *typeGraph) flow(k string, t Type) {
 	}
 	t = g.closeTemplate(t)
 	g.markNonLit(k)
+	t = g.stableGem(k, t)
 	if g.noOptStore(k) { // its callers pass the element without nil: a T? stored or passed in is checked at run time
 		t = stripArgOpts(t)
 	}
@@ -341,6 +342,21 @@ func (g *typeGraph) flow(k string, t Type) {
 	for _, m := range n.order {
 		g.enqueue(m)
 	}
+}
+
+// stableGem is t, or untyped where RUGAROO_STABLE_GEMS is set and t would name a class of the program's own in a gem's parameter.
+func (g *typeGraph) stableGem(k string, t Type) Type {
+	if !g.c.env.StableGems || len(k) < 3 || !g.gemKey[pendingKey(k[2:])] || !typeHolds(t, inUnions|inProcs, g.ownClass) {
+		return t
+	}
+	g.last = "it is the program's own class (decision 636)"
+	return TAny{}
+}
+
+// ownClass reports a class of the program's own files, or its class object.
+func (g *typeGraph) ownClass(t Type) bool {
+	c := classOf(t)
+	return c != nil && c.File != nil && !c.File.isPrelude() && !g.c.gemFile(c.File)
 }
 
 // settle makes t parameter k's final type, noting a literal union (decision 538) in place of its p: join.

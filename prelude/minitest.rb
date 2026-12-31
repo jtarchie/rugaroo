@@ -606,7 +606,7 @@ module Minitest
     end
 
     #: () -> String
-    def message = "#{error.class.name}: #{error.message}\n    #{Minitest.filter_backtrace(error.backtrace).join("\n    ")}"
+    def message = "#{error.class.name}: #{error.message}\n    #{Minitest.filter_backtrace(error.backtrace).join("\n    ").gsub("#{Dir.pwd}/", "")}"
 
     #: () -> String
     def result_label = "Error"
