@@ -235,7 +235,7 @@ func (f *fctx) genIvarRead(n *parser.InstanceVariableReadNode) expr {
 		return expr{x: goExpr(v.goName), typ: v.typ}
 	}
 	if f.includerIvar(n.Name) || !f.discover && f.descendantIvar(n.Name) {
-		return expr{x: goCall("rbIvarGet", "", goExpr(f.selfCode), goCall("Symbol", "", strLit(n.Name))), typ: TAny{}}
+		return f.namedIvarRead(n, n.Name, goCall("rbIvarGet", "", goExpr(f.selfCode), goCall("Symbol", "", strLit(n.Name))))
 	}
 	if f.readsUnassigned(n.Name) {
 		return expr{x: leaf("nil"), typ: TNil{}}

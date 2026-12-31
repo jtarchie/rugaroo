@@ -27,6 +27,7 @@ type tgNode struct {
 }
 
 type typeGraph struct {
+	named          map[string]namedRead   // the ivars read by name (namedivartypes.go)
 	mixed          map[mixedKey][]*Method // overriders' answer for a module, while the class list is mixedN long
 	mixedN         int
 	c              *Compiler
@@ -149,6 +150,7 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 	}
 	inf.ModIvars = g.modIvars()
 	inf.ClassVars = g.classVars()
+	inf.NamedIvars = g.namedIvars()
 	blocks := g.fillBlocks(inf)
 	if g.seen != nil {
 		g.seen.slots = map[string]Type{}
@@ -933,6 +935,9 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 			return TAny{}
 		}
 		if t, ok := g.nar[n.Name]; ok {
+			return t
+		}
+		if t := g.namedIvar(g.ivarOwner(m), n.Name); t != nil {
 			return t
 		}
 		if t := g.ivar(g.ivarOwner(m), n.Name); t != nil {

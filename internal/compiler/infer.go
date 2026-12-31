@@ -81,6 +81,7 @@ type solveState struct {
 	GraphKeep    typeMap[pendingKey] // parameters a final pass widened (widenRedo), kept over the next solve
 	ModIvars     typeMap[string]     // a gem module's ivars by "Module@name", as the graph types every write to them (decision 640)
 	ClassVars    typeMap[string]     // a gem's open class variables by RubyName, as the graph types every store into them (decision 641)
+	NamedIvars   typeMap[string]     // a gem's ivar read by name, by "Class@name", as the graph types its holders' writes (decision 642)
 	RecvAt       typeMap[string]     // a cache hit's only: the receiver types the cold final pass found, by callKey, as its nodes are another process's
 }
 

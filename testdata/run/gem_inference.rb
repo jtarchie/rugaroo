@@ -136,3 +136,21 @@ class CvarPlugin
 end
 CvarGem::Plugins.register(:mine, CvarPlugin.new)
 p CvarGem::Plugins.run(:mine), CvarGem::Never.none?(:x), CvarGem::Never.at(:x)
+
+require "namedivar_gem"
+
+# an ivar only an includer or a subclass assigns has the type they store (decision 642)
+eager = NamedIvarGem::Eager.new.add("x").add("y")
+p eager.names, eager.label, eager.mark
+eager.share << "shared"
+p eager.seen
+eager.swap(NamedIvarGem::Special.new("swapped"))
+p eager.names, eager.label
+late = NamedIvarGem::Late.new
+p late.label, late.share, late.mark
+begin
+  late.names
+rescue NoMethodError => e
+  p e.class
+end
+p late.start.add("z").names, late.label, late.mark, NamedIvarGem::Bare.new.label

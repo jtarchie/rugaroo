@@ -430,3 +430,51 @@ end
 		}
 	}
 }
+
+// TestIncluderIvarTyped: a module's read of its includers' ivar, and a base's of its subclasses', have the type stored (decision 642).
+func TestIncluderIvarTyped(t *testing.T) {
+	t.Parallel()
+	gem := `class Tree
+  def label = "tree"
+end
+
+module Walk
+  def walk = @tree.label
+  def both = @both
+end
+
+class Base
+  def tree_label(tree = @tree) = tree.label
+end
+
+class One < Base
+  include Walk
+
+  def initialize
+    @tree = Tree.new
+    @both = 1
+  end
+end
+
+class Two < Base
+  include Walk
+
+  def initialize
+    @tree = Tree.new
+    @both = "b"
+  end
+end
+`
+	out, err := compileGemApp(t, map[string]string{"walk.rb": gem}, "require \"walk\"\np One.new.walk, One.new.both, One.new.tree_label, Two.new.walk, Two.new.both, Two.new.tree_label\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ := strings.Cut(out, "func Walk_Walk")
+	body, _, _ = strings.Cut(body, "\n}\n")
+	if !strings.Contains(body, `rbIvarGet(self, Symbol("@tree"))`) || !strings.Contains(body, "Tree_Label(") {
+		t.Errorf("Walk_Walk does not call Tree#label directly:\n%s", body)
+	}
+	if _, sig, ok := strings.Cut(out, "func Base_TreeLabel("); !ok || strings.Contains(strings.SplitN(sig, "\n", 2)[0], "tree any") {
+		t.Errorf("Base_TreeLabel's tree is untyped")
+	}
+}
