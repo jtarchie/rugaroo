@@ -906,6 +906,9 @@ func (f *fctx) overload0(e *entry, recvT Type, args []parser.Node) *entry {
 	if r := f.selfOverload(m, owner, name, recvT, args); r != nil {
 		return r
 	}
+	if m.Name == "divide" && f.pairBlockLiteral(f.curBlock) {
+		return owner.lookup("__divide_pairs") // none for a program's own divide
+	}
 	if f.curBlock != nil && m.Block == nil {
 		if r := f.classBlockOverload(m, owner, name, args); r != nil {
 			return r // `xs.sum(0.0) { |x| x }`
@@ -935,6 +938,22 @@ func (f *fctx) overload0(e *entry, recvT Type, args []parser.Node) *entry {
 		return nil
 	}
 	return owner.lookup(name + strconv.Itoa(len(args)))
+}
+
+// pairBlockLiteral reports a literal block of arity 2, which Set#divide asks about pairs of its elements.
+func (f *fctx) pairBlockLiteral(block parser.Node) bool {
+	b, ok := block.(*parser.BlockNode)
+	if !ok {
+		return false
+	}
+	n := 0
+	for _, p := range procParams(true, b.Parameters, f.f.movedOpts) {
+		if p.kind != "req" {
+			return false
+		}
+		n++
+	}
+	return n == 2
 }
 
 // keywordOverload is `__<name>_kw` (`__<name>_enum_kw` without a block) for a call ending in bare

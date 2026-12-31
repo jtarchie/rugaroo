@@ -308,4 +308,27 @@ module SetTests
       assert_equal 3, { [[1], 2] => 3 }[[[1], 2]]
     end
   end
+
+  # A block of arity 2 is asked about pairs, in both orders.
+  class DividePairsTest < Minitest::Test
+    def test_two_parameters
+      s = Set[1, 5, 2, 6]
+      asked = [] #: Array[[Integer, Integer]]
+      got = s.divide do |a, b|
+        asked << [a, b]
+        (a - b).abs == 1
+      end
+      assert_equal "Set[Set[1, 2], Set[5, 6]]", got.inspect
+      assert_equal [[1, 5], [1, 2], [2, 1], [1, 6], [5, 2], [5, 6], [6, 5], [2, 6]], asked
+      assert_equal "Set[Set[1], Set[5], Set[2], Set[6]]", s.divide { |a, b| a < b }.inspect
+      assert_equal "Set[Set[1, 2], Set[5, 6]]", s.divide { _1 == _2 - 1 || _2 == _1 - 1 }.inspect
+      assert_equal "Set[Set[1, 2, 3, 4]]", Set[1, 2, 3, 4].divide { |a, b| (a - b).abs == 1 }.inspect
+      assert_equal "Set[Set[1, 5], Set[2, 6]]", s.divide { |a| a.odd? }.inspect
+    end
+
+    def test_mixed_elements
+      assert_equal "Set[Set[[1], :a]]", Set[[1], :a].divide { |a, b| [a, b] }.inspect
+      assert_equal "Set[Set[[1, 2], [2, 3]], Set[[5, 6]]]", Set[[1, 2], [2, 3], [5, 6]].divide { |a, b| a[1] == b[0] || a[0] == b[1] }.inspect
+    end
+  end
 end

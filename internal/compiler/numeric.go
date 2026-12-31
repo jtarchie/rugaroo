@@ -285,6 +285,9 @@ func (f *fctx) numericMix(n parser.Node, recv expr, e *entry, args []parser.Node
 	if x, ok := f.clampMixed(n, recv, m, args, block); ok {
 		return x
 	}
+	if x, ok := f.clampHeld(n, recv, e, args, block); ok {
+		return x
+	}
 	if _, kw := lastArg(args).(*parser.KeywordHashNode); kw || !isNumeric(recv.typ) || block != nil || len(args) == 0 || len(args) != len(m.Params) { // `k: v` goes to the method's keyword twin
 		return f.callEntry(n, e, recv, args, block)
 	}
@@ -479,6 +482,26 @@ func (f *fctx) clampMixed(n parser.Node, recv expr, m *Method, args []parser.Nod
 	}
 	r := f.genExpr(args[0], nil)
 	return f.rbNumCallOf(n, tw, []ast.Expr{&ast.CompositeLit{Type: id("rbNum"), Elts: []ast.Expr{f.coerce(n, recv, TAny{})}}, goCall("rbNumRange", "", xOf(r))}), true
+}
+
+// clampHeld is clamp on an object of a subclass of String, Time, ...: it answers the object or a bound, each of its own
+// class, so it runs on rbNum and is untyped.
+func (f *fctx) clampHeld(n parser.Node, recv expr, e *entry, args []parser.Node, block parser.Node) (expr, bool) {
+	rc := classOf(recv.typ)
+	if e.M.Name != "clamp" || e.Owner != f.c.classes["Comparable"] || rc == nil || !rc.hashBase || rc.copiesContainer() || e.Entry != rc.embedder().Super ||
+		block != nil || len(args) == 0 || len(args) > 2 || slices.ContainsFunc(args, isSplat) {
+		return expr{}, false
+	}
+	xs := []ast.Expr{f.coerce(n, recv, TAny{})}
+	for _, a := range args {
+		xs = append(xs, f.coerce(a, f.genExpr(a, nil), TAny{}))
+	}
+	if len(args) == 2 {
+		return f.rbNumCall(n, e.M, xs[0], xs[1:]), true
+	}
+	tw := e.Owner.lookup("__clamp_1").M
+	f.c.resolveMethod(tw)
+	return f.rbNumCallOf(n, tw, []ast.Expr{&ast.CompositeLit{Type: id("rbNum"), Elts: []ast.Expr{xs[0]}}, goCall("rbNumRange", "", rbAsCall("Range_Any", xs[1], "Range"))}), true
 }
 
 // clampMixes reports an argument of a number's clamp that is a Range of anything but the number's own class.

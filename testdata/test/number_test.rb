@@ -3155,4 +3155,14 @@ module NumberTests
       assert_raises(ArgumentError) { loose(nil).to_s(16) }
     end
   end
+
+  class FloatRemainderTest < Minitest::Test
+    def test_signs
+      assert_equal "0.09999999999999998", 0.1.remainder(-0.5).inspect
+      assert_equal "0.10000000000000026", 7.0.remainder(-0.3).inspect
+      assert_equal [1.5, -0.5], [5.5.remainder(2), -5.5.remainder(2.5)]
+      assert_equal [5.0, -5.0, 5.0], [5.0.remainder(Float::INFINITY), -5.0.remainder(Float::INFINITY), 5.0.remainder(-Float::INFINITY)]
+      assert_equal "-0.0", -0.0.remainder(1).inspect
+    end
+  end
 end

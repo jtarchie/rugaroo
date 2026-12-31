@@ -864,11 +864,11 @@ func (f *fctx) dynContainerCall(n parser.Node, recv expr, name string, args []pa
 		views = slices.DeleteFunc([]*Class{f.c.classes["Range"], f.c.classes["Enumerator"], f.c.classes["Set"]}, func(cls *Class) bool { return !grows(cls) })
 	}
 	onHash, onArr := grows(hash), grows(arr)
-	var own []*Class
+	var own, held []*Class
 	if user {
-		own = f.dynEnumOwners(n, name)
+		own, held = f.dynEnumOwners(n, name), f.dynHeldOwners(name)
 	}
-	if !onHash && !onArr && len(views)+len(own) == 0 || slices.ContainsFunc(args, func(a parser.Node) bool { _, sp := a.(*parser.SplatNode); return sp }) {
+	if !onHash && !onArr && len(views)+len(own)+len(held) == 0 || slices.ContainsFunc(args, func(a parser.Node) bool { _, sp := a.(*parser.SplatNode); return sp }) {
 		return expr{}, false
 	}
 	f.inDynContainer = true // the [untyped] method may itself call name dynamically (an arithmetic mix): plain dispatch there
@@ -891,6 +891,10 @@ func (f *fctx) dynContainerCall(n parser.Node, recv expr, name string, args []pa
 		if err == nil { // else the dispatcher answers, or says what is wrong
 			arms = append(arms, arm{head, on})
 		}
+	}
+	for _, cls := range held { // before the container each one is
+		t := TClass{C: cls, Args: anyTypes(len(cls.TypeParams))}
+		branch(f.c.goTypeX(t), expr{x: goExpr(r), typ: t})
 	}
 	shift := onHash && name == "shift" && len(args) == 0 // it changes the Hash: on _ToAny's copy the receiver kept its pair
 	if onHash && name != "shift" {
@@ -956,6 +960,28 @@ func (f *fctx) dynEnumOwners(n parser.Node, name string) []*Class {
 			continue
 		}
 		if e, _ := f.c.dynEntry(cls, name); e == nil {
+			out = append(out, cls)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b *Class) int { return len(b.allAncestors()) - len(a.allAncestors()) })
+	return out
+}
+
+// dynHeldOwners are the program's subclasses of a core class whose name answers an object of the subclass, or is the
+// subclass's own method, where the core class's view would answer with the core one: `St[1] | [2]` is a St.
+func (f *fctx) dynHeldOwners(name string) []*Class {
+	var out []*Class
+	for _, cls := range f.c.classList {
+		if !cls.hashBase || cls.metaOf != nil || cls.File == nil || cls.File.isPrelude() || cls.embedder().Super == nil {
+			continue
+		}
+		e, base := cls.lookup(name), cls.embedder().Super
+		if e == nil {
+			continue
+		}
+		own := (base.RubyName == "Set" || base.RubyName == "Array" && seqNames[name] == "rbViewRows") && e.Owner != base && !e.Owner.IsModule
+		clamp := name == "clamp" && e.Owner == f.c.classes["Comparable"] && !cls.copiesContainer()
+		if own || clamp || base.RubyName == "Set" && mergesHeld(cls, e) {
 			out = append(out, cls)
 		}
 	}

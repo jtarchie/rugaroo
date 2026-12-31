@@ -1331,10 +1331,16 @@ class Hash < Object
   def flatten(depth = 1)
     out = [] #: Array[untyped]
     each do |k, v|
-      out << k
-      out << v
+      if depth == 0
+        out << [k, v]
+      else
+        out << k
+        out << v
+      end
     end
-    depth > 1 ? out.flatten(depth - 1) : out
+    return out if depth == 0 || depth == 1
+
+    out.flatten(depth < 0 ? -1 : depth - 1)
   end
 
   # Without the nil values. V keeps its type: a Hash[K, V?] result is still V?, though it holds no nil.

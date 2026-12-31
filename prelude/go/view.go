@@ -638,14 +638,20 @@ func rbHashViewCall(name string, s rbHashView, args []any) (any, bool) { //nolin
 		return s, true
 	case "flatten":
 		rbArity(len(args), 0, 1)
+		depth := Integer(1)
+		if len(args) == 1 {
+			depth = rbAs[Integer](args[0], "Integer")
+		}
 		out := &Array[any]{}
 		for _, k := range rbHashViewKeys(s) {
+			if depth == 0 {
+				out.s = append(out.s, &Array[any]{s: []any{rbElem(k), rbElem(s._Get(k))}})
+				continue
+			}
 			out.s = append(out.s, rbElem(k), rbElem(s._Get(k)))
 		}
-		if len(args) == 1 {
-			if depth := rbAs[Integer](args[0], "Integer"); depth > 1 {
-				return Array_Flatten(out, depth-1), true
-			}
+		if depth < 0 || depth > 1 {
+			return Array_Flatten(out, max(depth-1, -1)), true
 		}
 		return out, true
 	case "value?", "has_value?":

@@ -3369,4 +3369,21 @@ module HashTests
       assert_equal 2, t[:n]
     end
   end
+
+  class HashFlattenDepthTest < Minitest::Test
+    #: (untyped) -> untyped
+    def loose(x) = x
+
+    def test_depth_zero_and_below
+      h = { [1] => [2, [3]] }
+      assert_equal [[[1], [2, [3]]]], h.flatten(0)
+      assert_equal [[1], [2, [3]]], h.flatten
+      assert_equal [1, 2, [3]], h.flatten(2)
+      assert_equal [1, 2, 3], h.flatten(-1)
+      u = loose(h)
+      assert_equal [[[1], [2, [3]]]], u.flatten(0)
+      assert_equal [1, 2, [3]], u.flatten(2)
+      assert_equal [1, 2, 3], u.flatten(-1)
+    end
+  end
 end

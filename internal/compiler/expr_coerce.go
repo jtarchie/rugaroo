@@ -729,6 +729,10 @@ func (f *fctx) coerceToOpt(n parser.Node, e expr, to TOpt) ast.Expr {
 		}
 		return leaf("nil")
 	case isOpt(e.typ):
+		_, fromPair := stripOpt(e.typ).(TTuple)
+		if _, pair := to.Elem.(TTuple); fromPair != pair && classOf(stripOpt(e.typ)) != classOf(to.Elem) && f.pass != 1 && !f.lenient() && !isNilIdent(e.x) {
+			f.errorf(n, "%s where %s is expected", e.typ, to) // `h.inject(nil) { |a, b| [a, b] }`: an Array? for a pair?
+		}
 		if f.pass != 1 && !f.lenient() && !isNilIdent(e.x) && coreApart(classOf(stripOpt(e.typ)), classOf(to.Elem)) {
 			f.errorf(n, "%s where %s is expected", e.typ, to) // `c ||= b`, a Float? for a String?: Go's types differ
 		}

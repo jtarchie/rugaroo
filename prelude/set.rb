@@ -339,6 +339,27 @@ class Set < Object
   #: [U] () { (E) -> U } -> Set[Set[E]]
   def divide(&block) = Set.new(classify(&block).values)
 
+  # A block of two parameters: elements it answers for in both orders are in one group, as is what they link (MRI's
+  # set_divide_arity2).
+  #: () { (E, E) -> untyped } -> Set[Set[E]]
+  def __divide_pairs
+    xs = to_a
+    group = Array.new(xs.size) { |i| i }
+    xs.each_with_index do |a, i|
+      ((i + 1)...xs.size).each do |j|
+        b = xs.fetch(j)
+        next unless yield(a, b) && yield(b, a)
+
+        from = group.fetch(j)
+        to = group.fetch(i)
+        group.map! { |g| g == from ? to : g }
+      end
+    end
+    out = {} #: Hash[Integer, Set[E]]
+    xs.each_with_index { |x, i| (out[group.fetch(i)] ||= Set.new) << x }
+    Set.new(out.values)
+  end
+
   # one Set stays typed (decision 12: a union naming E blocks dynamic dispatch, growsTypeParams; liquid merges into an untyped Set, decision 331); other counts and classes are twins by count/class, and only __merge_any reaches rbEnumElems (it pulls Range#to_a), so programs that never merge many stay small
   #: (Set[E]) -> self
   def merge(xs)
