@@ -347,6 +347,7 @@ func (f *fctx) genLocalWrite(n *parser.LocalVariableWriteNode) expr {
 		}
 	}
 	seed := f.widenSeed(n, ann, &exp)
+	exp = f.wideLocal(n, ann, exp)
 	if r, ok := n.Value.(*parser.LocalVariableReadNode); ok && r.Name == n.Name && f.erbDepth > 0 { // `x = x` declares x for the template's parse: a no-op
 		if v := f.visibleLocal(n.Name); v != nil {
 			return expr{x: goExpr(v.goName), typ: v.typ, view: v.view, done: true}
@@ -363,6 +364,7 @@ func (f *fctx) genLocalWrite(n *parser.LocalVariableWriteNode) expr {
 	}
 	f.noteLoopNilFlow(n)
 	e := f.assignLocal(n, n.Name, val, ann)
+	f.noteAliasOf(n)
 	if info := f.localInfo(n.Name); seed != nil && info != nil { // what later writes put in it may widen it (decision 193)
 		info.open, info.seeded = true, true
 		if _, ok := f.filledArray(n.Value); ok {

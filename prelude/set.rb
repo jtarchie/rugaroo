@@ -152,6 +152,13 @@ class Set < Object
     return self
   }
 
+  #: (untyped) -> Set[E]?
+  def __delete_q_dyn(x)
+    return nil unless __include_q_dyn(x)
+
+    __delete_dyn(x)
+  end
+
   #: (untyped) -> bool
   def __member_q_dyn(x) = __include_q_dyn(x)
 

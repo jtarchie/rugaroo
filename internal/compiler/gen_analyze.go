@@ -2,7 +2,9 @@ package compiler
 
 import (
 	"cmp"
+	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 
@@ -141,7 +143,8 @@ func (f *fctx) analyze(fresh func(), run func(int)) {
 		orig = catchCompileError(func() { run(1) })
 	}
 	before := f.convs
-	refined := map[localKey]Type{}
+	wide := map[localKey]bool{}
+	refined, plain := map[localKey]Type{}, map[localKey]Type{} // plain: without decision 650's Float | Integer
 	var order []localKey
 	for range 8 {
 		add := f.emptyRefinements()
@@ -153,10 +156,11 @@ func (f *fctx) analyze(fresh func(), run func(int)) {
 			if _, ok := refined[k]; !ok {
 				order = append(order, k)
 			}
+			f.notePlain(k, add[k], wide, plain)
 			refined[k] = add[k]
 		}
 		restore()
-		f.refined, f.convs = refined, map[int]bool{}
+		f.refined, f.convs, f.wideRefined = refined, map[int]bool{}, wide
 		fresh()
 		_ = catchCompileError(func() { run(1) }) // discovery only: try() decides
 	}
@@ -164,7 +168,7 @@ func (f *fctx) analyze(fresh func(), run func(int)) {
 	attempt := func(set map[localKey]Type, d *nilDeferral) (*compileError, bool) {
 		f.c.dropWarnings(nw) // the untyped run's, e.g. dynamic calls on elements
 		restore()
-		f.refined, f.convs, f.nilDefer = set, map[int]bool{}, d
+		f.refined, f.convs, f.nilDefer, f.wideRefined = set, map[int]bool{}, d, wide
 		fresh()
 		err := catchCompileError(func() { run(1) })
 		if err == nil && !f.newConv(before) {
@@ -189,20 +193,26 @@ func (f *fctx) analyze(fresh func(), run func(int)) {
 		err, ok := attempt(set, nil)
 		return f.c.retryNil(&retry, ok, err, baseline, func(d *nilDeferral) bool { _, ok := attempt(set, d); return ok })
 	}
+	if f.searchWide(wide, order, refined, plain, try) {
+		return
+	}
+	order = slices.DeleteFunc(order, func(k localKey) bool { return plain[k] == nil })
 	if len(order) > 0 {
-		ok := f.searchLocals(order, refined, try)
+		ok := f.searchLocals(order, plain, try)
 		if proofErr != nil { // `rows = ["a"]; rows.each { |r| r << "x" }`: Array[untyped] compiled a `<<` that raised NoMethodError
 			panic(*proofErr)
 		}
 		if ok {
 			return
 		}
+	} else if orig != nil {
+		panic(*orig)
+	}
+	if len(order) > 0 || len(wide) > 0 { // back from the last typing tried
 		f.c.dropWarnings(nw)
 		restore()
 		fresh()
 		run(1)
-	} else if orig != nil {
-		panic(*orig)
 	}
 	run(2)
 }
@@ -273,6 +283,10 @@ func (f *fctx) emptyRefinements() map[localKey]Type {
 		return cmp.Or(cmp.Compare(a.scope, b.scope), strings.Compare(a.name, b.name))
 	}) {
 		li := f.locals[k]
+		if t := li.localWide(); t != nil {
+			out[k] = t
+			continue
+		}
 		if li.seeded {
 			if li.filled && slices.ContainsFunc(li.elems[0], holdsAny) { // a gem's Array.new(n, 0) given an untyped value holds any class
 				if c, ok := stripOpt(li.typ).(TClass); ok {
@@ -349,6 +363,43 @@ func rewiden(t Type, elems [2][]Type) Type {
 		return nil
 	}
 	return TClass{C: c.C, Args: args}
+}
+
+// notePlain sorts local k's refinement t: into wide when decision 650 asks for it, else into plain.
+func (f *fctx) notePlain(k localKey, t Type, wide map[localKey]bool, plain map[localKey]Type) {
+	if li := f.locals[k]; li != nil && li.wide != nil && typeEq(t, li.localWide()) {
+		wide[k] = true
+		return
+	}
+	plain[k] = t
+}
+
+// searchWide finds the locals of order that can take Float | Integer (decision 650) beside the others' plain types; one
+// that cannot is tried as a container of untyped values, which holds both too. False when there is none, or no typing
+// with one compiles.
+func (f *fctx) searchWide(widened map[localKey]bool, order []localKey, refined, plain map[localKey]Type, try func(map[localKey]Type) bool) bool {
+	wide := slices.DeleteFunc(slices.Clone(order), func(k localKey) bool { return !widened[k] })
+	if len(wide) == 0 {
+		return false
+	}
+	trySet := func(typed func(localKey) Type) func(map[localKey]bool) bool {
+		return func(set map[localKey]bool) bool {
+			if len(set) == 0 {
+				return false
+			}
+			sub := maps.Clone(plain)
+			for k := range set {
+				sub[k] = typed(k)
+			}
+			ok := try(sub)
+			if f.c.env.InferDebug {
+				fmt.Fprintf(os.Stderr, "rugaroo: %s: Float | Integer locals %v: %v\n", f.f.Name, sub, ok)
+			}
+			return ok
+		}
+	}
+	f.c.noteFloatWiden()
+	return salvage(wide, trySet(func(k localKey) Type { return refined[k] })) || salvage(wide, trySet(func(k localKey) Type { return untypedFloats(refined[k]) }))
 }
 
 // searchLocals finds the container locals of order that keep their refined types and the body compiling: the set this

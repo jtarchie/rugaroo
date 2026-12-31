@@ -32,6 +32,7 @@ type fctx struct {
 	noFuse           *parser.CallNode              // the `h[k] = (h[k] || d) op v` whose miss arm is generating unfused (genFusedIndexAssign)
 	nilRecv          Type                          // the receiver of the call whose arguments genArgs is about to generate (decision 393)
 	nilArg           nilCall                       // the call whose argument is being coerced: a nil one raises MRI's error for it (decision 393)
+	wideRefined      map[localKey]bool             // the locals of f.refined that decision 650 typed
 	probeDepth       int                           // inside probe: output is discarded
 	loopWrites       map[string][]Type             // the loop being probed: the types written to each narrowed local it writes (reNarrowLoop)
 	quiet            int                           // inside reNarrowLoop's probe, whose views may be the stale ones: warn says nothing
@@ -200,15 +201,17 @@ type localInfo struct {
 	reads     int
 	typ       Type
 	annotated bool
-	appended  bool      // a user String local appended to in place (decision 382)
-	plusBuf   bool      // appended by `s += x`: pass 1 may type the write where pass 2 falls back to String#+, so the buffer gets a use
-	noHoist   bool      // params and block params: declared by Go syntax
-	param     bool      // a method parameter
-	open      bool      // an unannotated `[]`/`{}` that later writes may type (analyze)
-	seeded    bool      // a non-empty `[...]` open to widening: elems start with its own element type (decision 193)
-	filled    bool      // seeded by a gem's `Array.new(n, x)`: an untyped write widens it to untyped (decision 414)
-	elems     [2][]Type // what those writes put in it: elements, or keys and values
-	targs     [][]Type  // an open generic `X.new`: what later calls bind each type parameter to (decision 310)
+	appended  bool       // a user String local appended to in place (decision 382)
+	plusBuf   bool       // appended by `s += x`: pass 1 may type the write where pass 2 falls back to String#+, so the buffer gets a use
+	noHoist   bool       // params and block params: declared by Go syntax
+	param     bool       // a method parameter
+	open      bool       // an unannotated `[]`/`{}` that later writes may type (analyze)
+	seeded    bool       // a non-empty `[...]` open to widening: elems start with its own element type (decision 193)
+	filled    bool       // seeded by a gem's `Array.new(n, x)`: an untyped write widens it to untyped (decision 414)
+	elems     [2][]Type  // what those writes put in it: elements, or keys and values
+	wide      Type       // the container type its stores of Integers among Floats need (decision 650)
+	aliasOf   []aliasSrc // the locals, ivars and elements its writes read: another name of the same container
+	targs     [][]Type   // an open generic `X.new`: what later calls bind each type parameter to (decision 310)
 	// bin/text: some write of the first passes held a binary String, or anything else; binDeps are the locals those
 	// binary values were read from (decision 352)
 	bin, text bool

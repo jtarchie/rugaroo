@@ -886,6 +886,7 @@ func (g *typeGraph) eval0(m *Method, n parser.Node) Type { //nolint:cyclop,gocyc
 		g.flow(g.localSlot(m, n.Name), v)
 		g.assigned(n.Name, v, g.read(g.localSlot(m, n.Name)))
 		g.reassigned(m, n.Name, v)
+		g.widenAlias(m, n, v)
 		if isNil(v) { // `foo(obj = nil)`: the value is the local's, a nil of its type (as code generation types it)
 			if t := g.read(g.localSlot(m, n.Name)); t != nil {
 				return t
@@ -1692,6 +1693,12 @@ func (g *typeGraph) callOn0(m *Method, n *parser.CallNode, recv Type, args []Typ
 	}
 	if n.Name == "clamp" && n.Block == nil && numLevel(rc.C) >= 0 && slices.ContainsFunc(args, func(t Type) bool { return numLevel(classOf(t)) >= 0 && classOf(t) != rc.C }) {
 		return TAny{} // a bound of another number class is answered itself (numericTower)
+	}
+	if w, ok := g.floatWiden(m, n, rc, args, e); ok {
+		if n.Name == "fetch" {
+			return w.Args[len(w.Args)-1]
+		}
+		recv, rc = w, w
 	}
 	if slices.ContainsFunc(e.M.Params, func(p Param) bool { return p.Pending != "" }) { // a core method typed from use (Observable#add_observer)
 		g.preludePending[e.M] = true

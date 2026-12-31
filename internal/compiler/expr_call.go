@@ -298,7 +298,7 @@ func (f *fctx) genCall0(n *parser.CallNode, expected Type) expr {
 	case n.Receiver == nil:
 		recv = expr{x: goExpr(f.selfCode), typ: f.selfType, classObj: f.selfClassObj}
 	default:
-		recv = f.pinLooseRecv(n, f.valueOf(f.genExpr(n.Receiver, nil)), callArgs(n))
+		recv = f.storeReceiver(n, expected)
 	}
 	if raisesFirst(recv) { // `Missing.record(x)`: the NameError comes first (decision 363)
 		if n.Arguments != nil {

@@ -381,7 +381,7 @@ func (f *fctx) unionArgCall(n parser.Node, recv expr, name string, args []parser
 	a := f.genExpr(args[at], nil)
 	return f.unionSwitch(n, a.x, u, func(m Type, code string) (expr, bool) {
 		margs := slices.Clone(nargs)
-		margs[at] = &exprNode{Node: args[at], e: expr{x: goExpr(code), typ: m}}
+		margs[at] = &exprNode{Node: args[at], e: f.floatArm(recv, name, at, u, expr{x: goExpr(code), typ: m})}
 		f.unionArm++
 		defer func() { f.unionArm-- }()
 		return f.genMethodCall(n, recv, name, margs, block), true

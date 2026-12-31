@@ -437,6 +437,10 @@ func (f *fctx) rebindLocal(n parser.Node, name string, existing *local, val expr
 		}
 		f.declVersion = &versionDecl{base: f.rootLocalKey(name), key: key}
 		defer func() { f.declVersion = nil }()
+		if f.wideRefined[key] {
+			val = f.wideValue(n, name, val)
+			typ = val.typ
+		}
 		return f.declareAssign(n, name, typ, val, annotated), true
 	}
 	var info *localInfo
@@ -456,6 +460,10 @@ func (f *fctx) rebindLocal(n parser.Node, name string, existing *local, val expr
 	}
 	f.declVersion = &versionDecl{base: f.rootLocalKey(name), key: key}
 	defer func() { f.declVersion = nil }()
+	if f.wideRefined[key] {
+		val = f.wideValue(n, name, val)
+		typ = val.typ
+	}
 	return f.declareAssign(n, name, typ, val, annotated), true
 }
 

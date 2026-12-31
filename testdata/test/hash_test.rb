@@ -3424,4 +3424,77 @@ module HashTests
       assert_raises(FrozenError) { u({ 1 => 2 }.freeze).transform_keys!({ 1 => 3 }) }
     end
   end
+
+  class FloatTotals
+    def initialize
+      @h = { a: 1.5 }
+      @t = Hash.new(0.0)
+    end
+
+    def go
+      @h[:b] = 1
+      @h
+    end
+
+    def add(k, v)
+      @t[k] = 0 unless @t.key?(k)
+      @t[k] += v
+      @t
+    end
+  end
+
+  # An Integer stored among Floats stays an Integer (decision 650).
+  class HashIntegerAmongFloatsTest < Minitest::Test
+    def id(x) = x
+
+    def test_values
+      h = Hash.new(0.0)
+      h[:a] = 1
+      h[:b] += 1
+      assert_equal "{a: 1, b: 1.0}", h.inspect
+      g = { a: 1.5 }
+      g[:b] ||= 1
+      g[:a] ||= 3
+      assert_equal "{a: 1.5, b: 1}", g.inspect
+      m = { a: 1.5 }
+      m.merge!({ a: 2.5 }) { |_, _, _| 1 }
+      assert_equal "{a: 1}", m.inspect
+      t = { a: 1.5 }
+      t.transform_values! { 1 }
+      t.default = 0
+      assert_equal "[{a: 1}, 0]", [t, t[:zz]].inspect
+      assert_equal "{a: 1.5, b: 1}", { a: 1.5 }.merge({ b: 1 }).inspect
+    end
+
+    def test_nested
+      h = { a: [1.5] }
+      h[:a] << 1
+      assert_equal "{a: [1.5, 1]}", h.inspect
+      h[:b] = [1]
+      assert_equal "{a: [1.5, 1], b: [1]}", h.inspect
+      g = { a: { b: 1.5 } }
+      g[:a][:c] = 1
+      assert_equal "{a: {b: 1.5, c: 1}}", g.inspect
+    end
+
+    def test_ivars
+      t = FloatTotals.new
+      assert_equal "{a: 1.5, b: 1}", t.go.inspect
+      t.add(:x, 1.5)
+      assert_equal "{x: 1.5, y: 2}", t.add(:y, 2).inspect
+    end
+
+    def test_fetch_default
+      h = { a: 1.5 }
+      assert_equal "[0, 0, 1.5]", [h.fetch(:b, 0), h.fetch(:b) { 0 }, h.fetch(:a, 0)].inspect
+      x = h.fetch(:q, 4)
+      assert_equal "[4, 2.0, 5.5]", [id(x), Math.sqrt(x), x + 1.5].inspect
+    end
+
+    # 1 is no key of { 1.0 => v }
+    def test_float_keys
+      h = { 1.0 => 2 }
+      assert_equal [nil, false, nil, 2], [h[1], h.key?(1), h.delete(1), h[1.0]]
+    end
+  end
 end

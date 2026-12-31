@@ -1815,6 +1815,29 @@ func bundledGem(dir, gem string) bool {
 	return err == nil && strings.Contains(string(data), `gem "`+gem+`"`)
 }
 
+// TestSkippingFloatRetry: a test that only decision 650's typing kept from compiling is not a skip; one with an error of
+// its own still is.
+func TestSkippingFloatRetry(t *testing.T) {
+	t.Parallel()
+	slot(t)
+	src := []byte(`require "minitest/autorun"
+class T < Minitest::Test
+  #: (Array[Float]) -> Array[Float]
+  def keep(xs) = xs
+  def mixed = [1.5].push(1)
+  def test_a = assert_equal(2, keep(mixed).size)
+  def test_b = assert_equal(1, 1.foo_bar)
+end
+`)
+	_, _, skipped, err := CompileTestsSkipping(t.Context(), []File{{Name: "retry_test.rb", Src: src}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(skipped) != 1 || skipped[0].Name != "test_b" {
+		t.Errorf("skipped %v, want test_b only", skipped)
+	}
+}
+
 func TestCompileTestsSkipping(t *testing.T) {
 	t.Parallel()
 	slot(t)

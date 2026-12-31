@@ -774,6 +774,9 @@ func (f *fctx) callMethod0(n parser.Node, e *entry, recv expr, args []parser.Nod
 	if o := f.nilableFetch(m, recv.typ, args, block); o != nil {
 		return f.callEntry(n, o, recv, args, block)
 	}
+	if r, ok := f.mixedFetch(n, m, recv, args, block); ok {
+		return r
+	}
 	if r, ok := f.gemCallForm(n, e, recv, args, block); ok {
 		return r
 	}
