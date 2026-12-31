@@ -64,7 +64,7 @@ func (c *Compiler) collectERB(ctx context.Context, f *File) {
 			}
 		case *parser.CallNode:
 			top := frames[len(frames)-1]
-			c.collectERBCall(ctx, f, x, scope, top.locals, top.erbVars)
+			c.collectERBCall(ctx, f, x, scope, top.locals, top.erbVars, len(frames) == 1 && len(scope) == 0)
 		}
 		for _, ch := range n.ChildNodes() {
 			walk(ch)
@@ -240,7 +240,7 @@ func erbLiteral(f *File, n parser.Node) (string, int, bool) {
 // template's parse reads them as locals, not calls, and its blocks assign
 // the outer ones; result_with_hash's pairs become assignments of the
 // values' source text.
-func (c *Compiler) erbParse(ctx context.Context, f *File, n *parser.CallNode, tpl *erbTemplate, locals map[string]bool) *File {
+func (c *Compiler) erbParse(ctx context.Context, f *File, n *parser.CallNode, tpl *erbTemplate, locals map[string]bool, mainSelf bool) *File {
 	args := callArgs(n)
 	var assigns []string
 	switch n.Name {
@@ -280,27 +280,63 @@ func (c *Compiler) erbParse(ctx context.Context, f *File, n *parser.CallNode, tp
 			assigns = append(assigns, key.Unescaped.Value+" = ("+f.text(a.Value.GetLocation())+")")
 		}
 	}
+	start := len(f.Src) + 1 // no two templates of a file share an offset: strKey and localKey hold one
+	if end := c.erbEnd[f]; end > 0 {
+		start = end
+	}
 	c.erbCounter++
-	script := erbCompile(tpl, fmt.Sprintf("__erb%d", c.erbCounter))
+	script := erbCompile(tpl, fmt.Sprintf(erbOut+"%d", c.erbCounter))
 	var b strings.Builder
 	for i := 1; i < tpl.line-1; i++ {
 		b.WriteByte('\n')
 	}
 	for _, name := range slices.Sorted(maps.Keys(locals)) {
+		if name[0] == '@' && !mainSelf { // main's ivar (lowerMainIvars): another self's here
+			continue
+		}
 		b.WriteString(name + " = " + name + "; ")
 	}
 	b.WriteString(strings.Join(assigns, "; "))
-	if pad := len(f.Src) + 1 - b.Len(); pad > 0 {
+	if pad := start - b.Len(); pad > 0 {
 		b.WriteString(strings.Repeat(" ", pad))
 	}
 	b.WriteByte('\n')
 	b.WriteString(script)
-	snippet, err := parseFile(ctx, c.parser, f.Name, []byte(b.String()), originSource)
+	snippet, err := parseCode(ctx, c.parser, f.Name, []byte(b.String()), originSource, mainSelf)
 	if err != nil {
 		c.errorf(f, n, "ERB template: %v", err)
 	}
+	if c.erbEnd == nil {
+		c.erbEnd = map[*File]int{}
+		c.erbHosts = map[*File]*File{}
+	}
+	c.erbEnd[f] = len(snippet.Src) + 1
+	c.erbHosts[snippet] = f
 	return snippet
 }
+
+// erbHost is the source file of a compiled template, or f itself.
+func (c *Compiler) erbHost(f *File) *File {
+	if h := c.erbHosts[f]; h != nil {
+		return h
+	}
+	return f
+}
+
+// erbDeclares: w is a `x = x` erbParse wrote so that the template's parse knows the caller's local.
+func erbDeclares(w *parser.LocalVariableWriteNode) bool {
+	r, ok := w.Value.(*parser.LocalVariableReadNode)
+	return ok && r.Name == w.Name && r.Depth == w.Depth
+}
+
+// erbOutput: call, in a compiled template, appends to its output (`<%= x %>` or its text).
+func erbOutput(call *parser.CallNode) bool {
+	r, ok := call.Receiver.(*parser.LocalVariableReadNode)
+	return ok && call.Name == "<<" && strings.HasPrefix(r.Name, erbOut)
+}
+
+// erbOut starts the name of the local a template collects its output in.
+const erbOut = "__erb"
 
 // genERBCall splices a compiled template at its `result`, `result_with_hash`
 // or `run` call: the current fctx generates the snippet into a Go block, so
@@ -569,7 +605,7 @@ func erbDump(s string) string {
 }
 
 // collectERBCall compiles the template of one `result`/`result_with_hash`/`run` call (collectERB).
-func (c *Compiler) collectERBCall(ctx context.Context, f *File, x *parser.CallNode, scope []*Class, locals map[string]bool, erbVars map[string]*parser.CallNode) {
+func (c *Compiler) collectERBCall(ctx context.Context, f *File, x *parser.CallNode, scope []*Class, locals map[string]bool, erbVars map[string]*parser.CallNode, mainSelf bool) {
 	if x.Receiver == nil || x.Name != "result" && x.Name != "result_with_hash" && x.Name != "run" {
 		return
 	}
@@ -590,7 +626,7 @@ func (c *Compiler) collectERBCall(ctx context.Context, f *File, x *parser.CallNo
 	}
 	compileTpl := func() {
 		tpl := c.erbNewTemplate(tplFile, call)
-		c.erbSnippets[x] = c.erbParse(ctx, f, x, tpl, locals)
+		c.erbSnippets[x] = c.erbParse(ctx, f, x, tpl, locals, mainSelf)
 	}
 	if !c.gemFile(f) {
 		compileTpl()

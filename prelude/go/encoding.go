@@ -648,6 +648,102 @@ type rbIOEnc struct {
 	raw         *bufio.Reader
 	unread      func(cur *bufio.Reader) *bufio.Reader // the transcoder's read-ahead back in front of raw, in the source encoding
 	restart     func() *bufio.Reader                  // a fresh transcoder over raw, after a seek
+	char        func(b []byte) int                    // rbMBChar of a multibyte encoding other than UTF-8, else nil
+}
+
+// setChar gives getc the character lengths of what is read. A func field, so a program that names no encoding carries none.
+func (e *rbIOEnc) setChar() {
+	enc := e.ext
+	if e.intern != "" {
+		enc = e.intern
+	}
+	e.char = nil
+	if rbMBChar(enc, nil) == 0 {
+		e.char = func(b []byte) int { return rbMBChar(enc, b) }
+	}
+}
+
+// rbMBChar is the length of the character b starts with in the multibyte encoding enc, as MRI's own tables cut it: 0 when b
+// ends inside it, -1 when b's first byte starts none (or enc is no such encoding).
+func rbMBChar(enc string, b []byte) int {
+	in := func(i int, lo, hi byte) bool { return b[i] >= lo && b[i] <= hi }
+	wide := func(unit, lead int) int { // UTF-16 and UTF-32: lead is where a unit's high byte is
+		switch {
+		case len(b) < unit:
+			return 0
+		case unit == 4:
+			r := rune(b[lead])<<24 | rune(b[lead^1])<<16 | rune(b[lead^2])<<8 | rune(b[lead^3])
+			if !utf8.ValidRune(r) {
+				return -1
+			}
+			return 4
+		case in(lead, 0xDC, 0xDF):
+			return -1
+		case !in(lead, 0xD8, 0xDB):
+			return 2
+		case len(b) > 2+lead && !in(2+lead, 0xDC, 0xDF):
+			return -1
+		case len(b) < 4:
+			return 0
+		}
+		return 4
+	}
+	var lead, trail func(i int) bool
+	switch enc {
+	case "UTF-16BE", "UTF-16LE":
+		return wide(2, strings.Index("BL", enc[6:7]))
+	case "UTF-32BE", "UTF-32LE":
+		return wide(4, 3*strings.Index("BL", enc[6:7]))
+	case "Shift_JIS", "Windows-31J":
+		lead = func(i int) bool { return in(i, 0x81, 0x9F) || in(i, 0xE0, 0xFC) }
+		trail = func(i int) bool { return in(i, 0x40, 0x7E) || in(i, 0x80, 0xFC) }
+	case "EUC-JP", "CP51932":
+		lead = func(i int) bool { return in(i, 0x8E, 0x8F) || in(i, 0xA1, 0xFE) }
+		trail = func(i int) bool { return in(i, 0xA1, 0xFE) }
+	case "EUC-KR", "GB2312":
+		lead = func(i int) bool { return in(i, 0xA1, 0xFE) }
+		trail = lead
+	case "CP949":
+		lead = func(i int) bool { return in(i, 0x81, 0xFE) }
+		trail = func(i int) bool { return in(i, 0x41, 0x5A) || in(i, 0x61, 0x7A) || in(i, 0x81, 0xFE) }
+	case "GBK", "GB18030":
+		lead = func(i int) bool { return in(i, 0x81, 0xFE) }
+		trail = func(i int) bool { return in(i, 0x40, 0x7E) || in(i, 0x80, 0xFE) }
+	case "Big5", "CP950":
+		lead = func(i int) bool { return in(i, 0xA1, 0xFE) }
+		trail = func(i int) bool { return in(i, 0x40, 0x7E) || in(i, 0xA1, 0xFE) }
+	default:
+		return -1
+	}
+	switch {
+	case len(b) == 0:
+		return 0
+	case b[0] < utf8.RuneSelf:
+		return 1
+	case !lead(0):
+		return -1
+	case len(b) == 1:
+		return 0
+	case enc == "GB18030" && in(1, 0x30, 0x39): // two pairs
+		switch {
+		case len(b) > 2 && !lead(2) || len(b) > 3 && !in(3, 0x30, 0x39):
+			return -1
+		case len(b) < 4:
+			return 0
+		}
+		return 4
+	case !trail(1):
+		return -1
+	case b[0] == 0x8F && (enc == "EUC-JP" || enc == "CP51932"): // JIS X 0212, two bytes more
+		switch {
+		case len(b) < 3:
+			return 0
+		case !trail(2):
+			return -1
+		}
+		return 3
+	}
+	return 2
 }
 
 // utf reports that what is read is UTF-8, so characters may be several bytes.
@@ -657,6 +753,14 @@ func (e *rbIOEnc) utf() bool {
 		enc = e.intern
 	}
 	return enc == "" || strings.HasPrefix(enc, "UTF-8") || strings.HasPrefix(enc, "UTF8-")
+}
+
+// chars is what rbGetc measures a character with.
+func (e *rbIOEnc) chars() func([]byte) int {
+	if e.utf() {
+		return rbUTF8Char
+	}
+	return e.char
 }
 
 // rbFileEncHook stays nil until the compiler sees a File.open, File.new or CSV.open whose mode may name encodings (rbFileEncModes), so other programs carry no transcoder (decision 136). Atomic: every such call site sets it, and threads open files.
@@ -704,6 +808,7 @@ func rbFileModeEnc(access, spec string, bin bool) func(*File) {
 			if bom {
 				f.enc.ext = rbSkipBOM(f.r, f.enc.ext)
 			}
+			f.enc.setChar()
 			f.r = f.enc.readerFor(f.r)
 		}
 		f.conv = f.enc.writeConv
@@ -805,5 +910,6 @@ func rbSetEncoding(ext, intern any) rbIOEnc {
 	if e.intern == e.ext {
 		e.intern = ""
 	}
+	e.setChar()
 	return e
 }

@@ -1341,12 +1341,12 @@ func genericCandidates(opts *options) map[pendingKey]bool {
 		return nil
 	}
 	out := map[pendingKey]bool{}
-	for k, t := range opts.infer.types {
-		if isUnion(t) || opts.infer.noUnion[k] {
+	for k, t := range opts.infer.Types {
+		if isUnion(t) || opts.infer.NoUnion[k] {
 			out[k] = true
 		}
 	}
-	for k := range opts.infer.noUnion {
+	for k := range opts.infer.NoUnion {
 		out[k] = true
 	}
 	return out

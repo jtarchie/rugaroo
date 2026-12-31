@@ -369,6 +369,11 @@ func (c *Compiler) shareableClass(w dynWrapper, name string) bool {
 	if dynPinned[name] && !c.moduleCmp(w.e.M) {
 		return false
 	}
+	if cls == c.classes["TrueClass"] || cls == c.classes["FalseClass"] { // true and false answer these IDs, and Boolean's own method (frozen?) is theirs, not the Object's this class resolves
+		if e := c.classes["Boolean"].lookup(name); e != nil && e.Owner == c.classes["Boolean"] {
+			return false
+		}
+	}
 	if len(cls.TypeParams) > 0 {
 		return w.e.Owner.universal && !mentionsIdent(w.body, cls.TypeParams)
 	}

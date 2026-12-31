@@ -219,6 +219,29 @@ module RangeTests
       assert_equal ["RangeError: cannot convert endless range to an array", "RangeError: cannot get the last element of endless range"], answers(x, %i[to_a last])
     end
 
+    # A nil bound only the run knows is no bound (decision 496).
+    def test_a_nil_bound_only_the_run_knows
+      a = held { 1 }
+      n = held { nil }
+      b = held { 3 }
+      s = held { "héllo;x" }
+      assert_equal ["éllo;x", "éllo;x", "hé"], [s.byteslice(a...n), s[a..n], s.byteslice(n..2)]
+      assert_equal [2, 3], held { [1, 2, 3] }[a..n]
+      assert_equal [true, true, false, true, nil], [(a..n).cover?(5), (a..n) === 5, (n..a).include?(2), (n..n).cover?(b), (a..n).end]
+      assert_equal ["1..", "..1", [1, 2], [1, 3]], [(a..n).inspect, (n..a).inspect, (a..n).first(2), (a..n).step(2).first(2)]
+      assert_equal [true, true, true, true], [(a..n) == (1..), (1..) == (a..n), (a..n).eql?(1..), (a..n).hash == (1..).hash]
+      assert_equal [true, true, 1, 1], [(a..b).eql?(1..3), (1..3).eql?(a..b), [1..3, a..b].uniq.size, { (1..3) => 1 }[held { a..b }]]
+    end
+
+    # cover? of a Range whose class only the run knows (decision 610).
+    def test_cover_of_a_range_only_the_run_knows
+      ints = held { 1..5 }
+      floats = held { 1.0..5.0 }
+      assert_equal [true, true, true, false], [ints.cover?(2.0..3.0), floats.cover?(2..3), floats.cover?(ints), ints.cover?(2.0..5.5)]
+      assert_equal [true, true, false], [held { (1..) }.cover?(2..3.5), held { 1..Float::INFINITY }.cover?(2..3), held { 2..3 }.cover?(1..Float::INFINITY)]
+      assert_equal [false, false, false, false], [ints.cover?("a".."b"), ints.cover?(5..1), ints.cover?(..3), held { "a".."c" }.cover?(1..2)]
+    end
+
     # A Range only generic code makes.
     # @rbs generic T
     class Span

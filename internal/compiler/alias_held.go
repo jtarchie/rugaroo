@@ -150,7 +150,7 @@ func (f *fctx) noteArgCopy(n parser.Node, a expr, p Param, code ast.Expr) {
 	err := compileError{pos: srcPos{f.f, line}, msg: fmt.Sprintf(
 		"%s passed to %s(%s), typed %s from its calls, would be a converted copy that %s may change or keep: give the value that type (`#: %s`)",
 		a.typ, m.Name, pn, p.Type, m.Name, p.Type)}
-	if c.nilRuntimeIn(m.File) && typeEq(a.typ, stripArgOpts(p.Type)) && (c.infer == nil || !c.infer.noOptStore[p.Pending]) {
+	if c.nilRuntimeIn(m.File) && typeEq(a.typ, stripArgOpts(p.Type)) && (c.infer == nil || !c.infer.NoOptStore[p.Pending]) {
 		if c.optStorePending == nil {
 			c.optStorePending = map[pendingKey]compileError{}
 		}

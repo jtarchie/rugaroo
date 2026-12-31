@@ -37,8 +37,9 @@ const (
 	UnstableDefault = "default"
 	UnstableBranch  = "branch" // an if/unless/case that took another arm: Name is where it is, as "path:line:col"
 	// kept as on the build machine, which the compiler says; Mask leaves them
-	UnstableClass = "class" // a constant (Name) naming one of several classes
-	UnstableFixed = "fixed" // variables (Env) the load phase does not run without, or with another value of
+	UnstableClass  = "class"  // a constant (Name) naming one of several classes
+	UnstableSwitch = "switch" // a variable (Env) that only conditions read, which decides what code is evaluated
+	UnstableFixed  = "fixed"  // variables (Env) the load phase does not run without, or with another value of
 )
 
 // unstableLit stands for an unstable value where its Ruby literal was. It is no Ruby, so one that slips through cannot compile.
@@ -63,12 +64,14 @@ type Defs func(a, b string) []string
 
 // FindUnstable boots again, as Capture did for m, and lists what the two captured differently: with another clock, host
 // name and value of each environment variable the first one read (decision 628). gem reports a file of a gem's: a variable
-// only the program's own files read, and that is not set, stays unset, since it may switch on something to run.
-func (m *Manifest) FindUnstable(ctx context.Context, defs Defs, gem func(path string) bool) ([]Unstable, error) {
+// only the program's own files read, and that is not set, stays unset, since it may switch on something to run. toggles
+// reports a variable whose reads are all conditions: nothing can hold its value, only what it chose (nil: none is).
+func (m *Manifest) FindUnstable(ctx context.Context, defs Defs, gem func(path string) bool, toggles func(reads []EnvRead) bool) ([]Unstable, error) {
 	if m.again == nil || !m.checked() {
 		return nil, nil
 	}
-	changes := m.envChanges(gem)
+	isToggle := m.toggles(toggles)
+	changes := m.envChanges(gem, isToggle)
 	again, fixed := m.bootChanged(ctx, &changes)
 	var out []Unstable
 	add := func(us []Unstable) { // what another boot found replaces what one only guesses (Soft)
@@ -83,7 +86,12 @@ func (m *Manifest) FindUnstable(ctx context.Context, defs Defs, gem func(path st
 		}
 	}
 	if again != nil {
-		add(m.unstable(again, defs, changes))
+		us := m.unstable(again, defs, changes)
+		if slices.ContainsFunc(us, isEval) {
+			us = append(m.chosenCode(ctx, us, again, defs, changes, isToggle), us...)
+			us = slices.DeleteFunc(us, func(u Unstable) bool { return u.Kind == "" })
+		}
+		add(us)
 	}
 	if again == nil || m.diverged(again) { // what the changed environment did not reach, the clock's boot judges
 		plain, err := m.again(ctx, checkEnv)
@@ -97,6 +105,68 @@ func (m *Manifest) FindUnstable(ctx context.Context, defs Defs, gem func(path st
 	}
 	add(m.holdingEnv(again, fixed, defs))
 	return append(out, fixed...), nil
+}
+
+func isEval(u Unstable) bool { return u.Kind == UnstableEval }
+
+// chosenCode tells the evals that differ because a variable chose their code (`return "" unless ENV["DEBUG"]` in what
+// writes them) from those that hold a value: with the toggles as they are now, only the second still differ. Those
+// stay in us, the others are emptied, and what chose them is returned. It cannot be a value: no line that ran reads the
+// variable but to ask whether it is set (toggles), and its text is in neither boot's source.
+func (m *Manifest) chosenCode(ctx context.Context, us []Unstable, again *Manifest, defs Defs, changes []envChange, toggles map[string]bool) []Unstable {
+	var chose []Unstable
+	rest := slices.DeleteFunc(slices.Clone(changes), func(c envChange) bool {
+		if !toggles[c.Name] || m.evalsHold(again, c) {
+			return false
+		}
+		chose = append(chose, Unstable{Kind: UnstableSwitch, Name: c.Name, Env: []EnvRead{c.EnvRead}})
+		return true
+	})
+	if len(chose) == 0 {
+		return nil
+	}
+	calm, failed := m.bootChanged(ctx, &rest)
+	if calm == nil || len(failed) > 0 { // it says nothing of some variable: what differed stays out
+		return nil
+	}
+	held := map[string]bool{}
+	for _, u := range m.unstable(calm, defs, rest) {
+		held[u.at()] = isEval(u)
+	}
+	dropped := false
+	for i, u := range us {
+		if isEval(u) && !held[u.at()] {
+			us[i], dropped = Unstable{}, true
+		}
+	}
+	if !dropped {
+		return nil
+	}
+	return chose
+}
+
+// toggles are the variables that only conditions read, by ask. Where some line read the whole environment (Bundler's copy
+// of it), the value may have gone anywhere, so then only those that have none now, or one that says on or off.
+func (m *Manifest) toggles(ask func(reads []EnvRead) bool) map[string]bool {
+	reads := map[string][]EnvRead{}
+	for _, r := range m.EnvReads {
+		reads[r.Name] = append(reads[r.Name], r)
+	}
+	out := map[string]bool{}
+	for name, rs := range reads {
+		v, set := os.LookupEnv(name)
+		out[name] = ask != nil && name != "*" && (reads["*"] == nil || !set || envSwitches[strings.ToLower(v)]) && ask(rs)
+	}
+	return out
+}
+
+// evalsHold reports an evaluated source with c's variable's value in it, now or in again, however it got there.
+func (m *Manifest) evalsHold(again *Manifest, c envChange) bool {
+	v := os.Getenv(c.Name)
+	return slices.ContainsFunc(m.Evals, func(e EvalInfo) bool {
+		return len(v) >= minEnvText && !envSwitches[strings.ToLower(v)] && strings.Contains(e.Source, v)
+	}) ||
+		slices.ContainsFunc(again.Evals, func(e EvalInfo) bool { return c.token != "" && strings.Contains(e.Source, c.token) })
 }
 
 func (u Unstable) at() string { return fmt.Sprintf("%s %d %s %s", u.Kind, u.Index, u.Owner, u.Name) }
@@ -126,7 +196,7 @@ func keptEnv(name string) bool {
 }
 
 // envChanges are the variables boot read outside MRI's own library, each with a value it does not have now.
-func (m *Manifest) envChanges(gem func(path string) bool) []envChange {
+func (m *Manifest) envChanges(gem func(path string) bool, toggles map[string]bool) []envChange {
 	reads := map[string]EnvRead{}
 	byGem := map[string]bool{}
 	add := func(r EnvRead) {
@@ -164,7 +234,7 @@ func (m *Manifest) envChanges(gem func(path string) bool) []envChange {
 			if v == "test" {
 				c.value = "development"
 			}
-		case set && !c.Strict && envSwitches[strings.ToLower(v)]:
+		case set && !c.Strict && (toggles[name] || envSwitches[strings.ToLower(v)]):
 			c.action = "unset"
 		case !set || notNum == nil:
 			c.action = "set"

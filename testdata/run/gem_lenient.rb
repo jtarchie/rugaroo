@@ -28,6 +28,7 @@ require "prepish"
 require "shapish"
 require "walkish"
 require "treeish"
+require "casish"
 require "seqviewish"
 require "fwdblk"
 require "redish"
@@ -361,3 +362,26 @@ p Seqviewish.grown([1, 2, 3]), viewed.map { |x| Seqviewish.returned(x) }
 # a local rebound by &&= is no longer the Array's String (decision 331)
 lasttok = Lasttokish.new("a ,b ")
 p lasttok.trim("zz,yy ".split(",").last), lasttok.list
+# a case's arms by what an untyped receiver holds (decision 428)
+CasNode = Struct.new(:whens, :cond) do
+  def lit? = !cond.nil?
+end
+cas = Casish.new
+lits = CasNode.new([CasNode.new([], true), CasNode.new([], :b)], nil)
+cas.on_case(CasNode.new([lits, CasNode.new([CasNode.new([], nil)], nil)], nil))
+cas.on_case(CasNode.new([], true))
+cas.on_case(CasNode.new([], false))
+p cas.seen
+p cas.merged({ "a" => { 1 => 2 }, "b" => [1], "c" => 3 }, { "a" => { 3 => 4 }, "b" => [2], "c" => 4 })
+cas_a = CasNode.new([], "a")
+p cas.static([cas_a, CasNode.new([cas_a, cas_a], :begin)]), cas.static([CasNode.new([CasNode.new([], 1)], :begin), cas_a])
+causes = Causes.new
+causes.guard(:a) { raise "one" }
+causes.guard(:b) { Integer("x") }
+causes.each { |e, cop| p e&.message, cop }
+p causes.elements([Causes::Tree.new([1, nil, 2]), 1].first), causes.elements([nil, 1].first), causes.elements([{ a: 1 }, 1].first)
+p causes.stars("a*b**".match(/.*/)), causes.largest(["%s", "%d"]), causes.largest(["%1$s %3$s"])
+p Extish::Corrector.remove("abc", 2), Extish::Cop.new.go(3)
+evalish = Evalish::Branch.made([Evalish::Leaf.new([1]), Evalish::Branch.made([])])
+Evalish.walk(evalish) { |n| p n.end?, n.class.end?, n.kids.size }
+p Evalish::Leaf.respond_to?(:made), Evalish::Branch.respond_to?(:made)

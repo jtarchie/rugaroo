@@ -670,6 +670,39 @@ module EncodingTests
       end
     end
 
+    # Every way a character can be cut or ended by the file, in each multibyte encoding, read without conversion.
+    def test_getc_of_multibyte_encodings
+      parts = ["a", "\x81\x40", "\x82\xA0", "\xA4\xA2", "\x8E\xB1", "\x8F\xA2\xAF", "\x81\x30\x81\x30", "\xFF", "\x80", "\x81\x20",
+               "\xD8\x3D\xDE\x00", "\x3D\xD8\x00\xDE", "\xDC\x00", "\x00\x00\x30\x42", "\x42\x30\x00\x00", "\x8F\xA2", "\x81\x30\x81"].map(&:b)
+      blobs = parts.product(parts).map(&:join)
+      Dir.mktmpdir do |dir|
+        path = File.join(dir, "mb.txt")
+        %w[Shift_JIS Windows-31J EUC-JP CP51932 EUC-KR GB2312 CP949 GBK GB18030 Big5 CP950 UTF-16BE UTF-16LE UTF-32BE UTF-32LE].each do |enc|
+          got = blobs.map do |b|
+            File.binwrite(path, b)
+            File.open(path, "rb") { |f| char_bytes(f.set_encoding(enc)) }
+          end
+          assert_equal blobs.map(&:bytes), got.map(&:flatten)
+          assert_includes got.flatten(1).map(&:size), 2 unless enc.start_with?("UTF-32")
+          assert_includes got, got.fetch(-1) # the trace oracle compares the whole of it with MRI's
+        end
+        File.binwrite(path, "\x82\xA0\x82a\x82")
+        assert_equal [[130, 160], [130, 97], [130]], File.open(path, "r:Shift_JIS") { |f| char_bytes(f) }
+        assert_equal [130, 160], File.open(path, "r:Shift_JIS") { |f| f.getc.to_s.bytes }
+        assert_equal [130, 160], File.open(path, "r:Windows-31J") { |f| f.readchar.bytes }
+        File.binwrite(path, "\xA4\xA2\x8F\xA2\xAF")
+        assert_equal [[164, 162], [143, 162, 175]], File.open(path, "r:EUC-JP") { |f| char_bytes(f) }
+      end
+      r, w = IO.pipe
+      r.set_encoding("Shift_JIS")
+      w << "\x82\xA0\x82"
+      w.flush
+      assert_equal [130, 160], r.readchar.bytes # and no wait for more
+      w.close
+      assert_equal [130], r.readchar.bytes
+      r.close
+    end
+
     def test_ungetc_of_raw_bytes
       Dir.mktmpdir do |dir|
         path = File.join(dir, "raw.bin")

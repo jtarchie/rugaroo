@@ -6,13 +6,19 @@
 
 # @go_type string
 class String < Object
-  # A String as it is, else nil (rugaroo has no implicit to_str conversion to try).
-  #: (untyped) -> String?
+  # A String (or a subclass's object) itself, else what an object's to_str gives, else nil (untyped return as
+  # Array.try_convert's, decision 244: a subclass's object is no Go String).
+  # @dynamic
+  #: (untyped) -> untyped
   def self.try_convert(obj) = %x{
-    if v, ok := rbUnbox(obj).(String); ok {
-      return &v
+    if _, ok := rbUnbox(obj).(String); ok {
+      return obj
     }
-    return nil
+    s, ok := rbCheckStr(obj)
+    if !ok {
+      return nil
+    }
+    return s
   }
 
   # What slice!(range) leaves (decision 233): self without the part self[range] is.

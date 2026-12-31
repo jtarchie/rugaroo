@@ -180,29 +180,46 @@ func (self *ARGFClass) argfSeek(none string, off int64, whence int) {
 	self.r.Reset(self.f)
 }
 
-// rbGetc is IO#getc: one character, or nil at end of file. A byte that starts no UTF-8 character is one of its own, and
-// a character the file ends in the middle of is what there is of it, as in MRI. Any other encoding is read a byte at a time.
-func rbGetc(r *bufio.Reader, utf bool) *String {
+func (self *ARGFClass) argfChar() func([]byte) int {
+	if self.bin {
+		return nil
+	}
+	return rbUTF8Char
+}
+
+// rbGetc is IO#getc: one character, or nil at end of file. A byte that starts no character is one of its own, and a
+// character the file ends in the middle of is what there is of it, as in MRI. char measures one (rbMBChar); nil is a byte each.
+func rbGetc(r *bufio.Reader, char func([]byte) int) *String {
 	b, err := r.Peek(1)
 	if err != nil {
 		return nil
 	}
 	n := 1
-	if utf && b[0] >= utf8.RuneSelf {
-		for n < utf8.UTFMax && !utf8.FullRune(b) { // no byte more than the character needs: a pipe may have no more yet
-			next, err := r.Peek(n + 1)
+	if char != nil {
+		for n = char(b); n == 0; n = char(b) { // no byte more than the character needs: a pipe may have no more yet
+			b, err = r.Peek(len(b) + 1) // it may move what it buffered, so b is always the last answer
 			if err != nil {
+				n = len(b)
 				break
 			}
-			b, n = next, n+1
 		}
-		if utf8.FullRune(b) {
-			_, n = utf8.DecodeRune(b)
-		}
+		n = max(n, 1)
 	}
 	s := String(b[:n])
 	_, _ = r.Discard(n)
 	return &s
+}
+
+// rbUTF8Char is rbMBChar for UTF-8.
+func rbUTF8Char(b []byte) int {
+	if b[0] < utf8.RuneSelf {
+		return 1
+	}
+	if !utf8.FullRune(b) {
+		return 0
+	}
+	_, n := utf8.DecodeRune(b)
+	return n
 }
 
 // rbGetbyte is IO#getbyte: one byte, or nil at end of file.

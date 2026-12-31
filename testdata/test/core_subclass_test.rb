@@ -251,6 +251,24 @@ module CoreSubclassTests
       assert_same l, Array.try_convert(l)
     end
 
+    class ToStr
+      def initialize(v)
+        @v = v
+      end
+
+      def to_str = @v
+    end
+
+    def test_string_try_convert
+      s = Up.new("a")
+      got = String.try_convert(s)
+      assert_same s, got
+      assert_equal [Up, "A!"], [got.class, got.shout]
+      assert_equal ["b", "c", nil, nil], [String.try_convert("b"), String.try_convert(ToStr.new("c")), String.try_convert(3), String.try_convert(ToStr.new(nil))]
+      e = assert_raises(TypeError) { String.try_convert(ToStr.new(1)) }
+      assert_equal "can't convert CoreSubclassTests::CoreSubclassTest::ToStr to String (CoreSubclassTests::CoreSubclassTest::ToStr#to_str gives Integer)", e.message
+    end
+
     def test_nested_subclass_overrides
       assert_equal ["A!", "A?"], [Up.new("a"), Upper.new("a")].map(&:shout)
       assert Upper.new("a").is_a?(String)

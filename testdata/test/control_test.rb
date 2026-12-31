@@ -7368,6 +7368,37 @@ module ControlTests
     end
   end
 
+  class OrJumpTest < Minitest::Test
+    #: (Array[String?]) -> String?
+    def joined(xs) = xs.map { |x| x || (return nil) }.join
+
+    #: (String?) -> Integer
+    def size_or(x)
+      y = x || (return -1)
+      y.size
+    end
+
+    #: (Array[Integer?]) -> Integer
+    def summed(xs)
+      t = 0
+      i = 0
+      while i < xs.size
+        x = xs[i]
+        i += 1
+        v = x || (next)
+        t += v
+      end
+      t
+    end
+
+    def test_jump_as_right_side
+      assert_equal [nil, "ab"], [joined(["a", nil]), joined(%w[a b])]
+      assert_equal [-1, 3], [size_or(nil), size_or("abc")]
+      assert_equal 4, summed([1, nil, 3])
+      assert_equal [1, 0], ["a", nil].map { |x| (x || (next 0)).size }
+    end
+  end
+
   class SafeOpAssignTest < Minitest::Test
     class Node
       #: Integer?

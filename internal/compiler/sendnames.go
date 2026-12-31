@@ -322,7 +322,7 @@ func (s *sendNames) index() { //nolint:gocognit,cyclop // one pass per kind of n
 			k := "l:" + d.key + ":" + p.Name
 			t := p.Type
 			if t == nil && p.Pending != "" && s.c.infer != nil { // the round that solves the graph has the types before its methods do
-				t = s.c.infer.types[p.Pending]
+				t = s.c.infer.Types[p.Pending]
 			}
 			if t == nil || s.c.mayHoldName(t) {
 				mayName[k] = true
@@ -2435,8 +2435,8 @@ func (c *Compiler) settledRecv(f *File, call *parser.CallNode) (Type, bool) {
 		return t, ok
 	}
 	k := callKey(f, call)
-	if inf.recvAt != nil {
-		t, ok := inf.recvAt[k]
+	if inf.RecvAt != nil {
+		t, ok := inf.RecvAt[k]
 		if ok {
 			t = c.rehome(t)
 		}
