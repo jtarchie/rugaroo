@@ -196,7 +196,7 @@ func (f *fctx) uncalledWriter(n *parser.InstanceVariableWriteNode) bool {
 	if f.m == nil || !f.m.attrWriter || len(f.m.Params) != 1 || !f.m.Params[0].UncalledWriter {
 		return false
 	}
-	if _, ok := n.Value.(*parser.LocalVariableReadNode); !ok || f.c.writerReachable(f.m.Name) {
+	if _, ok := n.Value.(*parser.LocalVariableReadNode); !ok || !f.lenient() && f.c.writerReachable(f.m.Name) { // a gem's is marked only when the solve saw nothing reach it (decision 643)
 		return false
 	}
 	if f.c.uncalledWriters == nil {
@@ -837,6 +837,12 @@ func (f *fctx) nilableOnUntyped(iv *Ivar, assigned Type) {
 // sendCall is a send-family call by a computed name: `obj.send(name, v)`, which may reach any writer.
 var sendCall = regexp.MustCompile(`\b(?:send|public_send|__send__)\s*\(?\s*[^:\s)]`)
 
+// assignTo matches a call of attr writer name in Ruby text: `x.attr = v`, `x.attr ||= v`.
+func assignTo(name string) *regexp.Regexp {
+	attr := regexp.QuoteMeta(strings.TrimSuffix(name, "="))
+	return regexp.MustCompile(`\.\s*` + attr + `\s*(?:\|\||&&|\*\*|<<|>>|[-+*/%|&^])?=(?:[^=~>]|$)`)
+}
+
 // writerReachable: an untyped receiver's `obj.x = v` (or `x ||=`, `x +=`), a `:x=` Symbol or a send by a computed
 // name may reach writer name in a program file, so a writer no typed call types stays untyped (decision 445).
 func (c *Compiler) writerReachable(name string) bool {
@@ -846,8 +852,7 @@ func (c *Compiler) writerReachable(name string) bool {
 	if c.writerReach == nil {
 		c.writerReach = map[string]bool{}
 	}
-	attr := regexp.QuoteMeta(strings.TrimSuffix(name, "="))
-	assign := regexp.MustCompile(`\.\s*` + attr + `\s*(?:\|\||&&|\*\*|<<|>>|[-+*/%|&^])?=(?:[^=~>]|$)`)
+	assign := assignTo(name)
 	r := c.symbolLiterals()[name]
 	for _, f := range c.allCode() {
 		if r {

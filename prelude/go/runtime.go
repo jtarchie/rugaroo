@@ -2605,6 +2605,15 @@ func rbBlockOf[F any](p **F) F {
 	return **p
 }
 
+// rbBlockIf is the block `&v` passes: none when v is nil.
+func rbBlockIf[F any](v any, blk F) F {
+	if v == nil {
+		var none F
+		return none
+	}
+	return blk
+}
+
 // rbAutoSplat is Ruby's auto-splat for a block of two or more parameters called with untyped values: one Array (or
 // tuple) argument is its elements, so `|k, v|` given a Hash pair binds both.
 func rbAutoSplat(xs []any) []any {

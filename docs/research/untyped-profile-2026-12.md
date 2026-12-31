@@ -68,3 +68,7 @@ Sidekiq 63, kramdown 44.
 
 Decision 642 types them where every holder's field agrees: kramdown's sites went from 744 to 683. Sidekiq's stay, as its
 `@config` really is one of two classes.
+
+Decision 643 is the `attr_accessor` cause: Sinatra 1618 -> 1545 sites, Faraday 714 -> 708. A field typed for the first
+time runs code that was only ever dynamic before: it exposed a `&block` of nil passed on as a block, so each rule needs
+the examples' output checked against MRI and not only the count.

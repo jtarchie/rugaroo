@@ -27,8 +27,9 @@ type tgNode struct {
 }
 
 type typeGraph struct {
-	named          map[string]namedRead   // the ivars read by name (namedivartypes.go)
-	mixed          map[mixedKey][]*Method // overriders' answer for a module, while the class list is mixedN long
+	dynSends       map[*parser.CallNode]*File // sends on an untyped receiver that may write an attr (deadwriters.go)
+	named          map[string]namedRead       // the ivars read by name (namedivartypes.go)
+	mixed          map[mixedKey][]*Method     // overriders' answer for a module, while the class list is mixedN long
 	mixedN         int
 	c              *Compiler
 	solving        bool              // lambdas joined in one slot alias each other only while the graph solves
@@ -151,6 +152,7 @@ func (c *Compiler) fillFromGraph(inf *inference) {
 	inf.ModIvars = g.modIvars()
 	inf.ClassVars = g.classVars()
 	inf.NamedIvars = g.namedIvars()
+	inf.DeadWriters = g.deadWriters()
 	blocks := g.fillBlocks(inf)
 	if g.seen != nil {
 		g.seen.slots = map[string]Type{}
@@ -2012,6 +2014,7 @@ func (g *typeGraph) dynCall(m *Method, n *parser.CallNode, args []Type) {
 	if m.File == nil || m.File.isPrelude() {
 		return
 	}
+	g.noteDynSend(m, n)
 	// an explicit receiver other than self cannot reach a private method: MRI raises NoMethodError, the dispatcher rbPrivateMethod
 	_, selfRecv := n.Receiver.(*parser.SelfNode)
 	unreachable := func(cm *Method) bool { return cm.Private && n.Receiver != nil && !selfRecv && n.Name != "new" } // new reaches the private initialize

@@ -478,3 +478,35 @@ end
 		t.Errorf("Base_TreeLabel's tree is untyped")
 	}
 }
+
+// TestGemDeadWriterTyped: a gem's attr writer nothing reaches does not untype its ivar; one a dynamic call or a computed
+// send may reach does (decision 643).
+func TestGemDeadWriterTyped(t *testing.T) {
+	t.Parallel()
+	gem := "class Req\nend\n\nclass App\n  attr_accessor :request\n\n  def call\n    @request = Req.new\n    self\n  end\nend\n"
+	for name, c := range map[string]struct {
+		reach string // the gem's code that reaches request=
+		app   string
+		typed bool
+	}{
+		"nothing": {"", "p App.new.call.request.nil?\n", true},
+		"dynamic": {"def poke(obj, v) = obj.request = v\n", "xs = [App.new, nil] #: Array[untyped]\npoke(xs.first, 1)\np App.new.call.request.nil?\n", false},
+		"stored":  {"SETTERS = %w[request].map { |n| \"#{n}=\" }\ndef set(obj, name, v) = obj.send(name, v)\n", "xs = [App.new, nil] #: Array[untyped]\nset(xs.first, SETTERS.sample, 1)\np App.new.call.request.nil?\n", false},
+		"forward": {"class Fwd\n  def initialize(to) = @to = to\n  def method_missing(name, *args) = @to.__send__(name, *args)\nend\n", "xs = [App.new, nil] #: Array[untyped]\nFwd.new(xs.first).request = 1\np App.new.call.request.nil?\n", false},
+		"other":   {"class Fwd\n  def initialize(to) = @to = to\n  def method_missing(name, *args) = @to.__send__(name, *args)\nend\n", "xs = [App.new, nil] #: Array[untyped]\nFwd.new(xs.first).call(*ARGV)\np App.new.call.request.nil?\n", true},
+		"send":    {"def set(obj, name, v) = obj.send(\"#{name}=\", v)\n", "xs = [App.new, nil] #: Array[untyped]\nset(xs.first, ARGV.first || \"request\", 1)\np App.new.call.request.nil?\n", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			out, err := compileGemApp(t, map[string]string{"app.rb": gem + c.reach}, "require \"app\"\n"+c.app)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, body, _ := strings.Cut(out, "type App struct {")
+			body, _, _ = strings.Cut(body, "\n}")
+			if typed := !strings.Contains(strings.Join(strings.Fields(body), " "), "request any"); typed != c.typed {
+				t.Errorf("@request typed: %v, want %v:\n%s", typed, c.typed, body)
+			}
+		})
+	}
+}

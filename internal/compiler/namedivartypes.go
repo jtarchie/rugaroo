@@ -36,7 +36,8 @@ func (c *Compiler) readsByName(cls *Class, name string) bool {
 }
 
 // namedIvar is the type of a by-name read of cls's ivar name: what every holder's field joins to. cls's own
-// write is stored into that field, as its type, so it has no say. nil where no holder is typed yet.
+// write is stored into that field, as its type, so it has no say. nil where
+// they share no type.
 func (g *typeGraph) namedIvar(cls *Class, name string) Type {
 	if cls == nil {
 		return nil
@@ -72,7 +73,7 @@ func (g *typeGraph) namedIvarType(cls *Class, name string) Type {
 		}
 		seen[slot] = true
 		if g.read("sw:"+slot) != nil {
-			return TAny{}
+			return nil
 		}
 		s := g.ivar(k, name)
 		switch {
@@ -83,11 +84,8 @@ func (g *typeGraph) namedIvarType(cls *Class, name string) Type {
 		}
 		t = s
 	}
-	if t == nil || isNil(t) {
+	if t == nil || isNil(t) || !g.namedIvarOK(t) { // no say, as before: untyped here would untype what other calls type (sidekiq's BasicFetch#initialize)
 		return nil
-	}
-	if !g.namedIvarOK(t) {
-		return TAny{}
 	}
 	return optOf(t) // nil on an object nothing has assigned it on
 }

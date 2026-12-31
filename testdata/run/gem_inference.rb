@@ -154,3 +154,21 @@ rescue NoMethodError => e
   p e.class
 end
 p late.start.add("z").names, late.label, late.mark, NamedIvarGem::Bare.new.label
+
+require "attrwriter_gem"
+
+# an attr writer nothing reaches leaves its ivar the type of its other writes (decision 643)
+app = AttrWriterGem::App.new
+p app.request, app.never, app.lazy.path
+p app.call("/a").path, app.request.path, app.dynamic, app.sent, app.called
+app.called = :d
+objs = [app, nil] #: Array[untyped]
+AttrWriterGem.poke(objs.first, "poked")
+AttrWriterGem.set(objs.first, ARGV.first || "sent", [1])
+p app.dynamic, app.sent, app.called
+
+# `&block` with a nil passes no block
+blocks = [nil, proc { |x| x + 1 }, :to_s] #: Array[untyped]
+blocks.each { |b| p MaybeBlockGem.make(b).got }
+builder = MaybeBlockGem::Builder.new
+blocks.each { |b| p MaybeBlockGem.run(builder, b) }

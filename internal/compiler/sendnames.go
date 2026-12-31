@@ -1685,6 +1685,11 @@ func (s *sendNames) callNamed(n parser.Node, recv nval, recvN parser.Node, name 
 			s.escape(v)
 		}
 		s.passBlock(block, "")
+		if defs, ok := s.scalarSend(n); ok {
+			s.mutate(recvN, recv) // the name may be a String's `<<`
+			s.flowArgs(defs, args, vals)
+			return s.topVal("a computed send")
+		}
 		if s.allTop == "" {
 			s.allTop, s.changed = "a send of a splat's first element", true
 		}
@@ -2094,6 +2099,33 @@ func (c *Compiler) recvClasses(t Type, out []*Class) ([]*Class, bool) {
 	case TAny, TFunc, TTuple, TVar, TVoid:
 	}
 	return nil, false
+}
+
+// scalarSend is what a send of any name may call on a String, Symbol, number or nil, as the settled graph types the
+// receiver: the methods the program and its gems gave those classes, and the top-level defs. False for any other
+// receiver (sinatra's `def method_missing(*args) = to_str.send(*args)`; decision 643).
+func (s *sendNames) scalarSend(n parser.Node) ([]*snDef, bool) {
+	call, ok := n.(*parser.CallNode)
+	if !ok {
+		return nil, false
+	}
+	t, ok := s.recv(call)
+	if !ok || t == nil {
+		return nil, false
+	}
+	ks, ok := s.c.recvClasses(t, nil)
+	if !ok || len(ks) == 0 || slices.ContainsFunc(ks, func(k *Class) bool {
+		return !slices.Contains([]string{"String", "Symbol", "Integer", "Float", "NilClass"}, k.RubyName)
+	}) {
+		return nil, false
+	}
+	defs := s.reachOn(n, snTop("a computed send"))
+	for _, m := range s.c.topDefs {
+		if d := s.byNode[m.Node]; m.Node != nil && d != nil && !slices.Contains(defs, d) {
+			defs = append(defs, d)
+		}
+	}
+	return defs, true
 }
 
 // reachOn is reach narrowed to the receiver's classes when the settled graph typed the receiver (decision 316's scope).
