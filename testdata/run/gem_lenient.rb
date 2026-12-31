@@ -48,6 +48,7 @@ require "sexpish"
 require "capish"
 require "hookish"
 require "scanish"
+require "iterretish"
 require "readyish"
 require "matchish"
 require "sockish"
@@ -385,3 +386,12 @@ p Extish::Corrector.remove("abc", 2), Extish::Cop.new.go(3)
 evalish = Evalish::Branch.made([Evalish::Leaf.new([1]), Evalish::Branch.made([])])
 Evalish.walk(evalish) { |n| p n.end?, n.class.end?, n.kids.size }
 p Evalish::Leaf.respond_to?(:made), Evalish::Branch.respond_to?(:made)
+Iterretish::Walk.new([1, 2, 4]).on(1)
+Iterretish::Walk.new([1, 3, 4]).on(1)
+Iterretish::Walk.new([1, 3, 4]).on(7)
+Iterretish::Walk.new([1, 3, 4]).nested(7)
+begin
+  Iterretish::Walk.new([1, 3]).each_plain(1) { raise ArgumentError, "x" }
+rescue ArgumentError => e
+  puts e.message
+end

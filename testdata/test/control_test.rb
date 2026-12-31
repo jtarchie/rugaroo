@@ -6827,7 +6827,43 @@ module ControlTests
     end
   end
 
+  class IteratorReturns
+    def initialize(xs) = @xs = xs
+
+    def expand
+      r = @xs.map { |x| yield x }
+      r.size
+    end
+
+    def each_until(stop, log)
+      expand do |x|
+        return if x == stop
+        next if x == 2
+
+        yield x
+      end
+      log << :end
+    ensure
+      log << :ensure
+    end
+  end
+
   class ControlBlockReturnTest < Minitest::Test
+    # an iterator's closure block returns from the iteration (decision 641)
+    def test_return_from_an_iterators_block
+      log = [] #: Array[Symbol]
+      seen = [] #: Array[Integer]
+      IteratorReturns.new([1, 2, 3, 4]).each_until(4, log) { |x| seen << x }
+      IteratorReturns.new([1, 2, 3, 4]).each_until(9, log) { |x| seen << x }
+      IteratorReturns.new([1, 2, 3, 4]).each_until(4, log) { |x| break if x == 3 }
+      IteratorReturns.new([5, 6]).each_until(6, log) do |x|
+        IteratorReturns.new([x, 7]).each_until(7, log) { |y| seen << y }
+      end
+      assert_equal [1, 3, 1, 3, 4, 5], seen
+      assert_equal %i[ensure end ensure ensure ensure ensure], log
+      assert_raises(ArgumentError) { IteratorReturns.new([1]).each_until(4, log) { raise ArgumentError, "x" } }
+    end
+
     def test_return_after_its_method_returned_raises_local_jump_error
       k = BlockKeeper.new
       assert_nil k.arm

@@ -1280,15 +1280,15 @@ func (f *fctx) cannotRespond(pred parser.Node) bool {
 }
 
 // unwindsReturn: a gem method (decision 172) with a `return` inside a block that is a Go closure: the return panics
-// rbReturn with this call's token, and the method recovers it as its result (decision 247). An iterator's blocks
-// are loops, where return is plain Go.
+// rbReturn with this call's token, and the method recovers it as its result (decision 247). An iterator recovers in
+// its range function instead (emitBody).
 func (c *Compiler) unwindsReturn(m *Method) bool {
-	return m.closureRet || c.pruneGems && m.Node != nil && !m.Iterator && c.gemFile(m.File) && blockReturns(m.Node.Body, false)
+	return !m.Iterator && (m.closureRet || c.pruneGems && m.Node != nil && c.gemFile(m.File) && blockReturns(m.Node.Body, false))
 }
 
-// userBlockReturn: an iterator method's body is itself a closure the token's recover would not cover (decision 541).
+// userBlockReturn: a user method, or a gem's iterator, whose own token unwindsReturn does not foresee (decisions 541, 641).
 func (f *fctx) userBlockReturn() bool {
-	return f.m != nil && f.m.Node != nil && !f.m.Iterator && !f.lenient() && f.m.File != nil && !f.m.File.isPrelude()
+	return f.m != nil && f.m.Node != nil && (f.m.Iterator || !f.lenient()) && f.m.File != nil && !f.m.File.isPrelude()
 }
 
 // asyncBlocks run their block on another goroutine, where no recover of the method's call can take its `return`.
