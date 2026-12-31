@@ -90,6 +90,8 @@ type appendProof struct {
 	later  int              // > 0 inside a block that may run after its call
 	seal   int              // past the last append (the end of its outermost loop)
 	leaks  []appendLeak
+	erb    *File // the ERB template being walked (decision 111)
+	erbAt  int   // the end of the call that renders it: where its code runs
 	bad    string
 }
 
@@ -143,7 +145,7 @@ func (f *fctx) proveAppend(key localKey, plus bool) string {
 	if out && plus { // `s += x` rebinds the callee's local in MRI; the caller's String must not grow
 		return fmt.Sprintf("`%s` is an out parameter", key.name)
 	}
-	p := &appendProof{f: f, name: key.name, root: f.scopeRoot, frozen: frozenLiteralComment.Match(f.f.Src), out: out, plus: plus}
+	p := &appendProof{f: f, name: key.name, root: f.scopeRoot, frozen: frozenLiteralComment.Match(f.c.erbHost(f.f).Src), out: out, plus: plus}
 	if p.root == nil {
 		return "rugaroo cannot see the scope of `" + key.name + "`"
 	}
@@ -261,7 +263,36 @@ func ivarNamed(n parser.Node) string {
 	return ""
 }
 
-func (p *appendProof) line(n parser.Node) int { return p.f.f.line(n.GetLocation().StartOffset) }
+func (p *appendProof) line(n parser.Node) int {
+	if p.erb != nil {
+		return p.erb.line(n.GetLocation().StartOffset)
+	}
+	return p.f.c.erbHost(p.f.f).line(n.GetLocation().StartOffset)
+}
+
+// at orders a source offset by when its code runs: a template's where the call that renders it ends.
+func (p *appendProof) at(off int) int {
+	if p.erb != nil {
+		return p.erbAt<<32 | off
+	}
+	return off << 32
+}
+
+// template walks the ERB template the call n renders, whose code runs in this scope (decision 111).
+func (p *appendProof) template(n parser.Node) {
+	call, ok := n.(*parser.CallNode)
+	if !ok || p.erb != nil || p.f.c.erbSnippets[call] == nil {
+		return
+	}
+	depth, frozen := p.depth, p.frozen
+	p.erb, p.erbAt, p.depth, p.frozen = p.f.c.erbSnippets[call], endOf(call), 0, false
+	for _, s := range p.erb.Root.Statements.Body {
+		if w, ok := s.(*parser.LocalVariableWriteNode); !ok || !erbDeclares(w) {
+			p.walk(s, []parser.Node{p.erb.Root.Statements})
+		}
+	}
+	p.erb, p.depth, p.frozen = nil, depth, frozen
+}
 
 func (p *appendProof) fail(n parser.Node, format string, args ...any) {
 	if p.bad == "" {
@@ -270,7 +301,7 @@ func (p *appendProof) fail(n parser.Node, format string, args ...any) {
 }
 
 func (p *appendProof) leak(n parser.Node, why string) {
-	p.leaks = append(p.leaks, appendLeak{off: n.GetLocation().StartOffset, why: fmt.Sprintf("%s on line %d", why, p.line(n))})
+	p.leaks = append(p.leaks, appendLeak{off: p.at(n.GetLocation().StartOffset), why: fmt.Sprintf("%s on line %d", why, p.line(n))})
 }
 
 func (p *appendProof) mine(name string, depth uint32) bool {
@@ -357,16 +388,16 @@ func (p *appendProof) walkIvar(n parser.Node, stack []parser.Node) {
 func (p *appendProof) enter(n parser.Node, stack []parser.Node) {
 	switch t := n.(type) {
 	case *parser.WhileNode, *parser.UntilNode, *parser.ForNode:
-		p.loops = append(p.loops, endOf(n))
+		p.loops = append(p.loops, p.at(endOf(n)))
 		defer func() { p.loops = p.loops[:len(p.loops)-1] }()
 	case *parser.BeginNode:
 		if t.RescueClause != nil && anyNode(t.RescueClause, func(x parser.Node) bool { _, ok := x.(*parser.RetryNode); return ok }) { // retry runs the body again
-			p.loops = append(p.loops, endOf(n))
+			p.loops = append(p.loops, p.at(endOf(n)))
 			defer func() { p.loops = p.loops[:len(p.loops)-1] }()
 		}
 	case *parser.BlockNode, *parser.LambdaNode:
 		p.depth++
-		p.loops = append(p.loops, endOf(n))
+		p.loops = append(p.loops, p.at(endOf(n)))
 		later := true
 		if c, ok := parentCall(stack, n); ok {
 			later = p.runsLater(c)
@@ -386,6 +417,7 @@ func (p *appendProof) enter(n parser.Node, stack []parser.Node) {
 	for _, ch := range n.CompactChildNodes() {
 		p.walk(ch, stack)
 	}
+	p.template(n)
 }
 
 // parentCall is the call a block literal belongs to.
@@ -647,7 +679,7 @@ func (p *appendProof) changeAt(c *parser.CallNode) {
 
 // sealAt moves the seal past c, or past the outermost loop or block around it.
 func (p *appendProof) sealAt(c parser.Node) {
-	end := endOf(c)
+	end := p.at(endOf(c))
 	if len(p.loops) > 0 {
 		end = p.loops[0]
 	}
@@ -660,6 +692,11 @@ func (p *appendProof) useAsArgument(n parser.Node, up []parser.Node, held string
 		return held
 	}
 	switch g := up[len(up)-1].(type) {
+	case *parser.CallNode:
+		if p.erb != nil && erbOutput(g) && !p.strict { // `<%= s %>` copies s into the output
+			return ""
+		}
+		return p.useAsCallArgument(g, n, up)
 	case *parser.ReturnNode:
 		if p.depth == 0 { // an out parameter's caller counts the call's value as a use of its local (#128)
 			return ""
@@ -670,31 +707,34 @@ func (p *appendProof) useAsArgument(n parser.Node, up []parser.Node, held string
 				return p.use(b.Body, append(up[:i:i], b))
 			}
 		}
-	case *parser.CallNode:
-		if p.argSafe(g) {
-			return ""
-		}
-		if out, ret := p.f.outCallArg(g, n); out { // the callee appends through it: an append here (decision 405)
-			if p.later > 0 {
-				return fmt.Sprintf("`%s` is passed to %s inside a block that may run after its call returns", p.name, g.Name)
-			}
-			p.sealAt(g)
-			if !ret {
-				return ""
-			}
-			if len(up) > 1 { // `grow(s).size`, `grow(s) == x`: a read-only method on the value
-				if r, ok := up[len(up)-2].(*parser.CallNode); ok && r.Receiver == g && r.Block == nil && readOnlyStrMethods[r.Name] {
-					return ""
-				}
-			}
-			if why := p.use(g, up[:len(up)-1]); why != "" { // it may return the String: its value is a read, after the call's append
-				p.leaks = append(p.leaks, appendLeak{off: endOf(g), why: fmt.Sprintf("the value of %s (`%s` itself)%s on line %d", g.Name, p.name, why[len("`"+p.name+"`"):], p.line(g))})
-			}
-			return ""
-		}
-		return fmt.Sprintf("`%s` is passed to %s", p.name, g.Name) + p.f.untypedOutParam(g, n)
 	}
 	return held
+}
+
+// useAsCallArgument is useAsArgument for the arguments of a call g.
+func (p *appendProof) useAsCallArgument(g *parser.CallNode, n parser.Node, up []parser.Node) string {
+	if p.argSafe(g) {
+		return ""
+	}
+	if out, ret := p.f.outCallArg(g, n); out { // the callee appends through it: an append here (decision 405)
+		if p.later > 0 {
+			return fmt.Sprintf("`%s` is passed to %s inside a block that may run after its call returns", p.name, g.Name)
+		}
+		p.sealAt(g)
+		if !ret {
+			return ""
+		}
+		if len(up) > 1 { // `grow(s).size`, `grow(s) == x`: a read-only method on the value
+			if r, ok := up[len(up)-2].(*parser.CallNode); ok && r.Receiver == g && r.Block == nil && readOnlyStrMethods[r.Name] {
+				return ""
+			}
+		}
+		if why := p.use(g, up[:len(up)-1]); why != "" { // it may return the String: its value is a read, after the call's append
+			p.leaks = append(p.leaks, appendLeak{off: p.at(endOf(g)), why: fmt.Sprintf("the value of %s (`%s` itself)%s on line %d", g.Name, p.name, why[len("`"+p.name+"`"):], p.line(g))})
+		}
+		return ""
+	}
+	return fmt.Sprintf("`%s` is passed to %s", p.name, g.Name) + p.f.untypedOutParam(g, n)
 }
 
 // use is why n's value (the local's String) may end up held elsewhere, or "" (stack ends at n's parent).
@@ -746,6 +786,10 @@ func (p *appendProof) use(n parser.Node, stack []parser.Node) string {
 			return ""
 		}
 		return fmt.Sprintf("`%s` is a block's value", p.name)
+	case *parser.CallNode:
+		if p.erb != nil && t.Receiver == n && t.Name == "to_s" { // of `<%= s %>`: s itself
+			return p.use(t, up)
+		}
 	case *parser.ArgumentsNode:
 		return p.useAsArgument(n, up, held)
 	}

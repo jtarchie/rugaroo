@@ -54,6 +54,8 @@ type Compiler struct {
 	loopInner             map[*parser.CallNode]bool   // the loop calls loopRescue wrapped, not wrapped again
 	sureTake              map[*parser.CallNode]bool   // shift/pop an emptiness guard proves non-nil (decision 391)
 	erbCounter            int
+	erbEnd                map[*File]int     // where a file's next template's offsets start
+	erbHosts              map[*File]*File   // the source file of each compiled template
 	labels                map[string]string // Go function (its table key) → Ruby backtrace label, for every function emitted (decision 106)
 	classes               map[string]*Class
 	classList             []*Class

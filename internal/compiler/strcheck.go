@@ -197,6 +197,11 @@ func (s *strFlow) strRefusalReport(m map[int]bool, refusals []sfRefusal, seeds [
 // seedLabel is a seed's file:line and source text.
 func (s *strFlow) seedLabel(k strKey) string {
 	f := s.fileNamed(k.file)
+	for t, host := range s.c.erbHosts {
+		if host == f && k.off > len(f.Src) && k.off < len(t.Src) && t.Root.Statements != nil && k.off >= t.Root.Statements.Location.StartOffset {
+			f = t
+		}
+	}
 	if f == nil {
 		return fmt.Sprintf("%s@%d", k.file, k.off)
 	}
