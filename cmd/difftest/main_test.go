@@ -169,3 +169,18 @@ func TestPrograms(t *testing.T) {
 		})
 	}
 }
+
+func TestTwoRunsHaveTwoCaches(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "go-build")
+	a, b := &runner{cache: dir}, &runner{cache: dir}
+	for _, r := range []*runner{a, b} {
+		err := r.takeCache()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = r.lock.Close() })
+	}
+	if a.cache != dir || b.cache != dir+"-2" {
+		t.Errorf("caches %s and %s", a.cache, b.cache)
+	}
+}

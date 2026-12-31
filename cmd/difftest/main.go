@@ -4,6 +4,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"maps"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -107,11 +109,9 @@ func (r *runner) setup(ctx context.Context, tmp, versionFile string) error {
 		return fmt.Errorf("ruby is %s, and .mri-version says %s", version, strings.TrimSpace(string(want)))
 	}
 	r.ruby = ruby
-	if r.cache != "" {
-		err = os.MkdirAll(r.cache, 0o750)
-		if err != nil {
-			return err //nolint:wrapcheck // the *PathError names it
-		}
+	err = r.takeCache()
+	if err != nil {
+		return err
 	}
 	if r.rugaroo != "" {
 		r.rugaroo, err = filepath.Abs(r.rugaroo)
@@ -123,6 +123,34 @@ func (r *runner) setup(ctx context.Context, tmp, versionFile string) error {
 		return fmt.Errorf("building rugaroo: %w\n%s", err, out)
 	}
 	return nil
+}
+
+// takeCache holds r.cache until the process ends, or the first free one of cache-2, cache-3, ... when another run has
+// it: a run empties its cache, which another's builds would be reading.
+func (r *runner) takeCache() error {
+	if r.cache == "" {
+		return nil
+	}
+	first := r.cache
+	for n := 2; ; n++ {
+		err := os.MkdirAll(r.cache, 0o750)
+		if err != nil {
+			return err //nolint:wrapcheck // the *PathError names it
+		}
+		r.lock, err = os.OpenFile(r.cache+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+		if err != nil {
+			return err //nolint:wrapcheck // as above
+		}
+		err = syscall.Flock(int(r.lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return nil
+		}
+		_ = r.lock.Close()
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			return fmt.Errorf("locking %s: %w", r.cache, err)
+		}
+		r.cache = fmt.Sprintf("%s-%d", first, n)
+	}
 }
 
 // session collects what a run finds.
