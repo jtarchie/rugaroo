@@ -492,8 +492,8 @@ func buildModule(ctx context.Context, code []byte, warnings []string, err error,
 	cmd.WaitDelay = 10 * time.Second
 	// The user's go.work and GOFLAGS belong to their projects, not this module.
 	cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=")
-	if os.Getenv("GOGC") == "" { // half the Go compiler's CPU on a large generated program is its collector: at 400 a build takes 22-30% less CPU for about half again the memory (decision 240)
-		cmd.Env = append(cmd.Env, "GOGC=400")
+	if os.Getenv("GOGC") == "" {
+		cmd.Env = append(cmd.Env, "GOGC="+buildGOGC(len(code)))
 	}
 	cmd.Stdout, cmd.Stderr = diag, diag
 	if errors.Is(cmd.Err, exec.ErrNotFound) {
@@ -504,6 +504,20 @@ func buildModule(ctx context.Context, code []byte, warnings []string, err error,
 		return dir, fmt.Errorf("%s build: %w", tool, err)
 	}
 	return dir, nil
+}
+
+// hugeProgram is the size of generated Go past which the Go compiler's memory matters more than its CPU: rubocop's is 90 MB,
+// a Sinatra app's 14.
+const hugeProgram = 40 << 20
+
+// buildGOGC is the GOGC of the go build of a program of size bytes. Half the Go compiler's CPU on a large generated program is its
+// collector: at 400 a build takes 22-30% less CPU for about half again the memory. On rubocop that is 40 GB instead of 23, and no
+// less time (decisions 240, 515).
+func buildGOGC(size int) string {
+	if size > hugeProgram {
+		return "100"
+	}
+	return "400"
 }
 
 // checkCompiler refuses the go build flags TinyGo lacks before the compile, not as a build error after it (decision 443).
