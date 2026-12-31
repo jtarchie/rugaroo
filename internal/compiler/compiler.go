@@ -499,9 +499,22 @@ type Source struct {
 }
 
 // options are a compile's settings beyond its sources.
+// passState is what one pass decides for the next besides opts.infer: with solveState, all a final pass depends on that is
+// not an input. The inference cache stores the struct whole, so a field added here is kept with no more code (decision 634).
+type passState struct {
+	InferDone   bool
+	DynEvery    bool                // the pass emitted every dispatcher (errPruneIncomplete's fallback)
+	NoNilDefer  bool                // decision 440 off: the recompile after a nil error its dry runs did not see
+	Generic     map[pendingKey]bool // RUGAROO_INFER_GENERIC: the parameters the final pass types with a type parameter (decision 503)
+	Instances   []string            // generic instances to create before link, by instKey (decision 308)
+	WidenRedo   int                 // final passes rerun by noteWidenPending
+	DroppedLazy map[string]bool     // lazy autoload files that did not compile: left out (collectLazy)
+}
+
 type options struct {
+	passState
+	final         *passState    // out: the state the pass that made the program ran from; nil when the inference cache cannot store it
 	files         *fileCache    // parsed source files, for the compile's next rounds and passes (decision 479)
-	noNilDefer    bool          // decision 440 off: the recompile after a nil error its dry runs did not see
 	nilDeferred   bool          // out: the last compile kept a typing decision 440's run-time checks allowed
 	purego        bool          // Fiddle's default backend whatever RUGAROO_CGO says: PreludeWhole type-checks without cgo (decision 426)
 	skipTests     bool          // a test_ method that fails to compile becomes a skip (SkippedTest) instead of an error
@@ -510,10 +523,8 @@ type options struct {
 	loadPath      []string // -I directories, which a user `require` searches first
 	gemDirs       []string // gem lib dirs, searched after loadPath (decision 173)
 	infer         *inference
-	generic       map[pendingKey]bool // RUGAROO_INFER_GENERIC: the parameters the final pass types with a type parameter (decision 503)
 	round         bool
-	graphCheck    bool // and this one tries the bodies of user methods the graph gave a union parameter
-	inferDone     bool
+	graphCheck    bool                     // and this one tries the bodies of user methods the graph gave a union parameter
 	seed          *Inference               // types from an earlier compile of these sources, updated by this one
 	allLibs       bool                     // load every prelude lib, required or not (the stub generator, decision 154)
 	gemSigs       fs.FS                    // vendored `.rbs` signatures for gems (decision 160), or nil
@@ -530,18 +541,14 @@ type options struct {
 	testEager     bool                     // tests only: every compile emits every dispatcher, as errPruneIncomplete's fallback does
 	genCount      *int                     // test hook: genExpr calls, summed over every pass
 	genLimit      *int                     // test hook: the count after which genExpr fails the compile
-	instances     []string                 // generic instances to create before link, by instKey (decision 308)
 	instAt        map[string]srcPos        // where each was first named
 	instRestarts  int                      // compiles and rounds rerun for a missing instance (RUGAROO_TIMING)
 	inputs        map[string]string        // out: the final compile's input files and their hashes (decision 430)
-	cacheHit      bool                     // opts.infer is a cold compile's finished inference: no solve runs (decision 510)
 	branchReads   map[string]string        // out: each boot branch any pass asked about, and what it ran (branchRan): the caches' key, as MRI's counts vary
 	post          func([]byte) []byte      // runs on the compiled Go before the output cache keeps it (the traced compile's gocheck)
 	refineIn      map[string]*refineRecord // refineIvars' records from the cache, by refineKind (decision 433)
 	refineOut     map[string]*refineRecord // out: this compile's, for the cache
-	widenRedo     int                      // final passes rerun by noteWidenPending
 	whyReport     string                   // RUGAROO_UNTYPED_REPORT: the last compile's report (emitUntypedReport)
-	droppedLazy   map[string]bool          // lazy autoload files that did not compile: left out (collectLazy)
 	strSeeds      []strKey                 // receivers whose append an earlier compile refused: the alias analysis starts from them (decision 543)
 	strSeen       *[]strKey                // non-nil: the compile notes every receiver whose append it refuses, in any pass
 	strCollecting bool                     // a refused append on a receiver not in strSeeds is noted and the compile goes on to find the others
@@ -588,8 +595,7 @@ const (
 // compileFresh is compileSeeded, once more without the user Strings gems may change when the analysis cannot make them
 // mutable: the program compiled before they were looked for, so it still does, with a warning (decision 618).
 func compileFresh(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
-	opts.strGem, opts.strSoft, opts.strCopy = map[pendingKey]bool{}, strSoftOn, nil
-	opts.strLoose, opts.strSites = nil, map[strKey]bool{}
+	opts.strStart()
 	if loadEnv().StrbufLoose && !opts.skipTests {
 		return compileForcedLoose(ctx, preludeFS, sources, opts)
 	}
@@ -604,6 +610,27 @@ func compileFresh(ctx context.Context, preludeFS fs.FS, sources []Source, opts *
 		out, err = compileSeeded(ctx, preludeFS, sources, opts)
 	}
 	return out, err
+}
+
+// strStart is the mutable-String state a program's first pass runs from.
+func (o *options) strStart() {
+	o.strGem, o.strSoft, o.strCopy = map[pendingKey]bool{}, strSoftOn, nil
+	o.strLoose, o.strSites = nil, map[strKey]bool{}
+}
+
+// strPlain reports the state strStart left and no String found to share: what a hit runs from, so all the cache can store.
+func (o *options) strPlain() bool {
+	return o.strSoft == strSoftOn && len(o.strSeeds)+len(o.strGem)+len(o.strCopy)+len(o.strLoose)+len(o.strSites) == 0
+}
+
+// noteFinal keeps the state of a pass that made a program, for the inference cache.
+func (o *options) noteFinal(dynEvery bool) {
+	o.final = nil
+	if o.strPlain() { // ponytail: a mutable-String compile keeps no inference; the output cache still answers it
+		st := o.passState
+		st.DynEvery = dynEvery
+		o.final = &st
+	}
 }
 
 // compileLoose is the retry for Strings the typed analysis cannot share: they are held untyped, as a gem's are, so
@@ -767,19 +794,19 @@ func (o *options) strReset() {
 
 func compileFreshOnce(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) ([]byte, error) {
 	for range maxInstanceRestarts {
-		opts.round, opts.inferDone = false, opts.cacheHit
+		opts.round, opts.InferDone = false, false
 		out, err := compileOnce(ctx, preludeFS, sources, opts)
 		var drop lazyDrop
-		if errors.As(err, &drop) && !opts.droppedLazy[drop.path] { // compile again without it
-			if opts.droppedLazy == nil {
-				opts.droppedLazy = map[string]bool{}
+		if errors.As(err, &drop) && !opts.DroppedLazy[drop.path] { // compile again without it
+			if opts.DroppedLazy == nil {
+				opts.DroppedLazy = map[string]bool{}
 			}
-			opts.droppedLazy[drop.path] = true
+			opts.DroppedLazy[drop.path] = true
 			continue
 		}
 		if !errors.Is(err, errNeedInstances) {
 			if opts.instRestarts > 0 && opts.env.Timing {
-				fmt.Fprintf(os.Stderr, "rugaroo: %d compiles restarted for generic instances (%d instances)\n", opts.instRestarts, len(opts.instances))
+				fmt.Fprintf(os.Stderr, "rugaroo: %d compiles restarted for generic instances (%d instances)\n", opts.instRestarts, len(opts.Instances))
 			}
 			if err == nil {
 				emitUntypedReport(opts)
@@ -788,7 +815,7 @@ func compileFreshOnce(ctx context.Context, preludeFS fs.FS, sources []Source, op
 		}
 		opts.instRestarts++
 	}
-	return nil, fmt.Errorf("generic instances still missing after %d compiles: %s", maxInstanceRestarts, strings.Join(opts.instances, ", "))
+	return nil, fmt.Errorf("generic instances still missing after %d compiles: %s", maxInstanceRestarts, strings.Join(opts.Instances, ", "))
 }
 
 // lazyDrop: a file only an autoload the traced run never resolved would load (decision 444) does not compile. It is
@@ -837,10 +864,10 @@ func graphPass(ctx context.Context, preludeFS fs.FS, sources []Source, opts *opt
 		// a user parameter the graph typed as a union: its methods' bodies are tried once under the graph's types, and
 		// a union that breaks one is joined without unions in the next solve (decision 150)
 		opts.infer.graphUnions, opts.graphCheck = false, true
-		demoted := len(opts.infer.noUnion)
+		demoted := len(opts.infer.NoUnion)
 		_ = graphSolve(ctx, preludeFS, sources, opts)
 		opts.graphCheck = false
-		if len(opts.infer.noUnion) == demoted {
+		if len(opts.infer.NoUnion) == demoted {
 			return nil
 		}
 	}
@@ -848,15 +875,15 @@ func graphPass(ctx context.Context, preludeFS fs.FS, sources []Source, opts *opt
 }
 
 func graphSolve(ctx context.Context, preludeFS fs.FS, sources []Source, opts *options) error {
-	inferDone := opts.inferDone
-	opts.round, opts.inferDone = true, false
+	inferDone := opts.InferDone
+	opts.round, opts.InferDone = true, false
 	_, err := compileWith(ctx, preludeFS, sources, opts, false)
 	for i := 0; errors.Is(err, errNeedInstances) && i < maxInstanceRestarts; i++ {
 		opts.instRestarts++
 		_, err = compileWith(ctx, preludeFS, sources, opts, false)
 	}
-	opts.round, opts.inferDone = false, inferDone
-	opts.infer.resolved = true
+	opts.round, opts.InferDone = false, inferDone
+	opts.infer.Resolved = true
 	if errors.Is(err, errInferRound) {
 		return nil
 	}
@@ -895,9 +922,9 @@ func (c *Compiler) mixedRepair(opts *options) bool {
 		return false
 	}
 	opts.infer.widenMixed(slices.Collect(maps.Keys(c.mixedPending)))
-	opts.infer.mixedRepairs++
+	opts.infer.MixedRepairs++
 	if c.env.Timing {
-		fmt.Fprintf(os.Stderr, "rugaroo: typegraph repair (decision 526) %d: %d parameters widened\n", opts.infer.mixedRepairs, len(c.mixedPending))
+		fmt.Fprintf(os.Stderr, "rugaroo: typegraph repair (decision 526) %d: %d parameters widened\n", opts.infer.MixedRepairs, len(c.mixedPending))
 	}
 	return true
 }
@@ -910,18 +937,18 @@ func (c *Compiler) optStoreRepair(opts *options) bool {
 			delete(c.optStorePending, k)
 		}
 	}
-	if len(c.optStorePending) == 0 || opts.infer == nil || opts.infer.optStoreRepairs >= maxGraphRepairs {
+	if len(c.optStorePending) == 0 || opts.infer == nil || opts.infer.OptStoreRepairs >= maxGraphRepairs {
 		return false
 	}
-	if opts.infer.noOptStore == nil {
-		opts.infer.noOptStore = map[pendingKey]bool{}
+	if opts.infer.NoOptStore == nil {
+		opts.infer.NoOptStore = map[pendingKey]bool{}
 	}
 	for k := range c.optStorePending {
-		opts.infer.noOptStore[k] = true
+		opts.infer.NoOptStore[k] = true
 	}
-	opts.infer.optStoreRepairs++
+	opts.infer.OptStoreRepairs++
 	if c.env.Timing {
-		fmt.Fprintf(os.Stderr, "rugaroo: typegraph repair (decision 537) %d: %d parameters narrowed\n", opts.infer.optStoreRepairs, len(c.optStorePending))
+		fmt.Fprintf(os.Stderr, "rugaroo: typegraph repair (decision 537) %d: %d parameters narrowed\n", opts.infer.OptStoreRepairs, len(c.optStorePending))
 	}
 	return true
 }
@@ -929,7 +956,7 @@ func (c *Compiler) optStoreRepair(opts *options) bool {
 // graphRepair notes the typed parameters of each gem method that did not compile, the solve's feedback from
 // code generation; true when the graph has to be solved again without them.
 func (c *Compiler) graphRepair(opts *options) bool {
-	if opts.infer == nil || opts.infer.graphRepairs >= maxGraphRepairs {
+	if opts.infer == nil || opts.infer.GraphRepairs >= maxGraphRepairs {
 		return false
 	}
 	added := 0
@@ -938,11 +965,11 @@ func (c *Compiler) graphRepair(opts *options) bool {
 			continue
 		}
 		for _, p := range m.Params {
-			if p.Pending != "" && !isAny(p.Type) && !opts.infer.graphForce[p.Pending] {
-				if opts.infer.graphForce == nil {
-					opts.infer.graphForce = map[pendingKey]bool{}
+			if p.Pending != "" && !isAny(p.Type) && !opts.infer.GraphForce[p.Pending] {
+				if opts.infer.GraphForce == nil {
+					opts.infer.GraphForce = map[pendingKey]bool{}
 				}
-				opts.infer.graphForce[p.Pending] = true
+				opts.infer.GraphForce[p.Pending] = true
 				added++
 			}
 		}
@@ -950,9 +977,9 @@ func (c *Compiler) graphRepair(opts *options) bool {
 	if added == 0 {
 		return false
 	}
-	opts.infer.graphRepairs++
+	opts.infer.GraphRepairs++
 	if c.env.Timing {
-		fmt.Fprintf(os.Stderr, "rugaroo: typegraph repair %d: %d parameters of methods that did not compile are untyped\n", opts.infer.graphRepairs, added)
+		fmt.Fprintf(os.Stderr, "rugaroo: typegraph repair %d: %d parameters of methods that did not compile are untyped\n", opts.infer.GraphRepairs, added)
 	}
 	return true
 }
@@ -965,17 +992,17 @@ const maxWidenRedo = 4
 // widenRedo reports a final pass that widened parameters (noteWidenPending), with the widened types in opts for the
 // next one.
 func (c *Compiler) widenRedo(opts *options) bool {
-	if len(c.widenPending) == 0 || opts.widenRedo >= maxWidenRedo {
+	if len(c.widenPending) == 0 || opts.WidenRedo >= maxWidenRedo {
 		return false
 	}
-	opts.widenRedo++
+	opts.WidenRedo++
 	for k, t := range c.widenPending {
-		opts.infer.amendWhy(k, fmt.Sprintf("the final pass passed it a value that does not fit %s, the rounds' type: %s now (decision 444)", typeString(opts.infer.types[k]), typeString(t)))
-		opts.infer.types[k] = t
-		if opts.infer.graphKeep == nil {
-			opts.infer.graphKeep = map[pendingKey]Type{}
+		opts.infer.amendWhy(k, fmt.Sprintf("the final pass passed it a value that does not fit %s, the rounds' type: %s now (decision 444)", typeString(opts.infer.Types[k]), typeString(t)))
+		opts.infer.Types[k] = t
+		if opts.infer.GraphKeep == nil {
+			opts.infer.GraphKeep = map[pendingKey]Type{}
 		}
-		opts.infer.graphKeep[k] = t
+		opts.infer.GraphKeep[k] = t
 	}
 	if opts.env.Timing {
 		fmt.Fprintf(os.Stderr, "rugaroo: final pass again: %d parameters widened to an untyped container\n", len(c.widenPending))
@@ -1040,7 +1067,7 @@ func compileOnce(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 			defer func() { opts.seed.inf = opts.infer }()
 		}
 		roundErr := graphPass(ctx, preludeFS, sources, opts)
-		opts.inferDone = true
+		opts.InferDone = true
 		out, err = compileWith(ctx, preludeFS, sources, opts, false)
 		out, err = retryGeneric(ctx, preludeFS, sources, opts, compileWith, out, err)
 		var ce compileError
@@ -1056,10 +1083,10 @@ func compileOnce(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 		out, err = compileWith(ctx, preludeFS, sources, opts, true)
 	}
 	var ce compileError
-	if opts.nilDeferred && !opts.noNilDefer && errors.As(err, &ce) && ce.nilVeto { // a nil error decision 440's dry runs did not see (a reader's caller): compile as before it
-		opts.noNilDefer, opts.skipped = true, nil
+	if opts.nilDeferred && !opts.NoNilDefer && errors.As(err, &ce) && ce.nilVeto { // a nil error decision 440's dry runs did not see (a reader's caller): compile as before it
+		opts.NoNilDefer, opts.skipped = true, nil
 		out, err = compileOnce(ctx, preludeFS, sources, opts)
-		opts.noNilDefer = false
+		opts.NoNilDefer = false
 	}
 	return out, err
 }
@@ -1070,7 +1097,7 @@ func compileOnce(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 // the parameter (`@h[k] = v`).
 func mixedRetry(opts *options, err error, all bool) bool {
 	var ce compileError
-	if opts.infer == nil || !errors.As(err, &ce) || opts.nilDeferred && !opts.noNilDefer && ce.nilVeto {
+	if opts.infer == nil || !errors.As(err, &ce) || opts.nilDeferred && !opts.NoNilDefer && ce.nilVeto {
 		return false
 	}
 	if all {
@@ -1086,16 +1113,16 @@ func mixedRetry(opts *options, err error, all bool) bool {
 func (inf *inference) widenMixed(ks []pendingKey) bool {
 	added := false
 	for _, k := range ks {
-		if inf.mixed[k] {
+		if inf.Mixed[k] {
 			continue
 		}
-		if inf.mixed == nil {
-			inf.mixed = map[pendingKey]bool{}
+		if inf.Mixed == nil {
+			inf.Mixed = map[pendingKey]bool{}
 		}
-		inf.mixed[k], added = true, true
+		inf.Mixed[k], added = true, true
 	}
 	if added {
-		inf.noUnion = nil
+		inf.NoUnion = nil
 	}
 	return added
 }
@@ -1106,15 +1133,15 @@ func demoteFresh(opts *options, err error) bool {
 	if opts.infer == nil || len(opts.infer.fresh) == 0 || !errors.As(err, &ce) {
 		return false
 	}
-	if opts.nilDeferred && !opts.noNilDefer && ce.nilVeto { // compileOnce's retry without decision 440 comes first
+	if opts.nilDeferred && !opts.NoNilDefer && ce.nilVeto { // compileOnce's retry without decision 440 comes first
 		return false
 	}
-	if opts.infer.noFresh == nil {
-		opts.infer.noFresh = map[pendingKey]bool{}
+	if opts.infer.NoFresh == nil {
+		opts.infer.NoFresh = map[pendingKey]bool{}
 	}
 	for k := range opts.infer.fresh {
-		opts.infer.noFresh[k] = true
-		delete(opts.infer.types, k) // the next solve's ivar discovery must not see the union again
+		opts.infer.NoFresh[k] = true
+		delete(opts.infer.Types, k) // the next solve's ivar discovery must not see the union again
 	}
 	opts.infer.fresh = nil
 	if opts.env.Timing {
@@ -1198,15 +1225,15 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.loadPath, c.gemDirs, c.pruneGems = opts.loadPath, opts.gemDirs, opts.pruneGems
 	c.refineIn, c.refineOut = opts.refineMaps()
 	c.gemSigs = opts.gemSigs
-	c.infer, c.round, c.inferDone = opts.infer, opts.round, opts.inferDone
-	c.generic = opts.generic
+	c.infer, c.round, c.inferDone = opts.infer, opts.round, opts.InferDone
+	c.generic = opts.Generic
 	c.widenChain = opts.widenChain()
 	c.noPrune = opts.noPrune
 	c.methodRequiresRuntime = opts.mainLast
 	c.env = compileEnv(opts)
 	c.strLoose, c.strLooseOn = opts.strLoose, len(opts.strLoose) > 0
 	c.genCount, c.genLimit = opts.genCount, opts.genLimit
-	c.noNilDefer, c.nilDeferUsed, opts.nilDeferred = opts.noNilDefer, &opts.nilDeferred, false
+	c.noNilDefer, c.nilDeferUsed, opts.nilDeferred = opts.NoNilDefer, &opts.nilDeferred, false
 	c.loadPreludeGo()
 	c.srcCache = opts.fileCache()
 	c.noteBootLoaded(opts.boot)
@@ -1216,7 +1243,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	}
 	c.parsed = parsed
 	defer c.passTrees()()
-	c.lazyAutoloads, c.droppedLazy = opts.lazyAutoloads(), opts.droppedLazy
+	c.lazyAutoloads, c.droppedLazy = opts.lazyAutoloads(), opts.DroppedLazy
 	c.autoloaded = c.neededAutoloads(ctx, c.bundledAutoloads(ctx, opts.autoloaded))
 	var dms []boot.MethodInfo
 	if opts.boot != nil {
@@ -1291,7 +1318,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	if opts.instAt == nil {
 		opts.instAt = map[string]srcPos{}
 	}
-	c.makeInstances(&opts.instances, opts.instAt)
+	c.makeInstances(&opts.Instances, opts.instAt)
 	c.nameGo()
 	c.strSeen, c.strCollecting, c.strGem, c.strSoft, c.strCopy = opts.strSeen, opts.strCollecting, opts.strGem, opts.strSoft, opts.strCopy
 	c.linkSupers()
@@ -1363,6 +1390,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 		return nil, fmt.Errorf("internal error: generated Go does not parse (%w); %s", ferr, dumpBadOutput([]byte(c.gout.bad+"\n// ---- tail ----\n"+c.out.String())))
 	}
 	opts.inputs = c.cacheInputs()
+	opts.noteFinal(dynEvery)
 	return formatted, nil
 }
 
@@ -1799,10 +1827,7 @@ func (c *Compiler) findRequireUncached(required string) string {
 		dirs = append(slices.Clip(dirs), c.useBundled(first))
 	}
 	return resolveOnPath(dirs, name, func(p string) {
-		abs, err := filepath.Abs(p)
-		if err == nil {
-			c.noteInput(abs, nil, fs.ErrNotExist)
-		}
+		c.noteInput(p, nil, fs.ErrNotExist)
 	})
 }
 
@@ -1907,7 +1932,7 @@ func (c *Compiler) loadNestedRequires(ctx context.Context, uf *File) {
 		}
 		c.nestedRequired[target] = true
 		if !c.loaded[target] {
-			src, err := os.ReadFile(target) //nolint:gosec,nolintlint // a file boot loaded, found on the load path
+			src, err := c.readInput(target) // a file boot loaded, found on the load path
 			if err != nil {
 				panic(compileError{msg: err.Error()})
 			}
@@ -1976,7 +2001,7 @@ func (c *Compiler) loadComputedRequires(ctx context.Context, uf *File) {
 			if !c.underPrefix(path, site.prefix) {
 				continue
 			}
-			src, err := os.ReadFile(path) //nolint:gosec,nolintlint // a file boot loaded, in a gem's lib directory
+			src, err := c.readInput(path) // a file boot loaded, in a gem's lib directory
 			if err != nil {
 				panic(compileError{msg: err.Error()})
 			}
@@ -2153,7 +2178,7 @@ func phaseTimer(timing bool) func(string) {
 
 // readUser reads a user file to compile.
 func (c *Compiler) readUser(target string) ([]byte, error) {
-	data, err := os.ReadFile(target) //nolint:gosec // the user's program names it
+	data, err := c.readInput(target)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", target, err)
 	}
@@ -2184,7 +2209,7 @@ func (c *Compiler) addPkgVar(decl string) { c.pkgVars[decl] = true }
 
 // widenChain reports a pass that runs again when it widens a parameter (decision 480).
 func (o *options) widenChain() bool {
-	return o.widenRedo < maxWidenRedo
+	return o.WidenRedo < maxWidenRedo
 }
 
 // retryGeneric is decision 503: a program that does not compile is compiled again with its disagreeing parameters as type
@@ -2197,8 +2222,8 @@ func retryGeneric(ctx context.Context, preludeFS fs.FS, sources []Source, opts *
 	if !errors.As(err, &failed) || len(cands) == 0 {
 		return out, err
 	}
-	opts.generic, opts.skipped = cands, nil
-	defer func() { opts.generic = nil }()
+	opts.Generic, opts.skipped = cands, nil
+	defer func() { opts.Generic = nil }()
 	gout, gerr := compile(ctx, preludeFS, sources, opts, false)
 	if gerr != nil {
 		return out, err

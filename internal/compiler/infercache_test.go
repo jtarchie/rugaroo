@@ -117,7 +117,7 @@ func TestInferCacheBranches(t *testing.T) {
 		t.Fatal("the branch at /x.rb:2:3 was not found")
 	}
 	m := &boot.Manifest{Branches: []boot.BranchInfo{read, other}}
-	cf := inferCacheFile{Boot: bootHash(&options{boot: m}, m), Branches: c.branchReads}
+	cf := manifest{Boot: bootHash(&options{boot: m}, m), Branches: c.branchReads}
 	if len(cf.Branches) != 1 {
 		t.Fatalf("reads %v: want the one branch asked about", cf.Branches)
 	}

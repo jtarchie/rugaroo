@@ -144,6 +144,7 @@ func (c *Compiler) loadSigFile(path string, shipped, advisory bool) error {
 
 // loadSigDir reads a gem's shipped sig dir leniently, as its code is (decision 306); `_` dirs are skipped as RBS does.
 func (c *Compiler) loadSigDir(dir string, shipped bool) {
+	c.noteInputDir(dir)
 	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -151,7 +152,11 @@ func (c *Compiler) loadSigDir(dir string, shipped bool) {
 		if d.IsDir() && shipped && path != dir && strings.HasPrefix(d.Name(), "_") {
 			return filepath.SkipDir
 		}
-		if d.IsDir() || !strings.HasSuffix(path, ".rbs") {
+		if d.IsDir() {
+			c.noteInputDir(path)
+			return nil
+		}
+		if !strings.HasSuffix(path, ".rbs") {
 			return nil
 		}
 		return c.loadSigFile(path, shipped, false)
@@ -475,6 +480,7 @@ func (c *Compiler) loadRBSCollections(sources []Source, seen map[string]bool) {
 			continue
 		}
 		seen[root] = true
+		c.noteInputDir(root)
 		gems, err := os.ReadDir(root)
 		if err != nil {
 			continue // no collection there
@@ -483,6 +489,7 @@ func (c *Compiler) loadRBSCollections(sources []Source, seen map[string]bool) {
 			if !g.IsDir() || strings.HasPrefix(g.Name(), ".") || strings.HasPrefix(g.Name(), "_") {
 				continue
 			}
+			c.noteInputDir(filepath.Join(root, g.Name()))
 			versions, verr := os.ReadDir(filepath.Join(root, g.Name()))
 			if verr != nil {
 				continue

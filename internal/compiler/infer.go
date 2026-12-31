@@ -41,39 +41,45 @@ type needInfer struct{}
 // inference is what the solving passes learned: each parameter key's type, from
 // the last one's compile (rehome moves it into the next one's classes).
 type inference struct {
-	types    map[pendingKey]Type
+	solveState
 	callRecv map[*parser.CallNode]Type // the settled graph's receiver types, for the compile that follows (decision 509)
 	recvKey  map[string]Type           // the same by callKey: a file whose tree a pass rewrote is parsed again (decision 583)
 	seen     *tgRecord                 // RUGAROO_CODEGEN_CHECK: the last solve's node values, callees and slots
-	recvAt   map[string]Type           // a cache hit's: what the cold final pass found, by callKey, as its nodes are another process's
 	recvUsed map[string]Type           // the final pass's lookups that found a type (a re-parsed file's calls, a Struct's generated members, find none), for the cache
 	recvMiss map[string]bool           // and those that did not
 	recvBad  bool                      // a key both found and missed, or found two types: the cache could not answer as the pass did
-	noUnion  map[pendingKey]bool       // parameters whose union type broke their method's body: joined without unions from then on (decision 150)
 	fresh    map[pendingKey]bool       // parameters the last solve gave an Array literals' element union (decision 538)
-	noFresh  map[pendingKey]bool       // and those a failed final pass demoted: their p: join from then on
-	from     map[pendingKey]string     // the first call each type came from, file:line, for a mismatch's message
 	why      map[pendingKey]string     // RUGAROO_UNTYPED_REPORT: the rule that decided each key in the last round, and the uses it read (noteWhy)
-	// resolved: a solve is done, so what is still not known is untyped from here on
-	resolved bool
 	// procAlias: lambda literals one slot holds (`@xfrm = flag ? @plain : @skip`), each mapped to the first of them in
 	// source order. In a solving pass they share that one's parameter keys, so every call types them
 	// alike and the slot holds one Go func type, not a union of two that only a dynamic call can call
-	procAlias    map[lambdaSrc]lambdaSrc
-	graphForce   map[pendingKey]bool // parameters a failed method made untyped (graphRepair)
-	graphRepairs int
-	// noOptStore: parameters whose container elements stay what callers pass under --nil-check=runtime (decision 537)
-	noOptStore      map[pendingKey]bool
-	optStoreRepairs int
-	voidOpen        map[pendingKey]bool // whether each method annotated void or nil answers what its bodies do, as its value is read (decision 630)
-	graphUnions     bool                // the last graph solve typed a user parameter as a union
-	graphShapes     bool                // and gave a parameter a record shape (infer_record.go)
-	// mixed: user parameters a call passes a container holding untyped that their type cannot hold (mixedRepair, decision 526)
-	mixed        map[pendingKey]bool
-	mixedRepairs int
-	mixable      []pendingKey        // the parameters the last solve would widen for them (mixedRetry)
-	unfit        []pendingKey        // and those whose literal argument did not compile as their type
-	graphKeep    map[pendingKey]Type // and those a final pass widened (widenRedo), kept over the next solve
+	procAlias   map[lambdaSrc]lambdaSrc
+	graphUnions bool         // the last graph solve typed a user parameter as a union
+	graphShapes bool         // and gave a parameter a record shape (infer_record.go)
+	mixable     []pendingKey // the parameters the last solve would widen for them (mixedRetry)
+	unfit       []pendingKey // and those whose literal argument did not compile as their type
+}
+
+// solveState is what a final pass reads of the solves before it. The inference cache stores the struct whole, so a field
+// added here is kept with no more code (decision 634); one that only a solving pass reads goes in inference.
+type solveState struct {
+	Types    typeMap[pendingKey]
+	NoUnion  map[pendingKey]bool   // parameters whose union type broke their method's body: joined without unions from then on (decision 150)
+	NoFresh  map[pendingKey]bool   // parameters given a literal's element union (fresh) that a failed final pass demoted: their p: join from then on
+	From     map[pendingKey]string // the first call each type came from, file:line, for a mismatch's message
+	Resolved bool                  // a solve is done, so what is still not known is untyped from here on
+	// GraphForce: parameters a failed method made untyped (graphRepair)
+	GraphForce   map[pendingKey]bool
+	GraphRepairs int
+	// NoOptStore: parameters whose container elements stay what callers pass under --nil-check=runtime (decision 537)
+	NoOptStore      map[pendingKey]bool
+	OptStoreRepairs int
+	VoidOpen        map[pendingKey]bool // whether each method annotated void or nil answers what its bodies do, as its value is read (decision 630)
+	// Mixed: user parameters a call passes a container holding untyped that their type cannot hold (mixedRepair, decision 526)
+	Mixed        map[pendingKey]bool
+	MixedRepairs int
+	GraphKeep    typeMap[pendingKey] // parameters a final pass widened (widenRedo), kept over the next solve
+	RecvAt       typeMap[string]     // a cache hit's only: the receiver types the cold final pass found, by callKey, as its nodes are another process's
 }
 
 // awaited is the type of a slot no call has typed: not known yet while a round may still type it, else untyped.
@@ -132,7 +138,7 @@ func (f *fctx) aliasProcs(a, b Type) {
 // So is ivar discovery's walk over the classes, in any compile: a method read there before the class that declares its
 // ivars has been walked answers "not known yet", not an untyped value that would declare the reader's ivars untyped.
 func (c *Compiler) unknownNow() bool {
-	return c.discovering || c.round && (c.infer == nil || !c.infer.resolved)
+	return c.discovering || c.round && (c.infer == nil || !c.infer.Resolved)
 }
 
 // pendingParam is a parameter whose type comes from use: its key across compiles, and its name for messages.
@@ -182,7 +188,7 @@ func (c *Compiler) typeStoredBlock(b *BlockSig) {
 	}
 	n := -1
 	for k := range maxStoredBlockArgs + 1 {
-		if _, ok := c.infer.types[b.Src.argc(k)]; ok {
+		if _, ok := c.infer.Types[b.Src.argc(k)]; ok {
 			if n >= 0 {
 				return // calls disagree on the count: a Proc takes any, so it stays variadic
 			}
@@ -195,7 +201,7 @@ func (c *Compiler) typeStoredBlock(b *BlockSig) {
 	ps := make([]Type, n)
 	for i := range ps {
 		ps[i] = TAny{}
-		if t, ok := c.infer.types[b.Src.arg(i)]; ok && !isNil(t) {
+		if t, ok := c.infer.Types[b.Src.arg(i)]; ok && !isNil(t) {
 			ps[i] = c.rehome(t)
 		}
 	}
@@ -236,7 +242,7 @@ const (
 // the solve; else, once it ran, a gem's untyped or the caller's own say. The type is set only for pendTyped.
 func (c *Compiler) pendingType(key pendingKey, file *File) (Type, pendingOutcome) {
 	if c.infer != nil {
-		if t, ok := c.infer.types[key]; ok {
+		if t, ok := c.infer.Types[key]; ok {
 			return c.rehome(t), pendTyped
 		}
 	}
@@ -855,10 +861,10 @@ func (c *Compiler) demoteUnions(m *Method) {
 		if p.Pending == "" || !holdsUnion(p.Type) {
 			continue
 		}
-		if c.infer.noUnion == nil {
-			c.infer.noUnion = map[pendingKey]bool{}
+		if c.infer.NoUnion == nil {
+			c.infer.NoUnion = map[pendingKey]bool{}
 		}
-		c.infer.noUnion[p.Pending] = true
+		c.infer.NoUnion[p.Pending] = true
 	}
 }
 
@@ -918,7 +924,7 @@ func (f *fctx) coercePending(p Param, code func() ast.Expr) ast.Expr {
 	var out ast.Expr
 	err := catchCompileError(func() { out = code() })
 	if err != nil {
-		if from := f.c.infer.from[p.Pending]; from != "" {
+		if from := f.c.infer.From[p.Pending]; from != "" {
 			err.msg += fmt.Sprintf("; parameter %s takes its type from the call at %s (decision 146): annotate it to take both", strings.TrimLeft(p.Name, "*"), from)
 		}
 		panic(*err)

@@ -60,7 +60,7 @@ func declaresVoid(m *Method) bool {
 func (c *Compiler) voidRead(m *Method) bool {
 	key := voidKey(m)
 	if c.infer != nil {
-		if open, ok := c.infer.voidOpen[key]; ok && (open || !c.round) {
+		if open, ok := c.infer.VoidOpen[key]; ok && (open || !c.round) {
 			return open
 		}
 	}
@@ -90,21 +90,21 @@ func (c *Compiler) decideVoids(inf *inference) bool {
 	if len(c.voidMaybe) == 0 {
 		return false
 	}
-	if inf.voidOpen == nil {
-		inf.voidOpen = map[pendingKey]bool{}
+	if inf.VoidOpen == nil {
+		inf.VoidOpen = map[pendingKey]bool{}
 	}
 	w := c.newReadWalk(true)
 	w.run()
 	read, byUser := w.readMethods(false), w.readMethods(true)
 	opened := false
 	for k, ms := range c.voidMaybe {
-		inf.voidOpen[k] = slices.ContainsFunc(ms, func(m *Method) bool {
+		inf.VoidOpen[k] = slices.ContainsFunc(ms, func(m *Method) bool {
 			if c.gemFile(m.File) && !c.userOverrides(m) { // a gem's calls of its own mean what its signature says, and so may one on an untyped receiver
 				return byUser[m]
 			}
 			return read[m]
 		})
-		opened = opened || inf.voidOpen[k]
+		opened = opened || inf.VoidOpen[k]
 	}
 	return opened
 }

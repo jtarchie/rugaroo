@@ -825,7 +825,7 @@ func (f *fctx) widenUserContainer(n parser.Node, a expr, p Param) {
 	if typeEq(t, p.Type) {
 		return
 	}
-	if !c.infer.mixed[p.Pending] && c.infer.mixedRepairs < maxGraphRepairs {
+	if !c.infer.Mixed[p.Pending] && c.infer.MixedRepairs < maxGraphRepairs {
 		if c.mixedPending == nil {
 			c.mixedPending = map[pendingKey]bool{}
 		}
