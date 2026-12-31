@@ -368,13 +368,20 @@ func (c *Compiler) emitDynProcCall(procs []string) {
 			continue
 		}
 		body := []ast.Stmt{exprS(goCall("rbArity", "", goCall("len", "", args), intLit(strconv.Itoa(least)), intLit(strconv.Itoa(most))))}
-		loose := assign(xs(args), goCall("rbProcArgs", "", args, intLit(strconv.Itoa(fixed)), id(strconv.FormatBool(t.Rest))))
-		switch c.procKinds[ps] {
+		loose := []ast.Stmt{assign(xs(args), goCall("rbProcArgs", "", args, intLit(strconv.Itoa(fixed)), id(strconv.FormatBool(t.Rest))))}
+		if len(t.Params) == 0 { // no name to fill: what is given is not read
+			loose = nil
+		}
+		switch isLoose := goCall("rbIsLooseProc", "", p); c.procKinds[ps] {
 		case kindLambda:
 		case kindProc: // no lambda: a lone Array spreads, extra values go, missing ones are nil
-			body = []ast.Stmt{loose}
+			body = loose
 		case kindProc | kindLambda:
-			body = []ast.Stmt{&ast.IfStmt{Cond: goCall("rbIsLooseProc", "", p), Body: &ast.BlockStmt{List: []ast.Stmt{loose}}, Else: &ast.BlockStmt{List: body}}}
+			if loose == nil {
+				body = []ast.Stmt{ifThen(nil, &ast.UnaryExpr{Op: token.NOT, X: isLoose}, body...)}
+				break
+			}
+			body = []ast.Stmt{&ast.IfStmt{Cond: isLoose, Body: &ast.BlockStmt{List: loose}, Else: &ast.BlockStmt{List: body}}}
 		}
 		body = append(slices.Clone(popArm), body...)
 		switch {

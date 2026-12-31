@@ -59,7 +59,7 @@ func rbPathPlus(a, b string) string {
 		at[i] = off + strings.Index(b[off:], names[i])
 		off = at[i] + len(names[i])
 	}
-	i, found := 0, false
+	i := 0
 	for {
 		for i < len(names) && names[i] == "." {
 			i++
@@ -78,7 +78,8 @@ func rbPathPlus(a, b string) string {
 		}
 		i++
 	}
-	if _, _, found = rbPathChop(a); !found && strings.Contains(rbBasename(a, ""), "/") {
+	_, _, found := rbPathChop(a)
+	if !found && strings.Contains(rbBasename(a, ""), "/") {
 		found = true
 		for i < len(names) && names[i] == ".." {
 			i++
