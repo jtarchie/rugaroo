@@ -9,7 +9,7 @@ import (
 	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
-// Copies of a method called with Strings of different encodings (#150, decision 653): `len_of("é".b)` and `len_of("é")`
+// Copies of a method called with Strings of different encodings (#150, decision 657): `len_of("é".b)` and `len_of("é")`
 // run two Go functions of one body, each parameter read in the encoding its callers give it. The walk makes them first
 // (walkDef runs a def's body once more for each), so what a copy passes on may ask for a copy in turn.
 

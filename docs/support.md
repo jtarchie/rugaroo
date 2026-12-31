@@ -128,7 +128,7 @@ byte and character was compared with MRI 4.0.
 A String carries no encoding of its own at run time. The compiler follows the
 encoding a literal `encode`, `force_encoding` or `b` gives one, through
 variables, methods, Arrays and Hashes, and answers `length`, `[]`, `==`, `p`
-and the rest as Ruby does ([decision 653](decisions/653.md)). Where it cannot
+and the rest as Ruby does ([decision 657](decisions/657.md)). Where it cannot
 be sure, the String reads as UTF-8 and a compile-time warning names the call;
 US-ASCII reports as UTF-8. Convert text in another encoding where it enters,
 with `s.encode("UTF-8", "ISO-8859-1")` ([decision 439](decisions/439.md)).

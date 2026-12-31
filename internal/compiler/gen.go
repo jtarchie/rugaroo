@@ -217,7 +217,7 @@ type localInfo struct {
 	// binary values were read from (decision 352)
 	bin, text bool
 	binDeps   []*localInfo
-	enc       string       // the encoding a force_encoding statement gave it, until it is written again (decision 653)
+	enc       string       // the encoding a force_encoding statement gave it, until it is written again (decision 657)
 	encAt     int          // where that statement is: a read before it is of the String as it was
 	wasBin    bool         // that one was binary
 	tags      []encTag     // every such statement, in order: encAt is the last one's

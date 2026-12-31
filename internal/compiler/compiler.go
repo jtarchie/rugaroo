@@ -612,7 +612,7 @@ type options struct {
 	refineIn      map[string]*refineRecord // refineIvars' records from the cache, by refineKind (decision 433)
 	refineOut     map[string]*refineRecord // out: this compile's, for the cache
 	whyReport     string                   // RUGAROO_UNTYPED_REPORT: the last compile's report (emitUntypedReport)
-	binNodes      map[strKey]encMark       // out: the expressions whose Strings are only ever of one encoding, when a pass did not read them so (decisions 352, 653)
+	binNodes      map[strKey]encMark       // out: the expressions whose Strings are only ever of one encoding, when a pass did not read them so (decisions 352, 657)
 	binMarked     map[strKey]encMark       // binNodes, for the pass that reads them so
 	strSeeds      []strKey                 // receivers whose append an earlier compile refused: the alias analysis starts from them (decision 543)
 	strSeen       *[]strKey                // non-nil: the compile notes every receiver whose append it refuses, in any pass

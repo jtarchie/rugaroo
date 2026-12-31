@@ -30,7 +30,7 @@ puts Encoding::EUC_TW
 # error: main.rb:2: syntax error: invalid multibyte escape: /a\xff/
 p(/a\xff/ =~ "a")
 -- force_encoding_latin1.rb --
-# warning: main.rb:3: force_encoding("ISO-8859-1") is followed in this expression alone: what else names the String reads its bytes as UTF-8, as a String carries no encoding tag (decision 653); convert the text with encode("UTF-8", "ISO-8859-1")
+# warning: main.rb:3: force_encoding("ISO-8859-1") is followed in this expression alone: what else names the String reads its bytes as UTF-8, as a String carries no encoding tag (decision 657); convert the text with encode("UTF-8", "ISO-8859-1")
 s = "caf\xE9".b
 puts [s.force_encoding("ISO-8859-1")].size
 -- force_encoding_sjis_const.rb --

@@ -34,7 +34,7 @@ type expr struct {
 	// `__bin_*` twins; binDeps are the locals it was read from, binary only while each of them is (decision 352).
 	bin     bool
 	binDeps []*localInfo
-	enc     string // the String's encoding when it is known and not binary (decision 653)
+	enc     string // the String's encoding when it is known and not binary (decision 657)
 }
 
 // src is e's Go as text, for the places that still read it.

@@ -757,7 +757,7 @@ module EncodingTests
     end
   end
 
-  # The encoding of a String as the compiler follows it (decision 653, #150).
+  # The encoding of a String as the compiler follows it (decision 657, #150).
   class FollowedTest < Minitest::Test
     def len_of(s) = s.length
 

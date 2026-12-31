@@ -8,7 +8,7 @@ import (
 	"unicode/utf8"
 )
 
-// rbEncUnit is the shortest character of enc, the encoding the compiler knows a String to be in (decision 653): of the dummy UTF-16 and UTF-32, whose byte order only a mark tells, a byte.
+// rbEncUnit is the shortest character of enc, the encoding the compiler knows a String to be in (decision 657): of the dummy UTF-16 and UTF-32, whose byte order only a mark tells, a byte.
 func rbEncUnit(enc string) int {
 	switch enc {
 	case "UTF-16LE", "UTF-16BE":

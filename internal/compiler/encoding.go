@@ -149,7 +149,7 @@ func (f *fctx) warnTextEncoding(a parser.Node) {
 	}
 	if k := encodingKey(enc); mriEncodingKeys[k] && !textTag[k] {
 		src := f.f.text(a.GetLocation())
-		f.warn(a, "force_encoding(%s) is followed in this expression alone: what else names the String reads its bytes as UTF-8, as a String carries no encoding tag (decision 653); convert the text with encode(\"UTF-8\", %s)", src, src)
+		f.warn(a, "force_encoding(%s) is followed in this expression alone: what else names the String reads its bytes as UTF-8, as a String carries no encoding tag (decision 657); convert the text with encode(\"UTF-8\", %s)", src, src)
 	}
 }
 
@@ -167,7 +167,7 @@ func (f *fctx) warnDynEncoding(n parser.Node, name string, args []parser.Node) {
 		return
 	}
 	if enc != "" && enc != "UTF-8" {
-		f.warn(n, "the String `%s` gives is read as UTF-8: its receiver is untyped, and an encoding is followed only in what the compiler knows to be a String (decision 653)", name)
+		f.warn(n, "the String `%s` gives is read as UTF-8: its receiver is untyped, and an encoding is followed only in what the compiler knows to be a String (decision 657)", name)
 	}
 }
 

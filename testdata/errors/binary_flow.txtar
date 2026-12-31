@@ -1,4 +1,4 @@
-Strings whose encoding differs by path, or goes where the compiler does not follow it, warn (#150, decisions 352, 653).
+Strings whose encoding differs by path, or goes where the compiler does not follow it, warn (#150, decisions 352, 657).
 -- mixed_ivar.rb --
 # warning: `@s` holds a binary String at times and text at others: `length` reads it as text
 class Box
@@ -25,14 +25,14 @@ puts s.reverse.bytesize
 a = ["é".b, "é"]
 p a.map(&:length)
 -- mixed_uniq.rb --
-# warning: `["é".b, "é"].uniq` may compare a String in ASCII-8BIT with one in UTF-8: `uniq` takes two of the same bytes for one, where Ruby does only when they are ASCII (decision 653)
+# warning: `["é".b, "é"].uniq` may compare a String in ASCII-8BIT with one in UTF-8: `uniq` takes two of the same bytes for one, where Ruby does only when they are ASCII (decision 657)
 p ["é".b, "é"].uniq.size
 -- struct_member.rb --
 # warning: `S.new("é".b).s` holds a binary String at times and text at others: `length` reads it as text
 S = Struct.new(:s)
 p S.new("é".b).s.length
 -- sjis_lost.rb --
-# warning: `s` holds a String in Shift_JIS at times and one in another encoding at others: `length` reads it as UTF-8 (decision 653)
+# warning: `s` holds a String in Shift_JIS at times and one in another encoding at others: `length` reads it as UTF-8 (decision 657)
 s = "é"
 s = "あ".encode("Shift_JIS") if ARGV.empty?
 p s.length

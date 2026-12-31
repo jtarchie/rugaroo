@@ -15,7 +15,7 @@ type strKey struct {
 	file     string
 	off, len int
 	name     string // a def's name: one attr_accessor's synthesized defs share their location
-	copy     string // the method copy the node is read in, "" for the method as written (decision 653)
+	copy     string // the method copy the node is read in, "" for the method as written (decision 657)
 }
 
 func strKeyOf(f *File, n parser.Node) strKey {
@@ -63,7 +63,7 @@ type sfPlace struct {
 	file   *File
 	node   parser.Node
 	elem   int
-	key    int // of a Hash's keys, kept only for the walk of encodings (decision 653)
+	key    int // of a Hash's keys, kept only for the walk of encodings (decision 657)
 	parent int
 	def    *sfDef
 	param  int    // positional index in def, or -1
@@ -87,7 +87,7 @@ type sfDef struct {
 	yields []int
 	owner  string // the class or module whose body holds the def, by full name (`A::B`, `A::B.self` for its class object); "" at the top level
 	done   bool   // its body was walked: params and yields hold every place
-	copy   string // the copy of the method this is (decision 653)
+	copy   string // the copy of the method this is (decision 657)
 	open   []int  // its *rest, **opts and the like, whose arguments the walk does not match
 }
 

@@ -9,7 +9,7 @@ import (
 	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
-// Where two Strings are compared, looked up or grouped and the walk saw them made in two encodings (decision 653): equal
+// Where two Strings are compared, looked up or grouped and the walk saw them made in two encodings (decision 657): equal
 // bytes are one String here, and two in Ruby. Code generation answers as Ruby where it is sure of both sides
 // (encCompare, encLookup) and says so in Compiler.encAsked; what is left warns.
 
@@ -513,7 +513,7 @@ func (s *strFlow) encAsksOf(r *encReach) *encAsks {
 			return
 		}
 		names := slices.Sorted(maps.Keys(both)) // ASCII-8BIT, the common one, sorts first
-		out.warn[key] = fmt.Sprintf("%s: `%s` may compare a String in %s with one in %s: `%s` takes two of the same bytes for one, where Ruby does only when they are ASCII (decision 653)",
+		out.warn[key] = fmt.Sprintf("%s: `%s` may compare a String in %s with one in %s: `%s` takes two of the same bytes for one, where Ruby does only when they are ASCII (decision 657)",
 			srcPos{f, f.shownLine(n.GetLocation().StartOffset)}, s.text(n), names[0], strings.Join(names[1:], " or "), op)
 	}
 	for _, c := range s.bin.calls {
@@ -525,7 +525,7 @@ func (s *strFlow) encAsksOf(r *encReach) *encAsks {
 	}
 	for _, c := range s.bin.calls {
 		if c.n.Name == "encoding" && len(c.recv) > 0 && !r.of(c.recv)[encBinary] && r.settled(c.recv) == "" && r.fromNew(c.recv) {
-			out.warn[c.key] = fmt.Sprintf("%s: `%s` is binary in Ruby until text is appended to it, as String.new makes it: here it is said to be in the encoding its bytes look like (decision 653)",
+			out.warn[c.key] = fmt.Sprintf("%s: `%s` is binary in Ruby until text is appended to it, as String.new makes it: here it is said to be in the encoding its bytes look like (decision 657)",
 				srcPos{c.file, c.file.shownLine(c.n.Location.StartOffset)}, s.text(c.n.Receiver))
 		}
 	}

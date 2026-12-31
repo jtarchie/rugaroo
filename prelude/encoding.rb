@@ -865,12 +865,12 @@ class String
   def self.__enc_show(x, enc) = %x{ return rbEncShow(x, enc) }
 end
 
-# A String whose encoding the compiler knows to be other than UTF-8 (decision 653).
+# A String whose encoding the compiler knows to be other than UTF-8 (decision 657).
 class String
   #: () -> String
   def __bin_dump = %x{ String(rbDump(string(self), true)) }
 
-  # The compiler calls these on a String it knows is in the encoding enc (decision 653): __enc_in gives each character
+  # The compiler calls these on a String it knows is in the encoding enc (decision 657): __enc_in gives each character
   # one of its own that UTF-8 can hold, for the ordinary method to run on, and __enc_out gives the bytes back.
   #: (String) -> String
   def __enc_in(enc) = %x{ String(rbEncIn(string(self), string(enc))) }

@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// A String that can only be ASCII is the same in every encoding a program gives it: nothing to warn of (decision 653).
+// A String that can only be ASCII is the same in every encoding a program gives it: nothing to warn of (decision 657).
 func TestNoEncodingWarningForASCII(t *testing.T) {
 	const src = `require "base64"
 require "digest"
@@ -37,7 +37,7 @@ p buf.length, buf == "\u00e9", [buf].uniq
 		t.Fatal(err)
 	}
 	for _, w := range warnings {
-		if strings.Contains(w, "decision 653") || strings.Contains(w, "decision 352") {
+		if strings.Contains(w, "decision 657") || strings.Contains(w, "decision 352") {
 			t.Errorf("a warning about a String that is ASCII, or text: %s", w)
 		}
 	}

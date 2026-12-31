@@ -181,7 +181,7 @@ STDOUT.set_encoding(nil)
 p redirected_out.string.bytes
 puts "é"
 
-# p, pp and inspect of Strings in other encodings, alone, in containers and through a method (decision 653)
+# p, pp and inspect of Strings in other encodings, alone, in containers and through a method (decision 657)
 enc_bin = "é".b
 p enc_bin[0, 2], 1
 p(p(enc_bin))

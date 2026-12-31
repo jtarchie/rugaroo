@@ -30,7 +30,7 @@ const (
 	binElems                       // a container whose every String is one when its receiver is: `s.chars`
 )
 
-// encNote is a call's fact and the encoding binAlways gives (decision 653): a binary String's is encBinary.
+// encNote is a call's fact and the encoding binAlways gives (decision 657): a binary String's is encBinary.
 type encNote struct {
 	fact binFact
 	enc  string
@@ -234,7 +234,7 @@ func compileBin(ctx context.Context, preludeFS fs.FS, sources []Source, opts *op
 		opts.warnings, opts.skipped, opts.goFuncs = warnings, skipped, goFuncs
 		clear(asks.asked)
 		opts.warnings = append(opts.warnings, asks.left()...)
-		opts.warnings = append(opts.warnings, fmt.Sprintf("the program did not compile with its Strings read in their encodings (%v): those not in UTF-8 read as text where a variable, a method or a container holds them (decision 653)", err))
+		opts.warnings = append(opts.warnings, fmt.Sprintf("the program did not compile with its Strings read in their encodings (%v): those not in UTF-8 read as text where a variable, a method or a container holds them (decision 657)", err))
 		return out, nil
 	}
 	for _, w := range slices.Concat(flow, asks.left()) { // the first compile's walk found them
@@ -1318,7 +1318,7 @@ func (s *strFlow) binWarn(r *encReach) {
 			if i := slices.IndexFunc(places, func(p int) bool {
 				return at[s.find(p)] != "" && at[s.find(p)] != encBinary && encs[s.find(p)] != at[s.find(p)]
 			}); i >= 0 && !encSafe[name] {
-				s.c.warn(c.file, c.n, "`%s` holds a String in %s at times and one in another encoding at others: `%s` reads it as UTF-8 (decision 653); convert it with encode(\"UTF-8\") where it is made", s.text(c.n.Receiver), at[s.find(places[i])], name)
+				s.c.warn(c.file, c.n, "`%s` holds a String in %s at times and one in another encoding at others: `%s` reads it as UTF-8 (decision 657); convert it with encode(\"UTF-8\") where it is made", s.text(c.n.Receiver), at[s.find(places[i])], name)
 			}
 			if i := slices.IndexFunc(places, func(p int) bool { return at[s.find(p)] == encBinary && encs[s.find(p)] == "" }); i >= 0 && str.lookup("__bin_"+overloadBase(name)) != nil {
 				s.c.warn(c.file, c.n, "`%s` holds a binary String at times and text at others: `%s` reads it as text, so a character past ASCII counts as one where Ruby counts its bytes (decision 352)", s.text(c.n.Receiver), name)
@@ -1337,7 +1337,7 @@ func (s *strFlow) binWarn(r *encReach) {
 		case enc == encBinary && str.lookup("__bin_"+overloadBase(c.n.Name)) != nil:
 			s.c.warn(c.file, c.n, "`%s` holds a binary String at times and text at others: `%s` reads it as text, so a character past ASCII counts as one where Ruby counts its bytes (decision 352); call `%s.b.%s` for bytes", what, c.n.Name, what, c.n.Name)
 		case enc != encBinary && !encSafe[c.n.Name] && c.n.Name != "encode" && c.n.Name != "force_encoding":
-			s.c.warn(c.file, c.n, "`%s` holds a String in %s at times and one in another encoding at others: `%s` reads it as UTF-8 (decision 653); convert it with encode(\"UTF-8\") where it is made", what, enc, c.n.Name)
+			s.c.warn(c.file, c.n, "`%s` holds a String in %s at times and one in another encoding at others: `%s` reads it as UTF-8 (decision 657); convert it with encode(\"UTF-8\") where it is made", what, enc, c.n.Name)
 		}
 	}
 }
@@ -1398,7 +1398,7 @@ func (s *strFlow) printWarn(c *sfCall, encs, at map[int]string) {
 		}
 		for _, p := range s.bin.vals[s.bin.keyIn(c, a)] {
 			if enc := lost(p, 0); enc != "" {
-				s.c.warn(c.file, c.n, "`%s` may hold a String in %s where the compiler does not follow it: `%s` shows that one as text (decision 653)", s.text(a), enc, c.n.Name)
+				s.c.warn(c.file, c.n, "`%s` may hold a String in %s where the compiler does not follow it: `%s` shows that one as text (decision 657)", s.text(a), enc, c.n.Name)
 				break
 			}
 		}
@@ -1429,11 +1429,11 @@ func (s *strFlow) encLostWarn(encs map[int]string) {
 			continue
 		}
 		if dropped[s.find(p)] {
-			s.c.warn(pl.file, pl.node, "this String is in %s, and a block answers it to a method or a new object keeps it, where the compiler does not follow its encoding: there its bytes read as UTF-8 (decision 653); convert it with encode(\"UTF-8\") first", enc)
+			s.c.warn(pl.file, pl.node, "this String is in %s, and a block answers it to a method or a new object keeps it, where the compiler does not follow its encoding: there its bytes read as UTF-8 (decision 657); convert it with encode(\"UTF-8\") first", enc)
 			continue
 		}
 		if i := slices.IndexFunc(to[s.find(p)], func(q int) bool { return encs[q] != enc }); i >= 0 {
-			s.c.warn(pl.file, pl.node, "this String is in %s, and %s, where it goes, holds Strings the compiler does not follow or in another encoding: there its bytes read as UTF-8 (decision 653); convert it with encode(\"UTF-8\") first", enc, s.places[to[s.find(p)][i]].name)
+			s.c.warn(pl.file, pl.node, "this String is in %s, and %s, where it goes, holds Strings the compiler does not follow or in another encoding: there its bytes read as UTF-8 (decision 657); convert it with encode(\"UTF-8\") first", enc, s.places[to[s.find(p)][i]].name)
 		}
 	}
 }

@@ -10,7 +10,7 @@ import (
 	"github.com/rugaroo-ruby/go-ruby-prism/parser"
 )
 
-// Strings whose encoding is known at compile time (decisions 352, 653): binary ones, which decision 352's twins read, and
+// Strings whose encoding is known at compile time (decisions 352, 657): binary ones, which decision 352's twins read, and
 // those a literal `encode("X")` or `force_encoding("X")` names. The Go String is its bytes either way.
 
 const (
@@ -583,7 +583,7 @@ func (f *fctx) encMethod(n parser.Node, recv expr, name string, args []parser.No
 // encByChar is a call that runs on the String's characters, or reads its bytes as UTF-8 with a warning.
 func (f *fctx) encByChar(n parser.Node, recv expr, enc, name string, args []parser.Node, block parser.Node) (expr, bool) {
 	if encCases[name] && len(args) == 0 && block == nil && enc != encBinary && enc != "US-ASCII" && f.encASCII(enc) {
-		f.warn(n, "%s of a String in %s changes only its ASCII letters, where Ruby may change others (decision 653); convert it with encode(\"UTF-8\") first", name, enc)
+		f.warn(n, "%s of a String in %s changes only its ASCII letters, where Ruby may change others (decision 657); convert it with encode(\"UTF-8\") first", name, enc)
 	}
 	if block == nil {
 		if name == "slice" {
@@ -594,7 +594,7 @@ func (f *fctx) encByChar(n parser.Node, recv expr, enc, name string, args []pars
 		}
 	}
 	if enc != encBinary {
-		f.warn(n, "%s of a String in %s reads its bytes as UTF-8, where Ruby reads %s characters (decision 653); convert it with encode(\"UTF-8\") first", name, enc, enc)
+		f.warn(n, "%s of a String in %s reads its bytes as UTF-8, where Ruby reads %s characters (decision 657); convert it with encode(\"UTF-8\") first", name, enc, enc)
 	}
 	return expr{}, false
 }
