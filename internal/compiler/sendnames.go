@@ -646,6 +646,9 @@ func (s *sendNames) ev(n parser.Node) nval { //nolint:cyclop,gocyclo,funlen,goco
 	case *parser.ClassVariableOrWriteNode:
 		s.flow("i:"+n.Name, s.ev(n.Value))
 		return s.ivar(n.Name)
+	case *parser.ClassVariableAndWriteNode:
+		s.flow("i:"+n.Name, s.ev(n.Value))
+		return s.ivar(n.Name)
 	case *parser.GlobalVariableReadNode:
 		return s.global("g:" + n.Name)
 	case *parser.GlobalVariableWriteNode:

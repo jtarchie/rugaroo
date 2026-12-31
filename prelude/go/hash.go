@@ -290,6 +290,10 @@ func rbHashScan[K, V comparable](h *Hash[K, V], k K) (int, bool) {
 	return 0, false
 }
 
+// rbHashEach masks the open iterations a Hash's iter counts that let no key in: each's and the like. The rest of iter
+// counts those over what MRI copies first (__each_kept); while any is open nothing compacts.
+const rbHashEach = 1<<31 - 1
+
 // rbHashPairs does not bump iter, so its loop body must not run Ruby code that could mutate the Hash (rbHashEachKV does).
 func rbHashPairs[K, V comparable](h *Hash[K, V]) func(func(K, V) bool) {
 	return func(yield func(K, V) bool) {

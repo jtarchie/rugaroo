@@ -6,6 +6,9 @@ module Viewish
     def lines = @lines
   end
 
+  # take_while and drop_while of a Hash yield its pairs
+  def self.prefix(xs) = [xs.take_while { |k, _v| k != :c }, xs.drop_while { |x| x.first == :a }, xs.first(1).take_while { |k| k }]
+
   def self.run(src)
     lines = src.lines
     seen = []

@@ -133,13 +133,6 @@ func (c *Compiler) emitAnyTwin(name string) bool {
 		return false
 	}
 	c.funcDecl(c.funcHead("", anyTwinFn(name), "["+strings.Join(cls.TypeParams, ", ")+" comparable]", "self "+c.recvType(cls)+", args []any", "any"), textBody(c.freeCall(cls, tw, body)))
-	if !c.seqViewOut {
-		c.seqViewOut = true
-		for _, n := range slices.Sorted(maps.Keys(anyViewClasses)) {
-			cls := c.classes[n]
-			c.decl(funcOf("(self "+c.recvType(cls)+")", "_SeqView", "", "", "*Enumerator[any]", retX(goCall("rb"+n+"Seq", "", id("self")))), false, "")
-		}
-	}
 	c.anyTwinOut[name] = true
 	return true
 }

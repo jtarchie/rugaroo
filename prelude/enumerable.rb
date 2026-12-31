@@ -202,9 +202,9 @@ module Enumerable
     to_a.reverse.each { |x| yield x }
   end
 
-  # Without a block: an Array standing in for the Enumerator, as __each_slice_enum.
-  #: () -> Array[E]
-  def __reverse_each_enum = to_a.reverse
+  # The elements are read when it runs, as MRI's.
+  #: () -> Enumerator[E]
+  def __reverse_each_enum = %x{ return rbEnumOf(rbReverseSeq(self.Each()), any(self), "reverse_each", rbCountSize(any(self)), nil) }
 
   #: () { (E, Integer) -> void } -> void
   def each_with_index = %x{
@@ -463,7 +463,7 @@ module Enumerable
 
   # Blockless: an Enumerator over the elements, as MRI's (#155); a chained `.with_index { }` is withIndexChain's.
   #: () -> Enumerator[E]
-  def __each_entry_enum = %x{ return rbEnumOf(self.Each(), any(self), "each_entry", nil, nil) }
+  def __each_entry_enum = %x{ return rbEnumOf(self.Each(), any(self), "each_entry", rbCountSize(any(self)), nil) }
 
   #: () -> Enumerator[E]
   def __sort_by_enum = %x{ return rbEnumOf(self.Each(), any(self), "sort_by", rbCountSize(any(self)), nil) }
@@ -737,6 +737,12 @@ module Enumerable
     each { |x| yield(x, memo) }
     memo
   end
+
+  # Its iteration answers the memo, as the block form does.
+  #: [A] (A) -> Enumerator[[E, A]]
+  def __each_with_object_enum(memo) = %x{
+    return rbEnumOf(rbWithObject(self.Each(), memo), any(self), "each_with_object("+string(rbInspect(memo))+")", rbCountSize(any(self)), memo)
+  }
 
   #: () -> Enumerator::FilterMap[E]
   def __filter_map_enum = Enumerator::FilterMap.new(to_a)
@@ -1149,8 +1155,23 @@ module Enumerable
     elsif n
       size = n.positive? ? count * n : 0
     end
-    Enumerator.new(size) { |y| cycle(n) { |x| y << x } } #: Enumerator[E]
+    __cycle_of(n, size)
   end
+
+  #: (Integer?, Integer?) -> Enumerator[E]
+  def __cycle_of(n, size) = %x{
+    times, meth := rbOptToPtr(n), "cycle"
+    if times != nil {
+      meth += "(" + string(rbInspect(*times)) + ")"
+    }
+    var done any // cycle answers nil
+    e := rbEnumOf(rbCycleSeq(self.Each(), times), any(self), meth, nil, nil)
+    e.res = &done
+    if n := rbOptToPtr(size); n != nil {
+      e.size = func() *Integer { return n }
+    }
+    return e
+  }
 
   #: () { (E) -> bool } -> Array[Array[E]]
   def slice_before = %x{

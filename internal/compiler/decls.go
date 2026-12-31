@@ -166,7 +166,7 @@ func (c *Compiler) emitNext(reached, selected func(string) bool, kept keptCode) 
 	marshal := reached("rbMDumpGen") || reached("rbMLoadGen")
 	// Marshal's cases were rendered with the tables: a later value type, or a class they skipped and something now reaches, needs them redone
 	stale := marshal && len(c.marshalSeen) != c.marshalAt || slices.ContainsFunc(c.marshalSkipped, reached)
-	if c.procsOut && len(c.keptProcs())+len(c.keptStrLits()) != c.procsAt { // what the late tables reached adds to them
+	if c.procsOut && len(c.keptProcs()) != c.procsAt || c.strLitsOut && len(c.keptStrLits()) != c.strLitsAt { // what the late tables reached adds to them
 		return nil, errPruneIncomplete
 	}
 	if c.tablesOut && (c.tableInputs() != c.tablesAt || stale) {
@@ -193,8 +193,11 @@ func (c *Compiler) emitNext(reached, selected func(string) bool, kept keptCode) 
 		case !c.procsOut: // after everything else: its cases are the Proc types kept code makes (decision 431)
 			c.procsOut = true
 			c.emitProcTables()
+			c.procsAt = len(c.keptProcs())
+		case !c.strLitsOut: // after the proc tables, whose arity check spells literals too
+			c.strLitsOut = true
 			c.emitStringLits()
-			c.procsAt = len(c.keptProcs()) + len(c.keptStrLits())
+			c.strLitsAt = len(c.keptStrLits())
 		case c.env.DynCount && !c.dynHitsOut: // RUGAROO_DYN_COUNT: after every body, so every site has its id
 			c.dynHitsOut = true
 			c.emitDynHits()
@@ -305,7 +308,7 @@ func (c *Compiler) keptStrLits() []string {
 	return out
 }
 
-// emitStringLits: each entry aliases every literal of its text in the program (rbStrFrozen); emitted with the proc tables, once kept code stopped growing.
+// emitStringLits: each entry aliases every literal of its text in the program (rbStrFrozen); emitted after the proc tables, once kept code stopped growing.
 func (c *Compiler) emitStringLits() {
 	kept := c.keptStrLits()
 	lits := make([]ast.Expr, 0, len(kept))

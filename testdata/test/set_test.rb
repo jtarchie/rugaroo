@@ -208,4 +208,27 @@ module SetTests
       assert_equal [2], s.to_a
     end
   end
+
+  class ResetTest < Minitest::Test
+    def test_a_changed_element
+      a = [1]
+      s = Set[a]
+      a << 2
+      assert_same s, s.reset
+      assert_includes s, [1, 2]
+      assert_equal "RuntimeError: reset during iteration", set_raised { s.each { s.reset } }
+      assert_raises(FrozenError) { s.freeze.reset }
+    end
+
+    def test_flatten
+      inner = Set.new #: Set[untyped]
+      inner << Set[2] << 3
+      s = Set.new #: Set[untyped]
+      s << Set[1] << inner << 4
+      assert_same s, s.flatten!
+      assert_equal [1, 2, 3, 4], s.to_a
+      assert_nil s.flatten!
+      assert_nil Set[1].flatten!
+    end
+  end
 end

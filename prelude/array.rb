@@ -406,6 +406,12 @@ class Array < Object
     return self
   }
 
+  #: () -> self
+  def __concat_0 = %x{
+    self.rbCheckFrozen()
+    return self
+  }
+
   #: (Array[E]) -> Array[E]
   def +(other) = %x{
     out := &Array[E]{s: make([]E, 0, len(self.s)+len(other.s))}
@@ -476,6 +482,12 @@ class Array < Object
 
     k = n % size
     (self[k..] || []) + (self[0, k] || [])
+  end
+
+  #: (?Integer) -> self
+  def rotate!(n = 1)
+    __check_frozen
+    replace(rotate(n))
   end
 
   #: [U] (Array[U]) -> Array[[E, U]]

@@ -108,11 +108,7 @@ func (w *rbMW) value(v any) {
 func rbMarshalUndumpable(v any) any {
 	name := rbClassName(v)
 	switch name {
-	case "Queue", "SizedQueue", "ConditionVariable": // MRI's Thread:: names, which rugaroo's classes lack
-		return NewTypeError(Ref(String("can't dump Thread::" + name)))
-	case "Mutex":
-		name = "Thread::Mutex"
-	case "IO", "File":
+	case "Thread::Queue", "Thread::SizedQueue", "Thread::ConditionVariable", "IO", "File":
 		return NewTypeError(Ref(String("can't dump " + name)))
 	}
 	return NewTypeError(Ref(String("no _dump_data is defined for class " + name)))

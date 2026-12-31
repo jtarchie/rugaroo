@@ -67,6 +67,29 @@ func rbRegexpTimed(r *Regexp, t any) *Regexp {
 	return c
 }
 
+// rbRegexpMade is what Regexp.new answers for r, made from pattern: a Regexp of its own, not frozen as a literal is.
+func rbRegexpMade(r *Regexp, pattern, timeout any) *Regexp {
+	c := rbRegexpTimed(r, timeout)
+	if any(c) == rbUnbox(pattern) {
+		c = r.thaw()
+	}
+	c.fz = rbThawed
+	return c
+}
+
+func (r *Regexp) thaw() *Regexp {
+	c := rbRegexpOf(r.rx(), r.src, r.opts)
+	c.tmo, c.fz = r.tmo, rbThawed
+	return c
+}
+
+// _Dup is Object#dup's copy, never frozen (rbDup).
+func (r *Regexp) _Dup() any { return r.thaw() }
+
+func (r *Regexp) rbFrozen() bool { return r.fz != rbThawed }
+
+func (r *Regexp) rbSetFrozen() { r.fz = rbFroze }
+
 // rbRxLazy is the pattern of a Regexp that compiles at its first use (--regexp-compile=lazy, decision 471): a static
 // literal's translated pattern, or a gem's interpolated source (lenient). The compile runs once, behind this
 // Regexp's own sync.Once, and stores the result in the Regexp, so every use, lazy or not, is one atomic load and a
@@ -748,6 +771,40 @@ func rbReBlock(blk func(String) any) func(s string, loc []int, names []string) s
 func rbReBlockS(blk func(String) String) func(s string, loc []int, names []string) string {
 	return func(s string, loc []int, _ []string) string {
 		return string(blk(String(s[loc[0]:loc[1]])))
+	}
+}
+
+// rbIndexed is blk given each match's index too, from i.
+func rbIndexed(i Integer, blk func(String, Integer) any) func(String) any {
+	return func(m String) any {
+		i++
+		return blk(m, i-1)
+	}
+}
+
+// rbGsubEnum is a blockless gsub's Enumerator. In a frame that reads $~ (lm) each match is that frame's last while the
+// consumer holds it, and the last one, or nil, after them (decision 171).
+func rbGsubEnum(lm ***MatchData, re *Regexp, pat any, s string) *Enumerator[String] {
+	seq := func(yield func(String) bool) {
+		locs := rbFindAll(re, s, -1)
+		for _, loc := range locs {
+			rbLMSetGsub(lm, re, s, loc)
+			if !yield(String(s[loc[0]:loc[1]])) {
+				return
+			}
+		}
+		if len(locs) == 0 {
+			rbLMSetGsub(lm, re, s, nil)
+		} else {
+			rbLMSetGsub(lm, re, s, locs[len(locs)-1])
+		}
+	}
+	return rbEnumOf(seq, any(String(s)), "gsub("+string(rbInspect(pat))+")", nil, rbReplaced{})
+}
+
+func rbLMSetGsub(lm ***MatchData, re *Regexp, s string, loc []int) {
+	if lm != nil {
+		rbLMSetAt(lm, re, s, loc, false)
 	}
 }
 

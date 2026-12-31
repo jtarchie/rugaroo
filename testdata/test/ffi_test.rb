@@ -354,4 +354,97 @@ module FfiTests
       assert_raises(LoadError) { Bare.attach_function(:abs, [:int], :int) }
     end
   end
+
+  # An access past the memory a pointer is known to cover raises, as the gem's.
+  class BoundsTest < Minitest::Test
+    class Pair < FFI::Struct
+      layout :a, :int, :b, :double, :c, [:int, 2]
+    end
+
+    #: () { () -> untyped } -> String
+    def refused
+      yield
+      "no error"
+    rescue IndexError, FFI::NullPointerError => e
+      "#{e.class} #{e.message}"
+    end
+
+    #: (Integer, Integer) -> String
+    def out(off, size) = "IndexError Memory access offset=#{off} size=#{size} is out of bounds"
+
+    def test_scalars
+      m = FFI::MemoryPointer.new(:char, 64)
+      assert_equal [64, 0], [m.size, m.get_int64(56)]
+      assert_equal out(1000, 8), refused { m.get_int64(1000) }
+      assert_equal out(57, 8), refused { m.get_int64(57) }
+      assert_equal out(-1, 1), refused { m.get_int8(-1) }
+      assert_equal out(64, 1), refused { m.put_uint8(64, 1) }
+      assert_equal out(63, 2), refused { m.get_short(63) }
+      assert_equal out(61, 4), refused { m.get_float(61) }
+      assert_equal out(60, 8), refused { m.put_double(60, 1.0) }
+      s = FFI::MemoryPointer.new(:char, 2)
+      assert_equal out(0, 4), refused { s.read_int }
+      assert_equal out(0, 4), refused { s.write_uint(1) }
+      assert_equal out(0, 8), refused { s.read_pointer }
+      assert_equal out(1, 8), refused { s.put_pointer(1, m) }
+    end
+
+    def test_arrays
+      m = FFI::MemoryPointer.new(:char, 64)
+      assert_equal out(0, 68), refused { m.read_array_of_int(17) }
+      assert_equal out(4, 64), refused { m.get_array_of_int(4, 16) }
+      assert_equal 15, m.get_array_of_int(4, 15).size
+      m.put_bytes(60, "abc")
+      assert_equal out(60, 8), refused { m.put_array_of_int(60, [1, 2]) }
+      assert_equal "abc", m.get_bytes(60, 3)
+      assert_equal out(0, 72), refused { m.read_array_of_double(9) }
+      assert_equal out(0, 72), refused { m.write_array_of_double([1.0] * 9) }
+      assert_equal out(0, 72), refused { m.read_array_of_pointer(9) }
+      assert_equal [], m.read_array_of_int(0)
+      z = FFI::MemoryPointer.new(:pointer, 2)
+      z.put_pointer(0, m + 60)
+      assert_equal ["abc"], z.get_array_of_string(0)
+      assert_equal out(8, 16), refused { z.get_array_of_string(8, 2) }
+    end
+
+    def test_strings
+      m = FFI::MemoryPointer.new(:char, 3)
+      m.put_bytes(0, "abc")
+      assert_equal %w[abc bc abc bc], [m.read_string, m.get_string(1), m.read_string(3), m.get_string(1, 2)]
+      assert_equal ["", ""], [m.get_string(3), m.get_bytes(3, 0)]
+      assert_equal out(0, 5), refused { m.read_string(5) }
+      assert_equal out(1, 3), refused { m.get_string(1, 3) }
+      assert_equal out(0, 4), refused { m.put_string(0, "abc") }
+      assert_equal out(0, 4), refused { m.write_string("abcd") }
+      assert_equal out(4, 0), refused { m.put_bytes(4, "") }
+      m.write_string("xyzzy", 3)
+      assert_equal "xyz", m.read_string
+      assert_raises(RangeError) { m.write_string("a", 3) }
+    end
+
+    # Pointer arithmetic keeps the end of the memory; an address alone has none.
+    def test_derived
+      m = FFI::MemoryPointer.new(:int, 4)
+      m.write_array_of_int([1, 2, 3, 4])
+      q = m + 4
+      assert_equal [12, 2], [q.size, q.read_int]
+      assert_equal out(12, 4), refused { q.get_int(12) }
+      assert_equal out(-4, 4), refused { q.get_int(-4) }
+      assert_equal out(20, -4), refused { m + 20 }
+      assert_equal out(4, 4), refused { m.slice(4, 4).get_int(4) }
+      assert_equal 16, FFI::Pointer.new(m).size
+      raw = FFI::Pointer.new(m.address)
+      assert_equal [9223372036854775807, 3, 4], [raw.size, raw.get_int(8), (raw + 4).get_int(8)]
+      assert_equal "FFI::NullPointerError invalid memory read at address=0x0000000000000000", refused { FFI::Pointer::NULL.read_int }
+      assert_equal "FFI::NullPointerError invalid memory write at address=0x0000000000000000", refused { FFI::Pointer::NULL.write_int(1) }
+    end
+
+    def test_struct
+      short = FFI::MemoryPointer.new(:char, 8)
+      assert_equal 0, Pair.new(short)[:a]
+      assert_equal out(8, 8), refused { Pair.new(short)[:b] }
+      assert_equal out(8, 8), refused { Pair.new(short)[:b] = 1.0 }
+      assert_equal 24, Pair.new.pointer.size
+    end
+  end
 end

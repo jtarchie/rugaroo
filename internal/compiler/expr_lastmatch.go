@@ -14,14 +14,19 @@ import (
 // block runs, so the block runner writes the frame's last match first (decision 241); a String block anywhere skips the untyped to_s (decision 489).
 func (f *fctx) subBlockLastMatch(n parser.Node, recv expr, name string, args []parser.Node, block parser.Node) (expr, bool) {
 	b, ok := block.(*parser.BlockNode)
-	if !ok || name != "sub" && name != "gsub" || len(args) != 1 || !isClass(recv.typ, "String") {
+	indexed := name == "__gsub_with_index" && len(args) == 2
+	if !ok || !indexed && (name != "sub" && name != "gsub" || len(args) != 1) || !isClass(recv.typ, "String") {
 		return expr{}, false
 	}
-	e := f.c.classes["String"].lookup("__" + name + "_block")
+	base := "__" + name + "_block"
+	if indexed {
+		base = name
+	}
+	e := f.c.classes["String"].lookup(base)
 	if e == nil || e.M.Block == nil {
 		return expr{}, false
 	}
-	str := f.blockGivesString(n, b, e.M.Block, recv.bin)
+	str := !indexed && f.blockGivesString(n, b, e.M.Block, recv.bin)
 	if f.lastMatch == "" && !str {
 		return expr{}, false
 	}
@@ -36,6 +41,9 @@ func (f *fctx) subBlockLastMatch(n parser.Node, recv expr, name string, args []p
 	}
 	f.binNext = recv.bin // a binary String's matches and block param are bytes (decision 352)
 	blk := f.genClosure(n, b, sig, map[string]Type{})
+	if indexed {
+		blk = goCall("rbIndexed", "", f.coerce(args[1], f.genExpr(args[1], nil), f.cls("Integer")), blk)
+	}
 	count := ast.Expr(&ast.UnaryExpr{Op: token.SUB, X: &ast.BasicLit{Kind: token.INT, Value: "1"}})
 	if name == "sub" {
 		count = goExpr("1")
@@ -246,8 +254,7 @@ func (f *fctx) textLastMatch(n parser.Node, recv expr, name string, args []parse
 		return expr{}, false
 	}
 	if from == lmLast && name != "scan" && len(args) == 1 && block == nil && !isSplat(args[0]) {
-		f.warn(n, "%s without a block answers an Enumerator, which does not set $~ (decision 171)", name)
-		return expr{}, false
+		return f.gsubEnumLastMatch(n, recv, name, args[0])
 	}
 	if lit != nil {
 		if e, ok := f.blockLastMatch(n, recv, name, args, lit, from, anyText); ok {
@@ -264,6 +271,17 @@ func (f *fctx) textLastMatch(n parser.Node, recv expr, name string, args []parse
 		return expr{x: goCall("Boolean", "", goCall("rbLMEqq", "", addr(goExpr(f.lastMatch)), xOf(recv), f.coerce(args[0], f.genExpr(args[0], nil), TAny{}))), typ: f.cls("Boolean")}, true
 	}
 	return f.callThenLastMatch(n, recv, name, args, block, f.lastMatchSetter(n, recv, name, from, args, pt, anyText)), true
+}
+
+// gsubEnumLastMatch is a blockless `s.gsub(pat)`: an Enumerator that stores each match as the frame's last (rbGsubEnum).
+func (f *fctx) gsubEnumLastMatch(n parser.Node, recv expr, name string, pat parser.Node) (expr, bool) {
+	if name != "gsub" || !isClass(recv.typ, "String") {
+		f.warn(n, "%s without a block answers an Enumerator, which does not set $~ (decision 171)", name)
+		return expr{}, false
+	}
+	s := f.pinX(goCall("string", "", nodeOf(recv)))
+	p := f.pinX(f.coerce(pat, f.genExpr(pat, nil), TAny{}))
+	return expr{x: goCall("rbGsubEnum", "", addr(goExpr(f.lastMatch)), goCall("rbPattern", "", p), p, s), typ: TClass{C: f.c.classes["Enumerator"], Args: []Type{f.cls("String")}}}, true
 }
 
 // callThenLastMatch is the call, then set, which finds and stores its match. The methods that change recv, or may raise

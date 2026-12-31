@@ -3120,4 +3120,29 @@ module StdlibTests
       assert_equal "TypeError: Cannot clone ENV, use ENV.to_h to get a copy of ENV as a hash", stdlib_raised { ENV.clone }
     end
   end
+
+  class StringIOSyncTest < Minitest::Test
+    def test_nothing_to_flush
+      io = StringIO.new("abc")
+      io.sync = false
+      assert io.sync
+      assert_same io, io.flush
+      assert_equal 0, io.fsync
+      assert_same io, io.set_encoding("UTF-8")
+      assert_same io, io.set_encoding(nil)
+      assert_equal "abc", io.read
+    end
+  end
+
+  class ThreadNamesTest < Minitest::Test
+    class Jobs < Queue; end
+
+    def test_names
+      assert_equal %w[Thread::Mutex Thread::Queue Thread::SizedQueue Thread::ConditionVariable], [Mutex, Queue, SizedQueue, ConditionVariable].map(&:name)
+      assert_equal "Thread::Queue", Queue.new.class.to_s
+      assert_match(/\A#<Thread::Mutex:0x/, Mutex.new.inspect)
+      assert_equal Mutex, Thread::Mutex
+      assert_equal "Thread::Queue", Jobs.superclass.inspect
+    end
+  end
 end

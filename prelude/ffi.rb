@@ -121,10 +121,60 @@ module FFI
     end
   end
 
+  class NullPointerError < RuntimeError
+  end
+
   class Pointer < Fiddle::Pointer
+    # Bytes from the address that may be read or written; a pointer from C has no known size, which the gem writes as LONG_MAX.
+    UNSIZED = 0x7fffffffffffffff #: Integer
+
     #: (untyped, ?untyped) -> void
     def initialize(a, b = nil)
-      super(b.nil? ? a : b)
+      at = b.nil? ? a : b
+      super(at)
+      @limit = at.is_a?(Pointer) ? at.size : UNSIZED #: Integer
+    end
+
+    #: (Integer, Integer) -> Pointer
+    def self.__sized(addr, limit)
+      p = new(addr)
+      p.__limit = limit
+      p
+    end
+
+    #: (Integer) -> void
+    def __limit=(n)
+      @limit = n
+    end
+
+    #: () -> Integer
+    def size = @limit
+
+    # The address of the n bytes at off: IndexError past the end of memory whose size is known, as the gem's checks.
+    #: (Integer, Integer) -> Integer
+    def __at(off, n)
+      __null("read") if null?
+      __bounds(off, n)
+      to_i + off
+    end
+
+    #: (Integer, Integer) -> Integer
+    def __put_at(off, n)
+      __null("write") if null?
+      __bounds(off, n)
+      to_i + off
+    end
+
+    #: (Integer, Integer) -> void
+    def __bounds(off, n)
+      return unless off < 0 || n < 0 || off > @limit - n
+
+      raise IndexError, "Memory access offset=#{off} size=#{n} is out of bounds"
+    end
+
+    #: (String) -> void
+    def __null(op)
+      raise NullPointerError, "invalid memory #{op} at address=0x0000000000000000"
     end
 
     #: (untyped) -> Pointer
@@ -134,65 +184,75 @@ module FFI
     def address = to_i
 
     #: (Integer) -> Pointer
-    def +(n) = Pointer.new(to_i + n)
+    def +(n) = slice(n)
 
     #: (Integer) -> Pointer
-    def -(n) = Pointer.new(to_i - n)
+    def -(n) = @limit == UNSIZED ? Pointer.new(to_i - n) : slice(-n)
 
     #: (Integer, ?Integer?) -> Pointer
-    def slice(off, len = nil) = Pointer.new(to_i + off)
+    def slice(off, len = nil)
+      return Pointer.new(to_i + off) if len.nil? && @limit == UNSIZED && off >= 0
+
+      n = len || (@limit == UNSIZED ? 1 : @limit - off)
+      __bounds(off, n)
+      Pointer.__sized(to_i + off, n)
+    end
 
     #: () -> String
-    def inspect = format("#<FFI::Pointer address=0x%016x>", to_i)
+    def inspect = format("#<%s address=0x%016x%s>", self.class.name, to_i, @limit == UNSIZED ? "" : " size=#{@limit}")
 
     #: (?Integer?) -> String
-    def read_string(len = nil) = get_string(0, len)
+    def read_string(len = nil)
+      return get_string(0) if len.nil?
+
+      len == 0 ? "" : get_bytes(0, len)
+    end
 
     #: (Integer, ?Integer?) -> String
     def get_string(off, len = nil)
-      raise Fiddle::DLError, "NULL pointer dereference" if null?
+      return Fiddle.__cstring_in(__at(off, @limit == UNSIZED ? 0 : @limit - off), @limit - off) if len.nil?
 
-      len.nil? ? Fiddle.__cstring(to_i + off) : Fiddle::Pointer.read(to_i + off, len)
+      # up to the NUL, as the gem's
+      Fiddle.__cstring_in(__at(off, len), len)
     end
 
     #: (Integer) -> String
     def read_bytes(len) = get_bytes(0, len)
 
     #: (Integer, Integer) -> String
-    def get_bytes(off, len)
-      raise Fiddle::DLError, "NULL pointer dereference" if null?
-
-      Fiddle::Pointer.read(to_i + off, len)
-    end
+    def get_bytes(off, len) = Fiddle::Pointer.read(__at(off, len), len)
 
     #: (Integer, String) -> void
     def put_string(off, str)
-      Fiddle::Pointer.write(to_i + off, str + "\0")
+      Fiddle::Pointer.write(__put_at(off, str.bytesize + 1), str + "\0")
     end
 
     #: (String, ?Integer?) -> void
     def write_string(str, len = nil)
-      Fiddle::Pointer.write(to_i, len.nil? ? str : str.byteslice(0, len).to_s)
+      raise RangeError, "index+length is greater than size of string" if !len.nil? && len > str.bytesize
+
+      put_bytes(0, len.nil? ? str : str.byteslice(0, len).to_s)
     end
 
     #: (String) -> void
     def write_bytes(str)
-      Fiddle::Pointer.write(to_i, str)
+      put_bytes(0, str)
     end
 
     #: (Integer, String) -> void
     def put_bytes(off, str)
-      Fiddle::Pointer.write(to_i + off, str)
+      Fiddle::Pointer.write(__put_at(off, str.bytesize), str)
     end
 
     #: (Integer) -> Pointer
-    def get_pointer(off) = Pointer.new(Fiddle.__word(to_i + off))
+    def get_pointer(off) = Pointer.new(Fiddle.__word(__at(off, 8)))
 
     #: () -> Pointer
     def read_pointer = get_pointer(0)
 
     #: (Integer, Integer) -> Array[Pointer]
     def get_array_of_pointer(off, n)
+      __bounds(off, n * 8) if n > 0
       Array.new(n) { |i| get_pointer(off + i * 8) }
     end
 
@@ -201,6 +261,7 @@ module FFI
 
     #: (Integer, Array[untyped]) -> void
     def put_array_of_pointer(off, ptrs)
+      __bounds(off, ptrs.size * 8)
       ptrs.each_with_index { |p, i| put_pointer(off + i * 8, p) }
     end
 
@@ -209,13 +270,17 @@ module FFI
       put_array_of_pointer(0, ptrs)
     end
 
-    # Reads count C strings, or up to the NULL entry when count is nil.
+    # Reads count C strings, or up to the NULL entry when count is nil; in memory of a known size the gem never reads the
+    # last entry then, taking it for the NULL.
     #: (Integer, ?Integer?) -> Array[String?]
     def get_array_of_string(off, count = nil)
       out = [] #: Array[String?]
+      raise ArgumentError, "negative array size (or size too big)" if !count.nil? && count < 0
+
+      at = __at(off, count.nil? ? 8 : count * 8)
       i = 0
-      while count.nil? || i < count
-        w = Fiddle.__word(to_i + off + i * 8)
+      while count.nil? ? @limit == UNSIZED || off + i * 8 < @limit - 8 : i < count
+        w = Fiddle.__word(at + i * 8)
         break if count.nil? && w == 0
 
         out << (w == 0 ? nil : Fiddle.__cstring(w))
@@ -229,7 +294,7 @@ module FFI
 
     #: (Integer, untyped) -> void
     def put_pointer(off, p)
-      Fiddle.__set_i(to_i + off, 5, Fiddle.__addr(p))
+      Fiddle.__set_i(__put_at(off, 8), 5, Fiddle.__addr(p))
     end
 
     #: (untyped) -> void
@@ -253,36 +318,59 @@ module FFI
       put_bool(0, v)
     end
 
+    # The bytes a type code takes.
+    #: (Integer) -> Integer
+    def __width(code)
+      case code
+      when 2, -2 then 1
+      when 3, -3 then 2
+      when 4, -4, 7 then 4
+      else 8
+      end
+    end
+
     #: (Integer, Integer) -> Integer
-    def __gi(off, code) = FFI.__u64_if(code, Fiddle.__get_i(to_i + off, code))
+    def __gi(off, code) = FFI.__u64_if(code, Fiddle.__get_i(__at(off, __width(code)), code))
 
     #: (Integer, Integer, Integer) -> void
     def __pi(off, code, v)
-      Fiddle.__set_i(to_i + off, code, v)
+      Fiddle.__set_i(__put_at(off, __width(code)), code, v)
     end
 
     #: (Integer, Integer) -> Float
-    def __gf(off, code) = Fiddle.__get_f(to_i + off, code)
+    def __gf(off, code) = Fiddle.__get_f(__at(off, __width(code)), code)
 
     #: (Integer, Integer, Float) -> void
     def __pf(off, code, v)
-      Fiddle.__set_f(to_i + off, code, v)
+      Fiddle.__set_f(__put_at(off, __width(code)), code, v)
     end
 
     #: (Integer, Integer, Integer, Integer) -> Array[Integer]
-    def __gai(off, n, code, size) = Array.new(n) { |i| __gi(off + i * size, code) }
+    def __gai(off, n, code, size)
+      at = n > 0 ? __at(off, n * size) : 0
+      Array.new(n) { |i| FFI.__u64_if(code, Fiddle.__get_i(at + i * size, code)) }
+    end
 
     #: (Integer, Array[Integer], Integer, Integer) -> void
     def __pai(off, a, code, size)
-      a.each_with_index { |v, i| __pi(off + i * size, code, v) }
+      return if a.empty?
+
+      at = __put_at(off, a.size * size)
+      a.each_with_index { |v, i| Fiddle.__set_i(at + i * size, code, v) }
     end
 
     #: (Integer, Integer, Integer, Integer) -> Array[Float]
-    def __gaf(off, n, code, size) = Array.new(n) { |i| __gf(off + i * size, code) }
+    def __gaf(off, n, code, size)
+      at = n > 0 ? __at(off, n * size) : 0
+      Array.new(n) { |i| Fiddle.__get_f(at + i * size, code) }
+    end
 
     #: (Integer, Array[Float], Integer, Integer) -> void
     def __paf(off, a, code, size)
-      a.each_with_index { |v, i| __pf(off + i * size, code, v) }
+      return if a.empty?
+
+      at = __put_at(off, a.size * size)
+      a.each_with_index { |v, i| Fiddle.__set_f(at + i * size, code, v) }
     end
 
     #: (Integer) -> Integer
@@ -762,6 +850,7 @@ module FFI
       mem = Fiddle.malloc(n == 0 ? 1 : n)
       Fiddle::Pointer.write(mem, "\0" * n) if clear
       super(mem)
+      self.__limit = n
       @auto = true
       return if block.nil?
 
@@ -776,9 +865,6 @@ module FFI
       mp.put_string(0, str)
       mp
     end
-
-    #: () -> Integer
-    def size = @total
 
     #: (bool) -> bool
     def autorelease=(v)
@@ -1020,7 +1106,8 @@ module FFI
     # @dynamic
     #: (Field, Integer) -> untyped
     def __read(f, idx)
-      at = @ptr.to_i + f.offset + idx * f.size
+      off = f.offset + idx * f.size
+      at = @ptr.__at(off, f.size)
       t = f.type
       case t
       when :float, :double then Fiddle.__get_f(at, TYPES.fetch(t))
@@ -1032,14 +1119,14 @@ module FFI
       when :ulong, :uint64, :ulong_long, :size_t then FFI.__u64(Fiddle.__get_i(at, TYPES.fetch(t)))
       when Symbol then Fiddle.__get_i(at, TYPES.fetch(t))
       when ByReference then Pointer.new(Fiddle.__word(at))
-      else t.new(at)
+      else t.new(@ptr.slice(off, f.size))
       end
     end
 
     # @dynamic
     #: (Field, Integer, untyped) -> void
     def __write(f, idx, v)
-      at = @ptr.to_i + f.offset + idx * f.size
+      at = @ptr.__put_at(f.offset + idx * f.size, f.size)
       t = f.type
       case t
       when :float, :double then Fiddle.__set_f(at, TYPES.fetch(t), v.to_f)

@@ -664,7 +664,7 @@ func (c *Compiler) dynArityOverloads(f *fctx, e *entry, recv expr, env map[strin
 			continue
 		}
 		c.resolveMethod(tw)
-		if slices.ContainsFunc(tw.Params, func(p Param) bool { return p.Rest || p.Default != nil }) {
+		if tw.Name == "__gsub_1" || slices.ContainsFunc(tw.Params, func(p Param) bool { return p.Rest || p.Default != nil }) { // gsub's would keep Enumerator and the run-time Regexp compiler in every program with an untyped gsub
 			continue
 		}
 		envT := maps.Clone(env) // the overload's owner params (Enumerable's E) in the class's terms
