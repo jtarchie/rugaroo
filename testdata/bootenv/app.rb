@@ -15,6 +15,13 @@ end
 
 app = EnvApp.new
 puts "const #{EnvState::CONST} #{EnvState::DERIVED} #{EnvState::TOKEN} #{EnvState::SWITCH}"
+puts "fetch with a block #{EnvState::BLOCK} #{EnvState::BLOCK_KEY}"
+puts "case #{EnvState::LEVEL} #{EnvState::LOW}"
+[-> { EnvState::HIGH }, -> { EnvState::ONLY_ELSE }].each do |read|
+  puts "case, one arm #{read.call.inspect}"
+rescue NameError => e
+  puts e.message
+end
 puts "ivar #{EnvState.ivar.inspect}"
 puts "define_method #{app.key}"
 puts "derived #{app.derived}"

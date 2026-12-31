@@ -79,7 +79,11 @@ func (c *Compiler) constType(k *Const) (typ Type) {
 		k.Type = TAny{} // gem code: untyped rather than typed outside its body's unit
 		return k.Type
 	}
-	if k.inBody {
+	readsLocals := func(n parser.Node) bool { _, ok := n.(*parser.LocalVariableReadNode); return ok }
+	if k.inArm && anyNode(k.Value, readsLocals) {
+		c.errorf(k.File, k.Value, "constant %s is assigned under a condition from a local: give it a type (`#: T`, or `%s: T` in a .rbs file)", k.RubyName, k.RubyName[strings.LastIndex(k.RubyName, ":")+1:])
+	}
+	if k.inBody && !k.inArm {
 		c.errorf(k.File, k.Value, "constant %s is assigned inside its class body's statements (a local it reads, a begin or a block): give it a type (`#: T`, or `%s: T` in a .rbs file)", k.RubyName, k.RubyName[strings.LastIndex(k.RubyName, ":")+1:])
 	}
 	if k.resolving && c.gemFile(k.File) {
@@ -111,6 +115,12 @@ func (c *Compiler) constType(k *Const) (typ Type) {
 	}
 	c.constChain = c.constChain[:len(c.constChain)-1]
 	k.resolving = false
+	if isNil(e.typ) && len(k.rewrites) > 0 { // `N = nil`, then `N ||= 3`: Integer?
+		if t := c.joinAgains(k, e.typ); !isNil(t) {
+			k.Type = t
+			return t
+		}
+	}
 	if (isNil(e.typ) || isVoid(e.typ)) && (c.gemFile(k.File) || k.typeAlias != "") {
 		e.typ = TAny{} // a Sorbet type alias's run-time value, or a gem constant only ever nil: untyped
 	}

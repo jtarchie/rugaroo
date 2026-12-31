@@ -149,6 +149,9 @@ func (f *fctx) noteRuntimeRegexp(n *parser.CallNode) {
 // callSugar rewrites a call into the form rugaroo compiles (decision 241): `ENV.fetch(k, d)` is `ENV[k] || d` (an ENV
 // value is a String, so this is fetch's answer whatever d is), and renamedCall's.
 func (f *fctx) callSugar(n *parser.CallNode, expected Type) (expr, bool) {
+	if e, ok := f.envFetchBlock(n, expected); ok {
+		return e, true
+	}
 	if r, ok := n.Receiver.(*parser.ConstantReadNode); ok && r.Name == "ENV" && n.Name == "fetch" && len(callArgs(n)) == 2 && n.Block == nil {
 		key, def := callArgs(n)[0], callArgs(n)[1]
 		if !isLiteral(def) { // MRI evaluates the default (after the key) even when the key exists
@@ -189,6 +192,36 @@ func (f *fctx) callSugar(n *parser.CallNode, expected Type) (expr, bool) {
 		return f.genCall(&c, expected), true
 	}
 	return expr{}, false
+}
+
+// envFetchBlock is `ENV.fetch(k) { v }` as `ENV.key?(k) ? ENV.fetch(k) : ENV.__missing(k) { v }`: __missing only yields,
+// so the block's value keeps its own type beside the variable's String.
+func (f *fctx) envFetchBlock(n *parser.CallNode, expected Type) (expr, bool) {
+	args := callArgs(n)
+	if !isTopConst(n.Receiver, "ENV") || n.Name != "fetch" || n.Block == nil || len(args) == 0 || len(args) > 2 || isSplat(args[0]) {
+		return expr{}, false
+	}
+	if len(args) == 2 && !isLiteral(args[1]) {
+		f.errorf(n, "ENV.fetch with a default and a block: Ruby takes the block's value; drop the default")
+	}
+	key := args[0]
+	if !isLiteral(key) { // once
+		ke := f.genExpr(key, nil)
+		if pinnableX(ke.x) && !ke.lit && !isVoid(ke.typ) {
+			t := f.newTmp()
+			f.define(goExpr(t), nodeOf(ke))
+			ke.x, ke.view = ast.NewIdent(t), nil
+		}
+		key = &exprNode{Node: key, e: ke}
+	}
+	call := func(name string, blk parser.Node) parser.Node {
+		return &parser.CallNode{Location: n.Location, Receiver: n.Receiver, Name: name, Arguments: &parser.ArgumentsNode{Location: n.Location, Arguments: []parser.Node{key}}, Block: blk}
+	}
+	arm := func(x parser.Node) *parser.StatementsNode {
+		return &parser.StatementsNode{Location: n.Location, Body: []parser.Node{x}}
+	}
+	return f.genExpr(&parser.IfNode{Location: n.Location, Predicate: call("key?", nil), Statements: arm(call("fetch", nil)),
+		Subsequent: &parser.ElseNode{Location: n.Location, Statements: arm(call("__missing", n.Block))}}, expected), true
 }
 
 // kernelSpawn is a receiverless spawn that self's class does not define itself.

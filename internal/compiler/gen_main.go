@@ -358,7 +358,7 @@ func (f *fctx) genStandIn(n parser.Node, t tail) bool {
 	case *classStmt:
 		f.genClassStmt(n)
 	case *parser.ConstantWriteNode:
-		if k := f.c.consts[qualify(f.lex, n.Name)]; k == nil || !f.bodyUnit && !k.inMain && !k.inBody { // nil: written inside a block, which collect never sees; inBody: also inside a body's begin (decision 334)
+		if k := f.c.consts[qualify(f.lex, n.Name)]; k == nil || !f.bodyUnit && !k.inMain && !k.inBody && !k.inArm { // nil: written inside a block, which collect never sees; inBody: also inside a body's begin (decision 334)
 			return false
 		}
 		f.genBodyConst(n, t)
