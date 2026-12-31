@@ -2273,6 +2273,8 @@ func (g *typeGraph) target(m *Method, t parser.Node, et Type) {
 			g.flow(ivarSlot(g.ivarOwner(m), lw.Name), et)
 			g.assigned(lw.Name, nil, nil)
 		}
+	case *parser.GlobalVariableTargetNode:
+		g.flow("g:"+lw.Name, et)
 	case *parser.MultiTargetNode:
 		g.destructure(m, et, nil, lw.Lefts, lw.Rest, lw.Rights)
 	}

@@ -5,6 +5,9 @@ require "stringio"
 $globals_count = 0
 $globals_names = [] #: Array[String]
 $globals_label = nil #: String?
+$globals_left, $globals_right = 1, "r"
+$globals_first = nil #: Integer?
+$globals_rest = nil #: Array[Integer]?
 
 def globals_bump(n)
   $globals_count += n
@@ -24,6 +27,16 @@ module GlobalsTests
   end
 
   class GlobalsTest < Minitest::Test
+    def three = [1, 2, 3]
+
+    def test_multiple_assignment
+      assert_equal [1, "r"], [$globals_left, $globals_right]
+      $globals_left, $globals_right = 5, $globals_right + "!"
+      assert_equal [5, "r!"], [$globals_left, $globals_right]
+      $globals_first, *$globals_rest = three
+      assert_equal [1, [2, 3]], [$globals_first, $globals_rest]
+    end
+
     def test_program_globals
       globals_bump(2)
       globals_bump(3)

@@ -4135,4 +4135,19 @@ module DynamicTests
       assert_equal "[<1>, <2>, 1]", x.chain([1]).to_a.inspect
     end
   end
+
+  # An untyped receiver's reduce(:sym), and the elements of an untyped Range or Set (decision 638)
+  class UntypedFoldTest < Minitest::Test
+    #: (untyped) -> untyped
+    def u(x) = x
+
+    def test_symbol
+      n = 5
+      assert_equal [15, 120, 25], [u((1..n)).reduce(:+), u((1..n)).inject(:*), u((1..n)).reduce(10, :+)]
+      assert_equal [3.5, 13.5], [u([1, 2.5]).reduce(:+), u([1, 2.5]).reduce(10, :+)]
+      assert_equal ["ab", 4, [1, 2]], [u(%w[a b]).inject(:+), u([5, 1]).inject(:-), u([[1], [2]]).inject(:+)]
+      assert_nil u([]).reduce(:+)
+      assert_equal 6, u(Set[5, 1]).inject(:+)
+    end
+  end
 end

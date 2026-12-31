@@ -526,6 +526,9 @@ func (f *fctx) coerceClass(n parser.Node, e expr, to TClass) ast.Expr {
 		return xOf(l)
 	}
 	f.checkTypeParamWhereClass(n, e, to)
+	if _, pair := e.typ.(TTuple); pair && f.pass == 2 && !f.lenient() && scalarClass[to.C.RubyName] { // Go has no pair where a number is wanted (lenient code checks it at run time: goTypeGuardX)
+		f.errorf(n, "%s where %s is expected", e.typ, to)
+	}
 	if isClass(to, "Integer") && isClass(e.typ, "Float") {
 		if f.pass == 2 { // earlier passes may still widen the target
 			f.errorf(n, "Float where Integer is expected; convert it (to_i, round, floor)")
@@ -984,3 +987,6 @@ func leafOr(x ast.Expr) ast.Expr {
 	}
 	return x
 }
+
+// scalarClass are the core classes no Array is a value of.
+var scalarClass = map[string]bool{"Integer": true, "Float": true, "String": true, "Symbol": true}

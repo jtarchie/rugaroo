@@ -246,8 +246,11 @@ func (f *fctx) injectSymbol(n *parser.CallNode) *parser.CallNode {
 		f.probe(func() { recv = f.genExpr(n.Receiver, nil) })
 		recvT = recv.typ
 	}
-	if sym, ok := args[len(args)-1].(*parser.SymbolNode); ok && isAny(recvT) && f.lenient() && n.Name != "sum" {
-		return foldBySymbol(n, args, sym) // a gem's `body.map(&:bytesize).reduce(0, :+)` on an untyped body (decision 603)
+	if sym, ok := args[len(args)-1].(*parser.SymbolNode); ok && isAny(recvT) && (f.lenient() || !f.c.ownDef(n.Name)) && n.Name != "sum" {
+		if len(args) == 2 && isLiteral(args[0]) { // `x.reduce(0, :+)` over Floats: the sum is no Integer
+			args = []parser.Node{&exprNode{Node: args[0], e: withNode(f.coerceToAny(f.genExpr(args[0], nil)), TAny{})}, sym}
+		}
+		return foldBySymbol(n, args, sym) // a gem's `body.map(&:bytesize).reduce(0, :+)` on an untyped body (decision 603), and the program's own (decision 638)
 	}
 	e := f.resolve(recvT, n.Name)
 	if e == nil || e.M.Owner == nil { // a program's own top-level `def sum(xs)` (or inject, reduce): its call, not Enumerable's

@@ -168,7 +168,7 @@ func (f *fctx) universalBlockCall(n parser.Node, recv expr, name string, args []
 		return e
 	}
 	name = f.untypedEnumName(recv, name, args)
-	if f.lenient() && f.heldAsAny(recv.typ) && dynEnumNames[name] {
+	if (f.lenient() || f.symbolFold(name, block)) && f.heldAsAny(recv.typ) && dynEnumNames[name] {
 		return f.dynEnumBlock(n, withNode(f.coerce(n, recv, TAny{}), TAny{}), name, args, block)
 	}
 	if b, ok := block.(*parser.BlockNode); ok && f.lenient() {
@@ -185,6 +185,24 @@ func (f *fctx) universalBlockCall(n parser.Node, recv expr, name string, args []
 	f.untypedParamBlockError(n)
 	f.errorf(n, "blocks on untyped receivers are not supported%s", f.untypedRecvNote(n))
 	return expr{}
+}
+
+// symbolFold is `x.reduce(:+)` (injectSymbol) in the program's own code: the Symbol names the operator, so no block is untyped.
+func (f *fctx) symbolFold(name string, block parser.Node) bool {
+	ba, ok := block.(*parser.BlockArgumentNode)
+	if !ok || name != "inject" && name != "reduce" {
+		return false
+	}
+	_, sym := ba.Expression.(*parser.SymbolNode)
+	return sym && !f.c.ownDef(name)
+}
+
+// ownDef reports a class of the program or a gem with a method called name, which an untyped receiver may be.
+func (c *Compiler) ownDef(name string) bool {
+	return slices.ContainsFunc(c.classList, func(k *Class) bool {
+		m := k.Methods[name]
+		return m != nil && m.File != nil && !m.File.isPrelude()
+	})
 }
 
 // untypedRecvNote says which receiver is untyped: `grid.each_with_index` in `grid.each_with_index.sum do ...`.
