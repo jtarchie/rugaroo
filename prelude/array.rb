@@ -1036,11 +1036,15 @@ class Array < Object
   #: () -> Enumerator::Pending[E]
   def __bsearch_enum = Enumerator::Pending.new(self, "bsearch", self, false)
 
-  #: () -> Enumerator::Pending[E]
-  def __take_while_enum = Enumerator::Pending.new(self, "take_while", first(1), false) # to_a's block answers nil, which ends it
+  # first(1) by a name no program reopens.
+  #: () -> Array[E]
+  def __head = %x{ return &Array[E]{s: slices.Clone(self.s[:min(1, len(self.s))])} }
 
   #: () -> Enumerator::Pending[E]
-  def __drop_while_enum = Enumerator::Pending.new(self, "drop_while", first(1), false)
+  def __take_while_enum = Enumerator::Pending.new(self, "take_while", __head, false) # to_a's block answers nil, which ends it
+
+  #: () -> Enumerator::Pending[E]
+  def __drop_while_enum = Enumerator::Pending.new(self, "drop_while", __head, false)
 
   # MRI's Array#first(-1) message; Enumerable#first raises it.
   #: () -> String

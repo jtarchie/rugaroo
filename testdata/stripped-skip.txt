@@ -6,6 +6,12 @@
 # Overloads exist only in a signature.
 TestStripped/example/117_rbs_overloads
 TestStripped/test/method test_method_overload
+# What a call does with an untyped value of several classes: `#: (untyped) -> untyped` is the whole test, and without it the helper takes a union.
+TestStripped/test/string test_replacement
+TestStripped/test/core_subclass test_an_overridden_row_method
+TestStripped/test/core_subclass test_clamp_answers_the_object_or_a_bound
+TestStripped/test/core_subclass test_set_operators_keep_the_subclass
+TestStripped/test/core_subclass test_untyped_strings_of_a_subclass_compare
 TestStripped/test/method test_top_level_overload
 # Type parameters (`# @rbs generic T`) exist only in a signature.
 TestStripped/test/generic_class
