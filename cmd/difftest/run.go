@@ -29,7 +29,7 @@ type Case struct {
 // Kind is what comparing one case found.
 type Kind string
 
-// The table of outcomes (decision 642). silent, broken, crash and hang are bugs.
+// The table of outcomes (decision 639). silent, broken, crash and hang are bugs.
 const (
 	same     Kind = "same"
 	silent   Kind = "silent"        // rugaroo answered, and Ruby answered something else or raised

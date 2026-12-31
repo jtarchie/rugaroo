@@ -1,4 +1,4 @@
-// Command difftest writes small Ruby programs, runs each with Ruby and with rugaroo, and reports every difference (decision 642).
+// Command difftest writes small Ruby programs, runs each with Ruby and with rugaroo, and reports every difference (decision 639).
 package main
 
 import (

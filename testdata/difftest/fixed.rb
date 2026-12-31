@@ -1,4 +1,4 @@
-# Programs cmd/difftest found that once differed (decision 642), as it wrote them. go test runs them both ways.
+# Programs cmd/difftest found that once differed (decision 639), as it wrote them. go test runs them both ways.
 
 # case: a local that takes another's value (#342)
 a = b = c = nil
