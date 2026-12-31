@@ -18,6 +18,7 @@ import (
 // TestStdInterfaceMethods: stdInterfaceMethods lists every exported method an interface declares, by name or in a
 // literal, in the std packages generated code can import and in what those import.
 func TestStdInterfaceMethods(t *testing.T) {
+	t.Parallel()
 	pkgs := map[string]bool{}
 	for _, p := range stdImports {
 		pkgs[p] = true
@@ -83,6 +84,7 @@ func TestStdInterfaceMethods(t *testing.T) {
 // TestPruneArgs: a selector keeps the methods it can call (decision 49). Each program is checked by go/types after
 // pruning, as a method dropped wrongly has to be a build error.
 func TestPruneArgs(t *testing.T) {
+	t.Parallel()
 	const marshal = "type M struct{}\nfunc (m *M) Load(src any) any { return src }\n"
 	std := importer.ForCompiler(token.NewFileSet(), "source", nil)
 	for name, c := range map[string]struct {

@@ -8,6 +8,7 @@ import (
 
 // Two files with an END block at the same byte offset must each register their own at_exit.
 func TestEndBlocksSameOffsetTwoFiles(t *testing.T) {
+	t.Parallel()
 	srcs := []Source{
 		{Name: "a.rb", Src: []byte("END { puts \"a\" }\n")},
 		{Name: "b.rb", Src: []byte("END { puts \"b\" }\n")},

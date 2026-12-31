@@ -12,7 +12,7 @@ import (
 )
 
 func TestWeb(t *testing.T) {
-	w := newWeb("127.0.0.1", 3*time.Second)
+	w := newWeb("127.0.0.1", time.Minute) // a program that ends must not be killed on a busy machine (decision 633)
 	do := func(method, path, body string, edit func(*http.Request)) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequestWithContext(t.Context(), method, "http://127.0.0.1:8080"+path, strings.NewReader(body))
@@ -86,6 +86,7 @@ func TestWeb(t *testing.T) {
 	if r.Stdout != "hi\n" || r.Stderr != "oops\n" || r.Exit != 3 || r.Error != "" {
 		t.Errorf("run: %+v", r)
 	}
+	w = newWeb("127.0.0.1", time.Second)
 	r = runResult{}
 	decode(do("POST", "/run", `{"src":"while true\nend\n"}`, nil), &r)
 	if r.Exit != -1 || !strings.Contains(r.Error, "killed after") {

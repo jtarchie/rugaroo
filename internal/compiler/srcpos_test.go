@@ -3,6 +3,7 @@ package compiler
 import "testing"
 
 func TestSrcPosString(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		pos  srcPos
 		want string
@@ -19,6 +20,7 @@ func TestSrcPosString(t *testing.T) {
 
 // errorAt keeps the location apart from the message, so a file name with ':' or spaces needs no parsing to take it off.
 func TestErrorAt(t *testing.T) {
+	t.Parallel()
 	at := func(pos srcPos) (ce compileError) {
 		defer func() { ce = recover().(compileError) }()
 		(&Compiler{}).errorAt(pos, "bad %s", "thing")

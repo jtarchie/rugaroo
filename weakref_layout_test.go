@@ -10,6 +10,7 @@ import (
 // tiny-allocator slot, where a weak pointer may never clear (decision 351); one that does not keeps its layout.
 func TestWeakRefReferentsNotTiny(t *testing.T) {
 	t.Parallel()
+	slot(t)
 	const body = "class Box\n  attr_reader :n #: Integer\n\n  #: (Integer) -> void\n  def initialize(n)\n    @n = n\n  end\nend\n\np Box.new(1).n\n"
 	for _, tc := range []struct {
 		src  string

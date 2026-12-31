@@ -21,6 +21,7 @@ func known(t *testing.T, reason string) {
 }
 
 func TestGoMethodName(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ in, want string }{
 		// decision 3 table
 		{"==", "Op_eq"}, {"!=", "Op_ne"}, {"<=>", "Op_cmp"}, {"<", "Op_lt"}, {"<=", "Op_le"}, {">", "Op_gt"}, {">=", "Op_ge"},
@@ -68,6 +69,7 @@ func TestGoMethodName(t *testing.T) {
 
 // The table must match decision 3 exactly: no extra or missing operators.
 func TestOpNamesMatchReadme(t *testing.T) {
+	t.Parallel()
 	readme := map[string]string{
 		"==": "Op_eq", "!=": "Op_ne", "<=>": "Op_cmp", "<": "Op_lt", "<=": "Op_le", ">": "Op_gt", ">=": "Op_ge",
 		"+": "Op_plus", "-": "Op_minus", "*": "Op_mul", "/": "Op_div", "%": "Op_mod", "**": "Op_pow",
@@ -140,6 +142,7 @@ func rubyMethodNames(t *testing.T) []string {
 }
 
 func TestGoMethodNameInjective(t *testing.T) {
+	t.Parallel()
 	names := rubyMethodNames(t)
 	for op := range opNames {
 		names = append(names, op)
@@ -167,6 +170,7 @@ func TestGoMethodNameInjective(t *testing.T) {
 // can define beside it (IO#pos next to `+@`). The prelude defines none of the
 // four yet, so TestGoMethodNameInjective cannot see them.
 func TestGoMethodNameCoreCollisions(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ a, b, known string }{
 		{"[]", "index", ""},
 		{"[]=", "index=", ""},
@@ -199,6 +203,7 @@ func TestGoMethodNameCoreCollisions(t *testing.T) {
 
 // Every name Ruby lets you `def` must become a Go identifier.
 func TestGoMethodNameIsIdentifier(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, label, known string }{
 		{"_", "", ""},
 		{"__", "", ""},
@@ -223,6 +228,7 @@ func TestGoMethodNameIsIdentifier(t *testing.T) {
 }
 
 func TestGoLocalName(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ in, want string }{
 		{"x", "x"},
 		{"count", "count"},
@@ -261,6 +267,7 @@ func TestGoLocalName(t *testing.T) {
 
 // Every Go keyword is a legal Ruby local name, so each must be renamed.
 func TestGoLocalNameKeywords(t *testing.T) {
+	t.Parallel()
 	for tok := token.BREAK; tok <= token.VAR; tok++ {
 		kw := tok.String()
 		if !token.IsKeyword(kw) {
@@ -273,6 +280,7 @@ func TestGoLocalNameKeywords(t *testing.T) {
 }
 
 func TestGoFieldName(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ in, want string }{
 		{"@x", "x"},
 		{"@name", "name"},
@@ -291,6 +299,7 @@ func TestGoFieldName(t *testing.T) {
 }
 
 func TestGoFuncName(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ in, want string }{
 		{"main", "rb_Main"},
 		{"puts", "rb_Puts"},
@@ -310,6 +319,7 @@ func TestGoFuncName(t *testing.T) {
 
 // Pairs that camel-casing or case-mapping used to merge (#109): a digit after `_` against a digit after a letter, and runes that upper- or lower-case to another letter.
 func TestGoMethodNameNoMerge(t *testing.T) {
+	t.Parallel()
 	pairs := [][2]string{
 		{"a_1", "a1"}, {"utf_8", "utf8"}, {"a_1b", "a1b"}, {"a_12", "a1_2"}, {"a__1", "a_1"}, {"to_i_1", "to_i1"}, {"a_1?", "a1?"}, {"_1", "__1"},
 		{"ı", "i"}, {"ſ", "s"}, {"ıa", "ia"}, {"a_ı", "a_i"}, {"ς", "σ"}, {"µ", "μ"},
@@ -334,6 +344,7 @@ func TestGoMethodNameNoMerge(t *testing.T) {
 
 // Two different non-ASCII Ruby names must not share a Go name (decision 3): ça and éa both start with lead byte 0xC3.
 func TestGoMethodNameNonASCIIInjective(t *testing.T) {
+	t.Parallel()
 	seen := map[string]string{}
 	for _, n := range []string{"ça", "éa", "Éa", "éa?", "ça!", "ñ", "ü", "Ü", "日本"} {
 		g := goMethodName(n)
@@ -357,6 +368,7 @@ var helperSpace = regexp.MustCompile(`\A_[a-z]`)
 
 // TestHelperNamesMissDispatchers: no helper declared in prelude/go or emitted as fixed text by the compiler takes a name a Ruby method's dispatcher or wrapper can take (decision 3).
 func TestHelperNamesMissDispatchers(t *testing.T) {
+	t.Parallel()
 	declRe := regexp.MustCompile(`(?m)^(?:func|type|var|const)\s+(?:\([^)]*\)\s*)?([A-Za-z_][A-Za-z0-9_]*)`)
 	emitRe := regexp.MustCompile(`"[^"\n]*\bfunc\s+(?:\([^)]*\)\s*)?([A-Za-z_][A-Za-z0-9_%]*)`)
 	check := func(where, name string) {

@@ -15,6 +15,7 @@ import (
 func TestBootRandom(t *testing.T) {
 	requireToolchain(t)
 	t.Parallel()
+	slot(t)
 	dir := filepath.Join("testdata", "random")
 	src, err := os.ReadFile(filepath.Join(dir, "app.rb")) //nolint:gosec // testdata path
 	if err != nil {
@@ -95,6 +96,7 @@ func TestSinatraCompilesTheSame(t *testing.T) {
 	skipSlow(t)
 	requireToolchain(t)
 	t.Parallel()
+	slot(t)
 	dir := filepath.Join("examples", "145_sinatra_web")
 	src, err := os.ReadFile(filepath.Join(dir, "main.rb")) //nolint:gosec // an example
 	if err != nil {

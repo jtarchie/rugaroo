@@ -10,6 +10,7 @@ import (
 )
 
 func TestTracedEntry(t *testing.T) {
+	t.Parallel()
 	g := "/v/gems/4.0.0"
 	l := &boot.Loaded{
 		Features: []string{
@@ -35,6 +36,7 @@ func TestTracedEntry(t *testing.T) {
 
 // A loaded gem file's literal require of the same gem's file joins the entry; another gem's or the app's does not.
 func TestTracedEntryGemOwnRequire(t *testing.T) {
+	t.Parallel()
 	d := t.TempDir()
 	lib := d + "/gems/patchy-1.0/lib"
 	write := func(p, s string) {
@@ -60,6 +62,7 @@ func TestTracedEntryGemOwnRequire(t *testing.T) {
 
 // entry.rb is Ruby: a path with `#{` (Go's %q leaves it bare) must not interpolate when the entry is parsed.
 func TestTracedEntryQuotesForRuby(t *testing.T) {
+	t.Parallel()
 	d := t.TempDir()
 	lib := filepath.Join(d, "lib")
 	err := os.MkdirAll(lib, 0o750)

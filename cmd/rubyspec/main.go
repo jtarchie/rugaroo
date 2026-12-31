@@ -50,7 +50,7 @@ func main() {
 	reasons := flag.Int("reasons", 10, "list this many of the commonest unsupported reasons")
 	var opts options
 	flag.BoolVar(&opts.verbose, "v", false, "list every unsupported example and each program's failures")
-	flag.DurationVar(&opts.timeout, "timeout", 3*time.Second, "a test that prints nothing for this long is skipped as hung")
+	flag.DurationVar(&opts.timeout, "timeout", 3*time.Second, "a test that prints nothing while it sleeps, or computes, for this long is skipped as hung")
 	flag.BoolVar(&opts.keep, "work", false, "keep each program's module (main.go) and print its path")
 	flag.StringVar(&opts.gems, "gems", ".", "directory whose Gemfile (else its installed gems) answers the specs' requires of gems (library/matrix needs matrix in it)")
 	basePath := flag.String("baseline", baselinePath(), "what each directory's examples are compared with: anything it does not list and that does not pass is a regression, exit status 1; a directory it lacks is not compared")
@@ -465,22 +465,38 @@ func (w *idleWriter) String() string {
 	return w.buf.String()
 }
 
-func (w *idleWriter) idle() time.Duration {
+func (w *idleWriter) lastWrite() time.Time {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return time.Since(w.last)
+	return w.last
 }
 
-// watch cancels a run that has printed nothing for timeout.
-func watch(ctx context.Context, cancel context.CancelFunc, w *idleWriter, timeout time.Duration) {
+func (w *idleWriter) idle() time.Duration { return time.Since(w.lastWrite()) }
+
+// busyFactor is how many timeouts of silence a program gets that may only be waiting for a processor.
+const busyFactor = 10
+
+// watch cancels a run that hangs: silent for timeout while it slept, or while it used timeout of processor time. A program the machine
+// left waiting did neither, so a loaded machine does not turn a slow example into a hung one; it gets busyFactor timeouts.
+func watch(ctx context.Context, cancel context.CancelFunc, w *idleWriter, timeout time.Duration, usage func() (cpu time.Duration, asleep bool)) {
 	tick := time.NewTicker(timeout / 10)
 	defer tick.Stop()
+	var spoke, slept time.Time // when it last printed, and since when it has done nothing at all
+	var spent, last time.Duration
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-tick.C:
-			if w.idle() > timeout {
+		case now := <-tick.C:
+			cpu, asleep := usage()
+			if at := w.lastWrite(); at != spoke {
+				spoke, slept, spent = at, at, cpu
+			}
+			if !asleep || cpu != last {
+				slept = now
+			}
+			last = cpu
+			if now.Sub(slept) > timeout || cpu-spent > timeout || w.idle() > busyFactor*timeout {
 				cancel()
 				return
 			}
@@ -488,11 +504,42 @@ func watch(ctx context.Context, cancel context.CancelFunc, w *idleWriter, timeou
 	}
 }
 
+// usage is the processor time the process pid has used, and whether it sleeps now, from ps: the one way macOS and Linux share. It answers "asleep, no time used" for a process it cannot see.
+func usage(ctx context.Context, pid int) (cpu time.Duration, asleep bool) {
+	out, err := exec.CommandContext(ctx, "ps", "-o", "state=,time=", "-p", strconv.Itoa(pid)).Output() //nolint:gosec // our own child's pid
+	f := strings.Fields(string(out))
+	if err != nil || len(f) != 2 {
+		return 0, true
+	}
+	return psTime(f[1]), !strings.ContainsAny(f[0][:1], "RUD") // running or ready to, and waiting for the disk or for memory
+}
+
+// psTime reads ps's [[dd-]hh:]mm:ss[.cc].
+func psTime(s string) time.Duration {
+	days, rest, ok := strings.Cut(s, "-")
+	if !ok {
+		days, rest = "0", s
+	}
+	total, _ := strconv.ParseFloat(days, 64)
+	total *= 24
+	parts := strings.Split(rest, ":")
+	for len(parts) < 3 {
+		parts = append([]string{"0"}, parts...)
+	}
+	for i, p := range parts {
+		n, _ := strconv.ParseFloat(p, 64)
+		if i > 0 {
+			total *= 60
+		}
+		total += n
+	}
+	return time.Duration(total * float64(time.Second))
+}
+
 func (r *result) run(parent context.Context, root, bin string, timeout time.Duration, excluded []string) *crashSite {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	out := &idleWriter{last: time.Now()}
-	go watch(ctx, cancel, out, timeout)
 	args := []string{"--seed", "1", "-v"}
 	if len(excluded) > 0 {
 		args = append(args, "-e", "/^(?:"+strings.Join(excluded, "|")+")$/")
@@ -503,7 +550,11 @@ func (r *result) run(parent context.Context, root, bin string, timeout time.Dura
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGQUIT) }                                        // Go dumps every goroutine: the hung example's frame is in it
 	cmd.WaitDelay = 5 * time.Second
 	cmd.Stdout, cmd.Stderr = out, out
-	err := cmd.Run()
+	err := cmd.Start()
+	if err == nil {
+		go watch(ctx, cancel, out, timeout, func() (time.Duration, bool) { return usage(ctx, cmd.Process.Pid) })
+		err = cmd.Wait()
+	}
 	r.output = out.String()
 	r.pass, r.fail, r.errored, r.skipped, r.crashed = 0, 0, 0, 0, ""
 	r.why = r.why[:0]
@@ -744,11 +795,14 @@ func (prog *program) build(ctx context.Context, r *result, keep bool) (string, f
 		if err != nil {
 			return "", cleanup, fmt.Errorf("temp module: %w", err)
 		}
-		cmd := exec.CommandContext(ctx, "go", "build", "-trimpath", "-gcflags=-e", "-o", "prog", ".")
+		cmd := exec.CommandContext(ctx, "go", "build", "-trimpath", "-gcflags=-e -dwarf=false", "-o", "prog", ".")
 		cmd.Dir = dir
 		cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) } // go build tidies its own children on SIGINT
 		cmd.WaitDelay = 10 * time.Second
 		cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=")
+		if os.Getenv("GOGC") == "" { // as the CLI and the test harness build (decisions 240, 544)
+			cmd.Env = append(cmd.Env, "GOGC=400")
+		}
 		start := time.Now()
 		out, err := cmd.CombinedOutput()
 		r.builds, r.buildTime = r.builds+1, r.buildTime+time.Since(start)

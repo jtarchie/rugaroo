@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/rugaroo-ruby/go-ruby-prism/parser"
@@ -332,5 +334,47 @@ func TestMspecCompiles(t *testing.T) {
 	_, _, skips, err := rugaroo.CompileTestsSkipping(ctx, files, rugaroo.NewInference())
 	if err != nil || len(skips) > 0 {
 		t.Fatalf("mspec.rb with a trivial spec: err %v, skipped %v", err, skips)
+	}
+}
+
+// TestWatch: a silent program is hung once it slept, or computed, for the timeout; one the machine leaves waiting is not (decision 633).
+func TestWatch(t *testing.T) {
+	const timeout = 100 * time.Millisecond
+	for name, tc := range map[string]struct {
+		cpuPerSecond float64
+		asleep       bool
+		min, max     time.Duration
+	}{
+		"asleep":   {0, true, timeout, 5 * timeout},
+		"spinning": {1, false, timeout, 5 * timeout},
+		"waiting":  {0, false, busyFactor * timeout, 2 * busyFactor * timeout},
+		"starved":  {0.2, false, 5 * timeout, 9 * timeout}, // a fifth of a processor: the timeout's worth takes five
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				start := time.Now()
+				watch(ctx, cancel, &idleWriter{last: start}, timeout, func() (time.Duration, bool) {
+					return time.Duration(float64(time.Since(start)) * tc.cpuPerSecond), tc.asleep
+				})
+				if d := time.Since(start); ctx.Err() == nil || d < tc.min || d > tc.max {
+					t.Errorf("stopped after %v (%v), want %v to %v", d, ctx.Err(), tc.min, tc.max)
+				}
+			})
+		})
+	}
+}
+
+func TestPSTime(t *testing.T) {
+	for s, want := range map[string]time.Duration{
+		"0:01.50": 1500 * time.Millisecond, "12:03.00": 12*time.Minute + 3*time.Second, "01:02:03": time.Hour + 2*time.Minute + 3*time.Second, "2-00:00:01": 48*time.Hour + time.Second,
+	} {
+		if got := psTime(s); got != want {
+			t.Errorf("psTime(%q) = %v, want %v", s, got, want)
+		}
+	}
+	cpu, _ := usage(t.Context(), os.Getpid())
+	if cpu == 0 {
+		t.Error("ps does not see this process")
 	}
 }

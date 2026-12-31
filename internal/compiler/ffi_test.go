@@ -8,6 +8,7 @@ import (
 
 // TestFFITypesMatchPrelude keeps ffiTypes (read at compile time) equal to prelude/ffi.rb's TYPES (used at run time).
 func TestFFITypesMatchPrelude(t *testing.T) {
+	t.Parallel()
 	src, err := os.ReadFile("../../prelude/ffi.rb")
 	if err != nil {
 		t.Fatal(err)

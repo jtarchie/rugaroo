@@ -11,6 +11,7 @@ import (
 
 // pruneGemMethods precedes checkCycles, so reach.inherits spun forever on a cycle not through its owner (a gem sig types a param as cyclic A; Other#zorp is not on the cycle).
 func TestReachCyclicClassReportsError(t *testing.T) {
+	t.Parallel()
 	_, err := exec.LookPath("ruby")
 	if err != nil {
 		t.Fatal("boot needs ruby: ", err) // the suite requires ruby (CLAUDE.md); a skip would be a silent pass

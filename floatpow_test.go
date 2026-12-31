@@ -95,6 +95,7 @@ func init() {
 func TestFloatPowFastPaths(t *testing.T) {
 	requireToolchain(t)
 	t.Parallel()
+	slot(t)
 	gen := transpile(t, "float_pow.rb", []byte("puts ARGV.size.to_f ** 0.5\n"))
 	err := os.WriteFile(filepath.Join(gen, "powcheck.go"), []byte(powCheck), 0o600)
 	if err != nil {

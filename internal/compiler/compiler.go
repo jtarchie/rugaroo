@@ -35,8 +35,8 @@ import (
 type Compiler struct {
 	orderGraph *callGraph // what each def assigns and calls, for operands' order (evalorder.go)
 	// grouped state; fields are promoted, so c.name still works
-	accessorAny  map[string]bool   // anyClassHasAccessor's memo, valid for len(classList) == accessorAnyN
-	inputs       map[string]string // every file read from disk beyond the sources, by path -> content hash ("" absent): the inference cache's manifest (decision 430)
+	accessorAny  map[string]bool // anyClassHasAccessor's memo, valid for len(classList) == accessorAnyN
+	disk         *disk           // every look at the file system, recorded for the caches' manifest (decisions 430, 633)
 	accessorAnyN int
 	dynState
 	memoState
@@ -538,7 +538,8 @@ type options struct {
 	instances     []string                 // generic instances to create before link, by instKey (decision 308)
 	instAt        map[string]srcPos        // where each was first named
 	instRestarts  int                      // compiles and rounds rerun for a missing instance (RUGAROO_TIMING)
-	inputs        map[string]string        // out: the final compile's input files and their hashes (decision 430)
+	disk          *disk                    // what every pass of this compile looked at, when a cache is on
+	inputs        map[string]string        // out: disk's record and the sources' files, as diskState has them (decisions 430, 633)
 	cacheHit      bool                     // opts.infer is a cold compile's finished inference: no solve runs (decision 510)
 	branchReads   map[string]string        // out: each boot branch any pass asked about, and what it ran (branchRan): the caches' key, as MRI's counts vary
 	post          func([]byte) []byte      // runs on the compiled Go before the output cache keeps it (the traced compile's gocheck)
@@ -1224,7 +1225,7 @@ func compileWith(ctx context.Context, preludeFS fs.FS, sources []Source, opts *o
 	c.genCount, c.genLimit = opts.genCount, opts.genLimit
 	c.noNilDefer, c.nilDeferUsed, opts.nilDeferred = opts.noNilDefer, &opts.nilDeferred, false
 	c.loadPreludeGo()
-	c.srcCache = opts.fileCache()
+	c.srcCache, c.disk = opts.fileCache(), opts.disk
 	c.noteBootLoaded(opts.boot)
 	libs, parsed, perr := c.scanRequires(ctx, sources)
 	if perr != nil {
@@ -1814,16 +1815,11 @@ func (c *Compiler) findRequireUncached(required string) string {
 	} else if bundledGems[first] && preludeLibs[required] == "" && c.preludeFS != nil { // prism and prism/x, not the prism/prism backend
 		dirs = append(slices.Clip(dirs), c.useBundled(first))
 	}
-	return resolveOnPath(dirs, name, func(p string) {
-		abs, err := filepath.Abs(p)
-		if err == nil {
-			c.noteInput(abs, nil, fs.ErrNotExist)
-		}
-	})
+	return c.disk.resolveOnPath(dirs, name)
 }
 
-// resolveOnPath is the file name (already `.rb`-suffixed, OS separators) names in dirs: an absolute name as itself, as MRI loads it, else its first match that stays inside its dir; miss sees each absent candidate, as one created later shadows the match (decision 510).
-func resolveOnPath(dirs []string, name string, miss func(string)) string {
+// resolveOnPath is the file name (already `.rb`-suffixed, OS separators) names in dirs: an absolute name as itself, as MRI loads it, else its first match that stays inside its dir. The absent candidates before it are recorded too, as one created later shadows the match (decision 510).
+func (d *disk) resolveOnPath(dirs []string, name string) string {
 	if filepath.IsAbs(name) {
 		dirs = []string{""}
 	}
@@ -1832,11 +1828,9 @@ func resolveOnPath(dirs []string, name string, miss func(string)) string {
 		if dir != "" && !within(dir, target) { // `../x` climbs out of -I and the gem dirs
 			continue
 		}
-		info, err := os.Stat(target) //nolint:gosec,nolintlint // a require path the program names, kept within -I and the gem dirs; gosec flags it or not by what else the package holds
-		if err == nil && !info.IsDir() {
+		if d.isFile(target) {
 			return target
 		}
-		miss(target)
 	}
 	return ""
 }
@@ -1923,7 +1917,7 @@ func (c *Compiler) loadNestedRequires(ctx context.Context, uf *File) {
 		}
 		c.nestedRequired[target] = true
 		if !c.loaded[target] {
-			src, err := os.ReadFile(target) //nolint:gosec,nolintlint // a file boot loaded, found on the load path
+			src, err := c.disk.readFile(target)
 			if err != nil {
 				panic(compileError{msg: err.Error()})
 			}
@@ -1992,7 +1986,7 @@ func (c *Compiler) loadComputedRequires(ctx context.Context, uf *File) {
 			if !c.underPrefix(path, site.prefix) {
 				continue
 			}
-			src, err := os.ReadFile(path) //nolint:gosec,nolintlint // a file boot loaded, in a gem's lib directory
+			src, err := c.disk.readFile(path)
 			if err != nil {
 				panic(compileError{msg: err.Error()})
 			}
@@ -2080,7 +2074,7 @@ func (c *Compiler) real(name string) string {
 	if c.realPaths == nil {
 		c.realPaths = map[string]string{}
 	}
-	r := realPath(name)
+	r := c.disk.realPath(name)
 	c.realPaths[name] = r
 	return r
 }
@@ -2169,7 +2163,7 @@ func phaseTimer(timing bool) func(string) {
 
 // readUser reads a user file to compile.
 func (c *Compiler) readUser(target string) ([]byte, error) {
-	data, err := os.ReadFile(target) //nolint:gosec // the user's program names it
+	data, err := c.disk.readFile(target)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", target, err)
 	}

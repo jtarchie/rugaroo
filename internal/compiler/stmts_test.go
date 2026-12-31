@@ -6,6 +6,7 @@ import (
 )
 
 func TestStmtListTree(t *testing.T) {
+	t.Parallel()
 	root := &stmtList{}
 	cur := root.pushNode(&ast.IfStmt{Cond: ast.NewIdent("x"), Body: &ast.BlockStmt{}}, 0, "")
 	cur = cur.pushNode(&ast.ExprStmt{X: goCall("a", "", strLit("}"))}, 1, "}")

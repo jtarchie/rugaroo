@@ -19,6 +19,7 @@ p h, g, e, l, t
 
 func TestOpenMemoTyped(t *testing.T) {
 	t.Parallel()
+	slot(t)
 	out, warns, err := Compile(context.Background(), "main.rb", []byte(openMemoProgram))
 	if err != nil {
 		t.Fatal(err)

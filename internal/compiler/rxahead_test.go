@@ -3,6 +3,7 @@ package compiler
 import "testing"
 
 func TestLookaheadBody(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ in, want string }{
 		{`(?m)(?=(?-si:\*|_|(  |\\)(?=\n)|\\))`, `(?m)(?-si:\*|_|(  |\\)(?:\n)|\\)`},
 		{`(?=a|b(?=c))`, `a|b(?:c)`},

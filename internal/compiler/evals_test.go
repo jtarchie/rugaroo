@@ -10,6 +10,7 @@ import (
 
 // A boot "path:line" splits at the last colon, so a gem path holding one still finds its compiled file.
 func TestCallerFileColonInPath(t *testing.T) {
+	t.Parallel()
 	const path = "/gems/odd:dir/lib/x.rb"
 	f := &File{path: path}
 	c := &Compiler{parsed: map[string]*File{path: f}, pathCache: pathCache{realPaths: map[string]string{path: path}}}
@@ -31,6 +32,7 @@ func TestCallerFileColonInPath(t *testing.T) {
 
 // A branch boot recorded at line:col is found from the node's byte offset, and a different column on the line is not it.
 func TestBootTookKey(t *testing.T) {
+	t.Parallel()
 	f := &File{path: "/x.rb", lines: []int{0, 10, 25}}
 	c := &Compiler{pathCache: pathCache{realPaths: map[string]string{"/x.rb": "/x.rb"}}}
 	c.indexBootBranches([]boot.BranchInfo{{Loc: boot.Loc{File: "/x.rb", Line: 2}, Col: 3, Kind: "if", Then: 1}})
