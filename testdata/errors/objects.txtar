@@ -1591,10 +1591,6 @@ p wrap { |a, b| a + b }[1][2]
 # error: main.rb:2: curry on an untyped receiver is not supported
 def curried(f) = f.curry
 p curried(->(a, b) { a + b })[1][2]
--- curry_optional_parameter.rb --
-# error: main.rb:2: unsupported block parameter form
-add = ->(a, b = 2) { a + b }
-p add.curry[1]
 -- initialize_value.rb --
 # error: main.rb:9: the value of Part#initialize cannot be used: its signature says it answers nothing (`-> void`)
 # it reached go build, as "(no value) used as value" (decision 630)

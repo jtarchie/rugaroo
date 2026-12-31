@@ -18,6 +18,7 @@ import (
 type blockParam struct {
 	Name string
 	Rest bool
+	Opt  bool         // `b = d`, which optionalBlockParams made a plain name
 	Sub  []blockParam // non-nil: a destructuring tuple of plain names
 }
 
@@ -84,6 +85,9 @@ func (f *fctx) blockParamList(b parser.Node) blockParams {
 			default:
 				f.errorf(r, "unsupported block parameter form")
 			}
+		}
+		for i := len(names) - f.f.movedOpts[p]; i < len(names); i++ {
+			names[i].Opt = true
 		}
 		switch r := ps.Rest.(type) {
 		case nil:
@@ -262,7 +266,7 @@ func (f *fctx) blockArrayOf(n parser.Node, parts []expr) expr {
 
 // bindTupleParams destructures one yielded tuple across several block params.
 func (f *fctx) bindTupleParams(n parser.Node, names blockParams, tt TTuple) ([]string, func()) {
-	if len(names) != len(tt.Elems) && f.lenient() { // a gem's proc: extra fields dropped, missing params nil (decision 233)
+	if len(names) != len(tt.Elems) && f.lenient() || len(names) > len(tt.Elems) && names[len(tt.Elems)].Opt { // a gem's proc: extra fields dropped, missing params nil (decision 233)
 		return f.bindLenientTuple(n, names, tt)
 	}
 	if len(names) != len(tt.Elems) {
@@ -287,6 +291,7 @@ func (f *fctx) bindTupleParams(n parser.Node, names blockParams, tt TTuple) ([]s
 				})
 				continue
 			}
+			f.noteOptional(nm, tt.Elems[i], ast.NewIdent("false"))
 			v := f.blockParam(nm.Name, tt.Elems[i])
 			vars = append(vars, v)
 			if v.goName == "_" { // `|_, (token, _)|`: Go's `_ := x` declares nothing and does not compile
@@ -318,6 +323,7 @@ func (f *fctx) bindLenientTuple(n parser.Node, names blockParams, tt TTuple) ([]
 		for i, nm := range names {
 			e := expr{x: leaf("nil"), typ: TNil{}}
 			if i < len(tt.Elems) {
+				f.noteOptional(nm, tt.Elems[i], ast.NewIdent("false"))
 				e = expr{x: selX(goExpr(p), "F"+strconv.Itoa(i)), typ: tt.Elems[i]}
 			}
 			f.bindBlockParam(nm.Name, e)
@@ -390,6 +396,7 @@ func (f *fctx) bindArraySplat(n parser.Node, names blockParams, elem Type, untyp
 			f.define(goExpr(a), goCall("rbToAry", "", goExpr(p)))
 		}
 		for i, nm := range names {
+			f.noteOptional(nm, elem, pastEnd(selX(goExpr(a), "s"), i))
 			e := genericOpt(expr{x: callOf(goExpr(splat), goExpr(a), intLit(strconv.Itoa(i))), typ: TOpt{Elem: elem}})
 			if nm.Sub != nil { // `|(k, v), i|`
 				st, code := e.typ, reparsed(e)
@@ -442,7 +449,7 @@ func (f *fctx) bindBlockParams(n parser.Node, names blockParams, yields []Type) 
 	}
 	var extra blockParams // a gem block's params past what is yielded: nil, as a proc's are (decision 241)
 	if len(names) > len(yields) {
-		if !f.lenient() || names[len(yields):].hasTuple() {
+		if !f.lenient() && !names[len(yields)].Opt || names[len(yields):].hasTuple() {
 			f.errorf(n, "block takes %d params but only %d values are yielded", len(names), len(yields))
 		}
 		extra = names[len(yields):]
@@ -470,6 +477,7 @@ func (f *fctx) bindBlockParams(n parser.Node, names blockParams, yields []Type) 
 				pro()
 			})
 		case i < len(names):
+			f.noteYielded(n, names[i], yields[i])
 			goParams = append(goParams, f.plainBlockParam(n, names[i].Name, yields[i], &destructure))
 		default:
 			goParams = append(goParams, "_")
@@ -989,6 +997,7 @@ func (f *fctx) bindFromRest(n parser.Node, names blockParams, et Type) ([]string
 			f.assignTo(goExpr(rp), goCall("rbAutoSplat", "", goExpr(rp))) // a proc of two or more params splats a lone Array, as MRI's (decision 302)
 		}
 		for i, nm := range names {
+			f.noteOptional(nm, et, pastEnd(goExpr(rp), i))
 			f.bindBlockParam(nm.Name, f.armParam(n, expr{x: goCall("rbArgAt", "", goExpr(rp), intLit(strconv.Itoa(i))), typ: et}, i, arm))
 		}
 		if len(names) == 0 {

@@ -76,7 +76,7 @@ func dropBlockArgParam(params parser.Node, body *parser.Node, isProc bool) bool 
 // answering how many it moved.
 func optionalLambdaParams(l *parser.LambdaNode) int {
 	b := &parser.BlockNode{Location: l.Location, Parameters: l.Parameters, Body: l.Body, Locals: l.Locals}
-	k := optionalBlockParams(b)
+	k := optionalBlockParams(b, func(*parser.IfNode, string) {})
 	l.Parameters, l.Body = b.Parameters, b.Body
 	return k
 }

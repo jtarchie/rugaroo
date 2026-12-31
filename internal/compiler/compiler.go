@@ -168,6 +168,7 @@ type Compiler struct {
 	packed                map[*parser.YieldNode]*parser.YieldNode // packedYield's
 	packsYields           bool                                    // some each packs its yields (enumpack.go)
 	spreadBlocks          map[parser.Node]parser.Node             // spreadBlock's
+	blockAskers           map[*parser.DefNode]bool                // asksOwnBlock's
 	yieldedValues         map[parser.Node]bool                    // yielderArgs' Arrays
 	pendingVis            []pendingVisibility                     // `private :x` of a method not defined above it
 	inheritedAliases      []pendingAlias                          // aliases of an ancestor's method, copied once supers resolve

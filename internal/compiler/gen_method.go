@@ -413,6 +413,7 @@ func (c *Compiler) emitBody(m *Method, namedRet bool) methodBody {
 	f.openReturns(m, namedRet)
 	params := c.paramLocals(m)
 	prologue := func() {
+		f.takeBlockInfo(m)
 		for i, p := range m.Params {
 			if p.Out { // copied in, and back out however the method returns, so a raise keeps the appends as in MRI
 				f.define(goExpr(goLocalName(p.Name)), &ast.StarExpr{X: selX(goExpr(outParamName(m.Params, i)), "s")})

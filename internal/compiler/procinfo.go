@@ -1,6 +1,9 @@
 package compiler
 
 import (
+	"go/ast"
+	"go/token"
+	"slices"
 	"strconv"
 
 	"github.com/rugaroo-ruby/go-ruby-prism/parser"
@@ -65,11 +68,13 @@ func procParams(lambda bool, params parser.Node, moved map[*parser.BlockParamete
 			out = append(out, procParam{kind: "rest", name: derefName(r.Name, "*")})
 		}
 		named(req, ps.Posts, true)
-		for _, k := range ps.Keywords {
-			switch v := k.(type) {
-			case *parser.RequiredKeywordParameterNode:
+		for _, k := range ps.Keywords { // the required ones first, as MRI lists them
+			if v, ok := k.(*parser.RequiredKeywordParameterNode); ok {
 				out = append(out, procParam{kind: "keyreq", name: v.Name})
-			case *parser.OptionalKeywordParameterNode:
+			}
+		}
+		for _, k := range ps.Keywords {
+			if v, ok := k.(*parser.OptionalKeywordParameterNode); ok {
 				out = append(out, procParam{kind: "key", name: v.Name})
 			}
 		}
@@ -193,8 +198,15 @@ const (
 
 // genProcInfo is `lambda?`, `arity` or `parameters` on a Proc literal: answered from its source, unbuilt (decision 364).
 func (f *fctx) genProcInfo(n *parser.CallNode) (expr, bool) {
-	if n.Receiver == nil || n.Arguments != nil || n.Block != nil || n.Name != "lambda?" && n.Name != "arity" && n.Name != "parameters" {
+	if n.Receiver == nil || n.Block != nil || !procInfoNames[n.Name] {
 		return expr{}, false
+	}
+	as, forced := parametersAs(n)
+	if n.Arguments != nil && !forced {
+		return expr{}, false
+	}
+	if n.Arguments == nil && f.m != nil && f.c.asksOwnBlock(f.m) && f.isBlockParam(n.Receiver) {
+		return f.ownBlockInfo(n), true
 	}
 	if n.Name == "lambda?" {
 		return f.genLambdaQ(n)
@@ -205,6 +217,9 @@ func (f *fctx) genProcInfo(n *parser.CallNode) (expr, bool) {
 	}
 	if o := f.f.procArgsOrig[asBlockParams(params)]; o != nil {
 		params = o
+	}
+	if forced {
+		lambda = as
 	}
 	return f.procInfo(n, n.Name, lambda, procParams(lambda, params, f.f.movedOpts)), true
 }
@@ -335,4 +350,176 @@ func (f *fctx) lambdaGuess(n parser.Node) expr {
 		f.c.warn(f.f, n, "lambda? cannot see which literal made this Proc: it answers %t (decision 47)", !own)
 	}
 	return expr{x: goExpr(strconv.FormatBool(!own)), typ: f.cls("Boolean"), lit: true}
+}
+
+var procInfoNames = map[string]bool{"lambda?": true, "arity": true, "parameters": true}
+
+// parametersAs is the bool of `parameters(lambda: true)`.
+func parametersAs(n *parser.CallNode) (lambda, ok bool) {
+	args := callArgs(n)
+	if n.Name != "parameters" || len(args) != 1 {
+		return false, false
+	}
+	kw, ok := args[0].(*parser.KeywordHashNode)
+	if !ok || len(kw.Elements) != 1 {
+		return false, false
+	}
+	a, ok := kw.Elements[0].(*parser.AssocNode)
+	if !ok || kwSymName(a.Key) != "lambda" {
+		return false, false
+	}
+	switch a.Value.(type) {
+	case *parser.TrueNode:
+		return true, true
+	case *parser.FalseNode:
+		return false, true
+	}
+	return false, false
+}
+
+// asksOwnBlock reports a def of the program or a gem that asks its own &blk what literal made it, or hands it to one that
+// does: their calls pass that along (informedBlock), since a Go func does not say (decision 641).
+func (c *Compiler) asksOwnBlock(m *Method) bool {
+	if c.blockAskers == nil {
+		c.blockAskers = c.findBlockAskers()
+	}
+	if len(c.blockAskers) > 0 && m.Name == "new" && m.Node == nil && m.Owner != nil && m.Owner.metaOf != nil { // a class object's new
+		if init := m.Owner.metaOf.lookup("initialize"); init != nil {
+			m = init.M
+		}
+	}
+	return len(c.blockAskers) > 0 && m.Node != nil && !m.Iterator && c.blockAskers[m.Node]
+}
+
+func (c *Compiler) findBlockAskers() map[*parser.DefNode]bool {
+	askers, handsOn := map[*parser.DefNode]bool{}, map[*parser.DefNode][]string{}
+	names := map[string]bool{}
+	look := func(m *Method) {
+		if m.Node == nil || m.Node.Body == nil || m.BlockParam == "" || m.File == nil || m.File.isPrelude() {
+			return
+		}
+		anyNode(m.Node.Body, func(x parser.Node) bool {
+			call, ok := x.(*parser.CallNode)
+			if !ok {
+				return false
+			}
+			if procInfoNames[call.Name] && call.Arguments == nil && readsOwnBlock(m.Node, call.Receiver) {
+				askers[m.Node] = true
+			}
+			if b, ok := call.Block.(*parser.BlockArgumentNode); ok && readsOwnBlock(m.Node, b.Expression) {
+				handsOn[m.Node] = append(handsOn[m.Node], call.Name)
+			}
+			return false
+		})
+	}
+	for _, m := range c.topDefs {
+		look(m)
+	}
+	for _, cls := range c.classList {
+		for _, m := range cls.MethodList {
+			look(m)
+		}
+		if cls.meta != nil {
+			for _, m := range cls.meta.MethodList {
+				look(m)
+			}
+		}
+	}
+	add := func(n *parser.DefNode) {
+		name := n.Name
+		if name == "initialize" {
+			name = "new"
+		}
+		askers[n], names[name] = true, true
+	}
+	for n := range askers {
+		add(n)
+	}
+	for more := len(names) > 0; more; {
+		more = false
+		for n, calls := range handsOn {
+			if !askers[n] && slices.ContainsFunc(calls, func(name string) bool { return names[name] }) {
+				add(n)
+				more = true
+			}
+		}
+	}
+	return askers
+}
+
+// informedBlock is the block argument fn, leaving what its source says for the method about to run.
+func (f *fctx) informedBlock(block parser.Node, fn ast.Expr) ast.Expr {
+	var lit procLit
+	switch b := block.(type) {
+	case *parser.BlockNode:
+		params := b.Parameters
+		if o := f.f.procArgsOrig[asBlockParams(params)]; o != nil {
+			params = o
+		}
+		lit.params = procParams(false, params, f.f.movedOpts)
+	case *parser.BlockArgumentNode:
+		switch x := b.Expression.(type) {
+		case *parser.SymbolNode:
+			lit = procLit{lambda: true, params: []procParam{{"req", "", true}, {kind: "rest"}}}
+		default:
+			if f.m != nil && f.c.asksOwnBlock(f.m) && f.isBlockParam(x) {
+				return goCall("rbBlockInfoPass", "", fn, leaf("blkInfo_"))
+			}
+			if lambda, params, ok := procLiteralParams(x); ok {
+				if o := f.f.procArgsOrig[asBlockParams(params)]; o != nil {
+					params = o
+				}
+				lit = procLit{lambda: lambda, params: procParams(lambda, params, f.f.movedOpts)}
+				break
+			}
+			var t Type
+			f.probe(func() { t = f.genExpr(x, nil).typ })
+			ft, ok := stripOpt(t).(TFunc)
+			if !ok {
+				return fn
+			}
+			if lit, ok = f.procLit(ft); !ok || lit.shared {
+				return fn
+			}
+		}
+	}
+	rows := make([]ast.Expr, len(lit.params))
+	for i, p := range lit.params {
+		rows[i] = &ast.CompositeLit{Elts: []ast.Expr{strLit(p.kind), strLit(p.name)}}
+	}
+	return goCall("rbBlockInfoPass", "", fn, &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: ast.NewIdent("rbBlockInfo"), Elts: []ast.Expr{
+		infoField("lambda", ast.NewIdent(strconv.FormatBool(lit.lambda))),
+		infoField("arity", intLit(strconv.Itoa(procArity(lit.lambda, lit.params)))),
+		infoField("params", &ast.CompositeLit{Type: goExpr("[][2]string"), Elts: rows}),
+	}}})
+}
+
+// ownBlockInfo is `blk.arity` and its like in a def whose calls say what they passed.
+func (f *fctx) ownBlockInfo(n *parser.CallNode) expr {
+	if f.m.Block.Optional { // nil's NoMethodError
+		if e := f.genExpr(n.Receiver, nil); isOpt(e.typ) {
+			f.discard(f.nilGuard(n, e, n.Name))
+		}
+	}
+	info := ast.NewIdent("blkInfo_")
+	switch n.Name {
+	case "lambda?":
+		return expr{x: methodCall(info, "isLambda"), typ: f.cls("Boolean")}
+	case "arity":
+		return expr{x: methodCall(info, "arityOf"), typ: f.cls("Integer")}
+	}
+	arr := f.c.classes["Array"]
+	return expr{x: methodCall(info, "parameters"), typ: TClass{C: arr, Args: []Type{TClass{C: arr, Args: []Type{f.cls("Symbol")}}}}}
+}
+
+func infoField(name string, v ast.Expr) ast.Expr {
+	return &ast.KeyValueExpr{Key: ast.NewIdent(name), Value: v}
+}
+
+// takeBlockInfo binds what informedBlock left for m's body.
+func (f *fctx) takeBlockInfo(m *Method) {
+	if f.c.asksOwnBlock(m) {
+		f.define(leaf("blkInfo_"), goCall("rbBlockInfoTake", ""))
+		f.discardStmt(leaf("blkInfo_"))
+	}
 }

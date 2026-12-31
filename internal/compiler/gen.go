@@ -112,6 +112,7 @@ type fctx struct {
 	armBlock         armBlock                 // the literal block being passed to a method with overloads (decision 612)
 	inBranch         int                      // the gem branches around this code that raise if it does not compile (genBranch)
 	armParams        []Type                   // armBlock's types, while that block's parameters are bound
+	optMissing       map[string]ast.Expr      // the innermost block's optional parameters whose value may be a given nil: the test that none was given
 	instBlock        instBlock                // the literal block being passed to a `[self: instance]` one (decision 603)
 	binNext          bool                     // the next closure is a `@binary block` method's: its String params are binary (decision 352)
 	binParams        bool                     // binding that closure's params
@@ -1390,9 +1391,13 @@ func (f *fctx) returnUnwind(m *Method, namedRet bool) {
 	}
 }
 
-// noopStmt is a boot-recorded define_method statement whose value nothing reads (decision 198): it emits nothing, not
-// even a //line a closing brace would follow (the whitespace linter's trailing newline).
+// noopStmt is a boot-recorded define_method statement whose value nothing reads (decision 198), or a parameter's default
+// that optionalGiven settled: it emits nothing more, not even a //line a closing brace would follow (the whitespace linter's
+// trailing newline).
 func (f *fctx) noopStmt(n parser.Node, t tail) bool {
+	if f.optionalGiven(n) {
+		return true
+	}
 	call, ok := n.(*parser.CallNode)
 	return ok && f.c.dmSites[call] && f.c.smSites[call] == nil && (t.kind == tailNone || isVoid(t.typ)) // an object's singleton method still records (decision 324)
 }

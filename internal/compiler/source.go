@@ -43,6 +43,7 @@ type File struct {
 	// a `T.let`/`T.cast` the Sorbet pass left in an expression, and its RBS type (decision 196)
 	sorbetCasts  map[*parser.CallNode]string
 	movedOpts    map[*parser.BlockParametersNode]int                         // a block's `|x = 1|` params optionalBlockParams made required, for Proc#parameters
+	optDefaults  map[*parser.IfNode]string                                   // optionalBlockParams' `b = d if b.nil?` and its b
 	kwBlocks     map[*parser.BlockNode]bool                                  // blocks whose keyword parameters lowerBlockKeywords made defaults
 	procArgsOrig map[*parser.BlockParametersNode]*parser.BlockParametersNode // a lowered block's original list (lowerProcArgs)
 	procLocals   map[parser.Node]bool                                        // the reads of locals that hold a Proc literal: whether a lambda (lambdaKind)
@@ -139,7 +140,8 @@ func parseCode(ctx context.Context, p *parser.Parser, name string, src []byte, o
 		}
 		f.lastLinePrints = lowerLastLine(f.Root)
 		lowerProcParams(f.Root)
-		lowerProcKeywords(f.Root)
+		f.lowerProcOptionals()
+		f.lowerProcKeywords()
 		lowerMultiYield(f.Root)
 	}
 	f.indexComments(res.Comments)

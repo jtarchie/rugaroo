@@ -10,8 +10,8 @@ const procKwName = "__kw"
 // lowerProcKeywords: a Proc literal with keywords that lowerProcParams left (its calls are not all in view: a constant, a Hash value, an
 // argument) takes them as one last Hash, which is how a call on a Proc passes `k: v` (decision 624). Its body starts by checking the Hash's keys as MRI
 // does and reading each keyword into its local. ponytail: one keyword must be required, with only required positionals beside them and no &b; the rest stay a compile error.
-func lowerProcKeywords(root parser.Node) {
-	anyNode(root, func(n parser.Node) bool {
+func (f *File) lowerProcKeywords() {
+	anyNode(f.Root, func(n parser.Node) bool {
 		ps := procLitParams(n)
 		if ps == nil || len(ps.Keywords) == 0 && ps.KeywordRest == nil || ps.Block != nil || ps.Rest != nil || len(ps.Optionals) > 0 || len(ps.Posts) > 0 {
 			return false
@@ -19,6 +19,21 @@ func lowerProcKeywords(root parser.Node) {
 		pro, required, ok := procKwPrologue(ps)
 		if !ok || !required { // the Hash would be an optional parameter, which a Proc called with its own Go type does not have
 			return false
+		}
+		var bp parser.Node // the list as written, for Proc#parameters
+		switch x := n.(type) {
+		case *parser.LambdaNode:
+			bp = x.Parameters
+		case *parser.CallNode:
+			bp = x.Block.(*parser.BlockNode).Parameters //nolint:forcetypeassert // procLitParams
+		}
+		if list := asBlockParams(bp); list != nil {
+			orig, was := *list, *ps
+			orig.Parameters = &was
+			if f.procArgsOrig == nil {
+				f.procArgsOrig = map[*parser.BlockParametersNode]*parser.BlockParametersNode{}
+			}
+			f.procArgsOrig[list] = &orig
 		}
 		ps.Requireds = append(ps.Requireds, &parser.RequiredParameterNode{Location: ps.Location, Name: procKwName})
 		ps.Keywords, ps.KeywordRest = nil, nil

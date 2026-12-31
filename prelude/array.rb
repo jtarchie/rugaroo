@@ -971,6 +971,15 @@ class Array < Object
   #: () -> E?
   def last = self[-1]
 
+  # A lambda's own check of how many arguments it was given; most is -1 with a rest (decision 641).
+  #: (Integer, Integer) -> void
+  def __check_count(least, most)
+    return if size >= least && (most.negative? || size <= most)
+
+    want = most.negative? ? "#{least}+" : least == most ? least.to_s : "#{least}..#{most}"
+    raise ArgumentError, "wrong number of arguments (given #{size}, expected #{want})"
+  end
+
   # MRI's split of a proc's arguments (decision 367): how many optionals take a value once the leading and trailing
   # names have theirs, the rest, and trailing name i.
   #: (Integer, Integer, Integer) -> Integer
