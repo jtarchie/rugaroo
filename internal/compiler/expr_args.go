@@ -1289,6 +1289,8 @@ func literalTwin(m *Method, owner *Class, args []parser.Node, file *File) *entry
 	switch {
 	case owner.RubyName == "String" && len(args) >= 1:
 		return stringLiteralTwin(m, owner, args, file)
+	case owner.metaOf != nil && owner.metaOf.RubyName == "Process" && len(args) == 2 && overloadBase(m.Name) == "clock_gettime":
+		return clockUnitTwin(owner, args[1])
 	case owner.RubyName == "Array" && m.Name == "pack" && len(args) == 1: // a literal format without U packs bytes (decision 365)
 		if s, ok := args[0].(*parser.StringNode); ok && !strings.ContainsAny(s.Unescaped.Value, "UmMu") {
 			return owner.lookup("__pack_binary")
@@ -1343,6 +1345,23 @@ func floatRoundKwTwin(owner *Class, pos []parser.Node, file *File) *entry {
 // Q, J and w, which can pass 2**63 (decision 465).
 var unpackIntsRe = regexp.MustCompile(`^(\s*[CcSsLlNnVvU][<>]?\*)+\s*$`)
 
+// clockUnitTwin: a literal unit decides the class of Process.clock_gettime(id, unit); one only the run knows, or that MRI
+// refuses, keeps the untyped form.
+func clockUnitTwin(owner *Class, unit parser.Node) *entry {
+	switch u := unit.(type) {
+	case *parser.NilNode:
+		return owner.lookup("__clock_gettime_float")
+	case *parser.SymbolNode:
+		switch u.Unescaped.Value {
+		case "float_second", "float_millisecond", "float_microsecond":
+			return owner.lookup("__clock_gettime_float")
+		case "second", "millisecond", "microsecond", "nanosecond":
+			return owner.lookup("__clock_gettime_int")
+		}
+	}
+	return nil
+}
+
 // stringLiteralTwin: force_encoding of a literal BINARY and unpack1 of a literal a/A/Z/m/u/M first directive make a
 // binary String, and unpack of starred integer directives an Array of Integers (decisions 352, 439, 465).
 func stringLiteralTwin(m *Method, owner *Class, args []parser.Node, file *File) *entry {
@@ -1356,6 +1375,9 @@ func stringLiteralTwin(m *Method, owner *Class, args []parser.Node, file *File) 
 	if m.Name == "unpack1" {
 		if s, ok := arg.(*parser.StringNode); ok && s.Unescaped.Value != "" && strings.IndexByte("aAZmuM", s.Unescaped.Value[0]) >= 0 {
 			return owner.lookup("__unpack1_binary")
+		}
+		if s, ok := arg.(*parser.StringNode); ok && s.Unescaped.Value != "" && strings.IndexByte("HhBb", s.Unescaped.Value[0]) >= 0 {
+			return owner.lookup("__unpack1_digits")
 		}
 		return nil
 	}

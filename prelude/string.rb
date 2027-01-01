@@ -1350,6 +1350,10 @@ class String < Object
   #: (String, ?offset: Integer) -> String
   def __unpack1_binary(format, offset: 0) = %x{ return rbUnpack(string(self), string(format), offset).s[0].(String) }
 
+  # unpack1 of a literal format that starts with H, h, B or b: always a String of digits ("" past the end), never nil.
+  #: (String, ?offset: Integer) -> String
+  def __unpack1_digits(format, offset: 0) = %x{ return rbUnpack(string(self), string(format), offset).s[0].(String) }
+
   # unpack of a literal format made only of starred integer directives ("U*", "C*", "n*"): every element an Integer
   # (decision 465).
   #: (String, ?offset: Integer) -> Array[Integer]

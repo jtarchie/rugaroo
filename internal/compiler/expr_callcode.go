@@ -1512,6 +1512,9 @@ func (f *fctx) gemCallShortcut(n parser.Node, e *entry, recv expr, args []parser
 				return f.callMethod(n, w, recv, args, block), true
 			}
 		}
+		if w := literalTwin(e.M, f.c.classes["String"], args, f.f); w != nil && w.M.Name == "__unpack1_digits" { // digits are a String, which does not wrap
+			return f.callMethod(n, w, recv, args, block), true
+		}
 		if w := f.c.classes["String"].lookup("__" + e.M.Name + "_wrap"); w != nil { // a gem's 64-bit fields wrap (decision 324)
 			return f.callMethod(n, w, recv, args, block), true
 		}
