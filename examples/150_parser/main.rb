@@ -19,8 +19,8 @@ RUBY
 buffer = Parser::Source::Buffer.new("greet.rb", source: SOURCE)
 ast = Parser::Ruby33.new.parse(buffer)
 puts ast.inspect
-nodes = ast.children #: Array[Parser::AST::Node]
-puts nodes.map { |node| "#{node.loc.line}: #{node.loc.expression.source.lines.first}" }
+greeter = ast.children.first
+puts "#{greeter.loc.line}-#{greeter.loc.last_line}: #{greeter.loc.expression.source.lines.first}"
 
 begin
   broken = Parser::Ruby33.new

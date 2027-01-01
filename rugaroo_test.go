@@ -1783,6 +1783,9 @@ func rbsLibraries(t *testing.T, path string) []string {
 		t.Fatal(err)
 	}
 	for _, f := range files {
+		if filepath.Base(f) == "parser.rbs" && !strings.Contains(string(src), `require "parser/`) {
+			continue // its Parser is a name an example may give its own class
+		}
 		lerr := os.Symlink(f, filepath.Join(stdlib, filepath.Base(f)))
 		if lerr != nil {
 			t.Fatal(lerr)
