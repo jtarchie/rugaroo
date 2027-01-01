@@ -752,69 +752,171 @@ func (f *fctx) genScanMatches(n *parser.CallNode, expected Type) (expr, bool) {
 		Arguments: &parser.ArgumentsNode{Location: en.Arguments.Location, Arguments: args[1:]}}, expected), true
 }
 
-// genEachEdit is a gem's `lines.each { |line| line.chomp!("\n") }` on a local Array of Strings: MRI edits each element
-// where it is, and a String is a value here, so the block would edit a copy and say nothing (parser's
-// Buffer#source_lines kept every newline). It runs as `lines.each_index { |i| line = lines[i]; ...; lines[i] = line }`
-// (decision 444, amends 405, whose `<<` on such a parameter raised). A body that leaves early (next, break, return)
-// keeps the old rule.
+// genEachEdit is a gem's `lines.each { |line| line.chomp!("\n") }` on a local or an instance variable holding Strings:
+// MRI edits each element where it is, and a String is a value here, so the block would edit a copy and say nothing
+// (parser's Buffer#source_lines kept every newline). The loop counts its elements, and each edit of the parameter
+// writes its slot back (decisions 444, 661; amends 405, whose `<<` on such a parameter raised).
 func (f *fctx) genEachEdit(n *parser.CallNode, expected Type) (expr, bool) {
-	if r := f.eachEdit(n); r != nil {
-		return f.genExpr(r, expected), true
+	r, done := f.eachEdit(n)
+	if r == nil {
+		return expr{}, false
 	}
-	return expr{}, false
+	defer done()
+	return f.genExpr(r, expected), true
 }
 
-// eachEdit is genEachEdit's rewritten call, or nil.
-func (f *fctx) eachEdit(n *parser.CallNode) *parser.CallNode {
+// eachSlot is a loop genEachEdit counts: an edit of param in its block is one of recv's element at the Go variable idx.
+type eachSlot struct {
+	block *parser.BlockNode
+	param string
+	recv  parser.Node
+	idx   string
+	whole *parser.LocalVariableReadNode // the list recv is the tail of, past its first skip elements; nil for none
+	skip  int
+}
+
+// eachEdit is n with its block counting the elements, for genEachEdit, or nil. done ends the loop: a later block's
+// parameter of the same name is no element of it.
+func (f *fctx) eachEdit(n *parser.CallNode) (r *parser.CallNode, done func()) {
 	b, ok := n.Block.(*parser.BlockNode)
-	recv, isLocal := n.Receiver.(*parser.LocalVariableReadNode)
-	if !ok || !isLocal || n.Name != "each" || len(callArgs(n)) != 0 || !f.lenient() || b.Body == nil {
-		return nil
+	if !ok || n.Name != "each" && n.Name != "each_with_index" || len(callArgs(n)) != 0 || !f.lenient() ||
+		slices.ContainsFunc(f.eachSlots, func(s eachSlot) bool { return s.block == b }) {
+		return nil, nil
 	}
-	ps, ok := b.Parameters.(*parser.BlockParametersNode)
-	if !ok || ps.Parameters == nil || len(ps.Parameters.Requireds) != 1 || ps.Parameters.Rest != nil || len(ps.Parameters.Optionals) > 0 {
-		return nil
+	st, ok := b.Body.(*parser.StatementsNode)
+	ps, isParams := b.Parameters.(*parser.BlockParametersNode)
+	if !ok || !isParams || ps.Parameters == nil || ps.Parameters.Rest != nil || len(ps.Parameters.Optionals) > 0 {
+		return nil, nil
+	}
+	if want := map[string]int{"each": 1, "each_with_index": 2}[n.Name]; len(ps.Parameters.Requireds) != want {
+		return nil, nil
 	}
 	p, ok := ps.Parameters.Requireds[0].(*parser.RequiredParameterNode)
-	st, isStmts := b.Body.(*parser.StatementsNode)
-	if !ok || !isStmts {
-		return nil
+	if !ok {
+		return nil, nil
 	}
-	if !editsParamInPlace(b.Body, p.Name) {
-		return nil
+	switch n.Receiver.(type) {
+	case *parser.LocalVariableReadNode, *parser.InstanceVariableReadNode:
+	default:
+		return nil, nil
 	}
-	if !f.stringElements(n) {
-		return nil
+	if !editsParamInPlace(b.Body, p.Name, n.Receiver) || !f.stringElements(n) {
+		return nil, nil
 	}
-	loc, i := b.Location, "rb_i_"
-	read := func(name string) parser.Node { return &parser.LocalVariableReadNode{Location: loc, Name: name} }
-	at := &parser.CallNode{Location: loc, Receiver: read(recv.Name), Name: "[]", Arguments: &parser.ArgumentsNode{Location: loc, Arguments: []parser.Node{read(i)}}}
-	set := &parser.CallNode{Location: loc, Receiver: read(recv.Name), Name: "[]=", Arguments: &parser.ArgumentsNode{Location: loc, Arguments: []parser.Node{read(i), read(p.Name)}}}
-	body := append([]parser.Node{&parser.LocalVariableWriteNode{Location: loc, Name: p.Name, Value: at}}, st.Body...)
-	body = append(body, set)
-	blk := &parser.BlockNode{Location: loc, Locals: append([]string{i, p.Name}, b.Locals...),
-		Parameters: &parser.BlockParametersNode{Location: loc, Parameters: &parser.ParametersNode{Location: loc, Requireds: []parser.Node{&parser.RequiredParameterNode{Location: loc, Name: i}}}},
-		Body:       &parser.StatementsNode{Location: st.Location, Body: body}}
-	return &parser.CallNode{Location: n.Location, Receiver: n.Receiver, Name: "each_index", MessageLoc: n.MessageLoc, Block: blk}
+	idx := f.newTmp()
+	f.varDecl(idx, "Integer", goExpr("Integer(-1)"))
+	count := &exprNode{Node: n, e: expr{x: goCall("rbCountUp", "", goExpr("&"+idx)), typ: TVoid{}, stmt: true}}
+	blk := *b
+	blk.Body = &parser.StatementsNode{Location: st.Location, Body: append([]parser.Node{count}, st.Body...)}
+	call := *n
+	call.Block = &blk
+	whole, skip := f.tailOf(n.Receiver, n)
+	f.eachSlots = append(f.eachSlots, eachSlot{&blk, p.Name, n.Receiver, idx, whole, skip})
+	return &call, func() { f.eachSlots = f.eachSlots[:len(f.eachSlots)-1] }
 }
 
-// editsParamInPlace reports a block body that edits its parameter name in place (`line.chomp!`, `s << x`) and never
-// leaves early (next, break, return, redo).
-func editsParamInPlace(body parser.Node, name string) bool {
-	edits, leaves := false, false
+// inEachSlot reports name the parameter of a loop genEachEdit counts, and that loop: the innermost one.
+func (f *fctx) inEachSlot(name string) (eachSlot, bool) {
+	for _, s := range slices.Backward(f.eachSlots) {
+		if s.param == name {
+			return s, true
+		}
+	}
+	return eachSlot{}, false
+}
+
+// writeEachSlot stores the edited local t back into the list, when t is the parameter of a loop genEachEdit counts.
+func (f *fctx) writeEachSlot(t *parser.LocalVariableReadNode) {
+	s, ok := f.inEachSlot(t.Name)
+	if !ok {
+		return
+	}
+	saved := f.noStrIndexSet
+	f.noStrIndexSet = true // the list is no String
+	defer func() { f.noStrIndexSet = saved }()
+	f.writeSlot(t, s.recv, goExpr(s.idx))
+	if s.whole == nil {
+		return
+	}
+	rest, whole := f.genExpr(s.recv, nil), f.genExpr(s.whole, nil)
+	other := ast.Expr(&ast.BinaryExpr{X: xOf(rest), Op: token.NEQ, Y: xOf(whole)})
+	if isAny(rest.typ) || isAny(whole.typ) || !typeEq(rest.typ, whole.typ) {
+		other = goCall("rbOtherList", "", f.coerce(s.recv, rest, TAny{}), f.coerce(s.whole, whole, TAny{}))
+	}
+	f.openIf(nil, other)
+	f.writeSlot(t, s.whole, &ast.BinaryExpr{X: goExpr(s.idx), Op: token.ADD, Y: intLit(strconv.Itoa(s.skip))})
+	f.closeBlock()
+}
+
+// writeSlot is `list[at] = t`.
+func (f *fctx) writeSlot(t *parser.LocalVariableReadNode, list parser.Node, at ast.Expr) {
+	i := &exprNode{Node: t, e: expr{x: at, typ: f.cls("Integer")}}
+	src := &parser.CallNode{Location: t.Location, Receiver: list, Name: "[]", Arguments: &parser.ArgumentsNode{Location: t.Location, Arguments: []parser.Node{i}}}
+	f.emitSlotWrite(src, &parser.CallNode{Location: t.Location, Receiver: list, Name: "[]=", Arguments: &parser.ArgumentsNode{Location: t.Location, Arguments: []parser.Node{i, t}}})
+}
+
+// tailOf is the local list and how many of its elements recv leaves out, when recv is its tail (`_first, *rest = lines`,
+// parser's Dedenter): both lists hold the same Strings. nil when the list is used again before the loop n ends, for it
+// may have moved its elements.
+func (f *fctx) tailOf(recv parser.Node, n *parser.CallNode) (list *parser.LocalVariableReadNode, skip int) {
+	r, ok := recv.(*parser.LocalVariableReadNode)
+	if !ok || f.m == nil || f.m.Node == nil {
+		return nil, 0
+	}
+	from := 0
+	walkNode(f.m.Node, func(x parser.Node) (bool, bool) {
+		if w, ok := x.(*parser.MultiWriteNode); ok && w.Location.StartOffset < n.Location.StartOffset {
+			if sp, ok := w.Rest.(*parser.SplatNode); ok && len(w.Rights) == 0 && writtenLocal(sp.Expression) == r.Name {
+				if v, ok := w.Value.(*parser.LocalVariableReadNode); ok {
+					list, skip, from = v, len(w.Lefts), w.Location.StartOffset+w.Location.Length
+				}
+			}
+		}
+		return false, true
+	})
+	if list == nil {
+		return nil, 0
+	}
+	end := n.Location.StartOffset + n.Location.Length
+	if anyNode(f.m.Node, func(x parser.Node) bool {
+		at := x.GetLocation().StartOffset
+		if at < from || at >= end {
+			return false
+		}
+		v, ok := x.(*parser.LocalVariableReadNode)
+		return ok && v.Name == list.Name || writtenLocal(x) == list.Name
+	}) {
+		return nil, 0
+	}
+	return list, skip
+}
+
+// editsParamInPlace reports a block body that edits its parameter name in place (`line.chomp!`, `s << x`), where name
+// is the element throughout and recv the list.
+func editsParamInPlace(body parser.Node, name string, recv parser.Node) bool {
+	edits, rebound := false, false
+	list, _ := recv.(*parser.LocalVariableReadNode)
+	iv, _ := recv.(*parser.InstanceVariableReadNode)
 	walkNode(body, func(x parser.Node) (bool, bool) {
+		if w := writtenLocal(x); w != "" && (w == name || list != nil && w == list.Name) {
+			rebound = true
+		}
 		switch x := x.(type) {
-		case *parser.NextNode, *parser.BreakNode, *parser.ReturnNode, *parser.RedoNode:
-			leaves = true
+		case *parser.RedoNode:
+			rebound = true
+		case *parser.RequiredParameterNode: // an inner block's own
+			rebound = rebound || x.Name == name || list != nil && x.Name == list.Name
+		case *parser.InstanceVariableWriteNode:
+			rebound = rebound || iv != nil && x.Name == iv.Name
 		case *parser.CallNode:
 			if r, ok := x.Receiver.(*parser.LocalVariableReadNode); ok && r.Name == name && x.Name != "!" && x.Name != "!=" &&
-				(strings.HasSuffix(x.Name, "!") || strAppendNames[x.Name] || x.Name == "replace" || x.Name == "clear" || x.Name == "[]=") {
+				(strings.HasSuffix(x.Name, "!") || strAppendNames[x.Name] || x.Name == "replace" || x.Name == "clear" || x.Name == "[]=" || strInserts[x.Name]) {
 				edits = true
 			}
 		}
 		return false, true
 	})
-	return edits && !leaves
+	return edits && !rebound
 }
 
 // stringElements reports n's receiver an Array whose elements are Strings, or untyped ones, as far as the compiler knows.

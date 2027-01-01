@@ -62,8 +62,8 @@ templates, [decision 603](decisions/603.md)),
 templates, [decision 612](decisions/612.md)),
 [120](../examples/120_pairing_heap/main.rb) (pairing_heap),
 [144](../examples/144_redis_client/main.rb) (redis-client, TLS too),
-[150](../examples/150_parser/main.rb) (parser for Ruby 3.3; a `<<~` heredoc with a line ending
-in `\` keeps its indentation, [decision 659](decisions/659.md)),
+[150](../examples/150_parser/main.rb) (parser for Ruby 3.3,
+[decision 659](decisions/659.md)),
 [146](../examples/146_sidekiq/main.rb) (Sidekiq's client and server).
 
 **Sidekiq.** Jobs, retries, scheduled jobs and the dead set work with sidekiq

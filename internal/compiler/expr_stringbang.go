@@ -93,7 +93,7 @@ func (f *fctx) genStringBang(n *parser.CallNode) (expr, bool) { //nolint:cyclop,
 	}
 	lv, write, ok := f.stringBangTarget(n, n.Receiver)
 	loose := ok && f.looseOn() && isAny(f.probeType(lv, nil)) // edited in place, or it raises (decision 619)
-	if !ok || !f.lenient() && !loose || !strings.HasSuffix(n.Name, "!") && !strAppendNames[n.Name] && n.Name != "replace" && n.Name != "clear" && n.Name != "[]=" {
+	if !ok || !f.lenient() && !loose || !strings.HasSuffix(n.Name, "!") && !strAppendNames[n.Name] && n.Name != "replace" && n.Name != "clear" && n.Name != "[]=" && (!strInserts[n.Name] || !f.lenient()) {
 		return expr{}, false
 	}
 	if n.IsSAFE_NAVIGATION() { // kramdown's `second&.gsub!(re, s)`: nothing when the local is nil
@@ -175,6 +175,11 @@ var freshPieceIters = setOf("each_char", "each_line", "each_byte", "each_graphem
 
 // heldBlockParam is the iterator lv is a block parameter of, when the receiver still holds what it binds (an element, a memo).
 func (f *fctx) heldBlockParam(lv parser.Node) string {
+	if r, ok := lv.(*parser.LocalVariableReadNode); ok {
+		if _, counted := f.inEachSlot(r.Name); counted { // each append writes the list's slot (decision 661)
+			return ""
+		}
+	}
 	r, ok := lv.(*parser.LocalVariableReadNode)
 	if !ok || f.scopeRoot == nil {
 		return ""
@@ -314,6 +319,10 @@ func (f *fctx) stringBangOn(n *parser.CallNode, lv parser.Node, write func(expr)
 			return f.untypedStringEdit(n, lv, func(sv string) (expr, bool) {
 				return f.stringReplaceBang(n, callArgs(n), func() ast.Expr { return id(sv) }, write)
 			}), true
+		case strInserts[n.Name] && f.insertsString(n):
+			return f.untypedStringEdit(n, lv, func(sv string) (expr, bool) {
+				return f.stringInsertBang(n, callArgs(n), func() ast.Expr { return id(sv) }, write)
+			}), true
 		case strAppendNames[n.Name] || strings.HasSuffix(n.Name, "!") && f.c.classes["String"].lookup(strings.TrimSuffix(n.Name, "!")) != nil:
 			// kramdown's adapt_source: `source = source.encode('UTF-8'); source.gsub!(...); source << "\n"` (decision 330)
 			return f.untypedStringEdit(n, lv, func(sv string) (expr, bool) {
@@ -344,6 +353,8 @@ func (f *fctx) stringBangOn(n *parser.CallNode, lv parser.Node, write func(expr)
 		return f.stringAppendBang(n, lv, args, cur, write)
 	case "replace", "clear": // rackup's Stream::Reader#read refills its buffer
 		return f.stringReplaceBang(n, args, cur, write)
+	case "insert", "prepend":
+		return f.stringInsertBang(n, args, cur, write)
 	case "slice!":
 		return f.stringSliceBang(n, args, cur, write)
 	case "[]=":
@@ -366,6 +377,30 @@ func (f *fctx) stringBangOn(n *parser.CallNode, lv parser.Node, write func(expr)
 		return withNode(goCall("rbStr"+asks, "", goIdentOr(before), goIdentOr(after), pat), TOpt{Elem: str}), true
 	}
 	return withNode(goCall("rbStrChanged", "", goIdentOr(before), goIdentOr(after)), TOpt{Elem: str}), true
+}
+
+// strInserts are the edits that put text into a String.
+var strInserts = setOf("insert", "prepend")
+
+// insertsString reports an insert or prepend on an untyped receiver whose new part is a String: an Array's keeps its call.
+func (f *fctx) insertsString(n *parser.CallNode) bool {
+	args := callArgs(n)
+	return len(args) > 0 && !slices.ContainsFunc(args, isSplat) && isClass(f.probeType(args[len(args)-1], nil), "String")
+}
+
+// stringInsertBang is a gem's `s.insert(i, t)` or `s.prepend(t, ...)`: s rebound to the longer String (decision 661).
+func (f *fctx) stringInsertBang(n *parser.CallNode, args []parser.Node, cur func() ast.Expr, write func(expr)) (expr, bool) {
+	if slices.ContainsFunc(args, isSplat) || n.Name == "insert" && len(args) != 2 {
+		return expr{}, false
+	}
+	parts := make([]ast.Expr, 0, len(args))
+	for _, a := range args {
+		parts = append(parts, f.coerce(a, f.genExpr(a, nil), TAny{}))
+	}
+	tmp, str := f.newTmp(), f.cls("String")
+	f.define(goExpr(tmp), goCall("rbStr"+strings.ToUpper(n.Name[:1])+n.Name[1:], "", append([]ast.Expr{cur()}, parts...)...))
+	write(expr{x: goExpr(tmp), typ: str})
+	return expr{x: goExpr(tmp), typ: str}, true
 }
 
 // stringReplaceBang is a gem's `s.replace(t)` / `s.clear`: s rebound to t, or to "".
@@ -644,6 +679,7 @@ func (f *fctx) stringBangTarget(n parser.Node, recv parser.Node) (parser.Node, f
 			f.narrowString(t.Name)
 			if v := f.visibleLocal(t.Name); v != nil && f.lenient() { // `value.gsub!(re, ' ')` as a block's last use: MRI's edit is in place, ours a dead store
 				f.discardStmt(goIdentOr(v.goName))
+				f.writeEachSlot(t)
 				if src := f.aliasSrc[f.localKey(t.Name)]; src != nil { // liquid's `previous_token = @nodelist.last; previous_token.rstrip!`
 					if at, ok := f.elementTarget(src); ok {
 						set := &parser.CallNode{Location: src.Location, Receiver: src.Receiver, Name: "[]=", Arguments: &parser.ArgumentsNode{

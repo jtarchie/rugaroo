@@ -29,6 +29,7 @@ type fctx struct {
 	copying          *parser.CallNode              // the deep copy deepCopy is generating as the plain call
 	openStore        openStore                     // the store into a list decision 658 types that is generating
 	destructuring    bool                          // discovery: a multiple assignment's targets take fields of a container (decision 392)
+	eachSlots        []eachSlot                    // the loops around the code being generated whose parameter's edits write the list back (decision 661)
 	aliasSrc         map[localKey]*parser.CallNode // a gem local holding an Array slot's String, which its bang edits write back (decision 331)
 	noStrIndexSet    bool                          // generating an untyped local's `[]=` as other receivers take it (genStringBang's fallback)
 	noFuse           *parser.CallNode              // the `h[k] = (h[k] || d) op v` whose miss arm is generating unfused (genFusedIndexAssign)
@@ -1001,16 +1002,6 @@ func (f *fctx) emptyTail(n parser.Node, t tail) {
 	f.applyTail(n, expr{x: leaf("nil"), typ: TNil{}}, t)
 }
 
-// eachEditStmt is n, or the index loop an each whose block edits its String elements in place runs as (decision 444).
-func (f *fctx) eachEditStmt(n parser.Node) parser.Node {
-	if c, ok := n.(*parser.CallNode); ok && c.Name == "each" && c.Block != nil && f.lenient() {
-		if r := f.eachEdit(c); r != nil {
-			return r
-		}
-	}
-	return n
-}
-
 func (f *fctx) genStmt(n parser.Node, t tail) {
 	f.reNarrowLoop(func(name string) bool { return f.blockWrites(n, name) }, func() { f.genStmt(n, t) }) // a block that writes a narrowed local
 	savedStmt, savedScope := f.stmtNode, f.stmtScope
@@ -1020,7 +1011,12 @@ func (f *fctx) genStmt(n parser.Node, t tail) {
 		return
 	}
 	f.lineOf(n)
-	n = f.eachEditStmt(n)
+	if c, ok := n.(*parser.CallNode); ok {
+		if r, done := f.eachEdit(c); r != nil {
+			defer done()
+			n = r
+		}
+	}
 	if f.breakCatchForm(n, t) {
 		return
 	}

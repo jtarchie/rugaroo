@@ -60,3 +60,19 @@ require "solve_below"
   below = k.new
   p below.engine.new?, below.label, below.enc
 end
+
+# Strings of a list, and copies, edited in place by the gem (decision 661).
+require "solve_edits"
+se = SolveEdits.new("a\n, b\n,c")
+p se.ivar, se.with_index, se.typed_early, se.rebound
+p se.early([+"ab", +"keep", +"stop", +"z"]), se.early("ab keep stop z".split)
+p se.twice([+" a ", "b".dup]), se.twice(" a ,b".split(",")), se.nested("a b".split, "x y".split)
+p se.tail("a,b,c,d", false), se.tail("a,b", true), se.tail_moved("a,b,c")
+p se.insert_at(" xyz ", 1), se.insert_at("xyz", -1)
+begin
+  se.insert_at("xyz", 9)
+rescue IndexError => e
+  puts e.message
+end
+require "solve_dedent"
+p SolveDedentNode.new(+"  a\n", SolveDedentNode.new(+"    b\n"), +"  c\\\n  d\n").walk(2)

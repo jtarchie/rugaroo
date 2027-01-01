@@ -783,6 +783,22 @@ func rbMustStr(p *String) String {
 // rbStrReplace is a gem's `s.replace(with)` on a local (decision 172): the receiver was only checked to be a String.
 func rbStrReplace(_ String, with String) String { return with }
 
+// rbStrInsert is a gem's `s.insert(at, t)` on a String held as a value (decision 661).
+func rbStrInsert(s String, at, t any) String { return rbStrBuf(s).insert(at, t).str() }
+
+// rbStrPrepend is a gem's `s.prepend(t, ...)` on a String held as a value (decision 661).
+func rbStrPrepend(s String, ts ...any) String { return rbStrBuf(s).prepend(ts...).str() }
+
+// rbCountUp counts the elements of an each whose block edits them in place (decision 661).
+func rbCountUp(i *Integer) { *i++ }
+
+// rbOtherList reports rest and whole two Arrays: `rest` is then the tail of whole, holding the same Strings (decision 661).
+func rbOtherList(rest, whole any) bool {
+	_, r := rest.(Array_Any)
+	_, w := whole.(Array_Any)
+	return r && w && rest != whole
+}
+
 // rbStrSliceBang is `s.slice!(start, len)` (decision 172): the removed characters (nil out of range, as s[start, len])
 // and what is left.
 func rbStrSliceBang(s String, start, n Integer) (*String, String) {
